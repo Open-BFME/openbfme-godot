@@ -36,7 +36,7 @@ class ModuleFactory;
 class DamageFieldUpdateModuleData : public FireWeaponUpdateModuleData
 {
 public:
-	float m_radius = 0.0f;         ///< +0x10 Radius
+	int m_radius = 0;              ///< +0x10 Radius (an int: RW 0x42EC5E INI::parseInt, BFME2 DamageFieldUpdate.cpp:87 / :118)
 	ObjectFilter m_objectFilter;   ///< +0x14 ObjectFilter
 	std::string m_requiredUpgrade; ///< +0x18 RequiredUpgrade
 	static void buildFieldParse(MultiIniFieldParse &p);

@@ -55,7 +55,76 @@ const char kDamageFieldIni[] =
 	"    MaxHealth = 100\n"
 	"  End\n"
 	"End\n";
+// ObjectFilter ALL with no upgrade gate and a fractional Radius: the relationship filter alone keeps allies out, and Radius 60.9 is read as 60
+const char kDamageFieldAllIni[] =
+	"Weapon TestDamageFieldAllWeapon\n"
+	"  AttackRange = 100.0\n"
+	"  DamageNugget\n"
+	"    Damage = 25\n"
+	"    DamageType = MAGIC\n"
+	"    DeathType = NORMAL\n"
+	"  End\n"
+	"End\n"
+	"Object TestDamageFieldAllStructure\n"
+	"  KindOf = STRUCTURE SELECTABLE IMMOBILE\n"
+	"  Geometry = BOX\n"
+	"  GeometryMajorRadius = 20\n"
+	"  GeometryMinorRadius = 20\n"
+	"  GeometryHeight = 30\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 1000\n"
+	"  End\n"
+	"  Behavior = DamageFieldUpdate ModuleTag_DamageField\n"
+	"    Radius = 60.9\n"
+	"    ObjectFilter = ALL\n"
+	"    FireWeaponNugget\n"
+	"      WeaponName = TestDamageFieldAllWeapon\n"
+	"      FireDelay = 0\n"
+	"      OneShot = No\n"
+	"    End\n"
+	"  End\n"
+	"End\n"
+	"Object TestAllVictimInfantry\n"
+	"  KindOf = INFANTRY SELECTABLE\n"
+	"  Geometry = CYLINDER\n"
+	"  GeometryMajorRadius = 8\n"
+	"  GeometryMinorRadius = 8\n"
+	"  GeometryHeight = 20\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 100\n"
+	"  End\n"
+	"End\n";
 } // namespace
+
+// BFME2 DamageFieldUpdateRva004911AE.cpp:208 .. 209: the range query takes (Real)m_radius (an int, parsed by INI::parseInt RW 0x42EC5E) and the
+// relationship filter ALLOW_ENEMIES before the ObjectFilter
+TEST_CASE("LOCAL-36: DamageFieldUpdate with ObjectFilter ALL hits only enemies; Radius is an integer (RW 0x42EC5E)")
+{
+	combattest::CombatWorld world;
+	const std::string err = world.w.load(kDamageFieldAllIni, INI_LOAD_OVERWRITE, "damage_field_all.ini");
+	REQUIRE_MESSAGE(err.empty(), err);
+	Object *fortress = world.unit("TestDamageFieldAllStructure", 'A', 200.0f, 200.0f);
+	REQUIRE(fortress != nullptr);
+	auto *df = dynamic_cast<DamageFieldUpdate *>(fortress->findModule("DamageFieldUpdate"));
+	REQUIRE(df != nullptr);
+	const DamageFieldUpdateModuleData *md = df->moduleData();
+	REQUIRE(md != nullptr);
+	CHECK(md->m_radius == 60);
+	Object *ally = world.unit("TestAllVictimInfantry", 'A', 240.0f, 200.0f);
+	Object *enemyNear = world.unit("TestAllVictimInfantry", 'B', 200.0f, 250.0f);
+	Object *enemyEdge = world.unit("TestAllVictimInfantry", 'B', 200.0f, 140.5f); // 59.5 away: inside 60
+	Object *enemyOut = world.unit("TestAllVictimInfantry", 'B', 260.5f, 200.0f);  // 60.5 away: inside 60.9, outside 60
+	REQUIRE(ally != nullptr);
+	REQUIRE(enemyNear != nullptr);
+	REQUIRE(enemyEdge != nullptr);
+	REQUIRE(enemyOut != nullptr);
+	world.frames(1);
+	CHECK(ally->getBodyModule()->getHealth() == 100.0f);
+	CHECK(enemyNear->getBodyModule()->getHealth() == 75.0f);
+	CHECK(enemyEdge->getBodyModule()->getHealth() == 75.0f);
+	CHECK(enemyOut->getBodyModule()->getHealth() == 100.0f);
+	CHECK(df->victims().size() == 2u);
+}
 
 TEST_CASE("LOCAL-36: DamageFieldUpdate requires upgrade, hits entering enemies, clears exited (RW 0x8949A2)")
 {

@@ -22,7 +22,7 @@ namespace {
 
 // RW 0xC64018 (DONOR BFME2 0xB44A00)
 const FieldParse kDamageFieldUpdateFieldParse[] = {
-	{ "Radius", INI::parseReal, nullptr, (int)offsetof(DamageFieldUpdateModuleData, m_radius) },
+	{ "Radius", INI::parseInt, nullptr, (int)offsetof(DamageFieldUpdateModuleData, m_radius) },
 	{ "ObjectFilter", ParseObjectFilter, nullptr, (int)offsetof(DamageFieldUpdateModuleData, m_objectFilter) },
 	{ "RequiredUpgrade", INI::parseAsciiString, nullptr, (int)offsetof(DamageFieldUpdateModuleData, m_requiredUpgrade) },
 	{ nullptr, nullptr, nullptr, 0 }
@@ -100,7 +100,7 @@ UpdateSleepTime DamageFieldUpdate::update()
 	GameLogic &logic = me->logic();
 	Player *controllingPlayer = me->getControllingPlayer();
 	const PartitionHits hits = logic.partition().iterateObjectsInRange(
-		*me->getPosition(), m_data->m_radius, FROM_CENTER_2D, {}, ITER_FASTEST);
+		*me->getPosition(), (float)m_data->m_radius, FROM_CENTER_2D, {}, ITER_FASTEST);
 
 	std::vector<ObjectID> inRange;
 	inRange.reserve(hits.size());
@@ -109,6 +109,13 @@ UpdateSleepTime DamageFieldUpdate::update()
 	{
 		Object *other = h.object;
 		if (!other || other == me || other->isEffectivelyDead() || !other->isInWorld())
+		{
+			continue;
+		}
+		// the query's relationship filter (BFME2 DamageFieldUpdateRva004911AE.cpp:209 Rva00260EB1Filter(me, 1, false) = PartitionFilterRelationship
+		// ALLOW_ENEMIES: me->getRelationship(other) must be ENEMIES, PartitionFilterAllowSlots.cpp:164), then the ObjectFilter (an ALL filter still
+		// spares allies and neutrals)
+		if (me->getRelationship(*other) != ENEMIES)
 		{
 			continue;
 		}
