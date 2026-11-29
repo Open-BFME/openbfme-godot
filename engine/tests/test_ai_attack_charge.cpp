@@ -107,6 +107,14 @@ const char kP133Weapons[] =
 
 const char kP133Objects[] =
 	"Object P133Charger\n" P133_BODY("P133ChargeWeapon") "End\n"
+	// the same charger with a faster SET_MOUNTED (fork issue 395 Q3: a rider charging from his mounted set)
+	"Object P133MountedCharger\n" P133_BODY("P133ChargeWeapon")
+	"  LocomotorSet\n"
+	"    Locomotor = WalkerLoco\n"
+	"    Condition = SET_MOUNTED\n"
+	"    Speed = 90\n"
+	"  End\n"
+	"End\n"
 	"Object P133Plain\n" P133_BODY("P133PlainWeapon") "End\n"
 	"Object P133Victim\n"
 	"  KindOf = INFANTRY SELECTABLE\n"
@@ -312,7 +320,7 @@ TEST_CASE("PORT-133 neighbour: the same weapon without CanFireWhileCharging neve
 	CHECK(ChargeWorld::health(victim) > h0 - 50.0f); // tolerance: never the charge effect (50 per shot)
 }
 
-TEST_CASE("PORT-133 xfer: AIChargeTargetState v1/v2, locomotor range validation, and full snapshot round-trip")
+TEST_CASE("PORT-133 xfer: AIChargeTargetState v1 round-trip, version 2 refused, and full snapshot round-trip")
 {
 	ChargeWorld w;
 	Object *charger = w.unit("P133Charger", 'A', 300, 300);
@@ -350,7 +358,7 @@ TEST_CASE("PORT-133 xfer: AIChargeTargetState v1/v2, locomotor range validation,
 	REQUIRE(plainAttack);
 	REQUIRE(plainAttack->attackMachine());
 
-	// Direct AIChargeTargetState::xfer checks: v1 payload (no m_setBeforeCharge), invalid locomotor set, and version 3 refusal
+	// Direct AIChargeTargetState::xfer checks: a v1 payload loads, round-trips, and version 2 is refused
 	AIUpdateInterface &ai = *charger->getAIUpdateInterface();
 	auto m = makeChargeAttackMachine(ai);
 	auto *st = dynamic_cast<AIChargeTargetState *>(m->findState(CHARGE_TARGET));
@@ -379,30 +387,35 @@ TEST_CASE("PORT-133 xfer: AIChargeTargetState v1/v2, locomotor range validation,
 	CHECK(st->goal().y == 20.0f);
 	CHECK(st->goal().z == 30.0f);
 
-	// v2 round-trip and out-of-range m_setBeforeCharge refusal
-	XferSave v2Save;
-	st->xfer(v2Save);
-	std::vector<std::uint8_t> bytes = v2Save.data();
-	REQUIRE(bytes.front() == 2);
-	{
-		XferLoad okLoad(bytes);
-		st->xfer(okLoad);
-		CHECK(okLoad.atEnd());
-	}
-	// Version 3 must throw XferException
+	// round-trip: the state writes the same v1 bytes it read
+	XferSave reSave;
+	st->xfer(reSave);
+	std::vector<std::uint8_t> bytes = reSave.data();
+	CHECK(bytes == v1Save.data());
+	// Version 2 must throw XferException
 	{
 		std::vector<std::uint8_t> badVer = bytes;
-		badVer.front() = 3;
+		badVer.front() = 2;
 		XferLoad badVerLoad(badVer);
 		CHECK_THROWS_AS(st->xfer(badVerLoad), XferException);
 	}
-	// Out-of-range m_setBeforeCharge (-2 and LOCOMOTORSET_COUNT) must throw XferException
-	// Layout: 1 (ver) + 12 (goal) + 1 (done) + 4 (count) = offset 18 for m_setBeforeCharge
-	for (std::int32_t badSet : { -2, (std::int32_t)LOCOMOTORSET_COUNT })
-	{
-		std::vector<std::uint8_t> bad = bytes;
-		std::memcpy(bad.data() + 18, &badSet, sizeof(badSet));
-		XferLoad badLoad(bad);
-		CHECK_THROWS_AS(st->xfer(badLoad), XferException);
-	}
+}
+
+// onExit RW 0x74D8C8: AI vslot 0x238(0) pushes literal 0, so a charger that entered from SET_MOUNTED ends the charge on SET_NORMAL (retail; the PR's
+// restore of the entry set was a fork choice, fork issue 395 Q3, not ported)
+TEST_CASE("PORT-133 charge: the charge ends on SET_NORMAL even when it started from SET_MOUNTED (RW 0x74D8C8)")
+{
+	ChargeWorld w;
+	Object *charger = w.unit("P133MountedCharger", 'A', 300, 300);
+	Object *victim = w.unit("P133Victim", 'B', 500, 300);
+	w.frames(2);
+	AIUpdateInterface *ai = charger->getAIUpdateInterface();
+	REQUIRE(ai->chooseLocomotorSet(LOCOMOTORSET_MOUNTED));
+	REQUIRE(ai->curLocomotorSet() == LOCOMOTORSET_MOUNTED);
+	w.order(charger, victim);
+	const ChargeWorld::Run r = w.run(charger, victim, 600);
+	REQUIRE(r.chargeFrame > 0); // tolerance: only "the charge happened" matters here; the frame is the locomotor's (as the first test)
+	REQUIRE(r.chargeEndFrame > r.chargeFrame); // tolerance: the charge ended (onExit ran) after it began; its length is the locomotor's
+	CHECK(w.state(charger) != (unsigned)AI_ATTACK_OBJECT);
+	CHECK(ai->curLocomotorSet() == LOCOMOTORSET_NORMAL);
 }
