@@ -226,12 +226,27 @@ TEST_CASE("modgap1 DeflectSpecialPower xfer: v2 round-trip, v1 UnportedUpdateMod
 	power->xfer(v2Save);
 	REQUIRE(!v2Save.data().empty());
 	CHECK(v2Save.data().front() == 2);
+	// restore into a FRESH unit's module (idle, not pending, ready at its creation frame 2, not paused): every saved field must come from the bytes
 	{
+		Object *fresh = w.unit("DeflSpear", 'A', 600, 400);
+		DeflectSpecialPower *restored = DeflectWorld::power(fresh);
+		REQUIRE(restored != nullptr);
+		REQUIRE_FALSE(restored->isActive());
+		REQUIRE_FALSE(restored->pending());
+		REQUIRE(restored->getReadyFrame() == 2u); // made at frame 2: its ready frame is the frame it was made in
+		XferSave before; // the fresh module's own bytes: not active, not pending, ready frame 2, not paused
+		restored->xfer(before);
+		REQUIRE(before.data() != v2Save.data());
 		XferLoad v2Load(v2Save.data());
-		power->xfer(v2Load);
+		restored->xfer(v2Load);
 		CHECK(v2Load.atEnd());
-		CHECK(power->isActive());
-		CHECK(power->getReadyFrame() == readyBefore);
+		CHECK(restored->isActive() == power->isActive());
+		CHECK(restored->pending() == power->pending());
+		CHECK(restored->isActive());
+		CHECK(restored->getReadyFrame() == readyBefore);
+		XferSave again; // the same bytes again: the pause count and frames came from the save too
+		restored->xfer(again);
+		CHECK(again.data() == v2Save.data());
 	}
 	{
 		std::vector<std::uint8_t> badVer = v2Save.data();
