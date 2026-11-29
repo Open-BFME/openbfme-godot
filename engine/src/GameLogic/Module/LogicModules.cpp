@@ -38,6 +38,7 @@
 #include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Module/ProjectileModules.h"
 #include "GameLogic/Module/StructureModules.h"
+#include "GameLogic/Module/FadeAndDieOrnamentUpdate.h"
 #include "GameLogic/Module/UpgradeModuleClasses.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/StancesBehavior.h"
@@ -71,8 +72,7 @@
 
 void LogicModules::registerAll(ModuleFactory &modules)
 {
-	// Only its S-207 offer is ported; keep the runtime's unported registration.
-	modules.bindTypedData<SpawnUnitBehaviorModuleData>("SpawnUnitBehavior", MODULETYPE_BEHAVIOR);
+	SpawnUnitBehavior::registerModule(modules); // the S-207 offer and the update RW 0x8BC9B0: a structure presses its UnitCommand
 	modules.bindTypedData<ActiveBodyModuleData>("ActiveBody", MODULETYPE_BEHAVIOR);
 	modules.bindModuleProc("ActiveBody", MODULETYPE_BEHAVIOR, [](Thing *thing, const ModuleData *data, const ModuleFactory::ModuleTemplate &) -> std::unique_ptr<Module> {
 		const ActiveBodyModuleData *typed = dynamic_cast<const ActiveBodyModuleData *>(data);
@@ -101,7 +101,8 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	CastleModules::registerAll(modules);
 	CombatModules::registerAll(modules);  // lane COMBAT-1: ImmortalBody, HighlanderBody and the die modules
 	ProjectileModules::registerAll(modules); // lane PROJ-1: BezierProjectileBehavior
-	StructureModules::registerAll(modules); // lane COMBAT-2: StructureBody, InactiveBody, StructureCollapseUpdate
+	StructureModules::registerAll(modules);
+	FadeAndDieOrnamentUpdate::registerClass(modules); // both editions: RW 0x007A772B / 0x007A7801 // lane COMBAT-2: StructureBody, InactiveBody, StructureCollapseUpdate
 	UpgradeModuleClasses::registerAll(modules); // lane UPGRADE-1: the upgrade module classes
 	ObjectCreationUpgrade::registerClass(modules); // lane FACT-A: the object an upgrade makes (the Crystal Moat)
 	ReplaceSelfUpgrade::registerClass(modules);    // lane FACT-A: the wall segment's gates, towers and hubs
