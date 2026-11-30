@@ -185,6 +185,9 @@ void StructureModules::registerAll(ModuleFactory &modules)
 	// lane TOPPLE-1: RW 0xC69680 table, runtime RW 0x8A8BB4 (GameLogic/Module/StructureToppleUpdate.h)
 	modules.bindTypedData<StructureToppleUpdateModuleData>("StructureToppleUpdate", MODULETYPE_BEHAVIOR);
 	bindRuntime<StructureToppleUpdate, StructureToppleUpdateModuleData>(modules, "StructureToppleUpdate");
+	// RW 0x0064ED68 / RW 0x0064EDA0 / RW 0xC6A490 table, runtime RW 0x008AB8D7 (GameLogic/Module/StructureToppleUpdate.h)
+	modules.bindTypedData<ToppleUpdateModuleData>("ToppleUpdate", MODULETYPE_BEHAVIOR);
+	bindRuntime<ToppleUpdate, ToppleUpdateModuleData>(modules, "ToppleUpdate");
 }
 
 // ---- StructureBody ------------------------------------------------------------------------------------------------------------------
@@ -659,6 +662,22 @@ float SymbioticStructuresBody::estimateDamage(const DamageInfoInput &input) cons
 {
 	BodyModuleInterface *b = symbioteBody();
 	return b ? b->estimateDamage(input) : 0.0f;
+}
+// RW body vslots 0x40 / 0x44 forward to the resolved symbiote (RW 0x8C4FD7 / 0x8C5100).
+bool SymbioticStructuresBody::lastDamageRecordType(int &type) const
+{
+	BodyModuleInterface *b = symbioteBody();
+	return b && b->lastDamageRecordType(type);
+}
+bool SymbioticStructuresBody::lastDamageRecordNoEffect(bool &noEffect) const
+{
+	BodyModuleInterface *b = symbioteBody();
+	return b && b->lastDamageRecordNoEffect(noEffect);
+}
+UnsignedInt SymbioticStructuresBody::lastDamageFrame() const
+{
+	BodyModuleInterface *b = symbioteBody();
+	return b ? b->lastDamageFrame() : 0xFFFFFFFFu;
 }
 // RW 0x008C52DB (body vslot +0x8C)
 bool SymbioticStructuresBody::isIndestructible() const

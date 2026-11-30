@@ -12,6 +12,7 @@
 #include "Common/INIException.h"
 #include "Common/StateHash.h"
 #include "Common/Thing/ModuleFactory.h"
+#include "Common/Thing/ThingTemplate.h"
 #include "Common/Upgrade.h"
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
@@ -28,6 +29,7 @@
 #include <cstring>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 namespace
 {
@@ -151,7 +153,14 @@ const FieldParse kDetachableRiderBodyFieldParse[] = {
 #undef DRB_UM_NAMES
 #undef DRB_UM_OFF
 #undef DRB_OFF
+
+const char kRunOffMapStop[] =
+	"[S-6014] DetachableRiderUpdate: a riderless flee calls Object::runOffMapOrDie (RW 0x699282); the port kills (its RW 0x699325 "
+	"branch, kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL)). Not ported: the run off the map when a module offers the run-off-map "
+	"interface (vslot 0x8C; RunOffMapBehavior is unported) and the kill credit to the last damage's source (RW 0x6992D5 -> RW 0x6955BC)";
 } // namespace
+
+const char *DetachableRiderUpdate::runOffMapStopLine() { return kRunOffMapStop; }
 
 // RW 0x8B2FC3 / DONOR BFME2 0x4AEF05 (DetachableRiderUpdateBuildFieldParse.cpp)
 void DetachableRiderUpdateModuleData::buildFieldParse(MultiIniFieldParse &p)
@@ -221,11 +230,17 @@ UpdateSleepTime DetachableRiderUpdate::update()
 		if (idx < m_data->m_deathEntries.size())
 		{
 			const DetachableRiderUpdateModuleData::DeathEntry &entry = m_data->m_deathEntries[idx];
-			if (!entry.m_ocl.empty() && TheObjectCreationListStore)
+			if (!entry.m_ocl.empty())
 			{
-				if (const ObjectCreationList *ocl = TheObjectCreationListStore->findObjectCreationList(entry.m_ocl))
+				if (const ObjectCreationList *ocl = TheObjectCreationListStore ? TheObjectCreationListStore->findObjectCreationList(entry.m_ocl) : nullptr)
 				{
 					ocl->create(logic, obj, *obj->getPosition(), nullptr, 0); // RW 0x8B2DE6 -> RW 0x5F0126
+				}
+				else
+				{
+					// RW's parse stores NULL for an unknown name and nothing is made; reported, never silent
+					logic.reportError("DetachableRiderUpdate of " + obj->getTemplate()->getName() + ": the death entry's ObjectCreationList '" + entry.m_ocl +
+						"' is not defined: nothing is made");
 				}
 			}
 			obj->clearAndSetModelConditionFlags(entry.m_animState, Object::ModelConditionBits{}); // RW 0x8B2DF8 -> RW 0x5E3B79
@@ -248,7 +263,7 @@ UpdateSleepTime DetachableRiderUpdate::update()
 					ai->aiIdle(CMD_FROM_SCRIPT); // RW 0x8B2E8A -> RW 0x5E821A(2)
 				}
 			}
-			(void)logic; // RW 0x8B2E9B -> RW 0x625759: selection is client-side in upstream/main
+			// RW 0x8B2E9B -> RW 0x625759: selection is client-side in upstream/main
 		}
 		else if (m_data->m_riderlessHordeFlees) // RW 0x8B2EA0
 		{
@@ -276,7 +291,8 @@ UpdateSleepTime DetachableRiderUpdate::update()
 						{
 							if (member)
 							{
-								member->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL); // RW 0x8B2F37 -> RW 0x699282
+								logic.noteStop(kRunOffMapStop);
+								member->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL); // RW 0x8B2F37 -> RW 0x699282 (its kill branch RW 0x699325, S-6014)
 							}
 						}
 					}
@@ -284,7 +300,8 @@ UpdateSleepTime DetachableRiderUpdate::update()
 			}
 			else
 			{
-				obj->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL); // RW 0x8B2F45 -> RW 0x699282
+				logic.noteStop(kRunOffMapStop);
+				obj->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL); // RW 0x8B2F45 -> RW 0x699282 (its kill branch RW 0x699325, S-6014)
 			}
 		}
 	}

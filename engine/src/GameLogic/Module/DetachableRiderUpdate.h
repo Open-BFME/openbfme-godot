@@ -133,6 +133,8 @@ public:
 	const DetachableRiderUpdateModuleData *riderData() const { return m_data; }
 
 	static void registerClass(ModuleFactory &modules);
+	// S-6014: runOffMapOrDie (RW 0x699282) is taken as its kill branch; noted where a riderless flee kills
+	static const char *runOffMapStopLine();
 
 private:
 	const DetachableRiderUpdateModuleData *m_data;
