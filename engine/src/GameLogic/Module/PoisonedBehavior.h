@@ -2,7 +2,10 @@
 //
 // PoisonedBehavior (LOCAL-97, fork issue 762): periodic poison damage, poisoned tint, and cure on healing.
 //
-// TARGET FACTS (RotWK 2.01 game.dat, caveat S-001; both editions identical):
+// TARGET FACTS (RotWK 2.01 game.dat, caveat S-001; both editions identical). docs/EDITIONS.md lists
+// PoisonedBehavior::calcSleepTime under the BFME2-only functions only because the xmap leaves RW 0x0088616B
+// unpaired: BFME2 1.06 0x00882EFF (rva 0x00482EFF) has the same instructions up to addresses (TheGameLogic,
+// and its call to UpdateModule::frameToSleepTime, BFME2 0x0084DF28), so the rule is the same in both editions:
 //   * data (PoisonedBehaviorModuleData):
 //     - ctor RW 0x008861D8 / DONOR BFME2 0x00482F6B (m_poisonDamageInterval = 0, m_poisonDuration = 0)
 //     - buildFieldParse RW 0x008861E9, table RW 0xC60134:
