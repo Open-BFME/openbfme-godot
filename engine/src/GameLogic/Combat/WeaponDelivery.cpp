@@ -306,7 +306,7 @@ bool applyToVictim(GameLogic &logic, ObjectID sourceId, const DamageNugget &nugg
 // moves 3, RW 0xA3AEB0, the 3D bounding sphere — unless the radius (already max(1, Radius), RW 0x90DF0C .. 0x90DF1F) is at least 10.0 (RW 0xBD83D8) and
 // the source object (RW 0x449681) is not a BIG_MONSTER (template + 0x11D bit 3, KindOf 171) that is also a TRANSPORT (+ 0x10A bit 5, KindOf 21) and has a
 // contain (Object + 0x258 not null): then RW 0x90DF75 moves 4, RW 0xA3C7D0, the object's own shapes against a sphere of that radius (PartitionManager).
-// The modes are RW's own numbering (the index into table RW 0xDBDAF8, docs/re/rotwk/RW_0x90DEF0.md); the port's enum keeps ZH's, which swaps modes 1 and 2, so
+// The modes are RW's own numbering (the index into table RW 0xDBDAF8, read from the image); the port's enum keeps ZH's, which swaps modes 1 and 2, so
 // mode 1 (the 2D bounding circle) is FROM_BOUNDINGSPHERE_2D here and mode 3 is FROM_BOUNDINGSPHERE_3D.
 // INFERENCE: retail dereferences the source at RW 0x90DF57 / 0x90DF6C with no null test; the port's nugget can arrive with a dead or absent source (a
 // warhead whose launcher is gone), the three conditions cannot hold then, so the branch is the one RW takes when they fail (4). Nothing depends on that

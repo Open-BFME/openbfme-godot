@@ -21,6 +21,7 @@
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+#include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/SimMath.h"
 #include "Common/PlayerTemplate.h"
 
@@ -241,6 +242,20 @@ void AttachUpdate::tryAttach()
 			AudioApi::reportEva(*attach, parent->getPosition());
 		}
 	}
+	if (parentPlayer)
+	{
+		if (const Coord3D *p = parent->getPosition())
+		{
+			// Simulation-side EVA positions for ScriptEngine Condition 187 must not depend on getLocalPlayer() (MP determinism).
+			for (const std::string *ev : { &m_data->m_ownerAttachEva, &m_data->m_allyAttachEva, &m_data->m_enemyAttachEva })
+			{
+				if (!ev->empty())
+				{
+					logic.scriptEngine().recordEvaEventLocation(*ev, *p);
+				}
+			}
+		}
+	}
 }
 
 UpdateSleepTime AttachUpdate::update()
@@ -261,6 +276,17 @@ UpdateSleepTime AttachUpdate::update()
 		if (!m_diedEva.empty())
 		{
 			AudioApi::reportEva(m_diedEva, obj->getPosition());
+		}
+		if (const Coord3D *p = obj->getPosition())
+		{
+			// Simulation-side EVA positions for ScriptEngine Condition 187 must not depend on getLocalPlayer() / m_diedEva.
+			for (const std::string *ev : { &m_data->m_ownerDiedEva, &m_data->m_allyDiedEva, &m_data->m_enemyDiedEva })
+			{
+				if (!ev->empty())
+				{
+					logic.scriptEngine().recordEvaEventLocation(*ev, *p);
+				}
+			}
 		}
 		obj->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL); // RW 0x895453
 		return UPDATE_SLEEP_FOREVER;
