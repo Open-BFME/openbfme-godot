@@ -264,7 +264,7 @@ ButtonState ControlBar::evaluate(const CommandButton &b, Object &obj, bool &comm
 		{
 			// RotWK only, RW 0x942D83: eligibility and affordability are the
 			// same checks as the logic's MSG_START_SELF_REPAIR handler.
-			if (obj.logic().edition() != GameEdition::RotWK201)
+			if (!GettingBuiltBehavior::selfRepairVerified(obj.logic()))
 			{
 				return ButtonState::Restricted;
 			}

@@ -130,6 +130,8 @@
  "GameLogic/Module/ClickReactionBehavior.cpp::ClickReactionBehavior::xfer::m_clicks#1": "open: lane MODCOMPAT-MOD1's click meter (RW 0x85C75E counts the owner's clicks; any count is legal)",
  "GameLogic/Module/CommandButtonHuntUpdate.cpp::CommandButtonHuntUpdate::xfer::m_casts#1": "open: a statistic counter (lane MODCOMPAT-MOD1)",
  "GameLogic/Module/CritterEmitterUpdate.cpp::CritterEmitterUpdate::xfer::m_emissions#1": "open: a statistic counter (lane MODCOMPAT-MOD1)",
+ "GameLogic/Module/DamageFieldUpdate.cpp::DamageFieldUpdate::xfer::legacyCalls#1": "open: the version 1 shell's update counter (UnportedUpdateModule::m_calls), any value; read and dropped (the field restarts empty)",
+ "GameLogic/Module/DeflectSpecialPower.cpp::DeflectSpecialPower::xfer::legacyCalls#1": "open: the version 1 shell's update counter (UnportedUpdateModule::m_calls), any value; read and dropped (the shield restarts idle)",
  "GameLogic/Module/DeployStyleAIUpdate.cpp::DeployStyleAIUpdate::xferAIStateBody::m_replays#1": "open: a statistic counter",
  "GameLogic/Module/DeployStyleAIUpdate.cpp::DeployStyleAIUpdate::xferAIStateBody::waypointId#1": "open: the kept command's map waypoint id, given again through aiFollowWaypointPath (looked up by id: a missing one ends the path)",
  "GameLogic/Module/DeployStyleAIUpdate.cpp::ToggleDeploySpecialAbilityUpdate::xfer::m_deploys#1": "open: a statistic counter",
@@ -139,6 +141,8 @@
  "GameLogic/Module/EvacuateDamage.cpp::EvacuateDamage::xfer::frame#1": "open: a frame (the tracked hit's frame, compared with the current frame only)",
  "GameLogic/Module/ExtraCreateModules.cpp::InheritUpgradeCreate::xfer::m_inherited#1": "open: a statistic counter",
  "GameLogic/Module/ExtraDieModules.cpp::CreateObjectDie::xfer::m_created#1": "open: a statistic counter",
+ "GameLogic/Module/FadeAndDieOrnamentUpdate.cpp::FadeAndDieOrnamentUpdate::xfer::elapsedFrames#1": "open: the envelope's frame count within its current state, any value (each state compares it to its own duration and restarts it at 0)",
+ "GameLogic/Module/FadeAndDieOrnamentUpdate.cpp::FadeAndDieOrnamentUpdate::xfer::m_parentId#1": "open: the followed parent's object id (RW 0x007A7796 + 0x20); an id no live object has is looked up as no parent (getParentObject), the ornament then stops following",
  "GameLogic/Module/FlammableUpdate.cpp::FireSpreadUpdate::xfer::m_spreads#1": "open: a statistic counter",
  "GameLogic/Module/FlammableUpdate.cpp::FlammableUpdate::xfer::m_lastFlameDamage#1": "open: a frame",
  "GameLogic/Module/GateModules.cpp::AIGateUpdate::xfer::m_allies#1": "open: a count of allies near the gate",
@@ -215,6 +219,7 @@
  "GameLogic/Module/SpellBookPowers.cpp::UntamedAllegianceSpecialPower::xfer::m_defected#1": "open: a statistic counter",
  "GameLogic/Module/StealthAbilityModules.cpp::ToggleHiddenSpecialAbilityUpdate::xfer::m_hides#1": "open: a statistic counter",
  "GameLogic/Module/StealthAbilityModules.cpp::ToggleHiddenSpecialAbilityUpdate::xfer::m_unhides#1": "open: a statistic counter",
+ "GameLogic/Module/StructureToppleUpdate.cpp::ToppleUpdate::xfer::m_numAngleDeltaX#1": "open: step count of initial topple angle deltas (RW 0x008ABDBD)",
  "GameLogic/Module/WorkerAIUpdate.cpp::WorkerAIUpdate::xferSupplyBody::m_currentTree#1": "open: a tree record's index (lane LUMBER1), only compared with the harvested tree's index (AIHarvest), never used to index",
  "GameLogic/Object/AttributeModifierPool.cpp::AttributeModifierPool::xfer::c#1": "open: a category's count",
  "GameLogic/Object/AttributeModifierPool.cpp::AttributeModifierPool::xfer::f#1": "open: a category's disabled-until frame",
@@ -257,6 +262,8 @@
  "GameLogic/ObjectFilterMatch.cpp::ObjectFilterMatch::xfer::w#1": "checked by ObjectFilterMatch::xfer in GameLogic/ObjectFilterMatch.cpp: the KindOf masks hold no bit beyond the KindOf names (checked after the words)",
  "GameLogic/ScriptEngine/ScriptEngineXfer.cpp::ScriptEngine::xfer::defaultPriority#1": "open: an attack priority set's default priority (lane BFME2CAMP1, SET_DEFAULT_ATTACK_PRIORITY: any int a script gives; compared and scored)",
  "GameLogic/ScriptEngine/ScriptEngineXfer.cpp::ScriptEngine::xfer::index#1": "open: a sequential script's action index; updateSequentialScripts ends the script outside its actions",
+ "GameLogic/ScriptEngine/ScriptEngineXfer.cpp::ScriptEngine::xfer::k#3": "open: lowercase EVA event name CRC key for m_lastEvaEventPositions (Condition 187, save side)",
+ "GameLogic/ScriptEngine/ScriptEngineXfer.cpp::ScriptEngine::xfer::k#4": "open: lowercase EVA event name CRC key for m_lastEvaEventPositions (Condition 187, load side; duplicate keys rejected)",
  "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::AIStatCollector::xfer::m_reserve#1": "open: a money quantity (the AI money reserve, lane AI5)",
  "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::AIStatCollector::xfer::m_reserveTarget#1": "open: a money quantity, not an id (the money saver target; -1 means no target, RW 0x8F0502)",
  "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::AIStatCollector::xfer::n#1": "open: a count by template name",
@@ -340,5 +347,6 @@
  "GameLogic/System/ShroudManagerSnapshot.cpp::ShroudManager::xferState::x#1": "open: a cell coordinate of the look centre (the reveal clips to the grid, ShroudManager RW 0xB4EB70)",
  "GameLogic/System/ShroudManagerSnapshot.cpp::ShroudManager::xferState::y#1": "open: a cell coordinate of the look centre (clipped)",
  "GameLogic/System/ShroudManagerSnapshot.cpp::xferU64::w#1": "open: a statistic counter",
- "GameLogic/System/TaintManager.cpp::TaintManager::xfer::checksum#1": "open: retail's grid checksum word (RW 0xAD50B0): written as 0, a load reads and ignores it as retail does"
+ "GameLogic/System/TaintManager.cpp::TaintManager::xfer::checksum#1": "open: retail's grid checksum word (RW 0xAD50B0): written as 0, a load reads and ignores it as retail does",
+ "GameLogic/Module/OCLUpdate.cpp::OCLUpdate::xfer::m_scheduledAt#1": "open: the logic frame the next creation was scheduled at"
 }

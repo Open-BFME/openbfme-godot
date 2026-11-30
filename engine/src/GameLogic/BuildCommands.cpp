@@ -337,7 +337,7 @@ bool BuildCommands::selfRepair(GameLogic &logic, const GameMessage &m)
 		++m_stats.rejected;
 		return false;
 	}
-	if (logic.edition() != GameEdition::RotWK201)
+	if (!GettingBuiltBehavior::selfRepairVerified(logic))
 	{
 		refuse(m, "self-repair is verified only for RotWK 2.01");
 		return true;
