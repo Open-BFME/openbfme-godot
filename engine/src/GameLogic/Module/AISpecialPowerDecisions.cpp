@@ -634,8 +634,8 @@ bool assistTimerReady(GameLogic &logic, const Player &player)
 // ftol2(LOGICFRAMES_PER_SECOND (RW 0xD9F608, 5) * 15.0 (RW 0xBDC6CC)) and * 30.0 (RW 0xBDAE54): 75 and 150 frames, i.e. 15 and 30 seconds of logic
 // frames. They sit in the static-initialiser table 0xD8AB90 .. (with the list's own constructor RW 0xBCA446 at 0xD8ABB0), so they hold before the first
 // game: 75 / 150 here (INFERENCE on the table: its walker was not resolved; the values and their arithmetic are RW's).
-constexpr int kArmyBreakerDelayLo = (int)(LOGICFRAMES_PER_SECOND * 15.0); // RW 0xBCA418
-constexpr int kArmyBreakerDelayHi = (int)(LOGICFRAMES_PER_SECOND * 30.0); // RW 0xBCA42F
+constexpr int kArmyBreakerDelayLo = LOGICFRAMES_PER_SECOND * 15; // RW 0xBCA418: ftol2(5 * 15.0) is exact, so integer arithmetic gives the same 75
+constexpr int kArmyBreakerDelayHi = LOGICFRAMES_PER_SECOND * 30; // RW 0xBCA42F: 150
 
 bool armyBreakerPlayerFree(GameLogic &logic, const Player &player)
 {
@@ -1397,7 +1397,7 @@ bool AISpecialPowerUpdate::decideArmyBreaker(Object &obj)
 	return false;
 }
 
-// ---- CITADEL (lane RAI-POW-2, community fork issue 234) -------------------------------------------------------------------------------------------------------------------------------
+// ---- CITADEL (lane RAI-POW-2, community #234) -------------------------------------------------------------------------------------------------------------------------------
 
 bool AISpecialPowerUpdate::decideCitadel(Object &obj)
 {

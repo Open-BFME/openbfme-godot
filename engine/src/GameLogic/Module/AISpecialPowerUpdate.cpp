@@ -251,12 +251,13 @@ void AISpecialPowerUpdate::init()
 				m_decision = std::make_unique<AISpecialPowerDecision>();
 				m_decision->type = m_data->m_specialPowerAIType;
 				m_decision->kind = k;
-				if (m_decision->type == AISP_SPELLBOOK_ARMY_BREAKER && obj->logic().getFrame() > 1 &&
+				if (m_decision->type == AISP_SPELLBOOK_ARMY_BREAKER && obj->logic().getFrame() <= 1 &&
 					!obj->logic().skirmishAI().armyBreakerTimers().empty())
 				{
-					// RW 0x9E91EA (the ARMY_BREAKER decision class's constructor, after its base RW 0xA01C6B): with the game frame (RW 0xDE412C ->
-					// + 0x40) above 1 the taken-player list RW 0xDEC168 / 0xDEC16C is emptied (`cmp dword ptr [eax + 0x40], 1; ja` at RW 0x9E91FD,
-					// then the vector's erase RW 0x8643F8 at RW 0x9E9219); frame 0 or 1 leaves it alone
+					// RW 0x9E91EA (the ARMY_BREAKER decision class's constructor, after its base RW 0xA01C6B): `cmp dword ptr [eax + 0x40], 1;
+					// ja 0x9E921E` (RW 0x9E91FD / 0x9E9201) jumps over the erase to the return, so the taken-player list RW 0xDEC168 / 0xDEC16C is
+					// emptied (the vector's erase RW 0x8643F8 at RW 0x9E9219) only while the game frame (RW 0xDE412C -> + 0x40) is 0 or 1: the
+					// casters made with the map; a caster made later leaves the list alone
 					obj->logic().skirmishAI().armyBreakerTimers().clear();
 				}
 				// the constructor's argument (RW 0x992724: 0x9E95F1(2) for DOMINATE_TROLL, 0x9E983E(0 / 1) for DOMINATE_ENEMY / TAME_THE_BEAST)
