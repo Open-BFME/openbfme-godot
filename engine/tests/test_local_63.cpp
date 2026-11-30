@@ -38,6 +38,7 @@
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 #include "Libraries/WWVegas/WW3D2/hanim.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <set>
@@ -265,6 +266,11 @@ TEST_CASE("LOCAL-63 synthetic: Dozer completion holds PARTIALLY_CONSTRUCTED and 
 		CHECK(unpack->testModelCondition(active));
 		CHECK(unpackDraw.syncFromObject(*unpack) == "L63_BLD");
 	}
+
+	// the poll that keeps the lease is the port's inference (S-6015): it is reported
+	const auto rep = w.logic->report();
+	const auto &stops = rep.stops;
+	CHECK(std::find(stops.begin(), stops.end(), std::string(GettingBuiltBehavior::castleLeaseStopLine())) != stops.end());
 
 	// Expiry happens on frame F + 5 (LOGICFRAMES_PER_SECOND elapsed).
 	w.logic->runLogicFrame();

@@ -264,8 +264,9 @@ bool GettingBuiltBehavior::canRebuild() const
 	}
 	else
 	{
-		const GameLogicSettings &settings = getObject()->logic().settings();
-		if (!settings.repairDamageDelayLoaded)
+		const GameLogic &logic = getObject()->logic();
+		const GameLogicSettings &settings = logic.settings();
+		if (!settings.repairDamageDelayLoaded && !selfRepairVerified(logic))
 		{
 			throw std::runtime_error("GettingBuiltBehavior::canRebuild: TimeAfterDamageUntilRepairAllowed was not loaded");
 		}
@@ -277,6 +278,11 @@ bool GettingBuiltBehavior::canRebuild() const
 		if (SimMath::divf32(body->getHealth(), body->getMaxHealth()) >= 1.0f) { return false; } // body vslot 0x14, the health fraction
 	}
 	return !castleBlocks();
+}
+
+bool GettingBuiltBehavior::selfRepairVerified(const GameLogic &logic)
+{
+	return logic.edition() == GameEdition::RotWK201;
 }
 
 float GettingBuiltBehavior::neighborhoodRebuildCost(const Player &player) const
@@ -655,6 +661,12 @@ void GettingBuiltBehavior::spawnWorkerOrStart(bool force)
 	m_checkCompletion = true;
 }
 
+const char *GettingBuiltBehavior::castleLeaseStopLine()
+{
+	return "[S-6015] GettingBuiltBehavior::checkCompletion keeps PARTIALLY_CONSTRUCTED / ACTIVELY_BEING_CONSTRUCTED while the SMCHelper lease of a CastleBehavior "
+	       "structure's completion runs (inference: retail clears both unconditionally, RW 0x857CFA .. 0x857D3F)";
+}
+
 // RW 0x857BDA
 void GettingBuiltBehavior::checkCompletion()
 {
@@ -703,11 +715,19 @@ void GettingBuiltBehavior::checkCompletion()
 			const SMCHelper *smc = !m_constructing ? dynamic_cast<const SMCHelper *>(obj->findModule("SMCHelper")) : nullptr;
 			const int activeBit = Construction::modelConditionIndex("ACTIVELY_BEING_CONSTRUCTED");
 			const int partialBit = Construction::modelConditionIndex("PARTIALLY_CONSTRUCTED");
-			if (!smc || !smc->hasSpecialModelConditionState(activeBit))
+			// INFERENCE (S-6015): retail clears both flags here unconditionally (RW 0x857CFA .. 0x857D3F: Object + 0x114 bits 5 / 4, each followed by
+			// RW 0x68B53C); the SMCHelper test is this port's, so the lease set by the completion above outlives this poll.
+			const bool keepActive = smc && smc->hasSpecialModelConditionState(activeBit);
+			const bool keepPartial = smc && smc->hasSpecialModelConditionState(partialBit);
+			if (keepActive || keepPartial)
+			{
+				logic.noteStop(castleLeaseStopLine());
+			}
+			if (!keepActive)
 			{
 				obj->setModelConditionState(activeBit, false);
 			}
-			if (!smc || !smc->hasSpecialModelConditionState(partialBit))
+			if (!keepPartial)
 			{
 				obj->setModelConditionState(partialBit, false);
 			}
