@@ -490,6 +490,7 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 	// a game that never asked for an enemy keeps version 5's bytes
 	// version 7 (lane RAI-SMALL): the groups' task vectors (RW 0x8EDB2C), written only when some group holds a task. Retail's group task list is never
 	// filled by the AI code, so a live game keeps version 5 or 6; a version 5 / 6 snapshot has no tasks
+	bool armyBreaker = x.isLoading();
 	bool enemyCache = x.isLoading();
 	bool hasTasks = x.isLoading();
 	for (const std::unique_ptr<AISkirmishGroup> &g : m_groups)
@@ -506,8 +507,10 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 			}
 		}
 	}
+	// lane PORT-196: the ARMY_BREAKER list needs version 8 (a game whose AI never took ARMY_BREAKER keeps its older version and bytes)
+	armyBreaker = armyBreaker || !m_armyBreakerTimers.empty();
 	// a task list needs the enemy-cache fields too: version 7 always carries version 6's bytes
-	const int written = hasTasks ? 7 : (enemyCache ? 6 : 5);
+	const int written = armyBreaker ? 8 : (hasTasks ? 7 : (enemyCache ? 6 : 5));
 	XferVersion v{ 3, (std::uint8_t)written };
 	x.xferVersion(v);
 	const bool loading = x.isLoading();
@@ -530,6 +533,17 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 	{
 		x.xferInt(&t.first);
 		AIXfer::uns(x, t.second);
+	}
+	// version 8 (lane PORT-196): the ARMY_BREAKER taken-player timer list (RW 0xDEC168 / 0xDEC16C), one 8-byte { player index, free-again frame } entry
+	// per casting player (RW 0x9E9222). The delay bounds are RW's constants (RW 0xBCA418 / 0xBCA42F), not state.
+	if (v.current >= 8)
+	{
+		x.xferVectorSize(m_armyBreakerTimers, 8);
+		for (auto &t : m_armyBreakerTimers)
+		{
+			x.xferInt(&t.first);
+			AIXfer::uns(x, t.second);
+		}
 	}
 	// the data the AI decides from is the game's (the START's identity): its hash must be the saved one
 	bool hasStore = m_store != nullptr;
@@ -756,6 +770,10 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 			}
 		}
 	}
+	if (loading && v.current < 8)
+	{
+		m_armyBreakerTimers.clear(); // a snapshot of before the lane has no list
+	}
 	AIXfer::strings(x, m_errors);
 	for (unsigned long long *c : { &m_counters.managerUpdates, &m_counters.gatedUpdates, &m_counters.playerInfoUpdates, &m_counters.groupUpdates,
 			 &m_counters.sharedBrainUpdates, &m_counters.aiUpdates, &m_counters.aiPlayerUpdates, &m_counters.brainUpdates, &m_counters.disabledSkips,
@@ -872,6 +890,16 @@ void SkirmishAIManager::checkLoaded() const
 		if (!assisted.insert(t.first).second)
 		{
 			throw XferException("skirmish ai: player " + std::to_string(t.first) + " has two spell book assist timers");
+		}
+	}
+	// lane PORT-196: the ARMY_BREAKER timers, one per casting player of the game (RW 0x9E9222 appends a player once, RW 0x9E9267)
+	std::set<int> broken;
+	for (const auto &t : m_armyBreakerTimers)
+	{
+		player(t.first, "skirmish ai: the player of an ARMY_BREAKER timer");
+		if (!broken.insert(t.first).second)
+		{
+			throw XferException("skirmish ai: player " + std::to_string(t.first) + " has two ARMY_BREAKER timers");
 		}
 	}
 	// objects the AI keeps up to date with the object events (RW 0x6A9D9C / 0x6A99CB): a request's producer, the free dozers, the dozer and unit
@@ -1139,6 +1167,7 @@ void SkirmishAIManager::xfer(Xfer &x)
 	m_attackedAtIds = loaded.m_attackedAtIds;
 	m_expansionHeuristicFrames = loaded.m_expansionHeuristicFrames;
 	m_assistTimers = std::move(loaded.m_assistTimers);
+	m_armyBreakerTimers = std::move(loaded.m_armyBreakerTimers);
 	m_groups = std::move(loaded.m_groups);
 	m_infoPlayers = std::move(loaded.m_infoPlayers);
 	m_captureFlags = std::move(loaded.m_captureFlags);
