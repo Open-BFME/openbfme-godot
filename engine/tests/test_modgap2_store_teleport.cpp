@@ -11,6 +11,7 @@
 #include "GameLogic/Object/PartitionManager.h"
 
 #include <cmath>
+#include <string>
 
 namespace
 {
@@ -54,6 +55,13 @@ float distance2D(const Coord3D &a, const Coord3D &b)
 {
 	return std::hypot(a.x - b.x, a.y - b.y);
 }
+
+bool notedTeleportStop(TeleportWorld &w)
+{
+	for (const auto &line : w.logic->report().stops)
+		if (line == TeleportToCasterSpecialPower::stopLine()) return true;
+	return false;
+}
 } // namespace
 
 TEST_CASE("modgap2 teleport: the stored units teleport to the target point and the list clears (RW 0x8D1B2D, 0x8D1E93)")
@@ -80,6 +88,8 @@ TEST_CASE("modgap2 teleport: the stored units teleport to the target point and t
 	CHECK(distance2D(*a->getPosition(), there) <= 60.0f); // tolerance: findPositionAround's ring is MinDestinationRadius .. MaxDestinationRadius
 	CHECK(distance2D(*b->getPosition(), there) <= 60.0f); // tolerance: findPositionAround's ring is MinDestinationRadius .. MaxDestinationRadius
 	CHECK(distance2D(*caster->getPosition(), here) == 0.0f); // the caster stays
+	CHECK(notedTeleportStop(w)); // S-6003: TargetFX and TriggerFX are logged as object FX
+	CHECK(std::string(TeleportToCasterSpecialPower::stopLine()).rfind("[S-6003] ", 0) == 0);
 }
 
 TEST_CASE("modgap2 teleport: without a list the allies around the target come to the caster (RW 0x8D1B3F .. 0x8D1D0A)")
@@ -99,6 +109,7 @@ TEST_CASE("modgap2 teleport: without a list the allies around the target come to
 	CHECK(distance2D(*ally->getPosition(), *caster->getPosition()) <= 60.0f); // tolerance: findPositionAround's ring is MinDestinationRadius .. MaxDestinationRadius
 	CHECK(distance2D(*enemy->getPosition(), enemyPos) == 0.0f);
 	CHECK(distance2D(*far->getPosition(), farPos) == 0.0f);
+	CHECK(notedTeleportStop(w)); // S-6003 on the no-list path too (RW 0x8D1D42)
 }
 
 TEST_CASE("modgap2 teleport xfer: v2 round-trip, v1 UnportedUpdateModule compatibility, and v3 rejection")
