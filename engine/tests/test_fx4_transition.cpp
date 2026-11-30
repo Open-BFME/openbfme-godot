@@ -16,6 +16,7 @@
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/TransitionDamageFX.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -450,6 +451,62 @@ TEST_CASE("fx4 save: the last damage record's type round-trips in ActiveBody's x
 	CHECK(type == DAMAGE_UNDEFINED);
 	REQUIRE(bc->lastDamageRecordNoEffect(noEffect));
 	CHECK_FALSE(noEffect);
+}
+
+// MERGEQ-73 (PR #387 follow-up): the version 3 bytes below were written by the real version 3 writer (ActiveBody::xfer at archive 32b25f2f26, before #387)
+// for a TdfxProbe body after one 10-point DAMAGE_WATER hit at frame 1, exactly as this test makes `a`; a no-effect record round-trips in version 4.
+TEST_CASE("fx4 save: a real version 3 ActiveBody payload loads over a body whose no-effect flag is set; a no-effect record round-trips (version 4)")
+{
+	static const std::uint8_t kV3[] = {
+		0x03, 0x01, 0x01, 0x01, 0x00, 0x00, 0xB4, 0x42, 0x00, 0x00, 0xC8, 0x42, 0x00, 0x00, 0xC8, 0x42, 0x00, 0x00, 0x00, 0x80, 0xBF, 0x00, 0x00, 0xC8, 0x42, 0x00,
+		0x00, 0x40, 0x3F, 0x00, 0x00, 0x00, 0x3F, 0x00, 0x00, 0x80, 0x3F, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	};
+	FxWorld w;
+	Object *a = w.unit("TdfxProbe", 'B', 400, 300);
+	Object *b = w.unit("TdfxProbe", 'B', 420, 300);
+	REQUIRE(a != nullptr);
+	REQUIRE(b != nullptr);
+	w.frames(1);
+	DamageInfo water = hit(10.0f, DAMAGE_WATER);
+	water.m_output.m_noEffect = true;
+	a->attemptDamage(water);
+	ActiveBody *ba = dynamic_cast<ActiveBody *>(a->getBodyModule());
+	ActiveBody *bb = dynamic_cast<ActiveBody *>(b->getBodyModule());
+	REQUIRE(ba != nullptr);
+	REQUIRE(bb != nullptr);
+	bool noEffect = false;
+	REQUIRE(ba->lastDamageRecordNoEffect(noEffect));
+	REQUIRE(noEffect);
+	XferSave saved;
+	ba->xfer(saved);
+	REQUIRE(saved.data().size() == sizeof kV3 + 1); // version 4 = version 3's layout + the no-effect byte
+	CHECK(saved.data()[0] == 4);
+	CHECK(saved.data().back() == 1);
+	XferLoad load(saved.data());
+	bb->xfer(load);
+	REQUIRE(load.atEnd());
+	noEffect = false;
+	REQUIRE(bb->lastDamageRecordNoEffect(noEffect));
+	CHECK(noEffect);
+	XferSave again;
+	bb->xfer(again);
+	CHECK(again.data() == saved.data());
+	// the legacy payload over `a` (flag set): it loads to the end, keeps the record's type and clears the flag
+	XferLoad old(kV3, sizeof kV3);
+	ba->xfer(old);
+	REQUIRE(old.atEnd());
+	int type = -1;
+	REQUIRE(ba->lastDamageRecordType(type));
+	CHECK(type == DAMAGE_WATER);
+	noEffect = true;
+	REQUIRE(ba->lastDamageRecordNoEffect(noEffect));
+	CHECK_FALSE(noEffect);
+	XferSave resaved;
+	ba->xfer(resaved);
+	REQUIRE(resaved.data().size() == sizeof kV3 + 1);
+	CHECK(std::equal(resaved.data().begin() + 1, resaved.data().end() - 1, kV3 + 1)); // the same fields, now written as version 4
 }
 
 TEST_CASE("fx4 shake: W3DView::shake (RW 0x486D86) adds the type's intensity with the distance falloff, caps it and ignores far epicenters")
