@@ -964,7 +964,10 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 	// infantry, cavalry or a faction structure, RW 0x8C4294 .. 0x8C42F5, moves who the AIs treat as their attacker; #527 and #389 keep it): seed 7 is open at
 	// 9000 (the Men's defeat at 7083 before; at 9000 the Men hold 5 structures and 3 units, Mordor 36 structures and 21 units), seeds 2 (4431) and 1234
 	// (8724) keep theirs. Engine pins, not retail values.
-	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, 0, 4431 }, Game{ "FactionMen", "FactionMordor", 7u, -1, -1 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 8724 } })
+	// pin: merge queue q74 (measured once on the merged tree and at each merge point; #395's area damage shape, RW 0x90DF35 .. 0x90DF77, a 3D sphere or the
+	// geometry overlap instead of the 2D circle, changes who a splash hits; #391 .. #394 keep the games): seed 1234 is open at 9000 (Mordor's defeat at 8724
+	// before), seeds 2 (4431) and 7 (open) keep theirs. Engine pins, not retail values.
+	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, 0, 4431 }, Game{ "FactionMen", "FactionMordor", 7u, -1, -1 }, Game{ "FactionMordor", "FactionMen", 1234u, -1, -1 } })
 	{
 		INFO(g.a << " vs " << g.b << " seed " << g.seed);
 		VersusRun run;

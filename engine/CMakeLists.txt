@@ -194,7 +194,11 @@ include(cmake/Port166.cmake) # PORT-166: the ordered slot lock survives the shot
 include(cmake/Port302.cmake) # retail 2.01 InactiveBody armor flags and damage
 include(cmake/Port226.cmake) # OPENBFME_PORT226_TESTS: the idle state's stance countdown
 include(cmake/Port212.cmake) # PORT-212: a plot's construction applies no MaxSimultaneousOfType (OPENBFME_PORT212_TESTS)
+include(cmake/Port196.cmake) # PORT-196: the AI spell book's ARMY_BREAKER decision (issue 463; OPENBFME_PORT196_TESTS)
+include(cmake/Port242.cmake) # PORT-242: SpecialPowerModule RequirementsFilterStrategic (fork issue 566; OPENBFME_PORT242_TESTS)
+include(cmake/Port37.cmake) # PORT-37: DamageNugget/CylinderAOE, the area shape (issue #122; OPENBFME_PORT37_TESTS)
 include(cmake/Port54.cmake) # OPENBFME_PORT54_TESTS (lane PORT-54)
+include(cmake/Port114.cmake) # PORT-114: GameData WeaponBonus, the global weapon bonus set (issue #298; OPENBFME_PORT114_TESTS)
 include(cmake/Port8.cmake) # PORT-8: PhysicsBehavior/OrientToFlightPath (OPENBFME_PORT8_TESTS)
 include(cmake/Port11.cmake) # PORT-11: SlavedUpdate/StayOnSameLayerAsMaster (OPENBFME_PORT11_TESTS)
 include(cmake/Port12.cmake) # PORT-12: BuildAssistant edge margin / SupplyBuildBorder (issue #67; OPENBFME_PORT12_TESTS)
@@ -800,6 +804,8 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT166_TESTS}
     ${OPENBFME_PORT226_TESTS}
     ${OPENBFME_PORT212_TESTS}
+    ${OPENBFME_PORT196_TESTS}
+    ${OPENBFME_PORT242_TESTS}
     ${OPENBFME_PORT54_TESTS}
     ${OPENBFME_PORT4_TESTS}
     ${OPENBFME_PORT8_TESTS}
@@ -811,7 +817,9 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT18_TESTS}
     ${OPENBFME_PORT20_TESTS}
     ${OPENBFME_PORT22_TESTS}
+    ${OPENBFME_PORT37_TESTS}
     ${OPENBFME_PORT24_TESTS}
+    ${OPENBFME_PORT114_TESTS}
     ${OPENBFME_PORT1_TESTS}
     ${OPENBFME_PORT6_TESTS}
     ${OPENBFME_EVACUATEDAMAGE_TESTS}

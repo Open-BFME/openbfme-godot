@@ -89,6 +89,7 @@ class ThingFactory;
 class ThingTemplate;
 class UpdateModule;
 class ObjectWeapons; // lane PERF-WS
+class WeaponBonusSet; // PORT-114: GameData WeaponBonus (GameLogic/Weapon.h)
 class TerrainLogic;
 class UpgradeTypeTable;
 class UpgradeTemplate;
@@ -390,6 +391,9 @@ struct GameLogicSettings
 	bool useBehindBuildingMarker = true;
 	unsigned defaultOcclusionDelay = 15;
 	float occludedColorLuminanceScale = 0.5f;
+	// PORT-114 (fork issue 298): GameData's global WeaponBonus set (row RW 0xC004D0, parser RW 0x6CB559, GlobalData + 0xAD0).
+	std::shared_ptr<WeaponBonusSet> globalWeaponBonusSet;
+	bool weaponBonusLoaded = false;
 	unsigned initialCredits[5] = { 0, 0, 0, 0, 0 };  ///< MultiplayerSettings InitialCreditsVeryLow .. VeryHigh: the lobby's money choices
 	// lane CHAT-1: MultiplayerSettings MaxBeaconsPerPlayer (+ 0x18): a player's beacons at most (retail multiplayer.ini: 3). INFERENCE: the default is ZH's
 	// MultiplayerSettings constructor value (RotWK's constructor was not read). Not hashed (crc below): data every peer of a game reads alike (the profile)
