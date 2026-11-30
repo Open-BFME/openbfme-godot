@@ -1181,7 +1181,10 @@ TEST_CASE("save4c coverage (review r2): units attacking, moving, guarding, hunti
 		return ai->world().pathfinder().clientSafeQuickDoesPathExist(ai->locomotorInfo(), &from, &to);
 	};
 	Object *mover = firstOf(playerIds[1], [&](Object *o) { return takes(o, 0) && reachableMover(o); });
-	Object *guard = firstOf(playerIds[2], [&](Object *o) { return takes(o, 0); });
+	// merge queue q72b (#493's porters deliver upgrades, so the AIs' game at frame 2700 moves): the third player's first unit is a Lorien archer horde in an AI
+	// team, whose team move (CMD_FROM_AI) replaces the guard order within the frame; as for the hunter, a unit outside the AI teams guards first
+	Object *guard = firstOf(playerIds[2], [&](Object *o) { return takes(o, 0) && !inAITeam(o); });
+	guard = guard ? guard : firstOf(playerIds[2], [&](Object *o) { return takes(o, 0); });
 	auto huntable = [&](Object *o) { return armed(o) && takes(o, 0x12) && GarrisonRules::isMobile(*o) && hasPrey(o) && keepsHunt.count(o->getID()) == 1; }; // RW 0x66450F's test
 	Object *hunter = firstOf(playerIds[3], [&](Object *o) { return huntable(o) && !inAITeam(o); });
 	hunter = hunter ? hunter : firstOf(playerIds[3], huntable);
