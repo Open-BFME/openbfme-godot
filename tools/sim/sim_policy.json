@@ -647,7 +647,7 @@
   },
   {
    "glob": "src/GameClient/DrawableLight.cpp",
-   "reason": "lane LOCAL-28 (#331): W3DLightDraw's drawable side (the flicker / pulse step by render time, RW 0x4CE930; the bone position an AttachToBoneInAnotherModule light follows, RW 0x672B5B): reads the draw frames and the drawable's transform, writes only the client light pool, never simulation state"
+   "reason": "lane LOCAL-28 (#331): W3DLightDraw's drawable side (the module's draw on the 30 Hz client step, RW 0x4CF2B5, and its hiding, RW 0x4CF29D; the bone position of Drawable::getBonePosition, RW 0x672B5B): reads the draw frames, the drawable's transform and hidden state, writes only the client light pool, never simulation state"
   },
   {
    "glob": "src/GameClient/DrawablePhysics.cpp",
