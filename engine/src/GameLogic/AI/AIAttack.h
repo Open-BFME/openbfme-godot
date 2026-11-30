@@ -124,7 +124,9 @@ public:
 		MADE_MELEE = 2,
 		MADE_HORDE_MELEE = 3,
 		MADE_HORDE_RANGED = 4,
-		MADE_BFME1_CHARGING = 5
+		// Wire kind 5 is edition-specific: preserve both pre-integration layouts.
+		MADE_CHARGE = 5, // RW kind 8 (RW 0x74D02A), AIAttackCharge.h
+		MADE_BFME1_CHARGING = MADE_CHARGE
 	};
 
 private:

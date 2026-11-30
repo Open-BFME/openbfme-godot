@@ -2,6 +2,7 @@
 // See GameLogic/AI/AIAttack.h for the target facts and the donors.
 
 #include "GameLogic/AI/AIAttack.h"
+#include "GameLogic/AI/AIAttackCharge.h"
 #include "GameLogic/AI/AIAttackMelee.h"
 #include "GameLogic/AI/AIEmotionStates.h"
 #include "GameLogic/AI/TurretAI.h"
@@ -224,9 +225,16 @@ std::unique_ptr<AIStateMachine> AIAttackState::createAttackMachine()
 		}
 	}
 	// BFME1 0x1846D7: CanFireWhileCharging chooses kind 6 before melee.
-	if(owner().getTemplate()->bfme1Data()){
+	if(AIEditionRules::forObject(owner()).bfme1){
 		const auto *w=owner().getWeapons();const auto *cur=w?w->currentWeapon():nullptr;
 		if(cur && cur->getTemplate() && cur->getTemplate()->m_canFireWhileCharging){m_machineMade=MADE_BFME1_CHARGING;return makeBfme1ChargeMachine(a);}
+	}
+	// Attack kind 8 of RW 0x74CED6 (RW 0x74D01B .. 0x74D02A: CanFireWhileCharging) makes the charge machine RW 0x74523F (AIAttackCharge.cpp)
+	else if (AttackUsesChargeMachine(owner()))
+	{
+		m_meleeMachine = false;
+		m_machineMade = MADE_CHARGE;
+		return makeChargeAttackMachine(a);
 	}
 	// lane PHYS-1: attack kind 2 of RW 0x74CED6 makes the melee machine RW 0x744B71 (AIAttackMelee.cpp); the weapon is already chosen
 	m_meleeMachine = AttackUsesMeleeMachine(owner(), m_isAttackingObject ? machine().goalObject() : nullptr, m_isAttackingObject);

@@ -21,6 +21,7 @@
 #include "GameLogic/Module/CastleModules.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/AI/AIAttackCharge.h"
 #include "GameLogic/Module/StructureModules.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Object/Object.h"
@@ -2313,10 +2314,14 @@ TEST_CASE("bfme1 ai: charging weapons select the native machine and fire at the 
  o->getWeapons()->loadExtraWeapon(*o->getWeapons()->currentWeapon());CHECK(ai->aiAttackObject(victim,CMD_FROM_PLAYER));
  auto *attack=dynamic_cast<AIAttackState*>(ai->stateMachine().currentState());REQUIRE(attack);REQUIRE(attack->attackMachine());
  CHECK(attack->attackMachine()->name()=="AttackFireWhileChargingMachine");
+ CHECK(dynamic_cast<AIChargeTargetState *>(attack->attackMachine()->currentState()) == nullptr); // native kind 5 uses its own graph
  attack->attackMachine()->updateStateMachine();CHECK(o->testModelCondition(CombatNames::modelCondition("CHARGING"))==triggers);
  if(!triggers){CHECK(attack->attackMachine()->goalObjectID()==victim->getID());ai->aiIdle(CMD_FROM_PLAYER);return;}
  CHECK(attack->attackMachine()->goalObjectID()==INVALID_ID);CHECK(ai->mover().requestedDestination().x==through.x);CHECK(ai->mover().requestedDestination().y==through.y);
  XferSave save;ai->xferAIState(save);StateHasher before;ai->crc(before);XferLoad load(save.data());ai->xferAIState(load);StateHasher after;ai->crc(after);CHECK(before.value()==after.value());
+ attack=dynamic_cast<AIAttackState *>(ai->stateMachine().currentState());REQUIRE(attack);REQUIRE(attack->attackMachine());
+ CHECK(dynamic_cast<AIChargeTargetState *>(attack->attackMachine()->currentState()) == nullptr);
+ XferSave again;ai->xferAIState(again);CHECK(again.data()==save.data());
  ai->aiIdle(CMD_FROM_PLAYER);CHECK_FALSE(o->testModelCondition(CombatNames::modelCondition("CHARGING")));
 }
 
@@ -2680,4 +2685,18 @@ TEST_CASE("bfme1 ai: client bones and released physics riders use the final pres
 	RenderInterpolation::slerpBasis(boneBasis,ordinaryBasis,0.5f,blended);
 	for(int i=0;i<9;++i) CHECK(releasedBasis[i] == blended[i]);
 	CHECK(std::memcmp(&stepped,rider.locoInfo(),sizeof(stepped)) == 0);
+}
+
+TEST_CASE("bfme1 ai: a native scripted repair reports its missing queue instead of accepting shared work")
+{
+ movetest::MoveWorld f(100,100,"ChildObject NativeRepairTarget Walker\n KindOf = STRUCTURE\n Body = ActiveBody Body\n MaxHealth = 100\n End\nEnd\n",true);
+ f.logic->skirmishAI().useBfme1();
+ Player *p=f.players.findPlayerWithName("Alice");REQUIRE(p);p->setPlayerType(PLAYER_COMPUTER,false);
+ Object *target=f.spawn("NativeRepairTarget",300,300,0,f.teamOf("Alice"));REQUIRE(target);
+ DamageInfo damage;damage.m_input.m_damageType=DAMAGE_UNRESISTABLE;damage.m_input.m_amount=50;target->attemptDamage(damage);
+ REQUIRE(target->getBodyModule()->getDamageState()!=BODY_PRISTINE);
+ StateHasher before;p->crc(before);
+ p->repairStructure(*f.logic,target->getID());
+ StateHasher after;p->crc(after);CHECK(after.value()==before.value());
+ CHECK(f.logic->notedStopHits().count("[S-5017] BFME1 PLAYER_REPAIR_NAMED_STRUCTURE: native repair queue and dozer dispatch remain unported")==1);
 }

@@ -8,9 +8,11 @@
 // AIStateMachine::xfer (its states' ids must agree).
 
 #include "GameLogic/AI/AIAttack.h"
+#include "GameLogic/AI/AIAttackCharge.h"
 
 #include "GameLogic/AI/AIAttackMelee.h"
 #include "GameLogic/AI/AIXfer.h"
+#include "GameLogic/AI/AIEditionRules.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Object/Object.h"
 
@@ -46,9 +48,6 @@ void AIAttackState::xfer(Xfer &x)
 	case MADE_GENERIC:
 		loaded = makeGenericAttackMachine();
 		break;
-	case MADE_BFME1_CHARGING:
-		loaded=makeBfme1ChargeMachine(ai());
-		break;
 	case MADE_MELEE:
 		loaded = makeMeleeAttackMachine(ai(), this);
 		break;
@@ -59,6 +58,10 @@ void AIAttackState::xfer(Xfer &x)
 		{
 			throw XferException("ai attack: a horde attack machine saved for an AI that makes none");
 		}
+		break;
+	case MADE_CHARGE:
+		// Kind 5 already existed in both edition layouts; its owner determines the state graph.
+		loaded = AIEditionRules::forObject(owner()).bfme1 ? makeBfme1ChargeMachine(ai()) : makeChargeAttackMachine(ai());
 		break;
 	default:
 		throw XferException("ai attack: an attack machine of kind " + std::to_string(made) + " (0 .. 5)");

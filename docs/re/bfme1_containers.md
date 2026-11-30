@@ -641,3 +641,10 @@ PR validation preserves AOD inherited death-filter fields from native table
 0x002284A0`). They remain typed data; AOD death-filter execution is an explicit,
 regression-pinned S-5017 stop. The field census no longer lists the three
 horde rows now accepted by the native variant as gaps.
+
+Charge integration retains OpenBFME attack-machine kind 5 in both editions: the
+BFME1 factory (0x1846D7) and shared factory (RW 0x74D02A) construct different
+state graphs. Snapshot loading selects that graph through the owner edition,
+without renumbering either prior layout. Shared Player bridge-repair queues
+are not consumed by the native AI; `PLAYER_REPAIR_NAMED_STRUCTURE` reports
+S-5017 before queuing native work. Native repair/dozer behavior remains unported.
