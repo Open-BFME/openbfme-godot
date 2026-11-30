@@ -46,12 +46,13 @@ void parseName(INI *ini, void *, void *store, const void *)
 	*static_cast<std::string *>(store) = AsciiStringUtil::compareNoCase(value, "None") == 0 ? std::string() : value;
 }
 #define GIVE_OFF(m) (int)offsetof(Data, m)
-// RW 0xC67AE8: RotWK 2.01's table has SpawnOutFX (+ 0xE0, parser RW 0x73A302), FadeOutSpeed (+ 0xE4, parser
-// RW 0x42ED00) and DeliverUpgrade (+ 0xE8, parser RW 0x42E558) only. GiveUpgradeEffect is a BFME1/BFME2 field (the
-// editions' table); the game parses it nowhere, so the value a mod writes is dead there — here it is parsed only so the
-// loader accepts the blocks, and nothing reads m_giveFX.
+// RW 0xC67AD8: RotWK 2.01's table is GiveUpgradeEffect (+ 0xDC, the FX-list parser RW 0x73A302), SpawnOutFX (+ 0xE0,
+// RW 0x73A302), FadeOutSpeed (+ 0xE4, parser RW 0x42ED00) and DeliverUpgrade (+ 0xE8, parser RW 0x42E558); BFME2 1.06's
+// table has the GiveUpgradeEffect row too (BFME2 0xC511A0, + 0xD4). RotWK parses the field but nothing reads it: the data
+// constructor clears + 0xDC (RW 0x89FC7E) and the module's code (RW 0x89F800 .. 0x8A0900) reads + 0xE0, + 0xE4 and + 0xE8
+// only, so the value a map or mod writes is dead. Here it is parsed as retail does and nothing reads m_giveFX.
 const FieldParse kFields[] = {
-	{ "GiveUpgradeEffect", parseName, nullptr, GIVE_OFF(m_giveFX) }, // no reader: not a RotWK 2.01 field
+	{ "GiveUpgradeEffect", parseName, nullptr, GIVE_OFF(m_giveFX) }, // RW 0xC67AD8 row 0: parsed, no reader in RotWK 2.01
 	{ "SpawnOutFX", parseName, nullptr, GIVE_OFF(m_spawnFX) },
 	{ "FadeOutSpeed", INI::parseReal, nullptr, GIVE_OFF(m_fadeSpeed) },
 	{ "DeliverUpgrade", INI::parseBool, nullptr, GIVE_OFF(m_deliver) },
@@ -68,8 +69,8 @@ GiveUpgradeUpdate::GiveUpgradeUpdate(Thing *thing, const Data *data) : SpecialAb
 const char *GiveUpgradeUpdate::stopLine()
 {
 	return "[S-6011] GiveUpgradeUpdate: the search's filter chain (RW 0x89FF34's three partition functors RW 0xC0F374 / "
-		   "RW 0xC67A88 / RW 0xC10E20) is INFERENCE; GiveUpgradeEffect is not a field of this module in RotWK 2.01 "
-		   "(field table RW 0xC67AE8) and has no reader";
+		   "RW 0xC67A88 / RW 0xC10E20) is INFERENCE; GiveUpgradeEffect is parsed (field table RW 0xC67AD8, + 0xDC) "
+		   "but has no reader in RotWK 2.01";
 }
 
 const UpgradeTemplate *GiveUpgradeUpdate::upgrade() const
