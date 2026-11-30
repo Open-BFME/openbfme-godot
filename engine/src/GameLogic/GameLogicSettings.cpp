@@ -175,7 +175,7 @@ bool firstTokenIsEnd(const std::string &line)
 // `=` is a nested block of the block being read (AIData's SideInfo / SkirmishBuildList, with their own Structure / SkillSet sub blocks). Retail reads
 // these blocks token by token (ZH AI::parseSkirmishBuildList / BuildListInfo::parseStructure / AI::parseSideInfo through initFromINI; RotWK's AIData
 // field names at RW 0x81D3A4 SkirmishBuildList, 0x81D3B8 SideInfo, 0x81D738 .. 0x81D768 SkillSet5 .. 1): every sub block ends at its own End, and
-// the indentation means nothing (lane MODCOMPAT-1: retail writes `SkirmishBuildList Rohan` at column 0 with deeper Ends, which the old
+// the indentation means nothing (lane MODCOMPAT-1: Ennorath writes `SkirmishBuildList Rohan` at column 0 with deeper Ends, which the old
 // indentation rule read past the AIData block's own End). So the skip counts them: a line whose first token opens one of those sub blocks goes a
 // level deeper, an End goes a level up, and the block ends at the End of its own level.
 void noteUnapplied(INI *ini, void *instance, void *, const void *userData)
@@ -394,6 +394,14 @@ const FieldParse kAIDataFields[] = {
 	{ "MeleeApproachDist", parseNoting<INI::parseReal>, 0, (int)offsetof(BlockState, values.meleeApproachDist) },
 	{ "CastleSiegeStandBackDistance", parseNoting<INI::parseReal>, 0, (int)offsetof(BlockState, values.castleSiegeStandBackDistance) },
 	{ "HordesWaitForHordes", parseNoting<INI::parseBool>, 0, (int)offsetof(BlockState, values.hordesWaitForHordes) },
+	// ForceHordesToLowLOD (row RW 0xC1CE70, parseBool RW 0x42E558, AIData + 0xBB) and low-LOD trees (rows RW 0xC1CF50 UseLowLODTrees + 0xD8,
+	// RW 0xC1CF70..0xC1CF90 LowLodTreeName / NoGrab / NoHarvest + 0xDC..+0xE4 parseAsciiString, RW 0xC1CFA0 LowLodTreeScale + 0xE8 parseReal)
+	{ "ForceHordesToLowLOD", parseNoting<INI::parseBool>, 0, (int)offsetof(BlockState, values.forceHordesToLowLOD) },
+	{ "UseLowLODTrees", parseNoting<INI::parseBool>, 0, (int)offsetof(BlockState, values.useLowLODTrees) },
+	{ "LowLodTreeName", parseNoting<INI::parseAsciiString>, 0, (int)offsetof(BlockState, values.lowLodTreeName) },
+	{ "LowLodTreeNameNoGrab", parseNoting<INI::parseAsciiString>, 0, (int)offsetof(BlockState, values.lowLodTreeNameNoGrab) },
+	{ "LowLodTreeNameNoHarvest", parseNoting<INI::parseAsciiString>, 0, (int)offsetof(BlockState, values.lowLodTreeNameNoHarvest) },
+	{ "LowLodTreeScale", parseNoting<INI::parseReal>, 0, (int)offsetof(BlockState, values.lowLodTreeScale) },
 	{ nullptr, noteUnapplied, nullptr, 0 }
 };
 const FieldParse kMultiplayerFields[] = {
@@ -767,8 +775,12 @@ void GameLogicSettings::crc(StateHasher &h) const
 	h.addFloat(artilleryMaxFriendlyFire);
 	if (maxRecruitRadius != 400.0f)
 	{
-		h.addFloat(maxRecruitRadius); // lane PORT-40: retail 2.01 and retail set 400.0 (default\aidata.ini:32, the mod keeps it), so a game with
+		h.addFloat(maxRecruitRadius); // lane PORT-40: retail 2.01 and Ennorath set 400.0 (default\aidata.ini:32, the mod keeps it), so a game with
 		                             // that data is unchanged; a map.ini / mod AIData block with another value is hashed (as lane STEALTHFLY1 above)
+	}
+	if (!forceHordesToLowLOD)
+	{
+		h.addBool(forceHordesToLowLOD); // ctor RW 0x6FFDA5 and retail aidata.ini set true, so default games keep their settings hash
 	}
 	h.addU32((std::uint32_t)attackPriorityDefs.size());
 	for (const AttackPriorityDef &d : attackPriorityDefs)
@@ -835,8 +847,7 @@ void GameLogicSettings::crc(StateHasher &h) const
 		h.addString(b);
 	}
 	// PORT-114 (issue fork issue 298): the global WeaponBonus set changes every weapon's delay, range and damage (RW 0x6CA7AC), so it is a simulation input. Hashed
-	// only when data sets it: a game whose GameData has no WeaponBonus line (retail 2.01 gamedata.ini) keeps its old hash exactly
-	h.addBool(globalWeaponBonusSet != nullptr);
+	// only when data sets it: a GameData with no WeaponBonus line keeps its old hash exactly (retail 2.01 and BFME2 1.06 gamedata.ini both set nine rows)
 	if (globalWeaponBonusSet)
 	{
 		for (int c = 0; c < WEAPONBONUS_CONDITION_COUNT; ++c)
