@@ -5,13 +5,14 @@
 //
 // Target facts:
 //   RotWK 2.01:
-//     - parse table:            RW 0x00BE3638 / 0x00BDBB08
+//     - parse table:            RW 0x00BE3638 (the class name string is RW 0x00BDBB08)
 //     - friend_newModuleInstance: RW 0x004645EE
 //     - friend_newModuleData:     RW 0x00464626
 //     - ModuleData ctor:          RW 0x004CF515 (Radius 20.0f, Intensity 1.0f)
-//     - W3DLightDraw ctor:        RW 0x004CF121 (sets Ambient, Diffuse, Radius, FrameFade 0,0)
-//     - ~W3DLightDraw:            RW 0x004CF246 (disables light and releases ref)
-//     - doDrawModule:             RW 0x004CF2B5 (steps flicker/pulse, writes Intensity at +0xD0)
+//     - W3DLightDraw ctor:        RW 0x004CF121 (the phase Random_Float * 30, Ambient, Diffuse, Radius, FrameFade 0,0)
+//     - ~W3DLightDraw:            RW 0x004CF5B6 (disables light and releases ref)
+//     - setHidden:                RW 0x004CF29D (the light's setEnabled(!hidden))
+//     - doDrawModule:             RW 0x004CF2B5 (steps flicker/pulse in draws, writes Intensity at +0xD0, the light at the drawable)
 //     - reactToTransformChange:   RW 0x004CF5EE (reads AttachToBoneInAnotherModule +0x44, calls Drawable::0x672B5B)
 //     - light fields:             RW 0x004CF18E keeps Ambient (+0xD4) and Diffuse (+0xE0) apart; the light this module
 //                                 contributes is the diffuse one (Diffuse * Intensity, +0xD0). Retail's separate use of
@@ -32,6 +33,7 @@
 #include "W3DDrawTestUtil.h"
 #include "W3dSynth.h"
 
+#include "Common/GameCommon.h"
 #include "Common/GameEdition.h"
 #include "Common/Thing/ModuleFactory.h"
 #include "Common/Thing/Thing.h"
@@ -40,6 +42,7 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/FXLightCull.h"
 #include "GameClient/FXPlayback.h"
+#include "GameClient/SnowManager.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawModules.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawServices.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DLightDraw.h"
@@ -80,6 +83,28 @@ const char *const kAmbientOnlyObjectIni =
 	"    Ambient = R:50 G:100 B:200\n"
 	"    Diffuse = R:0 G:0 B:0\n"
 	"    Radius = 30.0\n"
+	"    Intensity = 1.5\n"
+	"  End\n"
+	"End\n";
+
+const char *const kSlowFlickerObjectIni =
+	"Object SlowFlickerObj\n"
+	"  KindOf = SELECTABLE\n"
+	"  Draw = W3DLightDraw ModuleTag_LightDraw\n"
+	"    Diffuse = R:255 G:255 B:255\n"
+	"    Intensity = 1.0\n"
+	"    FlickerAmplitude = 0.4\n"
+	"    FlickerFrequency = 2.5\n"
+	"    PulseAmplitude = 0.3\n"
+	"    PulseFrequency = 1.0\n"
+	"  End\n"
+	"End\n";
+
+const char *const kSteadyObjectIni =
+	"Object SteadyLightObj\n"
+	"  KindOf = SELECTABLE\n"
+	"  Draw = W3DLightDraw ModuleTag_LightDraw\n"
+	"    Diffuse = R:255 G:255 B:255\n"
 	"    Intensity = 1.5\n"
 	"  End\n"
 	"End\n";
@@ -296,18 +321,19 @@ TEST_CASE("LOCAL-28: W3DLightDraw registers, flickers, and updates dynamic light
 	CHECK(pool.lights()[0].position.z == 5.0f);
 	CHECK(pool.lights()[0].range() == 45.0f);
 
-	// Effective color: Diffuse * Intensity (255/255 * 2.0 = 2.0)
+	// Effective color: Diffuse * the light's Intensity, LightClass's 1.0 until the first draw (RW 0x4CF121 leaves + 0xD0 alone)
 	const RGBColor initialCol = light.lightColor();
-	CHECK(initialCol.red == 2.0f);
-	CHECK(initialCol.green == doctest::Approx(2.0f * (128.0f / 255.0f))); // tolerance: floating-point evaluation
+	CHECK(initialCol.red == 1.0f);
+	CHECK(initialCol.green == doctest::Approx(128.0f / 255.0f)); // tolerance: floating-point evaluation
 
-	// Step flicker: phase and height change, updating pool light
-	light.stepFlicker(0.1f);
-	CHECK(light.phase() == doctest::Approx(0.1f)); // tolerance: floating-point evaluation
+	// One draw (RW 0x4CF2B5): the phase steps by 1 / LOGICFRAMES_PER_SECOND and the pool light takes the new Intensity
+	const float phase0 = light.phase();
+	light.doDrawModule();
+	CHECK(light.phase() == phase0 + 1.0f / (float)LOGICFRAMES_PER_SECOND);
 	const RGBColor flickeredCol = pool.lights()[0].colorNow();
-	CHECK(flickeredCol.red == doctest::Approx(light.lightColor().red)); // tolerance: floating-point evaluation
+	CHECK(flickeredCol.red == light.lightColor().red);
 
-	// Position change
+	// Position change. The template names AttachToBoneInAnotherModule = TorchBone, but the draw gives the light the drawable's position (RW 0x4CF2B5)
 	Coord3D pos2{ 30.0f, 40.0f, 15.0f };
 	thing.setPosition(&pos2);
 	light.reactToTransformChange(nullptr, 0.0f);
@@ -484,4 +510,169 @@ TEST_CASE("LOCAL-28: a light pulse in the camera's view is drawn, one outside it
 	CHECK(fxSphereVisible(both, 0.0f, 0.0f, 20.0f, 5.0f));  // behind the main camera, in front of the extra one
 	CHECK(fxSphereVisible(both, 0.0f, 0.0f, -10.0f, 5.0f)); // in the main view
 	CHECK_FALSE(fxSphereVisible(both, 0.0f, 200.0f, 0.0f, 5.0f));
+}
+
+TEST_CASE("LOCAL-28: the constructor's phase is Random_Float * 30 (RW 0x4CF15D); a draw's flicker aims at Intensity +- FlickerAmplitude from the next draw (RW 0x4CF3CF .. 0x4CF420) and the pulse adds on top (RW 0x4CF43E)")
+{
+	LightPulsePool pool;
+	objtest::World w;
+	W3DLightDraw::registerClass(w.modules);
+	REQUIRE(w.load(kLightObjectIni).empty());
+	const ThingTemplate *tt = w.get("TorchTestObj");
+	REQUIRE(tt != nullptr);
+	const auto *data = dynamic_cast<const W3DLightDrawModuleData *>(tt->drawModules().nuggets()[0].data.get());
+	REQUIRE(data != nullptr);
+	Thing thing(tt);
+	Coord3D pos{ 10.0f, 20.0f, 5.0f };
+	thing.setPosition(&pos);
+
+	W3DLightDraw::clientRandom() = CrtRand(1); // MSVCR71's rand() from its first seed
+	CrtRand mirror(1);
+	W3DLightDraw light(&thing, data);
+	light.setLightPool(&pool);
+
+	const float r1 = mirror.randomFloat();
+	CHECK(light.phase() == (float)((double)r1 * 30.0));
+	CHECK(light.flickerCountdown() == 0.0f); // RW 0x4CF121 zeroes +0x14 / +0x18 / +0x1C
+	CHECK(light.flickerStep() == 0.0f);
+	CHECK(light.flickerHeight() == 0.0f);
+	CHECK(light.lightIntensity() == 1.0f);
+
+	light.doDrawModule();
+	const float phase1 = (float)((double)r1 * 30.0) + 1.0f / (float)LOGICFRAMES_PER_SECOND;
+	CHECK(light.phase() == phase1);
+	// the countdown restarts at LOGICFRAMES_PER_SECOND / FlickerFrequency = 0.5 draws; the step covers the way from +0x1C (0) to the target in it
+	const float countdown = (float)LOGICFRAMES_PER_SECOND / data->m_flickerFrequency;
+	const float r2 = mirror.randomFloat();
+	const double target = ((double)data->m_flickerAmplitude - (double)-data->m_flickerAmplitude) * (double)r2 + (double)-data->m_flickerAmplitude +
+						  (double)data->m_intensity;
+	const float step = (float)(target / (double)countdown);
+	CHECK(light.flickerStep() == step);
+	CHECK(light.flickerCountdown() == countdown - 1.0f);
+	CHECK(light.flickerHeight() == step);
+	const float pulse = data->m_pulseAmplitude * (float)std::sin((double)(data->m_pulseFrequency * phase1 * 6.2831855f));
+	CHECK(light.lightIntensity() == pulse + step);
+	CHECK(pool.lights()[0].colorNow().red == pulse + step); // Diffuse red 255 / 255
+}
+
+TEST_CASE("LOCAL-28: the flicker runs over LOGICFRAMES_PER_SECOND / FlickerFrequency draws and restarts; the pulse never reaches the flicker's level (+0x1C, RW 0x4CF413 / 0x4CF420)")
+{
+	LightPulsePool pool;
+	objtest::World w;
+	W3DLightDraw::registerClass(w.modules);
+	REQUIRE(w.load(kSlowFlickerObjectIni).empty());
+	const ThingTemplate *tt = w.get("SlowFlickerObj");
+	REQUIRE(tt != nullptr);
+	const auto *data = dynamic_cast<const W3DLightDrawModuleData *>(tt->drawModules().nuggets()[0].data.get());
+	REQUIRE(data != nullptr);
+	Thing thing(tt);
+
+	W3DLightDraw::clientRandom() = CrtRand(1);
+	CrtRand mirror(1);
+	W3DLightDraw light(&thing, data);
+	light.setLightPool(&pool);
+	(void)mirror.randomFloat(); // the constructor's phase
+
+	const float amp = data->m_flickerAmplitude;
+	auto stepTo = [&](float from, float countdown) {
+		const double target = ((double)amp - (double)-amp) * (double)mirror.randomFloat() + (double)-amp + (double)data->m_intensity - (double)from;
+		return (float)(target / (double)countdown);
+	};
+	CHECK((float)LOGICFRAMES_PER_SECOND / data->m_flickerFrequency == 2.0f); // two draws per run
+
+	light.doDrawModule(); // a restart: countdown 2, then 1
+	const float step1 = stepTo(0.0f, 2.0f);
+	CHECK(light.flickerCountdown() == 1.0f);
+	CHECK(light.flickerHeight() == step1);
+	CHECK(light.lightIntensity() != light.flickerHeight()); // the pulse is on the light only
+
+	light.doDrawModule(); // no restart: the same step again, countdown 0
+	const float height2 = step1 + step1;
+	CHECK(light.flickerCountdown() == 0.0f);
+	CHECK(light.flickerStep() == step1);
+	CHECK(light.flickerHeight() == height2);
+
+	light.doDrawModule(); // a countdown of 0 restarts (RW 0x4CF3C9: only a countdown above 0 runs on), from the level the pulse did not move
+	const float step3 = stepTo(height2, 2.0f);
+	CHECK(light.flickerStep() == step3);
+	CHECK(light.flickerHeight() == step3 + height2);
+	const float pulse3 = data->m_pulseAmplitude * (float)std::sin((double)(data->m_pulseFrequency * light.phase() * 6.2831855f));
+	CHECK(light.lightIntensity() == pulse3 + (step3 + height2));
+}
+
+TEST_CASE("LOCAL-28: the module draws on the 30 Hz client step, at most once per client frame (inference S-113)")
+{
+	LightPulsePool pool;
+	objtest::World w;
+	W3DLightDraw::registerClass(w.modules);
+	REQUIRE(w.load(kSteadyObjectIni).empty());
+	const ThingTemplate *tt = w.get("SteadyLightObj");
+	REQUIRE(tt != nullptr);
+	const auto *data = dynamic_cast<const W3DLightDrawModuleData *>(tt->drawModules().nuggets()[0].data.get());
+	REQUIRE(data != nullptr);
+	Thing thing(tt);
+	W3DLightDraw light(&thing, data);
+	light.setLightPool(&pool);
+	const float phase0 = light.phase();
+	const float tick = 1.0f / (float)LOGICFRAMES_PER_SECOND;
+
+	light.advance(20.0); // 20 ms: no draw yet
+	CHECK(light.phase() == phase0);
+	CHECK(light.lightIntensity() == 1.0f);
+	light.advance(20.0); // 40 ms: one draw, Intensity 1.5 without flicker or pulse
+	CHECK(light.phase() == phase0 + tick);
+	CHECK(light.lightIntensity() == 1.5f);
+	light.advance(500.0); // a long frame draws once
+	CHECK(light.phase() == phase0 + tick + tick);
+	light.advance(0.0); // and carries one step, no more
+	CHECK(light.phase() == phase0 + tick + tick + tick);
+	light.advance(0.0);
+	CHECK(light.phase() == phase0 + tick + tick + tick);
+}
+
+TEST_CASE("LOCAL-28: a drawable this client hides hides its light and draws no module (RW 0x4CF29D)")
+{
+	LightPulsePool pool;
+	objtest::World w;
+	W3DLightDraw::registerClass(w.modules);
+	REQUIRE(w.load(kSteadyObjectIni).empty());
+	const ThingTemplate *tt = w.get("SteadyLightObj");
+	REQUIRE(tt != nullptr);
+
+	MemoryFileSource fs;
+	WW3DAssetManager assets(fs);
+	DrawServices services(assets, w.modules, W3DLuaDrawScriptHost::Options{});
+	services.lightPulses = &pool;
+	std::vector<std::string> problems;
+	auto d = std::make_unique<Drawable>(services, tt, 1, 1, std::vector<ClientEvent::ClientModule>{}, problems);
+	Coord3D at{ 40.0f, 50.0f, 6.0f };
+	d->setPosition(&at);
+	W3DLightDraw *light = nullptr;
+	for (DrawEntry &e : d->entries())
+	{
+		if (e.lightDraw)
+		{
+			light = e.lightDraw.get();
+		}
+	}
+	REQUIRE(light != nullptr);
+	REQUIRE(light->lightHandle() == 0);
+	CHECK(pool.enabledCount() == 1u);
+
+	d->advanceAnimation(40.0);
+	const float drawnPhase = light->phase();
+	CHECK(light->lightIntensity() == 1.5f);
+	CHECK(pool.lights()[0].position.x == 40.0f);
+
+	d->setClientHidden(true); // this client hides the drawable (an enemy's beacon, lane CHAT-1)
+	d->advanceAnimation(40.0);
+	CHECK(light->isHidden());
+	CHECK_FALSE(pool.lights()[0].enabled);
+	CHECK(light->phase() == drawnPhase); // not drawn
+
+	d->setClientHidden(false);
+	d->advanceAnimation(40.0);
+	CHECK_FALSE(light->isHidden());
+	CHECK(pool.lights()[0].enabled);
+	CHECK(light->phase() == drawnPhase + 1.0f / (float)LOGICFRAMES_PER_SECOND);
 }

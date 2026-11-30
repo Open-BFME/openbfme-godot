@@ -1,8 +1,9 @@
 // OpenBFME. GPL-3.0.
 //
-// DrawableLight (lane LOCAL-28, #331): the drawable's side of W3DLightDraw - the light module's flicker / pulse step and the bone position an
-// AttachToBoneInAnotherModule light follows. CLIENT ONLY: it reads the drawable's draw frames and transform and writes only the client light pool
-// (GameClient/ClientEffects.h) through W3DLightDraw; it consumes no random and never reaches the simulation (tools/sim/sim_policy.json excludes it).
+// DrawableLight (lane LOCAL-28, #331): the drawable's side of W3DLightDraw - the light module's draw (flicker / pulse, RW 0x4CF2B5) on the 30 Hz
+// client step, its hiding (RW 0x4CF29D) and the bone position an AttachToBoneInAnotherModule transform names. CLIENT ONLY: it reads the drawable's
+// draw frames, transform and hidden state and writes only the client light pool (GameClient/ClientEffects.h) through W3DLightDraw, whose
+// Random_Float is a client generator of its own; nothing here reaches the simulation (tools/sim/sim_policy.json excludes it).
 // The code moved here unchanged from Drawable.cpp (that file is a simulation-input file under tools/sim/sim_audit.py).
 
 #include "GameClient/Drawable.h"
@@ -11,10 +12,12 @@
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDrawBones.h"
 #include "GameLogic/SimMath.h"
 
-// lane LOCAL-28: the light module's flicker / pulse, stepped by render time in seconds (RW 0x4CE930)
+// lane LOCAL-28: the light module's draw (RW 0x4CF2B5) on the 30 Hz client step. A drawable hidden from this player by stealth, or by this client,
+// hides its draw modules (ZH Drawable::updateHiddenStatus -> setHidden): the light goes off (RW 0x4CF29D) and the module is not drawn
 void Drawable::stepLightDraw(DrawEntry &e, double elapsedMs)
 {
-	e.lightDraw->stepFlicker((float)(elapsedMs * 0.001));
+	e.lightDraw->setHidden(m_stealth.hidden || m_clientHidden);
+	e.lightDraw->advance(elapsedMs);
 }
 
 // lane LOCAL-28, RW 0x672B5B (Drawable::getBonePosition, DONOR BFME2 0x272835): the world position of a named bone of this drawable's current pose.
