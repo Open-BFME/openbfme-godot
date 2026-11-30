@@ -149,3 +149,33 @@ TEST_CASE("modgap1 OCLUpdate xfer: v2 round-trip, v1 UnportedUpdateModule compat
 
 	TheObjectCreationListStore = prev;
 }
+
+TEST_CASE("modgap1 OCLUpdate: an undefined ObjectCreationList reaches the report and makes nothing (RW 0x73A368 stores NULL)")
+{
+	combattest::CombatWorld w;
+	ObjectCreationListStore ocls(w.w.keys);
+	ObjectCreationListStore *prev = TheObjectCreationListStore;
+	TheObjectCreationListStore = &ocls;
+	const std::string err = w.w.load(
+		"Object TestOclMissingEmitter\n"
+		"  KindOf = STRUCTURE SELECTABLE IMMOBILE\n"
+		"  Body = ActiveBody BodyTag\n"
+		"    MaxHealth = 500\n"
+		"  End\n"
+		"  Behavior = OCLUpdate ModuleTag_OCL\n"
+		"    OCL = OCL_TestNotDefined\n"
+		"    MinDelay = 200\n"
+		"    MaxDelay = 200\n"
+		"  End\n"
+		"End\n");
+	REQUIRE_MESSAGE(err.empty(), err);
+	REQUIRE(w.unit("TestOclMissingEmitter", 'A', 200.0f, 200.0f) != nullptr);
+	const size_t before = w.logic->report().objects;
+	w.frames(4);
+	bool reported = false;
+	for (const std::string &e : w.logic->report().errors)
+		reported = reported || e.find("'OCL_TestNotDefined' is not defined") != std::string::npos;
+	CHECK(reported);
+	CHECK(w.logic->report().objects == before);
+	TheObjectCreationListStore = prev;
+}
