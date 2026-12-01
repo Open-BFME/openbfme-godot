@@ -20,15 +20,10 @@
 //     REALLYDAMAGED (2); damagedFraction * maxHealth >= health = DAMAGED (1); else PRISTINE (0).
 //   * which GlobalData fields +0xB4 / +0xB8 are is INFERENCE (the INI names UnitDamagedThreshold / UnitReallyDamagedThreshold; the offsets
 //     are not tied to the names): stop S-149.
-// RecoveryTime is read by attemptDamage exactly where RW 0x8C425D does and handed to the empty RW 0x9F3A3C (see scheduleRecovery below): retail keeps no
-// state from it, and neither does the port.
-// Not ported: the transition times' consumers, DodgePercent, the Grab* fields (rock throwing), the attribute modifiers, the
-// burning death behaviour, CheerRadius: the fields are parsed and kept (the FX names unresolved: the store is the client's, stop S-149);
-// nothing acts on them yet.
-// DamageCreationList (PORT-45): the parser RW 0x8C3F1F keeps the three tokens as a 12-byte record {OCL, FXTrigger index, death-side index};
-// doDamageFX creates the record whose FXTrigger matched the hit's and whose death side is 0 (RW 0x8C2F75 .. 0x8C2FB8). The other reader,
-// the structure's damage-side branch (RW 0x8C2EBD .. 0x8C2EEF, death sides 1-4 for FRONT / RIGHT / BACK / LEFT destroyed), has no ported
-// equivalent because the damage split over a structure's sides is not ported: stop S-149.
+// Not ported: the transition times and RecoveryTime consumers, DodgePercent, the attribute modifiers, the burning death behaviour, CheerRadius: the
+// fields are parsed and kept (the FX names unresolved: stop S-149); nothing acts on them yet. PORT-78 (community #401) reads the Grab* fields on
+// SpecialAbilityUpdate's vendor grab (RW 0x85415C, the getters below). The damage
+// creation list and the siege side damage run since lane BLDGDEBRIS-1 (see ActiveBody.cpp).
 
 #pragma once
 
@@ -37,8 +32,11 @@
 #include "GameLogic/Damage.h"
 #include "GameLogic/Module/BehaviorModule.h"
 
+#include <memory>
 #include <string>
 #include <vector>
+
+class ObjectCreationList;
 
 class ArmorTemplate;
 
@@ -61,18 +59,19 @@ public:
 	float m_grabDamage = 200.0f;
 	Coord2D m_grabOffset;
 	bool m_useDefaultDamageSettings = true;
-	// PORT-45: RW parser 0x8C3F1F appends one 12-byte record to the vector at module data +0x58: the ObjectCreationList
-	// (RW 0x73A368 lookup, NULL for NONE / an unknown name), the damage index (scanIndexList over RW 0xDB2AF4: 0 NONE,
-	// 1 CATAPULT_ROCK, 2 TREBUCHET_ROCK) and the death-side index (scanIndexList over RW 0xDB2B04: 0 NONE, 1 FRONT_DESTROYED,
-	// 2 RIGHT_DESTROYED, 3 BACK_DESTROYED, 4 LEFT_DESTROYED). The second token is an FXTrigger (the Weapon field's list,
-	// RW 0xDA14FC), not a DamageType.
+	// lane BLDGDEBRIS-1: RW 0x8C3F1F (BFME2 0x4BFD83, decomp ActiveBody.cpp:2477 Rva004BFD83Parse): one 12-byte entry { ocl, rock, stage } per
+	// `DamageCreationList = <OCL> [<rock>] [<side>]` row (data + 0x58). PORT-45 (community #397): the OCL is bound when the row is parsed, as RW 0x8C3F37 ->
+	// RW 0x73A368 stores the list's pointer (a name the store lacks at that moment, "None" included, is NULL, which the creating loops skip; a list defined
+	// after the object is not seen); the name is kept for the report; rock is TheFXTriggerNames' index (RW 0xDB2AF4: NONE / CATAPULT_ROCK / TREBUCHET_ROCK), stage
+	// TheDamageSideNames' (RW 0xDB2B04: NONE / FRONT_DESTROYED / RIGHT_DESTROYED / BACK_DESTROYED / LEFT_DESTROYED); a missing token is 0
 	struct DamageCreation
 	{
-		std::string m_oclName;               ///< record +0x00 as the name; NULL (NONE / unknown) is an empty name
-		unsigned m_fxTrigger = 0;            ///< record +0x04, compared with DamageInfo input's FXTrigger
-		unsigned m_deathSide = 0;            ///< record +0x08, the damage stage the side branch (RW 0x8C2EC8) looks for
+		std::string ocl;
+		std::shared_ptr<const ObjectCreationList> bound; ///< record + 0x00: the list RW 0x73A368 found at parse time (null: none)
+		int rock = 0;
+		int stage = 0;
 	};
-	std::vector<DamageCreation> m_damageCreationList; ///< one entry per `DamageCreationList` line, in file order
+	std::vector<DamageCreation> m_damageCreationList;
 	std::string m_healingBuffFx;
 	bool m_healingBuffFxSet = false; ///< lane OWNERFIX-1: a HealingBuffFx row was read (else the GameData default, RW 0x8C373F)
 	std::string m_damagedAttributeModifier;
@@ -115,6 +114,9 @@ public:
 	float estimateDamage(const DamageInfoInput &input) const override;
 	float getDodgePercent() const override { return m_data->m_dodgePercent; }
 	std::string getGrabObjectName() const override { return m_data->m_grabObject; } // RW 0x8C281E (lane BACKLOG-1)
+	const std::string *getGrabFXName() const override { return &m_data->m_grabFX; } // RW 0x8C1DB4
+	float getGrabDamage() const override { return m_data->m_grabDamage; } // RW 0x8C1DBB
+	Coord2D getGrabOffset() const override { return m_data->m_grabOffset; } // RW 0x8C1DC2
 	// lane XP-1: RW 0x8C1CD5
 	void setMaxHealth(float newMax, int changeType) override;
 	// RW 0x8C31A5 internalChangeHealth (Immortal overrides it, RW 0x8C4AB4)
@@ -128,7 +130,7 @@ public:
 	float bodyDamageScalar() const { return m_damageScalar; }
 	void setBodyDamageScalar(float s) { m_damageScalar = s; }
 	// the last frame the body took a damaging hit and from whom (RW + 0xAC, the last damage record); 0xFFFFFFFF / INVALID_ID when never
-	UnsignedInt lastDamageFrame() const { return m_lastDamageFrame; }
+	UnsignedInt lastDamageFrame() const override { return m_lastDamageFrame; }
 	ObjectID lastDamager() const { return m_lastDamager; }
 	// lane PLAY-4: body interface vslot 0x4C (RW 0x8C3A33): the last damage record's source once per record (+ 0xB6 set by the first call, cleared by the
 	// next damaging hit, RW 0x8C42FA); INVALID_ID when already taken (ZH getClearableLastAttacker + clearLastAttacker in one call). The guard machine's
@@ -151,8 +153,18 @@ public:
 		type = m_lastDamageType;
 		return true;
 	}
+	bool lastDamageRecordNoEffect(bool &noEffect) const override
+	{
+		noEffect = m_lastDamageNoEffect;
+		return true;
+	}
+	bool lastDamageNoEffect() const { return m_lastDamageNoEffect; }
 	// lane COMBAT-2: the damage state the body last applied (RW + 0x30, written by setCorrectDamageState RW 0x8C2A5D)
 	BodyDamageType appliedDamageState() const { return m_curDamageState; }
+	// lane BLDGDEBRIS-1: the destroyed side stage (RW + 0x34) and the side values / flags (RW + 0xCC / + 0xDC), for tests and reports
+	int sideStage() const { return m_sideStage; }
+	float sideDamage(int side) const { return m_sideDamage[side]; }
+	bool sideDestroyed(int side) const { return m_sideDestroyed[side]; }
 	void crc(StateHasher &hasher) const override;
 	OBFME_MODULE_XFER(ActiveBody) // lane SAVE-4b (OpenBFME native, S-4190)
 
@@ -169,10 +181,20 @@ protected:
 	float m_previousHealth = 0.0f; // the previous health of internalChangeHealth (damage accounting)
 	float m_reviveReference = 0.0f; // lane HERO-1: RW module + 0x2C (see getReviveReference)
 
+protected:
+	void resetActiveBody();
+
 private:
 	class DamageHost;
 	BodyDamageType calcDamageState() const;
-	void doDamageFX(const DamageInfo &info); // RW 0x8C2F02 (lane FX-2)
+	void doDamageFX(const DamageInfo &info); // RW 0x8C2F02 (lane FX-2; the DamageCreationList loop: lane BLDGDEBRIS-1)
+	void playDamageFX(const DamageInfo &info); // its throttled DamageFX part (lane FX-2)
+	// lane BLDGDEBRIS-1: RW 0x8C3E70 -> 0x8C3CB8 (BFME2 0x4BFCD4 -> 0x4BFB1C): SIEGE damage poured into the four side values, the sides facing `from` first
+	void distributeSideDamage(float amount, const Coord3D &from);
+	// lane BLDGDEBRIS-1: the side stage part of setCorrectDamageState (RW 0x8C2C5D .. 0x8C2EF1)
+	void updateSideStage(BodyDamageType oldState, bool arg);
+	// lane BLDGDEBRIS-1: create the OCL of every DamageCreationList entry that matches (RW 0x5F0126(object, 0, 0))
+	void createDamageOCL(const ObjectCreationList *ocl);
 
 	const ActiveBodyModuleData *m_data;
 	float m_initialHealth = 0.0f;  // RW +0x1C
@@ -188,11 +210,17 @@ private:
 	bool m_lastAttackerTaken = false; // RW + 0xB6 of the body interface (lane PLAY-4)
 	std::uint32_t m_lastDamagerPlayerMask = 0; // lane CAMP-1: the record's + 0xC
 	int m_lastDamageType = DAMAGE_UNDEFINED;   // lane FX-4: the record's + 0x10
+	bool m_lastDamageNoEffect = false;         // RW 0x744203: DamageInfo + 0x78
 	mutable bool m_armorReported = false;
 	// lane FX-2: the damage FX throttle of RW 0x8C2F02 (+0x3C the last DamageFX type played, +0x38 the frame until which that type stays throttled). Only the
 	// client output depends on them; not hashed (the event queue boundary of FXEvents.h)
 	int m_lastDamageFXType = 0;           // RW + 0x3C
 	UnsignedInt m_damageFXThrottleUntil = 0; // RW + 0x38
+	// lane BLDGDEBRIS-1: the destroyed side (RW + 0x34: 0 none, 1..4 FRONT / RIGHT / BACK / LEFT, XferBodySideDestroyedType), the four side damage values
+	// (RW + 0xCC) and their "side destroyed" flags (RW + 0xDC)
+	int m_sideStage = 0;
+	float m_sideDamage[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	bool m_sideDestroyed[4] = { false, false, false, false };
 };
 
 // RW vtable 0xC71FE0: health never drops below 1 (internalChangeHealth delta = max(delta, 1 - health), RW 0x8C4AB4)
