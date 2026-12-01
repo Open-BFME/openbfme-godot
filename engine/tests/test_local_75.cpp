@@ -36,6 +36,7 @@
 #include "GameLogic/System/ShroudManager.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -58,6 +59,12 @@ const char kLocal75SynthData[] =
 	"  Enum = SPECIAL_AT_VISIBLE_GROUNDED_OBJECT\n"
 	"  ReloadTime = 1000\n"
 	"  ObjectFilter = ANY +STRUCTURE ENEMIES\n"
+	"End\n"
+	"SpecialPower L75SharedPower\n"
+	"  Enum = SPECIAL_AT_VISIBLE_OBJECT\n"
+	"  ReloadTime = 1000\n"
+	"  SharedSyncedTimer = Yes\n"
+	"  ObjectFilter = ANY +HERO ENEMIES\n"
 	"End\n"
 	"SpecialPower L75AllTargetPower\n"
 	"  Enum = SPECIAL_AT_VISIBLE_OBJECT\n"
@@ -121,6 +128,16 @@ const char kLocal75SynthData[] =
 	"  Options = NEED_TARGET_ENEMY_OBJECT ALLOW_ROCK_TARGET\n"
 	"  CursorName = EvilAbilityObj\n"
 	"  InvalidCursorName = GenericInvalid\n"
+	"End\n"
+	"CommandButton Command_L75Shared\n"
+	"  Command = SPECIAL_POWER\n"
+	"  SpecialPower = L75SharedPower\n"
+	"  Options = NEED_TARGET_ENEMY_OBJECT\n"
+	"  CursorName = EvilAbilityObj\n"
+	"  InvalidCursorName = GenericInvalid\n"
+	"End\n"
+	"CommandSet L75SharedSet\n"
+	"  1 = Command_L75Shared\n"
 	"End\n"
 	"CommandSet L75CasterSet\n"
 	"  1 = Command_L75HeroKiller\n"
@@ -190,6 +207,22 @@ const char kLocal75SynthData[] =
 	"  End\n"
 	"  Behavior = SpecialPowerModule ModuleTag_AT\n"
 	"    SpecialPowerTemplate = L75AllTargetPower\n"
+	"    StartsPaused = No\n"
+	"  End\n"
+	"End\n"
+	"Object L75SharedCaster\n"
+	"  KindOf = INFANTRY SELECTABLE\n"
+	"  CommandSet = L75SharedSet\n"
+	"  Geometry = CYLINDER\n"
+	"  GeometryMajorRadius = 6\n"
+	"  GeometryHeight = 16\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 1000\n"
+	"  End\n"
+	"  Behavior = AIUpdateInterface ModuleTag_AI\n"
+	"  End\n"
+	"  Behavior = SpecialPowerModule ModuleTag_SH\n"
+	"    SpecialPowerTemplate = L75SharedPower\n"
 	"    StartsPaused = No\n"
 	"  End\n"
 	"End\n"
@@ -561,3 +594,54 @@ TEST_CASE("LOCAL-75 P-145 synthetic: canDoSpecialPowerAtObject ObjectFilter bloc
 	CHECK(hero->getBodyModule()->getHealth() == 400.0f);
 }
 
+
+// PR review (multiplayer desync): the client's target check runs on every cursor hover (DoHint), so it must not change the game state. A
+// SharedSyncedTimer power's logic readiness getter inserts the player's absent shared timer entry (RW 0x6AD26F), which PlayerScience hashes.
+// Two identical worlds; in one the local player enters targeting, hovers a valid target and cancels. The state hashes must stay equal.
+TEST_CASE("LOCAL-75 P-145 synthetic: hovering a target with a SharedSyncedTimer power leaves the state hash unchanged (two worlds)")
+{
+	auto run = [](bool hover) {
+		Local75SynthWorld w;
+		Player *alice = w.playerOf('A');
+		Player *bob = w.playerOf('B');
+		w.players.setLocalPlayer(alice);
+		Object *caster = w.makeAt("L75SharedCaster", alice->getDefaultTeam(), { 400.0f, 400.0f, 0.0f });
+		Object *hero = w.makeAt("L75EnemyHero", bob->getDefaultTeam(), { 460.0f, 460.0f, 0.0f });
+		REQUIRE(caster);
+		REQUIRE(hero);
+		alice->selection() = { caster->getID() };
+		w.step(2);
+		const CommandButton *cb = w.commandsStore.findCommandButton("Command_L75Shared");
+		const SpecialPowerTemplate *sp = w.powers.findSpecialPowerTemplate("L75SharedPower");
+		REQUIRE(cb);
+		REQUIRE(sp);
+		REQUIRE(sp->isSharedNSync());
+
+		PinholeView view({ 400.0f, 0.0f, 500.0f }, { 400.0f, 400.0f, 0.0f }, 1024, 768, 0.7f);
+		MouseSettings mouse;
+		MetaMap meta;
+		HudInput hud(*w.logic, w.ai.get(), view, w.commands, mouse, meta);
+		hud.ui().mirrorSelection({ caster->getID() });
+		const size_t msgsBefore = w.commands.messages().size();
+		if (hover)
+		{
+			hud.ui().setGUICommand(cb);
+			ICoord2D px{};
+			REQUIRE(view.worldToScreen(*hero->getPosition(), px));
+			hud.update();
+			hud.mouseMove(px.x, px.y, 0);
+			hud.update();
+			// the hover did evaluate the target: a ready power on a hero shows the valid cursor
+			CHECK(hud.ui().cursor() != MouseCursorName::GenericInvalid);
+			hud.ui().setGUICommand(nullptr); // cancel
+			hud.update();
+		}
+		hud.flush();
+		CHECK(w.commands.messages().size() == msgsBefore); // nothing was sent
+		w.step(3);
+		return w.logic->computeStateHash();
+	};
+	const std::uint32_t hovered = run(true);
+	const std::uint32_t quiet = run(false);
+	CHECK(hovered == quiet);
+}
