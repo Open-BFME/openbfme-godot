@@ -154,7 +154,7 @@ RetailObjectWorld::State::State(ArchiveFileSystem &fs)
 	m_env.blocks.registerBlock("MissionObjectiveList", [this](INI *ini) { MissionObjectiveTracker::parseList(ini, m_mapObjectives, m_mapObjectivesParsed); });
 	// TheAerialPathfinder's no-fly zone block (RW 0x60095C), parsed into the subsystem's list (RW 0x777F76) with its TriggerArea looked up in the
 	// trigger list of the map whose map.ini this is (RW 0x6825F6 over RW 0xDA21FC); applyMapIni selects that list for the parse
-	m_env.blocks.registerBlock("AerialPathfindNoFlyZone", [this](INI *ini) { AerialPathfinder::parseNoFlyZoneBlock(ini, m_mapTriggers); });
+	m_env.blocks.registerBlock("AerialPathfindNoFlyZone", [this](INI *ini) { AerialPathfinder::parseNoFlyZoneBlock(ini, m_mapTriggers, m_noFlyZones); });
 }
 
 const AudioIniState &RetailObjectWorld::audio() const
@@ -601,6 +601,13 @@ bool RetailObjectWorld::load(std::string *error)
 	return true;
 }
 
+std::vector<AerialPathfinder::NoFlyZone> RetailObjectWorld::takeNoFlyZones()
+{
+	std::vector<AerialPathfinder::NoFlyZone> zones;
+	zones.swap(m_s->m_noFlyZones);
+	return zones;
+}
+
 RetailObjectWorld::MapIniResult RetailObjectWorld::applyMapIni(const std::string &mapDir, const std::vector<TriggerArea> *mapTriggers)
 {
 	MapIniResult result;
@@ -622,11 +629,12 @@ RetailObjectWorld::MapIniResult RetailObjectWorld::applyMapIni(const std::string
 	m_dirty = true;
 	m_gameMapApplied = m_gameLive;
 	// The no-fly zones are map state of TheAerialPathfinder (RW 0xDE7958, the list at + 0x10): the subsystem reset clears the list (DONOR BFME2
-	// 0x0022C9D2) and this load's blocks fill it again (RW 0x60095C -> RW 0x777F76), so a zone of the previous map never outlives the trigger list it
-	// points into. The trigger list of the map being applied is the one the block parser looks names up in (RW 0x6825F6).
+	// 0x0022C9D2) and this load's blocks fill it again (RW 0x60095C -> RW 0x777F76). The world's list is only the parse's output: the game of this
+	// map takes it (takeNoFlyZones, LiveGame::load), so two games never share a list and no pointer outlives its trigger list here. The trigger list
+	// of the map being applied is the one the block parser looks names up in (RW 0x6825F6).
 	const std::vector<TriggerArea> *const triggersBefore = m_s->m_mapTriggers;
 	m_s->m_mapTriggers = mapTriggers;
-	AerialPathfinder::resetNoFlyZones();
+	m_s->m_noFlyZones.clear();
 	const size_t defsBefore = m_s->m_things->definitions().size();
 	const size_t recordsBefore = m_s->m_recorder.records.size();
 	ContextScope context(*this); // this world's stores AND audio validator for the whole parse; the previous live context returns on exit

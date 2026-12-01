@@ -44,6 +44,7 @@
 
 #pragma once
 
+#include "GameLogic/AI/AerialNoFlyZone.h"
 #include "Common/INIDataTypes.h"
 #include "GameLogic/ObjectTypes.h"
 
@@ -134,21 +135,15 @@ struct Flyer
 	unsigned surfaces = 0; // AI + 0x1CC (LocomotorSurfaceType bits), for the goal snap
 };
 
-// one entry of TheAerialPathfinder's no-fly list (RW 0xDE7958 + 0x10: {PolygonTrigger*, Real})
-struct NoFlyZone
-{
-	const TriggerArea *trigger = nullptr;
-	float height = 0.0f;
-};
+// NoFlyZone (AerialNoFlyZone.h): one {trigger, height} pair of TheAerialPathfinder's list. The list is the game's (GameLogicSettings::noFlyZones):
+// the RetailObjectWorld parses a map.ini's blocks into its own list (RetailObjectWorld::takeNoFlyZones) and LiveGame hands it to the game of that map.
 
-// the subsystem's reset (DONOR BFME2 0x0022C9D2) and the block parser's append (RW 0x777F76)
-void resetNoFlyZones();
-void addNoFlyZone(const TriggerArea *trigger, float height);
+// the block parser's append (RW 0x777F76): nothing for a null trigger
+void addNoFlyZone(std::vector<NoFlyZone> &zones, const TriggerArea *trigger, float height);
 // RW 0x777E54: 0 for an empty list, else the highest zone containing the truncated sample, -9999 when none does
-float noFlyZoneHeight(float x, float y);
-const std::vector<NoFlyZone> &noFlyZones();
-// RW 0x60095C: reads TriggerArea and Height off the current line and appends the pair when the map has that trigger
-void parseNoFlyZoneBlock(INI *ini, const std::vector<TriggerArea> *triggers);
+float noFlyZoneHeight(const std::vector<NoFlyZone> &zones, float x, float y);
+// RW 0x60095C: reads TriggerArea and Height off the current line and appends the pair to `zones` when the map has that trigger
+void parseNoFlyZoneBlock(INI *ini, const std::vector<TriggerArea> *triggers, std::vector<NoFlyZone> &zones);
 
 // RW 0x777DAE
 bool query(AerialSpline &spline, float distance, Coord3D &out);

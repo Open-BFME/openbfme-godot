@@ -58,6 +58,7 @@
 #include "Common/Team.h"
 #include "GameLogic/CampaignCarryover.h"
 #include "GameLogic/AI/AICommandSink.h"
+#include "GameLogic/AI/AerialNoFlyZone.h" // PORT-318: GameLogicSettings::noFlyZones
 #include "GameLogic/CheatMode.h"
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/LargeGroupAudioLink.h"
@@ -224,6 +225,10 @@ struct GameLogicSettings
 	// lane STEALTHFLY1: AIData MinFlightHeight (+ 0xB0, row RW 0xC1CE60 parseReal RW 0x42ED00; the constructor's FLT_MAX RW 0xBD1910 = none): the flight ground
 	// height's floor (RW 0x777ED7). No retail aidata.ini sets it; a map's map.ini AIData block does (map wor dol guldur 76, map evil rivendell 300)
 	float minFlightHeight = FLT_MAX;
+	// PORT-318: TheAerialPathfinder's no-fly zones of this game's map (RW 0xDE7958 + 0x10), filled by the map.ini's AerialPathfindNoFlyZone blocks
+	// (RW 0x60095C -> RW 0x777F76). Per game, not process state: a second map loaded alongside has its own, and the pointers die with their map.
+	// Not hashed or saved: map data that every peer and every reload of the map rebuilds alike (as MinFlightHeight above)
+	std::vector<AerialPathfinder::NoFlyZone> noFlyZones;
 	float groupMoveClickToGatherAreaFactor = 1.0f;
 	// lane TARGET-1: the target search's AIData rows (table RW 0xC1CB20 .., parser RW 0x7017AA; defaults the AIData constructor's, RW 0x6FFBEF):
 	// ForceIdleMSEC + 0x14 (parseDurationUnsignedInt RW 0x73A429: frames), AttackPriorityDistanceModifier + 0x54 (parseReal RW 0x42ED00, ctor 0.0),
