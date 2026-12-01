@@ -5,6 +5,7 @@
 #include "Common/Upgrade.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
+#include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Module/TooltipUpgrade.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/SnapshotXfer.h"
@@ -121,4 +122,43 @@ TEST_CASE("modgap2 tooltip upgrade: snapshot xfer round-trip")
 	upgradeMod->xfer(loader);
 	CHECK(upgradeMod->isAlreadyUpgraded());
 	CHECK(TooltipUpgrade::displayNameOf(*obj) == "OBJECT:CustomName");
+}
+
+TEST_CASE("modgap2 tooltip upgrade: version 2 is written, and a real UnportedBehaviorModule block (a save from before the port) loads unapplied")
+{
+	movetest::MoveWorld w;
+	w.logic->setEdition(GameEdition::RotWK201);
+	const std::string error = w.w.load(kTooltipObjects);
+	REQUIRE_MESSAGE(error.empty(), error);
+	w.buildMap();
+	Object *obj = w.spawn("TestTooltipUnit", 300, 300, 0, w.teamOf("Alice"));
+	REQUIRE(obj);
+	auto *upgradeMod = dynamic_cast<TooltipUpgrade *>(obj->findModule("TooltipUpgrade"));
+	REQUIRE(upgradeMod);
+	XferSave v2;
+	upgradeMod->xfer(v2);
+	REQUIRE(!v2.data().empty());
+	CHECK(v2.data().front() == 2);
+
+	UnportedBehaviorModule legacy(obj, nullptr, 0);
+	XferSave v1;
+	legacy.xfer(v1);
+	REQUIRE(!v1.data().empty());
+	CHECK(v1.data().front() == 1);
+	{
+		XferLoad load(v1.data());
+		upgradeMod->xfer(load);
+		CHECK(load.atEnd());
+	}
+	CHECK_FALSE(upgradeMod->isTooltipApplied());
+	CHECK_FALSE(upgradeMod->isAlreadyUpgraded());
+	CHECK(upgradeMod->activeDisplayName().empty());
+	CHECK(upgradeMod->activeDescription().empty());
+	XferSave again;
+	upgradeMod->xfer(again);
+	CHECK(again.data().front() == 2);
+	std::vector<std::uint8_t> future = v2.data();
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(upgradeMod->xfer(bad), XferException);
 }

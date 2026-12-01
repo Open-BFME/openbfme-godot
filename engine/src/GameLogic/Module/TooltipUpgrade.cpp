@@ -161,9 +161,21 @@ void TooltipUpgrade::crc(StateHasher &h) const
 }
 
 // RW 0x8BC857 / BFME2 0x8B8710
+// OpenBFME version 2: UpgradeModule's block, then the applied flag and the two labels. Version 1 is the block of the unported shell that saves
+// from before this port hold (UnportedBehaviorModule::xfer: the BehaviorModule block alone): the module loads unapplied, with no labels.
 void TooltipUpgrade::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
+	if (v.current < 2)
+	{
+		xferBehaviorModule(x);
+		setUpgradeExecuted(false);
+		m_applied = false;
+		m_activeDisplayName.clear();
+		m_activeDescription.clear();
+		return;
+	}
 	UpgradeModule::xfer(x);
 	x.xferBool(&m_applied);
 	x.xferAsciiString(&m_activeDisplayName);
