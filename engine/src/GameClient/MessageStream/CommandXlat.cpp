@@ -1190,7 +1190,9 @@ int CommandTranslator::evaluateGUISpecialPower(const CommandButton &command, Obj
 		{
 			Object *source = m_ctx.logic.findObjectByID(id);
 			bool unported = false;
-			const bool allowed = source && ActionManager::canDoSpecialPowerAtObject(*source, obj, CMD_FROM_PLAYER, power, command.m_options, true, &unported);
+			// a read-only check: this runs on every hover (DoHint) too, and the click only sends the message; the logic checks again when it casts
+			// (SpellCommands::castWithGroup), with RW's readiness getter
+			const bool allowed = source && ActionManager::canDoSpecialPowerAtObject(*source, obj, CMD_FROM_PLAYER, power, command.m_options, true, &unported, true);
 			if (allowed || unported)
 			{
 				valid = true;
