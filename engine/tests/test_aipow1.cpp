@@ -1615,12 +1615,13 @@ TEST_CASE("RAI-POW-2: DEBUFFECONOMYBUILDING (RW 0x9E74B7) takes the enemy record
 	{
 		a.logic->shroud()->revealMapForPlayerPermanently(i);
 	}
-	// no AI has asked for an enemy yet: the cache is empty, so the block keeps version 5's bytes (the new fields are not written)
+	// no AI has asked for an enemy yet: the cache is empty. Before PORT-39 the block kept version 5's bytes here; since PORT-39 (community #396) a retail AI
+	// holds its side's gatherer counts from the start, so the block is version 9, which carries the enemy-cache fields (empty) as well
 	{
 		XferSave empty;
 		a.logic->skirmishAI().xferState(empty, true);
 		REQUIRE(!empty.data().empty());
-		CHECK(empty.data()[0] == 5);
+		CHECK(empty.data()[0] == 9);
 	}
 	awaitEnemy(a);
 	leaveOnlyTheCitadel(*a.logic, a.human);
@@ -1674,11 +1675,12 @@ TEST_CASE("RAI-POW-2: DEBUFFECONOMYBUILDING (RW 0x9E74B7) takes the enemy record
 	a.logic->shroud()->revealMapForPlayerPermanently(a.ai->getPlayerIndex());
 	a.advance(1);
 	CHECK(blight->decideNow() == true);
-	// the snapshot round-trips the two new AIPlayer fields; with a used cache the AI block is version 6
+	// the snapshot round-trips the two new AIPlayer fields; with a used cache the AI block is version 6 or later (9 here: the retail AI's gatherer counts,
+	// PORT-39)
 	XferSave save;
 	a.logic->skirmishAI().xferState(save, true);
 	REQUIRE(!save.data().empty());
-	CHECK(save.data()[0] == 6);
+	CHECK(save.data()[0] == 9);
 	const int savedEnemy = ai->enemyIndex;
 	const std::uint32_t savedRefresh = ai->enemyRefreshFrame;
 	ai->enemyIndex = -1;
