@@ -1,4 +1,4 @@
-// OpenBFME unit tests (lane PORT-93, issue fork issue 241): SpecialAbilityUpdate's ActiveLoopSound — the looping sound of an arrow-storm-like power.
+// OpenBFME unit tests (lane PORT-93, community #402): SpecialAbilityUpdate's ActiveLoopSound — the looping sound of an arrow-storm-like power.
 //
 // RotWK 2.01, read through tools/mod/rw.py on game.dat (md5 daed3668):
 //   data + 0x34  the ActiveLoopSound string, table RW 0xC55F40 row RW 0xC56140, parser RW 0x73B217 (NoSound clears, an unknown event is an INI error);
@@ -20,6 +20,7 @@
 #include "Common/Audio/AudioEntryPoints.h"
 #include "Common/Audio/GameAudio.h"
 #include "Common/Audio/SimulatedAudioDevice.h"
+#include "Common/Player.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
 #include "GameLogic/GameLogic.h"
@@ -30,6 +31,7 @@
 #include "GameClient/FXList.h"
 #include "GameLogic/AttributeModifiers.h"
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -347,4 +349,105 @@ TEST_CASE("PORT-93 the save: a storm saved while its loop sounds hears the loop 
 		u->xfer(load);
 	}
 	CHECK(u->activeLoopHeld());
+}
+
+// ---- port fixes (MERGEQ-75) -------------------------------------------------------------------------------------------------------------------------------------------
+namespace
+{
+// The ArrowStormUpdate block of a fresh StormHeroSilent (made first, two frames run), captured from the archive's own writer before PORT-93 (archive dffba886e5,
+// SpecialAbilityUpdate::xfer, version 1: no loop flag).
+const std::uint8_t kStormV1Block[] = {
+	0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0xFF, 0xFF, 0xFF, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00,
+};
+} // namespace
+
+TEST_CASE("PORT-93 save: a version 1 block from the old writer loads, and a module that held its loop stops it; the current writer keeps version 1's bytes in order")
+{
+	AbilityAudio audio(std::string("AudioEvent TestArrowLoop\n  Sounds = arrowloop\n  Type = world everyone\n  MaxRange = 5000\n  Limit = 0\nEnd\n"));
+	StormWorld f(kStorm);
+	Object *silent = f.unit("StormHeroSilent", 'A', 300, 300);
+	REQUIRE(silent);
+	f.frames(2);
+	SpecialAbilityUpdate *quiet = stormOf(silent);
+	REQUIRE(quiet);
+	// the same state through the current writer: ArrowStormUpdate's own version (1), SpecialAbilityUpdate's version 2, then version 1's bytes in their
+	// order with the loop flag (not held: 0) after SpecialAbilityUpdate's last field, before ArrowStormUpdate's own fields
+	XferSave now;
+	quiet->xfer(now);
+	REQUIRE(now.data().size() == sizeof kStormV1Block + 1);
+	CHECK(now.data()[0] == kStormV1Block[0]);
+	CHECK(kStormV1Block[1] == 1);
+	CHECK(now.data()[1] == 2);
+	size_t flag = 2;
+	while (flag < sizeof kStormV1Block && now.data()[flag] == kStormV1Block[flag])
+	{
+		++flag;
+	}
+	REQUIRE(flag < now.data().size()); // tolerance: an index precondition (the flag byte must exist before it is read)
+	CHECK(now.data()[flag] == 0);
+	CHECK(std::equal(now.data().begin() + (std::ptrdiff_t)flag + 1, now.data().end(), kStormV1Block + flag));
+	// a hero whose loop sounds loads the old block (an idle ability of the same class): no loop after the load
+	Object *hero = f.unit("StormHero", 'A', 320, 300);
+	Object *victim = f.unit("StormVictim", 'B', 380, 300);
+	REQUIRE(hero);
+	REQUIRE(victim);
+	SpecialAbilityUpdate *u = stormOf(hero);
+	REQUIRE(u);
+	const Coord3D at = { 385.0f, 305.0f, 0.0f };
+	u->initiateIntentToDoSpecialPower(u->abilityData()->m_specialPowerTemplate, nullptr, &at, 0, 0);
+	for (int i = 0; i < 80 && u->abilitiesTriggered() == 0; ++i)
+	{
+		f.frames(1);
+		audio.run(100.0);
+	}
+	REQUIRE(u->activeLoopHeld());
+	REQUIRE(AudioApi::heldSound(AudioApi::HELD_ABILITY_LOOP, u->activeLoopKey()) != 0); // tolerance: non-zero held sound handle
+	const std::vector<std::uint8_t> legacy(kStormV1Block, kStormV1Block + sizeof kStormV1Block);
+	{
+		XferLoad load(legacy);
+		u->xfer(load);
+	}
+	CHECK_FALSE(u->activeLoopHeld());
+	CHECK(AudioApi::heldSound(AudioApi::HELD_ABILITY_LOOP, u->activeLoopKey()) == 0);
+}
+
+// RW 0x853FD0 .. 0x853FF6: the loop's event is built for the object's player, so a loop whose event plays only to its owner ("world player") is heard by the
+// owner; RW 0x85311B: the handle is the module's, so the module's end (its object destroyed while the loop sounds) removes it
+TEST_CASE("PORT-93 the loop is the owner's: a 'world player' loop plays for the hero's player, and it stops when the hero is destroyed mid-power")
+{
+	AbilityAudio audio(std::string("AudioEvent TestArrowLoop\n  Sounds = arrowloop\n  Type = world player\n  MaxRange = 5000\n  Limit = 0\nEnd\n"));
+	StormWorld f(kStorm);
+	Object *hero = f.unit("StormHero", 'A', 300, 300);
+	Object *victim = f.unit("StormVictim", 'B', 380, 300);
+	REQUIRE(hero);
+	REQUIRE(victim);
+	const int owner = hero->getControllingPlayer()->getPlayerIndex();
+	AudioWorldQueries q;
+	q.localPlayerIndex = [owner] { return owner; };
+	q.playerExists = [](int i) { return i >= 0 && i < 8; };
+	q.relationship = [](int a, int b) { return a == b ? AR_ALLIES : AR_ENEMIES; };
+	audio.mgr->setWorldQueries(q);
+	SpecialAbilityUpdate *u = stormOf(hero);
+	REQUIRE(u);
+	const std::uint32_t key = u->activeLoopKey();
+	const Coord3D at = { 385.0f, 305.0f, 0.0f };
+	u->initiateIntentToDoSpecialPower(u->abilityData()->m_specialPowerTemplate, nullptr, &at, 0, 0);
+	for (int i = 0; i < 80 && u->abilitiesTriggered() == 0; ++i)
+	{
+		f.frames(1);
+		audio.run(100.0);
+	}
+	REQUIRE(u->abilitiesTriggered() == 1);
+	CHECK(AudioApi::heldSound(AudioApi::HELD_ABILITY_LOOP, key) != 0); // tolerance: non-zero held sound handle (an ownerless event would be refused)
+	CHECK(audio.startsOf("arrowloop") == 1);
+	REQUIRE(u->isActive());
+	f.logic->destroyObject(hero);
+	f.frames(2);
+	audio.run(100.0);
+	CHECK(AudioApi::heldSound(AudioApi::HELD_ABILITY_LOOP, key) == 0);
 }

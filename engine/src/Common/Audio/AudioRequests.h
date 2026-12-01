@@ -11,6 +11,7 @@
 #include <string>
 
 struct Coord3D;
+class SpecialPowerTemplate;
 
 namespace AudioApi
 {
@@ -28,6 +29,7 @@ std::uint32_t playSoundAtPositionForPlayer(const std::string &eventName, const C
 bool isValidEvent(const std::string &eventName);
 // the logic's unit voice events (see AudioEntryPoints.h installUnitVoiceHandler)
 void postUnitVoice(int voiceEvent, std::uint32_t objectId, std::uint32_t producerId = 0);
+void postUnitVoice(int voiceEvent, std::uint32_t objectId, const SpecialPowerTemplate *powerTemplate, std::uint32_t targetId = 0, const Coord3D *pos = nullptr);
 // a weapon's FireSound for the shooter (RW FiringTracker::shotFired 0x8E3411): loopFrames 0 = one shot; else the sound loops (re-added when it stopped)
 // until `frame + loopFrames` passes without another shot (stopped by updateWeaponFireSounds, which the client calls once per logic frame)
 void postWeaponFireSound(const std::string &eventName, std::uint32_t objectId, std::uint32_t loopFrames, std::uint32_t frame);
@@ -53,7 +55,7 @@ void postHeldSound(int slot, const std::string &eventName, std::uint32_t holderI
 // lane PORT-93: RW 0x854008 .. 0x85405B (the trigger of every special ability): when the data's ActiveLoopSound (data + 0x34) is set and the manager says the
 // kept handle (module + 0x38) is not playing (RW 0xDE42FC vslot 0xD0), the event is added for the object (RW 0x6DB5B3) through the manager's vslot 0x64 and its
 // handle kept at + 0x38 (RW 0x854054). Already playing: nothing is added, so one active ability sounds once. Mirrors postHeldSound's holder bookkeeping.
-void resumeHeldSound(int slot, const std::string &eventName, std::uint32_t holderId, std::uint32_t objectId);
+void resumeHeldSound(int slot, const std::string &eventName, std::uint32_t holderId, std::uint32_t objectId, int owningPlayerIndex = -1);
 void stopHeldSound(int slot, std::uint32_t holderId);
 // the sounds of a slot that are still kept (the report, the tests); the handle `holderId` keeps in `slot` (0: none)
 size_t heldSounds(int slot);

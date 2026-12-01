@@ -25,7 +25,7 @@
 //     0xC052F0), LevelGrantSpecialPower (vtable RW 0xC735A0, table RW 0xC73550), ModelConditionSpecialAbilityUpdate (vtable RW 0xC63F38, table
 //     RW 0xC05AF8: Aragorn's Elendil).
 // Not ported (stops S-859 .. S-863, see stopLines): the special objects (no retail ability names SpecialObject), the laser / charge enums and the
-// tree / vendor grabs of the trigger switch (the object grab runs since lane MODCOMPAT-MOD1), the face command before triggering (no AI face state: the facing check is the AI idle
+// tree grab of the trigger switch (the vendor grab runs since PORT-78 and the object grab since MODCOMPAT-MOD1), the face command before triggering (no AI face state: the facing check is the AI idle
 // test), the approach point of RW 0x851607 (the move goes to the target), sounds and voices
 // (client), FleeRangeAfterCompletion, the emotion system (Elendil's terror pulse is counted). MountedTemplate's replacement runs since lane HERO-2 (S-861).
 
@@ -218,6 +218,7 @@ class SpecialAbilityUpdate : public UpdateModule, public SpecialPowerUpdateInter
 public:
 	OBFME_MODULE_XFER(SpecialAbilityUpdate) // lane SAVE-4b
 	SpecialAbilityUpdate(Thing *thing, const SpecialAbilityUpdateModuleData *data); // RW 0x851D42
+	~SpecialAbilityUpdate() override; // lane PORT-93: stops the ActiveLoopSound this module still holds
 	UpdateSleepTime update() override;                                              // RW 0x854DF7
 	DisabledMaskType getDisabledTypesToProcess() const override { return (DisabledMaskType)(1u << 3); } // RW 0x855830: DISABLED_HELD
 
@@ -334,7 +335,8 @@ public:
 	~WeaponFireSpecialAbilityUpdate() override;
 	void finishAbility(bool ownerDying, bool aborted) override; // RW 0x896033
 	unsigned shotsFired() const { return m_shots; }
-	Weapon *ownedWeapon() { return specialWeapon(); } // the special weapon (made on first use), for tests
+	Weapon *ownedWeapon() { return m_weapon.get(); } // RW +0x88: made and loaded in the constructor (RW 0x895DE1 .. 0x895E22)
+	const Weapon *ownedWeapon() const { return m_weapon.get(); }
 	void crc(StateHasher &h) const override;
 
 protected:
@@ -344,11 +346,9 @@ protected:
 
 private:
 	int specialWeaponCondition() const;
-	Weapon *specialWeapon();
 	ObjectWeapons *weaponHost(); // the object's ObjectWeapons, else m_ownHost
 	const WeaponFireSpecialAbilityUpdateModuleData *m_wf;
 	std::unique_ptr<Weapon> m_weapon; // + 0x88
-	bool m_weaponMade = false;
 	unsigned m_shots = 0;
 	// lane WALL-1: the weapon host of an object without a weapon set (the deployed mine's Detonate): retail's Object embeds its WeaponSet and the special
 	// weapon's status and fire (RW 0x6CDCE7, RW 0x6CF3D2) are the Weapon's own, so the shot needs no set; the port's shot needs an ObjectWeapons host, made

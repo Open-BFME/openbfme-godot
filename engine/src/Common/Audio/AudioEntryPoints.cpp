@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0. See AudioEntryPoints.h.
 
 #include "Common/Audio/AudioEntryPoints.h"
+#include "Common/INIDataTypes.h"
 
 #include "GameClient/Eva.h"
 
@@ -417,7 +418,7 @@ void uninstallUnitVoiceHandler(const void *owner)
 	// once this returns no thread can reach the removed handler: the worker only queues (under the lock) and the queue is discarded by generation
 }
 
-void postUnitVoice(int voiceEvent, std::uint32_t objectId, std::uint32_t producerId)
+static void dispatchUnitVoice(const UnitVoiceParams &params)
 {
 	UnitVoiceHandler handler;
 	{
@@ -432,22 +433,48 @@ void postUnitVoice(int voiceEvent, std::uint32_t objectId, std::uint32_t produce
 			// S-814: the HUD's voice picker runs on the render side at the next idle point
 			if (AudioLog::enabled())
 			{
-				g_deferred.push_back({ Binding::Voice, g_voiceGeneration, [origin = AudioLog::origin(), voiceEvent, objectId, producerId]() {
+				g_deferred.push_back({ Binding::Voice, g_voiceGeneration, [origin = AudioLog::origin(), params]() {
 										  AudioLog::Scope scope(origin);
-										  postUnitVoice(voiceEvent, objectId, producerId);
+										  dispatchUnitVoice(params);
 									  } });
 			}
 			else
 			{
-				g_deferred.push_back({ Binding::Voice, g_voiceGeneration, [voiceEvent, objectId, producerId]() { postUnitVoice(voiceEvent, objectId, producerId); } });
+				g_deferred.push_back({ Binding::Voice, g_voiceGeneration, [params]() { dispatchUnitVoice(params); } });
 			}
 			++g_deferredCalls;
 			return;
 		}
 		handler = g_voice; // the owner thread: run a copy outside the lock (the picker can re-enter these entry points)
 	}
-	AudioLog::Scope scope([&] { return "logic voice message " + std::to_string(voiceEvent); });
-	handler(voiceEvent, objectId, producerId);
+	AudioLog::Scope scope([&] { return "logic voice message " + std::to_string(params.voiceEvent); });
+	handler(params);
+}
+
+void postUnitVoice(int voiceEvent, std::uint32_t objectId, std::uint32_t producerId)
+{
+	UnitVoiceParams p;
+	p.voiceEvent = voiceEvent;
+	p.objectId = objectId;
+	p.producerId = producerId;
+	dispatchUnitVoice(p);
+}
+
+void postUnitVoice(int voiceEvent, std::uint32_t objectId, const SpecialPowerTemplate *powerTemplate, std::uint32_t targetId, const Coord3D *pos)
+{
+	UnitVoiceParams p;
+	p.voiceEvent = voiceEvent;
+	p.objectId = objectId;
+	p.powerTemplate = powerTemplate;
+	p.targetId = targetId;
+	if (pos)
+	{
+		p.hasPosition = true;
+		p.posX = pos->x;
+		p.posY = pos->y;
+		p.posZ = pos->z;
+	}
+	dispatchUnitVoice(p);
 }
 
 std::uint64_t unitVoicesWithoutHandler()
@@ -550,10 +577,10 @@ void postHeldSound(int slot, const std::string &n, std::uint32_t holderId, std::
 // lane PORT-93: RW 0x85403E .. 0x854054: the ability's ActiveLoopSound starts only when the handle kept at module + 0x38 does not sound (RW 0x854014 calls the
 // manager's vslot 0xD0 = isCurrentlyPlaying with it, RW 0x854021 skips the add when it answers true). The holder's own entry is the retail handle: the port keeps
 // it on the audio side like the other held loops.
-void resumeHeldSound(int slot, const std::string &n, std::uint32_t holderId, std::uint32_t objectId)
+void resumeHeldSound(int slot, const std::string &n, std::uint32_t holderId, std::uint32_t objectId, int player)
 {
 	AudioManager *mgr = nullptr;
-	switch (route(Binding::Manager, [slot, n, holderId, objectId]() { resumeHeldSound(slot, n, holderId, objectId); }, &mgr))
+	switch (route(Binding::Manager, [slot, n, holderId, objectId, player]() { resumeHeldSound(slot, n, holderId, objectId, player); }, &mgr))
 	{
 	case Route::Run:
 		break;
@@ -579,7 +606,8 @@ void resumeHeldSound(int slot, const std::string &n, std::uint32_t holderId, std
 	}
 	static const char *const kTag[HELD_SOUND_SLOTS] = { "building loop", "move loop", "upgrade loop", "ability loop" };
 	AudioLog::Scope scope(kTag[slot]);
-	const AudioHandle h = mgr->playSoundForObject(n, objectId);
+	// the event carries the object's player (RW 0x853FD0 .. 0x853FF6), so a loop whose event filters by relationship plays to the right listeners
+	const AudioHandle h = mgr->playSoundForObject(n, objectId, player);
 	if (h >= AHSV_FirstHandle)
 	{
 		held[holderId] = h;
