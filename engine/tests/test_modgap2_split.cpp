@@ -11,6 +11,8 @@
 #include "GameLogic/Module/SplitHordeSpecialPower.h"
 #include "GameLogic/Module/UnportedModule.h"
 
+#include <string>
+
 namespace {
 const char kSplitObjects[] =
     "SpecialPower TestSplitPower\n Enum = SPECIAL_GENERAL_TARGETLESS\n ReloadTime = 10000\nEnd\n"
@@ -97,6 +99,19 @@ TEST_CASE("modgap2 split: a mixed horde transfers its existing members into matc
         CHECK(sword->getContainedBy() != archer->getContainedBy());
         CHECK(sword->getContainedBy()->getContain()->getContainCount() == 1);
         CHECK(archer->getContainedBy()->getContain()->getContainCount() == 1);
+        // the split notes its stop (S-6004: what RW 0x8791C5 does that the port leaves out)
+        bool splitStop = false;
+        for (const std::string &line : w.logic->report().stops)
+            splitStop = splitStop || line.rfind("[S-6004]", 0) == 0;
+        CHECK(splitStop);
+        // a result horde is a normal horde: its last casualty takes it down (HordeContain::removeMember, the ImmortalBody horde would
+        // otherwise stay in the world empty and keep drawing enemy attacks)
+        const ObjectID swordHorde = sword->getContainedBy()->getID();
+        const ObjectID archerHorde = archer->getContainedBy()->getID();
+        sword->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
+        w.frames(2);
+        CHECK(w.logic->findObjectByID(swordHorde) == nullptr);
+        CHECK(w.logic->findObjectByID(archerHorde) != nullptr);
     }
 }
 

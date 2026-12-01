@@ -739,6 +739,12 @@ void HordeContain::splitHorde()
 				{
 					contain->addToContain(member); // contain slot 30
 				}
+				// the result horde is made by newObject without onBuildComplete, so createPayload never ran: its members are the adopted ones. Mark it
+				// filled (no InitialPayload of its own is spawned) so the removal of its last member destroys it (removeMember's m_payloadCreated test)
+				if (HordeContain *adopted = dynamic_cast<HordeContain *>(contain->getHordeContainInterface()))
+				{
+					adopted->m_payloadCreated = true;
+				}
 				used = true;
 			}
 			else
