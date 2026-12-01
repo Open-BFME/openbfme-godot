@@ -3,6 +3,8 @@
 
 #include "GameClient/GUI/AptScreens/AptTimeLine.h"
 #include "GameClient/GUI/PlatformIcons.h"
+#include "Common/BfmeGame.h"
+#include "Common/GameEdition.h"
 
 #include "GameClient/GUI/GameTextSource.h"
 #include "GameClient/GUI/LoadScreenInfo.h"
@@ -386,12 +388,12 @@ void AptTimeLine::populate()
 }
 
 // lane OWNERFIX-3: CollectPlayerData (RW 0x9270AD) for the local player of a skirmish (type 2, RW 0x927205) runs the real-time stats reporter (RW 0x9CE8F3),
-// whose battle honors part is ported (GUI/Skirmish/RealTimeStats.h): the current profile's RealTimeStats.ini gets the map's counter and is written. Once per
-// game: the screen fills twice (OnInitialized and the init), retail collects once
+// The current profile's RealTimeStats.ini gets the map's counter and, for RotWK, the winning faction's rank points. The screen fills twice
+// (OnInitialized and the init), but retail collects once per game.
 void AptTimeLine::recordHonors()
 {
 	ScoreScreenData *d = m_env.scoreScreen && m_env.scoreScreen->valid ? m_env.scoreScreen : nullptr;
-	if (!d || d->honorsRecorded || d->type != 2 || d->localIsObserver)
+	if (!d || d->honorsRecorded || d->type != 2 || d->localIsObserver || d->replayPlayback)
 	{
 		return;
 	}
@@ -408,7 +410,16 @@ void AptTimeLine::recordHonors()
 		windows().note("map-honors", "[S-5041] the battle honors are not recorded: " + error);
 		return;
 	}
-	const bool recorded = recordSkirmishHonors(stats, *m_env.skirmishHonors, d->localAlliedVictory, &what);
+	std::string rotwkArmy;
+	if (m_env.fileSystem && !isBfme1Data(*m_env.fileSystem) && !isBfme2Data(*m_env.fileSystem))
+	{
+		const auto local = std::find_if(d->entries.begin(), d->entries.end(), [](const ScoreScreenData::Entry &entry) { return entry.local; });
+		if (local != d->entries.end())
+		{
+			rotwkArmy = local->side; // RW 0x9CE94F .. 0x9CE95A: the local player's PlayerTemplate Side.
+		}
+	}
+	const bool recorded = recordSkirmishHonors(stats, *m_env.skirmishHonors, d->localAlliedVictory, &what, rotwkArmy);
 	m_env.skirmishHonors->valid = false; // the game is recorded once
 	if (!recorded)
 	{

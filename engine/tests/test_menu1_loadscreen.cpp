@@ -12,6 +12,7 @@
 #include <random>
 #include <set>
 
+#include "GameClient/EndGame.h"
 #include "GameClient/GUI/AptGadgetLayer.h"
 #include "GameClient/GUI/StillImageLoadScreen.h"
 #include "GameClient/GUI/Skirmish/RealTimeStats.h"
@@ -231,6 +232,75 @@ TEST_CASE("rankicon1 rank tables (RW 0x96054C local, RW 0x9604E7 online, RW 0x96
 	ai.playerTemplate = 0;
 	CHECK(rankIconFor(ai, u"Men", L, 1500, any, 2) == "AptRankIconMen6");
 	CHECK(rankIconFor(ai, u"Men", O, 1500, any, 2) == "AptRankIconMen6");
+}
+
+TEST_CASE("RotWK profile stats cards show saved points and the next threshold")
+{
+	OPENBFME_REQUIRE_START(s);
+	RankTempFolder folder;
+	RankProfiles profiles(folder.folder());
+	REQUIRE(profiles.add(u"Tester"));
+	REQUIRE(profiles.setCurrent(u"Tester"));
+	folder.write("TesterRealTimeStats.ini", "IsengardPoints = 2\r\nMenPoints = 5\r\nMordorPoints = 1500\r\n");
+
+	starttest::ShellFx fx(*s, 61);
+	fx.environment.fileSystem = s->mount->fs.get();
+	fx.environment.profiles = &profiles;
+	fx.shell->push("Skirmish.apt");
+	REQUIRE(fx.shell->errors().empty());
+	fx.tick(30);
+	fx.wm->invokeCallback("AptSkirmish::OnStatsMenu", "");
+	REQUIRE(fx.wm->aptText("Stats:LevelName_3"));
+	CHECK(*fx.wm->aptText("Stats:LevelName_3") == "Lv 1 - 2/5 pts");
+	CHECK(*fx.wm->aptText("Stats:LevelName_0") == "Lv 2 - 5/10 pts");
+	CHECK(*fx.wm->aptText("Stats:LevelName_1") == "Lv 1 - 0/5 pts");
+	CHECK(*fx.wm->aptText("Stats:LevelName_4") == "Lv 10 - 1500 pts");
+}
+
+TEST_CASE("RotWK skirmish score screen awards a live victory once and leaves replay points alone")
+{
+	OPENBFME_REQUIRE_START(s);
+	RankTempFolder folder;
+	RankProfiles profiles(folder.folder());
+	REQUIRE(profiles.add(u"Tester"));
+	REQUIRE(profiles.setCurrent(u"Tester"));
+	folder.write("TesterRealTimeStats.ini", "IsengardPoints = 2\r\n");
+	SkirmishHonorsGame honors;
+	honors.valid = true;
+	honors.localSlot = 0;
+	honors.mapPlayers = 2;
+	honors.mapKey = "maps/map mp fords of isen ii/map mp fords of isen ii.map";
+	honors.slots[0] = { SLOT_PLAYER, 0 };
+	honors.slots[1] = { SLOT_HARD_AI, 1 };
+	ScoreScreenData score;
+	score.valid = true;
+	score.localAlliedVictory = true;
+	score.replayPlayback = true;
+	auto &local = score.entries.emplace_back();
+	local.local = true;
+	local.side = "Isengard";
+
+	starttest::ShellFx fx(*s, 61);
+	fx.environment.fileSystem = s->mount->fs.get();
+	fx.environment.profiles = &profiles;
+	fx.environment.skirmishHonors = &honors;
+	fx.environment.scoreScreen = &score;
+	fx.shell->push("TimeLine.apt");
+	REQUIRE(fx.shell->errors().empty());
+	fx.tick(30);
+	RealTimeStatsPreferences stats;
+	std::string error;
+	REQUIRE_MESSAGE(stats.load(folder.folder(), u"Tester", &error), error);
+	CHECK(stats.armyPoints("Isengard") == 2);
+
+	fx.shell->pop();
+	score.replayPlayback = false;
+	fx.shell->push("TimeLine.apt");
+	REQUIRE(fx.shell->errors().empty());
+	fx.tick(30);
+	REQUIRE(fx.wm->invokeCallback("AptTimeLine::OnInitialized", ""));
+	REQUIRE_MESSAGE(stats.load(folder.folder(), u"Tester", &error), error);
+	CHECK(stats.armyPoints("Isengard") == 5);
 }
 
 TEST_CASE("rankicon1 load screen: a human card's level is its army's <army>Points in the current profile's RealTimeStats.ini / StrategicStats.ini")

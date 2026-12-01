@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <system_error>
 
 namespace
@@ -257,7 +258,8 @@ bool SkirmishHonorsGame::isAlly(int i) const
 	return team >= 0 && team == slots[(size_t)localSlot].team;
 }
 
-bool recordSkirmishHonors(RealTimeStatsPreferences &stats, const SkirmishHonorsGame &game, bool localAlliedVictory, std::string *what)
+bool recordSkirmishHonors(RealTimeStatsPreferences &stats, const SkirmishHonorsGame &game, bool localAlliedVictory, std::string *what,
+	const std::string &rotwkArmy)
 {
 	auto say = [&](const std::string &s) {
 		if (what)
@@ -307,7 +309,8 @@ bool recordSkirmishHonors(RealTimeStatsPreferences &stats, const SkirmishHonorsG
 	const std::string map = RealTimeStatsPreferences::statsMapName(game.mapKey);
 	const int oldEasy = stats.mapCounter(map, 2), oldNormal = stats.mapCounter(map, 3), oldHard = stats.mapCounter(map, 4), oldBrutal = stats.mapCounter(map, 5);
 	int difficulty = 0, value = 0;
-	if (game.mapPlayers - 1 == brutal)
+	const bool allBrutal = game.mapPlayers - 1 == brutal;
+	if (allBrutal)
 	{
 		difficulty = 6;
 		value = std::max(oldBrutal, brutal); // retail compares with the Brutal counter here
@@ -333,9 +336,21 @@ bool recordSkirmishHonors(RealTimeStatsPreferences &stats, const SkirmishHonorsG
 		value = std::max(oldEasy, easy);
 	}
 	stats.setMapCounter(map, difficulty, value);
+	// RW 0x9CEA53 .. 0x9CEAF0: ranking and map honors use the same match,
+	// but the individual Brutal counter awards points only in the all-Brutal case.
+	const int rankAward = allBrutal ? 4 : hard ? 3 : normal ? 2 : easy ? 1 : 0;
+	if (!rotwkArmy.empty() && rankAward > 0)
+	{
+		const int points = stats.armyPoints(rotwkArmy);
+		stats.setInt(rotwkArmy + "Points", std::min(points, std::numeric_limits<int>::max() - rankAward) + rankAward);
+	}
 	if (what)
 	{
 		*what = map + "_" + std::to_string(difficulty) + " = " + std::to_string(value);
+		if (!rotwkArmy.empty() && rankAward > 0)
+		{
+			*what += ", " + rotwkArmy + " profile points +" + std::to_string(rankAward);
+		}
 	}
 	return true;
 }

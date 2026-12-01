@@ -8,7 +8,9 @@
 #include "GameClient/GUI/Gadget.h"
 #include "GameClient/GUI/Gadgets.h"
 #include "GameClient/GUI/GameTextSource.h"
+#include "GameClient/GUI/LoadScreenInfo.h"
 #include "GameClient/GUI/ShellEnvironment.h"
+#include "GameClient/GUI/Skirmish/RealTimeStats.h"
 #include "GameClient/GUI/Skirmish/SkirmishSetup.h"
 #include "GameClient/GUI/WindowManager.h"
 #include "GameNetwork/OnlineLobbyClient.h"
@@ -17,6 +19,7 @@
 #include "Libraries/Source/Apt/Apt.h"
 #include "Libraries/Source/Apt/AptCharacterInst.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -90,8 +93,8 @@ const char16_t *const kUnavailable = u"Online services unavailable";
 // RW 0xDA3AC0 (the loop RW 0x9F02C6 reads entries 0 .. 7)
 const char *const AptStats::kSideTable[AptStats::kSides] = { "Men", "Elves", "Dwarves", "Isengard", "Mordor", "Wild", "Angmar", "Arnor" };
 
-AptStats::AptStats(WindowManager &windows, ShellEnvironment &environment, Host host, GameWindow *owner)
-	: m_windows(windows), m_env(environment), m_host(host), m_owner(owner)
+AptStats::AptStats(WindowManager &windows, ShellEnvironment &environment, Host host, GameWindow *owner, bool showSkirmishRanks)
+	: m_windows(windows), m_env(environment), m_host(host), m_owner(owner), m_showSkirmishRanks(showSkirmishRanks)
 {
 	// BFME2 0x5DD609: the cards are the playable, non-observer PlayerTemplates in their order
 	if (m_env.skirmish)
@@ -195,8 +198,13 @@ void AptStats::registerAll()
 				{
 					return true;
 				}
-				// RW 0x9F001C: the percentage to the next rank. OpenBFME has no ranks: the win rate with the faction, the player's own on the page of
-				// their games, everyone's on the community's [S-4874]
+				// RW 0x9F001C: the percentage to the next rank for the local skirmish profile.
+				if (m_showSkirmishRanks)
+				{
+					value = std::to_string(m_rankProgress[i]);
+					return true;
+				}
+				// The platform page uses the player's or community's win rate [S-4874].
 				std::int64_t games = 0, wins = 0;
 				value = cardNumbers(i, games, wins) ? std::to_string(percent(wins, games)) : std::string("0");
 				return true;
@@ -270,14 +278,53 @@ bool AptStats::cardNumbers(int card, std::int64_t &games, std::int64_t &wins) co
 
 void AptStats::fillCards()
 {
-	// RW 0x9F02C6: the names and pictures of the eight sides; BFME2 0x5DD48C: the rank lines (OpenBFME: games and win rate, the player's own or everyone's by
-	// the page's tab [S-4874])
+	RealTimeStatsPreferences stats;
+	std::string error;
+	const bool readRanks = m_showSkirmishRanks && m_env.profiles && !m_env.profiles->current().empty() &&
+		stats.load(m_env.profiles->folder(), m_env.profiles->current(), &error);
+	if (!error.empty())
+	{
+		m_windows.note("profile-rank-stats", error);
+	}
+	// RW 0x9F02C6: the names and pictures of the eight sides; BFME2 0x5DD48C: the rank lines.
 	for (int i = 0; i < kSides; ++i)
 	{
 		const std::string side = kSideTable[i];
 		m_windows.setAptText("Stats:FactionName_" + std::to_string(i), OnlineLobbyClient::utf16ToUtf8(text("SIDE:" + side)));
 		m_windows.setAptImage("Stats:FactionIcon_" + std::to_string(i), "AptIcon" + side);
 		m_windows.setAptImage("Stats:FactionImage_" + std::to_string(i), "Apt" + side + "Image");
+		if (m_showSkirmishRanks)
+		{
+			std::string line;
+			m_rankProgress[i] = 0;
+			if (readRanks)
+			{
+				constexpr auto table = RankPointTable::LocalRealTime;
+				constexpr int maxLevel = 10;
+				const int points = std::max(0, stats.armyPoints(side));
+				const int level = rankLevelForPoints(table, points);
+				line = "Lv " + std::to_string(level) + " - " + std::to_string(points);
+				if (level < maxLevel)
+				{
+					const int *thresholds = rankPointThresholds(table);
+					line += "/" + std::to_string(thresholds[level + 1]);
+					m_rankProgress[i] = static_cast<int>(percent(points - thresholds[level], thresholds[level + 1] - thresholds[level]));
+				}
+				else
+				{
+					m_rankProgress[i] = 100;
+				}
+				line += " pts";
+			}
+			else if (!error.empty())
+			{
+				line = "Points unavailable";
+			}
+			// RotWK's movie only shows LevelName. Include both level and points in its visible field.
+			m_windows.setAptText("Stats:LevelName_" + std::to_string(i), line);
+			m_windows.setAptText("Stats:PointsNextLevel_" + std::to_string(i), std::string());
+			continue;
+		}
 		std::int64_t games = 0, wins = 0;
 		const bool known = cardNumbers(i, games, wins);
 		const char *noun = m_tab == 0 && m_host == Host::Online ? (games == 1 ? " pick, " : " picks, ") : (games == 1 ? " game, " : " games, ");

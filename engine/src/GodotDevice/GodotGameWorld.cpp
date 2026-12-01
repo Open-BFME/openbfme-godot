@@ -7511,6 +7511,7 @@ Dictionary GameWorld::clear_game_data(bool show_score_screen)
 		}
 		const std::vector<int> disconnected = m_netSession ? m_netSession->disconnectedPlayerIndices() : std::vector<int>(); // RW 0x90313E
 		m_scoreScreen = ScoreScreenData::build(logic, type, slotPlayers, disconnected);
+		m_scoreScreen.replayPlayback = m_replayPlayback != nullptr;
 		// lane PLATFORMICON-1: each human's system, from the network game's start (display data; none in single player)
 		if (m_netStarted && m_netSession)
 		{

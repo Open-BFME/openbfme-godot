@@ -27,7 +27,9 @@
 //     every slot is an ally) counts by its state; an AI ally voids the record; with any counted AI the counter of the HIGHEST difficulty present becomes
 //     max(old, count), where "every opponent Brutal" (the map's player count - 1 == the Brutal count, GameInfo RW 0x803C52's map cache lookup) writes
 //     difficulty 6 with max(old Brutal counter, count); then the file is written (UserPreferences::write RW 0x7B274C: "%s = %s\n" per key in key order).
-// INFERENCE / NOT PORTED (stop S-5041): the rest of RW 0x9CE8F3 (the wins / losses / streaks per side, the favourite side, the game times and the
+//   * RotWK profile rank (RW 0x9CEA53 .. 0x9CEAF0): the same victory gate awards the local player's Side + "Points". All possible map opponents
+//     Brutal awards 4. Otherwise, Hard, Medium and Easy award 3, 2 and 1 in that order. A Brutal-only game with unfilled map slots earns no points.
+// INFERENCE / NOT PORTED (stop S-5041): the wins / losses / streaks per side, the favourite side, the game times and the
 // ScoreKeeper totals of the stats screens) is not written; the map name of the key is the port's map cache key with '/' turned back into '\' (retail's
 // GameInfo map name, the cache key of RW 0x803C52; a user map's key outside "maps\" was not compared with a retail file); the profile name becomes the
 // file name in UTF-8 (retail: a UTF-16 _wfopen path).
@@ -119,4 +121,5 @@ struct SkirmishHonorsGame
 
 // RW 0x9CE8F3's honors part for the local player's game: false when nothing is recorded (sandbox, not an allied victory, an AI ally, no AI opponent);
 // `*what` names the record (the difficulty and value) or why there is none
-bool recordSkirmishHonors(RealTimeStatsPreferences &stats, const SkirmishHonorsGame &game, bool localAlliedVictory, std::string *what);
+bool recordSkirmishHonors(RealTimeStatsPreferences &stats, const SkirmishHonorsGame &game, bool localAlliedVictory, std::string *what,
+	const std::string &rotwkArmy = {});

@@ -2,6 +2,7 @@
 // See GameClient/GUI/AptScreens/AptSkirmish.h.
 
 #include "Common/BfmeGame.h"
+#include "Common/GameEdition.h"
 #include "GameClient/GUI/AptScreens/AptSkirmish.h"
 #include "GameClient/GUI/Skirmish/LivingWorldSetupText.h" // lane WOTR-2
 
@@ -318,10 +319,11 @@ void AptSkirmish::registerProfileCommands()
 	registerCommand("AptSkirmish::OnStatsMenu", [this](const std::string &) {
 		m_profileState = kStateStats;
 		// lane ONLINEHUB-1: Stats.swf's registrations (AptStats, RW 0x9F021E) before the movie loads it: the player's own statistics from the games
-		// this installation recorded (GameClient/GameRecords.h); RotWK's skirmish profile records are not read [S-4874]
+		// this installation recorded (GameClient/GameRecords.h) and, for RotWK skirmishes, the current profile's real-time ranks.
 		if (!m_lan && !m_statsPage)
 		{
-			m_statsPage = std::make_unique<AptStats>(windows(), m_env, AptStats::Host::Skirmish, ownerWindow());
+			const bool showRanks = !m_strategic && m_env.fileSystem && !isBfme1Data(*m_env.fileSystem) && !isBfme2Data(*m_env.fileSystem);
+			m_statsPage = std::make_unique<AptStats>(windows(), m_env, AptStats::Host::Skirmish, ownerWindow(), showRanks);
 			m_statsPage->setLevel(level());
 			m_statsPage->setMapNames([this](const std::string &key) {
 				const MapCacheEntry *m = m_setup ? m_setup->findMap(key) : nullptr;

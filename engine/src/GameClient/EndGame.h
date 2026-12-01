@@ -244,6 +244,7 @@ struct ScoreScreenData
 	int type = 2;                    ///< the screen's game type (+ 0x284): 2 skirmish, 3 LAN, 4 Internet
 	bool localIsObserver = false;    ///< + 0x294
 	bool localAlliedVictory = false; ///< lane OWNERFIX-3: TheVictoryConditions' isLocalAlliedVictory when the game was left (RW 0x9CE8F3's gate)
+	bool replayPlayback = false;    ///< The replay's result is displayed without awarding profile statistics.
 	bool honorsRecorded = false;     ///< lane OWNERFIX-3: the score screen recorded (or refused) the battle honors of this game once (RW 0x9270AD runs once)
 	bool valid = false;
 	unsigned frames = 0;             ///< the logic frames the game ran
