@@ -374,6 +374,7 @@ include(cmake/Port198.cmake) # PORT-198: the SpawnBehavior order slots and Playe
 include(cmake/Port301.cmake)    # PORT-301: ShareExperienceBehavior — the hero-experience-sharing switch (TheGameLogic + 0x9F) and the share counter's snapshot layout (OPENBFME_PORT301_TESTS)
 include(cmake/PoisonedBehavior.cmake) # PoisonedBehavior (RW 0x008863B0; OPENBFME_POISONED_BEHAVIOR_TESTS)
 include(cmake/StoreTeleportPowers.cmake) # StoreObjectsSpecialPower + TeleportToCasterSpecialPower (OPENBFME_STORE_TELEPORT_TESTS)
+include(cmake/TooltipUpgrade.cmake) # TooltipUpgrade (RW 0x8BBBCC / 0x8BBC0A; OPENBFME_TOOLTIP_UPGRADE_TESTS)
 add_library(openbfme_core STATIC
     ${OPENBFME_PLAY2_SOURCES}
     ${OPENBFME_APT_SOURCES}
@@ -994,6 +995,7 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT301_TESTS}
     ${OPENBFME_POISONED_BEHAVIOR_TESTS}
     ${OPENBFME_STORE_TELEPORT_TESTS}
+    ${OPENBFME_TOOLTIP_UPGRADE_TESTS}
     tests/test_main.cpp
     tests/test_local_105.cpp
     tests/test_big_archive.cpp
