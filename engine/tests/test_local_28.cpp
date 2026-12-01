@@ -42,6 +42,8 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/FXLightCull.h"
 #include "GameClient/FXPlayback.h"
+#include "GameClient/LogicSnapshot.h"
+#include "GameClient/StealthLook.h"
 #include "GameClient/SnowManager.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawModules.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawServices.h"
@@ -675,4 +677,117 @@ TEST_CASE("LOCAL-28: a drawable this client hides hides its light and draws no m
 	CHECK_FALSE(light->isHidden());
 	CHECK(pool.lights()[0].enabled);
 	CHECK(light->phase() == drawnPhase + 1.0f / (float)LOGICFRAMES_PER_SECOND);
+}
+
+namespace
+{
+// a SteadyLightObj drawable (object id `id`) on the pool; `light` is its W3DLightDraw
+std::unique_ptr<Drawable> steadyLightDrawable(DrawServices &services, const ThingTemplate *tt, ObjectID id, W3DLightDraw *&light)
+{
+	std::vector<std::string> problems;
+	auto d = std::make_unique<Drawable>(services, tt, (DrawableID)id, id, std::vector<ClientEvent::ClientModule>{}, problems);
+	Coord3D at{ 40.0f, 50.0f, 6.0f };
+	d->setPosition(&at);
+	light = nullptr;
+	for (DrawEntry &e : d->entries())
+	{
+		if (e.lightDraw)
+		{
+			light = e.lightDraw.get();
+		}
+	}
+	return d;
+}
+}
+
+TEST_CASE("LOCAL-28: the presented record's stealth look and drawableHidden switch the light at once, not a client frame later (RW 0x4CF29D)")
+{
+	// DrawableManager::advance steps the lights before syncTransforms sets the record's look; syncStealthLook ends with the light's hidden state
+	LightPulsePool pool;
+	objtest::World w;
+	W3DLightDraw::registerClass(w.modules);
+	REQUIRE(w.load(kSteadyObjectIni).empty());
+	const ThingTemplate *tt = w.get("SteadyLightObj");
+	REQUIRE(tt != nullptr);
+
+	MemoryFileSource fs;
+	WW3DAssetManager assets(fs);
+	DrawServices services(assets, w.modules, W3DLuaDrawScriptHost::Options{});
+	services.lightPulses = &pool;
+	W3DLightDraw *light = nullptr;
+	auto d = steadyLightDrawable(services, tt, 1, light);
+	REQUIRE(light != nullptr);
+	REQUIRE(light->lightHandle() == 0);
+	d->advanceAnimation(40.0);
+	REQUIRE(pool.lights()[0].enabled);
+
+	ObjectSnapshot rec;
+	rec.id = 1;
+	rec.stealthLook = StealthLook::LOOK_INVISIBLE; // an enemy's stealthed unit
+	d->syncStealthLook(rec);
+	REQUIRE(d->stealthHidden());
+	CHECK(light->isHidden()); // in the same sync, before the next advance
+	CHECK_FALSE(pool.lights()[0].enabled);
+
+	rec.stealthLook = StealthLook::LOOK_VISIBLE_DETECTED; // revealed
+	d->syncStealthLook(rec);
+	CHECK_FALSE(light->isHidden());
+	CHECK(pool.lights()[0].enabled);
+
+	rec.stealthLook = StealthLook::LOOK_NONE;
+	rec.drawableHidden = true; // in a garrison (Object::isDrawableHidden)
+	d->syncStealthLook(rec);
+	CHECK(light->isHidden());
+	CHECK_FALSE(pool.lights()[0].enabled);
+	const float phase = light->phase();
+	d->advanceAnimation(40.0); // the step keeps it hidden and does not draw
+	CHECK(light->isHidden());
+	CHECK(light->phase() == phase);
+
+	rec.drawableHidden = false;
+	d->syncStealthLook(rec);
+	CHECK_FALSE(light->isHidden());
+	CHECK(pool.lights()[0].enabled);
+}
+
+TEST_CASE("LOCAL-28: a horde member's light follows the parent look it imitated this frame (RW 0x673114, RW 0x4CF29D)")
+{
+	LightPulsePool pool;
+	objtest::World w;
+	W3DLightDraw::registerClass(w.modules);
+	REQUIRE(w.load(kSteadyObjectIni).empty());
+	const ThingTemplate *tt = w.get("SteadyLightObj");
+	REQUIRE(tt != nullptr);
+
+	MemoryFileSource fs;
+	WW3DAssetManager assets(fs);
+	DrawServices services(assets, w.modules, W3DLuaDrawScriptHost::Options{});
+	services.lightPulses = &pool;
+	W3DLightDraw *parentLight = nullptr;
+	W3DLightDraw *light = nullptr;
+	auto parent = steadyLightDrawable(services, tt, 1, parentLight);
+	auto member = steadyLightDrawable(services, tt, 2, light);
+	REQUIRE(light != nullptr);
+
+	ObjectSnapshot parentRec;
+	parentRec.id = 1;
+	parentRec.stealthLook = StealthLook::LOOK_INVISIBLE;
+	ObjectSnapshot memberRec;
+	memberRec.id = 2;
+	memberRec.stealthParent = 1;
+	memberRec.stealthLook = StealthLook::LOOK_INVISIBLE;
+
+	// a frame as DrawableManager runs it: advance (the member's light step, then its imitation of the parent), then syncTransforms
+	member->advanceAnimation(40.0);
+	member->updateStealthLook(parent.get()); // the parent is still visible
+	parent->syncStealthLook(parentRec);
+	member->syncStealthLook(memberRec);
+	CHECK_FALSE(member->stealthHidden());
+	CHECK_FALSE(light->isHidden());
+
+	member->advanceAnimation(40.0);
+	member->updateStealthLook(parent.get()); // takes the parent's hidden flag
+	REQUIRE(member->stealthHidden());
+	member->syncStealthLook(memberRec);
+	CHECK(light->isHidden()); // in this frame's sync, not at the next step
 }

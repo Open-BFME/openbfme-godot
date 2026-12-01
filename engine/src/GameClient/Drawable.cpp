@@ -201,6 +201,7 @@ void Drawable::addEntry(DrawServices &services, const ThingTemplate::Nugget &nug
 		if (const W3DLightDrawModuleData *ld = dynamic_cast<const W3DLightDrawModuleData *>(nugget.data.get()))
 		{
 			e.lightDraw = std::make_unique<W3DLightDraw>(this, ld);
+			m_hasLightDraw = true;
 			e.animated = true; // the module draws on the 30 Hz client step (W3DLightDraw::advance, RW 0x4CF2B5)
 		}
 	}
@@ -607,20 +608,19 @@ void Drawable::syncStealthLook(const ObjectSnapshot &rec)
 	// lane STEALTHLOOK-1: a member of a HORDE imitates (RW 0x673114's parent branch), the setter never runs for it; every other object takes the
 	// setter when the snapshot's look changed (RW 0x6760F9; the phase is drawn only then, retail draws it inside the setter on a pulse look)
 	m_stealthParentId = rec.stealthParent;
-	if (m_stealthParentId != INVALID_ID)
+	if (m_stealthParentId == INVALID_ID && rec.stealthLook != m_stealth.look)
 	{
-		return;
+		const float phaseDraw = (rec.stealthLook == StealthLook::LOOK_VISIBLE_FRIENDLY || rec.stealthLook == StealthLook::LOOK_VISIBLE_FRIENDLY_DETECTED)
+			? m_services.random.real(0.0f, StealthLook::kPi)
+			: 0.0f;
+		if (StealthLook::setLook(m_stealth, rec.stealthLook, rec.stealthOpacityMin, rec.stealthOpacityMax, rec.stealthCycleSeconds, phaseDraw, m_cannotHideByStealth))
+		{
+			++m_changeCount;
+		}
 	}
-	if (rec.stealthLook == m_stealth.look)
+	if (m_hasLightDraw)
 	{
-		return;
-	}
-	const float phaseDraw = (rec.stealthLook == StealthLook::LOOK_VISIBLE_FRIENDLY || rec.stealthLook == StealthLook::LOOK_VISIBLE_FRIENDLY_DETECTED)
-		? m_services.random.real(0.0f, StealthLook::kPi)
-		: 0.0f;
-	if (StealthLook::setLook(m_stealth, rec.stealthLook, rec.stealthOpacityMin, rec.stealthOpacityMax, rec.stealthCycleSeconds, phaseDraw, m_cannotHideByStealth))
-	{
-		++m_changeCount;
+		syncLightHidden(rec); // lane LOCAL-28: the light goes off / on with this frame's look, not a client frame later (DrawableLight.cpp)
 	}
 }
 
