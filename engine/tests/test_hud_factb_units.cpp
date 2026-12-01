@@ -2281,7 +2281,7 @@ void fightsOf(const std::string &faction, Results &res)
 					{
 						Object *at = ats[k];
 						const size_t logged = g.hud->input().messageLog().size();
-						// community fork issue 74: the click goes where the member is drawn (the last completed frame's pose): a member still walking to its slot
+						// community #74: the click goes where the member is drawn (the last completed frame's pose): a member still walking to its slot
 						// stands a step ahead of its drawing
 						const Drawable *drawn = g.rig.game->drawables().findByObject(at->getID());
 						const Coord3D seen = drawn ? *drawn->getPosition() : *at->getPosition();
@@ -3044,9 +3044,9 @@ TEST_CASE("factb spell book: every Isengard spell book power cast through the HU
 	// (RotWK's idle state RW 0x745A64 has no ZH frame <= 1 snap)
 	// merge queue q24 (CAMPUI-1, OFFMAP-1, SCRIPT-4, MODS-3 and the amoeba reach fix on q23's tree, measured once): the scene meets the 500 heuristic again,
 	// so the Taint line passes; it still asserts no effect of TaintSpecialPower of its own (S-1997 keeps the explanation)
-	// merge queue q26 (community fork issue 73's slot table centred on the horde, as fork issue 73's own run found): the scene misses the 500 heuristic again (1536 with the cast,
+	// merge queue q26 (community #73's slot table centred on the horde, as #73's own run found): the scene misses the 500 heuristic again (1536 with the cast,
 	// 1732 without), so Taint is a KNOWN line once more
-	// merge queue q37 (measured once on the merged tree and at each merge point): at fork issue 187's the Devastation scene still misses the 500 heuristic (1536 with
+	// merge queue q37 (measured once on the merged tree and at each merge point): at #187's the Devastation scene still misses the 500 heuristic (1536 with
 	// the cast, 1672 without); ATKRESET-1 (attack orders end the FiringDuration lock) moves the fight so it meets it (532 more lost with the cast), so its
 	// line passes; S-921 keeps the explanation (no effect of its own is asserted)
 	// merge queue q38 (measured once on the merged tree and at each merge point): LOCODIST-1's retail locomotor distance to the goal (RW 0x664127) moves the
@@ -4010,7 +4010,7 @@ TEST_CASE("factc upgrade effects: every Goblin and Angmar weapon and armour upgr
 	// change Boromir's HERO hit: S-2008 keeps the explanation)
 	// lane MODCOMPAT-MOD1 (BoredUpdate, measured at its commit): the trolls' logic random draw at their creation (RW 0x899F1F) moves the Angmar scene: no
 	// two-hit frame without the armour again, the line fails as ATTACKPATH-1 found
-	// merge queue q31 (fork issue 68's ambient wanderers draw from the game's random numbers; measured at each merge point): the scene without the armour has a
+	// merge queue q31 (#68's ambient wanderers draw from the game's random numbers; measured at each merge point): the scene without the armour has a
 	// two-hit frame again, so the line passes as in q23; the armour still does not change Boromir's HERO hit (S-2008 keeps the explanation)
 	// merge queue q33 (measured at each merge point): with MODCOMPAT-MOD1 on the archive's tree the scene without the armour keeps its two-hit frame
 	// (600 -> 300), so the line passes as in q31 (MODCOMPAT-MOD1's last expectation was measured on its older base)
