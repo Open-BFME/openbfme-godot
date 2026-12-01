@@ -1,13 +1,13 @@
 // OpenBFME. GPL-3.0.
 //
-// Retail 2.01 SpecialPowerTemplate::getName (RW 0x00896AA7 / BFME2 1.06 0x00493313):
-// walks Overridable::getFinalOverride() (RW 0x688D3C) before reading m_name (+0x5C).
+// Retail 2.01 SpecialPowerTemplate::getName, inlined at its callers (e.g. RW 0x68FFAB, 0x6A4D11, 0x77BA63):
+// walks Overridable::getFinalOverride() (RW 0x688D3C) before reading m_name (+0x10).
 
 #include "Common/SpecialPower.h"
 #include "doctest.h"
 
-// Expectations from retail RotWK 2.01 RW 0x00896AA7 (call 0x688d3c getFinalOverride; add eax, 0x5c m_name).
-TEST_CASE("SpecialPowerTemplate::getName follows final override (RW 0x00896AA7)")
+// Expectations from retail RotWK 2.01 RW 0x68FFAB (call 0x688d3c getFinalOverride; add eax, 0x10 m_name).
+TEST_CASE("SpecialPowerTemplate::getName follows final override (RW 0x688D3C, + 0x10)")
 {
 	SpecialPowerTemplate base;
 	base.m_name = "BaseSpecialPower";
@@ -32,7 +32,7 @@ TEST_CASE("SpecialPowerTemplate::getName follows final override (RW 0x00896AA7)"
 }
 
 // Neighbor check: Overridable::getFinalOverride() without overrides returns self.
-TEST_CASE("SpecialPowerTemplate::getName without override returns own name (RW 0x00896AA7)")
+TEST_CASE("SpecialPowerTemplate::getName without override returns own name (RW 0x688D3C, + 0x10)")
 {
 	SpecialPowerTemplate standalone;
 	standalone.m_name = "StandalonePower";
