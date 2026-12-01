@@ -31,6 +31,7 @@
 #include "GameLogic/SimMath.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 
 namespace
@@ -896,7 +897,7 @@ float RubbleRiseUpdate::layerHeightAt(const Coord3D &p) const
 	AIWorld *world = obj->logic().aiWorld();
 	if (world == nullptr)
 	{
-		// INFERENCE: a harness without TheAI (no pathfinder mounted) asks the terrain directly; retail always has TheTerrainLogic
+		// INFERENCE (S-346): a harness without TheAI (no pathfinder mounted) asks the terrain directly; retail always has TheTerrainLogic
 		return obj->logic().getGroundHeight(p.x, p.y);
 	}
 	ObjectPathfindAdapter *adapter = world->findAdapter(obj->getID());
@@ -1068,10 +1069,26 @@ void StructureCollapseUpdate::xfer(Xfer &x)
 	SnapshotXfer::coord3D(x, m_position);
 }
 
+// OpenBFME version 2 (S-4190). Version 1 is the block of the unported shell that saves from before PORT-64 hold (UnportedUpdateModule::xfer:
+// the UpdateModule block and the shell's call count): it loads as the constructor's state (RW 0x8A8325: +0x24 .. +0x44 zeroed, waiting).
 void RubbleRiseUpdate::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
 	xferUpdateModule(x);
+	if (v.current < 2)
+	{
+		std::uint32_t legacyCalls = 0; // the shell's call count: read and dropped
+		x.xferUnsignedInt(&legacyCalls);
+		m_unused24 = 0;
+		m_nextBurstFrame = 0;
+		m_state = RISESTATE_WAITING;
+		m_riseVelocity = 0.0f;
+		m_currentHeight = 0.0f;
+		m_rubbleHeight = 0.0f;
+		m_risePosition = Coord3D{ 0.0f, 0.0f, 0.0f };
+		return;
+	}
 	x.xferUnsignedInt(&m_unused24); // RW 0x8A8547 xfers +0x24 too
 	x.xferUnsignedInt(&m_nextBurstFrame);
 	SnapshotXfer::enumIn(x, m_state, RISESTATE_WAITING, RISESTATE_DONE, "a rubble rise's state");

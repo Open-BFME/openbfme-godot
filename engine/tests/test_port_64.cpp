@@ -11,6 +11,13 @@
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/Module/StructureModules.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
 
 using namespace combattest;
 
@@ -318,4 +325,77 @@ TEST_CASE("PORT-64: onDie with an applicable DieMux resets the rise to waiting a
 	w.logic->runLogicFrame();
 	CHECK(rise->state() == RISESTATE_RISING);
 	CHECK(rise->risePosition().z == zAfterReset);
+}
+
+TEST_CASE("PORT-64: the S-346 stop is reported with the structure lane's stops")
+{
+	CombatWorld w(kRubble);
+	bool found = false;
+	for (const std::string &line : w.logic->report().stops)
+	{
+		found = found || line.rfind("[S-346]", 0) == 0;
+	}
+	CHECK(found);
+}
+
+TEST_CASE("PORT-64: xfer writes version 2, loads a real version 1 UnportedUpdateModule payload as the constructor's state, refuses version 3")
+{
+	CombatWorld w(kRubble);
+	TestDrawable hooks;
+	Object *o = piece(w, "RubblePiece", 300.0f, 300.0f, -100.0f, &hooks);
+	RubbleRiseUpdate *rise = dynamic_cast<RubbleRiseUpdate *>(o->findModule("RubbleRiseUpdate"));
+	REQUIRE(rise != nullptr);
+	destroy(w, o);
+	o->setModelConditionState(postRubble(), true);
+	w.logic->runLogicFrame();
+	REQUIRE(rise->state() == RISESTATE_RISING);
+	REQUIRE(rise->currentHeight() == doctest::Approx(25.6f).epsilon(0.001)); // tolerance: x87 at 24 bits, as above
+	REQUIRE(rise->riseVelocity() == doctest::Approx(25.6f).epsilon(0.0001)); // tolerance: x87 at 24 bits, as above
+
+	// version 2 round trip of a rising piece
+	XferSave v2Save;
+	rise->xfer(v2Save);
+	REQUIRE(!v2Save.data().empty());
+	CHECK(v2Save.data().front() == 2);
+	const float height = rise->currentHeight();
+	const unsigned burst = rise->nextBurstFrame();
+	{
+		XferLoad v2Load(v2Save.data());
+		rise->xfer(v2Load);
+		CHECK(v2Load.atEnd());
+		CHECK(rise->state() == RISESTATE_RISING);
+		CHECK(rise->currentHeight() == height);
+		CHECK(rise->nextBurstFrame() == burst);
+	}
+
+	// a save from before PORT-64 holds the unported shell's block: version 1, the UpdateModule block and a non-zero call count
+	UnportedUpdateModule legacy(o, nullptr, MODULEINTERFACE_UPDATE);
+	legacy.update();
+	legacy.update();
+	legacy.update();
+	XferSave v1Save;
+	legacy.xfer(v1Save);
+	REQUIRE(!v1Save.data().empty());
+	CHECK(v1Save.data().front() == 1);
+	{
+		XferLoad v1Load(v1Save.data());
+		rise->xfer(v1Load);
+		CHECK(v1Load.atEnd());
+	}
+	CHECK(rise->state() == RISESTATE_WAITING);
+	CHECK(rise->currentHeight() == 0.0f);
+	CHECK(rise->riseVelocity() == 0.0f);
+	CHECK(rise->targetHeight() == 0.0f);
+	CHECK(rise->nextBurstFrame() == 0u);
+	CHECK(rise->risePosition().x == 0.0f);
+	CHECK(rise->risePosition().z == 0.0f);
+	// and it is written back as version 2
+	XferSave again;
+	rise->xfer(again);
+	CHECK(again.data().front() == 2);
+
+	std::vector<std::uint8_t> future = v2Save.data();
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(rise->xfer(bad), XferException);
 }
