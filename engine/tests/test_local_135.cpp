@@ -9,6 +9,7 @@
 //   - ModifierListTemplate::getFX (RW 0x00804E32) / getEndFX (RW 0x00804E8A) and AttributeModifierStore::getFX (RW 0x006144FE),
 //     getEndFX (RW 0x0061452E), getModelCondition (RW 0x0061455E), getClearModelCondition (RW 0x006145BF), getUpgrade (RW 0x00614620).
 
+#include "GameLogic/Combat/CombatNames.h"
 #include "doctest.h"
 #include "CombatTestUtil.h"
 
@@ -116,9 +117,19 @@ TEST_CASE("LOCAL-135: ModifierListTemplate and AttributeModifierStore accessors"
 	UpgradeCenter upgrades;
 	FXListStore fxLists;
 	AttributeModifierStore store;
-	UpgradeCenter *prevUpgrades = TheUpgradeCenter;
-	FXListStore *prevFx = TheFXListStore;
-	AttributeModifierStore *prevStore = TheAttributeModifierStore;
+	// the global stores come back however the case ends (a failing REQUIRE leaves the function early)
+	struct RestoreGlobals
+	{
+		UpgradeCenter *upgrades = TheUpgradeCenter;
+		FXListStore *fx = TheFXListStore;
+		AttributeModifierStore *store = TheAttributeModifierStore;
+		~RestoreGlobals()
+		{
+			TheUpgradeCenter = upgrades;
+			TheFXListStore = fx;
+			TheAttributeModifierStore = store;
+		}
+	} restore;
 	TheUpgradeCenter = &upgrades;
 	TheFXListStore = &fxLists;
 	TheAttributeModifierStore = &store;
@@ -191,22 +202,18 @@ TEST_CASE("LOCAL-135: ModifierListTemplate and AttributeModifierStore accessors"
 	CHECK(store.getUpgrade(idxSingle) == nullptr);
 
 	// ModelCondition, ClearModelCondition, and Upgrade accessors (RW 0x0061455E, RW 0x006145BF, RW 0x00614620).
-	const auto mc = store.getModelCondition(idxMulti);
-	const auto cmc = store.getClearModelCondition(idxMulti);
-	bool anyMc = false;
-	bool anyCmc = false;
-	for (size_t wIdx = 0; wIdx < 19; ++wIdx)
-	{
-		anyMc = anyMc || (mc[wIdx] != 0);
-		anyCmc = anyCmc || (cmc[wIdx] != 0);
-	}
-	CHECK(anyMc);
-	CHECK(anyCmc);
+	// exactly the one named bit in each mask
+	auto maskOf = [](const char *condition) {
+		std::array<std::uint32_t, 19> m{};
+		const int bit = CombatNames::modelCondition(condition); // throws for an unknown name
+		m[(size_t)bit / 32] |= 1u << ((unsigned)bit % 32);
+		return m;
+	};
+	CHECK(store.getModelCondition(idxMulti) == maskOf("HERO"));
+	CHECK(store.getClearModelCondition(idxMulti) == maskOf("WEAPONSET_HERO_MODE"));
+	CHECK(store.getModelCondition(idxSingle) == std::array<std::uint32_t, 19>{});
 	const ModifierListTemplate::UpgradeGrant *ug = store.getUpgrade(idxMulti);
 	REQUIRE(ug != nullptr);
+	CHECK(ug->upgrade == upgrades.findUpgrade("Upgrade_TestLeadership"));
 	CHECK(ug->upgrade != nullptr);
-
-	TheUpgradeCenter = prevUpgrades;
-	TheFXListStore = prevFx;
-	TheAttributeModifierStore = prevStore;
 }

@@ -1414,11 +1414,9 @@ bool ScriptEngine::executeEngineAction(const ScriptActionRec &a)
 		std::vector<std::string> names;
 		if (const std::vector<std::string> *list = findObjectList(what))
 		{
-			// RW 0x00605B1B .. 0x00605B67: walks index 0 .. size - 1 via ObjectTypes::getNthInList (RW 0x00603B6A)
-			for (int i = 0; static_cast<size_t>(i) < list->size(); ++i)
-			{
-				names.push_back(objectListGetNth(what, i));
-			}
+			// RW 0x00605B1B .. 0x00605B67: walks index 0 .. size - 1 via ObjectTypes::getNthInList (RW 0x00603B6A); the list is copied once, which gives the
+			// same names in the same order without searching every list again for each index
+			names = *list;
 		}
 		else
 		{
