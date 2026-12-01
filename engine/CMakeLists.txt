@@ -780,6 +780,7 @@ endif()
 # ---- unit tests --------------------------------------------------------------------------
 if(OPENBFME_BUILD_TESTS)
 include(cmake/AudioFixtures.cmake)
+include(cmake/Local191.cmake)
 add_executable(openbfme_tests
       tests/test_ai_attack_charge.cpp
       tests/test_damage_field_update.cpp
@@ -991,6 +992,7 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT302_TESTS}
     ${OPENBFME_PORT294_TESTS}
     ${OPENBFME_PORT198_TESTS}
+    ${OPENBFME_LOCAL191_TESTS}
     ${OPENBFME_PORT301_TESTS}
     ${OPENBFME_POISONED_BEHAVIOR_TESTS}
     ${OPENBFME_STORE_TELEPORT_TESTS}
