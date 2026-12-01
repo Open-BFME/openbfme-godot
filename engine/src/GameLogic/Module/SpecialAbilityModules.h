@@ -218,6 +218,7 @@ class SpecialAbilityUpdate : public UpdateModule, public SpecialPowerUpdateInter
 public:
 	OBFME_MODULE_XFER(SpecialAbilityUpdate) // lane SAVE-4b
 	SpecialAbilityUpdate(Thing *thing, const SpecialAbilityUpdateModuleData *data); // RW 0x851D42
+	~SpecialAbilityUpdate() override; // lane PORT-93: stops the ActiveLoopSound this module still holds
 	UpdateSleepTime update() override;                                              // RW 0x854DF7
 	DisabledMaskType getDisabledTypesToProcess() const override { return (DisabledMaskType)(1u << 3); } // RW 0x855830: DISABLED_HELD
 
@@ -243,6 +244,10 @@ public:
 	unsigned captures() const { return m_captures; } // lane HERO-2: buildings captured (hashed)
 	// lane STARTRANGE-1: tests only
 	bool withinStartAbilityRangeForTest() { return withinStartAbilityRange(); }
+	// lane PORT-93: retail's ActiveLoopSound handle is module + 0x38 (RW 0x854054 keeps it there; RW 0x854014 reads it, RW 0x85311B removes it). The port keeps
+	// the handle on the audio side keyed by this module, like the other held loops (AudioApi::HELD_ABILITY_LOOP); these are the audio side's key and the test's view
+	std::uint32_t activeLoopKey() const { return m_activeLoopKey; }
+	bool activeLoopHeld() const { return m_activeLoopHeld; }
 	bool withinAbortRangeForTest() const { return withinAbortRange(); }
 	bool approachPointForTest(Coord3D &pos, float range) const { return approachPoint(pos, range); } // lane APPROACH-859
 
@@ -277,6 +282,10 @@ protected:
 	unsigned preparationFrames() const;            // RW 0x85241F (lane MODCOMPAT-MOD1)
 	bool conditionsAllow() const;                  // RW 0x851551
 	void endPreparation();                         // RW 0x85260A
+	// lane PORT-93 (ActiveLoopSound, data + 0x34): RW 0x854008 .. 0x85405B starts the loop at the trigger and keeps its handle at module + 0x38; RW 0x85311B ..
+	// 0x853131 (finishAbility) removes it and sets the handle back to 1
+	void startActiveLoopSound();
+	void stopActiveLoopSound();
 	void setUnpackingVariation();                  // the UnpackingVariation model condition (RW 0x853C64 .. 0x853CDE)
 	void applyCustomAnim();                        // RW 0x851C48
 	UpdateSleepTime calcSleep();                   // RW 0x85266D (an idle capture ability also releases its capture: releaseCapture)
@@ -314,6 +323,8 @@ protected:
 	unsigned m_abilitiesTriggered = 0;
 	unsigned m_captures = 0;
 	unsigned long long m_unported = 0;
+	std::uint32_t m_activeLoopKey;        ///< the audio side's holder key of this ability's loop (retail + 0x38 holds the handle; not logic state)
+	bool m_activeLoopHeld = false;        ///< retail's + 0x38 != 1 (saved, not hashed: as AudioLoopUpgrade's + 0x2C)
 };
 
 class WeaponFireSpecialAbilityUpdate : public SpecialAbilityUpdate
@@ -324,7 +335,8 @@ public:
 	~WeaponFireSpecialAbilityUpdate() override;
 	void finishAbility(bool ownerDying, bool aborted) override; // RW 0x896033
 	unsigned shotsFired() const { return m_shots; }
-	Weapon *ownedWeapon() { return specialWeapon(); } // the special weapon (made on first use), for tests
+	Weapon *ownedWeapon() { return m_weapon.get(); } // RW +0x88: made and loaded in the constructor (RW 0x895DE1 .. 0x895E22)
+	const Weapon *ownedWeapon() const { return m_weapon.get(); }
 	void crc(StateHasher &h) const override;
 
 protected:
@@ -334,11 +346,9 @@ protected:
 
 private:
 	int specialWeaponCondition() const;
-	Weapon *specialWeapon();
 	ObjectWeapons *weaponHost(); // the object's ObjectWeapons, else m_ownHost
 	const WeaponFireSpecialAbilityUpdateModuleData *m_wf;
 	std::unique_ptr<Weapon> m_weapon; // + 0x88
-	bool m_weaponMade = false;
 	unsigned m_shots = 0;
 	// lane WALL-1: the weapon host of an object without a weapon set (the deployed mine's Detonate): retail's Object embeds its WeaponSet and the special
 	// weapon's status and fire (RW 0x6CDCE7, RW 0x6CF3D2) are the Weapon's own, so the shot needs no set; the port's shot needs an ObjectWeapons host, made

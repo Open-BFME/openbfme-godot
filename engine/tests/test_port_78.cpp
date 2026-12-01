@@ -1,4 +1,4 @@
-// PORT-78: synthetic INI only. RW 0x85415C..0x85434B, see PORT78_RW_ANALYSIS.md.
+// PORT-78 (community #401): synthetic INI only. RW 0x85415C..0x85434B.
 #include "doctest.h"
 #include "CombatTestUtil.h"
 #include "Common/SpecialPower.h"
@@ -63,6 +63,18 @@ Object Port78EmptyVendor
  GeometryHeight = 20
  Body = ActiveBody ModuleTag_Body
   MaxHealth = 1000
+ End
+End
+Object Port78BadVendor
+ KindOf = CHUNK_VENDOR STRUCTURE IMMOBILE
+ Geometry = BOX
+ GeometryMajorRadius = 10
+ GeometryMinorRadius = 10
+ GeometryHeight = 20
+ Body = ActiveBody ModuleTag_Body
+  MaxHealth = 1000
+  GrabObject = Port78NoSuchObject
+  GrabFX = FX_Port78
  End
 End
 Object Port78Passenger
@@ -160,4 +172,21 @@ TEST_CASE("PORT-78 empty vendor still takes default damage; ordinary passenger k
  fire(actor, passenger);
  CHECK(passenger->getBodyModule()->getHealth() == 1000.0f);
  CHECK(passenger->getContainedBy() == actor); // RW 0x854353..0x854397
+}
+TEST_CASE("PORT-78 a GrabObject that names no object template is a named stop: nothing is made, the vendor is not hurt, no FX (MERGEQ-75 port fix)")
+{
+ World f;
+ Object *actor = f.unit("Port78Actor", 'A', 100, 200);
+ Object *vendor = f.unit("Port78BadVendor", 'B', 300, 400);
+ f.frames(1);
+ fire(actor, vendor);
+ CHECK(actor->getContain()->getContainCount() == 0);
+ CHECK(vendor->getBodyModule()->getHealth() == 1000.0f);
+ CHECK(f.logic->fxEvents().frameEvents().empty());
+ bool named = false;
+ for (const std::string &s : f.logic->report().stops)
+ {
+  named = named || (s.find("[S-860]") != std::string::npos && s.find("Port78NoSuchObject") != std::string::npos && s.find("Port78BadVendor") != std::string::npos);
+ }
+ CHECK(named);
 }
