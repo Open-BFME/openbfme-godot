@@ -16,6 +16,8 @@
 #include "GameLogic/Object/Contain/TransportContainRuntime.h"
 #include "GameLogic/Object/Object.h"
 
+#include <cmath>
+
 namespace
 {
 const char kObjects[] =
@@ -32,8 +34,25 @@ const char kObjects[] =
 	"  Behavior = TransportContain ModuleTag_Contain\n"
 	"    Slots = 2\n"
 	"    ShouldThrowOutPassengers = Yes\n"
-	"    ThrowOutPassengersDelay = 1\n"
+	"    ThrowOutPassengersDelay = 1000\n"
 	"    ThrowOutPassengersVelocity = X:1 Y:2 Z:3\n"
+	"  End\n"
+	"End\n"
+	"Object P332HordeCarrier\n"
+	"  KindOf = HORDE MONSTER SELECTABLE\n"
+	"  Geometry = CYLINDER\n"
+	"  GeometryMajorRadius = 20\n"
+	"  GeometryHeight = 30\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 500\n"
+	"  End\n"
+	"  Behavior = AIUpdateInterface ModuleTag_AI\n"
+	"  End\n"
+	"  Behavior = TransportContain ModuleTag_Contain\n"
+	"    Slots = 2\n"
+	"    ShouldThrowOutPassengers = Yes\n"
+	"    ThrowOutPassengersDelay = 1000\n"
+	"    ThrowOutPassengersVelocity = X:8 Y:0 Z:6\n"
 	"  End\n"
 	"End\n"
 	"Object P332PlainCarrier\n"
@@ -102,10 +121,19 @@ TEST_CASE("PORT-332 throw: at the ThrowOutPassengers frame every rider with phys
 	const int flailing = CombatNames::modelCondition("STUNNED_FLAILING");
 	CHECK_FALSE(rider->testModelCondition(flailing));
 
-	for (int i = 0; i < 5; ++i)
+	// ThrowOutPassengersDelay 1000 ms is 5 logic frames (parseDurationUnsignedInt, LOGICFRAMES_PER_SECOND 5); onContaining set the throw frame to
+	// the containing frame + 5 (RW 0x86AA97), and the update throws once the frame is reached (RW 0x86B885): not one frame earlier
+	const unsigned contained = w.logic->getFrame();
+	unsigned thrownAt = 0;
+	for (int i = 0; i < 12 && thrownAt == 0; ++i)
 	{
 		w.logic->runLogicFrame();
+		if (physics->isStunned())
+		{
+			thrownAt = w.logic->getFrame();
+		}
 	}
+	CHECK(thrownAt == contained + 5);
 
 	CHECK(physics->isStunned());                       // RW 0x00792A69(1)
 	CHECK(rider->testModelCondition(flailing));         // Object + 0x118 bit 31
@@ -152,4 +180,30 @@ TEST_CASE("PORT-332 defect: a defecting transport's riders defect with it and re
 	carrier->endDefection(); // contain slot 0x10C RW 0x0086629F
 	CHECK(carrier->getControllingPlayer() == alice);
 	CHECK(rider->getControllingPlayer() == alice);
+}
+
+// RW 0x0086A554 .. 0x0086A622: the velocity is turned by the container's basis. A HORDE container lets the rider fly (RW 0x00792DE0), so the turned
+// velocity shows in the rider's flight: the carrier faces +y (a quarter turn), so ThrowOutPassengersVelocity X:8 sends the rider along +y, not +x
+TEST_CASE("PORT-332 throw: ThrowOutPassengersVelocity is turned into the container's frame (RW 0x0086A554 .. 0x0086A622)")
+{
+	combattest::CombatWorld w(kObjects);
+	Object *carrier = w.unit("P332HordeCarrier", 'A', 300, 300);
+	Object *rider = w.unit("P332Rider", 'A', 300, 300);
+	carrier->setOrientation(1.5707964f); // a quarter turn: the carrier's x axis points along +y
+	ContainModuleInterface *contain = carrier->getContain();
+	REQUIRE(contain);
+	REQUIRE(contain->addToContain(rider));
+	PhysicsBehavior *physics = PhysicsBehavior::find(*rider);
+	REQUIRE(physics);
+	const Coord3D start = *rider->getPosition();
+	for (int i = 0; i < 12 && !physics->isStunned(); ++i)
+	{
+		w.logic->runLogicFrame();
+	}
+	REQUIRE(physics->isStunned());
+	w.frames(2);
+	const float dx = rider->getPosition()->x - start.x;
+	const float dy = rider->getPosition()->y - start.y;
+	CHECK(dy > 1.0f);                 // tolerance: the flight's length depends on the Bezier sampling; only its direction is asserted
+	CHECK(dy > 10.0f * std::fabs(dx)); // tolerance: along +y, the turned x axis, not along +x
 }

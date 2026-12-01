@@ -40,7 +40,9 @@ const char *const kStopTransport =
 	"container's rider RW 0x867AD4), OpenContain RW 0x868A70 (the riders on their PassengerBonePrefix bones, ForceOrientationContainer), 0x86B86D (update: "
 	"HealthRegen%PerSec, UpgradeCreationTrigger RW 0x86B169, TRANSPORT_MOVING, the PASSENGER_TYPE weapon sets), 0x86A1FA / 0x86A104 (InitialPayload), the horde "
 	"transport's 0x87A677 / 0x87A6D3 / 0x87A7B4 (a horde rides: the horde object out of the world, its members on the bones), its death 0x87AE0A (the members thrown "
-	"off, GameLogicRandomValue(5, 10)), the exits RW 0x8682D9 / 0x87A89E and GoAggressiveOnExit's attitude (RW 0x86AD06, lane GATEPUSH-1). Inference: the payload is made when the object is created (RW's caller of main slot 0x70 "
+	"off, GameLogicRandomValue(5, 10)), the exits RW 0x8682D9 / 0x87A89E and GoAggressiveOnExit's attitude (RW 0x86AD06, lane GATEPUSH-1), ShouldThrowOutPassengers' throw (RW 0x86A530: "
+	"ThrowOutPassengersVelocity in the container's frame, the fling, the stun and STUNNED_FLAILING; the fling's landing extras are S-782's) and the defect slots "
+	"(RW 0x866267 / 0x86629F: the riders defect and return with the container, PORT-332). Inference: the payload is made when the object is created (RW's caller of main slot 0x70 "
 	"is not located). Not ported: the fades and the drawable bone attachment (client), CanGrabStructure (the trolls' GrabObject body path; the entry test RW 0x86A07D and the GrabWeapon fire RW 0x86AA4B .. 0x86AAA2 are ported, lane PORT-62), the AI slot 0x1A8 of the exit test, the SHIP boarding AI (S-4160; lane SHIP-1 ported the shore spot RW 0x6EFBB8 of the entries and exits), an indestructible container's payload, "
 	"PassengersInTurret, the arming of the falling riders (slot 0xF8: no caller located)";
 
