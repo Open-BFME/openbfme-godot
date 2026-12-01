@@ -648,3 +648,9 @@ state graphs. Snapshot loading selects that graph through the owner edition,
 without renumbering either prior layout. Shared Player bridge-repair queues
 are not consumed by the native AI; `PLAYER_REPAIR_NAMED_STRUCTURE` reports
 S-5017 before queuing native work. Native repair/dozer behavior remains unported.
+
+Self-repair command verification also excludes the native BFME1 manager:
+BFME1 currently shares the RotWK enum value, which alone cannot establish
+RotWK-only eligibility. The central GettingBuiltBehavior check keeps both
+the command handler and its UI path outside BFME1 (S-5017), and retains the
+existing explicit error when BFME1 lacks the repair-delay field.

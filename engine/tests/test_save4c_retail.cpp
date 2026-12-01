@@ -457,9 +457,10 @@ TEST_CASE("save4c retail T5: each block's version window (RW 0xA1F5B9's two mess
 		// EXPANSION heuristic's frame counter), (3, 5) since lane RAI-DEF (the DEFENSIVE target's defense size and a SimpleDefense team's recruit origin),
 		// (3, 6) since lane RAI-POW-2 (community #233: the AIPlayer's enemy cache, written only once an AI has asked for an enemy: this scene's AIs never do,
 		// so the block stays version 5), (3, 7) since lane RAI-SMALL (the groups' task vectors, written only when a group holds a task: this scene has none,
-		// so the block stays version 5, while the loader accepts version 7)
+		// so the block stays version 5, while the loader accepts version 7), (3, 8) since PORT-196 (community #393: the spell book ARMY_BREAKER taken-player list,
+		// written only while it holds an entry: this scene's block stays version 5, while the loader accepts version 8)
 		const bool skirmish = t == "obfme:SkirmishAI";
-		const std::uint8_t version = skirmish ? 5 : 1, latest = skirmish ? 7 : 1, earliest = skirmish ? 3 : 1;
+		const std::uint8_t version = skirmish ? 5 : 1, latest = skirmish ? 8 : 1, earliest = skirmish ? 3 : 1;
 		REQUIRE(one[at] == version);
 		std::vector<std::uint8_t> above = one, below = one;
 		above[at] = (std::uint8_t)(latest + 1);
@@ -1181,7 +1182,10 @@ TEST_CASE("save4c coverage (review r2): units attacking, moving, guarding, hunti
 		return ai->world().pathfinder().clientSafeQuickDoesPathExist(ai->locomotorInfo(), &from, &to);
 	};
 	Object *mover = firstOf(playerIds[1], [&](Object *o) { return takes(o, 0) && reachableMover(o); });
-	Object *guard = firstOf(playerIds[2], [&](Object *o) { return takes(o, 0); });
+	// merge queue q72b (#493's porters deliver upgrades, so the AIs' game at frame 2700 moves): the third player's first unit is a Lorien archer horde in an AI
+	// team, whose team move (CMD_FROM_AI) replaces the guard order within the frame; as for the hunter, a unit outside the AI teams guards first
+	Object *guard = firstOf(playerIds[2], [&](Object *o) { return takes(o, 0) && !inAITeam(o); });
+	guard = guard ? guard : firstOf(playerIds[2], [&](Object *o) { return takes(o, 0); });
 	auto huntable = [&](Object *o) { return armed(o) && takes(o, 0x12) && GarrisonRules::isMobile(*o) && hasPrey(o) && keepsHunt.count(o->getID()) == 1; }; // RW 0x66450F's test
 	Object *hunter = firstOf(playerIds[3], [&](Object *o) { return huntable(o) && !inAITeam(o); });
 	hunter = hunter ? hunter : firstOf(playerIds[3], huntable);

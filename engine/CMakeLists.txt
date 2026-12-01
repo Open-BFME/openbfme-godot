@@ -167,6 +167,9 @@ include(cmake/Combat.cmake)
 include(cmake/AIAttackCharge.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/DamageFieldUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/DeflectSpecialPower.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
+include(cmake/GiveUpgradeUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
+include(cmake/OCLUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
+include(cmake/DetachableRiderUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/Structure.cmake)  # OPENBFME_STRUCTURE_SOURCES / OPENBFME_STRUCTURE_TESTS (lane COMBAT-2)
 include(cmake/Spell.cmake)      # OPENBFME_SPELL_SOURCES / OPENBFME_SPELL_TESTS (lane SPELL-1)
 include(cmake/Port43.cmake)     # PORT-43: GameData/PowerLimit -> GameLogic + 0x118 (issue #128; OPENBFME_PORT43_TESTS)
@@ -191,7 +194,11 @@ include(cmake/Port166.cmake) # PORT-166: the ordered slot lock survives the shot
 include(cmake/Port302.cmake) # retail 2.01 InactiveBody armor flags and damage
 include(cmake/Port226.cmake) # OPENBFME_PORT226_TESTS: the idle state's stance countdown
 include(cmake/Port212.cmake) # PORT-212: a plot's construction applies no MaxSimultaneousOfType (OPENBFME_PORT212_TESTS)
+include(cmake/Port196.cmake) # PORT-196: the AI spell book's ARMY_BREAKER decision (issue 463; OPENBFME_PORT196_TESTS)
+include(cmake/Port242.cmake) # PORT-242: SpecialPowerModule RequirementsFilterStrategic (fork issue 566; OPENBFME_PORT242_TESTS)
+include(cmake/Port37.cmake) # PORT-37: DamageNugget/CylinderAOE, the area shape (issue #122; OPENBFME_PORT37_TESTS)
 include(cmake/Port54.cmake) # OPENBFME_PORT54_TESTS (lane PORT-54)
+include(cmake/Port114.cmake) # PORT-114: GameData WeaponBonus, the global weapon bonus set (issue #298; OPENBFME_PORT114_TESTS)
 include(cmake/Port8.cmake) # PORT-8: PhysicsBehavior/OrientToFlightPath (OPENBFME_PORT8_TESTS)
 include(cmake/Port11.cmake) # PORT-11: SlavedUpdate/StayOnSameLayerAsMaster (OPENBFME_PORT11_TESTS)
 include(cmake/Port12.cmake) # PORT-12: BuildAssistant edge margin / SupplyBuildBorder (issue #67; OPENBFME_PORT12_TESTS)
@@ -365,6 +372,8 @@ include(cmake/Bldgdebris1.cmake) # BLDGDEBRIS-1: the DamageCreationList debris a
 include(cmake/Port294.cmake)    # PORT-294: ObjectCreationUpgrade's own mux slots — wouldUpgrade, postUpgradeCheck, isPermanent (OPENBFME_PORT294_TESTS)
 include(cmake/Port198.cmake) # PORT-198: the SpawnBehavior order slots and Player::onUnitCreated (OPENBFME_PORT198_TESTS)
 include(cmake/Port301.cmake)    # PORT-301: ShareExperienceBehavior — the hero-experience-sharing switch (TheGameLogic + 0x9F) and the share counter's snapshot layout (OPENBFME_PORT301_TESTS)
+include(cmake/PoisonedBehavior.cmake) # PoisonedBehavior (RW 0x008863B0; OPENBFME_POISONED_BEHAVIOR_TESTS)
+include(cmake/StoreTeleportPowers.cmake) # StoreObjectsSpecialPower + TeleportToCasterSpecialPower (OPENBFME_STORE_TELEPORT_TESTS)
 add_library(openbfme_core STATIC
     ${OPENBFME_PLAY2_SOURCES}
     ${OPENBFME_APT_SOURCES}
@@ -784,6 +793,9 @@ add_executable(openbfme_tests
       tests/test_ai_attack_charge.cpp
       tests/test_damage_field_update.cpp
       tests/test_modgap1_deflect.cpp
+      tests/test_modgap2_give_upgrade.cpp
+      tests/test_ocl_update.cpp
+      tests/test_detachable_rider.cpp
     ${OPENBFME_PORT426_TESTS}
     ${OPENBFME_PORT330_TESTS}
     tests/test_local_98.cpp
@@ -801,6 +813,8 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT166_TESTS}
     ${OPENBFME_PORT226_TESTS}
     ${OPENBFME_PORT212_TESTS}
+    ${OPENBFME_PORT196_TESTS}
+    ${OPENBFME_PORT242_TESTS}
     ${OPENBFME_PORT54_TESTS}
     ${OPENBFME_PORT4_TESTS}
     ${OPENBFME_PORT8_TESTS}
@@ -812,7 +826,9 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT18_TESTS}
     ${OPENBFME_PORT20_TESTS}
     ${OPENBFME_PORT22_TESTS}
+    ${OPENBFME_PORT37_TESTS}
     ${OPENBFME_PORT24_TESTS}
+    ${OPENBFME_PORT114_TESTS}
     ${OPENBFME_PORT1_TESTS}
     ${OPENBFME_PORT6_TESTS}
     ${OPENBFME_EVACUATEDAMAGE_TESTS}
@@ -975,6 +991,7 @@ add_executable(openbfme_tests
     ${OPENBFME_WEATHER1_TESTS}
     ${OPENBFME_DECOMPFIX1109_TESTS}
     ${OPENBFME_PORT5_TESTS}
+    tests/test_local_30.cpp
     ${OPENBFME_TAINTAREA1_TESTS}
     ${OPENBFME_LOCAL94_TESTS}
     ${OPENBFME_THREATLEVEL1_TESTS}
@@ -984,6 +1001,8 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT294_TESTS}
     ${OPENBFME_PORT198_TESTS}
     ${OPENBFME_PORT301_TESTS}
+    ${OPENBFME_POISONED_BEHAVIOR_TESTS}
+    ${OPENBFME_STORE_TELEPORT_TESTS}
     tests/test_main.cpp
     tests/test_local_105.cpp
     tests/test_big_archive.cpp
@@ -1112,6 +1131,8 @@ add_executable(openbfme_tests
     tests/test_local_59.cpp
     # lane LOCAL-12 (command button border, ControlBarScheme)
     tests/test_local_12.cpp
+    # lane LOCAL-63 (Isengard unpack buildings stay visible at 100% completion, issue #508 / P-129)
+    tests/test_local_63.cpp
     # shared numeric facade (WEAPON-1 e75dd8c, imported unchanged: wide PC24 results, SSE binary32 ops, retail integer conversions)
     tests/test_numeric_facade.cpp
     # lane ECON-1: the economy

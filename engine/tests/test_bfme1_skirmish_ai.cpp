@@ -16,6 +16,8 @@
 #include "GameClient/MapScriptSetup.h"
 #include "GameLogic/NewGame/NewGame.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/BuildCommands.h"
+#include "GameLogic/Module/ConstructionModules.h"
 #include "GameLogic/Combat/CombatState.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Module/CastleModules.h"
@@ -2699,4 +2701,23 @@ TEST_CASE("bfme1 ai: a native scripted repair reports its missing queue instead 
  p->repairStructure(*f.logic,target->getID());
  StateHasher after;p->crc(after);CHECK(after.value()==before.value());
  CHECK(f.logic->notedStopHits().count("[S-5017] BFME1 PLAYER_REPAIR_NAMED_STRUCTURE: native repair queue and dozer dispatch remain unported")==1);
+}
+
+TEST_CASE("bfme1 ai: the RotWK self-repair enum alias does not admit native repair commands")
+{
+ movetest::MoveWorld f;
+ f.logic->setEdition(GameEdition::RotWK201);
+ CHECK(GettingBuiltBehavior::selfRepairVerified(*f.logic));
+ f.logic->setEdition(GameEdition::BFME2_106);
+ CHECK_FALSE(GettingBuiltBehavior::selfRepairVerified(*f.logic));
+ f.logic->setEdition(GameEdition::RotWK201);
+ f.logic->skirmishAI().useBfme1();
+ CHECK_FALSE(GettingBuiltBehavior::selfRepairVerified(*f.logic));
+ BuildCommands build;build.registerHandlers(f.dispatcher);
+ Player *player=f.players.findPlayerWithName("Alice");REQUIRE(player);
+ f.dispatcher.dispatch(GameMessage(MSG_START_SELF_REPAIR,player->getPlayerIndex()));
+ CHECK(build.stats().refused==1);
+ REQUIRE(build.refusals().size()==1);
+ CHECK(build.refusals().front().find("self-repair is verified only for RotWK 2.01")!=std::string::npos);
+ CHECK(f.dispatcher.errors().empty());
 }

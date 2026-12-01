@@ -130,7 +130,9 @@ public:
 	std::uint32_t currentFrame() override { return m_w.owner().logic().getFrame(); }
 	GameLogicRandom &logicRandom() override { return m_w.owner().logic().random(); }
 	std::uint32_t weaponBonusConditionMask() override { return m_w.owner().weaponBonusConditionMask(); }
-	const WeaponBonusSet *globalWeaponBonusSet() override { return nullptr; } // GameData's WeaponBonus set is not loaded (S-320): the bonus of no condition is 1.0
+	// PORT-114 (issue fork issue 298): GameData's global WeaponBonus set (RW 0x6CA7CF: `mov ecx,[eax+0xAD0]` with eax = [0xDE4364], tested before the add at
+	// RW 0x6CA4B5); null when no GameData block of the load set named WeaponBonus, which is RW's own null test
+	const WeaponBonusSet *globalWeaponBonusSet() override { return m_w.owner().logic().settings().globalWeaponBonusSet.get(); }
 	// RW 0x6CEF6D (Weapon::privateFireWeapon) -> RW 0x6CF042: source->getAttributeModifierProduct(0x15, &factor, nullptr, true) (RW 0x68C82D).
 	// Both editions: BFME2 1.06 game.dat has the same call (push 0x15 at 0x6CE3DB -> 0x68C15E, the factor passed to getDelayBetweenShots 0x6C9322),
 	// and both name tables list RATE_OF_FIRE as type 21.
