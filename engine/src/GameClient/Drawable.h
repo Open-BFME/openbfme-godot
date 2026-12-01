@@ -380,6 +380,10 @@ public:
 	// the snapshot's look drives the setter (retail's callers hand it (look, min, max, cycle) unconditionally); the object's HORDE parent
 	// (ObjectSnapshot::stealthParent, RW 0x693A1A) makes the drawable imitate instead. `mgr` resolves the parent drawable
 	void syncStealthLook(const ObjectSnapshot &rec);
+	// lane LOCAL-28: the light modules take the drawable's hidden state of this record right away (ZH Drawable::updateHiddenStatus -> setHidden,
+	// RW 0x4CF29D): hidden by stealth (its own look or the imitated parent's), by the logic (ObjectSnapshot::drawableHidden) or by this client.
+	// syncStealthLook ends with it, after the record's look is set (DrawableLight.cpp)
+	void syncLightHidden(const ObjectSnapshot &rec);
 	// RW 0x673114, once per client frame: imitate the stealth parent or step the pulse / blend. `parent` is the drawable of stealthParent (null: none / early out)
 	void updateStealthLook(const Drawable *parent);
 	ObjectID stealthParentId() const { return m_stealthParentId; }
@@ -409,6 +413,8 @@ private:
 	std::vector<DrawEntry> m_entries;
 	std::vector<std::unique_ptr<DrawableModule>> m_clientModules;
 	bool m_clientHidden = false; ///< lane CHAT-1
+	bool m_hasLightDraw = false;      ///< lane LOCAL-28: an entry is a W3DLightDraw (syncLightHidden has work)
+	bool m_logicHiddenForLight = false; ///< lane LOCAL-28: the last synced record's drawableHidden (stepLightDraw keeps the light hidden by it)
 	bool m_shadowsEnabled = true; ///< RW Drawable +0x114 bit 2 (TOP20 #24)
 	bool m_phantomLook = false;  ///< lane FBSIM-1: drawn as a dozer's phantom structure (0.4 opacity)
 	Fade m_fade; ///< lane PROJ-2
