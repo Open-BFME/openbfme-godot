@@ -519,7 +519,7 @@ void SkirmishAIManager::initResourceGatherers(AISkirmishPlayer &ai)
 //   port's object list) with the status bit 1 goes through RW 0x8F5347(ai, 0, 0), the builder's "make me one of these" — the first object that accepts
 //   is the maker; RW 0x8F8B69: `[ai + 0x7C]++` and the object's AI vslot 0x14 takes the order (RW 0x66C609); RW 0x8F8B4A restores the byte.
 // What the port does (S-4194): the count is RW's and goes to the same field. The order is not made — the object RW 0x8F5347 asks for is the base
-// builder's business (fork issue 104) — so the port only tallies that the AI asked (AISkirmishPlayer::gathererRequests, a diagnostic: not hashed, not saved) and
+// builder's business (the base builder lane) — so the port only tallies that the AI asked (AISkirmishPlayer::gathererRequests, a diagnostic: not hashed, not saved) and
 // leaves `[ai + 0x7C]` at the count RW would have after its own pass with no maker. Returns whether the AI is short of gatherers.
 bool SkirmishAIManager::updateResourceGatherers(AISkirmishPlayer &ai)
 {
@@ -559,7 +559,7 @@ bool SkirmishAIManager::updateResourceGatherers(AISkirmishPlayer &ai)
 	{
 		return false;
 	}
-	// RW 0x8F8B69's order: the maker is the base builder's (fork issue 104), so the port records the ask and leaves `[ai + 0x7C]` at RW's value for a pass where no
+	// RW 0x8F8B69's order: the maker is the base builder lane's, so the port records the ask and leaves `[ai + 0x7C]` at RW's value for a pass where no
 	// object accepted (retail's `inc` runs only on the accepting object's branch, RW 0x8F8A39)
 	++ai.gathererRequests;
 	return true;
@@ -744,6 +744,17 @@ void SkirmishAIManager::structureBuilt(Object &builder, Object &structure)
 	}
 }
 
+void SkirmishAIManager::unitCreated(Object &builder, Object &unit)
+{
+	// PORT-198: RW 0x6AA6B2 -> RW 0x6A950B picks the AI of the unit's controlling player, RW 0x6C77C9 skips a disabled one, then
+	// RW 0x8F06FF(builder, unit, 0) completes an in-progress request with that factory and template. eventAI holds both the AI lookup
+	// and the disabled gate (RW 0x6C7779); ON_UNIT_CREATED is the false branch of onStructureBuilt (RW 0x8F0733 onwards).
+	if (AISkirmishPlayer *ai = eventAI(unit))
+	{
+		AIBaseBuilder::onStructureBuilt(m_logic, *ai, builder, unit, false);
+	}
+}
+
 void SkirmishAIManager::reset()
 {
 	if (m_worldHooks != 0)
@@ -763,6 +774,7 @@ void SkirmishAIManager::reset()
 	m_attackedAtIds = 0; // RW 0x6A922D
 	m_expansionHeuristicFrames = 0;
 	m_assistTimers.clear();
+	m_armyBreakerTimers.clear();
 }
 
 const AISkirmishPlayer *SkirmishAIManager::findAI(int playerIndex) const
@@ -802,6 +814,20 @@ void SkirmishAIManager::crc(StateHasher &h) const
 	{
 		h.addI32(t.first);
 		h.addU32(t.second);
+	}
+	// lane PORT-196: the ARMY_BREAKER taken-player timer list (RW 0xDEC168 / 0xDEC16C): the caster's player index and the frame it is free again. The delay
+	// bounds are RW's constants (RW 0xBCA418 / 0xBCA42F: LOGICFRAMES_PER_SECOND * 15 / * 30) in both ports, so only the list is state. Hashed only while it
+	// holds an entry, behind a marker word (the rule the newer state follows: Player's supply centers 0x5C and light points 0x338), so a game whose AI never
+	// took ARMY_BREAKER keeps the hash this manager had before the lane (the perf1 / uber1 vectors among them)
+	if (!m_armyBreakerTimers.empty())
+	{
+		h.addU32(0x9E92CAu); // RW 0x9E92CA, the decision that fills the list
+		h.addU32((std::uint32_t)m_armyBreakerTimers.size());
+		for (const std::pair<int, unsigned> &t : m_armyBreakerTimers)
+		{
+			h.addI32(t.first);
+			h.addU32(t.second);
+		}
 	}
 	// the data the AI decides from (SkirmishAIData, armies, bases and their layouts, dozers, PlayerAITypes): a peer with other data diverges here
 	h.addBool(m_store != nullptr);
@@ -1014,7 +1040,7 @@ std::vector<std::string> SkirmishAIManager::stopLines()
 		"0xC1D7F8 gives ResourceGatherersEasy / Normal / Hard through parseInt RW 0x42EC5E); RW 0x8F736E sets the AI's + 0x46 / + 0x78 / + 0x7C from its "
 		"side's entry and its difficulty (0 / 1 / 2 -> + 0x8 / + 0xC / + 0x10, any other difficulty -> + 0x8), and RW 0x8F858E counts the player's live "
 		"supply trucks (the objects whose AI answers vslot 0x17C, RW 0x8F886E) and orders one more while the count is short. Not ported: the order itself "
-		"(RW 0x8F89FE .. 0x8F8B4A, the 0x8F5347 walk over TheObjectFactory that asks the base builder; the base builder / dozer lane owns it, fork issue 104 - the "
+		"(RW 0x8F89FE .. 0x8F8B4A, the 0x8F5347 walk over TheObjectFactory that asks the base builder; the base builder / dozer lane owns it - the "
 		"port counts, records the order in AISkirmishPlayer::gathererRequests and builds nothing), the preferred-dock filter of the count (RW 0x8F8882: "
 		"the AIPlayer economy sub system's supply center is not ported) and the block's other rows (BaseDefenseStructure1 + 0x1B8, SkillSet1 .. 5, recorded "
 		"by name and consumed like the AIData catch-all's). INFERENCE: the counts run at the AI's init in newGame instead of AIPlayer RW 0x8F7D71 / "

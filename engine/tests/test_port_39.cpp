@@ -1,5 +1,5 @@
 // OpenBFME unit tests. GPL-3.0.
-// Lane PORT-39 (issue fork issue 124): AIData's `SideInfo` block and the gatherer counts it carries — ResourceGatherersEasy / Normal / Hard — and what the AI does
+// Lane PORT-39 (community #396): AIData's `SideInfo` block and the gatherer counts it carries — ResourceGatherersEasy / Normal / Hard — and what the AI does
 // with them. No game files: the AIData text below is synthetic, shaped like retail data\ini\default\aidata.ini (its SideInfo blocks hold exactly those
 // three rows) and like retail's (same three rows, RW 0x6C7C27's SideInfo walk).
 //
@@ -18,7 +18,7 @@
 //     RW 0x8F8862) answers vslot 0x17C, the supply truck interface (RW 0x8F886E) — the result goes to `[ai + 0x7C]` (RW 0x8F88EF); `[ai + 0x78] * 3 <=
 //     counted` ends the pass (RW 0x8F89EF), else `[ai + 0x7C]++` per order (RW 0x8F8B69).
 // What stays unported (stop S-4194) and is therefore NOT tested here: the object RW 0x8F5347 makes for the order (the actual unit request — the base
-// builder's lane, fork issue 104), the preferred-dock filter of the count (RW 0x8F8882: the AIPlayer's economy sub system is not ported) and RW 0x8F736E's
+// builder's lane, #104), the preferred-dock filter of the count (RW 0x8F8882: the AIPlayer's economy sub system is not ported) and RW 0x8F736E's
 // difficulty source outside a skirmish game.
 
 #include "doctest.h"
