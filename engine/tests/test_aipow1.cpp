@@ -501,10 +501,11 @@ TEST_CASE("AIPOW-1: the ActionManager's stops [S-1871] .. [S-1874] and the compu
 	const std::vector<std::string> ai = AISpecialPowerUpdate::stopLines();
 	REQUIRE(ai.size() == 2);
 	CHECK(ai[0].rfind("[S-1421]", 0) == 0);
-	CHECK(ai[0].find("51 of the 53 decisions run") != std::string::npos);
+	// pin: PORT-196 (fork issue 463) ported the spell book's ARMY_BREAKER (RW 0x9E92CA), so the sentence counts 52 of 53 — this pin moved with it
+	CHECK(ai[0].find("52 of the 53 decisions run") != std::string::npos);
 	CHECK(ai[0].find("SOUL_FREEZE") == std::string::npos); // lane RAI-POW ported it
 	CHECK(ai[1].rfind("[S-1875]", 0) == 0);
-	// the decisions still unported: ATTACK_HEAL_AOE and the 2 spell book ones (ARMY_BREAKER, HEAL); TREE_KILLER is ported by lane RAI-POW-3
+	// the decision still unported: the spell book's HEAL; ATTACK_HEAL_AOE is ported by RAI-POW-4, TREE_KILLER by RAI-POW-3, ARMY_BREAKER by PORT-196 (fork issue 463)
 	int unported = 0;
 	for (int t = 0; t < AI_SPECIAL_POWER_TYPE_COUNT; ++t)
 	{
@@ -515,7 +516,8 @@ TEST_CASE("AIPOW-1: the ActionManager's stops [S-1871] .. [S-1874] and the compu
 			CHECK_MESSAGE(spellBook, TheAISpecialPowerTypeNames[t]);
 		}
 	}
-	CHECK(unported == 2); // RAI-POW-4 moved this from 3: ATTACK_HEAL_AOE is ported
+	// pin: PORT-196 ported ARMY_BREAKER: 3 -> 2 (RAI-POW-4) -> 1; the remaining one is the spell book's HEAL (stop S-7389)
+	CHECK(unported == 1);
 	CHECK(AISpecialPowerDecision::decisionPorted(21));
 	CHECK(AISpecialPowerDecision::decisionPorted(25));
 	CHECK(AISpecialPowerDecision::decisionPorted(34));
@@ -1613,12 +1615,13 @@ TEST_CASE("RAI-POW-2: DEBUFFECONOMYBUILDING (RW 0x9E74B7) takes the enemy record
 	{
 		a.logic->shroud()->revealMapForPlayerPermanently(i);
 	}
-	// no AI has asked for an enemy yet: the cache is empty, so the block keeps version 5's bytes (the new fields are not written)
+	// no AI has asked for an enemy yet: the cache is empty. Before PORT-39 the block kept version 5's bytes here; since PORT-39 (community #396) a retail AI
+	// holds its side's gatherer counts from the start, so the block is version 9, which carries the enemy-cache fields (empty) as well
 	{
 		XferSave empty;
 		a.logic->skirmishAI().xferState(empty, true);
 		REQUIRE(!empty.data().empty());
-		CHECK(empty.data()[0] == 5);
+		CHECK(empty.data()[0] == 9);
 	}
 	awaitEnemy(a);
 	leaveOnlyTheCitadel(*a.logic, a.human);
@@ -1672,11 +1675,12 @@ TEST_CASE("RAI-POW-2: DEBUFFECONOMYBUILDING (RW 0x9E74B7) takes the enemy record
 	a.logic->shroud()->revealMapForPlayerPermanently(a.ai->getPlayerIndex());
 	a.advance(1);
 	CHECK(blight->decideNow() == true);
-	// the snapshot round-trips the two new AIPlayer fields; with a used cache the AI block is version 6
+	// the snapshot round-trips the two new AIPlayer fields; with a used cache the AI block is version 6 or later (9 here: the retail AI's gatherer counts,
+	// PORT-39)
 	XferSave save;
 	a.logic->skirmishAI().xferState(save, true);
 	REQUIRE(!save.data().empty());
-	CHECK(save.data()[0] == 6);
+	CHECK(save.data()[0] == 9);
 	const int savedEnemy = ai->enemyIndex;
 	const std::uint32_t savedRefresh = ai->enemyRefreshFrame;
 	ai->enemyIndex = -1;

@@ -89,6 +89,7 @@ class ThingFactory;
 class ThingTemplate;
 class UpdateModule;
 class ObjectWeapons; // lane PERF-WS
+class WeaponBonusSet; // PORT-114: GameData WeaponBonus (GameLogic/Weapon.h)
 class TerrainLogic;
 class UpgradeTypeTable;
 class UpgradeTemplate;
@@ -171,6 +172,9 @@ public:
 	// test crash (stableqa1 cah retail, SIGSEGV after 43 assertions) with no code path of the lane running at all, while the same no-op virtual appended here
 	// leaves it green - the later slots' numbers must not move, whatever reads them
 	virtual void setDrawableOpacity(Object &obj, float opacity) { (void)obj; (void)opacity; }
+	// RW 0x008862E0 (Drawable + 0x118 |= bits) and RW 0x00670913 (Drawable::clearTintStatus)
+	virtual void setDrawableTintStatus(Object &obj, UnsignedInt statusBits) { (void)obj; (void)statusBits; }
+	virtual void clearDrawableTintStatus(Object &obj, UnsignedInt statusBits) { (void)obj; (void)statusBits; }
 	// lane POSTERNPLOT-1, RW 0x85834C .. 0x858389 (FoundationAIUpdate slot 2 on a WALL_UPGRADE foundation): when the object's controlling player is the local
 	// player, the client appends MSG_REMOVE_FROM_SELECTED_GROUP (0x3ED) with its id and deselects its drawable (TheInGameUI vslot 0x10C). Appended at the
 	// end of the interface (see setDrawableOpacity)
@@ -273,6 +277,15 @@ struct GameLogicSettings
 		std::vector<std::pair<std::string, int>> targets;
 	};
 	std::vector<AttackPriorityDef> attackPriorityDefs; ///< the AIData list (+ 0xFC) head first
+	// lane PORT-39: an `SideInfo <side>` block of AIData (0x1C0 bytes, ctor RW 0x6FFF8C, vtable RW 0xC1D734; the list is AIData + 0xF4, each entry's
+	// + 0x1BC the next). The only fields the port reads are the three gatherer counts; the block's other rows (BaseDefenseStructure1 + 0x1B8 and the five
+	// SkillSet lists + 0x14 / + 0x68 / + 0xBC / + 0x110 / + 0x164) are not ported (stop S-4194). A later block of the same side re-parses the entry.
+	struct AISideInfo
+	{
+		std::string side;                ///< + 0x4 the block's name
+		int resourceGatherers[3] = { 0, 1, 2 }; ///< + 0x8 Easy, + 0xC Normal, + 0x10 Hard (RW 0x6FFFB2 .. 0x6FFFBC: 0, 1, 2)
+	};
+	std::vector<AISideInfo> sideInfos; ///< the AIData list, the newest block first (each new SideInfo is pushed at the head, RW 0x70011F)
 	bool forceModelsToFollowTimeOfDay = false;       ///< GameData ForceModelsToFollowTimeOfDay (a new drawable gets NIGHT)
 	bool forceModelsToFollowWeather = false;         ///< GameData ForceModelsToFollowWeather (SNOW)
 	bool bodyThresholdsLoaded = false;               ///< the two thresholds below were read from GameData (an ActiveBody that needs them throws when not)
@@ -298,9 +311,9 @@ struct GameLogicSettings
 	bool builderFadeLoaded = false;
 	unsigned builderFadeOutFrames = 0;
 	unsigned builderFadeInFrames = 0;
-	// RW GlobalData +0xA88, parseUnsignedInt (seconds).
+	// RotWK GlobalData +0xA88, parseUnsignedInt (seconds); the constructor at RW 0x642F8D sets 10.
 	bool repairDamageDelayLoaded = false;
-	unsigned timeAfterDamageUntilRepairAllowed = 0;
+	unsigned timeAfterDamageUntilRepairAllowed = 10;
 	// lane FACT-A (GameData SellPercentage, RW GlobalData + 0xB94): a sold structure's refund share (BuildAssistant::update RW 0x79468B); loaded when a block read it
 	bool sellPercentageLoaded = false;
 	float sellPercentage = 0.0f;
@@ -387,6 +400,9 @@ struct GameLogicSettings
 	bool useBehindBuildingMarker = true;
 	unsigned defaultOcclusionDelay = 15;
 	float occludedColorLuminanceScale = 0.5f;
+	// PORT-114 (fork issue 298): GameData's global WeaponBonus set (row RW 0xC004D0, parser RW 0x6CB559, GlobalData + 0xAD0).
+	std::shared_ptr<WeaponBonusSet> globalWeaponBonusSet;
+	bool weaponBonusLoaded = false;
 	unsigned initialCredits[5] = { 0, 0, 0, 0, 0 };  ///< MultiplayerSettings InitialCreditsVeryLow .. VeryHigh: the lobby's money choices
 	// lane CHAT-1: MultiplayerSettings MaxBeaconsPerPlayer (+ 0x18): a player's beacons at most (retail multiplayer.ini: 3). INFERENCE: the default is ZH's
 	// MultiplayerSettings constructor value (RotWK's constructor was not read). Not hashed (crc below): data every peer of a game reads alike (the profile)

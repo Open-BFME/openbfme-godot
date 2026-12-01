@@ -516,11 +516,12 @@ TEST_CASE("hordeportrait1 retail: a horde shows its most experienced non-banner 
 	members[1]->getExperienceTracker()->setExperienceAndLevel(50.0f, false);
 	REQUIRE(members[1]->getExperienceTracker()->getExperience() == 50.0f);
 	CHECK(PalantirCommandUI::hordePortraitMember(*orcs) == members[1]); // a tie: the earlier member keeps it
-	if (banner && banner->getExperienceTracker())
-	{
-		banner->getExperienceTracker()->setExperienceAndLevel(500.0f, false);
-		CHECK(PalantirCommandUI::hordePortraitMember(*orcs) == members[1]); // the banner carrier never shows
-	}
+	// the horde's data gives it a banner carrier; the check must never be skipped
+	REQUIRE(banner != nullptr);
+	REQUIRE(banner->getExperienceTracker() != nullptr);
+	banner->getExperienceTracker()->setExperienceAndLevel(500.0f, false);
+	REQUIRE(banner->getExperienceTracker()->getExperience() == 500.0f);
+	CHECK(PalantirCommandUI::hordePortraitMember(*orcs) == members[1]); // the banner carrier never shows
 }
 
 TEST_CASE("hud2 palantir: passive contents are removed on context changes, deselection and selected-unit destruction")

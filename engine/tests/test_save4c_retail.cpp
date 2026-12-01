@@ -457,9 +457,12 @@ TEST_CASE("save4c retail T5: each block's version window (RW 0xA1F5B9's two mess
 		// EXPANSION heuristic's frame counter), (3, 5) since lane RAI-DEF (the DEFENSIVE target's defense size and a SimpleDefense team's recruit origin),
 		// (3, 6) since lane RAI-POW-2 (community #233: the AIPlayer's enemy cache, written only once an AI has asked for an enemy: this scene's AIs never do,
 		// so the block stays version 5), (3, 7) since lane RAI-SMALL (the groups' task vectors, written only when a group holds a task: this scene has none,
-		// so the block stays version 5, while the loader accepts version 7)
+		// so the block stays version 5, while the loader accepts version 7), (3, 8) since PORT-196 (community #393: the spell book ARMY_BREAKER taken-player list,
+		// written only while it holds an entry: this scene's block stays version 5, while the loader accepts version 8), (3, 9) since PORT-39 (community #396:
+		// each AI's gatherer counts from its side's AIData SideInfo, written once an AI has them: retail aidata.ini gives every side its counts, so this
+		// scene's block is version 9)
 		const bool skirmish = t == "obfme:SkirmishAI";
-		const std::uint8_t version = skirmish ? 5 : 1, latest = skirmish ? 7 : 1, earliest = skirmish ? 3 : 1;
+		const std::uint8_t version = skirmish ? 9 : 1, latest = skirmish ? 9 : 1, earliest = skirmish ? 3 : 1;
 		REQUIRE(one[at] == version);
 		std::vector<std::uint8_t> above = one, below = one;
 		above[at] = (std::uint8_t)(latest + 1);
@@ -730,13 +733,15 @@ TEST_CASE("save4c retail hostile inputs (SAVES.md section 8, rules 3 to 5): for 
 		refused(t, { "shroud" }, badStatus, "block '" + t + "': shroud: a record's status 9 is outside 0 .. 4");
 	}
 	// ---- obfme:SkirmishAI: version, started, the attacked-at ids, the EXPANSION heuristic's frame counter (version 3), the assist timers (count, 8 bytes
-	// each), the data flag and hash, the info players ----
+	// each), the ARMY_BREAKER list (version 8: count, 8 bytes each), the data flag and hash, the info players ----
 	{
 		const std::string t = "obfme:SkirmishAI";
 		std::vector<std::uint8_t> one;
 		logic.gameState().saveBlocks({ t }, one);
 		const size_t p = payloadOffset(t), assist = p + 10;
-		const size_t info = assist + 4 + 8 * (size_t)u32At(one, assist) + 5;
+		// from version 8 the ARMY_BREAKER list (count, 8 bytes each) follows the assist timers; this scene writes version 9 (PORT-39), whose list is empty
+		const size_t armyBreaker = assist + 4 + 8 * (size_t)u32At(one, assist);
+		const size_t info = (one[p] >= 8 ? armyBreaker + 4 + 8 * (size_t)u32At(one, armyBreaker) : armyBreaker) + 5;
 		REQUIRE(u32At(one, info) >= 2u); // tolerance: a precondition (two info players to make one the other's twin)
 		const int players = logic.players().getPlayerCount();
 		refused(t, { "skirmish AI" }, withU32(one, assist, big), "block '" + t + "': " + countError(big, 8, payloadSize(one, t) - 14));
@@ -1181,7 +1186,10 @@ TEST_CASE("save4c coverage (review r2): units attacking, moving, guarding, hunti
 		return ai->world().pathfinder().clientSafeQuickDoesPathExist(ai->locomotorInfo(), &from, &to);
 	};
 	Object *mover = firstOf(playerIds[1], [&](Object *o) { return takes(o, 0) && reachableMover(o); });
-	Object *guard = firstOf(playerIds[2], [&](Object *o) { return takes(o, 0); });
+	// merge queue q72b (#493's porters deliver upgrades, so the AIs' game at frame 2700 moves): the third player's first unit is a Lorien archer horde in an AI
+	// team, whose team move (CMD_FROM_AI) replaces the guard order within the frame; as for the hunter, a unit outside the AI teams guards first
+	Object *guard = firstOf(playerIds[2], [&](Object *o) { return takes(o, 0) && !inAITeam(o); });
+	guard = guard ? guard : firstOf(playerIds[2], [&](Object *o) { return takes(o, 0); });
 	auto huntable = [&](Object *o) { return armed(o) && takes(o, 0x12) && GarrisonRules::isMobile(*o) && hasPrey(o) && keepsHunt.count(o->getID()) == 1; }; // RW 0x66450F's test
 	Object *hunter = firstOf(playerIds[3], [&](Object *o) { return huntable(o) && !inAITeam(o); });
 	hunter = hunter ? hunter : firstOf(playerIds[3], huntable);
@@ -1534,7 +1542,9 @@ TEST_CASE("save4c hostile inputs, nested containers and caps (review r2): an ove
 		std::vector<std::uint8_t> one;
 		logic.gameState().saveBlocks({ t }, one);
 		const size_t p = payloadOffset(t), assist = p + 10;
-		const size_t info = assist + 4 + 8 * (size_t)u32At(one, assist) + 5;
+		// from version 8 the ARMY_BREAKER list (count, 8 bytes each) follows the assist timers; this scene writes version 9 (PORT-39), whose list is empty
+		const size_t armyBreaker = assist + 4 + 8 * (size_t)u32At(one, assist);
+		const size_t info = (one[p] >= 8 ? armyBreaker + 4 + 8 * (size_t)u32At(one, armyBreaker) : armyBreaker) + 5;
 		const size_t records = info + 4 + 4 * (size_t)u32At(one, info);
 		REQUIRE(u32At(one, records) > 0u); // tolerance: a precondition (the game has player info records)
 		const size_t army = records + 4 + 4 + 1; // record 0: its player, the collector's version, its army list's count
