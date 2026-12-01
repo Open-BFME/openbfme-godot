@@ -66,7 +66,7 @@
 // WHAT IS INFERENCE / NOT PORTED (stop S-983, reported per use):
 //   * the client parts (burning sound, the drawable flushes) and the body's slot 0x2C, RW 0x68F2F1(0), the script events 10 / 11 and the
 //     EntEnragedUpdate notification are not run;
-//   * BurnContained's passenger damage and the contain's slot 0x88(2) are not ported (reported);
+//   * BurnContained's passenger damage and the contain's slot 0x88(2), CustomAnimAndDuration's disable / status 0x52 are not ported (reported);
 //   * the search runs only with a map (TerrainLogic through the pathfinder): without one there is nothing to search and the object takes RW 0x890A15's
 //     no-water branch (the rage is forced), reported as a stop; the depth compare is the port's subf32 (RW's is an x87 double compare, the two differ by
 //     at most 1 ulp at the RunToWaterDepth border);

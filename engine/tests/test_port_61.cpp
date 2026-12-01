@@ -1,5 +1,5 @@
 // OpenBFME unit tests. GPL-3.0.
-// PORT-61 (issue fork issue 171) tests: FlammableUpdate / FireFXList — the effects an object plays when it catches fire.
+// PORT-61 (community #398) tests: FlammableUpdate / FireFXList — the effects an object plays when it catches fire.
 //
 // RotWK 2.01 (game.dat):
 //   * the field row `FireFXList` RW 0xC62EA0 of the FlammableUpdate table RW 0xC62E30: parser RW 0x890CD9, offset 0 (the parser appends to the
