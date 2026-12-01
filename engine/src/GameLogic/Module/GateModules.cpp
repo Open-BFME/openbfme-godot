@@ -30,6 +30,7 @@
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 
@@ -661,27 +662,6 @@ UpdateSleepTime GateProxyBehavior::update() // RW 0x64DF74
 	return UPDATE_SLEEP_FOREVER;
 }
 
-void GateProxyBehavior::onObjectCreated() // RW 0x499475 / RW 0x89CB19
-{
-	GateOpenAndCloseBehavior::onObjectCreated();
-	if (m_linkedObjectId == 0 && getObject())
-	{
-		GameLogic &logic = getObject()->logic();
-		for (Object *cand = logic.getFirstObject(); cand; cand = cand->getNextObject())
-		{
-			if (auto *gate = dynamic_cast<GateOpenAndCloseBehavior *>(cand->findModule("GateOpenAndCloseBehavior")))
-			{
-				if (gate->data()->m_proxy == getObject()->getName())
-				{
-					setLinkedObjectID(cand->getID());
-					gate->setLinkedObjectID(getObject()->getID());
-					break;
-				}
-			}
-		}
-	}
-}
-
 void GateProxyBehavior::crc(StateHasher &hasher) const
 {
 	UpdateModule::crc(hasher);
@@ -902,11 +882,24 @@ void GateOpenAndCloseBehavior::xfer(Xfer &x)
 	}
 }
 
+// OpenBFME version 2: the UpdateModule block and the link (+0x24). Version 1 is the block of the unported shell that saves from before LOCAL-33
+// hold (UnportedUpdateModule::xfer: the UpdateModule block and the shell's call count): the count is read and dropped, and the proxy loads
+// unlinked, as it was in such a game.
 void GateProxyBehavior::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
 	xferUpdateModule(x);
+	if (v.current < 2)
+	{
+		std::uint32_t legacyCalls = 0;
+		x.xferUnsignedInt(&legacyCalls);
+		m_linkedObjectId = 0;
+		m_targetGate = nullptr;
+		return;
+	}
 	x.xferObjectID(&m_linkedObjectId);
+	m_targetGate = nullptr; // resolved again from the id (RW 0x656693 looks it up at every call)
 }
 
 // RW 0x008B4A69 (AIGateUpdate::xfer, retail version 1..2; OpenBFME native layout S-4190)

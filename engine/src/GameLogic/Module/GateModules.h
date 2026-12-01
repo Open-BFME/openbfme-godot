@@ -211,7 +211,8 @@ public:
 	GeometryState geometryState() const override;
 	float percent() const override;    // slots 11 / 12 (RW 0x656779 / 0x6567A1)
 
-	void onObjectCreated() override;   // RW 0x499475 / RW 0x89CB19
+	// onObjectCreated: the proxy's slot (RW 0x89CC24) is a jump to the gate's RW 0x89CB19, which runs with the proxy's own (empty) Proxy name: the
+	// link is made only from the gate's side, when the gate is created after its named proxy (map objects are named after their creation, RW 0x695A06)
 
 private:
 	bool resolveTarget() const;        // RW 0x656693 (DONOR BFME2 0x00256996)

@@ -43,6 +43,12 @@
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/ObjectCommandButton.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
+
+#include <cstdint>
+#include <vector>
 
 using namespace combattest;
 
@@ -79,6 +85,22 @@ const char kLocal33Ini[] =
 	"    ResetTimeInMilliseconds = 1000\n"
 	"    PercentOpenForPathing = 50\n"
 	"    Proxy = GateProxyObject\n"
+	"  End\n"
+	"End\n"
+
+	"Object TestPlainGate\n"
+	"  KindOf = STRUCTURE SELECTABLE IMMOBILE\n"
+	"  Geometry = BOX\n"
+	"  GeometryMajorRadius = 15\n"
+	"  GeometryMinorRadius = 5\n"
+	"  GeometryHeight = 20\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 2000\n"
+	"  End\n"
+	"  Behavior = GateOpenAndCloseBehavior ModuleTag_Gate\n"
+	"    OpenByDefault = No\n"
+	"    ResetTimeInMilliseconds = 1000\n"
+	"    PercentOpenForPathing = 50\n"
 	"  End\n"
 	"End\n"
 
@@ -143,53 +165,62 @@ struct Local33Fixture
 
 } // namespace
 
-TEST_CASE("LOCAL-33 gate proxy: links to gate via Proxy name on gate onObjectCreated (both creation orders)")
+// The map load creates each object (its modules' onObjectCreated run in the Object constructor, RW 0x69A637) and names it afterwards
+// (updateObjValuesFromMapProperties RW 0x695A06, MapObjectLoop::create). The tests below create and name the objects in that order and never
+// call onObjectCreated themselves.
+TEST_CASE("LOCAL-33 gate proxy: the gate links to its named proxy at its creation, as in the map load (RW 0x89CB19)")
 {
 	Local33Fixture f;
 	CombatWorld &world = f.world;
 
-	SUBCASE("creation order: gate created first, then proxy")
-	{
-		Object *gate = world.spawn("TestWallGate", 100.0f, 100.0f, 0.0f, world.teamA());
-		REQUIRE(gate);
-		gate->setName("GateMainObject");
-
-		Object *proxy = world.spawn("TestWallProxy", 110.0f, 100.0f, 0.0f, world.teamA());
-		REQUIRE(proxy);
-		proxy->setName("GateProxyObject");
-
-		// Run proxy onObjectCreated to complete link
-		proxy->findModule("GateProxyBehavior")->onObjectCreated();
-
-		auto *gateModule = dynamic_cast<GateOpenAndCloseBehavior *>(gate->findModule("GateOpenAndCloseBehavior"));
-		auto *proxyModule = dynamic_cast<GateProxyBehavior *>(proxy->findModule("GateProxyBehavior"));
-		REQUIRE(gateModule);
-		REQUIRE(proxyModule);
-
-		CHECK(gateModule->linkedObjectID() == proxy->getID());
-		CHECK(proxyModule->linkedObjectID() == gate->getID());
-	}
-
-	SUBCASE("creation order: proxy created first, then gate")
+	SUBCASE("the proxy comes first in the map: the gate's creation finds it by name and links both")
 	{
 		Object *proxy = world.spawn("TestWallProxy", 210.0f, 100.0f, 0.0f, world.teamA());
 		REQUIRE(proxy);
 		proxy->setName("GateProxyObject");
-
 		Object *gate = world.spawn("TestWallGate", 200.0f, 100.0f, 0.0f, world.teamA());
 		REQUIRE(gate);
 		gate->setName("GateMainObject");
-
-		// Gate's onObjectCreated finds proxy by name
-		gate->findModule("GateOpenAndCloseBehavior")->onObjectCreated();
 
 		auto *gateModule = dynamic_cast<GateOpenAndCloseBehavior *>(gate->findModule("GateOpenAndCloseBehavior"));
 		auto *proxyModule = dynamic_cast<GateProxyBehavior *>(proxy->findModule("GateProxyBehavior"));
 		REQUIRE(gateModule);
 		REQUIRE(proxyModule);
-
 		CHECK(gateModule->linkedObjectID() == proxy->getID());
 		CHECK(proxyModule->linkedObjectID() == gate->getID());
+	}
+
+	SUBCASE("the gate comes first: the proxy is not named yet when the gate is created, and the proxy's own creation links nothing")
+	{
+		// RW 0x89CC24 (the proxy's onObjectCreated) jumps to RW 0x89CB19 with the proxy's own data, whose Proxy name is empty (RW 0x89CB69)
+		Object *gate = world.spawn("TestWallGate", 100.0f, 100.0f, 0.0f, world.teamA());
+		REQUIRE(gate);
+		gate->setName("GateMainObject");
+		Object *proxy = world.spawn("TestWallProxy", 110.0f, 100.0f, 0.0f, world.teamA());
+		REQUIRE(proxy);
+		proxy->setName("GateProxyObject");
+
+		auto *gateModule = dynamic_cast<GateOpenAndCloseBehavior *>(gate->findModule("GateOpenAndCloseBehavior"));
+		auto *proxyModule = dynamic_cast<GateProxyBehavior *>(proxy->findModule("GateProxyBehavior"));
+		REQUIRE(gateModule);
+		REQUIRE(proxyModule);
+		CHECK(gateModule->linkedObjectID() == 0u);
+		CHECK(proxyModule->linkedObjectID() == 0u);
+	}
+
+	SUBCASE("an unnamed proxy is never linked to a gate without a Proxy name")
+	{
+		Object *gate = world.spawn("TestPlainGate", 100.0f, 100.0f, 0.0f, world.teamA());
+		Object *proxy = world.spawn("TestWallProxy", 110.0f, 100.0f, 0.0f, world.teamA());
+		REQUIRE(gate);
+		REQUIRE(proxy);
+		auto *gateModule = dynamic_cast<GateOpenAndCloseBehavior *>(gate->findModule("GateOpenAndCloseBehavior"));
+		auto *proxyModule = dynamic_cast<GateProxyBehavior *>(proxy->findModule("GateProxyBehavior"));
+		REQUIRE(gateModule);
+		REQUIRE(proxyModule);
+		CHECK(gateModule->linkedObjectID() == 0u);
+		CHECK(proxyModule->linkedObjectID() == 0u);
+		CHECK_FALSE(proxyModule->isOpen()); // an unlinked proxy answers as RW 0x656747 does without a target
 	}
 }
 
@@ -202,7 +233,6 @@ TEST_CASE("LOCAL-33 gate proxy: state, percent, geometryState, isOpen, isSettled
 	proxy->setName("GateProxyObject");
 	Object *gate = world.spawn("TestWallGate", 100.0f, 100.0f, 0.0f, world.teamA());
 	gate->setName("GateMainObject");
-	gate->findModule("GateOpenAndCloseBehavior")->onObjectCreated();
 
 	auto *gateModule = dynamic_cast<GateOpenAndCloseBehavior *>(gate->findModule("GateOpenAndCloseBehavior"));
 	auto *proxyModule = dynamic_cast<GateProxyBehavior *>(proxy->findModule("GateProxyBehavior"));
@@ -260,7 +290,6 @@ TEST_CASE("LOCAL-33 gate proxy: Object::doCommandButton TOGGLE_GATE on proxy tog
 	proxy->setName("GateProxyObject");
 	Object *gate = world.spawn("TestWallGate", 100.0f, 100.0f, 0.0f, world.teamA());
 	gate->setName("GateMainObject");
-	gate->findModule("GateOpenAndCloseBehavior")->onObjectCreated();
 
 	auto *gateModule = dynamic_cast<GateOpenAndCloseBehavior *>(gate->findModule("GateOpenAndCloseBehavior"));
 	REQUIRE(gateModule);
@@ -297,7 +326,6 @@ TEST_CASE("LOCAL-33 gate proxy: OpenGateNugget opens linked gate via proxy victi
 	proxy->setName("GateProxyObject");
 	Object *gate = world.spawn("TestWallGate", 100.0f, 100.0f, 0.0f, world.teamA());
 	gate->setName("GateMainObject");
-	gate->findModule("GateOpenAndCloseBehavior")->onObjectCreated();
 
 	auto *gateModule = dynamic_cast<GateOpenAndCloseBehavior *>(gate->findModule("GateOpenAndCloseBehavior"));
 	REQUIRE(gateModule);
@@ -324,7 +352,6 @@ TEST_CASE("LOCAL-33 gate proxy: MSG_OPEN_GATE and MSG_CLOSE_GATE targeting proxy
 	proxy->setName("GateProxyObject");
 	Object *gate = world.spawn("TestWallGate", 100.0f, 100.0f, 0.0f, world.teamA());
 	gate->setName("GateMainObject");
-	gate->findModule("GateOpenAndCloseBehavior")->onObjectCreated();
 
 	auto *gateModule = dynamic_cast<GateOpenAndCloseBehavior *>(gate->findModule("GateOpenAndCloseBehavior"));
 	REQUIRE(gateModule);
@@ -461,4 +488,115 @@ TEST_CASE("LOCAL-33 save4b and crc: GateProxyBehavior and ManTheWallsSpecialPowe
 	StateHasher h2;
 	manTheWalls->crc(h2);
 	CHECK(h2.value() != 0u);
+}
+
+TEST_CASE("LOCAL-33 man the walls: a horde equally far from two markers goes to the one first in the object list")
+{
+	Local33Fixture f;
+	CombatWorld &world = f.world;
+	Object *keep = world.spawn("TestGreatKeep", 0.0f, -300.0f, 0.0f, world.teamA());
+	Object *east = world.spawn("TestWallMarker", 100.0f, 0.0f, 0.0f, world.teamA()); // first in the object list
+	Object *west = world.spawn("TestWallMarker", -100.0f, 0.0f, 0.0f, world.teamA());
+	Object *horde = world.spawn("SwordHorde", 0.0f, 100.0f, 0.0f, world.teamA()); // 100 * sqrt(2) from both
+	REQUIRE(keep);
+	REQUIRE(east);
+	REQUIRE(west);
+	REQUIRE(horde);
+	world.frames(1);
+	const float x0 = horde->getPosition()->x;
+	auto *manTheWalls = dynamic_cast<ManTheWallsSpecialPower *>(keep->findModule("ManTheWallsSpecialPower"));
+	REQUIRE(manTheWalls);
+	manTheWalls->doSpecialPower(0);
+	world.frames(5);
+	CHECK(horde->getPosition()->x > x0); // tolerance: only the direction is asserted (towards the east marker); the distance depends on the locomotor
+}
+
+TEST_CASE("LOCAL-33 save: version 2 blocks, and the unported shells' version 1 blocks of saves from before LOCAL-33 load")
+{
+	Local33Fixture f;
+	CombatWorld &world = f.world;
+	Object *proxy = world.spawn("TestWallProxy", 210.0f, 100.0f, 0.0f, world.teamA());
+	REQUIRE(proxy);
+	proxy->setName("GateProxyObject");
+	Object *gate = world.spawn("TestWallGate", 200.0f, 100.0f, 0.0f, world.teamA());
+	Object *keep = world.spawn("TestGreatKeep", 0.0f, 0.0f, 0.0f, world.teamA());
+	REQUIRE(gate);
+	REQUIRE(keep);
+	auto *proxyModule = dynamic_cast<GateProxyBehavior *>(proxy->findModule("GateProxyBehavior"));
+	auto *manTheWalls = dynamic_cast<ManTheWallsSpecialPower *>(keep->findModule("ManTheWallsSpecialPower"));
+	REQUIRE(proxyModule);
+	REQUIRE(manTheWalls);
+	REQUIRE(proxyModule->linkedObjectID() == gate->getID());
+
+	SUBCASE("GateProxyBehavior")
+	{
+		XferSave v2;
+		proxyModule->xfer(v2);
+		REQUIRE(!v2.data().empty());
+		CHECK(v2.data().front() == 2);
+		{
+			XferLoad load(v2.data());
+			proxyModule->xfer(load);
+			CHECK(load.atEnd());
+			CHECK(proxyModule->linkedObjectID() == gate->getID());
+		}
+		// before LOCAL-33 the module was an UnportedUpdateModule: version 1, the UpdateModule block and the shell's call count
+		UnportedUpdateModule legacy(proxy, nullptr, MODULEINTERFACE_UPDATE);
+		legacy.update();
+		legacy.update();
+		XferSave v1;
+		legacy.xfer(v1);
+		REQUIRE(!v1.data().empty());
+		CHECK(v1.data().front() == 1);
+		{
+			XferLoad load(v1.data());
+			proxyModule->xfer(load);
+			CHECK(load.atEnd());
+		}
+		CHECK(proxyModule->linkedObjectID() == 0u); // the call count is not taken for a link
+		CHECK_FALSE(proxyModule->isOpen());
+		std::vector<std::uint8_t> future = v2.data();
+		future.front() = 3;
+		XferLoad bad(future);
+		CHECK_THROWS_AS(proxyModule->xfer(bad), XferException);
+	}
+
+	SUBCASE("ManTheWallsSpecialPower")
+	{
+		manTheWalls->setReadyFrame(321u);
+		manTheWalls->pauseCountdown(true);
+		REQUIRE(manTheWalls->pauseCount() == 1);
+		XferSave v2;
+		manTheWalls->xfer(v2);
+		REQUIRE(!v2.data().empty());
+		CHECK(v2.data().front() == 2);
+		const unsigned ready = manTheWalls->getReadyFrame();
+		{
+			XferLoad load(v2.data());
+			manTheWalls->xfer(load);
+			CHECK(load.atEnd());
+			CHECK(manTheWalls->getReadyFrame() == ready);
+			CHECK(manTheWalls->pauseCount() == 1);
+		}
+		// before LOCAL-33 the module was an UnportedBehaviorModule: version 1 and the BehaviorModule block alone (a GreatKeep on the map)
+		UnportedBehaviorModule legacy(keep, nullptr, 0);
+		XferSave v1;
+		legacy.xfer(v1);
+		REQUIRE(!v1.data().empty());
+		CHECK(v1.data().front() == 1);
+		{
+			XferLoad load(v1.data());
+			manTheWalls->xfer(load);
+			CHECK(load.atEnd());
+		}
+		CHECK(manTheWalls->getReadyFrame() == 0u);
+		CHECK(manTheWalls->pauseCount() == 0);
+		XferSave again;
+		manTheWalls->xfer(again);
+		CHECK(again.data().front() == 2);
+		std::vector<std::uint8_t> future = v2.data();
+		future.front() = 3;
+		XferLoad bad(future);
+		CHECK_THROWS_AS(manTheWalls->xfer(bad), XferException);
+	}
 }
