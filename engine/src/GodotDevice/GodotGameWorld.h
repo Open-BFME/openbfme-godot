@@ -26,6 +26,7 @@
 #include "GameClient/ShroudFade.h" // lane FOGFX-1: m_shroudFade
 #include "GameClient/CommandLogLoad.h" // lane SAVE-2: m_saveLoad (complete for the unique_ptr)
 #include "Common/System/SaveGame/SaveGameFile.h"
+#include "Common/TextureSwap.h"
 #include "GameClient/ScriptCameraDirector.h"
 #include "GameClient/ClientPoolPolicy.h" // lane PERF-CLIENT: m_clientPool
 #include "GameClient/LiveGame.h"
@@ -37,9 +38,12 @@
 #include "GameNetwork/ProfileChoice.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DScriptedModelDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DStreakDraw.h"
+#include "GameEngineDevice/W3DDevice/GameClient/HouseColor.h" // lane HCKEY-1: EntryView::staticKeyPalette
 #include "GameEngineDevice/W3DDevice/GameClient/W3DVegetationSway.h"
 #include "GodotDevice/GodotW3DMaterial.h"
-#include "GameEngineDevice/W3DDevice/GameClient/HouseColor.h" // lane HCKEY-1: EntryView::staticKeyPalette
+#include "GodotDevice/GodotBlobShadows.h" // lane BLOBSHADOW-1: m_blobs
+#include "GameClient/DecalShadowFades.h" // lane DRAWDECAL-1: m_decalFades
+#include "GameClient/SelectionDecals.h" // lane DRAWDECAL-1: m_decalShadows
 
 #include <godot_cpp/classes/immediate_mesh.hpp>
 #include <godot_cpp/classes/mesh_instance3d.hpp>
@@ -571,6 +575,14 @@ public:
 	// lane OPTS-2: the texture reduction of the static detail level for the W3D textures loaded from now on (W3DMaterialFactory::Set_Texture_Reduction)
 	static void set_texture_reduction(int64_t reduction);
 	static int64_t get_texture_reduction();
+	// lane BLOBSHADOW-1: the static detail level's UseShadowDecals / UseShadowVolumes (GlobalData + 0x61 / + 0x60; ShadowLOD Low and Medium draw the
+	// SHADOW_DECAL blobs, Medium the volumes; both off while shadow mapping is on, RW 0x601D5B), from object_shadows.gd
+	static void set_shadow_decals(bool decals, bool volumes);
+	// lane BLOBSHADOW-1: the last frame's blobs { count, rect, missing_textures }
+	Dictionary get_blob_report() const;
+	// lane DRAWDECAL-1: this frame's drawable decal shadows (alpha / additive), for the HUD's selection decal grid
+	const std::vector<SelectionDecal> &decal_shadows() const { return m_decalShadows; }
+	Array get_decal_shadows() const; ///< the same for scripts: object, drawable, x, y, z, size, size_y, angle, texture, style, color
 	// a select message and an attack-object message (MSG_DO_ATTACK_OBJECT) for the objects `ids` on `target`, through the lockstep command path. { ok, error, player, objects }
 	Dictionary order_attack(const Array &ids, int64_t target);
 
@@ -739,8 +751,6 @@ private:
 	std::vector<MapCacheEntry> m_mapCache;           ///< maps\\mapcache.ini, read by setup()
 	struct EntryView
 	{
-		uint64_t shadowDecalId = 0;
-		std::string shadowDecalTexture;
 		int64_t instance = -1;
 		std::string model;              ///< the lower-case model the instance shows ("" none)
 		std::string rawModel, rawLowered; ///< lane PERF-1: the last model name as the draw gave it and its lower-case form (lowered once per change)
@@ -787,7 +797,7 @@ private:
 		std::uint32_t animKeyColors[3] = { 0u, 0u, 0u };
 		HouseColorParams staticKeyPalette; ///< and what it was made from (used when a new model is built)
 		bool staticKeyColored = false;
-		std::vector<std::pair<std::string, std::string>> staticKeySwaps;
+		std::vector<TextureSwap> staticKeySwaps;
 	};
 	struct DrawableView
 	{
@@ -796,6 +806,7 @@ private:
 		Transform3D lastXf;
 		bool haveXf = false;
 		bool fogHidden = false; ///< VIS-1: the local player cannot see the object (RW 0xB4E890 SHROUDED)
+		bool fogLook = false;   ///< lane BLOBSHADOW-1: drawn as fogged (a ghost of a structure seen before): retail draws its blob not (setFullyObscuredByShroud)
 		std::vector<EntryView> entries;
 		// lane OCCLUDE-1: this frame's entries for the occlusion lists, noted by refresh_view and listed by refresh_views in drawable order
 		std::vector<std::uint32_t> occlusionCalls;
@@ -806,6 +817,27 @@ private:
 	Array m_commandErrors;
 	void clear_scene();
 	void build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops);
+	// S-029 (1): no pivot-fade dither for the first two seconds of a game (GodotGameWorldPrewarm.cpp).
+	void begin_fade_warmup();
+	// Lane PERF-4 (owner report 2026-11-10): every player's units / buildings, their player-coloured variants and the map's neutral
+	// objects, plus GameData's move hint, are built during the load, so the first one of each does not pay the W3D / texture /
+	// material cost in the middle of a game. The models stay in `m_dynamicModels` with no instance (nothing is drawn). The placement
+	// cursor is the ghost renderer's own cache and is not built here.
+	void prewarm_match_models(W3DInstancer &dyn, Dictionary &timings);
+	// lane PERF-4: the models the load pass did not build (the other model-condition states of the present factions
+	// and the map, i.e. upgrades, rubble, damage variants) are built one per wave while the game runs. A wave never
+	// starts on a busy main frame; the next one waits longer after an expensive model.
+	void prewarm_wave_tick();
+	struct PrewarmJob
+	{
+		std::string model; // lower-cased W3D name
+		std::vector<TextureSwap> swaps; // a ModelConditionState's `Texture = A B` (empty: the plain model)
+		HouseColorParams color; // kind > 0: a player-colour variant (the live path's add_model_colored)
+	};
+	std::vector<PrewarmJob> m_prewarmQueue;
+	size_t m_prewarmCursor = 0;
+	double m_prewarmNextMs = 0.0;
+	int64_t m_prewarmBuilt = 0, m_prewarmFailed = 0;
 	void refresh_views(double deltaMs);
 	// lane PERF-CLIENT: refresh_views' parts (one drawable's view; whether it may run on the job pool; the prefetch of the drawables ahead)
 	void refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *presented, W3DDrawPoseView &f, size_t &animated);
@@ -828,6 +860,34 @@ private:
 	Color m_shroudParamColor;
 	void refresh_streaks(bool record = true); ///< RENDER-1: W3DStreakDraw trails of the live drawables (S-391)
 	void remove_view(uint32_t drawableId);
+	void update_blob_shadows(); ///< lane BLOBSHADOW-1 (GodotGameWorldBlobs.cpp): the frame's SHADOW_DECAL blobs into m_blobs
+	BlobShadowLayer m_blobs;
+	float m_blobRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	// the resolved blob of a (template, module, model state); `has` false: none. Cleared with the shadow switches (the OR_DECAL forms follow volumes)
+	struct BlobSpecCache
+	{
+		bool resolved = false;
+		bool has = false;
+		BlobShadow::Spec spec;
+	};
+	std::map<std::tuple<const void *, const void *, const void *>, BlobSpecCache> m_blobSpecs;
+	bool m_blobSpecsVolumes = false;
+	// lane DRAWDECAL-1 (GodotGameWorldBlobs.cpp): the drawables' alpha / additive decal shadows of this frame, which the HUD draws with the selection
+	// decals (decal_shadows), and the resolved decal of a (template, module, model state)
+	void update_decal_shadows(double deltaMs);
+	// the _DYNAMIC fades (BlobShadow::DecalFade) by drawable, the decals that went and fade out, and the client clock they run on (30 frames a second)
+	BlobShadow::DecalFades m_decalFades;
+	double m_decalClockMs = 0.0;
+	std::vector<SelectionDecal> m_decalShadows;
+	struct DecalSpecCache
+	{
+		bool resolved = false;
+		bool has = false;
+		BlobShadow::DecalSpec spec;
+	};
+	std::map<std::tuple<const void *, const void *, const void *>, DecalSpecCache> m_decalSpecs;
+	static inline bool s_shadowDecals = false;
+	static inline bool s_shadowVolumes = false;
 
 	Ref<RetailFileSystem> m_fs;
 	std::unique_ptr<RetailObjectWorld> m_world;
