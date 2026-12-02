@@ -5,6 +5,8 @@
 
 #include "Common/GameCommon.h"
 #include "Common/StateHash.h"
+#include "Common/Thing/ThingTemplate.h"
+#include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/AI/AIGuard.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/GameLogic.h"
@@ -563,6 +565,24 @@ StateReturnType AIIdleState::onEnter()
 	m_initialSleepOffset = (unsigned short)ai().getObject()->logic().random().getValue(0, (int)kIdleCountdownDelay, "AIStates.cpp", 0x520);
 	// RW 0x7489B6: the stance countdown (+ 0x22) is 5 again on every entry (DONOR BFME2 0x00346FD0 AIIdleStateOnEnter.cpp: `m_22 = 5`)
 	m_stancesCountdown = 5;
+	// RW 0x007489B6 (0x007489D9..0x007489EF; DONOR BFME2 0x00346FD0 Rva0033FE65OnEnter.cpp):
+	// if ThingTemplate::ShouldClearShotsOnIdle (+0x645, row RW 0xDA4888) is set, zero FiringTracker::m_count (+0x20).
+	if (Object *obj = ai().getObject())
+	{
+		if (const ThingTemplate *tt = obj->getTemplate())
+		{
+			if (const FieldValue *v = tt->getFinalOverride()->findField("ShouldClearShotsOnIdle"))
+			{
+				if (const bool *b = std::get_if<bool>(v); b && *b)
+				{
+					if (ObjectWeapons *w = obj->getWeapons())
+					{
+						w->firingTracker().clearShotCount();
+					}
+				}
+			}
+		}
+	}
 	return STATE_CONTINUE; // never sleep at the start: the cell check runs the first time through
 }
 
@@ -667,6 +687,13 @@ StateReturnType AIIdleState::update()
 			m_initialSleepOffset = oldSleepOffset; // RW 0x7555C8: saved for the next time
 		}
 	}
+	// lane ATTACKMOVE-2: an attack ended inside the march's retry sleep: RotWK's attack-move state repaths on the sleep's last frame (RW 0x755975 .. 0x755991), so the
+	// port's idle state (which stands in for the attack-move state between its attacks) wakes then to resume the march
+	const UnsignedInt marchSleep = self.attackMoveSleepUntil();
+	if (self.attackMoveActive() && marchSleep > now && marchSleep - now < timeToSleep)
+	{
+		timeToSleep = marchSleep - now;
+	}
 	return STATE_SLEEP(timeToSleep);
 }
 
@@ -702,12 +729,35 @@ StateReturnType AIMoveToMachineState::update()
 	{
 		return STATE_FAILURE;
 	}
+	// lane ATTACKMOVE-2: the port's attack-move march is this state (AI_MOVE_TO, not a temporary state) while the AI's attack-move is armed: RotWK's
+	// AIAttackMoveToState (RW 0x755798) runs its retry sleep and repath around the same move update (RW 0x755572)
+	AIUpdateInterface &self = ai();
+	const bool march = id() == (unsigned)AI_MOVE_TO && self.attackMoveActive() && !machine().inTemporaryState();
+	if (march)
+	{
+		const UnsignedInt now = self.frame();
+		const UnsignedInt sleepUntil = self.attackMoveSleepUntil();
+		if (sleepUntil > now)
+		{
+			return STATE_CONTINUE; // RW 0x755975 .. 0x755987: the march waits (the attack-move scan still runs)
+		}
+		if (sleepUntil == now)
+		{
+			onEnter();            // RW 0x755991: RW 0x74E151, the move state's onEnter again
+			m_move->forceRepath(); // RW 0x755996 .. 0x7559B4
+		}
+	}
 	if (Object *goalObj = machine().goalObject())
 	{
 		m_goalPosition = *goalObj->getPosition(); // the goal object may have moved
 		m_move->setGoal(m_goalPosition);
 	}
-	return m_move->update();
+	const StateReturnType r = m_move->update();
+	if (march && (r == STATE_SUCCESS || r == STATE_FAILURE) && self.attackMoveRetry(m_move->pathGoal()))
+	{
+		return STATE_CONTINUE;
+	}
+	return r;
 }
 
 // RW 0x740C97 (slot 0x1C): the internal move's "waiting for a path" (+ 0x49) is cleared when a temporary state ends: the next update asks for a new path

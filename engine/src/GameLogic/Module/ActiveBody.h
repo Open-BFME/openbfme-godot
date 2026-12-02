@@ -20,8 +20,9 @@
 //     REALLYDAMAGED (2); damagedFraction * maxHealth >= health = DAMAGED (1); else PRISTINE (0).
 //   * which GlobalData fields +0xB4 / +0xB8 are is INFERENCE (the INI names UnitDamagedThreshold / UnitReallyDamagedThreshold; the offsets
 //     are not tied to the names): stop S-149.
-// Not ported: the transition times and RecoveryTime consumers, DodgePercent, the Grab* fields (rock throwing), the attribute modifiers, the
-// burning death behaviour, CheerRadius: the fields are parsed and kept (the FX names unresolved: stop S-149); nothing acts on them yet. The damage
+// Not ported: the transition times and RecoveryTime consumers, DodgePercent, the attribute modifiers, the burning death behaviour, CheerRadius: the
+// fields are parsed and kept (the FX names unresolved: stop S-149); nothing acts on them yet. PORT-78 (community #401) reads the Grab* fields on
+// SpecialAbilityUpdate's vendor grab (RW 0x85415C, the getters below). The damage
 // creation list and the siege side damage run since lane BLDGDEBRIS-1 (see ActiveBody.cpp).
 
 #pragma once
@@ -31,8 +32,11 @@
 #include "GameLogic/Damage.h"
 #include "GameLogic/Module/BehaviorModule.h"
 
+#include <memory>
 #include <string>
 #include <vector>
+
+class ObjectCreationList;
 
 class ArmorTemplate;
 
@@ -56,12 +60,14 @@ public:
 	Coord2D m_grabOffset;
 	bool m_useDefaultDamageSettings = true;
 	// lane BLDGDEBRIS-1: RW 0x8C3F1F (BFME2 0x4BFD83, decomp ActiveBody.cpp:2477 Rva004BFD83Parse): one 12-byte entry { ocl, rock, stage } per
-	// `DamageCreationList = <OCL> [<rock>] [<side>]` row (data + 0x58). The OCL is kept by name and looked up when created (RW 0x73A368: "None" and an unknown
-	// name are NULL, which the creating loops skip); rock is TheFXTriggerNames' index (RW 0xDB2AF4: NONE / CATAPULT_ROCK / TREBUCHET_ROCK), stage
+	// `DamageCreationList = <OCL> [<rock>] [<side>]` row (data + 0x58). PORT-45 (community #397): the OCL is bound when the row is parsed, as RW 0x8C3F37 ->
+	// RW 0x73A368 stores the list's pointer (a name the store lacks at that moment, "None" included, is NULL, which the creating loops skip; a list defined
+	// after the object is not seen); the name is kept for the report; rock is TheFXTriggerNames' index (RW 0xDB2AF4: NONE / CATAPULT_ROCK / TREBUCHET_ROCK), stage
 	// TheDamageSideNames' (RW 0xDB2B04: NONE / FRONT_DESTROYED / RIGHT_DESTROYED / BACK_DESTROYED / LEFT_DESTROYED); a missing token is 0
 	struct DamageCreation
 	{
 		std::string ocl;
+		std::shared_ptr<const ObjectCreationList> bound; ///< record + 0x00: the list RW 0x73A368 found at parse time (null: none)
 		int rock = 0;
 		int stage = 0;
 	};
@@ -108,6 +114,9 @@ public:
 	float estimateDamage(const DamageInfoInput &input) const override;
 	float getDodgePercent() const override { return m_data->m_dodgePercent; }
 	std::string getGrabObjectName() const override { return m_data->m_grabObject; } // RW 0x8C281E (lane BACKLOG-1)
+	const std::string *getGrabFXName() const override { return &m_data->m_grabFX; } // RW 0x8C1DB4
+	float getGrabDamage() const override { return m_data->m_grabDamage; } // RW 0x8C1DBB
+	Coord2D getGrabOffset() const override { return m_data->m_grabOffset; } // RW 0x8C1DC2
 	// lane XP-1: RW 0x8C1CD5
 	void setMaxHealth(float newMax, int changeType) override;
 	// RW 0x8C31A5 internalChangeHealth (Immortal overrides it, RW 0x8C4AB4)
@@ -185,7 +194,7 @@ private:
 	// lane BLDGDEBRIS-1: the side stage part of setCorrectDamageState (RW 0x8C2C5D .. 0x8C2EF1)
 	void updateSideStage(BodyDamageType oldState, bool arg);
 	// lane BLDGDEBRIS-1: create the OCL of every DamageCreationList entry that matches (RW 0x5F0126(object, 0, 0))
-	void createDamageOCL(const std::string &name);
+	void createDamageOCL(const ObjectCreationList *ocl);
 
 	const ActiveBodyModuleData *m_data;
 	float m_initialHealth = 0.0f;  // RW +0x1C
