@@ -10,6 +10,8 @@
 #include "Common/BuildAssistant.h"
 #include "Common/PlayerHeroList.h"
 #include "GameLogic/ActionManager.h"
+#include "GameLogic/ObjectFilterMatch.h"
+#include "Common/SpecialPower.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Damage.h"
 #include "GameClient/GUI/Skirmish/IniSkirmishSetupSource.h"
@@ -319,12 +321,42 @@ AbilityResult runAbility(HudRig &h, const Offer &offer, const Coord3D &spot)
 	}
 	const unsigned now0 = logic.getFrame();
 	// a target for a GUI command mode
-	// in front of the caster as the camera (south of it, looking north) sees them: a click on them hits them, not the caster
-	Object *enemy = h.rig.make("MordorMountainTroll", spot.x + 260.0f, spot.y - 200.0f, h.rig.game->players().findPlayerWithName("Player_2")); // sturdy: alive until the ability lands
+	// in front of the caster as the camera (south of it, looking north) sees them: a click on them hits them, not the caster. Lane VISIONDEF-1: 250 away, in
+	// the caster's sight (the Necromancer horde's ShroudClearingRange 300 on flat ground; it was 328 away, which only the port's old height bonus saw: a
+	// player cannot aim an enemy-only power at a shrouded target, RW 0x82C167 / 0x82DFB7)
+	Object *enemy = h.rig.make("MordorMountainTroll", spot.x + 200.0f, spot.y - 150.0f, h.rig.game->players().findPlayerWithName("Player_2")); // sturdy: alive until the ability lands
 	made.push_back(enemy->getID());
 	if (enemy->getBodyModule())
 	{
 		enemy->getBodyModule()->setIndestructible(true); // the target lives until the ability lands (a hero's own blows would kill it first)
+	}
+	// PR 390 review: the click on an enemy object runs ActionManager::canDoSpecialPowerAtObject (RW 0x6A437A -> 0x82D925), whose ObjectFilter test
+	// (RW 0x7640C1) refuses a troll for a power that wants infantry (MORGULBLADE_OBJECT_FILTER: -MONSTER) or a structure (Morgramir's Ruin:
+	// ANY +STRUCTURE), as retail's red cursor does. A player aims such a power at a target its filter takes: the first of these the filter allows
+	if (TheSpecialPowerStore && (offer.cb->m_options & COMMAND_OPTION_NEED_TARGET_ENEMY_OBJECT))
+	{
+		const SpecialPowerTemplate *pw = TheSpecialPowerStore->findSpecialPowerTemplate(offer.cb->m_specialPowerName);
+		const SpecialPowerTemplate *fin = pw ? pw->getFinalOverride() : nullptr;
+		if (fin && ObjectFilterMatch::isValid(fin->m_objectFilter.get()) &&
+			!ObjectFilterMatch::allows(logic, *fin->m_objectFilter, *enemy, o->getControllingPlayer()))
+		{
+			for (const char *alt : { "GondorFighter", "GondorBarracks" })
+			{
+				Object *other = h.rig.make(alt, spot.x + 200.0f, spot.y - 150.0f, h.rig.game->players().findPlayerWithName("Player_2"));
+				if (ObjectFilterMatch::allows(logic, *fin->m_objectFilter, *other, o->getControllingPlayer()))
+				{
+					logic.destroyObject(enemy);
+					enemy = other;
+					made[1] = other->getID(); // the enemy's slot (read back below as made[1])
+					if (enemy->getBodyModule())
+					{
+						enemy->getBodyModule()->setIndestructible(true);
+					}
+					break;
+				}
+				logic.destroyObject(other);
+			}
+		}
 	}
 	Object *ally = nullptr; // only for a button that wants an ally target (a second copy of a hero would cast its own auto abilities)
 	if (offer.cb->m_options & COMMAND_OPTION_NEED_TARGET_ALLY_OBJECT)
@@ -441,6 +473,15 @@ AbilityResult runAbility(HudRig &h, const Offer &offer, const Coord3D &spot)
 	}
 	const Object *liveEnemy = logic.findObjectByID(made[1]);
 	why << "; the enemy " << (liveEnemy && !liveEnemy->isEffectivelyDead() ? "alive" : "gone");
+	if (liveEnemy && logic.findObjectByID(casterId))
+	{
+		// lane VISIONDEF-1: whether the player sees the enemy (a fogged target refuses the click, RW 0x82C167 / 0x82DFB7), and the caster's sight
+		why << " (its shroud status for the caster's player " << (logic.shroud() && o->getControllingPlayer() ? (int)logic.shroud()->clientObjectStatus(*liveEnemy, o->getControllingPlayer()->getPlayerIndex()) : -1) << ", the caster's sight " << (logic.shroud() ? logic.shroud()->visionRange(*o) : 0.0f)
+			<< " at z " << o->getPosition()->z << ", ground reference " << o->visionGroundReference() << ", distance "
+			<< std::sqrt((o->getPosition()->x - liveEnemy->getPosition()->x) * (o->getPosition()->x - liveEnemy->getPosition()->x) +
+						 (o->getPosition()->y - liveEnemy->getPosition()->y) * (o->getPosition()->y - liveEnemy->getPosition()->y))
+			<< ")";
+	}
 	r.outcome = fired ? "ok" : "pressed, the power never fired (no recharge started in 300 frames; message " + (sent.empty() ? std::string("none") : sent) + why.str() + ")";
 	if (modeLeft)
 	{
