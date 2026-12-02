@@ -82,8 +82,9 @@ LargeGroupAudioUpdate among them. SpawnUnitBehavior is parsed only (S-207).
 | parsed only | 1 | 4 |
 | missing | 54 | 583 |
 
-LOCAL-28 (#331, merged 2026-11-25) typed W3DLightDraw's data: parsed only +1 class / +37 templates, missing -1 / -37 (pins:
-parsed only 14, missing 126).
+LOCAL-28 (#331, merged 2026-11-25) typed W3DLightDraw's data: the registry pins move (parsed only 13 -> 14, missing 127 -> 126), the
+totals above do not. The generator classifies a Draw class by its draw kind, and W3DLightDraw stays `W3D_DRAWKIND_NOT_DRAWN`, so its
+37 templates count as missing (S-113).
 
 ## Live skirmishes: objects carrying an unported module (lane MOD-4)
 
@@ -207,7 +208,7 @@ The live report's `unported_modules` (objects alive at the end of the run) of ei
 | 76 | AutoDepositUpdate | Behavior | 39 | 37 | ported |
 | 77 | SlavedUpdate | Behavior | 39 | 30 | ported |
 | 78 | AnimalAIUpdate | Behavior | 37 | 22 | base AI |
-| 79 | W3DLightDraw | Draw | 37 | 37 | parsed only |
+| 79 | W3DLightDraw | Draw | 37 | 37 | missing |
 | 80 | GateOpenAndCloseBehavior | Behavior | 36 | 32 | ported |
 | 81 | ToggleMountedSpecialAbilityUpdate | Behavior | 35 | 31 | ported |
 | 82 | SiegeDockingBehavior | Behavior | 33 | 33 | ported |
