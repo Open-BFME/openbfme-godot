@@ -50,10 +50,8 @@ inline bool drawnAtLOD(const Spec &spec, bool useShadowDecals)
 }
 
 // BFME2 rva0010C841: no terrain blob while the object is ShadowMaxHeight or more above the ground under it.
-inline bool belowMaxHeight(const Spec &spec, float objectZ, float groundZ)
-{
-	return objectZ - groundZ < spec.maxHeight;
-}
+// Defined in BlobShadow.cpp (presentation, excluded from the sim audit): GodotGameWorld.cpp includes this header through GodotBlobShadows.h.
+bool belowMaxHeight(const Spec &spec, float objectZ, float groundZ);
 
 // The ground quad: its centre and its two half axes (SAGE x / y). `angle`: the object's facing; `extentX` / `extentY`: the local bounding box's
 // half extents (used when the size is 0). False when the quad is empty (retail draws nothing with a zero size).

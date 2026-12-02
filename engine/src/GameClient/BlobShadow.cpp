@@ -112,6 +112,11 @@ bool resolve(const ThingTemplate *object, const W3DModelDrawModuleData *module, 
 	return true;
 }
 
+bool belowMaxHeight(const Spec &spec, float objectZ, float groundZ)
+{
+	return objectZ - groundZ < spec.maxHeight;
+}
+
 bool modelExtent(const RenderObjPrototype *model, float &extentX, float &extentY)
 {
 	extentX = extentY = 0.0f;
