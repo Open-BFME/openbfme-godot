@@ -102,7 +102,7 @@ const HAnimClass *W3DFileContents::Find_Animation(const std::string &fullName) c
 bool Load_W3D_File(const std::uint8_t *data, size_t size, W3DFileContents &out, std::string *error)
 {
 	out = W3DFileContents();
-	ChunkLoadClass cload(data, size);
+	ChunkLoadClass cload(data, size, true); // a file shorter than its last chunk loads from what it has, as ZH's (W3DFileContents::Truncated)
 	while (cload.Open_Chunk())
 	{
 		switch (cload.Cur_Chunk_ID())
@@ -205,6 +205,7 @@ bool Load_W3D_File(const std::uint8_t *data, size_t size, W3DFileContents &out, 
 		}
 		return false;
 	}
+	out.Truncated = cload.Was_Truncated();
 	return true;
 }
 
@@ -394,6 +395,16 @@ void WW3DAssetManager::Resolve_Sub_Object(const std::string &name, int bone, boo
 	out.Name = name;
 	out.BoneIndex = bone;
 	out.Aggregate = aggregate;
+	// HLodClass::Add_Lod_Model (RW 0x59E9E0, BFME2 0x59F2B0 the same): a LOD model whose bone is not in the hierarchy goes on bone 0
+	// (cmp ebx, [HTree + 0x10]; jl; xor ebx, ebx at RW 0x59E9F2), ZH's "(gth) survive ... Please re-export". A mod whose skeleton was
+	// re-exported without its HLOD (Edain 4.8.5.4's dbkasern_skn: bones up to 48 in DBKASERN_SKL's 35) is drawn like that. Aggregates
+	// take another path (Add_Sub_Object_To_Bone) and stay reported below.
+	if (!aggregate && bone >= tree.Num_Pivots() && tree.Num_Pivots() > 0)
+	{
+		out.BoneOutsideSkeleton = bone;
+		bone = 0;
+		out.BoneIndex = 0;
+	}
 	if (bone < 0 || bone >= tree.Num_Pivots())
 	{
 		out.Reason = "bone " + std::to_string(bone) + " is outside the hierarchy of " + std::to_string(tree.Num_Pivots()) + " pivots";
@@ -452,6 +463,7 @@ void WW3DAssetManager::Resolve_Sub_Object(const std::string &name, int bone, boo
 		}
 	}
 	out.Reason = "no prototype of that name is registered (ZH skips such a sub object silently)";
+	out.AbsentFromData = true;
 }
 
 const RenderObjPrototype *WW3DAssetManager::Create_Render_Obj(const std::string &name, std::string *error)

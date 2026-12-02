@@ -23,6 +23,8 @@
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 #include "GameLogic/ScriptEngine/ScriptTemplates.h"
 #include "GameLogic/ScriptEngine/ScriptThreat.h"
+#include "GameLogic/SkirmishAI/AITacticalAI.h"
+#include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 #include "GameLogic/System/ThreatFinder.h"
 #include "Common/Thing/ThingFactory.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -153,6 +155,11 @@ void ScriptEngine::reset()
 	{
 		l.clear();
 	}
+	for (auto &m : m_objectCounts) // LOCAL-94: DONOR BFME2 0x00209ABE (ScriptEngine::reset clears the 20 m_objectCounts maps at RW + 0x1A264)
+	{
+		m.clear();
+	}
+	m_lastEvaEventPositions.clear(); // LOCAL-94: logic-side EVA event positions
 	m_genericScripts.clear(); // lane CAMP-1H
 	m_thisTeam = nullptr;
 	m_stats = Stats();
@@ -293,7 +300,7 @@ bool ScriptEngine::runTeamCreateActions(TeamPrototype &proto)
 
 // ---- names ------------------------------------------------------------------------------------------------------------------------------------
 
-// RW 0x72C43C: "Side/name" -> (Side, name); a name without '/' belongs to the current side
+// RW 0x0072C43C (split) / RW 0x0072CDAB (DONOR BFME2 0x0032B389 Rva0032B389Join: "Side/name" join): a name without '/' belongs to the current side
 std::pair<std::string, std::string> ScriptEngine::qualify(const std::string &name) const
 {
 	const size_t slash = name.find('/');
@@ -315,6 +322,7 @@ ScriptEngine::Counter &ScriptEngine::counter(const std::string &name)
 	return m_counters[qualify(name)];
 }
 
+// Both editions: RW 0x00608249 (DONOR BFME2 0x0020881A ScriptEngine::rva0020881A)
 bool *ScriptEngine::findFlag(const std::string &name)
 {
 	auto it = m_flags.find(qualify(name));
@@ -338,6 +346,7 @@ ScriptEngine::RSide *ScriptEngine::findSide(const std::string &name)
 	return nullptr;
 }
 
+// Both editions: RW 0x007B712D (DONOR BFME2 0x003B6633 Rva003B573E::rva003B6633) -> RW 0x007B6287 (DONOR BFME2 0x003B573E Rva003B573E::rva003B573E)
 ScriptEngine::RScript *ScriptEngine::findScriptIn(RGroup &g, const std::string &name)
 {
 	for (std::unique_ptr<RScript> &s : g.scripts)
@@ -373,8 +382,8 @@ ScriptEngine::RGroup *ScriptEngine::findGroupIn(RGroup &g, const std::string &na
 	return nullptr;
 }
 
-// RW 0x604A5D: the qualified name's side list (RW 0x604986: the player whose name key is the side part), then the script by name in it
-// (INFERENCE: RW 0x7B72EC's name index covers the list's scripts at every group depth; the first in file order wins)
+// RW 0x00604A5D: the qualified name's side list (RW 0x00604986: the player whose name key is the side part), then the script by name in it
+// (RW 0x007B72C3 ScriptList::findScriptByName: the name index covers the list's scripts at every group depth; the first in file order wins).
 ScriptEngine::RScript *ScriptEngine::findScript(const std::string &name)
 {
 	const std::pair<std::string, std::string> q = qualify(name);
@@ -382,6 +391,7 @@ ScriptEngine::RScript *ScriptEngine::findScript(const std::string &name)
 	return side ? findScriptIn(side->root, q.second) : nullptr;
 }
 
+// Both editions: RW 0x007B72EC (DONOR BFME2 0x003B6911 ScriptList::rva003B6911) looks up a script group by name in the side's ScriptList.
 ScriptEngine::RGroup *ScriptEngine::findGroup(const std::string &name)
 {
 	const std::pair<std::string, std::string> q = qualify(name);
@@ -572,6 +582,21 @@ const std::vector<std::string> *ScriptEngine::findObjectList(const std::string &
 		}
 	}
 	return nullptr;
+}
+
+// Both editions: RW 0x00603B6A (DONOR BFME2 0x00204224 ObjectTypes::getNthInList)
+std::string ScriptEngine::objectListGetNth(const std::string &list, int index) const
+{
+	if (index < 0)
+	{
+		return std::string();
+	}
+	const std::vector<std::string> *types = findObjectList(list);
+	if (!types || static_cast<size_t>(index) >= types->size())
+	{
+		return std::string();
+	}
+	return (*types)[static_cast<size_t>(index)];
 }
 
 // ---- the named object cache ---------------------------------------------------------------------------------------------------------------------
@@ -942,7 +967,7 @@ bool ScriptEngine::evaluateConditionsNoContext(const Script &s)
 	return false;
 }
 
-// RW 0x6092A9
+// RW 0x006092A9 (Condition::getUiFlags RW 0x007B327D -> ScriptEngine::getConditionTemplate RW 0x00603263)
 bool ScriptEngine::evaluateCondition(const ScriptCondition &c)
 {
 	++m_stats.conditionsEvaluated;
@@ -968,7 +993,7 @@ bool ScriptEngine::evaluateCondition(const ScriptCondition &c)
 	}
 }
 
-// RW 0x60C1C9
+// RW 0x0060C1C9 (ScriptAction::getUiFlags RW 0x007B3355 -> ScriptEngine::getActionTemplate RW 0x00603270)
 void ScriptEngine::executeActions(const std::vector<ScriptActionRec> &actions, RScript &s)
 {
 	// lane MODS-3: opt-in diagnostic only (OPENBFME_TRACE_SCRIPTS=<side name> or "*"): every action a script of that side runs, to stderr; no
@@ -1389,6 +1414,8 @@ bool ScriptEngine::executeEngineAction(const ScriptActionRec &a)
 		std::vector<std::string> names;
 		if (const std::vector<std::string> *list = findObjectList(what))
 		{
+			// RW 0x00605B1B .. 0x00605B67: walks index 0 .. size - 1 via ObjectTypes::getNthInList (RW 0x00603B6A); the list is copied once, which gives the
+			// same names in the same order without searching every list again for each index
 			names = *list;
 		}
 		else
@@ -1617,8 +1644,8 @@ void ScriptEngine::adjustMsecTimer(const ScriptActionRec &a, bool milliseconds, 
 	c.value += secondsToFrames(s);
 }
 
-// RW 0x604ADD / 0x604BA1: the group of that name, then the script of that name (the team instance bookkeeping RW 0x7A4DDE for a condition team
-// is part of S-1183)
+// The team instance bookkeeping for a condition team is part of S-1183.
+// Both editions: RW 0x00604ADD (enableScript) / RW 0x00604BA1 (disableScript): the group of that name, then the script of that name.
 void ScriptEngine::enableScript(const ScriptActionRec &a, bool enable)
 {
 	const std::string &name = param(a.params, 0).stringValue;
@@ -2316,6 +2343,32 @@ void ScriptEngine::crc(StateHasher &h) const
 			}
 		}
 	}
+	for (size_t i = 0; i < m_objectCounts.size(); ++i) // LOCAL-94: RW + 0x1A264, hashed once a player has an entry
+	{
+		const auto &m = m_objectCounts[i];
+		if (!m.empty())
+		{
+			h.addU32(0x5B6u | ((std::uint32_t)i << 12));
+			h.addU32((std::uint32_t)m.size());
+			for (const auto &kv : m)
+			{
+				h.addU32(kv.first);
+				h.addI32(kv.second);
+			}
+		}
+	}
+	if (!m_lastEvaEventPositions.empty()) // LOCAL-94: logic-side EVA positions for Condition 187
+	{
+		h.addU32(0x5B7u);
+		h.addU32((std::uint32_t)m_lastEvaEventPositions.size());
+		for (const auto &kv : m_lastEvaEventPositions)
+		{
+			h.addU32(kv.first);
+			h.addFloat(kv.second.x);
+			h.addFloat(kv.second.y);
+			h.addFloat(kv.second.z);
+		}
+	}
 }
 
 // RW 0x7BC3A0 (MAP_REVEAL_AT_WAYPOINT) / 0x7C0BCF (MAP_REVEAL_IN_TRIGGER): look, then unlook at once. RW 0x7BD4C1 / 0x7BD4F3 (the permanent
@@ -2464,6 +2517,93 @@ bool ScriptEngine::isUpgradeCompleted(int playerIndex, const std::string &name, 
 		}
 	}
 	return false;
+}
+
+// ---- LOCAL-94: PLAYER_LOST_OBJECT_TYPE per-player object counts (RW + 0x1A264) & skirmish enemy ----------------------------------
+
+// RW 0x605DB0 (DONOR BFME2 0x00206255, ScriptEngine::getObjectCount): looks up playerIndex in ThePlayerList (RW 0x6A844E), returns 0 unless
+// Player::isPlayerActive (RW 0x6AAC52: !m_observer && !m_defeated), then looks up CRC_String(typeName) (RW 0x7ED86B) in m_objectCounts[playerIndex]
+// (RW + 0x1A264 + playerIndex * 0xC, tree find RW 0x606F7A); returns 0 when absent.
+int ScriptEngine::getObjectCount(int playerIndex, const std::string &typeName) const
+{
+	if (playerIndex < 0 || playerIndex >= kSpecialPowerListPlayers)
+	{
+		return 0;
+	}
+	const Player *pl = m_logic.players().getNthPlayer(playerIndex);
+	if (!pl || pl->isObserver() || pl->isDefeated())
+	{
+		return 0;
+	}
+	const std::uint32_t key = specialPowerNameCrc(typeName);
+	const auto &m = m_objectCounts[(size_t)playerIndex];
+	const auto it = m.find(key);
+	return it != m.end() ? it->second : 0;
+}
+
+// RW 0x607822 (DONOR BFME2 0x00207DF4, ScriptEngine::setObjectCount): m_objectCounts[playerIndex][CRC_String(typeName)] = newCount
+// (RW 0x7ED86B, tree insert-or-find RW 0x607027).
+void ScriptEngine::setObjectCount(int playerIndex, const std::string &typeName, int newCount)
+{
+	if (playerIndex < 0 || playerIndex >= kSpecialPowerListPlayers)
+	{
+		return;
+	}
+	m_objectCounts[(size_t)playerIndex][specialPowerNameCrc(typeName)] = newCount;
+}
+
+void ScriptEngine::recordEvaEventLocation(const std::string &eventName, const Coord3D &pos)
+{
+	if (eventName.empty())
+	{
+		return;
+	}
+	m_lastEvaEventPositions[specialPowerNameCrc(eventName)] = pos;
+}
+
+bool ScriptEngine::lastEvaEventLocation(const std::string &eventName, Coord3D *outPos) const
+{
+	if (eventName.empty())
+	{
+		return false;
+	}
+	const auto it = m_lastEvaEventPositions.find(specialPowerNameCrc(eventName));
+	if (it == m_lastEvaEventPositions.end())
+	{
+		return false;
+	}
+	if (outPos)
+	{
+		*outPos = it->second;
+	}
+	return true;
+}
+
+// RW 0x758AB1 (DONOR BFME2 0x00357900, ScriptEngine::getSkirmishEnemyPlayer): m_currentPlayer's getCurrentEnemy (RW 0x6AA5F5 ->
+// AISkirmishPlayer::getAiEnemy RW 0x8F47EB / AIPlayer::getAiEnemy RW 0x851E97); when null, walks ThePlayerList (RW 0x6A844E) and returns the first
+// player whose playerType (+ 0x5C) is PLAYER_HUMAN (0).
+Player *ScriptEngine::getSkirmishEnemyPlayer()
+{
+	if (!m_currentPlayer)
+	{
+		return nullptr;
+	}
+	if (AISkirmishPlayer *ai = m_logic.skirmishAI().findAI(m_currentPlayer->getPlayerIndex()))
+	{
+		if (const Player *enemy = AITacticalAI::enemyPlayer(m_logic, *ai))
+		{
+			return const_cast<Player *>(enemy);
+		}
+	}
+	for (int i = 0; i < m_logic.players().getPlayerCount(); ++i)
+	{
+		Player *p = m_logic.players().getNthPlayer(i);
+		if (p && p->getPlayerType() == PLAYER_HUMAN)
+		{
+			return p;
+		}
+	}
+	return nullptr;
 }
 
 // ---- lane SCRIPT-3: HAS_FINISHED_AUDIO ----------------------------------------------------------------------------------------------------------

@@ -155,8 +155,15 @@ public:
 	bool armAttackMove(const Coord3D &goal, CommandSourceType source = CMD_FROM_PLAYER);
 	bool attackMoveActive() const { return m_attackMoveActive; }
 	Object *attackMoveTarget();
-	// the idle state's resume: false when the march is over (arrived or cancelled)
+	// the idle state's resume after an attack interrupted the march: false when there is no march (ended or cancelled), or while its retry sleep lasts
 	bool resumeAttackMove();
+	// lane ATTACKMOVE-2: AIAttackMoveToState's retry tail (RW 0x755798 .. 0x755A18, BFME2 0x753C8B; ZH AIAttackMoveToState::update ATTACK_RETRY_COUNT): the
+	// march's move ended with `result` (success or failure). With a retry left (+ 0x5C >= 1) and the unit at least 80 from the path goal (6400.0 <= dy^2 +
+	// dx^2, RW 0xC2B3B0, SSE) one retry goes and the march sleeps 3 x LOGICFRAMES_PER_SECOND (RW 0xD9F608 = 5) frames: true. Else the attack-move is over: false
+	bool attackMoveRetry(const Coord3D &pathGoal);
+	static constexpr int kAttackMoveRetries = 5; // RW 0x75060F (onEnter, + 0x5C)
+	int attackMoveRetries() const { return m_attackMoveRetries; }
+	UnsignedInt attackMoveSleepUntil() const { return m_attackMoveSleepUntil; }
 	// the march's continuation (a player's move): false, nothing changed, when the gate refuses it (a locked temporary state, PreventPlayerCommands)
 	bool aiMoveToPositionFromAttackMove(const Coord3D &goal);
 	// the next member of the horde this unit was ordered against when its victim died; null when the horde is gone
@@ -170,7 +177,7 @@ public:
 	{
 		unsigned moodAttackCheckRate = 2u * (unsigned)LOGICFRAMES_PER_SECOND; ///< + 0x18 frames (INI MoodAttackCheckRate, ms); lane TARGET-1: the module data constructor RW 0x66E8FF sets 2 seconds
 		unsigned autoAcquire = 0;          ///< ZH AutoAcquireEnemiesWhenIdle flags: 1 Yes, 2 STEALTHED, 4 No, 8 NOTWHILEATTACKING, 16 ATTACK_BUILDINGS
-		float stopChaseDistance = 0.0f;
+		float stopChaseDistance = 500.0f; ///< + 0x20 (INI StopChaseDistance); lane APPROACHGIVEUP-1: the module data constructor RW 0x66E92A sets 500 (RW 0xBDD97C)
 		bool standGround = false;
 		bool canAttackWhileContained = false; ///< lane IDLE-1: CanAttackWhileContained (RW field table 0xC0F530, + 0x25, parseBool RW 0x42E558)
 		std::string attackPriority = "DefaultAttackPriority"; ///< lane TARGET-1: + 0x44, the module data constructor RW 0x66E8FF
@@ -240,6 +247,7 @@ public:
 	// lane SCRIPT-3: AI commands 6 / 7 / 0x32 / 0x33 (RW 0x770FA8 / 0x771072 / 0x77100D / 0x7710D7): the waypoint path states from `waypointId`
 	// (AIWaypointPath.cpp); false when nothing changed
 	bool aiFollowWaypointPath(int waypointId, CommandSourceType source, bool asTeam, bool exact);
+	bool aiWander(int waypointId, CommandSourceType source);
 	// lane WARG-1: AI commands 0x10 / 0x11 (RW 0x754A3C / 0x754AAA -> RW 0x66C1C9): the attack-follow state 0x22 / 0x23 from the waypoint (AIWaypointPath.h)
 	bool aiAttackFollowWaypointPath(int waypointId, int maxShotsToFire, CommandSourceType source, bool asTeam);
 	// RW 0x664CD6: a HORDE_MEMBER (status 0x26) reads its horde's AI (RW 0x693A1A(0), the horde's AI + 0x260), up the chain
@@ -312,6 +320,8 @@ public:
 	void aiExit(Object *container, CommandSourceType source);
 	// AI command 0x3E -> RW 0x664767: AIHordeExitState (53)
 	void aiHordeExit(Object *container, CommandSourceType source);
+	// RW 0x881FF3: AI command 0x2E -> AI vslot 0x13C RW 0x66491A: nothing for an object that cannot move (RW 0x690E97); else state 20 (flee), not ported: counted (S-221)
+	void aiFleeFromObject(Object *from, CommandSourceType source);
 
 	// ---- lane LUMBER1: the supply commands (GameLogic/AI/AIHarvest.h, GameLogic/AI/AIDock.h) ----
 	// RW 0x771655 aiHarvest (AI command 0x19) -> privateHarvest RW 0x664657: a mobile object goes to AI_HARVEST (47) with the position as its goal
@@ -525,6 +535,7 @@ public:
 		}
 		stancesOnCommand(source);
 		cancelBloodthirstyCommand(*getObject(), command, target);
+		m_victimAutoAcquired = false; // lane APPROACHGIVEUP-1: RW 0x66A9EE (this + 0x3A7 on the secondary base = AI + 0x3C7), every command past the gate
 		commandAccepted(source, command, target);
 		return true;
 	}
@@ -539,6 +550,12 @@ public:
 	virtual void commandAccepted(CommandSourceType source, int command, Object *target) { (void)source; (void)command; (void)target; }
 	// lane LUMBER1: a command arrives, before aiDoCommand's gate (WorkerAIUpdate RW 0x8AE798 clears its harvest model conditions there); default nothing
 	virtual void commandArriving() {}
+	// lane APPROACHGIVEUP-1: RW AI + 0x3C7, "the victim came from a mood scan": set (1) right after a scan hands its target to an attack (the idle state RW
+	// 0x755539, the attack-move RW 0x7558AB, the attack-follow waypoint path RW 0x755E77, the formation march RW 0x750067, the giant bird's follow path RW
+	// 0x76B428; the approach's turret retarget RW 0x74A32D / 0x74A4E1 / 0x74AFDE is not ported, S-7162), cleared by the constructor (RW 0x66F001) and by
+	// every command (acceptCommand). The attack approach applies StopChaseDistance only to such a victim (RW 0x749FDC). Saved (AI snapshot version 6)
+	bool victimAutoAcquired() const { return m_victimAutoAcquired; }
+	void setVictimAutoAcquired() { m_victimAutoAcquired = true; }
 	void setPreventPlayerCommands(bool on) { m_preventPlayerCommands = on; } // RW + 0x3C5 (the nugget start / stop with PreventPlayerCommands)
 	bool preventPlayerCommands() const { return m_preventPlayerCommands; }
 	// RW + 0x3C4: the panic cower's short cower (MinCowerTime / 4); its writer is not identified (S-1027), only state 21's exit clears it
@@ -656,6 +673,9 @@ private:
 	ObjectID m_targetHorde = INVALID_ID;
 	bool m_attackMoveActive = false;
 	Coord3D m_attackMoveGoal{ 0.0f, 0.0f, 0.0f };
+	int m_attackMoveRetries = kAttackMoveRetries; ///< lane ATTACKMOVE-2: AIAttackMoveToState + 0x5C
+	UnsignedInt m_attackMoveSleepUntil = 0;      ///< lane ATTACKMOVE-2: AIAttackMoveToState + 0x58 (the frame the retry sleep ends; 0 none)
+	bool attackMoveRetryStateSet() const { return m_attackMoveActive && (m_attackMoveRetries != kAttackMoveRetries || m_attackMoveSleepUntil != 0); }
 	CombatSettings m_combat;
 	int m_guardMode = 0;                              ///< RW AI + 0x4C (lane PLAY-4)
 	int m_guardTargetType = 0;                        ///< RW AI + 0x54
@@ -683,6 +703,7 @@ private:
 	std::vector<std::string> m_locomotorNotes;
 	// lane MODULES-3
 	bool m_preventPlayerCommands = false; // RW + 0x3C5
+	bool m_victimAutoAcquired = false;    // RW + 0x3C7 (lane APPROACHGIVEUP-1)
 	bool m_fastCower = false;             // RW + 0x3C4
 	unsigned m_minCowerTime = 0, m_maxCowerTime = 0;
 	bool m_animalInterface = false, m_animalAfraidOfCastles = true; ///< lane CASTLEAREA-1 (see hasAnimalInterface)
