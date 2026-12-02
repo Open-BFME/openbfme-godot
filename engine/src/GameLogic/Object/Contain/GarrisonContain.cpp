@@ -579,7 +579,7 @@ void GarrisonContain::onRemoving(Object *obj)
 }
 
 
-// RW 0x87C6CE GarrisonContain::recalcApparentControllingPlayer (BFME2 0x00479432, GarrisonContainRecalcApparentControllingPlayer.cpp, tier B same shape),
+// RW 0x87C6CE GarrisonContain::recalcApparentControllingPlayer (BFME2 0x00479432, GarrisonContain.cpp, tier B same shape),
 // the ported part. Lane GARRISON-4 (the owner's 2026-10-22 report: a neutral stone tower's exit button stayed greyed after his units went in):
 // RW 0x87C6D7 .. 0x87C71C: the original team's id (contain + 0xDC) is taken from the object's team (+ 0x31C, the team's id + 0x34) when it is 0 or
 // TeamFactory::findTeamByID (RW 0x7A1EEE) no longer finds it, and cleared when the object has no team. With riders, the first one in the list (RW 0x865598)
@@ -1188,7 +1188,7 @@ void GarrisonContain::containReactToTransformChange()
 // RW 0x991027 (the horde garrison's slot 0x80): every rider: a horde gets slot 0x84 (its AI command 0x3E), another rider with an AI gets aiExit (command 0x1A)
 // RW 0x867D6A (a plain GarrisonContain's slot 0x80, contain table RW 0xC5C698 + 0x80): every rider with an AI gets aiExit, no class checks (the same body as
 // OpenContain::orderAllPassengersToExit; only TunnelContain (RW 0xC5DCE0) and HordeGarrisonContain (RW 0xC5C9F0) point slot 0x80 at RW 0x87CE8F -> RW 0x991027).
-// lane PORT-329 / S-7715: branch by the contain's class on the module data pointer (m_horde, set for the HordeGarrisonContain family only)
+// lane PORT-329: branch by the contain's class on the module data pointer (m_horde, set for the HordeGarrisonContain family only)
 void GarrisonContain::orderAllPassengersToExit(int source)
 {
 	if (!m_horde)

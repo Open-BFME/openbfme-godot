@@ -39,6 +39,8 @@ public:
 
 	size_t size() const { return m_members.size(); }
 	const std::vector<Object *> &members() const { return m_members; }
+	// RW 0x76EDA7 (AIGroup::getCenter) over any member list: also the team copy of RW 0x755B77 (AIWaypointPath.cpp)
+	static bool centerOf(const std::vector<Object *> &members, Coord3D &center);
 
 	AIGroup(const AIGroup &) = delete;
 	AIGroup &operator=(const AIGroup &) = delete;
