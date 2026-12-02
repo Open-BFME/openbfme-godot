@@ -715,8 +715,7 @@ public:
 private:
 	static bool GarrisonRulesIsMobile(const Object &o)
 	{
-		static const int kImmobile = names().immobile;
-		return !isKind(o, kImmobile); // RW 0x690E97 (its IMMOBILE test: stop S-1920)
+		return GarrisonRules::isMobile(o); // RW 0x690E97
 	}
 	// RW 0x76E154 (BFME2 rva0036C438): ABOUT_TO_HIT goes; the victim's aim point (bone, else the contact point at line 0x294); within 4 speeds of the
 	// victim ABOUT_TO_HIT is set; when the aim point moved over 10 (or forced) and the victim is within 8 speeds or moved more than that, the swoop's point
@@ -1738,7 +1737,7 @@ bool GiantBirdAIUpdate::routeCommand(const RoutedCommand &c)
 		return true;
 	}
 	m_deferredValid = false; // RW 0x76D9CF: + 0x494 (AI + 0x4B4) = -1
-	const bool mobile = !isKind(o, names().immobile); // RW 0x690E97 (its IMMOBILE test, S-1920)
+	const bool mobile = GarrisonRules::isMobile(o); // RW 0x690E97, read by each command's body (RW 0x769FF7 at 0x76A004, 0x76A04A, 0x76A0E6, 0x76A139)
 	switch (c.type)
 	{
 	case 0:
@@ -1817,7 +1816,7 @@ bool GiantBirdAIUpdate::routeCommand(const RoutedCommand &c)
 void GiantBirdAIUpdate::followWaypointPath(int first, bool asTeam, CommandSourceType source)
 {
 	Object &o = *getObject();
-	if (o.isEffectivelyDead() || isKind(o, names().immobile)) // RW 0x76D86A (+ 0x458 bit 0), RW 0x690E97 (its IMMOBILE test, S-1920)
+	if (o.isEffectivelyDead() || !GarrisonRules::isMobile(o)) // RW 0x76D86A (+ 0x458 bit 0), RW 0x690E97 at 0x76D86B
 	{
 		return;
 	}
@@ -1907,7 +1906,7 @@ void GiantBirdAIUpdate::privateFollowPath(const std::vector<Coord3D> &path, Obje
 	{
 		return;
 	}
-	if (isKind(*getObject(), names().immobile)) // RW 0x690E97 (S-1920)
+	if (!GarrisonRules::isMobile(*getObject())) // RW 0x690E97 at 0x76B49D
 	{
 		return;
 	}

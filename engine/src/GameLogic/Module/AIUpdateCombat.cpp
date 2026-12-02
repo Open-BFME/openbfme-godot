@@ -945,6 +945,8 @@ bool AIUpdateInterface::armAttackMove(const Coord3D &goal, CommandSourceType sou
 	}
 	m_attackMoveActive = true;
 	m_attackMoveGoal = goal;
+	m_attackMoveRetries = kAttackMoveRetries; // lane ATTACKMOVE-2: RW 0x75060F
+	m_attackMoveSleepUntil = 0;
 	// lane TARGET-1: the attack-move machine starts in its idle state (ZH AIAttackMoveToState::onEnter setState(AI_IDLE); RotWK's state 0x21 runs its sub
 	// machine at + 0x54, RW 0x755798), whose entry pushes the mood check back (RW 0x7489B6 -> 0x662DD9); the earlier stand-in zeroed its own clock here
 	resetNextMoodCheckTime();
@@ -964,11 +966,32 @@ bool AIUpdateInterface::resumeAttackMove()
 	{
 		return false;
 	}
-	const Coord3D &p = *getObject()->getPosition();
-	if (CombatQueries::centerDistanceSquared2D(p, m_attackMoveGoal) < 900.0f)
+	// lane ATTACKMOVE-2: RotWK repaths once its attack sub machine is idle again (RW 0x755798: + 0x54 idle -> repath), unless the retry sleep (+ 0x58) still
+	// runs (the idle state wakes when it ends); the march's own move decides the arrival (attackMoveRetry), so there is no distance test here
+	if (m_attackMoveSleepUntil > frame())
 	{
-		m_attackMoveActive = false; // arrived
 		return false;
 	}
 	return aiMoveToPositionFromAttackMove(m_attackMoveGoal); // refused (gate): the march stays armed and the unit stays where it is
+}
+
+bool AIUpdateInterface::attackMoveRetry(const Coord3D &pathGoal)
+{
+	if (m_attackMoveRetries < 1)
+	{
+		m_attackMoveActive = false;
+		return false; // RW 0x7559C5 .. 0x7559C8
+	}
+	const Coord3D &p = *getObject()->getPosition();
+	const float dy = SimMath::subf32(p.y, pathGoal.y);
+	const float dx = SimMath::subf32(p.x, pathGoal.x);
+	const float d2 = SimMath::addf32(SimMath::mulf32(dy, dy), SimMath::mulf32(dx, dx)); // RW 0x7559CD .. 0x7559F7
+	if (6400.0f > d2)                                                                    // RW 0x7559FB COMISS / JA (a NaN retries)
+	{
+		m_attackMoveActive = false;
+		return false;
+	}
+	--m_attackMoveRetries;
+	m_attackMoveSleepUntil = frame() + 3u * (UnsignedInt)LOGICFRAMES_PER_SECOND; // RW 0x755A06 .. 0x755A18
+	return true;
 }

@@ -358,6 +358,15 @@ public:
 	// lane MODULES-3 r2: RW 0x740C97 clears + 0x49 when a temporary state ended (the next update re-requests the path)
 	void clearWaitingForPath() { m_waitingForPath = false; }
 	const Coord3D &goal() const { return m_goal; }
+	// the goal of the last path (ZH m_pathGoalPosition; RotWK AIMoveToState + 0x34): lane ATTACKMOVE-2's retry tail measures the arrival against it
+	const Coord3D &pathGoal() const { return m_pathGoal; }
+	// lane ATTACKMOVE-2, RW 0x755996 .. 0x7559B4 (ZH AIMoveToState::forceRepath): the path goal becomes (-100, -100, -100) (RW 0xBE5988) and the path
+	// timestamp -LOGICFRAMES_PER_SECOND, so the next update asks for a new path
+	void forceRepath()
+	{
+		m_pathGoal = Coord3D{ -100.0f, -100.0f, -100.0f };
+		m_pathTimestamp = 0u - 5u;
+	}
 	// MOVE-1: a moving goal (ZH AIMoveToState::update re-reads the goal object's position every frame; the repath test compares it with the goal of the last path)
 	void setGoal(const Coord3D &g) { m_goal = g; }
 	// lane BACKLOG-8 r2: AIInternalMoveToState + 0x48 (the formation march's state sets it after its onEnter, RW 0x74FD39)

@@ -290,6 +290,8 @@
  "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::SkirmishAIManager::xferState::members#1": "checked by SkirmishAIManager::checkLoaded in GameLogic/SkirmishAI/SkirmishAISnapshot.cpp: a group's members are its AIs' players",
  "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::SkirmishAIManager::xferState::perUpdate#1": "open: the most a group's money transfer pays in one update (RW 0x99EFD7 + 0x38), any amount",
  "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::SkirmishAIManager::xferState::remaining#1": "open: the money a group's transfer has left to pay (RW 0x99EFD7 + 0x34), any amount",
+ "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::SkirmishAIManager::xferState::resourceGatherersHave#1": "open: an AI's gatherer count (PORT-39, RW 0x8F736E / 0x8F858E: -1 until counted, then the live supply trucks; the next count overwrites it)",
+ "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::SkirmishAIManager::xferState::resourceGatherersWanted#1": "open: an AI's wanted gatherer count (PORT-39, RW 0x8F736E: the SideInfo count + 1), a quantity, never an index",
  "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::xferBrain::c#1": "open: a statistic counter",
  "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::xferBrain::c#2": "open: a statistic counter",
  "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::xferBrain::currentEnemy#1": "checked by SkirmishAIManager::checkLoaded in GameLogic/SkirmishAI/SkirmishAISnapshot.cpp: -1 or a player of this game",

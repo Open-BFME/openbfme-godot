@@ -347,8 +347,13 @@ and giant-bird attack-move acquisition set it (`0x001881DF`, `0x001886AD`,
 `0x00188DCF`, `0x002BF9F7`); accepted orders clear it. The shared BFME2/RotWK
 AI version 6 also appends one bool (+0x3C7), matching the native version 6
 extension. Each edition's common body retains its own state-machine layout.
-Transfer selects the edition's storage; native versions 7/8
-retain their extra retaliation/chase fields and later editions reject them.
+Transfer selects the edition's storage. Shared version 7 appends the retry
+count and sleep frame before native version 10's stop-retaliation and version
+11's allowed-to-chase flags. Versions 8/9 are reserved for pending shared
+features (#522/#501); this branch explicitly refuses them until implemented.
+Later editions reject native versions 10/11 before mutation. Unpublished
+native 7/8 layouts are not migrated or guessed by length: old v7 lacks the
+shared retry tail and fails transactionally; old v8 is reserved and rejected.
 Native acquisition after idle/attack-move still requires an accepted command;
 shared acquisition records a scan even if its command was rejected. The shared
 APPROACHGIVEUP-1 chase/wall/blocked-path rules and formation-march flag are gated
@@ -654,3 +659,13 @@ BFME1 currently shares the RotWK enum value, which alone cannot establish
 RotWK-only eligibility. The central GettingBuiltBehavior check keeps both
 the command handler and its UI path outside BFME1 (S-5017), and retains the
 existing explicit error when BFME1 lacks the repair-delay field.
+
+The common retry state also has native structural evidence: BFME1 attack-move
+onEnter 0x17A370 writes retry count 5 and sleep 0; update 0x1885B0 checks
+remaining retries and planar squared distance against 6400, decrements once,
+and sleeps until current frame +15 (0x1887B9..0x1887FE). Repath at
+0x188797..0x1887A5 resets the sentinel position and timestamp. This verifies
+the retry structure, without a new numeric-parity claim across native x87
+and later SSE instructions. The shared namespace allocation is recorded in
+PR #272 issuecomment-7325661930; pending versions 8/9 must be integrated into
+the common prefix before the native extensions when those features land.

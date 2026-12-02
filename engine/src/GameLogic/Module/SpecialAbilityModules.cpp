@@ -7,6 +7,7 @@
 #endif
 
 #include "GameLogic/Module/SpecialAbilityModules.h"
+#include "Common/Audio/AudioRequests.h"
 #include "GameLogic/Combat/CombatLineOfSight.h"
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/AI/AIWorld.h"
@@ -26,6 +27,7 @@
 #include "Common/Thing/ModuleFactory.h"
 #include "Common/Thing/ThingFactory.h"
 #include "GameClient/FXList.h"
+#include <atomic>
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/CombatQueries.h"
@@ -481,9 +483,20 @@ void SpecialDisguiseUpdateModuleData::buildFieldParse(MultiIniFieldParse &p)
 // ---------------------------------------------------------------------------------------------------------------------------------
 // SpecialAbilityUpdate
 // ---------------------------------------------------------------------------------------------------------------------------------
+namespace
+{
+// the audio side's holder keys of the ability loops (lane PORT-93): one per module instance, as AudioLoopUpgrade::soundKey
+std::uint32_t nextAbilityLoopKey()
+{
+	static std::atomic<std::uint32_t> next{ 1 };
+	return next.fetch_add(1, std::memory_order_relaxed);
+}
+} // namespace
+
 SpecialAbilityUpdate::SpecialAbilityUpdate(Thing *thing, const SpecialAbilityUpdateModuleData *data)
 	: UpdateModule(thing, data)
 	, m_data(data)
+	, m_activeLoopKey(nextAbilityLoopKey())
 {
 	friend_setNextCallFrame((UnsignedInt)UPDATE_SLEEP_FOREVER); // RW 0x851D42: RW 0x850C32(object, 0x3FFFFFFF)
 }
@@ -745,6 +758,41 @@ void SpecialAbilityUpdate::restartPersistent() // RW 0x8524BC
 		--m_persistentLeft;
 	}
 	m_prepFrames = m_data->m_persistentPrepFrames;
+}
+
+// lane PORT-93: RW 0x854008 .. 0x85405B (the tail of SpecialAbilityUpdate::triggerAbilityEffect). The data's ActiveLoopSound (+ 0x34) empty: nothing (RW 0x854008
+// tests module + 0x34). Else the manager (RW 0xDE42FC) is asked whether the kept handle at module + 0x38 still sounds (vslot 0xD0 = isCurrentlyPlaying, RW 0x854014
+// / 0x854019): it does, so the loop is not added a second time (RW 0x854021), else the event is built for the object's player (RW 0x853FD0 .. 0x853FF6: the
+// TriggerSound's construction, the same block) with the object's id (RW 0x854023 / 0x854026, RW 0x6DB5B3) and added through the manager's vslot 0x64 (RW 0x85404B);
+// its result is stored at + 0x38 (RW 0x854054). The port keeps that handle on the audio side, keyed by this module (AudioApi::resumeHeldSound).
+void SpecialAbilityUpdate::startActiveLoopSound()
+{
+	if (m_data->m_activeLoopSound.empty())
+	{
+		return;
+	}
+	const Object *obj = getObject();
+	const Player *p = obj->getControllingPlayer();
+	AudioApi::resumeHeldSound(AudioApi::HELD_ABILITY_LOOP, m_data->m_activeLoopSound, m_activeLoopKey, obj->getID(), p ? p->getPlayerIndex() : -1);
+	m_activeLoopHeld = true;
+}
+
+// lane PORT-93: RW 0x85311B pushes module + 0x38 to the manager's vslot 0x6C (removeAudioEvent) and RW 0x853131 stores 1 back into + 0x38 (the value the
+// constructor's RW 0x851D42 leaves); both run before the preparation's end (RW 0x853134 -> 0x85260A). Removal of a handle that does not sound is a no-op (RW 0x45CEE9).
+SpecialAbilityUpdate::~SpecialAbilityUpdate()
+{
+	// a module that goes while its loop sounds (the object destroyed, a load replacing the world) takes its loop with it: the audio side's entry is
+	// this module's key, which nothing else would ever remove
+	if (m_activeLoopHeld)
+	{
+		stopActiveLoopSound();
+	}
+}
+
+void SpecialAbilityUpdate::stopActiveLoopSound()
+{
+	AudioApi::stopHeldSound(AudioApi::HELD_ABILITY_LOOP, m_activeLoopKey);
+	m_activeLoopHeld = false;
 }
 
 // RW 0x85260A
@@ -1377,7 +1425,14 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
 			p->science().addSkillPoints((float)skill, false); // RW 0x782AA4(points, 0)
 		}
 	}
-	// RW 0x853F9C: the light points (no manager in a skirmish, S-531); RW 0x853FC0: TriggerSound / ActiveLoopSound (client)
+	// RW 0x853F9C: the light points (no manager in a skirmish, S-531); RW 0x853FC0: TriggerSound (client; added for the object before the loop below,
+	// BFME2 0x85116E the same order); RW 0x854008: ActiveLoopSound
+	if (!m_data->m_triggerSound.empty())
+	{
+		const Player *p = obj->getControllingPlayer();
+		AudioApi::playSoundForObject(m_data->m_triggerSound, obj->getID(), p ? p->getPlayerIndex() : -1);
+	}
+	startActiveLoopSound(); // RW 0x854008
 	const SpecialPowerTemplate *t = m_data->m_specialPowerTemplate;
 	const int type = t ? t->m_type : 0;
 	if (type == 0x80 || type == 0x8F)
@@ -1466,7 +1521,7 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
 // raised before). The first trigger, with the object's contain (+ 0x258; none: nothing): without a target object the tree at the target location within
 // 5.0 (RW 0xBDAE58, TheTerrainLogic RW 0x67F52B(loc, 5, 1, 1)) becomes a tree object (RW 0x68449B) that is the target: not ported (S-860, counted). A
 // CHUNK_VENDOR target of 0x28 or a ROCK_VENDOR target of 0x27 hands out its GrabObject (the body's slot 0x74, made by RW 0x6D165E, produced by the object
-// and contained) and is hurt (RW 0x697E50): not ported (S-860, counted). Any other target the contain accepts (slot 0x98(target, 1, 0)) leaves the horde
+// and contained) and is hurt (RW 0x697E50): ported in PORT-78. Any other target the contain accepts (slot 0x98(target, 1, 0)) leaves the horde
 // that holds it (the holder's horde interface slot 0x38) and is contained (slot 0x9C); a GRAB_AND_KILL target (template + 0x114 bit 3) shows PREPARING
 // (Object + 0x114 bit 31). The second trigger with a target: a SHRUBBERY target shows CLUB (+ 0x114 bit 27); a GRAB_AND_KILL one is let go (slot 0xA4(target,
 // 0)), PREPARING clears on the object and the target, the object shows the UnpackingVariation's PACKING_TYPE and the ability has no target (+ 0x7D)
@@ -1496,8 +1551,57 @@ void SpecialAbilityUpdate::grabTrigger(int type)
 		const bool vendor = (kind(*t, kChunkVendor) && type == 0x28) || (kind(*t, kRockVendor) && type == 0x27);
 		if (vendor)
 		{
-			++m_unported; // RW 0x85415C .. 0x854348: the vendor's GrabObject (S-860)
-			obj->logic().noteStop("[S-860] SpecialAbilityUpdate: the grab of a ROCK_VENDOR / CHUNK_VENDOR (its GrabObject made and held, the vendor hurt, RW 0x85415C) is not ported");
+			// RW 0x85415C: missing body ends the ability; an empty name skips only the creation. A name that is no object template (RW 0x8541A8 finds
+			// none, and retail would make an object of no template) is reported by name and ends the grab here: no object, no hurt, no FX
+			BodyModuleInterface *body = t->getBodyModule();
+			if (!body)
+			{
+				return;
+			}
+			GameLogic &logic = obj->logic();
+			const std::string name = body->getGrabObjectName();
+			if (!name.empty())
+			{
+				const ThingTemplate *tt = logic.things().findTemplate(name); // RW 0x8541A8
+				if (!tt)
+				{
+					++m_unported;
+					logic.noteStop("[S-860] SpecialAbilityUpdate: the vendor " + t->getTemplate()->getName() + "'s GrabObject '" + name +
+						"' is no object template (RW 0x8541A8): the grab stops, nothing is made or hurt");
+					return;
+				}
+				if (Object *created = logic.newObject(tt, nullptr, ObjectStatusMaskType{})) // RW 0x8541DC
+				{
+					created->setProducer(obj); // RW 0x8541EC
+					contain->addToContain(created); // RW 0x8541F7
+				}
+			}
+			DamageInfo hit; // RW 0x8541FD .. 0x854247
+			hit.m_input.m_sourceID = 0;
+			hit.m_input.m_damageType = DAMAGE_STRUCTURAL;
+			constexpr int kClubbingFX = 7; // RW 0x85423D, DamageFXTypeNames index CLUBBING
+			hit.m_input.m_damageFXOverride = kClubbingFX;
+			hit.m_input.m_deathType = DEATH_NONE;
+			hit.m_input.m_amount = body->getGrabDamage();
+			t->doAttemptDamage(hit); // RW 0x697E50, not the delayed attemptDamage path
+			body = t->getBodyModule(); // RW 0x854254, 0x8542CE
+			const Coord2D offset = body->getGrabOffset();
+			const float *basis = obj->getBasis();
+			const float a = (float)SimMath::atan2d(basis[3], basis[0]); // RW 0x854285 -> 0xB261F0: fpatan on the transform, then fstp float (S-081)
+			const float sn = SimMath::sinf32(a), cs = SimMath::cosf32(a); // RW 0x8542A9, 0x8542B7; S-081
+			Coord3D pos = *obj->getPosition();
+			pos.x = SimMath::addf32(pos.x, SimMath::subf32(SimMath::mulf32(cs, offset.x), SimMath::mulf32(sn, offset.y)));
+			pos.y = SimMath::addf32(pos.y, SimMath::addf32(SimMath::mulf32(cs, offset.y), SimMath::mulf32(sn, offset.x)));
+			if (const std::string *fx = body->getGrabFXName())
+			{
+				FXEvent e = FXEventLog::objectEvent(FXEvent::POSITION_FX, "GrabFX", logic.getFrame(), *fx, *obj);
+				e.position = pos; // RW 0x8542BC .. 0x854346
+				e.secondaryPosition = pos; // RW 0x85430B: same position as the fifth argument
+				e.hasSecondaryPosition = true;
+				e.weaponSpeed = 100.0f; // RW 0x8542DC: constant 0xBD88D8
+				e.drawableMatrix = true; // RW 0x85432D -> 0x6765B9: the grabber drawable's transform
+				logic.fxEvents().emit(e);
+			}
 			return;
 		}
 		if (!contain->isValidContainerFor(*t, true, false)) // slot 0x98(target, 1, 0)
@@ -1844,7 +1948,9 @@ void SpecialAbilityUpdate::finishAbility(bool ownerDying, bool aborted)
 	{
 		(void)ai; // RW 0x853105: AI + 0x3CA = 0 and RW 0x6630D7 (the AI's goal flag: S-859)
 	}
-	// RW 0x85311A: the prep and active loop sounds stop (client)
+	// RW 0x85311B .. 0x853131: the active loop's handle (+ 0x38) is removed and set to 1 before the preparation ends (RW 0x85310D removes the prep
+	// loop's + 0x34 inside endPreparation, RW 0x85260A)
+	stopActiveLoopSound();
 	endPreparation();
 	if (SpecialPowerModule *spm = mySpecialPowerModule())
 	{
@@ -2938,8 +3044,8 @@ std::vector<std::string> SpecialAbilityModules::stopLines()
 		"(0x1A; SPECIAL_INFANTRY_CAPTURE_BUILDING 0x1D runs: lane HERO-2, S-1225), "
 		"SPECIAL_CHARGE_ATTACK (0x2A) in the trigger / preparation / packing (the 0x20 disguise trigger RW 0x8544CD runs: lane STEALTH-2; SPECIAL_SCREECH 0x89, the "
 		"disguise cancels 0x84 / 0x85: lane HERO-2; the grab enums SPECIAL_GRAB_PASSENGER / SPECIAL_GRAB_CHUNK 0x27 / 0x28 run since lane MODCOMPAT-MOD1: the "
-		"object grab, its hold, release and eat), the grab of a tree (RW 0x68449B makes it an object) and of a ROCK_VENDOR / CHUNK_VENDOR (its GrabObject, RW "
-		"0x85415C), the 0x28 unpack model condition (RW 0x85384C), the special objects (SpecialObject: no retail use), ContactPointOverride: counted (the "
+		"object grab, its hold, release and eat; ROCK_VENDOR / CHUNK_VENDOR runs since PORT-78, RW 0x85415C), the grab of a tree (RW 0x68449B makes it an object), "
+		"the 0x28 unpack model condition (RW 0x85384C), the special objects (SpecialObject: no retail use), ContactPointOverride: counted (the "
 		"unit cost + 0x80 is paid since lane NECRODIE-1, RW 0x85521F; ApproachUntilMembersInRange + 0xC5 runs since PORT-58, RW 0x85213E .. 0x852171)",
 		"[S-861] ToggleMountedSpecialAbilityUpdate: the toggle, CancelDisguiseWhenDismounting and MountedTemplate (the replacement RW 0x8B140D: Construction::"
 		"buildObjectNow, name, experience, health, team, SynchronizeTimerOnSpecialPower; the old object destroyed after its packing, RW 0x8B1E9A) run (lane "
@@ -2988,7 +3094,10 @@ std::vector<std::string> SpecialAbilityModules::hero2StopLines()
 // them) follow in declaration order, then the counters the crc hashes.
 void SpecialAbilityUpdate::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	// lane PORT-93: version 2 adds whether the ActiveLoopSound's handle is held (RW 0x8528C8 / 0x8528DB transfer the two handles; here the audio side keeps
+	// them, so what is saved is the fact, then startActiveLoopSound / stopActiveLoopSound re-post or drop it on load)
+	XferVersion version{ 1, 2 };
+	x.xferVersion(version);
 	xferUpdateModule(x);
 	x.xferInt(&m_triggerCount);
 	x.xferUnsignedInt(&m_packFramesLeft);
@@ -3015,6 +3124,26 @@ void SpecialAbilityUpdate::xfer(Xfer &x)
 	x.xferUnsignedInt(&m_abilitiesTriggered);
 	x.xferUnsignedInt(&m_captures);
 	SnapshotXfer::u64(x, m_unported);
+	if (version.current >= 2)
+	{
+		bool held = m_activeLoopHeld;
+		x.xferBool(&held);
+		if (x.isLoading())
+		{
+			if (held)
+			{
+				startActiveLoopSound(); // the loaded game hears the loop the save heard
+			}
+			else if (m_activeLoopHeld)
+			{
+				stopActiveLoopSound();
+			}
+		}
+	}
+	else if (x.isLoading() && m_activeLoopHeld)
+	{
+		stopActiveLoopSound(); // a version 1 snapshot predates the loop: none sounds after the load
+	}
 }
 
 // the special weapon is made on first use (specialWeapon): a load makes it when the snapshot's was made, then loads its state

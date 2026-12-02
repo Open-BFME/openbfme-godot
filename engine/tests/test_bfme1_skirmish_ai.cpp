@@ -2548,16 +2548,16 @@ TEST_CASE("bfme1 ai: acquisition dispatch and version-six trailers retain each e
 		if (bfme1)
 		{
 			ai->nativeMeleeState().stopRetaliation = true;
-			XferSave seven; ai->xferAIState(seven);
-			CHECK(seven.data().front() == 7);
-			CHECK(seven.data().size() == six.data().size() + 1);
+			XferSave ten; ai->xferAIState(ten);
+			CHECK(ten.data().front() == 10);
+			CHECK(ten.data().size() == six.data().size() + 9);
 			ai->nativeMeleeState().allowedToChase = true;
-			XferSave eight; ai->xferAIState(eight);
-			CHECK(eight.data().front() == 8);
-			CHECK(eight.data().size() == seven.data().size() + 1);
+			XferSave eleven; ai->xferAIState(eleven);
+			CHECK(eleven.data().front() == 11);
+			CHECK(eleven.data().size() == ten.data().size() + 1);
 			StateHasher before; ai->crc(before);
 			ai->nativeMeleeState() = {};
-			XferLoad restore(eight.data()); ai->xferAIState(restore);
+			XferLoad restore(eleven.data()); ai->xferAIState(restore);
 			StateHasher after; ai->crc(after); CHECK(after.value() == before.value());
 			CHECK(ai->nativeMeleeState().autoTarget);
 			CHECK(ai->nativeMeleeState().stopRetaliation);
@@ -2580,11 +2580,11 @@ TEST_CASE("bfme1 ai: acquisition dispatch and version-six trailers retain each e
 		XferLoad restoreSix(six.data()); ai->xferAIState(restoreSix);
 		if (!bfme1)
 		{
-			for (std::uint8_t version : {7, 8})
+			for (std::uint8_t version : {10, 11})
 			{
 				auto wrong = six.data(); wrong.front() = version;
 				XferLoad rejected(wrong);
-				CHECK_THROWS_WITH(ai->xferAIState(rejected), version == 7 ? "Don't know how to load version 7 (most recent is 6)" : "Don't know how to load version 8 (most recent is 6)");
+				CHECK_THROWS_WITH(ai->xferAIState(rejected), version == 10 ? "Don't know how to load version 10 (most recent is 7)" : "Don't know how to load version 11 (most recent is 7)");
 				XferSave unchanged; ai->xferAIState(unchanged); CHECK(unchanged.data() == six.data());
 			}
 		}
@@ -2720,4 +2720,50 @@ TEST_CASE("bfme1 ai: the RotWK self-repair enum alias does not admit native repa
  REQUIRE(build.refusals().size()==1);
  CHECK(build.refusals().front().find("self-repair is verified only for RotWK 2.01")!=std::string::npos);
  CHECK(f.dispatcher.errors().empty());
+}
+
+TEST_CASE("bfme1 ai: version-seven retry fields precede native ten and eleven flags")
+{
+ for(bool bfme1:{false,true}){
+  movetest::MoveWorld f(100,100,"",bfme1);f.buildMap();
+  Object *o=f.spawn("Walker",200,200,0,f.teamOf("Alice"));REQUIRE(o);
+  auto *ai=o->getAIUpdateInterface();REQUIRE(ai);Coord3D goal{700,200,0};
+  REQUIRE(ai->aiAttackMoveToPosition(goal,CMD_FROM_PLAYER));ai->setVictimAutoAcquired(true);
+  XferSave six;ai->xferAIState(six);REQUIRE(six.data().front()==6);
+  // The actual pre-v7 body is followed by the shared count/frame pair, in both editions.
+  auto seven=six.data();seven.front()=7;
+  auto append32=[&](std::uint32_t value){for(int i=0;i<4;++i)seven.push_back((std::uint8_t)(value>>(8*i)));};
+  append32(3);append32(0x11223344u);
+  XferLoad loadSeven(seven);ai->xferAIState(loadSeven);CHECK(loadSeven.atEnd());
+  CHECK(ai->attackMoveRetries()==3);CHECK(ai->attackMoveSleepUntil()==0x11223344u);
+  CHECK_FALSE(ai->nativeMeleeState().stopRetaliation);CHECK_FALSE(ai->nativeMeleeState().allowedToChase);
+  XferSave common;ai->xferAIState(common);CHECK(common.data()==seven);
+  if(bfme1){
+   ai->nativeMeleeState().stopRetaliation=true;XferSave ten;ai->xferAIState(ten);
+   auto expected=seven;expected.front()=10;expected.push_back(1);CHECK(ten.data()==expected);
+   StateHasher tenHash;ai->crc(tenHash);
+   ai->nativeMeleeState().allowedToChase=true;XferSave eleven;ai->xferAIState(eleven);
+   expected.front()=11;expected.push_back(1);CHECK(eleven.data()==expected);
+   StateHasher hash;ai->crc(hash);ai->nativeMeleeState()={};
+   XferLoad restore(eleven.data());ai->xferAIState(restore);CHECK(restore.atEnd());
+   StateHasher restored;ai->crc(restored);CHECK(restored.value()==hash.value());
+   XferSave again;ai->xferAIState(again);CHECK(again.data()==eleven.data());
+   XferLoad oldTen(ten.data());ai->xferAIState(oldTen);CHECK_FALSE(ai->nativeMeleeState().allowedToChase);
+   StateHasher tenRestored;ai->crc(tenRestored);CHECK(tenRestored.value()==tenHash.value());
+   XferSave tenAgain;ai->xferAIState(tenAgain);CHECK(tenAgain.data()==ten.data());
+   for(std::uint8_t version:{8,9}){
+    auto reserved=seven;reserved.front()=version;XferLoad rejected(reserved);
+    const std::string expectedError="ai: snapshot version "+std::to_string(version)+" is reserved for an unimplemented shared layout";
+    CHECK_THROWS_WITH(ai->xferAIState(rejected),expectedError.c_str());
+    XferSave unchanged;ai->xferAIState(unchanged);CHECK(unchanged.data()==ten.data());
+   }
+   // Unpublished native v7/v8 used different tails. Refuse them; never guess a layout by byte count.
+   auto oldNative=six.data();oldNative.front()=7;oldNative.push_back(1);
+   XferLoad rejectedOld(oldNative);CHECK_THROWS_AS(ai->xferAIState(rejectedOld),XferException);
+   XferSave unchanged;ai->xferAIState(unchanged);CHECK(unchanged.data()==ten.data());
+  }
+  XferLoad legacy(six.data());ai->xferAIState(legacy);
+  CHECK(ai->attackMoveRetries()==AIUpdateInterface::kAttackMoveRetries);CHECK(ai->attackMoveSleepUntil()==0);
+  CHECK_FALSE(ai->nativeMeleeState().stopRetaliation);CHECK_FALSE(ai->nativeMeleeState().allowedToChase);
+ }
 }

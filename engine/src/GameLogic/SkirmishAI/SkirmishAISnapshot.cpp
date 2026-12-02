@@ -490,9 +490,12 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 	// a game that never asked for an enemy keeps version 5's bytes
 	// version 7 (lane RAI-SMALL): the groups' task vectors (RW 0x8EDB2C), written only when some group holds a task. Retail's group task list is never
 	// filled by the AI code, so a live game keeps version 5 or 6; a version 5 / 6 snapshot has no tasks
+	// version 9 (lane PORT-39): each AI's gatherer bookkeeping (AIPlayer + 0x46 / + 0x78 / + 0x7C), written once some AI has a SideInfo count; an older
+	// snapshot loads with none (no gatherers wanted, no count yet)
 	bool armyBreaker = x.isLoading();
 	bool enemyCache = x.isLoading();
 	bool hasTasks = x.isLoading();
+	bool gatherers = x.isLoading();
 	for (const std::unique_ptr<AISkirmishGroup> &g : m_groups)
 	{
 		if (!g->tasks.empty())
@@ -505,12 +508,17 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 			{
 				enemyCache = true;
 			}
+			if (kv.second->needsResourceGatherers || kv.second->resourceGatherersWanted != 0 || kv.second->resourceGatherersHave != -1)
+			{
+				gatherers = true;
+			}
 		}
 	}
 	// lane PORT-196: the ARMY_BREAKER list needs version 8 (a game whose AI never took ARMY_BREAKER keeps its older version and bytes)
 	armyBreaker = armyBreaker || !m_armyBreakerTimers.empty();
 	// a task list needs the enemy-cache fields too: version 7 always carries version 6's bytes
-	const int written = armyBreaker ? 8 : (hasTasks ? 7 : (enemyCache ? 6 : 5));
+	// version 9 (lane PORT-39) always carries version 8's list (an empty one when no AI took ARMY_BREAKER)
+	const int written = gatherers ? 9 : (armyBreaker ? 8 : (hasTasks ? 7 : (enemyCache ? 6 : 5)));
 	XferVersion v{ 3, (std::uint8_t)written };
 	x.xferVersion(v);
 	const bool loading = x.isLoading();
@@ -718,6 +726,17 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 				if (x.isLoading())
 				{
 					AIXfer::inRange(ai->enemyIndex, -1, m_logic.players().getPlayerCount() - 1, "skirmish ai: the cached enemy player of an AI");
+				}
+			}
+			if (v.current >= 9)
+			{
+				// lane PORT-39 (version 9): the gatherer bookkeeping of RW 0x8F736E / 0x8F858E (AIPlayer + 0x46 / + 0x78 / + 0x7C)
+				x.xferBool(&ai->needsResourceGatherers);
+				x.xferInt(&ai->resourceGatherersWanted);
+				x.xferInt(&ai->resourceGatherersHave);
+				if (x.isLoading())
+				{
+					ai->hasSideInfo = ai->needsResourceGatherers;
 				}
 			}
 			AIXfer::inRange(ai->playerIndex, 0, m_logic.players().getPlayerCount() - 1, "skirmish ai: the player of an AI");
