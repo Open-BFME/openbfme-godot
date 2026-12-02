@@ -155,8 +155,15 @@ public:
 	bool armAttackMove(const Coord3D &goal, CommandSourceType source = CMD_FROM_PLAYER);
 	bool attackMoveActive() const { return m_attackMoveActive; }
 	Object *attackMoveTarget();
-	// the idle state's resume: false when the march is over (arrived or cancelled)
+	// the idle state's resume after an attack interrupted the march: false when there is no march (ended or cancelled), or while its retry sleep lasts
 	bool resumeAttackMove();
+	// lane ATTACKMOVE-2: AIAttackMoveToState's retry tail (RW 0x755798 .. 0x755A18, BFME2 0x753C8B; ZH AIAttackMoveToState::update ATTACK_RETRY_COUNT): the
+	// march's move ended with `result` (success or failure). With a retry left (+ 0x5C >= 1) and the unit at least 80 from the path goal (6400.0 <= dy^2 +
+	// dx^2, RW 0xC2B3B0, SSE) one retry goes and the march sleeps 3 x LOGICFRAMES_PER_SECOND (RW 0xD9F608 = 5) frames: true. Else the attack-move is over: false
+	bool attackMoveRetry(const Coord3D &pathGoal);
+	static constexpr int kAttackMoveRetries = 5; // RW 0x75060F (onEnter, + 0x5C)
+	int attackMoveRetries() const { return m_attackMoveRetries; }
+	UnsignedInt attackMoveSleepUntil() const { return m_attackMoveSleepUntil; }
 	// the march's continuation (a player's move): false, nothing changed, when the gate refuses it (a locked temporary state, PreventPlayerCommands)
 	bool aiMoveToPositionFromAttackMove(const Coord3D &goal);
 	// the next member of the horde this unit was ordered against when its victim died; null when the horde is gone
@@ -666,6 +673,9 @@ private:
 	ObjectID m_targetHorde = INVALID_ID;
 	bool m_attackMoveActive = false;
 	Coord3D m_attackMoveGoal{ 0.0f, 0.0f, 0.0f };
+	int m_attackMoveRetries = kAttackMoveRetries; ///< lane ATTACKMOVE-2: AIAttackMoveToState + 0x5C
+	UnsignedInt m_attackMoveSleepUntil = 0;      ///< lane ATTACKMOVE-2: AIAttackMoveToState + 0x58 (the frame the retry sleep ends; 0 none)
+	bool attackMoveRetryStateSet() const { return m_attackMoveActive && (m_attackMoveRetries != kAttackMoveRetries || m_attackMoveSleepUntil != 0); }
 	CombatSettings m_combat;
 	int m_guardMode = 0;                              ///< RW AI + 0x4C (lane PLAY-4)
 	int m_guardTargetType = 0;                        ///< RW AI + 0x54

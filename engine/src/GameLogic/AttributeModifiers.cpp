@@ -137,7 +137,9 @@ void parseUpgrade(INI *ini, void *instance, void *, const void *)
 	}
 	list->m_upgrade = std::make_unique<ModifierListTemplate::UpgradeGrant>();
 	list->m_upgrade->upgrade = TheUpgradeCenter->findUpgrade(name);
-	const char *delay = ini->getNextTokenOrNull();
+	// RW 0x80514C .. 0x805154: the token after the name is read with the INI's colon separators (INI + 0x420, " \n\r\t=:"), so retail's
+	// `Upgrade = Upgrade_Drafted Delay:1000` gives "Delay", then the milliseconds with the default separators (RW 0x80516E pushes 0)
+	const char *delay = ini->getNextTokenOrNull(ini->getSepsColon());
 	if (delay && std::strcmp(delay, "Delay") == 0) // RW 0x805163: strcmp with "Delay" (RW 0xBF00F4)
 	{
 		if (const char *ms = ini->getNextTokenOrNull())
