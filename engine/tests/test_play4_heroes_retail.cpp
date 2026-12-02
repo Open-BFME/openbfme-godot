@@ -444,7 +444,9 @@ TEST_CASE("play4 heroes retail: every faction's heroes, recruited from the fortr
 				// Witch-king 6 strikes, 1350 health, 17 killed (1500, 19)
 				// pin: merge queue q66 (measured once on the merged tree and at each merge point; #338's idle stance countdown, RW 0x7553AB / 0x743864: a Battle / HoldGround / Porcupine unit idle after a fight or a move guards where it stands again, moves the AI game, #363 keeps it): ordered, Khamul and Morgomir 4 strikes (5), 1500 health, 20 of 20 killed; Drogoth and the Witch-king unchanged
 				// pin: merge queue q72 (as above, from #481's merge point on): ordered, Drogoth 3 strikes (4); the damage and the kills are the same; the fell beasts unchanged
-				CHECK(ord.shots == (drogoth ? 3u : witchKing ? 6u : 4u));
+				// pin: merge queue q76 (measured once on the merged tree and at each merge point: ATTACKMOVE-2's attack-move retry tail, RW 0x755798, changes
+				// the scene's attack-moves): ordered, Drogoth 4 strikes (3); the damage and the kills are the same; the fell beasts unchanged
+				CHECK(ord.shots == (drogoth ? 4u : witchKing ? 6u : 4u));
 				CHECK(ord.lost == (drogoth ? 1500.0f : witchKing ? 1350.0f : 1500.0f));
 				CHECK(ord.membersKilled == (drogoth ? 20u : witchKing ? 17u : 20u));
 				continue;
@@ -652,8 +654,12 @@ TEST_CASE("attack1 heroes retail: the mounted Witch-king and Mouth of Sauron, or
 	// pin: merge queue q64 (measured once on the merged tree and at each merge point: #334's builders turn to face the site before they build or repair, RW 0x88DD3E / 0x88DA7A, so every AI build starts a few frames later and the AI game moves; #341 keeps it, FIRINGTRACKER-1 alone keeps its own lane values): the Witch-king 7 shots, 4 swings of his mace (the first took 375, 1200 outside the run, 225 in a crush run), 19 killed, nearest 2.50206,
 	// with CRUSHER_LEVEL -1 4 swings taking 1425 from 12.1546; the Mouth of Sauron 8 shots, 8 killed (150 in the crush run), 6 swings (75 / 450), nearest 4.55715,
 	// with CRUSHER_LEVEL -1 4 swings taking 300 from 35.8996. The duels, the hit sizes and the blocking are unchanged. Engine pins, not retail values.
+	// pin: merge queue q76 (measured once on the merged tree and at each merge point: ATTACKMOVE-2's attack-move retry tail, RW 0x755798, changes the scene's
+	// attack-moves; ISMOBILE-1 and the batch's PRs keep it): the Mouth of Sauron 8 shots, 8 killed (225 in the crush run, 150 before), 5 swings (75 / 375; 6, 75 /
+	// 450 before), nearest 4.54298 (4.55715), with CRUSHER_LEVEL -1 5 swings taking 375 from 22.8834 (4 taking 300 from 35.8996). The Witch-king, the duels,
+	// the hit sizes and the blocking are unchanged. Engine pins, not retail values.
 	for (const Case &c : { Case{ "FactionAngmar", "AngmarWitchking", 7u, 19u, 225.0f, { 800.0f, 112.0f }, 4u, 375.0f, 1200.0f, { { 1500.0f, 800.0f }, { 700.0f, 700.0f } }, 0, -1, 4u, 1425.0f, 12.1546f, 2.50206f },
-			 Case{ "FactionMordor", "MordorMouthOfSauron", 8u, 8u, 150.0f, { 640.0f, 320.0f }, 6u, 75.0f, 450.0f, { { 1500.0f, 640.0f }, { 860.0f, 640.0f }, { 220.0f, 220.0f } }, 0, -1, 4u, 300.0f, 35.8996f, 4.55715f } })
+			 Case{ "FactionMordor", "MordorMouthOfSauron", 8u, 8u, 225.0f, { 640.0f, 320.0f }, 5u, 75.0f, 375.0f, { { 1500.0f, 640.0f }, { 860.0f, 640.0f }, { 220.0f, 220.0f } }, 0, -1, 5u, 375.0f, 22.8834f, 4.54298f } })
 	{
 		INFO(std::string(c.hero));
 		const ThingTemplate *tt = s->world->things().findTemplate(c.hero);

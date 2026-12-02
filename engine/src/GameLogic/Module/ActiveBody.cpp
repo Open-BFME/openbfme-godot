@@ -58,6 +58,11 @@ void parseDamageCreation(INI *ini, void *, void *store, const void *)
 	ActiveBodyModuleData::DamageCreation entry;
 	const std::string name = ini->getNextToken();
 	entry.ocl = AsciiStringUtil::compareNoCase(name, "None") == 0 ? std::string() : name;
+	// PORT-45 (community #397): RW 0x8C3F37 -> RW 0x73A368 binds the list now (the store's entry at parse time; none: NULL)
+	if (!entry.ocl.empty() && TheObjectCreationListStore)
+	{
+		entry.bound = TheObjectCreationListStore->findObjectCreationListShared(entry.ocl);
+	}
 	if (const char *t = ini->getNextTokenOrNull())
 	{
 		entry.rock = INI::scanIndexList(t, TheFXTriggerNames);
@@ -409,21 +414,17 @@ void ActiveBody::updateSideStage(BodyDamageType oldState, bool arg)
 		{
 			if (c.stage == m_sideStage)
 			{
-				createDamageOCL(c.ocl);
+				createDamageOCL(c.bound.get());
 			}
 		}
 	}
 }
 
 // RW 0x5F0126(ocl, object, 0, 0): the OCL at the object (the position variant of S-980, as FlammableUpdate / CritterEmitterUpdate create theirs); a NULL OCL
-// ("None", an unknown name: RW 0x73A368's NULL) creates nothing
-void ActiveBody::createDamageOCL(const std::string &name)
+// ("None", a name the store lacked when the row was parsed: RW 0x73A368's NULL) creates nothing. PORT-45: the list is the one bound at parse, no lookup per hit
+void ActiveBody::createDamageOCL(const ObjectCreationList *ocl)
 {
-	if (name.empty() || !TheObjectCreationListStore)
-	{
-		return;
-	}
-	if (const ObjectCreationList *ocl = TheObjectCreationListStore->findObjectCreationList(name))
+	if (ocl)
 	{
 		Object *obj = getObject();
 		ocl->create(obj->logic(), obj, *obj->getPosition());
@@ -818,7 +819,7 @@ void ActiveBody::doDamageFX(const DamageInfo &info)
 	{
 		if (c.rock == info.m_input.m_fxTrigger && c.stage == 0)
 		{
-			createDamageOCL(c.ocl);
+			createDamageOCL(c.bound.get());
 		}
 	}
 }
