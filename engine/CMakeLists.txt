@@ -250,6 +250,7 @@ include(cmake/EvacuateDamage.cmake) # EvacuateDamage (appends to OPENBFME_SIM_SO
 include(cmake/SpecialEnemySense.cmake) # SpecialEnemySenseUpdate (appends to OPENBFME_SIM_SOURCES; OPENBFME_SPECIALENEMYSENSE_TESTS)
 include(cmake/GiantBirdSlowDeath.cmake) # GiantBirdSlowDeathBehavior (appends to OPENBFME_SIM_SOURCES; OPENBFME_GIANTBIRDSLOWDEATH_TESTS)
 include(cmake/SpawnUnitBehavior.cmake) # SpawnUnitBehavior: a structure presses its UnitCommand (OPENBFME_SPAWNUNIT_TESTS)
+include(cmake/ReplenishUnitsBehavior.cmake) # ReplenishUnitsBehavior (appends to OPENBFME_SIM_SOURCES; OPENBFME_REPLENISHUNITS_TESTS)
 include(cmake/Transport.cmake)  # GARRISON-2: transports, siege carriers, turrets (appends to OPENBFME_SIM_SOURCES; OPENBFME_TRANSPORT_TESTS)
 include(cmake/Hud2.cmake)       # OPENBFME_HUD2_SOURCES / OPENBFME_HUD2_TESTS (lane HUD-2: radar terrain picture, Palantir globe and power cap)
 include(cmake/Radar1.cmake)     # OPENBFME_RADAR1_TESTS (lane RADAR-1: the radar's objects and view box as RotWK draws them)
@@ -841,6 +842,7 @@ add_executable(openbfme_tests
     ${OPENBFME_SPECIALENEMYSENSE_TESTS}
     ${OPENBFME_GIANTBIRDSLOWDEATH_TESTS}
     ${OPENBFME_SPAWNUNIT_TESTS}
+    ${OPENBFME_REPLENISHUNITS_TESTS}
     ${OPENBFME_PORT55_TESTS}
     ${OPENBFME_PORT62_TESTS}
     ${OPENBFME_PORT40_TESTS}
