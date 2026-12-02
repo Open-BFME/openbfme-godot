@@ -723,6 +723,31 @@ TEST_CASE("AIPOW-1: the computer's spell book: SHROUD_REVEAL (RW 0x9E7CA3) looks
 	const std::vector<int> &ids = eye->decision()->waypointIds;
 	MESSAGE("start waypoints " << ids.size());
 	REQUIRE(ids.size() >= 2); // Evendim: Player_1_Start .. Player_N_Start
+	// frame 51 is also the computer's own first chance: its update makes the same decision with its own draw and casts the Eye of Sauron, which reveals the
+	// start it picked. When that is the human's (MERGEQ-76: ATTACKMOVE-2 moved the draws before frame 51 and the cast landed there), every probe below would
+	// rightly say no, so the logic runs on until the computer's Eye is gone and the start is fogged again; the probes then need it unseen (asserted)
+	auto eyeUp = [&] {
+		for (Object *o = a.logic->getFirstObject(); o; o = o->getNextObject())
+		{
+			if (o->getControllingPlayer() == aiPlayer && o->getTemplate()->getName() == "EyeOfSauron" && !o->isEffectivelyDead())
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	for (int f = 0; f < 1500 && eyeUp(); ++f)
+	{
+		a.advance(1);
+	}
+	REQUIRE_FALSE(eyeUp());
+	if (a.logic->getFrame() > 51u)
+	{
+		a.advance(5); // the shroud takes the looker's removal
+	}
+	const Object *humanFortress = firstOf(*a.logic, a.human, "COMMANDCENTER");
+	REQUIRE(humanFortress);
+	REQUIRE(a.logic->shroud()->getStatusAt(a.ai->getPlayerIndex(), humanFortress->getPosition()->x, humanFortress->getPosition()->y) != CELLSHROUD_CLEAR);
 	int yes = 0;
 	for (int i = 0; i < 30; ++i)
 	{
@@ -1615,12 +1640,13 @@ TEST_CASE("RAI-POW-2: DEBUFFECONOMYBUILDING (RW 0x9E74B7) takes the enemy record
 	{
 		a.logic->shroud()->revealMapForPlayerPermanently(i);
 	}
-	// no AI has asked for an enemy yet: the cache is empty, so the block keeps version 5's bytes (the new fields are not written)
+	// no AI has asked for an enemy yet: the cache is empty. Before PORT-39 the block kept version 5's bytes here; since PORT-39 (community #396) a retail AI
+	// holds its side's gatherer counts from the start, so the block is version 9, which carries the enemy-cache fields (empty) as well
 	{
 		XferSave empty;
 		a.logic->skirmishAI().xferState(empty, true);
 		REQUIRE(!empty.data().empty());
-		CHECK(empty.data()[0] == 5);
+		CHECK(empty.data()[0] == 9);
 	}
 	awaitEnemy(a);
 	leaveOnlyTheCitadel(*a.logic, a.human);
@@ -1674,11 +1700,12 @@ TEST_CASE("RAI-POW-2: DEBUFFECONOMYBUILDING (RW 0x9E74B7) takes the enemy record
 	a.logic->shroud()->revealMapForPlayerPermanently(a.ai->getPlayerIndex());
 	a.advance(1);
 	CHECK(blight->decideNow() == true);
-	// the snapshot round-trips the two new AIPlayer fields; with a used cache the AI block is version 6
+	// the snapshot round-trips the two new AIPlayer fields; with a used cache the AI block is version 6 or later (9 here: the retail AI's gatherer counts,
+	// PORT-39)
 	XferSave save;
 	a.logic->skirmishAI().xferState(save, true);
 	REQUIRE(!save.data().empty());
-	CHECK(save.data()[0] == 6);
+	CHECK(save.data()[0] == 9);
 	const int savedEnemy = ai->enemyIndex;
 	const std::uint32_t savedRefresh = ai->enemyRefreshFrame;
 	ai->enemyIndex = -1;

@@ -30,6 +30,7 @@ Dictionary GameWorld::get_blob_report() const
 	d["count"] = m_blobs.lastCount();
 	d["rect"] = Array::make(m_blobRect[0], m_blobRect[1], m_blobRect[2], m_blobRect[3]);
 	d["decals"] = s_shadowDecals;
+	d["decal_shadows"] = (int64_t)m_decalShadows.size(); // lane DRAWDECAL-1
 	Array missing;
 	for (const std::string &m : m_blobs.missingTextures())
 	{
@@ -37,6 +38,29 @@ Dictionary GameWorld::get_blob_report() const
 	}
 	d["missing_textures"] = missing;
 	return d;
+}
+
+Array GameWorld::get_decal_shadows() const
+{
+	// lane DRAWDECAL-1: this frame's drawable decal shadows as the HUD's grid gets them (SAGE coordinates)
+	Array out;
+	for (const SelectionDecal &s : m_decalShadows)
+	{
+		Dictionary e;
+		e["object"] = (int64_t)s.object;
+		e["drawable"] = (int64_t)s.drawable;
+		e["x"] = s.position.x;
+		e["y"] = s.position.y;
+		e["z"] = s.position.z;
+		e["size"] = s.size;
+		e["size_y"] = s.sizeY;
+		e["angle"] = s.angle;
+		e["texture"] = String(s.texture.c_str());
+		e["style"] = (int64_t)s.style;
+		e["color"] = (int64_t)s.color;
+		out.push_back(e);
+	}
+	return out;
 }
 
 namespace
@@ -195,8 +219,14 @@ void GameWorld::update_blob_shadows()
 			// one blob per drawable: the first model draw that names one (the object template's shadow belongs to the drawable, not to each module)
 			if (BlobShadow::drawnAtLOD(spec, s_shadowDecals) && BlobShadow::belowMaxHeight(spec, p.z, m_game->mapGroundHeight(p.x, p.y)))
 			{
+				// lane BLOBSHADOW-2: a zero size takes the model's box (RW 0x50C01D; workers, animals, lairs: 124 retail rows have no size)
+				float extentX = 0.0f, extentY = 0.0f;
+				if (spec.sizeX == 0.0f || spec.sizeY == 0.0f)
+				{
+					BlobShadow::modelExtent(e.draw->currentModel(), extentX, extentY);
+				}
 				BlobShadow::Quad q;
-				if (BlobShadow::quad(spec, p.x, p.y, d->getOrientation(), 0.0f, 0.0f, q))
+				if (BlobShadow::quad(spec, p.x, p.y, d->getOrientation(), extentX, extentY, q))
 				{
 					m_blobs.add(spec.texture, q);
 				}
@@ -205,4 +235,102 @@ void GameWorld::update_blob_shadows()
 		}
 	}
 	m_blobs.end();
+}
+
+void GameWorld::update_decal_shadows(double deltaMs)
+{
+	// lane DRAWDECAL-1: every presented drawable's alpha / additive decal shadow (GameClient/BlobShadow.h resolveDecal), whatever the camera sees (the
+	// HUD's grid places them); drawn for the same drawables as the blobs: none for a shrouded, fogged, hidden, faded-out or shadowless one
+	// (setFullyObscuredByShroud -> enableShadowInvisible). A _DYNAMIC one fades (BlobShadow::DecalFade): in from the frame its shadow appears (the model
+	// draw's shadow setup), out from the frame it goes (its drawable gone, or its state naming another or none), standing where it was last drawn.
+	// The client clock: 30 frames a second of render time (TheGameClient's frame, as Radar::advanceClock); it stands while the game is paused (a paused
+	// frame brings 0 ms). INFERENCE (S-3304): a state change that names the same decal keeps the shadow (and its fade); retail draws a _DYNAMIC one (0xC00)
+	// also while its render object is not really visible (BFME2 renderShadows), here it goes with the drawable's look
+	m_decalShadows.clear();
+	if (!m_game)
+	{
+		return;
+	}
+	m_decalClockMs += deltaMs > 0.0 ? deltaMs : 0.0;
+	const unsigned now = (unsigned)(m_decalClockMs * 30.0 / 1000.0);
+	DrawableManager &dm = m_game->drawables();
+	m_decalFades.begin(now, s_shadowDecals);
+	for (size_t id = 1; id < m_views.size(); ++id)
+	{
+		const DrawableView &v = m_views[id];
+		const Drawable *d = v.valid ? dm.find((DrawableID)id) : nullptr;
+		if (!d)
+		{
+			continue;
+		}
+		const bool seen = !v.fogHidden && !v.fogLook && d->drawOpacity() > 0.0f && d->shadowsEnabled();
+		if (!seen)
+		{
+			m_decalFades.hide((uint32_t)id);
+		}
+		// one per drawable, as the blobs: the first shown model draw that names one; a hidden draw's only keeps its fade going while no shown one has any
+		const DrawEntry *chosen = nullptr;
+		const BlobShadow::DecalSpec *spec = nullptr;
+		bool chosenHidden = false;
+		for (const DrawEntry &e : d->entries())
+		{
+			if (e.kind != W3D_DRAWKIND_MODEL || e.missingModel || !e.draw)
+			{
+				continue;
+			}
+			const bool hidden = e.moduleHidden || e.conditionHidden;
+			if (hidden)
+			{
+				m_decalFades.hide((uint32_t)id, e.draw.get());
+			}
+			const auto *module = dynamic_cast<const W3DModelDrawModuleData *>(e.data);
+			if (!module || (chosen && (hidden || !chosenHidden)))
+			{
+				continue;
+			}
+			const ModelConditionInfo *state = e.draw->currentModelState();
+			bool rendered = false; // as the blobs: a draw without a render object makes no shadow (BFME2 allocateShadows 0xB9B4A)
+			for (const std::string &name : state ? state->modelNames : std::vector<std::string>())
+			{
+				rendered = rendered || (!name.empty() && !isNoneModel(name));
+			}
+			if (!rendered)
+			{
+				continue;
+			}
+			DecalSpecCache &cached = m_decalSpecs[std::make_tuple((const void *)d->getTemplate(), (const void *)module, (const void *)state)];
+			if (!cached.resolved)
+			{
+				cached.has = BlobShadow::resolveDecal(d->getTemplate(), module, state, cached.spec);
+				cached.resolved = true;
+			}
+			// the projected manager keeps no shadow below its ShadowLOD (RW 0x50BF7A): none is made, nothing fades
+			if (!cached.has || !BlobShadow::drawnAtLOD(cached.spec, s_shadowDecals))
+			{
+				continue;
+			}
+			chosen = &e;
+			spec = &cached.spec;
+			chosenHidden = hidden;
+		}
+		if (!chosen)
+		{
+			continue;
+		}
+		const Coord3D p = *d->getPosition();
+		unsigned opacity = 0;
+		const bool draws = m_decalFades.keep((uint32_t)id, d->getObjectID(), chosen->draw.get(), *spec, opacity);
+		SelectionDecal decal;
+		if (draws && seen && !chosenHidden && BlobShadow::belowMaxHeight(*spec, p.z, m_game->mapGroundHeight(p.x, p.y))
+			&& BlobShadow::decal(*spec, p.x, p.y, p.z, d->getOrientation(), decal))
+		{
+			decal.drawable = (unsigned)id;
+			decal.object = d->getObjectID();
+			decal.color = DecalShadowColor(opacity);
+			m_decalFades.drawn((uint32_t)id, decal);
+			m_decalShadows.push_back(std::move(decal));
+		}
+	}
+	// the decals that went: a _DYNAMIC one fades out where it was last drawn (RW 0x508B40)
+	m_decalFades.end(m_decalShadows);
 }
