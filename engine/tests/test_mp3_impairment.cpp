@@ -225,7 +225,11 @@ TEST_CASE("mp3 impairment: the UDP transport delivers every command exactly once
 	CHECK(ta.impairment().stats().duplicated > 0);
 	CHECK(ta.impairment().stats().reordered > 0);
 	CHECK(ta.stats().commandsResent > 0);
-	CHECK(ta.roundTripMs(1) >= 200); // tolerance: two directions of 150 +- 50 ms require at least 200 ms; service time no longer depends on CPU scheduling.
+	// the sockets are real while the clock is not: when the kernel hands the datagrams over late, the fast resend can resend every record before its ACK
+	// is read, and Karn's rule then leaves the round trip unmeasured (macOS CI: -1 with 1183 to 1471 records resent). The exact measurement is the
+	// next case's; here a measured round trip must not be below the link
+	const int rtt = ta.roundTripMs(1);
+	CHECK((rtt < 0 || rtt >= 200)); // tolerance: two directions of 150 +- 50 ms require at least 200 ms; -1 is no sample
 	MESSAGE("a -> b: " << ta.impairment().statsText() << "; resent " << ta.stats().commandsResent << ", round trip " << ta.roundTripMs(1) << " ms");
 }
 
@@ -505,9 +509,38 @@ TEST_CASE("mp3 lockstep under faults: 2 peers and 4 peers on localhost, 150 ms +
 		{
 			CHECK(!p->sawScreen);
 			CHECK(p->transport->impairment().stats().lost > 0);
-			CHECK(p->net->runAheadChanges() >= 1); // the router measured the round trip (300 +- 100 ms) and changed the command delay
+			if (n == 4)
+			{
+				// the router plans for its two longest links added (Network::updateRunAhead): at least 2 x 200 ms, so 1 frame is never enough
+				CHECK(p->net->runAheadChanges() >= 1); // tolerance: 2 x (100 + 100) ms round trip at the least, the one-frame limit is about 318 ms
+			}
+			else
+			{
+				// 2 peers at 150 +- 50 ms one way sit at lane NETLAG-2's one-frame edge (about 159 ms one way): 1 and 2 frames are both right, and which
+				// one the router picks depends on the round trips it happened to sample. The raise itself is checked below with a longer link
+				CHECK(p->net->currentRunAhead() <= 2); // tolerance: 3 frames would need about 680 ms round trip, above the 400 ms this link allows
+			}
 			CHECK(p->transport->stats().fastResends > 0);
 		}
+	}
+}
+
+TEST_CASE("mp3 lockstep under faults: 2 peers on localhost, 200 ms +- 20 ms one way and 5 % loss: every round trip is above the one-frame limit, so the "
+		  "router raises the command delay")
+{
+	NetLinkFaults f;
+	std::string error;
+	REQUIRE(NetLinkFaults::parse("latency=200,jitter=20,loss=50", f, &error));
+	const UnsignedInt kFrames = 200;
+	LiveGameNet g(2, f, 50, 5000);
+	g.run(kFrames, 90000);
+	checkSameGame(g, kFrames);
+	for (auto &p : g.peers)
+	{
+		// a round trip sample is never below 2 x 180 ms (the impairment delays on the virtual clock, an ack leaves after the receive): above the
+		// one-frame limit of about 318 ms (one way + 10 % slack + kRunAheadMarginMs below a period); late kernel delivery only adds to it
+		CHECK(p->net->runAheadChanges() >= 1); // tolerance: 360 ms round trip at the least against the 318 ms limit
+		CHECK(p->net->currentRunAhead() >= 2); // tolerance: same bound
 	}
 }
 
