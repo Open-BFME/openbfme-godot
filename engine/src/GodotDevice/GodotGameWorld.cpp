@@ -1467,6 +1467,8 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	objects["initial_health_applied"] = (int64_t)r.loop.initialHealthApplied;
 	objects["by_template_top"] = countsToDict(r.loop.byTemplate, 30);
 	objects["owner_fallbacks"] = countsToDict(r.loop.ownerFallbacks);
+	objects["culled_for_mp"] = (int64_t)r.loop.culledForMP;              // MAPCULL-1: objects of an empty multiplayer slot (RW 0x62DF7B)
+	objects["culled_by_template"] = countsToDict(r.loop.culledByTemplate);
 	objects["unported_keys"] = countsToDict(r.loop.unportedKeys);
 	report["objects"] = objects;
 	Dictionary logic;
