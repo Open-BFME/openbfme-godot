@@ -499,7 +499,9 @@ TEST_CASE("save4c retail T5: each block's version window (RW 0xA1F5B9's two mess
 			lacking = id;
 		}
 	}
-	REQUIRE(lacking == 449); // pin (SPAWNUNIT-1, as above): the head 294 is in the frame-50 game, the next entry 449 is not
+	// pin: merge queue q76 (measured once on the merged tree and at each merge point: ATTACKMOVE-2's attack-move retry tail, RW 0x755798, moves the 4-AI
+	// play; ISMOBILE-1 and the batch's PRs keep it): the first entry the frame-50 game lacks is 470 (449 before)
+	REQUIRE(lacking == 470);
 	CHECK(loadError(early.logic(), { "obfme:Partition" }, part) == "partition: the entry of object " + std::to_string(lacking) + " has no object in the loaded game");
 	// a synthetic game (no map: no AI world, no shroud manager) saves the two blocks with their subsystem absent; a real game refuses them
 	logictest::LogicWorld w;

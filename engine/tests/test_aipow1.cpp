@@ -723,6 +723,31 @@ TEST_CASE("AIPOW-1: the computer's spell book: SHROUD_REVEAL (RW 0x9E7CA3) looks
 	const std::vector<int> &ids = eye->decision()->waypointIds;
 	MESSAGE("start waypoints " << ids.size());
 	REQUIRE(ids.size() >= 2); // Evendim: Player_1_Start .. Player_N_Start
+	// frame 51 is also the computer's own first chance: its update makes the same decision with its own draw and casts the Eye of Sauron, which reveals the
+	// start it picked. When that is the human's (MERGEQ-76: ATTACKMOVE-2 moved the draws before frame 51 and the cast landed there), every probe below would
+	// rightly say no, so the logic runs on until the computer's Eye is gone and the start is fogged again; the probes then need it unseen (asserted)
+	auto eyeUp = [&] {
+		for (Object *o = a.logic->getFirstObject(); o; o = o->getNextObject())
+		{
+			if (o->getControllingPlayer() == aiPlayer && o->getTemplate()->getName() == "EyeOfSauron" && !o->isEffectivelyDead())
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	for (int f = 0; f < 1500 && eyeUp(); ++f)
+	{
+		a.advance(1);
+	}
+	REQUIRE_FALSE(eyeUp());
+	if (a.logic->getFrame() > 51u)
+	{
+		a.advance(5); // the shroud takes the looker's removal
+	}
+	const Object *humanFortress = firstOf(*a.logic, a.human, "COMMANDCENTER");
+	REQUIRE(humanFortress);
+	REQUIRE(a.logic->shroud()->getStatusAt(a.ai->getPlayerIndex(), humanFortress->getPosition()->x, humanFortress->getPosition()->y) != CELLSHROUD_CLEAR);
 	int yes = 0;
 	for (int i = 0; i < 30; ++i)
 	{
