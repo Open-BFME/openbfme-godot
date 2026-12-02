@@ -195,6 +195,9 @@ public:
 	void parseObjectCreationListDefinition(INI *ini);              // RW 0x5F0462
 	static void parseObjectCreationListDefinitionGlobal(INI *ini); // throws INIException(3, "TheObjectCreationListStore==NULL") without a store
 	const ObjectCreationList *findObjectCreationList(const std::string &name) const;
+	// the same lookup, kept alive by the caller: a field that binds its list when it is parsed (RW 0x73A368) holds it this way, so a later definition of the
+	// name (which replaces the store's entry) does not free the list the field took
+	std::shared_ptr<const ObjectCreationList> findObjectCreationListShared(const std::string &name) const;
 	size_t size() const { return m_lists.size(); }
 
 private:
