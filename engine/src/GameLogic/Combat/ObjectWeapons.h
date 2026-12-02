@@ -162,8 +162,8 @@ public:
 	// RW 0x69213E: starts the pre-attack of the current weapon (no-op when the weapon has none or is not due)
 	void preFireCurrentWeapon(const Object *victim, const Coord3D *pos);
 	// lane FX-3: the target record RW 0x69213E writes before its weapon test (Object +0x3A8 .. +0x3B0 the victim's position or the given position, +0x3B4
-	// the victim's id or 0; zeroed by the Object constructor, RW 0x699BB6). Read only by the client: the draw scripts' CurDrawableIsCurrentTargetKindof
-	// (RW 0x73667D) and CurDrawableGetCurrentTargetBearing (RW 0x734A75). No logic code reads it, so it is not part of the state hash.
+	// the victim's id or 0; zeroed by the Object constructor, RW 0x699BB6). Read by the client, the draw scripts' CurDrawableIsCurrentTargetKindof
+	// (RW 0x73667D) and CurDrawableGetCurrentTargetBearing (RW 0x734A75), and in the logic by AimWeaponBehavior (RW 0x85E38F) only, whose crc hashes the position.
 	const Coord3D &drawTargetPosition() const { return m_drawTargetPos; }
 	ObjectID drawTargetID() const { return m_drawTargetID; }
 	// RW 0x69200A (victim) / 0x6920AD (position): fires the current weapon; true when the clip emptied and reloaded at once
@@ -174,6 +174,7 @@ public:
 	Weapon *crushRevengeWeapon() const { return m_crushRevengeWeapon.get(); }
 	// RW 0x6CF328 Weapon::fireWeapon(source, victim): privateFireWeapon at an object, no lock, no tracker
 	void fireExtraWeapon(Weapon &w, Object &victim);
+	void forceFireExtraWeapon(Weapon &w, Object &victim); // RW 0x006CF407
 	// lane SPELL-2 / HERO-1: RW 0x6CF3D2 Weapon::forceFireWeapon(source, pos): privateFireWeapon at a position (ZH: no victim, ranges ignored), no lock, no tracker
 	void fireExtraWeaponAt(Weapon &w, const Coord3D &pos);
 	// lane HERO-1: a weapon of its own (WeaponFireSpecialAbilityUpdate RW 0x895E1A: RW 0x68B150(template, slot 0), owner 0, RW 0x6CEE0F loadAmmoNow)
@@ -222,7 +223,9 @@ public:
 	// conditions cleared, RW 0x6C84C9) set at once, without touching the cached condition of RW 0x68E197; the fire state calls it right before the shot
 	void setFiringConditionForCurrentWeapon();
 	// the sleep the FiringTracker asks for (RW 0x3FFFFFFF when nothing is pending)
-	std::uint32_t updateFiringTracker();
+	std::uint32_t updateFiringTracker(); // the FiringTrackerHelper's update (RW 0x8E30DD)
+	// lane FIRINGTRACKER-1: true when the tracker's update ran in `frame` (the final pass: GameLogic::runModules recomputes a pooled WeaponStatusHelper entry)
+	bool firingTrackerRanOn(std::uint32_t frame) const { return m_trackerRanFrame == frame; }
 	FiringTracker &firingTracker() { return m_tracker; }
 	// lane HUD-4: RW 0x8E302A on the object's FiringTracker (Object + 0x248) with this set as its host
 	void resetFiringTracker(bool hard);
@@ -276,6 +279,7 @@ private:
 	int m_lockedSlot = PRIMARY_WEAPON;
 	std::array<int, WEAPONSLOT_COUNT> m_slotCondition{}; ///< the last status condition applied per slot (RW 0x68E197)
 	FiringTracker m_tracker;
+	std::uint32_t m_trackerRanFrame = 0xFFFFFFFFu; ///< the frame of the tracker's last update (not state: only compared with the frame being run)
 	Stats m_stats;
 	std::unique_ptr<Host> m_host;
 	std::unique_ptr<RangeHost> m_rangeHost;

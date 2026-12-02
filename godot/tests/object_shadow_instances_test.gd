@@ -12,6 +12,11 @@ func _check(ok: bool, message: String) -> void:
 	if not ok:
 		failures += 1
 
+# SceneTree emits process_frame before the nodes process, so the second signal follows a complete frame of node (internal) processing
+func _frames(count: int) -> void:
+	for i in count:
+		await process_frame
+
 func _run() -> void:
 	if DisplayServer.get_name() == "headless":
 		print("SKIP: MultiMesh buffer readback requires a GPU")
@@ -56,6 +61,31 @@ func _run() -> void:
 	for shadow in shadow_nodes:
 		_check(shadow.multimesh.visible_instance_count == 1, "toggling eligibility does not duplicate batches")
 		_check(shadow.multimesh.get_instance_transform(0).origin == Vector3(100, 0, 0), "the other instance now casts")
+	# lane MAPCAST-1: a kind-2 caster (SHADOW_DECAL infantry, trees, SHADOW_NONE) joins the batch only while retail's own shadow map is on
+	# (ShadowLOD High / UltraHigh); switching it repacks the batch on the next update
+	ClassDB.class_call_static("W3DInstancer", "set_retail_shadow_mapping", false)
+	inst.set_instance_shadow_caster(a, 2)
+	inst.update_now()
+	for shadow in shadow_nodes:
+		_check(shadow.multimesh.visible_instance_count == 1, "a mapping-only caster casts nothing while retail does not map")
+	# port fix (#407): a ShadowLOD change reaches a static instancer (set_auto_update(false), as GameWorld's static layer) only through its
+	# internal process hook (W3DInstancer::_notification, the mapping epoch); let frames run instead of calling update_now() by hand
+	ClassDB.class_call_static("W3DInstancer", "set_retail_shadow_mapping", true)
+	await _frames(2)
+	for shadow in shadow_nodes:
+		_check(shadow.multimesh.visible_instance_count == 2, "retail's shadow map adds the mapping-only caster on the next frame")
+	# review of #407: the boolean form ends a mapping-only caster too
+	inst.set_instance_cast_shadow(a, false)
+	inst.update_now()
+	for shadow in shadow_nodes:
+		_check(shadow.multimesh.visible_instance_count == 1, "set_instance_cast_shadow(false) ends a mapping-only caster")
+	inst.set_instance_shadow_caster(a, 2)
+	inst.update_now()
+	ClassDB.class_call_static("W3DInstancer", "set_retail_shadow_mapping", false)
+	await _frames(2)
+	for shadow in shadow_nodes:
+		_check(shadow.multimesh.visible_instance_count == 1, "leaving retail's shadow map removes it again on the next frame")
+	inst.set_instance_shadow_caster(a, 0)
 	var camera := Camera3D.new()
 	root.add_child(camera)
 	camera.position = Vector3(0, 0, 10000)
