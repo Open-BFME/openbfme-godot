@@ -58,6 +58,7 @@
 #include "Common/Team.h"
 #include "GameLogic/CampaignCarryover.h"
 #include "GameLogic/AI/AICommandSink.h"
+#include "GameLogic/AI/AerialNoFlyZone.h" // PORT-318: GameLogicSettings::noFlyZones
 #include "GameLogic/CheatMode.h"
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/LargeGroupAudioLink.h"
@@ -224,6 +225,10 @@ struct GameLogicSettings
 	// lane STEALTHFLY1: AIData MinFlightHeight (+ 0xB0, row RW 0xC1CE60 parseReal RW 0x42ED00; the constructor's FLT_MAX RW 0xBD1910 = none): the flight ground
 	// height's floor (RW 0x777ED7). No retail aidata.ini sets it; a map's map.ini AIData block does (map wor dol guldur 76, map evil rivendell 300)
 	float minFlightHeight = FLT_MAX;
+	// PORT-318: TheAerialPathfinder's no-fly zones of this game's map (RW 0xDE7958 + 0x10), filled by the map.ini's AerialPathfindNoFlyZone blocks
+	// (RW 0x60095C -> RW 0x777F76). Per game, not process state: a second map loaded alongside has its own, and the pointers die with their map.
+	// Not hashed or saved: map data that every peer and every reload of the map rebuilds alike (as MinFlightHeight above)
+	std::vector<AerialPathfinder::NoFlyZone> noFlyZones;
 	float groupMoveClickToGatherAreaFactor = 1.0f;
 	// lane TARGET-1: the target search's AIData rows (table RW 0xC1CB20 .., parser RW 0x7017AA; defaults the AIData constructor's, RW 0x6FFBEF):
 	// ForceIdleMSEC + 0x14 (parseDurationUnsignedInt RW 0x73A429: frames), AttackPriorityDistanceModifier + 0x54 (parseReal RW 0x42ED00, ctor 0.0),
@@ -277,6 +282,15 @@ struct GameLogicSettings
 		std::vector<std::pair<std::string, int>> targets;
 	};
 	std::vector<AttackPriorityDef> attackPriorityDefs; ///< the AIData list (+ 0xFC) head first
+	// lane PORT-39: an `SideInfo <side>` block of AIData (0x1C0 bytes, ctor RW 0x6FFF8C, vtable RW 0xC1D734; the list is AIData + 0xF4, each entry's
+	// + 0x1BC the next). The only fields the port reads are the three gatherer counts; the block's other rows (BaseDefenseStructure1 + 0x1B8 and the five
+	// SkillSet lists + 0x14 / + 0x68 / + 0xBC / + 0x110 / + 0x164) are not ported (stop S-4194). A later block of the same side re-parses the entry.
+	struct AISideInfo
+	{
+		std::string side;                ///< + 0x4 the block's name
+		int resourceGatherers[3] = { 0, 1, 2 }; ///< + 0x8 Easy, + 0xC Normal, + 0x10 Hard (RW 0x6FFFB2 .. 0x6FFFBC: 0, 1, 2)
+	};
+	std::vector<AISideInfo> sideInfos; ///< the AIData list, the newest block first (each new SideInfo is pushed at the head, RW 0x70011F)
 	bool forceModelsToFollowTimeOfDay = false;       ///< GameData ForceModelsToFollowTimeOfDay (a new drawable gets NIGHT)
 	bool forceModelsToFollowWeather = false;         ///< GameData ForceModelsToFollowWeather (SNOW)
 	bool bodyThresholdsLoaded = false;               ///< the two thresholds below were read from GameData (an ActiveBody that needs them throws when not)

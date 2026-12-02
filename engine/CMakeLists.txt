@@ -170,11 +170,14 @@ include(cmake/DeflectSpecialPower.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFM
 include(cmake/GiveUpgradeUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/OCLUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/DetachableRiderUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
+include(cmake/SplitHordeSpecialPower.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/Structure.cmake)  # OPENBFME_STRUCTURE_SOURCES / OPENBFME_STRUCTURE_TESTS (lane COMBAT-2)
 include(cmake/Spell.cmake)      # OPENBFME_SPELL_SOURCES / OPENBFME_SPELL_TESTS (lane SPELL-1)
 include(cmake/Port43.cmake)     # PORT-43: GameData/PowerLimit -> GameLogic + 0x118 (issue #128; OPENBFME_PORT43_TESTS)
 include(cmake/Local80.cmake)    # script rank actions and PLAYER_COMPARE_RANK (fork issue 704; OPENBFME_LOCAL80_TESTS)
 include(cmake/Port330.cmake)    # PORT-330: FXList Sound / EvaEvent parse-time name checks (fork issue 847; OPENBFME_PORT330_TESTS)
+include(cmake/Port93.cmake)     # PORT-93: SpecialAbilityUpdate/ActiveLoopSound, the active ability loop (OPENBFME_PORT93_TESTS)
+include(cmake/Port332.cmake)    # PORT-332: TransportContain defect slots and throw-out passengers (OPENBFME_PORT332_TESTS)
 include(cmake/Render.cmake)     # OPENBFME_RENDER_SOURCES / OPENBFME_RENDER_TESTS (lane RENDER-1, client / draw only)
 include(cmake/SkirmishAI.cmake) # OPENBFME_SKIRMISH_AI_SOURCES / OPENBFME_SKIRMISH_AI_TESTS (lane AI-1)
 include(cmake/Vis.cmake)        # OPENBFME_VIS_SOURCES / OPENBFME_VIS_TESTS (lane VIS-1)
@@ -202,9 +205,11 @@ include(cmake/Port114.cmake) # PORT-114: GameData WeaponBonus, the global weapon
 include(cmake/Port8.cmake) # PORT-8: PhysicsBehavior/OrientToFlightPath (OPENBFME_PORT8_TESTS)
 include(cmake/Port11.cmake) # PORT-11: SlavedUpdate/StayOnSameLayerAsMaster (OPENBFME_PORT11_TESTS)
 include(cmake/Port12.cmake) # PORT-12: BuildAssistant edge margin / SupplyBuildBorder (issue #67; OPENBFME_PORT12_TESTS)
+include(cmake/Port39.cmake) # PORT-39: AIData SideInfo ResourceGatherers (OPENBFME_PORT39_TESTS)
 include(cmake/Port15.cmake) # PORT-15: LockWeaponCreate/Object::setWeaponLock (OPENBFME_PORT15_TESTS)
 include(cmake/Port18.cmake) # PORT-18: hold fire
 include(cmake/Port20.cmake) # PORT-20: GarrisonContain/onSelling (OPENBFME_PORT20_TESTS)
+include(cmake/Port329.cmake) # PORT-329: the plain garrison's eviction (OPENBFME_PORT329_TESTS)
 include(cmake/Port22.cmake) # PORT-22: the siege deploy's approach offset, Pathfinder::adjustMeleeOffset (OPENBFME_PORT22_TESTS)
 include(cmake/Port24.cmake) # PORT-24: Object/ForceLuaRegistration (OPENBFME_PORT24_TESTS)
 include(cmake/Port1.cmake) # PORT-1: AIAttackFireWeaponState/FinishAttackOnceStarted (OPENBFME_PORT1_TESTS)
@@ -213,6 +218,7 @@ include(cmake/Port253.cmake)   # PORT-253: Upgrade modules (issue #601; OPENBFME
 include(cmake/Port55.cmake) # PORT-55: SlaughterHordeContain, the citadel's cashback and CanAlwaysEnter (issue #165; OPENBFME_PORT55_TESTS)
 include(cmake/Port62.cmake) # PORT-62: TransportContain/FireGrabWeaponOnVictim, the GrabWeapon fire (OPENBFME_PORT62_TESTS)
 include(cmake/Port40.cmake) # PORT-40: AIData/MaxRecruitRadius (issue #125; OPENBFME_PORT40_TESTS)
+include(cmake/Port78.cmake) # PORT-78: vendor grab (OPENBFME_PORT78_TESTS)
 include(cmake/Port46.cmake) # PORT-46: ToggleMountedSpecialAbilityUpdate/OpacityTarget, the drawable fade (OPENBFME_PORT46_TESTS)
 include(cmake/Port13.cmake) # PORT-13: AIData/AttackMoveUsesFormations and the formation attack march (OPENBFME_PORT13_TESTS)
 include(cmake/Port9.cmake) # PORT-9: OpenContain/onCollide + tryToEvacuate, the collide pickup (OPENBFME_PORT9_TESTS)
@@ -220,10 +226,14 @@ include(cmake/Port7.cmake) # PORT-7: AnimalAIUpdate's enemy scan (OPENBFME_PORT7
 include(cmake/Port58.cmake) # PORT-58: SpecialAbilityUpdate/ApproachUntilMembersInRange (OPENBFME_PORT58_TESTS)
 include(cmake/Port217.cmake) # PORT-217: a builder turns to face the structure it builds or repairs (OPENBFME_PORT217_TESTS)
 include(cmake/Port101.cmake) # PORT-101: Object/SelectionPriority in box selection (OPENBFME_PORT101_TESTS)
+include(cmake/Port86.cmake) # PORT-86: unit voices VoiceDesperateAttack / VoiceRapidFire / VoiceCaptureBuildingComplete (OPENBFME_PORT86_TESTS)
 include(cmake/Port10.cmake) # PORT-10: FlammableUpdate/RunToWater (issue #65; OPENBFME_PORT10_TESTS)
 include(cmake/Port307.cmake) # PORT-307: the gates' and the wall hubs' own functions (OPENBFME_PORT307_TESTS)
 include(cmake/AimWeapon.cmake) # AimWeaponBehavior (appends to OPENBFME_SIM_SOURCES; OPENBFME_AIMWEAPON_TESTS)
 include(cmake/Port17.cmake) # PORT-17: ThreatFinderUpdate + the threat-finder script action (issue #73; appends to OPENBFME_SIM_SOURCES; OPENBFME_PORT17_TESTS)
+include(cmake/Port45.cmake) # PORT-45: ActiveBody/DamageCreationList bound at parse (community #397; OPENBFME_PORT45_TESTS)
+include(cmake/Port61.cmake) # PORT-61: FlammableUpdate/FireFXList, the effects at ignition (OPENBFME_PORT61_TESTS)
+include(cmake/Port318.cmake)   # PORT-318: the AerialPathfindNoFlyZone block and the no-fly zone test of flyers (fork issue 754; OPENBFME_PORT318_TESTS)
 include(cmake/Horde2.cmake)     # OPENBFME_HORDE2_SOURCES / OPENBFME_HORDE2_TESTS (lane HORDE-2)
 include(cmake/Integ1.cmake)     # INTEG-1: StancesBehavior (appends to OPENBFME_SIM_SOURCES; OPENBFME_INTEG1_TESTS)
 include(cmake/Fx2.cmake)        # FX-2: effects in the live game (appends to OPENBFME_SIM_SOURCES; OPENBFME_FX2_SOURCES / OPENBFME_FX2_TESTS)
@@ -285,6 +295,8 @@ include(cmake/Garrison3.cmake)  # GARRISON-3: the garrison exit (OPENBFME_GARRIS
 include(cmake/Backlog1.cmake)   # BACKLOG-1: garrison / enter / exit / allied clearing from the BFME2 decomp (OPENBFME_BACKLOG1_TESTS)
 include(cmake/Combat3.cmake)    # COMBAT-3: cavalry charges and siege crews (OPENBFME_COMBAT3_TESTS)
 include(cmake/Combat4.cmake)    # COMBAT-4: shockwaves, siege crews in motion, corpses (OPENBFME_COMBAT4_TESTS)
+include(cmake/Mapcull1.cmake)    # MAPCULL-1 / SIEGEMELEE-1: the absent-slot map object cull, the melee approach's siege-tower branch (OPENBFME_MAPCULL1_TESTS)
+include(cmake/Ismobile1.cmake)   # ISMOBILE-1 / ATTACKMOVE-2: the whole Object::isMobile at its RotWK callers, the attack-move retry tail (OPENBFME_ISMOBILE1_TESTS)
 include(cmake/Flank1.cmake)     # FLANK-1: flank at fire time, crush contact, projectile contacts, miss scatter (OPENBFME_FLANK1_TESTS)
 include(cmake/Hud4.cmake)       # HUD-4: every command reachable, every hotkey (appends to OPENBFME_SIM_SOURCES; OPENBFME_HUD4_TESTS)
 include(cmake/Qa2fix.cmake)     # QA2-FIX: a player's wall span through the HUD, the lobby after a game (OPENBFME_QA2FIX_TESTS)
@@ -294,6 +306,7 @@ include(cmake/Autocast1.cmake)  # AUTOCAST-1: the ability autocast toggle and gl
 include(cmake/CampUi1Stance.cmake) # CAMPUI-1: the stance toggle's radial (OPENBFME_CAMPUI1_STANCE_SOURCES / _TESTS)
 include(cmake/Hud6.cmake)       # HUD-6: radial bubbles, side bar frame, help box (OPENBFME_HUD6_CLIENT_SOURCES / OPENBFME_HUD6_TESTS)
 include(cmake/Hover1.cmake)     # HOVER-1: every on-hover text (OPENBFME_HOVER1_CLIENT_SOURCES / OPENBFME_HOVER1_TESTS)
+include(cmake/Blobshadow1.cmake) # BLOBSHADOW-1: the SHADOW_DECAL blob shadows (client only; OPENBFME_BLOBSHADOW1_*)
 include(cmake/Hud7.cmake)       # HUD-7: a tester's HUD items (OPENBFME_HUD7_TESTS)
 include(cmake/Exit1.cmake)      # EXIT-1: the horde member update, stale MOVING (appends to OPENBFME_SIM_SOURCES; OPENBFME_EXIT1_TESTS)
 include(cmake/Decomp2.cmake)    # DECOMP-2: stops closed with the BFME2 decomp map (OPENBFME_DECOMP2_TESTS)
@@ -358,6 +371,7 @@ include(cmake/Bridge1.cmake)    # BRIDGE-1: retail bridges crossed and destroyed
 include(cmake/Siege1.cmake)     # SIEGE-1: the siege units (appends to OPENBFME_SIM_SOURCES; OPENBFME_SIEGE1_TESTS)
 include(cmake/Castlearea1.cmake) # CASTLEAREA-1: the castle area triggers (OPENBFME_CASTLEAREA1_TESTS)
 include(cmake/Weather1.cmake)   # WEATHER-1: snow, rain, darkness, lightning, the weather sound (client sources; OPENBFME_WEATHER1_TESTS)
+include(cmake/Port64.cmake)     # PORT-64: RubbleRiseUpdate, the rubble rise of a destroyed camp or castle piece (OPENBFME_PORT64_TESTS)
 include(cmake/Bldfx1.cmake)     # FEAT-BLDFX-1: the FXList nugget sinks, scorches, decals, light pulses, camera shakers (OPENBFME_BLDFX1_SOURCES / _TESTS)
 include(cmake/Decompfix1109.cmake) # DECOMPFIX-1109: FLEECHASE-1, ENTERADJUST-1, REQTHROTTLE-1 (OPENBFME_DECOMPFIX1109_TESTS)
 include(cmake/Port5.cmake)      # PORT-5: the bird's deferred ability target (OPENBFME_PORT5_TESTS)
@@ -423,6 +437,7 @@ add_library(openbfme_core STATIC
     ${OPENBFME_HUD5_CLIENT_SOURCES}
     ${OPENBFME_HUD6_CLIENT_SOURCES}
     ${OPENBFME_HOVER1_CLIENT_SOURCES}
+    ${OPENBFME_BLOBSHADOW1_CLIENT_SOURCES}
     ${OPENBFME_CAH1_SOURCES}
     ${OPENBFME_SDK0_SOURCES}
     ${OPENBFME_SDK2_SOURCES}
@@ -703,6 +718,7 @@ add_library(openbfme SHARED
     src/GodotDevice/GodotMouse.cpp
     src/GodotDevice/GodotInGameHud.cpp
     src/GodotDevice/GodotPlacementGhost.cpp # BUILD-5
+    ${OPENBFME_BLOBSHADOW1_DEVICE_SOURCES} # BLOBSHADOW-1
     src/GodotDevice/GodotPathfindView.cpp
     src/GodotDevice/GodotGameWorldPrewarm.cpp # PERF-4: client model prewarm, excluded from the sim audit
     # FX-1: FXLists and particle systems
@@ -780,6 +796,7 @@ endif()
 # ---- unit tests --------------------------------------------------------------------------
 if(OPENBFME_BUILD_TESTS)
 include(cmake/AudioFixtures.cmake)
+include(cmake/Local135.cmake)   # LOCAL-135: shared RotWK helpers (OPENBFME_LOCAL135_TESTS)
 add_executable(openbfme_tests
       tests/test_ai_attack_charge.cpp
       tests/test_damage_field_update.cpp
@@ -787,9 +804,11 @@ add_executable(openbfme_tests
       tests/test_modgap2_give_upgrade.cpp
       tests/test_ocl_update.cpp
       tests/test_detachable_rider.cpp
+      tests/test_modgap2_split.cpp
     ${OPENBFME_PORT426_TESTS}
     ${OPENBFME_PORT330_TESTS}
     tests/test_local_98.cpp
+    ${OPENBFME_PORT332_TESTS}
     ${OPENBFME_WIN1_TESTS}
     ${OPENBFME_DEP2_TESTS}
     ${OPENBFME_SMOOTH_TESTS}
@@ -807,6 +826,7 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT196_TESTS}
     ${OPENBFME_PORT242_TESTS}
     ${OPENBFME_PORT54_TESTS}
+    ${OPENBFME_PORT64_TESTS}
     ${OPENBFME_PORT4_TESTS}
     ${OPENBFME_PORT8_TESTS}
     ${OPENBFME_PORT11_TESTS}
@@ -816,6 +836,7 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT15_TESTS}
     ${OPENBFME_PORT18_TESTS}
     ${OPENBFME_PORT20_TESTS}
+    ${OPENBFME_PORT329_TESTS}
     ${OPENBFME_PORT22_TESTS}
     ${OPENBFME_PORT37_TESTS}
     ${OPENBFME_PORT24_TESTS}
@@ -829,17 +850,23 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT55_TESTS}
     ${OPENBFME_PORT62_TESTS}
     ${OPENBFME_PORT40_TESTS}
+    ${OPENBFME_PORT78_TESTS}
     ${OPENBFME_PORT46_TESTS}
+    ${OPENBFME_PORT61_TESTS}
     ${OPENBFME_PORT13_TESTS}
+    ${OPENBFME_PORT39_TESTS}
+    ${OPENBFME_PORT45_TESTS}
     ${OPENBFME_PORT9_TESTS}
     ${OPENBFME_PORT7_TESTS}
     ${OPENBFME_PORT58_TESTS}
     ${OPENBFME_PORT217_TESTS}
     ${OPENBFME_PORT101_TESTS}
+    ${OPENBFME_PORT86_TESTS}
     ${OPENBFME_PORT10_TESTS}
     ${OPENBFME_PORT17_TESTS}
     ${OPENBFME_AIMWEAPON_TESTS}
     ${OPENBFME_PORT307_TESTS}
+    ${OPENBFME_PORT318_TESTS}
     ${OPENBFME_PLAY4_TESTS}
     ${OPENBFME_MAPRESET1_TESTS}
     ${OPENBFME_APT_TESTS}
@@ -857,6 +884,7 @@ add_executable(openbfme_tests
     ${OPENBFME_SPELL_TESTS}
     ${OPENBFME_PORT43_TESTS}
     ${OPENBFME_LOCAL80_TESTS}
+    ${OPENBFME_PORT93_TESTS}
     ${OPENBFME_RENDER_TESTS}
     ${OPENBFME_SKIRMISH_AI_TESTS}
     ${OPENBFME_VIS_TESTS}
@@ -920,6 +948,8 @@ add_executable(openbfme_tests
     ${OPENBFME_COMBAT3_TESTS}
     ${OPENBFME_COMBAT4_TESTS}
     ${OPENBFME_FLANK1_TESTS}
+    ${OPENBFME_ISMOBILE1_TESTS}
+    ${OPENBFME_MAPCULL1_TESTS}
     ${OPENBFME_HUD4_TESTS}
     ${OPENBFME_QA2FIX_TESTS}
     ${OPENBFME_EXIT1_TESTS}
@@ -934,6 +964,7 @@ add_executable(openbfme_tests
     ${OPENBFME_CAMPUI1_STANCE_TESTS}
     ${OPENBFME_HUD6_TESTS}
     ${OPENBFME_HOVER1_TESTS}
+    ${OPENBFME_BLOBSHADOW1_TESTS}
     ${OPENBFME_HUD7_TESTS}
     ${OPENBFME_CAH1_TESTS}
     ${OPENBFME_SDK0_TESTS}
@@ -994,8 +1025,10 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT301_TESTS}
     ${OPENBFME_POISONED_BEHAVIOR_TESTS}
     ${OPENBFME_STORE_TELEPORT_TESTS}
+    ${OPENBFME_LOCAL135_TESTS}
     tests/test_main.cpp
     tests/test_local_105.cpp
+    tests/test_local_136.cpp
     tests/test_big_archive.cpp
     tests/test_parser_fuzz_regressions.cpp
     tests/test_archive_order.cpp
@@ -1126,6 +1159,8 @@ add_executable(openbfme_tests
     tests/test_local_12.cpp
     # lane LOCAL-63 (Isengard unpack buildings stay visible at 100% completion, issue #508 / P-129)
     tests/test_local_63.cpp
+    # lane LOCAL-75 (issue #537, P-142 & P-145: Imladris library mages & Heldenkiller* ObjectFilter)
+    tests/test_local_75.cpp
     # shared numeric facade (WEAPON-1 e75dd8c, imported unchanged: wide PC24 results, SSE binary32 ops, retail integer conversions)
     tests/test_numeric_facade.cpp
     # lane ECON-1: the economy

@@ -167,7 +167,7 @@ const FieldParse kSpecialPowerModuleFieldParse[] = {
 	{ "DistanceFromCommandCenter", INI::parseReal, nullptr, SP_OFF(m_distanceFromCommandCenter) },
 	{ nullptr, nullptr, nullptr, 0 }
 };
-// community PR fork issue 36: BFME1's InitiateSound2 row (stored, not played) (BFME1 data only, Common/BfmeGame.h); RotWK's table stays the binary's
+// community PR #36: BFME1's InitiateSound2 row (stored, not played) (BFME1 data only, Common/BfmeGame.h); RotWK's table stays the binary's
 const FieldParse kBfme1SpecialPowerModule[] = {
 	{ "InitiateSound2", parseName, nullptr, SP_OFF(m_initiateSound2) },
 	{ nullptr, nullptr, nullptr, 0 },
