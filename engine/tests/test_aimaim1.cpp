@@ -167,6 +167,14 @@ TEST_CASE("AIIdleState::onEnter zeroes FiringTracker shot count when ShouldClear
 		std::uint32_t weaponBonusConditionMask() override { return bonusMask; }
 		void setWeaponBonusConditionMask(std::uint32_t mask) override { bonusMask = mask; }
 		void reloadAllWeapons() override {}
+		void clearAndSetFireConditions(unsigned, unsigned) override {}
+		bool victimHordeID(unsigned, unsigned &hordeID) override
+		{
+			hordeID = 0;
+			return false;
+		}
+		void postSpeedUpVoice() override {}
+		void setWakeFrame(std::uint32_t) override {}
 	};
 
 	combattest::CombatWorld w;
