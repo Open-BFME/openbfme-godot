@@ -176,16 +176,23 @@ struct ReplenishWorld : FXInstall, CombatWorld
 		}
 		return n;
 	}
+	// the stop is pinned whole: a changed or shortened explanation fails here, a second S-7640 line too
 	bool stopNoted()
 	{
+		static const char kExpected[] = "[S-7640] ReplenishUnitsBehavior (RW 0x887616) searches for an enemy near; the visibility filter RW 0x660D71 is "
+										"EmotionModules::visibleToScans (S-1022's reading of RW 0x694CCC) and the Object + 0x458 bit 3 filter RW 0xC0F374 is left out (never set)";
+		int lines = 0;
+		bool exact = false;
 		for (const std::string &line : logic->report().stops)
 		{
-			if (line.rfind("[S-7640] ReplenishUnitsBehavior", 0) == 0)
+			if (line.rfind("[S-7640]", 0) == 0)
 			{
-				return true;
+				++lines;
+				exact = exact || line == kExpected;
 			}
 		}
-		return false;
+		CHECK(lines == (exact ? 1 : 0));
+		return exact;
 	}
 };
 } // namespace
