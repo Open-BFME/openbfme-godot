@@ -964,7 +964,14 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 	// infantry, cavalry or a faction structure, RW 0x8C4294 .. 0x8C42F5, moves who the AIs treat as their attacker; #527 and #389 keep it): seed 7 is open at
 	// 9000 (the Men's defeat at 7083 before; at 9000 the Men hold 5 structures and 3 units, Mordor 36 structures and 21 units), seeds 2 (4431) and 1234
 	// (8724) keep theirs. Engine pins, not retail values.
-	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, 0, 4431 }, Game{ "FactionMen", "FactionMordor", 7u, -1, -1 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 8724 } })
+	// pin: merge queue q74 (measured once on the merged tree and at each merge point; #395's area damage shape, RW 0x90DF35 .. 0x90DF77, a 3D sphere or the
+	// geometry overlap instead of the 2D circle, changes who a splash hits; #391 .. #394 keep the games): seed 1234 is open at 9000 (Mordor's defeat at 8724
+	// before), seeds 2 (4431) and 7 (open) keep theirs. Engine pins, not retail values.
+	// pin: merge queue q76 (measured once on the merged tree and at each merge point; ATTACKMOVE-2's attack-move retry tail, RW 0x755798: a march whose move
+	// ends 80 or more from its path goal retries 5 times with 15-frame pauses, then the attack-move ends, moves the AIs' marches): seed 2 ends with Mordor's
+	// defeat at 7155 (4431) with a new table from the first window on; seeds 7 (open) and 1234 (open) keep theirs. ISMOBILE-1 alone ended seed 7 or 1234 at
+	// 8938; with ATTACKMOVE-2 on top it is open again. #413 #414 #417 #421 #412 #410 keep the games. Engine pins, not retail values.
+	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, 0, 7155 }, Game{ "FactionMen", "FactionMordor", 7u, -1, -1 }, Game{ "FactionMordor", "FactionMen", 1234u, -1, -1 } })
 	{
 		INFO(g.a << " vs " << g.b << " seed " << g.seed);
 		VersusRun run;
@@ -1032,11 +1039,15 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 			// pin: merge queue q64 (measured once on the merged tree and at each merge point: #334's builders turn to face the site before they build or repair, RW 0x88DD3E / 0x88DA7A, so every AI build starts a few frames later and the AI game moves; #341 keeps it, FIRINGTRACKER-1 alone keeps its own lane values): a new table from the first window on, both sides attack all game; the game ends with Mordor's defeat at 8960 (the same loser)
 			// pin: merge queue q65 (measured once on the merged tree; see above): the table is unchanged up to the 3000 window; the game ends with Mordor's defeat at 6905
 			// pin: merge queue q66 (measured once on the merged tree and at each merge point; see above): a new table from the first window on; the game ends with Mordor's defeat at 4431
+			// pin: merge queue q76 (measured once on the merged tree and at each merge point; see above): a new table from the first window on; the game ends with Mordor's defeat at 7155
 			CHECK(run.progress ==
-		"frame 1000: [0 attacks 2 built 91u/8s destroyed 27u/1s] [1 attacks 1 built 76u/8s destroyed 24u/1s]\n"
-		"frame 2000: [0 attacks 4 built 279u/10s destroyed 114u/1s] [1 attacks 2 built 182u/10s destroyed 258u/4s]\n"
-		"frame 3000: [0 attacks 6 built 442u/13s destroyed 218u/1s] [1 attacks 4 built 307u/12s destroyed 368u/8s]\n"
-		"frame 4000: [0 attacks 6 built 544u/16s destroyed 340u/1s] [1 attacks 5 built 439u/14s destroyed 531u/10s]\n");
+		"frame 1000: [0 attacks 0 built 91u/8s destroyed 23u/2s] [1 attacks 1 built 76u/7s destroyed 23u/1s]\n"
+		"frame 2000: [0 attacks 1 built 260u/10s destroyed 133u/2s] [1 attacks 1 built 202u/10s destroyed 224u/3s]\n"
+		"frame 3000: [0 attacks 3 built 371u/13s destroyed 199u/3s] [1 attacks 3 built 272u/13s destroyed 308u/7s]\n"
+		"frame 4000: [0 attacks 3 built 477u/14s destroyed 266u/3s] [1 attacks 4 built 356u/17s destroyed 465u/8s]\n"
+		"frame 5000: [0 attacks 6 built 543u/16s destroyed 354u/3s] [1 attacks 6 built 466u/19s destroyed 503u/10s]\n"
+		"frame 6000: [0 attacks 9 built 679u/16s destroyed 472u/4s] [1 attacks 9 built 564u/23s destroyed 607u/13s]\n"
+		"frame 7000: [0 attacks 10 built 681u/17s destroyed 576u/4s] [1 attacks 9 built 662u/24s destroyed 672u/18s]\n");
 		}
 	}
 }
