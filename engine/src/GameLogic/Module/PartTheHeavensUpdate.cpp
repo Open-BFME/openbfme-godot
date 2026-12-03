@@ -157,10 +157,20 @@ void PartTheHeavensUpdate::loadPostProcess()
 	createEmitter();
 }
 
+// Version 2 is the port's block. Version 1 is the pre-port UnportedUpdateModule shell (UpdateModule::xfer + uint32_t m_calls):
+// reads/drops the call count and resets m_startFrame to 0.
 void PartTheHeavensUpdate::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
 	xferUpdateModule(x);
+	if (v.current < 2)
+	{
+		std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
+		x.xferUnsignedInt(&legacyCalls);
+		m_startFrame = 0u;
+		return;
+	}
 	x.xferUnsignedInt(&m_startFrame);
 }
 

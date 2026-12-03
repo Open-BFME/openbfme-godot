@@ -777,7 +777,9 @@ TEST_CASE("fbsim1 retail: a right press on a CANCELABLE upgrade bubble cancels t
 	const ControlBarRadialMenu::Button moat = find("Command_PurchaseUpgradeMordorFortressLavaMoat");
 	REQUIRE(moat.slot >= 0); // tolerance: found on the ring (-1 = absent)
 	REQUIRE(moat.source.button->hasOption(COMMAND_OPTION_CANCELABLE)); // retail commandbutton.ini: Options = CANCELABLE
-	const UpgradeTemplate *u = TheUpgradeCenter->findUpgrade(moat.source.button->m_upgradeName);
+	// the game's world's own upgrade: TheUpgradeCenter is the thread's last world context, which after another file's world (StartTestUtil's, for
+	// one) is not this game's, and isUpgradeInQueue compares the template pointer
+	const UpgradeTemplate *u = s.world->upgrades().findUpgrade(moat.source.button->m_upgradeName);
 	REQUIRE(u != nullptr);
 	ProductionUpdateInterface *pu = citadel->getProductionUpdate();
 	REQUIRE(pu != nullptr);
@@ -941,7 +943,7 @@ TEST_CASE("hud6 recovered upgrade selection help retail")
 	CHECK(compose().description == u"Custom conflict");
 	selection.push_back(fighter->getID());
 	CHECK(compose().description.empty());
-	const UpgradeTemplate *upgrade = TheUpgradeCenter->findUpgrade(command.m_upgradeName);
+	const UpgradeTemplate *upgrade = h.rig.sh.world->upgrades().findUpgrade(command.m_upgradeName); // the game's world's (see the fbsim1 case)
 	REQUIRE(upgrade);
 	fighter->giveUpgrade(upgrade);
 	selection = { fighter->getID() };
@@ -1276,7 +1278,7 @@ TEST_CASE("hud6 module offered template retail")
 	REQUIRE(data);
 	REQUIRE_FALSE(data->m_unitName.empty());
 	CHECK(module->getUnitName() == data->m_unitName);
-	CHECK(module->isUnported()); // automatic spawning is a separate S-140 gap
+	CHECK_FALSE(module->isUnported()); // the update RW 0x8BC9B0 is ported (test_spawn_unit_behavior.cpp)
 	const ThingTemplate *offered = s.world->things().findTemplate(data->m_unitName);
 	REQUIRE(offered);
 	producer->setCommandSetOverride("Hud6S207MissingCommandSet");
