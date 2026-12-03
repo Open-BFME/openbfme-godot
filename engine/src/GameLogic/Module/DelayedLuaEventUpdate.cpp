@@ -137,7 +137,7 @@ void DelayedLuaEventUpdate::xfer(Xfer &x)
 		m_includeAllies = false;
 		m_includeEnemies = false;
 		m_event = 0u;
-		m_events = DelayedLuaEventList{};
+		m_events = {};
 		return;
 	}
 	x.xferReal(&m_range);
