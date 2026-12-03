@@ -42,6 +42,7 @@
 class GameLogic;
 class GameMessage;
 class Object;
+class SpecialPowerTemplate;
 class ThingTemplate;
 
 typedef SoundSelectors::RandomState SoundSelectorRandomState;
@@ -82,7 +83,10 @@ public:
 	// RotWK's client voice events: message types above the network range that only the voice picker switches on (RW 0x8DEDBB's switch)
 	enum VoiceEvent
 	{
-		VOICE_EVENT_CREATED = 0x7DA,        ///< VoiceCreatedFrom<producer template>, else VoiceCreated
+		VOICE_EVENT_CREATED = 0x7DA,                   ///< VoiceCreatedFrom<producer template>, else VoiceCreated
+		VOICE_EVENT_DESPERATE_ATTACK = 0x7DB,          ///< RW 0x8DF9D2: VoiceDesperateAttack
+		VOICE_EVENT_RAPID_FIRE = 0x7DC,                ///< RW 0x8DF9AD: VoiceRapidFire
+		VOICE_EVENT_CAPTURE_BUILDING_COMPLETE = 0x7DD, ///< RW 0x8DF97F: VoiceCaptureBuildingComplete
 		VOICE_EVENT_TASK_COMPLETE = 0x7DE,
 		VOICE_EVENT_DEFECT = 0x7DF,
 		VOICE_EVENT_FEAR = 0x7E0,
@@ -91,7 +95,8 @@ public:
 		VOICE_EVENT_ENTER_STATE_ATTACK = 0x7E6,
 		VOICE_EVENT_ENTER_STATE_MOVE = 0x7E7,
 		VOICE_EVENT_ENTER_STATE_ATTACKMOVE = 0x7E8,
-		VOICE_EVENT_BLOODTHIRSTY = 0x7E9
+		VOICE_EVENT_BLOODTHIRSTY = 0x7E9,
+		VOICE_EVENT_ENTER_STATE_SPECIAL_POWER = 0x7EC, ///< RW 0x8DFCE1: UnitSpecificSoundToUseAsEnterStateInitiateIntendToDoVoice
 	};
 
 	// one voice slot: RW's {Eva event id, audio event}
@@ -110,6 +115,7 @@ public:
 		Coord3D position;
 		bool air = false;
 		ObjectID producer = INVALID_ID; ///< VOICE_EVENT_CREATED / FULLY_CREATED: the object that made the unit
+		const SpecialPowerTemplate *powerTemplate = nullptr; ///< RW info + 0x10: special power template
 	};
 
 	// The client services (the device layer implements them). playSound: the audio event attached to the object (AudioApi::playSoundForObject); reportEva:

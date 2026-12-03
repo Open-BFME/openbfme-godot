@@ -62,10 +62,21 @@ void AnnounceBirthAndDeathBehavior::crc(StateHasher &h) const
 }
 
 // RW 0x8BD56C / BFME2 0x8851E3
+// Version 2 is the port's block. Version 1 is the pre-port UnportedBehaviorModule shell (BehaviorModule::xfer alone):
+// loads with defaults so saves made before this PR still load.
 void AnnounceBirthAndDeathBehavior::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
 	xferBehaviorModule(x);
+	if (v.current < 2)
+	{
+		m_needToRunOnBuildComplete = false;
+		m_birthAnnouncements = 0;
+		m_deathAnnouncements = 0;
+		m_lastNotificationType.clear();
+		return;
+	}
 	x.xferBool(&m_needToRunOnBuildComplete);
 	x.xferInt(&m_birthAnnouncements);
 	SnapshotXfer::checkRange(m_birthAnnouncements, 0, 0x7FFFFFFF, "AnnounceBirthAndDeathBehavior m_birthAnnouncements");
