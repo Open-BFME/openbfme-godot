@@ -5,6 +5,7 @@
 #include "Common/INI.h"
 #include "Common/Thing/ModuleFactory.h"
 #include "Common/Xfer.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectFilterMatch.h"

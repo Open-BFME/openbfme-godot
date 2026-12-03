@@ -143,9 +143,11 @@ TEST_CASE("CivilianSpawn xfer legacy v1: loads real UnportedBehaviorModule / Unp
 	combattest::CombatWorld world;
 	const std::string err = world.w.load(kCivilianIni, INI_LOAD_OVERWRITE, "civ_v1.ini");
 	REQUIRE_MESSAGE(err.empty(), err);
+	Object *house = world.unit("TestCivilianHouse", 'A', 100.0f, 100.0f);
 	Object *dest = world.unit("TestCivilianDestination", 'A', 200.0f, 100.0f);
+	REQUIRE(house != nullptr);
 	REQUIRE(dest != nullptr);
-	auto *csu = dynamic_cast<CivilianSpawnUpdate *>(dest->findModule("CivilianSpawnUpdate"));
+	auto *csu = dynamic_cast<CivilianSpawnUpdate *>(house->findModule("CivilianSpawnUpdate"));
 	auto *csc = dynamic_cast<CivilianSpawnCollide *>(dest->findModule("CivilianSpawnCollide"));
 	REQUIRE(csu != nullptr);
 	REQUIRE(csc != nullptr);
