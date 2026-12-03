@@ -122,11 +122,24 @@ UpdateSleepTime DelayedLuaEventUpdate::update()
 	return UPDATE_SLEEP_NONE;
 }
 
+// Version 2 is the port's block (RW 0x8AC4E0). Version 1 is the pre-port UnportedUpdateModule shell
+// (UpdateModule::xfer + uint32_t m_calls): reads/drops the call count and resets fields to constructor defaults.
 void DelayedLuaEventUpdate::xfer(Xfer &x)
 {
-	// RW 0x8AC4E0: m_range (float), m_f74 (bool), m_f75 (bool), m_event (4 raw bytes), m_events (the DelayedLuaEventList xfer).
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
 	xferUpdateModule(x);
+	if (v.current < 2)
+	{
+		std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
+		x.xferUnsignedInt(&legacyCalls);
+		m_range = 0.0f;
+		m_includeAllies = false;
+		m_includeEnemies = false;
+		m_event = 0u;
+		m_events = DelayedLuaEventList{};
+		return;
+	}
 	x.xferReal(&m_range);
 	x.xferBool(&m_includeAllies);
 	x.xferBool(&m_includeEnemies);
