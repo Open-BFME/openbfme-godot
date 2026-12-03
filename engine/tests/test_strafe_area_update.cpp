@@ -1,6 +1,8 @@
 // OpenBFME. GPL-3.0.
 // StrafeAreaUpdate tests (both editions; RW 0x007A8368 / 0x008A3950, BFME2 0x0089F9F0).
 #include "doctest.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "CombatTestUtil.h"
 #include "Common/StateHash.h"
 #include "Common/XferLoad.h"
@@ -77,4 +79,33 @@ TEST_CASE("modgap2 StrafeAreaUpdate: initiateStrafe, approach->strafe transition
 		strafe->crc(h2);
 		CHECK(h1.value() == h2.value());
 	}
+}
+
+TEST_CASE("StrafeAreaUpdate xfer legacy v1: loads a real UnportedUpdateModule payload and rejects v5")
+{
+	combattest::CombatWorld w(kStrafeIni);
+	Object *dragon = w.unit("TestStrafeDragon", 'A', 100.0f, 100.0f);
+	REQUIRE(dragon != nullptr);
+	auto *strafe = dynamic_cast<StrafeAreaUpdate *>(dragon->findModule("StrafeAreaUpdate"));
+	REQUIRE(strafe != nullptr);
+
+	UnportedUpdateModule legacy(dragon, nullptr, MODULEINTERFACE_UPDATE);
+	legacy.update();
+	XferSave v1Save;
+	legacy.xfer(v1Save);
+	REQUIRE(!v1Save.data().empty());
+	CHECK(v1Save.data().front() == 1);
+
+	XferLoad v1Load(v1Save.data());
+	strafe->xfer(v1Load);
+	CHECK(v1Load.atEnd());
+
+	XferSave v4Save;
+	strafe->xfer(v4Save);
+	std::vector<std::uint8_t> future = v4Save.data();
+	REQUIRE(!future.empty());
+	CHECK(future.front() == 4);
+	future.front() = 5;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(strafe->xfer(bad), XferException);
 }

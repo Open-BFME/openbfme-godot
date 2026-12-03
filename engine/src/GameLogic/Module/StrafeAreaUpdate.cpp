@@ -219,11 +219,25 @@ UpdateSleepTime StrafeAreaUpdate::update()
 }
 
 // RW 0x007A814E (slot 3): versions 1..4, UpdateModule::xfer (RW 0x00850C60), m_strafeTarget (+0x20), m_strafeStart (+0x2C), m_sweepPhase (+0x38), m_state (+0x3C), m_started (+0x40), m_nextFireFrame (+0x44).
+// Version 4 is the port's block. Version 1 is the pre-port UnportedUpdateModule shell (UpdateModule::xfer + uint32_t m_calls):
+// reads/drops the call count and resets strafe state to defaults.
 void StrafeAreaUpdate::xfer(Xfer &x)
 {
 	XferVersion v{ 1, 4 };
 	x.xferVersion(v);
 	xferUpdateModule(x);
+	if (v.current < 2)
+	{
+		std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
+		x.xferUnsignedInt(&legacyCalls);
+		m_strafeTarget = Coord3D{};
+		m_strafeStart = Coord3D{};
+		m_sweepPhase = 0.0f;
+		m_state = 0;
+		m_started = false;
+		m_nextFireFrame = 0u;
+		return;
+	}
 
 	if (v.current >= 2)
 	{

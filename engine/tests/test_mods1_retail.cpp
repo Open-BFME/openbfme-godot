@@ -175,6 +175,20 @@ CorpusMount mountCorpusEntry(const fs::path &p)
 	}
 	c.installMod = !installs.empty();
 	c.report.ok = true;
+	// lane MODS-3 (#409): the game turns on the stack's binary profiles before it mounts the install folders (GodotRetailFileSystem), so the archives a
+	// profile leaves out (ModEngineFeatures::leftOutArchives, e.g. Patch 2.02 9.8.6's apt/Options.big) are left out of this mount as well. A failed
+	// activation is checked where the entry is used (the corpus test's CHECK); the profiles are reset here, that test turns them on again
+	{
+		std::string engineError;
+		if (ModEngineFeatures::activate(c.engineMd5s, &engineError))
+		{
+			for (const ModEngineFeatures::LeftOutArchive &l : ModEngineFeatures::leftOutArchives())
+			{
+				options.leftOut.emplace_back(l.path, l.why);
+			}
+		}
+		ModEngineFeatures::reset();
+	}
 	if (c.installMod)
 	{
 		auto merged = std::make_unique<Win32BIGFileSystem>();
