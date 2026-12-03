@@ -1,6 +1,8 @@
 // OpenBFME. GPL-3.0.
 // EntEnragedUpdate tests (both editions; RW 0x8B6866 / 0x8B697C / 0x8B66CE).
 #include "doctest.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "CombatTestUtil.h"
 #include "Common/StateHash.h"
 #include "Common/XferLoad.h"
@@ -117,4 +119,37 @@ TEST_CASE("modgap1 EntEnragedUpdate: hated enemy building, low health, dead frie
 		w.frames(2);
 		CHECK(forced->enraged());
 	}
+}
+
+TEST_CASE("EntEnragedUpdate xfer legacy v1: loads a real UnportedUpdateModule payload and rejects v3")
+{
+	CombatWorld w(kEntObjects.c_str());
+	Object *ent = w.unit("Ent", 'A', 400, 400);
+	REQUIRE(ent != nullptr);
+	EntEnragedUpdate *rage = entOf(ent);
+	REQUIRE(rage != nullptr);
+	rage->setForced(true, false);
+	w.frames(2);
+	REQUIRE(rage->enraged());
+
+	UnportedUpdateModule legacy(ent, nullptr, MODULEINTERFACE_UPDATE);
+	legacy.update();
+	XferSave v1Save;
+	legacy.xfer(v1Save);
+	REQUIRE(!v1Save.data().empty());
+	CHECK(v1Save.data().front() == 1);
+
+	XferLoad v1Load(v1Save.data());
+	rage->xfer(v1Load);
+	CHECK(v1Load.atEnd());
+	CHECK_FALSE(rage->enraged());
+
+	XferSave v2Save;
+	rage->xfer(v2Save);
+	std::vector<std::uint8_t> future = v2Save.data();
+	REQUIRE(!future.empty());
+	CHECK(future.front() == 2);
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(rage->xfer(bad), XferException);
 }
