@@ -26,6 +26,8 @@
 #include "Libraries/WWVegas/WW3D2/w3dstops.h"
 #include "Libraries/WWVegas/WW3D2/w3dsort.h"
 
+#include <cstdint>
+
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/variant/color.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
@@ -161,10 +163,24 @@ public:
 	Dictionary get_occlusion_pass_counts() const;
 	// Presentation only. Shadow-only batches share the posed mesh and palette, but contain only eligible instances.
 	void set_instance_cast_shadow(int64_t instance, bool enabled);
+	// lane MAPCAST-1: 0 none, 1 casts whenever shadow maps are drawn (the volume shadows' substitute, ShadowLOD Medium and up), 2 casts only while
+	// retail's own shadow map is on (ShadowLOD High / UltraHigh, set_retail_shadow_mapping): RotWK's map draws every visible object (ObjectShadow.h)
+	void set_instance_shadow_caster(int64_t instance, int kind);
 	// Set before adding models. UI / standalone model viewers default to no shadow reception.
 	void set_shadow_receiving(bool enabled) { ShadowReceiving = enabled; }
 	// Engine-wide, set with the w3d_shadow global (object_shadows.gd): while no shadow map is drawn, casters are pose-culled like any instance.
 	static void set_shadow_maps_enabled(bool enabled) { ShadowMapsEnabled = enabled; }
+	// lane MAPCAST-1: retail's shadow mapping (GlobalData + 0x62, ShadowLOD High / UltraHigh): the kind-2 casters join the shadow batches. A change makes
+	// every instancer pack its shadow batches again on its next frame (an instancer without automatic updates too)
+	static void set_retail_shadow_mapping(bool enabled)
+	{
+		if (RetailShadowMapping != enabled)
+		{
+			RetailShadowMapping = enabled;
+			++ShadowMappingEpoch;
+		}
+	}
+	static bool get_retail_shadow_mapping() { return RetailShadowMapping; }
 	// lane PROJ-2: the drawable's opacity (RW Drawable +0xB0, the fade of DrawableFade): multiplies every pivot's fade of the instance; 0 draws nothing
 	void set_instance_opacity(int64_t instance, double opacity);
 	// A scene that needs no per-frame work (every instance static) turns the automatic update off and calls update_now() itself after
@@ -216,6 +232,9 @@ public:
 	// lane UI-2 (C++ only): the posed transform of a pivot in W3D model space as of the last update (call update_now() after posing); the camera bone
 	// of an Apt View3D viewer. False for an unknown instance or pivot.
 	bool get_bone_transform_native(int64_t instance, int bone, ::Matrix3D &out) const;
+	// lane VIEW3DFADE-1 (C++ only): the largest fade (pivot fade times the drawable's opacity) of the instance's visible draw items in the current pose:
+	// 0 when no sub object is drawn. An Apt View3D viewer whose model is below 1/64 everywhere skips its two renders (AptView3DViewers::pose)
+	float get_instance_max_fade_native(int64_t instance) const;
 	// lane UI-2 (C++ only): a pivot of a model's hierarchy by name (case-insensitive); -1 when absent
 	int get_bone_index_native(int64_t model, const std::string &name) const;
 	// { instances, models, draw_items, multimeshes, palette_texels, shaders, textures, pose_ms, upload_ms, mapper_ms, visible_instances }
@@ -326,6 +345,7 @@ private:
 		bool Occluder = false;                // lane OCCLUDE-1: set_instance_occlusion (INSTANCE_CUSTOM.w += W3D_OCCLUSION_OCCLUDER_BIT)
 		int OcclusionSlot = 0;                // lane OCCLUDE-1: (INSTANCE_CUSTOM.w += slot << W3D_OCCLUSION_SLOT_SHIFT)
 		bool CastShadow = false;
+		bool CastShadowMapped = false;        // lane MAPCAST-1: casts only while RetailShadowMapping (set_instance_shadow_caster kind 2)
 		std::vector<std::uint8_t> HiddenSubs; // by sub object index; empty = none hidden (set_instance_hidden_subobjects)
 		bool Removed = false;                 // remove_instance: skipped by the pose and buffer passes
 		float Opacity = 1.0f;                 // set_instance_opacity (lane PROJ-2)
@@ -389,6 +409,10 @@ private:
 	std::vector<Instance> Instances;
 	bool ShadowReceiving = false;
 	static inline bool ShadowMapsEnabled = false;
+	static inline bool RetailShadowMapping = false; // lane MAPCAST-1
+	static inline int ShadowMappingEpoch = 0;       // lane MAPCAST-1: bumped by set_retail_shadow_mapping
+	int SeenMappingEpoch = 0;                       // lane MAPCAST-1: the epoch this instancer's shadow batches were packed for
+	bool casts_shadow(const Instance &inst) const { return inst.CastShadow || (inst.CastShadowMapped && RetailShadowMapping); }
 	std::vector<Ref<ShaderMaterial>> AllMaterials;
 	std::vector<W3DMapperBinding> Mappers;
 
@@ -477,11 +501,17 @@ private:
 	std::vector<int> PackScratch;
 	int PoseCulled = 0;                          // instances whose pose the last update left pending (outside the frustum)
 	bool PoseSharing = true;                     // lane PERF-HD: set_pose_sharing
+	bool FadeWarmupActive = false;               // S-029: the last write's warm-up state, to repack when it ends
 	int PoseShared = 0;                          // lane PERF-HD: instances drawn with another's pose in the last update
 	std::vector<size_t> ShareScratch;            // lane PERF-HD: per-frame scratch of the sharing candidates
 	std::vector<size_t> MemberScratch;           // lane PERF-HD: the instances drawn with another's pose this frame
 	// lane PERF-HD: the instance whose pose (and palette block) `inst` is drawn with
 	const Instance &pose_source(const Instance &inst) const { return inst.ShareLeader >= 0 ? Instances[(size_t)inst.ShareLeader] : inst; }
 };
+
+// S-029 (1) warm-up: the first milliseconds of a game keep opaque pivot fades at 1 instead of the W3D screen-door
+// dither (the dither's black pixels are conspicuous on snowy maps until the first frame settles). The duration is
+// counted on Godot's engine clock, the same clock `fade_warmup_active()` reads.
+void W3D_Set_Fade_Warmup(uint64_t durationMs);
 
 } // namespace godot

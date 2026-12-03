@@ -153,11 +153,28 @@ void ProjectileStreamUpdate::getAllPoints(Coord3D *points, int *count) const
 	}
 }
 
+// Version 2 is the port's block (projectile ring + owner + target). Version 1 is the pre-port UnportedUpdateModule shell
+// (UpdateModule::xfer + uint32_t m_calls): reads/drops the call count and resets the stream ring to empty.
 void ProjectileStreamUpdate::xfer(Xfer &x)
 {
 	XferVersion v{ 1, 2 };
 	x.xferVersion(v);
 	xferUpdateModule(x);
+	if (v.current < 2)
+	{
+		std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
+		x.xferUnsignedInt(&legacyCalls);
+		for (int i = 0; i < MAX_PROJECTILE_STREAM; ++i)
+		{
+			m_projectileIDs[i] = INVALID_ID;
+		}
+		m_nextFreeIndex = 0;
+		m_firstValidIndex = 0;
+		m_owningObject = INVALID_ID;
+		m_targetObject = INVALID_ID;
+		m_targetPosition = Coord3D{};
+		return;
+	}
 
 	for (int i = 0; i < MAX_PROJECTILE_STREAM; ++i)
 	{
@@ -168,12 +185,8 @@ void ProjectileStreamUpdate::xfer(Xfer &x)
 	x.xferInt(&m_firstValidIndex);
 	SnapshotXfer::checkRange(m_firstValidIndex, 0, MAX_PROJECTILE_STREAM - 1, "ProjectileStreamUpdate m_firstValidIndex");
 	x.xferObjectID(&m_owningObject);
-
-	if (v.current >= 2)
-	{
-		x.xferObjectID(&m_targetObject);
-		SnapshotXfer::coord3D(x, m_targetPosition);
-	}
+	x.xferObjectID(&m_targetObject);
+	SnapshotXfer::coord3D(x, m_targetPosition);
 }
 
 void ProjectileStreamUpdate::crc(StateHasher &hasher) const
