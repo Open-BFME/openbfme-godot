@@ -44,6 +44,10 @@
 #include <vector>
 
 struct MapCacheEntry;
+class ArchiveFileSystem;
+
+// The edition policy shared by the skirmish score screen and Profile Stats.
+bool supportsSkirmishRankPoints(const ArchiveFileSystem *fileSystem);
 
 class RealTimeStatsPreferences
 {
@@ -64,6 +68,8 @@ public:
 	const OptionPreferences &values() const { return m_file; }
 	// lane RANKICON-1: UserPreferences RW 0x93C1F9 (BFME2 0x9358C3, decomp UserPreferences::rva005358C3): getInt(<army> + "Points", 0)
 	int armyPoints(const std::string &army) const { return getInt(army + "Points", 0); }
+	// Prefer the stable Side key. Older profiles can hold points under the displayed army name.
+	int factionPoints(const std::string &side, const std::string &legacyName = {}) const;
 
 	// the map name of the counters for a map cache key (retail spelling: '\' separators)
 	static std::string statsMapName(const std::string &cacheKey);
@@ -111,6 +117,8 @@ struct SkirmishHonorsGame
 	std::string mapKey;   ///< the map cache key
 	int mapPlayers = -1;  ///< RW 0x803C52: the map's player count, -1 not in the cache
 
+	static SkirmishHonorsGame fromStart(const SkirmishGameInfo &game, int localSlot, int mapPlayers);
+
 	bool occupied(int i) const { return slots[(size_t)i].state >= 2 && slots[(size_t)i].state <= 6; }
 	bool isAI(int i) const { return slots[(size_t)i].state >= 2 && slots[(size_t)i].state <= 5; }
 	// GameInfo::isSandbox (decomp GameSlotApparent.cpp, BFME2 0x7FF3E3)
@@ -122,4 +130,4 @@ struct SkirmishHonorsGame
 // RW 0x9CE8F3's honors part for the local player's game: false when nothing is recorded (sandbox, not an allied victory, an AI ally, no AI opponent);
 // `*what` names the record (the difficulty and value) or why there is none
 bool recordSkirmishHonors(RealTimeStatsPreferences &stats, const SkirmishHonorsGame &game, bool localAlliedVictory, std::string *what,
-	const std::string &rotwkArmy = {});
+	const std::string &rotwkArmy = {}, const std::string &legacyArmyName = {});

@@ -2,7 +2,6 @@
 // See GameClient/GUI/AptScreens/AptSkirmish.h.
 
 #include "Common/BfmeGame.h"
-#include "Common/GameEdition.h"
 #include "GameClient/GUI/AptScreens/AptSkirmish.h"
 #include "GameClient/GUI/Skirmish/LivingWorldSetupText.h" // lane WOTR-2
 
@@ -322,7 +321,7 @@ void AptSkirmish::registerProfileCommands()
 		// this installation recorded (GameClient/GameRecords.h) and, for RotWK skirmishes, the current profile's real-time ranks.
 		if (!m_lan && !m_statsPage)
 		{
-			const bool showRanks = !m_strategic && m_env.fileSystem && !isBfme1Data(*m_env.fileSystem) && !isBfme2Data(*m_env.fileSystem);
+			const bool showRanks = !m_strategic && supportsSkirmishRankPoints(m_env.fileSystem);
 			m_statsPage = std::make_unique<AptStats>(windows(), m_env, AptStats::Host::Skirmish, ownerWindow(), showRanks);
 			m_statsPage->setLevel(level());
 			m_statsPage->setMapNames([this](const std::string &key) {
@@ -3296,20 +3295,10 @@ bool AptSkirmish::startGame()
 	{
 		SkirmishHonorsGame &h = *m_env.skirmishHonors;
 		h = SkirmishHonorsGame();
-		if ((setupFlags() & 1) && !message.game.cheatModeOn()) // lane CHEAT-1: a Cheat Mode game earns no battle honors
+		if (setupFlags() & 1)
 		{
-			h.valid = true;
-			for (int i = 0; i < MAX_SLOTS; ++i)
-			{
-				h.slots[(size_t)i].state = (int)message.game.slots[i].state;
-				h.slots[(size_t)i].team = message.game.slots[i].teamNumber;
-			}
-			h.localSlot = m_setup->localSlot();
-			h.mapKey = message.game.mapName;
-			for (const MapCacheEntry &m : m_setup->source().maps())
-			{
-				h.mapPlayers = m.name == h.mapKey ? m.numPlayers : h.mapPlayers; // GameInfo RW 0x803C52: the cache's player count, -1 not there
-			}
+			const MapCacheEntry *map = m_setup->findMap(message.game.mapName);
+			h = SkirmishHonorsGame::fromStart(message.game, m_setup->localSlot(), map ? map->numPlayers : -1);
 		}
 	}
 	m_env.newGame->queueNewGame(message);

@@ -131,7 +131,7 @@ LoadScreenInfo makeLoadScreenInfo(const SkirmishGameInfo &game, const SkirmishSe
 					// The victory writer uses the template's stable Side. Use the existing
 					// display-name lookup for older profiles without a Side key.
 					const std::string &side = setup.factions()[(size_t)slot.playerTemplate].side;
-					c.rankPoints = realTimeStats.getInt(side + "Points", realTimeStats.armyPoints(army));
+				c.rankPoints = realTimeStats.factionPoints(side, army);
 				}
 			}
 			c.levelImage = rankIconFor(slot, c.armyName, rankTable, c.rankPoints, imageExists, (int)setup.factions().size());

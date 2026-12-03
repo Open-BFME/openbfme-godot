@@ -104,6 +104,7 @@ AptStats::AptStats(WindowManager &windows, ShellEnvironment &environment, Host h
 			if (f.playableSide && !f.isObserver)
 			{
 				m_cardTemplates.push_back(f.templateName);
+				m_cardSides.push_back(f.side);
 			}
 		}
 	}
@@ -289,19 +290,21 @@ void AptStats::fillCards()
 	// RW 0x9F02C6: the names and pictures of the eight sides; BFME2 0x5DD48C: the rank lines.
 	for (int i = 0; i < kSides; ++i)
 	{
-		const std::string side = kSideTable[i];
-		m_windows.setAptText("Stats:FactionName_" + std::to_string(i), OnlineLobbyClient::utf16ToUtf8(text("SIDE:" + side)));
+		const bool rankCard = m_showSkirmishRanks && i < kCards && (size_t)i < m_cardSides.size();
+		const std::string side = rankCard ? m_cardSides[(size_t)i] : kSideTable[i];
+		const std::u16string name = rankCard ? factionName(m_cardTemplates[(size_t)i]) : text("SIDE:" + side);
+		m_windows.setAptText("Stats:FactionName_" + std::to_string(i), OnlineLobbyClient::utf16ToUtf8(name));
 		m_windows.setAptImage("Stats:FactionIcon_" + std::to_string(i), "AptIcon" + side);
 		m_windows.setAptImage("Stats:FactionImage_" + std::to_string(i), "Apt" + side + "Image");
 		if (m_showSkirmishRanks)
 		{
 			std::string line;
 			m_rankProgress[i] = 0;
-			if (readRanks)
+			if (rankCard && readRanks)
 			{
 				constexpr auto table = RankPointTable::LocalRealTime;
 				constexpr int maxLevel = 10;
-				const int points = std::max(0, stats.armyPoints(side));
+				const int points = std::max(0, stats.factionPoints(side, rankArmyAscii(name)));
 				const int level = rankLevelForPoints(table, points);
 				line = "Lv " + std::to_string(level) + " - " + std::to_string(points);
 				if (level < maxLevel)
@@ -316,7 +319,7 @@ void AptStats::fillCards()
 				}
 				line += " pts";
 			}
-			else if (!error.empty())
+			else if (rankCard && !error.empty())
 			{
 				line = "Points unavailable";
 			}

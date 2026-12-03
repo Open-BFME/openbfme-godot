@@ -131,5 +131,6 @@ private:
 	std::string m_communityFor; ///< the filters of the answer shown ("mode|period")
 	std::string m_communityError;
 	std::vector<std::string> m_cardTemplates; ///< card i -> the PlayerTemplate (the i-th playable one), "" none
+	std::vector<std::string> m_cardSides; ///< The same templates' Side keys for RotWK profile points.
 	std::vector<std::array<std::u16string, 3>> m_rows;
 };

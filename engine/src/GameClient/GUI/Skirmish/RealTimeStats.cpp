@@ -2,6 +2,9 @@
 // See RealTimeStats.h (lane OWNERFIX-3).
 
 #include "GameClient/GUI/Skirmish/RealTimeStats.h"
+
+#include "Common/BfmeGame.h"
+#include "Common/GameEdition.h"
 #include "Common/PathIO.h"
 
 #include "GameClient/MapCache.h"
@@ -128,6 +131,13 @@ int RealTimeStatsPreferences::getInt(const std::string &key, int defaultValue) c
 	return statsInt(m_file, key, defaultValue);
 }
 
+int RealTimeStatsPreferences::factionPoints(const std::string &side, const std::string &legacyName) const
+{
+	const int aliasPoints = side == "Wild" ? armyPoints("Goblins") : 0;
+	const int legacyPoints = legacyName.empty() ? aliasPoints : getInt(legacyName + "Points", aliasPoints);
+	return side.empty() ? legacyPoints : getInt(side + "Points", legacyPoints);
+}
+
 void RealTimeStatsPreferences::setInt(const std::string &key, int value)
 {
 	m_file.set(key, std::to_string(value)); // intAsStr "%d"
@@ -212,6 +222,30 @@ const char *RealTimeStatsPreferences::conquestImage(int state)
 	}
 }
 
+bool supportsSkirmishRankPoints(const ArchiveFileSystem *fileSystem)
+{
+	return fileSystem && !isBfme1Data(*fileSystem) && !isBfme2Data(*fileSystem);
+}
+
+SkirmishHonorsGame SkirmishHonorsGame::fromStart(const SkirmishGameInfo &game, int localSlot, int mapPlayers)
+{
+	SkirmishHonorsGame honors;
+	if (game.cheatModeOn() || localSlot < 0 || localSlot >= MAX_SLOTS || !game.slots[(size_t)localSlot].isHuman())
+	{
+		return honors;
+	}
+	honors.valid = true;
+	honors.localSlot = localSlot;
+	honors.mapKey = game.mapName;
+	honors.mapPlayers = mapPlayers;
+	for (int i = 0; i < MAX_SLOTS; ++i)
+	{
+		const SkirmishGameSlot &slot = game.slots[(size_t)i];
+		honors.slots[(size_t)i] = { (int)slot.state, slot.teamNumber };
+	}
+	return honors;
+}
+
 bool SkirmishHonorsGame::isSandbox() const
 {
 	int localTeam = -1;
@@ -259,7 +293,7 @@ bool SkirmishHonorsGame::isAlly(int i) const
 }
 
 bool recordSkirmishHonors(RealTimeStatsPreferences &stats, const SkirmishHonorsGame &game, bool localAlliedVictory, std::string *what,
-	const std::string &rotwkArmy)
+	const std::string &rotwkArmy, const std::string &legacyArmyName)
 {
 	auto say = [&](const std::string &s) {
 		if (what)
@@ -341,7 +375,7 @@ bool recordSkirmishHonors(RealTimeStatsPreferences &stats, const SkirmishHonorsG
 	const int rankAward = allBrutal ? 4 : hard ? 3 : normal ? 2 : easy ? 1 : 0;
 	if (!rotwkArmy.empty() && rankAward > 0)
 	{
-		const int points = stats.armyPoints(rotwkArmy);
+		const int points = stats.factionPoints(rotwkArmy, legacyArmyName);
 		stats.setInt(rotwkArmy + "Points", std::min(points, std::numeric_limits<int>::max() - rankAward) + rankAward);
 	}
 	if (what)

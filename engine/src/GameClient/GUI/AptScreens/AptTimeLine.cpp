@@ -3,8 +3,6 @@
 
 #include "GameClient/GUI/AptScreens/AptTimeLine.h"
 #include "GameClient/GUI/PlatformIcons.h"
-#include "Common/BfmeGame.h"
-#include "Common/GameEdition.h"
 
 #include "GameClient/GUI/GameTextSource.h"
 #include "GameClient/GUI/LoadScreenInfo.h"
@@ -398,7 +396,9 @@ void AptTimeLine::recordHonors()
 		return;
 	}
 	d->honorsRecorded = true;
-	if (!m_env.skirmishHonors || !m_env.profiles)
+	const bool rotwkRanks = supportsSkirmishRankPoints(m_env.fileSystem);
+	const SkirmishHonorsGame *honors = rotwkRanks && d->loadedSkirmishHonors ? &*d->loadedSkirmishHonors : m_env.skirmishHonors;
+	if (!honors || !m_env.profiles)
 	{
 		windows().note("map-honors", "[S-5041] the battle honors are not recorded: the host gave no skirmish game or no Skirmish profiles");
 		return;
@@ -410,17 +410,36 @@ void AptTimeLine::recordHonors()
 		windows().note("map-honors", "[S-5041] the battle honors are not recorded: " + error);
 		return;
 	}
-	std::string rotwkArmy;
-	if (m_env.fileSystem && !isBfme1Data(*m_env.fileSystem) && !isBfme2Data(*m_env.fileSystem))
+	std::string rotwkArmy, legacyArmyName;
+	if (rotwkRanks)
 	{
 		const auto local = std::find_if(d->entries.begin(), d->entries.end(), [](const ScoreScreenData::Entry &entry) { return entry.local; });
 		if (local != d->entries.end())
 		{
 			rotwkArmy = local->side; // RW 0x9CE94F .. 0x9CE95A: the local player's PlayerTemplate Side.
+			if (m_env.skirmish)
+			{
+				const auto &factions = m_env.skirmish->factions();
+				const auto faction = std::find_if(factions.begin(), factions.end(), [&rotwkArmy](const SkirmishFaction &f) {
+					return f.playableSide && f.side == rotwkArmy;
+				});
+				if (faction != factions.end())
+				{
+					bool found = false;
+					const auto name = fetchOrMissing(m_env.gameText, faction->displayLabel, &found);
+					if (found)
+					{
+						legacyArmyName = rankArmyAscii(name);
+					}
+				}
+			}
 		}
 	}
-	const bool recorded = recordSkirmishHonors(stats, *m_env.skirmishHonors, d->localAlliedVictory, &what, rotwkArmy);
-	m_env.skirmishHonors->valid = false; // the game is recorded once
+	const bool recorded = recordSkirmishHonors(stats, *honors, d->localAlliedVictory, &what, rotwkArmy, legacyArmyName);
+	if (m_env.skirmishHonors)
+	{
+		m_env.skirmishHonors->valid = false; // a restored game can replace a different game started from the lobby
+	}
 	if (!recorded)
 	{
 		windows().note("map-honors", "no battle honors: " + what);

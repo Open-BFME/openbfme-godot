@@ -270,3 +270,22 @@ TEST_CASE("RotWK skirmish profile points follow the retail victory and opponent 
 	CHECK_FALSE(recordSkirmishHonors(s, game({ { 4, 1 }, { 2, 0 } }, 0), true, nullptr, "Wild"));
 	CHECK(s.armyPoints("Wild") == 5);
 }
+
+TEST_CASE("RotWK skirmish profile points carry legacy balances into the Side key once")
+{
+	TempFolder t;
+	RealTimeStatsPreferences stats;
+	std::string error;
+	REQUIRE_MESSAGE(stats.load(t.folder(), u"Gimli", &error), error);
+	stats.setInt("GoblinsPoints", 800);
+	stats.setInt("HommesPoints", 5);
+	const auto hardWin = game({ { 4, -1 } });
+	CHECK(stats.factionPoints("Wild") == 800);
+	CHECK(recordSkirmishHonors(stats, hardWin, true, nullptr, "Wild"));
+	CHECK(stats.armyPoints("Wild") == 803);
+	CHECK(stats.armyPoints("Goblins") == 800);
+	CHECK(recordSkirmishHonors(stats, hardWin, true, nullptr, "Wild", "Goblins"));
+	CHECK(stats.armyPoints("Wild") == 806);
+	CHECK(recordSkirmishHonors(stats, hardWin, true, nullptr, "Men", "Hommes"));
+	CHECK(stats.armyPoints("Men") == 8);
+}

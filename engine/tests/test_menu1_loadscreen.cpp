@@ -14,6 +14,7 @@
 
 #include "GameClient/EndGame.h"
 #include "GameClient/GUI/AptGadgetLayer.h"
+#include "GameClient/GUI/AptScreens/AptStats.h"
 #include "GameClient/GUI/StillImageLoadScreen.h"
 #include "GameClient/GUI/Skirmish/RealTimeStats.h"
 
@@ -119,6 +120,7 @@ public:
 		elves.displayLabel = "INI:FactionElves";
 		m_factions = { men, elves };
 	}
+	explicit RankSetup(std::vector<SkirmishFaction> factions) : m_factions(std::move(factions)) {}
 	const std::vector<SkirmishFaction> &factions() const override { return m_factions; }
 	const std::vector<SkirmishColor> &colors() const override { return m_colors; }
 	const std::vector<MapCacheEntry> &maps() const override { return m_maps; }
@@ -301,6 +303,74 @@ TEST_CASE("RotWK skirmish score screen awards a live victory once and leaves rep
 	REQUIRE(fx.wm->invokeCallback("AptTimeLine::OnInitialized", ""));
 	REQUIRE_MESSAGE(stats.load(folder.folder(), u"Tester", &error), error);
 	CHECK(stats.armyPoints("Isengard") == 5);
+}
+
+TEST_CASE("RotWK profile stats uses the side on the card's playable template")
+{
+	OPENBFME_REQUIRE_START(s);
+	RankTempFolder folder;
+	RankProfiles profiles(folder.folder());
+	REQUIRE(profiles.add(u"Tester"));
+	REQUIRE(profiles.setCurrent(u"Tester"));
+	folder.write("TesterRealTimeStats.ini", "GoblinsPoints = 2\r\nModArmyPoints = 5\r\nMenPoints = 500\r\n");
+	SkirmishFaction wild;
+	wild.templateName = "FactionWild";
+	wild.side = "Wild";
+	wild.displayLabel = "INI:FactionWild";
+	wild.playableSide = true;
+	SkirmishFaction mod;
+	mod.templateName = "FactionModArmy";
+	mod.side = "ModArmy";
+	mod.displayLabel = "INI:FactionModArmy";
+	mod.playableSide = true;
+	RankSetup setup({ wild, mod });
+
+	starttest::ShellFx fx(*s, 61);
+	fx.text.set(wild.displayLabel, "Goblins");
+	fx.text.set(mod.displayLabel, "Mod Army");
+	fx.environment.skirmish = &setup;
+	fx.environment.profiles = &profiles;
+	AptStats stats(*fx.wm, fx.environment, AptStats::Host::Skirmish, nullptr, true);
+	CHECK(*fx.wm->aptText("Stats:FactionName_0") == "Goblins");
+	CHECK(*fx.wm->aptText("Stats:LevelName_0") == "Lv 1 - 2/5 pts");
+	CHECK(*fx.wm->aptText("Stats:FactionName_1") == "Mod Army");
+	CHECK(*fx.wm->aptText("Stats:LevelName_1") == "Lv 2 - 5/10 pts");
+	CHECK(fx.wm->aptText("Stats:LevelName_2")->empty());
+}
+
+TEST_CASE("RotWK skirmish score screen uses the saved start when no lobby recorded the match")
+{
+	OPENBFME_REQUIRE_START(s);
+	RankTempFolder folder;
+	RankProfiles profiles(folder.folder());
+	REQUIRE(profiles.add(u"Tester"));
+	REQUIRE(profiles.setCurrent(u"Tester"));
+	folder.write("TesterRealTimeStats.ini", "IsengardPoints = 2\r\n");
+	SkirmishGameInfo savedStart;
+	savedStart.mapName = "maps/map mp fords of isen ii/map mp fords of isen ii.map";
+	savedStart.slots[0].state = SLOT_HARD_AI;
+	savedStart.slots[0].teamNumber = 0;
+	savedStart.slots[1].state = SLOT_PLAYER;
+	savedStart.slots[1].teamNumber = 1;
+	ScoreScreenData score;
+	score.valid = true;
+	score.localAlliedVictory = true;
+	score.loadedSkirmishHonors = SkirmishHonorsGame::fromStart(savedStart, 1, 2);
+	auto &local = score.entries.emplace_back();
+	local.local = true;
+	local.side = "Isengard";
+	starttest::ShellFx fx(*s, 61);
+	fx.environment.fileSystem = s->mount->fs.get();
+	fx.environment.profiles = &profiles;
+	fx.environment.scoreScreen = &score;
+	fx.shell->push("TimeLine.apt");
+	REQUIRE(fx.shell->errors().empty());
+	fx.tick(30);
+	RealTimeStatsPreferences stats;
+	std::string error;
+	REQUIRE_MESSAGE(stats.load(folder.folder(), u"Tester", &error), error);
+	CHECK(stats.armyPoints("Isengard") == 5);
+	CHECK(stats.mapCounter(RealTimeStatsPreferences::statsMapName(savedStart.mapName), SLOT_HARD_AI) == 1);
 }
 
 TEST_CASE("rankicon1 load screen: a human card's level is its army's <army>Points in the current profile's RealTimeStats.ini / StrategicStats.ini")
