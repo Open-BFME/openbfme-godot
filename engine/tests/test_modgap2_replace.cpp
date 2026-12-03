@@ -1,5 +1,9 @@
 // Both editions: RW 0x8B6E38 / 0x8B6D10, BFME2 0x8B2D28 / 0x8B2C00.
 #include "doctest.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "CombatTestUtil.h"
 #include "Common/SpecialPower.h"
 #include "Common/Thing/ThingTemplate.h"
@@ -103,4 +107,34 @@ TEST_CASE("modgap2 replace: an undefined replacement name removes the victim and
         CHECK(w.byId(enemyID) == nullptr);
         CHECK(w.byId(source->getID()) == source);
     }
+}
+
+TEST_CASE("modgap2 replace xfer legacy v1: loads a real UnportedUpdateModule payload and rejects v3")
+{
+	ReplaceWorld w;
+	Object *source = w.unit("TestReplaceCasterUnknown", 'A', 300, 300);
+	REQUIRE(source != nullptr);
+	auto *power = dynamic_cast<SpecialAbilityUpdate *>(source->findModule("ReplaceObjectUpdate"));
+	REQUIRE(power != nullptr);
+
+	UnportedUpdateModule legacy(source, nullptr, MODULEINTERFACE_UPDATE);
+	legacy.update();
+	XferSave v1Save;
+	legacy.xfer(v1Save);
+	REQUIRE(!v1Save.data().empty());
+	CHECK(v1Save.data().front() == 1);
+
+	XferLoad v1Load(v1Save.data());
+	power->xfer(v1Load);
+	CHECK(v1Load.atEnd());
+	CHECK(power->abilitiesTriggered() == 0);
+
+	XferSave v2Save;
+	power->xfer(v2Save);
+	std::vector<std::uint8_t> future = v2Save.data();
+	REQUIRE(!future.empty());
+	CHECK(future.front() == 2);
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(power->xfer(bad), XferException);
 }
