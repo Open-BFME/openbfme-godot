@@ -388,6 +388,7 @@ include(cmake/Port198.cmake) # PORT-198: the SpawnBehavior order slots and Playe
 include(cmake/Port301.cmake)    # PORT-301: ShareExperienceBehavior — the hero-experience-sharing switch (TheGameLogic + 0x9F) and the share counter's snapshot layout (OPENBFME_PORT301_TESTS)
 include(cmake/PoisonedBehavior.cmake) # PoisonedBehavior (RW 0x008863B0; OPENBFME_POISONED_BEHAVIOR_TESTS)
 include(cmake/StoreTeleportPowers.cmake) # StoreObjectsSpecialPower + TeleportToCasterSpecialPower (OPENBFME_STORE_TELEPORT_TESTS)
+include(cmake/Port113.cmake)    # PORT-113: the light points of the War of the Ring (appends to OPENBFME_SIM_SOURCES; OPENBFME_PORT113_TESTS)
 add_library(openbfme_core STATIC
     ${OPENBFME_PLAY2_SOURCES}
     ${OPENBFME_APT_SOURCES}
@@ -821,6 +822,7 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT439_TESTS}
     ${OPENBFME_PLAY2_TESTS}
     ${OPENBFME_PORT166_TESTS}
+    ${OPENBFME_PORT113_TESTS}
     ${OPENBFME_PORT226_TESTS}
     ${OPENBFME_PORT212_TESTS}
     ${OPENBFME_PORT196_TESTS}

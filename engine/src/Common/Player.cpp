@@ -4,6 +4,8 @@
 #include "Common/Player.h"
 #include "GameLogic/SnapshotXfer.h"
 #include "Common/NumericState.h"
+#include "Common/Audio/AudioRequests.h"
+#include "Common/LightPointSystem.h"
 #include "GameLogic/SimMath.h"
 
 #include "Common/PlayerEconomyHost.h"
@@ -112,6 +114,7 @@ void Player::init(const PlayerTemplate *pt, std::uint32_t defaultStartingCash)
 	m_colorExplicit = false;
 	m_unitsShouldHunt = false; // RW 0x6B0401: + 0x35D cleared by the init (lane DECOMP-2, Sol's review)
 	m_resourceGathering.reset(); // lane LUMBER1: ZH Player::init makes a new ResourceGatheringManager (RW + 0x304)
+	m_lightPoints.reset();       // PORT-113: RW 0x6B0355 (the levels), 0x6B0362 (the points)
 	m_money.init();
 	m_money.setPlayerIndex(m_index);
 	// RW 0x6B06D4 .. 0x6B0707 (the player's reset): score, cost modifier lists, command points; the upgrades are the upgrade lane's reset
@@ -233,6 +236,11 @@ void Player::crc(StateHasher &h) const
 		h.addBool(m_dozerQueuedForRepair);
 		h.addBool(m_dozerIsRepairing);
 		h.addI32(m_bridgeTimer);
+	}
+	if (!m_lightPoints.isUntouched())
+	{
+		h.addU32(0x338);
+		m_lightPoints.crc(h); // PORT-113: hashed only while the player holds points or a level (a game without light points keeps its hash)
 	}
 	h.addU32((std::uint32_t)m_upgradeRecords.size()); // UPGRADE-1: the records in list order, then both masks
 	for (const UpgradeRecord &r : m_upgradeRecords)
@@ -739,9 +747,10 @@ void Player::checkLoadedIndices(int playerCount) const
 
 void Player::xfer(Xfer &x, TeamFactory &teams)
 {
-	// lane LUMBER1: version 2 adds ResourceGatheringManager; LOCAL-94: version 3 adds AIPlayer repair queue when touched
-	const std::uint8_t saveVer = !isAIPlayerRepairUntouched() ? 3 : 2;
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 3 : saveVer) };
+	// lane LUMBER1: version 2 adds ResourceGatheringManager; LOCAL-94: version 3 adds AIPlayer repair queue when touched;
+	// PORT-113: version 4 adds LightPointTracker (RW + 0x338) when touched (players with neither keep version 2).
+	const std::uint8_t saveVer = !m_lightPoints.isUntouched() ? 4 : (!isAIPlayerRepairUntouched() ? 3 : 2);
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 4 : saveVer) };
 	x.xferVersion(v);
 	// the identity the START made: checked, never overwritten
 	std::int32_t index = m_index;
@@ -917,6 +926,14 @@ void Player::xfer(Xfer &x, TeamFactory &teams)
 	else if (x.isLoading())
 	{
 		resetAIPlayerRepair();
+	}
+	if (v.current >= 4)
+	{
+		m_lightPoints.xfer(x); // PORT-113 (RW 0x6B2B54 passes the tracker to the Xfer; the layout is OpenBFME's, see LightPointTracker::xfer)
+	}
+	else if (x.isLoading())
+	{
+		m_lightPoints.reset(); // a version 1 .. 3 snapshot predates light points (or saved them untouched)
 	}
 }
 
@@ -1372,6 +1389,44 @@ void Player::computeSuperweaponTarget(GameLogic &logic, const SpecialPowerTempla
 	}
 	veryBestPos.z = logic.getGroundHeight(veryBestPos.x, veryBestPos.y);
 	retPos = veryBestPos;
+}
+
+// PORT-113: RW 0x6AB148
+void Player::giveLightPoints(int amount)
+{
+	m_lightPoints.addPoints(amount); // RW 0x6AB165: always, before any test
+	// RW 0x6AB171 no template, RW 0x6AB176 amount <= 0 (jle), RW 0x6AB17F no LightPointsUpSound (template + 0x1A4): no sound
+	if (!m_template || amount <= 0 || m_template->m_lightPointsUpSound.empty())
+	{
+		return;
+	}
+	// RW 0x6AB187 .. 0x6AB1B6: with TheAudio, a copy of the event (RW 0x6DA95E) gets this player's index (RW 0x66ECE1, Player + 0x54) and is added
+	// (vslot 0x64). No manager installed: the entry point counts the call (AudioApi::callsWithoutAudio)
+	AudioApi::playSoundForPlayer(m_template->m_lightPointsUpSound, m_index);
+}
+
+// RW 0x6AA8FB
+bool Player::hasLightPointsForSpecialPower(const SpecialPowerTemplate *t) const
+{
+	return !TheLightPointSystem || TheLightPointSystem->canUseSpecialPower(m_lightPoints, t);
+}
+
+// RW 0x6AA939
+void Player::giveLightPointLevel(const std::string &levelName)
+{
+	if (TheLightPointSystem)
+	{
+		TheLightPointSystem->giveLevel(m_lightPoints, levelName);
+	}
+}
+
+// RW 0x6AA957
+void Player::removeLightPointLevel(const std::string &levelName)
+{
+	if (TheLightPointSystem)
+	{
+		TheLightPointSystem->removeLevel(m_lightPoints, levelName);
+	}
 }
 
 // PORT-198: RW 0x6AA688 (Player::onUnitCreated, called by RW 0x862BC5 after a spawn and RW 0x62B147 after a starting-base unit):
