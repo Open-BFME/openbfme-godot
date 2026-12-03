@@ -1016,9 +1016,31 @@ void AODHordeContain::crc(StateHasher &h) const
 // RW 0x0087E567 (AODHordeContain::xfer), RW 0x0087D917 (loadPostProcess thunk -> HordeContain::loadPostProcess 0x0086C8F2),
 // RW 0x0087E784 (getModuleName), RW 0x0087E78A (getModuleNameKey), RW 0x0087E8E0 (scalar deleting dtor),
 // RW 0x00879A72 (moveHordeToPosition -> AIUpdateInterface::aiMoveToPosition 0x0066C4CA)
+// Version 2 is the port's block (RW 0x0087E567). Version 1 is the pre-port UnportedUpdateModule shell
+// (UpdateModule::xfer + uint32_t m_calls): reads/drops the call count and clears AOD horde state.
 void AODHordeContain::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
+	if (v.current < 2)
+	{
+		xferUpdateModule(x);
+		std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
+		x.xferUnsignedInt(&legacyCalls);
+		m_aodDirty = true;
+		m_swayRecords.clear();
+		m_largeUnitID = INVALID_ID;
+		m_largeUnitStartFrame = 0u;
+		m_largeUnitPos = Coord3D{};
+		m_largeUnitExtent = 0.0f;
+		m_largeUnitHeight = 0.0f;
+		m_scatterProgress = 0.0f;
+		m_pathSampleCount = 0;
+		m_pathSamples = {};
+		m_rankCount = 0;
+		m_ranks = {};
+		return;
+	}
 	HordeContain::xfer(x);
 	x.xferBool(&m_aodDirty);
 

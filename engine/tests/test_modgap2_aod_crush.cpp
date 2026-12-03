@@ -1,5 +1,11 @@
 // Both editions: RW 0x8C0201 / 0x8C042F, BFME2 0x8BC0B8 / 0x8BC2E6.
 #include "doctest.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
+#include "GameLogic/Module/AODCrushCollide.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "GameLogic/Object/Contain/HordeContainRuntime.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "CombatTestUtil.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/FXEvents.h"
@@ -164,4 +170,50 @@ TEST_CASE("modgap2 AOD crush: collision filters and special damage")
         w.frames(8);
         CHECK_FALSE(ghost->testModelCondition(firing));
     }
+}
+
+TEST_CASE("modgap2 AOD xfer legacy v1: AODCrushCollide and AODHordeContain load real UnportedUpdateModule payloads and reject v3")
+{
+	combattest::CombatWorld w(kObjects);
+	Object *ghost = w.unit("TestAODCrush", 'A', 100.0f, 100.0f);
+	Object *horde = w.unit("TestAODHorde", 'A', 200.0f, 100.0f);
+	REQUIRE(ghost != nullptr);
+	REQUIRE(horde != nullptr);
+	auto *crush = dynamic_cast<AODCrushCollide *>(ghost->findModule("AODCrushCollide"));
+	auto *aod = dynamic_cast<AODHordeContain *>(horde->getContain());
+	REQUIRE(crush != nullptr);
+	REQUIRE(aod != nullptr);
+
+	UnportedUpdateModule leg(ghost, nullptr, MODULEINTERFACE_UPDATE);
+	leg.update();
+	XferSave v1;
+	leg.xfer(v1);
+	REQUIRE(!v1.data().empty());
+	CHECK(v1.data().front() == 1);
+
+	XferLoad l1(v1.data());
+	crush->xfer(l1);
+	CHECK(l1.atEnd());
+
+	XferSave crushV2;
+	crush->xfer(crushV2);
+	std::vector<std::uint8_t> badCrush = crushV2.data();
+	REQUIRE(!badCrush.empty());
+	CHECK(badCrush.front() == 2);
+	badCrush.front() = 3;
+	XferLoad badCrushLoad(badCrush);
+	CHECK_THROWS_AS(crush->xfer(badCrushLoad), XferException);
+
+	XferLoad l2(v1.data());
+	aod->xfer(l2);
+	CHECK(l2.atEnd());
+
+	XferSave aodV2;
+	aod->xfer(aodV2);
+	std::vector<std::uint8_t> badAod = aodV2.data();
+	REQUIRE(!badAod.empty());
+	CHECK(badAod.front() == 2);
+	badAod.front() = 3;
+	XferLoad badAodLoad(badAod);
+	CHECK_THROWS_AS(aod->xfer(badAodLoad), XferException);
 }

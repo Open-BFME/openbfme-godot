@@ -141,7 +141,26 @@ UpdateSleepTime AODCrushCollide::update()
 }
 void AODCrushCollide::crc(StateHasher &h) const { UpdateModule::crc(h); h.addU32(m_clearFrame); h.addU32(m_lastTarget); h.addBool(m_firing); }
 // RW 0x008C004C (DONOR BFME2 0x004BBF03): AODCrushCollide::xfer (version 1, UpdateModule::xfer, m_clearFrame +0x24, m_lastTarget +0x28, m_firing +0x2C)
-void AODCrushCollide::xfer(Xfer &x) { SnapshotXfer::version(x, 1, 1); xferUpdateModule(x); x.xferUnsignedInt(&m_clearFrame); x.xferObjectID(&m_lastTarget); x.xferBool(&m_firing); }
+// Version 2 is the port's block (RW 0x008C004C). Version 1 is the pre-port UnportedUpdateModule shell
+// (UpdateModule::xfer + uint32_t m_calls): reads/drops the call count and clears crush state.
+void AODCrushCollide::xfer(Xfer &x)
+{
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
+	xferUpdateModule(x);
+	if (v.current < 2)
+	{
+		std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
+		x.xferUnsignedInt(&legacyCalls);
+		m_clearFrame = 0u;
+		m_lastTarget = INVALID_ID;
+		m_firing = false;
+		return;
+	}
+	x.xferUnsignedInt(&m_clearFrame);
+	x.xferObjectID(&m_lastTarget);
+	x.xferBool(&m_firing);
+}
 // RW 0x008C0046 (getModuleName), RW 0x008C008D (getModuleNameKey, DONOR BFME2 0x004BBF44), RW 0x008C0199 (scalar deleting dtor -> ~AODCrushCollide RW 0x008C0026)
 void AODCrushCollide::registerClass(ModuleFactory &modules)
 {
