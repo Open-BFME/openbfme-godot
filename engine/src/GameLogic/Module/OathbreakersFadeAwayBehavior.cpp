@@ -78,10 +78,21 @@ UpdateSleepTime OathbreakersFadeAwayBehavior::update()
 }
 void OathbreakersFadeAwayBehavior::crc(StateHasher &h) const { UpdateModule::crc(h); h.addBool(m_started); h.addFloat(m_fraction); }
 // RW 0x008BCB69 (DONOR BFME2 0x008B8A23; dtor RW 0x008BCB05 / RW 0x008BCC06, getModuleNameKey RW 0x008BCB1E, name RW 0x008BCB63)
+// Version 2 is the port's block (OpenBFME native, S-4190). Version 1 is the pre-port UnportedUpdateModule shell
+// (UpdateModule::xfer + uint32_t m_calls): reads/drops the call count and resets fade state to defaults.
 void OathbreakersFadeAwayBehavior::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1); // OpenBFME native, S-4190
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
 	xferUpdateModule(x);
+	if (v.current < 2)
+	{
+		std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
+		x.xferUnsignedInt(&legacyCalls);
+		m_fraction = 1.0f;
+		m_started = false;
+		return;
+	}
 	x.xferReal(&m_fraction);
 	x.xferBool(&m_started);
 }
