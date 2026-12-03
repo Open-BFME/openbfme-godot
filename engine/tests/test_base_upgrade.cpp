@@ -8,6 +8,8 @@
 //     xfer RW 0x8B7880 / DONOR BFME2 0x4B3640 (version 1, 1).
 
 #include "doctest.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "CombatTestUtil.h"
 
 #include "Common/Player.h"
@@ -117,4 +119,37 @@ TEST_CASE("BaseUpgrade: spawns building template upon upgrade grant and xfer rou
 		bu->xfer(load);
 		CHECK(bu->isAlreadyUpgraded());
 	}
+}
+
+TEST_CASE("MODGAP-1 BaseUpgrade xfer legacy v1: loads a real UnportedBehaviorModule payload and rejects v3 (RW 0x8B7880)")
+{
+	BaseUpgradeRig rig;
+	Object *spawner = rig.world.unit("TestSpawningBase", 'A', 100.0f, 100.0f);
+	REQUIRE(spawner != nullptr);
+	auto *bu = dynamic_cast<BaseUpgrade *>(spawner->findModule("BaseUpgrade"));
+	REQUIRE(bu != nullptr);
+	const UpgradeTemplate *upg = TheUpgradeCenter ? TheUpgradeCenter->findUpgrade("UpgradeTestMordorBase") : nullptr;
+	REQUIRE(upg != nullptr);
+	spawner->giveUpgradeSelf(upg);
+	REQUIRE(bu->isAlreadyUpgraded());
+
+	UnportedBehaviorModule legacy(spawner, nullptr, MODULEINTERFACE_UPGRADE);
+	XferSave v1Save;
+	legacy.xfer(v1Save);
+	REQUIRE(!v1Save.data().empty());
+	CHECK(v1Save.data().front() == 1);
+
+	XferLoad v1Load(v1Save.data());
+	bu->xfer(v1Load);
+	CHECK(v1Load.atEnd());
+	CHECK_FALSE(bu->isAlreadyUpgraded());
+
+	XferSave v2Save;
+	bu->xfer(v2Save);
+	std::vector<std::uint8_t> future = v2Save.data();
+	REQUIRE(!future.empty());
+	CHECK(future.front() == 2);
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(bu->xfer(bad), XferException);
 }
