@@ -1,5 +1,7 @@
 // OpenBFME. FreeLifeBody unit tests (RW 0x8C5AE6, 0x8C5B86; editions: both RotWK 2.01 and BFME2 1.06).
 #include "doctest.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "CombatTestUtil.h"
 
 #include "Common/XferLoad.h"
@@ -109,4 +111,35 @@ TEST_CASE("modgap1 FreeLifeBody: FreeLifeInvincible ignores hits while the anima
 	w.frames(12);
 	hit(hero, 100.0f);
 	CHECK(hero->getBodyModule()->getHealth() == 400.0f);
+}
+
+TEST_CASE("modgap1 FreeLifeBody xfer legacy v1: loads a real UnportedBehaviorModule payload and rejects v3 (RW 0x008C5B1E)")
+{
+	CombatWorld w(kFreeLifeObjects.c_str());
+	Object *hero = w.unit("Hero", 'A', 400, 400);
+	REQUIRE(hero != nullptr);
+	auto *body = dynamic_cast<FreeLifeBody *>(hero->getBodyModule());
+	REQUIRE(body != nullptr);
+	hit(hero, 5000.0f);
+	REQUIRE(body->used());
+
+	UnportedBehaviorModule legacy(hero, nullptr, MODULEINTERFACE_BODY);
+	XferSave v1Save;
+	legacy.xfer(v1Save);
+	REQUIRE(!v1Save.data().empty());
+	CHECK(v1Save.data().front() == 1);
+
+	XferLoad v1Load(v1Save.data());
+	body->xfer(v1Load);
+	CHECK(v1Load.atEnd());
+	CHECK_FALSE(body->used());
+
+	XferSave v2Save;
+	body->xfer(v2Save);
+	std::vector<std::uint8_t> future = v2Save.data();
+	REQUIRE(!future.empty());
+	CHECK(future.front() == 2);
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(body->xfer(bad), XferException);
 }

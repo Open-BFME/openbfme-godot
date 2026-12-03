@@ -136,9 +136,20 @@ void FreeLifeBody::crc(StateHasher &h) const
 }
 
 // RW 0x008C5B1E (OpenBFME native snapshot order, S-4190; the 3 immutable data copies are read from m_freeLife)
+// Version 2 is the port's block (RW 0x008C5B1E). Version 1 is the pre-port UnportedBehaviorModule shell
+// (BehaviorModule::xfer alone): resets ActiveBody/RespawnBody and FreeLifeBody state to constructor defaults.
 void FreeLifeBody::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
+	if (v.current < 2)
+	{
+		xferBehaviorModule(x);
+		resetActiveBody();
+		m_used = false;
+		m_lastFrame = 0u;
+		return;
+	}
 	RespawnBody::xfer(x);
 	x.xferBool(&m_used);
 	x.xferUnsignedInt(&m_lastFrame);
