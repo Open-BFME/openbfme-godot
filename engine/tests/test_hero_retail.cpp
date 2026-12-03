@@ -730,10 +730,26 @@ void checkFaction(const std::string &faction)
 }
 // lane HERO-1 part 2: the update-driven abilities of one hero (see the comment inside); the cast results go to `used` / `other`
 int unlockByUpgrade(Object &hero, const SpecialPowerTemplate *t);
+// the hero's CommandSet button for a power: the client issues the cast by the button's options (issueSpecialPowerCommand RW 0x81E147: NEED_TARGET_POS at
+// a location, NEED_TARGET_*_OBJECT at an object after ActionManager::canDoSpecialPowerAtObject RW 0x82D925, none without a target); nullptr without one
+const CommandButton *powerButton(Shared &sh, const Object &hero, const SpecialPowerTemplate *t)
+{
+	const CommandSet *set = sh.world->commands().findCommandSet(hero.getCommandSetName());
+	for (int i = 0; set && i < CommandSet::MAX_BUTTONS; ++i)
+	{
+		const CommandButton *b = set->getCommandButton(i);
+		if (b && !b->m_specialPowerName.empty() && b->m_specialPowerName == t->m_name)
+		{
+			return b;
+		}
+	}
+	return nullptr;
+}
 void castUpdateAbilities(Shared &sh, Game &g, const JsonValue *fj, Object *&hero, HeroRun &run)
 {
 	// lane HERO-1 part 2: the abilities a SpecialAbilityUpdate drives (UpdateModuleStartsAttack): each ready one is cast through the message path
-	// (MSG_DO_SPECIAL_POWER_AT_OBJECT at an enemy unit 40 in front of the hero, an ally for LevelGrantSpecialPower), the update runs it to its end, and
+	// (by the hero's button: MSG_DO_SPECIAL_POWER_AT_OBJECT at an enemy unit 40 in front of the hero, an ally for LevelGrantSpecialPower, at that spot for a
+	// NEED_TARGET_POS button, without a target for a button that needs none), the update runs it to its end, and
 	// its effect is measured by its class: WeaponFire damage to the enemy, ToggleMounted the MOUNTED toggle, HeroMode the hero modifier / HERO model
 	// condition, LevelGrant experience on the ally, ModelCondition the power's targets / emotion requests, SpecialAbility its attribute modifier or heal
 	// lane HERO-2: the powers in module order, the hide toggles (ToggleHiddenSpecialAbilityUpdate) last: a HIDDEN hero cannot start a power whose
@@ -880,6 +896,36 @@ void castUpdateAbilities(Shared &sh, Game &g, const JsonValue *fj, Object *&hero
 			linked = g.make(outpost, neutral, SimMath::addf32(hp.x, 140.0f), hp.y);
 		}
 		Object *other = g.make(otherTemplate, capture ? neutral : levelGrant || speech ? g.me : g.enemy, SimMath::addf32(hp.x, away), hp.y);
+		// a power whose ObjectFilter refuses the target is aimed at the first enemy object the filter takes: one of the enemy faction's soldiers (Sharku's
+		// Man-Eater: NONE +INFANTRY -HERO), else a camp's outpost (Morgramir's Ruin: ANY +STRUCTURE). The client's target test refuses the hero
+		// (RW 0x82D925 -> the filter RW 0x7640C1), and so does the cast's own (SpellCommands, RW 0x770B67 / 0x770BD3)
+		{
+			const SpecialPowerTemplate *pt = sp->getSpecialPowerTemplate()->getFinalOverride();
+			if (!capture && !levelGrant && ObjectFilterMatch::isValid(pt->m_objectFilter.get()) &&
+				!ObjectFilterMatch::allows(*g.logic, *pt->m_objectFilter, *other, g.me))
+			{
+				std::vector<const ThingTemplate *> candidates;
+				if (const JsonValue *ej = sh.census.get(g.enemy->getPlayerTemplate()->getName()))
+				{
+					for (const std::string &n : jsonStrings(ej->get("horde_member_units")))
+					{
+						candidates.push_back(sh.world->things().findTemplate(n));
+					}
+				}
+				candidates.push_back(sh.world->things().findTemplate("Outpost"));
+				const ThingTemplate *pick = nullptr;
+				for (const ThingTemplate *c : candidates)
+				{
+					if (c && !pick && ObjectFilterMatch::allows(*g.logic, *pt->m_objectFilter, c, g.enemy, g.me))
+					{
+						pick = c;
+					}
+				}
+				REQUIRE(pick);
+				g.logic->destroyObject(other);
+				other = g.make(pick, g.enemy, SimMath::addf32(hp.x, away), hp.y);
+			}
+		}
 		const ObjectID linkedId = linked ? linked->getID() : INVALID_ID;
 		other->setStatus((unsigned)ObjectTemplateInfoBuilder::objectStatusIndex("NO_AUTO_ACQUIRE"), true);
 		hero->setStatus((unsigned)ObjectTemplateInfoBuilder::objectStatusIndex("NO_AUTO_ACQUIRE"), true);
@@ -925,6 +971,10 @@ void castUpdateAbilities(Shared &sh, Game &g, const JsonValue *fj, Object *&hero
 		const AutoHealBehavior *heal = dynamic_cast<const AutoHealBehavior *>(hero->findModule("AutoHealBehavior"));
 		const unsigned heals0 = heal ? heal->heals() : 0;
 		const int ptype = sp->getSpecialPowerTemplate()->m_type;
+		const CommandButton *button = powerButton(sh, *hero, sp->getSpecialPowerTemplate());
+		const bool atPos = button && button->hasOption(COMMAND_OPTION_NEED_TARGET_POS);
+		const bool noTarget = button && !button->hasOption(COMMAND_OPTION_NEED_TARGET_POS | COMMAND_OPTION_NEED_TARGET_ENEMY_OBJECT |
+															  COMMAND_OPTION_NEED_TARGET_NEUTRAL_OBJECT | COMMAND_OPTION_NEED_TARGET_ALLY_OBJECT);
 		const ToggleMountedSpecialAbilityUpdateModuleData *tmd = dynamic_cast<const ToggleMountedSpecialAbilityUpdateModuleData *>(su->abilityData());
 		if (tmd && !tmd->m_mountedTemplate.empty())
 		{
@@ -938,7 +988,24 @@ void castUpdateAbilities(Shared &sh, Game &g, const JsonValue *fj, Object *&hero
 			cast.appendObjectIDArgument(hero->getID());
 			g.list.append(cast);
 		}
-		else if (other && !levelGrant && su->abilityData()->m_startAbilityRange < 10000000.0f && ptype != 0x80 && ptype != 0x8F) // the Athelas / Elven Grace heals: no target
+		else if (other && atPos)
+		{
+			// a NEED_TARGET_POS button (King's Favor, Gimli's Leap, Lightning Bolt ...): the client casts at the clicked spot, the target's position; a
+			// spot inside the ability's StartAbilityRange (20 in front of the hero) when the target is farther (the Skull Totem's 25: no walk to it)
+			Coord3D spot = *other->getPosition();
+			if (su->abilityData()->m_startAbilityRange < away)
+			{
+				spot = { SimMath::addf32(hp.x, 20.0f), hp.y, 0.0f };
+			}
+			GameMessage cast(MSG_DO_SPECIAL_POWER_AT_LOCATION, g.me->getPlayerIndex());
+			cast.appendIntegerArgument((int)sp->getSpecialPowerTemplate()->getID());
+			cast.appendLocationArgument(spot);
+			cast.appendObjectIDArgument(INVALID_ID);
+			cast.appendIntegerArgument(0);
+			cast.appendObjectIDArgument(hero->getID());
+			g.list.append(cast);
+		}
+		else if (other && !levelGrant && !noTarget && su->abilityData()->m_startAbilityRange < 10000000.0f && ptype != 0x80 && ptype != 0x8F) // the Athelas / Elven Grace heals: no target
 		{
 			GameMessage cast(MSG_DO_SPECIAL_POWER_AT_OBJECT, g.me->getPlayerIndex());
 			cast.appendIntegerArgument((int)sp->getSpecialPowerTemplate()->getID());
@@ -947,7 +1014,7 @@ void castUpdateAbilities(Shared &sh, Game &g, const JsonValue *fj, Object *&hero
 			cast.appendObjectIDArgument(hero->getID());
 			g.list.append(cast);
 		}
-		else if (other && levelGrant)
+		else if (other && levelGrant && !noTarget)
 		{
 			GameMessage cast(MSG_DO_SPECIAL_POWER_AT_OBJECT, g.me->getPlayerIndex());
 			cast.appendIntegerArgument((int)sp->getSpecialPowerTemplate()->getID());
@@ -1188,7 +1255,7 @@ void castUpdateAbilities(Shared &sh, Game &g, const JsonValue *fj, Object *&hero
 		}
 		else
 		{
-			run.abilitiesOther.push_back(pname + (started ? "(triggered " + std::to_string(su->abilitiesTriggered() - triggered0) + ", no effect measured)" : "(not started)"));
+			run.abilitiesOther.push_back(pname + (started ? "(triggered " + std::to_string(su->abilitiesTriggered() - triggered0) + ", no effect measured)" : button ? "(not started)" : "(not started, no CommandSet button)"));
 		}
 		if (otherNow && (otherNow->getControllingPlayer() == g.enemy || effect == "dominated"))
 		{
@@ -1446,7 +1513,8 @@ void checkAbilities(const std::string &faction)
 			// MOUNTED RequiredConditions of Wind Rider and Poisoned Stinger, no ally in Move Unseen's radius, the OCL of Part the Heavens), the level attack
 			// (S-1223), ActivateModuleSpecialPower's dummy target power; the rest (Faramir's mount toggle in the faction run) are S-863's open entries
 			static const char *const kExplained[] = { "CaptureBuilding", "(no SpecialAbilityUpdate)", "FromFellBeast", "(passive button)", "(fake leadership button)",
-				"TrainArchers", "WindRider", "PoisonedStinger", "MoveUnseen", "PartTheHeavens", "LevelAttack", "ActivateeDummy" };
+				"TrainArchers", "WindRider", "PoisonedStinger", "MoveUnseen", "PartTheHeavens", "LevelAttack", "ActivateeDummy",
+				"no CommandSet button" }; // a power the hero's CommandSet has no button for (the Dale captain's King's Favor): no player casts it
 			bool explained = false;
 			for (const char *e : kExplained)
 			{
@@ -2649,7 +2717,7 @@ struct HeroCastGroup
 		a = g.make(tt, g.me, 1000.0f, 1000.0f);
 		b = g.make(tt, g.me, 1000.0f, 1040.0f);
 		REQUIRE(a->getID() < b->getID()); // tolerance: only the order of the two ids matters (the tie rule)
-		victim = g.make(victimT, g.enemy, 1012.0f, 1020.0f);
+		victim = g.make(victimT, g.enemy, 1200.0f, 1020.0f); // clear of melee during warmup so it stays alive (RW 0x82DA08 refuses dead targets)
 		for (int i = 0; i < 10; ++i)
 		{
 			g.logic->runLogicFrame();

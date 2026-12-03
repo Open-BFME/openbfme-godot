@@ -12,6 +12,9 @@
 //   * the owner: ThePlayerList->validateTeam(originalOwner) (RW 0x6A8F42): TeamFactory::findTeam of the "Owner/team" string (RW 0x7A7483),
 //     a team that is not found goes through skirmish-name remapping (RW 0x6A9031 ..: "Plyr..." / "Faction..." prefixes against the game's
 //     slots) that is not ported (stop S-150) and finally the neutral player's default team;
+//   * lane MAPCULL-1, RW 0x62DF7B .. 0x62DFE9 (BFME2 0x644D56): when that team is the neutral player's default team (PlayerList + 0x18 -> + 0x30C),
+//     originalOwner starts with "Player_" and the template lacks KindOf NEVER_CULL_FOR_MP (tt + 0x122 bit 1), the object is not made (the
+//     objects of an empty multiplayer slot; skirmish sides name the taken slots Player_<n>, RW 0x73193D);
 //   * ThingFactory::newObject(tt, team, status 16 zero bytes, id 0) (RW 0x62E05F);
 //   * FLAG_DRAWS_IN_MIRROR or KindOf CAN_CAST_REFLECTIONS set the drawable's mirror flag (RW 0x62E071 .. 0x62E08E);
 //   * alignToTerrain: the terrain-normal matrix, set as the object's transform matrix (RW 0x62E0AF .. 0x62E129), else setOrientation(angle)
@@ -43,6 +46,8 @@ struct MapObjectLoopResult
 	size_t indestructibleApplied = 0; // lane SCRIPT-2: objects the map makes indestructible (objectIndestructible)
 	size_t upgradesGranted = 0;         ///< lane UPGRADE-1: upgrades given by objectGrantUpgrade<n> / objectUpgradesList
 	std::map<std::string, size_t> byTemplate;       ///< created objects per template name
+	size_t culledForMP = 0;                         ///< lane MAPCULL-1: objects of an absent Player_N slot not made (RW 0x62DF7B)
+	std::map<std::string, size_t> culledByTemplate; ///< ... per template name
 	std::map<std::string, size_t> ownerFallbacks;   ///< why an object got the neutral default team: "owner 'X' names no team" -> objects
 	std::map<std::string, size_t> unportedKeys;     ///< property keys not applied (S-110)
 	std::vector<ObjectID> ids;                      ///< ids of the created objects, in creation order

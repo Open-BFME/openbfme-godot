@@ -421,9 +421,9 @@ std::vector<std::string> HudInput::stops() const
 	std::vector<std::string> out = acceptanceStops();
 	// lane FACT-C (S-286 keeps the other context commands)
 	out.push_back("[S-2000] special power targets: a SPECIAL_POWER button waiting for its target sends RotWK's messages on the click (evaluateContextCommand RW 0x81E60B -> "
-				  "issueSpecialPowerCommand RW 0x81E147: AT_OBJECT for an object of a relationship the options allow, AT_LOCATION with the chained CommandTrigger buttons, "
-				  "source NONE); location targets use ActionManager's ported rules; object action checks (KindOf / module filters), unported per-type location rules "
-				  "and the kind-of / option 0x10 / 0x200000 target drops are not ported");
+				  "issueSpecialPowerCommand RW 0x81E147: AT_OBJECT after ActionManager::canDoSpecialPowerAtObject RW 0x82D925, AT_LOCATION with the chained CommandTrigger buttons, "
+				  "source NONE); location and object targets use ActionManager's ported rules (including ObjectFilter RW 0x7640C1); unported per-type rules "
+				  "and the kind-of / option 0x10 / 0x200000 target drops before ActionManager are not ported");
 	out.push_back("[S-2002] capture context command: a click on a building the selection can capture issues the first selected object's capture button (power type 0x1A / 0x1D) "
 				  "at it (RW 0x81E60B, canCaptureBuilding RW 0x82D0A1); not ported: a capture power's ObjectFilter (none in retail data; counted), the status pair + 0x438 / "
 				  "+ 0x110, the + 0x80 word, the shroud test, CAPTURE_FORBIDDEN, the per-player refusal RW 0x6943B2, stealth riders and the vision test");
