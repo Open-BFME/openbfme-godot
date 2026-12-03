@@ -194,4 +194,17 @@ TEST_CASE("LOCAL-187 handleEngagedFlag neighbor: USING_WEAPON_B/C and xfer round
 	XferLoad loader(bytes);
 	ai2->xferAIState(loader);
 	CHECK(ai2->engagedExpireFrame() == expireBefore);
+
+	// An AI without an active engaged timer keeps the pre-v8 snapshot version (v2 on a fresh AI) and resets m_engagedExpireFrame on load.
+	CombatWorld cwOld(kLocal187Ini);
+	Object *freshObj = cwOld.unit("Local187Fighter", 'A', 220.0f, 220.0f);
+	REQUIRE(freshObj != nullptr);
+	AIUpdateInterface *freshAi = freshObj->getAIUpdateInterface();
+	REQUIRE(freshAi != nullptr);
+	REQUIRE(freshAi->engagedExpireFrame() == 0u);
+	XferSave oldSaver;
+	freshAi->xferAIState(oldSaver);
+	XferLoad oldLoader(oldSaver.data());
+	ai2->xferAIState(oldLoader);
+	CHECK(ai2->engagedExpireFrame() == 0u);
 }

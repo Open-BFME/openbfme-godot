@@ -406,6 +406,9 @@ void W3DInstancer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("set_instance_cast_shadow", "instance", "enabled"), &W3DInstancer::set_instance_cast_shadow);
 	ClassDB::bind_method(D_METHOD("set_shadow_receiving", "enabled"), &W3DInstancer::set_shadow_receiving);
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("set_shadow_maps_enabled", "enabled"), &W3DInstancer::set_shadow_maps_enabled);
+	ClassDB::bind_static_method("W3DInstancer", D_METHOD("set_retail_shadow_mapping", "enabled"), &W3DInstancer::set_retail_shadow_mapping); // lane MAPCAST-1
+	ClassDB::bind_static_method("W3DInstancer", D_METHOD("get_retail_shadow_mapping"), &W3DInstancer::get_retail_shadow_mapping);
+	ClassDB::bind_method(D_METHOD("set_instance_shadow_caster", "instance", "kind"), &W3DInstancer::set_instance_shadow_caster);
 	ClassDB::bind_method(D_METHOD("set_instance_transform", "instance", "transform"), &W3DInstancer::set_instance_transform);
 	ClassDB::bind_method(D_METHOD("remove_instance", "instance"), &W3DInstancer::remove_instance);
 	ClassDB::bind_method(D_METHOD("set_instance_clip", "instance", "clip", "start_time", "speed"), &W3DInstancer::set_instance_clip, DEFVAL(0.0), DEFVAL(1.0));
@@ -568,10 +571,18 @@ void W3DInstancer::set_instance_occlusion(int64_t instance, bool occluder, int s
 
 void W3DInstancer::set_instance_cast_shadow(int64_t instance, bool enabled)
 {
+	// lane MAPCAST-1 (review of #407): the boolean form sets the whole caster kind, so `false` also ends a kind-2 (retail map only) caster
+	set_instance_shadow_caster(instance, enabled ? 1 : 0);
+}
+
+void W3DInstancer::set_instance_shadow_caster(int64_t instance, int kind)
+{
 	if (instance < 0 || instance >= (int64_t)Instances.size()) return;
 	Instance &inst = Instances[(size_t)instance];
-	if (inst.Removed || inst.CastShadow == enabled) return;
-	inst.CastShadow = enabled;
+	const bool always = kind == 1, mapped = kind == 2;
+	if (inst.Removed || (inst.CastShadow == always && inst.CastShadowMapped == mapped)) return;
+	inst.CastShadow = always;
+	inst.CastShadowMapped = mapped;
 	note_pose_dirty();
 	mark_model(instance);
 }
@@ -1024,10 +1035,25 @@ int64_t W3DInstancer::build_model(const String &model_name)
 		s["kind"] = kindName(sub.Type);
 		s["bone"] = sub.BoneIndex;
 		s["aggregate"] = sub.Aggregate;
+		if (sub.BoneOutsideSkeleton >= 0)
+		{
+			s["bone_outside_skeleton"] = sub.BoneOutsideSkeleton;
+			notes.push_back(toGodot("sub object " + sub.Name + " names bone " + std::to_string(sub.BoneOutsideSkeleton) + " of a " +
+				std::to_string(proto->Tree ? proto->Tree->Num_Pivots() : 0) + "-pivot hierarchy; on bone 0 as retail (RW 0x59E9F2)"));
+		}
 		if (sub.Type == RenderSubObject::SUB_UNRESOLVED)
 		{
 			s["reason"] = toGodot(sub.Reason);
-			errors.push_back(toGodot("sub object " + sub.Name + " unresolved: " + sub.Reason));
+			if (sub.AbsentFromData)
+			{
+				// the model's own data names a sub object no file has (e.g. vanilla MUSauronEye's HLOD lists MUSAURONEYE.BOX01):
+				// retail's HLodClass creates nothing for it and continues (BFME2 hlod.cpp:1108 .. 1112), so report a note instead of an error
+				notes.push_back(toGodot("sub object " + sub.Name + " is in no file: skipped as retail's HLodClass does (" + sub.Reason + ")"));
+			}
+			else
+			{
+				errors.push_back(toGodot("sub object " + sub.Name + " unresolved: " + sub.Reason));
+			}
 		}
 		else if (sub.Type == RenderSubObject::SUB_EMITTER)
 		{
@@ -2179,11 +2205,11 @@ void W3DInstancer::write_buffers()
 			{
 				const Instance &inst = Instances[(size_t)id];
 				const Instance &src = pose_source(inst);
-				// S-029 counts the members, drawn or culled. The warm-up forces an opaque fade to 1 only for an opaque mesh without
-				// the placement ghost's AlphaOverride and with full instance opacity; every other partial fade is still dithered
-				// during the warm-up and must stay in the count.
+				// S-029 counts the members, drawn or culled. The warm-up forces an opaque fade to 1 only for an opaque mesh with
+				// full instance opacity; a normal instance's partial fade is still dithered and stays in the count. The placement
+				// ghost's AlphaOverride is an alpha blend, not a dither, so it is excluded.
 				const bool forcedOpaque = d.Mesh->HasOpaque && fade_warmup_active() && !AlphaOverride && inst.Opacity >= 0.999f;
-				if (d.Mesh->HasOpaque && !forcedOpaque && src.Pose.PivotFade[(size_t)bone] * inst.Opacity < 0.999f) ++d.Dithered;
+				if (d.Mesh->HasOpaque && !AlphaOverride && !forcedOpaque && src.Pose.PivotFade[(size_t)bone] * inst.Opacity < 0.999f) ++d.Dithered;
 			}
 			pack_draw(m, d); // lane GPUPERF-2: the buffer, the MultiMeshes' boxes and the shadow batch
 			visible += (int)d.Packed.size();
@@ -2397,7 +2423,7 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d)
 	for (int id : d.Order)
 	{
 		const Instance &inst = Instances[(size_t)id];
-		if (!inst.CastShadow)
+		if (!casts_shadow(inst))
 		{
 			continue;
 		}
@@ -2432,7 +2458,7 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d)
 		for (int id : d.Order)
 		{
 			const Instance &inst = Instances[(size_t)id];
-			if (!inst.CastShadow)
+			if (!casts_shadow(inst))
 			{
 				continue;
 			}
@@ -2565,6 +2591,18 @@ void W3DInstancer::update_now()
 {
 	if (!Assets) return;
 	if (LayoutDirty) rebuild_layout();
+	if (SeenMappingEpoch != ShadowMappingEpoch)
+	{
+		// lane MAPCAST-1: retail's shadow mapping changed: every model packs its shadow batch again (kind-2 casters join or leave it)
+		SeenMappingEpoch = ShadowMappingEpoch;
+		for (const std::unique_ptr<Model> &model : Models)
+		{
+			if (model)
+			{
+				model->BuffersDirty.store(true, std::memory_order_relaxed);
+			}
+		}
+	}
 
 	update_mappers();
 
@@ -2600,7 +2638,7 @@ void W3DInstancer::update_now()
 		Instance &inst = Instances[i];
 		if (!inst.Removed && (inst.PoseStale || (timeMoved && inst.Anim != nullptr && !inst.Explicit) || inst.ShareLeader >= 0))
 		{
-			if (cull && !(inst.CastShadow && ShadowMapsEnabled)) // an off-screen caster still throws an on-screen shadow
+			if (cull && !(casts_shadow(inst) && ShadowMapsEnabled)) // an off-screen caster still throws an on-screen shadow
 			{
 				// the bounding sphere of the model around the instance's origin, scaled by the larger of the node's and the instance's scale
 				const Vector3 centre = nodeXf.xform(inst.Xf.origin);
@@ -2826,6 +2864,10 @@ void W3DInstancer::_notification(int what)
 	{
 		GammaComposite::ensure(this);
 	}
+	if (what == NOTIFICATION_INTERNAL_PROCESS && !(AutoUpdate && PresentationUpdates) && SeenMappingEpoch != ShadowMappingEpoch && Assets)
+	{
+		update_now(); // lane MAPCAST-1: a static instancer (no automatic update) repacks its shadow batches once after a ShadowLOD change
+	}
 }
 
 void W3DInstancer::_process(double delta)
@@ -2877,6 +2919,27 @@ bool W3DInstancer::get_bone_transform_native(int64_t instance, int bone, ::Matri
 	}
 	out = inst.Pose.Transform[(size_t)bone];
 	return true;
+}
+
+float W3DInstancer::get_instance_max_fade_native(int64_t instance) const
+{
+	if (instance < 0 || instance >= (int64_t)Instances.size() || Instances[(size_t)instance].Removed)
+	{
+		return 0.0f;
+	}
+	const Instance &inst = Instances[(size_t)instance];
+	ensure_pose(instance);
+	const HTreePose &pose = pose_source(inst).Pose; // lane PERF-HD: a shared member is drawn with its group's pose
+	float best = 0.0f;
+	// the membership filters of write_buffers: a hidden sub object and an invisible pivot are not drawn
+	for (const DrawItem &d : Models[(size_t)inst.Model]->Draws)
+	{
+		const size_t bone = (size_t)d.Sub->BoneIndex;
+		if (!inst.HiddenSubs.empty() && inst.HiddenSubs[(size_t)d.SubIndex]) continue;
+		if (bone >= pose.IsVisible.size() || !pose.IsVisible[bone]) continue;
+		best = std::max(best, pose.PivotFade[bone] * inst.Opacity);
+	}
+	return best;
 }
 
 Dictionary W3DInstancer::get_stats() const
