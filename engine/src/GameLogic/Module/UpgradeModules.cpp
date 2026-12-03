@@ -6,6 +6,7 @@
 #endif
 
 #include "GameLogic/Module/UpgradeModules.h"
+// CostModifierUpgrade missing: RW 0x8B9B36 (name 0xC0AFE4), RW 0x8B9B3C (thunk add ecx 0x10 jmp [eax+0x20]), RW 0x8B9B44 (ModuleData factory), RW 0x8B9BD6 (scalar deleting dtor), RW 0x8B9F05 (thunk lea ecx-0xC)
 #include "GameLogic/SnapshotXfer.h"
 
 #include "Common/Player.h"
@@ -273,8 +274,8 @@ void SpellRechargeModifierUpgrade::upgradeImplementation()
 
 void SpellRechargeModifierUpgrade::processUpgradeRemoval()
 {
-	// RW 0x8B9FE0: only an executed upgrade (mux slot 0), then the count - 1 and the discount again; the flag stays (the mux's removeUpgrade
-	// RW 0x8D2688 clears it after the removal)
+	// RW 0x8B9FE0: only an executed upgrade (mux slot 0), then the count - 1 and the discount again; clear executed as CostModifierUpgrade does
+	// so a subsequent onDelete() on an already-removed upgrade cannot decrement the player's count twice.
 	if (!isAlreadyUpgraded())
 	{
 		return;
@@ -283,6 +284,7 @@ void SpellRechargeModifierUpgrade::processUpgradeRemoval()
 	{
 		owner->science().removeSpellRechargeModifier(m_data->m_percentage); // RW 0x6AAAE7, RW 0x6AAAEE
 	}
+	setUpgradeExecuted(false);
 }
 
 void SpellRechargeModifierUpgrade::onBuildComplete()
@@ -311,15 +313,21 @@ void SpellRechargeModifierUpgrade::onCapture(Player *oldOwner, Player *newOwner)
 	setUpgradeExecuted(true); // RW 0x8BA12D (mux slot 9)
 }
 
+// Version 2 is the port's block (RW 0x8B9D39: the +0x20 byte, then UpgradeModule's mux).
+// Version 1 is the block an OpenBFME build wrote while the class was an unported shell (UnportedBehaviorModule::xfer:
+// the BehaviorModule block alone): it loads un-executed with m_flag20 cleared.
 void SpellRechargeModifierUpgrade::xfer(Xfer &x)
 {
-	// RW 0x8B9D39, version (1, 2): the version, the + 0x20 byte at 2 and above (RW 0x8B9D57: slot 0x90 = xferBool), then UpgradeModule's (the mux)
 	XferVersion v{ 1, 2 };
 	x.xferVersion(v);
-	if (v.current >= 2)
+	if (v.current < 2)
 	{
-		x.xferBool(&m_flag20);
+		xferBehaviorModule(x);
+		setUpgradeExecuted(false);
+		m_flag20 = false;
+		return;
 	}
+	x.xferBool(&m_flag20);
 	UpgradeModule::xfer(x);
 }
 

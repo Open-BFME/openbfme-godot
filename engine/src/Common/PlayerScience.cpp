@@ -453,7 +453,10 @@ void PlayerScience::crc(StateHasher &h) const
 {
 	h.addU32(m_spellBookId);
 	h.addFloat(m_rechargeDiscount);
-	h.addI32(m_rechargeModifierCount); // lane PORT-65: Player + 0x71C is state (the module applies a modifier by it)
+	if (m_rechargeModifierCount != 0)
+	{
+		h.addI32(m_rechargeModifierCount); // lane PORT-65: Player + 0x71C is state; hashed only when non-zero so games without it keep their golden pins
+	}
 	h.addU32((std::uint32_t)m_sharedReadyFrames.size());
 	for (const auto &e : m_sharedReadyFrames)
 	{

@@ -75,6 +75,9 @@ public:
 	CreateModuleInterface *getCreate() override { return this; }
 	void giveUpgrade();   ///< the implementation unless executed (then executed)
 	void takeUpgrade();   ///< the removal (slot 8, RW 0x8B9FE0)
+	// vtable slot 8 (RW 0xC6F020 + 0x20 = 0x8B9B3C: add ecx, 0x10; jmp [mux vtable + 0x20]) is UpgradeMux's removal:
+	// deleting the object removes the modifier while the object still has its owner (same thunk as CostModifierUpgrade::onDelete).
+	void onDelete() override { takeUpgrade(); }
 	void onCreate() override {}
 	void onBuildComplete() override;   // RW 0x8B9FB6 (create interface slot 1)
 	void onCapture(Player *oldOwner, Player *newOwner) override; // RW 0x8BA05E (module slot 9)

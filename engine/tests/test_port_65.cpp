@@ -13,7 +13,11 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/LogicModules.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
+#include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Module/UpgradeModules.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "GameLogic/Object/Object.h"
 
 #include <cstdint>
@@ -203,4 +207,66 @@ TEST_CASE("PORT-65 state: the counter is player state and travels in the snapsho
 	std::vector<std::uint8_t> again;
 	REQUIRE_MESSAGE(w.logic->saveSnapshot(again, &error), error);
 	CHECK(again == saved);
+}
+
+TEST_CASE("PORT-65 onDelete: destroying an upgraded object removes its recharge modifier (RW 0xC6F020 + 0x20 = 0x8B9B3C)")
+{
+	Port65World w;
+	Player *alice = w.players.findPlayerWithName("Alice");
+	Object *library1 = w.make("ElvenLibrary", w.teamOf("Alice"));
+	Object *library2 = w.make("ElvenLibrary", w.teamOf("Alice"));
+	Object *power = w.make("QuickPower", w.teamOf("Alice"));
+	alice->addCompletedUpgrade("Upgrade_LibraryBook1");
+	library1->updateUpgradeModules();
+	library2->updateUpgradeModules();
+	REQUIRE(alice->science().spellRechargeModifierCount() == 2);
+	REQUIRE(alice->science().rechargeDiscount() == (float)(-50.0 * (double)0.01f));
+	REQUIRE(rechargeOf(w, power) == 25u);
+
+	w.logic->destroyObject(library2);
+	w.logic->runLogicFrame();
+	CHECK(alice->science().spellRechargeModifierCount() == 1);
+	CHECK(alice->science().rechargeDiscount() == (float)(-25.0 * (double)0.01f));
+	CHECK(rechargeOf(w, power) == 37u);
+
+	w.logic->destroyObject(library1);
+	w.logic->runLogicFrame();
+	CHECK(alice->science().spellRechargeModifierCount() == 0);
+}
+
+TEST_CASE("PORT-65 xfer legacy v1: loads a real UnportedBehaviorModule payload and rejects v3 (RW 0x8B9D39)")
+{
+	Port65World w;
+	Player *alice = w.players.findPlayerWithName("Alice");
+	Object *library = w.make("ElvenLibrary", w.teamOf("Alice"));
+	alice->addCompletedUpgrade("Upgrade_LibraryBook1");
+	library->updateUpgradeModules();
+	auto *mod = dynamic_cast<SpellRechargeModifierUpgrade *>(library->findModule("SpellRechargeModifierUpgrade"));
+	REQUIRE(mod != nullptr);
+	REQUIRE(mod->isAlreadyUpgraded());
+	mod->onBuildComplete();
+	REQUIRE(mod->friend_flag20());
+
+	// Produce a real legacy v1 payload from UnportedBehaviorModule::xfer (version 1 + BehaviorModule).
+	UnportedBehaviorModule legacy(library, nullptr, MODULEINTERFACE_UPGRADE);
+	XferSave v1Save;
+	legacy.xfer(v1Save);
+	REQUIRE(!v1Save.data().empty());
+	CHECK(v1Save.data().front() == 1);
+
+	XferLoad v1Load(v1Save.data());
+	mod->xfer(v1Load);
+	CHECK(v1Load.atEnd());
+	CHECK_FALSE(mod->isAlreadyUpgraded());
+	CHECK_FALSE(mod->friend_flag20());
+
+	// Verify v2 writer and rejection of future version 3.
+	XferSave v2Save;
+	mod->xfer(v2Save);
+	std::vector<std::uint8_t> future = v2Save.data();
+	REQUIRE(!future.empty());
+	CHECK(future.front() == 2);
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(mod->xfer(bad), XferException);
 }
