@@ -9,6 +9,8 @@
 //   - ActiveBody::resetDamageState: RW 0x008C1BF9 / BFME2 0x004BDAA9
 
 #include "doctest.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "CombatTestUtil.h"
 
 #include "Common/GameEdition.h"
@@ -100,4 +102,43 @@ TEST_CASE("WallUpgradeUpdate: possesses nearby wall, waits 40 frames on BODY_RUB
 		CHECK(tower->getBodyModule()->getDamageState() == BODY_PRISTINE);
 		CHECK(tower->getBodyModule()->getHealth() == 500.0f);
 	}
+}
+
+TEST_CASE("MODGAP-2 WallUpgradeUpdate xfer legacy v1: loads a real UnportedUpdateModule payload and rejects v3 (RW 0x008AE96E)")
+{
+	combattest::CombatWorld w;
+	const std::string err = w.w.load(kWallObjects);
+	REQUIRE_MESSAGE(err.empty(), err);
+	Object *wall = w.unit("TestWallSegment100", 'A', 300, 300);
+	Object *tower = w.unit("TestWallTower100", 'A', 310, 300);
+	REQUIRE(wall != nullptr);
+	REQUIRE(tower != nullptr);
+	auto *wu = dynamic_cast<WallUpgradeUpdate *>(tower->findModule("WallUpgradeUpdate"));
+	REQUIRE(wu != nullptr);
+	w.frames(1);
+	REQUIRE(wu->attachedObjectID() == wall->getID());
+	wu->onBodyDamageStateChange(nullptr, BODY_PRISTINE, BODY_RUBBLE);
+	REQUIRE(wu->countdown() == 40);
+
+	UnportedUpdateModule legacy(tower, nullptr, MODULEINTERFACE_UPDATE);
+	legacy.update();
+	XferSave v1Save;
+	legacy.xfer(v1Save);
+	REQUIRE(!v1Save.data().empty());
+	CHECK(v1Save.data().front() == 1);
+
+	XferLoad v1Load(v1Save.data());
+	wu->xfer(v1Load);
+	CHECK(v1Load.atEnd());
+	CHECK(wu->attachedObjectID() == INVALID_ID);
+	CHECK(wu->countdown() == 0);
+
+	XferSave v2Save;
+	wu->xfer(v2Save);
+	std::vector<std::uint8_t> future = v2Save.data();
+	REQUIRE(!future.empty());
+	CHECK(future.front() == 2);
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(wu->xfer(bad), XferException);
 }

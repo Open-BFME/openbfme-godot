@@ -164,10 +164,23 @@ UpdateSleepTime WallUpgradeUpdate::update()
 }
 
 // RW 0x008AE96E: version (1, 1), UpdateModule::xfer (0x850C60), m_attachedObjectID (+0x28), m_countdown (+0x2C), m_firstScan (+0x30), m_postCountdown (+0x31)
+// Version 2 is the port's block (RW 0x008AE96E). Version 1 is the pre-port UnportedUpdateModule shell
+// (UpdateModule::xfer + uint32_t m_calls): reads and discards the call count and resets fields to constructor defaults.
 void WallUpgradeUpdate::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
 	xferUpdateModule(x);
+	if (v.current < 2)
+	{
+		std::uint32_t calls = 0;
+		x.xferUnsignedInt(&calls);
+		m_attachedObjectID = INVALID_ID;
+		m_countdown = 0;
+		m_firstScan = true;
+		m_postCountdown = false;
+		return;
+	}
 	x.xferObjectID(&m_attachedObjectID);
 	x.xferInt(&m_countdown);
 	x.xferBool(&m_firstScan);
