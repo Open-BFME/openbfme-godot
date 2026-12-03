@@ -74,6 +74,13 @@ struct AISkirmishPlayer
 	std::uint32_t retryTimer = 0;             ///< AIPlayer + 0x158 = LOGICFRAMES_PER_SECOND * 30 at creation (RW 0x8F0855)
 	int enemyIndex = -1;                      ///< AIPlayer + 0xA0: the cached enemy player (RW 0x8F47EB), -1 when none
 	std::uint32_t enemyRefreshFrame = 0;      ///< AIPlayer + 0x9C: the frame the enemy cache refreshes (RW 0x8F47EB: now + 25)
+	// lane PORT-39: AIPlayer + 0x46 / + 0x78 / + 0x7C, the resource gatherer bookkeeping of RW 0x8F736E (set at the new game) and RW 0x8F858E (the
+	// builder's update: counts the player's supply trucks, makes a new one while there are fewer than + 0x78)
+	bool needsResourceGatherers = false;      ///< + 0x46: the AI wants gatherers (set with the counts at RW 0x8F73D2 / 0x8F7429)
+	int resourceGatherersWanted = 0;          ///< + 0x78: the SideInfo count of the AI's difficulty + 1 (RW 0x8F7428)
+	int resourceGatherersHave = -1;           ///< + 0x7C: the gatherers counted, -1 until the first count (RW 0x8F7424); + 1 means "one is on the way"
+	bool hasSideInfo = false;                 ///< the AI's side has an AIData SideInfo entry (not state: data every peer reads alike)
+	unsigned long long gathererRequests = 0;  ///< the passes that asked for a gatherer (a diagnostic for S-4194: no object is asked, so RW 0x8F8B69's `inc` has no maker)
 	const SkirmishAIStore *store = nullptr;   ///< the data the AI reads (not state)
 	AIBuildState build;                       ///< step 2: the base builder, the build requests, the dozer list, the game phase (AIBaseBuilder.h)
 	std::vector<std::shared_ptr<AIBuildRequest>> *farmSites = nullptr; ///< the manager's farm site pool (RW: a global vector, RW 0xDE9EEC)
@@ -171,6 +178,12 @@ public:
 	// RW 0x6A9D9C: historical registration order; dead and captured flags stay listed.
 	const std::vector<ObjectID> &captureFlags() const { return m_captureFlags; }
 	const AISkirmishGroup *findGroup(int playerIndex) const;
+	// lane PORT-39: RW 0x8F736E, the gatherer counts of an AI from its side's AIData SideInfo entry and its difficulty (retail runs it from the AIPlayer
+	// update RW 0x8F7D71, not ported: the port runs it at the AI's init in newGame, S-4194) and RW 0x8F858E, the count of the player's live supply trucks
+	// and the order for one more (AIPlayer + 0x34; updateAI runs it every frame). The tests drive them directly: `updateResourceGatherers` returns whether
+	// the AI was short (RW 0x8F868C) and leaves the count and the order tally in the AI
+	void initResourceGatherers(AISkirmishPlayer &ai);
+	bool updateResourceGatherers(AISkirmishPlayer &ai);
 	// manager + 0xA3C: the players with a player info record (every playable player of a started game), in index order
 	const std::vector<int> &infoPlayers() const { return m_infoPlayers; }
 	// RW 0xDE9EEC: the farm site pool (made at newGame)
@@ -228,6 +241,12 @@ public:
 	// players first asked, RW 0x9E880B). Retail's is a static the process keeps across games; here it belongs to the game (cleared by reset), so the first
 	// game of a process is retail's and later ones start clean (INFERENCE, S-1421)
 	std::vector<std::pair<int, unsigned>> &spellBookAssistTimers() { return m_assistTimers; }
+	// lane PORT-196: the spell book ARMY_BREAKER decision's taken-player timer list (RW 0xDEC168 / 0xDEC16C, 8-byte entries). RW 0x9E9222 keys an
+	// entry by the casting player (Player + 0x54, RW 0x9E9244) and stores the frame that player is free again; the class's constructor RW 0x9E91EA empties
+	// the list when the game frame (RW 0xDE412C -> + 0x40) is above 1. The delay bounds are the process statics RW 0xDEC160 / 0xDEC164, which the
+	// initialisers RW 0xBCA418 / 0xBCA42F set to ftol2(LOGICFRAMES_PER_SECOND * 15.0) and * 30.0 (75 / 150 frames). Retail's list and bounds are
+	// process statics shared by every AI and every game; here they belong to the game (cleared by reset), as with the assist timers (S-1421's INFERENCE)
+	std::vector<std::pair<int, unsigned>> &armyBreakerTimers() { return m_armyBreakerTimers; }
 	// lane AIEXPAND-1: the EXPANSION heuristic's frame counter (+ 8 of the one AITargetHeuristicExpansionBase in TheAITargetHeuristicLibrary, ctor RW 0x97D00D,
 	// read by RW 0x97D035), shared by every AI. Retail's library is made once (RW 0x82EF7B) and its reset (RW 0x63F3BF) does nothing, so the count runs on
 	// across the games of a process; here it belongs to the game (cleared by reset), so the first game of a process is retail's (INFERENCE, S-417)
@@ -242,6 +261,7 @@ private:
 	std::uint32_t m_expansionHeuristicFrames = 0;
 	std::string m_mapFileName;
 	std::vector<std::pair<int, unsigned>> m_assistTimers;
+	std::vector<std::pair<int, unsigned>> m_armyBreakerTimers; ///< { the caster's player index (Player + 0x54), the frame it is free again }
 	AISkirmishPlayer *addAIPlayer(Player &player);
 	bool groupAccepts(const AISkirmishGroup &g, const Player &player) const;
 	int liveAICount(const AISkirmishGroup &g) const;

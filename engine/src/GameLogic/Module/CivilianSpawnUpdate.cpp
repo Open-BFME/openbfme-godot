@@ -154,13 +154,17 @@ UpdateSleepTime CivilianSpawnUpdate::update()
 }
 
 // RW 0x89A1AC (DONOR BFME2 0x47FA40)
+// Version 2 is the port's block (UpdateModule::xfer). Version 1 is the pre-port UnportedUpdateModule shell
+// (UpdateModule::xfer + uint32_t m_calls): reads/drops the call count so saves made before this PR still load.
 void CivilianSpawnUpdate::xfer(Xfer &x)
 {
 	XferVersion v{ 1, 2 };
 	x.xferVersion(v);
-	if (v.current >= 2)
+	xferUpdateModule(x);
+	if (v.current < 2)
 	{
-		xferUpdateModule(x);
+		std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
+		x.xferUnsignedInt(&legacyCalls);
 	}
 }
 

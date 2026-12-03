@@ -51,8 +51,10 @@ void CivilianSpawnCollide::onCollide(Object *other, const Coord3D *loc, const Co
 }
 
 // RW 0x8C651D (CollideModule / BehaviorModule xfer)
+// Version 1 matches the pre-port UnportedBehaviorModule shell (XferVersion{1, 1} + BehaviorModule::xfer).
 void CivilianSpawnCollide::xfer(Xfer &x)
 {
+	SnapshotXfer::version(x, 1, 1);
 	xferBehaviorModule(x);
 }
 

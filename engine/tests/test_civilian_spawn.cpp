@@ -1,6 +1,8 @@
 // OpenBFME. GPL-3.0.
 // CivilianSpawnUpdate + CivilianSpawnCollide tests (both editions; RW 0x882D5B / 0x8C1823, BFME2 0x47FAFE / 0x4BD6E0).
 #include "doctest.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "CombatTestUtil.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
@@ -134,4 +136,32 @@ TEST_CASE("LOCAL-36: CivilianSpawnUpdate spawns panicking civilian and CivilianS
 		XferLoad load2(save2.data());
 		csc->xfer(load2);
 	}
+}
+
+TEST_CASE("CivilianSpawn xfer legacy v1: loads real UnportedBehaviorModule / UnportedUpdateModule payloads")
+{
+	combattest::CombatWorld world;
+	const std::string err = world.w.load(kCivilianIni, INI_LOAD_OVERWRITE, "civ_v1.ini");
+	REQUIRE_MESSAGE(err.empty(), err);
+	Object *dest = world.unit("TestCivilianDestination", 'A', 200.0f, 100.0f);
+	REQUIRE(dest != nullptr);
+	auto *csu = dynamic_cast<CivilianSpawnUpdate *>(dest->findModule("CivilianSpawnUpdate"));
+	auto *csc = dynamic_cast<CivilianSpawnCollide *>(dest->findModule("CivilianSpawnCollide"));
+	REQUIRE(csu != nullptr);
+	REQUIRE(csc != nullptr);
+
+	UnportedUpdateModule legU(dest, nullptr, MODULEINTERFACE_UPDATE);
+	legU.update();
+	XferSave v1u;
+	legU.xfer(v1u);
+	XferLoad loadU(v1u.data());
+	csu->xfer(loadU);
+	CHECK(loadU.atEnd());
+
+	UnportedBehaviorModule legB(dest, nullptr, MODULEINTERFACE_COLLIDE);
+	XferSave v1b;
+	legB.xfer(v1b);
+	XferLoad loadB(v1b.data());
+	csc->xfer(loadB);
+	CHECK(loadB.atEnd());
 }
