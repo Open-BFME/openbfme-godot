@@ -32,6 +32,7 @@
 #include "GameLogic/Construction.h"
 #include "GameLogic/Module/SMCHelper.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 #include "GameLogic/Module/CastleModules.h"
 #include "GameLogic/Module/DozerAIUpdate.h"
 #include "GameLogic/Module/ProductionUpdate.h"
@@ -282,7 +283,8 @@ bool GettingBuiltBehavior::canRebuild() const
 
 bool GettingBuiltBehavior::selfRepairVerified(const GameLogic &logic)
 {
-	return logic.edition() == GameEdition::RotWK201;
+	// BFME1 currently shares RotWK's enum value; its native manager identifies the unverified path (S-5017).
+	return logic.edition() == GameEdition::RotWK201 && !logic.skirmishAI().bfme1();
 }
 
 float GettingBuiltBehavior::neighborhoodRebuildCost(const Player &player) const

@@ -337,6 +337,7 @@ TEST_CASE("PORT-133 xfer: AIChargeTargetState v1 round-trip, version 2 refused, 
 	REQUIRE(chargeAttack);
 	REQUIRE(chargeAttack->attackMachine());
 	REQUIRE(chargeAttack->attackMachine()->currentStateId() == CHARGE_TARGET);
+	CHECK(dynamic_cast<AIChargeTargetState *>(chargeAttack->attackMachine()->currentState()) != nullptr); // shared kind 5 uses the RW graph
 
 	// Full snapshot round-trip preserves both MADE_CHARGE and existing MADE_GENERIC attacks with identical state hash
 	const auto hashBefore = w.logic->computeStateHash();
@@ -354,6 +355,7 @@ TEST_CASE("PORT-133 xfer: AIChargeTargetState v1 round-trip, version 2 refused, 
 	REQUIRE(chargeAttack);
 	REQUIRE(chargeAttack->attackMachine());
 	CHECK(chargeAttack->attackMachine()->currentStateId() == CHARGE_TARGET);
+	CHECK(dynamic_cast<AIChargeTargetState *>(chargeAttack->attackMachine()->currentState()) != nullptr);
 	auto *plainAttack = dynamic_cast<AIAttackState *>(plain->getAIUpdateInterface()->stateMachine().currentState());
 	REQUIRE(plainAttack);
 	REQUIRE(plainAttack->attackMachine());

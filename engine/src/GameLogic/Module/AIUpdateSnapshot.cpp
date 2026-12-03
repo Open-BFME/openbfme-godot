@@ -15,6 +15,7 @@
 #include "GameLogic/Module/AIUpdate.h"
 
 #include "Common/Xfer.h"
+#include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/AI/AIXfer.h"
 #include "Common/PlayerList.h"
@@ -74,11 +75,18 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	// version 4 (lane BFME2CAMP1, M4): the team to guard (AI + 0x68), written only by an AI that has one
 	// version 5 (lane MODCOMPAT-MOD1): the machine kept while a temporary machine runs (RW AI + 0x34, beginTemporaryStateMachine), last, written only
 	// by an AI that keeps one
-	// version 6 (lane APPROACHGIVEUP-1): the auto-acquired victim flag (RW AI + 0x3C7, saved by RW 0x667416), last, written only by an AI that has it set
-	// version 7 (lane ATTACKMOVE-2): the attack-move's retry count and retry sleep frame (AIAttackMoveToState + 0x5C / + 0x58), last, written only by an AI
-	// whose march used a retry
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || attackMoveRetryStateSet() ? 7 : m_victimAutoAcquired ? 6 : (m_temporaryKeptMachine ? 5 : (m_guardTeam != 0 ? 4 : (m_areaToGuard != -1 || m_attackInfoOverride ? 3 : 2)))) };
+	// v6: acquisition flag in the owner's edition-specific storage.
+	// v7: shared ATTACKMOVE-2 retry count/frame. v8/v9 are reserved for pending shared features (#522/#501).
+	// v10/v11: BFME1 retaliation/chase, after all implemented common fields. Never reuse v7/v8 for native flags.
+	const bool bfme1 = getObject()->getTemplate()->bfme1Data();
+	const std::uint8_t commonVersion = attackMoveRetryStateSet() ? 7 : ((bfme1 ? m_nativeMelee.autoTarget : m_victimAutoAcquired) ? 6 : (m_temporaryKeptMachine ? 5 : (m_guardTeam != 0 ? 4 : (m_areaToGuard != -1 || m_attackInfoOverride ? 3 : 2))));
+	const std::uint8_t savedVersion = bfme1 ? (m_nativeMelee.allowedToChase ? 11 : (m_nativeMelee.stopRetaliation ? 10 : commonVersion)) : commonVersion;
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? (bfme1 ? 11 : 7) : savedVersion) };
 	x.xferVersion(v);
+	if (x.isLoading() && (v.current == 8 || v.current == 9))
+	{
+		throw XferException("ai: snapshot version " + std::to_string(v.current) + " is reserved for an unimplemented shared layout");
+	}
 	const bool loading = x.isLoading();
 	for (std::uint32_t &w : m_luaConditionSnapshot)
 	{
@@ -332,13 +340,13 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	{
 		m_temporaryKeptMachine->xfer(x);
 	}
-	if (v.current >= 6)
+	if (v.current >= 6) x.xferBool(bfme1 ? &m_nativeMelee.autoTarget : &m_victimAutoAcquired);
+	else if (loading) { m_nativeMelee.autoTarget = false; m_victimAutoAcquired = false; }
+	if (loading)
 	{
-		x.xferBool(&m_victimAutoAcquired);
-	}
-	else if (loading)
-	{
-		m_victimAutoAcquired = false; // a version 2 .. 5 snapshot predates the flag (or was written with it clear)
+		if (bfme1) m_victimAutoAcquired = false;
+		else m_nativeMelee.autoTarget = false;
+		m_nativeMelee.responding = false; // transient callback stack, never a suspended continuation
 	}
 	if (v.current >= 7)
 	{
@@ -354,6 +362,11 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 		m_attackMoveRetries = kAttackMoveRetries; // a version 2 .. 6 snapshot predates the retry tail (or no retry was used)
 		m_attackMoveSleepUntil = 0;
 	}
+	// Higher versions extend the common prefix; never read native flags ahead of the v7 retry tail.
+	if (bfme1 && v.current >= 10) x.xferBool(&m_nativeMelee.stopRetaliation);
+	else if (loading) m_nativeMelee.stopRetaliation = false;
+	if (bfme1 && v.current >= 11) x.xferBool(&m_nativeMelee.allowedToChase);
+	else if (loading) m_nativeMelee.allowedToChase = false;
 }
 
 void HordeAIUpdate::xferAIStateBody(Xfer &x)

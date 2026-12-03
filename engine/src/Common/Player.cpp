@@ -944,6 +944,13 @@ bool Player::isAIPlayerRepairUntouched() const
 // queues up to MAX_STRUCTURES_TO_REPAIR (2) damaged (getDamageState() != BODY_PRISTINE) structure IDs when not already in m_structuresToRepair.
 void Player::repairStructure(GameLogic &logic, ObjectID structureID)
 {
+	// The shared queue has no native consumer; do not silently accept an unimplemented BFME1 repair.
+	if (logic.skirmishAI().bfme1())
+	{
+		logic.noteStop("[S-5017] BFME1 PLAYER_REPAIR_NAMED_STRUCTURE: native repair queue and dozer dispatch remain unported");
+		return;
+	}
+
 	if (m_type != PLAYER_COMPUTER)
 	{
 		return;

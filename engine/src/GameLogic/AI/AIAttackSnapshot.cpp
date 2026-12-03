@@ -12,6 +12,7 @@
 
 #include "GameLogic/AI/AIAttackMelee.h"
 #include "GameLogic/AI/AIXfer.h"
+#include "GameLogic/AI/AIEditionRules.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Object/Object.h"
 
@@ -59,7 +60,8 @@ void AIAttackState::xfer(Xfer &x)
 		}
 		break;
 	case MADE_CHARGE:
-		loaded = makeChargeAttackMachine(ai());
+		// Kind 5 already existed in both edition layouts; its owner determines the state graph.
+		loaded = AIEditionRules::forObject(owner()).bfme1 ? makeBfme1ChargeMachine(ai()) : makeChargeAttackMachine(ai());
 		break;
 	default:
 		throw XferException("ai attack: an attack machine of kind " + std::to_string(made) + " (0 .. 5)");
