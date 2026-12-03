@@ -1,6 +1,8 @@
 // OpenBFME. GPL-3.0.
 // RunOffMapBehavior tests (both editions; RW 0x86525F / 0x86540A, BFME2 0x46217B / 0x4622FC).
 #include "doctest.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "MoveTestUtil.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
@@ -80,4 +82,30 @@ TEST_CASE("modgap2 RunOffMapBehavior: auto-trigger and specific-trigger behavior
 		restored.xfer(load);
 		CHECK(restored.hasTriggered());
 	}
+}
+
+TEST_CASE("RunOffMapBehavior xfer legacy v1: loads a real UnportedBehaviorModule payload and rejects v3")
+{
+	RunOffMapBehaviorModuleData dummyData;
+	dummyData.m_requiresSpecificTrigger = true;
+	RunOffMapBehavior mod(nullptr, &dummyData);
+	UnportedBehaviorModule legacy(nullptr, nullptr, 0);
+	XferSave v1Save;
+	legacy.xfer(v1Save);
+	REQUIRE(!v1Save.data().empty());
+	CHECK(v1Save.data().front() == 1);
+
+	XferLoad v1Load(v1Save.data());
+	mod.xfer(v1Load);
+	CHECK(v1Load.atEnd());
+	CHECK_FALSE(mod.hasTriggered());
+
+	XferSave v2Save;
+	mod.xfer(v2Save);
+	std::vector<std::uint8_t> future = v2Save.data();
+	REQUIRE(!future.empty());
+	CHECK(future.front() == 2);
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(mod.xfer(bad), XferException);
 }

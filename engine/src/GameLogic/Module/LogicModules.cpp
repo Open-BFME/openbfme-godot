@@ -15,11 +15,13 @@
 #include "GameClient/ClientBehaviorModules.h"
 #include "GameLogic/Module/HeroModules.h"
 #include "GameLogic/Module/SpecialAbilityModules.h"
+#include "GameLogic/Module/SpecialEnemySenseUpdate.h"
 #include "GameLogic/Object/AttributeModifierPool.h"
 #include "GameLogic/Module/ExperienceUpgradeModules.h"
 #include "GameLogic/Module/SquishCollide.h"
 #include "GameLogic/Module/BannerCarrierUpdate.h"
 #include "GameLogic/Module/ExtraModules.h"
+#include "GameLogic/Module/EvacuateDamage.h"
 #include "GameLogic/Module/TransitionDamageFX.h"
 #include "GameLogic/Module/GateModules.h"
 #include "GameLogic/Module/AreaScanModules.h"
@@ -36,6 +38,7 @@
 #include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Module/ProjectileModules.h"
 #include "GameLogic/Module/StructureModules.h"
+#include "GameLogic/Module/FadeAndDieOrnamentUpdate.h"
 #include "GameLogic/Module/UpgradeModuleClasses.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/StancesBehavior.h"
@@ -58,18 +61,28 @@
 #include "GameLogic/Module/ProductionQueueHordeContain.h"
 #include "GameLogic/Object/Contain/TransportContainRuntime.h"
 #include "GameLogic/Module/SiegeModules.h"
+#include "GameLogic/Module/DamageFieldUpdate.h"
+#include "GameLogic/Module/DeflectSpecialPower.h"
+#include "GameLogic/Module/GiveUpgradeUpdate.h"
+#include "GameLogic/Module/OCLUpdate.h"
+#include "GameLogic/Module/DetachableRiderUpdate.h"
+#include "GameLogic/Module/SplitHordeSpecialPower.h"
 #include "GameLogic/Module/RunOffMapBehavior.h"
 #include "GameLogic/Module/PickupStuffUpdate.h"
 #include "GameLogic/Module/ThreatFinderUpdate.h" // PORT 17 (issue #73)
 #include "GameLogic/Module/AutoPickUpUpdate.h"
 #include "GameLogic/Module/BoredUpdate.h"
+#include "GameLogic/Module/AimWeaponBehavior.h"
+#include "GameLogic/Module/GiantBirdSlowDeathBehavior.h"
+#include "GameLogic/Module/PoisonedBehavior.h"
+#include "GameLogic/Module/StoreObjectsSpecialPower.h"
+#include "GameLogic/Module/TeleportToCasterSpecialPower.h"
 
 #include <stdexcept>
 
 void LogicModules::registerAll(ModuleFactory &modules)
 {
-	// Only its S-207 offer is ported; keep the runtime's unported registration.
-	modules.bindTypedData<SpawnUnitBehaviorModuleData>("SpawnUnitBehavior", MODULETYPE_BEHAVIOR);
+	SpawnUnitBehavior::registerModule(modules); // the S-207 offer and the update RW 0x8BC9B0: a structure presses its UnitCommand
 	modules.bindTypedData<ActiveBodyModuleData>("ActiveBody", MODULETYPE_BEHAVIOR);
 	modules.bindModuleProc("ActiveBody", MODULETYPE_BEHAVIOR, [](Thing *thing, const ModuleData *data, const ModuleFactory::ModuleTemplate &) -> std::unique_ptr<Module> {
 		const ActiveBodyModuleData *typed = dynamic_cast<const ActiveBodyModuleData *>(data);
@@ -97,8 +110,10 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	WallSpan::registerModules(modules); // lane BUILD-2: WallHubBehavior
 	CastleModules::registerAll(modules);
 	CombatModules::registerAll(modules);  // lane COMBAT-1: ImmortalBody, HighlanderBody and the die modules
+	PoisonedBehavior::registerClass(modules); // PoisonedBehavior (RW 0x008863B0)
 	ProjectileModules::registerAll(modules); // lane PROJ-1: BezierProjectileBehavior
-	StructureModules::registerAll(modules); // lane COMBAT-2: StructureBody, InactiveBody, StructureCollapseUpdate
+	StructureModules::registerAll(modules);
+	FadeAndDieOrnamentUpdate::registerClass(modules); // both editions: RW 0x007A772B / 0x007A7801 // lane COMBAT-2: StructureBody, InactiveBody, StructureCollapseUpdate
 	UpgradeModuleClasses::registerAll(modules); // lane UPGRADE-1: the upgrade module classes
 	ObjectCreationUpgrade::registerClass(modules); // lane FACT-A: the object an upgrade makes (the Crystal Moat)
 	ReplaceSelfUpgrade::registerClass(modules);    // lane FACT-A: the wall segment's gates, towers and hubs
@@ -111,6 +126,8 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	SpecialPowerModules::registerAll(modules); // lane SPELL-1: the SpecialPowerModule / PlayerHealSpecialPower data, PlayerHealSpecialPower's heal
 	HeroModules::registerAll(modules); // lane HERO-1: RespawnUpdate, BuildableHeroListUpgrade
 	SpecialAbilityModules::registerAll(modules); // lane HERO-1: the SpecialAbilityUpdate family
+	StoreObjectsSpecialPower::registerClass(modules); // MODGAP-2: store unit list for teleport (RW 0x8D1EA7)
+	TeleportToCasterSpecialPower::registerClass(modules); // MODGAP-2: teleport stored or nearby allies (RW 0x8D1AEB)
 	ExtraModules::registerAll(modules); // lane MODULES-1: the remaining behaviour modules the base game uses
 	GateModules::registerAll(modules); // lane HUD-5: GateOpenAndCloseBehavior, AIGateUpdate
 	PortalModules::registerAll(modules); // lane WALL-2: DynamicPortalBehaviour, FakePathfindPortalBehaviour
@@ -131,14 +148,25 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	ObjectCreationUpgrade::registerClass(modules); // lane FACT-C: the delayed spawn / grant upgrade (spike moats, wall catapults, the Sanctum's readiness)
 	SpawnBehavior::registerClass(modules); // lane MOD-4: the lairs' spawns
 	TransitionDamageFXModule::registerClass(modules); // lane FX-4: the damage state transition effects (S-686)
+	EvacuateDamage::registerModule(modules); // a garrison leaves its building when one weapon hits it (RW 0x8BF12E)
 	SlavedUpdate::registerClass(modules); // lane MOD-4: the spawns' guard
 	// PORT 17 (issue #73): the map's named threat areas (RW 0x65A133); slot 45 RW 0x7EDECE, update RW 0x7EDDB6
 	ThreatFinderUpdate::registerModule(modules);
 	PickupStuffUpdate::registerModule(modules); // lane MODCOMPAT-MOD1: a skirmish AI's hordes walk to the crates near them (S-1422)
 	AutoPickUpUpdate::registerModule(modules); // lane MODCOMPAT-MOD1: the monsters' grab / eat scans and the WAKE_AUTO_PICKUP button (S-7160)
 	BoredUpdate::registerModule(modules); // lane MODCOMPAT-MOD1: an idle troll clubs a troll friend (S-7161)
+	AimWeaponBehavior::registerModule(modules); // the AIM_* model conditions of a unit with an aiming weapon (RW 0x85E30B)
+	SpecialEnemySenseUpdate::registerModule(modules); // SPECIAL_ENEMY_NEAR while an enemy of its filter is near (Sting, RW 0x89D7E6)
+	GiantBirdSlowDeathBehavior::registerModule(modules); // a flyer falls to the ground ahead, beside the buildings (RW 0x86511C)
 	LargeGroupAudioUpdate::registerClass(modules); // lane AUDIO-4: the logic half of the large group battle sounds
 	ClientBehaviorModules::registerAll(modules); // lane AUDIO-4: the footsteps (a ClientBehavior: the drawables make it, GameClient/)
 	SiegeModules::registerAll(modules);
-	RunOffMapBehavior::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
+DamageFieldUpdate::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
+	DeflectSpecialPower::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
+	GiveUpgradeUpdate::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
+	OCLUpdate::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
+	DetachableRiderUpdate::registerClass(modules);
+	DetachableRiderBody::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
+	SplitHordeSpecialPower::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
+RunOffMapBehavior::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 }

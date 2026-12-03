@@ -68,10 +68,18 @@ void RunOffMapBehavior::triggerFlee()
 	obj->logic().noteStop("[S-5308] RunOffMapBehavior: the run off the map is not ported (AI commands 0x38 / 0x41, RW 0x865332 / 0x86539E, target RW 0x86540A); the unit stays where it is");
 }
 
+// Version 2 is the port's block (BehaviorModule + m_triggered). Version 1 is the pre-port UnportedBehaviorModule shell
+// (BehaviorModule::xfer alone): loads with m_triggered = false so saves made before this PR still load.
 void RunOffMapBehavior::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
 	xferBehaviorModule(x);
+	if (v.current < 2)
+	{
+		m_triggered = false;
+		return;
+	}
 	x.xferBool(&m_triggered);
 }
 
