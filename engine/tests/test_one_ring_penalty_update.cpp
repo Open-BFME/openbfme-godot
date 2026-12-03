@@ -1,6 +1,8 @@
 // OpenBFME. GPL-3.0.
 // OneRingPenaltyUpdate tests (both editions; RW 0x89D647 / 0x89D2AC / 0x89D41B / 0x89D6B4).
 #include "doctest.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "CombatTestUtil.h"
 #include "Common/StateHash.h"
 #include "Common/XferLoad.h"
@@ -138,4 +140,35 @@ TEST_CASE("modgap1 OneRingPenaltyUpdate: taking the ring off in time removes the
 	}
 	CHECK(ring->eye() == INVALID_ID);
 	CHECK(ring->penaltyFrame() == 0);
+}
+
+TEST_CASE("modgap1 OneRingPenaltyUpdate xfer legacy v1: loads a real UnportedUpdateModule payload and rejects v3")
+{
+	CombatWorld w(kRingObjects.c_str());
+	Object *frodo = w.unit("Frodo", 'A', 400, 400);
+	REQUIRE(frodo != nullptr);
+	auto *ring = dynamic_cast<OneRingPenaltyUpdate *>(frodo->findModule("OneRingPenaltyUpdate"));
+	REQUIRE(ring != nullptr);
+
+	UnportedUpdateModule legacy(frodo, nullptr, MODULEINTERFACE_UPDATE);
+	legacy.update();
+	XferSave v1Save;
+	legacy.xfer(v1Save);
+	REQUIRE(!v1Save.data().empty());
+	CHECK(v1Save.data().front() == 1);
+
+	XferLoad v1Load(v1Save.data());
+	ring->xfer(v1Load);
+	CHECK(v1Load.atEnd());
+	CHECK(ring->eye() == INVALID_ID);
+	CHECK(ring->penaltyFrame() == 0u);
+
+	XferSave v2Save;
+	ring->xfer(v2Save);
+	std::vector<std::uint8_t> future = v2Save.data();
+	REQUIRE(!future.empty());
+	CHECK(future.front() == 2);
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(ring->xfer(bad), XferException);
 }

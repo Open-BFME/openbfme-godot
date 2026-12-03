@@ -240,10 +240,23 @@ void OneRingPenaltyUpdate::crc(StateHasher &h) const
 }
 
 // RW 0x0089D109 (UpdateModule::xfer, v1, m_eye +0x24, m_ringFrame +0x28, m_angle +0x2C, m_penaltyFrame +0x30)
+// Version 2 is the port's block. Version 1 is the pre-port UnportedUpdateModule shell (UpdateModule::xfer + uint32_t m_calls):
+// reads/drops the call count and resets fields to constructor defaults.
 void OneRingPenaltyUpdate::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
 	xferUpdateModule(x);
+	if (v.current < 2)
+	{
+		std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
+		x.xferUnsignedInt(&legacyCalls);
+		m_eye = INVALID_ID;
+		m_ringFrame = 0u;
+		m_angle = 0.0f;
+		m_penaltyFrame = 0u;
+		return;
+	}
 	x.xferObjectID(&m_eye);
 	x.xferUnsignedInt(&m_ringFrame);
 	x.xferReal(&m_angle);
