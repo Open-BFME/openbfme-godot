@@ -152,7 +152,9 @@ TEST_CASE("siege1 attack retail: Mordor's catapult made inside its MinimumAttack
 	// pin: merge queue q43 (#231's DEFENSIVE tactic moves the AI defender and the random stream; measured once on the merged tree and at each merge point,
 	// the later items keep it): 2869.32983 -> 2869.33984
 	// pin: merge queue q49 (DECOMPFIX-1109's FLEECHASE-1: a horde's melee wait state and a lone unit's melee approach give up on a fleeing target, RW 0x7469FD / 0x746F51, so the chase goes on; measured once on the merged tree, the only item): 2869.33984 -> 2935.83984
-	CHECK(r.healthAfter == 2935.83984f); // with the arc's segment count at x87 precision control 24 (RW 0x765E00; measured twice on the lane's tree): 2869.33984 -> 2869.35986; lane FBSIM-1 (the AI defender's phantom sites move the random stream): 2935.85986 -> 2935.87988
+	// pin: merge queue q74 (measured once on the merged tree and at each merge point): #395's area damage shape (RW 0x90DF35 .. 0x90DF77: a 3D bounding sphere,
+	// or the geometry overlap from radius 10, instead of the 2D circle) changes which stones of the catapult's splash reach the gate; #391 .. #394 keep it: 2935.83984 -> 2991.98999
+	CHECK(r.healthAfter == 2991.98999f); // with the arc's segment count at x87 precision control 24 (RW 0x765E00; measured twice on the lane's tree): 2869.33984 -> 2869.35986; lane FBSIM-1 (the AI defender's phantom sites move the random stream): 2935.85986 -> 2935.87988
 }
 
 TEST_CASE("siege1 attack retail: a mumak and the Dwarven demolisher break Helm's Deep's main gate; Mordor's catapult from 500 toward Player_2_Start hits the flanking tower")

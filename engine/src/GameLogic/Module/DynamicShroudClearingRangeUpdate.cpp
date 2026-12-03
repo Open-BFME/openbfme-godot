@@ -171,11 +171,31 @@ UpdateSleepTime DynamicShroudClearingRangeUpdate::update()
 	return UPDATE_SLEEP_NONE;
 }
 
+// Version 2 is the port's block (RW 0x88EB76, 11 fields). Version 1 is the pre-port UnportedUpdateModule shell
+// (UpdateModule::xfer + uint32_t m_calls): reads/drops the call count and resets fields to constructor defaults.
 void DynamicShroudClearingRangeUpdate::xfer(Xfer &x)
 {
-	// RW 0x88EB76 (11 fields; m_state is recomputed every frame and not saved)
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
 	xferUpdateModule(x);
+	if (v.current < 2)
+	{
+		std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
+		x.xferUnsignedInt(&legacyCalls);
+		m_state = NOT_STARTED_YET;
+		m_stateCountDown = 0;
+		m_totalFrames = 0;
+		m_growStartDeadline = 0u;
+		m_sustainDeadline = 0u;
+		m_shrinkStartDeadline = 0u;
+		m_doneForeverFrame = 0u;
+		m_changeIntervalCountdown = 0u;
+		m_decalsCreated = false;
+		m_visionChangePerInterval = 0.0f;
+		m_nativeClearingRange = 200.0f;
+		m_currentClearingRange = 0.0f;
+		return;
+	}
 	x.xferInt(&m_stateCountDown);
 	x.xferInt(&m_totalFrames);
 	SnapshotXfer::checkRange(m_totalFrames, 1, 0x7FFFFFFF, "DynamicShroudClearingRangeUpdate m_totalFrames");
