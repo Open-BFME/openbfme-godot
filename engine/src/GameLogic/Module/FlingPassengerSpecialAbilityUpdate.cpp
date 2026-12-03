@@ -61,7 +61,46 @@ const char *FlingPassengerSpecialAbilityUpdate::stopLine() {
 void FlingPassengerSpecialAbilityUpdate::crc(StateHasher &h) const { SpecialAbilityUpdate::crc(h); }
 // RW 0x008C6E67 (slot 3): version 1, delegates to SpecialAbilityUpdate::xfer (RW 0x00852782).
 // Deleting dtor RW 0x0089873E -> 0x008986A9 chains to ~SpecialAbilityUpdate (RW 0x00854D9A).
-void FlingPassengerSpecialAbilityUpdate::xfer(Xfer &x) { SnapshotXfer::version(x, 1, 1); SpecialAbilityUpdate::xfer(x); }
+// Version 2 is the port's block (SpecialAbilityUpdate::xfer). Version 1 is the pre-port UnportedUpdateModule shell
+// (UpdateModule::xfer + uint32_t m_calls): reads/drops the call count and resets SpecialAbilityUpdate state to defaults.
+void FlingPassengerSpecialAbilityUpdate::xfer(Xfer &x)
+{
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
+	if (v.current < 2)
+	{
+		xferUpdateModule(x);
+		std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
+		x.xferUnsignedInt(&legacyCalls);
+		m_triggerCount = 0;
+		m_packFramesLeft = 0;
+		m_effectExpiry = 0;
+		m_packingState = 0;
+		m_prepFrames = 0;
+		m_targetID = INVALID_ID;
+		m_targetPos = Coord3D{};
+		m_lastTargetPos = Coord3D{};
+		m_extra = 0;
+		m_persistentLeft = 0;
+		m_options = 0;
+		m_captureAccumulator = 0.0f;
+		m_active = false;
+		m_approachCounter = 0;
+		m_keepActive = false;
+		m_noTarget = false;
+		m_facingIssued = false;
+		m_facingDone = false;
+		m_withinRange = false;
+		m_chargeSpeed = false;
+		m_chargeMove = false;
+		m_customAnimFrame = 0;
+		m_abilitiesTriggered = 0;
+		m_captures = 0;
+		m_unported = 0;
+		return;
+	}
+	SpecialAbilityUpdate::xfer(x);
+}
 void FlingPassengerSpecialAbilityUpdate::registerClass(ModuleFactory &factory) {
     factory.bindTypedData<FlingPassengerSpecialAbilityUpdateModuleData>("FlingPassengerSpecialAbilityUpdate", MODULETYPE_BEHAVIOR);
     factory.bindModuleProc("FlingPassengerSpecialAbilityUpdate", MODULETYPE_BEHAVIOR, [](Thing *thing, const ModuleData *data, const ModuleFactory::ModuleTemplate &) -> std::unique_ptr<Module> {

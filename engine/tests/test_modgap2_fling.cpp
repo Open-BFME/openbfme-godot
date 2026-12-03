@@ -1,6 +1,10 @@
 // MODGAP-2, group 3. Fling trigger: RW 0x89875A, BFME2
 // 0x894FCC (decomp FlingPassengerSpecialAbilityUpdate.cpp, Rva00494FCC).
 #include "doctest.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "CombatTestUtil.h"
 #include "Common/SpecialPower.h"
 #include "GameLogic/Module/FlingPassengerSpecialAbilityUpdate.h"
@@ -103,4 +107,34 @@ TEST_CASE("modgap2 fling: activating a carrier's ability releases its first pass
     REQUIRE(rider->getBodyModule());
     CHECK(rider->getBodyModule()->getHealth() == 90.0f);
     }
+}
+
+TEST_CASE("modgap2 fling xfer legacy v1: loads a real UnportedUpdateModule payload and rejects v3")
+{
+	FlingWorld w;
+	Object *carrier = w.unit("TestFlingCarrier", 'A', 300, 300);
+	REQUIRE(carrier != nullptr);
+	auto *ability = dynamic_cast<SpecialAbilityUpdate *>(carrier->findModule("FlingPassengerSpecialAbilityUpdate"));
+	REQUIRE(ability != nullptr);
+
+	UnportedUpdateModule legacy(carrier, nullptr, MODULEINTERFACE_UPDATE);
+	legacy.update();
+	XferSave v1Save;
+	legacy.xfer(v1Save);
+	REQUIRE(!v1Save.data().empty());
+	CHECK(v1Save.data().front() == 1);
+
+	XferLoad v1Load(v1Save.data());
+	ability->xfer(v1Load);
+	CHECK(v1Load.atEnd());
+	CHECK(ability->abilitiesTriggered() == 0);
+
+	XferSave v2Save;
+	ability->xfer(v2Save);
+	std::vector<std::uint8_t> future = v2Save.data();
+	REQUIRE(!future.empty());
+	CHECK(future.front() == 2);
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(ability->xfer(bad), XferException);
 }
