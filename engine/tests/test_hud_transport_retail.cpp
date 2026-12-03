@@ -250,6 +250,50 @@ TEST_CASE("transport retail: the Dwarven battle wagon: an upgrade makes its pass
 	CHECK(r.logic().findObjectByID(b) == nullptr);
 }
 
+// MERGEQ-76 probe for #421 (PORT-332): a loaded battle wagon that defects takes its riders with it (TransportContain slot 0x108, RW 0x866267, each rider
+// through Object::defect RW 0x699368), and when a temporary defection ends they go back with it (slot 0x10C, RW 0x86629F -> RW 0x69ABA7)
+TEST_CASE("transport retail: a loaded battle wagon's riders defect with it and come back when the defection ends (RW 0x866267 / 0x86629F)")
+{
+	if (!haveWorld("transport retail"))
+	{
+		return;
+	}
+	SharedWorld &s = shared();
+	Rig r(s, "map mp fall back 4p", "FactionDwarves");
+	const Coord3D c0 = centre(r, 400.0f);
+	Object *wagon = r.make("DwarvenBattleWagon", c0.x, c0.y);
+	Player *enemy = r.game->players().findPlayerWithName("Player_2");
+	REQUIRE(enemy != nullptr);
+	Object *dominator = r.make("MordorFighterHorde", c0.x + 300.0f, c0.y, enemy);
+	r.frame(2);
+	wagon->giveUpgrade("Upgrade_BattleWagonAxeThrowers");
+	r.frame(2);
+	const std::vector<Object *> riders = ridersOf(*wagon);
+	REQUIRE(riders.size() == 2u);
+	Player *home = wagon->getControllingPlayer();
+	REQUIRE(home != enemy);
+	for (Object *rider : riders)
+	{
+		REQUIRE(rider->getControllingPlayer() == home);
+	}
+	wagon->defect(dominator, false); // a temporary defection (TemporarilyDefectUpdate's)
+	r.frame(1);
+	CHECK(wagon->getControllingPlayer() == enemy);
+	for (Object *rider : riders)
+	{
+		CHECK(rider->getControllingPlayer() == enemy); // RW 0x866267: each rider in list order
+		CHECK(rider->getContainedBy() == wagon);        // still aboard
+	}
+	wagon->endDefection();
+	r.frame(1);
+	CHECK(wagon->getControllingPlayer() == home);
+	for (Object *rider : riders)
+	{
+		CHECK(rider->getControllingPlayer() == home); // RW 0x86629F
+		CHECK(rider->getContainedBy() == wagon);
+	}
+}
+
 // EGH_SlowTransport (HordeTransportContain, Slots 2, a SHIP; placed on dry ground, so RW's shore-spot branches (RW 0x6EFBB8) answer the ship's position): a horde
 // boards it (MSG_ENTER's AI path: AIMoveToPositionAndEnterState to the entry point RW 0x8657B6, the horde enter state), comes out on the evacuate order (AI command 0x1B -> contain slot 0x80) and a second time dies with it. The units are the computer
 // player's and the orders CMD_FROM_SCRIPT: the rig's shroud (S-565) refuses an AI order to a container the player has not seen (RW 0x82CBD5's shroud test).

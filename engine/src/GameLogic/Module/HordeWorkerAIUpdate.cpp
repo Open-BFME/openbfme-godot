@@ -385,10 +385,22 @@ void HordeWorkerAIUpdate::commandAccepted(CommandSourceType source, int command,
 }
 
 // RW 0x0089E5CC / BFME2 0x49AE07
+// Version 2 is the port's block (HordeAIUpdate::xfer + worker repair fields). Version 1 is the pre-port base AIUpdateInterface
+// block (XferVersion{1, 1} + UpdateModule::xfer): loads cleanly and clears worker repair fields.
 void HordeWorkerAIUpdate::xfer(Xfer &x)
 {
-	XferVersion v{ 2, 2 };
+	XferVersion v{ 1, 2 };
 	x.xferVersion(v);
+	if (v.current < 2)
+	{
+		xferUpdateModule(x);
+		m_pendingRepairTarget = INVALID_ID;
+		m_activeRepairTarget = INVALID_ID;
+		m_command42Target = INVALID_ID;
+		m_flag = false;
+		m_repairMoveFlag = false;
+		return;
+	}
 	HordeAIUpdate::xfer(x);
 	x.xferObjectID(&m_pendingRepairTarget);
 	x.xferObjectID(&m_activeRepairTarget);

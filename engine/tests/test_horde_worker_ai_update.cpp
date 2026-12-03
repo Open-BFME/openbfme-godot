@@ -1,6 +1,8 @@
 // OpenBFME. GPL-3.0.
 // HordeWorkerAIUpdate tests (both editions; RW 0x0089E669 / 0x0089E7C1 / 0x0089E990 / 0x0089E5CC).
 #include "doctest.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "CombatTestUtil.h"
 #include "Common/StateHash.h"
 #include "Common/XferLoad.h"
@@ -111,4 +113,34 @@ TEST_CASE("LOCAL-101 HordeWorkerAIUpdate: repair target lifecycle, cancel, and x
 		CHECK(ai->pendingRepairTarget() == 0);
 		CHECK(ai->activeRepairTarget() == 0);
 	}
+}
+
+TEST_CASE("HordeWorkerAIUpdate xfer legacy v1: loads a real base AIUpdateInterface payload and rejects v3")
+{
+	combattest::CombatWorld w(kWorkerIni);
+	Object *horde = w.unit("TestPeasantHorde", 'A', 200.0f, 200.0f);
+	REQUIRE(horde != nullptr);
+	auto *ai = dynamic_cast<HordeWorkerAIUpdate *>(horde->getAIUpdateInterface());
+	REQUIRE(ai != nullptr);
+
+	// Produce a real v1 base AIUpdateInterface::xfer payload (version 1 + UpdateModule::xfer).
+	XferSave v1Save;
+	ai->AIUpdateInterface::xfer(v1Save);
+	REQUIRE(!v1Save.data().empty());
+	CHECK(v1Save.data().front() == 1);
+
+	XferLoad v1Load(v1Save.data());
+	ai->xfer(v1Load);
+	CHECK(v1Load.atEnd());
+	CHECK(ai->pendingRepairTarget() == INVALID_ID);
+	CHECK(ai->activeRepairTarget() == INVALID_ID);
+
+	XferSave v2Save;
+	ai->xfer(v2Save);
+	std::vector<std::uint8_t> future = v2Save.data();
+	REQUIRE(!future.empty());
+	CHECK(future.front() == 2);
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(ai->xfer(bad), XferException);
 }
