@@ -10,6 +10,8 @@
 #include "Common/BuildAssistant.h"
 #include "Common/PlayerHeroList.h"
 #include "GameLogic/ActionManager.h"
+#include "GameLogic/ObjectFilterMatch.h"
+#include "Common/SpecialPower.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Damage.h"
 #include "GameClient/GUI/Skirmish/IniSkirmishSetupSource.h"
@@ -327,6 +329,34 @@ AbilityResult runAbility(HudRig &h, const Offer &offer, const Coord3D &spot)
 	if (enemy->getBodyModule())
 	{
 		enemy->getBodyModule()->setIndestructible(true); // the target lives until the ability lands (a hero's own blows would kill it first)
+	}
+	// PR 390 review: the click on an enemy object runs ActionManager::canDoSpecialPowerAtObject (RW 0x6A437A -> 0x82D925), whose ObjectFilter test
+	// (RW 0x7640C1) refuses a troll for a power that wants infantry (MORGULBLADE_OBJECT_FILTER: -MONSTER) or a structure (Morgramir's Ruin:
+	// ANY +STRUCTURE), as retail's red cursor does. A player aims such a power at a target its filter takes: the first of these the filter allows
+	if (TheSpecialPowerStore && (offer.cb->m_options & COMMAND_OPTION_NEED_TARGET_ENEMY_OBJECT))
+	{
+		const SpecialPowerTemplate *pw = TheSpecialPowerStore->findSpecialPowerTemplate(offer.cb->m_specialPowerName);
+		const SpecialPowerTemplate *fin = pw ? pw->getFinalOverride() : nullptr;
+		if (fin && ObjectFilterMatch::isValid(fin->m_objectFilter.get()) &&
+			!ObjectFilterMatch::allows(logic, *fin->m_objectFilter, *enemy, o->getControllingPlayer()))
+		{
+			for (const char *alt : { "GondorFighter", "GondorBarracks" })
+			{
+				Object *other = h.rig.make(alt, spot.x + 200.0f, spot.y - 150.0f, h.rig.game->players().findPlayerWithName("Player_2"));
+				if (ObjectFilterMatch::allows(logic, *fin->m_objectFilter, *other, o->getControllingPlayer()))
+				{
+					logic.destroyObject(enemy);
+					enemy = other;
+					made[1] = other->getID(); // the enemy's slot (read back below as made[1])
+					if (enemy->getBodyModule())
+					{
+						enemy->getBodyModule()->setIndestructible(true);
+					}
+					break;
+				}
+				logic.destroyObject(other);
+			}
+		}
 	}
 	Object *ally = nullptr; // only for a button that wants an ally target (a second copy of a hero would cast its own auto abilities)
 	if (offer.cb->m_options & COMMAND_OPTION_NEED_TARGET_ALLY_OBJECT)
