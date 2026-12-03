@@ -705,6 +705,8 @@ void GameLogic::update(int phase)
 		for (int i = 0; i < m_players.getPlayerCount(); ++i)
 		{
 			Player *p = m_players.getNthPlayer(i);
+			// LOCAL-94: RW 0x6AF27C .. 0x6AF288 (top of Player::update RW 0x6AF269): AIPlayer::update (RW 0x8F9705) -> updateBridgeRepair (RW 0x8F8F68)
+			p->updateAIPlayerRepair(*this);
 			// lane CAMP-1H: RW 0x6AF2FA .. 0x6AF32B, before the score: the player's teams run their generic scripts (Team::updateGenericScripts RW 0x7A267D;
 			// a game without map scripts has none)
 			if (m_scriptEngine->loaded())
@@ -1108,6 +1110,8 @@ void GameLogic::reset()
 	m_buildableOverrides.clear(); // lane BFME2CAMP1 (review): a new game starts without the script's overrides (ZH GameLogic::reset clears its map; donor)
 	m_campaignCarryover.reset();  // lane BFME2CAMP1: the mission's start sets it again
 	m_showBehindBuildingMarkers = true; // lane OCCLUDE-1: GameLogic::reset RW 0x62D3D6 (+ 0x99 = 1)
+	m_showDrawableIconUI = true;        // LOCAL-94: GameLogic::reset RW 0x62D3DD (+ 0x9A = 1)
+	m_particleCapMode = true;           // LOCAL-94: GameLogic::reset RW 0x62D3E4 (+ 0x9B = 1)
 	m_rankLevelLimit = kDefaultRankLevelLimit; // PORT-43: RW 0x62A20D (startNewGame's init helper RW 0x62A11A; GameLogic::reset RW 0x62D232 leaves +0x118 untouched)
 	m_rankLevelLimitScripted = false;
 	m_nextObjectID = 1;
@@ -1382,6 +1386,12 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 		if (m_rankLevelLimitScripted)
 		{
 			x.addI32(m_rankLevelLimit);
+		}
+		// PORT-301: GameLogic + 0x9F (m_heroExperienceSharing) when toggled off by SET_HERO_EXPERIENCE_SHARING (RW 0x7BD3D1);
+		// games where it stays at its retail default (true, RW 0x62D299) keep their existing hashes.
+		if (!m_heroExperienceSharing)
+		{
+			x.addBool(false);
 		}
 		x.addU32(m_nextObjectID);
 		if (ModEngineFeatures::has(ModEngineFeature::EdainUnchainedUniqueProductionId))

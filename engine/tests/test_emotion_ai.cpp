@@ -14,6 +14,8 @@
 #include "Common/StateHash.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/AI/AIEmotionStates.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
 #include "GameLogic/AI/AIRampageState.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/AI/AIPathfind.h"
@@ -811,4 +813,33 @@ TEST_CASE("TOP20 rampage: without AFLAME a RampageRequiresAflame unit's rampage 
 	CHECK_FALSE(other->isEffectivelyDead());
 	CHECK_FALSE(f.aiOf(other)->scriptLock());
 	CHECK(f.aiOf(other)->allowedToRespondToCommand(CMD_FROM_SCRIPT, 0));
+}
+
+TEST_CASE("TOP20 rampage xfer: AIUpdateSnapshot v9 round-trips m_scriptLock and loads pre-v9 saves cleanly (RW 0x74D6EA)")
+{
+	EmoAI f;
+	Object *u = f.spawn("Rampager", 500.0f, 500.0f);
+	Object *other = f.spawn("Rampager", 700.0f, 500.0f);
+	AIUpdateInterface *ai = f.aiOf(u);
+	AIUpdateInterface *aiOther = f.aiOf(other);
+	u->setStatus((unsigned)CombatNames::status("AFLAME"), true);
+	REQUIRE(ai->aiRampage(CMD_FROM_SCRIPT));
+	REQUIRE(ai->scriptLock());
+
+	// Save v9 (m_scriptLock = true) and load into a clean AI.
+	XferSave v9Save;
+	ai->xferAIState(v9Save);
+	XferLoad v9Load(v9Save.data());
+	aiOther->xferAIState(v9Load);
+	CHECK(aiOther->scriptLock());
+
+	// Save pre-v9 (m_scriptLock = false on a fresh unit) and verify loading resets m_scriptLock to false.
+	Object *fresh = f.spawn("Rampager", 900.0f, 500.0f);
+	AIUpdateInterface *aiFresh = f.aiOf(fresh);
+	REQUIRE_FALSE(aiFresh->scriptLock());
+	XferSave oldSave;
+	aiFresh->xferAIState(oldSave);
+	XferLoad oldLoad(oldSave.data());
+	aiOther->xferAIState(oldLoad);
+	CHECK_FALSE(aiOther->scriptLock());
 }
