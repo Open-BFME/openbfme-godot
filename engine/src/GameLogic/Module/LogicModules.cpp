@@ -67,6 +67,7 @@
 #include "GameLogic/Module/OCLUpdate.h"
 #include "GameLogic/Module/DetachableRiderUpdate.h"
 #include "GameLogic/Module/SplitHordeSpecialPower.h"
+#include "GameLogic/Module/ShipSlowDeathBehavior.h"
 #include "GameLogic/Module/PickupStuffUpdate.h"
 #include "GameLogic/Module/ThreatFinderUpdate.h" // PORT 17 (issue #73)
 #include "GameLogic/Module/AutoPickUpUpdate.h"
@@ -160,11 +161,12 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	LargeGroupAudioUpdate::registerClass(modules); // lane AUDIO-4: the logic half of the large group battle sounds
 	ClientBehaviorModules::registerAll(modules); // lane AUDIO-4: the footsteps (a ClientBehavior: the drawables make it, GameClient/)
 	SiegeModules::registerAll(modules);
-	DamageFieldUpdate::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
+DamageFieldUpdate::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 	DeflectSpecialPower::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 	GiveUpgradeUpdate::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 	OCLUpdate::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 	DetachableRiderUpdate::registerClass(modules);
 	DetachableRiderBody::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 	SplitHordeSpecialPower::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
+ShipSlowDeathBehavior::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 }
