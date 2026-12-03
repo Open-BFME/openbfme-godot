@@ -7,6 +7,8 @@
 #endif
 
 #include "GameLogic/Module/OilSpillUpdate.h"
+#include "GameLogic/Combat/ObjectWeapons.h"
+#include "GameLogic/Weapon.h"
 
 #include "Common/AsciiString.h"
 #include "Common/Player.h"
@@ -134,9 +136,25 @@ void OilSpillUpdate::crc(StateHasher &hasher) const
 	}
 }
 
+// Version 2 is the port's block (FireWeaponUpdate::xfer + m_breadcrumbs). Version 1 is the pre-port UnportedUpdateModule shell
+// (UpdateModule::xfer + uint32_t m_calls): reads/drops the call count and resets FireWeaponUpdate/breadcrumbs to defaults.
 void OilSpillUpdate::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
+	if (v.current < 2)
+	{
+		xferUpdateModule(x);
+		std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
+		x.xferUnsignedInt(&legacyCalls);
+		m_breadcrumbs.clear();
+		m_weapon.reset();
+		m_ownHost.reset();
+		m_shots = 0;
+		m_unfired = 0;
+		m_records.clear();
+		return;
+	}
 	FireWeaponUpdate::xfer(x);
 	std::uint32_t count = (std::uint32_t)m_breadcrumbs.size();
 	x.xferCount(&count, sizeof(float) * 3, sizeof(Coord3D));

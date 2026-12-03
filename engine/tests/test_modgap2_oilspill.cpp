@@ -1,5 +1,7 @@
 // Both editions: RW 0x0088F863, BFME2 0x0048C1F7.
 #include "doctest.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "CombatTestUtil.h"
 
 #include "Common/BfmeGame.h"
@@ -130,4 +132,34 @@ TEST_CASE("modgap2 oilspill: drops breadcrumb objects at spacing intervals and r
 		CHECK(spill2->breadcrumbs()[0].x == 100.0f);
 		CHECK(spill2->breadcrumbs()[1].x == 170.0f);
 	}
+}
+
+TEST_CASE("modgap2 oilspill xfer legacy v1: loads a real UnportedUpdateModule payload and rejects v3")
+{
+	combattest::CombatWorld w(kOilSpillIni);
+	Object *obj = w.unit("TestOilSpillObj", 'A', 100.0f, 100.0f);
+	REQUIRE(obj != nullptr);
+	auto *spill = dynamic_cast<OilSpillUpdate *>(obj->findModule("OilSpillUpdate"));
+	REQUIRE(spill != nullptr);
+
+	UnportedUpdateModule legacy(obj, nullptr, MODULEINTERFACE_UPDATE);
+	legacy.update();
+	XferSave v1Save;
+	legacy.xfer(v1Save);
+	REQUIRE(!v1Save.data().empty());
+	CHECK(v1Save.data().front() == 1);
+
+	XferLoad v1Load(v1Save.data());
+	spill->xfer(v1Load);
+	CHECK(v1Load.atEnd());
+	CHECK(spill->breadcrumbs().empty());
+
+	XferSave v2Save;
+	spill->xfer(v2Save);
+	std::vector<std::uint8_t> future = v2Save.data();
+	REQUIRE(!future.empty());
+	CHECK(future.front() == 2);
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(spill->xfer(bad), XferException);
 }
