@@ -22,9 +22,18 @@ void WeaponBonusUpgrade::crc(StateHasher &h) const
 	UpgradeModule::crc(h);
 }
 
+// Version 2 is the port's block (UpgradeModule::xfer). Version 1 is the pre-port UnportedBehaviorModule shell
+// (BehaviorModule::xfer alone): it loads un-executed so saves made before this PR still load.
 void WeaponBonusUpgrade::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
+	if (v.current < 2)
+	{
+		xferBehaviorModule(x);
+		setUpgradeExecuted(false);
+		return;
+	}
 	UpgradeModule::xfer(x);
 }
 

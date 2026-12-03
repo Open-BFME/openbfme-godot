@@ -10,6 +10,8 @@
 // GPL-3.0.
 
 #include "doctest.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "GameLogic/SnapshotXfer.h"
 
 #include "LogicTestUtil.h"
 
@@ -156,4 +158,35 @@ TEST_CASE("PORT-206 the neighbouring behaviour holds: an object without the modu
 	StateHasher h2;
 	second->crc(h2);
 	CHECK(h1.value() != h2.value());
+}
+
+TEST_CASE("PORT-206 xfer legacy v1: loads a real UnportedBehaviorModule payload and rejects v3 (RW 0x8B980D)")
+{
+	BonusWorld w;
+	Object *o = w.make("Port206Swordsman");
+	REQUIRE(o != nullptr);
+	WeaponBonusUpgrade *mod = bonusModuleOf(o);
+	REQUIRE(mod != nullptr);
+	o->giveUpgrade("Upgrade_Port206Bonus");
+	REQUIRE(mod->isAlreadyUpgraded());
+
+	UnportedBehaviorModule legacy(o, nullptr, MODULEINTERFACE_UPGRADE);
+	XferSave v1Save;
+	legacy.xfer(v1Save);
+	REQUIRE(!v1Save.data().empty());
+	CHECK(v1Save.data().front() == 1);
+
+	XferLoad v1Load(v1Save.data());
+	mod->xfer(v1Load);
+	CHECK(v1Load.atEnd());
+	CHECK_FALSE(mod->isAlreadyUpgraded());
+
+	XferSave v2Save;
+	mod->xfer(v2Save);
+	std::vector<std::uint8_t> future = v2Save.data();
+	REQUIRE(!future.empty());
+	CHECK(future.front() == 2);
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(mod->xfer(bad), XferException);
 }
