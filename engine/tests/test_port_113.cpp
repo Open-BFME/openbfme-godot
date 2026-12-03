@@ -1045,7 +1045,7 @@ TEST_CASE("PORT-113 save and hash: a game nobody gave light points in saves the 
 	CHECK(pointsHash != untouchedHash);
 	std::vector<std::uint8_t> touched;
 	a.lw.logic->gameState().saveBlocks(kCoreBlocks, touched);
-	CHECK(touched.size() == untouched.size() + 13);
+	CHECK(touched.size() == untouched.size() + 34 + 13); // v3 AIPlayer repair queue (34 bytes) + v4 LightPointTracker (13 bytes)
 	const std::vector<std::uint8_t> record = { 1, 0xEF, 0xCD, 0xAB, 0, 1, 0, 0, 0, 1, 0, 0, 0 };
 	const auto at = std::search(touched.begin(), touched.end(), record.begin(), record.end());
 	REQUIRE(at != touched.end());
