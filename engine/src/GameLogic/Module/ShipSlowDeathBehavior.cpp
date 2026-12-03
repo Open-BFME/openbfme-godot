@@ -56,8 +56,20 @@ void ShipSlowDeathBehavior::crc(StateHasher &h) const {
     h.addFloat(m_rollRate);
 }
 // RW 0x00861D51 (OpenBFME native snapshot order, S-4190)
+// Version 2 is the port's block (SlowDeathBehavior::xfer + pitch/roll rates). Version 1 is the pre-port
+// UnportedUpdateModule shell (UpdateModule::xfer + uint32_t m_calls): reads/drops the call count and clears rates.
 void ShipSlowDeathBehavior::xfer(Xfer &x) {
-    SnapshotXfer::version(x, 1, 1);
+    XferVersion v{ 1, 2 };
+    x.xferVersion(v);
+    if (v.current < 2)
+    {
+        xferUpdateModule(x);
+        std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
+        x.xferUnsignedInt(&legacyCalls);
+        m_pitchRate = 0.0f;
+        m_rollRate = 0.0f;
+        return;
+    }
     SlowDeathBehavior::xfer(x);
     // OpenBFME native saves retain the rates so a sinking ship resumes deterministically.
     x.xferReal(&m_pitchRate);

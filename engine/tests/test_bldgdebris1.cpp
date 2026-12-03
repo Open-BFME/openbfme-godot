@@ -61,12 +61,15 @@ struct DebrisWorld : CombatWorld
 {
 	ObjectCreationListStore ocls{ w.keys };
 	ObjectCreationListStore *savedOcl = TheObjectCreationListStore;
+	// the lists load before the objects, as retail's subsystem order does: a DamageCreationList row binds its list when it is parsed (PORT-45, RW 0x73A368)
 	DebrisWorld()
-		: CombatWorld(kDebrisObjects)
+		: CombatWorld()
 	{
 		TheObjectCreationListStore = &ocls;
 		w.fx.env.blocks.registerBlock("ObjectCreationList", [](INI *ini) { ObjectCreationListStore::parseObjectCreationListDefinitionGlobal(ini); });
-		const std::string err = w.load(kDebrisLists, INI_LOAD_OVERWRITE, "debris_ocl.ini");
+		std::string err = w.load(kDebrisLists, INI_LOAD_OVERWRITE, "debris_ocl.ini");
+		REQUIRE_MESSAGE(err.empty(), err);
+		err = w.load(kDebrisObjects, INI_LOAD_OVERWRITE, "debris_objects.ini");
 		REQUIRE_MESSAGE(err.empty(), err);
 	}
 	~DebrisWorld()
@@ -341,7 +344,7 @@ TEST_CASE("BLDGDEBRIS-1 save: ActiveBody xfer version 3 keeps the side stage, va
 	XferSave saved;
 	ba->xfer(saved);
 	REQUIRE_FALSE(saved.data().empty());
-	CHECK(saved.data()[0] == 3);
+	CHECK(saved.data()[0] == 4);
 	ActiveBody *bb = bodyOf(bObj);
 	XferLoad load(saved.data());
 	bb->xfer(load);
@@ -352,10 +355,10 @@ TEST_CASE("BLDGDEBRIS-1 save: ActiveBody xfer version 3 keeps the side stage, va
 	XferSave again;
 	bb->xfer(again);
 	CHECK(again.data() == saved.data());
-	// version 2: the same without the trailing stage (4) and the four value / flag pairs (4 x 5)
+	// version 2: the same without the trailing v3 stage (4) + four value / flag pairs (4 x 5) and v4 no-effect flag (1)
 	std::vector<std::uint8_t> v2 = saved.data();
 	v2[0] = 2;
-	v2.resize(v2.size() - 24);
+	v2.resize(v2.size() - 25);
 	ActiveBody *bc = bodyOf(cObj);
 	XferLoad old(v2);
 	bc->xfer(old);
@@ -416,6 +419,8 @@ TEST_CASE("BLDGDEBRIS-1 retail: a CATAPULT_ROCK hit on ElvenBarracksBFME1 throws
 	for (const ActiveBodyModuleData::DamageCreation &c : d->m_damageCreationList)
 	{
 		CHECK_MESSAGE(TheObjectCreationListStore->findObjectCreationList(c.ocl) != nullptr, c.ocl);
+		// PORT-45: the retail load binds every row's list at parse (the lists load before the objects); a null here would mean no debris in the game
+		CHECK_MESSAGE(static_cast<bool>(c.bound.get() == TheObjectCreationListStore->findObjectCreationList(c.ocl)), c.ocl);
 	}
 	auto count = [&](const char *name) {
 		size_t n = 0;

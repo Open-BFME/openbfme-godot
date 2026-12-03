@@ -2,6 +2,11 @@
 // The first roll/pitch rotation's Y-axis diagonal does not depend on the two
 // random signs; the fixture's destruction delay is 50 logic frames.
 #include "doctest.h"
+#include "GameLogic/Module/ShipSlowDeathBehavior.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "CombatTestUtil.h"
 #include "GameLogic/Module/CombatModules.h"
 #include "GameLogic/SimMath.h"
@@ -38,4 +43,37 @@ TEST_CASE("modgap2 ship death: a sinking ship rotates its basis while the slow d
         CHECK(ship->getBasis()[4] == expectedBasis);
         CHECK(w.logic->computeStateHash() == expectedHash);
     }
+}
+
+TEST_CASE("modgap2 ship death xfer legacy v1: loads a real UnportedUpdateModule payload and rejects v3")
+{
+	const char *objects =
+		"Object TestSinkingShipV1\n KindOf = SHIP SELECTABLE\n"
+		" Body = ActiveBody BodyTag\n MaxHealth = 100\n End\n"
+		" Behavior = ShipSlowDeathBehavior DeathTag\n DeathTypes = ALL\n SinkDelay = 0\n SinkRate = 12.0\n DestructionDelay = 10000\n End\nEnd\n";
+	combattest::CombatWorld w(objects);
+	Object *ship = w.unit("TestSinkingShipV1", 'A', 300, 300);
+	REQUIRE(ship != nullptr);
+	auto *mod = dynamic_cast<ShipSlowDeathBehavior *>(ship->findModule("ShipSlowDeathBehavior"));
+	REQUIRE(mod != nullptr);
+
+	UnportedUpdateModule legacy(ship, nullptr, MODULEINTERFACE_UPDATE);
+	legacy.update();
+	XferSave v1Save;
+	legacy.xfer(v1Save);
+	REQUIRE(!v1Save.data().empty());
+	CHECK(v1Save.data().front() == 1);
+
+	XferLoad v1Load(v1Save.data());
+	mod->xfer(v1Load);
+	CHECK(v1Load.atEnd());
+
+	XferSave v2Save;
+	mod->xfer(v2Save);
+	std::vector<std::uint8_t> future = v2Save.data();
+	REQUIRE(!future.empty());
+	CHECK(future.front() == 2);
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(mod->xfer(bad), XferException);
 }

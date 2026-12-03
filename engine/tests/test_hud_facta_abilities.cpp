@@ -15,6 +15,7 @@
 #include "Common/SpecialPower.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/ActionManager.h"
+#include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "Common/ModelState.h"
 #include "GameLogic/System/ShroudManager.h"
@@ -166,6 +167,18 @@ void runObject(FactRig &r, const std::string &faction, const std::string &name, 
 			continue;
 		}
 		Object *enemy = r.make("MordorFighterHorde", Coord3D{ at.x + 170.0f, at.y + 40.0f, 0.0f }, r.enemy());
+		// a power whose ObjectFilter refuses the horde (Gloin's Shake Foundation: ANY +STRUCTURE) is aimed at an enemy outpost: since #390 the click runs
+		// ActionManager::canDoSpecialPowerAtObject (RW 0x6A437A -> 0x82D925), whose filter test (RW 0x7640C1) refuses the horde, as retail's cursor does
+		if (const SpecialPowerTemplate *spt = b->m_specialPowerName.empty() || !TheSpecialPowerStore ? nullptr : TheSpecialPowerStore->findSpecialPowerTemplate(b->m_specialPowerName))
+		{
+			const SpecialPowerTemplate *fin = spt->getFinalOverride();
+			if (ObjectFilterMatch::isValid(fin->m_objectFilter.get()) && !ObjectFilterMatch::allows(r.logic(), *fin->m_objectFilter, *enemy, r.local()))
+			{
+				r.logic().destroyObject(enemy);
+				enemy = r.make("Outpost", Coord3D{ at.x + 170.0f, at.y + 40.0f, 0.0f }, r.enemy());
+				REQUIRE(enemy);
+			}
+		}
 		// Train Archers levels an archer horde (its filter): the ally is one
 		const bool trainsArchers = b->m_specialPowerName == "SpecialAbilityTrainArchers";
 		Object *ally = r.make(trainsArchers ? "GondorArcherHorde" : "GondorFighterHorde", Coord3D{ at.x - 260.0f, at.y - 60.0f, 0.0f });
@@ -191,7 +204,7 @@ void runObject(FactRig &r, const std::string &faction, const std::string &name, 
 		}
 		// the enemy must be in the player's sight before an attack order on it counts (VIS-1: a fogged target refuses a player's order, RW 0x82C167)
 		auto anyFogged = [&]() {
-			bool fogged = false;
+			bool fogged = !enemy->getContain() && ShroudManager::isShroudedForAction(*o, *enemy); // a structure target (the outpost above) itself
 			if (enemy->getContain() && enemy->getContain()->getContainedItemsList())
 			{
 				for (Object *m : *enemy->getContain()->getContainedItemsList())
