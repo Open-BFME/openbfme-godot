@@ -99,10 +99,23 @@ UpdateSleepTime RainOfFireUpdate::update()
 }
 
 // RW 0x8AF835
+// Version 2 is the port's block. Version 1 is the pre-port UnportedUpdateModule shell (UpdateModule::xfer + uint32_t m_calls).
 void RainOfFireUpdate::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
 	xferUpdateModule(x);
+	if (v.current < 2)
+	{
+		std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
+		x.xferUnsignedInt(&legacyCalls);
+		m_frame = 0u;
+		m_darkness = 0.0f;
+		m_scale = 0.0f;
+		m_dps = 0.0f;
+		m_dpsIncrement = 0.0f;
+		return;
+	}
 	x.xferUnsignedInt(&m_frame);
 	x.xferReal(&m_darkness);
 	x.xferReal(&m_scale);

@@ -1,6 +1,8 @@
 // OpenBFME. GPL-3.0.
 // DestroyEnvironmentUpdate + RainOfFireUpdate tests (both editions; RW 0x8AFEB5 / 0x8AF7F7, BFME2 0x4AC84B / 0x4AC18D).
 #include "doctest.h"
+#include "GameLogic/Module/UnportedModule.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "CombatTestUtil.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
@@ -72,4 +74,51 @@ TEST_CASE("modgap2 environment: DestroyEnvironmentUpdate drives RainOfFireUpdate
 		w.frames(5);
 		CHECK(w.logic->findObjectByID(rainId) == nullptr);
 	}
+}
+
+TEST_CASE("EnvironmentModules xfer legacy v1: loads real UnportedUpdateModule payloads and rejects v3")
+{
+	combattest::CombatWorld w(kEnvIni);
+	Object *rainObj = w.unit("TestRainOfFire", 'A', 200.0f, 200.0f);
+	Object *destroyObj = w.unit("TestDestroyEnv", 'A', 200.0f, 200.0f);
+	REQUIRE(rainObj != nullptr);
+	REQUIRE(destroyObj != nullptr);
+	auto *rain = dynamic_cast<RainOfFireUpdate *>(rainObj->findModule("RainOfFireUpdate"));
+	auto *destroy = dynamic_cast<DestroyEnvironmentUpdate *>(destroyObj->findModule("DestroyEnvironmentUpdate"));
+	REQUIRE(rain != nullptr);
+	REQUIRE(destroy != nullptr);
+
+	UnportedUpdateModule leg(rainObj, nullptr, MODULEINTERFACE_UPDATE);
+	leg.update();
+	XferSave v1;
+	leg.xfer(v1);
+	REQUIRE(!v1.data().empty());
+	CHECK(v1.data().front() == 1);
+
+	XferLoad l1(v1.data());
+	rain->xfer(l1);
+	CHECK(l1.atEnd());
+	CHECK(rain->darkness() == 0.0f);
+
+	XferSave rainV2;
+	rain->xfer(rainV2);
+	std::vector<std::uint8_t> badRain = rainV2.data();
+	REQUIRE(!badRain.empty());
+	CHECK(badRain.front() == 2);
+	badRain.front() = 3;
+	XferLoad badRainLoad(badRain);
+	CHECK_THROWS_AS(rain->xfer(badRainLoad), XferException);
+
+	XferLoad l2(v1.data());
+	destroy->xfer(l2);
+	CHECK(l2.atEnd());
+
+	XferSave destroyV2;
+	destroy->xfer(destroyV2);
+	std::vector<std::uint8_t> badDestroy = destroyV2.data();
+	REQUIRE(!badDestroy.empty());
+	CHECK(badDestroy.front() == 2);
+	badDestroy.front() = 3;
+	XferLoad badDestroyLoad(badDestroy);
+	CHECK_THROWS_AS(destroy->xfer(badDestroyLoad), XferException);
 }
