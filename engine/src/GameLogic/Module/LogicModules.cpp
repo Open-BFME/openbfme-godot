@@ -66,6 +66,7 @@
 #include "GameLogic/Module/GiveUpgradeUpdate.h"
 #include "GameLogic/Module/OCLUpdate.h"
 #include "GameLogic/Module/DetachableRiderUpdate.h"
+#include "GameLogic/Module/AODCrushCollide.h"
 #include "GameLogic/Module/SplitHordeSpecialPower.h"
 #include "GameLogic/Module/PickupStuffUpdate.h"
 #include "GameLogic/Module/ThreatFinderUpdate.h" // PORT 17 (issue #73)
@@ -165,6 +166,7 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	GiveUpgradeUpdate::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 	OCLUpdate::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 	DetachableRiderUpdate::registerClass(modules);
+	AODCrushCollide::registerClass(modules);
 	DetachableRiderBody::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 	SplitHordeSpecialPower::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 }
