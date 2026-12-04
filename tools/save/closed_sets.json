@@ -188,6 +188,7 @@
  "GameLogic/Module/RebuildHoleModules.cpp::RebuildHoleBehavior::xfer::m_rebuilds#1": "open: a statistic counter (lane MODCOMPAT-MOD1)",
  "GameLogic/Module/RebuildHoleModules.cpp::RebuildHoleExposeDie::xfer::m_holes#1": "open: a statistic counter (lane MODCOMPAT-MOD1)",
  "GameLogic/Module/RepairSpecialPower.cpp::RepairSpecialPower::xfer::m_repairs#1": "open: a statistic counter",
+ "GameLogic/Module/ReplenishUnitsBehavior.cpp::ReplenishUnitsBehavior::xfer::m_replenished#1": "open: a statistic counter (the replenishes done, hashed, never read by the logic)",
  "GameLogic/Module/SalvageCrateCollide.cpp::CrateCollide::xferCrateCollide::m_executions#1": "open: a statistic counter (lane MODCOMPAT-MOD1)",
  "GameLogic/Module/SiegeModules.cpp::StopSpecialPower::xfer::m_stops#1": "open: a statistic counter",
  "GameLogic/Module/SlaveWatcherBehavior.cpp::SlaveWatcherBehavior::xfer::m_releases#1": "open: a statistic counter (lane MODCOMPAT-MOD1)",
