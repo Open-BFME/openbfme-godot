@@ -12,8 +12,8 @@
 #include "GameLogic/Module/HordeContain.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/SimMath.h"
 
-#include <cmath>
 
 namespace
 {
@@ -163,7 +163,7 @@ private:
 			return STATE_CONTINUE;
 		}
 		// RW 0x747BC5 .. 0x747BE1: x87 fld / fsub of the two heights, fabs on the double (RW 0xA3CF8A), `10 > |dz|` (RW 0xBD83D8)
-		const double dz = std::fabs((double)goal->getPosition()->z - (double)self.getPosition()->z);
+		const double dz = SimMath::absD(SimMath::pc24SubW((double)goal->getPosition()->z, (double)self.getPosition()->z));
 		if (!(10.0 > dz))
 		{
 			return STATE_CONTINUE;
