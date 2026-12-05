@@ -29,7 +29,7 @@ typedef FireWeaponCollideModuleData Data;
 // stop S-7591: the inferences of FireWeaponCollide.h's WHAT IS INFERENCE, noted when the module fires
 const char kStop[] =
 	"[S-7591] FireWeaponCollide (RW 0x8BF96B) fires at a contact of the port's own passes (AIWorld::processCollisions, not RW's collision manager "
-	"RW 0xB6D060); a missing CollideWeapon is a reported error (retail reads the null template, RW 0x6CE8C2); an object without a WeaponSet fires "
+	"RW 0xB6D060); a missing CollideWeapon is a reported error (retail reads the null template, computeBonus RW 0x6CA7E8); an object without a WeaponSet fires "
 	"through an own weapon host (S-924)";
 
 // RW 0x73AE79: a weapon template name; "None" (stricmp) stores none (the template is looked up by the module's constructor)
@@ -152,11 +152,11 @@ void FireWeaponCollide::onCollide(Object *other, const Coord3D *, const Coord3D 
 	Object *obj = getObject();
 	if (!m_collideWeapon->getTemplate())
 	{
-		// RW 0x8BF98B -> 0x6CEE0F -> 0x6CE8C2 reads the template's ClipSize through the null pointer: retail crashes here
+		// RW 0x8BF98B -> loadAmmoNow 0x6CEE0F -> computeBonus 0x6CA7AC reads the null template's + 0xE0 (RW 0x6CA7E8): retail crashes here
 		++m_missingTemplate;
 		obj->logic().reportError("FireWeaponCollide of " + obj->getTemplate()->getName() + ": CollideWeapon " +
-			(m_data->m_collideWeapon.empty() ? std::string("is not set") : "'" + m_data->m_collideWeapon + "' is not a weapon") +
-			"; retail's loadAmmoNow reads the null template (RW 0x6CE8C2) at this contact (S-7591)");
+			(m_data->m_collideWeapon.empty() ? std::string("names no weapon (unset or None)") : "'" + m_data->m_collideWeapon + "' is not a weapon") +
+			"; retail's loadAmmoNow reads the null template (computeBonus RW 0x6CA7E8) at this contact (S-7591)");
 		return;
 	}
 	obj->logic().noteStop(kStop);

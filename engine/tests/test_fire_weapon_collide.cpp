@@ -240,7 +240,7 @@ TEST_CASE("fire weapon collide: FireOnce does not stop the weapon because RotWK 
 	CHECK(f.health(v) == 79.0f);
 }
 
-// RW 0x6CE8C2: without a template retail crashes at the first contact that passes shouldFireWeapon; the port names the error and fires nothing
+// RW 0x6CA7E8 (computeBonus, the first call of loadAmmoNow RW 0x6CEE0F): without a template retail crashes at the first contact that passes shouldFireWeapon; the port names the error and fires nothing
 TEST_CASE("fire weapon collide: a missing CollideWeapon is a named error at the contact, not a shot")
 {
 	FwcWorld f(fire("FwcNoWeapon", "") + fire("FwcUnknown", "    CollideWeapon = FwcNoSuchWeapon\n"));
@@ -258,7 +258,7 @@ TEST_CASE("fire weapon collide: a missing CollideWeapon is a named error at the 
 	int errors = 0;
 	for (const std::string &e : f.logic->report().errors)
 	{
-		errors += e.rfind("FireWeaponCollide of FwcNoWeapon: CollideWeapon is not set", 0) == 0;
+		errors += e.rfind("FireWeaponCollide of FwcNoWeapon: CollideWeapon names no weapon (unset or None)", 0) == 0;
 		errors += e.rfind("FireWeaponCollide of FwcUnknown: CollideWeapon 'FwcNoSuchWeapon' is not a weapon", 0) == 0;
 	}
 	CHECK(errors == 2);

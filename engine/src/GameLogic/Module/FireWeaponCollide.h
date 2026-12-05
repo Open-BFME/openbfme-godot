@@ -27,8 +27,12 @@
 //     the copy inverted (four dwords), any RequiredStatus bit in the inverse (some required bit missing) -> no; ever-fired (+0x18) and FireOnce
 //     (data + 0x2C) both set -> no; else yes.
 //   * ever-fired is never set to true: its only writers are the constructor (RW 0x8BF93D: 0) and xfer's load (RW 0x8BF9F7); onCollide (RW 0x8BF96B ..
-//     0x8BF9A2) does not write it, no other slot of the three vtables touches + 0x18 (dtor RW 0x8BF7F0 / 0x8BF94F, RW 0x8BF845, 0x8BF89E, 0x8BF87C,
-//     0x8BF882 and the shared BehaviorModule slots). So FireOnce never stops a shot: Zero Hour's quirk is kept in RotWK.
+//     0x8BF9A2) does not write it, and no other slot of the three vtables touches + 0x18: the primary RW 0xC70DB4 (13 slots) holds the deleting
+//     dtor 0x8BF94F (-> 0x8BF7F0), 0x8B88B0 (-> 0x4D0EAF -> 0x63F3BF `ret`), 0x8BF845, xfer 0x8BF9A5, 0x8BF89E, 0x63F3BF (four times), 0x8851E4
+//     (`ret 8`), 0x851E97 (twice, `xor eax, eax`) and shouldFireWeapon 0x8BFA03; the behaviour interface RW 0xC70CF8 holds 0x851E97 and getCollide
+//     0x863BF3; the collide interface RW 0xC70CDC holds 0x8BF96B, 0x7FEAC1 and 0x9188EB (four times). (RW 0x8BF882 / 0x8BF87C belong to the
+//     CollideModule base vtable RW 0xC70DE8, live only inside the base constructor / destructor.) So FireOnce never stops a shot: Zero Hour's
+//     quirk is kept in RotWK.
 //   * collide slot 1 wouldLikeToCollideWith RW 0x7FEAC1 (false); slots 2 .. 5 RW 0x9188EB (false).
 //   * xfer RW 0x8BF9A5 (primary vslot 3): BehaviorModule's xfer (RW 0x9933FE: version (1, 1), the module base RW 0x8CD4AA), then (not a light CRC, Xfer
 //     vslot 0x10) version (1, 1) (RW 0x404F15), a present flag (weapon != null, Xfer vslot 0x90), the weapon's snapshot when present (vslot 0x30), then
@@ -42,8 +46,9 @@
 //     collision manager (RW 0xB6D060, every registered object without INERT / NO_COLLIDE): a FireWeaponCollide object without an AI (or inside the AI
 //     pass's exclusions: IMMOBILE, out of the world) meets nothing;
 //   * the weapon template is looked up by name in the constructor (RW resolves it at the parse: the same template unless a later INI replaces it);
-//   * a missing template (no CollideWeapon, or a name the store lacks): RW's loadAmmoNow reads the null template (RW 0x6CE8C2) and crashes at the first
-//     contact that passes shouldFireWeapon; the port reports a named error (GameLogic::reportError) and fires nothing;
+//   * a missing template (no CollideWeapon, or a name the store lacks): RW's loadAmmoNow (RW 0x6CEE0F) first calls computeBonus RW 0x6CA7AC, which
+//     reads the null template's + 0xE0 (RW 0x6CA7E8) and crashes at the first contact that passes shouldFireWeapon; the port reports a named
+//     error (GameLogic::reportError) and fires nothing;
 //   * an object without a WeaponSet loads and fires through an ObjectWeapons host made for it (as FireWeaponUpdate / FireWeaponWhenDamagedBehavior, S-924);
 //   * the snapshot is OpenBFME native (S-4190): RW's fields (the present flag, the weapon, ever-fired) after the version, then the shot counter and the
 //     own weapon host; version 1 is the pre-port UnportedBehaviorModule shell.
