@@ -7,4 +7,5 @@ list(APPEND OPENBFME_SIM_SOURCES
 )
 set(OPENBFME_FX4_TESTS
     tests/test_fx4_transition.cpp
+    tests/test_active_body_transition.cpp
 )
