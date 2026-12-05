@@ -99,6 +99,7 @@ public:
 	bool everFired() const { return m_everFired; }
 	unsigned long long shots() const { return m_shots; }
 	unsigned long long missingTemplateContacts() const { return m_missingTemplate; }
+	bool hasOwnWeaponHost() const { return m_ownHost != nullptr; } ///< S-924 (tests)
 
 private:
 	void makeWeapon(); // RW 0x8BF91E .. 0x8BF937

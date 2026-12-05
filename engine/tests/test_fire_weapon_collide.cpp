@@ -7,11 +7,13 @@
 #include "CombatTestUtil.h"
 #include "RetailTestMount.h"
 
+#include "Common/SimulationProfile.h"
 #include "Common/StateHash.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/FireWeaponCollide.h"
 #include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Object/Object.h"
@@ -297,6 +299,9 @@ TEST_CASE("fire weapon collide: the snapshot round-trips mid-state, ever-fired i
 	XferSave saved;
 	fw->xfer(saved);
 	fw->onCollide(v, nullptr, nullptr);
+	StateHasher afterShot; // the shot is in the hash (the weapon's state and the shot counter)
+	fw->crc(afterShot);
+	CHECK(afterShot.value() != before.value());
 	f.frames(3);
 	CHECK(fw->shots() == 3);
 	{
@@ -320,6 +325,9 @@ TEST_CASE("fire weapon collide: the snapshot round-trips mid-state, ever-fired i
 		fw->xfer(load);
 	}
 	CHECK(fw->everFired() == true);
+	StateHasher fired; // ever-fired is in the hash: the same snapshot but that byte
+	fw->crc(fired);
+	CHECK(fired.value() != before.value());
 	CHECK(fw->shouldFireWeapon() == false); // FireOnce with ever-fired (RW 0x8BFA4D / 0x8BFA52)
 	fw->onCollide(v, nullptr, nullptr);
 	CHECK(fw->shots() == 2);
@@ -332,6 +340,17 @@ TEST_CASE("fire weapon collide: the snapshot round-trips mid-state, ever-fired i
 	XferSave shellSaved;
 	shell.xfer(shellSaved);
 	REQUIRE(shellSaved.data()[0] == 1);
+	{
+		std::vector<std::uint8_t> absent = saved.data();
+		const size_t flag = shellSaved.data().size(); // the version byte, then BehaviorModule's block (the shell's bytes after its version byte)
+		REQUIRE(absent.size() > flag); // tolerance: a guard before indexing; the flag's value is checked exactly
+		CHECK(absent[flag] == 1);
+		absent[flag] = 0;
+		XferLoad la(absent);
+		CHECK_THROWS_AS(fw->xfer(la), XferException); // the native snapshot always writes the weapon (retail's load would skip the block)
+		XferLoad back(saved.data());
+		fw->xfer(back);
+	}
 	{
 		XferLoad load(shellSaved.data());
 		fw->xfer(load);
@@ -377,6 +396,150 @@ TEST_CASE("fire weapon collide: a unit standing in a burning fire is hit through
 		CHECK(fw->shots() == (burning ? 3u : 0u));
 		CHECK(f.health(v) == (burning ? 79.0f : 100.0f));
 	}
+}
+
+// S-924 and the snapshot: an object without a WeaponSet keeps the weapon host made at its first shot; the host is saved after the own-host flag and a
+// load into a module that has none makes one
+TEST_CASE("fire weapon collide: the own weapon host of an object without a WeaponSet round-trips in the snapshot")
+{
+	FwcWorld f(fire("FwcBare", "    CollideWeapon = FwcBurn\n", false));
+	Object *p = f.unit("FwcBare", 'B', 400, 300);
+	Object *q = f.unit("FwcBare", 'B', 400, 500);
+	Object *v = f.unit("FwcVictim", 'A', 440, 300); // in range of p, not touching
+	f.frames(2);
+	FireWeaponCollide *fw = fwcOf(p);
+	FireWeaponCollide *fresh = fwcOf(q);
+	REQUIRE(fw);
+	REQUIRE(fresh);
+	CHECK(fw->hasOwnWeaponHost() == false);
+	fw->onCollide(v, nullptr, nullptr);
+	CHECK(fw->hasOwnWeaponHost() == true);
+	CHECK(fw->shots() == 1);
+
+	StateHasher before;
+	fw->crc(before);
+	XferSave saved;
+	fw->xfer(saved);
+	XferSave freshSaved; // the same module without a host: its snapshot ends with the own-host flag 0
+	fresh->xfer(freshSaved);
+	CHECK(freshSaved.data().back() == 0);
+	CHECK(saved.data().size() != freshSaved.data().size()); // the host block follows the flag
+
+	f.frames(6); // FwcBurn reloads (DelayBetweenShots 1000 = 5 frames): a later state to load over
+	fw->onCollide(v, nullptr, nullptr);
+	CHECK(fw->shots() == 2);
+	{
+		XferLoad load(saved.data());
+		fw->xfer(load);
+	}
+	StateHasher after;
+	fw->crc(after);
+	CHECK(after.value() == before.value());
+	CHECK(fw->shots() == 1);
+	CHECK(fw->hasOwnWeaponHost() == true);
+
+	CHECK(fresh->hasOwnWeaponHost() == false);
+	{
+		XferLoad load(saved.data());
+		fresh->xfer(load);
+	}
+	CHECK(fresh->hasOwnWeaponHost() == true);
+	CHECK(fresh->shots() == 1);
+	XferSave resaved; // the loaded host saves the same bytes
+	fresh->xfer(resaved);
+	CHECK(resaved.data() == saved.data());
+}
+
+// S-7591's inference: only the port's own passes make contacts; a fire without an AI, or an IMMOBILE one, is in no pair of AIWorld::processCollisions and
+// never fires on contact (retail's collision manager RW 0xB6D060 would meet both). Moves on purpose when the collision manager is ported (S-780)
+TEST_CASE("fire weapon collide: a fire without an AI or with IMMOBILE meets nothing in the port's contact pass (S-7591)")
+{
+	const std::string withAi = fire("FwcImmobile", "    CollideWeapon = FwcBurn\n");
+	std::string immobile = withAi;
+	immobile.replace(immobile.find("KindOf = STRUCTURE SELECTABLE"), std::strlen("KindOf = STRUCTURE SELECTABLE"), "KindOf = STRUCTURE SELECTABLE IMMOBILE");
+	std::string noAi = fire("FwcNoAi", "    CollideWeapon = FwcBurn\n");
+	noAi.erase(noAi.find("  Behavior = AIUpdateInterface ModuleTag_AI\n  End\n"), std::strlen("  Behavior = AIUpdateInterface ModuleTag_AI\n  End\n"));
+	for (const char *name : { "FwcImmobile", "FwcNoAi" })
+	{
+		FwcWorld f(immobile + noAi);
+		Object *p = f.unit(name, 'B', 400, 300);
+		Object *v = f.unit("FwcVictim", 'A', 410, 300); // overlapping
+		FireWeaponCollide *fw = fwcOf(p);
+		REQUIRE(fw);
+		CHECK((p->getAIUpdateInterface() != nullptr) == (std::string(name) == "FwcImmobile"));
+		f.frames(3);
+		CHECK(f.ai->collisionPairsLastFrame() == 0);
+		CHECK(fw->shots() == 0);
+		CHECK(f.health(v) == 100.0f);
+	}
+}
+
+// lane UBER-2B: FireWeaponCollide does not describe its tests to ObjectCollide::pairIsInert (pairFactsKnown false), so the Uber filter never skips its
+// pairs: the same hits as the Faithful pass
+TEST_CASE("fire weapon collide: under the Uber profile the contact pair is not skipped")
+{
+	FwcWorld f(fire("FwcCampFire", "    CollideWeapon = FwcBurn\n    RequiredStatus = AFLAME\n"));
+	f.logic->setSimulationProfile(SimulationProfile::Uber);
+	Object *p = f.unit("FwcCampFire", 'B', 400, 300);
+	Object *v = f.unit("FwcVictim", 'A', 410, 300);
+	FireWeaponCollide *fw = fwcOf(p);
+	REQUIRE(fw);
+	CHECK(fw->pairFactsKnown() == false);
+	p->setStatus(statusBit("AFLAME"), true);
+	f.frames(3);
+	CHECK(f.ai->collisionPairsLastFrame() == 1);
+	CHECK(f.ai->collisionPairsSkippedLastFrame() == 0);
+	CHECK(fw->shots() == 3);
+	CHECK(f.health(v) == 79.0f);
+}
+
+// RW 0x8BF96B asks shouldFireWeapon before loadAmmoNow: a missing weapon is met (retail: the crash) only by a contact that passes the status test
+TEST_CASE("fire weapon collide: a missing CollideWeapon is reported only for a contact that passes shouldFireWeapon")
+{
+	FwcWorld f(fire("FwcNoWeaponGated", "    RequiredStatus = AFLAME\n"));
+	Object *p = f.unit("FwcNoWeaponGated", 'B', 400, 300);
+	Object *v = f.unit("FwcVictim", 'A', 440, 300);
+	FireWeaponCollide *fw = fwcOf(p);
+	REQUIRE(fw);
+	auto errorLines = [&] {
+		int n = 0;
+		for (const std::string &e : f.logic->report().errors)
+		{
+			n += e.rfind("FireWeaponCollide of FwcNoWeaponGated:", 0) == 0;
+		}
+		return n;
+	};
+	fw->onCollide(v, nullptr, nullptr);
+	CHECK(fw->missingTemplateContacts() == 0);
+	CHECK(errorLines() == 0);
+	p->setStatus(statusBit("AFLAME"), true);
+	fw->onCollide(v, nullptr, nullptr);
+	CHECK(fw->missingTemplateContacts() == 1);
+	CHECK(errorLines() == 1);
+}
+
+// RW 0x8BF937 / 0x8BF99A: the weapon's owner is the fire object, so the victim's last damager is the fire; RW 0x8BF96B tests no relationship, so an ally
+// standing in the fire is burnt too
+TEST_CASE("fire weapon collide: the damage comes from the fire object, and an ally is hit as well")
+{
+	FwcWorld f(fire("FwcFire", "    CollideWeapon = FwcBurn\n"));
+	Object *p = f.unit("FwcFire", 'B', 400, 300);
+	Object *enemy = f.unit("FwcVictim", 'A', 440, 300);
+	Object *ally = f.unit("FwcVictim", 'B', 360, 300); // the fire's own side
+	FireWeaponCollide *fw = fwcOf(p);
+	REQUIRE(fw);
+	REQUIRE(p->getRelationship(*ally) == ALLIES);
+	fw->onCollide(enemy, nullptr, nullptr);
+	fw->onCollide(ally, nullptr, nullptr);
+	CHECK(fw->shots() == 2);
+	CHECK(f.health(enemy) == 93.0f);
+	CHECK(f.health(ally) == 93.0f);
+	const ActiveBody *body = dynamic_cast<const ActiveBody *>(enemy->getBodyModule());
+	REQUIRE(body);
+	CHECK(body->lastDamager() == p->getID());
+	const ActiveBody *allyBody = dynamic_cast<const ActiveBody *>(ally->getBodyModule());
+	REQUIRE(allyBody);
+	CHECK(allyBody->lastDamager() == p->getID());
 }
 
 // ---- retail data ---------------------------------------------------------------------------------------------------------------------------------------
