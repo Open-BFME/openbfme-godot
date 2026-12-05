@@ -207,6 +207,16 @@ public:
 	bool canSplit() const; // RW 0x86CA3D
 	void splitHorde();     // RW 0x8791C5
 	static const char *splitStopLine();
+	// ---- lane COMBINE-1 (HordeCombine.cpp): the horde half of CombineHordeSpecialPower and AICombineState ----
+	// HordeContainInterface slot 0x70 (RW 0x871D41): `other` may join this horde (as its leader, its banner carrier or its machine; a horde through ComboHorde)
+	bool canCombineWith(Object *other) const;
+	// slot 0x74 (RW 0x876481): `other` (its container when it has one) joins as the leader (RW 0x876394) or the banner carrier (RW 0x876406); `member` is the
+	// horde's member the banner position is chosen for (AICombineState passes the first, slot 0x110); `flag` skips the rank test and the horde's experience
+	// (AICombineState passes false). The ComboHorde / machine merge (RW 0x87658B) is not ported: counted (S-6005)
+	void combine(Object *other, Object *member, bool flag);
+	ObjectID leader() const; ///< H + 0x264 (LeadersAllowed), 0 when none
+	void applyMemberFormationState(Object &member) const; ///< RW 0x86DA02 (HordeFormation.cpp)
+	static const char *combineStopLine();
 	void containReactToTransformChange() override;
 	HordeContainInterface *getHordeContainInterface() override { return this; }
 	// CreateModuleInterface
@@ -508,6 +518,11 @@ private:
 	AttackStats m_attackStats; // lane ARCHER-1 (counters, not state)
 	std::shared_ptr<MeleeBehaviorModuleData> m_stanceMeleeBehavior; // lane INTEG-1: the stance's MeleeBehavior given through slot 0x260 (null: the module data's)
 	bool bannerMemberSlot(const Object &member, Coord3D &pos) const;
+	// lane COMBINE-1 (HordeCombine.cpp)
+	bool combineSlotAccepts(const Object &other, ObjectID holder, const std::vector<std::string> &allowed, bool flag) const; // slot 0x6C (RW 0x86C81E)
+	void joinNonSlotMember(Object &other, bool asLeader, int slot);                                                       // RW 0x876394
+	void joinAsBannerCarrier(Object &other, Object *member, bool flag);                                                   // RW 0x876406
+	int bannerCarrierPositionSlot(const Object *member, const ThingTemplate **unitType) const;                            // RW 0x86D66D
 	// lane MODULES-3: the emotion state (RW HordeContain offsets)
 	std::map<ObjectID, BackUpEntry> m_backUp;          ///< + 0x1A0 (size + 0x1A4): the members backing away from a scarer
 	ObjectID m_scarer = INVALID_ID;                    ///< + 0x2B0

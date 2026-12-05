@@ -74,6 +74,13 @@ const char *HordeContain::formationStopLine()
 	return kStop;
 }
 
+// lane COMBINE-1: RW 0x86DA02 (the leader / banner carrier joining through RW 0x876394): interface slot 0xEC (RW 0x872B69: data + 0x1D8) picks the model conditions
+// PRIMARY_FORMATION / ALTERNATE_FORMATION (Object + 0x128 bits 30 / 31) and the body's armor set flag 5, as the swap's members get them
+void HordeContain::applyMemberFormationState(Object &member) const
+{
+	applyFormationState(member, m_data->horde.m_thisFormationIsTheMainFormation);
+}
+
 const ThingTemplate *HordeContain::alternateFormationTemplate() const
 {
 	return alternateTemplate(getObject()->logic(), m_data->horde);
