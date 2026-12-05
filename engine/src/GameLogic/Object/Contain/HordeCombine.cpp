@@ -211,9 +211,12 @@ void HordeContain::joinNonSlotMember(Object &other, bool asLeader, int slot)
 		m_bannerCarrier = other.getID(); // H + 0x26C (the runtime's id and the core's, RW 0x86C4BE reads it when the carrier leaves)
 		m_core->setBannerCarrierId(other.getID());
 	}
+	getObject()->logic().noteStop(kJoinStop); // S-6005: counted for each join that happens
 	m_core->setMemberSlot(other.getID(), slot); // RW 0x8763AE: RW 0x873655, memberIndex (H + 0x17C)
 	// RW 0x8763B3 .. 0x8763DA: Drawable::setSelectable(false), the add, setSelectable(true): the drawable is the client's (S-6005)
+	m_joiningNonSlot = true;
 	addToContain(&other); // contain slot 0x9C: onContaining keeps the slot memberIndex holds (RW 0x872D87)
+	m_joiningNonSlot = false;
 	// RW 0x8763DF .. 0x8763E9: the melee behaviour (H + 0x2C8) vslot 8(slot + 1): not ported (S-6005)
 	for (const std::string &name : m_data->horde.m_attributeModifiers) // RW 0x8763F5: interface slot 0x30, RW 0x86C997 (data + 0x22C)
 	{
@@ -271,14 +274,12 @@ void HordeContain::combine(Object *other, Object *member, bool flag)
 	{
 		if (combineSlotAccepts(*other, m_core->otherNonSlotId(), data.m_leadersAllowed, false)) // RW 0x87650A
 		{
-			logic.noteStop(kJoinStop);
 			joinNonSlotMember(*other, true, m_core->leaderSlot()); // RW 0x87651F: (other, &H + 0x264, H + 0x268)
 			return;
 		}
 		if (combineSlotAccepts(*other, m_bannerCarrier, data.m_bannerCarriersAllowed, flag) && (flag || rankOf(*getObject()) <= 1)) // RW 0x876541 / 0x87655A
 		{
-			logic.noteStop(kJoinStop);
-			joinAsBannerCarrier(*other, member, flag); // RW 0x876578
+			joinAsBannerCarrier(*other, member, flag); // RW 0x876578 (no BannerCarrierPosition record: no join, RW 0x876420)
 			return;
 		}
 		if (!data.m_machineAllowed)

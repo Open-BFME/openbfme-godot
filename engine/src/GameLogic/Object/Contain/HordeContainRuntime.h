@@ -212,7 +212,7 @@ public:
 	bool canCombineWith(Object *other) const;
 	// slot 0x74 (RW 0x876481): `other` (its container when it has one) joins as the leader (RW 0x876394) or the banner carrier (RW 0x876406); `member` is the
 	// horde's member the banner position is chosen for (AICombineState passes the first, slot 0x110); `flag` skips the rank test and the horde's experience
-	// (AICombineState passes false). The ComboHorde / machine merge (RW 0x87658B) is not ported: counted (S-6005)
+	// (AICombineState passes false; the formation swap passes true, RW 0x8761A8). The ComboHorde / machine merge (RW 0x87658B) is not ported: counted (S-6006)
 	void combine(Object *other, Object *member, bool flag);
 	ObjectID leader() const; ///< H + 0x264 (LeadersAllowed), 0 when none
 	void applyMemberFormationState(Object &member) const; ///< RW 0x86DA02 (HordeFormation.cpp)
@@ -515,6 +515,7 @@ private:
 	unsigned m_lastMemberEnteredFrame = 0;
 	bool m_garrisoned = false;
 	ExitStats m_exitStats; // lane GARRISON-3 (counters, not state)
+	bool m_joiningNonSlot = false; // lane COMBINE-1: RW 0x876394's add is running (its memberIndex entry is set first: not a rejoin for the counters; not state)
 	AttackStats m_attackStats; // lane ARCHER-1 (counters, not state)
 	std::shared_ptr<MeleeBehaviorModuleData> m_stanceMeleeBehavior; // lane INTEG-1: the stance's MeleeBehavior given through slot 0x260 (null: the module data's)
 	bool bannerMemberSlot(const Object &member, Coord3D &pos) const;
