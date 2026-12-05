@@ -806,6 +806,7 @@ add_executable(openbfme_tests
       tests/test_ocl_update.cpp
       tests/test_detachable_rider.cpp
       tests/test_modgap2_split.cpp
+      tests/test_fire_weapon_collide.cpp
     ${OPENBFME_PORT426_TESTS}
     ${OPENBFME_PORT330_TESTS}
     tests/test_local_98.cpp
