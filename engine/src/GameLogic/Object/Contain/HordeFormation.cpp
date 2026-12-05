@@ -10,8 +10,9 @@
 //     modules (the module pointer and the module's object pointer), so the horde object keeps its id, AI, body, selection and transform and gets the alternate HordeContain;
 //     the member list is taken from the old contain (the banner carrier, H+0x26C, taken out of it), a new porcupine formation (contain slot 0xF0) idles the horde AI;
 //     the new contain adopts the members (slot 0x78 RW 0x876A08: each member is added through slot 0x2C, the ForcedLocomotorSet applied, then the banner check RW 0x8719E4
-//     and the formation refresh); the banner carrier joins the new contain (slot 0x74) when it has none, else it is destroyed; the old contain leaves with the other
-//     object, which is destroyed.
+//     and the formation refresh); the banner carrier joins the new contain through slot 0x74 with the flag (RW 0x8761A8: combine(carrier, the list's first member,
+//     1), lane COMBINE-1) when it has none and the list a member, else it is destroyed (RW 0x87623F); a carrier the new contain refuses stays free (RW 0x8761AB). The
+//     old H+0x264 (the leader) is not read: the leader is a listed member and takes a member's place. The old contain leaves with the other object, which is destroyed.
 // INFERENCE (stop S-589): the port makes the alternate HordeContain module directly on the horde object (the alternate object itself would only carry it: no payload is
 // created, the slots are built as at creation with the same RandomOffset draws); the members join without being teleported (they walk to their new slots); the
 // PRIMARY_FORMATION / ALTERNATE_FORMATION model conditions and the ALTERNATE_FORMATION armor set follow ThisFormationIsTheMainFormation (B1
@@ -180,17 +181,30 @@ HordeContain *HordeContain::toggleFormation()
 	fresh->bannerCheck(false);
 	if (bannerObj)
 	{
-		if (fresh->m_bannerCarrier == 0)
+		// RW 0x876150 .. 0x87623F: the new contain has no carrier (H + 0x26C) and the adopted list a first member: the old carrier joins through slot 0x74 with
+		// the flag (RW 0x8761A8: combine(carrier, first member, 1): no rank test, no level for the horde, the carrier catches up); a carrier the new contain
+		// refuses stays free (RW 0x8761AB clears the pointer either way). With no member, or when the new contain made its own carrier, the old one is
+		// destroyed (RW 0x87623F)
+		Object *first = nullptr;
+		for (Object *m : members)
 		{
-			fresh->acceptCreatedMember(bannerObj); // slot 0x74
-			fresh->m_producedMembers.erase(std::remove(fresh->m_producedMembers.begin(), fresh->m_producedMembers.end(), banner), fresh->m_producedMembers.end());
-			fresh->m_bannerCarrier = banner;
+			if (m != bannerObj)
+			{
+				first = m;
+				break;
+			}
+		}
+		if (fresh->m_bannerCarrier == 0 && first)
+		{
+			fresh->combine(bannerObj, first, true);
 		}
 		else
 		{
 			logic.destroyObject(bannerObj);
 		}
 	}
+	// RW 0x875FB2 does not read the old H + 0x264: a leader is in the contain list (slot 0x44) and joins the new contain like every member (RW 0x876A08, slot
+	// 0x2C: a slot of its own template's rank); the new contain's H + 0x264 stays empty (lane COMBINE-1)
 	fresh->m_dirty = true;
 	fresh->updateFormation();
 	fresh->applyFormationModifiers(); // RW 0x876B10 (the end of the adoption RW 0x876A08) and RW 0x876248: the new contain's AttributeModifiers (slot 0x1E4; lane COMBAT-3)
