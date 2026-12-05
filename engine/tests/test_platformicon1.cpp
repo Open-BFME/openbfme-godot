@@ -34,7 +34,10 @@ ProfileIdentity profile()
 std::uint16_t portBase(int offset)
 {
 #ifdef _WIN32
-	const int pid = 1234;
+	// below Windows' dynamic UDP range (49152 and up), where Hyper-V / WSL reserve port blocks at boot: 1234 gave 54944 .. 54991, and on the
+	// Windows CI runners all three LAN cases failed now and then with "no free LAN lobby port"; 40 gives 48640 .. 48687, apart from the other
+	// fixed blocks on Windows (mp2_lan 43744 and up, uber1 45144, ui2_lobby 45936, mp2_lan_lobby 49136)
+	const int pid = 40;
 #else
 	const int pid = (int)getpid();
 #endif
