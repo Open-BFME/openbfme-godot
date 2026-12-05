@@ -16,21 +16,21 @@ A row's class is the provenance of what exists. A ported feature with a player-v
 
 ## Summary
 
-**349 features** across 16 areas.
+**350 features** across 16 areas.
 
 | Class | Features | Share |
 |---|---:|---:|
-| RotWK 1:1 | 182 | 52% |
+| RotWK 1:1 | 183 | 52% |
 | BFME2 1:1 | 1 | 0% |
 | Generals/ZH | 16 | 5% |
 | best guess | 31 | 9% |
 | missing | 119 | 34% |
 
-Completeness: full 58, partial 173, stub 15, none 103. Confidence: high 192, medium 146, low 11.
+Completeness: full 58, partial 174, stub 15, none 103. Confidence: high 193, medium 146, low 11.
 
 What the numbers say:
 
-- **Where we have code, it is almost all RotWK 1:1.** 182 of the 230 implemented features port the RotWK binary. Only 1 feature is a straight BFME2 decomp port; the decomp is used as a cross-check next to RW addresses, not as the source. The 16 Zero Hour features are where BFME kept ZH's design and nobody has yet checked the RotWK binary: terrain height and rendering, the audio engine core and music, the cinematic camera, text and fonts, the lockstep frame model, the LAN lobby, the logic CRC exchange and archive mounting. Most RotWK rows are `partial`: the core is ported, details are open stops.
+- **Where we have code, it is almost all RotWK 1:1.** 183 of the 231 implemented features port the RotWK binary. Only 1 feature is a straight BFME2 decomp port; the decomp is used as a cross-check next to RW addresses, not as the source. The 16 Zero Hour features are where BFME kept ZH's design and nobody has yet checked the RotWK binary: terrain height and rendering, the audio engine core and music, the cinematic camera, text and fonts, the lockstep frame model, the LAN lobby, the logic CRC exchange and archive mounting. Most RotWK rows are `partial`: the core is ported, details are open stops.
 - **31 best-guess features.** More than half are OpenBFME-original by design (our online service, relay, rejoin, UDP transport, own save and replay formats, install verification, presentation options); retail had nothing to port there. The ones that matter for faithfulness: unit target choice (S-326), unit collision (S-780), the announcer's timing and selection (S-247), water rendering, group casting of powers, script AI orders without an AI state (S-1186), military captions and the under-attack notifications.
 - **120 missing features.** The biggest blocks are castle sieges (path layers + wall docking), War of the Ring (not on main), the computer player's higher-level decisions, and a long tail of effects and sounds.
 - **Module classes** (the INI building blocks retail data uses; current registry, regenerated for this lane): 153 of 245 ported, 4 run as the plain base AI, 2 parsed only, 86 missing. The 86 missing classes are used by 1,280 object templates (5% of module uses); every one appears in a row below.
@@ -39,7 +39,7 @@ What the numbers say:
 
 | Area | RotWK 1:1 | BFME2 1:1 | Generals/ZH | best guess | missing | Total |
 |---|---:|---:|---:|---:|---:|---:|
-| Combat | 22 |  |  | 1 | 8 | 31 |
+| Combat | 23 |  |  | 1 | 8 | 32 |
 | Movement/pathing | 19 |  | 1 | 2 | 9 | 31 |
 | AI | 21 |  |  |  | 12 | 33 |
 | Economy | 10 |  |  |  | 7 | 17 |
@@ -183,6 +183,7 @@ Columns: **Class**, **Done** (full / partial / stub / none), **Conf** (confidenc
 | Hit reactions (HitReactionBehavior) (HitReactionBehavior) | RotWK 1:1 | full | medium | 2 | engine/src/GameLogic/Module/HitReactionBehavior.cpp | RW 0x85C30F update, 0x85C296 ctor, table RW 0xC57920 | S-1024 |  | Header documents RW decode incl. drawable bit; S-1024 remainder (RW 0x68C409 interface). |
 | Bloodthirsty (sacrifice) (BloodthirstyUpdate) | RotWK 1:1 | full | medium | 1 | engine/src/GameLogic/Module/BloodthirstyUpdate.cpp | RW 0x850DF9..0x85123F; BFME2 Code/GameEngine/Source/GameLogic/Object/Update/BloodthirstyUpdate.cpp |  |  | Opened BFME2 BloodthirstyUpdate.cpp: contains 'Retail 0x0044E12F' rva cited in header. |
 | Combat chains (CombatChainDefinition) | RotWK 1:1 | partial | low | 1 | engine/src/GameLogic/SkirmishAI/SkirmishAIData.cpp | RW 0x6A936A | S-411 |  | Only skirmish-AI data parse; block without Unit rejected (S-411).; Belongs mostly to AI area.; depends: AI |
+| FireWeaponCollide (a weapon fired at whatever touches the object; mods: Edain 4.8.5.4's TarkunCampFire) (FireWeaponCollide) | RotWK 1:1 | partial | high | 1 | engine/src/GameLogic/Object/Collide/FireWeaponCollide.cpp | RW 0x8BF8E3 ctor; RW 0x8BF96B onCollide; RW 0x8BFA03 shouldFireWeapon; RW 0x8BF9A5 xfer; table RW 0xC70E48 | S-7591, S-581, S-780 | size: ~200 LOC | Lane FWCOLLIDE-1: 2.01 data declares it on no template; Edain 4.8.5.4 on TarkunCampFire (RequiredStatus AFLAME). Fires at every contact call (loadAmmoNow each time); FireOnce never stops a shot (ever-fired is never set, as in ZH).; depends: collision pairs (S-780) |
 | Auto target acquisition (idle scan target choice, AttackPriority) (AIUpdateInterface) | RotWK 1:1 | partial | high | 5 | engine/src/GameLogic/AI/AIClosestEnemy.cpp; GameLogic/ScriptEngine/AttackPriority.cpp; GameLogic/Module/AIUpdateCombat.cpp | RW 0x66844A mood scan, RW 0x701443 / 0x70146A -> 0x7006D7 search, RW 0x7597E9 / 0x758B68 priority, RW 0x605938 table, RW 0x68D30E horde adjustment (lane TARGET-1) | S-326 | left: LOS filter RW 0x6616AC, crowd query RW 0xAD2CE0, AI + 0x3CC; perf: no per-frame grid for these scans (the partition manager answers); the scored loop keeps retail's order and pathability calls | lane TARGET-1 test_target1_acquire.cpp; depends: PartitionManager (ported, S-1020), CanApproachToTarget (PLAY-4) |
 | Weapon nuggets not delivered: FireLogic, SlaveAttack (NUGGET-1 delivered DamageField, Grab, SpawnAndFade, DamageContained, EmotionWeapon, SpecialModelCondition, StealMoney, OpenGate, LuaEvent) | RotWK 1:1 | partial | high | 4 | engine/src/GameLogic/Combat/WeaponDelivery.cpp (namespace NuggetEffects; default: ++unportedNuggets for the two left) | RW slots 5 / 6 of each nugget vtable (RW 0x9118B1, 0x9115BB, 0x911770, 0x911EDC, 0x911C46, 0x90EF46, 0x910C8A, 0x90F5F3, 0x91117C); FireLogic needs TheFireLogicSystem (BFME2 decomp FireLogicSystemObjects.cpp), SlaveAttack RW 0x910EA1 / 0x910F78 needs SlaveWatcherBehavior | S-321, S-191, S-1995 | size: FireLogicSystem ~20 fns (terrain fire grid, its xfer); SlaveWatcherBehavior runtime ~6 fns | NUGGET-1 (2026-10-20): 9 of 11 delivered with retail-weapon tests (test_hud_nugget1_retail.cpp); FireLogic (65 weapons) waits for the fire grid, SlaveAttack (8 castle-expansion weapons) for SlaveWatcherBehavior.; depends: FireLogic needs terrain fire cells (S-191) |
 | Damage-state transition FX (TransitionDamageFX) (TransitionDamageFX) | RotWK 1:1 | partial | high | 3 | engine/src/GameLogic/Module/TransitionDamageFX.cpp | RW data table 0xC08D10 (120 rows), RW 0x73A5C9; ZH TransitionDamageFX.cpp | S-686, S-070 | size: 1 module, ~300 LOC (ZH donor) | lane FX-4: ported from RW 0x8BE077 (FXLists, OCLs, attached particle systems, sub objects; the RotWK dispatch from attemptDamage / attemptHealing, RW 0x8C4389 / 0x8C3131); left: RubbleNeighbor (S-342), the OCL secondary position (S-530).; Buildings/siege miss smoke/fire FX when going DAMAGED/REALLYDAMAGED.; depends: FXList/OCL/particles |
