@@ -10,14 +10,18 @@
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
 #include "GameLogic/AI/AICombineState.h"
+#include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/ActionManager.h"
 #include "GameLogic/ExperienceLevels.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/CombineHordeSpecialPower.h"
 #include "GameLogic/Module/UnportedModule.h"
+#include "GameLogic/Module/HordeContain.h"
+#include "GameLogic/Object/Contain/HordeContainCore.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 
+#include <list>
 #include <string>
 
 using namespace combattest;
@@ -41,11 +45,11 @@ const char kCarrierBody[] =
 	"    Speed = 55\n"
 	"  End\n";
 
-std::string hordeObject(const char *name, const char *extra)
+std::string hordeObject(const char *name, const char *extra, const char *kindOf = "HORDE MELEE_HORDE LARGE_RECTANGLE_PATHFIND SELECTABLE CAN_ATTACK")
 {
 	return std::string("Object ") + name +
 		"\n"
-		"  KindOf = HORDE MELEE_HORDE LARGE_RECTANGLE_PATHFIND SELECTABLE CAN_ATTACK\n"
+		"  KindOf = " + kindOf + "\n"
 		"  Geometry = BOX\n"
 		"  GeometryMajorRadius = 30\n"
 		"  GeometryMinorRadius = 45\n"
@@ -92,6 +96,33 @@ std::string combineObjects()
 		"    LeadersAllowed = CombineLeader\n"
 		"    LeaderPosition = X:60 Y:0 Z:0\n");
 	s += hordeObject("CombineComboHorde", "    ComboHorde = Target:CombineHorde Result:CombineHorde\n");
+	// a HordeContain on an object without KindOf HORDE: its contain accepts the carrier, only the scan's KindOf filter (RW 0x797E8D) leaves it out
+	s += hordeObject("CombineNotHorde",
+		"    BannerCarriersAllowed = CombineBannerman\n"
+		"    BannerCarrierPosition = UnitType:Swordsman Pos:X:10.0 Y:0.0\n"
+		"    BannerCarrierMinLevel = 5\n",
+		"MELEE_HORDE LARGE_RECTANGLE_PATHFIND SELECTABLE CAN_ATTACK");
+	// carriers allowed but no BannerCarrierPosition: RW 0x86D66D finds no record, the join returns at RW 0x876420
+	s += hordeObject("CombineNoPositionHorde",
+		"    BannerCarriersAllowed = CombineBannerman\n"
+		"    BannerCarrierMinLevel = 5\n");
+	// two formations of one horde (AlternateFormation, RW 0x875FB2), both taking a leader and the carrier
+	s += hordeObject("CombineFormationA",
+		"    AlternateFormation = CombineFormationB\n"
+		"    ThisFormationIsTheMainFormation = Yes\n"
+		"    LeadersAllowed = CombineLeader\n"
+		"    LeaderPosition = X:60 Y:0 Z:0\n"
+		"    BannerCarriersAllowed = CombineBannerman\n"
+		"    BannerCarrierPosition = UnitType:Swordsman Pos:X:10.0 Y:0.0\n"
+		"    BannerCarrierMinLevel = 5\n");
+	s += hordeObject("CombineFormationB",
+		"    AlternateFormation = CombineFormationA\n"
+		"    ThisFormationIsTheMainFormation = No\n"
+		"    LeadersAllowed = CombineLeader\n"
+		"    LeaderPosition = X:60 Y:0 Z:0\n"
+		"    BannerCarriersAllowed = CombineBannerman\n"
+		"    BannerCarrierPosition = UnitType:Swordsman Pos:X:-10.0 Y:0.0\n"
+		"    BannerCarrierMinLevel = 5\n");
 	return s;
 }
 
@@ -116,7 +147,9 @@ struct CombineWorld : CombatWorld
 			"ExperienceLevel CombineHorde3\n TargetNames = CombineHorde\n RequiredExperience = 30\n Rank = 3\nEnd\n"
 			"ExperienceLevel CombineBannerman1\n TargetNames = CombineBannerman\n RequiredExperience = 10\n Rank = 1\nEnd\n"
 			"ExperienceLevel CombineBannerman2\n TargetNames = CombineBannerman\n RequiredExperience = 20\n Rank = 2\nEnd\n"
-			"ExperienceLevel CombineBannerman3\n TargetNames = CombineBannerman\n RequiredExperience = 30\n Rank = 3\nEnd\n");
+			"ExperienceLevel CombineBannerman3\n TargetNames = CombineBannerman\n RequiredExperience = 30\n Rank = 3\nEnd\n"
+			"ExperienceLevel CombineLeaderHorde1\n TargetNames = CombineLeaderHorde\n RequiredExperience = 10\n Rank = 1\nEnd\n"
+			"ExperienceLevel CombineLeaderHorde2\n TargetNames = CombineLeaderHorde\n RequiredExperience = 20\n Rank = 2\nEnd\n");
 		REQUIRE_MESSAGE(error.empty(), error);
 		combat().setAutoAcquireEnabled(false);
 	}
@@ -177,12 +210,13 @@ TEST_CASE("combine horde: the power picks the nearest horde that accepts the car
 {
 	CombineWorld w;
 	Object *carrier = w.unit("CombineBannerman", 'A', 300, 300);
-	Object *enemy = w.unit("CombineHorde", 'B', 380, 300);  // 80 away: another player (filter RW 0xC10E38)
+	Object *enemy = w.unit("CombineHorde", 'B', 380, 300);  // 80 away: another player (filter RW 0xC10E38; canCombineWith refuses it too, RW 0x871DEC)
 	Object *full = w.unit("CombineHorde", 'A', 300, 400);   // 100 away: its banner slot is held (RW 0x86C826)
 	Object *veteran = w.unit("CombineHorde", 'A', 180, 300); // 120 away: rank 2 (RW 0x871E35: rank at most 1)
 	Object *dead = w.unit("CombineHorde", 'A', 300, 160);   // 140 away: effectively dead (filter RW 0xC10E20)
+	Object *farther = w.unit("CombineHorde", 'A', 100, 500); // about 283 away: valid, made before `nearest` (the scan sorts near to far, not by id)
 	Object *nearest = w.unit("CombineHorde", 'A', 420, 420); // about 170 away: valid
-	Object *farther = w.unit("CombineHorde", 'A', 100, 500); // about 283 away: valid
+	Object *notHorde = w.unit("CombineNotHorde", 'A', 300, 240); // 60 away: its contain would take the carrier, but it is no HORDE
 	w.frames(2);
 	REQUIRE(enemy);
 	REQUIRE(farther);
@@ -201,6 +235,7 @@ TEST_CASE("combine horde: the power picks the nearest horde that accepts the car
 	CHECK(hc(dead)->canCombineWith(carrier)); // the horde's own death is the scan's filter, not canCombineWith's
 	CHECK(hc(nearest)->canCombineWith(carrier));
 	CHECK(hc(farther)->canCombineWith(carrier));
+	CHECK(hc(notHorde)->canCombineWith(carrier)); // only the scan's KindOf filter leaves it out
 	CHECK(ActionManager::canCombine(carrier, nearest, CMD_FROM_AI));
 	CHECK(ActionManager::canCombine(nearest, carrier, CMD_FROM_AI)); // either order: the horde side decides (RW 0x82C288 / 0x82C2A8)
 	CHECK_FALSE(ActionManager::canCombine(carrier, carrier, CMD_FROM_AI));
@@ -299,11 +334,19 @@ TEST_CASE("combine horde: a leader joins H + 0x264 (no XP), a second one is refu
 	Object *second = w.unit("CombineLeader", 'A', 400, 400);
 	w.frames(2);
 	REQUIRE(hc(lh)->leader() == INVALID_ID);
+	REQUIRE(rank(lh) == 1);
+	const float xpBefore = lh->getExperienceTracker()->getExperience();
+	const unsigned payloadBefore = hc(lh)->payloadCount();
+	const unsigned long long rejoinedBefore = hc(lh)->exitStats().membersRejoined;
 	CHECK(hc(lh)->canCombineWith(leader));
 	hc(lh)->combine(leader, hc(lh)->firstMember(), false);
 	CHECK(hc(lh)->leader() == leader->getID());
 	CHECK(leader->getContainedBy() == lh);
-	CHECK(rank(lh) == 0); // the leader branch RW 0x876394 gives no XP
+	CHECK(rank(lh) == 1); // the leader branch RW 0x876394 gives no XP (unlike the banner branch's RW 0x876459)
+	CHECK(lh->getExperienceTracker()->getExperience() == xpBefore);
+	CHECK(hc(lh)->payloadCount() == payloadBefore); // RW 0x86C085: the leader is not payload
+	CHECK(hc(lh)->exitStats().membersRejoined == rejoinedBefore); // a join is not a member coming back from a garrison
+	CHECK(hc(lh)->core().slotOf(leader->getID()) == hc(lh)->core().leaderSlot()); // H + 0x268
 	CHECK_FALSE(hc(lh)->canCombineWith(second)); // RW 0x86C826: the holder is set
 	// the leader leaves (killed): RW 0x871915's H + 0x264 branch clears it
 	leader->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
@@ -366,4 +409,165 @@ TEST_CASE("combine horde xfer: v2 round-trip, v1 UnportedBehaviorModule compatib
 	CHECK(p->pauseCount() == 0);
 	CHECK(p->rechargeLength() == 0u);
 	CHECK(p->triggers() == 0u);
+}
+
+TEST_CASE("combine horde: without a BannerCarrierPosition record the carrier does not join and S-6005 is not counted (RW 0x86D66D -> 0x876420)")
+{
+	CombineWorld w;
+	Object *h = w.unit("CombineNoPositionHorde", 'A', 300, 300);
+	Object *carrier = w.unit("CombineBannerman", 'A', 400, 300);
+	w.frames(2);
+	CHECK(hc(h)->canCombineWith(carrier)); // the slot check RW 0x86C81E passes
+	const unsigned joinsBefore = w.hits("[S-6005]");
+	hc(h)->combine(carrier, hc(h)->firstMember(), false);
+	CHECK(carrier->getContainedBy() == nullptr);
+	CHECK(hc(h)->bannerCarrier() == 0);
+	CHECK(w.hits("[S-6005]") == joinsBefore);
+}
+
+TEST_CASE("combine horde: a joined carrier or leader lost on the way into a garrison keeps its slot off the free list and is cleared (RW 0x87370B -> 0x871915)")
+{
+	CombineWorld w;
+	Object *h = w.unit("CombineFormationA", 'A', 300, 300);
+	Object *carrier = w.unit("CombineBannerman", 'A', 400, 300);
+	Object *leader = w.unit("CombineLeader", 'A', 400, 360);
+	Object *house = w.unit("CombineLeader", 'A', 600, 600); // only its position is read (the garrison's)
+	w.frames(2);
+	HordeContain *c = hc(h);
+	c->combine(carrier, c->firstMember(), false);
+	c->combine(leader, c->firstMember(), false);
+	REQUIRE(c->bannerCarrier() == carrier->getID());
+	REQUIRE(c->core().bannerCarrierId() == carrier->getID());
+	REQUIRE(c->leader() == leader->getID());
+	const int bannerSlot = c->core().slotOf(carrier->getID());
+	CHECK(bannerSlot == c->core().bannerSlot(0));
+	REQUIRE(c->payloadCount() == 3u);
+	const std::list<int> freeBefore = c->core().freeList();
+	const unsigned long long freedBefore = c->exitStats().slotsFreedOnTheWay;
+
+	// the carrier dies on its way: the entering pass (RW 0x876B25) forgets it
+	c->releaseMemberForGarrison(carrier);
+	carrier->friend_setEffectivelyDead(true);
+	c->pushMembersIntoContainer(house);
+	carrier->friend_setEffectivelyDead(false);
+	CHECK(c->bannerCarrier() == 0);
+	CHECK(c->core().bannerCarrierId() == INVALID_ID);
+	CHECK(c->core().freeList() == freeBefore); // RW 0x86C4BE: the banner slot is no slot for a normal member
+	CHECK(c->exitStats().slotsFreedOnTheWay == freedBefore);
+
+	// the leader vanishes on its way: returnToFormation's pass (RW 0x8720C2) forgets it
+	c->releaseMemberForGarrison(leader);
+	const ObjectID leaderId = leader->getID();
+	w.logic->destroyObject(leader);
+	w.frames(1);
+	REQUIRE(w.byId(leaderId) == nullptr);
+	c->returnToFormation(false);
+	CHECK(c->leader() == INVALID_ID); // RW 0x871934
+	CHECK(c->core().freeList() == freeBefore);
+	CHECK(c->payloadCount() == 3u); // three swordsmen: no stale leader taken off the count
+	Object *next = w.unit("CombineLeader", 'A', 400, 420);
+	CHECK(c->canCombineWith(next)); // RW 0x86C826: the holder is free again
+}
+
+TEST_CASE("combine horde: the formation swap hands the joined carrier over through combine with the flag (RW 0x8761A8); the leader joins the new formation as a "
+		  "member (RW 0x876A08)")
+{
+	CombineWorld w;
+	Object *h = w.unit("CombineFormationA", 'A', 300, 300);
+	Object *carrier = w.unit("CombineBannerman", 'A', 400, 300);
+	Object *leader = w.unit("CombineLeader", 'A', 400, 360);
+	w.frames(2);
+	hc(h)->combine(carrier, hc(h)->firstMember(), false);
+	hc(h)->combine(leader, hc(h)->firstMember(), false);
+	REQUIRE(hc(h)->bannerCarrier() == carrier->getID());
+	REQUIRE(hc(h)->leader() == leader->getID());
+	const unsigned count = hc(h)->getContainCount();
+	REQUIRE(count == 5u);
+	const unsigned joinsBefore = w.hits("[S-6005]");
+	HordeContain *b = hc(h)->toggleFormation();
+	REQUIRE(b != nullptr);
+	REQUIRE(b == hc(h));
+	CHECK_FALSE(b->hordeData().m_thisFormationIsTheMainFormation);
+	CHECK(carrier->getContainedBy() == h);
+	CHECK(b->bannerCarrier() == carrier->getID());
+	CHECK(b->core().bannerCarrierId() == carrier->getID()); // RW 0x876394 through the hand-over
+	CHECK(b->core().slotOf(carrier->getID()) == b->core().bannerSlot(0));
+	CHECK(w.hits("[S-6005]") == joinsBefore + 1);
+	// RW 0x875FB2 does not read the old H + 0x264: the leader is one of the listed members
+	CHECK(leader->getContainedBy() == h);
+	CHECK(b->leader() == INVALID_ID);
+	CHECK(b->getContainCount() == count);
+	CHECK(b->payloadCount() == 4u); // three swordsmen and the former leader; the carrier is not payload
+}
+
+namespace
+{
+// the edge distance offset (west of the horde) where CombatQueries' squared edge distance reaches 2500
+float joinOffset(Object *carrier, Object *h)
+{
+	const Coord3D hp = *h->getPosition();
+	float lo = 0.0f;
+	float hi = 300.0f;
+	for (int i = 0; i < 60; ++i)
+	{
+		const float mid = 0.5f * (lo + hi);
+		const Coord3D cp{ hp.x - mid, hp.y, hp.z };
+		if (CombatQueries::edgeDistanceSquared2D(*carrier, cp, *h, hp) < 2500.0f)
+		{
+			lo = mid;
+		}
+		else
+		{
+			hi = mid;
+		}
+	}
+	return lo;
+}
+
+// a carrier placed `dx` west of the horde and `dz` below it uses the power: did it join at once (onEnter's internalUpdate, RW 0x751719)?
+bool joinsAt(float dxFromBoundary, float dz)
+{
+	CombineWorld w;
+	Object *h = w.unit("CombineHorde", 'A', 400, 400);
+	Object *carrier = w.unit("CombineBannerman", 'A', 200, 400);
+	w.frames(2);
+	const float dx = joinOffset(carrier, h) + dxFromBoundary;
+	const Coord3D hp = *h->getPosition();
+	const Coord3D cp{ hp.x - dx, hp.y, carrier->getPosition()->z };
+	carrier->setPosition(&cp);
+	const Coord3D raised{ hp.x, hp.y, cp.z + dz };
+	h->setPosition(&raised);
+	power(carrier)->doSpecialPower(0);
+	REQUIRE(state(carrier) == (unsigned)AI_COMBINE); // the order was taken; the state either joined or goes on
+	return carrier->getContainedBy() == h;
+}
+} // namespace
+
+TEST_CASE("combine horde: the join needs an edge distance squared below 2500 and a height difference below 10 (RW 0x747BB4 / 0x747BC5)")
+{
+	CHECK(joinsAt(-0.5f, 0.0f));
+	CHECK_FALSE(joinsAt(0.5f, 0.0f)); // `2500 > d` is false
+	CHECK(joinsAt(-0.5f, 9.99f));
+	CHECK_FALSE(joinsAt(-0.5f, 10.0f)); // `10 > |dz|` is false at 10
+	CHECK_FALSE(joinsAt(-0.5f, -10.0f));
+}
+
+TEST_CASE("combine horde: a carrier held off by the height difference joins once the heights match")
+{
+	CombineWorld w;
+	Object *h = w.unit("CombineHorde", 'A', 400, 400);
+	Object *carrier = w.unit("CombineBannerman", 'A', 200, 400);
+	w.frames(2);
+	const Coord3D hp = *h->getPosition();
+	const Coord3D cp{ hp.x - (joinOffset(carrier, h) - 5.0f), hp.y, carrier->getPosition()->z };
+	carrier->setPosition(&cp);
+	const Coord3D raised{ hp.x, hp.y, cp.z + 12.0f };
+	h->setPosition(&raised);
+	power(carrier)->doSpecialPower(0);
+	CHECK(carrier->getContainedBy() == nullptr);
+	CHECK(state(carrier) == (unsigned)AI_COMBINE);
+	const Coord3D level{ hp.x, hp.y, cp.z };
+	h->setPosition(&level);
+	w.frames(1);
+	CHECK(carrier->getContainedBy() == h);
 }
