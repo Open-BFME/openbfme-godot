@@ -166,6 +166,15 @@ float normalizeAngle(float a)
 	return a;
 }
 
+// Coord3D::GetLengthEstimate, RW 0x4035AC: |the larger of x, y| + 0.25 * |the smaller| (0.25 at RW 0xBD1904), then the same with that result and |z|;
+// every step is stored as a float32, the x87 runs at 24-bit precision (the copies in AmbientAIUpdate.cpp and AISpecialPowerDecisions.cpp read the same body)
+float lengthEstimate3D(float x, float y, float z)
+{
+	const auto absf = [](float a) { return a < 0.0f ? SimMath::subf32(0.0f, a) : a; };
+	const auto estimate = [](float a, float b) { return a > b ? SimMath::addf32(a, SimMath::mulf32(b, 0.25f)) : SimMath::addf32(b, SimMath::mulf32(a, 0.25f)); };
+	return estimate(estimate(absf(x), absf(y)), absf(z));
+}
+
 bool templateKindOf(GameLogic &logic, const ThingTemplate &tt, const char *name)
 {
 	const int bit = ObjectTemplateInfoBuilder::kindOfIndex(name);
@@ -555,6 +564,71 @@ Object *CastleBehavior::buildOnPad(ObjectID padId, const ThingTemplate &tt, bool
 	// RW 0x79A5D6: the creation interface RW 0x859198(pad, template, pad position, 0.0, the pad's player, instant): the site clearing (RW 0x858C41), construct
 	// RW 0x858701, the push out of the units in the way (RW 0x858CFC, logic random draws) (lane BACKLOG2)
 	return foundation->createOnSite(tt, *pad->getPosition(), 0.0f, *pad->getControllingPlayer(), instant);
+}
+
+// RW 0x79993D (see the header)
+Object *CastleBehavior::nearestObjectOfTemplate(const std::string &templateName) const
+{
+	const Object *castle = getObject();
+	Object *best = nullptr;
+	float bestLength = 99999.0f; // RW 0xBDF350 (never compared before the first match is taken)
+	for (Object *o = castle->logic().getFirstObject(); o; o = o->getNextObject())
+	{
+		if (!o->getTemplate() || o->getTemplate()->getName() != templateName)
+		{
+			continue; // RW 0x799974
+		}
+		const float length = lengthEstimate3D(SimMath::subf32(o->getPosition()->x, castle->getPosition()->x), SimMath::subf32(o->getPosition()->y, castle->getPosition()->y),
+			SimMath::subf32(o->getPosition()->z, castle->getPosition()->z));
+		if (!best || length < bestLength) // RW 0x7999B5 / 0x7999C3 (comiss, `jbe` skips: unordered and ties keep the earlier)
+		{
+			best = o;
+			bestLength = length;
+		}
+	}
+	return best;
+}
+
+// RW 0x79A688 (see the header)
+Object *CastleBehavior::buildAtBaseNear(const ThingTemplate &tt, const Coord3D &location, int choice)
+{
+	if (choice != 0 && choice != 1)
+	{
+		return nullptr; // RW 0x79A6A3
+	}
+	GameLogic &logic = getObject()->logic();
+	const std::vector<ObjectID> &list = templateKindOf(logic, tt, "FS_BASE_DEFENSE") ? m_defenseFoundations : m_foundations; // RW 0x79A6BB: no empty test
+	float best = choice == 0 ? 99999.0f : 0.0f; // RW 0xC11F8C / xorps
+	ObjectID chosen = INVALID_ID;
+	for (ObjectID id : std::vector<ObjectID>(list))
+	{
+		const Object *pad = logic.findObjectByID(id);
+		if (!pad || pad->isKindOf((unsigned)castleNames().wallUpgrade))
+		{
+			continue; // RW 0x79A6EA / 0x79A6EF
+		}
+		bool foundation = false;
+		for (const std::unique_ptr<BehaviorModule> &m : pad->modules())
+		{
+			foundation = foundation || m->getFoundationAIUpdate() != nullptr; // RW 0x68C3C3
+		}
+		if (!foundation || occupantOf(*pad))
+		{
+			continue; // RW 0x79A6FF / 0x79A70A
+		}
+		// RW 0x66137C (x87 at PC24): (pad - location) in x and y, dy * dy + dx * dx, stored as a float (RW 0x79A718)
+		const double dx = SimMath::pc24SubW((double)pad->getPosition()->x, (double)location.x);
+		const double dy = SimMath::pc24SubW((double)pad->getPosition()->y, (double)location.y);
+		const float d = SimMath::fstpDword(SimMath::pc24AddW(SimMath::pc24MulW(dy, dy), SimMath::pc24MulW(dx, dx)));
+		const bool take = choice == 0 ? d <= best : d >= best; // RW 0x79A73B / 0x79A72B, `jb` skips (unordered too)
+		if (take)
+		{
+			chosen = pad->getID(); // RW 0x79A740: Object + 0x74
+			best = d;
+		}
+	}
+	// RW 0x79A762: RW 0x79A518(chosen, template, 0); an id of 0 finds no pad (RW 0x449681) and builds nothing
+	return chosen == INVALID_ID ? nullptr : buildOnPad(chosen, tt, false);
 }
 
 bool CastleBehavior::unpack(bool instant)
