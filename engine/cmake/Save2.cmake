@@ -20,3 +20,5 @@ set(OPENBFME_SAVE2_TESTS
 list(APPEND OPENBFME_SAVE2_TESTS tests/test_saveui1.cpp)
 # lane INGAMEBG-1: the in-game background behind the quit menu, the Powers screen and the objectives (on SAVE-UI1's retail shell fixture)
 list(APPEND OPENBFME_SAVE2_TESTS tests/test_ingamebg1.cpp)
+# lane MODCOMPAT-1: docs/MOD-COMPAT.md row 9 (a save and a load) with Edain 4.8.5.4 from OPENBFME_MOD_CORPUS, loaded in a fresh peer with the mod mounted
+list(APPEND OPENBFME_SAVE2_TESTS tests/test_modcompat_save_retail.cpp)
