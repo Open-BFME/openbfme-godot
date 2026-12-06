@@ -948,3 +948,41 @@ TEST_CASE("BACKLOG2 r1 S-951: the camp flag's Construct Camp button is cannot-af
 	b = h.button(flag->getID(), "Command_UnpackCamp");
 	CHECK(b == nullptr); // a hidden button is not listed (ControlBar::update)
 }
+
+TEST_CASE("BACKLOG2 S-951 / MOD-COMPAT row 9: an explicit unpack's stored price and template are in the snapshot: loaded back after the farm rose, the plot "
+		  "holds them again and the game hashes as at the save (CastleBehavior xfer version 3)")
+{
+	OPENBFME_REQUIRE_START(s);
+	CampGame c(*s);
+	GameLogic &logic = *c.logic;
+	Object *flag = c.capturedFlag("EconomyPlotFlag", { 1500.0f, 1500.0f, 0.0f });
+	const ObjectID flagId = flag->getID();
+	const ThingTemplate *farm = logic.things().findTemplate("RohanFarmMultiplayer");
+	REQUIRE(farm);
+	c.setMoney(5000);
+	const int price = BuildAssistant::calcCostToBuild(*farm, c.men, nullptr, -1);
+	GameMessage m(MSG_CASTLE_UNPACK_EXPLICIT_OBJECT, c.pi);
+	m.appendIntegerArgument((int)farm->getTemplateID());
+	c.live->dispatch().dispatch(m);
+	CastleBehavior *cb = dynamic_cast<CastleBehavior *>(flag->findModule("CastleBehavior"));
+	REQUIRE(cb);
+	REQUIRE(cb->storedPrice() == (float)price);
+	REQUIRE(cb->explicitTemplateName() == "RohanFarmMultiplayer");
+	std::string error;
+	std::vector<std::uint8_t> snapshot;
+	REQUIRE_MESSAGE(logic.saveSnapshot(snapshot, &error), error);
+	const std::uint32_t saved = logic.computeStateHash();
+	for (int i = 0; i < 5 && cb->state() == CastleBehavior::STATE_PACKED; ++i)
+	{
+		logic.runLogicFrame();
+	}
+	REQUIRE(cb->explicitTemplateName().empty()); // the farm rose: the plot's template emptied (RW 0x79BEAC .. 0x79BED9)
+	REQUIRE_MESSAGE(c.live->loadSnapshot(snapshot, &error), error);
+	Object *loaded = logic.findObjectByID(flagId);
+	REQUIRE(loaded);
+	cb = dynamic_cast<CastleBehavior *>(loaded->findModule("CastleBehavior"));
+	REQUIRE(cb);
+	CHECK(cb->storedPrice() == (float)price);
+	CHECK(cb->explicitTemplateName() == "RohanFarmMultiplayer");
+	CHECK(logic.computeStateHash() == saved);
+}

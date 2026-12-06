@@ -1644,7 +1644,7 @@ void CastleModules::registerAll(ModuleFactory &modules)
 // ---- lane SAVE-4b: the snapshots (OpenBFME native, S-4190: each class's fields in its crc's order; the last error text is the report's) ----------------
 void CastleBehavior::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 2 }; // 2: lane CASTLEAREA-1's areas and set
+	XferVersion v{ 1, 3 }; // 2: lane CASTLEAREA-1's areas and set; 3: lane BACKLOG2's stored price and explicit template (MOD-COMPAT row 9)
 	x.xferVersion(v);
 	FoundationAIUpdate::xfer(x);
 	SnapshotXfer::enumIn(x, m_state, STATE_IDLE, STATE_ABANDONED, "a castle's state");
@@ -1658,6 +1658,18 @@ void CastleBehavior::xfer(Xfer &x)
 	x.xferReal(&m_timer);
 	x.xferObjectID(&m_keepId);
 	x.xferUnsignedInt(&m_unpackFrame);
+	// version 3: the unpack's price (+ 0x4C) and MSG_CASTLE_UNPACK_EXPLICIT_OBJECT's template (+ 0x98), in the crc's order: a plot a player paid to unpack
+	// hashes them, so a snapshot without them loaded with another state hash (MOD-COMPAT row 9: Edain's expansion, camp and economy plot flags). A version 2 snapshot
+	// was written before they were saved: its castles load with none
+	if (v.current >= 3)
+	{
+		x.xferReal(&m_storedPrice);
+		x.xferAsciiString(&m_explicitTemplate);
+		if (x.isLoading() && !m_explicitTemplate.empty() && !getObject()->logic().things().findTemplate(m_explicitTemplate))
+		{
+			throw XferException("the snapshot's castle " + std::to_string(getObject()->getID()) + " unpacks the unknown template '" + m_explicitTemplate + "'");
+		}
+	}
 	for (std::vector<ObjectID> *list : { &m_owned, &m_foundations, &m_members, &m_crew, &m_defenseFoundations })
 	{
 		SnapshotXfer::ids(x, *list);
