@@ -326,6 +326,11 @@ void Player::crc(StateHasher &h) const
 			h.addU32(id);
 		}
 	}
+	if (m_orderMode != 0) // + 0x770: read by PLAYER_IS_IN_PLANNING_MODE (RW 0x7E6091); mode 0 adds nothing, so existing hashes stay
+	{
+		h.addU32(0x770u);
+		h.addI32(m_orderMode);
+	}
 }
 
 // ---- lane ECON-1 ----------------------------------------------------------------------------------------------------------------

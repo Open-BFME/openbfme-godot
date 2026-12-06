@@ -115,6 +115,7 @@ enum ConditionType
 	NAMED_OUTSIDE_AREA = 14,
 	NAMED_DESTROYED = 15,
 	NAMED_NOT_DESTROYED = 16,
+	NAMED_DYING = 56,
 	NAMED_CREATED = 24,
 	NAMED_DISCOVERED = 27,
 	TEAM_DISCOVERED = 28,
@@ -122,6 +123,7 @@ enum ConditionType
 	NAMED_EXITED_AREA = 39,
 	PLAYER_HAS_OBJECT_COMPARISON = 58,
 	PLAYER_HAS_COMPARISON_UNIT_TYPE_IN_TRIGGER_AREA = 74,
+	PLAYER_HAS_COMPARISON_UNIT_KIND_IN_TRIGGER_AREA = 75,
 	PLAYER_HAS_COMPARISON_UNIT_TYPE_IN_TRIGGER_AREA_WITH_UPGRADE = 110,
 	UNIT_HAS_GAINED_LEVEL = 117, // lane BFME2CAMP1
 	UNIT_IS_AT_LEVEL = 118,
@@ -181,6 +183,7 @@ enum ConditionType
 	TYPE_SELECTED = 200,
 	CAMERA_SCROLL_DISTANCE = 189,    // lane BFME2CAMP1
 	OBJECTIVES_SCREEN_IS_OPEN = 198, // lane BFME2CAMP1
+	PLAYER_IS_IN_PLANNING_MODE = 199,
 	// lane MODCOMPAT-AI (the mods' AI scripts, logs/mod-gap-census.md), each read from the RotWK body
 	PLAYER_ALL_DESTROYED = 5,
 	PLAYER_BUILT_UPGRADE = 69,
@@ -887,6 +890,13 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		const Object *o = engine.getUnitNamed(param(c, 0).stringValue);
 		return o && !o->isEffectivelyDead();
 	}
+	case NAMED_DYING: // RW 0x7EB7CD case 0x33 (table RW 0x7ED4E0 -> RW 0x7EB905) -> RW 0x7E4A31 (BFME2 0x7E3E54, ZH evaluateNamedUnitDying)
+	{
+		// the unit (RW 0x75A3D8) and its effectively-dead flag (+ 0x458 bit 0): true while it is dead but not yet destroyed (a slow death, a hero
+		// waiting to respawn, an InactiveBody). No unit: false; retail then calls didUnitExist (RW 0x758F46) and drops its answer
+		const Object *o = engine.getUnitNamed(param(c, 0).stringValue);
+		return o && o->isEffectivelyDead();
+	}
 	case NAMED_CREATED: // RW 0x7E4B1E
 		return engine.getUnitNamed(param(c, 0).stringValue) != nullptr;
 	case GATE_IS_OPEN: // RW 0x7E4AA0; BFME2 ScriptConditions_evaluateNamedUnit.cpp, rva003E3EC3
@@ -1241,6 +1251,34 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 					return;
 				}
 				if (built && o.getConstructionPercent() != -1.0f) // RW 0xBD19DC, CONSTRUCTION_COMPLETE
+				{
+					return;
+				}
+				++count;
+			});
+		}
+		return compare(param(c, 1).intValue, count, param(c, 2).intValue);
+	}
+	case PLAYER_HAS_COMPARISON_UNIT_KIND_IN_TRIGGER_AREA: // RW 0x7EB7CD case 0x46 (table RW 0x7ED52C -> RW 0x7EC62D) -> RW 0x7E7083 (BFME2 0x7E64A6)
+	{
+		// the trigger (RW 0x759194; none: false), then every player of the mask (RW 0x75968D, RW 0x6A85EE): its team members whose template has the
+		// KindOf bit (+ 0x108, RW 0x444FA2: a bit index, not a mask), that are not INERT, are inside by the tracked entry (RW 0x68BAE0) and not
+		// effectively dead (+ 0x458 bit 0). Unlike the TYPE variant (RW 0x7E6D81) no CRATE exception and no construction test. An unknown player counts 0
+		// and still compares. Retail's per-condition cache is dead: the handler stores the object-change frame in + 0x44 and never sets + 0x48 (zeroed by
+		// RW 0x7B3202), so its "frame <= + 0x48" test never passes after frame 0; not ported
+		const TriggerArea *area = engine.findTrigger(param(c, 4).stringValue);
+		if (!area)
+		{
+			engine.note("***WARNING: Trigger area '" + param(c, 4).stringValue + "' not found***");
+			return false;
+		}
+		const int trig = engine.triggerIndex(area);
+		const std::int32_t kind = param(c, 3).intValue; // retail reads past its bitset for a bit outside 0 .. 223; MaskTest answers false there
+		std::int32_t count = 0;
+		for (Player *p : players(engine, param(c, 0).stringValue))
+		{
+			forPlayerTeamMembers(logic, p, [&](Object &o) {
+				if (kind < 0 || !o.isKindOf((unsigned)kind) || isKindOfName(o, "INERT") || !insideTracked(o, trig) || o.isEffectivelyDead())
 				{
 					return;
 				}
@@ -1954,6 +1992,14 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		}
 		const std::int32_t percent = maxCount != 0 ? curCount * 100 / maxCount : 0;
 		return compare(param(c, 1).intValue, percent, param(c, 2).intValue);
+	}
+	case PLAYER_IS_IN_PLANNING_MODE: // RW 0x7EB7CD case 0xC2 (table RW 0x7ED71C -> RW 0x7ED3F6) -> RW 0x7E6091 (BFME2 0x7E54B4)
+	{
+		// the mask's first player in index order (RW 0x75968D, RW 0x6A85EE called once; none: false) and its order mode (+ 0x770) == 2 (planning).
+		// Only MSG_CHANGE_ORDERMODE (RW 0x77BCA4) sets the mode, and only the TOGGLE_PLANNING_MODE meta (RW 0x6D3F2C) sends 2, which the port counts
+		// as unported (S-287): until it is ported this answers false, as retail does for every AI player and every human who never enters planning
+		const std::vector<Player *> ps = players(engine, param(c, 0).stringValue);
+		return !ps.empty() && ps.front()->orderMode() == 2;
 	}
 	case CAMERA_SCROLL_DISTANCE: // lane BFME2CAMP1: RW 0x7E5AB2
 	case OBJECTIVES_SCREEN_IS_OPEN: // lane BFME2CAMP1: RW 0x7EB7CD case 0xC6
