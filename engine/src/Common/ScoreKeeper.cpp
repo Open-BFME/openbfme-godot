@@ -595,6 +595,24 @@ int ScoreKeeper::heroesLost(GameLogic &logic) const
 	return heroCount(logic, m_lostByTemplate); // RW 0x79E44C: + 0x2EC
 }
 
+int ScoreKeeper::destroyedOfKindOf(GameLogic &logic, unsigned kindOf) const
+{
+	// RW 0x79E47A: the 20 victim maps in order, a null template key skipped, int adds (the order doesn't matter for a sum)
+	std::uint32_t n = 0;
+	for (int i = 0; i < MAX_PLAYERS; ++i)
+	{
+		for (const auto &kv : m_destroyedByTemplate[i])
+		{
+			const KindOfMaskType *k = kindsOf(logic, kv.first);
+			if (k && MaskTest(*k, kindOf))
+			{
+				n += (std::uint32_t)kv.second;
+			}
+		}
+	}
+	return (int)n;
+}
+
 namespace
 {
 void xferCountMap(Xfer &x, std::map<std::string, int> &m)

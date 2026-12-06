@@ -62,6 +62,7 @@
 //     CMD_FROM_SCRIPT).
 //   * SET_PLAYER_MONEY_TO_COUNTER (404) RW 0x7C3655: the money of the mask's players summed into the counter. SET_PLAYER_KILLS_OF_TYPE_TO_COUNTER (420)
 //     RW 0x7C38F6: the one player of the mask (RW 0x6A85B6), its ScoreKeeper's kills of the raw type name (RW 0x79E4D8) into the counter.
+//     SET_PLAYER_KILLS_OF_KINDOF_TO_COUNTER (421) RW 0x7C395E: the same player, its kills of the templates with the KindOf bit (RW 0x79E47A).
 //   * UNIT_SET_MODELCONDITION_FOR_DURATION (434) RW 0x7C6404 (BFME2 ScriptActions_modelConditionTimed.cpp, tier A): the unit; the model condition whose name
 //     equals the parameter (case kept, the 591 names RW 0xD9FAD8); frames = _ftol2(5 * seconds) (x87); Object RW 0x695209(bit, frames, fraction) (BFME2
 //     ObjectModelConditionFraction.cpp): the horde of the object (RW 0x693A1A(0)) with a horde interface gives its member list: wanted =
@@ -888,6 +889,21 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 			kills += it != m.end() ? it->second : 0;
 		}
 		engine.counter(param(a, 2).stringValue).value = kills;
+		return true;
+	}
+	if (name == "SET_PLAYER_KILLS_OF_KINDOF_TO_COUNTER")
+	{
+		// RW 0x7CAFA5 case 421 (RW 0x7CEE30) -> RW 0x7C395E (BFME2 0x7C2EC9, the same but for offsets): the player only for a one-player mask (RW 0x758F7C,
+		// RW 0x6A85B6; none: the counter is neither made nor changed); its ScoreKeeper (+ 0x3DC) RW 0x79E47A(mustBeSet = the KindOf bit of parameter 1,
+		// mustBeClear = none); the counter (RW 0x60817A, get or create) takes it. Retail sets the bit without a range test (a bit past 223 writes past its
+		// mask); MaskTest answers false there
+		const Player *p = ScriptConditions::playerOfMask(engine, param(a, 0).stringValue);
+		if (!p)
+		{
+			return true;
+		}
+		const std::int32_t kind = param(a, 1).intValue;
+		engine.counter(param(a, 2).stringValue).value = kind >= 0 ? p->getScoreKeeper().destroyedOfKindOf(logic, (unsigned)kind) : 0;
 		return true;
 	}
 	if (name == "UNIT_SET_MODELCONDITION_FOR_DURATION")
