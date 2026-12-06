@@ -19,7 +19,8 @@
 //     p.x <= b.x; order the ends so a.y < b.y; toggle when a.y < p.y <= b.y and (p.y - a.y) * (b.x - a.x) >= (p.x - a.x) * (b.y - a.y), in SSE
 //     binary32.
 //   * PLAYER_DESTROYED_N_BUILDINGS_PLAYER (71, RW 0x7E53ED) resolves its two player parameters and answers false: no ScoreKeeper read, the count
-//     unused, in RotWK 2.01 and BFME2 1.06 alike (ZH's ScoreKeeper comparison is gone). Edain's AI scripts that wait for it never fire in retail.
+//     unused, in RotWK 2.01, BFME2 1.06 and ZH alike (an unfinished stub, no ScoreKeeper read). Edain's AI scripts that wait for it never fire
+//     in retail.
 
 #pragma once
 
