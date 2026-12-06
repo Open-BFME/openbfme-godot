@@ -1107,7 +1107,8 @@ Fields the state hash (`crc`) hashes but the class's `xfer` did not save: a snap
 | Where | Block / class | Version | Field (type) | An older save loads with |
 |---|---|---|---|---|
 | `AIMoveSnapshot.cpp` | Locomotor | 2 (written while calcPreferredHeight RW 0x5E5D9A holds an attack height state; the crc hashes it for SURFACE_RELATIVE_HEIGHT and ABSOLUTE_HEIGHT locomotors) | the attack height state (int 0..2, + 0x9C; another value refuses the load), after the maintain position | version 1: 0 |
-| `GarrisonContain.cpp` | GarrisonContain (and the classes built on it: TunnelContain, the horde and slaughter garrisons) | 3 (written once removeAllContained's exit search RW 0x87B3EC set them: the point not zero by its bits, or valid) | the exit rally point (coord, + 0x9D0) and its validity (bool, + 0x9DE), after the next exit frame | versions 1 and 2: the zero point, not valid |
+| `GarrisonContain.cpp` | GarrisonContain (and the classes built on it: the horde and slaughter garrisons; TunnelContain shares the xfer but never sets them, its own removeAllContained does not search) | 3 (written once removeAllContained's exit search RW 0x87B3EC set them: the point not zero by its bits, or valid) | the exit rally point (coord, + 0x9D0) and its validity (bool, + 0x9DE), after the next exit frame | versions 1 and 2: the zero point, not valid |
+| `OpenContainRuntime.cpp` | OpenContain | not yet (known gap) | the rally point (coord) and its flag (bool), hashed by the crc but not saved: unreachable while S-4320 is open (setRallyPoint has no caller in the game). Whoever wires S-4320 adds them here as a new version written once a rally point exists | - |
 
 ### BFME2CAMP1: the campaign, tutorial and rebuild-hole state (lane BFME2CAMP1, PR #137)
 
