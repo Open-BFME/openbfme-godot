@@ -1123,6 +1123,14 @@ Every new field is versioned, and a block writes its new version only when the s
 
 The headless check (`openbfme_peer --load-save`) starts a campaign mission's save the way a real load does: the header's carry-over (or, for a first mission without one, the campaign's fresh records) and the mission's delayed list.
 
+### Snapshot gaps found by the crc/xfer audit
+
+Fields the state hash (`crc`) hashes but the class's `xfer` did not save: a snapshot holding them loaded with another state hash, and `openbfme_peer --load-save` refused it. Each new version is written only when the state exists (BFME2CAMP1's rule above).
+
+| Where | Block / class | Version | Field (type) | An older save loads with |
+|---|---|---|---|---|
+| `AIMoveSnapshot.cpp` | Locomotor | 2 (written while calcPreferredHeight RW 0x5E5D9A holds an attack height state; the crc hashes it for SURFACE_RELATIVE_HEIGHT and ABSOLUTE_HEIGHT locomotors) | the attack height state (int 0..2, + 0x9C; another value refuses the load), after the maintain position | version 1: 0 |
+
 ### Developer commands (current implementation)
 
 Linux / POSIX shell, from the repository root: the screen test needs a built
