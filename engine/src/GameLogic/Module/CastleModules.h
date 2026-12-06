@@ -221,8 +221,8 @@ public:
 	// value builds nothing. The pads: + 0x74 (the BASE_DEFENSE_FOUNDATIONs) for a template with KindOf FS_BASE_DEFENSE (+ 0x110 bit 0) EVEN WHEN that list
 	// is empty (RW 0x79A6BB; RW 0x79A5EC and RW 0x7996D3 fall back to + 0x50 then), else + 0x50 the foundations. Each pad that exists (RW 0x449681), is not
 	// a WALL_UPGRADE (+ 0x11A bit 6) and has a FoundationAIUpdate interface (RW 0x68C3C3) without an occupant (its slot 0xC) is scored by its squared 2D
-	// distance to the location (RW 0x66137C, x87 at PC24, stored as a float): choice 0 starts at 99999.0 (RW 0xC11F8C) and takes a score at most the best
-	// (`jb` skips: a tie takes the LATER pad, a score above 99999 never wins), choice 1 starts at 0 and takes a score at least the best (the later pad on a
+	// distance to the location (RW 0x66137C, x87 at PC24, stored as a float): choice 0 starts at 9999999.0 (RW 0xC11F8C) and takes a score at most the best
+	// (`jb` skips: a tie takes the LATER pad, a score above 9999999 never wins), choice 1 starts at 0 and takes a score at least the best (the later pad on a
 	// tie too). The chosen pad's id (Object + 0x74; 0 when none) goes to RW 0x79A518(id, template, 0): the timed build; null when nothing is built
 	Object *buildAtBaseNear(const ThingTemplate &tt, const Coord3D &location, int choice);
 	// ---- lane BACKLOG2: a player's unpack and pack (S-951) ----

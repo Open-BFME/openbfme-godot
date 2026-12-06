@@ -598,7 +598,7 @@ Object *CastleBehavior::buildAtBaseNear(const ThingTemplate &tt, const Coord3D &
 	}
 	GameLogic &logic = getObject()->logic();
 	const std::vector<ObjectID> &list = templateKindOf(logic, tt, "FS_BASE_DEFENSE") ? m_defenseFoundations : m_foundations; // RW 0x79A6BB: no empty test
-	float best = choice == 0 ? 99999.0f : 0.0f; // RW 0xC11F8C / xorps
+	float best = choice == 0 ? 9999999.0f : 0.0f; // RW 0xC11F8C (0x4B18967F = 9999999.0) / xorps
 	ObjectID chosen = INVALID_ID;
 	for (ObjectID id : std::vector<ObjectID>(list))
 	{
