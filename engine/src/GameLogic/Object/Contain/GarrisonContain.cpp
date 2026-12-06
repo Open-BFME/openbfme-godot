@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <stdexcept>
 
 namespace
@@ -1411,7 +1412,16 @@ void GarrisonContain::crc(StateHasher &h) const
 // ---- lane SAVE-4b: the snapshot (OpenBFME native, S-4190): OpenContain's, then the crc's fields (every point position slot), then the statistics ----------
 void GarrisonContain::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 2 }; // 2: lane GARRISON-4's original team
+	// 2: lane GARRISON-4's original team; 3: lane BACKLOG-1's exit rally point and its validity (the crc / xfer audit), written only once
+	// validateRallyPoint (RW 0x87B3EC) set them: the crc hashes them always, so a garrison still holding the constructor's zero point and false keeps version
+	// 2's bytes (SAVES.md BFME2CAMP1). A coordinate counts by its bits (the crc hashes the bits: -0 is not 0)
+	auto bits = [](float f) {
+		std::uint32_t u;
+		std::memcpy(&u, &f, sizeof u);
+		return u;
+	};
+	const bool rally = m_rallyValid || bits(m_exitRallyPoint.x) != 0 || bits(m_exitRallyPoint.y) != 0 || bits(m_exitRallyPoint.z) != 0;
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || rally ? 3 : 2) };
 	x.xferVersion(v);
 	OpenContain::xfer(x);
 	x.xferBool(&m_rosterCreated);
@@ -1443,6 +1453,19 @@ void GarrisonContain::xfer(Xfer &x)
 	}
 	x.xferBool(&m_pointsLoaded);
 	x.xferUnsignedInt(&m_nextExitFrame);
+	// version 3, in the crc's order: RW + 0x9D0 the exit rally point and + 0x9DE its validity. removeAllContained's search (RW 0x87B4F0) branches on the
+	// validity and draws one or two logic randoms, so a game loaded without them also took another random path. A version 2 snapshot was written before they
+	// were saved, or holds none: its garrisons load with the constructor's zero point and false (RW 0x87B293)
+	if (v.current >= 3)
+	{
+		SnapshotXfer::coord3D(x, m_exitRallyPoint);
+		x.xferBool(&m_rallyValid);
+	}
+	else if (x.isLoading())
+	{
+		m_exitRallyPoint = Coord3D{ 0.0f, 0.0f, 0.0f };
+		m_rallyValid = false;
+	}
 	for (unsigned long long *s : { &m_stats.membersEntered, &m_stats.pointsTaken, &m_stats.pointsMoved, &m_stats.boneQueriesWithoutProvider,
 			 &m_stats.healUnported, &m_stats.mobileUnported, &m_exitStats.exitPaths, &m_exitStats.exitCellRetries, &m_exitStats.exitAtContainerPosition,
 			 &m_exitStats.hordeRegroups })
