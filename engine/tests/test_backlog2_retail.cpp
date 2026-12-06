@@ -985,4 +985,24 @@ TEST_CASE("BACKLOG2 S-951 / MOD-COMPAT row 9: an explicit unpack's stored price 
 	CHECK(cb->storedPrice() == (float)price);
 	CHECK(cb->explicitTemplateName() == "RohanFarmMultiplayer");
 	CHECK(logic.computeStateHash() == saved);
+	// SAVES.md rule 7: the loaded game saves the same bytes again
+	std::vector<std::uint8_t> again;
+	REQUIRE_MESSAGE(logic.saveSnapshot(again, &error), error);
+	CHECK(again == snapshot);
+	// a template the game does not know is refused by its name (the name's last letter changed, same length). The castle's field is found by what xfer
+	// writes in front of it: the stored price (real) and the string's length byte; the name alone is in the stream more than once
+	const std::string name = "RohanFarmMultiplayer";
+	const float storedPrice = (float)price;
+	std::vector<std::uint8_t> needle(sizeof storedPrice);
+	std::memcpy(needle.data(), &storedPrice, sizeof storedPrice);
+	needle.push_back((std::uint8_t)name.size());
+	needle.insert(needle.end(), name.begin(), name.end());
+	std::vector<std::uint8_t> unknown = snapshot;
+	auto at = std::search(unknown.begin(), unknown.end(), needle.begin(), needle.end());
+	REQUIRE(at != unknown.end());
+	REQUIRE(std::search(at + 1, unknown.end(), needle.begin(), needle.end()) == unknown.end()); // one paid plot
+	*(at + (std::ptrdiff_t)needle.size() - 1) = (std::uint8_t)'Q';
+	error.clear();
+	CHECK_FALSE(c.live->loadSnapshot(unknown, &error));
+	CHECK_MESSAGE(error.find("unpacks the unknown template 'RohanFarmMultiplayeQ'") != std::string::npos, error);
 }

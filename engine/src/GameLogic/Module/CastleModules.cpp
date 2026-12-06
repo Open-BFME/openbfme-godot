@@ -1644,7 +1644,9 @@ void CastleModules::registerAll(ModuleFactory &modules)
 // ---- lane SAVE-4b: the snapshots (OpenBFME native, S-4190: each class's fields in its crc's order; the last error text is the report's) ----------------
 void CastleBehavior::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 3 }; // 2: lane CASTLEAREA-1's areas and set; 3: lane BACKLOG2's stored price and explicit template (MOD-COMPAT row 9)
+	// 2: lane CASTLEAREA-1's areas and set; 3: lane BACKLOG2's stored price and explicit template (MOD-COMPAT row 9), written only when the crc hashes them
+	// (SAVES.md BFME2CAMP1: a castle no player paid to unpack keeps its version 2 bytes)
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_storedPrice != 0.0f || !m_explicitTemplate.empty() ? 3 : 2) };
 	x.xferVersion(v);
 	FoundationAIUpdate::xfer(x);
 	SnapshotXfer::enumIn(x, m_state, STATE_IDLE, STATE_ABANDONED, "a castle's state");
