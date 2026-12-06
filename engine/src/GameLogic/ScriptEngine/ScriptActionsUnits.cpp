@@ -1686,6 +1686,50 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		}
 		return true;
 	}
+	if (name == "BUILD_BASE_BUILDING_PER_TACTICAL_MARKER")
+	{
+		// RW 0x7CAFA5 case 0x181 (RW 0x7CE9B4) -> RW 0x7C718B(template, choice parameter, marker template, unit, reference): the gates of BUILD_BASE_BUILDING
+		// in the same order: the unit (RW 0x75A3D8), its controlling player (RW 0x68B678) allowed to build structures (+ 0x359) and the script's own player
+		// (RW 0x6057EE); the template (RW 0x6D1305); the unit's CastleBehavior (RW 0x68BDA5, key RW 0x797AC1) with a free pad for the template (RW 0x7996D3);
+		// Player::canBuild (RW 0x6AAA2E(template, 0): calcCostToBuild at most the money). Then, unless GlobalData + 0x1110 is set, the template's asset list
+		// (RW 0x73E909) goes to the client's preloader (RW 0xA32CC0 -> RW 0xA371B0 on RW 0xDEF75C): no logic state, not ported (S-1180). The marker: the
+		// object of the marker template nearest to the castle (RW 0x79993D); found: RW 0x79A688(template, its position, the choice parameter's int + 8 = 0
+		// nearest pad / 1 farthest pad / else nothing); none: RW 0x79A5EC(template, -2, 0), the first pad that takes it (BUILD_BASE_BUILDING's build). A
+		// structure built and a non-empty reference (RW 0x401E64): the reference map (RW 0x608397) and the named cache (RW 0x60A1D5(object, name, 0))
+		Object *unit = engine.getUnitNamed(param(a, 3).stringValue);
+		Player *owner = unit ? unit->getControllingPlayer() : nullptr;
+		if (!owner || !owner->canBuildBase() || owner != engine.currentPlayer())
+		{
+			return true; // RW 0x7C71AB / 0x7C71BD / 0x7C71CA / 0x7C71DD
+		}
+		const ThingTemplate *tt = logic.things().findTemplate(param(a, 0).stringValue);
+		CastleBehavior *castle = tt ? dynamic_cast<CastleBehavior *>(unit->findModule("CastleBehavior")) : nullptr;
+		if (!castle || !castle->canBuildAtBase(tt))
+		{
+			return true; // RW 0x7C71F6 / 0x7C720D / 0x7C721D
+		}
+		const std::int32_t cost = (std::int32_t)BuildAssistant::calcCostToBuild(*tt, owner, nullptr, -1);
+		if (cost > (std::int32_t)owner->getMoney()->countMoney())
+		{
+			return true; // RW 0x7C722F
+		}
+		Object *built = nullptr;
+		if (const Object *marker = castle->nearestObjectOfTemplate(param(a, 2).stringValue))
+		{
+			const Coord3D at = *marker->getPosition(); // RW 0x7C7290 .. 0x7C72B4: the marker's + 0x38 .. + 0x40
+			built = castle->buildAtBaseNear(*tt, at, param(a, 1).intValue);
+		}
+		else
+		{
+			built = castle->buildAtBase(*tt); // RW 0x7C72C5
+		}
+		if (built && !param(a, 4).stringValue.empty())
+		{
+			engine.setReference(param(a, 4).stringValue, *built); // RW 0x7C72E6
+			engine.nameInCache(param(a, 4).stringValue, *built);  // RW 0x7C72F7
+		}
+		return true;
+	}
 	if (name == "SET_PLAYER_COMMAND_POINTS_AVAILABLE_TO_COUNTER")
 	{
 		// RW 0x7CAFA5 case 0x198 -> RW 0x7C37C9(player, counter): the mask (RW 0x758F7C(name, 0); 0: nothing), its player (RW 0x6A85B6: only a mask of
