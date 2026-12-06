@@ -16,6 +16,7 @@
 #include "GameLogic/ScriptEngine/ScriptActions.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 
+#include <functional>
 #include <vector>
 
 using namespace prodtest;
@@ -56,6 +57,19 @@ const char kObjects[] =
 	"Object UMarker\n"
 	"  KindOf = TACTICAL_MARKER IMMOBILE\n"
 	"End\n"
+	// a base defense plot (the castle's + 0x74 list: BASE_DEFENSE_FOUNDATION is tested first, RW 0x79AD25) and a wall plot (+ 0x50, skipped by the builds)
+	"Object UDefPlot\n"
+	"  KindOf = BASE_DEFENSE_FOUNDATION BASE_FOUNDATION IMMOBILE\n"
+	"  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\n"
+	"  Behavior = FoundationAIUpdate ModuleTag_Foundation\n  End\n"
+	"  Behavior = CastleMemberBehavior ModuleTag_Member\n  End\n"
+	"End\n"
+	"Object UWallPlot\n"
+	"  KindOf = WALL_UPGRADE BASE_FOUNDATION IMMOBILE\n"
+	"  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\n"
+	"  Behavior = FoundationAIUpdate ModuleTag_Foundation\n  End\n"
+	"  Behavior = CastleMemberBehavior ModuleTag_Member\n  End\n"
+	"End\n"
 	// an upgrade hall: a ProductionUpdate, affected by Upgrade_Barracks2 (an OBJECT upgrade) through its CommandSetUpgrade, the upgrade buttons in its set
 	"Object UHall\n"
 	"  KindOf = STRUCTURE SELECTABLE\n"
@@ -76,7 +90,8 @@ struct ModFx : ProdWorld
 {
 	std::vector<ScriptList> lists = std::vector<ScriptList>(3);
 	Object *flag = nullptr;
-	ModFx()
+	// extraPads (BUILD_BASE_BUILDING_PER_TACTICAL_MARKER): two BASE_DEFENSE_FOUNDATION plots at (0, +-80) and a WALL_UPGRADE plot at (200, 0)
+	explicit ModFx(bool extraPads = false)
 	{
 		load(kBarracksObjects);
 		load(kBarracksCommands);
@@ -93,6 +108,12 @@ struct ModFx : ProdWorld
 		layout.entries.push_back({ "", "UKeep", 0.0f, 0.0f, 0.0f, 0.0f, 40, 1 });
 		layout.entries.push_back({ "", "UPlot", 80.0f, 0.0f, 0.0f, 0.0f, 40, 1 });
 		layout.entries.push_back({ "", "UPlot", -80.0f, 0.0f, 0.0f, 0.0f, 40, 1 });
+		if (extraPads)
+		{
+			layout.entries.push_back({ "", "UDefPlot", 0.0f, 80.0f, 0.0f, 0.0f, 40, 1 });
+			layout.entries.push_back({ "", "UDefPlot", 0.0f, -80.0f, 0.0f, 0.0f, 40, 1 });
+			layout.entries.push_back({ "", "UWallPlot", 200.0f, 0.0f, 0.0f, 0.0f, 40, 1 });
+		}
 		logic->castleTemplates().add(layout);
 		flag = make("UFlag", teamOf("Alice"));
 		REQUIRE(flag != nullptr);
@@ -312,40 +333,76 @@ TEST_CASE("modcompat-ai CAN_BUILD_OBJECTTYPE_AT_BASE (RW 0x7E5BF4 -> RW 0x7996D3
 
 namespace
 {
+// how a MarkerRun sets the scene; the defaults: Alice's script builds through the castle's reference, with 1500, once the castle can build a UTower
+struct MarkerOpts
+{
+	std::vector<const char *> refs{ "Built" };
+	int side = 1;
+	std::uint32_t money = 1500;
+	bool extraPads = false;              // ModFx(true): the BASE_DEFENSE_FOUNDATION plots D0 = (400, 480), D1 = (400, 320) and the wall plot W = (600, 400)
+	bool unpack = true;                  // the castle's NAMED_BASE_UNPACK_FREE script
+	const char *unit = "Alice/MyCastle";
+	bool whenCanBuild = true;            // false: CONDITION_TRUE, so the gates before RW 0x7996D3 are reached whatever the castle's state
+	std::function<void(ModFx &)> afterStart;
+};
+
 // BUILD_BASE_BUILDING_PER_TACTICAL_MARKER as Edain's KI Mordor runs it: the castle's script player, once the castle (by the reference its unpack wrote) can
-// build the type; the markers (UMarker, Bob's: any owner counts) are placed before the game starts. The castle flag stands at (400, 400): its plots are
+// build; the markers (UMarker, Bob's: any owner counts) are placed before the game starts. The castle flag stands at (400, 400): its plots are
 // P0 = (480, 400) (the first foundation) and P1 = (320, 400)
 struct MarkerRun
 {
 	ModFx f;
-	MarkerRun(const char *type, int choice, const char *marker, const std::vector<Coord3D> &markers, std::vector<const char *> refs = { "Built" },
-		int side = 1, std::uint32_t money = 1500)
+	bool extraPads;
+	MarkerRun(const char *type, int choice, const char *marker, const std::vector<Coord3D> &markers, const MarkerOpts &o = MarkerOpts())
+		: f(o.extraPads), extraPads(o.extraPads)
 	{
-		f.script(1, "Unpack", { act("NAMED_BASE_UNPACK_FREE", { sp(14, "Center1"), sp(54, "MyCastle") }) });
-		std::vector<ScriptActionRec> builds;
-		for (const char *ref : refs)
+		if (o.unpack)
 		{
-			builds.push_back(act("BUILD_BASE_BUILDING_PER_TACTICAL_MARKER", { sp(15, type), ip(56, choice), sp(15, marker), sp(14, "Alice/MyCastle"), sp(54, ref) }));
+			f.script(1, "Unpack", { act("NAMED_BASE_UNPACK_FREE", { sp(14, "Center1"), sp(54, "MyCastle") }) });
 		}
-		f.script(side, "Build", builds, true, cond("CAN_BUILD_OBJECTTYPE_AT_BASE", { sp(11, "Alice"), sp(14, "Alice/MyCastle"), sp(15, "UTower") }));
+		std::vector<ScriptActionRec> builds;
+		for (const char *ref : o.refs)
+		{
+			builds.push_back(act("BUILD_BASE_BUILDING_PER_TACTICAL_MARKER", { sp(15, type), ip(56, choice), sp(15, marker), sp(14, o.unit), sp(54, ref) }));
+		}
+		f.script(o.side, "Build", builds, true,
+			o.whenCanBuild ? cond("CAN_BUILD_OBJECTTYPE_AT_BASE", { sp(11, "Alice"), sp(14, "Alice/MyCastle"), sp(15, "UTower") }) : cond("CONDITION_TRUE", {}));
 		for (const Coord3D &at : markers)
 		{
 			Object *m = f.make("UMarker", f.teamOf("Bob"));
 			REQUIRE(m);
 			m->setPosition(&at);
+			REQUIRE(m->getPosition()->x == at.x); // nothing clamps a position to the test map
+			REQUIRE(m->getPosition()->y == at.y);
+			REQUIRE(m->getPosition()->z == at.z);
 		}
-		f.setMoney(f.alice(), money);
+		f.setMoney(f.alice(), o.money);
 		f.start();
+		if (o.afterStart)
+		{
+			o.afterStart(f);
+		}
 		f.frames(3);
+		if (!o.unpack)
+		{
+			return;
+		}
 		REQUIRE(f.cb()->state() == CastleBehavior::STATE_UNPACKED);
-		REQUIRE(f.cb()->foundations().size() == 2);
-		REQUIRE(f.cb()->defenseFoundations().empty());
+		REQUIRE(f.cb()->foundations().size() == (extraPads ? 3u : 2u));
+		REQUIRE(f.cb()->defenseFoundations().size() == (extraPads ? 2u : 0u));
 		REQUIRE(pad(0)->getPosition()->x == 480.0f);
 		REQUIRE(pad(0)->getPosition()->y == 400.0f);
 		REQUIRE(pad(1)->getPosition()->x == 320.0f);
 		REQUIRE(pad(1)->getPosition()->y == 400.0f);
+		if (extraPads)
+		{
+			REQUIRE(pad(2)->getPosition()->x == 600.0f); // W, a foundation of the + 0x50 list
+			REQUIRE(defensePad(0)->getPosition()->y == 480.0f);
+			REQUIRE(defensePad(1)->getPosition()->y == 320.0f);
+		}
 	}
 	Object *pad(size_t i) { return f.logic->findObjectByID(f.cb()->foundations()[i]); }
+	Object *defensePad(size_t i) { return f.logic->findObjectByID(f.cb()->defenseFoundations()[i]); }
 	int built(const char *type)
 	{
 		int n = 0;
@@ -355,7 +412,7 @@ struct MarkerRun
 		}
 		return n;
 	}
-	// the plot the referenced structure stands on: 0, 1, or -1 when the reference names nothing
+	// the plot the referenced structure stands on: 0 / 1 for P0 / P1, 2 for W, 10 / 11 for D0 / D1; -1 when the reference names nothing, -2 elsewhere
 	int padOf(const char *ref)
 	{
 		Object *s = f.engine().getUnitNamed(ref);
@@ -363,16 +420,31 @@ struct MarkerRun
 		{
 			return -1;
 		}
-		for (size_t i = 0; i < 2; ++i)
+		auto on = [&](const Object *p) { return s->getPosition()->x == p->getPosition()->x && s->getPosition()->y == p->getPosition()->y; };
+		for (size_t i = 0; i < f.cb()->foundations().size(); ++i)
 		{
-			if (s->getPosition()->x == pad(i)->getPosition()->x && s->getPosition()->y == pad(i)->getPosition()->y)
+			if (on(pad(i)))
 			{
 				return (int)i;
+			}
+		}
+		for (size_t i = 0; i < f.cb()->defenseFoundations().size(); ++i)
+		{
+			if (on(defensePad(i)))
+			{
+				return 10 + (int)i;
 			}
 		}
 		return -2;
 	}
 };
+
+MarkerOpts optsRefs(std::vector<const char *> refs)
+{
+	MarkerOpts o;
+	o.refs = std::move(refs);
+	return o;
+}
 } // namespace
 
 TEST_CASE("modcompat-ai BUILD_BASE_BUILDING_PER_TACTICAL_MARKER (RW 0x7C718B): the plot nearest to (choice 0) or farthest from (choice 1) the marker "
@@ -410,16 +482,29 @@ TEST_CASE("modcompat-ai BUILD_BASE_BUILDING_PER_TACTICAL_MARKER (RW 0x7C718B): t
 		MarkerRun far("UTower", 1, "UMarker", { { 400.0f, 450.0f, 0.0f } });
 		CHECK(far.padOf("Built") == 1);
 	}
-	SUBCASE("choice 0 starts at 99999 (RW 0xC11F8C): a plot farther than that (squared) is never taken; choice 1 starts at 0")
+	SUBCASE("choice 0 starts at 9999999 (RW 0xC11F8C): a plot farther than that (squared) is never taken; choice 1 starts at 0")
 	{
-		MarkerRun inside("UTower", 0, "UMarker", { { 480.0f, 716.0f, 0.0f } }); // P0: 316 squared = 99856
+		MarkerRun near("UTower", 0, "UMarker", { { 480.0f, 717.0f, 0.0f } }); // P0: 317 squared = 100489, well inside
+		CHECK(near.padOf("Built") == 0);
+		MarkerRun inside("UTower", 0, "UMarker", { { 480.0f, 3562.0f, 0.0f } }); // P0: 3162 squared = 9998244; P1: 10023844
 		CHECK(inside.padOf("Built") == 0);
-		MarkerRun outside("UTower", 0, "UMarker", { { 480.0f, 717.0f, 0.0f } }); // P0: 317 squared = 100489, P1 more
+		MarkerRun outside("UTower", 0, "UMarker", { { 480.0f, 3563.0f, 0.0f } }); // P0: 3163 squared = 10004569, P1 more
 		CHECK(outside.built("UTower") == 0);
 		CHECK(outside.padOf("Built") == -1);
 		CHECK(outside.f.engine().references().size() == 1); // only the castle's (RW 0x7C72CC: nothing built, nothing named)
-		MarkerRun far("UTower", 1, "UMarker", { { 480.0f, 717.0f, 0.0f } });
+		MarkerRun far("UTower", 1, "UMarker", { { 480.0f, 3563.0f, 0.0f } });
 		CHECK(far.padOf("Built") == 1);
+	}
+	SUBCASE("the plot's score is 2D (RW 0x66137C): a marker 3200 above P0 still scores 0 (3D: 10240000, above the start)")
+	{
+		MarkerRun high("UTower", 0, "UMarker", { { 480.0f, 400.0f, 3200.0f } });
+		CHECK(high.padOf("Built") == 0);
+	}
+	SUBCASE("choice 1 starts at 0 and takes a score of 0 (`jb` on d >= 0): the second build lands on the plot under the marker")
+	{
+		MarkerRun two("UTower", 1, "UMarker", { { 480.0f, 400.0f, 0.0f } }, optsRefs({ "First", "Second" }));
+		CHECK(two.padOf("First") == 1);  // P1: 25600
+		CHECK(two.padOf("Second") == 0); // P0, the only free plot: 0
 	}
 	SUBCASE("a choice other than 0 or 1 builds nothing (RW 0x79A6A3)")
 	{
@@ -439,23 +524,99 @@ TEST_CASE("modcompat-ai BUILD_BASE_BUILDING_PER_TACTICAL_MARKER (RW 0x7C718B): t
 		CHECK(none.padOf("Built") == 0);
 		CHECK(none.built("UDefTower") == 1);
 	}
+	SUBCASE("with BASE_DEFENSE_FOUNDATIONs an FS_BASE_DEFENSE type searches them (+ 0x74), any other type the foundations (+ 0x50)")
+	{
+		MarkerOpts o;
+		o.extraPads = true;
+		MarkerRun near("UDefTower", 0, "UMarker", { { 400.0f, 300.0f, 0.0f } }, o); // D1 400, D0 32400 (squared); P0 / P1 16400 each
+		CHECK(near.padOf("Built") == 11);
+		MarkerRun far("UDefTower", 1, "UMarker", { { 400.0f, 300.0f, 0.0f } }, o);
+		CHECK(far.padOf("Built") == 10);
+		MarkerRun none("UDefTower", 0, "UMarker", {}, o); // RW 0x79A5EC: the first defense plot
+		CHECK(none.padOf("Built") == 10);
+		MarkerRun tower("UTower", 0, "UMarker", { { 400.0f, 300.0f, 0.0f } }, o); // P0 / P1 tie at 16400 (the later), W 50000, the defense plots not asked
+		CHECK(tower.padOf("Built") == 1);
+	}
+	SUBCASE("a WALL_UPGRADE plot is skipped (RW 0x79A6EF): the marker on W builds on P0")
+	{
+		MarkerOpts o;
+		o.extraPads = true;
+		MarkerRun wall("UTower", 0, "UMarker", { { 600.0f, 400.0f, 0.0f } }, o); // W 0, P0 14400, P1 78400
+		CHECK(wall.padOf("Built") == 0);
+	}
 	SUBCASE("an occupied plot is skipped: two builds in one script take the nearest, then the other")
 	{
-		MarkerRun two("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, { "First", "Second" });
+		MarkerRun two("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, optsRefs({ "First", "Second" }));
 		CHECK(two.built("UTower") == 2);
 		CHECK(two.padOf("First") == 1);
 		CHECK(two.padOf("Second") == 0);
 	}
-	SUBCASE("the gates of BUILD_BASE_BUILDING: another side's script, too little money, an unknown type build nothing")
+	SUBCASE("an empty reference builds and names nothing (RW 0x7C72D3)")
 	{
-		MarkerRun bobs("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, { "Built" }, 2); // RW 0x7C71DD: not the script's player
+		MarkerRun anon("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, optsRefs({ "" }));
+		CHECK(anon.built("UTower") == 1);
+		CHECK(anon.f.engine().references().size() == 1); // only the castle's
+	}
+	SUBCASE("gate RW 0x7C71DD: another side's script builds nothing")
+	{
+		MarkerOpts o;
+		o.side = 2;
+		MarkerRun bobs("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, o);
 		CHECK(bobs.built("UTower") == 0);
-		MarkerRun poor("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, { "Built" }, 1, 399); // RW 0x7C722F: 400 against 399
+	}
+	SUBCASE("gate RW 0x7C722F: the cost against the money (400 against 399, then 400)")
+	{
+		MarkerOpts o;
+		o.money = 399;
+		MarkerRun poor("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, o);
 		CHECK(poor.built("UTower") == 0);
-		MarkerRun exact("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, { "Built" }, 1, 400);
+		o.money = 400;
+		MarkerRun exact("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, o);
 		CHECK(exact.padOf("Built") == 1);
-		MarkerRun unknown("NoSuchType", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }); // RW 0x7C71F6
+	}
+	SUBCASE("gate RW 0x7C71F6: an unknown type builds nothing")
+	{
+		MarkerRun unknown("NoSuchType", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } });
+		CHECK(unknown.built("NoSuchType") == 0);
 		CHECK(unknown.f.engine().references().size() == 1);
+	}
+	SUBCASE("gate RW 0x7C71AB: no unit of that name builds nothing")
+	{
+		MarkerOpts o;
+		o.unit = "Nobody";
+		o.whenCanBuild = false;
+		MarkerRun nobody("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, o);
+		CHECK(nobody.built("UTower") == 0);
+	}
+	SUBCASE("gate RW 0x7C71CA: a player not allowed to build structures (Player + 0x359) builds nothing")
+	{
+		MarkerOpts o;
+		o.afterStart = [](ModFx &f) { f.alice()->setCanBuildBase(false); };
+		MarkerRun barred("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, o);
+		CHECK(barred.built("UTower") == 0);
+	}
+	SUBCASE("gate RW 0x7C720D: a unit without a CastleBehavior builds nothing")
+	{
+		MarkerOpts o;
+		o.unit = "Grunt";
+		o.whenCanBuild = false;
+		o.afterStart = [](ModFx &f) {
+			Object *grunt = f.make("Soldier", f.teamOf("Alice"));
+			REQUIRE(grunt);
+			grunt->setName("Grunt");
+		};
+		MarkerRun soldier("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, o);
+		CHECK(soldier.built("UTower") == 0);
+	}
+	SUBCASE("gate RW 0x7C721D: a packed castle (RW 0x7996D3: state 0) builds nothing")
+	{
+		MarkerOpts o;
+		o.unpack = false;
+		o.unit = "Center1";
+		o.whenCanBuild = false;
+		MarkerRun packed("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, o);
+		REQUIRE(packed.f.cb()->state() == CastleBehavior::STATE_IDLE);
+		CHECK(packed.built("UTower") == 0);
 	}
 	SUBCASE("determinism: the same run twice builds the same object on the same plot")
 	{
@@ -470,7 +631,7 @@ TEST_CASE("modcompat-ai BUILD_BASE_BUILDING_PER_TACTICAL_MARKER (RW 0x7C718B): t
 }
 
 TEST_CASE("modcompat-ai CastleBehavior::nearestObjectOfTemplate (RW 0x79993D): any owner's object of the type nearest to the castle by "
-		  "Coord3D::GetLengthEstimate (RW 0x4035AC); a tie keeps the earlier object of TheGameLogic's list")
+		  "Coord3D::GetLengthEstimate (RW 0x4035AC); a tie keeps the earlier object of TheGameLogic's list (appended at the tail, RW 0x68BB6A)")
 {
 	ModFx f;
 	const Coord3D castle = *f.flag->getPosition();
@@ -488,13 +649,8 @@ TEST_CASE("modcompat-ai CastleBehavior::nearestObjectOfTemplate (RW 0x79993D): a
 	CHECK(f.cb()->nearestObjectOfTemplate("UMarker") == b);
 	place("UTower", "Alice", 1.0f, 0.0f, 0.0f);                 // another type
 	CHECK(f.cb()->nearestObjectOfTemplate("UMarker") == b);
-	Object *c = place("UMarker", "Bob", 0.0f, 0.0f, 87.5f);     // z counts: estimate 87.5, a tie with b
-	Object *first = nullptr;
-	for (Object *o = f.logic->getFirstObject(); o && !first; o = o->getNextObject())
-	{
-		first = o == b || o == c ? o : nullptr;
-	}
-	CHECK(f.cb()->nearestObjectOfTemplate("UMarker") == first); // RW 0x7999C6 `jbe`: the earlier in the list stays
+	place("UMarker", "Bob", 0.0f, 0.0f, 87.5f);                 // z counts: estimate 87.5, a tie with b, made after it
+	CHECK(f.cb()->nearestObjectOfTemplate("UMarker") == b);     // RW 0x7999C6 `jbe`: the earlier in the list stays
 	Object *d = place("UMarker", "Bob", 0.0f, 0.0f, 87.0f);
 	CHECK(f.cb()->nearestObjectOfTemplate("UMarker") == d);
 	CHECK(f.cb()->nearestObjectOfTemplate("umarker") == nullptr); // RW 0x4065AA: case-sensitive
