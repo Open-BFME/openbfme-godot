@@ -118,7 +118,9 @@ std::vector<std::string> installFolders(const fs::path &package)
 	std::vector<std::string> installs;
 	for (const JsonValue &member : stack->array)
 	{
-		const fs::path folder = package.parent_path() / fs::u8path(member.get("folder")->string);
+		const JsonValue *name = member.get("folder");
+		REQUIRE_MESSAGE((name && !name->string.empty()), "a stack member of the package without its folder");
+		const fs::path folder = package.parent_path() / fs::u8path(name->string);
 		REQUIRE_MESSAGE(!fs::is_directory(folder / "mod"), "the package has a -mod part this test does not mount: " << folder.u8string());
 		if (fs::is_directory(folder / "install"))
 		{
@@ -131,19 +133,33 @@ std::vector<std::string> installFolders(const fs::path &package)
 	return installs;
 }
 
+// a path for the peer's command line, in double quotes. The command goes through a shell (cmd.exe, /bin/sh), which still reads some characters inside
+// double quotes: % on Windows, $, ` and \ on the others, and " ends the quotes on both. The package's folders come from its openbfme-aio.json, so a path
+// with one of them fails the test by name instead of reaching the shell
+std::string shellQuoted(const std::string &path)
+{
+#ifdef _WIN32
+	const char *const special = "\"%\r\n";
+#else
+	const char *const special = "\"$`\\\r\n";
+#endif
+	REQUIRE_MESSAGE(path.find_first_of(special) == std::string::npos, "a path the test does not pass through the shell: " << path);
+	return "\"" + path + "\"";
+}
+
 std::string peerMountArgs(const std::vector<std::string> &installs)
 {
 	std::string args;
 	for (const std::string &i : installs)
 	{
-		args += " --mod-install \"" + i + "\"";
+		args += " --mod-install " + shellQuoted(i);
 	}
 	return args;
 }
 
 int runPeer(const std::string &args)
 {
-	const std::string cmd = std::string("\"") + OPENBFME_PEER_EXE + "\" --rotwk \"" + env("ROTWK_INSTALL") + "\" --bfme2 \"" + env("BFME2_INSTALL") + "\" " + args;
+	const std::string cmd = shellQuoted(OPENBFME_PEER_EXE) + " --rotwk " + shellQuoted(env("ROTWK_INSTALL")) + " --bfme2 " + shellQuoted(env("BFME2_INSTALL")) + " " + args;
 #ifdef _WIN32
 	return std::system(("\"" + cmd + "\"").c_str());
 #else
@@ -349,7 +365,7 @@ const EdainGame &edainGame(const fs::path &package)
 	// the peer's identity with the mod mounted (its archives and mod lines, hashed): the game is recorded under it, so the saves are this build's in
 	// the fresh process too, and a peer that mounts something else refuses the replay
 	const std::string profilePath = "modcompat_save_profile_" + tag + ".txt";
-	REQUIRE(runPeer("--profile-text \"" + profilePath + "\"" + game.mountArgs) == 0);
+	REQUIRE(runPeer("--profile-text " + shellQuoted(profilePath) + game.mountArgs) == 0);
 	const ProfileIdentity profile = ProfileIdentity::fromText(readText(profilePath));
 	std::remove(profilePath.c_str());
 	REQUIRE(profile.version() == 3);
@@ -457,8 +473,8 @@ FreshLoad loadFresh(const EdainGame &game, const Saved &t, bool snapshot, bool c
 	const std::string reportPath = t.path + (snapshot ? ".report" : ".verify.report");
 	const std::string errorPath = reportPath + ".stderr";
 	const auto t0 = std::chrono::steady_clock::now();
-	r.rc = runPeer("--load-save \"" + t.path + "\" --replay \"" + game.fullPath + "\" --report \"" + reportPath + "\"" + (snapshot ? "" : " --verify-log")
-		+ game.mountArgs + (captureErrors ? " 2> \"" + errorPath + "\"" : std::string()));
+	r.rc = runPeer("--load-save " + shellQuoted(t.path) + " --replay " + shellQuoted(game.fullPath) + " --report " + shellQuoted(reportPath)
+		+ (snapshot ? "" : " --verify-log") + game.mountArgs + (captureErrors ? " 2> " + shellQuoted(errorPath) : std::string()));
 	r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 	r.report = readText(reportPath);
 	std::remove(reportPath.c_str());
