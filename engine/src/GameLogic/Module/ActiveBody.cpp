@@ -763,6 +763,17 @@ void ActiveBody::attemptDamage(DamageInfo &info)
 		if (m_curDamageState != stateBefore)
 		{
 			notifyDamageStateChange(&info, stateBefore, m_curDamageState);
+			// RW 0x8C43C3 .. 0x8C441D: right after that loop, entering DAMAGED with EnteringDamagedTransitionTime (data + 0x1C) above 0, or REALLYDAMAGED
+			// with EnteringReallyDamagedTransitionTime (data + 0x20) above 0 (an unsigned compare, x87 fild with the 2^32 fixup), disables the object as
+			// TEMPORARILY_BUSY (8) until now + that time (setDisabledUntil RW 0x6907F1); attemptHealing has no such block. RotWK 2.01 sets it on
+			// IsengardExplosivePileOfLeaves only (EnteringDamagedTransitionTime 6000)
+			const unsigned transition = m_curDamageState == BODY_DAMAGED		 ? m_data->m_enteringDamagedTransitionTime
+										: m_curDamageState == BODY_REALLYDAMAGED ? m_data->m_enteringReallyDamagedTransitionTime
+																				 : 0u;
+			if (transition > 0)
+			{
+				obj.setDisabled(DISABLED_TEMPORARILY_BUSY, logic.getFrame() + transition);
+			}
 			// lane OBJSOUND-1 (S-707), RW 0x8C4422 .. 0x8C44C2: in the same block, with the object's drawable (RW 0x70E013; INFERENCE as S-1041: every
 			// logic object has one in the retail game), the new state's sound (damageStateSound) as an AudioEventRTS (RW 0x6DA95E) attached to the object
 			// (setObjectID RW 0x6DA6A7) added to TheAudio (vslot 0x64). attemptHealing (RW 0x8C3131) plays none: these rows have no other caller.
