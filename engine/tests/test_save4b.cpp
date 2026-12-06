@@ -8,6 +8,7 @@
 #include "doctest.h"
 
 #include "LogicTestUtil.h"
+#include "PathfindTestUtil.h"
 
 #include "Common/GameState.h"
 #include "Common/JobSystem.h"
@@ -20,6 +21,7 @@
 #include "GameClient/MapHordeSpawn.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/CreateAHeroSystem.h"
+#include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/BuildAssistantSell.h"
 #include "GameLogic/Combat/CombatState.h"
 #include "GameLogic/ExperienceLevels.h"
@@ -29,11 +31,13 @@
 #include "GameLogic/Module/LogicModules.h"
 #include "GameLogic/Module/StructureModules.h"
 #include "GameLogic/Module/UpdateModule.h"
+#include "GameLogic/Object/Contain/GarrisonContainRuntime.h"
 #include "GameLogic/Object/Contain/HordeContainCore.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Contain/TunnelContainRuntime.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/ExperienceTracker.h"
+#include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/System/DOTManager.h"
 #include "GameLogic/System/InvisibilityManager.h"
 #include "GameLogic/SnapshotXfer.h"
@@ -383,6 +387,130 @@ TEST_CASE("save4b objects T1 / T2: a game's objects (made, changed, destroyed an
 	{
 		CHECK_MESSAGE(a.at(name) == b.at(name), name);
 	}
+}
+
+namespace
+{
+const std::string kGarrisonObjects = std::string(kObjects)
+	+ "Object Tower\n"
+	  "  KindOf = STRUCTURE\n"
+	  "  Body = ActiveBody ModuleTag_Body\n"
+	  "    MaxHealth = 500\n"
+	  "  End\n"
+	  "  Behavior = GarrisonContain ModuleTag_Contain\n"
+	  "    ContainMax = 5\n"
+	  "  End\n"
+	  "End\n";
+
+// a synthetic game with a flat terrain: removeAllContained's exit position search (FindPosition::findPositionAround) needs the pathfinder's terrain view
+struct GarrisonWorld : S4World
+{
+	AIWorldConfig cfg;
+	pathtest::SyntheticTerrain terrain{ 100, 100 };
+	std::unique_ptr<AIWorld> ai;
+	GarrisonWorld() : S4World(kGarrisonObjects)
+	{
+		cfg.pathfind = pathtest::testConfig();
+		ai = std::make_unique<AIWorld>(*logic, cfg, w.fx.env.macros);
+		ai->attach();
+		ai->newMap(terrain);
+		logic->partition().setRegion(0.0f, 0.0f, 1000.0f, 1000.0f);
+	}
+	~GarrisonWorld()
+	{
+		logic->reset();
+		ai.reset();
+	}
+};
+
+std::vector<std::uint8_t> moduleBytes(GarrisonContain &g)
+{
+	XferSave s;
+	g.xfer(s);
+	return s.data();
+}
+} // namespace
+
+TEST_CASE("save4b GarrisonContain xfer version 3 (the crc / xfer audit): the exit rally point and its validity that removeAllContained's search set are in "
+		  "the snapshot; the loaded game hashes as saved, saves the same bytes and goes on equal; a garrison without them keeps version 2's bytes, and "
+		  "version 2 loads the constructor's zero point and false")
+{
+	GarrisonWorld saved;
+	Object *tower = saved.make("Tower", saved.teamOf("Alice"));
+	const Coord3D at{ 500.0f, 500.0f, 0.0f };
+	tower->setPosition(&at);
+	Object *soldier = saved.make("Soldier", saved.teamOf("Alice"));
+	GarrisonContain *g = dynamic_cast<GarrisonContain *>(tower->getContain());
+	REQUIRE(g);
+	REQUIRE_FALSE(g->exitRallyValid());
+	const std::vector<std::uint8_t> v2 = moduleBytes(*g);
+	REQUIRE_FALSE(v2.empty());
+	CHECK(v2[0] == 2); // no rally point yet: the bytes written before it was saved
+	// the script action EXIT_SPECIFIC_BUILDING's path for a structure without AI (ScriptActionsOrders.cpp): removeAllContained, which searches the exit rally
+	// point first (RW 0x87B4F0)
+	REQUIRE(g->addToContain(soldier));
+	REQUIRE(soldier->getContainedBy() == tower);
+	g->removeAllContained();
+	REQUIRE(soldier->getContainedBy() == nullptr);
+	REQUIRE(g->exitRallyValid());
+	const Coord3D rally = g->exitRallyPoint();
+	MESSAGE("rally (" << rally.x << ", " << rally.y << ", " << rally.z << ")");
+	REQUIRE_FALSE((rally.x == 0.0f && rally.y == 0.0f && rally.z == 0.0f)); // a point the version 3 condition sees without the validity
+	CHECK(moduleBytes(*g)[0] == 3);
+	const std::vector<ObjectRecord> before = objectRecords(*saved.logic);
+	const std::map<std::string, std::uint32_t> savedSections = sectionValues(*saved.logic);
+	saved.activateUpgrades();
+	std::vector<std::uint8_t> stream;
+	saved.logic->gameState().saveBlocks(coreAndSave4b(), stream);
+
+	GarrisonWorld loaded;
+	loaded.activateUpgrades();
+	loaded.logic->gameState().loadBlocks(coreAndSave4b(), stream);
+	Object *lt = loaded.logic->findObjectByID(tower->getID());
+	REQUIRE(lt);
+	GarrisonContain *lg = dynamic_cast<GarrisonContain *>(lt->getContain());
+	REQUIRE(lg);
+	CHECK(lg->exitRallyValid());
+	CHECK(lg->exitRallyPoint().x == rally.x);
+	CHECK(lg->exitRallyPoint().y == rally.y);
+	CHECK(lg->exitRallyPoint().z == rally.z);
+	CHECK(objectRecords(*loaded.logic) == before);
+	const std::map<std::string, std::uint32_t> loadedSections = sectionValues(*loaded.logic);
+	for (const std::string &name : kObjectSections)
+	{
+		CHECK_MESSAGE(loadedSections.at(name) == savedSections.at(name), name);
+	}
+	std::vector<std::uint8_t> again;
+	loaded.logic->gameState().saveBlocks(coreAndSave4b(), again);
+	CHECK(again == stream);
+	// both games go on: the soldier garrisons and leaves again, the search starting from the saved rally point (the valid branch); the objects, the random
+	// state and the sections stay equal
+	for (GarrisonWorld *game : { &saved, &loaded })
+	{
+		game->activateUpgrades();
+		Object *t = game->logic->findObjectByID(tower->getID());
+		Object *s = game->logic->findObjectByID(soldier->getID());
+		REQUIRE(t);
+		REQUIRE(s);
+		REQUIRE(t->getContain()->addToContain(s));
+		dynamic_cast<GarrisonContain *>(t->getContain())->removeAllContained();
+		runFrames(*game->logic, 2);
+	}
+	CHECK(objectRecords(*loaded.logic) == objectRecords(*saved.logic));
+	const std::map<std::string, std::uint32_t> a = sectionValues(*saved.logic), b = sectionValues(*loaded.logic);
+	for (const std::string &name : kObjectSections)
+	{
+		CHECK_MESSAGE(a.at(name) == b.at(name), name);
+	}
+	// a version 2 snapshot loaded into a garrison holding a rally point: the constructor's zero point and false
+	saved.activateUpgrades();
+	XferLoad old(v2);
+	g->xfer(old);
+	CHECK(old.atEnd());
+	CHECK_FALSE(g->exitRallyValid());
+	CHECK(g->exitRallyPoint().x == 0.0f);
+	CHECK(g->exitRallyPoint().y == 0.0f);
+	CHECK(g->exitRallyPoint().z == 0.0f);
 }
 
 TEST_CASE("save4b subsystem blocks round-trip with non-default values: combat, the sell list, the delayed experience grants, invisibility, damage over "
