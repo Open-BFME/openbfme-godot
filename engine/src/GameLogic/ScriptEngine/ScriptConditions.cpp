@@ -185,6 +185,7 @@ enum ConditionType
 	PLAYER_ALL_DESTROYED = 5,
 	PLAYER_BUILT_UPGRADE = 69,
 	PLAYER_BUILT_UPGRADE_FROM_NAMED = 70,
+	PLAYER_DESTROYED_N_BUILDINGS_PLAYER = 71,
 	CAN_BUILD_OBJECTTYPE_AT_BASE = 169,
 	PLAYER_HAS_NUM_UNITS_WITH_UPGRADE = 178
 };
@@ -2069,6 +2070,17 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 			}
 		});
 		return count >= param(c, 1).intValue;
+	}
+	case PLAYER_DESTROYED_N_BUILDINGS_PLAYER:
+	{
+		// lane MODCOMPAT-AI: RW 0x7EB7CD case 0x47 (jump table 0x7ED414 + (71 - 5) * 4 = RW 0x7EC4A2) -> RW 0x7E53ED(player, count, opponent): the
+		// player mask of parameter 0 (RW 0x75968D) and its first player (RW 0x6A85EE), then the same for parameter 2, then `xor al, al`: false whatever
+		// the players, the count (parameter 1, never read) and the ScoreKeeper. BFME2 1.06 is the same (decomp ScriptConditions.cpp,
+		// evaluatePlayerDestroyedNOrMoreBuildings 0x003E4810: "never finished"). ZH's body (the player's ScoreKeeper structures destroyed of the
+		// opponent >= count) is not RotWK's. The parameters are resolved as retail resolves them (RW 0x758F7C reports an invalid name, RW 0x759134)
+		(void)firstPlayer(engine, param(c, 0).stringValue);
+		(void)firstPlayer(engine, param(c, 2).stringValue);
+		return false;
 	}
 	case PLAYER_LOST_OBJECT_TYPE:
 	{

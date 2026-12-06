@@ -441,3 +441,55 @@ TEST_CASE("modcompat-ai SET_CAMERA_CLIP_DEPTH_MULTIPLIER (RW 0x7CAFA5 case 0x14E
 	REQUIRE(requests[0].params.size() == 1);
 	CHECK(requests[0].params[0].realValue == 1.5f);
 }
+
+TEST_CASE("modcompat-ai PLAYER_DESTROYED_N_BUILDINGS_PLAYER (RW 0x7EB7CD case 0x47 -> RW 0x7E53ED): both player parameters resolved, then false "
+		  "whatever the ScoreKeeper says (no comparison in RotWK 2.01 or BFME2 1.06); a ported case, not an unported one")
+{
+	ModFx f;
+	// Edain 4.8.5.4's Mordor AI library (KI Mordor, script V-Reaktiondefensiv) waits for it as (<This Player's Enemies>, 1, <This Player>); run below
+	f.script(2, "Reaction", { act("SET_FLAG", { sp(5, "reacted"), ip(8, 1) }) }, true,
+		cond("PLAYER_DESTROYED_N_BUILDINGS_PLAYER", { sp(11, "<This Player's Enemies>"), ip(0, 1), sp(11, "<This Player>") }));
+	f.script(2, "Control", { act("SET_FLAG", { sp(5, "ran"), ip(8, 1) }) });
+	f.start();
+	Player *alice = f.alice();
+	Player *bob = f.bob();
+	REQUIRE(alice);
+	REQUIRE(bob);
+	// Alice's keeper: 2 structures and 5 units destroyed of Bob, 1 structure of her own (RW + 0x78 / + 0x20 by the victim's index); ZH's body
+	// (structures destroyed of the opponent >= count) would answer true for counts 0 .. 2 here
+	ScoreKeeper::Totals totals;
+	totals.structuresDestroyed[bob->getPlayerIndex()] = 2;
+	totals.structuresDestroyed[alice->getPlayerIndex()] = 1;
+	totals.unitsDestroyed[bob->getPlayerIndex()] = 5;
+	alice->getScoreKeeper().restoreTotals(totals);
+	REQUIRE(alice->getScoreKeeper().structuresDestroyed(bob->getPlayerIndex()) == 2);
+	auto destroyed = [&](const char *player, int count, const char *opponent) {
+		return f.eval("PLAYER_DESTROYED_N_BUILDINGS_PLAYER", { sp(11, player), ip(0, count), sp(11, opponent) });
+	};
+	for (int count = -1; count <= 6; ++count)
+	{
+		CAPTURE(count);
+		CHECK_FALSE(destroyed("Alice", count, "Bob"));   // the count below, at and above 2 (structures) and 5 (units): RW 0x7E5437 xor al, al
+		CHECK_FALSE(destroyed("Alice", count, "Alice")); // her own structure
+		CHECK_FALSE(destroyed("Bob", count, "Alice"));   // the other player's keeper
+		CHECK_FALSE(destroyed("<All Players>", count, "<All Players>"));
+	}
+	CHECK(f.engine().stats().unportedConditions.count("PLAYER_DESTROYED_N_BUILDINGS_PLAYER") == 0);
+	CHECK(f.engine().stats().unportedConditions.empty());
+	CHECK(f.noteCount("***Invalid Player name") == 0);
+	// the parameters are resolved as retail resolves them (RW 0x75968D on parameter 0, then on parameter 2): an unknown name is reported once each
+	CHECK_FALSE(destroyed("Nobody", 0, "Bob"));
+	CHECK(f.noteCount("***Invalid Player name (Nobody)***") == 1);
+	CHECK_FALSE(destroyed("Alice", 0, "Nobody2"));
+	CHECK(f.noteCount("***Invalid Player name (Nobody2)***") == 1);
+
+	// Bob's Edain script never fires: Alice is his enemy and has destroyed 3 of his structures (ZH's body would fire)
+	REQUIRE(bob->getRelationship(alice->getDefaultTeam()) == ENEMIES);
+	ScoreKeeper::Totals aliceTotals;
+	aliceTotals.structuresDestroyed[bob->getPlayerIndex()] = 3;
+	alice->getScoreKeeper().restoreTotals(aliceTotals);
+	f.frames(10);
+	CHECK(f.engine().flag("Bob/ran")); // the side's scripts ran (flags are side-qualified)
+	CHECK_FALSE(f.engine().flag("Bob/reacted"));
+	CHECK(f.engine().stats().unportedConditions.empty());
+}
