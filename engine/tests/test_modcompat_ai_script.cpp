@@ -47,6 +47,15 @@ const char kObjects[] =
 	"  BuildCost = 400\n"
 	"  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\n"
 	"End\n"
+	// BUILD_BASE_BUILDING_PER_TACTICAL_MARKER: a base defense (KindOf FS_BASE_DEFENSE, the castle has no BASE_DEFENSE_FOUNDATION) and a marker
+	"Object UDefTower\n"
+	"  KindOf = STRUCTURE IMMOBILE FS_BASE_DEFENSE\n"
+	"  BuildCost = 300\n"
+	"  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\n"
+	"End\n"
+	"Object UMarker\n"
+	"  KindOf = TACTICAL_MARKER IMMOBILE\n"
+	"End\n"
 	// an upgrade hall: a ProductionUpdate, affected by Upgrade_Barracks2 (an OBJECT upgrade) through its CommandSetUpgrade, the upgrade buttons in its set
 	"Object UHall\n"
 	"  KindOf = STRUCTURE SELECTABLE\n"
@@ -299,6 +308,196 @@ TEST_CASE("modcompat-ai CAN_BUILD_OBJECTTYPE_AT_BASE (RW 0x7E5BF4 -> RW 0x7996D3
 		CHECK(towers(f) == 1);
 		CHECK(f.engine().references().size() == 1); // only the castle's: an empty reference names nothing (RW 0x7BEEB9)
 	}
+}
+
+namespace
+{
+// BUILD_BASE_BUILDING_PER_TACTICAL_MARKER as Edain's KI Mordor runs it: the castle's script player, once the castle (by the reference its unpack wrote) can
+// build the type; the markers (UMarker, Bob's: any owner counts) are placed before the game starts. The castle flag stands at (400, 400): its plots are
+// P0 = (480, 400) (the first foundation) and P1 = (320, 400)
+struct MarkerRun
+{
+	ModFx f;
+	MarkerRun(const char *type, int choice, const char *marker, const std::vector<Coord3D> &markers, std::vector<const char *> refs = { "Built" },
+		int side = 1, std::uint32_t money = 1500)
+	{
+		f.script(1, "Unpack", { act("NAMED_BASE_UNPACK_FREE", { sp(14, "Center1"), sp(54, "MyCastle") }) });
+		std::vector<ScriptActionRec> builds;
+		for (const char *ref : refs)
+		{
+			builds.push_back(act("BUILD_BASE_BUILDING_PER_TACTICAL_MARKER", { sp(15, type), ip(56, choice), sp(15, marker), sp(14, "Alice/MyCastle"), sp(54, ref) }));
+		}
+		f.script(side, "Build", builds, true, cond("CAN_BUILD_OBJECTTYPE_AT_BASE", { sp(11, "Alice"), sp(14, "Alice/MyCastle"), sp(15, "UTower") }));
+		for (const Coord3D &at : markers)
+		{
+			Object *m = f.make("UMarker", f.teamOf("Bob"));
+			REQUIRE(m);
+			m->setPosition(&at);
+		}
+		f.setMoney(f.alice(), money);
+		f.start();
+		f.frames(3);
+		REQUIRE(f.cb()->state() == CastleBehavior::STATE_UNPACKED);
+		REQUIRE(f.cb()->foundations().size() == 2);
+		REQUIRE(f.cb()->defenseFoundations().empty());
+		REQUIRE(pad(0)->getPosition()->x == 480.0f);
+		REQUIRE(pad(0)->getPosition()->y == 400.0f);
+		REQUIRE(pad(1)->getPosition()->x == 320.0f);
+		REQUIRE(pad(1)->getPosition()->y == 400.0f);
+	}
+	Object *pad(size_t i) { return f.logic->findObjectByID(f.cb()->foundations()[i]); }
+	int built(const char *type)
+	{
+		int n = 0;
+		for (Object *o = f.logic->getFirstObject(); o; o = o->getNextObject())
+		{
+			n += o->getTemplate()->getName() == type ? 1 : 0;
+		}
+		return n;
+	}
+	// the plot the referenced structure stands on: 0, 1, or -1 when the reference names nothing
+	int padOf(const char *ref)
+	{
+		Object *s = f.engine().getUnitNamed(ref);
+		if (!s)
+		{
+			return -1;
+		}
+		for (size_t i = 0; i < 2; ++i)
+		{
+			if (s->getPosition()->x == pad(i)->getPosition()->x && s->getPosition()->y == pad(i)->getPosition()->y)
+			{
+				return (int)i;
+			}
+		}
+		return -2;
+	}
+};
+} // namespace
+
+TEST_CASE("modcompat-ai BUILD_BASE_BUILDING_PER_TACTICAL_MARKER (RW 0x7C718B): the plot nearest to (choice 0) or farthest from (choice 1) the marker "
+		  "(RW 0x79A688); no marker: the first free plot (RW 0x79A5EC(-2, 0)); the build names the structure and pays nothing")
+{
+	SUBCASE("choice 0 builds on the plot nearest to the marker, choice 1 on the farthest")
+	{
+		MarkerRun near("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }); // P1 at 20 (400 squared), P0 at 180 (32400)
+		CHECK(near.built("UTower") == 1);
+		CHECK(near.padOf("Built") == 1);
+		Object *tower = near.f.engine().getUnitNamed("Built");
+		REQUIRE(tower);
+		CHECK(tower->getControllingPlayer() == near.f.alice());
+		CHECK(near.f.alice()->getMoney()->countMoney() == 1500u); // the plot's build (RW 0x79A518 -> RW 0x859198): nothing is withdrawn
+		const auto ref = near.f.engine().references().find({ "Alice", "Built" });
+		REQUIRE(ref != near.f.engine().references().end()); // RW 0x7C72E6
+		CHECK(ref->second == tower->getID());
+		CHECK(near.f.engine().stats().unportedActions.count("BUILD_BASE_BUILDING_PER_TACTICAL_MARKER") == 0);
+		MarkerRun far("UTower", 1, "UMarker", { { 300.0f, 400.0f, 0.0f } });
+		CHECK(far.padOf("Built") == 0);
+	}
+	SUBCASE("no object of the marker type (the name compares case-sensitively): the first free plot, as BUILD_BASE_BUILDING")
+	{
+		MarkerRun none("UTower", 0, "UMarker", {});
+		CHECK(none.padOf("Built") == 0);
+		MarkerRun caseDiffers("UTower", 0, "umarker", { { 300.0f, 400.0f, 0.0f } }); // RW 0x4065AA: "umarker" is no UMarker
+		CHECK(caseDiffers.padOf("Built") == 0);
+		MarkerRun noSuchType("UTower", 1, "NoSuchMarker", { { 300.0f, 400.0f, 0.0f } });
+		CHECK(noSuchType.padOf("Built") == 0);
+	}
+	SUBCASE("a tie takes the later plot for both choices (RW 0x79A73E `jb`)")
+	{
+		MarkerRun near("UTower", 0, "UMarker", { { 400.0f, 450.0f, 0.0f } }); // both plots 80 / 50 away: 8900
+		CHECK(near.padOf("Built") == 1);
+		MarkerRun far("UTower", 1, "UMarker", { { 400.0f, 450.0f, 0.0f } });
+		CHECK(far.padOf("Built") == 1);
+	}
+	SUBCASE("choice 0 starts at 99999 (RW 0xC11F8C): a plot farther than that (squared) is never taken; choice 1 starts at 0")
+	{
+		MarkerRun inside("UTower", 0, "UMarker", { { 480.0f, 716.0f, 0.0f } }); // P0: 316 squared = 99856
+		CHECK(inside.padOf("Built") == 0);
+		MarkerRun outside("UTower", 0, "UMarker", { { 480.0f, 717.0f, 0.0f } }); // P0: 317 squared = 100489, P1 more
+		CHECK(outside.built("UTower") == 0);
+		CHECK(outside.padOf("Built") == -1);
+		CHECK(outside.f.engine().references().size() == 1); // only the castle's (RW 0x7C72CC: nothing built, nothing named)
+		MarkerRun far("UTower", 1, "UMarker", { { 480.0f, 717.0f, 0.0f } });
+		CHECK(far.padOf("Built") == 1);
+	}
+	SUBCASE("a choice other than 0 or 1 builds nothing (RW 0x79A6A3)")
+	{
+		MarkerRun two("UTower", 2, "UMarker", { { 300.0f, 400.0f, 0.0f } });
+		CHECK(two.built("UTower") == 0);
+		MarkerRun minus("UTower", -1, "UMarker", { { 300.0f, 400.0f, 0.0f } });
+		CHECK(minus.built("UTower") == 0);
+		MarkerRun noMarker("UTower", 2, "UMarker", {}); // without a marker the choice is never read: the first free plot
+		CHECK(noMarker.padOf("Built") == 0);
+	}
+	SUBCASE("an FS_BASE_DEFENSE type takes the castle's empty BASE_DEFENSE_FOUNDATION list with a marker (RW 0x79A6BB): nothing; without one the "
+			"foundations (RW 0x79A5EC falls back)")
+	{
+		MarkerRun marker("UDefTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } });
+		CHECK(marker.built("UDefTower") == 0);
+		MarkerRun none("UDefTower", 0, "UMarker", {});
+		CHECK(none.padOf("Built") == 0);
+		CHECK(none.built("UDefTower") == 1);
+	}
+	SUBCASE("an occupied plot is skipped: two builds in one script take the nearest, then the other")
+	{
+		MarkerRun two("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, { "First", "Second" });
+		CHECK(two.built("UTower") == 2);
+		CHECK(two.padOf("First") == 1);
+		CHECK(two.padOf("Second") == 0);
+	}
+	SUBCASE("the gates of BUILD_BASE_BUILDING: another side's script, too little money, an unknown type build nothing")
+	{
+		MarkerRun bobs("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, { "Built" }, 2); // RW 0x7C71DD: not the script's player
+		CHECK(bobs.built("UTower") == 0);
+		MarkerRun poor("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, { "Built" }, 1, 399); // RW 0x7C722F: 400 against 399
+		CHECK(poor.built("UTower") == 0);
+		MarkerRun exact("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }, { "Built" }, 1, 400);
+		CHECK(exact.padOf("Built") == 1);
+		MarkerRun unknown("NoSuchType", 0, "UMarker", { { 300.0f, 400.0f, 0.0f } }); // RW 0x7C71F6
+		CHECK(unknown.f.engine().references().size() == 1);
+	}
+	SUBCASE("determinism: the same run twice builds the same object on the same plot")
+	{
+		MarkerRun a("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f }, { 470.0f, 470.0f, 0.0f } });
+		MarkerRun b("UTower", 0, "UMarker", { { 300.0f, 400.0f, 0.0f }, { 470.0f, 470.0f, 0.0f } });
+		REQUIRE(a.f.engine().getUnitNamed("Built"));
+		REQUIRE(b.f.engine().getUnitNamed("Built"));
+		CHECK(a.f.engine().getUnitNamed("Built")->getID() == b.f.engine().getUnitNamed("Built")->getID());
+		CHECK(a.padOf("Built") == b.padOf("Built"));
+		CHECK(a.padOf("Built") == 0); // the marker at (470, 470) is nearer the castle; P0 is nearer it
+	}
+}
+
+TEST_CASE("modcompat-ai CastleBehavior::nearestObjectOfTemplate (RW 0x79993D): any owner's object of the type nearest to the castle by "
+		  "Coord3D::GetLengthEstimate (RW 0x4035AC); a tie keeps the earlier object of TheGameLogic's list")
+{
+	ModFx f;
+	const Coord3D castle = *f.flag->getPosition();
+	auto place = [&](const char *type, const char *team, float dx, float dy, float dz) {
+		Object *o = f.make(type, f.teamOf(team));
+		REQUIRE(o);
+		const Coord3D at{ castle.x + dx, castle.y + dy, castle.z + dz };
+		o->setPosition(&at);
+		return o;
+	};
+	CHECK(f.cb()->nearestObjectOfTemplate("UMarker") == nullptr);
+	Object *a = place("UMarker", "Alice", 90.0f, 0.0f, 0.0f);   // estimate 90, length 90
+	CHECK(f.cb()->nearestObjectOfTemplate("UMarker") == a); // the first match, whatever its distance
+	Object *b = place("UMarker", "Bob", 70.0f, 70.0f, 0.0f);    // estimate 70 + 17.5 = 87.5, length 98.99: the estimate decides
+	CHECK(f.cb()->nearestObjectOfTemplate("UMarker") == b);
+	place("UTower", "Alice", 1.0f, 0.0f, 0.0f);                 // another type
+	CHECK(f.cb()->nearestObjectOfTemplate("UMarker") == b);
+	Object *c = place("UMarker", "Bob", 0.0f, 0.0f, 87.5f);     // z counts: estimate 87.5, a tie with b
+	Object *first = nullptr;
+	for (Object *o = f.logic->getFirstObject(); o && !first; o = o->getNextObject())
+	{
+		first = o == b || o == c ? o : nullptr;
+	}
+	CHECK(f.cb()->nearestObjectOfTemplate("UMarker") == first); // RW 0x7999C6 `jbe`: the earlier in the list stays
+	Object *d = place("UMarker", "Bob", 0.0f, 0.0f, 87.0f);
+	CHECK(f.cb()->nearestObjectOfTemplate("UMarker") == d);
+	CHECK(f.cb()->nearestObjectOfTemplate("umarker") == nullptr); // RW 0x4065AA: case-sensitive
 }
 
 TEST_CASE("modcompat-ai SET_UNIT_REFERENCE (RW 0x7C2AAC(.., 0)) writes the side's reference map and the named cache; SET_UNIT_REFERENCE_TO_REFERENCE "
