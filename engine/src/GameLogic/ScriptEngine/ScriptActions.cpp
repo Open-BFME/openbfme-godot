@@ -92,6 +92,10 @@ const std::set<int> &clientActions()
 			// lane CAMANIM-1: case 0x226 (RW 0x7CB8F4) -> RW 0x7BBB9D: TheCameraAnimationList's animation of that name (RW 0x7320BA) to TheTacticalView's
 			// slot 0x68 (RW 0x4864F9); client state only (GameClient/CameraAnimation.h)
 			"MOVE_CAMERA_BY_ANIMATION",
+			// RW 0x7CAFA5 cases 448 / 449 / 525 / 526 -> RW 0x7BC088 / 0x7BC09D / 0x7C0AE0 / 0x7C0B24: only TheAudio (RW 0xDE42FC) vslots 0x164 (the room
+			// name to an id, the Miles room type; room 0 when the AudioLOD forbids reverb) / 0x16C / 0x174 / 0x178, the polygon forms after the trigger
+			// lookup (RW 0x759194); no logic state (S-245: OpenBFME plays no reverb). Edain's caves set "Cave"
+			"AUDIO_SET_REVERB_ROOM_TYPE", "AUDIO_REMOVE_REVERB", "AUDIO_SET_REVERB_SUPPRESSION_POLYGON", "AUDIO_REMOVE_REVERB_SUPPRESSION_POLYGON",
 			// lane MODCOMPAT-AI: RW 0x7CAFA5 case 0x14E: GlobalData + 0x950 = the real parameter (movss), the camera's far clip multiplier that
 			// setCameraTransform reads (RW 0x48B7B1: far = + 0x950 * 1800); nothing else in the logic (client, not saved)
 			"SET_CAMERA_CLIP_DEPTH_MULTIPLIER",
