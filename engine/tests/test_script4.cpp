@@ -23,6 +23,7 @@
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Module/UpgradeModuleClasses.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/ScriptEngine/ScriptActions.h"
@@ -587,6 +588,193 @@ TEST_CASE("script4 NAMED_ / TEAM_USE_COMMANDBUTTON_ABILITY (RW 0x7C6243 / 0x7C11
 	run(e, act("TEAM_USE_COMMANDBUTTON_ABILITY", { sp(42, qual(b.w.teamA())), sp(34, "Command_Halt") }));
 	CHECK(s->getAIUpdateInterface()->currentStateId() == (unsigned)AI_IDLE); // RW 0x7C11EE: no command set test
 	CHECK(e.stats().unportedActions.empty());
+}
+
+namespace
+{
+
+// a type whose own set is missing and whose CommandSetUpgrade names a second set (the REMOVE action's module walk, RW 0x7C6803)
+const char *const kCaptain = "CommandSet Set_CaptainUpg\n  1 = Command_Halt\n  6 = Command_Upg\n  7 = Command_Halt\nEnd\n"
+							 "Object Captain\n"
+							 "  CommandSet = Set_Missing\n"
+							 "  Behavior = CommandSetUpgrade ModuleTag_CSU\n"
+							 "    TriggeredBy = Upgrade_X\n"
+							 "    CommandSet = Set_CaptainUpg\n"
+							 "  End\n"
+							 "End\n";
+
+struct OverrideWorld : ButtonWorld
+{
+	OverrideWorld()
+	{
+		UpgradeModuleClasses::registerAll(w.w.modules);
+		const std::string err = w.w.load(kCaptain, INI_LOAD_OVERWRITE, "captain.ini");
+		REQUIRE_MESSAGE(err.empty(), err);
+	}
+	const CommandSet &set(const char *name) const
+	{
+		const CommandSet *s = store.findCommandSet(name);
+		REQUIRE(s);
+		return *s;
+	}
+	const CommandButton *button(const char *name) const { return store.findCommandButton(name); }
+	ScriptEngine &engine() { return w.logic->scriptEngine(); }
+};
+
+ScriptActionRec removeButton(const char *button, const char *type)
+{
+	return act("COMMANDBAR_REMOVE_BUTTON_OBJECTTYPE", { sp(39, button), sp(15, type) });
+}
+
+ScriptActionRec addButton(const char *button, const char *type, int slot)
+{
+	return act("COMMANDBAR_ADD_BUTTON_OBJECTTYPE_SLOT", { sp(39, button), sp(15, type), ip(0, slot) });
+}
+
+} // namespace
+
+TEST_CASE("script4 COMMANDBAR_REMOVE_BUTTON_OBJECTTYPE (RW 0x7C6793): every slot 0 .. 32 of the type's set holding the button by name gets an empty "
+		  "override, then the same in each CommandSetUpgrade's set; CommandSet::getCommandButton (RW 0x80C837) answers the override; an unknown type, "
+		  "button or set does nothing")
+{
+	OverrideWorld f;
+	ScriptEngine &e = f.engine();
+	const CommandButton *upg = f.button("Command_Upg");
+	const CommandButton *halt = f.button("Command_Halt");
+	REQUIRE(upg);
+	REQUIRE(halt);
+	const CommandSet &commando = f.set("Set_Commando");
+	const CommandSet &captainUpg = f.set("Set_CaptainUpg");
+	REQUIRE(commando.getCommandButton(0) == upg);
+	REQUIRE(commando.getCommandButton(1) == upg);
+	REQUIRE(commando.getCommandButton(2) == halt);
+
+	run(e, removeButton("Command_Upg", "Commando"));
+	CHECK(commando.getCommandButton(0) == nullptr); // both slots: no break (ZH stops at the first)
+	CHECK(commando.getCommandButton(1) == nullptr);
+	CHECK(commando.getCommandButton(2) == halt);
+	CHECK(f.store.controlBarOverrides().size() == 2);
+	CHECK(commando.m_command[0] == upg); // the parsed set itself is unchanged
+	CHECK(captainUpg.getCommandButton(5) == upg); // another set holding the button: not the type's
+	CHECK(e.stats().unportedActions.empty());
+	CHECK(e.stats().clientRequests.empty());
+	CHECK(e.pendingClientRequests().empty());
+
+	// the names compare exactly (RW 0x4065AA); unknown names do nothing
+	run(e, removeButton("command_halt", "Commando"));
+	run(e, removeButton("Command_Nothing", "Commando"));
+	run(e, removeButton("Command_Halt", "NoSuchType"));
+	CHECK(f.store.controlBarOverrides().size() == 2);
+	CHECK(commando.getCommandButton(2) == halt);
+
+	// the Captain's own set is missing: its slots are skipped and the CommandSetUpgrade's set is still edited (every match)
+	run(e, removeButton("Command_Halt", "Captain"));
+	CHECK(captainUpg.getCommandButton(0) == nullptr);
+	CHECK(captainUpg.getCommandButton(5) == upg);
+	CHECK(captainUpg.getCommandButton(6) == nullptr);
+	CHECK(f.store.controlBarOverrides().size() == 4);
+	CHECK(f.store.controlBarOverrides().count({ 0, "Set_Missing" }) == 0);
+	CHECK(commando.getCommandButton(2) == halt); // the key is the set's name: Set_Commando isn't the Captain's
+	CHECK(e.stats().unportedActions.empty());
+}
+
+TEST_CASE("script4 COMMANDBAR_ADD_BUTTON_OBJECTTYPE_SLOT (RW 0x7BD65B): the button (final override) in slot P2 - 1 of the type's set name for 1 <= P2 <= 33; "
+		  "the logic reads the overrides (NAMED_USE_COMMANDBUTTON_ABILITY's set walk) and a later REMOVE finds the added button")
+{
+	OverrideWorld f;
+	ScriptEngine &e = f.engine();
+	const CommandButton *upg = f.button("Command_Upg");
+	const CommandButton *halt = f.button("Command_Halt");
+	const CommandSet &commando = f.set("Set_Commando");
+	Object *c = f.w.unit("Commando", 'A', 200.0f, 200.0f);
+	c->setName("C");
+	auto walk = [&] {
+		c->getAIUpdateInterface()->aiMoveToPosition(Coord3D{ 800.0f, 800.0f, 0.0f }, CMD_FROM_SCRIPT);
+		REQUIRE(c->getAIUpdateInterface()->currentStateId() != (unsigned)AI_IDLE);
+	};
+
+	// the removed STOP button isn't in the set any more: the script's use of it does nothing (RW 0x7C6243 walks the set through RW 0x80C837)
+	run(e, removeButton("Command_Halt", "Commando"));
+	walk();
+	run(e, act("NAMED_USE_COMMANDBUTTON_ABILITY", { sp(14, "C"), sp(34, "Command_Halt") }));
+	CHECK(c->getAIUpdateInterface()->currentStateId() != (unsigned)AI_IDLE);
+
+	// added back in slot 1 (index 0): found again
+	run(e, addButton("Command_Halt", "Commando", 1));
+	CHECK(commando.getCommandButton(0) == halt);
+	CHECK(commando.getCommandButton(1) == upg);
+	run(e, act("NAMED_USE_COMMANDBUTTON_ABILITY", { sp(14, "C"), sp(34, "Command_Halt") }));
+	CHECK(c->getAIUpdateInterface()->currentStateId() == (unsigned)AI_IDLE);
+
+	// the slot bounds (RW 0x7BD685 .. 0x7BD68E): 0 and 34 do nothing, 33 is index 32; an unknown button or type does nothing
+	const size_t before = f.store.controlBarOverrides().size();
+	run(e, addButton("Command_Upg", "Commando", 0));
+	run(e, addButton("Command_Upg", "Commando", 34));
+	run(e, addButton("Command_Nothing", "Commando", 4));
+	run(e, addButton("Command_Upg", "NoSuchType", 4));
+	CHECK(f.store.controlBarOverrides().size() == before);
+	run(e, addButton("Command_Upg", "Commando", 33));
+	CHECK(commando.getCommandButton(32) == upg);
+
+	// REMOVE reads the overrides: the added STOP in index 0 goes, index 2 stays empty
+	run(e, removeButton("Command_Halt", "Commando"));
+	CHECK(commando.getCommandButton(0) == nullptr);
+	CHECK(commando.getCommandButton(2) == nullptr);
+	CHECK(commando.getCommandButton(32) == upg);
+	CHECK(e.stats().unportedActions.empty());
+	CHECK(e.stats().clientRequests.empty());
+}
+
+TEST_CASE("script4 control bar overrides (RW GameLogic + 0x24): hashed and saved only when there are any (snapshot version 7), restored by a load, "
+		  "an unknown button loads as an empty slot, an older snapshot loads none, GameLogic::reset (RW 0x62D258) clears them")
+{
+	OverrideWorld f;
+	ScriptEngine &e = f.engine();
+	GameLogic &logic = *f.w.logic;
+	const CommandSet &commando = f.set("Set_Commando");
+	std::string err;
+	const std::uint32_t h0 = logic.computeStateHash();
+	std::vector<std::uint8_t> none;
+	REQUIRE_MESSAGE(logic.saveSnapshot(none, &err), err);
+
+	run(e, removeButton("Command_Upg", "Commando"));
+	run(e, addButton("Command_Halt", "Commando", 5));
+	CommandButton ghost;
+	ghost.m_name = "Command_Ghost"; // no button of the store
+	f.store.setControlBarOverride("Set_Commando", 7, &ghost);
+	const std::uint32_t h1 = logic.computeStateHash();
+	CHECK(h1 != h0);
+	std::vector<std::uint8_t> with;
+	REQUIRE_MESSAGE(logic.saveSnapshot(with, &err), err);
+	CHECK(with != none);
+
+	// without overrides the game hashes and saves as before (no version 7)
+	f.store.clearControlBarOverrides();
+	CHECK(logic.computeStateHash() == h0);
+	std::vector<std::uint8_t> cleared;
+	REQUIRE_MESSAGE(logic.saveSnapshot(cleared, &err), err);
+	CHECK(cleared == none);
+
+	// the load restores them; the ghost's name resolves to no button: an empty slot (retail RW 0x630F9B)
+	REQUIRE_MESSAGE(logic.loadSnapshot(with, &err), err);
+	CHECK(f.store.controlBarOverrides().size() == 4);
+	CHECK(commando.getCommandButton(0) == nullptr);
+	CHECK(commando.getCommandButton(1) == nullptr);
+	CHECK(commando.getCommandButton(4) == f.button("Command_Halt"));
+	REQUIRE(f.store.controlBarOverrides().count({ 7, "Set_Commando" }) == 1);
+	CHECK(f.store.controlBarOverrides().at({ 7, "Set_Commando" }) == nullptr);
+	CHECK(logic.computeStateHash() != h0);
+
+	// a snapshot without them clears the store's
+	REQUIRE_MESSAGE(logic.loadSnapshot(none, &err), err);
+	CHECK(f.store.controlBarOverrides().empty());
+	CHECK(commando.getCommandButton(0) == f.button("Command_Upg"));
+	CHECK(logic.computeStateHash() == h0);
+
+	run(e, removeButton("Command_Upg", "Commando"));
+	REQUIRE(!f.store.controlBarOverrides().empty());
+	logic.reset();
+	CHECK(f.store.controlBarOverrides().empty());
 }
 
 TEST_CASE("script4 SET_PLAYER_MONEY_TO_COUNTER (RW 0x7C3655): the mask's players' money summed; SET_PLAYER_KILLS_OF_TYPE_TO_COUNTER (RW 0x7C38F6): only "
