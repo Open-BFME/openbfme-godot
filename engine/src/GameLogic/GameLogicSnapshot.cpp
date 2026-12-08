@@ -20,6 +20,7 @@
 #include "Common/GameState.h"
 #include "Common/Snapshot.h"
 #include "Common/Xfer.h"
+#include "GameClient/ControlBarCommands.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
@@ -222,11 +223,13 @@ void GameLogic::xferCore(Xfer &x)
 	// + 0x10) and the campaign's carry-over after it; WOTR2 milestone 7: version 4 adds the War of the Ring battle's army tags after those (it was
 	// version 3 on feature/wotr before the archive merge: never released); PORT-43: version 5 adds GameLogic + 0x118 (m_rankLevelLimit, retail
 	// GameLogic::xfer RW 0x630D6F .. 0x630D78) when PLAYER_SET_RANKLEVELLIMIT scripted it; PORT-301: version 6 adds GameLogic + 0x9F
-	// (m_heroExperienceSharing, RW 0x62D299 default true) when toggled off.
+	// (m_heroExperienceSharing, RW 0x62D299 default true) when toggled off; version 7 adds the scripts' control bar overrides (RW GameLogic + 0x24,
+	// saved by RW 0x6308F3 from 0x630EE0; OpenBFME keeps them in the world's CommandStore) when there are any.
 	// Each version is written only when its state is there, so every other game's snapshot is byte-identical to version 1's (an older snapshot loads with
 	// none of the later state)
 	const bool campaignState = !m_buildableOverrides.empty() || m_campaignCarryover.has_value();
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || !m_heroExperienceSharing ? 6 : m_rankLevelLimitScripted ? 5 : m_livingWorldTags.inUse() ? 4 : campaignState ? 3 : m_cheatMode.enabled() ? 2 : 1) };
+	const bool controlBarOverrides = TheCommandStore && !TheCommandStore->controlBarOverrides().empty();
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || controlBarOverrides ? 7 : !m_heroExperienceSharing ? 6 : m_rankLevelLimitScripted ? 5 : m_livingWorldTags.inUse() ? 4 : campaignState ? 3 : m_cheatMode.enabled() ? 2 : 1) };
 	x.xferVersion(v);
 	x.xferUnsignedInt(&m_frame);
 	x.xferBool(&m_frameAdvance);
@@ -362,6 +365,57 @@ void GameLogic::xferCore(Xfer &x)
 	else if (x.isLoading())
 	{
 		m_heroExperienceSharing = true; // RW 0x62D299 default for saves before v6
+	}
+	if (v.current >= 7)
+	{
+		xferControlBarOverrides(x);
+	}
+	else if (x.isLoading() && TheCommandStore)
+	{
+		TheCommandStore->clearControlBarOverrides(); // a save before v7 has none
+	}
+}
+
+// RW 0x6308F3 (save 0x630EE0, load 0x630F9B): per override the slot, the set's name and the button's name ("" for an emptied slot); retail ends the list
+// with slot -1, OpenBFME writes the count first. A load resolves the name with the final override lookup (RW 0x71D6EA); a name that is no button
+// loads as an emptied slot, as retail. A load replaces the store's overrides
+void GameLogic::xferControlBarOverrides(Xfer &x)
+{
+	if (!TheCommandStore)
+	{
+		throw XferException("the control bar overrides need the world's command store");
+	}
+	std::uint32_t n = (std::uint32_t)TheCommandStore->controlBarOverrides().size();
+	x.xferUnsignedInt(&n);
+	if (x.isLoading())
+	{
+		CommandStore::ControlBarOverrides loaded;
+		for (std::uint32_t i = 0; i < n; ++i)
+		{
+			std::int32_t slot = 0;
+			std::string setName;
+			std::string buttonName;
+			x.xferInt(&slot);
+			x.xferAsciiString(&setName);
+			x.xferAsciiString(&buttonName);
+			SnapshotXfer::checkRange(slot, 0, CommandSet::STORAGE - 1, "a control bar override's slot");
+			const CommandButton *b = buttonName.empty() ? nullptr : TheCommandStore->findCommandButton(buttonName);
+			if (!loaded.emplace(std::make_pair((int)slot, setName), b).second)
+			{
+				throw XferException("the control bar override of " + setName + " slot " + std::to_string(slot) + " is saved twice");
+			}
+		}
+		TheCommandStore->setControlBarOverrides(std::move(loaded));
+		return;
+	}
+	for (const auto &e : TheCommandStore->controlBarOverrides())
+	{
+		std::int32_t slot = e.first.first;
+		std::string setName = e.first.second;
+		std::string buttonName = e.second ? e.second->m_name : std::string();
+		x.xferInt(&slot);
+		x.xferAsciiString(&setName);
+		x.xferAsciiString(&buttonName);
 	}
 }
 

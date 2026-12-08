@@ -210,6 +210,8 @@ public:
 	const CommandButton *getFinalOverride() const;
 };
 
+class CommandStore;
+
 class CommandSet
 {
 public:
@@ -231,8 +233,11 @@ public:
 	int m_initialVisible = slotCapacity(); ///< RW +0x98 (RW 0x80C949: 33; Edain Unchained's ctor: 64)
 
 	const std::string &getName() const { return m_name; }
-	// RW 0x80C837 without the GameLogic control bar override hook (RW 0x62FF03, not ported); null for an out of range index
-	const CommandButton *getCommandButton(int i) const { return i >= 0 && i < STORAGE ? m_command[(size_t)i] : nullptr; }
+	// RW 0x80C837: the control bar override of (this set's name, i) when there is one (also a null one: the slot is empty), else the parsed button; null
+	// for an out of range index. Retail asks TheGameLogic (RW 0x62FF03); OpenBFME asks the store that made this set (m_store), so the answer doesn't
+	// depend on the thread's world context (a job worker has none)
+	const CommandButton *getCommandButton(int i) const;
+	const CommandStore *m_store = nullptr; ///< the store whose control bar overrides apply (null: a set made outside a store has none)
 	// lane HERO-2: a dynamic set (+0x9C = 1, the Create-a-Hero per-rank sets) takes buttons at run time (RW 0x80C8EF: an index below 33; + 0x98 grows to it)
 	bool m_dynamic = false; ///< RW +0x9C
 	void setDynamicButton(int i, const CommandButton *b)
@@ -291,6 +296,16 @@ public:
 	const CommandSet *mergedCommandSet(const std::string &name);
 	const std::vector<std::string> &mergeNotes() const { return m_mergeNotes; }
 
+	// The control bar overrides of the script actions COMMANDBAR_REMOVE_BUTTON_OBJECTTYPE / COMMANDBAR_ADD_BUTTON_OBJECTTYPE_SLOT: (slot, set name) ->
+	// the button, null for an emptied slot. Retail keeps them in GameLogic + 0x24 (setter RW 0x6308A4, finder RW 0x62FF03; GameLogic::reset RW 0x62D258
+	// clears them; saved by GameLogic::xfer RW 0x6308F3); OpenBFME keeps them with the sets they edit, and GameLogic resets, hashes and saves them
+	using ControlBarOverrides = std::map<std::pair<int, std::string>, const CommandButton *>;
+	void setControlBarOverride(const std::string &setName, int slot, const CommandButton *button) { m_controlBarOverrides[{ slot, setName }] = button; }
+	bool findControlBarOverride(const std::string &setName, int slot, const CommandButton **out) const;
+	const ControlBarOverrides &controlBarOverrides() const { return m_controlBarOverrides; }
+	void setControlBarOverrides(ControlBarOverrides overrides) { m_controlBarOverrides = std::move(overrides); }
+	void clearControlBarOverrides() { m_controlBarOverrides.clear(); }
+
 	// the acceptance stops of this store as report lines ("[S-200] ...")
 	static std::vector<std::string> acceptanceStops();
 
@@ -314,6 +329,7 @@ private:
 	std::vector<std::unique_ptr<CommandButton>> m_deadButtons;    ///< RW ControlBar + 0x244
 	std::vector<std::unique_ptr<CommandSet>> m_deadSets;          ///< RW ControlBar + 0x238
 	std::vector<std::string> m_mergeNotes;                        ///< lane MODS-3: the skipped names of mergedCommandSet
+	ControlBarOverrides m_controlBarOverrides;                    ///< RW GameLogic + 0x24
 };
 
 extern thread_local CommandStore *TheCommandStore; ///< RW 0xDE7744 is TheControlBar; this is the command part of it

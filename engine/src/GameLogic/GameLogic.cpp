@@ -9,6 +9,7 @@
 #include "Common/PlayerList.h"
 #include "Common/GameState.h" // lane SAVE-4a
 #include "Common/Snapshot.h"
+#include "GameClient/ControlBarCommands.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/HeroModules.h"
@@ -1108,6 +1109,10 @@ void GameLogic::reset()
 	m_frame = 0;
 	m_gameDifficulty = 1; // lane CAMP-1H: GameLogic::reset RW 0x62D3EB (+ 0xA4 = 1)
 	m_buildableOverrides.clear(); // lane BFME2CAMP1 (review): a new game starts without the script's overrides (ZH GameLogic::reset clears its map; donor)
+	if (TheCommandStore)
+	{
+		TheCommandStore->clearControlBarOverrides(); // GameLogic::reset RW 0x62D258: the control bar overrides (GameLogic + 0x24) of the scripts
+	}
 	m_campaignCarryover.reset();  // lane BFME2CAMP1: the mission's start sets it again
 	m_showBehindBuildingMarkers = true; // lane OCCLUDE-1: GameLogic::reset RW 0x62D3D6 (+ 0x99 = 1)
 	m_showDrawableIconUI = true;        // LOCAL-94: GameLogic::reset RW 0x62D3DD (+ 0x9A = 1)
@@ -1256,6 +1261,8 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 	std::vector<PendingSection> pending;
 	pending.reserve(32);
 	auto section = [&](const std::string &name, std::function<void(StateHasher &)> feed) { pending.push_back(PendingSection{ name, std::move(feed) }); };
+	// read on this thread: the sections run on the logic job pool, whose workers have no world context (TheCommandStore is null there)
+	const CommandStore *const commands = TheCommandStore;
 	section("frame, object ids, RNG", [&](StateHasher &x) {
 		x.addU32(m_frame);
 		x.addBool(m_frameAdvance); // RW GameLogic + 0x44: when false the frame counter does not advance
@@ -1346,6 +1353,18 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 			{
 				x.addString(e.first);
 				x.addI32(e.second);
+			}
+		}
+		// the scripts' control bar overrides (RW GameLogic + 0x24, kept in the world's CommandStore), only when there are any (a game without keeps its hash)
+		if (commands && !commands->controlBarOverrides().empty())
+		{
+			x.addU32(0xCB0E7Du);
+			x.addU32((std::uint32_t)commands->controlBarOverrides().size());
+			for (const auto &e : commands->controlBarOverrides())
+			{
+				x.addI32(e.first.first);
+				x.addString(e.first.second);
+				x.addString(e.second ? e.second->m_name : std::string());
 			}
 		}
 		// lane BFME2CAMP1: the campaign's carry-over, only in a campaign game that has it
