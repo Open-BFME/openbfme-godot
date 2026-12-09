@@ -22,6 +22,7 @@
 #include "GameLogic/Module/BannerCarrierUpdate.h"
 #include "GameLogic/Module/ExtraModules.h"
 #include "GameLogic/Module/EvacuateDamage.h"
+#include "GameLogic/Module/ReplenishUnitsBehavior.h"
 #include "GameLogic/Module/TransitionDamageFX.h"
 #include "GameLogic/Module/GateModules.h"
 #include "GameLogic/Module/AreaScanModules.h"
@@ -148,6 +149,7 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	SpawnBehavior::registerClass(modules); // lane MOD-4: the lairs' spawns
 	TransitionDamageFXModule::registerClass(modules); // lane FX-4: the damage state transition effects (S-686)
 	EvacuateDamage::registerModule(modules); // a garrison leaves its building when one weapon hits it (RW 0x8BF12E)
+	ReplenishUnitsBehavior::registerModule(modules); // the closest own object with the statii gets its FX and its rider back (RW 0x887616)
 	SlavedUpdate::registerClass(modules); // lane MOD-4: the spawns' guard
 	// PORT 17 (issue #73): the map's named threat areas (RW 0x65A133); slot 45 RW 0x7EDECE, update RW 0x7EDDB6
 	ThreatFinderUpdate::registerModule(modules);
