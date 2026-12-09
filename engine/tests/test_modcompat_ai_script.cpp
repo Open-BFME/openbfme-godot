@@ -441,3 +441,69 @@ TEST_CASE("modcompat-ai SET_CAMERA_CLIP_DEPTH_MULTIPLIER (RW 0x7CAFA5 case 0x14E
 	REQUIRE(requests[0].params.size() == 1);
 	CHECK(requests[0].params[0].realValue == 1.5f);
 }
+
+TEST_CASE("modcompat-ai PLAYER_DESTROYED_N_BUILDINGS_PLAYER (RW 0x7EB7CD case 0x47 -> RW 0x7E53ED): both player parameters resolved, then false "
+		  "whatever the ScoreKeeper says (an unfinished stub in RotWK 2.01, BFME2 1.06 and ZH); a ported case, not an unported one")
+{
+	ModFx f;
+	auto destroyedCond = [](const char *player, int count, const char *opponent) {
+		return cond("PLAYER_DESTROYED_N_BUILDINGS_PLAYER", { sp(11, player), ip(0, count), sp(11, opponent) });
+	};
+	// Bob's scripts (a current player, as retail's RW 0x75968D wants one): Edain 4.8.5.4's Mordor AI library (KI Mordor, V-Reaktiondefensiv) waits
+	// for (<This Player's Enemies>, 1, <This Player>); three with unknown names; a control script
+	f.script(2, "Reaction", { act("SET_FLAG", { sp(5, "reacted"), ip(8, 1) }) }, true, destroyedCond("<This Player's Enemies>", 1, "<This Player>"));
+	f.script(2, "BadPlayer", { act("SET_FLAG", { sp(5, "badPlayer"), ip(8, 1) }) }, true, destroyedCond("Nobody", 0, "Alice"));
+	f.script(2, "BadOpponent", { act("SET_FLAG", { sp(5, "badOpponent"), ip(8, 1) }) }, true, destroyedCond("<This Player>", 0, "Nobody2"));
+	f.script(2, "BadBoth", { act("SET_FLAG", { sp(5, "badBoth"), ip(8, 1) }) }, true, destroyedCond("Nobody3", 0, "Nobody4"));
+	f.script(2, "Control", { act("SET_FLAG", { sp(5, "ran"), ip(8, 1) }) });
+	f.start();
+	Player *alice = f.alice();
+	Player *bob = f.bob();
+	REQUIRE(alice);
+	REQUIRE(bob);
+	// Alice's keeper: 2 structures and 5 units destroyed of Bob, 1 structure of her own (RW + 0x78 / + 0x20 by the victim's index); a ScoreKeeper
+	// comparison (structures destroyed of the opponent >= count) would answer true for counts 0 .. 2 here
+	ScoreKeeper::Totals totals;
+	totals.structuresDestroyed[bob->getPlayerIndex()] = 2;
+	totals.structuresDestroyed[alice->getPlayerIndex()] = 1;
+	totals.unitsDestroyed[bob->getPlayerIndex()] = 5;
+	alice->getScoreKeeper().restoreTotals(totals);
+	REQUIRE(alice->getScoreKeeper().structuresDestroyed(bob->getPlayerIndex()) == 2);
+	auto destroyed = [&](const char *player, int count, const char *opponent) {
+		return ScriptConditions::evaluate(f.engine(), destroyedCond(player, count, opponent));
+	};
+	// (outside a script run: the port's player helper resolves fixed names without a current player, where retail reports "***Unexpected NULL
+	// player:***" and takes mask 0 (RW 0x6057EE); the answer is false either way)
+	for (int count = -1; count <= 6; ++count)
+	{
+		CAPTURE(count);
+		CHECK_FALSE(destroyed("Alice", count, "Bob"));   // the count below, at and above 2 (structures) and 5 (units): RW 0x7E5437 xor al, al
+		CHECK_FALSE(destroyed("Alice", count, "Alice")); // her own structure
+		CHECK_FALSE(destroyed("Bob", count, "Alice"));   // the other player's keeper
+		CHECK_FALSE(destroyed("<All Players>", count, "<All Players>"));
+	}
+	CHECK(f.engine().stats().unportedConditions.count("PLAYER_DESTROYED_N_BUILDINGS_PLAYER") == 0);
+	CHECK(f.engine().stats().unportedConditions.empty());
+	CHECK(f.noteCount("***Invalid Player name") == 0);
+
+	// Bob's scripts: Alice is his enemy and has destroyed 3 of his structures (a ScoreKeeper comparison would fire)
+	REQUIRE(bob->getRelationship(alice->getDefaultTeam()) == ENEMIES);
+	ScoreKeeper::Totals aliceTotals;
+	aliceTotals.structuresDestroyed[bob->getPlayerIndex()] = 3;
+	alice->getScoreKeeper().restoreTotals(aliceTotals);
+	f.frames(1);
+	CHECK(f.engine().flag("Bob/ran")); // the side's scripts ran once (flags are side-qualified)
+	CHECK_FALSE(f.engine().flag("Bob/reacted"));
+	CHECK_FALSE(f.engine().flag("Bob/badPlayer"));
+	CHECK_FALSE(f.engine().flag("Bob/badOpponent"));
+	CHECK_FALSE(f.engine().flag("Bob/badBoth"));
+	// both parameters resolved, parameter 0 then parameter 2 with no exit in between (RW 0x7E53FB / 0x7E541D): each unknown name reported once (the
+	// port's message text, not retail's `***Invalid Player name: "%s"***`)
+	CHECK(f.noteCount("***Invalid Player name (Nobody)***") == 1);
+	CHECK(f.noteCount("***Invalid Player name (Nobody2)***") == 1);
+	CHECK(f.noteCount("***Invalid Player name (Nobody3)***") == 1);
+	CHECK(f.noteCount("***Invalid Player name (Nobody4)***") == 1);
+	f.frames(9);
+	CHECK_FALSE(f.engine().flag("Bob/reacted"));
+	CHECK(f.engine().stats().unportedConditions.empty());
+}

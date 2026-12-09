@@ -185,6 +185,7 @@ enum ConditionType
 	PLAYER_ALL_DESTROYED = 5,
 	PLAYER_BUILT_UPGRADE = 69,
 	PLAYER_BUILT_UPGRADE_FROM_NAMED = 70,
+	PLAYER_DESTROYED_N_BUILDINGS_PLAYER = 71,
 	CAN_BUILD_OBJECTTYPE_AT_BASE = 169,
 	PLAYER_HAS_NUM_UNITS_WITH_UPGRADE = 178
 };
@@ -2069,6 +2070,20 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 			}
 		});
 		return count >= param(c, 1).intValue;
+	}
+	case PLAYER_DESTROYED_N_BUILDINGS_PLAYER:
+	{
+		// lane MODCOMPAT-AI: RW 0x7EB7CD case 0x47 (jump table entry RW 0x7ED51C = 0x7ED414 + (71 - 5) * 4 -> RW 0x7EC4A2) -> RW 0x7E53ED(player,
+		// count, opponent): the player mask of parameter 0 (RW 0x75968D) and its first player (RW 0x6A85EE), then the same for parameter 2 with no exit
+		// in between, then `xor al, al`: false whatever the players, the count (parameter 1, never read) and the ScoreKeeper. BFME2 1.06 is the same
+		// (decomp ScriptConditions.cpp, evaluatePlayerDestroyedNOrMoreBuildings 0x003E4810: "never finished"). ZH (GeneralsMD ScriptConditions.cpp,
+		// evaluatePlayerDestroyedNOrMoreBuildings) is the same unfinished stub: both players resolved, the count commented out, FALSE (`@todo CLH
+		// implement me!`); RotWK and BFME2 resolve a mask and take its first player instead of ZH's single player. Both parameters go through the
+		// port's player helper, so an invalid name is reported for each (RW 0x758F7C, RW 0x759134); that helper's message text and its missing
+		// NULL-current-player check (RW 0x75968D -> RW 0x6057EE: "***Unexpected NULL player:***" and mask 0) differ from retail
+		(void)firstPlayer(engine, param(c, 0).stringValue);
+		(void)firstPlayer(engine, param(c, 2).stringValue);
+		return false;
 	}
 	case PLAYER_LOST_OBJECT_TYPE:
 	{
