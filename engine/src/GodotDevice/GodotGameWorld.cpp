@@ -7462,6 +7462,13 @@ Dictionary GameWorld::clear_game_data(bool show_score_screen)
 		}
 		const std::vector<int> disconnected = m_netSession ? m_netSession->disconnectedPlayerIndices() : std::vector<int>(); // RW 0x90313E
 		m_scoreScreen = ScoreScreenData::build(logic, type, slotPlayers, disconnected);
+		m_scoreScreen.replayPlayback = m_replayPlayback != nullptr;
+		if (type == 2 && m_saveLoad && m_saveLoad->state() == CommandLogLoad::State::Ready && m_pendingSave &&
+			m_pendingSave->header.savePoint == 0 && m_start && !m_start->observer)
+		{
+			m_scoreScreen.loadedSkirmishHonors =
+				SkirmishHonorsGame::fromStart(m_start->message.game, m_start->localSlot, m_start->mapPlayerCount);
+		}
 		// lane PLATFORMICON-1: each human's system, from the network game's start (display data; none in single player)
 		if (m_netStarted && m_netSession)
 		{

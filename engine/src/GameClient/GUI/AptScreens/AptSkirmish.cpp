@@ -318,10 +318,11 @@ void AptSkirmish::registerProfileCommands()
 	registerCommand("AptSkirmish::OnStatsMenu", [this](const std::string &) {
 		m_profileState = kStateStats;
 		// lane ONLINEHUB-1: Stats.swf's registrations (AptStats, RW 0x9F021E) before the movie loads it: the player's own statistics from the games
-		// this installation recorded (GameClient/GameRecords.h); RotWK's skirmish profile records are not read [S-4874]
+		// this installation recorded (GameClient/GameRecords.h) and, for RotWK skirmishes, the current profile's real-time ranks.
 		if (!m_lan && !m_statsPage)
 		{
-			m_statsPage = std::make_unique<AptStats>(windows(), m_env, AptStats::Host::Skirmish, ownerWindow());
+			const bool showRanks = !m_strategic && supportsSkirmishRankPoints(m_env.fileSystem);
+			m_statsPage = std::make_unique<AptStats>(windows(), m_env, AptStats::Host::Skirmish, ownerWindow(), showRanks);
 			m_statsPage->setLevel(level());
 			m_statsPage->setMapNames([this](const std::string &key) {
 				const MapCacheEntry *m = m_setup ? m_setup->findMap(key) : nullptr;
@@ -3294,20 +3295,10 @@ bool AptSkirmish::startGame()
 	{
 		SkirmishHonorsGame &h = *m_env.skirmishHonors;
 		h = SkirmishHonorsGame();
-		if ((setupFlags() & 1) && !message.game.cheatModeOn()) // lane CHEAT-1: a Cheat Mode game earns no battle honors
+		if (setupFlags() & 1)
 		{
-			h.valid = true;
-			for (int i = 0; i < MAX_SLOTS; ++i)
-			{
-				h.slots[(size_t)i].state = (int)message.game.slots[i].state;
-				h.slots[(size_t)i].team = message.game.slots[i].teamNumber;
-			}
-			h.localSlot = m_setup->localSlot();
-			h.mapKey = message.game.mapName;
-			for (const MapCacheEntry &m : m_setup->source().maps())
-			{
-				h.mapPlayers = m.name == h.mapKey ? m.numPlayers : h.mapPlayers; // GameInfo RW 0x803C52: the cache's player count, -1 not there
-			}
+			const MapCacheEntry *map = m_setup->findMap(message.game.mapName);
+			h = SkirmishHonorsGame::fromStart(message.game, m_setup->localSlot(), map ? map->numPlayers : -1);
 		}
 	}
 	m_env.newGame->queueNewGame(message);
