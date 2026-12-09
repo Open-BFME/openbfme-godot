@@ -1004,6 +1004,7 @@ blocks). The three can run in parallel: their blocks do not overlap, and each bl
 | SAVE-4c | `obfme:Shroud` | "shroud" | the shroud cells per player |
 | SAVE-4c | `obfme:SkirmishAI` | "skirmish AI" | AIPlayer / AISkirmishPlayer (RW 0x8F5756 / 0x8F3F6C), the builders, tactics, target chooser, groups |
 | SAVE-4d | `obfme:ScriptEngine` | "script engine" | flags, counters, timers, completed and sequential scripts, the acquired-science queues' cursors (the players' notice history is saved by obfme:Players); Lua client state is not saved |
+| PORT-113 | part of `obfme:Players` | `Player::xfer` | version 4 (written when `m_lightPoints` is touched): `LightPointTracker::xfer` (RW + 0x338) after v3's AIPlayer repair queue; versions 1..3 call `m_lightPoints.reset()` |
 | SAVE-4d | `obfme:Victory`, `obfme:Weather`, `obfme:Economy`, `obfme:CreateAHero`, `obfme:TerrainTrees`, `obfme:LargeGroupAudio` | "victory", "weather", "economy", "create-a-hero", "terrain trees", "large group audio" | the weather changes every frame (seen by the core test); the economy's settings part is configuration (declare it rebuilt), its context and terrain resource cells are state |
 
 Every lane also checks the state its subsystems keep **outside** the hash that a later frame reads (SAVES.md
