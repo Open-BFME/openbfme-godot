@@ -320,6 +320,9 @@ public:
 	void aiExit(Object *container, CommandSourceType source);
 	// AI command 0x3E -> RW 0x664767: AIHordeExitState (53)
 	void aiHordeExit(Object *container, CommandSourceType source);
+	// lane COMBINE-1 (GameLogic/AI/AICombineState.h): RW 0x770F43 aiCombine (AI command 0x45) -> RW 0x66AD2A -> AI vslot 0xC8 privateCombine RW 0x664533: with
+	// ActionManager::canCombine (RW 0x82C254) the machine is cleared, `other` is the goal, the source is kept and AICombineState (60) runs
+	void aiCombine(Object *other, CommandSourceType source);
 	// RW 0x881FF3: AI command 0x2E -> AI vslot 0x13C RW 0x66491A: nothing for an object that cannot move (RW 0x690E97); else state 20 (flee), not ported: counted (S-221)
 	void aiFleeFromObject(Object *from, CommandSourceType source);
 
