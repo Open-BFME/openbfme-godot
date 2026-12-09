@@ -34,6 +34,7 @@
 // (S-191); the ground layer only (S-161); the tighten move itself (groupTightenToPosition) is not ported: a tighten makes the port's ZH group move.
 
 #include "GameLogic/AI/AIGroup.h"
+#include "GameLogic/AI/AIGarrisonStates.h"
 
 #include "Common/GameCommon.h"
 #include "Common/Thing/ThingTemplate.h"
@@ -119,14 +120,19 @@ const char *AIGroup::marchStopLine()
 
 bool AIGroup::getCenter(Coord3D &center) const
 {
-	// the inline getCenter of RW 0x77348C (decomp AIGroupMoveFormation.cpp): the mobile members with an AI that are not held; with none of them, every member
-	// that is not held
+	return centerOf(m_members, center);
+}
+
+bool AIGroup::centerOf(const std::vector<Object *> &members, Coord3D &center)
+{
+	// RW 0x76EDA7 (SSE; decomp AIGroupMoveFormation.cpp; RW 0x77348C calls it at 0x7734A9, and RW 0x755B77 inlines the same body): the members that are
+	// not held (Object + 0x1C8 bit 3), mobile (RW 0x690E97) and have an AI; with none of them, every member that is not held; the sums times 1.0f / count.
+	// No member counted: 1 / 0 makes a NaN centre and the answer is false
 	int count = 0;
 	center = Coord3D{ 0.0f, 0.0f, 0.0f };
-	for (const Object *o : m_members)
+	for (const Object *o : members)
 	{
-		const AIUpdateInterface *ai = o->getAIUpdateInterface();
-		if (held(*o) || !ai || ai->isImmobile())
+		if (held(*o) || !GarrisonRules::isMobile(*o) || !o->getAIUpdateInterface())
 		{
 			continue;
 		}
@@ -135,28 +141,25 @@ bool AIGroup::getCenter(Coord3D &center) const
 		center.z = SimMath::addf32(center.z, o->getPosition()->z);
 		++count;
 	}
-	if (count == 0 && !m_members.empty())
+	if (count == 0)
 	{
-		for (const Object *o : m_members)
+		for (const Object *o : members)
 		{
 			if (held(*o))
 			{
 				continue;
 			}
-			center.x = SimMath::addf32(o->getPosition()->x, center.x);
+			center.x = SimMath::addf32(center.x, o->getPosition()->x);
 			center.y = SimMath::addf32(center.y, o->getPosition()->y);
 			center.z = SimMath::addf32(center.z, o->getPosition()->z);
 			++count;
 		}
 	}
-	if (count == 0)
-	{
-		return false; // RW divides by 0 here (a NaN centre) and answers false
-	}
-	center.x = SimMath::divf32(center.x, (float)count);
-	center.y = SimMath::divf32(center.y, (float)count);
-	center.z = SimMath::divf32(center.z, (float)count);
-	return true;
+	const float scale = SimMath::divf32(1.0f, (float)count); // RW 0x76EE7B .. 0x76EEB3
+	center.x = SimMath::mulf32(scale, center.x);
+	center.y = SimMath::mulf32(scale, center.y);
+	center.z = SimMath::mulf32(center.z, scale);
+	return count > 0;
 }
 
 bool AIGroup::getMinMaxAndCenter(Coord2D &min, Coord2D &max, Coord3D &center) const
