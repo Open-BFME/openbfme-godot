@@ -58,7 +58,10 @@ public:
 	SpecialPowerTemplate *getFinalOverride() { return m_nextOverride ? m_nextOverride->getFinalOverride() : this; }
 	const SpecialPowerTemplate *getFinalOverride() const { return m_nextOverride ? m_nextOverride->getFinalOverride() : this; }
 
-	const std::string &getName() const { return m_name; }
+	// the name of the final override: RotWK 2.01 reads it inline as getFinalOverride() (RW 0x688D3C) then + 0x10 (m_name), e.g. RW 0x68FFAB, 0x6A4D11,
+	// 0x6A75B9, 0x77BA63, 0x77E624. (RW 0x896AA7 is the same walk for + 0x5C, m_palantirMovie: its one caller, RW 0x897FB2, hands the string to
+	// TheInGameUI RW 0x6D5397.)
+	const std::string &getName() const { return getFinalOverride()->m_name; }
 	unsigned getID() const { return m_id; }
 	int getSpecialPowerType() const { return m_type; }
 	unsigned getReloadTime() const { return m_reloadTime; }
