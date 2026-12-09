@@ -20,6 +20,7 @@
 // 0x741675 tier A): the collision-ignore timer of a repeated requester (AI + 0x178 while + 0x3B8), the locomotor's preferred point (RW 0x5E39CE) and the saved
 // goal (RW 0x741675) before RotWK's temporary state (RW 0x74168E).
 
+#include "GameLogic/AI/AIGarrisonStates.h"
 #include "GameLogic/Module/AIUpdate.h"
 
 #include "Common/GameCommon.h"
@@ -499,7 +500,7 @@ void AIUpdateInterface::aiMoveAwayFromUnit(Object *unit, const Coord3D &requeste
 	}
 	Object &obj = *getObject();
 	// RW 0x66DA5F: the unit, AI + 0x3BD, mobility (RW 0x690E97), then vslot 0x1B0 (review r3: the base slot RW 0x8BD372 returns true; no subclass override is ported)
-	if (unit == nullptr || isAiInDeadState() || isImmobile() || !m_world || !m_machine)
+	if (unit == nullptr || isAiInDeadState() || !GarrisonRules::isMobile(*getObject()) || !m_world || !m_machine) // RW 0x66DA5F: RW 0x690E97 at 0x66DA7D
 	{
 		return;
 	}

@@ -220,6 +220,9 @@ void W3D_Ensure_Light_Globals()
 	rs->global_shader_parameter_add(StringName("sel_grid"), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4(0.0f, 0.0f, 1.0f, 0.0f));
 	rs->global_shader_parameter_add(StringName("sel_grid2"), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4(0.0f, 0.0f, 0.0f, 0.0f));
 	rs->global_shader_parameter_add(StringName("sel_alpha_ref"), RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 96.0f);
+	// lane BLOBSHADOW-1: the SHADOW_DECAL blob accumulation texture and its ground rectangle (godot/shaders/blob_shadows.gdshaderinc; width 0 = none)
+	rs->global_shader_parameter_add(StringName("blob_shadow_tex"), RenderingServer::GLOBAL_VAR_TYPE_SAMPLER2D, Variant());
+	rs->global_shader_parameter_add(StringName("blob_shadow_rect"), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4(0.0f, 0.0f, 0.0f, 0.0f));
 	// The terrain shader blends the targeted power's texture with selection decals into ALBEDO.
 	rs->global_shader_parameter_add(StringName("radius_cursor_texture"), RenderingServer::GLOBAL_VAR_TYPE_SAMPLER2D, Variant());
 	rs->global_shader_parameter_add(StringName("radius_cursor_transform"), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4());
@@ -504,7 +507,7 @@ Ref<Texture2D> W3DMaterialFactory::Load_Texture(const std::string &name, std::ve
 	}
 	TextureResolution res = Resolve_Packed_W3D_Texture(name, [&](const std::string &p) { return Fs.doesFileExist(p); }, isBfme1Data(Fs)); // community PR #36: the archives' layout
 	bool isPng = false;
-	if (!res.Found && !isBfme1Data(Fs) && name.size() > 4)
+	if (!res.Found && res.Probed && !isBfme1Data(Fs) && name.size() > 4)
 	{
 		// lane WOTR-2 [inference, as the W3DModelBuilder's WOTR-1 fallback]: a few retail textures exist only as .png in the compiled folder
 		// (LivingMap's LM_MinasTirith); the compiled-only .jpg ones (LM_Smoke, EXLavaSeq) resolve through Resolve_Packed_W3D_Texture above
@@ -521,7 +524,10 @@ Ref<Texture2D> W3DMaterialFactory::Load_Texture(const std::string &name, std::ve
 	}
 	if (!res.Found)
 	{
-		if (!quietWhenMissing)
+		// A name without an extension (the W3D data's `None`, GBFARM_BIB / ANGPORTER.BUCKET / CAH_skull) is never opened by
+		// retail's loader (RW 0x530D59: no dot, no candidate), so its 1 x 1 texture (RW 0x53193E) is the whole story and
+		// retail logs nothing. The caller still draws W3D_MISSING_TEXTURE_COLOR, as before.
+		if (!quietWhenMissing && res.Probed)
 		{
 			errors.push_back("texture not found: " + name
 				+ (res.TerrainFolderPath.empty() ? std::string() : " (a file of that name exists only as " + res.TerrainFolderPath + ", which retail's texture lookup does not search: RW 0x477D1C)"));

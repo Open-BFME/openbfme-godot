@@ -652,7 +652,9 @@ std::unique_ptr<AIStateMachine> AIUpdateInterface::makeStateMachine()
 {
 	std::unique_ptr<AIStateMachine> m = std::make_unique<AIStateMachine>(*this, machineName());
 	// B1 AIStateMachineConstructor.cpp (ids), ZH AIStates.cpp (states and their success / failure transitions: the move states fall back to idle)
-	m->defineState(AI_IDLE, std::make_unique<AIIdleState>(*m), AI_IDLE, AI_IDLE);
+	// RW 0x7537E0 .. 0x7537EE: the idle state's failure goes to 0x4E, AIGoingIdleState (onEnter RW 0x743864 tells the StancesBehavior onMoveEnd and fails on
+	// to idle); the idle state's stance countdown (RW 0x7553AB) is what fails it
+	m->defineState(AI_IDLE, std::make_unique<AIIdleState>(*m), AI_IDLE, AI_GOING_IDLE);
 	// lane PLAY-4: RotWK's move states 1 and 0x1A end in AIGoingIdleState 0x4E (RW 0x753755), which tells the stances the move ended, then goes idle
 	m->defineState(AI_MOVE_TO, std::make_unique<AIMoveToMachineState>(*m), AI_GOING_IDLE, AI_GOING_IDLE);
 	m->defineState(AI_FOLLOW_PATH, std::make_unique<AIFollowPathState>(*m, false), AI_IDLE, AI_IDLE);
@@ -850,6 +852,7 @@ UpdateSleepTime AIUpdateInterface::update()
 			if (Object *t = attackMoveTarget())
 			{
 				aiAttackObject(t, CMD_FROM_AI);
+				setVictimAutoAcquired(); // lane APPROACHGIVEUP-1: RW 0x7558AB (retail switches its own machine; the port's command cleared the flag first)
 			}
 		}
 	}
@@ -1087,6 +1090,8 @@ bool AIUpdateInterface::aiAttackMoveToPosition(const Coord3D &pos, CommandSource
 	setLastCommandSource(source);
 	m_attackMoveActive = true;
 	m_attackMoveGoal = goal;
+	m_attackMoveRetries = kAttackMoveRetries; // lane ATTACKMOVE-2: RW 0x75060F (onEnter: + 0x5C = 5)
+	m_attackMoveSleepUntil = 0;
 	m_machine->setState(AI_MOVE_TO);
 	if (ObjectWeapons *weapons = obj->getWeapons())
 		if (Weapon *weapon = weapons->currentWeapon())
@@ -1219,7 +1224,8 @@ void AIUpdateInterface::aiMoveToObject(Object *target, CommandSourceType source)
 		return; // lane MODULES-3: RW 0x667174
 	}
 	m_world->noteStop(kStopCommands);
-	if (!target || hasKind(*getObject(), kindBits().immobile) || m_mover->isAiDead())
+	// RW 0x66B636 (BFME2 decomp AIUpdateInterfacePrivateCommands.cpp bfmePrivateCommand01, tier B; state 1): Object::isMobile RW 0x690E97
+	if (!target || !GarrisonRules::isMobile(*getObject()) || m_mover->isAiDead())
 	{
 		return;
 	}
@@ -1319,7 +1325,7 @@ void AIUpdateInterface::privateFollowPath(const std::vector<Coord3D> &path, Obje
 	{
 		return;
 	}
-	if (hasKind(*getObject(), kindBits().immobile))
+	if (!GarrisonRules::isMobile(*getObject())) // RW 0x66BAC1 (privateFollowPath, BFME2 decomp AIUpdateInterfacePrivateCommands.cpp): RW 0x690E97 at 0x66BAD0
 	{
 		return;
 	}
@@ -1338,7 +1344,7 @@ void AIUpdateInterface::aiFollowPathAsTeam(const std::vector<Coord3D> &path, Obj
 	{
 		return;
 	}
-	if (hasKind(*getObject(), kindBits().immobile))
+	if (!GarrisonRules::isMobile(*getObject())) // RW 0x690E97 at 0x66BBA9
 	{
 		return;
 	}
@@ -1367,7 +1373,7 @@ void AIUpdateInterface::aiFollowPathAsTeamAttack(const std::vector<Coord3D> &pat
 	{
 		return;
 	}
-	if (hasKind(*getObject(), kindBits().immobile))
+	if (!GarrisonRules::isMobile(*getObject())) // RW 0x690E97 at 0x66BC74
 	{
 		return;
 	}
@@ -1553,6 +1559,21 @@ void AIUpdateInterface::aiHordeExit(Object *container, CommandSourceType source)
 	setLastCommandSource(source);
 	m_machine->setState(AI_HORDE_EXIT);
 	wakeUpNow();
+}
+
+// RW 0x66491A (AI command 0x2E)
+void AIUpdateInterface::aiFleeFromObject(Object *from, CommandSourceType source)
+{
+	(void)from;
+	if (!acceptCommand(source, 0x2E))
+	{
+		return; // RW 0x667174: aiDoCommand's gate (lane MODULES-3) before the command
+	}
+	if (!GarrisonRules::isMobile(*getObject())) // RW 0x664920: RW 0x690E97
+	{
+		return;
+	}
+	aiUnported("aiFleeFromObject (AI command 0x2E: state 20, RW 0x66491A)", source);
 }
 
 void AIUpdateInterface::aiUnported(const char *command, CommandSourceType)
@@ -2352,6 +2373,10 @@ void AIUpdateInterface::crc(StateHasher &h) const
 	h.addU32(m_moveAwayRequesters[1]);
 	h.addBool(m_canPathThroughUnits);
 	h.addBool(m_attackMoveActive);
+	if (m_victimAutoAcquired) // lane APPROACHGIVEUP-1: RW AI + 0x3C7, hashed while set
+	{
+		h.addU32(0x3C7u);
+	}
 	if (m_attitude != 0) // lane SCRIPT-3: hashed once a script changed it
 	{
 		h.addI32(0x218 + m_attitude);
@@ -2363,6 +2388,11 @@ void AIUpdateInterface::crc(StateHasher &h) const
 	h.addFloat(m_attackMoveGoal.x);
 	h.addFloat(m_attackMoveGoal.y);
 	h.addFloat(m_attackMoveGoal.z);
+	if (attackMoveRetryStateSet()) // lane ATTACKMOVE-2: hashed once a march used a retry
+	{
+		h.addI32(m_attackMoveRetries);
+		h.addU32(m_attackMoveSleepUntil);
+	}
 	h.addU32(m_nextMoodCheck);
 	h.addBool(m_randomlyOffsetMoodCheck); // lane TARGET-1: AI + 0x3BC / + 0x1A4
 	h.addU32(m_orderedMeleeTarget);

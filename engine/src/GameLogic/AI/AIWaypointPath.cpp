@@ -13,6 +13,7 @@
 #include "GameLogic/WeaponState.h"
 #include "GameLogic/AI/AIMove.h"
 #include "GameLogic/AI/AIGarrisonStates.h"
+#include "GameLogic/AI/AIGroup.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
@@ -39,7 +40,7 @@ const char *waypointPathStopLine()
 	return "[S-1189] AI waypoint paths (RW 0xC28F90 states 2 .. 5): a team's formation offsets are ported (lane BACKLOG-8: RW 0x94FCBA through RW 0x771E7D "
 		   "and the state's group offset); a team without a formation keeps no offset from its group's centre, the AI group of a skirmish team's arrival test "
 		   "keeps no group id or membership (lane AIDATA-1 ported the test), the SHIP water path (state 0x49) and the mood switch to attack-follow (RW 0x755A35) are not ported (lane WARG-1 ported the attack-follow states 0x22 / 0x23 "
-		   "without the AI crate and AI + 0x3C7); the internal move is the port's AIMoveToState";
+		   "without the AI crate); the internal move is the port's AIMoveToState";
 }
 
 AIFollowWaypointPathState::AIFollowWaypointPathState(AIStateMachine &m, bool asTeam, bool exact)
@@ -200,39 +201,9 @@ bool AIFollowWaypointPathState::skirmishTeamCloseEnough(Team &team)
 	// TheAI->createGroup (RW 0x70042A) filled by Team::getTeamAsAIGroup (RW 0x7A3D3D); INFERENCE (S-1189): the port keeps no AI group list, group ids or an
 	// object's group membership, so the new group is the member list alone
 	const std::vector<Object *> members = ScriptActions::teamAIGroup(team);
-	// AIGroup::getCenter RW 0x76EDA7 (SSE): the members that are not held (Object + 0x1C8 bit 3), mobile (RW 0x690E97) and have an AI; with none of them, every
-	// member that is not held; the sums times 1.0f / count (no member: 1 / 0 and a NaN centre, which fails the compare below)
-	Coord3D center{ 0.0f, 0.0f, 0.0f };
-	int counted = 0;
-	const auto held = [](const Object &o) { return (o.getDisabledMask() & (1u << DISABLED_HELD)) != 0; };
-	for (const Object *o : members)
-	{
-		if (held(*o) || !GarrisonRules::isMobile(*o) || !o->getAIUpdateInterface())
-		{
-			continue;
-		}
-		center.x = SimMath::addf32(center.x, o->getPosition()->x);
-		center.y = SimMath::addf32(o->getPosition()->y, center.y);
-		center.z = SimMath::addf32(o->getPosition()->z, center.z);
-		++counted;
-	}
-	if (counted == 0)
-	{
-		for (const Object *o : members)
-		{
-			if (held(*o))
-			{
-				continue;
-			}
-			center.x = SimMath::addf32(o->getPosition()->x, center.x);
-			center.y = SimMath::addf32(o->getPosition()->y, center.y);
-			center.z = SimMath::addf32(o->getPosition()->z, center.z);
-			++counted;
-		}
-	}
-	const float scale = SimMath::divf32(1.0f, (float)counted);
-	center.x = SimMath::mulf32(scale, center.x);
-	center.y = SimMath::mulf32(scale, center.y);
+	// AIGroup::getCenter RW 0x76EDA7 (AIGroup::centerOf; with no member counted the centre is NaN and fails the compare below)
+	Coord3D center;
+	AIGroup::centerOf(members, center);
 	// the offset to the state's goal position (+ 0x20 / + 0x24: the waypoint plus the group offset, as the internal move holds it), z = 0
 	const Coord3D &goal = m_move->goal();
 	const float dx = SimMath::subf32(center.x, goal.x);
@@ -600,7 +571,8 @@ StateReturnType AIAttackFollowWaypointPathState::update()
 	if (Object *victim = self.getNextMoodTarget(!retarget, false)) // RW 0x755E3F: RW 0x66844A
 	{
 		m_attackMachine->setGoalObject(victim->getID()); // vslot 0x38
-		m_attackMachine->setState(AI_ATTACK_OBJECT);     // 10 (AI + 0x3C7 = 1 is not ported, S-1189)
+		m_attackMachine->setState(AI_ATTACK_OBJECT);     // 10
+		self.setVictimAutoAcquired();                    // lane APPROACHGIVEUP-1: RW 0x755E77, AI + 0x3C7 = 1
 		return STATE_CONTINUE;
 	}
 	if (repath)

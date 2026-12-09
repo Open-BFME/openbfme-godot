@@ -140,6 +140,7 @@
 #include <fstream>
 #include <chrono>
 #include <cmath>
+#include <set>
 
 // the binary's model condition names (GameLogic/BitFlags.h: not included here, its ModelConditionFlags typedef collides with Common/ModelState.h)
 extern const char *const TheModelConditionNames[];
@@ -442,6 +443,9 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("set_effects_lod", "lod"), &GameWorld::set_effects_lod); // lane GLOW-1
 	ClassDB::bind_method(D_METHOD("get_glow_host"), &GameWorld::get_glow_host);
 	ClassDB::bind_static_method("GameWorld", D_METHOD("set_texture_reduction", "reduction"), &GameWorld::set_texture_reduction); // lane OPTS-2
+	ClassDB::bind_static_method("GameWorld", D_METHOD("set_shadow_decals", "decals", "volumes"), &GameWorld::set_shadow_decals); // lane BLOBSHADOW-1
+	ClassDB::bind_method(D_METHOD("get_blob_report"), &GameWorld::get_blob_report);
+	ClassDB::bind_method(D_METHOD("get_decal_shadows"), &GameWorld::get_decal_shadows); // lane DRAWDECAL-1
 	ClassDB::bind_static_method("GameWorld", D_METHOD("get_texture_reduction"), &GameWorld::get_texture_reduction);
 	ClassDB::bind_method(D_METHOD("order_attack", "ids", "target"), &GameWorld::order_attack);
 }
@@ -677,6 +681,12 @@ Dictionary GameWorld::setup(const Ref<RetailFileSystem> &fs)
 	m_treeTopple.reset(); // lane SPELL-3
 		reset_streaks(); // the streak texture factory references the previous archive file system
 		m_fs = fs;
+		if (m_fxPlayer)
+		{
+			// PORT-330 port fix: the FX player (kept across setups) holds the old world's FXList parse services; they go with that world, so
+			// the player and its playback must not keep the pointer when this setup fails before the FX block hands them the new world's
+			m_fxPlayer->setParseServices(nullptr);
+		}
 		m_world.reset(new RetailObjectWorld(*fs->archive_fs()));
 		m_options.reset(new MapObjectOptions());
 		std::string error;
@@ -738,7 +748,24 @@ Dictionary GameWorld::setup(const Ref<RetailFileSystem> &fs)
 				m_fxPlayer->set_name("LiveFX");
 				add_child(m_fxPlayer);
 			}
-			const Dictionary fx = m_fxPlayer->setup(fs);
+			// PORT-330 (S-190): the FXList blocks the FX player parses are checked against the same TheAudio / TheEva tables the world loaded.
+			// Port fix: a world the map cache or the settings dropped above leaves none (the services went with it), never a dangling pointer
+			m_fxPlayer->setParseServices(m_world ? m_world->fxListParseServices() : nullptr);
+			// the FX files are read with the #define table retail's FX load sees (macros a mod defines in an earlier file, e.g. Water.ini #include);
+			// a world whose load never reached the FX subsystems is an error, never the GameData macros alone
+			Dictionary fx;
+			if (m_world && m_world->report().macrosBeforeFXTaken)
+			{
+				fx = m_fxPlayer->setupWithMacros(fs, m_world->report().macrosBeforeFX);
+			}
+			else if (m_world)
+			{
+				errors.push_back("FX: the object world's INI load did not reach TheFXParticleSystemManager (no FX macro table)");
+			}
+			else
+			{
+				fx = m_fxPlayer->setup(fs);
+			}
 			m_fxSetupErrors = fx.get("errors", Array());
 			for (int64_t i = 0; i < m_fxSetupErrors.size(); ++i)
 			{
@@ -791,12 +818,20 @@ void GameWorld::clear_scene()
 	m_cahCameraOffsetValid = false;
 	restoreClientPool(); // lane PERF-CLIENT: the client job pool has its full size again
 	m_game.reset(); // the objects (and through them the drawables) first
+	m_blobSpecs.clear(); // lane BLOBSHADOW-1 (review): keyed by template, module and state addresses, which the next map's data may reuse
+	m_decalSpecs.clear(); // lane DRAWDECAL-1: the same keys
+	m_decalShadows.clear();
+	m_decalFades.clear();
 	m_clientRuntime.reset();
 	m_treeTopple.reset(); // lane SPELL-3
 	for (uint32_t id = 0; id < m_views.size(); ++id) remove_view(id);
 	m_views.clear();
 	m_dynamicModels.clear();
 	m_staticModels.clear();
+	m_prewarmQueue.clear();
+	m_prewarmCursor = 0;
+	m_prewarmNextMs = 0.0;
+	m_prewarmBuilt = m_prewarmFailed = 0;
 	m_buffInstances.clear(); // lane SPELL-4: the buffs' instances went with the instancer
 	m_staticId = m_dynamicId = 0;
 	m_textureClock = 0.0;
@@ -902,6 +937,11 @@ void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &
 		{
 			swaps = floorWeatherSwaps(d.draws[p.module].data, m_streakWeather); // a map-placed building's floor (bib) on a snowy map
 		}
+		else if (p.kind == W3D_DRAWKIND_TREE && !p.textureName.empty())
+		{
+			// RW 0x4E8C1B / RW 0x4EC9B5: W3DShrubBuffer / W3DTreeBuffer keys tree types by (ModelName, TextureName) and applies TextureName
+			swaps.emplace_back("*", p.textureName);
+		}
 		const bool isTree = p.kind == W3D_DRAWKIND_TREE; // RW 0x4E6753 / 0x4E699E / 0x4E9BD5: trees and shrubs draw with Vegetation.fx
 		const std::string key = AsciiStringUtil::lowered(p.modelName) + W3DInstancer::Texture_Swap_Suffix(swaps) + (isTree ? "#veg" : "");
 		auto it = m_staticModels.find(key);
@@ -928,8 +968,8 @@ void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &
 		if (p.kind != W3D_DRAWKIND_FLOOR)
 		{
 			const auto *module = p.module < d.draws.size() ? dynamic_cast<const W3DModelDrawModuleData *>(d.draws[p.module].data) : nullptr;
-			staticInst->set_instance_cast_shadow(instance, ObjectShadow::castsMap(d.info ? d.info->tmpl : nullptr, module,
-				p.draw ? p.draw->currentModelState() : nullptr));
+			staticInst->set_instance_shadow_caster(instance, ObjectShadow::casterKind(d.info ? d.info->tmpl : nullptr, module,
+				p.draw ? p.draw->currentModelState() : nullptr)); // lane MAPCAST-1
 		}
 		if (d.fate == MAPOBJ_CLIENT_SHRUB || d.fate == MAPOBJ_CLIENT_PROP)
 		{
@@ -1395,6 +1435,13 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	dyn->set_pose_culling(m_perf3Client); // PiP supplies an additional frustum when a second camera sees the live objects.
 	dyn->set_draw_culling(m_drawCulling); // lane GPUPERF-2: the same frusta decide what is drawn
 	timings["static_layer_ms"] = timing::elapsedMs(t0);
+	// lane PERF-4 (owner report 2026-11-10): build the local faction's unit / building / placement-flag / move-hint models now, while the
+	// loading screen covers the map; their meshes, textures and materials are then cached for the first spawn or first placement. Its own
+	// timing is outside static_layer_ms, so the load report's total does not count it twice.
+	prewarm_match_models(*dyn, timings);
+	// S-029 (1): no pivot-fade dither for the first two seconds of a game (the black dither pixels are conspicuous on snowy maps).
+	// Start it after the synchronous prewarm: a slow load must not consume the first played frames' warm-up.
+	begin_fade_warmup();
 
 	t0 = nowMs();
 	refresh_shroud(true);
@@ -1422,6 +1469,8 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	objects["initial_health_applied"] = (int64_t)r.loop.initialHealthApplied;
 	objects["by_template_top"] = countsToDict(r.loop.byTemplate, 30);
 	objects["owner_fallbacks"] = countsToDict(r.loop.ownerFallbacks);
+	objects["culled_for_mp"] = (int64_t)r.loop.culledForMP;              // MAPCULL-1: objects of an empty multiplayer slot (RW 0x62DF7B)
+	objects["culled_by_template"] = countsToDict(r.loop.culledByTemplate);
 	objects["unported_keys"] = countsToDict(r.loop.unportedKeys);
 	report["objects"] = objects;
 	Dictionary logic;
@@ -1655,11 +1704,6 @@ void GameWorld::remove_view(uint32_t drawableId)
 	W3DInstancer *dyn = instancerOf(m_dynamicId);
 	for (EntryView &e : m_views[drawableId].entries)
 	{
-		if (auto *decal = e.shadowDecalId ? Object::cast_to<Decal>(ObjectDB::get_instance(godot::ObjectID(e.shadowDecalId))) : nullptr)
-		{
-			decal->set_visible(false);
-			decal->queue_free();
-		}
 		if (e.instance >= 0 && dyn)
 		{
 			dyn->remove_instance(e.instance);
@@ -1732,11 +1776,6 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 	{
 		const DrawEntry &e = entries[k];
 		const EntryView &ev = v.entries[k];
-		const ModelConditionInfo *state = e.draw ? e.draw->currentModelState() : nullptr;
-		if (ev.shadowDecalId || (state && state->hasShadow && (state->shadow.type == 0x40 || state->shadow.type == 0x800)))
-		{
-			return false; // Godot decal lifecycle/resource access belongs to the main thread.
-		}
 		if (e.kind == W3D_DRAWKIND_MODEL && e.draw)
 		{
 			if (ev.instance >= 0 && !(e.frontTireBones.empty() && e.rearTireBones.empty()) && !(ev.tireChanges == e.tireChanges && ev.tireInstance == ev.instance))
@@ -1815,8 +1854,10 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 		remove_view((uint32_t)id);
 		return;
 	}
-	const Coord3D shownAt = *d->getPosition();
-	const Transform3D xf = toTransform(d->getBasis(), shownAt, d->getInstanceScale());
+	float presentationBasis[9];
+	Coord3D shownAt;
+	d->getPresentationPose(presentationBasis, shownAt);
+	const Transform3D xf = toTransform(presentationBasis, shownAt, d->getInstanceScale());
 	const bool xfChanged = !v.haveXf || !(xf == v.lastXf);
 	// VIS-1 / STEALTH-1 / GARRISON-1 / lane VISUAL-2: what the presented snapshot leaves undrawn and the fogged ghost's light (Drawable::presentedLook,
 	// shared with the attached particle systems, the buffs and the streaks)
@@ -1837,65 +1878,13 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	v.occlusionEligible = stealthRec && !fogHidden ? stealthRec->occlusion : 0;
 	const bool fogChanged = fogHidden != v.fogHidden;
 	v.fogHidden = fogHidden;
+	v.fogLook = fogLook; // lane BLOBSHADOW-1
 	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogChanged;
 	std::vector<DrawEntry> &entries = d->entries();
 	for (size_t k = 0; k < entries.size() && k < v.entries.size(); ++k)
 	{
 		DrawEntry &e = entries[k];
 		EntryView &ev = v.entries[k];
-		// BFME2 W3DShadowManagerAddShadow routes 0x40 / 0x800 to projected
-		// shadows; W3DProjectedShadowManagerFlushDecals uses the additive preset.
-		// Device inference (S-3304): Godot emission projects the texture onto terrain.
-		// Exact retail ShadowOpacity* timing and projected-shadow blend parity remain open.
-		Decal *shadow = ev.shadowDecalId ? Object::cast_to<Decal>(ObjectDB::get_instance(godot::ObjectID(ev.shadowDecalId))) : nullptr;
-		const ModelConditionInfo *state = e.draw ? e.draw->currentModelState() : nullptr;
-		const ModelShadowInfo *info = state && state->hasShadow ? &state->shadow : nullptr;
-		const auto *modelData = dynamic_cast<const W3DModelDrawModuleData *>(e.data);
-		const bool additive = info && (info->type == 0x40 || info->type == 0x800) && !info->texture.empty() &&
-			info->sizeX > 0.0f && info->sizeY > 0.0f && (!modelData || !modelData->m_shadowForceDisable);
-		if (additive && !fogHidden && !e.moduleHidden && !e.conditionHidden && d->drawOpacity() > 0.0f)
-		{
-			const std::string file = info->texture.find('.') == std::string::npos ? info->texture + ".tga" : info->texture;
-			if (ev.shadowDecalTexture != file)
-			{
-				Ref<W3DModelBuilder> loader;
-				loader.instantiate();
-				const Ref<Texture2D> texture = loader->load_texture(m_fs, toGodot(file));
-				if (texture.is_valid())
-				{
-					if (!shadow)
-					{
-						shadow = memnew(Decal);
-						shadow->set_name(String("DrawableAdditiveDecal_") + String::num_int64(id) + "_" + String::num_int64(k));
-						add_child(shadow);
-						ev.shadowDecalId = shadow->get_instance_id();
-						shadow->set_meta("object_id", (int64_t)d->getObjectID());
-						shadow->set_cull_mask(1u << 19); // GodotMapTerrain only
-						shadow->set_albedo_mix(0.0f);
-						shadow->set_upper_fade(0.0f);
-						shadow->set_lower_fade(0.0f);
-						shadow->set_meta("acceptance_stop", "[S-3304] additive drawable decals: projection/blend and ShadowOpacity timing are unverified");
-					}
-					shadow->set_texture(Decal::TEXTURE_EMISSION, texture);
-					shadow->set_meta("shadow_texture", toGodot(file));
-				}
-				else
-				{
-					if (shadow) shadow->set_texture(Decal::TEXTURE_EMISSION, Ref<Texture2D>());
-					UtilityFunctions::push_error(String("Drawable additive decal: ") + String(Variant(loader->get_report())));
-				}
-				ev.shadowDecalTexture = file; // a missing texture is reported once per state, never retried every frame
-			}
-			if (shadow)
-			{
-				// Match the existing placement decal's SAGE -> Godot ground projection.
-				shadow->set_position(Vector3(SimMath::addf32(shownAt.x, info->offsetX), shownAt.z, -SimMath::addf32(shownAt.y, info->offsetY))); // the audited file's float rule
-				shadow->set_size(Vector3(info->sizeX, 200.0f, info->sizeY));
-				shadow->set_emission_energy(1.0f);
-				shadow->set_visible(shadow->get_texture(Decal::TEXTURE_EMISSION).is_valid());
-			}
-		}
-		else if (shadow) shadow->set_visible(false);
 		// RENDER-2: a structure being built moves along its own Z by the draw's construction offset (RW 0x4B686D)
 		Transform3D entryXf = xf;
 		if (e.constructionOffsetZ != 0.0f)
@@ -2105,8 +2094,8 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				if (ev.shadowInstance != ev.instance || ev.shadowState != shadowState || ev.shadowData != e.data || ev.shadowOn != d->shadowsEnabled()) // S-3304: not every frame
 				{
 					// TOP20 #24: a drawable whose shadows were switched off (RW 0x672D28, ShadowWhenDead No) casts none
-					dyn->set_instance_cast_shadow(ev.instance, e.kind != W3D_DRAWKIND_FLOOR && d->shadowsEnabled() &&
-						ObjectShadow::castsMap(d->getTemplate(), dynamic_cast<const W3DModelDrawModuleData *>(e.data), shadowState));
+					dyn->set_instance_shadow_caster(ev.instance, e.kind != W3D_DRAWKIND_FLOOR && d->shadowsEnabled() ?
+						ObjectShadow::casterKind(d->getTemplate(), dynamic_cast<const W3DModelDrawModuleData *>(e.data), shadowState) : ObjectShadow::CASTER_NONE);
 					ev.shadowOn = d->shadowsEnabled();
 					ev.shadowState = shadowState;
 					ev.shadowData = e.data;
@@ -2243,8 +2232,8 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 					ev.instance = dyn->add_instance(mid, entryXf, String(), 0.0, 1.0);
 					ev.model = model;
 					ev.opacity = 1.0f; // a new instance starts opaque
-					dyn->set_instance_cast_shadow(ev.instance, e.kind != W3D_DRAWKIND_FLOOR && d->shadowsEnabled() &&
-						ObjectShadow::castsMap(d->getTemplate(), dynamic_cast<const W3DModelDrawModuleData *>(e.data), nullptr));
+					dyn->set_instance_shadow_caster(ev.instance, e.kind != W3D_DRAWKIND_FLOOR && d->shadowsEnabled() ?
+						ObjectShadow::casterKind(d->getTemplate(), dynamic_cast<const W3DModelDrawModuleData *>(e.data), nullptr) : ObjectShadow::CASTER_NONE);
 				}
 			}
 			else if (entryXfChanged && ev.instance >= 0)
@@ -2445,6 +2434,8 @@ void GameWorld::refresh_views(double deltaMs)
 		m_occlusionOn = occlusionOn ? 1 : 0;
 		W3D_Set_Occlusion(occlusionOn, m_occlusionColors);
 	}
+	update_blob_shadows(); // lane BLOBSHADOW-1: the drawables' SHADOW_DECAL blobs (client only)
+	update_decal_shadows(deltaMs); // lane DRAWDECAL-1: their alpha / additive decal shadows, for the HUD
 	const double ts = nowMs();
 	refresh_streaks(true);
 	m_lastStreakMs = timing::elapsedMs(ts);
@@ -2463,6 +2454,7 @@ void GameWorld::advance(double delta)
 	{
 		return;
 	}
+	prewarm_wave_tick(); // lane PERF-4: one spare-time model per wave; while paused it has no game frame to disturb
 	if (m_paused)
 	{
 		// the simulation and the animations stand still; the streak ribbons still face the camera of this frame (the camera moves while paused)
@@ -2492,6 +2484,8 @@ void GameWorld::advance(double delta)
 			}
 		}
 		refresh_streaks(false);
+		update_blob_shadows(); // lane BLOBSHADOW-1 (review): the blob layer covers the camera's ground footprint, and the camera moves while paused
+		update_decal_shadows(0.0); // lane DRAWDECAL-1 (review): turning the shadows off in the paused game's options applies at once; the fades' clock stands
 		refresh_shroud(false, timing::secondsToMs(delta)); // lane FOGFX-1: a pending fade goes on while paused (retail's is wall clock)
 		m_game->endClientWindow(); // RENDERWAIT-1: no frames are queued while paused
 		return;
