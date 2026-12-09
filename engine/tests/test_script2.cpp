@@ -21,6 +21,7 @@
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/LogicModules.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/ScriptEngine/ScriptActions.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
@@ -273,6 +274,149 @@ TEST_CASE("script2 area and count conditions: TEAM_INSIDE_AREA_PARTIALLY (RW 0x7
 	CHECK_FALSE(evalCond(f.g, cond("NAMED_DISCOVERED", { sp(14, "Nobody"), sp(11, "Bob") })));
 }
 
+TEST_CASE("script2 Edain map gaps: PLAYER_SET / PLAYER_REMOVE_OVERRIDE_RELATION_TO_TEAM (RW 0x7C4DE6 / 0x7C4E39): the player by name, the team found, both "
+		  "or nothing")
+{
+	Fixture f;
+	Player *alice = f.g.lw.players.findPlayerWithName("Alice");
+	Team *a = f.g.lw.teamOf("Alice");
+	Team *b = f.g.lw.teamOf("Bob");
+	REQUIRE(alice != nullptr);
+	const Relationship before = a->getRelationship(b);
+	const Relationship bobBefore = b->getRelationship(a);
+	REQUIRE(before != ALLIES);
+	const std::uint32_t h0 = f.g.lw.logic->computeStateHash();
+	// no player of that name, a mask (RW 0x6A8466 looks names up: "<All Players>" is none), no team: nothing
+	run(f.g, act("PLAYER_SET_OVERRIDE_RELATION_TO_TEAM", { sp(11, "Nobody"), sp(3, "Bob/teamBob"), ip(19, ALLIES) }));
+	run(f.g, act("PLAYER_SET_OVERRIDE_RELATION_TO_TEAM", { sp(11, "<All Players>"), sp(3, "Bob/teamBob"), ip(19, ALLIES) }));
+	run(f.g, act("PLAYER_SET_OVERRIDE_RELATION_TO_TEAM", { sp(11, "Alice"), sp(3, "Bob/noSuchTeam"), ip(19, ALLIES) }));
+	CHECK_FALSE(alice->hasTeamRelationships());
+	CHECK(h0 == f.g.lw.logic->computeStateHash());
+	// set: the player's view of the team, and through it every team of the player without its own override (RW 0x6AEAC0)
+	run(f.g, act("PLAYER_SET_OVERRIDE_RELATION_TO_TEAM", { sp(11, "Alice"), sp(3, "Bob/teamBob"), ip(19, ALLIES) }));
+	CHECK(alice->hasTeamRelationships());
+	CHECK(alice->getRelationship(b) == ALLIES);
+	CHECK(a->getRelationship(b) == ALLIES);
+	CHECK(b->getRelationship(a) == bobBefore); // one direction only
+	CHECK(h0 != f.g.lw.logic->computeStateHash());
+	// a team's own override comes first (Team::getRelationship)
+	run(f.g, act("TEAM_SET_OVERRIDE_RELATION_TO_TEAM", { sp(3, "Alice/teamAlice"), sp(3, "Bob/teamBob"), ip(19, NEUTRAL) }));
+	CHECK(a->getRelationship(b) == NEUTRAL);
+	CHECK(alice->getRelationship(b) == ALLIES);
+	run(f.g, act("TEAM_REMOVE_ALL_OVERRIDE_RELATIONS", { sp(3, "Alice/teamAlice") }));
+	CHECK(a->getRelationship(b) == ALLIES);
+	// remove: the same lookups; a wrong name removes nothing
+	run(f.g, act("PLAYER_REMOVE_OVERRIDE_RELATION_TO_TEAM", { sp(11, "Nobody"), sp(3, "Bob/teamBob") }));
+	CHECK(alice->getRelationship(b) == ALLIES);
+	run(f.g, act("PLAYER_REMOVE_OVERRIDE_RELATION_TO_TEAM", { sp(11, "Alice"), sp(3, "Bob/teamBob") }));
+	CHECK_FALSE(alice->hasTeamRelationships());
+	CHECK(a->getRelationship(b) == before);
+	CHECK(h0 == f.g.lw.logic->computeStateHash());
+	CHECK(f.g.engine().stats().unportedActions.empty());
+}
+
+TEST_CASE("script2 Edain map gaps: NAMED_DYING (RW 0x7E4A31): the named unit exists and is effectively dead; NAMED_DESTROYED == DYING || TOTALLY_DEAD")
+{
+	Fixture f;
+	Object &u = *f.u;
+	const ScriptCondition dying = cond("NAMED_DYING", { sp(14, "U") });
+	const ScriptCondition destroyed = cond("NAMED_DESTROYED", { sp(14, "U") });
+	const ScriptCondition totallyDead = cond("NAMED_TOTALLY_DEAD", { sp(14, "U") });
+	auto invariant = [&]() { CHECK(evalCond(f.g, destroyed) == (evalCond(f.g, dying) || evalCond(f.g, totallyDead))); };
+	CHECK_FALSE(evalCond(f.g, dying)); // alive
+	invariant();
+	u.friend_setEffectivelyDead(true); // dead but not destroyed: a slow death, a hero waiting to respawn, an InactiveBody
+	CHECK(evalCond(f.g, dying));
+	CHECK(evalCond(f.g, destroyed));
+	CHECK_FALSE(evalCond(f.g, totallyDead));
+	invariant();
+	u.friend_setEffectivelyDead(false); // a respawned hero is not dying any more
+	CHECK_FALSE(evalCond(f.g, dying));
+	// no unit of that name: false, whether the name had one or not
+	CHECK_FALSE(evalCond(f.g, cond("NAMED_DYING", { sp(14, "Nobody") })));
+	CHECK_FALSE(evalCond(f.g, cond("NAMED_DYING", { sp(14, "") })));
+	f.g.lw.logic->destroyObject(&u);
+	f.g.frame();
+	CHECK_FALSE(evalCond(f.g, dying)); // destroyed: no unit any more
+	CHECK(evalCond(f.g, totallyDead));
+	invariant();
+	CHECK(f.g.engine().stats().unportedConditions.empty());
+}
+
+TEST_CASE("script2 Edain map gaps: PLAYER_HAS_COMPARISON_UNIT_KIND_IN_TRIGGER_AREA (RW 0x7E7083): the template's KindOf bit, inside by the tracked entry, "
+		  "not dead; no construction test")
+{
+	Fixture f;
+	Object &u = *f.u;
+	Object *t = f.g.lw.make("Tower", f.g.lw.teamOf("Alice"));
+	Object *bt = f.g.lw.make("Tower", f.g.lw.teamOf("Bob"));
+	moveTo(*t, 20.0f, 20.0f);
+	moveTo(*bt, 30.0f, 30.0f);
+	const int structure = ObjectTemplateInfoBuilder::kindOfIndex("STRUCTURE");
+	const int infantry = ObjectTemplateInfoBuilder::kindOfIndex("INFANTRY");
+	auto kindIn = [&](const char *player, int op, int n, int kind, const char *area) {
+		return evalCond(f.g, cond("PLAYER_HAS_COMPARISON_UNIT_KIND_IN_TRIGGER_AREA", { sp(11, player), ip(6, op), ip(0, n), ip(27, kind), sp(9, area) }));
+	};
+	CHECK(kindIn("Alice", 2, 1, structure, "Box")); // == 1: the tower
+	CHECK(kindIn("Alice", 2, 0, infantry, "Box"));  // == 0: U is outside
+	moveTo(u, 10.0f, 10.0f);
+	CHECK(kindIn("Alice", 2, 1, infantry, "Box"));
+	CHECK(kindIn("<All Players>", 2, 2, structure, "Box")); // every player of the mask summed
+	CHECK(kindIn("Bob", 2, 1, structure, "Box"));
+	// the comparisons: 0 <, 1 <=, 2 ==, 3 >=, 4 >, 5 !=, anything else false
+	CHECK(kindIn("Alice", 0, 2, structure, "Box"));
+	CHECK(kindIn("Alice", 1, 1, structure, "Box"));
+	CHECK(kindIn("Alice", 3, 1, structure, "Box"));
+	CHECK_FALSE(kindIn("Alice", 4, 1, structure, "Box"));
+	CHECK(kindIn("Alice", 5, 0, structure, "Box"));
+	CHECK_FALSE(kindIn("Alice", 6, 1, structure, "Box"));
+	// under construction still counts (unlike the TYPE variant's _COMPLETELY_BUILT and PLAYER_HAS_OBJECT_COMPARISON)
+	t->setConstructionPercent(50.0f);
+	t->setStatus(OBJECT_STATUS_UNDER_CONSTRUCTION, true);
+	CHECK(kindIn("Alice", 2, 1, structure, "Box"));
+	t->setStatus(OBJECT_STATUS_UNDER_CONSTRUCTION, false);
+	t->setConstructionPercent(-1.0f);
+	// effectively dead: not counted
+	t->friend_setEffectivelyDead(true);
+	CHECK(kindIn("Alice", 2, 0, structure, "Box"));
+	t->friend_setEffectivelyDead(false);
+	// an unknown player counts 0 and still compares; an unknown trigger is false whatever the comparison
+	CHECK(kindIn("Nobody", 0, 1, structure, "Box"));
+	CHECK_FALSE(kindIn("Alice", 0, 5, structure, "NoSuchArea"));
+	// a bit outside the mask matches nothing
+	CHECK(kindIn("Alice", 2, 0, 100000, "Box"));
+	CHECK(kindIn("Alice", 2, 0, -1, "Box"));
+	CHECK(f.g.engine().stats().unportedConditions.empty());
+}
+
+TEST_CASE("script2 Edain map gaps: PLAYER_IS_IN_PLANNING_MODE (RW 0x7E6091): order mode 2 of the mask's first player; the mode is hashed once it is not 0")
+{
+	Fixture f;
+	Player *alice = f.g.lw.players.findPlayerWithName("Alice");
+	Player *bob = f.g.lw.players.findPlayerWithName("Bob");
+	REQUIRE(alice != nullptr);
+	REQUIRE(bob != nullptr);
+	REQUIRE(alice->getPlayerIndex() < bob->getPlayerIndex()); // tolerance: a precondition (the index order the mask walk follows), not a result
+	const ScriptCondition planning = cond("PLAYER_IS_IN_PLANNING_MODE", { sp(11, "Alice") });
+	const std::uint32_t h0 = f.g.lw.logic->computeStateHash();
+	CHECK_FALSE(evalCond(f.g, planning));
+	alice->setOrderMode(1); // queued orders (Alt): not planning
+	CHECK_FALSE(evalCond(f.g, planning));
+	const std::uint32_t h1 = f.g.lw.logic->computeStateHash();
+	CHECK(h1 != h0);
+	alice->setOrderMode(2);
+	CHECK(evalCond(f.g, planning));
+	CHECK(f.g.lw.logic->computeStateHash() != h1);
+	alice->setOrderMode(0);
+	CHECK(f.g.lw.logic->computeStateHash() == h0); // mode 0 adds nothing to the hash
+	CHECK_FALSE(evalCond(f.g, cond("PLAYER_IS_IN_PLANNING_MODE", { sp(11, "Nobody") })));
+	// a mask of several players answers for the first in index order only (RW 0x6A85EE once)
+	bob->setOrderMode(2);
+	CHECK(evalCond(f.g, cond("PLAYER_IS_IN_PLANNING_MODE", { sp(11, "Bob") })));
+	CHECK_FALSE(evalCond(f.g, cond("PLAYER_IS_IN_PLANNING_MODE", { sp(11, "<All Players>") })));
+	CHECK(f.g.engine().stats().unportedConditions.empty());
+}
+
 TEST_CASE("script2 IDLE_ALL_UNITS, NAMED_STOP_FLUSH, the attack and path actions without an AI module do nothing; the follow-path actions report S-1186")
 {
 	Fixture f;
@@ -487,8 +631,10 @@ TEST_CASE("script2 coverage: the share of the retail script uses (skirmish, camp
 	// waypoint, the timed model condition and twelve conditions: 3008 -> 1528 action uses (5.3 %), 981 -> 463 condition uses (3.2 %)
 	// lane THREATLEVEL-1 (measured on archive a910b91b6: 925 action uses, 288 condition uses): SET_COUNTER_TO_TEAM_THREAT (13 uses) and
 	// UNIT_THREAT_LEVEL / TEAM_THREAT_LEVEL (84 + 108) -> 912 action uses (3.1 %), 96 condition uses (0.7 %)
-	CHECK(a.uncovered <= 912); // tolerance: the pins only shrink as cases are ported
-	CHECK(c.uncovered <= 96);  // tolerance: as above
+	// MOD-COMPAT row 10 (the Edain map gaps: the player-to-team overrides, the kills of a KindOf, the reverb actions): 797 -> 780 action uses (2.7 %);
+	// their four conditions have no retail use, 73 condition uses (0.5 %)
+	CHECK(a.uncovered <= 780); // tolerance: the pins only shrink as cases are ported
+	CHECK(c.uncovered <= 73);  // tolerance: as above
 }
 
 namespace

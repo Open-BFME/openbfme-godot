@@ -11,6 +11,8 @@
 //     anything else nothing. The status byte: Object::setScriptStatus (RW 0x69317D).
 //   * TEAM_SET_OVERRIDE_RELATION_TO_TEAM (team, team, relation) RW 0x7C1416 -> RW 0x7A58FB(team 2's id, relation); _TO_PLAYER (team, player NAME,
 //     relation) RW 0x7C4E89 -> RW 0x7A5963(the player's index, relation); TEAM_REMOVE_ALL_OVERRIDE_RELATIONS RW 0x7C14C1 -> RW 0x7A54BC + RW 0x7A5512.
+//   * PLAYER_SET_OVERRIDE_RELATION_TO_TEAM (player NAME, team, relation) RW 0x7C4DE6 -> Player RW 0x6AEAC0(team, relation); PLAYER_REMOVE_OVERRIDE_RELATION_TO_TEAM
+//     (player NAME, team) RW 0x7C4E39 -> RW 0x6ADCC3(team). Neither tests the relation's range.
 //   * NAMED_TRANSFER_OWNERSHIP_PLAYER (unit, player) RW 0x7BC11C: the first player of the mask with a default team (+ 0x30C): Object::setTeam
 //     (RW 0x69954A), then RW 0x7BB2A9(obj, 0) (the client's selection / radar refresh of the changed object: not logic).
 //   * TEAM_MERGE_INTO_TEAM (team, team) RW 0x7C0C75: two different teams; the second's controlling player is given to ... (RW 0x7A00DA when the
@@ -513,6 +515,26 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		else if (Player *p = logic.players().findPlayerWithName(param(a, 1).stringValue)) // RW 0x6A8466: by name, not a mask
 		{
 			t->setPlayerRelationship(p, (Relationship)r);
+		}
+		return true;
+	}
+	if (name == "PLAYER_SET_OVERRIDE_RELATION_TO_TEAM" || name == "PLAYER_REMOVE_OVERRIDE_RELATION_TO_TEAM")
+	{
+		// RW 0x7CAFA5 case 189 (RW 0x7CD4CF) -> RW 0x7C4DE6 / case 190 (RW 0x7CD500) -> RW 0x7C4E39 (BFME2 0x7C4350, the same): the player by NAME (RW 0x49F474,
+		// RW 0x6A8466: not a mask, so "<This Player>" finds nobody), then the team (RW 0x759FDA, found only); both or nothing. Set: Player::setTeamRelationship
+		// (RW 0x6AEAC0: the player's team map [team id] = the relation, no range test in the handler or there); remove: RW 0x6ADCC3
+		Player *p = logic.players().findPlayerWithName(param(a, 0).stringValue);
+		Team *t = ScriptConditions::team(engine, param(a, 1).stringValue);
+		if (p && t)
+		{
+			if (name == "PLAYER_SET_OVERRIDE_RELATION_TO_TEAM")
+			{
+				p->setTeamRelationship(t, (Relationship)param(a, 2).intValue);
+			}
+			else
+			{
+				p->removeTeamRelationship(t);
+			}
 		}
 		return true;
 	}

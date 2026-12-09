@@ -609,6 +609,46 @@ TEST_CASE("script4 SET_PLAYER_MONEY_TO_COUNTER (RW 0x7C3655): the mask's players
 	CHECK(e.stats().unportedActions.empty());
 }
 
+TEST_CASE("script4 SET_PLAYER_KILLS_OF_KINDOF_TO_COUNTER (RW 0x7C395E -> RW 0x79E47A): the one player's kills of the templates with the KindOf bit, over "
+		  "every victim; no counter without one player")
+{
+	combattest::CombatWorld w;
+	startEngine(*w.logic);
+	ScriptEngine &e = w.logic->scriptEngine();
+	Player *alice = w.playerOf('A');
+	Player *bob = w.playerOf('B');
+	Player *neutral = w.logic->players().getNeutralPlayer();
+	REQUIRE(neutral != nullptr);
+	REQUIRE(neutral != bob);
+	ScoreKeeper &keeper = alice->getScoreKeeper();
+	keeper.setCounting(true);
+	// Alice destroyed: 2 Swordsman (INFANTRY CAN_ATTACK) and 3 Dummy (INFANTRY) of Bob's, 4 SwordHorde (HORDE CAN_ATTACK) of the neutral player's, and
+	// 7 of a name no template has (the null template key RW 0x79E49C skips)
+	keeper.addSlaughterTransferDestroyed("Swordsman", *bob, 2);
+	keeper.addSlaughterTransferDestroyed("Dummy", *bob, 3);
+	keeper.addSlaughterTransferDestroyed("SwordHorde", *neutral, 4);
+	keeper.addSlaughterTransferDestroyed("NoSuchTemplate", *bob, 7);
+	auto kills = [&](const char *player, const char *kindOf) {
+		run(e, act("SET_PLAYER_KILLS_OF_KINDOF_TO_COUNTER", { sp(11, player), ip(27, ObjectTemplateInfoBuilder::kindOfIndex(kindOf)), sp(4, "k") }));
+		return e.counter("k").value;
+	};
+	CHECK(e.findCounter("k") == nullptr);
+	CHECK(kills("Alice", "INFANTRY") == 5);   // 2 + 3, both of Bob's map
+	CHECK(kills("Alice", "CAN_ATTACK") == 6); // 2 of Bob's map + 4 of the neutral player's: the 20 maps are summed
+	CHECK(kills("Alice", "HORDE") == 4);
+	CHECK(kills("Alice", "STRUCTURE") == 0); // none: the counter takes 0
+	CHECK(kills("Bob", "INFANTRY") == 0);    // the kills are on the killer's keeper
+	e.counter("k").value = 42;
+	CHECK(kills("<All Players>", "INFANTRY") == 42); // RW 0x6A85B6: no player for a mask of several, the counter is left alone
+	CHECK(kills("Nobody", "INFANTRY") == 42);
+	e.counter("k").value = 42;
+	run(e, act("SET_PLAYER_KILLS_OF_KINDOF_TO_COUNTER", { sp(11, "Alice"), ip(27, 100000), sp(4, "k") }));
+	CHECK(e.counter("k").value == 0); // a bit outside the mask matches no template (retail writes past its local mask there)
+	run(e, act("SET_PLAYER_KILLS_OF_KINDOF_TO_COUNTER", { sp(11, "<All Players>"), ip(27, 0), sp(4, "fresh") }));
+	CHECK(e.findCounter("fresh") == nullptr); // no player: the counter is not made either
+	CHECK(e.stats().unportedActions.empty());
+}
+
 TEST_CASE("script4 r2 (Sol): in a multiplayer session (several human slots at the start) the <Local Player> parameter is the current script player on every "
 		  "peer (S-1181), so SET_PLAYER_MONEY_TO_COUNTER writes the same value everywhere")
 {
