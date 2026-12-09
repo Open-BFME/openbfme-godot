@@ -144,7 +144,9 @@ void xferMove(Xfer &x, AIMover &ai, std::unique_ptr<AIMoveToState> &move, int *b
 // Locomotor::xfer RW: the instance is part of LocomotorSet::DoXfer RW 0x5E7F12 ((1, 2)) in retail; OpenBFME layout (S-4220): crc's fields in its order
 void Locomotor::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 1 };
+	// 2: lane SHIP-1's attack height state (+ 0x9C), written only while calcPreferredHeight (RW 0x5E5D9A) holds one (SAVES.md BFME2CAMP1: every other
+	// locomotor keeps version 1's bytes)
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_attackHeightState != 0 ? 2 : 1) };
 	x.xferVersion(v);
 	std::string name = m_template->m_name;
 	x.xferAsciiString(&name);
@@ -187,6 +189,21 @@ void Locomotor::xfer(Xfer &x)
 	}
 	AIXfer::coord(x, m_preferredPoint);
 	AIXfer::coord(x, m_maintainPosition);
+	// version 2, in the crc's order: the attack height state (+ 0x9C: 0 none, 1 descending to attack, 2 climbing back). The crc hashes it for the
+	// SURFACE_RELATIVE_HEIGHT and ABSOLUTE_HEIGHT locomotors, so one saved during an attack run loaded with another state hash (the crc / xfer audit).
+	// A version 1 snapshot was written before it was saved, or holds none: its locomotors load with the constructor's 0 (RW 0x5E3DBD)
+	if (v.current >= 2)
+	{
+		x.xferInt(&m_attackHeightState);
+		if (x.isLoading())
+		{
+			AIXfer::inRange(m_attackHeightState, 0, 2, "locomotor: the attack height state");
+		}
+	}
+	else if (x.isLoading())
+	{
+		m_attackHeightState = 0;
+	}
 	// lane FLY-1's flight fields (review r3: a bird saved mid-flight needs them): + 0x48 the preferred height, + 0x24 the lift cap, + 0xA0 / + 0xA4 the
 	// hover's lift and yaw
 	x.xferReal(&m_preferredHeight);

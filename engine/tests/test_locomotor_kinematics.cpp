@@ -7,6 +7,9 @@
 #include "doctest.h"
 #include "IniTestUtil.h"
 
+#include "Common/StateHash.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/Locomotor.h"
 #include "GameLogic/WeaponState.h"
@@ -1265,6 +1268,82 @@ TEST_CASE("calcPreferredHeight: the attack-height states 0 -> 1 -> 2 -> 0, and t
 	CHECK(loco.calcPreferredHeight(h, goal, 0.0f) == 50.0f);
 	CHECK(loco.attackHeightState() == 0);
 	CHECK(h.statusCalls == 2);
+}
+
+TEST_CASE("Locomotor xfer version 2 (the crc / xfer audit): the attack height state (+ 0x9C) is in the snapshot, so a locomotor saved in states 1 and 2 "
+		  "loads with the same crc and saves the same bytes; one in state 0 keeps version 1's bytes, and version 1 loads the constructor's 0")
+{
+	// the calcPreferredHeight case's locomotor (ABSOLUTE_HEIGHT: the crc hashes the state)
+	LocoFixture f("  PreferredHeight = 50\n  PreferredAttackHeight = 25\n  CirclingRadius = 100\n  ZAxisBehavior = ABSOLUTE_HEIGHT\n  Appearance = HOVER\n");
+	auto save = [](Locomotor &l) {
+		XferSave s;
+		l.xfer(s);
+		return s.data();
+	};
+	auto hash = [](const Locomotor &l) {
+		StateHasher s;
+		l.crc(s);
+		return s.value();
+	};
+	Locomotor idle(f.tmpl());
+	const std::vector<std::uint8_t> v1 = save(idle);
+	REQUIRE_FALSE(v1.empty());
+	CHECK(v1[0] == 1); // state 0: the bytes written before the state was saved
+	std::map<int, std::vector<std::uint8_t>> streams;
+	for (int target : { 1, 2 })
+	{
+		Locomotor loco(f.tmpl());
+		MockHost h;
+		h.place(0, 0, 0);
+		h.pos.z = 30.0f;
+		h.weapon = true;
+		const Coord3D goal{ 50, 0, 0 };
+		loco.calcPreferredHeight(h, goal, 0.0f); // state 0 -> 1
+		if (target == 2)
+		{
+			h.weaponStatus = WEAPON_RELOADING_CLIP;
+			loco.calcPreferredHeight(h, goal, 0.0f); // state 1 -> 2
+		}
+		REQUIRE(loco.attackHeightState() == target);
+		REQUIRE(hash(loco) != hash(idle)); // the state is the only change, and the crc sees it
+		const std::vector<std::uint8_t> bytes = save(loco);
+		CHECK(bytes[0] == 2);
+		CHECK(bytes.size() == v1.size() + 4); // version 1's fields and the state's int
+		streams[target] = bytes;
+		Locomotor loaded(f.tmpl());
+		XferLoad in(bytes);
+		loaded.xfer(in);
+		CHECK(in.atEnd());
+		CHECK(loaded.attackHeightState() == target);
+		CHECK(hash(loaded) == hash(loco));
+		CHECK(save(loaded) == bytes); // the loaded locomotor saves the same bytes again
+		// a version 1 snapshot loaded into a locomotor holding a state: the constructor's 0
+		XferLoad old(v1);
+		loaded.xfer(old);
+		CHECK(old.atEnd());
+		CHECK(loaded.attackHeightState() == 0);
+		CHECK(hash(loaded) == hash(idle));
+	}
+	// a state outside 0 .. 2 is refused by name. The streams of states 1 and 2 differ in the state's low byte alone
+	const std::vector<std::uint8_t> &s1 = streams[1], &s2 = streams[2];
+	REQUIRE(s1.size() == s2.size());
+	const auto at = std::mismatch(s1.begin(), s1.end(), s2.begin()).first;
+	REQUIRE(at != s1.end());
+	REQUIRE(std::mismatch(at + 1, s1.end(), s2.begin() + (at - s1.begin()) + 1).first == s1.end());
+	std::vector<std::uint8_t> bad = s1;
+	bad[(size_t)(at - s1.begin())] = 3;
+	Locomotor refused(f.tmpl());
+	std::string error;
+	try
+	{
+		XferLoad in(bad);
+		refused.xfer(in);
+	}
+	catch (const XferException &e)
+	{
+		error = e.what();
+	}
+	CHECK(error == "locomotor: the attack height state 3 is outside 0 .. 2");
 }
 
 TEST_CASE("ambient flight: idle wings circle in both directions and climb without moving perched birds")

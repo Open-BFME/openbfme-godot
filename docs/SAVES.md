@@ -1100,6 +1100,16 @@ Written only once a threat question armed the cache, so games without UNIT_THREA
 | `Team.cpp` | Team | 5 (written with an armed cache) | the cached threat (real, + 0x120) and its deadline frame (unsigned, + 0x124), retail Team::xfer RW 0x7A5C06's order | versions 1 to 4: 0, 0 |
 | `Object.cpp` | Object | 3 (written with an armed cache) | the deadline frame (unsigned, + 0x468) and the cached threat (real, + 0x464), BFME2 1.06's order (ObjectDoXfer.cpp:715-716); RotWK's RW 0x697F28 does not save them (S-7184) | versions 1 and 2: 0, 0 |
 
+### Snapshot gaps found by the crc/xfer audit
+
+Fields the state hash (`crc`) hashes but the class's `xfer` did not save: a snapshot holding them loaded with another state hash, and `openbfme_peer --load-save` refused it. Each new version is written only when the state exists (BFME2CAMP1's rule above).
+
+| Where | Block / class | Version | Field (type) | An older save loads with |
+|---|---|---|---|---|
+| `AIMoveSnapshot.cpp` | Locomotor | 2 (written while calcPreferredHeight RW 0x5E5D9A holds an attack height state; the crc hashes it for SURFACE_RELATIVE_HEIGHT and ABSOLUTE_HEIGHT locomotors) | the attack height state (int 0..2, + 0x9C; another value refuses the load), after the maintain position | version 1: 0 |
+| `GarrisonContain.cpp` | GarrisonContain (and the classes built on it: the horde and slaughter garrisons; TunnelContain shares the xfer but never sets them, its own removeAllContained does not search) | 3 (written once removeAllContained's exit search RW 0x87B3EC set them: the point not zero by its bits, or valid) | the exit rally point (coord, + 0x9D0) and its validity (bool, + 0x9DE), after the next exit frame | versions 1 and 2: the zero point, not valid |
+| `OpenContainRuntime.cpp` | OpenContain | not yet (known gap) | the rally point (coord) and its flag (bool), hashed by the crc but not saved: unreachable while S-4320 is open (setRallyPoint has no caller in the game). Whoever wires S-4320 adds them here as a new version written once a rally point exists | - |
+
 ### BFME2CAMP1: the campaign, tutorial and rebuild-hole state (lane BFME2CAMP1, PR #137)
 
 Every new field is versioned, and a block writes its new version only when the state it adds exists: games without that state keep their old bytes and hashes. Every older version loads, with the new field at its default.
