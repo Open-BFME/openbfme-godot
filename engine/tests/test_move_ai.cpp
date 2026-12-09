@@ -267,6 +267,17 @@ TEST_CASE("MODS-3: patch-202.hold-ground-keeps-move: Hold Ground keeps a walking
 		CHECK(stance.setStance(STANCE_HOLD_GROUND, "test:idle"));
 		CHECK(ai->isIdle());
 		CHECK_FALSE(ai->isMoving());
+
+		// an idle unit whose path request is still queued (AI + 0x3B1, the .stancem's first test): 2.02 leaves it alone, retail idles it. The idle
+		// order is the player's (aiIdle sets AI + 0x48), so the command source tells whether it was given
+		CHECK(stance.setStance(STANCE_BATTLE, "test:waiting"));
+		ai->aiIdle(CMD_FROM_AI);
+		ai->mover().requestPath(Coord3D{ 505.0f, 505.0f, 0.0f }, true);
+		REQUIRE(ai->isIdle());
+		REQUIRE(ai->mover().isWaitingForPath());
+		REQUIRE(ai->lastCommandSource() == CMD_FROM_AI);
+		CHECK(stance.setStance(STANCE_HOLD_GROUND, "test:waiting"));
+		CHECK(ai->lastCommandSource() == (patch202 ? CMD_FROM_AI : CMD_FROM_PLAYER));
 	}
 }
 
