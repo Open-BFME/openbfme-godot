@@ -15,6 +15,7 @@ endif()
 project(OpenBFME LANGUAGES C CXX)
 
 include(cmake/Sanitizers.cmake)
+include(cmake/Local187.cmake)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -798,13 +799,14 @@ if(OPENBFME_BUILD_TESTS)
 include(cmake/AudioFixtures.cmake)
 include(cmake/Local135.cmake)   # LOCAL-135: shared RotWK helpers (OPENBFME_LOCAL135_TESTS)
 add_executable(openbfme_tests
-      tests/test_ai_attack_charge.cpp
+tests/test_ai_attack_charge.cpp
       tests/test_damage_field_update.cpp
       tests/test_modgap1_deflect.cpp
       tests/test_modgap2_give_upgrade.cpp
       tests/test_ocl_update.cpp
       tests/test_detachable_rider.cpp
       tests/test_modgap2_split.cpp
+${OPENBFME_LOCAL187_TESTS}
     ${OPENBFME_PORT426_TESTS}
     ${OPENBFME_PORT330_TESTS}
     tests/test_local_98.cpp
