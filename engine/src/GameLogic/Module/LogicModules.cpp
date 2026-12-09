@@ -76,6 +76,7 @@
 #include "GameLogic/Module/PoisonedBehavior.h"
 #include "GameLogic/Module/StoreObjectsSpecialPower.h"
 #include "GameLogic/Module/TeleportToCasterSpecialPower.h"
+#include "GameLogic/Module/WallUpgradeUpdate.h"
 
 #include <stdexcept>
 
@@ -107,6 +108,7 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	SupplyCenterDockUpdate::registerClass(modules); // lane LUMBER1: the lumber mills' dock (the income of a delivery)
 	ConstructionModules::registerAll(modules);
 	WallSpan::registerModules(modules); // lane BUILD-2: WallHubBehavior
+	WallUpgradeUpdate::registerClass(modules); // WallUpgradeUpdate (RW 0x8AEBD3)
 	CastleModules::registerAll(modules);
 	CombatModules::registerAll(modules);  // lane COMBAT-1: ImmortalBody, HighlanderBody and the die modules
 	PoisonedBehavior::registerClass(modules); // PoisonedBehavior (RW 0x008863B0)
