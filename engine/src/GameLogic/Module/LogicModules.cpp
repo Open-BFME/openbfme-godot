@@ -76,6 +76,7 @@
 #include "GameLogic/Module/PoisonedBehavior.h"
 #include "GameLogic/Module/StoreObjectsSpecialPower.h"
 #include "GameLogic/Module/TeleportToCasterSpecialPower.h"
+#include "GameLogic/Module/FreeLifeBody.h"
 
 #include <stdexcept>
 
@@ -109,7 +110,8 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	WallSpan::registerModules(modules); // lane BUILD-2: WallHubBehavior
 	CastleModules::registerAll(modules);
 	CombatModules::registerAll(modules);  // lane COMBAT-1: ImmortalBody, HighlanderBody and the die modules
-	PoisonedBehavior::registerClass(modules); // PoisonedBehavior (RW 0x008863B0)
+PoisonedBehavior::registerClass(modules); // PoisonedBehavior (RW 0x008863B0)
+FreeLifeBody::registerClass(modules); // FreeLifeBody (RW 0x8C5AE6 / 0x8C5B86)
 	ProjectileModules::registerAll(modules); // lane PROJ-1: BezierProjectileBehavior
 	StructureModules::registerAll(modules);
 	FadeAndDieOrnamentUpdate::registerClass(modules); // both editions: RW 0x007A772B / 0x007A7801 // lane COMBAT-2: StructureBody, InactiveBody, StructureCollapseUpdate
