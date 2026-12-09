@@ -1123,6 +1123,13 @@ Every new field is versioned, and a block writes its new version only when the s
 
 The headless check (`openbfme_peer --load-save`) starts a campaign mission's save the way a real load does: the header's carry-over (or, for a first mission without one, the campaign's fresh records) and the mission's delayed list.
 
+### CastleBehavior: the castle areas and a paid unpack (lanes CASTLEAREA-1 and BACKLOG2)
+
+| Where | Block / class | Version | Field (type) | An older save loads with |
+|---|---|---|---|---|
+| `CastleModules.cpp` | CastleBehavior | 2 (always) | the castle's areas (count; each: the trigger index, name string and world points as reals) and the objects inside (ids), after the five id lists | version 1: no areas |
+| `CastleModules.cpp` | CastleBehavior | 3 (written once a player paid to unpack the plot, when the crc hashes them; MOD-COMPAT row 9) | the unpack's stored price (real, + 0x4C) and `MSG_CASTLE_UNPACK_EXPLICIT_OBJECT`'s template (name string, + 0x98; an unknown one refuses the load), after the unpack frame | versions 1 and 2: 0 and no template |
+
 ### Developer commands (current implementation)
 
 Linux / POSIX shell, from the repository root: the screen test needs a built
