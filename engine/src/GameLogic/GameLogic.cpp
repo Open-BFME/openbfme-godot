@@ -215,6 +215,11 @@ GameLogic::~GameLogic()
 	reset();
 }
 
+CommandStore *GameLogic::commandStore() const
+{
+	return TheCommandStore && TheCommandStore->thingFactory() == &m_things ? TheCommandStore : nullptr;
+}
+
 void GameLogic::invalidateTemplateInfo()
 {
 	m_templateInfo.clear();
@@ -1109,9 +1114,9 @@ void GameLogic::reset()
 	m_frame = 0;
 	m_gameDifficulty = 1; // lane CAMP-1H: GameLogic::reset RW 0x62D3EB (+ 0xA4 = 1)
 	m_buildableOverrides.clear(); // lane BFME2CAMP1 (review): a new game starts without the script's overrides (ZH GameLogic::reset clears its map; donor)
-	if (TheCommandStore)
+	if (CommandStore *commands = commandStore())
 	{
-		TheCommandStore->clearControlBarOverrides(); // GameLogic::reset RW 0x62D258: the control bar overrides (GameLogic + 0x24) of the scripts
+		commands->clearControlBarOverrides(); // GameLogic::reset RW 0x62D258: the control bar overrides (GameLogic + 0x24) of the scripts
 	}
 	m_campaignCarryover.reset();  // lane BFME2CAMP1: the mission's start sets it again
 	m_showBehindBuildingMarkers = true; // lane OCCLUDE-1: GameLogic::reset RW 0x62D3D6 (+ 0x99 = 1)
@@ -1262,7 +1267,7 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 	pending.reserve(32);
 	auto section = [&](const std::string &name, std::function<void(StateHasher &)> feed) { pending.push_back(PendingSection{ name, std::move(feed) }); };
 	// read on this thread: the sections run on the logic job pool, whose workers have no world context (TheCommandStore is null there)
-	const CommandStore *const commands = TheCommandStore;
+	const CommandStore *const commands = commandStore();
 	section("frame, object ids, RNG", [&](StateHasher &x) {
 		x.addU32(m_frame);
 		x.addBool(m_frameAdvance); // RW GameLogic + 0x44: when false the frame counter does not advance

@@ -228,7 +228,8 @@ void GameLogic::xferCore(Xfer &x)
 	// Each version is written only when its state is there, so every other game's snapshot is byte-identical to version 1's (an older snapshot loads with
 	// none of the later state)
 	const bool campaignState = !m_buildableOverrides.empty() || m_campaignCarryover.has_value();
-	const bool controlBarOverrides = TheCommandStore && !TheCommandStore->controlBarOverrides().empty();
+	const CommandStore *const commands = commandStore();
+	const bool controlBarOverrides = commands && !commands->controlBarOverrides().empty();
 	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || controlBarOverrides ? 7 : !m_heroExperienceSharing ? 6 : m_rankLevelLimitScripted ? 5 : m_livingWorldTags.inUse() ? 4 : campaignState ? 3 : m_cheatMode.enabled() ? 2 : 1) };
 	x.xferVersion(v);
 	x.xferUnsignedInt(&m_frame);
@@ -370,9 +371,9 @@ void GameLogic::xferCore(Xfer &x)
 	{
 		xferControlBarOverrides(x);
 	}
-	else if (x.isLoading() && TheCommandStore)
+	else if (x.isLoading() && commandStore())
 	{
-		TheCommandStore->clearControlBarOverrides(); // a save before v7 has none
+		commandStore()->clearControlBarOverrides(); // a save before v7 has none
 	}
 }
 
@@ -381,41 +382,44 @@ void GameLogic::xferCore(Xfer &x)
 // loads as an emptied slot, as retail. A load replaces the store's overrides
 void GameLogic::xferControlBarOverrides(Xfer &x)
 {
-	if (!TheCommandStore)
+	CommandStore *const commands = commandStore();
+	if (!commands)
 	{
 		throw XferException("the control bar overrides need the world's command store");
 	}
-	std::uint32_t n = (std::uint32_t)TheCommandStore->controlBarOverrides().size();
-	x.xferUnsignedInt(&n);
-	if (x.isLoading())
+	// an entry is at least the slot and two string lengths (6 bytes); in memory a map node
+	std::uint32_t n = (std::uint32_t)commands->controlBarOverrides().size();
+	x.xferCount(&n, 6, sizeof(CommandStore::ControlBarOverrides::value_type) + Xfer::kNodeBytes);
+	CommandStore::ControlBarOverrides loaded;
+	auto it = commands->controlBarOverrides().begin();
+	for (std::uint32_t i = 0; i < n; ++i)
 	{
-		CommandStore::ControlBarOverrides loaded;
-		for (std::uint32_t i = 0; i < n; ++i)
+		std::int32_t slot = 0;
+		std::string setName;
+		std::string buttonName;
+		if (!x.isLoading())
 		{
-			std::int32_t slot = 0;
-			std::string setName;
-			std::string buttonName;
-			x.xferInt(&slot);
-			x.xferAsciiString(&setName);
-			x.xferAsciiString(&buttonName);
-			SnapshotXfer::checkRange(slot, 0, CommandSet::STORAGE - 1, "a control bar override's slot");
-			const CommandButton *b = buttonName.empty() ? nullptr : TheCommandStore->findCommandButton(buttonName);
+			slot = it->first.first;
+			setName = it->first.second;
+			buttonName = it->second ? it->second->m_name : std::string();
+			++it;
+		}
+		x.xferInt(&slot);
+		SnapshotXfer::checkRange(slot, 0, CommandSet::STORAGE - 1, "a control bar override's slot");
+		x.xferAsciiString(&setName);
+		x.xferAsciiString(&buttonName);
+		if (x.isLoading())
+		{
+			const CommandButton *b = buttonName.empty() ? nullptr : commands->findCommandButton(buttonName);
 			if (!loaded.emplace(std::make_pair((int)slot, setName), b).second)
 			{
 				throw XferException("the control bar override of " + setName + " slot " + std::to_string(slot) + " is saved twice");
 			}
 		}
-		TheCommandStore->setControlBarOverrides(std::move(loaded));
-		return;
 	}
-	for (const auto &e : TheCommandStore->controlBarOverrides())
+	if (x.isLoading())
 	{
-		std::int32_t slot = e.first.first;
-		std::string setName = e.first.second;
-		std::string buttonName = e.second ? e.second->m_name : std::string();
-		x.xferInt(&slot);
-		x.xferAsciiString(&setName);
-		x.xferAsciiString(&buttonName);
+		commands->setControlBarOverrides(std::move(loaded));
 	}
 }
 

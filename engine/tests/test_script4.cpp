@@ -710,6 +710,7 @@ TEST_CASE("script4 COMMANDBAR_ADD_BUTTON_OBJECTTYPE_SLOT (RW 0x7BD65B): the butt
 	const size_t before = f.store.controlBarOverrides().size();
 	run(e, addButton("Command_Upg", "Commando", 0));
 	run(e, addButton("Command_Upg", "Commando", 34));
+	run(e, addButton("Command_Upg", "Commando", -2147483647 - 1)); // checked before the - 1 (no overflow)
 	run(e, addButton("Command_Nothing", "Commando", 4));
 	run(e, addButton("Command_Upg", "NoSuchType", 4));
 	CHECK(f.store.controlBarOverrides().size() == before);
@@ -726,7 +727,7 @@ TEST_CASE("script4 COMMANDBAR_ADD_BUTTON_OBJECTTYPE_SLOT (RW 0x7BD65B): the butt
 }
 
 TEST_CASE("script4 control bar overrides (RW GameLogic + 0x24): hashed and saved only when there are any (snapshot version 7), restored by a load, "
-		  "an unknown button loads as an empty slot, an older snapshot loads none, GameLogic::reset (RW 0x62D258) clears them")
+		  "an unknown button loads as an empty slot, an older snapshot loads none, GameLogic::reset (RW 0x62D258) clears them, another world's store is left alone")
 {
 	OverrideWorld f;
 	ScriptEngine &e = f.engine();
@@ -773,6 +774,19 @@ TEST_CASE("script4 control bar overrides (RW GameLogic + 0x24): hashed and saved
 
 	run(e, removeButton("Command_Upg", "Commando"));
 	REQUIRE(!f.store.controlBarOverrides().empty());
+	{
+		// another world's store selected (made for no ThingFactory of this logic): the hash doesn't read it and reset leaves it alone (a LiveGame torn
+		// down while a newer world is selected)
+		CommandStore other;
+		other.setControlBarOverride("Set_Commando", 0, nullptr);
+		CommandStore *const live = TheCommandStore;
+		TheCommandStore = &other;
+		CHECK(logic.computeStateHash() == h0);
+		logic.reset();
+		CHECK(other.controlBarOverrides().size() == 1);
+		TheCommandStore = live;
+	}
+	CHECK(!f.store.controlBarOverrides().empty());
 	logic.reset();
 	CHECK(f.store.controlBarOverrides().empty());
 }

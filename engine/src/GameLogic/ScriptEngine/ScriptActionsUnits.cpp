@@ -1758,12 +1758,12 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		// 1 <= slot <= 33, the type's CommandSet name gets the button in slot - 1 (RW 0x6308A4). The set itself isn't looked up
 		const ThingTemplate *tt = logic.things().findTemplate(param(a, 1).stringValue); // RW 0x6D1305
 		const CommandButton *b = tt && TheCommandStore ? TheCommandStore->findCommandButton(param(a, 0).stringValue) : nullptr;
-		const int slot = param(a, 2).intValue - 1;
-		if (b && slot >= 0 && slot < CommandSet::MAX_BUTTONS) // RW 0x7BD685 .. 0x7BD68E
+		const int slot = param(a, 2).intValue; // checked before the - 1, so no map value overflows
+		if (b && slot >= 1 && slot <= CommandSet::MAX_BUTTONS) // RW 0x7BD685 .. 0x7BD68E
 		{
 			const FieldValue *v = tt->findField("CommandSet");
 			const std::string *own = v ? std::get_if<std::string>(v) : nullptr;
-			TheCommandStore->setControlBarOverride(own ? *own : std::string(), slot, b);
+			TheCommandStore->setControlBarOverride(own ? *own : std::string(), slot - 1, b);
 		}
 		return true;
 	}

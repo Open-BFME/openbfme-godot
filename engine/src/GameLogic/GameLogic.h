@@ -86,6 +86,7 @@ class BehaviorModule;
 class TunnelTracker;
 class Drawable;
 class ModuleFactory;
+class CommandStore;
 class ThingFactory;
 class ThingTemplate;
 class UpdateModule;
@@ -463,6 +464,9 @@ public:
 	ThingFactory &things() const { return m_things; }
 	ModuleFactory &modules() const { return m_modules; }
 	PlayerList &players() const { return m_players; }
+	// the command store of this game's world: the live one (TheCommandStore) when it was made for this logic's ThingFactory, else null. With several
+	// worlds the live store can be another game's (a LiveGame torn down while a newer world is selected); its control bar overrides aren't this game's
+	CommandStore *commandStore() const;
 	GameLogicRandom &random() { return m_random; }
 	GameLogicSettings &settings() { return m_settings; }
 	// lane BUILD-1: the castle base layouts (.bse files of Bases.big), loaded on first use by the CastleBehavior that unpacks one
