@@ -419,6 +419,7 @@ void RetailObjectWorld::endGame()
 	}
 	m_gameLive = false;
 	m_gameMapApplied = false;
+	m_s->m_commands.clearControlBarOverrides(); // the scripts' control bar overrides end with their game (GameLogic::reset RW 0x62D258), whichever world is selected
 	if (m_dirty)
 	{
 		reloadState(); // the next game, and its setup, start from a freshly loaded world
