@@ -430,9 +430,40 @@ CommandButton *CommandStore::newCommandButtonOverride(CommandButton *base)
 	return raw;
 }
 
+const CommandButton *CommandSet::getCommandButton(int i) const
+{
+	if (i < 0 || i >= STORAGE)
+	{
+		return nullptr;
+	}
+	const CommandButton *b = nullptr;
+	if (m_store && m_store->findControlBarOverride(m_name, i, &b)) // RW 0x80C849 .. 0x80C85E
+	{
+		return b;
+	}
+	return m_command[(size_t)i];
+}
+
+// RW 0x62FF03: the key (slot, name) built by RW 0x6289E7; a hit writes the node's button (null too) and answers true
+bool CommandStore::findControlBarOverride(const std::string &setName, int slot, const CommandButton **out) const
+{
+	if (m_controlBarOverrides.empty())
+	{
+		return false;
+	}
+	const auto it = m_controlBarOverrides.find({ slot, setName });
+	if (it == m_controlBarOverrides.end())
+	{
+		return false;
+	}
+	*out = it->second;
+	return true;
+}
+
 CommandSet *CommandStore::newCommandSet(const std::string &name, bool override)
 {
 	auto s = std::make_unique<CommandSet>();
+	s->m_store = this;
 	s->m_name = name;
 	s->m_isOverride = override;
 	CommandSet *raw = s.get();
@@ -443,6 +474,7 @@ CommandSet *CommandStore::newCommandSet(const std::string &name, bool override)
 CommandSet *CommandStore::newDynamicCommandSet(const std::string &name)
 {
 	auto s = std::make_unique<CommandSet>();
+	s->m_store = this;
 	s->m_name = name;
 	s->m_dynamic = true;
 	s->m_initialVisible = 0; // RW 0x80C8DB

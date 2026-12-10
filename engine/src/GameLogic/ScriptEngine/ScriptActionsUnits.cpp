@@ -77,6 +77,7 @@
 #include "GameLogic/Module/HeroAbilityModules.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/StancesBehavior.h"
+#include "GameLogic/Module/UpgradeModuleClasses.h"
 #include "GameLogic/WeaponSetToggle.h"
 #include "Common/SpecialPower.h"
 #include "GameClient/ControlBarCommands.h"
@@ -1714,6 +1715,55 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		for (Player *p : ScriptConditions::players(engine, param(a, 0).stringValue))
 		{
 			p->science().setSkillPointsModifier(param(a, 1).realValue);
+		}
+		return true;
+	}
+	if (name == "COMMANDBAR_REMOVE_BUTTON_OBJECTTYPE")
+	{
+		// case 0x137 (RW 0x7CE405) -> RW 0x7C6793(button P0, type P1): the type's CommandSet (ThingTemplate + 0x70), then the CommandSet of each of its
+		// CommandSetUpgrade modules (+ 0x138, picked by the module data's vslot 0x5C): every slot 0 .. 32 whose button (RW 0x80C837, overrides included)
+		// has exactly that name gets a null override (RW 0x6308A4), every match (no break). An unknown type does nothing; an unknown set skips its slots
+		const ThingTemplate *tt = logic.things().findTemplate(param(a, 1).stringValue); // RW 0x6D1305
+		if (!tt || !TheCommandStore)
+		{
+			return true;
+		}
+		const std::string &buttonName = param(a, 0).stringValue;
+		auto removeFrom = [&](const std::string &setName) {
+			const CommandSet *set = TheCommandStore->findCommandSet(setName); // RW 0x71EFA2
+			for (int i = 0; set && i < CommandSet::MAX_BUTTONS; ++i)           // RW 0x7C67FE: 0x21 slots, also under a 64-slot mod
+			{
+				const CommandButton *b = set->getCommandButton(i);
+				if (b && b->m_name == buttonName) // RW 0x4065AA: case-sensitive
+				{
+					TheCommandStore->setControlBarOverride(setName, i, nullptr);
+				}
+			}
+		};
+		const FieldValue *v = tt->findField("CommandSet");
+		const std::string *own = v ? std::get_if<std::string>(v) : nullptr;
+		removeFrom(own ? *own : std::string());
+		for (const ThingTemplate::Nugget &n : tt->behaviorModules().nuggets()) // RW 0x7C6803 .. 0x7C68A3: the module list + 0x2E4 (RW 0x73C667)
+		{
+			if (const auto *csu = dynamic_cast<const CommandSetUpgradeModuleData *>(n.data.get()))
+			{
+				removeFrom(csu->m_commandSet);
+			}
+		}
+		return true;
+	}
+	if (name == "COMMANDBAR_ADD_BUTTON_OBJECTTYPE_SLOT")
+	{
+		// case 0x138 (RW 0x7CE42A) -> RW 0x7BD65B(button P0, type P1, slot P2): with the type and the button (final override, RW 0x71D6EA) found and
+		// 1 <= slot <= 33, the type's CommandSet name gets the button in slot - 1 (RW 0x6308A4). The set itself isn't looked up
+		const ThingTemplate *tt = logic.things().findTemplate(param(a, 1).stringValue); // RW 0x6D1305
+		const CommandButton *b = tt && TheCommandStore ? TheCommandStore->findCommandButton(param(a, 0).stringValue) : nullptr;
+		const int slot = param(a, 2).intValue; // checked before the - 1, so no map value overflows
+		if (b && slot >= 1 && slot <= CommandSet::MAX_BUTTONS) // RW 0x7BD685 .. 0x7BD68E
+		{
+			const FieldValue *v = tt->findField("CommandSet");
+			const std::string *own = v ? std::get_if<std::string>(v) : nullptr;
+			TheCommandStore->setControlBarOverride(own ? *own : std::string(), slot - 1, b);
 		}
 		return true;
 	}
