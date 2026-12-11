@@ -18,7 +18,12 @@
 #include "GameClient/MusicScripts.h"
 #include "GameLogic/Construction.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+#include "GameLogic/ScriptEngine/ScriptActions.h"
+#include "GameLogic/ScriptEngine/ScriptEngine.h"
+#include "GameLogic/ScriptEngine/ScriptTemplates.h"
 #include "GameLogic/ScriptEngine/Scripts.h"
+
+#include <algorithm>
 
 namespace
 {
@@ -499,4 +504,82 @@ TEST_CASE("large group audio review r2 / AUDIO-4: the members come from the Larg
 		defaultMap |= kv.first.rfind("TestSoldiers/", 0) == 0;
 	}
 	CHECK(defaultMap);
+}
+
+TEST_CASE("script sound types (RW cases 221 / 222 / 223 / 324 / 325): SOUND_DISABLE_TYPE stops the event and refuses it in view 0 until enabled again")
+{
+	// the logic records them as client requests (the client's TheAudio, not saved)
+	CHECK(ScriptTemplates::findAction("SOUND_DISABLE_TYPE") == 221);
+	for (const char *n : { "SOUND_DISABLE_TYPE", "SOUND_ENABLE_TYPE", "SOUND_ENABLE_ALL", "SOUND_REMOVE_ALL_DISABLED", "SOUND_REMOVE_TYPE" })
+	{
+		CHECK_MESSAGE(ScriptActions::isClientAction(ScriptTemplates::findAction(n)), n);
+	}
+	MusicRig r;
+	auto req = [](const char *action, const std::string &name) {
+		ScriptClientRequest q;
+		q.action = action;
+		if (!name.empty())
+		{
+			q.params.push_back(sp(name));
+		}
+		return q;
+	};
+	auto playing = [&](const std::string &n) {
+		const std::vector<std::string> v = r.mgr->playingEventNames();
+		return std::find(v.begin(), v.end(), n) != v.end();
+	};
+	auto tick = [&] { // 100 ms: the manager advances in 33.33 ms steps
+		for (int i = 0; i < 10; ++i)
+		{
+			r.t += 10.0;
+			r.device->setTime(r.t);
+			r.mgr->update(r.t);
+		}
+	};
+	r.mgr->playSound("TrackA");
+	tick();
+	REQUIRE(playing("TrackA"));
+	// RW 0x4594F9: the playing instance stops (removePlayingAudio, vslot 0x68) and the name joins view 0's set
+	CHECK(LiveGameAudio::applySoundTypeRequest(*r.mgr, req("SOUND_DISABLE_TYPE", "TrackA")));
+	CHECK_FALSE(playing("TrackA"));
+	CHECK(r.mgr->isAudioEventDisabled("TrackA", VIEW_TACTICAL));
+	CHECK_FALSE(r.mgr->isAudioEventDisabled("TrackA", VIEW_LIVING_WORLD));
+	CHECK_FALSE(r.mgr->isAudioEventDisabled("tracka", VIEW_TACTICAL)); // AsciiString compare (RW 0x4065AA): case-sensitive
+	// RW 0x45CECD: refused before it is counted or queued, in view 0 only
+	const std::uint64_t added = r.mgr->report().eventsAdded;
+	CHECK(r.mgr->playSound("TrackA") == AHSV_NoSound);
+	CHECK(r.mgr->report().eventsAdded == added);
+	r.mgr->addAudioEvent(AudioEventRTS("TrackA", VIEW_LIVING_WORLD));
+	CHECK(r.mgr->report().eventsAdded == added + 1);
+	r.mgr->playSound("TrackB");
+	CHECK(r.mgr->report().eventsAdded == added + 2);
+	tick();
+	// SOUND_REMOVE_ALL_DISABLED is the switch's break in RotWK (RW 0x7CF846): nothing changes
+	CHECK(LiveGameAudio::applySoundTypeRequest(*r.mgr, req("SOUND_REMOVE_ALL_DISABLED", "")));
+	CHECK(r.mgr->isAudioEventDisabled("TrackA", VIEW_TACTICAL));
+	// SOUND_ENABLE_TYPE (vslot 0xB4): playable again
+	CHECK(LiveGameAudio::applySoundTypeRequest(*r.mgr, req("SOUND_ENABLE_TYPE", "TrackA")));
+	CHECK_FALSE(r.mgr->isAudioEventDisabled("TrackA", VIEW_TACTICAL));
+	r.mgr->playSound("TrackA");
+	CHECK(r.mgr->report().eventsAdded == added + 3);
+	// SOUND_ENABLE_ALL (vslot 0xBC) clears view 0's set
+	CHECK(LiveGameAudio::applySoundTypeRequest(*r.mgr, req("SOUND_DISABLE_TYPE", "TrackA")));
+	CHECK(LiveGameAudio::applySoundTypeRequest(*r.mgr, req("SOUND_DISABLE_TYPE", "MusicA")));
+	CHECK(LiveGameAudio::applySoundTypeRequest(*r.mgr, req("SOUND_ENABLE_ALL", "")));
+	CHECK_FALSE(r.mgr->isAudioEventDisabled("TrackA", VIEW_TACTICAL));
+	CHECK_FALSE(r.mgr->isAudioEventDisabled("MusicA", VIEW_TACTICAL));
+	// SOUND_REMOVE_TYPE (vslot 0x68) stops TrackB without disabling it; a request still queued goes too
+	REQUIRE(playing("TrackB"));
+	CHECK(LiveGameAudio::applySoundTypeRequest(*r.mgr, req("SOUND_REMOVE_TYPE", "TrackB")));
+	CHECK_FALSE(playing("TrackB"));
+	CHECK_FALSE(r.mgr->isAudioEventDisabled("TrackB", VIEW_TACTICAL));
+	r.mgr->playSound("TrackB");
+	CHECK(r.mgr->report().eventsAdded == added + 4);
+	CHECK(r.mgr->pendingRequests() == 1); // this TrackB (the queued TrackA went with the second SOUND_DISABLE_TYPE: removePlayingAudio)
+	CHECK(LiveGameAudio::applySoundTypeRequest(*r.mgr, req("SOUND_REMOVE_TYPE", "TrackB")));
+	CHECK(r.mgr->pendingRequests() == 0);
+	tick();
+	CHECK_FALSE(playing("TrackB"));
+	// not a sound type action
+	CHECK_FALSE(LiveGameAudio::applySoundTypeRequest(*r.mgr, req("PLAY_SOUND_EFFECT", "TrackA")));
 }
