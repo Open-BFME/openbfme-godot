@@ -56,6 +56,11 @@
 //     (slot 0xA8) and is added. Otherwise: the contain's entered-player mask (slot 0x144, RW 0x5F2DC6); a non-STRUCTURE or an entered contain must have been
 //     entered by the team's player (the mask equals 1 << its index); then the AI group enters (RW 0x7724BE: aiEnterObject(building, CMD_FROM_SCRIPT), AI
 //     command 0x17, RW 0x66C5A4).
+//   * TEAM_GARRISON_TEAM_INSTANTLY (573) RW 0x7CCC25 -> RW 0x7C7998(troops, containers, 1) (its only caller): both teams (RW 0x759FDA(name, 0); either missing:
+//     nothing); the ids of every container-team member, retail order (RW 0x66362D walks from the newest member), taken once; a cursor at the first; every
+//     troop member, retail order, but a HORDE_MEMBER (status 0x26) or one already contained (Object + 0x27C) -> RW 0x7C5E29: from the cursor on, each id
+//     once, the cursor moving on (and wrapping) before the test, the first object that exists, is not the member, has a contain and lets it in (slot
+//     0x98(member, 1, !instantly)) -> RW 0x7C5DCE as above. The cursor lives across the members, so they are dealt out round robin.
 //   * NAMED_GARRISON_SPECIFIC_BUILDING (110) / _INSTANTLY (567) RW 0x7C9925 (BFME2 ScriptActions_garrison.cpp doUnitGarrisonSpecificBuilding, tier B): the
 //     unit with an AI, the building with a contain; the entered mask as for the team, but the exception is a GARRISON (template + 0x116 bit 6) nobody
 //     entered; isValidContainerFor(unit, 1, !instantly); instantly the unit (and a horde's members, RW 0x7C562E) goes in, else aiEnterObject(building,
@@ -364,6 +369,22 @@ void garrisonNow(ContainModuleInterface &contain, Object &u)
 			contain.addToContain(m);
 		}
 	}
+}
+
+// RW 0x7C5E29 (see the header): from the cursor on, each container id once; the cursor moves on before the test and wraps
+ContainModuleInterface *nextContainerFor(GameLogic &logic, const std::vector<ObjectID> &ids, size_t &cursor, Object &u, bool checkPath)
+{
+	for (size_t tries = 0; tries < ids.size(); ++tries)
+	{
+		Object *c = logic.findObjectByID(ids[cursor]); // RW 0x449681
+		cursor = (cursor + 1) % ids.size();            // RW 0x7C5E52 .. 0x7C5E5E
+		ContainModuleInterface *contain = c && c->getID() != u.getID() ? c->getContain() : nullptr;
+		if (contain && contain->isValidContainerFor(u, true, checkPath)) // slot 0x98(member, 1, flag)
+		{
+			return contain;
+		}
+	}
+	return nullptr;
 }
 
 // RW 0x7C112E (see the header): true when a caster was found
@@ -819,6 +840,38 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 		for (Object *o : group.members())
 		{
 			o->getAIUpdateInterface()->aiEnterObject(b, CMD_FROM_SCRIPT); // RW 0x66C5A4, AI command 0x17
+		}
+		return true;
+	}
+	if (name == "TEAM_GARRISON_TEAM_INSTANTLY")
+	{
+		Team *troops = ScriptConditions::team(engine, param(a, 0).stringValue); // RW 0x7C7998: create 0
+		Team *boats = troops ? ScriptConditions::team(engine, param(a, 1).stringValue) : nullptr;
+		if (!boats)
+		{
+			return true;
+		}
+		std::vector<ObjectID> ids; // RW 0x7C79F5 .. 0x7C7A31: every member, retail order (newest first), before anything moves
+		for (Object *o = boats->getLastMember(); o; o = o->friend_teamPrev())
+		{
+			ids.push_back(o->getID());
+		}
+		std::vector<Object *> members; // RW 0x7C7A3F: retail order
+		for (Object *o = troops->getLastMember(); o; o = o->friend_teamPrev())
+		{
+			members.push_back(o);
+		}
+		size_t cursor = 0; // RW 0x7C7A33
+		for (Object *u : members)
+		{
+			if (hasStatus(*u, "HORDE_MEMBER") || u->getContainedBy()) // RW 0x7C7A46 / 0x7C7A53
+			{
+				continue;
+			}
+			if (ContainModuleInterface *contain = nextContainerFor(logic, ids, cursor, *u, false)) // flag = (instantly == 0) = 0 (RW 0x7C7A61)
+			{
+				garrisonNow(*contain, *u); // RW 0x7C5DCE (its second slot 0x98 test answers the same)
+			}
 		}
 		return true;
 	}
