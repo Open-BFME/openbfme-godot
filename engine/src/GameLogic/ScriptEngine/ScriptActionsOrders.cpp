@@ -131,6 +131,7 @@
 #include "GameLogic/SimMath.h"
 
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -398,6 +399,88 @@ bool fireSpecialPowerAtPosition(ScriptEngine &engine, const std::string &playerN
 void noteUnportedButton(ScriptEngine &engine, const std::string &action, const CommandButton &b)
 {
 	engine.note("[S-1190] " + action + ": command button " + b.m_name + " (command " + std::to_string(b.m_command) + ") has a retail case that is not ported");
+}
+
+// CommandButton::isReady (RW 0x75CC3E): a FIRE_WEAPON button (command 0x17) needs its upgrade, if any (RW 0x691421), then the frame at Object + 0x478,
+// which nothing ports (S-1871): not ready, counted and reported. Else the power's module exactly 100 % ready (vslot 8, fld1 / fucompi: an exact compare),
+// or the button's upgrade one the object would take (RW 0x694914) and lacks (RW 0x691421)
+bool commandButtonIsReady(const CommandButton &b, Object &o)
+{
+	const UpgradeTemplate *up = b.m_upgradeName.empty() ? nullptr : Player::resolveUpgrade(b.m_upgradeName, false);
+	if (b.m_command == GUI_COMMAND_FIRE_WEAPON) // RW 0x75CC4A
+	{
+		if (!up || o.hasUpgrade(up))
+		{
+			ActionManager::noteFireWeaponButton(o); // the stop reaches the report (#343 review)
+		}
+		return false;
+	}
+	const SpecialPowerTemplate *sp = TheSpecialPowerStore && !b.m_specialPowerName.empty() ? TheSpecialPowerStore->findSpecialPowerTemplate(b.m_specialPowerName) : nullptr;
+	const SpecialPowerModuleInterface *mod = sp ? SpecialPowerModules::findModule(o, sp) : nullptr; // RW 0x68C26D
+	if (mod && mod->getPercentReady() == 1.0f)
+	{
+		return true;
+	}
+	return up && o.affectedByUpgrade(up) && !o.hasUpgrade(up);
+}
+
+// Object::canUseCommandButton (RW 0x692A75): a button with a power needs the object's module for it (RW 0x68C26D); then the object's command set must hold
+// this very button in one of its 33 slots (RW 0x69156B / RW 0x71EFA2, RW 0x80C837 bound 0x21, a pointer compare); no command set: false
+bool objectCanUseCommandButton(const Object &o, const CommandButton &b)
+{
+	if (!b.m_specialPowerName.empty())
+	{
+		const SpecialPowerTemplate *sp = TheSpecialPowerStore ? TheSpecialPowerStore->findSpecialPowerTemplate(b.m_specialPowerName) : nullptr;
+		if (!sp || !SpecialPowerModules::findModule(o, sp))
+		{
+			return false;
+		}
+	}
+	const CommandSet *set = TheCommandStore ? TheCommandStore->findCommandSet(o.getCommandSetName()) : nullptr;
+	for (int i = 0; set && i < CommandSet::MAX_BUTTONS; ++i)
+	{
+		if (set->getCommandButton(i) == &b)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// the target search of NAMED_ / TEAM_ALL_USE_COMMANDBUTTON_ON_NEAREST_ENEMY_UNIT (RW 0x7BE3FA .. 0x7BE54E, RW 0x7C1C25 .. 0x7C1D78): the closest object
+// (RW 0xA39090: 1000000.0f from RW 0xBDCDC0, FROM_CENTER_2D) that is an enemy of `relTo` (vtable 0xC1676C -> RW 0x66110A, mask 4: ENEMIES), for a button
+// without NEED_TARGET_POS also a valid target of `validSource` (vtable 0xC36084 -> RW 0x6611FD -> RW 0x75CF21 with CMD_FROM_SCRIPT), none of INERT,
+// UNATTACKABLE and NOT_AUTOACQUIRABLE (KindOf 89 / 54 / 130 set at ebp-0x55 / -0x5A / -0x50, RW 0x445139 with the mask as must-be-clear) and on the
+// same map as `mapRef` (vtable 0xC0F374 -> RW 0x660E93). The filters in retail's order (RW 0xA394C0 appends); no stealth, shroud or alive test
+Object *nearestEnemyForButton(GameLogic &logic, const Coord3D &from, Player *relTo, const Object &mapRef, Object &validSource, const CommandButton &b)
+{
+	static const int kInert = ObjectTemplateInfoBuilder::kindOfIndex("INERT");
+	static const int kUnattackable = ObjectTemplateInfoBuilder::kindOfIndex("UNATTACKABLE");
+	static const int kNotAutoAcquirable = ObjectTemplateInfoBuilder::kindOfIndex("NOT_AUTOACQUIRABLE");
+	if (kInert < 0 || kUnattackable < 0 || kNotAutoAcquirable < 0)
+	{
+		throw std::logic_error("RW 0x7BE3FF: a KindOf of the nearest enemy search is unknown");
+	}
+	auto isEnemy = [relTo](Object &c) { return relTo && relTo->getRelationship(c.getTeam()) == ENEMIES; };
+	auto allowedKind = [](Object &c) { return !c.isKindOf((unsigned)kInert) && !c.isKindOf((unsigned)kUnattackable) && !c.isKindOf((unsigned)kNotAutoAcquirable); };
+	auto sameMap = [&mapRef](Object &c) { return mapRef.isOffMap() == c.isOffMap(); };
+	auto validTarget = [&validSource, &b](Object &c) { return ActionManager::canUseCommandButtonAtObject(validSource, b, c, CMD_FROM_SCRIPT); };
+	PartitionFilterFn<decltype(isEnemy)> fEnemy(isEnemy);
+	PartitionFilterFn<decltype(allowedKind)> fKind(allowedKind);
+	PartitionFilterFn<decltype(sameMap)> fSameMap(sameMap);
+	PartitionFilterFn<decltype(validTarget)> fValid(validTarget);
+	if (b.hasOption(COMMAND_OPTION_NEED_TARGET_POS)) // + 0x1C bit 5
+	{
+		return logic.partition().getClosestObject(from, 1000000.0f, FROM_CENTER_2D, { &fEnemy, &fKind, &fSameMap });
+	}
+	return logic.partition().getClosestObject(from, 1000000.0f, FROM_CENTER_2D, { &fEnemy, &fValid, &fKind, &fSameMap });
+}
+
+// the button run on a target found by nearestEnemyForButton: its position for NEED_TARGET_POS (RW 0x6979D9), else the object (RW 0x697890)
+bool doCommandButtonOnTarget(Object &o, const CommandButton &b, Object &target)
+{
+	return b.hasOption(COMMAND_OPTION_NEED_TARGET_POS) ? ObjectCommandButton::doCommandButtonAtPosition(o, &b, *target.getPosition(), CMD_FROM_SCRIPT)
+	                                                   : ObjectCommandButton::doCommandButtonAtObject(o, &b, &target, CMD_FROM_SCRIPT);
 }
 
 } // namespace
@@ -1064,59 +1147,7 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 		{
 			return true;
 		}
-		// CommandButton::isReady (RW 0x75CC3E)
-		bool ready = false;
-		if (btn->m_command == GUI_COMMAND_FIRE_WEAPON)
-		{
-			ready = false; // S-1871: FIRE_WEAPON deadline not ported
-			ActionManager::noteFireWeaponButton(*o); // the stop reaches the report (#343 review)
-		}
-		else
-		{
-			if (!btn->m_specialPowerName.empty() && TheSpecialPowerStore)
-			{
-				const SpecialPowerTemplate *sp = TheSpecialPowerStore->findSpecialPowerTemplate(btn->m_specialPowerName);
-				if (const SpecialPowerModuleInterface *mod = sp ? SpecialPowerModules::findModule(*o, sp) : nullptr)
-				{
-					if (mod->getPercentReady() >= 1.0f)
-					{
-						ready = true;
-					}
-				}
-			}
-			if (!ready && !btn->m_upgradeName.empty())
-			{
-				const UpgradeTemplate *up = Player::resolveUpgrade(btn->m_upgradeName, false);
-				if (up && o->affectedByUpgrade(up) && !o->hasUpgrade(up))
-				{
-					ready = true;
-				}
-			}
-		}
-		if (!ready)
-		{
-			return true;
-		}
-		// Object::canUseCommandButton (RW 0x692A75)
-		if (!btn->m_specialPowerName.empty())
-		{
-			const SpecialPowerTemplate *sp = TheSpecialPowerStore ? TheSpecialPowerStore->findSpecialPowerTemplate(btn->m_specialPowerName) : nullptr;
-			if (!sp || !SpecialPowerModules::findModule(*o, sp))
-			{
-				return true;
-			}
-		}
-		const CommandSet *set = TheCommandStore->findCommandSet(o->getCommandSetName()); // RW 0x69156B / RW 0x71EFA2
-		bool inSet = false;
-		for (int i = 0; set && i < CommandSet::MAX_BUTTONS; ++i) // RW 0x80C837, bound 0x21
-		{
-			if (set->getCommandButton(i) == btn)
-			{
-				inSet = true;
-				break;
-			}
-		}
-		if (!inSet)
+		if (!commandButtonIsReady(*btn, *o) || !objectCanUseCommandButton(*o, *btn)) // RW 0x75CC3E, then RW 0x692A75
 		{
 			return true;
 		}
@@ -1154,6 +1185,101 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 				{
 					noteUnportedButton(engine, name, *btn);
 				}
+			}
+		}
+		return true;
+	}
+	if (name == "NAMED_USE_COMMANDBUTTON_ON_NEAREST_ENEMY_UNIT") // RW 0x7CD5C7 -> RW 0x7BE38E (unit, button)
+	{
+		Object *o = engine.getUnitNamed(param(a, 0).stringValue); // RW 0x75A3D8
+		const CommandButton *btn = (o && TheCommandStore) ? TheCommandStore->findCommandButton(param(a, 1).stringValue) : nullptr; // RW 0x71D6EA
+		// unlike 425 / 426, canUseCommandButton before isReady (RW 0x7BE3D6, RW 0x7BE3E6): a button outside the command set never reads the module
+		if (!o || !btn || !objectCanUseCommandButton(*o, *btn) || !commandButtonIsReady(*btn, *o))
+		{
+			return true;
+		}
+		// the enemies of the unit's controlling player (RW 0x68B678), searched from its position; the unit is the same-map and valid-target source
+		Object *target = nearestEnemyForButton(logic, *o->getPosition(), o->getControllingPlayer(), *o, *o, *btn);
+		if (target && !doCommandButtonOnTarget(*o, *btn, *target))
+		{
+			noteUnportedButton(engine, name, *btn);
+		}
+		return true;
+	}
+	if (name == "TEAM_ALL_USE_COMMANDBUTTON_ON_NEAREST_ENEMY_UNIT") // RW 0x7CD7AF -> RW 0x7C1B6B (team, button)
+	{
+		Team *t = ScriptConditions::team(engine, param(a, 0).stringValue); // RW 0x759FDA(team, 0)
+		const CommandButton *btn = (t && TheCommandStore) ? TheCommandStore->findCommandButton(param(a, 1).stringValue) : nullptr; // RW 0x71D6EA
+		if (!t || !btn)
+		{
+			return true;
+		}
+		const std::vector<Object *> members = teamAIGroup(*t); // RW 0x70042A / RW 0x7A3D3D
+		// the source: with a power (+ 0x44), the first member with a module for the template whose final override has the id of the button power's final
+		// override (RW 0x688D3C + 0x14 -> RW 0x76FDCF -> TheSpecialPowerStore RW 0x7B1B05, which compares each entry's final override id); no readiness or
+		// disabled test. Without one, the first member whose command set holds any button of the same command (RW 0x76FE16: 33 slots, + 0x14 compared)
+		Object *source = nullptr;
+		const SpecialPowerTemplate *power = TheSpecialPowerStore && !btn->m_specialPowerName.empty() ? TheSpecialPowerStore->findSpecialPowerTemplate(btn->m_specialPowerName) : nullptr;
+		if (power)
+		{
+			const unsigned id = power->getFinalOverride()->getID();
+			const SpecialPowerTemplate *byId = nullptr;
+			for (size_t i = 0; !byId && TheSpecialPowerStore->getSpecialPowerByIndex(i); ++i) // RW 0x7B1B05
+			{
+				const SpecialPowerTemplate *e = TheSpecialPowerStore->getSpecialPowerByIndex(i); // the entry's final override (RW 0x7B1AE7)
+				byId = e->getID() == id ? e : nullptr;
+			}
+			for (Object *m : members)
+			{
+				if (SpecialPowerModules::findModule(*m, byId)) // RW 0x68C26D (none for a null template)
+				{
+					source = m;
+					break;
+				}
+			}
+		}
+		else
+		{
+			for (Object *m : members)
+			{
+				const CommandSet *set = TheCommandStore->findCommandSet(m->getCommandSetName()); // RW 0x69156B / RW 0x71EFA2
+				for (int i = 0; set && !source && i < CommandSet::MAX_BUTTONS; ++i)            // RW 0x80C837, bound 0x21
+				{
+					const CommandButton *b = set->getCommandButton(i);
+					source = b && b->m_command == btn->m_command ? m : nullptr;
+				}
+				if (source)
+				{
+					break;
+				}
+			}
+		}
+		// only the source's readiness counts (RW 0x7C1C05); the team form has no canUseCommandButton
+		if (!source || !commandButtonIsReady(*btn, *source))
+		{
+			return true;
+		}
+		// the search from the group's centre (RW 0x76EDA7), the enemies of the team's controlling player (RW 0x79FD6F), the source as the same-map and
+		// valid-target object. INFERENCE: with no member counted retail searches from a NaN centre (1 / 0); the port's partition search isn't defined for
+		// one, so a team whose members are all held does nothing
+		Coord3D center;
+		if (!AIGroup::centerOf(members, center))
+		{
+			return true;
+		}
+		Object *target = nearestEnemyForButton(logic, center, t->getControllingPlayer(), *source, *source, *btn);
+		if (!target)
+		{
+			return true;
+		}
+		// every member runs the button on the one target (RW 0x76FA2A / 0x76FA59: the group's order, no per-member test); one S-1190 note per action
+		bool reported = false;
+		for (Object *m : members)
+		{
+			if (!doCommandButtonOnTarget(*m, *btn, *target) && !reported)
+			{
+				noteUnportedButton(engine, name, *btn);
+				reported = true;
 			}
 		}
 		return true;
