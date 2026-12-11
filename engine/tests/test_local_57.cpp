@@ -607,3 +607,49 @@ TEST_CASE("TEAM_WANDER_IN_PLACE: a CAN_BE_REPULSED member reaching the unported 
 	CHECK(stopNoted(*w.logic, "[S-7581] AIWanderInPlaceState"));
 	w.logic->setTerrain(nullptr);
 }
+
+TEST_CASE("TEAM_WANDER_IN_PLACE: a WanderAboutPointRadius past the int range wraps as retail's fistp, neg and imul do (delta 0x80000000, offset "
+		  "0x80000000 * 10 = 0 in 32 bits): the goal is the origin, with no signed overflow")
+{
+	const char *extraIni = R"(
+Locomotor HugeLoco
+  Surfaces = GROUND
+  Speed = 25
+  WanderAboutPointRadius = 100000000000
+End
+Object HugeCivilian
+  KindOf = INFANTRY SELECTABLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  LocomotorSet
+    Locomotor = WalkerLoco
+    Condition = SET_NORMAL
+    Speed = 10
+  End
+  LocomotorSet
+    Locomotor = HugeLoco
+    Condition = SET_WANDER
+    Speed = 25
+  End
+End
+)";
+	combattest::CombatWorld w(extraIni, 101);
+	WanderTerrain terrain(w);
+	Object *civ = w.unit("HugeCivilian", 'A', 300.0f, 300.0f);
+	const Coord3D origin = *civ->getPosition();
+	wanderTeamInPlace(w);
+	REQUIRE(civ->getAIUpdateInterface()->currentStateId() == (unsigned)AI_WANDER_IN_PLACE);
+	float far = 0.0f;
+	for (int i = 0; i < 100; ++i)
+	{
+		w.logic->runLogicFrame();
+		const Coord3D &p = *civ->getPosition();
+		far = std::max(far, std::max(std::abs(p.x - origin.x), std::abs(p.y - origin.y)));
+	}
+	CHECK(civ->getAIUpdateInterface()->currentStateId() == (unsigned)AI_WANDER_IN_PLACE);
+	CHECK(far <= 10.0f); // tolerance: the goal is the origin; the pathfinder may snap it within a 10 cell
+	w.logic->setTerrain(nullptr);
+}

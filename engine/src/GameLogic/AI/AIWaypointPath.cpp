@@ -510,9 +510,11 @@ Coord3D AIWanderInPlaceState::goalAroundOrigin(int lineX, int lineY)
 		const float r = SimMath::pc24Add(SimMath::pc24Mul(loco->getTemplate().m_wanderAboutPointRadius, 0.1f), 0.5f);
 		delta = SimMath::fistp32((double)(float)SimMath::floorD((double)r));
 	}
+	// neg and imul wrap in 32 bits (a radius past the int range gives fistp's 0x80000000): unsigned here, signed overflow is undefined
 	GameLogic &logic = owner().logic();
-	const int dx = logic.random().getValue(-delta, delta, "AIStates.cpp", lineX) * 10;
-	const int dy = logic.random().getValue(-delta, delta, "AIStates.cpp", lineY) * 10;
+	const int lo = (int)(0u - (std::uint32_t)delta);
+	const int dx = (int)((std::uint32_t)logic.random().getValue(lo, delta, "AIStates.cpp", lineX) * 10u);
+	const int dy = (int)((std::uint32_t)logic.random().getValue(lo, delta, "AIStates.cpp", lineY) * 10u);
 	Coord3D goal = m_origin;
 	goal.x = SimMath::addf32(goal.x, (float)dx); // cvtsi2ss, addss
 	goal.y = SimMath::addf32(goal.y, (float)dy);
