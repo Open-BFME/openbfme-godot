@@ -113,5 +113,7 @@ struct Stats
 Stats &stats();
 // a FIRE_WEAPON button's unported readiness (CommandButton::isReady RW 0x75CC3E, NAMED_USE_COMMANDBUTTON_ON_NEAREST_KINDOF): counted and S-1871 noted
 void noteFireWeaponButton(Object &obj);
+// RW 0x68DF46 (Object + 0x3C0, RW 0x68CEFE): the object has a special power of `type` (see ActionManager.cpp)
+bool objectHasSpecialPowerOfType(const Object &obj, int type);
 std::vector<std::string> stopLines();
 } // namespace ActionManager
