@@ -223,6 +223,82 @@ TEST_CASE("bfme2camp1 TEAM_GUARD_TEAM (RW 0x7C34BE -> AI command 0x20, privateGu
 	CHECK(e.stats().unportedActions.empty());
 }
 
+TEST_CASE("TEAM_GUARD_OBJECT (RW 0x7C023F -> AI command 0x1F, privateGuardObject RW 0x664B19): a unit that never guarded gets the OBJECT target type "
+		  "and the object's id (AI + 0x64), the guard machine guards the object's position (RW 0x949BD3); both ids are hashed and saved; a team guard clears + 0x64")
+{
+	combattest::CombatWorld w;
+	startEngine(*w.logic);
+	ScriptEngine &e = w.logic->scriptEngine();
+	Object *a1 = w.unit("Swordsman", 'A', 300.0f, 300.0f);
+	Object *a2 = w.unit("Swordsman", 'A', 340.0f, 300.0f);
+	Object *ward = w.unit("Swordsman", 'B', 900.0f, 700.0f);
+	ward->setName("Ward");
+	w.frames(2);
+	AIUpdateInterface *ai = a1->getAIUpdateInterface();
+	REQUIRE(ai != nullptr);
+	StateHasher before;
+	ai->crc(before);
+	// a missing unit or team: nothing (RW 0x7C0272 / 0x7C0278)
+	ScriptActions::execute(e, act("TEAM_GUARD_OBJECT", { sp(3, qual(w.teamA())), sp(14, "Nobody") }));
+	ScriptActions::execute(e, act("TEAM_GUARD_OBJECT", { sp(3, "Bob/NoSuchTeam"), sp(14, "Ward") }));
+	CHECK(ai->guardObject() == INVALID_ID);
+	CHECK(ai->currentStateId() != (unsigned)AI_GUARD);
+	ScriptActions::execute(e, act("TEAM_GUARD_OBJECT", { sp(3, qual(w.teamA())), sp(14, "Ward") }));
+	for (Object *o : { a1, a2 })
+	{
+		AIUpdateInterface *m = o->getAIUpdateInterface();
+		CHECK(m->guardTargetType() == GUARDTARGET_OBJECT);
+		CHECK(m->guardObject() == ward->getID());
+		CHECK(m->guardMode() == GUARDMODE_NORMAL);
+		CHECK(m->lastCommandSource() == CMD_FROM_SCRIPT);
+		CHECK(m->currentStateId() == (unsigned)AI_GUARD);
+	}
+	const AIGuardState *gs = dynamic_cast<const AIGuardState *>(ai->stateMachine().currentState());
+	REQUIRE(gs != nullptr);
+	REQUIRE(gs->guardMachine() != nullptr);
+	CHECK(gs->guardMachine()->objectToGuard() == ward->getID());
+	CHECK(gs->guardMachine()->teamToGuard() == 0);
+	const Coord3D spot = gs->guardMachine()->guardPosition();
+	CHECK(spot.x == ward->getPosition()->x);
+	CHECK(spot.y == ward->getPosition()->y);
+	// the AI's + 0x64 is hashed, and saved (AI snapshot version 8) and loaded back
+	StateHasher with;
+	ai->crc(with);
+	CHECK(with.value() != before.value());
+	XferSave saved;
+	ai->xferAIState(saved);
+	XferLoad load(saved.data());
+	ai->xferAIState(load);
+	REQUIRE(load.atEnd());
+	CHECK(ai->guardObject() == ward->getID());
+	StateHasher again;
+	ai->crc(again);
+	CHECK(again.value() == with.value());
+	// the machine's + 0x3C: version 4, written only by an object guard
+	AIGuardMachine *gm = const_cast<AIGuardMachine *>(gs->guardMachine());
+	XferSave machineSaved;
+	gm->xferGuard(machineSaved);
+	REQUIRE(machineSaved.data().size() > 1); // tolerance: a precondition (the save has a version byte and more), its size is not what is tested
+	CHECK(machineSaved.data()[0] == 4);
+	StateHasher m1;
+	gm->crcGuard(m1);
+	gm->setObjectToGuard(INVALID_ID);
+	StateHasher m2;
+	gm->crcGuard(m2);
+	CHECK(m1.value() != m2.value());
+	{
+		AIStateMachine::LoadGuard guard;
+		XferLoad machineLoad(machineSaved.data());
+		gm->xferGuard(machineLoad);
+	}
+	CHECK(gm->objectToGuard() == ward->getID());
+	// privateGuardTeam clears + 0x64 (RW 0x664BE0)
+	ScriptActions::execute(e, act("TEAM_GUARD_TEAM", { sp(3, qual(w.teamA())), sp(3, qual(w.teamA())) }));
+	CHECK(ai->guardObject() == INVALID_ID);
+	CHECK(ai->guardTeam() == w.teamA()->getID());
+	CHECK(e.stats().unportedActions.empty());
+}
+
 TEST_CASE("bfme2camp1 TEAM_SET_MODELCONDITION_FOR_DURATION (RW 0x7C649A): every member gets the timed bit (RW 0x68B581 -> RW 0x8E2C0F) for _ftol2(5 * "
 		  "seconds) frames; the fraction is not read; an unknown condition name does nothing")
 {

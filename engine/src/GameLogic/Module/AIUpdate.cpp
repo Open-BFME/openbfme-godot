@@ -2363,6 +2363,11 @@ void AIUpdateInterface::crc(StateHasher &h) const
 		h.addU32(0x68u);
 		h.addU32(m_guardTeam);
 	}
+	if (m_guardObject != INVALID_ID) // hashed while an object guard's object is set (AI + 0x64)
+	{
+		h.addU32(0x64u);
+		h.addU32(m_guardObject);
+	}
 	if (m_attackInfoOverride) // lane BFME2CAMP1: hashed once a script or the team set AI + 0x70
 	{
 		h.addU32(0x70u);
