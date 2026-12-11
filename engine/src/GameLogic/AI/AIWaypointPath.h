@@ -60,7 +60,9 @@ enum
 	AI_FOLLOW_WAYPOINT_PATH_EXACT_AS_INDIVIDUALS = 5,
 	AI_WANDER = 18, // RW 0x753E06 (0x753E23): state 0x12
 	AI_ATTACK_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS = 0x22, // lane WARG-1: RW 0x753755 (RW 0x750AE7(machine, 0))
-	AI_ATTACK_FOLLOW_WAYPOINT_PATH_AS_TEAM = 0x23         // RW 0x750AE7(machine, 1)
+	AI_ATTACK_FOLLOW_WAYPOINT_PATH_AS_TEAM = 0x23,        // RW 0x750AE7(machine, 1)
+	AI_MOVE_AWAY_FROM_REPULSORS = 0x28, // RW 0x7538E0: ctor RW 0x744295, vtable 0xC28B98 (ZH AIMoveAwayFromRepulsorsState); success / failure 0x29
+	AI_WANDER_IN_PLACE = 0x29           // RW 0x753912: AIWanderInPlaceState (ctor RW 0x7446C6, vtable 0xC29128); success / failure 0x28
 };
 
 class AIFollowWaypointPathState : public AIState
@@ -174,6 +176,51 @@ private:
 	void applyWanderOffset(int lineX, int lineY);
 	int m_waitFrames = 0; ///< + 0x68
 	int m_timer = 0;      ///< + 0x6C
+};
+
+// AIWanderInPlaceState (state 0x29, ctor RW 0x7446C6 on AIInternalMoveToState RW 0x740C39 with adjustsDestination = 1, vtable 0xC29128, getName RW 0x74471A).
+// TARGET FACTS (RotWK game.dat, caveat S-001):
+//   * TEAM_WANDER_IN_PLACE (team) RW 0x7CC424 -> RW 0x7C95FE: every member with an AI chooses LOCOMOTORSET_WANDER (3, AI vslot 0x238) and gets
+//     AICMD_WANDER_IN_PLACE (0x2C, RW 0x7C82EF) with CMD_FROM_SCRIPT (1); no early exit, unlike TEAM_WANDER.
+//   * AIUpdate::privateWanderInPlace RW 0x66488A (aiDoCommand case 0x2C, vslot 0x130): a mobile object (RW 0x690E97) clears its machine (vslot 0x14),
+//     stores the source (+ 0x48) and enters state 0x29. No goal.
+//   * onEnter RW 0x750C8B: m_origin = the object's position; LOCOMOTORSET_WANDER; the goal is m_origin + 10 * (random in [-delta, delta]) in x then y
+//     (lines 0x29CD / 0x29CE), delta = floor(WanderAboutPointRadius (locomotor + 0xF8) * 0.1f + 0.5f) under PC24, 3 without a current locomotor, no
+//     clamp; m_timer = 0, m_waitFrames = (id & 7) + 10; then the internal move's onEnter (RW 0x74DADA).
+//   * update RW 0x750D7F: the internal move's update (RW 0x748E46); no AI -> failure; a CAN_BE_REPULSED object scans for a repulsor every
+//     m_waitFrames frames (RW 0x6FF3A2: not ported, S-7581); once the move is done (any status but continue) a new goal around the SAME origin
+//     (lines 0x29F4 / 0x29F5) and the internal move's onEnter again, without its exit. Returns continue: the state doesn't end by itself.
+//   * onExit RW 0x74BD43: the internal move's onExit (RW 0x748D8A), then LOCOMOTORSET_NORMAL (0). No WANDER model condition (AIWanderState sets one).
+//   * xfer RW 0x742B6E: the internal move, m_origin, m_waitFrames, m_timer.
+class AIWanderInPlaceState : public AIState
+{
+public:
+	explicit AIWanderInPlaceState(AIStateMachine &m);
+	~AIWanderInPlaceState() override;
+	StateReturnType onEnter() override;
+	StateReturnType update() override;
+	void onExit(StateExitType status) override;
+	void crc(class StateHasher &hasher) const override;
+	void xfer(class Xfer &x) override;
+	void onTemporaryStateEnded() override;
+
+private:
+	Coord3D goalAroundOrigin(int lineX, int lineY);
+	std::unique_ptr<AIMoveToState> m_move; ///< the internal move (retail's base class, goal at + 0x20)
+	Coord3D m_origin{ 0.0f, 0.0f, 0.0f };   ///< + 0x4C
+	int m_waitFrames = 0;                   ///< + 0x58
+	int m_timer = 0;                        ///< + 0x5C
+};
+
+// state 0x28 (RW 0x744295, ZH AIMoveAwayFromRepulsorsState): onEnter RW 0x74E48A fails when AI::findClosestRepulsor (RW 0x6FF3A2) finds none, so the
+// machine goes back to 0x29 (a new origin where the unit stands). Repulsors aren't ported (S-7581), so none is ever found: only that failure is here
+class AIMoveAwayFromRepulsorsState : public AIState
+{
+public:
+	explicit AIMoveAwayFromRepulsorsState(AIStateMachine &m) : AIState(m, "AIMoveAwayFromRepulsorsState") {}
+	StateReturnType onEnter() override { return STATE_FAILURE; }
+	StateReturnType update() override { return STATE_FAILURE; }
+	void xfer(class Xfer &x) override { xferNoFields(x); }
 };
 
 const char *waypointPathStopLine();

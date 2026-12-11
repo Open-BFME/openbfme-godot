@@ -697,6 +697,9 @@ std::unique_ptr<AIStateMachine> AIUpdateInterface::makeStateMachine()
 	// RW 0x753E1E .. 0x753E2B: defineState(0x12, wander, success 0 = idle, failure 0x28 = AIRunAwayPanicState). State 0x28 is not ported (S-7581):
 	// the failure goes to AI_PANIC (0x14) instead, a registered substitution (S-7581's text)
 	m->defineState(AI_WANDER, std::make_unique<AIWanderState>(*m), AI_IDLE, AI_PANIC);
+	// RW 0x7538D3 .. 0x753912: 0x28 and 0x29 lead to each other on success and on failure
+	m->defineState(AI_MOVE_AWAY_FROM_REPULSORS, std::make_unique<AIMoveAwayFromRepulsorsState>(*m), AI_WANDER_IN_PLACE, AI_WANDER_IN_PLACE);
+	m->defineState(AI_WANDER_IN_PLACE, std::make_unique<AIWanderInPlaceState>(*m), AI_MOVE_AWAY_FROM_REPULSORS, AI_MOVE_AWAY_FROM_REPULSORS);
 	// lane WARG-1 (RW 0x753755): the attack-follow states, 0x23 (RW 0x750AE7(machine, 1)) then 0x22 (asTeam 0), both ending in idle
 	m->defineState(AI_ATTACK_FOLLOW_WAYPOINT_PATH_AS_TEAM, std::make_unique<AIAttackFollowWaypointPathState>(*m, true), AI_IDLE, AI_IDLE);
 	m->defineState(AI_ATTACK_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS, std::make_unique<AIAttackFollowWaypointPathState>(*m, false), AI_IDLE, AI_IDLE);
