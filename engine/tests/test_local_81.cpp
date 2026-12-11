@@ -9,7 +9,10 @@
 #include "ScriptTestUtil.h"
 
 #include "Common/BuildAssistant.h"
+#include "Common/Player.h"
 #include "Common/SpecialPower.h"
+#include "Common/Team.h"
+#include "GameLogic/ActionManager.h"
 #include "Common/Thing/ThingFactory.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameClient/MapChunks.h"
@@ -58,7 +61,24 @@ const char kLocal81Ini[] =
 	"CommandSet L81SellSet\n"
 	"  1 = Command_L81Sell\n"
 	"End\n"
-	"CommandSet L81HeroSet\n"
+	"CommandButton Command_L81Fire\n"
+	"  Command = FIRE_WEAPON\n"
+	"End\n"
+	"CommandButton Command_L81Upgrade\n"
+	"  Command = OBJECT_UPGRADE\n"
+	"  Upgrade = Upgrade_Barracks2\n"
+	"End\n"
+	"Object L81Upgradable\n"
+	"  KindOf = INFANTRY SELECTABLE\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 100\n"
+	"  End\n"
+	"  Behavior = CommandSetUpgrade ModuleTag_CSU\n"
+	"    TriggeredBy = Upgrade_Barracks2\n"
+	"    CommandSet = L81HeroSet\n"
+	"  End\n"
+	"End\n"
+"CommandSet L81HeroSet\n"
 	"  1 = Command_L81PosPower\n"
 	"  2 = Command_L81ObjPower\n"
 	"End\n"
@@ -415,5 +435,68 @@ TEST_CASE("LOCAL-81 REGION_CAMPS_SHOULD_UNPACK evaluates to false without unport
 	Local81Fx fx;
 	ScriptCondition c = cond("REGION_CAMPS_SHOULD_UNPACK", {});
 	CHECK_FALSE(ScriptConditions::evaluate(fx.logic->scriptEngine(), c));
+	CHECK(fx.logic->scriptEngine().stats().unportedConditions.empty());
+}
+
+TEST_CASE("LOCAL-81 SKIRMISH_COMMAND_BUTTON_READY_ALL / _PARTIAL (RW 0x7E7FB8): the team's members the button applies to, tested with CommandButton::isReady "
+		  "(RW 0x75CC3E); ALL needs every one ready (and is true with none), PARTIAL one; the player parameter is not read; an unknown team or button is false")
+{
+	Local81Fx fx;
+	Team *team = fx.p0->getDefaultTeam();
+	const std::string teamName = "Alice/" + team->getName();
+	Object *h1 = fx.spawn("L81Hero", team, 100.0f, 100.0f);
+	Object *h2 = fx.spawn("L81Hero", team, 140.0f, 100.0f);
+	fx.spawn("L81Fortress", team, 300.0f, 300.0f); // no power: the power button doesn't apply to it (RW 0x68DF46)
+	const SpecialPowerTemplate *pos = TheSpecialPowerStore->findSpecialPowerTemplate("SpecialAbilityL81Pos");
+	REQUIRE(pos != nullptr);
+	SpecialPowerModuleInterface *m1 = SpecialPowerModules::findModule(*h1, pos);
+	SpecialPowerModuleInterface *m2 = SpecialPowerModules::findModule(*h2, pos);
+	REQUIRE(m1 != nullptr);
+	REQUIRE(m2 != nullptr);
+
+	auto ready = [&](const char *which, const char *player, const std::string &teamParam, const char *button) -> bool {
+		ScriptCondition c = cond(which, { sp(11, player), sp(3, teamParam), sp(42, button) });
+		return ScriptConditions::evaluate(fx.logic->scriptEngine(), c);
+	};
+	const char *ALL = "SKIRMISH_COMMAND_BUTTON_READY_ALL", *PARTIAL = "SKIRMISH_COMMAND_BUTTON_READY_PARTIAL";
+
+	// both heroes' power ready (StartsPaused = No); the player parameter names another player and changes nothing
+	CHECK(ready(ALL, "Alice", teamName, "Command_L81PosPower"));
+	CHECK(ready(PARTIAL, "Bob", teamName, "Command_L81PosPower"));
+	m1->setReadyFrame(1000000u); // h1 not ready (a ready frame far ahead)
+	CHECK_FALSE(ready(ALL, "Alice", teamName, "Command_L81PosPower"));
+	CHECK(ready(PARTIAL, "Alice", teamName, "Command_L81PosPower"));
+	m2->setReadyFrame(1000000u); // neither ready
+	CHECK_FALSE(ready(ALL, "Alice", teamName, "Command_L81PosPower"));
+	CHECK_FALSE(ready(PARTIAL, "Alice", teamName, "Command_L81PosPower"));
+
+	// a button that applies to no member: ALL true, PARTIAL false (the walk's end returns the flag)
+	CHECK(ready(ALL, "Alice", teamName, "Command_L81Sell"));
+	CHECK_FALSE(ready(PARTIAL, "Alice", teamName, "Command_L81Sell"));
+	// an unknown team or button: false for both
+	for (const char *which : { ALL, PARTIAL })
+	{
+		CHECK_FALSE(ready(which, "Alice", "Alice/NoSuchTeam", "Command_L81PosPower"));
+		CHECK_FALSE(ready(which, "Alice", teamName, "Command_NoSuchButton"));
+	}
+
+	// FIRE_WEAPON applies to every member; its readiness (Object + 0x478) isn't ported: not ready, counted (S-1871)
+	const unsigned long long fireBefore = ActionManager::stats().fireWeaponButtons;
+	CHECK_FALSE(ready(ALL, "Alice", teamName, "Command_L81Fire"));
+	CHECK_FALSE(ready(PARTIAL, "Alice", teamName, "Command_L81Fire"));
+	CHECK(ActionManager::stats().fireWeaponButtons == fireBefore + 1 + 3); // ALL stops at the first member, PARTIAL tests all three
+
+	// an upgrade button: ready while the member would take the upgrade and lacks it (RW 0x694914 / 0x691421)
+	Team *bobTeam = fx.p1->getDefaultTeam();
+	const std::string bobTeamName = "Bob/" + bobTeam->getName();
+	Object *u = fx.spawn("L81Upgradable", bobTeam, 500.0f, 500.0f);
+	const UpgradeTemplate *up = Player::resolveUpgrade("Upgrade_Barracks2", false);
+	REQUIRE(up != nullptr);
+	REQUIRE(u->affectedByUpgrade(up));
+	CHECK(ready(ALL, "Bob", bobTeamName, "Command_L81Upgrade"));
+	CHECK(ready(PARTIAL, "Bob", bobTeamName, "Command_L81Upgrade"));
+	u->giveUpgrade(up);
+	CHECK_FALSE(ready(ALL, "Bob", bobTeamName, "Command_L81Upgrade"));
+	CHECK_FALSE(ready(PARTIAL, "Bob", bobTeamName, "Command_L81Upgrade"));
 	CHECK(fx.logic->scriptEngine().stats().unportedConditions.empty());
 }

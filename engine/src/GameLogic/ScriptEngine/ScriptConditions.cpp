@@ -35,6 +35,7 @@
 #include "GameLogic/Module/CastleModules.h"
 #include "GameLogic/Module/ConstructionModules.h"
 #include "Common/SpecialPower.h"
+#include "GameLogic/ActionManager.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/System/InvisibilityManager.h"
@@ -107,6 +108,8 @@ enum ConditionType
 	TEAM_ALL_HAS_OBJECT_STATUS = 81,
 	TEAM_SOME_HAVE_OBJECT_STATUS = 82,
 	SKIRMISH_SPECIAL_POWER_READY = 85,
+	SKIRMISH_COMMAND_BUTTON_READY_ALL = 89,
+	SKIRMISH_COMMAND_BUTTON_READY_PARTIAL = 90,
 	SKIRMISH_PLAYER_FACTION = 87,
 	REGION_CAMPS_SHOULD_UNPACK = 167,
 	TEAM_HAS_CUSTOM_STATE = 143,
@@ -2215,6 +2218,60 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 			}
 		}
 		return false;
+	}
+	case SKIRMISH_COMMAND_BUTTON_READY_ALL:
+	case SKIRMISH_COMMAND_BUTTON_READY_PARTIAL:
+	{
+		// RW 0x7EC937 (89) / 0x7EC96C (90) -> TheScriptConditions vslot 0x3C = RW 0x7E7FB8(player, team, button, all = 1 / 0). The player parameter
+		// isn't read. The team by name (RW 0x759FDA) and the button (final override, RW 0x71D6EA); either missing: false. Every member the button
+		// applies to (RW 0x7E8010 .. 0x7E8036) is tested with CommandButton::isReady (RW 0x75CC3E): ALL answers false at the first one not ready,
+		// PARTIAL true at the first one ready; after the walk ALL answers true (also with no member it applies to) and PARTIAL false
+		static_assert(GUI_COMMAND_FIRE_WEAPON == 0x17, "RW 0x7E8032 / 0x75CC4A compare the command with 0x17");
+		const bool all = c.resolved == SKIRMISH_COMMAND_BUTTON_READY_ALL;
+		Team *team = ScriptConditions::team(engine, param(c, 1).stringValue);
+		const CommandButton *b = team && TheCommandStore ? TheCommandStore->findCommandButton(param(c, 2).stringValue) : nullptr;
+		if (!b)
+		{
+			return false;
+		}
+		// the button's resolved power (+ 0x44) and upgrade (+ 0x24): an unknown name is none, as retail resolves them when it parses the button
+		const SpecialPowerTemplate *power = TheSpecialPowerStore && !b->m_specialPowerName.empty() ? TheSpecialPowerStore->findSpecialPowerTemplate(b->m_specialPowerName) : nullptr;
+		const UpgradeTemplate *upgrade = b->m_upgradeName.empty() ? nullptr : Player::resolveUpgrade(b->m_upgradeName, false);
+		for (Object *o : ScriptConditions::members(*team)) // RW 0x66362D / 0x6632C9
+		{
+			// applies: with a power, the member has a power of its final override's type (RW 0x688D3C + 0x1C, RW 0x68DF46); else an upgrade
+			// button or a FIRE_WEAPON button
+			const bool applies = power ? ActionManager::objectHasSpecialPowerOfType(*o, power->getFinalOverride()->getSpecialPowerType())
+			                           : (upgrade || b->m_command == GUI_COMMAND_FIRE_WEAPON);
+			if (!applies)
+			{
+				continue;
+			}
+			bool ready = false;
+			if (b->m_command == GUI_COMMAND_FIRE_WEAPON) // RW 0x75CC4A
+			{
+				// the upgrade, if any, owned (RW 0x691421), then the frame at least Object + 0x478, which nothing ports (FIRE_WEAPON's
+				// doCommandButton, RW 0x68C91B, is unported): not ready, counted and reported as S-1871
+				if (!upgrade || o->hasUpgrade(upgrade))
+				{
+					ActionManager::noteFireWeaponButton(*o);
+				}
+			}
+			else
+			{
+				const SpecialPowerModuleInterface *mod = power ? SpecialPowerModules::findModule(*o, power) : nullptr; // RW 0x68C26D
+				ready = mod && mod->getPercentReady() == 1.0f;                                                   // vslot 8, fucompi with 1.0
+				if (!ready && upgrade)
+				{
+					ready = o->affectedByUpgrade(upgrade) && !o->hasUpgrade(upgrade); // RW 0x694914 / 0x691421
+				}
+			}
+			if (ready != all)
+			{
+				return ready; // PARTIAL: the first ready member; ALL: the first one not ready
+			}
+		}
+		return all;
 	}
 	case REGION_CAMPS_SHOULD_UNPACK: // RW 0x7ED40B (jump table 0x7ED414 + (167 - 5) * 4): xor al, al in both RotWK 2.01 and BFME2 1.06
 		return false;
