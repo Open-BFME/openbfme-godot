@@ -252,6 +252,62 @@ TEST_CASE("bfme2camp1 TEAM_SET_MODELCONDITION_FOR_DURATION (RW 0x7C649A): every 
 	CHECK(e.stats().unportedActions.empty());
 }
 
+TEST_CASE("UNIT_SET_MODELCONDITION / TEAM_SET_MODELCONDITION (RW 0x7C17FD / 0x7C1823 -> RW 0x7C1781): 2 / 3 / 4 pick USER_2 / 3 / 4, any other value "
+		  "USER_1; the boolean sets or clears; an unknown unit or team does nothing")
+{
+	combattest::CombatWorld w;
+	startEngine(*w.logic);
+	ScriptEngine &e = w.logic->scriptEngine();
+	Object *a1 = w.unit("Swordsman", 'A', 300.0f, 300.0f);
+	Object *a2 = w.unit("Swordsman", 'A', 400.0f, 300.0f);
+	a1->setName("Sentries1");
+	w.frames(2);
+	auto user = [](int n) {
+		const std::string want = "USER_" + std::to_string(n);
+		for (int i = 0; i < 591; ++i)
+		{
+			if (want == TheModelConditionNames[i])
+			{
+				return i;
+			}
+		}
+		return -1;
+	};
+	REQUIRE(user(1) == 0xB8); // RW 0x7C17A4: the bit index the handler writes
+	REQUIRE(user(4) == 0xBB);
+	auto unitSet = [&](const char *who, int value, int on) {
+		ScriptActions::execute(e, act("UNIT_SET_MODELCONDITION", { sp(14, who), ip(0, value), ip(8, on) }));
+	};
+	for (int v = 2; v <= 4; ++v)
+	{
+		unitSet("Sentries1", v, 1);
+		CHECK(a1->testModelCondition(user(v)));
+	}
+	CHECK_FALSE(a1->testModelCondition(user(1)));
+	unitSet("Sentries1", 1, 1);
+	CHECK(a1->testModelCondition(user(1)));
+	unitSet("Sentries1", 3, 0);
+	CHECK_FALSE(a1->testModelCondition(user(3)));
+	CHECK(a1->testModelCondition(user(2)));
+	unitSet("Sentries1", 0, 0); // 0 (and 7 below) mean USER_1 (RW 0x7C17A4)
+	CHECK_FALSE(a1->testModelCondition(user(1)));
+	unitSet("Sentries1", 7, 1);
+	CHECK(a1->testModelCondition(user(1)));
+	unitSet("Sentries1", 7, 1); // already set: unchanged
+	CHECK(a1->testModelCondition(user(1)));
+	CHECK_FALSE(a2->testModelCondition(user(1)));
+	unitSet("Nobody", 2, 1);
+
+	ScriptActions::execute(e, act("TEAM_SET_MODELCONDITION", { sp(3, qual(w.teamA())), ip(0, 4), ip(8, 1) }));
+	CHECK(a1->testModelCondition(user(4)));
+	CHECK(a2->testModelCondition(user(4)));
+	ScriptActions::execute(e, act("TEAM_SET_MODELCONDITION", { sp(3, qual(w.teamA())), ip(0, 4), ip(8, 0) }));
+	CHECK_FALSE(a1->testModelCondition(user(4)));
+	CHECK_FALSE(a2->testModelCondition(user(4)));
+	ScriptActions::execute(e, act("TEAM_SET_MODELCONDITION", { sp(3, "Bob/NoSuchTeam"), ip(0, 4), ip(8, 1) }));
+	CHECK(e.stats().unportedActions.empty());
+}
+
 TEST_CASE("bfme2camp1 TutorialSettings: GameData's Basic / Advanced tutorial records (rows RW 0xC00E00 .. 0xC00ED0): a quoted Map loses its quotes, the "
 		  "objective appends, the fade-up is a duration in logic frames; OnTutorial's argument picks the record by exact name (RW 0x91B825)")
 {
