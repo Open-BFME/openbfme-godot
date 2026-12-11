@@ -9,7 +9,11 @@
 #include "ScriptTestUtil.h"
 
 #include "Common/BuildAssistant.h"
+#include "Common/Player.h"
 #include "Common/SpecialPower.h"
+#include "GameLogic/ActionManager.h"
+#include "GameLogic/ObjectCreationList.h"
+#include "GameLogic/ScriptEngine/ScriptActions.h"
 #include "Common/Thing/ThingFactory.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameClient/MapChunks.h"
@@ -416,4 +420,275 @@ TEST_CASE("LOCAL-81 REGION_CAMPS_SHOULD_UNPACK evaluates to false without unport
 	ScriptCondition c = cond("REGION_CAMPS_SHOULD_UNPACK", {});
 	CHECK_FALSE(ScriptConditions::evaluate(fx.logic->scriptEngine(), c));
 	CHECK(fx.logic->scriptEngine().stats().unportedConditions.empty());
+}
+
+namespace
+{
+
+// NAMED_ / TEAM_ALL_USE_COMMANDBUTTON_ON_NEAREST_ENEMY_UNIT: an OCLSpecialPower makes a marker where it is cast, so the marker's position says which
+// enemy the search picked
+const char kNearEnemyIni[] =
+	"SpecialPower SpecialAbilityNEOcl\n"
+	"  Enum = SPECIAL_GENERAL_TARGETLESS\n"
+	"  ReloadTime = 1000\n"
+	"End\n"
+	"CommandButton Command_NEOcl\n"
+	"  Command = SPECIAL_POWER\n"
+	"  SpecialPower = SpecialAbilityNEOcl\n"
+	"  Options = NEED_TARGET_POS\n"
+	"End\n"
+	"CommandButton Command_NEFire\n"
+	"  Command = FIRE_WEAPON\n"
+	"  Upgrade = Upgrade_Barracks2\n"
+	"End\n"
+	"CommandSet NESet\n"
+	"  1 = Command_NEOcl\n"
+	"End\n"
+	"CommandSet NEFireSet\n"
+	"  1 = Command_NEFire\n"
+	"End\n"
+	"ObjectCreationList OCL_NEMarker\n"
+	"  CreateObject\n"
+	"    ObjectNames = NEMarker\n"
+	"    Count = 1\n"
+	"  End\n"
+	"End\n"
+	"Object NEMarker\n"
+	"  KindOf = INERT\n"
+	"End\n"
+	"Object NEHero\n"
+	"  KindOf = HERO INFANTRY SELECTABLE\n"
+	"  CommandSet = NESet\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 200\n"
+	"  End\n"
+	"  Behavior = AIUpdateInterface ModuleTag_AI\n"
+	"  End\n"
+	"  Behavior = OCLSpecialPower ModuleTag_OCL\n"
+	"    SpecialPowerTemplate = SpecialAbilityNEOcl\n"
+	"    OCL = OCL_NEMarker\n"
+	"    CreateLocation = CREATE_AT_LOCATION\n"
+	"    StartsPaused = No\n"
+	"  End\n"
+	"End\n"
+	"Object NEPlainHero\n" // the module, no command set
+	"  KindOf = HERO INFANTRY SELECTABLE\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 200\n"
+	"  End\n"
+	"  Behavior = AIUpdateInterface ModuleTag_AI\n"
+	"  End\n"
+	"  Behavior = OCLSpecialPower ModuleTag_OCL\n"
+	"    SpecialPowerTemplate = SpecialAbilityNEOcl\n"
+	"    OCL = OCL_NEMarker\n"
+	"    CreateLocation = CREATE_AT_LOCATION\n"
+	"    StartsPaused = No\n"
+	"  End\n"
+	"End\n"
+	"Object NESoldier\n"
+	"  KindOf = INFANTRY SELECTABLE\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 100\n"
+	"  End\n"
+	"  Behavior = AIUpdateInterface ModuleTag_AI\n"
+	"  End\n"
+	"End\n"
+	"Object NEFireSoldier\n"
+	"  KindOf = INFANTRY SELECTABLE\n"
+	"  CommandSet = NEFireSet\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 100\n"
+	"  End\n"
+	"  Behavior = AIUpdateInterface ModuleTag_AI\n"
+	"  End\n"
+	"End\n"
+	"Object NEUnattackable\n"
+	"  KindOf = INFANTRY UNATTACKABLE\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 100\n"
+	"  End\n"
+	"End\n"
+	"Object NEInert\n"
+	"  KindOf = INFANTRY INERT\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 100\n"
+	"  End\n"
+	"End\n"
+	"Object NENotAuto\n"
+	"  KindOf = INFANTRY NOT_AUTOACQUIRABLE\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 100\n"
+	"  End\n"
+	"End\n";
+
+struct NearEnemyFx : Local81Fx
+{
+	ObjectCreationListStore oclStore{ w.keys };
+	ObjectCreationListStore *savedOcl = nullptr;
+	NearEnemyFx()
+	{
+		savedOcl = TheObjectCreationListStore;
+		TheObjectCreationListStore = &oclStore;
+		w.fx.env.blocks.registerBlock("ObjectCreationList", [](INI *ini) { ObjectCreationListStore::parseObjectCreationListDefinitionGlobal(ini); });
+		load(kNearEnemyIni);
+	}
+	~NearEnemyFx() { TheObjectCreationListStore = savedOcl; }
+
+	SpecialPowerModuleInterface *power(Object &o)
+	{
+		return SpecialPowerModules::findModule(o, TheSpecialPowerStore->findSpecialPowerTemplate("SpecialAbilityNEOcl"));
+	}
+	// the marker of the object's last cast, null when it didn't cast
+	const Object *marker(Object &o)
+	{
+		const OCLSpecialPower *ocl = dynamic_cast<const OCLSpecialPower *>(power(o));
+		REQUIRE(ocl != nullptr);
+		return ocl->created().empty() ? nullptr : logic->findObjectByID(ocl->created().front());
+	}
+	unsigned long long s1190() const
+	{
+		unsigned long long n = 0;
+		for (const auto &kv : logic->scriptEngine().stats().notes)
+		{
+			n += kv.first.rfind("[S-1190]", 0) == 0 ? kv.second : 0;
+		}
+		return n;
+	}
+};
+
+} // namespace
+
+TEST_CASE("LOCAL-81 NAMED_USE_COMMANDBUTTON_ON_NEAREST_ENEMY_UNIT (RW 0x7BE38E): the closest enemy of the unit's player that is none of INERT, "
+		  "UNATTACKABLE and NOT_AUTOACQUIRABLE; a NEED_TARGET_POS button is cast at its position")
+{
+	NearEnemyFx fx;
+	Object *hero = fx.spawn("NEHero", fx.p0->getDefaultTeam(), 100.0f, 100.0f);
+	hero->setName("Caster");
+	fx.spawn("NESoldier", fx.p0->getDefaultTeam(), 110.0f, 100.0f); // an ally, closest
+	fx.spawn("NEUnattackable", fx.p1->getDefaultTeam(), 120.0f, 100.0f);
+	fx.spawn("NEInert", fx.p1->getDefaultTeam(), 130.0f, 100.0f);
+	fx.spawn("NENotAuto", fx.p1->getDefaultTeam(), 140.0f, 100.0f);
+	Object *far = fx.spawn("NESoldier", fx.p1->getDefaultTeam(), 500.0f, 100.0f);
+	fx.spawn("NESoldier", fx.p1->getDefaultTeam(), 100.0f, 400.0f); // farther than 300 in 2D
+	Object *enemy = fx.spawn("NESoldier", fx.p1->getDefaultTeam(), 100.0f, 350.0f);
+	(void)far;
+	REQUIRE(fx.power(*hero)->isReady());
+
+	fx.execAction(act("NAMED_USE_COMMANDBUTTON_ON_NEAREST_ENEMY_UNIT", { sp(14, "Caster"), sp(42, "Command_NEOcl") }));
+	const Object *m = fx.marker(*hero);
+	REQUIRE(m != nullptr);
+	CHECK(m->getPosition()->x == enemy->getPosition()->x);
+	CHECK(m->getPosition()->y == enemy->getPosition()->y);
+	CHECK_FALSE(fx.power(*hero)->isReady());
+	CHECK(fx.s1190() == 0);
+	CHECK(fx.logic->scriptEngine().stats().unportedActions.empty());
+}
+
+TEST_CASE("LOCAL-81 NAMED_USE_COMMANDBUTTON_ON_NEAREST_ENEMY_UNIT gates: an unknown unit or button, a button outside the unit's command set "
+		  "(canUseCommandButton RW 0x692A75), a power not ready (RW 0x75CC3E), only excluded enemies: nothing is cast")
+{
+	NearEnemyFx fx;
+	Object *hero = fx.spawn("NEHero", fx.p0->getDefaultTeam(), 100.0f, 100.0f);
+	hero->setName("Caster");
+	Object *plain = fx.spawn("NEPlainHero", fx.p0->getDefaultTeam(), 150.0f, 100.0f);
+	plain->setName("NoSet");
+	fx.spawn("NEUnattackable", fx.p1->getDefaultTeam(), 300.0f, 100.0f);
+	auto run = [&](const char *unit, const char *button) {
+		fx.execAction(act("NAMED_USE_COMMANDBUTTON_ON_NEAREST_ENEMY_UNIT", { sp(14, unit), sp(42, button) }));
+	};
+	// only an UNATTACKABLE enemy: no target, the power stays ready
+	run("Caster", "Command_NEOcl");
+	CHECK(fx.power(*hero)->isReady());
+	CHECK(fx.marker(*hero) == nullptr);
+	fx.spawn("NESoldier", fx.p1->getDefaultTeam(), 400.0f, 100.0f);
+	run("Nobody", "Command_NEOcl");
+	run("Caster", "Command_NoSuchButton");
+	run("NoSet", "Command_NEOcl"); // the module but not the button's command set
+	CHECK(fx.power(*hero)->isReady());
+	CHECK(fx.power(*plain)->isReady());
+	CHECK(fx.marker(*plain) == nullptr);
+	fx.power(*hero)->setReadyFrame(1000000u); // not ready
+	run("Caster", "Command_NEOcl");
+	CHECK(fx.marker(*hero) == nullptr);
+	CHECK(fx.logic->scriptEngine().stats().unportedActions.empty());
+}
+
+TEST_CASE("LOCAL-81 TEAM_ALL_USE_COMMANDBUTTON_ON_NEAREST_ENEMY_UNIT (RW 0x7C1B6B): the source is the first group member with the power's module, only "
+		  "its readiness counts; the enemy closest to the group's centre; every member casts at it")
+{
+	NearEnemyFx fx;
+	Team *team = fx.p0->getDefaultTeam();
+	const std::string teamName = "Alice/" + team->getName();
+	Object *h1 = fx.spawn("NEHero", team, 100.0f, 100.0f);
+	Object *h2 = fx.spawn("NEPlainHero", team, 300.0f, 100.0f); // no command set: the team form doesn't test it
+	fx.spawn("NESoldier", team, 200.0f, 100.0f);              // no module
+	Object *nearSource = fx.spawn("NESoldier", fx.p1->getDefaultTeam(), 100.0f, 160.0f);
+	Object *nearCenter = fx.spawn("NESoldier", fx.p1->getDefaultTeam(), 200.0f, 150.0f);
+	(void)nearSource;
+	const std::vector<Object *> group = ScriptActions::teamAIGroup(*team);
+	REQUIRE(group.size() == 3u);
+	Object *source = nullptr;
+	for (Object *o : group)
+	{
+		if (!source && fx.power(*o))
+		{
+			source = o;
+		}
+	}
+	REQUIRE(source != nullptr);
+	Object *other = source == h1 ? h2 : h1;
+	auto run = [&]() { fx.execAction(act("TEAM_ALL_USE_COMMANDBUTTON_ON_NEAREST_ENEMY_UNIT", { sp(3, teamName), sp(42, "Command_NEOcl") })); };
+
+	// the source not ready: nobody casts, even the other hero whose power is ready
+	fx.power(*source)->setReadyFrame(1000000u);
+	run();
+	CHECK(fx.marker(*other) == nullptr);
+	CHECK(fx.power(*other)->isReady());
+
+	// the source ready: both heroes cast at the enemy closest to the centre (200, 100), not the one closest to either hero
+	fx.power(*source)->setReadyFrame(0u);
+	REQUIRE(fx.power(*source)->isReady());
+	run();
+	for (Object *h : { h1, h2 })
+	{
+		const Object *m = fx.marker(*h);
+		REQUIRE(m != nullptr);
+		CHECK(m->getPosition()->x == nearCenter->getPosition()->x);
+		CHECK(m->getPosition()->y == nearCenter->getPosition()->y);
+	}
+	CHECK(fx.s1190() == 0); // the soldier without the module does nothing (RW 0x697A8A: no module), which is no unported case
+	CHECK(fx.logic->scriptEngine().stats().unportedActions.empty());
+}
+
+TEST_CASE("LOCAL-81 TEAM_ALL_USE_COMMANDBUTTON_ON_NEAREST_ENEMY_UNIT: a button without a power takes the first member whose command set has a button of "
+		  "the same command (RW 0x76FE16); the enemies are the team player's; an unknown team or button does nothing")
+{
+	NearEnemyFx fx;
+	Team *team = fx.p0->getDefaultTeam();
+	const std::string teamName = "Alice/" + team->getName();
+	const UpgradeTemplate *up = Player::resolveUpgrade("Upgrade_Barracks2", false);
+	REQUIRE(up != nullptr);
+	// FIRE_WEAPON's readiness: its upgrade, then the unported deadline (S-1871, counted): the count says whether the source had the upgrade
+	Object *noSet = fx.spawn("NESoldier", team, 100.0f, 100.0f);
+	Object *withSet = fx.spawn("NEFireSoldier", team, 140.0f, 100.0f);
+	noSet->giveUpgrade(up); // the first member without a FIRE_WEAPON button has the upgrade
+	auto run = [&](const std::string &t, const char *b) { fx.execAction(act("TEAM_ALL_USE_COMMANDBUTTON_ON_NEAREST_ENEMY_UNIT", { sp(3, t), sp(42, b) })); };
+	const unsigned long long fire0 = ActionManager::stats().fireWeaponButtons;
+	run(teamName, "Command_NEFire");
+	CHECK(ActionManager::stats().fireWeaponButtons == fire0); // the source is the member with the set, which lacks the upgrade
+	withSet->giveUpgrade(up);
+	run(teamName, "Command_NEFire");
+	CHECK(ActionManager::stats().fireWeaponButtons == fire0 + 1);
+	run("Alice/NoSuchTeam", "Command_NEFire");
+	run(teamName, "Command_NoSuchButton");
+	CHECK(ActionManager::stats().fireWeaponButtons == fire0 + 1);
+
+	// the relationship is the team's player's: Bob's team casting with Alice's units around picks Alice's
+	Object *bobHero = fx.spawn("NEHero", fx.p1->getDefaultTeam(), 600.0f, 600.0f);
+	Object *alice = fx.spawn("NESoldier", team, 600.0f, 700.0f);
+	run("Bob/" + fx.p1->getDefaultTeam()->getName(), "Command_NEOcl");
+	const Object *m = fx.marker(*bobHero);
+	REQUIRE(m != nullptr);
+	CHECK(m->getPosition()->y == alice->getPosition()->y);
+	CHECK(fx.logic->scriptEngine().stats().unportedActions.empty());
 }
