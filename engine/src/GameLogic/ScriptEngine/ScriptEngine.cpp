@@ -18,6 +18,7 @@
 #include "GameLogic/AI/AIWaypointPath.h"
 #include "GameClient/MapChunks.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ScriptEngine/ScriptActions.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
@@ -2441,6 +2442,63 @@ void ScriptEngine::executeMapReveal(const ScriptActionRec &action)
 std::uint32_t ScriptEngine::specialPowerNameCrc(const std::string &name)
 {
 	return name.empty() ? 0u : crc32Bytes(name.data(), name.size());
+}
+
+// RW 0x759C9C (NAMED_SET_TOPPLE_DIRECTION, case RW 0x7CDD1B: the unit's name as written, the point parameter or 0, 0, 0 for another type, RW 0x7B32DE)
+void ScriptEngine::setToppleDirection(const std::string &unitName, const Coord3D *point)
+{
+	if (unitName.empty()) // RW 0x401E64
+	{
+		return;
+	}
+	const std::uint32_t crc = specialPowerNameCrc(unitName); // RW 0x7ED86B
+	for (ToppleDirection &e : m_toppleDirections)
+	{
+		if (e.nameCrc == crc)
+		{
+			if (point)
+			{
+				e.point = *point; // RW 0x759CFB
+			}
+			return;
+		}
+	}
+	ToppleDirection e; // RW 0x759CD5 .. 0x759CEF: appended (RW 0x75991F)
+	e.nameCrc = crc;
+	e.point = point ? *point : Coord3D{ 0.0f, 0.0f, 0.0f };
+	m_toppleDirections.push_back(e);
+}
+
+// RW 0x758E47
+void ScriptEngine::adjustToppleDirection(const Object &obj, Coord3D &dir) const
+{
+	const std::string &name = obj.getName(); // Object + 0x88
+	if (name.empty())
+	{
+		return;
+	}
+	const std::uint32_t crc = specialPowerNameCrc(name);
+	for (const ToppleDirection &e : m_toppleDirections)
+	{
+		if (e.nameCrc == crc)
+		{
+			const Coord3D &pos = *obj.getPosition(); // Object + 0x38
+			dir.x = SimMath::subf32(e.point.x, pos.x);
+			dir.y = SimMath::subf32(e.point.y, pos.y);
+			dir.z = SimMath::subf32(e.point.z, pos.z);
+			ObjectKnockback::normalize(dir); // RW 0x403175
+			return;
+		}
+	}
+}
+
+// RW 0x75972A
+void ScriptEngine::adjustToppleDirection(const Object &obj, float &x, float &y) const
+{
+	Coord3D dir{ x, y, 0.0f }; // retail's z is whatever the stack held; it only matters when an entry overwrites it
+	adjustToppleDirection(obj, dir);
+	x = dir.x;
+	y = dir.y;
 }
 
 // RW 0x759986

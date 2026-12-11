@@ -19,6 +19,9 @@
 #include "GameLogic/Module/StructureToppleUpdate.h"
 #include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Object/PartitionManager.h"
+#include "GameLogic/ScriptEngine/ScriptActions.h"
+#include "GameLogic/ScriptEngine/ScriptEngine.h"
+#include "ScriptTestUtil.h"
 
 #include <cmath>
 #include <string>
@@ -333,4 +336,54 @@ TEST_CASE("LOCAL-102 ToppleUpdate: xfer loads legacy v1 UnportedUpdateModule pay
 	future.front() = 3;
 	XferLoad bad(future);
 	CHECK_THROWS_AS(t->xfer(bad), XferException);
+}
+
+namespace
+{
+// NAMED_SET_TOPPLE_DIRECTION (template 230) with a COORD3D point (parameter type 16)
+void setToppleDirection(GameLogic &logic, const std::string &unit, float x, float y, float z)
+{
+	ScriptParameter point;
+	point.type = 16;
+	point.x = x;
+	point.y = y;
+	point.z = z;
+	ScriptActions::execute(logic.scriptEngine(), scripttest::act("NAMED_SET_TOPPLE_DIRECTION", { scripttest::sp(14, unit), point }));
+}
+} // namespace
+
+TEST_CASE("LOCAL-102 NAMED_SET_TOPPLE_DIRECTION (RW 0x759C9C) and ToppleUpdate (RW 0x8ABB3E -> RW 0x758E47): a named tree falls towards the script's point")
+{
+	CombatWorld w(kToppleIni);
+	w.combat().setAutoAcquireEnabled(false);
+	Object *oak = w.unit("TestToppleTree", 'A', 300, 300);
+	oak->setName("Oak");
+	Object *other = w.unit("TestToppleTree", 'A', 500, 300);
+	Object *heavy = w.unit("TestHeavyCrusher", 'B', 250, 300);
+	const float z = oak->getPosition()->z;
+	ScriptEngine &e = w.logic->scriptEngine();
+
+	setToppleDirection(*w.logic, "Oak", 300.0f, 500.0f, z);
+	setToppleDirection(*w.logic, "Oak", 300.0f, 400.0f, z); // the same name: the point is replaced
+	setToppleDirection(*w.logic, "", 1.0f, 2.0f, 3.0f);     // an empty name: nothing
+	setToppleDirection(*w.logic, "NoSuchUnit", 1.0f, 2.0f, 3.0f); // no unit lookup: stored by name
+	REQUIRE(e.toppleDirections().size() == 2u);
+	CHECK(e.toppleDirections()[0].point.y == 400.0f);
+	CHECK(e.stats().unportedActions.empty());
+
+	// the crusher from the west would send the oak east; the script's point (300, 400) sends it north
+	toppleOf(oak)->onCollide(heavy, nullptr, nullptr);
+	REQUIRE(toppleOf(oak)->state() == TOPPLE_FALLING);
+	CHECK(toppleOf(oak)->toppleDirection().x == 0.0f);
+	CHECK(toppleOf(oak)->toppleDirection().y == 1.0f);
+	CHECK(toppleOf(oak)->toppleDirection().z == 0.0f);
+	// an unnamed tree keeps the collision's direction
+	toppleOf(other)->onCollide(heavy, nullptr, nullptr);
+	REQUIRE(toppleOf(other)->state() == TOPPLE_FALLING);
+	CHECK(toppleOf(other)->toppleDirection().x == 1.0f);
+	CHECK(toppleOf(other)->toppleDirection().y == 0.0f);
+
+	// retail never resets the list (only the script engine's constructor and destructor touch RW + 0x1A598)
+	e.reset();
+	CHECK(e.toppleDirections().size() == 2u);
 }

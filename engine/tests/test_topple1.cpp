@@ -10,6 +10,9 @@
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/Module/StructureToppleUpdate.h"
+#include "GameLogic/ScriptEngine/ScriptActions.h"
+#include "GameLogic/ScriptEngine/ScriptEngine.h"
+#include "ScriptTestUtil.h"
 #include "GameLogic/StructureStops.h"
 
 #include <cstring>
@@ -335,4 +338,29 @@ TEST_CASE("topple1 retail: Fornost_FallingTower killed from the east falls west 
 		a.logic.runLogicFrame();
 	}
 	CHECK(t->state() == TOPPLESTATE_DONE);
+}
+
+TEST_CASE("topple1: NAMED_SET_TOPPLE_DIRECTION turns a named tower's fall towards the script's point (RW 0x8A9412 -> RW 0x75972A); the burst point keeps "
+		  "the killer's angle")
+{
+	CombatWorld w(kTowers);
+	w.combat().setAutoAcquireEnabled(false);
+	Object *a = w.unit("Swordsman", 'A', 400, 300);
+	Object *tower = w.unit("FallingTower", 'B', 300, 300);
+	tower->setName("Keep");
+	ScriptParameter point;
+	point.type = 16;
+	point.x = 300.0f;
+	point.y = 500.0f;
+	point.z = tower->getPosition()->z;
+	ScriptActions::execute(w.logic->scriptEngine(), scripttest::act("NAMED_SET_TOPPLE_DIRECTION", { scripttest::sp(14, "Keep"), point }));
+	StructureToppleUpdate *t = toppleOf(tower);
+	DamageInfo d = lethal(a);
+	tower->attemptDamage(d);
+	REQUIRE(t->state() == TOPPLESTATE_WAITINGFORTOPPLESTART);
+	CHECK(t->toppleDirectionX() == 0.0f);
+	CHECK(t->toppleDirectionY() == 1.0f);
+	// the delay burst still lies towards the killer's opposite side (west), from the angle before the script's direction
+	CHECK(t->delayBurstLocation().x < 300.0f - 12.0f); // tolerance: 13.5 * cos(pi +- pi/8) <= -12.47
+	CHECK(w.logic->scriptEngine().stats().unportedActions.empty());
 }

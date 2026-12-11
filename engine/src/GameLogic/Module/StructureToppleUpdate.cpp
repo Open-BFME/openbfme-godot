@@ -19,6 +19,7 @@
 #include "GameLogic/Damage.h"
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/TransitionDamageFX.h"
 #include "GameLogic/Object/Object.h"
@@ -535,8 +536,9 @@ void StructureToppleUpdate::beginStructureTopple(const DieModuleInterface::Event
 	}
 	m_toppleDirectionX = SimMath::cosf32(toppleAngle);
 	m_toppleDirectionY = SimMath::sinf32(toppleAngle);
-	// ScriptEngine::adjustToppleDirection (donor): replaces the direction with one a NAMED_SET_TOPPLE_DIRECTION action (script action 230) stored for the
-	// object; that action has no case here (S-1180 counts it), so the list is empty and the direction stands (S-345)
+	// RW 0x8A9412: ScriptEngine::adjustToppleDirection (RW 0x75972A, the 2D form) points the direction at a NAMED_SET_TOPPLE_DIRECTION point stored for the
+	// building's name. The burst location below still follows toppleAngle, as retail's reads of [ebp - 4] do
+	logic.scriptEngine().adjustToppleDirection(*building, m_toppleDirectionX, m_toppleDirectionY);
 	const std::vector<ObjectGeometry::Shape> &shapes = building->geometryShapes();
 	if (shapes.empty())
 	{
@@ -768,7 +770,7 @@ void ToppleUpdate::applyTopplingForce(const Coord3D *toppleDirection, float topp
 	}
 	m_toppleDirection = toppleDirection ? *toppleDirection : Coord3D{ 0.0f, 0.0f, 0.0f };
 	normalizeCoord3D(m_toppleDirection);
-	// RW 0x8ABB3E: ScriptEngine::adjustToppleDirection (RW 0x758E47, set by NAMED_SET_TOPPLE_DIRECTION, action 230, S-345 / S-1180)
+	self->logic().scriptEngine().adjustToppleDirection(*self, m_toppleDirection); // RW 0x8ABB3E -> RW 0x758E47 (NAMED_SET_TOPPLE_DIRECTION's point)
 	m_angularVelocity = SimMath::mulf32(m_data->m_initialVelocityPercent, toppleSpeed);
 	m_angularAcceleration = SimMath::mulf32(m_data->m_initialAccelPercent, toppleSpeed);
 	m_toppleState = TOPPLE_FALLING;

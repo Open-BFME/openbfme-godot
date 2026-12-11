@@ -396,6 +396,23 @@ public:
 	// RW 0x758CBF: the first entry of the player's list with the name's CRC and, when `source` is not 0, that source; removed when `remove`
 	bool isSpecialPowerTriggered(int playerIndex, const std::string &name, bool remove, ObjectID source);
 	const std::vector<TriggeredSpecialPower> &triggeredSpecialPowers(int playerIndex) const { return m_triggeredSpecialPowers[(size_t)playerIndex]; }
+	// NAMED_SET_TOPPLE_DIRECTION's points, RW ScriptEngine + 0x1A598: a list of { CRC_String(a unit name) (RW 0x7ED86B), a point }. Only the constructor
+	// and the destructor touch the list besides these three (RW 0x608031, 0x6099C2, 0x609F5E): retail neither resets, saves nor checksums it, so it lasts
+	// as long as the script engine, across games, and a loaded game starts with whatever the session holds. The port keeps that
+	struct ToppleDirection
+	{
+		std::uint32_t nameCrc = 0;
+		Coord3D point{ 0.0f, 0.0f, 0.0f };
+	};
+	// RW 0x759C9C: an empty name does nothing; a name already in the list gets the new point (a null point keeps it); else an entry is appended
+	void setToppleDirection(const std::string &unitName, const Coord3D *point);
+	// RW 0x758E47: for a named object with an entry, `dir` becomes the entry's point minus the object's position (single subtracts), normalized
+	// (Coord3D::normalize RW 0x403175); otherwise it is left alone
+	void adjustToppleDirection(const Object &obj, Coord3D &dir) const;
+	// RW 0x75972A: the same through a Coord3D whose z retail leaves uninitialized (only read when an entry replaces all three components); x and y
+	// come back, not normalized again in 2D
+	void adjustToppleDirection(const Object &obj, float &x, float &y) const;
+	const std::vector<ToppleDirection> &toppleDirections() const { return m_toppleDirections; }
 	// lane MODCOMPAT-AI: the upgrades completed, RW ScriptEngine + 0x1A458, the sibling list of the same shape (per player (20) { CRC_String(the upgrade's
 	// name), the producer's object id }). ProductionUpdate::update (RW 0x8A1B9F) appends when an upgrade entry completes (RW 0x8A2065 .. 0x8A207B ->
 	// RW 0x759A1C: the producer's controlling player's index (+ 0x54), UpgradeTemplate + 8, the producer's id); PLAYER_BUILT_UPGRADE[_FROM_NAMED]
@@ -544,6 +561,7 @@ private:
 	std::vector<AudioTimer> m_audioTimers;                  ///< lane SCRIPT-3: RW + 0x1A35C
 	std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers> m_triggeredSpecialPowers; ///< lane BACKLOG4: RW + 0x1A368
 	std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers> m_completedUpgrades;      ///< lane MODCOMPAT-AI: RW + 0x1A458
+	std::vector<ToppleDirection> m_toppleDirections;                                                   ///< RW + 0x1A598 (not reset, saved or hashed)
 	std::array<std::map<std::uint32_t, std::int32_t>, kSpecialPowerListPlayers> m_objectCounts;        ///< LOCAL-94: RW + 0x1A264
 	std::map<std::uint32_t, Coord3D> m_lastEvaEventPositions;                                          ///< LOCAL-94: logic-side EVA event positions (hashed & saved)
 	std::uint32_t m_conditionTeam = 0; ///< lane SCRIPT-3: RW + 0x1A218 while a sequential action runs (the record's team): "<This Team>" (not state)
