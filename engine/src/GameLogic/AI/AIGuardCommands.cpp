@@ -2,7 +2,8 @@
 // Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0 (GameLogic/AI/AIUpdate.cpp privateGuardPosition).
 //
 // Lane SCRIPT-4: the guard-position command of the AI (AICommandInterface::aiGuardPosition), the script actions' guard (TEAM_GUARD, NAMED_GUARD,
-// UNIT_GUARD_FOR_FRAMECOUNT / _SECONDS, UNIT_ / TEAM_GUARD_POSITION). The guard state and its machine are AIGuard.cpp's (lane PLAY-4).
+// UNIT_GUARD_FOR_FRAMECOUNT / _SECONDS, UNIT_ / TEAM_GUARD_POSITION); the area, team and object guards (TEAM_GUARD_AREA, TEAM_GUARD_TEAM,
+// TEAM_GUARD_OBJECT). The guard state and its machine are AIGuard.cpp's (lane PLAY-4).
 //
 // TARGET FACTS (RotWK game.dat, caveat S-001; the BFME2 decomp is the donor, tier A for both addresses):
 //   * RW 0x771790 aiGuardPosition(pos, mode, source): AICommandParms(0x1E, source) (RW 0x7536DD) with the position and the mode, then aiDoCommand
@@ -91,6 +92,7 @@ bool AIUpdateInterface::aiGuardArea(const TriggerArea &area, int mode, CommandSo
 	m_areaToGuard = index; // + 0x6C
 	m_guardMode = mode;    // + 0x4C
 	m_guardLocation = pos ? *pos : ScriptConditions::triggerCenter(obj.logic(), area); // RW 0x664C70 / RW 0x6E4CA7
+	m_guardObject = INVALID_ID; // RW 0x664C88: + 0x64
 	m_machine->clear();          // RW 0x664C9E: vslot 0x14
 	setLastCommandSource(source); // + 0x48
 	m_machine->setState(AI_GUARD); // RW 0x664CA9
@@ -119,11 +121,43 @@ bool AIUpdateInterface::aiGuardTeam(const Team &team, int mode, CommandSourceTyp
 	{
 		m_guardTargetType = GUARDTARGET_TEAM; // RW 0x664BCC: + 0x54
 	}
+	m_guardObject = INVALID_ID;  // RW 0x664BE0: + 0x64
 	m_guardMode = mode;          // RW 0x664BE7: + 0x4C
 	m_guardTeam = team.getID();  // RW 0x664BF1: + 0x68
 	m_machine->clear();          // RW 0x664BF6: vslot 0x14
 	setLastCommandSource(source); // RW 0x664C00: + 0x48
 	m_machine->setState(AI_GUARD); // RW 0x664C07: setState(0x10)
+	wakeUpNow();
+	return true;
+}
+
+// RW 0x664B19 privateGuardObject(target, mode, source) (AI vslot 0x100; command 0x1F RW 0x771805: AICommandParms(0x1F, source) (RW 0x7536DD) with the object
+// (parms + 0x14) and the mode (+ 0x34), then aiDoCommand): nothing for a HORDE_MEMBER (status 0x26), an immobile object (RW 0x690E97) or a PROJECTILE
+// (template + 0x10B bit 1); the guard target type OBJECT goes to + 0x54 when it is NONE (4), else to + 0x50; + 0x4C = the mode, + 0x64 = the object's id
+// (Object + 0x74), the machine cleared (vslot 0x14), + 0x48 = the source, setState(0x10, AI_GUARD). The guard team (+ 0x68) and location (+ 0x58) are
+// not written. INFERENCE: "+ 0x54 is NONE" as in aiGuardArea (above).
+bool AIUpdateInterface::aiGuardObject(const Object &target, int mode, CommandSourceType source)
+{
+	if (!acceptCommand(source, 0x1F))
+	{
+		return false; // RW 0x667174
+	}
+	Object &obj = *getObject();
+	if (obj.testStatus((unsigned)CombatNames::statuses().hordeMember) || !GarrisonRules::isMobile(obj) ||
+		obj.isKindOf((unsigned)CombatNames::kinds().projectile))
+	{
+		return false; // RW 0x664B1D .. 0x664B45
+	}
+	const bool none = m_guardMode == 0 && m_guardTargetType == 0 && m_guardLocation.x == 0.0f && m_guardLocation.y == 0.0f && m_guardLocation.z == 0.0f;
+	if (none)
+	{
+		m_guardTargetType = GUARDTARGET_OBJECT; // RW 0x664B52: + 0x54
+	}
+	m_guardMode = mode;              // RW 0x664B69: + 0x4C
+	m_guardObject = target.getID();  // RW 0x664B73: + 0x64
+	m_machine->clear();              // RW 0x664B78: vslot 0x14
+	setLastCommandSource(source);    // RW 0x664B82: + 0x48
+	m_machine->setState(AI_GUARD);   // RW 0x664B89: setState(0x10)
 	wakeUpNow();
 	return true;
 }

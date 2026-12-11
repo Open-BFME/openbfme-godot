@@ -1428,6 +1428,24 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		}
 		return true;
 	}
+	if (name == "TEAM_GUARD_OBJECT")
+	{
+		// RW 0x7C023F: the unit (RW 0x75A3D8) and the team (RW 0x759FDA; either missing: nothing), the team's AI group (RW 0x70042A / 0x7A3D3D), then RW
+		// 0x772736: every member with an AI (+ 0x260) -> aiGuardObject(the unit, mode 0, CMD_FROM_SCRIPT) (RW 0x771805: AI command 0x1F, AIGuardCommands.cpp)
+		Team *t = ScriptConditions::team(engine, param(a, 0).stringValue);
+		Object *target = engine.getUnitNamed(param(a, 1).stringValue);
+		if (t && target)
+		{
+			for (Object *o : aiGroupOf(*t))
+			{
+				if (AIUpdateInterface *ai = o->getAIUpdateInterface())
+				{
+					ai->aiGuardObject(*target, GUARDMODE_NORMAL, CMD_FROM_SCRIPT);
+				}
+			}
+		}
+		return true;
+	}
 	if (name == "TEAM_GUARD_TEAM")
 	{
 		// lane BFME2CAMP1: RW 0x7C34BE: both teams (RW 0x759FDA; either missing: nothing), the first team's AI group (RW 0x70042A / 0x7A3D3D), then RW

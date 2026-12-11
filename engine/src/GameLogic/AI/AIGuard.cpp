@@ -537,7 +537,7 @@ public:
 const char *guardStopLine()
 {
 	return "[S-3802] AI guard (RW 0x662A21 -> state 16, the guard machine RW 0x949A10): ported for the LOCATION guard of the stances and (lane BFME2CAMP1) the AREA "
-		   "and TEAM guards of the scripts; not ported: the object guard, the turret's target in lookForInnerTarget, the AI + 0x3CD layer flag, AI crates (lane WALLMELEE-1: the outer state's layer test, "
+		   "and TEAM and OBJECT guards of the scripts; not ported: the object guard's GuardingHelper bookkeeping (S-141), the turret's target in lookForInnerTarget, the AI + 0x3CD layer flag, AI crates (lane WALLMELEE-1: the outer state's layer test, "
 		   "RW 0x68BBE0 / 0x6FF7FA, is ported), the inner state's restart flag (lane TARGET-1: TheAI's closest enemy is RotWK's search, AIClosestEnemy.h)";
 }
 
@@ -616,9 +616,16 @@ Coord3D AIGuardMachine::areaGuardCenter(const TriggerArea &area) const
 
 Coord3D AIGuardMachine::guardedSpot() const
 {
+	GameLogic &logic = const_cast<AIGuardMachine *>(this)->owner().getObject()->logic();
+	if (m_objectToGuard != INVALID_ID)
+	{
+		if (const Object *o = logic.findObjectByID(m_objectToGuard)) // RW 0x949BE7 -> RW 0x449681
+		{
+			return *o->getPosition(); // RW 0x949C12: Object + 0x38
+		}
+	}
 	if (m_teamToGuard != 0)
 	{
-		GameLogic &logic = const_cast<AIGuardMachine *>(this)->owner().getObject()->logic();
 		Coord3D c;
 		if (const Team *t = logic.players().teams().findTeamByID(m_teamToGuard)) // RW 0x7A1EEE
 		{
@@ -762,6 +769,11 @@ void AIGuardMachine::crcGuard(StateHasher &h) const
 		h.addU32(0x40u);
 		h.addU32(m_teamToGuard);
 	}
+	if (m_objectToGuard != INVALID_ID) // an object guard's object, hashed only for one
+	{
+		h.addU32(0x3Cu);
+		h.addU32(m_objectToGuard);
+	}
 	if (m_area != -1 || m_areaCenterValid || m_lastAreaScan != 0) // lane BFME2CAMP1: an area guard's fields, hashed only for one
 	{
 		h.addI32(m_area);
@@ -778,8 +790,9 @@ void AIGuardMachine::xferGuard(Xfer &x)
 {
 	// version 2 (lane BFME2CAMP1): the area guard's fields, written only by an area guard (every other snapshot keeps version 1's bytes)
 	// version 3 (lane BFME2CAMP1, M4): the team to guard, written only by a team guard
+	// version 4: the object to guard, written only by an object guard
 	const bool areaGuard = m_area != -1 || m_areaCenterValid || m_lastAreaScan != 0;
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_teamToGuard != 0 ? 3 : (areaGuard ? 2 : 1)) };
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_objectToGuard != INVALID_ID ? 4 : m_teamToGuard != 0 ? 3 : (areaGuard ? 2 : 1)) };
 	x.xferVersion(v);
 	AIXfer::coord(x, m_positionToGuard);
 	x.xferReal(&m_guardAngle);
@@ -821,6 +834,14 @@ void AIGuardMachine::xferGuard(Xfer &x)
 	{
 		m_teamToGuard = 0;
 	}
+	if (v.current >= 4)
+	{
+		AIXfer::objectId(x, m_objectToGuard, "ai guard: the object to guard"); // an id the game issued; the object may be gone (the spot is then the team's or + 0x48)
+	}
+	else if (x.isLoading())
+	{
+		m_objectToGuard = INVALID_ID;
+	}
 	xfer(x);
 }
 
@@ -859,9 +880,16 @@ StateReturnType AIGuardState::onEnter()
 		// team, vslot 120)); the machine keeps the id and looks the team up when it needs the position (the same team while it exists)
 		m_guardMachine->setTeamToGuard(a.guardTeam());
 	}
+	else if (a.guardTargetType() == GUARDTARGET_OBJECT)
+	{
+		// RW 0x752D15: the AI's guard object (vslot 0x1DC, + 0x64) looked up (RW 0x449681), then setTargetToGuard (RW 0x7411FE: its id, 0 when gone); not
+		// ported: the owner's GuardingHelper (RW 0x68C2B0 -> RW 0x8E3741: the guarder's status 0x1D and the guarded object's list of guarders, S-141)
+		const Object *target = obj.logic().findObjectByID(a.guardObject());
+		m_guardMachine->setObjectToGuard(target ? target->getID() : INVALID_ID);
+	}
 	else if (a.guardTargetType() != GUARDTARGET_LOCATION)
 	{
-		return STATE_FAILURE; // S-3802: the object guard is not ported
+		return STATE_FAILURE; // no other target type is written (the port has no NONE, S-3802)
 	}
 	else
 	{

@@ -32,8 +32,9 @@
 //     0x949630 idle onEnter (random(0, GuardEnemyScanRate), line 0x3F5), 0x94A70A idle update, 0x94A805 aggressor onEnter); the AIData rows: GuardChaseUnitsDuration
 //     (+ 0x3C), GuardEnemyScanRate (+ 0x40), GuardEnemyReturnScanRate (+ 0x44) (table RW 0xC1CC00 .., parseDurationUnsignedInt RW 0x73A429).
 //
-// INFERENCE / NOT PORTED (stop S-3802, guardStopLine()): the LOCATION and (lane BFME2CAMP1) AREA and TEAM target types (the object guard is the script
-// commands' and is reported where met); a guarded team without members: retail divides by zero (RW 0x7A0ECD), the port guards the position to guard; (lane TARGET-1: TheAI's closest enemy is RotWK's search AI::findClosestEnemy with RW's qualifier word); the turret target, the
+// INFERENCE / NOT PORTED (stop S-3802, guardStopLine()): the LOCATION, (lane BFME2CAMP1) AREA and TEAM and the OBJECT target types (the object guard's
+// GuardingHelper bookkeeping is not: RW 0x68C2B0 / 0x68C2C2 -> RW 0x8E3741 / 0x8E36A7, the guarder's status 0x1D and the guarded object's list of guarders,
+// S-141); a guarded team without members: retail divides by zero (RW 0x7A0ECD), the port guards the position to guard; (lane TARGET-1: TheAI's closest enemy is RotWK's search AI::findClosestEnemy with RW's qualifier word); the turret target, the
 // AI + 0x3CD layer flag, the crate state (the port has no AI crates: it succeeds at once), the inner state's +0x40 restart flag (no writer known); the
 // outer state's layer test (RW 0x68BBE0 / 0x6FF7FA) is ported (lane WALLMELEE-1); the vision range is RW 0x6FF412's (lane
 // TARGET-1: the vision range plus the bounding circle, AI::adjustedVisionRange).
@@ -128,8 +129,11 @@ public:
 	// lane BFME2CAMP1: the team guard (AIGuardState::onEnter for a GUARDTARGET_TEAM AI, BFME2 setTeamToGuard 0x0033F852): + 0x40 the team's id (0 none)
 	void setTeamToGuard(std::uint32_t teamId) { m_teamToGuard = teamId; }
 	std::uint32_t teamToGuard() const { return m_teamToGuard; }
-	// RW 0x949BD3's first part: the guarded team's members' mean position (RW 0x7A1EEE finds the team by id, RW 0x7A0ECD) when it is found, else the
-	// position to guard (+ 0x48); the guarded object (+ 0x3C) is the script object guard's, not ported (S-3802)
+	// the object guard (AIGuardState::onEnter for a GUARDTARGET_OBJECT AI): RW 0x7411FE setTargetToGuard, + 0x3C the object's id (0 none)
+	void setObjectToGuard(ObjectID id) { m_objectToGuard = id; }
+	ObjectID objectToGuard() const { return m_objectToGuard; }
+	// RW 0x949BD3's first part: the guarded object's position (RW 0x449681 finds it by id, Object + 0x38) when it is found, else the guarded team's members'
+	// mean position (RW 0x7A1EEE finds the team by id, RW 0x7A0ECD) when it is found, else the position to guard (+ 0x48)
 	Coord3D guardedSpot() const;
 	void crcGuard(class StateHasher &h) const;
 	// lane SAVE-4c (obfme:AIWorld): retail AIGuardMachine::xfer RW 0x949872 is (1, 3) (StateMachine's, then the nemesis, the guard target and position, ...);
@@ -146,6 +150,7 @@ private:
 	bool m_areaCenterValid = false;                // + 0x60
 	unsigned m_lastAreaScan = 0;                   // + 0x70
 	std::uint32_t m_teamToGuard = 0;               // + 0x40 (lane BFME2CAMP1)
+	ObjectID m_objectToGuard = INVALID_ID;         // + 0x3C
 };
 
 // ZH AIGuardState (RW vtable 0xC27DA0)
