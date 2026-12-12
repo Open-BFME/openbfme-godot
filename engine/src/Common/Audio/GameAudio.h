@@ -39,6 +39,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -240,6 +241,19 @@ public:
 	// ZH setAudioEventVolumeOverride / setAudioEventEnabled
 	void setAudioEventVolumeOverride(const std::string &eventName, float volume);
 	void setAudioEventEnabled(const std::string &eventName, bool enable);
+	// lane SCRIPT-SND-1: RotWK's disabled event names, one set per view (MilesAudioManager + 0xA14 + view * 0xC, views 0 .. 2; RW 0x45CC91 reads the
+	// set of the event's view at 0x45CECD and refuses a name in it with AHSV_NoSound before anything plays). The scripts use view 0 (VIEW_TACTICAL).
+	// disableAudioEvent: TheAudio vslot 0xB8 (RW 0x4594F9): removePlayingAudio, then the name joins the set. enableAudioEvent: vslot 0xB4 (RW 0x45DA38)
+	// erases it; enableAllAudioEvents: vslot 0xBC (RW 0x459560) clears the view's set. The names compare case-sensitively (AsciiString compare, RW
+	// 0x4065AA) with the event's INI name (its info's name). A view outside 0 .. 2 is ignored
+	void disableAudioEvent(const std::string &eventName, int view);
+	void enableAudioEvent(const std::string &eventName, int view);
+	void enableAllAudioEvents(int view);
+	bool isAudioEventDisabled(const std::string &eventName, int view) const;
+	// TheAudio vslot 0x68 (RW 0x4600B7): every 2D sample, 3D sample and stream playing that event (its info's name) in that view stops and is released
+	// (RW 0x45F4E0), without the Decay portion. INFERENCE: RW also walks a per-view queue at + 0xA4C (two lists of 0x28 bytes per view); the port
+	// cancels the pending play requests of that name and view instead, so a queued instance does not start a frame later
+	void removePlayingAudio(const std::string &eventName, int view);
 	// RW +0x34 per slider factor (script fades): `slider` is an AudioSubmixSlider value
 	void setSliderScriptFactor(int slider, float factor);
 
@@ -393,6 +407,7 @@ private:
 	float m_duck[6];
 	float m_zoomVolume = 1.0f;
 	std::vector<std::pair<std::string, float>> m_adjustedVolumes;
+	std::set<std::string> m_disabledEvents[3]; ///< lane SCRIPT-SND-1: RW + 0xA14 + view * 0xC
 	std::map<std::string, int> m_trackCompletions;
 	std::string m_currentTrackEvent;
 	AudioHandle m_currentMusicHandle = 0;

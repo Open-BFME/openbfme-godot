@@ -363,6 +363,58 @@ void AudioManager::setAudioEventEnabled(const std::string &eventName, bool enabl
 	setAudioEventVolumeOverride(eventName, enable ? -1.0f : 0.0f);
 }
 
+void AudioManager::disableAudioEvent(const std::string &eventName, int view)
+{
+	if (view < 0 || view > 2)
+	{
+		return;
+	}
+	removePlayingAudio(eventName, view); // RW 0x4594F9: vslot 0x68 first, then the insert (RW 0x4580D7)
+	m_disabledEvents[view].insert(eventName);
+}
+
+void AudioManager::enableAudioEvent(const std::string &eventName, int view)
+{
+	if (view >= 0 && view <= 2)
+	{
+		m_disabledEvents[view].erase(eventName);
+	}
+}
+
+void AudioManager::enableAllAudioEvents(int view)
+{
+	if (view >= 0 && view <= 2)
+	{
+		m_disabledEvents[view].clear();
+	}
+}
+
+bool AudioManager::isAudioEventDisabled(const std::string &eventName, int view) const
+{
+	return view >= 0 && view <= 2 && m_disabledEvents[view].count(eventName) != 0;
+}
+
+void AudioManager::removePlayingAudio(const std::string &eventName, int view)
+{
+	auto matches = [&](const AudioEventRTS &e) { return e.getViewType() == view && e.getAudioEventInfo() && e.getAudioEventInfo()->audioName == eventName; };
+	for (auto *list : { &m_playing2D, &m_playing3D, &m_playingStreams })
+	{
+		for (auto it = list->begin(); it != list->end();)
+		{
+			if ((*it)->event && matches(*(*it)->event))
+			{
+				releasePlaying(**it);
+				it = list->erase(it);
+			}
+			else
+			{
+				++it;
+			}
+		}
+	}
+	cancelRequests([&](const Request &r) { return r.type == RQ_Play && r.pending && matches(*r.pending); });
+}
+
 void AudioManager::noteMissingHook(const char *name)
 {
 	++m_report.missingHooks[name];
@@ -683,6 +735,13 @@ AudioHandle AudioManager::addInternal(const AudioEventRTS &event, int depth)
 		++m_report.unknownEvents;
 		++m_report.unknownEventNames[name];
 		logLine(event, AHSV_NoSound, false, "refused: unknown event");
+		return AHSV_NoSound;
+	}
+	// lane SCRIPT-SND-1: RW 0x45CECD: a name in the disabled set of the event's view is refused (AHSV_NoSound) before it is counted or played. Only the
+	// event asked for is checked: a Multisound's subsounds go through RW 0x459B55, not back through this check
+	if (depth == 0 && isAudioEventDisabled(info->audioName, event.getViewType()))
+	{
+		logLine(event, AHSV_NoSound, false, "refused: disabled");
 		return AHSV_NoSound;
 	}
 	++m_report.eventsAdded;
@@ -1180,6 +1239,13 @@ void AudioManager::releasePlaying(PlayingAudio &p)
 		p.voice = 0;
 	}
 	p.status = PS_Stopped;
+	// RW 0x45F4E0 (the release every stop goes through, removePlayingAudio's too): a released Streaming event (info + 0xB0 == 1, a DialogEvent)
+	// clears the speech gate of its view (and [mgr + 0x698], ~(1 << view)), so the next line plays whether the gate's line ended or was stopped.
+	// The port keeps one gate for all views
+	if (p.event && p.event->getAudioEventInfo() && p.event->getAudioEventInfo()->soundType == AT_Streaming)
+	{
+		setDisallowSpeech(false);
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
