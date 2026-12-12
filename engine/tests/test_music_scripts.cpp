@@ -70,6 +70,8 @@ const char kAudio[] =
 	"AudioEvent TrackA\n  Sounds = tracka\n  Limit = 0\nEnd\n"
 	"AudioEvent TrackB\n  Sounds = trackb\n  Limit = 0\nEnd\n"
 	"MusicTrack MusicA\n  Filename = musica.wav\nEnd\n"
+	"DialogEvent LineA\n  Filename = linea.wav\nEnd\n"
+	"DialogEvent LineB\n  Filename = lineb.wav\nEnd\n"
 	"Multisound MusicPool\n  Control = PLAY_ONE\n  Subsounds = MusicA\nEnd\n";
 
 ScriptParameter sp(const std::string &s, int i = 0, float r = 0.0f)
@@ -123,7 +125,9 @@ struct MusicRig
 	{
 		fx.mount({ { "data\\audio\\sounds\\tracka.wav", std::string((const char *)wavOf(1000).data(), wavOf(1000).size()) },
 			{ "data\\audio\\sounds\\trackb.wav", std::string((const char *)wavOf(600).data(), wavOf(600).size()) },
-			{ "data\\audio\\tracks\\musica.wav", std::string((const char *)wavOf(1000).data(), wavOf(1000).size()) } });
+			{ "data\\audio\\tracks\\musica.wav", std::string((const char *)wavOf(1000).data(), wavOf(1000).size()) },
+			{ "data\\audio\\speech\\linea.wav", std::string((const char *)wavOf(1000).data(), wavOf(1000).size()) },
+			{ "data\\audio\\speech\\lineb.wav", std::string((const char *)wavOf(1000).data(), wavOf(1000).size()) } });
 		ini.registerBlocks(fx.env.blocks);
 		const std::string err = initest::loadError(fx.env, "audio.ini", kAudio);
 		REQUIRE_MESSAGE(err.empty(), err);
@@ -582,4 +586,53 @@ TEST_CASE("script sound types (RW cases 221 / 222 / 223 / 324 / 325): SOUND_DISA
 	CHECK_FALSE(playing("TrackB"));
 	// not a sound type action
 	CHECK_FALSE(LiveGameAudio::applySoundTypeRequest(*r.mgr, req("PLAY_SOUND_EFFECT", "TrackA")));
+}
+
+TEST_CASE("script sound types: removing an uninterruptible speech line releases the speech gate, so the next line plays at once (RW 0x45F4E0)")
+{
+	MusicRig r;
+	auto req = [](const char *action, const std::string &name) {
+		ScriptClientRequest q;
+		q.action = action;
+		q.params.push_back(sp(name));
+		return q;
+	};
+	auto tick = [&] {
+		for (int i = 0; i < 10; ++i)
+		{
+			r.t += 10.0;
+			r.device->setTime(r.t);
+			r.mgr->update(r.t);
+		}
+	};
+	auto speak = [&](const char *line) {
+		AudioEventRTS e(line);
+		e.setUninterruptable(true); // SPEECH_PLAY without overlap (RW 0x7BE33A)
+		r.mgr->addAudioEvent(e);
+		tick();
+	};
+	auto lastOutcome = [&](const char *line) {
+		AudioEventRTS e(line);
+		e.setUninterruptable(true);
+		r.mgr->enableEventLog(true);
+		r.mgr->addAudioEvent(e);
+		const std::vector<AudioLogEntry> log = r.mgr->takeEventLog();
+		r.mgr->enableEventLog(false);
+		return log.empty() ? std::string("none") : log.back().outcome;
+	};
+	for (const char *action : { "SOUND_DISABLE_TYPE", "SOUND_REMOVE_TYPE" })
+	{
+		CAPTURE(action);
+		r.mgr->enableAllAudioEvents(VIEW_TACTICAL);
+		speak("LineA");
+		REQUIRE(r.mgr->playingCount(VoiceKind::Stream) == 1);
+		CHECK(lastOutcome("LineB") == "refused: speech disallowed"); // the gate of the playing line
+		CHECK(LiveGameAudio::applySoundTypeRequest(*r.mgr, req(action, "LineA")));
+		CHECK(r.mgr->playingCount(VoiceKind::Stream) == 0);
+		CHECK(lastOutcome("LineB") == "queued"); // at once, not after LineA's original end
+		tick();
+		CHECK(r.mgr->playingCount(VoiceKind::Stream) == 1);
+		r.mgr->stopAudio(AudioAffect_Speech);
+		tick();
+	}
 }

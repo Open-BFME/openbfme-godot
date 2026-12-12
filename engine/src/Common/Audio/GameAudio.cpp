@@ -1239,6 +1239,13 @@ void AudioManager::releasePlaying(PlayingAudio &p)
 		p.voice = 0;
 	}
 	p.status = PS_Stopped;
+	// RW 0x45F4E0 (the release every stop goes through, removePlayingAudio's too): a released Streaming event (info + 0xB0 == 1, a DialogEvent)
+	// clears the speech gate of its view (and [mgr + 0x698], ~(1 << view)), so the next line plays whether the gate's line ended or was stopped.
+	// The port keeps one gate for all views
+	if (p.event && p.event->getAudioEventInfo() && p.event->getAudioEventInfo()->soundType == AT_Streaming)
+	{
+		setDisallowSpeech(false);
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
