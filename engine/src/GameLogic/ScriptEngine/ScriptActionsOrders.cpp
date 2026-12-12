@@ -62,6 +62,10 @@
 //     CMD_FROM_SCRIPT).
 //   * SET_PLAYER_MONEY_TO_COUNTER (404) RW 0x7C3655: the money of the mask's players summed into the counter. SET_PLAYER_KILLS_OF_TYPE_TO_COUNTER (420)
 //     RW 0x7C38F6: the one player of the mask (RW 0x6A85B6), its ScoreKeeper's kills of the raw type name (RW 0x79E4D8) into the counter.
+//   * UNIT_SET_MODELCONDITION (328) RW 0x7CD989 -> RW 0x7C17FD (unit, value, flag = the boolean != 0) / TEAM_SET_MODELCONDITION (329) RW 0x7CD9BA ->
+//     RW 0x7C1823 (the team RW 0x759FDA(name, 0), every member in the team's order RW 0x66362D / 0x6632C9): RW 0x7C1781: value 2 / 3 / 4 -> USER_2 /
+//     USER_3 / USER_4 (bits 0xB9 .. 0xBB), anything else USER_1 (0xB8); the bit of Object + 0x10C set or cleared only when it differs, then RW 0x68B53C
+//     (the drawable told)
 //   * UNIT_SET_MODELCONDITION_FOR_DURATION (434) RW 0x7C6404 (BFME2 ScriptActions_modelConditionTimed.cpp, tier A): the unit; the model condition whose name
 //     equals the parameter (case kept, the 591 names RW 0xD9FAD8); frames = _ftol2(5 * seconds) (x87); Object RW 0x695209(bit, frames, fraction) (BFME2
 //     ObjectModelConditionFraction.cpp): the horde of the object (RW 0x693A1A(0)) with a horde interface gives its member list: wanted =
@@ -888,6 +892,36 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 			kills += it != m.end() ? it->second : 0;
 		}
 		engine.counter(param(a, 2).stringValue).value = kills;
+		return true;
+	}
+	if (name == "UNIT_SET_MODELCONDITION" || name == "TEAM_SET_MODELCONDITION")
+	{
+		// RW 0x7C1781: 2 / 3 / 4 -> USER_2 / 3 / 4, any other value USER_1; set or clear when it differs (setModelConditionState tells the client
+		// only on a change, as RW 0x68B53C after the test)
+		const int value = param(a, 1).intValue;
+		const int bit = value == 2 ? 0xB9 : value == 3 ? 0xBA : value == 4 ? 0xBB : 0xB8;
+		const bool on = param(a, 2).intValue != 0; // RW 0x7CD992: cmp [eax + 8], 0; setne
+		auto apply = [bit, on](Object &o) {
+			if (o.testModelCondition(bit) != on)
+			{
+				o.setModelConditionState(bit, on);
+			}
+		};
+		if (name == "UNIT_SET_MODELCONDITION")
+		{
+			if (Object *o = engine.getUnitNamed(param(a, 0).stringValue)) // RW 0x7C17FD: RW 0x75A3D8; none: nothing
+			{
+				apply(*o);
+			}
+		}
+		else if (Team *t = ScriptConditions::team(engine, param(a, 0).stringValue)) // RW 0x7C1823: RW 0x759FDA(name, 0)
+		{
+			// RW 0x66362D / 0x6632C9: the team iterator walks from the list head, the newest member first; the client hears the changes in that order
+			for (Object *o = t->getLastMember(); o; o = o->friend_teamPrev())
+			{
+				apply(*o);
+			}
+		}
 		return true;
 	}
 	if (name == "UNIT_SET_MODELCONDITION_FOR_DURATION")
