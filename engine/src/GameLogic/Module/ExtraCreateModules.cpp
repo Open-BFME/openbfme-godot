@@ -84,19 +84,10 @@ void LockWeaponCreate::onBuildComplete()
 {
 	m_needToRunOnBuildComplete = false;
 	Object *obj = getObject();
-	if (obj->getContain())
-	{
-		obj->logic().noteStop("[S-981] LockWeaponCreate: the contain module's weapon lock pass-through (RW 0x69121A, contain slot 0x168) is not ported");
-	}
-	static const int kSwitchedWeapons = ObjectTemplateInfoBuilder::objectStatusIndex("SWITCHED_WEAPONS"); // RW status 0x51
-	if (kSwitchedWeapons >= 0)
-	{
-		obj->setStatus((unsigned)kSwitchedWeapons, m_data->m_slotToLock != 0); // permanent lock: set when the slot is not PRIMARY
-	}
-	if (ObjectWeapons *w = obj->getWeapons())
-	{
-		w->setWeaponLock(m_data->m_slotToLock, LOCKED_PERMANENTLY); // RW 0x6C97F9
-	}
+	// RW 0x8BCE0A: clear the flag byte, then push 2 (LOCKED_PERMANENTLY), push [data+8] (SlotToLock), call Object::setWeaponLock RW 0x69121A —
+	// the contain pass-through (contain slot 0x168), SWITCHED_WEAPONS (status 0x51) = (type == 2 and slot != 0) and the weapon set's lock RW 0x6C97F9
+	// all live in ObjectWeapons::setObjectWeaponLock; one path for one action.
+	ObjectWeapons::setObjectWeaponLock(*obj, m_data->m_slotToLock, LOCKED_PERMANENTLY);
 }
 
 void LockWeaponCreate::crc(StateHasher &hasher) const
@@ -159,6 +150,11 @@ void LockWeaponCreate::xfer(Xfer &x)
 	x.xferBool(&m_needToRunOnBuildComplete);
 }
 
+// RW 0x8BD80E / 0x8BD701: onBuildComplete checks shouldDoOnBuildComplete (slot 3 at +0xC, RW 0x4986C4) then clears +0x14 flag and runs partition query.
+// DONOR BFME2 0x004B94E3 (InheritUpgradeCreate.cpp): base CreateModule xfer via 0x4B8D4E then Version(1,1) (base first).
+// Missing functions cited: RW 0x8BD5B1 (name literal 0xC0ABA0), RW 0x8BD5D6 (ModuleData table 0xC703E0), RW 0x8BD62C (scalar deleting dtor), RW 0x8BD648 (filter helper), RW 0x8BD829 (thunk add ecx -0x10 -> 0x8BD701).
+// Retail's xfer: BehaviorModule xfer (RW 0x4C9C7D via CreateModule 0x4B8D4E) then Version(1,1). The port keeps its native order (S-4190: the version
+// first) because the stream is OpenBFME's own (decision D3) and a moved version byte could not tell older saves apart; m_inherited is port state.
 void InheritUpgradeCreate::xfer(Xfer &x)
 {
 	SnapshotXfer::version(x, 1, 1);

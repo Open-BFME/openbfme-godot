@@ -90,6 +90,8 @@ public:
 	virtual bool setModelCondition(const char *name, bool on) = 0; // MOVING, CLIMBING, RAPPELLING, BACKING_UP
 	// RW 0x666FA3, called at the end of every doLocomotor pass (RW 0x66A4B7): the SAIL_* model conditions of a SHIP
 	virtual void updateSailModelConditions() {}
+	// lane AIRBORNE-1, RW 0x66A49E .. 0x66A4A0: Object::setStatus(AIRBORNE_TARGET (6), on) (RW 0x62684D)
+	virtual void setAirborneTarget(bool on) { (void)on; }
 	virtual float relativeAngleTo(const Coord3D &p) const = 0;     // RW relAngle2D(obj, p)
 	virtual bool isCellTypeTwo(const Coord3D &p, PathfindLayerEnum layer) const { (void)p; (void)layer; return false; } // RW 0x6EAD0E
 	// ---- lane PHYS-1 ----
@@ -286,6 +288,7 @@ private:
 	friend class AIMoveToState;
 	friend class AIMoveWorld;
 	friend struct AIMoverTestAccess; // lane HORDE-2 regression (test_horde2_crush.cpp): forces a stale fallback path
+	friend struct ReqThrottle1Access; // lane REQTHROTTLE-1 (test_reqthrottle1.cpp): isFinalGoal (+ 0x3B3) and the blocked frames (+ 0x16C)
 	bool needToRotate();
 	bool stepEndsInGoalCell(const Coord3D &now); // RW 0x6EF865 (lane HORDE-2)
 	bool goalCellOnGridAndNotStart(const Coord3D &from); // RW 0x6F74D0's early outs (lane INTEG-1)
@@ -320,7 +323,7 @@ private:
 	bool m_doFinalPosition = false;
 	bool m_waitingForPath = false;
 	bool m_attackRequest = false;                         // lane PHYS-1: RW AI +0x3B2
-	bool m_meleeApproachRequest = false;                  // lane PHYS-1: RW AI +0x3B3 / +0x3B4 (the melee approach request)
+	bool m_meleeApproachRequest = false;                  // lane PHYS-1: RW AI +0x3B4 (the melee approach request; + 0x3B3 is isFinalGoal, lane REQTHROTTLE-1)
 	bool m_safeRequest = false;                           // lane MODULES-3: RW AI + 0x3B5
 	PathfindObjectID m_repulsors[2] = { PATHFIND_INVALID_ID, PATHFIND_INVALID_ID }; // RW AI + 0x18C / + 0x190
 	PathfindObjectID m_attackVictim = PATHFIND_INVALID_ID; // RW AI +0x144
@@ -352,6 +355,15 @@ public:
 	// lane MODULES-3 r2: RW 0x740C97 clears + 0x49 when a temporary state ended (the next update re-requests the path)
 	void clearWaitingForPath() { m_waitingForPath = false; }
 	const Coord3D &goal() const { return m_goal; }
+	// the goal of the last path (ZH m_pathGoalPosition; RotWK AIMoveToState + 0x34): lane ATTACKMOVE-2's retry tail measures the arrival against it
+	const Coord3D &pathGoal() const { return m_pathGoal; }
+	// lane ATTACKMOVE-2, RW 0x755996 .. 0x7559B4 (ZH AIMoveToState::forceRepath): the path goal becomes (-100, -100, -100) (RW 0xBE5988) and the path
+	// timestamp -LOGICFRAMES_PER_SECOND, so the next update asks for a new path
+	void forceRepath()
+	{
+		m_pathGoal = Coord3D{ -100.0f, -100.0f, -100.0f };
+		m_pathTimestamp = 0u - 5u;
+	}
 	// MOVE-1: a moving goal (ZH AIMoveToState::update re-reads the goal object's position every frame; the repath test compares it with the goal of the last path)
 	void setGoal(const Coord3D &g) { m_goal = g; }
 	// lane BACKLOG-8 r2: AIInternalMoveToState + 0x48 (the formation march's state sets it after its onEnter, RW 0x74FD39)

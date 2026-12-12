@@ -30,11 +30,24 @@
 //     an object list takes per type the strictly nearest by the squared 3D distance (RW 0x7C2F85); 394 walks the players of the mask in index order and
 //     keeps the strictly nearest by the 3D length (a tie: the lower index); then the team's AI group moves to the object's position (RW 0x774897,
 //     CMD_FROM_SCRIPT).
-//   * TEAM_RECRUIT_UNITS_FROM_TEAM (398) RW 0x7C2C7A -> Team RW 0x7A449F (BFME2 ScriptGlueRva003C21E5.cpp / TeamGetControllingPlayer.cpp:974): the
+//   * TEAM_RECRUIT_UNITS_FROM_TEAM (398) RW 0x7C2C7A -> Team RW 0x7A449F (BFME2 ScriptActions.cpp / TeamGetControllingPlayer.cpp:974): the
 //     destination team (created when missing), the source team; the template and the object list of the type (neither required); the destination's
 //     centre over its live members (RW 0x7A02E1), once; up to the count: over the source prototype's teams, newest first (prototype + 0x334), their
 //     members in order: of the type (RW 0x73D5C2, or the list, RW 0x778EA0), not DISABLED_HELD (+ 0x1C8 bit 3), recruitable (AI + 0x3BE): the nearest by
 //     the squared 2D distance, a tie going to the later one (<=); it joins the destination (Object::setTeam RW 0x69954A).
+//   * TEAM_RECRUIT_UNITS (397) RW 0x7C2BFB (the case RW 0x7CEAF2 .. 0x7CEB1E) -> Team RW 0x7A491C: params 0 team (RW 0x759FDA, found only), 1 count
+//     (int), 2 unit type (a template RW 0x6D1305 or an object list RW 0x759158). The radius (RW 0x7C2C47 -> RW 0x7A0956(0) over the team's members):
+//     with a live member it is AIData MaxRecruitRadius ([TheGameLogic 0xDE4B40] + 0x18 + 0x5C, read RW 0x7C2C5B), without one the constant 1000000.0
+//     (RW 0xBDCDC0, read RW 0x7C2C60). The worker itself (RW 0x7A491C): the destination's centre over its live members (RW 0x7A02E1) and the radius
+//     squared, both once; up to the count: over EVERY object (RW 0x97338F of RW 0xDE412C, the next + 0x8C): controlled by the destination's player
+//     (RW 0x79FD6F / RW 0x68B678), of the type (RW 0x73D5C2, or the filter's name list RW 0x7A407A, or the object list RW 0x778EA0), in another team,
+//     whose team is active (+ 0x5D) and its prototype's teamProductionPriority (+ 0x21C, RW 0x7A383A) below the destination's prototype's (RW 0x7A4A00
+//     jge skips), recruitable (RW 0x7A49D4: a member of its player's default team (+ 0x30C); else the prototype's teamIsAIRecruitable, + 0x210,
+//     RW 0x7A35EA; else the team's override + 0x110 / + 0x111) and not DISABLED_HELD (+ 0x1C8 bit 3; the AI's recruitable + 0x3BE, read as true,
+//     S-1186): the nearest by the squared 2D distance (a tie goes to the later, `comiss` + `ja`), it joins the team (setTeam RW 0x69954A) and the scan
+//     restarts with the radius squared again.
+//   * TEAM_AVAILABLE_FOR_RECRUITMENT (94) RW 0x7C0C3E / TEAM_SET_AI_RECRUITABLE_FLAG (566) RW 0x7C199C (cases RW 0x7CC9A8 / RW 0x7CDE2B): the team,
+//     then + 0x110 = 1 and + 0x111 = the bool parameter (the per-team recruitable override the gate above reads).
 //   * SET_UNIT_REFERENCE (376) RW 0x7C2AAC(ref, unit, 0): the unit (RW 0x75A3D8); the side's reference map (RW 0x608397) and the named cache (RW 0x60A1D5).
 //     SET_UNIT_REFERENCE_TO_REFERENCE (378) is RW 0x7C2AAC(ref, source, 1) -> RW 0x608504 (ScriptActionsUnits.cpp, lane MODCOMPAT-AI).
 //   * TEAM_GARRISON_SPECIFIC_BUILDING (106) / _INSTANTLY (570) RW 0x7C7091 (BFME2 ScriptActions_garrison.cpp): the team, the named building with a contain
@@ -59,7 +72,7 @@
 //     tier B: RotWK walks 33 slots, bound 0x21, BFME2 32): the unit (RW 0x75A3D8; the target by name RW 0x75A243, the waypoint TheTerrainLogic vslot 0x88:
 //     each required), its command set (RW 0x69156B -> 0x71EFA2); every slot (RW 0x80C837) whose button's name equals the parameter (exact) runs
 //     Object::doCommandButton[AtObject / AtPosition](button, [target / the waypoint], CMD_FROM_SCRIPT, 0): a button in two slots runs twice.
-//   * TEAM_USE_COMMANDBUTTON_ABILITY (245) RW 0x7C11EE / _ON_NAMED (242) RW 0x7C1254 / _AT_WAYPOINT (243) RW 0x7C12DC (BFME2 ScriptGlueRva003C075B.cpp,
+//   * TEAM_USE_COMMANDBUTTON_ABILITY (245) RW 0x7C11EE / _ON_NAMED (242) RW 0x7C1254 / _AT_WAYPOINT (243) RW 0x7C12DC (BFME2 ScriptActions.cpp,
 //     tier A): the team, [the target / the waypoint], the button by name (RW 0x71D6EA, its final override; no command set test), the team's AI group:
 //     AIGroup RW 0x76F9FF / 0x76FA59 / 0x76FA2A run it on every member in the group's order (auto 0).
 //   * PLAYER_FIRE_SPECIAL_POWER_AT_WAYPOINT (571) RW 0x7C4C50 (BFME2 ScriptActions_doFireSpecialPowerAtWaypoint.cpp, tier A): the waypoint, the power by name (RW 0x69C146);
@@ -218,6 +231,21 @@ std::vector<ObjectID> idsOf(const std::vector<Object *> &objects)
 		ids.push_back(o->getID());
 	}
 	return ids;
+}
+
+// RW 0x7A0956(0): a member that is alive, not DESTROYED (+ 0x94 bit 0), not PROJECTILE / INERT / IGNORE_FOR_VICTORY (the same member filter as
+// ScriptConditions.cpp's copy of this helper)
+bool teamHasAnyUnits(const Team &t)
+{
+	for (const Object *o = t.getFirstMember(); o; o = o->friend_teamNext())
+	{
+		if (!o->isEffectivelyDead() && !o->isDestroyed() && !isKindOfName(*o, "PROJECTILE") && !isKindOfName(*o, "INERT") &&
+			!isKindOfName(*o, "IGNORE_FOR_VICTORY"))
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 // RW 0x7A02E1: the mean position of the live members (not dead, not destroyed); (0, 0, 0) without one
@@ -561,6 +589,104 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 		{
 			AIGroup group(logic, idsOf(teamAIGroup(*t)));
 			group.groupMoveToPosition(*best->getPosition(), false, CMD_FROM_SCRIPT); // RW 0x774897
+		}
+		return true;
+	}
+	if (name == "TEAM_RECRUIT_UNITS")
+	{
+		Team *dst = ScriptConditions::team(engine, param(a, 0).stringValue); // RW 0x7C2BFB -> RW 0x759FDA: found only, never created
+		if (!dst || !dst->getPrototype())
+		{
+			return true;
+		}
+		const Player *owner = dst->getControllingPlayer(); // RW 0x79FD6F
+		const ThingTemplate *tt = logic.things().findTemplate(param(a, 2).stringValue);         // RW 0x6D1305 (null when the type names no template)
+		const std::vector<std::string> *list = engine.findObjectList(param(a, 2).stringValue);  // RW 0x759158
+		const Coord3D home = teamCentreLiving(*dst);                                            // RW 0x7A02E1, once
+		// RW 0x7C2C47 -> RW 0x7A0956(0): a team with a live member recruits within AIData MaxRecruitRadius (+ 0x5C, RW 0x7C2C5B); a team without
+		// one takes the constant 1000000.0 (RW 0xBDCDC0, RW 0x7C2C60): the whole map
+		const float radius = teamHasAnyUnits(*dst) ? logic.settings().maxRecruitRadius : 1000000.0f;
+		const float reach = SimMath::sseMul(radius, radius); // RW 0x7A4933 / RW 0x7A4939 (mulss), once
+		const std::int32_t maxCount = param(a, 1).intValue;
+		for (std::int32_t count = 0; count < maxCount; ++count) // RW 0x7A491C
+		{
+			Object *best = nullptr;
+			float bestD = reach; // the first pass: the radius squared (RW 0x7A4943), then the running best, restored per recruit (RW 0x7A4A99)
+			for (Object *o = logic.getFirstObject(); o; o = o->getNextObject()) // RW 0x97338F (RW 0xDE412C), the next + 0x8C
+			{
+				if (o->getControllingPlayer() != owner) // RW 0x68B678, the candidate keeps its own player's objects
+				{
+					continue;
+				}
+				bool match = tt && ScriptConditions::equivalentTemplates(o->getTemplate(), tt); // RW 0x73D5C2, or the name list RW 0x7A407A
+				if (!match && list && o->getTemplate())
+				{
+					for (const std::string &n : *list)
+					{
+						if (n == o->getTemplate()->getName()) // RW 0x778EA0
+						{
+							match = true;
+							break;
+						}
+					}
+				}
+				if (!match)
+				{
+					continue;
+				}
+				Team *cur = o->getTeam(); // RW 0x7A49CC: the object + 0x31C
+				// RW 0x7A49DE (the team itself) / RW 0x7A49E7 (+ 0x5D, active). Retail reads those fields without a null test; this Object's team may be
+				// null (an object created without one), so the null case skips here where retail would not have one at all
+				if (cur == nullptr || cur == dst || !cur->isActive() || cur->getPrototype() == nullptr)
+				{
+					continue;
+				}
+				// RW 0x7A49F1 .. 0x7A4A06: recruited only into a strictly higher teamProductionPriority (TeamTemplateInfo + 0xF0 <-> prototype + 0x21C)
+				if (cur->getPrototype()->teamProductionPriority() >= dst->getPrototype()->teamProductionPriority())
+				{
+					continue;
+				}
+				bool recruitable = cur == owner->getDefaultTeam(); // RW 0x7A49D4: player + 0x30C
+				recruitable = recruitable || cur->getPrototype()->teamIsAIRecruitable(); // RW 0x7A4A08: prototype + 0x210
+				if (cur->hasAIRecruitableOverride()) // RW 0x7A4A13 .. 0x7A4A22: team + 0x110 / + 0x111
+				{
+					recruitable = cur->aiRecruitableOverride();
+				}
+				if (!recruitable || (o->getDisabledMask() & (1u << 3)) != 0) // the override / DISABLED_HELD (+ 0x1C8 bit 3); the AI's flag (+ 0x3BE) is read as true, S-1186
+				{
+					continue;
+				}
+				const float dx = SimMath::sseSub(home.x, o->getPosition()->x);
+				const float dy = SimMath::sseSub(home.y, o->getPosition()->y);
+				const float d = SimMath::sseAdd(SimMath::sseMul(dx, dx), SimMath::sseMul(dy, dy)); // RW 0x7A4A42 .. 0x7A4A65
+				if (d > bestD) // RW 0x7A4A65: comiss + ja — a candidate beyond the running best (the radius squared at first) is skipped; a tie goes to the later one
+				{
+					continue;
+				}
+				bestD = d;
+				best = o;
+			}
+			if (!best)
+			{
+				break;
+			}
+			best->setTeam(dst); // RW 0x69954A
+		}
+		return true;
+	}
+	if (name == "TEAM_AVAILABLE_FOR_RECRUITMENT") // RW 0x7C0C3E (the case RW 0x7CC9A8): team + 0x110 = 1, + 0x111 = the bool parameter
+	{
+		if (Team *t = ScriptConditions::team(engine, param(a, 0).stringValue)) // RW 0x759FDA
+		{
+			t->setAIRecruitableOverride(param(a, 1).intValue != 0);
+		}
+		return true;
+	}
+	if (name == "TEAM_SET_AI_RECRUITABLE_FLAG") // RW 0x7C199C (the case RW 0x7CDE2B): as above
+	{
+		if (Team *t = ScriptConditions::team(engine, param(a, 0).stringValue)) // RW 0x759FDA
+		{
+			t->setAIRecruitableOverride(param(a, 1).intValue != 0);
 		}
 		return true;
 	}
@@ -913,6 +1039,125 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 		}
 		return true;
 	}
+	if (name == "TEAM_ENTER_NAMED") // RW 0x7CBFCB -> RW 0x7BFA20 (team, targetName) -> AIGroup::groupEnter (RW 0x7724BE)
+	{
+		Team *t = ScriptConditions::team(engine, param(a, 0).stringValue); // RW 0x759FDA(team, 0)
+		Object *target = t ? engine.getUnitNamed(param(a, 1).stringValue) : nullptr; // RW 0x75A243
+		if (t && target)
+		{
+			AIGroup group(logic, idsOf(teamAIGroup(*t))); // RW 0x70042A / RW 0x7A3D3D
+			for (Object *o : group.members())
+			{
+				if (o->getAIUpdateInterface())
+				{
+					o->getAIUpdateInterface()->aiEnterObject(target, CMD_FROM_SCRIPT); // RW 0x7724BE -> RW 0x66C5A4
+				}
+			}
+		}
+		return true;
+	}
+	if (name == "NAMED_USE_COMMANDBUTTON_ON_NEAREST_KINDOF") // RW 0x7CD60B -> RW 0x7BE6EE (unit, buttonName, kindOfInt)
+	{
+		Object *o = engine.getUnitNamed(param(a, 0).stringValue); // RW 0x75A3D8
+		const CommandButton *btn = (o && TheCommandStore) ? TheCommandStore->findCommandButton(param(a, 1).stringValue) : nullptr; // RW 0x71D6EA
+		if (!o || !btn)
+		{
+			return true;
+		}
+		// CommandButton::isReady (RW 0x75CC3E)
+		bool ready = false;
+		if (btn->m_command == GUI_COMMAND_FIRE_WEAPON)
+		{
+			ready = false; // S-1871: FIRE_WEAPON deadline not ported
+			ActionManager::noteFireWeaponButton(*o); // the stop reaches the report (#343 review)
+		}
+		else
+		{
+			if (!btn->m_specialPowerName.empty() && TheSpecialPowerStore)
+			{
+				const SpecialPowerTemplate *sp = TheSpecialPowerStore->findSpecialPowerTemplate(btn->m_specialPowerName);
+				if (const SpecialPowerModuleInterface *mod = sp ? SpecialPowerModules::findModule(*o, sp) : nullptr)
+				{
+					if (mod->getPercentReady() >= 1.0f)
+					{
+						ready = true;
+					}
+				}
+			}
+			if (!ready && !btn->m_upgradeName.empty())
+			{
+				const UpgradeTemplate *up = Player::resolveUpgrade(btn->m_upgradeName, false);
+				if (up && o->affectedByUpgrade(up) && !o->hasUpgrade(up))
+				{
+					ready = true;
+				}
+			}
+		}
+		if (!ready)
+		{
+			return true;
+		}
+		// Object::canUseCommandButton (RW 0x692A75)
+		if (!btn->m_specialPowerName.empty())
+		{
+			const SpecialPowerTemplate *sp = TheSpecialPowerStore ? TheSpecialPowerStore->findSpecialPowerTemplate(btn->m_specialPowerName) : nullptr;
+			if (!sp || !SpecialPowerModules::findModule(*o, sp))
+			{
+				return true;
+			}
+		}
+		const CommandSet *set = TheCommandStore->findCommandSet(o->getCommandSetName()); // RW 0x69156B / RW 0x71EFA2
+		bool inSet = false;
+		for (int i = 0; set && i < CommandSet::MAX_BUTTONS; ++i) // RW 0x80C837, bound 0x21
+		{
+			if (set->getCommandButton(i) == btn)
+			{
+				inSet = true;
+				break;
+			}
+		}
+		if (!inSet)
+		{
+			return true;
+		}
+		const int kindOfBit = param(a, 2).intValue; // RW 0x444D39: KindOf bit index
+		if (kindOfBit < 0)
+		{
+			return true;
+		}
+		Player *owner = o->getControllingPlayer();
+		auto sameMap = [o](Object &c) { return o->isOffMap() == c.isOffMap(); }; // RW 0xC0F374 -> RW 0x660E93
+		auto hasKind = [kindOfBit](Object &c) { return c.isKindOf((unsigned)kindOfBit); }; // RW 0x444D39 + RW 0x445139
+		auto isEnemy = [owner](Object &c) { return owner && owner->getRelationship(c.getTeam()) == ENEMIES; }; // RW 0xC1676C -> RW 0x66110A (mask 4)
+		PartitionFilterFn<decltype(sameMap)> fSameMap(sameMap);
+		PartitionFilterFn<decltype(hasKind)> fKind(hasKind);
+		PartitionFilterFn<decltype(isEnemy)> fEnemy(isEnemy);
+		if (btn->hasOption(COMMAND_OPTION_NEED_TARGET_POS)) // RW 0x7BE753: +0x1C bit 5
+		{
+			if (Object *target = logic.partition().getClosestObject(*o->getPosition(), 1000000.0f, FROM_CENTER_2D, { &fSameMap, &fKind, &fEnemy }))
+			{
+				if (!ObjectCommandButton::doCommandButtonAtPosition(*o, btn, *target->getPosition(), CMD_FROM_SCRIPT)) // RW 0x6979D9
+				{
+					noteUnportedButton(engine, name, *btn);
+				}
+			}
+		}
+		else
+		{
+			auto validTarget = [o, btn](Object &c) {
+				return ActionManager::canUseCommandButtonAtObject(*o, *btn, c, CMD_FROM_SCRIPT); // RW 0xC36084 -> RW 0x6611FD -> RW 0x75CF21
+			};
+			PartitionFilterFn<decltype(validTarget)> fValid(validTarget);
+			if (Object *target = logic.partition().getClosestObject(*o->getPosition(), 1000000.0f, FROM_CENTER_2D, { &fSameMap, &fValid, &fKind, &fEnemy }))
+			{
+				if (!ObjectCommandButton::doCommandButtonAtObject(*o, btn, target, CMD_FROM_SCRIPT)) // RW 0x697890
+				{
+					noteUnportedButton(engine, name, *btn);
+				}
+			}
+		}
+		return true;
+	}
 	if (name == "NAMED_USE_COMMANDBUTTON_ABILITY" ||name == "NAMED_USE_COMMANDBUTTON_ABILITY_ON_NAMED" || name == "NAMED_USE_COMMANDBUTTON_ABILITY_AT_WAYPOINT")
 	{
 		Object *o = engine.getUnitNamed(param(a, 0).stringValue); // RW 0x7C6243 / 0x7C62BF / 0x7C6363
@@ -1072,6 +1317,35 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 			{
 				engine.note("Error - Team hunt with command button - unit type '" + o->getTemplate()->getName() +
 					"' requires CommandButtonHuntUpdate in .ini definition to hunt with " + ability);
+			}
+		}
+		return true;
+	}
+	if (name == "SKIRMISH_FIRE_SPECIAL_POWER_AT_MOST_COST")
+	{
+		// LOCAL-94: case 255 (RW 0x7CD240) -> RW 0x7C4B06 (DONOR BFME2 0x003C4070, ScriptActions::doSkirmishFireSpecialPowerAtMostCost).
+		// Asks TheScriptEngine->getSkirmishEnemyPlayer() (RW 0x758AB1) and TheSpecialPowerStore->findSpecialPowerTemplate (RW 0x69C146); either missing: returns.
+		// weaponRadius = max(50.0f, sp->m_radiusCursorRadius) (RW 0x7C4B4A .. 0x7C4B78, RW 0xBD88C4 = 50.0f). Then walks each player of param(0)
+		// (RW 0x758F7C / 0x6A85EE), computes targetPos via Player::computeSuperweaponTarget (RW 0x6AA5CA -> RW 0x8F481C / RW 0x8F66BD), and fires
+		// via doFireSpecialPowerAtLocation (RW 0x7C112E), stopping on the first true return.
+		Player *enemy = engine.getSkirmishEnemyPlayer();
+		const SpecialPowerTemplate *sp = TheSpecialPowerStore ? TheSpecialPowerStore->findSpecialPowerTemplate(param(a, 1).stringValue) : nullptr;
+		if (!enemy || !sp)
+		{
+			return true;
+		}
+		float weaponRadius = 50.0f;
+		if (sp->m_radiusCursorRadius > 50.0f)
+		{
+			weaponRadius = sp->m_radiusCursorRadius;
+		}
+		Coord3D targetPos{ 0.0f, 0.0f, 0.0f };
+		for (Player *p : ScriptConditions::players(engine, param(a, 0).stringValue))
+		{
+			p->computeSuperweaponTarget(logic, sp, targetPos, enemy->getPlayerIndex(), weaponRadius);
+			if (fireSpecialPowerAtPosition(engine, param(a, 0).stringValue, *sp, targetPos))
+			{
+				return true;
 			}
 		}
 		return true;

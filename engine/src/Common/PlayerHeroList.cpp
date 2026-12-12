@@ -16,6 +16,8 @@
 #include "GameLogic/SimMath.h"
 #include "Common/Xfer.h"
 
+#include <optional>
+
 const HeroRecord *PlayerHeroList::at(int index) const
 {
 	if (index < 0 || (size_t)index >= m_records.size())
@@ -63,6 +65,21 @@ HeroRecord PlayerHeroList::recordFromTemplate(const ThingTemplate &tt)
 void PlayerHeroList::addPurchase(const ThingTemplate &tt)
 {
 	m_records.push_back(recordFromTemplate(tt));
+}
+
+// RW 0x0078138B: erase the first entry whose template name matches tt.getName() (AsciiString::compare RW 0x004065AA)
+bool PlayerHeroList::removePurchase(const ThingTemplate &tt)
+{
+	const std::string &name = tt.getName();
+	for (auto it = m_records.begin(); it != m_records.end(); ++it)
+	{
+		if (it->templateName == name)
+		{
+			m_records.erase(it);
+			return true;
+		}
+	}
+	return false;
 }
 
 int PlayerHeroList::addRecord(const HeroRecord &r)
@@ -123,18 +140,38 @@ int PlayerHeroList::recordFrames(GameLogic &logic, const Player &owner, const He
 	return SimMath::truncToInt32(NumericState::pc24Mul((float)frames, m));
 }
 
-// RW 0x780AD3 (the Brutal AI discount of RW 0x780AF1 .. 0x780B5C is stop S-204)
+namespace
+{
+// lane BRUTALAI-1, RW 0x780AF2 .. 0x780B5A / 0x780B91 .. 0x780BF9: the difficulty gate reads the PRODUCER's controlling player (RW 0x68B678 on the second
+// argument, not the record's owner); the record's value (whose calcCostToBuild / calcTimeToBuild already took the discount once: retail discounts a Brutal
+// AI's revival twice) becomes trunc((1.0 - m) * value) (subss; cvtsi2ss; mulss; cvttss2si). RW reads the producer unchecked; a null producer (only the
+// port's UI callers pass one) gets no discount
+int brutalHeroValue(const Object *producer, bool time, int value)
+{
+	const Player *p = producer ? producer->getControllingPlayer() : nullptr;
+	if (p)
+	{
+		if (const std::optional<float> m = p->getBrutalBuildReduction(time))
+		{
+			return SimMath::cvttss2si(SimMath::sseMul(SimMath::sseFromInt32(value), SimMath::sseSub(1.0f, *m)));
+		}
+	}
+	return value;
+}
+} // namespace
+
+// RW 0x780AD3 (BFME2 decomp Common/RTS/UnitRevivalEntry.cpp:511)
 int PlayerHeroList::costAt(GameLogic &logic, const Player &owner, int index, const Object *producer) const
 {
 	const HeroRecord *r = at(index);
-	return r ? recordCost(logic, owner, *r, producer) : 0;
+	return r ? brutalHeroValue(producer, false, recordCost(logic, owner, *r, producer)) : 0;
 }
 
-// RW 0x780B72 (Brutal AI: S-204)
+// RW 0x780B72 (BFME2 decomp Common/RTS/UnitRevivalEntry.cpp:551)
 int PlayerHeroList::framesForProductionID(GameLogic &logic, const Player &owner, std::uint32_t id, const Object *producer) const
 {
 	const HeroRecord *r = findByProductionID(id);
-	return r ? recordFrames(logic, owner, *r, producer) : 0;
+	return r ? brutalHeroValue(producer, true, recordFrames(logic, owner, *r, producer)) : 0;
 }
 
 // RW 0x780C11
@@ -267,6 +304,10 @@ void PlayerHeroList::crc(StateHasher &h) const
 		h.addFloat(r.uiFactor);
 		h.addString(r.objectName);
 		h.addString(r.templateName);
+		if (!r.deadImage.empty())
+		{
+			h.addString(r.deadImage);
+		}
 	}
 }
 
@@ -274,7 +315,9 @@ void PlayerHeroList::crc(StateHasher &h) const
 // field by field): every field of every record, in list order
 void PlayerHeroList::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 1 };
+	// version 2 (Local 8, #113): every record carries the dead hero's image name, as retail transfers + 0x00 for every record (RW 0x780A29 .. 0x780A79);
+	// a version 1 save loads with no stored image (the button falls back to the template's image)
+	XferVersion v{ 1, 2 };
 	x.xferVersion(v);
 	// a record's fixed bytes: experience, rank, base rank, the upgrade mask (0x24 words), cost, start frame, seconds, two flags, production id, level
 	// cap, UI factor, two empty names
@@ -302,5 +345,13 @@ void PlayerHeroList::xfer(Xfer &x)
 		x.xferReal(&r.uiFactor);
 		x.xferAsciiString(&r.objectName);
 		x.xferAsciiString(&r.templateName);
+		if (v.current >= 2)
+		{
+			x.xferAsciiString(&r.deadImage); // RW 0x780A29 .. 0x780A79: + 0x00 (the image name, every record)
+		}
+		else if (x.isLoading())
+		{
+			r.deadImage.clear();
+		}
 	}
 }

@@ -30,6 +30,10 @@
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/FXEvents.h"
+#include "GameLogic/Economy.h"
+#include "GameLogic/ExperienceLevels.h"
+#include "GameLogic/Object/ExperienceTracker.h"
+#include "GameLogic/ScriptEngine/LuaScriptEvents.h"
 #include "GameLogic/ObjectFilter.h"
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/SimMath.h"
@@ -41,67 +45,6 @@
 
 namespace
 {
-// RW 0x6F5F65 (lane GARRISON-2): the path test to a container whose entry point lies in its footprint. The container's cell is not an obstacle: the quick path
-// test to its position (RW's second probe at the position plus the template's first offset, RW 0xAD1AE0(0), is not read: S-1107). An obstacle: from the centre
-// cell (RW 0x6E8CE6, centred) a line (RW 0x6E94B2) of d = 2 - (int)(bounding circle radius x -0.1) cells in each of the four directions (+x, -x, +y, -y, RW
-// 0x6F5EF3) finds the first cell of another obstacle id (RW 0x6E86D2); its zone (the terrain variant RW 0x938D89 of the locomotor) must be the unit's zone, or the
-// portal search RW 0x6F5547 joins the two (lane WALL-2; the movement is the unit's, as QuickDoesPathExist builds it)
-bool quickPathToContainer(Pathfinder &pf, const PathfindLocomotorInfo &loco, const Coord3D &from, const Object &container, const PathfindObject *unit)
-{
-	Coord3D to = *container.getPosition();
-	ICoord2D centre;
-	pf.worldToCell(&to, true, &centre);
-	const PathfindCell *goal = pf.getCell(LAYER_GROUND, centre.x, centre.y);
-	if (!goal)
-	{
-		return false;
-	}
-	if (goal->getType() != PathfindCell::CELL_OBSTACLE)
-	{
-		if (!unit)
-		{
-			throw std::logic_error("GarrisonContain: RW 0x6F6070 (QuickDoesPathExist) without the unit");
-		}
-		return pf.quickDoesPathExist(*unit, &from, &to, nullptr); // RW 0x6F6070 (lane QPATH-1; both callers of RW 0x6F5F65 give it no set)
-	}
-	const PathfindMovement mv = Pathfinder::makeMovement(unit, loco);
-	const PathfindCell *fromCell = pf.getClippedCell(LAYER_GROUND, &from);
-	if (!fromCell)
-	{
-		return false;
-	}
-	const zoneStorageType fromZone = pf.zoneManager().getEffectiveZone(mv, true, fromCell->getZone());
-	const PathfindObjectID obstacle = goal->getObstacleID();
-	const int d = 2 - SimMath::truncToInt32(NumericState::pc24Mul(CombatQueries::boundingCircleRadius(container), -0.1f));
-	const int dirs[4][2] = { { d, 0 }, { -d, 0 }, { 0, d }, { 0, -d } };
-	for (const auto &dir : dirs)
-	{
-		// RW 0x6E94B2: Bresenham from the centre to the end cell, both included
-		const int x0 = centre.x, y0 = centre.y, x1 = centre.x + dir[0], y1 = centre.y + dir[1];
-		const int steps = std::max(std::abs(x1 - x0), std::abs(y1 - y0));
-		for (int k = 0; k <= steps; ++k)
-		{
-			const int x = steps == 0 ? x0 : x0 + (x1 - x0) * k / steps;
-			const int y = steps == 0 ? y0 : y0 + (y1 - y0) * k / steps;
-			const PathfindCell *c = pf.getCell(LAYER_GROUND, x, y);
-			if (!c)
-			{
-				break; // off the grid: this direction finds nothing
-			}
-			if (c->getObstacleID() != obstacle)
-			{
-				const zoneStorageType z = pf.zoneManager().getEffectiveZone(mv, true, c->getZone());
-				if (z == fromZone || (unit && pf.portalPathExists(unit, loco, fromZone, z)))
-				{
-					return true;
-				}
-				break;
-			}
-		}
-	}
-	return false;
-}
-
 const char *const kStopRuntime =
 	"[S-1100] GarrisonContain / HordeGarrisonContain (lane GARRISON-1): ported from RW 0x86603B / 0x87B8C5 / 0x87D0E0 (who may enter; the CHUNK_VENDOR / ROCK_VENDOR "
 	"entry as the body's GrabObject, RW 0x8660F0, lane BACKLOG-1), 0x8674C2 / 0x87CFEB / 0x990DEA (enter: a horde and then its members), 0x87BEC8 / 0x87BFA6 (on "
@@ -210,6 +153,12 @@ GarrisonContain::~GarrisonContain() = default;
 
 void GarrisonContain::registerClasses(ModuleFactory &modules)
 {
+	modules.bindTypedData<SlaughterHordeContainBehaviorData>("SlaughterHordeContain", MODULETYPE_BEHAVIOR);
+	modules.bindModuleProc("SlaughterHordeContain", MODULETYPE_BEHAVIOR, [](Thing *thing, const ModuleData *data, const ModuleFactory::ModuleTemplate &) -> std::unique_ptr<Module> {
+		const auto *typed = dynamic_cast<const SlaughterHordeContainBehaviorData *>(data);
+		if (!typed) throw std::logic_error("SlaughterHordeContain: module data is not typed");
+		return std::make_unique<SlaughterHordeContain>(thing, typed);
+	});
 	modules.bindTypedData<CitadelSlaughterHordeContainBehaviorData>("CitadelSlaughterHordeContain", MODULETYPE_BEHAVIOR);
 	modules.bindModuleProc("CitadelSlaughterHordeContain", MODULETYPE_BEHAVIOR, [](Thing *thing, const ModuleData *data, const ModuleFactory::ModuleTemplate &) -> std::unique_ptr<Module> {
 		const auto *typed = dynamic_cast<const CitadelSlaughterHordeContainBehaviorData *>(data);
@@ -376,7 +325,8 @@ bool GarrisonContain::isValidContainerFor(const Object &obj, bool checkCapacity,
 			getEntryOffset(to);
 			Coord3D from = *obj.getPosition();
 			Pathfinder &pf = ai->world().pathfinder();
-			if (!pf.quickDoesPathExist(ai->adapter(), &from, &to, nullptr) && !quickPathToContainer(pf, ai->locomotorInfo(), from, *getObject(), &ai->adapter()))
+			if (!pf.quickDoesPathExist(ai->adapter(), &from, &to, nullptr) &&
+				!pf.pathToObject(ai->adapter(), ai->locomotorInfo(), from, ai->world().adapterFor(*getObject())))
 			{
 				return false;
 			}
@@ -495,7 +445,42 @@ void GarrisonContain::onContaining(Object *obj, bool wasSelected)
 		obj->setDrawableHidden(true); // RW 0x87BF38
 	}
 	recalcApparentControllingPlayer(); // RW 0x87BF41: slot 0x50
-	// RW 0x87BF44 .. 0x87BF9F: the rider's DISABLED type 0x14 (none in the port's 11 types) is cleared on it and its members: no type 0x14 exists (S-148)
+	// lane GARRISONWEAPON-1, RW 0x87BF44 .. 0x87BF9D: a rider whose template has a CONTAINED weapon set (RW 0x691014(20)) takes the weapon set flag CONTAINED
+	// (RW 0x691059(20): Object + 0x38C bit 20, the weapon set update, the mapped model condition), then so does every member of its horde that has one
+	if (hasContainedWeaponSet(*obj))
+	{
+		obj->setWeaponSetFlag(kWeaponSetContained, true);
+		setContainedOnHordeMembers(*obj);
+	}
+}
+
+// RW 0x691014(20): the object's template has a weapon set for WeaponSetType CONTAINED
+bool GarrisonContain::hasContainedWeaponSet(const Object &obj)
+{
+	const ObjectWeapons *w = obj.getWeapons();
+	return w && w->hasWeaponSetFor(kWeaponSetContained);
+}
+
+// RW 0x87BF5D .. 0x87BF9D / 0x87C225 .. 0x87C267: the rider's horde interface (RW 0x68C866: Object + 0x258 slot 0x7C), its member list (horde slot 0x108)
+// in order; each member with a CONTAINED weapon set takes the flag (RW 0x691059(20)). Both the entry and the exit SET it on the members (retail's own
+// bytes); a member's own exit through onRemoving clears its flag
+void GarrisonContain::setContainedOnHordeMembers(Object &rider)
+{
+	ContainModuleInterface *contain = rider.getContain();
+	if (!contain || !contain->getHordeContainInterface())
+	{
+		return;
+	}
+	if (const ContainModuleInterface::ContainedItemsList *members = contain->getContainedItemsList())
+	{
+		for (Object *m : *members)
+		{
+			if (m && hasContainedWeaponSet(*m))
+			{
+				m->setWeaponSetFlag(kWeaponSetContained, true);
+			}
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -576,16 +561,25 @@ void GarrisonContain::onRemoving(Object *obj)
 	// RW 0x87C094 .. 0x87C0A8 (lane OCCLUDE-1): the rider's safe occlusion frame (+ 0x444) = the frame + its template's OcclusionDelay (presentation only)
 	obj->setSafeOcclusionFrame(obj->logic().getFrame() + Object::occlusionDelayOf(*obj->getTemplate(), obj->logic()));
 	recalcApparentControllingPlayer(); // RW 0x87C06B: slot 0x50
-	// RW 0x87C073: the killing branch (KillPassengersOnDeath with the dying byte and no health left): the rider is flung and killed, an ENCLOSED one destroyed
-	if (m_killingRiders && openData().m_killPassengersOnDeath && container->getBodyModule() && !(container->getBodyModule()->getHealth() > 0.0f))
+	// RW 0x87C0B6 calls RW 0x86588C and enters the killing branch only when it answers true (the kill-on-death byte AND KillPassengersOnDeath), together with
+	// a body at 0 or below health (RW 0x87C0CE .. 0x87C0D7): there the rider is flung and killed, an ENCLOSED one destroyed (RW 0x87C0DD .. 0x87C209).
+	// The sale clears the byte first (RW 0x865623), so a sold garrison's riders leave the dead structure alive (S-1980 / S-1100: the fling itself is not ported)
+	if (getKillPassengersOnDeath() && container->getBodyModule() && !(container->getBodyModule()->getHealth() > 0.0f))
 	{
 		++m_openStats.ridersDestroyedOnDeath;
-		container->logic().reportError("GarrisonContain of " + container->getTemplate()->getName() + ": the KillPassengersOnDeath branch of RW 0x87BFA6 is not ported (S-1100)");
+		container->logic().reportError("GarrisonContain of " + container->getTemplate()->getName() + ": the KillPassengersOnDeath branch of RW 0x87C0DD is not ported (S-1100)");
+	}
+	// lane GARRISONWEAPON-1, RW 0x87C20E .. 0x87C267 (both branches end here, RW 0x87C0BD / 0x87C202): a rider with a CONTAINED weapon set loses the flag
+	// (RW 0x691106(20)), then its horde's members with one take it (RW 0x691059(20), as on the entry)
+	if (hasContainedWeaponSet(*obj))
+	{
+		obj->setWeaponSetFlag(kWeaponSetContained, false);
+		setContainedOnHordeMembers(*obj);
 	}
 }
 
 
-// RW 0x87C6CE GarrisonContain::recalcApparentControllingPlayer (BFME2 0x00479432, GarrisonContainRecalcApparentControllingPlayer.cpp, tier B same shape),
+// RW 0x87C6CE GarrisonContain::recalcApparentControllingPlayer (BFME2 0x00479432, GarrisonContain.cpp, tier B same shape),
 // the ported part. Lane GARRISON-4 (the owner's 2026-10-22 report: a neutral stone tower's exit button stayed greyed after his units went in):
 // RW 0x87C6D7 .. 0x87C71C: the original team's id (contain + 0xDC) is taken from the object's team (+ 0x31C, the team's id + 0x34) when it is 0 or
 // TeamFactory::findTeamByID (RW 0x7A1EEE) no longer finds it, and cleared when the object has no team. With riders, the first one in the list (RW 0x865598)
@@ -595,6 +589,18 @@ void GarrisonContain::onRemoving(Object *obj)
 // not-stealthed garrison: the logic sets it whatever the viewer, S-1100) and the points are loaded once (RW 0x87C895).
 // Not ported: the hidden byte + 0x9BD's set (RW 0x87C75B .. 0x87C797: the first rider neither RW 0x693BF2 nor status 0x11 and every rider stealthed,
 // slot 0x124; the port only clears it), the indicator colour of the apparent controller (RW 0x87C881 .. 0x87C8B4, client side)
+Team *GarrisonContain::originalTeam() const
+{
+	if (m_originalTeam == 0)
+		return nullptr; // RW 0x87B6A4
+	return getObject()->logic().players().teams().findTeamByID(m_originalTeam); // RW 0x87B6AC
+}
+
+void GarrisonContain::setOriginalTeam(const Team *team)
+{
+	m_originalTeam = team ? team->getID() : 0; // RW 0x87B682 .. 0x87B691
+}
+
 void GarrisonContain::recalcApparentControllingPlayer()
 {
 	Object *container = getObject();
@@ -1180,8 +1186,16 @@ void GarrisonContain::containReactToTransformChange()
 // ---------------------------------------------------------------------------------------------------------------------------------
 
 // RW 0x991027 (the horde garrison's slot 0x80): every rider: a horde gets slot 0x84 (its AI command 0x3E), another rider with an AI gets aiExit (command 0x1A)
+// RW 0x867D6A (a plain GarrisonContain's slot 0x80, contain table RW 0xC5C698 + 0x80): every rider with an AI gets aiExit, no class checks (the same body as
+// OpenContain::orderAllPassengersToExit; only TunnelContain (RW 0xC5DCE0) and HordeGarrisonContain (RW 0xC5C9F0) point slot 0x80 at RW 0x87CE8F -> RW 0x991027).
+// lane PORT-329: branch by the contain's class on the module data pointer (m_horde, set for the HordeGarrisonContain family only)
 void GarrisonContain::orderAllPassengersToExit(int source)
 {
+	if (!m_horde)
+	{
+		OpenContain::orderAllPassengersToExit(source); // RW 0x867D6A
+		return;
+	}
 	const ContainedItemsList &list = *getContainedItemsList(); // RW 0x991027 reads contain slot 0x118 (a tunnel answers its network's list)
 	const std::vector<Object *> riders(list.begin(), list.end());
 	for (Object *r : riders)
@@ -1437,14 +1451,217 @@ void GarrisonContain::xfer(Xfer &x)
 	}
 }
 
+// RW 0x8835AB: the shared base of the two slaughter containers.
+SlaughterHordeContain::SlaughterHordeContain(Thing *thing, const SlaughterHordeContainBehaviorData *data)
+	: GarrisonContain(thing, data, data->horde.m_garrison, data->m_dieMux, &data->horde), m_slaughter(data)
+{
+}
+
+bool SlaughterHordeContain::isValidContainerFor(const Object &obj, bool checkCapacity, bool checkPath) const
+{
+	// RW 0x8838C3..0x883932: CanAlwaysEnter bypasses the ordinary capacity,
+	// passenger and path tests. The required status belongs to the CONTAINER.
+	bool anyRequired = false, overlap = false;
+	for (size_t i = 0; i < m_slaughter->statusRequired.size(); ++i)
+	{
+		anyRequired |= m_slaughter->statusRequired[i] != 0;
+		overlap |= (m_slaughter->statusRequired[i] & getObject()->getStatusBits()[i]) != 0;
+	}
+	if (m_slaughter->canAlwaysEnter.flag && (!anyRequired || overlap) &&
+		ObjectFilterMatch::allows(getObject()->logic(), m_slaughter->canAlwaysEnter, obj, getObject()->getControllingPlayer()))
+		return true;
+	return GarrisonContain::isValidContainerFor(obj, checkCapacity, checkPath);
+}
+
+void SlaughterHordeContain::payFor(Object &obj, Player &player)
+{
+	GameLogic &logic = getObject()->logic();
+	Economy &econ = logic.economy();
+	// RW 0x883B95 -> 0x68DDF1: BountyValue, NOT BuildCost or BuildCostPaid.
+	int value = (int)Economy::templateInt(*obj.getTemplate(), "BountyValue");
+	if (obj.isKindOfName("HERO")) // RW 0x68DE33..0x68DE49 (inside 0x68DDF1): a hero's bounty scaled by rank over its last level's rank
+	{
+		const ExperienceTracker *tracker = obj.getExperienceTracker();
+		if (tracker && TheExperienceLevelSystem)
+			if (const ExperienceLevelTemplate *last = TheExperienceLevelSystem->lastLevel(tracker->levelTargetName(), tracker->levelsForMultiplayer()))
+			{
+				const double fraction = NumericState::pc24DivW((double)tracker->getRank(), (double)last->m_rank);
+				value = (int)NumericState::ftol2Low32(NumericState::pc24AddW(NumericState::pc24MulW(fraction, (double)value), (double)value));
+			}
+	}
+	if (value <= 0 || !(m_slaughter->cashBackPercent > 0.0f))
+		return; // RW 0x883BA7 / 0x883BC2; zero cost or nonpositive/unordered percentage
+	const auto ceilInt = [](double v) {
+		return NumericState::fistp32((double)NumericState::fstpDword(NumericState::ceilD(v)));
+	};
+	// RW 0x883BC8..0x883BF4: PC24 product -> ceil -> float -> int -> SSE float.
+	float amount = SimMath::sseFromInt32(ceilInt(NumericState::pc24MulW((double)value, (double)m_slaughter->cashBackPercent)));
+	if (econ.isMultiplayerGame()) // RW 0x883C02..0x883C32
+		amount = NumericState::fstpDword(NumericState::pc24MulW((double)econ.multiPlayMoneyMult(econ.livePlayableCount(false)), (double)amount));
+	// RW 0x883C44..0x883C92: PRODUCTION of the container; slaughter=true
+	// cost modifier also tests the CONTAINER template, not the victim template.
+	amount = SimMath::mulf32(amount, econ.productionMoneyProduct(*getObject())); // lane MODS-3: RW 0x883C4E is an Edain Unchained production-split hook
+	const float costChange = player.getProductionCostChangeBasedOnKindOf(*getObject()->getTemplate(), true);
+	const int scaled = player.applyHandicapMoney(ceilInt(NumericState::pc24MulW((double)costChange, (double)amount)));
+	amount = SimMath::sseFromInt32(scaled);
+	player.depositMoney(NumericState::ftol2Low32((double)amount), true); // RW 0x883CB7, the entering object's player
+	econ.noteIncome(obj, player, ceilInt((double)amount)); // RW 0x883CDB..0x883DB1; presentation uses the existing income channel
+	if (ExperienceTracker *tracker = getObject()->getExperienceTracker(); tracker && tracker->isAcceptingExperiencePoints())
+		tracker->addExperiencePoints(SimMath::sseFromInt32(ceilInt((double)amount)), true, true, true, false); // RW 0x883DB7..0x883DFA
+}
+
+bool SlaughterHordeContain::addToContain(Object *obj)
+{
+	// RW 0x8836D9: only an existing container suppresses an entry here.
+	// Admission belongs to the command/AI caller (slot +0x98); this wrapper
+	// must not recheck capacity or filters after that caller admitted a unit.
+	if (!obj || obj->getContainedBy())
+		return false;
+	if (hordeOf(*obj))
+	{
+		recordTransferLosses(*obj); // RW 0x8837E6: slot +0x74
+		return GarrisonContain::addToContain(obj); // no payment for the parent
+	}
+	addHordeMember(*obj); // RW 0x88372F: shared main slot +0x78
+	return true;
+}
+
+void SlaughterHordeContain::addHordeMember(Object &obj)
+{
+	Player *player = obj.getControllingPlayer();
+	if (!player)
+		return; // RW 0x883B75
+	GameLogic &logic = obj.logic();
+	const bool consume = shouldSlaughter(obj); // RW 0x883B84, citadel override 0x883A29
+	if (consume)
+		payFor(obj, *player);
+	if (consume)
+		obj.setDrawableHidden(true); // RW 0x883E19..0x883E23
+
+	// The zero-percent capture tail also changes the container's team/upgrades.
+	// RW 0x883E2B..0x883EB7 (the percentage is compared for equality with zero).
+	if (m_slaughter->cashBackPercent == 0.0f)
+	{
+		recordTransferLosses(obj); // RW 0x883E4B, before changing the team's owner
+		Object &container = *getObject();
+		bool changed = false;
+		// RW 0x883E50..0x883E80: the CONTAIN's stored original team (RW 0x87B69A) is compared with the entrant's team and,
+		// when they differ, the container's upgrades are reset (RW 0x68E083) and the original team is set (slot + 0x54 =
+		// RW 0x87B682). The container's own team follows through recalcApparentControllingPlayer (RW 0x87C7D8) when it empties.
+		if (originalTeam() != obj.getTeam())
+		{
+			container.resetUpgrades();
+			setOriginalTeam(obj.getTeam());
+			changed = true;
+		}
+		const UpgradeMaskType before = container.getUpgradeMask();
+		container.friend_orUpgradeMask(obj.getUpgradeMask());
+		if (changed || !(container.getUpgradeMask() == before))
+			container.updateUpgradeModules();
+	}
+
+	if (obj.testStatus((unsigned)CombatNames::statuses().hordeMember))
+	{
+		GarrisonContain::addToContain(&obj); // RW 0x883EC9..0x883ECC: rejoin, not kill each member
+		if (consume)
+			player->getScoreKeeper().addObjectLost(logic, obj); // RW 0x883EE5
+	}
+	else if (consume)
+	{
+		LuaEventArgs args;
+		args.arg[0] = LuaEventArg::makeObject((int)getObject()->getID());
+		logic.dispatchScriptEvent(LUAEVENT_OnSlaughtered, obj, args); // RW 0x883F2A: exactly one event, container as arg 0
+		obj.kill(DAMAGE_UNRESISTABLE, DEATH_SLAUGHTERED); // RW 0x883F35: no killer credit
+		logic.destroyObject(&obj); // RW 0x883F41
+		player->getScoreKeeper().addObjectLost(logic, obj); // RW 0x883F50
+	}
+	else
+	{
+		GarrisonContain::addToContain(&obj);
+		onNonSlaughtered(obj); // RW 0x883F73: citadel ring callback, no payout
+	}
+
+	if (m_slaughter->cashBackPercent == 0.0f) // RW 0x883F79..0x883FBE
+	{
+		if (auto *ai = getObject()->getAIUpdateInterface())
+			ai->aiIdle(CMD_FROM_AI);
+		if (Object *builder = logic.findObjectByID(getObject()->getBuilderID()); builder && builder != getObject())
+		{
+			builder->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
+			getObject()->setBuilder(nullptr);
+		}
+	}
+
+	// RW 0x883FC3..0x88403F: finish only on an actual entry, never in update.
+	Object *parent = obj.getContainedBy();
+	if (parent && parent != getObject())
+		if (auto *horde = hordeOf(*parent); horde && horde->allMembersEntered())
+		{
+			if (m_slaughter->cashBackPercent == 0.0f)
+			{
+				m_transferredCount = parent->getContain()->getContainCount(); // RW 0x883FF0
+				m_transferredTemplate = obj.getTemplate()->getName(); // RW 0x884009
+			}
+			if (consume)
+			{
+				player->getScoreKeeper().addObjectLost(logic, *parent);
+				logic.destroyObject(parent);
+			}
+			else
+				onNonSlaughtered(*parent);
+		}
+	// The other branches use GarrisonContain's wrapper, which already does
+	// this redeploy. A consumed ordinary object never calls that wrapper.
+	if (consume && !obj.testStatus((unsigned)CombatNames::statuses().hordeMember))
+		OpenContain::containReactToTransformChange(); // RW 0x883732..0x883736: dispatch virtual redeploy (+0x48), not Garrison's transform no-op
+}
+
+void SlaughterHordeContain::onRemoving(Object *obj)
+{
+	GarrisonContain::onRemoving(obj);
+	getObject()->setModelConditionState(CombatNames::modelCondition("GARRISONED"), true); // RW 0x883944..0x883956: Object+0x10C, bit 10
+}
+
+void SlaughterHordeContain::recordTransferLosses(Object &obj)
+{
+	// RW 0x88373F..0x8837DA: invoked by the normal add and the zero-percent
+	// capture. Clear even on a same-owner entry or a missing former template.
+	if (!shouldSlaughter(obj) || !m_transferredCount || m_transferredTemplate.empty()) return;
+	GameLogic &logic = getObject()->logic();
+	Player *ours = getObject()->getControllingPlayer();
+	Player *theirs = obj.getControllingPlayer();
+	if (ours != theirs && ours && theirs && logic.things().findTemplate(m_transferredTemplate))
+	{
+		ours->getScoreKeeper().addSlaughterTransferLost(m_transferredTemplate, m_transferredCount);
+		theirs->getScoreKeeper().addSlaughterTransferDestroyed(m_transferredTemplate, *ours, m_transferredCount);
+	}
+	m_transferredCount = 0;
+	m_transferredTemplate.clear();
+}
+
+void SlaughterHordeContain::crc(StateHasher &h) const
+{
+	GarrisonContain::crc(h);
+	h.addU32(m_transferredCount);
+	h.addString(m_transferredTemplate);
+}
+
+void SlaughterHordeContain::xfer(Xfer &x)
+{
+	SnapshotXfer::version(x, 1, 1);
+	GarrisonContain::xfer(x);
+	x.xferUnsignedInt(&m_transferredCount);
+	x.xferAsciiString(&m_transferredTemplate); // RW 0x883525..0x88353E
+}
+
 const char *CitadelSlaughterHordeContain::stopLine()
 {
-	return "[S-6010] CitadelSlaughterHordeContain: ring delivery uses the BFME2 donor entry/upgrade/exit path with RotWK's INI fields; ordinary troop slaughter and CanAlwaysEnter "
-		   "are not ported; RotWK binary equivalence is not established";
+	return "[S-6010] CitadelSlaughterHordeContain: ordinary entry, slaughter, cashback and CanAlwaysEnter follow the shared RotWK SlaughterHordeContain path (RW 0x883B4A); "
+		   "ring delivery is retained; the inherited contain presentation stops (S-1100) and the cash text's random offset, colour and scale (S-283) remain";
 }
 
 CitadelSlaughterHordeContain::CitadelSlaughterHordeContain(Thing *thing, const CitadelSlaughterHordeContainBehaviorData *data)
-	: GarrisonContain(thing, data, data->horde.m_garrison, data->m_dieMux, &data->horde), m_citadel(data)
+	: SlaughterHordeContain(thing, data), m_citadel(data)
 {
 	getObject()->logic().noteStop(stopLine());
 }
@@ -1458,8 +1675,10 @@ bool CitadelSlaughterHordeContain::hasRingStatus(const Object &obj) const
 	return false;
 }
 
-bool CitadelSlaughterHordeContain::isValidContainerFor(const Object &obj, bool, bool checkPath) const
+bool CitadelSlaughterHordeContain::isValidContainerFor(const Object &obj, bool checkCapacity, bool checkPath) const
 {
+	if (SlaughterHordeContain::isValidContainerFor(obj, checkCapacity, checkPath))
+		return true; // RW 0x88399E..0x8839A5: inherited entry before the special ring branch
 	if (obj.getControllingPlayer() != getObject()->getControllingPlayer())
 		return false;
 	bool ring = hasRingStatus(obj);
@@ -1476,32 +1695,20 @@ bool CitadelSlaughterHordeContain::isValidContainerFor(const Object &obj, bool, 
 			const Coord3D from = *obj.getPosition();
 			Pathfinder &pf = ai->world().pathfinder();
 			// RotWK's citadel test RW 0x88397F asks RW 0x6F5BB0 (RW 0x8839FF) with no set (the AI's), then RW 0x6F5F65 (lane QPATH-1)
-			if (!pf.quickDoesPathExist(ai->adapter(), &from, &entry, nullptr) && !quickPathToContainer(pf, ai->locomotorInfo(), from, *getObject(), &ai->adapter()))
+			if (!pf.quickDoesPathExist(ai->adapter(), &from, &entry, nullptr) &&
+				!pf.pathToObject(ai->adapter(), ai->locomotorInfo(), from, ai->world().adapterFor(*getObject())))
 				return false;
 		}
 	return true;
 }
 
-bool CitadelSlaughterHordeContain::addToContain(Object *obj)
+bool CitadelSlaughterHordeContain::shouldSlaughter(const Object &obj) const
 {
-	if (!obj || !isValidContainerFor(*obj, true, false))
-		return false;
-	if (!GarrisonContain::addToContain(obj))
-		return false;
-	if (hordeOf(*obj))
-		return true; // the horde enters first; its members must actually reach the entry
-	Object *parent = obj->getContainedBy();
-	if (parent && parent != getObject())
-	{
-		// BFME2 SlaughterHordeContain::AddHordeMember: a HORDE_MEMBER rejoins;
-		// only the final member invokes the citadel callback on its parent.
-		// RotWK checks the delivery only here, when an object enters (RW 0x883FC3..0x88403F in RW 0x883B4A: the horde's slot 0xF4, no member
-		// on the way); nothing else calls the callback RW 0x8840FC, so a last approaching member that dies leaves the delivery undone, as in retail.
-		if (auto *horde = hordeOf(*parent); horde && horde->allMembersEntered())
-			deliverRing(*parent);
-	}
-	else
-		deliverRing(*obj);
+	// RW 0x883A29..0x883A80: no payment for the ring carrier or its members.
+	if (hasRingStatus(obj)) return false;
+	if (obj.testStatus((unsigned)CombatNames::statuses().hordeMember))
+		if (const Object *producer = obj.logic().findObjectByID(obj.getProducerID()))
+			return !hasRingStatus(*producer);
 	return true;
 }
 
@@ -1552,13 +1759,16 @@ UpdateSleepTime CitadelSlaughterHordeContain::update()
 
 void CitadelSlaughterHordeContain::crc(StateHasher &h) const
 {
-	GarrisonContain::crc(h);
+	SlaughterHordeContain::crc(h);
 	h.addU32(m_ringExit);
 }
 
 void CitadelSlaughterHordeContain::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
-	GarrisonContain::xfer(x);
+	XferVersion version{1, 2};
+	x.xferVersion(version);
+	if (version.current < 1 || version.current > 2) throw XferException("CitadelSlaughterHordeContain: unsupported version");
+	if (version.current == 1) GarrisonContain::xfer(x); // old ring-only snapshot, no shared transfer state
+	else SlaughterHordeContain::xfer(x);
 	x.xferObjectID(&m_ringExit);
 }

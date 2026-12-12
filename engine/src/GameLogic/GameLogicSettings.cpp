@@ -15,6 +15,7 @@
 #include "GameLogic/ObjectFilter.h"
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/Weapon.h" // PORT-114: the GameData WeaponBonus row builds the global WeaponBonusSet (RW 0x6CB559)
 
 #include "Common/ArchiveFileSystem.h"
 #include "Common/AsciiString.h"
@@ -65,8 +66,13 @@ enum Seen : unsigned
 struct BlockState
 {
 	GameLogicSettings values;
+	// lane PORT-39: the entry an `SideInfo` block is parsed into before the settings take it (see parseSideInfoBlock)
+	GameLogicSettings::AISideInfo sideInfoScratch;
 	unsigned seen = 0;
 	unsigned blocks = 0; ///< bit 0 GameData, 1 AIData, 2 MultiplayerSettings: which blocks were read
+	bool minDistFromEdgeOfMapForBuildSeen = false; // PORT-12: the seen mask already uses all 32 bits
+	bool maxCastleRadiusSeen = false;              // lane BUILDCLEAR-1
+	bool weaponBonusSeen = false;                  // PORT-114: the same reason
 	std::set<std::string> unapplied; ///< "Block.Field" of the fields no row of this lane reads
 };
 
@@ -83,6 +89,38 @@ void parseNoting(INI *ini, void *instance, void *store, const void *userData)
 {
 	Proc(ini, instance, store, nullptr);
 	static_cast<BlockState *>(instance)->seen |= (unsigned)(std::uintptr_t)userData;
+}
+
+// RotWK's GameData row RW 0xC002B0 calls the real parser RW 0x42ED00 and writes GlobalData +0xA68.
+void parseMinDistFromEdgeOfMapForBuild(INI *ini, void *instance, void *store, const void *)
+{
+	INI::parseReal(ini, instance, store, nullptr);
+	static_cast<BlockState *>(instance)->minDistFromEdgeOfMapForBuildSeen = true;
+}
+
+// lane BUILDCLEAR-1: GameData MaxCastleRadius, row RW 0xC011C0 (parseReal RW 0x42ED00, GlobalData + 0x1220; BuildAssistant::isLocationClearOfObjects reads it at
+// RW 0x796DC3 / 0x796DFB). BFME2 1.06 and RotWK 2.01 both ship `MaxCastleRadius = 130` in data/ini/gamedata.ini.
+void parseMaxCastleRadius(INI *ini, void *instance, void *store, const void *)
+{
+	INI::parseReal(ini, instance, store, nullptr);
+	static_cast<BlockState *>(instance)->maxCastleRadiusSeen = true;
+}
+
+// PORT-114 (issue fork issue 298): the GameData row WeaponBonus (RW 0xC004D0, parser RW 0x6CB559 = WeaponBonusSet::parseWeaponBonusSetPtr, GlobalData +0xAD0).
+// RotWK's parser dereferences the pointer the GlobalData constructor already made (BFME2 ctor 0x002369CB stores the object built by 0x00235A21, every
+// entry 1.0) and parses one `<CONDITION> <FIELD> <percent>` entry into it (RW 0x6CA45B). The port's settings have no constructor to hang that allocation
+// on, so the set is made on the first line exactly as WeaponTemplate::parseWeaponBonus does it (RW 0x6CB5AB, the same class): with no line the pointer
+// stays null, which RW's only reader treats as "no global bonus" (it tests the pointer at RW 0x6CA7CF and skips the add), and an empty set would add
+// value - 1.0 = 0.0 to every field anyway (RW 0x6CA434), so the two forms answer alike.
+void parseWeaponBonus(INI *ini, void *instance, void *store, const void *)
+{
+	auto *slot = static_cast<std::shared_ptr<WeaponBonusSet> *>(store);
+	if (!*slot)
+	{
+		*slot = std::make_shared<WeaponBonusSet>();
+	}
+	(*slot)->parseWeaponBonusSet(ini);
+	static_cast<BlockState *>(instance)->weaponBonusSeen = true;
 }
 
 // the line without its ; or // comment
@@ -142,9 +180,9 @@ bool firstTokenIsEnd(const std::string &line)
 // the indentation means nothing (lane MODCOMPAT-1: Ennorath writes `SkirmishBuildList Rohan` at column 0 with deeper Ends, which the old
 // indentation rule read past the AIData block's own End). So the skip counts them: a line whose first token opens one of those sub blocks goes a
 // level deeper, an End goes a level up, and the block ends at the End of its own level.
-void noteUnapplied(INI *ini, void *instance, void *, const void *userData)
+// The skip itself, shared by the catch-all row and by the SideInfo block's own leftover rows (a `Row = value` line is consumed and never opens a level).
+void skipNestedBlock(INI *ini, const void *userData)
 {
-	static_cast<BlockState *>(instance)->unapplied.insert(std::string(ini->getCurBlockStart()) + "." + static_cast<const char *>(userData));
 	const std::string header = ini->currentLineText();
 	if (withoutComment(header).find('=') != std::string::npos)
 	{
@@ -173,6 +211,12 @@ void noteUnapplied(INI *ini, void *instance, void *, const void *userData)
 			++depth;
 		}
 	}
+}
+
+void noteUnapplied(INI *ini, void *instance, void *, const void *userData)
+{
+	static_cast<BlockState *>(instance)->unapplied.insert(std::string(ini->getCurBlockStart()) + "." + static_cast<const char *>(userData));
+	skipNestedBlock(ini, userData);
 }
 
 #define SEEN_DATA(bit) ((const void *)(std::uintptr_t)(bit))
@@ -220,6 +264,69 @@ void parseAttackPriorityBlock(INI *ini, void *instance, void *, const void *)
 	ini->initFromINI(def, kAttackPriorityFields);
 }
 
+// lane PORT-39, RW 0x70011F (the AIData row SideInfo, RW 0xC1CCF0): `SideInfo <side>`. A list entry the name matches is parsed into (the `strcmp` walk of
+// RW 0x4065AA over `[AIData + 0x18] + 0xF4`, each entry's + 0x1BC next: the name is exact), else a new entry (0x1C0 bytes, ctor RW 0x6FFF8C: Easy 0, Normal 1,
+// Hard 2) is pushed at the list head. Then the block's own lines are read against RW 0xC1D7D8 .. 0xC1D7F8: `ResourceGatherersEasy` + 0x8,
+// `ResourceGatherersNormal` + 0xC, `ResourceGatherersHard` + 0x10, all parseInt RW 0x42EC5E.
+// The block's other rows (RW 0xC1D808 BaseDefenseStructure1, RW 0xC1D818 .. 0xC1D858 SkillSet1 .. 5) are consumed and recorded by name, like the AIData
+// catch-all's: retail and retail data may set them, and a block this lane reads must not turn a game's data into a load error. The block itself stays listed
+// as `AIData.SideInfo` in the unapplied fields for the same reason (what it carries beyond the three counts is not applied, S-4194).
+// The block is parsed into BlockState::sideInfoScratch (a copy of the entry, its three ints at a fixed place in the state, the way RW's table addresses its
+// entry's fields) and the entry takes the result: a table row's store is a byte offset from the object the block parser was given, and the entry itself lives
+// in the settings' vector, not in that object.
+int sideInfoScratchOffset()
+{
+	static const int offset = [] {
+		BlockState probe;
+		return (int)((const char *)probe.sideInfoScratch.resourceGatherers - (const char *)&probe);
+	}();
+	return offset;
+}
+
+// The SideInfo block's own leftover rows (BaseDefenseStructure1, SkillSet1 .. 5, a mod's extras): recorded by the block's name too, so the report says
+// where in the file they were, and a nested row (`SkillSet1` with `Science = ..` lines and its own End) is skipped to its End like the catch-all's.
+void noteSideInfoUnapplied(INI *ini, void *instance, void *, const void *userData)
+{
+	static_cast<BlockState *>(instance)->unapplied.insert(std::string(ini->getCurBlockStart()) + ".SideInfo." + static_cast<const char *>(userData));
+	skipNestedBlock(ini, userData);
+}
+
+void parseSideInfoBlock(INI *ini, void *instance, void *, const void *)
+{
+	BlockState *state = static_cast<BlockState *>(instance);
+	state->unapplied.insert(std::string(ini->getCurBlockStart()) + ".SideInfo");
+	std::vector<GameLogicSettings::AISideInfo> &list = state->values.sideInfos;
+	const std::string name = ini->getNextToken();
+	GameLogicSettings::AISideInfo *info = nullptr;
+	for (GameLogicSettings::AISideInfo &i : list)
+	{
+		if (i.side == name)
+		{
+			info = &i;
+			break;
+		}
+	}
+	if (!info)
+	{
+		list.insert(list.begin(), GameLogicSettings::AISideInfo());
+		info = &list.front();
+		info->side = name;
+	}
+	// a re-parsed block keeps the rows the earlier one set (RW parses into the entry it found)
+	state->sideInfoScratch = *info;
+	const int base = sideInfoScratchOffset();
+	FieldParse rows[] = {
+		{ "ResourceGatherersEasy", INI::parseInt, nullptr, base },                          // row RW 0xC1D7D8, entry + 0x8
+		{ "ResourceGatherersNormal", INI::parseInt, nullptr, base + (int)sizeof(int) },      // row RW 0xC1D7E8, entry + 0xC
+		{ "ResourceGatherersHard", INI::parseInt, nullptr, base + (int)(2 * sizeof(int)) },  // row RW 0xC1D7F8, entry + 0x10
+		{ nullptr, noteSideInfoUnapplied, nullptr, 0 }
+	};
+	ini->initFromINI(state, rows);
+	info->resourceGatherers[0] = state->sideInfoScratch.resourceGatherers[0];
+	info->resourceGatherers[1] = state->sideInfoScratch.resourceGatherers[1];
+	info->resourceGatherers[2] = state->sideInfoScratch.resourceGatherers[2];
+}
+
 const FieldParse kGameDataFields[] = {
 	{ "TimeAfterDamageUntilRepairAllowed", parseNoting<INI::parseUnsignedInt>, SEEN_DATA(SEEN_REPAIR_DELAY), (int)offsetof(BlockState, values.timeAfterDamageUntilRepairAllowed) },
 	{ "ForceModelsToFollowTimeOfDay", parseNoting<INI::parseBool>, SEEN_DATA(SEEN_TOD), (int)offsetof(BlockState, values.forceModelsToFollowTimeOfDay) },
@@ -227,10 +334,15 @@ const FieldParse kGameDataFields[] = {
 	{ "UnitDamagedThreshold", parseNoting<INI::parseReal>, SEEN_DATA(SEEN_DAMAGED), (int)offsetof(BlockState, values.unitDamagedThreshold) },
 	{ "UnitReallyDamagedThreshold", parseNoting<INI::parseReal>, SEEN_DATA(SEEN_REALLY), (int)offsetof(BlockState, values.unitReallyDamagedThreshold) },
 	{ "DefaultStartingCash", parseNoting<INI::parseUnsignedInt>, SEEN_DATA(SEEN_CASH), (int)offsetof(BlockState, values.defaultStartingCash) },
-	// lane BUILD-1: the building placement rules (BuildAssistant: AllowedHeightVariationForBuilding, SupplyBuildBorder, MaxLineBuildObjects)
+	// lane BUILD-1 / PORT-12: the building placement rules. RW 0xC002C0 (parseReal RW 0x42ED00) writes SupplyBuildBorder to GlobalData +0xA6C;
+	// MinDistFromEdgeOfMapForBuild is row RW 0xC002B0 (parseReal RW 0x42ED00), GlobalData +0xA68; BuildAssistant reads it at RW 0x794BF2.
+	// The row is not an edition difference: clean BFME2 1.06 carries it at BFME2 0x00BE924C (its name pointer at 0x00BE9250, the same +4 slot), and its
+	// data/ini/gamedata.ini (ini.big) reads MinDistFromEdgeOfMapForBuild = 30.0 as RotWK 2.01 does (_patch201ini.big).
 	{ "AllowedHeightVariationForBuilding", parseNoting<INI::parseReal>, SEEN_DATA(SEEN_HEIGHTVAR), (int)offsetof(BlockState, values.allowedHeightVariationForBuilding) },
 	{ "SupplyBuildBorder", parseNoting<INI::parseReal>, SEEN_DATA(SEEN_SUPPLYBORDER), (int)offsetof(BlockState, values.supplyBuildBorder) },
+	{ "MinDistFromEdgeOfMapForBuild", parseMinDistFromEdgeOfMapForBuild, nullptr, (int)offsetof(BlockState, values.minDistFromEdgeOfMapForBuild) },
 	{ "MaxLineBuildObjects", parseNoting<INI::parseInt>, SEEN_DATA(SEEN_LINEBUILD), (int)offsetof(BlockState, values.maxLineBuildObjects) },
+	{ "MaxCastleRadius", parseMaxCastleRadius, nullptr, (int)offsetof(BlockState, values.maxCastleRadius) },
 	// lane BUILD-3: BuilderMoveFromNewStructureDistance (row RW 0xC010D0, parseReal, GlobalData + 0x11E4): the walk of a porter out of the structure it built (RW 0x88D6AE)
 	{ "BuilderMoveFromNewStructureDistance", parseNoting<INI::parseReal>, SEEN_DATA(SEEN_BUILDERMOVE), (int)offsetof(BlockState, values.builderMoveFromNewStructureDistance) },
 	// lane PORTERFOG-1: BuilderFadeOutTime / BuilderFadeInTime (BFME2 decomp GlobalData.cpp:1199-1200: parseDurationUnsignedInt, GlobalData + 0x11DC / + 0x11E0): the porter's
@@ -298,6 +410,9 @@ const FieldParse kGameDataFields[] = {
 	{ "UseBehindBuildingMarker", parseNoting<INI::parseBool>, 0, (int)offsetof(BlockState, values.useBehindBuildingMarker) },
 	{ "DefaultOcclusionDelay", parseNoting<INI::parseDurationUnsignedInt>, 0, (int)offsetof(BlockState, values.defaultOcclusionDelay) },
 	{ "OccludedColorLuminanceScale", parseNoting<INI::parseReal>, 0, (int)offsetof(BlockState, values.occludedColorLuminanceScale) },
+	// PORT-114 (issue fork issue 298): GameData WeaponBonus, row RW 0xC004D0 (parser RW 0x6CB559, GlobalData +0xAD0), the global weapon bonus set the object's
+	// computeBonus adds (RW 0x6CA7AC -> 0x6CA7CF load, 0x6CA4B5 / 0x6CA434 add)
+	{ "WeaponBonus", parseWeaponBonus, nullptr, (int)offsetof(BlockState, values.globalWeaponBonusSet) },
 	{ nullptr, noteUnapplied, nullptr, 0 }
 };
 const FieldParse kAIDataFields[] = {
@@ -320,6 +435,9 @@ const FieldParse kAIDataFields[] = {
 	{ "FormationEnemyDistance", parseNoting<INI::parseReal>, 0, (int)offsetof(BlockState, values.formationEnemyDistance) },
 	{ "NarrowPassageScale", parseNoting<INI::parseReal>, 0, (int)offsetof(BlockState, values.narrowPassageScale) },
 	{ "WaitForOthers", parseNoting<INI::parseBool>, 0, (int)offsetof(BlockState, values.waitForOthers) },
+	// lane PORT-13: AttackMoveUsesFormations (row RW 0xC1CE50, parseBool RW 0x42E558, AIData + 0xBA): the formation gate of the group's attack-move
+	// (AIGroup::groupAttackMoveToPosition, RW 0x774E6B)
+	{ "AttackMoveUsesFormations", parseNoting<INI::parseBool>, 0, (int)offsetof(BlockState, values.attackMoveUsesFormations) },
 	{ "UseFormations", parseNoting<INI::parseBool>, 0, (int)offsetof(BlockState, values.useFormations) },
 	// lane STEALTHFLY1: MinFlightHeight (row RW 0xC1CE60 parseReal RW 0x42ED00, AIData + 0xB0): the aerial path's ground floor (RW 0x777ED7)
 	{ "MinFlightHeight", parseNoting<INI::parseReal>, 0, (int)offsetof(BlockState, values.minFlightHeight) },
@@ -332,9 +450,14 @@ const FieldParse kAIDataFields[] = {
 	{ "AttackIgnoreInsignificantBuildings", parseNoting<INI::parseBool>, 0, (int)offsetof(BlockState, values.attackIgnoreInsignificantBuildings) },
 	{ "ArtilleryMaxFriendlyFire", parseNoting<INI::parsePercentToReal>, 0, (int)offsetof(BlockState, values.artilleryMaxFriendlyFire) },
 	{ "AttackPriority", parseAttackPriorityBlock, nullptr, 0 },
+	// lane PORT-39: the side info block (row RW 0xC1CCF0, parser RW 0x70011F): before the catch-all, so `AIData.SideInfo` is no longer merely skipped
+	{ "SideInfo", parseSideInfoBlock, nullptr, 0 },
 	// lane AIDATA-1: ChaseFromBehindLimit (row RW 0xC1CEF0, + 0xD0) and SkirmishGroupFudgeDistance (row RW 0xC1CC30, + 0x58), parseReal RW 0x42ED00
 	{ "ChaseFromBehindLimit", parseNoting<INI::parseReal>, 0, (int)offsetof(BlockState, values.chaseFromBehindLimit) },
 	{ "SkirmishGroupFudgeDistance", parseNoting<INI::parseReal>, 0, (int)offsetof(BlockState, values.skirmishGroupFudgeDistance) },
+	// lane PORT-40: MaxRecruitRadius (row RW 0xC1CCD0, parseReal RW 0x42ED00, AIData + 0x5C): the recruit radius of TEAM_RECRUIT_UNITS (RW 0x7C2BFB
+	// -> RW 0x7A491C) and of the AI player's own team building (RW 0x8F8E2C -> RW 0x7A41D4, not ported)
+	{ "MaxRecruitRadius", parseNoting<INI::parseReal>, 0, (int)offsetof(BlockState, values.maxRecruitRadius) },
 	// lane AIDATA-1: the pathfinder's rows (were PathfindConfigLoader's text scan): RW 0xC1CDD0 WadeWaterDepth + 0x98, 0xC1CDE0 DeepWaterDepth + 0x9C,
 	// 0xC1CDB0 MeleeApproachTolerance + 0x90, 0xC1CDC0 MeleeApproachDist + 0x94, 0xC1CF00 CastleSiegeStandBackDistance + 0xD4 (parseReal RW 0x42ED00);
 	// 0xC1CE40 HordesWaitForHordes + 0xB9 (parseBool RW 0x42E558)
@@ -344,6 +467,14 @@ const FieldParse kAIDataFields[] = {
 	{ "MeleeApproachDist", parseNoting<INI::parseReal>, 0, (int)offsetof(BlockState, values.meleeApproachDist) },
 	{ "CastleSiegeStandBackDistance", parseNoting<INI::parseReal>, 0, (int)offsetof(BlockState, values.castleSiegeStandBackDistance) },
 	{ "HordesWaitForHordes", parseNoting<INI::parseBool>, 0, (int)offsetof(BlockState, values.hordesWaitForHordes) },
+	// ForceHordesToLowLOD (row RW 0xC1CE70, parseBool RW 0x42E558, AIData + 0xBB) and low-LOD trees (rows RW 0xC1CF50 UseLowLODTrees + 0xD8,
+	// RW 0xC1CF70..0xC1CF90 LowLodTreeName / NoGrab / NoHarvest + 0xDC..+0xE4 parseAsciiString, RW 0xC1CFA0 LowLodTreeScale + 0xE8 parseReal)
+	{ "ForceHordesToLowLOD", parseNoting<INI::parseBool>, 0, (int)offsetof(BlockState, values.forceHordesToLowLOD) },
+	{ "UseLowLODTrees", parseNoting<INI::parseBool>, 0, (int)offsetof(BlockState, values.useLowLODTrees) },
+	{ "LowLodTreeName", parseNoting<INI::parseAsciiString>, 0, (int)offsetof(BlockState, values.lowLodTreeName) },
+	{ "LowLodTreeNameNoGrab", parseNoting<INI::parseAsciiString>, 0, (int)offsetof(BlockState, values.lowLodTreeNameNoGrab) },
+	{ "LowLodTreeNameNoHarvest", parseNoting<INI::parseAsciiString>, 0, (int)offsetof(BlockState, values.lowLodTreeNameNoHarvest) },
+	{ "LowLodTreeScale", parseNoting<INI::parseReal>, 0, (int)offsetof(BlockState, values.lowLodTreeScale) },
 	{ nullptr, noteUnapplied, nullptr, 0 }
 };
 const FieldParse kMultiplayerFields[] = {
@@ -516,13 +647,21 @@ bool finish(Load &l, unsigned blockBit, const char *blockName, const std::vector
 		return false;
 	}
 	out = l.state().values;
-	if ((l.state().seen & (SEEN_HEIGHTVAR | SEEN_SUPPLYBORDER | SEEN_LINEBUILD)) == (SEEN_HEIGHTVAR | SEEN_SUPPLYBORDER | SEEN_LINEBUILD))
+	// set only, never cleared (review lane PRTRLW, Sol note): GameData fields are additive like retail's INI table, so a later scan that lacks a row (or a
+	// separate AIData / MultiplayerSettings scan into the same settings object) keeps what an earlier GameData scan loaded
+	if ((l.state().seen & (SEEN_HEIGHTVAR | SEEN_SUPPLYBORDER | SEEN_LINEBUILD)) == (SEEN_HEIGHTVAR | SEEN_SUPPLYBORDER | SEEN_LINEBUILD) &&
+		l.state().minDistFromEdgeOfMapForBuildSeen)
 	{
 		out.buildRulesLoaded = true;
+	}
+	if (l.state().maxCastleRadiusSeen)
+	{
+		out.maxCastleRadiusLoaded = true; // lane BUILDCLEAR-1: set only, like the build rules (BFME1's GameData has no such row)
 	}
 	out.builderMoveLoaded = (l.state().seen & SEEN_BUILDERMOVE) != 0; // lane BUILD-3
 	out.builderFadeLoaded = (l.state().seen & (SEEN_BUILDERFADE_OUT | SEEN_BUILDERFADE_IN)) == (SEEN_BUILDERFADE_OUT | SEEN_BUILDERFADE_IN); // lane PORTERFOG-1
 	out.repairDamageDelayLoaded = (l.state().seen & SEEN_REPAIR_DELAY) != 0;
+	out.weaponBonusLoaded = l.state().weaponBonusSeen; // PORT-114
 	out.guardRulesLoaded = (l.state().seen & (SEEN_GUARD_CHASE | SEEN_GUARD_SCAN | SEEN_GUARD_RETURN)) == (SEEN_GUARD_CHASE | SEEN_GUARD_SCAN | SEEN_GUARD_RETURN); // lane PLAY-4
 	out.sellPercentageLoaded = (l.state().seen & SEEN_SELL) != 0; // lane FACT-A
 	if ((l.state().seen & (SEEN_VSTRUCT | SEEN_VUNIT)) == (SEEN_VSTRUCT | SEEN_VUNIT))
@@ -691,6 +830,11 @@ void GameLogicSettings::crc(StateHasher &h) const
 	h.addFloat(formationEnemyDistance);
 	h.addFloat(narrowPassageScale);
 	h.addBool(waitForOthers);
+	if (!attackMoveUsesFormations)
+	{
+		h.addBool(attackMoveUsesFormations); // lane PORT-13: both retail editions' default\aidata.ini set AttackMoveUsesFormations = Yes and the constructor stores 1,
+		                                     // so only a mod that turns the formation attack-move off is hashed and retail games keep their pre-port settings hash
+	}
 	h.addBool(useFormations);
 	if (minFlightHeight != FLT_MAX)
 	{
@@ -702,6 +846,15 @@ void GameLogicSettings::crc(StateHasher &h) const
 	h.addBool(attackUsesLineOfSight);
 	h.addBool(attackIgnoreInsignificantBuildings);
 	h.addFloat(artilleryMaxFriendlyFire);
+	if (maxRecruitRadius != 400.0f)
+	{
+		h.addFloat(maxRecruitRadius); // lane PORT-40: retail 2.01 and retail set 400.0 (default\aidata.ini:32, the mod keeps it), so a game with
+		                             // that data is unchanged; a map.ini / mod AIData block with another value is hashed (as lane STEALTHFLY1 above)
+	}
+	if (!forceHordesToLowLOD)
+	{
+		h.addBool(forceHordesToLowLOD); // ctor RW 0x6FFDA5 and retail aidata.ini set true, so default games keep their settings hash
+	}
 	h.addU32((std::uint32_t)attackPriorityDefs.size());
 	for (const AttackPriorityDef &d : attackPriorityDefs)
 	{
@@ -714,6 +867,19 @@ void GameLogicSettings::crc(StateHasher &h) const
 			h.addI32(t.second);
 		}
 	}
+	// lane PORT-39: the paths the AI reads (AIData SideInfo, the gatherer counts by difficulty). Only a game whose data has such a block is hashed, so
+	// every existing game's hash is unchanged
+	if (!sideInfos.empty())
+	{
+		h.addU32((std::uint32_t)sideInfos.size());
+		for (const AISideInfo &s : sideInfos)
+		{
+			h.addString(s.side);
+			h.addI32(s.resourceGatherers[0]);
+			h.addI32(s.resourceGatherers[1]);
+			h.addI32(s.resourceGatherers[2]);
+		}
+	}
 	h.addBool(forceModelsToFollowTimeOfDay);
 	h.addBool(forceModelsToFollowWeather);
 	h.addBool(bodyThresholdsLoaded);
@@ -723,8 +889,11 @@ void GameLogicSettings::crc(StateHasher &h) const
 	h.addU32(defaultStartingCash);
 	h.addBool(buildRulesLoaded);
 	h.addFloat(allowedHeightVariationForBuilding);
-	h.addFloat(supplyBuildBorder);
+	h.addFloat(supplyBuildBorder); // PORT-12: always hash the placement rule, including zero
 	h.addI32(maxLineBuildObjects);
+	h.addFloat(minDistFromEdgeOfMapForBuild); // RotWK GameData +0xA68: always hash this simulation input, including zero
+	// lane BUILDCLEAR-1: GameData MaxCastleRadius (+ 0x1220) is not in the settings hash: an INI value with no state, and a mod changing it changes the INI
+	// checksum; so the settings hash of every game is unchanged by its row
 	h.addBool(builderMoveLoaded);
 	h.addFloat(builderMoveFromNewStructureDistance);
 	h.addBool(sellPercentageLoaded); // lane FACT-A
@@ -762,6 +931,18 @@ void GameLogicSettings::crc(StateHasher &h) const
 	for (const std::string &b : standardPublicBones)
 	{
 		h.addString(b);
+	}
+	// PORT-114 (issue fork issue 298): the global WeaponBonus set changes every weapon's delay, range and damage (RW 0x6CA7AC), so it is a simulation input. Hashed
+	// only when data sets it: a GameData with no WeaponBonus line keeps its old hash exactly (retail 2.01 and BFME2 1.06 gamedata.ini both set nine rows)
+	if (globalWeaponBonusSet)
+	{
+		for (int c = 0; c < WEAPONBONUS_CONDITION_COUNT; ++c)
+		{
+			for (int f = 0; f < WEAPONBONUS_FIELD_COUNT; ++f)
+			{
+				h.addFloat(globalWeaponBonusSet->get(c, f));
+			}
+		}
 	}
 	h.addString(specialPowerViewObject); // lane SPELL-2
 	for (unsigned c : initialCredits)

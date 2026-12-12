@@ -5,6 +5,7 @@
 #include "doctest.h"
 
 #include "BuildTestUtil.h"
+#include "AISceneTestUtil.h"
 
 #include "Common/NumericState.h"
 #include "Common/Player.h"
@@ -199,6 +200,8 @@ TEST_CASE("BACKLOG2 S-653: a dead structure that starts its rebuild sends the al
 	REQUIRE_MESSAGE(buildtest::startGame(*s, "FactionMen", "FactionMordor", 4242, g, &error), error);
 	LiveGame &live = *g.live;
 	GameLogic &logic = live.logic();
+	// Keep the rebuild movement vector independent of Easy roaming's shared RNG draws from frame 35.
+	testutil::deferRoamingDefense(logic, live.players().findPlayerWithName(live.report().startSlotPlayers[1])->getPlayerIndex());
 	Player *men = live.players().findPlayerWithName(live.report().startSlotPlayers[0]);
 	REQUIRE(men);
 	// a free Men wall segment far from the bases (KeepObjectDie: it stays in the world dead), killed, then Boromir on its rubble
@@ -459,7 +462,9 @@ TEST_CASE("BACKLOG2 S-951: a captured camp flag's unpack (MSG_CASTLE_UNPACK) cos
 		++wait;
 	}
 	CHECK(cb->state() == CastleBehavior::STATE_UNPACKING);
-	// Camp_Men: the camp's floor, keep, five walls, five defence nodes and six building foundations (the rock goes to the neutral player)
+	// Camp_Men: the camp's floor, keep, eleven walls, five defence nodes and six building foundations (the rock goes to the neutral player). Lane BUILDCLEAR-1:
+	// the layout's 11 GBCampWall entries are a ring of touching segments; RotWK's member test (RW 0x796E9A: bit 0x100, the CampFlag is BASE_SITE) ignores the
+	// castle's own members, so all 11 stand (ZH's overlap rule let neighbouring segments refuse each other and kept 5)
 	std::map<std::string, int> made;
 	Object *keep = nullptr;
 	for (ObjectID id : cb->ownedObjects())
@@ -470,7 +475,7 @@ TEST_CASE("BACKLOG2 S-951: a captured camp flag's unpack (MSG_CASTLE_UNPACK) cos
 		keep = o->getTemplate()->getName() == "GondorCampKeep" ? o : keep;
 	}
 	CHECK(made["GondorCampKeep"] == 1);
-	CHECK(made["GBCampWall"] == 5);
+	CHECK(made["GBCampWall"] == 11);
 	CHECK(made["GondorBuildingFoundation"] == 6);
 	REQUIRE(keep);
 	CHECK(keep->getControllingPlayer() == c.men);
@@ -735,7 +740,34 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// in the mover hash)
 	// merge queue q38 (measured once on the merged tree and at LOCODIST-1's merge point; goals unchanged): 0xE4523180 -> 0x45726314 (the retail locomotor
 	// distance to the goal, RW 0x664127, moves when the units arrive)
-	CHECK(a.hashes.back() == 0x45726314U);   // q19: BACKLOG-8 hashes the formation and march rows of AIData / GameData in GameLogicSettings::crc (unconditionally) and moves the march;
+	// merge queue q43 (measured once on the merged tree and at each merge point; goals and positions unchanged): 0x45726314 -> 0xCA4B529D at #230's merge point
+	// (the AI's position sampler and base structure groups, hashed in the AI state) -> 0x57D4FF8F at #231's (the DEFENSIVE tactic's state); the later items keep it
+	// merge queue q46 (measured once on the merged tree and at each merge point; goals and positions unchanged): 0x57D4FF8F (#262 and #270 keep it) -> 0x8ECFDB13 at
+	// #267's merge point -> 0x658900C4 at #269's -> 0x5B377D5A at #271's (each ports a targetless tactic: the hashed unported-tactic counter) -> 0x162264F8 with the
+	// review fix (the team threat walk and the horde soldier's threat, RW 0x66362D / 0x693A1A)
+	// pin: PORT-12 hashes MinDistFromEdgeOfMapForBuild in GameLogicSettings::crc (RotWK GlobalData +0xA68; clean BFME2 1.06 has the same row at
+	// 0x00BE924C): 0x162264F8 -> 0x97DB949B, the draws, goals and positions unchanged. Measured once on this tree (upstream/main + PORT-12, Windows
+	// MSVC, ROTWK_INSTALL and BFME2_INSTALL set) with the other open ports merged; perf1 and uber1 moved from frame 0 for the same reason
+	// pin: merge queue q52 (measured once on the merged tree and at each merge point; goals and positions unchanged): 0x162264F8 -> 0x02B42AF9 at
+	// #294 / #295's merge point (#294: SlaughterHordeContain now runs under the citadels) -> 0xB240D889 with #298 (PORT-12's
+	// MinDistFromEdgeOfMapForBuild in GameLogicSettings::crc; the 0x97DB949B above was measured without #294); #297 is client only
+	// pin: merge queue q55 (measured once on the merged tree and at each merge point; goals and positions unchanged): 0xB240D889 -> 0x75092A38 at #313's merge
+	// point (ThreatFinderUpdate replaces the unported shell on the map objects that carry it: their module state and update schedule change); #311, #312, #314, #315, #319 and #324 keep it
+	// pin: lane VISIONDEF-1 (goals and positions unchanged; measured on the lane's tree): 0x75092A38 -> 0x5DD478DD: the state hash's own layout (the shroud records
+	// no longer carry the vision ground reference; the object's own + 0x1C4 is hashed once set)
+	// pin: merge queue q62 (measured once on the merged tree and at each merge point; goals and positions unchanged): 0x5DD478DD -> 0xDB28DAAF at #346's
+	// merge point (ObjectCreationUpgrade's own postUpgradeCheck runs the removal on modules that never ran: their hashed wait frame changes); #348 and #349 keep it
+	// pin: lane FIRINGTRACKER-1 (goals and positions unchanged; measured on the lane's tree): 0xDB28DAAF -> 0xB556326A: the state hash's own layout (the
+	// FiringTracker's horde id and loop-sound stop frame, and the FiringTrackerHelper's update schedule)
+	// pin: merge queue q64 (measured once on the merged tree and at each merge point: #334's builders turn to face the site before they build or repair, RW 0x88DD3E / 0x88DA7A, so every AI build starts a few frames later and the AI game moves; #341 keeps it, FIRINGTRACKER-1 alone keeps its own lane values); goals and positions unchanged: 0xB556326A -> 0x1F56DD09 (0xDB28DAAF -> 0xC61ADFC9 at #334's merge point)
+	// pin: merge queue q66 (measured once on the merged tree and at each merge point; #338's idle stance countdown, RW 0x7553AB / 0x743864: a Battle / HoldGround / Porcupine unit idle after a fight or a move guards where it stands again, moves the AI game, #363 keeps it): 0x1F56DD09 -> 0xAEE3B4FA
+	// pin: merge queue q67 (measured once on the merged tree and at each merge point; #322's WeaponFireSpecialAbilityUpdate makes and loads its weapon in the constructor, RW 0x895D98, and hashes it from frame 0; #333 and #351 keep it): 0xAEE3B4FA -> 0x9002C0C4
+	// pin: merge queue q74 (measured once on the merged tree and at each merge point; goals and positions unchanged): 0x9002C0C4 -> 0xE92F4F72 at #392's merge point
+	// (GameLogicSettings::crc adds GameData's global WeaponBonus set, which retail 2.01's gamedata.ini sets; #391, #393, #394 and #395 keep it)
+	// pin: merge queue q75 (measured once on the merged tree and at each merge point; goals and positions unchanged): 0xE92F4F72 -> 0xF93A5927 at #396's
+	// merge point (GameLogicSettings::crc adds each side's AIData SideInfo gatherer counts, which retail 2.01's aidata.ini sets; #397, #398, #402, #401 and
+	// #409 keep it)
+	CHECK(a.hashes.back() == 0xF93A5927U);   // q19: BACKLOG-8 hashes the formation and march rows of AIData / GameData in GameLogicSettings::crc (unconditionally) and moves the march;
 	                                         // re-measured on the merged tree (a CI host); was 0x78A9CB12 (q18: DEVPORT-3C castle keep gate / Horde removal record, before 0x2BD4804B); goals and positions unchanged
 	// every unit left the spot it stood on
 	CHECK(a.positions[0] != a.goals[0]);

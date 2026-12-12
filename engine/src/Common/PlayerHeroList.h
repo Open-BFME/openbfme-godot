@@ -6,6 +6,7 @@
 // TARGET FACTS (RotWK game.dat, caveat S-001), read from the disassembly:
 //   * layout: + 4 / + 8 a vector of 0xE8-byte records (begin / end), + 0x10 the owning player. The record (RW 0x780713 from a template, RW 0x780DD4 from a
 //     dying object, copy RW 0x6E267E):
+//       + 0x00 the dead hero's button image (RW 0x780F06 from RespawnUpdate::getDeadImage RW 0x8B33E4 / BFME2 0x8AF2DE; RW 0x6E2FB3 in the Living World),
 //       + 0x08 experience (float, the dying object's tracker + 0x10), + 0x0C rank (tracker + 0x24; from a template RW 0x73CE2A: 1 unless a create module
 //       names a level), + 0x10 base rank (tracker helper + 0x0C, RW 0x79D102), + 0x14 .. + 0xA3 the object's upgrade mask (Object + 0x28C),
 //       + 0xA4 cost (template BuildCost, RW 0x780713; RespawnUpdate's rule cost for the level, RW 0x8B3C07), + 0xA8 the frame production started (-1 = not
@@ -20,10 +21,10 @@
 //     (RW 0x781792 -> RW 0x780DD4; AutoSpawn rules zero the cost);
 //   * cost (RW 0x780AD3 -> 0x780614): trunc((float)BuildAssistant::calcCostToBuild(template, owner, no producer, record cost) * m) where m is 1.0, or with a
 //     producer its ProductionUpdate's hero multiplier (slot 28, RW 0x8A0A31: the product of the CostMultiplier of the ProductionModifier entries with
-//     HeroRevive for a revive record or HeroPurchase for a purchase record whose RequiredUpgrade is empty or the producer's); a Brutal AI owner's discount
-//     (RW 0x6AA61B == 3 and RW 0x6A950B, AI data + 0x95C) is stop S-204, as for units;
+//     HeroRevive for a revive record or HeroPurchase for a purchase record whose RequiredUpgrade is empty or the producer's); then, when the PRODUCER's
+//     player is a Brutal skirmish AI (RW 0x6AA61B == 3 and RW 0x6A950B, AI data + 0x95C), trunc((1.0 - m) * cost) once more (lane BRUTALAI-1);
 //   * time in frames (RW 0x780B72 -> 0x780687): the same with calcTimeToBuild(template, owner, no producer, record seconds) and the TimeMultiplier (slot 29,
-//     RW 0x8A0AB0), Brutal AI data + 0x960 (S-204);
+//     RW 0x8A0AB0), Brutal AI data + 0x960 (BRUTALAI-1);
 //   * startProduction (RW 0x7812B2, index, production id): refused when a record already has the id or the index is out of range; a record not in production
 //     starts: + 0xDC = 0.998, + 0xB4 = id, + 0xA8 = the logic frame; true. cancelProduction (RW 0x780C64, id): the record in production goes back
 //     (+ 0xA8 = -1, + 0xB4 = -1, + 0xDC = 1.0). The progress (RW 0x780C9F, index, producer): 0.0 for no record or one not in production, 1.0 when the
@@ -51,6 +52,7 @@ class ThingTemplate;
 
 struct HeroRecord
 {
+	std::string deadImage;          ///< + 0x00 (dead hero's ButtonImage, RW 0x780F06 / 0x6E2FB3)
 	float experience = 0.0f;        ///< + 0x08
 	int rank = 0;                   ///< + 0x0C
 	int baseRank = 0;               ///< + 0x10
@@ -79,7 +81,9 @@ public:
 
 	void clear() { m_records.clear(); }
 	static HeroRecord recordFromTemplate(const ThingTemplate &tt); ///< RW 0x780713 (lane BFME2CAMP1: CREATE_UNIT_REVIVAL_ENTRY_AT_LEVEL too)
-	void addPurchase(const ThingTemplate &tt);        ///< RW 0x781801 (-> 0x780713)
+	void addPurchase(const ThingTemplate &tt);
+	// RW 0x0078138B: erase the first entry whose template name matches tt.getName()
+	bool removePurchase(const ThingTemplate &tt);        ///< RW 0x781801 (-> 0x780713)
 	int addRecord(const HeroRecord &r);               ///< push_back (RW 0x6E40A6); returns the new index (RW 0x781792 returns size - 1)
 	void erase(size_t index) { m_records.erase(m_records.begin() + (long)index); } ///< RW 0x6E33C5
 

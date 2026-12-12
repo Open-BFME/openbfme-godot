@@ -34,6 +34,7 @@
 // (S-191); the ground layer only (S-161); the tighten move itself (groupTightenToPosition) is not ported: a tighten makes the port's ZH group move.
 
 #include "GameLogic/AI/AIGroup.h"
+#include "GameLogic/AI/AIGarrisonStates.h"
 
 #include "Common/GameCommon.h"
 #include "Common/Thing/ThingTemplate.h"
@@ -111,22 +112,27 @@ AIGroup::~AIGroup() = default;
 
 const char *AIGroup::marchStopLine()
 {
-	return "[S-4462] the formation march (lane BACKLOG-8: RW 0x774897's head, 0x7747DE, 0x76F115, 0x6FAA6D, 0x77348C) runs for a player's group of more than "
-		   "one unit with AIData UseFormations; INFERENCE: the closest enemy (RW 0x701443, qualifiers 0xE4) is the alive ENEMIES partition scan, a horde's "
-		   "damage record is its members' bodies; NOT ported: the group's speed recompute (RW 0x76F037), the tighten move (a tighten makes the ZH group "
-		   "move), the burning cells of the ground search (S-191), the bridge / wall layers (S-161), the attack march (mode 1, state 61)";
+	return "[S-4462] the formation march (lanes BACKLOG-8 / PORT-13: RW 0x774897's head, 0x774E2F, 0x7747DE, 0x76F115, 0x6FAA6D, 0x77348C modes 0 and 1) runs for a "
+		   "player's group of more than one unit with AIData UseFormations (and AttackMoveUsesFormations for an attack-move); INFERENCE: the closest enemy (RW 0x701443, "
+		   "qualifiers 0xE4) is the alive ENEMIES partition scan, a horde's damage record is its members' bodies; NOT ported: the group's speed recompute (RW 0x76F037), "
+		   "the tighten move (a tighten makes the ZH group move), the burning cells of the ground search (S-191), the bridge / wall layers (S-161)";
 }
 
 bool AIGroup::getCenter(Coord3D &center) const
 {
-	// the inline getCenter of RW 0x77348C (decomp AIGroupMoveFormation.cpp): the mobile members with an AI that are not held; with none of them, every member
-	// that is not held
+	return centerOf(m_members, center);
+}
+
+bool AIGroup::centerOf(const std::vector<Object *> &members, Coord3D &center)
+{
+	// RW 0x76EDA7 (SSE; decomp AIGroupMoveFormation.cpp; RW 0x77348C calls it at 0x7734A9, and RW 0x755B77 inlines the same body): the members that are
+	// not held (Object + 0x1C8 bit 3), mobile (RW 0x690E97) and have an AI; with none of them, every member that is not held; the sums times 1.0f / count.
+	// No member counted: 1 / 0 makes a NaN centre and the answer is false
 	int count = 0;
 	center = Coord3D{ 0.0f, 0.0f, 0.0f };
-	for (const Object *o : m_members)
+	for (const Object *o : members)
 	{
-		const AIUpdateInterface *ai = o->getAIUpdateInterface();
-		if (held(*o) || !ai || ai->isImmobile())
+		if (held(*o) || !GarrisonRules::isMobile(*o) || !o->getAIUpdateInterface())
 		{
 			continue;
 		}
@@ -135,28 +141,25 @@ bool AIGroup::getCenter(Coord3D &center) const
 		center.z = SimMath::addf32(center.z, o->getPosition()->z);
 		++count;
 	}
-	if (count == 0 && !m_members.empty())
+	if (count == 0)
 	{
-		for (const Object *o : m_members)
+		for (const Object *o : members)
 		{
 			if (held(*o))
 			{
 				continue;
 			}
-			center.x = SimMath::addf32(o->getPosition()->x, center.x);
+			center.x = SimMath::addf32(center.x, o->getPosition()->x);
 			center.y = SimMath::addf32(center.y, o->getPosition()->y);
 			center.z = SimMath::addf32(center.z, o->getPosition()->z);
 			++count;
 		}
 	}
-	if (count == 0)
-	{
-		return false; // RW divides by 0 here (a NaN centre) and answers false
-	}
-	center.x = SimMath::divf32(center.x, (float)count);
-	center.y = SimMath::divf32(center.y, (float)count);
-	center.z = SimMath::divf32(center.z, (float)count);
-	return true;
+	const float scale = SimMath::divf32(1.0f, (float)count); // RW 0x76EE7B .. 0x76EEB3
+	center.x = SimMath::mulf32(scale, center.x);
+	center.y = SimMath::mulf32(scale, center.y);
+	center.z = SimMath::mulf32(center.z, scale);
+	return count > 0;
 }
 
 bool AIGroup::getMinMaxAndCenter(Coord2D &min, Coord2D &max, Coord3D &center) const
@@ -617,9 +620,21 @@ void AIGroup::moveFormationToPos(const Coord3D &pos, CommandSourceType source, i
 		}
 		pf.updateGoal(adapter, &dest, pf.getLayerAt(dest.x, dest.y)); // RW 0x68B3BD (lane WALL-1: the destination's layer, as AIMoveToState::onEnter)
 		path.push_back(dest);
-		// mode 1 (the attack march, command 0x25 / RW 0x695C42 0xF) is not ported (S-4463): the port's callers ask for mode 0 only
-		(void)mode;
-		if (!ai->canFollowTeamPath())
+		// lane PORT-13: RW 0x773D4D .. 0x773DD1: mode 1 + Object::isAbleToAttack (RW 0x691269) -> command 0x25 (RW 0x77122F -> RW 0x66BC68, state 61) when
+		// canFollowTeamPath accepts, else aiAttackMoveToPosition (RW 0x696266); mode 0, or a unit that cannot attack, keeps command 0x24 / aiMoveToPosition
+		if (mode == 1 && unit->isAbleToAttack())
+		{
+			if (ai->canFollowTeamPath())
+			{
+				ai->aiFollowPathAsTeamAttack(path, nullptr, angle, source);
+			}
+			else
+			{
+				// the fork's three-argument overload would take the shot count; this one order always asks for the unlimited count (RW 0x696266)
+				ai->aiAttackMoveToPosition(dest, source);
+			}
+		}
+		else if (!ai->canFollowTeamPath())
 		{
 			ai->aiMoveToPosition(dest, source);
 		}

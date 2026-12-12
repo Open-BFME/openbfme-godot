@@ -10,6 +10,7 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/ScriptEngine/ScriptActions.cpp
     src/GameLogic/ScriptEngine/ScriptActionsUnits.cpp
     src/GameLogic/ScriptEngine/ScriptActionsOrders.cpp
+    src/GameLogic/ScriptEngine/ScriptActionsThreatFinder.cpp # PORT 17 (issue #73): case 556
     src/GameLogic/AI/AIGuardCommands.cpp
     src/GameLogic/Object/ObjectCommandButton.cpp
     src/GameLogic/AI/AIHunt.cpp
@@ -33,6 +34,7 @@ set(OPENBFME_SCRIPT1_TESTS
     tests/test_script2_angmar.cpp
     tests/test_script2_client.cpp
     tests/test_script3.cpp
+    tests/test_local_57.cpp
     tests/test_script3_mission.cpp
     tests/test_script4.cpp
     tests/test_teamevents1.cpp

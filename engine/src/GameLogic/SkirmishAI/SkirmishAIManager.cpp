@@ -4,6 +4,7 @@
 
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 #include "GameLogic/SkirmishAI/AIUpgrade.h"
+#include "GameLogic/Module/GateModules.h"
 
 #include <algorithm>
 #include <iterator>
@@ -17,6 +18,8 @@
 #include "Common/Thing/KindOfTokens.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Module/AIUpdate.h"                 // lane PORT-39: the supply truck interface (RW 0x8F8862 -> vslot 0x17C)
+#include "GameLogic/Module/SupplyTruckAIUpdate.h"      // lane PORT-39: SupplyTruckAIInterface::getPreferredDockID (RW 0x8F8882)
 #include "GameLogic/SkirmishAI/SkirmishAIData.h"
 
 namespace
@@ -113,6 +116,10 @@ int SkirmishAIManager::newGame(bool skirmishOrMultiplayer, bool loadingSave, con
 			ai.build.economy.disabled = m_store->data().disableEconomyBuilding; // RW 0x8F02CC -> + 0xC4
 			AIUpgrade::init(ai, m_store->data()); // RW 0x8F02DD .. 0x8F030B: the listeners (unit upgrader, upgrade builder) and their Disable flags (lane AI5)
 			// RW 0x9A10D8 (unit builder init): copies the army's HeroBuildOrder (AIBaseBuilder::init, lane DECOMP-2)
+			// lane PORT-39: the gatherer counts, from the side's SideInfo and the player's difficulty. Retail runs RW 0x8F736E from RW 0x8F7D71 (AIPlayer's
+			// update, the player-info-record walk) and RW 0x8F858E; INFERENCE (S-4194): those two callers are not ported, so the port runs the counts at
+			// the one place the game knows them, this AI's init — the same values, one frame earlier than a retail AI's first update
+			initResourceGatherers(ai);
 		}
 	}
 	// RW 0x6A9E48: every playable player's default team's members (Player + 0x30C, Team::iterate_TeamMemberList RW 0x66362D, BFME2 decomp
@@ -291,11 +298,117 @@ void SkirmishAIManager::updateGroup(AISkirmishGroup &g)
 		return;
 	}
 	g.lastLiveCount = live;
-	// RW 0x8ED6DC (manager + 0xA74, before), every AI by player index, RW 0x8EDB2C (the group's tasks), RW 0x8ED726 (after): the + 0xA74 object and the
-	// tasks are not ported (S-412)
+	// RW 0x8EDE50 .. 0x8EDE5B: the manager's gate list temporarily closes the enemy gates whose OPEN geometry is the one in the pathfinder's map, before
+	// the group's AIs run
+	Player *first = firstAIMember(g);
+	if (first)
+	{
+		updateGates(true, *first);
+		traceGateWalk(true);
+	}
+	// RW 0x8EDE60 .. 0x8EDE86: every AI by player index, then RW 0x8EDB2C (the group's tasks), then RW 0x8ED726 (the gates reopen)
 	for (auto &kv : g.players)
 	{
 		updateAI(*kv.second, g);
+	}
+	updateTasks(g);
+	if (first)
+	{
+		updateGates(false, *first);
+		traceGateWalk(false);
+	}
+}
+
+// diagnostics only (setGateWalkTrace): the listed gates' geometry states after a walk, in list order
+void SkirmishAIManager::traceGateWalk(bool before)
+{
+	if (!m_gateWalkTrace)
+	{
+		return;
+	}
+	for (GateOpenAndCloseBehavior *gate : m_gates)
+	{
+		if (gate)
+		{
+			m_gateWalkTrace->push_back({ before, gate, (int)gate->geometryState() });
+		}
+	}
+}
+
+// RW 0x8ED6DC / RW 0x8ED726: the manager + 0xA74's vector, in registration order. `before`: every gate whose OPEN (passable) geometry is the one in the
+// pathfinder's map (RW 0x89C12F) and whose owner is the AI player's ENEMY (RW 0x89C18E: Player::getRelationship, ENEMIES) gets the CLOSED geometry
+// (RW 0x89C9FA(0)); after the group's AIs the same gates get the OPEN geometry (RW 0x89CA84(1, 0), forced even when already open). Both walks change the
+// geometry only through GateOpenAndCloseBehavior::setGeometry, so they take lane WALLFOOT-1's keeping removal (RW 0x6E861E). The pathfinder's portal refresh
+// RW 0x6E85B0 follows each walk; the port's add / removeObjectFromPathfindMap apply at once, so it has nothing left to do.
+void SkirmishAIManager::updateGates(bool before, Player &player)
+{
+	for (GateOpenAndCloseBehavior *gate : m_gates)
+	{
+		if (!gate || !gate->openGeometryInPathfindMap() || gate->relationshipTo(player) != ENEMIES)
+		{
+			continue;
+		}
+		gate->setGeometry(!before, false, true);
+	}
+}
+
+void SkirmishAIManager::registerGate(GateOpenAndCloseBehavior &gate)
+{
+	// RW 0x8EDA39: a duplicate is not appended
+	if (std::find(m_gates.begin(), m_gates.end(), &gate) == m_gates.end())
+	{
+		m_gates.push_back(&gate);
+	}
+}
+
+void SkirmishAIManager::unregisterGate(GateOpenAndCloseBehavior &gate)
+{
+	// RW 0x8ED772: the first entry of the pointer is erased
+	m_gates.erase(std::remove(m_gates.begin(), m_gates.end(), &gate), m_gates.end());
+
+}
+
+// RW 0x8EDB2C: the group's task vector (+ 0x18) in order. A finished entry (RW 0x8EDA5E: state 2 or 3) is deleted; an active one runs its tick (RW 0x99EEF4).
+void SkirmishAIManager::updateTasks(AISkirmishGroup &g)
+{
+	for (auto it = g.tasks.begin(); it != g.tasks.end();)
+	{
+		AIGroupTask &task = *it;
+		if (task.state == AIGroupTask::TASK_DONE || task.state == AIGroupTask::TASK_FAILED)
+		{
+			it = g.tasks.erase(it);
+			continue;
+		}
+		if (task.state == AIGroupTask::TASK_ACTIVE)
+		{
+			// RW 0x99EEF4: the money transfer: a missing player fails the task (state 3); the payer's cash, the per-update cap and what is left bound the
+			// payment; 0 pays nothing and leaves the task active; the last payment completes it (state 2)
+			Player *from = m_logic.players().getNthPlayer(task.fromPlayer);
+			Player *to = m_logic.players().getNthPlayer(task.toPlayer);
+			if (!from || !to)
+			{
+				task.state = AIGroupTask::TASK_FAILED;
+			}
+			else
+			{
+				std::uint32_t amount = std::min(from->getMoney()->countMoney(), task.perUpdate);
+				if (amount != 0)
+				{
+					amount = std::min(amount, task.remaining);
+					if (amount != 0)
+					{
+						from->getMoney()->withdraw(amount, &from->getScoreKeeper(), true); // RW 0x7B17EF
+						to->getMoney()->deposit(amount, &to->getScoreKeeper(), true);      // RW 0x7B18B8
+						task.remaining -= amount;
+					}
+					if (task.remaining == 0)
+					{
+						task.state = AIGroupTask::TASK_DONE;
+					}
+				}
+			}
+		}
+		++it;
 	}
 }
 
@@ -343,6 +456,8 @@ void SkirmishAIManager::updateAI(AISkirmishPlayer &ai, AISkirmishGroup &g)
 	}
 	// RW 0x6C7961 .. 0x6C797A: RW 0x6C75B5 (+ 0x178 != -1; not ported), the game phase RW 0x6C7677, AIPlayer::update RW 0x8F0EB4 (step 2: the in-progress list, the
 	// base builder and the request processor; the other sub systems are S-412), then the brain (S-412)
+	// lane PORT-39: AIPlayer + 0x34 (RW 0x8F858E) — the gatherer count and the order for one more (S-4194: the order is reported, the port makes no unit)
+	updateResourceGatherers(ai);
 	AIBaseBuilder::updatePhase(m_logic, ai);
 	AIBaseBuilder::update(m_logic, ai);
 	// the team builder (+ 0x90, RW 0x9A3366) runs inside AIPlayer::update after the unit builder; it draws no random value and touches only the tactic teams,
@@ -352,6 +467,102 @@ void SkirmishAIManager::updateAI(AISkirmishPlayer &ai, AISkirmishGroup &g)
 	// the brain (+ 0x164, RW 0x6C74C2); the group's first AI owns the target chooser the others share (+ 0x18)
 	AITacticalAI::updateBrain(m_logic, ai, groupFirstAI(g));
 	++m_counters.brainUpdates;
+}
+
+// lane PORT-39, RW 0x8F736E(AI, object): RW's arguments are the AI (arg 1, ebx) and an object whose controlling player (RW 0x68BDA5 ->
+// `[obj + 0x10] + 0x58`, the side name) and difficulty (`[obj + 0x30]`, the player's + 0x2FC AI's AIPlayer + 0x30, RW 0x6AA61B) select the entry. The
+// port reads the same two values from the AI's own player (the AI is made for that player, RW 0x6C7C27's + 0x15C), so it needs no object:
+//   RW 0x8F73D2: `byte [ai + 0x46] = 1`;
+//   RW 0x8F73D6 .. 0x8F7422: `[0xDE4B40] + 0x18` (TheAI's data) `+ 0xF4` is the SideInfo list; walk it (`[entry + 0x1BC]` next) and `strcmp`
+//   (RW 0x4065AA) the object's side against the entry's `+ 0x4`; on a match take `[eax + 0x30]` (the difficulty) and read the entry's `+ 0x8`
+//   (0), `+ 0xC` (1) or `+ 0x10` (2) — `+ 0x8` also when the difficulty is neither 0 nor 1 (RW 0x8F7407);
+//   RW 0x8F7424: `[ai + 0x7C] = -1`; RW 0x8F7428 .. 0x8F742D: `[ai + 0x78] = count + 1`, and `[ai + 0x46] = 1` again.
+// A side with no entry leaves the AI's `+ 0x46` clear (the caller's early-outs), as retail does (no loop body runs).
+void SkirmishAIManager::initResourceGatherers(AISkirmishPlayer &ai)
+{
+	const Player *p = m_logic.players().getNthPlayer(ai.playerIndex);
+	if (!p)
+	{
+		return;
+	}
+	int difficulty = p->getSkirmishDifficulty(); // RW 0x6AA61B
+	if (difficulty < 0)
+	{
+		// outside a skirmish game the player has no AI and no difficulty: the port's -1 means "none" (Player::getSkirmishDifficulty)
+		difficulty = 0; // INFERENCE (S-4194): retail's `[obj + 0x30]` there is TheGameLogic's difficulty ([0xDE3BAC] + 0x1A5C4, RW 0x64501B)
+	}
+	for (const GameLogicSettings::AISideInfo &info : m_logic.settings().sideInfos)
+	{
+		if (info.side != p->getSide()) // RW 0x4065AA: strcmp, exact
+		{
+			continue;
+		}
+		const int index = difficulty == 1 ? 1 : (difficulty == 2 ? 2 : 0); // RW 0x8F740A / 0x8F7412
+		ai.hasSideInfo = true;
+		ai.needsResourceGatherers = true;      // RW 0x8F73D2 / 0x8F7429
+		ai.resourceGatherersHave = -1;         // RW 0x8F7424
+		ai.resourceGatherersWanted = info.resourceGatherers[index] + 1; // RW 0x8F7428 / 0x8F742D
+		return;
+	}
+}
+
+// lane PORT-39, RW 0x8F858E (AIPlayer + 0x34 of AIPlayer::update RW 0x8F0EB4; also called at RW 0x8F949C before the dozer bookkeeping and at RW 0x8F8802):
+//   RW 0x8F867A: `byte [ai + 0x46]` clear -> out;
+//   RW 0x8F8689 .. 0x8F8692: `[ai + 0x7C] < [ai + 0x78]` -> RW 0x8F88F7 (count the gatherers and order another);
+//   RW 0x8F88F7 .. 0x8F88E9: walk the player's teams (`[player + 0x34C]`) and every team's member list (RW 0x66362D), and for each member with the
+//   object status bit 1 (`[obj + 0x10A] & 1`, the port's OBJECT_STATUS_..., taken here as "alive and on the map") and an AI (`[obj + 0x260]`, the
+//   port's Object::getAIUpdateInterface) whose vslot 0x17C (the supply truck interface, RW 0x8AD2B2) is set — count it; the result goes to
+//   `[ai + 0x7C]` (RW 0x8F88EF). RW 0x8F8882 also keeps only the trucks whose vslot 0x3C (the preferred dock id) is the AI's `+ 0x74`, the economy sub
+//   system's supply center: S-4194, that sub system is not ported, so every live truck counts;
+//   RW 0x8F89EF: `[ai + 0x78] * 3 <= counted` -> RW 0x8F8B56 (a third of the wanted count in reserve ends the pass);
+//   RW 0x8F89FE .. 0x8F8B4A: the player's `+ 0x358` byte is remembered and set, then every object of TheObjectFactory's list (`[0xDE4A40] + 0xC`, the
+//   port's object list) with the status bit 1 goes through RW 0x8F5347(ai, 0, 0), the builder's "make me one of these" — the first object that accepts
+//   is the maker; RW 0x8F8B69: `[ai + 0x7C]++` and the object's AI vslot 0x14 takes the order (RW 0x66C609); RW 0x8F8B4A restores the byte.
+// What the port does (S-4194): the count is RW's and goes to the same field. The order is not made — the object RW 0x8F5347 asks for is the base
+// builder's business (the base builder lane) — so the port only tallies that the AI asked (AISkirmishPlayer::gathererRequests, a diagnostic: not hashed, not saved) and
+// leaves `[ai + 0x7C]` at the count RW would have after its own pass with no maker. Returns whether the AI is short of gatherers.
+bool SkirmishAIManager::updateResourceGatherers(AISkirmishPlayer &ai)
+{
+	if (!ai.needsResourceGatherers) // RW 0x8F867A
+	{
+		return false;
+	}
+	if (ai.resourceGatherersHave >= 0 && ai.resourceGatherersHave >= ai.resourceGatherersWanted) // RW 0x8F868C (`jl`)
+	{
+		return false;
+	}
+	const Player *p = m_logic.players().getNthPlayer(ai.playerIndex);
+	if (!p)
+	{
+		return false;
+	}
+	// RW 0x8F88F7: the live supply trucks of the player (RW 0x8F8862 the object's AI, RW 0x8F886E vslot 0x17C the supply truck interface).
+	// S-4194: RW 0x8F8882 keeps only the trucks whose preferred dock (vslot 0x3C) is `[ai + 0x74]`, the economy sub system's supply center; the port has no
+	// such choice (the AIPlayer's economy sub system is not ported), so every live truck counts. The count is RW's otherwise.
+	int counted = 0;
+	for (Object *o = m_logic.getFirstObject(); o; o = o->getNextObject())
+	{
+		if (!o->getControllingPlayer() || o->getControllingPlayer()->getPlayerIndex() != ai.playerIndex || o->isDestroyed()) // RW 0x8F8859 / 0x8F8941
+		{
+			continue;
+		}
+		AIUpdateInterface *update = o->getAIUpdateInterface(); // RW 0x8F8862
+		if (!update || !update->getSupplyTruckAIInterface())   // RW 0x8F886E
+		{
+			continue;
+		}
+		++counted;
+	}
+	ai.resourceGatherersHave = counted; // RW 0x8F88EF
+	// RW 0x8F89EF: the reserve check
+	if (ai.resourceGatherersWanted * 3 <= counted)
+	{
+		return false;
+	}
+	// RW 0x8F8B69's order: the maker is the base builder lane's, so the port records the ask and leaves `[ai + 0x7C]` at RW's value for a pass where no
+	// object accepted (retail's `inc` runs only on the accepting object's branch, RW 0x8F8A39)
+	++ai.gathererRequests;
+	return true;
 }
 
 SkirmishAIManager::~SkirmishAIManager()
@@ -533,6 +744,17 @@ void SkirmishAIManager::structureBuilt(Object &builder, Object &structure)
 	}
 }
 
+void SkirmishAIManager::unitCreated(Object &builder, Object &unit)
+{
+	// PORT-198: RW 0x6AA6B2 -> RW 0x6A950B picks the AI of the unit's controlling player, RW 0x6C77C9 skips a disabled one, then
+	// RW 0x8F06FF(builder, unit, 0) completes an in-progress request with that factory and template. eventAI holds both the AI lookup
+	// and the disabled gate (RW 0x6C7779); ON_UNIT_CREATED is the false branch of onStructureBuilt (RW 0x8F0733 onwards).
+	if (AISkirmishPlayer *ai = eventAI(unit))
+	{
+		AIBaseBuilder::onStructureBuilt(m_logic, *ai, builder, unit, false);
+	}
+}
+
 void SkirmishAIManager::reset()
 {
 	if (m_worldHooks != 0)
@@ -543,6 +765,7 @@ void SkirmishAIManager::reset()
 	m_groups.clear();
 	m_infoPlayers.clear();
 	m_captureFlags.clear();
+	m_gates.clear(); // every gate unregisters in its destructor (RW 0x89BF87); a reset has none left
 	m_records.clear();
 	m_farmSites.clear();
 	m_started = false;
@@ -551,6 +774,7 @@ void SkirmishAIManager::reset()
 	m_attackedAtIds = 0; // RW 0x6A922D
 	m_expansionHeuristicFrames = 0;
 	m_assistTimers.clear();
+	m_armyBreakerTimers.clear();
 }
 
 const AISkirmishPlayer *SkirmishAIManager::findAI(int playerIndex) const
@@ -591,6 +815,20 @@ void SkirmishAIManager::crc(StateHasher &h) const
 		h.addI32(t.first);
 		h.addU32(t.second);
 	}
+	// lane PORT-196: the ARMY_BREAKER taken-player timer list (RW 0xDEC168 / 0xDEC16C): the caster's player index and the frame it is free again. The delay
+	// bounds are RW's constants (RW 0xBCA418 / 0xBCA42F: LOGICFRAMES_PER_SECOND * 15 / * 30) in both ports, so only the list is state. Hashed only while it
+	// holds an entry, behind a marker word (the rule the newer state follows: Player's supply centers 0x5C and light points 0x338), so a game whose AI never
+	// took ARMY_BREAKER keeps the hash this manager had before the lane (the perf1 / uber1 vectors among them)
+	if (!m_armyBreakerTimers.empty())
+	{
+		h.addU32(0x9E92CAu); // RW 0x9E92CA, the decision that fills the list
+		h.addU32((std::uint32_t)m_armyBreakerTimers.size());
+		for (const std::pair<int, unsigned> &t : m_armyBreakerTimers)
+		{
+			h.addI32(t.first);
+			h.addU32(t.second);
+		}
+	}
 	// the data the AI decides from (SkirmishAIData, armies, bases and their layouts, dozers, PlayerAITypes): a peer with other data diverges here
 	h.addBool(m_store != nullptr);
 	if (m_store)
@@ -628,6 +866,19 @@ void SkirmishAIManager::crc(StateHasher &h) const
 		{
 			h.addI32(m);
 		}
+		// only a non-empty list is hashed: retail's AI code never fills it, so a live game's hash is the same as before this port
+		if (!g->tasks.empty())
+		{
+			h.addU32((std::uint32_t)g->tasks.size());
+			for (const AIGroupTask &t : g->tasks)
+			{
+				h.addI32(t.state);
+				h.addI32(t.fromPlayer);
+				h.addI32(t.toPlayer);
+				h.addU32(t.remaining);
+				h.addU32(t.perUpdate);
+			}
+		}
 		for (const auto &kv : g->players)
 		{
 			const AISkirmishPlayer &ai = *kv.second;
@@ -642,6 +893,19 @@ void SkirmishAIManager::crc(StateHasher &h) const
 			h.addString(ai.dozerTemplate);
 			h.addU32(ai.shutdownFrame);
 			h.addU32(ai.retryTimer);
+			if (ai.enemyIndex != -1 || ai.enemyRefreshFrame != 0) // lane RAI-POW-2: the enemy cache (RW 0x8F47EB), only once it holds a value
+			{
+				h.addI32(ai.enemyIndex);
+				h.addU32(ai.enemyRefreshFrame);
+			}
+			// lane PORT-39: the gatherer bookkeeping (AIPlayer + 0x46 / + 0x78 / + 0x7C). Only an AI whose side has a SideInfo entry is hashed, so every
+			// game whose data has none keeps its hash (retail's aidata.ini has the blocks; the recipes without AIData do not)
+			if (ai.needsResourceGatherers || ai.resourceGatherersWanted != 0 || ai.resourceGatherersHave != -1)
+			{
+				h.addBool(ai.needsResourceGatherers);
+				h.addI32(ai.resourceGatherersWanted);
+				h.addI32(ai.resourceGatherersHave);
+			}
 			AIBaseBuilder::crc(ai.build, h);
 			AITacticalAI::crc(ai.brain, h);
 		}
@@ -655,7 +919,10 @@ std::vector<std::string> SkirmishAIManager::stopLines()
 		"tables have no terminating row, so an unknown field crashes retail where the port reports it; a CombatChainDefinition without Unit writes "
 		"before RW's table (the port rejects it, S-411)",
 		"[S-412] skirmish ai: TheSkirmishAIManager's creation rules, groups and update cadence are ported (RW 0x6AA030, 0x6A9EAD, 0x6A96A0, 0x8EDDF6, "
-		"0x6C7946); the bodies they call are not: the manager object + 0xA74, the group tasks (RW 0x8EDB2C), "
+		"0x6C7946); the manager's gate list (+ 0xA74, RW 0x8ED6DC / 0x8ED726: every gate registers at construction, RW 0x89C04B -> 0x8EDA39, and the group update "
+		"closes the passable enemy gates (their open geometry in the pathfinder map, RW 0x89C12F) before its AIs and reopens them after) is ported; the group's "
+		"tasks (+ 0x18, RW 0x8EDB2C: the money task RW 0x99EEF4 with the finished test RW 0x8EDA5E, a missing player fails it, the payer's "
+		"cash / the per-update cap / what is left bound each payment) are ported; the bodies they call are not: "
 		"AISkirmishPlayer RW 0x6C75B5 / the shutdown, the wall builder (RW 0x8F0EB4's + 0xE4); a computer player builds its base (S-413), trains its army "
 		"(S-415) builds farms (S-419), attacks with its tactic teams (S-417) and (lane AI5) buys its units' and structures' upgrades and its plots' expansions "
 		"(+ 0x108 AIUnitUpgrader, + 0x12C AIUpgradeScienceBuilder, the player info record's listeners: S-1876); lane BACKLOG6: AIPlayer::update RW 0x8F0EB4 is checked against the BFME2 "
@@ -668,8 +935,10 @@ std::vector<std::string> SkirmishAIManager::stopLines()
 		"FlankAttack, PincerAttack, FeintAttack and AIBasePenetrationTroopsTactic with their draws (FlankAttack RW 0x9B4642 / 0x9B4720, PincerAttack RW 0x9B4067, "
 		"FeintAttack RW 0x9B398D / 0x9B3A5A / 0x9B3AE4) are ported; lane BACKLOG6: AIGroup's stealth delay draw RW 0x774CEB is ported for the groups the formation "
 		"manager does not take (S-895); not ported: the siege bodies, the end's merge into a nearby AI team with its draw RW 0x8F1F08 (the units are released), "
-		"the DEFENSIVE heuristic and tactics (RW 0x90C436) (only the One Ring OPPORTUNITY heuristic is "
-		"ported; the tech-building OPPORTUNITY heuristic remains unported), the targetless tactics other than FarmKillSquad and FlagCaptureSquad, RW 0x90CCCB, the AI team objects; "
+		"the tech-building OPPORTUNITY heuristic (only the One Ring OPPORTUNITY heuristic is "
+		"ported), the targetless tactics other than FarmKillSquad and FlagCaptureSquad, RW 0x90CCCB, the AI team objects; "
+		"lane RAI-DEF ported the DEFENSIVE heuristic (RW 0x97D74F, the player info record's position sampler groups) and the DEFENSIVE tactic (RW 0x90C436, "
+		"SimpleDefense RW 0x9B4F8F / 0x9B4EF0 / 0x9B4EB7, the recruit order RW 0x9A2CA5); "
 		"lane AIEXPAND-1 ported the EXPANSION heuristic (RW 0x97D035 / 0x97D191: the nearest free Player_N_Start as a position target; its frame "
 		"counter is per game, retail's runs on across a process's games) and the EXPANSION tactic (RW 0x90C50C, SimpleExpansion RW 0x9B5190 / 0x9B52BD: "
 		"a MenFortress request at the target, then a second base, RW 0x9B5020); "
@@ -688,11 +957,11 @@ std::vector<std::string> SkirmishAIManager::stopLines()
 		"unfinished structures as targets (lane DECOMP-2: RW's AI::findClosestEnemy RW 0x701443 -> 0x7006D7 and its attack test RW 0x68D6A6 / 0x6C9147 / "
 		"0x6C8652 never test UNDER_CONSTRUCTION); INFERENCE: the worker kill runs at the port's delete point, the defeat frames are engine pins",
 		"[S-418] skirmish ai tactical layer inference: (lane DECOMP-3: the player info record AIStatCollector RW 0x8E46D9 is ported and filled by the object "
-		"events RW 0x6A9D9C / 0x6A99CB, so its lists keep RW's event order; its position sampler and listeners are not ported; newGame's pass walks the port's "
+		"events RW 0x6A9D9C / 0x6A99CB, so its lists keep RW's event order; its position sampler (RW 0x8E4042, AIPositionSampler) is ported, its listeners are not; newGame's pass walks the port's "
 		"default team backwards as RW's prepended member list); (lane DECOMP-2: the team builder's recruit test "
 		"RW 0x9A24FC, the SUPPORT rule, the hand-over at the minimum when DEFENSIVE, full or meeting the target's threat RW 0x9A26A1, the pooled defaults and the "
 		"idle dispatch RW 0x9A3040 are ported; its unit list is taken as the army list) a unit in another team is never taken (RW's priority and DEFENSIVE-target branches), a member counts until it is destroyed, the threat sum runs "
-		"newest member first; RW 0x9EF9AF's path check is taken as reachable; the enemy score root is the double root of the float sum",
+		"newest member first; RW 0x9EF9AF's path check is RW 0x6F5F65 (the target object) or RW 0x6F5BB0 (its position); the enemy score root is the double root of the float sum",
 		"[S-415] skirmish ai unit builder (+ 0x38, RW 0x9A1196): the factories by unit (RW 0x9A0838, BuildAssistant slot 0x68), the composition from the "
 		"ArmyDefinition percentages blended by the phase fraction (RW 0x9A0E2B / 0x82FCAB), the request list (RW 0x9A0D4F), one new request per frame among "
 		"the members below their share of the command point limit with a free factory (RW 0x9A0BC0 / 0x9A0B26, one logic random draw), priority 500 in Rush "
@@ -741,8 +1010,8 @@ std::vector<std::string> SkirmishAIManager::stopLines()
 		"the horde's turn is kept from carrying the members (the port's contain would place them); G2 measured, not solved: GondorFighterHorde engages 20 % of "
 		"its members on average against MordorFighterHorde (test_move2_slot_distance's MOVE2 MELEE report)",
 		"[S-893] skirmish ai targetless tactics (lane AI-2 r3): the 11 prototypes, FarmKillSquad's constructor draw, the per-frame pick RW 0x90C5E2 and FarmKillSquad's "
-		"applicability, setup, cleanup and update flow are ported, as is FlagCaptureSquad (RW 0x9BC39F / 0x9BC1A0 / 0x9BBFDC / 0x9BC3F4); the other 9 prototypes' applicability and bodies and FarmKillSquad's farm choice (RW 0x9BBA51 / "
-		"0x9BB5E4 and their draws) are not (a nearest-farm stand-in)",
+		"applicability, setup, cleanup and update flow are ported, as is FlagCaptureSquad (RW 0x9BC39F / 0x9BC1A0 / 0x9BBFDC / 0x9BC3F4); the other 9 prototypes' applicability and bodies are not; FarmKillSquad's farm and production "
+		"target choice (RW 0x9BBA51 / 0x9BB5E4 and their draws, lane RAI-TL) is ported",
 		"[S-894] produced member of a destroyed horde (lane AI-2 r4): a member the queue exit hands to a horde that is already destroyed is destroyed with it "
 		"(HordeContain::acceptCreatedMember); RW's acceptance slot for a destroyed horde is not read",
 		"[S-895] skirmish ai offensive tactic bodies (lane AI-2 r5): Formation, Flank, Pincer, Feint and BasePenetration launch / update with their draws "
@@ -760,12 +1029,23 @@ std::vector<std::string> SkirmishAIManager::stopLines()
 		"twice in the total, RW 0x7EDB72) and the counter table RW 0x7EDC2F / 0x7ED963 are ported; object + 0x4B8 is taken as its constructor value 1 (its writer "
 		"RW 0x691A2F is not ported); an InactiveBody's health ratio is taken as 0; the ThreatBreakdown block is read from the template's raw lines (S-071): an "
 		"unknown AIKindOf (a load error in retail) leaves the category -1",
-		"[S-1301] skirmish ai team group step (lane AI-3): RW 0x774F2B's idle helpers (RW 0x7728E8) are ported; the group's speed matching RW 0x77005F(1) is "
-		"not (fast members lead); Object::isAbleToAttack (RW 0x691269) is ported in full (lane DECOMP-3)",
+		"[S-1301] skirmish ai team group step (lane AI-3): RW 0x774F2B's idle helpers (RW 0x7728E8) and the group's speed matching "
+		"RW 0x77005F(1) (AIGroup::cohereMoveSpeed: the leader bands, the slowest member's speed, x0.7 ahead, x0.769 behind) are ported; Object::isAbleToAttack "
+		"(RW 0x691269) is ported in full (lane DECOMP-3)",
 		"[S-1302] skirmish ai best target threat gate inference (lane AI-3): RW 0x90B2A0 (the attacked-at records RW 0x6C7344 / 0x6C720A / 0x6C6F01, RW 0x6C6743, "
 		"the idle army record RW 0x99E63B, the counter table RW 0x7EDC2F, the draw AITargetChooser.cpp 0xF7) is ported; inference: RW 0x6C7344 walks the "
 		"player's teams in its team list order (the port: the tactics in list order, offensive before targetless, each by team index); the target finder's "
 		"scan RW 0x6C6743 may reuse (RW 0x7EE166) is taken as a new scan; the idle army record reads the player info record's army list (lane DECOMP-3)",
+		"[S-4194] skirmish ai gatherers (lane PORT-39): AIData's SideInfo is read (row RW 0xC1CCF0 -> parser RW 0x70011F, whose entry table RW 0xC1D7D8 .. "
+		"0xC1D7F8 gives ResourceGatherersEasy / Normal / Hard through parseInt RW 0x42EC5E); RW 0x8F736E sets the AI's + 0x46 / + 0x78 / + 0x7C from its "
+		"side's entry and its difficulty (0 / 1 / 2 -> + 0x8 / + 0xC / + 0x10, any other difficulty -> + 0x8), and RW 0x8F858E counts the player's live "
+		"supply trucks (the objects whose AI answers vslot 0x17C, RW 0x8F886E) and orders one more while the count is short. Not ported: the order itself "
+		"(RW 0x8F89FE .. 0x8F8B4A, the 0x8F5347 walk over TheObjectFactory that asks the base builder; the base builder / dozer lane owns it - the "
+		"port counts, records the order in AISkirmishPlayer::gathererRequests and builds nothing), the preferred-dock filter of the count (RW 0x8F8882: "
+		"the AIPlayer economy sub system's supply center is not ported) and the block's other rows (BaseDefenseStructure1 + 0x1B8, SkillSet1 .. 5, recorded "
+		"by name and consumed like the AIData catch-all's). INFERENCE: the counts run at the AI's init in newGame instead of AIPlayer RW 0x8F7D71 / "
+		"RW 0x8F0EB4's call sites, and a player without a skirmish difficulty (-1) takes the Easy count where retail reads TheGameLogic's difficulty "
+		"(RW 0x64501B)",
 	};
 }
 

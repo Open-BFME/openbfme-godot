@@ -17,6 +17,10 @@
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/HudObjects.h"
 #include "GameLogic/AI/AIEmotionStates.h"
+#include "GameLogic/Combat/CombatQueries.h"
+#include "GameLogic/AI/AIStateMachine.h"
+#include "GameLogic/AI/AIAttackMelee.h"
+#include "GameLogic/AI/AIAttack.h"
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/System/ShroudManager.h"
@@ -182,6 +186,7 @@ struct TestPortal : public SiegePortalInterface
 		return Coord3D{ b[0] * lx + b[1] * ly + b[2] * tz + p.x, b[3] * lx + b[4] * ly + b[5] * tz + p.y, b[6] * lx + b[7] * ly + b[8] * tz + p.z };
 	}
 	float topAttackRadius() const override { return obj->getTemplate()->getName() == "MordorSiegeTower" ? 25.0f : 30.0f; }
+	bool portalCreated() const override { return created > cleared; }
 };
 std::map<ObjectID, TestPortal> g_portals;
 SiegePortalInterface *testPortalOf(Object &obj)
@@ -776,6 +781,121 @@ TEST_CASE("siege1 retail: a unit on the wall reaches a deployed ladder at its to
 	CHECK(hit == 7);
 }
 
+namespace
+{
+// a probe for the melee engage state (the approach's success target): it only stands
+struct SiegeMeleeProbe : AIState
+{
+	explicit SiegeMeleeProbe(AIStateMachine &m) : AIState(m, "SiegeMeleeProbe") {}
+	StateReturnType onEnter() override { return STATE_CONTINUE; }
+	StateReturnType update() override { return STATE_CONTINUE; }
+	void xfer(Xfer &x) override { xferNoFields(x); }
+};
+
+// the melee approach 0xE1 (RW 0x746DB6) of `unit` against `victim` on a machine of its own; the goal its computePath requested
+Coord3D meleeApproachGoal(Object &unit, Object &victim, bool &pending)
+{
+	AIUpdateInterface *ai = unit.getAIUpdateInterface();
+	REQUIRE(ai);
+	AIStateMachine m(*ai, "SiegeMeleeApproach");
+	auto approach = std::make_unique<AIAttackMeleeApproachState>(m);
+	AIAttackMeleeApproachState *state = approach.get();
+	m.defineState(MELEE_APPROACH, std::move(approach), MELEE_ENGAGE, 0xE3);
+	m.defineState(MELEE_ENGAGE, std::make_unique<SiegeMeleeProbe>(m), MELEE_ENGAGE, MELEE_ENGAGE);
+	m.defineState(0xE3, std::make_unique<SiegeMeleeProbe>(m), 0xE3, 0xE3);
+	m.setGoalObject(victim.getID());
+	m.setState(MELEE_APPROACH);
+	const Coord3D goal = state->destinationForTests();
+	pending = ai->mover().meleeApproachPending();
+	m.clear();
+	return goal;
+}
+} // namespace
+
+TEST_CASE("siegemelee1 retail: a unit on the wall attacking a deployed ladder heads for the portal's above-wall point walked onto the wall (RW 0x747021 .. 0x7471A5); "
+		  "undeployed, or from the ground, it takes the radius point")
+{
+	if (!haveWorld("siegemelee1 approach"))
+	{
+		return;
+	}
+	PortalScope portals;
+	Rig r(shared(), "map wor helms deep", "FactionIsengard");
+	const auto worldContext = shared().world->enterContext();
+	r.frame(3);
+	r.game->shroud().revealMapForPlayerPermanently(r.index());
+	LadderScene sc(r);
+	REQUIRE(sc.ladder->isKindOfName("SIEGE_TOWER"));
+	TestPortal &portal = *static_cast<TestPortal *>(testPortalOf(*sc.ladder));
+	Player *enemy = r.game->players().findPlayerWithName("Player_2");
+	REQUIRE(enemy);
+	Pathfinder &pf = r.logic().aiWorld()->pathfinder();
+	// the dock point's wall top, 120 along the wall: a defender on the wall layer
+	const Coord3D tangent{ -sc.entry.direction.y, sc.entry.direction.x, 0.0f };
+	const float r0 = CombatQueries::boundingCircleRadius(*sc.ladder);
+
+	orderPowerAt(r, *sc.ladder, "SpecialAbilitySiegeDeploy", sc.wall);
+	for (int f = 0; f < 120 && !sc.deploy->isDeployed(); ++f)
+	{
+		r.frame(1);
+	}
+	REQUIRE(sc.deploy->isDeployed());
+	Coord3D above{};
+	REQUIRE(portal.isEndPortalAboveWall(&above));
+	// a defender on the wall top beside the ladder's above-wall point, out of reach
+	Object *hero = nullptr;
+	for (float along : { 100.0f, -100.0f, 80.0f, -80.0f, 120.0f, -120.0f })
+	{
+		Object *h = r.make("GondorBoromir", above.x + tangent.x * along, above.y + tangent.y * along, enemy);
+		r.frame(1);
+		h->getAIUpdateInterface()->settleOnLayer();
+		if (isWallLayer(h->getAIUpdateInterface()->adapter().getLayer()))
+		{
+			hero = h;
+			break;
+		}
+		r.logic().destroyObject(h);
+		r.frame(1);
+	}
+	REQUIRE(hero);
+	bool pending = false;
+	const Coord3D after = meleeApproachGoal(*hero, *sc.ladder, pending);
+	const Coord3D &v = *sc.ladder->getPosition();
+	INFO("deployed goal " << after.x << ", " << after.y << ", " << after.z << "; above-wall " << above.x << ", " << above.y << ", " << above.z << "; ladder " << v.x
+						  << ", " << v.y << ", " << v.z << " radius " << r0);
+	MESSAGE("siegemelee1 goal " << after.x << " " << after.y << " " << after.z << " above " << above.x << " " << above.y << " " << above.z << " ladder " << v.x << " " << v.y
+								<< " " << v.z << " radius " << r0 << " requested " << hero->getAIUpdateInterface()->mover().requestedDestination().x << " "
+								<< hero->getAIUpdateInterface()->mover().requestedDestination().y << " " << hero->getAIUpdateInterface()->mover().requestedDestination().z);
+	CHECK(pf.isPointOnWall(after, false)); // walked onto the wall (at most 10 steps of the radius)
+	CHECK(after.z > v.z + 10.0f); // tolerance: the wall top's height depends on the dock; the radius point would have the ladder's ground z exactly
+	// on the line victim -> above-wall point
+	const float ax = above.x - v.x, ay = above.y - v.y, gx = after.x - v.x, gy = after.y - v.y;
+	CHECK(std::fabs(ax * gy - ay * gx) < 0.05f * std::sqrt(ax * ax + ay * ay) * std::sqrt(gx * gx + gy * gy) + 0.5f); // tolerance: collinear up to float steps
+	CHECK(ax * gx + ay * gy > 0.0f); // tolerance: a sign test (the goal lies toward the above-wall point, not away from it)
+	CHECK(pending); // the bypassed request was queued
+
+	// the same deployed ladder attacked from the ground: the radius point
+	const Coord3D groundSpot = r.freeSpot(sc.entry.position.x - sc.entry.direction.x * 200.0f, sc.entry.position.y - sc.entry.direction.y * 200.0f, 40.0f);
+	Object *grounded = r.make("GondorBoromir", groundSpot.x, groundSpot.y, enemy);
+	r.frame(1);
+	grounded->getAIUpdateInterface()->settleOnLayer();
+	REQUIRE(AIWorld::objectLayer(*grounded) == LAYER_GROUND);
+	const Coord3D fromGround = meleeApproachGoal(*grounded, *sc.ladder, pending);
+	CHECK(fromGround.z == v.z);
+	CHECK(std::fabs(dist2D(fromGround, v) - r0) < 0.01f); // tolerance: as above (double sqrt against the PC24 normalize)
+
+	// an undeployed ladder attacked by the same defender on the wall: the radius point (the deploy module is dropped, RW 0x74708A)
+	const Coord3D idleSpot = r.freeSpot(sc.entry.position.x - sc.entry.direction.x * 300.0f, sc.entry.position.y - sc.entry.direction.y * 300.0f, 60.0f);
+	Object *idle = r.make("IsengardSiegeLadder", idleSpot.x, idleSpot.y);
+	r.frame(1);
+	REQUIRE(SiegeDeploySpecialPower::of(*idle));
+	REQUIRE_FALSE(SiegeDeploySpecialPower::of(*idle)->isDeployed());
+	const Coord3D toIdle = meleeApproachGoal(*hero, *idle, pending);
+	const float ri = CombatQueries::boundingCircleRadius(*idle);
+	CHECK(toIdle.z == idle->getPosition()->z);
+	CHECK(std::fabs(dist2D(toIdle, *idle->getPosition()) - ri) < 0.01f); // tolerance: as above (double sqrt against the PC24 normalize)
+}
+
 TEST_CASE("siege1 retail: the scripts' DEPLOY_SIEGE_ON_NAMED_WALL / RETRACT_SIEGE_FROM_WALL / DEPLOY_SIEGE_NEAR_TEAM and IS_SEIGE_ATTACHED_TO_WALL (RW 0x7BD7A7 / 0x7BD7FC / 0x7C77EB / 0x7E5760)")
 {
 	if (!haveWorld("siege1 scripts"))
@@ -886,14 +1006,13 @@ TEST_CASE("siege1 retail: Grond (CrusherLevel 2) drives over an enemy soldier an
 	CHECK_FALSE(crushes("MordorBatteringRam"));
 }
 
-TEST_CASE("siege1: the stop lines of the siege deploy are S-4940 .. S-4943 and S-4945, and the siege modules have their runtime classes")
+TEST_CASE("siege1: the stop lines of the siege deploy are S-4940, S-4942 and S-4943 .. S-4945, and the siege modules have their runtime classes")
 {
 	const std::vector<std::string> lines = SiegeModules::stopLines();
-	REQUIRE(lines.size() == 4u);
+	REQUIRE(lines.size() == 3u);
 	CHECK(lines[0].rfind("[S-4940]", 0) == 0);
-	CHECK(lines[1].rfind("[S-4941]", 0) == 0);
-	CHECK(lines[2].rfind("[S-4942]", 0) == 0);
-	CHECK(lines[3].rfind("[S-4945]", 0) == 0);
+	CHECK(lines[1].rfind("[S-4942]", 0) == 0);
+	CHECK(lines[2].rfind("[S-4945]", 0) == 0);
 	CHECK(std::string(siegeExitStopLine()).rfind("[S-4943]", 0) == 0);
 	CHECK(std::string(SiegeModules::portalStopLine()) == lines[0]);
 }

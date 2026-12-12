@@ -127,6 +127,7 @@ std::string W3DShaderKey::Id() const
 	if (AlphaOverride) id += "_ao"; // lane BUILD-5 r3
 	if (OcclusionPass) id += "_occl" + std::to_string(OcclusionPass); // lane OCCLUDE-1
 	if (SelectionDecals) id += "_sel"; // lane SELWALL-1
+	if (Vegetation) id += "_veg";
 	return id;
 }
 
@@ -207,8 +208,9 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	}
 	if (shadowReceiver) line("#include \"res://shaders/object_shadow.gdshaderinc\"");
 	if (shadowReceiver) line("instance uniform bool w3d_receive_shadows : instance_index(1) = false;");
-	if (selectionDecals) line("#include \"res://shaders/selection_decals.gdshaderinc\""); // lane SELWALL-1
-	if (selectionDecals && shadowReceiver) line("varying vec3 v_shadow_over;"); // lane HERORING-1: the alpha decals over the shadowed surface (light())
+	if (shadowReceiver) line("#include \"res://shaders/selection_decals.gdshaderinc\""); // lane SELWALL-1
+	if (shadowReceiver) line("#include \"res://shaders/radius_cursor.gdshaderinc\"");
+	if (shadowReceiver) line("varying vec3 v_shadow_over;"); // lane HERORING-1: the alpha decals over the shadowed surface (light())
 
 	// ---- uniforms ----
 	line("uniform sampler2D w3d_palette : filter_nearest, repeat_disable;");
@@ -233,6 +235,18 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	line("global uniform mat3 w3d_lcol_inf;");
 	line("global uniform mat3 w3d_ldir_inf;");
 	line("global uniform float w3d_fogged_frac;"); // lane VISUAL-2: RW 0x46DFD0 FogAlpha / ClearAlpha
+	// lane FEAT-BLDFX-1: the dynamic light pool's contribution to the object lighting (TARGET RW 0x5DFAA3; DONOR BFME2 0x4423C / 0x6DE3D; the retail dynamic lights light
+	// objects, not terrain). xyz = the light's position in VIEW space (the device passes it there), w = its current far attenuation end (0 = off);
+	// the second vec4 is its current colour (the On_Frame_Update scale already applied). Four lights: the retail pool grows, but no retail FXList
+	// keeps more than a few pulses alive at once (the rest are reported, stop S-687).
+	line("global uniform vec4 w3d_pulse0;");
+	line("global uniform vec4 w3d_pulse0_col;");
+	line("global uniform vec4 w3d_pulse1;");
+	line("global uniform vec4 w3d_pulse1_col;");
+	line("global uniform vec4 w3d_pulse2;");
+	line("global uniform vec4 w3d_pulse2_col;");
+	line("global uniform vec4 w3d_pulse3;");
+	line("global uniform vec4 w3d_pulse3_col;");
 	if (k.OcclusionPass == W3D_OCCLUSION_PASS_COLOR)
 	{
 		// lane OCCLUDE-1: the players' occluded colours by slot (0xAARRGGBB as RGBA8 texels, RTS3DSceneOcclusion::occludedColor) and the switch
@@ -322,6 +336,16 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	line("}");
 	line("vec3 w3d_to_godot(vec3 v) { return vec3(v.x, v.z, -v.y); }");
 	line("vec3 w3d_to_linear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }");
+	// lane FEAT-BLDFX-1: one dynamic light, in view space: the retail W3DDynamicLight with FarAttenStart 1 and FarAttenEnd w (DONOR BFME2 0x4423C /
+	// 0x6DE3D). Linear far attenuation (INFERENCE, S-687) and a Lambert term against the surface normal; the caller adds it to its light sum.
+	line("vec3 w3d_dynamic_light(vec4 pulse, vec4 col, vec3 vpos, vec3 vnrm) {");
+	line("\tif (pulse.w <= 0.0) return vec3(0.0);");
+	line("\tvec3 d = pulse.xyz - vpos;");
+	line("\tfloat dl = length(d);");
+	line("\tfloat att = max(1.0 - dl / pulse.w, 0.0);");
+	line("\tif (att <= 0.0) return vec3(0.0);");
+	line("\treturn col.rgb * (att * max(dot(vnrm, d / max(dl, 1e-4)), 0.0));");
+	line("}");
 	if (k.Fog != W3DHardwareFog::FOG_DISABLE)
 	{
 		// lane RENDER-4 (S-1651): the map's hardware fog (globals w3d_fog / w3d_fog_color, W3DHardwareFog.h)
@@ -498,14 +522,37 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		line("\t\tvec3 ssum = vec3(0.0);");
 		line("\t\tfor (int i = 0; i < 3; i++) {");
 		line("\t\t\tfloat ndl = dot(wn, ld[i]);");
-		line("\t\t\tfloat ndh = dot(wn, normalize(vv + ld[i]));");
-		line("\t\t\tdsum += lc[i] * max(ndl, 0.0);");
-		// D3D9 lit clamps the power to [-127.9961, 127.9961]
-		line("\t\t\tssum += lc[i] * ((ndl > 0.0 && ndh > 0.0) ? pow(ndh, clamp(w3d_shininess, " + fmt(-W3D_LIT_POWER_LIMIT) + ", " + fmt(W3D_LIT_POWER_LIMIT) + ")) : 0.0);");
+		if (k.Vegetation)
+		{
+			// vegetation.fxo vs_1_1 blobs 6 / 7 (RW 0x4E6753 W3DVegetationBufferBase::allocateBuffers): abs(N.L) for directional lights 0..2, no specular
+			line("\t\t\tdsum += lc[i] * abs(ndl);");
+		}
+		else
+		{
+			line("\t\t\tfloat ndh = dot(wn, normalize(vv + ld[i]));");
+			line("\t\t\tdsum += lc[i] * max(ndl, 0.0);");
+			// D3D9 lit clamps the power to [-127.9961, 127.9961]
+			line("\t\t\tssum += lc[i] * ((ndl > 0.0 && ndh > 0.0) ? pow(ndh, clamp(w3d_shininess, " + fmt(-W3D_LIT_POWER_LIMIT) + ", " + fmt(W3D_LIT_POWER_LIMIT) + ")) : 0.0);");
+		}
 		line("\t\t}");
+		// lane FEAT-BLDFX-1: the dynamic light pool's contribution (DONOR BFME2 0x4423C), added to the directional sum like a retail scene light
+		line("\t\tdsum += w3d_dynamic_light(w3d_pulse0, w3d_pulse0_col, v_vpos, v_vnrm);");
+		line("\t\tdsum += w3d_dynamic_light(w3d_pulse1, w3d_pulse1_col, v_vpos, v_vnrm);");
+		line("\t\tdsum += w3d_dynamic_light(w3d_pulse2, w3d_pulse2_col, v_vpos, v_vnrm);");
+		line("\t\tdsum += w3d_dynamic_light(w3d_pulse3, w3d_pulse3_col, v_vpos, v_vnrm);");
 		line(k.HasDCG ? "\t\tvec4 vc = COLOR;" : "\t\tvec4 vc = vec4(1.0);");
-		line("\t\tv_lit0 = clamp(vec4((dsum * w3d_diffuse.rgb + amb * w3d_ambient_mat + w3d_emissive) * vc.rgb * 0.5, vc.a * w3d_diffuse.a), 0.0, 1.0);");
-		line("\t\tv_lit1 = clamp(ssum * w3d_spec_color * 0.5, 0.0, 1.0);");
+		if (k.Vegetation)
+		{
+			// vegetation.fxo has no ColorDiffuse / ColorAmbient / ColorEmissive / ColorSpecular parameters:
+			// oD0.rgb = clamp((dsum + amb) * vc.rgb * 0.5, 0, 1), oD0.a = vc.a, no specular
+			line("\t\tv_lit0 = clamp(vec4((dsum + amb) * vc.rgb * 0.5, vc.a), 0.0, 1.0);");
+			line("\t\tv_lit1 = vec3(0.0);");
+		}
+		else
+		{
+			line("\t\tv_lit0 = clamp(vec4((dsum * w3d_diffuse.rgb + amb * w3d_ambient_mat + w3d_emissive) * vc.rgb * 0.5, vc.a * w3d_diffuse.a), 0.0, 1.0);");
+			line("\t\tv_lit1 = clamp(ssum * w3d_spec_color * 0.5, 0.0, 1.0);");
+		}
 		line("\t}");
 	}
 	if (k.OcclusionPass)
@@ -630,6 +677,10 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		line("\t\tfloat sp = (ndh > 0.0 && ndl > 0.0) ? pow(ndh, w3d_shininess) : 0.0;");
 		line("\t\tcol += lc[i] * (base * ndl * on + w3d_spec_color * sp);");
 		line("\t}");
+		// lane FEAT-BLDFX-1: the dynamic light pool's contribution on the normal-mapped path (DONOR BFME2 0x4423C), diffuse like the
+		// directional lights above: times the surface colour, so a black texel stays black
+		line("\tcol += base * (w3d_dynamic_light(w3d_pulse0, w3d_pulse0_col, v_vpos, v_vnrm) + w3d_dynamic_light(w3d_pulse1, w3d_pulse1_col, v_vpos, v_vnrm)");
+		line("\t\t+ w3d_dynamic_light(w3d_pulse2, w3d_pulse2_col, v_vpos, v_vnrm) + w3d_dynamic_light(w3d_pulse3, w3d_pulse3_col, v_vpos, v_vnrm));");
 		line("\tcur = vec4(col, t0.a);");
 	}
 	else if (k.SimpleFx)
@@ -729,10 +780,13 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	}
 	if (k.Blend == W3D_GODOT_BLEND_OPAQUE && !alphaOverride)
 	{
-		// retail fades opaque meshes through the pivot fade; stay in the opaque pass with a dither
+		// retail fades opaque meshes through the pivot fade; stay in the opaque pass with a dither (S-029). Lane FADEFLOOR-1: a fade below 1/64 draws
+		// nothing. Retail blends such a surface at that alpha, which moves no frame buffer channel by 4 / 255 or more; the dither instead drew that share
+		// of the pixels fully opaque, a fixed screen pattern of dark dots: the front-end background (Background.apt's View3D model SFE_MenuBkgrnd)
+		// stays in the render list during a game at the first frame of its fade (0.0127), so 1.3 % of the screen showed it
 		line("\tif (v_fade < 0.999) {");
 		line("\t\tfloat ign = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));");
-		line("\t\tif (v_fade <= ign) { discard; }");
+		line("\t\tif (v_fade < 0.015625 || v_fade <= ign) { discard; }");
 		line("\t}");
 	}
 	if (k.OcclusionPass)
@@ -770,7 +824,7 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	{
 		line("\tALBEDO = clamp(cur.rgb, 0.0, 1.0);");
 	}
-	if (selectionDecals)
+	if (shadowReceiver)
 	{
 		// lane SELWALL-1 (an opaque surface only): the merge decals at the pixel's SAGE point (Godot (x, y, z) = SAGE (x, z, -y)), over the surface's
 		// colour as on the terrain (terrain.gdshader): the decal's colour decoded the same way, the surface's own colour kept for the shadow split below
@@ -778,16 +832,23 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		// only where the surface faces up (SEL_WALL_MIN_UP: the walkable top, a ramp, a stair's tread; not the wall's side faces)
 		line("\tbool sel_up = normalize(v_wnrm).y >= SEL_WALL_MIN_UP;");
 		line("\tvec3 sel_at = vec3(sel_world.x, -sel_world.z, sel_world.y);");
-		line("\tvec4 sela = sel_up ? sel_alpha_at(sel_at, true) : vec4(0.0);");
-		line("\tvec4 sel = sel_up ? sel_merge_at(sel_at, true) : vec4(0.0);");
+		line(std::string("\tvec4 sela = sel_up ? sel_alpha_projected_at(sel_at, ") + (selectionDecals ? "true" : "false") + ", true, clamp(cur.rgb, 0.0, 1.0)) : vec4(0.0);");
+		if (selectionDecals) line("\tvec4 sel = sel_up ? sel_merge_at(sel_at, true) : vec4(0.0);");
+		else line("\tvec4 sel = vec4(0.0);");
 		line("\tvec3 sel_ground = ALBEDO;");
 		// lane HERORING-1: the alpha decals (a hero's ring) first, blended over the surface's gamma colour, then the merge decals (as terrain.gdshader);
-		// the surface's shadowed share (sel_shadow, gamma) and the decals' colour over it (sel_over) go to light(), so the ring stays above the shadows
+		// the surface's shadowed share (sel_shadow, gamma) and the decals' colour over it (sel_over) go to light(), so the ring stays above the shadows.
+		// Lane ECOCIRCLE-2: an additive decal has a == 0 and only rgb, so either share draws the pair
 		line("\tvec3 sel_shadow = clamp(cur.rgb, 0.0, 1.0);");
 		line("\tvec3 sel_over = vec3(0.0);");
-		line("\tif (sela.a > 0.0) { sel_shadow *= 1.0 - sela.a; sel_over = sela.rgb; ALBEDO = w3d_to_linear(sel_shadow + sel_over); sel_ground = ALBEDO; }");
+		line("\tif (sela.a > 0.0 || any(greaterThan(sela.rgb, vec3(0.0)))) { sel_shadow *= 1.0 - sela.a; sel_over = sela.rgb; ALBEDO = w3d_to_linear(sel_shadow + sel_over); sel_ground = ALBEDO; }");
 		line("\tALBEDO = mix(ALBEDO, w3d_to_linear(clamp(sel.rgb, 0.0, 1.0)), sel.a);");
 		line("\tfloat sel_keep = 1.0 - sel.a;");
+		// Presentation extension (S-4640): project targeting previews onto upward opaque object faces too.
+		// Same linear-space composition as terrain.gdshader; retail stencil/receiver parity is unverified.
+		line("\tvec4 cursor = sel_up ? radius_cursor_sample(sel_at.xy) : vec4(0.0);");
+		line("\tif (radius_cursor_params.y > 0.5) { ALBEDO = mix(ALBEDO, w3d_to_linear(cursor.rgb), cursor.a); sel_keep *= 1.0 - cursor.a; }");
+		line("\telse { ALBEDO += w3d_to_linear(cursor.rgb) * cursor.a; }");
 	}
 	switch ((W3DGodotBlend)k.Blend)
 	{
@@ -806,41 +867,18 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	}
 	if (shadowReceiver)
 	{
-		if (selectionDecals)
-		{
-			line("\tv_shadow_color = sel_shadow;");
-			line("\tv_shadow_over = sel_over;");
-		}
-		else
-		{
-			line("\tv_shadow_color = clamp(cur.rgb, 0.0, 1.0);");
-		}
+		line("\tv_shadow_color = sel_shadow;");
+		line("\tv_shadow_over = sel_over;");
 		line("\tfloat shadow_enabled = w3d_receive_shadows ? w3d_shadow.w : 0.0;");
-		if (selectionDecals)
-		{
-			// lane SELWALL-1: the decal stays above the object shadows, as terrain.gdshader keeps it (only the surface's own share is shadowed)
-			line("\tEMISSION = ALBEDO - sel_ground * sel_keep * shadow_enabled;");
-			line("\tALBEDO = vec3(sel_keep * shadow_enabled);");
-		}
-		else
-		{
-			line("\tEMISSION = ALBEDO * (1.0 - shadow_enabled);");
-			line("\tALBEDO = vec3(shadow_enabled);");
-		}
+		// The overlays remain above object shadows, as on terrain.gdshader.
+		line("\tEMISSION = ALBEDO - sel_ground * sel_keep * shadow_enabled;");
+		line("\tALBEDO = vec3(sel_keep * shadow_enabled);");
 	}
 	line("}");
 	if (shadowReceiver)
 	{
 		line("void light() {");
-		if (selectionDecals)
-		{
-			// lane HERORING-1: object_shadow_light with the alpha decals over the shadowed surface (as terrain.gdshader)
-			line("\tif (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += shadow_to_linear(v_shadow_color * mix(w3d_shadow.rgb, vec3(1.0), ATTENUATION) + v_shadow_over);");
-		}
-		else
-		{
-			line("\tif (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += object_shadow_light(ATTENUATION);");
-		}
+		line("\tif (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += shadow_to_linear(v_shadow_color * mix(w3d_shadow.rgb, vec3(1.0), ATTENUATION) + v_shadow_over);");
 		line("}");
 	}
 	return c;

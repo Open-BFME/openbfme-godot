@@ -12,6 +12,7 @@
 #include "GameLogic/SnapshotXfer.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/AttributeModifiers.h"
 #include "GameLogic/AI/TurretAI.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/CombatQueries.h"
@@ -21,6 +22,7 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/InvisibilityModules.h"
+#include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/System/InvisibilityManager.h"
 #include "GameLogic/SimMath.h"
@@ -29,6 +31,8 @@
 #include "GameLogic/WeaponNugget.h"
 #include "GameLogic/WeaponSet.h"
 #include "GameLogic/Module/SiegeModules.h"
+#include "GameLogic/Module/FiringTrackerHelper.h"
+#include "GameLogic/Construction.h"
 
 #include <cstring>
 #include <stdexcept>
@@ -124,8 +128,19 @@ public:
 	std::uint32_t currentFrame() override { return m_w.owner().logic().getFrame(); }
 	GameLogicRandom &logicRandom() override { return m_w.owner().logic().random(); }
 	std::uint32_t weaponBonusConditionMask() override { return m_w.owner().weaponBonusConditionMask(); }
-	const WeaponBonusSet *globalWeaponBonusSet() override { return nullptr; } // GameData's WeaponBonus set is not loaded (S-320): the bonus of no condition is 1.0
-	float rateOfFireAttributeProduct() override { return 1.0f; }              // the attribute modifiers (S-320)
+	// PORT-114 (issue fork issue 298): GameData's global WeaponBonus set (RW 0x6CA7CF: `mov ecx,[eax+0xAD0]` with eax = [0xDE4364], tested before the add at
+	// RW 0x6CA4B5); null when no GameData block of the load set named WeaponBonus, which is RW's own null test
+	const WeaponBonusSet *globalWeaponBonusSet() override { return m_w.owner().logic().settings().globalWeaponBonusSet.get(); }
+	// RW 0x6CEF6D (Weapon::privateFireWeapon) -> RW 0x6CF042: source->getAttributeModifierProduct(0x15, &factor, nullptr, true) (RW 0x68C82D).
+	// Both editions: BFME2 1.06 game.dat has the same call (push 0x15 at 0x6CE3DB -> 0x68C15E, the factor passed to getDelayBetweenShots 0x6C9322),
+	// and both name tables list RATE_OF_FIRE as type 21.
+	// Pure const read on the owner's pool (safe on the PERF-WS logic job pool).
+	float rateOfFireAttributeProduct() override
+	{
+		float rof = 1.0f;
+		m_w.owner().attributeModifierProduct(ATTRIBUTE_RATE_OF_FIRE, nullptr, true, rof);
+		return rof;
+	}
 	// lane PERF-WS: the two reads below run on the logic job pool (computeWeaponStatusConditions through Weapon::getStatus): keep them reads when
 	// S-320 is ported
 	bool containedAmmo(const ObjectFilter &, unsigned &count) override
@@ -162,11 +177,28 @@ private:
 	ObjectWeapons &m_w;
 };
 
+// RW 0x696057 (lane MECH-D): a CAN_CLIMB_WALLS object is on a wall when its horde keeps one (Object::getHorde RW 0x694BF8, the contain's isScalingWall RW
+// 0x86BD54) or, without a horde, when it is CLIMBING or RAPPELLING (RW 0x696080: model conditions 0x67 / 0x69)
+bool objectIsOnWall(const Object &o)
+{
+	Object *horde = o.getHordeObject(false); // RW 0x693A1A: the object itself when HORDE, else its container
+	ContainModuleInterface *contain = horde ? horde->getContain() : nullptr;
+	HordeContainInterface *hc = contain ? contain->getHordeContainInterface() : nullptr;
+	if (hc)
+	{
+		return hc->isScalingWall();
+	}
+	static const int kClimbing = CombatNames::modelCondition("CLIMBING");
+	static const int kRappelling = CombatNames::modelCondition("RAPPELLING");
+	return o.testModelCondition(kClimbing) || o.testModelCondition(kRappelling);
+}
+
 const char *meleeReachStopLine()
 {
 	return "[S-3806] melee reach (RW 0x6ED843, lane PLAY-4): the footprint test of a unit target is ported; a SIEGE_TOWER target outside the boxes takes RW's top branch "
 		   "(RW 0x6EDB6F .. 0x6EDC74, lane SIEGE-1: a deployed tower's portal top attack point within 20 in height and the radii in x and y; the portal is WALL-2's, "
-		   "S-4940; INFERENCE: the attacker's Object + 0xB8 is its bounding circle radius); structure obstacle rings are ported, but wall-top / bridge-layer exceptions are not";
+		   "S-4940; INFERENCE: the attacker's Object + 0xB8 is its bounding circle radius); structure obstacle rings are ported, but RW 0x6ED843's WALK_ON_TOP_OF_WALL / bridge-layer tail is not (RW 0x6CC07C's "
+		   "layer rule after it is, lane WALLMELEE-1)";
 }
 
 class ObjectWeapons::RangeHost : public WeaponRangeHost
@@ -174,7 +206,10 @@ class ObjectWeapons::RangeHost : public WeaponRangeHost
 public:
 	explicit RangeHost(ObjectWeapons &w) : m_w(w) {}
 	ObjectWeapons &m_w;
-	bool rangeAttributeSum(float &) override { return false; }
+	// RW 0x6CA61F (WeaponRangeScale) -> RW 0x6CA641: source->getAttributeModifierSum(7, &sum, nullptr) (RW 0x68C818).
+	// Both editions: BFME2 1.06 game.dat 0x6C98E2 is the same body (push 7, call 0x68C149 at 0x6C9904, scale = sum + 1.0f); RANGE is type 7 in both.
+	// Pure const read on the owner's pool (safe on the PERF-WS logic job pool).
+	bool rangeAttributeSum(float &sum) override { return m_w.owner().attributeModifierSum(ATTRIBUTE_RANGE, nullptr, sum); }
 	// lane GARRISON-1: GameData GarrisonedRangeMultiplier (RW + 0x1224; RW 0x6CA61F applies it when >= 0 and the source is INSIDE_GARRISON)
 	float garrisonRangeScale() override { return m_w.owner().logic().settings().garrisonedRangeMultiplier; }
 	// lane GARRISON-1: RW 0x6FF412(source, 3): with an AI, the bounding radius plus the vision range (RW 0x68E43B: Object + 0x1B0, the template's VisionRange; its
@@ -207,8 +242,8 @@ public:
 	//   * a STRUCTURE target (RW 0x6ED8D5): rings around the unit footprint find the target obstacle id (RW 0x6ED937 .. 0x6EDA52).
 	//     The WALK_ON_TOP_OF_WALL / bridge-layer tail remains unported (S-3806).
 	//   * any other target (lane PLAY-4 r1): the footprint boxes (Pathfinder::meleeReachCells, RW 0x6EDB0C .. 0x6EDB69); a CAN_CLIMB_WALLS target on a wall
-	//     (RW 0x6EDAD4 -> 0x696057) is not ported (wall climbing is S-084: no unit climbs); a SIEGE_TOWER target outside the boxes takes the top branch
-	//     (RW 0x6EDB6F .. 0x6EDC74, lane SIEGE-1: siegeTowerTopReach; stop S-3806 for its inference).
+	//     (RW 0x6EDAD4 -> 0x696057, lane MECH-D: objectIsOnWall, and RW 0x66352C's squared edge distance below 5.0) is reached from below; a SIEGE_TOWER target
+	//     outside the boxes takes the top branch (RW 0x6EDB6F .. 0x6EDC74, lane SIEGE-1: siegeTowerTopReach; stop S-3806 for its inference).
 	bool meleeReach(const RangeSubject &source, const Coord3D &sourcePos, const RangeSubject &victim) override
 	{
 		if (!victim.object)
@@ -241,6 +276,17 @@ public:
 		{
 			return world->pathfinder().meleeStructureReach(*unit, sourcePos, *target, cells);
 		}
+		// RW 0x6EDAD4 (lane MECH-D): a CAN_CLIMB_WALLS victim that is on a wall (RW 0x696057: the horde's wall kept, or no horde and CLIMBING / RAPPELLING)
+		// is reached when RW 0x66352C's squared 2D edge distance (the centres' distance - both radii, 0 when the circles overlap; CircleDistanceSquared) is
+		// below the double at RW 0xC1B678, 5.0 (x87 compare, RW 0x6EDAF1 .. 0x6EDAFB); else the answer is false, without the footprint test. RW 0x66352C reads
+		// both objects' own positions (+0x38), not the position the reach is asked from (review prtrlo)
+		static const int canClimbWalls = CombatNames::kindOf("CAN_CLIMB_WALLS");
+		if (victim.object->isKindOf((unsigned)canClimbWalls) && objectIsOnWall(*victim.object))
+		{
+			const Object &self = source.object ? *source.object : m_w.owner();
+			const float d2 = CircleDistanceSquared(*self.getPosition(), source.boundingCircleRadius, *victim.object->getPosition(), victim.boundingCircleRadius);
+			return (double)d2 < 5.0;
+		}
 		if (world->pathfinder().meleeReachCells(*unit, sourcePos, *target, cells))
 		{
 			return true;
@@ -257,9 +303,25 @@ public:
 	}
 	// lane AIDATA-1: RW 0x6CC07C reads [TheAI + 0x18] + 0xD0, AIData ChaseFromBehindLimit (retail aidata.ini 50.0; the constructor's 50.0 RW 0xBD88C4)
 	float meleeRunDownLimit() override { return m_w.owner().logic().settings().chaseFromBehindLimit; }
-	bool victimFlag11A_40() override { return false; }
-	int layerOf(bool) override { return 0; }
-	bool victimLayerException() override { return false; }
+	// lane WALLMELEE-1, RW 0x6CC07C's layer rule (RW 0x6CC137 .. 0x6CC17E): a WALL_UPGRADE victim (template + 0x11A & 0x40) keeps the reach test's answer; else a source
+	// on the ground cannot hit a victim on a wall top (>= 0x11), and a source on a wall top a victim on the ground only through the victim's created
+	// DynamicPortalBehaviour (RW 0x863983, + 0x3C)
+	bool victimFlag11A_40(const RangeSubject &victim) override
+	{
+		static const int wallUpgrade = CombatNames::kindOf("WALL_UPGRADE");
+		return victim.object && victim.object->isKindOf((unsigned)wallUpgrade);
+	}
+	int layerOf(const RangeSubject &subject, bool victim) override // RW 0x68BBE0
+	{
+		const Object *o = subject.object ? subject.object : (victim ? nullptr : &m_w.owner());
+		return o ? (int)AIWorld::objectLayer(*o) : (int)LAYER_GROUND;
+	}
+	bool victimLayerException(const RangeSubject &victim) override
+	{
+		// RW 0x863983 through the siege modules' integration point (findSiegePortal: the tests' portal stands in for the module there)
+		SiegePortalInterface *portal = victim.object ? findSiegePortal(*const_cast<Object *>(victim.object)) : nullptr;
+		return portal && portal->portalCreated();
+	}
 	float m_meleeReach = 0.0f;
 };
 
@@ -275,13 +337,54 @@ public:
 	std::uint32_t weaponBonusConditionMask() override { return m_w.owner().weaponBonusConditionMask(); }
 	void setWeaponBonusConditionMask(std::uint32_t mask) override
 	{
-		// RW 0x8E3174 sets / clears the CONTINUOUS_FIRE_MEAN / FAST bits (2, 3) of the owner's weapon bonus mask
+		// RW 0x8E302A / 0x8E3174 set / clear the CONTINUOUS_FIRE_MEAN / FAST bits (2, 3) of the owner's weapon bonus mask (Object + 0x39C)
 		for (int bit : { (int)FiringTracker::CONDITION_CONTINUOUS_FIRE_MEAN, (int)FiringTracker::CONDITION_CONTINUOUS_FIRE_FAST })
 		{
 			m_w.owner().setWeaponBonusCondition(bit, (mask >> bit) & 1u);
 		}
 	}
 	void reloadAllWeapons() override { m_w.reloadAllAmmo(false); }
+	void clearAndSetFireConditions(unsigned clear, unsigned set) override
+	{
+		// RW 0x8E302A / 0x8E3174: two 0x4C-byte flag sets, byte 0xE bits 3 / 4 / 5 = model conditions 115 / 116 / 117, then RW 0x68D607(clear, set)
+		static const int kBits[3] = { Construction::modelConditionIndex("CONTINUOUS_FIRE_SLOW"), Construction::modelConditionIndex("CONTINUOUS_FIRE_MEAN"),
+			Construction::modelConditionIndex("CONTINUOUS_FIRE_FAST") };
+		Object::ModelConditionBits c{}, st{};
+		for (int i = 0; i < 3; ++i)
+		{
+			if (clear & (1u << i))
+			{
+				c[(size_t)kBits[i] >> 5] |= 1u << (kBits[i] & 31);
+			}
+			if (set & (1u << i))
+			{
+				st[(size_t)kBits[i] >> 5] |= 1u << (kBits[i] & 31);
+			}
+		}
+		m_w.owner().clearAndSetModelConditionFlags(c, st);
+	}
+	bool victimHordeID(unsigned victimID, unsigned &hordeID) override
+	{
+		const Object *victim = victimID != 0 ? m_w.owner().logic().findObjectByID(victimID) : nullptr;
+		if (!victim || !victim->testStatus((unsigned)CombatNames::statuses().hordeMember))
+		{
+			return false;
+		}
+		const Object *horde = victim->getHordeObject(false); // RW 0x693A1A(0)
+		hordeID = horde ? horde->getID() : 0u;
+		return true;
+	}
+	void postSpeedUpVoice() override { AudioApi::postUnitVoice(0x7DC, m_w.owner().getID()); } // RW 0x8E31F9: client (the drawable's voice)
+	void setWakeFrame(std::uint32_t sleep) override
+	{
+		// RW 0x8E34ED: the helper is made with the weapons (Object + 0x248, the template can possibly have a weapon); an object that fires without one is a bug
+		FiringTrackerHelper *h = m_w.owner().firingTrackerHelper();
+		if (!h)
+		{
+			throw std::logic_error("FiringTracker: '" + m_w.owner().getTemplate()->getName() + "' fired without a FiringTrackerHelper");
+		}
+		h->wakeAfterShot((UpdateSleepTime)sleep);
+	}
 
 private:
 	ObjectWeapons &m_w;
@@ -317,6 +420,21 @@ void ObjectWeapons::makeCrushWeapons()
 }
 
 // RW 0x6CF328 -> privateFireWeapon RW 0x6CEF6D with the victim as the target
+void ObjectWeapons::forceFireExtraWeapon(Weapon &w, Object &victim)
+{
+	if (!w.getTemplate())
+	{
+		return;
+	}
+	Weapon::FireArgs args;
+	args.target.hasVictim = true;
+	args.target.victimID = victim.getID();
+	args.target.victimPosition = *victim.getPosition();
+	args.ignoreRanges = true; // RW 0x006CF413: push 1
+	ObjectWeaponDelivery delivery(*m_owner, *this, *w.getTemplate(), w);
+	w.privateFireWeapon(host(), delivery, args);
+}
+
 void ObjectWeapons::fireExtraWeapon(Weapon &w, Object &victim)
 {
 	if (!w.getTemplate())
@@ -1441,6 +1559,22 @@ float ObjectWeapons::currentAttackRangeNoTarget() const
 	return WeaponGetAttackRangeNoTarget(*w->getTemplate(), bonus, *self->m_rangeHost, src);
 }
 
+float ObjectWeapons::attackRangeNoTargetFor(const Weapon &weapon, const Object &source) const
+{
+	if (!weapon.getTemplate())
+	{
+		return 0.0f;
+	}
+	ObjectWeapons *self = const_cast<ObjectWeapons *>(this);
+	ObjectWeapons *sw = const_cast<Object &>(source).getWeapons();
+	WeaponBonus bonus;
+	if (sw)
+	{
+		weapon.computeBonus(sw->host(), 0, bonus); // RW 0x6CA7AC(source, 0, bonus)
+	}
+	return WeaponGetAttackRangeNoTarget(*weapon.getTemplate(), bonus, sw ? sw->rangeHost() : *self->m_rangeHost, subjectOf(source));
+}
+
 bool ObjectWeapons::isTooClose(const Object &victim) const
 {
 	const Weapon *w = weaponInSlot(m_curSlot);
@@ -1571,9 +1705,18 @@ bool ObjectWeapons::fireCurrentWeapon(Object *victim, const Coord3D *pos)
 	}
 	ObjectWeaponDelivery delivery(*m_owner, *this, t, *w);
 	const bool reloaded = w->privateFireWeapon(host(), delivery, args);
-	if (reloaded || t.m_idleAfterFiringDelay == 0xFFFFFFFFu)
+	// RW 0x6920AD .. 0x69212B (disassembled): after 0x6CF34B -> 0x6CEF6D (privateFireWeapon) the release (0x68DF11(1) at RW 0x69212B) is gated
+	// only by that call's reloaded answer (`cmp [ebp-1], bl; je` at RW 0x692122). The ZH-era `|| IdleAfterFiringDelay == -1` clause is not in
+	// RW's function: it released the ordered FIRE_WEAPON lock at the strike's shot, the next chooseBestWeaponForTarget re-picked the SECONDARY
+	// (a ready weapon while the fired one reloads), and the attack left at RW 0x751482's weapon-changed gate before the run-through could run
+	// (fork issue 395 Q2: "the charge does not happen"). ClipSize 0 is unlimited (0x7FFFFFFF at reloadWithBonus), so a clipless weapon never
+	// answers reloaded and keeps its lock until the state releases it (RW 0x74D8D2 at the charge exit).
+	// The object-target overload RW 0x69200A differs: it ignores privateFireWeapon's answer and releases only when IdleAfterFiringDelay (template
+	// + 0x78) is -1 (`cmp [eax+0x78], -1; jnz` at RW 0x692090, release at RW 0x69209A). The port keeps its earlier rule there (reloaded or
+	// -1), so only position targets change here; dropping `reloaded` from the object path is a follow-up.
+	if (victim ? (reloaded || t.m_idleAfterFiringDelay == 0xFFFFFFFFu) : reloaded)
 	{
-		releaseWeaponLock(LOCKED_TEMPORARILY); // ZH: unlock when loaded; RW: IdleAfterFiringDelay == -1 releases it after every shot
+		releaseWeaponLock(LOCKED_TEMPORARILY);
 	}
 	m_tracker.shotFired(*m_trackerHost, *w, victim ? victim->getID() : 0u, args.target.victimPosition, false);
 	// RW 0x8E3411 .. 0x8E34DD (inside FiringTracker::shotFired): the weapon's FireSound (template + 0xC8) attached to the shooter, looped while it keeps
@@ -1687,6 +1830,7 @@ void ObjectWeapons::resetFiringTracker(bool hard)
 
 std::uint32_t ObjectWeapons::updateFiringTracker()
 {
+	m_trackerRanFrame = m_owner->logic().getFrame();
 	return m_tracker.update(*m_trackerHost);
 }
 

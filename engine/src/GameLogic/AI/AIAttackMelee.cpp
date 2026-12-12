@@ -15,7 +15,9 @@
 //     is stored; a crushable victim: an ordinary request (RW 0x667ED1(pos, 0)) to it, true; a unit nearer than the gate, or a WALL_UPGRADE victim -> false; a fleeing
 //     victim (RW 0x7468D5): led by its facing * (bounding radius * 2 + 60), + 0x48 = 0, the ordinary request, the result is the AI's waiting flag; else the point
 //     victim + normalize(unit - victim) * the victim's bounding radius goes to requestMeleeApproachPath (RW 0x6639CF, offset applied): true -> + 0x49 = waiting, true;
-//     false -> false;
+//     false -> false; lane SIEGEMELEE-1 (RW 0x747021 .. 0x7471A5): a unit off the ground attacking a deployed SIEGE_TOWER whose portal's AboveWall point is on a wall
+//     (RW 0x863EB3) takes normalize(that point - victim) (3D) instead, walks the point by that step up to 10 times until it is on a wall (RW 0x6EA857) and requests
+//     it with the offset bypassed;
 //   * 0xE2 onEnter RW 0x74F599: + 0x50 = -1, + 0x48 = 0, the path frame, + 0x70 and + 0x6C cleared; a victim that exists, a unit not FLEE_OFF_MAP and a weapon: the
 //     weapon reaches -> the goal reservation on the unit's own position (RW 0x68B3BD), IS_MELEE_ATTACKING on, SUCCESS; else the victim's position (+ 0x58); a horde
 //     member inside its horde -> IS_MELEE_ATTACKING off, FAILURE; the path destroyed, computePath true -> (no wait) the move's onEnter, + 0x48 = 1 / (waiting) CONTINUE;
@@ -37,7 +39,7 @@
 // INFERENCE (stop S-787): the machine-busy test (RW 0x8DBDFF), RW 0x694C0D (stealth: none), RW 0x792973, RW 0x744B25, AI vslot 0x168 and the + 0x3CC byte are not
 // ported (taken as false); STAND_GROUND's RW 0x6FF7FA is "the weapon reaches"; the fire-during-approach sub-state of 0xE2 (+ 0x4C / + 0x50, RW 0x740E39) and the
 // run-down speed of a fleeing victim are not ported; the own-position reservation does not write AI + 0x180 / + 0x3B0 (RW 0x68B411); the re-acquisition filters of
-// 0xE5 are TargetFinder's (S-326); RW 0x68C9AC is the victim's position; the siege-deploy branches are not ported.
+// 0xE5 are TargetFinder's (S-326); RW 0x68C9AC is the victim's position; 0xE2's siege-deploy use (RW 0x7463E8) is not ported (0xE1's is, SIEGEMELEE-1).
 
 #include "GameLogic/AI/AIAttackMelee.h"
 
@@ -52,6 +54,8 @@
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/SiegeModules.h"
+#include "GameLogic/Module/SiegePortalInterface.h"
 #include "GameLogic/Module/SquishCollide.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -226,24 +230,67 @@ bool AIAttackMeleeApproachState::computePath()
 	}
 	if (AttackTargetFleeing(self, *victim))
 	{
+		// lane FLEECHASE-1, RW 0x746F51 .. 0x747010 (BFME2 decomp AIStatesBfmeComputePath.cpp:916, both editions): the lead point, adjustsDestination off (state
+		// + 0x48: the port's move is always made without the adjustment), requestPath(lead, 0), the waiting flag copied (+ 0x49 = AI + 0x3B1) and FALSE: onEnter
+		// goes on to the engage state (0xE2, its own lead) and update fails (the port returned the waiting flag and kept its approach move on the lead)
 		m_dest = fleeingLead(*victim, m_victimPos);
 		m_moveEntered = false;
 		mv.requestPath(m_dest, false);
 		m_pending = mv.isWaitingForPath();
-		return m_pending;
+		return false;
 	}
-	float dx = SimMath::subf32(self.getPosition()->x, m_victimPos.x), dy = SimMath::subf32(self.getPosition()->y, m_victimPos.y);
-	const float len = SimMath::fstpDword(SimMath::sqrtPC24((double)SimMath::sumSquares3(dx, dy, 0.0f)));
+	// lane SIEGEMELEE-1, RW 0x747021 .. 0x7470E9 (BFME2 0x745393, AIStatesBfmeComputePath.cpp:925-957; B1 AIAttackMeleeApproachState_computePath.cpp, both editions): a
+	// SIEGE_TOWER victim (tt + 0x113 bit 0x20) of a unit off the ground layer (RW 0x68BBE0 != 1): its SiegeDeploySpecialPower (RW 0x68BDA5, kept only while deployed,
+	// RW 0x8C9C01) and its portal (RW 0x863983). With both, the portal's above-wall point (RW 0x863EB3, written to the goal + 0x20) gives the direction from the
+	// victim (3D) and `adjusted`
+	float dx = SimMath::subf32(self.getPosition()->x, m_victimPos.x), dy = SimMath::subf32(self.getPosition()->y, m_victimPos.y), dz = 0.0f;
+	bool adjusted = false;
+	if (victim->isKindOfName("SIEGE_TOWER") && AIWorld::objectLayer(self) != LAYER_GROUND)
+	{
+		SiegeDeploySpecialPower *deploy = SiegeDeploySpecialPower::of(*victim);
+		SiegePortalInterface *portal = findSiegePortal(*victim);
+		if (deploy && !deploy->isDeployed())
+		{
+			deploy = nullptr;
+		}
+		Coord3D above = m_dest;
+		if (deploy && portal && portal->isEndPortalAboveWall(&above))
+		{
+			dx = SimMath::subf32(above.x, m_victimPos.x);
+			dy = SimMath::subf32(above.y, m_victimPos.y);
+			dz = SimMath::subf32(above.z, m_victimPos.z);
+			adjusted = true;
+		}
+	}
+	// Coord3D::normalize (RW 0x403175), then victim + direction * the victim's bounding radius (+ 0xB8)
+	const float len = SimMath::fstpDword(SimMath::sqrtPC24((double)SimMath::sumSquares3(dx, dy, dz)));
 	if (len != 0.0f)
 	{
 		const float inv = SimMath::divf32(1.0f, len);
 		dx = SimMath::mulf32(dx, inv);
 		dy = SimMath::mulf32(dy, inv);
+		dz = SimMath::mulf32(dz, inv);
 	}
 	const float r = CombatQueries::boundingCircleRadius(*victim);
-	m_dest = Coord3D{ SimMath::addf32(m_victimPos.x, SimMath::mulf32(r, dx)), SimMath::addf32(m_victimPos.y, SimMath::mulf32(dy, r)), m_victimPos.z };
-	if (!mv.requestMeleeApproachPath(m_dest, false))
+	const Coord3D step{ SimMath::mulf32(r, dx), SimMath::mulf32(dy, r), SimMath::mulf32(r, dz) };
+	m_dest = Coord3D{ SimMath::addf32(m_victimPos.x, step.x), SimMath::addf32(m_victimPos.y, step.y), adjusted ? SimMath::addf32(m_victimPos.z, step.z) : m_victimPos.z };
+	if (adjusted)
 	{
+		// RW 0x74715E .. 0x7471A3: up to 10 steps of the scaled direction until the point is on a wall (Pathfinder::isPointOnWall(goal, false), RW 0x6EA857)
+		const Pathfinder &pf = a.world().pathfinder();
+		for (int i = 0; i < 10; ++i)
+		{
+			if (pf.isPointOnWall(m_dest, false))
+			{
+				break;
+			}
+			m_dest = Coord3D{ SimMath::addf32(m_dest.x, step.x), SimMath::addf32(m_dest.y, step.y), SimMath::addf32(m_dest.z, step.z) };
+		}
+	}
+	// RW 0x7471A5: requestMeleeApproachPath(goal, adjusted): the above-wall point is taken as it is (no MeleeApproachDist offset)
+	if (!mv.requestMeleeApproachPath(m_dest, adjusted))
+	{
+		m_pending = mv.isWaitingForPath(); // RW 0x7471B3 -> 0x747001 (lane FLEECHASE-1): a refused request copies the waiting flag too
 		return false;
 	}
 	m_pending = mv.isWaitingForPath();
@@ -389,7 +436,7 @@ bool AIAttackMeleeEngageState::reserveOwnPosition()
 	// RW 0x68B3BD(own position, layer); the AI + 0x180 / + 0x3B0 writes of RW 0x68B411 are not ported (S-787)
 	AIUpdateInterface &a = ai();
 	Coord3D p = *owner().getPosition();
-	a.world().pathfinder().updateGoal(a.adapter(), &p, LAYER_GROUND);
+	a.world().pathfinder().updateGoal(a.adapter(), &p, a.adapter().getLayer()); // RW 0x74F6BE / 0x74F7FC: the owner's layer (RW 0x68BBE0), lane WALLMELEE-1
 	setMeleeFlag(owner(), true);
 	return true;
 }
@@ -453,7 +500,7 @@ bool AIAttackMeleeEngageState::computePath()
 	m_noDest = !(target && pf.findMeleeEngagementLocation(obj, info, *target, range, &m_dest));
 	if (!m_noDest)
 	{
-		pf.updateGoal(obj, &m_dest, LAYER_GROUND); // RW 0x68B3AB
+		pf.updateGoal(obj, &m_dest, pf.getLayerAt(obj, m_dest)); // RW 0x68B3AB -> 0x8E28AC: the goal's layer for the unit (RW 0x680A75), lane WALLMELEE-1
 		mv.requestPath(m_dest, true);
 		m_pending = mv.isWaitingForPath();
 		return true;

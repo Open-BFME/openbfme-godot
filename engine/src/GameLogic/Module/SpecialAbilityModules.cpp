@@ -7,7 +7,10 @@
 #endif
 
 #include "GameLogic/Module/SpecialAbilityModules.h"
+#include "Common/Audio/AudioRequests.h"
 #include "GameLogic/Combat/CombatLineOfSight.h"
+#include "GameLogic/AI/AIPathfind.h"
+#include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/SnapshotXfer.h"
 #include "GameLogic/Module/GiantBirdAIUpdate.h"
 #include "GameLogic/Module/EmotionModules.h"
@@ -15,6 +18,7 @@
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Contain/OpenContainRuntime.h"
 
+#include "Common/Audio/AudioRequests.h"
 #include "Common/GameCommon.h"
 #include "Common/INIException.h"
 #include "Common/Player.h"
@@ -24,6 +28,7 @@
 #include "Common/Thing/ModuleFactory.h"
 #include "Common/Thing/ThingFactory.h"
 #include "GameClient/FXList.h"
+#include <atomic>
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/CombatQueries.h"
@@ -53,6 +58,31 @@
 #include <cstring>
 #include <initializer_list>
 #include <stdexcept>
+
+// lane PORT-46: RW 0x8B1142 (ToggleMountedSpecialAbilityUpdate vtable 0xC6BDA0 slot 0x50) and its twin RW 0x8B4455 (SpecialDisguiseUpdate vtable
+// 0xC6CF88 slot 0x50): while the base handler RW 0x851E9F still has packing frames, UNPACKING (state 2) goes 1.0 -> OpacityTarget over UnpackTime
+// (data + 0x88) and PACKING goes OpacityTarget -> 1.0 over PackTime (data + 0x84). The fraction is 1 - framesLeft / total under x87 PC24
+// (RW 0x8B119F .. 0x8B11D7 / RW 0x8B44B2 .. 0x8B44EA), then (to - from) * fraction + from, rounded by fstp dword. Only the drawable's opacity is
+// written (RW 0x8B11F0 / RW 0x8B4513: drawable + 0xB0); no module-side float state belongs to RW 0x8B1142
+static float packingFadeOpacity(float opacityTarget, int packingState, unsigned framesLeft, unsigned unpackFrames, unsigned packFrames)
+{
+	float from, to;
+	unsigned total;
+	if (packingState == 2) // RW 0x8B115B / 0x8B4461: state 2 = UNPACKING
+	{
+		from = 1.0f;          // RW 0x8B1164 / 0x8B4477: DAT 0xBD1908
+		to = opacityTarget;   // RW 0x8B1177 / 0x8B448A: data + 0xD0 / + 0xD4
+		total = unpackFrames; // RW 0x8B116C / 0x8B447F: data + 0x88
+	}
+	else // RW 0x8B1181 / 0x8B4494: PACKING
+	{
+		from = opacityTarget; // RW 0x8B1181 / 0x8B4494
+		to = 1.0f;            // RW 0x8B1194 / 0x8B44A7
+		total = packFrames;   // RW 0x8B1189 / 0x8B449C: data + 0x84
+	}
+	const double q = SimMath::pc24SubW(1.0, SimMath::pc24DivW(SimMath::fildU32(framesLeft), SimMath::fildU32(total)));
+	return SimMath::fstpDword(SimMath::pc24AddW(SimMath::pc24MulW(SimMath::pc24SubW((double)to, (double)from), q), (double)from));
+}
 
 namespace
 {
@@ -454,9 +484,20 @@ void SpecialDisguiseUpdateModuleData::buildFieldParse(MultiIniFieldParse &p)
 // ---------------------------------------------------------------------------------------------------------------------------------
 // SpecialAbilityUpdate
 // ---------------------------------------------------------------------------------------------------------------------------------
+namespace
+{
+// the audio side's holder keys of the ability loops (lane PORT-93): one per module instance, as AudioLoopUpgrade::soundKey
+std::uint32_t nextAbilityLoopKey()
+{
+	static std::atomic<std::uint32_t> next{ 1 };
+	return next.fetch_add(1, std::memory_order_relaxed);
+}
+} // namespace
+
 SpecialAbilityUpdate::SpecialAbilityUpdate(Thing *thing, const SpecialAbilityUpdateModuleData *data)
 	: UpdateModule(thing, data)
 	, m_data(data)
+	, m_activeLoopKey(nextAbilityLoopKey())
 {
 	friend_setNextCallFrame((UnsignedInt)UPDATE_SLEEP_FOREVER); // RW 0x851D42: RW 0x850C32(object, 0x3FFFFFFF)
 }
@@ -720,6 +761,41 @@ void SpecialAbilityUpdate::restartPersistent() // RW 0x8524BC
 	m_prepFrames = m_data->m_persistentPrepFrames;
 }
 
+// lane PORT-93: RW 0x854008 .. 0x85405B (the tail of SpecialAbilityUpdate::triggerAbilityEffect). The data's ActiveLoopSound (+ 0x34) empty: nothing (RW 0x854008
+// tests module + 0x34). Else the manager (RW 0xDE42FC) is asked whether the kept handle at module + 0x38 still sounds (vslot 0xD0 = isCurrentlyPlaying, RW 0x854014
+// / 0x854019): it does, so the loop is not added a second time (RW 0x854021), else the event is built for the object's player (RW 0x853FD0 .. 0x853FF6: the
+// TriggerSound's construction, the same block) with the object's id (RW 0x854023 / 0x854026, RW 0x6DB5B3) and added through the manager's vslot 0x64 (RW 0x85404B);
+// its result is stored at + 0x38 (RW 0x854054). The port keeps that handle on the audio side, keyed by this module (AudioApi::resumeHeldSound).
+void SpecialAbilityUpdate::startActiveLoopSound()
+{
+	if (m_data->m_activeLoopSound.empty())
+	{
+		return;
+	}
+	const Object *obj = getObject();
+	const Player *p = obj->getControllingPlayer();
+	AudioApi::resumeHeldSound(AudioApi::HELD_ABILITY_LOOP, m_data->m_activeLoopSound, m_activeLoopKey, obj->getID(), p ? p->getPlayerIndex() : -1);
+	m_activeLoopHeld = true;
+}
+
+// lane PORT-93: RW 0x85311B pushes module + 0x38 to the manager's vslot 0x6C (removeAudioEvent) and RW 0x853131 stores 1 back into + 0x38 (the value the
+// constructor's RW 0x851D42 leaves); both run before the preparation's end (RW 0x853134 -> 0x85260A). Removal of a handle that does not sound is a no-op (RW 0x45CEE9).
+SpecialAbilityUpdate::~SpecialAbilityUpdate()
+{
+	// a module that goes while its loop sounds (the object destroyed, a load replacing the world) takes its loop with it: the audio side's entry is
+	// this module's key, which nothing else would ever remove
+	if (m_activeLoopHeld)
+	{
+		stopActiveLoopSound();
+	}
+}
+
+void SpecialAbilityUpdate::stopActiveLoopSound()
+{
+	AudioApi::stopHeldSound(AudioApi::HELD_ABILITY_LOOP, m_activeLoopKey);
+	m_activeLoopHeld = false;
+}
+
 // RW 0x85260A
 void SpecialAbilityUpdate::endPreparation()
 {
@@ -783,8 +859,7 @@ bool SpecialAbilityUpdate::withinStartAbilityRange()
 			m_targetID = INVALID_ID; // RW 0x852175
 			return false;
 		}
-		// RW 0x852127: ContactPointOverride (RW 0x690BD2, the bone position: S-860) falls back to the edge distance; a source HORDE with
-		// ApproachUntilMembersInRange uses its formation radius (S-860).
+		// RW 0x852127: ContactPointOverride (RW 0x690BD2, the bone position: S-860) falls back to the edge distance below.
 		// lane STARTRANGE-1: RW 0x85212D tests the TARGET's template + 0x118 bit 4, KindOf CHUNK_VENDOR (132; not a structure test): that target answers
 		// with its box distance to the source (RW 0x852137 -> RW 0x8513FD -> RW 0x68F430, thiscall on the target). BFME2 1.06: the same (m_kindof[4] bit 4,
 		// retail 0x44F28E)
@@ -792,6 +867,19 @@ bool SpecialAbilityUpdate::withinStartAbilityRange()
 		if (kChunkVendor >= 0 && t->isKindOf((unsigned)kChunkVendor))
 		{
 			dist2 = CombatQueries::boxDistanceSquared2D(*t, *obj);
+		}
+		else if (isHorde(*obj) && m_data->m_approachUntilMembersInRange)
+		{
+			// PORT-58: RW 0x85213E .. 0x852171 (tier A to BFME2 1.06 SpecialAbilityUpdateIsWithinStartAbilityRange.cpp, retail 0x44F28E):
+			// a HORDE caster (+ 0x115 bit 5) with ApproachUntilMembersInRange (+ 0xC5) takes its 2D center distance squared to the target (RW 0x66137C,
+			// x87 PC24 in register) plus its own bounding circle radius (Object + 0xB8 = GeometryInfo::m_boundingCircleRadius, un-squared, RW 0x852168 fadd
+			// -> RW 0x85216E fstp dword), NOT edge distance and NOT subtracting target radius.
+			const Coord3D &tp = *t->getPosition();
+			const Coord3D &op = *obj->getPosition();
+			const double dx = SimMath::pc24SubW((double)tp.x, (double)op.x);
+			const double dy = SimMath::pc24SubW((double)tp.y, (double)op.y);
+			const double sumSq = SimMath::pc24AddW(SimMath::pc24MulW(dy, dy), SimMath::pc24MulW(dx, dx));
+			dist2 = SimMath::fstpDword(SimMath::pc24AddW(sumSq, (double)CombatQueries::boundingCircleRadius(*obj)));
 		}
 		else
 		{
@@ -1102,14 +1190,93 @@ void SpecialAbilityUpdate::approachTarget()
 		return;
 	}
 	m_lastTargetPos = *t->getPosition();
-	if (bird)
+	// lane APPROACH-859, RW 0x853AEE .. 0x853B58 (BFME2 1.06: the same body, SpecialAbilityUpdate::rva00450AE9 / retail 0x450AE9 in Open-BFME-2).
+	// RW 0x853AF3: retail makes the AI ignore the target as an obstacle (RW 0x66831A, AI + 0x164) before the move. NOT PORTED (S-859): retail's commands
+	// 0x47 / 0x48 run their own move state (BFME2 AIMoveToStateSA, vtable 0xC11F00, onEnter 0x34C8C5 / update 0x347A51: a frame limit and an AI slot 136
+	// call the port's AI_MOVE_TO lacks), and with only the ignore the port's plain move goes to the target's centre unadjusted: the BFME2 tutorial's
+	// outpost capture and skirmish AI attacks stall (test_bfme2camp1 Beginner Tutorial objective 5, test_skirmish_ai_attack Isengard arrival)
+	++m_unported;
+	// RW 0x853AFB .. 0x853B15: a STRUCTURE target (template + 0x108 bit 7), a target on the ground layer (RW 0x68BBE0 == 1) or StartAbilityRange (+ 0x4C)
+	// not above 50 (RW 0xBD88C4, comiss / ja, read at RW 0x853A2E) moves to the object (RW 0x852DC5(target, 2): AI command 0x48)
+	static const int kStructure = ObjectTemplateInfoBuilder::kindOfIndex("STRUCTURE");
+	const bool structure = kStructure >= 0 && t->isKindOf((unsigned)kStructure);
+	const float range = m_data->m_startAbilityRange;
+	if (!structure && AIWorld::objectLayer(*t) != LAYER_GROUND && range > 50.0f)
 	{
-		bird->aiAbilityMoveTo(*t->getPosition(), CMD_FROM_AI); // RW 0x852DC5(target, 2): AI command 0x48 -> RW 0x76A04A with the object's position
+		// RW 0x853B17 .. 0x853B49: the target's position, moved to the approach point (RW 0x851607; its answer is not read), then RW 0x853ADB:
+		// RW 0x852D59(point, 2), AI command 0x47
+		Coord3D pos = *t->getPosition();
+		(void)approachPoint(pos, range);
+		if (bird)
+		{
+			bird->aiAbilityMoveTo(pos, CMD_FROM_AI); // lane FLY-1: the bird takes command 0x47 itself (RW 0x76D995)
+			return;
+		}
+		ai->aiMoveToPosition(pos, CMD_FROM_AI);
 		return;
 	}
-	// RW 0x853AEE: a structure target, a target on another layer or StartAbilityRange <= 50 (RW 0xBD88C4) moves to the object (AI command 0x48);
-	// otherwise the approach point at StartAbilityRange (RW 0x851607, a pathfinder cell walk: S-859) is also the object here
-	ai->aiMoveToObject(t, CMD_FROM_AI);
+	if (bird)
+	{
+		bird->aiAbilityMoveToObject(t, CMD_FROM_AI); // RW 0x852DC5(target, 2): command 0x48 keeps the ID until RW 0x76DAEE executes it
+		return;
+	}
+	ai->aiMoveToObject(t, CMD_FROM_AI); // RW 0x853B53: RW 0x852DC5(target, 2)
+}
+
+// lane APPROACH-859: RW 0x851607 (thiscall, ret 8; BFME2 1.06 retail 0x44E85E, Open-BFME-2 SpecialAbilityUpdate::rva0044E85E, the same body).
+// TARGET facts: the caster's layer (RW 0x68BBE0) above 1 answers true with `pos` unchanged; no AI (+ 0x260) answers false. dir = pos - caster (SSE subss,
+// z = 0), the step count = -1 - cvttss2si(range mulss -0.1f) (RW 0xBDBC70), dir normalised by RW 0x405553 (x87 length (z*z + y*y) + x*x, CRT sqrt, then
+// 1.0f divss the stored length and mulss each component), times 10.0f (RW 0xBD83D8). Each step subtracts dir from the point (SSE); the first point
+// whose layer for the caster (TerrainLogic::getLayerForDestination RW 0x680A75) is the ground (1) and that the pathfinder reaches quickly from the
+// caster's position (RW 0x6F5BB0(caster, its position, point, 0)) is written back (true). None: false, `pos` unchanged.
+bool SpecialAbilityUpdate::approachPoint(Coord3D &pos, float range) const
+{
+	const Object *obj = getObject();
+	if (AIWorld::objectLayer(*obj) > LAYER_GROUND)
+	{
+		return true; // RW 0x85161B
+	}
+	const AIUpdateInterface *ai = obj->getAIUpdateInterface();
+	AIWorld *world = obj->logic().aiWorld();
+	if (!ai || !world)
+	{
+		return false; // RW 0x851627 (the port's AI world exists whenever an AI does)
+	}
+	const Coord3D &from = *obj->getPosition();
+	Coord3D dir = { SimMath::subf32(pos.x, from.x), SimMath::subf32(pos.y, from.y), 0.0f };
+	// RW 0x85168C .. 0x8516A3: or edi, -1; sub edi, eax (32-bit: -1 - 0x80000000 wraps to 0x7FFFFFFF, the value the 64-bit difference gives)
+	const long long steps = -1LL - (long long)SimMath::cvttss2si(SimMath::mulf32(range, -0.1f));
+	// RW 0x405553
+	const double sumSq = SimMath::pc24AddW(SimMath::pc24AddW(SimMath::pc24MulW(dir.z, dir.z), SimMath::pc24MulW(dir.y, dir.y)), SimMath::pc24MulW(dir.x, dir.x));
+	const float length = SimMath::fstpDword(SimMath::sqrtPC24(sumSq));
+	if (!(length > 0.0f))
+	{
+		// INFERENCE: retail has no zero test (1 / 0 makes every step NaN and no NaN point passes the layer / path tests in retail's cell lookups); the
+		// port's cell lookup is not specified for NaN, so a caster standing on the target's position finds no point
+		return false;
+	}
+	const float inv = SimMath::divf32(1.0f, length);
+	dir.x = SimMath::mulf32(SimMath::mulf32(dir.x, inv), 10.0f); // RW 0x8516C9 .. 0x8516D1
+	dir.y = SimMath::mulf32(SimMath::mulf32(dir.y, inv), 10.0f);
+	dir.z = SimMath::mulf32(SimMath::mulf32(dir.z, inv), 10.0f);
+	Coord3D point = pos;
+	const Pathfinder &pf = world->pathfinder();
+	for (long long i = 0; i < steps; ++i)
+	{
+		point.x = SimMath::subf32(point.x, dir.x); // RW 0x851702 .. 0x851725
+		point.y = SimMath::subf32(point.y, dir.y);
+		point.z = SimMath::subf32(point.z, dir.z);
+		if (pf.getLayerAt(ai->adapter(), point) != LAYER_GROUND) // RW 0x85172E
+		{
+			continue;
+		}
+		if (world->pathfinder().quickDoesPathExist(ai->adapter(), &from, &point, nullptr)) // RW 0x85174A
+		{
+			pos = point; // RW 0x85175F
+			return true;
+		}
+	}
+	return false;
 }
 
 // RW 0x85241F (lane MODCOMPAT-MOD1): SPECIAL_GRAB_PASSENGER (0x27) with a target that is neither SHRUBBERY (template + 0x108 bit 6) nor GRAB_AND_KILL
@@ -1244,7 +1411,14 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
 			p->science().addSkillPoints((float)skill, false); // RW 0x782AA4(points, 0)
 		}
 	}
-	// RW 0x853F9C: the light points (no manager in a skirmish, S-531); RW 0x853FC0: TriggerSound / ActiveLoopSound (client)
+	// RW 0x853F9C: the light points (no manager in a skirmish, S-531); RW 0x853FC0: TriggerSound (client; added for the object before the loop below,
+	// BFME2 0x85116E the same order); RW 0x854008: ActiveLoopSound
+	if (!m_data->m_triggerSound.empty())
+	{
+		const Player *p = obj->getControllingPlayer();
+		AudioApi::playSoundForObject(m_data->m_triggerSound, obj->getID(), p ? p->getPlayerIndex() : -1);
+	}
+	startActiveLoopSound(); // RW 0x854008
 	const SpecialPowerTemplate *t = m_data->m_specialPowerTemplate;
 	const int type = t ? t->m_type : 0;
 	if (type == 0x80 || type == 0x8F)
@@ -1326,7 +1500,7 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
 // raised before). The first trigger, with the object's contain (+ 0x258; none: nothing): without a target object the tree at the target location within
 // 5.0 (RW 0xBDAE58, TheTerrainLogic RW 0x67F52B(loc, 5, 1, 1)) becomes a tree object (RW 0x68449B) that is the target: not ported (S-860, counted). A
 // CHUNK_VENDOR target of 0x28 or a ROCK_VENDOR target of 0x27 hands out its GrabObject (the body's slot 0x74, made by RW 0x6D165E, produced by the object
-// and contained) and is hurt (RW 0x697E50): not ported (S-860, counted). Any other target the contain accepts (slot 0x98(target, 1, 0)) leaves the horde
+// and contained) and is hurt (RW 0x697E50): ported in PORT-78. Any other target the contain accepts (slot 0x98(target, 1, 0)) leaves the horde
 // that holds it (the holder's horde interface slot 0x38) and is contained (slot 0x9C); a GRAB_AND_KILL target (template + 0x114 bit 3) shows PREPARING
 // (Object + 0x114 bit 31). The second trigger with a target: a SHRUBBERY target shows CLUB (+ 0x114 bit 27); a GRAB_AND_KILL one is let go (slot 0xA4(target,
 // 0)), PREPARING clears on the object and the target, the object shows the UnpackingVariation's PACKING_TYPE and the ability has no target (+ 0x7D)
@@ -1356,8 +1530,57 @@ void SpecialAbilityUpdate::grabTrigger(int type)
 		const bool vendor = (kind(*t, kChunkVendor) && type == 0x28) || (kind(*t, kRockVendor) && type == 0x27);
 		if (vendor)
 		{
-			++m_unported; // RW 0x85415C .. 0x854348: the vendor's GrabObject (S-860)
-			obj->logic().noteStop("[S-860] SpecialAbilityUpdate: the grab of a ROCK_VENDOR / CHUNK_VENDOR (its GrabObject made and held, the vendor hurt, RW 0x85415C) is not ported");
+			// RW 0x85415C: missing body ends the ability; an empty name skips only the creation. A name that is no object template (RW 0x8541A8 finds
+			// none, and retail would make an object of no template) is reported by name and ends the grab here: no object, no hurt, no FX
+			BodyModuleInterface *body = t->getBodyModule();
+			if (!body)
+			{
+				return;
+			}
+			GameLogic &logic = obj->logic();
+			const std::string name = body->getGrabObjectName();
+			if (!name.empty())
+			{
+				const ThingTemplate *tt = logic.things().findTemplate(name); // RW 0x8541A8
+				if (!tt)
+				{
+					++m_unported;
+					logic.noteStop("[S-860] SpecialAbilityUpdate: the vendor " + t->getTemplate()->getName() + "'s GrabObject '" + name +
+						"' is no object template (RW 0x8541A8): the grab stops, nothing is made or hurt");
+					return;
+				}
+				if (Object *created = logic.newObject(tt, nullptr, ObjectStatusMaskType{})) // RW 0x8541DC
+				{
+					created->setProducer(obj); // RW 0x8541EC
+					contain->addToContain(created); // RW 0x8541F7
+				}
+			}
+			DamageInfo hit; // RW 0x8541FD .. 0x854247
+			hit.m_input.m_sourceID = 0;
+			hit.m_input.m_damageType = DAMAGE_STRUCTURAL;
+			constexpr int kClubbingFX = 7; // RW 0x85423D, DamageFXTypeNames index CLUBBING
+			hit.m_input.m_damageFXOverride = kClubbingFX;
+			hit.m_input.m_deathType = DEATH_NONE;
+			hit.m_input.m_amount = body->getGrabDamage();
+			t->doAttemptDamage(hit); // RW 0x697E50, not the delayed attemptDamage path
+			body = t->getBodyModule(); // RW 0x854254, 0x8542CE
+			const Coord2D offset = body->getGrabOffset();
+			const float *basis = obj->getBasis();
+			const float a = (float)SimMath::atan2d(basis[3], basis[0]); // RW 0x854285 -> 0xB261F0: fpatan on the transform, then fstp float (S-081)
+			const float sn = SimMath::sinf32(a), cs = SimMath::cosf32(a); // RW 0x8542A9, 0x8542B7; S-081
+			Coord3D pos = *obj->getPosition();
+			pos.x = SimMath::addf32(pos.x, SimMath::subf32(SimMath::mulf32(cs, offset.x), SimMath::mulf32(sn, offset.y)));
+			pos.y = SimMath::addf32(pos.y, SimMath::addf32(SimMath::mulf32(cs, offset.y), SimMath::mulf32(sn, offset.x)));
+			if (const std::string *fx = body->getGrabFXName())
+			{
+				FXEvent e = FXEventLog::objectEvent(FXEvent::POSITION_FX, "GrabFX", logic.getFrame(), *fx, *obj);
+				e.position = pos; // RW 0x8542BC .. 0x854346
+				e.secondaryPosition = pos; // RW 0x85430B: same position as the fifth argument
+				e.hasSecondaryPosition = true;
+				e.weaponSpeed = 100.0f; // RW 0x8542DC: constant 0xBD88D8
+				e.drawableMatrix = true; // RW 0x85432D -> 0x6765B9: the grabber drawable's transform
+				logic.fxEvents().emit(e);
+			}
 			return;
 		}
 		if (!contain->isValidContainerFor(*t, true, false)) // slot 0x98(target, 1, 0)
@@ -1568,7 +1791,16 @@ void SpecialAbilityUpdate::startPacking(bool success)
 	{
 		obj->getAIUpdateInterface()->aiBusy(CMD_FROM_AI); // RW 0x852E2A(0, 2): AI command 0x31
 	}
-	(void)success; // RW 0x85362A: the voice of a success (client)
+	if (success && t)
+	{
+		const int type = t->getFinalOverride()->m_type; // RW 0x85365C / 0x85366A -> 0x688D3C, + 0x1C
+		if (type == 0x1A || type == 0x1D)
+		{
+			// RW 0x853661 .. 0x85368D: SPECIAL_BLACKLOTUS_CAPTURE_BUILDING (0x1A) / SPECIAL_INFANTRY_CAPTURE_BUILDING (0x1D) -> 0x7DD (VoiceCaptureBuildingComplete)
+			AudioApi::postUnitVoice(0x7DD, obj->getID());
+		}
+		// RW 0x853679 (0x7DE VoiceTaskComplete on other powers) and RW 0x8536BD (EvaEventToPlayOnSuccess) remain outside Port 86
+	}
 }
 
 // RW 0x8536EA
@@ -1704,7 +1936,9 @@ void SpecialAbilityUpdate::finishAbility(bool ownerDying, bool aborted)
 	{
 		(void)ai; // RW 0x853105: AI + 0x3CA = 0 and RW 0x6630D7 (the AI's goal flag: S-859)
 	}
-	// RW 0x85311A: the prep and active loop sounds stop (client)
+	// RW 0x85311B .. 0x853131: the active loop's handle (+ 0x38) is removed and set to 1 before the preparation ends (RW 0x85310D removes the prep
+	// loop's + 0x34 inside endPreparation, RW 0x85260A)
+	stopActiveLoopSound();
 	endPreparation();
 	if (SpecialPowerModule *spm = mySpecialPowerModule())
 	{
@@ -1788,28 +2022,60 @@ void SpecialAbilityUpdate::crc(StateHasher &h) const
 // ---------------------------------------------------------------------------------------------------------------------------------
 // WeaponFireSpecialAbilityUpdate
 // ---------------------------------------------------------------------------------------------------------------------------------
+namespace
+{
+// RW 0x6CEE0F (Weapon::loadAmmoNow) takes Object *source and reads only the owner's weapon bonus condition mask (+0x39C), GameData's global
+// WeaponBonusSet ([0xDE4364]+0xAD0) and TheGameLogic->getFrame() ([0xDE412C]+0x40), without touching ObjectWeapons (Object::m_weapons is built
+// after buildModules() at Object.cpp:454). Using a lightweight WeaponHost over Object avoids constructing a premature m_ownHost (ObjectWeapons) on
+// objects that have a WeaponSet.
+class ConstructorWeaponHost final : public WeaponHost
+{
+public:
+	explicit ConstructorWeaponHost(Object &obj)
+		: m_obj(obj)
+	{
+	}
+	std::uint32_t currentFrame() override { return m_obj.logic().getFrame(); }
+	GameLogicRandom &logicRandom() override { return m_obj.logic().random(); }
+	std::uint32_t weaponBonusConditionMask() override { return m_obj.weaponBonusConditionMask(); }
+	// GameData's global WeaponBonus set is the existing S-320 gap (the normal weapon host answers null as well); the constructor's ammo load
+	// (Weapon::reloadAmmo) does not read the bonus
+	const WeaponBonusSet *globalWeaponBonusSet() override { return nullptr; }
+	float rateOfFireAttributeProduct() override { return 1.0f; }
+	bool containedAmmo(const ObjectFilter &, unsigned &count) override
+	{
+		count = 0;
+		return false;
+	}
+	bool ownerHasContainAmmo(const ObjectFilter &) override { return false; }
+	int barrelCount(int) override { return 1; }
+	int firingTrackerShotsAtTarget(bool, unsigned, const Coord3D &) override { return 0; }
+	bool ownerPositionMatchesLastShot() override { return false; }
+	void setOwnerDisabledUntil(std::uint32_t frame) override { m_obj.setDisabled(8, frame); }
+	float groundHeightAt(float x, float y) override { return m_obj.logic().getGroundHeight(x, y); }
+	Coord3D linearTargetPosition(float, float) override { return *m_obj.getPosition(); }
+
+private:
+	Object &m_obj;
+};
+} // namespace
+
+// RW 0x895D98 (DONOR BFME2 0x00492708 WeaponFireSpecialAbilityUpdateCtor.cpp): look up SpecialWeapon (moduleData + 0xD0) via TheWeaponStore
+// (RW 0x6CC5DF); a missing template leaves m_weapon (+0x88) null without an error, else allocate slot-0 weapon (RW 0x68B150), clear its owner id
+// (RW 0x895E16: weapon + 8 = 0) and load its ammo now (RW 0x6CEE0F(m_object)).
 WeaponFireSpecialAbilityUpdate::WeaponFireSpecialAbilityUpdate(Thing *thing, const WeaponFireSpecialAbilityUpdateModuleData *data)
 	: SpecialAbilityUpdate(thing, data)
 	, m_wf(data)
 {
-}
-
-// RW 0x895DF2 (the constructor): the SpecialWeapon from TheWeaponStore (RW 0x6CC5DF), made and loaded; an unknown name leaves no weapon (the trigger then fires
-// nothing). Here the object's weapon host (ObjectWeapons) exists only after the modules are built, so the weapon is made at its first use (a fresh weapon is
-// loaded either way)
-Weapon *WeaponFireSpecialAbilityUpdate::specialWeapon()
-{
-	if (!m_weaponMade)
+	const WeaponTemplate *wt = (!m_wf->m_specialWeapon.empty() && TheWeaponStore) ? TheWeaponStore->findWeaponTemplate(m_wf->m_specialWeapon) : nullptr;
+	if (wt)
 	{
-		m_weaponMade = true;
-		const WeaponTemplate *wt = TheWeaponStore ? TheWeaponStore->findWeaponTemplate(m_wf->m_specialWeapon) : nullptr;
-		ObjectWeapons *w = wt ? weaponHost() : nullptr;
-		if (wt && w)
-		{
-			m_weapon = w->makeExtraWeapon(wt);
-		}
+		Object *obj = getObject();
+		m_weapon = std::make_unique<Weapon>(wt, PRIMARY_WEAPON, obj->logic().getFrame()); // RW 0x68B150(template, 0)
+		m_weapon->setOwnerID(0);                                                          // RW 0x895E16
+		ConstructorWeaponHost loadHost(*obj);
+		m_weapon->loadAmmoNow(loadHost); // RW 0x6CEE0F(m_object)
 	}
-	return m_weapon.get();
 }
 
 ObjectWeapons *WeaponFireSpecialAbilityUpdate::weaponHost()
@@ -1874,7 +2140,7 @@ void WeaponFireSpecialAbilityUpdate::startUnpacking()
 void WeaponFireSpecialAbilityUpdate::triggerAbilityEffect()
 {
 	Object *obj = getObject();
-	ObjectWeapons *weapons = specialWeapon() ? weaponHost() : obj->getWeapons();
+	ObjectWeapons *weapons = m_weapon ? weaponHost() : obj->getWeapons();
 	// RW 0x896210: the FiringTracker's RW 0x8E302A(1) (the object's + 0x248) is COMBAT-1's: not called here
 	if (!(isHorde(*obj) && m_data->m_suppressForHordes))
 	{
@@ -1891,7 +2157,7 @@ void WeaponFireSpecialAbilityUpdate::triggerAbilityEffect()
 				}
 			}
 		}
-		if (specialWeapon() && weapons && weapons->extraWeaponStatus(*m_weapon) == 0) // RW 0x6CDCE7 == READY_TO_FIRE
+		if (m_weapon && weapons && weapons->extraWeaponStatus(*m_weapon) == 0) // RW 0x6CDCE7 == READY_TO_FIRE
 		{
 			m_weapon->setOwnerID(obj->getID());
 			if (!victim)
@@ -1925,7 +2191,6 @@ void WeaponFireSpecialAbilityUpdate::finishAbility(bool ownerDying, bool aborted
 void WeaponFireSpecialAbilityUpdate::crc(StateHasher &h) const
 {
 	SpecialAbilityUpdate::crc(h);
-	h.addBool(m_weaponMade);
 	h.addBool(m_weapon != nullptr);
 	if (m_weapon)
 	{
@@ -2106,6 +2371,24 @@ ToggleMountedSpecialAbilityUpdate::ToggleMountedSpecialAbilityUpdate(Thing *thin
 {
 }
 
+// lane PORT-46: RW 0x8B1142 (vtable 0xC6BDA0 slot 0x50, called by SpecialAbilityUpdate::update at RW 0x854F7E): while the base handler RW 0x851E9F
+// still has packing frames, the drawable + 0xB0 is set to the PC24 interpolation between 1.0 and OpacityTarget (data + 0xD0). RW 0x8B1155: on the last
+// unpacking frame the base returns false and there is no opacity write. RW 0x8B11E3 / 0x8B11F0: the value goes straight to the object's drawable
+bool ToggleMountedSpecialAbilityUpdate::handlePackingProcessing()
+{
+	const bool busy = SpecialAbilityUpdate::handlePackingProcessing();
+	if (!busy)
+	{
+		return busy; // RW 0x8B1153 .. 0x8B1155
+	}
+	const float opacity = packingFadeOpacity(m_tm->m_opacityTarget, m_packingState, m_packFramesLeft, m_tm->m_unpackFrames, m_tm->m_packFrames);
+	if (ObjectClientHooks *client = getObject()->clientHooks())
+	{
+		client->setDrawableOpacity(*getObject(), opacity); // RW 0x8B11F0
+	}
+	return busy; // RW 0x8B11F8: the base busy flag is returned unchanged
+}
+
 // RW 0x8B11FE
 void ToggleMountedSpecialAbilityUpdate::onBuildComplete()
 {
@@ -2175,7 +2458,10 @@ void ToggleMountedSpecialAbilityUpdate::initiateIntentToDoSpecialPower(const Spe
 void ToggleMountedSpecialAbilityUpdate::finishAfterPacking()
 {
 	SpecialAbilityUpdate::finishAfterPacking();
-	// RW 0x8B126B: the drawable's opacity back to 1.0 (client)
+	if (ObjectClientHooks *client = getObject()->clientHooks())
+	{
+		client->setDrawableOpacity(*getObject(), 1.0f); // lane PORT-46, RW 0x8B126B .. 0x8B1287: drawable + 0xB0 = 1.0
+	}
 	getObject()->setStatus(kStatusIgnoreAI, false); // RW 0x62684D(0x4A, 0)
 	if (m_replaceAfterPacking && !m_tm->m_mountedTemplate.empty())
 	{
@@ -2189,9 +2475,12 @@ void ToggleMountedSpecialAbilityUpdate::finishAfterPacking()
 // RW 0x8B1219
 void ToggleMountedSpecialAbilityUpdate::finishAbility(bool ownerDying, bool aborted)
 {
-	// RW 0x8B121C: the drawable's opacity back to 1.0 (client)
+	if (ObjectClientHooks *client = getObject()->clientHooks())
+	{
+		client->setDrawableOpacity(*getObject(), 1.0f); // lane PORT-46, RW 0x8B121C .. 0x8B1238: drawable + 0xB0 = 1.0
+	}
 	getObject()->setStatus(kStatusIgnoreAI, false);
-	SpecialAbilityUpdate::finishAbility(ownerDying, aborted);
+	SpecialAbilityUpdate::finishAbility(ownerDying, aborted); // RW 0x8B1240: base 0x8530BA
 }
 
 void ToggleMountedSpecialAbilityUpdate::crc(StateHasher &h) const
@@ -2499,7 +2788,10 @@ void SummonReplacementSpecialAbilityUpdate::triggerAbilityEffect()
 void SummonReplacementSpecialAbilityUpdate::finishAfterPacking()
 {
 	SpecialAbilityUpdate::finishAfterPacking();
-	// RW 0x8B2036: the drawable's opacity back to 1.0 (client)
+	if (ObjectClientHooks *client = getObject()->clientHooks())
+	{
+		client->setDrawableOpacity(*getObject(), 1.0f); // lane PORT-46, RW 0x8B2036 .. 0x8B2052: drawable + 0xB0 = 1.0 (0xBD1908)
+	}
 	getObject()->setStatus(kStatusIgnoreAI, false); // RW 0x62684D(0x4A, 0)
 	if (m_replaceAfterPacking && !m_sr->m_mountedTemplate.empty())
 	{
@@ -2511,7 +2803,10 @@ void SummonReplacementSpecialAbilityUpdate::finishAfterPacking()
 // RW 0x8B208A: ToggleMounted's (RW 0x8B1219) then ModelCondition's WhichSpecialPower condition off (RW 0x8945C1's)
 void SummonReplacementSpecialAbilityUpdate::finishAbility(bool ownerDying, bool aborted)
 {
-	// RW 0x8B208D: the drawable's opacity back to 1.0 (client)
+	if (ObjectClientHooks *client = getObject()->clientHooks())
+	{
+		client->setDrawableOpacity(*getObject(), 1.0f); // lane PORT-46, RW 0x8B208D .. 0x8B20A9: drawable + 0xB0 = 1.0
+	}
 	getObject()->setStatus(kStatusIgnoreAI, false);
 	SpecialAbilityUpdate::finishAbility(ownerDying, aborted);
 	setCondition(*getObject(), whichSpecialPowerCondition(m_sr->m_whichSpecialPower), false);
@@ -2660,23 +2955,8 @@ bool SpecialDisguiseUpdate::handlePackingProcessing()
 	{
 		return busy;
 	}
-	float from, to;
-	unsigned total;
-	if (m_packingState == 2)
-	{
-		from = 1.0f;
-		to = m_sd->m_opacityTarget;
-		total = m_sd->m_unpackFrames; // data + 0x88
-	}
-	else
-	{
-		from = m_sd->m_opacityTarget;
-		to = 1.0f;
-		total = m_sd->m_packFrames; // data + 0x84
-	}
-	const double q = SimMath::pc24SubW(1.0, SimMath::pc24DivW(SimMath::fildU32(m_packFramesLeft), SimMath::fildU32(total)));
-	m_opacity = SimMath::fstpDword(SimMath::pc24AddW(SimMath::pc24MulW(SimMath::pc24SubW((double)to, (double)from), q), (double)from));
-	// RW 0x8B44F0: the drawable's opacity (+ 0xB0) follows (client)
+	m_opacity = packingFadeOpacity(m_sd->m_opacityTarget, m_packingState, m_packFramesLeft, m_sd->m_unpackFrames, m_sd->m_packFrames);
+	// RW 0x8B44F0: the drawable's opacity (+ 0xB0) follows (client): the delivery is its own lane, not this one
 	return busy;
 }
 
@@ -2684,7 +2964,7 @@ bool SpecialDisguiseUpdate::handlePackingProcessing()
 void SpecialDisguiseUpdate::finishAbility(bool ownerDying, bool aborted)
 {
 	SpecialAbilityUpdate::finishAbility(ownerDying, aborted);
-	m_opacity = 1.0f; // RW 0x8B4545: the drawable's opacity back to 1.0 (client)
+	m_opacity = 1.0f; // RW 0x8B4545: the drawable's opacity back to 1.0 (client: its own lane)
 }
 
 void SpecialDisguiseUpdate::crc(StateHasher &h) const
@@ -2742,7 +3022,8 @@ void SpecialAbilityModules::registerAll(ModuleFactory &modules)
 std::vector<std::string> SpecialAbilityModules::stopLines()
 {
 	return {
-		"[S-859] SpecialAbilityUpdate details not ported: the approach point RW 0x851607 (the move goes to the object), "
+		"[S-859] SpecialAbilityUpdate details not ported (the approach point RW 0x851607 runs since lane APPROACH-859): the target ignored as an obstacle "
+		"before the approach move (RW 0x853AF3: needs retail's ability move state, BFME2 AIMoveToStateSA), "
 		"Object + 0xA0 bit 6 in the command source test, PreTriggerUnstealthTime (DisableWhenWearingTheRing and LoseStealthOnTrigger: lane STEALTH-2), the paralysis "
 		"commands, FlipOwnerAfterPacking / Unpacking, FleeRangeAfterCompletion, ChainedButton, a horde's SPECIAL_WEAPON condition to its members, the power "
 		"module's finish notice (vslot 0x4C), sounds and voices (client): each counted (unported())",
@@ -2750,9 +3031,9 @@ std::vector<std::string> SpecialAbilityModules::stopLines()
 		"(0x1A; SPECIAL_INFANTRY_CAPTURE_BUILDING 0x1D runs: lane HERO-2, S-1225), "
 		"SPECIAL_CHARGE_ATTACK (0x2A) in the trigger / preparation / packing (the 0x20 disguise trigger RW 0x8544CD runs: lane STEALTH-2; SPECIAL_SCREECH 0x89, the "
 		"disguise cancels 0x84 / 0x85: lane HERO-2; the grab enums SPECIAL_GRAB_PASSENGER / SPECIAL_GRAB_CHUNK 0x27 / 0x28 run since lane MODCOMPAT-MOD1: the "
-		"object grab, its hold, release and eat), the grab of a tree (RW 0x68449B makes it an object) and of a ROCK_VENDOR / CHUNK_VENDOR (its GrabObject, RW "
-		"0x85415C), the 0x28 unpack model condition (RW 0x85384C), the special objects (SpecialObject: no retail use), ContactPointOverride: counted (the "
-		"unit cost + 0x80 is paid since lane NECRODIE-1, RW 0x85521F)",
+		"object grab, its hold, release and eat; ROCK_VENDOR / CHUNK_VENDOR runs since PORT-78, RW 0x85415C), the grab of a tree (RW 0x68449B makes it an object), "
+		"the 0x28 unpack model condition (RW 0x85384C), the special objects (SpecialObject: no retail use), ContactPointOverride: counted (the "
+		"unit cost + 0x80 is paid since lane NECRODIE-1, RW 0x85521F; ApproachUntilMembersInRange + 0xC5 runs since PORT-58, RW 0x85213E .. 0x852171)",
 		"[S-861] ToggleMountedSpecialAbilityUpdate: the toggle, CancelDisguiseWhenDismounting and MountedTemplate (the replacement RW 0x8B140D: Construction::"
 		"buildObjectNow, name, experience, health, team, SynchronizeTimerOnSpecialPower; the old object destroyed after its packing, RW 0x8B1E9A) run (lane "
 		"HERO-2); lane SUMMON-1: the initiate RW 0x8B1FDA (a current locomotor of speed 0 refuses, else IGNORE_AI_COMMAND) and SummonReplacementSpecialAbilityUpdate "
@@ -2782,9 +3063,9 @@ std::vector<std::string> SpecialAbilityModules::hero2StopLines()
 		"client's), the owner's EVA DisguiseStarted and the enemy-perspective portrait / name (DisguisedAsTemplate_EnemyPerspective, RW 0x8B4440 from RW 0x69194E: "
 		"client)",
 		"[S-1225] the capture (lane HERO-2): SPECIAL_INFANTRY_CAPTURE_BUILDING's preparation, unpack, trigger (RW 0x8544F2: the closest LINKED_TO_FLAG within 150, "
-		"RW 0x6996DC setCapturedTeam), end and the update's captured / ruined target tests run; not ported (noted): a garrisonable contain's passengers (vslots "
+		"RW 0x6996DC setCapturedTeam with RW 0x8A1666 production cancel/release, lane LOCAL-62), end and the update's captured / ruined target tests run; not ported (noted): a garrisonable contain's passengers (vslots "
 		"0xA8 / 0x54), an UNDER_CONSTRUCTION building's production cancel and score counts, the upgrades reset RW 0x68E083 (S-952), the skirmish AI's object "
-		"events RW 0x6A99CB / 0x6A9D9C, RW 0x6996DC's production cancel, score counts, RW 0x68B303 / 0x8E3ABB and a captured container's passengers; "
+		"events RW 0x6A99CB / 0x6A9D9C, RW 0x6996DC's score counts, RW 0x68B303 / 0x8E3ABB and a captured container's passengers; "
 		"SPECIAL_BLACKLOTUS_CAPTURE_BUILDING (0x1A)'s special objects; DoCaptureFX's flash (client); INFERENCE: a target that is gone ends any ability (HERO-1's "
 		"reading; retail only tests a live target)",
 	};
@@ -2800,7 +3081,10 @@ std::vector<std::string> SpecialAbilityModules::hero2StopLines()
 // them) follow in declaration order, then the counters the crc hashes.
 void SpecialAbilityUpdate::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	// lane PORT-93: version 2 adds whether the ActiveLoopSound's handle is held (RW 0x8528C8 / 0x8528DB transfer the two handles; here the audio side keeps
+	// them, so what is saved is the fact, then startActiveLoopSound / stopActiveLoopSound re-post or drop it on load)
+	XferVersion version{ 1, 2 };
+	x.xferVersion(version);
 	xferUpdateModule(x);
 	x.xferInt(&m_triggerCount);
 	x.xferUnsignedInt(&m_packFramesLeft);
@@ -2827,23 +3111,60 @@ void SpecialAbilityUpdate::xfer(Xfer &x)
 	x.xferUnsignedInt(&m_abilitiesTriggered);
 	x.xferUnsignedInt(&m_captures);
 	SnapshotXfer::u64(x, m_unported);
+	if (version.current >= 2)
+	{
+		bool held = m_activeLoopHeld;
+		x.xferBool(&held);
+		if (x.isLoading())
+		{
+			if (held)
+			{
+				startActiveLoopSound(); // the loaded game hears the loop the save heard
+			}
+			else if (m_activeLoopHeld)
+			{
+				stopActiveLoopSound();
+			}
+		}
+	}
+	else if (x.isLoading() && m_activeLoopHeld)
+	{
+		stopActiveLoopSound(); // a version 1 snapshot predates the loop: none sounds after the load
+	}
 }
 
 // the special weapon is made on first use (specialWeapon): a load makes it when the snapshot's was made, then loads its state
+// RW 0x895C75 (DONOR BFME2 0x004925E5): m_weapon (+0x88) is made and loaded in the constructor, not lazily; version 2 drops the port's
+// m_weaponMade flag. RW 0x895C9F returns immediately on XferCRC after SpecialAbilityUpdate::xfer.
+// Version 1 (the port's lazy weapon: `made`, then `has`, the weapon, the shot count) still loads, so older saves keep working:
+// made && has restores the saved weapon onto the constructor's; !has keeps the weapon the constructor made (a save from before the first use, or
+// one whose template is missing: then m_weapon stays null), and the shot count is read either way so the stream stays aligned.
 void WeaponFireSpecialAbilityUpdate::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
 	SpecialAbilityUpdate::xfer(x);
-	bool made = !x.isLoading() && m_weaponMade;
-	x.xferBool(&made);
-	if (x.isLoading() && made != m_weaponMade)
+	if (v.current < 2)
 	{
-		m_weapon.reset();
-		m_weaponMade = false;
-		if (made)
+		bool made = false;
+		x.xferBool(&made); // version 1's lazy-weapon flag: it only told whether `has` could be true
+		bool has = false;
+		x.xferBool(&has);
+		if (has)
 		{
-			specialWeapon();
+			if (!m_weapon)
+			{
+				throw XferException("the version 1 snapshot's special ability weapon of object " + std::to_string(getObject()->getID()) +
+					" exists, this one's template has none");
+			}
+			m_weapon->xfer(x);
 		}
+		x.xferUnsignedInt(&m_shots);
+		return;
+	}
+	if (x.getXferMode() == XFER_CRC)
+	{
+		return; // RW 0x895C9F .. 0x895CA4
 	}
 	bool has = !x.isLoading() && m_weapon != nullptr;
 	x.xferBool(&has);

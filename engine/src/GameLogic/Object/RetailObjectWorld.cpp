@@ -3,6 +3,8 @@
 
 #include "GameLogic/Object/RetailObjectWorld.h"
 
+#include "GameLogic/AI/AerialPathfinder.h" // the AerialPathfindNoFlyZone block (RW 0x60095C)
+
 #include "Common/Audio/AudioIni.h"
 #include "Common/GlobalOwnerChain.h"
 #include "GameLogic/SpellStops.h"
@@ -14,6 +16,7 @@
 #include "GameLogic/Module/PickupStuffUpdate.h"
 #include "GameLogic/Module/AutoPickUpUpdate.h"
 #include "GameLogic/Module/BoredUpdate.h"
+#include "GameLogic/Module/ThreatFinderUpdate.h"
 #include "GameLogic/ActionManager.h"
 #include "GameLogic/Module/SlavedUpdate.h"
 #include "GameLogic/Module/SpawnBehavior.h"
@@ -101,13 +104,14 @@ RetailObjectWorld::State::State(ArchiveFileSystem &fs)
 	m_things->registerBlocks(m_env.blocks);
 	m_playerTemplates->registerBlock(m_env.blocks);
 	// every other block: recording stubs (their parsers belong to other port steps; the Locomotor store is the one other real parser)
-	std::vector<std::string> skip = { "LoadSubsystem", "Object", "ObjectReskin", "ChildObject", "PlayerTemplate", "CommandButton", "CommandSet", "Upgrade",
+	std::vector<std::string> skip = { "LoadSubsystem", "Object", "ObjectReskin", "ChildObject", "PlayerTemplate", "CommandButton", "CommandSet", "ControlBarScheme", "Upgrade",
 		"ExperienceLevel", "ExperienceScalarTable", "ModifierList", // XP-1: these three are parsed for real
 		"StanceTemplate", // INTEG-1: TheStanceTemplateStore (RW 0x835967)
 		"EmotionNugget", // MODULES-2: TheEmotionSystem (RW 0x8E0D59)
 		"CreateAHeroSystem", "AwardSystem", // HERO-2: TheCreateAHeroSystem (its own file, RW 0x61A10F)
 		"LinearCampaign", // CAMP-1: TheLinearCampaignManager (RW 0x5ECCB9)
 		"MissionObjectiveList", // CAMPUI-1: TheMissionObjectiveTracker's block (RW 0x836497)
+		"AerialPathfindNoFlyZone", // TheAerialPathfinder's block (RW 0x60095C -> RW 0x777F76)
 		"GlowEffect" }; // GLOW-1: RW 0x70B734 (GlowEffectStore)
 	// AUDIO-1: the audio blocks (AudioEvent, DialogEvent, MusicTrack, ..., EvaEvent, AudioSettings, MiscAudio) are parsed for real
 	skip.insert(skip.end(), AudioIniState::blockKeywords().begin(), AudioIniState::blockKeywords().end());
@@ -127,6 +131,7 @@ RetailObjectWorld::State::State(ArchiveFileSystem &fs)
 	// PROD-1: the control bar's two block parsers (RW 0x5DA711 / 0x7205B9) replace their recording stubs
 	m_env.blocks.registerBlock("CommandButton", [](INI *ini) { CommandStore::parseCommandButtonDefinitionGlobal(ini); });
 	m_env.blocks.registerBlock("CommandSet", [](INI *ini) { CommandStore::parseCommandSetDefinitionGlobal(ini); });
+	m_env.blocks.registerBlock("ControlBarScheme", [](INI *ini) { ControlBarSchemeStore::parseSchemeDefinitionGlobal(ini); });
 	// UPGRADE-1: TheUpgradeCenter (RW 0xDE45A0): the veterancy upgrades exist before any INI (RW 0x66FDD3), the Upgrade block is RW 0x66FCDA. Its sound and Eva
 	// fields are validated against this world's audio / Eva tables, which the legend loads first (TheAudio, TheEva precede TheUpgradeCenter)
 	m_upgrades.init();
@@ -147,6 +152,9 @@ RetailObjectWorld::State::State(ArchiveFileSystem &fs)
 	SpellStores::registerBlocks(m_env.blocks); // SPELL-1
 	m_linearCampaigns.registerBlock(m_env.blocks); // CAMP-1
 	m_env.blocks.registerBlock("MissionObjectiveList", [this](INI *ini) { MissionObjectiveTracker::parseList(ini, m_mapObjectives, m_mapObjectivesParsed); });
+	// TheAerialPathfinder's no-fly zone block (RW 0x60095C), parsed into the subsystem's list (RW 0x777F76) with its TriggerArea looked up in the
+	// trigger list of the map whose map.ini this is (RW 0x6825F6 over RW 0xDA21FC); applyMapIni selects that list for the parse
+	m_env.blocks.registerBlock("AerialPathfindNoFlyZone", [this](INI *ini) { AerialPathfinder::parseNoFlyZoneBlock(ini, m_mapTriggers, m_noFlyZones); });
 }
 
 const AudioIniState &RetailObjectWorld::audio() const
@@ -172,6 +180,11 @@ GlobalOwnerChain<LocomotorStore *> &locomotorChain()
 GlobalOwnerChain<CommandStore *> &commandChain()
 {
 	static thread_local ThreadOwnerChain<CommandStore *> chain(TheCommandStore);
+	return chain.get();
+}
+GlobalOwnerChain<ControlBarSchemeStore *> &schemeChain()
+{
+	static thread_local ThreadOwnerChain<ControlBarSchemeStore *> chain(TheControlBarSchemeStore);
 	return chain.get();
 }
 GlobalOwnerChain<UpgradeCenter *> &upgradeChain()
@@ -230,6 +243,7 @@ void RetailObjectWorld::registerContext()
 {
 	locomotorChain().install(this, &m_s->m_locomotors); // the Locomotor block has a real parser (HORDE-1) that needs the store
 	commandChain().install(this, &m_s->m_commands);     // PROD-1: CommandButton / CommandSet
+	schemeChain().install(this, &m_s->m_schemes);       // LOCAL-12: ControlBarScheme
 	upgradeChain().install(this, &m_s->m_upgrades);     // UPGRADE-1: the Upgrade block and every upgrade mask field of the object modules
 	experienceChain().install(this, &m_s->m_experienceLevels);      // XP-1
 	attributeModifierChain().install(this, &m_s->m_attributeModifiers); // XP-1
@@ -252,6 +266,7 @@ void RetailObjectWorld::unregisterContext()
 {
 	locomotorChain().remove(this);
 	commandChain().remove(this);
+	schemeChain().remove(this);
 	upgradeChain().remove(this);
 	experienceChain().remove(this);
 	attributeModifierChain().remove(this);
@@ -268,7 +283,7 @@ void RetailObjectWorld::unregisterContext()
 
 bool RetailObjectWorld::isCurrentContext() const
 {
-	return audioChain().current() == this && commandChain().current() == this && upgradeChain().current() == this && locomotorChain().current() == this && WeaponStores::currentOwner() == &m_s->m_weaponStores
+	return audioChain().current() == this && commandChain().current() == this && schemeChain().current() == this && upgradeChain().current() == this && locomotorChain().current() == this && WeaponStores::currentOwner() == &m_s->m_weaponStores
 		&& SpellStores::currentOwner() == m_s->m_spellStores.get();
 }
 
@@ -298,6 +313,20 @@ RetailObjectWorld::ContextScope::~ContextScope()
 RetailObjectWorld::RetailObjectWorld(ArchiveFileSystem &fs)
 	: m_fs(fs), m_s(std::make_unique<State>(fs))
 {
+	installFxParseServices();
+}
+
+// PORT-330 (S-190): the world's FXList blocks (and the client's FX player, which parses the FX files again) check a `Sound` nugget's name against
+// TheAudio (RW 0x73B217 -> RW 0x73AA94) and an `EvaEvent*` name against TheEva (RW 0x5DE588 -> RW 0x5DE0D8) while the block parses. Both tables are
+// this world's (m_s->m_audio), and their subsystem inits (RW 0x4538DA, RW 0x5DE837) precede TheFXListStore's own (RW 0x63AF2D onward).
+void RetailObjectWorld::installFxParseServices()
+{
+	// built once and kept across reloads: the FX player holds the pointer, the state it answers from is swapped under it
+	if (!m_fxParseServices)
+	{
+		m_fxParseServices = MakeWorldFXListParseServices(*this);
+	}
+	m_s->m_recorder.fxLists->setParseServices(m_fxParseServices.get());
 }
 
 RetailObjectWorld::State::~State() = default;
@@ -350,6 +379,7 @@ void RetailObjectWorld::reloadState()
 	unregisterContext();
 	m_s.reset(); // every store the INI load made goes (the old one first: no two states in memory)
 	m_s = std::make_unique<State>(m_fs);
+	installFxParseServices(); // PORT-330: the new state's FXList store, and the answers from its TheAudio / TheEva tables
 	std::string error;
 	if (!loadState(&error)) // selects this world's context, as load() does
 	{
@@ -483,6 +513,17 @@ bool RetailObjectWorld::loadState(std::string *error)
 		fe.message = e;
 		m_s->m_report.errors.push_back(fe);
 	}
+	// LOCAL-12: the ControlBar loads its schemes (RW 0x721BA1)
+	std::vector<std::string> schemeErrors;
+	m_s->m_schemes.loadFromFiles(m_s->m_env, &schemeErrors);
+	for (const std::string &e : schemeErrors)
+	{
+		SubsystemLoadReport::FileError fe;
+		fe.file = "ControlBarScheme";
+		fe.code = 0;
+		fe.message = e;
+		m_s->m_report.errors.push_back(fe);
+	}
 	// HERO-2: TheCreateAHeroSystem's init (RW 0x61A10F) loads Data\INI\CreateAHeroSystem.ini itself (type 1) once the upgrades and the control bar are loaded
 	if (!options.bfme1) try
 	{
@@ -560,7 +601,14 @@ bool RetailObjectWorld::load(std::string *error)
 	return true;
 }
 
-RetailObjectWorld::MapIniResult RetailObjectWorld::applyMapIni(const std::string &mapDir)
+std::vector<AerialPathfinder::NoFlyZone> RetailObjectWorld::takeNoFlyZones()
+{
+	std::vector<AerialPathfinder::NoFlyZone> zones;
+	zones.swap(m_s->m_noFlyZones);
+	return zones;
+}
+
+RetailObjectWorld::MapIniResult RetailObjectWorld::applyMapIni(const std::string &mapDir, const std::vector<TriggerArea> *mapTriggers)
 {
 	MapIniResult result;
 	if (!m_loaded)
@@ -580,6 +628,13 @@ RetailObjectWorld::MapIniResult RetailObjectWorld::applyMapIni(const std::string
 	}
 	m_dirty = true;
 	m_gameMapApplied = m_gameLive;
+	// The no-fly zones are map state of TheAerialPathfinder (RW 0xDE7958, the list at + 0x10): the subsystem reset clears the list (DONOR BFME2
+	// 0x0022C9D2) and this load's blocks fill it again (RW 0x60095C -> RW 0x777F76). The world's list is only the parse's output: the game of this
+	// map takes it (takeNoFlyZones, LiveGame::load), so two games never share a list and no pointer outlives its trigger list here. The trigger list
+	// of the map being applied is the one the block parser looks names up in (RW 0x6825F6).
+	const std::vector<TriggerArea> *const triggersBefore = m_s->m_mapTriggers;
+	m_s->m_mapTriggers = mapTriggers;
+	m_s->m_noFlyZones.clear();
 	const size_t defsBefore = m_s->m_things->definitions().size();
 	const size_t recordsBefore = m_s->m_recorder.records.size();
 	ContextScope context(*this); // this world's stores AND audio validator for the whole parse; the previous live context returns on exit
@@ -611,6 +666,7 @@ RetailObjectWorld::MapIniResult RetailObjectWorld::applyMapIni(const std::string
 		result.definitions.push_back(defs[i].kind + " " + defs[i].name);
 	}
 	result.blocksRecorded = m_s->m_recorder.records.size() - recordsBefore;
+	m_s->m_mapTriggers = triggersBefore; // no map.ini of a later load looks names up in a map that is gone (every INI error above was caught)
 	return result;
 }
 
@@ -666,6 +722,10 @@ std::vector<std::string> RetailObjectWorld::acceptanceStops() const
 		out.push_back(l);
 	}
 	for (const std::string &l : RebuildHoleBehavior::acceptanceStops()) // MODCOMPAT-MOD1
+	{
+		out.push_back(l);
+	}
+	for (const std::string &l : ThreatFinderUpdate::stopLines()) // PORT 17 (issue #73, S-7184)
 	{
 		out.push_back(l);
 	}

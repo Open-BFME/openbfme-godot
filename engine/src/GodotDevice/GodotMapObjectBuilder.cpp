@@ -373,17 +373,34 @@ Node3D *MapObjectBuilder::build_objects(const Ref<RetailFileSystem> &fsRef, cons
 			frame = p.draw->frame();
 			modelName = frame.modelName;
 		}
-		const bool playerColored=houseColors && d.sideIndex>=0 && m_drawables->sides[(size_t)d.sideIndex].hasColor;
-		const std::uint32_t playerColor=playerColored ? m_drawables->sides[(size_t)d.sideIndex].colorRGB : 0;
-		const std::string key = AsciiStringUtil::lowered(modelName)+(playerColored ? "#player&"+std::to_string(playerColor) : "");
+		std::vector<TextureSwap> swaps;
+		if (p.kind == W3D_DRAWKIND_TREE && !p.textureName.empty())
+		{
+			// RW 0x4E8C1B / RW 0x4EC9B5: W3DShrubBuffer / W3DTreeBuffer keys tree types by (ModelName, TextureName) and applies TextureName
+			swaps.emplace_back("*", p.textureName);
+		}
+		const bool playerColored = houseColors && d.sideIndex >= 0 && m_drawables->sides[(size_t)d.sideIndex].hasColor;
+		const std::uint32_t playerColor = playerColored ? m_drawables->sides[(size_t)d.sideIndex].colorRGB : 0;
+		const bool isTree = p.kind == W3D_DRAWKIND_TREE; // RW 0x4E6753 / 0x4E699E / 0x4E9BD5: trees and shrubs draw with Vegetation.fx
+		const std::string key = AsciiStringUtil::lowered(modelName)
+			+ W3DInstancer::Texture_Swap_Suffix(swaps)
+			+ (isTree ? "#veg" : "")
+			+ (playerColored ? "#player&" + std::to_string(playerColor) : "");
 		auto it = cache.find(key);
 		int64_t model;
 		if (it == cache.end())
 		{
+			if (!swaps.empty())
+			{
+				target->Set_Build_Texture_Swaps(swaps);
+			}
+			target->Set_Build_Vegetation(isTree); // a side-coloured W3DTreeDraw model draws with Vegetation.fx too (add_model_colored builds through add_model)
 			if (playerColored) {
 			 PackedInt64Array colors;colors.push_back((int64_t)playerColor);
 			 model=target->add_model_colored(toGodot(modelName),1,colors);
-			} else model = target->add_model(toGodot(modelName));
+			} else {
+			 model = target->add_model(toGodot(modelName));
+			}
 			cache[key] = model;
 		}
 		else
@@ -405,8 +422,8 @@ Node3D *MapObjectBuilder::build_objects(const Ref<RetailFileSystem> &fsRef, cons
 		if (p.kind != W3D_DRAWKIND_FLOOR)
 		{
 			const auto *module = p.module < d.draws.size() ? dynamic_cast<const W3DModelDrawModuleData *>(d.draws[p.module].data) : nullptr;
-			target->set_instance_cast_shadow(instance, ObjectShadow::castsMap(d.info ? d.info->tmpl : nullptr, module,
-				p.draw ? p.draw->currentModelState() : nullptr));
+			target->set_instance_shadow_caster(instance, ObjectShadow::casterKind(d.info ? d.info->tmpl : nullptr, module,
+				p.draw ? p.draw->currentModelState() : nullptr)); // lane MAPCAST-1
 		}
 		if (infantryLightBit >= 0 && d.info && d.info->kindOf_test(infantryLightBit))
 		{

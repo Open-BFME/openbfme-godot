@@ -11,6 +11,7 @@
 #include "doctest.h"
 
 #include "BuildTestUtil.h"
+#include "AISceneTestUtil.h"
 
 #include "Common/Player.h"
 #include "Common/PlayerHeroList.h"
@@ -18,6 +19,7 @@
 #include "GameLogic/AI/AIAttack.h"
 #include "GameLogic/Armor.h"
 #include "GameLogic/Combat/CombatNames.h"
+#include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/Combat/CombatState.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/GameMessage.h"
@@ -179,6 +181,8 @@ Fight fight(starttest::Shared &s, const char *faction, const std::string &hero, 
 	Player *enemy = live.players().findPlayerWithName(live.report().startSlotPlayers[1]);
 	REQUIRE(player);
 	REQUIRE(enemy);
+	// The opponent is scripted: roaming must neither retask it nor perturb the combat scene's shared random stream.
+	testutil::deferRoamingDefense(logic, enemy->getPlayerIndex());
 	player->getMoney()->deposit(1000000, false);
 	player->commandPoints().setFromScript(100000, 100000);
 	const ThingTemplate *tt = logic.things().findTemplate(hero);
@@ -407,9 +411,12 @@ TEST_CASE("play4 heroes retail: every faction's heroes, recruited from the fortr
 				// never enter state 7. Upstream q29 also leaves Drogoth passive here.
 				// Merge queue q38 (measured once on the merged tree and at each merge point; #172 keeps it): with LOCODIST-1 a GIANT_BIRD locomotor's distance
 				// to the goal is 0 (RW 0x664127), so Drogoth, on his own, strikes the horde once (825 health, 11 of 20 killed); the fell beasts stay passive
-				CHECK(own.shots == (drogoth ? 1u : 0u));
-				CHECK(own.lost == (drogoth ? 825.0f : 0.0f));
-				CHECK(own.membersKilled == (drogoth ? 11u : 0u));
+				// pin: merge queue q72 (measured once on the merged tree and at each merge point, from #481's on: the Wild citadel's DamageFieldUpdate is ported and, until Razor Spines is bought, updates every frame as retail's does (RW 0x8949FD; the unported shell slept), which moves the update order of the 4-AI scene): Drogoth on his own strikes nothing, takes nothing (1 strike, 825 health, 11 of 20 killed before)
+				CHECK(own.shots == 0u);
+				// pin: merge queue q64 (measured once on the merged tree and at each merge point: #334's builders turn to face the site before they build or repair, RW 0x88DD3E / 0x88DA7A, so every AI build starts a few frames later and the AI game moves; #341 keeps it, FIRINGTRACKER-1 alone keeps its own lane values): Drogoth on his own takes 975 health, 13 of 20 killed (825, 11)
+				// pin: lane SPAWNUNIT-1 (measured on the lane's tree: SpawnUnitBehavior's update is ported and wakes every 5 frames as retail's does (RW 0x8BC9B0; the unported shell slept forever), so every citadel with the module moves the update order and the 4-AI play): Drogoth on his own takes 825 health, 11 of 20 killed (975, 13)
+				CHECK(own.lost == 0.0f);
+				CHECK(own.membersKilled == 0u);
 				// lane BACKLOG4: 3 strikes (4 before): the hero's creation uses the teleport form (RW 0x7814CF: RW 0x696E63(pos, 0)), which idles the new
 				// hero's AI and wakes it; the fight's damage and kills are unchanged (measured with and without that call)
 				// lane STEALTHFLY1: 2 strikes (3 before): recruited from the fortress, Drogoth leaves along its production exit path in the bird's own follow
@@ -427,9 +434,21 @@ TEST_CASE("play4 heroes retail: every faction's heroes, recruited from the fortr
 				// RW 0x871536); the damage and the kills are the same
 				// lane PATH-REBUILD: 3 strikes (4 before): the found paths are rebuilt from their optimised nodes (RW 0x767B0E), so the scene's units walk other
 				// lines; the damage and the kills are the same
-				CHECK(ord.shots == (drogoth ? 3u : 0u));
-				CHECK(ord.lost == (drogoth ? 1500.0f : 450.0f));
-				CHECK(ord.membersKilled == (drogoth ? 20u : 5u));
+				// merge queue q53 (measured at each merge point, from #287's on): the fell beasts' TransportContain fires its GrabWeapon (FellbeastGrabWeapon)
+				// at the horde member it picks up (RW 0x86AA4B .. 0x86AAA2): Khamul and Morgomir 5 strikes, 1425 health, 19 of 20 killed; the Witch-king 6
+				// strikes, 1350 health, 17 killed (before: no strike, 450 health, 5 killed); Drogoth has no GrabWeapon and is unchanged
+				// merge queue q55 (measured at each merge point, from #319's on): the giant bird's swoop takes its victim's contact point through getBestContactPoint
+				// mode 1 (RW 0x76B6FF .. 0x76B721): the Witch-king's 6 strikes take 1500 health and kill 19 of 20 (1350, 17 before); the others are unchanged
+				const bool witchKing = hero == "MordorWitchKingOnFellBeast";
+				// pin: merge queue q64 (as above): ordered, Drogoth 4 strikes (3); Khamul and Morgomir 5 strikes, 1500 health, 20 of 20 killed (1425, 19); the
+				// Witch-king 6 strikes, 1350 health, 17 killed (1500, 19)
+				// pin: merge queue q66 (measured once on the merged tree and at each merge point; #338's idle stance countdown, RW 0x7553AB / 0x743864: a Battle / HoldGround / Porcupine unit idle after a fight or a move guards where it stands again, moves the AI game, #363 keeps it): ordered, Khamul and Morgomir 4 strikes (5), 1500 health, 20 of 20 killed; Drogoth and the Witch-king unchanged
+				// pin: merge queue q72 (as above, from #481's merge point on): ordered, Drogoth 3 strikes (4); the damage and the kills are the same; the fell beasts unchanged
+				// pin: merge queue q76 (measured once on the merged tree and at each merge point: ATTACKMOVE-2's attack-move retry tail, RW 0x755798, changes
+				// the scene's attack-moves): ordered, Drogoth 4 strikes (3); the damage and the kills are the same; the fell beasts unchanged
+				CHECK(ord.shots == (drogoth ? 4u : witchKing ? 6u : 4u));
+				CHECK(ord.lost == (drogoth ? 1500.0f : witchKing ? 1350.0f : 1500.0f));
+				CHECK(ord.membersKilled == (drogoth ? 20u : witchKing ? 17u : 20u));
 				continue;
 			}
 			CHECK(own.walked > 600.0f);
@@ -458,7 +477,10 @@ TEST_CASE("play4 heroes retail: every faction's heroes, recruited from the fortr
 			{
 				// Merge queue q41 (DECOMPFIX-1104B's aim and give-way rules move the scene's creeps and computer opponent; measured once on the merged tree and at
 				// its merge point, NECRODIE-1 keeps it): Haldir's 3 strikes on his own take 50 from the horde, none killed
-				CHECK(own.lost == 50.0f);
+				// pin: merge queue q49 (DECOMPFIX-1109's FLEECHASE-1: a horde's melee wait state and a lone unit's melee approach give up on a fleeing target, RW 0x7469FD / 0x746F51, so the chase goes on; measured once on the merged tree, the only item): Haldir's strikes on his own take 525 (50) from the horde
+				// pin: lane VISIONDEF-1 (the vision height bonus with RotWK's ThingTemplate defaults and per-object ground reference, RW 0x73FB7A / 0x69264D: the
+				// scene's creeps and computer opponent move otherwise; measured on the lane's tree): Haldir's 17 strikes on his own take 1500 (525) and kill 20 of 20
+				CHECK(own.lost == 1500.0f);
 			}
 			else
 			{
@@ -629,8 +651,15 @@ TEST_CASE("attack1 heroes retail: the mounted Witch-king and Mouth of Sauron, or
 	// of his mace (the first took 525, 1500 outside the run, nothing in a crush run), 20 killed, nearest 9.03435, with CRUSHER_LEVEL -1 4 swings taking 1500
 	// from 9.12575; the Mouth of Sauron 10 shots, 10 killed (225 in the crush run), 7 swings (75 / 525), nearest 8.26407, with CRUSHER_LEVEL -1 5 swings
 	// taking 375 from 47.8748. The duels, the hit sizes and the blocking are unchanged. Engine pins, not retail values.
-	for (const Case &c : { Case{ "FactionAngmar", "AngmarWitchking", 4u, 20u, 0.0f, { 800.0f, 112.0f }, 4u, 525.0f, 1500.0f, { { 1500.0f, 800.0f }, { 700.0f, 700.0f } }, 0, -1, 4u, 1500.0f, 9.12575f, 9.03435f },
-			 Case{ "FactionMordor", "MordorMouthOfSauron", 10u, 10u, 225.0f, { 640.0f, 320.0f }, 7u, 75.0f, 525.0f, { { 1500.0f, 640.0f }, { 860.0f, 640.0f }, { 220.0f, 220.0f } }, 0, -1, 5u, 375.0f, 47.8748f, 8.26407f } })
+	// pin: merge queue q64 (measured once on the merged tree and at each merge point: #334's builders turn to face the site before they build or repair, RW 0x88DD3E / 0x88DA7A, so every AI build starts a few frames later and the AI game moves; #341 keeps it, FIRINGTRACKER-1 alone keeps its own lane values): the Witch-king 7 shots, 4 swings of his mace (the first took 375, 1200 outside the run, 225 in a crush run), 19 killed, nearest 2.50206,
+	// with CRUSHER_LEVEL -1 4 swings taking 1425 from 12.1546; the Mouth of Sauron 8 shots, 8 killed (150 in the crush run), 6 swings (75 / 450), nearest 4.55715,
+	// with CRUSHER_LEVEL -1 4 swings taking 300 from 35.8996. The duels, the hit sizes and the blocking are unchanged. Engine pins, not retail values.
+	// pin: merge queue q76 (measured once on the merged tree and at each merge point: ATTACKMOVE-2's attack-move retry tail, RW 0x755798, changes the scene's
+	// attack-moves; ISMOBILE-1 and the batch's PRs keep it): the Mouth of Sauron 8 shots, 8 killed (225 in the crush run, 150 before), 5 swings (75 / 375; 6, 75 /
+	// 450 before), nearest 4.54298 (4.55715), with CRUSHER_LEVEL -1 5 swings taking 375 from 22.8834 (4 taking 300 from 35.8996). The Witch-king, the duels,
+	// the hit sizes and the blocking are unchanged. Engine pins, not retail values.
+	for (const Case &c : { Case{ "FactionAngmar", "AngmarWitchking", 7u, 19u, 225.0f, { 800.0f, 112.0f }, 4u, 375.0f, 1200.0f, { { 1500.0f, 800.0f }, { 700.0f, 700.0f } }, 0, -1, 4u, 1425.0f, 12.1546f, 2.50206f },
+			 Case{ "FactionMordor", "MordorMouthOfSauron", 8u, 8u, 225.0f, { 640.0f, 320.0f }, 5u, 75.0f, 375.0f, { { 1500.0f, 640.0f }, { 860.0f, 640.0f }, { 220.0f, 220.0f } }, 0, -1, 5u, 375.0f, 22.8834f, 4.54298f } })
 	{
 		INFO(std::string(c.hero));
 		const ThingTemplate *tt = s->world->things().findTemplate(c.hero);
@@ -703,4 +732,54 @@ TEST_CASE("attack1 heroes retail: the mounted Witch-king and Mouth of Sauron, or
 		CHECK(ord.lostInCrush == c.lostInCrush);
 		CHECK(ord.heroAlive);
 	}
+}
+
+// lane MECH-D (review prtrlo): a melee weapon reaches a CAN_CLIMB_WALLS victim that is on a wall (RW 0x696057: no horde and CLIMBING) only when RW 0x66352C's
+// squared edge distance of the two objects' bounding circles is below 5.0 (RW 0xC1B678, RW 0x6EDAD4 .. 0x6EDB07), without the footprint test, from where both
+// objects stand. Aragorn (radius 8) and Shelob (radius 25), 4 cells and more apart: the footprint test alone reaches a 10 gap (as when Shelob is not climbing)
+TEST_CASE("mechd melee retail: a climbing CAN_CLIMB_WALLS victim is in melee reach only within an edge gap whose square is below 5 (RW 0x6EDAD4)")
+{
+	OPENBFME_REQUIRE_START(s);
+	std::string error;
+	buildtest::Game g;
+	REQUIRE_MESSAGE(buildtest::startGame(*s, "FactionMen", "FactionMordor", 4242, g, &error), error);
+	LiveGame &live = *g.live;
+	GameLogic &logic = live.logic();
+	Player *player = live.players().findPlayerWithName(live.report().startSlotPlayers[0]);
+	Player *enemy = live.players().findPlayerWithName(live.report().startSlotPlayers[1]);
+	REQUIRE(player);
+	REQUIRE(enemy);
+	const float y = 4500.0f;
+	Object *hero = live.createObject("GondorAragornMP", player->getPlayerIndex(), Coord3D{ 1500.0f, y, 0.0f }, 0.0f, &error);
+	REQUIRE_MESSAGE(hero, error);
+	Object *victim = live.createObject("MordorShelob", enemy->getPlayerIndex(), Coord3D{ 1600.0f, y, 0.0f }, 0.0f, &error);
+	REQUIRE_MESSAGE(victim, error);
+	REQUIRE(victim->isKindOfName("CAN_CLIMB_WALLS"));
+	REQUIRE(victim->getContainedBy() == nullptr);
+	const float radii = CombatQueries::boundingCircleRadius(*hero) + CombatQueries::boundingCircleRadius(*victim);
+	REQUIRE(radii == 33.0f);
+	ObjectWeapons *w = hero->getWeapons();
+	REQUIRE(w);
+	REQUIRE(w->currentWeapon());
+	REQUIRE(w->currentWeapon()->getTemplate()->m_meleeWeapon);
+	auto put = [&](Object *o, float x) {
+		Coord3D p{ x, y, logic.getGroundHeight(x, y) };
+		o->setPosition(&p);
+	};
+	put(hero, 1500.0f);
+	put(victim, 1500.0f + radii + 10.0f);
+	CHECK(w->isWithinAttackRange(*victim, 0.0f, false)); // not on a wall: the footprint test, the boxes 4 cells apart
+	victim->setModelConditionState(CombatNames::modelCondition("CLIMBING"), true);
+	CHECK_FALSE(w->isWithinAttackRange(*victim, 0.0f, false)); // on a wall: 10 * 10 = 100 is not below 5
+	put(victim, 1500.0f + radii + 2.5f);
+	CHECK_FALSE(w->isWithinAttackRange(*victim, 0.0f, false)); // 6.25
+	put(victim, 1500.0f + radii + 2.0f);
+	CHECK(w->isWithinAttackRange(*victim, 0.0f, false)); // 4.0
+	put(victim, 1500.0f + radii - 5.0f);
+	CHECK(w->isWithinAttackRange(*victim, 0.0f, false)); // overlapping circles: 0
+	// asked from another position (an engagement candidate beside the victim, the circles overlapping from there): RW 0x66352C reads where the hero stands
+	put(victim, 1500.0f + radii + 10.0f);
+	const float cx = 1500.0f + radii;
+	const Coord3D candidate{ cx, y, logic.getGroundHeight(cx, y) };
+	CHECK_FALSE(w->isWithinAttackRangeFrom(candidate, victim, *victim->getPosition(), 0.0f, false));
 }

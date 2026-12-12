@@ -207,7 +207,10 @@ Dictionary GameWorld::get_waypoint(const String &name) const
 
 Array GameWorld::take_script_requests()
 {
-	Array out;
+	// lane SAVEUIHELD-1: the requests update_script_view took from the game since the last call come first, in order (it takes them for the director
+	// on the render clock; dropping them lost a published batch, e.g. a mission intro's CAMERA_LETTERBOX_END / ENABLE_INPUT, for the script side)
+	Array out = m_untakenScriptRequests;
+	m_untakenScriptRequests = Array();
 	if (!m_game)
 	{
 		return out;
@@ -234,6 +237,7 @@ Array GameWorld::take_script_requests()
 			params.push_back(pd);
 		}
 		d["params"] = params;
+		d["focal_mm"] = (double)r.focalMm; // lane PORT-439: FOCAL_LENGTH_CAMERA's focal length (millimetres)
 		d["has_position"] = r.hasPosition;
 		d["x"] = r.position.x;
 		d["y"] = r.position.y;
@@ -296,7 +300,9 @@ Dictionary GameWorld::update_script_view(double delta_ms, const Dictionary &came
 	}
 	if (m_game)
 	{
-		take_script_requests();
+		// lane SAVEUIHELD-1: a batch the logic published after the script side's take this frame reaches the director now and the script side at its
+		// next take_script_requests (kept, never dropped)
+		m_untakenScriptRequests = take_script_requests();
 	}
 	Coord3D cur;
 	cur.x = (float)(double)camera.get("x", 0.0);
@@ -334,6 +340,9 @@ Dictionary GameWorld::update_script_view(double delta_ms, const Dictionary &came
 	d["following"] = (int64_t)v.followId();
 	d["zoom"] = v.zoom();
 	d["pitch"] = v.pitch();
+	d["focal_degrees"] = (double)v.focalDegrees(); // lane PORT-439: the view angle in degrees the focal length means (RW 0x8DAF6C)
+	d["focal_animating"] = v.focalAnimating();
+	d["focal_started"] = v.focalStarted(); // lane PORT-439: whether any focal-length action ran (before that the viewers keep their framing)
 	{
 		std::string note;
 		if (!v.notificationLabel().empty())

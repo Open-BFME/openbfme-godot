@@ -14,6 +14,7 @@
 #pragma once
 
 #include "Common/Module.h"
+#include "Common/INIDataTypes.h"
 #include "GameLogic/ObjectTypes.h"
 
 #include <cstdint>
@@ -75,15 +76,27 @@ public:
 	virtual bool isIndestructible() const { return false; }
 	// RW vt[0x90]: the body's DodgePercent (a fraction)
 	virtual float getDodgePercent() const { return 0.0f; }
-	// lane FX-4: RW vt[0x40], the last damage record (ActiveBody RW 0x715914: + 0x40); false = null (a body without one). `type` = the record's damage type
+	// RW body vslot 0x40: a null record answers false; ActiveBody's record is never null (RW 0x715914), SymbioticStructuresBody forwards it (RW 0x8C4FD7).
 	virtual bool lastDamageRecordType(int &type) const
 	{
 		(void)type;
 		return false;
 	}
+	// RW 0x744203 / 0x8F5B80: record +0x78 (noEffect); false when the body returns a null record.
+	virtual bool lastDamageRecordNoEffect(bool &noEffect) const
+	{
+		(void)noEffect;
+		return false;
+	}
+	// RW body vslot 0x44; a body without a damage frame answers -1 (RW 0x8C511E).
+	virtual UnsignedInt lastDamageFrame() const { return 0xFFFFFFFFu; }
 	// lane BACKLOG-1: RW vt[0x74], the body's GrabObject template name (ActiveBody RW 0x8C281E: the data's + 0x2C; InactiveBody RW 0x8C1B14: the empty string
 	// RW 0xBD0C3F). OpenContain's CHUNK_VENDOR / ROCK_VENDOR entry test reads it (RW 0x8660FC)
 	virtual std::string getGrabObjectName() const { return std::string(); }
+	// PORT-78: InactiveBody slots 0x78/0x7C/0x80: RW 0x851E97 (null), 0x70D41A (zero), 0x8C19EB (zero vector).
+	virtual const std::string *getGrabFXName() const { return nullptr; }
+	virtual float getGrabDamage() const { return 0.0f; }
+	virtual Coord2D getGrabOffset() const { return Coord2D{}; }
 	// lane XP-1: RW vt[0x5C] (ActiveBody RW 0x8C1CD5) setMaxHealth(newMax, changeType): 1 keeps the health ratio, 2 adds the difference to the health
 	// (the AttributeModifier HEALTH / HEALTH_MULT bonuses use 1). A body class without the override counts the call (bodyMaxHealthCallsIgnored)
 	virtual void setMaxHealth(float newMax, int changeType)
@@ -100,6 +113,9 @@ public:
 	// lane SUMMON-1: RW vt[0x58] with its second argument 0 (ActiveBody RW 0x8C47DE; InactiveBody's slot is the empty RW 0x8851E4), the ObjectCreationList's
 	// initial health (RW 0x5F1E98): `percent` of the revive reference, a percent above 100 scaling the max health first
 	virtual void setInitialHealthPercent(float percent) { (void)percent; }
+	// Retail 2.01: InactiveBody's body table 0xC718C8 has `ret 4` in slots 0x34/0x38
+	// and returns zero ArmorSetFlags from slot 0x3C (RW 0x8C1AC3), so an armor upgrade cannot add a condition.
+	virtual bool ignoresArmorSetFlagChanges() const { return false; }
 };
 
 // ZH ContainModuleInterface (the membership part). The members are Objects; the list keeps insertion order.
@@ -115,6 +131,14 @@ public:
 	virtual void removeFromContain(Object *obj) = 0;
 	// ZH ContainModuleInterface::containReactToTransformChange: the container moved or turned (Object::reactToTransformChange)
 	virtual void containReactToTransformChange() {}
+	// contain slot 0x64 onSelling: the contain hears of its container's sale (BuildAssistant::sellObject RW 0x796806: `mov ecx, [object + 0x258]`, `mov eax,
+	// [ecx]`, `call [eax + 0x64]`, no argument — the only `call [reg + 0x64]` of 2.01 whose receiver is the contain interface). Every contain table answers the
+	// same body, RW 0x86561F: the kill-on-death byte (module + 0xE1) is cleared, then vslot 0x80 orderAllPassengersToExit(CMD_FROM_AI). Only TunnelContain overrides it
+	// (its table RW 0xC5DCE0 holds RW 0x8812A8, the network leave; the other contain tables of 2.01 hold RW 0x86561F at + 0x64: OpenContain 0xC59B54, TransportContain 0xC5A6F4, HordeTransportContain 0xC5C3D4,
+	// GarrisonContain 0xC5C6FC, HordeGarrisonContain 0xC5CA54, SiegeEngineContain 0xC5D6CC, HordeSiegeEngineContain 0xC5DA74 and the rest), so
+	// OpenContain answers for every other contain the port sells. HordeContain, the one ported contain that is not an OpenContain, keeps this default: the sale
+	// reaches only KindOf STRUCTURE and no structure of 2.01 carries a HordeContain.
+	virtual void onSelling() {}
 	// RotWK ContainModuleInterface::getHordeContainInterface (B1 HordeContainCreatePayload.cpp)
 	virtual HordeContainInterface *getHordeContainInterface() { return nullptr; }
 	// lane HERO-2: the contain interface's vslot 0x108 (Object::defect RW 0x699368: the contained follow the container's defection; HordeContain RW 0x86ED25)
@@ -126,6 +150,9 @@ public:
 	// RW 0xC5C9F0). The defaults are OpenContain's answers; a contain class that is not ported answers through UnportedBehaviorModule (no contain at all) ----
 	// slot 0x10 isGarrisonable: GarrisonContain RW 0x8BD372 true, OpenContain RW 0x9188EB false (TunnelContain RW 0xC5DCE0 + 0x10: RW 0x9188EB false, lane UI-1)
 	virtual bool isGarrisonable() const { return false; }
+	// PR 284: slot 0x30, asked by ActionManager::getEnterMessage (RW 0x82CFB5): SlaughterHordeContain RW 0xC5F0D0 and CitadelSlaughterHordeContain RW
+	// 0xC5F2E8 + 0x30 = RW 0x8BD372 true; every other contain table of RW 0xC59AF0 .. 0xC5F688 + 0x30 = RW 0x9188EB false
+	virtual bool isSlaughterContain() const { return false; }
 	// lane UI-1: slot 0xC8 isDisplayedOnControlBar (the control bar's transport inventory RW 0x943D6F -> RW 0x94251F asks it): OpenContain RW 0x9188EB false;
 	// GarrisonContain / HordeGarrisonContain, TransportContain / HordeTransportContain, SiegeEngineContain / HordeSiegeEngineContain and TunnelContain RW 0x8BD372
 	// true (their contain tables RW 0xC5C698, 0xC5C9F0, 0xC5A690, 0xC5C370, 0xC5D668, 0xC5DA10, 0xC5DCE0). HordeContain's table was not read: false (INFERENCE:

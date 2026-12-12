@@ -26,8 +26,9 @@
 // Lane PRODUCTION1: the producer's experience from a made unit and a finished upgrade (RW 0x8A27F9 / 0x8A2015), VeteranUnitsFromVeteranFactory (RW 0x8A27D4),
 // the PRODUCTION rate (RW 0x8A1EBC), the entry's upgrade bit and the upgrade modules of the new unit (RW 0x8A2922 .. 0x8A2946).
 // NOT PORTED (stop S-203): audio (speed bonus loop, voices), the EVA messages, the speed bonus model condition (a player bonus map), the entry name /
-// script naming (RW +0x40), the horde-join of entry + 0x3C, the BuildFadeInOnCreateList extra objects' drawables, SecondaryQueue selection of the
-// dispatcher is ported but hero queues are not.
+// script naming (RW +0x40), the BuildFadeInOnCreateList extra objects' drawables, SecondaryQueue selection of the
+// dispatcher is ported but hero queues are not. Entry + 0x3C horde target: the setter (slot 14, RW 0x8A03A0) is ported (LOCAL-23); its reader
+// (the made unit joining that horde) is not ported and was not located in RW (Ennorath's EvilPort has no DestinationTemplate, so it never queues).
 
 #pragma once
 
@@ -139,11 +140,15 @@ public:
 	// RW 0x697403 / 0x697800, read at RW 0x79402B); the port passes it as this argument. Retail (every other caller) passes false
 	virtual bool queueCreateUnit(const ThingTemplate *unitType, int buildIndex, ProductionID productionID, int value30, bool batch, const std::string &name, bool flag44,
 								 bool ignoreCommandPoints) = 0;
+	virtual bool isUnitInQueue(ProductionID productionID) const = 0;     // slot 9, RW 0x008A03C1
 	virtual void cancelUnitCreate(ProductionID productionID) = 0;        // slot 10, RW 0x8A13EE
+	virtual void cancelUnitCreateByTemplate(const ThingTemplate *unitType, bool immediate) = 0; // slot 13, RW 0x008A30A0
+	virtual void setEntryHordeTarget(ProductionID productionID, ObjectID hordeTarget) = 0; // slot 14, RW 0x8A03A0 (DONOR BFME2 0x0049CC15)
 	virtual void cancelUnitCreateByType(const ThingTemplate *type, bool all) = 0; // slot 5, RW 0x8A0428
 	virtual int countUnitTypeInQueue(const ThingTemplate *type) const = 0; // slot 7, RW 0x8A056C (type 1 entries only)
 	virtual bool isSecondaryQueue() const = 0;                           // slot 30, RW 0x8A06E2
 	virtual int getProductionCount() const = 0;                          // slot 17
+	virtual int countValue30InQueue(int value30) const = 0;              // slot 19, RW 0x008A0625
 	virtual const ProductionEntry *firstProduction() const = 0;          // slot 21
 	virtual const ProductionEntry *nextProduction(const ProductionEntry *e) const = 0; // slot 22
 	virtual void setHoldDoorOpen(int door, bool hold) = 0;               // slot 23, RW 0x8A0D8A
@@ -152,6 +157,7 @@ public:
 	virtual float productionCostMultiplier(const ThingTemplate *type) const = 0; // slot 26, RW 0x8A093D
 	virtual float productionTimeMultiplier(const ThingTemplate *type) const = 0; // slot 27, RW 0x8A09B7
 	virtual void cancelAllProduction() = 0;                              // slot 15, RW 0x8A05B2
+	virtual void cancelAndReleaseAllProduction() = 0;                    // slot 16 (+0x40), RW 0x8A1666 (DONOR BFME2 0x0049DEC8)
 	virtual int maxQueueEntries() const = 0;
 	// ---- lane UPGRADE-1: upgrade research (the entries of type 2) ----
 	virtual int canQueueUpgrade(const UpgradeTemplate *upgrade) const = 0; // slot 1, RW 0x8A06ED: 4 queue full, 3 TEMPORARILY_DEFECTED, else 0
@@ -186,11 +192,15 @@ public:
 	using ProductionUpdateInterface::queueCreateUnit;
 	bool queueCreateUnit(const ThingTemplate *unitType, int buildIndex, ProductionID productionID, int value30, bool batch, const std::string &name, bool flag44,
 						 bool ignoreCommandPoints) override;
+	bool isUnitInQueue(ProductionID productionID) const override;
 	void cancelUnitCreate(ProductionID productionID) override;
+	void cancelUnitCreateByTemplate(const ThingTemplate *unitType, bool immediate) override;
+	void setEntryHordeTarget(ProductionID productionID, ObjectID hordeTarget) override; // slot 14, RW 0x8A03A0
 	void cancelUnitCreateByType(const ThingTemplate *type, bool all) override;
 	int countUnitTypeInQueue(const ThingTemplate *type) const override;
 	bool isSecondaryQueue() const override { return m_data->m_secondaryQueue; }
-	int getProductionCount() const override { return (int)m_queue.size(); }
+	int getProductionCount() const override { return (int)m_queue.size(); } // slot 17, RW 0x009F9F37
+	int countValue30InQueue(int value30) const override; // slot 19, RW 0x008A0625
 	const ProductionEntry *firstProduction() const override { return m_queue.empty() ? nullptr : m_queue.front().get(); }
 	const ProductionEntry *nextProduction(const ProductionEntry *e) const override;
 	void setHoldDoorOpen(int door, bool hold) override;
@@ -199,6 +209,7 @@ public:
 	float productionCostMultiplier(const ThingTemplate *type) const override;
 	float productionTimeMultiplier(const ThingTemplate *type) const override;
 	void cancelAllProduction() override;
+	void cancelAndReleaseAllProduction() override;
 	int maxQueueEntries() const override { return m_data->m_maxQueueEntries; }
 	int canQueueUpgrade(const UpgradeTemplate *upgrade) const override;
 	bool queueUpgrade(const UpgradeTemplate *upgrade) override;
@@ -252,4 +263,5 @@ private:
 	bool m_cancellingAll = false;                          ///< RW +0x11D
 	bool m_factoryDisabled = false;                        ///< RW +0x13C
 	unsigned m_heroCountdown = 0;                          ///< RW +0x128 (lane HERO-1: frames between two revives, RW 0x8A2C1E)
+	std::vector<std::string> m_pendingCancelTemplates;     ///< RW +0x130 (slot 13 RW 0x008A30A0, drained by RW 0x008A1B52)
 };

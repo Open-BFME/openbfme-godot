@@ -320,20 +320,23 @@ enum PathfindOccupantKind
 class PathfindCellInfo
 {
 public:
-	PathfindCellInfo *m_nextOpen, *m_prevOpen; // the closed list's links (the open list is the heap)
-	PathfindCellInfo *m_pathParent;            // also the free-list link while the record is free
+	// lane PERF-SIM-1: the search's hot fields (the closed-list link, the parent, the cell, the flags) first, the
+	// occupant pointers last: releaseClosedList and the heap reach them before the record's tail, and the record is
+	// 88 bytes (it was 104).
+	PathfindCellInfo *m_nextOpen;              // the closed list's link (the open list is the heap)
+	PathfindCellInfo *m_pathParent;
 	PathfindCell *m_cell;
-	std::uint16_t m_totalCost, m_costSoFar;    // 16 bit, like retail: a search that costs more than 65535 wraps
-	std::uint16_t m_viaPortal;                 // lane WALL-2: RW info + 0xC, the portal waypoint (its slot + 1, 0: none) the search crossed to reach the cell
-	ICoord2D m_pos;
-	PathfindObjectID m_obstacleID;             // RW info+0x28
-	PathfindOccupant *m_occupants[OCC_KIND_COUNT];
 	std::uint32_t m_isFree : 1;
 	std::uint32_t m_blockedByAlly : 1;         // RW info+0x2C bit 0
 	std::uint32_t m_obstacleIsFence : 1;       // bit 1
 	std::uint32_t m_obstacleIsTransparent : 1; // bit 2
 	std::uint32_t m_open : 1;                  // bit 3
 	std::uint32_t m_closed : 1;                // bit 4
+	std::uint16_t m_totalCost, m_costSoFar;    // 16 bit, like retail: a search that costs more than 65535 wraps
+	std::uint16_t m_viaPortal;                 // lane WALL-2: RW info + 0xC, the portal waypoint (its slot + 1, 0: none) the search crossed to reach the cell
+	ICoord2D m_pos;
+	PathfindObjectID m_obstacleID;             // RW info+0x28
+	PathfindOccupant *m_occupants[OCC_KIND_COUNT];
 };
 
 // The pool of PathfindCellInfo records and occupant nodes (per Pathfinder here so two pathfinders never share).
@@ -409,10 +412,8 @@ public:
 
 	// the closed list (cells already expanded; the open list is PathfindOpenHeap)
 	PathfindCell *putOnClosedList(PathfindCell *list);
-	PathfindCell *removeFromClosedList(PathfindCell *list);
 	static int releaseClosedList(PathfindCellInfoPool &pool, PathfindCell *list);
 
-	PathfindCell *getNextOpen() { return m_info->m_nextOpen ? m_info->m_nextOpen->m_cell : nullptr; }
 	PathfindCellInfo *info() { return m_info; }
 	const PathfindCellInfo *info() const { return m_info; }
 	unsigned short getXIndex() const { return (unsigned short)m_info->m_pos.x; }
@@ -586,6 +587,51 @@ public:
 	// the block) are two block zones, so the block search does not route through the cliff. The join rule is zonesJoin's. AIR and kind-less masks as
 	// getEffectiveZone. A raised-layer zone is its own block zone (the block search runs on the ground grid).
 	zoneStorageType getBlockZone(const PathfindMovement &mv, zoneStorageType zone) const;
+	// lane PERF-SIM-1: getBlockZone and zonesJoin resolve the movement's kind and the block-local union table (blockTable's std::map
+	// lookup) on every call; a hierarchical search asks hundreds of zones with one movement, so it resolves both once and then maps each
+	// zone. The answers are getBlockZone's and zonesJoin's.
+	struct ZoneLookup
+	{
+		const std::vector<zoneStorageType> *blockTable = nullptr; ///< the union table; null: every zone answers `blockFixed`
+		zoneStorageType blockFixed = 0;
+		size_t zones = 0; ///< m_zones.size() when the lookup was made
+		bool air = false;
+		int kind = 0;
+		int profile = 0; ///< 2 * e, the profile joins reads
+	};
+	ZoneLookup zoneLookup(const PathfindMovement &mv) const;
+	static zoneStorageType blockZoneOf(const ZoneLookup &lookup, zoneStorageType zone)
+	{
+		if (zone >= lookup.zones)
+		{
+			return 0;
+		}
+		if (!lookup.blockTable)
+		{
+			return lookup.blockFixed;
+		}
+		if (zone == UNINITIALIZED_ZONE)
+		{
+			return 0;
+		}
+		return (*lookup.blockTable)[zone];
+	}
+	bool zonesJoin(const ZoneLookup &lookup, zoneStorageType a, zoneStorageType b) const
+	{
+		if (lookup.air)
+		{
+			return true;
+		}
+		if (lookup.kind < 0)
+		{
+			return lookup.kind == -1;
+		}
+		if (a >= m_zones.size() || b >= m_zones.size() || a == UNINITIALIZED_ZONE || b == UNINITIALIZED_ZONE)
+		{
+			return false;
+		}
+		return joins(m_zones[a], m_zones[b], lookup.profile, lookup.kind, false);
+	}
 	// the block of every ground zone (derived, not saved): set by calculateZones, rebuilt from the cells after a load (Pathfinder::ensureZoneBlocks)
 	bool hasZoneBlocks() const { return !m_zones.empty() && m_zoneBlock.size() == m_zones.size(); }
 	void rebuildZoneBlocks(const PathfindGridView &map, const PathfindRegion &globalBounds);
@@ -929,6 +975,10 @@ public:
 	bool meleeFootprintFree(const PathfindObject &obj, int x, int y, PathfindLayerEnum layer, int radius, bool center) const;
 	// lane PHYS-1: RW 0x6EE6DD: the footprint around the unit's own cell holds no blocking cell and no other unit's goal (a LARGE_RECTANGLE_PATHFIND unit: no other such unit's)
 	bool meleeOwnFootprintFree(const PathfindObject &obj);
+	// lane PORT-22: RW 0x6EA0EC (AIPathfindMelee.cpp): `v` = the target's labelled contact point (RW 0x667C76, found through the unit's AI), else `v` scaled by
+	// the first of i = 0 .. 19 steps along it whose cell is not an obstacle. Its two callers: the melee engagement's structure branch (RW 0x6F3905) and the siege
+	// deploy's approach point (RW 0x8C9E7A, SiegeModules.cpp)
+	void adjustMeleeOffset(const PathfindObject &unit, const PathfindObject &target, Coord3D &v);
 	// lane PHYS-1: RW 0x6F37B3 (AIPathfindMelee.cpp), the member engagement destination of the melee engage state (0xE2): true with `dest` = the unit's position when
 	// `range` reaches the target from there and RW 0x6EE6DD passes; else the circular search RW 0x6EFE9F (budget MaxCellsFindMeleeEngagementLocation) around the
 	// target's cell moved 10 toward the point 10 ahead of the unit, then around the target's own cell: the cell nearest the unit, in its zone, from which `range`
@@ -1010,7 +1060,8 @@ public:
 	// orientation's when the goal is in the cell it stands in
 	void updateGoalAngle(PathfindObject &obj, const Coord3D *newGoalPos, float angle, PathfindLayerEnum layer);
 	void removeGoal(PathfindObject &obj);
-	void updatePos(PathfindObject &obj);
+	// true when the unit took a new position cell (RW 0x8E26B7 returns 1 only then: Object + 0x1C4's ground ring is sampled again, RW 0x692715)
+	bool updatePos(PathfindObject &obj);
 	void removePos(PathfindObject &obj);
 	void removeUnitFromPathfindMap(PathfindObject &obj);
 	// the goal / position cell the pathfinder holds for a unit ((-1, -1) when none) and what kind it registered with
@@ -1097,6 +1148,14 @@ public:
 	// both editions. `overrideSet` is the caller's locomotor set (retail's fourth argument); null: the object's AI's (none -> false). The retail callers
 	// all use this one; clientSafeQuickDoesPathExist stays for the debug view and the zone-only tests
 	bool quickDoesPathExist(const PathfindObject &obj, const Coord3D *from, const Coord3D *to, const PathfindLocomotorInfo *overrideSet);
+	// RW 0x6F5F65 (its line walk RW 0x6F5EF3): the path test to an object, the one the skirmish AI's common tactic check RW 0x9EF9AF asks for every
+	// army unit (and the horde garrison's entry fallback asks). The target's cell (RW 0x6EA076) an obstacle (its own footprint): walk at once. Any other
+	// cell: retry at the position plus the first shape's offset (RW 0xAD1AE0(0), + 0x10); not an obstacle there either, the quick path test RW 0x6F5BB0
+	// to that point; an obstacle, the walk from that cell. The walk: d = 2 - (int)(bounding circle radius x -0.1) cells from the centred cell in the four
+	// axis directions (RW 0x6F5EF3): the first cell of another obstacle whose zone (RW 0x938D89, the strict table) is the unit's, or which a portal chain
+	// joins (RW 0x6F5547), answers yes. A unit without an AI or without a locomotor set
+	// answers no (RW 0x6F5F6F .. 0x6F5F9A).
+	bool pathToObject(const PathfindObject &unit, const PathfindLocomotorInfo &loco, const Coord3D &from, const PathfindObject &target);
 	// findPath's goal test: quickDoesPathExist with the unit and the set; an object-less search (the debug view, zone tests: no retail caller) takes the
 	// client-safe zone test
 	bool quickPathForSearch(const PathfindObject *obj, const PathfindLocomotorInfo &loco, const Coord3D *from, const Coord3D *to)
@@ -1413,11 +1472,12 @@ private:
 		int radius, const ICoord2D &startCellNdx, const PathfindObject *obj, bool hierarchical = false, int attackDistance = 0);
 	// lane PATHPERF-1: RW 0x6F6454, one cell of a block edge in the hierarchical search, and RW 0x6F49BC, the corridor of the found cell chain
 	void examineHierarchicalEdgeCell(const ICoord2D &cell, const ICoord2D &delta, PathfindCell *parent, PathfindCell *goal, zoneStorageType parentZone,
-		zoneStorageType *zones, int &zoneCount, const PathfindMovement &mv);
+		zoneStorageType *zones, int &zoneCount, const PathfindMovement &mv, const PathfindZoneManager::ZoneLookup &zoneLookup);
 	void makeHierarchicalPathPassable(PathfindCell *last, bool expand);
 	// the hierarchical search's raised branch (RW 0x6F8CC7 .. 0x6F8F7B): the raised layers whose connect cell lies in the popped cell's block; true: the goal
 	// was found (a layer whose zone is the goal's)
-	bool hierarchicalRaisedLinks(PathfindCell *c, PathfindCell *goal, zoneStorageType cz, zoneStorageType goalZone, const PathfindMovement &mv, int &cellCount);
+	bool hierarchicalRaisedLinks(PathfindCell *c, PathfindCell *goal, zoneStorageType cz, zoneStorageType goalZone,
+		const PathfindZoneManager::ZoneLookup &zoneLookup, int &cellCount);
 	bool examineShortcutCell(PathfindCell *from, PathfindCell *to, int x, int y, struct ShortcutState &state);
 	// RW 0x6EB151: true means the cell blocks the footprint
 	bool blockerCallback(const PathfindObject *obj, const PathfindCell *cell, int *count, bool countAllies, PathfindObjectID ignoreId, bool ignoreUnits,
@@ -1649,8 +1709,8 @@ private:
 	int slotOfWaypoint(int id) const;
 	friend class PathfindPortalSearch;
 	// the hierarchical search's portal branch (RW 0x6F909A .. 0x6F936B); true: the goal was "found" (see AIPathfindPortals.cpp)
-	bool hierarchicalPortals(PathfindCell *c, PathfindCell *goal, zoneStorageType cz, zoneStorageType goalZone, const PathfindMovement &mv, const PathfindObject *obj,
-		int &cellCount);
+	bool hierarchicalPortals(PathfindCell *c, PathfindCell *goal, zoneStorageType cz, zoneStorageType goalZone,
+		const PathfindZoneManager::ZoneLookup &zoneLookup, const PathfindObject *obj, int &cellCount);
 	void crcPortals(StateHasher &h) const;
 
 public:

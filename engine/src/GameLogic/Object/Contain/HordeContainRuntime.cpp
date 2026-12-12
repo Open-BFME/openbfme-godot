@@ -2,6 +2,10 @@
 // See GameLogic/Object/Contain/HordeContainRuntime.h.
 
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
+#include "GameLogic/Combat/CombatNames.h"
+#include "GameLogic/Combat/CombatQueries.h"
+#include "GameLogic/ObjectFilterMatch.h"
+
 #include "GameLogic/SnapshotXfer.h"
 #include "GameLogic/Module/HordeAIUpdate.h"
 #include "GameLogic/SimMath.h"
@@ -102,6 +106,19 @@ void HordeContain::onObjectCreated()
 const HordeContainModuleData &HordeContain::hordeData() const
 {
 	return m_data->horde;
+}
+
+// RW 0x872B9E / 0x872BAB (HordeContainInterface vslots 0x258 / 0x25C): `mov eax, [ecx-0x118]; fld dword ptr [eax+0x274]` and the same for + 0x278, i.e. the
+// module data's VisionRearOverride / VisionSideOverride returned on ST0. The setter side is the INI parse (HordeContain.cpp) and the only reader is the object's
+// look (RW 0x694B9B / 0x694B79), which prefers them over the template's VisionRear / VisionSide when they are above 0.
+float HordeContain::getVisionRearOverride() const
+{
+	return hordeData().m_visionRearOverride;
+}
+
+float HordeContain::getVisionSideOverride() const
+{
+	return hordeData().m_visionSideOverride;
 }
 
 void HordeContain::setMeleeEngaged(bool on)
@@ -339,7 +356,6 @@ void HordeContain::createPayload()
 	GameLogic &logic = horde->logic();
 	ThingFactory &things = logic.things();
 	const TransportContainModuleData &transport = m_data->horde.m_transport;
-	ObjectStatusMaskType status{};
 	for (const InitialPayloadEntry &e : transport.m_initialPayload)
 	{
 		if (e.count <= 0)
@@ -352,6 +368,15 @@ void HordeContain::createPayload()
 		{
 			logic.reportError("HordeContain of " + horde->getTemplate()->getName() + ": InitialPayload template '" + e.name + "' does not exist");
 			continue;
+		}
+		ObjectStatusMaskType status{};
+		if (logic.settings().forceHordesToLowLOD) // RW 0x86A104 -> RW 0x86A117 .. 0x86A15E: HordeContain + !HERO (+0x113 bit 2) + !MONSTER (+0x109 bit 2) + AIData +0xBB
+		{
+			const auto &ko = logic.templateInfo(tt->getFinalOverride()).kindOf;
+			if (!MaskTest(ko, 90u) && !MaskTest(ko, 10u))
+			{
+				MaskSet(status, OBJECT_STATUS_CREATE_DRAWABLE_WITH_LOW_DETAIL, true);
+			}
 		}
 		for (int i = 0; i < e.count; ++i)
 		{
@@ -584,6 +609,174 @@ void HordeContain::reserveMemberGoals()
 		p.z = goal.z;
 		pf.updateGoal(world->adapterFor(*m), &p, layer);
 	}
+}
+
+// lane MODGAP-2: RW 0x86CA3D, the callback RW 0x86C9FF
+const char *HordeContain::splitStopLine()
+{
+	return "[S-6004] HordeContain::splitHorde (RW 0x8791C5): NOT ported: the attribute modifiers' removal of RW 0x86C962 (slot 0x1E8), a defected horde's hand-over RW 0x6930C9, the weapon set flag 0x18 of the first member; INFERENCE: the held member destroyed is the banner carrier";
+}
+
+bool HordeContain::canSplit() const
+{
+	if (m_data->horde.m_splitHorde.empty())
+	{
+		return false; // RW 0x86C9CD
+	}
+	static const int kBanner = CombatNames::kindOf("BANNER"); // template + 0x11C bit 0x10
+	unsigned short first = 0;
+	for (const Object *member : m_members)
+	{
+		const ThingTemplate *tt = member ? member->getTemplate() : nullptr;
+		if (!tt || member->isKindOf((unsigned)kBanner))
+		{
+			continue;
+		}
+		if (first == 0)
+		{
+			first = tt->getTemplateID();
+		}
+		else if (tt->getTemplateID() != first)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// lane MODGAP-2: RW 0x8791C5 (BFME2 HordeContainRva00475F61.cpp)
+void HordeContain::splitHorde()
+{
+	Object *self = getObject();
+	GameLogic &logic = self->logic();
+	if (Object *carrier = logic.findObjectByID(m_bannerCarrier)) // the held member (INFERENCE: H + 0x26C) is destroyed, not moved
+	{
+		removeFromContain(carrier);
+		logic.destroyObject(carrier);
+	}
+	const std::vector<Object *> members(m_members.begin(), m_members.end());
+	const float *basis = self->getBasis(); // RW 0x70B9E0: the facing
+	Coord3D offset{ basis[0], basis[3], 0.0f };
+	const float half = SimMath::mulf32(CombatQueries::boundingCircleRadius(*self), 0.5f); // Object + 0xB8 (the BFME2 getter)
+	offset.x = SimMath::mulf32(offset.x, half);
+	offset.y = SimMath::mulf32(offset.y, half);
+	offset.z = SimMath::mulf32(offset.z, half);
+	struct Group
+	{
+		int rank = 0;
+		std::vector<Object *> list;
+	};
+	std::vector<Group> groups;
+	const bool byRank = m_data->horde.m_rankSplit; // data + 0x254
+	for (Object *member : members)
+	{
+		if (AIUpdateInterface *ai = member->getAIUpdateInterface())
+		{
+			ai->chooseLocomotorSet(LOCOMOTORSET_NORMAL); // AI slot 0x238(0)
+		}
+		const int slot = getMemberSlot(member);
+		const int rank = slot >= 0 ? m_core->slots()[(size_t)slot].rank : 0;
+		bool found = false;
+		for (Group &g : groups)
+		{
+			if (ObjectFilterMatch::isEquivalentTo(g.list.front()->getTemplate(), member->getTemplate()) && (!byRank || g.rank == rank)) // RW 0x73D5C2
+			{
+				g.list.push_back(member);
+				found = true;
+				break;
+			}
+		}
+		if (!found)
+		{
+			Group g;
+			g.rank = rank;
+			g.list.push_back(member);
+			groups.push_back(g);
+		}
+		removeFromContain(member);
+	}
+	static const int kHorde = CombatNames::kindOf("HORDE"); // template + 0x115 bit 0x20
+	const Player *player = self->getControllingPlayer();
+	for (const SplitHordeEntry &entry : m_data->horde.m_splitHorde)
+	{
+		const ThingTemplate *result = logic.things().findTemplate(entry.splitResult);
+		const ThingTemplate *unit = logic.things().findTemplate(entry.unitType);
+		Object *replacement = nullptr;
+		if (result && player)
+		{
+			replacement = logic.newObject(result, player->getDefaultTeam(), ObjectStatusMaskType{}); // RW 0x6D165E
+		}
+		if (replacement && !replacement->isKindOf((unsigned)kHorde))
+		{
+			logic.destroyObject(replacement);
+			replacement = nullptr; // RW tests the template's HORDE bit first
+		}
+		if (replacement)
+		{
+			Coord3D pos = *self->getPosition();
+			pos.x = SimMath::addf32(pos.x, offset.x);
+			pos.y = SimMath::addf32(pos.y, offset.y);
+			pos.z = SimMath::addf32(pos.z, offset.z);
+			offset.x = SimMath::mulf32(offset.x, -1.0f); // RW 0xBD19DC
+			offset.y = SimMath::mulf32(offset.y, -1.0f);
+			offset.z = SimMath::mulf32(offset.z, -1.0f);
+			adjustMemberDestination(*replacement, pos); // RW 0x871897
+			replacement->setPosition(&pos);
+			replacement->setOrientation(self->getOrientation()); // the transform copy keeps the horde's rotation
+		}
+		bool used = false;
+		for (Group &g : groups)
+		{
+			if (!unit || !ObjectFilterMatch::isEquivalentTo(g.list.front()->getTemplate(), unit) || (byRank && g.rank != entry.rankNumber))
+			{
+				continue;
+			}
+			ContainModuleInterface *contain = replacement ? replacement->getContain() : nullptr;
+			if (contain)
+			{
+				replacement->friend_orUpgradeMask(g.list.front()->getUpgradeMask()); // the first member's upgrades
+				for (Object *member : g.list)
+				{
+					contain->addToContain(member); // contain slot 30
+				}
+				// the result horde is made by newObject without onBuildComplete, so createPayload never ran: its members are the adopted ones. Mark it
+				// filled (no InitialPayload of its own is spawned) so the removal of its last member destroys it (removeMember's m_payloadCreated test)
+				if (HordeContain *adopted = dynamic_cast<HordeContain *>(contain->getHordeContainInterface()))
+				{
+					adopted->m_payloadCreated = true;
+				}
+				used = true;
+			}
+			else
+			{
+				for (Object *member : g.list)
+				{
+					if (AIUpdateInterface *ai = member->getAIUpdateInterface())
+					{
+						ai->aiIdle(CMD_FROM_AI);
+					}
+				}
+			}
+			break;
+		}
+		if (replacement && used)
+		{
+			if (AIUpdateInterface *ai = replacement->getAIUpdateInterface())
+			{
+				ai->aiIdle(CMD_FROM_AI);
+			}
+			if (AIWorld *world = logic.aiWorld())
+			{
+				world->addObjectToPathfindMap(*replacement);
+			}
+		}
+		else if (replacement)
+		{
+			logic.destroyObject(replacement); // a row with no members
+		}
+	}
+	logic.noteStop(splitStopLine());
+	logic.destroyObject(self);
 }
 
 void HordeContain::removeFromContain(Object *obj)
@@ -962,4 +1155,36 @@ void HordeContain::xfer(Xfer &x)
 	x.xferInt(&m_wallIdlePasses);
 	SnapshotXfer::checkRange(m_wallIdlePasses, 0, 4, "a horde's wall scaling idle passes"); // checkWallScalingDone: the fifth idle pass ends the scaling and resets it
 	x.xferReal(&m_scalingReach);
+}
+
+
+// RW 0x86ECAB (HordeContainInterface slot 0xAC): any contained or entering member affected by the upgrade answers true.
+bool HordeContain::affectedByUpgrade(const UpgradeTemplate *upgrade) const
+{
+	if (!upgrade) return false;
+	for (const Object *member : m_members)
+	{
+		if (member && member->affectedByUpgrade(upgrade)) return true;
+	}
+	GameLogic &logic = getObject()->logic();
+	for (const ObjectID id : m_garrisonEntering)
+	{
+		const Object *member = logic.findObjectByID(id);
+		if (member && member->affectedByUpgrade(upgrade)) return true;
+	}
+	return false;
+}
+
+// RW 0x871A90 (HordeContainInterface slot 0xB8): grant the upgrade to the horde and eligible members.
+void HordeContain::giveUpgrade(const UpgradeTemplate *upgrade, bool allMembers)
+{
+	Object *self = getObject();
+	if (!self || !upgrade) return;
+	self->giveUpgrade(upgrade);
+	for (Object *member : m_members)
+	{
+		if (!member) continue;
+		if (!allMembers && !member->affectedByUpgrade(upgrade)) continue;
+		member->giveUpgrade(upgrade);
+	}
 }

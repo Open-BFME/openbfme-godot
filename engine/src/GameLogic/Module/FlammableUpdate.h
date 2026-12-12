@@ -27,19 +27,36 @@
 //     burning sound starts (RW 0x88FE48, client); the object's FireSpreadUpdate starts spreading (RW 0x88EFA9) and its EntEnragedUpdate is told; status
 //     AFLAME; the script event 10 (RW 0x7379CB); aflame end = now + AflameDuration (FOREVER without one), burned frame = now + BurnedDelay (0 without),
 //     next damage = now + AflameDamageDelay (0 without); the update sleeps calcSleepDelay; SwapModelWhenAflame / SwapTextureWhenAflame set model condition
-//     bits 190 / 191; the FireFXList plays (client); with a custom anim time the special model condition state, the DISABLED type 4 until now + time - 1,
+//     bits 190 / 191; then the FireFXList (data + 0x28) runs (port PORT-61, RW 0x89031F .. 0x890434): for every entry (8 bytes: the FXList at +0, the bone's
+//     AsciiString at +4, both read per entry into a local at RW 0x890337) -- an entry with a bone AND an object with a drawable (RW 0x89034B / 0x890356): the
+//     bone's transform through the drawable (RW 0x672B5B, the result not tested) and FXList::doFXPos(fx, its translation, the transform, 0, 0) (RW 0x494615);
+//     else FXList::doFXObj(fx, the object, 0) (RW 0x4B1B5A); with a custom anim time the special model condition state, the DISABLED type 4 until now + time - 1,
 //     status 0x52 and the anim end = now + time, else the anim end = now; finally the update wakes next frame.
-//   * update (RW 0x890738): with an anim end set: before it, return 1; at it, clear it and (RunToWater) search water around the object (return 1). Without:
-//     an object under water (not SHIP) with an AI that is not (RW 0x664485) shortens the aflame end to now + 3 * LOGICFRAMES_PER_SECOND and stops running to
+//   * update (RW 0x890738): with an anim end set: before it, return 1; at it, clear it and (RunToWater) search water around the object (RW 0x890782, return 1). Without:
+//     an object under water (not SHIP) with an AI that is not (RW 0x664485, AIUpdateInterface::isMoving) shortens the aflame end to now + 3 * LOGICFRAMES_PER_SECOND and stops running to
 //     water; the next aflame damage frame reached: the next is now + AflameDamageDelay and doAflameDamage (RW 0x88FDFA: AflameDamageAmount FLAME damage, death
 //     BURNED, sub type 2, from the last flame damager); the burned frame reached with SetBurnedStatus: status BURNED and model condition BURNED (bit 80); the
 //     aflame end reached: stopBurning; return calcSleepDelay.
+//     The water search (RW 0x890782): the object's AI is required (RW 0x8907A7, else return 1); the nearest point at or under the object's own z within the
+//     RunToWaterSearchRadius square, sampled on a RunToWaterSearchIncrement grid (both currents truncated by cvttss2si at the init and after every step, RW
+//     0x8907CB / 0x8907F8 / 0x890DE2 / 0x890915), which lies in water (depth waterZ - terrainZ above RunToWaterDepth, x87 compare; the port's subf32, as AIPathfind.cpp:457)
+//     and is nearer to the object than the best point so far ((posY-y)² + (posX-x)², y part first) wins; a point wins only when the quick path test
+//     (RW 0x6F5BB0, quickDoesPathExist with no set: the AI's own) says the object can reach it. The point found must be under water (RW 0x89096A, the
+//     TerrainLogic slot 0x4C): yes: the PANIC locomotor (RW vslot 0x238(4)) when PanicLocomotorWhileAflame (module + 0x4C set), the move to the point with
+//     source 1 (CMD_FROM_SCRIPT, RW 0x66C4CA), the run flag (module + 0x40), the deselection of the object for every player (RW 0x625759), statuses
+//     UNSELECTABLE (0x3) and NO_ATTACK (0x5) (RW 0x62684D) and the EntEnragedUpdate's suppression (RW 0x8B64B8). No: the rage is forced (RW 0x8B649F, once 0).
+//     EntEnragedUpdate itself is not ported in this tree (the module's stop line names it), so both the suppression and the forced rage are only noted.
+//     The AI + 0x3C9 flag (RW 0x8909B3 / 0x890106) is write-only in RotWK 2.01 (three writes, no reads): the port carries only the module's own + 0x4C flag,
+//     not a standalone AI member for it.
 //   * calcSleepDelay (RW 0x88FB79): 1 while running to water; for an AFLAME object with an aflame end after now, the earliest of the aflame end and of the
 //     burned / damage frames that are set, after now and before it, minus now; else FOREVER.
 //   * stopBurning (RW 0x88FF6F): status BURNED when the object has status BURNED, else NORMAL; aflame end = 1; the update wakes next frame; statuses 3 and 5
 //     cleared; SetBurnedStatus sets status BURNED and model condition BURNED; RW 0x68F2F1(0); EntEnragedUpdate told; the quench swaps clear bits 190 / 191;
-//     the script event 11; the sound stops (client); status AFLAME and model condition AFLAME cleared; the panic locomotor ends; the body's slot 0x2C.
-//   * FireSpreadUpdate (create RW 0x64CB6E, constructor RW 0x88EDDA, update vtable RW 0xC627AC; table RW 0xC62828: OCLEmbers (+8), MinSpreadDelay (+0xC),
+//     the script event 11; the sound stops (client); status AFLAME and model condition AFLAME cleared; the panic locomotor ends (RW 0x8900F0 .. 0x890119: only
+//     when PanicLocomotorWhileAflame and the module's + 0x4C flag and an AI: RW vslot 0x238(0), LOCOMOTORSET_NORMAL; the flag is then cleared; the AI + 0x3C9
+//     flag is write-only in RotWK 2.01 and is not carried); the body's slot 0x2C.
+//   * FireSpreadUpdate (create RW 0x64CB6E, constructor RW 0x88EDDA, dtor RW 0x0088ECE2 / scalar deleting dtor RW 0x0088EE2E, name getter RW 0x0088ECFB,
+//     getModuleNameKey RW 0x0088ED01, DONOR BFME2 0x0088ACCE / 0x0088ACE7 / 0x0088ACED / 0x0088AE1A; update vtable RW 0xC627AC; table RW 0xC62828: OCLEmbers (+8), MinSpreadDelay (+0xC),
 //     MaxSpreadDelay (+0x10), SpreadTryRange (+0x14)). Sleeps forever from the constructor; startFireSpreading (RW 0x88EFA9, called by the ignition): when
 //     the object is AFLAME the update sleeps calcNextSpreadDelay (RW 0x88EE4A: GameLogicRandomValue(Min, Max) FireSpreadUpdate.cpp line 0x98, at least 1).
 //     update RW 0x88EE6E: not AFLAME: sleep forever. The OCLEmbers list runs (RW 0x5F0126, the object as primary); with a SpreadTryRange: the closest object
@@ -47,12 +64,14 @@
 //     RW 0xC627A0 (RW 0x88ED46: the object has a FlammableUpdate whose status is NORMAL) is ignited (its FlammableUpdate's tryToIgnite); when none, with
 //     TheGlobalData + 0x18 -> + 0xBC set, a burnable terrain object (RW 0x67F52B / 0x68449B) is tried; then sleep calcNextSpreadDelay.
 // WHAT IS INFERENCE / NOT PORTED (stop S-983, reported per use):
-//   * the client parts (burning sound, FireFXList, the drawable flushes) and the body's slot 0x2C, RW 0x68F2F1(0), the script events 10 / 11 and the
+//   * the client parts (burning sound, the drawable flushes) and the body's slot 0x2C, RW 0x68F2F1(0), the script events 10 / 11 and the
 //     EntEnragedUpdate notification are not run;
-//   * BurnContained's passenger damage and the contain's slot 0x88(2), CustomAnimAndDuration's disable / status 0x52, RunToWater's search and move, the panic
-//     locomotor: reported when the data asks for them (no retail object does);
+//   * BurnContained's passenger damage and the contain's slot 0x88(2), CustomAnimAndDuration's disable / status 0x52 are not ported (reported);
+//   * the search runs only with a map (TerrainLogic through the pathfinder): without one there is nothing to search and the object takes RW 0x890A15's
+//     no-water branch (the rage is forced), reported as a stop; the depth compare is the port's subf32 (RW's is an x87 double compare, the two differ by
+//     at most 1 ulp at the RunToWaterDepth border);
+//   * the retail debug log line (RW 0x890930 .. 0x89095D, one-shot) is not ported;
 //   * the under-water test reads the pathfinder's terrain view (TerrainPathfindSource::isUnderwater); a game without one (no map) cannot answer and says so;
-//     an object under water with an AI is not tested with RW 0x664485 (reported, the aflame end is not shortened);
 //   * FireSpreadUpdate's closest-object query runs on ThePartitionManager (lane MODULES-2, S-1020); the terrain-object branch (TheGlobalData flag) is reported;
 //   * the OCLEmbers list runs the position variant of OCL::create (S-980).
 
@@ -68,6 +87,16 @@
 class FlammableUpdateModuleData : public ModuleData
 {
 public:
+	// One FireFXList entry (RW's 8-byte element: the FXList pointer at +0, the bone's AsciiString at +4; the type-allocator's
+	// `_Construct` at RW 0x88FEA8 hashes the bone into its pool and stores only the string body, so the pointer is the entry + 4).
+	// The port keeps the list name as the INI wrote it (the client resolves it through TheFXListStore, as every FX call of the port does);
+	// "None" is no list and plays nothing (RW 0x73A302 stores NULL). A bone entry built by the parser is lower-cased by AsciiString's pool
+	// (RW 0x88FEA8), which the client's bone lookup expects.
+	struct FireFX
+	{
+		std::string fxList; ///< entry + 0: the FXList
+		std::string bone;   ///< entry + 4: the bone ("": the object itself, the ignition's doFXObj)
+	};
 	unsigned m_burnedDelay = 0;               ///< +8
 	unsigned m_aflameDuration = 0;            ///< +0xC
 	unsigned m_aflameDamageDelay = 0;         ///< +0x10
@@ -76,7 +105,7 @@ public:
 	float m_flameDamageLimit = 20.0f;         ///< +0x1C (RW 0xBDBC6C)
 	unsigned m_flameDamageExpiration = 25;    ///< +0x20: 5 * LOGICFRAMES_PER_SECOND (RW 0x890BF6)
 	int m_damageType = 6;                     ///< +0x24 FLAME
-	std::vector<std::string> m_fireFXList;    ///< +0x28 (client)
+	std::vector<FireFX> m_fireFXList;         ///< +0x28 (client): played at the ignition, RW 0x89031F .. 0x890434
 	bool m_setBurnedStatus = true;            ///< +0x34
 	bool m_swapModelWhenAflame = false;       ///< +0x35
 	bool m_swapModelWhenQuenched = false;     ///< +0x36
@@ -120,6 +149,7 @@ public:
 
 private:
 	bool isUnderwater() const;
+	void runToWaterSearch();           ///< RW 0x890782
 	void doAflameDamage();           ///< RW 0x88FDFA
 	void stopBurning();              ///< RW 0x88FF6F
 	UpdateSleepTime calcSleepDelay() const; ///< RW 0x88FB79
@@ -133,6 +163,7 @@ private:
 	bool m_runningToWater = false;      ///< +0x40
 	unsigned m_customAnimEndFrame = 0;  ///< +0x44
 	ObjectID m_lastFlameDamager = INVALID_ID; ///< +0x48
+	bool m_panicLocomotorWhileAflameActive = false; ///< +0x4C (RW 0x8909BA set / 0x890119 clear; the AI + 0x3C9 flag is write-only in RotWK 2.01 and not carried)
 	unsigned m_aflameDamageTicks = 0;   ///< how many aflame damage hits the module made (tests)
 };
 
