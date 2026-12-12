@@ -60,6 +60,16 @@
 //     unit with an AI, the building with a contain; the entered mask as for the team, but the exception is a GARRISON (template + 0x116 bit 6) nobody
 //     entered; isValidContainerFor(unit, 1, !instantly); instantly the unit (and a horde's members, RW 0x7C562E) goes in, else aiEnterObject(building,
 //     CMD_FROM_SCRIPT).
+//   * TEAM_LOAD_TRANSPORTS (52) RW 0x7CBF91 -> RW 0x7C8F1E (ZH ScriptActions::doLoadAllTransports with PartitionSolver, tier B): the team (RW 0x759FDA;
+//     none: nothing); its members in retail's order (RW 0x66362D / 0x6632C9, the newest first). A TRANSPORT (template + 0x10A bit 5, KindOf 21) with a
+//     contain (+ 0x258) is a space {id (+ 0x74), the contain's slot 0x70 getContainMax}; one without a contain is skipped. Any other member is replaced by
+//     its container (+ 0x27C) when that is a HORDE (+ 0x115 bit 5) and is an entry {id, TransportSlotCount (RW 0x69029B)} unless its id is listed already
+//     (RotWK only: ZH has no horde step and no duplicate test). PartitionSolver(entries, spaces, PREFER_FAST_SOLUTION 0) (RW 0x96EE48), solve (RW 0x96F0B3):
+//     both lists sorted by the size, largest first (STLport std::sort RW 0x96F070, introsort RW 0x96EFE3 + final insertion sort RW 0x96EF7E, the comparator
+//     RW 0x96E8D0 an unsigned a.size > b.size); each entry in that order goes to the first space whose remaining size is at least its own (unsigned `jbe`),
+//     which shrinks by it; an entry that fits nowhere is left out. Per pair of the solution (RW 0x8F1151) in order: both objects by id (RW 0x449681), the
+//     entry with an AI (+ 0x260) gets aiEnterObject(space, CMD_FROM_SCRIPT) (RW 0x66C5A4); RotWK does not call ZH's chooseLocomotorSet first. The
+//     capacity is the whole getContainMax: riders already inside are not counted.
 //   * SET_PLAYER_MONEY_TO_COUNTER (404) RW 0x7C3655: the money of the mask's players summed into the counter. SET_PLAYER_KILLS_OF_TYPE_TO_COUNTER (420)
 //     RW 0x7C38F6: the one player of the mask (RW 0x6A85B6), its ScoreKeeper's kills of the raw type name (RW 0x79E4D8) into the counter.
 //   * UNIT_SET_MODELCONDITION_FOR_DURATION (434) RW 0x7C6404 (BFME2 ScriptActions_modelConditionTimed.cpp, tier A): the unit; the model condition whose name
@@ -126,6 +136,8 @@
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/Object/Contain/OpenContainRuntime.h"
+#include "GameLogic/Object/Contain/TransportContainRuntime.h"
+#include "GameLogic/LivingWorld/StlportAlgorithm.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/SimMath.h"
@@ -153,6 +165,46 @@ bool hasStatus(const Object &o, const char *name)
 {
 	const int b = ObjectTemplateInfoBuilder::objectStatusIndex(name);
 	return b >= 0 && o.testStatus((unsigned)b);
+}
+
+// contain slot 0x70 getContainMax: OpenContain's ContainMax (RW 0x86584C) and its subclasses' (TransportContain's Slots RW 0x869F86, ...); RotWK's
+// HordeContain derives from TransportContain (its contain vtable RW 0xC5B480, slot 0x70 = RW 0x869F86: data + 0x98, the Slots the horde interface's
+// slot 10 RW 0x86C8AC answers too). The port has no other ContainModuleInterface class.
+int containMaxOf(ContainModuleInterface &c)
+{
+	if (const OpenContain *open = dynamic_cast<const OpenContain *>(&c))
+	{
+		return open->getContainMax();
+	}
+	if (HordeContainInterface *h = c.getHordeContainInterface())
+	{
+		return h->getSlotCapacity();
+	}
+	return 0;
+}
+
+// TEAM_LOAD_TRANSPORTS RW 0x7C8F1E: the entries and spaces as {object id, size}; PartitionSolver::solve RW 0x96F0B3 with PREFER_FAST_SOLUTION
+typedef std::pair<ObjectID, std::uint32_t> LoadSize;
+
+std::vector<std::pair<ObjectID, ObjectID>> partitionFast(std::vector<LoadSize> entries, std::vector<LoadSize> spaces)
+{
+	auto larger = [](const LoadSize &a, const LoadSize &b) { return a.second > b.second; }; // RW 0x96E8D0: cmp / sbb, unsigned
+	Stlport::sort(entries, larger); // RW 0x96F12F -> RW 0x96F070
+	Stlport::sort(spaces, larger);  // RW 0x96F13C
+	std::vector<std::pair<ObjectID, ObjectID>> solution;
+	for (const LoadSize &e : entries) // RW 0x96F172 .. 0x96F1D4
+	{
+		for (LoadSize &s : spaces)
+		{
+			if (e.second <= s.second) // RW 0x96F187: jbe
+			{
+				s.second -= e.second; // RW 0x96F1A8
+				solution.emplace_back(e.first, s.first); // RW 0x96F1C0
+				break;
+			}
+		}
+	}
+	return solution;
 }
 
 bool endsWith(const std::string &s, const char *tail)
@@ -819,6 +871,52 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 		for (Object *o : group.members())
 		{
 			o->getAIUpdateInterface()->aiEnterObject(b, CMD_FROM_SCRIPT); // RW 0x66C5A4, AI command 0x17
+		}
+		return true;
+	}
+	if (name == "TEAM_LOAD_TRANSPORTS")
+	{
+		Team *t = ScriptConditions::team(engine, param(a, 0).stringValue); // RW 0x7C8F1E -> RW 0x759FDA
+		if (!t)
+		{
+			return true;
+		}
+		std::vector<LoadSize> passengers, transports; // RW [ebp - 0x2C] / [ebp - 0x38]
+		for (Object *o = t->getLastMember(); o; o = o->friend_teamPrev()) // RW 0x66362D / 0x6632C9: the newest first
+		{
+			if (isKindOfName(*o, "TRANSPORT")) // template + 0x10A & 0x20
+			{
+				if (ContainModuleInterface *c = o->getContain()) // + 0x258; none: the member is skipped (RW 0x7C8F9D)
+				{
+					transports.emplace_back(o->getID(), (std::uint32_t)containMaxOf(*c)); // slot 0x70 (RW 0x7C8FAF)
+				}
+				continue;
+			}
+			Object *entry = o;
+			Object *holder = o->getContainedBy(); // + 0x27C
+			if (holder && isKindOfName(*holder, "HORDE")) // + 0x115 & 0x20
+			{
+				entry = holder;
+			}
+			const ObjectID id = entry->getID();
+			bool listed = false;
+			for (const LoadSize &p : passengers) // RW 0x7C8FF0: the id already listed
+			{
+				listed = listed || p.first == id;
+			}
+			if (!listed)
+			{
+				passengers.emplace_back(id, (std::uint32_t)TransportContain::transportSlotCount(*entry)); // RW 0x69029B
+			}
+		}
+		for (const auto &pair : partitionFast(passengers, transports)) // RW 0x7C9024 .. 0x7C90AE
+		{
+			Object *unit = logic.findObjectByID(pair.first); // RW 0x449681
+			Object *trans = logic.findObjectByID(pair.second);
+			if (unit && trans && unit->getAIUpdateInterface()) // + 0x260
+			{
+				unit->getAIUpdateInterface()->aiEnterObject(trans, CMD_FROM_SCRIPT); // RW 0x66C5A4(trans, 1)
+			}
 		}
 		return true;
 	}
