@@ -306,6 +306,38 @@ TEST_CASE("UNIT_SET_MODELCONDITION / TEAM_SET_MODELCONDITION (RW 0x7C17FD / 0x7C
 	CHECK_FALSE(a2->testModelCondition(user(4)));
 	ScriptActions::execute(e, act("TEAM_SET_MODELCONDITION", { sp(3, "Bob/NoSuchTeam"), ip(0, 4), ip(8, 1) }));
 	CHECK(e.stats().unportedActions.empty());
+
+	// RW 0x7C1823 -> RW 0x66362D / 0x6632C9: the team is walked newest member first, so the client hears a2 (made later) before a1; an identical
+	// repeat changes nothing and tells the client nothing
+	struct Heard : ObjectClientHooks
+	{
+		std::vector<std::pair<ObjectID, bool>> changes;
+		int bit = -1;
+		void objectCreated(Object &) override {}
+		void objectDestroyed(Object &) override {}
+		void modelConditionChanged(Object &obj, int b, bool on) override
+		{
+			if (b == bit)
+			{
+				changes.emplace_back(obj.getID(), on);
+			}
+		}
+	} heard;
+	heard.bit = user(3);
+	REQUIRE(w.teamA()->getLastMember() == a2); // a2 joined last: the head of retail's list
+	REQUIRE(a2->friend_teamPrev() == a1);
+	REQUIRE(a1->friend_teamPrev() == nullptr);
+	ObjectClientHooks *const before1 = a1->clientHooks(), *const before2 = a2->clientHooks();
+	a1->friend_bindToClient(&heard);
+	a2->friend_bindToClient(&heard);
+	ScriptActions::execute(e, act("TEAM_SET_MODELCONDITION", { sp(3, qual(w.teamA())), ip(0, 3), ip(8, 1) }));
+	REQUIRE(heard.changes.size() == 2);
+	CHECK(heard.changes[0] == std::make_pair(a2->getID(), true));
+	CHECK(heard.changes[1] == std::make_pair(a1->getID(), true));
+	ScriptActions::execute(e, act("TEAM_SET_MODELCONDITION", { sp(3, qual(w.teamA())), ip(0, 3), ip(8, 1) }));
+	CHECK(heard.changes.size() == 2);
+	a1->friend_bindToClient(before1);
+	a2->friend_bindToClient(before2);
 }
 
 TEST_CASE("bfme2camp1 TutorialSettings: GameData's Basic / Advanced tutorial records (rows RW 0xC00E00 .. 0xC00ED0): a quoted Map loses its quotes, the "

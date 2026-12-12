@@ -916,7 +916,8 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 		}
 		else if (Team *t = ScriptConditions::team(engine, param(a, 0).stringValue)) // RW 0x7C1823: RW 0x759FDA(name, 0)
 		{
-			for (Object *o : ScriptConditions::members(*t)) // RW 0x66362D / 0x6632C9
+			// RW 0x66362D / 0x6632C9: the team iterator walks from the list head, the newest member first; the client hears the changes in that order
+			for (Object *o = t->getLastMember(); o; o = o->friend_teamPrev())
 			{
 				apply(*o);
 			}
