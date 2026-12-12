@@ -121,6 +121,7 @@ void ensure(Node *node);
 // lane GPUPERF-1: fusion. The grade effect `grade` directly follows the decode on the compositor of `vp`'s camera this frame: the decode of that view
 // is left to it (its pass reads the gamma-space buffer, grades and decodes once: one full-screen pass less). Called every frame by its owner.
 void deferDecodeTo(Viewport *vp, const Ref<CompositorEffect> &grade);
+void cancelDeferredDecode(const Ref<CompositorEffect> &grade);
 // render thread: true when this frame's decode of render target `rt` was left to the grade, which must then decode (its fused pass or decodeNow)
 bool decodeDeferred(const RID &rt);
 // render thread: the decode of `buffers`, for a grade that took it over but cannot run its own pass this frame

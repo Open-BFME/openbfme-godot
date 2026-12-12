@@ -686,6 +686,24 @@ void deferDecodeTo(Viewport *vp, const Ref<CompositorEffect> &grade)
 	}
 }
 
+void cancelDeferredDecode(const Ref<CompositorEffect> &grade)
+{
+	// The viewport may already be gone, or a new host may have taken its place. Only retire this host's registrations.
+	std::lock_guard<std::mutex> lock(g_mutex);
+	for (auto it = g_defer.begin(); it != g_defer.end();)
+	{
+		if (it->second.grade == grade)
+		{
+			g_deferred.erase(it->first);
+			it = g_defer.erase(it);
+		}
+		else
+		{
+			++it;
+		}
+	}
+}
+
 bool decodeDeferred(const RID &rt)
 {
 	std::lock_guard<std::mutex> lock(g_mutex);
@@ -738,6 +756,14 @@ PackedStringArray unverified()
 
 void shutdown()
 {
+	// Drop remaining grade references outside the lock while their RenderingDevice is still available.
+	decltype(g_defer) retired;
+	{
+		std::lock_guard<std::mutex> lock(g_mutex);
+		retired.swap(g_defer);
+		g_deferred.clear();
+	}
+	retired.clear();
 	if (g_encode.is_valid())
 	{
 		g_encode->detachCleanup();

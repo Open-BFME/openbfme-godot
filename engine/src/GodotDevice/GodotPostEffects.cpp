@@ -328,6 +328,7 @@ void MapPostEffectsHost::deferDecode(Viewport *vp, const TypedArray<Ref<Composit
 
 void MapPostEffectsHost::removeFromCameras()
 {
+	GammaComposite::cancelDeferredDecode(m_effect);
 	for (const ObjectID &id : m_cameras)
 	{
 		Camera3D *cam = Object::cast_to<Camera3D>(ObjectDB::get_instance(id));

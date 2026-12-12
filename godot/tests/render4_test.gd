@@ -172,8 +172,7 @@ func _run() -> int:
 				worst_left = maxf(worst_left, maxf(absf(d.r - e.r), maxf(absf(d.g - e.g), absf(d.b - e.b))))
 			elif x > 180:
 				worst_right = maxf(worst_right, maxf(absf(f.r - b.r), maxf(absf(f.g - b.g), absf(f.b - b.b))))
-	# tolerance: the ramp's red channel is a seven-period sawtooth across the whole view, so its sampled span is 0.33 .. 0.99; half of that range is the
-	# floor for a camera that sees most of the quad
+	# tolerance: the ramp spans 0.33 .. 0.99 in red. Require a span above 0.5 to reject a nearly uniform view.
 	_check(hi - lo > 0.5, "fall back: the ramp spans its gradient (%0.2f .. %0.2f), not one colour" % [lo, hi])
 	# tolerance: see the loop's note (the gamma encode/decode round trip leaves up to 9 / 255 at the darkest reds)
 	_check(worst_left < 10.0 / 255.0, "fall back: the veil covers the left half and adds a quarter white (largest error %.2f / 255)" % (worst_left * 255.0))
@@ -224,7 +223,15 @@ func _run() -> int:
 	for e in cam.compositor.compositor_effects:
 		left = left or e.get_class() == "LookupTablePostEffect"
 	_check(not left, "fall back: the map leaving the tree takes the grade off the camera")
+	# Release the test's copies of the grade. A stale deferred decode would keep its GPU resources alive until shutdown.
+	var grade_ref := weakref(grade) as WeakRef
+	grade = null
+	effects = []
+	list = []
+	with_through = []
 	map.free()
+	await _frames(2)
+	_check(grade_ref.get_ref() == null, "fall back: freeing the map releases its deferred grade")
 
 	var builder2: Object = ClassDB.instantiate("MapTerrainBuilder")
 	var map2: Node3D = builder2.build_map(fs, "map mp evendim", {})
