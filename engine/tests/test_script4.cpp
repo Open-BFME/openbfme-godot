@@ -15,6 +15,7 @@
 #include "Common/Team.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameClient/MapChunks.h"
+#include "GameLogic/AI/AIGarrisonStates.h"
 #include "GameLogic/AI/AIGuard.h"
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/GameLogic.h"
@@ -642,4 +643,192 @@ TEST_CASE("script4 r2 (Sol): in a multiplayer session (several human slots at th
 		const std::int32_t expected = session == 1 ? bobCash : aliceCash; // one machine: the local player; a session: the current script player on every peer
 		CHECK(c->value == expected);
 	}
+}
+
+namespace
+{
+
+// TEAM_LOAD_TRANSPORTS: carts whose Slots (the TransportContain's getContainMax, RW 0x869F86) differ from their ContainMax, riders of TransportSlotCount
+// 1 and 3, a horde of walkers whose own TransportSlotCount is 2, and a TRANSPORT without a contain
+std::string loadCart(const char *name, int slots, const char *filter = "ANY +INFANTRY")
+{
+	return std::string("Object ") + name + "\n"
+	       "  KindOf = TRANSPORT SELECTABLE\n"
+	       "  Geometry = CYLINDER\n"
+	       "  GeometryMajorRadius = 12\n"
+	       "  GeometryMinorRadius = 12\n"
+	       "  GeometryHeight = 20\n"
+	       "  Body = ActiveBody ModuleTag_Body\n"
+	       "    MaxHealth = 500\n"
+	       "  End\n"
+	       "  Behavior = AIUpdateInterface ModuleTag_AI\n"
+	       "  End\n"
+	       "  Behavior = TransportContain ModuleTag_Contain\n"
+	       "    Slots = " + std::to_string(slots) + "\n"
+	       "    ContainMax = 9\n"
+	       "    PassengerFilter = " + std::string(filter) + "\n"
+	       "  End\n"
+	       "  LocomotorSet\n"
+	       "    Locomotor = WalkerLoco\n"
+	       "    Condition = SET_NORMAL\n"
+	       "    Speed = 30\n"
+	       "  End\n"
+	       "End\n";
+}
+
+const char kLoadRiders[] =
+	"ChildObject Walker Swordsman\n"
+	"  TransportSlotCount = 1\n"
+	"End\n"
+	"ChildObject Troll Swordsman\n"
+	"  TransportSlotCount = 3\n"
+	"End\n"
+	"ChildObject Shell Swordsman\n"
+	"  KindOf = INFANTRY TRANSPORT SELECTABLE\n"
+	"  TransportSlotCount = 1\n"
+	"End\n"
+	"Object WalkerHorde\n"
+	"  KindOf = HORDE INFANTRY LARGE_RECTANGLE_PATHFIND SELECTABLE CAN_ATTACK\n"
+	"  TransportSlotCount = 2\n"
+	"  Geometry = BOX\n"
+	"  GeometryMajorRadius = 30\n"
+	"  GeometryMinorRadius = 45\n"
+	"  GeometryHeight = 20\n"
+	"  Body = ImmortalBody ModuleTag_Body\n"
+	"    MaxHealth = 1\n"
+	"  End\n"
+	"  Behavior = HordeAIUpdate ModuleTag_AI\n"
+	"  End\n"
+	"  Behavior = HordeContain ModuleTag_Contain\n"
+	"    RankInfo = RankNumber:1 UnitType:Walker Position:X:50 Y:0 Position:X:50 Y:20 Position:X:50 Y:-20\n"
+	"    InitialPayload = Walker 3\n"
+	"  End\n"
+	"  LocomotorSet\n"
+	"    Locomotor = HordeLoco\n"
+	"    Condition = SET_NORMAL\n"
+	"    Speed = 50\n"
+	"  End\n"
+	"End\n";
+
+std::string loadObjects()
+{
+	return std::string(kLoadRiders) + loadCart("CartFour", 4) + loadCart("CartThree", 3) + loadCart("NoHordeCart", 4, "ANY +INFANTRY -HORDE");
+}
+
+bool ordered(Object *o, Object *container)
+{
+	AIUpdateInterface *ai = o->getAIUpdateInterface();
+	return ai->stateMachine().currentStateId() == (unsigned)AI_ENTER && ai->stateMachine().goalObjectID() == container->getID();
+}
+
+bool idle(Object *o)
+{
+	return o->getAIUpdateInterface()->stateMachine().currentStateId() == (unsigned)AI_IDLE;
+}
+
+} // namespace
+
+TEST_CASE("script4 TEAM_LOAD_TRANSPORTS (RW 0x7C8F1E -> PartitionSolver RW 0x96EE48 / 0x96F0B3): the members newest first, both lists sorted largest first "
+		  "(STLport: ties keep that order), each rider into the first transport with room left by Slots, the rest stay; the orders go in the sorted order")
+{
+	const std::string objs = loadObjects();
+	combattest::CombatWorld w(objs.c_str());
+	w.combat().setAutoAcquireEnabled(false);
+	startEngine(*w.logic);
+	ScriptEngine &e = w.logic->scriptEngine();
+	TeamFactory &teams = w.logic->players().teams();
+	Team *t = teams.createTeam(teams.initTeam("Loaders", w.playerOf('A'), true), true);
+	REQUIRE(t);
+	// made oldest first: retail walks the list from the newest (RW 0x68AD89 links at the head)
+	Object *cartFour = w.spawn("CartFour", 400.0f, 400.0f, 0.0f, t);
+	Object *cartThree = w.spawn("CartThree", 400.0f, 460.0f, 0.0f, t);
+	Object *p1 = w.spawn("Walker", 440.0f, 380.0f, 0.0f, t);
+	Object *p2 = w.spawn("Troll", 440.0f, 400.0f, 0.0f, t);
+	Object *p3 = w.spawn("Walker", 440.0f, 420.0f, 0.0f, t);
+	Object *p4 = w.spawn("Troll", 440.0f, 440.0f, 0.0f, t);
+	Object *p5 = w.spawn("Walker", 440.0f, 460.0f, 0.0f, t);
+	w.frames(2);
+	// retail: entries newest first p5 (1), p4 (3), p3 (1), p2 (3), p1 (1) -> sorted p4, p2, p5, p3, p1; spaces cartThree (3), cartFour (4) -> cartFour,
+	// cartThree. p4 -> cartFour (4 - 3 = 1); p2 does not fit there -> cartThree (0); p5 -> cartFour (0); p3 and p1 fit nowhere
+	run(e, act("TEAM_LOAD_TRANSPORTS", { sp(3, qual(t)) }));
+	CHECK(ordered(p4, cartFour));
+	CHECK(ordered(p2, cartThree));
+	CHECK(ordered(p5, cartFour));
+	CHECK(idle(p3));
+	CHECK(idle(p1));
+	CHECK(idle(cartFour)); // a transport is no entry
+	CHECK(idle(cartThree));
+	CHECK(e.stats().unportedActions.empty());
+	// the orders run: the riders end inside their transports
+	for (int f = 0; f < 600 && !(p4->getContainedBy() && p2->getContainedBy() && p5->getContainedBy()); ++f)
+	{
+		w.frames(1);
+	}
+	CHECK(p4->getContainedBy() == cartFour);
+	CHECK(p5->getContainedBy() == cartFour);
+	CHECK(p2->getContainedBy() == cartThree);
+	CHECK(p3->getContainedBy() == nullptr);
+	CHECK(p1->getContainedBy() == nullptr);
+}
+
+TEST_CASE("script4 TEAM_LOAD_TRANSPORTS (RW 0x7C8F1E): a horde member is replaced by its horde, listed once with the horde's TransportSlotCount; a "
+		  "TRANSPORT without a contain is neither space nor entry")
+{
+	const std::string objs = loadObjects();
+	combattest::CombatWorld w(objs.c_str());
+	w.combat().setAutoAcquireEnabled(false);
+	startEngine(*w.logic);
+	ScriptEngine &e = w.logic->scriptEngine();
+	TeamFactory &teams = w.logic->players().teams();
+	Team *t = teams.createTeam(teams.initTeam("Loaders", w.playerOf('A'), true), true);
+	REQUIRE(t);
+	// the cart refuses the horde itself (its filter), so the horde's own enter (horde slot 0x80) does nothing and only the orders' choice is seen
+	Object *cart = w.spawn("NoHordeCart", 400.0f, 400.0f, 0.0f, t);
+	Object *l1 = w.spawn("Walker", 440.0f, 380.0f, 0.0f, t);
+	Object *l2 = w.spawn("Walker", 440.0f, 400.0f, 0.0f, t);
+	Object *l3 = w.spawn("Walker", 440.0f, 420.0f, 0.0f, t);
+	Object *horde = w.spawn("WalkerHorde", 520.0f, 400.0f, 0.0f, t);
+	Object *shell = w.spawn("Shell", 440.0f, 440.0f, 0.0f, t);
+	w.frames(2);
+	REQUIRE(shell->getContain() == nullptr);
+	const ContainModuleInterface::ContainedItemsList *items = horde->getContain()->getContainedItemsList();
+	REQUIRE(items);
+	REQUIRE(items->size() == 3u);
+	for (Object *m : *items)
+	{
+		REQUIRE(m->getTeam() == t); // the horde's walkers are team members, newer than l1 .. l3
+	}
+	// retail: newest first the shell (skipped: TRANSPORT, no contain), the horde's walkers (each replaced by the horde: one entry {horde, 2}), the horde
+	// (listed), l3, l2, l1 (1 each). Sorted: the horde, l3, l2, l1; the cart's 4 slots take the horde (2), l3 and l2; l1 fits nowhere.
+	// Without the horde step the walkers (1 each) would take l3's and l2's room; without the duplicate test the horde would fill the cart; a shell taken
+	// as an entry would take l2's place; the oldest first walk would pick l1 and l2
+	run(e, act("TEAM_LOAD_TRANSPORTS", { sp(3, qual(t)) }));
+	CHECK(ordered(l3, cart));
+	CHECK(ordered(l2, cart));
+	CHECK(idle(l1));
+	CHECK(idle(shell));
+	CHECK(horde->getContainedBy() == nullptr);
+	CHECK(e.stats().unportedActions.empty());
+}
+
+TEST_CASE("script4 TEAM_LOAD_TRANSPORTS (RW 0x7C8F1E): a team without a transport and an unknown team order nobody")
+{
+	const std::string objs = loadObjects();
+	combattest::CombatWorld w(objs.c_str());
+	w.combat().setAutoAcquireEnabled(false);
+	startEngine(*w.logic);
+	ScriptEngine &e = w.logic->scriptEngine();
+	TeamFactory &teams = w.logic->players().teams();
+	Team *walkers = teams.createTeam(teams.initTeam("Walkers", w.playerOf('B'), true), true);
+	REQUIRE(walkers);
+	Object *a = w.spawn("Walker", 700.0f, 700.0f, 0.0f, walkers);
+	Object *b = w.spawn("Troll", 740.0f, 700.0f, 0.0f, walkers);
+	Object *cart = w.spawn("CartFour", 400.0f, 400.0f, 0.0f, w.teamA()); // another team's transport is not a space
+	w.frames(2);
+	run(e, act("TEAM_LOAD_TRANSPORTS", { sp(3, qual(walkers)) }));
+	run(e, act("TEAM_LOAD_TRANSPORTS", { sp(3, "Nobody/Nothing") }));
+	CHECK(idle(a));
+	CHECK(idle(b));
+	CHECK(idle(cart));
+	CHECK(e.stats().unportedActions.empty());
 }
