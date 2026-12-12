@@ -195,6 +195,19 @@ struct WanderTerrain
 	}
 };
 
+// the whole stop line, not a prefix: a truncated explanation fails
+bool stopNotedExactly(GameLogic &logic, const std::string &line)
+{
+	for (const std::string &l : logic.report().stops)
+	{
+		if (l == line)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool stopNoted(GameLogic &logic, const char *id)
 {
 	for (const std::string &l : logic.report().stops)
@@ -604,7 +617,8 @@ TEST_CASE("TEAM_WANDER_IN_PLACE: a CAN_BE_REPULSED member reaching the unported 
 		w.logic->runLogicFrame();
 	}
 	CHECK(civ->getAIUpdateInterface()->currentStateId() == (unsigned)AI_WANDER_IN_PLACE);
-	CHECK(stopNoted(*w.logic, "[S-7581] AIWanderInPlaceState"));
+	CHECK(stopNotedExactly(*w.logic, "[S-7581] AIWanderInPlaceState: the repulsor scan (AI::findClosestRepulsor RW 0x6FF3A2) and the flee to state 0x28 "
+									 "are not ported; a CAN_BE_REPULSED unit keeps wandering in place"));
 	w.logic->setTerrain(nullptr);
 }
 
