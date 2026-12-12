@@ -453,7 +453,7 @@ TEST_CASE("SET_BASE_CONSTRUCTION_SPEED (RW 0x7CBE22 -> RW 0x7BBC8F -> RW 0x6AA6F
 	CHECK(f.engine().stats().unportedActions.empty());
 }
 
-TEST_CASE("SET_BASE_CONSTRUCTION_SPEED: the AIPlayer's team seconds travel in Player::xfer version 4; an older stream loads without them; a stream with "
+TEST_CASE("SET_BASE_CONSTRUCTION_SPEED: the AIPlayer's team seconds travel in Player::xfer version 5 (version 4 reserved for PR #454's light points); an older stream loads without them; a stream with "
 		  "seconds but no script value is refused")
 {
 	ModFx f;
@@ -470,10 +470,16 @@ TEST_CASE("SET_BASE_CONSTRUCTION_SPEED: the AIPlayer's team seconds travel in Pl
 	const std::uint32_t with20 = playerHash(bob);
 	XferSave saved;
 	bob.xfer(saved, f.teams);
-	CHECK(saved.data()[0] == 4);
+	CHECK(saved.data()[0] == 5);
 	const std::vector<std::uint8_t> &b = saved.data();
-	// version 4 also carries version 3's AIPlayer repair block (34 bytes, untouched here), then the flag (1 byte) and the int (4 bytes, little endian)
-	REQUIRE(b.size() == unset.data().size() + 34 + 5);
+	// version 5 also carries version 3's AIPlayer repair block (34 bytes, untouched here), version 4's reserved light point slot (version 1, points 0,
+	// no levels: 9 bytes), then the flag (1 byte) and the int (4 bytes, little endian)
+	REQUIRE(b.size() == unset.data().size() + 34 + 9 + 5);
+	CHECK(b[b.size() - 14] == 1);
+	for (size_t i = b.size() - 13; i < b.size() - 5; ++i)
+	{
+		CHECK(b[i] == 0);
+	}
 	CHECK(b[b.size() - 5] == 1);
 	CHECK(b[b.size() - 4] == 20);
 	CHECK(b[b.size() - 3] == 0);

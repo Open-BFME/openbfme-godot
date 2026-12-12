@@ -746,10 +746,11 @@ void Player::checkLoadedIndices(int playerCount) const
 
 void Player::xfer(Xfer &x, TeamFactory &teams)
 {
-	// lane LUMBER1: version 2 adds ResourceGatheringManager; LOCAL-94: version 3 adds AIPlayer repair queue when touched; SET_BASE_CONSTRUCTION_SPEED:
-	// version 4 adds the AIPlayer's team seconds (+ 0x20) once a script stored them. A save is written at the lowest version that holds its state
-	const std::uint8_t saveVer = m_aiTeamSecondsSet ? 4 : (!isAIPlayerRepairUntouched() ? 3 : 2);
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 4 : saveVer) };
+	// lane LUMBER1: version 2 adds ResourceGatheringManager; LOCAL-94: version 3 adds AIPlayer repair queue when touched; version 4 is reserved for
+	// PORT-113's LightPointTracker (PR #454); SET_BASE_CONSTRUCTION_SPEED: version 5 adds the AIPlayer's team seconds (+ 0x20) once a script stored
+	// them. A save is written at the lowest version that holds its state
+	const std::uint8_t saveVer = m_aiTeamSecondsSet ? 5 : (!isAIPlayerRepairUntouched() ? 3 : 2);
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 5 : saveVer) };
 	x.xferVersion(v);
 	// the identity the START made: checked, never overwritten
 	std::int32_t index = m_index;
@@ -928,6 +929,20 @@ void Player::xfer(Xfer &x, TeamFactory &teams)
 	}
 	if (v.current >= 4)
 	{
+		// v4 slot reserved for PORT-113 (PR #454): an untouched LightPointTracker (its version 1, no points, no levels)
+		XferVersion lightPoints{ 1, 1 };
+		x.xferVersion(lightPoints);
+		std::int32_t points = 0;
+		x.xferInt(&points);
+		std::uint32_t levels = 0;
+		x.xferUnsignedInt(&levels);
+		if (x.isLoading() && (points != 0 || levels != 0))
+		{
+			throw XferException("player '" + m_name + "': light points in a stream this build does not keep them in");
+		}
+	}
+	if (v.current >= 5)
+	{
 		bool set = m_aiTeamSecondsSet;
 		std::int32_t seconds = m_aiTeamSeconds;
 		x.xferBool(&set);
@@ -948,7 +963,7 @@ void Player::xfer(Xfer &x, TeamFactory &teams)
 	}
 	else if (x.isLoading())
 	{
-		resetAITeamSeconds(); // a version 2 / 3 snapshot predates SET_BASE_CONSTRUCTION_SPEED
+		resetAITeamSeconds(); // a version 2 .. 4 snapshot predates SET_BASE_CONSTRUCTION_SPEED
 	}
 }
 
