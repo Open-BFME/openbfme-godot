@@ -12,6 +12,7 @@
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/WeaponState.h"
 #include "GameLogic/AI/AIMove.h"
+#include "GameLogic/Locomotor.h"
 #include "GameLogic/AI/AIGarrisonStates.h"
 #include "GameLogic/AI/AIGroup.h"
 #include "GameLogic/GameLogic.h"
@@ -33,6 +34,7 @@ const char *const kStopWanderRepulsor = "[S-7581] AIWanderState: the repulsor sc
 // S-7581: noted when AIWanderState fails (no or an absent waypoint, a goal it cannot move to) and the machine takes the registered
 // substitution: retail's failure state 0x28 (AIRunAwayPanicState, RW 0x753E1F) is not ported, the port goes to AI_PANIC 0x14 (AIUpdate.cpp)
 const char *const kStopWanderFailure = "[S-7581] AIWanderState: a failed wander goes to AI_PANIC (0x14) instead of AIRunAwayPanicState (state 0x28, RW 0x753E1F), which is not ported";
+const char *const kStopWanderInPlaceRepulsor = "[S-7581] AIWanderInPlaceState: the repulsor scan (AI::findClosestRepulsor RW 0x6FF3A2) and the flee to state 0x28 are not ported; a CAN_BE_REPULSED unit keeps wandering in place";
 } // namespace
 
 const char *waypointPathStopLine()
@@ -485,6 +487,158 @@ bool AIUpdateInterface::aiWander(int waypointId, CommandSourceType source)
 	}
 	setLastCommandSource(source);
 	m_machine->setState(AI_WANDER);
+	wakeUpNow();
+	return true;
+}
+
+// ---- AIWanderInPlaceState (state 0x29, AIWaypointPath.h) ----
+
+AIWanderInPlaceState::AIWanderInPlaceState(AIStateMachine &m)
+	: AIState(m, "AIWanderInPlaceState")
+{
+}
+
+AIWanderInPlaceState::~AIWanderInPlaceState() = default;
+
+// RW 0x750CC0 .. 0x750D5C (and 0x750DEF .. 0x750E88): m_origin plus 10 * a random cell in [-delta, delta] each way, x drawn first; z unchanged
+Coord3D AIWanderInPlaceState::goalAroundOrigin(int lineX, int lineY)
+{
+	int delta = 3; // without a current locomotor (AI + 0x1F0)
+	if (const Locomotor *loco = ai().curLocomotor())
+	{
+		// fld radius; fmul 0.1f; fadd 0.5f (PC24); fstp qword; CRT floor; fstp dword; fistp. No clamp (AIWanderState's delta has one)
+		const float r = SimMath::pc24Add(SimMath::pc24Mul(loco->getTemplate().m_wanderAboutPointRadius, 0.1f), 0.5f);
+		delta = SimMath::fistp32((double)(float)SimMath::floorD((double)r));
+	}
+	// neg and imul wrap in 32 bits (a radius past the int range gives fistp's 0x80000000): unsigned here, signed overflow is undefined
+	GameLogic &logic = owner().logic();
+	const int lo = (int)(0u - (std::uint32_t)delta);
+	const int dx = (int)((std::uint32_t)logic.random().getValue(lo, delta, "AIStates.cpp", lineX) * 10u);
+	const int dy = (int)((std::uint32_t)logic.random().getValue(lo, delta, "AIStates.cpp", lineY) * 10u);
+	Coord3D goal = m_origin;
+	goal.x = SimMath::addf32(goal.x, (float)dx); // cvtsi2ss, addss
+	goal.y = SimMath::addf32(goal.y, (float)dy);
+	return goal;
+}
+
+StateReturnType AIWanderInPlaceState::onEnter()
+{
+	// RW 0x750C8B
+	m_origin = *owner().getPosition();
+	ai().chooseLocomotorSet(LOCOMOTORSET_WANDER); // AI vslot 0x238(3)
+	const Coord3D goal = goalAroundOrigin(0x29CD, 0x29CE);
+	m_timer = 0;
+	m_waitFrames = (int)((std::uint32_t)owner().getID() & 7u) + 10; // RW 0x750D61 .. 0x750D72
+	if (m_move)
+	{
+		m_move->onExit();
+	}
+	m_move = std::make_unique<AIMoveToState>(ai().mover(), goal, true); // AIInternalMoveToState with + 0x48 adjustsDestination = 1
+	return m_move->onEnter(); // RW 0x74DADA
+}
+
+StateReturnType AIWanderInPlaceState::update()
+{
+	// RW 0x750D7F
+	if (!m_move)
+	{
+		return STATE_FAILURE;
+	}
+	const StateReturnType moved = m_move->update(); // RW 0x748E46
+	static const int kCanBeRepulsed = ObjectTemplateInfoBuilder::kindOfIndex("CAN_BE_REPULSED");
+	if (kCanBeRepulsed >= 0 && owner().isKindOf((unsigned)kCanBeRepulsed)) // template + 0x10D bit 0x20
+	{
+		if (--m_timer < 0)
+		{
+			m_timer = m_waitFrames;
+			// RW 0x750DC1 .. 0x750DDB: AI::findClosestRepulsor (RW 0x6FF3A2) within the vision range, failure (-> state 0x28) when it finds one. Not
+			// ported: the scan is skipped and reported (S-7581)
+			owner().logic().noteStop(kStopWanderInPlaceRepulsor);
+		}
+	}
+	if (moved != STATE_CONTINUE)
+	{
+		// RW 0x750DEF .. 0x750E8D: a new goal around the same origin and the internal move's onEnter again on the running move (no exit between);
+		// its result is not used
+		m_move->setGoal(goalAroundOrigin(0x29F4, 0x29F5));
+		m_move->onEnter();
+	}
+	return STATE_CONTINUE; // RW 0x750E92
+}
+
+void AIWanderInPlaceState::onExit(StateExitType)
+{
+	// RW 0x74BD43
+	if (m_move)
+	{
+		m_move->onExit(); // RW 0x748D8A
+		m_move.reset();
+	}
+	if (ai().isDestroying())
+	{
+		return;
+	}
+	ai().chooseLocomotorSet(LOCOMOTORSET_NORMAL); // AI vslot 0x238(0)
+}
+
+void AIWanderInPlaceState::onTemporaryStateEnded()
+{
+	if (m_move)
+	{
+		m_move->clearWaitingForPath();
+	}
+}
+
+void AIWanderInPlaceState::crc(StateHasher &h) const
+{
+	h.addFloat(m_origin.x);
+	h.addFloat(m_origin.y);
+	h.addFloat(m_origin.z);
+	h.addI32(m_waitFrames);
+	h.addI32(m_timer);
+	h.addBool(m_move != nullptr);
+	if (m_move)
+	{
+		m_move->crc(h);
+	}
+}
+
+// RW 0x742B6E (version 1): the internal move, m_origin, m_waitFrames, m_timer. OpenBFME layout (stop S-4220): the same fields, the move through xferMove
+void AIWanderInPlaceState::xfer(Xfer &x)
+{
+	XferVersion v{ 1, 1 };
+	x.xferVersion(v);
+	x.xferReal(&m_origin.x);
+	x.xferReal(&m_origin.y);
+	x.xferReal(&m_origin.z);
+	x.xferInt(&m_waitFrames);
+	x.xferInt(&m_timer);
+	xferMove(x, ai().mover(), m_move);
+}
+
+// AI command 0x2C (AICMD_WANDER_IN_PLACE, RW 0x7C82EF -> aiDoCommand case 0x2C RW 0x66AF5B -> privateWanderInPlace RW 0x66488A)
+bool AIUpdateInterface::aiWanderInPlace(CommandSourceType source)
+{
+	if (!acceptCommand(source, 0x2C))
+	{
+		return false;
+	}
+	{
+		RoutedCommand c;
+		c.type = 0x2C;
+		c.source = source;
+		if (routeCommand(c))
+		{
+			return true;
+		}
+	}
+	if (!GarrisonRules::isMobile(*getObject())) // RW 0x664890 -> 0x690E97
+	{
+		return false;
+	}
+	m_machine->clear();
+	setLastCommandSource(source);
+	m_machine->setState(AI_WANDER_IN_PLACE);
 	wakeUpNow();
 	return true;
 }

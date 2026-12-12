@@ -248,6 +248,7 @@ public:
 	// (AIWaypointPath.cpp); false when nothing changed
 	bool aiFollowWaypointPath(int waypointId, CommandSourceType source, bool asTeam, bool exact);
 	bool aiWander(int waypointId, CommandSourceType source);
+	bool aiWanderInPlace(CommandSourceType source); // AICMD_WANDER_IN_PLACE 0x2C (RW 0x7C82EF -> privateWanderInPlace RW 0x66488A)
 	// lane WARG-1: AI commands 0x10 / 0x11 (RW 0x754A3C / 0x754AAA -> RW 0x66C1C9): the attack-follow state 0x22 / 0x23 from the waypoint (AIWaypointPath.h)
 	bool aiAttackFollowWaypointPath(int waypointId, int maxShotsToFire, CommandSourceType source, bool asTeam);
 	// RW 0x664CD6: a HORDE_MEMBER (status 0x26) reads its horde's AI (RW 0x693A1A(0), the horde's AI + 0x260), up the chain
