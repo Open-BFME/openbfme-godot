@@ -378,7 +378,14 @@ ContainModuleInterface *nextContainerFor(GameLogic &logic, const std::vector<Obj
 	{
 		Object *c = logic.findObjectByID(ids[cursor]); // RW 0x449681
 		cursor = (cursor + 1) % ids.size();            // RW 0x7C5E52 .. 0x7C5E5E
-		ContainModuleInterface *contain = c && c->getID() != u.getID() ? c->getContain() : nullptr;
+		// RW checks the unit itself (c != u); the port also refuses a container whose containment chain already reaches the unit (a boat riding in
+		// this boat): entering it would close a cycle. INFERENCE: what retail's isValidContainerFor (slot 0x98) does with such a container was not read
+		bool insideU = false;
+		for (const Object *up = c; up && !insideU; up = up->getContainedBy())
+		{
+			insideU = up->getID() == u.getID();
+		}
+		ContainModuleInterface *contain = c && !insideU ? c->getContain() : nullptr;
 		if (contain && contain->isValidContainerFor(u, true, checkPath)) // slot 0x98(member, 1, flag)
 		{
 			return contain;

@@ -5,6 +5,7 @@
 // engine's own output.
 
 #include "doctest.h"
+
 #include "CombatTestUtil.h"
 #include "LogicTestUtil.h"
 #include "ScriptTestUtil.h"
@@ -673,6 +674,37 @@ const char kGarrisonTeam[] =
 	"    Speed = 20\n"
 	"  End\n"
 	"End\n"
+	"Object GTFerry\n"
+	"  TransportSlotCount = 1\n"
+	"  KindOf = SELECTABLE TRANSPORT\n"
+	"  Geometry = CYLINDER\n"
+	"  GeometryMajorRadius = 25\n"
+	"  GeometryMinorRadius = 25\n"
+	"  GeometryHeight = 30\n"
+	"  ArmorSet\n"
+	"    Conditions = None\n"
+	"    Armor = PlainArmor\n"
+	"  End\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 500\n"
+	"  End\n"
+	"  Behavior = AIUpdateInterface ModuleTag_AI\n"
+	"    AutoAcquireEnemiesWhenIdle = No\n"
+	"  End\n"
+	"  Behavior = PhysicsBehavior ModuleTag_Physics\n"
+	"  End\n"
+	"  Behavior = TransportContain ModuleTag_Contain\n"
+	"    Slots = 2\n"
+	"    PassengerFilter = ANY +TRANSPORT\n"
+	"    AllowAlliesInside = Yes\n"
+	"    ObjectStatusOfContained = UNSELECTABLE ENCLOSED\n"
+	"  End\n"
+	"  LocomotorSet\n"
+	"    Locomotor = WalkerLoco\n"
+	"    Condition = SET_NORMAL\n"
+	"    Speed = 20\n"
+	"  End\n"
+	"End\n"
 	"Object GTBoat\n"
 	"  KindOf = VEHICLE SELECTABLE TRANSPORT\n"
 	"  Geometry = CYLINDER\n"
@@ -763,4 +795,30 @@ TEST_CASE("script4 TEAM_GARRISON_TEAM_INSTANTLY (RW 0x7C7998 -> RW 0x7C5E29 / 0x
 	CHECK(r5->getContainedBy() == cOld);
 	CHECK(r4->getContainedBy() == nullptr);
 	CHECK(e.stats().unportedActions.empty());
+}
+
+TEST_CASE("script4 TEAM_GARRISON_TEAM_INSTANTLY: a team of two ferries that can carry each other, garrisoned into itself: the newer boards the older, the "
+		  "older never enters its own passenger")
+{
+	combattest::CombatWorld w(kGarrisonTeam);
+	startEngine(*w.logic);
+	ScriptEngine &e = w.logic->scriptEngine();
+	TeamFactory &teams = w.logic->players().teams();
+	Team *ferries = teams.createTeam(teams.initTeam("Ferries", w.playerOf('A'), false), true);
+	REQUIRE(ferries);
+	Object *older = w.unit("GTFerry", 'A', 300.0f, 300.0f);
+	Object *newer = w.unit("GTFerry", 'A', 400.0f, 300.0f);
+	older->setTeam(ferries);
+	newer->setTeam(ferries);
+	REQUIRE(older->getContain()->isValidContainerFor(*newer, true, false)); // each can carry the other
+	REQUIRE(newer->getContain()->isValidContainerFor(*older, true, false));
+	w.frames(2);
+	// newest first: the newer ferry skips itself and boards the older; the older's only candidate is the newer, which rides in it
+	run(e, act("TEAM_GARRISON_TEAM_INSTANTLY", { sp(3, qual(ferries)), sp(3, qual(ferries)) }));
+	CHECK(newer->getContainedBy() == older);
+	CHECK(older->getContainedBy() == nullptr);
+	CHECK(older->getContain()->getContainCount() == 1);
+	CHECK(newer->getContain()->getContainCount() == 0);
+	w.frames(2);
+	CHECK(newer->getContainedBy() == older);
 }
