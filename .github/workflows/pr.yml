@@ -258,7 +258,8 @@ jobs:
           cd "$RUNNER_TEMP/godot"
           curl -fsSLo godot.zip https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip
           echo "83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb709bf868e00778a96984338c1b29dafdb453c6847747694621c6ecf5da2259993  godot.zip" | sha512sum -c --strict
-          unzip -q godot.zip
+          # the windows-2025 image's Git Bash no longer has unzip (exit 127); setup-python's Python extracts instead
+          python -m zipfile -e godot.zip .
       - name: Install pytest
         run: python -m pip install --disable-pip-version-check --no-input "pytest==9.1.1"
       - name: Godot scripts that need no game files
@@ -296,7 +297,15 @@ jobs:
           cd "$RUNNER_TEMP/ccache"
           curl -fsSLo ccache.zip https://github.com/ccache/ccache/releases/download/v4.14.2/ccache-4.14.2-windows-x86_64.zip
           echo "6993ce645e53192cec592ee23186200b574ac4c59097ecde8d9cfd681b47ae84  ccache.zip" | sha256sum -c --strict
-          unzip -q -j ccache.zip
+          # as unzip -j (see windows-tests: no unzip on the image): every file into this folder, the archive's folders dropped
+          python - <<'EOF'
+          import os, zipfile
+          with zipfile.ZipFile("ccache.zip") as z:
+              for info in z.infolist():
+                  if not info.is_dir():
+                      with open(os.path.basename(info.filename), "wb") as out:
+                          out.write(z.read(info))
+          EOF
           cygpath -w "$PWD" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
