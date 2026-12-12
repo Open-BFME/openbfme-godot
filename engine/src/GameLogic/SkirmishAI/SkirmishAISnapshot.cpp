@@ -24,6 +24,7 @@
 #include "GameLogic/SkirmishAI/SkirmishAIData.h"
 #include "GameLogic/SnapshotXfer.h"
 
+#include <cmath>
 #include <map>
 #include <set>
 
@@ -312,11 +313,20 @@ void xferBrain(Xfer &x, AIBrainState &b, RequestTable &table, int version)
 		x.xferReal(&t.radius);
 		AIXfer::coord(x, t.finderPosition);
 		x.xferReal(&t.threat);
+		if (version >= 5)
+		{
+			x.xferInt(&t.defenseSize); // lane RAI-DEF: + 0x2C
+		}
+		else if (x.isLoading())
+		{
+			t.defenseSize = 0;
+		}
 		x.xferObjectID(&t.object);
 		x.xferUnsignedInt(&t.id);
 		if (x.isLoading())
 		{
 			AIXfer::inRange(t.type, 0, 4, "skirmish ai: a target's AITARGET"); // RW 0xDA1208: 5 names
+			AIXfer::inRange(t.defenseSize, 0, 2, "skirmish ai: a defensive target size");
 		}
 	}
 	x.xferUnsignedInt(&b.nextTargetId);
@@ -337,8 +347,8 @@ void xferBrain(Xfer &x, AIBrainState &b, RequestTable &table, int version)
 		{
 			// an offensive prototype 0 .. 7 or the expansion prototype 8 (version 4) by its name, or a targetless one (100 + 0 .. 10, AITacticalAI.cpp)
 			static const char *const kOffensive[] = { "SimpleAttack", "FormationAttack", "FlankAttack", "PincerAttack", "FeintAttack",
-				"AIBasePenetrationTroopsTactic", "SimpleSiege", "SiegeGates", "SimpleExpansion" };
-			const int prototypes = version >= 4 ? 9 : 8;
+				"AIBasePenetrationTroopsTactic", "SimpleSiege", "SiegeGates", "SimpleExpansion", "SimpleDefense" };
+			const int prototypes = version >= 5 ? 10 : version >= 4 ? 9 : 8;
 			if (!(tac.kindIndex >= 0 && tac.kindIndex < prototypes && tac.kind == kOffensive[tac.kindIndex]) && !(tac.kindIndex >= 100 && tac.kindIndex < 111))
 			{
 				throw XferException("skirmish ai: a tactic '" + tac.kind + "' of the prototype " + std::to_string(tac.kindIndex));
@@ -360,6 +370,20 @@ void xferBrain(Xfer &x, AIBrainState &b, RequestTable &table, int version)
 			AIXfer::coord(x, team.lastPosition);
 			x.xferInt(&team.index);
 			x.xferInt(&team.idleFrames);
+			if (version >= 5)
+			{
+				x.xferBool(&team.hasRecruitOrigin); // lane RAI-DEF: + 0x324 / + 0x328
+				AIXfer::coord(x, team.recruitOrigin);
+				if (x.isLoading() && team.hasRecruitOrigin &&
+					(!std::isfinite(team.recruitOrigin.x) || !std::isfinite(team.recruitOrigin.y) || !std::isfinite(team.recruitOrigin.z)))
+				{
+					throw XferException("skirmish ai: a tactic team's recruit origin is not finite");
+				}
+			}
+			else if (x.isLoading())
+			{
+				team.hasRecruitOrigin = false;
+			}
 			if (x.isLoading())
 			{
 				AIXfer::inRange(team.type, 0, 4, "skirmish ai: a tactic team's AITARGET");
@@ -428,7 +452,10 @@ void xferBrain(Xfer &x, AIBrainState &b, RequestTable &table, int version)
 
 void AIStatCollector::xfer(Xfer &x)
 {
-	XferVersion v{ 2, 2 }; // version 2 (lane AI5): the money reserve and its target (the block's version 2 refuses older snapshots)
+	// version 2 (lane AI5): the money reserve and its target. Version 3 (lane RAI-DEF): the position sampler (+ 0x10) and its pending
+	// registrations. A version 2 snapshot predates the sampler and loads with an empty one: its DEFENSIVE heuristic then has no group until a
+	// structure is registered again.
+	XferVersion v{ 2, 3 };
 	x.xferVersion(v);
 	for (std::vector<ObjectID> *l : { &m_army, &m_dozers, &m_ships, &m_structures, &m_pads, &m_economy, &m_heroes })
 	{
@@ -438,6 +465,16 @@ void AIStatCollector::xfer(Xfer &x)
 		x.xferAsciiString(&k);
 		x.xferInt(&n);
 	});
+	if (v.current >= 3)
+	{
+		AIXfer::ids(x, m_pendingPositions); // the sampler adds waiting for their object's position (the header's inference)
+		m_positions.xfer(x);
+	}
+	else if (x.isLoading())
+	{
+		m_pendingPositions.clear();
+		m_positions = AIPositionSampler{};
+	}
 	x.xferUnsignedInt(&m_reserve);
 	x.xferUnsignedInt(&m_reserveTarget);
 }
@@ -446,9 +483,43 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 {
 	// version 2 (lane AI5): the upgrade / expansion requests and the unit upgrader / upgrade builder states. Version 3 (community #113) adds the capture-flag
 	// history, which cannot be recovered from current KindOf flags: older snapshots are refused. Version 4 (lane AIEXPAND-1): the EXPANSION heuristic's frame
-	// counter, SimpleExpansion's request and plain structure requests. A version 3 snapshot comes from a build without the heuristic: it loads with 0, the
-	// count at a game's start (its first expansion check then comes 301 checks after the load)
-	XferVersion v{ 3, 4 };
+	// counter, SimpleExpansion's request and plain structure requests. Version 5 (lane RAI-DEF): the DEFENSIVE target's defense size (+ 0x2C) and a
+	// SimpleDefense team's recruit origin (+ 0x324 / + 0x328). A version 3 / 4 snapshot predates the DEFENSIVE heuristic, so no such target or tactic is in
+	// it: the fields load at 0 / none
+	// version 6 (lane RAI-POW-2, community #233): each AI's cached enemy player and its refresh frame, written only when some AI's cache holds a value, so
+	// a game that never asked for an enemy keeps version 5's bytes
+	// version 7 (lane RAI-SMALL): the groups' task vectors (RW 0x8EDB2C), written only when some group holds a task. Retail's group task list is never
+	// filled by the AI code, so a live game keeps version 5 or 6; a version 5 / 6 snapshot has no tasks
+	// version 9 (lane PORT-39): each AI's gatherer bookkeeping (AIPlayer + 0x46 / + 0x78 / + 0x7C), written once some AI has a SideInfo count; an older
+	// snapshot loads with none (no gatherers wanted, no count yet)
+	bool armyBreaker = x.isLoading();
+	bool enemyCache = x.isLoading();
+	bool hasTasks = x.isLoading();
+	bool gatherers = x.isLoading();
+	for (const std::unique_ptr<AISkirmishGroup> &g : m_groups)
+	{
+		if (!g->tasks.empty())
+		{
+			hasTasks = true;
+		}
+		for (const auto &kv : g->players)
+		{
+			if (kv.second->enemyIndex != -1 || kv.second->enemyRefreshFrame != 0)
+			{
+				enemyCache = true;
+			}
+			if (kv.second->needsResourceGatherers || kv.second->resourceGatherersWanted != 0 || kv.second->resourceGatherersHave != -1)
+			{
+				gatherers = true;
+			}
+		}
+	}
+	// lane PORT-196: the ARMY_BREAKER list needs version 8 (a game whose AI never took ARMY_BREAKER keeps its older version and bytes)
+	armyBreaker = armyBreaker || !m_armyBreakerTimers.empty();
+	// a task list needs the enemy-cache fields too: version 7 always carries version 6's bytes
+	// version 9 (lane PORT-39) always carries version 8's list (an empty one when no AI took ARMY_BREAKER)
+	const int written = gatherers ? 9 : (armyBreaker ? 8 : (hasTasks ? 7 : (enemyCache ? 6 : 5)));
+	XferVersion v{ 3, (std::uint8_t)written };
 	x.xferVersion(v);
 	const bool loading = x.isLoading();
 	bool started = loading ? false : m_started;
@@ -470,6 +541,17 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 	{
 		x.xferInt(&t.first);
 		AIXfer::uns(x, t.second);
+	}
+	// version 8 (lane PORT-196): the ARMY_BREAKER taken-player timer list (RW 0xDEC168 / 0xDEC16C), one 8-byte { player index, free-again frame } entry
+	// per casting player (RW 0x9E9222). The delay bounds are RW's constants (RW 0xBCA418 / 0xBCA42F), not state.
+	if (v.current >= 8)
+	{
+		x.xferVectorSize(m_armyBreakerTimers, 8);
+		for (auto &t : m_armyBreakerTimers)
+		{
+			x.xferInt(&t.first);
+			AIXfer::uns(x, t.second);
+		}
 	}
 	// the data the AI decides from is the game's (the START's identity): its hash must be the saved one
 	bool hasStore = m_store != nullptr;
@@ -637,6 +719,26 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 			x.xferAsciiString(&ai->dozerTemplate);
 			x.xferUnsignedInt(&ai->shutdownFrame);
 			x.xferUnsignedInt(&ai->retryTimer);
+			if (v.current >= 6)
+			{
+				x.xferInt(&ai->enemyIndex);        // lane RAI-POW-2: the AIPlayer's enemy cache (RW 0x8F47EB)
+				x.xferUnsignedInt(&ai->enemyRefreshFrame);
+				if (x.isLoading())
+				{
+					AIXfer::inRange(ai->enemyIndex, -1, m_logic.players().getPlayerCount() - 1, "skirmish ai: the cached enemy player of an AI");
+				}
+			}
+			if (v.current >= 9)
+			{
+				// lane PORT-39 (version 9): the gatherer bookkeeping of RW 0x8F736E / 0x8F858E (AIPlayer + 0x46 / + 0x78 / + 0x7C)
+				x.xferBool(&ai->needsResourceGatherers);
+				x.xferInt(&ai->resourceGatherersWanted);
+				x.xferInt(&ai->resourceGatherersHave);
+				if (x.isLoading())
+				{
+					ai->hasSideInfo = ai->needsResourceGatherers;
+				}
+			}
 			AIXfer::inRange(ai->playerIndex, 0, m_logic.players().getPlayerCount() - 1, "skirmish ai: the player of an AI");
 			const Player *player = m_logic.players().getNthPlayer(ai->playerIndex);
 			if (!player)
@@ -658,6 +760,38 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 				ai->groupFirst = first;
 			}
 		}
+		// version 7 (lane RAI-SMALL): the group's tasks (+ 0x18), RW 0x8EDB2C. Versions 5 and 6 are main's DEFENSIVE fields and enemy cache.
+		if (v.current >= 7)
+		{
+			std::uint32_t tasks = (std::uint32_t)g->tasks.size();
+			x.xferCount(&tasks, 20, sizeof(AIGroupTask)); // five 4-byte fields (state, two players, remaining, per-update)
+			std::vector<AIGroupTask> loaded;
+			for (std::uint32_t i = 0; i < tasks; ++i)
+			{
+				AIGroupTask task = loading ? AIGroupTask{} : g->tasks[i];
+				x.xferInt(&task.state);
+				x.xferInt(&task.fromPlayer);
+				x.xferInt(&task.toPlayer);
+				x.xferUnsignedInt(&task.remaining);
+				x.xferUnsignedInt(&task.perUpdate);
+				if (loading)
+				{
+					AIXfer::inRange(task.state, AIGroupTask::TASK_ACTIVE, AIGroupTask::TASK_FAILED, "skirmish ai: a group task's state");
+					// the money transfer's players (RW 0x99EEF4 fails the task on a missing one; the unset -1 is the constructor's)
+					AIXfer::inRange(task.fromPlayer, -1, m_logic.players().getPlayerCount() - 1, "skirmish ai: a group task's paying player");
+					AIXfer::inRange(task.toPlayer, -1, m_logic.players().getPlayerCount() - 1, "skirmish ai: a group task's paid player");
+					loaded.push_back(task);
+				}
+			}
+			if (loading)
+			{
+				g->tasks = std::move(loaded);
+			}
+		}
+	}
+	if (loading && v.current < 8)
+	{
+		m_armyBreakerTimers.clear(); // a snapshot of before the lane has no list
 	}
 	AIXfer::strings(x, m_errors);
 	for (unsigned long long *c : { &m_counters.managerUpdates, &m_counters.gatedUpdates, &m_counters.playerInfoUpdates, &m_counters.groupUpdates,
@@ -732,10 +866,19 @@ void SkirmishAIManager::checkLoaded() const
 		{
 			throw XferException("skirmish ai: a group has " + std::to_string(firsts) + " first AIs");
 		}
+		for (const AIGroupTask &t : g->tasks)
+		{
+			player(t.fromPlayer, "skirmish ai: a group task's payer");
+			player(t.toPlayer, "skirmish ai: a group task's payee");
+		}
 	}
 	for (const auto &kv : ais)
 	{
 		const AIBrainState &b = kv.second->brain;
+		if (kv.second->enemyIndex != -1)
+		{
+			player(kv.second->enemyIndex, "skirmish ai: an AI's cached enemy player");
+		}
 		if (b.currentEnemy != -1)
 		{
 			player(b.currentEnemy, "skirmish ai: the current enemy");
@@ -766,6 +909,16 @@ void SkirmishAIManager::checkLoaded() const
 		if (!assisted.insert(t.first).second)
 		{
 			throw XferException("skirmish ai: player " + std::to_string(t.first) + " has two spell book assist timers");
+		}
+	}
+	// lane PORT-196: the ARMY_BREAKER timers, one per casting player of the game (RW 0x9E9222 appends a player once, RW 0x9E9267)
+	std::set<int> broken;
+	for (const auto &t : m_armyBreakerTimers)
+	{
+		player(t.first, "skirmish ai: the player of an ARMY_BREAKER timer");
+		if (!broken.insert(t.first).second)
+		{
+			throw XferException("skirmish ai: player " + std::to_string(t.first) + " has two ARMY_BREAKER timers");
 		}
 	}
 	// objects the AI keeps up to date with the object events (RW 0x6A9D9C / 0x6A99CB): a request's producer, the free dozers, the dozer and unit
@@ -885,7 +1038,8 @@ void SkirmishAIManager::checkLoaded() const
 			AIXfer::inRange(i, 0, (long long)s.units.heroNames.size() - 1, "skirmish ai: a built hero");
 		}
 		// a tactic's progress (AITacticalAI.cpp): FormationAttack's state 0 .. 3, FlankAttack's next waypoint 0 .. its waypoint count, PincerAttack's two
-		// teams' waypoint codes ({ 0, 1, 3, 4 } and { 0, 2, 3, 4 }, RW 0x9B3EAB); the other prototypes keep both at 0
+		// teams' waypoint codes ({ 0, 1, 3, 4 } and { 0, 2, 3, 4 }, RW 0x9B3EAB), SimpleSiege's 0 .. 3 and SiegeGates' 0 .. 1 (lane RAI-SIEGE); the other
+		// prototypes keep both at 0
 		// lane SAVE-4e (closed sets): the targets', tactics' and attack records' ids are unique and below their counters (the next id each issues)
 		std::set<std::uint32_t> targetIds, tacticIds;
 		for (const AITarget &tg : ai.brain.targets)
@@ -936,6 +1090,16 @@ void SkirmishAIManager::checkLoaded() const
 					throw XferException(what + "s " + std::to_string(tac.step) + " / " + std::to_string(tac.step2) + " are not PincerAttack's codes");
 				}
 				break;
+			case 6:
+				// lane RAI-SIEGE: SimpleSiege's stages 0 (the wall target) .. 3 (team 1 idle, RW 0x9B3548); step2 is unused
+				AIXfer::inRange(tac.step, 0, 3, what.c_str());
+				AIXfer::inRange(tac.step2, 0, 0, what.c_str());
+				break;
+			case 7:
+				// lane RAI-SIEGE: SiegeGates' 0 (the wall target, RW 0x9B31E6) or 1 (every team sent at the target); step2 is unused
+				AIXfer::inRange(tac.step, 0, 1, what.c_str());
+				AIXfer::inRange(tac.step2, 0, 0, what.c_str());
+				break;
 			case 8:
 				// lane AIEXPAND-1: SimpleExpansion's stages 0 .. 4 (RW 0x9B52BD); a running one has its request from stage 1 on (made with the move to 1, RW 0x9B51E9);
 				// an ended one has none (its end ran the cleanup RW 0x9B5042; it is dropped at the next update, RW 0x90BA94) whatever its stage; the request is plain
@@ -950,6 +1114,25 @@ void SkirmishAIManager::checkLoaded() const
 				{
 					throw XferException("skirmish ai: a SimpleExpansion whose request is not a plain structure request");
 				}
+				break;
+			case 105:
+				// RW 0x9B869B..0x9B86D3: created/entry flags and the issued fortress ID survive death.
+				AIXfer::inRange(tac.step, 0, 2, what.c_str());
+				if (tac.step == 0)
+					AIXfer::inRange(tac.step2, 0, 0, what.c_str());
+				else
+				{
+					AIXfer::inRange(tac.step2, -1, 0x7fffffff, what.c_str());
+					if (tac.step2 != -1)
+						AIXfer::issued((ObjectID)tac.step2, "skirmish ai: ReturnTheRing fortress");
+					if (tac.step == 2 && tac.step2 == -1)
+						throw XferException(what + " entered without a fortress");
+				}
+				break;
+			case 107:
+				// RW 0x9B7EC6..0x9B7EE4 transfers the roaming flag, including the ended frame.
+				AIXfer::inRange(tac.step, 0, 1, what.c_str());
+				AIXfer::inRange(tac.step2, 0, 0, what.c_str());
 				break;
 			default:
 				AIXfer::inRange(tac.step, 0, 0, what.c_str());
@@ -1003,6 +1186,7 @@ void SkirmishAIManager::xfer(Xfer &x)
 	m_attackedAtIds = loaded.m_attackedAtIds;
 	m_expansionHeuristicFrames = loaded.m_expansionHeuristicFrames;
 	m_assistTimers = std::move(loaded.m_assistTimers);
+	m_armyBreakerTimers = std::move(loaded.m_armyBreakerTimers);
 	m_groups = std::move(loaded.m_groups);
 	m_infoPlayers = std::move(loaded.m_infoPlayers);
 	m_captureFlags = std::move(loaded.m_captureFlags);

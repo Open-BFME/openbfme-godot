@@ -2428,6 +2428,10 @@ TEST_CASE("onlineux1 r2 (Sol 1) retail: a rejoin that fails before it is live le
 	auto initial = encodeHello(ticketBytes(testTicket(0, 0x03)));
 	relay.handle(addr(10), initial.data(), initial.size(), 1000, 1700000000u);
 	const auto log = fetchLog(relay, addr(10), 2000);
+	// the first incarnation leaves (as in 'rejoin before first bind fails explicitly'): the relay closes the game's log, which Windows would
+	// otherwise keep open against the remove_all at the end
+	auto bye = encodeEmpty(BYE);
+	relay.handle(addr(10), bye.data(), bye.size(), 3000, 1700000000u);
 	LobbyStart start;
 	start.game = m;
 	start.localSlot = 0;

@@ -29,6 +29,8 @@
 //   DONOR  Open-BFME-1 Rva0076C080 / Rva0075F0E0 (names for the above), ZH W3DModelDraw.cpp (setModelState render object reuse,
 //          bones, hide / show).
 //
+// Presentation repair requested by the owner: S-5920 reports a missing movement clip replaced by a compatible,
+// matching movement cycle from the same module. Shared by BFME2 / RotWK and BFME1 data mode; simulation is unchanged.
 // What is NOT retail knowledge (stops, docs/STOPS.md):
 //   S-090  the setModelState virtual (RW 0x4C451D) and the pieces of the retail routines that need engine objects this core does
 //          not have: the shared-model-flags / attached-model update of replaceModelConditionState, the sequential-animation flag
@@ -47,6 +49,7 @@
 //   S-098  how hidden sub objects carry over when the render object is recreated (RetainSubObjects), and the sub object name match.
 
 #pragma once
+#include "Common/TextureSwap.h"
 
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawServices.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.h"
@@ -116,7 +119,7 @@ struct W3DDrawPoseView
 	float blendPercentage = 0.0f;
 	const std::set<int> *hiddenSubObjects = nullptr; ///< indices into model->SubObjects (frame() names them; empty without a model)
 	std::uint32_t hiddenGeneration = 0;             ///< changes whenever the module's hidden set may have changed (with the same model: the same set)
-	const std::vector<std::pair<std::string, std::string>> *textureSwaps = nullptr; ///< the state's `Texture = A B` pairs (stop S-5015); never null after poseView
+	const std::vector<TextureSwap> *textureSwaps = nullptr; ///< the state's `Texture = A B` pairs (stop S-5015); never null after poseView
 	int glow = 0;                                    ///< lane GLOW-1: the module's GlowEnabled / GlowEmissive (module data + 0x128 / + 0x129): 0 none, 1 glows, 2 glows emissive only
 };
 
@@ -165,6 +168,7 @@ public:
 	// Drawable::setModelConditionState: the object's current model condition flags (RW 0x4BF2D8). Both lists are re-matched; see the
 	// header comment for the pending state rule.
 	void setModelConditionFlags(const ModelConditionFlags &flags);
+	void upgradeTexture(const TextureSwap &swap, bool enabled);
 	// lane COMBAT-4: the module data's DependencySharedModelFlags (+ 0xBC, RW table row 0xBE1420): the flags the module's dependents share (RW 0x4BF2D8)
 	const ModelConditionFlags &dependencySharedModelFlags() const { return m_data.m_dependencySharedModelFlags; }
 
@@ -187,6 +191,54 @@ public:
 		}
 		const int mode = m_tracks[0].mode;
 		return m_tracks[0].anim && !m_tracks[1].anim && !m_pending && (mode == 0 || mode == 1 || mode == 3 || mode == 5);
+	}
+	// lane DRAWADV-1: whether advance() (RW 0x4BF560) would change the track queue, the state or the fade. Retail advances every drawn draw once per
+	// client frame (doDrawModule RW 0x4C72BE, and six ObjectDrawInterface queries, through the lazy wrapper RW 0x4BFAF4; BFME2 0x4C7BC4 -> 0x4C0386)
+	// and has no such test; the port advances only the draws for which this is true (Drawable's entries, re-evaluated on every flag change, and
+	// MapObjectRuntime's map objects, evaluated once). True:
+	// - a blend or a waiting track, whatever track 0's mode: the countdown tests only that tracks 0 and 1 are there (RW 0x4BF8C0 .. 0x4BF8D4), then
+	//   the promotion (RW 0x4BF92D .. 0x4BF9D4); a waiting track moves into an empty track 0 (RW 0x4BF636 .. 0x4BF653);
+	// - a pending state with nothing playing (RW 0x4BF59B .. 0x4BF5D5);
+	// - a fade (FadeBeginFrame / FadeEndFrame): the opacity ramp RW 0x4B5497 (called at RW 0x4BFAE3) reads track 0's frame whatever its mode, and the
+	//   construction update RW 0x4B51B5 moves a MANUAL frame (the Troll Cage's fade-in, trollcage.ini; the opacity is not drawn yet, S-096);
+	// - a stepping track 0 (not MANUAL, more than one frame), or one completing into a pending state (RW 0x4BFA2D);
+	// - a one-frame track 0 that completes at once (ONCE, PLAY_TO_FRAME, ONCE_BACKWARDS: RW 0x4B271C) in a state that restarts (no conditions, or
+	//   RESTART_ANIM_WHEN_COMPLETE: RW 0x4BFA77 .. 0x4BFABC applies the state again, a new pick).
+	// A MANUAL track alone without a fade is not advanced: stepTrack leaves its frame and RW 0x4B271C never completes it. What a skipped advance
+	// still leaves out is registered in S-090 (the tracks' prevFrame / completed reset, the distance speed sync RW 0x4B67D4)
+	bool needsAdvance() const
+	{
+		if (!m_model || !m_curAnimState)
+		{
+			return false; // RW 0x4BF56C / 0x4BF575: advance returns at once
+		}
+		if (m_tracks[1].anim || m_tracks[2].anim)
+		{
+			return true;
+		}
+		const W3DDrawTrack &t = m_tracks[0];
+		if (!t.anim)
+		{
+			return m_pending;
+		}
+		if (const W3DAnimationInfo *playing = playbackAnimationInfo())
+		{
+			const W3DAnimationInfo &info = *playing;
+			if (info.fadeBeginFrame > 0.0f && info.fadeEndFrame > info.fadeBeginFrame)
+			{
+				return true; // RW 0x4B54D0 .. 0x4B54EB: the ramp's test
+			}
+		}
+		if (t.mode == W3D_ANIM_MODE_MANUAL)
+		{
+			return false;
+		}
+		if (t.anim->Get_Num_Frames() > 1 || m_pending)
+		{
+			return true;
+		}
+		return trackComplete(t, false) && m_whichAnim != -1 &&
+			   (!m_curAnimState->conditions.any() || m_curAnimState->testFlag(W3D_ACF_RESTART_ANIM_WHEN_COMPLETE));
 	}
 
 	W3DDrawFrame frame() const;
@@ -287,11 +339,19 @@ private:
 	bool isIdleLike(const AnimationStateInfo &state) const; // RW 0x4B424F
 	float currentAnimFraction() const;                      // RW 0x4B2785
 	const HAnimClass *resolveAnimation(const W3DAnimationInfo &info, std::string *resolved, std::string *error);
+	const HAnimClass *repairMissingMovementAnimation(const AnimationStateInfo &state, std::string *resolved);
+	const W3DAnimationInfo *playbackAnimationInfo() const
+	{
+		if (m_movementRepairInfo) return m_movementRepairInfo;
+		return m_curAnimState && m_whichAnim >= 0 && m_whichAnim < (int)m_curAnimState->animations.size()
+			? &m_curAnimState->animations[(size_t)m_whichAnim] : nullptr;
+	}
 	void startAnimation(const HAnimClass *anim, const std::string &clipName, const W3DAnimationInfo &info, int animationIndex, float startFrame,
 		float speedFactor);
 	void setTrack(int slot, const W3DDrawTrack &track);
 	void clearTrack(int slot);
 	void promote();
+	void activateQueuedMovementRepair();
 	void initBlend(const W3DDrawTrack &incoming);
 	bool trackComplete(const W3DDrawTrack &t, bool flag) const; // RW 0x4B271C
 	void stepTrack(W3DDrawTrack &t, float elapsedMs);
@@ -322,6 +382,10 @@ private:
 	const AnimationStateInfo *m_curAnimState = nullptr; // RW +0x18
 	int m_whichAnim = -1;                   // RW +0x44
 	int m_lastAnim = 0;                     // RW +0x88
+	const W3DAnimationInfo *m_movementRepairInfo = nullptr; // S-5920: playback metadata; requested state / index stay retail's.
+	const HAnimClass *m_movementRepairAnimation = nullptr; // Pair Distance with this cycle's duration when visible or incoming.
+	float m_queuedMovementRepairSpeedFactor = 1.0f;
+	bool m_movementRepairQueued = false; // S-5920: a waiting repair must not retime the visible blend.
 
 	const RenderObjPrototype *m_model = nullptr;
 	std::string m_modelName; // lower case, the render object identity
@@ -346,6 +410,10 @@ private:
 	// lane RENDER-3: RW 0x4C3B25's permanent list (draw + 0x68): one record per name (_strcmpi), kept whether or not the current render object has the
 	// sub object, applied by name to every new render object (a model without it is skipped silently)
 	std::vector<std::pair<std::string, bool>> m_permanentSubObjectOps;
+	std::vector<TextureSwap> m_upgradeTextures;
+	mutable std::vector<TextureSwap> m_effectiveTextures;
+	mutable const ModelConditionInfo *m_textureState = nullptr;
+	mutable bool m_textureDirty = true;
 	std::vector<std::pair<std::string, bool>> m_subObjectOps; ///< lane PROJ-2: the non-permanent records (RW draw +0x5C), name -> hide, list order
 	std::set<std::string> m_hiddenModules;
 
@@ -366,7 +434,12 @@ public:
 	W3DHordeModelDraw(const W3DHordeModelDrawModuleData &data, int lodLevel, W3DDrawAssets &assets, W3DDrawRandom &random,
 		W3DDrawScriptHost *scripts = nullptr, const Options &options = Options());
 	int lodLevel() const { return m_lodLevel; }
-	float poseShareDelta() const override { return m_lod.maxAnimFrameDelta; } // lane PERF-HD
+	// lane PERF-HD: the instancer may draw members of a group with one member's pose. BFME2's W3DHordeModelDrawManager::ProcessGroup
+	// (RVA 0x00079FBC) keeps a group's leader across client frames and copies its frame and previous frame into every member's tracks, so a
+	// shared pose is the members' own. The instancer regroups every frame and copies nothing back: borrowing a pose up to MaxAnimFrameDelta
+	// frames away (4 for GondorFighter at HIGH) makes a soldier's animation jump whenever its group changes. Until that grouping is ported,
+	// only identical frames share; a negative delta still turns sharing off.
+	float poseShareDelta() const override { return m_lod.maxAnimFrameDelta < 0.0f ? m_lod.maxAnimFrameDelta : 0.0f; }
 
 protected:
 	int maxRandomAnimations() const override { return m_lod.maxRandomAnimations; }

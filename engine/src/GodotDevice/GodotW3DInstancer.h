@@ -15,6 +15,7 @@
 // set_instance_pose), no turrets / captured bones, no projected/decal shadows, no emitters. See GodotW3DMaterial.h for the shading divergences.
 
 #pragma once
+#include "Common/TextureSwap.h"
 
 #include "GodotDevice/GodotW3DMaterial.h"
 
@@ -24,6 +25,8 @@
 #include "GameEngineDevice/W3DDevice/GameClient/HouseColor.h"
 #include "Libraries/WWVegas/WW3D2/w3dstops.h"
 #include "Libraries/WWVegas/WW3D2/w3dsort.h"
+
+#include <cstdint>
 
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/variant/color.hpp>
@@ -128,13 +131,16 @@ public:
 	// stop S-5015 (C++ only): the next add_model / add_model_colored builds the model with a ModelConditionState's `Texture = A B` swaps (a building's SNOW
 	// state: KBHall.tga -> KBHall_snow.tga): its meshes are built again, under a name that carries Texture_Swap_Suffix, with every texture A loaded as B.
 	// The add clears them.
-	void Set_Build_Texture_Swaps(const std::vector<std::pair<std::string, std::string>> &swaps) { PendingSwaps = swaps; }
+	void Set_Build_Texture_Swaps(const std::vector<TextureSwap> &swaps) { PendingSwaps = swaps; }
 	// lane SELWALL-1 (C++ only): the next add_model / add_model_colored builds a wall top or bridge model (KINDOF_WALK_ON_TOP_OF_WALL): its meshes are built
 	// again under a name with "#sel", their opaque surfaces draw the selection decals (W3DShaderKey::SelectionDecals: the merge decals and, lane HERORING-1,
 	// the alpha decals). The add clears it
 	void Set_Build_Selection_Decals(bool on) { PendingSelectionDecals = on; }
+	// C++ only: the next add_model builds a W3DTreeDraw tree or shrub with Vegetation.fx lighting (W3DShaderKey::Vegetation); the model is cached under its
+	// own name ("#veg"). The add clears it
+	void Set_Build_Vegetation(bool on) { PendingVegetation = on; }
 	// "#tex&a=b&c=d" (lower case, in the state's order): the part of a model's cache name that its texture swaps make; empty without swaps
-	static std::string Texture_Swap_Suffix(const std::vector<std::pair<std::string, std::string>> &swaps);
+	static std::string Texture_Swap_Suffix(const std::vector<TextureSwap> &swaps);
 	// RENDER-1 (stop S-390): the instance is lit by the map's infantry light set (KINDOF_INFANTRY drawables) instead of the objects set;
 	// the buffer stores the palette base as -(base + 1) for it.
 	void set_instance_infantry_light(int64_t instance, bool infantry);
@@ -160,10 +166,24 @@ public:
 	Dictionary get_occlusion_pass_counts() const;
 	// Presentation only. Shadow-only batches share the posed mesh and palette, but contain only eligible instances.
 	void set_instance_cast_shadow(int64_t instance, bool enabled);
+	// lane MAPCAST-1: 0 none, 1 casts whenever shadow maps are drawn (the volume shadows' substitute, ShadowLOD Medium and up), 2 casts only while
+	// retail's own shadow map is on (ShadowLOD High / UltraHigh, set_retail_shadow_mapping): RotWK's map draws every visible object (ObjectShadow.h)
+	void set_instance_shadow_caster(int64_t instance, int kind);
 	// Set before adding models. UI / standalone model viewers default to no shadow reception.
 	void set_shadow_receiving(bool enabled) { ShadowReceiving = enabled; }
 	// Engine-wide, set with the w3d_shadow global (object_shadows.gd): while no shadow map is drawn, casters are pose-culled like any instance.
 	static void set_shadow_maps_enabled(bool enabled) { ShadowMapsEnabled = enabled; }
+	// lane MAPCAST-1: retail's shadow mapping (GlobalData + 0x62, ShadowLOD High / UltraHigh): the kind-2 casters join the shadow batches. A change makes
+	// every instancer pack its shadow batches again on its next frame (an instancer without automatic updates too)
+	static void set_retail_shadow_mapping(bool enabled)
+	{
+		if (RetailShadowMapping != enabled)
+		{
+			RetailShadowMapping = enabled;
+			++ShadowMappingEpoch;
+		}
+	}
+	static bool get_retail_shadow_mapping() { return RetailShadowMapping; }
 	// lane PROJ-2: the drawable's opacity (RW Drawable +0xB0, the fade of DrawableFade): multiplies every pivot's fade of the instance; 0 draws nothing
 	void set_instance_opacity(int64_t instance, double opacity);
 	// A scene that needs no per-frame work (every instance static) turns the automatic update off and calls update_now() itself after
@@ -190,6 +210,13 @@ public:
 	void set_pose_culling(bool enabled) { PoseCulling = enabled; }
 	// An additional presentation camera's six world-space planes; empty removes it. Poses visible in either camera stay current.
 	bool set_extra_pose_frustum(const TypedArray<Plane> &planes);
+	// lane GPUPERF-2 (presentation only): draw culling. The instances whose bounds (the pose culling's sphere, S-1730) lie outside the viewport camera's
+	// frustum and the extra one (set_extra_pose_frustum: the caster PiP) are left out of their MultiMeshes, and each MultiMesh's AABB is the union of
+	// the drawn instances' spheres, so Godot culls a batch that has nothing in view (and no longer walks every slot to make the box). The draw lists are
+	// compacted again at frame_pre_draw (after every process, the PiP camera's included) when the cameras or the drawn sets changed; the order of the
+	// instances drawn is the order written (back to front for sorted items). Off by default; GameWorld turns it on for the live and the static objects.
+	void set_draw_culling(bool enabled);
+	bool get_draw_culling() const { return DrawCulling; }
 	// lane PERF-3 (tests): the palette texels of one instance as the last update wrote them (3 RGBA texels per pivot), empty for an unknown instance
 	PackedFloat32Array get_instance_palette(int64_t instance) const;
 	bool get_pose_culling() const { return PoseCulling; }
@@ -208,6 +235,9 @@ public:
 	// lane UI-2 (C++ only): the posed transform of a pivot in W3D model space as of the last update (call update_now() after posing); the camera bone
 	// of an Apt View3D viewer. False for an unknown instance or pivot.
 	bool get_bone_transform_native(int64_t instance, int bone, ::Matrix3D &out) const;
+	// lane VIEW3DFADE-1 (C++ only): the largest fade (pivot fade times the drawable's opacity) of the instance's visible draw items in the current pose:
+	// 0 when no sub object is drawn. An Apt View3D viewer whose model is below 1/64 everywhere skips its two renders (AptView3DViewers::pose)
+	float get_instance_max_fade_native(int64_t instance) const;
 	// lane UI-2 (C++ only): a pivot of a model's hierarchy by name (case-insensitive); -1 when absent
 	int get_bone_index_native(int64_t model, const std::string &name) const;
 	// { instances, models, draw_items, multimeshes, palette_texels, shaders, textures, pose_ms, upload_ms, mapper_ms, visible_instances }
@@ -269,6 +299,10 @@ private:
 		bool HasBatch = false;
 		bool PoseDirty = false;         // pivot visibility/fade changed, or sorted animated depth may have changed
 		int Dithered = 0;               // retained when this draw keeps its buffer
+		std::vector<int> Packed;        // lane GPUPERF-2: the instance ids of the buffer as last packed (Order without the culled ones)
+		AABB Box;                       // lane GPUPERF-2: the drawn instances' spheres in the instancer's space (the MultiMeshes' and the shadows' box)
+		bool Rigid = false;             // the mesh is rigid (INSTANCE_CUSTOM.w carries the pivot)
+		uint64_t PackedEpoch = 0;       // lane GPUPERF-2: the InView computation the buffer was packed with (0: none)
 	};
 	struct Model
 	{
@@ -314,6 +348,7 @@ private:
 		bool Occluder = false;                // lane OCCLUDE-1: set_instance_occlusion (INSTANCE_CUSTOM.w += W3D_OCCLUSION_OCCLUDER_BIT)
 		int OcclusionSlot = 0;                // lane OCCLUDE-1: (INSTANCE_CUSTOM.w += slot << W3D_OCCLUSION_SLOT_SHIFT)
 		bool CastShadow = false;
+		bool CastShadowMapped = false;        // lane MAPCAST-1: casts only while RetailShadowMapping (set_instance_shadow_caster kind 2)
 		std::vector<std::uint8_t> HiddenSubs; // by sub object index; empty = none hidden (set_instance_hidden_subobjects)
 		bool Removed = false;                 // remove_instance: skipped by the pose and buffer passes
 		float Opacity = 1.0f;                 // set_instance_opacity (lane PROJ-2)
@@ -346,6 +381,12 @@ private:
 	void evaluate_animation_pose(Instance &inst) const; ///< the animation part of evaluate_pose (lane COMBAT-4 adds the bone spins after it)
 	void write_palette(const Instance &inst);
 	void write_buffers();
+	// lane GPUPERF-2: draw culling. cull_frustum gathers the camera planes (false without a camera: nothing is culled); compute_in_view marks every live
+	// instance whose sphere meets them; pack_draw writes d's buffer from d.Order (minus the culled ones while culling) with the MultiMeshes' boxes
+	bool cull_frustum(std::vector<Plane> &planes, Transform3D &nodeXf) const;
+	void compute_in_view(const std::vector<Plane> &planes, const Transform3D &nodeXf);
+	void pack_draw(Model &m, DrawItem &d);
+	void cull_draws(); // frame_pre_draw
 	const HAnimClass *resolve_clip_cached(Model &m, const std::string &name);
 	void allocate_palette(Instance &inst);   // SMOOTH-1: a block of the palette for one instance (a free block of the size, else the end)
 	void grow_palette(int texels);           // SMOOTH-1: a larger palette image / texture (capacity grows by half), the data kept
@@ -365,12 +406,17 @@ private:
 	bool AlphaOverride = false; // lane BUILD-5 r3
 	std::map<std::string, std::shared_ptr<MeshGpu>> MeshCache;
 	std::string BuildSuffix; // lane CAH-2: the colour set of the model being built (add_model_colored), part of the mesh cache key
-	std::vector<std::pair<std::string, std::string>> PendingSwaps; // stop S-5015: Set_Build_Texture_Swaps, taken by the next add_model
+	std::vector<TextureSwap> PendingSwaps; // stop S-5015: Set_Build_Texture_Swaps, taken by the next add_model
 	bool PendingSelectionDecals = false; // lane SELWALL-1: Set_Build_Selection_Decals, taken by the next add_model
+	bool PendingVegetation = false; // Set_Build_Vegetation, taken by the next add_model
 	std::vector<std::unique_ptr<Model>> Models;
 	std::vector<Instance> Instances;
 	bool ShadowReceiving = false;
 	static inline bool ShadowMapsEnabled = false;
+	static inline bool RetailShadowMapping = false; // lane MAPCAST-1
+	static inline int ShadowMappingEpoch = 0;       // lane MAPCAST-1: bumped by set_retail_shadow_mapping
+	int SeenMappingEpoch = 0;                       // lane MAPCAST-1: the epoch this instancer's shadow batches were packed for
+	bool casts_shadow(const Instance &inst) const { return inst.CastShadow || (inst.CastShadowMapped && RetailShadowMapping); }
 	std::vector<Ref<ShaderMaterial>> AllMaterials;
 	std::vector<W3DMapperBinding> Mappers;
 
@@ -447,13 +493,29 @@ private:
 	int Workers = 1;
 	bool PoseCulling = false;                    // lane PERF-3: set_pose_culling
 	std::vector<Plane> ExtraPoseFrustum;
+	bool DrawCulling = false;                    // lane GPUPERF-2: set_draw_culling
+	bool PreDrawConnected = false;
+	std::vector<std::uint8_t> InView;            // by instance id: the sphere meets a camera's frustum (valid while InViewValid)
+	bool InViewValid = false;
+	std::vector<Plane> CullPlanes;               // the planes and node transform InView was computed for
+	Transform3D CullNodeXf;
+	uint64_t InViewEpoch = 0;                    // counts compute_in_view (a draw packed with an older one is checked again)
+	int DrawCulled = 0;                          // instance slots left out of the draw lists by the last compaction
+	double CullMs = 0.0;
+	std::vector<int> PackScratch;
 	int PoseCulled = 0;                          // instances whose pose the last update left pending (outside the frustum)
 	bool PoseSharing = true;                     // lane PERF-HD: set_pose_sharing
+	bool FadeWarmupActive = false;               // S-029: the last write's warm-up state, to repack when it ends
 	int PoseShared = 0;                          // lane PERF-HD: instances drawn with another's pose in the last update
 	std::vector<size_t> ShareScratch;            // lane PERF-HD: per-frame scratch of the sharing candidates
 	std::vector<size_t> MemberScratch;           // lane PERF-HD: the instances drawn with another's pose this frame
 	// lane PERF-HD: the instance whose pose (and palette block) `inst` is drawn with
 	const Instance &pose_source(const Instance &inst) const { return inst.ShareLeader >= 0 ? Instances[(size_t)inst.ShareLeader] : inst; }
 };
+
+// S-029 (1) warm-up: the first milliseconds of a game keep opaque pivot fades at 1 instead of the W3D screen-door
+// dither (the dither's black pixels are conspicuous on snowy maps until the first frame settles). The duration is
+// counted on Godot's engine clock, the same clock `fade_warmup_active()` reads.
+void W3D_Set_Fade_Warmup(uint64_t durationMs);
 
 } // namespace godot

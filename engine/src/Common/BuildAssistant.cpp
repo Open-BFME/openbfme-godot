@@ -5,6 +5,7 @@
 
 #include "Common/AsciiString.h"
 #include "Common/GameCommon.h"
+#include "Common/ModEngineFeatures.h"
 #include "Common/NumericState.h"
 #include "GameLogic/SimMath.h"
 #include "Common/Player.h"
@@ -21,6 +22,7 @@
 #include "GameLogic/ObjectTemplateInfo.h"
 
 #include <algorithm>
+#include <optional>
 #include <stdexcept>
 #include <variant>
 
@@ -112,8 +114,13 @@ int BuildAssistant::calcCostToBuild(const ThingTemplate &tt, const Player *playe
 	const float K = player->getProductionCostChangeBasedOnKindOf(tt, false);
 	X = NumericState::pc24Mul(K, X);
 	const float h = 1.0f;                               // the handicap table RW 0x7B19BF (S-204)
-	const float r = NumericState::pc24Mul(NumericState::pc24Mul(NumericState::pc24Mul((float)cost, h), X), P);
-	return truncToInt(r);                               // cvttss2si; the Brutal AI discount (RW 0x6AA61B) is not ported (S-204)
+	const float r = NumericState::pc24Mul(NumericState::pc24Mul(NumericState::pc24Mul((float)cost, h), X), P); // fstp [ebp + 0x10]
+	// lane BRUTALAI-1, RW 0x73C344 .. 0x73C38C: the Brutal skirmish AI pays (1.0 - m) of the stored float (subss; mulss; cvttss2si)
+	if (const std::optional<float> m = player->getBrutalBuildReduction(false))
+	{
+		return SimMath::cvttss2si(SimMath::sseMul(SimMath::sseSub(1.0f, *m), r));
+	}
+	return truncToInt(r);                               // RW 0x73C392: cvttss2si
 }
 
 // RW 0x73C39E
@@ -190,7 +197,19 @@ int BuildAssistant::calcTimeToBuild(const ThingTemplate &tt, const Player *playe
 		}
 		sec = truncToInt(NumericState::pc24Mul((float)sec, f));
 	}
-	return (int)LOGICFRAMES_PER_SECOND * sec; // RW 0xD9F608: 5
+	const int frames = (int)LOGICFRAMES_PER_SECOND * sec; // RW 0xD9F608: 5
+	// lane BRUTALAI-1, RW 0x73C569 .. 0x73C5CB: the Brutal skirmish AI builds in floor(frames * (1.0 - m)) frames, x87 under PC24: fild; fld1; fsub dword m;
+	// fmulp; fstp qword; call [0xBD0580] (MSVCR71 floor); fstp dword; fistp. Every other player: RW 0x73C5D0 .. 0x73C5F1 runs fild; floor; fstp dword;
+	// fistp on the whole frame count, which leaves it unchanged
+	if (player)
+	{
+		if (const std::optional<float> m = player->getBrutalBuildReduction(true))
+		{
+			const double x = SimMath::floorD(SimMath::pc24MulW((double)frames, SimMath::pc24SubW(1.0, (double)*m)));
+			return SimMath::fistp32(SimMath::fstpDword(x));
+		}
+	}
+	return frames;
 }
 
 int BuildAssistant::maxSimultaneousOfType(const ThingTemplate &tt) { return (int)(integerField(tt, "MaxSimultaneousOfType") & 0xFFFF); }
@@ -522,7 +541,15 @@ CanMakeType BuildAssistant::canMakeUnit(Object &builder, const ThingTemplate *wh
 	const int maxOfType = what ? maxSimultaneousOfType(*what) : 0;
 	if (what && maxOfType != 0)
 	{
-		// RW 0x794054 countObjectsByThingTemplate + 0x79406E the player's queued units of the type (callback RW 0x793D12)
+		// RW 0x794054 countObjectsByThingTemplate + 0x79406E the player's queued units of the type (callback RW 0x793D12). The count is called with
+		// ignoreDead 1 (RW 0x79404A -> RW 0x6ABAF7 -> RW 0x7A1714 -> RW 0x7A0440): an effectively dead object (Object + 0x458 bit 0, RW 0x7A047A) is
+		// not counted, so neither is a dozer's phantom structure while its builder walks to the site (RW 0x88D0D8)
+		// lane MODS-3: patch-202.building-limit-counts-phantoms: Patch 2.02 9.8.6's .bldcap replaces the callback (RW 0x79406F pushes 0xF21000): after
+		// RW 0x793D12 it also counts an effectively dead object with PENDING_CONSTRUCTION and PHANTOM_STRUCTURE (+ 0x9E bit 7, + 0x9F bit 0: status
+		// 87 / 88) of the type (RW 0x73D5C2), so a second builder can no longer be sent to build past the limit
+		static const int pending = ObjectTemplateInfoBuilder::objectStatusIndex("PENDING_CONSTRUCTION");
+		static const int phantom = ObjectTemplateInfoBuilder::objectStatusIndex("PHANTOM_STRUCTURE");
+		const bool countPhantoms = ModEngineFeatures::has(ModEngineFeature::Patch202BuildingLimitCountsPhantoms);
 		int count = 0, queued = 0;
 		for (const Object *o = logic.getFirstObject(); o; o = o->getNextObject())
 		{
@@ -530,13 +557,19 @@ CanMakeType BuildAssistant::canMakeUnit(Object &builder, const ThingTemplate *wh
 			{
 				continue;
 			}
-			if (isEquivalentTo(what, o->getTemplate()))
+			const bool ofType = isEquivalentTo(what, o->getTemplate());
+			if (ofType && !o->isEffectivelyDead())
 			{
 				++count;
 			}
 			if (ProductionUpdateInterface *pu = o->getProductionUpdate())
 			{
 				queued += pu->countUnitTypeInQueue(what);
+			}
+			if (countPhantoms && ofType && o->isEffectivelyDead() && pending >= 0 && phantom >= 0 && o->testStatus((unsigned)pending) &&
+				o->testStatus((unsigned)phantom))
+			{
+				++queued; // 0xF21042
 			}
 		}
 		if (count >= maxOfType || count + queued >= maxOfType)

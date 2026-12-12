@@ -8,10 +8,12 @@
 // AIStateMachine::xfer (its states' ids must agree).
 
 #include "GameLogic/AI/AIAttack.h"
+#include "GameLogic/AI/AIAttackCharge.h"
 
 #include "GameLogic/AI/AIAttackMelee.h"
 #include "GameLogic/AI/AIXfer.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Object/Object.h"
 
 void AIAttackState::xfer(Xfer &x)
 {
@@ -56,8 +58,11 @@ void AIAttackState::xfer(Xfer &x)
 			throw XferException("ai attack: a horde attack machine saved for an AI that makes none");
 		}
 		break;
+	case MADE_CHARGE:
+		loaded = makeChargeAttackMachine(ai());
+		break;
 	default:
-		throw XferException("ai attack: an attack machine of kind " + std::to_string(made) + " (0 .. 4)");
+		throw XferException("ai attack: an attack machine of kind " + std::to_string(made) + " (0 .. 5)");
 	}
 	if (loaded)
 	{
@@ -69,11 +74,25 @@ void AIAttackState::xfer(Xfer &x)
 
 void AIAttackApproachState::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 1 };
+	XferVersion v{ 1, 3 }; // 2: the wait of an owner that cannot move; 3 (lane APPROACHGIVEUP-1): the owner's position at the approach's start (RW + 0x58)
 	x.xferVersion(v);
 	xferMove(x, ai().mover(), m_move);
 	AIXfer::coord(x, m_prevVictimPos);
 	x.xferUnsignedInt(&m_approachFrame);
+	if (v.current >= 2)
+	{
+		x.xferBool(&m_waiting);
+		x.xferUnsignedInt(&m_waitFrame);
+	}
+	if (v.current >= 3)
+	{
+		AIXfer::coord(x, m_ownerPosition);
+	}
+	else if (x.isLoading())
+	{
+		// INFERENCE: a version 2 save predates the field; the owner's current position (the AI states load in obfme:AIWorld, after obfme:Objects) stands in for it
+		m_ownerPosition = *owner().getPosition();
+	}
 }
 
 void AIAttackAimState::xfer(Xfer &x)

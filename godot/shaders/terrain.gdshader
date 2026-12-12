@@ -13,6 +13,7 @@ render_mode ambient_light_disabled, specular_disabled, cull_back;
 #include "res://shaders/selection_decals.gdshaderinc"
 #include "res://shaders/radius_cursor.gdshaderinc"
 #include "res://shaders/object_shadow.gdshaderinc"
+#include "res://shaders/blob_shadows.gdshaderinc"
 
 varying vec2 v_sage_xy; // lane SELPERF-1: the world point of the pixel (SAGE x, y) for the selection's merge decals
 varying vec4 v_weather_vcol; // lane WEATHER-1: the vertex colour relit with the cloud effect's darkening (weather_relit)
@@ -44,6 +45,12 @@ void vertex() {
 
 void fragment() {
 	ALBEDO = terrain_output(UV, weather_relit ? v_weather_vcol : COLOR);
+	// lane BLOBSHADOW-1: the SHADOW_DECAL blobs multiply the terrain's gamma colour before the decal lists (retail draws the shadow list ahead of the
+	// alpha and merge decals, BFME2 flushDecals 0x109E11) and before the shadow map's split
+	vec3 blob = blob_shadow_at(v_sage_xy);
+	if (blob.r < 1.0 || blob.g < 1.0 || blob.b < 1.0) {
+		ALBEDO = retail_output(clamp(output_gamma == 1.0 ? ALBEDO : shadow_to_gamma(ALBEDO), 0.0, 1.0) * blob);
+	}
 	vec3 ground = ALBEDO;
 	float ground_weight = 1.0;
 	// lane HERORING-1: the ground the object shadows darken (gamma) and the alpha decals' colour over it: light() draws them over the shadowed ground,
@@ -53,10 +60,11 @@ void fragment() {
 	// lane SELPERF-1: the selection's merge decals over the terrain, as RotWK's stencil passes draw them after it (selection_decals.gdshaderinc)
 	// lane HERORING-1: the alpha decals (a hero's ring) first, blended in retail's gamma space (the terrain's output decoded back, shadow_to_gamma is
 	// retail_output's inverse), then the merge decals over them (RotWK draws the merge list after the alpha list, RW 0x50DE6C after RW 0x50D9EB .. 0x50DA6A); the terrain's colour saturated first, as D3D9's
-	// frame buffer is before the decal blends
-	vec4 sela = sel_alpha_at(vec3(v_sage_xy, 0.0), false);
-	if (sela.a > 0.0) {
-		vec3 gamma = clamp(output_gamma == 1.0 ? ALBEDO : shadow_to_gamma(ALBEDO), 0.0, 1.0);
+	// frame buffer is before the decal blends. Lane ECOCIRCLE-2: an additive decal has a == 0 and only rgb (the surface keeps its colour), so either
+	// share draws the pair. The decal list itself saturates after every draw (see sel_alpha_at).
+	vec3 gamma = clamp(output_gamma == 1.0 ? ALBEDO : shadow_to_gamma(ALBEDO), 0.0, 1.0);
+	vec4 sela = sel_alpha_at(vec3(v_sage_xy, 0.0), false, gamma);
+	if (sela.a > 0.0 || any(greaterThan(sela.rgb, vec3(0.0)))) {
 		shadow_gamma = gamma * (1.0 - sela.a);
 		shadow_over = sela.rgb;
 		ALBEDO = retail_output(shadow_gamma + shadow_over);

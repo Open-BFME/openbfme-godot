@@ -17,6 +17,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/ScriptEngine/ScriptTemplates.h"
@@ -34,6 +35,16 @@ const ScriptParameter &param(const ScriptActionRec &a, size_t i)
 {
 	static const ScriptParameter kEmpty;
 	return i < a.params.size() ? a.params[i] : kEmpty;
+}
+
+// RW adds 32-bit registers (add): two's complement wrap-around, as PlayerScience's wrapAdd. The sum is computed on uint32_t and its bits moved
+// to int32_t (memcpy), so an overflow is the retail result and never C++ signed overflow (#342 review).
+std::int32_t wrapAdd(std::int32_t a, std::int32_t b)
+{
+	const std::uint32_t u = (std::uint32_t)a + (std::uint32_t)b;
+	std::int32_t r;
+	std::memcpy(&r, &u, sizeof r);
+	return r;
 }
 
 int ordinal(const char *name)
@@ -70,9 +81,7 @@ const std::set<int> &clientActions()
 			"AUDIO_RESTORE_VOLUME_ALL_TYPE", "AUDIO_OVERRIDE_VOLUME_TYPE", "AUDIO_RESTORE_VOLUME_TYPE", "AUDIO_SET_VOLUME_TYPE", "CAMEO_FLASH",
 			"NAMED_FLASH", "TEAM_FLASH", "ENABLE_HOUSE_COLOR", "DRAW_SKYBOX_BEGIN", "DRAW_SKYBOX_END", "SUSPEND_BACKGROUND_SOUNDS",
 			"RESUME_BACKGROUND_SOUNDS", "SET_VISUAL_SPEED_MULTIPLIER", "SHOW_WEATHER", "SCREEN_SHAKE", "SELECT_BUILDER_BUTTON_FLASH", "HERO_SELECT_BUTTON_FLASH",
-			"CLOSE_OBJECTIVES_SCREEN", "PLAYER_SELECT_SKILLSET", "MAP_REVEAL_AT_WAYPOINT", "MAP_SHROUD_AT_WAYPOINT", "MAP_REVEAL_PERMANENTLY_AT_WAYPOINT",
-			"MAP_UNDO_REVEAL_PERMANENTLY_AT_WAYPOINT", "MAP_REVEAL_PERMANENTLY_IN_TRIGGER", "MAP_UNDO_REVEAL_PERMANENTLY_IN_TRIGGER",
-			"MAP_REVEAL_IN_TRIGGER", // lane BFME2CAMP1: RW 0x7C0BCF (the trigger, the players: a one-off reveal, RW 0xB4DCA0 / 0xB4DE50), as the reveals above
+			"CLOSE_OBJECTIVES_SCREEN", "PLAYER_SELECT_SKILLSET", "MAP_SHROUD_AT_WAYPOINT",
 			// lane SCRIPT-2: the victory screen (RW 0x7BF05C: TheShell's victory window, no logic), the objectives button flash (RW 0x7BDF4E), the command
 			// bar edits (RW 0x7C6793 ...: TheControlBar). Lane BACKLOG3: the radar event actions are ported below (radarEventAction)
 			"VICTORY_SCREEN", "FLASH_OBJECTIVES_BUTTON", "FLASH_SPELL_STORE_BUTTON", "FLASH_PLANNING_MODE_BUTTON", // lane CAMPUI-1: RW 0x6D455F's other two slots "COMMANDBAR_REMOVE_BUTTON_OBJECTTYPE", "COMMANDBAR_ADD_BUTTON_OBJECTTYPE_SLOT",
@@ -86,6 +95,12 @@ const std::set<int> &clientActions()
 			// lane MODCOMPAT-AI: RW 0x7CAFA5 case 0x14E: GlobalData + 0x950 = the real parameter (movss), the camera's far clip multiplier that
 			// setCameraTransform reads (RW 0x48B7B1: far = + 0x950 * 1800); nothing else in the logic (client, not saved)
 			"SET_CAMERA_CLIP_DEPTH_MULTIPLIER",
+			// lane PORT-439: RW 0x7CAFA5 case 0x185 (RW 0x7CB6FB) -> RW 0x7BB627(focal, seconds * 1000, easeIn * 1000, easeOut * 1000) ->
+			// TheTacticalView vslot 0xF0 = View::setFocalLength RW 0x48885E: the view's own camera animation (client, not saved)
+			"FOCAL_LENGTH_CAMERA",
+			// LOCAL-94: case 331 (RW 0x7CE53A) -> RW 0x7BD6E9 (DONOR BFME2 0x003BCC08, ScriptActions::doResizeViewGuardband) ->
+			// TheTacticalView vslot 0x1BC = W3DView::setGuardBandBias (RW 0x48B5FC: View + 0x78 / + 0x7C); client tactical view state only
+			"RESIZE_VIEW_GUARDBAND",
 		};
 		std::set<int> out;
 		for (const char *n : names)
@@ -103,7 +118,7 @@ const std::set<int> &clientActions()
 
 bool positionOf(ScriptEngine &engine, const std::string &name, Coord3D &out, bool cameraFirst = false)
 {
-	// lane CAMPUI-1: MOVE_CAMERA_TO's parameter (type 51) is a named camera or a waypoint; RW 0x7BB540 (BFME2 0x7BAAE4, decomp ScriptActionsRva003BACCA.cpp)
+	// lane CAMPUI-1: MOVE_CAMERA_TO's parameter (type 51) is a named camera or a waypoint; RW 0x7BB540 (BFME2 0x7BAAE4, decomp ScriptActions.cpp)
 	// looks up both and the named camera's position wins
 	if (cameraFirst)
 	{
@@ -129,8 +144,8 @@ bool positionOf(ScriptEngine &engine, const std::string &name, Coord3D &out, boo
 	return false;
 }
 
-// Lane BACKLOG3 (S-2452): the scripts' radar events. TARGET FACTS (RotWK game.dat, caveat S-001; BFME2 decomp ScriptActionsRva003BB76E.cpp /
-// ScriptActions_doObjectRadarCreateEvent.cpp / ScriptActions_doTeamRadarCreateEvent.cpp, tier A for these addresses):
+// Lane BACKLOG3 (S-2452): the scripts' radar events. TARGET FACTS (RotWK game.dat, caveat S-001; BFME2 decomp ScriptActions.cpp /
+// ScriptActions_doObjectRadarCreateEvent.cpp, tier A for these addresses):
 //   RADAR_CREATE_EVENT (RW 0x7BC221): TheRadar->createEvent(the Coord3D parameter, the type parameter, 4.0f (RW 0xBD88C0)), then TheEva's event position (RW 0x5DD1F3);
 //   OBJECT_CREATE_RADAR_EVENT (RW 0x7BC250): the same at the named unit's position (Object + 0x38); nothing without the unit;
 //   TEAM_CREATE_RADAR_EVENT (RW 0x7C0B61): the team by name (getTeamNamed), only when it has a unit (RW 0x7A07D8: a member that is not dead, not Object + 0x94
@@ -256,12 +271,44 @@ void createOnTeamAtWaypoint(ScriptEngine &engine, const std::string &name, const
 		engine.note("***WARNING: Team not found:*** " + teamName);
 		return;
 	}
-	const Waypoint *wp = logic.terrain() ? logic.terrain()->findWaypointByName(waypointName) : nullptr;
-	if (!wp)
+	Coord3D spawnPos{ 0.0f, 0.0f, 0.0f };
+	if (const Waypoint *wp = logic.terrain() ? logic.terrain()->findWaypointByName(waypointName) : nullptr)
 	{
-		// RW 0x7C5C6C .. 0x7C5CD5: a waypoint name that is an object type places at the nearest such object (not ported)
-		engine.note("***WARNING: Waypoint not found (the object-type waypoint form is not ported):*** " + waypointName);
-		return;
+		spawnPos = wp->location;
+	}
+	else
+	{
+		// RW 0x7C5C36 .. 0x7C5CD5: when waypointName is not a waypoint, resolve it as a ThingTemplate (RW 0x6D1305) and find the closest
+		// equivalent object (filter RW 0xC3603C -> RW 0x66114D -> RW 0x73D5C2) to Team::getApproximatePosition (RW 0x7A0ECD) within 1e6 (FROM_CENTER_2D, RW 0xA39090).
+		Object *atObj = nullptr;
+		if (const ThingTemplate *atTmpl = logic.things().findTemplate(waypointName))
+		{
+			Coord3D centre{ 0.0f, 0.0f, 0.0f };
+			int n = 0;
+			for (Object *m : ScriptConditions::members(*team))
+			{
+				centre.x = SimMath::sseAdd(centre.x, m->getPosition()->x);
+				centre.y = SimMath::sseAdd(centre.y, m->getPosition()->y);
+				centre.z = SimMath::sseAdd(centre.z, m->getPosition()->z);
+				++n;
+			}
+			if (n > 0)
+			{
+				const float inv = SimMath::sseDiv(1.0f, SimMath::sseFromInt32(n));
+				centre.x = SimMath::sseMul(inv, centre.x);
+				centre.y = SimMath::sseMul(inv, centre.y);
+				centre.z = SimMath::sseMul(inv, centre.z);
+			}
+			auto typed = [atTmpl](Object &o) { return ScriptConditions::equivalentTemplates(o.getTemplate(), atTmpl); };
+			PartitionFilterFn<decltype(typed)> fTyped(typed);
+			atObj = logic.partition().getClosestObject(centre, 1000000.0f, FROM_CENTER_2D, { &fTyped });
+		}
+		if (!atObj)
+		{
+			engine.note("***WARNING: Waypoint/Object type not found:*** " + waypointName);
+			return;
+		}
+		spawnPos = *atObj->getPosition();
 	}
 	const ThingTemplate *tt = logic.things().findTemplate(templateName);
 	if (!tt)
@@ -276,7 +323,7 @@ void createOnTeamAtWaypoint(ScriptEngine &engine, const std::string &name, const
 	}
 	// the name goes on before the object enters the cache (RW 0x7C5D30: + 0x88, then RW 0x60A1D5); the host makes the full object (ZH
 	// ScriptActions::doCreateObject: newObject, position, pathfinder registration)
-	Object *obj = engine.host()->createObject(*tt, *team, wp->location, 0.0f);
+	Object *obj = engine.host()->createObject(*tt, *team, spawnPos, 0.0f);
 	if (obj)
 	{
 		obj->friend_onBuildComplete(); // RW 0x7C5B3B: onBuildComplete (RW 0x68D252) after the position
@@ -299,6 +346,11 @@ void ScriptActions::clientRequest(ScriptEngine &engine, const ScriptActionRec &a
 	ScriptClientRequest r;
 	r.action = ScriptTemplates::action(a.resolved)->name;
 	r.params = a.params;
+	if (r.action == "FOCAL_LENGTH_CAMERA")
+	{
+		// lane PORT-439: RW 0x7CB6FB reads param 0's real (the focal length in millimetres) and hands it to RW 0x7BB627's view call
+		r.focalMm = a.params.empty() ? 0.0f : a.params[0].realValue;
+	}
 	if (r.action == "HERO_SELECT_BUTTON_FLASH")
 	{
 		if (a.params.size() != 2)
@@ -416,6 +468,12 @@ void ScriptActions::execute(ScriptEngine &engine, const ScriptActionRec &a)
 		engine.addEndRequest(false, name); // RW 0x7BF15E
 		return;
 	}
+	if (name == "DEBUG_MESSAGE_BOX" || name == "DEBUG_STRING")
+	{
+		// LOCAL-94: case 0 (RW 0x7CB007) / case 104 (RW 0x7CB017) -> RW 0x604D85 (DONOR BFME2 0x00205263, ScriptEngine::AppendDebugMessage):
+		// tests [0xDE87B8] (ScriptDebugMessagesDisabled) and [0xDE3B98] (TheScriptDebugWindowDLL, always null in retail 2.01), returning immediately.
+		return;
+	}
 	if (name == "OPTIONS_SET_OCCLUSION_MODE")
 	{
 		// lane OCCLUDE-1: case 298 (RW 0x7CE207): TheGameLogic + 0x99 = (param 0's int (+ 8) != 0) through RW 0x7BD549; the renderer's occluded-object
@@ -423,9 +481,77 @@ void ScriptActions::execute(ScriptEngine &engine, const ScriptActionRec &a)
 		logic.setShowBehindBuildingMarkers(param(a, 0).intValue != 0);
 		return;
 	}
+	if (name == "SET_HERO_EXPERIENCE_SHARING")
+	{
+		// PORT-301: case 538 (RW 0x7CDF99): TheGameLogic + 0x9F = (param 0's int (+ 8) != 0) through RW 0x7BD3D1; ShareExperienceBehavior::share reads it
+		// (RW 0x883428) and skips a HERO candidate while it is clear
+		logic.setHeroExperienceSharing(param(a, 0).intValue != 0);
+		return;
+	}
+	if (name == "OPTIONS_SET_DRAWICON_UI_MODE")
+	{
+		// LOCAL-94: case 300 (RW 0x7CE222) -> RW 0x7BD55C (DONOR BFME2 0x003BCA7B): TheGameLogic + 0x9A = (param 0's int != 0),
+		// read by Drawable::drawIconUI (RW 0x679134).
+		logic.setShowDrawableIconUI(param(a, 0).intValue != 0);
+		return;
+	}
+	if (name == "OPTIONS_SET_PARTICLE_CAP_MODE")
+	{
+		// LOCAL-94: case 301 (RW 0x7CE2B6) -> RW 0x7BD56F (DONOR BFME2 0x003BCA8E): TheGameLogic + 0x9B = (param 0's int != 0),
+		// read by GameLogic::getParticleCapMode (RW 0x441B52 at RW 0x4438ED).
+		logic.setParticleCapMode(param(a, 0).intValue != 0);
+		return;
+	}
+	if (name == "PLAYER_REPAIR_NAMED_STRUCTURE")
+	{
+		// LOCAL-94: case 257 (RW 0x7CC332) -> RW 0x7C0402 (DONOR BFME2 0x003BF96F, ScriptActions::doPlayerRepairNamedStructure):
+		// resolves the named unit (RW 0x75A243) and the first player of the mask (RW 0x758F7C / 0x6A85EE), then calls Player::repairStructure
+		// (RW 0x6AA671 -> AIPlayer::repairStructure RW 0x8F78EB).
+		Object *obj = engine.getUnitNamed(param(a, 1).stringValue);
+		Player *player = obj ? ScriptConditions::firstPlayer(engine, param(a, 0).stringValue) : nullptr;
+		if (player)
+		{
+			player->repairStructure(logic, obj->getID());
+		}
+		return;
+	}
 	if (name == "RADAR_CREATE_EVENT" || name == "OBJECT_CREATE_RADAR_EVENT" || name == "TEAM_CREATE_RADAR_EVENT")
 	{
 		radarEventAction(engine, a, name);
+		return;
+	}
+	if (name == "PLAYER_ADD_SKILLPOINTS") // case 276: RW 0x7CDF75 -> RW 0x7BD063(param 0 player, param 1 int) -> RW 0x782AA4(float, false)
+	{
+		const float pts = SimMath::sseFromInt32(param(a, 1).intValue); // cvtsi2ss (RW 0x7BD090)
+		for (Player *p : ScriptConditions::players(engine, param(a, 0).stringValue))
+		{
+			p->science().addSkillPoints(pts, false);
+		}
+		return;
+	}
+	if (name == "PLAYER_ADD_RANKLEVEL") // case 277: RW 0x7CDFB4 -> RW 0x7BD0AF(param 0 player, param 1 int) -> vslot 1 (RW 0x6AA9C2 / RW 0x782865), RW 0x71C311
+	{
+		const int delta = param(a, 1).intValue;
+		for (Player *p : ScriptConditions::players(engine, param(a, 0).stringValue))
+		{
+			p->science().setRankLevel(wrapAdd(p->science().getRankLevel(), delta)); // RW add: wraps
+			p->science().setScalarBaseRank(p->science().getRankLevel()); // RW 0x71C311 (+0x18 = +0x14)
+		}
+		return;
+	}
+	if (name == "PLAYER_SET_RANKLEVEL") // case 278: RW 0x7CDFD8 -> RW 0x7BD107(param 0 player, param 1 int) -> vslot 1 (RW 0x6AA9C2 / RW 0x782865), RW 0x71C311
+	{
+		const int level = param(a, 1).intValue;
+		for (Player *p : ScriptConditions::players(engine, param(a, 0).stringValue))
+		{
+			p->science().setRankLevel(level);
+			p->science().setScalarBaseRank(p->science().getRankLevel()); // RW 0x71C311 (+0x18 = +0x14)
+		}
+		return;
+	}
+	if (name == "PLAYER_SET_RANKLEVELLIMIT") // PORT-43: case 279, RW 0x7CE020 -> RW 0x7BD1A8 -> RW 0x7BB04E(param 0 int)
+	{
+		logic.setRankLevelLimit(param(a, 0).intValue);
 		return;
 	}
 	if (name == "PLAYER_GRANT_SCIENCE" || name == "PLAYER_PURCHASE_SCIENCE") // RW 0x7CE037 / 0x7CE05C -> RW 0x7BD1BA / 0x7BD210(param 0 player, param 1 science)
@@ -455,7 +581,7 @@ void ScriptActions::execute(ScriptEngine &engine, const ScriptActionRec &a)
 		engine.objectListAdd(param(a, 0).stringValue, param(a, 1).stringValue, name == "OBJECTLIST_ADDOBJECTTYPE");
 		return;
 	}
-	if (name == "CREATE_NAMED_ON_TEAM_AT_WAYPOINT")
+	if (name == "CREATE_NAMED_ON_TEAM_AT_WAYPOINT" || name == "CREATE_NAMED_ON_TEAM_AT_OBJECTTYPE") // RW 0x7CBD6F -> RW 0x7C5B3B
 	{
 		createOnTeamAtWaypoint(engine, param(a, 0).stringValue, param(a, 1).stringValue, param(a, 2).stringValue, param(a, 3).stringValue);
 		return;
@@ -663,6 +789,13 @@ void ScriptActions::execute(ScriptEngine &engine, const ScriptActionRec &a)
 		}
 		return;
 	}
+	if (name == "MAP_REVEAL_AT_WAYPOINT" || name == "MAP_REVEAL_PERMANENTLY_AT_WAYPOINT" ||
+		name == "MAP_UNDO_REVEAL_PERMANENTLY_AT_WAYPOINT" || name == "MAP_REVEAL_IN_TRIGGER" ||
+		name == "MAP_REVEAL_PERMANENTLY_IN_TRIGGER" || name == "MAP_UNDO_REVEAL_PERMANENTLY_IN_TRIGGER")
+	{
+		engine.executeMapReveal(a);
+		return;
+	}
 	if (name == "MAP_REVEAL_ALL" || name == "MAP_REVEAL_ALL_PERM" || name == "MAP_REVEAL_ALL_UNDO_PERM" || name == "MAP_SHROUD_ALL")
 	{
 		ShroudManager *shroud = logic.shroud();
@@ -681,7 +814,8 @@ void ScriptActions::execute(ScriptEngine &engine, const ScriptActionRec &a)
 		}
 		return;
 	}
-	if (executeUnitAction(engine, a, name) || executeOrderAction(engine, a, name) || executeCampaignAction(engine, a, name) || executeSiegeAction(engine, a, name))
+	if (executeUnitAction(engine, a, name) || executeOrderAction(engine, a, name) || executeCampaignAction(engine, a, name) || executeSiegeAction(engine, a, name) ||
+		executeThreatFinderAction(engine, a, name)) // PORT 17 (issue #73): case 556, RW 0x7C68AA
 	{
 		return;
 	}

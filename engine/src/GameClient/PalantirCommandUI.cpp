@@ -5,6 +5,7 @@
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.h"
 
 #include "Common/Player.h"
+#include "Common/NumericState.h"
 #include "Common/PlayerTemplate.h"
 #include "Common/Team.h"
 #include "Common/Thing/ThingFactory.h"
@@ -12,17 +13,75 @@
 #include "GameLogic/ExperienceLevels.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/StructureModules.h"
+#include "GameLogic/Module/UpgradeModules.h"
+#include "GameLogic/ObjectFilter.h"
 #include "GameLogic/Module/HeroAbilityModules.h"
 #include "GameLogic/Module/InvisibilityModules.h"
 #include "GameLogic/Module/StealthAbilityModules.h"
 #include "GameLogic/Module/UpgradeModuleClasses.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/ObjectTemplateInfo.h"
 
 #include <variant>
 
 namespace PalantirCommandUI
 {
+// lane HORDEPORTRAIT-1: RW 0x694F06's first step (BFME2 Object::getObjectSelectedPortraitImage 0x2946AB, tier B: RotWK's body calls RW 0x694BF8, then
+// vslot 0x54 of the interface it returns, then RW 0x73D0A3 with the returned object's template, in the decomp's order). RW 0x694BF8 (BFME2 0x29439D) is
+// the horde object (the object itself when it is a HORDE, else the HORDE that contains it: RW 0x693A1A(false), Object::getHordeObject) and its contain's
+// horde interface (BFME2 0x28C197: contain vslot 0x7C, getHordeContainInterface); vslot 0x54 (BFME2 HordeContain 0x46CBCA with the callback 0x469689) is
+// the contained member that is not a BANNER with the highest experience (ExperienceTracker + 0x10; the first one wins a tie), none in an empty horde
+const Object *hordePortraitMember(const Object &obj)
+{
+	const Object *horde = obj.getHordeObject(false);
+	ContainModuleInterface *contain = horde ? horde->getContain() : nullptr;
+	if (!contain || !contain->getHordeContainInterface())
+	{
+		return nullptr;
+	}
+	const ContainModuleInterface::ContainedItemsList *members = contain->getContainedItemsList();
+	if (!members)
+	{
+		return nullptr;
+	}
+	static const int kBanner = ObjectTemplateInfoBuilder::kindOfIndex("BANNER"); // 164 (BFME2 0x469689: template mask word 68 from + 0x114)
+	const Object *best = nullptr;
+	float bestExperience = -1.0f;
+	for (const Object *member : *members)
+	{
+		if (!member || !member->getTemplate() || (kBanner >= 0 && member->isKindOf((unsigned)kBanner)))
+		{
+			continue;
+		}
+		const ExperienceTracker *tracker = member->getExperienceTracker();
+		const float experience = tracker ? tracker->getExperience() : 0.0f;
+		if (best && !(experience > bestExperience))
+		{
+			continue;
+		}
+		best = member;
+		bestExperience = experience;
+	}
+	return best;
+}
+
+namespace
+{
+// RW 0x73D0A3 -> 0x73CF31: the template's SelectPortrait (template +0x74)
+std::string templatePortrait(const ThingTemplate &t)
+{
+	if (const FieldValue *v = t.findField("SelectPortrait"))
+	{
+		if (const std::string *name = std::get_if<std::string>(v))
+		{
+			return *name;
+		}
+	}
+	return std::string();
+}
+} // namespace
+
 std::string objectPortrait(const Object &obj)
 {
 	// lane MODS-3: an ObjectImageUpgrade's SelectPortrait first (edain-unchained.object-image-upgrade, its hook 0xEF3331 at RW 0x694F06)
@@ -30,6 +89,12 @@ std::string objectPortrait(const Object &obj)
 	if (!upgraded.empty())
 	{
 		return upgraded;
+	}
+	// lane HORDEPORTRAIT-1: a horde (or a horde's member) shows the portrait of its most experienced member that is not a banner carrier (RW 0x694BF8 ->
+	// vslot 0x54 -> RW 0x73D0A3); the horde's own SelectPortrait only when it has no such member
+	if (const Object *member = hordePortraitMember(obj))
+	{
+		return templatePortrait(*member->getTemplate());
 	}
 	// RW 0x694F06 -> 0x73D0A3 -> 0x73CF31: the template's SelectPortrait (template +0x74)
 	const ThingTemplate *t = obj.getTemplate();
@@ -59,14 +124,7 @@ std::string objectPortrait(const Object &obj)
 			}
 		}
 	}
-	if (const FieldValue *v = t->findField("SelectPortrait"))
-	{
-		if (const std::string *name = std::get_if<std::string>(v))
-		{
-			return *name;
-		}
-	}
-	return std::string();
+	return templatePortrait(*t);
 }
 
 std::string portraitFor(const HudContext &ctx, ObjectID contextObject, const std::vector<ObjectID> &selected)
@@ -89,7 +147,8 @@ std::string portraitFor(const HudContext &ctx, ObjectID contextObject, const std
 		{
 			continue;
 		}
-		if (first && obj->getTemplate() && obj->getTemplate() == lastTemplate && !obj->isKindOfName("CREATE_A_HERO"))
+		// lane HORDEPORTRAIT-1: a horde's portrait is its members' (their experience decides), not its template's: hordes are compared one by one
+		if (first && obj->getTemplate() && obj->getTemplate() == lastTemplate && !obj->isKindOfName("CREATE_A_HERO") && !obj->getHordeObject(false))
 		{
 			continue;
 		}
@@ -349,11 +408,68 @@ RankInfo rankInfoFor(const HudContext &ctx, ObjectID contextObject, const std::v
 	return info;
 }
 
+CostModifierInfo costModifierInfo(const HudContext &ctx, ObjectID contextObject)
+{
+	CostModifierInfo result;
+	const Object *obj = ctx.logic.findObjectByID(contextObject);
+	// RW 0x92FBC0: only structures; RW 0x92FC16: the first module of this name.
+	if (!obj || !obj->isKindOfName("STRUCTURE"))
+	{
+		return result;
+	}
+	const auto *module = dynamic_cast<const CostModifierUpgrade *>(obj->findModule("CostModifierUpgrade"));
+	Player *owner = obj->getControllingPlayer();
+	Player *local = ctx.localPlayer();
+	// RW 0x92FC25–0x92FC48 -> 0x6A8803: observers/defeated see all; otherwise only allies.
+	if (!module || !owner || !local || (!local->isObserver() && !local->isDefeated() && local->getRelationship(obj->getTeam()) != ALLIES))
+	{
+		return result;
+	}
+	const auto *data = module->data();
+	result.visible = true;
+	result.upgradeDiscount = data->m_upgradeDiscount;
+	result.label = data->m_labelForPalantirString; // RW 0x92F6F2
+	float percentage = 0.0f;
+	if (data->m_upgradeDiscount)
+	{
+		percentage = owner->getUpgradeCostChange(""); // RW 0x92F728–0x92F735: empty name sums every entry
+	}
+	else
+	{
+		// RW 0x6AD967: compare interned filter IDs, not the produced unit's kind-of.
+		// RW 0x76341A interns by 0x762AEE equality; this port stores parsed filters by value.
+		size_t index = 0;
+		for (const Player::CostModifier &entry : owner->costModifiers())
+		{
+			const Object *source = ctx.logic.findObjectByID(entry.source);
+			if (!source || source->testModelCondition(0x44)) // RW 0x6AD98A–0x6AD9A7
+			{
+				continue;
+			}
+			if ((bool)entry.filter != (bool)data->m_objectFilter || (entry.filter && !(*entry.filter == *data->m_objectFilter)))
+			{
+				continue;
+			}
+			if (index < entry.percents.size()) // RW 0x6AD9B2–0x6AD9D0
+			{
+				percentage = entry.percents[index];
+			}
+			++index;
+		}
+	}
+	// RW 0x92F73A–0x92F759 / 0x6AD9DA–0x6AD9FC: PC24, floor then fstp float/fistp.
+	const double product = NumericState::pc24MulW(percentage, 100.0);
+	const double rounded = data->m_upgradeDiscount ? NumericState::pc24AddW(product, 0.5) : NumericState::pc24SubW(0.5, product);
+	result.amount = NumericState::fistp32(NumericState::fstpDword(NumericState::floorD(rounded)));
+	return result;
+}
+
 std::vector<std::string> acceptanceStops()
 {
 	return {
-		"[S-760] Palantir portrait: a drawable's portrait uses SelectPortrait or a Create-a-Hero model-state PortraitImageName; the draw module's template override (RW 0x694BF8) and the local-player branch of the "
-		"kind-of bit +0x11F & 0x40 (RW 0x68FBD3) are not ported, nor the cost modifier interface of CommandUI (ShowCostModifierUpgradeInterface)",
+		"[S-760] Palantir portrait: a drawable's portrait uses a horde's most experienced non-banner member's SelectPortrait (RW 0x694BF8 -> vslot 0x54, lane HORDEPORTRAIT-1; "
+		"the member choice is BFME2 HordeContain 0x46CBCA's, RotWK's slot body not read), else SelectPortrait or a Create-a-Hero model-state PortraitImageName; the local-player branch of the "
+		"kind-of bit +0x11F & 0x40 (RW 0x68FBD3) is not ported, and the portrait does not take RW 0x69194E's disguise template (BFME2 0x2911B7; the rank does)",
 	};
 }
 } // namespace PalantirCommandUI

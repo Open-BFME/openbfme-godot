@@ -11,6 +11,7 @@
 #include "Common/Snapshot.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/HeroModules.h"
 #include "GameLogic/Module/NotifyCrushModules.h"
 #include "GameLogic/Module/UpgradeModuleClasses.h"
 #include "GameLogic/Combat/CombatState.h"
@@ -18,7 +19,6 @@
 #include "GameLogic/BuildStops.h"
 #include "GameLogic/StructureStops.h"
 #include "GameLogic/VictoryConditions.h"
-#include "GameLogic/SkirmishAI/AIThreatFinder.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 #include "Common/JobSystem.h"
 #include "Common/NumericState.h"
@@ -30,6 +30,8 @@
 #include "GameLogic/Combat/ObjectWeapons.h" // lane PERF-WS: the final list's weapon status conditions on the pool
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Map/TerrainTrees.h"
+#include "GameLogic/System/ThreatFinder.h" // PORT 17
+#include "GameLogic/System/TaintManager.h"
 #include "GameLogic/Module/ObjectHelper.h"
 #include "GameLogic/Module/SquishCollide.h"
 #include "GameLogic/Module/UnportedModule.h"
@@ -72,6 +74,8 @@ GameLogic::GameLogic(ThingFactory &things, ModuleFactory &modules, PlayerList &p
 	, m_invisibility(std::make_unique<InvisibilityManager>(*this))
 	, m_dot(std::make_unique<DOTManager>(*this)) // lane DECOMP-1
 	, m_trees(std::make_unique<TerrainTrees>(*this)) // lane SPELL-3
+	, m_threatFinders(std::make_unique<ThreatFinderManager>()) // PORT 17: RW 0xDE8888
+	, m_taint(std::make_unique<TaintManager>()) // lane TAINTAREA-1 (BFME2 0x6C08F0 / RW 0xAD4A50)
 	, m_scriptEngine(std::make_unique<ScriptEngine>(*this)) // lane SCRIPT-1
 {
 	buildPhaseWorkTable();
@@ -80,7 +84,6 @@ GameLogic::GameLogic(ThingFactory &things, ModuleFactory &modules, PlayerList &p
 	// PRODUCTION lists now scale income. BFME2 1.06 the same. The sum seam (COMMAND_POINT_BONUS, BOUNTY_PERCENTAGE) stays uninstalled: S-253
 	m_economy->setAttributeModifierProvider([](const Object &obj, int type, float &product) { return obj.attributeModifierProduct(type, nullptr, true, product); });
 	m_partition = std::make_unique<PartitionManager>(*this);
-	m_threatFinders = std::make_unique<ThreatFinderManager>(); // lane RAI-THREAT
 	m_emotions = std::make_unique<EmotionWorld>(*this);
 	m_inertBit = ObjectTemplateInfoBuilder::kindOfIndex("INERT");
 	m_projectileBit = ObjectTemplateInfoBuilder::kindOfIndex("PROJECTILE");
@@ -702,6 +705,8 @@ void GameLogic::update(int phase)
 		for (int i = 0; i < m_players.getPlayerCount(); ++i)
 		{
 			Player *p = m_players.getNthPlayer(i);
+			// LOCAL-94: RW 0x6AF27C .. 0x6AF288 (top of Player::update RW 0x6AF269): AIPlayer::update (RW 0x8F9705) -> updateBridgeRepair (RW 0x8F8F68)
+			p->updateAIPlayerRepair(*this);
 			// lane CAMP-1H: RW 0x6AF2FA .. 0x6AF32B, before the score: the player's teams run their generic scripts (Team::updateGenericScripts RW 0x7A267D;
 			// a game without map scripts has none)
 			if (m_scriptEngine->loaded())
@@ -779,7 +784,8 @@ void GameLogic::runModules(int phase)
 				{
 					sleep = (int)UPDATE_SLEEP_FOREVER; // RW 0x62EA85 `test byte [obj + 0x94], 1`
 				}
-				else if (p == (int)PHASE_FINAL && (size_t)i < m_weaponStatusWork.size() && m_weaponStatusWork[(size_t)i].module == u)
+				else if (p == (int)PHASE_FINAL && (size_t)i < m_weaponStatusWork.size() && m_weaponStatusWork[(size_t)i].module == u &&
+					!m_weaponStatusWork[(size_t)i].weapons->firingTrackerRanOn(m_frame))
 				{
 					// lane PERF-WS: the module's update is its WeaponStatusHelper's: the conditions computed on the pool before the pass are applied
 					// here, where update would have computed them (nothing of the pass so far changed what they read), and the sleep is update's,
@@ -807,7 +813,7 @@ void GameLogic::runModules(int phase)
 	}
 }
 
-// lane PERF-WS: the final list is the WeaponStatusHelpers (the FiringTrackerHelper shell sleeps forever; nothing wakes it). A helper's update
+// lane PERF-WS: the final list is the WeaponStatusHelpers and the FiringTrackerHelpers (lane FIRINGTRACKER-1: awake after a shot; the pre-pass gives them no entry). A helper's update
 // reads its own object alone (its statuses, its weapons' timers and ammo) and writes its own weapons' slot conditions and model conditions, so
 // no module of the pass changes what a later one computes: the conditions of every module the pass will update are computed here on the logic
 // job pool, against the list at the pass's start, with the pass's own tests, and the pass applies them in list order (the model conditions are
@@ -836,6 +842,11 @@ void GameLogic::prepareWeaponStatusWork(const std::vector<UpdateModule *> &vec)
 			if (!(disabled == DISABLEDMASK_NONE || (disabled & u->getDisabledTypesToProcess()) != 0) || obj->testStatus(OBJECT_STATUS_DESTROYED))
 			{
 				continue; // the pass skips it, or sleeps it forever
+			}
+			if (u->isFiringTrackerHelper())
+			{
+				continue; // lane FIRINGTRACKER-1: no entry, the pass runs its update (it writes its own object alone; a later WeaponStatusHelper entry
+				          // of the same object is recomputed in the pass: firingTrackerRanOn)
 			}
 			ObjectWeapons *weapons = u->weaponStatusWeapons();
 			if (!weapons)
@@ -989,11 +1000,17 @@ void GameLogic::processDestroyList()
 		}
 		// the module destructors run at RW's delete: GettingBuiltBehavior's (RW 0x85750D) first kills the worker the structure spawned (RW 0x85730B, lane AI-2 r6).
 		// Called before the object leaves the lists so the builder is still found by id; the dead worker goes on this same list (the loop walks its growth)
+		// lane TAINTAREA-1: AttributeModifierAuraUpdate's (RW 0x89EE67): a TAINT object's radius clear (its cells, its TAINTEFFECT objects, the trees). In
+		// the module order of the object (the destructors' order)
 		for (const std::unique_ptr<BehaviorModule> &m : obj->modules())
 		{
 			if (GettingBuiltBehavior *gb = dynamic_cast<GettingBuiltBehavior *>(m.get()))
 			{
 				gb->killSpawnedWorkerOnDelete();
+			}
+			else if (AttributeModifierAuraUpdate *aura = dynamic_cast<AttributeModifierAuraUpdate *>(m.get()))
+			{
+				aura->onDeleteClearTaint();
 			}
 		}
 		// the pathfinder's map removal (RW 0x6E85FB): not ported (PATH-1 hooks in through the object's modules)
@@ -1025,6 +1042,15 @@ void GameLogic::noteBeacon(BeaconNotice::Kind kind, int playerIndex, ObjectID ob
 	m_beaconNotices.push_back(n);
 }
 
+void GameLogic::noteUpgradeComplete(int playerIndex, ObjectID producerID, const UpgradeTemplate *upgrade, const Coord3D &position)
+{
+	if (m_upgradeCompleteNotices.size() >= kUpgradeCompleteNotices)
+	{
+		m_upgradeCompleteNotices.erase(m_upgradeCompleteNotices.begin());
+	}
+	m_upgradeCompleteNotices.push_back(UpgradeCompleteNotice{ ++m_upgradeCompleteSeq, playerIndex, producerID, upgrade, position });
+}
+
 void GameLogic::noteRadarEvent(int type, const Coord3D &position, RadarEventNotice::Source source, int playerIndex)
 {
 	if (m_radarEventNotices.size() >= kRadarEventNotices)
@@ -1039,12 +1065,14 @@ void GameLogic::noteRadarEvent(int type, const Coord3D &position, RadarEventNoti
 	n.source = source;
 	n.playerIndex = playerIndex;
 	m_radarEventNotices.push_back(n);
+	noteRadarLogicWrite();
 }
 
 void GameLogic::reset()
 {
 	m_missionObjectives.reset(); // lane CAMPUI-1: TheMissionObjectiveTracker's reset (RW 0x835E03): a new game has no list until its map.ini's
 	m_radarEventNotices.clear(); // lane BACKLOG3: a new game's radar starts empty (the sequence goes on: a client's cursor stays behind it)
+	m_upgradeCompleteNotices.clear();
 	// ZH GameLogic::reset: every object goes; the scheduler vectors are cleared with their modules' indices
 	m_current = nullptr;
 	while (m_objectHead)
@@ -1082,6 +1110,10 @@ void GameLogic::reset()
 	m_buildableOverrides.clear(); // lane BFME2CAMP1 (review): a new game starts without the script's overrides (ZH GameLogic::reset clears its map; donor)
 	m_campaignCarryover.reset();  // lane BFME2CAMP1: the mission's start sets it again
 	m_showBehindBuildingMarkers = true; // lane OCCLUDE-1: GameLogic::reset RW 0x62D3D6 (+ 0x99 = 1)
+	m_showDrawableIconUI = true;        // LOCAL-94: GameLogic::reset RW 0x62D3DD (+ 0x9A = 1)
+	m_particleCapMode = true;           // LOCAL-94: GameLogic::reset RW 0x62D3E4 (+ 0x9B = 1)
+	m_rankLevelLimit = kDefaultRankLevelLimit; // PORT-43: RW 0x62A20D (startNewGame's init helper RW 0x62A11A; GameLogic::reset RW 0x62D232 leaves +0x118 untouched)
+	m_rankLevelLimitScripted = false;
 	m_nextObjectID = 1;
 	m_sharedProductionID = 0;
 	m_objectCount = 0;
@@ -1098,12 +1130,13 @@ void GameLogic::reset()
 	m_skirmishAI->reset();
 	m_experience->reset();
 	m_partition->reset();
-	m_threatFinders->clear(); // lane RAI-THREAT: the modules' destructors removed their names; a stale entry would be a bug, never a fallback
 	m_emotions->reset();
 	m_weather->reset(); // lane SPELL-2 (the objects are gone: nothing to remove from them)
 	m_invisibility->reset();
 	m_dot->reset(); // lane DECOMP-1
 	m_trees->reset(); // lane SPELL-3
+	m_threatFinders->reset(); // PORT 17: the map's named threat areas go with their objects
+	m_taint->reset(); // lane TAINTAREA-1: GameLogic::reset RW 0x62D2FF -> RW 0xAD4BB0 (the grid shrinks to one cell; its cell size stays)
 	m_scriptEngine->reset(); // lane SCRIPT-1
 }
 
@@ -1321,6 +1354,18 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 			x.addU32(0xCA4401u);
 			m_campaignCarryover->crc(x);
 		}
+		// PORT-43: GameLogic + 0x118 (m_rankLevelLimit) when scripted by PLAYER_SET_RANKLEVELLIMIT (RW 0x7BB04E); an unscripted game derives +0x118 from
+		// EconomySettings::powerLimit / EconomyContext::gameMode (already hashed by Economy::crc) and keeps its existing hashes (retail's XferCRC skips +0x118 at RW 0x630ADF)
+		if (m_rankLevelLimitScripted)
+		{
+			x.addI32(m_rankLevelLimit);
+		}
+		// PORT-301: GameLogic + 0x9F (m_heroExperienceSharing) when toggled off by SET_HERO_EXPERIENCE_SHARING (RW 0x7BD3D1);
+		// games where it stays at its retail default (true, RW 0x62D299) keep their existing hashes.
+		if (!m_heroExperienceSharing)
+		{
+			x.addBool(false);
+		}
 		x.addU32(m_nextObjectID);
 		if (ModEngineFeatures::has(ModEngineFeature::EdainUnchainedUniqueProductionId))
 		{
@@ -1402,9 +1447,15 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 	{
 		section("damage over time", [&](StateHasher &x) { m_dot->crc(x); }); // lane DECOMP-1: only while a record runs (a game without one keeps its hash)
 	}
-	if (m_trees->anyChanged())
+	if (m_trees->anyChanged() || m_trees->anyClusterUsed())
 	{
-		section("terrain trees", [&](StateHasher &x) { m_trees->crc(x); }); // lane SPELL-3: only once a tree toppled or was harvested (a game without keeps its hash)
+		// lane SPELL-3: only once a tree toppled or was harvested, or (RAI-POW-3) a tree killer marked a cluster: a game without keeps its hash
+		section("terrain trees", [&](StateHasher &x) { m_trees->crc(x); });
+	}
+	if (m_taint->anyNonDefault())
+	{
+		// lane TAINTAREA-1: retail's GameLogic::getCRC (RW 0x625886) transfers TheTaintManager; here only while a cell is painted (a game without keeps its hash)
+		section("taint manager", [&](StateHasher &x) { m_taint->crc(x); });
 	}
 	section("large group audio", [&](StateHasher &x) { m_largeGroupAudio.crc(x); }); // lane AUDIO-4: TheLargeGroupAudio's gate (+ 0x38 / + 0x3C)
 	if (m_scriptEngine->loaded())
@@ -1659,6 +1710,7 @@ size_t GameLogic::listHashObjects() const
 GameLogic::Report GameLogic::report() const
 {
 	Report r;
+	r.stopHits = m_notedStopHits; // QA-1: each runtime occurrence, including PORT-5's missing bird target
 	r.frame = m_frame;
 	r.objects = m_objectCount;
 	r.destroyed = m_destroyedTotal;
@@ -1719,7 +1771,7 @@ GameLogic::Report GameLogic::report() const
 	{
 		helpers += kv.second;
 	}
-	r.stops.push_back("[S-141] helper modules: " + std::to_string(helpers) + " live helper modules (SMC, Recovery, Repulsor, Defection, Guarding, WeaponStatus, FiringTracker) created in the retail order; the Recovery, Repulsor, Defection, Guarding and FiringTracker shells do nothing (the SMCHelper and the WeaponStatusHelper act: lanes PROD-1, PROJ-2)");
+	r.stops.push_back("[S-141] helper modules: " + std::to_string(helpers) + " live helper modules (SMC, Recovery, Repulsor, Defection, Guarding, WeaponStatus, FiringTracker) created in the retail order; the Recovery, Repulsor, Defection and Guarding shells do nothing (the SMCHelper, the WeaponStatusHelper and the FiringTrackerHelper act: lanes PROD-1, PROJ-2, FIRINGTRACKER-1)");
 	r.stops.push_back("[S-142] objects: creation steps not ported: the special power mask and "
 		"what else initObject (RW 0x693D0C, tier B edited, no decomp source) does beyond Object::friend_initObject; ported since (lane BACKLOG2 audit): the experience tracker (XP-1, RW 0x69A606), "
 		"partition registration (MODULES-2, the world entry RW 0x69A6C6), the radar step (RW 0x69A66D -> Radar::addObject RW 0x6D9042: RADAR-1 applies its rules to the live objects at "
@@ -1849,3 +1901,33 @@ GameLogic::Report GameLogic::report() const
 	}
 	return r;
 }
+
+void GameLogic::initRankLevelLimit()
+{
+	// PORT-43: RW 0x62A20D (startNewGame's init helper RW 0x62A11A, called at RW 0x631555) sets GameLogic + 0x118 = 1000 (0x3E8);
+	// RW 0x631420 .. 0x631436 (startNewGame's tail helper RW 0x6311ED, called at RW 0x6315A7) tests RW 0x625456 (isInSkirmishOrMultiplayerGame,
+	// Economy::isMultiplayerGame) and on true copies GlobalData + 0xE94 (PowerLimit, row RW 0xC00C00, EconomySettings::powerLimit) into GameLogic + 0x118.
+	const EconomySettings &s = m_economy->settings();
+	if (!s.loaded)
+	{
+		throw std::logic_error("GameLogic::initRankLevelLimit: GameData's economy values are not loaded (EconomySettings::load)");
+	}
+	m_rankLevelLimit = m_economy->isMultiplayerGame() ? s.powerLimit : kDefaultRankLevelLimit;
+	m_rankLevelLimitScripted = false;
+}
+
+void GameLogic::setRankLevelLimit(int limit)
+{
+	// PORT-43: RW 0x7BB04E .. 0x7BB060 (called via RW 0x7BD1A8 from script action 279 PLAYER_SET_RANKLEVELLIMIT at RW 0x7CE020):
+	// cmp eax, 1; jge; mov eax, 1; mov [ecx + 0x118], eax.
+	m_rankLevelLimit = limit < 1 ? 1 : limit;
+	m_rankLevelLimitScripted = true;
+}
+
+void GameLogic::resetRankLevelLimitFromEconomy()
+{
+	const EconomySettings &s = m_economy->settings();
+	m_rankLevelLimit = (s.loaded && m_economy->isMultiplayerGame()) ? s.powerLimit : kDefaultRankLevelLimit;
+	m_rankLevelLimitScripted = false;
+}
+

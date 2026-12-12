@@ -50,11 +50,21 @@
 //     (c x - s y), y' = pos.y + (c y + s x), CRT sin / cos), corners (hx, hy), (hx, -hy), (-hx, -hy), (-hx, hy); its callback (RW 0x8B4AF4) counts the objects
 //     entering / leaving it by the gate's relationship to them: allies (+0x28), enemies (+0x2C). Each update with a settled gate: an open gate with no ally
 //     inside closes (RotWK dropped BFME2's "and an enemy inside"), a closed gate with an ally inside opens.
-// INFERENCE / NOT PORTED (stops S-1940 .. S-1942): the repel (RW 0x89C6F5) runs only when the collision pass hands the gate a contact; the port's pass pairs AI
-// units only (S-581), so a gate meets no contact there; the layer of RW 0x68BBE0 is the pathfinder adapter's (ground without one, as EmotionModules); GateProxyBehavior and the Proxy link (onObjectCreated RW 0x89CB19), the gate sounds (no logic sound path: counted, not played), the
-// object interface call RW 0x68C3E6 -> vslot 2 at the start of the update, the AI notification RW 0x68BE59(9) and the skirmish AI's gate list
-// (TheSkirmishAIManager + 0xA74) (FakePathfindPortalBehaviour: lane WALL-2, PortalModules.h). Lane WALLFOOT-1: the pathfinder's "keeping gate flags" removal
-// (RW 0x6E861E) runs at each geometry change: the previous geometry's box cells keep bit 17 (CanPathThroughGates) until a plain removal.
+//   * the skirmish AI's gate list (TheSkirmishAIManager + 0xA74, RW 0x8ED6DC / 0x8ED726): the gate module registers itself in the manager's vector at
+//     construction (RW 0x89C04B -> 0x8EDA39, a duplicate is not appended) and removes itself at destruction (RW 0x8ED772) and when its update's dead path
+//     runs (RW 0x89CD4D .. 0x89CD59). Each AI group update, before its AIs run, walks the list (RW 0x8ED6DC): a gate whose OPEN (passable) geometry is the
+//     one in the pathfinder's map (RW 0x89C12F: opening above PercentOpenForPathing, open always, closing until above 100 - PercentOpenForPathing, closed
+//     never) and whose owner is the AI player's ENEMY (RW 0x89C18E -> Player::getRelationship, 0) gets the CLOSED geometry (RW 0x89C9FA(0)); after the AIs
+//     (and the group's tasks) it walks it again (RW 0x8ED726) and gives those gates the OPEN geometry (RW 0x89CA84(1, 0), forced: it re-runs even when the
+//     geometry is already open). Both walks change the geometry only through setGeometry, so they take lane WALLFOOT-1's keeping removal (RW 0x6E861E).
+//     Both walks end with the pathfinder's portal refresh RW 0x6E85B0.
+// INFERENCE / NOT PORTED (stops S-1940 .. S-1942): the repel (RW 0x89C6F5) runs when the collision pass hands the gate a contact; the units' pass pairs AI
+// units only (S-581), so the gates get their own contact pass (lane GATECOLLIDE-1, AIWorld::processGateContacts: RotWK's collision manager holds the gate,
+// RW 0x68E31F, and pairs it with any registered non-IMMOBILE object whose shapes overlap its active ones, RW 0xB6D730 / 0xAD2CE0 / 0xB6D060; INFERENCE: the port's pass takes the objects with an AI only, S-780); the layer of RW 0x68BBE0 is the pathfinder adapter's (ground without one, as EmotionModules); GateProxyBehavior and the Proxy link (onObjectCreated RW 0x89CB19), the gate sounds (no logic sound path: counted, not played), the
+// object interface call RW 0x68C3E6 -> vslot 2 at the start of the update and the AI notification RW 0x68BE59(9) are not ported (FakePathfindPortalBehaviour: lane
+// WALL-2, PortalModules.h). Lane WALLFOOT-1: the pathfinder's "keeping gate flags" removal (RW 0x6E861E) runs at each geometry change: the previous geometry's box
+// cells keep bit 17 (CanPathThroughGates) until a plain removal. RW 0x6E85B0 (the AI gate walk's pathfinder portal refresh) has nothing to do here because
+// add / removeObjectFromPathfindMap apply at once.
 
 #pragma once
 
@@ -70,6 +80,7 @@ class GameLogicDispatch;
 class ModuleFactory;
 class MultiIniFieldParse;
 class Object;
+class Player;
 
 class GateOpenAndCloseBehaviorModuleData : public ModuleData
 {
@@ -105,15 +116,31 @@ public:
 		GEOMETRY_OPEN = 2
 	};
 	GateOpenAndCloseBehavior(Thing *thing, const GateOpenAndCloseBehaviorModuleData *data);
+	~GateOpenAndCloseBehavior() override;
 	UpdateSleepTime update() override;
 	void crc(StateHasher &hasher) const override;
 
-	bool isOpen() const { return m_state == OPEN; } // slot 6
-	bool isSettled() const { return m_settled; }    // slot 10
-	void open();                                     // slot 7
-	void close();                                    // slot 8
-	void toggle();                                   // slot 9
+	virtual bool isOpen() const { return m_state == OPEN; } // slot 6
+	virtual bool isSettled() const { return m_settled; }    // slot 10
+	// RW 0x654FD1 (the update interface RW 0xC667E0 slot 1; the base class's slot 1 is RW 0x8B3313, `*out = 0`): the gate overrides the empty mask with ONE
+	// bit, bit 3 of the second byte = 0x800 = DISABLED_USER_FROZEN (11) of the name table RW 0xDAD904. A frozen gate therefore keeps running its update
+	// (an open / close under way still advances); every other disabled type skips it, exactly as the base's empty mask does. RW 0x654FD1 zeroes the 4-byte
+	// buffer (RW 0xA3CF28 = memset), ORs 8 at buffer + 1 and answers it; the logic's scheduler (RW 0x62EA46 .. 0x62EA7A) runs an update while the object's
+	// disabled mask is empty or shares a bit with this one.
+	DisabledMaskType getDisabledTypesToProcess() const override { return (DisabledMaskType)(1u << DISABLED_USER_FROZEN); }
+	virtual void open();                                     // slot 7
+	virtual void close();                                    // slot 8
+	virtual void toggle();                                   // slot 9
 	void changeWantOpenCount(int delta);             // RW 0x89BFE0
+	// RW 0x89C12F: true while the gate's OPEN (passable) geometry is the one in the pathfinder's map (the AI gate list's test)
+	bool openGeometryInPathfindMap() const;
+	// RW 0x89C18E: the relationship of `player` to the gate's owner (NEUTRAL without one)
+	Relationship relationshipTo(const Player &player) const;
+	// RW 0x89C9FA (closed) / RW 0x89CA84 (open); `force` is RW 0x89CA84's first argument: an already-open gate runs the change again (the AI gate
+	// walk passes it; every other caller leaves it false, as the port's update's redundant open call must not re-run the push-out scan every frame)
+	void setGeometry(bool openGeometry, bool scan, bool force = false);
+
+	void onObjectCreated() override; // RW 0x89CB19: link to proxy if Proxy named
 
 	// the collide interface (vtable RW 0xC668E0 slots 0 / 1)
 	CollideModuleInterface *getCollide() override { return this; }
@@ -123,20 +150,26 @@ public:
 	void pushOut();
 	unsigned pushOutRequests() const { return m_pushOutRequests; }
 
-	State state() const { return (State)m_state; }
-	GeometryState geometryState() const { return (GeometryState)m_geometryState; }
-	float percent() const { return m_percent; }
+	virtual State state() const { return (State)m_state; }
+	virtual GeometryState geometryState() const { return (GeometryState)m_geometryState; }
+	virtual float percent() const { return m_percent; }
 	int wantOpenRequest() const { return m_request; }
 	// the sounds the gate would have started (stop S-1942: not played), in order: "opening", "closing", "opened", "closed"
 	const std::vector<std::string> &soundRequests() const { return m_sounds; }
+	const GateOpenAndCloseBehaviorModuleData *data() const { return m_data; }
 
-	// the gate interface of an object (its GateOpenAndCloseBehavior; GateProxyBehavior is not ported), null without one
+	ObjectID linkedObjectID() const { return m_linkedObjectId; } // RW +0x24 (+0x20 in UpdateModule)
+	void setLinkedObjectID(ObjectID id) { m_linkedObjectId = id; }
+
+	// the gate interface of an object (its GateOpenAndCloseBehavior or GateProxyBehavior), null without one
 	static GateOpenAndCloseBehavior *findGate(const Object &obj);
+
+protected:
+	ObjectID m_linkedObjectId = 0;   ///< +0x24 (+0x20 in UpdateModule)
 
 private:
 	void setOpenCloseState(int state); // RW 0x89C261
 	void playFinishedSound();          // RW 0x89C1A4
-	void setGeometry(bool openGeometry, bool scan); // RW 0x89CA84 / 0x89C9FA
 	float elapsedPercent() const;
 	bool moveAway(Object &unit);       // RW 0x89C5A2: true when the unit was asked
 
@@ -152,6 +185,40 @@ private:
 	unsigned m_pushOutRequests = 0; ///< diagnostics (not retail state, not hashed or saved)
 };
 
+class GateProxyBehaviorModuleData : public GateOpenAndCloseBehaviorModuleData
+{
+public:
+	static void buildFieldParse(MultiIniFieldParse &p); // RW 0x653CCA
+};
+
+// RW 0x64DFA5 (DONOR BFME2 0x0024E2CC)
+class GateProxyBehavior : public GateOpenAndCloseBehavior
+{
+public:
+	OBFME_MODULE_XFER(GateProxyBehavior) // lane SAVE-4b
+	GateProxyBehavior(Thing *thing, const GateProxyBehaviorModuleData *data);
+	~GateProxyBehavior() override = default;
+
+	UpdateSleepTime update() override; // RW 0x64DF74: returns UPDATE_SLEEP_FOREVER
+	void crc(StateHasher &hasher) const override;
+
+	bool isOpen() const override;      // slot 6 (RW 0x656747)
+	bool isSettled() const override;   // slot 10 (RW 0x656760)
+	void open() override;              // slot 7 (RW 0x65667C)
+	void close() override;             // slot 8 (RW 0x656719)
+	void toggle() override;            // slot 9 (RW 0x656730)
+	State state() const override;
+	GeometryState geometryState() const override;
+	float percent() const override;    // slots 11 / 12 (RW 0x656779 / 0x6567A1)
+
+	// onObjectCreated: the proxy's slot (RW 0x89CC24) is a jump to the gate's RW 0x89CB19, which runs with the proxy's own (empty) Proxy name: the
+	// link is made only from the gate's side, when the gate is created after its named proxy (map objects are named after their creation, RW 0x695A06)
+
+private:
+	bool resolveTarget() const;        // RW 0x656693 (DONOR BFME2 0x00256996)
+	mutable GateOpenAndCloseBehavior *m_targetGate = nullptr;
+};
+
 class AIGateUpdateModuleData : public ModuleData
 {
 public:
@@ -165,6 +232,7 @@ class AIGateUpdate : public UpdateModule
 public:
 	OBFME_MODULE_XFER(AIGateUpdate) // lane SAVE-4b
 	AIGateUpdate(Thing *thing, const AIGateUpdateModuleData *data);
+	~AIGateUpdate() override;
 	UpdateSleepTime update() override;
 	void crc(StateHasher &hasher) const override;
 	// the trigger's callback (RW 0x8B4AF4)

@@ -137,12 +137,30 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // random draw, RW 0x8994BF, and its scan state in the object hash), from frame 0.
 // Lane MODCOMPAT-MOD1 re-measured the pin vector at BoredUpdate's commit (OPENBFME_UBER1_REGEN=1, a CI host): BoredUpdate (its constructor's logic random
 // draw, RW 0x899F1F, and its countdown in the object hash), from frame 0.
+// pin: lane FIRINGTRACKER-1 re-measured the pin vector (OPENBFME_UBER1_REGEN=1 on its tree, a Boat box): the FiringTracker's new fields and the
+// FiringTrackerHelper's update schedule in the object hash, from frame 0.
 // Lane WARG-1 re-measured the pin vector once on the lane's tree after the archive merge (OPENBFME_UBER1_REGEN=1, a CI host): FindClosestPath (RW
 // 0x6FB869) at computePath's fallback and the attack and melee approach paths, and the unclamped cells of RW 0x6E8CE6.
 // Lane PATH-REBUILD re-measured the pin vector (OPENBFME_UBER1_REGEN=1 on its tree): every found path is rebuilt from its optimised nodes (RW 0x767B0E)
 // and the mover hash covers the path's node chain, from frame 0.
 // Merge queue q37 re-measured it once on the merged tree (OPENBFME_UBER1_REGEN=1), compared at each merge point: #187 on top of WARG-1 and #182 moves it,
 // and ATKRESET-1 (attack orders end the FiringDuration lock) moves it again.
+// pin: merge queue q44 re-measured it once on the merged tree (OPENBFME_UBER1_REGEN=1), compared at each merge point: AIRBORNE-1 alone (AIRBORNE_TARGET
+// from the locomotor height, RW 0x66A472) moves it from frame 0.
+// pin: lane UBER-3P (third step) re-measured the pin vector (OPENBFME_UBER1_REGEN=1, 1 thread, Windows MSVC): the stall no longer ends a search whose
+// goal footprint alone fails (no unit blocks the goal, the same terrain and strict zone, a valid goal position), which now runs until its goal cell is
+// reached or closed, from frame 21.
+// pin: merge queue q46 re-measured it once on the merged tree (OPENBFME_UBER1_REGEN=1), compared at each merge point: #270 (the team threat orders,
+// Team + 0x13C) moves it from frame 12, and the review fix (the threat walk newest first, RW 0x66362D; a horde soldier counts nothing, RW 0x693A1A) from frame 13.
+// pin: merge queue q47 re-measured it once on the merged tree with q46 (OPENBFME_UBER1_REGEN=1), compared at each merge point: #261 (the approach state
+// hashes the wait of an owner that cannot move) moves it from frame 0; #254's, #263's and q46's changes are in the same vector.
+// pin: PORT-12 hashes MinDistFromEdgeOfMapForBuild in GameLogicSettings::crc (RotWK GlobalData +0xA68; BFME2 1.06's data/ini/gamedata.ini carries the
+// same 30.0 row), so the vector moves from frame 0; the Uber battle never places a building, so the margin check itself cannot move it. Re-measured
+// once (OPENBFME_UBER1_REGEN=1, Windows MSVC) on this tree with the other open ports merged.
+// pin: merge queue q63 (#355 ForceHordesToLowLOD): the battle's horde members carry the hashed status CREATE_DRAWABLE_WITH_LOW_DETAIL (bit 55) from
+// their creation. Re-measured once on the merged tree (OPENBFME_UBER1_REGEN=1); #350 keeps it, #358's merge point equals the merged tree's.
+// pin: merge queue q65 (APPROACHGIVEUP-1, RW 0x749D46, S-7162: the approach state hashes the owner's position at its start): the battle's vector moves
+// from its first approach. Re-measured once on the merged tree (OPENBFME_UBER1_REGEN=1) and at APPROACHGIVEUP-1's merge point (equal); POSTERNPLOT-1 keeps it.
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {

@@ -53,6 +53,7 @@
 class ArchiveFileSystem;
 class GameTextSource;
 class LiveGame;
+class Player;
 class RetailObjectWorld;
 
 class InGameHud : public ScriptLocalView
@@ -225,11 +226,13 @@ public:
 	const HelpBoxSettings &helpBoxSettings() const { return m_helpSettings; }
 	// the device's mapped images (the overlays' and icons' sizes) and font metrics (the help's text); without metrics the help measures with the
 	// headless stand-in (S-176)
-	void setMappedImages(const MappedImageCollection *images) { m_hud6Images = images; }
+	void setMappedImages(const MappedImageCollection *images) { m_hud6Images = images; m_input->context().images = images; }
 	void setFontMetrics(FontMetricsSource *metrics) { m_hud6Metrics = metrics; }
 	// the device draws the help box's content clip (its `_type` is helpBox().renderName()) at (x, y, w, h) window pixels: RW 0x92E2AC
 	void helpBoxRender(float x, float y, float w, float h, std::vector<HelpDrawOp> &out);
 	int tooltipDelayMs() const { return m_tooltipDelayMs; }
+	// lane HOVER-2: the mouse-over tool tip of this frame (MouseoverTooltip.h; "" none), also handed to the window manager's world tool tip
+	const UnicodeString &mouseoverTooltip() const { return m_mouseoverTooltip; }
 	// lane DEVPORT-8 (FALSEDEF-1): ControlBar.wnd:WinUAttack, the window of the control bar's under-attack blink (ControlBar::AttackFlash; RW 0x71E1E7 keeps
 	// it at ControlBar + 0x2A0), read from window\controlbar.wnd at boot: its SCREENRECT, STATUS and the first image of its enabled / disabled draw data
 	// ("NoImage" = none, as the WND loader reads it). Its look is the default draw's image branch (W3DGameWinDefaultDraw, ZH): the enabled or the
@@ -310,10 +313,12 @@ private:
 	unsigned long long m_guiMessagesShown = 0;
 	std::vector<std::string> m_missingMessageLabels;
 	std::uint32_t m_beaconNoticeSeen = 0;
+	std::uint32_t m_upgradeCompleteNoticeSeen = 0;
 	std::set<ObjectID> m_beaconObjects;    ///< the beacons the notices made (live ones; pruned when gone)
 	std::uint32_t m_beaconPulseFrame = 0xFFFFFFFFu;
 	BeaconStats m_beaconStats;
 	void presentBeacons();              ///< lane CHAT-1: the notices and the pulses (logic held)
+	void presentUpgradeComplete();      ///< RW 0x8A2080 .. 0x8A223B: the local player's completed upgrade feedback
 	void showMessageLabel(const std::string &label, const std::u16string *argument);
 
 	InGameSpellBookModel m_spellBar;          // lane SPELL-2
@@ -327,6 +332,9 @@ private:
 	UpdateParts m_updateParts;                     // lane SELPERF-1
 	// lane SELPERF-1: what m_selectionDecals was built for (rebuilt when any changes, else refreshed)
 	unsigned m_decalLogicFrame = ~0u;
+	unsigned m_radarLogicFrame = ~0u; ///< the logic frame noteAttacks / noteLogicEvents last read (their state moves once per logic frame)
+	std::uint32_t m_radarLogicWrites = 0; ///< GameLogic::radarLogicWrites() at that read; a later write in the same logic frame reads again
+	const Player *m_radarLocalPlayer = nullptr; ///< the local player at that read (noteAttacks keeps only that player's attacks)
 	std::vector<ObjectID> m_decalSelection;
 	SelectionDecalSettings m_decalBuiltSettings;
 	const GameLogic *m_decalLogic = nullptr;
@@ -354,6 +362,11 @@ private:
 	// lane SPELL-4: InGameUI's radius cursor for spell-book and selected-unit targeting (RW 0x6A3B77 -> RW 0x6A077A, RadiusDecal::update RW 0x732926)
 	void updateRadiusCursor();
 	void updateResourceFeedback(); // lane OWNERFIX-2
+	// lane HOVER-2: InGameUI::createMouseoverHint's tool tip (RW 0x69F637, MouseoverTooltip.h) for the object under the pointer
+	void updateMouseoverTooltip();
+	UnicodeString m_mouseoverTooltip;
+	bool m_debugAI = false, m_haveDebugAI = false; ///< GameData DebugAI (GlobalData + 0x9B8)
+	std::set<std::string> m_mouseoverUnported;    ///< what the tool tips met that is not ported (S-7187), once each
 	TerrainResourceFeedback m_resourceFeedback;
 	PlayerMessageLog m_playerMessages;
 	unsigned m_messageClientFrame = 0;

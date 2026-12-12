@@ -30,6 +30,7 @@
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 
@@ -97,14 +98,7 @@ float templateBoundingCircle(const ThingTemplate &tt)
 // RW 0x68BBE0 (inference, as EmotionModules: the AI's pathfinder layer; ground when the object has none)
 int layerOf(Object &obj)
 {
-	if (AIWorld *w = obj.logic().aiWorld())
-	{
-		if (ObjectPathfindAdapter *a = w->findAdapter(obj.getID()))
-		{
-			return (int)a->getLayer();
-		}
-	}
-	return (int)LAYER_GROUND;
+	return (int)AIWorld::objectLayer(obj);
 }
 
 // RW 0x89C33A: not IMMOBILE (template KindOf byte + 0x108 bit 2) and on the ground layer
@@ -134,6 +128,11 @@ void GateOpenAndCloseBehaviorModuleData::buildFieldParse(MultiIniFieldParse &p)
 	p.add(kGateOpenAndClose); // RW 0xC07D08
 }
 
+void GateProxyBehaviorModuleData::buildFieldParse(MultiIniFieldParse &p)
+{
+	p.add(kGateOpenAndClose); // RW 0xC07D08
+}
+
 void AIGateUpdateModuleData::buildFieldParse(MultiIniFieldParse &p)
 {
 	p.add(kAIGateUpdate); // RW 0xC6D0C4
@@ -152,11 +151,89 @@ GateOpenAndCloseBehavior::GateOpenAndCloseBehavior(Thing *thing, const GateOpenA
 	m_geometryState = GEOMETRY_NONE;
 	m_request = -1;
 	m_soundPlayed = false;
+	// RW 0x89C0F1: the manager's gate list (+ 0xA74) takes the module (RW 0x8EDA39, no duplicate)
+	if (getObject())
+	{
+		getObject()->logic().skirmishAI().registerGate(*this);
+	}
+}
+
+// RW 0x8ED772 (the manager's gate list drops the module; RW 0x89BF87 in the destructor)
+GateOpenAndCloseBehavior::~GateOpenAndCloseBehavior()
+{
+	if (getObject())
+	{
+		getObject()->logic().skirmishAI().unregisterGate(*this);
+	}
+}
+
+// RW 0x89C12F: true while the gate's OPEN (passable) geometry is the one in the pathfinder's map, so the AI walks RW 0x8ED6DC / 0x8ED726 only close a gate
+// whose geometry is currently passable and restore it after the group's AIs. Opening: the open shapes are active from above PercentOpenForPathing percent;
+// open: always; closing: until the percent is above 100 - PercentOpenForPathing; closed: never.
+bool GateOpenAndCloseBehavior::openGeometryInPathfindMap() const
+{
+	switch (m_state)
+	{
+		case OPENING:
+			return m_percent > (float)m_data->m_percentOpenForPathing;
+		case OPEN:
+			return true;
+		case CLOSING:
+			return m_percent <= (float)(100u - m_data->m_percentOpenForPathing);
+		case CLOSED:
+			return false;
+		default:
+			return false;
+	}
+}
+
+// RW 0x89C18E: Player::getRelationship(gate object) (RW 0x6ADC43; an object without a controlling player is NEUTRAL)
+Relationship GateOpenAndCloseBehavior::relationshipTo(const Player &player) const
+{
+	const Object *obj = getObject();
+	const Player *owner = obj ? obj->getControllingPlayer() : nullptr;
+	return owner ? player.getRelationship(owner) : NEUTRAL;
 }
 
 GateOpenAndCloseBehavior *GateOpenAndCloseBehavior::findGate(const Object &obj)
 {
-	return dynamic_cast<GateOpenAndCloseBehavior *>(obj.findModule("GateOpenAndCloseBehavior"));
+	if (auto *gate = dynamic_cast<GateOpenAndCloseBehavior *>(obj.findModule("GateOpenAndCloseBehavior"))) // RW 0x6974B1
+	{
+		return gate;
+	}
+	return dynamic_cast<GateOpenAndCloseBehavior *>(obj.findModule("GateProxyBehavior")); // RW 0x6974D6
+}
+
+// RW 0x89CB19 (DONOR BFME2 0x0049936A)
+void GateOpenAndCloseBehavior::onObjectCreated()
+{
+	if (!getObject())
+	{
+		return;
+	}
+	if (getObject()->isEffectivelyDead())
+	{
+		// RW 0x89CB41 .. 0x89CB5B
+		setGeometry(true, true, true);
+		getObject()->logic().skirmishAI().unregisterGate(*this);
+	}
+	if (m_data->m_proxy.empty())
+	{
+		return;
+	}
+	GameLogic &logic = getObject()->logic();
+	for (Object *cand = logic.getFirstObject(); cand; cand = cand->getNextObject())
+	{
+		if (cand->getName() == m_data->m_proxy)
+		{
+			if (auto *other = dynamic_cast<GateOpenAndCloseBehavior *>(cand->findModule("GateProxyBehavior")))
+			{
+				other->setLinkedObjectID(getObject()->getID()); // RW 0x89CC00
+				setLinkedObjectID(cand->getID());               // RW 0x89CC06
+			}
+			break;
+		}
+	}
 }
 
 // RW 0x89C97A
@@ -352,10 +429,11 @@ bool GateOpenAndCloseBehavior::wouldLikeToCollideWith(const Object &other) const
 }
 
 // RW 0x89CA84 (open geometry) / RW 0x89C9FA (closed geometry). `scan`: the push-out scan RW 0x89C759 runs first
-void GateOpenAndCloseBehavior::setGeometry(bool openGeometry, bool scan)
+void GateOpenAndCloseBehavior::setGeometry(bool openGeometry, bool scan, bool force)
 {
 	const int wanted = openGeometry ? GEOMETRY_OPEN : GEOMETRY_CLOSED;
-	if (m_geometryState == wanted)
+	// RW 0x89C9FA (closed) always returns for its state; RW 0x89CA84 (open) only when its first argument is 0
+	if (m_geometryState == wanted && (!openGeometry || !force))
 	{
 		return;
 	}
@@ -409,12 +487,15 @@ UpdateSleepTime GateOpenAndCloseBehavior::update()
 	}
 	if (obj->isEffectivelyDead())
 	{
+		// RW 0x89CC6B .. 0x89CD59: a non-open gate becomes opening at 100 %, the geometry opens inline with the "already open" early-out (the force 0
+		// call; the object-created open call RW 0x89CB4A with force 1 is not this path), and the module leaves the manager's gate list
 		if (m_state != OPEN)
 		{
 			m_state = OPENING;
 			m_percent = 100.0f;
 		}
-		setGeometry(true, true);
+		setGeometry(true, true, false);
+		obj->logic().skirmishAI().unregisterGate(*this); // RW 0x89CD4D .. 0x89CD59 -> 0x8ED772
 		m_settled = false;
 		return UPDATE_SLEEP_NONE;
 	}
@@ -499,6 +580,92 @@ void GateOpenAndCloseBehavior::crc(StateHasher &hasher) const
 	hasher.addU32(m_stateFrame);
 	hasher.addU32((std::uint32_t)m_request);
 	hasher.addBool(m_soundPlayed);
+	hasher.addU32((std::uint32_t)m_linkedObjectId); // Local 33: the proxy link is logic state
+}
+
+// ---- GateProxyBehavior --------------------------------------------------------------------------------------------------------------
+// RW 0x64DFA5 (DONOR BFME2 0x0024E2CC)
+GateProxyBehavior::GateProxyBehavior(Thing *thing, const GateProxyBehaviorModuleData *data)
+	: GateOpenAndCloseBehavior(thing, data)
+{
+}
+
+// RW 0x656693 (DONOR BFME2 0x00256996)
+bool GateProxyBehavior::resolveTarget() const
+{
+	if (m_linkedObjectId == 0 || !getObject())
+	{
+		m_targetGate = nullptr;
+		return false;
+	}
+	Object *obj = getObject()->logic().findObjectByID(m_linkedObjectId);
+	if (!obj)
+	{
+		m_targetGate = nullptr;
+		return false;
+	}
+	m_targetGate = dynamic_cast<GateOpenAndCloseBehavior *>(obj->findModule("GateOpenAndCloseBehavior"));
+	return m_targetGate != nullptr;
+}
+
+bool GateProxyBehavior::isOpen() const // slot 6 (RW 0x656747)
+{
+	return resolveTarget() ? m_targetGate->isOpen() : false;
+}
+
+bool GateProxyBehavior::isSettled() const // slot 10 (RW 0x656760)
+{
+	return resolveTarget() ? m_targetGate->isSettled() : false;
+}
+
+void GateProxyBehavior::open() // slot 7 (RW 0x65667C)
+{
+	if (resolveTarget())
+	{
+		m_targetGate->open();
+	}
+}
+
+void GateProxyBehavior::close() // slot 8 (RW 0x656719)
+{
+	if (resolveTarget())
+	{
+		m_targetGate->close();
+	}
+}
+
+void GateProxyBehavior::toggle() // slot 9 (RW 0x656730)
+{
+	if (resolveTarget())
+	{
+		m_targetGate->toggle();
+	}
+}
+
+GateOpenAndCloseBehavior::State GateProxyBehavior::state() const
+{
+	return resolveTarget() ? m_targetGate->state() : CLOSED;
+}
+
+GateOpenAndCloseBehavior::GeometryState GateProxyBehavior::geometryState() const
+{
+	return resolveTarget() ? m_targetGate->geometryState() : GEOMETRY_NONE;
+}
+
+float GateProxyBehavior::percent() const // slots 11 / 12 (RW 0x656779 / 0x6567A1)
+{
+	return resolveTarget() ? m_targetGate->percent() : 0.0f;
+}
+
+UpdateSleepTime GateProxyBehavior::update() // RW 0x64DF74
+{
+	return UPDATE_SLEEP_FOREVER;
+}
+
+void GateProxyBehavior::crc(StateHasher &hasher) const
+{
+	UpdateModule::crc(hasher);
+	hasher.addU32((std::uint32_t)m_linkedObjectId);
 }
 
 // ---- AIGateUpdate ------------------------------------------------------------------------------------------------------------------------
@@ -506,6 +673,20 @@ AIGateUpdate::AIGateUpdate(Thing *thing, const AIGateUpdateModuleData *data)
 	: UpdateModule(thing, data)
 	, m_data(data)
 {
+}
+
+// RW 0x008B490F (~AIGateUpdate), RW 0x008B4A33 (scalar deleting dtor), RW 0x006E4A7F (PolygonTrigger::getPolygonTriggerByID):
+// when the gate is destroyed, remove its runtime polygon trigger from the global list (RW 0x6E4ABE) and clear every object's trigger entries (RW 0x6263AF).
+AIGateUpdate::~AIGateUpdate()
+{
+	if (m_trigger >= 0)
+	{
+		if (Object *obj = getObject())
+		{
+			obj->logic().scriptEngine().removePolygonTrigger(m_trigger);
+		}
+		m_trigger = -1;
+	}
 }
 
 // RW 0x8B4BB7 (the corners RW 0x8B4B31). lane CASTLEAREA-1: savedIndex >= 0 is a snapshot load's (the trigger goes back at the index it had)
@@ -577,7 +758,7 @@ void AIGateUpdate::onTrigger(Object &obj, bool entered)
 UpdateSleepTime AIGateUpdate::update()
 {
 	Object *obj = getObject();
-	GateOpenAndCloseBehavior *gate = obj ? GateOpenAndCloseBehavior::findGate(*obj) : nullptr; // RW 0x89BEE0
+	GateOpenAndCloseBehavior *gate = obj ? GateOpenAndCloseBehavior::findGate(*obj) : nullptr; // RW 0x008B4A4F (getGateInterface) -> RW 0x89BEE0
 	if (!m_enabled)
 	{
 		const Player *owner = obj ? obj->getControllingPlayer() : nullptr;
@@ -622,6 +803,8 @@ void AIGateUpdate::crc(StateHasher &hasher) const
 void GateModules::registerAll(ModuleFactory &modules)
 {
 	bind<GateOpenAndCloseBehavior, GateOpenAndCloseBehaviorModuleData>(modules, "GateOpenAndCloseBehavior");
+	bind<GateProxyBehavior, GateProxyBehaviorModuleData>(modules, "GateProxyBehavior");
+	// RW 0x008B4983 (getModuleName -> "AIGateUpdate"), RW 0x008B4989 (getModuleNameKey)
 	bind<AIGateUpdate, AIGateUpdateModuleData>(modules, "AIGateUpdate");
 }
 
@@ -658,13 +841,13 @@ std::vector<std::string> GateModules::acceptanceStops()
 {
 	return {
 		"[S-1940] gates (HUD-5): GateOpenAndCloseBehavior's states, timing, model conditions and open / closed geometry (RW 0x89CC29), MSG_OPEN_GATE / MSG_CLOSE_GATE "
-		"(RW 0x77BF7B / 0x77C037), the gate buttons (RW 0x9410D7 / 0x9436E9), AIGateUpdate (RW 0x8B4D34) and the push-out scan of the units in the gate's way "
-		"(RW 0x89C759, lane GATEPUSH-1) run; the collide interface's repel (RW 0x89C6F5, RepelCollidingUnits) is ported but meets no contact: the port's collision "
-		"pass pairs AI units only (S-581); not ported: the object interface call RW 0x68C3E6 at the start of the "
-		"update, the AI notification RW 0x68BE59(9) and the skirmish AI's gate list (TheSkirmishAIManager + 0xA74); the pathfinder's gate-flag keeping removal "
-		"(RW 0x6E861E) runs since lane WALLFOOT-1 and FakePathfindPortalBehaviour since lane WALL-2 (PortalModules.h)",
-		"[S-1941] GateProxyBehavior and the Proxy link of GateOpenAndCloseBehavior (onObjectCreated RW 0x89CB19, Orthanc) are not ported: the messages and buttons find "
-		"only a GateOpenAndCloseBehavior",
+		"(RW 0x77BF7B / 0x77C037), the gate buttons (RW 0x9410D7 / 0x9436E9), AIGateUpdate (RW 0x8B4D34), the push-out scan of the units in the gate's way "
+		"(RW 0x89C759, lane GATEPUSH-1) and the skirmish AI's gate list (TheSkirmishAIManager + 0xA74, RW 0x89C04B / 0x8ED6DC / 0x8ED726 / 0x89C12F / 0x89C18E) run; "
+		"the collide interface's repel (RW 0x89C6F5, RepelCollidingUnits) meets the AI objects that touch the gate's active shapes through the gates' own "
+		"contact pass (AIWorld::processGateContacts, lane GATECOLLIDE-1; the units' pass pairs AI units only, S-581); not ported: the object interface call RW 0x68C3E6 at the start of the "
+		"update and the AI notification RW 0x68BE59(9); the pathfinder's gate-flag keeping removal (RW 0x6E861E) runs since lane WALLFOOT-1 and "
+		"FakePathfindPortalBehaviour since lane WALL-2 (PortalModules.h)",
+		"[S-1941] GateProxyBehavior and the Proxy link of GateOpenAndCloseBehavior (onObjectCreated RW 0x89CB19, Orthanc) are ported (Local 33: retail fallback and proxy forwarding run)",
 		"[S-1942] the gate sounds (SoundOpeningGateLoop / SoundFinishedOpeningGate / SoundClosingGateLoop / SoundFinishedClosingGate, RW 0x89C261 / 0x89C1A4) are "
 		"recorded, not played: the logic has no object sound path",
 	};
@@ -673,7 +856,9 @@ std::vector<std::string> GateModules::acceptanceStops()
 // ---- lane SAVE-4b: the snapshots (OpenBFME native, S-4190; retail's AIGateUpdate::xfer RW 0x8B4A69 (1, 2) holds two more ints) ----------------------
 void GateOpenAndCloseBehavior::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	// Local 33: version 2 adds the proxy link (+0x24); version 1 had none
+	XferVersion version{ 1, 2 };
+	x.xferVersion(version);
 	xferUpdateModule(x);
 	SnapshotXfer::enumIn(x, m_state, OPENING, CLOSED, "a gate's state");
 	SnapshotXfer::enumIn(x, m_geometryState, GEOMETRY_NONE, GEOMETRY_OPEN, "a gate's geometry state");
@@ -687,8 +872,37 @@ void GateOpenAndCloseBehavior::xfer(Xfer &x)
 	}
 	x.xferBool(&m_soundPlayed);
 	SnapshotXfer::strings(x, m_sounds);
+	if (version.current >= 2)
+	{
+		x.xferObjectID(&m_linkedObjectId);
+	}
+	else if (x.isLoading())
+	{
+		m_linkedObjectId = 0;
+	}
 }
 
+// OpenBFME version 2: the UpdateModule block and the link (+0x24). Version 1 is the block of the unported shell that saves from before LOCAL-33
+// hold (UnportedUpdateModule::xfer: the UpdateModule block and the shell's call count): the count is read and dropped, and the proxy loads
+// unlinked, as it was in such a game.
+void GateProxyBehavior::xfer(Xfer &x)
+{
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
+	xferUpdateModule(x);
+	if (v.current < 2)
+	{
+		std::uint32_t legacyCalls = 0;
+		x.xferUnsignedInt(&legacyCalls);
+		m_linkedObjectId = 0;
+		m_targetGate = nullptr;
+		return;
+	}
+	x.xferObjectID(&m_linkedObjectId);
+	m_targetGate = nullptr; // resolved again from the id (RW 0x656693 looks it up at every call)
+}
+
+// RW 0x008B4A69 (AIGateUpdate::xfer, retail version 1..2; OpenBFME native layout S-4190)
 void AIGateUpdate::xfer(Xfer &x)
 {
 	SnapshotXfer::version(x, 1, 1);

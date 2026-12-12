@@ -374,6 +374,8 @@ void SlowDeathBehavior::onDie(const DieModuleInterface::Event &event)
 	{
 		return;
 	}
+	static const int kMoving = CombatNames::modelCondition("MOVING");
+	const bool moving = obj->testModelCondition(kMoving); // before ai->onDie clears it
 	if (AIUpdateInterface *ai = obj->getAIUpdateInterface())
 	{
 		if (ai->isAiInDeadState())
@@ -418,7 +420,9 @@ void SlowDeathBehavior::onDie(const DieModuleInterface::Event &event)
 		SlowDeathBehavior *pick = candidates[i];
 		if (pick->isDieApplicable(event) && pick->canBeginSlowDeath())
 		{
+			pick->m_movingAtDeath = moving;
 			pick->beginSlowDeath(event);
+			pick->m_movingAtDeath = false;
 			return;
 		}
 		candidates[i] = candidates.back();
@@ -473,6 +477,16 @@ void SlowDeathBehavior::beginSlowDeath(const DieModuleInterface::Event &)
 	if (anyDeathFlag && !obj->testModelCondition(kDying))
 	{
 		obj->setModelConditionState(kDying, true);
+	}
+	// TOP20 #24, RW 0x860F3E .. 0x860F58: with a drawable ([ebp - 0x10], RW 0x70E013) and ShadowWhenDead (+ 0x18D) No, the drawable's shadows are switched off
+	// (RW 0x672D28(false)); client only, no logic state. (RW 0x860F5D .. 0x860F71, the terrain decal's fade RW 0x67093E(0, -0.2), is the client's too: not
+	// ported, stop S-3304's drawable decals)
+	if (!d->m_shadowWhenDead)
+	{
+		if (ObjectClientHooks *client = logic.clientHooks())
+		{
+			client->setShadowsEnabled(*obj, false);
+		}
 	}
 	const float scale = 1.0f; // TheGameLODManager's SlowDeathScale (see the header)
 	auto scaled = [&](unsigned v) { return (unsigned)SimMath::ftol2(SimMath::pc24MulW((double)v, (double)scale)); }; // fild (+ 2^32 when negative); fmul; _ftol2

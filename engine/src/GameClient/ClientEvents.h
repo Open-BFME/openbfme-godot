@@ -55,18 +55,22 @@ struct ClientEvent
 		DESTROYED,
 		MODEL_CONDITION, ///< bit, on
 		SHOW_MODULE,     ///< name (the module tag), visible, permanent
+		UPGRADE_TEXTURE, ///< upgrade texture and excluded subobjects
 		SHOW_SUB_OBJECT, ///< name, visible, permanent
 		PLACEMENT,       ///< flags (when setFlags), scale (when setScale), mirror
 		REPLACED,        ///< lane STEALTH-2 (RW 0x776F03): the drawable made again as CREATED's fields say (tmpl: the look, flags: the object's conditions)
 		MODEL_FLUSH,     ///< lane ANIM-1 (RW 0x67449C / 0x6759C4): the drawable's changed flags reach its draw modules; scriptTarget, weapon timing
 		FADE_IN,         ///< lane BUILD-4 (RW 0x670AA2): fadeFrames client frames
 		FADE_OUT,        ///< lane PORTERFOG-1 (RW 0x670A50): fadeFrames client frames
+		SET_SHADOWS,     ///< TOP20 #24 (RW 0x672D28): shadowsOn
+		SET_OPACITY,     ///< lane PORT-46 (RW 0x8B11F0 / 0x8B44F0 / 0x8B1219 / 0x8B125F): opacity, the drawable's + 0xB0
 		CUSTOM_COLORS,   ///< lane CAH-2 (RW 0x80AF0B -> 0x6727B0): customKind and customColors, the drawable's house colour set
 		HERO_ATTACKED,   ///< RW 0x67B78C: the local hero-select bar's attacked effect
 		HERO_FLASH,      ///< RW 0x7BDD7A: name = exact template name, flashFrames = signed client-frame duration
 		CAH_STATISTICS,   ///< hero unique id and the matching statistic names, client profile data
 		MODEL_CONDITIONS, ///< lane SAVE-4e: flags, the object's whole set stored (Drawable::replaceModelConditionFlags RW 0x679512 takes a whole set)
 		EVA_DAMAGED,      ///< lane EVADAMAGE-1 (RW 0x67B4B7's Eva half): position (the object's, + 0x38), eva (the logic's part of the choice)
+		DESELECT_LOCAL,   ///< lane POSTERNPLOT-1 (RW 0x85834C): ownerIndex = the object's controlling player at the call (-1: none)
 	};
 	std::string heroUniqueID;
 	std::vector<std::string> heroStatistics;
@@ -74,6 +78,7 @@ struct ClientEvent
 	UnsignedInt frame = 0;   ///< the logic frame that made it (0 during the load)
 	std::uint32_t seq = 0;   ///< call order over the whole game
 	ObjectID object = INVALID_ID;
+	int ownerIndex = -1;     ///< DESELECT_LOCAL: the controlling player's index when the logic made the call
 	const ThingTemplate *tmpl = nullptr;
 	ModelConditionFlags flags;
 	bool hasHouseColor = false;
@@ -94,11 +99,24 @@ struct ClientEvent
 	DrawableScriptTarget scriptTarget; ///< MODEL_FLUSH (lane FX-3 / ANIM-1): the object's target record when the flags reach the draw, for the state scripts they start
 	bool hasWeaponTiming = false;      ///< MODEL_FLUSH (lane ANIM-1): the object has a current weapon (RW 0x68B58C(0)); weaponTimingFrames is its cycle
 	int weaponTimingFrames = 0;        ///< ObjectWeapons::drawWeaponTimingFrames (RW 0x4BEE31 .. 0x4BEE91), what UseWeaponTiming animations divide by
+	TextureSwap textureSwap;
 	std::string name;
 	bool visible = false, permanent = false;
+	// RW 0x4BF1DE -> 0x4BF214: CAPTUREFLAG transition-deferred OnStateEnter sub-objects and house colour.
+	struct DeferredSubObject
+	{
+		std::string name;
+		bool visible = false;
+		bool permanent = false;
+	};
+	std::vector<DeferredSubObject> deferredSubObjects;
+	bool hasDeferredHouseColor = false;
+	std::uint32_t deferredHouseColor = 0;
 	bool setFlags = false, setScale = false, mirror = false;
 	float scale = 1.0f;
 	UnsignedInt fadeFrames = 0;
+	bool shadowsOn = true; ///< SET_SHADOWS
+	float opacity = 1.0f; ///< SET_OPACITY (lane PORT-46)
 	int flashFrames = 0;
 	int customKind = 0;                             ///< CUSTOM_COLORS (lane CAH-2)
 	std::uint32_t customColors[3] = { 0u, 0u, 0u }; ///< CUSTOM_COLORS: ARGB
@@ -120,15 +138,19 @@ public:
 	void modelConditionChanged(Object &obj, int bit, bool on) override;
 	void flushModelConditions(Object &obj) override;
 	bool showModule(Object &obj, const std::string &tag, bool visible, bool permanent) override;
+	void upgradeTexture(Object &obj, const TextureSwap &swap, bool enabled) override;
 	void showSubObject(Object &obj, const std::string &name, bool visible, bool permanent) override;
 	void replaceDrawable(Object &obj, const ThingTemplate *tmpl, bool hasColor, std::uint32_t color) override;
 	void fadeIn(Object &obj, UnsignedInt frames) override;
 	void fadeOut(Object &obj, UnsignedInt frames) override;
+	void setShadowsEnabled(Object &obj, bool enabled) override;
+	void setDrawableOpacity(Object &obj, float opacity) override; // lane PORT-46 (RW 0x8B11F0 / 0x8B44F0)
 	void setCustomColors(Object &obj, int kind, std::uint32_t c0, std::uint32_t c1, std::uint32_t c2) override; // lane CAH-2
 	void createAHeroKill(Object &killer, Object &victim) override;
 	void heroAttacked(Object &obj) override;
 	void evaDamaged(Object &obj, const EvaDamageNotice &notice) override; // lane EVADAMAGE-1
 	void flashHeroButton(const std::string &templateName, int frames) override;
+	void deselectLocal(Object &obj) override; // lane POSTERNPLOT-1 (RW 0x85834C)
 	// MapObjectLoop's afterCreate for a map object (DrawableManager::applyPlacement): the client part of the placement
 	void placement(Object &obj, const MapObjectDrawable &placement);
 	// lane SAVE-4e: a snapshot load set the object's model conditions without the hooks (Object::xfer): its whole set goes to the drawable

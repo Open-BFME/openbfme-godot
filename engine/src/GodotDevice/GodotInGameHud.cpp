@@ -333,16 +333,19 @@ struct HudDevice : public AptNativeHook
 	std::string radiusDecalError; ///< the texture of the cursor that could not be read (also in the HUD's draw errors)
 	void drawRadiusCursor();
 	// lane OWNERFIX-2: the resource claim feedback (InGameHud::resourceFeedback, GameClient/TerrainResourceFeedback.h): the selected resource building's
-	// claim decals, the placement decal (its texture masked by the claimable vertices) and the placement's percentage text; lane PLACEDECAL-1: the decals
-	// are in the selection decals' grid (drawSelectionDecals), these count what went in
+	// claim decals, the placement decal (its texture masked by the claimable vertices), the placement's claim arcs (lane ECOCIRCLE-2) and the placement's
+	// percentage text; lane PLACEDECAL-1: the decals are in the selection decals' grid (drawSelectionDecals), these count what went in
 	int claimDecalsDrawn = 0;
+	int claimArcsDrawn = 0;
 	bool placeDecalDrawn = false;
 	std::vector<SelectionDecal> selExtras; ///< lane PLACEDECAL-1: this frame's other decals: the ghost's shadows, then the resource claims'
 	std::vector<SelectionDecal> selList;   ///< lane PLACEDECAL-1: the grid's decals when there are others: the shadows, the resource decals, the selection's
 	uint64_t selExtrasKey = 0;             ///< lane PLACEDECAL-1: what the last grid's other decals were (0: none)
 	unsigned extraDecalsDrawn = 0;         ///< lane PLACEDECAL-1: the ghost's decal shadows in the grid
 	unsigned shadowCount = 0;              ///< lane PLACEDECAL-1: the last build's counts (the grid it built stays until the next)
-	int claimCount = 0, placeCount = 0;
+	unsigned liveShadowCount = 0;          ///< lane DRAWDECAL-1: the live drawables' decal shadows of that build
+	unsigned liveDecalsDrawn = 0;          ///< lane DRAWDECAL-1: the live drawables' decal shadows in the grid
+	int claimCount = 0, arcCount = 0, placeCount = 0;
 	double decalsLateMs = 0.0;             ///< lane PLACEDECAL-1: drawSelectionDecals' time (it runs after the ghost, inside the camera part)
 	bool placeTextDrawn = false;
 	bool chatHistoryShown = false; ///< lane CHAT-1: the scroll-back replaces the message lines while the chat window is open
@@ -1183,7 +1186,14 @@ void HudDevice::applyCamera(const Vector2 &window, double alpha)
 	}
 	Transform3D t;
 	t.origin = eye;
-	t.basis = Basis::looking_at((target - eye).normalized(), Vector3(0, 1, 0));
+	const Vector3 dir = (target - eye).normalized();
+	Vector3 up = Vector3(0, 1, 0);
+	// lane FEAT-BLDFX-1: CameraShakerVolume's roll (DONOR BFME2 0x65B09's Z rotation) turns the camera's up vector around the view direction
+	if (cam && cam->cameraShakeRoll() != 0.0f && dir.length_squared() > 0.0f)
+	{
+		up = up.rotated(dir, cam->cameraShakeRoll());
+	}
+	t.basis = Basis::looking_at(dir, up);
 	// lane CAMANIM-1: in mode 4 the camera build (RW 0x502858) takes the animation's transform and the view plane its FOV as the horizontal angle
 	// (RW 0x48B919); the W3D camera looks down its -Z with Y up as Godot's does, so the matrix's columns map axis by axis (SAGE -> Godot)
 	Matrix3D tm;
@@ -1270,6 +1280,8 @@ void InGameHudNode::_bind_methods()
 	ClassDB::bind_method(D_METHOD("camera_animation_request", "action", "name"), &InGameHudNode::camera_animation_request); // lane CAMANIM-1
 	ClassDB::bind_method(D_METHOD("camera_animation_state"), &InGameHudNode::camera_animation_state);                  // lane CAMANIM-1
 	ClassDB::bind_method(D_METHOD("camera_set_clip_depth_multiplier", "m"), &InGameHudNode::camera_set_clip_depth_multiplier); // lane MODCOMPAT-AI
+	ClassDB::bind_method(D_METHOD("camera_set_focal_length", "focal_mm", "seconds", "ease_in", "ease_out"), &InGameHudNode::camera_set_focal_length); // lane PORT-439
+	ClassDB::bind_method(D_METHOD("camera_focal_degrees"), &InGameHudNode::camera_focal_degrees); // lane PORT-439
 	ClassDB::bind_method(D_METHOD("set_objectives_screen_open", "open"), &InGameHudNode::set_objectives_screen_open); // lane CAMPUI-1
 	ClassDB::bind_method(D_METHOD("flash_palantir_button", "slot", "seconds"), &InGameHudNode::flash_palantir_button); // lane CAMPUI-1
 	ClassDB::bind_method(D_METHOD("is_objectives_flag_flashing"), &InGameHudNode::is_objectives_flag_flashing); // lane CAMPUI-1
@@ -1492,13 +1504,22 @@ void HudDevice::drawSelectionDecals()
 	const TerrainResourceUiSettings &resourceUi = hud->radiusCursorTemplates().resourceUi();
 	const TerrainResourceFeedback &resources = hud->resourceFeedback();
 	extraDecalsDrawn = 0;
+	liveDecalsDrawn = 0;
 	selExtras.clear();
 	if (ghost && world && world->hud_game())
 	{
 		ghost->appendShadowDecals(selExtras);
 	}
+	const size_t ghostShadows = selExtras.size();
+	// lane DRAWDECAL-1: the live drawables' alpha / additive decal shadows (GameWorld::update_decal_shadows) on the same list after the ghost's (the order
+	// of retail's drawable shadow list is the shadows' creation order: INFERENCE S-3304)
+	if (world)
+	{
+		const std::vector<SelectionDecal> &live = world->decal_shadows();
+		selExtras.insert(selExtras.end(), live.begin(), live.end());
+	}
 	const size_t shadows = selExtras.size();
-	resources.appendDecals(resourceUi.claimDecal, resourceUi.placeDecal, selExtras);
+	const TerrainResourceDecalCounts appended = resources.appendDecals(resourceUi.claimDecal, resourceUi.placeDecal, selExtras);
 	// what the other decals are (the grid is built again when it changes: the ghost moves, a claim comes or goes, the mask changes)
 	uint64_t key = 0;
 	if (!selExtras.empty())
@@ -1569,32 +1590,50 @@ void HudDevice::drawSelectionDecals()
 		// lane OWNERFIX-2's state report: the resource decals that went into the grid (a missing texture or a refused decal is also in drawErrors). A
 		// grid that is not built (a merge decal's texture missing) draws none of them
 		resourceDecalError.clear();
-		claimCount = placeCount = 0;
+		claimCount = arcCount = placeCount = 0;
 		shadowCount = 0;
+		liveShadowCount = 0;
 		for (size_t i = 0; extras && i < selList.size(); ++i)
 		{
 			const bool in = built && i < selGrid.drawn.size() && selGrid.drawn[i] != 0;
 			if (i < shadows)
 			{
-				shadowCount += in ? 1u : 0u;
+				(i < ghostShadows ? shadowCount : liveShadowCount) += in ? 1u : 0u;
 				continue;
 			}
 			if (i >= selExtras.size())
 			{
 				break; // the selection's
 			}
-			const bool place = (selList[i].style & 0x2000u) != 0;
-			(place ? placeCount : claimCount) += in ? 1 : 0;
+			// lane ECOCIRCLE-2: appendDecals' order (the arcs, the placement decal, the claims) gives the kind of each entry
+			const size_t at = i - shadows;
+			const char *name = nullptr;
+			if (at < appended.arcs)
+			{
+				arcCount += in ? 1 : 0;
+				name = "TerrainClaimSegment";
+			}
+			else if (at < appended.arcs + appended.place)
+			{
+				placeCount += in ? 1 : 0;
+				name = "PlaceTerrainResourceClaimantDecal";
+			}
+			else
+			{
+				claimCount += in ? 1 : 0;
+				name = "TerrainResourceClaimDecal";
+			}
 			if (!in)
 			{
-				resourceDecalError = !built ? "the selection decal grid was not built: " + error :
-					std::string(place ? "PlaceTerrainResourceClaimantDecal" : "TerrainResourceClaimDecal") + " '" + selList[i].texture + "' not drawn: " + error;
+				resourceDecalError = !built ? "the selection decal grid was not built: " + error : std::string(name) + " '" + selList[i].texture + "' not drawn: " + error;
 			}
 		}
 	}
 	claimDecalsDrawn = claimCount;
+	claimArcsDrawn = arcCount;
 	placeDecalDrawn = placeCount > 0;
 	extraDecalsDrawn = shadowCount;
+	liveDecalsDrawn = liveShadowCount;
 	const int mode = SelectionDecalShaderMode(selGrid); // lane HERORING-1: + 4 when there are alpha decals (sel_alpha_at)
 	if (mode != 0 && rs)
 	{
@@ -1641,7 +1680,7 @@ void HudDevice::drawSelectionDecals()
 			rs->global_shader_parameter_set("sel_alpha_ref", (float)selGrid.alphaRef);
 			selAlphaSet = selGrid.alphaRef;
 		}
-		decalsDrawn += (unsigned)(selGrid.decals + selGrid.alphaDecals) - extraDecalsDrawn - (unsigned)claimDecalsDrawn - (placeDecalDrawn ? 1u : 0u);
+		decalsDrawn += (unsigned)(selGrid.decals + selGrid.alphaDecals) - extraDecalsDrawn - liveDecalsDrawn - (unsigned)claimDecalsDrawn - (unsigned)claimArcsDrawn - (placeDecalDrawn ? 1u : 0u);
 	}
 	else if (mode != selMode && rs)
 	{
@@ -2286,6 +2325,7 @@ Dictionary InGameHudNode::get_state() const
 		s["selection_decals"] = decals;
 		s["selection_decals_drawn"] = (int64_t)d->decalsDrawn;
 		s["ghost_shadow_decals_drawn"] = (int64_t)d->extraDecalsDrawn; // lane PLACEDECAL-1: the placement ghost's decal shadows in the same grid
+		s["drawable_shadow_decals_drawn"] = (int64_t)d->liveDecalsDrawn; // lane DRAWDECAL-1: the live drawables' decal shadows in it
 		d->composeMergeReport(); // lane SELPERF-1: composed here only (the terrain shader draws the merge decals)
 		Dictionary m;
 		m["decals"] = (int64_t)d->merged.decals;
@@ -2295,7 +2335,7 @@ Dictionary InGameHudNode::get_state() const
 		m["composes"] = d->mergeComposes; // lane SELPERF-1
 		m["gpu_decals"] = (int64_t)d->selGrid.decals;
 		m["gpu_alpha_decals"] = (int64_t)d->selGrid.alphaDecals; // lane HERORING-1 (lane PLACEDECAL-1: with the extra decals below)
-		m["gpu_extra_decals"] = (int64_t)(d->extraDecalsDrawn + (unsigned)d->claimDecalsDrawn + (d->placeDecalDrawn ? 1u : 0u)); // the ghost's and the resource decals
+		m["gpu_extra_decals"] = (int64_t)(d->extraDecalsDrawn + d->liveDecalsDrawn + (unsigned)d->claimDecalsDrawn + (unsigned)d->claimArcsDrawn + (d->placeDecalDrawn ? 1u : 0u)); // the ghost's and the resource decals
 		m["gpu_max_alpha_per_cell"] = (int64_t)d->selGrid.maxAlphaPerCell;
 		m["gpu_cells"] = (int64_t)d->selGrid.cellsX * d->selGrid.cellsY;
 		m["gpu_max_per_cell"] = (int64_t)d->selGrid.maxPerCell;
@@ -2697,6 +2737,22 @@ Dictionary InGameHudNode::get_spellbook_state()
 		}
 		f["claim_decals"] = claims;
 		f["claim_decals_drawn"] = (int64_t)d->claimDecalsDrawn;
+		// lane ECOCIRCLE-2: the placement's claim circles (RW 0xDE483C's collector) and the arcs the grid drew (RW 0x8E9744)
+		Array circles;
+		for (const ResourceClaimCircle &cc : fb.claimCircles())
+		{
+			Dictionary e;
+			e["id"] = (int64_t)cc.id;
+			e["x"] = cc.position.x;
+			e["y"] = cc.position.y;
+			e["radius"] = cc.radius;
+			e["color"] = (int64_t)cc.color;
+			e["uncovered"] = (int64_t)cc.uncovered.size();
+			circles.push_back(e);
+		}
+		f["claim_circles"] = circles;
+		f["claim_arcs"] = (int64_t)fb.claimArcs().size();
+		f["claim_arcs_drawn"] = (int64_t)d->claimArcsDrawn;
 		f["error"] = toGodot(d->resourceDecalError);
 		r["resource_feedback"] = f;
 	}
@@ -3161,6 +3217,11 @@ void InGameHudNode::_process(double delta)
 			{
 				d->cam->shake(v.epicenter, v.type, v.angle);
 			}
+			// lane FEAT-BLDFX-1: CameraShakerVolume (TARGET RW 0x5DFE90 / DONOR BFME2 0x65DAD): the view keeps them and adds their rotations per client frame
+			for (const CameraShakerFx &s : fx->takeCameraShakers())
+			{
+				d->cam->addCameraShake(s);
+			}
 		}
 	}
 	const double step = 1.0 / 30.0;
@@ -3458,6 +3519,10 @@ Array InGameHudNode::get_command_buttons() const
 			e["cost"] = b.cost;
 			e["queued"] = b.queued;
 			e["production_count"] = b.productionCount; // lane OWNERFIX-3: the count the window shows (RW 0x729D9A)
+			e["border_type"] = (int64_t)b.borderType; // lane LOCAL-12 (RW 0x75CBA5)
+			e["draw_border"] = b.drawBorder;          // lane LOCAL-12 (RW 0x71C4F4 / 0x4A579C)
+			e["border_color"] = (int64_t)b.borderColor; // lane LOCAL-12 (RW 0x71C62F / 0x7206D5)
+			e["radial"] = b.button ? b.button->m_radial : false;
 			e["auto_ability"] = b.autoAbility; // lane AUTOCAST-1: the logic's auto button is this one
 			e["glow"] = d->hud->palantir() && d->hud->palantir()->autoAbilityOverlayShown(b.slot, arc); // the content's SetAutoAbilityOverlayState("_show") went out
 			// r2: the casts of the button's AutoAbilityBehavior (its power's, else the first: the glow's module), the last one's power and target
@@ -3937,6 +4002,21 @@ void InGameHudNode::camera_set_clip_depth_multiplier(double m)
 	{
 		d->cam->setClipDepthMultiplier((float)m); // RW 0x7CAFA5 case 0x14E: GlobalData + 0x950, read by setCameraTransform (RW 0x48B7B1)
 	}
+}
+
+// lane PORT-439: RW 0x7BB627(focal, seconds * 1000, easeIn * 1000, easeOut * 1000) -> TheTacticalView vslot 0xF0 (RW 0x48885E). Client state, no wait
+// for the logic worker (as camera_set_clip_depth_multiplier)
+void InGameHudNode::camera_set_focal_length(double focal_mm, double seconds, double ease_in, double ease_out)
+{
+	if (d->cam)
+	{
+		d->cam->setFocalLength((float)focal_mm, (int)((float)seconds * 1000.0f), (float)ease_in * 1000.0f, (float)ease_out * 1000.0f);
+	}
+}
+
+double InGameHudNode::camera_focal_degrees() const
+{
+	return d->cam ? (double)d->cam->horizontalFov() * 57.2957763671875 : 0.0; // RW 0x488888: View + 0x6C * the pooled 57.295776
 }
 
 void InGameHudNode::set_edge_scroll(bool on)

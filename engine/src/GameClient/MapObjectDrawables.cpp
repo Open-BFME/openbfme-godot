@@ -143,7 +143,7 @@ std::vector<std::string> MapObjectCreation::stopLines()
 		"[S-114] GameData switches the object loop reads that have no INI field or no ported GameData block: the trees-off byte (GlobalData +0xEC, treated as off), the low-detail tree replacement templates (GlobalData +0xD8 / +0xDC..+0xE4, treated as high detail), and the draw module LOD gate (RW 0xDE4364 +0x24, treated as every module created); ForceModelsToFollowTimeOfDay / Weather are read from gamedata.ini by a name-level scan",
 		"[S-115] static draw fields: W3DFloorDraw StartHidden (the floor is not drawn at map start; when retail shows it is not recovered) and the fields that change how a W3DPropDraw / W3DFloorDraw model is drawn are stored, not applied: ForceToBack (draw order), StaticModelLODMode, and DistanceFog = No (the model takes the scene fog); the report counts the placed models per field (MapRuntimeReport::ignoredDrawFields); WeatherTexture (the snowy / normal texture swap) is drawn by inference (S-5015, MapRuntimeReport::inferredDrawFields)",
 		"[S-116] map.ini: only the Object / ChildObject / ObjectReskin blocks of a map.ini are applied (load type 2); its other blocks are recorded by the stub registry and not applied",
-		"[S-117] scorch decals (Scorch objects, 412 in the corpus) are terrain decals the terrain visual draws; they are not drawn",
+		"[S-117] scorch decals (Scorch objects, 412 in the corpus) are terrain decals the terrain visual draws; lane FEAT-BLDFX-1 adds every one of them to the 500-entry scorch buffer at map load (BFME2 W3DTerrainVisualLoad.cpp:526; position, objectRadius, scorchType) and the client draws that buffer (the group's exact vertex shade and terrain grid remain: see docs/STOPS.md)",
 		"[S-118] horde members: the members of a horde object's InitialPayload stand on HordeContainCore's formation slots at the horde's position and angle (RW 0x877751 / 0x873F30 / 0x875847); that they are created with the horde in payload order and take the free slots one by one, that a member faces its horde's angle, and that banner carriers, leaders and the minimum horde size are ignored is inference; RandomOffset slot draws use a fixed-seed generator, not the map start's logic RNG",
 		"[S-119] house colour: the owner's colour is the SidesList playerColor, or when the map sets none the PreferredColor of its faction's PlayerTemplate (templates that define a StartingBuilding only: Civilian, Neutral and Observer have none; retail takes the lobby colour of the slot), and a model draws it as base = mix(base, base * team, house texture alpha) where housecolor.ini names a texture for the stage 0 texture (the HC_ textures are 64 x 64 images whose alpha marks the team region). The combine is a HYPOTHESIS: defaultw3d.fxo has HouseColorEnable / HouseColorTexture parameters (the engine sets the texture, RW 0x54C0D2) but none of its pixel shaders samples a house colour texture, so the real combine is not recoverable from the effect (S-022)",
 	};
@@ -358,6 +358,20 @@ MapTemplateInfo buildTemplateInfo(const ThingTemplate *tmpl, const CreationScrip
 		}
 	}
 	info.isBridge = false;
+	if (const FieldValue *v = tmpl->findField("IsGrabbable"))
+	{
+		if (const bool *b = std::get_if<bool>(v))
+		{
+			info.grabbable = *b;
+		}
+	}
+	if (const FieldValue *v = tmpl->findField("IsHarvestable"))
+	{
+		if (const bool *b = std::get_if<bool>(v))
+		{
+			info.harvestable = *b;
+		}
+	}
 	if (const FieldValue *v = tmpl->findField("IsBridge"))
 	{
 		if (const bool *b = std::get_if<bool>(v))
@@ -517,6 +531,13 @@ void resolveDrawModel(MapDrawModule &m, const ModelConditionFlags &flags, const 
 		return;
 	case W3D_DRAWKIND_NOT_DRAWN:
 	default:
+		if (m.className == "W3DLightDraw")
+		{
+			// lane LOCAL-28: an object's W3DLightDraw makes its light (Drawable::addEntry -> the dynamic light pool, S-687); a map object placed with it
+			// stays an effect draw of this static path, which owns no light pool, so a placed light draws nothing (S-113)
+			m.notDrawnReason = m.className + " is an effect draw on a map object, a placed light is not drawn (S-113, lane LOCAL-28)";
+			return;
+		}
 		m.notDrawnReason = m.className + " is an effect draw (S-113)";
 		return;
 	}
@@ -703,6 +724,28 @@ void MapObjectCreation::build(const LoadedMap &map, const std::string &mapName, 
 	std::map<std::string, std::string> lowerNames;
 	bool lowerNamesBuilt = false;
 
+	// RW 0x62DCE4 (0x62DCF4..0x62DDCA): resolve AIData LowLodTreeName / NoGrab / NoHarvest (+0xDC/+0xE0/+0xE4);
+	// all three must resolve for low-LOD tree substitution to activate when UseLowLODTrees (+0xD8) and staticLODLevel <= 0.
+	const ThingTemplate *lowLodTree = options.lowLodTreeName.empty() ? nullptr : things.findTemplate(options.lowLodTreeName);
+	const ThingTemplate *lowLodTreeNoGrab = options.lowLodTreeNameNoGrab.empty() ? nullptr : things.findTemplate(options.lowLodTreeNameNoGrab);
+	if (!lowLodTreeNoGrab)
+	{
+		lowLodTree = nullptr; // RW 0x62DD39
+	}
+	const ThingTemplate *lowLodTreeNoHarvest = options.lowLodTreeNameNoHarvest.empty() ? nullptr : things.findTemplate(options.lowLodTreeNameNoHarvest);
+	if (!lowLodTreeNoHarvest)
+	{
+		lowLodTree = nullptr; // RW 0x62DD5C
+	}
+	bool useLowLodTrees = false;
+	if (options.useLowLODTrees && options.staticLODLevel <= 0 && lowLodTree) // RW 0x62DD8B .. 0x62DDC7
+	{
+		useLowLodTrees = true;
+		lowLodTree = lowLodTree->getFinalOverride();
+		lowLodTreeNoGrab = lowLodTreeNoGrab->getFinalOverride();
+		lowLodTreeNoHarvest = lowLodTreeNoHarvest->getFinalOverride();
+	}
+
 	std::map<std::string, const ThingTemplate *> resolved; // object name -> template (nullptr = none)
 
 	for (size_t i = 0; i < map.chunks.objects.size(); ++i)
@@ -767,6 +810,12 @@ void MapObjectCreation::build(const LoadedMap &map, const std::string &mapName, 
 			{
 				fate = MAPOBJ_SCORCH;
 				why = "scorchType";
+				// S-117: the terrain visual adds it at load (BFME2 W3DTerrainVisualLoad.cpp:526): position, objectRadius, scorchType
+				MapScorch s;
+				s.position = Coord3D{ o.m_location.x, o.m_location.y, z };
+				s.radius = p.getReal("objectRadius");
+				s.type = p.getInt("scorchType");
+				out.report.scorches.push_back(s);
 			}
 			else if (p.getReal("lightHeightAboveTerrain", &ex), ex)
 			{
@@ -875,12 +924,38 @@ void MapObjectCreation::build(const LoadedMap &map, const std::string &mapName, 
 		else if (prop || soundOnly || info.tree || info.shrub)
 		{
 			fate = info.tree ? MAPOBJ_CLIENT_TREE : info.shrub ? MAPOBJ_CLIENT_SHRUB : soundOnly ? MAPOBJ_CLIENT_SOUND : MAPOBJ_CLIENT_PROP;
-			if (fate == MAPOBJ_CLIENT_TREE && !options.useTrees)
+			if (fate == MAPOBJ_CLIENT_TREE)
 			{
-				// RW 0x62E433: a TREE is added only when the trees switch is on (RW 0x62E3E7 .. 0x62E454)
-				finish(MAPOBJ_SHRUBBERY_OFF, "TREE with the trees switch off");
-				++rep.notDrawnByReason["shrubbery switched off"];
-				continue;
+				if (useLowLodTrees) // RW 0x62DCE4 -> RW 0x62E3E7 .. 0x62E433
+				{
+					const ThingTemplate *subTmpl = nullptr;
+					if (info.grabbable && info.harvestable)
+					{
+						subTmpl = lowLodTree; // RW 0x62E406
+					}
+					else if (!info.grabbable && info.harvestable)
+					{
+						subTmpl = lowLodTreeNoGrab; // RW 0x62E416
+					}
+					else
+					{
+						subTmpl = lowLodTreeNoHarvest; // RW 0x62E41B
+					}
+					auto sti = out.templates.find(subTmpl);
+					if (sti == out.templates.end())
+					{
+						sti = out.templates.emplace(subTmpl, buildTemplateInfo(subTmpl, options.creationScripts, rep.errors, rep.stops)).first;
+					}
+					d.info = &sti->second;
+					d.scale = options.lowLodTreeScale; // RW 0x62E426: AIData +0xE8
+				}
+				if (!options.useTrees)
+				{
+					// RW 0x62E433: a TREE is added only when the trees switch is on (RW 0x62E3E7 .. 0x62E454)
+					finish(MAPOBJ_SHRUBBERY_OFF, "TREE with the trees switch off");
+					++rep.notDrawnByReason["shrubbery switched off"];
+					continue;
+				}
 			}
 		}
 		else
