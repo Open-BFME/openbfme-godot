@@ -164,6 +164,7 @@ include(cmake/Hud.cmake) # OPENBFME_HUD_SOURCES / OPENBFME_HUD_TESTS (lane HUD-1
 include(cmake/Start.cmake)      # OPENBFME_START_SOURCES / OPENBFME_START_TESTS (lane START-1)
 include(cmake/Build.cmake)      # BUILD-1: construction, castles, dozers (appends to OPENBFME_SIM_SOURCES; OPENBFME_BUILD_TEST_SOURCES)
 include(cmake/Combat.cmake)
+include(cmake/W3DTaintMask.cmake)
 include(cmake/AIAttackCharge.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/DamageFieldUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/DeflectSpecialPower.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
@@ -171,6 +172,7 @@ include(cmake/GiveUpgradeUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_
 include(cmake/OCLUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/DetachableRiderUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/SplitHordeSpecialPower.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
+include(cmake/CombineHordeSpecialPower.cmake)   # lane COMBINE-1: CombineHordeSpecialPower, AICombineState, HordeContain's combine (appends to OPENBFME_SIM_SOURCES)
 include(cmake/Structure.cmake)  # OPENBFME_STRUCTURE_SOURCES / OPENBFME_STRUCTURE_TESTS (lane COMBAT-2)
 include(cmake/Spell.cmake)      # OPENBFME_SPELL_SOURCES / OPENBFME_SPELL_TESTS (lane SPELL-1)
 include(cmake/Port43.cmake)     # PORT-43: GameData/PowerLimit -> GameLogic + 0x118 (issue #128; OPENBFME_PORT43_TESTS)
@@ -800,6 +802,7 @@ include(cmake/AudioFixtures.cmake)
 include(cmake/Local135.cmake)   # LOCAL-135: shared RotWK helpers (OPENBFME_LOCAL135_TESTS)
 add_executable(openbfme_tests
     ${OPENBFME_PARTICLEBONEFOLLOW_TESTS}
+    tests/test_w3d_taint_mask.cpp
       tests/test_ai_attack_charge.cpp
       tests/test_damage_field_update.cpp
       tests/test_modgap1_deflect.cpp
@@ -807,6 +810,7 @@ add_executable(openbfme_tests
       tests/test_ocl_update.cpp
       tests/test_detachable_rider.cpp
       tests/test_modgap2_split.cpp
+      tests/test_combine_horde.cpp
     ${OPENBFME_PORT426_TESTS}
     ${OPENBFME_PORT330_TESTS}
     tests/test_local_98.cpp

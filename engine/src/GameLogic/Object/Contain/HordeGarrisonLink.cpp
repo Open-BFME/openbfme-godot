@@ -61,24 +61,40 @@ void HordeContain::releaseMemberForGarrison(Object *member)
 void HordeContain::forgetMemberOnTheWay(ObjectID id)
 {
 	m_garrisonEntering.erase(id);
-	// lane BANNER-1: the banner carrier lost on its way (S-1620 inference, as the slot below: RW 0x87370B calls RW 0x871915)
-	if (id == m_bannerCarrier)
+	// RW 0x87370B releases the slot first (RW 0x873749: RW 0x86C4BE keeps the leader's H+0x264 and the banner carrier's H+0x26C slots off the free list), then calls
+	// RW 0x871915 (as removeMember). Lane COMBINE-1: the leader / carrier ids must still be set while the slot is released, so the order matters
+	const bool leader = id != INVALID_ID && id == m_core->otherNonSlotId();
+	const bool carrier = id != 0 && id == m_bannerCarrier;
+	if (m_core->slotOf(id) >= 0)
+	{
+		// S-1620 inference: RW 0x87370B's release of the slot (no member template flag: the object may be gone)
+		const bool special = leader || m_core->bannerCarrierId() == id; // RW 0x86C4BE without the template flag
+		m_core->removeMember(id, false);
+		m_dirty = true;
+		if (!special)
+		{
+			++m_exitStats.slotsFreedOnTheWay;
+		}
+	}
+	// lane BANNER-1 / COMBINE-1: the banner carrier or leader lost on its way (S-1620 inference: RW 0x87370B calls RW 0x871915, which tests H+0x264 first)
+	if (leader || carrier)
 	{
 		if (const Object *member = getObject()->logic().findObjectByID(id))
 		{
 			bannerCarrierRemoved(*member);
 		}
+		else if (leader)
+		{
+			m_core->setOtherNonSlotId(INVALID_ID); // RW 0x871934
+		}
 		else
 		{
-			m_bannerCarrier = 0;
+			m_bannerCarrier = 0; // RW 0x8719B5 (the object is gone: no BannerCarrierUpdate to read the countdown from)
+			if (m_core->bannerCarrierId() == id)
+			{
+				m_core->setBannerCarrierId(INVALID_ID);
+			}
 		}
-	}
-	if (m_core->slotOf(id) >= 0)
-	{
-		// S-1620 inference: RW 0x87370B's release of the slot (no member template flag: the object may be gone)
-		m_core->removeMember(id, false);
-		m_dirty = true;
-		++m_exitStats.slotsFreedOnTheWay;
 	}
 	if (m_members.empty() && m_garrisonEntering.empty() && m_payloadCreated && !m_deleting && !getObject()->isDestroyed())
 	{
