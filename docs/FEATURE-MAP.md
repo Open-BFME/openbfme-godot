@@ -26,15 +26,15 @@ A row's class is the provenance of what exists. A ported feature with a player-v
 | BFME2 1:1 | 1 | 0% |
 | Generals/ZH | 14 | 4% |
 | best guess | 33 | 9% |
-| missing | 52 | 15% |
+| missing | 51 | 15% |
 
-Completeness: full 70, partial 231, stub 8, none 43. Confidence: high 193, medium 148, low 11.
+Completeness: full 70, partial 232, stub 7, none 43. Confidence: high 193, medium 149, low 10.
 
 What the numbers say:
 
 - **Where we have code, it is almost all RotWK 1:1.** 252 of the 300 implemented features port the RotWK binary. Only 1 feature is a straight BFME2 decomp port; the decomp is used as a cross-check next to RW addresses, not as the source. The 14 Zero Hour features are where BFME kept ZH's design and nobody has yet checked the RotWK binary: terrain height and rendering, the audio engine core and music, the cinematic camera, text and fonts, the lockstep frame model, the LAN lobby, the logic CRC exchange and archive reading. Most RotWK rows are `partial`: the core is ported, details are open stops.
 - **33 best-guess features.** Most are OpenBFME-original by design (our online service, relay, rejoin, UDP transport, own save and replay formats including the War of the Ring save, online Create-a-Hero, install verification, presentation options); retail had nothing to port there. The ones that matter for faithfulness: unit collision (S-780), the announcer's timing and selection (S-247), volume shadows as Godot shadow maps, group casting of powers, script AI orders without an AI state (S-1186), military captions and the under-attack notifications.
-- **52 missing features.** Castle sieges and the War of the Ring are on main now (lanes WALL-1/2, SIEGE-1, WOTR2); what is left is a tail: the computer player's wall builder and remaining tactics, object sounds and model-condition sound loops, decal shadows and effect draws, OCL details, a few hero and horde modules, and retail interop (wire format, CRC, retail replays and saves).
+- **51 missing features.** Castle sieges and the War of the Ring are on main now (lanes WALL-1/2, SIEGE-1, WOTR2); what is left is a tail: the computer player's wall builder and remaining tactics, object sounds and model-condition sound loops, decal shadows and effect draws, OCL details, a few hero and horde modules, and retail interop (wire format, CRC, retail replays and saves).
 - **Module classes** (the INI building blocks retail data uses; [`module-coverage.md`](module-coverage.md), registry on main at be270dc1): 188 of 245 ported, 2 run as the plain base AI, 1 parsed only, 54 missing. The 54 missing classes are used by 583 object templates (2% of module uses).
 
 ### Features per area
@@ -48,7 +48,7 @@ What the numbers say:
 | Heroes | 9 |  |  |  | 2 | 11 |
 | Powers/spellbook | 15 |  |  | 1 | 5 | 21 |
 | Structures/garrison/walls/siege | 16 |  |  | 1 | 1 | 18 |
-| Hordes | 20 |  |  |  | 6 | 26 |
+| Hordes | 21 |  |  |  | 5 | 26 |
 | Campaign | 13 |  | 1 | 3 | 1 | 18 |
 | WotR | 13 |  |  | 1 | 2 | 16 |
 | Create-a-Hero | 9 |  |  | 2 |  | 11 |
@@ -383,7 +383,7 @@ Columns: **Class**, **Done** (full / partial / stub / none), **Conf** (confidenc
 | Slaughter hordes: SlaughterHordeContain, CitadelSlaughterHordeContain (units sent into a building for resources) (SlaughterHordeContain, CitadelSlaughterHordeContain) | RotWK 1:1 | partial | medium | 3 | engine/src/GameLogic/Object/Contain/GarrisonContain.cpp | BFME2 decomp Object/Contain/SlaughterHordeContain*.cpp (22 files, 1947 lines), CitadelSlaughterHordeContain*.cpp (11 files, 850 lines); RotWK xfer 0x8834F7 | S-6010 | size: cash text offset / colour / scale, contain presentation | bound at GarrisonContain.cpp:156-167; S-6010 open: the cashback text (S-283) and the contain presentation (S-1100); duplicate of the Economy row 'Slaughterhouse / citadel slaughter'; Every faction's fortress citadel carries CitadelSlaughterHordeContain.; depends: HordeGarrisonContain (ported base) |
 | AOD hordes (Army of the Dead summon): AODHordeContain (AODHordeContain) | missing | none | high | 2 | (none: UnportedModule) | BFME2 decomp Object/Contain/AODHordeContain*.cpp (11 files, 1203 lines); RW vtable ref 0xC5D268 (Object.cpp) | S-140 | size: ~1k LOC | module-coverage: missing, 2 templates.; depends: AODCrushCollide |
 | HordeTransportContainDamage (damage passed to riding hordes) (HordeTransportContainDamage) | missing | none | high | 2 | (none: UnportedModule) | BFME2 decomp Object/Die/HordeTransportContainDamage*.cpp (4 files, 145 lines) | S-1103, S-140 | size: ~150 LOC | module-coverage: missing, 5 templates (MordorMumakil per FACTB.md). |
-| Combo hordes (ComboHorde merge) (HordeContain (ComboHorde)) | missing | stub | low | 1 | engine/src/GameLogic/Object/Contain/HordeContain.cpp (parseComboHorde) | RW parse 0xC5B178/0xC5B18C; MSG_COMBINE_HORDES_WITH_OBJECT | S-083 | size: small if data needs it | Parsed only; HordeContain.h says 2.01 data has none (not verified in census). COMBO_HORDE KindOf enter test ported. |
+| Combo hordes (ComboHorde merge) and joining a horde (CombineHordeSpecialPower) (HordeContain (ComboHorde), CombineHordeSpecialPower) | RotWK 1:1 | partial | medium | 1 | engine/src/GameLogic/Object/Contain/HordeCombine.cpp; GameLogic/Module/CombineHordeSpecialPower.cpp; GameLogic/AI/AICombineState.cpp; GameLogic/Object/Contain/HordeContain.cpp (parseComboHorde) | RW 0x8CCCB4, 0x871D41, 0x876481; RW parse 0xC5B178/0xC5B18C; MSG_COMBINE_HORDES_WITH_OBJECT | S-083, S-6005, S-6006 | size: small if data needs it | Parsed only; HordeContain.h says 2.01 data has none (not verified in census). COMBO_HORDE KindOf enter test ported. Lane COMBINE-1: CombineHordeSpecialPower, AICombineState and HordeContain::canCombineWith / combine ported (leader and banner carrier join); the merge itself is stop S-6006. |
 | HordeWorkerAIUpdate (HordeWorkerAIUpdate) | missing | stub | high | 1 | (runs as base AIUpdateInterface) | BFME2 decomp Object/Update/HordeWorkerAIUpdate*.cpp (6 files, 500 lines) | S-222 | size: ~500 LOC | RohanPeasantHorde carries it (engine/tests/data/object_model/rotwk201_template_modules.tsv, ModuleTag_HordeAIUpdate); runs as the base AIUpdateInterface (AIUpdate.cpp:2435, S-222). SupplyTruckAIUpdate.h:6 and EconomyModules.h:5 call it unused by retail: wrong |
 | ProductionQueueHordeContain (horde whose members come from a production queue) (ProductionQueueHordeContain) | RotWK 1:1 | full | high | 1 | engine/src/GameLogic/Object/Contain/ProductionQueueHordeContain.cpp | BFME2 decomp Object/Contain/ProductionQueueHordeContain*.cpp (8 files, 599 lines) |  |  | issue #178: bound at ProductionQueueHordeContain.cpp:69-77, registered from LogicModules.cpp:123; no open stop in its files; depends: production |
 | SplitHordeSpecialPower (split a horde) (SplitHordeSpecialPower) | missing | none | high | 1 | (none: UnportedModule) | BFME2 decomp Object/SpecialPower/SplitHordeSpecialPower*.cpp (4 files, 221 lines) | S-140 | size: ~250 LOC | module-coverage: missing, 1 template. |
