@@ -151,9 +151,13 @@ jobs:
           ccache -z
           cmake --build engine/build
           ccache -s
+      - name: Check whether to refresh the compiler cache
+        id: refresh
+        shell: bash
+        run: bash tools/release/ccache_save.sh
       - name: Save the compiler cache (pushes only)
         # a push to main saves the cache pull requests restore; a ci/** branch's cache is visible to that branch only
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.refresh.outputs.save == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
@@ -200,9 +204,13 @@ jobs:
           ccache -z
           tools/release/build_windows.sh --no-export
           ccache -s
+      - name: Check whether to refresh the compiler cache
+        id: refresh
+        shell: bash
+        run: bash tools/release/ccache_save.sh
       - name: Save the compiler cache (pushes only)
         # a push to main saves the cache pull requests restore; a ci/** branch's cache is visible to that branch only
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.refresh.outputs.save == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
@@ -258,7 +266,8 @@ jobs:
           cd "$RUNNER_TEMP/godot"
           curl -fsSLo godot.zip https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip
           echo "83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb709bf868e00778a96984338c1b29dafdb453c6847747694621c6ecf5da2259993  godot.zip" | sha512sum -c --strict
-          unzip -q godot.zip
+          # the windows-2025 image's Git Bash no longer has unzip (exit 127); setup-python's Python extracts instead
+          python -m zipfile -e godot.zip .
       - name: Install pytest
         run: python -m pip install --disable-pip-version-check --no-input "pytest==9.1.1"
       - name: Godot scripts that need no game files
@@ -296,7 +305,15 @@ jobs:
           cd "$RUNNER_TEMP/ccache"
           curl -fsSLo ccache.zip https://github.com/ccache/ccache/releases/download/v4.14.2/ccache-4.14.2-windows-x86_64.zip
           echo "6993ce645e53192cec592ee23186200b574ac4c59097ecde8d9cfd681b47ae84  ccache.zip" | sha256sum -c --strict
-          unzip -q -j ccache.zip
+          # as unzip -j (see windows-tests: no unzip on the image): every file into this folder, the archive's folders dropped
+          python - <<'EOF'
+          import os, zipfile
+          with zipfile.ZipFile("ccache.zip") as z:
+              for info in z.infolist():
+                  if not info.is_dir():
+                      with open(os.path.basename(info.filename), "wb") as out:
+                          out.write(z.read(info))
+          EOF
           cygpath -w "$PWD" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -315,9 +332,13 @@ jobs:
           ./build.bat
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ccache -s
+      - name: Check whether to refresh the compiler cache
+        id: refresh
+        shell: bash
+        run: bash tools/release/ccache_save.sh
       - name: Save the compiler cache (pushes only)
         # a push to main saves the cache pull requests restore; a ci/** branch's cache is visible to that branch only
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.refresh.outputs.save == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
@@ -345,6 +366,17 @@ jobs:
           submodules: true
       - name: Install the build tools
         run: brew install ninja ccache
+      - name: Record compiler cache inputs
+        run: |
+          ccache --version
+          ccache --get-config compiler_check
+          xcodebuild -version
+          xcrun --show-sdk-version
+          for compiler in clang clang++; do
+            path=$(xcrun --find "$compiler")
+            stat -L -f '%N size=%z mtime=%m' "$path"
+            shasum -a 256 "$path"
+          done
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: mp3-reference-fixtures
@@ -365,9 +397,13 @@ jobs:
           ccache -z
           cmake --build engine/build-macos --target openbfme openbfme_tests
           ccache -s
+      - name: Check whether to refresh the compiler cache
+        id: refresh
+        shell: bash
+        run: bash tools/release/ccache_save.sh
       - name: Save the compiler cache (pushes only)
         # a push to main saves the cache pull requests restore; a ci/** branch's cache is visible to that branch only
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.refresh.outputs.save == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
