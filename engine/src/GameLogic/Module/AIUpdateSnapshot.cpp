@@ -77,7 +77,9 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	// version 6 (lane APPROACHGIVEUP-1): the auto-acquired victim flag (RW AI + 0x3C7, saved by RW 0x667416), last, written only by an AI that has it set
 	// version 7 (lane ATTACKMOVE-2): the attack-move's retry count and retry sleep frame (AIAttackMoveToState + 0x5C / + 0x58), last, written only by an AI
 	// whose march used a retry
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || attackMoveRetryStateSet() ? 7 : m_victimAutoAcquired ? 6 : (m_temporaryKeptMachine ? 5 : (m_guardTeam != 0 ? 4 : (m_areaToGuard != -1 || m_attackInfoOverride ? 3 : 2)))) };
+	// version 8 (TEAM_REACHED_WAYPOINTS_END): the completed waypoint (RW AI + 0x13C, saved by RW 0x66767D .. 0x6676BB as the waypoint's id, 0x7FFFFFFF for
+	// none), last, written only by an AI that has one (set until its next AI update)
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_completedWaypoint >= 0 ? 8 : attackMoveRetryStateSet() ? 7 : m_victimAutoAcquired ? 6 : (m_temporaryKeptMachine ? 5 : (m_guardTeam != 0 ? 4 : (m_areaToGuard != -1 || m_attackInfoOverride ? 3 : 2)))) };
 	x.xferVersion(v);
 	const bool loading = x.isLoading();
 	for (std::uint32_t &w : m_luaConditionSnapshot)
@@ -353,6 +355,18 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	{
 		m_attackMoveRetries = kAttackMoveRetries; // a version 2 .. 6 snapshot predates the retry tail (or no retry was used)
 		m_attackMoveSleepUntil = 0;
+	}
+	if (v.current >= 8)
+	{
+		x.xferInt(&m_completedWaypoint);
+		if (loading)
+		{
+			AIXfer::inRange(m_completedWaypoint, -1, std::numeric_limits<int>::max(), "ai: the completed waypoint"); // -1: none
+		}
+	}
+	else if (loading)
+	{
+		m_completedWaypoint = -1; // a version 2 .. 7 snapshot predates the field (or was written with none)
 	}
 }
 

@@ -556,6 +556,14 @@ public:
 	// every command (acceptCommand). The attack approach applies StopChaseDistance only to such a victim (RW 0x749FDC). Saved (AI snapshot version 6)
 	bool victimAutoAcquired() const { return m_victimAutoAcquired; }
 	void setVictimAutoAcquired() { m_victimAutoAcquired = true; }
+	// RW AI + 0x13C, the completed waypoint (the id of a Waypoint, -1 none; ZH AIUpdateInterface::m_completedWaypoint): set by RW 0x66803C (which also
+	// fires the Lua OnArrived event, not wired: LUA_STOP_SOURCES) when a waypoint path ends: AIFollowWaypointPathState::update RW 0x755C52 (the last
+	// waypoint reached; the attack-follow states run it too), AIWanderState::update RW 0x74BC2E, AIFollowWaypointPathExactState::onExit RW 0x74BB2E (the
+	// path's first waypoint, + 0x4C, on any exit) and the waypoint AIPanicState RW 0x74BDE7 (not ported, S-7730). Cleared by every ordinary AI update
+	// before its machine runs (RW 0x66971E); an update that ends with one set sleeps no frame (RW 0x669916), so it holds until the next AI update.
+	// TEAM_REACHED_WAYPOINTS_END (RW 0x7EA83D) reads it. Saved (AI snapshot version 8), hashed while set
+	int completedWaypoint() const { return m_completedWaypoint; }
+	void setCompletedWaypoint(int waypointId) { m_completedWaypoint = waypointId; }
 	void setPreventPlayerCommands(bool on) { m_preventPlayerCommands = on; } // RW + 0x3C5 (the nugget start / stop with PreventPlayerCommands)
 	bool preventPlayerCommands() const { return m_preventPlayerCommands; }
 	// RW + 0x3C4: the panic cower's short cower (MinCowerTime / 4); its writer is not identified (S-1027), only state 21's exit clears it
@@ -704,6 +712,7 @@ private:
 	// lane MODULES-3
 	bool m_preventPlayerCommands = false; // RW + 0x3C5
 	bool m_victimAutoAcquired = false;    // RW + 0x3C7 (lane APPROACHGIVEUP-1)
+	int m_completedWaypoint = -1;         // RW + 0x13C (completedWaypoint above)
 	bool m_fastCower = false;             // RW + 0x3C4
 	unsigned m_minCowerTime = 0, m_maxCowerTime = 0;
 	bool m_animalInterface = false, m_animalAfraidOfCastles = true; ///< lane CASTLEAREA-1 (see hasAnimalInterface)

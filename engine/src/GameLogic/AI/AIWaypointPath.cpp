@@ -178,7 +178,11 @@ StateReturnType AIFollowWaypointPathState::update()
 	m_current = next ? next->id : -1;
 	if (!next)
 	{
-		return STATE_SUCCESS; // RW 0x755C57 (RW 0x66803C(previous) first)
+		if (!m_exact)
+		{
+			ai().setCompletedWaypoint(m_previous); // RW 0x755C4D .. 0x755C52: RW 0x66803C(previous), AI + 0x13C (TEAM_REACHED_WAYPOINTS_END)
+		}
+		return STATE_SUCCESS; // RW 0x755C57
 	}
 	if (m_asTeam && team)
 	{
@@ -221,6 +225,13 @@ void AIFollowWaypointPathState::onExit(StateExitType)
 	{
 		m_move->onExit();
 		m_move.reset();
+	}
+	// the exact form: AIFollowWaypointPathExactState::onExit RW 0x74BB00 (vtable 0xC29068): with a current locomotor (AI + 0x1F0), RW 0x66803C(+ 0x4C) on
+	// any exit, + 0x4C being the machine's goal waypoint that onEnter RW 0x7509AF took (RW 0x750AC7): the path's FIRST waypoint, not its last.
+	// INFERENCE: the port walks the exact path waypoint by waypoint in this class (S-4220); the goal waypoint it keeps until here is that waypoint
+	if (m_exact && m_goalWaypoint >= 0 && !ai().isDestroying() && ai().curLocomotor())
+	{
+		ai().setCompletedWaypoint(m_goalWaypoint);
 	}
 	m_goalWaypoint = -1;
 }
@@ -411,6 +422,7 @@ StateReturnType AIWanderState::update()
 		m_current = next ? next->id : -1;
 		if (!next)
 		{
+			ai().setCompletedWaypoint(m_previous); // RW 0x74BC29 .. 0x74BC2E: RW 0x66803C(previous), AI + 0x13C (TEAM_REACHED_WAYPOINTS_END)
 			return STATE_SUCCESS; // RW 0x74BC33
 		}
 		applyWanderOffset(0x2987, 0x2988);

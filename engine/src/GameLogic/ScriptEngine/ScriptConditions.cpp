@@ -39,6 +39,7 @@
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/System/InvisibilityManager.h"
 #include "GameLogic/System/ShroudManager.h"
+#include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/AI/AIClosestEnemy.h"
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/AI/AIWorld.h"
@@ -196,7 +197,8 @@ enum ConditionType
 	TEAM_OUTSIDE_AREA_ENTIRELY = 18,
 	DISTANCE_BETWEEN_TEAM = 114,
 	TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ANY = 164, // no retail use: RW 0x7EB046 as _ALL, with its flag set
-	TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ALL = 165
+	TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ALL = 165,
+	TEAM_REACHED_WAYPOINTS_END = 35
 };
 
 int kindOfBit(const char *name)
@@ -2369,6 +2371,30 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 	{
 		Team *tm = team(engine, param(c, 0).stringValue);
 		return tm && teamAttackedAndCannotRetaliate(logic, *tm, c.resolved == TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ANY);
+	}
+	case TEAM_REACHED_WAYPOINTS_END: // RW 0x7EBE36 -> RW 0x7EA83D (team, waypoint path label)
+	{
+		// ZH evaluateTeamReachedWaypointsEnd: no team (RW 0x759FDA, no create): false. Every member (RW 0x66362D) whose AI (+ 0x260) holds a completed
+		// waypoint (AI + 0x13C, set for one AI update when a path ends: AIUpdateInterface::completedWaypoint) with one of its three path labels (Waypoint
+		// + 0x50 / + 0x54 / + 0x58, RW 0x67FCCA / 0x67FCE5 / 0x67FD00) equal to the label (RW 0x4065AA, with case) answers true; the walk does not stop
+		// there. So it holds when ANY member ended a path of that label, in the frames between that AI update and the member's next one
+		const Team *tm = team(engine, param(c, 0).stringValue);
+		if (!tm)
+		{
+			return false;
+		}
+		const std::string &label = param(c, 1).stringValue;
+		bool reached = false;
+		for (const Object *o = tm->getFirstMember(); o; o = o->friend_teamNext())
+		{
+			const AIUpdateInterface *ai = o->getAIUpdateInterface();
+			const Waypoint *way = ai && ai->completedWaypoint() >= 0 && logic.terrain() ? logic.terrain()->findWaypointById(ai->completedWaypoint()) : nullptr;
+			if (way && (way->label1 == label || way->label2 == label || way->label3 == label))
+			{
+				reached = true;
+			}
+		}
+		return reached;
 	}
 	case REGION_CAMPS_SHOULD_UNPACK: // RW 0x7ED40B (jump table 0x7ED414 + (167 - 5) * 4): xor al, al in both RotWK 2.01 and BFME2 1.06
 		return false;

@@ -890,6 +890,7 @@ UpdateSleepTime AIUpdateInterface::update()
 	else
 	{
 		unsigned sleep = (unsigned)UPDATE_SLEEP_FOREVER;
+		m_completedWaypoint = -1; // RW 0x66971E: AI + 0x13C cleared before the machine runs (TEAM_REACHED_WAYPOINTS_END reads it)
 		// lane MODCOMPAT-MOD1: RW 0x669725 .. 0x66974E: AI + 0x3E0 = a machine is kept (AI + 0x34) around the machine's update (endTemporaryStateMachine reads it)
 		m_updatingWithTemporaryMachine = m_temporaryKeptMachine != nullptr;
 		const StateReturnType st = m_machine->updateStateMachine();
@@ -942,6 +943,10 @@ UpdateSleepTime AIUpdateInterface::update()
 			moverSleep = (unsigned)UPDATE_SLEEP_FOREVER;
 		}
 		finalSleep = moverSleep;
+		if (m_completedWaypoint >= 0)
+		{
+			finalSleep = (unsigned)UPDATE_SLEEP_NONE; // RW 0x669916 .. 0x669929: a waypoint completed in this update: the next frame clears it
+		}
 		m_world->noteStop(kStopUpdate);
 	}
 	m_isInUpdate = false;
@@ -2376,6 +2381,11 @@ void AIUpdateInterface::crc(StateHasher &h) const
 	if (m_victimAutoAcquired) // lane APPROACHGIVEUP-1: RW AI + 0x3C7, hashed while set
 	{
 		h.addU32(0x3C7u);
+	}
+	if (m_completedWaypoint >= 0) // RW AI + 0x13C, hashed while set (one AI update at most)
+	{
+		h.addU32(0x13Cu);
+		h.addI32(m_completedWaypoint);
 	}
 	if (m_attitude != 0) // lane SCRIPT-3: hashed once a script changed it
 	{
