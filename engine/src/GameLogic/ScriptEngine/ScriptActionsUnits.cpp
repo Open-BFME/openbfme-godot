@@ -1686,6 +1686,47 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		}
 		return true;
 	}
+	if (name == "BUILD_BUILDING_ON_FOUNDATION")
+	{
+		// RW 0x7CAFA5 case 0x182 (jump table RW 0x7CF857, body RW 0x7CAFDC, this id's own) -> RW 0x7BDA12(template, foundation): the foundation by name
+		// (RW 0x75A3D8), its controlling player (RW 0x68B678) allowed to build structures (+ 0x359) and the script's own player (RW 0x6057EE); the template
+		// (RW 0x6D1305); Player::canBuild (RW 0x6AAA2E(template, 0): calcCostToBuild(player, no producer, -1) RW 0x73C25F at most the money + 0x94, signed);
+		// the foundation's FoundationAIUpdate interface (RW 0x68C3C3: a plot's, a castle's CastleBehavior answers too); then its slot 7 construct
+		// (RW 0x7BDAA3 -> RW 0x858701, vtable RW 0xC30DE8 + 0x1C) with the foundation's own position (Object + 0x38), the angle 0.0, the controlling player and
+		// instant 0 (the fifth argument, 0, is not read by RW 0x858701). Not the creation slot 4 (RW 0x859198): no site clearing and nobody is moved off; the
+		// price is construct's (paid when the structure and the foundation have a CastleMemberBehavior, RW 0x858AB3); its answer is not read; nothing named
+		Object *foundation = engine.getUnitNamed(param(a, 1).stringValue);
+		Player *owner = foundation ? foundation->getControllingPlayer() : nullptr;
+		if (!owner || !owner->canBuildBase() || owner != engine.currentPlayer())
+		{
+			return true;
+		}
+		const ThingTemplate *tt = logic.things().findTemplate(param(a, 0).stringValue);
+		if (!tt)
+		{
+			return true;
+		}
+		const std::int32_t cost = (std::int32_t)BuildAssistant::calcCostToBuild(*tt, owner, nullptr, -1);
+		if (cost > (std::int32_t)owner->getMoney()->countMoney())
+		{
+			return true;
+		}
+		FoundationAIUpdate *plot = nullptr;
+		for (const std::unique_ptr<BehaviorModule> &m : foundation->modules())
+		{
+			if (FoundationAIUpdate *f = m->getFoundationAIUpdate())
+			{
+				plot = f; // RW 0x68C3C3: the first module answering slot 0x98
+				break;
+			}
+		}
+		if (plot)
+		{
+			const Coord3D at = *foundation->getPosition();
+			plot->construct(*tt, at, 0.0f, *owner, false);
+		}
+		return true;
+	}
 	if (name == "SET_PLAYER_COMMAND_POINTS_AVAILABLE_TO_COUNTER")
 	{
 		// RW 0x7CAFA5 case 0x198 -> RW 0x7C37C9(player, counter): the mask (RW 0x758F7C(name, 0); 0: nothing), its player (RW 0x6A85B6: only a mask of
