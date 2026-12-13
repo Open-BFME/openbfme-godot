@@ -489,7 +489,8 @@ TEST_CASE("script2 coverage: the share of the retail script uses (skirmish, camp
 	// UNIT_THREAT_LEVEL / TEAM_THREAT_LEVEL (84 + 108) -> 912 action uses (3.1 %), 96 condition uses (0.7 %)
 	// NAMED_STOP (13 uses, RW 0x7C9C6D) -> 784 action uses (2.7 %)
 	// SOUND_DISABLE_TYPE (17 uses) -> 767 action uses (2.6 %)
-	CHECK(a.uncovered <= 767); // tolerance: the pins only shrink as cases are ported
+	// UNIT_SET_MODELCONDITION (12 uses, RW 0x7C17FD) brings the current census to 686 unported action uses.
+	CHECK(a.uncovered <= 686); // tolerance: the pins only shrink as cases are ported
 	CHECK(c.uncovered <= 96);  // tolerance: as above
 }
 

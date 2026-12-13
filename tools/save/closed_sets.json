@@ -191,6 +191,7 @@
  "GameLogic/Module/RebuildHoleModules.cpp::RebuildHoleExposeDie::xfer::m_holes#1": "open: a statistic counter (lane MODCOMPAT-MOD1)",
  "GameLogic/Module/RepairSpecialPower.cpp::RepairSpecialPower::xfer::m_repairs#1": "open: a statistic counter",
  "GameLogic/Module/SalvageCrateCollide.cpp::CrateCollide::xferCrateCollide::m_executions#1": "open: a statistic counter (lane MODCOMPAT-MOD1)",
+ "GameLogic/Module/ShipSlowDeathBehavior.cpp::ShipSlowDeathBehavior::xfer::legacyCalls#1": "open: discarded legacy UnportedUpdateModule call count (v1 compatibility)",
  "GameLogic/Module/SiegeModules.cpp::StopSpecialPower::xfer::m_stops#1": "open: a statistic counter",
  "GameLogic/Module/SlaveWatcherBehavior.cpp::SlaveWatcherBehavior::xfer::m_releases#1": "open: a statistic counter (lane MODCOMPAT-MOD1)",
  "GameLogic/Module/SlavedUpdate.cpp::SlavedUpdate::xfer::m_repairState#1": "open: retail's + 0x38 repair state, tested against 0 only",

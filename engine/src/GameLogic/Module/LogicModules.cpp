@@ -71,6 +71,7 @@
 #include "GameLogic/Module/FireWeaponCollide.h"
 #include "GameLogic/Module/CivilianSpawnCollide.h"
 #include "GameLogic/Module/CivilianSpawnUpdate.h"
+#include "GameLogic/Module/ShipSlowDeathBehavior.h"
 #include "GameLogic/Module/PickupStuffUpdate.h"
 #include "GameLogic/Module/ThreatFinderUpdate.h" // PORT 17 (issue #73)
 #include "GameLogic/Module/AutoPickUpUpdate.h"
@@ -175,4 +176,5 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	FireWeaponCollide::registerClass(modules); // lane FWCOLLIDE-1 (create RW 0x650D4C, onCollide RW 0x8BF96B)
 	CivilianSpawnCollide::registerClass(modules);
 	CivilianSpawnUpdate::registerClass(modules);
+	ShipSlowDeathBehavior::registerClass(modules);
 }
