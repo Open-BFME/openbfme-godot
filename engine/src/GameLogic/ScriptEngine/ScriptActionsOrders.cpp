@@ -50,6 +50,10 @@
 //     then + 0x110 = 1 and + 0x111 = the bool parameter (the per-team recruitable override the gate above reads).
 //   * SET_UNIT_REFERENCE (376) RW 0x7C2AAC(ref, unit, 0): the unit (RW 0x75A3D8); the side's reference map (RW 0x608397) and the named cache (RW 0x60A1D5).
 //     SET_UNIT_REFERENCE_TO_REFERENCE (378) is RW 0x7C2AAC(ref, source, 1) -> RW 0x608504 (ScriptActionsUnits.cpp, lane MODCOMPAT-AI).
+//   * SET_TEAM_REFERENCE (377) RW 0x7CAFA5 case 0x179 (RW 0x7CE7C4) -> RW 0x7C2B5F(ref, team, 0): the team (RW 0x759FDA(name, 0): found, never made),
+//     then ScriptEngine RW 0x608627(ref, team) without a test: the team references (+ 0x191C4) by (the current side, the name as given) take the team's
+//     id (+ 0x34); the team lookup RW 0x759FDA answers them (ScriptConditions::team). A team it does not find is read as null + 0x34 there (S-7770).
+//     SET_TEAM_REFERENCE_TO_REFERNECE (379, RW 0x7C2B5F(ref, source, 1) -> RW 0x608794) has no retail use and is not ported (S-1180 counts it).
 //   * TEAM_GARRISON_SPECIFIC_BUILDING (106) / _INSTANTLY (570) RW 0x7C7091 (BFME2 ScriptActions_garrison.cpp): the team, the named building with a contain
 //     (+ 0x258). Instantly: every raw member but a HORDE_MEMBER -> RW 0x7C5DCE: isValidContainerFor(member, 1, 0) (slot 0x98), addToContain (slot 0x9C),
 //     and a HORDE whose contain has a horde interface (slot 0x7C) -> RW 0x7C562E: each member of its list (slot 0x10C) leaves the horde for the garrison
@@ -752,6 +756,20 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 			engine.setReference(param(a, 0).stringValue, *o); // RW 0x7C2AF6 -> RW 0x608397 (lane MODCOMPAT-AI: the side's reference map)
 			engine.nameInCache(param(a, 0).stringValue, *o);  // RW 0x7C2B07 -> RW 0x60A1D5
 		}
+		return true;
+	}
+	if (name == "SET_TEAM_REFERENCE")
+	{
+		// RW 0x7C2B8A .. 0x7C2BAD: RW 0x759FDA(team, 0), then RW 0x608627(ref, team) whatever it answered
+		Team *t = ScriptConditions::team(engine, param(a, 1).stringValue);
+		if (!t)
+		{
+			// RW 0x6086A1: + 0x34 of the team pointer, here null: retail faults. The port leaves the references as they were
+			logic.noteStop("[S-7770] SET_TEAM_REFERENCE names no team (retail reads the missing team's id at RW 0x6086A4 and faults): the reference is "
+						   "left as it was");
+			return true;
+		}
+		engine.setTeamReference(param(a, 0).stringValue, *t);
 		return true;
 	}
 	if (name == "EXIT_SPECIFIC_BUILDING")

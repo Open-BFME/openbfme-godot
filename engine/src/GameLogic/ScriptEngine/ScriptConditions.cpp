@@ -652,7 +652,8 @@ Team *ScriptConditions::team(ScriptEngine &engine, const std::string &name, bool
 	//   * not a singleton (+ 0x18 bit 0 clear): the head; none: with `create` a new ACTIVE team (RW 0x7A6FCB), else none;
 	//   * a singleton: no head: none; a head that is not active (+ 0x5D): with `create` it is activated (+ 0x5E = + 0x5D = 1), else none.
 	// `create` is the caller's flag (RW 0x759FDA's second parameter: the conditions and most actions pass 0, the creation actions 1).
-	// INFERENCE (S-1185): the + 0x191C4 name cache and the "Referencing multiple team" report are not kept
+	// Between the contextual teams and the prototype the team references (+ 0x191C4, SET_TEAM_REFERENCE) answer (RW 0x75A0D0 .. 0x75A115, below).
+	// INFERENCE (S-1185): the "Referencing multiple team" report (RW 0x75A180 .. 0x75A1EC, a log line for a prototype with more than one team) is not kept
 	const std::pair<std::string, std::string> q = engine.qualify(name);
 	TeamFactory &teams = engine.logic().players().teams();
 	// RW 0x759FDA (lane CAMP-1H r2, Sol): after the qualification the contextual team wins when the owner and prototype name match it - the team of the
@@ -676,6 +677,17 @@ Team *ScriptConditions::team(ScriptEngine &engine, const std::string &name, bool
 		if (matches(ct))
 		{
 			return ct;
+		}
+	}
+	// RW 0x75A0D0 .. 0x75A115: the qualified key (RW 0x42C1CC) in the team references (+ 0x191C4, find RW 0x606EA0): an entry answers with the team of
+	// its id (TheTeamFactory RW 0x7A1EEE: none when no team has it), whatever `create` says; no prototype is asked then
+	const std::map<std::pair<std::string, std::string>, std::uint32_t> &refs = engine.teamReferences();
+	if (!refs.empty())
+	{
+		const auto ref = refs.find(q);
+		if (ref != refs.end())
+		{
+			return teams.findTeamByID(ref->second);
 		}
 	}
 	TeamPrototype *proto = teams.findTeamPrototype(q.first, q.second);

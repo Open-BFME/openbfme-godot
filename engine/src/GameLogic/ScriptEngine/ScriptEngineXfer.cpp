@@ -155,9 +155,11 @@ void ScriptEngine::xfer(Xfer &x)
 	// Lane BFME2CAMP1: version 6 adds the attack priority table, written only once a script edited it (every other snapshot is version 5's); 6's
 	// fields follow 5's
 	// Version 7 appends named regional reveals; version 8 (LOCAL-94) appends the 20 per-player object count maps (RW + 0x1A264);
-	// version 9 (LOCAL-94) appends logic-side last-played EVA event positions for Condition 187.
+	// version 9 (LOCAL-94) appends logic-side last-played EVA event positions for Condition 187; version 10 (SET_TEAM_REFERENCE) appends the team
+	// references (RW + 0x191C4), written only once one exists (S-7771: retail's own transfer of that map does not round-trip).
 	const bool hasObjectCounts = std::any_of(m_objectCounts.begin(), m_objectCounts.end(), [](const auto &m) { return !m.empty(); });
-	XferVersion v{ 2, (std::uint8_t)(loading || !m_lastEvaEventPositions.empty() ? 9 : hasObjectCounts ? 8 : !m_namedMapReveals.empty() ? 7 : m_attackPriorities.edited() ? 6 : 5) };
+	XferVersion v{ 2, (std::uint8_t)(loading || !m_teamReferences.empty() ? 10 : !m_lastEvaEventPositions.empty() ? 9 : hasObjectCounts ? 8 :
+		!m_namedMapReveals.empty() ? 7 : m_attackPriorities.edited() ? 6 : 5) };
 	x.xferVersion(v);
 	bool loaded = loading ? false : m_loaded;
 	x.xferBool(&loaded);
@@ -612,6 +614,47 @@ void ScriptEngine::xfer(Xfer &x)
 			}
 		}
 	}
+	// SET_TEAM_REFERENCE (version 10): the team references by (side, name), in key order: the team's id (one this game issued; RW 0x759FDA asks
+	// TheTeamFactory for it at each use, RW 0x7A1EEE). Retail's ScriptEngine::xfer (RW 0x60BAE6 .. 0x60BC31, version 3 and later) moves + 0x191C4 with
+	// the code of the map at + 0x191D0 (an AsciiString key and a byte: the side, then the low byte of the name's string pointer; a load inserts nodes
+	// of that other type, RW 0x607387), so a retail save does not carry the references back (INFERENCE: a type mix-up; BFME2's xfer has the same
+	// block at its + 0x190C4). The port keeps them whole (S-7771)
+	std::map<std::pair<std::string, std::string>, std::uint32_t> loadedTeamReferences;
+	auto &teamReferences = loading ? loadedTeamReferences : m_teamReferences;
+	if (v.current >= 10)
+	{
+		n = loading ? 0 : (std::uint32_t)teamReferences.size();
+		x.xferCount(&n, 1 + 1 + 4, sizeof(std::pair<const std::pair<std::string, std::string>, std::uint32_t>) + Xfer::kNodeBytes);
+		auto tit = teamReferences.begin();
+		for (std::uint32_t i = 0; i < n; ++i)
+		{
+			std::pair<std::string, std::string> key;
+			std::uint32_t teamId = 0;
+			if (!loading)
+			{
+				key = tit->first;
+				teamId = tit->second;
+				++tit;
+			}
+			x.xferAsciiString(&key.first);
+			x.xferAsciiString(&key.second);
+			x.xferUnsignedInt(&teamId);
+			if (!loading)
+			{
+				continue;
+			}
+			// obfme:TeamFactory loads before this block: its id counter is the saved game's
+			if (teamId == 0 || teamId >= m_logic.players().teams().nextTeamID())
+			{
+				throw XferException("script engine: the team reference '" + key.first + "/" + key.second + "' names the team " + std::to_string(teamId) +
+					", which this game never made");
+			}
+			if (!teamReferences.emplace(key, teamId).second)
+			{
+				throw XferException("script engine: the team reference '" + key.first + "/" + key.second + "' twice");
+			}
+		}
+	}
 	if (!loading)
 	{
 		return;
@@ -653,10 +696,11 @@ void ScriptEngine::xfer(Xfer &x)
 		std::vector<std::vector<SequentialScript>>, std::array<AcquiredScienceQueue, 20>, std::vector<AudioTimer>,
 		std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers>, std::map<std::pair<std::string, std::string>, ObjectID>,
 		std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers>, std::vector<NamedMapReveal>,
-		std::array<std::map<std::uint32_t, std::int32_t>, kSpecialPowerListPlayers>, std::map<std::uint32_t, Coord3D>>>(std::move(tree), std::move(loadedGeneric), std::move(loadedCounters),
+		std::array<std::map<std::uint32_t, std::int32_t>, kSpecialPowerListPlayers>, std::map<std::uint32_t, Coord3D>,
+		std::map<std::pair<std::string, std::string>, std::uint32_t>>>(std::move(tree), std::move(loadedGeneric), std::move(loadedCounters),
 		std::move(loadedFlags), std::move(loadedLists), std::move(loadedNamed), std::move(loadedSequential), loadedQueues, std::move(loadedTimers),
 		std::move(loadedTriggered), std::move(loadedReferences), std::move(loadedUpgrades), std::move(loadedReveals), std::move(loadedObjectCounts),
-		std::move(loadedEvaPositions));
+		std::move(loadedEvaPositions), std::move(loadedTeamReferences));
 	m_pendingTeams.clear();
 	for (const auto &chain : std::get<6>(*staged))
 	{
@@ -697,6 +741,7 @@ void ScriptEngine::xfer(Xfer &x)
 		m_completedUpgrades = std::move(std::get<11>(*staged));      // lane MODCOMPAT-AI
 		m_objectCounts = std::move(std::get<13>(*staged));           // LOCAL-94
 		m_lastEvaEventPositions = std::move(std::get<14>(*staged));  // LOCAL-94
+		m_teamReferences = std::move(std::get<15>(*staged));        // SET_TEAM_REFERENCE
 		if (priorities) // lane BFME2CAMP1: the table checked above (every name a template of this game)
 		{
 			m_attackPriorities.restore(*loadedPriorities, nullptr);
