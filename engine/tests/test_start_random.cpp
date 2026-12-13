@@ -397,6 +397,42 @@ TEST_CASE("skirmish sides: the map's own players go, the civilian and creeps sid
 	CHECK(players.findPlayerWithName("Player_3")->getPlayerDisplayName() == "p0");
 }
 
+TEST_CASE("skirmish sides: the AI slots may build units, the map's PlyrCivilian and PlyrCreeps may not (Player::setPlayerType RW 0x6AA450: a computer side "
+		  "without playerIsSkirmish gets a plain AIPlayer, + 0x358 = 0 at RW 0x8F7FB5; an AI slot an AISkirmishPlayer, + 0x358 = 1 at RW 0x8F3E5C)")
+{
+	Store st;
+	SkirmishGameInfo g = makeInfo({ { 0, false, 3, 4, 2, 0 }, { 1, false, 5, 1, 0, 1 }, { 2, false, 6, 2, 5, 0 } });
+	g.slots[1].state = SLOT_BRUTAL_AI;
+	g.slots[2].state = SLOT_EASY_AI;
+	SkirmishSides::Built built;
+	std::string error;
+	REQUIRE_MESSAGE(SkirmishSides::build(mapSides(), g, 0, colours(), st.store, built, &error), error);
+	TeamFactory teamFactory;
+	PlayerList players(st.keys, st.store, teamFactory);
+	players.newGame(built.sides, 1500);
+	const Player *human = players.findPlayerWithName("Player_3"), *ai1 = players.findPlayerWithName("Player_1"), *ai2 = players.findPlayerWithName("Player_6");
+	const Player *civilian = players.findPlayerWithName("PlyrCivilian"), *creeps = players.findPlayerWithName("PlyrCreeps");
+	REQUIRE(human);
+	REQUIRE(ai1);
+	REQUIRE(ai2);
+	REQUIRE(civilian);
+	REQUIRE(creeps);
+	CHECK(human->getPlayerType() == PLAYER_HUMAN);
+	CHECK(human->canBuildUnits());
+	CHECK(ai1->isSkirmishAI());
+	CHECK(ai1->canBuildUnits());
+	CHECK(ai2->isSkirmishAI());
+	CHECK(ai2->canBuildUnits());
+	CHECK(civilian->getPlayerType() == PLAYER_COMPUTER);
+	CHECK_FALSE(civilian->isSkirmishAI());
+	CHECK_FALSE(civilian->canBuildUnits());
+	CHECK(civilian->canBuildBase());
+	CHECK(creeps->getPlayerType() == PLAYER_COMPUTER);
+	CHECK_FALSE(creeps->canBuildUnits());
+	CHECK(creeps->canBuildBase());
+	CHECK(players.getNeutralPlayer()->canBuildUnits()); // made by PlayerList::init (RW 0x6A8916), never typed: no AI
+}
+
 TEST_CASE("skirmish sides: a slot with an unresolved faction or colour, two slots on one start position and a missing observer template are errors")
 {
 	Store st;

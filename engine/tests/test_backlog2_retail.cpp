@@ -767,7 +767,9 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// pin: merge queue q75 (measured once on the merged tree and at each merge point; goals and positions unchanged): 0xE92F4F72 -> 0xF93A5927 at #396's
 	// merge point (GameLogicSettings::crc adds each side's AIData SideInfo gatherer counts, which retail 2.01's aidata.ini sets; #397, #398, #402, #401 and
 	// #409 keep it)
-	CHECK(a.hashes.back() == 0xF93A5927U);   // q19: BACKLOG-8 hashes the formation and march rows of AIData / GameData in GameLogicSettings::crc (unconditionally) and moves the march;
+	// pin: Player::setPlayerType (RW 0x6AA450; goals and positions unchanged, measured on the lane's tree): 0xF93A5927 -> 0x96A0B76D: a computer
+	// side without a skirmish AI gets a plain AIPlayer, whose ctor clears Player + 0x358 (RW 0x8F7FB5); the hashed flag is all that moves (checked with it unhashed)
+	CHECK(a.hashes.back() == 0x96A0B76DU);   // q19: BACKLOG-8 hashes the formation and march rows of AIData / GameData in GameLogicSettings::crc (unconditionally) and moves the march;
 	                                         // re-measured on the merged tree (a CI host); was 0x78A9CB12 (q18: DEVPORT-3C castle keep gate / Horde removal record, before 0x2BD4804B); goals and positions unchanged
 	// every unit left the spot it stood on
 	CHECK(a.positions[0] != a.goals[0]);
