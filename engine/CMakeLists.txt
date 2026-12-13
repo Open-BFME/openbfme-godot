@@ -101,6 +101,19 @@ option(OPENBFME_BUILD_FUZZERS "Build the asset-free save and replay libFuzzer ha
 option(OPENBFME_BUILD_TESTS "Build the C++ unit tests (five MP3 cases require verified fixtures when run)" ON)
 if(OPENBFME_BUILD_GODOT)
 add_subdirectory(thirdparty/godot-cpp EXCLUDE_FROM_ALL)
+# The MSVC CI job opts in through build.bat's environment. Only the generated
+# class wrappers share translation units. Keep the hand-written library,
+# variant implementations, extension, engine and tests compiled separately.
+option(OPENBFME_GODOTCPP_UNITY "Batch generated godot-cpp class bindings" "$ENV{OPENBFME_GODOTCPP_UNITY}")
+if(OPENBFME_GODOTCPP_UNITY)
+    if(CMAKE_VERSION VERSION_LESS 3.18)
+        message(FATAL_ERROR "OPENBFME_GODOTCPP_UNITY needs CMake 3.18 or newer for TARGET_DIRECTORY")
+    endif()
+    get_target_property(_godotcpp_separate godot-cpp SOURCES)
+    list(FILTER _godotcpp_separate EXCLUDE REGEX "/gen/src/classes/[^/]+[.]cpp$")
+    set_source_files_properties(${_godotcpp_separate} TARGET_DIRECTORY godot-cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+    set_target_properties(godot-cpp PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 12)
+endif()
 if(MSVC)
     # godot-cpp exports -D_HAS_EXCEPTIONS=0 (GODOTCPP_DISABLE_EXCEPTIONS) to everything that links it. The extension's own sources would then see a different
     # std::exception than openbfme_core does, so INIException (an std::exception with a std::string) has two layouts in one DLL and the linker picks one

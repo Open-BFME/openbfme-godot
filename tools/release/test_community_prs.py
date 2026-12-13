@@ -665,6 +665,38 @@ def test_the_ci_check_needs_every_other_job():
     assert len(set(names)) == len(names) and names.count("CI") == 1
 
 
+def test_ci_gate_still_runs_both_workflow_linters():
+    import yaml
+    steps = yaml.safe_load(PR_YML)["jobs"]["gate"]["steps"]
+    commands = [s.get("run") for s in steps if "if" not in s and not s.get("continue-on-error")]
+    assert "actionlint -color" in commands
+    assert "zizmor --offline --persona=regular .github/workflows" in commands
+
+
+def test_ci_audio_cache_checks_every_restore_and_only_pushes_save():
+    import yaml
+    steps = yaml.safe_load(PR_YML)["jobs"]["fixtures"]["steps"]
+    inputs = {"tools/audio/gen_mp3_fixtures.py", "engine/tests/data/audio/mp3_fixtures.tsv", "engine/tests/data/audio/mp3_golden.tsv"}
+    checkout = steps[0]["with"]
+    assert checkout["sparse-checkout-cone-mode"] is False
+    assert set(checkout["sparse-checkout"].splitlines()) == {"/.gitignore", *("/" + f for f in inputs)}
+    restore, save = [s for s in steps if s.get("uses", "").startswith("actions/cache/")]
+    assert restore["with"] == save["with"]
+    assert restore["with"]["path"] == "workspace/audio_fixtures"
+    assert set(re.findall(r"'([^']+)'", restore["with"]["key"])) == inputs
+    miss = f"steps.{restore['id']}.outputs.cache-hit != 'true'"
+    assert save["if"] == "github.event_name == 'push' && " + miss
+    generate = "python3 tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures"
+    install = next(s for s in steps if "lame mpg123" in s.get("run", ""))
+    make = next(s for s in steps if s.get("run") == generate)
+    check = next(s for s in steps if s.get("run") == generate + " --check-only")
+    upload = next(s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@"))
+    assert install["if"] == make["if"] == miss
+    assert "if" not in check and not check.get("continue-on-error")
+    assert steps.index(restore) < steps.index(install) < steps.index(make) < steps.index(check) < steps.index(save) < steps.index(upload)
+    assert upload["with"]["name"] == "mp3-reference-fixtures"
+
+
 def test_ci_builds_have_verified_audio_before_configure_and_test():
     import yaml
     jobs = yaml.safe_load(PR_YML)["jobs"]
@@ -681,8 +713,13 @@ def test_ci_builds_have_verified_audio_before_configure_and_test():
         job = jobs[name]
         downloads = [step["with"]["name"] for step in job["steps"] if step.get("uses", "").startswith("actions/download-artifact@")]
         if name == "windows-tests":
-            assert set(job["needs"]) == {"fixtures", "windows"}
-            assert set(downloads) == {"mp3-reference-fixtures", "windows-binaries"}
+            assert job["needs"] == "windows" and downloads == ["windows-binaries"]
+            upload = next(s for s in jobs["windows"]["steps"] if s.get("uses", "").startswith("actions/upload-artifact@"))
+            assert upload["with"]["name"] == "windows-binaries"
+            assert "workspace/audio_fixtures/*.mp3.bin" in upload["with"]["path"].splitlines()
+            commands = [s.get("run") for s in job["steps"]]
+            check = generate.replace("python3 ", "python ") + " --check-only"
+            assert commands.index(check) < commands.index("build/windows/build/openbfme_tests.exe")
         else:
             assert job["needs"] == "fixtures" and downloads == ["mp3-reference-fixtures"]
 
@@ -703,7 +740,7 @@ def test_the_ci_script_fails_on_every_non_success(tmp_path):
     body = script.split("<<'EOF'\n", 1)[1].rsplit("EOF", 1)[0]
     f = tmp_path / "ci.py"
     f.write_text(body)
-    names = ("lint", "gate", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos")
+    names = ("gate", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos")
 
     def ci(results):
         env = {**os.environ, "RESULTS": json.dumps({k: {"result": v, "outputs": {}} for k, v in results.items()})}
@@ -896,3 +933,22 @@ def test_workflow_compiler_cache_refresh(tmp_path, stats, save):
     command = 'ccache() { test -n "$STATS" && echo "$STATS"; }; source "$1"'
     subprocess.run(["bash", "-c", command, "test", HERE / "ccache_save.sh"], check=True, env=env)
     assert output.read_text().splitlines() == ["save=" + str(save).lower()]
+
+
+def test_required_python_groups_cover_the_whole_suite_once():
+    import pr_pytest
+    import yaml
+
+    jobs = yaml.safe_load(PR_YML)["jobs"]
+    groups = []
+    for name in ("gate", "linux"):
+        assert name in jobs["ci"]["needs"]
+        commands = [s["run"] for s in jobs[name]["steps"] if "tools/release/pr_pytest.py" in s.get("run", "")]
+        assert len(commands) == 1 and commands[0].split()[2] == f"--group={name}"
+        files = pr_pytest.group_files(name)
+        assert files
+        groups.extend(files)
+    assert sorted(groups) == sorted(pr_pytest.SUBSET)
+    assert set(pr_pytest.group_files("linux")) == pr_pytest.LINUX_FILES
+    with pytest.raises(ValueError):
+        pr_pytest.group_files("typo")
