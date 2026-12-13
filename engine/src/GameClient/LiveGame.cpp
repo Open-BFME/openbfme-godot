@@ -181,6 +181,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 	{
 		return false;
 	}
+	settings.noFlyZones = m_world.takeNoFlyZones(); // PORT-318: this map's AerialPathfindNoFlyZone pairs (pointers into m_map's trigger list)
 	if (options.start)
 	{
 		MapCacheEntry actual;

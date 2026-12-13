@@ -67,6 +67,35 @@ TEST_CASE("a child chunk larger than its parent is an error, not a silent over-r
 	CHECK(cload.Had_Error());
 }
 
+TEST_CASE("a last chunk that runs past the end of the file opens as ZH's file reads do: its whole sub-chunks load, the walk ends without an error")
+{
+	// Retail/mod truncated W3D: the parent chunk declares 44 bytes more than the file holds, while its sub-chunks are intact
+	ChunkWriter inner;
+	inner.u32(0x11);
+	inner.u32(4);
+	inner.u32(7);
+	ChunkWriter file;
+	file.wrapper(0x10, inner);
+	file.bytes[4] = (std::uint8_t)(file.bytes[4] + 44); // the parent claims 44 bytes the file does not have
+	{
+		ChunkLoadClass strict(file.bytes.data(), file.bytes.size()); // strict reads reject it
+		CHECK_FALSE(strict.Open_Chunk());
+		CHECK(strict.Had_Error());
+	}
+	ChunkLoadClass cload(file.bytes.data(), file.bytes.size(), true);
+	REQUIRE(cload.Open_Chunk());
+	REQUIRE(cload.Open_Chunk());
+	std::uint32_t v = 0;
+	CHECK(cload.Read(&v, 4) == 4);
+	CHECK(v == 7);
+	cload.Close_Chunk();
+	CHECK_FALSE(cload.Open_Chunk()); // the end of the file: no next sub-chunk
+	cload.Close_Chunk();
+	CHECK_FALSE(cload.Open_Chunk());
+	CHECK_FALSE(cload.Had_Error());
+	CHECK(cload.Was_Truncated());
+}
+
 TEST_CASE("mesh, hierarchy and HLod load from a synthetic W3D; skin bind pose follows the pivots")
 {
 	// Hierarchy: root + one bone translated by (0,0,10) and rotated 90 degrees about Z.
@@ -190,4 +219,35 @@ TEST_CASE("a mesh whose chunks disagree with its header is rejected")
 	std::string error;
 	CHECK_FALSE(Load_W3D_File(file.bytes.data(), file.bytes.size(), contents, &error));
 	CHECK(error.find("header says 4 vertices") != std::string::npos);
+}
+
+TEST_CASE("a truncated W3D chunk clamps Cur_Chunk_Length to the buffer so an oversized HLod LodCount cannot allocate gigabytes")
+{
+	// 56-byte file: 8-byte HLOD chunk header claiming 0x7fffffff bytes + 8-byte HLOD_HEADER chunk header + 40-byte W3dHLodHeaderStruct
+	W3dHLodHeaderStruct lh = {};
+	lh.Version = W3D_MAKE_VERSION(1, 0);
+	lh.LodCount = 0x0fffffffu;
+	setName(lh.Name, sizeof(lh.Name), "EVIL_HLOD");
+	setName(lh.HierarchyName, sizeof(lh.HierarchyName), "EVIL_SKL");
+	ChunkWriter hlodBody;
+	hlodBody.chunk(W3D_CHUNK_HLOD_HEADER, ChunkWriter::of(lh));
+
+	ChunkWriter file;
+	file.u32(W3D_CHUNK_HLOD);
+	file.u32(0x80000000u | 0x7fffffffu); // contains sub-chunks, absurd declared length
+	file.bytes.insert(file.bytes.end(), hlodBody.bytes.begin(), hlodBody.bytes.end());
+	REQUIRE(file.bytes.size() == 8u + 8u + sizeof(W3dHLodHeaderStruct));
+
+	// ChunkLoadClass clamps Cur_Chunk_Length() to the actual remaining buffer bytes
+	ChunkLoadClass cload(file.bytes.data(), file.bytes.size(), true);
+	REQUIRE(cload.Open_Chunk());
+	CHECK(cload.Was_Truncated());
+	CHECK(cload.Cur_Chunk_Length() == file.bytes.size() - 8u);
+
+	// Load_W3D_File rejects LodCount cleanly instead of attempting a multi-gigabyte resize
+	W3DFileContents contents;
+	std::string error;
+	CHECK_FALSE(Load_W3D_File(file.bytes.data(), file.bytes.size(), contents, &error));
+	CHECK(error.find("LodCount") != std::string::npos);
+	CHECK(error.find("exceeds the HLod chunk") != std::string::npos);
 }
