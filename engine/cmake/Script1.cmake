@@ -37,5 +37,6 @@ set(OPENBFME_SCRIPT1_TESTS
     tests/test_local_57.cpp
     tests/test_script3_mission.cpp
     tests/test_script4.cpp
+    tests/test_map_switch_border.cpp
     tests/test_teamevents1.cpp
 )
