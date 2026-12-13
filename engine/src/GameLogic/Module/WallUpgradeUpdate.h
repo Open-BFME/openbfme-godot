@@ -51,6 +51,7 @@ public:
 	WallUpgradeUpdate(Thing *thing, const WallUpgradeUpdateModuleData *data);
 
 	UpdateSleepTime update() override;
+	void crc(StateHasher &hasher) const override;
 
 	DamageModuleInterface *getDamage() override { return this; }
 	void onDamage(const DamageInfo &) override {}

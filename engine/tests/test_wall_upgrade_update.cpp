@@ -15,6 +15,7 @@
 
 #include "Common/GameEdition.h"
 #include "Common/Upgrade.h"
+#include "Common/StateHash.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
 #include "GameLogic/Construction.h"
@@ -72,13 +73,22 @@ TEST_CASE("WallUpgradeUpdate: possesses nearby wall, waits 40 frames on BODY_RUB
 		const int kActively = Construction::modelConditionIndex("ACTIVELY_BEING_CONSTRUCTED");
 		REQUIRE(kActively == 0x45);
 		wall->setModelConditionState(kActively, true);
-		wu->onBodyDamageStateChange(nullptr, BODY_PRISTINE, BODY_RUBBLE);
+		tower->kill(DAMAGE_UNRESISTABLE, 0);
+		REQUIRE(tower->isEffectivelyDead());
+		const int rubble = Construction::modelConditionIndex("RUBBLE");
+		REQUIRE(tower->testModelCondition(rubble));
 		CHECK(wu->countdown() == 40);
 
 		// Xfer round-trip while countdown is armed.
 		{
 			XferSave save;
 			wu->xfer(save);
+			StateHasher armed, changed;
+			wu->crc(armed);
+			wu->update();
+			REQUIRE(wu->countdown() == 39);
+			wu->crc(changed);
+			CHECK(armed.value() != changed.value());
 			XferLoad load(save.data());
 			wu->xfer(load);
 			CHECK(wu->attachedObjectID() == wall->getID());
@@ -101,6 +111,11 @@ TEST_CASE("WallUpgradeUpdate: possesses nearby wall, waits 40 frames on BODY_RUB
 		CHECK_FALSE(tower->hasUpgrade(u));
 		CHECK(tower->getBodyModule()->getDamageState() == BODY_PRISTINE);
 		CHECK(tower->getBodyModule()->getHealth() == 500.0f);
+		CHECK_FALSE(tower->isEffectivelyDead());
+		CHECK_FALSE(tower->testModelCondition(rubble));
+		tower->kill(DAMAGE_UNRESISTABLE, 0);
+		CHECK(tower->getBodyModule()->getHealth() == 0.0f);
+		CHECK(wu->countdown() == 40);
 	}
 }
 

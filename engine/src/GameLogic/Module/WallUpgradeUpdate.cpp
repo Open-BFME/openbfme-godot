@@ -5,6 +5,7 @@
 #include "GameLogic/ObjectTemplateInfo.h"
 
 #include "Common/INI.h"
+#include "Common/StateHash.h"
 #include "Common/Thing/ModuleFactory.h"
 #include "Common/Xfer.h"
 #include "GameLogic/Construction.h"
@@ -146,6 +147,11 @@ UpdateSleepTime WallUpgradeUpdate::update()
 				if (auto *body = obj->getBodyModule())
 				{
 					body->resetDamageState(0); // RW 0x8C1BF9 / BFME2 slot 9
+					// Undo the separate death flag set by Object::friend_onDie (RW 0x698F06).
+					if (body->getHealth() > 0.0f)
+					{
+						obj->friend_setEffectivelyDead(false);
+					}
 				}
 				obj->setModelConditionState(62, false); // bit 62: POST_COLLAPSE
 				obj->setStatus(0x13, false);
@@ -200,4 +206,13 @@ void WallUpgradeUpdate::registerClass(ModuleFactory &modules)
 			}
 			return std::make_unique<WallUpgradeUpdate>(thing, typed);
 		});
+}
+
+void WallUpgradeUpdate::crc(StateHasher &hasher) const
+{
+	UpdateModule::crc(hasher);
+	hasher.addU32(m_attachedObjectID);
+	hasher.addI32(m_countdown);
+	hasher.addBool(m_firstScan);
+	hasher.addBool(m_postCountdown);
 }

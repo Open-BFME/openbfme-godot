@@ -156,8 +156,11 @@ void ScriptEngine::xfer(Xfer &x)
 	// fields follow 5's
 	// Version 7 appends named regional reveals; version 8 (LOCAL-94) appends the 20 per-player object count maps (RW + 0x1A264);
 	// version 9 (LOCAL-94) appends logic-side last-played EVA event positions for Condition 187.
+	// Version 10 (review of PR #553) appends NAMED_SET_TOPPLE_DIRECTION's points (RW + 0x1A598), written only once the list has an entry (every other
+	// snapshot keeps its earlier version and bytes); an older snapshot's engine kept no such list (the action was unported), so it loads with none.
 	const bool hasObjectCounts = std::any_of(m_objectCounts.begin(), m_objectCounts.end(), [](const auto &m) { return !m.empty(); });
-	XferVersion v{ 2, (std::uint8_t)(loading || !m_lastEvaEventPositions.empty() ? 9 : hasObjectCounts ? 8 : !m_namedMapReveals.empty() ? 7 : m_attackPriorities.edited() ? 6 : 5) };
+	XferVersion v{ 2, (std::uint8_t)(loading || !m_toppleDirections.empty() ? 10 : !m_lastEvaEventPositions.empty() ? 9 : hasObjectCounts ? 8 :
+		!m_namedMapReveals.empty() ? 7 : m_attackPriorities.edited() ? 6 : 5) };
 	x.xferVersion(v);
 	bool loaded = loading ? false : m_loaded;
 	x.xferBool(&loaded);
@@ -612,6 +615,27 @@ void ScriptEngine::xfer(Xfer &x)
 			}
 		}
 	}
+	// version 10: NAMED_SET_TOPPLE_DIRECTION's points (RW + 0x1A598) in list order: the name's CRC, the point. OpenBFME's own field: RotWK's
+	// ScriptEngine::xfer (RW 0x60A45B .. 0x60BC4B) never reads + 0x1A598 (it does transfer the sibling { CRC, point } list at + 0x1A58C, RW 0x606425),
+	// so a retail save loses a direction set before the structure falls. The pending point lives only here until the fall: the object keeps nothing
+	// (StructureToppleUpdate / ToppleUpdate take it when they begin, and their own snapshots keep the direction from then on), so this block carries it
+	// (SAVES.md section 6: state a later frame reads is saved)
+	std::vector<ToppleDirection> loadedToppleDirections;
+	auto &toppleDirections = loading ? loadedToppleDirections : m_toppleDirections;
+	if (v.current >= 10)
+	{
+		x.xferVectorSize(toppleDirections, 4 + 12);
+		std::set<std::uint32_t> names;
+		for (ToppleDirection &e : toppleDirections)
+		{
+			x.xferUnsignedInt(&e.nameCrc);
+			SnapshotXfer::coord3D(x, e.point);
+			if (loading && !names.insert(e.nameCrc).second)
+			{
+				throw XferException("script engine: the topple direction of name CRC " + std::to_string(e.nameCrc) + " twice"); // RW 0x759C9C replaces
+			}
+		}
+	}
 	if (!loading)
 	{
 		return;
@@ -653,10 +677,10 @@ void ScriptEngine::xfer(Xfer &x)
 		std::vector<std::vector<SequentialScript>>, std::array<AcquiredScienceQueue, 20>, std::vector<AudioTimer>,
 		std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers>, std::map<std::pair<std::string, std::string>, ObjectID>,
 		std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers>, std::vector<NamedMapReveal>,
-		std::array<std::map<std::uint32_t, std::int32_t>, kSpecialPowerListPlayers>, std::map<std::uint32_t, Coord3D>>>(std::move(tree), std::move(loadedGeneric), std::move(loadedCounters),
-		std::move(loadedFlags), std::move(loadedLists), std::move(loadedNamed), std::move(loadedSequential), loadedQueues, std::move(loadedTimers),
-		std::move(loadedTriggered), std::move(loadedReferences), std::move(loadedUpgrades), std::move(loadedReveals), std::move(loadedObjectCounts),
-		std::move(loadedEvaPositions));
+		std::array<std::map<std::uint32_t, std::int32_t>, kSpecialPowerListPlayers>, std::map<std::uint32_t, Coord3D>, std::vector<ToppleDirection>>>(std::move(tree),
+		std::move(loadedGeneric), std::move(loadedCounters), std::move(loadedFlags), std::move(loadedLists), std::move(loadedNamed), std::move(loadedSequential),
+		loadedQueues, std::move(loadedTimers), std::move(loadedTriggered), std::move(loadedReferences), std::move(loadedUpgrades), std::move(loadedReveals),
+		std::move(loadedObjectCounts), std::move(loadedEvaPositions), std::move(loadedToppleDirections));
 	m_pendingTeams.clear();
 	for (const auto &chain : std::get<6>(*staged))
 	{
@@ -697,6 +721,7 @@ void ScriptEngine::xfer(Xfer &x)
 		m_completedUpgrades = std::move(std::get<11>(*staged));      // lane MODCOMPAT-AI
 		m_objectCounts = std::move(std::get<13>(*staged));           // LOCAL-94
 		m_lastEvaEventPositions = std::move(std::get<14>(*staged));  // LOCAL-94
+		m_toppleDirections = std::move(std::get<15>(*staged));       // version 10: the snapshot's list replaces the session's (empty before version 10)
 		if (priorities) // lane BFME2CAMP1: the table checked above (every name a template of this game)
 		{
 			m_attackPriorities.restore(*loadedPriorities, nullptr);
