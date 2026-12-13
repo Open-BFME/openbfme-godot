@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -380,7 +382,7 @@ def test_a_batch_whose_github_links_one_author_credits_each_line_to_its_own_pull
                                         "- Thanks to @NotNBR (#169): Clicking and hovering over units on the HUD is faster in large battles."]
     # the same merge, as it is in the history (no endings), placed by nightly_credits.json
     merge(monkeypatch, sha, subject, PLAIN, cherries=(141, 144, 165, 169))
-    ctx2 = nn.build_context(None, "a", "b", gh, {sha: [[141], [144], [165], [169]]})
+    ctx2 = nn.build_context(None, "a", "b", gh, nn.load_credits(HERE / "nightly_credits.json"))
     assert rendered(ctx2) == text
     with pytest.raises(SystemExit, match="lists 3 lines"):
         nn.build_context(None, "a", "b", gh, {sha: [[141], [144], [165, 169]]})
@@ -470,13 +472,129 @@ def test_note_refs_and_the_stable_notes_drop_the_ending():
     assert nn.ar.parse_note("Fixed [AI]: Squads take orders. (#156)") == ("fixed", "AI", "Squads take orders.")
 
 
+# Public sync 2ef821567be0fc796648221b621f6a85433c0112 shipped these assignments
+# (nightly_credits.json blob f6a6025024e8ef4b222b72e9718cd3560cc999ba).
+# The original merge messages are outside the public history.
+PUBLISHED_LINES = {
+    "27b8f5bafd9b81fddd53a4eae007ba8b03cc2c92": [[141], [144], [165], [169]],
+    "207e9b632d2c5985700be9e21d220f3be9d830a3": [[137], [137], [137], [140], [], [], [156], [159]],
+    "cf38c5d40de8423efd24472fbbfb3ddbb6e57933": [[164], [], [], [], [], [], [133], [166]],
+    "c57fbb1ccad4f09c9b695c0996c2c1f8ae47462e": [[171], [], [], [160], [161], []],
+    "83c1a0476f5a51a433f3e73ce53aa0aa6fd9ad78": [[], [], [], [178, 179], [132]],
+}
+PUBLISHED_EXCLUSIONS = {"26c08791b5a3fd07e869efbdf710dbc979e21fc1": [229]}
+
+
+def release_note_count(sha):
+    # Only Git's explicit "missing" response means unavailable. A bad repository,
+    # unreadable object, wrong type or failed log is still a test failure.
+    git = ["git", "--no-replace-objects", "-C", str(HERE)]
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
+    probe = subprocess.run([*git, "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                           input=f"{sha}\n".encode("ascii"), capture_output=True, check=True, env=env)
+    assert not probe.stderr, probe.stderr
+    response = probe.stdout.decode("ascii").splitlines()
+    if response == [f"{sha} missing"]:
+        return None
+    assert response == [f"{sha} commit"], f"{sha} is not a commit"
+    result = subprocess.check_output([*git, "log", "-1", "--format=%H%x00%b", sha], encoding="utf-8", env=env)
+    oid, body = result.split("\0", 1)
+    assert oid == sha
+    return len(ar.release_note_texts(body))
+
+
+def check_public_credits(path):
+    def distinct(pairs):
+        obj = dict(pairs)
+        assert len(obj) == len(pairs), "duplicate key in nightly_credits.json"
+        return obj
+
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=distinct)
+    merges = nn.load_credits(path)
+    excluded = nn.load_not_carried(path)
+    assert {k for k in data if not k.startswith("_")} == {"merges", "not_carried"}
+    for sha, lines in PUBLISHED_LINES.items():
+        assert merges.get(sha) == lines, f"changed or missing published credits for {sha}"
+    for sha, numbers in PUBLISHED_EXCLUSIONS.items():
+        assert data["not_carried"].get(sha) == numbers, f"changed or missing published exclusion for {sha}"
+        assert excluded[sha] == set(numbers)
+    for sha in merges.keys() - PUBLISHED_LINES.keys():
+        assert release_note_count(sha) == len(merges[sha]), f"missing commit or wrong Release-note count for {sha}"
+    for sha in excluded.keys() - PUBLISHED_EXCLUSIONS.keys():
+        assert release_note_count(sha) is not None, f"missing commit for exclusion {sha}"
+    return merges
+
+
+def test_nightly_credits_preserve_published_assignments_and_check_new_commits():
+    check_public_credits(HERE / "nightly_credits.json")
+
+
+def check_original_counts(merges, count):
+    missing = []
+    for sha in PUBLISHED_LINES:
+        actual = count(sha)
+        if actual is None:
+            missing.append(sha)
+        else:
+            assert actual == len(merges[sha]), f"wrong Release-note count for {sha}"
+    return missing
+
+
 def test_the_credits_file_names_real_merges_line_by_line():
-    merges = nn.load_credits(nn.HERE / "nightly_credits.json")
-    assert merges
-    for sha, lines in merges.items():
-        r = nn.subprocess.run(["git", "-C", str(nn.HERE), "log", "-1", "--format=%b", sha], capture_output=True, text=True)
-        assert not r.returncode, f"{sha[:10]} is not a commit of this repository"
-        assert len(nn.ar.release_note_texts(r.stdout)) == len(lines), sha[:10]
+    merges = check_public_credits(HERE / "nightly_credits.json")
+    missing = check_original_counts(merges, release_note_count)
+    if missing:
+        pytest.skip("unverified original Release-note counts for unavailable archive commits " +
+                    ", ".join(sha[:10] for sha in missing))
+
+
+def test_missing_history_does_not_hide_an_available_original():
+    # Exercise the partial-history case with the MERGEQ-32 note fixture.
+    sha = "207e9b632d2c5985700be9e21d220f3be9d830a3"
+    counts = {sha: len(MQ32)}
+    assert check_original_counts(PUBLISHED_LINES, counts.get) == [k for k in PUBLISHED_LINES if k != sha]
+    counts[sha] -= 1
+    with pytest.raises(AssertionError, match=sha):
+        check_original_counts(PUBLISHED_LINES, counts.get)
+
+
+@pytest.mark.parametrize("section, sha, value, error", [
+    ("merges", "27b8f5bafd9b81fddd53a4eae007ba8b03cc2c92", [[144], [141], [165], [169]], "changed or missing"),
+    ("merges", "c57fbb1ccad4f09c9b695c0996c2c1f8ae47462e", None, "changed or missing"),
+    ("not_carried", "26c08791b5a3fd07e869efbdf710dbc979e21fc1", [228], "changed or missing"),
+    ("not_carried", "26c08791b5a3fd07e869efbdf710dbc979e21fc1", None, "changed or missing"),
+    ("merges", SHA, [[123]], "missing commit"),
+    ("not_carried", SHA, [123], "missing commit"),
+])
+def test_invalid_credits_fail_even_without_originals(tmp_path, section, sha, value, error):
+    path = tmp_path / "nightly_credits.json"
+    data = json.loads((HERE / path.name).read_text(encoding="utf-8"))
+    if value is None:
+        del data[section][sha]
+    else:
+        data[section][sha] = value
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(AssertionError, match=error):
+        check_public_credits(path)
+
+
+def test_malformed_or_duplicate_credit_ids_are_rejected(tmp_path):
+    path = tmp_path / "nightly_credits.json"
+    text = json.dumps(json.loads((HERE / path.name).read_text(encoding="utf-8")))
+    sha = "27b8f5bafd9b81fddd53a4eae007ba8b03cc2c92"
+    path.write_text(text.replace(sha, sha[:-1]), encoding="utf-8")
+    with pytest.raises(SystemExit, match="full commit id"):
+        check_public_credits(path)
+    path.write_text(text.replace(f'"{sha}":', f'"{sha}": [], "{sha}":'), encoding="utf-8")
+    with pytest.raises(AssertionError, match="duplicate key"):
+        check_public_credits(path)
+
+
+def test_an_existing_noncommit_is_not_missing_history():
+    blob = subprocess.check_output(["git", "-C", str(HERE), "rev-parse", "HEAD:tools/release/nightly_credits.json"],
+                                   encoding="ascii").strip()
+    with pytest.raises(AssertionError, match="is not a commit"):
+        release_note_count(blob)
 
 
 def test_a_reverted_pull_request_the_merge_names_is_not_carried(monkeypatch):
