@@ -329,6 +329,48 @@ TEST_CASE("script2 team states (RW 0x7BF72E / 0x7EA28F, RW 0x7A6BD3 / 0x7A6A01),
 	CHECK(f.g.engine().counter("owned").value == 2);
 }
 
+TEST_CASE("script2 TEAM_OUTSIDE_AREA_ENTIRELY (RW 0x7EBA6C -> RW 0x7E7329): neither TEAM_INSIDE_AREA_ENTIRELY (RW 0x7E72C7) nor "
+		  "TEAM_INSIDE_AREA_PARTIALLY (RW 0x7E6A5A); both answer false for an unknown team or area or a team without units, so this one answers true")
+{
+	Fixture f;
+	Object &u = *f.u;
+	Object *v = f.g.lw.make("Unit", f.g.lw.teamOf("Alice"));
+	REQUIRE(v != nullptr);
+	auto outside = [&](const char *team, const char *area, int surfaces = 0) {
+		return evalCond(f.g, cond("TEAM_OUTSIDE_AREA_ENTIRELY", { sp(3, team), sp(9, area), ip(37, surfaces) }));
+	};
+	// the inside conditions read the trigger tracking (RW 0x69264D), whose exit test uses the previous cell: two moves, then a frame
+	auto place = [&](Object &o, float x, float y) {
+		moveTo(o, x + 1.0f, y + 1.0f);
+		moveTo(o, x, y);
+		f.g.frame();
+	};
+	place(u, 300.0f, 300.0f);
+	place(*v, 400.0f, 400.0f);
+	CHECK(outside("Alice/teamAlice", "Box"));       // both members outside the box
+	place(u, 50.0f, 50.0f);
+	CHECK_FALSE(outside("Alice/teamAlice", "Box")); // one inside, one outside: partially inside
+	place(*v, 20.0f, 20.0f);
+	CHECK_FALSE(outside("Alice/teamAlice", "Box")); // both inside: entirely
+	CHECK(outside("Alice/teamAlice", "Far"));
+	place(u, 1050.0f, 1050.0f);
+	CHECK_FALSE(outside("Alice/teamAlice", "Far"));
+	CHECK_FALSE(outside("Alice/teamAlice", "Box"));
+	place(*v, 300.0f, 300.0f);
+	place(u, 300.0f, 300.0f);
+	CHECK(outside("Alice/teamAlice", "Box"));
+	// the retail surprise: an unknown area or team, and a team with no unit, make both inner conditions false, so OUTSIDE answers true
+	CHECK(outside("Alice/teamAlice", "NoSuchArea"));
+	CHECK(outside("Alice/noSuchTeam", "Box"));
+	CHECK(outside("Bob/teamBob", "Box"));
+	// a surfaces bit (1 << surfaces) outside the counted mask (1, the ground, for an object without an AI): no member counts, so nothing is inside either
+	place(u, 50.0f, 50.0f);
+	place(*v, 20.0f, 20.0f);
+	CHECK_FALSE(outside("Alice/teamAlice", "Box", 0));
+	CHECK(outside("Alice/teamAlice", "Box", 1));
+	CHECK(f.g.engine().stats().unportedConditions.empty());
+}
+
 TEST_CASE("script2 sequential scripts (RW 0x609C3A / 0x60C441 / 0x606FDA): a team's actions one after another while it is idle, loops, the stop actions")
 {
 	Fixture f;

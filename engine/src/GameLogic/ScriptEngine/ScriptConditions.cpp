@@ -186,7 +186,9 @@ enum ConditionType
 	PLAYER_BUILT_UPGRADE = 69,
 	PLAYER_BUILT_UPGRADE_FROM_NAMED = 70,
 	CAN_BUILD_OBJECTTYPE_AT_BASE = 169,
-	PLAYER_HAS_NUM_UNITS_WITH_UPGRADE = 178
+	PLAYER_HAS_NUM_UNITS_WITH_UPGRADE = 178,
+	// one retail use each (engine/tests/data/script-census.json), each read from the RotWK body
+	TEAM_OUTSIDE_AREA_ENTIRELY = 18
 };
 
 int kindOfBit(const char *name)
@@ -2215,6 +2217,19 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 			}
 		}
 		return false;
+	}
+	case TEAM_OUTSIDE_AREA_ENTIRELY: // RW 0x7EBA6C -> RW 0x7E7329: neither TEAM_INSIDE_AREA_ENTIRELY (RW 0x7E72C7) nor TEAM_INSIDE_AREA_PARTIALLY (RW 0x7E6A5A)
+	{
+		// both asked with the same three parameters (team, area, surfaces), ENTIRELY first. Each answers false without the team or the area, so retail
+		// answers TRUE for an unknown team or area, and for a team without a counted member
+		ScriptCondition inner = c;
+		inner.resolved = TEAM_INSIDE_AREA_ENTIRELY;
+		if (evaluate(engine, inner))
+		{
+			return false;
+		}
+		inner.resolved = TEAM_INSIDE_AREA_PARTIALLY;
+		return !evaluate(engine, inner);
 	}
 	case REGION_CAMPS_SHOULD_UNPACK: // RW 0x7ED40B (jump table 0x7ED414 + (167 - 5) * 4): xor al, al in both RotWK 2.01 and BFME2 1.06
 		return false;
