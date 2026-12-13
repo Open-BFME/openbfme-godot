@@ -25,6 +25,7 @@
 #include "GameLogic/System/ShroudManager.h"
 #include "GameLogic/System/TerrainResourceManager.h"
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -274,13 +275,20 @@ TEST_CASE("MAP_SWITCH_BORDER with map evil withered heath's boundaries (tests/da
 	CHECK(hiY == 5500.0f);
 }
 
-TEST_CASE("MAP_SWITCH_BORDER save: obfme:GameLogic version 7 carries the active boundary (TerrainLogic::xfer RW 0x683FDF); a load switches to it "
+TEST_CASE("MAP_SWITCH_BORDER save: obfme:GameLogic version 8 carries the active boundary (TerrainLogic::xfer RW 0x683FDF); a load switches to it "
 		  "(RW 0x684000) before the grids load, an older snapshot means boundary 0, and a boundary this map lacks is refused")
 {
 	BorderGame a, b;
 	a.switchTo(2);
 	std::vector<std::uint8_t> saved, again;
 	a.logic().gameState().saveBlocks(kCore, saved);
+	// xferCore's last 8 bytes: version 7's slot (PR #549's control bar overrides, their count 0), then the boundary (the stream's block frame follows)
+	const std::vector<std::uint8_t> last = { 0, 0, 0, 0, 2, 0, 0, 0 };
+	const auto at = std::find_end(saved.begin(), saved.end(), last.begin(), last.end());
+	REQUIRE(at != saved.end());
+	std::vector<std::uint8_t> withOverrides = saved;
+	withOverrides[(size_t)(at - saved.begin())] = 1;
+	CHECK(loadError(b.logic(), kCore, withOverrides).find("control bar overrides in a stream this build does not keep them in") != std::string::npos);
 	b.logic().gameState().loadBlocks(kCore, saved);
 	CHECK(b.logic().activeBoundary() == 2);
 	CHECK(b.shroud.cellCountX() == 38);
