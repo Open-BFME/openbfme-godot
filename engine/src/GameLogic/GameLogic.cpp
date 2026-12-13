@@ -1458,9 +1458,11 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 		section("taint manager", [&](StateHasher &x) { m_taint->crc(x); });
 	}
 	section("large group audio", [&](StateHasher &x) { m_largeGroupAudio.crc(x); }); // lane AUDIO-4: TheLargeGroupAudio's gate (+ 0x38 / + 0x3C)
-	if (m_scriptEngine->loaded())
+	// lane SCRIPT-1: a game without map scripts keeps its hash; NAMED_SET_TOPPLE_DIRECTION's points outlive a game (RW + 0x1A598 is never reset, as
+	// in retail), so a game without scripts that still holds some from an earlier one hashes them too (review of PR #553)
+	if (m_scriptEngine->loaded() || !m_scriptEngine->toppleDirections().empty())
 	{
-		section("script engine", [&](StateHasher &x) { m_scriptEngine->crc(x); }); // lane SCRIPT-1 (a game without map scripts keeps its hash)
+		section("script engine", [&](StateHasher &x) { m_scriptEngine->crc(x); });
 	}
 	StateHasher h;
 	auto record = [&](const PendingSection &p, std::uint32_t value, std::uint32_t before) {
