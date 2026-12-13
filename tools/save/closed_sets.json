@@ -225,6 +225,7 @@
  "GameLogic/Object/AttributeModifierPool.cpp::AttributeModifierPool::xfer::c#1": "open: a category's count",
  "GameLogic/Object/AttributeModifierPool.cpp::AttributeModifierPool::xfer::f#1": "open: a category's disabled-until frame",
  "GameLogic/Object/AttributeModifierPool.cpp::AttributeModifierPool::xfer::m_nextWake#1": "open: a frame",
+ "GameLogic/Object/Collide/FireWeaponCollide.cpp::FireWeaponCollide::xfer::m_missingTemplate#1": "open: a counter of the contacts refused for a missing CollideWeapon (OpenBFME diagnostics; any value is legal)",
  "GameLogic/Object/Contain/GarrisonContain.cpp::GarrisonContain::xfer::m_originalTeam#1": "open: a team id (lane GARRISON-4, RW + 0xDC) that is only looked up (TeamFactory::findTeamByID); a team gone since may stay named, and the next recalc re-records the container's team as retail does (RW 0x87C6E5 .. 0x87C70B)",
  "GameLogic/Object/Contain/GarrisonContain.cpp::GarrisonContain::xfer::s#1": "open: a statistic counter",
  "GameLogic/Object/Contain/HordeBanner.cpp::BannerCarrierUpdate::xfer::m_spawned#1": "open: a statistic counter",
