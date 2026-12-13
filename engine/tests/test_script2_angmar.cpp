@@ -28,6 +28,7 @@
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/CastleModules.h"
 #include "GameLogic/Module/EmotionModules.h"
+#include "GameLogic/Module/ThreatFinderUpdate.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
@@ -41,6 +42,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <memory>
 #include "GameLogic/Module/CastleModules.h"
@@ -51,6 +53,35 @@ namespace
 using campaigntest::Mission;
 
 } // namespace
+
+// PORT-17 tests synthetic placements. Check the names and radius that survive the actual RotWK campaign map load (RW 0x7EDECE).
+TEST_CASE("Angmar mission 1: all four ThreatFinder markers register by script name with the template radius")
+{
+	OPENBFME_REQUIRE_START(s);
+	Mission m;
+	m.load(*s, "map ang angmar");
+	GameLogic &logic = m.logic();
+	std::set<std::string> expected{ "Fort 1 Revealer", "Fort 2 Revealer", "Fort 3 Revealer", "Dragon Location" };
+	for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+	{
+		if (!o->getTemplate() || o->getTemplate()->getName() != "ThreatFinder")
+		{
+			continue;
+		}
+		INFO("ThreatFinder marker: " << o->getName());
+		CHECK(expected.erase(o->getName()) == 1);
+		auto *module = dynamic_cast<ThreatFinderUpdate *>(o->findModule("ThreatFinderUpdate"));
+		REQUIRE(module != nullptr);
+		ThreatFinder *finder = module->finder();
+		REQUIRE(finder != nullptr);
+		CHECK(logic.threatFinders().find(logic, o->getName()) == finder); // RW 0x7EE260
+		CHECK(finder->radius() == 100.0f); // TacticalMarkerBase DefaultRadius
+	}
+	for (const auto &name : expected)
+	{
+		FAIL_CHECK("Missing ThreatFinder marker: " << name);
+	}
+}
 
 static void runFoundation(SimulationProfile profile, bool defend, const SaveGameFile *saved = nullptr)
 {
