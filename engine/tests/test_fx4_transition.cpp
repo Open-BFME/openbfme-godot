@@ -16,6 +16,7 @@
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/TransitionDamageFX.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -279,12 +280,29 @@ TEST_CASE("fx4 runtime: a hit that makes the state worse plays the new state's F
 	o->friend_bindToClient(nullptr);
 }
 
+TEST_CASE("fx4 runtime: a source-less frame-zero hit retains the initial damage record")
+{
+	FxWorld w;
+	Object *o = w.unit("TdfxProbe", 'B', 400, 300);
+	REQUIRE(o != nullptr);
+	REQUIRE(w.logic->getFrame() == 0);
+	DamageInfo water = hit(30.0f, DAMAGE_WATER);
+	o->attemptDamage(water);
+	int type = -1;
+	REQUIRE(o->getBodyModule()->lastDamageRecordType(type));
+	CHECK(type == DAMAGE_UNDEFINED); // -1 equals frame - 1 with unsigned wrap; the missing source retains the old record
+	CHECK(bySite(w.events(), FXEvent::POSITION_FX).size() == 1); // UNDEFINED is not excluded by ALL -WATER
+}
+
 TEST_CASE("fx4 runtime: the damage type of the hit filters the entries (Damage*Types), the record is written before the modules hear of the change")
 {
 	FxWorld w;
 	Object *o = w.unit("TdfxProbe", 'B', 400, 300);
 	REQUIRE(o != nullptr);
-	DamageInfo water = hit(30.0f, DAMAGE_WATER); // the first hit of the object: retail copies it into the record (RW 0x7441E0) before the loop RW 0x8C4395
+	// At frame zero a source-less hit retains the initial frame -1 record (RW 0x8C4294 .. 0x8C42CB).
+	// Advance one frame so this test exercises the damage-type filter with a freshly copied record.
+	w.frames(1);
+	DamageInfo water = hit(30.0f, DAMAGE_WATER); // retail copies it into the record (RW 0x7441E0) before the loop RW 0x8C4395
 	o->attemptDamage(water);
 	REQUIRE(o->getBodyModule()->getDamageState() == BODY_DAMAGED);
 	std::vector<FXEvent> ev = w.events();
@@ -366,7 +384,7 @@ TEST_CASE("fx4 bones: RandomBone draws the logic random among the drawable's bon
 	w.combat().setLaunchOffsets(nullptr);
 }
 
-TEST_CASE("fx4 save: the last damage record's type round-trips in ActiveBody's xfer (version 3); a version 1 body loads and keeps UNDEFINED")
+TEST_CASE("fx4 save: the last damage record's type round-trips in ActiveBody's xfer (version 4); version 1, 2 and 3 load with defaults")
 {
 	FxWorld w;
 	Object *a = w.unit("TdfxProbe", 'B', 400, 300);
@@ -375,6 +393,7 @@ TEST_CASE("fx4 save: the last damage record's type round-trips in ActiveBody's x
 	REQUIRE(a != nullptr);
 	REQUIRE(b != nullptr);
 	REQUIRE(c != nullptr);
+	w.frames(1); // at frame zero the initial -1 record survives a source-less hit (RW 0x8C4294 .. 0x8C42CB)
 	DamageInfo water = hit(10.0f, DAMAGE_WATER);
 	a->attemptDamage(water);
 	ActiveBody *ba = dynamic_cast<ActiveBody *>(a->getBodyModule());
@@ -386,25 +405,108 @@ TEST_CASE("fx4 save: the last damage record's type round-trips in ActiveBody's x
 	XferSave saved;
 	ba->xfer(saved);
 	REQUIRE_FALSE(saved.data().empty());
-	CHECK(saved.data()[0] == 3); // the version (3: lane BLDGDEBRIS-1's side stage and values)
+	CHECK(saved.data()[0] == 4); // version 4: BLDGDEBRIS-1 side stage/values + Local 30 noEffect byte
 	XferLoad load(saved.data());
 	bb->xfer(load);
 	REQUIRE(load.atEnd());
 	int type = -1;
 	REQUIRE(bb->lastDamageRecordType(type));
 	CHECK(type == DAMAGE_WATER);
+	bool noEffect = true;
+	REQUIRE(bb->lastDamageRecordNoEffect(noEffect));
+	CHECK_FALSE(noEffect);
 	XferSave again;
 	bb->xfer(again);
 	CHECK(again.data() == saved.data());
-	// version 1 (before lane FX-4): the same layout without the trailing type (and without version 3's stage and four value / flag pairs, 24 bytes)
-	std::vector<std::uint8_t> v1 = saved.data();
+	// version 3 (before Local 30): without the trailing noEffect byte (loads cleanly with default false)
+	std::vector<std::uint8_t> v3 = saved.data();
+	v3[0] = 3;
+	v3.pop_back();
+	XferLoad oldV3(v3);
+	bc->xfer(oldV3);
+	REQUIRE(oldV3.atEnd());
+	REQUIRE(bc->lastDamageRecordType(type));
+	CHECK(type == DAMAGE_WATER);
+	REQUIRE(bc->lastDamageRecordNoEffect(noEffect));
+	CHECK_FALSE(noEffect);
+	// version 2 (before lane BLDGDEBRIS-1): without version 3's stage and four value / flag pairs (24 bytes)
+	std::vector<std::uint8_t> v2 = v3;
+	v2[0] = 2;
+	v2.resize(v2.size() - 24);
+	XferLoad oldV2(v2);
+	bc->xfer(oldV2);
+	REQUIRE(oldV2.atEnd());
+	REQUIRE(bc->lastDamageRecordType(type));
+	CHECK(type == DAMAGE_WATER);
+	REQUIRE(bc->lastDamageRecordNoEffect(noEffect));
+	CHECK_FALSE(noEffect);
+	// version 1 (before lane FX-4): without the record's damage type as well
+	std::vector<std::uint8_t> v1 = v2;
 	v1[0] = 1;
-	v1.resize(v1.size() - 4 - 24);
-	XferLoad old(v1);
-	bc->xfer(old);
-	REQUIRE(old.atEnd());
+	v1.resize(v1.size() - 4);
+	XferLoad oldV1(v1);
+	bc->xfer(oldV1);
+	REQUIRE(oldV1.atEnd());
 	REQUIRE(bc->lastDamageRecordType(type));
 	CHECK(type == DAMAGE_UNDEFINED);
+	REQUIRE(bc->lastDamageRecordNoEffect(noEffect));
+	CHECK_FALSE(noEffect);
+}
+
+// MERGEQ-73 (PR #387 follow-up): the version 3 bytes below were written by the real version 3 writer (ActiveBody::xfer at archive 32b25f2f26, before #387)
+// for a TdfxProbe body after one 10-point DAMAGE_WATER hit at frame 1, exactly as this test makes `a`; a no-effect record round-trips in version 4.
+TEST_CASE("fx4 save: a real version 3 ActiveBody payload loads over a body whose no-effect flag is set; a no-effect record round-trips (version 4)")
+{
+	static const std::uint8_t kV3[] = {
+		0x03, 0x01, 0x01, 0x01, 0x00, 0x00, 0xB4, 0x42, 0x00, 0x00, 0xC8, 0x42, 0x00, 0x00, 0xC8, 0x42, 0x00, 0x00, 0x00, 0x80, 0xBF, 0x00, 0x00, 0xC8, 0x42, 0x00,
+		0x00, 0x40, 0x3F, 0x00, 0x00, 0x00, 0x3F, 0x00, 0x00, 0x80, 0x3F, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	};
+	FxWorld w;
+	Object *a = w.unit("TdfxProbe", 'B', 400, 300);
+	Object *b = w.unit("TdfxProbe", 'B', 420, 300);
+	REQUIRE(a != nullptr);
+	REQUIRE(b != nullptr);
+	w.frames(1);
+	DamageInfo water = hit(10.0f, DAMAGE_WATER);
+	water.m_output.m_noEffect = true;
+	a->attemptDamage(water);
+	ActiveBody *ba = dynamic_cast<ActiveBody *>(a->getBodyModule());
+	ActiveBody *bb = dynamic_cast<ActiveBody *>(b->getBodyModule());
+	REQUIRE(ba != nullptr);
+	REQUIRE(bb != nullptr);
+	bool noEffect = false;
+	REQUIRE(ba->lastDamageRecordNoEffect(noEffect));
+	REQUIRE(noEffect);
+	XferSave saved;
+	ba->xfer(saved);
+	REQUIRE(saved.data().size() == sizeof kV3 + 1); // version 4 = version 3's layout + the no-effect byte
+	CHECK(saved.data()[0] == 4);
+	CHECK(saved.data().back() == 1);
+	XferLoad load(saved.data());
+	bb->xfer(load);
+	REQUIRE(load.atEnd());
+	noEffect = false;
+	REQUIRE(bb->lastDamageRecordNoEffect(noEffect));
+	CHECK(noEffect);
+	XferSave again;
+	bb->xfer(again);
+	CHECK(again.data() == saved.data());
+	// the legacy payload over `a` (flag set): it loads to the end, keeps the record's type and clears the flag
+	XferLoad old(kV3, sizeof kV3);
+	ba->xfer(old);
+	REQUIRE(old.atEnd());
+	int type = -1;
+	REQUIRE(ba->lastDamageRecordType(type));
+	CHECK(type == DAMAGE_WATER);
+	noEffect = true;
+	REQUIRE(ba->lastDamageRecordNoEffect(noEffect));
+	CHECK_FALSE(noEffect);
+	XferSave resaved;
+	ba->xfer(resaved);
+	REQUIRE(resaved.data().size() == sizeof kV3 + 1);
+	CHECK(std::equal(resaved.data().begin() + 1, resaved.data().end() - 1, kV3 + 1)); // the same fields, now written as version 4
 }
 
 TEST_CASE("fx4 shake: W3DView::shake (RW 0x486D86) adds the type's intensity with the distance falloff, caps it and ignores far epicenters")

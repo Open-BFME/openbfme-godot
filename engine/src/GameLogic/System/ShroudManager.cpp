@@ -552,7 +552,7 @@ void ShroudManager::shape(int cx, int cy, const Radii &r, float facing, std::uin
 }
 
 // RW 0xB4DBE0 (look) / 0xB4DD90 (unlook): ceil(radius * inverse), floor((p - lo) * inverse), then the circle shape RW 0xB50C90 (BFME2 donor
-// Rva00739BE0.cpp, 0x739A30 / 0x739BE0, the same shape)
+// PartitionManager.cpp, 0x739A30 / 0x739BE0, the same shape)
 void ShroudManager::revealCircle(float x, float y, float radius, std::uint32_t mask, bool add)
 {
 	int cx, cy;
@@ -564,7 +564,7 @@ void ShroudManager::revealCircle(float x, float y, float radius, std::uint32_t m
 void ShroudManager::revealTrigger(const TriggerArea &area, std::uint32_t mask, bool add)
 {
 	// RW 0xB4DCA0 (look) / 0xB4DE50 (unlook): the trigger's bounds (RW 0x70CE4A) to cells, floor((p - lo) * inverse), then every row of that
-	// rectangle (RW 0xB50510) with a per-cell test (BFME2 donor ScriptEngineNamedMapReveal.cpp, Rva00739AF0Siblings.cpp).
+	// rectangle (RW 0xB50510) with a per-cell test (BFME2 donor ScriptEngineNamedMapReveal.cpp, PartitionManager.cpp rva00739AF0).
 	// INFERENCE (S-6102): the test is taken as pointInTrigger; the polygon object at trigger + 0x38 that retail asks was not read.
 	if (area.points.empty()) return;
 	float minX = area.points[0].x, maxX = minX, minY = area.points[0].y, maxY = minY;
@@ -1019,7 +1019,8 @@ ShroudManager::TemplateVision ShroudManager::templateVision(const ThingTemplate 
 	v.bonusPerFoot = real(F_PERFOOT, 0.0f);
 	// RW 0x73FB7A ThingTemplate constructor: VisionBonusTestRadius +0x4D8 = 100.0, MaxVisionBonusPercent +0x4D0 = 0.5, MinVisionBonusPercent +0x4D4 = -0.5,
 	// VisionBonusTestSegments +0x554 = 8. The INI never sets the segments; with 0 the ground reference was 0 and the height bonus became the absolute Z
-	// (the dwarven axe throwers saw four times farther: reported in play).
+	// (the dwarven axe throwers saw four times farther: reported in play). The field stores: RW 0x73FF17 Max, RW 0x73FF57 Min, RW 0x740027
+	// Radius, RW 0x74002F Segments (the header's default).
 	v.bonusTestRadius = real(F_RADIUS, 100.0f);
 	v.maxBonus = real(F_MAX, 0.5f);
 	v.minBonus = real(F_MIN, -0.5f);

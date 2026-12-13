@@ -87,6 +87,14 @@ void Drawable::reactToTransformChange(const Coord3D *oldPos, float oldAngle)
 	{
 		m->reactToTransformChange(oldPos, oldAngle); // lane AUDIO-4
 	}
+	// lane LOCAL-28: a light module follows its object (RW 0x4CEAC0 writes the light's position), an AttachToBoneInAnotherModule light through the bone
+	for (DrawEntry &e : m_entries)
+	{
+		if (e.lightDraw)
+		{
+			e.lightDraw->reactToTransformChange(oldPos, oldAngle);
+		}
+	}
 }
 
 void Drawable::friend_boundToObject()
@@ -189,6 +197,12 @@ void Drawable::addEntry(DrawServices &services, const ThingTemplate::Nugget &nug
 		{
 			e.hideIf = fl->m_hideIfModelConditions;
 		}
+		// lane LOCAL-28: W3DLightDraw draws no model but a light (RW 0x4CE750 / DONOR BFME2 0x4CEF80): its runtime keeps the light in the game's pool
+		if (const W3DLightDrawModuleData *ld = dynamic_cast<const W3DLightDrawModuleData *>(nugget.data.get()))
+		{
+			e.lightDraw = std::make_unique<W3DLightDraw>(this, ld);
+			e.animated = true; // the flicker / pulse steps every client frame (stepFlicker)
+		}
 	}
 	m_entries.push_back(std::move(e));
 }
@@ -197,7 +211,7 @@ bool Drawable::hasAnimatedEntry() const
 {
 	for (const DrawEntry &e : m_entries)
 	{
-		if (e.animated && e.draw)
+		if (e.animated && (e.draw || e.lightDraw))
 		{
 			return true;
 		}
@@ -282,6 +296,10 @@ bool Drawable::showModule(const std::string &name, bool visible, bool permanent)
 		if (e.tag == name)
 		{
 			e.moduleHidden = !visible;
+			if (e.lightDraw)
+			{
+				e.lightDraw->setEnabled(visible); // lane LOCAL-28: a hidden light module's light leaves the pool
+			}
 			++m_changeCount;
 			return true;
 		}
@@ -375,6 +393,11 @@ bool Drawable::advanceIsLocal() const
 		{
 			return false;
 		}
+		// lane LOCAL-28: a light step writes the game's shared light pool (ClientEffects.h: no lock), so such a drawable advances on this thread alone
+		if (e.lightDraw)
+		{
+			return false;
+		}
 	}
 	return true;
 }
@@ -391,7 +414,12 @@ void Drawable::advanceAnimationLocal(double elapsedMs)
 		{
 			advanceTires(e, elapsedMs);
 		}
+		if (e.lightDraw)
+		{
+			stepLightDraw(e, elapsedMs); // lane LOCAL-28 (DrawableLight.cpp)
+		}
 	}
+	flushPendingCapturePresentation();
 }
 
 void Drawable::advanceAnimation(double elapsedMs)
@@ -407,7 +435,12 @@ void Drawable::advanceAnimation(double elapsedMs)
 		{
 			advanceTires(e, elapsedMs);
 		}
+		if (e.lightDraw)
+		{
+			stepLightDraw(e, elapsedMs); // lane LOCAL-28 (DrawableLight.cpp)
+		}
 	}
+	flushPendingCapturePresentation();
 }
 
 // lane COMBAT-4 (FB-0002), RW 0x4CBFFB (W3DTruckDraw's draw update, run once per client frame: 6 per logic frame, RW 0xDE4324 + 0x38): with a front tire bone
@@ -516,6 +549,7 @@ void Drawable::syncFromSnapshot(const ObjectSnapshot &rec, UnsignedInt snapshotF
 	updatePhantomLook(rec);                        // lane FBSIM-1
 	m_moveSpeed = rec.moveSpeed;                   // lane SMOOTH-3: the walk / run cycle's speed source (RW 0x4B67D4)
 	m_scriptTarget = rec.scriptTarget;             // lane FX-3
+	applyPhysicsXform(rec, p);                     // LOCAL-25: presentation physics
 }
 
 void Drawable::prepareSync(const ObjectSnapshot &rec, UnsignedInt snapshotFrame, double alpha, bool interpolate, SyncPrep &out)
@@ -554,6 +588,8 @@ void Drawable::prepareSync(const ObjectSnapshot &rec, UnsignedInt snapshotFrame,
 	updatePhantomLook(rec);                        // lane FBSIM-1
 	m_moveSpeed = rec.moveSpeed;                   // lane SMOOTH-3: the walk / run cycle's speed source (RW 0x4B67D4)
 	m_scriptTarget = rec.scriptTarget;             // lane FX-3
+	// LOCAL-25: no presentation physics here: this runs on the job pool, and the step draws the shared client random (the ordered pass of
+	// DrawableManager makes it)
 }
 
 void Drawable::updatePhantomLook(const ObjectSnapshot &rec)
@@ -666,4 +702,73 @@ void Drawable::upgradeTexture(const TextureSwap &swap, bool enabled)
 		if (entry.draw) entry.draw->upgradeTexture(swap, enabled);
 	}
 	++m_changeCount;
+}
+
+bool Drawable::hasPendingAnimationTransition() const
+{
+	for (const DrawEntry &e : m_entries)
+	{
+		if (e.draw && e.draw->pendingStatePending())
+		{
+			// RW 0x4BF1DE -> 0x4BF214: a TransitionState that declares LuaEvent = OnStateEnter
+			// (e.g. CaptureFlag's Trans_CancelReraise) fires OnStateEnter on entry instead of
+			// waiting for the pending target state.
+			const AnimationStateInfo *st = e.draw->currentAnimationState();
+			bool hasOnStateEnter = false;
+			if (st)
+			{
+				for (const LuaEventInfo &ev : st->luaEvents)
+				{
+					if (ev.when == 1)
+					{
+						hasOnStateEnter = true;
+						break;
+					}
+				}
+			}
+			if (hasOnStateEnter)
+			{
+				continue;
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
+void Drawable::applyCapturePresentationNow(const std::vector<DeferredSubObject> &subObjects, bool hasHouse, std::uint32_t house)
+{
+	for (const DeferredSubObject &s : subObjects)
+	{
+		showSubObject(s.name, s.visible, s.permanent);
+	}
+	if (hasHouse)
+	{
+		setHouseColor(house);
+	}
+}
+
+void Drawable::applyOrDeferCapturePresentation(std::vector<DeferredSubObject> subObjects, bool hasHouse, std::uint32_t house)
+{
+	if (!hasPendingAnimationTransition())
+	{
+		m_pendingCapturePresentation = PendingCapturePresentation{};
+		applyCapturePresentationNow(subObjects, hasHouse, house);
+		return;
+	}
+	m_pendingCapturePresentation.active = true;
+	m_pendingCapturePresentation.subObjects = std::move(subObjects);
+	m_pendingCapturePresentation.hasHouseColor = hasHouse;
+	m_pendingCapturePresentation.houseColor = house;
+}
+
+void Drawable::flushPendingCapturePresentation()
+{
+	if (!m_pendingCapturePresentation.active || hasPendingAnimationTransition())
+	{
+		return;
+	}
+	PendingCapturePresentation pending = std::move(m_pendingCapturePresentation);
+	m_pendingCapturePresentation = PendingCapturePresentation{};
+	applyCapturePresentationNow(pending.subObjects, pending.hasHouseColor, pending.houseColor);
 }

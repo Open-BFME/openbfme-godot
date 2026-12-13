@@ -1,10 +1,12 @@
 // OpenBFME. GPL-3.0.
 // See GameLogic/Object/Object.h for the creation order and its sources.
 
+#include "Common/SpecialPower.h"
 #include "Common/Upgrade.h"
 #include "Common/ModEngineFeatures.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Module/StructureToppleUpdate.h"
 #include "GameLogic/ScriptEngine/AttackPriority.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/Map/TerrainLogic.h"
@@ -1516,6 +1518,25 @@ BehaviorModule *Object::findModuleByTag(NameKeyType tagKey) const
 		if (m->getModuleTagNameKey() == tagKey)
 		{
 			return m.get();
+		}
+	}
+	return nullptr;
+}
+
+const SpecialPowerModuleInterface *Object::findSpecialPowerModuleInterface(int powerType) const
+{
+	// RW 0x691526: iterates modules, finds first with SpecialPowerModuleInterface whose template has powerType
+	for (const std::unique_ptr<BehaviorModule> &m : m_modules)
+	{
+		const SpecialPowerModuleInterface *sp = m->getSpecialPower();
+		if (!sp)
+		{
+			continue;
+		}
+		const SpecialPowerTemplate *spt = sp->getSpecialPowerTemplate();
+		if (spt && spt->getSpecialPowerType() == powerType)
+		{
+			return sp;
 		}
 	}
 	return nullptr;
@@ -3120,5 +3141,17 @@ void Object::xfer(Xfer &x)
 		x.beginBlock();
 		m->xfer(x);
 		x.endBlock();
+	}
+}
+
+// RW 0x0068D58C (DONOR BFME2 0x0068CEBC)
+void Object::topple(const Coord3D *toppleDirection, float toppleSpeed, unsigned options)
+{
+	if (ToppleUpdate *t = dynamic_cast<ToppleUpdate *>(findModule("ToppleUpdate")))
+	{
+		if (t->isAbleToBeToppled())
+		{
+			t->applyTopplingForce(toppleDirection, toppleSpeed, options);
+		}
 	}
 }
