@@ -915,6 +915,20 @@ TEST_CASE("hero2: ToggleMountedSpecialAbilityUpdate::xfer uses version window (1
 	// 3. Version 1 stream (RW 0x008B107A: cmp ver, 2; jb skip +0x8C) loads cleanly without the bool byte
 	XferSave baseOnly;
 	tm->SpecialAbilityUpdate::xfer(baseOnly);
+	const auto flagOffset = 1 + baseOnly.data().size();
+	REQUIRE(bytesV2.size() == flagOffset + 9); // bool, toggle count and replacement object ID
+	REQUIRE(bytesV2[flagOffset] == 0);
+
+	// Seed a pending replacement on the same object. A fresh object would mask a missing v1 reset.
+	auto pending = bytesV2;
+	pending[flagOffset] = 1;
+	XferLoad loadPending(pending);
+	tm->xfer(loadPending);
+	REQUIRE(loadPending.atEnd());
+	XferSave beforeLegacy;
+	tm->xfer(beforeLegacy);
+	REQUIRE(beforeLegacy.data() == pending);
+
 	std::vector<std::uint8_t> bytesV1;
 	bytesV1.push_back(1);
 	bytesV1.insert(bytesV1.end(), baseOnly.data().begin(), baseOnly.data().end());
@@ -926,4 +940,8 @@ TEST_CASE("hero2: ToggleMountedSpecialAbilityUpdate::xfer uses version window (1
 	tm->xfer(loadV1);
 	CHECK(loadV1.atEnd());
 	CHECK(bytesV2.size() == bytesV1.size() + 1);
+	XferSave afterLegacy;
+	tm->xfer(afterLegacy);
+	REQUIRE(afterLegacy.data().size() == bytesV2.size());
+	CHECK(afterLegacy.data()[flagOffset] == 0);
 }
