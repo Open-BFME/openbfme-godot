@@ -12,6 +12,7 @@
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/BuildPlacement.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/Map/TerrainTrees.h"
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/CastleModules.h"
@@ -227,6 +228,7 @@ void Construction::onStructureConstructionComplete(Player &player, Object *build
 	// which enables its production again
 	(void)player;
 	(void)fromRebuild;
+	structure.logic().scriptEngine().notifyOfObjectCreationOrDestruction(); // lane SKIRMISH-VALUE: RW 0x6AA735, first
 	if (GettingBuiltBehavior *gb = dynamic_cast<GettingBuiltBehavior *>(structure.findModule("GettingBuiltBehavior")))
 	{
 		gb->finishConstruction(builder);

@@ -248,8 +248,9 @@ public:
 	// lane CAMPUI-1: RW 0x660AA3 (inlined in retail; ZH Object::isOffMap): the object stands outside the map's active boundary (set by the position change,
 	// RW 0x69355D). Not hashed and not saved: it follows from the position and the boundary
 	bool isOffMap() const { return m_offMap; }
-	// ZH Object::setEffectivelyDead (RW 0x68D950): InactiveBody's constructor marks its object dead from the start
-	void friend_setEffectivelyDead(bool dead) { m_effectivelyDead = dead; }
+	// ZH Object::setEffectivelyDead (RW 0x68D950): InactiveBody's constructor marks its object dead from the start. lane SKIRMISH-VALUE: a change
+	// refreshes the script engine's object-change frame (RW 0x68D9A5 / 0x68DA4B -> RW 0x603300)
+	void friend_setEffectivelyDead(bool dead);
 	// ArmorSet conditions of the object (RW body + 0xF0): the armour the body uses is the best ArmorTemplateSet for them
 	ArmorSetFlags armorSetFlags() const { return m_armorSetFlags; }
 	void setArmorSetFlag(int bit, bool on);

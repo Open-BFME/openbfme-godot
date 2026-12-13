@@ -114,6 +114,18 @@ ScriptEngine::~ScriptEngine()
 	}
 }
 
+// lane SKIRMISH-VALUE: RW 0x603300 (see the header)
+void ScriptEngine::notifyOfObjectCreationOrDestruction()
+{
+	m_frameObjectCountChanged = m_logic.getFrame(); // mov eax, [0xDE412C]; mov eax, [eax + 0x40]; mov [ecx + 0x1A25C], eax
+}
+
+ScriptEngine::ConditionCache &ScriptEngine::conditionCache(const ScriptCondition &c)
+{
+	const void *owner = m_genericCopy ? m_genericCopy : static_cast<const void *>(m_currentScript);
+	return m_conditionCaches[std::make_pair(owner, &c)];
+}
+
 std::string ScriptEngine::currentScriptName() const
 {
 	return m_currentScript && m_currentScript->def ? m_currentScript->def->name : std::string();
@@ -125,6 +137,9 @@ void ScriptEngine::reset()
 	m_firstUpdate = true;
 	m_gameDifficulty = 1;                  // lane CAMP-1H: RW 0x609851 (+ 0x1A5C4 = 1)
 	m_objectsReceiveDifficultyBonus = true; // lane CAMP-1H: RW 0x609857 (+ 0x1A5D5 = 1)
+	m_frameObjectCountChanged = 0;          // lane SKIRMISH-VALUE: RW 0x609750 (+ 0x1A25C = 0)
+	m_conditionCaches.clear();              // lane SKIRMISH-VALUE: retail's conditions are parsed anew (RW 0x7B3202: + 0x44 / + 0x48 = 0)
+	m_genericCopy = nullptr;
 	m_sides.clear();
 	m_counters.clear();
 	m_flags.clear();
@@ -2115,7 +2130,10 @@ void ScriptEngine::updateGenericScripts(Team &t)
 		}
 		const std::string savedSide = m_currentSide;
 		m_currentSide = g.side; // RW 0x609D97 / 0x60D053: RW 0x604243 with the hook's side
-		if (evaluateConditions(*g.def, &t)) // RW 0x609D97(side, script, team, 0)
+		m_genericCopy = &g; // lane SKIRMISH-VALUE: the copy's own condition caches (RW 0x7B7F2B duplicates the conditions)
+		const bool fired = evaluateConditions(*g.def, &t); // RW 0x609D97(side, script, team, 0)
+		m_genericCopy = nullptr;
+		if (fired)
 		{
 			if (g.def->isOneShot) // + 0x29
 			{
