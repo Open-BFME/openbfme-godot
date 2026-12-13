@@ -32,6 +32,7 @@
 
 class GameLogic;
 class ThingTemplate;
+struct LocomotorTemplate;
 struct EndGameView;
 
 // every field is pinned by test_perf2_snapshot.cpp's bytesOf (the pool's build against the serial one): a field added here goes there too
@@ -59,6 +60,8 @@ struct ObjectSnapshot
 	// locomotor's speed (AI +0x260 -> +0x1F0 -> +0x40, world units per logic frame; 0 without AI or locomotor, or when not positive), else when that is 0
 	// the same of the object's horde (RW 0x693A1A(0): the object itself when HORDE, else its container when that is a HORDE)
 	float moveSpeed = 0.0f;
+	const LocomotorTemplate *locomotorTemplate = nullptr; ///< LOCAL-25: current locomotor template for client presentation physics
+	bool aboveTerrain = false; ///< LOCAL-25: Object::isAboveTerrain (RW 0x70C55D) of an object with an AI; the suspension bodies read it (RW 0x677026 ..)
 	// lane FX-3: the object's target record for the draw scripts (CurDrawableIsCurrentTargetKindof RW 0x73667D, CurDrawableGetCurrentTargetBearing RW 0x734A75)
 	DrawableScriptTarget scriptTarget;
 	// the construction look (Drawable::updateConstruction, RW 0x4B51B5 / 0x4B686D)
@@ -149,6 +152,8 @@ struct LogicSnapshot
 {
 	UnsignedInt frame = 0;          ///< the completed logic frame
 	bool showBehindBuildingMarkers = true; ///< lane OCCLUDE-1: TheGameLogic + 0x99 (script action 298)
+	bool showDrawableIconUI = true;        ///< LOCAL-94: TheGameLogic + 0x9A (script action 300, RW 0x7BD55C / 0x679134)
+	bool particleCapMode = true;           ///< LOCAL-94: TheGameLogic + 0x9B (script action 301, RW 0x7BD56F / 0x441B52)
 	// lane OCCLUDE-1: GameData UseBehindBuildingMarker and OccludedColorLuminanceScale, carried here so the renderer never waits for the logic to read them
 	bool useBehindBuildingMarker = true;
 	float occludedColorLuminanceScale = 0.5f;
