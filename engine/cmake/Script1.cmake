@@ -38,4 +38,5 @@ set(OPENBFME_SCRIPT1_TESTS
     tests/test_script3_mission.cpp
     tests/test_script4.cpp
     tests/test_teamevents1.cpp
+    tests/test_script_rank_distance.cpp # lane RANK-DIST: NAMED_RANK_LEVEL, ANY_HERO_REACHED_RANK, PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT
 )
