@@ -15,6 +15,7 @@
 #include "Common/Team.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameClient/MapChunks.h"
+#include "GameLogic/AI/AIClosestEnemy.h"
 #include "GameLogic/AI/AIGuard.h"
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/GameLogic.h"
@@ -429,6 +430,101 @@ TEST_CASE("script4 conditions: EVAL_TEAM_HEALTH (RW 0x7E98D2) never reads hit po
 	CHECK(eval(e, cond("PLAYER_HAS_OBJECT_OF_VETERANCY", { sp(11, "Alice"), sp(61, "Swordsman"), ip(6, 3), ip(0, 0) })));
 	CHECK(!eval(e, cond("PLAYER_HAS_OBJECT_OF_VETERANCY", { sp(11, "Alice"), sp(61, "Swordsman"), ip(6, 4), ip(0, 0) })));
 	CHECK(!eval(e, cond("PLAYER_HAS_OBJECT_OF_VETERANCY", { sp(11, "<All Players>"), sp(61, "Swordsman"), ip(6, 3), ip(0, 0) })));
+	CHECK(e.stats().unportedConditions.empty());
+}
+
+TEST_CASE("script4 conditions: TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ALL / _ANY (RW 0x7ED0B6 / 0x7ED09C -> RW 0x7EB046(team, 0 / 1)): an idle member "
+		  "hit in the last 5 * 5 frames by a live source that it cannot attack, or can attack but neither reach from where it stands nor path to")
+{
+	combattest::CombatWorld w;
+	startEngine(*w.logic);
+	ScriptEngine &e = w.logic->scriptEngine();
+	// Bob's team: two Dummies (no weapon: never able to retaliate). The sources stand far away (beyond every VisionRange) so nothing acts on its own
+	Object *d1 = w.unit("Dummy", 'B', 300.0f, 300.0f);
+	Object *d2 = w.unit("Dummy", 'B', 300.0f, 500.0f);
+	Object *far1 = w.unit("Dummy", 'A', 900.0f, 900.0f);
+	Object *far2 = w.unit("Dummy", 'A', 900.0f, 700.0f);
+	const std::string bob = qual(w.teamB());
+	auto all = [&](const std::string &team) { return eval(e, cond("TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ALL", { sp(3, team) })); };
+	auto any = [&](const std::string &team) { return eval(e, cond("TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ANY", { sp(3, team) })); };
+	// a hit from `source` writes the body's last damage record (frame + 0xAC, source + 8); no frame is run, so every member stays idle
+	auto hit = [&](Object *on, const Object *source) {
+		DamageInfo d;
+		d.m_input.m_amount = 1.0f;
+		d.m_input.m_damageType = DAMAGE_UNRESISTABLE;
+		d.m_input.m_sourceID = source ? source->getID() : INVALID_ID;
+		d.m_input.m_sourcePlayerMask = source ? 1u << source->getControllingPlayer()->getPlayerIndex() : 0u;
+		on->attemptDamage(d);
+	};
+	auto lastHit = [](Object *o) { return dynamic_cast<const ActiveBody *>(o->getBodyModule())->lastDamageFrame(); };
+	CHECK_FALSE(all(bob)); // nobody was attacked
+	CHECK_FALSE(any(bob));
+	hit(d1, far1);
+	CHECK(all(bob)); // d1 was hit and cannot answer; d2 was not hit and counts for nothing (ALL does not ask every member)
+	CHECK(any(bob));
+	CHECK_FALSE(all(qual(w.teamA())));
+	CHECK_FALSE(all("Bob/NoSuchTeam"));
+	CHECK_FALSE(any("Bob/NoSuchTeam"));
+	// a member that is not idle (AI vslot 0x1B8): ALL answers false, ANY skips it
+	d2->getAIUpdateInterface()->aiMoveToPosition(Coord3D{ 300.0f, 520.0f, 0.0f }, CMD_FROM_SCRIPT);
+	REQUIRE_FALSE(d2->getAIUpdateInterface()->isIdle());
+	CHECK_FALSE(all(bob));
+	CHECK(any(bob));
+	REQUIRE(w.runUntil([&] { return d2->getAIUpdateInterface()->isIdle(); }, 200) < 200); // tolerance: the 20-unit walk ends well within the limit
+	// the window: last + 5 * LOGICFRAMES_PER_SECOND >= the frame (RW 0x7EB0F3 .. 0x7EB100, unsigned)
+	hit(d1, far1);
+	const UnsignedInt last = lastHit(d1);
+	REQUIRE(last == w.logic->getFrame());
+	w.runUntil([&] { return w.logic->getFrame() == last + 25u; }, 100);
+	REQUIRE(w.logic->getFrame() == last + 25u);
+	CHECK(all(bob));
+	CHECK(any(bob));
+	w.frames(1);
+	CHECK_FALSE(all(bob));
+	CHECK_FALSE(any(bob));
+	// the source must exist and be alive (RW 0x7EB11F / 0x7EB125); a record without a source counts for nothing
+	hit(d1, nullptr);
+	CHECK_FALSE(all(bob));
+	hit(d2, far2);
+	CHECK(all(bob));
+	const ObjectID far2Id = far2->getID();
+	w.logic->destroyObject(far2);
+	w.frames(2);
+	REQUIRE(w.byId(far2Id) == nullptr);
+	CHECK_FALSE(all(bob));
+	CHECK_FALSE(any(bob));
+
+	// Slashers (a melee weapon, no idle scan): a member that can retaliate
+	Object *s1 = w.unit("Slasher", 'B', 600.0f, 300.0f);
+	Object *nearSrc = w.unit("Dummy", 'A', 630.0f, 300.0f);
+	hit(d1, far1);
+	CHECK(all(bob));
+	hit(s1, nearSrc); // within its VisionRange 150: the melee weapon reaches it from here (RW 0x6FF7FA)
+	REQUIRE(AI::canAttackFromHere(*s1, *nearSrc));
+	CHECK_FALSE(all(bob)); // one attacked member can answer
+	CHECK(any(bob));       // d1 still cannot
+	const ObjectID nearId = nearSrc->getID();
+	w.logic->destroyObject(nearSrc);
+	w.frames(30); // every record is older than the window now
+	REQUIRE(w.byId(nearId) == nullptr);
+	REQUIRE(s1->getAIUpdateInterface()->isIdle());
+	CHECK_FALSE(any(bob));
+	// a far source: not reachable from here, but a quick path to it exists on the open map (RW 0x66403D): it can answer
+	hit(s1, far1);
+	REQUIRE_FALSE(AI::canAttackFromHere(*s1, *far1));
+	CHECK_FALSE(all(bob));
+	CHECK_FALSE(any(bob));
+	// the same unit IMMOBILE (status 0x31): RW 0x6F5BB0 finds no path ("Failure 1"), so it cannot answer
+	s1->setStatus((unsigned)statusBit("IMMOBILE"), true);
+	CHECK(all(bob));
+	CHECK(any(bob));
+	s1->setStatus((unsigned)statusBit("IMMOBILE"), false);
+	// the possible-to-attack filter (RW 0x660CA4): a source the member may not attack (NO_ATTACK_FROM_AI, an AI-source command) cannot be answered
+	CHECK_FALSE(all(bob));
+	far1->setStatus((unsigned)statusBit("NO_ATTACK_FROM_AI"), true);
+	CHECK(all(bob));
+	far1->setStatus((unsigned)statusBit("NO_ATTACK_FROM_AI"), false);
+	CHECK_FALSE(all(bob));
 	CHECK(e.stats().unportedConditions.empty());
 }
 
