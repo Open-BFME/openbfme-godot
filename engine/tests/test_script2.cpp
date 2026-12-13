@@ -487,7 +487,9 @@ TEST_CASE("script2 coverage: the share of the retail script uses (skirmish, camp
 	// waypoint, the timed model condition and twelve conditions: 3008 -> 1528 action uses (5.3 %), 981 -> 463 condition uses (3.2 %)
 	// lane THREATLEVEL-1 (measured on archive a910b91b6: 925 action uses, 288 condition uses): SET_COUNTER_TO_TEAM_THREAT (13 uses) and
 	// UNIT_THREAT_LEVEL / TEAM_THREAT_LEVEL (84 + 108) -> 912 action uses (3.1 %), 96 condition uses (0.7 %)
-	CHECK(a.uncovered <= 912); // tolerance: the pins only shrink as cases are ported
+	// lane CREATE-REINFORCEMENT-AT-UNIT (measured on main 33f872fb plus this port: 788 action uses, 73 condition uses): CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION
+	// (9 uses) and the cases ported since the last pin -> 788 action uses (2.7 %)
+	CHECK(a.uncovered <= 788); // tolerance: the pins only shrink as cases are ported
 	CHECK(c.uncovered <= 96);  // tolerance: as above
 }
 
