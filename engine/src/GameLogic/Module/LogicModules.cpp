@@ -67,6 +67,7 @@
 #include "GameLogic/Module/OCLUpdate.h"
 #include "GameLogic/Module/DetachableRiderUpdate.h"
 #include "GameLogic/Module/SplitHordeSpecialPower.h"
+#include "GameLogic/Module/CombineHordeSpecialPower.h"
 #include "GameLogic/Module/CivilianSpawnCollide.h"
 #include "GameLogic/Module/CivilianSpawnUpdate.h"
 #include "GameLogic/Module/PickupStuffUpdate.h"
@@ -169,6 +170,7 @@ DamageFieldUpdate::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior
 	DetachableRiderUpdate::registerClass(modules);
 	DetachableRiderBody::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 	SplitHordeSpecialPower::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
+	CombineHordeSpecialPower::registerClass(modules); // lane COMBINE-1 (RW 0x652556)
 CivilianSpawnCollide::registerClass(modules);
 	CivilianSpawnUpdate::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 }
