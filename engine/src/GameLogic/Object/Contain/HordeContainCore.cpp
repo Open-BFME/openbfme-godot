@@ -187,8 +187,8 @@ void HordeContainCore::buildSlots(bool fromScratch)
 		}
 	}
 	// the slots no rank owns (RW 0x877669: a record of rank 0 whose two coordinate copies are both the position, appended without a free-list entry):
-	// RW 0x877A17 .. 0x877A34, with LeadersAllowed (data + 0x1F4), one at LeaderPosition (+ 0x200), its index kept at H + 0x268 (not kept here: nothing
-	// ported reads it; the 2.01 data sets no LeadersAllowed); RW 0x8776BB, with BannerCarriersAllowed (+ 0x218), one per BannerCarrierPosition entry (+ 0x20C)
+	// RW 0x877A17 .. 0x877A34, with LeadersAllowed (data + 0x1F4), one at LeaderPosition (+ 0x200), its index kept at H + 0x268 (not stored here: leaderSlot()
+	// computes it, lane COMBINE-1's reader RW 0x876481; the 2.01 data sets no LeadersAllowed); RW 0x8776BB, with BannerCarriersAllowed (+ 0x218), one per BannerCarrierPosition entry (+ 0x20C)
 	auto append = [this](float x, float y) {
 		Slot s;
 		s.x = x;
@@ -269,6 +269,20 @@ int HordeContainCore::bannerSlot(size_t entry) const
 		index += r.positions.size();
 	}
 	index += entry;
+	return index < m_slots.size() ? (int)index : -1;
+}
+
+int HordeContainCore::leaderSlot() const
+{
+	if (m_data.m_leadersAllowed.empty())
+	{
+		return -1;
+	}
+	size_t index = 0;
+	for (const RankInfo &r : m_data.m_rankInfo)
+	{
+		index += r.positions.size();
+	}
 	return index < m_slots.size() ? (int)index : -1;
 }
 
