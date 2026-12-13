@@ -77,3 +77,20 @@ TEST_CASE("modgap2 ship death xfer legacy v1: loads a real UnportedUpdateModule 
 	XferLoad bad(future);
 	CHECK_THROWS_AS(mod->xfer(bad), XferException);
 }
+
+TEST_CASE("modgap2 ship death: variance cannot supply the base rotation divisor")
+{
+    const char objects[] =
+        "Object ZeroDelayShip\n KindOf = SHIP SELECTABLE\n"
+        " Body = ActiveBody BodyTag\n MaxHealth = 100\n End\n"
+        " Behavior = ShipSlowDeathBehavior DeathTag\n DeathTypes = ALL\n"
+        " DestructionDelay = 0\n DestructionDelayVariance = 10000\n End\nEnd\n";
+    for (GameEdition edition : { GameEdition::RotWK201, GameEdition::BFME2_106 }) {
+        combattest::CombatWorld w(objects);
+        w.logic->setEdition(edition);
+        Object *ship = w.unit("ZeroDelayShip", 'A', 300, 300);
+        REQUIRE(ship);
+        CHECK_THROWS_WITH(ship->kill(DAMAGE_UNRESISTABLE, 0),
+                          "ShipSlowDeathBehavior requires a positive DestructionDelay");
+    }
+}

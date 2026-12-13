@@ -11,6 +11,9 @@
 
 // RW 0x00861AA9
 void ShipSlowDeathBehavior::beginSlowDeath(const DieModuleInterface::Event &event) {
+    // The divisor at RW 0x861AA9 / BFME2 0x85EA66 excludes variance. Reject invalid data before changing state.
+    if (data()->m_destructionDelay == 0)
+        throw std::runtime_error("ShipSlowDeathBehavior requires a positive DestructionDelay");
     SlowDeathBehavior::beginSlowDeath(event);
     const float duration = SimMath::fstpDword(SimMath::fildU32(data()->m_destructionDelay));
     const float rate = SimMath::mulf32(SimMath::divf32(3.14159274f, duration), 0.5f);

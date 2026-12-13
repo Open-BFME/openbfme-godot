@@ -708,9 +708,54 @@ void LiveGameAudio::drainDeferredAudio()
 	AudioApi::drainDeferred();
 }
 
+bool LiveGameAudio::applySoundTypeRequest(AudioManager &audio, const ScriptClientRequest &r)
+{
+	const std::string &a = r.action;
+	if (a == "SOUND_REMOVE_ALL_DISABLED")
+	{
+		return true; // RW: case 324 is the switch's break (RW 0x7CF846)
+	}
+	if (a == "SOUND_ENABLE_ALL")
+	{
+		audio.enableAllAudioEvents(VIEW_TACTICAL);
+		return true;
+	}
+	const bool disable = a == "SOUND_DISABLE_TYPE", enable = a == "SOUND_ENABLE_TYPE", remove = a == "SOUND_REMOVE_TYPE";
+	if (!disable && !enable && !remove)
+	{
+		return false;
+	}
+	if (r.params.empty())
+	{
+		return true;
+	}
+	const std::string &name = r.params[0].stringValue;
+	if (disable)
+	{
+		audio.disableAudioEvent(name, VIEW_TACTICAL);
+	}
+	else if (enable)
+	{
+		audio.enableAudioEvent(name, VIEW_TACTICAL);
+	}
+	else
+	{
+		audio.removePlayingAudio(name, VIEW_TACTICAL);
+	}
+	return true;
+}
+
 bool LiveGameAudio::applyScriptRequest(const ScriptClientRequest &r)
 {
 	const std::string &a = r.action;
+	if (a == "SOUND_DISABLE_TYPE" || a == "SOUND_ENABLE_TYPE" || a == "SOUND_ENABLE_ALL" || a == "SOUND_REMOVE_TYPE" || a == "SOUND_REMOVE_ALL_DISABLED")
+	{
+		if (audioAlive() && applySoundTypeRequest(m_audio, r))
+		{
+			++m_scriptAudio.soundTypes;
+		}
+		return true;
+	}
 	// lane CAMPUI-1: MISSION_OBJECTIVE_SOUND is the tracker's ObjectiveAdded / ObjectiveCompletedSound (RW 0x835FAE / 0x836097: an AudioEventRTS with the local
 	// player's index, TheAudio vslot 100), played as PLAY_SOUND_EFFECT plays
 	const bool sound = a == "PLAY_SOUND_EFFECT" || a == "SPEECH_PLAY" || a == "SOUND_PLAY_NAMED" || a == "PLAY_SOUND_EFFECT_AT" || a == "MISSION_OBJECTIVE_SOUND";
