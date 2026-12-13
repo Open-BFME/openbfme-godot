@@ -665,6 +665,7 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/AI/AIMove.cpp
     src/GameLogic/Map/TerrainPathfindSource.cpp
     src/GameClient/MapPathfindObjects.cpp)
+include(cmake/ParticleBoneFollow.cmake)
 # ---- register the manifest once (after every lane's block above) and write it for the audit ----
 list(REMOVE_DUPLICATES OPENBFME_SIM_SOURCES)
 target_sources(openbfme_core PRIVATE ${OPENBFME_SIM_SOURCES})
@@ -803,6 +804,7 @@ if(OPENBFME_BUILD_TESTS)
 include(cmake/AudioFixtures.cmake)
 include(cmake/Local135.cmake)   # LOCAL-135: shared RotWK helpers (OPENBFME_LOCAL135_TESTS)
 add_executable(openbfme_tests
+    ${OPENBFME_PARTICLEBONEFOLLOW_TESTS}
     tests/test_w3d_taint_mask.cpp
     ${OPENBFME_PORT316_TESTS}
       tests/test_ai_attack_charge.cpp
