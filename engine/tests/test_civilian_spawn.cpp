@@ -5,6 +5,8 @@
 #include "GameLogic/SnapshotXfer.h"
 #include "CombatTestUtil.h"
 #include "Common/XferLoad.h"
+#include "Common/StateHash.h"
+#include "GameLogic/AI/AIWorld.h"
 #include "Common/XferSave.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Module/AIUpdate.h"
@@ -96,7 +98,15 @@ TEST_CASE("LOCAL-36: CivilianSpawnUpdate spawns panicking civilian and CivilianS
 		REQUIRE(csu != nullptr);
 		CHECK(csu->spawnFrame() == 1);
 
+		auto &pf = world.logic->aiWorld()->pathfinder();
+		world.logic->aiWorld()->addObjectToPathfindMap(*dest);
+		REQUIRE(pf.cellAt(21, 10)->getType() == PathfindCell::CELL_OBSTACLE);
+		REQUIRE(pf.cellAt(21, 10)->getObstacleID() == dest->getID());
+		const auto previous = pf.ignoreObstacleID();
+		pf.setIgnoreObstacleID(house->getID());
 		UpdateSleepTime sleep = csu->update();
+		CHECK(pf.ignoreObstacleID() == house->getID());
+		pf.setIgnoreObstacleID(previous);
 		CHECK(sleep == (UpdateSleepTime)1);
 
 		Object *spawned = nullptr;
@@ -109,6 +119,7 @@ TEST_CASE("LOCAL-36: CivilianSpawnUpdate spawns panicking civilian and CivilianS
 			}
 		}
 		REQUIRE(spawned != nullptr);
+		CHECK_FALSE(spawned->isDestroyed());
 		static const int kPanicking = CombatNames::modelCondition("PANICKING");
 		CHECK(spawned->testModelCondition(kPanicking));
 		REQUIRE(spawned->getAIUpdateInterface() != nullptr);
@@ -159,6 +170,7 @@ TEST_CASE("CivilianSpawn xfer legacy v1: loads real UnportedBehaviorModule / Unp
 	XferLoad loadU(v1u.data());
 	csu->xfer(loadU);
 	CHECK(loadU.atEnd());
+	CHECK(csu->friend_getNextCallFrame() == (UnsignedInt)UPDATE_SLEEP_FOREVER);
 
 	UnportedBehaviorModule legB(dest, nullptr, MODULEINTERFACE_COLLIDE);
 	XferSave v1b;
@@ -166,4 +178,66 @@ TEST_CASE("CivilianSpawn xfer legacy v1: loads real UnportedBehaviorModule / Unp
 	XferLoad loadB(v1b.data());
 	csc->xfer(loadB);
 	CHECK(loadB.atEnd());
+}
+
+TEST_CASE("CivilianSpawnUpdate diagnoses invalid civilian templates without leaving a live unit")
+{
+	for (const std::string name : { "UnknownCivilian", "TestVictimInfantry" })
+	{
+		std::string ini = kCivilianIni;
+		ini.replace(ini.find("TestFleeingCivilian"), std::string("TestFleeingCivilian").size(), name);
+		combattest::CombatWorld world(ini.c_str());
+		Object *house = world.unit("TestCivilianHouse", 'A', 100, 100);
+		REQUIRE(house);
+		REQUIRE(world.unit("TestCivilianDestination", 'A', 200, 100));
+		auto *mod = dynamic_cast<CivilianSpawnUpdate *>(house->findModule("CivilianSpawnUpdate"));
+		REQUIRE(mod);
+		const std::string error = (name == "UnknownCivilian" ? "CivilianSpawnUpdate: missing Civilian template " :
+			"CivilianSpawnUpdate: no AI on ") + name;
+		CHECK_THROWS_WITH(mod->update(), error.c_str());
+		for (Object *o = world.logic->getFirstObject(); o; o = o->getNextObject())
+		{
+			if (o->getTemplate()->getName() == name)
+			{
+				CHECK(o->isDestroyed());
+			}
+		}
+	}
+}
+
+TEST_CASE("CivilianSpawnUpdate restores the saved interval on a fresh module and hashes it")
+{
+	combattest::CombatWorld world(kCivilianIni);
+	Object *house = world.unit("TestCivilianHouse", 'A', 100, 100);
+	REQUIRE(house);
+	CivilianSpawnUpdateModuleData shortDelay, longDelay;
+	shortDelay.m_spawnDelay = 10;
+	longDelay.m_spawnDelay = 100;
+	CivilianSpawnUpdate source(house, &shortDelay), restored(house, &longDelay);
+	REQUIRE(source.spawnFrame() != restored.spawnFrame());
+	StateHasher before, other, after;
+	source.crc(before);
+	restored.crc(other);
+	CHECK(before.value() != other.value());
+	XferSave saved;
+	source.xfer(saved);
+	XferLoad load(saved.data());
+	restored.xfer(load);
+	REQUIRE(load.atEnd());
+	REQUIRE(saved.data().front() == 3);
+	CHECK(restored.spawnFrame() == source.spawnFrame());
+	restored.crc(after);
+	CHECK(after.value() == before.value());
+
+	// v2 ended after the update block, before the v3 interval word.
+	std::vector<std::uint8_t> v2 = saved.data();
+	REQUIRE(v2.size() > sizeof(std::uint32_t)); // tolerance: version and update block precede the interval
+	v2.resize(v2.size() - sizeof(std::uint32_t));
+	v2.front() = 2;
+	CivilianSpawnUpdate older(house, &longDelay);
+	const unsigned int initial = older.spawnFrame();
+	XferLoad legacy(v2);
+	older.xfer(legacy);
+	CHECK(legacy.atEnd());
+	CHECK(older.spawnFrame() == initial);
 }

@@ -3,6 +3,7 @@
 #include "GameLogic/Module/CivilianSpawnUpdate.h"
 
 #include "Common/INI.h"
+#include "Common/StateHash.h"
 #include "Common/Player.h"
 #include "Common/Thing/ThingFactory.h"
 #include "GameLogic/SnapshotXfer.h"
@@ -67,7 +68,7 @@ UpdateSleepTime CivilianSpawnUpdate::update()
 	const ThingTemplate *unitTemplate = logic.things().findTemplate(m_data->m_civilians[idx]);
 	if (!unitTemplate)
 	{
-		return UPDATE_SLEEP_FOREVER;
+		throw std::runtime_error("CivilianSpawnUpdate: missing Civilian template " + m_data->m_civilians[idx]);
 	}
 
 	// RW 0x882E0C: cvtsi2ss xmm0, dword ptr [edi + 0x10]
@@ -98,6 +99,21 @@ UpdateSleepTime CivilianSpawnUpdate::update()
 	int pick = logic.random().getValue(0, (int)candidates.size() - 1, "CivilianSpawnUpdate.cpp", 0x74);
 	Object *runToObject = candidates[pick];
 
+	// Creating a mover and issuing its order can both reset the shared exclusion.
+	Pathfinder *pf = logic.aiWorld() ? &logic.aiWorld()->pathfinder() : nullptr;
+	struct RestoreObstacle
+	{
+		Pathfinder *pathfinder;
+		PathfindObjectID previous;
+		~RestoreObstacle()
+		{
+			if (pathfinder)
+			{
+				pathfinder->setIgnoreObstacleID(previous);
+			}
+		}
+	} restore{ pf, pf ? pf->ignoreObstacleID() : PATHFIND_INVALID_ID };
+
 	Object *newObj = logic.newObject(unitTemplate, obj->getTeam(), ObjectStatusMaskType{});
 	if (!newObj)
 	{
@@ -117,7 +133,8 @@ UpdateSleepTime CivilianSpawnUpdate::update()
 	AIUpdateInterface *ai = newObj->getAIUpdateInterface();
 	if (!ai)
 	{
-		return UPDATE_SLEEP_FOREVER;
+		logic.destroyObject(newObj);
+		throw std::runtime_error("CivilianSpawnUpdate: no AI on " + m_data->m_civilians[idx]);
 	}
 
 	ai->chooseLocomotorSet(4); // LOCOMOTORSET_PANIC
@@ -135,30 +152,33 @@ UpdateSleepTime CivilianSpawnUpdate::update()
 	ai->mover().ignoreObstacle(runToObject->getID());
 
 	bool pathExists = true;
-	if (AIWorld *world = logic.aiWorld())
+	if (pf)
 	{
-		pathExists = world->pathfinder().quickDoesPathExist(ai->adapter(), newObj->getPosition(), &targetPos, nullptr);
+		// The quick probe reads the pathfinder's own exclusion (RW 0x6F5BB0 / BFME2 0x6F477E).
+		pf->setIgnoreObstacleID(runToObject->getID());
+		pathExists = pf->quickDoesPathExist(ai->adapter(), newObj->getPosition(), &targetPos, nullptr);
 	}
 
 	if (pathExists)
 	{
 		ai->aiMoveToPosition(targetPos, CMD_FROM_AI);
+		ai->mover().ignoreObstacle(PATHFIND_INVALID_ID);
 	}
 	else
 	{
 		logic.destroyObject(newObj);
 	}
 
-	ai->mover().ignoreObstacle(PATHFIND_INVALID_ID);
 	return (UpdateSleepTime)m_spawnFrame;
 }
 
 // RW 0x89A1AC (DONOR BFME2 0x47FA40)
+// Version 3 also stores the interval. Older saves retain the constructor interval and saved wake schedule.
 // Version 2 is the port's block (UpdateModule::xfer). Version 1 is the pre-port UnportedUpdateModule shell
 // (UpdateModule::xfer + uint32_t m_calls): reads/drops the call count so saves made before this PR still load.
 void CivilianSpawnUpdate::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 2 };
+	XferVersion v{ 1, 3 };
 	x.xferVersion(v);
 	xferUpdateModule(x);
 	if (v.current < 2)
@@ -166,12 +186,17 @@ void CivilianSpawnUpdate::xfer(Xfer &x)
 		std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
 		x.xferUnsignedInt(&legacyCalls);
 	}
+	if (v.current >= 3)
+	{
+		x.xferUnsignedInt(&m_spawnFrame);
+	}
 }
 
 // RW 0x882C31 vtable slot 1 -> crc
 void CivilianSpawnUpdate::crc(StateHasher &hasher) const
 {
 	UpdateModule::crc(hasher);
+	hasher.addU32(m_spawnFrame);
 }
 
 // RW 0x6593F7 / DONOR BFME2 0x65824C

@@ -50,7 +50,7 @@ public:
 class CivilianSpawnUpdate : public UpdateModule
 {
 public:
-	OBFME_MODULE_XFER(CivilianSpawnUpdate) // lane SAVE-4b: version 1.2
+	OBFME_MODULE_XFER(CivilianSpawnUpdate) // lane SAVE-4b: version 1.3
 	CivilianSpawnUpdate(Thing *thing, const CivilianSpawnUpdateModuleData *data);
 
 	UpdateSleepTime update() override; // RW 0x882D5B
