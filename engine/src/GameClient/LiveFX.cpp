@@ -1190,6 +1190,17 @@ void LiveFX::updateAttachedSystems()
 	std::vector<const void *> &states = m_states;
 	const std::shared_ptr<const LogicSnapshot> presented = m_game.presentedSnapshot();
 	const bool shroudShown = displayedShroud(presented.get()) != nullptr;
+	// Logic is held during updateAttachedSystems. Copy values only, never emitter pointers, into playback.
+	m_playback.clearProjectedDecals();
+	for (const auto &shadow : m_game.logic().projectedShadows().shadows())
+	{
+		const Drawable *owner = dm.findByObject(shadow->m_objectId);
+		if (!owner || owner->shroudLook().fullyObscured || owner->presentedLook(presented.get(), shroudShown).hidden)
+		{
+			continue;
+		}
+		m_playback.addProjectedShadow(*shadow);
+	}
 	FrameEventMap::iterator events = m_frameEvents.begin();
 	auto attached = m_attached.begin();
 	for (DrawableID id = 1; id < (DrawableID)dm.slotCount(); ++id)

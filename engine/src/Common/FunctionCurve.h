@@ -35,6 +35,8 @@ struct CurveKey
 	float m_value = 0.0f;
 	float m_inTangent = 0.0f;
 	float m_outTangent = 0.0f;
+	bool m_explicitIn = false;
+	bool m_explicitOut = false;
 };
 
 class FunctionCurve

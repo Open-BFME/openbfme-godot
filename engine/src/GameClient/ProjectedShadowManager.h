@@ -23,6 +23,9 @@
 #include <string>
 #include <vector>
 
+class ProjectedShadowManager;
+struct FXDecalDesc;
+
 class ShadowChild
 {
 public:
@@ -50,7 +53,10 @@ public:
 		std::uint8_t m_byte26 = 1; ///< worldAlign
 	};
 
-	Shadow() = default;
+	explicit Shadow(ProjectedShadowManager &owner) : m_owner(owner) {}
+	ProjectedShadowManager &m_owner;
+	std::uint32_t m_objectId = 0;
+	FXDecalDesc decal(const ShadowChild &child) const;
 	virtual ~Shadow() = default;
 	virtual void vslot0() {}
 	virtual void vslot1() {}
@@ -74,8 +80,7 @@ public:
 class ProjectedShadowManager
 {
 public:
-	ProjectedShadowManager();
-	virtual ~ProjectedShadowManager();
+	virtual ~ProjectedShadowManager() = default;
 
 	virtual void m0() {}
 	virtual void m1() {}
@@ -90,6 +95,4 @@ public:
 private:
 	std::vector<std::unique_ptr<Shadow>> m_shadows;
 };
-
-extern ProjectedShadowManager *TheProjectedShadowManager;
 

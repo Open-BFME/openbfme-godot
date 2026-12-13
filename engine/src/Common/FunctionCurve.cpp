@@ -9,7 +9,7 @@
 #include "GameLogic/SimMath.h"
 
 #include <algorithm>
-#include <cstdlib>
+#include <limits>
 #include <cstring>
 #include <stdexcept>
 
@@ -26,9 +26,19 @@ const char *kCurvePaddingNames[] = {
 	nullptr
 };
 
+int cycleIndex(float x)
+{
+	const int i = SimMath::truncToInt32(x);
+	if (i == std::numeric_limits<int>::min() && x != -2147483648.0f)
+	{
+		throw std::range_error("FunctionCurve cycle index out of range");
+	}
+	return i;
+}
+
 float floorF32(float x)
 {
-	const int i = static_cast<int>(x);
+	const int i = cycleIndex(x);
 	const float fi = SimMath::sseFromInt32(i);
 	return fi > x ? SimMath::subf32(fi, 1.0f) : fi;
 }
@@ -36,7 +46,7 @@ float floorF32(float x)
 float fmodF32(float x, float y)
 {
 	const float q = SimMath::divf32(x, y);
-	const float iq = SimMath::sseFromInt32(static_cast<int>(q));
+	const float iq = SimMath::sseFromInt32(cycleIndex(q));
 	return SimMath::subf32(x, SimMath::mulf32(iq, y));
 }
 
@@ -58,6 +68,8 @@ void FunctionCurve::addKey(float time, float value, const float *inTangent, cons
 	CurveKey key;
 	key.m_time = time;
 	key.m_value = value;
+	key.m_explicitIn = inTangent != nullptr;
+	key.m_explicitOut = outTangent != nullptr;
 	if (inTangent)
 	{
 		key.m_inTangent = *inTangent;
@@ -83,7 +95,7 @@ void FunctionCurve::addKey(float time, float value, const float *inTangent, cons
 	if (dt > 1e-6f)
 	{
 		const float slope = SimMath::divf32(SimMath::subf32(value, prev.m_value), dt);
-		if (!outTangent)
+		if (!prev.m_explicitOut)
 		{
 			prev.m_outTangent = slope;
 		}
@@ -91,7 +103,7 @@ void FunctionCurve::addKey(float time, float value, const float *inTangent, cons
 		{
 			key.m_inTangent = slope;
 		}
-		if (m_keys.size() == 1 && !inTangent)
+		if (m_keys.size() == 1 && !prev.m_explicitIn)
 		{
 			prev.m_inTangent = slope;
 		}
@@ -144,7 +156,7 @@ float FunctionCurve::operator()(float t) const
 				const float cycles = floorF32(SimMath::divf32(SimMath::subf32(t, t0), span));
 				const float offset = SimMath::subf32(SimMath::subf32(t, t0), SimMath::mulf32(cycles, span));
 				const float deltaVal = SimMath::subf32(m_keys.back().m_value, m_keys.front().m_value);
-				return SimMath::addf32((*this)(SimMath::addf32(t0, offset)), SimMath::mulf32(cycles, deltaVal));
+				return SimMath::addf32((*this)(std::clamp(SimMath::addf32(t0, offset), t0, t1)), SimMath::mulf32(cycles, deltaVal));
 			}
 			break;
 		case CurvePadding::MIRROR:
@@ -186,7 +198,7 @@ float FunctionCurve::operator()(float t) const
 				const float cycles = floorF32(SimMath::divf32(SimMath::subf32(t, t0), span));
 				const float offset = SimMath::subf32(SimMath::subf32(t, t0), SimMath::mulf32(cycles, span));
 				const float deltaVal = SimMath::subf32(m_keys.back().m_value, m_keys.front().m_value);
-				return SimMath::addf32((*this)(SimMath::addf32(t0, offset)), SimMath::mulf32(cycles, deltaVal));
+				return SimMath::addf32((*this)(std::clamp(SimMath::addf32(t0, offset), t0, t1)), SimMath::mulf32(cycles, deltaVal));
 			}
 			break;
 		case CurvePadding::MIRROR:
@@ -302,15 +314,6 @@ void FunctionCurve::parseFunctionCurve(INI *ini, void *, void *store, const void
 		return;
 	}
 
-	char *endptr = nullptr;
-	const float val = std::strtof(token, &endptr);
-	if (endptr && endptr != token && *endptr == '\0')
-	{
-		curve->m_keys.clear();
-		curve->addKey(0.0f, val);
-		return;
-	}
-
 	if (AsciiStringUtil::compareNoCase(token, "FCurve") == 0 || AsciiStringUtil::compareNoCase(token, "Keys") == 0)
 	{
 		curve->m_keys.clear();
@@ -318,5 +321,7 @@ void FunctionCurve::parseFunctionCurve(INI *ini, void *, void *store, const void
 		return;
 	}
 
-	throw INIException(3, "'FCurve' expected, got '%s'", token);
+	const float value = ini->scanReal(token);
+	curve->m_keys.clear();
+	curve->addKey(0.0f, value);
 }

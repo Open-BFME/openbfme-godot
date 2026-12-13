@@ -3,17 +3,27 @@
 
 #include "GameClient/ProjectedShadowManager.h"
 
+#include "GameClient/FXList.h"
 #include <algorithm>
 
-ProjectedShadowManager *TheProjectedShadowManager = nullptr;
+// The two additive children are presented as independent terrain decals (RW 0x8B0075 / BFME2 0x4AC9FA).
+FXDecalDesc Shadow::decal(const ShadowChild &child) const
+{
+	FXDecalDesc d;
+	d.name = m_texture;
+	d.shader = 1;
+	d.position = m_pos08;
+	d.size = child.m_sizeX;
+	d.yaw = child.m_angle;
+	d.color = m_color;
+	d.opacityStart = d.opacityPeak = d.opacityEnd = m_opacity;
+	d.lifetimeFrames = -1; // replaced at the next presented frame
+	return d;
+}
 
 void Shadow::release()
 {
-	m_active = false;
-	if (TheProjectedShadowManager)
-	{
-		TheProjectedShadowManager->removeShadow(this);
-	}
+	m_owner.removeShadow(this);
 }
 
 void Shadow::setColor(std::uint32_t c)
@@ -26,25 +36,9 @@ void Shadow::setOpacity(int o)
 	m_opacity = std::clamp(o, 0, 255);
 }
 
-ProjectedShadowManager::ProjectedShadowManager()
-{
-	if (!TheProjectedShadowManager)
-	{
-		TheProjectedShadowManager = this;
-	}
-}
-
-ProjectedShadowManager::~ProjectedShadowManager()
-{
-	if (TheProjectedShadowManager == this)
-	{
-		TheProjectedShadowManager = nullptr;
-	}
-}
-
 Shadow *ProjectedShadowManager::createEmitter(int type, const Shadow::ShadowTypeInfo *b, const Shadow::ShadowTypeInfo *c)
 {
-	auto shadow = std::make_unique<Shadow>();
+	auto shadow = std::make_unique<Shadow>(*this);
 	shadow->m_shadowType = type;
 	if (b)
 	{

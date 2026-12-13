@@ -71,7 +71,7 @@ PartTheHeavensUpdate::~PartTheHeavensUpdate()
 // RW 0x8B0155 / BFME2 0x4ACADA
 void PartTheHeavensUpdate::createEmitter()
 {
-	if (m_shadow != nullptr || !m_data || m_data->m_texture.empty() || !TheProjectedShadowManager)
+	if (m_shadow != nullptr || !m_data || m_data->m_texture.empty() || !getObject())
 	{
 		return;
 	}
@@ -88,9 +88,10 @@ void PartTheHeavensUpdate::createEmitter()
 	ev.m_float14 = 0.0f;
 	ev.m_float18 = 0.0f;
 
-	m_shadow = TheProjectedShadowManager->createEmitter(0x40, &ev, &ev);
+	m_shadow = getObject()->logic().projectedShadows().createEmitter(0x40, &ev, &ev);
 	if (m_shadow != nullptr && getObject())
 	{
+		m_shadow->m_objectId = getObject()->getID();
 		m_shadow->m_pos08 = *getObject()->getPosition();
 		m_shadow->setColor(m_data->m_color);
 	}
@@ -107,7 +108,7 @@ void PartTheHeavensUpdate::sampleCurves(int elapsed)
 	float t = SimMath::sseFromInt32(elapsed);
 	m_currentRadius = SimMath::mulf32(2.0f, m_data->m_radius(t));
 	m_currentAngleRads = SimMath::mulf32(m_data->m_angle(t), kRadsPerDegree);
-	int rawOpacity = (int)SimMath::mulf32(m_data->m_opacity(t), 255.0f);
+	int rawOpacity = SimMath::truncToInt32(SimMath::mulf32(m_data->m_opacity(t), 255.0f));
 	m_currentOpacity = (std::uint8_t)std::clamp(rawOpacity, 0, 255);
 
 	if (m_shadow)
@@ -142,7 +143,7 @@ UpdateSleepTime PartTheHeavensUpdate::update()
 		}
 	}
 
-	if (elapsed == 0)
+	if (!m_shadow)
 	{
 		createEmitter();
 	}
@@ -154,7 +155,10 @@ UpdateSleepTime PartTheHeavensUpdate::update()
 // RW 0x8B0263 / BFME2 0x4ACBE8
 void PartTheHeavensUpdate::loadPostProcess()
 {
-	createEmitter();
+	if (getObject())
+	{
+		update(); // Reconstruct and sample without advancing the scheduler or the clock.
+	}
 }
 
 // Version 2 is the port's block. Version 1 is the pre-port UnportedUpdateModule shell (UpdateModule::xfer + uint32_t m_calls):
@@ -169,9 +173,15 @@ void PartTheHeavensUpdate::xfer(Xfer &x)
 		std::uint32_t legacyCalls = 0; // UnportedUpdateModule::m_calls
 		x.xferUnsignedInt(&legacyCalls);
 		m_startFrame = 0u;
-		return;
 	}
-	x.xferUnsignedInt(&m_startFrame);
+	else
+	{
+		x.xferUnsignedInt(&m_startFrame);
+	}
+	if (x.isLoading())
+	{
+		loadPostProcess();
+	}
 }
 
 void PartTheHeavensUpdate::registerClass(ModuleFactory &modules)
