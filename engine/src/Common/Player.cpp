@@ -114,6 +114,10 @@ void Player::init(const PlayerTemplate *pt, std::uint32_t defaultStartingCash)
 	m_handicap = 0;
 	m_colorExplicit = false;
 	m_unitsShouldHunt = false; // RW 0x6B0401: + 0x35D cleared by the init (lane DECOMP-2, Sol's review)
+	// RW 0x6B03DE / 0x6B03E5: + 0x358 (units) and + 0x359 (structures) may be built; setPlayerType, called after the init (Player::initFromDict RW 0x6B0866
+	// then RW 0x6B0A01 / 0x6B0A26), decides + 0x358 for a computer player
+	m_canBuildUnits = true;
+	m_canBuildBase = true;
 	m_resourceGathering.reset(); // lane LUMBER1: ZH Player::init makes a new ResourceGatheringManager (RW + 0x304)
 	m_lightPoints.reset();       // PORT-113: RW 0x6B0355 (the levels), 0x6B0362 (the points)
 	m_money.init();
@@ -172,6 +176,30 @@ void Player::init(const PlayerTemplate *pt, std::uint32_t defaultStartingCash)
 				m_host->reportUpgradeEva(*this, *u, true);
 			}
 		}
+	}
+}
+
+// RW 0x6AA450 Player::setPlayerType(type, skirmish): stores the type (+ 0x5C), deletes the old AI (+ 0x2FC) and makes the new one. A COMPUTER player gets an AI; a
+// HUMAN one only when `skirmish` and SkirmishAIData MakeAllSkirmishSidesAIControlled ([0xDE4938] + 0x96C, RW 0x6AA48D) are set; any other player gets none. The AI
+// is a plain AIPlayer when `skirmish` is false and AIData ForceSkirmishAI (TheAI's data + 0x65, RW 0x6AA4A7) is not set: its constructor (RW 0x8F7F2B) stores
+// + 0x358 = 0 (RW 0x8F7FB5, ebx = 0 from RW 0x8F7F41), the player may not build units until a script enables it (PLAYER_ENABLE_UNIT_CONSTRUCTION RW 0x7BBEE6).
+// Otherwise it is an AISkirmishPlayer (constructor RW 0x8F3DF3: the AIPlayer one, then + 0x358 = 1 at RW 0x8F3E5C). Without an AI the flag keeps its value:
+// PlayerList::newGame's no-human fallback (RW 0x6A8B8E) calls setPlayerType(HUMAN, false) on a player initFromDict made a computer one, it stays at 0.
+// `skirmish` is initFromDict's (RW 0x6B090B .. 0x6B0995: the side's playerIsSkirmish and a match among the game's slots, set at RW 0x6B0A0E); the PlayerList
+// passes it for computer players only. The AI objects are not ported here, only their constructors' effect on + 0x358.
+void Player::setPlayerType(PlayerType type, bool skirmish)
+{
+	m_type = type;
+	m_skirmish = skirmish;
+	resetAITeamSeconds(); // RW 0x6AA450 deletes the player's AIPlayer (+ 0x2FC) and makes a new one (RW 0x8F7F2B) for a computer player
+	// Data values this port does not read here: AIData ForceSkirmishAI (RotWK Data\INI\Default\AIData.ini: No; the port does not parse it) and SkirmishAIData
+	// MakeAllSkirmishSidesAIControlled (RotWK Data\INI\Default\SkirmishAIData.ini: No; parsed by SkirmishAIData, the player list does not see the store, and a
+	// human's `skirmish` is not passed)
+	const bool forceSkirmishAI = false;
+	const bool makeAllSkirmishSidesAIControlled = false;
+	if (type == PLAYER_COMPUTER || (skirmish && makeAllSkirmishSidesAIControlled))
+	{
+		m_canBuildUnits = skirmish || forceSkirmishAI;
 	}
 }
 

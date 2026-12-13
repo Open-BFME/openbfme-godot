@@ -6,6 +6,7 @@
 #include "doctest.h"
 #include "LogicTestUtil.h"
 
+#include "Common/StateHash.h"
 #include "GameLogic/Map/SidesList.h"
 
 using namespace logictest;
@@ -331,4 +332,114 @@ TEST_CASE("players: Player::init clears the PLAYER_HUNT flag (+ 0x35D, RW 0x6B04
 	REQUIRE(alice->unitsShouldHunt());
 	alice->init(alice->getPlayerTemplate(), 2000);
 	CHECK_FALSE(alice->unitsShouldHunt());
+}
+
+namespace
+{
+SidesInfo skirmishSide(const std::string &name, const std::string &faction)
+{
+	SidesInfo s = side(name, faction, false);
+	s.dict.setBool("playerIsSkirmish", true);
+	return s;
+}
+} // namespace
+
+TEST_CASE("players: Player::setPlayerType (RW 0x6AA450) gives a computer player without a skirmish AI no unit building (+ 0x358 = 0, AIPlayer ctor RW 0x8F7FB5); "
+		  "a skirmish computer player (AISkirmishPlayer RW 0x8F3E5C), a human and the neutral player keep it; structures stay allowed")
+{
+	LogicWorld lw;
+	SidesList sides;
+	sides.sides.push_back(side("", "FactionNeutral", false));
+	sides.sides.push_back(side("Human", "FactionA", true));
+	sides.sides.push_back(side("Campaign", "FactionB", false));       // a campaign map's computer side: playerIsSkirmish absent
+	sides.sides.push_back(skirmishSide("SkirmishAI", "FactionB"));     // playerIsSkirmish (initFromDict RW 0x6B090B .. 0x6B0A0E)
+	sides.teams.push_back(team("team", "", true));
+	sides.teams.push_back(team("teamHuman", "Human", true));
+	sides.teams.push_back(team("teamCampaign", "Campaign", true));
+	sides.teams.push_back(team("teamSkirmishAI", "SkirmishAI", true));
+	REQUIRE(lw.players.newGame(sides, 1000).empty());
+	PlayerList &pl = lw.players;
+	Player *human = pl.findPlayerWithName("Human"), *campaign = pl.findPlayerWithName("Campaign"), *skirmish = pl.findPlayerWithName("SkirmishAI");
+	REQUIRE(human);
+	REQUIRE(campaign);
+	REQUIRE(skirmish);
+	CHECK(campaign->getPlayerType() == PLAYER_COMPUTER);
+	CHECK_FALSE(campaign->isSkirmishAI());
+	CHECK_FALSE(campaign->canBuildUnits()); // RW 0x8F7FB5
+	CHECK(campaign->canBuildBase());        // + 0x359 is not the AI's (Player::init RW 0x6B03E5)
+	CHECK(skirmish->getPlayerType() == PLAYER_COMPUTER);
+	CHECK(skirmish->isSkirmishAI());
+	CHECK(skirmish->canBuildUnits()); // RW 0x8F3E5C
+	CHECK(skirmish->canBuildBase());
+	CHECK(human->getPlayerType() == PLAYER_HUMAN);
+	CHECK(human->canBuildUnits()); // no AI: Player::init's value (RW 0x6B03DE)
+	CHECK(human->canBuildBase());
+	// the neutral player: PlayerList::init (RW 0x6A8916) only inits it (RW 0x6A8927) and newGame skips the nameless side (RW 0x6A8A98 / 0x6A8AA2): no AI
+	CHECK(pl.getNeutralPlayer()->canBuildUnits());
+	CHECK(pl.getNeutralPlayer()->canBuildBase());
+	// a script turns it on (PLAYER_ENABLE_UNIT_CONSTRUCTION RW 0x7BBEE6), and the state hash sees it (Player::crc)
+	StateHasher before;
+	pl.crc(before);
+	campaign->setCanBuildUnits(true);
+	StateHasher after;
+	pl.crc(after);
+	CHECK(before.value() != after.value());
+}
+
+TEST_CASE("players: the no-human fallback (RW 0x6A8B8E: setPlayerType(HUMAN, false) after initFromDict) makes no AI, so the picked player keeps + 0x358 = 0")
+{
+	LogicWorld lw;
+	SidesList sides;
+	sides.sides.push_back(side("", "FactionNeutral", false));
+	sides.sides.push_back(side("First", "FactionA", false));
+	sides.sides.push_back(side("Second", "FactionB", false));
+	sides.teams.push_back(team("team", "", true));
+	sides.teams.push_back(team("teamFirst", "First", true));
+	sides.teams.push_back(team("teamSecond", "Second", true));
+	REQUIRE(lw.players.newGame(sides, 1000).empty());
+	Player *first = lw.players.findPlayerWithName("First"), *second = lw.players.findPlayerWithName("Second");
+	REQUIRE(first);
+	REQUIRE(second);
+	CHECK(lw.players.getLocalPlayer() == first);
+	CHECK(first->getPlayerType() == PLAYER_HUMAN);
+	CHECK_FALSE(first->canBuildUnits());
+	CHECK(first->canBuildBase());
+	CHECK(second->getPlayerType() == PLAYER_COMPUTER);
+	CHECK_FALSE(second->canBuildUnits());
+}
+
+TEST_CASE("players: Player::init sets both build flags (RW 0x6B03DE / 0x6B03E5) before setPlayerType decides: a map side the skirmish slots take over is "
+		  "re-initialised and keeps unit building as an AI slot or a human")
+{
+	LogicWorld lw;
+	Player *bob = lw.players.findPlayerWithName("Bob");
+	REQUIRE(bob);
+	bob->setCanBuildBase(false);
+	bob->setPlayerType(PLAYER_COMPUTER, false);
+	REQUIRE_FALSE(bob->canBuildUnits());
+	bob->init(bob->getPlayerTemplate(), 2000);
+	CHECK(bob->canBuildUnits());
+	CHECK(bob->canBuildBase());
+	// the slots path: newGame made Campaign a computer side without the skirmish AI, applySkirmishSlots inits it again and makes it a skirmish AI (or a human)
+	SidesList sides;
+	sides.sides.push_back(side("", "FactionNeutral", false));
+	sides.sides.push_back(side("Player_1", "FactionA", false));
+	sides.sides.push_back(side("Player_2", "FactionB", false));
+	sides.sides.push_back(side("Player_3", "FactionB", false));
+	sides.teams.push_back(team("team", "", true));
+	sides.teams.push_back(team("teamPlayer_1", "Player_1", true));
+	sides.teams.push_back(team("teamPlayer_2", "Player_2", true));
+	sides.teams.push_back(team("teamPlayer_3", "Player_3", true));
+	REQUIRE(lw.players.newGame(sides, 1000).empty());
+	REQUIRE_FALSE(lw.players.findPlayerWithName("Player_2")->canBuildUnits());
+	REQUIRE_FALSE(lw.players.findPlayerWithName("Player_3")->canBuildUnits());
+	SkirmishSetup slots;
+	slots.players.push_back({ "Player_1", "FactionA", true, 0, 0, 0 });
+	slots.players.push_back({ "Player_2", "FactionB", false, 1, 0, 1 });
+	slots.defaultStartingCash = 1000;
+	REQUIRE(lw.players.applySkirmishSlots(slots).empty());
+	CHECK(lw.players.findPlayerWithName("Player_1")->canBuildUnits());
+	CHECK(lw.players.findPlayerWithName("Player_2")->canBuildUnits());
+	CHECK(lw.players.findPlayerWithName("Player_2")->isSkirmishAI());
+	CHECK_FALSE(lw.players.findPlayerWithName("Player_3")->canBuildUnits()); // not a slot: the map's computer side as it was
 }
