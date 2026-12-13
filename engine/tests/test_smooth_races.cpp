@@ -181,6 +181,10 @@ TEST_CASE("smooth1 r4: the worker's requests and event lookups while the owner i
 	AudioApi::install(nullptr);
 	std::atomic<bool> done{ false };
 	std::atomic<int> valid{ 0 };
+	// Keep the first manager installed through the first lookup, even if either thread runs alone.
+	auto m = std::make_unique<MiniAudio>();
+	AudioApi::install(m->mgr.get());
+	std::atomic<bool> firstLookup{ false };
 	std::thread worker([&] {
 		for (int i = 0; i < 4000; ++i)
 		{
@@ -188,24 +192,27 @@ TEST_CASE("smooth1 r4: the worker's requests and event lookups while the owner i
 			{
 				++valid;
 			}
+			if (i == 0) firstLookup = true;
 			AudioApi::playSoundForObject("Click", (std::uint32_t)i);
 			AudioApi::postWeaponFireSound("Click", (std::uint32_t)i, 0, (std::uint32_t)i);
 		}
 		done = true;
 	});
+	while (!firstLookup.load()) std::this_thread::yield();
 	int rounds = 0;
-	while (!done.load())
+	for (;;)
 	{
-		auto m = std::make_unique<MiniAudio>();
-		AudioApi::install(m->mgr.get());
 		AudioApi::drainDeferred();
 		AudioApi::install(nullptr); // GameAudio::shutdown's order: uninstall, then destroy
 		m.reset();
 		++rounds;
+		if (done.load()) break;
+		m = std::make_unique<MiniAudio>();
+		AudioApi::install(m->mgr.get());
 	}
 	worker.join();
 	AudioApi::drainDeferred();
-	CHECK(rounds > 0);
+	CHECK(valid.load() > 0); // tolerance: the first lookup must succeed; subsequent lookups race with teardown
 	MESSAGE("manager rounds " << rounds << ", lookups that found the event " << valid.load());
 }
 
