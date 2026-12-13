@@ -665,6 +665,38 @@ def test_the_ci_check_needs_every_other_job():
     assert len(set(names)) == len(names) and names.count("CI") == 1
 
 
+def test_ci_builds_have_verified_audio_before_configure_and_test():
+    import yaml
+    jobs = yaml.safe_load(PR_YML)["jobs"]
+    generate = "python3 tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures"
+    for name, build in (("linux", "cmake -S engine"), ("windows", "tools/release/build_windows.sh")):
+        job = jobs[name]
+        assert not job.get("needs")
+        commands = [step.get("run", "") for step in job["steps"]]
+        install = next(i for i, cmd in enumerate(commands) if "apt-get install" in cmd and {"lame", "mpg123"} <= set(cmd.split()))
+        assert install < commands.index(generate) < next(i for i, cmd in enumerate(commands) if build in cmd)
+        assert not any("actions/download-artifact@" in step.get("uses", "") for step in job["steps"])
+
+    for name in ("msvc", "macos", "windows-tests"):
+        job = jobs[name]
+        downloads = [step["with"]["name"] for step in job["steps"] if step.get("uses", "").startswith("actions/download-artifact@")]
+        if name == "windows-tests":
+            assert set(job["needs"]) == {"fixtures", "windows"}
+            assert set(downloads) == {"mp3-reference-fixtures", "windows-binaries"}
+        else:
+            assert job["needs"] == "fixtures" and downloads == ["mp3-reference-fixtures"]
+
+
+def test_ci_msvc_cache_migration_keeps_the_old_seed_and_push_only_writes():
+    import yaml
+    job = yaml.safe_load(PR_YML)["jobs"]["msvc"]
+    restore, save = [s for s in job["steps"] if s.get("uses", "").startswith("actions/cache/")]
+    assert restore["with"]["key"] == save["with"]["key"] == "ccache-msvc-v2-${{ github.sha }}"
+    assert restore["with"]["restore-keys"].splitlines() == ["ccache-msvc-v2-", "ccache-msvc-"]
+    assert save["if"] == ("github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || "
+                          f"!startsWith(steps.{restore['id']}.outputs.cache-matched-key, 'ccache-msvc-v2-'))")
+
+
 def test_the_ci_script_fails_on_every_non_success(tmp_path):
     import yaml
     script = yaml.safe_load(PR_YML)["jobs"]["ci"]["steps"][0]["run"]

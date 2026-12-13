@@ -94,6 +94,8 @@ jobs:
 
   fixtures:
     name: Reference MP3 fixtures
+    # Windows and macOS consume this artifact. Both Ubuntu builds can make and
+    # verify the same streams during setup, even while this job queues.
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -116,7 +118,6 @@ jobs:
   linux:
     name: Linux engine build and unit tests
     runs-on: ubuntu-24.04
-    needs: fixtures
     # a cold compiler cache took 24 minutes (PUBLICCI-1, 2026-10-19); a warm one about 3
     timeout-minutes: 40
     env:
@@ -131,11 +132,9 @@ jobs:
       - name: Install the build tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends ninja-build ccache
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: mp3-reference-fixtures
-          path: workspace/audio_fixtures
+          sudo apt-get install -y -q --no-install-recommends ninja-build ccache lame mpg123
+      - name: Generate and verify the reference streams
+        run: python3 tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures
       - name: Restore the compiler cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -171,7 +170,6 @@ jobs:
     # the release's own recipe (tools/release/build_windows.sh: the pinned llvm-mingw, the tests, the peer and the GDExtension, the DLL's
     # PDB scrub and package audit) without the Godot export
     runs-on: ubuntu-24.04
-    needs: fixtures
     timeout-minutes: 40
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -188,11 +186,9 @@ jobs:
       - name: Install the build tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends ninja-build ccache
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: mp3-reference-fixtures
-          path: workspace/audio_fixtures
+          sudo apt-get install -y -q --no-install-recommends ninja-build ccache lame mpg123
+      - name: Generate and verify the reference streams
+        run: python3 tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures
       - name: Restore the compiler cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -283,7 +279,11 @@ jobs:
     timeout-minutes: 90
     env:
       CCACHE_DIR: ${{ github.workspace }}\.ccache
-      CCACHE_MAXSIZE: 3G
+      # At 3G, small PRs restoring the same main cache saw 386–429 misses
+      # and 100–115 cleanups per build.
+      # Compress new entries more tightly to limit the shared archive size.
+      CCACHE_MAXSIZE: 4G
+      CCACHE_COMPRESSLEVEL: "6"
       CCACHE_NOHASHDIR: "1"
       # cl.exe's timestamp differs between runners, and ccache's default check then misses every compile
       CCACHE_COMPILERCHECK: content
@@ -320,11 +320,14 @@ jobs:
           name: mp3-reference-fixtures
           path: workspace/audio_fixtures
       - name: Restore the compiler cache
+        id: msvc_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-msvc-${{ github.sha }}
-          restore-keys: ccache-msvc-
+          key: ccache-msvc-v2-${{ github.sha }}
+          restore-keys: |
+            ccache-msvc-v2-
+            ccache-msvc-
       - name: Build (build.bat)
         shell: pwsh
         run: |
@@ -337,12 +340,12 @@ jobs:
         shell: bash
         run: bash tools/release/ccache_save.sh
       - name: Save the compiler cache (pushes only)
-        # a push to main saves the cache pull requests restore; a ci/** branch's cache is visible to that branch only
-        if: github.event_name == 'push' && steps.refresh.outputs.save == 'true'
+        # Seed the larger working set once, even if the old cache missed less than 5%.
+        if: github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.msvc_cache.outputs.cache-matched-key, 'ccache-msvc-v2-'))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-msvc-${{ github.sha }}
+          key: ccache-msvc-v2-${{ github.sha }}
       - name: Unit tests (the tests that need the game skip)
         shell: bash
         run: engine/build/openbfme_tests.exe

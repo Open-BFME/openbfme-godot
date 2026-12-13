@@ -1592,6 +1592,7 @@ runners only, with `permissions: contents: read`, pinned action shas, no secrets
 | --- | --- | --- |
 | `lint` | ubuntu-24.04 | actionlint 1.7.12 and zizmor 1.31.1 (offline), downloads checked by SHA-256 |
 | `gate` | ubuntu-24.04 | the commit gate on the pull request's changes, `pr_audit.py` (built-in privacy rules + the `.github` policy; no private denylist), `pr_pytest.py` |
+| `fixtures` | ubuntu-24.04 | generate and verify the reference MP3 streams for `msvc`, `macos` and `windows-tests`. The Ubuntu builds generate and verify their own copies so they can start independently |
 | `linux` | ubuntu-24.04 | engine core + `openbfme_tests` build (ccache), the unit tests that need no game files |
 | `windows` | ubuntu-24.04 | `tools/release/build_windows.sh --no-export`: the release's llvm-mingw cross build (tests, peer, GDExtension, PDB scrub, DLL audit); the binaries go to `windows-tests` |
 | `windows-tests` | windows-2025 | those cross-built binaries on real Windows: the unit tests that need no game files, then `tools/test_gdscript.py` with Godot 4.7.2 and the DLL. A junction gives the Linux build's absolute test paths a home |
@@ -1607,6 +1608,9 @@ macOS job leaves out `test_netlag2.cpp`, `test_mpdrop3_farewell.cpp` and `test_o
 
 `msvc`, measured 2026-11-05: a cold build took 37 and 64 minutes, a warm one 3, and the tests 2. It sets `CCACHE_COMPILERCHECK=content`:
 `cl.exe`'s timestamp differs between runners, and with ccache's default check every compile missed.
+On 2026-12-13 small pull requests restoring the same 3 GB main cache missed 386 to 429 compilations and ran 100 to 115 cleanups
+per build. The MSVC cache now allows 4 GB and compresses new entries at level 6. The first push can seed `ccache-msvc-v2-` from
+the previous cache. Subsequent pushes refresh it when at least 5% of cacheable calls miss or the counters are unavailable.
 
 GitHub keeps 10 GB of compiler caches for this repository and evicts the least recently used. One push to main saves about 6.6 GB (2026-11-05:
 `windows` 1.9, `msvc` 1.7, `linux` 1.4, the sanitizers 1.5, `macos` 0.2), so a `ci/**` branch that saves a full set can evict main's and
