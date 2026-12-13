@@ -212,17 +212,23 @@ TEST_CASE("netlag2 net retail: a 2-player LAN game on real UDP with early orders
 	OPENBFME_REQUIRE_START(s);
 	const Run r = lanGame("early", "--fixed-run-ahead --script-phase random", "--record netlag2_early.replay");
 	checkGame(r, -1, "LAN, run-ahead 1, early orders");
+	int early = 0;
 	for (size_t i = 0; i < r.reports.size(); ++i)
 	{
 		INFO("peer " << i << ": " << field(r.reports[i], "command_delay_frames") << "; " << field(r.reports[i], "early_orders"));
 		const std::map<int, int> d = delays(r.reports[i]);
-		CHECK(d.count(0) == 1); // some orders ran on the next frame
 		for (const auto &kv : d)
 		{
 			CHECK((kv.first == 0 || kv.first == 1));
 		}
-		CHECK(std::atoi(field(r.reports[i], "early_orders").c_str()) == d.at(0));
+		const int peerEarly = d.count(0) ? d.at(0) : 0;
+		CHECK(std::atoi(field(r.reports[i], "early_orders").c_str()) == peerEarly);
+		early += peerEarly;
 	}
+	// some orders ran on the next frame - in the game, not on each peer: the host's scripted orders come on four frames only (30, 75, 105, 120), at the
+	// same phases every run (--script-phase random draws from a generator seeded by the slot), and two of them reach the next frame within about 20 ms
+	// of the lead (57 .. 74 ms measured on loopback), so whether one of the host's runs early is the clocks' jitter (2 of 10 runs: none)
+	CHECK(early > 0); // tolerance: how many of the orders beat the lead depends on the clocks (3 .. 15 of 18 .. 24 orders in 10 runs); the case asks that some do
 	checkReplay("netlag2_early.replay", r, "the early-orders game's replay");
 }
 
