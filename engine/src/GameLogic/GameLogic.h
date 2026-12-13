@@ -69,6 +69,7 @@
 #include "GameLogic/ObjectTypes.h"
 
 #include <array>
+#include <atomic>
 #include <cfloat>
 #include <functional>
 #include <map>
@@ -539,6 +540,20 @@ public:
 	void setTerrain(const TerrainLogic *terrain) { m_terrain = terrain; }
 	bool hasTerrain() const { return m_terrain != nullptr; }
 	const TerrainLogic *terrain() const { return m_terrain; }
+	// MAP_SWITCH_BORDER: TheTerrainLogic's active boundary (W3DTerrainLogic + 0x3C; 0 from the constructor, RW 0x6847F9, and from every map load, RW
+	// 0x4629AA). It lives here because the port's TerrainLogic is the immutable map view (as the trees, TheTerrainLogic + 0x578). Atomic: the client
+	// (TacticalCamera, the placement's snap view) reads it while the logic worker runs (GameLogic/Map/ActiveBoundary.cpp)
+	int activeBoundary() const { return m_activeBoundary.load(std::memory_order_relaxed); }
+	// TerrainLogic vslot 0x20 (RW 0x462637, W3DTerrainLogic::getExtent): lo (0, 0), hi the active boundary's cells * 10.0f; false without a terrain or
+	// without boundaries (retail: hi (0, 0))
+	bool getActiveExtent(float &hiX, float &hiY) const;
+	// RW 0x680E15 TerrainLogic::setActiveBoundary: true when the boundary changed (an index out of range, the active one or a boundary of zero width or
+	// height changes nothing); then ThePartitionManager's region, TheShroudManager's grid, TheTerrainResourceManager's grid and every object follow it
+	bool setActiveBoundary(int boundary);
+	// GameData PartitionCellSize (GlobalData + 0xD4): the cell size setActiveBoundary gives TheTerrainResourceManager's new grid (RW 0x680E9B); 0 (a
+	// logic no game configured) leaves that grid alone
+	void setPartitionCellSize(float size) { m_partitionCellSize = size; }
+	float partitionCellSize() const { return m_partitionCellSize; }
 	// lane PROD-1: what production asks the produced objects' AI to do (GameLogic/AI/AICommandSink.h)
 	AICommandSink &aiCommands() { return m_aiCommands; }
 	// lane PROD-1: the producer of the NEXT object newObject makes (consumed by its constructor, so the creation modules already see it: HordeContain
@@ -1251,6 +1266,8 @@ private:
 	std::vector<std::pair<const ThingTemplate *, const CrushTemplateInfo *>> m_crushById;
 	std::vector<std::string> m_errors;
 	const TerrainLogic *m_terrain = nullptr;
+	std::atomic<int> m_activeBoundary{ 0 }; ///< MAP_SWITCH_BORDER: TheTerrainLogic + 0x3C
+	float m_partitionCellSize = 0.0f;       ///< GlobalData + 0xD4 (setActiveBoundary's resource grid)
 	AICommandSink m_aiCommands;
 	ObjectID m_pendingProducer = INVALID_ID;
 	ProductionSettings m_productionSettings;

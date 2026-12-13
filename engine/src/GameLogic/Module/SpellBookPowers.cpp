@@ -201,15 +201,15 @@ void WeatherFamilySpecialPower::zeroBurnDecay()
 
 namespace
 {
-// TerrainLogic vslot 0x20 (RW 0x462637, W3DTerrainLogic::getExtent): lo = (0, 0), hi = the ACTIVE boundary (+ 0x3C) * 10. The active boundary is taken as 0
-// (only a script changes it: S-921). A logic without TerrainLogic (the test games) takes TheAI's pathfind terrain (its getExtent) instead.
+// TerrainLogic vslot 0x20 (RW 0x462637, W3DTerrainLogic::getExtent): lo = (0, 0), hi = the ACTIVE boundary (+ 0x3C) * 10 (a script switches it:
+// MAP_SWITCH_BORDER). A logic without TerrainLogic (the test games) takes TheAI's pathfind terrain (its getExtent) instead.
 bool spellTerrainExtent(GameLogic &logic, float &loX, float &loY, float &hiX, float &hiY)
 {
-	if (const TerrainLogic *t = logic.terrain())
+	if (logic.terrain())
 	{
 		loX = 0.0f;
 		loY = 0.0f;
-		return t->getExtent(0, hiX, hiY);
+		return logic.getActiveExtent(hiX, hiY);
 	}
 	if (AIWorld *ai = logic.aiWorld())
 	{
@@ -609,7 +609,7 @@ std::vector<std::string> SpellBookPowers::stopLines()
 		"retail's FROM_CENTER_2D; OCLSpecialPower's USE_SECONDARY_OBJECT_LOCATION search uses the 2D centre distance",
 		"[S-921] spell book power classes (lane SPELL-2): PlayerUpgrade, Darkness, FreezingRain, CloudBreak, Taint, ElvenWood, ProductionSpeedBonus, "
 		"Scavenger, UntamedAllegiance and Devastate run their logic do* paths, with the map-centre FX (TerrainLogic vslot 0x20 = RW 0x462637, the "
-		"active boundary taken as 0: only scripts change it) and CloudBreak's SunbeamObject grid (RW 0x8C8B57: every created sunbeam draws what its "
+		"active boundary, switched by MAP_SWITCH_BORDER) and CloudBreak's SunbeamObject grid (RW 0x8C8B57: every created sunbeam draws what its "
 		"constructor and sendObjectCreated draw, TWO logic random draws each for the retail CloudBreakSunbeam (LifetimeUpdate's lifetime and the seed), "
 		"2 * N per cast for N grid points); not ported (counted per cast): the fire grid burn rate (RW 0x687C4C), CloudBreak's fire put-out (RW 0x68F383) "
 		"and the sunbeams' Lua terror (their panic gameplay), the production speed bonus consumer (RW 0x6AF3C8 is stored only), the defect side effects "

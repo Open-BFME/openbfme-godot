@@ -110,7 +110,7 @@ struct PortSnapView
 	bool buildRulesLoaded = false;
 	float minDistFromEdgeOfMapForBuild = 0.0f;
 	bool hasPlayableExtent = false;
-	float playableMaxX = 0.0f, playableMaxY = 0.0f; // active boundary 0; the active-boundary selector remains S-921
+	float playableMaxX = 0.0f, playableMaxY = 0.0f; // the active boundary when the view was taken (MAP_SWITCH_BORDER switches it)
 };
 bool portSnapView(GameLogic &logic, const ThingTemplate &build, PortSnapView &out);
 bool getPortTransform(const PortSnapView &view, const Coord3D &pos, float angle, float &outAngle, Coord3D &outPos);

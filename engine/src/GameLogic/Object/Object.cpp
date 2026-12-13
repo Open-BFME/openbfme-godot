@@ -452,14 +452,14 @@ void Object::reactToTransformChange(const Coord3D *oldPos, float)
 }
 
 // lane CAMPUI-1: RW 0x69355D after updateTriggerAreaFlags: TheTerrainLogic vslot 0x20 (RW 0x462637, W3DTerrainLogic::getExtent: lo (0, 0), hi the active
-// boundary * 10) and OFF_MAP (+ 0x458 bit 3) set unless lo < x < hi and lo < y < hi (RW 0x6936B2 sets, RW 0x6936A9 clears). The active boundary is 0
-// (only a script changes it, TerrainLogic::setActiveBoundary RW 0x680E15 with Object::friend_notifyOfNewMapBoundary RW 0x68BCBD: not ported, S-921).
+// boundary * 10) and OFF_MAP (+ 0x458 bit 3) set unless lo < x < hi and lo < y < hi (RW 0x6936B2 sets, RW 0x6936A9 clears). A script switches the
+// active boundary (MAP_SWITCH_BORDER: TerrainLogic::setActiveBoundary RW 0x680E15, then Object::friend_notifyOfNewMapBoundary RW 0x68BCBD runs this test
+// for every object; GameLogic/Map/ActiveBoundary.cpp).
 // A logic without a TerrainLogic (the flat test games) has no map extent: nothing is off the map there
 void Object::updateOffMapStatus()
 {
-	const TerrainLogic *terrain = m_logic.terrain();
 	float hiX = 0.0f, hiY = 0.0f;
-	if (!terrain || !terrain->getExtent(0, hiX, hiY))
+	if (!m_logic.getActiveExtent(hiX, hiY))
 	{
 		m_offMap = false;
 		return;
