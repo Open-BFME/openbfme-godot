@@ -490,8 +490,9 @@ TEST_CASE("script2 coverage: the share of the retail script uses (skirmish, camp
 	// lane THREATLEVEL-1 (measured on archive a910b91b6: 925 action uses, 288 condition uses): SET_COUNTER_TO_TEAM_THREAT (13 uses) and
 	// UNIT_THREAT_LEVEL / TEAM_THREAT_LEVEL (84 + 108) -> 912 action uses (3.1 %), 96 condition uses (0.7 %)
 	// NAMED_STOP (13 uses, RW 0x7C9C6D) -> 784 action uses (2.7 %)
-	CHECK(a.uncovered <= 784); // tolerance: the pins only shrink as cases are ported
-	CHECK(c.uncovered <= 96);  // tolerance: as above
+	// measured on main 3f05a5f4 with SET_TEAM_REFERENCE (four uses) -> 780 action uses (2.7 %), 73 condition uses (0.5 %)
+	CHECK(a.uncovered <= 780); // tolerance: the pins only shrink as cases are ported
+	CHECK(c.uncovered <= 73);  // tolerance: as above
 }
 
 namespace
