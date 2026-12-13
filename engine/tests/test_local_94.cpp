@@ -872,9 +872,9 @@ TEST_CASE("LOCAL-94 ScriptEngine v9 xfer: pre-v9 (v5/v8) payloads load cleanly a
 	CHECK(evalNear("CampDestroyed", 2));
 	CHECK(evalNear("RingDropped", 1));
 
-	// Future version 10 is rejected.
+	// A version above the newest (10, the topple directions of PR #553) is rejected.
 	std::vector<std::uint8_t> future = saveV9.data();
-	future.front() = 10;
+	future.front() = 11;
 	XferLoad bad(future);
 	CHECK_THROWS_AS(fx.logic->scriptEngine().xfer(bad), XferException);
 }

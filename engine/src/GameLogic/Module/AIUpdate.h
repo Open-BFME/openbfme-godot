@@ -248,6 +248,7 @@ public:
 	// (AIWaypointPath.cpp); false when nothing changed
 	bool aiFollowWaypointPath(int waypointId, CommandSourceType source, bool asTeam, bool exact);
 	bool aiWander(int waypointId, CommandSourceType source);
+	bool aiWanderInPlace(CommandSourceType source); // AICMD_WANDER_IN_PLACE 0x2C (RW 0x7C82EF -> privateWanderInPlace RW 0x66488A)
 	// lane WARG-1: AI commands 0x10 / 0x11 (RW 0x754A3C / 0x754AAA -> RW 0x66C1C9): the attack-follow state 0x22 / 0x23 from the waypoint (AIWaypointPath.h)
 	bool aiAttackFollowWaypointPath(int waypointId, int maxShotsToFire, CommandSourceType source, bool asTeam);
 	// RW 0x664CD6: a HORDE_MEMBER (status 0x26) reads its horde's AI (RW 0x693A1A(0), the horde's AI + 0x260), up the chain
@@ -320,6 +321,9 @@ public:
 	void aiExit(Object *container, CommandSourceType source);
 	// AI command 0x3E -> RW 0x664767: AIHordeExitState (53)
 	void aiHordeExit(Object *container, CommandSourceType source);
+	// lane COMBINE-1 (GameLogic/AI/AICombineState.h): RW 0x770F43 aiCombine (AI command 0x45) -> RW 0x66AD2A -> AI vslot 0xC8 privateCombine RW 0x664533: with
+	// ActionManager::canCombine (RW 0x82C254) the machine is cleared, `other` is the goal, the source is kept and AICombineState (60) runs
+	void aiCombine(Object *other, CommandSourceType source);
 	// RW 0x881FF3: AI command 0x2E -> AI vslot 0x13C RW 0x66491A: nothing for an object that cannot move (RW 0x690E97); else state 20 (flee), not ported: counted (S-221)
 	void aiFleeFromObject(Object *from, CommandSourceType source);
 
