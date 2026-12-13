@@ -186,7 +186,11 @@ enum ConditionType
 	PLAYER_BUILT_UPGRADE = 69,
 	PLAYER_BUILT_UPGRADE_FROM_NAMED = 70,
 	CAN_BUILD_OBJECTTYPE_AT_BASE = 169,
-	PLAYER_HAS_NUM_UNITS_WITH_UPGRADE = 178
+	PLAYER_HAS_NUM_UNITS_WITH_UPGRADE = 178,
+	// lane RANK-DIST, each read from the RotWK body
+	PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT = 161,
+	NAMED_RANK_LEVEL = 172,
+	ANY_HERO_REACHED_RANK = 176
 };
 
 int kindOfBit(const char *name)
@@ -207,6 +211,24 @@ bool countsForArea(const Object &o)
 		}
 	}
 	return !o.isEffectivelyDead() && !o.isDestroyed();
+}
+
+// ThingTemplate::isKindOfUnit (RW 0x6618E6): any of INFANTRY, CAVALRY, MONSTER, MACHINE, AIRCRAFT (the set RW 0x6615E5 builds once, KindOf 8 .. 12) and
+// none of STRUCTURE, INERT, HORDE (RW 0x66158D: 7, 89, 109), both tested on the template's mask (+ 0x108, RW 0x661359)
+bool isKindOfUnit(const Object &o)
+{
+	static const int anyOf[] = { kindOfBit("INFANTRY"), kindOfBit("CAVALRY"), kindOfBit("MONSTER"), kindOfBit("MACHINE"), kindOfBit("AIRCRAFT") };
+	static const int noneOf[] = { kindOfBit("STRUCTURE"), kindOfBit("INERT"), kindOfBit("HORDE") };
+	bool unit = false;
+	for (int b : anyOf)
+	{
+		unit = unit || (b >= 0 && o.isKindOf((unsigned)b));
+	}
+	for (int b : noneOf)
+	{
+		unit = unit && !(b >= 0 && o.isKindOf((unsigned)b));
+	}
+	return unit;
 }
 
 bool isKindOfName(const Object &o, const char *name)
@@ -1178,6 +1200,41 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		}
 		return true;
 	}
+	case NAMED_RANK_LEVEL: // lane RANK-DIST: RW 0x7EB8C7 (jump table 0x7ED414 + (172 - 5) * 4) -> RW 0x7E9EB0(unit, level)
+	{
+		// the unit (RW 0x75A3D8; no alive test) and its experience tracker (Object + 0x26C): its rank (+ 0x24) at least the level (setge). No unit: the
+		// warning below to the script debug window (RW 0x604D85; retail shows it once per process, the flag RW 0xDE8874; here every miss is noted), false.
+		// No tracker: false
+		const Object *o = engine.getUnitNamed(param(c, 0).stringValue);
+		if (!o)
+		{
+			engine.note("ScriptConditions::evaluateNamedUnitRankLevel: Unit not found: " + param(c, 0).stringValue);
+			return false;
+		}
+		const ExperienceTracker *xp = o->getExperienceTracker();
+		return xp && xp->getRank() >= param(c, 1).intValue;
+	}
+	case ANY_HERO_REACHED_RANK: // lane RANK-DIST: RW 0x7ED17D (jump table 0x7ED414 + (176 - 5) * 4) -> RW 0x7E91B1(player, count, rank)
+	{
+		// the player only when the mask is that one player's bit (RW 0x75968D -> RW 0x6A85B6; none: false); its team members (Player + 0x34C prototypes ->
+		// + 0x334 teams -> members, no alive test) that are HERO (template + 0x113 bit 2, KindOf 90) with an experience tracker whose rank (+ 0x24) is at
+		// least parameter 2 are counted; then (counted >= parameter 1)
+		const Player *p = playerOfMask(engine, param(c, 0).stringValue);
+		if (!p)
+		{
+			return false;
+		}
+		static const int kHero = kindOfBit("HERO");
+		std::int32_t heroes = 0;
+		forPlayerTeamMembers(logic, p, [&](Object &o) {
+			const ExperienceTracker *xp = o.getExperienceTracker();
+			if (kHero >= 0 && o.isKindOf((unsigned)kHero) && xp && xp->getRank() >= param(c, 2).intValue)
+			{
+				++heroes;
+			}
+		});
+		return heroes >= param(c, 1).intValue;
+	}
 	case PLAYER_HAS_OBJECT_COMPARISON: // RW 0x7EAA59 (players, op, count, types)
 	{
 		// the types (RW 0x96E85F) resolved to templates (RW 0x77907A); none -> false. Per player RW 0x6ABAF7(.., alive, .., not under construction) over
@@ -1905,6 +1962,55 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		}
 		return compare(param(c, 2).intValue, total, limit);
 	}
+	case PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT: // lane RANK-DIST: RW 0x7EC6D1 (jump table 0x7ED414 + (161 - 5) * 4) -> RW 0x7E6C7C
+	{
+		// (player, op, count, distance, unit). The record RW 0x7E6140 builds: centre (0, 0, 0), squared distance 0, counted 0, limit 0x7FFFFFFE, then the
+		// limit = parameter 2. The distance below 0 becomes 0 (comiss; a NaN stays), squared under SSE. The unit (RW 0x75A3D8; no alive test) gives the
+		// centre (Object + 0x38); without one the centre stays (0, 0, 0) and the squared distance is -1.0 (RW 0xBD19DC), so every unit counts. Then per
+		// player of the mask (RW 0x6A85EE), as long as the count is not above the limit, Player::iterateObjects (RW 0x6ABABD: + 0x34C prototypes ->
+		// Team::iterateObjects RW 0x7A18D7 / 0x7A0626 over every team's members, no alive test) with RW 0x7E6C0F: a member with a template that is
+		// isKindOfUnit (RW 0x6618E6) and whose 3D squared distance (dz * dz + dy * dy, + dx * dx, each the member minus the centre) is above the squared
+		// distance (comiss, strictly) counts; above the limit the walk stops. Then (counted op limit) by parameter 1 (0 <, 1 <=, 2 ==, 3 >=, 4 >, 5 !=,
+		// anything else false). The stops never change the answer: a count above the limit compares as the full count would
+		const std::int32_t limit = param(c, 2).intValue;
+		float distance = param(c, 3).realValue;
+		if (0.0f > distance)
+		{
+			distance = 0.0f;
+		}
+		Coord3D centre{ 0.0f, 0.0f, 0.0f };
+		float distanceSq = SimMath::sseMul(distance, distance);
+		if (const Object *o = engine.getUnitNamed(param(c, 4).stringValue))
+		{
+			centre = *o->getPosition();
+		}
+		else
+		{
+			distanceSq = -1.0f;
+		}
+		std::int32_t counted = 0;
+		for (Player *p : players(engine, param(c, 0).stringValue))
+		{
+			if (counted > limit)
+			{
+				break;
+			}
+			forPlayerTeamMembers(logic, p, [&](Object &o) {
+				if (counted > limit || !o.getTemplate() || !isKindOfUnit(o))
+				{
+					return;
+				}
+				const Coord3D *q = o.getPosition();
+				const float dx = SimMath::sseSub(q->x, centre.x), dy = SimMath::sseSub(q->y, centre.y), dz = SimMath::sseSub(q->z, centre.z);
+				const float sq = SimMath::sseAdd(SimMath::sseAdd(SimMath::sseMul(dz, dz), SimMath::sseMul(dy, dy)), SimMath::sseMul(dx, dx));
+				if (sq > distanceSq)
+				{
+					++counted;
+				}
+			});
+		}
+		return compare(param(c, 1).intValue, counted, limit);
+	}
 	case COMPARE_NUM_PLAYERS_IN_GAME: // RW 0x7E5FA5 (BFME2 ScriptConditions.cpp, tier A) -> RW 0x6A8630(0)
 	{
 		// the players with a template of a playable side (+ 0x151) that are not defeated (+ 0x754 / + 0x35A)
@@ -2123,22 +2229,8 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 			const std::uint32_t mask = playerMaskOf(engine, param(c, 0).stringValue);
 			if (mask != 0)
 			{
-				static const int kInfantry = kindOfBit("INFANTRY"), kCavalry = kindOfBit("CAVALRY"), kMonster = kindOfBit("MONSTER"),
-								 kMachine = kindOfBit("MACHINE"), kAircraft = kindOfBit("AIRCRAFT"), kStructure = kindOfBit("STRUCTURE"),
-								 kInert = kindOfBit("INERT"), kHorde = kindOfBit("HORDE");
 				PartitionFilterFn filter([&](Object &o) {
-					const bool anyUnitKind = (kInfantry >= 0 && o.isKindOf((unsigned)kInfantry)) ||
-						(kCavalry >= 0 && o.isKindOf((unsigned)kCavalry)) ||
-						(kMonster >= 0 && o.isKindOf((unsigned)kMonster)) ||
-						(kMachine >= 0 && o.isKindOf((unsigned)kMachine)) ||
-						(kAircraft >= 0 && o.isKindOf((unsigned)kAircraft));
-					if (!anyUnitKind)
-					{
-						return false;
-					}
-					if ((kStructure >= 0 && o.isKindOf((unsigned)kStructure)) ||
-						(kInert >= 0 && o.isKindOf((unsigned)kInert)) ||
-						(kHorde >= 0 && o.isKindOf((unsigned)kHorde)))
+					if (!isKindOfUnit(o))
 					{
 						return false;
 					}
