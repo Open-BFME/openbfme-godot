@@ -127,6 +127,8 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 	auto snap = std::make_shared<LogicSnapshot>();
 	snap->frame = logic.getFrame();
 	snap->showBehindBuildingMarkers = logic.getShowBehindBuildingMarkers(); // lane OCCLUDE-1
+	snap->showDrawableIconUI = logic.getShowDrawableIconUI();               // LOCAL-94
+	snap->particleCapMode = logic.getParticleCapMode();                     // LOCAL-94
 	snap->useBehindBuildingMarker = logic.settings().useBehindBuildingMarker;
 	snap->occludedColorLuminanceScale = logic.settings().occludedColorLuminanceScale;
 	const UnsignedInt occlusionFrame = RTS3DSceneOcclusion::occlusionFrame(snap->frame, logic.settings().defaultOcclusionDelay); // RW 0x470C15 .. 0x470C38
@@ -328,6 +330,14 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 		}
 		s.instanceScale = o->getInstanceScale();
 		s.moveSpeed = drawSpeedOf(*o); // lane SMOOTH-3
+		if (const AIUpdateInterface *ai = o->getAIUpdateInterface())
+		{
+			if (const Locomotor *l = ai->curLocomotor())
+			{
+				s.locomotorTemplate = &l->getTemplate();
+			}
+			s.aboveTerrain = ai->adapter().isSignificantlyAboveTerrain(); // RW 0x70C55D
+		}
 		s.scriptTarget = DrawableScriptTarget::capture(logic, *o); // lane FX-3
 		// the radar's inputs (Radar::blips: retail's live test of the same conditions)
 		if (const Player *owner = o->getControllingPlayer())

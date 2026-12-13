@@ -34,6 +34,8 @@
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/Module/CastleModules.h"
 #include "GameLogic/Module/ConstructionModules.h"
+#include "Common/SpecialPower.h"
+#include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/System/InvisibilityManager.h"
 #include "GameLogic/System/ShroudManager.h"
@@ -104,7 +106,9 @@ enum ConditionType
 	UNIT_HAS_OBJECT_STATUS = 80,
 	TEAM_ALL_HAS_OBJECT_STATUS = 81,
 	TEAM_SOME_HAVE_OBJECT_STATUS = 82,
+	SKIRMISH_SPECIAL_POWER_READY = 85,
 	SKIRMISH_PLAYER_FACTION = 87,
+	REGION_CAMPS_SHOULD_UNPACK = 167,
 	TEAM_HAS_CUSTOM_STATE = 143,
 	TEAM_HAS_UNITS = 10,
 	NAMED_INSIDE_AREA = 13,
@@ -132,6 +136,8 @@ enum ConditionType
 	SKIRMISH_PLAYER_HAS_UNITS_IN_AREA = 96,
 	PLAYER_ACQUIRED_SCIENCE = 100,
 	PLAYER_CAN_PURCHASE_SCIENCE = 102,
+	PLAYER_LOST_OBJECT_TYPE = 104,
+	IS_NUM_OF_UNITS_BELONGING_TO_PLAYER_NEAR_EVA_EVENT_LAST_PLAYED_LOCATION_COMPARISON_INT = 187,
 	START_POSITION_IS = 107,
 	COUNTER_COUNTER = 111,
 	COUNTER_SECONDS = 112,
@@ -167,6 +173,7 @@ enum ConditionType
 	NAMED_BUILDING_IS_EMPTY = 78,
 	PLAYER_HAS_SCIENCEPURCHASEPOINTS = 101,
 	PLAYER_HAS_KILLED_TYPE_UNITS = 129,
+	PLAYER_COMPARE_RANK = 145,
 	PLAYER_HAS_OBJECT_OF_VETERANCY = 146,
 	PLAYER_HAS_NUMBER_OBJECTS_WITH_MODELCONDITION = 160,
 	COMPARE_NUM_PLAYERS_IN_GAME = 168,
@@ -1807,6 +1814,11 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		const ContainModuleInterface *ct = o ? o->getContain() : nullptr;
 		return ct && ct->getContainCount() == 0;
 	}
+	case PLAYER_COMPARE_RANK: // RW 0x7ECFF6 -> RW 0x7E5EC8(player, op, rank): exact single-player mask (RW 0x6A85B6), compare m_rankLevel (+0x1C)
+	{
+		const Player *p = playerOfMask(engine, param(c, 0).stringValue);
+		return p && compare(param(c, 1).intValue, p->science().getRankLevel(), param(c, 2).intValue);
+	}
 	case PLAYER_HAS_SCIENCEPURCHASEPOINTS: // RW 0x7E50AE (BFME2 ScriptConditions.cpp, tier A): any player with at least the points
 		for (Player *p : players(engine, param(c, 0).stringValue))
 		{
@@ -2058,6 +2070,86 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		});
 		return count >= param(c, 1).intValue;
 	}
+	case PLAYER_LOST_OBJECT_TYPE:
+	{
+		// LOCAL-94: RW 0x7ECBDF -> RW 0x7EACCE (DONOR BFME2 0x003E9EB0, ScriptConditions::evaluatePlayerLostObjectType).
+		// Resolves the object type / list (RW 0x96E85F -> RW 0x77907A; empty: false), then walks each player of the mask (RW 0x75968D / 0x6A85EE):
+		// counts living, built objects of those templates (RW 0x7BDF78 -> RW 0x6ABAF7(ignoreDead = 1, ignoreUnderConstruction = 1)), reads
+		// ScriptEngine::getObjectCount (RW 0x605DB0), updates ScriptEngine::setObjectCount when the count changed (RW 0x607822), and returns true
+		// immediately when sumOfObjs < currentCount (RW 0x7EADF3).
+		const std::string &typeSpec = param(c, 1).stringValue;
+		std::vector<const ThingTemplate *> types;
+		for (const std::string &n : typeNames(engine, typeSpec))
+		{
+			if (const ThingTemplate *t = logic.things().findTemplate(n))
+			{
+				types.push_back(t);
+			}
+		}
+		if (types.empty())
+		{
+			return false;
+		}
+		for (Player *p : players(engine, param(c, 0).stringValue))
+		{
+			const int sumOfObjs = countPlayerObjects(logic, *p, types, true);
+			const int currentCount = engine.getObjectCount(p->getPlayerIndex(), typeSpec);
+			if (sumOfObjs != currentCount)
+			{
+				engine.setObjectCount(p->getPlayerIndex(), typeSpec, sumOfObjs);
+			}
+			if (sumOfObjs < currentCount)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+	case IS_NUM_OF_UNITS_BELONGING_TO_PLAYER_NEAR_EVA_EVENT_LAST_PLAYED_LOCATION_COMPARISON_INT:
+	{
+		// LOCAL-94: RW 0x7ED34F -> RW 0x7EB582 (DONOR BFME2 0x003EA764,
+		// ScriptConditions::evaluateIsNumOfUnitsBelongingToPlayerNearEvaEventLastPlayedLocationComparisonInt).
+		// Resolves the Eva event name in TheEva (RW 0xDE3670 -> RW 0x5DDEA2; unknown: count 0), asks Eva::lastPlayedPosition (RW 0x5DCDBB;
+		// never played: count 0), builds the player mask (RW 0x75968D; 0: count 0), and counts objects within param(1).realValue of that
+		// position (FROM_BOUNDINGSPHERE_2D, RW 0xA39340) passing PartitionFilterIsKindOfUnit (vtable RW 0xC4BE68, allow RW 0x6619D5 ->
+		// ThingTemplate::isKindOfUnit RW 0x6618E6: any of {INFANTRY, CAVALRY, MONSTER, MACHINE, AIRCRAFT} RW 0x6615E5 and none of
+		// {STRUCTURE, INERT, HORDE} RW 0x66158D) and PartitionFilterPlayerAffiliation (vtable RW 0xC36030, allow RW 0x6610B0: controlling
+		// player in mask); compares the count with param(4).intValue by param(3).intValue.
+		int count = 0;
+		// Logic-side EVA event position recorded deterministically by the simulation (avoids reading client-side AudioApi::currentEva()).
+		Coord3D pos{};
+		if (engine.lastEvaEventLocation(param(c, 2).stringValue, &pos))
+		{
+			const std::uint32_t mask = playerMaskOf(engine, param(c, 0).stringValue);
+			if (mask != 0)
+			{
+				static const int kInfantry = kindOfBit("INFANTRY"), kCavalry = kindOfBit("CAVALRY"), kMonster = kindOfBit("MONSTER"),
+								 kMachine = kindOfBit("MACHINE"), kAircraft = kindOfBit("AIRCRAFT"), kStructure = kindOfBit("STRUCTURE"),
+								 kInert = kindOfBit("INERT"), kHorde = kindOfBit("HORDE");
+				PartitionFilterFn filter([&](Object &o) {
+					const bool anyUnitKind = (kInfantry >= 0 && o.isKindOf((unsigned)kInfantry)) ||
+						(kCavalry >= 0 && o.isKindOf((unsigned)kCavalry)) ||
+						(kMonster >= 0 && o.isKindOf((unsigned)kMonster)) ||
+						(kMachine >= 0 && o.isKindOf((unsigned)kMachine)) ||
+						(kAircraft >= 0 && o.isKindOf((unsigned)kAircraft));
+					if (!anyUnitKind)
+					{
+						return false;
+					}
+					if ((kStructure >= 0 && o.isKindOf((unsigned)kStructure)) ||
+						(kInert >= 0 && o.isKindOf((unsigned)kInert)) ||
+						(kHorde >= 0 && o.isKindOf((unsigned)kHorde)))
+					{
+						return false;
+					}
+					const Player *owner = o.getControllingPlayer();
+					return owner && (mask & (1u << owner->getPlayerIndex())) != 0;
+				});
+				count = (int)logic.partition().iterateObjectsInRange(pos, param(c, 1).realValue, FROM_BOUNDINGSPHERE_2D, { &filter }, ITER_FASTEST).size();
+			}
+		}
+		return compare(param(c, 3).intValue, count, param(c, 4).intValue);
+	}
 	case UNIT_THREAT_LEVEL:
 	case TEAM_THREAT_LEVEL:
 	{
@@ -2092,6 +2184,40 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		}
 		return compareReal(param(c, 1).intValue, threat, param(c, 2).realValue);
 	}
+	case SKIRMISH_SPECIAL_POWER_READY: // RW 0x7EC79F -> RW 0x7E9C33 (player, specialPower; Parameter + 0x20 retry cache not ported: evaluated every time)
+	{
+		logic.noteStop("[S-7188] SKIRMISH_SPECIAL_POWER_READY (RW 0x7E9C33, #343): retail's retry cache (the power parameter's int, Parameter + 0x20: -1 for an "
+			"unknown power, else the frame before which the condition answers no without a scan, set after a scan that finds no ready power to "
+			"min(now + 10 * LOGICFRAMES_PER_SECOND, the earliest module ready frame, vslot 0x10)) is not ported: the condition scans every evaluation, so it can "
+			"answer yes earlier than retail"); // S-7188 (#343 review)
+		const SpecialPowerTemplate *sp = TheSpecialPowerStore ? TheSpecialPowerStore->findSpecialPowerTemplate(param(c, 1).stringValue) : nullptr; // RW 0x69C146
+		if (!sp)
+		{
+			return false;
+		}
+		for (Player *p : ScriptConditions::players(engine, param(c, 0).stringValue)) // RW 0x75968D / RW 0x6A85EE
+		{
+			for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+			{
+				if (o->getControllingPlayer() != p)
+				{
+					continue;
+				}
+				if (o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) || o->getDisabledMask() != DISABLEDMASK_NONE) // RW 0x44DDEC(2), RW 0x9325B4 (+0x1C8)
+				{
+					continue;
+				}
+				const SpecialPowerModuleInterface *mod = SpecialPowerModules::findModule(*o, sp); // RW 0x68C26D
+				if (mod && SpecialPowerModules::canUseSpecialPower(*o, sp) && mod->isReady()) // RW 0x7B1D79, vslot 0x04
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+	case REGION_CAMPS_SHOULD_UNPACK: // RW 0x7ED40B (jump table 0x7ED414 + (167 - 5) * 4): xor al, al in both RotWK 2.01 and BFME2 1.06
+		return false;
 	default:
 		engine.noteUnportedCondition(t->name);
 		return false;

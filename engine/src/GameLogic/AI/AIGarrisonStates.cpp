@@ -132,7 +132,7 @@ bool GarrisonRules::canAttackAsNewTarget(Object &obj, Object &victim, CommandSou
 	return w && w->canAttackObject(victim, source, false);
 }
 
-// RW 0x690E97
+// Object::isMobile: RW 0x690E97 (tier A = BFME2 0x6907A1, decomp Code/Libraries/Source/WWVegas/WWLib/Object_isMobile.cpp:52)
 bool GarrisonRules::isMobile(const Object &obj)
 {
 	static const int immobile = CombatNames::kindOf("IMMOBILE");
