@@ -31,8 +31,14 @@ TEST_CASE("W3DTaintMask: fireColour, texel, lowColour/lowTexel, UV mapping, and 
 	const RGBColor taintCol{ 0.3f, 0.2f, 0.1f };
 	const RGBColor elvenCol{ 0.1f, 0.8f, 0.2f };
 	CHECK(W3DTaintMask::lowTexel(0, 0, 0x80, taintCol, elvenCol, plain, 0xFF) == 0x80FFFFFFu);
-	const std::uint32_t taintedLow = W3DTaintMask::lowTexel(0, 0, 0x00, taintCol, elvenCol, plain, 0xFF);
-	CHECK((taintedLow >> 24) == 0x00u);
+	// At full strength the two patterns offset RGB by (+3,-2,-3) or (-2,+3,+2) hundredths.
+	CHECK(W3DTaintMask::lowTexel(0, 0, 0x00, taintCol, elvenCol, plain, 0xFF) == 0x00542D11u);
+	CHECK(W3DTaintMask::lowTexel(1, 1, 0x00, taintCol, elvenCol, plain, 0xFF) == 0x00473A1Eu);
+	CHECK(W3DTaintMask::lowTexel(0, 0, 0xFF, taintCol, elvenCol, plain, 0xFF) == 0xFF21C62Bu);
+	CHECK(W3DTaintMask::lowTexel(1, 1, 0xFF, taintCol, elvenCol, plain, 0xFF) == 0xFF14D338u);
+	// (0.08, 0.83, 0.22) times the fire tint and 128, truncated to bytes.
+	const RGBColor tint{ 0.5f, 0.25f, 1.0f };
+	CHECK(W3DTaintMask::lowTexel(1, 1, 0xFF, taintCol, elvenCol, tint, 0x80) == 0xFF051A1Cu);
 
 	// Cell centre and UV mapping
 	CHECK(W3DTaintMask::cellCentre(2, 10.0f) == 25);
