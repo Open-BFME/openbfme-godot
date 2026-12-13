@@ -489,6 +489,14 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 {
 	GameLogic &logic = engine.logic();
 	const TerrainLogic *terrain = logic.terrain();
+	if (name == "NAMED_SET_TOPPLE_DIRECTION") // RW 0x7CDD1B -> TheScriptEngine RW 0x759C9C(unit name, point)
+	{
+		// the name as written, no unit lookup; the point of a COORD3D parameter, else 0, 0, 0 (RW 0x7B32DE)
+		const ScriptParameter &p = param(a, 1);
+		const Coord3D point = p.type == 16 ? Coord3D{ p.x, p.y, p.z } : Coord3D{ 0.0f, 0.0f, 0.0f };
+		engine.setToppleDirection(param(a, 0).stringValue, &point);
+		return true;
+	}
 	if (name == "UNIT_AFFECT_OBJECT_PANEL_FLAGS" || name == "TEAM_AFFECT_OBJECT_PANEL_FLAGS")
 	{
 		const bool value = param(a, 2).intValue != 0;
@@ -714,6 +722,25 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 			}
 			ai->chooseLocomotorSet(LOCOMOTORSET_WANDER);
 			ai->aiWander(way->id, CMD_FROM_SCRIPT);
+		}
+		return true;
+	}
+	if (name == "TEAM_WANDER_IN_PLACE")
+	{
+		// case 0xED (RW 0x7CC424) -> RW 0x7C95FE (team): every member with an AI switches to LOCOMOTORSET_WANDER (3) and gets
+		// aiWanderInPlace(CMD_FROM_SCRIPT) (AICMD 0x2C, RW 0x7C82EF); no early exit, no filter of dead or contained members
+		Team *t = ScriptConditions::team(engine, param(a, 0).stringValue);
+		if (!t)
+		{
+			return true;
+		}
+		for (Object *o : ScriptConditions::members(*t))
+		{
+			if (AIUpdateInterface *ai = o->getAIUpdateInterface())
+			{
+				ai->chooseLocomotorSet(LOCOMOTORSET_WANDER);
+				ai->aiWanderInPlace(CMD_FROM_SCRIPT);
+			}
 		}
 		return true;
 	}

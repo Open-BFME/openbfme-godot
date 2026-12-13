@@ -786,7 +786,9 @@ and review counts describe those runs, not fixed counts for every build.
   - `obfme:ScriptEngine` (`ScriptEngine/ScriptEngineXfer.cpp`, lists 0 and 1): the tree's runtime flags through retail's Script (RW 0x7B3063, (1, 2))
     and ScriptGroup (RW 0x7B2F8A, (1, 1)) records, the sides and every list's counts checked; the generic script copies; the counters and flags; the
     object type lists; the named object cache (ids); the sequential scripts in retail's record (RW 0x60331E, (1, 1)), found again by side and name; the
-    acquired-science queues' cursors; HAS_FINISHED_AUDIO's timers. Retail's own ScriptEngine::xfer (RW 0x60A45B, (1, 5)) is not identified (S-4256).
+    acquired-science queues' cursors; HAS_FINISHED_AUDIO's timers; from version 10 (written only once the list has an entry)
+    NAMED_SET_TOPPLE_DIRECTION's pending points (RW + 0x1A598, which retail neither saves nor checksums: a fall after a load would lose its
+    direction; older versions load with an empty list). Retail's own ScriptEngine::xfer (RW 0x60A45B, (1, 5)) is not identified (S-4256).
     The Lua state is not saved: retail saves none either (S-4256).
   - `obfme:Victory`: native (retail does not save VictoryConditions, S-4254); the peer's own slot is not in the bytes.
   - `obfme:Weather`: retail's GlobalWeatherSystem order and window (RW 0x71A2E3, (1, 4); the AntiCategory mask by name, RW 0x71A1A7) without the
@@ -1115,7 +1117,7 @@ Every new field is versioned, and a block writes its new version only when the s
 | `Object.cpp` | Object | 2 | the campaign carry-over bit (bool, Object + 0x458 bit 4) | version 1: false |
 | `Team.cpp` | the team prototypes | 2 (written when a prototype names an attack priority set) | each prototype's attack priority set name (string) | version 1: no name |
 | `ScriptEngineXfer.cpp` | the script engine | 5 (always: CASTLEAREA-1's run-time trigger list extent at 4, MODCOMPAT-AI's completed upgrades at 5), 6 (written once a script edited the attack priorities) | the attack priority sets (bool; count; each: name string, default int, the template priorities as name / int pairs) | versions 2 and 3: the table as the map's INI made it |
-| `ScriptEngineXfer.cpp` | the script engine | 10 (written once a team reference exists; S-7771) | the team references of SET_TEAM_REFERENCE (RW + 0x191C4; count; each: side string, name string, team id uint, refused when 0 or not issued by the game) | versions 2 to 9: none
+| `ScriptEngineXfer.cpp` | the script engine | 11 (written once a team reference exists; S-7771) | the team references of SET_TEAM_REFERENCE (RW + 0x191C4; count; each: side string, name string, team id uint, refused when 0 or not issued by the game) | versions 2 to 10: none
 | `AIUpdateSnapshot.cpp` | AIUpdateInterface | 3 (an area guard or an attack info override), 4 (a team guard) | v3: the area to guard (int, checked against the map's areas), the attack info override (bool + name string); v4: the team to guard (team id) | versions 1 and 2: no area, no override; version 3: no team |
 | `AIUpdateSnapshot.cpp` | DozerAIUpdate | 3 | the rebuild flag (bool, + 0x4D0) | versions 1 and 2: false |
 | `AIStateMachineSnapshot.cpp` | the AI state machine | 2 (written with a goal squad) | the goal squad (bool; the member ids) | version 1: no squad |
