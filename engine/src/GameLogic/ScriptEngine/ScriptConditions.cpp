@@ -188,7 +188,8 @@ enum ConditionType
 	CAN_BUILD_OBJECTTYPE_AT_BASE = 169,
 	PLAYER_HAS_NUM_UNITS_WITH_UPGRADE = 178,
 	// one retail use each (engine/tests/data/script-census.json), each read from the RotWK body
-	TEAM_OUTSIDE_AREA_ENTIRELY = 18
+	TEAM_OUTSIDE_AREA_ENTIRELY = 18,
+	DISTANCE_BETWEEN_TEAM = 114
 };
 
 int kindOfBit(const char *name)
@@ -866,6 +867,34 @@ bool ScriptConditions::pointInTrigger(const TriggerArea &t, float px, float py)
 	}
 	return inside;
 }
+
+namespace
+{
+// RW 0x7A02E1 Team::getEstimateTeamPosition: the mean position of the members that are alive (+ 0x458 bit 0) and not DESTROYED (+ 0x94 bit 0), each axis
+// summed in member order (RW 0x66362D) in SSE single, then times 1 / n (RW 0x7A035F .. 0x7A0384); (0, 0, 0) without one. As ScriptActionsOrders.cpp's
+// teamCentreLiving
+Coord3D teamCentreLiving(const Team &t)
+{
+	Coord3D sum{ 0.0f, 0.0f, 0.0f };
+	int n = 0;
+	for (const Object *o = t.getFirstMember(); o; o = o->friend_teamNext())
+	{
+		if (!o->isEffectivelyDead() && !o->isDestroyed())
+		{
+			sum.x = SimMath::sseAdd(sum.x, o->getPosition()->x);
+			sum.y = SimMath::sseAdd(o->getPosition()->y, sum.y);
+			sum.z = SimMath::sseAdd(o->getPosition()->z, sum.z);
+			++n;
+		}
+	}
+	if (n <= 0)
+	{
+		return sum;
+	}
+	const float inv = SimMath::sseDiv(1.0f, SimMath::sseFromInt32(n));
+	return Coord3D{ SimMath::sseMul(inv, sum.x), SimMath::sseMul(inv, sum.y), SimMath::sseMul(inv, sum.z) };
+}
+} // namespace
 
 // ---- RW 0x7EB7CD --------------------------------------------------------------------------------------------------------------------------------
 
@@ -2230,6 +2259,21 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		}
 		inner.resolved = TEAM_INSIDE_AREA_PARTIALLY;
 		return !evaluate(engine, inner);
+	}
+	case DISTANCE_BETWEEN_TEAM: // RW 0x7ECC56 -> RW 0x7E8727 (team, team, comparison, distance)
+	{
+		// both teams found (RW 0x759FDA, no create) and each with a unit (RW 0x7A0956(0)), else false; the 3D length (Coord3D::length RW 0x403111, stored
+		// as a float) of the difference of their live members' centres (RW 0x7A02E1), compared with the distance by the op (RW 0x7E8827 .. 0x7E8885:
+		// comiss / ucomiss, 0 <, 1 <=, 2 ==, 3 >=, 4 >, 5 !=, anything else false)
+		const Team *a = team(engine, param(c, 0).stringValue);
+		const Team *b = team(engine, param(c, 1).stringValue);
+		if (!a || !b || !teamHasAnyUnits(*a) || !teamHasAnyUnits(*b))
+		{
+			return false;
+		}
+		const Coord3D ca = teamCentreLiving(*a), cb = teamCentreLiving(*b);
+		const float dist = (float)SimMath::length3d(SimMath::subf32(ca.x, cb.x), SimMath::subf32(ca.y, cb.y), SimMath::subf32(ca.z, cb.z));
+		return compareReal(param(c, 2).intValue, dist, param(c, 3).realValue);
 	}
 	case REGION_CAMPS_SHOULD_UNPACK: // RW 0x7ED40B (jump table 0x7ED414 + (167 - 5) * 4): xor al, al in both RotWK 2.01 and BFME2 1.06
 		return false;

@@ -26,6 +26,7 @@
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 using namespace scripttest;
@@ -368,6 +369,60 @@ TEST_CASE("script2 TEAM_OUTSIDE_AREA_ENTIRELY (RW 0x7EBA6C -> RW 0x7E7329): neit
 	place(*v, 20.0f, 20.0f);
 	CHECK_FALSE(outside("Alice/teamAlice", "Box", 0));
 	CHECK(outside("Alice/teamAlice", "Box", 1));
+	CHECK(f.g.engine().stats().unportedConditions.empty());
+}
+
+TEST_CASE("script2 DISTANCE_BETWEEN_TEAM (RW 0x7ECC56 -> RW 0x7E8727): the 3D distance of the two teams' live-member centres (RW 0x7A02E1) by the "
+		  "comparison; both teams need a unit (RW 0x7A0956)")
+{
+	Fixture f;
+	Object &u = *f.u;
+	Object *v = f.g.lw.make("Unit", f.g.lw.teamOf("Alice"));
+	Object *w = f.g.lw.make("Unit", f.g.lw.teamOf("Bob"));
+	REQUIRE(v != nullptr);
+	REQUIRE(w != nullptr);
+	moveTo(u, 100.0f, 100.0f);
+	moveTo(*v, 300.0f, 100.0f); // Alice's centre (200, 100)
+	moveTo(*w, 200.0f, 400.0f); // Bob's (200, 400): 300 apart
+	auto dist = [&](const char *a, const char *b, int op, float d) {
+		return evalCond(f.g, cond("DISTANCE_BETWEEN_TEAM", { sp(3, a), sp(3, b), ip(6, op), rp(d) }));
+	};
+	const char *alice = "Alice/teamAlice", *bob = "Bob/teamBob";
+	CHECK(dist(alice, bob, 0, 300.5f)); // 0 <
+	CHECK_FALSE(dist(alice, bob, 0, 300.0f));
+	CHECK(dist(alice, bob, 1, 300.0f)); // 1 <=
+	CHECK_FALSE(dist(alice, bob, 1, 299.5f));
+	CHECK(dist(alice, bob, 2, 300.0f)); // 2 ==
+	CHECK_FALSE(dist(alice, bob, 2, 300.5f));
+	CHECK(dist(alice, bob, 3, 300.0f)); // 3 >=
+	CHECK_FALSE(dist(alice, bob, 3, 300.5f));
+	CHECK(dist(alice, bob, 4, 299.5f)); // 4 >
+	CHECK_FALSE(dist(alice, bob, 4, 300.0f));
+	CHECK(dist(alice, bob, 5, 299.5f)); // 5 !=
+	CHECK_FALSE(dist(alice, bob, 5, 300.0f));
+	CHECK_FALSE(dist(alice, bob, 6, 1e9f)); // any other op: false
+	CHECK_FALSE(dist(alice, bob, -1, 1e9f));
+	CHECK(dist(bob, alice, 2, 300.0f));     // symmetric
+	CHECK(dist(alice, alice, 2, 0.0f));     // a team with itself
+	// the height counts (Coord3D::length RW 0x403111): Bob 400 up -> 500
+	const Coord3D up{ 200.0f, 400.0f, 400.0f };
+	w->setPosition(&up);
+	CHECK(dist(alice, bob, 2, 500.0f));
+	moveTo(*w, 200.0f, 400.0f);
+	// a dead member leaves the centre (RW 0x7A030C: + 0x458 bit 0): Alice's is u's (100, 100), sqrt(100^2 + 300^2)
+	damage(*v, 1000.0f);
+	REQUIRE(v->isEffectivelyDead());
+	CHECK(dist(alice, bob, 2, std::sqrt(100000.0f)));
+	// no live unit on one side, an unknown team: false for every op
+	damage(*w, 1000.0f);
+	REQUIRE(w->isEffectivelyDead());
+	for (int op = 0; op <= 5; ++op)
+	{
+		CHECK_FALSE(dist(alice, bob, op, 0.0f));
+		CHECK_FALSE(dist(alice, bob, op, 1e9f));
+		CHECK_FALSE(dist(alice, "Bob/noSuchTeam", op, 0.0f));
+		CHECK_FALSE(dist(alice, "Bob/noSuchTeam", op, 1e9f));
+	}
 	CHECK(f.g.engine().stats().unportedConditions.empty());
 }
 
