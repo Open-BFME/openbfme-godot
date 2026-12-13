@@ -487,7 +487,8 @@ TEST_CASE("script2 coverage: the share of the retail script uses (skirmish, camp
 	// waypoint, the timed model condition and twelve conditions: 3008 -> 1528 action uses (5.3 %), 981 -> 463 condition uses (3.2 %)
 	// lane THREATLEVEL-1 (measured on archive a910b91b6: 925 action uses, 288 condition uses): SET_COUNTER_TO_TEAM_THREAT (13 uses) and
 	// UNIT_THREAT_LEVEL / TEAM_THREAT_LEVEL (84 + 108) -> 912 action uses (3.1 %), 96 condition uses (0.7 %)
-	CHECK(a.uncovered <= 912); // tolerance: the pins only shrink as cases are ported
+	// NAMED_FLASH_WHITE (11 uses, a client request; measured on main 33f872fb with this port: 786 action uses, 73 condition uses)
+	CHECK(a.uncovered <= 786); // tolerance: the pins only shrink as cases are ported
 	CHECK(c.uncovered <= 96);  // tolerance: as above
 }
 
@@ -706,4 +707,50 @@ TEST_CASE("backlog3 radar notices: the list keeps 63, then 64, then the newest 6
 	REQUIRE(logic.radarEventNotices().size() == 1);
 	CHECK(logic.radarEventNotices().front().seq == 66);
 	CHECK(logic.radarEventNotices().front().position.x == 66.0f);
+}
+
+TEST_CASE("script2 NAMED_FLASH_WHITE (case 246, RW 0x7CC5E3 -> RW 0x7BC013): a client request with retail's flash count and white, no logic state")
+{
+	Fixture f;
+	ScriptEngine &engine = f.g.engine();
+	const std::uint32_t before = f.g.lw.logic->computeStateHash();
+	auto flash = [&](const char *unit, int seconds) {
+		engine.executeAction(act("NAMED_FLASH_WHITE", { sp(14, unit), ip(0, seconds) }));
+		std::vector<ScriptClientRequest> r = engine.takeClientRequests();
+		REQUIRE(r.size() == 1);
+		CHECK(r[0].action == "NAMED_FLASH_WHITE");
+		return r[0];
+	};
+	// the census' values (10, 8 and 5 seconds in three campaign maps): (5 * seconds) / 15 flashes (RW 0x7BC03E .. 0x7BC049), RGBColor (1, 1, 1)'s
+	// getAsInt 0x00FFFFFF (RW 0x4049C3, no alpha), on the named unit
+	const int seconds[] = { 10, 8, 5, 3, 1, 2 };
+	const int counts[] = { 3, 2, 1, 1, 0, 0 }; // a 0 is stored too (RW 0x7BC068: it ends a running flash)
+	for (size_t i = 0; i < 6; ++i)
+	{
+		const ScriptClientRequest r = flash("U", seconds[i]);
+		CHECK(r.objectId == f.u->getID());
+		CHECK(r.hasFlash);
+		CHECK(r.flashCount == counts[i]);
+		CHECK(r.flashColor == 0x00FFFFFFu);
+	}
+	// seconds <= 0 (RW 0x7BC03C, signed) and an unknown unit (RW 0x7BC027): retail writes nothing
+	CHECK_FALSE(flash("U", 0).hasFlash);
+	CHECK_FALSE(flash("U", -3).hasFlash);
+	const ScriptClientRequest none = flash("Nobody", 10);
+	CHECK_FALSE(none.hasFlash);
+	CHECK(none.objectId == 0);
+	// the 32-bit imul wraps before the idiv, which truncates toward zero: 5 * 0x1999999A = 0x80000002 (negative), stored as is
+	CHECK(flash("U", 0x1999999A).flashCount == -143165576);
+	CHECK(flash("U", 0x33333334).flashCount == 0);         // 5 * s = 0x100000004 -> 4
+	CHECK(flash("U", 0x7FFFFFFF).flashCount == 143165576); // 0x7FFFFFFB / 15
+	// a client request (S-1182 / S-7690), not an unported action; nothing in the logic's hash changed
+	CHECK(engine.stats().unportedActions.count("NAMED_FLASH_WHITE") == 0);
+	CHECK(engine.stats().clientRequests.at("NAMED_FLASH_WHITE") == 12);
+	CHECK(f.g.lw.logic->computeStateHash() == before);
+	bool stopNamed = false;
+	for (const std::string &line : ScriptEngine::stopLines())
+	{
+		stopNamed = stopNamed || (line.rfind("[S-1182]", 0) == 0 && line.find("NAMED_FLASH_WHITE") != std::string::npos && line.find("[S-7690]") != std::string::npos);
+	}
+	CHECK(stopNamed);
 }
