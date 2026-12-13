@@ -71,10 +71,10 @@ struct Draw
 		append(bytes, meshChunk(body));
 		append(bytes, hlodChunk("ABUNIT_SKN", "ABUNIT_SKL", { { "ABUNIT_SKN.BODY", 1 } }));
 		fs.Add("art\\w3d\\ab\\abunit_skn.w3d", bytes);
-		// ABUNIT_IDLA: 11 frames, 30 fps; HIP's Z is +1 at every frame (a constant translation channel); in the hidden case HAND's
+		// ABUNIT_IDLA: 11 frames, 30 fps; HIP's Z rises from +1 to +11; in the hidden case HAND's
 		// visibility BIT channel (BIT_CHANNEL_VIS: visible 0..3, hidden from frame 4, hidden outside the range) is written too
 		std::vector<SynthChannel> channels;
-		channels.push_back(SynthChannel{ ANIM_CHANNEL_Z, 1, 0, 1, std::vector<float>(11, 1.0f) });
+		channels.push_back(SynthChannel{ ANIM_CHANNEL_Z, 1, 0, 1, { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 } });
 		std::vector<std::uint8_t> anim = rawAnimChunk("ABUNIT_IDLA", "ABUNIT_SKL", 11, 30, channels);
 		if (hideHandFromFrame4)
 		{
@@ -244,6 +244,7 @@ TEST_CASE("ParticleBoneFollow: a ParticleSysBone system takes the ANIMATED bone'
 	d.advanceMs(100.0);
 	CHECK(d.draw->frame().tracks[0].frame == doctest::Approx(3.0f).epsilon(1e-2)); // tolerance: 100 ms of render time is 3 frames at 30 fps, the draw advances on a float accumulator (3.0000002)
 	const float hipZ = d.pivotXf(1).Get_Translation().Z;
+	CHECK(hipZ == doctest::Approx(5.0f)); // tolerance: base 1 plus frame 3 translation 4, with float interpolation
 	ParticleBoneFollow::followFrame(records, *sim.mgr, &pose, 1, &c, 0);
 	CHECK(c.followed == 2);
 	const std::size_t before = sim.particles(id).size();
@@ -404,6 +405,14 @@ TEST_CASE("ParticleBoneFollow: FollowBone ends only the end-of-draw walk (RW 0x4
 	ParticleBoneFollow::Counters end;
 	ParticleBoneFollow::followFrame(records, *sim.mgr, &pose, 1, &end, 1);
 	CHECK(end.followed == 0);
+
+	// The next draw module has its own walk, even when the previous module stopped.
+	const ParticleBoneFollow::Pose poses[] = { pose, pose };
+	auto separate = records;
+	separate[1].entry = 1;
+	ParticleBoneFollow::Counters next;
+	ParticleBoneFollow::followFrame(separate, *sim.mgr, poses, 2, &next, 1);
+	CHECK(next.followed == 1);
 
 	// a system that is gone: skipped, the record stays (the state's clean path drops it). A destroyed system that never emitted leaves
 	// the manager on its next update (RW 0x5F5123 -> deleteSystem), so the step comes before the walk

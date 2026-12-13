@@ -137,8 +137,14 @@ void followFrame(std::vector<Record> &records, FXParticleSystem::ParticleSystemM
 	const RenderObjPrototype *poseModel = nullptr;
 	std::size_t poseEntry = (std::size_t)-1;
 	bool poseOk = false, poseVisibleKnown = false;
+	// LiveFX flattens the draw modules into one list. RW 0x4B6EF7 exits only the current module.
+	std::vector<bool> ended(callArg != 0 ? poseCount : 0, false);
 	for (Record &record : records)
 	{
+		if (record.entry < ended.size() && ended[record.entry])
+		{
+			continue;
+		}
 		// RW 0x4B6DB3 RW 0x5F530A findParticleSystemByID: a system that is gone is skipped and its record stays (the record
 		// leaves with the state - RW 0x4C6514's clean path)
 		FXParticleSystem::ParticleSystem *sys = systems.findParticleSystemByID(record.system);
@@ -152,9 +158,10 @@ void followFrame(std::vector<Record> &records, FXParticleSystem::ParticleSystemM
 		}
 		// 0x4B6DCC `cmp byte [sys + 0x1A7], 0; jne 0x4B6DDF` and 0x4B6DD5 `cmp byte [ebp + 8], 0; jne 0x4B6EF7`: a record
 		// whose FollowBone is off ends the walk when the argument is not 0. The per-frame call passes 0 (RW 0x4C77A3).
-		if (!record.followBone && callArg != 0)
+		if (!record.followBone && record.entry < ended.size())
 		{
-			return;
+			ended[record.entry] = true;
+			continue;
 		}
 		if (record.entry >= poseCount)
 		{

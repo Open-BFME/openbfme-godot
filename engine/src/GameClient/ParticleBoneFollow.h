@@ -113,7 +113,7 @@ bool poseBone(const W3DScriptedModelDraw &draw, float scale, int pivot, Matrix3D
 
 // RW 0x4B6D5F. With the per-frame argument (0, the call RW 0x4C779E makes) every record's system takes its bone's transform,
 // and the by-index branch also starts or stops the system with the bone's visibility; one pose is evaluated per draw entry
-// that has records. With the end-of-draw argument (1, RW 0x4C6D78) the walk returns at the first record whose FollowBone is
+// that has records. With the end-of-draw argument (1, RW 0x4C6D78) each entry stops at its first record whose FollowBone is
 // off. A record of an entry whose Pose::follow is false is not touched (RW 0x4C7795 never calls the walk for such a module).
 void followFrame(std::vector<Record> &records, FXParticleSystem::ParticleSystemManager &systems, const Pose *poses, std::size_t poseCount,
 	Counters *counters, int callArg = 0);
