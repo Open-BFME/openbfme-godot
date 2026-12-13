@@ -1005,6 +1005,10 @@ or **Nightly** (everything merged, built every night) in the launcher's Settings
   ending is not printed); a line without one is our own work, and a merge's single line takes every pull request it carries. A merge
   that carries a pull request none of its lines names fails the notes (fail closed). For merges already in the history,
   `tools/release/nightly_credits.json` lists the pull requests of each line (one list per line, in order; the coordinator keeps it).
+  The public PR suite checks the published assignments and exclusions in `test_nightly.py`. Five original merge messages live
+  outside the public history. The test compares every available message and reports missing historical counts as unverified.
+  For new merges, put the credit on the note itself. The PR checkout has only two commits of history, so a new historical
+  entry needs a reviewed assignment in the test fixture once its commit falls outside that history.
   A change with `Release-note:` lines is described by exactly those (`none` hides it), and its `Test:` lines are its test steps. For the
   rest, the operator's model command (`OPENBFME_NIGHTLY_LLM`) writes one plain sentence and 1 to 6 concrete test steps per change, and
   per community pull request. Each text is checked (the patch notes' jargon rule, no markup, mentions, references or links, the length
