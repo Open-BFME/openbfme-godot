@@ -420,7 +420,10 @@ bool HordeContain::addToContain(Object *obj)
 	// (RW 0x872D87); a member that kept its slot on the way into or out of a garrison / transport rejoins where it stands (the member pass walks it)
 	if (m_core->rejoinMember(obj->getID(), obj->getTemplate()->getName()))
 	{
-		++m_exitStats.membersRejoined;
+		if (!m_joiningNonSlot) // lane COMBINE-1: a leader / banner carrier joining (RW 0x876394) is not a member coming back
+		{
+			++m_exitStats.membersRejoined;
+		}
 	}
 	else
 	{
