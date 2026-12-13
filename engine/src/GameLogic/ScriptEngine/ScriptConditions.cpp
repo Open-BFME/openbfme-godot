@@ -186,7 +186,8 @@ enum ConditionType
 	PLAYER_BUILT_UPGRADE = 69,
 	PLAYER_BUILT_UPGRADE_FROM_NAMED = 70,
 	CAN_BUILD_OBJECTTYPE_AT_BASE = 169,
-	PLAYER_HAS_NUM_UNITS_WITH_UPGRADE = 178
+	PLAYER_HAS_NUM_UNITS_WITH_UPGRADE = 178,
+	TEAM_HAS_FEWER_THAN_X_UNITS_WITH_KINDOF = 170
 };
 
 int kindOfBit(const char *name)
@@ -957,6 +958,31 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 			}
 		}
 		return false;
+	}
+	case TEAM_HAS_FEWER_THAN_X_UNITS_WITH_KINDOF: // RW 0x7EB894 (jump table 0x7ED414 + (170 - 5) * 4) -> RW 0x7E6A0C (team, count, kindOf)
+	{
+		// the team by name (RW 0x759FDA, no creation); none: false. Then Team RW 0x7A04BC(kindOf, skipDead = 0, skipUnderConstruction = 1): over the
+		// team's member list (+ 0x38, RW 0x66362D / 0x6632C9) every member that is not UNDER_CONSTRUCTION (status 2, RW 0x44DDEC) and whose template has
+		// the KindOf bit (Object + 4 -> ThingTemplate::isKindOf RW 0x444FA2 -> RW 0x68CEFE) counts - dead members too (the dead test, + 0x458 bit 0, is
+		// off), horde containers and their members alike as far as they are members. The answer is `cmp count parameter, members; setl`
+		// (RW 0x7E6A4C): the parameter LESS than the members, i.e. the team has MORE than X such members, despite the name. The KindOf index is the
+		// parser's (RW 0x7B67C3, found again by name). INFERENCE: an index outside the mask counts nothing (retail would read past the template's mask)
+		const Team *tm = team(engine, param(c, 0).stringValue);
+		if (!tm)
+		{
+			return false;
+		}
+		const int bit = param(c, 2).intValue;
+		constexpr int kKindOfBits = (int)(sizeof(KindOfMaskType) * 8); // 224
+		std::int32_t count = 0;
+		for (const Object *o : members(*tm))
+		{
+			if (!o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) && bit >= 0 && bit < kKindOfBits && o->isKindOf((unsigned)bit))
+			{
+				++count;
+			}
+		}
+		return param(c, 1).intValue < count;
 	}
 	case TEAM_INSIDE_AREA_PARTIALLY: // RW 0x7E6A5A: RW 0x7A0E21 (counted members both inside and outside) || RW 0x7A0CDC (units, and every counted one inside)
 	{
