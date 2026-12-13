@@ -72,8 +72,12 @@ jobs:
           ccache -z
           cmake --build engine/build
           ccache -s
+      - name: Check whether to refresh the compiler cache
+        id: refresh
+        shell: bash
+        run: bash tools/release/ccache_save.sh
       - name: Save the compiler cache (pushes only)
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.refresh.outputs.save == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
