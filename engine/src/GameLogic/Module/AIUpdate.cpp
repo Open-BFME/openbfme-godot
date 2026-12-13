@@ -7,6 +7,7 @@
 #include "GameLogic/Module/AmbientAIUpdate.h"
 #include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/AI/AIFollowPathAsTeam.h"
+#include "GameLogic/AI/AICombineState.h"
 #include "GameLogic/AI/AIGarrisonStates.h"
 #include "GameLogic/AI/TurretAI.h"
 #include "Common/Thing/RawModuleData.h"
@@ -675,6 +676,7 @@ std::unique_ptr<AIStateMachine> AIUpdateInterface::makeStateMachine()
 	m->defineState(AI_HORDE_ENTER, makeHordeEnterState(*m), AI_IDLE, AI_IDLE);
 	m->defineState(AI_HORDE_EXIT, makeHordeExitState(*m), AI_IDLE, AI_IDLE);
 	m->defineState(AI_MOVE_TO_POSITION_AND_ENTER, makeMoveToPositionAndEnterState(*m), AI_IDLE, AI_IDLE);
+	m->defineState(AI_COMBINE, makeCombineState(*m), AI_IDLE, AI_IDLE); // lane COMBINE-1: RW 0x754066 (state 60, AICombineState; success and failure idle)
 	// lane MODULES-3 (RW 0x753755): the emotion states (AIEmotionStates.cpp); the panic state's success goes on to the cower state (as a temporary state it just ends)
 	m->defineState(AI_PANIC, std::make_unique<AIPanicState>(*m, false), AI_PANIC_COWER, AI_IDLE);
 	m->defineState(AI_PANIC_COWER, std::make_unique<AIPanicState>(*m, true), AI_IDLE, AI_IDLE);

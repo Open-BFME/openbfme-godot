@@ -20,6 +20,8 @@
 //     passengers, then the AI idles (RW 0x5E821A) and resets its path (RW 0x66276B)).
 //   * IDLE_ALL_UNITS RW 0x7BC631: the players of the parameter (an empty mask: every player whose + 0x5C is 0, a human) -> RW 0x6AFBBC(1): every member
 //     of the player's teams that is not a STRUCTURE and has an AI moves to its own position (aiMoveToPosition(pos, CMD_FROM_SCRIPT), RW 0x66C4CA).
+//   * NAMED_STOP RW 0x7C9C6D (case RW 0x7CD35D): an AI object (Object + 0x260; none: nothing, not even the lock): RW 0x68DF11(1) (the temporary weapon
+//     locks of its passengers, recursively, then its own), aiIdle(CMD_FROM_SCRIPT) (RW 0x5E821A(1)); its queued orders stay.
 //   * NAMED_STOP_FLUSH RW 0x7C9CA2: an AI object: RW 0x756C87(3, id), RW 0x68DF11(1), aiIdle(CMD_FROM_SCRIPT).
 //   * NAMED_ATTACK_NAMED RW 0x7C8D86: aiAttackObject(victim, 0x7FFFFFFF shots, CMD_FROM_SCRIPT) (RW 0x66C536; a GiantBirdAIUpdate, AI vslot 0x168: command 0x39 RW 0x77131B).
 //     TEAM_ATTACK_NAMED RW 0x7C4613: an AI group of the team (RW 0x70042A / 0x7A3D3D) attacks the object (RW 0x77208A).
@@ -65,6 +67,7 @@
 #include "GameLogic/AI/AICommandSink.h"
 #include "GameLogic/AI/AIGroupFormations.h"
 #include "GameLogic/AI/AIGuard.h"
+#include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
@@ -611,11 +614,23 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		}
 		return true;
 	}
-	if (name == "NAMED_STOP_FLUSH")
+	if (name == "NAMED_STOP") // RW 0x7C9C6D
 	{
 		Object *o = engine.getUnitNamed(param(a, 0).stringValue);
 		if (o && o->getAIUpdateInterface())
 		{
+			ObjectWeapons::releaseObjectWeaponLock(*o, LOCKED_TEMPORARILY); // RW 0x68DF11(1), before (and whatever) the AI's command gate says
+			o->getAIUpdateInterface()->aiIdle(CMD_FROM_SCRIPT);             // RW 0x5E821A(1)
+		}
+		return true;
+	}
+	if (name == "NAMED_STOP_FLUSH") // RW 0x7C9CA2
+	{
+		Object *o = engine.getUnitNamed(param(a, 0).stringValue);
+		if (o && o->getAIUpdateInterface())
+		{
+			// not ported: the order queue flush RW 0x756C87(3, id) first (no orders manager on main)
+			ObjectWeapons::releaseObjectWeaponLock(*o, LOCKED_TEMPORARILY); // RW 0x68DF11(1)
 			o->getAIUpdateInterface()->aiIdle(CMD_FROM_SCRIPT);
 		}
 		return true;
