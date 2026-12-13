@@ -37,6 +37,7 @@
 #include "W3dSynth.h"
 
 #include "GameClient/ClientEvents.h"
+#include "GameClient/MapObjectDrawables.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/DrawableLaunchBones.h"
 #include "GameClient/DrawableManager.h"
@@ -139,15 +140,14 @@ size_t countEvents(const std::vector<ClientEvent> &events, ClientEvent::Kind kin
 	return n;
 }
 
-// the model state the drawable's flags select right now (the first draw entry that has draw data)
+// Inspect the running module, which can lag the drawable flags until the next flush.
 const ModelConditionInfo *drawnState(const Drawable &d)
 {
 	for (const DrawEntry &e : d.entries())
 	{
-		const W3DModelDrawModuleData *data = dynamic_cast<const W3DModelDrawModuleData *>(e.data);
-		if (data)
+		if (e.draw)
 		{
-			return data->findBestInfo(d.getModelConditionFlags());
+			return e.draw->currentModelState();
 		}
 	}
 	return nullptr;
@@ -190,6 +190,16 @@ TEST_CASE("PORT-316 creation: a condition the object carried before its drawable
 	const ModelConditionInfo *state = drawnState(*d);
 	REQUIRE(state != nullptr);
 	CHECK(state->modelName() == "Port316Moving");
+
+	MapObjectDrawable placement{};
+	const int snow = ModelCondition::indexOf("SNOW");
+	placement.flags.set(snow);
+	DrawableManager::applyPlacement(*o, placement);
+	dm.applyEvents(events.take());
+	CHECK(d->getModelConditionFlags().test(snow));
+	CHECK(d->getModelConditionFlags().test(bit));
+	REQUIRE(drawnState(*d) != nullptr);
+	CHECK(drawnState(*d)->modelName() == "Port316Moving");
 }
 
 // the same condition set AFTER the drawable exists keeps the original path (RW 0x68D607 -> RW 0x679512 stores and marks + 0x443; the
@@ -221,6 +231,9 @@ TEST_CASE("PORT-316 creation: a later change still waits for the flush, and an o
 	CHECK(d->getModelConditionFlags().test(bit)); // the set is the object's at once (RW 0x679512 stores it)
 	CHECK(d->modelConditionsDirty());                     // ... and the draw modules have not been told yet
 	CHECK(countEvents(taken, ClientEvent::MODEL_FLUSH, o->getID()) == 0);
+
+	REQUIRE(drawnState(*d) != nullptr);
+	CHECK(drawnState(*d)->modelName() == "Port316Idle");
 
 	taken = events.take(); // the end of the logic frame, RW 0x6759C4
 	REQUIRE(countEvents(taken, ClientEvent::MODEL_FLUSH, o->getID()) == 1);

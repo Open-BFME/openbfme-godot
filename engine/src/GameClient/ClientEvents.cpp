@@ -46,6 +46,16 @@ ClientEvent &ClientEventRecorder::push(ClientEvent::Kind kind, const Object &obj
 	return e;
 }
 
+static void addObjectConditions(ModelConditionFlags &conditions, const Object &obj)
+{
+	const Object::ModelConditionBits &carried = obj.getModelConditionBits();
+	std::uint32_t *flags = conditions.words();
+	for (int w = 0; w < ModelConditionFlags::NUM_WORDS && w < (int)carried.size(); ++w)
+	{
+		flags[w] |= carried[w];
+	}
+}
+
 void ClientEventRecorder::objectCreated(Object &obj)
 {
 	if (obj.isKindOfName("CAPTUREFLAG")) m_animationConditions[obj.getID()] = obj.getModelConditionBits();
@@ -57,14 +67,7 @@ void ClientEventRecorder::objectCreated(Object &obj)
 	// to RW 0x68D607 -> RW 0x679512 (RW 0x690FD5 .. 0x690FE2). Without it a condition the object already carried before its drawable
 	// existed (set in the constructor / onCreate, RW 0x6D168B's steps 2 and 3, before sendObjectCreated RW 0x628882 in step 4) never
 	// reaches the draw modules at all: the drawable shows the default state until the next change of that bit.
-	{
-		const Object::ModelConditionBits &carried = obj.getModelConditionBits();
-		std::uint32_t *flags = e.flags.words();
-		for (int w = 0; w < ModelConditionFlags::NUM_WORDS && w < (int)carried.size(); ++w)
-		{
-			flags[w] |= carried[w];
-		}
-	}
+	addObjectConditions(e.flags, obj);
 	// the same call's time-of-day and weather part (RW 0x690F8B .. 0x690FD0): NIGHT when GlobalData + 0x13E (forceModelsToFollowTimeOfDay)
 	// holds and + 0x134 == 4; SNOW when + 0x13F and + 0x138 == 1
 	const GameLogicSettings &settings = m_logic.settings();
@@ -391,6 +394,8 @@ void ClientEventRecorder::placement(Object &obj, const MapObjectDrawable &placem
 	{
 		e.setFlags = true;
 		e.flags = placement.flags;
+		// PLACEMENT replaces the drawable set after CREATED. Carry the object's bits here too.
+		addObjectConditions(e.flags, obj);
 	}
 	if (obj.getContainedBy() == nullptr)
 	{
