@@ -786,7 +786,9 @@ and review counts describe those runs, not fixed counts for every build.
   - `obfme:ScriptEngine` (`ScriptEngine/ScriptEngineXfer.cpp`, lists 0 and 1): the tree's runtime flags through retail's Script (RW 0x7B3063, (1, 2))
     and ScriptGroup (RW 0x7B2F8A, (1, 1)) records, the sides and every list's counts checked; the generic script copies; the counters and flags; the
     object type lists; the named object cache (ids); the sequential scripts in retail's record (RW 0x60331E, (1, 1)), found again by side and name; the
-    acquired-science queues' cursors; HAS_FINISHED_AUDIO's timers. Retail's own ScriptEngine::xfer (RW 0x60A45B, (1, 5)) is not identified (S-4256).
+    acquired-science queues' cursors; HAS_FINISHED_AUDIO's timers; from version 10 (written only once the list has an entry)
+    NAMED_SET_TOPPLE_DIRECTION's pending points (RW + 0x1A598, which retail neither saves nor checksums: a fall after a load would lose its
+    direction; older versions load with an empty list). Retail's own ScriptEngine::xfer (RW 0x60A45B, (1, 5)) is not identified (S-4256).
     The Lua state is not saved: retail saves none either (S-4256).
   - `obfme:Victory`: native (retail does not save VictoryConditions, S-4254); the peer's own slot is not in the bytes.
   - `obfme:Weather`: retail's GlobalWeatherSystem order and window (RW 0x71A2E3, (1, 4); the AntiCategory mask by name, RW 0x71A1A7) without the
@@ -998,6 +1000,7 @@ blocks). The three can run in parallel: their blocks do not overlap, and each bl
 | LOCAL-33 | part of `obfme:Objects` | part of "objects" | `ManTheWallsSpecialPower::xfer` (OpenBFME version 2): `SpecialPowerModule::xfer`. Version 1 is the pre-port `UnportedBehaviorModule` shell (`BehaviorModule::xfer` only): loads with the SpecialPowerModule timer, pause and counters at their defaults |
 | LOCAL-33 | part of `obfme:Objects` | part of "objects" | `GateOpenAndCloseBehavior::xfer` (OpenBFME version 2): version 1's fields, then the proxy link (+0x24). A version 1 block loads with no link |
 | MODGAP-2 | part of `obfme:Objects` | part of "objects" | `SplitHordeSpecialPower::xfer` (OpenBFME version 2): `SpecialPowerModule::xfer`. Version 1 is the pre-port `UnportedBehaviorModule` shell (`BehaviorModule::xfer` only, no `UpdateModule` / `m_calls`): loads and resets `SpecialPowerModule` timer/pause/counter fields to defaults |
+| FWCOLLIDE-1 | part of `obfme:Objects` | part of "objects" | `FireWeaponCollide::xfer` (RW 0x8BF9A5: BehaviorModule's xfer RW 0x9933FE, then (not a light CRC) version (1, 1), a present flag, the weapon's snapshot, ever-fired; OpenBFME version 2): `BehaviorModule::xfer`, the present flag (always true: RW 0x8BF8E3 makes a weapon for a null template too; a snapshot without one is refused, where retail's load would skip the weapon block and keep the weapon, RW 0x8BF9DF / 0x8BF9E3; OpenBFME always writes true), `Weapon::xfer`, `m_everFired`, then the OpenBFME counters (`m_shots`, `m_missingTemplate`) and the own weapon host of an object without a WeaponSet (S-924: a flag, then `ObjectWeapons::xfer`). Version 1 is the pre-port `UnportedBehaviorModule` shell (`BehaviorModule::xfer` only): loads the base and resets the module to its constructor's state (a fresh weapon, `m_everFired` false, no counters, no own host) |
 | SAVE-4b | `obfme:Combat`, `obfme:SellList`, `obfme:Experience`, `obfme:Invisibility`, `obfme:DamageOverTime` | "combat", "sell list", "experience", "invisibility", "damage over time" | the invisibility manager's state changes every frame even without objects (seen by the core test) |
 | SAVE-4c | `obfme:Partition` | "partition manager" | the trees' link order is state |
 | SAVE-4c | `obfme:Emotions` | "emotion system" | the scary / hero list in order |
