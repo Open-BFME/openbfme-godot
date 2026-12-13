@@ -1163,6 +1163,8 @@ ${OPENBFME_WALL_UPGRADE_UPDATE_TESTS}
     tests/test_local_63.cpp
     # lane LOCAL-75 (issue #537, P-142 & P-145: Imladris library mages & Heldenkiller* ObjectFilter)
     tests/test_local_75.cpp
+    # lane LOCAL-49 (tree and shrub foliage lighting: Vegetation.fx abs(N.L) two-sided diffuse, RW 0x4E6753)
+    tests/test_local_49.cpp
     # shared numeric facade (WEAPON-1 e75dd8c, imported unchanged: wide PC24 results, SSE binary32 ops, retail integer conversions)
     tests/test_numeric_facade.cpp
     # lane ECON-1: the economy
