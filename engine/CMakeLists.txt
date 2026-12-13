@@ -175,6 +175,7 @@ include(cmake/DetachableRiderUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENB
 include(cmake/SplitHordeSpecialPower.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/CombineHordeSpecialPower.cmake)   # lane COMBINE-1: CombineHordeSpecialPower, AICombineState, HordeContain's combine (appends to OPENBFME_SIM_SOURCES)
 include(cmake/FireWeaponCollide.cmake)   # lane FWCOLLIDE-1: FireWeaponCollide (appends to OPENBFME_SIM_SOURCES)
+include(cmake/CivilianSpawn.cmake)
 include(cmake/ShipSlowDeathBehavior.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/Structure.cmake)  # OPENBFME_STRUCTURE_SOURCES / OPENBFME_STRUCTURE_TESTS (lane COMBAT-2)
 include(cmake/Spell.cmake)      # OPENBFME_SPELL_SOURCES / OPENBFME_SPELL_TESTS (lane SPELL-1)
@@ -817,6 +818,7 @@ add_executable(openbfme_tests
       tests/test_modgap2_split.cpp
       tests/test_combine_horde.cpp
       tests/test_fire_weapon_collide.cpp
+      tests/test_civilian_spawn.cpp
       tests/test_modgap2_ship_death.cpp
     ${OPENBFME_PORT426_TESTS}
     ${OPENBFME_PORT330_TESTS}
