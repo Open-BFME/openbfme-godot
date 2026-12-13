@@ -20,7 +20,9 @@
 #include "GameClient/TacticalCamera.h"
 #include "GameClient/GUI/WindowManager.h"
 #include "GameEngineDevice/W3DDevice/GameClient/WorldHeightMap.h"
+#include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Map/TerrainLogic.h"
+#include "GameLogic/ObjectTypes.h"
 
 #include <cmath>
 #include <cstring>
@@ -1282,6 +1284,59 @@ TEST_CASE("play1 orders: with the tactical camera attached (its LookAt translato
 	}
 	CHECK(moves == 1);
 	CHECK(r.input->ui().liveMoveHintCount() == 1);
+}
+
+TEST_CASE("movehint3: createMoveHint (RW 0x69F54F) refuses a single selection that the whole Object::isMobile (RW 0x690E97) calls immobile")
+{
+	if (!haveWorld("movehint3 single selection"))
+	{
+		return;
+	}
+	CamRig r(shared());
+	r.frame(41); // RW 0x48EDED draws nothing while the client frame is below 41
+	Player *local = r.game->players().getLocalPlayer();
+	REQUIRE(local != nullptr);
+	const int idx = local->getPlayerIndex();
+	auto make = [&](const char *name, float dx) {
+		std::string err;
+		Object *o = r.game->createObject(name, idx, Coord3D{ r.start.x + dx, r.start.y - 150.0f, 0.0f }, 0.0f, &err);
+		REQUIRE_MESSAGE(o != nullptr, err);
+		return o;
+	};
+	// the selection is `o` alone; the move order (HintSpy RW 0x838225 sees what reaches the end of the stream) goes to open ground beside it
+	auto hintFor = [&](Object &o) {
+		r.frame(InGameUI::MOVE_HINT_FRAMES + 1); // the previous hint has expired
+		REQUIRE(r.input->ui().liveMoveHintCount() == 0);
+		r.input->ui().deselectAll(false);
+		r.input->ui().selectObject(o.getID());
+		REQUIRE(r.input->ui().getSelectCount() == 1);
+		GameMessage m(MSG_DO_MOVETO, idx);
+		m.appendLocationArgument(Coord3D{ o.getPosition()->x + 120.0f, o.getPosition()->y + 40.0f, o.getPosition()->z });
+		r.input->submit(m);
+		r.input->flush();
+		r.game->commands().reset(); // the logic never runs these orders
+		return r.input->ui().liveMoveHintCount();
+	};
+	static const int stoned = CombatNames::modelCondition("STONED");
+	REQUIRE(stoned == 129);
+	Object *troll = make("MordorMountainTroll", 150.0f);
+	CHECK(hintFor(*troll) == 1); // control: a troll that can move gets its marker
+	troll->setModelConditionState(stoned, true);
+	CHECK(hintFor(*troll) == 0); // a stoned troll (RW 0x690E97's STONED test)
+	troll->setModelConditionState(stoned, false);
+	CHECK(hintFor(*troll) == 1);
+	troll->setDisabled(DISABLED_HELD, r.game->logic().getFrame() + 1000u);
+	CHECK(hintFor(*troll) == 0); // a held unit (any DISABLED type but 8)
+	troll->clearDisabled(DISABLED_HELD);
+	troll->setDisabled(DISABLED_TEMPORARILY_BUSY, r.game->logic().getFrame() + 1000u);
+	CHECK(hintFor(*troll) == 1); // TEMPORARILY_BUSY alone keeps it mobile (RW 0x690EB4 .. 0x690ED0)
+	troll->clearDisabled(DISABLED_TEMPORARILY_BUSY);
+	Object *tower = make("MordorSiegeTower", -150.0f);
+	static const int deployed = CombatNames::status("DEPLOYED");
+	CHECK(hintFor(*tower) == 1); // control: a siege tower on the move
+	tower->setStatus((unsigned)deployed, true);
+	CHECK(hintFor(*tower) == 0); // a deployed SIEGE_TOWER
+	tower->setStatus((unsigned)deployed, false);
 }
 
 // ---- lane BACKLOG3 (S-454): the LookAt translator's tick, BFME2 decomp BfmeOwnVVDScrollUpdate.cpp (tier A for RW 0x83B471) ------------------------------------

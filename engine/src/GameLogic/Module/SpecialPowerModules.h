@@ -128,6 +128,11 @@ public:
 	virtual void doSpecialPowerAtObject(Object *target, unsigned options) = 0;          // slot 0x2C
 	virtual void doSpecialPowerAtLocation(const Coord3D &loc, unsigned options) = 0;    // slot 0x30
 	virtual void pauseCountdown(bool pause) = 0;                                        // slot 0x24 (lane HERO-2: in the interface, RW 0x8B9676 calls it so)
+	virtual const std::string &getInitiateSound() const                                 // slot 0x40 (RW 0x8969AC)
+	{
+		static const std::string empty;
+		return empty;
+	}
 };
 
 // SpecialPowerModule (RW module vtable 0xC65058, interface 0xC64FF0; constructor RW 0x8973EE). Module fields: + 0x14 the recharge length,
@@ -156,6 +161,11 @@ public:
 	void doSpecialPower(unsigned options) override;
 	void doSpecialPowerAtObject(Object *target, unsigned options) override;
 	void doSpecialPowerAtLocation(const Coord3D &loc, unsigned options) override;
+	const std::string &getInitiateSound() const override // slot 0x40 (RW 0x8969AC)
+	{
+		static const std::string empty;
+		return m_spData ? m_spData->m_initiateSound : empty;
+	}
 
 	// lane HERO-1: the module's vslot 0x38 (RW 0x897D25 -> 0x897987(null)): the trigger a SpecialAbilityUpdate runs when its preparation starts (the
 	// recharge, the light points and the trigger effects at the object; the subclass effect is not part of it)
@@ -203,6 +213,7 @@ protected:
 	void createViewObject(const Coord3D *loc); // RW 0x896FD9
 	// lane HERO-1: RW 0x8980A3's gate and the initiate RW 0x897E87; true when the do* goes on to the trigger (no UpdateModuleStartsAttack)
 	bool initiate(Object *target, const Coord3D *loc, unsigned options);
+	void resetSpecialPowerModule(); // the fields xfer transfers, at their never-saved values (a version 1 block of an unported shell)
 
 private:
 	unsigned now() const;
@@ -282,6 +293,24 @@ private:
 	const OCLSpecialPowerModuleData *m_data;
 	std::vector<ObjectID> m_created; // the objects of the last cast (tests, the HUD)
 	ObjectID m_secondaryUsed = INVALID_ID; // USE_SECONDARY_OBJECT_LOCATION: the object found by the last cast (tests)
+};
+
+// RW 0x8CB3D1 (DONOR BFME2 0x004C7063)
+class ManTheWallsSpecialPower : public SpecialPowerModule
+{
+public:
+	OBFME_MODULE_XFER(ManTheWallsSpecialPower) // lane SAVE-4b
+	ManTheWallsSpecialPower(Thing *thing, const SpecialPowerModuleData *data);
+
+	void doSpecialPower(unsigned options) override; // slot 10 (RW 0x8CBDBA)
+	void crc(StateHasher &h) const override;
+	static void registerClass(ModuleFactory &modules);
+
+protected:
+	void effectAtLocation(const Coord3D &loc, const Object *target) override;
+
+private:
+	void manTheWalls(); // RW 0x8CBDBA (DONOR BFME2 0x004C799B)
 };
 
 class GameLogic;

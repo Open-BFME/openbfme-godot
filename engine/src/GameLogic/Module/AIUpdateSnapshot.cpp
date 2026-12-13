@@ -75,7 +75,9 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	// version 5 (lane MODCOMPAT-MOD1): the machine kept while a temporary machine runs (RW AI + 0x34, beginTemporaryStateMachine), last, written only
 	// by an AI that keeps one
 	// version 6 (lane APPROACHGIVEUP-1): the auto-acquired victim flag (RW AI + 0x3C7, saved by RW 0x667416), last, written only by an AI that has it set
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_victimAutoAcquired ? 6 : (m_temporaryKeptMachine ? 5 : (m_guardTeam != 0 ? 4 : (m_areaToGuard != -1 || m_attackInfoOverride ? 3 : 2)))) };
+	// version 7 (lane ATTACKMOVE-2): the attack-move's retry count and retry sleep frame (AIAttackMoveToState + 0x5C / + 0x58), last, written only by an AI
+	// whose march used a retry
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || attackMoveRetryStateSet() ? 7 : m_victimAutoAcquired ? 6 : (m_temporaryKeptMachine ? 5 : (m_guardTeam != 0 ? 4 : (m_areaToGuard != -1 || m_attackInfoOverride ? 3 : 2)))) };
 	x.xferVersion(v);
 	const bool loading = x.isLoading();
 	for (std::uint32_t &w : m_luaConditionSnapshot)
@@ -337,6 +339,20 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	else if (loading)
 	{
 		m_victimAutoAcquired = false; // a version 2 .. 5 snapshot predates the flag (or was written with it clear)
+	}
+	if (v.current >= 7)
+	{
+		x.xferInt(&m_attackMoveRetries);
+		AIXfer::uns(x, m_attackMoveSleepUntil);
+		if (loading)
+		{
+			AIXfer::inRange(m_attackMoveRetries, 0, kAttackMoveRetries, "ai: the attack-move's retries");
+		}
+	}
+	else if (loading)
+	{
+		m_attackMoveRetries = kAttackMoveRetries; // a version 2 .. 6 snapshot predates the retry tail (or no retry was used)
+		m_attackMoveSleepUntil = 0;
 	}
 }
 

@@ -70,10 +70,21 @@ MapObjectLoopResult MapObjectLoop::create(GameLogic &logic, const LoadedMap &map
 			}
 			// the owner (RW 0x6A8F42)
 			Team *team = players.teams().findTeam(d.owner);
+			Team *const neutralTeam = players.getNeutralPlayer()->getDefaultTeam();
 			if (!team)
 			{
-				team = players.getNeutralPlayer()->getDefaultTeam();
+				team = neutralTeam;
 				++result.ownerFallbacks["owner '" + d.owner + "' names no team: the neutral default team"];
+			}
+			// lane MAPCULL-1, RW 0x62DF7B .. 0x62DFE9 (BFME2 0x644D56, GameLogicInit.cpp:5283-5288): an object whose owner resolves to the neutral player's default
+			// team while originalOwner starts with "Player_" (strncmp 7, RW 0xBFDC1C) is skipped before it is made, unless its template has KindOf
+			// NEVER_CULL_FOR_MP (tt + 0x122 bit 1, index 209): a multiplayer slot nobody took leaves none of its map objects. Both passes run this body
+			static const int kNeverCull = MapObjectCreation::kindOfIndex("NEVER_CULL_FOR_MP");
+			if (team == neutralTeam && d.owner.compare(0, 7, "Player_") == 0 && !(kNeverCull >= 0 && d.info->kindOf_test(kNeverCull)))
+			{
+				++result.culledForMP;
+				++result.culledByTemplate[d.info->name];
+				continue;
 			}
 			Object *obj = logic.newObject(tt, team, ObjectStatusMaskType{});
 			if (!obj)
@@ -308,6 +319,6 @@ MapObjectLoopResult MapObjectLoop::create(GameLogic &logic, const LoadedMap &map
 std::vector<std::string> MapObjectLoop::stopLines()
 {
 	return {
-		"[S-150] live map objects: the order (IsBridge / WALK_ON_TOP_OF_WALL objects first, then the list order), the team lookup without the skirmish name remapping of RW 0x6A9031 (an owner that names no team gets the neutral default team), the application of objectInitialHealth through the body, and the unported property keys are inference or not ported (UPGRADE-1 applies objectGrantUpgrade<n> and objectUpgradesList, RW 0x695D87 / 0x693A9A; a HORDE's list stays with its contain in RW and is counted here, S-483); horde members are made by a live HordeContain (S-149)",
+		"[S-150] live map objects (the absent-slot cull of RW 0x62DF7B is ported, MAPCULL-1): the order (IsBridge / WALK_ON_TOP_OF_WALL objects first, then the list order), the team lookup without the skirmish name remapping of RW 0x6A9031 (an owner that names no team gets the neutral default team), the application of objectInitialHealth through the body, and the unported property keys are inference or not ported (UPGRADE-1 applies objectGrantUpgrade<n> and objectUpgradesList, RW 0x695D87 / 0x693A9A; a HORDE's list stays with its contain in RW and is counted here, S-483); horde members are made by a live HordeContain (S-149)",
 	};
 }

@@ -285,10 +285,14 @@ TEST_CASE("siege1 gate: Mordor's catapult and Gondor's trebuchet in front of Min
 	// With map creeps removed, both first-hit engine pins are frame 21.
 	// Contact limits and the original gate-death pins remain unchanged.
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): first hit 23 -> 22
-	CHECK(c.firstHit == 22);
+	// pin: merge queue q74 (#395's area damage shape, RW 0x90DF35 .. 0x90DF77: a stone of radius 10 or more asks the partition for the geometry overlap, mode 4
+	// RW 0xA3C7D0, instead of the 2D circle; measured once on the merged tree, probe in the report): the stones land on MinisGateDoor's own position, whose
+	// active shapes are the two open leaves (y offsets +-56, half widths 25 / 3) while the closed-door box is inactive, so the 20 / 30 / 50 splashes miss
+	// them; the first stone that meets a leaf lands at 361 and the gate stands at 600 (1866.99 left): first hit 22 -> 361, death 90 -> none
+	CHECK(c.firstHit == 361);
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): death 125 -> 124
 	// pin: lane VISIONDEF-1 (the vision height bonus with RotWK's ThingTemplate defaults and per-object ground reference, RW 0x73FB7A / 0x69264D: every unit's sight, its targets and the AI's moves change; measured on the lane's tree): death 124 -> 90
-	CHECK(c.deathFrame == 90);
+	CHECK(c.deathFrame == -1);
 	const GateRun t = pinnedRun(*s, kMinasTirith, "Gate", "GondorTrebuchet", 400.0f, 600);
 	CHECK(t.contactsWhileStanding == 0);
 	CHECK(t.firstHit == 21);
