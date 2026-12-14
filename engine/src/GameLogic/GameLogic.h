@@ -45,6 +45,7 @@
 // value or hash order reaches any state; all logic floats go through SimMath / plain float arithmetic compiled without FMA contraction.
 
 #pragma once
+#include "GameClient/ProjectedShadowManager.h"
 #include "Common/TextureSwap.h"
 
 #include "GameLogic/LivingWorld/LivingWorldBattleTags.h"
@@ -457,6 +458,7 @@ class GameLogic
 public:
 	GameLogic(ThingFactory &things, ModuleFactory &modules, PlayerList &players, RandomAlgorithm rng);
 	~GameLogic();
+	ProjectedShadowManager &projectedShadows() { return m_projectedShadows; }
 	GameLogic(const GameLogic &) = delete;
 	GameLogic &operator=(const GameLogic &) = delete;
 
@@ -1099,6 +1101,7 @@ private:
 	PlayerList &m_players;
 	GameLogicRandom m_random;
 	GameLogicSettings m_settings;
+	ProjectedShadowManager m_projectedShadows; // Per world, survives reset until the modules release their emitters.
 	std::unique_ptr<Economy> m_economy;
 	std::unique_ptr<CombatState> m_combat;
 	FXEventLog m_fxEvents; // lane FX-2 (not hashed)
