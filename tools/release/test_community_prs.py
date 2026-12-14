@@ -740,7 +740,7 @@ def test_the_ci_script_fails_on_every_non_success(tmp_path):
     body = script.split("<<'EOF'\n", 1)[1].rsplit("EOF", 1)[0]
     f = tmp_path / "ci.py"
     f.write_text(body)
-    names = ("gate", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos")
+    names = ("gate", "release", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos")
 
     def ci(results):
         env = {**os.environ, "RESULTS": json.dumps({k: {"result": v, "outputs": {}} for k, v in results.items()})}
@@ -935,13 +935,27 @@ def test_workflow_compiler_cache_refresh(tmp_path, stats, save):
     assert output.read_text().splitlines() == ["save=" + str(save).lower()]
 
 
+def test_release_halves_cover_odd_collections_once(tmp_path):
+    suite = tmp_path / "test_sample.py"
+    suite.write_text("import pytest\n" "@pytest.mark.parametrize('n', range(5))\ndef test_case(n): pass\n")
+    cases = []
+    for half in (0, 1):
+        result = subprocess.run([sys.executable, "-m", "pytest", "-q", "--collect-only", "-p", "tools.release.pr_shard",
+                                 f"--release-half={half}", str(suite)], cwd=REPO, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        cases.extend(re.findall(r"::test_case\[(\d+)\]", result.stdout))
+    assert sorted(cases) == list("01234")
+
+
 def test_required_python_groups_cover_the_whole_suite_once():
     import pr_pytest
     import yaml
 
     jobs = yaml.safe_load(PR_YML)["jobs"]
     groups = []
-    for name in ("gate", "linux"):
+    assert jobs["release"]["strategy"]["matrix"]["half"] == [0, 1]
+    assert "--release-half=${{ matrix.half }}" in jobs["release"]["steps"][-1]["run"]
+    for name in ("gate", "linux", "release"):
         assert name in jobs["ci"]["needs"]
         commands = [s["run"] for s in jobs[name]["steps"] if "tools/release/pr_pytest.py" in s.get("run", "")]
         assert len(commands) == 1 and commands[0].split()[2] == f"--group={name}"
