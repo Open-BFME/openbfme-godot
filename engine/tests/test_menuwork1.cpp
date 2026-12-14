@@ -142,10 +142,12 @@ TEST_CASE("menuwork1 retail: LanLobby.apt: the list headers sort, Refresh refill
 	o.playerTemplateCount = s->world->playerTemplates().getPlayerTemplateCount();
 	o.colorCount = (int)s->settings.multiplayerColors.size();
 #ifdef _WIN32
-	const int pid = 4322;
+	const int pid = 4100;
 #else
 	const int pid = (int)getpid();
 #endif
+	// below Windows' dynamic range (49152 ..), where Hyper-V / WSL reserve UDP ranges (as test_ui2_lobby.cpp does): the old base,
+	// 45000 + 322 * 16 = 50152, could not open on a host that reserved 50061 .. 50160. 46600 .. 46607 is no other LAN test's Windows block
 	o.lobbyPortBase = (std::uint16_t)(45000 + (pid % 1000) * 16);
 	o.lobbyPorts = 8;
 	o.broadcast = false;
