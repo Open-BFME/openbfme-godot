@@ -5,13 +5,19 @@
 #include "doctest.h"
 #include "CombatTestUtil.h"
 #include "StructureArena.h"
+#include "Common/GameState.h"
+#include "Common/StateHash.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/Module/StructureToppleUpdate.h"
+#include "GameLogic/ScriptEngine/ScriptActions.h"
+#include "GameLogic/ScriptEngine/ScriptEngine.h"
+#include "ScriptTestUtil.h"
 #include "GameLogic/StructureStops.h"
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -335,4 +341,203 @@ TEST_CASE("topple1 retail: Fornost_FallingTower killed from the east falls west 
 		a.logic.runLogicFrame();
 	}
 	CHECK(t->state() == TOPPLESTATE_DONE);
+}
+
+TEST_CASE("topple1: NAMED_SET_TOPPLE_DIRECTION turns a named tower's fall towards the script's point (RW 0x8A9412 -> RW 0x75972A); the burst point keeps "
+		  "the killer's angle")
+{
+	CombatWorld w(kTowers);
+	w.combat().setAutoAcquireEnabled(false);
+	Object *a = w.unit("Swordsman", 'A', 400, 300);
+	Object *tower = w.unit("FallingTower", 'B', 300, 300);
+	tower->setName("Keep");
+	ScriptParameter point;
+	point.type = 16;
+	point.x = 300.0f;
+	point.y = 500.0f;
+	point.z = tower->getPosition()->z;
+	ScriptActions::execute(w.logic->scriptEngine(), scripttest::act("NAMED_SET_TOPPLE_DIRECTION", { scripttest::sp(14, "Keep"), point }));
+	StructureToppleUpdate *t = toppleOf(tower);
+	DamageInfo d = lethal(a);
+	tower->attemptDamage(d);
+	REQUIRE(t->state() == TOPPLESTATE_WAITINGFORTOPPLESTART);
+	CHECK(t->toppleDirectionX() == 0.0f);
+	CHECK(t->toppleDirectionY() == 1.0f);
+	// the delay burst still lies towards the killer's opposite side (west), from the angle before the script's direction
+	CHECK(t->delayBurstLocation().x < 300.0f - 12.0f); // tolerance: 13.5 * cos(pi +- pi/8) <= -12.47
+	CHECK(w.logic->scriptEngine().stats().unportedActions.empty());
+}
+
+// review of PR #553: the script's point is pending state until the fall (only the script engine holds it), so a whole-world snapshot taken before the
+// lethal hit carries it (obfme:ScriptEngine version 10) and the state hash takes it; the resumed game is a fresh world loading the snapshot, with the
+// normal runtime and no second run of the script action
+namespace
+{
+void resumeAfterToppleDirection(bool withMapScripts)
+{
+	auto start = [&](CombatWorld &w) {
+		w.combat().setAutoAcquireEnabled(false);
+		if (withMapScripts)
+		{
+			std::vector<ScriptEngine::SideScripts> sides(3); // the START's script tree: the neutral side and the two players, no scripts
+			sides[1].sideName = "Alice";
+			sides[2].sideName = "Bob";
+			w.logic->scriptEngine().newGame(sides, nullptr, nullptr, false);
+		}
+		REQUIRE(w.logic->scriptEngine().loaded() == withMapScripts);
+	};
+	std::vector<std::uint8_t> snapshot;
+	std::uint32_t savedHash = 0;
+	std::vector<std::uint32_t> hashes;
+	ObjectID attackerID = INVALID_ID, towerID = INVALID_ID;
+	{
+		CombatWorld w(kTowers);
+		start(w);
+		Object *a = w.unit("Swordsman", 'A', 400, 300);
+		Object *tower = w.unit("FallingTower", 'B', 300, 300);
+		tower->setName("Keep");
+		attackerID = a->getID();
+		towerID = tower->getID();
+		ScriptParameter point;
+		point.type = 16;
+		point.x = 300.0f;
+		point.y = 500.0f;
+		point.z = tower->getPosition()->z;
+		ScriptActions::execute(w.logic->scriptEngine(), scripttest::act("NAMED_SET_TOPPLE_DIRECTION", { scripttest::sp(14, "Keep"), point }));
+		REQUIRE(w.logic->scriptEngine().toppleDirections().size() == 1u);
+		w.frames(2);
+		{
+			XferSave block;
+			w.logic->scriptEngine().xfer(block);
+			REQUIRE(!block.data().empty());
+			CHECK(block.data().front() == 10); // the list's entry makes the block version 10
+		}
+		std::string error;
+		const std::vector<std::string> sections = w.logic->stateHashSectionNames();
+		CHECK(std::find(sections.begin(), sections.end(), "script engine") != sections.end()); // the list is in the hash
+		REQUIRE_MESSAGE(w.logic->gameState().saveSnapshot(w.logic->stateHashSectionNames(), snapshot, &error), error);
+		savedHash = w.hash();
+		DamageInfo d = lethal(a);
+		tower->attemptDamage(d);
+		StructureToppleUpdate *t = toppleOf(tower);
+		REQUIRE(t->state() == TOPPLESTATE_WAITINGFORTOPPLESTART);
+		CHECK(t->toppleDirectionX() == 0.0f); // north, towards the script's point (the killer stands east: without the point it falls west)
+		CHECK(t->toppleDirectionY() == 1.0f);
+		hashes.push_back(w.hash());
+		for (int i = 0; i < 60; ++i)
+		{
+			w.frames(1);
+			hashes.push_back(w.hash());
+		}
+	}
+	CombatWorld fresh(kTowers);
+	start(fresh);
+	REQUIRE(fresh.logic->scriptEngine().toppleDirections().empty());
+	std::string error;
+	REQUIRE_MESSAGE(fresh.logic->gameState().loadSnapshot(fresh.logic->stateHashSectionNames(), snapshot, &error), error);
+	CHECK(fresh.hash() == savedHash);
+	CHECK(fresh.logic->scriptEngine().toppleDirections().size() == 1u); // CHECK, not REQUIRE: without the entry the fall and the hashes still report
+	if (!fresh.logic->scriptEngine().toppleDirections().empty())
+	{
+		CHECK(fresh.logic->scriptEngine().toppleDirections()[0].point.x == 300.0f);
+		CHECK(fresh.logic->scriptEngine().toppleDirections()[0].point.y == 500.0f);
+	}
+	Object *a = fresh.byId(attackerID);
+	Object *tower = fresh.byId(towerID);
+	REQUIRE(a);
+	REQUIRE(tower);
+	DamageInfo d = lethal(a);
+	tower->attemptDamage(d);
+	StructureToppleUpdate *t = toppleOf(tower);
+	REQUIRE(t->state() == TOPPLESTATE_WAITINGFORTOPPLESTART);
+	CHECK(t->toppleDirectionX() == 0.0f);
+	CHECK(t->toppleDirectionY() == 1.0f);
+	REQUIRE(!hashes.empty());
+	CHECK(fresh.hash() == hashes[0]); // the frame of the hit
+	size_t differing = 0, firstDiffering = 0;
+	for (size_t i = 1; i < hashes.size(); ++i)
+	{
+		fresh.frames(1);
+		if (fresh.hash() != hashes[i])
+		{
+			firstDiffering = differing++ == 0 ? i : firstDiffering;
+		}
+	}
+	CAPTURE(firstDiffering);
+	CHECK(differing == 0u); // every one of the 60 frames after the hit hashes as the uninterrupted run
+	CHECK(t->state() == TOPPLESTATE_DONE);
+	CHECK(fresh.logic->scriptEngine().stats().unportedActions.empty());
+}
+} // namespace
+
+TEST_CASE("topple1: a whole-world snapshot taken after NAMED_SET_TOPPLE_DIRECTION and before the lethal hit resumes in a fresh world with the same fall "
+		  "and hashes")
+{
+	// with map scripts (the reviewer's case: the script engine's hash section is on) and without (the section is on while the list has an entry)
+	for (bool withMapScripts : { true, false })
+	{
+		CAPTURE(withMapScripts);
+		resumeAfterToppleDirection(withMapScripts);
+	}
+}
+
+// obfme:ScriptEngine version 10: a block without topple directions keeps its earlier version and bytes; a version 9 block (written before the list
+// existed) loads with an empty list and its old hash; a version 10 block round-trips the list and its hash; version 11 is refused
+TEST_CASE("topple1: the script engine block carries the topple directions from version 10; older blocks load with none")
+{
+	CombatWorld w(kTowers);
+	ScriptEngine &e = w.logic->scriptEngine();
+	const Coord3D eva{ 10.0f, 20.0f, 0.0f };
+	e.recordEvaEventLocation("SomeEva", eva); // a version 9 block (its newest field in use)
+	StateHasher h9;
+	e.crc(h9);
+	XferSave save9;
+	e.xfer(save9);
+	REQUIRE(!save9.data().empty());
+	CHECK(save9.data().front() == 9);
+	const Coord3D p1{ 300.0f, 500.0f, 0.0f }, p2{ -40.0f, 12.5f, 3.0f };
+	e.setToppleDirection("Keep", &p1);
+	e.setToppleDirection("Gate", &p2);
+	StateHasher h10;
+	e.crc(h10);
+	CHECK(h10.value() != h9.value()); // the hash takes the list
+	XferSave save10;
+	e.xfer(save10);
+	REQUIRE(!save10.data().empty());
+	CHECK(save10.data().front() == 10);
+	CHECK(save10.data().size() == save9.data().size() + 4 + 2 * (4 + 12)); // the count, then each entry's CRC and point
+	{
+		XferLoad load(save9.data());
+		e.xfer(load);
+		CHECK(load.atEnd());
+		e.finishLoad();
+	}
+	CHECK(e.toppleDirections().empty()); // the version 9 game had no list: the session's entries go
+	{
+		StateHasher h;
+		e.crc(h);
+		CHECK(h.value() == h9.value());
+	}
+	{
+		XferLoad load(save10.data());
+		e.xfer(load);
+		CHECK(load.atEnd());
+		e.finishLoad();
+	}
+	REQUIRE(e.toppleDirections().size() == 2u);
+	CHECK(e.toppleDirections()[0].nameCrc == ScriptEngine::specialPowerNameCrc("Keep"));
+	CHECK(e.toppleDirections()[0].point.y == 500.0f);
+	CHECK(e.toppleDirections()[1].nameCrc == ScriptEngine::specialPowerNameCrc("Gate"));
+	CHECK(e.toppleDirections()[1].point.x == -40.0f);
+	CHECK(e.toppleDirections()[1].point.y == 12.5f);
+	CHECK(e.toppleDirections()[1].point.z == 3.0f);
+	{
+		StateHasher h;
+		e.crc(h);
+		CHECK(h.value() == h10.value());
+	}
+	std::vector<std::uint8_t> future = save10.data();
+	future.front() = 11;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(e.xfer(bad), XferException);
 }
