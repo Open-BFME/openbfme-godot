@@ -28,13 +28,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
-    name: Workflow lint (actionlint, zizmor)
+  gate:
+    name: Commit gate, workflow lint, public tree audit, Python tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
       - name: Download the pinned linters
         # release archives checked against the SHA-256 their release pages publish
@@ -55,24 +56,17 @@ jobs:
       - name: zizmor
         # offline: the online audits need a token, and this job has none to spare
         run: zizmor --offline --persona=regular .github/workflows
-
-  gate:
-    name: Commit gate, public tree audit, Python tests
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - &python_setup
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
-      - name: Install pytest, pytest-xdist and PyYAML
+      - &python_deps
+        name: Install pytest, pytest-xdist and PyYAML
         run: >-
           python3 -m pip install --disable-pip-version-check --no-input
           "pytest==9.1.1" "pytest-xdist==3.8.0" "execnet==2.1.2" "PyYAML==6.0.3"
-      - name: Git identity for the tests' throwaway repositories
+      - &test_identity
+        name: Git identity for the tests' throwaway repositories
         run: |
           git config --global user.name "pr-checks"
           git config --global user.email "pr-checks@example.invalid"
@@ -88,24 +82,46 @@ jobs:
       - name: Public tree audit (the built-in rules)
         run: python3 tools/release/pr_audit.py --tree "$GITHUB_SHA^{tree}"
       - name: Python tests that need no game files
-        # four workers (the runner's four CPUs): one process runs them in 12 to 15 minutes, mostly the release flows of
-        # test_autorelease.py and test_community_prs.py
-        run: python3 tools/release/pr_pytest.py -n 4 --durations=15
+        run: python3 tools/release/pr_pytest.py --group=gate -n 4 --durations=15
 
   fixtures:
     name: Reference MP3 fixtures
+    # Only MSVC and macOS need this artifact. Both Ubuntu builds make and
+    # verify their own copies, and the cross build ships its copy with the binaries.
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitignore
+            /tools/audio/gen_mp3_fixtures.py
+            /engine/tests/data/audio/mp3_fixtures.tsv
+            /engine/tests/data/audio/mp3_golden.tsv
+      - name: Restore the reference streams
+        id: streams
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: workspace/audio_fixtures
+          key: &streams_key mp3-reference-v1-${{ hashFiles('tools/audio/gen_mp3_fixtures.py', 'engine/tests/data/audio/mp3_fixtures.tsv', 'engine/tests/data/audio/mp3_golden.tsv') }}
       - name: Install the reference audio tools
+        if: steps.streams.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends lame mpg123
       - name: Generate and verify the reference streams
+        if: steps.streams.outputs.cache-hit != 'true'
         run: python3 tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures
+      - name: Verify the reference streams before upload
+        run: python3 tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures --check-only
+      - name: Save the verified reference streams (pushes only)
+        if: github.event_name == 'push' && steps.streams.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: workspace/audio_fixtures
+          key: *streams_key
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mp3-reference-fixtures
@@ -116,7 +132,6 @@ jobs:
   linux:
     name: Linux engine build and unit tests
     runs-on: ubuntu-24.04
-    needs: fixtures
     # a cold compiler cache took 24 minutes (PUBLICCI-1, 2026-10-19); a warm one about 3
     timeout-minutes: 40
     env:
@@ -131,11 +146,9 @@ jobs:
       - name: Install the build tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends ninja-build ccache
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: mp3-reference-fixtures
-          path: workspace/audio_fixtures
+          sudo apt-get install -y -q --no-install-recommends ninja-build ccache lame mpg123
+      - name: Generate and verify the reference streams
+        run: python3 tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures
       - name: Restore the compiler cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -165,13 +178,18 @@ jobs:
       - name: Unit tests (the tests that need the game skip)
         run: |
           engine/build/openbfme_tests
+      # Run a second group on this existing runner after the compiler cache has been saved.
+      - *python_setup
+      - *python_deps
+      - *test_identity
+      - name: Community PR and closed-set Python tests
+        run: python3 tools/release/pr_pytest.py --group=linux -n 4 --durations=15
 
   windows:
     name: Windows cross build (llvm-mingw, compile only)
     # the release's own recipe (tools/release/build_windows.sh: the pinned llvm-mingw, the tests, the peer and the GDExtension, the DLL's
     # PDB scrub and package audit) without the Godot export
     runs-on: ubuntu-24.04
-    needs: fixtures
     timeout-minutes: 40
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -188,11 +206,9 @@ jobs:
       - name: Install the build tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends ninja-build ccache
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: mp3-reference-fixtures
-          path: workspace/audio_fixtures
+          sudo apt-get install -y -q --no-install-recommends ninja-build ccache lame mpg123
+      - name: Generate and verify the reference streams
+        run: python3 tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures
       - name: Restore the compiler cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -221,13 +237,14 @@ jobs:
           path: |
             build/windows/build/*.exe
             godot/bin/openbfme.windows.template_debug.x86_64.dll
+            workspace/audio_fixtures/*.mp3.bin
           if-no-files-found: error
           retention-days: 1
 
   windows-tests:
     name: Windows tests (the shipped compiler's binaries on real Windows)
     runs-on: windows-2025
-    needs: [fixtures, windows]
+    needs: windows
     timeout-minutes: 30
     env:
       OPENBFME_AUDIO_FIXTURES: ${{ github.workspace }}/workspace/audio_fixtures
@@ -243,12 +260,10 @@ jobs:
           python-version: "3.13"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: mp3-reference-fixtures
-          path: workspace/audio_fixtures
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
           name: windows-binaries
           path: .
+      - name: Verify the cross build's reference streams
+        run: python tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures --check-only
       - name: Give the build's paths a home
         # the tests hold the Linux build's absolute paths (test data, helper executables): on Windows those name this drive's root
         shell: pwsh
@@ -283,10 +298,16 @@ jobs:
     timeout-minutes: 90
     env:
       CCACHE_DIR: ${{ github.workspace }}\.ccache
-      CCACHE_MAXSIZE: 3G
+      # At 3G, small PRs restoring the same main cache saw 386–429 misses
+      # and 100–115 cleanups per build.
+      # Compress new entries more tightly to limit the shared archive size.
+      CCACHE_MAXSIZE: 4G
+      CCACHE_COMPRESSLEVEL: "6"
       CCACHE_NOHASHDIR: "1"
       # cl.exe's timestamp differs between runners, and ccache's default check then misses every compile
       CCACHE_COMPILERCHECK: content
+      # Batch generated class bindings only. Engine and test files still compile separately.
+      OPENBFME_GODOTCPP_UNITY: "ON"
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
       OPENBFME_AUDIO_FIXTURES: ${{ github.workspace }}\workspace\audio_fixtures
@@ -320,11 +341,14 @@ jobs:
           name: mp3-reference-fixtures
           path: workspace/audio_fixtures
       - name: Restore the compiler cache
+        id: msvc_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-msvc-${{ github.sha }}
-          restore-keys: ccache-msvc-
+          key: ccache-msvc-v2-${{ github.sha }}
+          restore-keys: |
+            ccache-msvc-v2-
+            ccache-msvc-
       - name: Build (build.bat)
         shell: pwsh
         run: |
@@ -337,12 +361,12 @@ jobs:
         shell: bash
         run: bash tools/release/ccache_save.sh
       - name: Save the compiler cache (pushes only)
-        # a push to main saves the cache pull requests restore; a ci/** branch's cache is visible to that branch only
-        if: github.event_name == 'push' && steps.refresh.outputs.save == 'true'
+        # Seed the larger working set once, even if the old cache missed less than 5%.
+        if: github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.msvc_cache.outputs.cache-matched-key, 'ccache-msvc-v2-'))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-msvc-${{ github.sha }}
+          key: ccache-msvc-v2-${{ github.sha }}
       - name: Unit tests (the tests that need the game skip)
         shell: bash
         run: engine/build/openbfme_tests.exe
@@ -418,7 +442,7 @@ jobs:
     name: CI
     # the one required check: it runs even when a job it needs failed or was cancelled, and passes only when every one succeeded
     if: always()
-    needs: [lint, gate, fixtures, linux, windows, windows-tests, msvc, macos]
+    needs: [gate, fixtures, linux, windows, windows-tests, msvc, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -429,7 +453,7 @@ jobs:
           python3 - <<'EOF'
           import json, os, sys
           needs = json.loads(os.environ["RESULTS"])
-          want = {"lint", "gate", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos"}
+          want = {"gate", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos"}
           bad = sorted(f"{k}: {v['result']}" for k, v in needs.items() if v["result"] != "success")
           if set(needs) != want:
               bad.append(f"the jobs are {sorted(needs)}, not {sorted(want)}")

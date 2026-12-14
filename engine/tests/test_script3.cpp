@@ -512,7 +512,7 @@ TEST_CASE("script3 TEAM_REACHED_WAYPOINTS_END (RW 0x7EBE36 -> RW 0x7EA83D): a me
 	CHECK_FALSE(reached(qual(t), "Other"));
 	CHECK_FALSE(reached(qual(p.w.teamB()), "Path"));
 	CHECK_FALSE(reached("Alice/NoSuchTeam", "Path"));
-	// it survives a save of the AI state (snapshot version 8) and a load into an AI that has none
+	// it survives a save of the AI state (snapshot version 11) and a load into an AI that has none
 	XferSave save;
 	ai->xferAIState(save);
 	ai->setCompletedWaypoint(-1);
@@ -524,7 +524,7 @@ TEST_CASE("script3 TEAM_REACHED_WAYPOINTS_END (RW 0x7EBE36 -> RW 0x7EA83D): a me
 	p.w.logic->runLogicFrame();
 	CHECK(ai->completedWaypoint() == -1);
 	CHECK_FALSE(reached(qual(t), "Path"));
-	// a save without one (version 7's layout) loads as none
+	// a save without one (an older version's layout) loads as none
 	XferSave none;
 	ai->xferAIState(none);
 	ai->setCompletedWaypoint(3);

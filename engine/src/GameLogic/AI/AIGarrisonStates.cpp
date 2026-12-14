@@ -594,7 +594,11 @@ public:
 	{
 		if (m_heldHorde)
 		{
-			owner().clearDisabled(8); // RW 0x6936E4(8)
+			// Object teardown destroys modules in array order. Resuming powers would walk already released modules.
+			if (!ai().isDestroying())
+			{
+				owner().clearDisabled(8); // RW 0x6936E4(8)
+			}
 			m_heldHorde = false;
 		}
 	}

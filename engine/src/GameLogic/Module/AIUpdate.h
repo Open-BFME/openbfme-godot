@@ -222,6 +222,11 @@ public:
 	bool aiGuardTeam(const Team &team, int mode, CommandSourceType source);
 	// RW AI + 0x68 (BFME2 getGuardTeam, AI vslot 120): the team privateGuardTeam set (its id, 0 none)
 	std::uint32_t guardTeam() const { return m_guardTeam; }
+	// AI command 0x1F (RW 0x771805 aiGuardObject; AIGroup RW 0x772736) -> aiDoCommand's gate, then privateGuardObject RW 0x664B19 (AI vslot 0x100,
+	// AIGuardCommands.cpp): guard `target` in `mode`
+	bool aiGuardObject(const Object &target, int mode, CommandSourceType source);
+	// RW AI + 0x64 (AI vslot 0x1DC): the object privateGuardObject set (its id, 0 none); privateGuardTeam / privateGuardAreaFromPosition clear it
+	ObjectID guardObject() const { return m_guardObject; }
 	// lane BFME2CAMP1: AI commands 0x21 / 0x44 (RW 0x7718E1 aiGuardArea / RW 0x77194F aiGuardAreaFromPosition) -> aiDoCommand's gate, then vslot 0x10C,
 	// privateGuardAreaFromPosition RW 0x664C11 (AI/AIGuardCommands.cpp): guard `area` in `mode` around `pos` (null: the area's centre); false when nothing changed
 	bool aiGuardArea(const TriggerArea &area, int mode, CommandSourceType source, const Coord3D *pos);
@@ -565,7 +570,7 @@ public:
 	// waypoint reached; the attack-follow states run it too), AIWanderState::update RW 0x74BC2E, AIFollowWaypointPathExactState::onExit RW 0x74BB2E (the
 	// path's first waypoint, + 0x4C, on any exit) and the waypoint AIPanicState RW 0x74BDE7 (not ported, S-7730). Cleared by every ordinary AI update
 	// before its machine runs (RW 0x66971E); an update that ends with one set sleeps no frame (RW 0x669916), so it holds until the next AI update.
-	// TEAM_REACHED_WAYPOINTS_END (RW 0x7EA83D) reads it. Saved (AI snapshot version 8), hashed while set
+	// TEAM_REACHED_WAYPOINTS_END (RW 0x7EA83D) reads it. Saved (AI snapshot version 11), hashed while set
 	int completedWaypoint() const { return m_completedWaypoint; }
 	void setCompletedWaypoint(int waypointId) { m_completedWaypoint = waypointId; }
 	void setPreventPlayerCommands(bool on) { m_preventPlayerCommands = on; } // RW + 0x3C5 (the nugget start / stop with PreventPlayerCommands)
@@ -694,6 +699,7 @@ private:
 	Coord3D m_guardLocation{ 0.0f, 0.0f, 0.0f };      ///< RW AI + 0x58
 	float m_guardAngle = 0.0f;                        ///< RW AI + 0x1A0
 	std::uint32_t m_guardTeam = 0;                    ///< lane BFME2CAMP1: RW AI + 0x68, a TeamID (0 none)
+	ObjectID m_guardObject = INVALID_ID;              ///< RW AI + 0x64, the guarded object's id (privateGuardObject; 0 none)
 	std::int32_t m_areaToGuard = -1;                  ///< lane BFME2CAMP1: RW AI + 0x6C, as the area's index in the script engine's trigger list (-1 none)
 	unsigned m_nextMoodCheck = 0;                     ///< RW AI + 0x21C
 	bool m_randomlyOffsetMoodCheck = false;           ///< lane TARGET-1: RW AI + 0x3BC (0 from the constructor RW 0x66ECFE)
