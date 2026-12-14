@@ -494,7 +494,8 @@ TEST_CASE("script2 coverage: the share of the retail script uses (skirmish, camp
 	// TEAM_GARRISON_TEAM_INSTANTLY (7 uses, RW 0x7C7998) leaves 666 unported action uses.
 	// TEAM_GUARD_OBJECT (13 uses, RW 0x7C023F) leaves 653 unported action uses.
 	// UPGRADE_NEAREST_WALL (13 uses, RW 0x7C7E39) leaves 640 unported action uses.
-	CHECK(a.uncovered <= 640); // tolerance: the pins only shrink as cases are ported
+	// TEAM_LOAD_TRANSPORTS (7 uses, RW 0x7C8F1E) leaves 633 unported action uses.
+	CHECK(a.uncovered <= 633); // tolerance: the pins only shrink as cases are ported
 	CHECK(c.uncovered <= 96);  // tolerance: as above
 }
 
