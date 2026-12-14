@@ -61,6 +61,10 @@
 //     step does nothing.
 //   * NAMED_ / TEAM_USE_COMMANDBUTTON_ABILITY[_ON_NAMED / _AT_WAYPOINT]: SCRIPT-4's port in ScriptActionsOrders.cpp (merge queue q26 kept it over lane
 //     WALL-1's copy of three of them: the same RW 0x7C6243 / 0x7C62BF / 0x7C11EE, with more command types; S-4841 closed into S-1190).
+//   * SET_BASE_CONSTRUCTION_SPEED (player, int) RW 0x7CBE22 -> RW 0x7BBC8F: every player of the mask -> RW 0x6AA6F3: a player with an AIPlayer
+//     (+ 0x2FC) stores the int in AIPlayer + 0x20 (ZH m_teamSeconds, started from (int) AIData TeamSeconds by the constructor RW 0x8F7F2B). Its one reader is
+//     AIPlayer::selectTeamToBuild RW 0x8F805D (vslot 0x58 of both AIPlayer RW 0xC79D98 and AISkirmishPlayer RW 0xC79788), the team timer + 0x18 at
+//     RW 0x8F8219; that team processing (RW 0x8F96B6 / 0x8F3EFE, run by AIPlayer::update RW 0x8F9705 for a computer player without a skirmish AI) is S-7652.
 //
 // INFERENCE / NOT PORTED (stops): the AI states without a port (hunt, attitude, attack-team, the waypoint path states with their per-waypoint link
 // choice, face-object) -> S-1186 (docs/STOPS.md); the noted stand-ins below each report themselves.
@@ -1873,6 +1877,25 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		for (Player *p : ScriptConditions::players(engine, param(a, 0).stringValue))
 		{
 			p->science().setSkillPointsModifier(param(a, 1).realValue);
+		}
+		return true;
+	}
+	if (name == "SET_BASE_CONSTRUCTION_SPEED")
+	{
+		// RW 0x7CAFA5 case 44 (RW 0x7CBE22) -> RW 0x7BBC8F(player, int): every player of the mask (RW 0x758F7C(name, 0), RW 0x6A85EE) ->
+		// Player::setTeamDelaySeconds RW 0x6AA6F3: AIPlayer + 0x20 = the int (no AIPlayer: nothing). Despite its name the value is the delay between the
+		// classic AIPlayer's team builds (RW 0x8F8219), whose team processing is not ported (S-7652)
+		bool stored = false;
+		for (Player *p : ScriptConditions::players(engine, param(a, 0).stringValue))
+		{
+			p->setAITeamSeconds(param(a, 1).intValue);
+			stored = stored || p->aiTeamSecondsFromScript().has_value();
+		}
+		if (stored)
+		{
+			logic.noteStop("[S-7652] SET_BASE_CONSTRUCTION_SPEED (RW 0x6AA6F3): the AIPlayer's team seconds (+ 0x20) are stored, saved and hashed, but their "
+						   "reader, the classic AIPlayer's team selection RW 0x8F805D (team timer = seconds * LOGICFRAMES_PER_SECOND, RW 0x8F8219), is not "
+						   "ported: the delay between a computer player's team builds does not change");
 		}
 		return true;
 	}
