@@ -68,6 +68,11 @@
 #include "GameLogic/Module/DetachableRiderUpdate.h"
 #include "GameLogic/Module/SplitHordeSpecialPower.h"
 #include "GameLogic/Module/CombineHordeSpecialPower.h"
+#include "GameLogic/Module/FireWeaponCollide.h"
+#include "GameLogic/Module/PartTheHeavensUpdate.h"
+#include "GameLogic/Module/CivilianSpawnCollide.h"
+#include "GameLogic/Module/CivilianSpawnUpdate.h"
+#include "GameLogic/Module/ShipSlowDeathBehavior.h"
 #include "GameLogic/Module/PickupStuffUpdate.h"
 #include "GameLogic/Module/ThreatFinderUpdate.h" // PORT 17 (issue #73)
 #include "GameLogic/Module/AutoPickUpUpdate.h"
@@ -77,6 +82,7 @@
 #include "GameLogic/Module/PoisonedBehavior.h"
 #include "GameLogic/Module/StoreObjectsSpecialPower.h"
 #include "GameLogic/Module/TeleportToCasterSpecialPower.h"
+#include "GameLogic/Module/WallUpgradeUpdate.h"
 
 #include <stdexcept>
 
@@ -108,6 +114,7 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	SupplyCenterDockUpdate::registerClass(modules); // lane LUMBER1: the lumber mills' dock (the income of a delivery)
 	ConstructionModules::registerAll(modules);
 	WallSpan::registerModules(modules); // lane BUILD-2: WallHubBehavior
+	WallUpgradeUpdate::registerClass(modules); // WallUpgradeUpdate (RW 0x8AEBD3)
 	CastleModules::registerAll(modules);
 	CombatModules::registerAll(modules);  // lane COMBAT-1: ImmortalBody, HighlanderBody and the die modules
 	PoisonedBehavior::registerClass(modules); // PoisonedBehavior (RW 0x008863B0)
@@ -169,4 +176,9 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	DetachableRiderBody::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 	SplitHordeSpecialPower::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 	CombineHordeSpecialPower::registerClass(modules); // lane COMBINE-1 (RW 0x652556)
+	FireWeaponCollide::registerClass(modules); // lane FWCOLLIDE-1 (create RW 0x650D4C, onCollide RW 0x8BF96B)
+	PartTheHeavensUpdate::registerClass(modules);
+	CivilianSpawnCollide::registerClass(modules);
+	CivilianSpawnUpdate::registerClass(modules);
+	ShipSlowDeathBehavior::registerClass(modules);
 }
