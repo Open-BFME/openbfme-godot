@@ -155,6 +155,8 @@ public:
 	}
 	// DynamicDecal's decals (the sink adds them at the client frame it is called on)
 	std::uint32_t addDecal(const FXDecalDesc &desc);
+	void clearProjectedDecals();
+	void addProjectedShadow(const class Shadow &shadow);
 	// the map's Scorch objects (S-117) enter the same 500-entry buffer at map load
 	void addMapScorch(const Coord3D &pos, float radius, int type) { m_scorches.add(pos, radius, type); }
 	void clearClientEffects();
