@@ -14,6 +14,8 @@
 #include "GameClient/TutorialSettings.h"
 #include "GameLogic/AI/AIGuard.h"
 #include "GameLogic/BitFlags.h"
+#include "GameLogic/ExperienceLevels.h"
+#include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/AI/AIHunt.h"
 #include "GameLogic/AI/AIStateMachine.h"
 #include "GameLogic/GameLogic.h"
@@ -249,6 +251,66 @@ TEST_CASE("bfme2camp1 TEAM_SET_MODELCONDITION_FOR_DURATION (RW 0x7C649A): every 
 	w.frames(7); // 1.5 s * 5 = 7.5 -> _ftol2 truncates to 7 frames
 	CHECK(!a1->testModelCondition(bit));
 	CHECK(!a2->testModelCondition(bit));
+	CHECK(e.stats().unportedActions.empty());
+}
+
+TEST_CASE("UNIT_ / TEAM_SET_EXPERIENCE_POINTS (RW 0x7BD41D / 0x7C2955) and UNIT_ / TEAM_GIVE_EXPERIENCE_LEVEL (RW 0x7C506A / 0x7C5006): the experience "
+		  "set and the level checked, or the named level applied; the team forms reset every member's base rank afterwards; unknown names do nothing")
+{
+	struct LevelsScope
+	{
+		ExperienceLevelSystem levels;
+		ExperienceLevelSystem *saved = TheExperienceLevelSystem;
+		LevelsScope() { TheExperienceLevelSystem = &levels; }
+		~LevelsScope() { TheExperienceLevelSystem = saved; }
+	} xp;
+	combattest::CombatWorld w;
+	xp.levels.registerBlocks(w.w.fx.env.blocks);
+	const std::string error = w.w.load("ExperienceLevel XpSword1\n TargetNames = Swordsman\n RequiredExperience = 1\n Rank = 1\nEnd\n"
+									   "ExperienceLevel XpSword2\n TargetNames = Swordsman\n RequiredExperience = 50\n Rank = 2\nEnd\n"
+									   "ExperienceLevel XpSword3\n TargetNames = Swordsman\n RequiredExperience = 100\n Rank = 3\nEnd\n");
+	REQUIRE_MESSAGE(error.empty(), error);
+	startEngine(*w.logic);
+	ScriptEngine &e = w.logic->scriptEngine();
+	Object *a1 = w.unit("Swordsman", 'A', 300.0f, 300.0f);
+	Object *a2 = w.unit("Swordsman", 'A', 400.0f, 300.0f);
+	a1->setName("Hero");
+	w.frames(2);
+	ExperienceTracker *x1 = a1->getExperienceTracker();
+	ExperienceTracker *x2 = a2->getExperienceTracker();
+	REQUIRE(x1 != nullptr);
+	REQUIRE(x2 != nullptr);
+	REQUIRE(x1->getRank() == 1); // initObject: the first level above 0 (RW 0x693F1B, nextLevel takes RequiredExperience > the current)
+
+	ScriptActions::execute(e, act("UNIT_SET_EXPERIENCE_POINTS", { sp(14, "Hero"), ip(0, 60) }));
+	CHECK(x1->getExperience() == 60.0f);
+	CHECK(x1->getRank() == 2);
+	CHECK(x1->getBaseRank() == 2); // setBase 1 (RW 0x7BD440)
+	CHECK(x2->getExperience() == 1.0f); // its first level's RequiredExperience
+
+	ScriptActions::execute(e, act("TEAM_SET_EXPERIENCE_POINTS", { sp(3, qual(w.teamA())), ip(0, 120) }));
+	CHECK(x1->getExperience() == 120.0f);
+	CHECK(x2->getExperience() == 120.0f);
+	CHECK(x2->getRank() == 3);
+	CHECK(x2->getBaseRank() == 3); // RW 0x688E54 -> RW 0x79D764
+
+	ScriptActions::execute(e, act("UNIT_GIVE_EXPERIENCE_LEVEL", { sp(14, "Hero"), sp(10, "XpSword2") }));
+	CHECK(x1->getExperience() == 50.0f); // applyLevel: the level's RequiredExperience (RW 0x79D77F)
+	CHECK(x1->getRank() == 2);
+	CHECK(x1->getBaseRank() == 2);
+	CHECK_FALSE(x1->hasGainedLevel()); // RW 0x7C50B3
+
+	ScriptActions::execute(e, act("TEAM_GIVE_EXPERIENCE_LEVEL", { sp(3, qual(w.teamA())), sp(10, "XpSword3") }));
+	CHECK(x1->getExperience() == 100.0f);
+	CHECK(x1->getRank() == 3);
+	CHECK(x1->getBaseRank() == 3);
+	CHECK(x2->getExperience() == 100.0f);
+
+	ScriptActions::execute(e, act("UNIT_GIVE_EXPERIENCE_LEVEL", { sp(14, "Hero"), sp(10, "NoSuchLevel") }));
+	ScriptActions::execute(e, act("TEAM_GIVE_EXPERIENCE_LEVEL", { sp(3, "Bob/NoSuchTeam"), sp(10, "XpSword1") }));
+	ScriptActions::execute(e, act("UNIT_SET_EXPERIENCE_POINTS", { sp(14, "Nobody"), ip(0, 5) }));
+	CHECK(x1->getExperience() == 100.0f);
+	CHECK(x1->getRank() == 3);
 	CHECK(e.stats().unportedActions.empty());
 }
 
