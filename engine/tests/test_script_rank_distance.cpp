@@ -1,9 +1,7 @@
 // OpenBFME unit tests. GPL-3.0.
-// Lane RANK-DIST: the map script conditions NAMED_RANK_LEVEL (172, RW 0x7E9EB0), ANY_HERO_REACHED_RANK (176, RW 0x7E91B1) and
-// PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT (161, RW 0x7E6C7C with its callback RW 0x7E6C0F). Synthetic INI only; no game data.
-//
-// Every expectation is the retail branch it is ported from (ScriptConditions.cpp cites them), never this engine's own output. The ranks are set through
-// RW 0x79D72A (ExperienceTracker::setRank), as the other fixtures without ExperienceLevel data do (Horde2TestUtil.h).
+// The map script conditions NAMED_RANK_LEVEL (172, RW 0x7E9EB0), ANY_HERO_REACHED_RANK (176, RW 0x7E91B1) and
+// PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT (161, RW 0x7E6C7C / 0x7E6C0F). Synthetic INI only; no game data. The ranks are set through
+// ExperienceTracker::setRank (RW 0x79D72A), as Horde2TestUtil.h does for fixtures without ExperienceLevel data.
 
 #include "doctest.h"
 #include "Horde2TestUtil.h"
@@ -101,7 +99,7 @@ struct RankDistWorld : ScriptGame
 		{
 			if (away(player, 2, n, distance, unit))
 			{
-				CHECK(found == -1); // tolerance: exactly one n compares equal
+				CHECK(found == -1); // exactly one n compares equal
 				found = n;
 			}
 		}
@@ -119,7 +117,7 @@ struct RankDistWorld : ScriptGame
 const char kNotFound[] = "ScriptConditions::evaluateNamedUnitRankLevel: Unit not found: ";
 } // namespace
 
-TEST_CASE("RANK-DIST templates: ordinals 161, 172 and 176 are the three conditions, each with a retail case (RW 0x7ED414 + (ordinal - 5) * 4)")
+TEST_CASE("script rank-distance templates: ordinals 161, 172 and 176 are the three conditions, each with a retail case (RW 0x7ED414 + (ordinal - 5) * 4)")
 {
 	REQUIRE(ScriptTemplates::condition(161));
 	REQUIRE(ScriptTemplates::condition(172));
@@ -132,12 +130,12 @@ TEST_CASE("RANK-DIST templates: ordinals 161, 172 and 176 are the three conditio
 	CHECK(ScriptTemplates::condition(176)->retailCase);
 }
 
-TEST_CASE("RANK-DIST NAMED_RANK_LEVEL: the named unit's rank is at least the level (RW 0x7E9EB0: tracker + 0x24, setge); a dead unit still answers")
+TEST_CASE("script rank-distance NAMED_RANK_LEVEL: the named unit's rank is at least the level (RW 0x7E9EB0: tracker + 0x24, setge); a dead unit still answers")
 {
 	RankDistWorld w;
 	Object *king = w.put("RDHero", "Alice", 300.0f, 300.0f, 0.0f, "IW - Goblin King");
 	w.frames(1);
-	// a fresh tracker: rank 0 (+ 0x24 zeroed, RW 0x79D5E7)
+	// a fresh tracker: rank 0 (+ 0x24 zeroed by the base constructor RW 0x79D3DA)
 	CHECK(w.rankLevel("IW - Goblin King", 0));
 	CHECK_FALSE(w.rankLevel("IW - Goblin King", 1));
 	CHECK(w.rankLevel("IW - Goblin King", -1));
@@ -160,7 +158,7 @@ TEST_CASE("RANK-DIST NAMED_RANK_LEVEL: the named unit's rank is at least the lev
 	CHECK(w.nothingUnported());
 }
 
-TEST_CASE("RANK-DIST NAMED_RANK_LEVEL: no unit of that name, or a destroyed one, is false and notes the retail warning (RW 0x7E9ED6)")
+TEST_CASE("script rank-distance NAMED_RANK_LEVEL: no unit of that name, or a destroyed one, is false and notes the retail warning (RW 0x7E9ED6)")
 {
 	RankDistWorld w;
 	CHECK_FALSE(w.rankLevel("Nobody", 0));
@@ -179,7 +177,7 @@ TEST_CASE("RANK-DIST NAMED_RANK_LEVEL: no unit of that name, or a destroyed one,
 	CHECK(w.nothingUnported());
 }
 
-TEST_CASE("RANK-DIST ANY_HERO_REACHED_RANK: the one player's HERO members at the rank or above, counted against parameter 1 (RW 0x7E91B1)")
+TEST_CASE("script rank-distance ANY_HERO_REACHED_RANK: the one player's HERO members at the rank or above, counted against parameter 1 (RW 0x7E91B1)")
 {
 	RankDistWorld w;
 	Player *alice = w.lw.players.findPlayerWithName("Alice");
@@ -234,7 +232,7 @@ TEST_CASE("RANK-DIST ANY_HERO_REACHED_RANK: the one player's HERO members at the
 	CHECK(w.nothingUnported());
 }
 
-TEST_CASE("RANK-DIST PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT: the units strictly farther than the distance in 3D, by each op (RW 0x7E6C7C / 0x7E6C0F)")
+TEST_CASE("script rank-distance PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT: the units strictly farther than the distance in 3D, by each op (RW 0x7E6C7C / 0x7E6C0F)")
 {
 	RankDistWorld w;
 	w.put("RDKeep", "Alice", 500.0f, 500.0f, 0.0f, "Home"); // a STRUCTURE: not a unit, never counted
@@ -283,7 +281,7 @@ TEST_CASE("RANK-DIST PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT: the units str
 	CHECK(w.nothingUnported());
 }
 
-TEST_CASE("RANK-DIST PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT: only ThingTemplate::isKindOfUnit members count (RW 0x6618E6), of any team, dead ones too")
+TEST_CASE("script rank-distance PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT: only ThingTemplate::isKindOfUnit members count (RW 0x6618E6), of any team, dead ones too")
 {
 	RankDistWorld w;
 	Player *alice = w.lw.players.findPlayerWithName("Alice");
@@ -324,7 +322,7 @@ TEST_CASE("RANK-DIST PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT: only ThingTem
 	CHECK(w.nothingUnported());
 }
 
-TEST_CASE("RANK-DIST PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT: without the unit every member counts (centre 0, squared distance -1.0, RW 0xBD19DC); "
+TEST_CASE("script rank-distance PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT: without the unit every member counts (centre 0, squared distance -1.0, RW 0xBD19DC); "
 		  "a dead centre still gives its position; the player mask")
 {
 	RankDistWorld w;

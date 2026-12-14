@@ -187,7 +187,6 @@ enum ConditionType
 	PLAYER_BUILT_UPGRADE_FROM_NAMED = 70,
 	CAN_BUILD_OBJECTTYPE_AT_BASE = 169,
 	PLAYER_HAS_NUM_UNITS_WITH_UPGRADE = 178,
-	// lane RANK-DIST, each read from the RotWK body
 	PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT = 161,
 	NAMED_RANK_LEVEL = 172,
 	ANY_HERO_REACHED_RANK = 176
@@ -213,8 +212,7 @@ bool countsForArea(const Object &o)
 	return !o.isEffectivelyDead() && !o.isDestroyed();
 }
 
-// ThingTemplate::isKindOfUnit (RW 0x6618E6): any of INFANTRY, CAVALRY, MONSTER, MACHINE, AIRCRAFT (the set RW 0x6615E5 builds once, KindOf 8 .. 12) and
-// none of STRUCTURE, INERT, HORDE (RW 0x66158D: 7, 89, 109), both tested on the template's mask (+ 0x108, RW 0x661359)
+// ThingTemplate::isKindOfUnit (RW 0x6618E6): any of INFANTRY .. AIRCRAFT (RW 0x6615E5) and none of STRUCTURE, INERT, HORDE (RW 0x66158D)
 bool isKindOfUnit(const Object &o)
 {
 	static const int anyOf[] = { kindOfBit("INFANTRY"), kindOfBit("CAVALRY"), kindOfBit("MONSTER"), kindOfBit("MACHINE"), kindOfBit("AIRCRAFT") };
@@ -1200,11 +1198,9 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		}
 		return true;
 	}
-	case NAMED_RANK_LEVEL: // lane RANK-DIST: RW 0x7EB8C7 (jump table 0x7ED414 + (172 - 5) * 4) -> RW 0x7E9EB0(unit, level)
+	case NAMED_RANK_LEVEL: // RW 0x7E9EB0(unit, level)
 	{
-		// the unit (RW 0x75A3D8; no alive test) and its experience tracker (Object + 0x26C): its rank (+ 0x24) at least the level (setge). No unit: the
-		// warning below to the script debug window (RW 0x604D85; retail shows it once per process, the flag RW 0xDE8874; here every miss is noted), false.
-		// No tracker: false
+		// no alive test; the tracker's rank at least the level. Retail shows the warning once per process (flag RW 0xDE8874), the port notes every miss
 		const Object *o = engine.getUnitNamed(param(c, 0).stringValue);
 		if (!o)
 		{
@@ -1214,11 +1210,9 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		const ExperienceTracker *xp = o->getExperienceTracker();
 		return xp && xp->getRank() >= param(c, 1).intValue;
 	}
-	case ANY_HERO_REACHED_RANK: // lane RANK-DIST: RW 0x7ED17D (jump table 0x7ED414 + (176 - 5) * 4) -> RW 0x7E91B1(player, count, rank)
+	case ANY_HERO_REACHED_RANK: // RW 0x7E91B1(player, count, rank)
 	{
-		// the player only when the mask is that one player's bit (RW 0x75968D -> RW 0x6A85B6; none: false); its team members (Player + 0x34C prototypes ->
-		// + 0x334 teams -> members, no alive test) that are HERO (template + 0x113 bit 2, KindOf 90) with an experience tracker whose rank (+ 0x24) is at
-		// least parameter 2 are counted; then (counted >= parameter 1)
+		// a mask of exactly one player (RW 0x6A85B6); its HERO team members of the rank or above, no alive test, at least `count` of them
 		const Player *p = playerOfMask(engine, param(c, 0).stringValue);
 		if (!p)
 		{
@@ -1962,16 +1956,11 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		}
 		return compare(param(c, 2).intValue, total, limit);
 	}
-	case PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT: // lane RANK-DIST: RW 0x7EC6D1 (jump table 0x7ED414 + (161 - 5) * 4) -> RW 0x7E6C7C
+	case PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT: // RW 0x7E6C7C(player, op, count, distance, unit), per member RW 0x7E6C0F
 	{
-		// (player, op, count, distance, unit). The record RW 0x7E6140 builds: centre (0, 0, 0), squared distance 0, counted 0, limit 0x7FFFFFFE, then the
-		// limit = parameter 2. The distance below 0 becomes 0 (comiss; a NaN stays), squared under SSE. The unit (RW 0x75A3D8; no alive test) gives the
-		// centre (Object + 0x38); without one the centre stays (0, 0, 0) and the squared distance is -1.0 (RW 0xBD19DC), so every unit counts. Then per
-		// player of the mask (RW 0x6A85EE), as long as the count is not above the limit, Player::iterateObjects (RW 0x6ABABD: + 0x34C prototypes ->
-		// Team::iterateObjects RW 0x7A18D7 / 0x7A0626 over every team's members, no alive test) with RW 0x7E6C0F: a member with a template that is
-		// isKindOfUnit (RW 0x6618E6) and whose 3D squared distance (dz * dz + dy * dy, + dx * dx, each the member minus the centre) is above the squared
-		// distance (comiss, strictly) counts; above the limit the walk stops. Then (counted op limit) by parameter 1 (0 <, 1 <=, 2 ==, 3 >=, 4 >, 5 !=,
-		// anything else false). The stops never change the answer: a count above the limit compares as the full count would
+		// a negative distance counts as 0 (a NaN stays). Without the unit the centre is (0, 0, 0) and the squared distance -1.0 (RW 0xBD19DC), so every
+		// unit counts. isKindOfUnit team members, no alive test, count when their 3D squared distance (summed dz, dy, dx) is strictly above. Retail stops
+		// walking once the count is above the limit; the comparison comes out the same
 		const std::int32_t limit = param(c, 2).intValue;
 		float distance = param(c, 3).realValue;
 		if (0.0f > distance)
@@ -2217,9 +2206,8 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		// ScriptConditions::evaluateIsNumOfUnitsBelongingToPlayerNearEvaEventLastPlayedLocationComparisonInt).
 		// Resolves the Eva event name in TheEva (RW 0xDE3670 -> RW 0x5DDEA2; unknown: count 0), asks Eva::lastPlayedPosition (RW 0x5DCDBB;
 		// never played: count 0), builds the player mask (RW 0x75968D; 0: count 0), and counts objects within param(1).realValue of that
-		// position (FROM_BOUNDINGSPHERE_2D, RW 0xA39340) passing PartitionFilterIsKindOfUnit (vtable RW 0xC4BE68, allow RW 0x6619D5 ->
-		// ThingTemplate::isKindOfUnit RW 0x6618E6: any of {INFANTRY, CAVALRY, MONSTER, MACHINE, AIRCRAFT} RW 0x6615E5 and none of
-		// {STRUCTURE, INERT, HORDE} RW 0x66158D) and PartitionFilterPlayerAffiliation (vtable RW 0xC36030, allow RW 0x6610B0: controlling
+		// position (FROM_BOUNDINGSPHERE_2D, RW 0xA39340) passing PartitionFilterIsKindOfUnit (vtable RW 0xC4BE68, allow RW 0x6619D5 -> isKindOfUnit)
+		// and PartitionFilterPlayerAffiliation (vtable RW 0xC36030, allow RW 0x6610B0: controlling
 		// player in mask); compares the count with param(4).intValue by param(3).intValue.
 		int count = 0;
 		// Logic-side EVA event position recorded deterministically by the simulation (avoids reading client-side AudioApi::currentEva()).
