@@ -1171,6 +1171,33 @@ void GameLogic::dispatchScriptEvent(int slot, Object &self, const LuaEventArgs &
 }
 
 // lane NUGGET-1: RW 0x735F53 for an event found by name (see GameLogic.h)
+// RW 0x625759 GameLogic::deselectObject(obj, playerMask, affectClient)
+void GameLogic::deselectObject(Object &obj, std::uint32_t playerMask, bool affectClient)
+{
+	if (playerMask == 0)
+	{
+		return; // RW 0x625768
+	}
+	const ObjectID id = obj.getID();
+	for (int i = 0; i < m_players.getPlayerCount() && i < 32; ++i)
+	{
+		Player *p = m_players.getNthPlayer(i);
+		if (!p || ((playerMask >> i) & 1u) == 0)
+		{
+			continue;
+		}
+		std::vector<ObjectID> &sel = p->selection();
+		sel.erase(std::remove(sel.begin(), sel.end(), id), sel.end());
+		if (affectClient)
+		{
+			if (ObjectClientHooks *c = obj.clientHooks())
+			{
+				c->deselectDrawable(obj);
+			}
+		}
+	}
+}
+
 void GameLogic::dispatchNamedScriptEvent(const std::string &name, Object &self, const LuaEventArgs &args)
 {
 	if (m_namedScriptEventProc)
@@ -1458,9 +1485,11 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 		section("taint manager", [&](StateHasher &x) { m_taint->crc(x); });
 	}
 	section("large group audio", [&](StateHasher &x) { m_largeGroupAudio.crc(x); }); // lane AUDIO-4: TheLargeGroupAudio's gate (+ 0x38 / + 0x3C)
-	if (m_scriptEngine->loaded())
+	// lane SCRIPT-1: a game without map scripts keeps its hash; NAMED_SET_TOPPLE_DIRECTION's points outlive a game (RW + 0x1A598 is never reset, as
+	// in retail), so a game without scripts that still holds some from an earlier one hashes them too (review of PR #553)
+	if (m_scriptEngine->loaded() || !m_scriptEngine->toppleDirections().empty())
 	{
-		section("script engine", [&](StateHasher &x) { m_scriptEngine->crc(x); }); // lane SCRIPT-1 (a game without map scripts keeps its hash)
+		section("script engine", [&](StateHasher &x) { m_scriptEngine->crc(x); });
 	}
 	StateHasher h;
 	auto record = [&](const PendingSection &p, std::uint32_t value, std::uint32_t before) {

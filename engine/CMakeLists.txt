@@ -101,6 +101,7 @@ option(OPENBFME_BUILD_FUZZERS "Build the asset-free save and replay libFuzzer ha
 option(OPENBFME_BUILD_TESTS "Build the C++ unit tests (five MP3 cases require verified fixtures when run)" ON)
 if(OPENBFME_BUILD_GODOT)
 add_subdirectory(thirdparty/godot-cpp EXCLUDE_FROM_ALL)
+include(cmake/GodotCppUnity.cmake)
 if(MSVC)
     # godot-cpp exports -D_HAS_EXCEPTIONS=0 (GODOTCPP_DISABLE_EXCEPTIONS) to everything that links it. The extension's own sources would then see a different
     # std::exception than openbfme_core does, so INIException (an std::exception with a std::string) has two layouts in one DLL and the linker picks one
@@ -164,6 +165,7 @@ include(cmake/Hud.cmake) # OPENBFME_HUD_SOURCES / OPENBFME_HUD_TESTS (lane HUD-1
 include(cmake/Start.cmake)      # OPENBFME_START_SOURCES / OPENBFME_START_TESTS (lane START-1)
 include(cmake/Build.cmake)      # BUILD-1: construction, castles, dozers (appends to OPENBFME_SIM_SOURCES; OPENBFME_BUILD_TEST_SOURCES)
 include(cmake/Combat.cmake)
+include(cmake/W3DTaintMask.cmake)
 include(cmake/AIAttackCharge.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/DamageFieldUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/DeflectSpecialPower.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
@@ -171,6 +173,11 @@ include(cmake/GiveUpgradeUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_
 include(cmake/OCLUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/DetachableRiderUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/SplitHordeSpecialPower.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
+include(cmake/CombineHordeSpecialPower.cmake)   # lane COMBINE-1: CombineHordeSpecialPower, AICombineState, HordeContain's combine (appends to OPENBFME_SIM_SOURCES)
+include(cmake/FireWeaponCollide.cmake)   # lane FWCOLLIDE-1: FireWeaponCollide (appends to OPENBFME_SIM_SOURCES)
+include(cmake/PartTheHeavensUpdate.cmake)
+include(cmake/CivilianSpawn.cmake)
+include(cmake/ShipSlowDeathBehavior.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/Structure.cmake)  # OPENBFME_STRUCTURE_SOURCES / OPENBFME_STRUCTURE_TESTS (lane COMBAT-2)
 include(cmake/Spell.cmake)      # OPENBFME_SPELL_SOURCES / OPENBFME_SPELL_TESTS (lane SPELL-1)
 include(cmake/Port43.cmake)     # PORT-43: GameData/PowerLimit -> GameLogic + 0x118 (issue #128; OPENBFME_PORT43_TESTS)
@@ -385,9 +392,11 @@ include(cmake/Buildclear1.cmake) # BUILDCLEAR-1: the placement's clear-of-object
 include(cmake/Bldgdebris1.cmake) # BLDGDEBRIS-1: the DamageCreationList debris and the siege side damage of ActiveBody (OPENBFME_BLDGDEBRIS1_TESTS)
 include(cmake/Port294.cmake)    # PORT-294: ObjectCreationUpgrade's own mux slots — wouldUpgrade, postUpgradeCheck, isPermanent (OPENBFME_PORT294_TESTS)
 include(cmake/Port198.cmake) # PORT-198: the SpawnBehavior order slots and Player::onUnitCreated (OPENBFME_PORT198_TESTS)
+include(cmake/Port316.cmake)
 include(cmake/Port301.cmake)    # PORT-301: ShareExperienceBehavior — the hero-experience-sharing switch (TheGameLogic + 0x9F) and the share counter's snapshot layout (OPENBFME_PORT301_TESTS)
 include(cmake/PoisonedBehavior.cmake) # PoisonedBehavior (RW 0x008863B0; OPENBFME_POISONED_BEHAVIOR_TESTS)
 include(cmake/StoreTeleportPowers.cmake) # StoreObjectsSpecialPower + TeleportToCasterSpecialPower (OPENBFME_STORE_TELEPORT_TESTS)
+include(cmake/WallUpgradeUpdate.cmake) # WallUpgradeUpdate (RW 0x8AEBD3 / 0x8AEBA6; OPENBFME_WALL_UPGRADE_UPDATE_TESTS)
 add_library(openbfme_core STATIC
     ${OPENBFME_PLAY2_SOURCES}
     ${OPENBFME_APT_SOURCES}
@@ -660,6 +669,7 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/AI/AIMove.cpp
     src/GameLogic/Map/TerrainPathfindSource.cpp
     src/GameClient/MapPathfindObjects.cpp)
+include(cmake/ParticleBoneFollow.cmake)
 # ---- register the manifest once (after every lane's block above) and write it for the audit ----
 list(REMOVE_DUPLICATES OPENBFME_SIM_SOURCES)
 target_sources(openbfme_core PRIVATE ${OPENBFME_SIM_SOURCES})
@@ -798,6 +808,9 @@ if(OPENBFME_BUILD_TESTS)
 include(cmake/AudioFixtures.cmake)
 include(cmake/Local135.cmake)   # LOCAL-135: shared RotWK helpers (OPENBFME_LOCAL135_TESTS)
 add_executable(openbfme_tests
+    ${OPENBFME_PARTICLEBONEFOLLOW_TESTS}
+    tests/test_w3d_taint_mask.cpp
+    ${OPENBFME_PORT316_TESTS}
       tests/test_ai_attack_charge.cpp
       tests/test_damage_field_update.cpp
       tests/test_modgap1_deflect.cpp
@@ -805,6 +818,11 @@ add_executable(openbfme_tests
       tests/test_ocl_update.cpp
       tests/test_detachable_rider.cpp
       tests/test_modgap2_split.cpp
+      tests/test_combine_horde.cpp
+      tests/test_fire_weapon_collide.cpp
+      tests/test_part_the_heavens_update.cpp
+      tests/test_civilian_spawn.cpp
+      tests/test_modgap2_ship_death.cpp
     ${OPENBFME_PORT426_TESTS}
     ${OPENBFME_PORT330_TESTS}
     tests/test_local_98.cpp
@@ -1026,6 +1044,7 @@ add_executable(openbfme_tests
     ${OPENBFME_POISONED_BEHAVIOR_TESTS}
     ${OPENBFME_STORE_TELEPORT_TESTS}
     ${OPENBFME_LOCAL135_TESTS}
+    ${OPENBFME_WALL_UPGRADE_UPDATE_TESTS}
     tests/test_main.cpp
     tests/test_local_105.cpp
     tests/test_local_136.cpp
@@ -1259,6 +1278,20 @@ if(NOT WIN32)
     add_executable(md5_kernel_bench EXCLUDE_FROM_ALL tests/md5_kernel_bench.cpp)
     target_include_directories(md5_kernel_bench PRIVATE src)
     openbfme_sim_register_target(md5_kernel_bench)
+endif()
+
+# Shared simulation headers reach hundreds of test files. Save optimizer work
+# on MSVC CI cache misses while keeping the engine and relay in Release mode.
+if(MSVC AND TARGET openbfme_tests AND "$ENV{OPENBFME_FAST_MSVC_TESTS}" STREQUAL "ON")
+    get_target_property(_test_sources openbfme_tests SOURCES)
+    foreach(_source IN LISTS _test_sources)
+        get_filename_component(_absolute "${_source}" ABSOLUTE)
+        file(RELATIVE_PATH _relative "${CMAKE_CURRENT_SOURCE_DIR}" "${_absolute}")
+        if(_relative MATCHES "^tests/test_.*[.]cpp$")
+            set_property(SOURCE "${_source}" APPEND PROPERTY COMPILE_OPTIONS
+                "$<$<CONFIG:Release>:/Od>" "$<$<CONFIG:Release>:/Ob0>")
+        endif()
+    endforeach()
 endif()
 
 # the contract holds for every target that carries simulation code or links it: nothing added to a target after its registration may override it
