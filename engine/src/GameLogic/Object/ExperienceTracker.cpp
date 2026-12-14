@@ -408,21 +408,13 @@ void ExperienceTracker::xfer(Xfer &x)
 	{
 		throw XferException("an experience tracker's level target '" + m_templateName + "' is not a template of this game's data");
 	}
+	// The level only has to be an experience level of the loaded data, not one of the target's chain (a generated one included): retail's xfer reads
+	// the level name (RW 0x79D53F, + 0x08) and keeps only its name key (RW 0x79D550 -> TheNameKeyGenerator RW 0x49F474, + 0x0C) with no lookup and no
+	// chain test, and UNIT_GIVE_EXPERIENCE_LEVEL (RW 0x7C506A) finds its level globally (RW 0x689BB3) and applies it (RW 0x79D76D) whatever the
+	// tracker's target, so a Create-a-Hero can hold an ordinary level (PR #556 review). Every later use resolves the name globally (nextLevel, findLevel).
 	if (x.isLoading() && !m_levelName.empty() && !(TheExperienceLevelSystem && TheExperienceLevelSystem->findLevel(m_levelName)))
 	{
 		throw XferException("an experience tracker's level '" + m_levelName + "' is not an experience level of this game's data");
-	}
-	if (generatedTarget && !m_levelName.empty())
-	{
-		bool belongs = false;
-		for (const ExperienceLevelTemplate *level : *chain)
-		{
-			belongs |= level->getFinal()->m_name == m_levelName;
-		}
-		if (!belongs)
-		{
-			throw XferException("an experience tracker's level '" + m_levelName + "' is not in its generated target '" + m_templateName + "'");
-		}
 	}
 	x.xferReal(&m_experience);
 	x.xferInt(&m_experienceValue);
