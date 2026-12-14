@@ -222,6 +222,11 @@ public:
 	bool aiGuardTeam(const Team &team, int mode, CommandSourceType source);
 	// RW AI + 0x68 (BFME2 getGuardTeam, AI vslot 120): the team privateGuardTeam set (its id, 0 none)
 	std::uint32_t guardTeam() const { return m_guardTeam; }
+	// AI command 0x1F (RW 0x771805 aiGuardObject; AIGroup RW 0x772736) -> aiDoCommand's gate, then privateGuardObject RW 0x664B19 (AI vslot 0x100,
+	// AIGuardCommands.cpp): guard `target` in `mode`
+	bool aiGuardObject(const Object &target, int mode, CommandSourceType source);
+	// RW AI + 0x64 (AI vslot 0x1DC): the object privateGuardObject set (its id, 0 none); privateGuardTeam / privateGuardAreaFromPosition clear it
+	ObjectID guardObject() const { return m_guardObject; }
 	// lane BFME2CAMP1: AI commands 0x21 / 0x44 (RW 0x7718E1 aiGuardArea / RW 0x77194F aiGuardAreaFromPosition) -> aiDoCommand's gate, then vslot 0x10C,
 	// privateGuardAreaFromPosition RW 0x664C11 (AI/AIGuardCommands.cpp): guard `area` in `mode` around `pos` (null: the area's centre); false when nothing changed
 	bool aiGuardArea(const TriggerArea &area, int mode, CommandSourceType source, const Coord3D *pos);
@@ -248,6 +253,7 @@ public:
 	// (AIWaypointPath.cpp); false when nothing changed
 	bool aiFollowWaypointPath(int waypointId, CommandSourceType source, bool asTeam, bool exact);
 	bool aiWander(int waypointId, CommandSourceType source);
+	bool aiWanderInPlace(CommandSourceType source); // AICMD_WANDER_IN_PLACE 0x2C (RW 0x7C82EF -> privateWanderInPlace RW 0x66488A)
 	// lane WARG-1: AI commands 0x10 / 0x11 (RW 0x754A3C / 0x754AAA -> RW 0x66C1C9): the attack-follow state 0x22 / 0x23 from the waypoint (AIWaypointPath.h)
 	bool aiAttackFollowWaypointPath(int waypointId, int maxShotsToFire, CommandSourceType source, bool asTeam);
 	// RW 0x664CD6: a HORDE_MEMBER (status 0x26) reads its horde's AI (RW 0x693A1A(0), the horde's AI + 0x260), up the chain
@@ -320,6 +326,9 @@ public:
 	void aiExit(Object *container, CommandSourceType source);
 	// AI command 0x3E -> RW 0x664767: AIHordeExitState (53)
 	void aiHordeExit(Object *container, CommandSourceType source);
+	// lane COMBINE-1 (GameLogic/AI/AICombineState.h): RW 0x770F43 aiCombine (AI command 0x45) -> RW 0x66AD2A -> AI vslot 0xC8 privateCombine RW 0x664533: with
+	// ActionManager::canCombine (RW 0x82C254) the machine is cleared, `other` is the goal, the source is kept and AICombineState (60) runs
+	void aiCombine(Object *other, CommandSourceType source);
 	// RW 0x881FF3: AI command 0x2E -> AI vslot 0x13C RW 0x66491A: nothing for an object that cannot move (RW 0x690E97); else state 20 (flee), not ported: counted (S-221)
 	void aiFleeFromObject(Object *from, CommandSourceType source);
 
@@ -682,6 +691,7 @@ private:
 	Coord3D m_guardLocation{ 0.0f, 0.0f, 0.0f };      ///< RW AI + 0x58
 	float m_guardAngle = 0.0f;                        ///< RW AI + 0x1A0
 	std::uint32_t m_guardTeam = 0;                    ///< lane BFME2CAMP1: RW AI + 0x68, a TeamID (0 none)
+	ObjectID m_guardObject = INVALID_ID;              ///< RW AI + 0x64, the guarded object's id (privateGuardObject; 0 none)
 	std::int32_t m_areaToGuard = -1;                  ///< lane BFME2CAMP1: RW AI + 0x6C, as the area's index in the script engine's trigger list (-1 none)
 	unsigned m_nextMoodCheck = 0;                     ///< RW AI + 0x21C
 	bool m_randomlyOffsetMoodCheck = false;           ///< lane TARGET-1: RW AI + 0x3BC (0 from the constructor RW 0x66ECFE)
