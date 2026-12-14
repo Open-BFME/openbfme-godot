@@ -7,7 +7,10 @@
 #include "ProdTestUtil.h"
 #include "ScriptTestUtil.h"
 
+#include "Common/StateHash.h"
 #include "Common/Upgrade.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
 #include "GameLogic/ActionManager.h"
 #include "GameLogic/Map/CastleTemplates.h"
 #include "GameLogic/Module/CastleModules.h"
@@ -16,6 +19,8 @@
 #include "GameLogic/ScriptEngine/ScriptActions.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 using namespace prodtest;
@@ -382,6 +387,132 @@ TEST_CASE("modcompat-ai PLAYER_AFFECT_RECEIVING_EXPERIENCE (RW 0x7BD6A8): every 
 	CHECK(f.alice()->science().skillPointsModifier() == 2.0f);
 	CHECK(f.bob()->science().skillPointsModifier() == 2.0f);
 	CHECK(f.engine().stats().unportedActions.empty());
+}
+
+namespace
+{
+std::uint32_t playerHash(const Player &p)
+{
+	StateHasher h;
+	p.crc(h);
+	return h.value();
+}
+bool hasStop(const GameLogic &logic, const char *prefix)
+{
+	for (const std::string &line : logic.report().stops)
+	{
+		if (line.rfind(prefix, 0) == 0)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+} // namespace
+
+TEST_CASE("SET_BASE_CONSTRUCTION_SPEED (RW 0x7CBE22 -> RW 0x7BBC8F -> RW 0x6AA6F3): every player of the mask with an AIPlayer stores the int as it is "
+		  "in AIPlayer + 0x20; a human player, an unknown player: nothing; the stored value is hashed (S-7652: its reader is not ported)")
+{
+	ModFx f;
+	f.start();
+	REQUIRE(f.bob()->getPlayerType() == PLAYER_COMPUTER);
+	REQUIRE(f.alice()->getPlayerType() == PLAYER_HUMAN);
+	CHECK_FALSE(f.bob()->aiTeamSecondsFromScript().has_value());
+	const std::uint32_t aliceHash = playerHash(*f.alice());
+	const std::uint32_t bobHash = playerHash(*f.bob());
+
+	f.run("SET_BASE_CONSTRUCTION_SPEED", { sp(11, "Alice"), ip(0, 30) });
+	CHECK_FALSE(f.alice()->aiTeamSecondsFromScript().has_value()); // RW 0x6AA6FB: no AIPlayer
+	CHECK(playerHash(*f.alice()) == aliceHash);
+	CHECK_FALSE(hasStop(*f.logic, "[S-7652]"));
+
+	f.run("SET_BASE_CONSTRUCTION_SPEED", { sp(11, "Nobody"), ip(0, 30) }); // RW 0x758F7C: no mask, nothing
+	CHECK_FALSE(f.bob()->aiTeamSecondsFromScript().has_value());
+	CHECK(playerHash(*f.bob()) == bobHash);
+
+	f.run("SET_BASE_CONSTRUCTION_SPEED", { sp(11, "Bob"), ip(0, 30) }); // map evil erebor's "Delay between teams": PlyrDwarves 30
+	CHECK(f.bob()->aiTeamSecondsFromScript() == std::optional<int>(30));
+	const std::uint32_t bob30 = playerHash(*f.bob());
+	CHECK(bob30 != bobHash);
+	CHECK(hasStop(*f.logic, "[S-7652] SET_BASE_CONSTRUCTION_SPEED"));
+
+	f.run("SET_BASE_CONSTRUCTION_SPEED", { sp(11, "<All Players>"), ip(0, -5) }); // every player of the mask; a negative int is stored as it is
+	CHECK(f.bob()->aiTeamSecondsFromScript() == std::optional<int>(-5));
+	CHECK_FALSE(f.alice()->aiTeamSecondsFromScript().has_value());
+	CHECK(playerHash(*f.alice()) == aliceHash);
+
+	f.run("SET_BASE_CONSTRUCTION_SPEED", { sp(11, "Bob"), ip(0, 0) }); // 0 too
+	CHECK(f.bob()->aiTeamSecondsFromScript() == std::optional<int>(0));
+	CHECK(playerHash(*f.bob()) != bobHash);
+	f.run("SET_BASE_CONSTRUCTION_SPEED", { sp(11, "Bob"), ip(0, 30) });
+	CHECK(playerHash(*f.bob()) == bob30);
+
+	f.bob()->setPlayerType(PLAYER_COMPUTER, true); // RW 0x6AA450: a new AIPlayer, no script value
+	CHECK_FALSE(f.bob()->aiTeamSecondsFromScript().has_value());
+	CHECK(playerHash(*f.bob()) == bobHash);
+	CHECK(f.engine().stats().unportedActions.empty());
+}
+
+TEST_CASE("SET_BASE_CONSTRUCTION_SPEED: the AIPlayer's team seconds travel in Player::xfer version 5 (version 4 reserved for PR #454's light points); an older stream loads without them; a stream with "
+		  "seconds but no script value is refused")
+{
+	ModFx f;
+	f.start();
+	Player &bob = *f.bob();
+	const std::uint32_t pristine = playerHash(bob);
+
+	XferSave unset; // no script value: the lowest version that holds the state (2 here)
+	bob.xfer(unset, f.teams);
+	REQUIRE(!unset.data().empty());
+	CHECK(unset.data()[0] == 2);
+
+	f.run("SET_BASE_CONSTRUCTION_SPEED", { sp(11, "Bob"), ip(0, 20) });
+	const std::uint32_t with20 = playerHash(bob);
+	XferSave saved;
+	bob.xfer(saved, f.teams);
+	CHECK(saved.data()[0] == 5);
+	const std::vector<std::uint8_t> &b = saved.data();
+	// version 5 also carries version 3's AIPlayer repair block (34 bytes, untouched here), version 4's reserved light point slot (version 1, points 0,
+	// no levels: 9 bytes), then the flag (1 byte) and the int (4 bytes, little endian)
+	REQUIRE(b.size() == unset.data().size() + 34 + 9 + 5);
+	CHECK(b[b.size() - 14] == 1);
+	for (size_t i = b.size() - 13; i < b.size() - 5; ++i)
+	{
+		CHECK(b[i] == 0);
+	}
+	CHECK(b[b.size() - 5] == 1);
+	CHECK(b[b.size() - 4] == 20);
+	CHECK(b[b.size() - 3] == 0);
+	CHECK(b[b.size() - 2] == 0);
+	CHECK(b[b.size() - 1] == 0);
+
+	f.run("SET_BASE_CONSTRUCTION_SPEED", { sp(11, "Bob"), ip(0, 7) });
+	XferLoad load(saved.data());
+	bob.xfer(load, f.teams);
+	CHECK(bob.aiTeamSecondsFromScript() == std::optional<int>(20));
+	CHECK(playerHash(bob) == with20);
+	XferSave again;
+	bob.xfer(again, f.teams);
+	CHECK(again.data() == saved.data());
+
+	XferLoad old(unset.data()); // a version 2 stream: no script value
+	bob.xfer(old, f.teams);
+	CHECK_FALSE(bob.aiTeamSecondsFromScript().has_value());
+	CHECK(playerHash(bob) == pristine);
+
+	std::vector<std::uint8_t> bad = saved.data();
+	bad[bad.size() - 5] = 0; // seconds 20 without the flag
+	XferLoad refused(bad);
+	std::string what;
+	try
+	{
+		bob.xfer(refused, f.teams);
+	}
+	catch (const std::exception &e)
+	{
+		what = e.what();
+	}
+	CHECK(what == "player 'Bob': AI team seconds 20 without a script value");
 }
 
 TEST_CASE("modcompat-ai TEAM_PARTIAL_USE_COMMANDBUTTON (RW 0x7C7D12): of the team's members that may use the button with no target (RW 0x75CF21), "
