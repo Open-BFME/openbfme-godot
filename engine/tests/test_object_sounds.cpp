@@ -17,6 +17,7 @@
 #include "Common/Audio/SimulatedAudioDevice.h"
 #include "GameClient/SoundSelectorClientBehavior.h"
 #include "GameLogic/Module/ActiveBody.h"
+#include "GameLogic/Object/RetailObjectWorld.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -227,14 +228,21 @@ TEST_CASE("object sounds: a hit straight from PRISTINE to REALLYDAMAGED plays on
 	CHECK(r.requests().empty());
 }
 
-TEST_CASE("object sounds retail: the damage rows name retail audio events, and no sound selector overrides them (S-707)")
+namespace
 {
-	if (!hudtest::haveWorld("object sounds retail"))
-	{
-		return;
-	}
-	hudtest::SharedWorld &s = hudtest::shared();
-	const AudioIniState &audio = s.world->audio();
+// the damage rows of every template of a world: how many name a sound, which audio events they name, and whether a sound selector would override them
+struct DamageSoundCensus
+{
+	size_t damaged = 0, reallyDamaged = 0, either = 0, promoted = 0, selectorOverrides = 0;
+	std::vector<std::string> unknown;
+	std::map<std::string, size_t> eventTypes; // the Type flags of the damage events (who may hear them: shouldPlayLocally RW 0x4533A9)
+	std::map<std::string, size_t> eventNames;
+};
+
+DamageSoundCensus damageSoundCensus(const RetailObjectWorld &world, const char *label)
+{
+	DamageSoundCensus c;
+	const AudioIniState &audio = world.audio();
 	const int rows[] = { SoundSelector::rowIndex("SoundOnDamaged"), SoundSelector::rowIndex("SoundOnReallyDamaged"), SoundSelector::rowIndex("SoundPromotedVeteran"),
 		SoundSelector::rowIndex("SoundPromotedElite"), SoundSelector::rowIndex("SoundPromotedHero") };
 	REQUIRE(rows[0] == 45); // RW 0x8C22C0 pushes 0x2D
@@ -242,17 +250,13 @@ TEST_CASE("object sounds retail: the damage rows name retail audio events, and n
 	REQUIRE(rows[2] == 49); // RW 0x8C22F2 pushes 0x31
 	REQUIRE(rows[3] == 50); // RW 0x8C230B pushes 0x32
 	REQUIRE(rows[4] == 51); // RW 0x8C2324 pushes 0x33
-	size_t damaged = 0, reallyDamaged = 0, either = 0, promoted = 0, selectorOverrides = 0;
-	std::vector<std::string> unknown;
-	std::map<std::string, size_t> eventTypes; // the Type flags of the damage events (who may hear them: shouldPlayLocally RW 0x4533A9)
-	std::map<std::string, size_t> eventNames;
-	for (const ThingTemplate *tt : s.world->things().templates())
+	for (const ThingTemplate *tt : world.things().templates())
 	{
 		const std::string d = ActiveBody::damageStateSound(*tt, BODY_DAMAGED);
 		const std::string rd = ActiveBody::damageStateSound(*tt, BODY_REALLYDAMAGED);
-		damaged += d.empty() ? 0 : 1;
-		reallyDamaged += rd.empty() ? 0 : 1;
-		either += d.empty() && rd.empty() ? 0 : 1;
+		c.damaged += d.empty() ? 0 : 1;
+		c.reallyDamaged += rd.empty() ? 0 : 1;
+		c.either += d.empty() && rd.empty() ? 0 : 1;
 		for (const std::string &e : { d, rd })
 		{
 			if (e.empty())
@@ -262,19 +266,19 @@ TEST_CASE("object sounds retail: the damage rows name retail audio events, and n
 			const auto info = audio.infos.find(e);
 			if (!info)
 			{
-				unknown.push_back(tt->getName() + "=" + e);
+				c.unknown.push_back(tt->getName() + "=" + e);
 				continue;
 			}
 			char flags[16];
 			std::snprintf(flags, sizeof flags, "0x%x", (unsigned)info->type);
-			++eventTypes[flags];
-			++eventNames[e];
+			++c.eventTypes[flags];
+			++c.eventNames[e];
 		}
 		for (const char *p : { "SoundPromotedVeteran", "SoundPromotedElite", "SoundPromotedHero" })
 		{
 			const FieldValue *f = tt->findField(p);
 			const RawTokens *raw = f ? std::get_if<RawTokens>(f) : nullptr;
-			promoted += raw && !raw->tokens.empty() && AsciiStringUtil::compareNoCase(raw->tokens.front(), "NoSound") != 0 ? 1 : 0;
+			c.promoted += raw && !raw->tokens.empty() && AsciiStringUtil::compareNoCase(raw->tokens.front(), "NoSound") != 0 ? 1 : 0;
 		}
 		// RW 0x676A8A asks the drawable's selectors first: any selector entry that sets one of these rows would win over the template
 		for (const ThingTemplate::Nugget &n : tt->getFinalOverride()->clientBehaviorModules().nuggets())
@@ -283,7 +287,7 @@ TEST_CASE("object sounds retail: the damage rows name retail audio events, and n
 			auto sets = [&](const SoundSelector::SoundSet &set) {
 				for (int row : rows)
 				{
-					selectorOverrides += set.rows[(size_t)row].sound.empty() ? 0 : 1;
+					c.selectorOverrides += set.rows[(size_t)row].sound.empty() ? 0 : 1;
 				}
 			};
 			if (const auto *mc = dynamic_cast<const ModelConditionSoundSelectorClientBehaviorModuleData *>(data))
@@ -306,35 +310,72 @@ TEST_CASE("object sounds retail: the damage rows name retail audio events, and n
 			}
 		}
 	}
-	std::printf("object sounds retail: %zu templates with SoundOnDamaged, %zu with SoundOnReallyDamaged (%zu either), %zu SoundPromoted* rows (not ported), "
+	std::printf("%s: %zu templates with SoundOnDamaged, %zu with SoundOnReallyDamaged (%zu either), %zu SoundPromoted* rows (not ported), "
 				"%zu selector overrides, %zu unknown events\n",
-		damaged, reallyDamaged, either, promoted, selectorOverrides, unknown.size());
-	for (const auto &kv : eventTypes)
+		label, c.damaged, c.reallyDamaged, c.either, c.promoted, c.selectorOverrides, c.unknown.size());
+	for (const auto &kv : c.eventTypes)
 	{
 		std::printf("  damage event Type %s: %zu\n", kv.first.c_str(), kv.second);
 	}
 	std::vector<std::pair<size_t, std::string>> common;
-	for (const auto &kv : eventNames)
+	for (const auto &kv : c.eventNames)
 	{
 		common.emplace_back(kv.second, kv.first);
 	}
 	std::sort(common.rbegin(), common.rend());
-	std::printf("  %zu distinct damage events, the most used:", eventNames.size());
+	std::printf("  %zu distinct damage events, the most used:", c.eventNames.size());
 	for (size_t i = 0; i < common.size() && i < 6; ++i)
 	{
 		std::printf(" %s (%zu)", common[i].second.c_str(), common[i].first);
 	}
 	std::printf("\n");
-	for (size_t i = 0; i < unknown.size() && i < 10; ++i)
+	for (size_t i = 0; i < c.unknown.size() && i < 10; ++i)
 	{
-		std::printf("  unknown %s\n", unknown[i].c_str());
+		std::printf("  unknown %s\n", c.unknown[i].c_str());
 	}
-	CHECK(damaged == 1062); // RotWK 2.01
-	CHECK(reallyDamaged == 1065);
-	CHECK(either == 1069);
-	CHECK(promoted == 0);
-	CHECK(unknown.empty());          // retail validates a sound row at parse time (RW 0x73AC45 "Invalid Sound")
-	CHECK(selectorOverrides == 0);   // the port reads the template row (ActiveBody::damageStateSound)
+	return c;
+}
+} // namespace
+
+TEST_CASE("object sounds retail: the damage rows name retail audio events, and no sound selector overrides them (S-707)")
+{
+	if (!hudtest::haveWorld("object sounds retail"))
+	{
+		return;
+	}
+	hudtest::SharedWorld &s = hudtest::shared();
+	const DamageSoundCensus c = damageSoundCensus(*s.world, "object sounds retail");
+	CHECK(c.damaged == 1062); // RotWK 2.01
+	CHECK(c.reallyDamaged == 1065);
+	CHECK(c.either == 1069);
+	CHECK(c.promoted == 0);
+	CHECK(c.unknown.empty());          // retail validates a sound row at parse time (RW 0x73AC45 "Invalid Sound")
+	CHECK(c.selectorOverrides == 0);   // the port reads the template row (ActiveBody::damageStateSound)
+}
+
+// ActiveBody::attemptDamage plays the damage state's sound for both editions: BFME2 1.06's attemptDamage has the same block (BFME2 0x8C029A: the new
+// state compared with 1 and 2, calls of the row getters BFME2 0x8BE120 (row 45) / 0x8BE139 (row 46), TheAudio vslot 0x64 at BFME2 0x8C0319), so
+// BFME2's data is read the same way: BFME2 1.06 alone, as OPENBFME_EDITION=bfme2 mounts it
+TEST_CASE("object sounds bfme2: BFME2 1.06's damage rows name its audio events, and no sound selector overrides them (S-707)")
+{
+	retailtest::Mount *mount = retailtest::bfme2Mount();
+	if (!mount)
+	{
+		retailtest::printSkip("object sounds bfme2 (BFME2_INSTALL unset)");
+		return;
+	}
+	REQUIRE_MESSAGE(mount->fs != nullptr, mount->error);
+	RetailObjectWorld world(*mount->fs);
+	std::string error;
+	REQUIRE_MESSAGE(world.load(&error), error);
+	const auto context = world.enterContext();
+	const DamageSoundCensus c = damageSoundCensus(world, "object sounds bfme2");
+	CHECK(c.damaged == 910); // BFME2 1.06
+	CHECK(c.reallyDamaged == 915);
+	CHECK(c.either == 917);
+	CHECK(c.promoted == 0);
+	CHECK(c.unknown.empty());
+	CHECK(c.selectorOverrides == 0);
 }
 
 TEST_CASE("object sounds binary facts: the damage rows' call sites, and the caller found for SoundPromoted* is unreferenced (RW_GAME_DAT)")

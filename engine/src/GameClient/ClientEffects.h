@@ -72,6 +72,7 @@ private:
 struct DecalFx
 {
 	FXDecalDesc desc;
+	bool projected = false;
 	std::uint32_t startFrame = 0;
 	bool expired(std::uint32_t frame) const;
 	int opacityAt(std::uint32_t frame) const; // 0 .. 255
