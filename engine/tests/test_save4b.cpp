@@ -8,7 +8,9 @@
 #include "doctest.h"
 
 #include "LogicTestUtil.h"
+#include "ScriptTestUtil.h"
 
+#include "Common/GameEdition.h"
 #include "Common/GameState.h"
 #include "Common/JobSystem.h"
 #include "Common/Snapshot.h"
@@ -34,6 +36,7 @@
 #include "GameLogic/Object/Contain/TunnelContainRuntime.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/ExperienceTracker.h"
+#include "GameLogic/ScriptEngine/ScriptActions.h"
 #include "GameLogic/System/DOTManager.h"
 #include "GameLogic/System/InvisibilityManager.h"
 #include "GameLogic/SnapshotXfer.h"
@@ -1622,13 +1625,240 @@ End
 	REQUIRE(rebuiltLevels.cloneLevelForTarget("CreateAHeroLevel1", "OtherHeroLevel1", "CreateAHero_Other", "", ""));
 	CHECK(refuseIdentity("CreateAHero_Other", "OtherHeroLevel1") ==
 		"an experience tracker's level target 'CreateAHero_Other' is not a template of this game's data");
-	CHECK(refuseIdentity(target, "OtherHeroLevel1") ==
-		"an experience tracker's level 'OtherHeroLevel1' is not in its generated target 'CreateAHero_SnapshotHero'");
+	{
+		// PR #556 review: a level outside the generated chain (here another hero's) is no identity, it loads. Retail's xfer keeps only the level's
+		// name key (RW 0x79D550) and UNIT_GIVE_EXPERIENCE_LEVEL applies any level (RW 0x7C506A); the script case is the test below.
+		tracker->setLevelTargetName(target); // the refused load above left its target name behind
+		tracker->applyLevel(*rebuiltLevels.findLevel("OtherHeroLevel1"), false, false);
+		XferSave out;
+		tracker->xfer(out);
+		XferLoad in(out.data());
+		tracker->xfer(in);
+		CHECK(tracker->levelTargetName() == target);
+		CHECK(tracker->getLevelName() == "OtherHeroLevel1");
+	}
 	CHECK(refuseIdentity(target, "MissingLevel") ==
 		"an experience tracker's level 'MissingLevel' is not an experience level of this game's data");
 	TheExperienceLevelSystem = &emptyLevels;
 	CHECK(refuseIdentity(target, "") ==
 		"an experience tracker's level target 'CreateAHero_SnapshotHero' is not a template of this game's data");
+}
+
+TEST_CASE("save4b create-a-hero (PR #556 review): UNIT_GIVE_EXPERIENCE_LEVEL gives a Create-a-Hero an ordinary level (RW 0x7C506A -> RW 0x689BB3, "
+		  "no target test); the whole game saves and loads with it, next to a control hero on its generated level, and the next level is the chain's")
+{
+	// Both editions, native saves. Retail's ExperienceTracker::xfer (RW 0x79D4E6) reads the level name (RW 0x79D53F) and keeps its name key
+	// (RW 0x79D550 -> RW 0x49F474) without a lookup or a chain test, so the loader accepts every level of the data.
+	ExperienceLevelSystem levels, rebuiltLevels;
+	CreateAHeroSystem cah;
+	CommandStore commands;
+	struct RestoreGlobals
+	{
+		ExperienceLevelSystem *levels = TheExperienceLevelSystem;
+		CreateAHeroSystem *cah = TheCreateAHeroSystem;
+		CommandStore *commands = TheCommandStore;
+		~RestoreGlobals()
+		{
+			TheExperienceLevelSystem = levels;
+			TheCreateAHeroSystem = cah;
+			TheCommandStore = commands;
+		}
+	} restore;
+	TheExperienceLevelSystem = &levels;
+	TheCreateAHeroSystem = &cah;
+	TheCommandStore = &commands;
+	logictest::LogicWorld world;
+	GameEdition edition = GameEdition::RotWK201;
+	SUBCASE("RotWK 2.01") { edition = GameEdition::RotWK201; }
+	SUBCASE("BFME2 1.06") { edition = GameEdition::BFME2_106; }
+	world.logic->setEdition(edition);
+	cah.canBuildUpgradeName = "Upgrade_AllowBuildCreateAHero";
+	cah.mapModeUpgradeName = "Upgrade_CreateAHeroMapMode";
+	cah.gameModeUpgradeName = "Upgrade_CreateAHeroGameMode";
+	levels.registerBlocks(world.w.fx.env.blocks);
+	const std::string levelIni = R"ini(
+ExperienceLevel CreateAHeroLevel1
+ TargetNames = CreateAHero
+ RequiredExperience = 1
+ Rank = 1
+End
+ExperienceLevel CreateAHeroLevel2
+ TargetNames = CreateAHero
+ RequiredExperience = 100
+ Rank = 2
+End
+ExperienceLevel OrdinaryLevel1
+ TargetNames = Ordinary
+ RequiredExperience = 1
+ Rank = 1
+End
+)ini";
+	REQUIRE(world.w.load(levelIni + R"ini(
+Upgrade Upgrade_AllowBuildCreateAHero
+ Type = PLAYER
+End
+Upgrade Upgrade_CreateAHeroMapMode
+ Type = OBJECT
+End
+Upgrade Upgrade_CreateAHeroGameMode
+ Type = OBJECT
+End
+Object CreateAHero
+ KindOf = CREATE_A_HERO HERO
+End
+Object Ordinary
+ KindOf = INFANTRY
+End
+)ini").empty());
+	Player *alice = world.players.findPlayerWithName("Alice");
+	Player *bob = world.players.findPlayerWithName("Bob");
+	REQUIRE(alice);
+	REQUIRE(bob);
+	CreateAHeroHero scriptedRecord, controlRecord;
+	scriptedRecord.uniqueID = "ScriptedHero";
+	controlRecord.uniqueID = "ControlHero";
+	world.logic->createAHeroes().assign(*alice, scriptedRecord);
+	world.logic->createAHeroes().assign(*bob, controlRecord);
+	world.logic->createAHeroes().startGame();
+	Object *hero = world.make("CreateAHero", alice->getDefaultTeam());
+	Object *control = world.make("CreateAHero", bob->getDefaultTeam());
+	REQUIRE(hero->getExperienceTracker());
+	REQUIRE(control->getExperienceTracker());
+	REQUIRE(hero->getExperienceTracker()->levelTargetName() == "CreateAHero_ScriptedHero");
+	control->getExperienceTracker()->gainLevel(false);
+	REQUIRE(control->getExperienceTracker()->getLevelName() == "CreateAHeroLevel2_ControlHero");
+	hero->setName("ScriptedHero");
+	ScriptActions::execute(world.logic->scriptEngine(),
+		scripttest::act("UNIT_GIVE_EXPERIENCE_LEVEL", { scripttest::sp(14, "ScriptedHero"), scripttest::sp(10, "OrdinaryLevel1") }));
+	REQUIRE(hero->getExperienceTracker()->getLevelName() == "OrdinaryLevel1"); // the global lookup: no test against the hero's chain
+	CHECK(hero->getExperienceTracker()->levelTargetName() == "CreateAHero_ScriptedHero");
+	CHECK(hero->getExperienceTracker()->getRank() == 1);
+	CHECK(hero->getExperienceTracker()->getBaseRank() == 1);
+	CHECK(hero->getExperienceTracker()->getExperience() == 1.0f);
+	const ObjectID heroID = hero->getID();
+	const ObjectID controlID = control->getID();
+	const auto records = objectRecords(*world.logic);
+	const auto before = sectionValues(*world.logic);
+	std::vector<std::uint8_t> bytes;
+	world.logic->gameState().saveBlocks(coreAndSave4b(), bytes);
+	TheExperienceLevelSystem = &rebuiltLevels; // a fresh data store has no generated levels
+	REQUIRE(world.w.load(levelIni).empty());
+	REQUIRE_FALSE(rebuiltLevels.levelsFor("CreateAHero_ScriptedHero"));
+	REQUIRE(loadError(world, coreAndSave4b(), bytes) == "(loaded)");
+	CHECK(objectRecords(*world.logic) == records);
+	const auto after = sectionValues(*world.logic);
+	for (const char *section : { "objects", "experience" })
+	{
+		CAPTURE(section);
+		CHECK(after.at(section) == before.at(section));
+	}
+	std::vector<std::uint8_t> again;
+	world.logic->gameState().saveBlocks(coreAndSave4b(), again);
+	CHECK(again == bytes);
+	hero = world.logic->findObjectByID(heroID);
+	control = world.logic->findObjectByID(controlID);
+	REQUIRE(hero);
+	REQUIRE(control);
+	CHECK(hero->getExperienceTracker()->levelTargetName() == "CreateAHero_ScriptedHero");
+	CHECK(hero->getExperienceTracker()->getLevelName() == "OrdinaryLevel1");
+	CHECK(control->getExperienceTracker()->levelTargetName() == "CreateAHero_ControlHero");
+	CHECK(control->getExperienceTracker()->getLevelName() == "CreateAHeroLevel2_ControlHero");
+	// the game goes on: the next level is the hero's own chain's first above OrdinaryLevel1's RequiredExperience (1)
+	hero->getExperienceTracker()->gainLevel(false);
+	CHECK(hero->getExperienceTracker()->getLevelName() == "CreateAHeroLevel2_ScriptedHero");
+	CHECK(hero->getExperienceTracker()->getRank() == 2);
+}
+
+TEST_CASE("save4b PR #556 review: the team experience actions walk the members newest first (RW 0x7A0626 -> RW 0x66362D / 0x6632C9), so the delayed "
+		  "level grants queue in retail's order; the queue's object ids, levels and feedback flags save and load in that order")
+{
+	ExperienceLevelSystem levels;
+	struct RestoreLevels
+	{
+		ExperienceLevelSystem *saved = TheExperienceLevelSystem;
+		~RestoreLevels() { TheExperienceLevelSystem = saved; }
+	} restore;
+	TheExperienceLevelSystem = &levels;
+	logictest::LogicWorld world;
+	levels.registerBlocks(world.w.fx.env.blocks);
+	REQUIRE(world.w.load(R"ini(
+ExperienceLevel GruntLevel1
+ TargetNames = Grunt
+ RequiredExperience = 1
+ Rank = 1
+End
+ExperienceLevel GruntLevel2
+ TargetNames = Grunt
+ RequiredExperience = 50
+ Rank = 2
+End
+ExperienceLevel GruntLevel3
+ TargetNames = Grunt
+ RequiredExperience = 100
+ Rank = 3
+End
+Object Grunt
+ KindOf = INFANTRY
+End
+)ini").empty());
+	Player *alice = world.players.findPlayerWithName("Alice");
+	REQUIRE(alice);
+	Team *team = alice->getDefaultTeam();
+	REQUIRE(team);
+	Object *older = world.make("Grunt", team);
+	Object *newer = world.make("Grunt", team);
+	older->setName("Older");
+	REQUIRE(team->getFirstMember() == older); // the port's list is in insertion order; retail's (Team + 0x38) is its reverse
+	REQUIRE(team->getLastMember() == newer);
+	world.logic->experience().update(); // the creation grants (initObject's first level, RW 0x693F27)
+	REQUIRE(world.logic->experience().pendingGrants() == 0);
+	const std::string teamName = alice->getPlayerName() + "/" + team->getPrototype()->getName();
+	ScriptEngine &engine = world.logic->scriptEngine();
+	// the unit form first: one grant, feedback 0 (RW 0x7C50A9 pushes 0)
+	ScriptActions::execute(engine, scripttest::act("UNIT_GIVE_EXPERIENCE_LEVEL", { scripttest::sp(14, "Older"), scripttest::sp(10, "GruntLevel2") }));
+	// every member applyLevel(level, feedback 1, setBase 0) (RW 0x688DD5), the newest first
+	ScriptActions::execute(engine, scripttest::act("TEAM_GIVE_EXPERIENCE_LEVEL", { scripttest::sp(3, teamName), scripttest::sp(10, "GruntLevel2") }));
+	// every member setExperienceAndLevel(120, 0) (RW 0x688E17): GruntLevel3 reached with the tracker's default feedback (+ 0x3C, 1), the newest first
+	ScriptActions::execute(engine, scripttest::act("TEAM_SET_EXPERIENCE_POINTS", { scripttest::sp(3, teamName), scripttest::ip(0, 120) }));
+	CHECK(engine.stats().unportedActions.empty());
+	struct Grant
+	{
+		ObjectID id;
+		std::string level;
+		bool feedback;
+		bool operator==(const Grant &o) const { return id == o.id && level == o.level && feedback == o.feedback; }
+	};
+	const auto queue = [&] {
+		std::vector<Grant> out;
+		const ExperienceWorld &xp = world.logic->experience();
+		for (size_t i = 0; i < xp.pendingGrants(); ++i)
+		{
+			out.push_back(Grant{ xp.pendingObject(i), xp.pendingLevelName(i), xp.pendingFeedback(i) });
+		}
+		return out;
+	};
+	const std::vector<Grant> expected = {
+		{ older->getID(), "GruntLevel2", false },
+		{ newer->getID(), "GruntLevel2", true },
+		{ older->getID(), "GruntLevel2", true },
+		{ newer->getID(), "GruntLevel3", true },
+		{ older->getID(), "GruntLevel3", true },
+	};
+	REQUIRE(older->getID() != newer->getID());
+	CHECK(queue() == expected);
+	CHECK(newer->getExperienceTracker()->getBaseRank() == 3); // the second pass (RW 0x688E54 -> RW 0x79D764)
+	CHECK(older->getExperienceTracker()->getBaseRank() == 3);
+	const auto before = sectionValues(*world.logic);
+	std::vector<std::uint8_t> bytes;
+	world.logic->gameState().saveBlocks(coreAndSave4b(), bytes);
+	world.logic->experience().update(); // the queue is consumed before the load: what follows comes from the bytes
+	REQUIRE(world.logic->experience().pendingGrants() == 0);
+	REQUIRE(loadError(world, coreAndSave4b(), bytes) == "(loaded)");
+	CHECK(queue() == expected);
+	CHECK(sectionValues(*world.logic).at("experience") == before.at("experience"));
+	std::vector<std::uint8_t> again;
+	world.logic->gameState().saveBlocks(coreAndSave4b(), again);
+	CHECK(again == bytes);
 }
 
 TEST_CASE("save4b create-a-hero: saved power buttons rebuild in a fresh command store without changing snapshot state")

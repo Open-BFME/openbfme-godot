@@ -14,6 +14,8 @@
 #include "GameClient/TutorialSettings.h"
 #include "GameLogic/AI/AIGuard.h"
 #include "GameLogic/BitFlags.h"
+#include "GameLogic/ExperienceLevels.h"
+#include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/AI/AIHunt.h"
 #include "GameLogic/AI/AIStateMachine.h"
 #include "GameLogic/GameLogic.h"
@@ -261,6 +263,12 @@ TEST_CASE("TEAM_GUARD_OBJECT (RW 0x7C023F -> AI command 0x1F, privateGuardObject
 	const Coord3D spot = gs->guardMachine()->guardPosition();
 	CHECK(spot.x == ward->getPosition()->x);
 	CHECK(spot.y == ward->getPosition()->y);
+	// RW 0x949C12 reads the current position on each query, including after the ward moves.
+	Coord3D movedWard{ 740.0f, 620.0f, 0.0f };
+	ward->setPosition(&movedWard);
+	const Coord3D updated = gs->guardMachine()->guardPosition();
+	CHECK(updated.x == movedWard.x);
+	CHECK(updated.y == movedWard.y);
 	// the AI's + 0x64 is hashed, and saved (AI snapshot version 10) and loaded back
 	StateHasher with;
 	ai->crc(with);
@@ -412,6 +420,154 @@ TEST_CASE("bfme2camp1 TEAM_SET_MODELCONDITION_FOR_DURATION (RW 0x7C649A): every 
 	CHECK(!a1->testModelCondition(bit));
 	CHECK(!a2->testModelCondition(bit));
 	CHECK(e.stats().unportedActions.empty());
+}
+
+TEST_CASE("UNIT_ / TEAM_SET_EXPERIENCE_POINTS (RW 0x7BD41D / 0x7C2955) and UNIT_ / TEAM_GIVE_EXPERIENCE_LEVEL (RW 0x7C506A / 0x7C5006): the experience "
+		  "set and the level checked, or the named level applied; the team forms reset every member's base rank afterwards; unknown names do nothing")
+{
+	struct LevelsScope
+	{
+		ExperienceLevelSystem levels;
+		ExperienceLevelSystem *saved = TheExperienceLevelSystem;
+		LevelsScope() { TheExperienceLevelSystem = &levels; }
+		~LevelsScope() { TheExperienceLevelSystem = saved; }
+	} xp;
+	combattest::CombatWorld w;
+	xp.levels.registerBlocks(w.w.fx.env.blocks);
+	const std::string error = w.w.load("ExperienceLevel XpSword1\n TargetNames = Swordsman\n RequiredExperience = 1\n Rank = 1\nEnd\n"
+									   "ExperienceLevel XpSword2\n TargetNames = Swordsman\n RequiredExperience = 50\n Rank = 2\nEnd\n"
+									   "ExperienceLevel XpSword3\n TargetNames = Swordsman\n RequiredExperience = 100\n Rank = 3\nEnd\n");
+	REQUIRE_MESSAGE(error.empty(), error);
+	startEngine(*w.logic);
+	ScriptEngine &e = w.logic->scriptEngine();
+	Object *a1 = w.unit("Swordsman", 'A', 300.0f, 300.0f);
+	Object *a2 = w.unit("Swordsman", 'A', 400.0f, 300.0f);
+	a1->setName("Hero");
+	w.frames(2);
+	ExperienceTracker *x1 = a1->getExperienceTracker();
+	ExperienceTracker *x2 = a2->getExperienceTracker();
+	REQUIRE(x1 != nullptr);
+	REQUIRE(x2 != nullptr);
+	REQUIRE(x1->getRank() == 1); // initObject: the first level above 0 (RW 0x693F1B, nextLevel takes RequiredExperience > the current)
+
+	ScriptActions::execute(e, act("UNIT_SET_EXPERIENCE_POINTS", { sp(14, "Hero"), ip(0, 60) }));
+	CHECK(x1->getExperience() == 60.0f);
+	CHECK(x1->getRank() == 2);
+	CHECK(x1->getBaseRank() == 2); // setBase 1 (RW 0x7BD440)
+	CHECK(x2->getExperience() == 1.0f); // its first level's RequiredExperience
+
+	ScriptActions::execute(e, act("TEAM_SET_EXPERIENCE_POINTS", { sp(3, qual(w.teamA())), ip(0, 120) }));
+	CHECK(x1->getExperience() == 120.0f);
+	CHECK(x2->getExperience() == 120.0f);
+	CHECK(x2->getRank() == 3);
+	CHECK(x2->getBaseRank() == 3); // RW 0x688E54 -> RW 0x79D764
+
+	ScriptActions::execute(e, act("UNIT_GIVE_EXPERIENCE_LEVEL", { sp(14, "Hero"), sp(10, "XpSword2") }));
+	CHECK(x1->getExperience() == 50.0f); // applyLevel: the level's RequiredExperience (RW 0x79D77F)
+	CHECK(x1->getRank() == 2);
+	CHECK(x1->getBaseRank() == 2);
+	CHECK_FALSE(x1->hasGainedLevel()); // RW 0x7C50B3
+
+	ScriptActions::execute(e, act("TEAM_GIVE_EXPERIENCE_LEVEL", { sp(3, qual(w.teamA())), sp(10, "XpSword3") }));
+	CHECK(x1->getExperience() == 100.0f);
+	CHECK(x1->getRank() == 3);
+	CHECK(x1->getBaseRank() == 3);
+	CHECK(x2->getExperience() == 100.0f);
+
+	ScriptActions::execute(e, act("UNIT_GIVE_EXPERIENCE_LEVEL", { sp(14, "Hero"), sp(10, "NoSuchLevel") }));
+	ScriptActions::execute(e, act("TEAM_GIVE_EXPERIENCE_LEVEL", { sp(3, "Bob/NoSuchTeam"), sp(10, "XpSword1") }));
+	ScriptActions::execute(e, act("UNIT_SET_EXPERIENCE_POINTS", { sp(14, "Nobody"), ip(0, 5) }));
+	CHECK(x1->getExperience() == 100.0f);
+	CHECK(x1->getRank() == 3);
+	CHECK(e.stats().unportedActions.empty());
+}
+
+TEST_CASE("UNIT_SET_MODELCONDITION / TEAM_SET_MODELCONDITION (RW 0x7C17FD / 0x7C1823 -> RW 0x7C1781): 2 / 3 / 4 pick USER_2 / 3 / 4, any other value "
+		  "USER_1; the boolean sets or clears; an unknown unit or team does nothing")
+{
+	combattest::CombatWorld w;
+	startEngine(*w.logic);
+	ScriptEngine &e = w.logic->scriptEngine();
+	Object *a1 = w.unit("Swordsman", 'A', 300.0f, 300.0f);
+	Object *a2 = w.unit("Swordsman", 'A', 400.0f, 300.0f);
+	a1->setName("Sentries1");
+	w.frames(2);
+	auto user = [](int n) {
+		const std::string want = "USER_" + std::to_string(n);
+		for (int i = 0; i < 591; ++i)
+		{
+			if (want == TheModelConditionNames[i])
+			{
+				return i;
+			}
+		}
+		return -1;
+	};
+	REQUIRE(user(1) == 0xB8); // RW 0x7C17A4: the bit index the handler writes
+	REQUIRE(user(4) == 0xBB);
+	auto unitSet = [&](const char *who, int value, int on) {
+		ScriptActions::execute(e, act("UNIT_SET_MODELCONDITION", { sp(14, who), ip(0, value), ip(8, on) }));
+	};
+	for (int v = 2; v <= 4; ++v)
+	{
+		unitSet("Sentries1", v, 1);
+		CHECK(a1->testModelCondition(user(v)));
+	}
+	CHECK_FALSE(a1->testModelCondition(user(1)));
+	unitSet("Sentries1", 1, 1);
+	CHECK(a1->testModelCondition(user(1)));
+	unitSet("Sentries1", 3, 0);
+	CHECK_FALSE(a1->testModelCondition(user(3)));
+	CHECK(a1->testModelCondition(user(2)));
+	unitSet("Sentries1", 0, 0); // 0 (and 7 below) mean USER_1 (RW 0x7C17A4)
+	CHECK_FALSE(a1->testModelCondition(user(1)));
+	unitSet("Sentries1", 7, 1);
+	CHECK(a1->testModelCondition(user(1)));
+	unitSet("Sentries1", 7, 1); // already set: unchanged
+	CHECK(a1->testModelCondition(user(1)));
+	CHECK_FALSE(a2->testModelCondition(user(1)));
+	unitSet("Nobody", 2, 1);
+
+	ScriptActions::execute(e, act("TEAM_SET_MODELCONDITION", { sp(3, qual(w.teamA())), ip(0, 4), ip(8, 1) }));
+	CHECK(a1->testModelCondition(user(4)));
+	CHECK(a2->testModelCondition(user(4)));
+	ScriptActions::execute(e, act("TEAM_SET_MODELCONDITION", { sp(3, qual(w.teamA())), ip(0, 4), ip(8, 0) }));
+	CHECK_FALSE(a1->testModelCondition(user(4)));
+	CHECK_FALSE(a2->testModelCondition(user(4)));
+	ScriptActions::execute(e, act("TEAM_SET_MODELCONDITION", { sp(3, "Bob/NoSuchTeam"), ip(0, 4), ip(8, 1) }));
+	CHECK(e.stats().unportedActions.empty());
+
+	// RW 0x7C1823 -> RW 0x66362D / 0x6632C9: the team is walked newest member first, so the client hears a2 (made later) before a1; an identical
+	// repeat changes nothing and tells the client nothing
+	struct Heard : ObjectClientHooks
+	{
+		std::vector<std::pair<ObjectID, bool>> changes;
+		int bit = -1;
+		void objectCreated(Object &) override {}
+		void objectDestroyed(Object &) override {}
+		void modelConditionChanged(Object &obj, int b, bool on) override
+		{
+			if (b == bit)
+			{
+				changes.emplace_back(obj.getID(), on);
+			}
+		}
+	} heard;
+	heard.bit = user(3);
+	REQUIRE(w.teamA()->getLastMember() == a2); // a2 joined last: the head of retail's list
+	REQUIRE(a2->friend_teamPrev() == a1);
+	REQUIRE(a1->friend_teamPrev() == nullptr);
+	ObjectClientHooks *const before1 = a1->clientHooks(), *const before2 = a2->clientHooks();
+	a1->friend_bindToClient(&heard);
+	a2->friend_bindToClient(&heard);
+	ScriptActions::execute(e, act("TEAM_SET_MODELCONDITION", { sp(3, qual(w.teamA())), ip(0, 3), ip(8, 1) }));
+	REQUIRE(heard.changes.size() == 2);
+	CHECK(heard.changes[0] == std::make_pair(a2->getID(), true));
+	CHECK(heard.changes[1] == std::make_pair(a1->getID(), true));
+	ScriptActions::execute(e, act("TEAM_SET_MODELCONDITION", { sp(3, qual(w.teamA())), ip(0, 3), ip(8, 1) }));
+	CHECK(heard.changes.size() == 2);
+	a1->friend_bindToClient(before1);
+	a2->friend_bindToClient(before2);
 }
 
 TEST_CASE("bfme2camp1 TutorialSettings: GameData's Basic / Advanced tutorial records (rows RW 0xC00E00 .. 0xC00ED0): a quoted Map loses its quotes, the "
