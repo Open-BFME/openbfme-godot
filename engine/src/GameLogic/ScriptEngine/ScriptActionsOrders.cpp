@@ -56,12 +56,31 @@
 //     (slot 0xA8) and is added. Otherwise: the contain's entered-player mask (slot 0x144, RW 0x5F2DC6); a non-STRUCTURE or an entered contain must have been
 //     entered by the team's player (the mask equals 1 << its index); then the AI group enters (RW 0x7724BE: aiEnterObject(building, CMD_FROM_SCRIPT), AI
 //     command 0x17, RW 0x66C5A4).
+//   * TEAM_GARRISON_TEAM_INSTANTLY (573) RW 0x7CCC25 -> RW 0x7C7998(troops, containers, 1) (its only caller): both teams (RW 0x759FDA(name, 0); either missing:
+//     nothing); the ids of every container-team member, retail order (RW 0x66362D walks from the newest member), taken once; a cursor at the first; every
+//     troop member, retail order, but a HORDE_MEMBER (status 0x26) or one already contained (Object + 0x27C) -> RW 0x7C5E29: from the cursor on, each id
+//     once, the cursor moving on (and wrapping) before the test, the first object that exists, is not the member, has a contain and lets it in (slot
+//     0x98(member, 1, !instantly)) -> RW 0x7C5DCE as above. The cursor lives across the members, so they are dealt out round robin.
 //   * NAMED_GARRISON_SPECIFIC_BUILDING (110) / _INSTANTLY (567) RW 0x7C9925 (BFME2 ScriptActions_garrison.cpp doUnitGarrisonSpecificBuilding, tier B): the
 //     unit with an AI, the building with a contain; the entered mask as for the team, but the exception is a GARRISON (template + 0x116 bit 6) nobody
 //     entered; isValidContainerFor(unit, 1, !instantly); instantly the unit (and a horde's members, RW 0x7C562E) goes in, else aiEnterObject(building,
 //     CMD_FROM_SCRIPT).
+//   * TEAM_LOAD_TRANSPORTS (52) RW 0x7CBF91 -> RW 0x7C8F1E (ZH ScriptActions::doLoadAllTransports with PartitionSolver, tier B): the team (RW 0x759FDA;
+//     none: nothing); its members in retail's order (RW 0x66362D / 0x6632C9, the newest first). A TRANSPORT (template + 0x10A bit 5, KindOf 21) with a
+//     contain (+ 0x258) is a space {id (+ 0x74), the contain's slot 0x70 getContainMax}; one without a contain is skipped. Any other member is replaced by
+//     its container (+ 0x27C) when that is a HORDE (+ 0x115 bit 5) and is an entry {id, TransportSlotCount (RW 0x69029B)} unless its id is listed already
+//     (RotWK only: ZH has no horde step and no duplicate test). PartitionSolver(entries, spaces, PREFER_FAST_SOLUTION 0) (RW 0x96EE48), solve (RW 0x96F0B3):
+//     both lists sorted by the size, largest first (STLport std::sort RW 0x96F070, introsort RW 0x96EFE3 + final insertion sort RW 0x96EF7E, the comparator
+//     RW 0x96E8D0 an unsigned a.size > b.size); each entry in that order goes to the first space whose remaining size is at least its own (unsigned `jbe`),
+//     which shrinks by it; an entry that fits nowhere is left out. Per pair of the solution (RW 0x8F1151) in order: both objects by id (RW 0x449681), the
+//     entry with an AI (+ 0x260) gets aiEnterObject(space, CMD_FROM_SCRIPT) (RW 0x66C5A4); RotWK does not call ZH's chooseLocomotorSet first. The
+//     capacity is the whole getContainMax: riders already inside are not counted.
 //   * SET_PLAYER_MONEY_TO_COUNTER (404) RW 0x7C3655: the money of the mask's players summed into the counter. SET_PLAYER_KILLS_OF_TYPE_TO_COUNTER (420)
 //     RW 0x7C38F6: the one player of the mask (RW 0x6A85B6), its ScoreKeeper's kills of the raw type name (RW 0x79E4D8) into the counter.
+//   * UNIT_SET_MODELCONDITION (328) RW 0x7CD989 -> RW 0x7C17FD (unit, value, flag = the boolean != 0) / TEAM_SET_MODELCONDITION (329) RW 0x7CD9BA ->
+//     RW 0x7C1823 (the team RW 0x759FDA(name, 0), every member in the team's order RW 0x66362D / 0x6632C9): RW 0x7C1781: value 2 / 3 / 4 -> USER_2 /
+//     USER_3 / USER_4 (bits 0xB9 .. 0xBB), anything else USER_1 (0xB8); the bit of Object + 0x10C set or cleared only when it differs, then RW 0x68B53C
+//     (the drawable told)
 //   * UNIT_SET_MODELCONDITION_FOR_DURATION (434) RW 0x7C6404 (BFME2 ScriptActions_modelConditionTimed.cpp, tier A): the unit; the model condition whose name
 //     equals the parameter (case kept, the 591 names RW 0xD9FAD8); frames = _ftol2(5 * seconds) (x87); Object RW 0x695209(bit, frames, fraction) (BFME2
 //     ObjectModelConditionFraction.cpp): the horde of the object (RW 0x693A1A(0)) with a horde interface gives its member list: wanted =
@@ -126,6 +145,8 @@
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/Object/Contain/OpenContainRuntime.h"
+#include "GameLogic/Object/Contain/TransportContainRuntime.h"
+#include "GameLogic/LivingWorld/StlportAlgorithm.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/SimMath.h"
@@ -154,6 +175,46 @@ bool hasStatus(const Object &o, const char *name)
 {
 	const int b = ObjectTemplateInfoBuilder::objectStatusIndex(name);
 	return b >= 0 && o.testStatus((unsigned)b);
+}
+
+// contain slot 0x70 getContainMax: OpenContain's ContainMax (RW 0x86584C) and its subclasses' (TransportContain's Slots RW 0x869F86, ...); RotWK's
+// HordeContain derives from TransportContain (its contain vtable RW 0xC5B480, slot 0x70 = RW 0x869F86: data + 0x98, the Slots the horde interface's
+// slot 10 RW 0x86C8AC answers too). The port has no other ContainModuleInterface class.
+int containMaxOf(ContainModuleInterface &c)
+{
+	if (const OpenContain *open = dynamic_cast<const OpenContain *>(&c))
+	{
+		return open->getContainMax();
+	}
+	if (HordeContainInterface *h = c.getHordeContainInterface())
+	{
+		return h->getSlotCapacity();
+	}
+	return 0;
+}
+
+// TEAM_LOAD_TRANSPORTS RW 0x7C8F1E: the entries and spaces as {object id, size}; PartitionSolver::solve RW 0x96F0B3 with PREFER_FAST_SOLUTION
+typedef std::pair<ObjectID, std::uint32_t> LoadSize;
+
+std::vector<std::pair<ObjectID, ObjectID>> partitionFast(std::vector<LoadSize> entries, std::vector<LoadSize> spaces)
+{
+	auto larger = [](const LoadSize &a, const LoadSize &b) { return a.second > b.second; }; // RW 0x96E8D0: cmp / sbb, unsigned
+	Stlport::sort(entries, larger); // RW 0x96F12F -> RW 0x96F070
+	Stlport::sort(spaces, larger);  // RW 0x96F13C
+	std::vector<std::pair<ObjectID, ObjectID>> solution;
+	for (const LoadSize &e : entries) // RW 0x96F172 .. 0x96F1D4
+	{
+		for (LoadSize &s : spaces)
+		{
+			if (e.second <= s.second) // RW 0x96F187: jbe
+			{
+				s.second -= e.second; // RW 0x96F1A8
+				solution.emplace_back(e.first, s.first); // RW 0x96F1C0
+				break;
+			}
+		}
+	}
+	return solution;
 }
 
 bool endsWith(const std::string &s, const char *tail)
@@ -365,6 +426,29 @@ void garrisonNow(ContainModuleInterface &contain, Object &u)
 			contain.addToContain(m);
 		}
 	}
+}
+
+// RW 0x7C5E29 (see the header): from the cursor on, each container id once; the cursor moves on before the test and wraps
+ContainModuleInterface *nextContainerFor(GameLogic &logic, const std::vector<ObjectID> &ids, size_t &cursor, Object &u, bool checkPath)
+{
+	for (size_t tries = 0; tries < ids.size(); ++tries)
+	{
+		Object *c = logic.findObjectByID(ids[cursor]); // RW 0x449681
+		cursor = (cursor + 1) % ids.size();            // RW 0x7C5E52 .. 0x7C5E5E
+		// RW checks the unit itself (c != u); the port also refuses a container whose containment chain already reaches the unit (a boat riding in
+		// this boat): entering it would close a cycle. INFERENCE: what retail's isValidContainerFor (slot 0x98) does with such a container was not read
+		bool insideU = false;
+		for (const Object *up = c; up && !insideU; up = up->getContainedBy())
+		{
+			insideU = up->getID() == u.getID();
+		}
+		ContainModuleInterface *contain = c && !insideU ? c->getContain() : nullptr;
+		if (contain && contain->isValidContainerFor(u, true, checkPath)) // slot 0x98(member, 1, flag)
+		{
+			return contain;
+		}
+	}
+	return nullptr;
 }
 
 // RW 0x7C112E (see the header): true when a caster was found
@@ -939,6 +1023,84 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 		}
 		return true;
 	}
+	if (name == "TEAM_LOAD_TRANSPORTS")
+	{
+		Team *t = ScriptConditions::team(engine, param(a, 0).stringValue); // RW 0x7C8F1E -> RW 0x759FDA
+		if (!t)
+		{
+			return true;
+		}
+		std::vector<LoadSize> passengers, transports; // RW [ebp - 0x2C] / [ebp - 0x38]
+		for (Object *o = t->getLastMember(); o; o = o->friend_teamPrev()) // RW 0x66362D / 0x6632C9: the newest first
+		{
+			if (isKindOfName(*o, "TRANSPORT")) // template + 0x10A & 0x20
+			{
+				if (ContainModuleInterface *c = o->getContain()) // + 0x258; none: the member is skipped (RW 0x7C8F9D)
+				{
+					transports.emplace_back(o->getID(), (std::uint32_t)containMaxOf(*c)); // slot 0x70 (RW 0x7C8FAF)
+				}
+				continue;
+			}
+			Object *entry = o;
+			Object *holder = o->getContainedBy(); // + 0x27C
+			if (holder && isKindOfName(*holder, "HORDE")) // + 0x115 & 0x20
+			{
+				entry = holder;
+			}
+			const ObjectID id = entry->getID();
+			bool listed = false;
+			for (const LoadSize &p : passengers) // RW 0x7C8FF0: the id already listed
+			{
+				listed = listed || p.first == id;
+			}
+			if (!listed)
+			{
+				passengers.emplace_back(id, (std::uint32_t)TransportContain::transportSlotCount(*entry)); // RW 0x69029B
+			}
+		}
+		for (const auto &pair : partitionFast(passengers, transports)) // RW 0x7C9024 .. 0x7C90AE
+		{
+			Object *unit = logic.findObjectByID(pair.first); // RW 0x449681
+			Object *trans = logic.findObjectByID(pair.second);
+			if (unit && trans && unit->getAIUpdateInterface()) // + 0x260
+			{
+				unit->getAIUpdateInterface()->aiEnterObject(trans, CMD_FROM_SCRIPT); // RW 0x66C5A4(trans, 1)
+			}
+		}
+		return true;
+	}
+	if (name == "TEAM_GARRISON_TEAM_INSTANTLY")
+	{
+		Team *troops = ScriptConditions::team(engine, param(a, 0).stringValue); // RW 0x7C7998: create 0
+		Team *boats = troops ? ScriptConditions::team(engine, param(a, 1).stringValue) : nullptr;
+		if (!boats)
+		{
+			return true;
+		}
+		std::vector<ObjectID> ids; // RW 0x7C79F5 .. 0x7C7A31: every member, retail order (newest first), before anything moves
+		for (Object *o = boats->getLastMember(); o; o = o->friend_teamPrev())
+		{
+			ids.push_back(o->getID());
+		}
+		std::vector<Object *> members; // RW 0x7C7A3F: retail order
+		for (Object *o = troops->getLastMember(); o; o = o->friend_teamPrev())
+		{
+			members.push_back(o);
+		}
+		size_t cursor = 0; // RW 0x7C7A33
+		for (Object *u : members)
+		{
+			if (hasStatus(*u, "HORDE_MEMBER") || u->getContainedBy()) // RW 0x7C7A46 / 0x7C7A53
+			{
+				continue;
+			}
+			if (ContainModuleInterface *contain = nextContainerFor(logic, ids, cursor, *u, false)) // flag = (instantly == 0) = 0 (RW 0x7C7A61)
+			{
+				garrisonNow(*contain, *u); // RW 0x7C5DCE (its second slot 0x98 test answers the same)
+			}
+		}
+		return true;
+	}
 	if (name == "NAMED_GARRISON_SPECIFIC_BUILDING" || name == "NAMED_GARRISON_SPECIFIC_BUILDING_INSTANTLY")
 	{
 		Object *u = engine.getUnitNamed(param(a, 0).stringValue); // RW 0x7C9925: the unit (RW 0x75A3D8) with an AI
@@ -1005,6 +1167,36 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 			kills += it != m.end() ? it->second : 0;
 		}
 		engine.counter(param(a, 2).stringValue).value = kills;
+		return true;
+	}
+	if (name == "UNIT_SET_MODELCONDITION" || name == "TEAM_SET_MODELCONDITION")
+	{
+		// RW 0x7C1781: 2 / 3 / 4 -> USER_2 / 3 / 4, any other value USER_1; set or clear when it differs (setModelConditionState tells the client
+		// only on a change, as RW 0x68B53C after the test)
+		const int value = param(a, 1).intValue;
+		const int bit = value == 2 ? 0xB9 : value == 3 ? 0xBA : value == 4 ? 0xBB : 0xB8;
+		const bool on = param(a, 2).intValue != 0; // RW 0x7CD992: cmp [eax + 8], 0; setne
+		auto apply = [bit, on](Object &o) {
+			if (o.testModelCondition(bit) != on)
+			{
+				o.setModelConditionState(bit, on);
+			}
+		};
+		if (name == "UNIT_SET_MODELCONDITION")
+		{
+			if (Object *o = engine.getUnitNamed(param(a, 0).stringValue)) // RW 0x7C17FD: RW 0x75A3D8; none: nothing
+			{
+				apply(*o);
+			}
+		}
+		else if (Team *t = ScriptConditions::team(engine, param(a, 0).stringValue)) // RW 0x7C1823: RW 0x759FDA(name, 0)
+		{
+			// RW 0x66362D / 0x6632C9: the team iterator walks from the list head, the newest member first; the client hears the changes in that order
+			for (Object *o = t->getLastMember(); o; o = o->friend_teamPrev())
+			{
+				apply(*o);
+			}
+		}
 		return true;
 	}
 	if (name == "UNIT_SET_MODELCONDITION_FOR_DURATION")
