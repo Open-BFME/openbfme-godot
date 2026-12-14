@@ -144,6 +144,7 @@ public:
 	{
 		m_type = type;
 		m_skirmish = skirmish;
+		resetAITeamSeconds(); // RW 0x6AA450 deletes the player's AIPlayer (+ 0x2FC) and makes a new one (RW 0x8F7F2B) for a computer player
 	}
 	void setMultiplayerStartIndex(int i) { m_mpStartIndex = i; }
 
@@ -164,6 +165,23 @@ public:
 	// state reads it (AIHunt.cpp)
 	bool unitsShouldHunt() const { return m_unitsShouldHunt; }
 	void setUnitsShouldHuntFlag(bool v) { m_unitsShouldHunt = v; }
+	// SET_BASE_CONSTRUCTION_SPEED (action 44): RW 0x6AA6F3 (Player::setTeamDelaySeconds): a player with an AIPlayer (+ 0x2FC) stores the seconds as they
+	// come in AIPlayer + 0x20 (ZH m_teamSeconds); a player without one ignores them. INFERENCE: the AIPlayer exists for a computer player (as for
+	// aiBuildUpgrade: RW 0x6AA450, type 1, or a skirmish slot with the global flag [0xDE4938] + 0x96C, read as clear). Its only reader is the classic
+	// AIPlayer's team selection RW 0x8F805D (RW 0x8F8219: the team timer + 0x18 = seconds * LOGICFRAMES_PER_SECOND, divided by AIData TeamsPoorRate / TeamsWealthyRate
+	// when the money is below Poor / above Wealthy), which is not ported (S-7652): the value is kept, saved and hashed, nothing reads it yet.
+	// The AIPlayer's own start value, (int) AIData TeamSeconds (RW 0x8F7FF4 .. 0x8F8001), is not modelled (no reader): `aiTeamSecondsFromScript` answers
+	// only a value a script stored
+	void setAITeamSeconds(int seconds)
+	{
+		if (m_type != PLAYER_COMPUTER)
+		{
+			return; // RW 0x6AA6FB: no AIPlayer
+		}
+		m_aiTeamSecondsSet = true;
+		m_aiTeamSeconds = seconds; // RW 0x6AA701: the int as it is (negative and 0 too)
+	}
+	std::optional<int> aiTeamSecondsFromScript() const { return m_aiTeamSecondsSet ? std::optional<int>(m_aiTeamSeconds) : std::nullopt; }
 	bool canBuildBase() const { return m_canBuildBase; }
 	void setTemplateBuildable(unsigned short templateId, bool buildable)
 	{
@@ -348,6 +366,11 @@ private:
 	PlayerEconomyHost &host() const;
 	void resetAIPlayerRepair();
 	bool isAIPlayerRepairUntouched() const;
+	void resetAITeamSeconds()
+	{
+		m_aiTeamSecondsSet = false;
+		m_aiTeamSeconds = 0;
+	}
 	Object *findDozerForRepair(GameLogic &logic, const Coord3D &pos) const; // RW 0x8F55FD
 
 	int m_index;
@@ -408,4 +431,6 @@ private:
 	bool m_dozerQueuedForRepair = false;                          ///< LOCAL-94: RW AIPlayer + 0x68
 	bool m_dozerIsRepairing = false;                              ///< LOCAL-94: RW AIPlayer + 0x69
 	int m_bridgeTimer = 0;                                        ///< LOCAL-94: RW AIPlayer + 0x6C
+	bool m_aiTeamSecondsSet = false; ///< SET_BASE_CONSTRUCTION_SPEED stored m_aiTeamSeconds (RW 0x6AA6F3); cleared with the AIPlayer (init, setPlayerType)
+	int m_aiTeamSeconds = 0;         ///< RW AIPlayer + 0x20 (ZH m_teamSeconds), meaningful only when m_aiTeamSecondsSet
 };
