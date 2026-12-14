@@ -5,6 +5,7 @@
 // engine's own output.
 
 #include "doctest.h"
+
 #include "CombatTestUtil.h"
 #include "LogicTestUtil.h"
 #include "ScriptTestUtil.h"
@@ -642,4 +643,182 @@ TEST_CASE("script4 r2 (Sol): in a multiplayer session (several human slots at th
 		const std::int32_t expected = session == 1 ? bobCash : aliceCash; // one machine: the local player; a session: the current script player on every peer
 		CHECK(c->value == expected);
 	}
+}
+
+namespace
+{
+// a two-slot transport and a one-slot rider (TransportContain RW 0x86A002 wants the rider's TransportSlotCount)
+const char kGarrisonTeam[] =
+	"Object GTRider\n"
+	"  TransportSlotCount = 1\n"
+	"  KindOf = INFANTRY SELECTABLE\n"
+	"  Geometry = CYLINDER\n"
+	"  GeometryMajorRadius = 5\n"
+	"  GeometryMinorRadius = 5\n"
+	"  GeometryHeight = 20\n"
+	"  ArmorSet\n"
+	"    Conditions = None\n"
+	"    Armor = PlainArmor\n"
+	"  End\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 100\n"
+	"  End\n"
+	"  Behavior = AIUpdateInterface ModuleTag_AI\n"
+	"    AutoAcquireEnemiesWhenIdle = No\n"
+	"  End\n"
+	"  Behavior = PhysicsBehavior ModuleTag_Physics\n"
+	"  End\n"
+	"  LocomotorSet\n"
+	"    Locomotor = WalkerLoco\n"
+	"    Condition = SET_NORMAL\n"
+	"    Speed = 20\n"
+	"  End\n"
+	"End\n"
+	"Object GTFerry\n"
+	"  TransportSlotCount = 1\n"
+	"  KindOf = SELECTABLE TRANSPORT\n"
+	"  Geometry = CYLINDER\n"
+	"  GeometryMajorRadius = 25\n"
+	"  GeometryMinorRadius = 25\n"
+	"  GeometryHeight = 30\n"
+	"  ArmorSet\n"
+	"    Conditions = None\n"
+	"    Armor = PlainArmor\n"
+	"  End\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 500\n"
+	"  End\n"
+	"  Behavior = AIUpdateInterface ModuleTag_AI\n"
+	"    AutoAcquireEnemiesWhenIdle = No\n"
+	"  End\n"
+	"  Behavior = PhysicsBehavior ModuleTag_Physics\n"
+	"  End\n"
+	"  Behavior = TransportContain ModuleTag_Contain\n"
+	"    Slots = 2\n"
+	"    PassengerFilter = ANY +TRANSPORT\n"
+	"    AllowAlliesInside = Yes\n"
+	"    ObjectStatusOfContained = UNSELECTABLE ENCLOSED\n"
+	"  End\n"
+	"  LocomotorSet\n"
+	"    Locomotor = WalkerLoco\n"
+	"    Condition = SET_NORMAL\n"
+	"    Speed = 20\n"
+	"  End\n"
+	"End\n"
+	"Object GTBoat\n"
+	"  KindOf = VEHICLE SELECTABLE TRANSPORT\n"
+	"  Geometry = CYLINDER\n"
+	"  GeometryMajorRadius = 25\n"
+	"  GeometryMinorRadius = 25\n"
+	"  GeometryHeight = 30\n"
+	"  ArmorSet\n"
+	"    Conditions = None\n"
+	"    Armor = PlainArmor\n"
+	"  End\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 500\n"
+	"  End\n"
+	"  Behavior = AIUpdateInterface ModuleTag_AI\n"
+	"    AutoAcquireEnemiesWhenIdle = No\n"
+	"  End\n"
+	"  Behavior = PhysicsBehavior ModuleTag_Physics\n"
+	"  End\n"
+	"  Behavior = TransportContain ModuleTag_Contain\n"
+	"    Slots = 2\n"
+	"    PassengerFilter = ANY +INFANTRY\n"
+	"    AllowAlliesInside = Yes\n"
+	"    ObjectStatusOfContained = UNSELECTABLE ENCLOSED\n"
+	"  End\n"
+	"  LocomotorSet\n"
+	"    Locomotor = WalkerLoco\n"
+	"    Condition = SET_NORMAL\n"
+	"    Speed = 20\n"
+	"  End\n"
+	"End\n";
+} // namespace
+
+TEST_CASE("script4 TEAM_GARRISON_TEAM_INSTANTLY (RW 0x7C7998 -> RW 0x7C5E29 / 0x7C5DCE): both teams walked newest member first, the troops dealt out round "
+		  "robin from a cursor that lives through the call; a contained troop is skipped, a member without a contain passed over, a full boat too")
+{
+	combattest::CombatWorld w(kGarrisonTeam);
+	startEngine(*w.logic);
+	ScriptEngine &e = w.logic->scriptEngine();
+	Player *alice = w.playerOf('A');
+	TeamFactory &teams = w.logic->players().teams();
+	Team *boats = teams.createTeam(teams.initTeam("Boats", alice, false), true);
+	Team *troops = teams.createTeam(teams.initTeam("Troops", alice, false), true);
+	Team *troops2 = teams.createTeam(teams.initTeam("Troops2", alice, false), true);
+	REQUIRE(boats);
+	REQUIRE(troops);
+	REQUIRE(troops2);
+	Object *cOld = w.unit("GTBoat", 'A', 300.0f, 300.0f);
+	Object *sword = w.unit("Swordsman", 'A', 350.0f, 300.0f); // no contain: passed over
+	Object *cNew = w.unit("GTBoat", 'A', 400.0f, 300.0f);
+	Object *cOther = w.unit("GTBoat", 'A', 600.0f, 300.0f); // not in Boats
+	for (Object *o : { cOld, sword, cNew })
+	{
+		o->setTeam(boats);
+	}
+	Object *r0 = w.unit("GTRider", 'A', 600.0f, 350.0f);
+	Object *r1 = w.unit("GTRider", 'A', 300.0f, 350.0f);
+	Object *r2 = w.unit("GTRider", 'A', 320.0f, 350.0f);
+	Object *r3 = w.unit("GTRider", 'A', 340.0f, 350.0f);
+	for (Object *o : { r0, r1, r2, r3 })
+	{
+		o->setTeam(troops);
+	}
+	Object *r4 = w.unit("GTRider", 'A', 360.0f, 350.0f);
+	Object *r5 = w.unit("GTRider", 'A', 380.0f, 350.0f);
+	for (Object *o : { r4, r5 })
+	{
+		o->setTeam(troops2);
+	}
+	cOther->getContain()->addToContain(r0); // already contained (Object + 0x27C): skipped (RW 0x7C7A53)
+	REQUIRE(r0->getContainedBy() == cOther);
+	w.frames(2);
+
+	run(e, act("TEAM_GARRISON_TEAM_INSTANTLY", { sp(3, "Alice/NoSuchTeam"), sp(3, qual(boats)) }));
+	run(e, act("TEAM_GARRISON_TEAM_INSTANTLY", { sp(3, qual(troops)), sp(3, "Alice/NoSuchTeam") }));
+	CHECK(r1->getContainedBy() == nullptr);
+
+	// retail order: boats [cNew, sword, cOld], troops [r3, r2, r1, r0]
+	run(e, act("TEAM_GARRISON_TEAM_INSTANTLY", { sp(3, qual(troops)), sp(3, qual(boats)) }));
+	CHECK(r3->getContainedBy() == cNew);  // cursor 0 -> 1
+	CHECK(r2->getContainedBy() == cOld);  // the sword passed over, cursor -> 0
+	CHECK(r1->getContainedBy() == cNew);  // round robin, not "fill the first boat first"
+	CHECK(r0->getContainedBy() == cOther); // stays where it was
+	CHECK(cNew->getContain()->getContainCount() == 2);
+	CHECK(cOld->getContain()->getContainCount() == 1);
+
+	// a second call starts at the first boat again: cNew is full, r5 goes to cOld, then nothing fits r4
+	run(e, act("TEAM_GARRISON_TEAM_INSTANTLY", { sp(3, qual(troops2)), sp(3, qual(boats)) }));
+	CHECK(r5->getContainedBy() == cOld);
+	CHECK(r4->getContainedBy() == nullptr);
+	CHECK(e.stats().unportedActions.empty());
+}
+
+TEST_CASE("script4 TEAM_GARRISON_TEAM_INSTANTLY: a team of two ferries that can carry each other, garrisoned into itself: the newer boards the older, the "
+		  "older never enters its own passenger")
+{
+	combattest::CombatWorld w(kGarrisonTeam);
+	startEngine(*w.logic);
+	ScriptEngine &e = w.logic->scriptEngine();
+	TeamFactory &teams = w.logic->players().teams();
+	Team *ferries = teams.createTeam(teams.initTeam("Ferries", w.playerOf('A'), false), true);
+	REQUIRE(ferries);
+	Object *older = w.unit("GTFerry", 'A', 300.0f, 300.0f);
+	Object *newer = w.unit("GTFerry", 'A', 400.0f, 300.0f);
+	older->setTeam(ferries);
+	newer->setTeam(ferries);
+	REQUIRE(older->getContain()->isValidContainerFor(*newer, true, false)); // each can carry the other
+	REQUIRE(newer->getContain()->isValidContainerFor(*older, true, false));
+	w.frames(2);
+	// newest first: the newer ferry skips itself and boards the older; the older's only candidate is the newer, which rides in it
+	run(e, act("TEAM_GARRISON_TEAM_INSTANTLY", { sp(3, qual(ferries)), sp(3, qual(ferries)) }));
+	CHECK(newer->getContainedBy() == older);
+	CHECK(older->getContainedBy() == nullptr);
+	CHECK(older->getContain()->getContainCount() == 1);
+	CHECK(newer->getContain()->getContainCount() == 0);
+	w.frames(2);
+	CHECK(newer->getContainedBy() == older);
 }

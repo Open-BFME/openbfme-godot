@@ -491,7 +491,8 @@ TEST_CASE("script2 coverage: the share of the retail script uses (skirmish, camp
 	// SOUND_DISABLE_TYPE (17 uses) -> 767 action uses (2.6 %)
 	// UNIT_SET_MODELCONDITION (12 uses, RW 0x7C17FD) brings the current census to 686 unported action uses.
 	// UNIT_SET_EXPERIENCE_POINTS (9 uses) and UNIT_GIVE_EXPERIENCE_LEVEL (4) leave 673 unported action uses.
-	CHECK(a.uncovered <= 673); // tolerance: the pins only shrink as cases are ported
+	// TEAM_GARRISON_TEAM_INSTANTLY (7 uses, RW 0x7C7998) leaves 666 unported action uses.
+	CHECK(a.uncovered <= 666); // tolerance: the pins only shrink as cases are ported
 	CHECK(c.uncovered <= 96);  // tolerance: as above
 }
 
