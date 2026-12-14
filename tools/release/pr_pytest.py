@@ -7,7 +7,7 @@ passed with no failure; the rest need capstone / pefile, the game files or a bui
 The operations-only tests under tools/net are left out (they leave the public tree with PUBLISH-2). Fails closed: a listed file that does not exist, a pytest failure, or a
 listed file in which no test passed (it collected nothing or only skipped) is a failure.
 
-    python3 tools/release/pr_pytest.py [--group=gate|--group=linux] [pytest args]
+    python3 tools/release/pr_pytest.py [--group=gate|--group=linux|--group=release --release-half=0|1] [pytest args]
 """
 from __future__ import annotations
 
@@ -101,12 +101,17 @@ LINUX_FILES = {
 }
 
 
+RELEASE_FILES = {"tools/release/test_autorelease.py"}
+
+
 def group_files(group: str) -> list[str]:
     if group == "all":
         return SUBSET
+    if group == "release":
+        return [f for f in SUBSET if f in RELEASE_FILES]
     if group not in ("gate", "linux"):
         raise ValueError(f"Unknown PR test group {group!r}")
-    return [f for f in SUBSET if (f in LINUX_FILES) == (group == "linux")]
+    return [f for f in SUBSET if f not in RELEASE_FILES and (f in LINUX_FILES) == (group == "linux")]
 
 
 def main(argv: list[str]) -> int:
@@ -114,6 +119,8 @@ def main(argv: list[str]) -> int:
     if argv and argv[0].startswith("--group="):
         group = argv[0].split("=", 1)[1]
         argv = argv[1:]
+    if group == "release":
+        argv = ["-p", "tools.release.pr_shard", *argv]
     files = group_files(group)
     missing = [f for f in files if not (REPO / f).is_file()]
     if missing or not files:

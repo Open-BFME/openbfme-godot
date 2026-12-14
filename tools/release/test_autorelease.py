@@ -1479,6 +1479,26 @@ def test_the_depth_bound_is_a_refusal():
     assert any("nested deeper than" in p for p in a.problems), a.problems
 
 
+def test_signature_with_gzip_magic_and_an_invalid_method():
+    sig = b"\x1f\x8b\x07" + bytes(61)
+    a = autorelease.SyncAudit(PRIVATE, top=True)
+    a.blob("manifest.json.sig", sig)
+    assert a.problems == []
+    for name, data in (("notes.sig", sig), ("manifest.json.sig", sig[:-1]),
+                       ("manifest.json.sig", b"\x1f\x8b\x08" + bytes(61))):
+        a = autorelease.SyncAudit(PRIVATE, top=True)
+        a.blob(name, data)
+        assert any("unreadable gzip" in p for p in a.problems)
+    a = autorelease.SyncAudit(PRIVATE, top=True)
+    a.blob("manifest.json.sig", sig[:8] + b"lab-vm-q" + sig[16:])
+    assert any(p.startswith("denylisted (hosts)") for p in a.problems)
+    compressed = gzip.compress(b"built on lab-vm-q".ljust(41), compresslevel=0, mtime=0)
+    assert len(compressed) == 64
+    a = autorelease.SyncAudit(PRIVATE, top=True)
+    a.blob("manifest.json.sig", compressed)
+    assert any(p.startswith("denylisted (hosts)") for p in a.problems)
+
+
 def test_a_signature_that_looks_like_zlib_is_a_signature():
     """PUBLICCI-1: the hosted checks' first run failed test_returned_artifacts_are_checked_before_signing on a manifest.json.sig whose
     random bytes began with a valid zlib header ("unreadable zlib data"): 1 in 992 Ed25519 signatures do"""
