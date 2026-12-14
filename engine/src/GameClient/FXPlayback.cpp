@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0. See FXPlayback.h.
 
 #include "GameClient/FXPlayback.h"
+#include "GameClient/ProjectedShadowManager.h"
 
 #include "Common/Audio/AudioEntryPoints.h"
 
@@ -321,6 +322,20 @@ std::uint32_t FXPlayback::addDecal(const FXDecalDesc &desc)
 	d.startFrame = m_frame;
 	m_decals.push_back(d);
 	return m_frame;
+}
+
+void FXPlayback::clearProjectedDecals()
+{
+	m_decals.erase(std::remove_if(m_decals.begin(), m_decals.end(), [](const DecalFx &d) { return d.projected; }), m_decals.end());
+}
+
+void FXPlayback::addProjectedShadow(const Shadow &shadow)
+{
+	for (const ShadowChild *child : { shadow.m_58, shadow.m_5c })
+	{
+		addDecal(shadow.decal(*child));
+		m_decals.back().projected = true;
+	}
 }
 
 void FXPlayback::clearClientEffects()

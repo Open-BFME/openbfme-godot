@@ -69,6 +69,7 @@
 #include "GameLogic/Module/SplitHordeSpecialPower.h"
 #include "GameLogic/Module/CombineHordeSpecialPower.h"
 #include "GameLogic/Module/FireWeaponCollide.h"
+#include "GameLogic/Module/PartTheHeavensUpdate.h"
 #include "GameLogic/Module/CivilianSpawnCollide.h"
 #include "GameLogic/Module/CivilianSpawnUpdate.h"
 #include "GameLogic/Module/ShipSlowDeathBehavior.h"
@@ -176,6 +177,7 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	SplitHordeSpecialPower::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 	CombineHordeSpecialPower::registerClass(modules); // lane COMBINE-1 (RW 0x652556)
 	FireWeaponCollide::registerClass(modules); // lane FWCOLLIDE-1 (create RW 0x650D4C, onCollide RW 0x8BF96B)
+	PartTheHeavensUpdate::registerClass(modules);
 	CivilianSpawnCollide::registerClass(modules);
 	CivilianSpawnUpdate::registerClass(modules);
 	ShipSlowDeathBehavior::registerClass(modules);
