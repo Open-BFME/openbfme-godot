@@ -20,6 +20,8 @@
 //     passengers, then the AI idles (RW 0x5E821A) and resets its path (RW 0x66276B)).
 //   * IDLE_ALL_UNITS RW 0x7BC631: the players of the parameter (an empty mask: every player whose + 0x5C is 0, a human) -> RW 0x6AFBBC(1): every member
 //     of the player's teams that is not a STRUCTURE and has an AI moves to its own position (aiMoveToPosition(pos, CMD_FROM_SCRIPT), RW 0x66C4CA).
+//   * NAMED_STOP RW 0x7C9C6D (case RW 0x7CD35D): an AI object (Object + 0x260; none: nothing, not even the lock): RW 0x68DF11(1) (the temporary weapon
+//     locks of its passengers, recursively, then its own), aiIdle(CMD_FROM_SCRIPT) (RW 0x5E821A(1)); its queued orders stay.
 //   * NAMED_STOP_FLUSH RW 0x7C9CA2: an AI object: RW 0x756C87(3, id), RW 0x68DF11(1), aiIdle(CMD_FROM_SCRIPT).
 //   * NAMED_ATTACK_NAMED RW 0x7C8D86: aiAttackObject(victim, 0x7FFFFFFF shots, CMD_FROM_SCRIPT) (RW 0x66C536; a GiantBirdAIUpdate, AI vslot 0x168: command 0x39 RW 0x77131B).
 //     TEAM_ATTACK_NAMED RW 0x7C4613: an AI group of the team (RW 0x70042A / 0x7A3D3D) attacks the object (RW 0x77208A).
@@ -65,6 +67,7 @@
 #include "GameLogic/AI/AICommandSink.h"
 #include "GameLogic/AI/AIGroupFormations.h"
 #include "GameLogic/AI/AIGuard.h"
+#include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
@@ -486,6 +489,14 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 {
 	GameLogic &logic = engine.logic();
 	const TerrainLogic *terrain = logic.terrain();
+	if (name == "NAMED_SET_TOPPLE_DIRECTION") // RW 0x7CDD1B -> TheScriptEngine RW 0x759C9C(unit name, point)
+	{
+		// the name as written, no unit lookup; the point of a COORD3D parameter, else 0, 0, 0 (RW 0x7B32DE)
+		const ScriptParameter &p = param(a, 1);
+		const Coord3D point = p.type == 16 ? Coord3D{ p.x, p.y, p.z } : Coord3D{ 0.0f, 0.0f, 0.0f };
+		engine.setToppleDirection(param(a, 0).stringValue, &point);
+		return true;
+	}
 	if (name == "UNIT_AFFECT_OBJECT_PANEL_FLAGS" || name == "TEAM_AFFECT_OBJECT_PANEL_FLAGS")
 	{
 		const bool value = param(a, 2).intValue != 0;
@@ -611,11 +622,23 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		}
 		return true;
 	}
-	if (name == "NAMED_STOP_FLUSH")
+	if (name == "NAMED_STOP") // RW 0x7C9C6D
 	{
 		Object *o = engine.getUnitNamed(param(a, 0).stringValue);
 		if (o && o->getAIUpdateInterface())
 		{
+			ObjectWeapons::releaseObjectWeaponLock(*o, LOCKED_TEMPORARILY); // RW 0x68DF11(1), before (and whatever) the AI's command gate says
+			o->getAIUpdateInterface()->aiIdle(CMD_FROM_SCRIPT);             // RW 0x5E821A(1)
+		}
+		return true;
+	}
+	if (name == "NAMED_STOP_FLUSH") // RW 0x7C9CA2
+	{
+		Object *o = engine.getUnitNamed(param(a, 0).stringValue);
+		if (o && o->getAIUpdateInterface())
+		{
+			// not ported: the order queue flush RW 0x756C87(3, id) first (no orders manager on main)
+			ObjectWeapons::releaseObjectWeaponLock(*o, LOCKED_TEMPORARILY); // RW 0x68DF11(1)
 			o->getAIUpdateInterface()->aiIdle(CMD_FROM_SCRIPT);
 		}
 		return true;
@@ -699,6 +722,25 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 			}
 			ai->chooseLocomotorSet(LOCOMOTORSET_WANDER);
 			ai->aiWander(way->id, CMD_FROM_SCRIPT);
+		}
+		return true;
+	}
+	if (name == "TEAM_WANDER_IN_PLACE")
+	{
+		// case 0xED (RW 0x7CC424) -> RW 0x7C95FE (team): every member with an AI switches to LOCOMOTORSET_WANDER (3) and gets
+		// aiWanderInPlace(CMD_FROM_SCRIPT) (AICMD 0x2C, RW 0x7C82EF); no early exit, no filter of dead or contained members
+		Team *t = ScriptConditions::team(engine, param(a, 0).stringValue);
+		if (!t)
+		{
+			return true;
+		}
+		for (Object *o : ScriptConditions::members(*t))
+		{
+			if (AIUpdateInterface *ai = o->getAIUpdateInterface())
+			{
+				ai->chooseLocomotorSet(LOCOMOTORSET_WANDER);
+				ai->aiWanderInPlace(CMD_FROM_SCRIPT);
+			}
 		}
 		return true;
 	}

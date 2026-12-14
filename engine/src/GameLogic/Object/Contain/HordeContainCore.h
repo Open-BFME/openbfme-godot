@@ -116,7 +116,13 @@ public:
 	void setMemberSlotChanged(MemberSlotChanged cb) { m_slotChanged = std::move(cb); }
 	void setMachineTest(MachineTest test) { m_isMachine = std::move(test); }
 	void setBannerCarrierId(ObjectId id) { m_bannerCarrierId = id; }   // H+0x26C
-	void setOtherNonSlotId(ObjectId id) { m_otherNonSlotId = id; }     // H+0x264 (identity unproven)
+	// H+0x264: the leader (lane COMBINE-1: HordeContain::canCombineWith RW 0x871D41 and combine RW 0x876481 hold it against LeadersAllowed, data + 0x1F4;
+	// RW 0x876394 writes it, RW 0x871915 clears it)
+	void setOtherNonSlotId(ObjectId id) { m_otherNonSlotId = id; }
+	ObjectId otherNonSlotId() const { return m_otherNonSlotId; }
+	ObjectId bannerCarrierId() const { return m_bannerCarrierId; }
+	// lane COMBINE-1: H+0x268, the slot RW 0x877A17 .. 0x877A34 appended at LeaderPosition (with LeadersAllowed: after every rank's slots), or -1 when none was
+	int leaderSlot() const;
 
 	// RW 0x877751. Rebuilds the slot table (retail does this when the contain is created and when the formation
 	// is swapped); existing member indices are kept. After the ranks' slots it appends a slot at LeaderPosition (RW 0x877A17 .. 0x877A34, with
