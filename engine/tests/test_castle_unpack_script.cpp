@@ -11,11 +11,14 @@
 #include "BigTestUtil.h"
 #include "MapTestUtil.h"
 #include "Common/INI.h"
+#include "Common/Player.h"
+#include "Common/Upgrade.h"
 #include "GameClient/MapScriptSetup.h"
 #include "GameClient/MapUtil.h"
 #include "GameEngineDevice/Win32Device/Common/Win32BIGFileSystem.h"
 #include "GameLogic/Map/SidesList.h"
 #include "GameLogic/Module/CastleModules.h"
+#include "GameLogic/Object/Object.h"
 #include "GameLogic/SkirmishAI/SkirmishAIData.h"
 #include "GameLogic/ScriptEngine/ScriptActions.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
@@ -389,4 +392,118 @@ TEST_CASE("script library teams: a slot side gets its libraries' teams, owned by
 	// every side still runs the library's scripts
 	REQUIRE(setup.sides().size() == 3);
 	CHECK(setup.sides()[2].libraries.size() == 1);
+}
+
+namespace
+{
+const char kWallObjects[] =
+	"Upgrade Upgrade_WallTower\n"
+	"  Type = OBJECT\n"
+	"End\n"
+	"Object WCastle\n"
+	"  KindOf = IMMOBILE BASE_FOUNDATION CASTLE_CENTER\n"
+	"  Behavior = CastleBehavior ModuleTag_castle\n"
+	"  End\n"
+	"End\n"
+	"Object WPiece\n"
+	"  KindOf = IMMOBILE\n"
+	"End\n"
+	"Object WWall\n"
+	"  KindOf = STRUCTURE IMMOBILE\n"
+	"  Behavior = ArmorUpgrade ModuleTag_Armor\n"
+	"    TriggeredBy = Upgrade_WallTower\n"
+	"    ArmorSetFlag = PLAYER_UPGRADE\n"
+	"  End\n"
+	"End\n"
+	"Object WTower\n"
+	"  KindOf = STRUCTURE IMMOBILE\n"
+	"  Behavior = ArmorUpgrade ModuleTag_Armor\n"
+	"    TriggeredBy = Upgrade_WallTower\n"
+	"    ArmorSetFlag = PLAYER_UPGRADE\n"
+	"  End\n"
+	"End\n"
+	"Object WPlainWall\n"
+	"  KindOf = STRUCTURE IMMOBILE\n"
+	"End\n";
+
+struct WallFx : ProdWorld
+{
+	std::vector<ScriptList> lists = std::vector<ScriptList>(3);
+	WallFx() { load(kWallObjects); }
+	Object *at(const char *type, float x, float y)
+	{
+		Object *o = make(type, teamOf("Alice"));
+		REQUIRE(o != nullptr);
+		Coord3D p{ x, y, 0.0f };
+		o->setPosition(&p);
+		return o;
+	}
+	void start()
+	{
+		std::vector<ScriptEngine::SideScripts> sides(3);
+		const char *names[] = { "", "Alice", "Bob" };
+		for (size_t i = 0; i < 3; ++i)
+		{
+			sides[i].sideName = names[i];
+			sides[i].lists.push_back(&lists[i]);
+		}
+		engine().newGame(sides, nullptr, nullptr, false);
+	}
+	ScriptEngine &engine() { return logic->scriptEngine(); }
+	void upgradeWall(const char *castle, const char *type, const char *ref)
+	{
+		ScriptActions::execute(engine(), act("UPGRADE_NEAREST_WALL", { sp(14, castle), sp(33, "Upgrade_WallTower"), sp(15, type), sp(15, "WPiece"), sp(54, ref) }));
+	}
+};
+} // namespace
+
+TEST_CASE("script UPGRADE_NEAREST_WALL (RW 0x7C7E39): around the castle's nearest piece of the type (RW 0x79993D), the first STRUCTURE near to far that "
+		  "the upgrade affects, that lacks it and whose template is the wall type gets it and the reference; a castle without CastleBehavior does nothing")
+{
+	WallFx f;
+	const UpgradeTemplate *u = Player::resolveUpgrade("Upgrade_WallTower", false);
+	REQUIRE(u != nullptr);
+	Object *castle = f.at("WCastle", 0.0f, 0.0f);
+	f.at("WPiece", 100.0f, 0.0f);            // the piece nearest to the castle
+	f.at("WPiece", 900.0f, 0.0f);            // farther from the castle, but next to `far`
+	Object *tower = f.at("WTower", 150.0f, 0.0f);       // nearest to the piece, not the wall type
+	Object *plain = f.at("WPlainWall", 160.0f, 0.0f);   // the wall type's neighbour without the upgrade's module
+	Object *wall1 = f.at("WWall", 300.0f, 0.0f);
+	Object *wall2 = f.at("WWall", 500.0f, 0.0f);
+	Object *far = f.at("WWall", 950.0f, 0.0f);          // within 1000 of the far piece only (850 from the near one, still in range: nearer walls win)
+	Object *outside = f.at("WWall", 100.0f, 1500.0f);   // beyond 1000 of the near piece
+	f.start();
+	castle->setName("Castle1");
+	wall1->setName("Wall1");
+	REQUIRE(f.engine().getUnitNamed("Castle1") == castle);
+	REQUIRE(tower->affectedByUpgrade(u));
+	REQUIRE_FALSE(plain->affectedByUpgrade(u));
+	// the castle named by a unit without CastleBehavior: nothing (RW 0x7C7E6F)
+	f.upgradeWall("Wall1", "WWall", "AI_WALL");
+	CHECK_FALSE(wall2->hasUpgrade(u));
+	f.upgradeWall("Castle1", "WWall", "AI_WALL");
+	CHECK(wall1->hasUpgrade(u));
+	CHECK_FALSE(tower->hasUpgrade(u));
+	CHECK_FALSE(wall2->hasUpgrade(u));
+	CHECK_FALSE(far->hasUpgrade(u));
+	CHECK(f.engine().getUnitNamed("AI_WALL") == wall1); // RW 0x608397
+	// wall1 has it now: the next one near to far
+	f.upgradeWall("Castle1", "WWall", "");
+	CHECK(wall2->hasUpgrade(u));
+	CHECK_FALSE(far->hasUpgrade(u));
+	CHECK(f.engine().getUnitNamed("AI_WALL") == wall1); // an empty reference names nothing
+	// an object list as the wall type (RW 0x759158), here the tower's
+	f.engine().objectListAdd("TowerList", "WTower", true);
+	f.upgradeWall("Castle1", "TowerList", "AI_TOWER");
+	CHECK(tower->hasUpgrade(u));
+	CHECK(f.engine().getUnitNamed("AI_TOWER") == tower);
+	CHECK_FALSE(far->hasUpgrade(u));
+	f.upgradeWall("Castle1", "WWall", "");
+	CHECK(far->hasUpgrade(u));
+	CHECK_FALSE(outside->hasUpgrade(u));
+	// an unknown wall type or piece: nothing
+	f.upgradeWall("Castle1", "NoSuchType", "");
+	ScriptActions::execute(f.engine(), act("UPGRADE_NEAREST_WALL", { sp(14, "Castle1"), sp(33, "Upgrade_WallTower"), sp(15, "WWall"), sp(15, "NoPiece"), sp(54, "") }));
+	CHECK_FALSE(outside->hasUpgrade(u));
+	CHECK(f.engine().stats().unportedActions.count("UPGRADE_NEAREST_WALL") == 0);
 }

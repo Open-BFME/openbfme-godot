@@ -1585,19 +1585,30 @@ anything is pushed (also by `--plan`) and on every pull request. The rules:
 
 Until 2026-10-19 every run of `pr.yml` failed in 0 s as a "workflow file issue": line 88, a plain `run:` value, held `audio decode: MP3`,
 and `: ` inside a plain YAML scalar starts a mapping, so GitHub refused the whole file (the line-based policy above passed it; it now
-loads each workflow as YAML, and the `lint` job runs actionlint). The workflow (`.github/workflows/pr.yml`) now runs on GitHub-hosted
+loads each workflow as YAML, and the `gate` job runs actionlint). The workflow (`.github/workflows/pr.yml`) now runs on GitHub-hosted
 runners only, with `permissions: contents: read`, pinned action shas, no secrets and no game files:
 
 | job | runner | what |
 | --- | --- | --- |
-| `lint` | ubuntu-24.04 | actionlint 1.7.12 and zizmor 1.31.1 (offline), downloads checked by SHA-256 |
-| `gate` | ubuntu-24.04 | the commit gate on the pull request's changes, `pr_audit.py` (built-in privacy rules + the `.github` policy; no private denylist), `pr_pytest.py` |
-| `linux` | ubuntu-24.04 | engine core + `openbfme_tests` build (ccache), the unit tests that need no game files |
-| `windows` | ubuntu-24.04 | `tools/release/build_windows.sh --no-export`: the release's llvm-mingw cross build (tests, peer, GDExtension, PDB scrub, DLL audit); the binaries go to `windows-tests` |
-| `windows-tests` | windows-2025 | those cross-built binaries on real Windows: the unit tests that need no game files, then `tools/test_gdscript.py` with Godot 4.7.2 and the DLL. A junction gives the Linux build's absolute test paths a home |
+| `gate` | ubuntu-24.04 | actionlint 1.7.12 and zizmor 1.31.1 (offline, downloads checked by SHA-256), the commit gate on the pull request's changes, `pr_audit.py` (built-in privacy rules + the `.github` policy), and the gate group of Python tests |
+| `fixtures` | ubuntu-24.04 | verify and upload the reference MP3 streams for `msvc` and `macos` |
+| `linux` | ubuntu-24.04 | engine core + `openbfme_tests` build (ccache), the unit tests that need no game files, and the Linux group of Python tests |
+| `windows` | ubuntu-24.04 | the release's llvm-mingw cross build via `tools/release/build_windows.sh --no-export` (tests, peer, GDExtension, PDB scrub, DLL audit). The binaries and matching MP3 fixtures go to `windows-tests` |
+| `windows-tests` | windows-2025 | verify those fixtures, run the cross-built unit tests on real Windows, then run `tools/test_gdscript.py` with Godot 4.7.2 and the DLL. A junction gives the Linux build's absolute test paths a home |
 | `msvc` | windows-2025 | `build.bat` from a fresh clone (GDExtension, tests and test helpers), then the unit tests that need no game files. The release ships llvm-mingw, so this is the only job that compiles with MSVC. The runner has Visual Studio 2026, not the 2022 `build.bat` names |
 | `macos` | macos-15 | the GDExtension and unit test executable (arm64, macOS 13), then the unit tests that need no game files |
 | `CI` | ubuntu-24.04 | needs all of the above, runs even when one failed, and passes only when every one succeeded |
+
+Both `gate` and `linux` run `tools/release/pr_pytest.py` with four workers. The Linux group (`--group=linux`) runs
+`tools/release/test_community_prs.py` and `tools/save/test_closed_sets.py` after the unit tests. The gate group (`--group=gate`)
+runs the remaining files. Running `python3 tools/release/pr_pytest.py` locally without a group runs the entire list. Each listed
+file must have at least one passing test, and a failure in either group fails `CI`.
+
+The Ubuntu builds generate and verify their own reference MP3 streams against the golden samples and the size and SHA-256
+manifest. They can start independently of `fixtures`. That job checks out just the generator, both reference tables and
+`.gitignore`. It caches the 17 synthetic streams by the contents of the generator and tables. On a miss it installs LAME
+and mpg123, then generates the streams. Every upload requires a successful manifest check. Only pushes save the cache.
+The cross build bundles its own streams with the binaries so `windows-tests` depends only on `windows`.
 
 `.github/workflows/sanitizers.yml` runs the same Linux unit tests built with Clang 18 at `-O1`, one job under the address and undefined
 behaviour sanitizers and one under the thread sanitizer. It is not part of `CI`, so a failure blocks nothing yet. Measured 2026-11-04: a
@@ -1607,6 +1618,13 @@ macOS job leaves out `test_netlag2.cpp`, `test_mpdrop3_farewell.cpp` and `test_o
 
 `msvc`, measured 2026-11-05: a cold build took 37 and 64 minutes, a warm one 3, and the tests 2. It sets `CCACHE_COMPILERCHECK=content`:
 `cl.exe`'s timestamp differs between runners, and with ccache's default check every compile missed.
+The MSVC job sets `OPENBFME_GODOTCPP_UNITY=ON` for a fresh configure. CMake 3.18 or newer batches the generated godot-cpp
+class wrappers in groups of 12. Hand-written library sources, variant implementations, engine, extension and test sources
+still compile separately. The option defaults off for local and release builds.
+
+On 2026-12-13 small pull requests restoring the same 3 GB main cache missed 386 to 429 compilations and ran 100 to 115 cleanups
+per build. The MSVC cache now allows 4 GB and compresses new entries at level 6. The first push can seed `ccache-msvc-v2-` from
+the previous cache. Subsequent pushes refresh it when at least 5% of cacheable calls miss or the counters are unavailable.
 
 GitHub keeps 10 GB of compiler caches for this repository and evicts the least recently used. One push to main saves about 6.6 GB (2026-11-05:
 `windows` 1.9, `msvc` 1.7, `linux` 1.4, the sanitizers 1.5, `macos` 0.2), so a `ci/**` branch that saves a full set can evict main's and
