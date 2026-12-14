@@ -33,6 +33,18 @@
 //   * UNIT_SET_MAX_LEVEL RW 0x7BD450: the experience tracker's + 0x28 (the level cap) = the value.
 //   * UNIT_GIVE_EXPERIENCE_POINTS RW 0x7BD3E4 / TEAM_GIVE_EXPERIENCE_POINTS RW 0x7C291F (every member, RW 0x688DF0):
 //     ExperienceTracker::addExperiencePoints((float)value, 1, 1, 1, 0) (RW 0x79D833).
+//   * UNIT_SET_EXPERIENCE_POINTS (360) RW 0x7CE6ED -> RW 0x7BD41D: the unit's tracker (Object + 0x26C; none: nothing) setExperienceAndLevel((float)value, 1)
+//     (RW 0x79D8EF). TEAM_SET_EXPERIENCE_POINTS (357) RW 0x7CE686 -> RW 0x7C2955: the team (RW 0x759FDA(name, 0)); every member (RW 0x7A0626)
+//     setExperienceAndLevel((float)value, 0) (callback RW 0x688E17), then every member resetBaseToRank (callback RW 0x688E54 -> RW 0x79D764).
+//   * UNIT_GIVE_EXPERIENCE_LEVEL (358) RW 0x7CE6AA -> RW 0x7C506A: the unit; the level by name (TheNameKeyGenerator RW 0x49F474, TheExperienceLevelSystem
+//     RW 0x689BB3; none: nothing); applyLevel(level, feedback 0, setBase 1) (RW 0x79D76D), then the tracker's + 0x20 (the gained level flag) = 0.
+//     TEAM_GIVE_EXPERIENCE_LEVEL (355) RW 0x7CE63D -> RW 0x7C5006: the team, the level as above; every member applyLevel(level, feedback 1, setBase 0)
+//     (callback RW 0x688DD5), then every member resetBaseToRank (RW 0x688E54). The team callbacks read Object + 0x26C unchecked (every retail object
+//     has a tracker, RW 0x69A606); the port skips an object without one.
+//     Both team passes walk RW 0x7A0626's order: the iterator RW 0x66362D starts at Team + 0x38 and RW 0x6632C9 steps through the member's next link
+//     (RW 0x8D3349: Object + 0x348); Object::prependToTeamMemberList (RW 0x68AD89) links each new member at the head, so the newest member comes first
+//     (here: Team::getLastMember, then friend_teamPrev). The order matters: every level a member reaches is queued for the delayed grant (RW 0x8215C2),
+//     and that queue is saved and hashed in order.
 //   * TEAM_UPGRADE (team, upgrade) RW 0x7C2BB6 -> RW 0x7A03E8: every member: no contain -> giveUpgrade (RW 0x69388B); else the contain's vslot 0xB8.
 //   * COUNTER_MATH_COUNTER RW 0x7C33E5 / COUNTER_MATH_VALUE RW 0x7C3465: counter (get or create) = counter op (the other counter found, else 0 / the
 //     value), op 0 +, 1 -, 2 *, 3 / (anything else: unchanged).
@@ -90,6 +102,7 @@
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/Module/BehaviorModule.h"
+#include "GameLogic/ExperienceLevels.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -884,6 +897,92 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		}
 		return true;
 	}
+	if (name == "UNIT_SET_EXPERIENCE_POINTS" || name == "TEAM_SET_EXPERIENCE_POINTS")
+	{
+		const float xp = (float)param(a, 1).intValue; // cvtsi2ss
+		const bool team = name[0] == 'T';
+		std::vector<Object *> objs; // the unit, or the team's members in RW 0x7A0626's order (the newest first, see the header)
+		if (!team)
+		{
+			objs = unitOrTeam(engine, param(a, 0).stringValue, false);
+		}
+		else if (Team *t = ScriptConditions::team(engine, param(a, 0).stringValue))
+		{
+			for (Object *o = t->getLastMember(); o; o = o->friend_teamPrev())
+			{
+				objs.push_back(o);
+			}
+		}
+		for (Object *o : objs)
+		{
+			if (ExperienceTracker *t = o->getExperienceTracker())
+			{
+				t->setExperienceAndLevel(xp, !team); // RW 0x7BD41D: setBase 1; RW 0x688E17: setBase 0
+			}
+		}
+		if (team)
+		{
+			for (Object *o : objs) // the second pass RW 0x688E54, the same order
+			{
+				if (ExperienceTracker *t = o->getExperienceTracker())
+				{
+					t->resetBaseToRank(); // RW 0x79D764
+				}
+			}
+		}
+		return true;
+	}
+	if (name == "UNIT_GIVE_EXPERIENCE_LEVEL" || name == "TEAM_GIVE_EXPERIENCE_LEVEL")
+	{
+		const bool team = name[0] == 'T';
+		std::vector<Object *> objs; // the unit, or the team's members in RW 0x7A0626's order (the newest first, see the header)
+		if (!team)
+		{
+			objs = unitOrTeam(engine, param(a, 0).stringValue, false);
+		}
+		else if (Team *t = ScriptConditions::team(engine, param(a, 0).stringValue))
+		{
+			for (Object *o = t->getLastMember(); o; o = o->friend_teamPrev())
+			{
+				objs.push_back(o);
+			}
+		}
+		if (objs.empty() && !team)
+		{
+			return true; // RW 0x7C507E: the unit first, then the level
+		}
+		const ExperienceLevelTemplate *level = TheExperienceLevelSystem ? TheExperienceLevelSystem->findLevel(param(a, 1).stringValue) : nullptr; // RW 0x689BB3
+		if (!level)
+		{
+			return true;
+		}
+		for (Object *o : objs)
+		{
+			if (ExperienceTracker *t = o->getExperienceTracker())
+			{
+				if (team)
+				{
+					t->applyLevel(*level, true, false); // RW 0x688DD5
+				}
+				else
+				{
+					t->applyLevel(*level, false, true); // RW 0x7C50AC
+					t->clearGainedLevel();              // RW 0x7C50B3: + 0x20 = 0
+				}
+			}
+		}
+		if (team)
+		{
+			for (Object *o : objs) // the second pass RW 0x688E54, the same order
+			{
+				if (ExperienceTracker *t = o->getExperienceTracker())
+				{
+					t->resetBaseToRank(); // RW 0x79D764
+				}
+			}
+		}
+		return true;
+	}
 	if (name == "TEAM_UPGRADE")
 	{
 		Team *t = ScriptConditions::team(engine, param(a, 0).stringValue);
@@ -1465,6 +1564,24 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 				if (AIUpdateInterface *ai = o->getAIUpdateInterface())
 				{
 					ai->aiAttackTeam(*victims, 0x7FFFFFFF, CMD_FROM_SCRIPT);
+				}
+			}
+		}
+		return true;
+	}
+	if (name == "TEAM_GUARD_OBJECT")
+	{
+		// RW 0x7C023F: the unit (RW 0x75A3D8) and the team (RW 0x759FDA; either missing: nothing), the team's AI group (RW 0x70042A / 0x7A3D3D), then RW
+		// 0x772736: every member with an AI (+ 0x260) -> aiGuardObject(the unit, mode 0, CMD_FROM_SCRIPT) (RW 0x771805: AI command 0x1F, AIGuardCommands.cpp)
+		Team *t = ScriptConditions::team(engine, param(a, 0).stringValue);
+		Object *target = engine.getUnitNamed(param(a, 1).stringValue);
+		if (t && target)
+		{
+			for (Object *o : aiGroupOf(*t))
+			{
+				if (AIUpdateInterface *ai = o->getAIUpdateInterface())
+				{
+					ai->aiGuardObject(*target, GUARDMODE_NORMAL, CMD_FROM_SCRIPT);
 				}
 			}
 		}
