@@ -58,6 +58,12 @@ void ExperienceWorld::queueLevelGrant(const ExperienceLevelTemplate &level, Obje
 	m_pending.push_back(p);
 }
 
+std::string ExperienceWorld::pendingLevelName(size_t index) const
+{
+	const ExperienceLevelTemplate *level = m_pending.at(index).level;
+	return level ? level->m_name : std::string();
+}
+
 void ExperienceWorld::update()
 {
 	// RW 0x821567: the list is walked by index so a grant that queues another (a level reached by an upgrade) is applied in this pass, like the walk of the
