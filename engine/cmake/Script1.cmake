@@ -39,4 +39,5 @@ set(OPENBFME_SCRIPT1_TESTS
     tests/test_script4.cpp
     tests/test_map_switch_border.cpp
     tests/test_teamevents1.cpp
+    tests/test_script_rank_distance.cpp
 )
