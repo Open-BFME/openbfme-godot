@@ -454,6 +454,9 @@ class Audit:
         self.files = 0
         self.forbidden_prefixes = forbidden_prefixes
 
+    def stream_type(self, name: str, data: bytes, depth: int) -> str | None:
+        return stream_kind(data)
+
     def blob(self, name: str, data: bytes, depth: int = 0) -> None:
         """Containers are recognised by their bytes, never by their names (review r1: a renamed .zip or .tar.gz passed with BIG/DDS
         inside): Godot packs (also appended to an executable), ZIP (also appended), gzip / bzip2 / xz streams and tar archives are opened
@@ -492,7 +495,7 @@ class Audit:
         if data[:4] == PCK_MAGIC or low.endswith(".pck"):
             self.pack(name, data, 0, depth)
             return
-        kind = stream_kind(data)
+        kind = self.stream_type(name, data, depth)
         if kind:
             try:
                 members = decompress_members(kind, data)

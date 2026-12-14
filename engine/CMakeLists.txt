@@ -1280,5 +1280,19 @@ if(NOT WIN32)
     openbfme_sim_register_target(md5_kernel_bench)
 endif()
 
+# Shared simulation headers reach hundreds of test files. Save optimizer work
+# on MSVC CI cache misses while keeping the engine and relay in Release mode.
+if(MSVC AND TARGET openbfme_tests AND "$ENV{OPENBFME_FAST_MSVC_TESTS}" STREQUAL "ON")
+    get_target_property(_test_sources openbfme_tests SOURCES)
+    foreach(_source IN LISTS _test_sources)
+        get_filename_component(_absolute "${_source}" ABSOLUTE)
+        file(RELATIVE_PATH _relative "${CMAKE_CURRENT_SOURCE_DIR}" "${_absolute}")
+        if(_relative MATCHES "^tests/test_.*[.]cpp$")
+            set_property(SOURCE "${_source}" APPEND PROPERTY COMPILE_OPTIONS
+                "$<$<CONFIG:Release>:/Od>" "$<$<CONFIG:Release>:/Ob0>")
+        endif()
+    endforeach()
+endif()
+
 # the contract holds for every target that carries simulation code or links it: nothing added to a target after its registration may override it
 openbfme_sim_check_targets()
