@@ -84,6 +84,25 @@ jobs:
       - name: Python tests that need no game files
         run: python3 tools/release/pr_pytest.py --group=gate -n 4 --durations=15
 
+  release:
+    name: Release automation tests (half ${{ matrix.half }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [0, 1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - *python_setup
+      - *python_deps
+      - *test_identity
+      - name: Run half the release integration suite
+        run: python3 tools/release/pr_pytest.py --group=release --release-half=${{ matrix.half }} -n 4 --durations=15
+
   fixtures:
     name: Reference MP3 fixtures
     # Only MSVC and macOS need this artifact. Both Ubuntu builds make and
@@ -308,6 +327,7 @@ jobs:
       CCACHE_COMPILERCHECK: content
       # Batch generated class bindings only. Engine and test files still compile separately.
       OPENBFME_GODOTCPP_UNITY: "ON"
+      OPENBFME_FAST_MSVC_TESTS: "ON"
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
       OPENBFME_AUDIO_FIXTURES: ${{ github.workspace }}\workspace\audio_fixtures
@@ -442,7 +462,7 @@ jobs:
     name: CI
     # the one required check: it runs even when a job it needs failed or was cancelled, and passes only when every one succeeded
     if: always()
-    needs: [gate, fixtures, linux, windows, windows-tests, msvc, macos]
+    needs: [gate, release, fixtures, linux, windows, windows-tests, msvc, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -453,7 +473,7 @@ jobs:
           python3 - <<'EOF'
           import json, os, sys
           needs = json.loads(os.environ["RESULTS"])
-          want = {"gate", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos"}
+          want = {"gate", "release", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos"}
           bad = sorted(f"{k}: {v['result']}" for k, v in needs.items() if v["result"] != "success")
           if set(needs) != want:
               bad.append(f"the jobs are {sorted(needs)}, not {sorted(want)}")
