@@ -69,6 +69,7 @@ class ExperienceTracker;
 class GameLogic;
 class ObjectClientHooks;
 class ObjectWeapons;
+class FiringTrackerHelper;
 struct DamageInfo;
 class Team;
 class TeamPrototype;
@@ -281,7 +282,7 @@ public:
 	// the template's KindOf by the binary's own name table (-1 when the name is not in it); for callers that do not hold a bit number
 	bool isKindOfName(const char *name) const;
 	DisabledMaskType getDisabledMask() const { return m_disabled; }
-	// RW 0x6907F1 setDisabledUntil (lane DECOMP-1; BFME2 decomp attempt 0x00290114.cpp, tier B edited, read in RotWK): nothing when untilFrame <= now; a new
+	// RW 0x6907F1 setDisabledUntil (lane DECOMP-1; BFME2 decomp ObjectScriptStatus.cpp, tier B edited, read in RotWK): nothing when untilFrame <= now; a new
 	// expiry: a type other than HELD that was not set pauses every special power countdown (RW 0x68B961(1): module slot 0x20 -> slot 0x24), the expiry and the bit
 	// are stored, USER_PARALYZED / USER_FROZEN set model condition PARALYZED (529, + 0x14C bit 17) when clear (and notify, RW 0x68B53C); the contain's rider
 	// (slot 0x120) gets the same. The audio of EMP / UNMANNED / UNDERPOWERED and the drawable's tint are the client's; the radar / energy edge RW 0x68BF75 has no
@@ -434,6 +435,8 @@ public:
 	// ---- modules ----------------------------------------------------------------------------------------------------------
 	const std::vector<std::unique_ptr<BehaviorModule>> &modules() const { return m_modules; }
 	size_t helperCount() const { return m_helperCount; }
+	// RW Object + 0x248: the FiringTrackerHelper (null when the template cannot have a weapon); lane FIRINGTRACKER-1
+	FiringTrackerHelper *firingTrackerHelper() const { return m_firingTrackerHelper; }
 	BodyModuleInterface *getBodyModule() const { return m_body; }
 	ContainModuleInterface *getContain() const { return m_contain; }
 	AIUpdateInterface *getAIUpdateInterface() const { return m_ai; }
@@ -458,6 +461,8 @@ public:
 	// RW 0x68C327: the ProductionUpdate's queue interface, or null
 	ProductionUpdateInterface *getProductionUpdate() const;
 	BehaviorModule *findModuleByTag(NameKeyType tagKey) const;
+	// RW 0x691526: the first special power module interface whose template matches powerType (or null)
+	const class SpecialPowerModuleInterface *findSpecialPowerModuleInterface(int powerType) const;
 	// lane HORDE-2 (RW 0x68C0C5, the formation swap): `replacement` takes the place of `old` in the module list and becomes the cached contain when it is one; the old module
 	// is returned (the caller destroys it after the scheduler let go of it)
 	std::unique_ptr<BehaviorModule> friend_replaceModule(BehaviorModule *old, std::unique_ptr<BehaviorModule> replacement);
@@ -545,6 +550,9 @@ public:
 	// TARGET RW 0x68DA67 (BFME2 decomp ObjectRva0028D412.cpp, tier B same-shape): the same with Thing::setTransformMatrix (RW 0x70BA76), the horde's slot
 	// 0x1B4 (RW 0x86D8FE) and no AI part.
 	void teleportTransform(const Coord3D *pos, const float basis[9]);
+	// TARGET RW 0x0068D58C Object::topple(dir, speed, options) (DONOR BFME2 0x0068CEBC): finds ToppleUpdate (RW 0x68BDA5), tests isAbleToBeToppled
+	// (RW 0x008AB7FB) and applies the toppling force (RW 0x008ABAAD).
+	void topple(const Coord3D *toppleDirection, float toppleSpeed, unsigned options = 0);
 	// The drawable's RW 0x674B1F(1) (BFME2 decomp DrawableInterpolationRebuild.cpp, tier A), the forced gather: the recorded transform, the current
 	// transform, P0, P1, the drawn transform and the drawn position all become the object's current ones, P2 the position and P3 the pending position
 	// (none after a recordTransform), and the drawable's frame stamp (+ 0x244) is -1. The port's client draws from the snapshot of the completed frame
@@ -648,6 +656,7 @@ private:
 	bool m_moduleLookupsCached = false; ///< m_moduleCachesBuilt until ~Object starts deleting the modules
 	void rebuildCollideModules();
 	size_t m_helperCount = 0;
+	FiringTrackerHelper *m_firingTrackerHelper = nullptr; ///< RW + 0x248, owned by m_modules
 	BodyModuleInterface *m_body = nullptr;
 	ContainModuleInterface *m_contain = nullptr;
 	AIUpdateInterface *m_ai = nullptr;

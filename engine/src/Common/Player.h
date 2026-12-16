@@ -40,6 +40,7 @@ class Team;
 class Object;
 class ThingTemplate;
 class GameLogic;
+class SpecialPowerTemplate;
 class PlayerEconomyHost;
 class TunnelTracker;
 struct ObjectFilter;
@@ -143,6 +144,7 @@ public:
 	{
 		m_type = type;
 		m_skirmish = skirmish;
+		resetAITeamSeconds(); // RW 0x6AA450 deletes the player's AIPlayer (+ 0x2FC) and makes a new one (RW 0x8F7F2B) for a computer player
 	}
 	void setMultiplayerStartIndex(int i) { m_mpStartIndex = i; }
 
@@ -163,6 +165,23 @@ public:
 	// state reads it (AIHunt.cpp)
 	bool unitsShouldHunt() const { return m_unitsShouldHunt; }
 	void setUnitsShouldHuntFlag(bool v) { m_unitsShouldHunt = v; }
+	// SET_BASE_CONSTRUCTION_SPEED (action 44): RW 0x6AA6F3 (Player::setTeamDelaySeconds): a player with an AIPlayer (+ 0x2FC) stores the seconds as they
+	// come in AIPlayer + 0x20 (ZH m_teamSeconds); a player without one ignores them. INFERENCE: the AIPlayer exists for a computer player (as for
+	// aiBuildUpgrade: RW 0x6AA450, type 1, or a skirmish slot with the global flag [0xDE4938] + 0x96C, read as clear). Its only reader is the classic
+	// AIPlayer's team selection RW 0x8F805D (RW 0x8F8219: the team timer + 0x18 = seconds * LOGICFRAMES_PER_SECOND, divided by AIData TeamsPoorRate / TeamsWealthyRate
+	// when the money is below Poor / above Wealthy), which is not ported (S-7652): the value is kept, saved and hashed, nothing reads it yet.
+	// The AIPlayer's own start value, (int) AIData TeamSeconds (RW 0x8F7FF4 .. 0x8F8001), is not modelled (no reader): `aiTeamSecondsFromScript` answers
+	// only a value a script stored
+	void setAITeamSeconds(int seconds)
+	{
+		if (m_type != PLAYER_COMPUTER)
+		{
+			return; // RW 0x6AA6FB: no AIPlayer
+		}
+		m_aiTeamSecondsSet = true;
+		m_aiTeamSeconds = seconds; // RW 0x6AA701: the int as it is (negative and 0 too)
+	}
+	std::optional<int> aiTeamSecondsFromScript() const { return m_aiTeamSecondsSet ? std::optional<int>(m_aiTeamSeconds) : std::nullopt; }
 	bool canBuildBase() const { return m_canBuildBase; }
 	void setTemplateBuildable(unsigned short templateId, bool buildable)
 	{
@@ -332,11 +351,27 @@ public:
 	ResourceGatheringManager &resourceGatheringManager() { return m_resourceGathering; }
 	const ResourceGatheringManager &resourceGatheringManager() const { return m_resourceGathering; }
 
+	// LOCAL-94: RW 0x6AA671 (Player::repairStructure -> AIPlayer::repairStructure RW 0x8F78EB, DONOR BFME2 0x004F2F66),
+	// RW 0x8F9705 -> RW 0x8F8F68 (AIPlayer::updateBridgeRepair, DONOR BFME2 0x004F418A; findDozer RW 0x8F55FD), and
+	// RW 0x6AA5CA (Player::computeSuperweaponTarget -> AISkirmishPlayer::computeSuperweaponTarget RW 0x8F481C /
+	// AIPlayer::computeSuperweaponTarget RW 0x8F66BD, DONOR BFME2 0x004F1D38).
+	void repairStructure(GameLogic &logic, ObjectID structureID);
+	void updateAIPlayerRepair(GameLogic &logic);
+	void computeSuperweaponTarget(GameLogic &logic, const SpecialPowerTemplate *power, Coord3D &retPos, int enemyPlayerIndex, float weaponRadius) const;
+
 	void setEconomyHost(PlayerEconomyHost *host) { m_host = host; }
 	PlayerEconomyHost *economyHost() const { return m_host; }
 
 private:
 	PlayerEconomyHost &host() const;
+	void resetAIPlayerRepair();
+	bool isAIPlayerRepairUntouched() const;
+	void resetAITeamSeconds()
+	{
+		m_aiTeamSecondsSet = false;
+		m_aiTeamSeconds = 0;
+	}
+	Object *findDozerForRepair(GameLogic &logic, const Coord3D &pos) const; // RW 0x8F55FD
 
 	int m_index;
 	std::string m_name;
@@ -388,4 +423,14 @@ private:
 	int m_orderMode = 0; // lane INPUT-1 r2
 	std::shared_ptr<TunnelTracker> m_tunnelTracker; ///< lane GARRISON-2 (RW + 0x308)
 	ResourceGatheringManager m_resourceGathering; ///< lane LUMBER1 (RW + 0x304)
+	static constexpr int kMaxStructuresToRepair = 2;              ///< LOCAL-94: RW AIPlayer::MAX_STRUCTURES_TO_REPAIR = 2
+	std::array<ObjectID, kMaxStructuresToRepair> m_structuresToRepair{ INVALID_ID, INVALID_ID }; ///< LOCAL-94: RW AIPlayer + 0x4C
+	ObjectID m_repairDozer = INVALID_ID;                          ///< LOCAL-94: RW AIPlayer + 0x54
+	Coord3D m_repairDozerOrigin{ 0.0f, 0.0f, 0.0f };              ///< LOCAL-94: RW AIPlayer + 0x58
+	int m_structuresInQueue = 0;                                  ///< LOCAL-94: RW AIPlayer + 0x64
+	bool m_dozerQueuedForRepair = false;                          ///< LOCAL-94: RW AIPlayer + 0x68
+	bool m_dozerIsRepairing = false;                              ///< LOCAL-94: RW AIPlayer + 0x69
+	int m_bridgeTimer = 0;                                        ///< LOCAL-94: RW AIPlayer + 0x6C
+	bool m_aiTeamSecondsSet = false; ///< SET_BASE_CONSTRUCTION_SPEED stored m_aiTeamSeconds (RW 0x6AA6F3); cleared with the AIPlayer (init, setPlayerType)
+	int m_aiTeamSeconds = 0;         ///< RW AIPlayer + 0x20 (ZH m_teamSeconds), meaningful only when m_aiTeamSecondsSet
 };

@@ -25,9 +25,18 @@
 //   * the path check (RW 0x778176): the point `d` along the path, lowered by half the clearance, is above the terrain and clear of the separation;
 //   * computeAerialPath (RW 0x778413, "computeAerialPath"): the control points (a point behind the flyer, the flyer, the goal, a terminal point beyond the
 //     goal, see the .cpp), then up to five corrective points where the sampled path hits something.
+//   * the no-fly zones of TheAerialPathfinder (RW 0xDE7958: the list at + 0x10 of {PolygonTrigger*, Real} pairs; RW 0x777F76 appends a pair, RW 0x777E54
+//     answers the highest zone height that contains the truncated sample point). The map INI block AerialPathfindNoFlyZone fills it, one pair per block over
+//     the block table row RW 0xD9E60C (name RW 0xBF8D54) whose parser is RW 0x60095C: the token "TriggerArea" (RW 0xBF8D48, RW 0x60096B) looked up in the
+//     map's polygon trigger list (TheTerrainLogic RW 0xDE4690, vslot 0x9C = RW 0x6825F6 over the list RW 0xDA21FC), then "Height" (RW 0xBF3598,
+//     RW 0x60099E) read whether or not the trigger exists, then RW 0x777F76 when it does. The parser reads exactly those two tokens off the line the
+//     top-level dispatcher (RW 0x42BDAD, which has no End row) hands it: nothing between RW 0x60095C and its ret at RW 0x6009DC reads a line, so a
+//     map.ini writes `AerialPathfindNoFlyZone TriggerArea = X Height = Y` on one line and no End follows (a field on the next line is refused by the
+//     token reader RW 0x42DD73 / RW 0x42DEED). The list is map state, not simulation state: no xfer reads it (the insert RW 0x777F76, the zone test
+//     RW 0x777E54 and the insert node RW 0x777F5C are the list's only users) and TheAerialPathfinder is a SubsystemInterface, so a load rebuilds it from
+//     the map's map.ini (DONOR BFME2: the constructor 0x0022C987 makes the list at + 0x10, the reset slot 9 at 0x0022C9D2 clears it).
 //
-// NOT PORTED / INFERENCE (stop S-4041, AerialPathfinder::stopLines): the no-fly zones (the map INI block AerialPathfindNoFlyZone is a recording stub: the list is
-// empty, RW 0x777E54 then answers 0; no retail map defines one); the would-collide
+// NOT PORTED / INFERENCE (stop S-4041, AerialPathfinder::stopLines): the would-collide
 // filter of the separation tests the 2D footprints (BuildPlacement::footprintsCollide) because the shape overlap test RW 0xAD2CE0 is not ported (S-1020);
 // the x87 parts (the probe's products, the terminal radius) run through the NumericState PC24 operations (S-081).
 //
@@ -35,6 +44,7 @@
 
 #pragma once
 
+#include "GameLogic/AI/AerialNoFlyZone.h"
 #include "Common/INIDataTypes.h"
 #include "GameLogic/ObjectTypes.h"
 
@@ -42,8 +52,10 @@
 #include <vector>
 
 class GameLogic;
+class INI;
 class Object;
 class StateHasher;
+struct TriggerArea;
 
 class AerialSpline
 {
@@ -122,6 +134,16 @@ struct Flyer
 	ObjectID partner = INVALID_ID; // AI vslot 0x184 -> + 0x584: the current victim, ignored by the separation
 	unsigned surfaces = 0; // AI + 0x1CC (LocomotorSurfaceType bits), for the goal snap
 };
+
+// NoFlyZone (AerialNoFlyZone.h): one {trigger, height} pair of TheAerialPathfinder's list. The list is the game's (GameLogicSettings::noFlyZones):
+// the RetailObjectWorld parses a map.ini's blocks into its own list (RetailObjectWorld::takeNoFlyZones) and LiveGame hands it to the game of that map.
+
+// the block parser's append (RW 0x777F76): nothing for a null trigger
+void addNoFlyZone(std::vector<NoFlyZone> &zones, const TriggerArea *trigger, float height);
+// RW 0x777E54: 0 for an empty list, else the highest zone containing the truncated sample, -9999 when none does
+float noFlyZoneHeight(const std::vector<NoFlyZone> &zones, float x, float y);
+// RW 0x60095C: reads TriggerArea and Height off the current line and appends the pair to `zones` when the map has that trigger
+void parseNoFlyZoneBlock(INI *ini, const std::vector<TriggerArea> *triggers, std::vector<NoFlyZone> &zones);
 
 // RW 0x777DAE
 bool query(AerialSpline &spline, float distance, Coord3D &out);

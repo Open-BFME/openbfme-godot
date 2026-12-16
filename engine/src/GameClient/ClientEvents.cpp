@@ -46,12 +46,30 @@ ClientEvent &ClientEventRecorder::push(ClientEvent::Kind kind, const Object &obj
 	return e;
 }
 
+static void addObjectConditions(ModelConditionFlags &conditions, const Object &obj)
+{
+	const Object::ModelConditionBits &carried = obj.getModelConditionBits();
+	std::uint32_t *flags = conditions.words();
+	for (int w = 0; w < ModelConditionFlags::NUM_WORDS && w < (int)carried.size(); ++w)
+	{
+		flags[w] |= carried[w];
+	}
+}
+
 void ClientEventRecorder::objectCreated(Object &obj)
 {
 	if (obj.isKindOfName("CAPTUREFLAG")) m_animationConditions[obj.getID()] = obj.getModelConditionBits();
 	ClientEvent &e = push(ClientEvent::CREATED, obj);
 	e.tmpl = obj.getTemplate();
-	// ZH Object::friend_bindToDrawable: new drawables follow the map's time of day and weather (was DrawableManager::objectCreated)
+	// RW 0x690F02 Object::friend_bindToDrawable: the new drawable takes the object's WHOLE model condition set at bind time — one
+	// buffer of bits to set and one of bits to clear (RW 0x690F22 / 0x690F2E: two 0x4C-byte sets), filled from the object's own bits
+	// (RW 0x690F40 .. 0x690F89: for each of the 0x68 slots the table RW 0xC16958 maps to a drawable bit, -1 for none) — and then handed
+	// to RW 0x68D607 -> RW 0x679512 (RW 0x690FD5 .. 0x690FE2). Without it a condition the object already carried before its drawable
+	// existed (set in the constructor / onCreate, RW 0x6D168B's steps 2 and 3, before sendObjectCreated RW 0x628882 in step 4) never
+	// reaches the draw modules at all: the drawable shows the default state until the next change of that bit.
+	addObjectConditions(e.flags, obj);
+	// the same call's time-of-day and weather part (RW 0x690F8B .. 0x690FD0): NIGHT when GlobalData + 0x13E (forceModelsToFollowTimeOfDay)
+	// holds and + 0x134 == 4; SNOW when + 0x13F and + 0x138 == 1
 	const GameLogicSettings &settings = m_logic.settings();
 	if (settings.forceModelsToFollowTimeOfDay && settings.night)
 	{
@@ -148,6 +166,14 @@ void ClientEventRecorder::evaDamaged(Object &obj, const EvaDamageNotice &notice)
 	ClientEvent &e = push(ClientEvent::EVA_DAMAGED, obj);
 	e.position = *obj.getPosition();
 	e.eva = notice;
+}
+
+// lane POSTERNPLOT-1 (RW 0x85834C .. 0x858389): retail tests the local player at the call; the event keeps the owner of that moment for the client's test
+void ClientEventRecorder::deselectLocal(Object &obj)
+{
+	ClientEvent &e = push(ClientEvent::DESELECT_LOCAL, obj);
+	const Player *owner = obj.getControllingPlayer();
+	e.ownerIndex = owner ? owner->getPlayerIndex() : -1;
 }
 
 void ClientEventRecorder::flashHeroButton(const std::string &templateName, int frames)
@@ -248,12 +274,53 @@ void ClientEventRecorder::pushFlush(Object &obj)
 {
 	static const int captureFlagKind = ObjectTemplateInfoBuilder::kindOfIndex("CAPTUREFLAG");
 	const bool captureFlag = captureFlagKind >= 0 && obj.isKindOf((unsigned)captureFlagKind);
+	bool deferCapturePresentation = false;
+	bool recaptureTransition = false;
+	std::vector<ClientEvent::DeferredSubObject> deferredSubObjects;
 	if (captureFlag)
 	{
 		auto &before = m_animationConditions[obj.getID()];
+		auto bitOn = [](const std::array<std::uint32_t, 19> &bits, int bit) {
+			return (bits[(size_t)(bit >> 5)] & (1u << (bit & 31))) != 0;
+		};
+		// RW 0x4BF1DE -> 0x4BF214: when a captured flag starts a re-capture (CAPTURED -> START_CAPTURE, TRANS_FlagDown)
+		// or cancels (CANCEL_CAPTURE, TRANS_FlagDownCancel), OnStateEnter fires after the lowering transition ends.
+		constexpr int kMcStartCapture = 0x6E;
+		constexpr int kMcCancelCapture = 0x6F;
+		constexpr int kMcCaptured = 0x77;
+		const bool hadCaptured = bitOn(before, kMcCaptured);
+		const bool startingCapture = obj.testModelCondition(kMcStartCapture) && !bitOn(before, kMcStartCapture);
+		const bool cancellingCapture = obj.testModelCondition(kMcCancelCapture) && !bitOn(before, kMcCancelCapture);
+		recaptureTransition = hadCaptured && startingCapture;
+		deferCapturePresentation = hadCaptured && (startingCapture || cancellingCapture);
+		const size_t subObjStart = m_events.size();
+		const std::uint64_t seqStart = m_seq;
 		// Dispatch before pushing the flush: Lua can append subobject events.
 		if (before != obj.getModelConditionBits()) m_logic.animationConditionEvents(obj, before);
 		before = obj.getModelConditionBits();
+		if (deferCapturePresentation && m_events.size() > subObjStart)
+		{
+			std::vector<ClientEvent> kept;
+			kept.reserve(m_events.size() - subObjStart);
+			for (size_t i = subObjStart; i < m_events.size(); ++i)
+			{
+				if (m_events[i].kind == ClientEvent::SHOW_SUB_OBJECT && m_events[i].object == obj.getID())
+				{
+					deferredSubObjects.push_back({ m_events[i].name, m_events[i].visible, m_events[i].permanent });
+				}
+				else
+				{
+					kept.push_back(std::move(m_events[i]));
+				}
+			}
+			m_events.resize(subObjStart);
+			m_seq = seqStart;
+			for (auto &ev : kept)
+			{
+				ev.seq = m_seq++;
+				m_events.push_back(std::move(ev));
+			}
+		}
 	}
 	ClientEvent &e = push(ClientEvent::MODEL_FLUSH, obj);
 	if (captureFlag)
@@ -262,8 +329,23 @@ void ClientEventRecorder::pushFlush(Object &obj)
 		// capturer before ownership transfers. Cancel returns to the current owner.
 		const Object *capturer = m_logic.findObjectByID(obj.getCapturerID());
 		const Player *player = capturer ? capturer->getControllingPlayer() : obj.getControllingPlayer();
-		e.hasHouseColor = true;
-		e.houseColor = player ? player->getPlayerColor() : 0;
+		if (deferCapturePresentation)
+		{
+			e.deferredSubObjects = std::move(deferredSubObjects);
+			e.hasDeferredHouseColor = true;
+			e.deferredHouseColor = player ? player->getPlayerColor() : 0;
+			if (recaptureTransition)
+			{
+				const Player *owner = obj.getControllingPlayer();
+				e.hasHouseColor = true;
+				e.houseColor = owner ? owner->getPlayerColor() : 0;
+			}
+		}
+		else
+		{
+			e.hasHouseColor = true;
+			e.houseColor = player ? player->getPlayerColor() : 0;
+		}
 	}
 	e.scriptTarget = DrawableScriptTarget::capture(m_logic, obj); // lane FX-3: what the state scripts this flush starts ask about (RW 0x73667D / 0x734A75)
 	if (const ObjectWeapons *w = obj.getWeapons())
@@ -312,6 +394,8 @@ void ClientEventRecorder::placement(Object &obj, const MapObjectDrawable &placem
 	{
 		e.setFlags = true;
 		e.flags = placement.flags;
+		// PLACEMENT replaces the drawable set after CREATED. Carry the object's bits here too.
+		addObjectConditions(e.flags, obj);
 	}
 	if (obj.getContainedBy() == nullptr)
 	{
