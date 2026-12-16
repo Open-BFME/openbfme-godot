@@ -7,6 +7,9 @@
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/ScriptEngine/ScriptActions.h"
+#include "GameLogic/ScriptEngine/ScriptEngine.h"
+#include "ScriptTestUtil.h"
 
 #include <cmath>
 #include <set>
@@ -540,3 +543,101 @@ TEST_CASE("archer1 (HORDEPOS-1): a HordeAttackNugget fired at a position with no
 	CHECK(shots == 6); // pinned: six archers, 20 frames of BowBombard (DelayBetweenShots 800 ms)
 }
 
+namespace
+{
+// a structure with a weapon and no AI (NAMED_STOP's AI test, RW 0x7C9C6D)
+const char kStopTower[] =
+	"Object StopTower\n"
+	"  KindOf = STRUCTURE IMMOBILE\n"
+	"  Geometry = BOX\n"
+	"  GeometryMajorRadius = 10\n"
+	"  GeometryMinorRadius = 10\n"
+	"  GeometryHeight = 30\n"
+	"  ArmorSet\n"
+	"    Conditions = None\n"
+	"    Armor = PlainArmor\n"
+	"  End\n"
+	"  WeaponSet\n"
+	"    Conditions = None\n"
+	"    Weapon = PRIMARY SwordWeapon\n"
+	"  End\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 100\n"
+	"  End\n"
+	"End\n";
+
+void runStop(GameLogic &logic, const char *action, const std::string &unit)
+{
+	ScriptActions::execute(logic.scriptEngine(), scripttest::act(action, { scripttest::sp(14, unit) }));
+}
+} // namespace
+
+TEST_CASE("NAMED_STOP (RW 0x7C9C6D): the named unit idles from the script (RW 0x5E821A(1)) and its temporary weapon lock goes (RW 0x68DF11(1)); a "
+		  "permanent lock stays; an object without an AI keeps its lock; an unknown name does nothing")
+{
+	const std::string ini = std::string(kDualArchers) + kStopTower;
+	CombatWorld w(ini.c_str());
+	w.combat().setAutoAcquireEnabled(false);
+	Object *s = w.unit("Swordsman", 'A', 300, 300);
+	s->setName("Hwaldar");
+	Object *p = w.unit("Swordsman", 'A', 300, 400);
+	p->setName("Arvaleg");
+	Object *tower = w.unit("StopTower", 'A', 500, 500);
+	tower->setName("Tower");
+
+	REQUIRE(ObjectWeapons::setObjectWeaponLock(*s, PRIMARY_WEAPON, LOCKED_TEMPORARILY));
+	REQUIRE(ObjectWeapons::setObjectWeaponLock(*p, PRIMARY_WEAPON, LOCKED_PERMANENTLY));
+	REQUIRE(ObjectWeapons::setObjectWeaponLock(*tower, PRIMARY_WEAPON, LOCKED_TEMPORARILY));
+	s->getAIUpdateInterface()->aiMoveToPosition(Coord3D{ 900.0f, 300.0f, 0.0f }, CMD_FROM_PLAYER);
+	p->getAIUpdateInterface()->aiMoveToPosition(Coord3D{ 900.0f, 400.0f, 0.0f }, CMD_FROM_PLAYER);
+	w.frames(5);
+	REQUIRE(s->getAIUpdateInterface()->currentStateId() != AI_IDLE);
+	REQUIRE(p->getAIUpdateInterface()->currentStateId() != AI_IDLE);
+
+	runStop(*w.logic, "NAMED_STOP", "Hwaldar");
+	CHECK(s->getAIUpdateInterface()->currentStateId() == AI_IDLE);
+	CHECK(s->getAIUpdateInterface()->lastCommandSource() == CMD_FROM_SCRIPT);
+	CHECK_FALSE(s->getWeapons()->isCurWeaponLocked());
+
+	runStop(*w.logic, "NAMED_STOP", "Arvaleg");
+	CHECK(p->getAIUpdateInterface()->currentStateId() == AI_IDLE);
+	CHECK(p->getWeapons()->isCurWeaponLocked()); // RW 0x6C98E6 with type 1 leaves LOCKED_PERMANENTLY
+
+	runStop(*w.logic, "NAMED_STOP", "Tower"); // no AI (Object + 0x260): the handler returns before RW 0x68DF11
+	CHECK(tower->getWeapons()->isCurWeaponLocked());
+	runStop(*w.logic, "NAMED_STOP", "NoSuchUnit");
+	runStop(*w.logic, "NAMED_STOP", "");
+
+	// NAMED_STOP_FLUSH (RW 0x7C9CA2) releases the temporary lock too
+	REQUIRE(ObjectWeapons::setObjectWeaponLock(*s, PRIMARY_WEAPON, LOCKED_TEMPORARILY));
+	runStop(*w.logic, "NAMED_STOP_FLUSH", "Hwaldar");
+	CHECK_FALSE(s->getWeapons()->isCurWeaponLocked());
+	CHECK(w.logic->scriptEngine().stats().unportedActions.empty());
+}
+
+TEST_CASE("NAMED_STOP on a horde releases its members' temporary locks through the contain (RW 0x68DF11 -> contain slot 0x16C RW 0x86570B -> "
+		  "RW 0x8656C5) and idles the horde")
+{
+	CombatWorld w(kDualArchers);
+	w.combat().setAutoAcquireEnabled(false);
+	Object *archers = w.unit("DualArcherHorde", 'A', 300, 300);
+	archers->setName("Intro Rebel Axemen");
+	w.frames(12);
+	const std::vector<Object *> members = w.membersOf(archers);
+	REQUIRE(members.size() == 6);
+	ObjectWeapons::setObjectWeaponLock(*archers, 1, LOCKED_TEMPORARILY); // RW 0x69121A: the members' SECONDARY (the horde has none)
+	for (Object *m : members)
+	{
+		REQUIRE(m->getWeapons()->isCurWeaponLocked());
+	}
+	archers->getAIUpdateInterface()->aiMoveToPosition(Coord3D{ 900.0f, 300.0f, 0.0f }, CMD_FROM_PLAYER);
+	w.frames(3);
+
+	runStop(*w.logic, "NAMED_STOP", "Intro Rebel Axemen");
+	for (Object *m : members)
+	{
+		CHECK_FALSE(m->getWeapons()->isCurWeaponLocked());
+	}
+	CHECK(archers->getAIUpdateInterface()->currentStateId() == AI_IDLE);
+	CHECK(archers->getAIUpdateInterface()->lastCommandSource() == CMD_FROM_SCRIPT);
+}

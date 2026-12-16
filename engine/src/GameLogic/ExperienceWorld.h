@@ -65,6 +65,10 @@ public:
 	void update();                                                                           ///< RW 0x821567
 	void setSuspended(bool on) { m_suspended = on; }
 	size_t pendingGrants() const { return m_pending.size(); }
+	// the queued grant at `index` (queue order: the order it is applied, saved and hashed in): its object, its level's name, its feedback flag
+	ObjectID pendingObject(size_t index) const { return m_pending.at(index).id; }
+	std::string pendingLevelName(size_t index) const;
+	bool pendingFeedback(size_t index) const { return m_pending.at(index).feedback; }
 	// RW 0x821319: the grant itself (also for tests)
 	void grantLevel(const ExperienceLevelTemplate &level, Object &obj, bool feedback);
 

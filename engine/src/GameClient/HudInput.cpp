@@ -17,6 +17,7 @@
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/System/ShroudManager.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/AI/AIGarrisonStates.h"
 #include "GameLogic/Locomotor.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Combat/CombatQueries.h"
@@ -317,8 +318,9 @@ void HudInput::hintSpy(const ClientMessage &m)
 		return;
 	}
 	const Coord3D pos = m.arg(0).location;
-	// RW 0x690E97 (stop S-1920: only its IMMOBILE test is ported; its held / disabled tests RW 0x9325B4, 0x46E918(0x81), 0x44DDEC(0x3B) are not)
-	auto canMove = [](const Object &o) { return !o.isKindOfName("IMMOBILE"); };
+	// Object::isMobile RW 0x690E97 (lane MOVEHINT-3: the whole test, GarrisonRules::isMobile: not IMMOBILE, no DISABLED type but TEMPORARILY_BUSY (8) alone,
+	// not STONED, not a deployed SIEGE_TOWER); a read of the logic's state only
+	auto canMove = [](const Object &o) { return GarrisonRules::isMobile(o); };
 	if (m_ui.getSelectCount() == 1)
 	{
 		const Object *o = m_logic.findObjectByID(m_ui.firstSelected());
@@ -393,7 +395,7 @@ std::vector<std::string> HudInput::acceptanceStops()
 	}
 	// lane PLAY-1: the move hint (InGameUI::createMoveHint)
 	out.push_back("[S-1920] move hint (RotWK HintSpy RW 0x838225, createMoveHint RW 0x69F54F, drawMoveHints RW 0x48EDED: one marker at a time, 25 slots, 40 client frames): "
-				  "not ported: RW 0x690E97's held / disabled tests (only IMMOBILE), the pathfinder's acceptance of the spot (RW 0x66403D -> 0x6F5BB0: taken as accepted), "
+				  "not ported: the pathfinder's acceptance of the spot (RW 0x66403D -> 0x6F5BB0: taken as accepted), "
 				  "the lift to the water surface (TerrainLogic vslot 0x4C)");
 	out.push_back("[S-1954] RotWK's pick (HUD-5): the cast's collision types (RW 0x4B583C), the hit order (RW 0x48AB28 / 0x489BE6) and each caller's pick types are ported: "
 				  "RW 0x71083F (SELECTABLE | SCRIPT_TARGETABLE, FORCEATTACKABLE when forcing, SHRUBBERY / ROCK from the GUI command or the selection, RW 0x71077B), the point selection | OWN "
@@ -419,9 +421,9 @@ std::vector<std::string> HudInput::stops() const
 	std::vector<std::string> out = acceptanceStops();
 	// lane FACT-C (S-286 keeps the other context commands)
 	out.push_back("[S-2000] special power targets: a SPECIAL_POWER button waiting for its target sends RotWK's messages on the click (evaluateContextCommand RW 0x81E60B -> "
-				  "issueSpecialPowerCommand RW 0x81E147: AT_OBJECT for an object of a relationship the options allow, AT_LOCATION with the chained CommandTrigger buttons, "
-				  "source NONE); location targets use ActionManager's ported rules; object action checks (KindOf / module filters), unported per-type location rules "
-				  "and the kind-of / option 0x10 / 0x200000 target drops are not ported");
+				  "issueSpecialPowerCommand RW 0x81E147: AT_OBJECT after ActionManager::canDoSpecialPowerAtObject RW 0x82D925, AT_LOCATION with the chained CommandTrigger buttons, "
+				  "source NONE); location and object targets use ActionManager's ported rules (including ObjectFilter RW 0x7640C1); unported per-type rules "
+				  "and the kind-of / option 0x10 / 0x200000 target drops before ActionManager are not ported");
 	out.push_back("[S-2002] capture context command: a click on a building the selection can capture issues the first selected object's capture button (power type 0x1A / 0x1D) "
 				  "at it (RW 0x81E60B, canCaptureBuilding RW 0x82D0A1); not ported: a capture power's ObjectFilter (none in retail data; counted), the status pair + 0x438 / "
 				  "+ 0x110, the + 0x80 word, the shroud test, CAPTURE_FORBIDDEN, the per-player refusal RW 0x6943B2, stealth riders and the vision test");
