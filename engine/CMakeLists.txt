@@ -812,6 +812,7 @@ include(cmake/AudioFixtures.cmake)
 include(cmake/Local135.cmake)   # LOCAL-135: shared RotWK helpers (OPENBFME_LOCAL135_TESTS)
 include(cmake/Local124.cmake)   # LOCAL-124: FakePathfindPortalBehaviour::xfer load re-registration (fork issue 808)
 include(cmake/Local176.cmake)   # LOCAL-176: TeamDefeatCondition::isTeamDefeated (RW 0x901171; fork issue 957)
+include(cmake/Local191.cmake)
 add_executable(openbfme_tests
     ${OPENBFME_PARTICLEBONEFOLLOW_TESTS}
     tests/test_w3d_taint_mask.cpp
@@ -1048,6 +1049,7 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT302_TESTS}
     ${OPENBFME_PORT294_TESTS}
     ${OPENBFME_PORT198_TESTS}
+    ${OPENBFME_LOCAL191_TESTS}
     ${OPENBFME_PORT301_TESTS}
     ${OPENBFME_POISONED_BEHAVIOR_TESTS}
     ${OPENBFME_STORE_TELEPORT_TESTS}
