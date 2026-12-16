@@ -221,6 +221,8 @@ public:
 	// is removed (RW 0x604067)
 	void objectListAdd(const std::string &list, const std::string &type, bool add);
 	const std::vector<std::string> *findObjectList(const std::string &list) const;
+	// Both editions: RW 0x00603B6A (DONOR BFME2 0x00204224 ObjectTypes::getNthInList): returns the Nth type name in the named object list, or "" if out of range.
+	std::string objectListGetNth(const std::string &list, int index) const;
 
 	// ---- scripts by name -------------------------------------------------------------------------------------------------------------------
 	struct RScript;
@@ -394,6 +396,25 @@ public:
 	// RW 0x758CBF: the first entry of the player's list with the name's CRC and, when `source` is not 0, that source; removed when `remove`
 	bool isSpecialPowerTriggered(int playerIndex, const std::string &name, bool remove, ObjectID source);
 	const std::vector<TriggeredSpecialPower> &triggeredSpecialPowers(int playerIndex) const { return m_triggeredSpecialPowers[(size_t)playerIndex]; }
+	// NAMED_SET_TOPPLE_DIRECTION's points, RW ScriptEngine + 0x1A598: a list of { CRC_String(a unit name) (RW 0x7ED86B), a point }. Only the constructor
+	// and the destructor touch the list besides these three (RW 0x608031, 0x6099C2, 0x609F5E): retail neither resets, saves nor checksums it, so it lasts
+	// as long as the script engine, across games. The port keeps the lifetime (reset leaves it), but saves and hashes it (OpenBFME's own, review of
+	// PR #553: obfme:ScriptEngine version 10 and ScriptEngine::crc, once it has an entry): a loaded game takes the snapshot's list, so a game resumed in a
+	// fresh process falls the same way as the uninterrupted one (SAVES.md section 6); retail's loaded game kept whatever its session held
+	struct ToppleDirection
+	{
+		std::uint32_t nameCrc = 0;
+		Coord3D point{ 0.0f, 0.0f, 0.0f };
+	};
+	// RW 0x759C9C: an empty name does nothing; a name already in the list gets the new point (a null point keeps it); else an entry is appended
+	void setToppleDirection(const std::string &unitName, const Coord3D *point);
+	// RW 0x758E47: for a named object with an entry, `dir` becomes the entry's point minus the object's position (single subtracts), normalized
+	// (Coord3D::normalize RW 0x403175); otherwise it is left alone
+	void adjustToppleDirection(const Object &obj, Coord3D &dir) const;
+	// RW 0x75972A: the same through a Coord3D whose z retail leaves uninitialized (only read when an entry replaces all three components); x and y
+	// come back, not normalized again in 2D
+	void adjustToppleDirection(const Object &obj, float &x, float &y) const;
+	const std::vector<ToppleDirection> &toppleDirections() const { return m_toppleDirections; }
 	// lane MODCOMPAT-AI: the upgrades completed, RW ScriptEngine + 0x1A458, the sibling list of the same shape (per player (20) { CRC_String(the upgrade's
 	// name), the producer's object id }). ProductionUpdate::update (RW 0x8A1B9F) appends when an upgrade entry completes (RW 0x8A2065 .. 0x8A207B ->
 	// RW 0x759A1C: the producer's controlling player's index (+ 0x54), UpgradeTemplate + 8, the producer's id); PLAYER_BUILT_UPGRADE[_FROM_NAMED]
@@ -402,6 +423,13 @@ public:
 	// RW 0x758DE5: the first entry of the player's list with the name's CRC and, when `source` is not 0, that source; removed when `remove`
 	bool isUpgradeCompleted(int playerIndex, const std::string &name, bool remove, ObjectID source);
 	const std::vector<TriggeredSpecialPower> &completedUpgrades(int playerIndex) const { return m_completedUpgrades[(size_t)playerIndex]; }
+	// LOCAL-94: PLAYER_LOST_OBJECT_TYPE per-player object counts (RW + 0x1A264) & skirmish enemy
+	int getObjectCount(int playerIndex, const std::string &typeName) const;          // RW 0x605DB0 (DONOR BFME2 0x00206255)
+	void setObjectCount(int playerIndex, const std::string &typeName, int newCount); // RW 0x607822 (DONOR BFME2 0x00207DF4)
+	// LOCAL-94: deterministic logic-side last-played EVA event positions for Condition 187 (avoids reading client-side AudioApi::currentEva)
+	void recordEvaEventLocation(const std::string &eventName, const Coord3D &pos);
+	bool lastEvaEventLocation(const std::string &eventName, Coord3D *outPos) const;
+	Player *getSkirmishEnemyPlayer();                                                // RW 0x758AB1 (DONOR BFME2 0x00357900)
 
 	// lane SCRIPT-3: HAS_FINISHED_AUDIO's list (RW ScriptEngine + 0x1A35C, a list of { name key, end frame }, appended at the end, RW 0x759903)
 	struct AudioTimer
@@ -535,6 +563,9 @@ private:
 	std::vector<AudioTimer> m_audioTimers;                  ///< lane SCRIPT-3: RW + 0x1A35C
 	std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers> m_triggeredSpecialPowers; ///< lane BACKLOG4: RW + 0x1A368
 	std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers> m_completedUpgrades;      ///< lane MODCOMPAT-AI: RW + 0x1A458
+	std::vector<ToppleDirection> m_toppleDirections;                                                   ///< RW + 0x1A598 (not reset; saved v10 and hashed)
+	std::array<std::map<std::uint32_t, std::int32_t>, kSpecialPowerListPlayers> m_objectCounts;        ///< LOCAL-94: RW + 0x1A264
+	std::map<std::uint32_t, Coord3D> m_lastEvaEventPositions;                                          ///< LOCAL-94: logic-side EVA event positions (hashed & saved)
 	std::uint32_t m_conditionTeam = 0; ///< lane SCRIPT-3: RW + 0x1A218 while a sequential action runs (the record's team): "<This Team>" (not state)
 	Team *m_thisTeam = nullptr;        ///< lane CAMP-1H: RW + 0x1A210 while a team script runs (not state: set and restored inside one call)
 	// lane CAMP-1H: the generic scripts of a prototype (RW 0x7A1759: looked up once by name in the prototype owner's side and DUPLICATED, RW 0x7B7F2B: the copy

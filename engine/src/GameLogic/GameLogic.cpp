@@ -705,6 +705,8 @@ void GameLogic::update(int phase)
 		for (int i = 0; i < m_players.getPlayerCount(); ++i)
 		{
 			Player *p = m_players.getNthPlayer(i);
+			// LOCAL-94: RW 0x6AF27C .. 0x6AF288 (top of Player::update RW 0x6AF269): AIPlayer::update (RW 0x8F9705) -> updateBridgeRepair (RW 0x8F8F68)
+			p->updateAIPlayerRepair(*this);
 			// lane CAMP-1H: RW 0x6AF2FA .. 0x6AF32B, before the score: the player's teams run their generic scripts (Team::updateGenericScripts RW 0x7A267D;
 			// a game without map scripts has none)
 			if (m_scriptEngine->loaded())
@@ -1108,6 +1110,8 @@ void GameLogic::reset()
 	m_buildableOverrides.clear(); // lane BFME2CAMP1 (review): a new game starts without the script's overrides (ZH GameLogic::reset clears its map; donor)
 	m_campaignCarryover.reset();  // lane BFME2CAMP1: the mission's start sets it again
 	m_showBehindBuildingMarkers = true; // lane OCCLUDE-1: GameLogic::reset RW 0x62D3D6 (+ 0x99 = 1)
+	m_showDrawableIconUI = true;        // LOCAL-94: GameLogic::reset RW 0x62D3DD (+ 0x9A = 1)
+	m_particleCapMode = true;           // LOCAL-94: GameLogic::reset RW 0x62D3E4 (+ 0x9B = 1)
 	m_rankLevelLimit = kDefaultRankLevelLimit; // PORT-43: RW 0x62A20D (startNewGame's init helper RW 0x62A11A; GameLogic::reset RW 0x62D232 leaves +0x118 untouched)
 	m_rankLevelLimitScripted = false;
 	m_nextObjectID = 1;
@@ -1167,6 +1171,33 @@ void GameLogic::dispatchScriptEvent(int slot, Object &self, const LuaEventArgs &
 }
 
 // lane NUGGET-1: RW 0x735F53 for an event found by name (see GameLogic.h)
+// RW 0x625759 GameLogic::deselectObject(obj, playerMask, affectClient)
+void GameLogic::deselectObject(Object &obj, std::uint32_t playerMask, bool affectClient)
+{
+	if (playerMask == 0)
+	{
+		return; // RW 0x625768
+	}
+	const ObjectID id = obj.getID();
+	for (int i = 0; i < m_players.getPlayerCount() && i < 32; ++i)
+	{
+		Player *p = m_players.getNthPlayer(i);
+		if (!p || ((playerMask >> i) & 1u) == 0)
+		{
+			continue;
+		}
+		std::vector<ObjectID> &sel = p->selection();
+		sel.erase(std::remove(sel.begin(), sel.end(), id), sel.end());
+		if (affectClient)
+		{
+			if (ObjectClientHooks *c = obj.clientHooks())
+			{
+				c->deselectDrawable(obj);
+			}
+		}
+	}
+}
+
 void GameLogic::dispatchNamedScriptEvent(const std::string &name, Object &self, const LuaEventArgs &args)
 {
 	if (m_namedScriptEventProc)
@@ -1356,6 +1387,12 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 		{
 			x.addI32(m_rankLevelLimit);
 		}
+		// PORT-301: GameLogic + 0x9F (m_heroExperienceSharing) when toggled off by SET_HERO_EXPERIENCE_SHARING (RW 0x7BD3D1);
+		// games where it stays at its retail default (true, RW 0x62D299) keep their existing hashes.
+		if (!m_heroExperienceSharing)
+		{
+			x.addBool(false);
+		}
 		x.addU32(m_nextObjectID);
 		if (ModEngineFeatures::has(ModEngineFeature::EdainUnchainedUniqueProductionId))
 		{
@@ -1448,9 +1485,11 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 		section("taint manager", [&](StateHasher &x) { m_taint->crc(x); });
 	}
 	section("large group audio", [&](StateHasher &x) { m_largeGroupAudio.crc(x); }); // lane AUDIO-4: TheLargeGroupAudio's gate (+ 0x38 / + 0x3C)
-	if (m_scriptEngine->loaded())
+	// lane SCRIPT-1: a game without map scripts keeps its hash; NAMED_SET_TOPPLE_DIRECTION's points outlive a game (RW + 0x1A598 is never reset, as
+	// in retail), so a game without scripts that still holds some from an earlier one hashes them too (review of PR #553)
+	if (m_scriptEngine->loaded() || !m_scriptEngine->toppleDirections().empty())
 	{
-		section("script engine", [&](StateHasher &x) { m_scriptEngine->crc(x); }); // lane SCRIPT-1 (a game without map scripts keeps its hash)
+		section("script engine", [&](StateHasher &x) { m_scriptEngine->crc(x); });
 	}
 	StateHasher h;
 	auto record = [&](const PendingSection &p, std::uint32_t value, std::uint32_t before) {

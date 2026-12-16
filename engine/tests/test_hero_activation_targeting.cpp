@@ -152,6 +152,10 @@ TEST_CASE("hero activation targeting: Gloin's object power rejects allied clicks
 	Object *enemy = h.rig.make("GondorFighter", home.x + 200, home.y, h.rig.game->players().findPlayerWithName("Player_2"));
 	REQUIRE(ally);
 	REQUIRE(enemy);
+	// the targets are in sight, as on screen: since #390 the click runs ActionManager::canDoSpecialPowerAtObject, whose shroud test (RW 0x82C167, S-565)
+	// refuses a human player's FOGGED target, and nothing in this rig has looked yet
+	h.rig.logic().shroud()->revealMapForPlayerPermanently(hero->getControllingPlayer()->getPlayerIndex());
+	h.rig.logic().runLogicFrame(); // the objects' shroud statuses are evaluated in the shroud's update (S-562)
 	// Use the input stack's geometry picker: this tests dispatch independently
 	// of the rendered model / draw snapshot (the live HUD has its own ray picker).
 	h.hud->input().context().pickRay = {};
@@ -178,7 +182,7 @@ TEST_CASE("hero activation targeting: Gloin's object power rejects allied clicks
 	CHECK(h.hud->input().ui().getGUICommand() == nullptr);
 }
 
-TEST_CASE("hero activation targeting: combined object and ground options prefer allowed objects and keep CommandTrigger ground casts")
+TEST_CASE("hero activation targeting: combined object and ground options fall back to CommandTrigger ground casts for a power type refused at objects")
 {
 	if (!haveWorld("hero activation targeting combined")) return;
 	ActivationRig h(shared());
@@ -199,6 +203,10 @@ TEST_CASE("hero activation targeting: combined object and ground options prefer 
 	REQUIRE(ally);
 	REQUIRE(enemy);
 	REQUIRE(neutral);
+	// the targets are in sight, as on screen: since #390 the click runs ActionManager::canDoSpecialPowerAtObject, whose shroud test (RW 0x82C167, S-565)
+	// refuses a human player's FOGGED target, and nothing in this rig has looked yet
+	h.rig.logic().shroud()->revealMapForPlayerPermanently(hero->getControllingPlayer()->getPlayerIndex());
+	h.rig.logic().runLogicFrame(); // the objects' shroud statuses are evaluated in the shroud's update (S-562)
 	h.hud->input().context().pickRay = {};
 	for (Object *target : { ally, enemy, neutral })
 	{
@@ -207,21 +215,15 @@ TEST_CASE("hero activation targeting: combined object and ground options prefer 
 		const auto pixel = h.aim(*target->getPosition());
 		h.click(HudInput::Button::Left, pixel);
 		const auto casts = h.casts();
-		const bool objectTarget = target != ally;
-		REQUIRE(casts.size() == before + (objectTarget ? 1 : 2));
+		// Gimli's Leap is SPECIAL_GIMLI_LEAP (0x8C): ActionManager::canDoSpecialPowerAtObject's type switch (RW 0x82DAE9, byte table RW 0x82DD53)
+		// refuses it at any object (#390 runs it on the click, RW 0x6A437A), so the enemy and the neutral click fall back to the ground cast and its
+		// CommandTrigger, as the ally's; Gloin's case above covers an object cast
+		REQUIRE(casts.size() == before + 2);
 		const auto &cast = casts[before];
-		CHECK(cast.getType() == (objectTarget ? MSG_DO_SPECIAL_POWER_AT_OBJECT : MSG_DO_SPECIAL_POWER_AT_LOCATION));
-		if (objectTarget)
-		{
-			CHECK(cast.getArgument(1)->objectID == target->getID());
-			CHECK(cast.getArgument(2)->integer == (int)combined.m_options);
-		}
-		else
-		{
-			CHECK(cast.getArgument(2)->objectID == INVALID_ID);
-			CHECK(cast.getArgument(3)->integer == (int)combined.m_options);
-			CHECK(casts[before + 1].getArgument(0)->integer == (int)TheSpecialPowerStore->findSpecialPowerTemplate("SpecialAbilityRogashLeap")->getID());
-		}
+		CHECK(cast.getType() == MSG_DO_SPECIAL_POWER_AT_LOCATION);
+		CHECK(cast.getArgument(2)->objectID == INVALID_ID);
+		CHECK(cast.getArgument(3)->integer == (int)combined.m_options);
+		CHECK(casts[before + 1].getArgument(0)->integer == (int)TheSpecialPowerStore->findSpecialPowerTemplate("SpecialAbilityRogashLeap")->getID());
 		CHECK(h.hud->input().ui().getGUICommand() == nullptr);
 	}
 }

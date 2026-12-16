@@ -128,7 +128,9 @@ public:
 	std::uint32_t currentFrame() override { return m_w.owner().logic().getFrame(); }
 	GameLogicRandom &logicRandom() override { return m_w.owner().logic().random(); }
 	std::uint32_t weaponBonusConditionMask() override { return m_w.owner().weaponBonusConditionMask(); }
-	const WeaponBonusSet *globalWeaponBonusSet() override { return nullptr; } // GameData's WeaponBonus set is not loaded (S-320): the bonus of no condition is 1.0
+	// PORT-114 (issue fork issue 298): GameData's global WeaponBonus set (RW 0x6CA7CF: `mov ecx,[eax+0xAD0]` with eax = [0xDE4364], tested before the add at
+	// RW 0x6CA4B5); null when no GameData block of the load set named WeaponBonus, which is RW's own null test
+	const WeaponBonusSet *globalWeaponBonusSet() override { return m_w.owner().logic().settings().globalWeaponBonusSet.get(); }
 	// RW 0x6CEF6D (Weapon::privateFireWeapon) -> RW 0x6CF042: source->getAttributeModifierProduct(0x15, &factor, nullptr, true) (RW 0x68C82D).
 	// Both editions: BFME2 1.06 game.dat has the same call (push 0x15 at 0x6CE3DB -> 0x68C15E, the factor passed to getDelayBetweenShots 0x6C9322),
 	// and both name tables list RATE_OF_FIRE as type 21.
@@ -418,6 +420,21 @@ void ObjectWeapons::makeCrushWeapons()
 }
 
 // RW 0x6CF328 -> privateFireWeapon RW 0x6CEF6D with the victim as the target
+void ObjectWeapons::forceFireExtraWeapon(Weapon &w, Object &victim)
+{
+	if (!w.getTemplate())
+	{
+		return;
+	}
+	Weapon::FireArgs args;
+	args.target.hasVictim = true;
+	args.target.victimID = victim.getID();
+	args.target.victimPosition = *victim.getPosition();
+	args.ignoreRanges = true; // RW 0x006CF413: push 1
+	ObjectWeaponDelivery delivery(*m_owner, *this, *w.getTemplate(), w);
+	w.privateFireWeapon(host(), delivery, args);
+}
+
 void ObjectWeapons::fireExtraWeapon(Weapon &w, Object &victim)
 {
 	if (!w.getTemplate())
@@ -818,6 +835,34 @@ void ObjectWeapons::releaseWeaponLock(WeaponLockType type)
 			m_owner->setModelConditionState(slotConditions(m_lockedSlot).lockBit, false);
 		}
 		m_lockType = NOT_LOCKED;
+	}
+}
+
+// RW 0x68DF11 (see the header): the passengers first (contain slot 0x16C), then the object's own set — the same shape as
+// setObjectWeaponLock (RW 0x69121A), so a group lock and its release reach the same objects
+void ObjectWeapons::releaseObjectWeaponLock(Object &obj, WeaponLockType type)
+{
+	if (obj.isDestroyed()) // RW 0x68DF14: Object + 0x94 bit 0
+	{
+		return;
+	}
+	if (ContainModuleInterface *c = obj.getContain())
+	{
+		if (const ContainModuleInterface::ContainedItemsList *items = c->getContainedItemsList())
+		{
+			const std::vector<Object *> riders(items->begin(), items->end()); // RW 0x86570B walks the contain's slot 0x110
+			for (Object *r : riders)
+			{
+				if (r)
+				{
+					releaseObjectWeaponLock(*r, type); // RW 0x8656C5
+				}
+			}
+		}
+	}
+	if (ObjectWeapons *w = obj.getWeapons())
+	{
+		w->releaseWeaponLock(type); // RW 0x68DF3D -> RW 0x6C98E6
 	}
 }
 
