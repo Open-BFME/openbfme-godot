@@ -194,7 +194,8 @@ enum ConditionType
 	PLAYER_HAS_NUM_UNITS_WITH_UPGRADE = 178,
 	PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT = 161,
 	NAMED_RANK_LEVEL = 172,
-	ANY_HERO_REACHED_RANK = 176
+	ANY_HERO_REACHED_RANK = 176,
+	TEAM_ATTACKED_BY_OBJECTTYPE = 20 // registry RW 0x7D102A (entry + 0x13620), jump table RW 0x7ED414 + (20 - 5) * 4 -> RW 0x7EBAC5
 };
 
 int kindOfBit(const char *name)
@@ -1819,6 +1820,33 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 			return false;
 		}
 		return ScriptConditions::inTypeSet(engine, param(c, 1).stringValue, attacker->getTemplate()->getName()); // RW 0x778EA0
+	}
+	case TEAM_ATTACKED_BY_OBJECTTYPE: // RW 0x7EBAC5 -> RW 0x7EA41D(team, object type): NAMED_ATTACKED_BY_OBJECTTYPE's test over the team's members
+	{
+		// the team by name without the create flag (RW 0x7EA448 -> RW 0x759FDA(name, 0); none: false, RW 0x7EA451), the type set built from the
+		// parameter once (RW 0x7EA45A / 0x7EA469 -> RW 0x96E85F), then the members in the team's list order (iterator RW 0x66362D / next RW 0x6632C9):
+		// a member whose body (Object + 0x25C) has a last damage record (vslot 0x40) whose source object (+ 8) still exists (RW 0x449681) and has a
+		// template (+ 4) whose name (+ 0x64) is in the set (RW 0x9A7C56) answers true at once (RW 0x7EA4B9). The record is ActiveBody's: replaced by
+		// later hits (RW 0x8C4294 .. 0x8C42F5), never cleared, saved with the body; a dead or destroyed attacker is no longer found
+		const Team *tm = team(engine, param(c, 0).stringValue);
+		if (!tm)
+		{
+			return false;
+		}
+		for (const Object *o = tm->getFirstMember(); o; o = o->friend_teamNext())
+		{
+			const ActiveBody *body = dynamic_cast<const ActiveBody *>(o->getBodyModule());
+			if (!body || body->lastDamageFrame() == 0xFFFFFFFFu) // vslot 0x40: no damage record (as NAMED_ATTACKED_BY_OBJECTTYPE)
+			{
+				continue;
+			}
+			const Object *attacker = logic.findObjectByID(body->lastDamager());
+			if (attacker && attacker->getTemplate() && ScriptConditions::inTypeSet(engine, param(c, 1).stringValue, attacker->getTemplate()->getName()))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 	case BUILT_BY_PLAYER: // RW 0x7EA59C (BFME2 ScriptConditions_evaluateTeamStateIs.cpp:1158, tier B)
 	{

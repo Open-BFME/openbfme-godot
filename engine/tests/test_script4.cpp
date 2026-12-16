@@ -471,6 +471,73 @@ TEST_CASE("script4 conditions: BUILT_BY_PLAYER (RW 0x7EA59C) counts dead objects
 	CHECK(e.stats().unportedConditions.empty());
 }
 
+TEST_CASE("script4 conditions: TEAM_ATTACKED_BY_OBJECTTYPE (RW 0x7EBAC5 -> RW 0x7EA41D): any member whose last damage record's source still exists and "
+		  "has a template in the type set (one name or an object list)")
+{
+	combattest::CombatWorld w;
+	startEngine(*w.logic);
+	ScriptEngine &e = w.logic->scriptEngine();
+	// Bob's team: two Dummies (no weapon); the sources stand beyond the Swordsman's VisionRange 150 so nothing fights on its own
+	Object *d1 = w.unit("Dummy", 'B', 300.0f, 300.0f);
+	Object *d2 = w.unit("Dummy", 'B', 300.0f, 700.0f);
+	Object *sword = w.unit("Swordsman", 'A', 900.0f, 100.0f);
+	Object *dummySource = w.unit("Dummy", 'A', 900.0f, 900.0f);
+	const std::string bob = qual(w.teamB());
+	auto attacked = [&](const std::string &team, const char *types) {
+		return eval(e, cond("TEAM_ATTACKED_BY_OBJECTTYPE", { sp(3, team), sp(61, types) }));
+	};
+	// a hit from `source` (the record of DamageInfo's source, RW 0x8C4294 ..), then two frames so the next hit replaces no record of this frame
+	auto hit = [&](Object *on, const Object *source) {
+		DamageInfo d;
+		d.m_input.m_amount = 1.0f;
+		d.m_input.m_damageType = DAMAGE_UNRESISTABLE;
+		d.m_input.m_sourceID = source ? source->getID() : INVALID_ID;
+		d.m_input.m_sourcePlayerMask = source ? 1u << source->getControllingPlayer()->getPlayerIndex() : 0u;
+		on->attemptDamage(d);
+		w.frames(2);
+	};
+	CHECK(!attacked(bob, "Swordsman")); // no member has a damage record (vslot 0x40)
+	CHECK(!attacked(bob, "Dummy"));
+	hit(d2, dummySource);
+	CHECK(!attacked(bob, "Swordsman"));
+	CHECK(attacked(bob, "Dummy"));
+	hit(d1, sword);
+	// one member's attacker is a Swordsman, the other's a Dummy: whichever member comes first, one of the two answers needs the walk past it
+	CHECK(attacked(bob, "Swordsman"));
+	CHECK(attacked(bob, "Dummy"));
+	CHECK(!attacked(bob, "Archer"));
+	CHECK(!attacked(bob, "swordsman")); // the names compare with case (RW 0x9A7C56)
+	CHECK(!attacked(bob, ""));
+	// an object list's names (RW 0x96E85F builds the set from the list)
+	run(e, act("OBJECTLIST_ADDOBJECTTYPE", { sp(60, "Melee"), sp(15, "Archer") }));
+	CHECK(!attacked(bob, "Melee"));
+	run(e, act("OBJECTLIST_ADDOBJECTTYPE", { sp(60, "Melee"), sp(15, "Swordsman") }));
+	CHECK(attacked(bob, "Melee"));
+	// Alice's team was never hit; an unknown team is no team (RW 0x7EA451)
+	CHECK(!attacked(qual(w.teamA()), "Dummy"));
+	CHECK(!attacked("Bob/NoSuchTeam", "Swordsman"));
+	// a record without a source object (RW 0x449681 finds none) and a destroyed attacker: the records stay, their sources are not found
+	Object *d3 = w.unit("Dummy", 'B', 600.0f, 300.0f);
+	hit(d3, nullptr);
+	const ObjectID dummySourceId = dummySource->getID();
+	w.logic->destroyObject(dummySource);
+	w.frames(2);
+	REQUIRE(w.byId(dummySourceId) == nullptr);
+	CHECK(!attacked(bob, "Dummy"));
+	CHECK(attacked(bob, "Swordsman"));
+	const ObjectID swordId = sword->getID();
+	w.logic->destroyObject(sword);
+	w.frames(2);
+	REQUIRE(w.byId(swordId) == nullptr);
+	CHECK(!attacked(bob, "Swordsman"));
+	// the real path: a Swordsman's swing writes the record of a member
+	Object *second = w.unit("Swordsman", 'A', 330.0f, 700.0f);
+	second->getAIUpdateInterface()->aiAttackObject(d2, CMD_FROM_SCRIPT);
+	const int ran = w.runUntil([&] { return attacked(bob, "Swordsman"); }, 200);
+	CHECK(ran < 200); // tolerance: the first hit lands within the swing time, any frame under the limit
+	CHECK(e.stats().unportedConditions.empty());
+}
+
 TEST_CASE("script4 conditions: NAMED_SELECTED / TYPE_SELECTED (RW 0x7EA988 / 0x7E77A2) read the local player's selection outside a multiplayer game (a LAN / "
 		  "Internet mode or a start with several human slots); "
 		  "TYPE_SIGHTED (RW 0x7EB1C9) has no relationship filter")
