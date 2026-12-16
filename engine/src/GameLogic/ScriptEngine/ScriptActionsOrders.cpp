@@ -77,6 +77,7 @@
 //     capacity is the whole getContainMax: riders already inside are not counted.
 //   * SET_PLAYER_MONEY_TO_COUNTER (404) RW 0x7C3655: the money of the mask's players summed into the counter. SET_PLAYER_KILLS_OF_TYPE_TO_COUNTER (420)
 //     RW 0x7C38F6: the one player of the mask (RW 0x6A85B6), its ScoreKeeper's kills of the raw type name (RW 0x79E4D8) into the counter.
+//     SET_PLAYER_KILLS_OF_KINDOF_TO_COUNTER (421) RW 0x7C395E: the same player, its kills of the templates with the KindOf bit (RW 0x79E47A).
 //   * UNIT_SET_MODELCONDITION (328) RW 0x7CD989 -> RW 0x7C17FD (unit, value, flag = the boolean != 0) / TEAM_SET_MODELCONDITION (329) RW 0x7CD9BA ->
 //     RW 0x7C1823 (the team RW 0x759FDA(name, 0), every member in the team's order RW 0x66362D / 0x6632C9): RW 0x7C1781: value 2 / 3 / 4 -> USER_2 /
 //     USER_3 / USER_4 (bits 0xB9 .. 0xBB), anything else USER_1 (0xB8); the bit of Object + 0x10C set or cleared only when it differs, then RW 0x68B53C
@@ -1246,6 +1247,21 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 				apply(*o);
 			}
 		}
+		return true;
+	}
+	if (name == "SET_PLAYER_KILLS_OF_KINDOF_TO_COUNTER")
+	{
+		// RW 0x7CAFA5 case 421 (RW 0x7CEE30) -> RW 0x7C395E (BFME2 0x7C2EC9, the same but for offsets): the player only for a one-player mask (RW 0x758F7C,
+		// RW 0x6A85B6; none: the counter is neither made nor changed); its ScoreKeeper (+ 0x3DC) RW 0x79E47A(mustBeSet = the KindOf bit of parameter 1,
+		// mustBeClear = none); the counter (RW 0x60817A, get or create) takes it. Retail sets the bit without a range test (a bit past 223 writes past its
+		// mask); MaskTest answers false there
+		const Player *p = ScriptConditions::playerOfMask(engine, param(a, 0).stringValue);
+		if (!p)
+		{
+			return true;
+		}
+		const std::int32_t kind = param(a, 1).intValue;
+		engine.counter(param(a, 2).stringValue).value = kind >= 0 ? p->getScoreKeeper().destroyedOfKindOf(logic, (unsigned)kind) : 0;
 		return true;
 	}
 	if (name == "UNIT_SET_MODELCONDITION_FOR_DURATION")
