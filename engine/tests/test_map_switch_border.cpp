@@ -337,6 +337,8 @@ TEST_CASE("MAP_SWITCH_BORDER client: the camera recomputes its constraints over 
 	CHECK(before[2] == 1000.0f - before[0]); // hi = extent - offset, lo = 0 + offset
 	CHECK(before[3] == 1000.0f - before[1]);
 	b.switchTo(2);
+	CHECK(b.g.engine().stats().notes.count("[S-7665] MAP_SWITCH_BORDER: the radar's two client calls of a boundary switch (RW 0x680E74, 0x68BCC6) are not made; the camera "
+											 "recomputes its constraints at its next frame, not inside the logic frame (RW 0x680EE6)") == 1); // the stop is reported, not silent
 	camera.update(false, false);
 	float after[4] = {};
 	camera.constraint(after);
