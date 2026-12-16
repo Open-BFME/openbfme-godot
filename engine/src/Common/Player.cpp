@@ -127,6 +127,7 @@ void Player::init(const PlayerTemplate *pt, std::uint32_t defaultStartingCash)
 	m_upgradeDiscounts.clear();
 	m_heroes.clear(); // HERO-1: the list is filled at the game start (RW 0x6B16EC)
 	resetAIPlayerRepair(); // LOCAL-94: RW AIPlayer::init (RW 0x8F83F9)
+	resetAITeamSeconds();  // SET_BASE_CONSTRUCTION_SPEED: a new game's AIPlayer has no script value (RW 0x8F7F2B)
 	if (pt)
 	{
 		m_side = pt->m_side;
@@ -236,6 +237,12 @@ void Player::crc(StateHasher &h) const
 		h.addBool(m_dozerQueuedForRepair);
 		h.addBool(m_dozerIsRepairing);
 		h.addI32(m_bridgeTimer);
+	}
+	if (m_aiTeamSecondsSet)
+	{
+		// SET_BASE_CONSTRUCTION_SPEED: RW AIPlayer + 0x20; hashed only once a script stored it (a game without the action keeps its hash)
+		h.addU32(0x2FC00020u);
+		h.addI32(m_aiTeamSeconds);
 	}
 	if (!m_lightPoints.isUntouched())
 	{
@@ -747,10 +754,10 @@ void Player::checkLoadedIndices(int playerCount) const
 
 void Player::xfer(Xfer &x, TeamFactory &teams)
 {
-	// lane LUMBER1: version 2 adds ResourceGatheringManager; LOCAL-94: version 3 adds AIPlayer repair queue when touched;
-	// PORT-113: version 4 adds LightPointTracker (RW + 0x338) when touched (players with neither keep version 2).
-	const std::uint8_t saveVer = !m_lightPoints.isUntouched() ? 4 : (!isAIPlayerRepairUntouched() ? 3 : 2);
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 4 : saveVer) };
+	// Version 2 adds ResourceGatheringManager, 3 the AIPlayer repair queue, 4 light points and 5 AI team seconds.
+	// Write the lowest version that holds the player's state.
+	const std::uint8_t saveVer = m_aiTeamSecondsSet ? 5 : (!m_lightPoints.isUntouched() ? 4 : (!isAIPlayerRepairUntouched() ? 3 : 2));
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 5 : saveVer) };
 	x.xferVersion(v);
 	// the identity the START made: checked, never overwritten
 	std::int32_t index = m_index;
@@ -934,6 +941,30 @@ void Player::xfer(Xfer &x, TeamFactory &teams)
 	else if (x.isLoading())
 	{
 		m_lightPoints.reset(); // a version 1 .. 3 snapshot predates light points (or saved them untouched)
+	}
+	if (v.current >= 5)
+	{
+		bool set = m_aiTeamSecondsSet;
+		std::int32_t seconds = m_aiTeamSeconds;
+		x.xferBool(&set);
+		x.xferInt(&seconds);
+		if (x.isLoading())
+		{
+			if (!set && seconds != 0)
+			{
+				throw XferException("player '" + m_name + "': AI team seconds " + std::to_string(seconds) + " without a script value");
+			}
+			if (set && m_type != PLAYER_COMPUTER)
+			{
+				throw XferException("player '" + m_name + "': AI team seconds on a player without an AIPlayer");
+			}
+			m_aiTeamSecondsSet = set;
+			m_aiTeamSeconds = seconds;
+		}
+	}
+	else if (x.isLoading())
+	{
+		resetAITeamSeconds(); // a version 2 .. 4 snapshot predates SET_BASE_CONSTRUCTION_SPEED
 	}
 }
 

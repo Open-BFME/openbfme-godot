@@ -18,37 +18,37 @@ A row's class is the provenance of what exists. A ported feature with a player-v
 
 ## Summary
 
-**351 features** across 16 areas.
+**352 features** across 16 areas.
 
 | Class | Features | Share |
 |---|---:|---:|
-| RotWK 1:1 | 251 | 72% |
+| RotWK 1:1 | 252 | 72% |
 | BFME2 1:1 | 1 | 0% |
 | Generals/ZH | 14 | 4% |
 | best guess | 33 | 9% |
-| missing | 52 | 15% |
+| missing | 51 | 15% |
 
-Completeness: full 70, partial 230, stub 8, none 43. Confidence: high 192, medium 148, low 11.
+Completeness: full 70, partial 232, stub 7, none 43. Confidence: high 193, medium 149, low 10.
 
 What the numbers say:
 
-- **Where we have code, it is almost all RotWK 1:1.** 251 of the 299 implemented features port the RotWK binary. Only 1 feature is a straight BFME2 decomp port; the decomp is used as a cross-check next to RW addresses, not as the source. The 14 Zero Hour features are where BFME kept ZH's design and nobody has yet checked the RotWK binary: terrain height and rendering, the audio engine core and music, the cinematic camera, text and fonts, the lockstep frame model, the LAN lobby, the logic CRC exchange and archive reading. Most RotWK rows are `partial`: the core is ported, details are open stops.
+- **Where we have code, it is almost all RotWK 1:1.** 252 of the 300 implemented features port the RotWK binary. Only 1 feature is a straight BFME2 decomp port; the decomp is used as a cross-check next to RW addresses, not as the source. The 14 Zero Hour features are where BFME kept ZH's design and nobody has yet checked the RotWK binary: terrain height and rendering, the audio engine core and music, the cinematic camera, text and fonts, the lockstep frame model, the LAN lobby, the logic CRC exchange and archive reading. Most RotWK rows are `partial`: the core is ported, details are open stops.
 - **33 best-guess features.** Most are OpenBFME-original by design (our online service, relay, rejoin, UDP transport, own save and replay formats including the War of the Ring save, online Create-a-Hero, install verification, presentation options); retail had nothing to port there. The ones that matter for faithfulness: unit collision (S-780), the announcer's timing and selection (S-247), volume shadows as Godot shadow maps, group casting of powers, script AI orders without an AI state (S-1186), military captions and the under-attack notifications.
-- **52 missing features.** Castle sieges and the War of the Ring are on main now (lanes WALL-1/2, SIEGE-1, WOTR2); what is left is a tail: the computer player's wall builder and remaining tactics, object sounds and model-condition sound loops, decal shadows and effect draws, OCL details, a few hero and horde modules, and retail interop (wire format, CRC, retail replays and saves).
+- **51 missing features.** Castle sieges and the War of the Ring are on main now (lanes WALL-1/2, SIEGE-1, WOTR2); what is left is a tail: the computer player's wall builder and remaining tactics, object sounds and model-condition sound loops, decal shadows and effect draws, OCL details, a few hero and horde modules, and retail interop (wire format, CRC, retail replays and saves).
 - **Module classes** (the INI building blocks retail data uses; [`module-coverage.md`](module-coverage.md), registry on main at be270dc1): 188 of 245 ported, 2 run as the plain base AI, 1 parsed only, 54 missing. The 54 missing classes are used by 583 object templates (2% of module uses).
 
 ### Features per area
 
 | Area | RotWK 1:1 | BFME2 1:1 | Generals/ZH | best guess | missing | Total |
 |---|---:|---:|---:|---:|---:|---:|
-| Combat | 26 |  |  |  | 5 | 31 |
+| Combat | 27 |  |  |  | 5 | 32 |
 | Movement/pathing | 24 |  | 1 | 2 | 4 | 31 |
 | AI | 28 |  |  |  | 5 | 33 |
 | Economy | 17 |  |  |  |  | 17 |
 | Heroes | 9 |  |  |  | 2 | 11 |
 | Powers/spellbook | 15 |  |  | 1 | 5 | 21 |
 | Structures/garrison/walls/siege | 16 |  |  | 1 | 1 | 18 |
-| Hordes | 20 |  |  |  | 6 | 26 |
+| Hordes | 21 |  |  |  | 5 | 26 |
 | Campaign | 13 |  | 1 | 3 | 1 | 18 |
 | WotR | 13 |  |  | 1 | 2 | 16 |
 | Create-a-Hero | 9 |  |  | 2 |  | 11 |
@@ -185,6 +185,7 @@ Columns: **Class**, **Done** (full / partial / stub / none), **Conf** (confidenc
 | Hit reactions (HitReactionBehavior) (HitReactionBehavior) | RotWK 1:1 | full | medium | 2 | engine/src/GameLogic/Module/HitReactionBehavior.cpp | RW 0x85C30F update, 0x85C296 ctor, table RW 0xC57920 | S-1024 |  | Header documents RW decode incl. drawable bit; S-1024 remainder (RW 0x68C409 interface). |
 | Bloodthirsty (sacrifice) (BloodthirstyUpdate) | RotWK 1:1 | full | medium | 1 | engine/src/GameLogic/Module/BloodthirstyUpdate.cpp | RW 0x850DF9..0x85123F; BFME2 Code/GameEngine/Source/GameLogic/Object/Update/BloodthirstyUpdate.cpp |  |  | Opened BFME2 BloodthirstyUpdate.cpp: contains 'Retail 0x0044E12F' rva cited in header. |
 | Combat chains (CombatChainDefinition) | RotWK 1:1 | partial | low | 1 | engine/src/GameLogic/SkirmishAI/SkirmishAIData.cpp | RW 0x6A936A | S-411 |  | Only skirmish-AI data parse; block without Unit rejected (S-411).; Belongs mostly to AI area.; depends: AI |
+| FireWeaponCollide (a weapon fired at whatever touches the object; mods: Edain 4.8.5.4's TarkunCampFire) (FireWeaponCollide) | RotWK 1:1 | partial | high | 1 | engine/src/GameLogic/Object/Collide/FireWeaponCollide.cpp | RW 0x8BF8E3 ctor; RW 0x8BF96B onCollide; RW 0x8BFA03 shouldFireWeapon; RW 0x8BF9A5 xfer; table RW 0xC70E48 | S-7591, S-581, S-780 | size: ~200 LOC | Lane FWCOLLIDE-1: 2.01 data declares it on no template; Edain 4.8.5.4 on TarkunCampFire (RequiredStatus AFLAME). Fires at every contact call (loadAmmoNow each time); FireOnce never stops a shot (ever-fired is never set, as in ZH).; depends: collision pairs (S-780) |
 | Auto target acquisition (idle scan target choice, AttackPriority) (AIUpdateInterface) | RotWK 1:1 | partial | high | 5 | engine/src/GameLogic/AI/AIClosestEnemy.cpp; GameLogic/ScriptEngine/AttackPriority.cpp; GameLogic/Module/AIUpdateCombat.cpp | RW 0x66844A mood scan, RW 0x701443 / 0x70146A -> 0x7006D7 search, RW 0x7597E9 / 0x758B68 priority, RW 0x605938 table, RW 0x68D30E horde adjustment (lane TARGET-1) | S-326 | left: LOS filter RW 0x6616AC, crowd query RW 0xAD2CE0, AI + 0x3CC; perf: no per-frame grid for these scans (the partition manager answers); the scored loop keeps retail's order and pathability calls | lane TARGET-1 test_target1_acquire.cpp; depends: PartitionManager (ported, S-1020), CanApproachToTarget (PLAY-4) |
 | Weapon nuggets not delivered: FireLogic (NUGGET-1 delivered DamageField, Grab, SpawnAndFade, DamageContained, EmotionWeapon, SpecialModelCondition, StealMoney, OpenGate, LuaEvent; MODCOMPAT-MOD1 SlaveAttack) | RotWK 1:1 | partial | high | 4 | engine/src/GameLogic/Combat/WeaponDelivery.cpp (namespace NuggetEffects, SlaveAttack; default: ++unportedNuggets for FireLogic) | RW slots 5 / 6 of each nugget vtable (RW 0x9118B1, 0x9115BB, 0x911770, 0x911EDC, 0x911C46, 0x90EF46, 0x910C8A, 0x90F5F3, 0x91117C); FireLogic needs TheFireLogicSystem (BFME2 decomp FireLogicSystemObjects.cpp), SlaveAttack RW 0x910EA1 / 0x910F78 needs SlaveWatcherBehavior | S-321, S-191 | size: FireLogicSystem ~20 fns (terrain fire grid, its xfer) | NUGGET-1 (2026-10-20): 9 of 11 delivered with retail-weapon tests (test_hud_nugget1_retail.cpp); MODCOMPAT-MOD1 delivers SlaveAttack (WeaponDelivery.cpp:2076, RW 0x910DCF / 0x910EA1 / 0x910F78; SlaveWatcherBehavior ported); only FireLogic (65 weapons) still falls to ++unportedNuggets (:2086), it waits for the fire grid (S-191).; depends: FireLogic needs terrain fire cells (S-191) |
 | Damage-state transition FX (TransitionDamageFX) (TransitionDamageFX) | RotWK 1:1 | partial | high | 3 | engine/src/GameLogic/Module/TransitionDamageFX.cpp | RW data table 0xC08D10 (120 rows), RW 0x73A5C9; ZH TransitionDamageFX.cpp | S-686, S-070 | size: 1 module, ~300 LOC (ZH donor) | lane FX-4: ported from RW 0x8BE077 (FXLists, OCLs, attached particle systems, sub objects; the RotWK dispatch from attemptDamage / attemptHealing, RW 0x8C4389 / 0x8C3131); left: RubbleNeighbor (S-342), the OCL secondary position (S-530).; Buildings/siege miss smoke/fire FX when going DAMAGED/REALLYDAMAGED.; depends: FXList/OCL/particles |
@@ -382,7 +383,7 @@ Columns: **Class**, **Done** (full / partial / stub / none), **Conf** (confidenc
 | Slaughter hordes: SlaughterHordeContain, CitadelSlaughterHordeContain (units sent into a building for resources) (SlaughterHordeContain, CitadelSlaughterHordeContain) | RotWK 1:1 | partial | medium | 3 | engine/src/GameLogic/Object/Contain/GarrisonContain.cpp | BFME2 decomp Object/Contain/SlaughterHordeContain*.cpp (22 files, 1947 lines), CitadelSlaughterHordeContain*.cpp (11 files, 850 lines); RotWK xfer 0x8834F7 | S-6010 | size: cash text offset / colour / scale, contain presentation | bound at GarrisonContain.cpp:156-167; S-6010 open: the cashback text (S-283) and the contain presentation (S-1100); duplicate of the Economy row 'Slaughterhouse / citadel slaughter'; Every faction's fortress citadel carries CitadelSlaughterHordeContain.; depends: HordeGarrisonContain (ported base) |
 | AOD hordes (Army of the Dead summon): AODHordeContain (AODHordeContain) | missing | none | high | 2 | (none: UnportedModule) | BFME2 decomp Object/Contain/AODHordeContain*.cpp (11 files, 1203 lines); RW vtable ref 0xC5D268 (Object.cpp) | S-140 | size: ~1k LOC | module-coverage: missing, 2 templates.; depends: AODCrushCollide |
 | HordeTransportContainDamage (damage passed to riding hordes) (HordeTransportContainDamage) | missing | none | high | 2 | (none: UnportedModule) | BFME2 decomp Object/Die/HordeTransportContainDamage*.cpp (4 files, 145 lines) | S-1103, S-140 | size: ~150 LOC | module-coverage: missing, 5 templates (MordorMumakil per FACTB.md). |
-| Combo hordes (ComboHorde merge) (HordeContain (ComboHorde)) | missing | stub | low | 1 | engine/src/GameLogic/Object/Contain/HordeContain.cpp (parseComboHorde) | RW parse 0xC5B178/0xC5B18C; MSG_COMBINE_HORDES_WITH_OBJECT | S-083 | size: small if data needs it | Parsed only; HordeContain.h says 2.01 data has none (not verified in census). COMBO_HORDE KindOf enter test ported. |
+| Combo hordes (ComboHorde merge) and joining a horde (CombineHordeSpecialPower) (HordeContain (ComboHorde), CombineHordeSpecialPower) | RotWK 1:1 | partial | medium | 1 | engine/src/GameLogic/Object/Contain/HordeCombine.cpp; GameLogic/Module/CombineHordeSpecialPower.cpp; GameLogic/AI/AICombineState.cpp; GameLogic/Object/Contain/HordeContain.cpp (parseComboHorde) | RW 0x8CCCB4, 0x871D41, 0x876481; RW parse 0xC5B178/0xC5B18C; MSG_COMBINE_HORDES_WITH_OBJECT | S-083, S-6005, S-6006 | size: small if data needs it | Parsed only; HordeContain.h says 2.01 data has none (not verified in census). COMBO_HORDE KindOf enter test ported. Lane COMBINE-1: CombineHordeSpecialPower, AICombineState and HordeContain::canCombineWith / combine ported (leader and banner carrier join); the merge itself is stop S-6006. |
 | HordeWorkerAIUpdate (HordeWorkerAIUpdate) | missing | stub | high | 1 | (runs as base AIUpdateInterface) | BFME2 decomp Object/Update/HordeWorkerAIUpdate*.cpp (6 files, 500 lines) | S-222 | size: ~500 LOC | RohanPeasantHorde carries it (engine/tests/data/object_model/rotwk201_template_modules.tsv, ModuleTag_HordeAIUpdate); runs as the base AIUpdateInterface (AIUpdate.cpp:2435, S-222). SupplyTruckAIUpdate.h:6 and EconomyModules.h:5 call it unused by retail: wrong |
 | ProductionQueueHordeContain (horde whose members come from a production queue) (ProductionQueueHordeContain) | RotWK 1:1 | full | high | 1 | engine/src/GameLogic/Object/Contain/ProductionQueueHordeContain.cpp | BFME2 decomp Object/Contain/ProductionQueueHordeContain*.cpp (8 files, 599 lines) |  |  | issue #178: bound at ProductionQueueHordeContain.cpp:69-77, registered from LogicModules.cpp:123; no open stop in its files; depends: production |
 | SplitHordeSpecialPower (split a horde) (SplitHordeSpecialPower) | missing | none | high | 1 | (none: UnportedModule) | BFME2 decomp Object/SpecialPower/SplitHordeSpecialPower*.cpp (4 files, 221 lines) | S-140 | size: ~250 LOC | module-coverage: missing, 1 template. |
