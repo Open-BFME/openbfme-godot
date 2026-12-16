@@ -178,6 +178,7 @@ include(cmake/FireWeaponCollide.cmake)   # lane FWCOLLIDE-1: FireWeaponCollide (
 include(cmake/PartTheHeavensUpdate.cmake)
 include(cmake/CivilianSpawn.cmake)
 include(cmake/ShipSlowDeathBehavior.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
+include(cmake/ClearanceTestingSlowDeathGeometry.cmake)
 include(cmake/Structure.cmake)  # OPENBFME_STRUCTURE_SOURCES / OPENBFME_STRUCTURE_TESTS (lane COMBAT-2)
 include(cmake/Spell.cmake)      # OPENBFME_SPELL_SOURCES / OPENBFME_SPELL_TESTS (lane SPELL-1)
 include(cmake/Port43.cmake)     # PORT-43: GameData/PowerLimit -> GameLogic + 0x118 (issue #128; OPENBFME_PORT43_TESTS)
@@ -823,6 +824,7 @@ add_executable(openbfme_tests
       tests/test_part_the_heavens_update.cpp
       tests/test_civilian_spawn.cpp
       tests/test_modgap2_ship_death.cpp
+      tests/test_modgap2_clearance_geometry.cpp
     ${OPENBFME_PORT426_TESTS}
     ${OPENBFME_PORT330_TESTS}
     tests/test_local_98.cpp
