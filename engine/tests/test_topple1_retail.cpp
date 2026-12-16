@@ -74,11 +74,19 @@ TEST_CASE("topple1 retail: a Fornost_FallingTower of map wor ang fornost killed 
 	// the map's own defences (AmonSulTower2) shoot the trolls too: count only the damage whose source is the falling tower
 	int f = 0, onCrush = -1, offCrush = -1, toppling = -1;
 	float onLast = on0, offLast = off0;
+	std::string drops;
 	const auto crushed = [&](ObjectID id, float &last) {
 		Object *o = g.game->logic().findObjectByID(id);
 		const ActiveBody *ab = o ? dynamic_cast<const ActiveBody *>(o->getBodyModule()) : nullptr;
 		const float h = o ? healthOf(o) : 0.0f;
-		const bool hit = ab && h < last && ab->lastDamager() == towerId;
+		// PR #387 (RW 0x8C4294 .. 0x8C42F5): a hit within a frame of the last one replaces the damage record only when its source is infantry, cavalry
+		// or a faction structure, so the defences' record outlives the tower's crush; a drop of 500 or more in one frame is the crush (measured: the
+		// defences' shots take 76 each, the crush takes the 892 the unit on the line has left at frame 29)
+		const bool hit = ab && h < last && (ab->lastDamager() == towerId || last - h >= 500.0f);
+		if (ab && h < last)
+		{
+			drops += std::to_string(f) + ":" + std::to_string((int)(last - h)) + (ab->lastDamager() == towerId ? "t " : " ");
+		}
 		last = h;
 		return hit;
 	};
@@ -98,6 +106,7 @@ TEST_CASE("topple1 retail: a Fornost_FallingTower of map wor ang fornost killed 
 			offCrush = f;
 		}
 	}
+	MESSAGE("health drops (frame:amount, t = the tower holds the record): " << drops);
 	MESSAGE("toppling at " << toppling << ", the tower's damage to the unit on the fall line at " << onCrush << ", off the line " << offCrush);
 	CHECK(t->state() == TOPPLESTATE_DONE);
 	CHECK(toppling == 0);
