@@ -322,6 +322,196 @@ TEST_CASE("script4 TEAM_RECRUIT_UNITS_FROM_TEAM (RW 0x7C2C7A -> Team RW 0x7A449F
 	CHECK(e.stats().unportedActions.empty());
 }
 
+namespace
+{
+// RECRUIT_COMBO_UNITS_FROM_TEAM: parts (plain units; PartA names two BuildVariations), combo templates (COMBO_HORDE + HordeContain SplitHorde, never
+// spawned) and PikeHorde, a SwordHorde whose ComboHorde names ArcherHorde
+std::string comboPart(const char *name, const char *extra = "")
+{
+	return std::string("Object ") + name + "\n  KindOf = INFANTRY SELECTABLE\n" + extra +
+		   "  Geometry = CYLINDER\n  GeometryMajorRadius = 8\n  GeometryMinorRadius = 8\n  GeometryHeight = 20\n"
+		   "  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\nEnd\n";
+}
+
+std::string comboTemplate(const char *name, const char *kindOf, const std::vector<const char *> &splitResults)
+{
+	std::string s = std::string("Object ") + name + "\n  KindOf = " + kindOf + "\n  Behavior = HordeContain ModuleTag_Contain\n";
+	int rank = 1;
+	for (const char *r : splitResults)
+	{
+		s += std::string("    SplitHorde = SplitResult:") + r + " UnitType:Swordsman RankNumber:" + std::to_string(rank++) + "\n";
+	}
+	return s + "  End\nEnd\n";
+}
+
+std::string comboObjects()
+{
+	std::string s = comboPart("PartA", "  BuildVariations = PartA1 PartA2\n") + comboPart("PartA1") + comboPart("PartA2") + comboPart("PartB") +
+					comboPart("PartC") + comboPart("PartD");
+	s += comboTemplate("ComboAB", "HORDE COMBO_HORDE", { "PartA", "PartB", "PartC" }); // a third SplitResult is never read
+	s += comboTemplate("ComboCD", "HORDE COMBO_HORDE", { "PartC", "PartD" });
+	s += comboTemplate("ComboOne", "HORDE COMBO_HORDE", { "PartA" });     // one SplitHorde: nothing
+	s += comboTemplate("NotCombo", "HORDE", { "PartA", "PartB" });        // no COMBO_HORDE: nothing
+	s += comboTemplate("ComboMissing", "HORDE COMBO_HORDE", { "PartA", "NoSuchPart" });
+	s += comboTemplate("SwordArcherCombo", "HORDE COMBO_HORDE", { "SwordHorde", "ArcherHorde" });
+	s += comboTemplate("PikeArcherCombo", "HORDE COMBO_HORDE", { "PikeHorde", "ArcherHorde" });
+	s += comboTemplate("DummySwordCombo", "HORDE COMBO_HORDE", { "Dummy", "SwordHorde" });
+	s += "Object PikeHorde\n"
+		 "  KindOf = HORDE MELEE_HORDE LARGE_RECTANGLE_PATHFIND SELECTABLE CAN_ATTACK\n"
+		 "  Geometry = BOX\n  GeometryMajorRadius = 30\n  GeometryMinorRadius = 45\n  GeometryHeight = 20\n"
+		 "  Body = ImmortalBody ModuleTag_Body\n    MaxHealth = 1\n  End\n"
+		 "  Behavior = HordeAIUpdate ModuleTag_AI\n  End\n"
+		 "  Behavior = HordeContain ModuleTag_Contain\n"
+		 "    RankInfo = RankNumber:1 UnitType:Swordsman Position:X:50 Y:0 Position:X:50 Y:20 Position:X:50 Y:-20\n"
+		 "    InitialPayload = Swordsman 3\n"
+		 "    ComboHorde = Target:ArcherHorde Result:PikeArcherCombo\n"
+		 "  End\n"
+		 "  LocomotorSet\n    Locomotor = HordeLoco\n    Condition = SET_NORMAL\n    Speed = 50\n  End\n"
+		 "End\n";
+	return s;
+}
+
+bool hasNotePrefix(ScriptEngine &e, const std::string &prefix)
+{
+	for (const auto &kv : e.stats().notes)
+	{
+		if (kv.first.compare(0, prefix.size(), prefix) == 0)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+struct ComboWorld
+{
+	combattest::CombatWorld w;
+	ScriptEngine &e;
+	Team *src = nullptr;
+	Team *dst = nullptr;
+	Team *def = nullptr;
+
+	ComboWorld() : w(comboObjects().c_str()), e(w.logic->scriptEngine())
+	{
+		startEngine(*w.logic);
+		Player *alice = w.playerOf('A');
+		TeamFactory &teams = w.logic->players().teams();
+		src = teams.createTeam(teams.initTeam("ComboSrc", alice, false), true);
+		dst = teams.createTeam(teams.initTeam("ComboDst", alice, false), true);
+		def = alice->getDefaultTeam();
+		REQUIRE(src);
+		REQUIRE(dst);
+		REQUIRE(def);
+		REQUIRE(def != src);
+		REQUIRE(def != dst);
+	}
+	// a unit in the source team, in this order
+	Object *add(const char *name, float x)
+	{
+		Object *o = w.unit(name, 'A', x, 500.0f);
+		o->setTeam(src);
+		return o;
+	}
+	void recruit(const std::string &type, int count)
+	{
+		run(e, act("RECRUIT_COMBO_UNITS_FROM_TEAM", { sp(3, qual(dst)), ip(0, count), sp(61, type), sp(3, qual(src)) }));
+	}
+};
+} // namespace
+
+TEST_CASE("script4 RECRUIT_COMBO_UNITS_FROM_TEAM (case 535, RW 0x7CEB9B -> RW 0x7CAE09 -> Team RW 0x7A4606): the nine retail uses name combo templates "
+		  "RotWK 2.01 lacks; a type that is no COMBO_HORDE with two SplitHorde entries naming templates does nothing")
+{
+	ComboWorld c;
+	Object *a1 = c.add("PartA1", 100.0f);
+	Object *b = c.add("PartB", 200.0f);
+	// the census: <This Team> recruits from itself, count 5, an Isengard / Mordor / Gondor / Rohan combo name; none is a RotWK 2.01 template
+	for (const char *type : { "IsengardCrossbowPikemanComboHorde", "IsengardFighterCrossbowComboHorde", "MordorFighterArcherComboHorde",
+							  "GondorFighterArcherComboHorde", "GondorTowerArcherComboHorde", "RohanPeasantArcherComboHorde" })
+	{
+		c.recruit(type, 5);
+	}
+	c.recruit("PartA", 5);        // a template, but no COMBO_HORDE (RW 0x7A4680)
+	c.recruit("NotCombo", 5);     // HORDE with two SplitHorde entries, no COMBO_HORDE
+	c.recruit("ComboOne", 5);     // one SplitHorde entry (RW 0x7A46E2: more than one needed)
+	c.recruit("ComboMissing", 5); // the second SplitResult names no template (RW 0x7A4721)
+	c.recruit("", 5);
+	CHECK(a1->getTeam() == c.src);
+	CHECK(b->getTeam() == c.src);
+	CHECK(c.dst->getFirstMember() == nullptr);
+	CHECK(c.e.stats().unportedActions.empty());
+	CHECK(c.e.stats().notes.empty());
+}
+
+TEST_CASE("script4 RECRUIT_COMBO_UNITS_FROM_TEAM (Team RW 0x7A4606): one of each SplitResult from the source's members, a later BuildVariation "
+		  "replacing the first part found (RW 0x7A407A); the pair joins the player's default team; no HORDE: no combination; the count is tested after a pass")
+{
+	ComboWorld c;
+	Object *a1 = c.add("PartA1", 100.0f);
+	Object *a2 = c.add("PartA2", 200.0f);
+	Object *b1 = c.add("PartB", 300.0f);
+	Object *a3 = c.add("PartA1", 400.0f);
+	Object *b2 = c.add("PartB", 500.0f);
+	Object *pc = c.add("PartC", 600.0f);
+	Object *pd = c.add("PartD", 700.0f);
+	REQUIRE(c.src->getFirstMember() == a1); // the member list keeps the order of joining
+	c.recruit("ComboAB", 5);
+	// PartA1 is taken first (among PartA's BuildVariations), PartA2 replaces it (RW 0x7A477B .. 0x7A478A); the first PartB is the second part and
+	// the scan stops there (RW 0x7A47B3), before the later PartA1
+	CHECK(a2->getTeam() == c.def);
+	CHECK(b1->getTeam() == c.def);
+	CHECK(a1->getTeam() == c.src);
+	CHECK(a3->getTeam() == c.src);
+	CHECK(b2->getTeam() == c.src);
+	CHECK(pc->getTeam() == c.src); // ComboAB's third SplitResult is never read
+	CHECK(c.dst->getFirstMember() == nullptr); // no combination, nothing recruited
+	// an object list: count 0 ends the worker after the first name's pass (RW 0x7A48C1: 0 >= 0), so ComboCD's parts stay; a3 replaces a1 again
+	c.e.objectListAdd("Combos", "ComboAB", true);
+	c.e.objectListAdd("Combos", "ComboCD", true);
+	c.recruit("Combos", 0);
+	CHECK(a3->getTeam() == c.def);
+	CHECK(b2->getTeam() == c.def);
+	CHECK(a1->getTeam() == c.src);
+	CHECK(pc->getTeam() == c.src);
+	CHECK(pd->getTeam() == c.src);
+	// count 1: ComboAB finds no pair any more, the next name does
+	c.recruit("Combos", 1);
+	CHECK(pc->getTeam() == c.def);
+	CHECK(pd->getTeam() == c.def);
+	CHECK(a1->getTeam() == c.src); // no PartB left for it
+	CHECK(c.dst->getFirstMember() == nullptr);
+	CHECK(c.e.stats().unportedActions.empty());
+	CHECK(c.e.stats().notes.empty());
+}
+
+TEST_CASE("script4 RECRUIT_COMBO_UNITS_FROM_TEAM: the HORDE part asks its HordeContainInterface slot 0x70 (RW 0x871D41): no ComboHorde entry naming the "
+		  "other horde: no; a named one, or a part that is no horde, would combine (slot 0x74, RW 0x876481, not ported: S-7680 noted, nothing recruited)")
+{
+	ComboWorld c;
+	Object *sword = c.add("SwordHorde", 100.0f);
+	Object *archer = c.add("ArcherHorde", 300.0f);
+	c.recruit("SwordArcherCombo", 5);
+	CHECK(sword->getTeam() == c.def);
+	CHECK(archer->getTeam() == c.def);
+	CHECK_FALSE(hasNotePrefix(c.e, "[S-7680]")); // SwordHorde has no ComboHorde entry: RW 0x87043B finds none
+	Object *pike = c.add("PikeHorde", 500.0f);
+	Object *archer2 = c.add("ArcherHorde", 700.0f);
+	c.recruit("PikeArcherCombo", 5);
+	CHECK(pike->getTeam() == c.def);
+	CHECK(archer2->getTeam() == c.def);
+	CHECK(hasNotePrefix(c.e, "[S-7680] RECRUIT_COMBO_UNITS_FROM_TEAM: the horde combination (HordeContainInterface slot 0x74"));
+	CHECK(c.dst->getFirstMember() == nullptr);
+	// the first part is no HORDE: the second asks; a Dummy is in no horde: the leader / banner carrier path (RW 0x871DFE)
+	Object *dummy = c.add("Dummy", 100.0f);
+	Object *sword2 = c.add("SwordHorde", 300.0f);
+	c.recruit("DummySwordCombo", 5);
+	CHECK(dummy->getTeam() == c.def);
+	CHECK(sword2->getTeam() == c.def);
+	CHECK(hasNotePrefix(c.e, "[S-7680] RECRUIT_COMBO_UNITS_FROM_TEAM: the leader / banner carrier test"));
+	CHECK(c.dst->getFirstMember() == nullptr);
+	CHECK(c.e.stats().unportedActions.empty());
+}
+
 TEST_CASE("script4 UNIT_SET_MODELCONDITION_FOR_DURATION (RW 0x7C6404 -> Object RW 0x695209): a lone unit's timed bit for _ftol2(5 * seconds) frames, a "
 		  "zero duration for good; a horde's share: cvttss2si(n * fraction + 0.5) members chosen with one logic random draw per member")
 {

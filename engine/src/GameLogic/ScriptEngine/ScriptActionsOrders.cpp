@@ -35,6 +35,14 @@
 //     centre over its live members (RW 0x7A02E1), once; up to the count: over the source prototype's teams, newest first (prototype + 0x334), their
 //     members in order: of the type (RW 0x73D5C2, or the list, RW 0x778EA0), not DISABLED_HELD (+ 0x1C8 bit 3), recruitable (AI + 0x3BE): the nearest by
 //     the squared 2D distance, a tie going to the later one (<=); it joins the destination (Object::setTeam RW 0x69954A).
+//   * RECRUIT_COMBO_UNITS_FROM_TEAM (535) RW 0x7CEB9B -> RW 0x7CAE09 -> Team RW 0x7A4606: the destination (made when missing) and the source; the type's
+//     object list, else a list of the one name. Per name: a COMBO_HORDE template (+ 0x115 bit 6) whose first HordeContain data (ModuleData vslot 0x54)
+//     has two or more SplitHorde entries; their first two SplitResults are the parts. A pass over the source prototype's teams (newest first) and
+//     their members finds one of each part (equivalent, RW 0x73D5C2, or among the part's BuildVariations, RW 0x7A407A, which replaces one already
+//     found); both join the destination player's default team; then the part that is a HORDE asks its HordeContainInterface slot 0x70 (RW 0x871D41)
+//     and slot 0x74 (RW 0x876481) combines the two, the result joins the destination, counts, and the pass repeats; without a combination the next
+//     name. The count is tested only after a pass (RW 0x7A48BE). RotWK 2.01 defines none of the combo templates the nine library uses name
+//     (IsengardCrossbowPikemanComboHorde ... RohanPeasantArcherComboHorde) and no ComboHorde entry (all commented out), so there it does nothing.
 //   * TEAM_RECRUIT_UNITS (397) RW 0x7C2BFB (the case RW 0x7CEAF2 .. 0x7CEB1E) -> Team RW 0x7A491C: params 0 team (RW 0x759FDA, found only), 1 count
 //     (int), 2 unit type (a template RW 0x6D1305 or an object list RW 0x759158). The radius (RW 0x7C2C47 -> RW 0x7A0956(0) over the team's members):
 //     with a live member it is AIData MaxRecruitRadius ([TheGameLogic 0xDE4B40] + 0x18 + 0x5C, read RW 0x7C2C5B), without one the constant 1000000.0
@@ -116,7 +124,8 @@
 // INFERENCE / NOT PORTED: the AI recruitable flag (AI + 0x3BE) is read as true (ZH's default; its only writer, the panel flag AI_Recruitable, is not
 // ported, S-1186); (lane BFME2CAMP1 ported the area guards UNIT_ / TEAM_GUARD_AREA[_FROM_POSITION] and the squad attacks TEAM_ / NAMED_ATTACK_TEAM,
 // AIHunt.cpp); the command-button types that Object::doCommandButton* lacks (fire weapon, the message-stream commands ..., stop S-5305) are noted by
-// name (S-1190).
+// name (S-1190). RECRUIT_COMBO_UNITS_FROM_TEAM: the horde combination itself (slot 0x74, RW 0x876481) and slot 0x70's leader / banner carrier path
+// are not ported (S-7680: noted, nothing recruited; the pair stays in the default team).
 
 #include "GameLogic/ScriptEngine/ScriptActions.h"
 #include "Common/PlayerHeroList.h"
@@ -143,6 +152,7 @@
 #include "GameLogic/Module/CommandButtonHuntUpdate.h"
 #include "GameLogic/Module/SpawnBehavior.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
+#include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/ObjectCommandButton.h"
@@ -606,6 +616,203 @@ bool doCommandButtonOnTarget(Object &o, const CommandButton &b, Object &target)
 	                                                   : ObjectCommandButton::doCommandButtonAtObject(o, &b, &target, CMD_FROM_SCRIPT);
 }
 
+// RW 0x7A407A(ecx = the object's template, eax = ref): the object's template name (+ 0x64) is one of ref's BuildVariations (+ 0x330), compared exactly
+// (RW 0x4065AA); an empty list answers false
+bool inBuildVariations(GameLogic &logic, const ThingTemplate *objectTemplate, const ThingTemplate *ref)
+{
+	if (!objectTemplate || !ref)
+	{
+		return false;
+	}
+	for (const std::string &n : logic.templateInfo(ref).buildVariations)
+	{
+		if (n == objectTemplate->getName())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// HordeContainInterface vslot 0x70 (RW 0x871D41) of the horde `owner`, asked by RW 0x7A4847 / 0x7A4878 whether `other` can join it
+enum class ComboTest
+{
+	NO,
+	YES,        // retail goes on to the combination (vslot 0x74), not ported: S-7680
+	LEADER_PATH // `other` is no horde and in none: the LeadersAllowed / BannerCarriersAllowed tests (RW 0x871DFE .. 0x871E82), not ported: S-7680
+};
+
+ComboTest hordeCanCombine(const Object &owner, const HordeContainModuleData &data, const Object *other)
+{
+	// RW 0x871D52 .. 0x871DC6, in this order: `other` effectively dead (+ 0x458 bit 0), its status 0x3B (DEPLOYED) or 0x3E (TEMPORARILY_DEFECTED), the
+	// owner's 0x3E, any disabled bit of `other` (RW 0x9325B4 over + 0x1C8), its model condition 0xDA (JUST_BUILT, RW 0x46E918 over + 0x10C)
+	if (!other || other->isEffectivelyDead() || other->testStatus(0x3B) || other->testStatus(0x3E) || owner.testStatus(0x3E) ||
+		other->getDisabledMask() != 0 || other->testModelCondition(0xDA))
+	{
+		return ComboTest::NO;
+	}
+	const Object *otherHorde = other->getHordeObject(false); // RW 0x693A1A(0)
+	if (owner.getControllingPlayer() != other->getControllingPlayer()) // RW 0x68B678 twice, RW 0x871DEC
+	{
+		return ComboTest::NO;
+	}
+	if (!otherHorde)
+	{
+		return ComboTest::LEADER_PATH;
+	}
+	if (otherHorde == &owner) // RW 0x871E92
+	{
+		return ComboTest::NO;
+	}
+	// RW 0x87043B: the owner's ComboHorde entries (module data + 0x198) in order, the first whose Target equals the other horde's template name
+	// (+ 0x64, exact: RW 0x4065AA); none: no
+	bool named = false;
+	for (const ComboHordeEntry &e : data.m_comboHorde)
+	{
+		if (e.target == otherHorde->getTemplate()->getName())
+		{
+			named = true;
+			break;
+		}
+	}
+	if (!named)
+	{
+		return ComboTest::NO;
+	}
+	// RW 0x871ECE .. 0x871F02: neither the other horde nor the owner UNDER_CONSTRUCTION (2) or UNSELECTABLE (3)
+	if (otherHorde->testStatus(2) || otherHorde->testStatus(3) || owner.testStatus(2) || owner.testStatus(3))
+	{
+		return ComboTest::NO;
+	}
+	return ComboTest::YES;
+}
+
+// Team RW 0x7A4606 (dst = this, the type names, the count, the source team): the number recruited. See the header (RECRUIT_COMBO_UNITS_FROM_TEAM)
+std::int32_t recruitComboUnits(ScriptEngine &engine, GameLogic &logic, Team &dst, const std::vector<std::string> &types, std::int32_t count, Team &src)
+{
+	static const int comboHorde = ObjectTemplateInfoBuilder::kindOfIndex("COMBO_HORDE"); // template + 0x115 bit 6
+	static const int horde = ObjectTemplateInfoBuilder::kindOfIndex("HORDE");             // template + 0x114 & 0x2000 (+ 0x115 bit 5)
+	std::int32_t recruited = 0;
+	// RW 0x7A4616 .. 0x7A463E: no source, no list or an empty one: 0. Retail reads the source's prototype (+ 0x30) without a test; this Team may have none
+	if (!src.getPrototype() || types.empty() || comboHorde < 0 || horde < 0)
+	{
+		return 0;
+	}
+	for (const std::string &typeName : types) // RW 0x7A4656 .. 0x7A48EE: the names in order (RW 0x603B6A)
+	{
+		// RW 0x7A4673 .. 0x7A4687: the name's template (RW 0x6D1305), a COMBO_HORDE
+		const ThingTemplate *combo = logic.things().findTemplate(typeName);
+		if (!combo || !MaskTest(logic.templateInfo(combo).kindOf, (unsigned)comboHorde))
+		{
+			continue;
+		}
+		// RW 0x7A468D .. 0x7A46CB: the first behavior module (template + 0x2E4, 0x14-byte entries, RW 0x73C667) whose data answers ModuleData vslot 0x54
+		// (HordeContain's data RW 0xC5BE10: RW 0x8CEF91 returns itself; the base RW 0x851E97 null). INFERENCE: HorseHordeContain's data (the port's
+		// same class) answers too and no other data class does
+		const HordeContainModuleData *data = nullptr;
+		for (const ThingTemplate::Nugget &n : combo->behaviorModules().nuggets())
+		{
+			if (const auto *typed = dynamic_cast<const HordeContainBehaviorData *>(n.data.get()))
+			{
+				data = &typed->horde;
+				break;
+			}
+		}
+		// RW 0x7A46D0 .. 0x7A4721: its SplitHorde list (+ 0x1A4, entry pointers) holds more than one entry; the first two SplitResults name templates
+		if (!data || data->m_splitHorde.size() <= 1)
+		{
+			continue;
+		}
+		const ThingTemplate *ta = logic.things().findTemplate(data->m_splitHorde[0].splitResult);
+		const ThingTemplate *tb = logic.things().findTemplate(data->m_splitHorde[1].splitResult);
+		if (!ta || !tb)
+		{
+			continue;
+		}
+		for (;;) // RW 0x7A4734: one pass per combination
+		{
+			Object *first = nullptr;
+			Object *second = nullptr;
+			bool combined = false; // RW 0x7A4744 (ebp - 0xD)
+			// RW 0x7A4734 .. 0x7A47E1: the source prototype's teams from the list head (+ 0x334, newest first; the next + 0x40, RW 0x895BF7), their members
+			// in order (RW 0x66362D / 0x6632C9), until both are found. For the first SplitResult: while none is found, a member equivalent to it
+			// (RW 0x73D5C2); then (and when that fails) a member among its BuildVariations (RW 0x7A407A) replaces the one found. A member taken for the
+			// first is not tried for the second; the second the same way
+			const std::vector<Team *> instances = src.getPrototype()->teams();
+			for (auto it = instances.rbegin(); it != instances.rend() && !(first && second); ++it)
+			{
+				for (Object *o = (*it)->getFirstMember(); o; o = o->friend_teamNext())
+				{
+					const ThingTemplate *t = o->getTemplate();
+					if ((!first && ScriptConditions::equivalentTemplates(t, ta)) || inBuildVariations(logic, t, ta))
+					{
+						first = o;
+					}
+					else if ((!second && ScriptConditions::equivalentTemplates(t, tb)) || inBuildVariations(logic, t, tb))
+					{
+						second = o;
+					}
+					if (first && second)
+					{
+						break;
+					}
+				}
+			}
+			if (first && second)
+			{
+				// RW 0x7A47F9: the squared edge distance of the two (RW 0x66352C) is read only for the combined object below (none in this port)
+				if (Player *p = dst.getControllingPlayer()) // RW 0x7A4805 (RW 0x79FD6F): both join that player's default team (+ 0x30C), RW 0x69954A
+				{
+					Team *def = p->getDefaultTeam();
+					first->setTeam(def);
+					second->setTeam(def);
+				}
+				// RW 0x7A4825 .. 0x7A4889: the first when its template is a HORDE, else the second when its is, asks its horde interface (RW 0x68C866)
+				// slot 0x70 for the other; yes: slot 0x74(other, horde, 0) makes the combination
+				Object *hordeObject = nullptr;
+				Object *other = nullptr;
+				if (MaskTest(logic.templateInfo(first->getTemplate()).kindOf, (unsigned)horde))
+				{
+					hordeObject = first;
+					other = second;
+				}
+				else if (MaskTest(logic.templateInfo(second->getTemplate()).kindOf, (unsigned)horde))
+				{
+					hordeObject = second;
+					other = first;
+				}
+				ContainModuleInterface *contain = hordeObject ? hordeObject->getContain() : nullptr;
+				const HordeContain *hc = contain && contain->getHordeContainInterface() ? dynamic_cast<const HordeContain *>(contain) : nullptr;
+				if (hc)
+				{
+					const ComboTest test = hordeCanCombine(*hordeObject, hc->hordeData(), other);
+					if (test != ComboTest::NO)
+					{
+						// retail: YES -> slot 0x74 (RW 0x876481) makes the combined object, which joins `dst` (RW 0x7A4897), counts, sets the flag and, when
+						// the pair's squared edge distance is above 22500 (150^2, RW 0xC31554), is teleported to its own position (RW 0x696E63(pos, 0));
+						// LEADER_PATH -> the leader / banner carrier tests decide first. Neither is ported: nothing is recruited (as a null result)
+						engine.note(std::string("[S-7680] RECRUIT_COMBO_UNITS_FROM_TEAM: ") +
+							(test == ComboTest::YES ? "the horde combination (HordeContainInterface slot 0x74, RW 0x876481)"
+													: "the leader / banner carrier test of the horde combination (slot 0x70, RW 0x871DFE)") +
+							" is not ported; " + hordeObject->getTemplate()->getName() + " and " + other->getTemplate()->getName() + " stay apart");
+					}
+				}
+			}
+			// RW 0x7A48BE .. 0x7A48CA: the count reached ends the worker, also after a pass without a combination (a count of 0 or less ends it after the
+			// first such pass); a combination scans again, otherwise the next name
+			if (recruited >= count)
+			{
+				return recruited;
+			}
+			if (!combined)
+			{
+				break;
+			}
+		}
+	}
+	return recruited;
+}
+
 } // namespace
 
 bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionRec &a, const std::string &name)
@@ -949,6 +1156,26 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 			}
 			best->setTeam(dst); // RW 0x69954A
 		}
+		return true;
+	}
+	if (name == "RECRUIT_COMBO_UNITS_FROM_TEAM")
+	{
+		// RW 0x7CEB9B (case 535) -> RW 0x7CAE09(team, count, type, source): the destination made when missing (RW 0x759FDA(.., 1)), the source found
+		// only; the type's object list (RW 0x759158), else a list of the one name (RW 0x778E37 / 0x778F6C: no template test) -> Team RW 0x7A4606
+		Team *dst = ScriptConditions::team(engine, param(a, 0).stringValue, true);
+		Team *src = dst ? ScriptConditions::team(engine, param(a, 3).stringValue) : nullptr;
+		if (!dst || !src)
+		{
+			return true;
+		}
+		std::vector<std::string> single;
+		const std::vector<std::string> *types = engine.findObjectList(param(a, 2).stringValue);
+		if (!types)
+		{
+			single.push_back(param(a, 2).stringValue);
+			types = &single;
+		}
+		recruitComboUnits(engine, logic, *dst, *types, param(a, 1).intValue, *src);
 		return true;
 	}
 	if (name == "SET_UNIT_REFERENCE")
