@@ -708,9 +708,54 @@ void LiveGameAudio::drainDeferredAudio()
 	AudioApi::drainDeferred();
 }
 
+bool LiveGameAudio::applySoundTypeRequest(AudioManager &audio, const ScriptClientRequest &r)
+{
+	const std::string &a = r.action;
+	if (a == "SOUND_REMOVE_ALL_DISABLED")
+	{
+		return true; // RW: case 324 is the switch's break (RW 0x7CF846)
+	}
+	if (a == "SOUND_ENABLE_ALL")
+	{
+		audio.enableAllAudioEvents(VIEW_TACTICAL);
+		return true;
+	}
+	const bool disable = a == "SOUND_DISABLE_TYPE", enable = a == "SOUND_ENABLE_TYPE", remove = a == "SOUND_REMOVE_TYPE";
+	if (!disable && !enable && !remove)
+	{
+		return false;
+	}
+	if (r.params.empty())
+	{
+		return true;
+	}
+	const std::string &name = r.params[0].stringValue;
+	if (disable)
+	{
+		audio.disableAudioEvent(name, VIEW_TACTICAL);
+	}
+	else if (enable)
+	{
+		audio.enableAudioEvent(name, VIEW_TACTICAL);
+	}
+	else
+	{
+		audio.removePlayingAudio(name, VIEW_TACTICAL);
+	}
+	return true;
+}
+
 bool LiveGameAudio::applyScriptRequest(const ScriptClientRequest &r)
 {
 	const std::string &a = r.action;
+	if (a == "SOUND_DISABLE_TYPE" || a == "SOUND_ENABLE_TYPE" || a == "SOUND_ENABLE_ALL" || a == "SOUND_REMOVE_TYPE" || a == "SOUND_REMOVE_ALL_DISABLED")
+	{
+		if (audioAlive() && applySoundTypeRequest(m_audio, r))
+		{
+			++m_scriptAudio.soundTypes;
+		}
+		return true;
+	}
 	// lane CAMPUI-1: MISSION_OBJECTIVE_SOUND is the tracker's ObjectiveAdded / ObjectiveCompletedSound (RW 0x835FAE / 0x836097: an AudioEventRTS with the local
 	// player's index, TheAudio vslot 100), played as PLAY_SOUND_EFFECT plays
 	const bool sound = a == "PLAY_SOUND_EFFECT" || a == "SPEECH_PLAY" || a == "SOUND_PLAY_NAMED" || a == "PLAY_SOUND_EFFECT_AT" || a == "MISSION_OBJECTIVE_SOUND";
@@ -1063,8 +1108,10 @@ std::vector<std::string> LiveGameAudio::acceptanceStops()
 		"[S-706] object ambient sounds: the rules are ZH's Drawable::startAmbientSound (damage-state sound with the pristine fallback, MaxRange gate for non global "
 		"non critical sounds) read as donor; RotWK's own drawable ambient code was not read: SoundAmbientBattle, the per-object custom ambient info "
 		"(ZH m_customSoundAmbientInfo), the time of day and the script enable flags are not ported, and an out-of-range ambient is retried every frame",
-		"[S-707] object sounds not ported: SoundCreated, SoundOnDamaged / ReallyDamaged, SoundEnter / Exit, SoundPromoted*, SoundStealthOn / Off, SoundImpact, "
-		"SoundCrushing, SoundFallingFromPlane, SoundAmbientBattle (the death, impact and FireFX sounds are FX list nuggets: FX-2's lane). Done in AUDIO-2 "
+		"[S-707] object sounds not ported: SoundCreated, SoundEnter / Exit, SoundStealthOn / Off, SoundImpact, "
+		"SoundCrushing, SoundFallingFromPlane, SoundAmbientBattle (the death, impact and FireFX sounds are FX list nuggets: FX-2's lane). Lane OBJSOUND-1: "
+		"SoundOnDamaged / ReallyDamaged at a hit's damage state change (ActiveBody::attemptDamage RW 0x8C4422, the template row without the drawable's "
+		"selectors RW 0x676A8A); SoundPromoted* is not ported: no live caller found (RW 0x6957B9 is unreferenced) and no retail template sets it. Done in AUDIO-2 "
 		"part 2: the weapon FireSound (RW 0x8E3411), SoundMoveStart / Loop (S-712), VoiceFullyCreated at construction completion (RW 0x857D6C .. 0x857DBA: "
 		"GettingBuiltBehavior::checkCompletion posts it right before m_completedOnce = true, guarded by !m_completedOnce && frame >= 5; retail's +0x33 is "
 		"m_completedOnce), LargeGroupAudio (S-248)",
@@ -1086,6 +1133,6 @@ std::vector<std::string> LiveGameAudio::acceptanceStops()
 		"[S-1464] footsteps (lane AUDIO-4: AnimationSoundClientBehavior and TheAnimationSoundModuleManager, RW 0x8CE75B / 0x83F321): the module's slot 11 is read as "
 		"reactToTransformChange (every re-posed drawable is dirty each render frame), the manager runs once per render frame after the animations advanced "
 		"(retail: per client frame with the lazy advance RW 0x4BFAF4), animations are matched by upper-cased name (retail: name keys)",
-		"[S-1242] retail sound triggers that never fire here (lane AUDIO-3 sweep): CrushDie's TotalCrushSound / BackEndCrushSound / FrontEndCrushSound (RW 0x8895D8: the module is not ported; no retail template uses it), and the S-707 object sounds",
+		"[S-1242] retail sound triggers that never fire here (lane AUDIO-3 sweep): CrushDie's TotalCrushSound / BackEndCrushSound / FrontEndCrushSound (RW 0x8895D8: the module is not ported; no retail template uses it), and the S-707 object sounds not ported yet",
 	};
 }
