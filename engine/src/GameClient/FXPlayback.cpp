@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0. See FXPlayback.h.
 
 #include "GameClient/FXPlayback.h"
+#include "GameClient/ProjectedShadowManager.h"
 
 #include "Common/Audio/AudioEntryPoints.h"
 
@@ -200,6 +201,16 @@ FXServices &FXPlayback::services()
 
 std::vector<std::string> FXPlayback::loadRetailData()
 {
+	return loadRetailData(nullptr);
+}
+
+std::vector<std::string> FXPlayback::loadRetailData(const INIMacroTable &macrosBeforeFX)
+{
+	return loadRetailData(&macrosBeforeFX);
+}
+
+std::vector<std::string> FXPlayback::loadRetailData(const INIMacroTable *macrosBeforeFX)
+{
 	std::vector<std::string> errors;
 	auto run = [&](const char *what, auto &&fn) {
 		try
@@ -215,11 +226,18 @@ std::vector<std::string> FXPlayback::loadRetailData()
 			errors.push_back(std::string(what) + ": " + e.what());
 		}
 	};
-	// retail defines its #define macros in gamedata.ini before any other content file loads (spec ini-and-object-model 3.4)
-	run("GameData.ini macros", [&] {
-		INI ini(m_iniEnv);
-		ini.preprocessFile("Data\\INI\\GameData.ini", INI_LOAD_OVERWRITE);
-	});
+	if (macrosBeforeFX)
+	{
+		m_iniEnv.macros = *macrosBeforeFX;
+	}
+	else
+	{
+		// retail defines its #define macros in gamedata.ini before any other content file loads (spec ini-and-object-model 3.4)
+		run("GameData.ini macros", [&] {
+			INI ini(m_iniEnv);
+			ini.preprocessFile("Data\\INI\\GameData.ini", INI_LOAD_OVERWRITE);
+		});
+	}
 	run("FXParticleSystem.ini", [&] {
 		INI ini(m_iniEnv);
 		ini.load("Data\\INI\\FXParticleSystem.ini", INI_LOAD_OVERWRITE);
@@ -304,6 +322,20 @@ std::uint32_t FXPlayback::addDecal(const FXDecalDesc &desc)
 	d.startFrame = m_frame;
 	m_decals.push_back(d);
 	return m_frame;
+}
+
+void FXPlayback::clearProjectedDecals()
+{
+	m_decals.erase(std::remove_if(m_decals.begin(), m_decals.end(), [](const DecalFx &d) { return d.projected; }), m_decals.end());
+}
+
+void FXPlayback::addProjectedShadow(const Shadow &shadow)
+{
+	for (const ShadowChild *child : { shadow.m_58, shadow.m_5c })
+	{
+		addDecal(shadow.decal(*child));
+		m_decals.back().projected = true;
+	}
 }
 
 void FXPlayback::clearClientEffects()

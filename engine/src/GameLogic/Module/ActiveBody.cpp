@@ -27,8 +27,16 @@
 #include "GameLogic/Module/BloodthirstyUpdate.h"
 #include "GameLogic/Module/HeroModules.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+#include "GameLogic/ObjectCreationList.h"
+#include "GameLogic/Weapon.h"
+#include "Common/AsciiString.h"
+#include "Common/Audio/AudioRequests.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/AI/AIStateMachine.h"
+#include "GameLogic/FXEvents.h"
+#include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Object/Object.h"
 
 #include <cstddef>
@@ -43,16 +51,32 @@ void parseFXName(INI *ini, void *, void *store, const void *)
 	*static_cast<std::string *>(store) = ini->getNextToken();
 }
 
-// RW 0x8C3F1F: one `DamageCreationList = OCL DamageType [BONE_STATE]` line per row (the tokens are kept; the OCL store is not loaded, S-149)
+// RW 0xDB2B04 (theDamageSideNames, the stage of a DamageCreationList entry and of the body's + 0x34)
+const char *const kDamageSideNames[] = { "NONE", "FRONT_DESTROYED", "RIGHT_DESTROYED", "BACK_DESTROYED", "LEFT_DESTROYED", nullptr };
+
+// lane BLDGDEBRIS-1: RW 0x8C3F1F (BFME2 0x4BFD83, tier A; decomp ActiveBody.cpp:2477-2496 Rva004BFD83Parse): the OCL (RW 0x73A368: a name, "None" is
+// none), then two optional tokens scanned (RW 0x42B999, an unknown name is an INI error) in the rock names (RW 0xDB2AF4 = TheFXTriggerNames) and the
+// side names (RW 0xDB2B04); an absent token is 0; the proc reads no further token (the rest of the line is left unread, as every field proc leaves it). The
+// entry is appended (RW 0x6E0A42 on data + 0x58)
 void parseDamageCreation(INI *ini, void *, void *store, const void *)
 {
-	std::vector<std::vector<std::string>> *list = static_cast<std::vector<std::vector<std::string>> *>(store);
-	std::vector<std::string> tokens;
-	for (const char *t = ini->getNextTokenOrNull(); t; t = ini->getNextTokenOrNull())
+	ActiveBodyModuleData::DamageCreation entry;
+	const std::string name = ini->getNextToken();
+	entry.ocl = AsciiStringUtil::compareNoCase(name, "None") == 0 ? std::string() : name;
+	// PORT-45 (community #397): RW 0x8C3F37 -> RW 0x73A368 binds the list now (the store's entry at parse time; none: NULL)
+	if (!entry.ocl.empty() && TheObjectCreationListStore)
 	{
-		tokens.push_back(t);
+		entry.bound = TheObjectCreationListStore->findObjectCreationListShared(entry.ocl);
 	}
-	list->push_back(std::move(tokens));
+	if (const char *t = ini->getNextTokenOrNull())
+	{
+		entry.rock = INI::scanIndexList(t, TheFXTriggerNames);
+	}
+	if (const char *t = ini->getNextTokenOrNull())
+	{
+		entry.stage = INI::scanIndexList(t, kDamageSideNames);
+	}
+	static_cast<std::vector<ActiveBodyModuleData::DamageCreation> *>(store)->push_back(std::move(entry));
 }
 
 // lane OWNERFIX-1: HealingBuffFx (RW 0x73A302, + 0x48) replaces the GameData default the constructor took (RW 0x8C373F); "None" stores none
@@ -145,6 +169,36 @@ BodyDamageType ActiveBody::calcDamageState() const
 	return BODY_PRISTINE;
 }
 
+// RW 0x008C1BF9 (DONOR BFME2 0x004BDAA9): body interface slot 10 (+0x28) ActiveBody::setDamageState
+void ActiveBody::resetDamageState(int state)
+{
+	float target = m_currentHealth;
+	bool valid = true;
+	switch (state)
+	{
+	case BODY_PRISTINE:
+		target = m_maxHealth;
+		break;
+	case BODY_DAMAGED:
+		target = SimMath::mulf32(m_damagedFraction, m_maxHealth);
+		break;
+	case BODY_REALLYDAMAGED:
+		target = SimMath::mulf32(m_reallyDamagedFraction, m_maxHealth);
+		break;
+	case BODY_RUBBLE:
+		target = 0.0f;
+		break;
+	default:
+		valid = false;
+		break;
+	}
+	if (valid)
+	{
+		internalChangeHealth(SimMath::subf32(target, m_currentHealth)); // RW 0x8C1C2D..0x8C1C3D
+	}
+	updateDamageState(false); // RW 0x8C1C43..0x8C1C49
+}
+
 // ZH ActiveBody::setInitialHealth (ActiveBody.cpp): the initial health is a percent of the max health; the current and previous health follow
 void ActiveBody::setInitialHealth(int initialPercent)
 {
@@ -199,12 +253,31 @@ void ActiveBody::crc(StateHasher &h) const
 	{
 		h.addU32((std::uint32_t)m_lastDamageType ^ 0xFA40u); // lane FX-4: hashed only when a hit set it (a game without hits keeps its hash)
 	}
+	if (m_lastDamageNoEffect)
+	{
+		h.addU32(0xD178u); // Local 30, RW 0x744203: record +0x78; false leaves hash unchanged
+	}
+	// lane BLDGDEBRIS-1: the side stage and the side values / flags, hashed only when one is set (a game without siege damage keeps its hash)
+	bool sides = m_sideStage != 0;
+	for (int i = 0; i < 4; ++i)
+	{
+		sides = sides || m_sideDamage[i] != 0.0f || m_sideDestroyed[i];
+	}
+	if (sides)
+	{
+		h.addU32(0x51DEu ^ (std::uint32_t)m_sideStage);
+		for (int i = 0; i < 4; ++i)
+		{
+			h.addFloat(m_sideDamage[i]);
+			h.addBool(m_sideDestroyed[i]);
+		}
+	}
 }
 
 void ActiveBody::evaluateVisualCondition()
 {
-	// RW 0x8C1D53 -> Object RW 0x6903B6: the damage flags follow the stored body state, without the construction suppression of internalChangeHealth.
-	// The ambient-sound / damage-stage tail remains S-653; this is the existing damage-flag mapping.
+	// RW 0x8C1D53 -> Object RW 0x6903B6(state + 0x30, stage + 0x34): the damage flags follow the stored body state, without the construction suppression of
+	// internalChangeHealth. The ambient-sound part (RW 0x67876B, the drawable's) remains S-653.
 	Object &obj = *getObject();
 	Object::ModelConditionBits clear{}, set{};
 	const int damaged = CombatNames::modelCondition("DAMAGED"), really = CombatNames::modelCondition("REALLYDAMAGED"), rubble = CombatNames::modelCondition("RUBBLE");
@@ -218,6 +291,41 @@ void ActiveBody::evaluateVisualCondition()
 		set[(size_t)on >> 5] |= 1u << (on & 31);
 	}
 	obj.clearAndSetModelConditionFlags(clear, set);
+	// lane BLDGDEBRIS-1: the tail of RW 0x6903B6 (BFME2 0x68FCD9, tier B same-shape; decomp ObjectRva0028FCD9.cpp:58). RUBBLE: an object with the model condition
+	// ACTIVELY_BEING_CONSTRUCTED (0x45) gets DESTROYED_WHILST_BEING_CONSTRUCTED (0x14E) for 3 * [RW 0xD9F608] (5) frames through the SMC helper (RW 0x8E2C0F),
+	// and the four DESTROYED_<side> conditions (0x8B .. 0x8E) are cleared. Else, with the model condition REALLYDAMAGED (RW 0x46E918(4), read after the flags
+	// above changed): stage 1 .. 4 sets DESTROYED_FRONT / RIGHT / BACK / LEFT and clears the other three; stage 0 changes none. Without REALLYDAMAGED: the
+	// four are cleared
+	static const int kBeingBuilt = CombatNames::modelCondition("ACTIVELY_BEING_CONSTRUCTED");
+	static const int kDestroyedBuilding = CombatNames::modelCondition("DESTROYED_WHILST_BEING_CONSTRUCTED");
+	static const int kSide[4] = { CombatNames::modelCondition("DESTROYED_FRONT"), CombatNames::modelCondition("DESTROYED_RIGHT"),
+		CombatNames::modelCondition("DESTROYED_BACK"), CombatNames::modelCondition("DESTROYED_LEFT") };
+	constexpr UnsignedInt kLogicFramesPerSecond = 5; // RW 0xD9F608
+	Object::ModelConditionBits sideClear{}, sideSet{};
+	if (on == rubble)
+	{
+		if (obj.testModelCondition(kBeingBuilt))
+		{
+			obj.setSpecialModelConditionState(kDestroyedBuilding, kLogicFramesPerSecond * 3);
+		}
+	}
+	else if (obj.testModelCondition(really))
+	{
+		if (m_sideStage < 1 || m_sideStage > 4)
+		{
+			return;
+		}
+		const int bit = kSide[m_sideStage - 1];
+		sideSet[(size_t)bit >> 5] |= 1u << (bit & 31);
+	}
+	for (int bit : kSide)
+	{
+		if (!(sideSet[(size_t)bit >> 5] & (1u << (bit & 31))))
+		{
+			sideClear[(size_t)bit >> 5] |= 1u << (bit & 31);
+		}
+	}
+	obj.clearAndSetModelConditionFlags(sideClear, sideSet);
 }
 
 // RW 0x8C2A5D (setCorrectDamageState). TARGET FACTS read from the binary: the damage state field (+0x30) is rewritten from calcDamageState (RW 0x8C1B79); when it changed vslot 0x34 runs
@@ -231,15 +339,20 @@ void ActiveBody::evaluateVisualCondition()
 //   leaving it (new < 3, old == 3): the template geometry returns, the footprint is re-entered, NO_COLLISIONS is cleared (RW 0x8C2D87..0x8C2DCC).
 // A WALK_ON_TOP_OF_WALL template (KindOf 60, byte 0x10F bit 0x10) runs a "Bookend" variant (BOOKENDING status 0x53, CAN_NOT_WALK_ON 0x4D) that is a wall's (S-342).
 // NOT PORTED (S-342): the geometry height (the geometry is the template's, an Object has none of its own), the upgrade removal, the attribute modifier
-// pool clear and the Damaged / ReallyDamaged attribute modifiers, the damage FX transitions of the tail (RW 0x8C2C64..0x8C2EF1) and the Bookend of walls.
-// The model conditions DAMAGED / REALLYDAMAGED / RUBBLE: internalChangeHealth calls the visual update (vslot 0x94, RW 0x8C32A8) after the state changed, not while the
-// object is UNDER_CONSTRUCTION (unless dead). RW 0x8C1D53 -> Object RW 0x6903B6 sets the state's flag and clears the other two.
+// pool clear and the Damaged / ReallyDamaged attribute modifiers and the Bookend of walls.
+// The model conditions DAMAGED / REALLYDAMAGED / RUBBLE: internalChangeHealth calls the visual update (vslot 0x94, RW 0x8C32A8) after the state or the side
+// stage (+ 0x34) changed, not while the object is UNDER_CONSTRUCTION (unless dead). RW 0x8C1D53 -> Object RW 0x6903B6 sets the state's flag and clears the
+// other two (and the DESTROYED_<side> flags, evaluateVisualCondition).
+// lane BLDGDEBRIS-1: the side stage tail (RW 0x8C2C5D .. 0x8C2EF1, updateSideStage) runs on every call, also when the state did not change. Every caller
+// here is RW's setCorrectDamageState(false) (internalChangeHealth RW 0x8C31A5 `push 0`, the constructor RW 0x8C39CD `push ebx` = 0)
 void ActiveBody::updateDamageState(bool initial)
 {
 	const BodyDamageType old = m_curDamageState;
+	const int oldStage = m_sideStage;
 	const BodyDamageType now = calcDamageState();
 	m_curDamageState = now;
-	if (now == old)
+	updateSideStage(old, false);
+	if (now == old && m_sideStage == oldStage)
 	{
 		return;
 	}
@@ -252,7 +365,7 @@ void ActiveBody::updateDamageState(bool initial)
 		evaluateVisualCondition();
 	}
 	// lane FX-4: RotWK's setCorrectDamageState does not tell the damage modules (ZH's does); attemptDamage / attemptHealing do (notifyDamageStateChange)
-	if (!obj.isKindOf((unsigned)CombatNames::kinds().structure))
+	if (now == old || !obj.isKindOf((unsigned)CombatNames::kinds().structure))
 	{
 		return;
 	}
@@ -282,6 +395,128 @@ void ActiveBody::updateDamageState(bool initial)
 			world->addObjectToPathfindMap(obj);
 		}
 		obj.setStatus((unsigned)CombatNames::statuses().noCollisions, false);
+	}
+}
+
+// lane BLDGDEBRIS-1: the side stage of RW 0x8C2A5D (BFME2 0x4BE8BD, tier B same-shape; decomp ActiveBody.cpp:1760-1898), read on the RotWK bytes:
+//   * a WALK_ON_TOP_OF_WALL template (tt + 0x10F bit 0x10, KindOf 60) always ends its branch with stage = 0 (RW 0x8C2C5D) and goes on to the side test;
+//   * else a STRUCTURE (tt + 0x108 bit 0x80) in RUBBLE (RW 0x8C2DD4 .. 0x8C2E4A) ends with stage = 0 and returns, before the side test;
+//   * the side test (RW 0x8C2C64): only with the model condition REALLYDAMAGED (RW 0x46E918(4) on Object + 0x10C: the decomp's `isKindOf(KINDOF_4)` is a
+//     model-condition test), and only when the state did not change or `arg` is set: threshold = x87 (getMaxHealth() * 0.25) * 0.75 (RW 0xBD1904 / 0xBDC628,
+//     fstp dword); the first side 0 .. 3 whose flag (+ 0xDC + i) is clear and whose value (+ 0xCC + 4i) >= threshold (comiss: unordered fails) sets stage =
+//     i + 1 and its flag; none: return. With `arg` false every entry whose stage equals the new stage creates its OCL, whatever its rock (RW 0x5F0126)
+void ActiveBody::updateSideStage(BodyDamageType oldState, bool arg)
+{
+	Object &obj = *getObject();
+	static const int kWalkOnWall = ObjectTemplateInfoBuilder::kindOfIndex("WALK_ON_TOP_OF_WALL");
+	if (kWalkOnWall >= 0 && obj.isKindOf((unsigned)kWalkOnWall))
+	{
+		m_sideStage = 0;
+	}
+	else if (obj.isKindOf((unsigned)CombatNames::kinds().structure) && m_curDamageState == BODY_RUBBLE)
+	{
+		m_sideStage = 0;
+		return;
+	}
+	static const int kReallyDamaged = CombatNames::modelCondition("REALLYDAMAGED"); // 4
+	if (!obj.testModelCondition(kReallyDamaged))
+	{
+		return;
+	}
+	if (oldState != m_curDamageState && !arg)
+	{
+		return;
+	}
+	const float threshold = SimMath::pc24Mul(SimMath::pc24Mul(getMaxHealth(), 0.25f), 0.75f); // RW 0x8C2C8C: interface vslot 0x1C
+	int side = -1;
+	for (int i = 0; i < 4; ++i)
+	{
+		if (!m_sideDestroyed[i] && m_sideDamage[i] >= threshold)
+		{
+			side = i;
+			break;
+		}
+	}
+	if (side < 0)
+	{
+		return;
+	}
+	m_sideStage = side + 1;
+	m_sideDestroyed[side] = true;
+	if (!arg)
+	{
+		for (const ActiveBodyModuleData::DamageCreation &c : m_data->m_damageCreationList)
+		{
+			if (c.stage == m_sideStage)
+			{
+				createDamageOCL(c.bound.get());
+			}
+		}
+	}
+}
+
+// RW 0x5F0126(ocl, object, 0, 0): the OCL at the object (the position variant of S-980, as FlammableUpdate / CritterEmitterUpdate create theirs); a NULL OCL
+// ("None", a name the store lacked when the row was parsed: RW 0x73A368's NULL) creates nothing. PORT-45: the list is the one bound at parse, no lookup per hit
+void ActiveBody::createDamageOCL(const ObjectCreationList *ocl)
+{
+	if (ocl)
+	{
+		Object *obj = getObject();
+		ocl->create(obj->logic(), obj, *obj->getPosition());
+	}
+}
+
+// lane BLDGDEBRIS-1: RW 0x8C3CB8 (BFME2 0x4BFB1C, tier B same-shape; decomp ActiveBody.cpp:1978-2023), on the RotWK bytes. The object's matrix: X axis =
+// basis column 0 (m00 m10 m20), Y axis = column 1, the translation = the position. d = object position - `from` (subss each). The side scores, SSE in this
+// order: s0 = ((0 - m00) * dx + (0 - m10) * dy) + (0 - m20) * dz (the back of the X axis, FRONT), s1 = (m11 * dy + m21 * dz) + m01 * dx (RIGHT),
+// s2 = 0 - s0 (BACK), s3 = 0 - s1 (LEFT). Sorted into a vector, highest first: side i goes before the first entry it is strictly greater than (comiss / ja),
+// else at the end (ties keep index order). Then cap = x87 (getMaxHealth() * 0.25) * 0.75; while remaining > 0 and k < 4: room = cap - value; take =
+// remaining > room ? room : remaining; take > 0 -> value = value + take, remaining = remaining - take
+void ActiveBody::distributeSideDamage(float amount, const Coord3D &from)
+{
+	const Object &obj = *getObject();
+	const float *m = obj.getBasis();
+	const Coord3D &pos = *obj.getPosition();
+	const float dx = SimMath::subf32(pos.x, from.x);
+	const float dy = SimMath::subf32(pos.y, from.y);
+	const float dz = SimMath::subf32(pos.z, from.z);
+	using SimMath::addf32;
+	using SimMath::mulf32;
+	using SimMath::subf32;
+	float score[4];
+	score[0] = addf32(addf32(mulf32(subf32(0.0f, m[0]), dx), mulf32(subf32(0.0f, m[3]), dy)), mulf32(subf32(0.0f, m[6]), dz));
+	score[1] = addf32(addf32(mulf32(m[4], dy), mulf32(m[7], dz)), mulf32(m[1], dx));
+	score[2] = subf32(0.0f, score[0]);
+	score[3] = subf32(0.0f, score[1]);
+	// RW builds a vector (RW 0x478CBE, inserts RW 0x970ED8 / push_back RW 0x90BE00); a fixed four-slot array with the same insertion gives the same order
+	int order[4] = { 0, 0, 0, 0 };
+	int count = 0;
+	for (int i = 0; i < 4; ++i)
+	{
+		int at = 0;
+		while (at < count && !(score[i] > score[order[at]]))
+		{
+			++at;
+		}
+		for (int j = count; j > at; --j)
+		{
+			order[j] = order[j - 1];
+		}
+		order[at] = i;
+		++count;
+	}
+	const float cap = SimMath::pc24Mul(SimMath::pc24Mul(getMaxHealth(), 0.25f), 0.75f); // RW 0x8C3DD0: interface vslot 0x1C
+	float remaining = amount;
+	for (int k = 0; remaining > 0.0f && k < 4; ++k)
+	{
+		float &value = m_sideDamage[order[k]];
+		const float room = subf32(cap, value);
+		const float take = remaining > room ? room : remaining;
+		if (take > 0.0f)
+		{
+			value = addf32(value, take);
+			remaining = subf32(remaining, take);
+		}
 	}
 }
 
@@ -362,7 +597,9 @@ float ActiveBody::estimateDamage(const DamageInfoInput &input) const
 	return AdjustDamage(armor, armor, input, true, host);
 }
 
-// RW 0x8C31A5
+// RW 0x8C31A5. Lane BLDGDEBRIS-1 (BFME2 0x4BF005, tier B same-shape; decomp ActiveBody.cpp:1502-1545), on the RotWK bytes: the four side values follow the
+// health: capped at the maximum (h > max) -> 0; else the previous health == 0 (ucomiss, a revive) -> x87 ((getMaxHealth() * 0.25) * 0.75) - 1.0 each
+// (fstp dword); else delta > 0 (a heal) -> value = value - (delta * 0.25) * 0.75 (SSE), then 0 when 0 > value
 void ActiveBody::internalChangeHealth(float delta)
 {
 	BodyHealth h;
@@ -372,20 +609,38 @@ void ActiveBody::internalChangeHealth(float delta)
 	InternalChangeHealth(h, delta);
 	m_currentHealth = h.health;
 	m_previousHealth = h.previousHealth;
+	if (h.healHistoryCleared)
+	{
+		for (float &v : m_sideDamage)
+		{
+			v = 0.0f;
+		}
+	}
+	else if (m_previousHealth == 0.0f)
+	{
+		const float v = SimMath::pc24Sub(SimMath::pc24Mul(SimMath::pc24Mul(getMaxHealth(), 0.25f), 0.75f), 1.0f); // RW 0x8C31F7: vslot 0x1C
+		for (float &side : m_sideDamage)
+		{
+			side = v;
+		}
+	}
+	else if (delta > 0.0f)
+	{
+		const float reduce = SimMath::mulf32(SimMath::mulf32(delta, 0.25f), 0.75f);
+		for (float &side : m_sideDamage)
+		{
+			side = SimMath::subf32(side, reduce);
+			side = 0.0f > side ? 0.0f : side;
+		}
+	}
 	updateDamageState(); // RW 0x8C31A5 calls vslot 0x54 = setCorrectDamageState(false)
 }
 
-// RW 0x8C4AB4
+// RW 0x8C4AB4: delta = max(delta, 1.0f - health) (x87 fsubr; fcomip / ja keeps delta when greater), then the base RW 0x8C31A5
 void ImmortalBody::internalChangeHealth(float delta)
 {
-	BodyHealth h;
-	h.health = m_currentHealth;
-	h.maxHealth = getMaxHealth();
-	h.previousHealth = m_previousHealth;
-	ImmortalInternalChangeHealth(h, delta);
-	m_currentHealth = h.health;
-	m_previousHealth = h.previousHealth;
-	updateDamageState();
+	const float floorDelta = SimMath::subf32(1.0f, getHealth());
+	ActiveBody::internalChangeHealth(floorDelta > delta ? floorDelta : delta);
 }
 
 // RW 0x8C49C7
@@ -458,15 +713,45 @@ void ActiveBody::attemptDamage(DamageInfo &info)
 		}
 	}
 	const float previous = m_currentHealth;
+	// TOP20 #21: the burning death's body half (BurningDeathBehavior + 0x51, BurningDeathFX + 0x54); its AI half is AIBurningDeathState
+	bool clipped = false;                          // RW EBP - 0x11
+	ContainModuleInterface *hordeHelper = nullptr; // RW EBP - 0x2C
 	if (amount > 0.0f || info.m_input.m_kill)
 	{
-		// (10) the burning death fire cap is stop S-322 (the burn module and the status masks are not ported); (11) kill takes the whole health
+		// (10) RW 0x8C4107 .. 0x8C411F: a contained object's container's horde interface (its contain + 0x258, slot 0x7C); RW 0x8C4169 .. 0x8C4214: the cap
+		Object *outer = obj.getContainedBy();
+		if (outer)
+		{
+			ContainModuleInterface *c = outer->getContain();
+			hordeHelper = c && c->getHordeContainInterface() ? c : nullptr;
+		}
+		if (burningDeathCaps(obj, type, outer, hordeHelper))
+		{
+			// RW 0x8C41DF .. 0x8C4214: health (vslot 0x10, x87) - 1.0f (RW 0xBD1908) stored as a float; the smaller of it and the amount; a change marks the hit
+			const float limit = SimMath::subf32(getHealth(), 1.0f);
+			const float capped = limit > amount ? amount : limit; // fcompi; ja keeps the amount
+			if (capped != amount)                                  // ucomiss; lahf; test ah, 0x44; jnp
+			{
+				amount = capped;
+				clipped = true;
+			}
+		}
+		// (11) kill takes the whole health (RW 0x8C4218, after the cap: a capped kill stays capped and does not die, as RW)
 		if (info.m_input.m_kill)
 		{
 			amount = m_currentHealth;
 		}
 		// (13) internalChangeHealth(-amount) (the info goes down with it in RW: DelayedDeathBody's override reads and clears its kill flag)
 		const BodyDamageType stateBefore = m_curDamageState; // lane FX-4: RW 0x8C3FA3 keeps + 0x30 (EBP - 0x1C) before the health change (vslot 0x84, RW 0x8C4257)
+		// lane BLDGDEBRIS-1: RW 0x8C422E .. 0x8C423F (BFME2 0x4BFE07, tier B same-shape; decomp ActiveBody.cpp:2119): a SIEGE hit (damage type 4), after the kill
+		// override, goes to RW 0x8C3E70 (BFME2 0x4BFCD4, tier A): the source found by id (none: nothing), then the side distributor with its position
+		if (type == DAMAGE_SIEGE)
+		{
+			if (const Object *source = logic.findObjectByID(info.m_input.m_sourceID))
+			{
+				distributeSideDamage(amount, *source->getPosition());
+			}
+		}
 		m_currentInfo = &info;
 		internalChangeHealth(SimMath::subf32(0.0f, amount));
 		m_currentInfo = nullptr;
@@ -474,14 +759,35 @@ void ActiveBody::attemptDamage(DamageInfo &info)
 		info.m_output.m_actualDamageDealt = amount;
 		info.m_output.m_actualDamageClipped = SimMath::subf32(m_previousHealth, m_currentHealth);
 		// (16)
-		m_lastDamageFrame = logic.getFrame();
-		m_lastDamager = info.m_input.m_sourceID;
-		m_lastDamagerPlayerMask = info.m_input.m_sourcePlayerMask; // lane CAMP-1
-		m_lastDamageType = info.m_input.m_damageType;               // lane FX-4: the record's + 0x10 (RW 0x7441E0 copies the whole input)
-		m_lastAttackerTaken = false; // lane PLAY-4: RW 0x8C42FA (+ 0xB6 cleared with the record)
+		// Local 30, RW 0x8C4294 .. 0x8C42F5: a record from this or the previous frame is retained unless the incoming source exists and either the
+		// previous source is gone or the incoming source is INFANTRY, CAVALRY, or one of RW 0x68DAE6's five significant-building kinds
+		// (Object::isFactionStructure: FS_POWER, FS_FACTORY, FS_BASE_DEFENSE, FS_TECHNOLOGY, FS_CASH_PRODUCER).
+		// The subtraction is unsigned, including frame zero (0 - 1 == 0xFFFFFFFF == initial frame). All parts of the record are replaced together.
+		const UnsignedInt now = logic.getFrame();
+		bool replaceRecord = m_lastDamageFrame != now && m_lastDamageFrame != now - 1u;
+		if (!replaceRecord)
+		{
+			const Object *previousSource = logic.findObjectByID(m_lastDamager);
+			const Object *incomingSource = logic.findObjectByID(info.m_input.m_sourceID);
+			if (incomingSource)
+			{
+				replaceRecord = !previousSource || incomingSource->isKindOfName("INFANTRY") || incomingSource->isKindOfName("CAVALRY") ||
+				                incomingSource->isKindOfName("FS_POWER") || incomingSource->isKindOfName("FS_FACTORY") ||
+				                incomingSource->isKindOfName("FS_BASE_DEFENSE") || incomingSource->isKindOfName("FS_TECHNOLOGY") ||
+				                incomingSource->isKindOfName("FS_CASH_PRODUCER");
+			}
+		}
+		if (replaceRecord)
+		{
+			m_lastDamageFrame = now;
+			m_lastDamager = info.m_input.m_sourceID;
+			m_lastDamagerPlayerMask = info.m_input.m_sourcePlayerMask; // lane CAMP-1: record + 0xC
+			m_lastDamageType = info.m_input.m_damageType;               // lane FX-4: record + 0x10
+			m_lastDamageNoEffect = info.m_output.m_noEffect;           // RW 0x744203: record + 0x78
+			m_lastAttackerTaken = false;                               // RW 0x8C42FA: record + 0xB6 cleared with the record
+		}
 		// lane CAMP-1, RW 0x8C430F .. 0x8C4341: the last damage record's source object, when it exists, marks its controlling player as an attacker of the
-		// victim's controlling player (RW 0x6AAC05). INFERENCE: retail runs this after the record block whether or not the record changed this hit; here only
-		// when it did
+		// victim's controlling player (RW 0x6AAC05). Runs after the record block whether or not the record changed this hit (reads m_lastDamager).
 		if (const Object *source = logic.findObjectByID(m_lastDamager))
 		{
 			Player *victimPlayer = obj.getControllingPlayer();
@@ -512,16 +818,39 @@ void ActiveBody::attemptDamage(DamageInfo &info)
 		if (m_curDamageState != stateBefore)
 		{
 			notifyDamageStateChange(&info, stateBefore, m_curDamageState);
+			// RW 0x8C43C3 .. 0x8C441D: right after that loop, entering DAMAGED with EnteringDamagedTransitionTime (data + 0x1C) above 0, or REALLYDAMAGED
+			// with EnteringReallyDamagedTransitionTime (data + 0x20) above 0 (an unsigned compare, x87 fild with the 2^32 fixup), disables the object as
+			// TEMPORARILY_BUSY (8) until now + that time (setDisabledUntil RW 0x6907F1); attemptHealing has no such block. RotWK 2.01 sets it on
+			// IsengardExplosivePileOfLeaves only (EnteringDamagedTransitionTime 6000)
+			const unsigned transition = m_curDamageState == BODY_DAMAGED		 ? m_data->m_enteringDamagedTransitionTime
+										: m_curDamageState == BODY_REALLYDAMAGED ? m_data->m_enteringReallyDamagedTransitionTime
+																				 : 0u;
+			if (transition > 0)
+			{
+				obj.setDisabled(DISABLED_TEMPORARILY_BUSY, logic.getFrame() + transition);
+			}
+			// lane OBJSOUND-1 (S-707), RW 0x8C4422 .. 0x8C44C2: in the same block, with the object's drawable (RW 0x70E013; INFERENCE as S-1041: every
+			// logic object has one in the retail game), the new state's sound (damageStateSound) as an AudioEventRTS (RW 0x6DA95E) attached to the object
+			// (setObjectID RW 0x6DA6A7) added to TheAudio (vslot 0x64). attemptHealing (RW 0x8C3131) plays none: these rows have no other caller.
+			// Fire-and-forget client audio; the owner is the object's controlling player as retail's RW 0x6DB566 resolves it for an object event
+			// (the manager's shouldPlayLocally RW 0x4533A9 and its shroud test decide who hears it)
+			const std::string sound = damageStateSound(*static_cast<const ThingTemplate *>(obj.getTemplate()), m_curDamageState);
+			if (!sound.empty())
+			{
+				const Player *owner = obj.getControllingPlayer();
+				AudioApi::playSoundForObject(sound, obj.getID(), owner ? owner->getPlayerIndex() : -1);
+			}
 		}
-		// (18) death: health <= 0 and the hit took health
-		if (m_currentHealth <= 0.0f && previous > 0.0f)
+		// (18) death: health <= 0 and the hit took health; TOP20 #21, RW 0x8C458A .. 0x8C45C0: a capped hit scores the kill too (RW 0x6955BC(obj, 1)) and
+		// skips the death (the unit dies when its burning death ends)
+		if (clipped || (m_currentHealth <= 0.0f && previous > 0.0f))
 		{
 			if (Object *killer = logic.findObjectByID(info.m_input.m_sourceID))
 			{
 				killer->scoreTheKill(obj);
 			}
 			// RW 0x8C4593: RespawnBody owns the death callback when RespawnUpdate exists.
-			if (!dynamic_cast<RespawnUpdate *>(obj.findModule("RespawnUpdate")))
+			if (!clipped && !dynamic_cast<RespawnUpdate *>(obj.findModule("RespawnUpdate")))
 			{
 				DieModuleInterface::Event event;
 				event.sourceId = info.m_input.m_sourceID;
@@ -551,15 +880,96 @@ void ActiveBody::attemptDamage(DamageInfo &info)
 	}
 	// (19) doDamageFX (RW 0x8C2F02, lane FX-2)
 	doDamageFX(info);
+	if (clipped)
+	{
+		startBurningDeath(hordeHelper);
+	}
+}
+
+// TOP20 #21, RW 0x8C4169 .. 0x8C41DD: the cap applies to an object with an AI (+ 0x260) whose body data has BurningDeathBehavior (+ 0x51), none of the statuses
+// of RW 0xDE9B14 (built by RW 0x85189C(0, 0x3A, 0x3D, 0x5A): INSIDE_GARRISON, ENCLOSED, IS_LEAVING_FACTORY; test RW 0x75CDC4 on Object + 0x94), none of the
+// model conditions of RW 0xDE9B28 (RW 0x665074(0, 0x81, 0x67, 0x69): STONED, CLIMBING, RAPPELLING; test RW 0x6632E9 on Object + 0x10C), a hit of type 6 (FLAME)
+// or 0x17 (LOGICAL_FIRE), no stunned physics (+ 0x264, its + 0x5C), and either no container or a container with a horde interface
+bool ActiveBody::burningDeathCaps(const Object &obj, int damageType, const Object *container, const ContainModuleInterface *hordeHelper) const
+{
+	if (!obj.getAIUpdateInterface() || !m_data->m_burningDeathBehavior)
+	{
+		return false;
+	}
+	static const unsigned kInsideGarrison = (unsigned)CombatNames::status("INSIDE_GARRISON");      // 0x3A
+	static const unsigned kEnclosed = (unsigned)CombatNames::status("ENCLOSED");                    // 0x3D
+	static const unsigned kLeavingFactory = (unsigned)CombatNames::status("IS_LEAVING_FACTORY");     // 0x5A
+	if (obj.testStatus(kInsideGarrison) || obj.testStatus(kEnclosed) || obj.testStatus(kLeavingFactory))
+	{
+		return false;
+	}
+	static const int kStoned = CombatNames::modelCondition("STONED");         // 0x81
+	static const int kClimbing = CombatNames::modelCondition("CLIMBING");     // 0x67
+	static const int kRappelling = CombatNames::modelCondition("RAPPELLING"); // 0x69
+	if (obj.testModelCondition(kStoned) || obj.testModelCondition(kClimbing) || obj.testModelCondition(kRappelling))
+	{
+		return false;
+	}
+	if (damageType != DAMAGE_FLAME && damageType != DAMAGE_LOGICAL_FIRE) // RW 0x8C41B8 / 0x8C41BD: 6, 0x17
+	{
+		return false;
+	}
+	if (const PhysicsBehavior *phys = obj.physicsModule(); phys && phys->isStunned())
+	{
+		return false; // RW 0x8C41C2 .. 0x8C41D3
+	}
+	return !container || hordeHelper; // RW 0x8C41D5 .. 0x8C41DD
+}
+
+// TOP20 #21, RW 0x8C476C .. 0x8C47BD (after doDamageFX and the repulsor status): a capped hit lets the object out of its horde (the horde interface's slot 0x38,
+// RW 0x87393E), leaves a locked temporary state (RW 0x663082 -> 0x66309C), makes AI command 0x53 from CMD_FROM_AI (RW 0x8C3EC3(2): AIBurningDeathState) and plays
+// BurningDeathFX (+ 0x54) on the object with no other object (FXList::doFXObj RW 0x4B1B5A(fx, obj, 0))
+void ActiveBody::startBurningDeath(ContainModuleInterface *hordeHelper)
+{
+	Object &obj = *getObject();
+	if (hordeHelper)
+	{
+		hordeHelper->removeFromContain(&obj); // RW 0x8C4779 .. 0x8C477C
+	}
+	if (AIUpdateInterface *ai = obj.getAIUpdateInterface())
+	{
+		if (ai->stateMachineOrNull() && ai->stateMachineOrNull()->temporaryStateLocked())
+		{
+			ai->emotionLeaveAIState(); // RW 0x8C477F .. 0x8C4792
+		}
+		ai->aiBurningDeath(CMD_FROM_AI); // RW 0x8C4797 .. 0x8C479E
+	}
+	const std::string &fx = m_data->m_burningDeathFX;
+	if (FXEventLog::isFXName(fx)) // RW 0x8C47AA .. 0x8C47AF: none ("None" or unset) plays nothing
+	{
+		GameLogic &logic = obj.logic();
+		logic.fxEvents().emit(FXEventLog::objectEvent(FXEvent::OBJECT_FX, "BurningDeathFX", logic.getFrame(), fx, obj));
+	}
 }
 
 // RW 0x8C2F02 doDamageFX (lane FX-2). The body's DamageFX (+0xFC) is the one of the armour set chosen for the object's armour flags (the ArmorSet's DamageFX
 // field, resolved by name in TheDamageFXStore; RW keeps the pointer of the set in use); none: no FX. A hit of the type played last (+0x3C) while the frame is
 // below +0x38 is throttled. Else RW 0x76256A: the FXList is getDamageFX(type, actual damage dealt, source) (RW 0x76226B: row 0, amount 0 gives none,
 // amount >= AmountForMajorFX the major list) and plays as doFXObj(fx, this object, the source) through RW 0x4B1B5A; when one played, +0x3C = the type and
-// +0x38 = now + ThrottleTime(type) (RW 0x76225D, row 0). NOT PORTED (stop S-681): the loop after it (body + 0xE0: per damage type ObjectCreationLists created
-// through RW 0x5F0126) - no OCL store exists yet.
+// +0x38 = now + ThrottleTime(type) (RW 0x76225D, row 0). Lane BLDGDEBRIS-1: then the loop RW 0x8C2F75 .. 0x8C2FB8 (BFME2 0x4BED62, tier A; decomp
+// ActiveBody.cpp:1345-1350) over the DamageCreationList entries (body + 0xE0), unthrottled and also when no DamageFX played: an entry whose rock equals the
+// hit's FX trigger (DamageInfoInput + 0x2C) and whose stage is 0 creates its OCL (RW 0x5F0126(object, 0, 0)). With retail data this never happens: every
+// weapon with an FXTrigger is a projectile launcher, and a warhead's hit carries the warhead template's FXTrigger (WeaponStore::handleProjectileDetonation
+// RW 0x6CF4D6, generateDamageInfo RW 0x90E665 .. 0x90E66B), NONE for every retail warhead; a mod's direct-damage weapon with an FXTrigger fires it
 void ActiveBody::doDamageFX(const DamageInfo &info)
+{
+	playDamageFX(info);
+	for (const ActiveBodyModuleData::DamageCreation &c : m_data->m_damageCreationList)
+	{
+		if (c.rock == info.m_input.m_fxTrigger && c.stage == 0)
+		{
+			createDamageOCL(c.bound.get());
+		}
+	}
+}
+
+// RW 0x8C2F02 up to RW 0x8C2F72: the throttled DamageFX (lane FX-2)
+void ActiveBody::playDamageFX(const DamageInfo &info)
 {
 	Object &obj = *getObject();
 	const ThingTemplate *tt = obj.getTemplate();
@@ -616,6 +1026,31 @@ void ActiveBody::setMaxHealth(float newMax, int changeType)
 	{
 		internalChangeHealth(SimMath::subf32(newMax, m_currentHealth));
 	}
+}
+
+// lane OBJSOUND-1 (S-707): RW 0x8C22C0 / 0x8C22D9 read rows 45 / 46 of the drawable's audio table through RW 0x676A8A, which asks the drawable's sound
+// selectors first and then the template (RW 0x645A89). The port reads the template row: no retail template has a selector entry that sets either row
+// (test_object_sounds.cpp counts them), so the answer is the template's for retail data (the selectors are client state, S-701). A sound row's value went
+// through RW 0x73AB45 at parse time: "NoSound" is none, a "+SOUND:" prefix is dropped (RW 0x73AC14)
+std::string ActiveBody::damageStateSound(const ThingTemplate &tt, BodyDamageType state)
+{
+	const char *row = state == BODY_DAMAGED ? "SoundOnDamaged" : state == BODY_REALLYDAMAGED ? "SoundOnReallyDamaged" : nullptr;
+	if (!row)
+	{
+		return std::string();
+	}
+	const FieldValue *f = tt.getFinalOverride()->findField(row);
+	const RawTokens *raw = f ? std::get_if<RawTokens>(f) : nullptr;
+	if (!raw || raw->tokens.empty() || AsciiStringUtil::compareNoCase(raw->tokens.front(), "NoSound") == 0)
+	{
+		return std::string();
+	}
+	const std::string &token = raw->tokens.front();
+	if (token.size() >= 7 && AsciiStringUtil::compareNoCase(token.substr(0, 7), "+SOUND:") == 0)
+	{
+		return token.substr(7);
+	}
+	return token;
 }
 
 // lane FX-4: the loops RW 0x8C4395 (attemptDamage) / RW 0x8C3139 (attemptHealing) run over the object's modules in list order: each module's DAMAGE
@@ -699,6 +1134,14 @@ void ActiveBody::attemptHealing(DamageInfo &info)
 		if (m_currentHealth > m_previousHealth)
 		{
 			Object &obj = *getObject();
+			// RW 0x008C30C0..0x008C30E9: every damage module's slot 1 (onHealing) runs when healing raised health
+			for (const std::unique_ptr<BehaviorModule> &m : obj.modules())
+			{
+				if (DamageModuleInterface *d = m->getDamage())
+				{
+					d->onHealing(info);
+				}
+			}
 			GameLogic &logic = obj.logic();
 			const std::string &fx = m_data->m_healingBuffFxSet ? m_data->m_healingBuffFx : logic.settings().defaultUnitHealingBuffFxList;
 			static const int kStructure = CombatNames::kindOf("STRUCTURE");
@@ -722,7 +1165,7 @@ void ActiveBody::attemptHealing(DamageInfo &info)
 // current DamageInfo pointer is null outside a hit (a snapshot is taken between frames); the armour report flag is the report's.
 void ActiveBody::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 2 }; // 2: lane FX-4's last damage type
+	XferVersion v{ 1, 4 }; // 2: lane FX-4's last damage type; 3: lane BLDGDEBRIS-1's side stage and side values / flags; 4: Local 30's last damage no-effect
 	x.xferVersion(v);
 	xferBehaviorModule(x);
 	x.xferReal(&m_currentHealth);
@@ -745,6 +1188,68 @@ void ActiveBody::xfer(Xfer &x)
 	if (v.current >= 2)
 	{
 		SnapshotXfer::enumIn(x, m_lastDamageType, 0, SnapshotXfer::nameCount(TheDamageNames) - 1, "a body's last damage type");
+	}
+	else
+	{
+		m_lastDamageType = DAMAGE_UNDEFINED;
+	}
+	if (v.current >= 3)
+	{
+		// RW 0x8C3388 transfers the stage (XferBodySideDestroyedType) and the four value / flag pairs
+		SnapshotXfer::enumIn(x, m_sideStage, 0, 4, "a body's destroyed side");
+		for (int i = 0; i < 4; ++i)
+		{
+			x.xferReal(&m_sideDamage[i]);
+			x.xferBool(&m_sideDestroyed[i]);
+		}
+	}
+	if (v.current >= 4)
+	{
+		x.xferBool(&m_lastDamageNoEffect); // RW 0x744203: DamageInfo + 0x78
+	}
+	else
+	{
+		m_lastDamageNoEffect = false;
+	}
+}
+
+void ActiveBody::resetActiveBody()
+{
+	m_initialHealth = m_data->m_initialHealth;
+	m_maxHealth = m_data->m_maxHealth;
+	const float inverse = SimMath::divf32(1.0f, m_maxHealth);
+	m_damagedFraction = SimMath::mulf32(m_data->m_maxHealthDamaged, inverse);
+	m_reallyDamagedFraction = SimMath::mulf32(m_data->m_maxHealthReallyDamaged, inverse);
+	m_currentHealth = m_data->m_initialHealth == -1.0f ? m_data->m_maxHealth : m_data->m_initialHealth;
+	m_previousHealth = m_currentHealth;
+	m_reviveReference = m_currentHealth;
+	m_damageScalar = 1.0f;
+	m_indestructible = false;
+	m_curDamageState = BODY_PRISTINE;
+	m_lastDamageFrame = 0xFFFFFFFFu;
+	m_lastDamager = INVALID_ID;
+	m_lastAttackerTaken = false;
+	m_lastDamagerPlayerMask = 0;
+	m_lastDamageType = DAMAGE_UNDEFINED;
+	m_lastDamageFXType = 0;
+	m_damageFXThrottleUntil = 0;
+	m_sideStage = 0;
+	for (int i = 0; i < 4; ++i)
+	{
+		m_sideDamage[i] = 0.0f;
+		m_sideDestroyed[i] = false;
+	}
+	if (m_data->m_useDefaultDamageSettings)
+	{
+		const GameLogicSettings &settings = getObject()->logic().settings();
+		if (m_damagedFraction == 0.0f && settings.bodyThresholdsLoaded)
+		{
+			m_damagedFraction = settings.unitDamagedThreshold;
+		}
+		if (m_reallyDamagedFraction == 0.0f && settings.bodyThresholdsLoaded)
+		{
+			m_reallyDamagedFraction = settings.unitReallyDamagedThreshold;
+		}
 	}
 }
 
