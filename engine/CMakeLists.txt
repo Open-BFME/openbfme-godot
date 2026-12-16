@@ -400,6 +400,7 @@ include(cmake/Port301.cmake)    # PORT-301: ShareExperienceBehavior — the hero
 include(cmake/PoisonedBehavior.cmake) # PoisonedBehavior (RW 0x008863B0; OPENBFME_POISONED_BEHAVIOR_TESTS)
 include(cmake/StoreTeleportPowers.cmake) # StoreObjectsSpecialPower + TeleportToCasterSpecialPower (OPENBFME_STORE_TELEPORT_TESTS)
 include(cmake/WallUpgradeUpdate.cmake) # WallUpgradeUpdate (RW 0x8AEBD3 / 0x8AEBA6; OPENBFME_WALL_UPGRADE_UPDATE_TESTS)
+include(cmake/Port206.cmake) # PORT-206: WeaponBonusUpgrade PLAYER_UPGRADE writer (OPENBFME_PORT206_TESTS)
 add_library(openbfme_core STATIC
     ${OPENBFME_PLAY2_SOURCES}
     ${OPENBFME_APT_SOURCES}
@@ -1057,6 +1058,7 @@ add_executable(openbfme_tests
     ${OPENBFME_WALL_UPGRADE_UPDATE_TESTS}
     ${OPENBFME_LOCAL124_TESTS}
     ${OPENBFME_LOCAL176_TESTS}
+    ${OPENBFME_PORT206_TESTS}
     tests/test_main.cpp
     tests/test_local_105.cpp
     tests/test_local_136.cpp

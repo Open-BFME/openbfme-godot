@@ -83,6 +83,7 @@
 #include "GameLogic/Module/StoreObjectsSpecialPower.h"
 #include "GameLogic/Module/TeleportToCasterSpecialPower.h"
 #include "GameLogic/Module/WallUpgradeUpdate.h"
+#include "GameLogic/Module/WeaponBonusUpgrade.h"
 
 #include <stdexcept>
 
@@ -122,6 +123,7 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	StructureModules::registerAll(modules);
 	FadeAndDieOrnamentUpdate::registerClass(modules); // both editions: RW 0x007A772B / 0x007A7801 // lane COMBAT-2: StructureBody, InactiveBody, StructureCollapseUpdate
 	UpgradeModuleClasses::registerAll(modules); // lane UPGRADE-1: the upgrade module classes
+	WeaponBonusUpgrade::registerModule(modules); // PORT-206: PLAYER_UPGRADE weapon bonus bit (RW 0x8B980D)
 	ObjectCreationUpgrade::registerClass(modules); // lane FACT-A: the object an upgrade makes (the Crystal Moat)
 	ReplaceSelfUpgrade::registerClass(modules);    // lane FACT-A: the wall segment's gates, towers and hubs
 	AttributeModifierPool::registerClass(modules); // lane XP-1: AttributeModifierPoolUpdate (every object's attribute modifier pool)
