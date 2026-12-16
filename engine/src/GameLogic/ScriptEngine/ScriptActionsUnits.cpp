@@ -341,39 +341,78 @@ std::int32_t counterMath(std::int32_t lhs, int op, std::int32_t rhs, ScriptEngin
 	}
 }
 
-// RW 0x7C8657(team, waypoint, false): the prototype of that (side-qualified) name (RW 0x758C10 -> 0x7A2C47) and the waypoint; a new team of the
-// prototype (RW 0x7A6E8E: a singleton's existing one); per unit entry of the team's template (the dict's teamUnitType / MaxCount / ExperienceLevel /
-// UpgradeList N for MaxCount > 0, RW 0x7A2D1C), MaxCount objects in a row: x = spawn.x + radius * k * 2.25 (x87 under PC24, the object's bounding circle
-// radius + 0xB8), the row's y, then the next row 2 * radius further (SSE); each object placed (RW 0x70C201, angle 0), its create modules told the
-// build is complete (RW 0x6902F5 -> 0x68D252), its upgrades given (RW 0x693A9A) and its level raised (RW 0x694FB4). INFERENCE / NOT PORTED (S-1186):
-// the transport (+ 0x22C) and its loading, the auto-transport (+ 0x234), the origin waypoint (+ 0x230: the units start at the waypoint here, so
-// no group move follows), a horde's own upgrade / level slots (RW 0x68C866 0xB4 / 0xB8,
-// 0x694BF8 0xC4: the object's own paths run)
-void createReinforcements(ScriptEngine &engine, const std::string &teamName, const std::string &waypointName)
+// RW 0x7C8657(team, location, atUnit): CREATE_REINFORCEMENT_TEAM (RW 0x7CB374, atUnit 0) and CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION (RW 0x7CB391, atUnit 1)
+// share it. The prototype of that (side-qualified) name (RW 0x758C10 -> 0x7A2C47); the spawn: atUnit 0 the waypoint of that name (TheTerrainLogic vslot 0x88,
+// RW 0x7C86CF), atUnit 1 the position (+ 0x38) of the unit of that name (RW 0x7C8693 -> getUnitNamed RW 0x75A243: the script references first); either
+// missing, or the prototype missing, does nothing (RW 0x7C86AE / 0x7C86E2 / 0x7C86F4). A new team of the prototype (RW 0x7A6E8E: a singleton's existing one);
+// per unit entry of the team's template (the dict's teamUnitType / MaxCount / ExperienceLevel / UpgradeList N for MaxCount > 0, RW 0x7A2D1C), MaxCount objects
+// in a row: x = spawn.x + radius * k * 2.25 (x87 under PC24, the object's bounding circle radius + 0xB8), the running y, then the next row 2 * radius further
+// (SSE, RW 0x7C894C: only when the row's last object was made); each object placed (RW 0x70C201, angle 0) at z = the ground height (TheTerrainLogic vslot 0x18,
+// RW 0x7C88F5; the host's creation applies it), its create modules told the build is complete (RW 0x6902F5 -> 0x68D252), its upgrades given (RW 0x693A9A)
+// and its level raised (RW 0x694FB4).
+// atUnit 1 only (RW 0x7C88A7 .. 0x7C88D8): when the named unit's template is a STRUCTURE (+ 0x108 bit 7, RW 0x7C86C0), the team has no reinforcement origin
+// that differs from the spawn ([ebp + 0xB], RW 0x7C873D .. 0x7C875B: the waypoint teamReinforcementOrigin (prototype + 0x230, RW 0x7A39FA) found and its x
+// or y unequal) and the object has an AI (+ 0x260), the point is adjusted before the placement (Pathfinder::adjustDestination RW 0x6FE456(object, AI + 0x1CC,
+// &point, no group destination)) and the object's goal reserved there (RW 0x68B3AB -> 0x8E28AC); the adjustment writes the running y (and the z the
+// layer is taken from: the spawn's at a row's start, else the last placement's ground height).
+// INFERENCE / NOT PORTED (S-1186): the transport (teamTransport, + 0x22C) and its loading, teamStartsFull (+ 0x234), the reinforcement origin (+ 0x230:
+// the units start at the spawn here, so no group move follows; RW 0x7C8D12 .. 0x7C8D70), a horde's own upgrade / level slots (RW 0x68C866 0xB4 / 0xB8,
+// 0x694BF8 0xC4: the object's own paths run). The port's host places the object when it makes it, so an adjusted object is placed a second time (retail's
+// RW 0x6D165E makes it unplaced and places it once); the adjustment needs the pathfinder's map (AIWorld::mapReady, a port guard)
+void createReinforcements(ScriptEngine &engine, const char *action, const std::string &teamName, const std::string &locationName, bool atUnit)
 {
 	GameLogic &logic = engine.logic();
 	const TerrainLogic *terrain = logic.terrain();
-	const Waypoint *w = terrain ? terrain->findWaypointByName(waypointName) : nullptr;
 	const std::pair<std::string, std::string> q = engine.qualify(teamName);
 	TeamFactory &teams = logic.players().teams();
 	TeamPrototype *proto = teams.findTeamPrototype(q.first, q.second);
-	if (!w || !proto)
+	Coord3D spawn{ 0.0f, 0.0f, 0.0f };
+	bool found = false;
+	bool atStructure = false;
+	if (atUnit)
+	{
+		if (const Object *at = engine.getUnitNamed(locationName))
+		{
+			spawn = *at->getPosition();
+			found = true;
+			atStructure = isKindOfName(*at, "STRUCTURE"); // RW 0x7C86C0: test byte [template + 0x108], 0x80
+		}
+	}
+	else if (const Waypoint *w = terrain ? terrain->findWaypointByName(locationName) : nullptr)
+	{
+		spawn = w->location;
+		found = true;
+	}
+	if (!found || !proto)
 	{
 		return;
 	}
 	if (!engine.host() || !logic.aiWorld())
 	{
-		engine.note("[S-1186] CREATE_REINFORCEMENT_TEAM: no object creation host / AI world");
+		engine.note(std::string("[S-1186] ") + action + ": no object creation host / AI world");
 		return;
 	}
-	Team *team = teams.createTeam(proto); // RW 0x7C8770 -> 0x7A6E8E (a singleton's existing team; lane TEAMEVENTS-1: both run the create actions)
 	const Dict &d = proto->getDict();
+	// RW 0x7C871C .. 0x7C875B: the origin waypoint and whether it is somewhere else (ucomiss: an unordered compare counts as unequal)
+	bool originElsewhere = false;
+	if (const Waypoint *o = terrain ? terrain->findWaypointByName(d.getAsciiString("teamReinforcementOrigin")) : nullptr)
+	{
+		originElsewhere = o->location.x != spawn.x || o->location.y != spawn.y;
+		if (originElsewhere)
+		{
+			engine.note(std::string("[S-1186] ") + action + ": a team with a reinforcement origin (the units start at the destination)");
+		}
+	}
+	const bool adjust = atStructure && !originElsewhere; // RW 0x7C888B / 0x7C88A9
+	Team *team = teams.createTeam(proto); // RW 0x7C8770 -> 0x7A6E8E (a singleton's existing team; lane TEAMEVENTS-1: both run the create actions)
 	if (!d.getAsciiString("teamTransport").empty())
 	{
-		engine.note("[S-1186] CREATE_REINFORCEMENT_TEAM: a team with a transport (the units start on the ground)");
+		engine.note(std::string("[S-1186] ") + action + ": a team with a transport (the units start on the ground)");
 	}
-	const Coord3D spawn = w->location;
-	float rowY = spawn.y;
+	AIWorld &world = *logic.aiWorld();
+	// [ebp - 0x20 .. - 0x18]: the point each object is placed at; y and z run on from object to object (RW 0x7C882A sets them from the row's y and the
+	// spawn's z at each entry, RW 0x7C8974 keeps the y)
+	Coord3D cur = spawn;
 	for (int i = 1; i <= 7; ++i)
 	{
 		const std::string n = std::to_string(i);
@@ -392,17 +431,35 @@ void createReinforcements(ScriptEngine &engine, const std::string &teamName, con
 		const float radius = logic.aiWorld()->movementInfo(*tt).geometry.boundingCircleRadius();
 		const std::int32_t level = d.getInt("teamUnitExperienceLevel" + n);
 		const std::string upgrades = d.getAsciiString("teamUnitUpgradeList" + n);
+		cur.z = spawn.z; // RW 0x7C883E
+		bool lastMade = false;
 		for (std::int32_t k = 0; k < maxCount; ++k)
 		{
 			Coord3D pos;
 			// fimul k, fmul qword 2.25, fadd dword spawn.x, fstp dword: under the logic's PC24 x87 state each step rounds to 24 bits (binary32 here)
 			pos.x = SimMath::sseAdd(SimMath::sseMul(SimMath::sseMul(radius, SimMath::sseFromInt32(k)), 2.25f), spawn.x);
-			pos.y = rowY;
-			pos.z = spawn.z;
+			pos.y = cur.y;
+			pos.z = cur.z;
 			Object *obj = engine.host()->createObject(*tt, *team, pos, 0.0f);
+			lastMade = obj != nullptr;
 			if (!obj)
 			{
-				continue;
+				continue; // RW 0x7C8885: nothing of the point changes
+			}
+			cur.x = pos.x;
+			AIUpdateInterface *ai = obj->getAIUpdateInterface();
+			if (adjust && ai && world.mapReady())
+			{
+				// RW 0x7C88B8 .. 0x7C88D8: adjustDestination(object, AI + 0x1CC, &point, 0) (its answer unused), then the goal reserved at the point
+				Pathfinder &pf = world.pathfinder();
+				pf.adjustDestination(ai->adapter(), ai->locomotorInfo(), &cur, nullptr);
+				pf.updateGoal(ai->pathfindObject(), &cur, pf.getLayerAt(ai->pathfindObject(), cur));
+				cur.z = logic.getGroundHeight(cur.x, cur.y); // RW 0x7C88F5 (vslot 0x18), fstp [ebp - 0x18]
+				obj->setPosition(&cur);                      // RW 0x7C8901
+			}
+			else
+			{
+				cur.z = logic.getGroundHeight(cur.x, cur.y); // RW 0x7C88F5: the host placed the object there
 			}
 			obj->friend_onBuildComplete();
 			size_t at = 0;
@@ -434,7 +491,10 @@ void createReinforcements(ScriptEngine &engine, const std::string &teamName, con
 				}
 			}
 		}
-		rowY = SimMath::sseAdd(SimMath::sseMul(radius, 2.0f), rowY);
+		if (lastMade)
+		{
+			cur.y = SimMath::sseAdd(SimMath::sseMul(radius, 2.0f), cur.y); // RW 0x7C8948 .. 0x7C8961: only when the row's last object was made
+		}
 	}
 	team->setActive(); // lane CAMP-1H: RW 0x7C8CFA .. 0x7C8D0E: the new team (made inactive, RW 0x7A6E8E) is activated after its units are placed
 }
@@ -1148,9 +1208,12 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		}
 		return true;
 	}
-	if (name == "CREATE_REINFORCEMENT_TEAM")
+	if (name == "CREATE_REINFORCEMENT_TEAM" || name == "CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION")
 	{
-		createReinforcements(engine, param(a, 0).stringValue, param(a, 1).stringValue);
+		// RW 0x7CB374 / 0x7CB391 -> RW 0x7C8657(param 0, param 1, atUnit 0 / 1): the team, then the waypoint or the named unit
+		const bool atUnit = name == "CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION";
+		createReinforcements(engine, atUnit ? "CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION" : "CREATE_REINFORCEMENT_TEAM", param(a, 0).stringValue,
+			param(a, 1).stringValue, atUnit);
 		return true;
 	}
 	if (name == "NAMED_BUILD_STRUCTURE_AT_WAYPOINT")

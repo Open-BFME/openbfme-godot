@@ -16,6 +16,7 @@
 #include "Common/PlayerList.h"
 #include "Common/Team.h"
 #include "GameClient/MapChunks.h"
+#include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/BehaviorModule.h"
@@ -859,4 +860,332 @@ TEST_CASE("backlog3 radar notices: the list keeps 63, then 64, then the newest 6
 	REQUIRE(logic.radarEventNotices().size() == 1);
 	CHECK(logic.radarEventNotices().front().seq == 66);
 	CHECK(logic.radarEventNotices().front().position.x == 66.0f);
+}
+
+// ---- CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION (RW 0x7CB391 -> RW 0x7C8657(team, unit, 1)) -------------------------------------------------------------------
+
+namespace
+{
+
+// a flat height map (100 x 100 cells) whose TerrainLogic holds the waypoints a test names (TerrainLogic::addWaypoint snaps z to the ground: 0)
+WorldHeightMap flatReinforcementMap()
+{
+	const int n = 101;
+	WorldHeightMap m;
+	m.m_width = n;
+	m.m_height = n;
+	m.m_borderSize = 0;
+	m.m_dataSize = n * n;
+	m.m_data.assign((size_t)n * n, 0);
+	m.m_hasBlendTileData = true;
+	m.m_tileNdxes.assign((size_t)n * n, 0);
+	m.m_blendTileNdxes.assign((size_t)n * n, 0);
+	m.m_extraBlendTileNdxes.assign((size_t)n * n, 0);
+	m.m_cliffInfoNdxes.assign((size_t)n * n, 0);
+	m.m_planeStride = (n + 7) / 8;
+	m.m_blendedTiles.assign(1, TBlendTileInfo());
+	m.m_cliffInfo.assign(1, TCliffInfo());
+	m.m_boundaries = { { n, n } };
+	return m;
+}
+
+MapObject reinforcementWaypoint(int id, const char *name, float x, float y)
+{
+	MapObject a;
+	a.m_objectName = "*Waypoints/Waypoint";
+	a.m_location = { x, y, 0.0f };
+	a.m_properties.setInt("waypointID", id);
+	a.m_properties.setAsciiString("waypointName", name);
+	a.m_isWaypoint = true;
+	return a;
+}
+
+// LiveGame's creation host (LiveGame.cpp): newObject on the team, z = the ground height, the angle, the position, the pathfinder's map
+struct ReinforcementHost : ScriptEngineHost
+{
+	GameLogic &logic;
+	AIWorld *ai;
+	ReinforcementHost(GameLogic &l, AIWorld *a) : logic(l), ai(a) {}
+	Object *createObject(const ThingTemplate &tt, Team &team, const Coord3D &pos, float angle) override
+	{
+		Object *o = logic.newObject(&tt, &team, ObjectStatusMaskType{});
+		if (o)
+		{
+			Coord3D p = pos;
+			p.z = logic.getGroundHeight(p.x, p.y);
+			o->setOrientation(angle);
+			o->setPosition(&p);
+			if (ai)
+			{
+				ai->addObjectToPathfindMap(*o);
+			}
+		}
+		return o;
+	}
+};
+
+// Walker (an AI, a bounding circle of 8) and Block (a STRUCTURE, an 80 x 80 box) are MoveTestUtil's; Crate has no AI
+const char kReinforcementObjects[] = "Object Crate\n"
+									 "  KindOf = SELECTABLE\n"
+									 "  Geometry = CYLINDER\n"
+									 "  GeometryMajorRadius = 8\n"
+									 "  GeometryMinorRadius = 8\n"
+									 "  GeometryHeight = 10\n"
+									 "End\n";
+
+struct Reinforcements
+{
+	movetest::MoveWorld w{ 100, 100, kReinforcementObjects };
+	WorldHeightMap heights = flatReinforcementMap();
+	TerrainLogic terrain;
+	ReinforcementHost host{ *w.logic, w.ai.get() };
+	ScriptList list;
+	Object *block = nullptr;
+	Object *walker = nullptr;
+	Reinforcements()
+	{
+		MapChunks chunks;
+		chunks.objects = { reinforcementWaypoint(1, "AtBlock", 500.0f, 500.0f), reinforcementWaypoint(2, "Elsewhere", 200.0f, 200.0f) };
+		std::vector<std::string> problems;
+		terrain.init(heights, chunks, &problems);
+		REQUIRE(problems.empty());
+		w.logic->setTerrain(&terrain);
+		block = w.spawn("Block", 500.0f, 500.0f);
+		walker = w.spawn("Walker", 300.0f, 700.0f);
+		REQUIRE(block->isKindOfName("STRUCTURE"));
+		REQUIRE_FALSE(walker->isKindOfName("STRUCTURE"));
+		w.buildMap(); // the Block's footprint enters the grid
+		ScriptEngine::SideScripts side;
+		side.sideName = "";
+		side.lists.push_back(&list);
+		engine().newGame({ side }, nullptr, nullptr, false);
+		block->setName("Base"); // after newGame, which clears the named cache
+		walker->setName("Spot");
+		engine().setHost(&host);
+	}
+	~Reinforcements()
+	{
+		engine().setHost(nullptr);
+		w.logic->setTerrain(nullptr);
+	}
+	ScriptEngine &engine() { return w.logic->scriptEngine(); }
+	// a team template like a map's Teams entry (the dict keys of RW 0x7A2D1C) owned by Alice: (unit type, MaxCount) per entry
+	TeamPrototype *proto(const char *name, std::vector<std::pair<const char *, int>> entries, const char *origin = nullptr)
+	{
+		Dict d;
+		d.setAsciiString("teamName", name);
+		d.setAsciiString("teamOwner", "Alice");
+		d.setBool("teamIsSingleton", false);
+		for (size_t i = 0; i < entries.size(); ++i)
+		{
+			d.setAsciiString("teamUnitType" + std::to_string(i + 1), entries[i].first);
+			d.setInt("teamUnitMaxCount" + std::to_string(i + 1), entries[i].second);
+		}
+		if (origin)
+		{
+			d.setAsciiString("teamReinforcementOrigin", origin);
+		}
+		TeamPrototype *p = w.players.teams().initTeam(name, w.players.findPlayerWithName("Alice"), false, &d);
+		REQUIRE(p != nullptr);
+		return p;
+	}
+	void atUnit(const char *team, const char *unit) { ScriptActions::execute(engine(), act("CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION", { sp(3, team), sp(14, unit) })); }
+	void atWaypoint(const char *team, const char *wp) { ScriptActions::execute(engine(), act("CREATE_REINFORCEMENT_TEAM", { sp(3, team), sp(7, wp) })); }
+	std::vector<Object *> members(TeamPrototype *p)
+	{
+		REQUIRE(p->teams().size() == 1u);
+		return ScriptConditions::members(*p->teams().back());
+	}
+	unsigned long long notes(const std::string &text) const
+	{
+		const auto &n = w.logic->scriptEngine().stats().notes;
+		const auto it = n.find(text);
+		return it == n.end() ? 0 : it->second;
+	}
+	int objectCount(const char *tmpl) const
+	{
+		int n = 0;
+		for (Object *o = w.logic->getFirstObject(); o; o = o->getNextObject())
+		{
+			n += o->getTemplate()->getName() == tmpl;
+		}
+		return n;
+	}
+};
+
+void checkAt(const Object *o, float x, float y)
+{
+	CHECK(o->getPosition()->x == x);
+	CHECK(o->getPosition()->y == y);
+	CHECK(o->getPosition()->z == 0.0f);
+}
+
+// the pathfinder's cell under (x, y) is the Block's footprint
+bool inFootprint(movetest::MoveWorld &w, float x, float y)
+{
+	PathfindCell *c = w.ai->pathfinder().getCell(LAYER_GROUND, (int)(x / 10.0f), (int)(y / 10.0f));
+	return c && c->getType() == PathfindCell::CELL_OBSTACLE;
+}
+
+} // namespace
+
+TEST_CASE("script2 CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION (RW 0x7CB391 -> RW 0x7C8657 atUnit 1): the team's units in rows from the named unit's position, "
+		  "a unit that is no STRUCTURE adjusts nothing")
+{
+	Reinforcements f;
+	// rows (RW 0x7C8896 .. 0x7C8961): x = 300 + 8 * k * 2.25, y = 700; the next entry 2 * 8 further; an unknown template (RW 0x7C884B) makes nothing
+	// and keeps the y; MaxCount 0 is no entry (RW 0x7A2DD1)
+	TeamPrototype *p = f.proto("Reinf", { { "Walker", 3 }, { "Walker", 1 }, { "NoSuchThing", 2 }, { "Crate", 0 }, { "Walker", 1 } });
+	f.atUnit("Alice/Reinf", "Spot");
+	CHECK(f.engine().stats().unportedActions.count("CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION") == 0);
+	const std::vector<Object *> m = f.members(p);
+	REQUIRE(m.size() == 5u);
+	checkAt(m[0], 300.0f, 700.0f);
+	checkAt(m[1], 318.0f, 700.0f);
+	checkAt(m[2], 336.0f, 700.0f);
+	checkAt(m[3], 300.0f, 716.0f);
+	checkAt(m[4], 300.0f, 732.0f);
+	for (const Object *o : m)
+	{
+		CHECK(o->getTemplate()->getName() == "Walker");
+		CHECK(o->getControllingPlayer() == f.w.players.findPlayerWithName("Alice"));
+		CHECK(o->getOrientation() == 0.0f); // RW 0x70C31E(0)
+	}
+	CHECK(p->teams().back()->isActive()); // RW 0x7C8D0A
+	CHECK(f.objectCount("Crate") == 0);
+}
+
+TEST_CASE("script2 CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION at a STRUCTURE (RW 0x7C86C0, template + 0x108 bit 7): each AI unit's point is adjusted "
+		  "(RW 0x6FE456) and its goal reserved (RW 0x68B3AB) before the placement; the adjusted y runs on")
+{
+	Reinforcements f;
+	TeamPrototype *p = f.proto("Reinf", { { "Walker", 3 }, { "Walker", 2 } });
+	// the named unit through a script reference, as the AI libraries name the castle (NAMED_BASE_UNPACK_FREE ... AI_BASE, RW 0x608397)
+	f.engine().setReference("AI_BASE", *f.block);
+	f.atUnit("Alice/Reinf", "AI_BASE");
+	const std::vector<Object *> m = f.members(p);
+	REQUIRE(m.size() == 5u);
+
+	// the same sequence replayed in a twin world from RW 0x7C8851 .. 0x7C8961: per object made at (500 + 18 k, y, z), adjustDestination(object, its
+	// locomotor info, &point, null) (RW 0x7C88CD), updateGoal at the point (RW 0x7C88D8), z = the ground height (RW 0x7C88F5), the placement
+	// (RW 0x7C8901); y and z carry over to the next object; z restarts at the spawn's at each entry (RW 0x7C883E), y advances 2 * 8 after a row
+	Reinforcements t;
+	Pathfinder &pf = t.w.ai->pathfinder();
+	Coord3D cur = *t.block->getPosition();
+	std::vector<Coord3D> want;
+	for (int count : { 3, 2 })
+	{
+		cur.z = t.block->getPosition()->z;
+		for (int k = 0; k < count; ++k)
+		{
+			cur.x = 500.0f + 18.0f * (float)k;
+			Object *o = t.host.createObject(*t.w.logic->things().findTemplate("Walker"), *t.w.teamOf("Alice"), cur, 0.0f);
+			REQUIRE(o != nullptr);
+			AIUpdateInterface *ai = o->getAIUpdateInterface();
+			pf.adjustDestination(ai->adapter(), ai->locomotorInfo(), &cur, nullptr);
+			pf.updateGoal(ai->pathfindObject(), &cur, pf.getLayerAt(ai->pathfindObject(), cur));
+			cur.z = t.w.logic->getGroundHeight(cur.x, cur.y);
+			o->setPosition(&cur);
+			want.push_back(cur);
+		}
+		cur.y = cur.y + 16.0f;
+	}
+	for (size_t i = 0; i < m.size(); ++i)
+	{
+		INFO("member " << i << " at " << m[i]->getPosition()->x << ", " << m[i]->getPosition()->y);
+		CHECK(m[i]->getPosition()->x == want[i].x);
+		CHECK(m[i]->getPosition()->y == want[i].y);
+		CHECK(m[i]->getPosition()->z == want[i].z);
+		CHECK_FALSE(inFootprint(f.w, m[i]->getPosition()->x, m[i]->getPosition()->y)); // the points were inside the Block's footprint
+	}
+	CHECK(inFootprint(f.w, 500.0f, 500.0f));
+	CHECK(inFootprint(f.w, 536.0f, 500.0f));
+	// the first unit is not left at the Block's centre, and the second row starts 16 beyond the y the first row's last adjustment left
+	CHECK_FALSE((m[0]->getPosition()->x == 500.0f && m[0]->getPosition()->y == 500.0f));
+	CHECK(want[3].y != 516.0f);
+}
+
+TEST_CASE("script2 CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION early-outs (RW 0x7C86AE / 0x7C86F4) and the adjustment's gates (RW 0x7C888B / 0x7C88A9 / 0x7C88B4)")
+{
+	SUBCASE("no unit of that name: nothing, no team (RW 0x7C86AE)")
+	{
+		Reinforcements f;
+		TeamPrototype *p = f.proto("Reinf", { { "Walker", 2 } });
+		f.atUnit("Alice/Reinf", "Nobody");
+		CHECK(p->teams().empty());
+		CHECK(f.objectCount("Walker") == 1); // Spot
+	}
+	SUBCASE("a unit that is gone (the reference's object destroyed): nothing")
+	{
+		Reinforcements f;
+		TeamPrototype *p = f.proto("Reinf", { { "Walker", 2 } });
+		f.engine().setReference("Gone", *f.walker);
+		f.w.logic->destroyObject(f.walker);
+		f.w.frames(1);
+		f.atUnit("Alice/Reinf", "Gone");
+		CHECK(p->teams().empty());
+		CHECK(f.objectCount("Walker") == 0);
+	}
+	SUBCASE("no team of that name: nothing (RW 0x7C86F4)")
+	{
+		Reinforcements f;
+		f.atUnit("Alice/NoSuchTeam", "Spot");
+		CHECK(f.objectCount("Walker") == 1);
+	}
+	SUBCASE("without a creation host: the port's note, no team")
+	{
+		Reinforcements f;
+		TeamPrototype *p = f.proto("Reinf", { { "Walker", 2 } });
+		f.engine().setHost(nullptr);
+		f.atUnit("Alice/Reinf", "Spot");
+		CHECK(p->teams().empty());
+		CHECK(f.notes("[S-1186] CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION: no object creation host / AI world") == 1u);
+	}
+	SUBCASE("a member without an AI (+ 0x260 null, RW 0x7C88B4) is placed unadjusted at a STRUCTURE")
+	{
+		Reinforcements f;
+		TeamPrototype *p = f.proto("Reinf", { { "Crate", 3 } });
+		f.atUnit("Alice/Reinf", "Base");
+		const std::vector<Object *> m = f.members(p);
+		REQUIRE(m.size() == 3u);
+		checkAt(m[0], 500.0f, 500.0f);
+		checkAt(m[1], 518.0f, 500.0f);
+		checkAt(m[2], 536.0f, 500.0f);
+	}
+	SUBCASE("a reinforcement origin elsewhere (RW 0x7C873D .. 0x7C875B: x or y unequal) turns the adjustment off; the origin itself is S-1186")
+	{
+		Reinforcements f;
+		TeamPrototype *p = f.proto("Reinf", { { "Walker", 3 } }, "Elsewhere");
+		f.atUnit("Alice/Reinf", "Base");
+		const std::vector<Object *> m = f.members(p);
+		REQUIRE(m.size() == 3u);
+		checkAt(m[0], 500.0f, 500.0f);
+		checkAt(m[1], 518.0f, 500.0f);
+		checkAt(m[2], 536.0f, 500.0f);
+		CHECK(f.notes("[S-1186] CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION: a team with a reinforcement origin (the units start at the destination)") == 1u);
+	}
+	SUBCASE("an origin at the unit's x and y is no origin elsewhere: the points are adjusted")
+	{
+		Reinforcements f;
+		TeamPrototype *p = f.proto("Reinf", { { "Walker", 3 } }, "AtBlock");
+		f.atUnit("Alice/Reinf", "Base");
+		const std::vector<Object *> m = f.members(p);
+		REQUIRE(m.size() == 3u);
+		for (const Object *o : m)
+		{
+			CHECK_FALSE(inFootprint(f.w, o->getPosition()->x, o->getPosition()->y));
+		}
+		CHECK(f.notes("[S-1186] CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION: a team with a reinforcement origin (the units start at the destination)") == 0u);
+	}
+	SUBCASE("CREATE_REINFORCEMENT_TEAM (RW 0x7CB374, atUnit 0) at a waypoint on the STRUCTURE never adjusts")
+	{
+		Reinforcements f;
+		TeamPrototype *p = f.proto("Reinf", { { "Walker", 3 } });
+		f.atWaypoint("Alice/Reinf", "AtBlock");
+		const std::vector<Object *> m = f.members(p);
+		REQUIRE(m.size() == 3u);
+		checkAt(m[0], 500.0f, 500.0f);
+		checkAt(m[1], 518.0f, 500.0f);
+		checkAt(m[2], 536.0f, 500.0f);
+	}
 }
