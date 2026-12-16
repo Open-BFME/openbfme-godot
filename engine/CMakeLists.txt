@@ -402,6 +402,7 @@ include(cmake/StoreTeleportPowers.cmake) # StoreObjectsSpecialPower + TeleportTo
 include(cmake/WallUpgradeUpdate.cmake) # WallUpgradeUpdate (RW 0x8AEBD3 / 0x8AEBA6; OPENBFME_WALL_UPGRADE_UPDATE_TESTS)
 include(cmake/Port206.cmake) # PORT-206: WeaponBonusUpgrade PLAYER_UPGRADE writer (OPENBFME_PORT206_TESTS)
 include(cmake/ReflectDamage.cmake) # ReflectDamage (RW 0x8BED43; OPENBFME_REFLECT_DAMAGE_TESTS)
+include(cmake/Port113.cmake)    # PORT-113: the light points of the War of the Ring (appends to OPENBFME_SIM_SOURCES; OPENBFME_PORT113_TESTS)
 add_library(openbfme_core STATIC
     ${OPENBFME_PLAY2_SOURCES}
     ${OPENBFME_APT_SOURCES}
@@ -848,6 +849,7 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT439_TESTS}
     ${OPENBFME_PLAY2_TESTS}
     ${OPENBFME_PORT166_TESTS}
+    ${OPENBFME_PORT113_TESTS}
     ${OPENBFME_PORT226_TESTS}
     ${OPENBFME_PORT212_TESTS}
     ${OPENBFME_PORT196_TESTS}

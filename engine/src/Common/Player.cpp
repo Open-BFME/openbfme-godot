@@ -4,6 +4,8 @@
 #include "Common/Player.h"
 #include "GameLogic/SnapshotXfer.h"
 #include "Common/NumericState.h"
+#include "Common/Audio/AudioRequests.h"
+#include "Common/LightPointSystem.h"
 #include "GameLogic/SimMath.h"
 
 #include "Common/PlayerEconomyHost.h"
@@ -112,6 +114,7 @@ void Player::init(const PlayerTemplate *pt, std::uint32_t defaultStartingCash)
 	m_colorExplicit = false;
 	m_unitsShouldHunt = false; // RW 0x6B0401: + 0x35D cleared by the init (lane DECOMP-2, Sol's review)
 	m_resourceGathering.reset(); // lane LUMBER1: ZH Player::init makes a new ResourceGatheringManager (RW + 0x304)
+	m_lightPoints.reset();       // PORT-113: RW 0x6B0355 (the levels), 0x6B0362 (the points)
 	m_money.init();
 	m_money.setPlayerIndex(m_index);
 	// RW 0x6B06D4 .. 0x6B0707 (the player's reset): score, cost modifier lists, command points; the upgrades are the upgrade lane's reset
@@ -240,6 +243,11 @@ void Player::crc(StateHasher &h) const
 		// SET_BASE_CONSTRUCTION_SPEED: RW AIPlayer + 0x20; hashed only once a script stored it (a game without the action keeps its hash)
 		h.addU32(0x2FC00020u);
 		h.addI32(m_aiTeamSeconds);
+	}
+	if (!m_lightPoints.isUntouched())
+	{
+		h.addU32(0x338);
+		m_lightPoints.crc(h); // PORT-113: hashed only while the player holds points or a level (a game without light points keeps its hash)
 	}
 	h.addU32((std::uint32_t)m_upgradeRecords.size()); // UPGRADE-1: the records in list order, then both masks
 	for (const UpgradeRecord &r : m_upgradeRecords)
@@ -746,10 +754,9 @@ void Player::checkLoadedIndices(int playerCount) const
 
 void Player::xfer(Xfer &x, TeamFactory &teams)
 {
-	// lane LUMBER1: version 2 adds ResourceGatheringManager; LOCAL-94: version 3 adds AIPlayer repair queue when touched; version 4 is reserved for
-	// PORT-113's LightPointTracker (PR #454); SET_BASE_CONSTRUCTION_SPEED: version 5 adds the AIPlayer's team seconds (+ 0x20) once a script stored
-	// them. A save is written at the lowest version that holds its state
-	const std::uint8_t saveVer = m_aiTeamSecondsSet ? 5 : (!isAIPlayerRepairUntouched() ? 3 : 2);
+	// Version 2 adds ResourceGatheringManager, 3 the AIPlayer repair queue, 4 light points and 5 AI team seconds.
+	// Write the lowest version that holds the player's state.
+	const std::uint8_t saveVer = m_aiTeamSecondsSet ? 5 : (!m_lightPoints.isUntouched() ? 4 : (!isAIPlayerRepairUntouched() ? 3 : 2));
 	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 5 : saveVer) };
 	x.xferVersion(v);
 	// the identity the START made: checked, never overwritten
@@ -929,17 +936,11 @@ void Player::xfer(Xfer &x, TeamFactory &teams)
 	}
 	if (v.current >= 4)
 	{
-		// v4 slot reserved for PORT-113 (PR #454): an untouched LightPointTracker (its version 1, no points, no levels)
-		XferVersion lightPoints{ 1, 1 };
-		x.xferVersion(lightPoints);
-		std::int32_t points = 0;
-		x.xferInt(&points);
-		std::uint32_t levels = 0;
-		x.xferUnsignedInt(&levels);
-		if (x.isLoading() && (points != 0 || levels != 0))
-		{
-			throw XferException("player '" + m_name + "': light points in a stream this build does not keep them in");
-		}
+		m_lightPoints.xfer(x); // PORT-113 (RW 0x6B2B54 passes the tracker to the Xfer; the layout is OpenBFME's, see LightPointTracker::xfer)
+	}
+	else if (x.isLoading())
+	{
+		m_lightPoints.reset(); // a version 1 .. 3 snapshot predates light points (or saved them untouched)
 	}
 	if (v.current >= 5)
 	{
@@ -1419,6 +1420,44 @@ void Player::computeSuperweaponTarget(GameLogic &logic, const SpecialPowerTempla
 	}
 	veryBestPos.z = logic.getGroundHeight(veryBestPos.x, veryBestPos.y);
 	retPos = veryBestPos;
+}
+
+// PORT-113: RW 0x6AB148
+void Player::giveLightPoints(int amount)
+{
+	m_lightPoints.addPoints(amount); // RW 0x6AB165: always, before any test
+	// RW 0x6AB171 no template, RW 0x6AB176 amount <= 0 (jle), RW 0x6AB17F no LightPointsUpSound (template + 0x1A4): no sound
+	if (!m_template || amount <= 0 || m_template->m_lightPointsUpSound.empty())
+	{
+		return;
+	}
+	// RW 0x6AB187 .. 0x6AB1B6: with TheAudio, a copy of the event (RW 0x6DA95E) gets this player's index (RW 0x66ECE1, Player + 0x54) and is added
+	// (vslot 0x64). No manager installed: the entry point counts the call (AudioApi::callsWithoutAudio)
+	AudioApi::playSoundForPlayer(m_template->m_lightPointsUpSound, m_index);
+}
+
+// RW 0x6AA8FB
+bool Player::hasLightPointsForSpecialPower(const SpecialPowerTemplate *t) const
+{
+	return !TheLightPointSystem || TheLightPointSystem->canUseSpecialPower(m_lightPoints, t);
+}
+
+// RW 0x6AA939
+void Player::giveLightPointLevel(const std::string &levelName)
+{
+	if (TheLightPointSystem)
+	{
+		TheLightPointSystem->giveLevel(m_lightPoints, levelName);
+	}
+}
+
+// RW 0x6AA957
+void Player::removeLightPointLevel(const std::string &levelName)
+{
+	if (TheLightPointSystem)
+	{
+		TheLightPointSystem->removeLevel(m_lightPoints, levelName);
+	}
 }
 
 // PORT-198: RW 0x6AA688 (Player::onUnitCreated, called by RW 0x862BC5 after a spawn and RW 0x62B147 after a starting-base unit):
