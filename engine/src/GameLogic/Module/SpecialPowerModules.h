@@ -213,6 +213,7 @@ protected:
 	void createViewObject(const Coord3D *loc); // RW 0x896FD9
 	// lane HERO-1: RW 0x8980A3's gate and the initiate RW 0x897E87; true when the do* goes on to the trigger (no UpdateModuleStartsAttack)
 	bool initiate(Object *target, const Coord3D *loc, unsigned options);
+	void resetSpecialPowerModule(); // the fields xfer transfers, at their never-saved values (a version 1 block of an unported shell)
 
 private:
 	unsigned now() const;
@@ -292,6 +293,24 @@ private:
 	const OCLSpecialPowerModuleData *m_data;
 	std::vector<ObjectID> m_created; // the objects of the last cast (tests, the HUD)
 	ObjectID m_secondaryUsed = INVALID_ID; // USE_SECONDARY_OBJECT_LOCATION: the object found by the last cast (tests)
+};
+
+// RW 0x8CB3D1 (DONOR BFME2 0x004C7063)
+class ManTheWallsSpecialPower : public SpecialPowerModule
+{
+public:
+	OBFME_MODULE_XFER(ManTheWallsSpecialPower) // lane SAVE-4b
+	ManTheWallsSpecialPower(Thing *thing, const SpecialPowerModuleData *data);
+
+	void doSpecialPower(unsigned options) override; // slot 10 (RW 0x8CBDBA)
+	void crc(StateHasher &h) const override;
+	static void registerClass(ModuleFactory &modules);
+
+protected:
+	void effectAtLocation(const Coord3D &loc, const Object *target) override;
+
+private:
+	void manTheWalls(); // RW 0x8CBDBA (DONOR BFME2 0x004C799B)
 };
 
 class GameLogic;
