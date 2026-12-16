@@ -84,6 +84,7 @@
 #include "GameLogic/Module/TeleportToCasterSpecialPower.h"
 #include "GameLogic/Module/WallUpgradeUpdate.h"
 #include "GameLogic/Module/WeaponBonusUpgrade.h"
+#include "GameLogic/Module/ReflectDamage.h"
 
 #include <stdexcept>
 
@@ -119,6 +120,7 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	CastleModules::registerAll(modules);
 	CombatModules::registerAll(modules);  // lane COMBAT-1: ImmortalBody, HighlanderBody and the die modules
 	PoisonedBehavior::registerClass(modules); // PoisonedBehavior (RW 0x008863B0)
+	ReflectDamage::registerClass(modules); // ReflectDamage (RW 0x8BED43)
 	ProjectileModules::registerAll(modules); // lane PROJ-1: BezierProjectileBehavior
 	StructureModules::registerAll(modules);
 	FadeAndDieOrnamentUpdate::registerClass(modules); // both editions: RW 0x007A772B / 0x007A7801 // lane COMBAT-2: StructureBody, InactiveBody, StructureCollapseUpdate
