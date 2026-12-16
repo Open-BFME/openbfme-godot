@@ -119,6 +119,9 @@ public:
 	bool canAffordRebuild(const Player &player) const;
 	// RW 0x856501 / 0x857074: eligibility, then source / ascending / descending contiguous dead equivalents.
 	bool canRebuild() const;
+	// PR #527: self-repair (MSG_START_SELF_REPAIR RW 0x77C3CF, the button RW 0x942D83, TimeAfterDamageUntilRepairAllowed's constructor value 10 at
+	// RW 0x642F8D) is read from RotWK 2.01 only; the BFME2 1.06 handler was not located (S-656), so every self-repair path asks this one check.
+	static bool selfRepairVerified(const GameLogic &logic);
 	float neighborhoodRebuildCost(const Player &player) const;
 
 	// slot 17 RW 0x8574F0: runs the update now, then sleeps `frames` (a wall span staggers its tiles by StaggeredBuildFactor * index)
@@ -141,6 +144,8 @@ public:
 	void killSpawnedWorkerOnDelete();
 	bool completedOnce() const { return m_completedOnce; }
 	bool rebuilding() const { return m_rebuilding; } // + 0x35
+	// PR #389: the report line of the castle completion lease kept by checkCompletion (stop S-6015)
+	static const char *castleLeaseStopLine();
 	bool healWeaponFired() const { return m_healWeaponFired; }
 	UnsignedInt healWeaponShots() const { return m_healWeaponShots; }
 

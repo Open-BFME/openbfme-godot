@@ -7,7 +7,7 @@ passed with no failure; the rest need capstone / pefile, the game files or a bui
 The operations-only tests under tools/net are left out (they leave the public tree with PUBLISH-2). Fails closed: a listed file that does not exist, a pytest failure, or a
 listed file in which no test passed (it collected nothing or only skipped) is a failure.
 
-    python3 tools/release/pr_pytest.py [pytest args]
+    python3 tools/release/pr_pytest.py [--group=gate|--group=linux|--group=release --release-half=0|1] [pytest args]
 """
 from __future__ import annotations
 
@@ -57,6 +57,7 @@ SUBSET = [
     "tools/release/test_export_checks.py",
     "tools/release/test_launcher_tools.py",
     "tools/release/test_net_guard_files.py",
+    "tools/release/test_nightly.py",
     "tools/release/test_pdb_tools.py",
     "tools/release/test_release_tools.py",
     "tools/release/test_windows_player_walk.py",
@@ -92,15 +93,43 @@ DESELECT = {
 }
 
 
+# The Linux build has spare time on warm runs. Keep whole files together so
+# the JUnit check still requires a passing test in every file of each group.
+LINUX_FILES = {
+    "tools/release/test_community_prs.py",
+    "tools/save/test_closed_sets.py",
+}
+
+
+RELEASE_FILES = {"tools/release/test_autorelease.py"}
+
+
+def group_files(group: str) -> list[str]:
+    if group == "all":
+        return SUBSET
+    if group == "release":
+        return [f for f in SUBSET if f in RELEASE_FILES]
+    if group not in ("gate", "linux"):
+        raise ValueError(f"Unknown PR test group {group!r}")
+    return [f for f in SUBSET if f not in RELEASE_FILES and (f in LINUX_FILES) == (group == "linux")]
+
+
 def main(argv: list[str]) -> int:
-    missing = [f for f in SUBSET if not (REPO / f).is_file()]
-    if missing or not SUBSET:
+    group = "all"
+    if argv and argv[0].startswith("--group="):
+        group = argv[0].split("=", 1)[1]
+        argv = argv[1:]
+    if group == "release":
+        argv = ["-p", "tools.release.pr_shard", *argv]
+    files = group_files(group)
+    missing = [f for f in files if not (REPO / f).is_file()]
+    if missing or not files:
         print(f"PR PYTEST FAILED: listed test files missing: {', '.join(missing) or '(the list is empty)'}")
         return 1
     with tempfile.TemporaryDirectory() as tmp:
         junit = Path(tmp, "junit.xml")
         rc = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "junit_family=xunit1",
-                             f"--junitxml={junit}", *(f"--deselect={d}" for d in DESELECT), *argv, *SUBSET], cwd=REPO).returncode
+                             f"--junitxml={junit}", *(f"--deselect={d}" for d in DESELECT), *argv, *files], cwd=REPO).returncode
         try:
             root = ET.parse(junit).getroot()
         except (OSError, ET.ParseError):
@@ -109,8 +138,8 @@ def main(argv: list[str]) -> int:
     cases = list(root.iter("testcase"))
     passed = [c for c in cases if not any(c.find(k) is not None for k in ("failure", "error", "skipped"))]
     # every listed file ran at least one test that passed (a file that collects nothing, or only skips, is not checking anything)
-    idle = [f for f in SUBSET if not any(c.get("file") == f for c in passed)]
-    print(f"PR PYTEST: {len(passed)} of {len(cases)} tests passed in {len(SUBSET)} files (pytest exit {rc})")
+    idle = [f for f in files if not any(c.get("file") == f for c in passed)]
+    print(f"PR PYTEST: {len(passed)} of {len(cases)} tests passed in {len(files)} files (pytest exit {rc})")
     for f in idle:
         print(f"PR PYTEST: no test of {f} passed")
     if rc != 0 or idle:

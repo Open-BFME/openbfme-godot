@@ -352,6 +352,8 @@ public:
 	int shotCount() const { return m_count; }               // +0x20
 	unsigned victimID() const { return m_victimID; }        // +0x24
 	unsigned auxiliaryID() const { return m_auxiliaryID; }  // +0x38
+	// RW 0x007489B6 (0x007489EF, AIIdleState::onEnter): ShouldClearShotsOnIdle zeroes m_count (+0x20) only.
+	void clearShotCount() { m_count = 0; }
 	std::uint32_t autoReloadDeadline() const { return m_autoReloadDeadline; } // +0x40
 	std::uint32_t coastEnd() const { return m_coastEnd; }   // +0x3C
 	std::uint32_t fireSoundEnd() const { return m_fireSoundEnd; } // +0x54
