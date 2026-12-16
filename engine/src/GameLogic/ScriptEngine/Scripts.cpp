@@ -554,6 +554,15 @@ size_t countIn(const std::vector<ScriptItem> &items, bool scripts)
 size_t ScriptList::countScripts() const { return countIn(items, true); }
 size_t ScriptList::countGroups() const { return countIn(items, false); }
 
+bool kindOfParameterUnknown(const ScriptParameter &p)
+{
+	if (p.stringValue.empty() || KindOfTokens::indexOf(p.stringValue) >= 0)
+	{
+		return false;
+	}
+	return !(equalsNoCase("CRUSHER", p.stringValue) || equalsNoCase("CRUSHABLE", p.stringValue) || equalsNoCase("OVERLAPPABLE", p.stringValue));
+}
+
 namespace ScriptsParse
 {
 void registerParsers(DataChunkInput &file, ScriptParseContext *ctx)

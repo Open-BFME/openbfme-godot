@@ -186,3 +186,29 @@ TEST_CASE("team fewer kindof: the parser finds a KindOf parameter again by its n
 	CHECK(kind(8).intValue == 42); // S-7710: retail throws ERROR_BUG here, the port keeps the stored index
 	CHECK(kind(8).stringValue == "NOT_A_KINDOF");
 }
+
+TEST_CASE("team fewer kindof: a KindOf name the parser did not find is reported (S-7710); a known, legacy or empty name is not")
+{
+	FewerFx f;
+	auto eval = [&](const char *name) {
+		ScriptParameter k = ip(27, kindOf("STRUCTURE"));
+		k.stringValue = name;
+		return ScriptConditions::evaluate(f.g.engine(), cond("TEAM_HAS_FEWER_THAN_X_UNITS_WITH_KINDOF", { sp(3, "Alice/teamAlice"), ip(0, 0), k }));
+	};
+	auto reported = [&] {
+		unsigned long long n = 0;
+		for (const auto &e : f.g.engine().stats().notes)
+		{
+			n += e.first.rfind("[S-7710]", 0) == 0 ? e.second : 0;
+		}
+		return n;
+	};
+	eval("STRUCTURE");
+	eval("crusher");
+	eval("");
+	CHECK(reported() == 0);
+	eval("NOT_A_KINDOF");
+	CHECK(f.g.engine().stats().notes.count("[S-7710] TEAM_HAS_FEWER_THAN_X_UNITS_WITH_KINDOF: the KindOf name 'NOT_A_KINDOF' is not in the KindOf table; "
+										   "the stored index counts (retail does not load the map, RW 0x7B68CB)") == 1);
+	CHECK(reported() == 1);
+}

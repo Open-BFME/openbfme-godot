@@ -987,6 +987,11 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		// off), horde containers and their members alike as far as they are members. The answer is `cmp count parameter, members; setl`
 		// (RW 0x7E6A4C): the parameter LESS than the members, i.e. the team has MORE than X such members, despite the name. The KindOf index is the
 		// parser's (RW 0x7B67C3, found again by name). INFERENCE: an index outside the mask counts nothing (retail would read past the template's mask)
+		if (kindOfParameterUnknown(param(c, 2)))
+		{
+			engine.note("[S-7710] TEAM_HAS_FEWER_THAN_X_UNITS_WITH_KINDOF: the KindOf name '" + param(c, 2).stringValue +
+						"' is not in the KindOf table; the stored index counts (retail does not load the map, RW 0x7B68CB)");
+		}
 		const Team *tm = team(engine, param(c, 0).stringValue);
 		if (!tm)
 		{
