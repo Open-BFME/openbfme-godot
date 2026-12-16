@@ -1161,6 +1161,7 @@ add_executable(openbfme_tests
     tests/test_logic_retail.cpp
     # lane LOCAL-27 (the roads.ini Bridge block: field table RW 0xC19DC0, newBridge RW 0x6DC794)
     tests/test_local_27.cpp
+    tests/test_local_120.cpp
     # lane LOCAL-8 (RespawnUpdate ButtonImage, AutoRespawnAtObjectFilter, DeathAnimationTime)
     tests/test_local_8.cpp
     # upgrade completion name in the interface and its feedback (RW 0x8A2080 .. 0x8A223B)
