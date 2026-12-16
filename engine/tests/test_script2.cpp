@@ -14,7 +14,9 @@
 
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
+#include "Common/GameState.h"
 #include "Common/Team.h"
+#include "Common/Xfer.h"
 #include "GameClient/MapChunks.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Damage.h"
@@ -860,6 +862,242 @@ TEST_CASE("backlog3 radar notices: the list keeps 63, then 64, then the newest 6
 	REQUIRE(logic.radarEventNotices().size() == 1);
 	CHECK(logic.radarEventNotices().front().seq == 66);
 	CHECK(logic.radarEventNotices().front().position.x == 66.0f);
+}
+
+// ---- SET_TEAM_REFERENCE (RW 0x7CAFA5 case 0x179 -> RW 0x7C2B5F -> ScriptEngine RW 0x608627) and the team lookup's references (RW 0x759FDA) --------
+
+namespace
+{
+
+// Alice's subroutine scripts, run as a team's script runs them (ScriptEngine::runScript, RW 0x60BD42: Alice's side current, + 0x1A210 the team), as
+// the four retail uses run (lib_defense_behaviors "b_Defense - Team Raise Alert", ai_defend_execution "g_Defense - Raise Main Base Alert",
+// ai_attack_execution and the old ai_mordorskirmish "be_AIAttack - Patrol Combat Areas"). "Raiders" is a prototype of Alice's that is not a singleton,
+// with two teams; Alice's default team has the unit U, Bob's none
+struct TeamRefGame
+{
+	ScriptGame g;
+	Team *alice = nullptr, *bob = nullptr, *raiders1 = nullptr, *raiders2 = nullptr;
+	TeamPrototype *raiders = nullptr;
+	TeamRefGame()
+	{
+		LogicModules::registerAll(g.lw.w.modules);
+		const std::string err = g.lw.w.load(kUnitIni, INI_LOAD_OVERWRITE, "units.ini");
+		REQUIRE_MESSAGE(err.empty(), err);
+		auto sub = [&](const char *name, std::vector<std::vector<ScriptCondition>> ors, std::vector<ScriptActionRec> actions) {
+			std::unique_ptr<Script> s = script(name, std::move(ors), std::move(actions));
+			s->isSubroutine = true;
+			g.lists[1].items.push_back(item(std::move(s)));
+		};
+		const auto always = [] { return std::vector<std::vector<ScriptCondition>>{ { cond("CONDITION_TRUE", {}) } }; };
+		auto set = [](const char *ref, const char *team) { return act("SET_TEAM_REFERENCE", { sp(55, ref), sp(3, team) }); };
+		sub("raise", always(), { set("TEAM_UNDER_ALERT", "<This Team>") });
+		sub("raiseBob", always(), { set("TEAM_UNDER_ALERT", "Bob/teamBob") });
+		sub("raiseMissing", always(), { set("TEAM_UNDER_ALERT", "noSuchTeam") });
+		sub("raiseQualified", always(), { set("Alice/QUALIFIED", "<This Team>") });
+		sub("shadow", always(), { set("teamAlice", "Bob/teamBob") });
+		// the readers: a condition (TEAM_HAS_UNITS, RW 0x7E9F44) and an action (TEAM_SET_STATE, RW 0x7BF72E), both through RW 0x759FDA
+		sub("respond", { { cond("TEAM_HAS_UNITS", { sp(3, "TEAM_UNDER_ALERT") }) } }, { act("INCREMENT_COUNTER", { ip(0, 1), sp(4, "responded") }) });
+		sub("mark", always(), { act("TEAM_SET_STATE", { sp(3, "TEAM_UNDER_ALERT"), sp(18, "Alerted") }) });
+		sub("markOwn", always(), { act("TEAM_SET_STATE", { sp(3, "teamAlice"), sp(18, "Own") }) });
+		g.start();
+		Object *u = g.lw.make("Unit", g.lw.teamOf("Alice"));
+		REQUIRE(u != nullptr);
+		alice = g.lw.teamOf("Alice");
+		bob = g.lw.teamOf("Bob");
+		TeamFactory &teams = g.lw.players.teams();
+		raiders = teams.initTeam("Raiders", g.lw.players.findPlayerWithName("Alice"), false);
+		raiders1 = teams.createTeam(raiders, true);
+		REQUIRE(alice != nullptr);
+		REQUIRE(bob != nullptr);
+		REQUIRE(raiders1 != nullptr);
+	}
+	void run(const char *name, Team *t) { g.engine().runScript("Alice", name, t); }
+	Team *lookup(const std::string &name, bool create = false) { return ScriptConditions::team(g.engine(), name, create); }
+	int responded()
+	{
+		const ScriptEngine::Counter *c = g.engine().findCounter("Alice/responded");
+		return c ? c->value : 0;
+	}
+	bool stopNoted(const std::string &prefix)
+	{
+		for (const std::string &s : g.lw.logic->report().stops)
+		{
+			if (s.rfind(prefix, 0) == 0)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+};
+
+} // namespace
+
+TEST_CASE("TEAM-REF SET_TEAM_REFERENCE (RW 0x7C2B5F -> RW 0x608627) keys the team's id by (the current side, the name); the team lookup RW 0x759FDA "
+		  "answers it for a condition and an action")
+{
+	TeamRefGame t;
+	CHECK(t.g.engine().teamReferences().empty());
+	// before: the name is nobody's (no prototype "TEAM_UNDER_ALERT"): the readers find no team
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == nullptr);
+	t.run("respond", t.raiders1);
+	CHECK(t.responded() == 0);
+
+	// Alice's default team raises the alert (<This Team> is + 0x1A210, the running team)
+	t.run("raise", t.alice);
+	const std::map<std::pair<std::string, std::string>, std::uint32_t> expected{ { { "Alice", "TEAM_UNDER_ALERT" }, t.alice->getID() } };
+	CHECK(t.g.engine().teamReferences() == expected);
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == t.alice);
+	// another team of the side reads it: its plain name is qualified with the side (RW 0x604043), so "TEAM_UNDER_ALERT" is ("Alice", ...)
+	t.run("respond", t.raiders1);
+	CHECK(t.responded() == 1); // TEAM_HAS_UNITS: Alice's default team has U
+	t.run("mark", t.raiders1);
+	CHECK(t.alice->getState() == "Alerted");
+	CHECK(t.raiders1->getState() != "Alerted");
+	// the reference is the side's: Bob's side does not see Alice's
+	CHECK(t.lookup("Bob/TEAM_UNDER_ALERT") == nullptr);
+	// the action is ported: nothing counted as unported
+	CHECK(t.g.engine().stats().unportedActions.count("SET_TEAM_REFERENCE") == 0u);
+	CHECK(t.g.engine().stats().unportedConditions.empty());
+}
+
+TEST_CASE("TEAM-REF a second SET_TEAM_REFERENCE re-points the entry (RW 0x60741E insert-or-find); the key is the name as given, not qualified; the "
+		  "running team answers before the references, the references before the prototypes (RW 0x759FDA)")
+{
+	TeamRefGame t;
+	t.run("raise", t.alice);
+	t.run("respond", t.raiders1);
+	CHECK(t.responded() == 1);
+	// overwrite: Alice's script names Bob's default team (no unit), the condition reads the new team
+	t.run("raiseBob", t.raiders1);
+	CHECK(t.g.engine().teamReferences().size() == 1u);
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == t.bob);
+	t.run("respond", t.raiders1);
+	CHECK(t.responded() == 1); // Bob's team has no unit: TEAM_HAS_UNITS false
+	t.run("raise", t.raiders1);
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == t.raiders1);
+
+	// RW 0x608627 keys the name as given with the current side (+ 0x1A20C): "Alice/QUALIFIED" is stored as ("Alice", "Alice/QUALIFIED"), which the
+	// lookup's qualified key ("Alice", "QUALIFIED") never meets
+	t.run("raiseQualified", t.alice);
+	CHECK(t.g.engine().teamReferences().count({ "Alice", "Alice/QUALIFIED" }) == 1u);
+	CHECK(t.lookup("Alice/QUALIFIED") == nullptr);
+
+	// a reference named like a team: it answers before that team's prototype (RW 0x75A0D0 before RW 0x75A126) ...
+	t.run("shadow", t.raiders1);
+	CHECK(t.lookup("Alice/teamAlice") == t.bob);
+	t.run("markOwn", t.raiders1);
+	CHECK(t.bob->getState() == "Own");
+	CHECK(t.alice->getState() != "Own");
+	// ... but after the running team when its owner and prototype name match (RW 0x75A02D .. 0x75A07E): Alice's default team running its script
+	t.run("markOwn", t.alice);
+	CHECK(t.alice->getState() == "Own");
+	// a name that no reference has still finds its prototype
+	CHECK(t.lookup("Alice/Raiders") == t.raiders1);
+}
+
+TEST_CASE("TEAM-REF a reference holds its team by id (RW 0x7A1EEE): a newer team of the prototype does not replace it, and the lookup's create flag "
+		  "makes nothing")
+{
+	TeamRefGame t;
+	t.run("raise", t.raiders1);
+	TeamFactory &teams = t.g.lw.players.teams();
+	t.raiders2 = teams.createTeam(t.raiders, true);
+	REQUIRE(t.raiders2 != nullptr);
+	CHECK(t.lookup("Alice/Raiders") == t.raiders2);           // the prototype's head (+ 0x334): the newest
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == t.raiders1);  // the reference: the team it was given
+	const size_t before = teams.teamCount();
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT", true) == t.raiders1); // RW 0x75A0F9: answered before `create` is read
+	CHECK(teams.teamCount() == before);
+	// the reference's id was the first team's: a run of the second team does not move it
+	t.run("respond", t.raiders2);
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == t.raiders1);
+}
+
+TEST_CASE("TEAM-REF SET_TEAM_REFERENCE with no team (RW 0x759FDA answers none) leaves the references as they were and notes S-7770 (retail reads the "
+		  "id of null)")
+{
+	TeamRefGame t;
+	t.run("raiseMissing", t.alice);
+	CHECK(t.g.engine().teamReferences().empty());
+	CHECK(t.stopNoted("[S-7770] SET_TEAM_REFERENCE names no team"));
+	t.run("raise", t.alice);
+	t.run("raiseMissing", t.alice);
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == t.alice);
+	// <This Team> with no running team and no condition team: none either (S-1183 is noted for it)
+	t.run("raise", nullptr);
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == t.alice);
+	CHECK(t.g.engine().teamReferences().size() == 1u);
+	// an unknown reference name is nobody's: the prototypes are asked and none matches
+	CHECK(t.lookup("Alice/NO_SUCH_REFERENCE") == nullptr);
+	CHECK(t.lookup("Alice/NO_SUCH_REFERENCE", true) == nullptr);
+}
+
+TEST_CASE("TEAM-REF the team references are hashed once one exists and saved (obfme:ScriptEngine version 11, S-7771): a load gives the other game the "
+		  "same references, hash and bytes; a team id the game never issued is refused")
+{
+	TeamRefGame a, b;
+	auto section = [](const GameLogic &logic) {
+		std::vector<GameLogic::StateHashSection> sections;
+		logic.computeStateHashBreakdown(sections, nullptr);
+		for (const GameLogic::StateHashSection &s : sections)
+		{
+			if (s.name == "script engine")
+			{
+				return s.value;
+			}
+		}
+		FAIL("no state hash section 'script engine'");
+		return 0u;
+	};
+	auto bytes = [](GameLogic &logic) {
+		std::vector<std::uint8_t> stream;
+		logic.gameState().saveBlocks({ "obfme:ScriptEngine" }, stream);
+		return stream;
+	};
+	CHECK(section(*a.g.lw.logic) == section(*b.g.lw.logic));
+	a.run("raise", a.raiders1);
+	a.run("raiseBob", a.alice); // re-points the entry to Bob's team
+	a.run("raiseQualified", a.alice);
+	REQUIRE(a.g.engine().teamReferences().size() == 2u);
+	CHECK(section(*a.g.lw.logic) != section(*b.g.lw.logic));
+	const std::vector<std::uint8_t> good = bytes(*a.g.lw.logic);
+
+	b.g.lw.logic->gameState().loadBlocks({ "obfme:ScriptEngine" }, good);
+	CHECK(b.g.engine().teamReferences() == a.g.engine().teamReferences());
+	CHECK(section(*b.g.lw.logic) == section(*a.g.lw.logic));
+	CHECK(b.lookup("Alice/TEAM_UNDER_ALERT") == b.bob);
+	CHECK(bytes(*b.g.lw.logic) == good);
+
+	// the id after the key "Alice" / "TEAM_UNDER_ALERT": 0 and an id past the factory's counter are refused, naming the reference
+	const std::vector<std::uint8_t> key{ 5, 'A', 'l', 'i', 'c', 'e', 16, 'T', 'E', 'A', 'M', '_', 'U', 'N', 'D', 'E', 'R', '_', 'A', 'L', 'E', 'R', 'T' };
+	const auto at = std::search(good.begin(), good.end(), key.begin(), key.end());
+	REQUIRE(at != good.end());
+	const size_t id = (size_t)(at - good.begin()) + key.size();
+	CHECK(good[id] == (std::uint8_t)a.bob->getID());
+	auto refused = [&](std::uint32_t value) {
+		TeamRefGame c;
+		std::vector<std::uint8_t> bad = good;
+		for (int i = 0; i < 4; ++i)
+		{
+			bad[id + (size_t)i] = (std::uint8_t)(value >> (8 * i));
+		}
+		try
+		{
+			c.g.lw.logic->gameState().loadBlocks({ "obfme:ScriptEngine" }, bad);
+		}
+		catch (const XferException &e)
+		{
+			CHECK(c.g.engine().teamReferences().empty());
+			return std::string(e.what());
+		}
+		return std::string("(loaded)");
+	};
+	CHECK(refused(0) == "block 'obfme:ScriptEngine': script engine: the team reference 'Alice/TEAM_UNDER_ALERT' names the team 0, which this game never made");
+	const std::uint32_t past = a.g.lw.players.teams().nextTeamID();
+	CHECK(refused(past) == "block 'obfme:ScriptEngine': script engine: the team reference 'Alice/TEAM_UNDER_ALERT' names the team " + std::to_string(past) +
+		", which this game never made");
+	CHECK(refused(a.bob->getID()) == "(loaded)");
 }
 
 // ---- CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION (RW 0x7CB391 -> RW 0x7C8657(team, unit, 1)) -------------------------------------------------------------------

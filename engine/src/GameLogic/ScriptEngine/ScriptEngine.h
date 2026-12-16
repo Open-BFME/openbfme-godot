@@ -218,6 +218,11 @@ public:
 	// stays out of the cache). The former holder's colour reset (RW 0x68B6ED / 0x68B6CB) is the client's
 	void transferObjectName(const std::string &name, Object &obj);
 	const std::map<std::pair<std::string, std::string>, ObjectID> &references() const { return m_references; }
+	// RW 0x608627 (SET_TEAM_REFERENCE, RW 0x7C2B5F): the team references (+ 0x191C4: a map from (the current side + 0x1A20C, the name as given, not
+	// qualified) to the team's id + 0x34): the entry is made or re-pointed (RW 0x42C1CC, insert-or-find RW 0x60741E). The team lookup RW 0x759FDA
+	// (ScriptConditions::team) asks it by the qualified name; nothing removes an entry before the reset (RW 0x6097B3)
+	void setTeamReference(const std::string &name, const Team &team);
+	const std::map<std::pair<std::string, std::string>, std::uint32_t> &teamReferences() const { return m_teamReferences; }
 	// lane CAMP-1: RW 0x759601: the object has a name (+ 0x88 is not ""), or an object reference names it
 	bool isInNamedCache(const Object &obj) const;
 	bool didUnitExist(const std::string &name) const;    // RW 0x758F46: an entry whose object is gone
@@ -567,6 +572,7 @@ private:
 	std::vector<NamedMapReveal> m_namedMapReveals; // BFME2 ScriptEngineNamedMapReveal.cpp: insertion order, first CRC match
 	void executeMapReveal(const ScriptActionRec &action);
 	std::map<std::pair<std::string, std::string>, ObjectID> m_references; ///< lane CASTLE-UNPACK: RW + 0x191B8 (hashed once one exists)
+	std::map<std::pair<std::string, std::string>, std::uint32_t> m_teamReferences; ///< RW + 0x191C4: (side, name) -> team id (hashed once one exists)
 	std::vector<std::pair<std::string, std::vector<std::string>>> m_objectLists; ///< creation order
 	const std::vector<TriggerArea> *m_triggers = nullptr;
 	struct RuntimeTrigger

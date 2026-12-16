@@ -147,6 +147,7 @@ void ScriptEngine::reset()
 	m_namedObjects.clear();
 	m_namedMapReveals.clear();
 	m_references.clear();
+	m_teamReferences.clear(); // RW 0x6097B3: + 0x191C4 emptied with + 0x191B8
 	m_objectLists.clear();
 	m_triggers = nullptr;
 	m_runtimeTriggers.clear(); // lane HUD-5
@@ -638,6 +639,12 @@ void ScriptEngine::setReference(const std::string &name, const Object &obj)
 {
 	// RW 0x608397: the key (+ 0x1A20C, name) (RW 0x42C1CC), insert-or-find (RW 0x60741E), the node's + 0x18 = the object's id
 	m_references[{ m_currentSide, name }] = obj.getID();
+}
+
+void ScriptEngine::setTeamReference(const std::string &name, const Team &team)
+{
+	// RW 0x608627: the key (+ 0x1A20C, name) (RW 0x42C1CC), insert-or-find in + 0x191C4 (RW 0x60741E), the node's + 0x18 = the team's id (+ 0x34)
+	m_teamReferences[{ m_currentSide, name }] = team.getID();
 }
 
 void ScriptEngine::copyReference(const std::string &name, const std::string &source)
@@ -2287,6 +2294,17 @@ void ScriptEngine::crc(StateHasher &h) const
 		h.addU32(0x191B8u);
 		h.addU32((std::uint32_t)m_references.size());
 		for (const auto &e : m_references)
+		{
+			h.addString(e.first.first);
+			h.addString(e.first.second);
+			h.addU32(e.second);
+		}
+	}
+	if (!m_teamReferences.empty()) // SET_TEAM_REFERENCE: hashed once a team reference exists (the earlier hashes are unchanged)
+	{
+		h.addU32(0x191C4u);
+		h.addU32((std::uint32_t)m_teamReferences.size());
+		for (const auto &e : m_teamReferences)
 		{
 			h.addString(e.first.first);
 			h.addString(e.first.second);
