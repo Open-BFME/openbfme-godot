@@ -862,6 +862,28 @@ void ScriptActions::execute(ScriptEngine &engine, const ScriptActionRec &a)
 		}
 		return;
 	}
+	if (name == "MAP_SWITCH_BORDER")
+	{
+		// case 205 (RW 0x7CDB38: param 0's int, + 8) -> RW 0x7BCE69 (ZH ScriptActions::doMapSwitchBorder): the ReplayObserver player (ThePlayerList
+		// RW 0xDE4928, findPlayerWithNameKey RW 0x6A8466, its index + 0x54 not -1) loses its permanent reveal first (TheShroudManager RW 0xB4D960 ->
+		// undoRevealMapForPlayerPermanently RW 0xB519B0), TheTerrainLogic->setActiveBoundary (RW 0x680E15, GameLogic/Map/ActiveBoundary.cpp) rebuilds the
+		// grids, then the observer is revealed permanently again (RW 0xB4D940 -> revealMapForPlayerPermanently RW 0xB4F5D0) over the new grid
+		const Player *observer = logic.players().findPlayerWithName("ReplayObserver");
+		const int observerIndex = observer ? observer->getPlayerIndex() : -1;
+		ShroudManager *shroud = logic.shroud();
+		if (observerIndex != -1 && shroud)
+		{
+			shroud->undoRevealMapForPlayerPermanently(observerIndex);
+		}
+		logic.setActiveBoundary(param(a, 0).intValue);
+		if (observerIndex != -1 && shroud)
+		{
+			shroud->revealMapForPlayerPermanently(observerIndex);
+		}
+		engine.note("[S-7665] MAP_SWITCH_BORDER: the radar's two client calls of a boundary switch (RW 0x680E74, 0x68BCC6) are not made; the camera "
+					"recomputes its constraints at its next frame, not inside the logic frame (RW 0x680EE6)");
+		return;
+	}
 	if (executeUnitAction(engine, a, name) || executeOrderAction(engine, a, name) || executeCampaignAction(engine, a, name) || executeSiegeAction(engine, a, name) ||
 		executeThreatFinderAction(engine, a, name)) // PORT 17 (issue #73): case 556, RW 0x7C68AA
 	{

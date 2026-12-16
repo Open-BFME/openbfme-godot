@@ -232,6 +232,14 @@ public:
 	// RW 0xA3B450: the region (TheTerrainLogic's extent), every entry re-inserted
 	void setRegion(float loX, float loY, float hiX, float hiY);
 	bool hasRegion() const { return m_regionSet; }
+	// the region's corners as setRegion took them (tests; MAP_SWITCH_BORDER)
+	void region(float &loX, float &loY, float &hiX, float &hiY) const
+	{
+		loX = m_loX;
+		loY = m_loY;
+		hiX = m_hiX;
+		hiY = m_hiY;
+	}
 
 	// RW 0xA3B580 / 0xA3B610 (the object's world entry / exit, RW 0x68E31F / 0x68C18F)
 	void registerObject(Object &obj);

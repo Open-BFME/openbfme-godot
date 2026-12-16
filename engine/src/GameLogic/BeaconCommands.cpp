@@ -54,7 +54,7 @@ bool BeaconCommands::clampBeaconLocation(const GameLogic &logic, Coord3D &pos)
 		return false;
 	}
 	float hiX = 0.0f, hiY = 0.0f;
-	if (!terrain->getExtent(0, hiX, hiY))
+	if (!logic.getActiveExtent(hiX, hiY)) // RW 0x67D95B: vslot 0x20, the active boundary
 	{
 		hiX = hiY = 0.0f; // RW 0x462637 without boundaries: hi (0, 0)
 	}

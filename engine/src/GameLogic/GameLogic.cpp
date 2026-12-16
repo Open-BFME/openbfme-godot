@@ -1135,6 +1135,7 @@ void GameLogic::reset()
 	m_invisibility->reset();
 	m_dot->reset(); // lane DECOMP-1
 	m_trees->reset(); // lane SPELL-3
+	m_activeBoundary.store(0, std::memory_order_relaxed); // MAP_SWITCH_BORDER: a map load makes boundary 0 active (RW 0x4629AA); its grids are the new map's
 	m_threatFinders->reset(); // PORT 17: the map's named threat areas go with their objects
 	m_taint->reset(); // lane TAINTAREA-1: GameLogic::reset RW 0x62D2FF -> RW 0xAD4BB0 (the grid shrinks to one cell; its cell size stays)
 	m_scriptEngine->reset(); // lane SCRIPT-1
@@ -1478,6 +1479,11 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 	{
 		// lane SPELL-3: only once a tree toppled or was harvested, or (RAI-POW-3) a tree killer marked a cluster: a game without keeps its hash
 		section("terrain trees", [&](StateHasher &x) { m_trees->crc(x); });
+	}
+	if (activeBoundary() != 0)
+	{
+		// MAP_SWITCH_BORDER: TheTerrainLogic + 0x3C (saved by retail's TerrainLogic::xfer, RW 0x683FDF); only once a script switched it (a game without keeps its hash)
+		section("active boundary", [&](StateHasher &x) { x.addU32((std::uint32_t)activeBoundary()); });
 	}
 	if (m_taint->anyNonDefault())
 	{

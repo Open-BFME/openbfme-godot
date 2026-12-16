@@ -301,6 +301,7 @@ private:
 	Coord3D m_cameraOffset{ 0.0f, 0.0f, 1.0f };
 	float m_constraintLo[2] = { 0, 0 }, m_constraintHi[2] = { 0, 0 };
 	bool m_constraintValid = false;
+	int m_constraintBoundary = 0; ///< MAP_SWITCH_BORDER: the logic's active boundary the constraints were computed for
 	float m_scrollX = 0.0f, m_scrollY = 0.0f;
 	float m_scrollDistance = 0.0f; ///< lane BFME2CAMP1: W3DView + 0x24F4
 	// the lock
