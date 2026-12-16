@@ -728,6 +728,7 @@ void ScriptActions::execute(ScriptEngine &engine, const ScriptActionRec &a)
 				idle.frame = logic.getFrame();
 				logic.aiCommands().issue(*o, idle);
 			}
+			engine.notifyOfObjectCreationOrDestruction(); // lane SKIRMISH-VALUE: RW 0x7C9C62 -> RW 0x603300 (after the members)
 		}
 		return;
 	}

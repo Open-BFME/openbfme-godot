@@ -171,6 +171,23 @@ public:
 	// it, OBJECT_ALLOW_BONUSES (RW 0x7BD718) sets every object's flag and this one
 	void setObjectsReceiveDifficultyBonus(bool b) { m_objectsReceiveDifficultyBonus = b; }
 	bool objectsReceiveDifficultyBonus() const { return m_objectsReceiveDifficultyBonus; }
+	// lane SKIRMISH-VALUE: RW 0x603300 (ZH ScriptEngine::notifyOfObjectCreationOrDestruction): + 0x1A25C = TheGameLogic's frame (+ 0x40). Its callers:
+	// Object::setEffectivelyDead on either change (RW 0x68D9A5 / 0x68DA4B), Object::initObject and ~Object unless PROJECTILE or INERT (RW 0x693DFA /
+	// 0x69A856), AIDeadState::onEnter (RW 0x748AD1), Player::onUnitCreated (RW 0x6AA691), Player::onStructureConstructionComplete (RW 0x6AA735),
+	// CastleBehavior's status of the keep and the members (RW 0x79A092) and TEAM_TRANSFER_TO_PLAYER (RW 0x7C9C62). The constructor (RW 0x607F32) and
+	// reset (RW 0x609750) zero it; no xfer reads or writes it (not saved, not hashed). SKIRMISH_VALUE_IN_AREA compares it with its condition cache
+	void notifyOfObjectCreationOrDestruction();
+	UnsignedInt frameObjectCountChanged() const { return m_frameObjectCountChanged; }
+	// lane SKIRMISH-VALUE: a condition's cache, Condition + 0x44 (0 unknown, 1 true, -1 false) and + 0x48 (+ 0x1A25C when it was stored). The
+	// constructor RW 0x7B3202 zeroes both and Script::xfer (RW 0x7B3063) does not save them: a game, a loaded one too, starts with every cache unknown.
+	// INFERENCE: retail's conditions are per script copy (a side's list, a prototype's generic copy RW 0x7B7F2B); this port shares the parsed condition,
+	// so the cache is kept per (the running script or generic copy, the condition) and cleared by reset (not saved, not hashed)
+	struct ConditionCache
+	{
+		std::int32_t answer = 0; ///< + 0x44
+		UnsignedInt frame = 0;   ///< + 0x48
+	};
+	ConditionCache &conditionCache(const ScriptCondition &c);
 	bool loaded() const { return m_loaded; }
 	void reset();
 	// lane TARGET-1: the attack priority table (TheScriptEngine + 0x19200, RW 0x605938 getAttackInfo; AttackPriority.h)
@@ -533,6 +550,9 @@ private:
 	bool m_warOfTheRing = false;
 	int m_gameDifficulty = 1;
 	bool m_objectsReceiveDifficultyBonus = true; ///< lane CAMP-1H: + 0x1A5D5 (hashed)
+	UnsignedInt m_frameObjectCountChanged = 0;   ///< lane SKIRMISH-VALUE: + 0x1A25C (not saved, not hashed)
+	const void *m_genericCopy = nullptr;         ///< lane SKIRMISH-VALUE: the generic copy whose conditions run (the cache key; not state)
+	std::map<std::pair<const void *, const ScriptCondition *>, ConditionCache> m_conditionCaches; ///< lane SKIRMISH-VALUE (not saved, not hashed)
 	std::vector<RSide> m_sides;
 	std::map<std::pair<std::string, std::string>, Counter> m_counters;
 	std::map<std::pair<std::string, std::string>, bool> m_flags;

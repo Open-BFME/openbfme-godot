@@ -23,6 +23,7 @@
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/ScriptEngine/ScriptTemplates.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/SkirmishAI/AIThreatFinder.h"
 #include "Common/NumericState.h"
 #include <cfloat>
 #include "GameLogic/VictoryConditions.h"
@@ -107,6 +108,7 @@ enum ConditionType
 	TEAM_ALL_HAS_OBJECT_STATUS = 81,
 	TEAM_SOME_HAVE_OBJECT_STATUS = 82,
 	SKIRMISH_SPECIAL_POWER_READY = 85,
+	SKIRMISH_VALUE_IN_AREA = 86, // lane SKIRMISH-VALUE
 	SKIRMISH_PLAYER_FACTION = 87,
 	REGION_CAMPS_SHOULD_UNPACK = 167,
 	TEAM_HAS_CUSTOM_STATE = 143,
@@ -1405,6 +1407,82 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 			}
 		}
 		return false;
+	}
+	case SKIRMISH_VALUE_IN_AREA: // lane SKIRMISH-VALUE: RW 0x7EC88A (jump table 0x7ED414 + (86 - 5) * 4) -> RW 0x7E7D79(condition, player, op, value, area)
+	{
+		// RW 0x7E7D79 (ZH ScriptConditions::evaluateSkirmishValueInArea, there with a single player and the members' build cost; RotWK walks the mask and
+		// sums threat values). The sum starts at 0 (xorps; [ebp-8]). For each player of the mask (RW 0x75968D, walked by RW 0x6A85EE; an empty mask jumps
+		// straight to the compare):
+		//   * the area by name (RW 0x759194; none: the warning, the player is skipped);
+		//   * "changed" (RW 0x7E7DE7 .. 0x7E7E5D) when the cache + 0x44 is 0, when a team of the player's prototypes (Player + 0x34C -> + 0x334) has its
+		//     entered / exited flag (Team + 0x5C; INFERENCE S-1365: teamEnteredOrExited) or when the engine's object-change frame (+ 0x1A25C) differs from
+		//     the cache's + 0x48;
+		//   * unchanged: a cached 1 answers true at once (RW 0x7E7F66, the cache untouched); a cached -1 SKIPS the player (RW 0x7E7E6D -> 0x7E7F0F; ZH
+		//     returned false there): its members add nothing, so an unchanged false is compared again as a smaller sum;
+		//   * else every member of its teams (RW 0x66362D / 0x6632C9) that is not INERT (template + 0x113 bit 1), is inside the area by its trigger
+		//     entries (RW 0x68BAE0) and is not effectively dead (+ 0x458 bit 0) adds its threat value (RW 0x68F0EC on the x87 stack: fadd [ebp-8];
+		//     fstp [ebp-8], PC24).
+		// Then (sum op value) by the op of parameter 1 (RW 0x7E7F1E: comiss / ucomiss, 0 <, 1 <=, 2 ==, 3 >=, 4 >, 5 !=, anything else false), + 0x48 =
+		// + 0x1A25C and + 0x44 = 1 / -1 by the answer (RW 0x7E7F4B .. 0x7E7FAB)
+		ScriptEngine::ConditionCache &cache = engine.conditionCache(c);
+		float sum = 0.0f;
+		const UnsignedInt frame = logic.getFrame();
+		for (Player *p : players(engine, param(c, 0).stringValue))
+		{
+			const TriggerArea *area = engine.findTrigger(param(c, 3).stringValue);
+			if (!area)
+			{
+				engine.note("***WARNING: Trigger area '" + param(c, 3).stringValue + "' not found***");
+				continue;
+			}
+			bool changed = cache.answer == 0;
+			for (const auto &proto : logic.players().teams().prototypes())
+			{
+				if (changed)
+				{
+					break;
+				}
+				if (proto->getControllingPlayer() != p)
+				{
+					continue;
+				}
+				for (const Team *t : proto->teams())
+				{
+					if (teamEnteredOrExited(*t, frame))
+					{
+						changed = true;
+						break;
+					}
+				}
+			}
+			if (engine.frameObjectCountChanged() != cache.frame)
+			{
+				changed = true;
+			}
+			if (!changed)
+			{
+				if (cache.answer == -1)
+				{
+					continue;
+				}
+				if (cache.answer == 1)
+				{
+					return true;
+				}
+			}
+			const int trig = engine.triggerIndex(area);
+			forPlayerTeamMembers(logic, p, [&](Object &o) {
+				if (isKindOfName(o, "INERT") || !insideTracked(o, trig) || o.isEffectivelyDead())
+				{
+					return;
+				}
+				sum = SimMath::fstpDword(SimMath::pc24AddW(AIThreatFinder::threatValueWide(o), (double)sum));
+			});
+		}
+		const bool answer = compareReal(param(c, 1).intValue, sum, param(c, 2).realValue);
+		cache.frame = engine.frameObjectCountChanged();
+		cache.answer = answer ? 1 : -1;
+		return answer;
 	}
 	case PLAYER_CAN_PURCHASE_SCIENCE: // RW 0x7E504C: the science by name (RW 0x5FEF8F), then any player of the parameter capable of buying it (RW 0x6AC8BC)
 	{

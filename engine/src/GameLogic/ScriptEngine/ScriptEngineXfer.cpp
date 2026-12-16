@@ -751,4 +751,7 @@ void ScriptEngine::finishLoad()
 		}
 	}
 	commit();
+	// lane SKIRMISH-VALUE: neither the conditions' caches (+ 0x44 / + 0x48, not in Script::xfer RW 0x7B3063) nor + 0x1A25C are saved: a retail load
+	// parses the map's conditions anew (RW 0x7B3202 zeroes the cache), so a loaded game answers its first evaluation afresh
+	m_conditionCaches.clear();
 }

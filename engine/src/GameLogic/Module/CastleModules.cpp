@@ -1190,6 +1190,7 @@ void CastleBehavior::setMembersStatus(int status, bool on)
 			o->setStatus((unsigned)status, on);
 		}
 	}
+	logic.scriptEngine().notifyOfObjectCreationOrDestruction(); // lane SKIRMISH-VALUE: RW 0x79A08C .. 0x79A092 -> RW 0x603300
 }
 
 // RW 0x79A237 (the crew's own release RW 0x798344 is not ported: S-951)

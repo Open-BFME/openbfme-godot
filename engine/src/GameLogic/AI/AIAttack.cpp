@@ -25,6 +25,7 @@
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/System/InvisibilityManager.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Locomotor.h"
 #include "GameLogic/Object/Object.h"
@@ -1252,6 +1253,7 @@ StateReturnType AIDeadState::onEnter()
 	const int dying = CombatNames::modelCondition("DYING");
 	set[(size_t)dying >> 5] |= 1u << (dying & 31);
 	obj.clearAndSetModelConditionFlags(clear, set);
+	obj.logic().scriptEngine().notifyOfObjectCreationOrDestruction(); // lane SKIRMISH-VALUE: RW 0x748A60 (the onEnter) .. 0x748AD1 -> RW 0x603300
 	const CombatNames::Status &st = CombatNames::statuses();
 	obj.setStatus((unsigned)st.isAttacking, false);
 	obj.setStatus((unsigned)st.isFiringWeapon, false);
