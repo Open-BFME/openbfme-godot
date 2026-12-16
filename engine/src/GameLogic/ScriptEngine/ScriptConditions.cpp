@@ -41,6 +41,12 @@
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/System/InvisibilityManager.h"
 #include "GameLogic/System/ShroudManager.h"
+#include "GameLogic/Map/TerrainLogic.h"
+#include "GameLogic/AI/AIClosestEnemy.h"
+#include "GameLogic/AI/AIPathfind.h"
+#include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/Combat/ObjectWeapons.h"
+#include "Common/GameCommon.h"
 
 #include <algorithm>
 #include <cctype>
@@ -201,7 +207,13 @@ enum ConditionType
 	NAMED_RANK_LEVEL = 172,
 	ANY_HERO_REACHED_RANK = 176,
 	TEAM_ATTACKED_BY_OBJECTTYPE = 20, // registry RW 0x7D102A (entry + 0x13620), jump table RW 0x7ED414 + (20 - 5) * 4 -> RW 0x7EBAC5
-	TEAM_HAS_FEWER_THAN_X_UNITS_WITH_KINDOF = 170
+	TEAM_HAS_FEWER_THAN_X_UNITS_WITH_KINDOF = 170,
+	// one retail use each (engine/tests/data/script-census.json), each read from the RotWK body
+	TEAM_OUTSIDE_AREA_ENTIRELY = 18,
+	DISTANCE_BETWEEN_TEAM = 114,
+	TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ANY = 164, // no retail use: RW 0x7EB046 as _ALL, with its flag set
+	TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ALL = 165,
+	TEAM_REACHED_WAYPOINTS_END = 35
 };
 
 int kindOfBit(const char *name)
@@ -908,6 +920,116 @@ bool ScriptConditions::pointInTrigger(const TriggerArea &t, float px, float py)
 	}
 	return inside;
 }
+
+namespace
+{
+// RW 0x7A02E1 Team::getEstimateTeamPosition: the mean position of the members that are alive (+ 0x458 bit 0) and not DESTROYED (+ 0x94 bit 0), each axis
+// summed in member order (RW 0x66362D) in SSE single, then times 1 / n (RW 0x7A035F .. 0x7A0384); (0, 0, 0) without one. As ScriptActionsOrders.cpp's
+// teamCentreLiving
+Coord3D teamCentreLiving(const Team &t)
+{
+	Coord3D sum{ 0.0f, 0.0f, 0.0f };
+	int n = 0;
+	for (const Object *o = t.getFirstMember(); o; o = o->friend_teamNext())
+	{
+		if (!o->isEffectivelyDead() && !o->isDestroyed())
+		{
+			sum.x = SimMath::sseAdd(sum.x, o->getPosition()->x);
+			sum.y = SimMath::sseAdd(o->getPosition()->y, sum.y);
+			sum.z = SimMath::sseAdd(o->getPosition()->z, sum.z);
+			++n;
+		}
+	}
+	if (n <= 0)
+	{
+		return sum;
+	}
+	const float inv = SimMath::sseDiv(1.0f, SimMath::sseFromInt32(n));
+	return Coord3D{ SimMath::sseMul(inv, sum.x), SimMath::sseMul(inv, sum.y), SimMath::sseMul(inv, sum.z) };
+}
+} // namespace
+
+namespace
+{
+// RW 0x66403D AIUpdateInterface::isQuickPathAvailable(pos), its ordinary branch: Pathfinder::quickDoesPathExist (RW 0x6F5BB0) from the object's position
+// to `pos` with the AI's own locomotor set (no override, RW 0x66410C). Its other branch, an object with a contain (+ 0x258) whose template is SHIP and
+// GARRISON (+ 0x11F bit 7, + 0x116 bit 6), tests the path with the DTransportShipLocomotor "TransportShipLocomotorForUnitInteraction" (RW 0x66406C ..
+// 0x6640FF): not ported, the ordinary test stands in and S-7731 is noted. No pathfinder map: no path (a game always has one)
+bool quickPathAvailable(Object &o, AIUpdateInterface &ai, const Coord3D &pos)
+{
+	if (o.getContain() && o.isKindOfName("SHIP") && o.isKindOfName("GARRISON"))
+	{
+		o.logic().noteStop("[S-7731] TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_*: RW 0x66403D's transport ship branch (a SHIP GARRISON with a contain: the path "
+			"test with the DTransportShipLocomotor TransportShipLocomotorForUnitInteraction) is not ported; the object's own locomotor set is tested");
+	}
+	AIWorld &world = ai.world();
+	return world.mapReady() && world.pathfinder().quickDoesPathExist(ai.adapter(), o.getPosition(), &pos, nullptr);
+}
+
+// RW 0x7EB046(team, any): TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ANY (any = 1, RW 0x7ED09C) / _ALL (any = 0, RW 0x7ED0B6). No team: false. Over the
+// members (RW 0x66362D), with two flags, "one can retaliate" ([ebp + 0xB]) and "one was attacked" ([ebp - 0xD]):
+//   * ALL answers false at the next member once one can retaliate (RW 0x7EB091);
+//   * a member without an AI (+ 0x260) is skipped; one whose AI is not idle (vslot 0x1B8, RW 0x6643FC) is skipped by ANY and ends ALL with false;
+//   * the body (+ 0x25C, none: skipped): its last damage frame (vslot 0x44, + 0xAC) plus 5 * LOGICFRAMES_PER_SECOND (RW 0xD9F608) below the frame
+//     (unsigned, jb): skipped; the last damage record (vslot 0x40) has a source (+ 8) that exists (RW 0x449681) and is alive (+ 0x458 bit 0), else
+//     skipped; the member was attacked;
+//   * it can retaliate when the possible-to-attack filter (vtable 0xC0F368 (0, member, 2), RW 0x660CA4: RW 0x68D6A6 getAbleToAttackSpecificObject
+//     possible or possible after moving; ObjectWeapons::canAttackObject stands in, S-325) passes the attacker and either it can hit it from where it
+//     stands (RW 0x6FF7FA) or a quick path to the attacker's position exists (RW 0x66403D); one that cannot: ANY answers true at once.
+// The end: ANY false; ALL true when a member was attacked and none could retaliate. So ALL does not ask every member to be attacked: a member that was
+// not hit counts for nothing, a busy one (not idle) for "no"
+bool teamAttackedAndCannotRetaliate(GameLogic &logic, Team &t, bool any)
+{
+	bool canRetaliate = false, attacked = false;
+	for (Object *o = t.getFirstMember(); o; o = o->friend_teamNext())
+	{
+		if (!any && canRetaliate)
+		{
+			return false; // RW 0x7EB091 .. 0x7EB09B
+		}
+		AIUpdateInterface *ai = o->getAIUpdateInterface();
+		if (!ai)
+		{
+			continue;
+		}
+		if (!ai->isIdle())
+		{
+			if (any)
+			{
+				continue;
+			}
+			return false; // RW 0x7EB0BA
+		}
+		const ActiveBody *body = dynamic_cast<const ActiveBody *>(o->getBodyModule());
+		if (!body)
+		{
+			continue;
+		}
+		if ((UnsignedInt)(body->lastDamageFrame() + 5u * (UnsignedInt)LOGICFRAMES_PER_SECOND) < logic.getFrame()) // RW 0x7EB0F3 .. 0x7EB100
+		{
+			continue;
+		}
+		Object *attacker = logic.findObjectByID(body->lastDamager()); // RW 0x7EB111: RW 0x449681(record + 8)
+		if (!attacker || attacker->isEffectivelyDead())
+		{
+			continue;
+		}
+		attacked = true; // RW 0x7EB130
+		const ObjectWeapons *w = o->getWeapons();
+		if (w && w->canAttackObject(*attacker, CMD_FROM_AI, false) && // RW 0x7EB152: the filter chain RW 0xA39450
+			(AI::canAttackFromHere(*o, *attacker) || quickPathAvailable(*o, *ai, *attacker->getPosition()))) // RW 0x7EB15D / 0x7EB16F
+		{
+			canRetaliate = true; // RW 0x7EB178
+			continue;
+		}
+		if (any)
+		{
+			return true; // RW 0x7EB182 -> 0x7EB1C2
+		}
+	}
+	return !any && attacked && !canRetaliate; // RW 0x7EB1A2 .. 0x7EB1BA
+}
+} // namespace
 
 // ---- RW 0x7EB7CD --------------------------------------------------------------------------------------------------------------------------------
 
@@ -2574,6 +2696,64 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 			}
 		}
 		return all;
+	}
+	case TEAM_OUTSIDE_AREA_ENTIRELY: // RW 0x7EBA6C -> RW 0x7E7329: neither TEAM_INSIDE_AREA_ENTIRELY (RW 0x7E72C7) nor TEAM_INSIDE_AREA_PARTIALLY (RW 0x7E6A5A)
+	{
+		// both asked with the same three parameters (team, area, surfaces), ENTIRELY first. Each answers false without the team or the area, so retail
+		// answers TRUE for an unknown team or area, and for a team without a counted member
+		ScriptCondition inner = c;
+		inner.resolved = TEAM_INSIDE_AREA_ENTIRELY;
+		if (evaluate(engine, inner))
+		{
+			return false;
+		}
+		inner.resolved = TEAM_INSIDE_AREA_PARTIALLY;
+		return !evaluate(engine, inner);
+	}
+	case DISTANCE_BETWEEN_TEAM: // RW 0x7ECC56 -> RW 0x7E8727 (team, team, comparison, distance)
+	{
+		// both teams found (RW 0x759FDA, no create) and each with a unit (RW 0x7A0956(0)), else false; the 3D length (Coord3D::length RW 0x403111, stored
+		// as a float) of the difference of their live members' centres (RW 0x7A02E1), compared with the distance by the op (RW 0x7E8827 .. 0x7E8885:
+		// comiss / ucomiss, 0 <, 1 <=, 2 ==, 3 >=, 4 >, 5 !=, anything else false)
+		const Team *a = team(engine, param(c, 0).stringValue);
+		const Team *b = team(engine, param(c, 1).stringValue);
+		if (!a || !b || !teamHasAnyUnits(*a) || !teamHasAnyUnits(*b))
+		{
+			return false;
+		}
+		const Coord3D ca = teamCentreLiving(*a), cb = teamCentreLiving(*b);
+		const float dist = (float)SimMath::length3d(SimMath::subf32(ca.x, cb.x), SimMath::subf32(ca.y, cb.y), SimMath::subf32(ca.z, cb.z));
+		return compareReal(param(c, 2).intValue, dist, param(c, 3).realValue);
+	}
+	case TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ANY: // RW 0x7ED09C -> RW 0x7EB046(team, 1)
+	case TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ALL: // RW 0x7ED0B6 -> RW 0x7EB046(team, 0)
+	{
+		Team *tm = team(engine, param(c, 0).stringValue);
+		return tm && teamAttackedAndCannotRetaliate(logic, *tm, c.resolved == TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ANY);
+	}
+	case TEAM_REACHED_WAYPOINTS_END: // RW 0x7EBE36 -> RW 0x7EA83D (team, waypoint path label)
+	{
+		// ZH evaluateTeamReachedWaypointsEnd: no team (RW 0x759FDA, no create): false. Every member (RW 0x66362D) whose AI (+ 0x260) holds a completed
+		// waypoint (AI + 0x13C, set for one AI update when a path ends: AIUpdateInterface::completedWaypoint) with one of its three path labels (Waypoint
+		// + 0x50 / + 0x54 / + 0x58, RW 0x67FCCA / 0x67FCE5 / 0x67FD00) equal to the label (RW 0x4065AA, with case) answers true; the walk does not stop
+		// there. So it holds when ANY member ended a path of that label, in the frames between that AI update and the member's next one
+		const Team *tm = team(engine, param(c, 0).stringValue);
+		if (!tm)
+		{
+			return false;
+		}
+		const std::string &label = param(c, 1).stringValue;
+		bool reached = false;
+		for (const Object *o = tm->getFirstMember(); o; o = o->friend_teamNext())
+		{
+			const AIUpdateInterface *ai = o->getAIUpdateInterface();
+			const Waypoint *way = ai && ai->completedWaypoint() >= 0 && logic.terrain() ? logic.terrain()->findWaypointById(ai->completedWaypoint()) : nullptr;
+			if (way && (way->label1 == label || way->label2 == label || way->label3 == label))
+			{
+				reached = true;
+			}
+		}
+		return reached;
 	}
 	case REGION_CAMPS_SHOULD_UNPACK: // RW 0x7ED40B (jump table 0x7ED414 + (167 - 5) * 4): xor al, al in both RotWK 2.01 and BFME2 1.06
 		return false;
