@@ -20,6 +20,8 @@
 //     passengers, then the AI idles (RW 0x5E821A) and resets its path (RW 0x66276B)).
 //   * IDLE_ALL_UNITS RW 0x7BC631: the players of the parameter (an empty mask: every player whose + 0x5C is 0, a human) -> RW 0x6AFBBC(1): every member
 //     of the player's teams that is not a STRUCTURE and has an AI moves to its own position (aiMoveToPosition(pos, CMD_FROM_SCRIPT), RW 0x66C4CA).
+//   * NAMED_STOP RW 0x7C9C6D (case RW 0x7CD35D): an AI object (Object + 0x260; none: nothing, not even the lock): RW 0x68DF11(1) (the temporary weapon
+//     locks of its passengers, recursively, then its own), aiIdle(CMD_FROM_SCRIPT) (RW 0x5E821A(1)); its queued orders stay.
 //   * NAMED_STOP_FLUSH RW 0x7C9CA2: an AI object: RW 0x756C87(3, id), RW 0x68DF11(1), aiIdle(CMD_FROM_SCRIPT).
 //   * NAMED_ATTACK_NAMED RW 0x7C8D86: aiAttackObject(victim, 0x7FFFFFFF shots, CMD_FROM_SCRIPT) (RW 0x66C536; a GiantBirdAIUpdate, AI vslot 0x168: command 0x39 RW 0x77131B).
 //     TEAM_ATTACK_NAMED RW 0x7C4613: an AI group of the team (RW 0x70042A / 0x7A3D3D) attacks the object (RW 0x77208A).
@@ -31,6 +33,18 @@
 //   * UNIT_SET_MAX_LEVEL RW 0x7BD450: the experience tracker's + 0x28 (the level cap) = the value.
 //   * UNIT_GIVE_EXPERIENCE_POINTS RW 0x7BD3E4 / TEAM_GIVE_EXPERIENCE_POINTS RW 0x7C291F (every member, RW 0x688DF0):
 //     ExperienceTracker::addExperiencePoints((float)value, 1, 1, 1, 0) (RW 0x79D833).
+//   * UNIT_SET_EXPERIENCE_POINTS (360) RW 0x7CE6ED -> RW 0x7BD41D: the unit's tracker (Object + 0x26C; none: nothing) setExperienceAndLevel((float)value, 1)
+//     (RW 0x79D8EF). TEAM_SET_EXPERIENCE_POINTS (357) RW 0x7CE686 -> RW 0x7C2955: the team (RW 0x759FDA(name, 0)); every member (RW 0x7A0626)
+//     setExperienceAndLevel((float)value, 0) (callback RW 0x688E17), then every member resetBaseToRank (callback RW 0x688E54 -> RW 0x79D764).
+//   * UNIT_GIVE_EXPERIENCE_LEVEL (358) RW 0x7CE6AA -> RW 0x7C506A: the unit; the level by name (TheNameKeyGenerator RW 0x49F474, TheExperienceLevelSystem
+//     RW 0x689BB3; none: nothing); applyLevel(level, feedback 0, setBase 1) (RW 0x79D76D), then the tracker's + 0x20 (the gained level flag) = 0.
+//     TEAM_GIVE_EXPERIENCE_LEVEL (355) RW 0x7CE63D -> RW 0x7C5006: the team, the level as above; every member applyLevel(level, feedback 1, setBase 0)
+//     (callback RW 0x688DD5), then every member resetBaseToRank (RW 0x688E54). The team callbacks read Object + 0x26C unchecked (every retail object
+//     has a tracker, RW 0x69A606); the port skips an object without one.
+//     Both team passes walk RW 0x7A0626's order: the iterator RW 0x66362D starts at Team + 0x38 and RW 0x6632C9 steps through the member's next link
+//     (RW 0x8D3349: Object + 0x348); Object::prependToTeamMemberList (RW 0x68AD89) links each new member at the head, so the newest member comes first
+//     (here: Team::getLastMember, then friend_teamPrev). The order matters: every level a member reaches is queued for the delayed grant (RW 0x8215C2),
+//     and that queue is saved and hashed in order.
 //   * TEAM_UPGRADE (team, upgrade) RW 0x7C2BB6 -> RW 0x7A03E8: every member: no contain -> giveUpgrade (RW 0x69388B); else the contain's vslot 0xB8.
 //   * COUNTER_MATH_COUNTER RW 0x7C33E5 / COUNTER_MATH_VALUE RW 0x7C3465: counter (get or create) = counter op (the other counter found, else 0 / the
 //     value), op 0 +, 1 -, 2 *, 3 / (anything else: unchanged).
@@ -47,6 +61,10 @@
 //     step does nothing.
 //   * NAMED_ / TEAM_USE_COMMANDBUTTON_ABILITY[_ON_NAMED / _AT_WAYPOINT]: SCRIPT-4's port in ScriptActionsOrders.cpp (merge queue q26 kept it over lane
 //     WALL-1's copy of three of them: the same RW 0x7C6243 / 0x7C62BF / 0x7C11EE, with more command types; S-4841 closed into S-1190).
+//   * SET_BASE_CONSTRUCTION_SPEED (player, int) RW 0x7CBE22 -> RW 0x7BBC8F: every player of the mask -> RW 0x6AA6F3: a player with an AIPlayer
+//     (+ 0x2FC) stores the int in AIPlayer + 0x20 (ZH m_teamSeconds, started from (int) AIData TeamSeconds by the constructor RW 0x8F7F2B). Its one reader is
+//     AIPlayer::selectTeamToBuild RW 0x8F805D (vslot 0x58 of both AIPlayer RW 0xC79D98 and AISkirmishPlayer RW 0xC79788), the team timer + 0x18 at
+//     RW 0x8F8219; that team processing (RW 0x8F96B6 / 0x8F3EFE, run by AIPlayer::update RW 0x8F9705 for a computer player without a skirmish AI) is S-7652.
 //
 // INFERENCE / NOT PORTED (stops): the AI states without a port (hunt, attitude, attack-team, the waypoint path states with their per-waypoint link
 // choice, face-object) -> S-1186 (docs/STOPS.md); the noted stand-ins below each report themselves.
@@ -65,6 +83,7 @@
 #include "GameLogic/AI/AICommandSink.h"
 #include "GameLogic/AI/AIGroupFormations.h"
 #include "GameLogic/AI/AIGuard.h"
+#include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
@@ -82,10 +101,12 @@
 #include "GameClient/ControlBarCommands.h"
 #include "Common/CommandPoints.h"
 #include "Common/BuildAssistant.h"
+#include "GameLogic/BuildAssistantSell.h"
 #include "Common/Upgrade.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/Module/BehaviorModule.h"
+#include "GameLogic/ExperienceLevels.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -485,6 +506,14 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 {
 	GameLogic &logic = engine.logic();
 	const TerrainLogic *terrain = logic.terrain();
+	if (name == "NAMED_SET_TOPPLE_DIRECTION") // RW 0x7CDD1B -> TheScriptEngine RW 0x759C9C(unit name, point)
+	{
+		// the name as written, no unit lookup; the point of a COORD3D parameter, else 0, 0, 0 (RW 0x7B32DE)
+		const ScriptParameter &p = param(a, 1);
+		const Coord3D point = p.type == 16 ? Coord3D{ p.x, p.y, p.z } : Coord3D{ 0.0f, 0.0f, 0.0f };
+		engine.setToppleDirection(param(a, 0).stringValue, &point);
+		return true;
+	}
 	if (name == "UNIT_AFFECT_OBJECT_PANEL_FLAGS" || name == "TEAM_AFFECT_OBJECT_PANEL_FLAGS")
 	{
 		const bool value = param(a, 2).intValue != 0;
@@ -610,11 +639,23 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		}
 		return true;
 	}
-	if (name == "NAMED_STOP_FLUSH")
+	if (name == "NAMED_STOP") // RW 0x7C9C6D
 	{
 		Object *o = engine.getUnitNamed(param(a, 0).stringValue);
 		if (o && o->getAIUpdateInterface())
 		{
+			ObjectWeapons::releaseObjectWeaponLock(*o, LOCKED_TEMPORARILY); // RW 0x68DF11(1), before (and whatever) the AI's command gate says
+			o->getAIUpdateInterface()->aiIdle(CMD_FROM_SCRIPT);             // RW 0x5E821A(1)
+		}
+		return true;
+	}
+	if (name == "NAMED_STOP_FLUSH") // RW 0x7C9CA2
+	{
+		Object *o = engine.getUnitNamed(param(a, 0).stringValue);
+		if (o && o->getAIUpdateInterface())
+		{
+			// not ported: the order queue flush RW 0x756C87(3, id) first (no orders manager on main)
+			ObjectWeapons::releaseObjectWeaponLock(*o, LOCKED_TEMPORARILY); // RW 0x68DF11(1)
 			o->getAIUpdateInterface()->aiIdle(CMD_FROM_SCRIPT);
 		}
 		return true;
@@ -670,6 +711,52 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 			{
 				ai->aiMoveToPosition(w->location, CMD_FROM_SCRIPT); // lane SCRIPT-3: the march starts at once, as the players' attack-move (AICommands.cpp)
 				ai->armAttackMove(w->location, CMD_FROM_SCRIPT);
+			}
+		}
+		return true;
+	}
+	if (name == "TEAM_WANDER")
+	{
+		// RW 0x7CC3FF -> RW 0x7C955B (team, waypoint path): each member with an AI picks the closest waypoint on the path to its own
+		// position (stopping the loop at once if none), switches to LOCOMOTORSET_WANDER (3) and issues aiWander(way, CMD_FROM_SCRIPT)
+		Team *t = ScriptConditions::team(engine, param(a, 0).stringValue);
+		if (!t || !terrain)
+		{
+			return true;
+		}
+		const std::string &pathName = param(a, 1).stringValue;
+		for (Object *o : ScriptConditions::members(*t))
+		{
+			AIUpdateInterface *ai = o->getAIUpdateInterface();
+			if (!ai)
+			{
+				continue;
+			}
+			const Waypoint *way = closestWaypointOnPath(*terrain, *o->getPosition(), pathName);
+			if (!way)
+			{
+				return true;
+			}
+			ai->chooseLocomotorSet(LOCOMOTORSET_WANDER);
+			ai->aiWander(way->id, CMD_FROM_SCRIPT);
+		}
+		return true;
+	}
+	if (name == "TEAM_WANDER_IN_PLACE")
+	{
+		// case 0xED (RW 0x7CC424) -> RW 0x7C95FE (team): every member with an AI switches to LOCOMOTORSET_WANDER (3) and gets
+		// aiWanderInPlace(CMD_FROM_SCRIPT) (AICMD 0x2C, RW 0x7C82EF); no early exit, no filter of dead or contained members
+		Team *t = ScriptConditions::team(engine, param(a, 0).stringValue);
+		if (!t)
+		{
+			return true;
+		}
+		for (Object *o : ScriptConditions::members(*t))
+		{
+			if (AIUpdateInterface *ai = o->getAIUpdateInterface())
+			{
+				ai->chooseLocomotorSet(LOCOMOTORSET_WANDER);
+				ai->aiWanderInPlace(CMD_FROM_SCRIPT);
 			}
 		}
 		return true;
@@ -810,6 +897,92 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 			if (ExperienceTracker *t = o->getExperienceTracker())
 			{
 				t->addExperiencePoints(xp, true, true, true, false);
+			}
+		}
+		return true;
+	}
+	if (name == "UNIT_SET_EXPERIENCE_POINTS" || name == "TEAM_SET_EXPERIENCE_POINTS")
+	{
+		const float xp = (float)param(a, 1).intValue; // cvtsi2ss
+		const bool team = name[0] == 'T';
+		std::vector<Object *> objs; // the unit, or the team's members in RW 0x7A0626's order (the newest first, see the header)
+		if (!team)
+		{
+			objs = unitOrTeam(engine, param(a, 0).stringValue, false);
+		}
+		else if (Team *t = ScriptConditions::team(engine, param(a, 0).stringValue))
+		{
+			for (Object *o = t->getLastMember(); o; o = o->friend_teamPrev())
+			{
+				objs.push_back(o);
+			}
+		}
+		for (Object *o : objs)
+		{
+			if (ExperienceTracker *t = o->getExperienceTracker())
+			{
+				t->setExperienceAndLevel(xp, !team); // RW 0x7BD41D: setBase 1; RW 0x688E17: setBase 0
+			}
+		}
+		if (team)
+		{
+			for (Object *o : objs) // the second pass RW 0x688E54, the same order
+			{
+				if (ExperienceTracker *t = o->getExperienceTracker())
+				{
+					t->resetBaseToRank(); // RW 0x79D764
+				}
+			}
+		}
+		return true;
+	}
+	if (name == "UNIT_GIVE_EXPERIENCE_LEVEL" || name == "TEAM_GIVE_EXPERIENCE_LEVEL")
+	{
+		const bool team = name[0] == 'T';
+		std::vector<Object *> objs; // the unit, or the team's members in RW 0x7A0626's order (the newest first, see the header)
+		if (!team)
+		{
+			objs = unitOrTeam(engine, param(a, 0).stringValue, false);
+		}
+		else if (Team *t = ScriptConditions::team(engine, param(a, 0).stringValue))
+		{
+			for (Object *o = t->getLastMember(); o; o = o->friend_teamPrev())
+			{
+				objs.push_back(o);
+			}
+		}
+		if (objs.empty() && !team)
+		{
+			return true; // RW 0x7C507E: the unit first, then the level
+		}
+		const ExperienceLevelTemplate *level = TheExperienceLevelSystem ? TheExperienceLevelSystem->findLevel(param(a, 1).stringValue) : nullptr; // RW 0x689BB3
+		if (!level)
+		{
+			return true;
+		}
+		for (Object *o : objs)
+		{
+			if (ExperienceTracker *t = o->getExperienceTracker())
+			{
+				if (team)
+				{
+					t->applyLevel(*level, true, false); // RW 0x688DD5
+				}
+				else
+				{
+					t->applyLevel(*level, false, true); // RW 0x7C50AC
+					t->clearGainedLevel();              // RW 0x7C50B3: + 0x20 = 0
+				}
+			}
+		}
+		if (team)
+		{
+			for (Object *o : objs) // the second pass RW 0x688E54, the same order
+			{
+				if (ExperienceTracker *t = o->getExperienceTracker())
+				{
+					t->resetBaseToRank(); // RW 0x79D764
+				}
 			}
 		}
 		return true;
@@ -971,6 +1144,105 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 			{
 				dozer->construct(*tt, w->location, param(a, 2).realValue, *o->getControllingPlayer());
 			}
+		}
+		return true;
+	}
+	if (name == "PLAYER_ENABLE_FACTORIES") // RW 0x7CC30D -> RW 0x7BBE76(player, templateName) -> Player::enableFactories RW 0x6AC7C5(templateName, 1)
+	{
+		const std::string &tmplName = param(a, 1).stringValue;
+		for (Player *p : ScriptConditions::players(engine, param(a, 0).stringValue))
+		{
+			for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+			{
+				if (o->getControllingPlayer() == p && o->getTemplate() && o->getTemplate()->getName() == tmplName)
+				{
+					o->setScriptStatus(1, false); // RW 0x6AC821 -> RW 0x69317D(1, 0): clears DISABLED_SCRIPT_DISABLED
+				}
+			}
+		}
+		return true;
+	}
+	if (name == "PLAYER_SELL_EVERYTHING") // RW 0x7CC288 -> RW 0x7BBD3B(player) -> Player::sellEverythingUnderTheSun RW 0x6ABFF9
+	{
+		for (Player *p : ScriptConditions::players(engine, param(a, 0).stringValue))
+		{
+			std::vector<Object *> objs;
+			for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+			{
+				if (o->getControllingPlayer() == p)
+				{
+					objs.push_back(o);
+				}
+			}
+			for (Object *o : objs)
+			{
+				logic.sellList().sellObject(o); // RW 0x6AC042 -> TheBuildAssistant vslot 0x6C (RW 0x7966BB)
+			}
+		}
+		return true;
+	}
+	if (name == "TEAM_SET_PLAYERS_NEAREST_UNIT_OF_TYPE_TO_REFERENCE") // RW 0x7CE80F -> RW 0x7C50BB(types, team, refName)
+	{
+		Team *t = ScriptConditions::team(engine, param(a, 1).stringValue); // RW 0x759FDA(team, 0)
+		if (!t)
+		{
+			return true;
+		}
+		Player *p = t->getControllingPlayer(); // RW 0x79FD6F
+		Coord3D centre{ 0.0f, 0.0f, 0.0f };
+		int n = 0;
+		for (Object *o : ScriptConditions::members(*t)) // RW 0x7A0ECD: Team::getApproximatePosition (all members)
+		{
+			centre.x = SimMath::sseAdd(centre.x, o->getPosition()->x);
+			centre.y = SimMath::sseAdd(centre.y, o->getPosition()->y);
+			centre.z = SimMath::sseAdd(centre.z, o->getPosition()->z);
+			++n;
+		}
+		if (n > 0)
+		{
+			const float inv = SimMath::sseDiv(1.0f, SimMath::sseFromInt32(n));
+			centre.x = SimMath::sseMul(inv, centre.x);
+			centre.y = SimMath::sseMul(inv, centre.y);
+			centre.z = SimMath::sseMul(inv, centre.z);
+		}
+		const auto closestOf = [&](const ThingTemplate *tt) -> Object * {
+			auto owned = [p](Object &o) { return o.getControllingPlayer() == p; }; // RW 0xC10E38 -> RW 0x66107F
+			auto typed = [tt](Object &o) { return ScriptConditions::equivalentTemplates(o.getTemplate(), tt); }; // RW 0xC3603C -> RW 0x66114D
+			PartitionFilterFn<decltype(owned)> fOwned(owned);
+			PartitionFilterFn<decltype(typed)> fTyped(typed);
+			return logic.partition().getClosestObject(centre, 1000000.0f, FROM_CENTER_2D, { &fOwned, &fTyped });
+		};
+		Object *found = nullptr;
+		if (const std::vector<std::string> *list = engine.findObjectList(param(a, 0).stringValue)) // RW 0x759158 -> RW 0x7C2F85
+		{
+			float best = 3.4028235e38f;
+			for (const std::string &typeName : *list)
+			{
+				const ThingTemplate *tt = logic.things().findTemplate(typeName);
+				Object *c = tt ? closestOf(tt) : nullptr;
+				if (!c)
+				{
+					continue;
+				}
+				const float dx = SimMath::sseSub(centre.x, c->getPosition()->x);
+				const float dz = SimMath::sseSub(centre.z, c->getPosition()->z);
+				const float dy = SimMath::sseSub(centre.y, c->getPosition()->y);
+				const float d = SimMath::sseAdd(SimMath::sseAdd(SimMath::sseMul(dz, dz), SimMath::sseMul(dy, dy)), SimMath::sseMul(dx, dx));
+				if (d < best)
+				{
+					best = d;
+					found = c;
+				}
+			}
+		}
+		else if (const ThingTemplate *tt = logic.things().findTemplate(param(a, 0).stringValue))
+		{
+			found = closestOf(tt);
+		}
+		if (found)
+		{
+			engine.setReference(param(a, 2).stringValue, *found); // RW 0x7C51C2 -> RW 0x608397
+			engine.nameInCache(param(a, 2).stringValue, *found);  // RW 0x7C51D2 -> RW 0x60A1D5
 		}
 		return true;
 	}
@@ -1301,6 +1573,24 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		}
 		return true;
 	}
+	if (name == "TEAM_GUARD_OBJECT")
+	{
+		// RW 0x7C023F: the unit (RW 0x75A3D8) and the team (RW 0x759FDA; either missing: nothing), the team's AI group (RW 0x70042A / 0x7A3D3D), then RW
+		// 0x772736: every member with an AI (+ 0x260) -> aiGuardObject(the unit, mode 0, CMD_FROM_SCRIPT) (RW 0x771805: AI command 0x1F, AIGuardCommands.cpp)
+		Team *t = ScriptConditions::team(engine, param(a, 0).stringValue);
+		Object *target = engine.getUnitNamed(param(a, 1).stringValue);
+		if (t && target)
+		{
+			for (Object *o : aiGroupOf(*t))
+			{
+				if (AIUpdateInterface *ai = o->getAIUpdateInterface())
+				{
+					ai->aiGuardObject(*target, GUARDMODE_NORMAL, CMD_FROM_SCRIPT);
+				}
+			}
+		}
+		return true;
+	}
 	if (name == "TEAM_GUARD_TEAM")
 	{
 		// lane BFME2CAMP1: RW 0x7C34BE: both teams (RW 0x759FDA; either missing: nothing), the first team's AI group (RW 0x70042A / 0x7A3D3D), then RW
@@ -1587,6 +1877,25 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 		for (Player *p : ScriptConditions::players(engine, param(a, 0).stringValue))
 		{
 			p->science().setSkillPointsModifier(param(a, 1).realValue);
+		}
+		return true;
+	}
+	if (name == "SET_BASE_CONSTRUCTION_SPEED")
+	{
+		// RW 0x7CAFA5 case 44 (RW 0x7CBE22) -> RW 0x7BBC8F(player, int): every player of the mask (RW 0x758F7C(name, 0), RW 0x6A85EE) ->
+		// Player::setTeamDelaySeconds RW 0x6AA6F3: AIPlayer + 0x20 = the int (no AIPlayer: nothing). Despite its name the value is the delay between the
+		// classic AIPlayer's team builds (RW 0x8F8219), whose team processing is not ported (S-7652)
+		bool stored = false;
+		for (Player *p : ScriptConditions::players(engine, param(a, 0).stringValue))
+		{
+			p->setAITeamSeconds(param(a, 1).intValue);
+			stored = stored || p->aiTeamSecondsFromScript().has_value();
+		}
+		if (stored)
+		{
+			logic.noteStop("[S-7652] SET_BASE_CONSTRUCTION_SPEED (RW 0x6AA6F3): the AIPlayer's team seconds (+ 0x20) are stored, saved and hashed, but their "
+						   "reader, the classic AIPlayer's team selection RW 0x8F805D (team timer = seconds * LOGICFRAMES_PER_SECOND, RW 0x8F8219), is not "
+						   "ported: the delay between a computer player's team builds does not change");
 		}
 		return true;
 	}

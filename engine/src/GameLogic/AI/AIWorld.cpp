@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0.
 // See GameLogic/AI/AIWorld.h for the sources and what is inference.
 
+#include "GameLogic/AI/AIGarrisonStates.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Object/ObjectGeometry.h"
 #include "GameLogic/Module/PortalModules.h"
@@ -512,7 +513,7 @@ bool ObjectPathfindAdapter::isClearGoalFiringLineOfSightTerrain(const Coord3D &g
 
 bool ObjectPathfindAdapter::isMobile() const
 {
-	return !isKindOf(PK_IMMOBILE);
+	return GarrisonRules::isMobile(*m_object); // RW 0x936B7D: RW 0x690E97 at 0x936C3E
 }
 
 const PathfindWallGeometry *ObjectPathfindAdapter::getWallGeometry() const

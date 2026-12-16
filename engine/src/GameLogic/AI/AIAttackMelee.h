@@ -48,6 +48,7 @@ public:
 	void crc(class StateHasher &hasher) const override;
 	void xfer(class Xfer &x) override; // lane SAVE-4c (AIAttackSnapshot.cpp)
 	bool computePath(); // RW 0x746DB6 (vslot 0x44)
+	const Coord3D &destinationForTests() const { return m_dest; } // lane SIEGEMELEE-1: the goal (+ 0x20) the last computePath requested
 
 private:
 	std::unique_ptr<AIMoveToState> m_move; // the AIInternalMoveToState base (RW 0x74DADA / 0x748E46 / 0x748D8A)

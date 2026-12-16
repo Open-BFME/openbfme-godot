@@ -756,8 +756,11 @@ TEST_CASE("hud control bar: the buildings of every playable faction show exactly
 					// lane PLAY-4 r3: a DEFENSIVE_WALL under construction hides its OBJECT_UPGRADE buttons (RW 0x943050, FACT-A's rule): a wall segment builds
 					// itself from its creation (GettingBuiltBehavior::onObjectCreated, RW 0x856434), so the made segment is under construction here
 					const bool wallBuilding = want->m_command == GUI_COMMAND_OBJECT_UPGRADE && b->isUnderConstruction() && b->isKindOfName("DEFENSIVE_WALL");
+					// PR #527 (RotWK only): START_SELF_REPAIR is availability 3, hidden, without a GettingBuiltBehavior (RW 0x942D8E) and while the object is
+					// UNDER_CONSTRUCTION (status 2, RW 0x942DB0 .. 0x942DB9): a wall segment that builds itself from its creation hides it
+					const bool selfRepairHidden = want->m_command == GUI_COMMAND_START_SELF_REPAIR && (b->isUnderConstruction() || !b->findModule("GettingBuiltBehavior"));
 					const bool hiddenByRule = !want->m_showButton || (want->m_command == GUI_COMMAND_UNIT_BUILD && want->getThingTemplate() && BuildAssistant::buildable(*want->getThingTemplate()) >= 2) ||
-						want->m_command == GUI_COMMAND_REVIVE || want->m_command == GUI_COMMAND_SPECIAL_POWER || wallBuilding;
+						want->m_command == GUI_COMMAND_REVIVE || want->m_command == GUI_COMMAND_SPECIAL_POWER || wallBuilding || selfRepairHidden;
 					CHECK_MESSAGE(hiddenByRule, "slot " << slot << " " << want->m_name << " vanished without a retail rule");
 					continue;
 				}
