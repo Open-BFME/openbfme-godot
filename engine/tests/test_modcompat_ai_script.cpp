@@ -661,6 +661,133 @@ TEST_CASE("modcompat-ai CastleBehavior::nearestObjectOfTemplate (RW 0x79993D): a
 	CHECK(f.cb()->nearestObjectOfTemplate("umarker") == nullptr); // RW 0x4065AA: case-sensitive
 }
 
+TEST_CASE("script BUILD_BUILDING_ON_FOUNDATION (RW case 386 -> RW 0x7BDA12): the script player's foundation constructs the template through its FoundationAIUpdate "
+		  "slot 7 (RW 0x858701) at the foundation's position, angle 0, not instant; construct pays when both have a CastleMemberBehavior")
+{
+	// a structure with a CastleMemberBehavior: construct (RW 0x858AB3) withdraws its price on a plot that has one too
+	const char forge[] = "Object UForge\n"
+						 "  KindOf = STRUCTURE IMMOBILE\n"
+						 "  BuildCost = 300\n"
+						 "  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\n"
+						 "  Behavior = CastleMemberBehavior ModuleTag_CM\n  End\n"
+						 "End\n";
+	auto count = [](ModFx &f, const char *type) {
+		int n = 0;
+		for (Object *o = f.logic->getFirstObject(); o; o = o->getNextObject())
+		{
+			n += o->getTemplate()->getName() == type ? 1 : 0;
+		}
+		return n;
+	};
+	auto only = [](ModFx &f, const char *type) {
+		Object *found = nullptr;
+		for (Object *o = f.logic->getFirstObject(); o; o = o->getNextObject())
+		{
+			found = o->getTemplate()->getName() == type ? o : found;
+		}
+		return found;
+	};
+	auto member = [](Object *o) { return dynamic_cast<CastleMemberBehavior *>(o->findModule("CastleMemberBehavior")); };
+	auto place = [](Object *o, float x, float y, float angle) {
+		const Coord3D at{ x, y, 0.0f };
+		o->setPosition(&at);
+		o->setOrientation(angle);
+	};
+	SUBCASE("on a plot of the script's player: at the plot, angle 0 (not the plot's), the plot as producer and occupant; paid only with two CastleMemberBehaviors")
+	{
+		ModFx f;
+		f.load(forge);
+		Object *pad1 = f.make("UPlot", f.teamOf("Alice"));
+		Object *pad2 = f.make("UPlot", f.teamOf("Alice"));
+		REQUIRE(pad1);
+		REQUIRE(pad2);
+		place(pad1, 200.0f, 300.0f, 0.5f);
+		place(pad2, 600.0f, 100.0f, -1.25f);
+		// not one-shot: the second pass finds the plots taken (RW 0x858787) and builds nothing more
+		f.script(1, "Build", { act("BUILD_BUILDING_ON_FOUNDATION", { sp(15, "UForge"), sp(14, "Corner pad 1") }),
+								 act("BUILD_BUILDING_ON_FOUNDATION", { sp(15, "UTower"), sp(14, "Corner pad 2") }) },
+			false);
+		f.start();
+		pad1->setName("Corner pad 1");
+		pad2->setName("Corner pad 2");
+		REQUIRE(f.alice()->getMoney()->countMoney() == 1500u);
+		f.frames(1);
+		REQUIRE(count(f, "UForge") == 1);
+		REQUIRE(count(f, "UTower") == 1);
+		Object *built = only(f, "UForge");
+		Object *tower = only(f, "UTower");
+		CHECK(built->getControllingPlayer() == f.alice());
+		CHECK(built->getPosition()->x == 200.0f);
+		CHECK(built->getPosition()->y == 300.0f);
+		CHECK(built->getOrientation() == 0.0f); // RW 0x7BDA90: fldz, the plot's 0.5 is not used
+		CHECK(built->getProducerID() == pad1->getID()); // RW 0x8587E7
+		CHECK(member(pad1)->occupantId() == built->getID());
+		CHECK(built->getBuildCostPaid() == 300.0f); // RW 0x858B36
+		CHECK(tower->getPosition()->x == 600.0f);
+		CHECK(tower->getPosition()->y == 100.0f);
+		CHECK(tower->getOrientation() == 0.0f);
+		CHECK(member(pad2)->occupantId() == tower->getID());
+		CHECK(tower->getBuildCostPaid() == 0.0f); // no CastleMemberBehavior on UTower: nothing paid (RW 0x858AD0)
+		CHECK(f.alice()->getMoney()->countMoney() == 1200u); // 1500 - the forge's 300
+		f.frames(3);
+		CHECK(count(f, "UForge") == 1);
+		CHECK(count(f, "UTower") == 1);
+		CHECK(f.alice()->getMoney()->countMoney() == 1200u);
+		CHECK(f.engine().references().empty()); // nothing is named
+		CHECK(f.engine().stats().unportedActions.count("BUILD_BUILDING_ON_FOUNDATION") == 0);
+	}
+	SUBCASE("another side's script, too little money, structures forbidden, an unknown template or unit, a unit without a FoundationAIUpdate: nothing")
+	{
+		ModFx f;
+		f.load(forge);
+		Object *pad = f.make("UPlot", f.teamOf("Alice"));
+		Object *grunt = f.make("Soldier", f.teamOf("Alice"));
+		REQUIRE(pad);
+		REQUIRE(grunt);
+		place(pad, 200.0f, 300.0f, 0.0f);
+		f.script(2, "Theirs", { act("BUILD_BUILDING_ON_FOUNDATION", { sp(15, "UForge"), sp(14, "Pad") }) }, false);
+		f.script(1, "Odd", { act("BUILD_BUILDING_ON_FOUNDATION", { sp(15, "NoSuchType"), sp(14, "Pad") }),
+							   act("BUILD_BUILDING_ON_FOUNDATION", { sp(15, "UForge"), sp(14, "Nobody") }),
+							   act("BUILD_BUILDING_ON_FOUNDATION", { sp(15, "UForge"), sp(14, "Grunt") }) },
+			false);
+		f.script(1, "Build", { act("BUILD_BUILDING_ON_FOUNDATION", { sp(15, "UForge"), sp(14, "Pad") }) }, false);
+		f.setMoney(f.alice(), 299);
+		f.start();
+		pad->setName("Pad");
+		grunt->setName("Grunt");
+		f.frames(1);
+		CHECK(count(f, "UForge") == 0); // Bob's: RW 0x7BDA4E, not the script's player; Alice's: RW 0x6AAA2E, the cost 300 against 299
+		const size_t errors = f.logic->report().errors.size();
+		f.setMoney(f.alice(), 300);
+		f.alice()->setCanBuildBase(false); // RW 0x7BDA38: Player + 0x359
+		f.frames(1);
+		CHECK(count(f, "UForge") == 0);
+		f.alice()->setCanBuildBase(true);
+		f.frames(1);
+		REQUIRE(count(f, "UForge") == 1); // signed cost <= money (RW 0x6AAA4B setle): 300 against 300
+		CHECK(f.alice()->getMoney()->countMoney() == 0u);
+		CHECK(only(f, "UForge")->getProducerID() == pad->getID());
+		CHECK(f.logic->report().errors.size() == errors); // the Soldier (no FoundationAIUpdate, RW 0x7BDA7E) is skipped without a report
+		CHECK(f.engine().stats().unportedActions.count("BUILD_BUILDING_ON_FOUNDATION") == 0);
+	}
+	SUBCASE("another side's script alone, with the money: the foundation's controller is not the script's player (RW 0x7BDA4E), nothing")
+	{
+		ModFx f;
+		f.load(forge);
+		Object *pad = f.make("UPlot", f.teamOf("Alice"));
+		REQUIRE(pad);
+		place(pad, 200.0f, 300.0f, 0.0f);
+		f.script(2, "Theirs", { act("BUILD_BUILDING_ON_FOUNDATION", { sp(15, "UForge"), sp(14, "Pad") }) }, false);
+		f.start();
+		pad->setName("Pad");
+		REQUIRE(f.engine().getUnitNamed("Pad") == pad); // a map object name: the named cache is every side's (RW 0x75A2FF)
+		f.frames(2);
+		CHECK(count(f, "UForge") == 0);
+		CHECK(f.alice()->getMoney()->countMoney() == 1500u);
+		CHECK(member(pad)->occupantId() == INVALID_ID);
+	}
+}
+
 TEST_CASE("modcompat-ai SET_UNIT_REFERENCE (RW 0x7C2AAC(.., 0)) writes the side's reference map and the named cache; SET_UNIT_REFERENCE_TO_REFERENCE "
 		  "(RW 0x7C2AAC(.., 1) -> RW 0x608504) copies a reference's object to another name of the current side")
 {
