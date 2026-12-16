@@ -212,6 +212,19 @@ public:
 	// lane MODCOMPAT-AI: RW 0x79A5EC(template, -2, 0) for BUILD_BASE_BUILDING (RW 0x7BEEA4): the first pad of that list that takes the template, built
 	// in the timed form; null when none does
 	Object *buildAtBase(const ThingTemplate &tt) { return preBuild(tt, -2, false); }
+	// RW 0x79993D (BUILD_BASE_BUILDING_PER_TACTICAL_MARKER's marker, called at RW 0x7C7285): of every object of TheGameLogic (first RW 0x97338F, next + 0x8C;
+	// any owner, no alive test) whose template's name (Object + 4, + 0x64) equals `templateName` (AsciiString::compare RW 0x4065AA, case-sensitive), the
+	// one nearest to the castle's object by Coord3D::GetLengthEstimate (RW 0x4035AC) of (it - castle) in x, y, z (subss): the first match is taken whatever
+	// its distance (RW 0x7999B5), a later one only when strictly nearer (comiss, `jbe`: a tie keeps the earlier); null when none matches
+	Object *nearestObjectOfTemplate(const std::string &templateName) const;
+	// RW 0x79A688(template, &location, choice) (the same action, RW 0x7C72B9): `choice` 0 takes the pad nearest to the location, 1 the farthest, any other
+	// value builds nothing. The pads: + 0x74 (the BASE_DEFENSE_FOUNDATIONs) for a template with KindOf FS_BASE_DEFENSE (+ 0x110 bit 0) EVEN WHEN that list
+	// is empty (RW 0x79A6BB; RW 0x79A5EC and RW 0x7996D3 fall back to + 0x50 then), else + 0x50 the foundations. Each pad that exists (RW 0x449681), is not
+	// a WALL_UPGRADE (+ 0x11A bit 6) and has a FoundationAIUpdate interface (RW 0x68C3C3) without an occupant (its slot 0xC) is scored by its squared 2D
+	// distance to the location (RW 0x66137C, x87 at PC24, stored as a float): choice 0 starts at 9999999.0 (RW 0xC11F8C) and takes a score at most the best
+	// (`jb` skips: a tie takes the LATER pad, a score above 9999999 never wins), choice 1 starts at 0 and takes a score at least the best (the later pad on a
+	// tie too). The chosen pad's id (Object + 0x74; 0 when none) goes to RW 0x79A518(id, template, 0): the timed build; null when nothing is built
+	Object *buildAtBaseNear(const ThingTemplate &tt, const Coord3D &location, int choice);
 	// ---- lane BACKLOG2: a player's unpack and pack (S-951) ----
 	// RW 0x7983E3 canUnpack (BFME2 decomp Rva00395F57CanUnpack.cpp, tier A): no instant build pending, state 0 and, with checkTimer, the timer run out
 	bool canUnpack(bool checkTimer) const;
