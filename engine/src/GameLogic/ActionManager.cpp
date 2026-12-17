@@ -990,6 +990,11 @@ bool canDoSpecialPowerAtObject(Object &obj, Object *target, CommandSourceType so
 	}
 }
 
+bool objectHasSpecialPowerOfType(const Object &obj, int type)
+{
+	return hasSpecialPowerOfType(obj, type);
+}
+
 void noteFireWeaponButton(Object &obj)
 {
 	++stats().fireWeaponButtons;

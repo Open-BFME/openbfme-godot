@@ -370,8 +370,9 @@ void TacticalCamera::calcCameraConstraints()
 	{
 		return;
 	}
+	m_constraintBoundary = m_logic->activeBoundary();
 	float maxX = 0.0f, maxY = 0.0f;
-	if (!m_logic->terrain()->getExtent(0, maxX, maxY))
+	if (!m_logic->getActiveExtent(maxX, maxY)) // RW 0x489381: TheTerrainLogic vslot 0x20, the active boundary
 	{
 		return;
 	}
@@ -827,6 +828,12 @@ void TacticalCamera::update(bool uiScrolling, bool gamePaused)
 	if (!m_logic)
 	{
 		return;
+	}
+	if (m_logic->terrain() && m_logic->activeBoundary() != m_constraintBoundary)
+	{
+		// MAP_SWITCH_BORDER: TerrainLogic::setActiveBoundary ends with TheTacticalView vslot 0x1B8 (RW 0x680EE6 -> 0x48B69F), calcCameraConstraints with the
+		// camera as it is; the client sees the logic's switch at its next frame (S-7665). The next setCameraTransform clamps to the new constraints
+		calcCameraConstraints();
 	}
 	++m_frame;
 	// lane PORT-439: the view's per-frame camera steps (RW 0x48A953's branches); the focal-length one is + 0x254 -> RW 0x4866A7

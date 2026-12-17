@@ -81,7 +81,9 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	// version 9 (reserved for AIRampageState, PR #501): the script lock (AI + 0x3C6, bool)
 	// version 10 (TEAM_GUARD_OBJECT): the guarded object (AI + 0x64, privateGuardObject), after the v8 and v9 slots, last, written only by an AI that
 	// has one
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_guardObject != INVALID_ID ? 10 : attackMoveRetryStateSet() ? 7 : m_victimAutoAcquired ? 6 : (m_temporaryKeptMachine ? 5 : (m_guardTeam != 0 ? 4 : (m_areaToGuard != -1 || m_attackInfoOverride ? 3 : 2)))) };
+	// version 11 (TEAM_REACHED_WAYPOINTS_END): the completed waypoint (RW AI + 0x13C, saved by RW 0x66767D .. 0x6676BB as the waypoint's id, 0x7FFFFFFF
+	// for none), after the v8 .. v10 slots, last, written only by an AI that has one (set until its next AI update)
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_completedWaypoint >= 0 ? 11 : m_guardObject != INVALID_ID ? 10 : attackMoveRetryStateSet() ? 7 : m_victimAutoAcquired ? 6 : (m_temporaryKeptMachine ? 5 : (m_guardTeam != 0 ? 4 : (m_areaToGuard != -1 || m_attackInfoOverride ? 3 : 2)))) };
 	x.xferVersion(v);
 	const bool loading = x.isLoading();
 	for (std::uint32_t &w : m_luaConditionSnapshot)
@@ -375,6 +377,18 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	else if (loading)
 	{
 		m_guardObject = INVALID_ID; // a version 2 .. 9 snapshot predates it (or was written without one)
+	}
+	if (v.current >= 11)
+	{
+		x.xferInt(&m_completedWaypoint);
+		if (loading)
+		{
+			AIXfer::inRange(m_completedWaypoint, -1, std::numeric_limits<int>::max(), "ai: the completed waypoint"); // -1: none
+		}
+	}
+	else if (loading)
+	{
+		m_completedWaypoint = -1; // a version 2 .. 10 snapshot predates the field (or was written with none)
 	}
 }
 

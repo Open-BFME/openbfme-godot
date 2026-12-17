@@ -442,11 +442,12 @@ bool LiveGame::load(const Options &options, std::string *error)
 	m_shroud = std::make_unique<ShroudManager>(*m_logic);
 	m_shroud->init(m_vision.partitionCellSize, m_vision.unlookPersistFrames);
 	m_logic->taint().init(m_vision.partitionCellSize); // lane TAINTAREA-1: GameLogic::init RW 0x62CFEF (the same GameData cell size, RW 0xAD5660)
+	m_logic->setPartitionCellSize(m_vision.partitionCellSize); // MAP_SWITCH_BORDER: the resource grid's cell size at a switch (GlobalData + 0xD4, RW 0x680E9B)
 	m_shroud->setDisplayLevels(m_vision.clearAlpha, m_vision.fogAlpha, m_vision.shroudAlpha);
 	m_shroud->setDisplayed(options.start != nullptr || options.campaign); // playable single-player maps retain unexplored shroud; bare viewers opt out
 	{
 		float maxX = 0.0f, maxY = 0.0f;
-		if (!m_terrain.getExtent(0, maxX, maxY))
+		if (!m_logic->getActiveExtent(maxX, maxY)) // vslot 0x20 (RW 0x62FC78): a new map's active boundary is 0 (RW 0x4629AA)
 		{
 			if (error)
 			{

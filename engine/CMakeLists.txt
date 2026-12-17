@@ -400,6 +400,9 @@ include(cmake/Port301.cmake)    # PORT-301: ShareExperienceBehavior — the hero
 include(cmake/PoisonedBehavior.cmake) # PoisonedBehavior (RW 0x008863B0; OPENBFME_POISONED_BEHAVIOR_TESTS)
 include(cmake/StoreTeleportPowers.cmake) # StoreObjectsSpecialPower + TeleportToCasterSpecialPower (OPENBFME_STORE_TELEPORT_TESTS)
 include(cmake/WallUpgradeUpdate.cmake) # WallUpgradeUpdate (RW 0x8AEBD3 / 0x8AEBA6; OPENBFME_WALL_UPGRADE_UPDATE_TESTS)
+include(cmake/Port206.cmake) # PORT-206: WeaponBonusUpgrade PLAYER_UPGRADE writer (OPENBFME_PORT206_TESTS)
+include(cmake/ReflectDamage.cmake) # ReflectDamage (RW 0x8BED43; OPENBFME_REFLECT_DAMAGE_TESTS)
+include(cmake/Port113.cmake)    # PORT-113: the light points of the War of the Ring (appends to OPENBFME_SIM_SOURCES; OPENBFME_PORT113_TESTS)
 add_library(openbfme_core STATIC
     ${OPENBFME_PLAY2_SOURCES}
     ${OPENBFME_APT_SOURCES}
@@ -527,6 +530,7 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/Common/System/NumericState.cpp
     src/GameLogic/Map/SidesList.cpp
     src/GameLogic/Map/TerrainLogic.cpp
+    src/GameLogic/Map/ActiveBoundary.cpp
     src/GameLogic/Object/ObjectNameIndex.cpp
     src/GameLogic/ScriptEngine/Scripts.cpp)
 # ---- data loaders that feed the simulation (INI parsers, object / module templates, map chunks, the retail object world): their numbers are simulation inputs ----
@@ -811,6 +815,8 @@ if(OPENBFME_BUILD_TESTS)
 include(cmake/AudioFixtures.cmake)
 include(cmake/Local135.cmake)   # LOCAL-135: shared RotWK helpers (OPENBFME_LOCAL135_TESTS)
 include(cmake/Local124.cmake)   # LOCAL-124: FakePathfindPortalBehaviour::xfer load re-registration (fork issue 808)
+include(cmake/Local176.cmake)   # LOCAL-176: TeamDefeatCondition::isTeamDefeated (RW 0x901171; fork issue 957)
+include(cmake/Local191.cmake)
 add_executable(openbfme_tests
     ${OPENBFME_PARTICLEBONEFOLLOW_TESTS}
     tests/test_w3d_taint_mask.cpp
@@ -844,6 +850,7 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT439_TESTS}
     ${OPENBFME_PLAY2_TESTS}
     ${OPENBFME_PORT166_TESTS}
+    ${OPENBFME_PORT113_TESTS}
     ${OPENBFME_PORT226_TESTS}
     ${OPENBFME_PORT212_TESTS}
     ${OPENBFME_PORT196_TESTS}
@@ -1047,12 +1054,16 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT302_TESTS}
     ${OPENBFME_PORT294_TESTS}
     ${OPENBFME_PORT198_TESTS}
+    ${OPENBFME_LOCAL191_TESTS}
     ${OPENBFME_PORT301_TESTS}
     ${OPENBFME_POISONED_BEHAVIOR_TESTS}
     ${OPENBFME_STORE_TELEPORT_TESTS}
     ${OPENBFME_LOCAL135_TESTS}
     ${OPENBFME_WALL_UPGRADE_UPDATE_TESTS}
     ${OPENBFME_LOCAL124_TESTS}
+    ${OPENBFME_LOCAL176_TESTS}
+    ${OPENBFME_PORT206_TESTS}
+    ${OPENBFME_REFLECT_DAMAGE_TESTS}
     tests/test_main.cpp
     tests/test_local_105.cpp
     tests/test_local_136.cpp

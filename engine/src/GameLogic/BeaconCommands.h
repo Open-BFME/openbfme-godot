@@ -20,7 +20,7 @@
 //   * MSG_REMOVE_BEACON / MSG_SET_BEACON_TEXT (both RW 0x77C988) only set or clear the selected objects' drawable captions (client state), and no retail
 //     client sends them (their only emitters are the WND control bar's beacon buttons, RW 0x80406B, which RotWK's Apt HUD never shows): not ported (S-5151).
 // OpenBFME: the count is of objects the player controls that are not destroyed (BuildAssistant's countObjectsByThingTemplate reading); the active boundary
-// is boundary 0 (the port does not change boundaries, as SpellBookPowers).
+// is GameLogic::getActiveExtent's (a script switches it: MAP_SWITCH_BORDER).
 
 #pragma once
 

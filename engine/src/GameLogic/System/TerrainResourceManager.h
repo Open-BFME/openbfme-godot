@@ -95,7 +95,7 @@ public:
 	explicit TerrainResourceManager(GameLogic &logic);
 
 	// RW 0x75BE66 (see the file comment); false + a reason when the arguments are not a usable grid
-	void init(const TerrainResourceTerrain &terrain, float cellSize);
+	void init(const TerrainResourceTerrain &terrain, float cellSize, bool boundarySwitch = false);
 	// RW 0x75BD62: the grid is dropped; the claimants stay (their objects are deleted by the game's reset)
 	void reset();
 	// drops the claimants too (a new game)
@@ -153,6 +153,7 @@ private:
 	void applyClaim(Object &obj, float radius, bool highPriority, bool complete);            // RW 0x75BA1D
 	void release(Object &obj, float radius);                                                 // RW 0x75BB8F
 	void reapplyNeighbours(const Object &center, float reach);                               // RW 0x75B923
+	void rememberStartMask();
 	void classifyBlockedCells(const TerrainResourceTerrain &terrain);                        // RW 0x75B7BB
 	Claimant *findClaimant(ObjectID id);
 
@@ -165,11 +166,20 @@ private:
 	float m_extentX = 0.0f, m_extentY = 0.0f, m_extentZ = 0.0f; ///< RW + 0x28 .. + 0x30
 	float m_maxRadius = 0.0f;          ///< RW + 0x18
 	size_t m_blockedCount = 0;
+	// A switch can return to boundary zero without restoring the startup grid.
+	bool m_switched = false;
+	float m_startCellSize = 0.0f;
+	std::vector<bool> m_startBlocked;
 	struct Pending ///< lane SAVE-4d: a load's state until finishLoad (not state: null between loads)
 	{
 		std::vector<Claimant> claimants;
 		std::vector<Cell> cells;
 		float maxRadius = 0.0f;
+		int width = 0, height = 0;
+		float cellSize = 0.0f;
+		bool switched = false;
+		size_t blockedCount = 0;
+		std::uint32_t blockedHash = 0;
 	};
 	std::unique_ptr<Pending> m_pending;
 	std::uint32_t m_blockedHash = 0;   ///< the hash of the blocked cell indices (they never change after init)

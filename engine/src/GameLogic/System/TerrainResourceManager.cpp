@@ -39,6 +39,9 @@ void TerrainResourceManager::reset()
 	// RW 0x75BD62: the largest radius and the extents are zeroed and the grid freed
 	m_cells.clear();
 	m_cells.shrink_to_fit();
+	m_switched = false;
+	m_startCellSize = 0.0f;
+	m_startBlocked.clear();
 	m_width = m_height = 0;
 	m_cellSize = 0.0f;
 	m_originX = m_originY = m_originZ = 0.0f;
@@ -54,23 +57,17 @@ void TerrainResourceManager::clearAll()
 	m_claimants.clear();
 }
 
-void TerrainResourceManager::init(const TerrainResourceTerrain &terrain, float cellSize)
+void TerrainResourceManager::rememberStartMask()
 {
-	if (!(cellSize > 0.0f))
+	m_startBlocked.resize(m_cells.size());
+	for (size_t i = 0; i < m_cells.size(); ++i)
 	{
-		throw std::logic_error("TerrainResourceManager::init: the cell size (GameData TerrainResourceCellSize) must be positive");
+		m_startBlocked[i] = m_cells[i].state == CELL_BLOCKED;
 	}
-	float loX = 0, loY = 0, hiX = 0, hiY = 0;
-	terrain.getExtent(loX, loY, hiX, hiY);
-	// RW 0x75BE82 .. 0x75BEC6: a region narrower than 1.0 is widened to 1.0 (SSE compares and adds)
-	if (NumericState::sseSub(hiX, loX) < kOne)
-	{
-		hiX = NumericState::sseAdd(loX, kOne);
-	}
-	if (NumericState::sseSub(hiY, loY) < kOne)
-	{
-		hiY = NumericState::sseAdd(loY, kOne);
-	}
+}
+
+static std::pair<int, int> gridDimensions(float loX, float loY, float hiX, float hiY, float cellSize)
+{
 	// RW 0x75BEC6 .. 0x75BF33: inverse = 1.0 / cellSize (SSE divss); width = ceil((hiX - loX) * inverse) as SSE sub / mul, then x87 ceil, store, fistp;
 	// height = the same with x87 fsub / fmul at 24 bits
 	const float inverse = NumericState::sseDiv(kOne, cellSize);
@@ -91,6 +88,37 @@ void TerrainResourceManager::init(const TerrainResourceTerrain &terrain, float c
 	{
 		throw std::logic_error("TerrainResourceManager::init: the grid would have " + std::to_string((long long)width * (long long)height) + " cells");
 	}
+	return { width, height };
+}
+
+void TerrainResourceManager::init(const TerrainResourceTerrain &terrain, float cellSize, bool boundarySwitch)
+{
+	if (!(cellSize > 0.0f))
+	{
+		throw std::logic_error("TerrainResourceManager::init: the cell size (GameData TerrainResourceCellSize) must be positive");
+	}
+	float loX = 0, loY = 0, hiX = 0, hiY = 0;
+	terrain.getExtent(loX, loY, hiX, hiY);
+	// RW 0x75BE82 .. 0x75BEC6: a region narrower than 1.0 is widened to 1.0 (SSE compares and adds)
+	if (NumericState::sseSub(hiX, loX) < kOne)
+	{
+		hiX = NumericState::sseAdd(loX, kOne);
+	}
+	if (NumericState::sseSub(hiY, loY) < kOne)
+	{
+		hiY = NumericState::sseAdd(loY, kOne);
+	}
+	const auto [width, height] = gridDimensions(loX, loY, hiX, hiY, cellSize);
+	if (!boundarySwitch)
+	{
+		m_startCellSize = cellSize;
+		m_startBlocked.clear();
+	}
+	else if (!m_switched)
+	{
+		rememberStartMask();
+	}
+	m_switched = boundarySwitch;
 	m_cells.assign((size_t)width * (size_t)height, Cell());
 	m_width = width;
 	m_height = height;
@@ -663,7 +691,8 @@ void TerrainResourceManager::crc(StateHasher &h) const
 // RW 0x75C816 is pushed with that byte unset). The port keeps it: after the retail layout an OpenBFME trailer (its own version) holds every claimant's
 // complete flag in list order.
 // The load (SAVE-4a review r1 rules, SAVES.md section 8) reads into temporaries and checks before anything changes: the grid (region, size, cell size)
-// and its blocked cells are the ones this game's START made (RW 0x75BE66 / 0x75B7BB); a claimant's id is not 0 and listed once (that the object exists
+// uses the active extent and either the startup or switch size. Startup masks must match the map. A v4 switched grid carries its mask hash
+// because the pathfinder can change after classification. A claimant's id is not 0 and listed once (that the object exists
 // is checked by finishLoad, after every block loaded, before the manager takes the staged state); a cell's state is one of the four, its entries' player indices -1 .. 19.
 void TerrainResourceManager::xfer(Xfer &x)
 {
@@ -672,7 +701,9 @@ void TerrainResourceManager::xfer(Xfer &x)
 	{
 		m_pending.reset(); // an earlier load that never finished is dropped
 	}
-	XferVersion v{ 1, 3 };
+	// Native v4 marks grids rebuilt at a boundary switch. Even boundary zero can
+	// have the partition cell size and a mask sampled after ramps were stamped.
+	XferVersion v{ 1, (std::uint8_t)(loading || m_switched ? 4 : 3) };
 	x.xferVersion(v);
 	std::vector<Claimant> loadedClaimants;
 	std::vector<Claimant> &claimants = loading ? loadedClaimants : m_claimants; // saving reads the members, loading fills temporaries
@@ -706,10 +737,17 @@ void TerrainResourceManager::xfer(Xfer &x)
 	x.xferInt(&height);
 	x.xferReal(&cellSize);
 	x.xferReal(&maxRadius);
+	// Earlier nonzero-boundary saves already carried the grid and cell states.
+	const bool switched = v.current >= 4 || (m_logic.activeBoundary() != 0 && m_logic.partitionCellSize() > 0) ||
+		(m_logic.partitionCellSize() > 0 && cellSize == m_logic.partitionCellSize() && cellSize != m_startCellSize);
 	if (loading)
 	{
 		const float mine[6] = { m_originX, m_originY, m_originZ, m_extentX, m_extentY, m_extentZ };
-		if (width != m_width || height != m_height || !std::equal(region, region + 6, mine) || cellSize != m_cellSize)
+		const float expectedSize = switched ? m_logic.partitionCellSize() : m_startCellSize;
+		const auto expected = expectedSize > 0 ? gridDimensions(m_originX, m_originY, m_extentX, m_extentY, expectedSize) : std::make_pair(0, 0);
+		if ((switched && !(expectedSize > 0)) ||
+			(!switched && (m_switched ? m_startBlocked.size() : m_cells.size()) != (size_t)expected.first * (size_t)expected.second) ||
+			width != expected.first || height != expected.second || !std::equal(region, region + 6, mine) || cellSize != expectedSize)
 		{
 			throw XferException("terrain resource manager: the snapshot's grid is " + std::to_string(width) + " x " + std::to_string(height) +
 				", this game's " + std::to_string(m_width) + " x " + std::to_string(m_height) + " (another map or data)");
@@ -718,10 +756,13 @@ void TerrainResourceManager::xfer(Xfer &x)
 	std::vector<Cell> loadedCells;
 	std::vector<Cell> &cells = loading ? loadedCells : m_cells;
 	x.xferVectorSize(cells, v.current >= 3 ? 8 : 4);
-	if (loading && cells.size() != m_cells.size())
+	const size_t expectedCells = (size_t)width * (size_t)height;
+	if (loading && cells.size() != expectedCells)
 	{
-		throw XferException("terrain resource manager: " + std::to_string(cells.size()) + " cells for a grid of " + std::to_string(m_cells.size()));
+		throw XferException("terrain resource manager: " + std::to_string(cells.size()) + " cells for a grid of " + std::to_string(expectedCells));
 	}
+	StateHasher blocked;
+	size_t blockedCount = 0;
 	for (size_t i = 0; i < cells.size(); ++i)
 	{
 		Cell &c = cells[i];
@@ -756,7 +797,14 @@ void TerrainResourceManager::xfer(Xfer &x)
 		{
 			throw XferException(cell + " has the state " + std::to_string(c.state));
 		}
-		if ((c.state == CELL_BLOCKED) != (m_cells[i].state == CELL_BLOCKED))
+		// The saved mask belongs to the moment of the switch, not to the
+		// destination pathfinder. Startup grids still require the map's mask.
+		if (c.state == CELL_BLOCKED)
+		{
+			++blockedCount;
+			blocked.addU32((std::uint32_t)i);
+		}
+		if (!switched && (c.state == CELL_BLOCKED) != (m_switched ? m_startBlocked[i] : m_cells[i].state == CELL_BLOCKED))
 		{
 			throw XferException(cell + (c.state == CELL_BLOCKED ? " is blocked in the snapshot, not in this game's map" : " is blocked in this game's map, not in the snapshot"));
 		}
@@ -770,6 +818,18 @@ void TerrainResourceManager::xfer(Xfer &x)
 		if (c.state == CELL_BLOCKED && !c.claims.empty())
 		{
 			throw XferException(cell + " is blocked and holds " + std::to_string(c.claims.size()) + " entries"); // RW 0x75C02D: nothing claims one
+		}
+	}
+	if (v.current >= 4)
+	{
+		// Index zero alone hashes to the empty mask's value, so carry the count too.
+		std::uint32_t count = (std::uint32_t)m_blockedCount;
+		x.xferUnsignedInt(&count);
+		std::uint32_t maskHash = m_blockedHash;
+		x.xferUnsignedInt(&maskHash);
+		if (loading && (count != blockedCount || maskHash != blocked.value()))
+		{
+			throw XferException("terrain resource manager: switched grid blocked mask mismatch");
 		}
 	}
 	// the OpenBFME trailer (S-4253)
@@ -846,6 +906,12 @@ void TerrainResourceManager::xfer(Xfer &x)
 	m_pending = std::make_unique<Pending>();
 	m_pending->claimants = std::move(loadedClaimants);
 	m_pending->cells = std::move(loadedCells);
+	m_pending->width = width;
+	m_pending->height = height;
+	m_pending->cellSize = cellSize;
+	m_pending->switched = switched;
+	m_pending->blockedCount = blockedCount;
+	m_pending->blockedHash = expectedCells ? blocked.value() : 0;
 	m_pending->maxRadius = maxRadius;
 }
 
@@ -864,6 +930,16 @@ void TerrainResourceManager::finishLoad()
 		}
 	}
 	m_claimants = std::move(pending->claimants);
+	if (pending->switched && !m_switched)
+	{
+		rememberStartMask();
+	}
+	m_switched = pending->switched;
+	m_width = pending->width;
+	m_height = pending->height;
+	m_cellSize = pending->cellSize;
+	m_blockedCount = pending->blockedCount;
+	m_blockedHash = pending->blockedHash;
 	m_cells = std::move(pending->cells);
 	m_maxRadius = pending->maxRadius;
 }

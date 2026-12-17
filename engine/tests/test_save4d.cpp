@@ -539,7 +539,7 @@ TEST_CASE("save4d script engine: counters, flags, timers, the scripts' active fl
 		"block 'obfme:ScriptEngine': script engine: the snapshot's game has map scripts, this game has none");
 }
 
-TEST_CASE("save4d: the version windows of the retail record layouts: Script (1, 2), SequentialScript (1, 1), the terrain resource manager (1, 3), the "
+TEST_CASE("save4d: the version windows of the retail record layouts: Script (1, 2), SequentialScript (1, 1), the terrain resource manager (1, 4), the "
 		  "Create-a-Hero record (1, 8)")
 {
 	CHECK(CreateAHeroHero::XFER_VERSION == 8);
@@ -577,7 +577,7 @@ TEST_CASE("save4d: the version windows of the retail record layouts: Script (1, 
 	m.xfer(t);
 	std::vector<std::uint8_t> trm = t.data();
 	REQUIRE(trm[0] == 3);
-	trm[0] = 4;
+	trm[0] = 5;
 	error.clear();
 	try
 	{
@@ -588,7 +588,7 @@ TEST_CASE("save4d: the version windows of the retail record layouts: Script (1, 
 	{
 		error = e.what();
 	}
-	CHECK(error == "Don't know how to load version 4 (most recent is 3)");
+	CHECK(error == "Don't know how to load version 5 (most recent is 4)");
 }
 
 TEST_CASE("save4d T4: the registry gives the seven SAVE-4d blocks their xfer; with SAVE-4b and 4c merged (SAVE-4e) the snapshot is written")
