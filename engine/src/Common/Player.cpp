@@ -4,6 +4,8 @@
 #include "Common/Player.h"
 #include "GameLogic/SnapshotXfer.h"
 #include "Common/NumericState.h"
+#include "Common/Audio/AudioRequests.h"
+#include "Common/LightPointSystem.h"
 #include "GameLogic/SimMath.h"
 
 #include "Common/PlayerEconomyHost.h"
@@ -18,6 +20,7 @@
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/DozerAIUpdate.h"
@@ -112,6 +115,7 @@ void Player::init(const PlayerTemplate *pt, std::uint32_t defaultStartingCash)
 	m_colorExplicit = false;
 	m_unitsShouldHunt = false; // RW 0x6B0401: + 0x35D cleared by the init (lane DECOMP-2, Sol's review)
 	m_resourceGathering.reset(); // lane LUMBER1: ZH Player::init makes a new ResourceGatheringManager (RW + 0x304)
+	m_lightPoints.reset();       // PORT-113: RW 0x6B0355 (the levels), 0x6B0362 (the points)
 	m_money.init();
 	m_money.setPlayerIndex(m_index);
 	// RW 0x6B06D4 .. 0x6B0707 (the player's reset): score, cost modifier lists, command points; the upgrades are the upgrade lane's reset
@@ -124,6 +128,7 @@ void Player::init(const PlayerTemplate *pt, std::uint32_t defaultStartingCash)
 	m_upgradeDiscounts.clear();
 	m_heroes.clear(); // HERO-1: the list is filled at the game start (RW 0x6B16EC)
 	resetAIPlayerRepair(); // LOCAL-94: RW AIPlayer::init (RW 0x8F83F9)
+	resetAITeamSeconds();  // SET_BASE_CONSTRUCTION_SPEED: a new game's AIPlayer has no script value (RW 0x8F7F2B)
 	if (pt)
 	{
 		m_side = pt->m_side;
@@ -234,6 +239,17 @@ void Player::crc(StateHasher &h) const
 		h.addBool(m_dozerIsRepairing);
 		h.addI32(m_bridgeTimer);
 	}
+	if (m_aiTeamSecondsSet)
+	{
+		// SET_BASE_CONSTRUCTION_SPEED: RW AIPlayer + 0x20; hashed only once a script stored it (a game without the action keeps its hash)
+		h.addU32(0x2FC00020u);
+		h.addI32(m_aiTeamSeconds);
+	}
+	if (!m_lightPoints.isUntouched())
+	{
+		h.addU32(0x338);
+		m_lightPoints.crc(h); // PORT-113: hashed only while the player holds points or a level (a game without light points keeps its hash)
+	}
 	h.addU32((std::uint32_t)m_upgradeRecords.size()); // UPGRADE-1: the records in list order, then both masks
 	for (const UpgradeRecord &r : m_upgradeRecords)
 	{
@@ -325,6 +341,11 @@ void Player::crc(StateHasher &h) const
 		{
 			h.addU32(id);
 		}
+	}
+	if (m_orderMode != 0) // + 0x770: read by PLAYER_IS_IN_PLANNING_MODE (RW 0x7E6091); mode 0 adds nothing, so existing hashes stay
+	{
+		h.addU32(0x770u);
+		h.addI32(m_orderMode);
 	}
 }
 
@@ -739,9 +760,10 @@ void Player::checkLoadedIndices(int playerCount) const
 
 void Player::xfer(Xfer &x, TeamFactory &teams)
 {
-	// lane LUMBER1: version 2 adds ResourceGatheringManager; LOCAL-94: version 3 adds AIPlayer repair queue when touched
-	const std::uint8_t saveVer = !isAIPlayerRepairUntouched() ? 3 : 2;
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 3 : saveVer) };
+	// Version 2 adds ResourceGatheringManager, 3 the AIPlayer repair queue, 4 light points and 5 AI team seconds.
+	// Write the lowest version that holds the player's state.
+	const std::uint8_t saveVer = m_aiTeamSecondsSet ? 5 : (!m_lightPoints.isUntouched() ? 4 : (!isAIPlayerRepairUntouched() ? 3 : 2));
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 5 : saveVer) };
 	x.xferVersion(v);
 	// the identity the START made: checked, never overwritten
 	std::int32_t index = m_index;
@@ -917,6 +939,38 @@ void Player::xfer(Xfer &x, TeamFactory &teams)
 	else if (x.isLoading())
 	{
 		resetAIPlayerRepair();
+	}
+	if (v.current >= 4)
+	{
+		m_lightPoints.xfer(x); // PORT-113 (RW 0x6B2B54 passes the tracker to the Xfer; the layout is OpenBFME's, see LightPointTracker::xfer)
+	}
+	else if (x.isLoading())
+	{
+		m_lightPoints.reset(); // a version 1 .. 3 snapshot predates light points (or saved them untouched)
+	}
+	if (v.current >= 5)
+	{
+		bool set = m_aiTeamSecondsSet;
+		std::int32_t seconds = m_aiTeamSeconds;
+		x.xferBool(&set);
+		x.xferInt(&seconds);
+		if (x.isLoading())
+		{
+			if (!set && seconds != 0)
+			{
+				throw XferException("player '" + m_name + "': AI team seconds " + std::to_string(seconds) + " without a script value");
+			}
+			if (set && m_type != PLAYER_COMPUTER)
+			{
+				throw XferException("player '" + m_name + "': AI team seconds on a player without an AIPlayer");
+			}
+			m_aiTeamSecondsSet = set;
+			m_aiTeamSeconds = seconds;
+		}
+	}
+	else if (x.isLoading())
+	{
+		resetAITeamSeconds(); // a version 2 .. 4 snapshot predates SET_BASE_CONSTRUCTION_SPEED
 	}
 }
 
@@ -1374,14 +1428,56 @@ void Player::computeSuperweaponTarget(GameLogic &logic, const SpecialPowerTempla
 	retPos = veryBestPos;
 }
 
+// PORT-113: RW 0x6AB148
+void Player::giveLightPoints(int amount)
+{
+	m_lightPoints.addPoints(amount); // RW 0x6AB165: always, before any test
+	// RW 0x6AB171 no template, RW 0x6AB176 amount <= 0 (jle), RW 0x6AB17F no LightPointsUpSound (template + 0x1A4): no sound
+	if (!m_template || amount <= 0 || m_template->m_lightPointsUpSound.empty())
+	{
+		return;
+	}
+	// RW 0x6AB187 .. 0x6AB1B6: with TheAudio, a copy of the event (RW 0x6DA95E) gets this player's index (RW 0x66ECE1, Player + 0x54) and is added
+	// (vslot 0x64). No manager installed: the entry point counts the call (AudioApi::callsWithoutAudio)
+	AudioApi::playSoundForPlayer(m_template->m_lightPointsUpSound, m_index);
+}
+
+// RW 0x6AA8FB
+bool Player::hasLightPointsForSpecialPower(const SpecialPowerTemplate *t) const
+{
+	return !TheLightPointSystem || TheLightPointSystem->canUseSpecialPower(m_lightPoints, t);
+}
+
+// RW 0x6AA939
+void Player::giveLightPointLevel(const std::string &levelName)
+{
+	if (TheLightPointSystem)
+	{
+		TheLightPointSystem->giveLevel(m_lightPoints, levelName);
+	}
+}
+
+// RW 0x6AA957
+void Player::removeLightPointLevel(const std::string &levelName)
+{
+	if (TheLightPointSystem)
+	{
+		TheLightPointSystem->removeLevel(m_lightPoints, levelName);
+	}
+}
+
 // PORT-198: RW 0x6AA688 (Player::onUnitCreated, called by RW 0x862BC5 after a spawn and RW 0x62B147 after a starting-base unit):
-//   * RW 0x6AA68B .. 0x6AA69F refreshes the script engine's object-change frame (RW 0x603300); this port evaluates the object-count conditions
-//     afresh (SCRIPT-1), so there is no cached frame to refresh, and Object::friend_objectEnteredWorld already registered the new object.
+//   * RW 0x6AA68B .. 0x6AA691 refreshes the script engine's object-change frame (RW 0x603300) before any test (lane SKIRMISH-VALUE: the port needs the
+//     unit for the logic: a null unit refreshes nothing); Object::friend_objectEnteredWorld already registered the new object.
 //   * RW 0x6AA6A1 .. 0x6AA6AF forwards (factory, unit) to the player's AIPlayer vslot 0x1C; the AIPlayer team-build queue is not ported (S-1425).
 //   * RW 0x6AA6B2 .. 0x6AA6CA finds this player's skirmish AI (RW 0x6A950B) and, unless it is disabled (RW 0x6C77C9), calls RW 0x8F06FF
 //     with built = 0. That call is ported as SkirmishAIManager::unitCreated -> AIBaseBuilder::onStructureBuilt(..., false).
 void Player::onUnitCreated(Object *factory, Object *unit)
 {
+	if (unit)
+	{
+		unit->logic().scriptEngine().notifyOfObjectCreationOrDestruction(); // RW 0x6AA691
+	}
 	if (!factory || !unit)
 	{
 		return; // both RW callees RW 0x8F0703 and RW 0x6C77C9 return before using a null factory

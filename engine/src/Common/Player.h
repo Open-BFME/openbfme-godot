@@ -15,6 +15,7 @@
 #pragma once
 
 #include "Common/CommandPoints.h"
+#include "Common/LightPointTracker.h"
 #include "Common/Money.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/PlayerHeroList.h"
@@ -44,6 +45,7 @@ class SpecialPowerTemplate;
 class PlayerEconomyHost;
 class TunnelTracker;
 struct ObjectFilter;
+class SpecialPowerTemplate;
 
 enum PlayerType
 {
@@ -144,6 +146,7 @@ public:
 	{
 		m_type = type;
 		m_skirmish = skirmish;
+		resetAITeamSeconds(); // RW 0x6AA450 deletes the player's AIPlayer (+ 0x2FC) and makes a new one (RW 0x8F7F2B) for a computer player
 	}
 	void setMultiplayerStartIndex(int i) { m_mpStartIndex = i; }
 
@@ -164,6 +167,23 @@ public:
 	// state reads it (AIHunt.cpp)
 	bool unitsShouldHunt() const { return m_unitsShouldHunt; }
 	void setUnitsShouldHuntFlag(bool v) { m_unitsShouldHunt = v; }
+	// SET_BASE_CONSTRUCTION_SPEED (action 44): RW 0x6AA6F3 (Player::setTeamDelaySeconds): a player with an AIPlayer (+ 0x2FC) stores the seconds as they
+	// come in AIPlayer + 0x20 (ZH m_teamSeconds); a player without one ignores them. INFERENCE: the AIPlayer exists for a computer player (as for
+	// aiBuildUpgrade: RW 0x6AA450, type 1, or a skirmish slot with the global flag [0xDE4938] + 0x96C, read as clear). Its only reader is the classic
+	// AIPlayer's team selection RW 0x8F805D (RW 0x8F8219: the team timer + 0x18 = seconds * LOGICFRAMES_PER_SECOND, divided by AIData TeamsPoorRate / TeamsWealthyRate
+	// when the money is below Poor / above Wealthy), which is not ported (S-7652): the value is kept, saved and hashed, nothing reads it yet.
+	// The AIPlayer's own start value, (int) AIData TeamSeconds (RW 0x8F7FF4 .. 0x8F8001), is not modelled (no reader): `aiTeamSecondsFromScript` answers
+	// only a value a script stored
+	void setAITeamSeconds(int seconds)
+	{
+		if (m_type != PLAYER_COMPUTER)
+		{
+			return; // RW 0x6AA6FB: no AIPlayer
+		}
+		m_aiTeamSecondsSet = true;
+		m_aiTeamSeconds = seconds; // RW 0x6AA701: the int as it is (negative and 0 too)
+	}
+	std::optional<int> aiTeamSecondsFromScript() const { return m_aiTeamSecondsSet ? std::optional<int>(m_aiTeamSeconds) : std::nullopt; }
 	bool canBuildBase() const { return m_canBuildBase; }
 	void setTemplateBuildable(unsigned short templateId, bool buildable)
 	{
@@ -229,8 +249,8 @@ public:
 	std::vector<ObjectID> &hotkeySquad(int n) { return m_hotkeySquads.at((size_t)n); }
 	const std::vector<ObjectID> &hotkeySquad(int n) const { return m_hotkeySquads.at((size_t)n); }
 	// lane INPUT-1 r2: the order mode (RotWK Player + 0x770, set by MSG_CHANGE_ORDERMODE RW 0x77BCA4 -> RW 0x6AAC78): 0 immediate orders, 1 queued
-	// orders (Alt held), 2 the War of the Ring planning. Not in the state hash: stored bookkeeping that
-	// no simulation code reads yet (lane INPUT-1 r4; AiOrdersManager is not ported, S-281); hash it once orders consume it
+	// orders (Alt held), 2 the War of the Ring planning. The script condition PLAYER_IS_IN_PLANNING_MODE (RW 0x7E6091) reads it, so the state hash
+	// takes it when it is not 0 (a mode-0 game keeps its hashes); orders don't consume it yet (AiOrdersManager is not ported, S-281)
 	int orderMode() const { return m_orderMode; }
 	void setOrderMode(int mode) { m_orderMode = mode; }
 
@@ -333,6 +353,20 @@ public:
 	ResourceGatheringManager &resourceGatheringManager() { return m_resourceGathering; }
 	const ResourceGatheringManager &resourceGatheringManager() const { return m_resourceGathering; }
 
+	// PORT-113: the light points of the War of the Ring, the tracker at RW + 0x338 (the points at
+	// + 0x33C, the level indices at + 0x340). Scripts give and take them (actions 351 .. 354), the special powers test and spend them.
+	const LightPointTracker &lightPoints() const { return m_lightPoints; }
+	int getLightPoints() const { return m_lightPoints.getPoints(); } // RW 0x6AA8F4
+	// RW 0x6AB148: the amount goes to the tracker (RW 0x8309E3, a negative one too); then, for a positive amount and a template with a
+	// LightPointsUpSound (+ 0x1A4), that sound is added for this player (RW 0x6AB191 .. 0x6AB1B6)
+	void giveLightPoints(int amount);
+	void spendLightPoints(int cost) { m_lightPoints.subtractPoints(cost); } // RW 0x6AA91D (LightPointCost of a special power)
+	void resetLightPoints() { m_lightPoints.resetPoints(); }               // RW 0x6AA931
+	// RW 0x6AA8FB: true without TheLightPointSystem, else its test (RW 0x830AE3: a power no level names passes, a named one needs its LightPointCost)
+	bool hasLightPointsForSpecialPower(const SpecialPowerTemplate *t) const;
+	// RW 0x6AA939 / 0x6AA957: the level with this name (TheLightPointSystem RW 0x830E63 / 0x830BD5); nothing without the system or for an unknown name
+	void giveLightPointLevel(const std::string &levelName);
+	void removeLightPointLevel(const std::string &levelName);
 	// LOCAL-94: RW 0x6AA671 (Player::repairStructure -> AIPlayer::repairStructure RW 0x8F78EB, DONOR BFME2 0x004F2F66),
 	// RW 0x8F9705 -> RW 0x8F8F68 (AIPlayer::updateBridgeRepair, DONOR BFME2 0x004F418A; findDozer RW 0x8F55FD), and
 	// RW 0x6AA5CA (Player::computeSuperweaponTarget -> AISkirmishPlayer::computeSuperweaponTarget RW 0x8F481C /
@@ -348,6 +382,11 @@ private:
 	PlayerEconomyHost &host() const;
 	void resetAIPlayerRepair();
 	bool isAIPlayerRepairUntouched() const;
+	void resetAITeamSeconds()
+	{
+		m_aiTeamSecondsSet = false;
+		m_aiTeamSeconds = 0;
+	}
 	Object *findDozerForRepair(GameLogic &logic, const Coord3D &pos) const; // RW 0x8F55FD
 
 	int m_index;
@@ -400,6 +439,7 @@ private:
 	int m_orderMode = 0; // lane INPUT-1 r2
 	std::shared_ptr<TunnelTracker> m_tunnelTracker; ///< lane GARRISON-2 (RW + 0x308)
 	ResourceGatheringManager m_resourceGathering; ///< lane LUMBER1 (RW + 0x304)
+	LightPointTracker m_lightPoints;              ///< PORT-113 (RW + 0x338)
 	static constexpr int kMaxStructuresToRepair = 2;              ///< LOCAL-94: RW AIPlayer::MAX_STRUCTURES_TO_REPAIR = 2
 	std::array<ObjectID, kMaxStructuresToRepair> m_structuresToRepair{ INVALID_ID, INVALID_ID }; ///< LOCAL-94: RW AIPlayer + 0x4C
 	ObjectID m_repairDozer = INVALID_ID;                          ///< LOCAL-94: RW AIPlayer + 0x54
@@ -408,4 +448,6 @@ private:
 	bool m_dozerQueuedForRepair = false;                          ///< LOCAL-94: RW AIPlayer + 0x68
 	bool m_dozerIsRepairing = false;                              ///< LOCAL-94: RW AIPlayer + 0x69
 	int m_bridgeTimer = 0;                                        ///< LOCAL-94: RW AIPlayer + 0x6C
+	bool m_aiTeamSecondsSet = false; ///< SET_BASE_CONSTRUCTION_SPEED stored m_aiTeamSeconds (RW 0x6AA6F3); cleared with the AIPlayer (init, setPlayerType)
+	int m_aiTeamSeconds = 0;         ///< RW AIPlayer + 0x20 (ZH m_teamSeconds), meaningful only when m_aiTeamSecondsSet
 };

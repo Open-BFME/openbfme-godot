@@ -246,10 +246,11 @@ public:
 	bool isCampaignCarryover() const { return m_campaignCarryover; }
 	void setCampaignCarryover(bool on) { m_campaignCarryover = on; }
 	// lane CAMPUI-1: RW 0x660AA3 (inlined in retail; ZH Object::isOffMap): the object stands outside the map's active boundary (set by the position change,
-	// RW 0x69355D). Not hashed and not saved: it follows from the position and the boundary
+	// RW 0x69355D, and by a boundary switch, RW 0x68BCBD). Not hashed and not saved: it follows from the position and the boundary
 	bool isOffMap() const { return m_offMap; }
-	// ZH Object::setEffectivelyDead (RW 0x68D950): InactiveBody's constructor marks its object dead from the start
-	void friend_setEffectivelyDead(bool dead) { m_effectivelyDead = dead; }
+	// ZH Object::setEffectivelyDead (RW 0x68D950): InactiveBody's constructor marks its object dead from the start. lane SKIRMISH-VALUE: a change
+	// refreshes the script engine's object-change frame (RW 0x68D9A5 / 0x68DA4B -> RW 0x603300)
+	void friend_setEffectivelyDead(bool dead);
 	// ArmorSet conditions of the object (RW body + 0xF0): the armour the body uses is the best ArmorTemplateSet for them
 	ArmorSetFlags armorSetFlags() const { return m_armorSetFlags; }
 	void setArmorSetFlag(int bit, bool on);
@@ -344,6 +345,9 @@ public:
 	// the entries still inside with their entered / exited flags cleared
 	void removeTriggerEntries(int trigger);
 	void updateOffMapStatus(); ///< lane CAMPUI-1: RW 0x69355D's extent test (RW 0x6936A9 / 0x6936B2)
+	// MAP_SWITCH_BORDER: RW 0x68BCBD Object::friend_notifyOfNewMapBoundary (GameLogic/Map/ActiveBoundary.cpp): the pathfinder's map takes the object again,
+	// then its OFF_MAP flag follows the new active boundary
+	void friend_notifyOfNewMapBoundary();
 	// lane HUD-5: GeometryInfo::setActive(name, flag) on the object's own geometry (Object + 0xA8, RW 0xAD3520): every shape of the template's list whose name
 	// equals `name` exactly takes `on` as its active flag; the pathfinder's view of the object (ObjectPathfindAdapter::getGeometry) uses the object's flags from
 	// then on. geometryActive() is empty until the first call; geometryVersion() counts the calls that changed a flag.

@@ -220,6 +220,9 @@ void W3D_Ensure_Light_Globals()
 	rs->global_shader_parameter_add(StringName("sel_grid"), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4(0.0f, 0.0f, 1.0f, 0.0f));
 	rs->global_shader_parameter_add(StringName("sel_grid2"), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4(0.0f, 0.0f, 0.0f, 0.0f));
 	rs->global_shader_parameter_add(StringName("sel_alpha_ref"), RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 96.0f);
+	// lane BLOBSHADOW-1: the SHADOW_DECAL blob accumulation texture and its ground rectangle (godot/shaders/blob_shadows.gdshaderinc; width 0 = none)
+	rs->global_shader_parameter_add(StringName("blob_shadow_tex"), RenderingServer::GLOBAL_VAR_TYPE_SAMPLER2D, Variant());
+	rs->global_shader_parameter_add(StringName("blob_shadow_rect"), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4(0.0f, 0.0f, 0.0f, 0.0f));
 	// The terrain shader blends the targeted power's texture with selection decals into ALBEDO.
 	rs->global_shader_parameter_add(StringName("radius_cursor_texture"), RenderingServer::GLOBAL_VAR_TYPE_SAMPLER2D, Variant());
 	rs->global_shader_parameter_add(StringName("radius_cursor_transform"), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4());
@@ -877,6 +880,16 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 		if (diffuse.a <= 0.0f) diffuse.a = 1.0f;
 		key.Fog = W3DHardwareFog::FOG_ENABLE; // lane RENDER-4: normalmapped.fxo outputs oFog (vs_2_0 blob 22); the opaque pass fogs toward the fog colour
 		}
+	}
+	if (Vegetation && !key.Fx && !key.SimpleFx)
+	{
+		// RW 0x4E6753 (W3DVegetationBufferBase::allocateBuffers), RW 0x4E699E, RW 0x4E9BD5; DONOR BFME2 Rva000E6D94AllocateBuffers.cpp:
+		// trees and shrubs draw with Vegetation.fx, which has no VertexMaterial colour parameters and no specular
+		key.Vegetation = true;
+		diffuse = Color(1, 1, 1, 1);
+		ambientMat = Color(1, 1, 1, 1);
+		emissive = Color(0, 0, 0, 1);
+		specColor = Color(0, 0, 0, 1);
 	}
 
 	// stop S-5015: the ModelConditionState's `Texture = A B` pairs of the model being built (the SNOW state's KBHall.tga -> KBHall_snow.tga of 159 faction

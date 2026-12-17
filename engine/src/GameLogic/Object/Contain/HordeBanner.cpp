@@ -57,9 +57,9 @@ const char *const kStop =
 	"replenishment (RW 0x89ACE4: the emotion gate RW 0x8B50A5, the container's last shot and its horde's attackedWithin RW 0x86EE52 over MeleeFreeUnitSpawnTime; "
 	"RW 0x89A392: capacity, AllowBannerSpawnUpgrade RW 0x89A308, the score keeper off, UnitSpawnFX; RW 0x873AE3: the carrier's matrix, weapon set flags 0x18 .. 0x1A, "
 	"the template's experience pool, the attribute modifiers, the lifetime and the formation modifiers), the DISABLED_HELD update (RW 0x855830) and the carrier's "
-	"removal RW 0x871915 (DiedRespawnTime; not on a garrison release) are ported, as is nearby replenishment (RW 0x89AB8F: allied "
+	"removal RW 0x871915 (DiedRespawnTime; not on a garrison release; its H+0x264 branch clears the leader, lane COMBINE-1) are ported, as is nearby replenishment (RW 0x89AB8F: allied "
 	"hordes in distance order, capacity, one/all, shroud/UnitSpawnFX, expedited banner countdown); NOT ported: RW 0x8719E4's RW 0x8B50A5, the carrier's copied "
-	"upgrades / experience, the producer's exit, RW 0x871915's H+0x264 branch (BannerCarrierDestroyHordeOnDeath is ported), RW 0x873AE3's defection hand-over, RW 0x625E0A, interface slots 0x174 / 0x10 and behavior links, MorphCondition / "
+	"upgrades / experience, the producer's exit, RW 0x873AE3's defection hand-over, RW 0x625E0A, interface slots 0x174 / 0x10 and behavior links, MorphCondition / "
 	"ExpLevelDraw grammars (raw tokens); INFERENCE: the carrier stands at its BannerCarrierPosition, a carrier lost on its way into a garrison is cleared as by RW 0x871915";
 
 HordeContain *hordeContainOf(Object *o)
@@ -407,7 +407,7 @@ bool BannerCarrierUpdate::spawnMember()
 	// interface + 0x58; minus slot 0x184 RW 0x86C085: one for each of H+0x264 and the banner carrier H+0x26C) is below slot 0x17C (RW 0x86C8DE: the contain's Slots,
 	// module data + 0x98). HORDE-2's port only asked for a free RankInfo position, so a horde with more positions than Slots (AngmarNecromancerHorde: 15 / 7) grew
 	// past its capacity once real carriers appeared (XP-1's rank). Lane BANNER-1: interface + 0x58 is the size of the map at + 0x54 (RW 0x86EE52 walks its head at
-	// + 0x54: the members on their way into a garrison), so slot 0x188 is payloadCount(), as the nearby path already counted. INFERENCE: H+0x264 taken as none
+	// + 0x54: the members on their way into a garrison), so slot 0x188 is payloadCount(), as the nearby path already counted. Lane COMBINE-1: H+0x264 is the leader (LeadersAllowed, RW 0x871D41 / 0x876481)
 	if ((int)hc->payloadCount() >= hc->getSlotCapacity())
 	{
 		return false;
@@ -512,12 +512,18 @@ void HordeContain::bannerCheck(bool force)
 	m_dirty = true;
 }
 
-// RW 0x871915. NOT PORTED (S-587): the H + 0x264 branch (the other non-slot member, not identified). With BannerCarrierDestroyHordeOnDeath (module data
+// RW 0x871915. Lane COMBINE-1: the H + 0x264 branch (RW 0x87192A .. 0x871937): the leader (LeadersAllowed, RW 0x876394 writes it) leaving clears the id, nothing
+// else. With BannerCarrierDestroyHordeOnDeath (module data
 // + 0x224, RW 0x871950) retail keeps the carrier id (H + 0x26C is not cleared, so no new carrier) and kills every member of the contain list copy that
 // has a body (RW 0x871983 .. 0x87199B: Object::kill RW 0x698EC3 with DAMAGE_UNRESISTABLE and the BannerCarrierHordeDeathType word, + 0x228, as the death
 // type). Without the flag the id is cleared as before
 void HordeContain::bannerCarrierRemoved(const Object &member)
 {
+	if (member.getID() == m_core->otherNonSlotId() && member.getID() != INVALID_ID)
+	{
+		m_core->setOtherNonSlotId(INVALID_ID); // RW 0x871934
+		return;
+	}
 	if (member.getID() != m_bannerCarrier || m_bannerCarrier == 0)
 	{
 		return;
@@ -536,6 +542,10 @@ void HordeContain::bannerCarrierRemoved(const Object &member)
 		return;
 	}
 	m_bannerCarrier = 0; // RW 0x8719B5
+	if (m_core->bannerCarrierId() == member.getID())
+	{
+		m_core->setBannerCarrierId(INVALID_ID); // lane COMBINE-1: the core's copy of H + 0x26C, written by RW 0x876394 (HordeCombine.cpp)
+	}
 	// RW 0x8719BC .. 0x8719CE: RW 0x86BF43 finds the carrier's BannerCarrierUpdate; the countdown H + 0x27C = its data + 0x10 (DiedRespawnTime)
 	if (const BannerCarrierUpdate *b = dynamic_cast<const BannerCarrierUpdate *>(member.findModule("BannerCarrierUpdate")))
 	{
@@ -647,7 +657,8 @@ Object *HordeContain::spawnReplacementMember(const Coord3D &pos, float orientati
 
 unsigned HordeContain::payloadCount() const
 {
-	return (unsigned)(m_members.size() + m_garrisonEntering.size()) - (m_bannerCarrier != 0 ? 1u : 0u);
+	// slot 0x184 (RW 0x86C085): one for each of the leader H + 0x264 (lane COMBINE-1) and the banner carrier H + 0x26C
+	return (unsigned)(m_members.size() + m_garrisonEntering.size()) - (m_bannerCarrier != 0 ? 1u : 0u) - (m_core->otherNonSlotId() != 0 ? 1u : 0u);
 }
 
 Object *HordeContain::firstMemberNotKindOf(unsigned kindOfBit) const

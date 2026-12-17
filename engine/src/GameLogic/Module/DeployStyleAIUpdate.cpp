@@ -326,6 +326,9 @@ void DeployStyleAIUpdate::dispatch(const RoutedCommand &c)
 		// command type, so a wander kept while the unit (un)packs runs when it is done (review of upstream PR 341: it threw here)
 		aiWander(c.waypointId, c.source);
 		return;
+	case 0x2C:
+		aiWanderInPlace(c.source); // AICMD_WANDER_IN_PLACE, replayed the same way
+		return;
 	default:
 		throw std::logic_error("DeployStyleAIUpdate: a kept command of a type the port does not route");
 	}

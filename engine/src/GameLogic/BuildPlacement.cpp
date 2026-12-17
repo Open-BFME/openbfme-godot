@@ -45,8 +45,7 @@ struct PlayableExtent
 
 bool getActivePlayableExtent(const GameLogic &logic, PlayableExtent &extent)
 {
-	const TerrainLogic *terrain = logic.terrain();
-	return terrain && terrain->getExtent(0, extent.maxX, extent.maxY); // active-boundary selector is not yet ported (S-921)
+	return logic.getActiveExtent(extent.maxX, extent.maxY); // RW 0x794C78 / 0x794C87: TheTerrainLogic vslot 0x20, the active boundary (MAP_SWITCH_BORDER)
 }
 
 bool outsidePlayableMargin(const PlayableExtent &extent, float x, float y, float margin)
@@ -1184,9 +1183,9 @@ std::vector<std::string> BuildPlacement::stopLines()
 		"[S-301] building placement: isLocationLegalToBuild follows RotWK RW 0x796810 (BFME2 0x794352 decomp; options and codes in RotWK / BFME2 numbering, lane BUILDCLEAR-1) and "
 		"isLocationClearOfObjects is RW 0x796D37 (tier A: the castle range filter RW 0x661C09, the geometry filter RW 0x661A02 with BLOCKING_GATE and structure exit "
 		"lines, the shroud / removable / AIRCRAFT / INERT / castle member / wall hub / ATTACHED / TAINT skips, the IMMOBILE and enemy rules, the pending dozer structures, "
-		"the exit / door strip and the dozer's quick path); cliff/water/height checks, positive MinDistFromEdgeOfMapForBuild (boundary 0; equality allowed), the "
-		"disassembled missing-cell / bit-18 / type-4 INERT rule, CANNOT_BUILD_NEAR_SUPPLIES and the WALL_HUB buildout code 9 are ported. Still not ported: active-boundary "
-		"script selection (S-921), the WALL_SEGMENT / obstacle sample layer and getLayerForDestination (RW 0x680B70, taken as the ground: S-161), remaining cell-type "
+		"the exit / door strip and the dozer's quick path); cliff/water/height checks, positive MinDistFromEdgeOfMapForBuild (the active boundary; equality allowed), the "
+		"disassembled missing-cell / bit-18 / type-4 INERT rule, CANNOT_BUILD_NEAR_SUPPLIES and the WALL_HUB buildout code 9 are ported. Still not ported: "
+		"the WALL_SEGMENT / obstacle sample layer and getLayerForDestination (RW 0x680B70, taken as the ground: S-161), remaining cell-type "
 		"cases, the builder's clear-path query (isPathAvailable / isQuickPathAvailable), the contain's exit interface in the structure exit lines (vslot 8 -> 0x74), "
 		"and INFERENCE: the player's pending-structure list (Player + 0x774) is derived from its dozers' unplaced structures",
 	};

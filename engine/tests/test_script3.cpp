@@ -5,6 +5,8 @@
 // AIUpdateCombat.cpp), never the engine's own output.
 
 #include "GameLogic/AI/AIClosestEnemy.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
 #include "doctest.h"
 #include "CombatTestUtil.h"
 #include "LogicTestUtil.h"
@@ -473,6 +475,113 @@ TEST_CASE("aidata1 TEAM_FOLLOW_WAYPOINTS: a skirmish AI team moves on when its c
 	CHECK(skirmish.frame == 7); // the centre about 40 from W1
 	CHECK(skirmish.distance <= 60.0f); // tolerance: within 3 x 20 of W1 (the test's own centre, double precision)
 	CHECK(skirmishNoFudge.frame == human.frame); // a fudge of 0: only a member's arrival moves the team on
+}
+
+TEST_CASE("script3 TEAM_REACHED_WAYPOINTS_END (RW 0x7EBE36 -> RW 0x7EA83D): a member's completed waypoint (AI + 0x13C) with the path label; set when the "
+		  "path ends (RW 0x755C52: the last waypoint), cleared by the member's next AI update (RW 0x66971E), which comes the next frame (RW 0x669916)")
+{
+	PathWorld p(1);
+	ScriptEngine &e = p.w.logic->scriptEngine();
+	Object *walker = p.w.unit("Dummy", 'A', 250.0f, 250.0f);
+	Object *other = p.w.unit("Dummy", 'A', 150.0f, 150.0f);
+	walker->setName("Walker");
+	Team *t = p.w.teamA();
+	AIUpdateInterface *ai = walker->getAIUpdateInterface();
+	auto reached = [&](const std::string &team, const char *label) {
+		return ScriptConditions::evaluate(e, cond("TEAM_REACHED_WAYPOINTS_END", { sp(3, team), sp(24, label) }));
+	};
+	CHECK_FALSE(reached(qual(t), "Path"));
+	CHECK(ai->completedWaypoint() == -1);
+	run(e, act("NAMED_FOLLOW_WAYPOINTS", { sp(14, "Walker"), sp(24, "Path") }));
+	int idleFrame = -1, frames = 0;
+	const int ran = p.w.runUntil(
+		[&] {
+			++frames;
+			if (idleFrame < 0 && ai->currentStateId() == (unsigned)AI_IDLE)
+			{
+				idleFrame = frames;
+			}
+			return reached(qual(t), "Path");
+		},
+		2000);
+	REQUIRE(ran < 2000); // tolerance: the walk W1 -> W2 / W3 -> W4 ends well within the limit
+	CHECK(idleFrame == frames); // the path ended in the frame the condition first holds
+	CHECK(ai->completedWaypoint() == 4); // the last waypoint (W4), RW 0x755C4D's + 0x60
+	CHECK(other->getAIUpdateInterface()->completedWaypoint() == -1); // one member is enough (the walk does not stop at it, RW 0x7EA953)
+	CHECK_FALSE(reached(qual(t), "path")); // the label compares with case (RW 0x4065AA)
+	CHECK_FALSE(reached(qual(t), "Other"));
+	CHECK_FALSE(reached(qual(p.w.teamB()), "Path"));
+	CHECK_FALSE(reached("Alice/NoSuchTeam", "Path"));
+	// it survives a save of the AI state (snapshot version 11) and a load into an AI that has none
+	XferSave save;
+	ai->xferAIState(save);
+	ai->setCompletedWaypoint(-1);
+	XferLoad load(save.data());
+	ai->xferAIState(load);
+	REQUIRE(load.atEnd());
+	CHECK(ai->completedWaypoint() == 4);
+	// the next AI update clears it: the update that set it slept no frame
+	p.w.logic->runLogicFrame();
+	CHECK(ai->completedWaypoint() == -1);
+	CHECK_FALSE(reached(qual(t), "Path"));
+	// a save without one (an older version's layout) loads as none
+	XferSave none;
+	ai->xferAIState(none);
+	ai->setCompletedWaypoint(3);
+	XferLoad noneLoad(none.data());
+	ai->xferAIState(noneLoad);
+	REQUIRE(noneLoad.atEnd());
+	CHECK(ai->completedWaypoint() == -1);
+	CHECK(e.stats().unportedConditions.empty());
+}
+
+TEST_CASE("script3 TEAM_REACHED_WAYPOINTS_END: the exact path (AIFollowWaypointPathExactState::onExit RW 0x74BB00) reports its FIRST waypoint (+ 0x4C, the "
+		  "command's goal) on any exit, an interrupted walk too; the wander's end (RW 0x74BC2E) its last")
+{
+	PathWorld p(1);
+	ScriptEngine &e = p.w.logic->scriptEngine();
+	Object *walker = p.w.unit("Dummy", 'A', 250.0f, 250.0f);
+	walker->setName("Walker");
+	const std::string team = qual(p.w.teamA());
+	AIUpdateInterface *ai = walker->getAIUpdateInterface();
+	auto reached = [&] { return ScriptConditions::evaluate(e, cond("TEAM_REACHED_WAYPOINTS_END", { sp(3, team), sp(24, "Path") })); };
+	run(e, act("NAMED_FOLLOW_WAYPOINTS_EXACT", { sp(14, "Walker"), sp(24, "Path") }));
+	REQUIRE(ai->currentStateId() == (unsigned)AI_FOLLOW_WAYPOINT_PATH_EXACT_AS_INDIVIDUALS);
+	REQUIRE(p.w.runUntil([&] { return reached(); }, 2000) < 2000); // tolerance: the walk ends well within the limit
+	CHECK(ai->currentStateId() == (unsigned)AI_IDLE);
+	CHECK(ai->completedWaypoint() == 1); // W1, where the walk started (the closest waypoint of the label)
+	p.w.logic->runLogicFrame();
+	CHECK_FALSE(reached());
+	// an exact walk cut short by another command still reports its first waypoint at the exit (a second walker, so the walk starts at W1 again)
+	Object *second = p.w.unit("Dummy", 'A', 250.0f, 250.0f);
+	second->setName("Second");
+	AIUpdateInterface *ai2 = second->getAIUpdateInterface();
+	run(e, act("NAMED_FOLLOW_WAYPOINTS_EXACT", { sp(14, "Second"), sp(24, "Path") }));
+	p.w.frames(3);
+	REQUIRE(ai2->currentStateId() == (unsigned)AI_FOLLOW_WAYPOINT_PATH_EXACT_AS_INDIVIDUALS);
+	CHECK_FALSE(reached());
+	ai2->aiIdle(CMD_FROM_SCRIPT);
+	CHECK(ai2->completedWaypoint() == 1);
+	CHECK(reached());
+	p.w.logic->runLogicFrame();
+	CHECK(ai2->completedWaypoint() == -1);
+	CHECK_FALSE(reached());
+	// the ordinary walk interrupted reports nothing
+	run(e, act("NAMED_FOLLOW_WAYPOINTS", { sp(14, "Second"), sp(24, "Path") }));
+	p.w.frames(3);
+	REQUIRE(ai2->currentStateId() == (unsigned)AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS);
+	ai2->aiIdle(CMD_FROM_SCRIPT);
+	CHECK(ai2->completedWaypoint() == -1);
+	CHECK_FALSE(reached());
+	// TEAM_WANDER walks the path from each member's closest waypoint; its end (RW 0x74BC2E) reports the last waypoint, W4
+	run(e, act("TEAM_WANDER", { sp(3, team), sp(24, "Path") }));
+	REQUIRE(ai->currentStateId() == (unsigned)AI_WANDER);
+	const int ran = p.w.runUntil([&] { return reached(); }, 3000);
+	CHECK(ran < 3000); // tolerance: the wander ends well within the limit
+	CHECK((ai->completedWaypoint() == 4 || ai2->completedWaypoint() == 4));
+	CHECK(ai->completedWaypoint() != 1);
+	CHECK(ai2->completedWaypoint() != 1);
+	CHECK(e.stats().unportedConditions.empty());
 }
 
 TEST_CASE("script3 a one-shot script ends after its false actions too (RW 0x6099DC: 0x609C0F -> 0x609C16); a repeating script runs them every frame")

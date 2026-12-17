@@ -18,6 +18,7 @@
 #include "GameLogic/AI/AIWaypointPath.h"
 #include "GameClient/MapChunks.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ScriptEngine/ScriptActions.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
@@ -114,6 +115,18 @@ ScriptEngine::~ScriptEngine()
 	}
 }
 
+// lane SKIRMISH-VALUE: RW 0x603300 (see the header)
+void ScriptEngine::notifyOfObjectCreationOrDestruction()
+{
+	m_frameObjectCountChanged = m_logic.getFrame(); // mov eax, [0xDE412C]; mov eax, [eax + 0x40]; mov [ecx + 0x1A25C], eax
+}
+
+ScriptEngine::ConditionCache &ScriptEngine::conditionCache(const ScriptCondition &c)
+{
+	const void *owner = m_genericCopy ? m_genericCopy : static_cast<const void *>(m_currentScript);
+	return m_conditionCaches[std::make_pair(owner, &c)];
+}
+
 std::string ScriptEngine::currentScriptName() const
 {
 	return m_currentScript && m_currentScript->def ? m_currentScript->def->name : std::string();
@@ -125,12 +138,16 @@ void ScriptEngine::reset()
 	m_firstUpdate = true;
 	m_gameDifficulty = 1;                  // lane CAMP-1H: RW 0x609851 (+ 0x1A5C4 = 1)
 	m_objectsReceiveDifficultyBonus = true; // lane CAMP-1H: RW 0x609857 (+ 0x1A5D5 = 1)
+	m_frameObjectCountChanged = 0;          // lane SKIRMISH-VALUE: RW 0x609750 (+ 0x1A25C = 0)
+	m_conditionCaches.clear();              // lane SKIRMISH-VALUE: retail's conditions are parsed anew (RW 0x7B3202: + 0x44 / + 0x48 = 0)
+	m_genericCopy = nullptr;
 	m_sides.clear();
 	m_counters.clear();
 	m_flags.clear();
 	m_namedObjects.clear();
 	m_namedMapReveals.clear();
 	m_references.clear();
+	m_teamReferences.clear(); // RW 0x6097B3: + 0x191C4 emptied with + 0x191B8
 	m_objectLists.clear();
 	m_triggers = nullptr;
 	m_runtimeTriggers.clear(); // lane HUD-5
@@ -300,7 +317,7 @@ bool ScriptEngine::runTeamCreateActions(TeamPrototype &proto)
 
 // ---- names ------------------------------------------------------------------------------------------------------------------------------------
 
-// RW 0x72C43C: "Side/name" -> (Side, name); a name without '/' belongs to the current side
+// RW 0x0072C43C (split) / RW 0x0072CDAB (DONOR BFME2 0x0032B389 Rva0032B389Join: "Side/name" join): a name without '/' belongs to the current side
 std::pair<std::string, std::string> ScriptEngine::qualify(const std::string &name) const
 {
 	const size_t slash = name.find('/');
@@ -322,6 +339,7 @@ ScriptEngine::Counter &ScriptEngine::counter(const std::string &name)
 	return m_counters[qualify(name)];
 }
 
+// Both editions: RW 0x00608249 (DONOR BFME2 0x0020881A ScriptEngine::rva0020881A)
 bool *ScriptEngine::findFlag(const std::string &name)
 {
 	auto it = m_flags.find(qualify(name));
@@ -345,6 +363,7 @@ ScriptEngine::RSide *ScriptEngine::findSide(const std::string &name)
 	return nullptr;
 }
 
+// Both editions: RW 0x007B712D (DONOR BFME2 0x003B6633 Rva003B573E::rva003B6633) -> RW 0x007B6287 (DONOR BFME2 0x003B573E Rva003B573E::rva003B573E)
 ScriptEngine::RScript *ScriptEngine::findScriptIn(RGroup &g, const std::string &name)
 {
 	for (std::unique_ptr<RScript> &s : g.scripts)
@@ -380,8 +399,8 @@ ScriptEngine::RGroup *ScriptEngine::findGroupIn(RGroup &g, const std::string &na
 	return nullptr;
 }
 
-// RW 0x604A5D: the qualified name's side list (RW 0x604986: the player whose name key is the side part), then the script by name in it
-// (INFERENCE: RW 0x7B72EC's name index covers the list's scripts at every group depth; the first in file order wins)
+// RW 0x00604A5D: the qualified name's side list (RW 0x00604986: the player whose name key is the side part), then the script by name in it
+// (RW 0x007B72C3 ScriptList::findScriptByName: the name index covers the list's scripts at every group depth; the first in file order wins).
 ScriptEngine::RScript *ScriptEngine::findScript(const std::string &name)
 {
 	const std::pair<std::string, std::string> q = qualify(name);
@@ -389,6 +408,7 @@ ScriptEngine::RScript *ScriptEngine::findScript(const std::string &name)
 	return side ? findScriptIn(side->root, q.second) : nullptr;
 }
 
+// Both editions: RW 0x007B72EC (DONOR BFME2 0x003B6911 ScriptList::rva003B6911) looks up a script group by name in the side's ScriptList.
 ScriptEngine::RGroup *ScriptEngine::findGroup(const std::string &name)
 {
 	const std::pair<std::string, std::string> q = qualify(name);
@@ -581,6 +601,21 @@ const std::vector<std::string> *ScriptEngine::findObjectList(const std::string &
 	return nullptr;
 }
 
+// Both editions: RW 0x00603B6A (DONOR BFME2 0x00204224 ObjectTypes::getNthInList)
+std::string ScriptEngine::objectListGetNth(const std::string &list, int index) const
+{
+	if (index < 0)
+	{
+		return std::string();
+	}
+	const std::vector<std::string> *types = findObjectList(list);
+	if (!types || static_cast<size_t>(index) >= types->size())
+	{
+		return std::string();
+	}
+	return (*types)[static_cast<size_t>(index)];
+}
+
 // ---- the named object cache ---------------------------------------------------------------------------------------------------------------------
 
 void ScriptEngine::objectNamed(Object &obj)
@@ -604,6 +639,12 @@ void ScriptEngine::setReference(const std::string &name, const Object &obj)
 {
 	// RW 0x608397: the key (+ 0x1A20C, name) (RW 0x42C1CC), insert-or-find (RW 0x60741E), the node's + 0x18 = the object's id
 	m_references[{ m_currentSide, name }] = obj.getID();
+}
+
+void ScriptEngine::setTeamReference(const std::string &name, const Team &team)
+{
+	// RW 0x608627: the key (+ 0x1A20C, name) (RW 0x42C1CC), insert-or-find in + 0x191C4 (RW 0x60741E), the node's + 0x18 = the team's id (+ 0x34)
+	m_teamReferences[{ m_currentSide, name }] = team.getID();
 }
 
 void ScriptEngine::copyReference(const std::string &name, const std::string &source)
@@ -949,7 +990,7 @@ bool ScriptEngine::evaluateConditionsNoContext(const Script &s)
 	return false;
 }
 
-// RW 0x6092A9
+// RW 0x006092A9 (Condition::getUiFlags RW 0x007B327D -> ScriptEngine::getConditionTemplate RW 0x00603263)
 bool ScriptEngine::evaluateCondition(const ScriptCondition &c)
 {
 	++m_stats.conditionsEvaluated;
@@ -975,7 +1016,7 @@ bool ScriptEngine::evaluateCondition(const ScriptCondition &c)
 	}
 }
 
-// RW 0x60C1C9
+// RW 0x0060C1C9 (ScriptAction::getUiFlags RW 0x007B3355 -> ScriptEngine::getActionTemplate RW 0x00603270)
 void ScriptEngine::executeActions(const std::vector<ScriptActionRec> &actions, RScript &s)
 {
 	// lane MODS-3: opt-in diagnostic only (OPENBFME_TRACE_SCRIPTS=<side name> or "*"): every action a script of that side runs, to stderr; no
@@ -1396,6 +1437,8 @@ bool ScriptEngine::executeEngineAction(const ScriptActionRec &a)
 		std::vector<std::string> names;
 		if (const std::vector<std::string> *list = findObjectList(what))
 		{
+			// RW 0x00605B1B .. 0x00605B67: walks index 0 .. size - 1 via ObjectTypes::getNthInList (RW 0x00603B6A); the list is copied once, which gives the
+			// same names in the same order without searching every list again for each index
 			names = *list;
 		}
 		else
@@ -1624,8 +1667,8 @@ void ScriptEngine::adjustMsecTimer(const ScriptActionRec &a, bool milliseconds, 
 	c.value += secondsToFrames(s);
 }
 
-// RW 0x604ADD / 0x604BA1: the group of that name, then the script of that name (the team instance bookkeeping RW 0x7A4DDE for a condition team
-// is part of S-1183)
+// The team instance bookkeeping for a condition team is part of S-1183.
+// Both editions: RW 0x00604ADD (enableScript) / RW 0x00604BA1 (disableScript): the group of that name, then the script of that name.
 void ScriptEngine::enableScript(const ScriptActionRec &a, bool enable)
 {
 	const std::string &name = param(a.params, 0).stringValue;
@@ -2095,7 +2138,10 @@ void ScriptEngine::updateGenericScripts(Team &t)
 		}
 		const std::string savedSide = m_currentSide;
 		m_currentSide = g.side; // RW 0x609D97 / 0x60D053: RW 0x604243 with the hook's side
-		if (evaluateConditions(*g.def, &t)) // RW 0x609D97(side, script, team, 0)
+		m_genericCopy = &g; // lane SKIRMISH-VALUE: the copy's own condition caches (RW 0x7B7F2B duplicates the conditions)
+		const bool fired = evaluateConditions(*g.def, &t); // RW 0x609D97(side, script, team, 0)
+		m_genericCopy = nullptr;
+		if (fired)
 		{
 			if (g.def->isOneShot) // + 0x29
 			{
@@ -2254,6 +2300,17 @@ void ScriptEngine::crc(StateHasher &h) const
 			h.addU32(e.second);
 		}
 	}
+	if (!m_teamReferences.empty()) // SET_TEAM_REFERENCE: hashed once a team reference exists (the earlier hashes are unchanged)
+	{
+		h.addU32(0x191C4u);
+		h.addU32((std::uint32_t)m_teamReferences.size());
+		for (const auto &e : m_teamReferences)
+		{
+			h.addString(e.first.first);
+			h.addString(e.first.second);
+			h.addU32(e.second);
+		}
+	}
 	if (!m_sequential.empty()) // lane SCRIPT-2: hashed once a sequential script exists
 	{
 		h.addU32(0x5E0u | ((std::uint32_t)m_sequential.size() << 12));
@@ -2349,6 +2406,20 @@ void ScriptEngine::crc(StateHasher &h) const
 			h.addFloat(kv.second.z);
 		}
 	}
+	// NAMED_SET_TOPPLE_DIRECTION's points (RW + 0x1A598; saved in obfme:ScriptEngine version 10): hashed once the list has an entry (the earlier hashes
+	// are unchanged). Retail checksums none of it; a later fall reads it, so a continuation has to (SAVES.md section 6)
+	if (!m_toppleDirections.empty())
+	{
+		h.addU32(0x1A598u);
+		h.addU32((std::uint32_t)m_toppleDirections.size());
+		for (const ToppleDirection &e : m_toppleDirections)
+		{
+			h.addU32(e.nameCrc);
+			h.addFloat(e.point.x);
+			h.addFloat(e.point.y);
+			h.addFloat(e.point.z);
+		}
+	}
 }
 
 // RW 0x7BC3A0 (MAP_REVEAL_AT_WAYPOINT) / 0x7C0BCF (MAP_REVEAL_IN_TRIGGER): look, then unlook at once. RW 0x7BD4C1 / 0x7BD4F3 (the permanent
@@ -2421,6 +2492,63 @@ void ScriptEngine::executeMapReveal(const ScriptActionRec &action)
 std::uint32_t ScriptEngine::specialPowerNameCrc(const std::string &name)
 {
 	return name.empty() ? 0u : crc32Bytes(name.data(), name.size());
+}
+
+// RW 0x759C9C (NAMED_SET_TOPPLE_DIRECTION, case RW 0x7CDD1B: the unit's name as written, the point parameter or 0, 0, 0 for another type, RW 0x7B32DE)
+void ScriptEngine::setToppleDirection(const std::string &unitName, const Coord3D *point)
+{
+	if (unitName.empty()) // RW 0x401E64
+	{
+		return;
+	}
+	const std::uint32_t crc = specialPowerNameCrc(unitName); // RW 0x7ED86B
+	for (ToppleDirection &e : m_toppleDirections)
+	{
+		if (e.nameCrc == crc)
+		{
+			if (point)
+			{
+				e.point = *point; // RW 0x759CFB
+			}
+			return;
+		}
+	}
+	ToppleDirection e; // RW 0x759CD5 .. 0x759CEF: appended (RW 0x75991F)
+	e.nameCrc = crc;
+	e.point = point ? *point : Coord3D{ 0.0f, 0.0f, 0.0f };
+	m_toppleDirections.push_back(e);
+}
+
+// RW 0x758E47
+void ScriptEngine::adjustToppleDirection(const Object &obj, Coord3D &dir) const
+{
+	const std::string &name = obj.getName(); // Object + 0x88
+	if (name.empty())
+	{
+		return;
+	}
+	const std::uint32_t crc = specialPowerNameCrc(name);
+	for (const ToppleDirection &e : m_toppleDirections)
+	{
+		if (e.nameCrc == crc)
+		{
+			const Coord3D &pos = *obj.getPosition(); // Object + 0x38
+			dir.x = SimMath::subf32(e.point.x, pos.x);
+			dir.y = SimMath::subf32(e.point.y, pos.y);
+			dir.z = SimMath::subf32(e.point.z, pos.z);
+			ObjectKnockback::normalize(dir); // RW 0x403175
+			return;
+		}
+	}
+}
+
+// RW 0x75972A
+void ScriptEngine::adjustToppleDirection(const Object &obj, float &x, float &y) const
+{
+	Coord3D dir{ x, y, 0.0f }; // retail's z is whatever the stack held; it only matters when an entry overwrites it
+	adjustToppleDirection(obj, dir);
+	x = dir.x;
+	y = dir.y;
 }
 
 // RW 0x759986
@@ -2657,7 +2785,8 @@ std::vector<std::string> ScriptEngine::stopLines()
 		"resets / rotations / follow / zoom / pitch / look-toward, letterbox, captions, fades, notifications, objectives and (lane SCRIPT-2) the sounds, speech "
 		"and music tracks, not the rest; the RotWK camera controller's ease (W3DView + 0x280) is the ZH ParabolicEase here; the conditions that read the "
 		"client (CAMERA_MOVEMENT_FINISHED ...) are unported and false, and FLAG's UI-interaction fallback is not implemented; NAMED_SELECTED / TYPE_SELECTED "
-		"(lane SCRIPT-4) read the local player's logic selection (Player::selection) for TheInGameUI's list, false in a LAN / Internet game as in retail",
+		"(lane SCRIPT-4) read the local player's logic selection (Player::selection) for TheInGameUI's list, false in a LAN / Internet game as in retail; "
+		"NAMED_FLASH_WHITE's drawable flash (count and colour resolved as RW 0x7BC013) is recorded and not drawn [S-7690]",
 		"[S-1183] map scripts: a script with a condition team does not run once per team member",
 		"[S-1184] map scripts: SET_COUNTER_TO_CLIENT_RANDOM_VALUE keeps its low bound (retail draws the client generator RW 0x6D32E4 inside the logic)",
 		"[S-1185] map scripts: the War of the Ring per-player gate and RW 0x862535 are not ported (lane CAMP-1H: the team states, RW 0x6A8541, run); sequential scripts run "

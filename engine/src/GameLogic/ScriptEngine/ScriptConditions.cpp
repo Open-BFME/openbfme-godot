@@ -23,6 +23,7 @@
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/ScriptEngine/ScriptTemplates.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/SkirmishAI/AIThreatFinder.h"
 #include "Common/NumericState.h"
 #include <cfloat>
 #include "GameLogic/VictoryConditions.h"
@@ -35,10 +36,17 @@
 #include "GameLogic/Module/CastleModules.h"
 #include "GameLogic/Module/ConstructionModules.h"
 #include "Common/SpecialPower.h"
+#include "GameLogic/ActionManager.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/System/InvisibilityManager.h"
 #include "GameLogic/System/ShroudManager.h"
+#include "GameLogic/Map/TerrainLogic.h"
+#include "GameLogic/AI/AIClosestEnemy.h"
+#include "GameLogic/AI/AIPathfind.h"
+#include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/Combat/ObjectWeapons.h"
+#include "Common/GameCommon.h"
 
 #include <algorithm>
 #include <cctype>
@@ -107,6 +115,9 @@ enum ConditionType
 	TEAM_ALL_HAS_OBJECT_STATUS = 81,
 	TEAM_SOME_HAVE_OBJECT_STATUS = 82,
 	SKIRMISH_SPECIAL_POWER_READY = 85,
+	SKIRMISH_VALUE_IN_AREA = 86, // lane SKIRMISH-VALUE
+	SKIRMISH_COMMAND_BUTTON_READY_ALL = 89,
+	SKIRMISH_COMMAND_BUTTON_READY_PARTIAL = 90,
 	SKIRMISH_PLAYER_FACTION = 87,
 	REGION_CAMPS_SHOULD_UNPACK = 167,
 	TEAM_HAS_CUSTOM_STATE = 143,
@@ -115,6 +126,7 @@ enum ConditionType
 	NAMED_OUTSIDE_AREA = 14,
 	NAMED_DESTROYED = 15,
 	NAMED_NOT_DESTROYED = 16,
+	NAMED_DYING = 56,
 	NAMED_CREATED = 24,
 	NAMED_DISCOVERED = 27,
 	TEAM_DISCOVERED = 28,
@@ -122,6 +134,7 @@ enum ConditionType
 	NAMED_EXITED_AREA = 39,
 	PLAYER_HAS_OBJECT_COMPARISON = 58,
 	PLAYER_HAS_COMPARISON_UNIT_TYPE_IN_TRIGGER_AREA = 74,
+	PLAYER_HAS_COMPARISON_UNIT_KIND_IN_TRIGGER_AREA = 75,
 	PLAYER_HAS_COMPARISON_UNIT_TYPE_IN_TRIGGER_AREA_WITH_UPGRADE = 110,
 	UNIT_HAS_GAINED_LEVEL = 117, // lane BFME2CAMP1
 	UNIT_IS_AT_LEVEL = 118,
@@ -129,6 +142,7 @@ enum ConditionType
 	TEAM_THREAT_LEVEL = 116,
 	PLAYER_HAS_COMPARISON_UNIT_TYPE_IN_TRIGGER_AREA_COMPLETELY_BUILT = 188,
 	PLAYER_HAS_CREDITS = 26,
+	PLAYER_COMPARE_LIGHT_POINTS = 124, // PORT-113
 	NAMED_OWNED_BY_PLAYER = 30,
 	MULTIPLAYER_ALLIED_VICTORY = 44,
 	MULTIPLAYER_ALLIED_DEFEAT = 45,
@@ -181,12 +195,25 @@ enum ConditionType
 	TYPE_SELECTED = 200,
 	CAMERA_SCROLL_DISTANCE = 189,    // lane BFME2CAMP1
 	OBJECTIVES_SCREEN_IS_OPEN = 198, // lane BFME2CAMP1
+	PLAYER_IS_IN_PLANNING_MODE = 199,
 	// lane MODCOMPAT-AI (the mods' AI scripts, logs/mod-gap-census.md), each read from the RotWK body
 	PLAYER_ALL_DESTROYED = 5,
 	PLAYER_BUILT_UPGRADE = 69,
 	PLAYER_BUILT_UPGRADE_FROM_NAMED = 70,
+	PLAYER_DESTROYED_N_BUILDINGS_PLAYER = 71,
 	CAN_BUILD_OBJECTTYPE_AT_BASE = 169,
-	PLAYER_HAS_NUM_UNITS_WITH_UPGRADE = 178
+	PLAYER_HAS_NUM_UNITS_WITH_UPGRADE = 178,
+	PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT = 161,
+	NAMED_RANK_LEVEL = 172,
+	ANY_HERO_REACHED_RANK = 176,
+	TEAM_ATTACKED_BY_OBJECTTYPE = 20, // registry RW 0x7D102A (entry + 0x13620), jump table RW 0x7ED414 + (20 - 5) * 4 -> RW 0x7EBAC5
+	TEAM_HAS_FEWER_THAN_X_UNITS_WITH_KINDOF = 170,
+	// one retail use each (engine/tests/data/script-census.json), each read from the RotWK body
+	TEAM_OUTSIDE_AREA_ENTIRELY = 18,
+	DISTANCE_BETWEEN_TEAM = 114,
+	TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ANY = 164, // no retail use: RW 0x7EB046 as _ALL, with its flag set
+	TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ALL = 165,
+	TEAM_REACHED_WAYPOINTS_END = 35
 };
 
 int kindOfBit(const char *name)
@@ -207,6 +234,23 @@ bool countsForArea(const Object &o)
 		}
 	}
 	return !o.isEffectivelyDead() && !o.isDestroyed();
+}
+
+// ThingTemplate::isKindOfUnit (RW 0x6618E6): any of INFANTRY .. AIRCRAFT (RW 0x6615E5) and none of STRUCTURE, INERT, HORDE (RW 0x66158D)
+bool isKindOfUnit(const Object &o)
+{
+	static const int anyOf[] = { kindOfBit("INFANTRY"), kindOfBit("CAVALRY"), kindOfBit("MONSTER"), kindOfBit("MACHINE"), kindOfBit("AIRCRAFT") };
+	static const int noneOf[] = { kindOfBit("STRUCTURE"), kindOfBit("INERT"), kindOfBit("HORDE") };
+	bool unit = false;
+	for (int b : anyOf)
+	{
+		unit = unit || (b >= 0 && o.isKindOf((unsigned)b));
+	}
+	for (int b : noneOf)
+	{
+		unit = unit && !(b >= 0 && o.isKindOf((unsigned)b));
+	}
+	return unit;
 }
 
 bool isKindOfName(const Object &o, const char *name)
@@ -652,7 +696,8 @@ Team *ScriptConditions::team(ScriptEngine &engine, const std::string &name, bool
 	//   * not a singleton (+ 0x18 bit 0 clear): the head; none: with `create` a new ACTIVE team (RW 0x7A6FCB), else none;
 	//   * a singleton: no head: none; a head that is not active (+ 0x5D): with `create` it is activated (+ 0x5E = + 0x5D = 1), else none.
 	// `create` is the caller's flag (RW 0x759FDA's second parameter: the conditions and most actions pass 0, the creation actions 1).
-	// INFERENCE (S-1185): the + 0x191C4 name cache and the "Referencing multiple team" report are not kept
+	// Between the contextual teams and the prototype the team references (+ 0x191C4, SET_TEAM_REFERENCE) answer (RW 0x75A0D0 .. 0x75A115, below).
+	// INFERENCE (S-1185): the "Referencing multiple team" report (RW 0x75A180 .. 0x75A1EC, a log line for a prototype with more than one team) is not kept
 	const std::pair<std::string, std::string> q = engine.qualify(name);
 	TeamFactory &teams = engine.logic().players().teams();
 	// RW 0x759FDA (lane CAMP-1H r2, Sol): after the qualification the contextual team wins when the owner and prototype name match it - the team of the
@@ -676,6 +721,17 @@ Team *ScriptConditions::team(ScriptEngine &engine, const std::string &name, bool
 		if (matches(ct))
 		{
 			return ct;
+		}
+	}
+	// RW 0x75A0D0 .. 0x75A115: the qualified key (RW 0x42C1CC) in the team references (+ 0x191C4, find RW 0x606EA0): an entry answers with the team of
+	// its id (TheTeamFactory RW 0x7A1EEE: none when no team has it), whatever `create` says; no prototype is asked then
+	const std::map<std::pair<std::string, std::string>, std::uint32_t> &refs = engine.teamReferences();
+	if (!refs.empty())
+	{
+		const auto ref = refs.find(q);
+		if (ref != refs.end())
+		{
+			return teams.findTeamByID(ref->second);
 		}
 	}
 	TeamPrototype *proto = teams.findTeamPrototype(q.first, q.second);
@@ -865,6 +921,116 @@ bool ScriptConditions::pointInTrigger(const TriggerArea &t, float px, float py)
 	return inside;
 }
 
+namespace
+{
+// RW 0x7A02E1 Team::getEstimateTeamPosition: the mean position of the members that are alive (+ 0x458 bit 0) and not DESTROYED (+ 0x94 bit 0), each axis
+// summed in member order (RW 0x66362D) in SSE single, then times 1 / n (RW 0x7A035F .. 0x7A0384); (0, 0, 0) without one. As ScriptActionsOrders.cpp's
+// teamCentreLiving
+Coord3D teamCentreLiving(const Team &t)
+{
+	Coord3D sum{ 0.0f, 0.0f, 0.0f };
+	int n = 0;
+	for (const Object *o = t.getFirstMember(); o; o = o->friend_teamNext())
+	{
+		if (!o->isEffectivelyDead() && !o->isDestroyed())
+		{
+			sum.x = SimMath::sseAdd(sum.x, o->getPosition()->x);
+			sum.y = SimMath::sseAdd(o->getPosition()->y, sum.y);
+			sum.z = SimMath::sseAdd(o->getPosition()->z, sum.z);
+			++n;
+		}
+	}
+	if (n <= 0)
+	{
+		return sum;
+	}
+	const float inv = SimMath::sseDiv(1.0f, SimMath::sseFromInt32(n));
+	return Coord3D{ SimMath::sseMul(inv, sum.x), SimMath::sseMul(inv, sum.y), SimMath::sseMul(inv, sum.z) };
+}
+} // namespace
+
+namespace
+{
+// RW 0x66403D AIUpdateInterface::isQuickPathAvailable(pos), its ordinary branch: Pathfinder::quickDoesPathExist (RW 0x6F5BB0) from the object's position
+// to `pos` with the AI's own locomotor set (no override, RW 0x66410C). Its other branch, an object with a contain (+ 0x258) whose template is SHIP and
+// GARRISON (+ 0x11F bit 7, + 0x116 bit 6), tests the path with the DTransportShipLocomotor "TransportShipLocomotorForUnitInteraction" (RW 0x66406C ..
+// 0x6640FF): not ported, the ordinary test stands in and S-7731 is noted. No pathfinder map: no path (a game always has one)
+bool quickPathAvailable(Object &o, AIUpdateInterface &ai, const Coord3D &pos)
+{
+	if (o.getContain() && o.isKindOfName("SHIP") && o.isKindOfName("GARRISON"))
+	{
+		o.logic().noteStop("[S-7731] TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_*: RW 0x66403D's transport ship branch (a SHIP GARRISON with a contain: the path "
+			"test with the DTransportShipLocomotor TransportShipLocomotorForUnitInteraction) is not ported; the object's own locomotor set is tested");
+	}
+	AIWorld &world = ai.world();
+	return world.mapReady() && world.pathfinder().quickDoesPathExist(ai.adapter(), o.getPosition(), &pos, nullptr);
+}
+
+// RW 0x7EB046(team, any): TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ANY (any = 1, RW 0x7ED09C) / _ALL (any = 0, RW 0x7ED0B6). No team: false. Over the
+// members (RW 0x66362D), with two flags, "one can retaliate" ([ebp + 0xB]) and "one was attacked" ([ebp - 0xD]):
+//   * ALL answers false at the next member once one can retaliate (RW 0x7EB091);
+//   * a member without an AI (+ 0x260) is skipped; one whose AI is not idle (vslot 0x1B8, RW 0x6643FC) is skipped by ANY and ends ALL with false;
+//   * the body (+ 0x25C, none: skipped): its last damage frame (vslot 0x44, + 0xAC) plus 5 * LOGICFRAMES_PER_SECOND (RW 0xD9F608) below the frame
+//     (unsigned, jb): skipped; the last damage record (vslot 0x40) has a source (+ 8) that exists (RW 0x449681) and is alive (+ 0x458 bit 0), else
+//     skipped; the member was attacked;
+//   * it can retaliate when the possible-to-attack filter (vtable 0xC0F368 (0, member, 2), RW 0x660CA4: RW 0x68D6A6 getAbleToAttackSpecificObject
+//     possible or possible after moving; ObjectWeapons::canAttackObject stands in, S-325) passes the attacker and either it can hit it from where it
+//     stands (RW 0x6FF7FA) or a quick path to the attacker's position exists (RW 0x66403D); one that cannot: ANY answers true at once.
+// The end: ANY false; ALL true when a member was attacked and none could retaliate. So ALL does not ask every member to be attacked: a member that was
+// not hit counts for nothing, a busy one (not idle) for "no"
+bool teamAttackedAndCannotRetaliate(GameLogic &logic, Team &t, bool any)
+{
+	bool canRetaliate = false, attacked = false;
+	for (Object *o = t.getFirstMember(); o; o = o->friend_teamNext())
+	{
+		if (!any && canRetaliate)
+		{
+			return false; // RW 0x7EB091 .. 0x7EB09B
+		}
+		AIUpdateInterface *ai = o->getAIUpdateInterface();
+		if (!ai)
+		{
+			continue;
+		}
+		if (!ai->isIdle())
+		{
+			if (any)
+			{
+				continue;
+			}
+			return false; // RW 0x7EB0BA
+		}
+		const ActiveBody *body = dynamic_cast<const ActiveBody *>(o->getBodyModule());
+		if (!body)
+		{
+			continue;
+		}
+		if ((UnsignedInt)(body->lastDamageFrame() + 5u * (UnsignedInt)LOGICFRAMES_PER_SECOND) < logic.getFrame()) // RW 0x7EB0F3 .. 0x7EB100
+		{
+			continue;
+		}
+		Object *attacker = logic.findObjectByID(body->lastDamager()); // RW 0x7EB111: RW 0x449681(record + 8)
+		if (!attacker || attacker->isEffectivelyDead())
+		{
+			continue;
+		}
+		attacked = true; // RW 0x7EB130
+		const ObjectWeapons *w = o->getWeapons();
+		if (w && w->canAttackObject(*attacker, CMD_FROM_AI, false) && // RW 0x7EB152: the filter chain RW 0xA39450
+			(AI::canAttackFromHere(*o, *attacker) || quickPathAvailable(*o, *ai, *attacker->getPosition()))) // RW 0x7EB15D / 0x7EB16F
+		{
+			canRetaliate = true; // RW 0x7EB178
+			continue;
+		}
+		if (any)
+		{
+			return true; // RW 0x7EB182 -> 0x7EB1C2
+		}
+	}
+	return !any && attacked && !canRetaliate; // RW 0x7EB1A2 .. 0x7EB1BA
+}
+} // namespace
+
 // ---- RW 0x7EB7CD --------------------------------------------------------------------------------------------------------------------------------
 
 bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
@@ -886,6 +1052,13 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 	{
 		const Object *o = engine.getUnitNamed(param(c, 0).stringValue);
 		return o && !o->isEffectivelyDead();
+	}
+	case NAMED_DYING: // RW 0x7EB7CD case 0x33 (table RW 0x7ED4E0 -> RW 0x7EB905) -> RW 0x7E4A31 (BFME2 0x7E3E54, ZH evaluateNamedUnitDying)
+	{
+		// the unit (RW 0x75A3D8) and its effectively-dead flag (+ 0x458 bit 0): true while it is dead but not yet destroyed (a slow death, a hero
+		// waiting to respawn, an InactiveBody). No unit: false; retail then calls didUnitExist (RW 0x758F46) and drops its answer
+		const Object *o = engine.getUnitNamed(param(c, 0).stringValue);
+		return o && o->isEffectivelyDead();
 	}
 	case NAMED_CREATED: // RW 0x7E4B1E
 		return engine.getUnitNamed(param(c, 0).stringValue) != nullptr;
@@ -957,6 +1130,36 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 			}
 		}
 		return false;
+	}
+	case TEAM_HAS_FEWER_THAN_X_UNITS_WITH_KINDOF: // RW 0x7EB894 (jump table 0x7ED414 + (170 - 5) * 4) -> RW 0x7E6A0C (team, count, kindOf)
+	{
+		// the team by name (RW 0x759FDA, no creation); none: false. Then Team RW 0x7A04BC(kindOf, skipDead = 0, skipUnderConstruction = 1): over the
+		// team's member list (+ 0x38, RW 0x66362D / 0x6632C9) every member that is not UNDER_CONSTRUCTION (status 2, RW 0x44DDEC) and whose template has
+		// the KindOf bit (Object + 4 -> ThingTemplate::isKindOf RW 0x444FA2 -> RW 0x68CEFE) counts - dead members too (the dead test, + 0x458 bit 0, is
+		// off), horde containers and their members alike as far as they are members. The answer is `cmp count parameter, members; setl`
+		// (RW 0x7E6A4C): the parameter LESS than the members, i.e. the team has MORE than X such members, despite the name. The KindOf index is the
+		// parser's (RW 0x7B67C3, found again by name). INFERENCE: an index outside the mask counts nothing (retail would read past the template's mask)
+		if (kindOfParameterUnknown(param(c, 2)))
+		{
+			engine.note("[S-7710] TEAM_HAS_FEWER_THAN_X_UNITS_WITH_KINDOF: the KindOf name '" + param(c, 2).stringValue +
+						"' is not in the KindOf table; the stored index counts (retail does not load the map, RW 0x7B68CB)");
+		}
+		const Team *tm = team(engine, param(c, 0).stringValue);
+		if (!tm)
+		{
+			return false;
+		}
+		const int bit = param(c, 2).intValue;
+		constexpr int kKindOfBits = (int)(sizeof(KindOfMaskType) * 8); // 224
+		std::int32_t count = 0;
+		for (const Object *o : members(*tm))
+		{
+			if (!o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) && bit >= 0 && bit < kKindOfBits && o->isKindOf((unsigned)bit))
+			{
+				++count;
+			}
+		}
+		return param(c, 1).intValue < count;
 	}
 	case TEAM_INSIDE_AREA_PARTIALLY: // RW 0x7E6A5A: RW 0x7A0E21 (counted members both inside and outside) || RW 0x7A0CDC (units, and every counted one inside)
 	{
@@ -1178,6 +1381,37 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		}
 		return true;
 	}
+	case NAMED_RANK_LEVEL: // RW 0x7E9EB0(unit, level)
+	{
+		// no alive test; the tracker's rank at least the level. Retail shows the warning once per process (flag RW 0xDE8874), the port notes every miss
+		const Object *o = engine.getUnitNamed(param(c, 0).stringValue);
+		if (!o)
+		{
+			engine.note("ScriptConditions::evaluateNamedUnitRankLevel: Unit not found: " + param(c, 0).stringValue);
+			return false;
+		}
+		const ExperienceTracker *xp = o->getExperienceTracker();
+		return xp && xp->getRank() >= param(c, 1).intValue;
+	}
+	case ANY_HERO_REACHED_RANK: // RW 0x7E91B1(player, count, rank)
+	{
+		// a mask of exactly one player (RW 0x6A85B6); its HERO team members of the rank or above, no alive test, at least `count` of them
+		const Player *p = playerOfMask(engine, param(c, 0).stringValue);
+		if (!p)
+		{
+			return false;
+		}
+		static const int kHero = kindOfBit("HERO");
+		std::int32_t heroes = 0;
+		forPlayerTeamMembers(logic, p, [&](Object &o) {
+			const ExperienceTracker *xp = o.getExperienceTracker();
+			if (kHero >= 0 && o.isKindOf((unsigned)kHero) && xp && xp->getRank() >= param(c, 2).intValue)
+			{
+				++heroes;
+			}
+		});
+		return heroes >= param(c, 1).intValue;
+	}
 	case PLAYER_HAS_OBJECT_COMPARISON: // RW 0x7EAA59 (players, op, count, types)
 	{
 		// the types (RW 0x96E85F) resolved to templates (RW 0x77907A); none -> false. Per player RW 0x6ABAF7(.., alive, .., not under construction) over
@@ -1249,6 +1483,45 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		}
 		return compare(param(c, 1).intValue, count, param(c, 2).intValue);
 	}
+	case PLAYER_COMPARE_LIGHT_POINTS:
+	{
+		// PORT-113: type 124 (jump table RW 0x7ED414 -> RW 0x7ECD4B) -> RW 0x7E5B56 (players, comparison, amount): the light points
+		// (Player RW 0x6AA8F4) of every player of the parameter, summed (RW 0x7E5B8B), then (total op amount), false for an unknown comparison
+		std::int32_t total = 0;
+		for (Player *p : players(engine, param(c, 0).stringValue))
+		{
+			total = (std::int32_t)((std::uint32_t)total + (std::uint32_t)p->getLightPoints());
+		}
+		return compare(param(c, 1).intValue, total, param(c, 2).intValue);
+	}
+	case PLAYER_HAS_COMPARISON_UNIT_KIND_IN_TRIGGER_AREA: // RW 0x7EB7CD case 0x46 (table RW 0x7ED52C -> RW 0x7EC62D) -> RW 0x7E7083 (BFME2 0x7E64A6)
+	{
+		// the trigger (RW 0x759194; none: false), then every player of the mask (RW 0x75968D, RW 0x6A85EE): its team members whose template has the
+		// KindOf bit (+ 0x108, RW 0x444FA2: a bit index, not a mask), that are not INERT, are inside by the tracked entry (RW 0x68BAE0) and not
+		// effectively dead (+ 0x458 bit 0). Unlike the TYPE variant (RW 0x7E6D81) no CRATE exception and no construction test. An unknown player counts 0
+		// and still compares. Retail's per-condition cache is dead: the handler stores the object-change frame in + 0x44 and never sets + 0x48 (zeroed by
+		// RW 0x7B3202), so its "frame <= + 0x48" test never passes after frame 0; not ported
+		const TriggerArea *area = engine.findTrigger(param(c, 4).stringValue);
+		if (!area)
+		{
+			engine.note("***WARNING: Trigger area '" + param(c, 4).stringValue + "' not found***");
+			return false;
+		}
+		const int trig = engine.triggerIndex(area);
+		const std::int32_t kind = param(c, 3).intValue; // retail reads past its bitset for a bit outside 0 .. 223; MaskTest answers false there
+		std::int32_t count = 0;
+		for (Player *p : players(engine, param(c, 0).stringValue))
+		{
+			forPlayerTeamMembers(logic, p, [&](Object &o) {
+				if (kind < 0 || !o.isKindOf((unsigned)kind) || isKindOfName(o, "INERT") || !insideTracked(o, trig) || o.isEffectivelyDead())
+				{
+					return;
+				}
+				++count;
+			});
+		}
+		return compare(param(c, 1).intValue, count, param(c, 2).intValue);
+	}
 	case PLAYER_HAS_CREDITS: // RW 0x7E4B36: the money of every player of the parameter, summed, then (amount op total)
 	{
 		std::int32_t total = 0;
@@ -1302,6 +1575,82 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 			}
 		}
 		return false;
+	}
+	case SKIRMISH_VALUE_IN_AREA: // lane SKIRMISH-VALUE: RW 0x7EC88A (jump table 0x7ED414 + (86 - 5) * 4) -> RW 0x7E7D79(condition, player, op, value, area)
+	{
+		// RW 0x7E7D79 (ZH ScriptConditions::evaluateSkirmishValueInArea, there with a single player and the members' build cost; RotWK walks the mask and
+		// sums threat values). The sum starts at 0 (xorps; [ebp-8]). For each player of the mask (RW 0x75968D, walked by RW 0x6A85EE; an empty mask jumps
+		// straight to the compare):
+		//   * the area by name (RW 0x759194; none: the warning, the player is skipped);
+		//   * "changed" (RW 0x7E7DE7 .. 0x7E7E5D) when the cache + 0x44 is 0, when a team of the player's prototypes (Player + 0x34C -> + 0x334) has its
+		//     entered / exited flag (Team + 0x5C; INFERENCE S-1365: teamEnteredOrExited) or when the engine's object-change frame (+ 0x1A25C) differs from
+		//     the cache's + 0x48;
+		//   * unchanged: a cached 1 answers true at once (RW 0x7E7F66, the cache untouched); a cached -1 SKIPS the player (RW 0x7E7E6D -> 0x7E7F0F; ZH
+		//     returned false there): its members add nothing, so an unchanged false is compared again as a smaller sum;
+		//   * else every member of its teams (RW 0x66362D / 0x6632C9) that is not INERT (template + 0x113 bit 1), is inside the area by its trigger
+		//     entries (RW 0x68BAE0) and is not effectively dead (+ 0x458 bit 0) adds its threat value (RW 0x68F0EC on the x87 stack: fadd [ebp-8];
+		//     fstp [ebp-8], PC24).
+		// Then (sum op value) by the op of parameter 1 (RW 0x7E7F1E: comiss / ucomiss, 0 <, 1 <=, 2 ==, 3 >=, 4 >, 5 !=, anything else false), + 0x48 =
+		// + 0x1A25C and + 0x44 = 1 / -1 by the answer (RW 0x7E7F4B .. 0x7E7FAB)
+		ScriptEngine::ConditionCache &cache = engine.conditionCache(c);
+		float sum = 0.0f;
+		const UnsignedInt frame = logic.getFrame();
+		for (Player *p : players(engine, param(c, 0).stringValue))
+		{
+			const TriggerArea *area = engine.findTrigger(param(c, 3).stringValue);
+			if (!area)
+			{
+				engine.note("***WARNING: Trigger area '" + param(c, 3).stringValue + "' not found***");
+				continue;
+			}
+			bool changed = cache.answer == 0;
+			for (const auto &proto : logic.players().teams().prototypes())
+			{
+				if (changed)
+				{
+					break;
+				}
+				if (proto->getControllingPlayer() != p)
+				{
+					continue;
+				}
+				for (const Team *t : proto->teams())
+				{
+					if (teamEnteredOrExited(*t, frame))
+					{
+						changed = true;
+						break;
+					}
+				}
+			}
+			if (engine.frameObjectCountChanged() != cache.frame)
+			{
+				changed = true;
+			}
+			if (!changed)
+			{
+				if (cache.answer == -1)
+				{
+					continue;
+				}
+				if (cache.answer == 1)
+				{
+					return true;
+				}
+			}
+			const int trig = engine.triggerIndex(area);
+			forPlayerTeamMembers(logic, p, [&](Object &o) {
+				if (isKindOfName(o, "INERT") || !insideTracked(o, trig) || o.isEffectivelyDead())
+				{
+					return;
+				}
+				sum = SimMath::fstpDword(SimMath::pc24AddW(AIThreatFinder::threatValueWide(o), (double)sum));
+			});
+		}
+		const bool answer = compareReal(param(c, 1).intValue, sum, param(c, 2).realValue);
+		cache.frame = engine.frameObjectCountChanged();
+		cache.answer = answer ? 1 : -1;
+		return answer;
 	}
 	case PLAYER_CAN_PURCHASE_SCIENCE: // RW 0x7E504C: the science by name (RW 0x5FEF8F), then any player of the parameter capable of buying it (RW 0x6AC8BC)
 	{
@@ -1718,6 +2067,33 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		}
 		return ScriptConditions::inTypeSet(engine, param(c, 1).stringValue, attacker->getTemplate()->getName()); // RW 0x778EA0
 	}
+	case TEAM_ATTACKED_BY_OBJECTTYPE: // RW 0x7EBAC5 -> RW 0x7EA41D(team, object type): NAMED_ATTACKED_BY_OBJECTTYPE's test over the team's members
+	{
+		// the team by name without the create flag (RW 0x7EA448 -> RW 0x759FDA(name, 0); none: false, RW 0x7EA451), the type set built from the
+		// parameter once (RW 0x7EA45A / 0x7EA469 -> RW 0x96E85F), then the members in the team's list order (iterator RW 0x66362D / next RW 0x6632C9):
+		// a member whose body (Object + 0x25C) has a last damage record (vslot 0x40) whose source object (+ 8) still exists (RW 0x449681) and has a
+		// template (+ 4) whose name (+ 0x64) is in the set (RW 0x9A7C56) answers true at once (RW 0x7EA4B9). The record is ActiveBody's: replaced by
+		// later hits (RW 0x8C4294 .. 0x8C42F5), never cleared, saved with the body; a dead or destroyed attacker is no longer found
+		const Team *tm = team(engine, param(c, 0).stringValue);
+		if (!tm)
+		{
+			return false;
+		}
+		for (const Object *o = tm->getFirstMember(); o; o = o->friend_teamNext())
+		{
+			const ActiveBody *body = dynamic_cast<const ActiveBody *>(o->getBodyModule());
+			if (!body || body->lastDamageFrame() == 0xFFFFFFFFu) // vslot 0x40: no damage record (as NAMED_ATTACKED_BY_OBJECTTYPE)
+			{
+				continue;
+			}
+			const Object *attacker = logic.findObjectByID(body->lastDamager());
+			if (attacker && attacker->getTemplate() && ScriptConditions::inTypeSet(engine, param(c, 1).stringValue, attacker->getTemplate()->getName()))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 	case BUILT_BY_PLAYER: // RW 0x7EA59C (BFME2 ScriptConditions_evaluateTeamStateIs.cpp:1158, tier B)
 	{
 		// RW 0x6D1305 on the raw parameter first: an object list's name that is no template gives false. Then the type set's templates (RW 0x77907A) and per
@@ -1905,6 +2281,50 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		}
 		return compare(param(c, 2).intValue, total, limit);
 	}
+	case PLAYER_HAS_NUMBER_UNITS_DISTANCE_FROM_OBJECT: // RW 0x7E6C7C(player, op, count, distance, unit), per member RW 0x7E6C0F
+	{
+		// a negative distance counts as 0 (a NaN stays). Without the unit the centre is (0, 0, 0) and the squared distance -1.0 (RW 0xBD19DC), so every
+		// unit counts. isKindOfUnit team members, no alive test, count when their 3D squared distance (summed dz, dy, dx) is strictly above. Retail stops
+		// walking once the count is above the limit; the comparison comes out the same
+		const std::int32_t limit = param(c, 2).intValue;
+		float distance = param(c, 3).realValue;
+		if (0.0f > distance)
+		{
+			distance = 0.0f;
+		}
+		Coord3D centre{ 0.0f, 0.0f, 0.0f };
+		float distanceSq = SimMath::sseMul(distance, distance);
+		if (const Object *o = engine.getUnitNamed(param(c, 4).stringValue))
+		{
+			centre = *o->getPosition();
+		}
+		else
+		{
+			distanceSq = -1.0f;
+		}
+		std::int32_t counted = 0;
+		for (Player *p : players(engine, param(c, 0).stringValue))
+		{
+			if (counted > limit)
+			{
+				break;
+			}
+			forPlayerTeamMembers(logic, p, [&](Object &o) {
+				if (counted > limit || !o.getTemplate() || !isKindOfUnit(o))
+				{
+					return;
+				}
+				const Coord3D *q = o.getPosition();
+				const float dx = SimMath::sseSub(q->x, centre.x), dy = SimMath::sseSub(q->y, centre.y), dz = SimMath::sseSub(q->z, centre.z);
+				const float sq = SimMath::sseAdd(SimMath::sseAdd(SimMath::sseMul(dz, dz), SimMath::sseMul(dy, dy)), SimMath::sseMul(dx, dx));
+				if (sq > distanceSq)
+				{
+					++counted;
+				}
+			});
+		}
+		return compare(param(c, 1).intValue, counted, limit);
+	}
 	case COMPARE_NUM_PLAYERS_IN_GAME: // RW 0x7E5FA5 (BFME2 ScriptConditions.cpp, tier A) -> RW 0x6A8630(0)
 	{
 		// the players with a template of a playable side (+ 0x151) that are not defeated (+ 0x754 / + 0x35A)
@@ -1954,6 +2374,14 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		}
 		const std::int32_t percent = maxCount != 0 ? curCount * 100 / maxCount : 0;
 		return compare(param(c, 1).intValue, percent, param(c, 2).intValue);
+	}
+	case PLAYER_IS_IN_PLANNING_MODE: // RW 0x7EB7CD case 0xC2 (table RW 0x7ED71C -> RW 0x7ED3F6) -> RW 0x7E6091 (BFME2 0x7E54B4)
+	{
+		// the mask's first player in index order (RW 0x75968D, RW 0x6A85EE called once; none: false) and its order mode (+ 0x770) == 2 (planning).
+		// Only MSG_CHANGE_ORDERMODE (RW 0x77BCA4) sets the mode, and only the TOGGLE_PLANNING_MODE meta (RW 0x6D3F2C) sends 2, which the port counts
+		// as unported (S-287): until it is ported this answers false, as retail does for every AI player and every human who never enters planning
+		const std::vector<Player *> ps = players(engine, param(c, 0).stringValue);
+		return !ps.empty() && ps.front()->orderMode() == 2;
 	}
 	case CAMERA_SCROLL_DISTANCE: // lane BFME2CAMP1: RW 0x7E5AB2
 	case OBJECTIVES_SCREEN_IS_OPEN: // lane BFME2CAMP1: RW 0x7EB7CD case 0xC6
@@ -2070,6 +2498,20 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		});
 		return count >= param(c, 1).intValue;
 	}
+	case PLAYER_DESTROYED_N_BUILDINGS_PLAYER:
+	{
+		// lane MODCOMPAT-AI: RW 0x7EB7CD case 0x47 (jump table entry RW 0x7ED51C = 0x7ED414 + (71 - 5) * 4 -> RW 0x7EC4A2) -> RW 0x7E53ED(player,
+		// count, opponent): the player mask of parameter 0 (RW 0x75968D) and its first player (RW 0x6A85EE), then the same for parameter 2 with no exit
+		// in between, then `xor al, al`: false whatever the players, the count (parameter 1, never read) and the ScoreKeeper. BFME2 1.06 is the same
+		// (decomp ScriptConditions.cpp, evaluatePlayerDestroyedNOrMoreBuildings 0x003E4810: "never finished"). ZH (GeneralsMD ScriptConditions.cpp,
+		// evaluatePlayerDestroyedNOrMoreBuildings) is the same unfinished stub: both players resolved, the count commented out, FALSE (`@todo CLH
+		// implement me!`); RotWK and BFME2 resolve a mask and take its first player instead of ZH's single player. Both parameters go through the
+		// port's player helper, so an invalid name is reported for each (RW 0x758F7C, RW 0x759134); that helper's message text and its missing
+		// NULL-current-player check (RW 0x75968D -> RW 0x6057EE: "***Unexpected NULL player:***" and mask 0) differ from retail
+		(void)firstPlayer(engine, param(c, 0).stringValue);
+		(void)firstPlayer(engine, param(c, 2).stringValue);
+		return false;
+	}
 	case PLAYER_LOST_OBJECT_TYPE:
 	{
 		// LOCAL-94: RW 0x7ECBDF -> RW 0x7EACCE (DONOR BFME2 0x003E9EB0, ScriptConditions::evaluatePlayerLostObjectType).
@@ -2111,9 +2553,8 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		// ScriptConditions::evaluateIsNumOfUnitsBelongingToPlayerNearEvaEventLastPlayedLocationComparisonInt).
 		// Resolves the Eva event name in TheEva (RW 0xDE3670 -> RW 0x5DDEA2; unknown: count 0), asks Eva::lastPlayedPosition (RW 0x5DCDBB;
 		// never played: count 0), builds the player mask (RW 0x75968D; 0: count 0), and counts objects within param(1).realValue of that
-		// position (FROM_BOUNDINGSPHERE_2D, RW 0xA39340) passing PartitionFilterIsKindOfUnit (vtable RW 0xC4BE68, allow RW 0x6619D5 ->
-		// ThingTemplate::isKindOfUnit RW 0x6618E6: any of {INFANTRY, CAVALRY, MONSTER, MACHINE, AIRCRAFT} RW 0x6615E5 and none of
-		// {STRUCTURE, INERT, HORDE} RW 0x66158D) and PartitionFilterPlayerAffiliation (vtable RW 0xC36030, allow RW 0x6610B0: controlling
+		// position (FROM_BOUNDINGSPHERE_2D, RW 0xA39340) passing PartitionFilterIsKindOfUnit (vtable RW 0xC4BE68, allow RW 0x6619D5 -> isKindOfUnit)
+		// and PartitionFilterPlayerAffiliation (vtable RW 0xC36030, allow RW 0x6610B0: controlling
 		// player in mask); compares the count with param(4).intValue by param(3).intValue.
 		int count = 0;
 		// Logic-side EVA event position recorded deterministically by the simulation (avoids reading client-side AudioApi::currentEva()).
@@ -2123,22 +2564,8 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 			const std::uint32_t mask = playerMaskOf(engine, param(c, 0).stringValue);
 			if (mask != 0)
 			{
-				static const int kInfantry = kindOfBit("INFANTRY"), kCavalry = kindOfBit("CAVALRY"), kMonster = kindOfBit("MONSTER"),
-								 kMachine = kindOfBit("MACHINE"), kAircraft = kindOfBit("AIRCRAFT"), kStructure = kindOfBit("STRUCTURE"),
-								 kInert = kindOfBit("INERT"), kHorde = kindOfBit("HORDE");
 				PartitionFilterFn filter([&](Object &o) {
-					const bool anyUnitKind = (kInfantry >= 0 && o.isKindOf((unsigned)kInfantry)) ||
-						(kCavalry >= 0 && o.isKindOf((unsigned)kCavalry)) ||
-						(kMonster >= 0 && o.isKindOf((unsigned)kMonster)) ||
-						(kMachine >= 0 && o.isKindOf((unsigned)kMachine)) ||
-						(kAircraft >= 0 && o.isKindOf((unsigned)kAircraft));
-					if (!anyUnitKind)
-					{
-						return false;
-					}
-					if ((kStructure >= 0 && o.isKindOf((unsigned)kStructure)) ||
-						(kInert >= 0 && o.isKindOf((unsigned)kInert)) ||
-						(kHorde >= 0 && o.isKindOf((unsigned)kHorde)))
+					if (!isKindOfUnit(o))
 					{
 						return false;
 					}
@@ -2215,6 +2642,124 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 			}
 		}
 		return false;
+	}
+	case SKIRMISH_COMMAND_BUTTON_READY_ALL:
+	case SKIRMISH_COMMAND_BUTTON_READY_PARTIAL:
+	{
+		// RW 0x7EC937 (89) / 0x7EC96C (90) -> TheScriptConditions vslot 0x3C = RW 0x7E7FB8(player, team, button, all = 1 / 0). The player parameter
+		// isn't read. The team by name (RW 0x759FDA) and the button (final override, RW 0x71D6EA); either missing: false. Every member the button
+		// applies to (RW 0x7E8010 .. 0x7E8036) is tested with CommandButton::isReady (RW 0x75CC3E): ALL answers false at the first one not ready,
+		// PARTIAL true at the first one ready; after the walk ALL answers true (also with no member it applies to) and PARTIAL false
+		static_assert(GUI_COMMAND_FIRE_WEAPON == 0x17, "RW 0x7E8032 / 0x75CC4A compare the command with 0x17");
+		const bool all = c.resolved == SKIRMISH_COMMAND_BUTTON_READY_ALL;
+		Team *team = ScriptConditions::team(engine, param(c, 1).stringValue);
+		if (!team)
+		{
+			return false;
+		}
+		const auto &buttonName = param(c, 2).stringValue;
+		const CommandButton *b = TheCommandStore ? TheCommandStore->findCommandButton(buttonName) : nullptr;
+		if (!b)
+		{
+			engine.note("***WARNING: Command button '" + buttonName + "' not found***");
+			return false;
+		}
+		// the button's resolved power (+ 0x44) and upgrade (+ 0x24): an unknown name is none, as retail resolves them when it parses the button
+		const SpecialPowerTemplate *power = TheSpecialPowerStore && !b->m_specialPowerName.empty() ? TheSpecialPowerStore->findSpecialPowerTemplate(b->m_specialPowerName) : nullptr;
+		const UpgradeTemplate *upgrade = b->m_upgradeName.empty() ? nullptr : Player::resolveUpgrade(b->m_upgradeName, false);
+		for (Object *o : ScriptConditions::members(*team)) // RW 0x66362D / 0x6632C9
+		{
+			// applies: with a power, the member has a power of its final override's type (RW 0x688D3C + 0x1C, RW 0x68DF46); else an upgrade
+			// button or a FIRE_WEAPON button
+			const bool applies = power ? ActionManager::objectHasSpecialPowerOfType(*o, power->getFinalOverride()->getSpecialPowerType())
+			                           : (upgrade || b->m_command == GUI_COMMAND_FIRE_WEAPON);
+			if (!applies)
+			{
+				continue;
+			}
+			bool ready = false;
+			if (b->m_command == GUI_COMMAND_FIRE_WEAPON) // RW 0x75CC4A
+			{
+				// the upgrade, if any, owned (RW 0x691421), then the frame at least Object + 0x478, which nothing ports (FIRE_WEAPON's
+				// doCommandButton, RW 0x68C91B, is unported): not ready, counted and reported as S-1871
+				if (!upgrade || o->hasUpgrade(upgrade))
+				{
+					ActionManager::noteFireWeaponButton(*o);
+				}
+			}
+			else
+			{
+				const SpecialPowerModuleInterface *mod = power ? SpecialPowerModules::findModule(*o, power) : nullptr; // RW 0x68C26D
+				ready = mod && mod->getPercentReady() == 1.0f;                                                   // vslot 8, fucompi with 1.0
+				if (!ready && upgrade)
+				{
+					ready = o->affectedByUpgrade(upgrade) && !o->hasUpgrade(upgrade); // RW 0x694914 / 0x691421
+				}
+			}
+			if (ready != all)
+			{
+				return ready; // PARTIAL: the first ready member; ALL: the first one not ready
+			}
+		}
+		return all;
+	}
+	case TEAM_OUTSIDE_AREA_ENTIRELY: // RW 0x7EBA6C -> RW 0x7E7329: neither TEAM_INSIDE_AREA_ENTIRELY (RW 0x7E72C7) nor TEAM_INSIDE_AREA_PARTIALLY (RW 0x7E6A5A)
+	{
+		// both asked with the same three parameters (team, area, surfaces), ENTIRELY first. Each answers false without the team or the area, so retail
+		// answers TRUE for an unknown team or area, and for a team without a counted member
+		ScriptCondition inner = c;
+		inner.resolved = TEAM_INSIDE_AREA_ENTIRELY;
+		if (evaluate(engine, inner))
+		{
+			return false;
+		}
+		inner.resolved = TEAM_INSIDE_AREA_PARTIALLY;
+		return !evaluate(engine, inner);
+	}
+	case DISTANCE_BETWEEN_TEAM: // RW 0x7ECC56 -> RW 0x7E8727 (team, team, comparison, distance)
+	{
+		// both teams found (RW 0x759FDA, no create) and each with a unit (RW 0x7A0956(0)), else false; the 3D length (Coord3D::length RW 0x403111, stored
+		// as a float) of the difference of their live members' centres (RW 0x7A02E1), compared with the distance by the op (RW 0x7E8827 .. 0x7E8885:
+		// comiss / ucomiss, 0 <, 1 <=, 2 ==, 3 >=, 4 >, 5 !=, anything else false)
+		const Team *a = team(engine, param(c, 0).stringValue);
+		const Team *b = team(engine, param(c, 1).stringValue);
+		if (!a || !b || !teamHasAnyUnits(*a) || !teamHasAnyUnits(*b))
+		{
+			return false;
+		}
+		const Coord3D ca = teamCentreLiving(*a), cb = teamCentreLiving(*b);
+		const float dist = (float)SimMath::length3d(SimMath::subf32(ca.x, cb.x), SimMath::subf32(ca.y, cb.y), SimMath::subf32(ca.z, cb.z));
+		return compareReal(param(c, 2).intValue, dist, param(c, 3).realValue);
+	}
+	case TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ANY: // RW 0x7ED09C -> RW 0x7EB046(team, 1)
+	case TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ALL: // RW 0x7ED0B6 -> RW 0x7EB046(team, 0)
+	{
+		Team *tm = team(engine, param(c, 0).stringValue);
+		return tm && teamAttackedAndCannotRetaliate(logic, *tm, c.resolved == TEAM_IS_ATTACKED_AND_CANNOT_RETALIATE_ANY);
+	}
+	case TEAM_REACHED_WAYPOINTS_END: // RW 0x7EBE36 -> RW 0x7EA83D (team, waypoint path label)
+	{
+		// ZH evaluateTeamReachedWaypointsEnd: no team (RW 0x759FDA, no create): false. Every member (RW 0x66362D) whose AI (+ 0x260) holds a completed
+		// waypoint (AI + 0x13C, set for one AI update when a path ends: AIUpdateInterface::completedWaypoint) with one of its three path labels (Waypoint
+		// + 0x50 / + 0x54 / + 0x58, RW 0x67FCCA / 0x67FCE5 / 0x67FD00) equal to the label (RW 0x4065AA, with case) answers true; the walk does not stop
+		// there. So it holds when ANY member ended a path of that label, in the frames between that AI update and the member's next one
+		const Team *tm = team(engine, param(c, 0).stringValue);
+		if (!tm)
+		{
+			return false;
+		}
+		const std::string &label = param(c, 1).stringValue;
+		bool reached = false;
+		for (const Object *o = tm->getFirstMember(); o; o = o->friend_teamNext())
+		{
+			const AIUpdateInterface *ai = o->getAIUpdateInterface();
+			const Waypoint *way = ai && ai->completedWaypoint() >= 0 && logic.terrain() ? logic.terrain()->findWaypointById(ai->completedWaypoint()) : nullptr;
+			if (way && (way->label1 == label || way->label2 == label || way->label3 == label))
+			{
+				reached = true;
+			}
+		}
+		return reached;
 	}
 	case REGION_CAMPS_SHOULD_UNPACK: // RW 0x7ED40B (jump table 0x7ED414 + (167 - 5) * 4): xor al, al in both RotWK 2.01 and BFME2 1.06
 		return false;

@@ -254,6 +254,17 @@ const ObjectCreationList *ObjectCreationListStore::findObjectCreationList(const 
 	return it == m_lists.end() ? nullptr : it->second.get();
 }
 
+std::shared_ptr<const ObjectCreationList> ObjectCreationListStore::findObjectCreationListShared(const std::string &name) const
+{
+	const NameKeyType key = m_keys.findKey(name);
+	if (key == NAMEKEY_INVALID)
+	{
+		return nullptr;
+	}
+	auto it = m_lists.find(key);
+	return it == m_lists.end() ? nullptr : it->second;
+}
+
 namespace
 {
 constexpr float kTwoPi = 6.2831855f;        // RW 0xBDD38C

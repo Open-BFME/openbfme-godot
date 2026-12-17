@@ -5,6 +5,7 @@
 #include "GameLogic/ScriptEngine/Scripts.h"
 
 #include "Common/DataChunk.h"
+#include "Common/Thing/KindOfTokens.h"
 #include "GameLogic/ScriptEngine/ScriptTemplates.h"
 #include "GameLogic/BitFlags.h"
 
@@ -251,6 +252,67 @@ bool equalsNoCase(const char *a, const std::string &b)
 	return a[i] == 0 && i == b.size();
 }
 
+// RW 0x7B67C3 .. 0x7B68E8 (the parameter parser RW 0x7B66F5): a KIND_OF_PARAM is found again by its name in TheKindOfNames (RW 0xDA0E68, no case:
+// AsciiString::compareNoCase RW 0x4372C0 -> _memicmp), so the stored index does not count when the name is known (5 of the 13 retail uses store
+// another index than their name's, e.g. HERO stored as 89). Per name of the table, in order:
+//   * the name: its index, done (RW 0x7B68A6);
+//   * else CRUSHER, CRUSHABLE or OVERLAPPABLE: the loop's index, done - the first name already differs, so index 0 (RW 0x7B6806 .. 0x7B6838);
+//   * else CASH_GENERATOR: the string becomes SUPPLY_GATHERING_CENTER and the stored index stays (RW 0x7B68AB);
+//   * else MISSILE: the string becomes SMALL_MISSILE and the index that of SMALL_MISSILE (RW 0x7B684A .. 0x7B6891), the walk goes on (no other match).
+// An empty string keeps the stored index and takes its name (RW 0x7B68D7, AsciiString::set). A name not found throws ERROR_BUG (0xDEAD0001,
+// RW 0x7B68CB): not ported (S-7710), the stored index stays. INFERENCE: an index outside the table leaves the empty string (retail reads past it).
+void resolveKindOfParameter(ScriptParameter &p)
+{
+	const char *const *names = KindOfTokens::names();
+	if (p.stringValue.empty())
+	{
+		int n = 0;
+		while (names[n])
+		{
+			++n;
+		}
+		if (p.intValue >= 0 && p.intValue < n)
+		{
+			p.stringValue = names[p.intValue];
+		}
+		return;
+	}
+	for (int i = 0; names[i]; ++i)
+	{
+		if (equalsNoCase(names[i], p.stringValue))
+		{
+			p.intValue = i;
+			return;
+		}
+		if (equalsNoCase("CRUSHER", p.stringValue) || equalsNoCase("CRUSHABLE", p.stringValue) || equalsNoCase("OVERLAPPABLE", p.stringValue))
+		{
+			p.intValue = i;
+			return;
+		}
+		if (equalsNoCase("CASH_GENERATOR", p.stringValue))
+		{
+			p.stringValue = "SUPPLY_GATHERING_CENTER";
+			return;
+		}
+		if (equalsNoCase("MISSILE", p.stringValue))
+		{
+			p.stringValue = "SMALL_MISSILE";
+			for (int j = 0; names[j]; ++j)
+			{
+				if (equalsNoCase(names[j], p.stringValue))
+				{
+					p.intValue = j;
+					break;
+				}
+			}
+			// RW 0x7B6895: the outer walk goes on after SMALL_MISSILE's index and nothing else matches the new string. INFERENCE: a table without
+			// SMALL_MISSILE (none ships) would make retail read past its end; the port stops with the stored index
+			return;
+		}
+	}
+	// S-7710: an unknown name keeps the stored index (retail throws ERROR_BUG at RW 0x7B68CB)
+}
+
 ScriptParameter readParameter(DataChunkInput &file)
 {
 	ScriptParameter p;
@@ -278,6 +340,10 @@ ScriptParameter readParameter(DataChunkInput &file)
 				break;
 			}
 		}
+	}
+	if (p.type == 27) // KIND_OF_PARAM
+	{
+		resolveKindOfParameter(p);
 	}
 	return p;
 }
@@ -487,6 +553,15 @@ size_t countIn(const std::vector<ScriptItem> &items, bool scripts)
 
 size_t ScriptList::countScripts() const { return countIn(items, true); }
 size_t ScriptList::countGroups() const { return countIn(items, false); }
+
+bool kindOfParameterUnknown(const ScriptParameter &p)
+{
+	if (p.stringValue.empty() || KindOfTokens::indexOf(p.stringValue) >= 0)
+	{
+		return false;
+	}
+	return !(equalsNoCase("CRUSHER", p.stringValue) || equalsNoCase("CRUSHABLE", p.stringValue) || equalsNoCase("OVERLAPPABLE", p.stringValue));
+}
 
 namespace ScriptsParse
 {
