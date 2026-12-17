@@ -2653,9 +2653,15 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 		static_assert(GUI_COMMAND_FIRE_WEAPON == 0x17, "RW 0x7E8032 / 0x75CC4A compare the command with 0x17");
 		const bool all = c.resolved == SKIRMISH_COMMAND_BUTTON_READY_ALL;
 		Team *team = ScriptConditions::team(engine, param(c, 1).stringValue);
-		const CommandButton *b = team && TheCommandStore ? TheCommandStore->findCommandButton(param(c, 2).stringValue) : nullptr;
+		if (!team)
+		{
+			return false;
+		}
+		const auto &buttonName = param(c, 2).stringValue;
+		const CommandButton *b = TheCommandStore ? TheCommandStore->findCommandButton(buttonName) : nullptr;
 		if (!b)
 		{
+			engine.note("***WARNING: Command button '" + buttonName + "' not found***");
 			return false;
 		}
 		// the button's resolved power (+ 0x44) and upgrade (+ 0x24): an unknown name is none, as retail resolves them when it parses the button

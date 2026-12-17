@@ -448,14 +448,16 @@ TEST_CASE("script4 RECRUIT_COMBO_UNITS_FROM_TEAM (Team RW 0x7A4606): one of each
 		  "replacing the first part found (RW 0x7A407A); the pair joins the player's default team; no HORDE: no combination; the count is tested after a pass")
 {
 	ComboWorld c;
-	Object *a1 = c.add("PartA1", 100.0f);
-	Object *a2 = c.add("PartA2", 200.0f);
-	Object *b1 = c.add("PartB", 300.0f);
-	Object *a3 = c.add("PartA1", 400.0f);
-	Object *b2 = c.add("PartB", 500.0f);
-	Object *pc = c.add("PartC", 600.0f);
+	// RW 0x68AD89 inserts at the head. Add in reverse scan order so the
+	// newest two variations are both seen before the newest PartB.
 	Object *pd = c.add("PartD", 700.0f);
-	REQUIRE(c.src->getFirstMember() == a1); // the member list keeps the order of joining
+	Object *pc = c.add("PartC", 600.0f);
+	Object *b2 = c.add("PartB", 500.0f);
+	Object *a3 = c.add("PartA1", 400.0f);
+	Object *b1 = c.add("PartB", 300.0f);
+	Object *a2 = c.add("PartA2", 200.0f);
+	Object *a1 = c.add("PartA1", 100.0f);
+	REQUIRE(c.src->getLastMember() == a1);
 	c.recruit("ComboAB", 5);
 	// PartA1 is taken first (among PartA's BuildVariations), PartA2 replaces it (RW 0x7A477B .. 0x7A478A); the first PartB is the second part and
 	// the scan stops there (RW 0x7A47B3), before the later PartA1

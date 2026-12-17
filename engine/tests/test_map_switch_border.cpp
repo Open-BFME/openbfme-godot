@@ -12,6 +12,8 @@
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/Xfer.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
 #include "GameClient/CameraSettings.h"
 #include "GameClient/MapChunks.h"
 #include "GameClient/TacticalCamera.h"
@@ -316,6 +318,81 @@ TEST_CASE("MAP_SWITCH_BORDER save: obfme:GameLogic version 8 carries the active 
 	const std::string why = loadError(one.logic(), kCore, saved);
 	CHECK(why.find("the snapshot's active boundary 2 is not a boundary of this map") != std::string::npos);
 	CHECK(one.logic().activeBoundary() == 0);
+}
+
+TEST_CASE("MAP_SWITCH_BORDER save: boundary zero distinguishes startup from a switch back")
+{
+	const std::vector<std::string> blocks = { "obfme:GameLogic", "obfme:Economy" };
+	BorderGame src, dst;
+	std::vector<std::uint8_t> start, back, again;
+	src.logic().gameState().saveBlocks(blocks, start);
+	src.switchTo(2);
+	src.switchTo(0);
+	src.logic().gameState().saveBlocks(blocks, back);
+	REQUIRE(loadError(dst.logic(), blocks, back) == "(loaded)");
+	const auto &grid = dst.logic().economy().resources();
+	CHECK(grid.cellSize() == 40.0f);
+	CHECK(grid.width() == 25);
+	dst.logic().gameState().saveBlocks(blocks, again);
+	CHECK(again == back);
+	dst.switchTo(2);
+	REQUIRE(loadError(dst.logic(), blocks, start) == "(loaded)");
+	CHECK(grid.cellSize() == 20.0f);
+	CHECK(grid.width() == 50);
+	again.clear();
+	dst.logic().gameState().saveBlocks(blocks, again);
+	CHECK(again == start);
+}
+
+TEST_CASE("MAP_SWITCH_BORDER save: the saved grid retains ramp cells absent from the destination pathfinder")
+{
+	const std::vector<std::string> blocks = { "obfme:GameLogic", "obfme:Economy" };
+	BorderGame src, dst;
+	src.switchTo(2);
+	econtest::FlatTerrain stamped(1500.0f, 800.0f);
+	stamped.block(0, 0, 40, 40, 5);
+	src.logic().economy().resources().init(stamped, 40.0f, true);
+	std::vector<std::uint8_t> saved, again;
+	src.logic().gameState().saveBlocks(blocks, saved);
+	REQUIRE(loadError(dst.logic(), blocks, saved) == "(loaded)");
+	const auto &grid = dst.logic().economy().resources();
+	CHECK(grid.blockedCells() == 1);
+	REQUIRE(grid.cellAt(0, 0));
+	CHECK(grid.cellAt(0, 0)->state == TerrainResourceManager::CELL_BLOCKED);
+	dst.logic().gameState().saveBlocks(blocks, again);
+	CHECK(again == saved);
+}
+
+TEST_CASE("MAP_SWITCH_BORDER save: switched grid validates its mask and loads pre-marker snapshots")
+{
+	BorderGame src, dst;
+	src.switchTo(2);
+	src.switchTo(0);
+	XferSave out;
+	src.logic().economy().resources().xfer(out);
+	auto bytes = out.data();
+	// No claimants. The first state follows version, claimant count, region,
+	// dimensions, cell size, max radius and cell count. The trailer is one byte.
+	const size_t first = 1 + 4 + 24 + 8 + 4 + 4 + 4;
+	REQUIRE(bytes.size() == first + 25 * 25 * 8 + 8 + 1);
+	REQUIRE(bytes[0] == 4);
+	REQUIRE(bytes[first] == TerrainResourceManager::CELL_FREE);
+	auto &grid = dst.logic().economy().resources();
+	bytes[first] = TerrainResourceManager::CELL_BLOCKED;
+	XferLoad bad(bytes);
+	CHECK_THROWS_AS(grid.xfer(bad), XferException);
+	CHECK(grid.cellSize() == 20.0f);
+	CHECK(grid.width() == 50);
+	// v3 stored the same grid but had no blocked count or index hash.
+	bytes[first] = TerrainResourceManager::CELL_FREE;
+	bytes[0] = 3;
+	bytes.erase(bytes.end() - 9, bytes.end() - 1);
+	XferLoad legacy(bytes);
+	grid.xfer(legacy);
+	REQUIRE(legacy.atEnd());
+	grid.finishLoad();
+	CHECK(grid.cellSize() == 40.0f);
+	CHECK(grid.width() == 25);
 }
 
 TEST_CASE("MAP_SWITCH_BORDER client: the camera recomputes its constraints over the new active extent (RW 0x680EE6 -> TheTacticalView vslot 0x1B8 = "

@@ -816,11 +816,18 @@ TEST_CASE("LOCAL-81 SKIRMISH_COMMAND_BUTTON_READY_ALL / _PARTIAL (RW 0x7E7FB8): 
 	CHECK(ready(ALL, "Alice", teamName, "Command_L81Sell"));
 	CHECK_FALSE(ready(PARTIAL, "Alice", teamName, "Command_L81Sell"));
 	// an unknown team or button: false for both
+	const auto &notes = fx.logic->scriptEngine().stats().notes;
+	const std::string missing = "***WARNING: Command button 'Command_NoSuchButton' not found***";
 	for (const char *which : { ALL, PARTIAL })
 	{
 		CHECK_FALSE(ready(which, "Alice", "Alice/NoSuchTeam", "Command_L81PosPower"));
-		CHECK_FALSE(ready(which, "Alice", teamName, "Command_NoSuchButton"));
+		CHECK_FALSE(ready(which, "Alice", "Alice/NoSuchTeam", "Command_NoSuchButton"));
 	}
+	CHECK(notes.count(missing) == 0);
+	CHECK_FALSE(ready(ALL, "Alice", teamName, "Command_NoSuchButton"));
+	CHECK_FALSE(ready(PARTIAL, "Alice", teamName, "Command_NoSuchButton"));
+	REQUIRE(notes.count(missing) == 1);
+	CHECK(notes.at(missing) == 2);
 
 	// FIRE_WEAPON applies to every member; its readiness (Object + 0x478) isn't ported: not ready, counted (S-1871)
 	const unsigned long long fireBefore = ActionManager::stats().fireWeaponButtons;

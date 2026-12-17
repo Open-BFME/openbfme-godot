@@ -796,7 +796,10 @@ and review counts describe those runs, not fixed counts for every build.
     TheTaintManager's grid in retail's `CHUNK_TaintManager` layout (RW 0xAD4B80 / 0xAD50B0 / 0xAD57E0, versions (1, 1), (1, 1), (1, 2) per cell); a
     version 1 trailer loads every cell neutral (the builds before it never painted the grid). Hash section "taint manager", present while a cell is painted.
   - `obfme:Economy`: the GameData settings' hash checked, the game context, the TerrainResourceManager in retail's DoXfer layout (RW 0x75C7AE, (1, 3))
-    plus the complete flags retail drops (S-4253).
+    plus the complete flags retail drops (S-4253). Native version 4 marks a grid rebuilt by a boundary switch, including a return
+    to boundary zero. It stores the blocked count and index hash after the cells and before the trailer. The loader validates the saved cell
+    size against PartitionCellSize and restores the mask sampled at switch time. Unswitched grids keep the original format and
+    use TerrainResourceCellSize with the startup map mask.
   - `obfme:CreateAHero`: retail's record (RW 0x80B4F5, (1, 8)) per player with the game's validity and flags, and the choices (S-4255).
   - `obfme:TerrainTrees`: the records changed since the START in retail's record layout (RW 0x680753, (1, 2)); the client's tree events are not
     saved (S-4252).

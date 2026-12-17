@@ -735,13 +735,13 @@ std::int32_t recruitComboUnits(ScriptEngine &engine, GameLogic &logic, Team &dst
 			Object *second = nullptr;
 			bool combined = false; // RW 0x7A4744 (ebp - 0xD)
 			// RW 0x7A4734 .. 0x7A47E1: the source prototype's teams from the list head (+ 0x334, newest first; the next + 0x40, RW 0x895BF7), their members
-			// in order (RW 0x66362D / 0x6632C9), until both are found. For the first SplitResult: while none is found, a member equivalent to it
+			// newest first (RW 0x66362D / 0x6632C9, head insertion RW 0x68AD89), until both are found. For the first SplitResult: while none is found, a member equivalent to it
 			// (RW 0x73D5C2); then (and when that fails) a member among its BuildVariations (RW 0x7A407A) replaces the one found. A member taken for the
 			// first is not tried for the second; the second the same way
 			const std::vector<Team *> instances = src.getPrototype()->teams();
 			for (auto it = instances.rbegin(); it != instances.rend() && !(first && second); ++it)
 			{
-				for (Object *o = (*it)->getFirstMember(); o; o = o->friend_teamNext())
+				for (Object *o = (*it)->getLastMember(); o; o = o->friend_teamPrev())
 				{
 					const ThingTemplate *t = o->getTemplate();
 					if ((!first && ScriptConditions::equivalentTemplates(t, ta)) || inBuildVariations(logic, t, ta))

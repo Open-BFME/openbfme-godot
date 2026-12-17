@@ -99,7 +99,7 @@ bool GameLogic::setActiveBoundary(int boundary)
 	{
 		// RW 0x680E9B .. 0x680EB9: GlobalData + 0xD4 (PartitionCellSize), not the new game's TerrainResourceCellSize (+ 0xD8)
 		SwitchResourceTerrain terrain(hiX, hiY, m_aiWorld ? &m_aiWorld->pathfinder() : nullptr);
-		m_economy->resources().init(terrain, m_partitionCellSize);
+		m_economy->resources().init(terrain, m_partitionCellSize, true);
 	}
 	for (Object *o = m_objectHead; o; o = o->getNextObject())
 	{
