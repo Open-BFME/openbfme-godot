@@ -115,6 +115,18 @@ ScriptEngine::~ScriptEngine()
 	}
 }
 
+// lane SKIRMISH-VALUE: RW 0x603300 (see the header)
+void ScriptEngine::notifyOfObjectCreationOrDestruction()
+{
+	m_frameObjectCountChanged = m_logic.getFrame(); // mov eax, [0xDE412C]; mov eax, [eax + 0x40]; mov [ecx + 0x1A25C], eax
+}
+
+ScriptEngine::ConditionCache &ScriptEngine::conditionCache(const ScriptCondition &c)
+{
+	const void *owner = m_genericCopy ? m_genericCopy : static_cast<const void *>(m_currentScript);
+	return m_conditionCaches[std::make_pair(owner, &c)];
+}
+
 std::string ScriptEngine::currentScriptName() const
 {
 	return m_currentScript && m_currentScript->def ? m_currentScript->def->name : std::string();
@@ -126,12 +138,16 @@ void ScriptEngine::reset()
 	m_firstUpdate = true;
 	m_gameDifficulty = 1;                  // lane CAMP-1H: RW 0x609851 (+ 0x1A5C4 = 1)
 	m_objectsReceiveDifficultyBonus = true; // lane CAMP-1H: RW 0x609857 (+ 0x1A5D5 = 1)
+	m_frameObjectCountChanged = 0;          // lane SKIRMISH-VALUE: RW 0x609750 (+ 0x1A25C = 0)
+	m_conditionCaches.clear();              // lane SKIRMISH-VALUE: retail's conditions are parsed anew (RW 0x7B3202: + 0x44 / + 0x48 = 0)
+	m_genericCopy = nullptr;
 	m_sides.clear();
 	m_counters.clear();
 	m_flags.clear();
 	m_namedObjects.clear();
 	m_namedMapReveals.clear();
 	m_references.clear();
+	m_teamReferences.clear(); // RW 0x6097B3: + 0x191C4 emptied with + 0x191B8
 	m_objectLists.clear();
 	m_triggers = nullptr;
 	m_runtimeTriggers.clear(); // lane HUD-5
@@ -623,6 +639,12 @@ void ScriptEngine::setReference(const std::string &name, const Object &obj)
 {
 	// RW 0x608397: the key (+ 0x1A20C, name) (RW 0x42C1CC), insert-or-find (RW 0x60741E), the node's + 0x18 = the object's id
 	m_references[{ m_currentSide, name }] = obj.getID();
+}
+
+void ScriptEngine::setTeamReference(const std::string &name, const Team &team)
+{
+	// RW 0x608627: the key (+ 0x1A20C, name) (RW 0x42C1CC), insert-or-find in + 0x191C4 (RW 0x60741E), the node's + 0x18 = the team's id (+ 0x34)
+	m_teamReferences[{ m_currentSide, name }] = team.getID();
 }
 
 void ScriptEngine::copyReference(const std::string &name, const std::string &source)
@@ -2116,7 +2138,10 @@ void ScriptEngine::updateGenericScripts(Team &t)
 		}
 		const std::string savedSide = m_currentSide;
 		m_currentSide = g.side; // RW 0x609D97 / 0x60D053: RW 0x604243 with the hook's side
-		if (evaluateConditions(*g.def, &t)) // RW 0x609D97(side, script, team, 0)
+		m_genericCopy = &g; // lane SKIRMISH-VALUE: the copy's own condition caches (RW 0x7B7F2B duplicates the conditions)
+		const bool fired = evaluateConditions(*g.def, &t); // RW 0x609D97(side, script, team, 0)
+		m_genericCopy = nullptr;
+		if (fired)
 		{
 			if (g.def->isOneShot) // + 0x29
 			{
@@ -2269,6 +2294,17 @@ void ScriptEngine::crc(StateHasher &h) const
 		h.addU32(0x191B8u);
 		h.addU32((std::uint32_t)m_references.size());
 		for (const auto &e : m_references)
+		{
+			h.addString(e.first.first);
+			h.addString(e.first.second);
+			h.addU32(e.second);
+		}
+	}
+	if (!m_teamReferences.empty()) // SET_TEAM_REFERENCE: hashed once a team reference exists (the earlier hashes are unchanged)
+	{
+		h.addU32(0x191C4u);
+		h.addU32((std::uint32_t)m_teamReferences.size());
+		for (const auto &e : m_teamReferences)
 		{
 			h.addString(e.first.first);
 			h.addString(e.first.second);
@@ -2749,7 +2785,8 @@ std::vector<std::string> ScriptEngine::stopLines()
 		"resets / rotations / follow / zoom / pitch / look-toward, letterbox, captions, fades, notifications, objectives and (lane SCRIPT-2) the sounds, speech "
 		"and music tracks, not the rest; the RotWK camera controller's ease (W3DView + 0x280) is the ZH ParabolicEase here; the conditions that read the "
 		"client (CAMERA_MOVEMENT_FINISHED ...) are unported and false, and FLAG's UI-interaction fallback is not implemented; NAMED_SELECTED / TYPE_SELECTED "
-		"(lane SCRIPT-4) read the local player's logic selection (Player::selection) for TheInGameUI's list, false in a LAN / Internet game as in retail",
+		"(lane SCRIPT-4) read the local player's logic selection (Player::selection) for TheInGameUI's list, false in a LAN / Internet game as in retail; "
+		"NAMED_FLASH_WHITE's drawable flash (count and colour resolved as RW 0x7BC013) is recorded and not drawn [S-7690]",
 		"[S-1183] map scripts: a script with a condition team does not run once per team member",
 		"[S-1184] map scripts: SET_COUNTER_TO_CLIENT_RANDOM_VALUE keeps its low bound (retail draws the client generator RW 0x6D32E4 inside the logic)",
 		"[S-1185] map scripts: the War of the Ring per-player gate and RW 0x862535 are not ported (lane CAMP-1H: the team states, RW 0x6A8541, run); sequential scripts run "

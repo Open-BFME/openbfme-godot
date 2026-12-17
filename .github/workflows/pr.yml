@@ -151,8 +151,8 @@ jobs:
   linux:
     name: Linux engine build and unit tests
     runs-on: ubuntu-24.04
-    # a cold compiler cache took 24 minutes (PUBLICCI-1, 2026-10-19); a warm one about 3
-    timeout-minutes: 40
+    # Run 49938603573 reached build step 1660 of 1711 at 40 minutes. Allow time for linking and both test suites.
+    timeout-minutes: 60
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 2G

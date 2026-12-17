@@ -42,11 +42,11 @@ const FieldParse kOCLUpdateFieldParse[] = {
 };
 #undef OU_OFF
 
-Coord3D findClosestEdgePoint(GameLogic &logic, const TerrainLogic &terrain, const Coord3D &pos, const std::string &owner)
+Coord3D findClosestEdgePoint(GameLogic &logic, const Coord3D &pos, const std::string &owner)
 {
 	// RW 0x67D949: nearest map edge in order low y, high x, high y, low x.
 	float hiX = 0.0f, hiY = 0.0f;
-	if (!terrain.getExtent(0, hiX, hiY))
+	if (!logic.getActiveExtent(hiX, hiY)) // RW 0x67D95B: vslot 0x20, the active boundary
 	{
 		// no fallback is silent: a map without boundaries has no edge to find (the edge is taken as (0, 0))
 		logic.reportError("OCLUpdate of " + owner + ": CreateAtEdge on a map without boundaries (no extent): the edge point is taken as (0, 0)");
@@ -138,10 +138,10 @@ UpdateSleepTime OCLUpdate::update()
 	const std::string owner = obj->getTemplate() ? obj->getTemplate()->getName() : std::string("?");
 	if (m_data->m_createAtEdge)
 	{
-		if (const TerrainLogic *terrain = logic.terrain())
+		if (logic.terrain())
 		{
 			// RW 0x89EC81: TerrainLogic::findClosestEdgePoint (RW 0x67D949, vslot 0x34)
-			where = findClosestEdgePoint(logic, *terrain, where, owner);
+			where = findClosestEdgePoint(logic, where, owner);
 		}
 		else
 		{

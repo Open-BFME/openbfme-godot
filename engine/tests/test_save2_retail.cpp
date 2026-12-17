@@ -2538,6 +2538,9 @@ TEST_CASE("save4e retail review r2: a snapshot refused late (LargeGroupAudio's v
 	std::string error;
 	std::vector<std::uint8_t> older;
 	REQUIRE_MESSAGE(g.game->logic().saveSnapshot(older, &error), error);
+	// the teams `older` holds: the map's scripts may make teams in the 40 frames that follow (the skirmish start teams of multiplayer_start_teams,
+	// CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION), so the count after them is not the snapshot's
+	const size_t snapshotTeams = teams.teamCount();
 	for (int i = 0; i < 40; ++i)
 	{
 		REQUIRE(g.game->advance(0.2) == 1);
@@ -2580,7 +2583,7 @@ TEST_CASE("save4e retail review r2: a snapshot refused late (LargeGroupAudio's v
 	same("refused after every post-process");
 	// the older snapshot itself loads (its teams trimmed back), and the game runs on
 	REQUIRE_MESSAGE(g.game->loadSnapshot(older, &error), error);
-	CHECK(teams.teamCount() == olderTeams);
+	CHECK(teams.teamCount() == snapshotTeams);
 	REQUIRE(g.game->advance(0.2) == 1);
 	g.game->drainFrames();
 	// the sibling (review r2, pattern 7): this game now has three teams fewer than the newer snapshot `before`; that snapshot refused late leaves the
@@ -2588,6 +2591,7 @@ TEST_CASE("save4e retail review r2: a snapshot refused late (LargeGroupAudio's v
 	std::vector<std::uint8_t> fewer;
 	REQUIRE_MESSAGE(g.game->logic().saveSnapshot(fewer, &error), error);
 	const std::uint32_t fewerHash = g.game->logic().computeStateHash();
+	const size_t fewerTeams = teams.teamCount();
 	std::vector<std::uint8_t> newer = before;
 	const std::vector<BlockAt> newerBlocks = blocksOf(newer);
 	newer[newerBlocks.back().begin] = 0xFF;
@@ -2595,7 +2599,7 @@ TEST_CASE("save4e retail review r2: a snapshot refused late (LargeGroupAudio's v
 	MESSAGE("a newer snapshot with three more teams refused late: " << error);
 	CHECK(error.find("could not be put back") == std::string::npos);
 	REQUIRE_FALSE(g.game->closed());
-	CHECK(teams.teamCount() == olderTeams);
+	CHECK(teams.teamCount() == fewerTeams);
 	CHECK(g.game->logic().computeStateHash() == fewerHash);
 	REQUIRE_MESSAGE(g.game->logic().saveSnapshot(after, &error), error);
 	CHECK(after == fewer);
