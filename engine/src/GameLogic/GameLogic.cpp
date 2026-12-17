@@ -1135,6 +1135,7 @@ void GameLogic::reset()
 	m_invisibility->reset();
 	m_dot->reset(); // lane DECOMP-1
 	m_trees->reset(); // lane SPELL-3
+	m_activeBoundary.store(0, std::memory_order_relaxed); // MAP_SWITCH_BORDER: a map load makes boundary 0 active (RW 0x4629AA); its grids are the new map's
 	m_threatFinders->reset(); // PORT 17: the map's named threat areas go with their objects
 	m_taint->reset(); // lane TAINTAREA-1: GameLogic::reset RW 0x62D2FF -> RW 0xAD4BB0 (the grid shrinks to one cell; its cell size stays)
 	m_scriptEngine->reset(); // lane SCRIPT-1
@@ -1171,6 +1172,33 @@ void GameLogic::dispatchScriptEvent(int slot, Object &self, const LuaEventArgs &
 }
 
 // lane NUGGET-1: RW 0x735F53 for an event found by name (see GameLogic.h)
+// RW 0x625759 GameLogic::deselectObject(obj, playerMask, affectClient)
+void GameLogic::deselectObject(Object &obj, std::uint32_t playerMask, bool affectClient)
+{
+	if (playerMask == 0)
+	{
+		return; // RW 0x625768
+	}
+	const ObjectID id = obj.getID();
+	for (int i = 0; i < m_players.getPlayerCount() && i < 32; ++i)
+	{
+		Player *p = m_players.getNthPlayer(i);
+		if (!p || ((playerMask >> i) & 1u) == 0)
+		{
+			continue;
+		}
+		std::vector<ObjectID> &sel = p->selection();
+		sel.erase(std::remove(sel.begin(), sel.end(), id), sel.end());
+		if (affectClient)
+		{
+			if (ObjectClientHooks *c = obj.clientHooks())
+			{
+				c->deselectDrawable(obj);
+			}
+		}
+	}
+}
+
 void GameLogic::dispatchNamedScriptEvent(const std::string &name, Object &self, const LuaEventArgs &args)
 {
 	if (m_namedScriptEventProc)
@@ -1452,15 +1480,22 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 		// lane SPELL-3: only once a tree toppled or was harvested, or (RAI-POW-3) a tree killer marked a cluster: a game without keeps its hash
 		section("terrain trees", [&](StateHasher &x) { m_trees->crc(x); });
 	}
+	if (activeBoundary() != 0)
+	{
+		// MAP_SWITCH_BORDER: TheTerrainLogic + 0x3C (saved by retail's TerrainLogic::xfer, RW 0x683FDF); only once a script switched it (a game without keeps its hash)
+		section("active boundary", [&](StateHasher &x) { x.addU32((std::uint32_t)activeBoundary()); });
+	}
 	if (m_taint->anyNonDefault())
 	{
 		// lane TAINTAREA-1: retail's GameLogic::getCRC (RW 0x625886) transfers TheTaintManager; here only while a cell is painted (a game without keeps its hash)
 		section("taint manager", [&](StateHasher &x) { m_taint->crc(x); });
 	}
 	section("large group audio", [&](StateHasher &x) { m_largeGroupAudio.crc(x); }); // lane AUDIO-4: TheLargeGroupAudio's gate (+ 0x38 / + 0x3C)
-	if (m_scriptEngine->loaded())
+	// lane SCRIPT-1: a game without map scripts keeps its hash; NAMED_SET_TOPPLE_DIRECTION's points outlive a game (RW + 0x1A598 is never reset, as
+	// in retail), so a game without scripts that still holds some from an earlier one hashes them too (review of PR #553)
+	if (m_scriptEngine->loaded() || !m_scriptEngine->toppleDirections().empty())
 	{
-		section("script engine", [&](StateHasher &x) { m_scriptEngine->crc(x); }); // lane SCRIPT-1 (a game without map scripts keeps its hash)
+		section("script engine", [&](StateHasher &x) { m_scriptEngine->crc(x); });
 	}
 	StateHasher h;
 	auto record = [&](const PendingSection &p, std::uint32_t value, std::uint32_t before) {

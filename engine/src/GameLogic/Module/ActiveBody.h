@@ -102,6 +102,7 @@ public:
 	void applyInitialDamageState() override { updateDamageState(true); }
 	// Body interface RW 0x8C1D53: apply the stored damage state even when health did not change (e.g. construction completion).
 	void evaluateVisualCondition();
+	void resetDamageState(int state = 0) override; // RW 0x008C1BF9 / BFME2 0x004BDAA9
 	void setInitialHealth(int initialPercent) override;
 	// lane SUMMON-1: RW 0x8C47DE (vt[0x58]) with its second argument 0 (the ObjectCreationList's health)
 	void setInitialHealthPercent(float percent) override;
@@ -112,6 +113,9 @@ public:
 	void setIndestructible(bool on) override { m_indestructible = on; } // lane SCRIPT-2 (RW 0x8C3326)
 	bool isIndestructible() const override { return m_indestructible; }
 	void attemptHealing(DamageInfo &info) override;
+	// TOP20 #21 (ActiveBody.cpp): the burning death's cap test (RW 0x8C4169 .. 0x8C41DD) and the capped hit's tail (RW 0x8C476C .. 0x8C47BD)
+	bool burningDeathCaps(const Object &obj, int damageType, const Object *container, const class ContainModuleInterface *hordeHelper) const;
+	void startBurningDeath(class ContainModuleInterface *hordeHelper);
 	float estimateDamage(const DamageInfoInput &input) const override;
 	float getDodgePercent() const override { return m_data->m_dodgePercent; }
 	std::string getGrabObjectName() const override { return m_data->m_grabObject; } // RW 0x8C281E (lane BACKLOG-1)
@@ -171,6 +175,7 @@ public:
 	// lane OBJSOUND-1 (S-707): the sound attemptDamage plays for a hit that changed the damage state to `state` (RW 0x8C4436 .. 0x8C4480): DAMAGED the
 	// template's SoundOnDamaged (RW 0x8C22C0, row 45), REALLY_DAMAGED its SoundOnReallyDamaged (RW 0x8C22D9, row 46), any other state none; "" = none
 	static std::string damageStateSound(const ThingTemplate &tt, BodyDamageType state);
+	static const char *damageStateRow(BodyDamageType state); ///< its row, null for a state without one
 
 protected:
 	// the DamageInfo attemptDamage is processing (RW passes it down to internalChangeHealth, RW 0x8C553F / 0x8C5828 read and change it); null outside a hit

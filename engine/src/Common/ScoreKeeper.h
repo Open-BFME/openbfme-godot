@@ -227,6 +227,9 @@ public:
 	std::string favoriteUnit(GameLogic &logic) const;
 	int heroesBuilt(GameLogic &logic) const;
 	int heroesLost(GameLogic &logic) const;
+	// RW 0x79E47A with mustBeSet = { kindOf } and mustBeClear = { }: over the 20 destroyed-by-template maps (+ 0x1FC), the counts of the templates whose
+	// KindOf (+ 0x108) has the bit (RW 0x70B8C7); SET_PLAYER_KILLS_OF_KINDOF_TO_COUNTER
+	int destroyedOfKindOf(GameLogic &logic, unsigned kindOf) const;
 
 	// the counters a saved game restores (the ScoreKeeper xfer, RW 0x79ECCB; the save game itself is not ported: tests set them through here)
 	struct Totals

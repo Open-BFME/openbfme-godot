@@ -133,6 +133,12 @@ struct ScriptClientRequest
 	std::uint32_t objectId = 0; ///< lane SCRIPT-2: the object of the first named-unit parameter (resolved when the logic ran the action; 0 none)
 	/// lane PORT-439: FOCAL_LENGTH_CAMERA's parameter 0, the focal length in millimetres (the action's first real); the client's view takes it
 	float focalMm = 0.0f;
+	/// NAMED_FLASH_WHITE (RW 0x7BC013): retail writes the named object's Drawable flash count (+ 0x168) and colour (+ 0x16C) from the logic frame;
+	/// hasFlash says it would (a unit of that name and seconds > 0). The count may be 0 or negative: retail stores it as is (a 0 ends a running
+	/// flash). The client's drawable flash is not drawn (S-7690)
+	bool hasFlash = false;
+	int flashCount = 0;
+	std::uint32_t flashColor = 0; ///< RGBColor::getAsInt (RW 0x4049C3): 0x00RRGGBB, no alpha
 };
 
 class ScriptEngine
@@ -165,6 +171,23 @@ public:
 	// it, OBJECT_ALLOW_BONUSES (RW 0x7BD718) sets every object's flag and this one
 	void setObjectsReceiveDifficultyBonus(bool b) { m_objectsReceiveDifficultyBonus = b; }
 	bool objectsReceiveDifficultyBonus() const { return m_objectsReceiveDifficultyBonus; }
+	// lane SKIRMISH-VALUE: RW 0x603300 (ZH ScriptEngine::notifyOfObjectCreationOrDestruction): + 0x1A25C = TheGameLogic's frame (+ 0x40). Its callers:
+	// Object::setEffectivelyDead on either change (RW 0x68D9A5 / 0x68DA4B), Object::initObject and ~Object unless PROJECTILE or INERT (RW 0x693DFA /
+	// 0x69A856), AIDeadState::onEnter (RW 0x748AD1), Player::onUnitCreated (RW 0x6AA691), Player::onStructureConstructionComplete (RW 0x6AA735),
+	// CastleBehavior's status of the keep and the members (RW 0x79A092) and TEAM_TRANSFER_TO_PLAYER (RW 0x7C9C62). The constructor (RW 0x607F32) and
+	// reset (RW 0x609750) zero it; no xfer reads or writes it (not saved, not hashed). SKIRMISH_VALUE_IN_AREA compares it with its condition cache
+	void notifyOfObjectCreationOrDestruction();
+	UnsignedInt frameObjectCountChanged() const { return m_frameObjectCountChanged; }
+	// lane SKIRMISH-VALUE: a condition's cache, Condition + 0x44 (0 unknown, 1 true, -1 false) and + 0x48 (+ 0x1A25C when it was stored). The
+	// constructor RW 0x7B3202 zeroes both and Script::xfer (RW 0x7B3063) does not save them: a game, a loaded one too, starts with every cache unknown.
+	// INFERENCE: retail's conditions are per script copy (a side's list, a prototype's generic copy RW 0x7B7F2B); this port shares the parsed condition,
+	// so the cache is kept per (the running script or generic copy, the condition) and cleared by reset (not saved, not hashed)
+	struct ConditionCache
+	{
+		std::int32_t answer = 0; ///< + 0x44
+		UnsignedInt frame = 0;   ///< + 0x48
+	};
+	ConditionCache &conditionCache(const ScriptCondition &c);
 	bool loaded() const { return m_loaded; }
 	void reset();
 	// lane TARGET-1: the attack priority table (TheScriptEngine + 0x19200, RW 0x605938 getAttackInfo; AttackPriority.h)
@@ -195,6 +218,11 @@ public:
 	// stays out of the cache). The former holder's colour reset (RW 0x68B6ED / 0x68B6CB) is the client's
 	void transferObjectName(const std::string &name, Object &obj);
 	const std::map<std::pair<std::string, std::string>, ObjectID> &references() const { return m_references; }
+	// RW 0x608627 (SET_TEAM_REFERENCE, RW 0x7C2B5F): the team references (+ 0x191C4: a map from (the current side + 0x1A20C, the name as given, not
+	// qualified) to the team's id + 0x34): the entry is made or re-pointed (RW 0x42C1CC, insert-or-find RW 0x60741E). The team lookup RW 0x759FDA
+	// (ScriptConditions::team) asks it by the qualified name; nothing removes an entry before the reset (RW 0x6097B3)
+	void setTeamReference(const std::string &name, const Team &team);
+	const std::map<std::pair<std::string, std::string>, std::uint32_t> &teamReferences() const { return m_teamReferences; }
 	// lane CAMP-1: RW 0x759601: the object has a name (+ 0x88 is not ""), or an object reference names it
 	bool isInNamedCache(const Object &obj) const;
 	bool didUnitExist(const std::string &name) const;    // RW 0x758F46: an entry whose object is gone
@@ -396,6 +424,25 @@ public:
 	// RW 0x758CBF: the first entry of the player's list with the name's CRC and, when `source` is not 0, that source; removed when `remove`
 	bool isSpecialPowerTriggered(int playerIndex, const std::string &name, bool remove, ObjectID source);
 	const std::vector<TriggeredSpecialPower> &triggeredSpecialPowers(int playerIndex) const { return m_triggeredSpecialPowers[(size_t)playerIndex]; }
+	// NAMED_SET_TOPPLE_DIRECTION's points, RW ScriptEngine + 0x1A598: a list of { CRC_String(a unit name) (RW 0x7ED86B), a point }. Only the constructor
+	// and the destructor touch the list besides these three (RW 0x608031, 0x6099C2, 0x609F5E): retail neither resets, saves nor checksums it, so it lasts
+	// as long as the script engine, across games. The port keeps the lifetime (reset leaves it), but saves and hashes it (OpenBFME's own, review of
+	// PR #553: obfme:ScriptEngine version 10 and ScriptEngine::crc, once it has an entry): a loaded game takes the snapshot's list, so a game resumed in a
+	// fresh process falls the same way as the uninterrupted one (SAVES.md section 6); retail's loaded game kept whatever its session held
+	struct ToppleDirection
+	{
+		std::uint32_t nameCrc = 0;
+		Coord3D point{ 0.0f, 0.0f, 0.0f };
+	};
+	// RW 0x759C9C: an empty name does nothing; a name already in the list gets the new point (a null point keeps it); else an entry is appended
+	void setToppleDirection(const std::string &unitName, const Coord3D *point);
+	// RW 0x758E47: for a named object with an entry, `dir` becomes the entry's point minus the object's position (single subtracts), normalized
+	// (Coord3D::normalize RW 0x403175); otherwise it is left alone
+	void adjustToppleDirection(const Object &obj, Coord3D &dir) const;
+	// RW 0x75972A: the same through a Coord3D whose z retail leaves uninitialized (only read when an entry replaces all three components); x and y
+	// come back, not normalized again in 2D
+	void adjustToppleDirection(const Object &obj, float &x, float &y) const;
+	const std::vector<ToppleDirection> &toppleDirections() const { return m_toppleDirections; }
 	// lane MODCOMPAT-AI: the upgrades completed, RW ScriptEngine + 0x1A458, the sibling list of the same shape (per player (20) { CRC_String(the upgrade's
 	// name), the producer's object id }). ProductionUpdate::update (RW 0x8A1B9F) appends when an upgrade entry completes (RW 0x8A2065 .. 0x8A207B ->
 	// RW 0x759A1C: the producer's controlling player's index (+ 0x54), UpgradeTemplate + 8, the producer's id); PLAYER_BUILT_UPGRADE[_FROM_NAMED]
@@ -508,6 +555,9 @@ private:
 	bool m_warOfTheRing = false;
 	int m_gameDifficulty = 1;
 	bool m_objectsReceiveDifficultyBonus = true; ///< lane CAMP-1H: + 0x1A5D5 (hashed)
+	UnsignedInt m_frameObjectCountChanged = 0;   ///< lane SKIRMISH-VALUE: + 0x1A25C (not saved, not hashed)
+	const void *m_genericCopy = nullptr;         ///< lane SKIRMISH-VALUE: the generic copy whose conditions run (the cache key; not state)
+	std::map<std::pair<const void *, const ScriptCondition *>, ConditionCache> m_conditionCaches; ///< lane SKIRMISH-VALUE (not saved, not hashed)
 	std::vector<RSide> m_sides;
 	std::map<std::pair<std::string, std::string>, Counter> m_counters;
 	std::map<std::pair<std::string, std::string>, bool> m_flags;
@@ -522,6 +572,7 @@ private:
 	std::vector<NamedMapReveal> m_namedMapReveals; // BFME2 ScriptEngineNamedMapReveal.cpp: insertion order, first CRC match
 	void executeMapReveal(const ScriptActionRec &action);
 	std::map<std::pair<std::string, std::string>, ObjectID> m_references; ///< lane CASTLE-UNPACK: RW + 0x191B8 (hashed once one exists)
+	std::map<std::pair<std::string, std::string>, std::uint32_t> m_teamReferences; ///< RW + 0x191C4: (side, name) -> team id (hashed once one exists)
 	std::vector<std::pair<std::string, std::vector<std::string>>> m_objectLists; ///< creation order
 	const std::vector<TriggerArea> *m_triggers = nullptr;
 	struct RuntimeTrigger
@@ -544,6 +595,7 @@ private:
 	std::vector<AudioTimer> m_audioTimers;                  ///< lane SCRIPT-3: RW + 0x1A35C
 	std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers> m_triggeredSpecialPowers; ///< lane BACKLOG4: RW + 0x1A368
 	std::array<std::vector<TriggeredSpecialPower>, kSpecialPowerListPlayers> m_completedUpgrades;      ///< lane MODCOMPAT-AI: RW + 0x1A458
+	std::vector<ToppleDirection> m_toppleDirections;                                                   ///< RW + 0x1A598 (not reset; saved v10 and hashed)
 	std::array<std::map<std::uint32_t, std::int32_t>, kSpecialPowerListPlayers> m_objectCounts;        ///< LOCAL-94: RW + 0x1A264
 	std::map<std::uint32_t, Coord3D> m_lastEvaEventPositions;                                          ///< LOCAL-94: logic-side EVA event positions (hashed & saved)
 	std::uint32_t m_conditionTeam = 0; ///< lane SCRIPT-3: RW + 0x1A218 while a sequential action runs (the record's team): "<This Team>" (not state)

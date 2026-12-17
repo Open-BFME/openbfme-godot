@@ -77,7 +77,13 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	// version 6 (lane APPROACHGIVEUP-1): the auto-acquired victim flag (RW AI + 0x3C7, saved by RW 0x667416), last, written only by an AI that has it set
 	// version 7 (lane ATTACKMOVE-2): the attack-move's retry count and retry sleep frame (AIAttackMoveToState + 0x5C / + 0x58), last, written only by an AI
 	// whose march used a retry
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || attackMoveRetryStateSet() ? 7 : m_victimAutoAcquired ? 6 : (m_temporaryKeptMachine ? 5 : (m_guardTeam != 0 ? 4 : (m_areaToGuard != -1 || m_attackInfoOverride ? 3 : 2)))) };
+	// version 8 (reserved for LOCAL-187, PR #522): m_engagedExpireFrame (RW AI + 0x234, uint32_t)
+	// version 9 (reserved for AIRampageState, PR #501): the script lock (AI + 0x3C6, bool)
+	// version 10 (TEAM_GUARD_OBJECT): the guarded object (AI + 0x64, privateGuardObject), after the v8 and v9 slots, last, written only by an AI that
+	// has one
+	// version 11 (TEAM_REACHED_WAYPOINTS_END): the completed waypoint (RW AI + 0x13C, saved by RW 0x66767D .. 0x6676BB as the waypoint's id, 0x7FFFFFFF
+	// for none), after the v8 .. v10 slots, last, written only by an AI that has one (set until its next AI update)
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || m_completedWaypoint >= 0 ? 11 : m_guardObject != INVALID_ID ? 10 : attackMoveRetryStateSet() ? 7 : m_victimAutoAcquired ? 6 : (m_temporaryKeptMachine ? 5 : (m_guardTeam != 0 ? 4 : (m_areaToGuard != -1 || m_attackInfoOverride ? 3 : 2)))) };
 	x.xferVersion(v);
 	const bool loading = x.isLoading();
 	for (std::uint32_t &w : m_luaConditionSnapshot)
@@ -353,6 +359,36 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 	{
 		m_attackMoveRetries = kAttackMoveRetries; // a version 2 .. 6 snapshot predates the retry tail (or no retry was used)
 		m_attackMoveSleepUntil = 0;
+	}
+	if (v.current >= 8)
+	{
+		std::uint32_t engagedExpireFrame = 0u; // v8 slot reserved for LOCAL-187 (RW AI + 0x234)
+		x.xferUnsignedInt(&engagedExpireFrame);
+	}
+	if (v.current >= 9)
+	{
+		bool scriptLock = false; // v9 slot reserved for AIRampageState (AI + 0x3C6)
+		x.xferBool(&scriptLock);
+	}
+	if (v.current >= 10)
+	{
+		AIXfer::objectId(x, m_guardObject, "ai: the object to guard"); // an id the game issued; the object itself may be gone, as retail's id stays
+	}
+	else if (loading)
+	{
+		m_guardObject = INVALID_ID; // a version 2 .. 9 snapshot predates it (or was written without one)
+	}
+	if (v.current >= 11)
+	{
+		x.xferInt(&m_completedWaypoint);
+		if (loading)
+		{
+			AIXfer::inRange(m_completedWaypoint, -1, std::numeric_limits<int>::max(), "ai: the completed waypoint"); // -1: none
+		}
+	}
+	else if (loading)
+	{
+		m_completedWaypoint = -1; // a version 2 .. 10 snapshot predates the field (or was written with none)
 	}
 }
 

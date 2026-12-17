@@ -101,6 +101,7 @@ option(OPENBFME_BUILD_FUZZERS "Build the asset-free save and replay libFuzzer ha
 option(OPENBFME_BUILD_TESTS "Build the C++ unit tests (five MP3 cases require verified fixtures when run)" ON)
 if(OPENBFME_BUILD_GODOT)
 add_subdirectory(thirdparty/godot-cpp EXCLUDE_FROM_ALL)
+include(cmake/GodotCppUnity.cmake)
 if(MSVC)
     # godot-cpp exports -D_HAS_EXCEPTIONS=0 (GODOTCPP_DISABLE_EXCEPTIONS) to everything that links it. The extension's own sources would then see a different
     # std::exception than openbfme_core does, so INIException (an std::exception with a std::string) has two layouts in one DLL and the linker picks one
@@ -164,6 +165,7 @@ include(cmake/Hud.cmake) # OPENBFME_HUD_SOURCES / OPENBFME_HUD_TESTS (lane HUD-1
 include(cmake/Start.cmake)      # OPENBFME_START_SOURCES / OPENBFME_START_TESTS (lane START-1)
 include(cmake/Build.cmake)      # BUILD-1: construction, castles, dozers (appends to OPENBFME_SIM_SOURCES; OPENBFME_BUILD_TEST_SOURCES)
 include(cmake/Combat.cmake)
+include(cmake/W3DTaintMask.cmake)
 include(cmake/AIAttackCharge.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/DamageFieldUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/DeflectSpecialPower.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
@@ -171,6 +173,12 @@ include(cmake/GiveUpgradeUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_
 include(cmake/OCLUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/DetachableRiderUpdate.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
 include(cmake/SplitHordeSpecialPower.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
+include(cmake/CombineHordeSpecialPower.cmake)   # lane COMBINE-1: CombineHordeSpecialPower, AICombineState, HordeContain's combine (appends to OPENBFME_SIM_SOURCES)
+include(cmake/FireWeaponCollide.cmake)   # lane FWCOLLIDE-1: FireWeaponCollide (appends to OPENBFME_SIM_SOURCES)
+include(cmake/PartTheHeavensUpdate.cmake)
+include(cmake/CivilianSpawn.cmake)
+include(cmake/ShipSlowDeathBehavior.cmake)     # OPENBFME_COMBAT_SOURCES / OPENBFME_COMBAT_TESTS (lane COMBAT-1)
+include(cmake/ClearanceTestingSlowDeathGeometry.cmake)
 include(cmake/Structure.cmake)  # OPENBFME_STRUCTURE_SOURCES / OPENBFME_STRUCTURE_TESTS (lane COMBAT-2)
 include(cmake/Spell.cmake)      # OPENBFME_SPELL_SOURCES / OPENBFME_SPELL_TESTS (lane SPELL-1)
 include(cmake/Port43.cmake)     # PORT-43: GameData/PowerLimit -> GameLogic + 0x118 (issue #128; OPENBFME_PORT43_TESTS)
@@ -178,6 +186,7 @@ include(cmake/Local80.cmake)    # script rank actions and PLAYER_COMPARE_RANK (f
 include(cmake/Port330.cmake)    # PORT-330: FXList Sound / EvaEvent parse-time name checks (fork issue 847; OPENBFME_PORT330_TESTS)
 include(cmake/Port93.cmake)     # PORT-93: SpecialAbilityUpdate/ActiveLoopSound, the active ability loop (OPENBFME_PORT93_TESTS)
 include(cmake/Port332.cmake)    # PORT-332: TransportContain defect slots and throw-out passengers (OPENBFME_PORT332_TESTS)
+include(cmake/Port117.cmake)    # PORT-117: buildObjectNow completes a HORDE without its producer, the summoned horde is whole (issue fork issue 301; OPENBFME_PORT117_TESTS)
 include(cmake/Render.cmake)     # OPENBFME_RENDER_SOURCES / OPENBFME_RENDER_TESTS (lane RENDER-1, client / draw only)
 include(cmake/SkirmishAI.cmake) # OPENBFME_SKIRMISH_AI_SOURCES / OPENBFME_SKIRMISH_AI_TESTS (lane AI-1)
 include(cmake/Vis.cmake)        # OPENBFME_VIS_SOURCES / OPENBFME_VIS_TESTS (lane VIS-1)
@@ -378,6 +387,7 @@ include(cmake/Port5.cmake)      # PORT-5: the bird's deferred ability target (OP
 include(cmake/Port256.cmake)   # PORT-256: the weapon-switching powers (OPENBFME_PORT256_TESTS)
 include(cmake/Port426.cmake) # PORT-426: Shift on a production button queues five units (fork issue 426; OPENBFME_PORT426_TESTS)
 include(cmake/Port439.cmake)    # PORT-439: the script action FOCAL_LENGTH_CAMERA (the view's focal length; OPENBFME_PORT439_TESTS)
+include(cmake/Port222.cmake)    # PORT-222: a level grant fills a horde's experience pool (OPENBFME_PORT222_TESTS)
 include(cmake/Taintarea1.cmake) # TAINTAREA-1: TheTaintManager, the taint / elven wood grid (appends to OPENBFME_SIM_SOURCES; OPENBFME_TAINTAREA1_TESTS)
 include(cmake/Local94.cmake)    # LOCAL-94: the last 8 condition / action types of the script map (OPENBFME_LOCAL94_TESTS)
 include(cmake/Threatlevel1.cmake) # THREATLEVEL-1: the map scripts' threat conditions and counters (appends to OPENBFME_SIM_SOURCES; OPENBFME_THREATLEVEL1_TESTS)
@@ -385,9 +395,14 @@ include(cmake/Buildclear1.cmake) # BUILDCLEAR-1: the placement's clear-of-object
 include(cmake/Bldgdebris1.cmake) # BLDGDEBRIS-1: the DamageCreationList debris and the siege side damage of ActiveBody (OPENBFME_BLDGDEBRIS1_TESTS)
 include(cmake/Port294.cmake)    # PORT-294: ObjectCreationUpgrade's own mux slots — wouldUpgrade, postUpgradeCheck, isPermanent (OPENBFME_PORT294_TESTS)
 include(cmake/Port198.cmake) # PORT-198: the SpawnBehavior order slots and Player::onUnitCreated (OPENBFME_PORT198_TESTS)
+include(cmake/Port316.cmake)
 include(cmake/Port301.cmake)    # PORT-301: ShareExperienceBehavior — the hero-experience-sharing switch (TheGameLogic + 0x9F) and the share counter's snapshot layout (OPENBFME_PORT301_TESTS)
 include(cmake/PoisonedBehavior.cmake) # PoisonedBehavior (RW 0x008863B0; OPENBFME_POISONED_BEHAVIOR_TESTS)
 include(cmake/StoreTeleportPowers.cmake) # StoreObjectsSpecialPower + TeleportToCasterSpecialPower (OPENBFME_STORE_TELEPORT_TESTS)
+include(cmake/WallUpgradeUpdate.cmake) # WallUpgradeUpdate (RW 0x8AEBD3 / 0x8AEBA6; OPENBFME_WALL_UPGRADE_UPDATE_TESTS)
+include(cmake/Port206.cmake) # PORT-206: WeaponBonusUpgrade PLAYER_UPGRADE writer (OPENBFME_PORT206_TESTS)
+include(cmake/ReflectDamage.cmake) # ReflectDamage (RW 0x8BED43; OPENBFME_REFLECT_DAMAGE_TESTS)
+include(cmake/Port113.cmake)    # PORT-113: the light points of the War of the Ring (appends to OPENBFME_SIM_SOURCES; OPENBFME_PORT113_TESTS)
 add_library(openbfme_core STATIC
     ${OPENBFME_PLAY2_SOURCES}
     ${OPENBFME_APT_SOURCES}
@@ -515,6 +530,7 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/Common/System/NumericState.cpp
     src/GameLogic/Map/SidesList.cpp
     src/GameLogic/Map/TerrainLogic.cpp
+    src/GameLogic/Map/ActiveBoundary.cpp
     src/GameLogic/Object/ObjectNameIndex.cpp
     src/GameLogic/ScriptEngine/Scripts.cpp)
 # ---- data loaders that feed the simulation (INI parsers, object / module templates, map chunks, the retail object world): their numbers are simulation inputs ----
@@ -660,6 +676,7 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/AI/AIMove.cpp
     src/GameLogic/Map/TerrainPathfindSource.cpp
     src/GameClient/MapPathfindObjects.cpp)
+include(cmake/ParticleBoneFollow.cmake)
 # ---- register the manifest once (after every lane's block above) and write it for the audit ----
 list(REMOVE_DUPLICATES OPENBFME_SIM_SOURCES)
 target_sources(openbfme_core PRIVATE ${OPENBFME_SIM_SOURCES})
@@ -797,7 +814,13 @@ endif()
 if(OPENBFME_BUILD_TESTS)
 include(cmake/AudioFixtures.cmake)
 include(cmake/Local135.cmake)   # LOCAL-135: shared RotWK helpers (OPENBFME_LOCAL135_TESTS)
+include(cmake/Local124.cmake)   # LOCAL-124: FakePathfindPortalBehaviour::xfer load re-registration (fork issue 808)
+include(cmake/Local176.cmake)   # LOCAL-176: TeamDefeatCondition::isTeamDefeated (RW 0x901171; fork issue 957)
+include(cmake/Local191.cmake)
 add_executable(openbfme_tests
+    ${OPENBFME_PARTICLEBONEFOLLOW_TESTS}
+    tests/test_w3d_taint_mask.cpp
+    ${OPENBFME_PORT316_TESTS}
       tests/test_ai_attack_charge.cpp
       tests/test_damage_field_update.cpp
       tests/test_modgap1_deflect.cpp
@@ -805,6 +828,12 @@ add_executable(openbfme_tests
       tests/test_ocl_update.cpp
       tests/test_detachable_rider.cpp
       tests/test_modgap2_split.cpp
+      tests/test_combine_horde.cpp
+      tests/test_fire_weapon_collide.cpp
+      tests/test_part_the_heavens_update.cpp
+      tests/test_civilian_spawn.cpp
+      tests/test_modgap2_ship_death.cpp
+      tests/test_modgap2_clearance_geometry.cpp
     ${OPENBFME_PORT426_TESTS}
     ${OPENBFME_PORT330_TESTS}
     tests/test_local_98.cpp
@@ -821,6 +850,7 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT439_TESTS}
     ${OPENBFME_PLAY2_TESTS}
     ${OPENBFME_PORT166_TESTS}
+    ${OPENBFME_PORT113_TESTS}
     ${OPENBFME_PORT226_TESTS}
     ${OPENBFME_PORT212_TESTS}
     ${OPENBFME_PORT196_TESTS}
@@ -885,6 +915,7 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT43_TESTS}
     ${OPENBFME_LOCAL80_TESTS}
     ${OPENBFME_PORT93_TESTS}
+    ${OPENBFME_PORT117_TESTS}
     ${OPENBFME_RENDER_TESTS}
     ${OPENBFME_SKIRMISH_AI_TESTS}
     ${OPENBFME_VIS_TESTS}
@@ -1014,6 +1045,7 @@ add_executable(openbfme_tests
     ${OPENBFME_DECOMPFIX1109_TESTS}
     ${OPENBFME_PORT5_TESTS}
     tests/test_local_30.cpp
+    ${OPENBFME_PORT222_TESTS}
     ${OPENBFME_TAINTAREA1_TESTS}
     ${OPENBFME_LOCAL94_TESTS}
     ${OPENBFME_THREATLEVEL1_TESTS}
@@ -1022,10 +1054,16 @@ add_executable(openbfme_tests
     ${OPENBFME_PORT302_TESTS}
     ${OPENBFME_PORT294_TESTS}
     ${OPENBFME_PORT198_TESTS}
+    ${OPENBFME_LOCAL191_TESTS}
     ${OPENBFME_PORT301_TESTS}
     ${OPENBFME_POISONED_BEHAVIOR_TESTS}
     ${OPENBFME_STORE_TELEPORT_TESTS}
     ${OPENBFME_LOCAL135_TESTS}
+    ${OPENBFME_WALL_UPGRADE_UPDATE_TESTS}
+    ${OPENBFME_LOCAL124_TESTS}
+    ${OPENBFME_LOCAL176_TESTS}
+    ${OPENBFME_PORT206_TESTS}
+    ${OPENBFME_REFLECT_DAMAGE_TESTS}
     tests/test_main.cpp
     tests/test_local_105.cpp
     tests/test_local_136.cpp
@@ -1140,6 +1178,7 @@ add_executable(openbfme_tests
     tests/test_logic_retail.cpp
     # lane LOCAL-27 (the roads.ini Bridge block: field table RW 0xC19DC0, newBridge RW 0x6DC794)
     tests/test_local_27.cpp
+    tests/test_local_120.cpp
     # lane LOCAL-8 (RespawnUpdate ButtonImage, AutoRespawnAtObjectFilter, DeathAnimationTime)
     tests/test_local_8.cpp
     # upgrade completion name in the interface and its feedback (RW 0x8A2080 .. 0x8A223B)
@@ -1161,6 +1200,8 @@ add_executable(openbfme_tests
     tests/test_local_63.cpp
     # lane LOCAL-75 (issue #537, P-142 & P-145: Imladris library mages & Heldenkiller* ObjectFilter)
     tests/test_local_75.cpp
+    # lane LOCAL-49 (tree and shrub foliage lighting: Vegetation.fx abs(N.L) two-sided diffuse, RW 0x4E6753)
+    tests/test_local_49.cpp
     # shared numeric facade (WEAPON-1 e75dd8c, imported unchanged: wide PC24 results, SSE binary32 ops, retail integer conversions)
     tests/test_numeric_facade.cpp
     # lane ECON-1: the economy
@@ -1257,6 +1298,20 @@ if(NOT WIN32)
     add_executable(md5_kernel_bench EXCLUDE_FROM_ALL tests/md5_kernel_bench.cpp)
     target_include_directories(md5_kernel_bench PRIVATE src)
     openbfme_sim_register_target(md5_kernel_bench)
+endif()
+
+# Shared simulation headers reach hundreds of test files. Save optimizer work
+# on MSVC CI cache misses while keeping the engine and relay in Release mode.
+if(MSVC AND TARGET openbfme_tests AND "$ENV{OPENBFME_FAST_MSVC_TESTS}" STREQUAL "ON")
+    get_target_property(_test_sources openbfme_tests SOURCES)
+    foreach(_source IN LISTS _test_sources)
+        get_filename_component(_absolute "${_source}" ABSOLUTE)
+        file(RELATIVE_PATH _relative "${CMAKE_CURRENT_SOURCE_DIR}" "${_absolute}")
+        if(_relative MATCHES "^tests/test_.*[.]cpp$")
+            set_property(SOURCE "${_source}" APPEND PROPERTY COMPILE_OPTIONS
+                "$<$<CONFIG:Release>:/Od>" "$<$<CONFIG:Release>:/Ob0>")
+        endif()
+    endforeach()
 endif()
 
 # the contract holds for every target that carries simulation code or links it: nothing added to a target after its registration may override it

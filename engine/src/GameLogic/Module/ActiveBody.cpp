@@ -31,8 +31,13 @@
 #include "GameLogic/Weapon.h"
 #include "Common/AsciiString.h"
 #include "Common/Audio/AudioRequests.h"
+#include "GameLogic/ObjectSounds.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/AI/AIStateMachine.h"
+#include "GameLogic/FXEvents.h"
+#include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Object/Object.h"
 
 #include <cstddef>
@@ -163,6 +168,36 @@ BodyDamageType ActiveBody::calcDamageState() const
 		return BODY_DAMAGED;
 	}
 	return BODY_PRISTINE;
+}
+
+// RW 0x008C1BF9 (DONOR BFME2 0x004BDAA9): body interface slot 10 (+0x28) ActiveBody::setDamageState
+void ActiveBody::resetDamageState(int state)
+{
+	float target = m_currentHealth;
+	bool valid = true;
+	switch (state)
+	{
+	case BODY_PRISTINE:
+		target = m_maxHealth;
+		break;
+	case BODY_DAMAGED:
+		target = SimMath::mulf32(m_damagedFraction, m_maxHealth);
+		break;
+	case BODY_REALLYDAMAGED:
+		target = SimMath::mulf32(m_reallyDamagedFraction, m_maxHealth);
+		break;
+	case BODY_RUBBLE:
+		target = 0.0f;
+		break;
+	default:
+		valid = false;
+		break;
+	}
+	if (valid)
+	{
+		internalChangeHealth(SimMath::subf32(target, m_currentHealth)); // RW 0x8C1C2D..0x8C1C3D
+	}
+	updateDamageState(false); // RW 0x8C1C43..0x8C1C49
 }
 
 // ZH ActiveBody::setInitialHealth (ActiveBody.cpp): the initial health is a percent of the max health; the current and previous health follow
@@ -679,9 +714,30 @@ void ActiveBody::attemptDamage(DamageInfo &info)
 		}
 	}
 	const float previous = m_currentHealth;
+	// TOP20 #21: the burning death's body half (BurningDeathBehavior + 0x51, BurningDeathFX + 0x54); its AI half is AIBurningDeathState
+	bool clipped = false;                          // RW EBP - 0x11
+	ContainModuleInterface *hordeHelper = nullptr; // RW EBP - 0x2C
 	if (amount > 0.0f || info.m_input.m_kill)
 	{
-		// (10) the burning death fire cap is stop S-322 (the burn module and the status masks are not ported); (11) kill takes the whole health
+		// (10) RW 0x8C4107 .. 0x8C411F: a contained object's container's horde interface (its contain + 0x258, slot 0x7C); RW 0x8C4169 .. 0x8C4214: the cap
+		Object *outer = obj.getContainedBy();
+		if (outer)
+		{
+			ContainModuleInterface *c = outer->getContain();
+			hordeHelper = c && c->getHordeContainInterface() ? c : nullptr;
+		}
+		if (burningDeathCaps(obj, type, outer, hordeHelper))
+		{
+			// RW 0x8C41DF .. 0x8C4214: health (vslot 0x10, x87) - 1.0f (RW 0xBD1908) stored as a float; the smaller of it and the amount; a change marks the hit
+			const float limit = SimMath::subf32(getHealth(), 1.0f);
+			const float capped = limit > amount ? amount : limit; // fcompi; ja keeps the amount
+			if (capped != amount)                                  // ucomiss; lahf; test ah, 0x44; jnp
+			{
+				amount = capped;
+				clipped = true;
+			}
+		}
+		// (11) kill takes the whole health (RW 0x8C4218, after the cap: a capped kill stays capped and does not die, as RW)
 		if (info.m_input.m_kill)
 		{
 			amount = m_currentHealth;
@@ -763,27 +819,37 @@ void ActiveBody::attemptDamage(DamageInfo &info)
 		if (m_curDamageState != stateBefore)
 		{
 			notifyDamageStateChange(&info, stateBefore, m_curDamageState);
+			// RW 0x8C43C3 .. 0x8C441D: right after that loop, entering DAMAGED with EnteringDamagedTransitionTime (data + 0x1C) above 0, or REALLYDAMAGED
+			// with EnteringReallyDamagedTransitionTime (data + 0x20) above 0 (an unsigned compare, x87 fild with the 2^32 fixup), disables the object as
+			// TEMPORARILY_BUSY (8) until now + that time (setDisabledUntil RW 0x6907F1); attemptHealing has no such block. RotWK 2.01 sets it on
+			// IsengardExplosivePileOfLeaves only (EnteringDamagedTransitionTime 6000)
+			const unsigned transition = m_curDamageState == BODY_DAMAGED		 ? m_data->m_enteringDamagedTransitionTime
+										: m_curDamageState == BODY_REALLYDAMAGED ? m_data->m_enteringReallyDamagedTransitionTime
+																				 : 0u;
+			if (transition > 0)
+			{
+				obj.setDisabled(DISABLED_TEMPORARILY_BUSY, logic.getFrame() + transition);
+			}
 			// lane OBJSOUND-1 (S-707), RW 0x8C4422 .. 0x8C44C2: in the same block, with the object's drawable (RW 0x70E013; INFERENCE as S-1041: every
 			// logic object has one in the retail game), the new state's sound (damageStateSound) as an AudioEventRTS (RW 0x6DA95E) attached to the object
 			// (setObjectID RW 0x6DA6A7) added to TheAudio (vslot 0x64). attemptHealing (RW 0x8C3131) plays none: these rows have no other caller.
 			// Fire-and-forget client audio; the owner is the object's controlling player as retail's RW 0x6DB566 resolves it for an object event
 			// (the manager's shouldPlayLocally RW 0x4533A9 and its shroud test decide who hears it)
-			const std::string sound = damageStateSound(*static_cast<const ThingTemplate *>(obj.getTemplate()), m_curDamageState);
-			if (!sound.empty())
+			if (const char *row = damageStateRow(m_curDamageState))
 			{
-				const Player *owner = obj.getControllingPlayer();
-				AudioApi::playSoundForObject(sound, obj.getID(), owner ? owner->getPlayerIndex() : -1);
+				ObjectSounds::playRow(obj, row); // lane OBJSOUND-2: the drawable's sound selectors first (RW 0x676A8A), then the template
 			}
 		}
-		// (18) death: health <= 0 and the hit took health
-		if (m_currentHealth <= 0.0f && previous > 0.0f)
+		// (18) death: health <= 0 and the hit took health; TOP20 #21, RW 0x8C458A .. 0x8C45C0: a capped hit scores the kill too (RW 0x6955BC(obj, 1)) and
+		// skips the death (the unit dies when its burning death ends)
+		if (clipped || (m_currentHealth <= 0.0f && previous > 0.0f))
 		{
 			if (Object *killer = logic.findObjectByID(info.m_input.m_sourceID))
 			{
 				killer->scoreTheKill(obj);
 			}
 			// RW 0x8C4593: RespawnBody owns the death callback when RespawnUpdate exists.
-			if (!dynamic_cast<RespawnUpdate *>(obj.findModule("RespawnUpdate")))
+			if (!clipped && !dynamic_cast<RespawnUpdate *>(obj.findModule("RespawnUpdate")))
 			{
 				DieModuleInterface::Event event;
 				event.sourceId = info.m_input.m_sourceID;
@@ -813,6 +879,71 @@ void ActiveBody::attemptDamage(DamageInfo &info)
 	}
 	// (19) doDamageFX (RW 0x8C2F02, lane FX-2)
 	doDamageFX(info);
+	if (clipped)
+	{
+		startBurningDeath(hordeHelper);
+	}
+}
+
+// TOP20 #21, RW 0x8C4169 .. 0x8C41DD: the cap applies to an object with an AI (+ 0x260) whose body data has BurningDeathBehavior (+ 0x51), none of the statuses
+// of RW 0xDE9B14 (built by RW 0x85189C(0, 0x3A, 0x3D, 0x5A): INSIDE_GARRISON, ENCLOSED, IS_LEAVING_FACTORY; test RW 0x75CDC4 on Object + 0x94), none of the
+// model conditions of RW 0xDE9B28 (RW 0x665074(0, 0x81, 0x67, 0x69): STONED, CLIMBING, RAPPELLING; test RW 0x6632E9 on Object + 0x10C), a hit of type 6 (FLAME)
+// or 0x17 (LOGICAL_FIRE), no stunned physics (+ 0x264, its + 0x5C), and either no container or a container with a horde interface
+bool ActiveBody::burningDeathCaps(const Object &obj, int damageType, const Object *container, const ContainModuleInterface *hordeHelper) const
+{
+	if (!obj.getAIUpdateInterface() || !m_data->m_burningDeathBehavior)
+	{
+		return false;
+	}
+	static const unsigned kInsideGarrison = (unsigned)CombatNames::status("INSIDE_GARRISON");      // 0x3A
+	static const unsigned kEnclosed = (unsigned)CombatNames::status("ENCLOSED");                    // 0x3D
+	static const unsigned kLeavingFactory = (unsigned)CombatNames::status("IS_LEAVING_FACTORY");     // 0x5A
+	if (obj.testStatus(kInsideGarrison) || obj.testStatus(kEnclosed) || obj.testStatus(kLeavingFactory))
+	{
+		return false;
+	}
+	static const int kStoned = CombatNames::modelCondition("STONED");         // 0x81
+	static const int kClimbing = CombatNames::modelCondition("CLIMBING");     // 0x67
+	static const int kRappelling = CombatNames::modelCondition("RAPPELLING"); // 0x69
+	if (obj.testModelCondition(kStoned) || obj.testModelCondition(kClimbing) || obj.testModelCondition(kRappelling))
+	{
+		return false;
+	}
+	if (damageType != DAMAGE_FLAME && damageType != DAMAGE_LOGICAL_FIRE) // RW 0x8C41B8 / 0x8C41BD: 6, 0x17
+	{
+		return false;
+	}
+	if (const PhysicsBehavior *phys = obj.physicsModule(); phys && phys->isStunned())
+	{
+		return false; // RW 0x8C41C2 .. 0x8C41D3
+	}
+	return !container || hordeHelper; // RW 0x8C41D5 .. 0x8C41DD
+}
+
+// TOP20 #21, RW 0x8C476C .. 0x8C47BD (after doDamageFX and the repulsor status): a capped hit lets the object out of its horde (the horde interface's slot 0x38,
+// RW 0x87393E), leaves a locked temporary state (RW 0x663082 -> 0x66309C), makes AI command 0x53 from CMD_FROM_AI (RW 0x8C3EC3(2): AIBurningDeathState) and plays
+// BurningDeathFX (+ 0x54) on the object with no other object (FXList::doFXObj RW 0x4B1B5A(fx, obj, 0))
+void ActiveBody::startBurningDeath(ContainModuleInterface *hordeHelper)
+{
+	Object &obj = *getObject();
+	if (hordeHelper)
+	{
+		hordeHelper->removeFromContain(&obj); // RW 0x8C4779 .. 0x8C477C
+	}
+	if (AIUpdateInterface *ai = obj.getAIUpdateInterface())
+	{
+		if (ai->stateMachineOrNull() && ai->stateMachineOrNull()->temporaryStateLocked())
+		{
+			ai->emotionLeaveAIState(); // RW 0x8C477F .. 0x8C4792
+		}
+		ai->aiBurningDeath(CMD_FROM_AI); // RW 0x8C4797 .. 0x8C479E
+	}
+	const std::string &fx = m_data->m_burningDeathFX;
+	if (FXEventLog::isFXName(fx)) // RW 0x8C47AA .. 0x8C47AF: none ("None" or unset) plays nothing
+	{
+		GameLogic &logic = obj.logic();
+		logic.fxEvents().emit(FXEventLog::objectEvent(FXEvent::OBJECT_FX, "BurningDeathFX", logic.getFrame(), fx, obj));
+	}
 }
 
 // RW 0x8C2F02 doDamageFX (lane FX-2). The body's DamageFX (+0xFC) is the one of the armour set chosen for the object's armour flags (the ArmorSet's DamageFX
@@ -897,28 +1028,18 @@ void ActiveBody::setMaxHealth(float newMax, int changeType)
 }
 
 // lane OBJSOUND-1 (S-707): RW 0x8C22C0 / 0x8C22D9 read rows 45 / 46 of the drawable's audio table through RW 0x676A8A, which asks the drawable's sound
-// selectors first and then the template (RW 0x645A89). The port reads the template row: no retail template has a selector entry that sets either row
-// (test_object_sounds.cpp counts them), so the answer is the template's for retail data (the selectors are client state, S-701). A sound row's value went
-// through RW 0x73AB45 at parse time: "NoSound" is none, a "+SOUND:" prefix is dropped (RW 0x73AC14)
+// selectors first and then the template (RW 0x645A89), as ObjectSounds::playRow does for the hit. damageStateSound is the template's half alone: no retail
+// template has a selector entry that sets either row (test_object_sounds.cpp counts them). A sound row's value went through RW 0x73AB45 at parse time:
+// "NoSound" is none, a "+SOUND:" prefix is dropped (RW 0x73AC14)
+const char *ActiveBody::damageStateRow(BodyDamageType state)
+{
+	return state == BODY_DAMAGED ? "SoundOnDamaged" : state == BODY_REALLYDAMAGED ? "SoundOnReallyDamaged" : nullptr;
+}
+
 std::string ActiveBody::damageStateSound(const ThingTemplate &tt, BodyDamageType state)
 {
-	const char *row = state == BODY_DAMAGED ? "SoundOnDamaged" : state == BODY_REALLYDAMAGED ? "SoundOnReallyDamaged" : nullptr;
-	if (!row)
-	{
-		return std::string();
-	}
-	const FieldValue *f = tt.getFinalOverride()->findField(row);
-	const RawTokens *raw = f ? std::get_if<RawTokens>(f) : nullptr;
-	if (!raw || raw->tokens.empty() || AsciiStringUtil::compareNoCase(raw->tokens.front(), "NoSound") == 0)
-	{
-		return std::string();
-	}
-	const std::string &token = raw->tokens.front();
-	if (token.size() >= 7 && AsciiStringUtil::compareNoCase(token.substr(0, 7), "+SOUND:") == 0)
-	{
-		return token.substr(7);
-	}
-	return token;
+	const char *row = damageStateRow(state);
+	return row ? ObjectSounds::templateRow(tt, row) : std::string();
 }
 
 // lane FX-4: the loops RW 0x8C4395 (attemptDamage) / RW 0x8C3139 (attemptHealing) run over the object's modules in list order: each module's DAMAGE

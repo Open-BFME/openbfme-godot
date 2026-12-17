@@ -150,6 +150,10 @@ struct ScriptParseContext
 	OrCondition *currentOr = nullptr;
 };
 
+// S-7710: a KIND_OF_PARAM whose name the parser did not find in the KindOf table (retail throws ERROR_BUG at RW 0x7B68CB and the map does not load;
+// the port keeps the stored index). An empty name and the legacy names CRUSHER / CRUSHABLE / OVERLAPPABLE are not unknown.
+bool kindOfParameterUnknown(const ScriptParameter &p);
+
 namespace ScriptsParse
 {
 // Registers PlayerScriptsList and its children on `file`.

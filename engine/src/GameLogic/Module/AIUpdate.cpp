@@ -7,6 +7,7 @@
 #include "GameLogic/Module/AmbientAIUpdate.h"
 #include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/AI/AIFollowPathAsTeam.h"
+#include "GameLogic/AI/AICombineState.h"
 #include "GameLogic/AI/AIGarrisonStates.h"
 #include "GameLogic/AI/TurretAI.h"
 #include "Common/Thing/RawModuleData.h"
@@ -22,6 +23,7 @@
 #include "Common/Thing/ModuleFactory.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/AI/AIEmotionStates.h"
+#include "GameLogic/AI/AIBurningDeathState.h"
 #include "GameLogic/Module/SiegeModules.h"
 #include "GameLogic/Module/SquishCollide.h"
 #include "GameLogic/AI/AIAttackMelee.h"
@@ -675,11 +677,13 @@ std::unique_ptr<AIStateMachine> AIUpdateInterface::makeStateMachine()
 	m->defineState(AI_HORDE_ENTER, makeHordeEnterState(*m), AI_IDLE, AI_IDLE);
 	m->defineState(AI_HORDE_EXIT, makeHordeExitState(*m), AI_IDLE, AI_IDLE);
 	m->defineState(AI_MOVE_TO_POSITION_AND_ENTER, makeMoveToPositionAndEnterState(*m), AI_IDLE, AI_IDLE);
+	m->defineState(AI_COMBINE, makeCombineState(*m), AI_IDLE, AI_IDLE); // lane COMBINE-1: RW 0x754066 (state 60, AICombineState; success and failure idle)
 	// lane MODULES-3 (RW 0x753755): the emotion states (AIEmotionStates.cpp); the panic state's success goes on to the cower state (as a temporary state it just ends)
 	m->defineState(AI_PANIC, std::make_unique<AIPanicState>(*m, false), AI_PANIC_COWER, AI_IDLE);
 	m->defineState(AI_PANIC_COWER, std::make_unique<AIPanicState>(*m, true), AI_IDLE, AI_IDLE);
 	m->defineState(AI_BACK_AWAY, std::make_unique<AIBackAwayState>(*m), AI_IDLE, AI_IDLE);
 	m->defineState(AI_QUARREL, std::make_unique<AIQuarrelState>(*m), AI_IDLE, AI_IDLE);
+	m->defineState(AI_BURNING_DEATH, std::make_unique<AIBurningDeathState>(*m), AI_IDLE, AI_IDLE); // TOP20 #21: RW 0x75393A (AIBurningDeathState.cpp)
 	m->defineState(AI_FACE_OBJECT_IDLE, std::make_unique<AIFaceObjectIdleState>(*m), AI_IDLE, AI_IDLE);
 	m->defineState(AI_FACE_POSITION, std::make_unique<AIFacePositionState>(*m), AI_IDLE, AI_IDLE); // lane SIEGE-1: RW 0x753755 state 0x25 (RW 0x7449D4 mode 0)
 	m->defineState(AI_FACE_OBJECT, std::make_unique<AIFaceState>(*m, true), AI_IDLE, AI_IDLE);
@@ -697,6 +701,9 @@ std::unique_ptr<AIStateMachine> AIUpdateInterface::makeStateMachine()
 	// RW 0x753E1E .. 0x753E2B: defineState(0x12, wander, success 0 = idle, failure 0x28 = AIRunAwayPanicState). State 0x28 is not ported (S-7581):
 	// the failure goes to AI_PANIC (0x14) instead, a registered substitution (S-7581's text)
 	m->defineState(AI_WANDER, std::make_unique<AIWanderState>(*m), AI_IDLE, AI_PANIC);
+	// RW 0x7538D3 .. 0x753912: 0x28 and 0x29 lead to each other on success and on failure
+	m->defineState(AI_MOVE_AWAY_FROM_REPULSORS, std::make_unique<AIMoveAwayFromRepulsorsState>(*m), AI_WANDER_IN_PLACE, AI_WANDER_IN_PLACE);
+	m->defineState(AI_WANDER_IN_PLACE, std::make_unique<AIWanderInPlaceState>(*m), AI_MOVE_AWAY_FROM_REPULSORS, AI_MOVE_AWAY_FROM_REPULSORS);
 	// lane WARG-1 (RW 0x753755): the attack-follow states, 0x23 (RW 0x750AE7(machine, 1)) then 0x22 (asTeam 0), both ending in idle
 	m->defineState(AI_ATTACK_FOLLOW_WAYPOINT_PATH_AS_TEAM, std::make_unique<AIAttackFollowWaypointPathState>(*m, true), AI_IDLE, AI_IDLE);
 	m->defineState(AI_ATTACK_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS, std::make_unique<AIAttackFollowWaypointPathState>(*m, false), AI_IDLE, AI_IDLE);
@@ -890,6 +897,7 @@ UpdateSleepTime AIUpdateInterface::update()
 	else
 	{
 		unsigned sleep = (unsigned)UPDATE_SLEEP_FOREVER;
+		m_completedWaypoint = -1; // RW 0x66971E: AI + 0x13C cleared before the machine runs (TEAM_REACHED_WAYPOINTS_END reads it)
 		// lane MODCOMPAT-MOD1: RW 0x669725 .. 0x66974E: AI + 0x3E0 = a machine is kept (AI + 0x34) around the machine's update (endTemporaryStateMachine reads it)
 		m_updatingWithTemporaryMachine = m_temporaryKeptMachine != nullptr;
 		const StateReturnType st = m_machine->updateStateMachine();
@@ -942,6 +950,10 @@ UpdateSleepTime AIUpdateInterface::update()
 			moverSleep = (unsigned)UPDATE_SLEEP_FOREVER;
 		}
 		finalSleep = moverSleep;
+		if (m_completedWaypoint >= 0)
+		{
+			finalSleep = (unsigned)UPDATE_SLEEP_NONE; // RW 0x669916 .. 0x669929: a waypoint completed in this update: the next frame clears it
+		}
 		m_world->noteStop(kStopUpdate);
 	}
 	m_isInUpdate = false;
@@ -2363,6 +2375,11 @@ void AIUpdateInterface::crc(StateHasher &h) const
 		h.addU32(0x68u);
 		h.addU32(m_guardTeam);
 	}
+	if (m_guardObject != INVALID_ID) // hashed while an object guard's object is set (AI + 0x64)
+	{
+		h.addU32(0x64u);
+		h.addU32(m_guardObject);
+	}
 	if (m_attackInfoOverride) // lane BFME2CAMP1: hashed once a script or the team set AI + 0x70
 	{
 		h.addU32(0x70u);
@@ -2376,6 +2393,11 @@ void AIUpdateInterface::crc(StateHasher &h) const
 	if (m_victimAutoAcquired) // lane APPROACHGIVEUP-1: RW AI + 0x3C7, hashed while set
 	{
 		h.addU32(0x3C7u);
+	}
+	if (m_completedWaypoint >= 0) // RW AI + 0x13C, hashed while set (one AI update at most)
+	{
+		h.addU32(0x13Cu);
+		h.addI32(m_completedWaypoint);
 	}
 	if (m_attitude != 0) // lane SCRIPT-3: hashed once a script changed it
 	{
