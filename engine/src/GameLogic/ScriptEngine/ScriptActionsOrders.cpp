@@ -35,6 +35,14 @@
 //     centre over its live members (RW 0x7A02E1), once; up to the count: over the source prototype's teams, newest first (prototype + 0x334), their
 //     members in order: of the type (RW 0x73D5C2, or the list, RW 0x778EA0), not DISABLED_HELD (+ 0x1C8 bit 3), recruitable (AI + 0x3BE): the nearest by
 //     the squared 2D distance, a tie going to the later one (<=); it joins the destination (Object::setTeam RW 0x69954A).
+//   * RECRUIT_COMBO_UNITS_FROM_TEAM (535) RW 0x7CEB9B -> RW 0x7CAE09 -> Team RW 0x7A4606: the destination (made when missing) and the source; the type's
+//     object list, else a list of the one name. Per name: a COMBO_HORDE template (+ 0x115 bit 6) whose first HordeContain data (ModuleData vslot 0x54)
+//     has two or more SplitHorde entries; their first two SplitResults are the parts. A pass over the source prototype's teams (newest first) and
+//     their members finds one of each part (equivalent, RW 0x73D5C2, or among the part's BuildVariations, RW 0x7A407A, which replaces one already
+//     found); both join the destination player's default team; then the part that is a HORDE asks its HordeContainInterface slot 0x70 (RW 0x871D41)
+//     and slot 0x74 (RW 0x876481) combines the two, the result joins the destination, counts, and the pass repeats; without a combination the next
+//     name. The count is tested only after a pass (RW 0x7A48BE). RotWK 2.01 defines none of the combo templates the nine library uses name
+//     (IsengardCrossbowPikemanComboHorde ... RohanPeasantArcherComboHorde) and no ComboHorde entry (all commented out), so there it does nothing.
 //   * TEAM_RECRUIT_UNITS (397) RW 0x7C2BFB (the case RW 0x7CEAF2 .. 0x7CEB1E) -> Team RW 0x7A491C: params 0 team (RW 0x759FDA, found only), 1 count
 //     (int), 2 unit type (a template RW 0x6D1305 or an object list RW 0x759158). The radius (RW 0x7C2C47 -> RW 0x7A0956(0) over the team's members):
 //     with a live member it is AIData MaxRecruitRadius ([TheGameLogic 0xDE4B40] + 0x18 + 0x5C, read RW 0x7C2C5B), without one the constant 1000000.0
@@ -50,18 +58,42 @@
 //     then + 0x110 = 1 and + 0x111 = the bool parameter (the per-team recruitable override the gate above reads).
 //   * SET_UNIT_REFERENCE (376) RW 0x7C2AAC(ref, unit, 0): the unit (RW 0x75A3D8); the side's reference map (RW 0x608397) and the named cache (RW 0x60A1D5).
 //     SET_UNIT_REFERENCE_TO_REFERENCE (378) is RW 0x7C2AAC(ref, source, 1) -> RW 0x608504 (ScriptActionsUnits.cpp, lane MODCOMPAT-AI).
+//   * SET_TEAM_REFERENCE (377) RW 0x7CAFA5 case 0x179 (RW 0x7CE7C4) -> RW 0x7C2B5F(ref, team, 0): the team (RW 0x759FDA(name, 0): found, never made),
+//     then ScriptEngine RW 0x608627(ref, team) without a test: the team references (+ 0x191C4) by (the current side, the name as given) take the team's
+//     id (+ 0x34); the team lookup RW 0x759FDA answers them (ScriptConditions::team). A team it does not find is read as null + 0x34 there (S-7770).
+//     SET_TEAM_REFERENCE_TO_REFERNECE (379, RW 0x7C2B5F(ref, source, 1) -> RW 0x608794) has no retail use and is not ported (S-1180 counts it).
 //   * TEAM_GARRISON_SPECIFIC_BUILDING (106) / _INSTANTLY (570) RW 0x7C7091 (BFME2 ScriptActions_garrison.cpp): the team, the named building with a contain
 //     (+ 0x258). Instantly: every raw member but a HORDE_MEMBER -> RW 0x7C5DCE: isValidContainerFor(member, 1, 0) (slot 0x98), addToContain (slot 0x9C),
 //     and a HORDE whose contain has a horde interface (slot 0x7C) -> RW 0x7C562E: each member of its list (slot 0x10C) leaves the horde for the garrison
 //     (slot 0xA8) and is added. Otherwise: the contain's entered-player mask (slot 0x144, RW 0x5F2DC6); a non-STRUCTURE or an entered contain must have been
 //     entered by the team's player (the mask equals 1 << its index); then the AI group enters (RW 0x7724BE: aiEnterObject(building, CMD_FROM_SCRIPT), AI
 //     command 0x17, RW 0x66C5A4).
+//   * TEAM_GARRISON_TEAM_INSTANTLY (573) RW 0x7CCC25 -> RW 0x7C7998(troops, containers, 1) (its only caller): both teams (RW 0x759FDA(name, 0); either missing:
+//     nothing); the ids of every container-team member, retail order (RW 0x66362D walks from the newest member), taken once; a cursor at the first; every
+//     troop member, retail order, but a HORDE_MEMBER (status 0x26) or one already contained (Object + 0x27C) -> RW 0x7C5E29: from the cursor on, each id
+//     once, the cursor moving on (and wrapping) before the test, the first object that exists, is not the member, has a contain and lets it in (slot
+//     0x98(member, 1, !instantly)) -> RW 0x7C5DCE as above. The cursor lives across the members, so they are dealt out round robin.
 //   * NAMED_GARRISON_SPECIFIC_BUILDING (110) / _INSTANTLY (567) RW 0x7C9925 (BFME2 ScriptActions_garrison.cpp doUnitGarrisonSpecificBuilding, tier B): the
 //     unit with an AI, the building with a contain; the entered mask as for the team, but the exception is a GARRISON (template + 0x116 bit 6) nobody
 //     entered; isValidContainerFor(unit, 1, !instantly); instantly the unit (and a horde's members, RW 0x7C562E) goes in, else aiEnterObject(building,
 //     CMD_FROM_SCRIPT).
+//   * TEAM_LOAD_TRANSPORTS (52) RW 0x7CBF91 -> RW 0x7C8F1E (ZH ScriptActions::doLoadAllTransports with PartitionSolver, tier B): the team (RW 0x759FDA;
+//     none: nothing); its members in retail's order (RW 0x66362D / 0x6632C9, the newest first). A TRANSPORT (template + 0x10A bit 5, KindOf 21) with a
+//     contain (+ 0x258) is a space {id (+ 0x74), the contain's slot 0x70 getContainMax}; one without a contain is skipped. Any other member is replaced by
+//     its container (+ 0x27C) when that is a HORDE (+ 0x115 bit 5) and is an entry {id, TransportSlotCount (RW 0x69029B)} unless its id is listed already
+//     (RotWK only: ZH has no horde step and no duplicate test). PartitionSolver(entries, spaces, PREFER_FAST_SOLUTION 0) (RW 0x96EE48), solve (RW 0x96F0B3):
+//     both lists sorted by the size, largest first (STLport std::sort RW 0x96F070, introsort RW 0x96EFE3 + final insertion sort RW 0x96EF7E, the comparator
+//     RW 0x96E8D0 an unsigned a.size > b.size); each entry in that order goes to the first space whose remaining size is at least its own (unsigned `jbe`),
+//     which shrinks by it; an entry that fits nowhere is left out. Per pair of the solution (RW 0x8F1151) in order: both objects by id (RW 0x449681), the
+//     entry with an AI (+ 0x260) gets aiEnterObject(space, CMD_FROM_SCRIPT) (RW 0x66C5A4); RotWK does not call ZH's chooseLocomotorSet first. The
+//     capacity is the whole getContainMax: riders already inside are not counted.
 //   * SET_PLAYER_MONEY_TO_COUNTER (404) RW 0x7C3655: the money of the mask's players summed into the counter. SET_PLAYER_KILLS_OF_TYPE_TO_COUNTER (420)
 //     RW 0x7C38F6: the one player of the mask (RW 0x6A85B6), its ScoreKeeper's kills of the raw type name (RW 0x79E4D8) into the counter.
+//     SET_PLAYER_KILLS_OF_KINDOF_TO_COUNTER (421) RW 0x7C395E: the same player, its kills of the templates with the KindOf bit (RW 0x79E47A).
+//   * UNIT_SET_MODELCONDITION (328) RW 0x7CD989 -> RW 0x7C17FD (unit, value, flag = the boolean != 0) / TEAM_SET_MODELCONDITION (329) RW 0x7CD9BA ->
+//     RW 0x7C1823 (the team RW 0x759FDA(name, 0), every member in the team's order RW 0x66362D / 0x6632C9): RW 0x7C1781: value 2 / 3 / 4 -> USER_2 /
+//     USER_3 / USER_4 (bits 0xB9 .. 0xBB), anything else USER_1 (0xB8); the bit of Object + 0x10C set or cleared only when it differs, then RW 0x68B53C
+//     (the drawable told)
 //   * UNIT_SET_MODELCONDITION_FOR_DURATION (434) RW 0x7C6404 (BFME2 ScriptActions_modelConditionTimed.cpp, tier A): the unit; the model condition whose name
 //     equals the parameter (case kept, the 591 names RW 0xD9FAD8); frames = _ftol2(5 * seconds) (x87); Object RW 0x695209(bit, frames, fraction) (BFME2
 //     ObjectModelConditionFraction.cpp): the horde of the object (RW 0x693A1A(0)) with a horde interface gives its member list: wanted =
@@ -92,7 +124,8 @@
 // INFERENCE / NOT PORTED: the AI recruitable flag (AI + 0x3BE) is read as true (ZH's default; its only writer, the panel flag AI_Recruitable, is not
 // ported, S-1186); (lane BFME2CAMP1 ported the area guards UNIT_ / TEAM_GUARD_AREA[_FROM_POSITION] and the squad attacks TEAM_ / NAMED_ATTACK_TEAM,
 // AIHunt.cpp); the command-button types that Object::doCommandButton* lacks (fire weapon, the message-stream commands ..., stop S-5305) are noted by
-// name (S-1190).
+// name (S-1190). RECRUIT_COMBO_UNITS_FROM_TEAM: the horde combination itself (slot 0x74, RW 0x876481) and slot 0x70's leader / banner carrier path
+// are not ported (S-7680: noted, nothing recruited; the pair stays in the default team).
 
 #include "GameLogic/ScriptEngine/ScriptActions.h"
 #include "Common/PlayerHeroList.h"
@@ -119,6 +152,7 @@
 #include "GameLogic/Module/CommandButtonHuntUpdate.h"
 #include "GameLogic/Module/SpawnBehavior.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
+#include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/ObjectCommandButton.h"
@@ -126,11 +160,14 @@
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/Object/Contain/OpenContainRuntime.h"
+#include "GameLogic/Object/Contain/TransportContainRuntime.h"
+#include "GameLogic/LivingWorld/StlportAlgorithm.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/SimMath.h"
 
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -153,6 +190,46 @@ bool hasStatus(const Object &o, const char *name)
 {
 	const int b = ObjectTemplateInfoBuilder::objectStatusIndex(name);
 	return b >= 0 && o.testStatus((unsigned)b);
+}
+
+// contain slot 0x70 getContainMax: OpenContain's ContainMax (RW 0x86584C) and its subclasses' (TransportContain's Slots RW 0x869F86, ...); RotWK's
+// HordeContain derives from TransportContain (its contain vtable RW 0xC5B480, slot 0x70 = RW 0x869F86: data + 0x98, the Slots the horde interface's
+// slot 10 RW 0x86C8AC answers too). The port has no other ContainModuleInterface class.
+int containMaxOf(ContainModuleInterface &c)
+{
+	if (const OpenContain *open = dynamic_cast<const OpenContain *>(&c))
+	{
+		return open->getContainMax();
+	}
+	if (HordeContainInterface *h = c.getHordeContainInterface())
+	{
+		return h->getSlotCapacity();
+	}
+	return 0;
+}
+
+// TEAM_LOAD_TRANSPORTS RW 0x7C8F1E: the entries and spaces as {object id, size}; PartitionSolver::solve RW 0x96F0B3 with PREFER_FAST_SOLUTION
+typedef std::pair<ObjectID, std::uint32_t> LoadSize;
+
+std::vector<std::pair<ObjectID, ObjectID>> partitionFast(std::vector<LoadSize> entries, std::vector<LoadSize> spaces)
+{
+	auto larger = [](const LoadSize &a, const LoadSize &b) { return a.second > b.second; }; // RW 0x96E8D0: cmp / sbb, unsigned
+	Stlport::sort(entries, larger); // RW 0x96F12F -> RW 0x96F070
+	Stlport::sort(spaces, larger);  // RW 0x96F13C
+	std::vector<std::pair<ObjectID, ObjectID>> solution;
+	for (const LoadSize &e : entries) // RW 0x96F172 .. 0x96F1D4
+	{
+		for (LoadSize &s : spaces)
+		{
+			if (e.second <= s.second) // RW 0x96F187: jbe
+			{
+				s.second -= e.second; // RW 0x96F1A8
+				solution.emplace_back(e.first, s.first); // RW 0x96F1C0
+				break;
+			}
+		}
+	}
+	return solution;
 }
 
 bool endsWith(const std::string &s, const char *tail)
@@ -366,6 +443,29 @@ void garrisonNow(ContainModuleInterface &contain, Object &u)
 	}
 }
 
+// RW 0x7C5E29 (see the header): from the cursor on, each container id once; the cursor moves on before the test and wraps
+ContainModuleInterface *nextContainerFor(GameLogic &logic, const std::vector<ObjectID> &ids, size_t &cursor, Object &u, bool checkPath)
+{
+	for (size_t tries = 0; tries < ids.size(); ++tries)
+	{
+		Object *c = logic.findObjectByID(ids[cursor]); // RW 0x449681
+		cursor = (cursor + 1) % ids.size();            // RW 0x7C5E52 .. 0x7C5E5E
+		// RW checks the unit itself (c != u); the port also refuses a container whose containment chain already reaches the unit (a boat riding in
+		// this boat): entering it would close a cycle. INFERENCE: what retail's isValidContainerFor (slot 0x98) does with such a container was not read
+		bool insideU = false;
+		for (const Object *up = c; up && !insideU; up = up->getContainedBy())
+		{
+			insideU = up->getID() == u.getID();
+		}
+		ContainModuleInterface *contain = c && !insideU ? c->getContain() : nullptr;
+		if (contain && contain->isValidContainerFor(u, true, checkPath)) // slot 0x98(member, 1, flag)
+		{
+			return contain;
+		}
+	}
+	return nullptr;
+}
+
 // RW 0x7C112E (see the header): true when a caster was found
 bool fireSpecialPowerAtPosition(ScriptEngine &engine, const std::string &playerName, const SpecialPowerTemplate &sp, const Coord3D &pos)
 {
@@ -398,6 +498,319 @@ bool fireSpecialPowerAtPosition(ScriptEngine &engine, const std::string &playerN
 void noteUnportedButton(ScriptEngine &engine, const std::string &action, const CommandButton &b)
 {
 	engine.note("[S-1190] " + action + ": command button " + b.m_name + " (command " + std::to_string(b.m_command) + ") has a retail case that is not ported");
+}
+
+// CommandButton::isReady (RW 0x75CC3E): a FIRE_WEAPON button (command 0x17) needs its upgrade, if any (RW 0x691421), then the frame at Object + 0x478,
+// which nothing ports (S-1871): not ready, counted and reported. Else the power's module exactly 100 % ready (vslot 8, fld1 / fucompi: an exact compare),
+// or the button's upgrade one the object would take (RW 0x694914) and lacks (RW 0x691421)
+bool commandButtonIsReady(const CommandButton &b, Object &o)
+{
+	const UpgradeTemplate *up = b.m_upgradeName.empty() ? nullptr : Player::resolveUpgrade(b.m_upgradeName, false);
+	if (b.m_command == GUI_COMMAND_FIRE_WEAPON) // RW 0x75CC4A
+	{
+		if (!up || o.hasUpgrade(up))
+		{
+			ActionManager::noteFireWeaponButton(o); // the stop reaches the report (#343 review)
+		}
+		return false;
+	}
+	const SpecialPowerTemplate *sp = TheSpecialPowerStore && !b.m_specialPowerName.empty() ? TheSpecialPowerStore->findSpecialPowerTemplate(b.m_specialPowerName) : nullptr;
+	const SpecialPowerModuleInterface *mod = sp ? SpecialPowerModules::findModule(o, sp) : nullptr; // RW 0x68C26D
+	if (mod && mod->getPercentReady() == 1.0f)
+	{
+		return true;
+	}
+	return up && o.affectedByUpgrade(up) && !o.hasUpgrade(up);
+}
+
+// Object::canUseCommandButton (RW 0x692A75): a button with a power needs the object's module for it (RW 0x68C26D); then the object's command set must hold
+// this very button in one of its 33 slots (RW 0x69156B / RW 0x71EFA2, RW 0x80C837 bound 0x21, a pointer compare); no command set: false
+bool objectCanUseCommandButton(const Object &o, const CommandButton &b)
+{
+	if (!b.m_specialPowerName.empty())
+	{
+		const SpecialPowerTemplate *sp = TheSpecialPowerStore ? TheSpecialPowerStore->findSpecialPowerTemplate(b.m_specialPowerName) : nullptr;
+		if (!sp || !SpecialPowerModules::findModule(o, sp))
+		{
+			return false;
+		}
+	}
+	const CommandSet *set = TheCommandStore ? TheCommandStore->findCommandSet(o.getCommandSetName()) : nullptr;
+	for (int i = 0; set && i < CommandSet::MAX_BUTTONS; ++i)
+	{
+		if (set->getCommandButton(i) == &b)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// the enemy filter of the nearest enemy search (vtable 0xC1676C, flags 4, match true: + 0x10 = 4, + 0xC = 1): allow RW 0x66110A, `relTo`'s relationship
+// to the candidate's team (Object + 0x31C, RW 0x6ADBEB) is ENEMIES; its player layers RW 0x6610E2 -> RW 0x6A8695(relTo's index, 4 | 1, false): relTo's own
+// layer (flag 1) and each other player's (RW 0x6A844E, index order) whose default team (Player + 0x30C) relTo sees as ENEMIES (RW 0x6ADBEB). A candidate
+// of a player outside the mask is never read unless its team has relationship overrides (layer -1, always walked; RW 0x68EE53). INFERENCE: a null relTo
+// crashes retail (RW 0x6610E8 reads Player + 0x54); the port allows nothing and walks only layer -1
+class NearestEnemyFilter : public PartitionFilter
+{
+public:
+	NearestEnemyFilter(const PlayerList &players, const Player *relTo)
+		: m_relTo(relTo)
+	{
+		if (!relTo)
+		{
+			return;
+		}
+		const int self = relTo->getPlayerIndex();
+		m_mask = self >= 0 && self < 32 ? 1u << self : 0u;
+		for (int i = 0; i < players.getPlayerCount(); ++i)
+		{
+			const Player *q = players.getNthPlayer(i);
+			const int k = q ? q->getPlayerIndex() : -1;
+			if (q && q != relTo && k >= 0 && k < 32 && relTo->getRelationship(q->getDefaultTeam()) == ENEMIES)
+			{
+				m_mask |= 1u << k;
+			}
+		}
+	}
+	bool allow(Object &c) override { return m_relTo && m_relTo->getRelationship(c.getTeam()) == ENEMIES; }
+	std::uint32_t playerLayerMask() const override { return m_mask; }
+
+private:
+	const Player *m_relTo;
+	std::uint32_t m_mask = 0;
+};
+
+// the target search of NAMED_ / TEAM_ALL_USE_COMMANDBUTTON_ON_NEAREST_ENEMY_UNIT (RW 0x7BE3FA .. 0x7BE54E, RW 0x7C1C25 .. 0x7C1D78): the closest object
+// (RW 0xA39090: 1000000.0f from RW 0xBDCDC0, FROM_CENTER_2D) that is an enemy of `relTo` on the filter's player layers (NearestEnemyFilter), for a button
+// without NEED_TARGET_POS also a valid target of `validSource` (vtable 0xC36084 -> RW 0x6611FD -> RW 0x75CF21 with CMD_FROM_SCRIPT), none of INERT,
+// UNATTACKABLE and NOT_AUTOACQUIRABLE (KindOf 89 / 54 / 130 set at ebp-0x55 / -0x5A / -0x50, RW 0x445139 with the mask as must-be-clear) and on the
+// same map as `mapRef` (vtable 0xC0F374 -> RW 0x660E93). The filters in retail's order (RW 0xA394C0 appends); no stealth, shroud or alive test
+Object *nearestEnemyForButton(GameLogic &logic, const Coord3D &from, Player *relTo, const Object &mapRef, Object &validSource, const CommandButton &b)
+{
+	static const int kInert = ObjectTemplateInfoBuilder::kindOfIndex("INERT");
+	static const int kUnattackable = ObjectTemplateInfoBuilder::kindOfIndex("UNATTACKABLE");
+	static const int kNotAutoAcquirable = ObjectTemplateInfoBuilder::kindOfIndex("NOT_AUTOACQUIRABLE");
+	if (kInert < 0 || kUnattackable < 0 || kNotAutoAcquirable < 0)
+	{
+		throw std::logic_error("RW 0x7BE3FF: a KindOf of the nearest enemy search is unknown");
+	}
+	auto allowedKind = [](Object &c) { return !c.isKindOf((unsigned)kInert) && !c.isKindOf((unsigned)kUnattackable) && !c.isKindOf((unsigned)kNotAutoAcquirable); };
+	auto sameMap = [&mapRef](Object &c) { return mapRef.isOffMap() == c.isOffMap(); };
+	auto validTarget = [&validSource, &b](Object &c) { return ActionManager::canUseCommandButtonAtObject(validSource, b, c, CMD_FROM_SCRIPT); };
+	NearestEnemyFilter fEnemy(logic.players(), relTo);
+	PartitionFilterFn<decltype(allowedKind)> fKind(allowedKind);
+	PartitionFilterFn<decltype(sameMap)> fSameMap(sameMap);
+	PartitionFilterFn<decltype(validTarget)> fValid(validTarget);
+	if (b.hasOption(COMMAND_OPTION_NEED_TARGET_POS)) // + 0x1C bit 5
+	{
+		return logic.partition().getClosestObject(from, 1000000.0f, FROM_CENTER_2D, { &fEnemy, &fKind, &fSameMap });
+	}
+	return logic.partition().getClosestObject(from, 1000000.0f, FROM_CENTER_2D, { &fEnemy, &fValid, &fKind, &fSameMap });
+}
+
+// the button run on a target found by nearestEnemyForButton: its position for NEED_TARGET_POS (RW 0x6979D9), else the object (RW 0x697890)
+bool doCommandButtonOnTarget(Object &o, const CommandButton &b, Object &target)
+{
+	return b.hasOption(COMMAND_OPTION_NEED_TARGET_POS) ? ObjectCommandButton::doCommandButtonAtPosition(o, &b, *target.getPosition(), CMD_FROM_SCRIPT)
+	                                                   : ObjectCommandButton::doCommandButtonAtObject(o, &b, &target, CMD_FROM_SCRIPT);
+}
+
+// RW 0x7A407A(ecx = the object's template, eax = ref): the object's template name (+ 0x64) is one of ref's BuildVariations (+ 0x330), compared exactly
+// (RW 0x4065AA); an empty list answers false
+bool inBuildVariations(GameLogic &logic, const ThingTemplate *objectTemplate, const ThingTemplate *ref)
+{
+	if (!objectTemplate || !ref)
+	{
+		return false;
+	}
+	for (const std::string &n : logic.templateInfo(ref).buildVariations)
+	{
+		if (n == objectTemplate->getName())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// HordeContainInterface vslot 0x70 (RW 0x871D41) of the horde `owner`, asked by RW 0x7A4847 / 0x7A4878 whether `other` can join it
+enum class ComboTest
+{
+	NO,
+	YES,        // retail goes on to the combination (vslot 0x74), not ported: S-7680
+	LEADER_PATH // `other` is no horde and in none: the LeadersAllowed / BannerCarriersAllowed tests (RW 0x871DFE .. 0x871E82), not ported: S-7680
+};
+
+ComboTest hordeCanCombine(const Object &owner, const HordeContainModuleData &data, const Object *other)
+{
+	// RW 0x871D52 .. 0x871DC6, in this order: `other` effectively dead (+ 0x458 bit 0), its status 0x3B (DEPLOYED) or 0x3E (TEMPORARILY_DEFECTED), the
+	// owner's 0x3E, any disabled bit of `other` (RW 0x9325B4 over + 0x1C8), its model condition 0xDA (JUST_BUILT, RW 0x46E918 over + 0x10C)
+	if (!other || other->isEffectivelyDead() || other->testStatus(0x3B) || other->testStatus(0x3E) || owner.testStatus(0x3E) ||
+		other->getDisabledMask() != 0 || other->testModelCondition(0xDA))
+	{
+		return ComboTest::NO;
+	}
+	const Object *otherHorde = other->getHordeObject(false); // RW 0x693A1A(0)
+	if (owner.getControllingPlayer() != other->getControllingPlayer()) // RW 0x68B678 twice, RW 0x871DEC
+	{
+		return ComboTest::NO;
+	}
+	if (!otherHorde)
+	{
+		return ComboTest::LEADER_PATH;
+	}
+	if (otherHorde == &owner) // RW 0x871E92
+	{
+		return ComboTest::NO;
+	}
+	// RW 0x87043B: the owner's ComboHorde entries (module data + 0x198) in order, the first whose Target equals the other horde's template name
+	// (+ 0x64, exact: RW 0x4065AA); none: no
+	bool named = false;
+	for (const ComboHordeEntry &e : data.m_comboHorde)
+	{
+		if (e.target == otherHorde->getTemplate()->getName())
+		{
+			named = true;
+			break;
+		}
+	}
+	if (!named)
+	{
+		return ComboTest::NO;
+	}
+	// RW 0x871ECE .. 0x871F02: neither the other horde nor the owner UNDER_CONSTRUCTION (2) or UNSELECTABLE (3)
+	if (otherHorde->testStatus(2) || otherHorde->testStatus(3) || owner.testStatus(2) || owner.testStatus(3))
+	{
+		return ComboTest::NO;
+	}
+	return ComboTest::YES;
+}
+
+// Team RW 0x7A4606 (dst = this, the type names, the count, the source team): the number recruited. See the header (RECRUIT_COMBO_UNITS_FROM_TEAM)
+std::int32_t recruitComboUnits(ScriptEngine &engine, GameLogic &logic, Team &dst, const std::vector<std::string> &types, std::int32_t count, Team &src)
+{
+	static const int comboHorde = ObjectTemplateInfoBuilder::kindOfIndex("COMBO_HORDE"); // template + 0x115 bit 6
+	static const int horde = ObjectTemplateInfoBuilder::kindOfIndex("HORDE");             // template + 0x114 & 0x2000 (+ 0x115 bit 5)
+	std::int32_t recruited = 0;
+	// RW 0x7A4616 .. 0x7A463E: no source, no list or an empty one: 0. Retail reads the source's prototype (+ 0x30) without a test; this Team may have none
+	if (!src.getPrototype() || types.empty() || comboHorde < 0 || horde < 0)
+	{
+		return 0;
+	}
+	for (const std::string &typeName : types) // RW 0x7A4656 .. 0x7A48EE: the names in order (RW 0x603B6A)
+	{
+		// RW 0x7A4673 .. 0x7A4687: the name's template (RW 0x6D1305), a COMBO_HORDE
+		const ThingTemplate *combo = logic.things().findTemplate(typeName);
+		if (!combo || !MaskTest(logic.templateInfo(combo).kindOf, (unsigned)comboHorde))
+		{
+			continue;
+		}
+		// RW 0x7A468D .. 0x7A46CB: the first behavior module (template + 0x2E4, 0x14-byte entries, RW 0x73C667) whose data answers ModuleData vslot 0x54
+		// (HordeContain's data RW 0xC5BE10: RW 0x8CEF91 returns itself; the base RW 0x851E97 null). INFERENCE: HorseHordeContain's data (the port's
+		// same class) answers too and no other data class does
+		const HordeContainModuleData *data = nullptr;
+		for (const ThingTemplate::Nugget &n : combo->behaviorModules().nuggets())
+		{
+			if (const auto *typed = dynamic_cast<const HordeContainBehaviorData *>(n.data.get()))
+			{
+				data = &typed->horde;
+				break;
+			}
+		}
+		// RW 0x7A46D0 .. 0x7A4721: its SplitHorde list (+ 0x1A4, entry pointers) holds more than one entry; the first two SplitResults name templates
+		if (!data || data->m_splitHorde.size() <= 1)
+		{
+			continue;
+		}
+		const ThingTemplate *ta = logic.things().findTemplate(data->m_splitHorde[0].splitResult);
+		const ThingTemplate *tb = logic.things().findTemplate(data->m_splitHorde[1].splitResult);
+		if (!ta || !tb)
+		{
+			continue;
+		}
+		for (;;) // RW 0x7A4734: one pass per combination
+		{
+			Object *first = nullptr;
+			Object *second = nullptr;
+			bool combined = false; // RW 0x7A4744 (ebp - 0xD)
+			// RW 0x7A4734 .. 0x7A47E1: the source prototype's teams from the list head (+ 0x334, newest first; the next + 0x40, RW 0x895BF7), their members
+			// newest first (RW 0x66362D / 0x6632C9, head insertion RW 0x68AD89), until both are found. For the first SplitResult: while none is found, a member equivalent to it
+			// (RW 0x73D5C2); then (and when that fails) a member among its BuildVariations (RW 0x7A407A) replaces the one found. A member taken for the
+			// first is not tried for the second; the second the same way
+			const std::vector<Team *> instances = src.getPrototype()->teams();
+			for (auto it = instances.rbegin(); it != instances.rend() && !(first && second); ++it)
+			{
+				for (Object *o = (*it)->getLastMember(); o; o = o->friend_teamPrev())
+				{
+					const ThingTemplate *t = o->getTemplate();
+					if ((!first && ScriptConditions::equivalentTemplates(t, ta)) || inBuildVariations(logic, t, ta))
+					{
+						first = o;
+					}
+					else if ((!second && ScriptConditions::equivalentTemplates(t, tb)) || inBuildVariations(logic, t, tb))
+					{
+						second = o;
+					}
+					if (first && second)
+					{
+						break;
+					}
+				}
+			}
+			if (first && second)
+			{
+				// RW 0x7A47F9: the squared edge distance of the two (RW 0x66352C) is read only for the combined object below (none in this port)
+				if (Player *p = dst.getControllingPlayer()) // RW 0x7A4805 (RW 0x79FD6F): both join that player's default team (+ 0x30C), RW 0x69954A
+				{
+					Team *def = p->getDefaultTeam();
+					first->setTeam(def);
+					second->setTeam(def);
+				}
+				// RW 0x7A4825 .. 0x7A4889: the first when its template is a HORDE, else the second when its is, asks its horde interface (RW 0x68C866)
+				// slot 0x70 for the other; yes: slot 0x74(other, horde, 0) makes the combination
+				Object *hordeObject = nullptr;
+				Object *other = nullptr;
+				if (MaskTest(logic.templateInfo(first->getTemplate()).kindOf, (unsigned)horde))
+				{
+					hordeObject = first;
+					other = second;
+				}
+				else if (MaskTest(logic.templateInfo(second->getTemplate()).kindOf, (unsigned)horde))
+				{
+					hordeObject = second;
+					other = first;
+				}
+				ContainModuleInterface *contain = hordeObject ? hordeObject->getContain() : nullptr;
+				const HordeContain *hc = contain && contain->getHordeContainInterface() ? dynamic_cast<const HordeContain *>(contain) : nullptr;
+				if (hc)
+				{
+					const ComboTest test = hordeCanCombine(*hordeObject, hc->hordeData(), other);
+					if (test != ComboTest::NO)
+					{
+						// retail: YES -> slot 0x74 (RW 0x876481) makes the combined object, which joins `dst` (RW 0x7A4897), counts, sets the flag and, when
+						// the pair's squared edge distance is above 22500 (150^2, RW 0xC31554), is teleported to its own position (RW 0x696E63(pos, 0));
+						// LEADER_PATH -> the leader / banner carrier tests decide first. Neither is ported: nothing is recruited (as a null result)
+						engine.note(std::string("[S-7680] RECRUIT_COMBO_UNITS_FROM_TEAM: ") +
+							(test == ComboTest::YES ? "the horde combination (HordeContainInterface slot 0x74, RW 0x876481)"
+													: "the leader / banner carrier test of the horde combination (slot 0x70, RW 0x871DFE)") +
+							" is not ported; " + hordeObject->getTemplate()->getName() + " and " + other->getTemplate()->getName() + " stay apart");
+					}
+				}
+			}
+			// RW 0x7A48BE .. 0x7A48CA: the count reached ends the worker, also after a pass without a combination (a count of 0 or less ends it after the
+			// first such pass); a combination scans again, otherwise the next name
+			if (recruited >= count)
+			{
+				return recruited;
+			}
+			if (!combined)
+			{
+				break;
+			}
+		}
+	}
+	return recruited;
 }
 
 } // namespace
@@ -745,6 +1158,26 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 		}
 		return true;
 	}
+	if (name == "RECRUIT_COMBO_UNITS_FROM_TEAM")
+	{
+		// RW 0x7CEB9B (case 535) -> RW 0x7CAE09(team, count, type, source): the destination made when missing (RW 0x759FDA(.., 1)), the source found
+		// only; the type's object list (RW 0x759158), else a list of the one name (RW 0x778E37 / 0x778F6C: no template test) -> Team RW 0x7A4606
+		Team *dst = ScriptConditions::team(engine, param(a, 0).stringValue, true);
+		Team *src = dst ? ScriptConditions::team(engine, param(a, 3).stringValue) : nullptr;
+		if (!dst || !src)
+		{
+			return true;
+		}
+		std::vector<std::string> single;
+		const std::vector<std::string> *types = engine.findObjectList(param(a, 2).stringValue);
+		if (!types)
+		{
+			single.push_back(param(a, 2).stringValue);
+			types = &single;
+		}
+		recruitComboUnits(engine, logic, *dst, *types, param(a, 1).intValue, *src);
+		return true;
+	}
 	if (name == "SET_UNIT_REFERENCE")
 	{
 		if (Object *o = engine.getUnitNamed(param(a, 1).stringValue)) // RW 0x7C2AAC(ref, unit, 0)
@@ -752,6 +1185,20 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 			engine.setReference(param(a, 0).stringValue, *o); // RW 0x7C2AF6 -> RW 0x608397 (lane MODCOMPAT-AI: the side's reference map)
 			engine.nameInCache(param(a, 0).stringValue, *o);  // RW 0x7C2B07 -> RW 0x60A1D5
 		}
+		return true;
+	}
+	if (name == "SET_TEAM_REFERENCE")
+	{
+		// RW 0x7C2B8A .. 0x7C2BAD: RW 0x759FDA(team, 0), then RW 0x608627(ref, team) whatever it answered
+		Team *t = ScriptConditions::team(engine, param(a, 1).stringValue);
+		if (!t)
+		{
+			// RW 0x6086A1: + 0x34 of the team pointer, here null: retail faults. The port leaves the references as they were
+			logic.noteStop("[S-7770] SET_TEAM_REFERENCE names no team (retail reads the missing team's id at RW 0x6086A4 and faults): the reference is "
+						   "left as it was");
+			return true;
+		}
+		engine.setTeamReference(param(a, 0).stringValue, *t);
 		return true;
 	}
 	if (name == "EXIT_SPECIFIC_BUILDING")
@@ -822,6 +1269,84 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 		}
 		return true;
 	}
+	if (name == "TEAM_LOAD_TRANSPORTS")
+	{
+		Team *t = ScriptConditions::team(engine, param(a, 0).stringValue); // RW 0x7C8F1E -> RW 0x759FDA
+		if (!t)
+		{
+			return true;
+		}
+		std::vector<LoadSize> passengers, transports; // RW [ebp - 0x2C] / [ebp - 0x38]
+		for (Object *o = t->getLastMember(); o; o = o->friend_teamPrev()) // RW 0x66362D / 0x6632C9: the newest first
+		{
+			if (isKindOfName(*o, "TRANSPORT")) // template + 0x10A & 0x20
+			{
+				if (ContainModuleInterface *c = o->getContain()) // + 0x258; none: the member is skipped (RW 0x7C8F9D)
+				{
+					transports.emplace_back(o->getID(), (std::uint32_t)containMaxOf(*c)); // slot 0x70 (RW 0x7C8FAF)
+				}
+				continue;
+			}
+			Object *entry = o;
+			Object *holder = o->getContainedBy(); // + 0x27C
+			if (holder && isKindOfName(*holder, "HORDE")) // + 0x115 & 0x20
+			{
+				entry = holder;
+			}
+			const ObjectID id = entry->getID();
+			bool listed = false;
+			for (const LoadSize &p : passengers) // RW 0x7C8FF0: the id already listed
+			{
+				listed = listed || p.first == id;
+			}
+			if (!listed)
+			{
+				passengers.emplace_back(id, (std::uint32_t)TransportContain::transportSlotCount(*entry)); // RW 0x69029B
+			}
+		}
+		for (const auto &pair : partitionFast(passengers, transports)) // RW 0x7C9024 .. 0x7C90AE
+		{
+			Object *unit = logic.findObjectByID(pair.first); // RW 0x449681
+			Object *trans = logic.findObjectByID(pair.second);
+			if (unit && trans && unit->getAIUpdateInterface()) // + 0x260
+			{
+				unit->getAIUpdateInterface()->aiEnterObject(trans, CMD_FROM_SCRIPT); // RW 0x66C5A4(trans, 1)
+			}
+		}
+		return true;
+	}
+	if (name == "TEAM_GARRISON_TEAM_INSTANTLY")
+	{
+		Team *troops = ScriptConditions::team(engine, param(a, 0).stringValue); // RW 0x7C7998: create 0
+		Team *boats = troops ? ScriptConditions::team(engine, param(a, 1).stringValue) : nullptr;
+		if (!boats)
+		{
+			return true;
+		}
+		std::vector<ObjectID> ids; // RW 0x7C79F5 .. 0x7C7A31: every member, retail order (newest first), before anything moves
+		for (Object *o = boats->getLastMember(); o; o = o->friend_teamPrev())
+		{
+			ids.push_back(o->getID());
+		}
+		std::vector<Object *> members; // RW 0x7C7A3F: retail order
+		for (Object *o = troops->getLastMember(); o; o = o->friend_teamPrev())
+		{
+			members.push_back(o);
+		}
+		size_t cursor = 0; // RW 0x7C7A33
+		for (Object *u : members)
+		{
+			if (hasStatus(*u, "HORDE_MEMBER") || u->getContainedBy()) // RW 0x7C7A46 / 0x7C7A53
+			{
+				continue;
+			}
+			if (ContainModuleInterface *contain = nextContainerFor(logic, ids, cursor, *u, false)) // flag = (instantly == 0) = 0 (RW 0x7C7A61)
+			{
+				garrisonNow(*contain, *u); // RW 0x7C5DCE (its second slot 0x98 test answers the same)
+			}
+		}
+		return true;
+	}
 	if (name == "NAMED_GARRISON_SPECIFIC_BUILDING" || name == "NAMED_GARRISON_SPECIFIC_BUILDING_INSTANTLY")
 	{
 		Object *u = engine.getUnitNamed(param(a, 0).stringValue); // RW 0x7C9925: the unit (RW 0x75A3D8) with an AI
@@ -871,6 +1396,55 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 		engine.counter(param(a, 1).stringValue).value = sum;
 		return true;
 	}
+	// PORT-113: the light points of the War of the Ring. The ordinals are the jump table's
+	// (RW 0x7CF857): 351 .. 354 and 405. Each body walks the players of its first parameter (RW 0x758F7C the mask, RW 0x6A85EE the next player)
+	if (name == "PLAYER_GIVE_LIGHT_POINTS")
+	{
+		// case 351, RW 0x7CE5B7 -> RW 0x7BD2D0 (players, amount): Player RW 0x6AB148 (the points, then LightPointsUpSound for a positive amount)
+		for (Player *p : ScriptConditions::players(engine, param(a, 0).stringValue))
+		{
+			p->giveLightPoints(param(a, 1).intValue);
+		}
+		return true;
+	}
+	if (name == "PLAYER_RESET_LIGHT_POINTS")
+	{
+		// case 352, RW 0x7CE5DB -> RW 0x7BD311 (players): Player RW 0x6AA931 (the points become 0, the levels stay)
+		for (Player *p : ScriptConditions::players(engine, param(a, 0).stringValue))
+		{
+			p->resetLightPoints();
+		}
+		return true;
+	}
+	if (name == "PLAYER_GIVE_LIGHT_POINT_LEVEL" || name == "PLAYER_REMOVE_LIGHT_POINT_LEVEL")
+	{
+		// cases 353 / 354, RW 0x7CE5F3 -> RW 0x7BD34F and RW 0x7CE618 -> RW 0x7BD390 (players, level name): Player RW 0x6AA939 / 0x6AA957
+		const bool give = name == "PLAYER_GIVE_LIGHT_POINT_LEVEL";
+		for (Player *p : ScriptConditions::players(engine, param(a, 0).stringValue))
+		{
+			if (give)
+			{
+				p->giveLightPointLevel(param(a, 1).stringValue);
+			}
+			else
+			{
+				p->removeLightPointLevel(param(a, 1).stringValue);
+			}
+		}
+		return true;
+	}
+	if (name == "SET_PLAYER_LIGHT_POINTS_TO_COUNTER")
+	{
+		// case 405, RW 0x7CEC62 -> RW 0x7C36BD (players, counter): the points (RW 0x6AA8F4) of every player of the mask, summed (RW 0x7C36F8), into the
+		// counter (get or create, RW 0x60817A; RW 0x7C371D). No player: 0
+		std::int32_t sum = 0;
+		for (Player *p : ScriptConditions::players(engine, param(a, 0).stringValue))
+		{
+			sum = (std::int32_t)((std::uint32_t)sum + (std::uint32_t)p->getLightPoints());
+		}
+		engine.counter(param(a, 1).stringValue).value = sum;
+		return true;
+	}
 	if (name == "SET_PLAYER_KILLS_OF_TYPE_TO_COUNTER")
 	{
 		// RW 0x7C38F6 (BFME2 Rva003C2E61Do, tier B): the player only for a one-player mask (RW 0x6A85B6); its ScoreKeeper (+ 0x3DC) RW 0x79E4D8(the raw type
@@ -888,6 +1462,51 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 			kills += it != m.end() ? it->second : 0;
 		}
 		engine.counter(param(a, 2).stringValue).value = kills;
+		return true;
+	}
+	if (name == "UNIT_SET_MODELCONDITION" || name == "TEAM_SET_MODELCONDITION")
+	{
+		// RW 0x7C1781: 2 / 3 / 4 -> USER_2 / 3 / 4, any other value USER_1; set or clear when it differs (setModelConditionState tells the client
+		// only on a change, as RW 0x68B53C after the test)
+		const int value = param(a, 1).intValue;
+		const int bit = value == 2 ? 0xB9 : value == 3 ? 0xBA : value == 4 ? 0xBB : 0xB8;
+		const bool on = param(a, 2).intValue != 0; // RW 0x7CD992: cmp [eax + 8], 0; setne
+		auto apply = [bit, on](Object &o) {
+			if (o.testModelCondition(bit) != on)
+			{
+				o.setModelConditionState(bit, on);
+			}
+		};
+		if (name == "UNIT_SET_MODELCONDITION")
+		{
+			if (Object *o = engine.getUnitNamed(param(a, 0).stringValue)) // RW 0x7C17FD: RW 0x75A3D8; none: nothing
+			{
+				apply(*o);
+			}
+		}
+		else if (Team *t = ScriptConditions::team(engine, param(a, 0).stringValue)) // RW 0x7C1823: RW 0x759FDA(name, 0)
+		{
+			// RW 0x66362D / 0x6632C9: the team iterator walks from the list head, the newest member first; the client hears the changes in that order
+			for (Object *o = t->getLastMember(); o; o = o->friend_teamPrev())
+			{
+				apply(*o);
+			}
+		}
+		return true;
+	}
+	if (name == "SET_PLAYER_KILLS_OF_KINDOF_TO_COUNTER")
+	{
+		// RW 0x7CAFA5 case 421 (RW 0x7CEE30) -> RW 0x7C395E (BFME2 0x7C2EC9, the same but for offsets): the player only for a one-player mask (RW 0x758F7C,
+		// RW 0x6A85B6; none: the counter is neither made nor changed); its ScoreKeeper (+ 0x3DC) RW 0x79E47A(mustBeSet = the KindOf bit of parameter 1,
+		// mustBeClear = none); the counter (RW 0x60817A, get or create) takes it. Retail sets the bit without a range test (a bit past 223 writes past its
+		// mask); MaskTest answers false there
+		const Player *p = ScriptConditions::playerOfMask(engine, param(a, 0).stringValue);
+		if (!p)
+		{
+			return true;
+		}
+		const std::int32_t kind = param(a, 1).intValue;
+		engine.counter(param(a, 2).stringValue).value = kind >= 0 ? p->getScoreKeeper().destroyedOfKindOf(logic, (unsigned)kind) : 0;
 		return true;
 	}
 	if (name == "UNIT_SET_MODELCONDITION_FOR_DURATION")
@@ -1064,59 +1683,7 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 		{
 			return true;
 		}
-		// CommandButton::isReady (RW 0x75CC3E)
-		bool ready = false;
-		if (btn->m_command == GUI_COMMAND_FIRE_WEAPON)
-		{
-			ready = false; // S-1871: FIRE_WEAPON deadline not ported
-			ActionManager::noteFireWeaponButton(*o); // the stop reaches the report (#343 review)
-		}
-		else
-		{
-			if (!btn->m_specialPowerName.empty() && TheSpecialPowerStore)
-			{
-				const SpecialPowerTemplate *sp = TheSpecialPowerStore->findSpecialPowerTemplate(btn->m_specialPowerName);
-				if (const SpecialPowerModuleInterface *mod = sp ? SpecialPowerModules::findModule(*o, sp) : nullptr)
-				{
-					if (mod->getPercentReady() >= 1.0f)
-					{
-						ready = true;
-					}
-				}
-			}
-			if (!ready && !btn->m_upgradeName.empty())
-			{
-				const UpgradeTemplate *up = Player::resolveUpgrade(btn->m_upgradeName, false);
-				if (up && o->affectedByUpgrade(up) && !o->hasUpgrade(up))
-				{
-					ready = true;
-				}
-			}
-		}
-		if (!ready)
-		{
-			return true;
-		}
-		// Object::canUseCommandButton (RW 0x692A75)
-		if (!btn->m_specialPowerName.empty())
-		{
-			const SpecialPowerTemplate *sp = TheSpecialPowerStore ? TheSpecialPowerStore->findSpecialPowerTemplate(btn->m_specialPowerName) : nullptr;
-			if (!sp || !SpecialPowerModules::findModule(*o, sp))
-			{
-				return true;
-			}
-		}
-		const CommandSet *set = TheCommandStore->findCommandSet(o->getCommandSetName()); // RW 0x69156B / RW 0x71EFA2
-		bool inSet = false;
-		for (int i = 0; set && i < CommandSet::MAX_BUTTONS; ++i) // RW 0x80C837, bound 0x21
-		{
-			if (set->getCommandButton(i) == btn)
-			{
-				inSet = true;
-				break;
-			}
-		}
-		if (!inSet)
+		if (!commandButtonIsReady(*btn, *o) || !objectCanUseCommandButton(*o, *btn)) // RW 0x75CC3E, then RW 0x692A75
 		{
 			return true;
 		}
@@ -1154,6 +1721,106 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 				{
 					noteUnportedButton(engine, name, *btn);
 				}
+			}
+		}
+		return true;
+	}
+	if (name == "NAMED_USE_COMMANDBUTTON_ON_NEAREST_ENEMY_UNIT") // RW 0x7CD5C7 -> RW 0x7BE38E (unit, button)
+	{
+		Object *o = engine.getUnitNamed(param(a, 0).stringValue); // RW 0x75A3D8
+		const CommandButton *btn = (o && TheCommandStore) ? TheCommandStore->findCommandButton(param(a, 1).stringValue) : nullptr; // RW 0x71D6EA
+		// unlike 425 / 426, canUseCommandButton before isReady (RW 0x7BE3D6, RW 0x7BE3E6): a button outside the command set never reads the module
+		if (!o || !btn || !objectCanUseCommandButton(*o, *btn) || !commandButtonIsReady(*btn, *o))
+		{
+			return true;
+		}
+		// the enemies of the unit's controlling player (RW 0x68B678), searched from its position; the unit is the same-map and valid-target source
+		Object *target = nearestEnemyForButton(logic, *o->getPosition(), o->getControllingPlayer(), *o, *o, *btn);
+		if (target && !doCommandButtonOnTarget(*o, *btn, *target))
+		{
+			noteUnportedButton(engine, name, *btn);
+		}
+		return true;
+	}
+	if (name == "TEAM_ALL_USE_COMMANDBUTTON_ON_NEAREST_ENEMY_UNIT") // RW 0x7CD7AF -> RW 0x7C1B6B (team, button)
+	{
+		Team *t = ScriptConditions::team(engine, param(a, 0).stringValue); // RW 0x759FDA(team, 0)
+		const CommandButton *btn = (t && TheCommandStore) ? TheCommandStore->findCommandButton(param(a, 1).stringValue) : nullptr; // RW 0x71D6EA
+		if (!t || !btn)
+		{
+			return true;
+		}
+		// TheAI's new group (RW 0x70042A) filled by RW 0x7A3D3D from the team's member list head (RW 0x66362D: Team + 0x38, the NEWEST member, Object
+		// ::prependToTeamMemberList RW 0x68AD89; next RW 0x6632C9 -> RW 0x8D3349, Object + 0x348), each appended before the list's sentinel (RW 0x770917 ->
+		// RW 0x60011F -> RW 0x5FFFBF): the group is newest first, and the source searches (RW 0x76FDCF / 0x76FE16), the centre (RW 0x76EDA7) and the casts
+		// (RW 0x76FA2A / 0x76FA59) walk it forward. teamAIGroup keeps the port's insertion order (oldest first), so its reverse
+		const std::vector<Object *> oldestFirst = teamAIGroup(*t);
+		const std::vector<Object *> members(oldestFirst.rbegin(), oldestFirst.rend());
+		// the source: with a power (+ 0x44), the first member (newest first) with a module for the template whose final override has the id of the button power's final
+		// override (RW 0x688D3C + 0x14 -> RW 0x76FDCF -> TheSpecialPowerStore RW 0x7B1B05, which compares each entry's final override id); no readiness or
+		// disabled test. Without one, the first member whose command set holds any button of the same command (RW 0x76FE16: 33 slots, + 0x14 compared)
+		Object *source = nullptr;
+		const SpecialPowerTemplate *power = TheSpecialPowerStore && !btn->m_specialPowerName.empty() ? TheSpecialPowerStore->findSpecialPowerTemplate(btn->m_specialPowerName) : nullptr;
+		if (power)
+		{
+			const unsigned id = power->getFinalOverride()->getID();
+			const SpecialPowerTemplate *byId = nullptr;
+			for (size_t i = 0; !byId && TheSpecialPowerStore->getSpecialPowerByIndex(i); ++i) // RW 0x7B1B05
+			{
+				const SpecialPowerTemplate *e = TheSpecialPowerStore->getSpecialPowerByIndex(i); // the entry's final override (RW 0x7B1AE7)
+				byId = e->getID() == id ? e : nullptr;
+			}
+			for (Object *m : members)
+			{
+				if (SpecialPowerModules::findModule(*m, byId)) // RW 0x68C26D (none for a null template)
+				{
+					source = m;
+					break;
+				}
+			}
+		}
+		else
+		{
+			for (Object *m : members)
+			{
+				const CommandSet *set = TheCommandStore->findCommandSet(m->getCommandSetName()); // RW 0x69156B / RW 0x71EFA2
+				for (int i = 0; set && !source && i < CommandSet::MAX_BUTTONS; ++i)            // RW 0x80C837, bound 0x21
+				{
+					const CommandButton *b = set->getCommandButton(i);
+					source = b && b->m_command == btn->m_command ? m : nullptr;
+				}
+				if (source)
+				{
+					break;
+				}
+			}
+		}
+		// only the source's readiness counts (RW 0x7C1C05); the team form has no canUseCommandButton
+		if (!source || !commandButtonIsReady(*btn, *source))
+		{
+			return true;
+		}
+		// the search from the group's centre (RW 0x76EDA7), the enemies of the team's controlling player (RW 0x79FD6F), the source as the same-map and
+		// valid-target object. INFERENCE: with no member counted retail searches from a NaN centre (1 / 0); the port's partition search isn't defined for
+		// one, so a team whose members are all held does nothing
+		Coord3D center;
+		if (!AIGroup::centerOf(members, center))
+		{
+			return true;
+		}
+		Object *target = nearestEnemyForButton(logic, center, t->getControllingPlayer(), *source, *source, *btn);
+		if (!target)
+		{
+			return true;
+		}
+		// every member runs the button on the one target (RW 0x76FA2A / 0x76FA59: the group's order, no per-member test); one S-1190 note per action
+		bool reported = false;
+		for (Object *m : members)
+		{
+			if (!doCommandButtonOnTarget(*m, *btn, *target) && !reported)
+			{
+				noteUnportedButton(engine, name, *btn);
+				reported = true;
 			}
 		}
 		return true;

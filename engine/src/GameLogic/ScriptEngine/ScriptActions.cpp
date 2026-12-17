@@ -75,6 +75,9 @@ const std::set<int> &clientActions()
 			"SHOW_MISSION_OBJECTIVE", "HIDE_MISSION_OBJECTIVE", "MARK_MISSION_OBJECTIVE_COMPLETED", "MARK_MISSION_OBJECTIVE_NOT_COMPLETED",
 			"PLAY_SOUND_EFFECT", "PLAY_SOUND_EFFECT_AT", "PLAY_SOUND_EFFECT_AT_TEAM", "SOUND_PLAY_NAMED", "SPEECH_PLAY", "MUSIC_SET_TRACK",
 			"MUSIC_SET_VOLUME", "SOUND_SET_VOLUME", "SPEECH_SET_VOLUME", // lane SCRIPT-3: RW 0x7BCAAE (TheAudio's script volume, client)
+			// lane SCRIPT-SND-1: cases 221 / 222 / 223 / 325 (RW 0x7CDC7B ...): TheAudio's disabled event names and removePlayingAudio (client, not saved);
+			// case 324 is a no-op in RotWK
+			"SOUND_DISABLE_TYPE", "SOUND_ENABLE_TYPE", "SOUND_ENABLE_ALL", "SOUND_REMOVE_TYPE", "SOUND_REMOVE_ALL_DISABLED",
 			"REFRESH_RADAR", // lane BFME2CAMP1: RW 0x7BCC53: TheRadar (RW 0xDE4AB8) vslot 0x10(TheTerrainLogic), the client's radar redraw
 			"MUSIC_PLAY_TRACK_FINITE_TIMES", "MOVIE_PLAY_FULLSCREEN", "MOVIE_PLAY_RADAR", "PLAY_MOVIE_IN_GAME", "DISABLE_INPUT", "ENABLE_INPUT",
 			"HIDE_UI", "SHOW_UI", "DESELECT", "SELECT_OBJECT", "EVA_SET_ENABLED_DISABLED", "AUDIO_MAKE_SOUND_IMMUNE_TO_FADE", "AUDIO_FADE_VOLUME",
@@ -92,6 +95,10 @@ const std::set<int> &clientActions()
 			// lane CAMANIM-1: case 0x226 (RW 0x7CB8F4) -> RW 0x7BBB9D: TheCameraAnimationList's animation of that name (RW 0x7320BA) to TheTacticalView's
 			// slot 0x68 (RW 0x4864F9); client state only (GameClient/CameraAnimation.h)
 			"MOVE_CAMERA_BY_ANIMATION",
+			// RW 0x7CAFA5 cases 448 / 449 / 525 / 526 -> RW 0x7BC088 / 0x7BC09D / 0x7C0AE0 / 0x7C0B24: only TheAudio (RW 0xDE42FC) vslots 0x164 (the room
+			// name to an id, the Miles room type; room 0 when the AudioLOD forbids reverb) / 0x16C / 0x174 / 0x178, the polygon forms after the trigger
+			// lookup (RW 0x759194); no logic state (S-245: OpenBFME plays no reverb). Edain's caves set "Cave"
+			"AUDIO_SET_REVERB_ROOM_TYPE", "AUDIO_REMOVE_REVERB", "AUDIO_SET_REVERB_SUPPRESSION_POLYGON", "AUDIO_REMOVE_REVERB_SUPPRESSION_POLYGON",
 			// lane MODCOMPAT-AI: RW 0x7CAFA5 case 0x14E: GlobalData + 0x950 = the real parameter (movss), the camera's far clip multiplier that
 			// setCameraTransform reads (RW 0x48B7B1: far = + 0x950 * 1800); nothing else in the logic (client, not saved)
 			"SET_CAMERA_CLIP_DEPTH_MULTIPLIER",
@@ -101,6 +108,10 @@ const std::set<int> &clientActions()
 			// LOCAL-94: case 331 (RW 0x7CE53A) -> RW 0x7BD6E9 (DONOR BFME2 0x003BCC08, ScriptActions::doResizeViewGuardband) ->
 			// TheTacticalView vslot 0x1BC = W3DView::setGuardBandBias (RW 0x48B5FC: View + 0x78 / + 0x7C); client tactical view state only
 			"RESIZE_VIEW_GUARDBAND",
+			// case 246 (jump table RW 0x7CFC2F -> RW 0x7CC5E3): RGBColor (1, 1, 1) ([0xBD1908] = 1.0f) to RW 0x7BC013, NAMED_FLASH's function with a
+			// colour: the named unit's Drawable flash count / colour (Drawable + 0x168 / + 0x16C), drawn by the client's drawable update (S-7690);
+			// no logic state, not saved, not hashed (flashWhite below)
+			"NAMED_FLASH_WHITE",
 		};
 		std::set<int> out;
 		for (const char *n : names)
@@ -334,6 +345,38 @@ void createOnTeamAtWaypoint(ScriptEngine &engine, const std::string &name, const
 	}
 }
 
+// NAMED_FLASH_WHITE (case 246, RW 0x7CC5E3): RW 0x7BC013(name, seconds, &RGBColor(1, 1, 1)), the function NAMED_FLASH (case 80, RW 0x7CC5DD) calls
+// with no colour:
+//   the unit (RW 0x75A3D8: the parameter's object, else ScriptEngine::getUnitNamed RW 0x75A243); none: nothing (RW 0x7BC027);
+//   its drawable (Object::getDrawable RW 0x70E013, + 0x84); none: nothing (RW 0x7BC035): left to the client, which flashes the object's drawable;
+//   seconds <= 0: nothing (RW 0x7BC03C, signed);
+//   count = (LOGICFRAMES_PER_SECOND [0xD9F608] = 5) * seconds (32-bit imul) / DRAWABLE_FRAMES_PER_FLASH (idiv by [0xDE87DC], which the static
+//   initialiser RW 0xBC4C49 sets to [0xD9F60C] / 2 = 30 / 2 = 15), stored as is (0 or negative included) at Drawable + 0x168;
+//   the colour RGBColor::getAsInt (RW 0x4049C3: ftol(c * 255) per channel, (r << 16) | (g << 8) | b, no alpha) = 0x00FFFFFF at Drawable + 0x16C.
+// The client side (S-7690, not ported): the drawable update (RW 0x675D46 .. 0x675D82) while + 0x168 > 0, on every client frame (TheGameClient
+// vslot 0x7C) that DRAWABLE_FRAMES_PER_FLASH ([0xDE45D8], 15, RW 0xBC32A7) divides, calls Drawable::colorFlash (RW 0x675749) with the colour
+// (RW 0x4049FB) and the arguments (4, 0, 0) (decay 4, attack 0, no sustain in ZH's order: INFERENCE), and decrements the count. Neither field
+// is in Drawable's xfer (RW 0x67A544) nor read by the logic.
+void flashWhite(ScriptEngine &engine, const ScriptActionRec &a, ScriptClientRequest &r)
+{
+	if (!engine.getUnitNamed(param(a, 0).stringValue))
+	{
+		return;
+	}
+	const std::int32_t seconds = param(a, 1).intValue;
+	if (seconds <= 0)
+	{
+		return;
+	}
+	const std::uint32_t bits = (std::uint32_t)LOGICFRAMES_PER_SECOND * (std::uint32_t)seconds; // imul: wraps
+	std::int32_t frames;
+	std::memcpy(&frames, &bits, sizeof frames);
+	constexpr std::int32_t kDrawableFramesPerFlash = 30 / 2; // [0xDE87DC] = [0xD9F60C] / 2 (RW 0xBC4C49)
+	r.hasFlash = true;
+	r.flashCount = frames / kDrawableFramesPerFlash; // idiv: truncates toward zero
+	r.flashColor = 0x00FFFFFFu;                      // RGBColor(1, 1, 1).getAsInt() (RW 0x4049C3)
+}
+
 } // namespace
 
 bool ScriptActions::isClientAction(int o)
@@ -379,6 +422,10 @@ void ScriptActions::clientRequest(ScriptEngine &engine, const ScriptActionRec &a
 				r.objectId = o->getID();
 			}
 		}
+	}
+	if (r.action == "NAMED_FLASH_WHITE")
+	{
+		flashWhite(engine, a, r);
 	}
 	engine.addClientRequest(std::move(r));
 }
@@ -681,6 +728,7 @@ void ScriptActions::execute(ScriptEngine &engine, const ScriptActionRec &a)
 				idle.frame = logic.getFrame();
 				logic.aiCommands().issue(*o, idle);
 			}
+			engine.notifyOfObjectCreationOrDestruction(); // lane SKIRMISH-VALUE: RW 0x7C9C62 -> RW 0x603300 (after the members)
 		}
 		return;
 	}
@@ -812,6 +860,28 @@ void ScriptActions::execute(ScriptEngine &engine, const ScriptActionRec &a)
 			else if (name == "MAP_REVEAL_ALL_UNDO_PERM") shroud->undoRevealMapForPlayerPermanently(i);
 			else shroud->shroudMapForPlayer(i);
 		}
+		return;
+	}
+	if (name == "MAP_SWITCH_BORDER")
+	{
+		// case 205 (RW 0x7CDB38: param 0's int, + 8) -> RW 0x7BCE69 (ZH ScriptActions::doMapSwitchBorder): the ReplayObserver player (ThePlayerList
+		// RW 0xDE4928, findPlayerWithNameKey RW 0x6A8466, its index + 0x54 not -1) loses its permanent reveal first (TheShroudManager RW 0xB4D960 ->
+		// undoRevealMapForPlayerPermanently RW 0xB519B0), TheTerrainLogic->setActiveBoundary (RW 0x680E15, GameLogic/Map/ActiveBoundary.cpp) rebuilds the
+		// grids, then the observer is revealed permanently again (RW 0xB4D940 -> revealMapForPlayerPermanently RW 0xB4F5D0) over the new grid
+		const Player *observer = logic.players().findPlayerWithName("ReplayObserver");
+		const int observerIndex = observer ? observer->getPlayerIndex() : -1;
+		ShroudManager *shroud = logic.shroud();
+		if (observerIndex != -1 && shroud)
+		{
+			shroud->undoRevealMapForPlayerPermanently(observerIndex);
+		}
+		logic.setActiveBoundary(param(a, 0).intValue);
+		if (observerIndex != -1 && shroud)
+		{
+			shroud->revealMapForPlayerPermanently(observerIndex);
+		}
+		engine.note("[S-7665] MAP_SWITCH_BORDER: the radar's two client calls of a boundary switch (RW 0x680E74, 0x68BCC6) are not made; the camera "
+					"recomputes its constraints at its next frame, not inside the logic frame (RW 0x680EE6)");
 		return;
 	}
 	if (executeUnitAction(engine, a, name) || executeOrderAction(engine, a, name) || executeCampaignAction(engine, a, name) || executeSiegeAction(engine, a, name) ||

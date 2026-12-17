@@ -764,7 +764,10 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// pin: merge queue q67 (measured once on the merged tree and at each merge point; #322's WeaponFireSpecialAbilityUpdate makes and loads its weapon in the constructor, RW 0x895D98, and hashes it from frame 0; #333 and #351 keep it): 0xAEE3B4FA -> 0x9002C0C4
 	// pin: merge queue q74 (measured once on the merged tree and at each merge point; goals and positions unchanged): 0x9002C0C4 -> 0xE92F4F72 at #392's merge point
 	// (GameLogicSettings::crc adds GameData's global WeaponBonus set, which retail 2.01's gamedata.ini sets; #391, #393, #394 and #395 keep it)
-	CHECK(a.hashes.back() == 0xE92F4F72U);   // q19: BACKLOG-8 hashes the formation and march rows of AIData / GameData in GameLogicSettings::crc (unconditionally) and moves the march;
+	// pin: merge queue q75 (measured once on the merged tree and at each merge point; goals and positions unchanged): 0xE92F4F72 -> 0xF93A5927 at #396's
+	// merge point (GameLogicSettings::crc adds each side's AIData SideInfo gatherer counts, which retail 2.01's aidata.ini sets; #397, #398, #402, #401 and
+	// #409 keep it)
+	CHECK(a.hashes.back() == 0xF93A5927U);   // q19: BACKLOG-8 hashes the formation and march rows of AIData / GameData in GameLogicSettings::crc (unconditionally) and moves the march;
 	                                         // re-measured on the merged tree (a CI host); was 0x78A9CB12 (q18: DEVPORT-3C castle keep gate / Horde removal record, before 0x2BD4804B); goals and positions unchanged
 	// every unit left the spot it stood on
 	CHECK(a.positions[0] != a.goals[0]);

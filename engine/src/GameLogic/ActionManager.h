@@ -73,9 +73,12 @@ bool canUseCommandButtonAtObject(Object &obj, const CommandButton &button, Objec
 bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialPowerTemplate *power, unsigned options, bool *unported = nullptr);
 // RW 0x82D5DA(obj, power, 0, options, 0)
 bool canDoSpecialPower(Object &obj, const SpecialPowerTemplate *power);
-// RW 0x82D925 (see above); `unported` (when given) is set when the answer no came from a per-type test this file does not port (S-7140)
+// RW 0x82D925 (see above); `unported` (when given) is set when the answer no came from a per-type test this file does not port (S-7140).
+// `displayRead`: the client's question (the cursor of a targeting button, evaluated on every hover): the readiness is read without inserting a
+// SharedSyncedTimer power's absent shared timer entry (SpecialPowerModuleInterface::getPercentReadyForDisplay), so asking changes no game state.
+// The logic's own checks (SpellCommands, the AI) keep RW's getter, which inserts the entry (RW 0x6AD26F).
 bool canDoSpecialPowerAtObject(Object &obj, Object *target, CommandSourceType source, const SpecialPowerTemplate *power, unsigned options,
-                               bool checkSourceRequirements, bool *unported = nullptr);
+                               bool checkSourceRequirements, bool *unported = nullptr, bool displayRead = false);
 
 // PR 284: RW 0x82CEFB getEnterMessage(target, selection) (BFME2 decomp ActionManager::getEnterMessage 0x0041C5F6, same shape): the kind of enter a
 // selection makes into `target`, the hint message types RotWK's unit voice switches on (RW 0x8DF50D). `selection`: the selected objects in selection order
@@ -110,5 +113,10 @@ struct Stats
 Stats &stats();
 // a FIRE_WEAPON button's unported readiness (CommandButton::isReady RW 0x75CC3E, NAMED_USE_COMMANDBUTTON_ON_NEAREST_KINDOF): counted and S-1871 noted
 void noteFireWeaponButton(Object &obj);
+// RW 0x68DF46 (Object + 0x3C0, RW 0x68CEFE): the object has a special power of `type` (see ActionManager.cpp)
+bool objectHasSpecialPowerOfType(const Object &obj, int type);
 std::vector<std::string> stopLines();
+// lane COMBINE-1: RW 0x82C254 canCombine(a, b, source) (GameLogic/AI/AICombineState.cpp): the source is not read; a and b given, their hordes (RW 0x693A1A(0))
+// differ; with a horde for a only, a's horde contain answers HordeContain::canCombineWith (slot 0x70, RW 0x871D41) for b, else b's horde contain for a
+bool canCombine(Object *a, Object *b, CommandSourceType source);
 } // namespace ActionManager

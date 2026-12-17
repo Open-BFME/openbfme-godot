@@ -14,18 +14,23 @@
 
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
+#include "Common/GameState.h"
 #include "Common/Team.h"
+#include "Common/Xfer.h"
 #include "GameClient/MapChunks.h"
+#include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/LogicModules.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/ScriptEngine/ScriptActions.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 using namespace scripttest;
@@ -273,6 +278,149 @@ TEST_CASE("script2 area and count conditions: TEAM_INSIDE_AREA_PARTIALLY (RW 0x7
 	CHECK_FALSE(evalCond(f.g, cond("NAMED_DISCOVERED", { sp(14, "Nobody"), sp(11, "Bob") })));
 }
 
+TEST_CASE("script2 Edain map gaps: PLAYER_SET / PLAYER_REMOVE_OVERRIDE_RELATION_TO_TEAM (RW 0x7C4DE6 / 0x7C4E39): the player by name, the team found, both "
+		  "or nothing")
+{
+	Fixture f;
+	Player *alice = f.g.lw.players.findPlayerWithName("Alice");
+	Team *a = f.g.lw.teamOf("Alice");
+	Team *b = f.g.lw.teamOf("Bob");
+	REQUIRE(alice != nullptr);
+	const Relationship before = a->getRelationship(b);
+	const Relationship bobBefore = b->getRelationship(a);
+	REQUIRE(before != ALLIES);
+	const std::uint32_t h0 = f.g.lw.logic->computeStateHash();
+	// no player of that name, a mask (RW 0x6A8466 looks names up: "<All Players>" is none), no team: nothing
+	run(f.g, act("PLAYER_SET_OVERRIDE_RELATION_TO_TEAM", { sp(11, "Nobody"), sp(3, "Bob/teamBob"), ip(19, ALLIES) }));
+	run(f.g, act("PLAYER_SET_OVERRIDE_RELATION_TO_TEAM", { sp(11, "<All Players>"), sp(3, "Bob/teamBob"), ip(19, ALLIES) }));
+	run(f.g, act("PLAYER_SET_OVERRIDE_RELATION_TO_TEAM", { sp(11, "Alice"), sp(3, "Bob/noSuchTeam"), ip(19, ALLIES) }));
+	CHECK_FALSE(alice->hasTeamRelationships());
+	CHECK(h0 == f.g.lw.logic->computeStateHash());
+	// set: the player's view of the team, and through it every team of the player without its own override (RW 0x6AEAC0)
+	run(f.g, act("PLAYER_SET_OVERRIDE_RELATION_TO_TEAM", { sp(11, "Alice"), sp(3, "Bob/teamBob"), ip(19, ALLIES) }));
+	CHECK(alice->hasTeamRelationships());
+	CHECK(alice->getRelationship(b) == ALLIES);
+	CHECK(a->getRelationship(b) == ALLIES);
+	CHECK(b->getRelationship(a) == bobBefore); // one direction only
+	CHECK(h0 != f.g.lw.logic->computeStateHash());
+	// a team's own override comes first (Team::getRelationship)
+	run(f.g, act("TEAM_SET_OVERRIDE_RELATION_TO_TEAM", { sp(3, "Alice/teamAlice"), sp(3, "Bob/teamBob"), ip(19, NEUTRAL) }));
+	CHECK(a->getRelationship(b) == NEUTRAL);
+	CHECK(alice->getRelationship(b) == ALLIES);
+	run(f.g, act("TEAM_REMOVE_ALL_OVERRIDE_RELATIONS", { sp(3, "Alice/teamAlice") }));
+	CHECK(a->getRelationship(b) == ALLIES);
+	// remove: the same lookups; a wrong name removes nothing
+	run(f.g, act("PLAYER_REMOVE_OVERRIDE_RELATION_TO_TEAM", { sp(11, "Nobody"), sp(3, "Bob/teamBob") }));
+	CHECK(alice->getRelationship(b) == ALLIES);
+	run(f.g, act("PLAYER_REMOVE_OVERRIDE_RELATION_TO_TEAM", { sp(11, "Alice"), sp(3, "Bob/teamBob") }));
+	CHECK_FALSE(alice->hasTeamRelationships());
+	CHECK(a->getRelationship(b) == before);
+	CHECK(h0 == f.g.lw.logic->computeStateHash());
+	CHECK(f.g.engine().stats().unportedActions.empty());
+}
+
+TEST_CASE("script2 Edain map gaps: NAMED_DYING (RW 0x7E4A31): the named unit exists and is effectively dead; NAMED_DESTROYED == DYING || TOTALLY_DEAD")
+{
+	Fixture f;
+	Object &u = *f.u;
+	const ScriptCondition dying = cond("NAMED_DYING", { sp(14, "U") });
+	const ScriptCondition destroyed = cond("NAMED_DESTROYED", { sp(14, "U") });
+	const ScriptCondition totallyDead = cond("NAMED_TOTALLY_DEAD", { sp(14, "U") });
+	auto invariant = [&]() { CHECK(evalCond(f.g, destroyed) == (evalCond(f.g, dying) || evalCond(f.g, totallyDead))); };
+	CHECK_FALSE(evalCond(f.g, dying)); // alive
+	invariant();
+	u.friend_setEffectivelyDead(true); // dead but not destroyed: a slow death, a hero waiting to respawn, an InactiveBody
+	CHECK(evalCond(f.g, dying));
+	CHECK(evalCond(f.g, destroyed));
+	CHECK_FALSE(evalCond(f.g, totallyDead));
+	invariant();
+	u.friend_setEffectivelyDead(false); // a respawned hero is not dying any more
+	CHECK_FALSE(evalCond(f.g, dying));
+	// no unit of that name: false, whether the name had one or not
+	CHECK_FALSE(evalCond(f.g, cond("NAMED_DYING", { sp(14, "Nobody") })));
+	CHECK_FALSE(evalCond(f.g, cond("NAMED_DYING", { sp(14, "") })));
+	f.g.lw.logic->destroyObject(&u);
+	f.g.frame();
+	CHECK_FALSE(evalCond(f.g, dying)); // destroyed: no unit any more
+	CHECK(evalCond(f.g, totallyDead));
+	invariant();
+	CHECK(f.g.engine().stats().unportedConditions.empty());
+}
+
+TEST_CASE("script2 Edain map gaps: PLAYER_HAS_COMPARISON_UNIT_KIND_IN_TRIGGER_AREA (RW 0x7E7083): the template's KindOf bit, inside by the tracked entry, "
+		  "not dead; no construction test")
+{
+	Fixture f;
+	Object &u = *f.u;
+	Object *t = f.g.lw.make("Tower", f.g.lw.teamOf("Alice"));
+	Object *bt = f.g.lw.make("Tower", f.g.lw.teamOf("Bob"));
+	moveTo(*t, 20.0f, 20.0f);
+	moveTo(*bt, 30.0f, 30.0f);
+	const int structure = ObjectTemplateInfoBuilder::kindOfIndex("STRUCTURE");
+	const int infantry = ObjectTemplateInfoBuilder::kindOfIndex("INFANTRY");
+	auto kindIn = [&](const char *player, int op, int n, int kind, const char *area) {
+		return evalCond(f.g, cond("PLAYER_HAS_COMPARISON_UNIT_KIND_IN_TRIGGER_AREA", { sp(11, player), ip(6, op), ip(0, n), ip(27, kind), sp(9, area) }));
+	};
+	CHECK(kindIn("Alice", 2, 1, structure, "Box")); // == 1: the tower
+	CHECK(kindIn("Alice", 2, 0, infantry, "Box"));  // == 0: U is outside
+	moveTo(u, 10.0f, 10.0f);
+	CHECK(kindIn("Alice", 2, 1, infantry, "Box"));
+	CHECK(kindIn("<All Players>", 2, 2, structure, "Box")); // every player of the mask summed
+	CHECK(kindIn("Bob", 2, 1, structure, "Box"));
+	// the comparisons: 0 <, 1 <=, 2 ==, 3 >=, 4 >, 5 !=, anything else false
+	CHECK(kindIn("Alice", 0, 2, structure, "Box"));
+	CHECK(kindIn("Alice", 1, 1, structure, "Box"));
+	CHECK(kindIn("Alice", 3, 1, structure, "Box"));
+	CHECK_FALSE(kindIn("Alice", 4, 1, structure, "Box"));
+	CHECK(kindIn("Alice", 5, 0, structure, "Box"));
+	CHECK_FALSE(kindIn("Alice", 6, 1, structure, "Box"));
+	// under construction still counts (unlike the TYPE variant's _COMPLETELY_BUILT and PLAYER_HAS_OBJECT_COMPARISON)
+	t->setConstructionPercent(50.0f);
+	t->setStatus(OBJECT_STATUS_UNDER_CONSTRUCTION, true);
+	CHECK(kindIn("Alice", 2, 1, structure, "Box"));
+	t->setStatus(OBJECT_STATUS_UNDER_CONSTRUCTION, false);
+	t->setConstructionPercent(-1.0f);
+	// effectively dead: not counted
+	t->friend_setEffectivelyDead(true);
+	CHECK(kindIn("Alice", 2, 0, structure, "Box"));
+	t->friend_setEffectivelyDead(false);
+	// an unknown player counts 0 and still compares; an unknown trigger is false whatever the comparison
+	CHECK(kindIn("Nobody", 0, 1, structure, "Box"));
+	CHECK_FALSE(kindIn("Alice", 0, 5, structure, "NoSuchArea"));
+	// a bit outside the mask matches nothing
+	CHECK(kindIn("Alice", 2, 0, 100000, "Box"));
+	CHECK(kindIn("Alice", 2, 0, -1, "Box"));
+	CHECK(f.g.engine().stats().unportedConditions.empty());
+}
+
+TEST_CASE("script2 Edain map gaps: PLAYER_IS_IN_PLANNING_MODE (RW 0x7E6091): order mode 2 of the mask's first player; the mode is hashed once it is not 0")
+{
+	Fixture f;
+	Player *alice = f.g.lw.players.findPlayerWithName("Alice");
+	Player *bob = f.g.lw.players.findPlayerWithName("Bob");
+	REQUIRE(alice != nullptr);
+	REQUIRE(bob != nullptr);
+	REQUIRE(alice->getPlayerIndex() < bob->getPlayerIndex()); // tolerance: a precondition (the index order the mask walk follows), not a result
+	const ScriptCondition planning = cond("PLAYER_IS_IN_PLANNING_MODE", { sp(11, "Alice") });
+	const std::uint32_t h0 = f.g.lw.logic->computeStateHash();
+	CHECK_FALSE(evalCond(f.g, planning));
+	alice->setOrderMode(1); // queued orders (Alt): not planning
+	CHECK_FALSE(evalCond(f.g, planning));
+	const std::uint32_t h1 = f.g.lw.logic->computeStateHash();
+	CHECK(h1 != h0);
+	alice->setOrderMode(2);
+	CHECK(evalCond(f.g, planning));
+	CHECK(f.g.lw.logic->computeStateHash() != h1);
+	alice->setOrderMode(0);
+	CHECK(f.g.lw.logic->computeStateHash() == h0); // mode 0 adds nothing to the hash
+	CHECK_FALSE(evalCond(f.g, cond("PLAYER_IS_IN_PLANNING_MODE", { sp(11, "Nobody") })));
+	// a mask of several players answers for the first in index order only (RW 0x6A85EE once)
+	bob->setOrderMode(2);
+	CHECK(evalCond(f.g, cond("PLAYER_IS_IN_PLANNING_MODE", { sp(11, "Bob") })));
+	CHECK_FALSE(evalCond(f.g, cond("PLAYER_IS_IN_PLANNING_MODE", { sp(11, "<All Players>") })));
+	CHECK(f.g.engine().stats().unportedConditions.empty());
+}
+
 TEST_CASE("script2 IDLE_ALL_UNITS, NAMED_STOP_FLUSH, the attack and path actions without an AI module do nothing; the follow-path actions report S-1186")
 {
 	Fixture f;
@@ -327,6 +475,102 @@ TEST_CASE("script2 team states (RW 0x7BF72E / 0x7EA28F, RW 0x7A6BD3 / 0x7A6A01),
 
 	run(f.g, act("SET_PLAYER_OWNERSHIP_OF_TYPE_COUNTER", { sp(61, "Unit"), sp(11, "Alice"), sp(4, "owned") }));
 	CHECK(f.g.engine().counter("owned").value == 2);
+}
+
+TEST_CASE("script2 TEAM_OUTSIDE_AREA_ENTIRELY (RW 0x7EBA6C -> RW 0x7E7329): neither TEAM_INSIDE_AREA_ENTIRELY (RW 0x7E72C7) nor "
+		  "TEAM_INSIDE_AREA_PARTIALLY (RW 0x7E6A5A); both answer false for an unknown team or area or a team without units, so this one answers true")
+{
+	Fixture f;
+	Object &u = *f.u;
+	Object *v = f.g.lw.make("Unit", f.g.lw.teamOf("Alice"));
+	REQUIRE(v != nullptr);
+	auto outside = [&](const char *team, const char *area, int surfaces = 0) {
+		return evalCond(f.g, cond("TEAM_OUTSIDE_AREA_ENTIRELY", { sp(3, team), sp(9, area), ip(37, surfaces) }));
+	};
+	// the inside conditions read the trigger tracking (RW 0x69264D), whose exit test uses the previous cell: two moves, then a frame
+	auto place = [&](Object &o, float x, float y) {
+		moveTo(o, x + 1.0f, y + 1.0f);
+		moveTo(o, x, y);
+		f.g.frame();
+	};
+	place(u, 300.0f, 300.0f);
+	place(*v, 400.0f, 400.0f);
+	CHECK(outside("Alice/teamAlice", "Box"));       // both members outside the box
+	place(u, 50.0f, 50.0f);
+	CHECK_FALSE(outside("Alice/teamAlice", "Box")); // one inside, one outside: partially inside
+	place(*v, 20.0f, 20.0f);
+	CHECK_FALSE(outside("Alice/teamAlice", "Box")); // both inside: entirely
+	CHECK(outside("Alice/teamAlice", "Far"));
+	place(u, 1050.0f, 1050.0f);
+	CHECK_FALSE(outside("Alice/teamAlice", "Far"));
+	CHECK_FALSE(outside("Alice/teamAlice", "Box"));
+	place(*v, 300.0f, 300.0f);
+	place(u, 300.0f, 300.0f);
+	CHECK(outside("Alice/teamAlice", "Box"));
+	// the retail surprise: an unknown area or team, and a team with no unit, make both inner conditions false, so OUTSIDE answers true
+	CHECK(outside("Alice/teamAlice", "NoSuchArea"));
+	CHECK(outside("Alice/noSuchTeam", "Box"));
+	CHECK(outside("Bob/teamBob", "Box"));
+	// a surfaces bit (1 << surfaces) outside the counted mask (1, the ground, for an object without an AI): no member counts, so nothing is inside either
+	place(u, 50.0f, 50.0f);
+	place(*v, 20.0f, 20.0f);
+	CHECK_FALSE(outside("Alice/teamAlice", "Box", 0));
+	CHECK(outside("Alice/teamAlice", "Box", 1));
+	CHECK(f.g.engine().stats().unportedConditions.empty());
+}
+
+TEST_CASE("script2 DISTANCE_BETWEEN_TEAM (RW 0x7ECC56 -> RW 0x7E8727): the 3D distance of the two teams' live-member centres (RW 0x7A02E1) by the "
+		  "comparison; both teams need a unit (RW 0x7A0956)")
+{
+	Fixture f;
+	Object &u = *f.u;
+	Object *v = f.g.lw.make("Unit", f.g.lw.teamOf("Alice"));
+	Object *w = f.g.lw.make("Unit", f.g.lw.teamOf("Bob"));
+	REQUIRE(v != nullptr);
+	REQUIRE(w != nullptr);
+	moveTo(u, 100.0f, 100.0f);
+	moveTo(*v, 300.0f, 100.0f); // Alice's centre (200, 100)
+	moveTo(*w, 200.0f, 400.0f); // Bob's (200, 400): 300 apart
+	auto dist = [&](const char *a, const char *b, int op, float d) {
+		return evalCond(f.g, cond("DISTANCE_BETWEEN_TEAM", { sp(3, a), sp(3, b), ip(6, op), rp(d) }));
+	};
+	const char *alice = "Alice/teamAlice", *bob = "Bob/teamBob";
+	CHECK(dist(alice, bob, 0, 300.5f)); // 0 <
+	CHECK_FALSE(dist(alice, bob, 0, 300.0f));
+	CHECK(dist(alice, bob, 1, 300.0f)); // 1 <=
+	CHECK_FALSE(dist(alice, bob, 1, 299.5f));
+	CHECK(dist(alice, bob, 2, 300.0f)); // 2 ==
+	CHECK_FALSE(dist(alice, bob, 2, 300.5f));
+	CHECK(dist(alice, bob, 3, 300.0f)); // 3 >=
+	CHECK_FALSE(dist(alice, bob, 3, 300.5f));
+	CHECK(dist(alice, bob, 4, 299.5f)); // 4 >
+	CHECK_FALSE(dist(alice, bob, 4, 300.0f));
+	CHECK(dist(alice, bob, 5, 299.5f)); // 5 !=
+	CHECK_FALSE(dist(alice, bob, 5, 300.0f));
+	CHECK_FALSE(dist(alice, bob, 6, 1e9f)); // any other op: false
+	CHECK_FALSE(dist(alice, bob, -1, 1e9f));
+	CHECK(dist(bob, alice, 2, 300.0f));     // symmetric
+	CHECK(dist(alice, alice, 2, 0.0f));     // a team with itself
+	// the height counts (Coord3D::length RW 0x403111): Bob 400 up -> 500
+	const Coord3D up{ 200.0f, 400.0f, 400.0f };
+	w->setPosition(&up);
+	CHECK(dist(alice, bob, 2, 500.0f));
+	moveTo(*w, 200.0f, 400.0f);
+	// a dead member leaves the centre (RW 0x7A030C: + 0x458 bit 0): Alice's is u's (100, 100), sqrt(100^2 + 300^2)
+	damage(*v, 1000.0f);
+	REQUIRE(v->isEffectivelyDead());
+	CHECK(dist(alice, bob, 2, std::sqrt(100000.0f)));
+	// no live unit on one side, an unknown team: false for every op
+	damage(*w, 1000.0f);
+	REQUIRE(w->isEffectivelyDead());
+	for (int op = 0; op <= 5; ++op)
+	{
+		CHECK_FALSE(dist(alice, bob, op, 0.0f));
+		CHECK_FALSE(dist(alice, bob, op, 1e9f));
+		CHECK_FALSE(dist(alice, "Bob/noSuchTeam", op, 0.0f));
+		CHECK_FALSE(dist(alice, "Bob/noSuchTeam", op, 1e9f));
+	}
+	CHECK(f.g.engine().stats().unportedConditions.empty());
 }
 
 TEST_CASE("script2 sequential scripts (RW 0x609C3A / 0x60C441 / 0x606FDA): a team's actions one after another while it is idle, loops, the stop actions")
@@ -487,7 +731,16 @@ TEST_CASE("script2 coverage: the share of the retail script uses (skirmish, camp
 	// waypoint, the timed model condition and twelve conditions: 3008 -> 1528 action uses (5.3 %), 981 -> 463 condition uses (3.2 %)
 	// lane THREATLEVEL-1 (measured on archive a910b91b6: 925 action uses, 288 condition uses): SET_COUNTER_TO_TEAM_THREAT (13 uses) and
 	// UNIT_THREAT_LEVEL / TEAM_THREAT_LEVEL (84 + 108) -> 912 action uses (3.1 %), 96 condition uses (0.7 %)
-	CHECK(a.uncovered <= 912); // tolerance: the pins only shrink as cases are ported
+	// NAMED_STOP (13 uses, RW 0x7C9C6D) -> 784 action uses (2.7 %)
+	// SOUND_DISABLE_TYPE (17 uses) -> 767 action uses (2.6 %)
+	// UNIT_SET_MODELCONDITION (12 uses, RW 0x7C17FD) brings the current census to 686 unported action uses.
+	// UNIT_SET_EXPERIENCE_POINTS (9 uses) and UNIT_GIVE_EXPERIENCE_LEVEL (4) leave 673 unported action uses.
+	// TEAM_GARRISON_TEAM_INSTANTLY (7 uses, RW 0x7C7998) leaves 666 unported action uses.
+	// TEAM_GUARD_OBJECT (13 uses, RW 0x7C023F) leaves 653 unported action uses.
+	// UPGRADE_NEAREST_WALL (13 uses, RW 0x7C7E39) leaves 640 unported action uses.
+	// TEAM_LOAD_TRANSPORTS (7 uses, RW 0x7C8F1E) leaves 633 unported action uses.
+	// SET_BASE_CONSTRUCTION_SPEED (12 uses, RW 0x7CBE22) leaves 621 unported action uses.
+	CHECK(a.uncovered <= 621); // tolerance: the pins only shrink as cases are ported
 	CHECK(c.uncovered <= 96);  // tolerance: as above
 }
 
@@ -706,4 +959,614 @@ TEST_CASE("backlog3 radar notices: the list keeps 63, then 64, then the newest 6
 	REQUIRE(logic.radarEventNotices().size() == 1);
 	CHECK(logic.radarEventNotices().front().seq == 66);
 	CHECK(logic.radarEventNotices().front().position.x == 66.0f);
+}
+
+// ---- SET_TEAM_REFERENCE (RW 0x7CAFA5 case 0x179 -> RW 0x7C2B5F -> ScriptEngine RW 0x608627) and the team lookup's references (RW 0x759FDA) --------
+
+namespace
+{
+
+// Alice's subroutine scripts, run as a team's script runs them (ScriptEngine::runScript, RW 0x60BD42: Alice's side current, + 0x1A210 the team), as
+// the four retail uses run (lib_defense_behaviors "b_Defense - Team Raise Alert", ai_defend_execution "g_Defense - Raise Main Base Alert",
+// ai_attack_execution and the old ai_mordorskirmish "be_AIAttack - Patrol Combat Areas"). "Raiders" is a prototype of Alice's that is not a singleton,
+// with two teams; Alice's default team has the unit U, Bob's none
+struct TeamRefGame
+{
+	ScriptGame g;
+	Team *alice = nullptr, *bob = nullptr, *raiders1 = nullptr, *raiders2 = nullptr;
+	TeamPrototype *raiders = nullptr;
+	TeamRefGame()
+	{
+		LogicModules::registerAll(g.lw.w.modules);
+		const std::string err = g.lw.w.load(kUnitIni, INI_LOAD_OVERWRITE, "units.ini");
+		REQUIRE_MESSAGE(err.empty(), err);
+		auto sub = [&](const char *name, std::vector<std::vector<ScriptCondition>> ors, std::vector<ScriptActionRec> actions) {
+			std::unique_ptr<Script> s = script(name, std::move(ors), std::move(actions));
+			s->isSubroutine = true;
+			g.lists[1].items.push_back(item(std::move(s)));
+		};
+		const auto always = [] { return std::vector<std::vector<ScriptCondition>>{ { cond("CONDITION_TRUE", {}) } }; };
+		auto set = [](const char *ref, const char *team) { return act("SET_TEAM_REFERENCE", { sp(55, ref), sp(3, team) }); };
+		sub("raise", always(), { set("TEAM_UNDER_ALERT", "<This Team>") });
+		sub("raiseBob", always(), { set("TEAM_UNDER_ALERT", "Bob/teamBob") });
+		sub("raiseMissing", always(), { set("TEAM_UNDER_ALERT", "noSuchTeam") });
+		sub("raiseQualified", always(), { set("Alice/QUALIFIED", "<This Team>") });
+		sub("shadow", always(), { set("teamAlice", "Bob/teamBob") });
+		// the readers: a condition (TEAM_HAS_UNITS, RW 0x7E9F44) and an action (TEAM_SET_STATE, RW 0x7BF72E), both through RW 0x759FDA
+		sub("respond", { { cond("TEAM_HAS_UNITS", { sp(3, "TEAM_UNDER_ALERT") }) } }, { act("INCREMENT_COUNTER", { ip(0, 1), sp(4, "responded") }) });
+		sub("mark", always(), { act("TEAM_SET_STATE", { sp(3, "TEAM_UNDER_ALERT"), sp(18, "Alerted") }) });
+		sub("markOwn", always(), { act("TEAM_SET_STATE", { sp(3, "teamAlice"), sp(18, "Own") }) });
+		g.start();
+		Object *u = g.lw.make("Unit", g.lw.teamOf("Alice"));
+		REQUIRE(u != nullptr);
+		alice = g.lw.teamOf("Alice");
+		bob = g.lw.teamOf("Bob");
+		TeamFactory &teams = g.lw.players.teams();
+		raiders = teams.initTeam("Raiders", g.lw.players.findPlayerWithName("Alice"), false);
+		raiders1 = teams.createTeam(raiders, true);
+		REQUIRE(alice != nullptr);
+		REQUIRE(bob != nullptr);
+		REQUIRE(raiders1 != nullptr);
+	}
+	void run(const char *name, Team *t) { g.engine().runScript("Alice", name, t); }
+	Team *lookup(const std::string &name, bool create = false) { return ScriptConditions::team(g.engine(), name, create); }
+	int responded()
+	{
+		const ScriptEngine::Counter *c = g.engine().findCounter("Alice/responded");
+		return c ? c->value : 0;
+	}
+	bool stopNoted(const std::string &prefix)
+	{
+		for (const std::string &s : g.lw.logic->report().stops)
+		{
+			if (s.rfind(prefix, 0) == 0)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+};
+
+} // namespace
+
+TEST_CASE("TEAM-REF SET_TEAM_REFERENCE (RW 0x7C2B5F -> RW 0x608627) keys the team's id by (the current side, the name); the team lookup RW 0x759FDA "
+		  "answers it for a condition and an action")
+{
+	TeamRefGame t;
+	CHECK(t.g.engine().teamReferences().empty());
+	// before: the name is nobody's (no prototype "TEAM_UNDER_ALERT"): the readers find no team
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == nullptr);
+	t.run("respond", t.raiders1);
+	CHECK(t.responded() == 0);
+
+	// Alice's default team raises the alert (<This Team> is + 0x1A210, the running team)
+	t.run("raise", t.alice);
+	const std::map<std::pair<std::string, std::string>, std::uint32_t> expected{ { { "Alice", "TEAM_UNDER_ALERT" }, t.alice->getID() } };
+	CHECK(t.g.engine().teamReferences() == expected);
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == t.alice);
+	// another team of the side reads it: its plain name is qualified with the side (RW 0x604043), so "TEAM_UNDER_ALERT" is ("Alice", ...)
+	t.run("respond", t.raiders1);
+	CHECK(t.responded() == 1); // TEAM_HAS_UNITS: Alice's default team has U
+	t.run("mark", t.raiders1);
+	CHECK(t.alice->getState() == "Alerted");
+	CHECK(t.raiders1->getState() != "Alerted");
+	// the reference is the side's: Bob's side does not see Alice's
+	CHECK(t.lookup("Bob/TEAM_UNDER_ALERT") == nullptr);
+	// the action is ported: nothing counted as unported
+	CHECK(t.g.engine().stats().unportedActions.count("SET_TEAM_REFERENCE") == 0u);
+	CHECK(t.g.engine().stats().unportedConditions.empty());
+}
+
+TEST_CASE("TEAM-REF a second SET_TEAM_REFERENCE re-points the entry (RW 0x60741E insert-or-find); the key is the name as given, not qualified; the "
+		  "running team answers before the references, the references before the prototypes (RW 0x759FDA)")
+{
+	TeamRefGame t;
+	t.run("raise", t.alice);
+	t.run("respond", t.raiders1);
+	CHECK(t.responded() == 1);
+	// overwrite: Alice's script names Bob's default team (no unit), the condition reads the new team
+	t.run("raiseBob", t.raiders1);
+	CHECK(t.g.engine().teamReferences().size() == 1u);
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == t.bob);
+	t.run("respond", t.raiders1);
+	CHECK(t.responded() == 1); // Bob's team has no unit: TEAM_HAS_UNITS false
+	t.run("raise", t.raiders1);
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == t.raiders1);
+
+	// RW 0x608627 keys the name as given with the current side (+ 0x1A20C): "Alice/QUALIFIED" is stored as ("Alice", "Alice/QUALIFIED"), which the
+	// lookup's qualified key ("Alice", "QUALIFIED") never meets
+	t.run("raiseQualified", t.alice);
+	CHECK(t.g.engine().teamReferences().count({ "Alice", "Alice/QUALIFIED" }) == 1u);
+	CHECK(t.lookup("Alice/QUALIFIED") == nullptr);
+
+	// a reference named like a team: it answers before that team's prototype (RW 0x75A0D0 before RW 0x75A126) ...
+	t.run("shadow", t.raiders1);
+	CHECK(t.lookup("Alice/teamAlice") == t.bob);
+	t.run("markOwn", t.raiders1);
+	CHECK(t.bob->getState() == "Own");
+	CHECK(t.alice->getState() != "Own");
+	// ... but after the running team when its owner and prototype name match (RW 0x75A02D .. 0x75A07E): Alice's default team running its script
+	t.run("markOwn", t.alice);
+	CHECK(t.alice->getState() == "Own");
+	// a name that no reference has still finds its prototype
+	CHECK(t.lookup("Alice/Raiders") == t.raiders1);
+}
+
+TEST_CASE("TEAM-REF a reference holds its team by id (RW 0x7A1EEE): a newer team of the prototype does not replace it, and the lookup's create flag "
+		  "makes nothing")
+{
+	TeamRefGame t;
+	t.run("raise", t.raiders1);
+	TeamFactory &teams = t.g.lw.players.teams();
+	t.raiders2 = teams.createTeam(t.raiders, true);
+	REQUIRE(t.raiders2 != nullptr);
+	CHECK(t.lookup("Alice/Raiders") == t.raiders2);           // the prototype's head (+ 0x334): the newest
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == t.raiders1);  // the reference: the team it was given
+	const size_t before = teams.teamCount();
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT", true) == t.raiders1); // RW 0x75A0F9: answered before `create` is read
+	CHECK(teams.teamCount() == before);
+	// the reference's id was the first team's: a run of the second team does not move it
+	t.run("respond", t.raiders2);
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == t.raiders1);
+}
+
+TEST_CASE("TEAM-REF SET_TEAM_REFERENCE with no team (RW 0x759FDA answers none) leaves the references as they were and notes S-7770 (retail reads the "
+		  "id of null)")
+{
+	TeamRefGame t;
+	t.run("raiseMissing", t.alice);
+	CHECK(t.g.engine().teamReferences().empty());
+	CHECK(t.stopNoted("[S-7770] SET_TEAM_REFERENCE names no team"));
+	t.run("raise", t.alice);
+	t.run("raiseMissing", t.alice);
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == t.alice);
+	// <This Team> with no running team and no condition team: none either (S-1183 is noted for it)
+	t.run("raise", nullptr);
+	CHECK(t.lookup("Alice/TEAM_UNDER_ALERT") == t.alice);
+	CHECK(t.g.engine().teamReferences().size() == 1u);
+	// an unknown reference name is nobody's: the prototypes are asked and none matches
+	CHECK(t.lookup("Alice/NO_SUCH_REFERENCE") == nullptr);
+	CHECK(t.lookup("Alice/NO_SUCH_REFERENCE", true) == nullptr);
+}
+
+TEST_CASE("TEAM-REF the team references are hashed once one exists and saved (obfme:ScriptEngine version 11, S-7771): a load gives the other game the "
+		  "same references, hash and bytes; a team id the game never issued is refused")
+{
+	TeamRefGame a, b;
+	auto section = [](const GameLogic &logic) {
+		std::vector<GameLogic::StateHashSection> sections;
+		logic.computeStateHashBreakdown(sections, nullptr);
+		for (const GameLogic::StateHashSection &s : sections)
+		{
+			if (s.name == "script engine")
+			{
+				return s.value;
+			}
+		}
+		FAIL("no state hash section 'script engine'");
+		return 0u;
+	};
+	auto bytes = [](GameLogic &logic) {
+		std::vector<std::uint8_t> stream;
+		logic.gameState().saveBlocks({ "obfme:ScriptEngine" }, stream);
+		return stream;
+	};
+	CHECK(section(*a.g.lw.logic) == section(*b.g.lw.logic));
+	a.run("raise", a.raiders1);
+	a.run("raiseBob", a.alice); // re-points the entry to Bob's team
+	a.run("raiseQualified", a.alice);
+	REQUIRE(a.g.engine().teamReferences().size() == 2u);
+	CHECK(section(*a.g.lw.logic) != section(*b.g.lw.logic));
+	const std::vector<std::uint8_t> good = bytes(*a.g.lw.logic);
+
+	b.g.lw.logic->gameState().loadBlocks({ "obfme:ScriptEngine" }, good);
+	CHECK(b.g.engine().teamReferences() == a.g.engine().teamReferences());
+	CHECK(section(*b.g.lw.logic) == section(*a.g.lw.logic));
+	CHECK(b.lookup("Alice/TEAM_UNDER_ALERT") == b.bob);
+	CHECK(bytes(*b.g.lw.logic) == good);
+
+	// the id after the key "Alice" / "TEAM_UNDER_ALERT": 0 and an id past the factory's counter are refused, naming the reference
+	const std::vector<std::uint8_t> key{ 5, 'A', 'l', 'i', 'c', 'e', 16, 'T', 'E', 'A', 'M', '_', 'U', 'N', 'D', 'E', 'R', '_', 'A', 'L', 'E', 'R', 'T' };
+	const auto at = std::search(good.begin(), good.end(), key.begin(), key.end());
+	REQUIRE(at != good.end());
+	const size_t id = (size_t)(at - good.begin()) + key.size();
+	CHECK(good[id] == (std::uint8_t)a.bob->getID());
+	auto refused = [&](std::uint32_t value) {
+		TeamRefGame c;
+		std::vector<std::uint8_t> bad = good;
+		for (int i = 0; i < 4; ++i)
+		{
+			bad[id + (size_t)i] = (std::uint8_t)(value >> (8 * i));
+		}
+		try
+		{
+			c.g.lw.logic->gameState().loadBlocks({ "obfme:ScriptEngine" }, bad);
+		}
+		catch (const XferException &e)
+		{
+			CHECK(c.g.engine().teamReferences().empty());
+			return std::string(e.what());
+		}
+		return std::string("(loaded)");
+	};
+	CHECK(refused(0) == "block 'obfme:ScriptEngine': script engine: the team reference 'Alice/TEAM_UNDER_ALERT' names the team 0, which this game never made");
+	const std::uint32_t past = a.g.lw.players.teams().nextTeamID();
+	CHECK(refused(past) == "block 'obfme:ScriptEngine': script engine: the team reference 'Alice/TEAM_UNDER_ALERT' names the team " + std::to_string(past) +
+		", which this game never made");
+	CHECK(refused(a.bob->getID()) == "(loaded)");
+}
+
+// ---- CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION (RW 0x7CB391 -> RW 0x7C8657(team, unit, 1)) -------------------------------------------------------------------
+
+namespace
+{
+
+// a flat height map (100 x 100 cells) whose TerrainLogic holds the waypoints a test names (TerrainLogic::addWaypoint snaps z to the ground: 0)
+WorldHeightMap flatReinforcementMap()
+{
+	const int n = 101;
+	WorldHeightMap m;
+	m.m_width = n;
+	m.m_height = n;
+	m.m_borderSize = 0;
+	m.m_dataSize = n * n;
+	m.m_data.assign((size_t)n * n, 0);
+	m.m_hasBlendTileData = true;
+	m.m_tileNdxes.assign((size_t)n * n, 0);
+	m.m_blendTileNdxes.assign((size_t)n * n, 0);
+	m.m_extraBlendTileNdxes.assign((size_t)n * n, 0);
+	m.m_cliffInfoNdxes.assign((size_t)n * n, 0);
+	m.m_planeStride = (n + 7) / 8;
+	m.m_blendedTiles.assign(1, TBlendTileInfo());
+	m.m_cliffInfo.assign(1, TCliffInfo());
+	m.m_boundaries = { { n, n } };
+	return m;
+}
+
+MapObject reinforcementWaypoint(int id, const char *name, float x, float y)
+{
+	MapObject a;
+	a.m_objectName = "*Waypoints/Waypoint";
+	a.m_location = { x, y, 0.0f };
+	a.m_properties.setInt("waypointID", id);
+	a.m_properties.setAsciiString("waypointName", name);
+	a.m_isWaypoint = true;
+	return a;
+}
+
+// LiveGame's creation host (LiveGame.cpp): newObject on the team, z = the ground height, the angle, the position, the pathfinder's map
+struct ReinforcementHost : ScriptEngineHost
+{
+	GameLogic &logic;
+	AIWorld *ai;
+	ReinforcementHost(GameLogic &l, AIWorld *a) : logic(l), ai(a) {}
+	Object *createObject(const ThingTemplate &tt, Team &team, const Coord3D &pos, float angle) override
+	{
+		Object *o = logic.newObject(&tt, &team, ObjectStatusMaskType{});
+		if (o)
+		{
+			Coord3D p = pos;
+			p.z = logic.getGroundHeight(p.x, p.y);
+			o->setOrientation(angle);
+			o->setPosition(&p);
+			if (ai)
+			{
+				ai->addObjectToPathfindMap(*o);
+			}
+		}
+		return o;
+	}
+};
+
+// Walker (an AI, a bounding circle of 8) and Block (a STRUCTURE, an 80 x 80 box) are MoveTestUtil's; Crate has no AI
+const char kReinforcementObjects[] = "Object Crate\n"
+									 "  KindOf = SELECTABLE\n"
+									 "  Geometry = CYLINDER\n"
+									 "  GeometryMajorRadius = 8\n"
+									 "  GeometryMinorRadius = 8\n"
+									 "  GeometryHeight = 10\n"
+									 "End\n";
+
+struct Reinforcements
+{
+	movetest::MoveWorld w{ 100, 100, kReinforcementObjects };
+	WorldHeightMap heights = flatReinforcementMap();
+	TerrainLogic terrain;
+	ReinforcementHost host{ *w.logic, w.ai.get() };
+	ScriptList list;
+	Object *block = nullptr;
+	Object *walker = nullptr;
+	Reinforcements()
+	{
+		MapChunks chunks;
+		chunks.objects = { reinforcementWaypoint(1, "AtBlock", 500.0f, 500.0f), reinforcementWaypoint(2, "Elsewhere", 200.0f, 200.0f) };
+		std::vector<std::string> problems;
+		terrain.init(heights, chunks, &problems);
+		REQUIRE(problems.empty());
+		w.logic->setTerrain(&terrain);
+		block = w.spawn("Block", 500.0f, 500.0f);
+		walker = w.spawn("Walker", 300.0f, 700.0f);
+		REQUIRE(block->isKindOfName("STRUCTURE"));
+		REQUIRE_FALSE(walker->isKindOfName("STRUCTURE"));
+		w.buildMap(); // the Block's footprint enters the grid
+		ScriptEngine::SideScripts side;
+		side.sideName = "";
+		side.lists.push_back(&list);
+		engine().newGame({ side }, nullptr, nullptr, false);
+		block->setName("Base"); // after newGame, which clears the named cache
+		walker->setName("Spot");
+		engine().setHost(&host);
+	}
+	~Reinforcements()
+	{
+		engine().setHost(nullptr);
+		w.logic->setTerrain(nullptr);
+	}
+	ScriptEngine &engine() { return w.logic->scriptEngine(); }
+	// a team template like a map's Teams entry (the dict keys of RW 0x7A2D1C) owned by Alice: (unit type, MaxCount) per entry
+	TeamPrototype *proto(const char *name, std::vector<std::pair<const char *, int>> entries, const char *origin = nullptr)
+	{
+		Dict d;
+		d.setAsciiString("teamName", name);
+		d.setAsciiString("teamOwner", "Alice");
+		d.setBool("teamIsSingleton", false);
+		for (size_t i = 0; i < entries.size(); ++i)
+		{
+			d.setAsciiString("teamUnitType" + std::to_string(i + 1), entries[i].first);
+			d.setInt("teamUnitMaxCount" + std::to_string(i + 1), entries[i].second);
+		}
+		if (origin)
+		{
+			d.setAsciiString("teamReinforcementOrigin", origin);
+		}
+		TeamPrototype *p = w.players.teams().initTeam(name, w.players.findPlayerWithName("Alice"), false, &d);
+		REQUIRE(p != nullptr);
+		return p;
+	}
+	void atUnit(const char *team, const char *unit) { ScriptActions::execute(engine(), act("CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION", { sp(3, team), sp(14, unit) })); }
+	void atWaypoint(const char *team, const char *wp) { ScriptActions::execute(engine(), act("CREATE_REINFORCEMENT_TEAM", { sp(3, team), sp(7, wp) })); }
+	std::vector<Object *> members(TeamPrototype *p)
+	{
+		REQUIRE(p->teams().size() == 1u);
+		return ScriptConditions::members(*p->teams().back());
+	}
+	unsigned long long notes(const std::string &text) const
+	{
+		const auto &n = w.logic->scriptEngine().stats().notes;
+		const auto it = n.find(text);
+		return it == n.end() ? 0 : it->second;
+	}
+	int objectCount(const char *tmpl) const
+	{
+		int n = 0;
+		for (Object *o = w.logic->getFirstObject(); o; o = o->getNextObject())
+		{
+			n += o->getTemplate()->getName() == tmpl;
+		}
+		return n;
+	}
+};
+
+void checkAt(const Object *o, float x, float y)
+{
+	CHECK(o->getPosition()->x == x);
+	CHECK(o->getPosition()->y == y);
+	CHECK(o->getPosition()->z == 0.0f);
+}
+
+// the pathfinder's cell under (x, y) is the Block's footprint
+bool inFootprint(movetest::MoveWorld &w, float x, float y)
+{
+	PathfindCell *c = w.ai->pathfinder().getCell(LAYER_GROUND, (int)(x / 10.0f), (int)(y / 10.0f));
+	return c && c->getType() == PathfindCell::CELL_OBSTACLE;
+}
+
+} // namespace
+
+TEST_CASE("script2 CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION (RW 0x7CB391 -> RW 0x7C8657 atUnit 1): the team's units in rows from the named unit's position, "
+		  "a unit that is no STRUCTURE adjusts nothing")
+{
+	Reinforcements f;
+	// rows (RW 0x7C8896 .. 0x7C8961): x = 300 + 8 * k * 2.25, y = 700; the next entry 2 * 8 further; an unknown template (RW 0x7C884B) makes nothing
+	// and keeps the y; MaxCount 0 is no entry (RW 0x7A2DD1)
+	TeamPrototype *p = f.proto("Reinf", { { "Walker", 3 }, { "Walker", 1 }, { "NoSuchThing", 2 }, { "Crate", 0 }, { "Walker", 1 } });
+	f.atUnit("Alice/Reinf", "Spot");
+	CHECK(f.engine().stats().unportedActions.count("CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION") == 0);
+	const std::vector<Object *> m = f.members(p);
+	REQUIRE(m.size() == 5u);
+	checkAt(m[0], 300.0f, 700.0f);
+	checkAt(m[1], 318.0f, 700.0f);
+	checkAt(m[2], 336.0f, 700.0f);
+	checkAt(m[3], 300.0f, 716.0f);
+	checkAt(m[4], 300.0f, 732.0f);
+	for (const Object *o : m)
+	{
+		CHECK(o->getTemplate()->getName() == "Walker");
+		CHECK(o->getControllingPlayer() == f.w.players.findPlayerWithName("Alice"));
+		CHECK(o->getOrientation() == 0.0f); // RW 0x70C31E(0)
+	}
+	CHECK(p->teams().back()->isActive()); // RW 0x7C8D0A
+	CHECK(f.objectCount("Crate") == 0);
+}
+
+TEST_CASE("script2 CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION at a STRUCTURE (RW 0x7C86C0, template + 0x108 bit 7): each AI unit's point is adjusted "
+		  "(RW 0x6FE456) and its goal reserved (RW 0x68B3AB) before the placement; the adjusted y runs on")
+{
+	Reinforcements f;
+	TeamPrototype *p = f.proto("Reinf", { { "Walker", 3 }, { "Walker", 2 } });
+	// the named unit through a script reference, as the AI libraries name the castle (NAMED_BASE_UNPACK_FREE ... AI_BASE, RW 0x608397)
+	f.engine().setReference("AI_BASE", *f.block);
+	f.atUnit("Alice/Reinf", "AI_BASE");
+	const std::vector<Object *> m = f.members(p);
+	REQUIRE(m.size() == 5u);
+
+	// the same sequence replayed in a twin world from RW 0x7C8851 .. 0x7C8961: per object made at (500 + 18 k, y, z), adjustDestination(object, its
+	// locomotor info, &point, null) (RW 0x7C88CD), updateGoal at the point (RW 0x7C88D8), z = the ground height (RW 0x7C88F5), the placement
+	// (RW 0x7C8901); y and z carry over to the next object; z restarts at the spawn's at each entry (RW 0x7C883E), y advances 2 * 8 after a row
+	Reinforcements t;
+	Pathfinder &pf = t.w.ai->pathfinder();
+	Coord3D cur = *t.block->getPosition();
+	std::vector<Coord3D> want;
+	for (int count : { 3, 2 })
+	{
+		cur.z = t.block->getPosition()->z;
+		for (int k = 0; k < count; ++k)
+		{
+			cur.x = 500.0f + 18.0f * (float)k;
+			Object *o = t.host.createObject(*t.w.logic->things().findTemplate("Walker"), *t.w.teamOf("Alice"), cur, 0.0f);
+			REQUIRE(o != nullptr);
+			AIUpdateInterface *ai = o->getAIUpdateInterface();
+			pf.adjustDestination(ai->adapter(), ai->locomotorInfo(), &cur, nullptr);
+			pf.updateGoal(ai->pathfindObject(), &cur, pf.getLayerAt(ai->pathfindObject(), cur));
+			cur.z = t.w.logic->getGroundHeight(cur.x, cur.y);
+			o->setPosition(&cur);
+			want.push_back(cur);
+		}
+		cur.y = cur.y + 16.0f;
+	}
+	for (size_t i = 0; i < m.size(); ++i)
+	{
+		INFO("member " << i << " at " << m[i]->getPosition()->x << ", " << m[i]->getPosition()->y);
+		CHECK(m[i]->getPosition()->x == want[i].x);
+		CHECK(m[i]->getPosition()->y == want[i].y);
+		CHECK(m[i]->getPosition()->z == want[i].z);
+		CHECK_FALSE(inFootprint(f.w, m[i]->getPosition()->x, m[i]->getPosition()->y)); // the points were inside the Block's footprint
+	}
+	CHECK(inFootprint(f.w, 500.0f, 500.0f));
+	CHECK(inFootprint(f.w, 536.0f, 500.0f));
+	// the first unit is not left at the Block's centre, and the second row starts 16 beyond the y the first row's last adjustment left
+	CHECK_FALSE((m[0]->getPosition()->x == 500.0f && m[0]->getPosition()->y == 500.0f));
+	CHECK(want[3].y != 516.0f);
+}
+
+TEST_CASE("script2 CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION early-outs (RW 0x7C86AE / 0x7C86F4) and the adjustment's gates (RW 0x7C888B / 0x7C88A9 / 0x7C88B4)")
+{
+	SUBCASE("no unit of that name: nothing, no team (RW 0x7C86AE)")
+	{
+		Reinforcements f;
+		TeamPrototype *p = f.proto("Reinf", { { "Walker", 2 } });
+		f.atUnit("Alice/Reinf", "Nobody");
+		CHECK(p->teams().empty());
+		CHECK(f.objectCount("Walker") == 1); // Spot
+	}
+	SUBCASE("a unit that is gone (the reference's object destroyed): nothing")
+	{
+		Reinforcements f;
+		TeamPrototype *p = f.proto("Reinf", { { "Walker", 2 } });
+		f.engine().setReference("Gone", *f.walker);
+		f.w.logic->destroyObject(f.walker);
+		f.w.frames(1);
+		f.atUnit("Alice/Reinf", "Gone");
+		CHECK(p->teams().empty());
+		CHECK(f.objectCount("Walker") == 0);
+	}
+	SUBCASE("no team of that name: nothing (RW 0x7C86F4)")
+	{
+		Reinforcements f;
+		f.atUnit("Alice/NoSuchTeam", "Spot");
+		CHECK(f.objectCount("Walker") == 1);
+	}
+	SUBCASE("without a creation host: the port's note, no team")
+	{
+		Reinforcements f;
+		TeamPrototype *p = f.proto("Reinf", { { "Walker", 2 } });
+		f.engine().setHost(nullptr);
+		f.atUnit("Alice/Reinf", "Spot");
+		CHECK(p->teams().empty());
+		CHECK(f.notes("[S-1186] CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION: no object creation host / AI world") == 1u);
+	}
+	SUBCASE("a member without an AI (+ 0x260 null, RW 0x7C88B4) is placed unadjusted at a STRUCTURE")
+	{
+		Reinforcements f;
+		TeamPrototype *p = f.proto("Reinf", { { "Crate", 3 } });
+		f.atUnit("Alice/Reinf", "Base");
+		const std::vector<Object *> m = f.members(p);
+		REQUIRE(m.size() == 3u);
+		checkAt(m[0], 500.0f, 500.0f);
+		checkAt(m[1], 518.0f, 500.0f);
+		checkAt(m[2], 536.0f, 500.0f);
+	}
+	SUBCASE("a reinforcement origin elsewhere (RW 0x7C873D .. 0x7C875B: x or y unequal) turns the adjustment off; the origin itself is S-1186")
+	{
+		Reinforcements f;
+		TeamPrototype *p = f.proto("Reinf", { { "Walker", 3 } }, "Elsewhere");
+		f.atUnit("Alice/Reinf", "Base");
+		const std::vector<Object *> m = f.members(p);
+		REQUIRE(m.size() == 3u);
+		checkAt(m[0], 500.0f, 500.0f);
+		checkAt(m[1], 518.0f, 500.0f);
+		checkAt(m[2], 536.0f, 500.0f);
+		CHECK(f.notes("[S-1186] CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION: a team with a reinforcement origin (the units start at the destination)") == 1u);
+	}
+	SUBCASE("an origin at the unit's x and y is no origin elsewhere: the points are adjusted")
+	{
+		Reinforcements f;
+		TeamPrototype *p = f.proto("Reinf", { { "Walker", 3 } }, "AtBlock");
+		f.atUnit("Alice/Reinf", "Base");
+		const std::vector<Object *> m = f.members(p);
+		REQUIRE(m.size() == 3u);
+		for (const Object *o : m)
+		{
+			CHECK_FALSE(inFootprint(f.w, o->getPosition()->x, o->getPosition()->y));
+		}
+		CHECK(f.notes("[S-1186] CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION: a team with a reinforcement origin (the units start at the destination)") == 0u);
+	}
+	SUBCASE("CREATE_REINFORCEMENT_TEAM (RW 0x7CB374, atUnit 0) at a waypoint on the STRUCTURE never adjusts")
+	{
+		Reinforcements f;
+		TeamPrototype *p = f.proto("Reinf", { { "Walker", 3 } });
+		f.atWaypoint("Alice/Reinf", "AtBlock");
+		const std::vector<Object *> m = f.members(p);
+		REQUIRE(m.size() == 3u);
+		checkAt(m[0], 500.0f, 500.0f);
+		checkAt(m[1], 518.0f, 500.0f);
+		checkAt(m[2], 536.0f, 500.0f);
+	}
+}
+
+TEST_CASE("script2 NAMED_FLASH_WHITE (case 246, RW 0x7CC5E3 -> RW 0x7BC013): a client request with retail's flash count and white, no logic state")
+{
+	Fixture f;
+	ScriptEngine &engine = f.g.engine();
+	const std::uint32_t before = f.g.lw.logic->computeStateHash();
+	auto flash = [&](const char *unit, int seconds) {
+		engine.executeAction(act("NAMED_FLASH_WHITE", { sp(14, unit), ip(0, seconds) }));
+		std::vector<ScriptClientRequest> r = engine.takeClientRequests();
+		REQUIRE(r.size() == 1);
+		CHECK(r[0].action == "NAMED_FLASH_WHITE");
+		return r[0];
+	};
+	// the census' values (10, 8 and 5 seconds in three campaign maps): (5 * seconds) / 15 flashes (RW 0x7BC03E .. 0x7BC049), RGBColor (1, 1, 1)'s
+	// getAsInt 0x00FFFFFF (RW 0x4049C3, no alpha), on the named unit
+	const int seconds[] = { 10, 8, 5, 3, 1, 2 };
+	const int counts[] = { 3, 2, 1, 1, 0, 0 }; // a 0 is stored too (RW 0x7BC068: it ends a running flash)
+	for (size_t i = 0; i < 6; ++i)
+	{
+		const ScriptClientRequest r = flash("U", seconds[i]);
+		CHECK(r.objectId == f.u->getID());
+		CHECK(r.hasFlash);
+		CHECK(r.flashCount == counts[i]);
+		CHECK(r.flashColor == 0x00FFFFFFu);
+	}
+	// seconds <= 0 (RW 0x7BC03C, signed) and an unknown unit (RW 0x7BC027): retail writes nothing
+	CHECK_FALSE(flash("U", 0).hasFlash);
+	CHECK_FALSE(flash("U", -3).hasFlash);
+	const ScriptClientRequest none = flash("Nobody", 10);
+	CHECK_FALSE(none.hasFlash);
+	CHECK(none.objectId == 0);
+	// the 32-bit imul wraps before the idiv, which truncates toward zero: 5 * 0x1999999A = 0x80000002 (negative), stored as is
+	CHECK(flash("U", 0x1999999A).flashCount == -143165576);
+	CHECK(flash("U", 0x33333334).flashCount == 0);         // 5 * s = 0x100000004 -> 4
+	CHECK(flash("U", 0x7FFFFFFF).flashCount == 143165576); // 0x7FFFFFFB / 15
+	// a client request (S-1182 / S-7690), not an unported action; nothing in the logic's hash changed
+	CHECK(engine.stats().unportedActions.count("NAMED_FLASH_WHITE") == 0);
+	CHECK(engine.stats().clientRequests.at("NAMED_FLASH_WHITE") == 12);
+	CHECK(f.g.lw.logic->computeStateHash() == before);
+	bool stopNamed = false;
+	for (const std::string &line : ScriptEngine::stopLines())
+	{
+		stopNamed = stopNamed || (line.rfind("[S-1182]", 0) == 0 && line.find("NAMED_FLASH_WHITE") != std::string::npos && line.find("[S-7690]") != std::string::npos);
+	}
+	CHECK(stopNamed);
 }

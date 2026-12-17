@@ -187,6 +187,10 @@ Object::~Object()
 	// the modules (deleted in array order)
 	m_logic.friend_objectLeftWorld(*this);
 	m_logic.emotions().objectDied(*this); // RW 0x69A808 .. 0x69A821 (lane MODULES-2)
+	if (!isKindOfName("PROJECTILE") && !isKindOfName("INERT")) // lane SKIRMISH-VALUE: RW 0x69A826 .. 0x69A856 (template + 0x108 / + 0x110 & 0x2000000)
+	{
+		m_logic.scriptEngine().notifyOfObjectCreationOrDestruction(); // RW 0x603300 (TheGameLogic + 0x180 too: not ported)
+	}
 	if (GameLogic *l = &m_logic)
 	{
 		if (ObjectClientHooks *hooks = l->clientHooks())
@@ -452,14 +456,14 @@ void Object::reactToTransformChange(const Coord3D *oldPos, float)
 }
 
 // lane CAMPUI-1: RW 0x69355D after updateTriggerAreaFlags: TheTerrainLogic vslot 0x20 (RW 0x462637, W3DTerrainLogic::getExtent: lo (0, 0), hi the active
-// boundary * 10) and OFF_MAP (+ 0x458 bit 3) set unless lo < x < hi and lo < y < hi (RW 0x6936B2 sets, RW 0x6936A9 clears). The active boundary is 0
-// (only a script changes it, TerrainLogic::setActiveBoundary RW 0x680E15 with Object::friend_notifyOfNewMapBoundary RW 0x68BCBD: not ported, S-921).
+// boundary * 10) and OFF_MAP (+ 0x458 bit 3) set unless lo < x < hi and lo < y < hi (RW 0x6936B2 sets, RW 0x6936A9 clears). A script switches the
+// active boundary (MAP_SWITCH_BORDER: TerrainLogic::setActiveBoundary RW 0x680E15, then Object::friend_notifyOfNewMapBoundary RW 0x68BCBD runs this test
+// for every object; GameLogic/Map/ActiveBoundary.cpp).
 // A logic without a TerrainLogic (the flat test games) has no map extent: nothing is off the map there
 void Object::updateOffMapStatus()
 {
-	const TerrainLogic *terrain = m_logic.terrain();
 	float hiX = 0.0f, hiY = 0.0f;
-	if (!terrain || !terrain->getExtent(0, hiX, hiY))
+	if (!m_logic.getActiveExtent(hiX, hiY))
 	{
 		m_offMap = false;
 		return;
@@ -1249,9 +1253,26 @@ void Object::friend_onMapPlacement(const Dict *properties)
 	}
 }
 
+void Object::friend_setEffectivelyDead(bool dead)
+{
+	// RW 0x68D950: only a change of + 0x458 bit 0 goes on; either change sets TheGameLogic + 0x180 and calls RW 0x603300 (lane SKIRMISH-VALUE: RW
+	// 0x68D9A5 for dead, RW 0x68DA4B for alive again; GameLogic + 0x180 is not ported)
+	if (m_effectivelyDead == dead)
+	{
+		return;
+	}
+	m_effectivelyDead = dead;
+	m_logic.scriptEngine().notifyOfObjectCreationOrDestruction();
+}
+
 void Object::friend_onDie(const DieModuleInterface::Event &event)
 {
-	// RW 0x698F06 (the dead flag RW + 0x458 bit 0 first: from now on the object is no target and takes no more damage)
+	// RW 0x698F06 (the dead flag RW + 0x458 bit 0 first: from now on the object is no target and takes no more damage). lane SKIRMISH-VALUE: retail sets
+	// it after onDie (ActiveBody::attemptDamage RW 0x8C466B onDie, RW 0x8C4674 setEffectivelyDead(1)), whose change calls RW 0x603300 in the same frame
+	if (!m_effectivelyDead)
+	{
+		m_logic.scriptEngine().notifyOfObjectCreationOrDestruction();
+	}
 	m_effectivelyDead = true;
 	// WOTR2 milestone 7: RW 0x6991F3: an object with a Living World building id (+ 0x484) destroys that building of the strategic region (RW 0x6B3095 ->
 	// RW 0x60EC74 -> LivingWorldRegion::DestroyBuilding RW 0x7F32F4); the war applies it with the battle's result
@@ -1693,6 +1714,10 @@ void Object::friend_initObject()
 		{
 			setReceivingDifficultyBonus(true);
 		}
+	}
+	if (!isKindOfName("PROJECTILE") && !isKindOfName("INERT")) // lane SKIRMISH-VALUE: RW 0x693DDC .. 0x693DFA (template + 0x108 / + 0x110 & 0x2000000)
+	{
+		m_logic.scriptEngine().notifyOfObjectCreationOrDestruction(); // RW 0x603300
 	}
 	m_logic.emotions().objectInitialized(*this); // RW 0x693E79 .. 0x693E95 (lane MODULES-2): a SCARY or HERO object joins TheEmotionSystem's list
 	// lane HERO-2: RW 0x693EE8 .. 0x693F06: a CREATE_A_HERO (not while a save game loads, GameLogic + 0x6F) takes its player's Create-a-Hero record (RW 0x61B17D)

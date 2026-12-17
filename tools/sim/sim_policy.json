@@ -258,6 +258,10 @@
    "reason": "draw module setup of map objects: client side"
   },
   {
+   "glob": "src/GameClient/ParticleBoneFollow.cpp",
+   "reason": "ParticleSysBone particle systems following the animated bones of a model draw: drawing only"
+  },
+  {
    "glob": "src/GameClient/TerrainAtlas.cpp",
    "reason": "terrain texture atlas: rendering"
   },
@@ -580,6 +584,10 @@
   {
    "glob": "src/GameClient/UnitVoiceResponse.cpp",
    "reason": "AUDIO-2, the unit voice picker: client presentation (reads the selection and the logic, plays through AudioApi / Eva); its recently-said memory is client state keyed by object id, it writes no logic state"
+  },
+  {
+   "glob": "src/GameClient/ObjectSounds.cpp",
+   "reason": "OBJSOUND-2, the object sounds the logic posts (S-707): the row lookup through the sound selectors and the template and the request to AudioApi; client presentation, reads the logic objects, writes no logic state, draws no random number"
   },
   {
    "glob": "src/GameClient/TacticalView.cpp",
@@ -928,6 +936,18 @@
   {
    "glob": "src/GameNetwork/ViewChecks.cpp",
    "reason": "ANTICHEAT-1's D2 view focus check: runs beside replay playback and only READS the replay's client-reported VIEW records (camera / pointer, never simulation input) and the simulation's object positions and shroud to report a pointer resting on hidden enemies; it never writes simulation state, sends no command and feeds nothing back (test_orders_into_fog_retail: playback through FogCheckDriver with it reproduces every recorded hash). Its floats are report data, not game state"
+  },
+  {
+   "glob": "src/GameClient/BlobShadow.cpp",
+   "reason": "lane BLOBSHADOW-1: the SHADOW_DECAL blobs as data (texture, size, offset, the ShadowLOD gate, the ground quad): presentation, reads templates and model states, never changes simulation state"
+  },
+  {
+   "glob": "src/GodotDevice/GodotBlobShadows.cpp",
+   "reason": "lane BLOBSHADOW-1: the blob shadows' top-down accumulation viewport and its quads: rendering"
+  },
+  {
+   "glob": "src/GodotDevice/GodotGameWorldBlobs.cpp",
+   "reason": "lane BLOBSHADOW-1: the GameWorld pass that puts the drawables' blobs into the accumulation viewport after the views are refreshed: rendering, reads the drawables and the map's height map, never the live logic"
   }
  ]
 }
