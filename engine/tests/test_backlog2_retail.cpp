@@ -948,3 +948,61 @@ TEST_CASE("BACKLOG2 r1 S-951: the camp flag's Construct Camp button is cannot-af
 	b = h.button(flag->getID(), "Command_UnpackCamp");
 	CHECK(b == nullptr); // a hidden button is not listed (ControlBar::update)
 }
+
+TEST_CASE("BACKLOG2 S-951 / MOD-COMPAT row 9: an explicit unpack's stored price and template are in the snapshot: loaded back after the farm rose, the plot "
+		  "holds them again and the game hashes as at the save (CastleBehavior xfer version 3)")
+{
+	OPENBFME_REQUIRE_START(s);
+	CampGame c(*s);
+	GameLogic &logic = *c.logic;
+	Object *flag = c.capturedFlag("EconomyPlotFlag", { 1500.0f, 1500.0f, 0.0f });
+	const ObjectID flagId = flag->getID();
+	const ThingTemplate *farm = logic.things().findTemplate("RohanFarmMultiplayer");
+	REQUIRE(farm);
+	c.setMoney(5000);
+	const int price = BuildAssistant::calcCostToBuild(*farm, c.men, nullptr, -1);
+	GameMessage m(MSG_CASTLE_UNPACK_EXPLICIT_OBJECT, c.pi);
+	m.appendIntegerArgument((int)farm->getTemplateID());
+	c.live->dispatch().dispatch(m);
+	CastleBehavior *cb = dynamic_cast<CastleBehavior *>(flag->findModule("CastleBehavior"));
+	REQUIRE(cb);
+	REQUIRE(cb->storedPrice() == (float)price);
+	REQUIRE(cb->explicitTemplateName() == "RohanFarmMultiplayer");
+	std::string error;
+	std::vector<std::uint8_t> snapshot;
+	REQUIRE_MESSAGE(logic.saveSnapshot(snapshot, &error), error);
+	const std::uint32_t saved = logic.computeStateHash();
+	for (int i = 0; i < 5 && cb->state() == CastleBehavior::STATE_PACKED; ++i)
+	{
+		logic.runLogicFrame();
+	}
+	REQUIRE(cb->explicitTemplateName().empty()); // the farm rose: the plot's template emptied (RW 0x79BEAC .. 0x79BED9)
+	REQUIRE_MESSAGE(c.live->loadSnapshot(snapshot, &error), error);
+	Object *loaded = logic.findObjectByID(flagId);
+	REQUIRE(loaded);
+	cb = dynamic_cast<CastleBehavior *>(loaded->findModule("CastleBehavior"));
+	REQUIRE(cb);
+	CHECK(cb->storedPrice() == (float)price);
+	CHECK(cb->explicitTemplateName() == "RohanFarmMultiplayer");
+	CHECK(logic.computeStateHash() == saved);
+	// SAVES.md rule 7: the loaded game saves the same bytes again
+	std::vector<std::uint8_t> again;
+	REQUIRE_MESSAGE(logic.saveSnapshot(again, &error), error);
+	CHECK(again == snapshot);
+	// a template the game does not know is refused by its name (the name's last letter changed, same length). The castle's field is found by what xfer
+	// writes in front of it: the stored price (real) and the string's length byte; the name alone is in the stream more than once
+	const std::string name = "RohanFarmMultiplayer";
+	const float storedPrice = (float)price;
+	std::vector<std::uint8_t> needle(sizeof storedPrice);
+	std::memcpy(needle.data(), &storedPrice, sizeof storedPrice);
+	needle.push_back((std::uint8_t)name.size());
+	needle.insert(needle.end(), name.begin(), name.end());
+	std::vector<std::uint8_t> unknown = snapshot;
+	auto at = std::search(unknown.begin(), unknown.end(), needle.begin(), needle.end());
+	REQUIRE(at != unknown.end());
+	REQUIRE(std::search(at + 1, unknown.end(), needle.begin(), needle.end()) == unknown.end()); // one paid plot
+	*(at + (std::ptrdiff_t)needle.size() - 1) = (std::uint8_t)'Q';
+	error.clear();
+	CHECK_FALSE(c.live->loadSnapshot(unknown, &error));
+	CHECK_MESSAGE(error.find("unpacks the unknown template 'RohanFarmMultiplayeQ'") != std::string::npos, error);
+}
