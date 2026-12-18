@@ -7,7 +7,3 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/ConstructionSite.cpp
     src/GameLogic/CastleCommands.cpp
 )
-set(OPENBFME_BACKLOG2_TESTS
-    tests/test_backlog2.cpp
-    tests/test_backlog2_retail.cpp
-)

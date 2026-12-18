@@ -4,6 +4,3 @@
 set(OPENBFME_MENUWORK1_SOURCES
     src/GameNetwork/GameSorter.cpp
 )
-set(OPENBFME_MENUWORK1_TESTS
-    tests/test_menuwork1.cpp
-)

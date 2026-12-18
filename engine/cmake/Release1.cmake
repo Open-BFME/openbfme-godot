@@ -23,9 +23,3 @@ set(OPENBFME_RELEASE1_SOURCES
 set(OPENBFME_RELEASE1_GODOT_SOURCES
     src/GodotDevice/GodotRelease.cpp
 )
-set(OPENBFME_RELEASE1_TESTS
-    tests/test_install_paths.cpp
-    tests/test_release1_install.cpp
-    tests/test_release1_log.cpp
-    tests/test_release1_console.cpp
-)

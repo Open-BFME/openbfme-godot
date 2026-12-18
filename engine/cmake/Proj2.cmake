@@ -10,7 +10,3 @@ list(APPEND OPENBFME_SIM_SOURCES
 set(OPENBFME_PROJ2_SOURCES
     src/GameClient/DrawableFade.cpp
 )
-set(OPENBFME_PROJ2_TESTS
-    tests/test_hud_proj2_retail.cpp
-    tests/test_hud_proj2_arrows.cpp
-)

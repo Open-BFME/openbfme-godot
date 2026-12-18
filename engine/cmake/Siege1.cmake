@@ -7,9 +7,3 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/Module/DeployStyleAIUpdate.cpp
     src/GameLogic/ScriptEngine/ScriptActionsSiege.cpp
 )
-set(OPENBFME_SIEGE1_TESTS
-    tests/test_siege1_survey.cpp
-    tests/test_siege1_deploy.cpp
-    tests/test_siege1_attack.cpp
-    tests/test_siege1_demolisher.cpp
-)

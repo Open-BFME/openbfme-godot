@@ -9,9 +9,6 @@ set(OPENBFME_HUD6_CLIENT_SOURCES
     src/GameClient/InGameHelpBox.cpp
     src/GameClient/InGameHudHud6.cpp
 )
-set(OPENBFME_HUD6_TESTS
-    tests/test_hud6.cpp
-)
 # the device layer (GDExtension)
 set(OPENBFME_HUD6_GODOT_SOURCES
     src/GodotDevice/GodotHud6Draw.cpp

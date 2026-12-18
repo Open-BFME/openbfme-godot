@@ -4,6 +4,3 @@
 list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/Module/AimWeaponBehavior.cpp
 )
-set(OPENBFME_AIMWEAPON_TESTS
-    tests/test_aim_weapon.cpp
-)

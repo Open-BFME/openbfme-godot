@@ -5,6 +5,3 @@
 set(OPENBFME_CAMPSAVE1_SOURCES
     src/GameClient/GUI/AptScreens/AptCampaignMenu.cpp
 )
-set(OPENBFME_CAMPSAVE1_TESTS
-    tests/test_campsave1.cpp
-)

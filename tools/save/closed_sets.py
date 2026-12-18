@@ -306,6 +306,20 @@ def checked(site: dict, cls: str) -> bool:
     return False
 
 
+def load_overrides(path: Path) -> dict:
+    """closed_sets.json with the entries of closed_sets.d/*.json beside it, one file per feature; a key listed twice is an error (ValueError)"""
+    out = json.loads(path.read_text(encoding="utf-8"))
+    for extra in sorted((path.parent / (path.stem + ".d")).glob("*.json")):
+        entries = json.loads(extra.read_text(encoding="utf-8"))
+        if not isinstance(entries, dict) or not entries:
+            raise ValueError(f"{extra.name}: expected a non-empty object of entries")
+        twice = sorted(out.keys() & entries.keys())
+        if twice:
+            raise ValueError(f"{extra.name}: listed already: {', '.join(twice)}")
+        out.update(entries)
+    return out
+
+
 def audit(root: Path, overrides: dict) -> tuple[list[str], dict]:
     problems: list[str] = []
     counts = {"closed": 0, "id": 0, "ref": 0, "open": 0, "listed": 0}
@@ -356,7 +370,7 @@ def main(argv=None) -> int:
         print(f"closed_sets: {root} is not a directory")
         return 1
     try:
-        overrides = json.loads(Path(a.overrides).read_text(encoding="utf-8"))
+        overrides = load_overrides(Path(a.overrides))
     except (OSError, ValueError) as e:
         print(f"closed_sets: the overrides file {a.overrides}: {e}")
         return 1

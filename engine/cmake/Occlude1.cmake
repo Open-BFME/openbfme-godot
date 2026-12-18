@@ -5,6 +5,3 @@
 set(OPENBFME_OCCLUDE1_SOURCES
     src/GameClient/RTS3DSceneOcclusion.cpp
 )
-set(OPENBFME_OCCLUDE1_TESTS
-    tests/test_occlude1.cpp
-)

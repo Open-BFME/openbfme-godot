@@ -9,9 +9,3 @@ set(OPENBFME_UPGRADE_SOURCES
     src/GameLogic/UpgradeCommands.cpp
     src/GameLogic/Object/ObjectDoCommandButton.cpp
 )
-set(OPENBFME_UPGRADE_TESTS
-    tests/test_upgrade_center.cpp
-    tests/test_upgrade_retail.cpp
-    tests/test_upgrade_modules.cpp
-    tests/test_mods3_docommand_retail.cpp
-)

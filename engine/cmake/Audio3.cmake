@@ -4,6 +4,3 @@ set(OPENBFME_AUDIO3_SOURCES
     src/GameLogic/UnitSpecificSound.cpp
 )
 list(APPEND OPENBFME_SIM_SOURCES ${OPENBFME_AUDIO3_SOURCES})
-set(OPENBFME_AUDIO3_TESTS
-    tests/test_audio3.cpp
-)

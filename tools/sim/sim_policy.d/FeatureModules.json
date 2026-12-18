@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "<build>/generated/FeatureModules.gen.cpp",
+  "reason": "the generated list of registerClass calls of cmake/features/*.cmake (cmake/Features.cmake): it binds module classes by name and computes nothing"
+ }
+]

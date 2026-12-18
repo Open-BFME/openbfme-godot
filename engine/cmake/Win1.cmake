@@ -6,8 +6,3 @@ set(OPENBFME_WIN1_SOURCES
     src/Common/INI/Msvcr71Real.cpp
 )
 list(APPEND OPENBFME_SIM_SOURCES ${OPENBFME_WIN1_SOURCES})
-set(OPENBFME_WIN1_TESTS
-    tests/test_win1_crt_parse.cpp
-    tests/test_win1_trig.cpp
-    tests/test_win1_msvcr71_real.cpp
-)

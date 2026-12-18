@@ -8,11 +8,3 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/AI/AIPathfindSnapshotWalls.cpp
     src/GameLogic/Module/PortalModules.cpp
 )
-set(OPENBFME_WALL2_TESTS
-    tests/test_wall2_portals.cpp
-    tests/test_wall2_modules.cpp
-    tests/test_wall2_raised.cpp
-    tests/test_wall2_fortress.cpp
-    tests/test_walls_snapshot.cpp
-    tests/test_posternplot1.cpp
-)

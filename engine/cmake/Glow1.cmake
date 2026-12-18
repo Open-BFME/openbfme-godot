@@ -6,9 +6,6 @@ set(OPENBFME_GLOW1_SOURCES
     src/GameEngineDevice/W3DDevice/GameClient/ScreenHilightFilter.cpp
     src/GameEngineDevice/W3DDevice/GameClient/W3DViewDrawPostPass.cpp
 )
-set(OPENBFME_GLOW1_TESTS
-    tests/test_glow1.cpp
-)
 set(OPENBFME_GLOW1_GODOT_SOURCES
     src/GodotDevice/GodotGlowEffect.cpp
 )

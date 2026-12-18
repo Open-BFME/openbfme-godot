@@ -11,11 +11,3 @@ list(APPEND OPENBFME_SIM_SOURCES
 set(OPENBFME_STEALTH_SOURCES
     src/GameClient/StealthLook.cpp
 )
-set(OPENBFME_STEALTH_TESTS
-    tests/test_stealthlook1.cpp
-    tests/test_stealth_parse.cpp
-    tests/test_stealth_retail.cpp
-    tests/test_stealth_disguise_load.cpp
-    tests/test_hud_stealth_retail.cpp
-    tests/test_hud_stealth_abilities_retail.cpp
-)

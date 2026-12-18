@@ -31,7 +31,7 @@ class ClosedSetsTest(unittest.TestCase):
         return d.name
 
     def test_the_real_tree_has_no_problem_and_every_class_is_present(self):
-        problems, counts = run(ROOT, json.loads(OVERRIDES.read_text(encoding="utf-8")))
+        problems, counts = run(ROOT, closed_sets.load_overrides(OVERRIDES))
         self.assertEqual(problems, [])
         for cls in ("closed", "id", "ref", "open", "listed"):
             self.assertGreater(counts[cls], 0, cls)
@@ -149,7 +149,7 @@ class ClosedSetsTest(unittest.TestCase):
         text = obj.read_text(encoding="utf-8")
         anchor = text.index("m_weaponBonusMask", text.index("SnapshotXfer::maskWithin(x, m_weaponBonusMask"))
         end = text.index(";", anchor) + 1
-        overrides = json.loads(OVERRIDES.read_text(encoding="utf-8"))
+        overrides = closed_sets.load_overrides(OVERRIDES)
         for mutation in ("\n\tx.xferUnsignedInt(\n\t\t&m_weaponBonusMask);", "\n\tXfer &other = x;\n\tother.xferUnsignedInt(&m_weaponBonusMask);"):
             with self.subTest(mutation=mutation):
                 obj.write_text(text[:end] + mutation + text[end:], encoding="utf-8")

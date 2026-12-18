@@ -87,7 +87,8 @@ def strip_cmake(text):
 
 def test_the_cmake_files_are_structurally_sound():
     """Balanced parentheses and if/endif/foreach/function nesting in every CMake file of engine/ (a union-merged block left an `if(NOT MSVC)` open)."""
-    files = [os.path.join(ENGINE, "CMakeLists.txt")] + [os.path.join(ENGINE, "cmake", n) for n in sorted(os.listdir(os.path.join(ENGINE, "cmake"))) if n.endswith(".cmake")]
+    files = [os.path.join(ENGINE, "CMakeLists.txt")] + [os.path.join(d, n) for d in (os.path.join(ENGINE, "cmake"), os.path.join(ENGINE, "cmake", "features"))
+                                                         for n in sorted(os.listdir(d)) if n.endswith(".cmake")]
     for f in files:
         text = strip_cmake(open(f, encoding="utf-8").read())
         assert text.count("(") == text.count(")"), f

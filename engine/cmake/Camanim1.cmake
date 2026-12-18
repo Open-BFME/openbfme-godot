@@ -5,6 +5,3 @@
 set(OPENBFME_CAMANIM1_SOURCES
     src/GameClient/CameraAnimation.cpp
 )
-set(OPENBFME_CAMANIM1_TESTS
-    tests/test_camanim1.cpp
-)

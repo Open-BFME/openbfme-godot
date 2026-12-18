@@ -5,7 +5,3 @@
 list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/AI/AIPathfindPatch.cpp
 )
-set(OPENBFME_MOVE3_TESTS
-    tests/test_move3_horde_spacing.cpp
-    tests/test_move3_review.cpp
-)

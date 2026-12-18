@@ -42,6 +42,7 @@ from concurrent.futures import ProcessPoolExecutor
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ENGINE = os.path.join(REPO, "engine")
 POLICY_PATH = os.path.join(REPO, "tools", "sim", "sim_policy.json")
+POLICY_DIR = os.path.join(REPO, "tools", "sim", "sim_policy.d")  # one file per feature: a JSON list of exclusions
 BASELINE_PATH = os.path.join(REPO, "tools", "sim", "sim_baseline.json")
 
 # The acceptance stops of this tool (docs/STOPS.md), printed with every run.
@@ -247,6 +248,29 @@ def classification_name(path, build_dir):
     return None
 
 
+def load_policy(path=POLICY_PATH, directory=POLICY_DIR):
+    """sim_policy.json with the exclusions of sim_policy.d/*.json (each a list of {"glob", "reason"}), so a feature adds a file of its own. A file of any
+    other shape, or a glob that is listed already, is an error."""
+    with open(path, encoding="utf-8") as f:
+        policy = json.load(f)
+    seen = {item["glob"] for item in policy["excluded"]}
+    for name in sorted(os.listdir(directory)) if os.path.isdir(directory) else []:
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(directory, name), encoding="utf-8") as f:
+            items = json.load(f)
+        if not isinstance(items, list) or not items:
+            raise ValueError("%s: expected a non-empty list of exclusions" % name)
+        for item in items:
+            if set(item) != {"glob", "reason"}:
+                raise ValueError("%s: an exclusion has a glob and a reason, not %s" % (name, sorted(item)))
+            if item["glob"] in seen:
+                raise ValueError("%s: %s is excluded already" % (name, item["glob"]))
+            seen.add(item["glob"])
+            policy["excluded"].append(item)
+    return policy
+
+
 def audit_manifest(entries, manifest, policy, build_dir):
     problems = []
     built = {}
@@ -271,7 +295,7 @@ def audit_manifest(entries, manifest, policy, build_dir):
                 problems.append("%s is in OPENBFME_SIM_SOURCES and also matched by the exclusion %s: it is one or the other" % (name, excluded[hits[0]]["glob"]))
         elif not hits:
             problems.append("unclassified source %s: it is neither in OPENBFME_SIM_SOURCES (engine/CMakeLists.txt) nor matched by a reviewed exclusion "
-                            "with a reason (tools/sim/sim_policy.json: excluded)" % name)
+                            "with a reason (a file in tools/sim/sim_policy.d/)" % name)
     on_disk = None
     for i, item in enumerate(excluded):
         if i in used:
@@ -849,7 +873,7 @@ def main(argv=None):
             return 2
     entries = json.load(open(os.path.join(build, "compile_commands.json"), encoding="utf-8"))
     manifest = json.load(open(os.path.join(build, "sim_manifest.json"), encoding="utf-8"))
-    policy = json.load(open(POLICY_PATH, encoding="utf-8"))
+    policy = load_policy()
 
     failures = []
     flag_problems = audit_flags(entries, manifest, build)

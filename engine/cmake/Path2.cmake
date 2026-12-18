@@ -3,7 +3,3 @@
 
 set(OPENBFME_PATH2_SOURCES
 )
-set(OPENBFME_PATH2_TESTS
-    tests/test_path2_geometry.cpp
-    tests/test_path2_retail.cpp
-)

@@ -9,6 +9,3 @@ list(APPEND OPENBFME_SIM_SOURCES ${OPENBFME_AUDIO4_SOURCES})
 set(OPENBFME_AUDIO4_CLIENT_SOURCES
     src/GameClient/AnimationSoundClientBehavior.cpp
 )
-set(OPENBFME_AUDIO4_TESTS
-    tests/test_audio4.cpp
-)

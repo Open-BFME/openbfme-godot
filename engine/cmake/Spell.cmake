@@ -25,19 +25,3 @@ set(OPENBFME_SPELL_CLIENT_SOURCES
     src/GameClient/TreeTopple.cpp # lane SPELL-3: the falling trees (client)
     src/GameClient/RadiusCursor.cpp # lane SPELL-4: the aiming marker of a targeted power (client)
     src/GameClient/BuffDraw.cpp) # lane SPELL-4: the BuffNugget buffs (client)
-
-set(OPENBFME_SPELL_TESTS
-    tests/test_spell_stores.cpp
-    tests/test_spell_player.cpp
-    tests/test_spell_retail.cpp
-    tests/test_spell_heal.cpp
-    tests/test_spell_cast.cpp
-    tests/test_spell_book_powers.cpp
-    tests/test_spell_book_ui.cpp
-    tests/test_spell_book_hud.cpp
-    tests/test_spell_book_highlight.cpp
-    tests/test_spell3_powers.cpp # lane SPELL-3
-    tests/test_spell4_cursor.cpp # lane SPELL-4
-    tests/test_spell4_buffs.cpp # lane SPELL-4
-    tests/test_spellrc1_hud.cpp # lane SPELLRC-1
-    tests/test_spellaudit1.cpp) # lane SPELLAUDIT-1

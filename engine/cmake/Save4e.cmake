@@ -4,6 +4,3 @@
 list(APPEND OPENBFME_SIM_SOURCES
     src/Common/SnapshotProbe.cpp
 )
-set(OPENBFME_SAVE4E_TESTS
-    tests/test_save4e.cpp
-)

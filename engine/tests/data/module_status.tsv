@@ -1,0 +1,657 @@
+AIGateUpdate	Behavior	ported
+
+AISpecialPowerUpdate	Behavior	ported
+
+AIUpdateInterface	Behavior	ported
+
+AODCrushCollide	Behavior	missing
+
+AODHordeContain	Behavior	missing
+
+ActivateModuleSpecialPower	Behavior	ported
+
+ActiveBody	Behavior	ported
+
+AimWeaponBehavior	Behavior	ported
+
+AllowBannerSpawnUpgrade	Behavior	ported
+
+AnimalAIUpdate	Behavior	base-ai
+
+AnimatedParticleSysBoneClientUpdate	ClientUpdate	missing
+
+AnimationSoundClientBehavior	ClientBehavior	ported
+
+AnnounceBirthAndDeathBehavior	Behavior	missing
+
+ArmorUpgrade	Behavior	ported
+
+ArrowStormUpdate	Behavior	ported
+
+AssaultTransportAIUpdate	Behavior	base-ai
+
+AssistedTargetingUpdate	Behavior	missing
+
+AttachUpdate	Behavior	ported
+
+AttributeModifierAuraUpdate	Behavior	ported
+
+AttributeModifierPoolUpdate	Behavior	ported
+
+AttributeModifierUpgrade	Behavior	ported
+
+AudioLoopUpgrade	Behavior	ported
+
+AutoAbilityBehavior	Behavior	ported
+
+AutoDepositUpdate	Behavior	ported
+
+AutoFindHealingUpdate	Behavior	missing
+
+AutoHealBehavior	Behavior	ported
+
+AutoPickUpUpdate	Behavior	ported
+
+BannerCarrierUpdate	Behavior	ported
+
+BaseUpgrade	Behavior	missing
+
+BattlePlanUpdate	Behavior	missing
+
+BeaconClientUpdate	ClientUpdate	ported
+
+BezierProjectileBehavior	Behavior	ported
+
+BloodthirstyUpdate	Behavior	ported
+
+BoneFXDamage	Behavior	missing
+
+BoneFXUpdate	Behavior	missing
+
+BoredUpdate	Behavior	ported
+
+BridgeBehavior	Behavior	missing
+
+BridgeScaffoldBehavior	Behavior	missing
+
+BridgeTowerBehavior	Behavior	missing
+
+BroadcastStealthUpdate	Behavior	missing
+
+BuildableHeroListUpgrade	Behavior	ported
+
+BuildingBehavior	Behavior	ported
+
+CallHelpOnDamage	Behavior	missing
+
+CashHackSpecialPower	Behavior	missing
+
+CastleBehavior	Behavior	ported
+
+CastleMemberBehavior	Behavior	ported
+
+CastleUpgrade	Behavior	ported
+
+CaveContain	Behavior	missing
+
+CitadelSlaughterHordeContain	Behavior	ported
+
+CivilianSpawnCollide	Behavior	ported
+
+CivilianSpawnUpdate	Behavior	ported
+
+ClearanceTestingSlowDeathBehavior	Behavior	ported
+
+ClickReactionBehavior	Behavior	ported
+
+CloudBreakSpecialPower	Behavior	ported
+
+CombineHordeSpecialPower	Behavior	ported
+
+CommandButtonHuntUpdate	Behavior	ported
+
+CommandPointsUpgrade	Behavior	ported
+
+CommandSetUpgrade	Behavior	ported
+
+CostModifierUpgrade	Behavior	ported
+
+CreateCrateDie	Behavior	missing
+
+CreateObjectDie	Behavior	ported
+
+CreateObjectDieIfEldestKindof	Behavior	missing
+
+CritterEmitterUpdate	Behavior	ported
+
+CrushDie	Behavior	missing
+
+CurseSpecialPower	Behavior	ported
+
+DamageFieldUpdate	Behavior	ported
+
+DamageFilteredCreateObjectDie	Behavior	ported
+
+DarknessSpecialPower	Behavior	ported
+
+DefaultProductionExitUpdate	Behavior	ported
+
+DefectorSpecialPower	Behavior	missing
+
+DeflectSpecialPower	Behavior	ported
+
+DelayedDeathBody	Behavior	ported
+
+DelayedLuaEventUpdate	Behavior	missing
+
+DelayedUpgrade	Behavior	missing
+
+DelayedWeaponSetUpgradeUpdate	Behavior	missing
+
+DeletionUpdate	Behavior	ported
+
+DemoTrapUpdate	Behavior	missing
+
+DeployStyleAIUpdate	Behavior	ported
+
+DestroyDie	Behavior	ported
+
+DestroyEnvironmentUpdate	Behavior	missing
+
+DetachableRiderBody	Behavior	ported
+
+DetachableRiderUpdate	Behavior	ported
+
+DevastateSpecialPower	Behavior	ported
+
+DoCommandUpgrade	Behavior	ported
+
+DominateEnemySpecialPower	Behavior	ported
+
+DozerAIUpdate	Behavior	ported
+
+DualWeaponBehavior	Behavior	ported
+
+DynamicPortalBehaviour	Behavior	ported
+
+DynamicShroudClearingRangeUpdate	Behavior	missing
+
+ElvenWoodSpecialPower	Behavior	ported
+
+EmotionTrackerUpdate	Behavior	ported
+
+EnragedBehavior	Behavior	missing
+
+EntEnragedUpdate	Behavior	missing
+
+EvaAnnounceClientCreate	ClientUpdate	missing
+
+EvacuateDamage	Behavior	ported
+
+EvacuateGarrisonSpecialPower	Behavior	missing
+
+ExperienceLevelCreate	Behavior	ported
+
+ExperienceScalarUpgrade	Behavior	ported
+
+FXListDie	Behavior	ported
+
+FadeAndDieOrnamentUpdate	Behavior	ported
+
+FakePathfindPortalBehaviour	Behavior	ported
+
+FellBeastSwoopPower	Behavior	ported
+
+FireSpreadUpdate	Behavior	ported
+
+FireWeaponCollide	Behavior	ported
+
+FireWeaponUpdate	Behavior	ported
+
+FireWeaponWhenDamagedBehavior	Behavior	ported
+
+FireWeaponWhenDeadBehavior	Behavior	ported
+
+FlammableUpdate	Behavior	ported
+
+FlingPassengerSpecialAbilityUpdate	Behavior	missing
+
+FloatUpdate	Behavior	missing
+
+FloodUpdate	Behavior	ported
+
+FoundationAIUpdate	Behavior	ported
+
+FreeLifeBody	Behavior	missing
+
+FreezingRainSpecialPower	Behavior	ported
+
+GarrisonContain	Behavior	ported
+
+GarrisonUpgrade	Behavior	missing
+
+GateOpenAndCloseBehavior	Behavior	ported
+
+GateProxyBehavior	Behavior	ported
+
+GeometryUpgrade	Behavior	ported
+
+GettingBuiltBehavior	Behavior	ported
+
+GiantBirdAIUpdate	Behavior	ported
+
+GiantBirdSlowDeathBehavior	Behavior	ported
+
+GiveOrRestoreUpgradeSpecialPower	Behavior	missing
+
+GiveUpgradeUpdate	Behavior	ported
+
+GloriousChargeUpdate	Behavior	missing
+
+GrabPassengerSpecialPower	Behavior	ported
+
+GrantUpgradeCreate	Behavior	ported
+
+HealContain	Behavior	missing
+
+HealCrateCollide	Behavior	missing
+
+HeightDieUpdate	Behavior	missing
+
+HeroDie	Behavior	ported
+
+HeroModeSpecialAbilityUpdate	Behavior	ported
+
+HighlanderBody	Behavior	ported
+
+HijackerUpdate	Behavior	missing
+
+HitReactionBehavior	Behavior	ported
+
+HordeAIUpdate	Behavior	ported
+
+HordeContain	Behavior	ported
+
+HordeDispatchSpecialPower	Behavior	ported
+
+HordeGarrisonContain	Behavior	ported
+
+HordeMemberCollide	Behavior	ported
+
+HordeNotifyTargetsOfImminentProbableCrushingUpdate	Behavior	ported
+
+HordeSiegeEngineContain	Behavior	ported
+
+HordeTransportContain	Behavior	ported
+
+HordeTransportContainDamage	Behavior	missing
+
+HordeWorkerAIUpdate	Behavior	base-ai
+
+HorseHordeContain	Behavior	ported
+
+ImmortalBody	Behavior	ported
+
+InactiveBody	Behavior	ported
+
+InheritUpgradeCreate	Behavior	ported
+
+InstantDeathBehavior	Behavior	missing
+
+InvisibilitySpecialPower	Behavior	ported
+
+InvisibilityUpdate	Behavior	ported
+
+KeepObjectDie	Behavior	ported
+
+LargeGroupAudioUpdate	Behavior	ported
+
+LargeGroupBonusUpdate	Behavior	ported
+
+LaserUpdate	ClientUpdate	missing
+
+LevelGrantSpecialPower	Behavior	ported
+
+LevelUpUpgrade	Behavior	ported
+
+LifetimeUpdate	Behavior	ported
+
+LockWeaponCreate	Behavior	ported
+
+LocomotorSetUpgrade	Behavior	missing
+
+ManTheWallsSpecialPower	Behavior	ported
+
+MaxHealthUpgrade	Behavior	missing
+
+MineshaftPortalBehaviour	Behavior	missing
+
+MissileUpdate	Behavior	missing
+
+ModelConditionAudioLoopClientBehavior	ClientBehavior	missing
+
+ModelConditionSoundSelectorClientBehavior	ClientBehavior	ported
+
+ModelConditionSpecialAbilityUpdate	Behavior	ported
+
+ModelConditionUpgrade	Behavior	ported
+
+MoneyCrateCollide	Behavior	missing
+
+MonitorConditionUpdate	Behavior	ported
+
+MonsterDockUpdate	Behavior	missing
+
+NotifyTargetsOfImminentProbableCrushingUpdate	Behavior	ported
+
+OCLSpecialPower	Behavior	ported
+
+OCLUpdate	Behavior	ported
+
+OathbreakerBody	Behavior	missing
+
+OathbreakersFadeAwayBehavior	Behavior	missing
+
+ObjectCreationUpgrade	Behavior	ported
+
+OilSpillUpdate	Behavior	missing
+
+OneRingPenaltyUpdate	Behavior	missing
+
+OpenContain	Behavior	missing
+
+PartTheHeavensUpdate	Behavior	ported
+
+PassiveAreaEffectBehavior	Behavior	ported
+
+PhysicsBehavior	Behavior	ported
+
+PickupStuffUpdate	Behavior	ported
+
+PillageModule	Behavior	ported
+
+PlayerHealSpecialPower	Behavior	ported
+
+PlayerUpgradeSpecialPower	Behavior	ported
+
+PoisonedBehavior	Behavior	ported
+
+PorcupineFormationBodyModule	Behavior	ported
+
+PreorderCreate	Behavior	missing
+
+ProductionQueueHordeContain	Behavior	ported
+
+ProductionSpeedBonus	Behavior	ported
+
+ProductionUpdate	Behavior	ported
+
+ProjectileStreamUpdate	Behavior	missing
+
+ProneUpdate	Behavior	missing
+
+PropagandaTowerBehavior	Behavior	missing
+
+QueueProductionExitUpdate	Behavior	ported
+
+RadarMarkerClientUpdate	ClientUpdate	missing
+
+RadarUpdate	Behavior	missing
+
+RadarUpgrade	Behavior	missing
+
+RadiateFearUpdate	Behavior	ported
+
+RadiusDecalUpdate	Behavior	missing
+
+RainOfFireUpdate	Behavior	missing
+
+RampageBehavior	Behavior	missing
+
+RandomSoundSelectorClientBehavior	ClientBehavior	ported
+
+RebuildHoleBehavior	Behavior	ported
+
+RebuildHoleExposeDie	Behavior	ported
+
+ReflectDamage	Behavior	ported
+
+RefundDie	Behavior	ported
+
+RemoveUpgradeUpgrade	Behavior	ported
+
+RepairDockUpdate	Behavior	missing
+
+RepairSpecialPower	Behavior	ported
+
+ReplaceObjectUpdate	Behavior	missing
+
+ReplaceSelfUpgrade	Behavior	ported
+
+ReplenishUnitsBehavior	Behavior	missing
+
+RespawnBody	Behavior	ported
+
+RespawnUpdate	Behavior	ported
+
+RiderChangeContain	Behavior	missing
+
+RousingSpeechUpdate	Behavior	ported
+
+RubbleRiseUpdate	Behavior	ported
+
+RunOffMapBehavior	Behavior	missing
+
+SalvageCrateCollide	Behavior	ported
+
+ScaleWallSpecialAbilityUpdate	Behavior	missing
+
+ScavengerSpecialPower	Behavior	ported
+
+ShareExperienceBehavior	Behavior	ported
+
+ShipSlowDeathBehavior	Behavior	ported
+
+ShroudCrateCollide	Behavior	missing
+
+SiegeAIUpdate	Behavior	ported
+
+SiegeDeployHordeSpecialPower	Behavior	ported
+
+SiegeDeploySpecialPower	Behavior	ported
+
+SiegeDockingBehavior	Behavior	ported
+
+SiegeEngineContain	Behavior	ported
+
+SlaughterHordeContain	Behavior	ported
+
+SlaveWatcherBehavior	Behavior	ported
+
+SlavedUpdate	Behavior	ported
+
+SlowDeathBehavior	Behavior	ported
+
+SpawnBehavior	Behavior	ported
+
+SpawnPointProductionExitUpdate	Behavior	ported
+
+SpawnUnitBehavior	Behavior	ported
+
+SpawnedModelConditionCreate	Behavior	missing
+
+SpecialAbilityUpdate	Behavior	ported
+
+SpecialDisguiseUpdate	Behavior	ported
+
+SpecialEnemySenseUpdate	Behavior	ported
+
+SpecialPowerCompletionDie	Behavior	missing
+
+SpecialPowerCreate	Behavior	missing
+
+SpecialPowerModule	Behavior	ported
+
+SpecialPowerTimerRefreshSpecialPower	Behavior	ported
+
+SpellRechargeModifierUpgrade	Behavior	missing
+
+SplitHordeSpecialPower	Behavior	ported
+
+SquishCollide	Behavior	ported
+
+StancesBehavior	Behavior	ported
+
+StatusBitsUpgrade	Behavior	ported
+
+StatusBitsUpgradeIfEldestKindof	Behavior	missing
+
+StealthDetectorUpdate	Behavior	ported
+
+StealthUpdate	Behavior	ported
+
+StealthUpgrade	Behavior	missing
+
+StopSpecialPower	Behavior	ported
+
+StoreObjectsSpecialPower	Behavior	ported
+
+StrafeAreaUpdate	Behavior	missing
+
+StructureBody	Behavior	ported
+
+StructureCollapseUpdate	Behavior	ported
+
+StructureToppleUpdate	Behavior	ported
+
+SubObjectsUpgrade	Behavior	ported
+
+SummonReplacementSpecialAbilityUpdate	Behavior	ported
+
+SupplyCenterCreate	Behavior	ported
+
+SupplyCenterDockUpdate	Behavior	ported
+
+SupplyCenterProductionExitUpdate	Behavior	ported
+
+SupplyTruckAIUpdate	Behavior	base-ai
+
+SupplyWarehouseCreate	Behavior	missing
+
+SupplyWarehouseCripplingBehavior	Behavior	missing
+
+SupplyWarehouseDockUpdate	Behavior	missing
+
+SwayClientUpdate	ClientUpdate	missing
+
+SymbioticStructuresBody	Behavior	ported
+
+TaintSpecialPower	Behavior	ported
+
+TeleportSpecialAbilityUpdate	Behavior	ported
+
+TeleportToCasterSpecialPower	Behavior	ported
+
+TemporarilyDefectUpdate	Behavior	ported
+
+TerrainResourceBehavior	Behavior	ported
+
+TerrainResourceClientBehavior	ClientBehavior	missing
+
+ThreatFinderUpdate	Behavior	ported
+
+ToggleDeploySpecialAbilityUpdate	Behavior	ported
+
+ToggleHiddenSpecialAbilityUpdate	Behavior	ported
+
+ToggleMountedSpecialAbilityUpdate	Behavior	ported
+
+TooltipUpgrade	Behavior	missing
+
+ToppleUpdate	Behavior	ported
+
+TransitionDamageFX	Behavior	ported
+
+TransportAIUpdate	Behavior	base-ai
+
+TransportContain	Behavior	ported
+
+TunnelContain	Behavior	ported
+
+UnitCrateCollide	Behavior	missing
+
+UnleashSpecialPower	Behavior	missing
+
+UnpauseSpecialPowerUpgrade	Behavior	ported
+
+UntamedAllegianceSpecialPower	Behavior	ported
+
+UpgradeDie	Behavior	ported
+
+UpgradeSoundSelectorClientBehavior	ClientBehavior	ported
+
+VeterancyCrateCollide	Behavior	ported
+
+W3DBoatWakeModelDraw	Draw	missing
+
+W3DBuffDraw	Draw	missing
+
+W3DDebrisDraw	Draw	missing
+
+W3DDefaultDraw	Draw	parsed-only
+
+W3DFloorDraw	Draw	parsed-only
+
+W3DHordeModelDraw	Draw	parsed-only
+
+W3DLaserDraw	Draw	missing
+
+W3DLightDraw	Draw	parsed-only
+
+W3DProjectileStreamDraw	Draw	missing
+
+W3DPropDraw	Draw	parsed-only
+
+W3DQuadrupedDraw	Draw	parsed-only
+
+W3DRopeDraw	Draw	missing
+
+W3DSailModelDraw	Draw	parsed-only
+
+W3DScriptedModelDraw	Draw	parsed-only
+
+W3DStreakDraw	Draw	parsed-only
+
+W3DSupplyDraw	Draw	parsed-only
+
+W3DTankDraw	Draw	parsed-only
+
+W3DTornadoDraw	Draw	missing
+
+W3DTreeDraw	Draw	parsed-only
+
+W3DTruckDraw	Draw	parsed-only
+
+WallHubBehavior	Behavior	ported
+
+WallUpgradeUpdate	Behavior	ported
+
+WanderAIUpdate	Behavior	base-ai
+
+WargBehavior	Behavior	missing
+
+WeaponBonusUpgrade	Behavior	ported
+
+WeaponChangeSpecialPowerModule	Behavior	ported
+
+WeaponFireSpecialAbilityUpdate	Behavior	ported
+
+WeaponModeSpecialPowerUpdate	Behavior	ported
+
+WeaponSetSpecialAbilityUpdate	Behavior	missing
+
+WeaponSetUpgrade	Behavior	ported
+
+WorkerAIUpdate	Behavior	ported
+
+WoundArrowUpdate	Behavior	missing

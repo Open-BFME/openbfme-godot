@@ -30,19 +30,6 @@ set(OPENBFME_AUDIO_SOURCES
     src/GameClient/LiveGameAudio.cpp
     src/GameClient/MusicScripts.cpp)
 
-set(OPENBFME_AUDIO_TESTS
-    tests/test_audio_decode.cpp
-    tests/test_audio_ini.cpp
-    tests/test_audio_manager.cpp
-    tests/test_audio_retail.cpp
-    tests/test_audio_eva.cpp
-    tests/test_audio5.cpp
-    tests/test_world_context.cpp
-    tests/test_unit_voice.cpp
-    tests/test_music_scripts.cpp
-    # lane OBJSOUND-1 (S-707): the object sounds of a damage state change
-    tests/test_object_sounds.cpp)
-
 # Dev tool: decodes a WAV / MP3 file to raw s16le on stdout (tools/audio/oracle_check.py drives it against ffmpeg / mpg123).
 add_executable(audio_decode_cli tests/audio_decode_cli.cpp)
 target_link_libraries(audio_decode_cli PRIVATE openbfme_core)

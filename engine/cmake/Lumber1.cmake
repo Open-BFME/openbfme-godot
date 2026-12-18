@@ -11,6 +11,3 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/Module/SupplyCenterCreate.cpp
     src/GameLogic/Module/WorkerAIUpdate.cpp
 )
-set(OPENBFME_LUMBER1_TESTS
-    tests/test_lumber1.cpp
-)

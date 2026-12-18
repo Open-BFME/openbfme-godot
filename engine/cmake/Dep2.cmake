@@ -9,11 +9,3 @@ target_include_directories(openbfme_detlibm PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/s
 set_target_properties(openbfme_detlibm PROPERTIES POSITION_INDEPENDENT_CODE ON)
 openbfme_sim_register_target(openbfme_detlibm)
 set(OPENBFME_SIM_SOURCES_LIBS src/Common/System/DeterministicLibm.cpp)
-
-set(OPENBFME_DEP2_TESTS
-    tests/test_deterministic_libm.cpp
-)
-if(UNIX AND NOT APPLE)
-    # the GDExtension's own powf / getentropy (linked into the extension with --wrap; the tests call the __wrap_ functions directly)
-    list(APPEND OPENBFME_DEP2_TESTS tests/test_linux_runtime_shims.cpp src/GodotDevice/LinuxRuntimeShims.cpp)
-endif()

@@ -8,8 +8,3 @@ set(OPENBFME_BLOBSHADOW1_DEVICE_SOURCES
     src/GodotDevice/GodotBlobShadows.cpp
     src/GodotDevice/GodotGameWorldBlobs.cpp
 )
-set(OPENBFME_BLOBSHADOW1_TESTS
-    tests/test_blobshadow1.cpp
-    tests/test_blobshadow2.cpp
-    tests/test_drawdecal1.cpp
-)

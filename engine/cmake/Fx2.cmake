@@ -9,6 +9,3 @@ list(APPEND OPENBFME_SIM_SOURCES
 set(OPENBFME_FX2_SOURCES
     src/GameClient/LiveFX.cpp
 )
-set(OPENBFME_FX2_TESTS
-    tests/test_fx2_events.cpp
-)

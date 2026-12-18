@@ -7,10 +7,6 @@ set(OPENBFME_CHAT1_CLIENT_SOURCES
     src/GameClient/GUI/AptScreens/AptInGameChat.cpp     # InGameChat.apt
     src/GameClient/BeaconClientUpdate.cpp               # the multiplayer beacon's client module (minimap pulses, hidden for enemies)
 )
-set(OPENBFME_CHAT1_TESTS
-    tests/test_chat1.cpp
-    tests/test_chat1_retail.cpp
-)
 # the multiplayer beacon's executor is simulation code (MSG_PLACE_BEACON runs on every peer in lockstep, RW 0x77C634)
 list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/BeaconCommands.cpp

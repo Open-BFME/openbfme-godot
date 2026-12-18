@@ -22,21 +22,6 @@ set(OPENBFME_APT_SOURCES
     # L10N-1: OpenBFME's own text catalog (tools/l10n/catalog/, docs/L10N.md)
     src/GameClient/OpenBFMEText.cpp)
 
-set(OPENBFME_APT_TESTS
-    tests/test_localized_text.cpp
-    tests/test_openbfme_text.cpp
-    tests/test_apt_file.cpp
-    tests/test_apt_corpus.cpp
-    tests/test_apt_value.cpp
-    tests/test_apt_interpreter.cpp
-    tests/test_apt_player.cpp
-    tests/test_apt_player_review.cpp
-    tests/test_apt_input.cpp
-    tests/test_apt_menu.cpp
-    tests/test_fb7_menus.cpp # lane FB7-1 round 2
-    tests/test_apt_canvas.cpp
-    tests/test_apt_backdrop.cpp)
-
 # Shell, WindowManager, native gadgets, skirmish setup (lane APT-4)
 include(${CMAKE_CURRENT_LIST_DIR}/AptShell.cmake)
 

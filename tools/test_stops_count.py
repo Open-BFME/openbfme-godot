@@ -1,4 +1,4 @@
-"""Lane BUGS-1: README.md's open-stop count is docs/STOPS.md's (tools/stops_count.py), so it cannot go stale."""
+"""The stop register (tools/stops_count.py): docs/STOPS.md and docs/stops/S-*.md."""
 from __future__ import annotations
 
 import sys
@@ -12,10 +12,25 @@ sys.path.insert(0, str(HERE))
 import stops_count  # noqa: E402
 
 
-def test_readme_open_stop_count_matches_stops_md():
-    n = stops_count.open_count(stops_count.STOPS.read_text(encoding="utf-8"))
-    claim = stops_count.readme_claim(stops_count.README.read_text(encoding="utf-8"))
-    assert claim == n, f"README.md says {claim} open stops, docs/STOPS.md has {n}: run python3 tools/stops_count.py --write"
+def test_the_register_is_well_formed():
+    assert stops_count.open_count(stops_count.register_text()) > 0  # tolerance: the count itself is pinned nowhere on purpose, it moves with every stop
+
+
+def test_a_stop_in_a_file_of_its_own_is_counted_and_checked(tmp_path):
+    md, d = tmp_path / "STOPS.md", tmp_path / "stops"
+    d.mkdir()
+    md.write_text("| S-1 | code | a |\n")
+    (d / "README.md").write_text("how to add one\n")
+    (d / "S-2.md").write_text("| S-2 | code | b |\n\nmore text\n")
+    assert stops_count.open_count(stops_count.register_text(md, d)) == 2
+    for name, text in (("S-3.md", "| S-4 | code | c |\n"), ("S-3.md", "no row\n"), ("S-3.md", "| S-3 | code | c |\n| S-5 | code | c |\n")):
+        (d / name).write_text(text)
+        with pytest.raises(ValueError):
+            stops_count.register_text(md, d)
+    (d / "S-3.md").unlink()
+    (d / "S-1.md").write_text("| S-1 | code | twice |\n")
+    with pytest.raises(ValueError):
+        stops_count.open_count(stops_count.register_text(md, d))
 
 
 def test_open_count_skips_closed_rows_only():
@@ -28,9 +43,3 @@ def test_open_count_skips_closed_rows_only():
 def test_malformed_rows_are_errors(text):
     with pytest.raises(ValueError):
         stops_count.open_count(text)
-
-
-def test_readme_claim_must_be_unique():
-    with pytest.raises(ValueError):
-        stops_count.readme_claim("**3 open stops** and **4 open stops**")
-    assert stops_count.readme_claim("There are **1,203 open stops** today.") == 1203

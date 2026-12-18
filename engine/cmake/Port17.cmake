@@ -8,6 +8,3 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/System/ThreatFinder.cpp
     src/GameLogic/Module/ThreatFinderUpdate.cpp
 )
-set(OPENBFME_PORT17_TESTS
-    tests/test_port_17.cpp
-)

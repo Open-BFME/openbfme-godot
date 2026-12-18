@@ -12,6 +12,3 @@ set(OPENBFME_WEATHER1_CLIENT_SOURCES
 set(OPENBFME_WEATHER1_GODOT_SOURCES
     src/GodotDevice/GodotWeather.cpp
 )
-set(OPENBFME_WEATHER1_TESTS
-    tests/test_weather1.cpp
-)

@@ -6,6 +6,3 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/Module/AISpecialPowerDecisions.cpp
     src/GameLogic/ActionManager.cpp
 )
-set(OPENBFME_AIPOW1_TESTS
-    tests/test_aipow1.cpp
-)

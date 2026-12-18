@@ -5,9 +5,6 @@ set(OPENBFME_RENDER4_SOURCES
     src/GameEngineDevice/W3DDevice/GameClient/W3DHardwareFog.cpp
     src/GameEngineDevice/W3DDevice/GameClient/W3DLookupTablePostEffect.cpp
 )
-set(OPENBFME_RENDER4_TESTS
-    tests/test_render4.cpp
-)
 set(OPENBFME_RENDER4_GODOT_SOURCES
     src/GodotDevice/GodotPostEffects.cpp
 )

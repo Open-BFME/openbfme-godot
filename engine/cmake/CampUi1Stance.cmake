@@ -5,6 +5,3 @@
 set(OPENBFME_CAMPUI1_STANCE_SOURCES
     src/GameClient/GUI/AptScreens/InGameCommandButtonSubMenu.cpp
 )
-set(OPENBFME_CAMPUI1_STANCE_TESTS
-    tests/test_campui1_stance.cpp
-)

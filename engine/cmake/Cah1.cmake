@@ -15,8 +15,3 @@ set(OPENBFME_CAH1_SOURCES
 set(OPENBFME_CAH1_GODOT_SOURCES
     src/GodotDevice/GodotGameWorldCah.cpp
 )
-set(OPENBFME_CAH1_TESTS
-    tests/test_cah_stats.cpp
-    tests/test_cah1.cpp
-    tests/test_cah2.cpp
-)
