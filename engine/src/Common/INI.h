@@ -289,7 +289,7 @@ public:
 	void initFromINIMultiProc(void *what, BuildMultiIniFieldProc proc);
 
 	// ---- macros and scanners (non-static: the math evaluator needs the pending buffer) ------
-	const char *preprocessMacro(const char *token);
+	const char *preprocessMacro(const char *token) const;
 	int scanInt(const char *token);
 	unsigned scanUnsignedInt(const char *token);
 	float scanReal(const char *token);

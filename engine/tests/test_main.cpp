@@ -3,10 +3,18 @@
 #include "doctest.h"
 #include "Common/PathIO.h"
 
+#include <cstdlib>
 #include <fstream>
 
 static int testMain(int argc, char **argv)
 {
+	// The tests choose their own data (RetailTestMount: RotWK on BFME2, or BFME2 alone where a test says so), but the game processes some of them start
+	// would follow this switch: the two sides would mount different games, and the run would look like a BFME2 one without being it.
+	if (const char *edition = std::getenv("OPENBFME_EDITION"); edition && *edition)
+	{
+		std::fprintf(stderr, "openbfme_tests: unset OPENBFME_EDITION (\"%s\"): the unit tests pick each edition's data themselves\n", edition);
+		return 1;
+	}
 	doctest::Context context(argc, argv);
 	context.setAsDefaultForAssertsOutOfTestCases();
 	const auto &options = *doctest::getContextOptions();

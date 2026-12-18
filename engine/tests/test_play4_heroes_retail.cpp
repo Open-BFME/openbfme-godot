@@ -446,9 +446,11 @@ TEST_CASE("play4 heroes retail: every faction's heroes, recruited from the fortr
 				// pin: merge queue q72 (as above, from #481's merge point on): ordered, Drogoth 3 strikes (4); the damage and the kills are the same; the fell beasts unchanged
 				// pin: merge queue q76 (measured once on the merged tree and at each merge point: ATTACKMOVE-2's attack-move retry tail, RW 0x755798, changes
 				// the scene's attack-moves): ordered, Drogoth 4 strikes (3); the damage and the kills are the same; the fell beasts unchanged
-				CHECK(ord.shots == (drogoth ? 4u : witchKing ? 6u : 4u));
-				CHECK(ord.lost == (drogoth ? 1500.0f : witchKing ? 1350.0f : 1500.0f));
-				CHECK(ord.membersKilled == (drogoth ? 20u : witchKing ? 17u : 20u));
+				// pin: #367 (LargeGroupAudioUpdate runs while its unit is disabled, one random draw each time, RW 0x8AF0D0) moves the scene
+				// (measured on main after #583; each cause found by running this test at every merge since 716bff11): ordered, the Witch-king's 6 strikes take 1500 health and kill 19 (1350, 17); the others are unchanged
+				CHECK(ord.shots == (witchKing ? 6u : 4u));
+				CHECK(ord.lost == 1500.0f);
+				CHECK(ord.membersKilled == (witchKing ? 19u : 20u));
 				continue;
 			}
 			CHECK(own.walked > 600.0f);

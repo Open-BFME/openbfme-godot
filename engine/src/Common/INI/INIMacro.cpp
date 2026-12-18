@@ -161,7 +161,7 @@ void INI::runDefinePass()
 // ---------------------------------------------------------------------------------------------
 // preprocessMacro. B1 INIPreprocessMacro.cpp:83-110, B2 0x42D0A9.
 // ---------------------------------------------------------------------------------------------
-const char *INI::preprocessMacro(const char *token)
+const char *INI::preprocessMacro(const char *token) const
 {
 	const char c = token[0];
 	if (c <= '9' && c >= '0')
