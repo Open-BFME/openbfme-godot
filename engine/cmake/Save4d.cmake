@@ -6,7 +6,3 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/GameLogicSnapshot4d.cpp
     src/GameLogic/ScriptEngine/ScriptEngineXfer.cpp
 )
-set(OPENBFME_SAVE4D_TESTS
-    tests/test_save4d.cpp
-    tests/test_save4d_retail.cpp
-)

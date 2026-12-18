@@ -10,9 +10,3 @@ list(APPEND OPENBFME_SIM_SOURCES
 set(OPENBFME_RENDER2_SOURCES
     src/GameClient/DrawableConstruction.cpp
 )
-set(OPENBFME_RENDER2_TESTS
-    tests/test_render2_launch.cpp
-    tests/test_hud_render2_retail.cpp
-    tests/test_build_render2_construction.cpp
-    tests/test_render2_fx.cpp
-)

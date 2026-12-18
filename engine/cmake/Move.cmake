@@ -13,12 +13,3 @@ set(OPENBFME_MOVE_SOURCES
 )
 # simulation sources (sim audit manifest): the AI, the horde member pass and the move commands enter the lockstep state
 list(APPEND OPENBFME_SIM_SOURCES ${OPENBFME_MOVE_SOURCES})
-set(OPENBFME_MOVE_TESTS
-    tests/test_move_ai.cpp
-    tests/test_move_speed.cpp
-    tests/test_move_horde.cpp
-    tests/test_move_commands.cpp
-    tests/test_move_hash.cpp
-    tests/test_move_hash_fields.cpp
-    tests/test_move_retail.cpp
-)

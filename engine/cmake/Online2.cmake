@@ -17,23 +17,6 @@ set(OPENBFME_ONLINE2_HOST_SOURCES
     src/GameNetwork/OnlineStart.cpp
     src/GameNetwork/JoinBuild.cpp
     src/GameNetwork/RelayLog.cpp)
-set(OPENBFME_ONLINE2_TESTS
-    tests/test_online_relay.cpp
-    tests/test_relay_resources.cpp
-    tests/test_relay_bundle.cpp
-    tests/test_relay_canonical_channel.cpp
-    tests/test_relay_budget_metrics.cpp
-    tests/test_relay_canonical_client.cpp
-    tests/test_relay_canonical_input.cpp
-    tests/test_relay_canonical_ticket.cpp
-    tests/test_relay_auth.cpp
-    tests/test_online16_fix.cpp
-    tests/test_relay_frame_clock.cpp
-    tests/test_relay_frame_bundle.cpp
-    tests/test_relay_frame_scheduler.cpp
-    tests/test_network_canonical.cpp
-    tests/test_relay_membership.cpp
-    tests/test_joinver1.cpp)
 get_filename_component(OPENBFME_RELAY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../services/online/relay" ABSOLUTE)
 # vendored Monocypher (the packet authentication's keyed BLAKE2b); part of core
 set(OPENBFME_ONLINE2_HOST_SOURCES ${OPENBFME_ONLINE2_HOST_SOURCES}
@@ -44,7 +27,7 @@ macro(openbfme_online2_targets)
     target_sources(openbfme_core PRIVATE ${OPENBFME_ONLINE2_HOST_SOURCES})
     # the relay's core runs in the unit tests on every platform; the relay process runs on Linux and macOS
     if(TARGET openbfme_tests)
-        target_sources(openbfme_tests PRIVATE ${OPENBFME_ONLINE2_TESTS} ${OPENBFME_RELAY_DIR}/RelayCore.cpp
+        target_sources(openbfme_tests PRIVATE ${OPENBFME_RELAY_DIR}/RelayCore.cpp
         ${OPENBFME_RELAY_DIR}/RelayCanonicalAuthority.cpp)
         target_include_directories(openbfme_tests PRIVATE ${OPENBFME_RELAY_DIR})
     endif()

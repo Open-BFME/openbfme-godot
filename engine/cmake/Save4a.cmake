@@ -11,7 +11,3 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/Common/System/SaveGame/GameState.cpp
     src/GameLogic/GameLogicSnapshot.cpp
 )
-set(OPENBFME_SAVE4A_TESTS
-    tests/test_save4a.cpp
-    tests/test_save4a_retail.cpp
-)

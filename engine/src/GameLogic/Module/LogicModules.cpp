@@ -61,18 +61,9 @@
 #include "GameLogic/Module/ProductionQueueHordeContain.h"
 #include "GameLogic/Object/Contain/TransportContainRuntime.h"
 #include "GameLogic/Module/SiegeModules.h"
-#include "GameLogic/Module/DamageFieldUpdate.h"
-#include "GameLogic/Module/DeflectSpecialPower.h"
-#include "GameLogic/Module/GiveUpgradeUpdate.h"
-#include "GameLogic/Module/OCLUpdate.h"
 #include "GameLogic/Module/DetachableRiderUpdate.h"
-#include "GameLogic/Module/SplitHordeSpecialPower.h"
-#include "GameLogic/Module/CombineHordeSpecialPower.h"
-#include "GameLogic/Module/FireWeaponCollide.h"
-#include "GameLogic/Module/PartTheHeavensUpdate.h"
 #include "GameLogic/Module/CivilianSpawnCollide.h"
 #include "GameLogic/Module/CivilianSpawnUpdate.h"
-#include "GameLogic/Module/ShipSlowDeathBehavior.h"
 #include "GameLogic/Module/PickupStuffUpdate.h"
 #include "GameLogic/Module/ThreatFinderUpdate.h" // PORT 17 (issue #73)
 #include "GameLogic/Module/AutoPickUpUpdate.h"
@@ -172,17 +163,9 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	LargeGroupAudioUpdate::registerClass(modules); // lane AUDIO-4: the logic half of the large group battle sounds
 	ClientBehaviorModules::registerAll(modules); // lane AUDIO-4: the footsteps (a ClientBehavior: the drawables make it, GameClient/)
 	SiegeModules::registerAll(modules);
-	DamageFieldUpdate::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
-	DeflectSpecialPower::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
-	GiveUpgradeUpdate::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
-	OCLUpdate::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
 	DetachableRiderUpdate::registerClass(modules);
 	DetachableRiderBody::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
-	SplitHordeSpecialPower::registerClass(modules); // lane SIEGE-1: SiegeDockingBehavior, SiegeDeploySpecialPower, StopSpecialPower, SiegeAIUpdate (after the AI classes)
-	CombineHordeSpecialPower::registerClass(modules); // lane COMBINE-1 (RW 0x652556)
-	FireWeaponCollide::registerClass(modules); // lane FWCOLLIDE-1 (create RW 0x650D4C, onCollide RW 0x8BF96B)
-	PartTheHeavensUpdate::registerClass(modules);
 	CivilianSpawnCollide::registerClass(modules);
 	CivilianSpawnUpdate::registerClass(modules);
-	ShipSlowDeathBehavior::registerClass(modules);
+	registerFeatures(modules); // cmake/features/*.cmake: a new module registers there, without an entry here
 }

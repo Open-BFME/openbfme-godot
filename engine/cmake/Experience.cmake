@@ -11,8 +11,3 @@ set(OPENBFME_XP_SOURCES
     src/GameLogic/Object/Contain/HordeContainExperience.cpp
     src/GameLogic/Module/ExperienceUpgradeModules.cpp
 )
-set(OPENBFME_XP_TESTS
-    tests/test_xp_core.cpp
-    tests/test_xp_retail.cpp
-    tests/test_veteran_heal_retail.cpp
-)

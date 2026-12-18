@@ -5,6 +5,3 @@
 set(OPENBFME_FX3_SOURCES
     src/GameClient/DrawableScriptTarget.cpp
 )
-set(OPENBFME_FX3_TESTS
-    tests/test_fx3_particles.cpp
-)

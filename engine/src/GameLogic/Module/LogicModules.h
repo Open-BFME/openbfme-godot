@@ -11,4 +11,6 @@ class ModuleFactory;
 namespace LogicModules
 {
 void registerAll(ModuleFactory &modules);
+// the module classes of cmake/features/*.cmake (generated, cmake/Features.cmake); registerAll calls it last
+void registerFeatures(ModuleFactory &modules);
 }

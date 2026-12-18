@@ -3,6 +3,3 @@
 set(OPENBFME_VISUAL2_SOURCES
     src/GameEngineDevice/W3DDevice/GameClient/W3DVegetationSway.cpp
 )
-set(OPENBFME_VISUAL2_TESTS
-    tests/test_visual2.cpp
-)

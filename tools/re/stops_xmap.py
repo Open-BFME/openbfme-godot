@@ -52,7 +52,9 @@ def impact(area, text):
 
 def parse_stops(path):
     rows = []
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
+    path = Path(path)
+    text = "\n".join(p.read_text(encoding="utf-8") for p in [path, *sorted((path.parent / "stops").glob("S-*.md"))])
+    for line in text.splitlines():
         if not re.match(r"^\|\s*S-\d+\s*\|", line):
             continue
         cells = [c.strip() for c in line.strip().strip("|").split("|")]

@@ -4,7 +4,3 @@
 list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/Module/EvacuateDamage.cpp
 )
-set(OPENBFME_EVACUATEDAMAGE_TESTS
-    tests/test_evacuate_damage.cpp
-    tests/test_hud_evacuate_retail.cpp
-)

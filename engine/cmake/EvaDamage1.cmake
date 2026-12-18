@@ -6,6 +6,3 @@ list(APPEND OPENBFME_SIM_SOURCES src/GameLogic/Object/EvaDamageNotice.cpp)
 set(OPENBFME_EVADAMAGE1_CLIENT_SOURCES
     src/GameClient/EvaDamage.cpp
 )
-set(OPENBFME_EVADAMAGE1_TESTS
-    tests/test_evadamage1.cpp
-)

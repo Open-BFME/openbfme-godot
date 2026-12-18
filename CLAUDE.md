@@ -2,15 +2,16 @@
 
 The rebuild targets RotWK 2.01 retail, loading the user's original game
 files at runtime. `docs/PLAN.md` holds the standing engineering rules and
-acceptance gates; follow it. `archive/` holds the previous codebase: read it
-for reference, never extend it.
+acceptance gates; follow it.
 
 - Game files, extracted retail data and decomp clones live under the
   ignored `workspace/` (decomps: `workspace/reference/open-bfme-1`,
   `workspace/reference/open-bfme-2`). Never commit retail-format bytes.
 - `tools/precommit.py` is the commit gate; install it as the pre-commit
   hook and never bypass it.
-- Use Windows-native commands and stage explicit paths.
+- Stage explicit paths. On Windows, use Windows-native commands.
+- A new feature never edits a shared list: see "Where new things go" in
+  `CONTRIBUTING.md`.
 
 ## Build and test (rebuild scaffold)
 

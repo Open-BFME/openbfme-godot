@@ -9,7 +9,3 @@ set(OPENBFME_CAMP2_SOURCES
 set(OPENBFME_CAMP2_GODOT_SOURCES
     src/GodotDevice/GodotVideoStream.cpp
 )
-set(OPENBFME_CAMP2_TESTS
-    tests/test_camp2_vp6.cpp
-    tests/test_camp2_shell.cpp
-)

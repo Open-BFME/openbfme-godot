@@ -6,6 +6,3 @@
 list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/ScriptEngine/ScriptThreat.cpp
 )
-set(OPENBFME_THREATLEVEL1_TESTS
-    tests/test_script_threat.cpp
-)

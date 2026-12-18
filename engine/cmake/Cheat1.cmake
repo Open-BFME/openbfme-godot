@@ -9,6 +9,3 @@ list(APPEND OPENBFME_SIM_SOURCES
 set(OPENBFME_CHEAT1_GODOT_SOURCES
     src/GodotDevice/GodotGameWorldCheats.cpp
 )
-set(OPENBFME_CHEAT1_TESTS
-    tests/test_cheat1_mode.cpp
-)

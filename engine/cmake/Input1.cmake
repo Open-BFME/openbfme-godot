@@ -7,7 +7,3 @@
 list(APPEND OPENBFME_HUD_SOURCES
     src/GameClient/MessageStream/HotKey.cpp
 )
-set(OPENBFME_INPUT1_TESTS
-    tests/test_input1.cpp
-    tests/test_formation_placement.cpp
-)

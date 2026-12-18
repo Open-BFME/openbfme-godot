@@ -9,8 +9,3 @@ set(OPENBFME_HOVER1_CLIENT_SOURCES
     src/GameClient/MouseoverTooltip.cpp
     src/GameClient/UnitHelpSource.cpp
 )
-set(OPENBFME_HOVER1_TESTS
-    tests/test_hover1.cpp
-    tests/test_hover1_menus.cpp
-    tests/test_hover2_mouseover.cpp
-)

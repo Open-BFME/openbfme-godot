@@ -13,7 +13,3 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/AI/AIWorldSnapshot.cpp
     src/GameLogic/Module/AIUpdateSnapshot.cpp
 )
-set(OPENBFME_SAVE4C_TESTS
-    tests/test_save4c.cpp
-    tests/test_save4c_retail.cpp
-)

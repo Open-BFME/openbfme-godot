@@ -12,11 +12,3 @@ set(OPENBFME_FX_SOURCES
     src/GameClient/ParticleDraw.cpp
     src/GameClient/ParticleTexture.cpp
     src/Libraries/WWVegas/WW3D2/part_emt.cpp)
-
-set(OPENBFME_FX_TESTS
-    tests/test_fx_particle_ini.cpp
-    tests/test_fx_particles.cpp
-    tests/test_fx_draw.cpp
-    tests/test_fx_retail.cpp
-    tests/test_w3d_emitter_sim.cpp
-    tests/test_fx_review.cpp)

@@ -14,7 +14,9 @@ import tempfile
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import sim_audit  # noqa: E402
+import stops_count  # noqa: E402
 
 REPO = sim_audit.REPO
 GNU = {"compiler_family": "gnu", "x86_32": False, "required_flags": ["-fno-fast-math", "-ffp-contract=off", "-frounding-math"], "sources": []}
@@ -314,7 +316,7 @@ def test_the_generated_link_command_of_a_probe_that_skipped_the_check_fails_the_
 
 # ---- the classification of every translation unit ---------------------------------------------------------------------------------------------
 def _policy():
-    return json.load(open(sim_audit.POLICY_PATH, encoding="utf-8"))
+    return sim_audit.load_policy()
 
 
 def test_every_translation_unit_is_in_the_manifest_or_in_the_reviewed_exclusions():
@@ -675,7 +677,7 @@ def test_the_real_tree_configures_registers_the_weapon_sources_and_passes_the_fl
             assert "src/GameLogic/%s.cpp" % name in manifest["sources"], name
         assert "src/Common/System/NumericState.cpp" in manifest["sources"]
         entries = json.load(open(os.path.join(build, "compile_commands.json"), encoding="utf-8"))
-        policy = json.load(open(sim_audit.POLICY_PATH, encoding="utf-8"))
+        policy = sim_audit.load_policy()
         assert sim_audit.audit_flags(entries, manifest, build) == []
         problems, built = sim_audit.audit_manifest(entries, manifest, policy, build)
         assert problems == []
@@ -708,7 +710,7 @@ def test_the_godot_enabled_configuration_audits_cleanly_and_skips_the_generated_
         assert result.returncode == 0, result.stdout + result.stderr
         manifest = json.load(open(os.path.join(build, "sim_manifest.json"), encoding="utf-8"))
         entries = json.load(open(os.path.join(build, "compile_commands.json"), encoding="utf-8"))
-        policy = json.load(open(sim_audit.POLICY_PATH, encoding="utf-8"))
+        policy = sim_audit.load_policy()
         gen = [e for e in entries if os.sep + "thirdparty" + os.sep + "godot-cpp" + os.sep in os.path.normpath(os.path.join(e.get("directory", ""), e["file"]))]
         assert gen, "the Godot configuration should contain godot-cpp compile commands"
         assert sim_audit.audit_flags(entries, manifest, build) == []
@@ -788,11 +790,21 @@ def test_stale_pins_of_files_this_build_did_not_scan_are_not_judged():
 
 
 def test_the_tool_stops_are_registered_in_docs_stops_md():
-    stops = open(os.path.join(REPO, "docs", "STOPS.md"), encoding="utf-8").read()
+    stops = stops_count.register_text()
     for sid in sim_audit.STOPS:
         assert "| %s |" % sid in stops, sid
     for sid in ("S-230", "S-231", "S-232", "S-233", "S-234"):
         assert "| %s |" % sid in stops, sid
+
+
+def test_a_feature_adds_its_exclusions_in_a_file_of_its_own(tmp_path):
+    base = len(sim_audit.load_policy(directory=str(tmp_path))["excluded"])
+    (tmp_path / "a.json").write_text('[{"glob": "src/GameClient/A.cpp", "reason": "client only"}]')
+    assert sim_audit.load_policy(directory=str(tmp_path))["excluded"][base:] == [{"glob": "src/GameClient/A.cpp", "reason": "client only"}]
+    for bad in ('[{"glob": "src/GameClient/A.cpp", "reason": "twice"}]', '[{"glob": "src/GameClient/B.cpp"}]', "[]", "{}"):
+        (tmp_path / "b.json").write_text(bad)
+        with pytest.raises(ValueError):
+            sim_audit.load_policy(directory=str(tmp_path))
 
 
 def test_stops_md_rows_are_unique_and_sorted():

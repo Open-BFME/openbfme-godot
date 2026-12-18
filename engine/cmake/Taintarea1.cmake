@@ -7,6 +7,3 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/System/TaintManager.cpp
     src/GameLogic/Map/TerrainTaint.cpp
 )
-set(OPENBFME_TAINTAREA1_TESTS
-    tests/test_taintarea1.cpp
-)

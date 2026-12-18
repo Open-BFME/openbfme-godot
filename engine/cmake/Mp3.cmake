@@ -6,7 +6,3 @@ set(OPENBFME_MP3_CLIENT_SOURCES
     src/GameNetwork/NetImpairment.cpp
     src/GameClient/FrameCensus.cpp
 )
-set(OPENBFME_MP3_TESTS
-    tests/test_mp3_impairment.cpp
-    tests/test_mp3_net_retail.cpp
-)

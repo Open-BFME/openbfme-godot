@@ -5,6 +5,3 @@
 list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/Module/StancesBehavior.cpp
 )
-set(OPENBFME_INTEG1_TESTS
-    tests/test_integ1_stances.cpp
-)

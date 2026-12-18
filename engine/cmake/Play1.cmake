@@ -10,9 +10,3 @@ set(OPENBFME_PLAY1_SOURCES
     src/GameClient/PlacementGhost.cpp
     src/GameClient/PlacementIcons.cpp # lane BUILD-5
 )
-set(OPENBFME_PLAY1_TESTS
-    tests/test_play1_tribute.cpp
-    tests/test_play1_tribute_screen.cpp
-    tests/test_play1_placement_ghost.cpp
-    tests/test_play1_hud_upgrade.cpp
-)

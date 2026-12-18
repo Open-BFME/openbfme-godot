@@ -26,12 +26,6 @@ set(OPENBFME_HUD_SOURCES
     src/GameClient/GUI/AptScreens/AptImageMode.cpp # community PR #37
     src/GameLogic/PlayerCommands.cpp
 )
-set(OPENBFME_HUD_TESTS
-    tests/test_hud_input.cpp
-    tests/test_hud_palantir.cpp
-    tests/test_hud_cursors.cpp
-    tests/test_camera.cpp
-)
 
 # Simulation audit (tools/sim): the code that builds GameMessages or changes the players' simulation state is manifested; the camera, the picking maths, the control bar
 # view, the Palantir screen and the device layer are client-side and excluded with their reasons in tools/sim/sim_policy.json.

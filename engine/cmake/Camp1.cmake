@@ -15,8 +15,3 @@ set(OPENBFME_CAMP1_SOURCES
 set(OPENBFME_CAMP1_GODOT_SOURCES
     src/GodotDevice/GodotGameWorldCampaign.cpp
 )
-set(OPENBFME_CAMP1_TESTS
-    tests/test_camp1.cpp
-    tests/test_camp1_missions.cpp
-    tests/test_camp1h.cpp
-)

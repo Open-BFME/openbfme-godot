@@ -5,7 +5,3 @@
 list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/AI/AIPathfindHierarchical.cpp
 )
-set(OPENBFME_PATHPERF1_TESTS
-    tests/test_pathperf1_bench.cpp
-    tests/test_pathperf1_hier.cpp
-)

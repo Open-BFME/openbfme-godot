@@ -11,6 +11,3 @@ list(APPEND OPENBFME_SIM_SOURCES
 set(OPENBFME_RULES1_SOURCES
     src/GameClient/GUI/AptScreens/AptSkirmishRules.cpp
 )
-set(OPENBFME_RULES1_TESTS
-    tests/test_rules1.cpp
-)

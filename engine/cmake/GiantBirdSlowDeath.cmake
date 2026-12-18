@@ -4,6 +4,3 @@
 list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/Module/GiantBirdSlowDeathBehavior.cpp
 )
-set(OPENBFME_GIANTBIRDSLOWDEATH_TESTS
-    tests/test_giant_bird_slow_death.cpp
-)

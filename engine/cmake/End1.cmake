@@ -11,7 +11,3 @@ set(OPENBFME_END1_SOURCES
     src/GameClient/GUI/AptScreens/AptTimeLine.cpp
     src/GameClient/GUI/AptScreens/AptQuitMenu.cpp
 )
-set(OPENBFME_END1_TESTS
-    tests/test_end1.cpp
-    tests/test_end2.cpp
-)

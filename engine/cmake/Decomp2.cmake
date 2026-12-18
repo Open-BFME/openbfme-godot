@@ -4,6 +4,3 @@
 set(OPENBFME_DECOMP2_CLIENT_SOURCES
     src/GameClient/SoundSelectorClientBehavior.cpp
 )
-set(OPENBFME_DECOMP2_TESTS
-    tests/test_decomp2.cpp
-)

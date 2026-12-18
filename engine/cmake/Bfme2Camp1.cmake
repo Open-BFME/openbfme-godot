@@ -5,11 +5,6 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/CampaignCarryover.cpp
     src/GameLogic/Module/RebuildHoleModules.cpp
 )
-set(OPENBFME_BFME2CAMP1_TESTS
-    tests/test_bfme2camp1.cpp
-    tests/test_bfme2camp1_m3.cpp
-    tests/test_bfme2camp1_m4.cpp
-)
 # client-only sources (GameClient: excluded from the simulation audit): GameData's tutorial records (AptMainMenu::OnTutorial)
 list(APPEND OPENBFME_CAMP1_SOURCES
     src/GameClient/TutorialSettings.cpp

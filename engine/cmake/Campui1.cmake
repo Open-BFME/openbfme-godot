@@ -11,7 +11,3 @@ list(APPEND OPENBFME_APT_SOURCES
     src/GameClient/GUI/AptScreens/InGameNotificationBox.cpp
     src/GameClient/GUI/AptScreens/AptPalantirObjectives.cpp
 )
-set(OPENBFME_CAMPUI1_TESTS
-    tests/test_campui1_objectives.cpp
-    tests/test_campui1_palantir.cpp
-)

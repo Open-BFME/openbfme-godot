@@ -4,7 +4,3 @@
 list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/Module/SpecialEnemySenseUpdate.cpp
 )
-set(OPENBFME_SPECIALENEMYSENSE_TESTS
-    tests/test_special_enemy_sense.cpp
-    tests/test_hud_special_enemy_retail.cpp
-)

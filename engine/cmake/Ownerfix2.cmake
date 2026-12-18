@@ -4,6 +4,3 @@ set(OPENBFME_OWNERFIX2_CLIENT_SOURCES
     src/GameClient/FloatingText.cpp # the money texts of paying buildings (InGameUI floating text): client
     src/GameClient/TerrainResourceFeedback.cpp # the resource claim feedback (placement percentage and decals): client, reads the logic's grid
 )
-set(OPENBFME_OWNERFIX2_TESTS
-    tests/test_ownerfix2.cpp
-)

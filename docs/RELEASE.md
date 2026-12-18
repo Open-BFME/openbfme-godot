@@ -576,6 +576,9 @@ the page: nothing found; the rule asks for a new bridge 5 releases earlier; the 
 
 ### Automatic preview releases (AUTOREL-1)
 
+> **Historical (December 2026).** This describes the former publishing process, which built releases on a Steam Deck from a separate development
+> repository and is no longer running. `main` is now the one line of development (`CONTRIBUTING.md`). Kept for the reasoning behind the checks.
+
 The owner gave a **standing approval** (2026-10-09) to publish preview releases automatically, so testers' launchers pick up new
 builds as they become available. It covers the preview channel only; a stable release still needs the owner.
 
@@ -1529,6 +1532,9 @@ keeps its version. A manual download of the current package (or any later Deck-s
    for the owner's Approve on its run.
 
 ## Community pull requests (GHPR-1)
+
+> **Historical (December 2026).** This describes the former publishing process, which built releases on a Steam Deck from a separate development
+> repository and is no longer running. `main` is now the one line of development (`CONTRIBUTING.md`). Kept for the reasoning behind the checks.
 
 The public repository is generated from the archive branch, so a community pull request is never merged on GitHub by hand: the next sync
 would overwrite it unless the archive carries it, and a pull request closed without a merge does not show its author as merged.

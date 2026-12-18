@@ -8,9 +8,3 @@ set(OPENBFME_UI4_CLIENT_SOURCES
 )
 set(OPENBFME_UI4_GODOT_SOURCES
 )
-set(OPENBFME_UI4_TESTS
-    tests/test_ui4_credits.cpp
-    tests/test_ui4_portraits.cpp
-    tests/test_ui4_herobar.cpp
-    tests/test_ui4_selection.cpp
-)

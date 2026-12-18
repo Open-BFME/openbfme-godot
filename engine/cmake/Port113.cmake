@@ -7,6 +7,3 @@
 list(APPEND OPENBFME_SIM_SOURCES
     src/Common/LightPointSystem.cpp
 )
-set(OPENBFME_PORT113_TESTS
-    tests/test_port_113.cpp
-)

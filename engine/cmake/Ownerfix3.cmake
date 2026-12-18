@@ -3,6 +3,3 @@
 set(OPENBFME_OWNERFIX3_CLIENT_SOURCES
     src/GameClient/GUI/Skirmish/RealTimeStats.cpp
 )
-set(OPENBFME_OWNERFIX3_TESTS
-    tests/test_ownerfix3.cpp
-)

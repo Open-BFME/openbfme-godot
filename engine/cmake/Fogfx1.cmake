@@ -5,6 +5,3 @@
 set(OPENBFME_FOGFX1_SOURCES
     src/GameClient/ShroudFade.cpp
 )
-set(OPENBFME_FOGFX1_TESTS
-    tests/test_fogfx1_shroud_fade.cpp
-)

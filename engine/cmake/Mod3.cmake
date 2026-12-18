@@ -12,6 +12,3 @@ set(OPENBFME_MOD3_SOURCES
     src/GameLogic/Module/NotifyCrushModules.cpp
 )
 list(APPEND OPENBFME_SIM_SOURCES ${OPENBFME_MOD3_SOURCES})
-set(OPENBFME_MOD3_TESTS
-    tests/test_emotion_ai.cpp
-)

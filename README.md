@@ -133,8 +133,8 @@ the original are still missing.
 not reinvent it. Where the evidence runs out and the team has to make an
 educated guess, that guess is not hidden: it is recorded as an *acceptance
 stop* in [docs/STOPS.md](docs/STOPS.md), reported by the game at runtime and
-pinned by a test. There are **877 open stops** today. Some are big
-(retail save files), most are small details waiting for better evidence. The plan to
+pinned by a test (`python3 tools/stops_count.py` counts the open ones). Some are
+big (retail save files), most are small details waiting for better evidence. The plan to
 get to a 1:1 game is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 **Latest version.** The newest build and its patch notes are on the
@@ -165,7 +165,7 @@ Mods will declare which edition they are for. BFME1 comes later.
 
 ## Build from source
 
-You need Git with Git LFS, CMake (3.17 or newer), Ninja, Python 3, a C++17 compiler and
+You need Git, CMake (3.17 or newer), Ninja, Python 3, a C++17 compiler and
 [Godot 4.7](https://godotengine.org/download). Clone with the `godot-cpp`
 submodule (POSIX shell on Linux/macOS; run from your parent source folder):
 

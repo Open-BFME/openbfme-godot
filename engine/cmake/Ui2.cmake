@@ -8,9 +8,3 @@ set(OPENBFME_UI2_CLIENT_SOURCES
 set(OPENBFME_UI2_GODOT_SOURCES
     src/GodotDevice/GodotAptView3D.cpp
 )
-set(OPENBFME_UI2_TESTS
-    tests/test_ui2_apt_colour.cpp
-    tests/test_ui2_lobby.cpp
-    tests/test_ui2_endgame.cpp
-    tests/test_ui2_options.cpp
-)

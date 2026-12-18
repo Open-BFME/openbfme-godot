@@ -6,11 +6,3 @@ set(OPENBFME_PERF2_SOURCES
     src/Common/System/JobSystem.cpp
 )
 list(APPEND OPENBFME_SIM_SOURCES ${OPENBFME_PERF2_SOURCES})
-set(OPENBFME_PERF2_TESTS
-    tests/test_perf2_jobs.cpp
-    tests/test_perf2_determinism.cpp
-    tests/test_perf2_bench.cpp
-    tests/test_perf2_client.cpp
-    tests/test_perf2_loading.cpp
-    tests/test_perf2_snapshot.cpp
-)

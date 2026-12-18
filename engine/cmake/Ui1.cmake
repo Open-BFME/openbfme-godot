@@ -3,10 +3,3 @@
 set(OPENBFME_UI1_CLIENT_SOURCES
     src/GameClient/GUI/AptMessageBox.cpp
 )
-set(OPENBFME_UI1_TESTS
-    tests/test_ui1_retail.cpp
-    tests/test_hud_ui1_inventory.cpp
-    tests/test_ui1_disconnect_bars.cpp
-    tests/test_ui1_message_box.cpp
-    tests/test_ui1_apt_size.cpp
-)

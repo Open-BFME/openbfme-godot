@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Lane BUGS-1: the open-stop count the README quotes, generated from docs/STOPS.md.
+"""The register of open stops: docs/STOPS.md and one file per newer stop, docs/stops/S-<number>.md.
 
-An open stop is a row of docs/STOPS.md whose Kind is not `closed` (docs/ROADMAP.md, "Stop burn-down"): the `code`
-rows (runtime-reported gaps) and the `project` rows (provenance facts). tools/test_stops_count.py fails when the
-README's "**N open stops**" differs; `python3 tools/stops_count.py --write` rewrites it.
+A new stop gets a file of its own, named after its ID and holding its one row in STOPS.md's format (text below the row is fine), so two changes
+that each add a stop never edit the same file. An open stop is a row whose Kind is not `closed` (docs/ROADMAP.md, "Stop burn-down"): the `code`
+rows (runtime-reported gaps) and the `project` rows (provenance facts). `python3 tools/stops_count.py` checks the register and prints the count;
+nothing else repeats that number, so it cannot go stale.
 """
 from __future__ import annotations
 
@@ -13,10 +14,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 STOPS = REPO / "docs" / "STOPS.md"
-README = REPO / "README.md"
+STOPS_DIR = REPO / "docs" / "stops"
 
 ROW = re.compile(r"^\| (S-\d+) \| ([a-z]+) \|")
-CLAIM = re.compile(r"\*\*([\d,]+) open stops\*\*")
 KINDS = {"code", "project", "closed"}
 
 
@@ -28,9 +28,9 @@ def kinds(text: str) -> dict[str, str]:
             continue
         m = ROW.match(line)
         if not m or m.group(2) not in KINDS:
-            raise ValueError(f"STOPS.md:{n}: a stop row without a known Kind ({sorted(KINDS)})")
+            raise ValueError(f"stop register line {n}: a stop row without a known Kind ({sorted(KINDS)})")
         if m.group(1) in out:
-            raise ValueError(f"STOPS.md:{n}: {m.group(1)} is listed twice")
+            raise ValueError(f"stop register line {n}: {m.group(1)} is listed twice")
         out[m.group(1)] = m.group(2)
     return out
 
@@ -39,25 +39,23 @@ def open_count(text: str) -> int:
     return sum(1 for k in kinds(text).values() if k != "closed")
 
 
-def readme_claim(text: str) -> int:
-    found = CLAIM.findall(text)
-    if len(found) != 1:
-        raise ValueError(f"README.md: expected one '**N open stops**', found {len(found)}")
-    return int(found[0].replace(",", ""))
+def register_text(stops_md: Path = STOPS, directory: Path = STOPS_DIR) -> str:
+    """STOPS.md followed by every docs/stops/S-*.md; a file that does not hold exactly the one row it is named after is an error"""
+    parts = [stops_md.read_text(encoding="utf-8")]
+    for path in sorted(directory.glob("*.md")):
+        if path.name == "README.md":
+            continue
+        text = path.read_text(encoding="utf-8")
+        if list(kinds(text)) != [path.stem]:
+            raise ValueError(f"docs/stops/{path.name}: expected the one row of {path.stem}")
+        parts.append(text)
+    return "\n".join(parts)
 
 
-def main(argv: list[str]) -> int:
-    n = open_count(STOPS.read_text(encoding="utf-8"))
-    readme = README.read_text(encoding="utf-8")
-    claim = readme_claim(readme)
-    if "--write" in argv:
-        if claim != n:
-            README.write_bytes(CLAIM.sub(f"**{n} open stops**", readme).encode("utf-8"))
-        print(f"README.md: {n} open stops")
-        return 0
-    print(f"docs/STOPS.md: {n} open stops; README.md says {claim}")
-    return 0 if claim == n else 1
+def main() -> int:
+    print(f"{open_count(register_text())} open stops")
+    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

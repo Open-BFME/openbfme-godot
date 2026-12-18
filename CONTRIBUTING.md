@@ -42,6 +42,21 @@ literal test fixtures, so there is **no allowlist and no path exemption**; tests
    Linux): its maths goes through `engine/src/GameLogic/SimMath.h`.
 4. Open the pull request against `main` and fill in the template.
 
+## Where new things go
+
+Two pull requests that add different things must not edit the same lines, so every new thing gets a file of its own and the build and the
+tools collect them. Please do not add to the old shared lists.
+
+| You add | Where it goes |
+|---|---|
+| A test | `engine/tests/test_<name>.cpp`; it is built without an entry anywhere |
+| Engine sources, or a module class | `engine/cmake/features/<Name>.cmake` ([how](engine/cmake/Features.cmake)) |
+| A ported module's status | its own row in `engine/tests/data/module_status.tsv` |
+| A stop | `docs/stops/S-<number>.md` ([how](docs/stops/README.md)) |
+| A reason for the save audit | `tools/save/closed_sets.d/<Name>.json`, in the format of `closed_sets.json` |
+| A source that is not simulation | `tools/sim/sim_policy.d/<Name>.json`, a list of `{"glob", "reason"}` |
+| What a module saves | a comment above its `xfer`; no row in `docs/SAVES.md` |
+
 ## Before you open a PR
 
 - Stage your changes with `git add`, then run `python3 tools/precommit.py` from the repository root. The commit gate checks staged
@@ -53,7 +68,7 @@ literal test fixtures, so there is **no allowlist and no path exemption**; tests
   after captures attached to the pull request; never commit them.
 - If you re-measure a golden hash pin (`engine/tests/data/**/*.hashes`), stage the gameplay change that explains it and add
   `// pin: <reason>` to a C++ test under `engine/tests/` in the same commit. The commit gate refuses a pin change without it.
-- If you add or close rows in `docs/STOPS.md`, run `python3 tools/stops_count.py --write` and include the updated `README.md` count.
+- If you add or close a stop, run `python3 tools/stops_count.py`: it checks the register.
 - Retail-data tests need your own game files through `ROTWK_INSTALL` and `BFME2_INSTALL`; they skip without them, as on public CI.
   The Godot smoke test also needs the installed games. Never add game files to your PR.
 - Install the Python test dependencies with `python -m pip install -r tools/requirements-test.txt` (a virtual environment is handy).
@@ -79,26 +94,20 @@ Every pull request runs `.github/workflows/pr.yml` on GitHub's own runners, with
 `.github/workflows/sanitizers.yml` also runs the Linux unit tests under the memory, undefined behaviour and thread sanitizers. It is not
 part of **CI**, so it does not block a pull request yet.
 
-Greptile, Devin and Macroscope review each pull request against `REVIEW.md`. Their comments are advice. Check each one against the code,
+Review bots look at each pull request against `REVIEW.md`. Their comments are advice. Check each one against the code,
 fix the real ones, and answer the others with a written reason. Do not resolve a thread silently.
 
 A maintainer then reviews the change. We may ask for changes, or for a test that shows the behaviour against the original game.
 
 ## How a pull request lands
 
-This repository is published from the project's development line: each release brings `main` up to date with one "Sync the rebuild"
-pull request. So a reviewed pull request lands like this:
+`main` is the one line of development, and nightly builds are made from it.
 
-1. **Reviewed.** A maintainer reviews your pull request at its current head commit.
-2. **Ported.** Your commits are brought into the development line with you as their author, and go through the project's full test
-   run with the game files.
-3. **Released.** With the next release, your pull request is merged here first (with a merge commit, so it shows as merged and your
-   commits are in `main`'s history), and the release's sync pull request credits it: "Includes #123 by @you".
+1. **Checked.** The **CI** check passes on your pull request's current head.
+2. **Reviewed.** A maintainer reviews it at that head, and runs the tests that need the game files when the change touches them.
+3. **Merged.** It is merged into `main` with a merge commit, so your commits keep you as their author.
 
-Between review and release your pull request stays open; that can take a few days. The release only merges a pull request whose head
-is still the reviewed commit and whose changes are exactly in the release, so please do not push to it after the review unless we ask
-you to. If the port needed changes, we ask you to add them to your pull request (or push them to your branch, if you allow edits by
-maintainers), so that what is merged here is exactly what was released.
+Please do not push to a pull request after its review unless we ask you to: the review is for the commit it looked at.
 
 ## Licence
 

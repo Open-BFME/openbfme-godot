@@ -6,6 +6,3 @@ set(OPENBFME_UI6_CLIENT_SOURCES
 )
 set(OPENBFME_UI6_GODOT_SOURCES
 )
-set(OPENBFME_UI6_TESTS
-    tests/test_ui6_menus.cpp
-)

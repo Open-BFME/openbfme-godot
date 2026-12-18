@@ -5,7 +5,3 @@ set(OPENBFME_BLDFX1_SOURCES
     src/GameClient/ClientEffects.cpp
     src/GameClient/CameraShaker.cpp
 )
-
-set(OPENBFME_BLDFX1_TESTS
-    tests/test_bldfx1_sinks.cpp
-)

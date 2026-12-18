@@ -5,10 +5,6 @@
 list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/WeaponSetToggle.cpp
 )
-set(OPENBFME_HUD4_TESTS
-    tests/test_hud_hud4_toggle.cpp
-    tests/test_hud_hud4_commands.cpp
-)
 # the device side (GDExtension): the packed texture loader the Apt player and the HUD share
 set(OPENBFME_HUD4_GODOT_SOURCES
     src/GodotDevice/GodotPackedTexture.cpp

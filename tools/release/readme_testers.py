@@ -113,9 +113,10 @@ PLATFORMS = {
 
 
 def stop_rows(stops_md: Path) -> dict[str, str]:
-    """ID -> Area of every row of docs/STOPS.md."""
+    """ID -> Area of every row of docs/STOPS.md and of the docs/stops/S-*.md beside it."""
     rows = {}
-    for line in stops_md.read_text(encoding="utf-8").splitlines():
+    text = "\n".join(p.read_text(encoding="utf-8") for p in [stops_md, *sorted((stops_md.parent / "stops").glob("S-*.md"))])
+    for line in text.splitlines():
         if line.startswith("| S-"):
             cells = [c.strip() for c in line.split(" | ")]
             rows[cells[0][2:]] = cells[2]

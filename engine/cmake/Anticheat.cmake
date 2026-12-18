@@ -5,7 +5,3 @@ set(OPENBFME_ANTICHEAT_SOURCES
     src/GameNetwork/CommandStreamChecks.cpp
     src/GameNetwork/ViewChecks.cpp
 )
-set(OPENBFME_ANTICHEAT_TESTS
-    tests/test_orders_into_fog.cpp
-    tests/test_orders_into_fog_retail.cpp
-)
