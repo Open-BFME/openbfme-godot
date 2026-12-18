@@ -161,6 +161,10 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // their creation. Re-measured once on the merged tree (OPENBFME_UBER1_REGEN=1); #350 keeps it, #358's merge point equals the merged tree's.
 // pin: merge queue q65 (APPROACHGIVEUP-1, RW 0x749D46, S-7162: the approach state hashes the owner's position at its start): the battle's vector moves
 // from its first approach. Re-measured once on the merged tree (OPENBFME_UBER1_REGEN=1) and at APPROACHGIVEUP-1's merge point (equal); POSTERNPLOT-1 keeps it.
+// pin: #367 (LargeGroupAudioUpdate runs while its unit is disabled, one random draw each time, RW 0x8AF0D0),
+// #368 (ObjectCreationUpgrade enslaves what it creates, one random draw each, RW 0x8B86DB) and
+// #509 (the burning death, RW 0x8C4169) with its BurningDeathTime read from the #define (a fire death in a battle takes 25 frames, not none) move the battle.
+// Measured on main after #583; each cause found by running this test at every merge since 716bff11.
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {

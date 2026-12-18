@@ -612,6 +612,10 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // pin: merge queue q71 (#520 SpawnUnitBehavior on the archive's tree, whose earlier batches the PR's own re-pin on public main lacked): the skirmish
 // moves from frame 1 again; the big battle does not. #360 / #362 keep it. Measured once on the merged tree with OPENBFME_PERF1_REGEN=1 and at the
 // #520 merge point.
+// pin: #367 (LargeGroupAudioUpdate runs while its unit is disabled, one random draw each time, RW 0x8AF0D0),
+// #368 (ObjectCreationUpgrade enslaves what it creates, one random draw each, RW 0x8B86DB) and
+// #509 (the burning death, RW 0x8C4169) with its BurningDeathTime read from the #define (a fire death in a battle takes 25 frames, not none) move the big battle and the skirmish.
+// Measured on main after #583; each cause found by running this test at every merge since 716bff11.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,

@@ -894,6 +894,21 @@ TEST_CASE("TOP20 burning death: a FLAME hit that would kill a BurningDeathBehavi
 	CHECK(u->isEffectivelyDead());
 }
 
+TEST_CASE("burning death: BurningDeathTime takes a #define's value, as every BurningDeathTime of the game's files names one; a name that is none is an error")
+{
+	EmoAI f;
+	const auto burner = [](const std::string &name, const std::string &time) {
+		return "Object " + name + "\n  KindOf = INFANTRY SELECTABLE\n  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n    BurningDeathBehavior = Yes\n  End\n"
+			"  Behavior = AIUpdateInterface ModuleTag_AI\n    BurningDeathTime\t= " + time + " ; burning\n  End\nEnd\n";
+	};
+	REQUIRE(f.w.fx.env.macros.define("BURNINGDEATH_DURATION_INFANTRY", "5000", false)); // gamedata.ini, both editions
+	REQUIRE(f.w.load(burner("NamedBurner", "BURNINGDEATH_DURATION_INFANTRY") + burner("MathBurner", "#MULTIPLY( BURNINGDEATH_DURATION_INFANTRY 2 )") +
+		burner("LostBurner", "NOT_A_DEFINE"), INI_LOAD_OVERWRITE, "burners.ini").empty());
+	CHECK(f.aiOf(f.spawn("NamedBurner", 500.0f, 500.0f))->combatSettings().burningDeathTime == 25u); // ceil(5000 * 0.005)
+	CHECK(f.aiOf(f.spawn("MathBurner", 550.0f, 500.0f))->combatSettings().burningDeathTime == 50u); // a mod's formula
+	CHECK_THROWS_WITH(f.spawn("LostBurner", 600.0f, 500.0f), doctest::Contains("BurningDeathTime: expected a duration, but found 'NOT_A_DEFINE'"));
+}
+
 TEST_CASE("TOP20 burning death: no cap without BurningDeathBehavior, for other damage types, a hit that leaves more than 1 health, or INSIDE_GARRISON; LOGICAL_FIRE caps; a horde member leaves its horde; cavalry runs BurningDeathRadius away")
 {
 	EmoAI f;

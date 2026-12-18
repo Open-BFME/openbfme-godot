@@ -31,7 +31,9 @@
 #include "Common/INI/HostRealText.h"
 
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -132,13 +134,24 @@ void AIUpdateInterface::readCombatSettings(const ModuleData *data)
 		{
 			continue;
 		}
+		// parseDurationUnsignedInt RW 0x73A429: INI::scanUnsignedInt, so a #define name (BurningDeathTime = BURNINGDEATH_DURATION_INFANTRY) or a formula is its value and
+		// anything else that is no number is an error
+		const auto duration = [&]() {
+			const std::string &text = raw->preprocessMacro(tok[0]);
+			unsigned ms = l.formula;
+			if (!l.hasFormula && std::sscanf(text.c_str(), "%u", &ms) != 1)
+			{
+				throw std::runtime_error(l.file + ":" + std::to_string(l.sourceLine) + ": " + name + ": expected a duration, but found '" + text + "'");
+			}
+			return NumericState::ceilScaled((std::uint32_t)ms, 0.005f);
+		};
 		if (ieq(name, "MoodAttackCheckRate"))
 		{
-			m_combat.moodAttackCheckRate = NumericState::ceilScaled((std::uint32_t)std::strtoul(tok[0].c_str(), nullptr, 10), 0.005f);
+			m_combat.moodAttackCheckRate = duration();
 		}
 		else if (ieq(name, "BurningDeathTime"))
 		{
-			m_combat.burningDeathTime = NumericState::ceilScaled((std::uint32_t)std::strtoul(tok[0].c_str(), nullptr, 10), 0.005f);
+			m_combat.burningDeathTime = duration();
 		}
 		else if (ieq(name, "AutoAcquireEnemiesWhenIdle"))
 		{
@@ -161,7 +174,7 @@ void AIUpdateInterface::readCombatSettings(const ModuleData *data)
 		else if (ieq(name, "MinCowerTime") || ieq(name, "MaxCowerTime"))
 		{
 			// lane MODULES-3: the field table RW 0xC0F530, parseDurationUnsignedInt (+ 0x34 / + 0x30), read by the panic cower state (RW 0x749693)
-			const unsigned frames = NumericState::ceilScaled((std::uint32_t)std::strtoul(tok[0].c_str(), nullptr, 10), 0.005f);
+			const unsigned frames = duration();
 			(ieq(name, "MinCowerTime") ? m_minCowerTime : m_maxCowerTime) = frames;
 		}
 		else if (ieq(name, "StopChaseDistance"))

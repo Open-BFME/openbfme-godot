@@ -4,6 +4,7 @@
 
 #include "HordeCompleteTestUtil.h"
 #include "doctest.h"
+#include "GameLogic/Combat/CombatNames.h"
 #include "HudTestUtil.h"
 
 #include "Common/PlayerList.h"
@@ -198,8 +199,12 @@ TEST_CASE("radiusheight1: the Balrog's breath spares an eagle flying above it an
 		a.frames(15); // DelayTime 1000: the hits land 5 frames later (the victims were chosen at delivery)
 		std::printf("  info: caps %d: Gwaihir %.1f -> %.9g, soldier %.1f -> %.1f, soldier 30 up %.1f -> %.1f\n", (int)keepCaps, eagleFull, health(*eagle), groundFull,
 			health(*ground), lowFull, health(*low));
-		CHECK(health(*ground) == 0.0f); // burnt to death
-		CHECK(health(*low) == 0.0f); // 30 up is under the cap: burnt
+		// pin: #509 (the burning death, RW 0x8C4169 .. 0x8C4214) with its BurningDeathTime read from the #define: the breath's FLAME leaves the soldiers 1
+		// health and they burn for 25 frames (BURNINGDEATH_DURATION_INFANTRY, 5000 ms); before, they died at once
+		CHECK(health(*ground) == 1.0f); // burning
+		CHECK(health(*low) == 1.0f); // 30 up is under the cap: burning
+		CHECK(ground->testModelCondition(CombatNames::modelCondition("BURNINGDEATH")));
+		CHECK(low->testModelCondition(CombatNames::modelCondition("BURNINGDEATH")));
 		if (keepCaps)
 		{
 			CHECK(health(*eagle) == eagleFull);
@@ -207,6 +212,13 @@ TEST_CASE("radiusheight1: the Balrog's breath spares an eagle flying above it an
 		else
 		{
 			CHECK(health(*eagle) == 1200.00012f); // 3000 less the two nuggets after Gwaihir's armour (float health)
+		}
+		const ObjectID burning[] = { ground->getID(), low->getID() };
+		a.frames(20); // 15 + 20: past the hit (5), the burning (25) and the kill's own frame
+		for (ObjectID id : burning)
+		{
+			const Object *o = a.logic.findObjectByID(id);
+			CHECK((!o || o->isEffectivelyDead())); // burnt to death
 		}
 	}
 }
