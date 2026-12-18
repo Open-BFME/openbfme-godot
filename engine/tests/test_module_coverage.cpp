@@ -109,7 +109,11 @@ TEST_CASE("module coverage: every registry class is ported, base AI, parsed only
 	std::vector<std::string> pinned;
 	for (std::string line; std::getline(in, line);)
 	{
-		pinned.push_back(line);
+		// A blank line stands between two rows: git can then merge changes to neighbouring rows.
+		if (!line.empty())
+		{
+			pinned.push_back(line);
+		}
 	}
 	for (const std::string &row : rows)
 	{
