@@ -386,17 +386,19 @@ void AptTimeLine::populate()
 }
 
 // lane OWNERFIX-3: CollectPlayerData (RW 0x9270AD) for the local player of a skirmish (type 2, RW 0x927205) runs the real-time stats reporter (RW 0x9CE8F3),
-// whose battle honors part is ported (GUI/Skirmish/RealTimeStats.h): the current profile's RealTimeStats.ini gets the map's counter and is written. Once per
-// game: the screen fills twice (OnInitialized and the init), retail collects once
+// The current profile's RealTimeStats.ini gets the map's counter and, for RotWK, the winning faction's rank points. The screen fills twice
+// (OnInitialized and the init), but retail collects once per game.
 void AptTimeLine::recordHonors()
 {
 	ScoreScreenData *d = m_env.scoreScreen && m_env.scoreScreen->valid ? m_env.scoreScreen : nullptr;
-	if (!d || d->honorsRecorded || d->type != 2 || d->localIsObserver)
+	if (!d || d->honorsRecorded || d->type != 2 || d->localIsObserver || d->replayPlayback)
 	{
 		return;
 	}
 	d->honorsRecorded = true;
-	if (!m_env.skirmishHonors || !m_env.profiles)
+	const bool rotwkRanks = supportsSkirmishRankPoints(m_env.fileSystem);
+	const SkirmishHonorsGame *honors = rotwkRanks && d->loadedSkirmishHonors ? &*d->loadedSkirmishHonors : m_env.skirmishHonors;
+	if (!honors || !m_env.profiles)
 	{
 		windows().note("map-honors", "[S-5041] the battle honors are not recorded: the host gave no skirmish game or no Skirmish profiles");
 		return;
@@ -408,8 +410,36 @@ void AptTimeLine::recordHonors()
 		windows().note("map-honors", "[S-5041] the battle honors are not recorded: " + error);
 		return;
 	}
-	const bool recorded = recordSkirmishHonors(stats, *m_env.skirmishHonors, d->localAlliedVictory, &what);
-	m_env.skirmishHonors->valid = false; // the game is recorded once
+	std::string rotwkArmy, legacyArmyName;
+	if (rotwkRanks)
+	{
+		const auto local = std::find_if(d->entries.begin(), d->entries.end(), [](const ScoreScreenData::Entry &entry) { return entry.local; });
+		if (local != d->entries.end())
+		{
+			rotwkArmy = local->side; // RW 0x9CE94F .. 0x9CE95A: the local player's PlayerTemplate Side.
+			if (m_env.skirmish)
+			{
+				const auto &factions = m_env.skirmish->factions();
+				const auto faction = std::find_if(factions.begin(), factions.end(), [&rotwkArmy](const SkirmishFaction &f) {
+					return f.playableSide && f.side == rotwkArmy;
+				});
+				if (faction != factions.end())
+				{
+					bool found = false;
+					const auto name = fetchOrMissing(m_env.gameText, faction->displayLabel, &found);
+					if (found)
+					{
+						legacyArmyName = rankArmyAscii(name);
+					}
+				}
+			}
+		}
+	}
+	const bool recorded = recordSkirmishHonors(stats, *honors, d->localAlliedVictory, &what, rotwkArmy, legacyArmyName);
+	if (m_env.skirmishHonors)
+	{
+		m_env.skirmishHonors->valid = false; // a restored game can replace a different game started from the lobby
+	}
 	if (!recorded)
 	{
 		windows().note("map-honors", "no battle honors: " + what);

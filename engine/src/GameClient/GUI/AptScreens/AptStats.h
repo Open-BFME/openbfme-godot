@@ -17,11 +17,11 @@
 //   * the rank texts (BFME2 0x5DD48C): Stats:LevelName_<i> the rank's name, Stats:RankImage_<i> its picture, Stats:PointsNextLevel_<i> the points
 //     still needed; the faction index i is the i-th playable, non-observer PlayerTemplate (the constructor's m_factionToTemplate, BFME2 0x5DD609);
 //   * the online page's AptOnline::Stats::CurrentTab (BFME2 0x5B8F04): "Tournament" 0, "OpenPlay" 1, "Strategic" 2, then the page is refilled.
-// OpenBFME DIFFERENCES (stops S-4874 .. S-4876): RotWK's numbers were GameSpy's ranks and points (online) and the skirmish profile's records; neither
-// exists any more. The page shows OpenBFME's own (GameClient/GameRecords.h, the games this installation played, and the platform's community
+// OpenBFME DIFFERENCES (stops S-4874 .. S-4876): RotWK Skirmish reads local rank points by faction. The platform page shows OpenBFME's own statistics
+// (GameClient/GameRecords.h, the games this installation played, and the platform's community
 // statistics, GameNetwork/PlatformApiClient.h):
 //   * the cards: LevelName = "<n> games, <w>% won" ("No games"), PointsNextLevel = "<w>% won", FactionLevel = the win rate (the bar), no rank
-//     picture; on the community tab they are everyone's picks and wins of the faction for the filters shown (empty until the answer is in) [S-4874];
+//     picture for the platform page; on the community tab they are everyone's picks and wins for the filters shown (empty until the answer is in) [S-4874];
 //   * the tabs (online): OPEN PLAY = "Your stats" (every game this installation played), TOURNAMENT = the community's statistics (all players' agreeing
 //     online and LAN games, platform GET /v1/stats/global) with two filters drawn from the game's own combo box skin (mode, period) in the list's empty
 //     header cell, WAR OF THE RING = a line saying War of the Ring statistics are not kept [S-4875]; the Skirmish page has no tabs: Your stats;
@@ -64,7 +64,7 @@ public:
 	static constexpr int kSides = 8;   ///< RW 0xDA3AC0's sides (the loop RW 0x9F02C6 runs 8 times)
 	static const char *const kSideTable[kSides];
 
-	AptStats(WindowManager &windows, ShellEnvironment &environment, Host host, GameWindow *owner);
+	AptStats(WindowManager &windows, ShellEnvironment &environment, Host host, GameWindow *owner, bool showSkirmishRanks = false);
 	~AptStats();
 	AptStats(const AptStats &) = delete;
 	AptStats &operator=(const AptStats &) = delete;
@@ -116,6 +116,8 @@ private:
 	ShellEnvironment &m_env;
 	Host m_host;
 	GameWindow *m_owner;
+	bool m_showSkirmishRanks;
+	std::array<int, kSides> m_rankProgress{};
 	std::vector<std::string> m_commands, m_providers, m_screenRefs, m_texts;
 	GameWindow *m_list = nullptr;
 	GameWindow *m_modeBox = nullptr, *m_periodBox = nullptr;
@@ -129,5 +131,6 @@ private:
 	std::string m_communityFor; ///< the filters of the answer shown ("mode|period")
 	std::string m_communityError;
 	std::vector<std::string> m_cardTemplates; ///< card i -> the PlayerTemplate (the i-th playable one), "" none
+	std::vector<std::string> m_cardSides; ///< The same templates' Side keys for RotWK profile points.
 	std::vector<std::array<std::u16string, 3>> m_rows;
 };

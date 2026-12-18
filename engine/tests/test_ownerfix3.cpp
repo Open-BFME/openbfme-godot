@@ -5,6 +5,7 @@
 
 #include "doctest.h"
 
+#include "GameClient/GUI/LoadScreenInfo.h"
 #include "GameClient/GUI/Skirmish/RealTimeStats.h"
 #include "GameClient/GUI/Skirmish/SkirmishPreferences.h"
 #include "GameClient/MapCache.h"
@@ -226,4 +227,65 @@ TEST_CASE("ownerfix3 honors record (RW 0x9CE8F3 / 0x9CE6FE): the highest AI diff
 	refused(noLocal, true, "an AI ally");
 	SkirmishHonorsGame invalid;
 	refused(invalid, true, "no skirmish game");
+}
+
+TEST_CASE("RotWK skirmish profile points persist by faction and reach the original level-two threshold")
+{
+	TempFolder t;
+	RealTimeStatsPreferences s;
+	std::string error;
+	REQUIRE_MESSAGE(s.load(t.folder(), u"Gimli", &error), error);
+	s.setInt("LoyalGames", 5);
+	s.setInt("ElvesPoints", 10);
+	CHECK(recordSkirmishHonors(s, game({ { 3, -1 } }), true, nullptr, "Men"));
+	CHECK(s.armyPoints("Men") == 2);
+	CHECK(rankLevelForPoints(RankPointTable::LocalRealTime, s.armyPoints("Men")) == 1);
+	REQUIRE_MESSAGE(s.write(&error), error);
+
+	RealTimeStatsPreferences reopened;
+	REQUIRE_MESSAGE(reopened.load(t.folder(), u"Gimli", &error), error);
+	CHECK(recordSkirmishHonors(reopened, game({ { 2, -1 }, { 4, -1 } }), true, nullptr, "Men"));
+	CHECK(reopened.armyPoints("Men") == 5);
+	CHECK(rankLevelForPoints(RankPointTable::LocalRealTime, reopened.armyPoints("Men")) == 2);
+	CHECK(reopened.armyPoints("Elves") == 10);
+	CHECK(reopened.getInt("LoyalGames", 0) == 5);
+	REQUIRE_MESSAGE(reopened.write(&error), error);
+	REQUIRE_MESSAGE(s.load(t.folder(), u"Gimli", &error), error);
+	CHECK(s.armyPoints("Men") == 5);
+}
+
+TEST_CASE("RotWK skirmish profile points follow the retail victory and opponent rules")
+{
+	TempFolder t;
+	RealTimeStatsPreferences s;
+	std::string error;
+	REQUIRE_MESSAGE(s.load(t.folder(), u"Gimli", &error), error);
+	CHECK(recordSkirmishHonors(s, game({ { 2, -1 } }), true, nullptr, "Wild"));
+	CHECK(s.armyPoints("Wild") == 1);
+	CHECK(recordSkirmishHonors(s, game({ { 5, -1 } }), true, nullptr, "Wild"));
+	CHECK(s.armyPoints("Wild") == 1); // The other slots on this four-player map are empty.
+	CHECK(recordSkirmishHonors(s, game({ { 5, -1 } }, -1, 2), true, nullptr, "Wild"));
+	CHECK(s.armyPoints("Wild") == 5);
+	CHECK_FALSE(recordSkirmishHonors(s, game({ { 4, -1 } }), false, nullptr, "Wild"));
+	CHECK_FALSE(recordSkirmishHonors(s, game({ { 4, 1 }, { 2, 0 } }, 0), true, nullptr, "Wild"));
+	CHECK(s.armyPoints("Wild") == 5);
+}
+
+TEST_CASE("RotWK skirmish profile points carry legacy balances into the Side key once")
+{
+	TempFolder t;
+	RealTimeStatsPreferences stats;
+	std::string error;
+	REQUIRE_MESSAGE(stats.load(t.folder(), u"Gimli", &error), error);
+	stats.setInt("GoblinsPoints", 800);
+	stats.setInt("HommesPoints", 5);
+	const auto hardWin = game({ { 4, -1 } });
+	CHECK(stats.factionPoints("Wild") == 800);
+	CHECK(recordSkirmishHonors(stats, hardWin, true, nullptr, "Wild"));
+	CHECK(stats.armyPoints("Wild") == 803);
+	CHECK(stats.armyPoints("Goblins") == 800);
+	CHECK(recordSkirmishHonors(stats, hardWin, true, nullptr, "Wild", "Goblins"));
+	CHECK(stats.armyPoints("Wild") == 806);
+	CHECK(recordSkirmishHonors(stats, hardWin, true, nullptr, "Men", "Hommes"));
+	CHECK(stats.armyPoints("Men") == 8);
 }
