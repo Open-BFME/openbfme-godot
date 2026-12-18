@@ -1,0 +1,8 @@
+.state/
+cirdan.db
+cirdan.db-shm
+cirdan.db-wal
+*.db
+*.db-shm
+*.db-wal
+__pycache__/

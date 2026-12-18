@@ -102,7 +102,8 @@ GHPR_TOP = frozenset({".github", "CONTRIBUTING.md"})
 # (the online relay and lobby service source) is public by the owner's decision of 2026-10-11; its secrets come from the environment at deploy time.
 # BFME2MODE-0: AGENTS.md (the game-editions contributor rules) is public by the owner's decision of 2026-10-29
 # REVIEW.md, .greptile/ and .macroscope/ (the review bots' shared rules) are public by the owner's decision of 2026-11-03
-PUBLIC_TOP = frozenset({".gitattributes", ".gitignore", ".gitmodules", ".greptile", ".macroscope", "AGENTS.md", "CLAUDE.md", "LICENSE",
+# .cirdan/ (Cirdan review policy ported from the bots above) is public by the owner's decision of 2026-12-18
+PUBLIC_TOP = frozenset({".cirdan", ".gitattributes", ".gitignore", ".gitmodules", ".greptile", ".macroscope", "AGENTS.md", "CLAUDE.md", "LICENSE",
                         "NOTICE", "README.md", "REVIEW.md", "build.bat", "docs", "engine", "godot", "launcher", "pytest.ini",
                         "run_tests.bat", "services", "tools"} | GHPR_TOP)
 PRIVATE_DIRS = frozenset({"workspace", "archive", "reference", "references"})
