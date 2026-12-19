@@ -291,6 +291,23 @@ class GitHubClient:
     def update_issue_comment(self, owner, repo, comment_id, installation_id, body):
         return self.request("PATCH", f"/repos/{owner}/{repo}/issues/comments/{comment_id}", installation_id, body={"body": body})
 
+    def enable_auto_merge(self, owner, repo, number, node_id, head_sha, installation_id, merge_method="MERGE"):
+        query = (
+            "mutation($id: ID!, $method: PullRequestMergeMethod!) { "
+            "enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: $method}) { "
+            "pullRequest { autoMergeRequest { enabledAt } } } }"
+        )
+        res = self.request("POST", "/graphql", installation_id,
+                           body={"query": query, "variables": {"id": node_id, "method": merge_method}})
+        errors = res.get("errors") or []
+        if errors:
+            msg = " ".join(str(e.get("message") or "") for e in errors).lower()
+            if "clean status" in msg:
+                return self.request("PUT", f"/repos/{owner}/{repo}/pulls/{number}/merge", installation_id,
+                                    body={"sha": head_sha, "merge_method": merge_method.lower()})
+            raise GitHubError(422)
+        return res
+
 
 # ---------------------------------------------------------------- event processing
 
@@ -431,7 +448,7 @@ def prepare_review_tree(repo_cache_dir, repo_full, pr_number, head_sha, token=""
 
 
 def process_event(event_name, payload, client, config, policy_root, llm_client, bot_login,
-                  allowed_repos=None, store=None, repo_cache_dir=None):
+                  allowed_repos=None, store=None, repo_cache_dir=None, auto_merge=False):
     """Returns an outcome code string. Never raises for expected GitHub failures."""
     installation_id = (payload.get("installation") or {}).get("id")
     if installation_id is None:
@@ -474,11 +491,12 @@ def process_event(event_name, payload, client, config, policy_root, llm_client, 
 
     with _pr_lock((owner, repo, number)):
         return _process_locked(event_name, payload, client, config, policy_root, llm_client, bot_login, store,
-                               owner, repo, number, installation_id, target, repo_cache_dir=repo_cache_dir)
+                               owner, repo, number, installation_id, target,
+                               repo_cache_dir=repo_cache_dir, auto_merge=auto_merge)
 
 
 def _process_locked(event_name, payload, client, config, policy_root, llm_client, bot_login, store,
-                    owner, repo, number, installation_id, target, repo_cache_dir=None):
+                    owner, repo, number, installation_id, target, repo_cache_dir=None, auto_merge=False):
     repo_full = f"{owner}/{repo}"
     reviewed_sha, target = _current_head_sha(client, owner, repo, number, installation_id)
     if not reviewed_sha:
@@ -554,6 +572,14 @@ def _process_locked(event_name, payload, client, config, policy_root, llm_client
         client.create_check_run(owner, repo, installation_id, cirdan.build_check_run_payload(result, reviewed_sha))
     except Exception:
         pass  # the summary/review already landed; a missing check run is not fatal
+    if (auto_merge and result.get("status") == "complete" and not result.get("findings")
+            and not target.get("draft")
+            and (target.get("author_association") or "") in _TRUSTED_COMMAND_ASSOCIATIONS
+            and target.get("node_id") and hasattr(client, "enable_auto_merge")):
+        try:
+            client.enable_auto_merge(owner, repo, number, target["node_id"], reviewed_sha, installation_id)
+        except Exception as exc:
+            print(json.dumps({"outcome": f"auto_merge_failed:{type(exc).__name__}"}), file=sys.stderr)
     if store is not None:
         spent_after = context.get("spent_calls") or {}
         delta = {k: v - spent_before.get(k, 0) for k, v in spent_after.items()}
@@ -631,7 +657,8 @@ def make_handler(deps):
                         deps["store"].mark_running(delivery)
                     outcome = process_event(event_name, payload, deps["client"], deps["config"], deps["policy_root"],
                                             deps["llm_client"], deps["bot_login"], deps["allowed_repos"],
-                                            store=deps["store"], repo_cache_dir=deps.get("repo_cache_dir"))
+                                            store=deps["store"], repo_cache_dir=deps.get("repo_cache_dir"),
+                                            auto_merge=bool(deps.get("auto_merge")))
                     if delivery:
                         deps["store"].fail(delivery) if outcome.startswith("error") else deps["store"].complete(delivery)
                     print(json.dumps({"delivery": delivery, "outcome": outcome}), file=sys.stderr)
@@ -675,7 +702,8 @@ def main(argv=None):
     deps = {"secret": secret, "store": DeliveryStore(os.environ.get("CIRDAN_DB", default_db)),
             "client": client, "config": cirdan.load_config(args.policy_root), "policy_root": args.policy_root,
             "llm_client": llm, "bot_login": bot_login, "allowed_repos": allowed,
-            "repo_cache_dir": os.environ.get("CIRDAN_REPO_CACHE") or None}
+            "repo_cache_dir": os.environ.get("CIRDAN_REPO_CACHE") or None,
+            "auto_merge": os.environ.get("CIRDAN_AUTO_MERGE", "") == "1"}
     server = ThreadingHTTPServer((args.host, args.port), make_handler(deps))
     print(f"cirdan-serve: listening on {args.host}:{args.port}", file=sys.stderr)
     server.serve_forever()

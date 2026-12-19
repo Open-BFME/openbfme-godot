@@ -127,6 +127,33 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(len(client2.issue_comments), 1)
         self.assertIn("commit `abc123`", client2.issue_comments[0])
 
+    def test_auto_merge_only_on_complete_pass_for_trusted_non_draft_pr(self):
+        class CleanLLM:
+            def chat(self, messages, model):
+                return '{"findings": []}'
+
+        cfg = self.config()
+        cfg["checks"] = [{"id": "correctness", "model": "m1", "trigger": "always", "scope": ["**"], "prompt": "check"}]
+        clean_diff = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,2 @@\n x\n+y\n"
+
+        def run_case(assoc="COLLABORATOR", draft=False, llm=CleanLLM(), diff=clean_diff):
+            client = FakeClient()
+            client.auto_merged = []
+            client.get_pr_diff = lambda *a, **k: diff
+            client.get_pr = lambda o, r, n, i: {
+                "number": n, "node_id": "PR_node123", "draft": draft, "author_association": assoc,
+                "head": {"sha": "abc123"}, "body": "", "base": {"repo": {"full_name": f"{o}/{r}"}},
+            }
+            client.enable_auto_merge = lambda o, r, n, nid, sha, i: client.auto_merged.append((n, nid, sha))
+            serve.process_event("pull_request", pr_payload(), client, cfg, ".", llm, "cirdan[bot]", auto_merge=True)
+            return client.auto_merged
+
+        self.assertEqual(run_case(), [(42, "PR_node123", "abc123")])
+        self.assertEqual(run_case(assoc="NONE"), [])
+        self.assertEqual(run_case(draft=True), [])
+        self.assertEqual(run_case(llm=None), [])
+        self.assertEqual(run_case(diff=DIFF), [])
+
 
 class DeliveryStoreTests(unittest.TestCase):
     def test_replay_refused(self):
