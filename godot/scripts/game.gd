@@ -1633,50 +1633,6 @@ func _open_recording() -> void:
 		_begin_replay(_replay_file)
 
 
-# lane SDK-2: the mod scripts' banners (ui.banner: centred near the top of the screen, a few seconds each, the newest replacing the last) and
-# report lines (the log)
-var _sdk_banner_layer: CanvasLayer
-var _sdk_banner: Label
-var _sdk_banner_tween: Tween
-
-
-func _sdk_tick() -> void:
-	for line in _world.take_sdk_reports():
-		print("GAME ", line)
-	for text in _world.take_sdk_banners():
-		print("GAME SDK banner: ", text)
-		_sdk_show_banner(text)
-
-
-func _sdk_show_banner(text: String) -> void:
-	if _sdk_banner == null:
-		_sdk_banner_layer = CanvasLayer.new()
-		_sdk_banner_layer.layer = 90
-		add_child(_sdk_banner_layer)
-		_sdk_banner = Label.new()
-		_sdk_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		_sdk_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-		_sdk_banner.anchor_left = 0.1
-		_sdk_banner.anchor_right = 0.9
-		_sdk_banner.offset_left = 0
-		_sdk_banner.offset_right = 0
-		_sdk_banner.offset_top = 90
-		_sdk_banner.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		_sdk_banner.add_theme_font_size_override("font_size", 26)
-		_sdk_banner.add_theme_color_override("font_color", Color(1.0, 0.86, 0.45))
-		_sdk_banner.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-		_sdk_banner.add_theme_constant_override("outline_size", 6)
-		_sdk_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_sdk_banner_layer.add_child(_sdk_banner)
-	_sdk_banner.text = text
-	_sdk_banner.modulate.a = 1.0
-	if _sdk_banner_tween != null:
-		_sdk_banner_tween.kill()
-	_sdk_banner_tween = create_tween()
-	_sdk_banner_tween.tween_interval(3.5)
-	_sdk_banner_tween.tween_property(_sdk_banner, "modulate:a", 0.0, 0.8)
-
-
 func _process(delta: float) -> void:
 	_frames += 1
 	if _world != null and _state != State.FAILED:
@@ -1696,8 +1652,6 @@ func _process(delta: float) -> void:
 	_campaign_check_tick() # lane CAMP-1
 	if _wotr_preview != null and (_state == State.MENU or _wotr_preview.view.visible) and _frames % 3 == 0:
 		_wotr_preview.tick() # lane WOTR-2: shown while the strategic setup's LivingWorld gadget is on screen
-	if _state == State.PLAYING and _world != null:
-		_sdk_tick() # lane SDK-2
 	if _objectives_tutorial_input >= 0 and _hud != null:
 		# lane BFME2CAMP1: the scripts may disable / enable input while the screen is open (the Palantir lesson); Return reads the flag when pressed
 		var on: int = 1 if _hud.input_enabled() else 0

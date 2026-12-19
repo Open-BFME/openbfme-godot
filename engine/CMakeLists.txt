@@ -156,7 +156,6 @@ openbfme_sim_register_target(openbfme_float_chars)
 include(cmake/Apt.cmake)
 include(cmake/Dep2.cmake) # openbfme_detlibm: the deterministic libm of the simulation (lane DEP-2; the Lua math library uses it)
 include(cmake/Lua.cmake) # openbfme_lua: Lua 4.0.1 + EA's fork (lane LUA-1)
-include(cmake/Luau.cmake) # openbfme_luau: Luau 0.744, the modding SDK's scripting (lane SDK-2)
 include(cmake/Fx.cmake)
 include(cmake/Production.cmake)
 include(cmake/Audio.cmake)
@@ -247,7 +246,6 @@ include(cmake/Decomp2.cmake)
 include(cmake/Decomp1.cmake)
 include(cmake/Play1.cmake)
 include(cmake/Sdk0.cmake)
-include(cmake/Sdk2.cmake)
 include(cmake/Cah1.cmake)
 include(cmake/Menuwork1.cmake)
 include(cmake/Rules1.cmake)
@@ -343,7 +341,6 @@ add_library(openbfme_core STATIC
     ${OPENBFME_BLOBSHADOW1_CLIENT_SOURCES}
     ${OPENBFME_CAH1_SOURCES}
     ${OPENBFME_SDK0_SOURCES}
-    ${OPENBFME_SDK2_SOURCES}
     ${OPENBFME_RULES1_SOURCES}
     ${OPENBFME_MENUWORK1_SOURCES}
     ${OPENBFME_CAMP2_SOURCES}
@@ -591,7 +588,6 @@ endif()
 target_include_directories(openbfme_core PUBLIC src PRIVATE thirdparty)
 target_link_libraries(openbfme_core PUBLIC openbfme_float_chars)
 target_link_libraries(openbfme_core PUBLIC openbfme_lua)
-target_link_libraries(openbfme_core PUBLIC openbfme_luau) # lane SDK-2
 if(WIN32)
     target_link_libraries(openbfme_core PRIVATE dbghelp)
 endif()

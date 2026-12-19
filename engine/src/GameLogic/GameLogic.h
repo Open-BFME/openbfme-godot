@@ -945,8 +945,7 @@ public:
 	// objects created without the OnCreated dispatch (no ObjectCreatedProc installed): counted and reported (S-147)
 	unsigned long long creationsWithoutDispatch() const { return m_creationsWithoutDispatch; }
 
-	// lane SDK-2: listeners run at the very end of each logic frame (the end of phase 6, after the players' per-frame work), in the order added;
-	// an OpenBFME seam (no retail counterpart: the mod scripts' frame events, GameLogic/Sdk/SdkScriptHost.h). None by default.
+	// OpenBFME seam: listeners run at the very end of each logic frame (the end of phase 6, after the players' per-frame work), in the order added. None by default.
 	typedef std::function<void(UnsignedInt frame)> EndOfFrameHook;
 	int addEndOfFrameHook(EndOfFrameHook hook)
 	{
@@ -1192,7 +1191,7 @@ private:
 		int token;
 		EndOfFrameHook hook;
 	};
-	std::vector<EndOfFrameEntry> m_endOfFrameHooks; // lane SDK-2
+	std::vector<EndOfFrameEntry> m_endOfFrameHooks;
 	std::unique_ptr<GameState> m_gameState; // lane SAVE-4a (it owns the core blocks' adapters)
 	void registerSnapshotBlocks();
 	void registerObjectSnapshotBlocks(); // lane SAVE-4b

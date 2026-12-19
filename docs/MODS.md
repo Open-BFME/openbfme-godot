@@ -203,57 +203,6 @@ button. `--asset-packs`, `--asset-pack-on=<name>` and `--asset-pack-off=<name>` 
 - Not replaced yet: terrain tile textures (they are cut into the map's texture atlas at the original size), UI (Apt) textures, and model
   formats other than W3D (glTF is planned, with automatic skeleton mapping and LODs).
 
-## Mod scripts in Luau (lanes SDK-2, SDK-2b)
-
-A `-mod` folder can carry Luau scripts in files retail never reads. Retail's own Lua scripting (`Scripts.lua`, `ScriptEvents.xml`) works
-as before. The scripts are loose files of the folder, never inside its archives:
-
-```
-<mod>/openbfme/sdk/mod.json                   {"sdk": 1, "name": "Income", "sim": ["income"], "presentation": ["banner"]}
-<mod>/openbfme/sdk/sim/income.luau            sim scripts and the modules they require
-<mod>/openbfme/sdk/presentation/banner.luau   presentation scripts and the modules they require
-```
-
-- **Roles.**
-  - **Sim** scripts change game results, so they run in lockstep. Their maths uses the deterministic libm, `math.random` is the game's
-    shared generator, and there is no clock. Tables can't be keyed by tables or functions (the order would differ between machines),
-    there are no weak tables, and no address is ever shown.
-  - **Presentation** scripts only draw, play sounds and show UI, so they may differ between players.
-  - A script can only `require` modules of its own role.
-- **Events of a sim script:** each runs at the end of a logic frame, in this order:
-  - `onGameLoaded()` once in a game loaded from a save (see below);
-  - `onGameStart()` once;
-  - `onObjectCreated(id, template, player)` and `onObjectDestroyed(id, template, player)` for the objects of that frame;
-  - `onFrame(frame)` every frame.
-
-  The `game` table offers `frame()`, `playerCount()`, `playerName(i)`, `playerSide(i)`, `money(i)` and `addMoney(i, amount)`. The
-  logic runs 5 frames a second.
-- **Presentation scripts** get the same events after the sim scripts, a read-only `game` (no `addMoney`; plus `game.localPlayer()`, the
-  player this machine plays) and `ui.banner(text)`, a message centred near the top of the screen for a few seconds. They use their own `math.random`, never
-  change the game, and an error stops only them.
-- **Sample:** `tools/sdk/samples/income-banner` is a complete mod folder: every player gets 250 resources every 10 seconds, a
-  banner announces each payday, and the count of paydays is kept in `sdk.state` across saves (`openbfme -- -mod "<path>/tools/sdk/samples/income-banner"`).
-- **Sandbox.** There is no `os`, `io`, `debug`, `getfenv` / `setfenv`, `loadstring` or `collectgarbage`, and the globals are
-  read-only. `sdk.read('path')` reads a file of the mod folder and nothing outside it. There is no network.
-- **Limits.** A call into a script runs at most a fixed number of VM steps (counted by the VM, so the same on every machine), and a
-  script's memory is capped. A script that goes over a limit or raises an error stops that mod's scripts with a message naming the
-  mod, at the same frame for every player. A broken manifest, or a script that does not load, stops the game from starting.
-- **Saves (lane SDK-2b).** A game with sim scripts saves. **`sdk.state` is the only thing of a script that survives a save.** It is a
-  table the sim scripts fill in place (the table itself can't be replaced). It holds booleans, numbers (not NaN), strings, and tables of
-  them keyed by strings or whole numbers. Each table appears once, with no metatable, at most 16 tables deep and 64 KB in all. A loaded
-  game starts the scripts afresh: their top level runs again, `sdk.state` comes back as it was saved, and `onGameLoaded()` runs before
-  anything else, so a script can rebuild its other variables from `sdk.state` there. Its local and global variables start as their
-  top level sets them.
-  - Because a top level runs again on every load, it may not change the game. `game.addMoney`, `math.random` and a write to
-    `sdk.state` there are an error that stops the game from starting, the same on every machine. Change the game from an event,
-    including `onGameLoaded`; a module required from an event keeps the same rule for its own top level.
-  - `sdk.state` joins the game's state hash at the end of every frame, so players whose scripts kept different state desync. A value it
-    can't hold (a function, a table twice ...) stops the mod's scripts at that frame with the path named, for every player.
-  - A save made with other sim scripts is refused on load, quoting both `sdk sim` lines.
-- **Online, replays and saves.** The sim scripts are one line of the mod's identity, `sdk sim <sha256>`: every file below
-  `openbfme/sdk/sim/` with its own SHA-256, then the manifest's sim entries and the SDK version. Players whose sim scripts differ do not start a game together, and a replay or a save made with
-  other sim scripts is refused; both messages quote that line. Presentation scripts are not part of the identity at all.
-
 ## The modding SDK (planned)
 
 The SDK only ever adds files that retail never reads, so it cannot change what a retail mod means (docs/ARCHITECTURE-MODS-UBER.md on the
@@ -261,4 +210,4 @@ arch1 branch, section 3). Planned in this order:
 
 - the rest of the asset packs: terrain tile and UI textures, glTF models with skeleton mapping and automatic LODs;
 - editable menus, images and settings;
-- scripting (Luau proposed) with namespaced INI extensions, hot reload and an inspector.
+- mod scripting (an earlier Luau prototype is archived at tag `archive/luau-2026-12`), namespaced INI extensions, hot reload and an inspector.
