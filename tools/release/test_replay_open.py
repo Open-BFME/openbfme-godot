@@ -82,7 +82,7 @@ def test_synthetic_native_save_routes_through_shared_launcher(tmp_path: Path):
     assert native.returncode == 0 and path.is_file(), native.stdout
     result = run(GODOT, "--headless", "--path", str(ROOT / "launcher"),
                  "--script", "res://tests/replay_open_test.gd", env=env)
-    assert result.returncode == 0 and "128 checks, 0 failures" in result.stdout, result.stdout
+    assert result.returncode == 0 and "130 checks, 0 failures" in result.stdout, result.stdout
 
 
 @pytest.mark.parametrize("equals", [False, True])
