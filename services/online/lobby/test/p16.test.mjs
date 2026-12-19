@@ -4,12 +4,28 @@
 // and are refused from sixteen-slot ones; the per-game tag requirement (AUTH-1 cut-over: off by default).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Lobby, route, configFromEnv, base64UrlDecode } from '../src/lobby.mjs';
-import { nodeEnv } from '../src/server.mjs';
+import { fileStore, nodeEnv } from '../src/server.mjs';
+import { LobbyObject } from '../src/worker.mjs';
+import { identityStorage } from './identity-storage.mjs';
 
 const KEY_HEX = Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0')).join('');
+const MOD_KEY = 'b2'.repeat(32);
+const ADMIN_KEY = 'a1'.repeat(32);
 const PROFILE = '9ecbb999bef4925c679a5570eacd6b99';
-const ENV = { TICKET_KEYS: `1:${KEY_HEX}\n`, SESSION_KEY: 'aa'.repeat(32), UPLOAD_KEY: 'bb'.repeat(32), RELAYS: 'lab=192.0.2.10:7350', PUBLIC_URL: 'http://lobby.test' };
+const ENV = {
+  TICKET_KEYS: `1:${KEY_HEX}\n`,
+  SESSION_KEY: 'aa'.repeat(32),
+  UPLOAD_KEY: 'bb'.repeat(32),
+  ADMIN_KEY,
+  MOD_KEY,
+  RELAYS: 'lab=192.0.2.10:7350',
+  PUBLIC_URL: 'http://lobby.test',
+};
 const MAP16 = 'maps/p16 grid/p16 grid.map';
 
 function fakeEnv() {
@@ -265,4 +281,269 @@ test('AUTH-1 cut-over: a game requires tags only when its setup asks; then every
   await call(lobby, 'POST', `/v1/games/${id2}/ready`, { token: old, body: { ready: true } });
   const plain = (await call(lobby, 'POST', `/v1/games/${id2}/start`, { token: host2, slots: 8 })).body.start;
   assert.equal(base64UrlDecode(plain.ticket)[0], 1);
+});
+
+const encoder = new TextEncoder();
+
+async function adminCall(lobby, env, method, path, body) {
+  const url = new URL(path, 'http://lobby');
+  const raw = encoder.encode(JSON.stringify(body));
+  const time = Math.floor(env.now() / 1000);
+  const message = encoder.encode(`${method} ${url.pathname}?${url.searchParams.toString()}\n${time}\n`);
+  const mac = createHmac('sha256', Buffer.from(MOD_KEY, 'hex'))
+    .update(Buffer.concat([Buffer.from(message), Buffer.from(raw)]))
+    .digest('hex');
+  const out = await route(lobby, {
+    method,
+    path: url.pathname,
+    query: url.searchParams,
+    ip: '198.51.100.2',
+    headers: { 'x-openbfme-admin': `${time}.${mac}` },
+    bytes: async () => raw,
+  });
+  return { status: out.status, body: JSON.parse(out.body) };
+}
+
+async function createWideWarWithPendingVote(lobby, capacity, voterSeat) {
+  const host = await guest(lobby, `WarHost${capacity}`);
+  const setup = wide(capacity, 0, { gameMode: 1, scenario: 'WOTRScenario001' });
+  setup.slots[voterSeat] = { state: 'open' };
+  const created = await call(lobby, 'POST', '/v1/games', {
+    token: host,
+    slots: 16,
+    body: { name: `war-${capacity}`, profile: PROFILE, setup },
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const id = created.body.id;
+  const other = await guest(lobby, `WarGuest${capacity}`);
+  const joined = await call(lobby, 'POST', `/v1/games/${id}/join`, { token: other, slots: 16, body: { profile: PROFILE } });
+  assert.equal(joined.status, 200, JSON.stringify(joined.body));
+  assert.equal(joined.body.slot, voterSeat);
+  assert.equal((await call(lobby, 'POST', `/v1/games/${id}/ready`, { token: other, slots: 16, body: { ready: true } })).status, 200);
+  assert.equal((await call(lobby, 'POST', `/v1/games/${id}/start`, { token: host, slots: 16 })).status, 200);
+  // First player votes for phase 1 involving seat 0 and voterSeat; game persists pending phaseVotes
+  const vote = await call(lobby, 'POST', `/v1/games/${id}/phase`, {
+    token: other,
+    slots: 16,
+    body: { v: 1, phase: 1, kind: 'battle', slots: [0, voterSeat] },
+  });
+  assert.equal(vote.status, 409, JSON.stringify(vote.body));
+  assert.equal(vote.body.error, 'phase_wait');
+  return { id, host, other };
+}
+
+test('p16 lobby: mixed 8-, 9-, and 16-start rooms (including closed wide rooms and seat-15 phase votes) round-trip through fileStore and LobbyObject', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openbfme-p16-reload-'));
+  try {
+    const store = fileStore(dir);
+    const env = nodeEnv(store);
+    let r = 0;
+    env.randomBytes = (n) => Uint8Array.from({ length: n }, () => (r = (r * 1103515245 + 12345) & 0xff));
+    const first = new Lobby(env, configFromEnv(ENV));
+    first.load(store.loadGames(), store.loadMeta(), store.loadEnforcement(), store.loadSightings());
+
+    // Legacy 8-slot room
+    const legacyHost = await guest(first, 'LegacyHost');
+    const legacy = (await call(first, 'POST', '/v1/games', {
+      token: legacyHost,
+      body: { name: 'legacy-8', profile: PROFILE, setup: { map: 'maps/map mp evendim/map mp evendim.map', slots: [{ state: 'player', faction: 0, color: 0, startPos: 0, team: 0 }, { state: 'open' }] } },
+    })).body.id;
+
+    // 9-start wide room with pending vote involving seat 8
+    const war9 = await createWideWarWithPendingVote(first, 9, 8);
+    // 16-start wide room with pending vote involving seat 15
+    const war16 = await createWideWarWithPendingVote(first, 16, 15);
+    // Closed 16-start wide room persisted before deletion
+    const closedHost = await guest(first, 'ClosedHost');
+    const closedId = (await call(first, 'POST', '/v1/games', {
+      token: closedHost,
+      slots: 16,
+      body: { name: 'closed-16', profile: PROFILE, setup: wide(16, 1) },
+    })).body.id;
+    const closedGame = structuredClone(first.games.get(closedId));
+    closedGame.state = 'closed';
+    await store.saveGame(closedGame);
+
+    // Reload into a fresh Lobby from fileStore
+    const restarted = new Lobby(env, configFromEnv(ENV));
+    restarted.load(store.loadGames(), store.loadMeta(), store.loadEnforcement(), store.loadSightings());
+    assert.equal(restarted.games.has(closedId), false, 'closed wide room is skipped without failing startup');
+    assert.equal(restarted.games.get(legacy).slots.length, 8);
+    assert.equal(restarted.games.get(war9.id).slots.length, 16);
+    assert.equal(restarted.games.get(war9.id).setup.mapStartCount, 9);
+    assert.equal(restarted.games.get(war16.id).slots.length, 16);
+    assert.equal(restarted.games.get(war16.id).setup.mapStartCount, 16);
+
+    // Hosts complete the pending votes involving seat 8 (9-start) and seat 15 (16-start) after restart
+    const phase1Nine = await call(restarted, 'POST', `/v1/games/${war9.id}/phase`, {
+      token: war9.host,
+      slots: 16,
+      body: { v: 1, phase: 1, kind: 'battle', slots: [0, 8] },
+    });
+    assert.equal(phase1Nine.status, 200, JSON.stringify(phase1Nine.body));
+    assert.deepEqual(phase1Nine.body.start.slots, [0, 8]);
+    const phase1 = await call(restarted, 'POST', `/v1/games/${war16.id}/phase`, {
+      token: war16.host,
+      slots: 16,
+      body: { v: 1, phase: 1, kind: 'battle', slots: [0, 15] },
+    });
+    assert.equal(phase1.status, 200, JSON.stringify(phase1.body));
+    assert.deepEqual(phase1.body.start.slots, [0, 15]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Same mixed round-trip through Durable Object (LobbyObject / worker.mjs)
+  const fakeStorage = identityStorage();
+  const state1 = { storage: fakeStorage, blockConcurrencyWhile(fn) { this.ready = fn(); } };
+  const obj1 = new LobbyObject(state1, { ...ENV, LOG_STORE: '' });
+  await obj1.readyPromise;
+  assert.equal(obj1.ready, true);
+
+  const doLegacyHost = await guest(obj1.lobby, 'DOLegacy');
+  const doLegacy = (await call(obj1.lobby, 'POST', '/v1/games', {
+    token: doLegacyHost,
+    body: { name: 'do-8', profile: PROFILE, setup: { map: 'maps/map mp evendim/map mp evendim.map', slots: [{ state: 'player', faction: 0, color: 0, startPos: 0, team: 0 }, { state: 'open' }] } },
+  })).body.id;
+  const doWar9 = await createWideWarWithPendingVote(obj1.lobby, 9, 8);
+  const doWar16 = await createWideWarWithPendingVote(obj1.lobby, 16, 15);
+  const doClosedHost = await guest(obj1.lobby, 'DOClosed');
+  const doClosedId = (await call(obj1.lobby, 'POST', '/v1/games', {
+    token: doClosedHost,
+    slots: 16,
+    body: { name: 'do-closed-16', profile: PROFILE, setup: wide(16, 1) },
+  })).body.id;
+  const doClosed = structuredClone(obj1.lobby.games.get(doClosedId));
+  doClosed.state = 'closed';
+  await fakeStorage.put(`game:${doClosedId}`, doClosed);
+
+  const state2 = { storage: fakeStorage, blockConcurrencyWhile(fn) { this.ready = fn(); } };
+  const obj2 = new LobbyObject(state2, { ...ENV, LOG_STORE: '' });
+  await obj2.readyPromise;
+  assert.equal(obj2.ready, true);
+  assert.equal(obj2.migrationError, null);
+  assert.equal(obj2.lobby.games.has(doClosedId), false);
+  assert.equal(obj2.lobby.games.get(doLegacy).slots.length, 8);
+  assert.equal(obj2.lobby.games.get(doWar9.id).slots.length, 16);
+  assert.equal(obj2.lobby.games.get(doWar16.id).slots.length, 16);
+  assert.deepEqual(obj2.lobby.games.get(doWar16.id).phaseVotes, { phase: 1, votes: { 15: [0, 15] } });
+});
+
+test('p16 lobby: loadGames rejects mismatched room capacity, slot lengths, and out-of-range phaseVotes', async () => {
+  const lobby = new Lobby(fakeEnv(), configFromEnv(ENV));
+  const base8 = () => ({
+    id: '0123456789abcdef',
+    state: 'open',
+    setup: { map: 'maps/map mp evendim/map mp evendim.map' },
+    slots: Array.from({ length: 8 }, () => ({ state: 'closed', install: null })),
+  });
+  const base16 = (cap = 16) => ({
+    id: 'fedcba9876543210',
+    state: 'started',
+    setup: { map: MAP16, mapStartCount: cap },
+    slots: Array.from({ length: 16 }, () => ({ state: 'closed', install: null })),
+  });
+
+  // Legacy room with 16 slots -> malformed
+  assert.throws(() => lobby.loadGames([{ ...base8(), slots: Array.from({ length: 16 }, () => ({ state: 'closed', install: null })) }]), /malformed/);
+  // Wide room with 8 slots -> malformed
+  assert.throws(() => lobby.loadGames([{ ...base16(12), slots: Array.from({ length: 8 }, () => ({ state: 'closed', install: null })) }]), /malformed/);
+  // Missing or non-object setup -> malformed
+  for (const badSetup of [undefined, null, []]) {
+    assert.throws(() => lobby.loadGames([{ ...base8(), setup: badSetup }]), /malformed/, String(badSetup));
+  }
+  // Wide 9-start room with a non-closed slot beyond capacity -> malformed
+  const openBeyondCap = base16(9);
+  openBeyondCap.slots[9] = { state: 'open', install: null };
+  assert.throws(() => lobby.loadGames([openBeyondCap]), /malformed/);
+  // Invalid mapStartCount values -> malformed
+  for (const badCap of [7, 8, 17, 8.5, '16', null]) {
+    assert.throws(() => lobby.loadGames([{ ...base16(16), setup: { map: MAP16, mapStartCount: badCap } }]), /malformed/, String(badCap));
+  }
+  // phaseVotes referencing seat 8 on a legacy 8-slot room -> invalid
+  assert.throws(() => lobby.loadGames([{ ...base8(), phaseVotes: { phase: 1, votes: { 8: [0, 8] } } }]), /invalid phase votes/);
+  // phaseVotes referencing seat 9 on a 9-start room (closed beyond capacity) -> invalid
+  assert.throws(() => lobby.loadGames([{ ...base16(9), phaseVotes: { phase: 1, votes: { 9: [0, 9] } } }]), /invalid phase votes/);
+  // Non-canonical seat key or seat 16 on a 16-start room -> invalid
+  assert.throws(() => lobby.loadGames([{ ...base16(16), phaseVotes: { phase: 1, votes: { '01': [0, 1] } } }]), /invalid phase votes/);
+  assert.throws(() => lobby.loadGames([{ ...base16(16), phaseVotes: { phase: 1, votes: { 16: [0, 16] } } }]), /invalid phase votes/);
+});
+
+test('p16 lobby: moderator kick honors actual room bounds (kicks seat 15 on wide room, rejects seat 8 on legacy room)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openbfme-p16-modkick-'));
+  try {
+    const store = fileStore(dir);
+    const env = nodeEnv(store);
+    let r = 0;
+    env.randomBytes = (n) => Uint8Array.from({ length: n }, () => (r = (r * 1103515245 + 12345) & 0xff));
+    const lobby = new Lobby(env, configFromEnv(ENV));
+    lobby.load(store.loadGames(), store.loadMeta(), store.loadEnforcement(), store.loadSightings());
+
+    // Wide 16-slot room with player seated at index 15
+    const wideHost = await guest(lobby, 'WideHost');
+    const setup16 = wide(16, 0);
+    setup16.slots[15] = { state: 'open' };
+    const wideId = (await call(lobby, 'POST', '/v1/games', {
+      token: wideHost,
+      slots: 16,
+      body: { name: 'mod-wide', profile: PROFILE, setup: setup16 },
+    })).body.id;
+    const seat15Token = await guest(lobby, 'Seat15');
+    const joined15 = await call(lobby, 'POST', `/v1/games/${wideId}/join`, { token: seat15Token, slots: 16, body: { profile: PROFILE } });
+    assert.equal(joined15.body.slot, 15);
+    const wideGame = lobby.games.get(wideId);
+    const kick15 = await adminCall(lobby, env, 'POST', `/v1/admin/mod/games/${wideId}/kick`, {
+      v: 1,
+      command_id: 'p16-mod-kick-15',
+      expected_seq: wideGame.seq,
+      slot: 15,
+      expected_account: wideGame.slots[15].account,
+      expected_install: wideGame.slots[15].install ?? null,
+      reason: 'kick wide seat 15',
+    });
+    assert.equal(kick15.status, 200, JSON.stringify(kick15.body));
+    assert.equal(kick15.body.kicked, true);
+    assert.equal(kick15.body.slot, 15);
+    assert.equal(lobby.games.get(wideId).slots[15].state, 'open');
+
+    // Legacy 8-slot room: slot 8 is out of bounds for this room
+    const legHost = await guest(lobby, 'LegHost');
+    const legId = (await call(lobby, 'POST', '/v1/games', {
+      token: legHost,
+      body: { name: 'mod-leg', profile: PROFILE, setup: { map: 'maps/map mp evendim/map mp evendim.map', slots: [{ state: 'player', faction: 0, color: 0, startPos: 0, team: 0 }, { state: 'open' }] } },
+    })).body.id;
+    const legGame = lobby.games.get(legId);
+    const kick8OnLegacy = await adminCall(lobby, env, 'POST', `/v1/admin/mod/games/${legId}/kick`, {
+      v: 1,
+      command_id: 'p16-mod-kick-8-legacy',
+      expected_seq: legGame.seq,
+      slot: 8,
+      expected_account: legGame.slots[0].account,
+      expected_install: legGame.slots[0].install ?? null,
+      reason: 'out of bounds on legacy room',
+    });
+    assert.equal(kick8OnLegacy.status, 400, JSON.stringify(kick8OnLegacy.body));
+    assert.equal(kick8OnLegacy.body.error, 'bad_field');
+
+    // Slot 16 is always out of bounds at the route level
+    const kick16 = await adminCall(lobby, env, 'POST', `/v1/admin/mod/games/${wideId}/kick`, {
+      v: 1,
+      command_id: 'p16-mod-kick-16',
+      expected_seq: lobby.games.get(wideId).seq,
+      slot: 16,
+      expected_account: wideGame.slots[0].account,
+      expected_install: wideGame.slots[0].install ?? null,
+      reason: 'out of bounds everywhere',
+    });
+    assert.equal(kick16.status, 400, JSON.stringify(kick16.body));
+    assert.equal(kick16.body.error, 'bad_field');
+
+    // Restart from disk: kicked seat-15 player remains denied
+    const restarted = new Lobby(env, configFromEnv(ENV));
+    restarted.load(store.loadGames(), store.loadMeta(), store.loadEnforcement(), store.loadSightings());
+    assert.equal(restarted.games.get(wideId).slots[15].state, 'open');
+    assert.equal((await call(restarted, 'GET', `/v1/games/${wideId}`, { token: seat15Token, slots: 16 })).status, 403);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
