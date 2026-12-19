@@ -764,6 +764,7 @@ struct ShellMode
 		nav.reset();
 		disconnect.reset();
 		chat.reset(); // lane CHAT-1
+		banner.reset(); // WOTR2 milestone 7
 		if (shell)
 		{
 			shell->clearOverlay(); // lane OPTS-6
@@ -771,6 +772,7 @@ struct ShellMode
 		quitMenu.reset();
 		notificationBox.reset(); // lane CAMPUI-1
 		cursorTooltip.reset();
+		conflictResults.reset(); // WOTR2 milestone 5
 		strategicHud.reset();
 		guiFX.reset();
 		shell.reset();
