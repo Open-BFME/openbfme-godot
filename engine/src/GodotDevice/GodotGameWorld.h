@@ -177,8 +177,6 @@ public:
 	// answer changes, the scene is cleared and the drawables' asset manager and the effects' textures are rebuilt, so nothing drawn before
 	// stays. {loaded: any packs, used: they are applied, changed}
 	Dictionary set_asset_packs_used(bool used);
-	PackedStringArray take_sdk_banners(); // lane SDK-2: the mod scripts' ui.banner texts since the last call
-	PackedStringArray take_sdk_reports(); // lane SDK-2: their report lines ("SDK <mod>: ...")
 	// GameLogic::clearGameData (RW 0x7792BC): keeps the score screen's data (when `show_score_screen`) and tears the game down (the worker stopped, the
 	// network session, audio, effects and objects released); a new game may start afterwards. { ok, score_screen: { type, frames, entries: [...] } }
 	Dictionary clear_game_data(bool show_score_screen);

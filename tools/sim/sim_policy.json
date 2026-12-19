@@ -3,8 +3,7 @@
  "facade_files": [
   "src/Common/System/NumericState.cpp",
   "src/Common/NumericState.h",
-  "src/Common/System/DeterministicLibm.cpp",
-  "src/GameLogic/Sdk/LuauSimMath.cpp"
+  "src/Common/System/DeterministicLibm.cpp"
  ],
  "facade_functions": [
   "SimMath::sqrtd",
@@ -112,10 +111,6 @@
   {
    "glob": "<build>/generated/*",
    "reason": "generated sources: the byte tables of the embedded data files (EmbeddedData.gen.cpp, cmake/EmbedFiles.cmake) and the build's version strings (BuildVersion.gen.cpp, cmake/BuildVersion.cmake, lane RELEASE-1): no arithmetic"
-  },
-  {
-   "glob": "<build>/luau-openbfme/*",
-   "reason": "the staged Luau 0.744 library (lane SDK-2, the modding SDK's scripting): vendored, not ours to rewrite; a sim role script runs it in lockstep mode, whose rules are the patch layer's (engine/src/Libraries/Luau/README.md: the deterministic pow, no address-hashed table keys, no weak tables, allocation-paced collection; tools/luau_patch_check.py) and are pinned by tests/test_sdk2_luau.cpp; compiled with the simulation floating-point contract; not scanned by the AST check, like Lua 4's library"
   },
   {
    "glob": "<build>/lua-ea/*",
