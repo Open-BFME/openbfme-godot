@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "never_approve": true,
+  "max_findings": 20,
+  "max_diff_chars": 120000,
+  "max_input_chars": 5000000,
+  "ignore_paths": [
+    "engine/thirdparty/**"
+  ],
+  "rules": [
+    {
+      "id": "editions",
+      "severity": "high",
+      "enabled": true,
+      "scope": [
+        "engine/src/**"
+      ],
+      "rule": "A change to a shared INI parser, data table, module or startup path must work on BFME1, BFME2 and RotWK data, or name the edition it leaves out and how that edition fails. Flag a typed parser that newly rejects a field another edition's data uses, because that stops the edition starting (PR 173 and PR 177). Missing or unknown data must be a named error, an unverified report line or a registered stop, never a silent default. See REVIEW.md rules 1 and 2."
+    },
+    {
+      "id": "golden-pins",
+      "severity": "high",
+      "enabled": true,
+      "scope": [
+        "engine/tests/data/**",
+        "engine/tests/**"
+      ],
+      "rule": "A changed golden hash pin (engine/tests/data/**/*.hashes) must come with the gameplay change that explains it and a `// pin: <reason>` comment in a C++ test. Flag a re-measure with no cause, or a cause that does not fit the code change. See REVIEW.md rule 3."
+    },
+    {
+      "id": "determinism",
+      "severity": "high",
+      "enabled": true,
+      "scope": [
+        "engine/src/GameLogic/**",
+        "engine/src/GameNetwork/**"
+      ],
+      "rule": "Simulation code takes floating-point arithmetic, maths functions and float-to-integer conversions through SimMath.h; integer arithmetic, float comparisons and copies are fine. Simulation results must not depend on wall clocks, render state or unordered container order; network code may use clocks for pacing and timeouts. Work moved onto a job pool must produce the serial result, and a test must compare the two. See REVIEW.md rule 4."
+    },
+    {
+      "id": "sources",
+      "severity": "medium",
+      "enabled": true,
+      "scope": [
+        "engine/src/GameLogic/**",
+        "engine/src/GameNetwork/**"
+      ],
+      "rule": "Game behaviour names the source it follows (RW 0x..., BFME2 0x..., a decomp file or Zero Hour) and keeps target facts, donor facts and inference apart (REVIEW.md rule 5)."
+    },
+    {
+      "id": "proof",
+      "severity": "medium",
+      "enabled": true,
+      "scope": [
+        "engine/src/GameLogic/**",
+        "engine/src/GameNetwork/**"
+      ],
+      "rule": "A logic, data, state or protocol fix needs a test that fails without the fix; a purely visual fix needs before and after captures on the PR (REVIEW.md rule 6)."
+    },
+    {
+      "id": "game-files",
+      "severity": "high",
+      "enabled": true,
+      "scope": [
+        "**"
+      ],
+      "rule": "Nothing from the games' installs enters the repository, including extracted or converted data (REVIEW.md rule 8)."
+    }
+  ],
+  "checks": [
+    {
+      "id": "correctness",
+      "title": "Correctness",
+      "prompt_file": "checks/correctness.md",
+      "trigger": "always",
+      "input": "full_diff",
+      "scope": [
+        "engine/src/**",
+        "engine/tests/**",
+        "godot/**",
+        "launcher/**",
+        "services/**",
+        "tools/**",
+        ".github/**",
+        ".cirdan/**"
+      ],
+      "exclude": [
+        "engine/thirdparty/**"
+      ],
+      "allowed_rules": [
+        "editions",
+        "golden-pins",
+        "determinism",
+        "sources",
+        "game-files",
+        "correctness"
+      ],
+      "max_comments": 20,
+      "max_calls_per_pr": 10
+    },
+    {
+      "id": "golden-pins",
+      "title": "Golden Pins",
+      "prompt_file": "checks/golden-pins.md",
+      "trigger": "hashes",
+      "input": "full_diff",
+      "scope": [
+        "engine/tests/**",
+        "engine/src/GameLogic/**",
+        "engine/src/GameNetwork/**"
+      ],
+      "exclude": [
+        "engine/thirdparty/**"
+      ],
+      "allowed_rules": [
+        "golden-pins"
+      ],
+      "max_comments": 1,
+      "model": "gpt-6.1-terra",
+      "max_calls_per_pr": 3
+    },
+    {
+      "id": "edition-impact",
+      "title": "Edition Impact",
+      "prompt_file": "checks/edition-impact.md",
+      "trigger": "engine_src",
+      "input": "incremental",
+      "scope": [
+        "engine/src/**"
+      ],
+      "exclude": [
+        "engine/thirdparty/**"
+      ],
+      "allowed_rules": [
+        "editions"
+      ],
+      "max_comments": 20,
+      "model": "gpt-6.1-sol",
+      "max_calls_per_pr": 6
+    }
+  ]
+}

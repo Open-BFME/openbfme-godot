@@ -28,6 +28,54 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  cirdan-gate:
+    name: Cirdan review gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Wait for Cirdan review before heavy CI jobs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys, time, urllib.error, urllib.request
+
+          if os.environ.get("EVENT_NAME") != "pull_request":
+              print("Cirdan gate applies to pull_request events only; proceeding.")
+              sys.exit(0)
+          repo = os.environ["REPO"]
+          sha = os.environ["HEAD_SHA"]
+          url = f"https://api.github.com/repos/{repo}/commits/{sha}/check-runs?check_name=Cirdan%20review&per_page=100"
+          headers = {"Accept": "application/vnd.github+json", "User-Agent": "openbfme-cirdan-gate/1.0"}
+          deadline = time.monotonic() + 240
+          while True:
+              try:
+                  req = urllib.request.Request(url, headers=headers)
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      runs = json.loads(resp.read().decode("utf-8", "replace")).get("check_runs") or []
+                  completed = [r for r in runs if r.get("status") == "completed"]
+                  if completed:
+                      latest = max(completed, key=lambda r: (r.get("completed_at") or "", r.get("id") or 0))
+                      title = (latest.get("output") or {}).get("title") or ""
+                      summary = (latest.get("output") or {}).get("summary") or ""
+                      print(f"Cirdan check completed: {title}")
+                      if title.startswith("Cirdan review: FAIL"):
+                          print(summary)
+                          print("Blocking heavy CI jobs because Cirdan reported FAIL.")
+                          sys.exit(1)
+                      if title.startswith("Cirdan review: INCOMPLETE"):
+                          print("WARNING: Cirdan reported INCOMPLETE; proceeding with CI.")
+                      sys.exit(0)
+              except (urllib.error.URLError, OSError, ValueError) as exc:
+                  print(f"Cirdan poll error ({type(exc).__name__}); retrying...")
+              if time.monotonic() >= deadline:
+                  print("WARNING: Cirdan did not report within 240s; proceeding with CI.")
+                  sys.exit(0)
+              time.sleep(15)
+          EOF
+
   gate:
     name: Commit gate, workflow lint, public tree audit, Python tests
     runs-on: ubuntu-24.04
@@ -86,6 +134,7 @@ jobs:
 
   release:
     name: Release automation tests (half ${{ matrix.half }})
+    needs: cirdan-gate
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -107,6 +156,7 @@ jobs:
     name: Reference MP3 fixtures
     # Only MSVC and macOS need this artifact. Both Ubuntu builds make and
     # verify their own copies, and the cross build ships its copy with the binaries.
+    needs: cirdan-gate
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -150,6 +200,7 @@ jobs:
 
   linux:
     name: Linux engine build and unit tests
+    needs: cirdan-gate
     runs-on: ubuntu-24.04
     # Run 49938603573 reached build step 1660 of 1711 at 40 minutes. Allow time for linking and both test suites.
     timeout-minutes: 60
@@ -208,6 +259,7 @@ jobs:
     name: Windows cross build (llvm-mingw, compile only)
     # the release's own recipe (tools/release/build_windows.sh: the pinned llvm-mingw, the tests, the peer and the GDExtension, the DLL's
     # PDB scrub and package audit) without the Godot export
+    needs: cirdan-gate
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -465,7 +517,7 @@ jobs:
     name: CI
     # the one required check: it runs even when a job it needs failed or was cancelled, and passes only when every one succeeded (macos is paused, see there)
     if: always()
-    needs: [gate, release, fixtures, linux, windows, windows-tests, msvc]
+    needs: [cirdan-gate, gate, release, fixtures, linux, windows, windows-tests, msvc]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -476,7 +528,7 @@ jobs:
           python3 - <<'EOF'
           import json, os, sys
           needs = json.loads(os.environ["RESULTS"])
-          want = {"gate", "release", "fixtures", "linux", "windows", "windows-tests", "msvc"}
+          want = {"cirdan-gate", "gate", "release", "fixtures", "linux", "windows", "windows-tests", "msvc"}
           bad = sorted(f"{k}: {v['result']}" for k, v in needs.items() if v["result"] != "success")
           if set(needs) != want:
               bad.append(f"the jobs are {sorted(needs)}, not {sorted(want)}")

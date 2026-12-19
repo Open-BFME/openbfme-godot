@@ -1,0 +1,3 @@
+# Server only (GitHub App RS256 JWT signing). The core cirdan.py and its
+# tests are stdlib-only and never import this.
+cryptography>=42
