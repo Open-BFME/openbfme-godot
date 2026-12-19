@@ -445,9 +445,6 @@ jobs:
 
   macos:
     name: macOS arm64 build and unit tests
-    # paused (2026-12-18): GitHub has had no free Mac for days, so the job was cancelled before it started and failed every pull request. It runs when
-    # someone starts this workflow by hand. To bring it back, remove this `if` and add macos to the two lists of the ci job
-    if: github.event_name == 'workflow_dispatch'
     # the configuration of the Mac package (tools/release/package_macos.py cmake_configure_args) without the export
     runs-on: macos-15
     needs: fixtures
@@ -515,9 +512,9 @@ jobs:
 
   ci:
     name: CI
-    # the one required check: it runs even when a job it needs failed or was cancelled, and passes only when every one succeeded (macos is paused, see there)
+    # the one required check: it runs even when a job it needs failed or was cancelled, and passes only when every one succeeded
     if: always()
-    needs: [cirdan-gate, gate, release, fixtures, linux, windows, windows-tests, msvc]
+    needs: [cirdan-gate, gate, release, fixtures, linux, windows, windows-tests, msvc, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -528,7 +525,7 @@ jobs:
           python3 - <<'EOF'
           import json, os, sys
           needs = json.loads(os.environ["RESULTS"])
-          want = {"cirdan-gate", "gate", "release", "fixtures", "linux", "windows", "windows-tests", "msvc"}
+          want = {"cirdan-gate", "gate", "release", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos"}
           bad = sorted(f"{k}: {v['result']}" for k, v in needs.items() if v["result"] != "success")
           if set(needs) != want:
               bad.append(f"the jobs are {sorted(needs)}, not {sorted(want)}")
