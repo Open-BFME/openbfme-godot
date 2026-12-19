@@ -221,9 +221,11 @@ class GitHubClient:
             req = urllib.request.Request(url, data=data, method=method, headers=headers)
             try:
                 with urllib.request.urlopen(req, timeout=60) as resp:
-                    status, payload = resp.status, resp.read(6 * 1024 * 1024)
+                    status, payload = resp.status, resp.read(6 * 1024 * 1024 + 1)
             except urllib.error.HTTPError as exc:
                 raise GitHubError(exc.code) from exc
+            if len(payload) > 6 * 1024 * 1024:
+                raise GitHubError(413)
         if status >= 300:
             raise GitHubError(status)
         if raw:
@@ -316,9 +318,11 @@ _SAFE_REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 MAX_TREE_FILES = 25_000
 MAX_TREE_BYTES = 512 * 1024 * 1024
 _SKIPPED_AGENT_CONFIGS = frozenset({
-    ".opencode", ".claude", ".cursor", ".vscode",
+    ".opencode", ".claude", ".cursor", ".vscode", ".agents",
     "opencode.json", "opencode.jsonc", ".mcp.json",
+    "agents.md", "claude.md", "gemini.md", "copilot-instructions.md",
 })
+_TRUSTED_COMMAND_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 _REPO_LOCKS = {}
 _REPO_LOCKS_GUARD = threading.Lock()
 
@@ -404,19 +408,21 @@ def prepare_review_tree(repo_cache_dir, repo_full, pr_number, head_sha, token=""
                                env=fetch_env, check=True, capture_output=True, timeout=120)
                 rev = subprocess.run(["git", "-C", str(cache), "rev-parse", ref],
                                      env=base_env, check=True, capture_output=True, text=True, timeout=30).stdout.strip()
-                if rev != head_sha:
-                    yield None
-                    return
-                proc = subprocess.Popen(["git", "-C", str(cache), "archive", "--format=tar", head_sha],
-                                        env=base_env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-                try:
-                    _safe_extract_stream(proc.stdout, snap)
-                finally:
-                    if proc.stdout:
-                        proc.stdout.close()
-                    rc = proc.wait(timeout=120)
-                if rc != 0:
-                    raise RuntimeError(f"git_archive_exit_{rc}")
+                matched = (rev == head_sha)
+                if matched:
+                    proc = subprocess.Popen(["git", "-C", str(cache), "archive", "--format=tar", head_sha],
+                                            env=base_env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                    try:
+                        _safe_extract_stream(proc.stdout, snap)
+                    finally:
+                        if proc.stdout:
+                            proc.stdout.close()
+                        rc = proc.wait(timeout=120)
+                    if rc != 0:
+                        raise RuntimeError(f"git_archive_exit_{rc}")
+            if not matched:
+                yield None
+                return
         except Exception as exc:
             print(json.dumps({"outcome": f"tree_prep_failed:{type(exc).__name__}"}), file=sys.stderr)
             yield None
@@ -446,6 +452,9 @@ def process_event(event_name, payload, client, config, policy_root, llm_client, 
         sender = (payload.get("sender") or {}).get("login", "")
         if sender == bot_login:
             return "skipped_own_comment"
+        assoc = (payload.get("comment") or {}).get("author_association") or ""
+        if assoc not in _TRUSTED_COMMAND_ASSOCIATIONS:
+            return "skipped_untrusted_sender"
         owner, repo = split_repo((payload.get("repository") or {}).get("full_name", ""))
         if not owner:
             return "skipped_no_repo"
@@ -506,6 +515,7 @@ def _process_locked(event_name, payload, client, config, policy_root, llm_client
     spent_before = store.get_spent(repo_full, number) if store else {}
     context = cirdan.build_context(policy_root, target.get("body") or "", commit_messages, head_files,
                                    incremental_text if incremental_text is not None else diff_text)
+    context["head_sha"] = reviewed_sha
     context["head_files_incomplete"] = head_files_incomplete
     context["spent_calls"] = dict(spent_before)
     if incremental_text is None:
@@ -536,6 +546,8 @@ def _process_locked(event_name, payload, client, config, policy_root, llm_client
     if payload_review["comments"]:
         client.create_review(owner, repo, number, installation_id, payload_review)
         posted_review = True
+    elif event_name == "issue_comment":
+        client.create_issue_comment(owner, repo, number, installation_id, result["summary"])
     else:
         _upsert_summary(client, owner, repo, number, installation_id, result["summary"], existing, bot_login)
     try:

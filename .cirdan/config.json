@@ -95,7 +95,8 @@
         "game-files",
         "correctness"
       ],
-      "max_comments": 20
+      "max_comments": 20,
+      "max_calls_per_pr": 10
     },
     {
       "id": "golden-pins",

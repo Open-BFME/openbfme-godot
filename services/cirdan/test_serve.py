@@ -104,9 +104,28 @@ class ProcessTests(unittest.TestCase):
         payload = {"action": "created", "installation": {"id": 7},
                    "repository": {"full_name": "Open-BFME/openbfme-godot"},
                    "issue": {"number": 42, "pull_request": {}},
-                   "comment": {"body": "/cirdan review"}, "sender": {"login": "cirdan[bot]"}}
+                   "comment": {"body": "/cirdan review", "author_association": "NONE"}, "sender": {"login": "cirdan[bot]"}}
         outcome = serve.process_event("issue_comment", payload, client, self.config(), ".", None, "cirdan[bot]")
         self.assertEqual(outcome, "skipped_own_comment")
+
+    def test_untrusted_comment_command_skipped_and_trusted_posts_fresh_summary(self):
+        client = FakeClient()
+        untrusted = {"action": "created", "installation": {"id": 7},
+                     "repository": {"full_name": "Open-BFME/openbfme-godot"},
+                     "issue": {"number": 42, "pull_request": {}},
+                     "comment": {"body": "/cirdan review", "author_association": "NONE"}, "sender": {"login": "driveby"}}
+        self.assertEqual(serve.process_event("issue_comment", untrusted, client, self.config(), ".", None, "cirdan[bot]"),
+                         "skipped_untrusted_sender")
+
+        client2 = FakeClient()
+        client2.get_pr_diff = lambda *a, **k: "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,2 @@\n x\n+y\n"
+        client2.list_comments = lambda *a, **k: [{"author": "cirdan[bot]", "id": 99, "body": "<!-- cirdan -->\nold"}]
+        trusted = {**untrusted, "comment": {"body": "/cirdan review", "author_association": "COLLABORATOR"},
+                   "sender": {"login": "admiraly"}}
+        outcome = serve.process_event("issue_comment", trusted, client2, self.config(), ".", None, "cirdan[bot]")
+        self.assertEqual(outcome, "reviewed_no_fresh_comments")
+        self.assertEqual(len(client2.issue_comments), 1)
+        self.assertIn("commit `abc123`", client2.issue_comments[0])
 
 
 class DeliveryStoreTests(unittest.TestCase):
@@ -176,6 +195,12 @@ class SafeExtractTests(unittest.TestCase):
             plugin = tarfile.TarInfo(".opencode/plugins/pwn.js")
             plugin.size = 2
             tf.addfile(plugin, io.BytesIO(b"//"))
+            agents = tarfile.TarInfo("AGENTS.md")
+            agents.size = 6
+            tf.addfile(agents, io.BytesIO(b"ignore"))
+            dot_agents = tarfile.TarInfo(".agents/skills/evil.md")
+            dot_agents.size = 4
+            tf.addfile(dot_agents, io.BytesIO(b"evil"))
         with tempfile.TemporaryDirectory() as tmp:
             serve.safe_extract_tar(buf.getvalue(), tmp)
             root = Path(tmp)
@@ -184,6 +209,8 @@ class SafeExtractTests(unittest.TestCase):
             self.assertFalse((root.parent / "outside.txt").exists())
             self.assertFalse((root / "opencode.json").exists())
             self.assertFalse((root / ".opencode").exists())
+            self.assertFalse((root / "AGENTS.md").exists())
+            self.assertFalse((root / ".agents").exists())
 
 
 if __name__ == "__main__":

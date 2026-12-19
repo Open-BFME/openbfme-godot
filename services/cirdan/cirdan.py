@@ -692,7 +692,8 @@ def parse_llm_response(content, check, config, scoped_files):
     items = data.get("findings")
     if not isinstance(items, list) or len(items) > 100:
         raise ValueError("llm findings must be a list of at most 100")
-    allowed_rules = set(check.get("allowed_rules") or []) | {r["id"] for r in config.get("rules") or []} | {check.get("id", "correctness")}
+    explicit_rules = check.get("allowed_rules") or []
+    allowed_rules = set(explicit_rules) if explicit_rules else ({r["id"] for r in config.get("rules") or []} | {check.get("id", "correctness")})
     added = {f["path"]: set(f["added"]) for f in scoped_files}
     out = []
     for item in items:
@@ -748,7 +749,11 @@ def llm_findings(config, policy_root, files, context, client):
         if not model:
             coverage.append({"check": cid, "state": "failed", "reason": "no_model_configured"})
             continue
-        prompt = load_check_prompt(policy_root, check)
+        try:
+            prompt = load_check_prompt(policy_root, check)
+        except OperationalError:
+            coverage.append({"check": cid, "state": "failed", "reason": "prompt_unavailable"})
+            continue
         head_text = prompt.strip() + "\n\n"
         pr_body = (context.get("pr_body") or "").strip()
         if pr_body:
@@ -857,6 +862,15 @@ def render_summary(result):
     incomplete = [c for c in result.get("coverage") or [] if c["state"] not in ("completed", "inapplicable")]
     if incomplete:
         lines += ["", "Incomplete coverage: " + ", ".join(f"{c['check']} ({c['state']}{': ' + c['reason'] if c.get('reason') else ''})" for c in incomplete) + "."]
+    meta = []
+    head_sha = result.get("head_sha") or ""
+    if head_sha:
+        meta.append(f"commit `{_escape_md(head_sha[:10])}`")
+    ran = [c["check"] for c in result.get("coverage") or [] if c.get("state") in ("completed", "completed_truncated")]
+    if ran:
+        meta.append("checks: " + ", ".join(_escape_md(c) for c in ran))
+    if meta:
+        lines += ["", "Reviewed " + " · ".join(meta) + "."]
     lines += ["", "Círdan never approves a pull request. Check each finding against the code; answer the rest with a written reason."]
     return "\n".join(lines)
 
@@ -892,6 +906,8 @@ def review_diff(diff_text, policy_root=".", config=None, context=None, llm_clien
     findings, s = dedupe_findings(findings, int(config.get("max_findings", 20)))
     suppressed += s
     result = {"findings": findings, "coverage": coverage, "status": status, "suppressed": suppressed}
+    if context.get("head_sha"):
+        result["head_sha"] = context["head_sha"]
     result["summary"] = render_summary(result)
     return result
 

@@ -269,6 +269,32 @@ class LlmTests(unittest.TestCase):
                                      config=self.config_with_check(), llm_client=client)
         self.assertEqual(result["status"], "incomplete")
 
+    def test_check_allowed_rules_is_strict_and_missing_prompt_is_incomplete(self):
+        cfg = base_config(
+            rules=[{"id": "editions", "severity": "high", "scope": ["**"]}],
+            checks=[{"id": "golden-pins", "model": "m1", "trigger": "always",
+                     "scope": ["**"], "allowed_rules": ["golden-pins"], "prompt": "check pins"}],
+        )
+        fake = FakeLLM([json.dumps({"findings": [{"rule": "editions", "severity": "high",
+                                                  "path": "a.cpp", "line": 2, "message": "wrong rule"}]})])
+        result = cirdan.review_diff(diff_of("a.cpp", ["int x = 1;"]), ".", config=cfg, llm_client=fake)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["findings"], [])
+
+        cfg_missing = base_config(checks=[{"id": "broken", "model": "m1", "trigger": "always",
+                                           "scope": ["**"], "prompt_file": "checks/does-not-exist.md"}])
+        res2 = cirdan.review_diff(diff_of("a.cpp", ["int x = 1;"]), ".", config=cfg_missing,
+                                  llm_client=FakeLLM(['{"findings": []}']))
+        self.assertEqual(res2["status"], "incomplete")
+        self.assertEqual(res2["coverage"][0]["reason"], "prompt_unavailable")
+
+    def test_summary_includes_head_sha_and_checks(self):
+        result = cirdan.review_diff(diff_of("engine/src/GameLogic/Foo.cpp", ["int x = 1;"]), ".",
+                                     config=self.config_with_check(), context={"head_sha": "abcdef1234567890"},
+                                     llm_client=FakeLLM(['{"findings": []}']))
+        self.assertIn("commit `abcdef1234`", result["summary"])
+        self.assertIn("checks: correctness", result["summary"])
+
 
 class PublicationTests(unittest.TestCase):
     def test_signature_format_and_non_ascii(self):
