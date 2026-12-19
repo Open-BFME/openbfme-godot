@@ -78,7 +78,11 @@
         "engine/src/**",
         "engine/tests/**",
         "godot/**",
-        "launcher/**"
+        "launcher/**",
+        "services/**",
+        "tools/**",
+        ".github/**",
+        ".cirdan/**"
       ],
       "exclude": [
         "engine/thirdparty/**"

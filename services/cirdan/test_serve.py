@@ -154,5 +154,37 @@ class TokenTests(unittest.TestCase):
         self.assertTrue(seen["auth"].startswith("Bearer eyJ"))
 
 
+class SafeExtractTests(unittest.TestCase):
+    def test_safe_extract_tar_skips_symlinks_and_traversal(self):
+        import io, tarfile, tempfile
+        from pathlib import Path
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:") as tf:
+            good = tarfile.TarInfo("src/ok.txt")
+            good.size = 5
+            tf.addfile(good, io.BytesIO(b"hello"))
+            link = tarfile.TarInfo("src/escape")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "/etc/passwd"
+            tf.addfile(link)
+            trav = tarfile.TarInfo("../outside.txt")
+            trav.size = 3
+            tf.addfile(trav, io.BytesIO(b"bad"))
+            oc = tarfile.TarInfo("opencode.json")
+            oc.size = 2
+            tf.addfile(oc, io.BytesIO(b"{}"))
+            plugin = tarfile.TarInfo(".opencode/plugins/pwn.js")
+            plugin.size = 2
+            tf.addfile(plugin, io.BytesIO(b"//"))
+        with tempfile.TemporaryDirectory() as tmp:
+            serve.safe_extract_tar(buf.getvalue(), tmp)
+            root = Path(tmp)
+            self.assertEqual((root / "src" / "ok.txt").read_text(), "hello")
+            self.assertFalse((root / "src" / "escape").exists())
+            self.assertFalse((root.parent / "outside.txt").exists())
+            self.assertFalse((root / "opencode.json").exists())
+            self.assertFalse((root / ".opencode").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

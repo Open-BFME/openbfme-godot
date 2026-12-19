@@ -227,6 +227,48 @@ class LlmTests(unittest.TestCase):
         states = {c["state"] for c in result["coverage"]}
         self.assertTrue(states & {"completed_truncated", "failed"})
 
+    def test_opencode_client_readonly_and_ndjson_parsing(self):
+        calls = []
+
+        def runner(cmd, *, cwd, env, timeout, input_text):
+            calls.append((cmd, cwd, env, timeout, input_text))
+            ndjson = "\n".join([
+                json.dumps({"type": "step_start", "part": {"type": "step-start"}}),
+                json.dumps({"type": "text", "part": {"type": "text", "text": '{"find'}}),
+                json.dumps({"type": "text", "part": {"type": "text", "text": 'ings": []}'}}),
+                json.dumps({"type": "step_finish", "part": {"type": "step-finish", "reason": "stop"}}),
+            ])
+            return 0, ndjson
+
+        client = cirdan.OpenCodeClient(binary="opencode", api_key="k-test", runner=runner)
+        cfg = cirdan.load_config(Path(__file__).resolve().parents[2])
+        for chk in cfg["checks"]:
+            chk["model"] = "opencode-go/muse-ember-1.1"
+        ctx = {"review_cwd": "/tmp/fake-snap"}
+        result = cirdan.review_diff(diff_of("services/online/lobby/src/lobby.mjs", ["const x = 1;"]),
+                                     Path(__file__).resolve().parents[2], config=cfg, context=ctx, llm_client=client)
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(len(calls), 1)
+        cmd, cwd, env, _, input_text = calls[0]
+        self.assertEqual(cwd, "/tmp/fake-snap")
+        self.assertEqual(cmd, ["opencode", "run", "--standalone", "--archived", "--format", "json", "--model", "opencode-go/muse-ember-1.1"])
+        self.assertIn("services/online/lobby/src/lobby.mjs", input_text)
+        self.assertEqual(env["OPENCODE_API_KEY"], "k-test")
+        self.assertEqual(env["OPENCODE_DISABLE_PROJECT_CONFIG"], "true")
+        self.assertEqual(env["OPENCODE_DISABLE_CLAUDE_CODE"], "true")
+        perms = json.loads(env["OPENCODE_CONFIG_CONTENT"])["permission"]
+        self.assertEqual(perms["*"], "deny")
+        self.assertEqual(perms["read"], "allow")
+
+    def test_opencode_error_event_marks_incomplete(self):
+        def runner(cmd, *, cwd, env, timeout, input_text):
+            return 0, json.dumps({"type": "error", "error": {"message": "boom"}})
+
+        client = cirdan.OpenCodeClient(api_key="k-test", runner=runner)
+        result = cirdan.review_diff(diff_of("engine/src/GameLogic/Foo.cpp", ["int x = 1;"]), ".",
+                                     config=self.config_with_check(), llm_client=client)
+        self.assertEqual(result["status"], "incomplete")
+
 
 class PublicationTests(unittest.TestCase):
     def test_signature_format_and_non_ascii(self):

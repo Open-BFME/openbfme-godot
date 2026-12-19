@@ -22,10 +22,16 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
+import io
 import json
 import os
+import re
 import sqlite3
+import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import time
 import urllib.error
@@ -305,7 +311,121 @@ def _current_head_sha(client, owner, repo, number, installation_id):
     return ((pr.get("head") or {}).get("sha") or ""), pr
 
 
-def process_event(event_name, payload, client, config, policy_root, llm_client, bot_login, allowed_repos=None, store=None):
+_HEX_SHA = re.compile(r"^[0-9a-f]{40}$")
+_SAFE_REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+MAX_TREE_FILES = 25_000
+MAX_TREE_BYTES = 512 * 1024 * 1024
+_SKIPPED_AGENT_CONFIGS = frozenset({
+    ".opencode", ".claude", ".cursor", ".vscode",
+    "opencode.json", "opencode.jsonc", ".mcp.json",
+})
+_REPO_LOCKS = {}
+_REPO_LOCKS_GUARD = threading.Lock()
+
+
+def _repo_lock(repo_full):
+    with _REPO_LOCKS_GUARD:
+        return _REPO_LOCKS.setdefault(repo_full, threading.Lock())
+
+
+def _safe_extract_stream(stream, dest_dir):
+    """Stream-extract regular files/dirs from a tar stream into dest_dir, stripping symlinks and agent configs."""
+    root = Path(dest_dir).resolve()
+    count, total_bytes = 0, 0
+    with tarfile.open(fileobj=stream, mode="r|") as tf:
+        for member in tf:
+            if not (member.isfile() or member.isdir()):
+                continue  # skip symlinks, hardlinks, devices, fifos
+            rel = Path(member.name)
+            if rel.is_absolute() or ".." in rel.parts:
+                continue
+            if any(part.lower() in _SKIPPED_AGENT_CONFIGS for part in rel.parts):
+                continue
+            target = (root / rel).resolve()
+            if target != root and root not in target.parents:
+                continue
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            count += 1
+            if count > MAX_TREE_FILES or total_bytes + member.size > MAX_TREE_BYTES:
+                raise RuntimeError("review_tree_too_large")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            src = tf.extractfile(member)
+            if src is None:
+                continue
+            with src, open(target, "wb") as dst:
+                while True:
+                    chunk = src.read(65536)
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    if total_bytes > MAX_TREE_BYTES:
+                        raise RuntimeError("review_tree_too_large")
+                    dst.write(chunk)
+
+
+def safe_extract_tar(tar_bytes, dest_dir):
+    """Extract only regular files and directories from tar bytes into dest_dir."""
+    _safe_extract_stream(io.BytesIO(tar_bytes), dest_dir)
+
+
+@contextlib.contextmanager
+def prepare_review_tree(repo_cache_dir, repo_full, pr_number, head_sha, token=""):
+    """Fetch PR head into a bare mirror and yield a disposable, hook-free, symlink-free snapshot."""
+    if not repo_cache_dir or not _SAFE_REPO.fullmatch(repo_full or "") or not _HEX_SHA.fullmatch(head_sha or ""):
+        yield None
+        return
+    if not isinstance(pr_number, int) or isinstance(pr_number, bool) or pr_number < 1:
+        yield None
+        return
+    cache = Path(repo_cache_dir) / repo_full.replace("/", "__")
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    base_env = {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "GIT_TERMINAL_PROMPT": "0"}
+    with tempfile.TemporaryDirectory(prefix="cirdan-tree-") as tmp:
+        snap = Path(tmp) / "repo"
+        snap.mkdir()
+        try:
+            with _repo_lock(repo_full):
+                if not (cache / "HEAD").is_file():
+                    subprocess.run(["git", "init", "--bare", "--quiet", str(cache)], env=base_env,
+                                   check=True, capture_output=True, timeout=60)
+                fetch_env = dict(base_env)
+                if token:
+                    askpass = Path(tmp) / "askpass.sh"
+                    askpass.write_text("#!/bin/sh\ncase \"$1\" in *Username*) printf 'x-access-token\\n';; *) printf '%s\\n' \"$CIRDAN_GIT_TOKEN\";; esac\n", encoding="utf-8")
+                    askpass.chmod(0o700)
+                    fetch_env["GIT_ASKPASS"] = str(askpass)
+                    fetch_env["CIRDAN_GIT_TOKEN"] = token
+                url = f"https://github.com/{repo_full}.git"
+                ref = f"refs/cirdan/pr-{pr_number}"
+                subprocess.run(["git", "-C", str(cache), "-c", "core.hooksPath=/dev/null",
+                                "fetch", "--quiet", "--no-tags", "--depth=1", url, f"+refs/pull/{pr_number}/head:{ref}"],
+                               env=fetch_env, check=True, capture_output=True, timeout=120)
+                rev = subprocess.run(["git", "-C", str(cache), "rev-parse", ref],
+                                     env=base_env, check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+                if rev != head_sha:
+                    yield None
+                    return
+                proc = subprocess.Popen(["git", "-C", str(cache), "archive", "--format=tar", head_sha],
+                                        env=base_env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                try:
+                    _safe_extract_stream(proc.stdout, snap)
+                finally:
+                    if proc.stdout:
+                        proc.stdout.close()
+                    rc = proc.wait(timeout=120)
+                if rc != 0:
+                    raise RuntimeError(f"git_archive_exit_{rc}")
+        except Exception as exc:
+            print(json.dumps({"outcome": f"tree_prep_failed:{type(exc).__name__}"}), file=sys.stderr)
+            yield None
+            return
+        yield str(snap)
+
+
+def process_event(event_name, payload, client, config, policy_root, llm_client, bot_login,
+                  allowed_repos=None, store=None, repo_cache_dir=None):
     """Returns an outcome code string. Never raises for expected GitHub failures."""
     installation_id = (payload.get("installation") or {}).get("id")
     if installation_id is None:
@@ -345,11 +465,11 @@ def process_event(event_name, payload, client, config, policy_root, llm_client, 
 
     with _pr_lock((owner, repo, number)):
         return _process_locked(event_name, payload, client, config, policy_root, llm_client, bot_login, store,
-                               owner, repo, number, installation_id, target)
+                               owner, repo, number, installation_id, target, repo_cache_dir=repo_cache_dir)
 
 
 def _process_locked(event_name, payload, client, config, policy_root, llm_client, bot_login, store,
-                    owner, repo, number, installation_id, target):
+                    owner, repo, number, installation_id, target, repo_cache_dir=None):
     repo_full = f"{owner}/{repo}"
     reviewed_sha, target = _current_head_sha(client, owner, repo, number, installation_id)
     if not reviewed_sha:
@@ -392,8 +512,16 @@ def _process_locked(event_name, payload, client, config, policy_root, llm_client
         # Force incremental checks to report missing input rather than silently
         # reviewing the full diff under an incremental contract.
         context.pop("incremental_diff_text", None)
-    result = cirdan.review_diff(diff_text, policy_root, config=config, context=context,
-                                llm_client=llm_client, require_llm=True)
+    if repo_cache_dir and hasattr(llm_client, "chat_in_dir"):
+        token = client.tokens.token_for(installation_id) if getattr(client, "tokens", None) else ""
+        with prepare_review_tree(repo_cache_dir, repo_full, number, reviewed_sha, token=token) as tree_dir:
+            if tree_dir:
+                context["review_cwd"] = tree_dir
+            result = cirdan.review_diff(diff_text, policy_root, config=config, context=context,
+                                        llm_client=llm_client, require_llm=True)
+    else:
+        result = cirdan.review_diff(diff_text, policy_root, config=config, context=context,
+                                    llm_client=llm_client, require_llm=True)
     # Discard stale work: the head must not have moved while we reviewed.
     now_sha, _ = _current_head_sha(client, owner, repo, number, installation_id)
     if now_sha != reviewed_sha:
@@ -490,7 +618,8 @@ def make_handler(deps):
                     if delivery:
                         deps["store"].mark_running(delivery)
                     outcome = process_event(event_name, payload, deps["client"], deps["config"], deps["policy_root"],
-                                            deps["llm_client"], deps["bot_login"], deps["allowed_repos"], store=deps["store"])
+                                            deps["llm_client"], deps["bot_login"], deps["allowed_repos"],
+                                            store=deps["store"], repo_cache_dir=deps.get("repo_cache_dir"))
                     if delivery:
                         deps["store"].fail(delivery) if outcome.startswith("error") else deps["store"].complete(delivery)
                     print(json.dumps({"delivery": delivery, "outcome": outcome}), file=sys.stderr)
@@ -521,13 +650,20 @@ def main(argv=None):
     bot_login = os.environ.get("CIRDAN_APP_SLUG", "cirdan") + "[bot]"
     provider = AppTokenProvider(app_id, pem)
     client = GitHubClient(provider)
-    llm = cirdan.OpenAICompatibleClient() if (os.environ.get("CIRDAN_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY")) else None
+    backend = os.environ.get("CIRDAN_LLM_BACKEND", "openai").strip().lower()
+    if backend == "opencode":
+        llm = cirdan.OpenCodeClient()
+    elif os.environ.get("CIRDAN_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY"):
+        llm = cirdan.OpenAICompatibleClient()
+    else:
+        llm = None
     allowed = {r.strip() for r in os.environ.get("CIRDAN_ALLOWED_REPOS", "").split(",") if r.strip()} or None
     default_db = str(Path(__file__).resolve().parent / ".state" / "cirdan.db")
     Path(default_db).parent.mkdir(parents=True, exist_ok=True)
     deps = {"secret": secret, "store": DeliveryStore(os.environ.get("CIRDAN_DB", default_db)),
             "client": client, "config": cirdan.load_config(args.policy_root), "policy_root": args.policy_root,
-            "llm_client": llm, "bot_login": bot_login, "allowed_repos": allowed}
+            "llm_client": llm, "bot_login": bot_login, "allowed_repos": allowed,
+            "repo_cache_dir": os.environ.get("CIRDAN_REPO_CACHE") or None}
     server = ThreadingHTTPServer((args.host, args.port), make_handler(deps))
     print(f"cirdan-serve: listening on {args.host}:{args.port}", file=sys.stderr)
     server.serve_forever()

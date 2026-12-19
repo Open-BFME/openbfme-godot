@@ -707,7 +707,7 @@ def test_ci_builds_have_verified_audio_before_configure_and_test():
     generate = "python3 tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures"
     for name, build in (("linux", "cmake -S engine"), ("windows", "tools/release/build_windows.sh")):
         job = jobs[name]
-        assert not job.get("needs")
+        assert job.get("needs") == "cirdan-gate"
         commands = [step.get("run", "") for step in job["steps"]]
         install = next(i for i, cmd in enumerate(commands) if "apt-get install" in cmd and {"lame", "mpg123"} <= set(cmd.split()))
         assert install < commands.index(generate) < next(i for i, cmd in enumerate(commands) if build in cmd)
@@ -744,7 +744,7 @@ def test_the_ci_script_fails_on_every_non_success(tmp_path):
     body = script.split("<<'EOF'\n", 1)[1].rsplit("EOF", 1)[0]
     f = tmp_path / "ci.py"
     f.write_text(body)
-    names = ("gate", "release", "fixtures", "linux", "windows", "windows-tests", "msvc")
+    names = ("cirdan-gate", "gate", "release", "fixtures", "linux", "windows", "windows-tests", "msvc")
 
     def ci(results):
         env = {**os.environ, "RESULTS": json.dumps({k: {"result": v, "outputs": {}} for k, v in results.items()})}
@@ -787,7 +787,7 @@ def test_the_public_tree_holds_the_contributor_files():
     names = set(git(REPO, "ls-tree", "--name-only", tree).split())
     assert {".github", "CONTRIBUTING.md"} <= names and "archive" not in names
     assert {".github", "CONTRIBUTING.md"} <= autorelease.PUBLIC_TOP
-    assert {".greptile", ".macroscope", "REVIEW.md"} <= autorelease.PUBLIC_TOP
+    assert {".cirdan", "REVIEW.md"} <= autorelease.PUBLIC_TOP
 
 
 def test_pr_audit_passes_the_real_public_tree_and_refuses_an_empty_one(tmp_path):

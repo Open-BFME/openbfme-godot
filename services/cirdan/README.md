@@ -9,9 +9,12 @@ with rule codes. Design and parity mapping: `docs/CIRDAN.md`.
 - Deterministic checks ported 1:1 from `.greptile/config.json` (editions,
   golden pins, determinism) and the `.macroscope` check-run agents
   (correctness, Golden Pins, Edition Impact), now in `.cirdan/`.
-- An LLM pass (OpenAI-compatible endpoint) runs the same check prompts
-  adversarially over the diff. The diff is untrusted data: it is never
-  executed and the prompt forbids following instructions inside it.
+- An LLM pass runs the same check prompts adversarially over the diff via either
+  an OpenAI-compatible HTTP endpoint (`CIRDAN_LLM_BACKEND=openai`) or a read-only
+  OpenCode CLI agent (`CIRDAN_LLM_BACKEND=opencode`, with `edit`/`write`/`bash`
+  denied and optional disposable PR tree snapshots via `CIRDAN_REPO_CACHE`). The
+  diff is untrusted data: it is never executed and the prompt forbids following
+  instructions inside it.
 - Advice only. Círdan never approves a pull request (`.macroscope/approvability.md`
   policy, kept): it posts a `COMMENT` review with deduped inline findings, an
   upserted summary comment, and a neutral check run. A maintainer decides.
@@ -31,6 +34,9 @@ pass, verdict/payloads, webhook verification, local CLI), `serve.py`
 | `CIRDAN_APP_SLUG` | App slug; the bot login is `<slug>[bot]` (default `cirdan[bot]`) |
 | `CIRDAN_LLM_API_KEY` (or `OPENAI_API_KEY`) | LLM key. Without it the semantic pass is skipped and reviews report INCOMPLETE coverage, never a false PASS |
 | `CIRDAN_LLM_BASE_URL` | OpenAI-compatible base URL (default `https://api.openai.com/v1`); HTTPS required except localhost (`CIRDAN_ALLOW_INSECURE_LLM=1` overrides for a trusted local endpoint) |
+| `CIRDAN_LLM_BACKEND` | `openai` (default) or `opencode` (read-only `opencode run` agent) |
+| `CIRDAN_OPENCODE_BIN` | Path to `opencode` binary when `CIRDAN_LLM_BACKEND=opencode` (default `opencode`) |
+| `CIRDAN_REPO_CACHE` | Optional bare-mirror cache directory for disposable hook-free PR snapshots under OpenCode |
 | `CIRDAN_MODEL` / `CIRDAN_MODEL_<CHECK>` | Default / per-check model override |
 | `CIRDAN_ALLOWED_REPOS` | Comma-separated `owner/repo` allowlist; empty = any installation repo |
 | `CIRDAN_DB` | sqlite state path (deliveries, per-PR heads and budgets; default `services/cirdan/.state/cirdan.db`, gitignored) |
@@ -83,7 +89,5 @@ Tests: `python3 -m unittest services/cirdan/test_cirdan.py services/cirdan/test_
 
 ## Migration
 
-`.greptile/` and `.macroscope/` stay in place until Círdan has shadowed them
-on real pull requests with matching findings (see `docs/CIRDAN.md`). Deleting
-them and uninstalling the SaaS apps is a separate follow-up PR once parity is
-proven; do not run both silently — a PR should name which bot reviewed it.
+`.greptile/` and `.macroscope/` have been removed now that Círdan replaces
+them as the repository's PR reviewer (see `docs/CIRDAN.md`).

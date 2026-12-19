@@ -31,6 +31,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -515,6 +516,112 @@ class OpenAICompatibleClient:
         return content
 
 
+OPENCODE_READONLY_CONFIG = json.dumps({
+    "permission": {
+        "*": "deny",
+        "read": "allow",
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+    }
+})
+
+
+def parse_opencode_ndjson(raw_stdout):
+    """Extract the final assistant text block from `opencode run --format json` NDJSON."""
+    step_chunks, last_text = [], ""
+    for line in (raw_stdout or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        etype = event.get("type")
+        if etype == "error":
+            raise OperationalError("opencode_error")
+        if etype == "step_start":
+            step_chunks = []
+        elif etype == "text":
+            part = event.get("part") or {}
+            text = part.get("text") if isinstance(part, dict) else None
+            if isinstance(text, str) and text:
+                step_chunks.append(text)
+                joined = "".join(step_chunks).strip()
+                if joined:
+                    last_text = joined
+    if not last_text:
+        raise OperationalError("opencode_empty_response")
+    return last_text
+
+
+class OpenCodeClient:
+    """Read-only OpenCode CLI client. Runs in an isolated temp HOME with default-deny permissions."""
+
+    def __init__(self, binary=None, api_key=None, cwd=None, timeout=240, max_response_chars=20_000_000, runner=None):
+        self.binary = binary or os.environ.get("CIRDAN_OPENCODE_BIN") or "opencode"
+        self.api_key = api_key if api_key is not None else (
+            os.environ.get("CIRDAN_LLM_API_KEY") or os.environ.get("OPENCODE_API_KEY") or ""
+        )
+        self.cwd = cwd
+        self.timeout = timeout
+        self.max_response_chars = max_response_chars
+        self._runner = runner
+
+    def chat(self, messages, model):
+        return self.chat_in_dir(messages, model, self.cwd)
+
+    def chat_in_dir(self, messages, model, cwd=None):
+        if not model:
+            raise OperationalError("no_model_configured")
+        prompt_parts = []
+        for msg in messages:
+            role = (msg.get("role") or "user").upper()
+            content = msg.get("content") or ""
+            if content:
+                prompt_parts.append(f"[{role}]\n{content}")
+        prompt_parts.append(
+            "[TOOLING]\nYou are in a read-only snapshot of the PR head. You may use read, glob, grep, and list to "
+            "inspect surrounding callers, headers, and tests to verify your findings. Never attempt edits or shell "
+            "commands. Your final message MUST be ONLY the requested JSON object (no markdown fences or commentary)."
+        )
+        prompt = "\n\n".join(prompt_parts)
+        cmd = [self.binary, "run", "--standalone", "--archived", "--format", "json", "--model", model]
+        with tempfile.TemporaryDirectory(prefix="cirdan-oc-") as tmp:
+            empty_cwd = os.path.join(tmp, "empty")
+            os.makedirs(empty_cwd, exist_ok=True)
+            work_cwd = str(cwd) if cwd else empty_cwd
+            env = {
+                "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+                "HOME": tmp,
+                "XDG_CONFIG_HOME": os.path.join(tmp, "config"),
+                "XDG_DATA_HOME": os.path.join(tmp, "data"),
+                "XDG_CACHE_HOME": os.path.join(tmp, "cache"),
+                "OPENCODE_DISABLE_PROJECT_CONFIG": "true",
+                "OPENCODE_DISABLE_CLAUDE_CODE": "true",
+                "OPENCODE_CONFIG_CONTENT": OPENCODE_READONLY_CONFIG,
+            }
+            if self.api_key:
+                env["OPENCODE_API_KEY"] = self.api_key
+            if self._runner is not None:
+                rc, stdout = self._runner(cmd, cwd=work_cwd, env=env, timeout=self.timeout, input_text=prompt)
+            else:
+                try:
+                    proc = subprocess.run(cmd, input=prompt, cwd=work_cwd, env=env,
+                                          capture_output=True, text=True, timeout=self.timeout)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    raise OperationalError(f"opencode_exec_failed:{type(exc).__name__}") from exc
+                rc, stdout = proc.returncode, proc.stdout or ""
+        if len(stdout) > self.max_response_chars:
+            raise OperationalError("opencode response exceeds size limit")
+        if rc != 0:
+            raise OperationalError(f"opencode_exit_{rc}")
+        return parse_opencode_ndjson(stdout)
+
+
 def _check_applies(check, files):
     trigger = check.get("trigger", "always")
     paths = [f["path"] for f in files]
@@ -637,7 +744,7 @@ def llm_findings(config, policy_root, files, context, client):
             coverage.append({"check": cid, "state": "failed", "reason": "missing_incremental_diff"})
             continue
         model = (os.environ.get(f"CIRDAN_MODEL_{str(cid).upper().replace('-', '_')}")
-                 or check.get("model") or os.environ.get("CIRDAN_MODEL", ""))
+                 or os.environ.get("CIRDAN_MODEL") or check.get("model") or "")
         if not model:
             coverage.append({"check": cid, "state": "failed", "reason": "no_model_configured"})
             continue
@@ -668,7 +775,10 @@ def llm_findings(config, policy_root, files, context, client):
         try:
             calls_made += 1
             spent_map[cid] = spent_map.get(cid, 0) + 1
-            content = client.chat(messages, model)
+            if hasattr(client, "chat_in_dir"):
+                content = client.chat_in_dir(messages, model, context.get("review_cwd"))
+            else:
+                content = client.chat(messages, model)
             parsed = parse_llm_response(content, check, config, included)
         except Exception:
             coverage.append({"check": cid, "state": "failed", "reason": "llm_error_or_malformed"})
@@ -897,6 +1007,9 @@ def main(argv=None):
     rev.add_argument("--head", default="HEAD")
     rev.add_argument("--body-file", default="")
     rev.add_argument("--no-llm", action="store_true", help="deterministic checks only")
+    rev.add_argument("--backend", choices=("auto", "openai", "opencode"),
+                     default=(os.environ.get("CIRDAN_LLM_BACKEND") or "auto").strip().lower(),
+                     help="LLM backend: auto, openai, or opencode (read-only agent)")
     rev.add_argument("--require-llm", action="store_true", help="treat missing LLM coverage as INCOMPLETE (exit 2)")
     rev.add_argument("--json", default="", help="also write the JSON result here (atomic)")
     args = parser.parse_args(argv)
@@ -922,8 +1035,12 @@ def main(argv=None):
         context["head_files"] = head_files
         context["head_files_incomplete"] = missing
         client = None
-        if not args.no_llm and (os.environ.get("CIRDAN_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY")):
-            client = OpenAICompatibleClient()
+        if not args.no_llm:
+            if args.backend == "opencode":
+                client = OpenCodeClient(cwd=str(root))
+                context["review_cwd"] = str(root)
+            elif os.environ.get("CIRDAN_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY"):
+                client = OpenAICompatibleClient()
         result = review_diff(diff_text, policy_root, context=context, llm_client=client, require_llm=args.require_llm)
         print(result["summary"])
         if args.json:
