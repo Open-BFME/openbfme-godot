@@ -150,6 +150,11 @@ class DeterministicTests(unittest.TestCase):
         self.assertIn("determinism", [f["rule"] for f in raw["findings"]])
         net = self.review(diff_of("engine/src/GameNetwork/Foo.cpp", ["auto now = std::chrono::steady_clock::now();"]))
         self.assertNotIn("determinism", [f["rule"] for f in net["findings"]])
+        sim_clock = self.review(diff_of("engine/src/GameLogic/Foo.cpp", ["auto now = std::chrono::steady_clock::now();"]))
+        det_clock = [f for f in sim_clock["findings"] if f["rule"] == "determinism"]
+        self.assertEqual(len(det_clock), 1)
+        self.assertNotIn("`None`", det_clock[0]["message"])
+        self.assertIn("steady_clock", det_clock[0]["message"])
 
     def test_editions_finished_cpp_no_finding(self):
         result = self.review(diff_of("engine/src/GameLogic/Finished.cpp", ["int x = 1;"]))
@@ -158,6 +163,21 @@ class DeterministicTests(unittest.TestCase):
     def test_game_files_bse(self):
         result = self.review(diff_of("engine/data/x.bse", ["bytes"]))
         self.assertIn("game-files", [f["rule"] for f in result["findings"]])
+
+    def test_game_files_binary_addition_is_caught_file_level(self):
+        binary_diff = (
+            "diff --git a/engine/data/leak.big b/engine/data/leak.big\n"
+            "new file mode 100644\n"
+            "Binary files /dev/null and b/engine/data/leak.big differ\n"
+        )
+        result = self.review(binary_diff)
+        gf = [f for f in result["findings"] if f["rule"] == "game-files"]
+        self.assertEqual(len(gf), 1)
+        self.assertTrue(gf[0]["file_level"])
+        self.assertIsNone(gf[0]["line"])
+        self.assertIn("engine/data/leak.big", result["summary"])
+        payload = cirdan.build_review_payload(result)
+        self.assertEqual(payload["comments"], [])  # file-level stays summary-only, never 422 inline
 
     def test_comment_only_change_no_source_or_proof(self):
         result = self.review(diff_of("engine/src/GameLogic/Foo.cpp", ["// just a comment"]))
@@ -292,8 +312,15 @@ class LlmTests(unittest.TestCase):
         result = cirdan.review_diff(diff_of("engine/src/GameLogic/Foo.cpp", ["int x = 1;"]), ".",
                                      config=self.config_with_check(), context={"head_sha": "abcdef1234567890"},
                                      llm_client=FakeLLM(['{"findings": []}']))
-        self.assertIn("commit `abcdef1234`", result["summary"])
-        self.assertIn("checks: correctness", result["summary"])
+        self.assertIn("`abcdef1234`", result["summary"])
+        self.assertIn("`correctness` ✅", result["summary"])
+        self.assertIn("| **Verdict** |", result["summary"])
+        self.assertIn("| Severity | Rule | Location | Finding |", result["summary"])
+
+    def test_opencode_bounded_stdout_kills_overflowing_process(self):
+        client = cirdan.OpenCodeClient(binary=sys.executable, api_key="", timeout=10, max_response_chars=128)
+        with self.assertRaisesRegex(cirdan.OperationalError, "size limit"):
+            client._run_bounded([sys.executable, "-c", "print('A' * 100000)"], cwd=".", env=os.environ.copy(), input_text="")
 
 
 class PublicationTests(unittest.TestCase):
@@ -327,7 +354,40 @@ class PublicationTests(unittest.TestCase):
         result["summary"] = cirdan.render_summary(result)
         payload = cirdan.build_check_run_payload(result, "deadbeef")
         self.assertEqual(payload["conclusion"], "neutral")
+        self.assertTrue(payload["output"]["title"].startswith("Cirdan review: FAIL"))
         self.assertEqual(len(payload["output"]["annotations"]), 50)
+
+    def test_check_run_does_not_mask_fail_behind_incomplete(self):
+        findings = [cirdan._finding("determinism", "high", "a.cpp", 2, "raw sqrt")]
+        result = {"findings": findings, "coverage": [{"check": "correctness", "state": "failed", "reason": "boom"}],
+                  "status": "incomplete", "suppressed": 0}
+        result["summary"] = cirdan.render_summary(result)
+        payload = cirdan.build_check_run_payload(result, "deadbeef")
+        self.assertTrue(payload["output"]["title"].startswith("Cirdan review: FAIL"))
+        self.assertIn("partial coverage", payload["output"]["title"])
+        self.assertIn("FAIL (1 finding · partial coverage)", result["summary"])
+
+    def test_inline_comment_has_severity_badge_and_marker(self):
+        finding = cirdan._finding("correctness", "high", "a.cpp", 5, "null deref")
+        body = cirdan.fingerprint_comment(finding)
+        self.assertIn("🔴 High · `correctness`", body)
+        self.assertIn("null deref", body)
+        self.assertIn(f"<!-- cirdan:{cirdan.fingerprint(finding)} -->", body)
+
+    def test_markdown_escaping_and_plain_annotations(self):
+        msg = "see ![px](https://evil) [click](https://evil) \\| col\n# heading\n// pin: <reason>"
+        finding = cirdan._finding("correctness", "high", "a\\|b.cpp", 2, msg)
+        result = {"findings": [finding], "coverage": [], "status": "complete", "suppressed": 0}
+        result["summary"] = cirdan.render_summary(result)
+        self.assertNotIn("![px](", result["summary"])
+        self.assertNotIn("[click](", result["summary"])
+        self.assertIn("\\\\\\|", result["summary"])
+        inline = cirdan.fingerprint_comment(finding)
+        self.assertIn("\\# heading", inline)
+        payload = cirdan.build_check_run_payload(result, "deadbeef")
+        # Check Run annotations are plain text: keep `<reason>` readable without `&lt;`
+        self.assertIn("// pin: <reason>", payload["output"]["annotations"][0]["message"])
+        self.assertNotIn("&lt;", payload["output"]["annotations"][0]["message"])
 
 
 if __name__ == "__main__":

@@ -29,9 +29,12 @@ import hmac
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -237,7 +240,7 @@ def parse_diff(text, max_chars=MAX_INPUT_CHARS):
             tokens = _diff_tokens(line)
             old_path = _unquote_git_name(tokens[0]).removeprefix("a/") if tokens else ""
             new_path = _unquote_git_name(tokens[1]).removeprefix("b/") if len(tokens) > 1 else old_path
-            current = {"path": new_path, "old_path": old_path, "added": {}, "new_file": False,
+            current = {"path": new_path, "old_path": old_path, "added": {}, "removed_count": 0, "new_file": False,
                        "deleted": False, "renamed_from": None, "binary": False, "_has_hunk": False, "raw": [line]}
             files.append(current)
             in_header = True
@@ -283,6 +286,7 @@ def parse_diff(text, max_chars=MAX_INPUT_CHARS):
         elif line.startswith("-"):
             if remaining_old <= 0:
                 raise DiffParseError(f"malformed diff: extra deleted line in {current['path']}")
+            current["removed_count"] += 1
             remaining_old -= 1
         elif line.startswith(" "):
             if remaining_old <= 0 or remaining_new <= 0:
@@ -431,9 +435,16 @@ def deterministic_findings(diff, context):
 
     for f in diff:
         path = f["path"]
-        if f["added"] and Path(path).suffix.lower() in RETAIL_SUFFIXES and not f["deleted"]:
-            findings.append(_finding("game-files", "high", path, min(f["added"]),
-                                     "Retail-format file content added; game data must never be committed (REVIEW.md rule 8; the commit gate is authoritative for byte-level checks)."))
+        if not f["deleted"] and Path(path).suffix.lower() in RETAIL_SUFFIXES and (
+            f["added"] or f["binary"] or f["new_file"] or f.get("renamed_from")
+        ):
+            if f["added"]:
+                findings.append(_finding("game-files", "high", path, min(f["added"]),
+                                         "Retail-format file content added; game data must never be committed (REVIEW.md rule 8; the commit gate is authoritative for byte-level checks)."))
+            else:
+                findings.append(_finding("game-files", "high", path, None,
+                                         "Binary, empty, or renamed retail-format file added/modified; game data must never be committed (REVIEW.md rule 8; the commit gate is authoritative for byte-level checks).",
+                                         file_level=True))
         in_sim = path.startswith("engine/src/GameLogic/")
         in_net = path.startswith("engine/src/GameNetwork/")
         if (in_sim or in_net) and f["added"]:
@@ -443,8 +454,9 @@ def deterministic_findings(diff, context):
                 if not m and in_sim:
                     m = RAND_CALL.search(code) or CLOCK_CALL.search(code)
                 if m:
+                    tok = m.group(1) or m.group(0)
                     findings.append(_finding("determinism", "high", path, lineno,
-                                             f"Simulation code uses raw `{m.group(1)}` instead of the deterministic SimMath wrapper (REVIEW.md rule 4)."))
+                                             f"Simulation code uses raw `{tok}` instead of the deterministic SimMath wrapper (REVIEW.md rule 4)."))
                     break
         if _is_shared_path(path):
             for lineno, line in sorted(f["added"].items()):
@@ -609,17 +621,95 @@ class OpenCodeClient:
             if self._runner is not None:
                 rc, stdout = self._runner(cmd, cwd=work_cwd, env=env, timeout=self.timeout, input_text=prompt)
             else:
-                try:
-                    proc = subprocess.run(cmd, input=prompt, cwd=work_cwd, env=env,
-                                          capture_output=True, text=True, timeout=self.timeout)
-                except (OSError, subprocess.TimeoutExpired) as exc:
-                    raise OperationalError(f"opencode_exec_failed:{type(exc).__name__}") from exc
-                rc, stdout = proc.returncode, proc.stdout or ""
+                rc, stdout = self._run_bounded(cmd, cwd=work_cwd, env=env, input_text=prompt)
         if len(stdout) > self.max_response_chars:
             raise OperationalError("opencode response exceeds size limit")
         if rc != 0:
             raise OperationalError(f"opencode_exit_{rc}")
         return parse_opencode_ndjson(stdout)
+
+    def _run_bounded(self, cmd, *, cwd, env, input_text):
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    cwd=cwd, env=env, start_new_session=True)
+        except OSError as exc:
+            raise OperationalError(f"opencode_exec_failed:{type(exc).__name__}") from exc
+
+        def _kill_group():
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+
+        def _feed_stdin():
+            try:
+                if proc.stdin:
+                    proc.stdin.write(input_text.encode("utf-8"))
+            except OSError:
+                pass
+            finally:
+                if proc.stdin:
+                    try:
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+
+        feeder = threading.Thread(target=_feed_stdin, daemon=True)
+        feeder.start()
+
+        chunks = []
+        total = 0
+        limit = self.max_response_chars + 1
+        overflow = False
+        timed_out = False
+        timer_fired = threading.Event()
+
+        def _on_timeout():
+            timer_fired.set()
+            _kill_group()
+
+        timer = threading.Timer(self.timeout, _on_timeout)
+        timer.daemon = True
+        timer.start()
+        try:
+            while proc.stdout is not None:
+                chunk = proc.stdout.read(min(65536, limit - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total >= limit:
+                    overflow = True
+                    _kill_group()
+                    break
+            rc = proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            _kill_group()
+            proc.wait()
+            timed_out = True
+            rc = -1
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                _kill_group()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+            if proc.stdout:
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
+            feeder.join(timeout=2)
+        if timer_fired.is_set() or timed_out:
+            raise OperationalError("opencode_exec_failed:TimeoutExpired")
+        if overflow:
+            raise OperationalError("opencode response exceeds size limit")
+        return rc, b"".join(chunks).decode("utf-8", "replace")
 
 
 def _check_applies(check, files):
@@ -832,46 +922,146 @@ _SECRET_PATTERNS = [re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"), re.compile(r"AKIA
                     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), re.compile(r"(?i)\bBearer\s+\S+")]
 
 
-def _escape_md(text):
+_SEVERITY_BADGE = {"high": "🔴 High", "medium": "🟠 Medium", "low": "🟡 Low"}
+
+
+def _sanitize_plain(text):
+    """Plain-text sanitizer (Check Run annotations): redacts secrets & @mentions without HTML/MD entity noise."""
     text = str(text)
     for pat in _SECRET_PATTERNS:
         text = pat.sub("[redacted]", text)
-    text = text.replace("<!--", "<\\!--")
-    text = re.sub(r"@([A-Za-z0-9_-]+)", "@\u200b\\1", text)
-    return text.replace("\\", "\\\\").replace("`", "'").replace("*", "\\*").replace("_", "\\_").replace("|", "\\|")
+    return re.sub(r"@([A-Za-z0-9_-]+)", "@\u200b\\1", text)
+
+
+def _escape_md(text):
+    """GFM-safe prose sanitizer: blocks HTML/comments, links/images, mentions, and block markers while keeping snake_case readable."""
+    text = _sanitize_plain(text)
+    text = text.replace("\\", "\\\\")
+    text = text.replace("<", "&lt;")
+    text = text.replace("`", "'").replace("*", "\\*").replace("[", "\\[").replace("]", "\\]")
+    return re.sub(r"(?m)^([ \t]*)(#+|>)", r"\1\\\2", text)
+
+
+def _escape_md_cell(text):
+    return " ".join(_escape_md(text).split()).replace("|", "\\|")
+
+
+def _escape_code_cell(text):
+    """Safe for inline backtick code spans inside a GFM table cell (no \\* or &lt; noise)."""
+    text = " ".join(_sanitize_plain(text).split())
+    return text.replace("\\", "\\\\").replace("`", "'").replace("|", "\\|")
+
+
+def _check_badge(check):
+    state = str(check.get("state") or "")
+    cid = _escape_code_cell(check.get("check", "?"))
+    if state == "completed":
+        return f"`{cid}` ✅"
+    if state == "completed_truncated":
+        return f"`{cid}` ⚠️ *(truncated)*"
+    if state == "disabled":
+        return f"`{cid}` ⏭️ *(disabled)*"
+    if state == "inapplicable":
+        return None
+    reason = f": {_escape_md_cell(check['reason'])}" if check.get("reason") else ""
+    return f"`{cid}` ⚠️ *({_escape_md_cell(state)}{reason})*"
 
 
 def render_summary(result):
     verdict, codes = verdict_of(result)
     status = result.get("status", "complete")
-    header = f"**Círdan review — {verdict}" + (f" ({', '.join(codes)})" if codes else "") + ".** Advice only; a maintainer decides." if status == "complete" else \
-        f"**Círdan review — {('INCOMPLETE' if status == 'incomplete' else verdict)}.** Advice only; a maintainer decides."
-    lines = [MARKER, header, ""]
-    if not result["findings"]:
-        if status == "complete":
-            lines.append("No findings on the changed lines.")
-        elif status == "deterministic_only":
-            lines.append("No deterministic findings on the changed lines (LLM checks disabled).")
-        else:
-            lines.append("No findings, but coverage was incomplete (see below).")
-    for f in result["findings"]:
-        loc = f"`{_escape_md(f['path'])}`" + (f":{f['line']}" if f.get("line") else "")
-        lines.append(f"- [{f['severity']}] [{_escape_md(f['rule'])}] {loc} — {_escape_md(f['message'])}")
-    if result.get("suppressed"):
-        lines += ["", f"{result['suppressed']} finding(s) suppressed by dedupe/limits."]
+    findings = result.get("findings") or []
     incomplete = [c for c in result.get("coverage") or [] if c["state"] not in ("completed", "inapplicable")]
-    if incomplete:
-        lines += ["", "Incomplete coverage: " + ", ".join(f"{c['check']} ({c['state']}{': ' + c['reason'] if c.get('reason') else ''})" for c in incomplete) + "."]
-    meta = []
+    has_findings = bool(findings)
+
+    if has_findings:
+        suffix = f" ({len(findings)} finding{'s' if len(findings) != 1 else ''}"
+        if status == "incomplete":
+            suffix += " · partial coverage"
+        suffix += ")"
+        title = f"### 🔴 Círdan Review — FAIL{suffix}"
+        verdict_cell = "`FAIL`" + (f" ({', '.join(_escape_md_cell(c) for c in codes)})" if codes else "")
+        if status == "incomplete":
+            verdict_cell += " · `INCOMPLETE`"
+    elif status == "incomplete":
+        title = "### 🟡 Círdan Review — INCOMPLETE"
+        verdict_cell = "`INCOMPLETE`"
+    elif status == "deterministic_only":
+        title = "### 🔵 Círdan Review — PASS (deterministic only)"
+        verdict_cell = "`PASS` *(deterministic only)*"
+    else:
+        title = "### 🟢 Círdan Review — PASS"
+        verdict_cell = "`PASS`"
+
+    lines = [MARKER, title, ""]
+
+    stats = result.get("stats") or {}
     head_sha = result.get("head_sha") or ""
-    if head_sha:
-        meta.append(f"commit `{_escape_md(head_sha[:10])}`")
-    ran = [c["check"] for c in result.get("coverage") or [] if c.get("state") in ("completed", "completed_truncated")]
-    if ran:
-        meta.append("checks: " + ", ".join(_escape_md(c) for c in ran))
-    if meta:
-        lines += ["", "Reviewed " + " · ".join(meta) + "."]
-    lines += ["", "Círdan never approves a pull request. Check each finding against the code; answer the rest with a written reason."]
+    sha_code = _escape_code_cell(head_sha[:10]) if head_sha else ""
+    sha_label = f" at commit `{sha_code}`" if sha_code else ""
+    scope_desc = ""
+    if stats:
+        nf = stats.get("files", 0)
+        scope_desc = f" across **{nf} file{'s' if nf != 1 else ''}** (`+{stats.get('added', 0)}` / `-{stats.get('removed', 0)}`)"
+
+    if has_findings:
+        counts = []
+        for sev in ("high", "medium", "low"):
+            n = sum(1 for f in findings if f.get("severity") == sev)
+            if n:
+                counts.append(f"{n} {sev}")
+        lines.append(f"Found **{len(findings)} issue{'s' if len(findings) != 1 else ''}** ({', '.join(counts)}){scope_desc}{sha_label}.")
+    elif status == "complete":
+        lines.append(f"No issues found on the changed lines{scope_desc}{sha_label}.")
+    elif status == "deterministic_only":
+        lines.append(f"No deterministic issues found{scope_desc}{sha_label} *(LLM checks disabled)*.")
+    else:
+        lines.append(f"No issues found, but review coverage was incomplete{scope_desc}{sha_label}.")
+
+    # Compact status table
+    rows = [("Verdict", verdict_cell)]
+    if sha_code:
+        rows.append(("Commit", f"`{sha_code}`"))
+    check_badges = [b for c in (result.get("coverage") or []) if (b := _check_badge(c))]
+    if check_badges:
+        rows.append(("Checks", " · ".join(check_badges)))
+    auto_merge_state = result.get("auto_merge_state") or ""
+    if auto_merge_state == "armed":
+        rows.append(("Auto-merge", "✅ Armed *(merges once `CI` passes)*"))
+    elif auto_merge_state == "merged":
+        rows.append(("Auto-merge", "✅ Merged"))
+    elif auto_merge_state == "failed":
+        rows.append(("Auto-merge", "⚠️ Could not arm automatically *(maintainer can merge)*"))
+
+    lines += ["", "| Field | Value |", "|---|---|"]
+    for k, v in rows:
+        lines.append(f"| **{k}** | {v} |")
+
+    # Findings table
+    if has_findings:
+        lines += ["", "| Severity | Rule | Location | Finding |", "|---|---|---|---|"]
+        for f in findings:
+            sev = _SEVERITY_BADGE.get(f.get("severity"), _escape_md_cell(f.get("severity", "")))
+            loc = f"`{_escape_code_cell(f['path'])}" + (f":{f['line']}`" if f.get("line") else "`")
+            lines.append(f"| {sev} | `{_escape_code_cell(f['rule'])}` | {loc} | {_escape_md_cell(f['message'])} |")
+
+    # Collapsible details
+    details = []
+    if stats:
+        details.append(f"- **Files in scope:** {stats.get('files', 0)} reviewed, {stats.get('ignored', 0)} ignored (`+{stats.get('added', 0)}` / `-{stats.get('removed', 0)}` lines)")
+    if result.get("suppressed"):
+        details.append(f"- **Suppressed:** {result['suppressed']} finding(s) deduplicated or capped")
+    if incomplete:
+        inc_text = ", ".join(f"`{_escape_code_cell(c['check'])}` ({_escape_md(c['state'])}{': ' + _escape_md(c['reason']) if c.get('reason') else ''})" for c in incomplete)
+        details.append(f"- **Incomplete coverage:** {inc_text}")
+    details.append("- **Re-run:** Comment `/cirdan review` on this pull request")
+    lines += ["", "<details>", "<summary>Review details</summary>", ""] + details + ["", "</details>"]
+
+    if auto_merge_state in ("armed", "merged"):
+        footer = "Trusted-PR auto-merge is enabled on clean PASS; Círdan never posts a GitHub Approve review."
+    else:
+        footer = "Círdan never approves a pull request. Check each finding against the code and reply with a written reason on any false positive."
+    lines += ["", f"<sub>{footer}</sub>"]
     return "\n".join(lines)
 
 
@@ -905,7 +1095,13 @@ def review_diff(diff_text, policy_root=".", config=None, context=None, llm_clien
         status = "incomplete"
     findings, s = dedupe_findings(findings, int(config.get("max_findings", 20)))
     suppressed += s
-    result = {"findings": findings, "coverage": coverage, "status": status, "suppressed": suppressed}
+    stats = {
+        "files": len(diff),
+        "ignored": len(parsed) - len(diff),
+        "added": sum(len(f["added"]) for f in diff),
+        "removed": sum(f.get("removed_count", 0) for f in diff),
+    }
+    result = {"findings": findings, "coverage": coverage, "status": status, "suppressed": suppressed, "stats": stats}
     if context.get("head_sha"):
         result["head_sha"] = context["head_sha"]
     result["summary"] = render_summary(result)
@@ -945,17 +1141,42 @@ def build_review_payload(result, existing_comments=None, commit_id=None, trusted
 
 def fingerprint_comment(finding):
     # Messages were already sanitized at ingestion; escape again for defense in depth.
-    return f"{_escape_md(finding['message'])}\n\n<!-- cirdan:{fingerprint(finding)} -->"
+    sev = _SEVERITY_BADGE.get(finding.get("severity"), _escape_md(finding.get("severity", "")))
+    rule = _escape_code_cell(finding.get("rule", "correctness"))
+    return f"{sev} · `{rule}`\n\n{_escape_md(finding['message'])}\n\n<!-- cirdan:{fingerprint(finding)} -->"
+
+
+def build_in_progress_check_run_payload(head_sha, name="Cirdan review"):
+    short = _escape_code_cell((head_sha or "")[:10])
+    return {
+        "name": name,
+        "head_sha": head_sha,
+        "status": "in_progress",
+        "output": {
+            "title": "Cirdan review: RUNNING",
+            "summary": f"⏳ Reviewing commit `{short}`...",
+        },
+    }
 
 
 def build_check_run_payload(result, head_sha, name="Cirdan review"):
     verdict, _ = verdict_of(result)
     status = result.get("status", "complete")
-    title = f"Cirdan review: {'INCOMPLETE' if status == 'incomplete' else verdict}"
-    line_findings = [f for f in result["findings"] if f.get("line") is not None]
+    findings = result.get("findings") or []
+    if findings:
+        detail = f" ({len(findings)} finding{'s' if len(findings) != 1 else ''}"
+        if status == "incomplete":
+            detail += ", partial coverage"
+        detail += ")"
+        title = f"Cirdan review: FAIL{detail}"
+    elif status == "incomplete":
+        title = "Cirdan review: INCOMPLETE"
+    else:
+        title = f"Cirdan review: {verdict}"
+    line_findings = [f for f in findings if f.get("line") is not None]
     annotations = [{"path": f["path"], "start_line": f["line"], "end_line": f["line"],
                     "annotation_level": "failure" if f["severity"] == "high" else "warning",
-                    "title": f"Cirdan [{f['rule']}]"[:255], "message": _escape_md(f["message"])[:1000]}
+                    "title": f"Cirdan [{f['rule']}]"[:255], "message": _sanitize_plain(f["message"])[:1000]}
                    for f in line_findings[:50]]
     note = ""
     omitted = len(line_findings) - len(annotations)
@@ -1037,7 +1258,9 @@ def main(argv=None):
         diff_text = _run_git(root, ["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", f"{base_sha}...{head_sha}"])
         context = {"pr_body": Path(args.body_file).read_text(encoding="utf-8") if args.body_file else "",
                    "commit_messages": _commit_messages(root, base_sha, head_sha)}
-        context.update(build_context(policy_root, context.get("pr_body", ""), context.get("commit_messages")))
+        context.update(build_context(policy_root, context.get("pr_body", ""), context.get("commit_messages"),
+                                     incremental_diff_text=diff_text))
+        context["head_sha"] = head_sha
         changed = parse_diff(diff_text)
         head_files, missing = {}, False
         for f in changed:
@@ -1061,10 +1284,12 @@ def main(argv=None):
         print(result["summary"])
         if args.json:
             _atomic_write(args.json, json.dumps(result, indent=2) + "\n")
+        verdict, _ = verdict_of(result)
+        if verdict == "FAIL":
+            return 1
         if result["status"] == "incomplete":
             return 2
-        verdict, _ = verdict_of(result)
-        return 0 if verdict == "PASS" else 1
+        return 0
     except (OperationalError, OSError, ValueError) as exc:
         print(f"cirdan: error: {str(exc)[:300]}", file=sys.stderr)
         return 3

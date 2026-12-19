@@ -27,6 +27,7 @@ import io
 import json
 import os
 import re
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -47,9 +48,10 @@ API_BASE = "https://api.github.com"
 
 
 class GitHubError(RuntimeError):
-    def __init__(self, status, message="github request failed"):
+    def __init__(self, status, message="github request failed", detail=""):
         super().__init__(message)
         self.status = status
+        self.detail = detail
 
 
 # ---------------------------------------------------------------- delivery store
@@ -262,7 +264,8 @@ class GitHubClient:
                 items = self.request("GET", f"/repos/{owner}/{repo}/{kind}/{number}/comments?per_page=100&page={page}", installation_id)
                 if not items:
                     break
-                comments.extend({"author": (c.get("user") or {}).get("login", ""), "body": c.get("body") or "", "id": c.get("id")}
+                comments.extend({"author": (c.get("user") or {}).get("login", ""), "body": c.get("body") or "",
+                                 "id": c.get("id"), "kind": kind}
                                 for c in items)
                 if len(items) < 100:
                     break
@@ -285,13 +288,24 @@ class GitHubClient:
     def create_check_run(self, owner, repo, installation_id, payload):
         return self.request("POST", f"/repos/{owner}/{repo}/check-runs", installation_id, body=payload)
 
+    def update_check_run(self, owner, repo, check_run_id, installation_id, payload):
+        return self.request("PATCH", f"/repos/{owner}/{repo}/check-runs/{check_run_id}", installation_id, body=payload)
+
+    def add_comment_reaction(self, owner, repo, comment_id, installation_id, content):
+        return self.request("POST", f"/repos/{owner}/{repo}/issues/comments/{comment_id}/reactions",
+                            installation_id, body={"content": content})
+
     def create_issue_comment(self, owner, repo, number, installation_id, body):
         return self.request("POST", f"/repos/{owner}/{repo}/issues/{number}/comments", installation_id, body={"body": body})
 
     def update_issue_comment(self, owner, repo, comment_id, installation_id, body):
         return self.request("PATCH", f"/repos/{owner}/{repo}/issues/comments/{comment_id}", installation_id, body={"body": body})
 
-    def enable_auto_merge(self, owner, repo, number, node_id, head_sha, installation_id, merge_method="MERGE"):
+    def enable_auto_merge(self, owner, repo, number, node_id, head_sha, installation_id, merge_method="MERGE", mergeable_state=None):
+        if mergeable_state == "clean":
+            self.request("PUT", f"/repos/{owner}/{repo}/pulls/{number}/merge", installation_id,
+                         body={"sha": head_sha, "merge_method": merge_method.lower()})
+            return "merged"
         query = (
             "mutation($id: ID!, $method: PullRequestMergeMethod!) { "
             "enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: $method}) { "
@@ -303,10 +317,12 @@ class GitHubClient:
         if errors:
             msg = " ".join(str(e.get("message") or "") for e in errors).lower()
             if "clean status" in msg:
-                return self.request("PUT", f"/repos/{owner}/{repo}/pulls/{number}/merge", installation_id,
-                                    body={"sha": head_sha, "merge_method": merge_method.lower()})
-            raise GitHubError(422)
-        return res
+                self.request("PUT", f"/repos/{owner}/{repo}/pulls/{number}/merge", installation_id,
+                             body={"sha": head_sha, "merge_method": merge_method.lower()})
+                return "merged"
+            err_types = ",".join(sorted({str(e.get("type") or "UNKNOWN") for e in errors}))
+            raise GitHubError(422, detail=err_types[:60])
+        return "armed"
 
 
 # ---------------------------------------------------------------- event processing
@@ -434,6 +450,11 @@ def prepare_review_tree(repo_cache_dir, repo_full, pr_number, head_sha, token=""
                     finally:
                         if proc.stdout:
                             proc.stdout.close()
+                        if proc.poll() is None:
+                            try:
+                                proc.kill()
+                            except OSError:
+                                pass
                         rc = proc.wait(timeout=120)
                     if rc != 0:
                         raise RuntimeError(f"git_archive_exit_{rc}")
@@ -445,6 +466,128 @@ def prepare_review_tree(repo_cache_dir, repo_full, pr_number, head_sha, token=""
             yield None
             return
         yield str(snap)
+
+
+def _safe_branch_ref(ref):
+    if not isinstance(ref, str) or not ref or len(ref) > 200:
+        return False
+    if not re.fullmatch(r"[A-Za-z0-9._/-]+", ref):
+        return False
+    if ref.startswith(("/", ".")) or ref.endswith(("/", ".", ".lock")) or ".." in ref or "//" in ref or "/." in ref:
+        return False
+    return True
+
+
+def _fetch_local_pr_diff(repo_cache_dir, repo_full, pr_number, base_ref, base_sha, head_sha,
+                         ignore_paths=None, max_chars=cirdan.MAX_INPUT_CHARS, token="", remote_url=None):
+    """Fallback diff from a dedicated non-shallow bare mirror when GitHub rejects /pulls/N.diff (406/413)
+    or when the raw diff exceeds max_input_chars.
+
+    Excludes configured ignore_paths (e.g. engine/thirdparty/**) so large vendored
+    deletions/additions still allow the remaining in-scope files to be reviewed.
+    """
+    if not repo_cache_dir or not _SAFE_REPO.fullmatch(repo_full or ""):
+        return None
+    if not _HEX_SHA.fullmatch(base_sha or "") or not _HEX_SHA.fullmatch(head_sha or ""):
+        return None
+    if not isinstance(pr_number, int) or isinstance(pr_number, bool) or pr_number < 1:
+        return None
+    cache = Path(repo_cache_dir) / (repo_full.replace("/", "__") + ".diff")
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    base_env = {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "GIT_TERMINAL_PROMPT": "0"}
+    with tempfile.TemporaryDirectory(prefix="cirdan-diff-") as tmp:
+        try:
+            with _repo_lock(repo_full + ":diff"):
+                if not (cache / "HEAD").is_file():
+                    subprocess.run(["git", "init", "--bare", "--quiet", str(cache)], env=base_env,
+                                   check=True, capture_output=True, timeout=60)
+                fetch_env = dict(base_env)
+                if token:
+                    askpass = Path(tmp) / "askpass.sh"
+                    askpass.write_text("#!/bin/sh\ncase \"$1\" in *Username*) printf 'x-access-token\\n';; *) printf '%s\\n' \"$CIRDAN_GIT_TOKEN\";; esac\n", encoding="utf-8")
+                    askpass.chmod(0o700)
+                    fetch_env["GIT_ASKPASS"] = str(askpass)
+                    fetch_env["CIRDAN_GIT_TOKEN"] = token
+                url = remote_url or f"https://github.com/{repo_full}.git"
+                head_ref = f"refs/cirdan/pr-{pr_number}"
+                base_local = f"refs/cirdan/base-{pr_number}"
+                refspecs = [f"+refs/pull/{pr_number}/head:{head_ref}"]
+                if _safe_branch_ref(base_ref):
+                    refspecs.append(f"+refs/heads/{base_ref}:{base_local}")
+                subprocess.run(["git", "-C", str(cache), "-c", "core.hooksPath=/dev/null",
+                                "fetch", "--quiet", "--no-tags", url, *refspecs],
+                               env=fetch_env, check=True, capture_output=True, timeout=180)
+                rev = subprocess.run(["git", "-C", str(cache), "rev-parse", head_ref],
+                                     env=base_env, check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+                if rev != head_sha:
+                    return None
+                has_base = subprocess.run(["git", "-C", str(cache), "cat-file", "-e", f"{base_sha}^{{commit}}"],
+                                          env=base_env, capture_output=True, timeout=15).returncode == 0
+                if not has_base:
+                    subprocess.run(["git", "-C", str(cache), "-c", "core.hooksPath=/dev/null",
+                                    "fetch", "--quiet", "--no-tags", url, base_sha],
+                                   env=fetch_env, check=True, capture_output=True, timeout=120)
+                pathspecs = ["."]
+                for pat in (ignore_paths or []):
+                    if isinstance(pat, str) and pat and not pat.startswith(":"):
+                        pathspecs.append(f":(glob,exclude){pat}")
+                proc = subprocess.Popen(
+                    ["git", "-C", str(cache), "-c", "core.quotepath=false", "diff",
+                     "--no-ext-diff", "--no-textconv", f"{base_sha}...{head_sha}", "--", *pathspecs],
+                    env=base_env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
+                )
+
+                def _kill_group():
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+
+                timed_out = threading.Event()
+                timer = threading.Timer(60, lambda: (timed_out.set(), _kill_group()))
+                timer.daemon = True
+                timer.start()
+                chunks, total, overflow = [], 0, False
+                limit = max_chars + 1
+                try:
+                    while proc.stdout is not None:
+                        chunk = proc.stdout.read(min(65536, limit - total))
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                        total += len(chunk)
+                        if total >= limit:
+                            overflow = True
+                            _kill_group()
+                            break
+                    rc = proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    timed_out.set()
+                    _kill_group()
+                    proc.wait()
+                    rc = -1
+                finally:
+                    timer.cancel()
+                    if proc.poll() is None:
+                        _kill_group()
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            pass
+                    if proc.stdout:
+                        try:
+                            proc.stdout.close()
+                        except OSError:
+                            pass
+                if timed_out.is_set() or overflow or rc != 0:
+                    return None
+                return b"".join(chunks).decode("utf-8", "replace")
+        except Exception as exc:
+            print(json.dumps({"outcome": f"local_diff_failed:{type(exc).__name__}"}), file=sys.stderr)
+            return None
 
 
 def process_event(event_name, payload, client, config, policy_root, llm_client, bot_login,
@@ -495,106 +638,230 @@ def process_event(event_name, payload, client, config, policy_root, llm_client, 
                                repo_cache_dir=repo_cache_dir, auto_merge=auto_merge)
 
 
+def _finalize_check_run(client, owner, repo, check_run_id, installation_id, payload):
+    if check_run_id and hasattr(client, "update_check_run"):
+        try:
+            client.update_check_run(owner, repo, check_run_id, installation_id, payload)
+            return
+        except Exception:
+            pass  # fall back to creating a fresh completed check run so the gate never hangs
+    try:
+        client.create_check_run(owner, repo, installation_id, payload)
+    except Exception:
+        pass  # summary/review already landed; a missing check run is not fatal
+
+
+def _react_safely(client, owner, repo, comment_id, installation_id, content):
+    if not comment_id or not hasattr(client, "add_comment_reaction"):
+        return
+    try:
+        client.add_comment_reaction(owner, repo, comment_id, installation_id, content)
+    except Exception:
+        pass
+
+
 def _process_locked(event_name, payload, client, config, policy_root, llm_client, bot_login, store,
                     owner, repo, number, installation_id, target, repo_cache_dir=None, auto_merge=False):
     repo_full = f"{owner}/{repo}"
     reviewed_sha, target = _current_head_sha(client, owner, repo, number, installation_id)
     if not reviewed_sha:
         return "skipped_no_head"
-    diff_text = client.get_pr_diff(owner, repo, number, installation_id)
-    parsed = cirdan.parse_diff(diff_text, int(config.get("max_input_chars", cirdan.MAX_INPUT_CHARS)))
-    head_files, fetch_failures = {}, 0
-    eligible = sorted(f["path"] for f in parsed
-                      if f["path"].startswith("engine/tests/")
-                      and Path(f["path"]).suffix.lower() in cirdan.CPP_SUFFIXES and f["added"])
-    for path in eligible[:20]:
+    trigger_comment_id = (payload.get("comment") or {}).get("id") if event_name == "issue_comment" else None
+    _react_safely(client, owner, repo, trigger_comment_id, installation_id, "eyes")
+
+    check_run_id = None
+    if hasattr(client, "update_check_run"):
         try:
-            text = client.get_file_text(owner, repo, path, reviewed_sha, installation_id)
+            cr = client.create_check_run(owner, repo, installation_id,
+                                         cirdan.build_in_progress_check_run_payload(reviewed_sha))
+            if isinstance(cr, dict):
+                check_run_id = cr.get("id")
         except Exception:
-            fetch_failures += 1
-            continue
-        if text is None:
-            fetch_failures += 1
-        else:
-            head_files[path] = text
-    head_files_incomplete = fetch_failures > 0 or len(eligible) > 20
+            check_run_id = None
+
+    finalized = False
     try:
-        commit_messages = [c.get("commit", {}).get("message", "")
-                           for c in client.list_commits(owner, repo, number, installation_id)]
-    except Exception:
-        commit_messages = []
-    incremental_text = diff_text
-    last_sha = store.get_last_sha(repo_full, number) if store else None
-    if last_sha and last_sha != reviewed_sha:
+        max_input_chars = int(config.get("max_input_chars", cirdan.MAX_INPUT_CHARS))
+        diff_text = None
+        diff_reason = None
         try:
-            incremental_text = client.get_compare_diff(owner, repo, last_sha, reviewed_sha, installation_id)
+            diff_text = client.get_pr_diff(owner, repo, number, installation_id)
+            if len(diff_text) > max_input_chars:
+                diff_text = None
+                diff_reason = "diff_exceeds_max_input_chars"
+        except GitHubError as exc:
+            if exc.status in (406, 413):
+                diff_reason = f"diff_too_large_http_{exc.status}"
+            else:
+                raise
+        if diff_text is None:
+            token = client.tokens.token_for(installation_id) if getattr(client, "tokens", None) else ""
+            base_info = target.get("base") or {}
+            local_diff = _fetch_local_pr_diff(
+                repo_cache_dir, repo_full, number, base_info.get("ref") or "",
+                base_info.get("sha") or "", reviewed_sha,
+                ignore_paths=config.get("ignore_paths") or [],
+                max_chars=max_input_chars,
+                token=token,
+            )
+            if local_diff is not None:
+                diff_text = local_diff
+
+        if diff_text is None:
+            result = {
+                "findings": [],
+                "coverage": [{"check": "diff", "state": "failed", "reason": diff_reason or "diff_unavailable"}],
+                "status": "incomplete",
+                "suppressed": 0,
+                "head_sha": reviewed_sha,
+            }
+            result["summary"] = cirdan.render_summary(result)
+            existing = client.list_comments(owner, repo, number, installation_id)
+            _upsert_summary(client, owner, repo, number, installation_id, result["summary"], existing, bot_login)
+            _finalize_check_run(client, owner, repo, check_run_id, installation_id,
+                                cirdan.build_check_run_payload(result, reviewed_sha))
+            finalized = True
+            _react_safely(client, owner, repo, trigger_comment_id, installation_id, "confused")
+            return "reviewed_diff_unavailable"
+
+        parsed = cirdan.parse_diff(diff_text, int(config.get("max_input_chars", cirdan.MAX_INPUT_CHARS)))
+        head_files, fetch_failures = {}, 0
+        eligible = sorted(f["path"] for f in parsed
+                          if f["path"].startswith("engine/tests/")
+                          and Path(f["path"]).suffix.lower() in cirdan.CPP_SUFFIXES and f["added"])
+        for path in eligible[:20]:
+            try:
+                text = client.get_file_text(owner, repo, path, reviewed_sha, installation_id)
+            except Exception:
+                fetch_failures += 1
+                continue
+            if text is None:
+                fetch_failures += 1
+            else:
+                head_files[path] = text
+        head_files_incomplete = fetch_failures > 0 or len(eligible) > 20
+        try:
+            commit_messages = [c.get("commit", {}).get("message", "")
+                               for c in client.list_commits(owner, repo, number, installation_id)]
         except Exception:
-            incremental_text = None
-    spent_before = store.get_spent(repo_full, number) if store else {}
-    context = cirdan.build_context(policy_root, target.get("body") or "", commit_messages, head_files,
-                                   incremental_text if incremental_text is not None else diff_text)
-    context["head_sha"] = reviewed_sha
-    context["head_files_incomplete"] = head_files_incomplete
-    context["spent_calls"] = dict(spent_before)
-    if incremental_text is None:
-        # Force incremental checks to report missing input rather than silently
-        # reviewing the full diff under an incremental contract.
-        context.pop("incremental_diff_text", None)
-    if repo_cache_dir and hasattr(llm_client, "chat_in_dir"):
-        token = client.tokens.token_for(installation_id) if getattr(client, "tokens", None) else ""
-        with prepare_review_tree(repo_cache_dir, repo_full, number, reviewed_sha, token=token) as tree_dir:
-            if tree_dir:
-                context["review_cwd"] = tree_dir
+            commit_messages = []
+        incremental_text = diff_text
+        last_sha = store.get_last_sha(repo_full, number) if store else None
+        if last_sha and last_sha != reviewed_sha:
+            try:
+                incremental_text = client.get_compare_diff(owner, repo, last_sha, reviewed_sha, installation_id)
+            except Exception:
+                incremental_text = None
+        spent_before = store.get_spent(repo_full, number) if store else {}
+        context = cirdan.build_context(policy_root, target.get("body") or "", commit_messages, head_files,
+                                       incremental_text if incremental_text is not None else diff_text)
+        context["head_sha"] = reviewed_sha
+        context["head_files_incomplete"] = head_files_incomplete
+        context["spent_calls"] = dict(spent_before)
+        if incremental_text is None:
+            # Force incremental checks to report missing input rather than silently
+            # reviewing the full diff under an incremental contract.
+            context.pop("incremental_diff_text", None)
+        if repo_cache_dir and hasattr(llm_client, "chat_in_dir"):
+            token = client.tokens.token_for(installation_id) if getattr(client, "tokens", None) else ""
+            with prepare_review_tree(repo_cache_dir, repo_full, number, reviewed_sha, token=token) as tree_dir:
+                if tree_dir:
+                    context["review_cwd"] = tree_dir
+                result = cirdan.review_diff(diff_text, policy_root, config=config, context=context,
+                                            llm_client=llm_client, require_llm=True)
+        else:
             result = cirdan.review_diff(diff_text, policy_root, config=config, context=context,
                                         llm_client=llm_client, require_llm=True)
-    else:
-        result = cirdan.review_diff(diff_text, policy_root, config=config, context=context,
-                                    llm_client=llm_client, require_llm=True)
-    # Discard stale work: the head must not have moved while we reviewed.
-    now_sha, _ = _current_head_sha(client, owner, repo, number, installation_id)
-    if now_sha != reviewed_sha:
+        # Discard stale work: the head must not have moved while we reviewed.
+        now_sha, fresh_target = _current_head_sha(client, owner, repo, number, installation_id)
+        if now_sha != reviewed_sha:
+            if store is not None:
+                spent_after = context.get("spent_calls") or {}
+                store.add_spent(repo_full, number, {k: v - spent_before.get(k, 0) for k, v in spent_after.items()})
+            _finalize_check_run(client, owner, repo, check_run_id, installation_id, {
+                "name": "Cirdan review", "head_sha": reviewed_sha, "status": "completed", "conclusion": "neutral",
+                "output": {"title": "Cirdan review: SUPERSEDED",
+                           "summary": f"Commit `{reviewed_sha[:10]}` was superseded before review finished."},
+            })
+            finalized = True
+            return "superseded_head"
+        if fresh_target:
+            target = fresh_target
+
+        existing = client.list_comments(owner, repo, number, installation_id)
+        trusted = {bot_login} if bot_login else ("cirdan[bot]", "cirdan")
+        payload_review = cirdan.build_review_payload(result, existing, commit_id=reviewed_sha, trusted_bots=trusted)
+        posted_review = False
+        if payload_review["comments"]:
+            client.create_review(owner, repo, number, installation_id, payload_review)
+            posted_review = True
+            # Keep any existing sticky issue comment current so it never shows a stale PASS.
+            _update_existing_summary(client, owner, repo, installation_id, result["summary"], existing, bot_login)
+        else:
+            created = _upsert_summary(client, owner, repo, number, installation_id, result["summary"], existing, bot_login)
+            if isinstance(created, dict) and created.get("id"):
+                existing = list(existing) + [{"author": bot_login, "id": created["id"], "kind": "issues", "body": result["summary"]}]
+
+        _finalize_check_run(client, owner, repo, check_run_id, installation_id,
+                            cirdan.build_check_run_payload(result, reviewed_sha))
+        finalized = True
+
+        # Arm auto-merge ONLY after summary and completed check run have landed, and only on open trusted non-draft PRs.
+        if (auto_merge and result.get("status") == "complete" and not result.get("findings")
+                and target.get("state", "open") == "open"
+                and not target.get("draft")
+                and (target.get("author_association") or "") in _TRUSTED_COMMAND_ASSOCIATIONS
+                and target.get("node_id") and hasattr(client, "enable_auto_merge")):
+            try:
+                am_state = client.enable_auto_merge(owner, repo, number, target["node_id"], reviewed_sha,
+                                                    installation_id)
+                result["auto_merge_state"] = am_state if am_state in ("armed", "merged") else "armed"
+            except Exception as exc:
+                status_part = f":{exc.status}" if isinstance(exc, GitHubError) else ""
+                detail_part = f":{exc.detail}" if isinstance(exc, GitHubError) and exc.detail else ""
+                print(json.dumps({"outcome": f"auto_merge_failed:{type(exc).__name__}{status_part}{detail_part}"}),
+                      file=sys.stderr)
+                result["auto_merge_state"] = "failed"
+            result["summary"] = cirdan.render_summary(result)
+            try:
+                _update_existing_summary(client, owner, repo, installation_id, result["summary"], existing, bot_login)
+            except Exception:
+                pass
+
+        verdict, _ = cirdan.verdict_of(result)
+        reaction = "rocket" if (verdict == "PASS" and result.get("status") == "complete") else "confused"
+        _react_safely(client, owner, repo, trigger_comment_id, installation_id, reaction)
+
         if store is not None:
             spent_after = context.get("spent_calls") or {}
-            store.add_spent(repo_full, number, {k: v - spent_before.get(k, 0) for k, v in spent_after.items()})
-        return "superseded_head"
-    existing = client.list_comments(owner, repo, number, installation_id)
-    trusted = {bot_login} if bot_login else ("cirdan[bot]", "cirdan")
-    payload_review = cirdan.build_review_payload(result, existing, commit_id=reviewed_sha, trusted_bots=trusted)
-    posted_review = False
-    if payload_review["comments"]:
-        client.create_review(owner, repo, number, installation_id, payload_review)
-        posted_review = True
-    elif event_name == "issue_comment":
-        client.create_issue_comment(owner, repo, number, installation_id, result["summary"])
-    else:
-        _upsert_summary(client, owner, repo, number, installation_id, result["summary"], existing, bot_login)
-    try:
-        client.create_check_run(owner, repo, installation_id, cirdan.build_check_run_payload(result, reviewed_sha))
-    except Exception:
-        pass  # the summary/review already landed; a missing check run is not fatal
-    if (auto_merge and result.get("status") == "complete" and not result.get("findings")
-            and not target.get("draft")
-            and (target.get("author_association") or "") in _TRUSTED_COMMAND_ASSOCIATIONS
-            and target.get("node_id") and hasattr(client, "enable_auto_merge")):
-        try:
-            client.enable_auto_merge(owner, repo, number, target["node_id"], reviewed_sha, installation_id)
-        except Exception as exc:
-            print(json.dumps({"outcome": f"auto_merge_failed:{type(exc).__name__}"}), file=sys.stderr)
-    if store is not None:
-        spent_after = context.get("spent_calls") or {}
-        delta = {k: v - spent_before.get(k, 0) for k, v in spent_after.items()}
-        store.add_spent(repo_full, number, delta)
-        store.set_last_sha(repo_full, number, reviewed_sha)
-    return "reviewed" if posted_review else "reviewed_no_fresh_comments"
+            delta = {k: v - spent_before.get(k, 0) for k, v in spent_after.items()}
+            store.add_spent(repo_full, number, delta)
+            store.set_last_sha(repo_full, number, reviewed_sha)
+        return "reviewed" if posted_review else "reviewed_no_fresh_comments"
+    finally:
+        if check_run_id and not finalized:
+            _finalize_check_run(client, owner, repo, check_run_id, installation_id, {
+                "name": "Cirdan review", "head_sha": reviewed_sha, "status": "completed", "conclusion": "neutral",
+                "output": {"title": "Cirdan review: INCOMPLETE",
+                           "summary": f"Review of commit `{reviewed_sha[:10]}` ended early due to a service error."},
+            })
+
+
+def _update_existing_summary(client, owner, repo, installation_id, summary, existing, bot_login):
+    for comment in existing:
+        if (comment.get("kind", "issues") == "issues"
+                and comment.get("author") == bot_login
+                and cirdan.MARKER in (comment.get("body") or "")):
+            if comment["body"] != summary and comment.get("id"):
+                client.update_issue_comment(owner, repo, comment["id"], installation_id, summary)
+            return True
+    return False
 
 
 def _upsert_summary(client, owner, repo, number, installation_id, summary, existing, bot_login):
-    for comment in existing:
-        if comment.get("author") == bot_login and cirdan.MARKER in (comment.get("body") or ""):
-            if comment["body"] != summary and comment.get("id"):
-                client.update_issue_comment(owner, repo, comment["id"], installation_id, summary)
-            return
-    client.create_issue_comment(owner, repo, number, installation_id, summary)
+    if _update_existing_summary(client, owner, repo, installation_id, summary, existing, bot_login):
+        return None
+    return client.create_issue_comment(owner, repo, number, installation_id, summary)
 
 
 # ---------------------------------------------------------------- HTTP layer
