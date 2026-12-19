@@ -901,7 +901,14 @@ export class Lobby {
     if (!Array.isArray(games)) throw new Error('lobby: persisted games must be an array');
     for (const raw of games) {
       const g = withoutGameIp(repairStoredText(raw));
-      if (!g || typeof g.id !== 'string' || !/^[0-9a-f]{16}$/.test(g.id) || !Array.isArray(g.slots) || g.slots.length !== MAX_SLOTS) {
+      const setup = g?.setup;
+      const rawCap = setup?.mapStartCount;
+      const validSetup = typeof setup === 'object' && setup !== null && !Array.isArray(setup);
+      const validCap = rawCap === undefined || (Number.isInteger(rawCap) && rawCap > MAX_SLOTS && rawCap <= WIDE_SLOTS);
+      const capacity = validCap ? (rawCap ?? MAX_SLOTS) : MAX_SLOTS;
+      if (!g || typeof g.id !== 'string' || !/^[0-9a-f]{16}$/.test(g.id) || !validSetup || !validCap ||
+          !Array.isArray(g.slots) || g.slots.length !== placesOf(capacity) ||
+          g.slots.slice(capacity).some((s) => s?.state !== 'closed')) {
         throw new Error('lobby: stored game is malformed');
       }
       if (this.games.has(g.id)) throw new Error(`lobby: duplicate stored game ${g.id}`);
@@ -922,9 +929,13 @@ export class Lobby {
       if (g.phaseVotes !== undefined) {
         const { phase, votes } = g.phaseVotes ?? {};
         if (!Number.isInteger(phase) || phase !== (g.phases?.length ?? 0) + 1 || !votes || typeof votes !== 'object' || Array.isArray(votes) ||
-            Object.entries(votes).some(([seat, choice]) => !/^[0-7]$/.test(seat) || !Array.isArray(choice) ||
-              !choice.length || choice.length > MAX_SLOTS || !choice.includes(Number(seat)) ||
-              choice.some((i) => !Number.isInteger(i) || i < 0 || i >= MAX_SLOTS) || new Set(choice).size !== choice.length)) {
+            Object.entries(votes).some(([seat, choice]) => {
+              if (!/^(?:0|[1-9][0-9]*)$/.test(seat)) return true;
+              const seatIndex = Number(seat);
+              return seatIndex >= capacity || !Array.isArray(choice) ||
+                !choice.length || choice.length > capacity || !choice.includes(seatIndex) ||
+                choice.some((i) => !Number.isInteger(i) || i < 0 || i >= capacity) || new Set(choice).size !== choice.length;
+            })) {
           throw new Error(`lobby: stored game ${g.id} has invalid phase votes`);
         }
       }
@@ -2628,7 +2639,7 @@ export class Lobby {
   async adminKickGame(id, slotIndex, reason, expectedSeq, expectedAccount, expectedInstall) {
     const g = this.game(id);
     this.assertModerationSequence(g, expectedSeq);
-    const slot = intIn(slotIndex, 0, MAX_SLOTS - 1, 'slot');
+    const slot = intIn(slotIndex, 0, g.slots.length - 1, 'slot');
     const why = modReason(reason);
     const target = g.slots[slot];
     if (target.account !== expectedAccount || (target.install ?? null) !== expectedInstall) {
@@ -3117,7 +3128,7 @@ export async function route(lobby, req) {
           exactFields(input, ['v', 'command_id', 'expected_seq', 'slot', 'expected_account', 'expected_install', 'reason'], 'kick');
           if (!validCommandId(input.command_id)) throw bad('bad_field', 'command_id must be 8 to 64 URL-safe characters');
           if (!Number.isSafeInteger(input.expected_seq) || input.expected_seq < 0) throw bad('bad_field', 'expected_seq must be a non-negative safe integer');
-          intIn(input.slot, 0, MAX_SLOTS - 1, 'slot');
+          intIn(input.slot, 0, WIDE_SLOTS - 1, 'slot');
           str(input.expected_account, 128, 'expected_account');
           if (input.expected_install !== null && !validInstall(input.expected_install)) {
             throw bad('bad_field', 'expected_install must be null or 32 lowercase hex digits');
