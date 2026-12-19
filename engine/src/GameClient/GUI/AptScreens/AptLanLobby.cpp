@@ -416,6 +416,7 @@ void AptLanLobby::backToLobby()
 	m_listDirty = true;
 	m_gameRows.clear(); // until the lobby's list is filled again
 	m_listedHosts.clear();
+	m_listedGames.clear();
 }
 
 void AptLanLobby::enterSetup(bool host)
@@ -547,6 +548,7 @@ void AptLanLobby::fillGamesList()
 	const bool keep = selected >= 0 && selected < (int)m_listedHosts.size();
 	const NetAddress selectedHost = keep ? m_listedHosts[(size_t)selected] : NetAddress();
 	m_listedHosts.clear();
+	m_listedGames.clear();
 	GadgetListBoxReset(m_gamesList);
 	if (GadgetListBoxGetNumColumns(m_gamesList) != 5)
 	{
@@ -624,27 +626,36 @@ void AptLanLobby::fillGamesList()
 
 void AptLanLobby::requestJoinSelected()
 {
-	// RW 0x84931F .. 0x849370: the list's selection (column 3's item data is the game: here its row is the index of TheLAN's list)
+	// RW 0x84931F .. 0x849370: the list's selection (column 3's item data is the game: m_listedGames[row] maps the sorted display row to TheLAN's list)
 	pruneLan();
 	int row = -1;
 	if (m_gamesList)
 	{
 		GadgetListBoxGetSelected(m_gamesList, &row);
 	}
-	if (!m_lan || row < 0 || row >= (int)m_listedGames.size() || m_listedGames[(size_t)row] >= m_lan->games().size())
+	if (!m_lan || row < 0 || row >= (int)m_listedHosts.size())
 	{
 		windows().note("command-ignored", "AptLanLobby join: no game is selected");
 		m_state = 1;
 		return;
 	}
+	const NetAddress host = m_listedHosts[(size_t)row];
+	const std::vector<LANGame> &games = m_lan->games();
+	const auto found = std::find_if(games.begin(), games.end(), [&](const LANGame &g) { return g.host == host; });
+	if (found == games.end())
+	{
+		windows().note("lan-join-failed", "the selected game went away before join");
+		m_state = 1;
+		showError("LAN:JoinFailed", errorLabel(LANAPI::RET_GAME_GONE));
+		return;
+	}
 	// lane UBERJOIN-1 (S-4860): a game in the other performance mode asks first in the game's own Yes / No box: Yes switches to its mode for the game and
 	// joins it, No stays in the list (the announcement already carries the mode; the host refuses a join of another profile identity in any case)
-	const LANGame &chosen = m_lan->games()[(size_t)row];
+	const LANGame &chosen = *found;
 	const SimulationProfile gameMode = chosen.info.simulationProfile;
 	if (gameMode != m_lan->profile().simulationProfile())
 	{
 		const std::u16string body = performanceModeSwitchPrompt(gameMode);
-		const NetAddress host = chosen.host;
 		m_boxes.push_back("mode-switch|" + narrow(body));
 		windows().note("lan-box", "mode-switch|" + narrow(body));
 		m_state = 1;
@@ -663,9 +674,9 @@ void AptLanLobby::requestJoinSelected()
 				return;
 			}
 			pruneLan();
-			const std::vector<LANGame> &games = m_lan->games();
-			const auto it = std::find_if(games.begin(), games.end(), [&](const LANGame &g) { return g.host == host; });
-			if (it == games.end())
+			const std::vector<LANGame> &currentGames = m_lan->games();
+			const auto it = std::find_if(currentGames.begin(), currentGames.end(), [&](const LANGame &g) { return g.host == host; });
+			if (it == currentGames.end())
 			{
 				windows().note("lan-join-failed", "the game went away while the mode box was up");
 				ps->restore();
@@ -673,12 +684,12 @@ void AptLanLobby::requestJoinSelected()
 				return;
 			}
 			m_state = 8;
-			m_lan->requestGameJoin((int)(it - games.begin()));
+			m_lan->requestGameJoin((int)(it - currentGames.begin()));
 		});
 		return;
 	}
 	m_state = 8;
-	m_lan->requestGameJoin((int)m_listedGames[(size_t)row]); // lane MENUWORK-1: the row's game in the sorted list
+	m_lan->requestGameJoin((int)(found - games.begin())); // lane MENUWORK-1: the row's game in the sorted list
 }
 
 void AptLanLobby::restoreMode()
