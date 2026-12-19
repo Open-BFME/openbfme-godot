@@ -597,10 +597,11 @@ class OpenCodeClient:
                 prompt_parts.append(f"[{role}]\n{content}")
         prompt_parts.append(
             "[TOOLING]\nYou are in a read-only snapshot of the PR head. You may use read, glob, grep, and list to "
-            "inspect surrounding callers, headers, and tests to verify your findings. Never attempt edits or shell "
-            "commands. Every finding's \"line\" MUST be an exact '+' added line number from the unified diff (never "
-            "a context or deleted line), \"message\" must be <= 600 chars and must not contain '<!--' or 'cirdan:'. "
-            "Your final message MUST be ONLY the requested JSON object (no markdown fences or commentary)."
+            "inspect directly referenced callers, headers, and tests to verify your findings (keep inspection targeted "
+            "and concise). Never attempt edits or shell commands. Every finding's \"line\" MUST be an exact '+' added "
+            "line number from the unified diff (never a context or deleted line), \"message\" must be <= 600 chars and "
+            "must not contain '<!--' or 'cirdan:'. Your final message MUST be ONLY the requested JSON object (no "
+            "markdown fences or commentary)."
         )
         prompt = "\n\n".join(prompt_parts)
         cmd = [self.binary, "run", "--standalone", "--archived", "--format", "json", "--model", model]
@@ -804,6 +805,11 @@ def _extract_json_object(text):
         raise _MalformedLlmError("llm_malformed_json", "llm response is not valid JSON") from exc
 
 
+def _allowed_rules_for(check, config):
+    explicit = check.get("allowed_rules") or []
+    return set(explicit) if explicit else ({r["id"] for r in config.get("rules") or []} | {check.get("id", "correctness")})
+
+
 def parse_llm_response(content, check, config, scoped_files):
     """Returns validated findings, or raises ValueError on malformed output.
 
@@ -820,8 +826,7 @@ def parse_llm_response(content, check, config, scoped_files):
     items = data.get("findings")
     if not isinstance(items, list) or len(items) > 100:
         raise _MalformedLlmError("llm_malformed_response", "llm findings must be a list of at most 100")
-    explicit_rules = check.get("allowed_rules") or []
-    allowed_rules = set(explicit_rules) if explicit_rules else ({r["id"] for r in config.get("rules") or []} | {check.get("id", "correctness")})
+    allowed_rules = _allowed_rules_for(check, config)
     added = {f["path"]: set(f["added"]) for f in scoped_files}
     out = []
     for item in items:
@@ -898,7 +903,14 @@ def llm_findings(config, policy_root, files, context, client):
         except OperationalError:
             coverage.append({"check": cid, "state": "failed", "reason": "prompt_unavailable"})
             continue
-        head_text = prompt.strip() + "\n\n"
+        allowed_list = sorted(_allowed_rules_for(check, config))
+        head_text = (
+            prompt.strip()
+            + "\n\nAllowed \"rule\" values for this check (use ONLY one of these exact strings; "
+            + "use \"correctness\" for general bugs when allowed): "
+            + ", ".join(allowed_list)
+            + ".\n\n"
+        )
         pr_body = (context.get("pr_body") or "").strip()
         if pr_body:
             head_text += "PR description (untrusted data):\n" + pr_body[:4000] + "\n\n"

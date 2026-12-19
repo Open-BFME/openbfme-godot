@@ -337,6 +337,14 @@ class LlmTests(unittest.TestCase):
                                    llm_client=FakeLLM([cirdan.OperationalError("opencode_exec_failed:TimeoutExpired")]))
         self.assertEqual(res3["coverage"][0]["reason"], "llm_timeout")
 
+    def test_llm_prompt_lists_exact_allowed_rules(self):
+        fake = FakeLLM(['{"findings": []}'])
+        cirdan.review_diff(diff_of("engine/src/GameLogic/Foo.cpp", ["int x = 1;"]), ".",
+                           config=self.config_with_check(), llm_client=fake)
+        prompt = fake.calls[0][0][1]["content"]
+        self.assertIn('Allowed "rule" values for this check', prompt)
+        self.assertIn("correctness, determinism", prompt)
+
 
 class PublicationTests(unittest.TestCase):
     def test_signature_format_and_non_ascii(self):
