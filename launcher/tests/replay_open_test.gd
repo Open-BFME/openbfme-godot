@@ -53,7 +53,7 @@ func _put_string(buffer: StreamPeerBuffer, value: String) -> void:
 	buffer.put_data(bytes)
 
 
-func save_fixture(path: String, version := "v0.4.12-nightly.20261022", commit := SHA, format := 3, date := "2026-10-22") -> void:
+func save_fixture(path: String, version := "v0.4.12-nightly.20261022", commit := SHA, format := 3, date := "2026-10-22", container := 1) -> void:
 	var head := StreamPeerBuffer.new()
 	head.put_u32(format)
 	for field in [version, "synthetic engine", commit, "openbfme-profile 1\nprofile enhanced\n", "enhanced"]:
@@ -71,10 +71,15 @@ func save_fixture(path: String, version := "v0.4.12-nightly.20261022", commit :=
 		head.put_u32(0)
 	if format >= 3:
 		_put_string(head, date)
+	if format >= 4:
+		_put_string(head, "synthetic carryover")
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	file.store_buffer("OBFMESAV".to_ascii_buffer())
-	file.store_32(1)
-	for tag in ["HEAD", "LOG ", "SNAP"]:
+	file.store_32(container)
+	var tags := ["HEAD", "LOG ", "SNAP"]
+	if container == 2:
+		tags.append("LWLD")
+	for tag in tags:
 		var bytes := head.data_array if tag == "HEAD" else PackedByteArray()
 		var hash := HashingContext.new()
 		hash.start(HashingContext.HASH_SHA256)
@@ -125,14 +130,19 @@ func _run() -> void:
 	check(updater.started == [{"version": "v0.4.13", "args": PackedStringArray(["--", "--replay", path])}], "path is a distinct argument, exact build starts")
 	updater.builds = []
 	check(not updater.open_replay(path).ok and updater.started.size() == 1, "refusal starts no process")
+	# Recorder writes 11 for regular games and 12 for living-world battles.
+	for format in [11, 12]:
+		fixture(path, "v0.4.13", SHA, format)
+		var dated := Replay.read_header(path)
+		check(dated.ok and dated.version == "v0.4.13" and dated.commit == SHA and dated.date == "2026-10-22", "dated replay format %d" % format)
 	fixture(path, "v0.4.13", SHA, 9)
 	check(Replay.read_header(path).ok and Replay.read_header(path).date == "", "format 9 routes with unavailable date, never a guessed date")
 	for format in [5, 6, 7, 8]:
 		fixture(path, "", "", format)
 		var r := Replay.read_header(path)
 		check(not r.ok and r.error.contains("legacy") and r.error.contains("launcher") and r.error.contains("no version was guessed") and not r.error.contains("synthetic"), "legacy build provenance explained without identity/hash dump")
-	fixture(path, "v0.4.13", SHA, 99)
-	check(Replay.read_header(path).error.contains("replay version 99"), "future format refusal")
+	fixture(path, "v0.4.13", SHA, 13)
+	check(Replay.read_header(path).error.contains("replay version 13"), "future format refusal")
 	fixture(path, "", SHA)
 	check(not Replay.read_header(path).ok, "empty build version refused")
 	fixture(path, "v0.4.13", "f".repeat(39))
@@ -177,6 +187,22 @@ func _run() -> void:
 		var legacy := Replay.read_header(save_path)
 		check(legacy.ok and legacy.date == "" and Replay.select_build(legacy, builds).ok, "legacy save headers stay routable " + str(format))
 		check(Replay.select_build(legacy, []).error.contains("build date unavailable"), "legacy save has no invented build date " + str(format))
+	save_fixture(save_path, "v0.4.13", SHA, 4, "2026-10-22", 2)
+	var current := Replay.read_header(save_path)
+	check(current.ok and current.date == "2026-10-22" and current.commit == SHA, "container 2 with campaign carryover")
+	# Only container 2 permits the fourth part. The launcher reads just HEAD.
+	var world_save := FileAccess.open(save_path, FileAccess.READ_WRITE)
+	world_save.seek(Replay.MAX_WORLD_SAVE_BYTES - 1)
+	world_save.store_8(0)
+	world_save.close()
+	check(FileAccess.get_size(save_path) == Replay.MAX_WORLD_SAVE_BYTES and Replay.read_header(save_path).ok, "world save at the four-part limit")
+	world_save = FileAccess.open(save_path, FileAccess.READ_WRITE)
+	world_save.seek_end()
+	world_save.store_8(0)
+	world_save.close()
+	check(Replay.read_header(save_path).error.contains(str(Replay.MAX_WORLD_SAVE_BYTES)), "world save over the four-part limit")
+	save_fixture(save_path, "v0.4.13", SHA, 4, "2026-10-22", 3)
+	check(not Replay.read_header(save_path).ok, "future save container refused")
 	save_fixture(save_path, "v0.4.13", SHA, 3, "2026-99-01")
 	check(not Replay.read_header(save_path).ok, "invalid save build date refused")
 	save_fixture(save_path, "v0.4.13", SHA, 99)

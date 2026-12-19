@@ -3,7 +3,9 @@ extends RefCounted
 const L10n := preload("res://scripts/l10n/l10n.gd")
 
 const MAX_BYTES := 256 * 1024 * 1024
-const MAX_SAVE_BYTES := 2 * MAX_BYTES + 1024 * 1024 + 132
+# SaveGameFile adds the LWLD part in container 2. Each part has a 40-byte prefix.
+const MAX_SAVE_BYTES := 2 * MAX_BYTES + 1024 * 1024 + 12 + 3 * 40
+const MAX_WORLD_SAVE_BYTES := MAX_SAVE_BYTES + 64 * 1024 * 1024 + 40
 
 
 static func refused(reason: String) -> Dictionary:
@@ -57,7 +59,12 @@ static func read_header(path: String) -> Dictionary:
 	if file.get_length() < 16:
 		return refused(L10n.t("launcher.replay_open.truncated_file"))
 	var magic := file.get_buffer(8).get_string_from_ascii()
-	var limit := MAX_SAVE_BYTES if magic == "OBFMESAV" else MAX_BYTES
+	var limit := MAX_BYTES
+	if magic == "OBFMESAV":
+		var container := file.get_32()
+		if container not in [1, 2]:
+			return refused(L10n.t("launcher.replay_open.save_container"))
+		limit = MAX_WORLD_SAVE_BYTES if container == 2 else MAX_SAVE_BYTES
 	if file.get_length() > limit:
 		return refused(L10n.t("launcher.replay_open.too_big", {"limit": limit}))
 	if magic == "OBFMESAV":
@@ -65,7 +72,7 @@ static func read_header(path: String) -> Dictionary:
 	if magic != "OBFMEREP":
 		return refused(L10n.t("launcher.replay_open.not_recording"))
 	var format := file.get_32()
-	if not format in [5, 6, 7, 8, 9, 10]:
+	if not format in [5, 6, 7, 8, 9, 10, 11, 12]:
 		return refused(L10n.t("launcher.replay_open.replay_version", {"version": format}))
 	var profile := _string(file, 1024 * 1024)
 	if not profile.ok:
@@ -103,7 +110,7 @@ static func _unknown_build() -> Dictionary:
 
 
 static func _save_header(file: FileAccess) -> Dictionary:
-	if file.get_32() != 1 or file.get_buffer(4).get_string_from_ascii() != "HEAD":
+	if file.get_buffer(4).get_string_from_ascii() != "HEAD":
 		return refused(L10n.t("launcher.replay_open.save_container"))
 	var size := file.get_32()
 	if size > 1024 * 1024 or size < 4 or file.get_length() - file.get_position() < 32 + size:
@@ -118,7 +125,7 @@ static func _save_header(file: FileAccess) -> Dictionary:
 	file.seek(start)
 	var end := start + size
 	var format := file.get_32()
-	if not format in [1, 2, 3]:
+	if not format in [1, 2, 3, 4]:
 		return refused(L10n.t("launcher.replay_open.save_version", {"version": format}))
 	var fields := []
 	for maximum in [128, 1024 * 1024, 40, 1024 * 1024, 1024 * 1024]:
@@ -148,6 +155,10 @@ static func _save_header(file: FileAccess) -> Dictionary:
 		date = _string(file, 10, end)
 		if not date.ok:
 			return date
+	if format >= 4:
+		var carryover := _string(file, 1024 * 1024, end)
+		if not carryover.ok:
+			return carryover
 	if file.get_position() != end:
 		return refused(L10n.t("launcher.replay_open.save_extra"))
 	return _build(fields[0], fields[2], date.value, "save")
