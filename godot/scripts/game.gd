@@ -2651,6 +2651,8 @@ func _enter_game(rep: Dictionary) -> void:
 	var ar: Dictionary = _world.get_audio_report()
 	if not str(ar.get("music_error", "")).is_empty():
 		printerr("GAME in-game music: ", ar.music_error)
+	if not _install_hud(rep):
+		return
 	_world.set_auto_advance(true)
 	_state = State.PLAYING
 	_games_started += 1
@@ -2660,7 +2662,6 @@ func _enter_game(rep: Dictionary) -> void:
 		print("GAME REPORT ", JSON.stringify(rep))
 		for o in rep.start.starting_objects:
 			print("GAME starting object: ", JSON.stringify(_world.get_object(o.id)))
-	_install_hud(rep)
 	# lane END-1: GuiFX.apt (the end screen's movie) is loaded with the game, so ShowEndGame finds it
 	var gfx: Dictionary = _shell.end_game_screen({"kind": "preload"})
 	print("GAME GuiFX for the end screen: level %d %s" % [gfx.get("level", -1), str(gfx.get("error", ""))])
@@ -2799,6 +2800,10 @@ func _caster_seek(target: int, go_live: bool = false) -> void:
 	if restarted:
 		_report = rep
 		_enter_game(rep)
+		if _state != State.PLAYING or _hud == null:
+			layer.queue_free()
+			_caster_seeking = false
+			return
 		if live:
 			_net_state = net_state
 		_caster.history = history
@@ -2835,7 +2840,7 @@ func _caster_seek(target: int, go_live: bool = false) -> void:
 ## HUD-1's install point: the live game exists and Palantir.apt is pushed (the factory table makes it an AptPalantir). The HUD node takes the GameWorld, the camera, the
 ## shell-mode AptMenuPlayer and the local player: it feeds the camera and the mouse / keyboard to the HUD (selection, orders, the Palantir, the radar, the cursors) and draws
 ## the native components of the movie.
-func _install_hud(rep: Dictionary) -> void:
+func _install_hud(rep: Dictionary) -> bool:
 	_hud_installed = false
 	var hud: Node = ClassDB.instantiate("InGameHudNode")
 	add_child(hud)
@@ -2844,8 +2849,9 @@ func _install_hud(rep: Dictionary) -> void:
 	_local_index = int(rep.get("start", {}).get("local_player_index", -1)) # lane UI-4
 	var start: Dictionary = rep.get("start", {})
 	if not start.has("camera_start"):
+		hud.queue_free()
 		_fail("the start report has no camera start (the retail camera has nothing to look at)")
-		return
+		return false
 	# CAM-1: the HUD node owns the camera from here (TacticalCamera: retail limits, zoom, scrolling, rotation); it looks at the player's start waypoint
 	var camera_start: Vector3 = start.camera_start
 	if not _net_state.is_empty():
@@ -2869,7 +2875,8 @@ func _install_hud(rep: Dictionary) -> void:
 	print("GAME HUD installed: ok=%s errors=%s" % [r.ok, r.errors])
 	if not r.ok:
 		hud.queue_free()
-		return
+		_fail("attach_hud failed: " + str(r.get("errors", [])))
+		return false
 	_hud = hud
 	_hud_installed = true
 	if _game_options != null:
@@ -2889,6 +2896,7 @@ func _install_hud(rep: Dictionary) -> void:
 		printerr("GAME move hints: ", mh.errors)
 	_install_pings(hud)
 	_install_cheats(hud)
+	return true
 
 
 ## lane CHEAT-1: the open Cheat Mode (scripts/cheat_panel.gd), only in a game whose setup has it: every player gets the announced lines and the marker, the

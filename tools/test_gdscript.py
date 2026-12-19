@@ -248,3 +248,36 @@ def test_game_environment_excludes_retail_and_window(monkeypatch, tmp_path):
 def test_game_failure_is_not_a_skip(status, output):
     with pytest.raises(AssertionError):
         check_result(subprocess.CompletedProcess([], status, output, ""))
+
+
+def test_hud_install_gates_playing_state_and_caster_seek():
+    src = (GAME / "scripts" / "game.gd").read_text(encoding="utf-8")
+
+    def extract_func(name: str) -> str:
+        m = re.search(rf"^func {re.escape(name)}\([^\n]*\n(?:(?:[ \t].*|)\n)*", src, re.M)
+        assert m, f"missing func {name}"
+        return m.group(0)
+
+    enter_game = extract_func("_enter_game")
+    install_hud = extract_func("_install_hud")
+    caster_seek = extract_func("_caster_seek")
+
+    # _install_hud must return bool and fail + free hud on both missing camera_start and attach failure.
+    assert install_hud.splitlines()[0].endswith("-> bool:")
+    assert "if not start.has(\"camera_start\"):\n\t\thud.queue_free()\n\t\t_fail(" in install_hud
+    assert "if not r.ok:\n\t\thud.queue_free()\n\t\t_fail(" in install_hud
+    assert "\treturn true\n" in install_hud
+
+    # _enter_game must gate auto-advance and State.PLAYING on _install_hud(rep).
+    hud_idx = enter_game.find("if not _install_hud(rep):")
+    adv_idx = enter_game.find("_world.set_auto_advance(true)")
+    play_idx = enter_game.find("_state = State.PLAYING")
+    assert hud_idx != -1 and adv_idx != -1 and play_idx != -1
+    assert hud_idx < adv_idx and hud_idx < play_idx
+
+    # _caster_seek must guard _hud after replay restart's _enter_game(rep).
+    restart_idx = caster_seek.find("_enter_game(rep)")
+    guard_idx = caster_seek.find("if _state != State.PLAYING or _hud == null:", restart_idx)
+    free_cam_idx = caster_seek.find("_hud.set_free_camera(", restart_idx)
+    assert restart_idx != -1 and guard_idx != -1 and free_cam_idx != -1
+    assert restart_idx < guard_idx < free_cam_idx
