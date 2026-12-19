@@ -17,6 +17,10 @@
 #include "GameEngineDevice/W3DDevice/GameClient/W3DObjectLighting.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -662,4 +666,74 @@ TEST_CASE("wotr2: the strategic map's light set from LivingWorldMapInfo (retail 
 	W3DObjectLightingUtil::fromLivingWorldMap(ambient, dark, dirs, env);
 	CHECK(env.objects.count == 2);
 	CHECK(env.objects.color[1][0] == doctest::Approx(0.6f)); // tolerance: float multiply
+}
+
+TEST_CASE("wotr2: ShellMode releases every screen before shell, layer and window manager")
+{
+	std::ifstream file(std::string(OPENBFME_DOCS_DIR) + "/../engine/src/GodotDevice/GodotAptPlayer.cpp", std::ios::binary);
+	REQUIRE(file.good());
+	std::stringstream ss;
+	ss << file.rdbuf();
+	const std::string src = ss.str();
+
+	const std::size_t structPos = src.find("struct ShellMode");
+	REQUIRE(structPos != std::string::npos);
+	const std::size_t dtorPos = src.find("~ShellMode()", structPos);
+	REQUIRE(dtorPos != std::string::npos);
+	const std::size_t dtorOpen = src.find('{', dtorPos);
+	REQUIRE(dtorOpen != std::string::npos);
+	int depth = 0;
+	std::size_t dtorClose = std::string::npos;
+	for (std::size_t i = dtorOpen; i < src.size(); ++i)
+	{
+		if (src[i] == '{') ++depth;
+		else if (src[i] == '}' && --depth == 0)
+		{
+			dtorClose = i;
+			break;
+		}
+	}
+	REQUIRE(dtorClose != std::string::npos);
+	const std::string members = src.substr(structPos, dtorPos - structPos);
+	const std::string dtor = src.substr(dtorOpen, dtorClose - dtorOpen + 1);
+
+	const std::size_t shellReset = dtor.find("shell.reset();");
+	const std::size_t layerReset = dtor.find("layer.reset();");
+	const std::size_t wmReset = dtor.find("wm.reset();");
+	REQUIRE(shellReset != std::string::npos);
+	REQUIRE(layerReset != std::string::npos);
+	REQUIRE(wmReset != std::string::npos);
+	CHECK(shellReset < layerReset); // tolerance: teardown order (shell before layer)
+	CHECK(layerReset < wmReset); // tolerance: teardown order (layer before window manager)
+
+	// Collect every std::unique_ptr<Apt...> screen member (except AptGadgetLayer, which is `layer`)
+	// plus the known non-Apt-prefixed overlay members.
+	std::vector<std::string> screens = { "banner", "conflictResults", "strategicHud", "quitMenu",
+		"disconnect", "chat", "guiFX", "cursorTooltip", "notificationBox" };
+	std::size_t scan = 0;
+	while ((scan = members.find("std::unique_ptr<Apt", scan)) != std::string::npos)
+	{
+		const std::size_t gt = members.find('>', scan);
+		REQUIRE(gt != std::string::npos);
+		const std::string typeName = members.substr(scan + 16, gt - (scan + 16));
+		std::size_t nameStart = gt + 1;
+		while (nameStart < members.size() && (members[nameStart] == ' ' || members[nameStart] == '\t')) ++nameStart;
+		std::size_t nameEnd = nameStart;
+		while (nameEnd < members.size() && (std::isalnum((unsigned char)members[nameEnd]) || members[nameEnd] == '_')) ++nameEnd;
+		const std::string memberName = members.substr(nameStart, nameEnd - nameStart);
+		if (typeName != "AptGadgetLayer" && !memberName.empty() &&
+			std::find(screens.begin(), screens.end(), memberName) == screens.end())
+		{
+			screens.push_back(memberName);
+		}
+		scan = nameEnd;
+	}
+
+	for (const std::string &name : screens)
+	{
+		INFO("ShellMode member: " << name);
+		const std::size_t resetPos = dtor.find(name + ".reset();");
+		CHECK(resetPos != std::string::npos);
+		CHECK(resetPos < shellReset); // tolerance: teardown order (every screen before shell)
+	}
 }
