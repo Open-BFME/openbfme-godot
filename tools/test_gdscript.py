@@ -281,3 +281,30 @@ def test_hud_install_gates_playing_state_and_caster_seek():
     free_cam_idx = caster_seek.find("_hud.set_free_camera(", restart_idx)
     assert restart_idx != -1 and guard_idx != -1 and free_cam_idx != -1
     assert restart_idx < guard_idx < free_cam_idx
+
+
+def test_options_screen_save_failure_keeps_page_open_and_omits_success_log():
+    src = (GAME / "scripts" / "openbfme_options_screen.gd").read_text(encoding="utf-8")
+    m = re.search(r"^func close\(keep: bool\) -> void:\n(?:(?:[ \t].*|)\n)*", src, re.M)
+    assert m, "missing func close(keep: bool)"
+    close_body = m.group(0)
+
+    # Display save failure must return before mutating shared settings, logging "accepted and saved", or closing.
+    disp_err = close_body.find("if not changed.is_empty() and not settings_path.is_empty() and not _pending.save_keys(settings_path, changed):")
+    disp_mutate = close_body.find("settings.from_dict(values)")
+    disp_ok = close_body.find('print("GAME DISPLAY accepted and saved:')
+    assert disp_err != -1 and disp_mutate != -1 and disp_ok != -1 and disp_err < disp_mutate < disp_ok
+    disp_block = close_body[disp_err:disp_mutate]
+    assert "\t\t\treturn\n" in disp_block
+    assert "_save_error =" in disp_block
+
+    # Options.ini commit failure must return before logging "accepted and saved" or closing the page.
+    opt_err = close_body.find("if not w.get(\"ok\", false):")
+    opt_ok = close_body.find('print("GAME OPTIONS accepted and saved:')
+    assert opt_err != -1 and opt_ok != -1 and opt_err < opt_ok
+    opt_block = close_body[opt_err:opt_ok]
+    assert "\t\t\t\treturn\n" in opt_block
+    assert "_save_error =" in opt_block
+
+    # _spec() must surface _save_error in the note shown on the page.
+    assert "if not _save_error.is_empty():" in src
