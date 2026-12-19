@@ -461,8 +461,17 @@ private:
 	GameWindow *m_chatPlayers = nullptr;
 	GameWindow *m_chatEntry = nullptr;
 	std::vector<std::pair<std::u16string, Color>> m_chatHistory;
-	std::array<int, MAX_SLOTS> m_playerComboKind{ { -1, -1, -1, -1, -1, -1, -1, -1 } }; // lane MP-2: 1 the name entry, 0 the slot states
-	std::array<int, MAX_SLOTS> m_slotHero{ { -1, -1, -1, -1, -1, -1, -1, -1 } };        // lane CAH-1: GameSlot + 0x5C
+	static constexpr std::array<int, MAX_SLOTS> filledSlots(int value)
+	{
+		std::array<int, MAX_SLOTS> a{};
+		for (int &v : a)
+		{
+			v = value;
+		}
+		return a;
+	}
+	std::array<int, MAX_SLOTS> m_playerComboKind = filledSlots(-1); // lane MP-2: 1 the name entry, 0 the slot states
+	std::array<int, MAX_SLOTS> m_slotHero = filledSlots(-1);        // lane CAH-1: GameSlot + 0x5C
 	bool m_heroStopReported = false;
 	// lane RULES-1: AptMpGameRules + 0x64 / + 0x70 (the combo and check widgets by row), + 0x7C (the widget of each rule), + 0x88 (input gate), + 0x89
 	// (populated), and the per-rule states of the RotWK panel (1 shown, 2 disabled by GlobalData, 3 hidden: ClanGame outside online play)
