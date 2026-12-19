@@ -38,6 +38,7 @@ const SOCIAL_CHOICES := {
 var _social_original: Dictionary = {}
 var _social_pending: Dictionary = {}
 var _social_save_error := ""
+var _save_error := ""
 var _social_unsupported := false ## ONLINEMENU-1: the lobby the player is signed in to has no social service
 const UNSUPPORTED_HELP := "Online privacy is not available on this server yet."
 ## lane OPTS-5: the help lines of OpenBFME's own rows and the tabs' notes (NOT RETAIL; one table: the original game's rows take theirs from the game's
@@ -187,6 +188,7 @@ func _process(_delta: float) -> void:
 				_on_value(String(e.key), int(e.value))
 			"tab":
 				if int(e.value) >= 0 and int(e.value) < TABS.size():
+					_save_error = ""
 					_show_tab(TABS[int(e.value)])
 			"cancel":
 				close(false)
@@ -209,6 +211,7 @@ func open(first_tab := 0) -> void:
 	_social_unsupported = bool(social.get("unsupported", false)) # ONLINEMENU-1: the lobby has no social service
 	_social_pending = _social_original.duplicate(true)
 	_social_save_error = ""
+	_save_error = ""
 	var root := get_tree().root
 	_original = settings.copy()
 	_runtime = DisplaySettings.snapshot(root)
@@ -233,25 +236,41 @@ func close(keep: bool) -> void:
 	if game_options != null:
 		game_options.hold_gamma = false # the saved brightness is back in effect from here (ACCEPT: the shell's Save; CANCEL: its Cancel)
 	if keep:
+		_save_error = ""
+		_social_save_error = ""
 		if not _social_pending.is_empty():
 			if _social_pending.get("privacy") != _social_original.get("privacy"):
 				if not _save_social({"action": "set_privacy", "privacy": _social_pending.privacy}): return
+				_social_original["privacy"] = _social_pending.privacy.duplicate(true)
 			if _social_pending.get("hidden") != _social_original.get("hidden"):
 				if not _save_social({"action": "set_presence", "state": "online", "hidden": _social_pending.hidden}): return
+				_social_original["hidden"] = _social_pending.hidden
 		var values: Dictionary = _pending.to_dict()
 		var changed: Array = []
 		for key in values:
 			if values[key] != _opening_values[key]:
 				changed.append(key)
+		if not changed.is_empty() and not settings_path.is_empty() and not _pending.save_keys(settings_path, changed):
+			var err: String = str(_pending.errors[-1]) if not _pending.errors.is_empty() else "save failed"
+			printerr("GAME DISPLAY ", err)
+			_save_error = "Display settings were not saved: " + err
+			if game_options != null: game_options.hold_gamma = _menu
+			_show_tab("Display")
+			return
 		settings.from_dict(values)
-		if not changed.is_empty() and not settings_path.is_empty() and not settings.save_keys(settings_path, changed):
-			printerr("GAME DISPLAY ", settings.errors[-1])
+		_original = settings.copy()
+		_opening_values = values.duplicate()
 		print("GAME DISPLAY accepted and saved: ", JSON.stringify(settings.to_dict()))
 		if game_options != null:
 			var owned := _owned_extras()
 			var w: Dictionary = game_options.commit(owned)
 			if not w.get("ok", false):
-				printerr("GAME OPTIONS Options.ini: ", w.get("error", "?"))
+				var err: String = str(w.get("error", "?"))
+				printerr("GAME OPTIONS Options.ini: ", err)
+				_save_error = "Options were not saved: " + err
+				game_options.hold_gamma = _menu
+				_show_tab(_tab)
+				return
 			print("GAME OPTIONS accepted and saved: ", JSON.stringify(owned))
 			game_options.apply_global(game_options.current())
 	else:
@@ -441,6 +460,8 @@ func _spec() -> Dictionary:
 			rows = _performance_rows()
 		"Controls":
 			rows = []
+	if not _save_error.is_empty():
+		note = _save_error
 	var spec := {
 		"subtitle": SUBTITLE,
 		"tabs_header": "OpenBFME",
