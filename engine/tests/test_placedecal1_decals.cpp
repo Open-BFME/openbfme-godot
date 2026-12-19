@@ -320,9 +320,13 @@ TEST_CASE("placedecal1: the terrain and wall shaders' sel_alpha_at reads the y s
 	CHECK(s.find("return vec4(cur - surface * keep, 1.0 - keep);") != std::string::npos);
 	CHECK(s.find("return vec4(cur - surface * (1.0 - keep)") == std::string::npos);
 	// the terrain passes the gamma ground it draws the decals over; the wall's generated line (w3dshadergen.cpp) passes its clamped output
-	std::ifstream terrain(std::string(OPENBFME_DOCS_DIR) + "/../godot/shaders/terrain.gdshader", std::ios::binary);
-	REQUIRE(terrain.good());
-	std::stringstream ts;
-	ts << terrain.rdbuf();
-	CHECK(ts.str().find("vec4 sela = sel_alpha_at(vec3(v_sage_xy, 0.0), false, gamma);") != std::string::npos);
+	for (const char *name : {"terrain.gdshader", "terrain_low.gdshader"})
+	{
+		INFO(std::string(name));
+		std::ifstream terrain(std::string(OPENBFME_DOCS_DIR) + "/../godot/shaders/" + name, std::ios::binary);
+		REQUIRE(terrain.good());
+		std::stringstream ts;
+		ts << terrain.rdbuf();
+		CHECK(ts.str().find("vec4 sela = sel_alpha_at(vec3(v_sage_xy, 0.0), false, gamma);") != std::string::npos);
+	}
 }
