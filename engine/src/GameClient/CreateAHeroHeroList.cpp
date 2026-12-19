@@ -157,18 +157,6 @@ bool CreateAHeroHeroList::save(const CreateAHeroHero &hero, std::string *error, 
 	std::filesystem::create_directories(dir, ec);
 	const std::string name = fileNameOf(hero.uniqueID);
 	const std::vector<std::uint8_t> bytes = hero.save();
-	{
-		std::ofstream out(dir / std::filesystem::u8path(name), std::ios::binary | std::ios::trunc);
-		out.write((const char *)bytes.data(), (std::streamsize)bytes.size());
-		if (!out.good())
-		{
-			if (error)
-			{
-				*error = "cannot write " + (dir / std::filesystem::u8path(name)).u8string();
-			}
-			return false;
-		}
-	}
 	CreateAHeroListEntry e;
 	std::string err;
 	if (!e.hero.load(bytes, &err)) // the list holds the record as a later load reads it (version, flags, checksum)
@@ -177,6 +165,27 @@ bool CreateAHeroHeroList::save(const CreateAHeroHero &hero, std::string *error, 
 		{
 			*error = "the saved hero does not load back: " + err;
 		}
+		return false;
+	}
+	// A buffered write may fail only at close. Keep the old hero until the complete record is ready.
+	const auto target = dir / std::filesystem::u8path(name);
+	const auto temp = dir / (newUniqueID() + ".tmp");
+	std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+	if (!out)
+	{
+		if (error) *error = "cannot write " + temp.u8string();
+		return false;
+	}
+	out.write((const char *)bytes.data(), (std::streamsize)bytes.size());
+	out.close();
+	if (out)
+	{
+		std::filesystem::rename(temp, target, ec);
+	}
+	if (!out || ec)
+	{
+		if (error) *error = !out ? "cannot write " + temp.u8string() : "cannot replace " + target.u8string() + ": " + ec.message();
+		std::filesystem::remove(temp, ec);
 		return false;
 	}
 	e.fileName = name;

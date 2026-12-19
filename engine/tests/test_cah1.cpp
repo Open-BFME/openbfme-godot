@@ -38,6 +38,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <random>
 
 namespace
@@ -80,6 +81,63 @@ int positionOf(const CreateAHeroSystem &sys, const CreateAHeroSubClass &sub, con
 	return -1;
 }
 } // namespace
+
+TEST_CASE("cah1: replacing a hero leaves the previous file intact until the new record is complete")
+{
+	TempDir dir;
+	CreateAHeroHeroList list;
+	std::vector<std::string> errors;
+	list.load(nullptr, dir.path, &errors);
+	CreateAHeroHero hero;
+	hero.uniqueID = CreateAHeroHeroList::newUniqueID();
+	hero.name = u"First";
+	std::string error;
+	REQUIRE_MESSAGE(list.save(hero, &error), error);
+	const auto folder = std::filesystem::u8path(dir.path);
+	const auto target = folder / CreateAHeroHeroList::fileNameOf(hero.uniqueID);
+	const auto readBytes = [](const std::filesystem::path &path) {
+		std::ifstream in(path, std::ios::binary);
+		REQUIRE(in.good());
+		return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), {});
+	};
+	const auto first = readBytes(target);
+	const auto previous = folder / "previous";
+	std::error_code ec;
+	std::filesystem::create_hard_link(target, previous, ec);
+	hero.name = u"Second";
+	REQUIRE_MESSAGE(list.save(hero, &error), error);
+	if (ec)
+	{
+		MESSAGE("SKIP: previous file identity check needs hard links: " << ec.message());
+	}
+	else
+	{
+		CHECK_FALSE(std::filesystem::equivalent(target, previous));
+		CHECK(readBytes(previous) == first);
+	}
+	CHECK(readBytes(target) == hero.save());
+
+	// The record reader rejects empty bling groups. Do not overwrite the good record first.
+	auto invalid = hero;
+	invalid.setBling("", 1);
+	CHECK_FALSE(list.save(invalid, &error));
+	CHECK(readBytes(target) == hero.save());
+	error.clear();
+
+	// A directory at the destination forces replacement to fail after the temporary write.
+	std::filesystem::remove(target);
+	REQUIRE(std::filesystem::create_directory(target));
+	hero.name = u"Third";
+	CHECK_FALSE(list.save(hero, &error));
+	CHECK_FALSE(error.empty());
+	REQUIRE(list.size() == 1);
+	CHECK(list.at(0)->hero.name == u"Second");
+	CHECK(std::filesystem::is_directory(target));
+	for (const auto &entry : std::filesystem::directory_iterator(folder))
+	{
+		CHECK((entry.path() == previous || entry.path() == target));
+	}
+}
 
 TEST_CASE("cah1: a profile hero is saved as MyHero_<id>.cah, listed after the system heroes, loads back equal and is deleted with its file")
 {
