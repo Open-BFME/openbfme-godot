@@ -6,10 +6,14 @@
 // installs.
 
 #include "doctest.h"
+#include "AptPlayerTestUtil.h"
 
+#include "GameClient/GUI/AptGadgetLayer.h"
 #include "GameClient/GUI/AptMessageBox.h"
 #include "GameClient/GUI/WindowManager.h"
 #include "GameClient/GUI/MenuNavigator.h"
+#include "GameClient/GUI/Shell/Shell.h"
+#include "GameClient/GUI/ShellEnvironment.h"
 #include "Libraries/Source/Apt/Apt.h"
 #include "Libraries/Source/Apt/AptCharacterInst.h"
 #include "Libraries/Source/Apt/AptRenderList.h"
@@ -571,6 +575,161 @@ TEST_CASE("uberjoin1 retail: the LAN list tags an Uber game; Join from Normal as
 	CHECK(js->boxesShown()[3] == "mode-switch-failed|The performance mode could not be switched: " + refuse);
 	CHECK(!joinLan->currentGame());
 	CHECK(joinLan->profile().simulationProfile() == SimulationProfile::Faithful);
+}
+
+TEST_CASE("uberjoin1: sorted LAN list maps display rows to the advertised game for mode prompt and join")
+{
+	using namespace apttest;
+	MountedArchive a;
+	a.install = "rotwk";
+	a.canonicalPath = "test.big";
+	a.size = 1;
+	a.md5 = "0123456789abcdef0123456789abcdef";
+	const ProfileIdentity normal = ProfileIdentity::compute({ a }, RandomAlgorithm::ZH_CarryChain, {}, SimulationProfile::Faithful);
+	const ProfileIdentity uber = ProfileIdentity::compute({ a }, RandomAlgorithm::ZH_CarryChain, {}, SimulationProfile::Uber);
+
+	std::unique_ptr<LANAPI> hostNormal = testLan(normal, u"NormalHost", 7, 10);
+	std::unique_ptr<LANAPI> hostUber = testLan(uber, u"UberHost", 7, 10);
+	std::unique_ptr<LANAPI> joinLan = testLan(normal, u"Joiner", 7, 10);
+
+	// Synthetic LanLobby + GuiFX movies so this test runs without retail archives.
+	MemorySource source;
+	TestMovie emptyMovie;
+	emptyMovie.setRootFrames({ {} });
+	source.add("AptLevel0", emptyMovie);
+	source.add("GuiFX", emptyMovie);
+	TestMovie lobbyMovie;
+	const auto shape = lobbyMovie.addCharacter(lobbyMovie.addShape(0, 0, 300, 120, 0));
+	const auto sprite = lobbyMovie.addCharacter(lobbyMovie.addSprite({ { lobbyMovie.addPlaceItem(placeChar(shape, 1, "bounds")) } }));
+	lobbyMovie.addExport("GamesList", sprite);
+	auto placement = placeChar(sprite, 1, "gamesList");
+	placement.flags |= APT_PLACE_HASCLIPACTION;
+	placement.events.push_back({ APT_CLIP_CONSTRUCT, 0, program(lobbyMovie, [](Asm &code) {
+		code.pushString("_type").setStringVar("GamesList");
+		code.pushString("_Init").setStringVar("AptLanLobby::InitGadgets");
+		code.pushString("_WindowId").setStringVar("LanLobby::CustomGamesList");
+	}) });
+	lobbyMovie.setRootFrames({ {
+		lobbyMovie.addPlaceItem(placement),
+		lobbyMovie.addActionItem(program(lobbyMovie, [](Asm &code) {
+			fscmd(code, "AptLanLobby::OnInitialized");
+			code.op(APT_OP_STOP);
+		})),
+	} });
+	source.add("LanLobby", lobbyMovie);
+
+	RecordingShellServices services;
+	WindowManager wm(source, services);
+	GadgetSkinData skins;
+	AptGadgetLayer layer(wm, source, skins);
+	wm.setGadgetLayer(&layer);
+	wm.registerComponent("GamesList", [&](AptComponentRequest &) -> std::shared_ptr<GameWindow> {
+		WinInstanceData instance;
+		instance.m_style = GWS_SCROLL_LISTBOX;
+		ListboxData data;
+		data.columns = 5;
+		data.columnWidthPercentage = { 14, 37, 42, 6, 1 };
+		data.listLength = 16;
+		return std::shared_ptr<GameWindow>(layer.gadgets().gogoGadgetListBox(nullptr, WIN_STATUS_ENABLED, 0, 0, 300, 120, &instance, &data, nullptr, false),
+			[&layer](GameWindow *w) { layer.gadgets().winDestroy(w); });
+	});
+
+	int switchRequests = 0, restores = 0;
+	SimulationProfile current = SimulationProfile::Faithful;
+	ProfileSwitch ps;
+	ps.current = [&]() { return current; };
+	ps.digestOf = [&](SimulationProfile p) { return (p == SimulationProfile::Uber ? uber : normal).digest; };
+	ps.request = [&](SimulationProfile p, std::string *why) {
+		++switchRequests;
+		if (!joinLan->setProfile(p == SimulationProfile::Uber ? uber : normal))
+		{
+			*why = "in a game";
+			return false;
+		}
+		current = p;
+		return true;
+	};
+	ps.restore = [&]() {
+		++restores;
+		current = SimulationProfile::Faithful;
+		joinLan->setProfile(normal);
+	};
+
+	ShellEnvironment env;
+	env.lan = joinLan.get();
+	env.services = &services;
+	env.profileSwitch = &ps;
+	AptScreenFactoryTable factories;
+	factories.registerFactory("LanLobby.apt", [](AptScreenContext &ctx) {
+		return std::make_unique<AptLanLobby>(ctx.windows, ctx.shell, ctx.environment);
+	});
+	Shell shell(wm, factories, services, env);
+	shell.push("LanLobby.apt");
+	REQUIRE(shell.errors().empty());
+	auto *screen = dynamic_cast<AptLanLobby *>(shell.top());
+	REQUIRE(screen);
+
+	auto pump = [&](const std::function<bool()> &done, int limit = 400) {
+		for (int i = 0; i < limit; ++i)
+		{
+			const std::uint64_t now = NetMilliseconds();
+			hostNormal->update(now);
+			hostUber->update(now);
+			wm.update(16);
+			NetSleepMilliseconds(2);
+			if (done()) return true;
+		}
+		return false;
+	};
+	REQUIRE(pump([&] { return screen->state() == 1 && screen->gamesList() != nullptr; }));
+
+	// Advertise NormalHost (2/8 players: host + 1 AI) first so joinLan->games()[0] is NormalHost.
+	SkirmishGameInfo normalInfo;
+	normalInfo.mapName = "maps/map mp adorn river/map mp adorn river.map";
+	normalInfo.mapStartCount = 8;
+	normalInfo.slots[1].state = SLOT_EASY_AI;
+	normalInfo.slots[2].state = SLOT_OPEN;
+	hostNormal->requestGameCreate(normalInfo);
+	REQUIRE(pump([&] { return joinLan->games().size() == 1; }));
+
+	// Advertise UberHost (1/8 players) second so joinLan->games()[1] is UberHost.
+	// Default Players sort (ascending) puts UberHost at display row 0 and NormalHost at display row 1.
+	SkirmishGameInfo uberInfo;
+	uberInfo.mapName = "maps/map mp adorn river/map mp adorn river.map";
+	uberInfo.mapStartCount = 8;
+	uberInfo.slots[1].state = SLOT_OPEN;
+	hostUber->requestGameCreate(uberInfo);
+	REQUIRE(pump([&] { return screen->gameRows().size() == 2; }));
+
+	REQUIRE(joinLan->games()[0].name == u"NormalHost");
+	REQUIRE(joinLan->games()[1].name == u"UberHost");
+	REQUIRE(screen->gameRows()[0].find("UberHost|1/8|") == 0);
+	REQUIRE(screen->gameRows()[1].find("NormalHost|2/8|") == 0);
+
+	// Selecting display row 0 (UberHost) must prompt for Uber mode switch and join UberHost.
+	GadgetListBoxSetSelected(screen->gamesList(), 0);
+	CHECK(wm.invokeCallback("AptLanLobby::OnJoinGameBttn", ""));
+	REQUIRE(pump([&] { return screen->boxesShown().size() == 1; }));
+	CHECK(screen->boxesShown()[0].find("mode-switch|This game uses Uber performance mode.") == 0);
+	REQUIRE(screen->messageBox() != nullptr);
+	wm.fscommand("_level" + std::to_string(screen->messageBox()->level()) + ".MessageBox_OnButtonYes", "");
+	REQUIRE(pump([&] { return screen->state() == 4 && hostUber->currentGame()->info.slots[1].isHuman(); }));
+	CHECK(switchRequests == 1);
+	CHECK(current == SimulationProfile::Uber);
+	CHECK_FALSE(hostNormal->currentGame()->info.slots[2].isHuman());
+
+	// Leave UberHost and verify mode restores to Faithful.
+	CHECK(wm.invokeCallback("AptLanLobby::OnCancelBttn", ""));
+	REQUIRE(pump([&] { return screen->state() == 1 && screen->gameRows().size() == 2; }));
+	CHECK(current == SimulationProfile::Faithful);
+
+	// Selecting display row 1 (NormalHost) must join NormalHost directly without any mode-switch prompt.
+	GadgetListBoxSetSelected(screen->gamesList(), 1);
+	CHECK(wm.invokeCallback("AptLanLobby::OnJoinGameBttn", ""));
+	REQUIRE(pump([&] { return screen->state() == 4 && hostNormal->currentGame()->info.slots[2].isHuman(); }));
+	CHECK(screen->boxesShown().size() == 1);
+	CHECK(switchRequests == 1);
+	CHECK(current == SimulationProfile::Faithful);
 }
 
 namespace
