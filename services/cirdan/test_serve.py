@@ -118,14 +118,38 @@ class ProcessTests(unittest.TestCase):
                          "skipped_untrusted_sender")
 
         client2 = FakeClient()
+        client2.reactions = []
+        client2.updated_comments = []
         client2.get_pr_diff = lambda *a, **k: "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,2 @@\n x\n+y\n"
-        client2.list_comments = lambda *a, **k: [{"author": "cirdan[bot]", "id": 99, "body": "<!-- cirdan -->\nold"}]
-        trusted = {**untrusted, "comment": {"body": "/cirdan review", "author_association": "COLLABORATOR"},
+        client2.list_comments = lambda *a, **k: [
+            {"author": "cirdan[bot]", "id": 55, "kind": "pulls", "body": "<!-- cirdan -->\nreview comment"},
+            {"author": "cirdan[bot]", "id": 99, "kind": "issues", "body": "<!-- cirdan -->\nold"},
+        ]
+        client2.update_issue_comment = lambda o, r, cid, i, body: client2.updated_comments.append((cid, body))
+        client2.add_comment_reaction = lambda o, r, cid, i, content: client2.reactions.append((cid, content))
+        trusted = {**untrusted, "comment": {"id": 777, "body": "/cirdan review", "author_association": "COLLABORATOR"},
                    "sender": {"login": "admiraly"}}
         outcome = serve.process_event("issue_comment", trusted, client2, self.config(), ".", None, "cirdan[bot]")
         self.assertEqual(outcome, "reviewed_no_fresh_comments")
-        self.assertEqual(len(client2.issue_comments), 1)
-        self.assertIn("commit `abc123`", client2.issue_comments[0])
+        self.assertEqual(client2.issue_comments, [])  # updated single sticky comment instead of duplicating
+        self.assertEqual(len(client2.updated_comments), 1)
+        self.assertEqual(client2.updated_comments[0][0], 99)  # skipped kind=="pulls" id 55
+        self.assertIn("`abc123`", client2.updated_comments[0][1])
+        self.assertEqual(client2.reactions, [(777, "eyes"), (777, "confused")])
+
+    def test_in_progress_check_run_lifecycle_and_large_diff_incomplete(self):
+        client = FakeClient()
+        client.updated_checks = []
+        client.create_check_run = lambda o, r, i, payload: (client.check_runs.append(payload), {"id": 501})[1]
+        client.update_check_run = lambda o, r, cid, i, payload: client.updated_checks.append((cid, payload))
+        client.get_pr_diff = lambda *a, **k: (_ for _ in ()).throw(serve.GitHubError(406))
+        outcome = serve.process_event("pull_request", pr_payload(), client, self.config(), ".", None, "cirdan[bot]")
+        self.assertEqual(outcome, "reviewed_diff_unavailable")
+        self.assertEqual(client.check_runs[0]["status"], "in_progress")
+        self.assertEqual(client.updated_checks[0][0], 501)
+        self.assertEqual(client.updated_checks[0][1]["status"], "completed")
+        self.assertEqual(client.updated_checks[0][1]["output"]["title"], "Cirdan review: INCOMPLETE")
+        self.assertIn("diff_too_large_http_406", client.issue_comments[0])
 
     def test_auto_merge_only_on_complete_pass_for_trusted_non_draft_pr(self):
         class CleanLLM:
@@ -136,23 +160,66 @@ class ProcessTests(unittest.TestCase):
         cfg["checks"] = [{"id": "correctness", "model": "m1", "trigger": "always", "scope": ["**"], "prompt": "check"}]
         clean_diff = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,2 @@\n x\n+y\n"
 
-        def run_case(assoc="COLLABORATOR", draft=False, llm=CleanLLM(), diff=clean_diff):
+        def run_case(assoc="COLLABORATOR", draft=False, llm=CleanLLM(), diff=clean_diff, state="open"):
             client = FakeClient()
+            client.events = []
             client.auto_merged = []
             client.get_pr_diff = lambda *a, **k: diff
             client.get_pr = lambda o, r, n, i: {
-                "number": n, "node_id": "PR_node123", "draft": draft, "author_association": assoc,
+                "number": n, "node_id": "PR_node123", "draft": draft, "state": state, "author_association": assoc,
                 "head": {"sha": "abc123"}, "body": "", "base": {"repo": {"full_name": f"{o}/{r}"}},
             }
-            client.enable_auto_merge = lambda o, r, n, nid, sha, i: client.auto_merged.append((n, nid, sha))
+            client.create_issue_comment = lambda o, r, n, i, body: (client.events.append("comment"), client.issue_comments.append(body), {"id": 88})[2]
+            client.create_check_run = lambda o, r, i, payload: (client.events.append("check"), client.check_runs.append(payload))
+            client.enable_auto_merge = lambda o, r, n, nid, sha, i: (client.events.append("auto_merge"), client.auto_merged.append((n, nid, sha)), "armed")[2]
             serve.process_event("pull_request", pr_payload(), client, cfg, ".", llm, "cirdan[bot]", auto_merge=True)
-            return client.auto_merged
+            return client
 
-        self.assertEqual(run_case(), [(42, "PR_node123", "abc123")])
-        self.assertEqual(run_case(assoc="NONE"), [])
-        self.assertEqual(run_case(draft=True), [])
-        self.assertEqual(run_case(llm=None), [])
-        self.assertEqual(run_case(diff=DIFF), [])
+        ok = run_case()
+        self.assertEqual(ok.auto_merged, [(42, "PR_node123", "abc123")])
+        self.assertEqual(ok.events, ["comment", "check", "auto_merge"])
+        self.assertIn("Auto-merge", ok.issue_comments[-1])
+        self.assertEqual(run_case(assoc="NONE").auto_merged, [])
+        self.assertEqual(run_case(draft=True).auto_merged, [])
+        self.assertEqual(run_case(state="closed").auto_merged, [])
+        self.assertEqual(run_case(llm=None).auto_merged, [])
+        self.assertEqual(run_case(diff=DIFF).auto_merged, [])
+
+    def test_fetch_local_pr_diff_excludes_ignore_paths_and_rejects_bad_shas(self):
+        import subprocess, tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            origin = Path(tmp) / "origin.git"
+            work = Path(tmp) / "work"
+            cache = Path(tmp) / "cache"
+            env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                   "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+            subprocess.run(["git", "init", "--bare", "--quiet", str(origin)], check=True, env=env)
+            subprocess.run(["git", "clone", "--quiet", str(origin), str(work)], check=True, env=env)
+            (work / "engine" / "thirdparty").mkdir(parents=True)
+            (work / "engine" / "src").mkdir(parents=True)
+            (work / "engine" / "thirdparty" / "luau.cpp").write_text("old\n", encoding="utf-8")
+            (work / "engine" / "src" / "fix.cpp").write_text("a\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(work), "add", "."], check=True, env=env)
+            subprocess.run(["git", "-C", str(work), "commit", "-q", "-m", "base"], check=True, env=env)
+            base_sha = subprocess.check_output(["git", "-C", str(work), "rev-parse", "HEAD"], text=True).strip()
+            subprocess.run(["git", "-C", str(work), "push", "-q", "origin", "HEAD:refs/heads/main"], check=True, env=env)
+            (work / "engine" / "thirdparty" / "luau.cpp").write_text("deleted\n" * 500, encoding="utf-8")
+            (work / "engine" / "src" / "fix.cpp").write_text("a\nb\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(work), "add", "."], check=True, env=env)
+            subprocess.run(["git", "-C", str(work), "commit", "-q", "-m", "pr"], check=True, env=env)
+            head_sha = subprocess.check_output(["git", "-C", str(work), "rev-parse", "HEAD"], text=True).strip()
+            subprocess.run(["git", "-C", str(work), "push", "-q", "origin", "HEAD:refs/pull/42/head"], check=True, env=env)
+
+            # Reject unsafe argument-injection SHA
+            self.assertIsNone(serve._fetch_local_pr_diff(cache, "Open-BFME/openbfme-godot", 42, "main",
+                                                         "--output=/tmp/pwn", head_sha, remote_url=str(origin)))
+            diff = serve._fetch_local_pr_diff(cache, "Open-BFME/openbfme-godot", 42, "main",
+                                              base_sha, head_sha, ignore_paths=["engine/thirdparty/**"],
+                                              remote_url=str(origin))
+            self.assertIsNotNone(diff)
+            self.assertIn("engine/src/fix.cpp", diff)
+            self.assertNotIn("engine/thirdparty/luau.cpp", diff)
 
 
 class DeliveryStoreTests(unittest.TestCase):
