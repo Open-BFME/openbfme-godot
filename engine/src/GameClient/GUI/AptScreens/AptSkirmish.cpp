@@ -570,6 +570,7 @@ void AptSkirmish::restoreGame(int mode)
 		return;
 	}
 	m_restoredGame = record;
+	m_slotHero.fill(-1);
 	restoreExtensions(mode);
 	windows().note("skirmish-kept-game", "[S-3701] the lobby began from the profile's kept game; not kept: the War of the Ring scenario (written as "
 										 "retail's empty values); OpenBFME's Legendary Heroes and the Create-a-Hero choices are kept in keys of their own");
