@@ -648,7 +648,7 @@ def test_without_pyyaml_the_yaml_check_fails_instead_of_skipping(monkeypatch):
     assert probs == [".github/workflows/pr.yml: PyYAML is not installed, so the file cannot be checked to parse as YAML (pip install PyYAML)"]
 
 
-PAUSED_JOBS = {"macos"}   # started by hand only, so CI does not wait for them (pr.yml says why and how to bring them back)
+PAUSED_JOBS = set()   # jobs gated to manual workflow_dispatch so CI does not wait for them
 
 
 def test_the_ci_check_needs_every_other_job():
@@ -744,7 +744,7 @@ def test_the_ci_script_fails_on_every_non_success(tmp_path):
     body = script.split("<<'EOF'\n", 1)[1].rsplit("EOF", 1)[0]
     f = tmp_path / "ci.py"
     f.write_text(body)
-    names = ("cirdan-gate", "gate", "release", "fixtures", "linux", "windows", "windows-tests", "msvc")
+    names = ("cirdan-gate", "gate", "release", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos")
 
     def ci(results):
         env = {**os.environ, "RESULTS": json.dumps({k: {"result": v, "outputs": {}} for k, v in results.items()})}

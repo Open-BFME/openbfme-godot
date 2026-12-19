@@ -88,7 +88,7 @@ Every pull request runs `.github/workflows/pr.yml` on GitHub's own runners, with
 - a Linux build of the engine and its unit tests without game files;
 - a Windows build (the release's llvm-mingw cross build), whose unit tests and asset-free Godot scripts then run on real Windows;
 - a Windows build with MSVC through `build.bat`, followed by the unit tests without game files;
-- a macOS arm64 build and its unit tests are paused while GitHub has no free Macs; a maintainer can start them by hand;
+- a macOS arm64 build of the game library and unit test executable, followed by the unit tests without game files;
 - the Python tests that need no game files.
 
 `.github/workflows/sanitizers.yml` also runs the Linux unit tests under the memory, undefined behaviour and thread sanitizers. It is not
