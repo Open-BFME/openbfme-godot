@@ -322,6 +322,21 @@ class LlmTests(unittest.TestCase):
         with self.assertRaisesRegex(cirdan.OperationalError, "size limit"):
             client._run_bounded([sys.executable, "-c", "print('A' * 100000)"], cwd=".", env=os.environ.copy(), input_text="")
 
+    def test_llm_json_extraction_tolerates_prose_with_braces_and_classifies_errors(self):
+        prose = 'Checked {foo} and `bar`.\n```json\n{"findings": []}\n```\n'
+        result = cirdan.review_diff(diff_of("engine/src/GameLogic/Foo.cpp", ["int x = 1;"]), ".",
+                                     config=self.config_with_check(), llm_client=FakeLLM([prose]))
+        self.assertEqual(result["status"], "complete")
+        bad_line = json.dumps({"findings": [{"rule": "correctness", "severity": "high",
+                                             "path": "engine/src/GameLogic/Foo.cpp", "line": 999, "message": "x"}]})
+        res2 = cirdan.review_diff(diff_of("engine/src/GameLogic/Foo.cpp", ["int x = 1;"]), ".",
+                                   config=self.config_with_check(), llm_client=FakeLLM([bad_line]))
+        self.assertEqual(res2["coverage"][0]["reason"], "llm_invalid_line")
+        res3 = cirdan.review_diff(diff_of("engine/src/GameLogic/Foo.cpp", ["int x = 1;"]), ".",
+                                   config=self.config_with_check(),
+                                   llm_client=FakeLLM([cirdan.OperationalError("opencode_exec_failed:TimeoutExpired")]))
+        self.assertEqual(res3["coverage"][0]["reason"], "llm_timeout")
+
 
 class PublicationTests(unittest.TestCase):
     def test_signature_format_and_non_ascii(self):

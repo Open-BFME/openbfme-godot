@@ -598,7 +598,9 @@ class OpenCodeClient:
         prompt_parts.append(
             "[TOOLING]\nYou are in a read-only snapshot of the PR head. You may use read, glob, grep, and list to "
             "inspect surrounding callers, headers, and tests to verify your findings. Never attempt edits or shell "
-            "commands. Your final message MUST be ONLY the requested JSON object (no markdown fences or commentary)."
+            "commands. Every finding's \"line\" MUST be an exact '+' added line number from the unified diff (never "
+            "a context or deleted line), \"message\" must be <= 600 chars and must not contain '<!--' or 'cirdan:'. "
+            "Your final message MUST be ONLY the requested JSON object (no markdown fences or commentary)."
         )
         prompt = "\n\n".join(prompt_parts)
         cmd = [self.binary, "run", "--standalone", "--archived", "--format", "json", "--model", model]
@@ -761,53 +763,105 @@ def _system_prompt(context):
 _RULE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 
 
+class _MalformedLlmError(ValueError):
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
+def _extract_json_object(text):
+    """Extract the final JSON object from LLM text, tolerating prose or fenced blocks with earlier braces."""
+    stripped = text.strip()
+    try:
+        return json.loads(stripped)
+    except json.JSONDecodeError:
+        pass
+    fenced = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", stripped, flags=re.S)
+    for block in reversed(fenced):
+        try:
+            return json.loads(block)
+        except json.JSONDecodeError:
+            continue
+    decoder = json.JSONDecoder()
+    pos = len(stripped)
+    while True:
+        idx = stripped.rfind("{", 0, pos)
+        if idx < 0:
+            break
+        try:
+            obj, end = decoder.raw_decode(stripped, idx)
+            if isinstance(obj, dict) and "findings" in obj and not stripped[end:].strip().startswith("{"):
+                return obj
+        except json.JSONDecodeError:
+            pass
+        pos = idx
+    start, end = stripped.find("{"), stripped.rfind("}")
+    if start < 0 or end <= start:
+        raise _MalformedLlmError("llm_malformed_json", "llm response has no JSON object")
+    try:
+        return json.loads(stripped[start:end + 1])
+    except json.JSONDecodeError as exc:
+        raise _MalformedLlmError("llm_malformed_json", "llm response is not valid JSON") from exc
+
+
 def parse_llm_response(content, check, config, scoped_files):
     """Returns validated findings, or raises ValueError on malformed output.
 
     The legacy exact `All clear` clean response is accepted deliberately.
     """
     if not isinstance(content, str):
-        raise ValueError("llm content is not text")
+        raise _MalformedLlmError("llm_malformed_response", "llm content is not text")
     text = content.strip()
     if text == "All clear":
         return []
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
-        raise ValueError("llm response has no JSON object")
-    data = json.loads(text[start:end + 1])
+    data = _extract_json_object(text)
     if not isinstance(data, dict) or set(data) - {"findings"}:
-        raise ValueError("llm response envelope is invalid")
+        raise _MalformedLlmError("llm_malformed_response", "llm response envelope is invalid")
     items = data.get("findings")
     if not isinstance(items, list) or len(items) > 100:
-        raise ValueError("llm findings must be a list of at most 100")
+        raise _MalformedLlmError("llm_malformed_response", "llm findings must be a list of at most 100")
     explicit_rules = check.get("allowed_rules") or []
     allowed_rules = set(explicit_rules) if explicit_rules else ({r["id"] for r in config.get("rules") or []} | {check.get("id", "correctness")})
     added = {f["path"]: set(f["added"]) for f in scoped_files}
     out = []
     for item in items:
         if not isinstance(item, dict) or set(item) - {"rule", "severity", "path", "line", "message"}:
-            raise ValueError("llm finding has an invalid shape")
+            raise _MalformedLlmError("llm_malformed_response", "llm finding has an invalid shape")
         rule = item.get("rule")
         severity = item.get("severity")
         path = item.get("path")
         line = item.get("line")
         message = item.get("message")
         if not isinstance(rule, str) or not _RULE_ID.fullmatch(rule) or rule not in allowed_rules:
-            raise ValueError("llm finding rule is not allowed")
+            raise _MalformedLlmError("llm_invalid_rule", "llm finding rule is not allowed")
         if severity not in SEVERITY_ORDER:
-            raise ValueError("llm finding severity is invalid")
+            raise _MalformedLlmError("llm_malformed_response", "llm finding severity is invalid")
         if not isinstance(path, str) or path not in added:
-            raise ValueError("llm finding path is not in the reviewed diff")
+            raise _MalformedLlmError("llm_invalid_path", "llm finding path is not in the reviewed diff")
         if not _is_int(line) or line not in added[path]:
-            raise ValueError("llm finding line is not an added line")
+            raise _MalformedLlmError("llm_invalid_line", "llm finding line is not an added line")
         if not isinstance(message, str) or not message.strip() or len(message) > 600:
-            raise ValueError("llm finding message is invalid")
+            raise _MalformedLlmError("llm_malformed_response", "llm finding message is invalid")
         if "<!--" in message or "cirdan:" in message.lower():
-            raise ValueError("llm finding message contains a reserved marker")
+            raise _MalformedLlmError("llm_reserved_marker", "llm finding message contains a reserved marker")
         out.append(_finding(rule, severity, path, line, " ".join(message.split())[:600]))
     return out
+
+
+def _classify_llm_error(exc):
+    if isinstance(exc, _MalformedLlmError):
+        return exc.reason
+    if isinstance(exc, json.JSONDecodeError):
+        return "llm_malformed_json"
+    if isinstance(exc, OperationalError):
+        msg = str(exc)
+        if "TimeoutExpired" in msg:
+            return "llm_timeout"
+        if "size limit" in msg:
+            return "llm_response_too_large"
+        if msg.startswith("opencode_"):
+            return "llm_backend_error"
+    return "llm_error_or_malformed"
 
 
 def llm_findings(config, policy_root, files, context, client):
@@ -875,8 +929,8 @@ def llm_findings(config, policy_root, files, context, client):
             else:
                 content = client.chat(messages, model)
             parsed = parse_llm_response(content, check, config, included)
-        except Exception:
-            coverage.append({"check": cid, "state": "failed", "reason": "llm_error_or_malformed"})
+        except Exception as exc:
+            coverage.append({"check": cid, "state": "failed", "reason": _classify_llm_error(exc)})
             continue
         limit = check.get("max_comments")
         if _is_int(limit):
