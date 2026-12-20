@@ -1,12 +1,23 @@
 # The unit tests that need no game files under Clang's sanitizers: memory errors and undefined behaviour in one job, data races in the other.
 # Not part of the check named CI, so a failure here is advice for now and blocks nothing. The rules are those of pr.yml: GitHub's runners, no
-# secrets, read-only. Only pushes save the compiler caches; pull requests restore main's.
+# secrets, read-only. Only pushes save the compiler caches; pull requests restore main's and run only when C++ engine/relay code changes.
 name: Sanitizers
 
 on:
   pull_request:
     branches:
       - main
+    paths:
+      - "engine/**"
+      - "docs/STOPS.md"
+      - "godot/shaders/**"
+      - "services/online/relay/**"
+      - "services/online/lobby/**"
+      - "tools/platform_fake/**"
+      - "tools/audio/gen_mp3_fixtures.py"
+      - "tools/release/ccache_save.sh"
+      - "tools/release/run_doctest_parallel.py"
+      - ".github/workflows/sanitizers.yml"
   push:
     branches:
       - main
@@ -31,15 +42,18 @@ jobs:
         include:
           - name: address and undefined
             key: asan
+            jobs: 4
             flags: -fsanitize=address,undefined -fsanitize-recover=address -fno-omit-frame-pointer -g1
           - name: thread
             key: tsan
+            jobs: 2
             flags: -fsanitize=thread -fno-omit-frame-pointer -g1
     env:
       CC: clang-18
       CXX: clang++-18
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 2G
+      CCACHE_MAXSIZE: 1.5G
+      CCACHE_COMPRESSLEVEL: "6"
       CCACHE_NOHASHDIR: "1"
       FLAGS: ${{ matrix.flags }}
       OPENBFME_AUDIO_FIXTURES: ${{ github.workspace }}/workspace/audio_fixtures
@@ -56,11 +70,14 @@ jobs:
       - name: Generate the reference MP3 streams
         run: python3 tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures
       - name: Restore the compiler cache
+        id: san_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-${{ matrix.key }}-${{ github.sha }}
-          restore-keys: ccache-${{ matrix.key }}-
+          key: ccache-${{ matrix.key }}-v2-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ matrix.key }}-v2-
+            ccache-${{ matrix.key }}-
       - name: Configure
         # -O1: GCC's -O3 build with both sanitizers did not finish in 90 minutes
         run: >-
@@ -77,11 +94,11 @@ jobs:
         shell: bash
         run: bash tools/release/ccache_save.sh
       - name: Save the compiler cache (pushes only)
-        if: github.event_name == 'push' && steps.refresh.outputs.save == 'true'
+        if: github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.san_cache.outputs.cache-matched-key, format('ccache-{0}-v2-', matrix.key)))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-${{ matrix.key }}-${{ github.sha }}
+          key: ccache-${{ matrix.key }}-v2-${{ github.sha }}
       - name: Unit tests (the tests that need the game skip)
         # die_after_fork=0: the console filter tests start a thread in a forked child, which this sanitizer refuses by default
         # the first report ends the run; halt_on_error=0 lists them all, as the build allows it (-fsanitize-recover=address)
@@ -89,4 +106,5 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           TSAN_OPTIONS: die_after_fork=0
-        run: engine/build/openbfme_tests
+          DOCTEST_JOBS: ${{ matrix.jobs }}
+        run: python3 tools/release/run_doctest_parallel.py --jobs "$DOCTEST_JOBS" --serial-files "*test_netlag2.cpp,*test_mpdrop3_farewell.cpp,*test_onlinemenu1.cpp" engine/build/openbfme_tests

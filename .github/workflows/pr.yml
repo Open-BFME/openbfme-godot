@@ -5,8 +5,11 @@
 # never saves one; only pushes, which need write access, save). ci/** branches are maintainers' test branches; merge_group is the merge
 # queue's run of the same checks.
 #
-# One aggregate job, CI, needs every other job and fails unless all of them succeeded: it is the one check name a branch rule or the merge
-# queue requires (lane PUBLICCI-1), so adding or renaming a job never touches the repository's settings.
+# Pull requests classify changed paths in the `changes` job so docs/Python/Cirdan/GDScript PRs skip untouched C++ toolchains and release
+# integration suites; pushes to main, merge_group, and workflow_dispatch always run every job.
+#
+# One aggregate job, CI, needs every other job and fails unless every required job succeeded (and every skipped job was explicitly
+# path-filtered on a pull request): it is the one check name a branch rule or the merge queue requires (lane PUBLICCI-1).
 name: Pull request checks
 
 on:
@@ -28,6 +31,94 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect changed scopes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      engine: ${{ steps.classify.outputs.engine }}
+      windows: ${{ steps.classify.outputs.windows }}
+      release: ${{ steps.classify.outputs.release }}
+      linux_py: ${{ steps.classify.outputs.linux_py }}
+      retail_helpers: ${{ steps.classify.outputs.retail_helpers }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Classify pull request paths
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'EOF'
+          import os, subprocess
+
+          def emit(flags):
+              out = os.environ["GITHUB_OUTPUT"]
+              with open(out, "a", encoding="utf-8") as fh:
+                  for k, v in flags.items():
+                      val = "true" if v else "false"
+                      fh.write(f"{k}={val}\n")
+                      print(f"scope {k}={val}")
+
+          if os.environ.get("EVENT_NAME") != "pull_request":
+              emit({"engine": True, "windows": True, "release": True, "linux_py": True, "retail_helpers": True})
+              raise SystemExit(0)
+
+          res = subprocess.run(
+              ["git", "-c", "core.quotepath=false", "diff", "-z", "--name-only", "HEAD^1", "HEAD"],
+              capture_output=True,
+          )
+          files = [p.decode("utf-8", "surrogateescape") for p in res.stdout.split(b"\0") if p] if res.returncode == 0 else []
+          if not files:
+              # Fail closed: run everything if the diff cannot be read.
+              emit({"engine": True, "windows": True, "release": True, "linux_py": True, "retail_helpers": True})
+              raise SystemExit(0)
+
+          engine_prefixes = (
+              "engine/",
+              "godot/shaders/",
+              "services/online/relay/",
+              "services/online/lobby/",
+              "tools/platform_fake/",
+              "tools/retail_oracle/",
+              "tools/x87_oracle/",
+          )
+          engine_exact = {
+              "build.bat",
+              "docs/STOPS.md",
+              "tools/audio/gen_mp3_fixtures.py",
+              "tools/release/build_windows.sh",
+              "tools/release/ccache_save.sh",
+              "tools/release/run_doctest_parallel.py",
+              "tools/release/pdb_tools.py",
+              "tools/release/audit_package.py",
+              ".github/workflows/pr.yml",
+          }
+          godot_prefixes = ("godot/", "launcher/")
+          godot_exact = {"tools/test_gdscript.py"}
+          release_prefixes = ("tools/release/", ".github/", "tools/audio/", "services/online/mailer/")
+          release_exact = {"build.bat", "launcher/scripts/core/semver.gd", "tools/precommit.py"}
+          linux_py_prefixes = ("tools/save/",)
+          linux_py_exact = {"tools/precommit.py"}
+
+          engine = any(f.startswith(engine_prefixes) or f in engine_exact for f in files)
+          godot = any(f.startswith(godot_prefixes) or f in godot_exact for f in files)
+          release = any(f.startswith(release_prefixes) or f in release_exact for f in files)
+          linux_py = engine or release or any(f.startswith(linux_py_prefixes) or f in linux_py_exact for f in files)
+          windows = engine or godot
+          retail_helpers = any(f.startswith("tools/retail_oracle/") for f in files)
+
+          print(f"Classified {len(files)} changed file(s):")
+          for f in files[:30]:
+              print(f"  {f}")
+          if len(files) > 30:
+              print(f"  ... (+{len(files) - 30} more)")
+          emit({"engine": engine, "windows": windows, "release": release, "linux_py": linux_py, "retail_helpers": retail_helpers})
+          EOF
+
   cirdan-gate:
     name: Cirdan review gate
     runs-on: ubuntu-24.04
@@ -134,9 +225,27 @@ jobs:
       - name: Python tests that need no game files
         run: python3 tools/release/pr_pytest.py --group=gate -n 4 --durations=15
 
+  python-extra:
+    name: Community PR and closed-set Python tests
+    needs: [cirdan-gate, changes]
+    if: needs.changes.outputs.linux_py == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - *python_setup
+      - *python_deps
+      - *test_identity
+      - name: Community PR and closed-set Python tests
+        run: python3 tools/release/pr_pytest.py --group=linux -n 4 --durations=15
+
   release:
     name: Release automation tests (half ${{ matrix.half }})
-    needs: cirdan-gate
+    needs: [cirdan-gate, changes]
+    if: needs.changes.outputs.release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -158,7 +267,8 @@ jobs:
     name: Reference MP3 fixtures
     # Only MSVC and macOS need this artifact. Both Ubuntu builds make and
     # verify their own copies, and the cross build ships its copy with the binaries.
-    needs: cirdan-gate
+    needs: [cirdan-gate, changes]
+    if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -202,13 +312,15 @@ jobs:
 
   linux:
     name: Linux engine build and unit tests
-    needs: cirdan-gate
+    needs: [cirdan-gate, changes]
+    if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-24.04
-    # Run 49938603573 reached build step 1660 of 1711 at 40 minutes. Allow time for linking and both test suites.
+    # Run 49938603573 reached build step 1660 of 1711 at 40 minutes. Allow time for linking and tests on a cold cache.
     timeout-minutes: 60
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 2G
+      CCACHE_MAXSIZE: 1G
+      CCACHE_COMPRESSLEVEL: "6"
       CCACHE_NOHASHDIR: "1"
       OPENBFME_AUDIO_FIXTURES: ${{ github.workspace }}/workspace/audio_fixtures
     steps:
@@ -222,11 +334,14 @@ jobs:
       - name: Generate and verify the reference streams
         run: python3 tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures
       - name: Restore the compiler cache
+        id: linux_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-linux-${{ github.sha }}
-          restore-keys: ccache-linux-
+          key: ccache-linux-v2-${{ github.sha }}
+          restore-keys: |
+            ccache-linux-v2-
+            ccache-linux-
       - name: Configure
         run: >-
           cmake -S engine -B engine/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENBFME_BUILD_GODOT=OFF
@@ -242,32 +357,30 @@ jobs:
         run: bash tools/release/ccache_save.sh
       - name: Save the compiler cache (pushes only)
         # a push to main saves the cache pull requests restore; a ci/** branch's cache is visible to that branch only
-        if: github.event_name == 'push' && steps.refresh.outputs.save == 'true'
+        if: github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.linux_cache.outputs.cache-matched-key, 'ccache-linux-v2-'))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-linux-${{ github.sha }}
+          key: ccache-linux-v2-${{ github.sha }}
       - name: Unit tests (the tests that need the game skip)
         run: |
-          engine/build/openbfme_tests
-      # Run a second group on this existing runner after the compiler cache has been saved.
-      - *python_setup
-      - *python_deps
-      - *test_identity
-      - name: Community PR and closed-set Python tests
-        run: python3 tools/release/pr_pytest.py --group=linux -n 4 --durations=15
+          python3 tools/release/run_doctest_parallel.py --jobs 4 --serial-files "*test_netlag2.cpp,*test_mpdrop3_farewell.cpp,*test_onlinemenu1.cpp" engine/build/openbfme_tests
 
   windows:
     name: Windows cross build (llvm-mingw, compile only)
     # the release's own recipe (tools/release/build_windows.sh: the pinned llvm-mingw, the tests, the peer and the GDExtension, the DLL's
     # PDB scrub and package audit) without the Godot export
-    needs: cirdan-gate
+    needs: [cirdan-gate, changes]
+    if: needs.changes.outputs.windows == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 2G
+      CCACHE_MAXSIZE: 1.5G
+      CCACHE_COMPRESSLEVEL: "6"
       CCACHE_NOHASHDIR: "1"
+      OPENBFME_GODOTCPP_UNITY: "ON"
+      OPENBFME_FAST_CI_TESTS: "ON"
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
       JOBS: "4"
@@ -283,11 +396,14 @@ jobs:
       - name: Generate and verify the reference streams
         run: python3 tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures
       - name: Restore the compiler cache
+        id: win_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-windows-${{ github.sha }}
-          restore-keys: ccache-windows-
+          key: ccache-windows-v2-${{ github.sha }}
+          restore-keys: |
+            ccache-windows-v2-
+            ccache-windows-
       - name: Build
         run: |
           ccache -z
@@ -299,11 +415,11 @@ jobs:
         run: bash tools/release/ccache_save.sh
       - name: Save the compiler cache (pushes only)
         # a push to main saves the cache pull requests restore; a ci/** branch's cache is visible to that branch only
-        if: github.event_name == 'push' && steps.refresh.outputs.save == 'true'
+        if: github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.win_cache.outputs.cache-matched-key, 'ccache-windows-v2-'))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-windows-${{ github.sha }}
+          key: ccache-windows-v2-${{ github.sha }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-binaries
@@ -317,7 +433,8 @@ jobs:
   windows-tests:
     name: Windows tests (the shipped compiler's binaries on real Windows)
     runs-on: windows-2025
-    needs: windows
+    needs: [windows, changes]
+    if: needs.changes.outputs.windows == 'true'
     timeout-minutes: 30
     env:
       OPENBFME_AUDIO_FIXTURES: ${{ github.workspace }}/workspace/audio_fixtures
@@ -347,7 +464,8 @@ jobs:
           New-Item -ItemType Directory -Force $target | Out-Null
           New-Item -ItemType Junction -Path "$target\$env:REPO" -Target "$PWD" | Out-Null
       - name: Unit tests (the tests that need the game skip)
-        run: build/windows/build/openbfme_tests.exe
+        if: needs.changes.outputs.engine == 'true'
+        run: python tools/release/run_doctest_parallel.py --jobs 4 --serial-files "*test_netlag2.cpp,*test_mpdrop3_farewell.cpp,*test_onlinemenu1.cpp" build/windows/build/openbfme_tests.exe
       - name: Download Godot 4.7.2 (its SHA512-SUMS.txt hash)
         run: |
           mkdir -p "$RUNNER_TEMP/godot"
@@ -366,15 +484,14 @@ jobs:
     name: Windows MSVC build and unit tests (build.bat)
     # the build contributors run on Windows (the release ships llvm-mingw, so no other job compiles with MSVC), from a fresh clone
     runs-on: windows-2025
-    needs: fixtures
-    # a cold compiler cache took 37 and 64 minutes (2026-11-05), a warm one 3, and the unit tests take 2 more
+    needs: [fixtures, changes]
+    if: needs.changes.outputs.engine == 'true'
+    # a cold compiler cache took 37 and 64 minutes (2026-11-05), a warm one ~2 with fast test links + parallel doctest
     timeout-minutes: 90
     env:
       CCACHE_DIR: ${{ github.workspace }}\.ccache
-      # At 3G, small PRs restoring the same main cache saw 386–429 misses
-      # and 100–115 cleanups per build.
-      # Compress new entries more tightly to limit the shared archive size.
-      CCACHE_MAXSIZE: 4G
+      # With /Z7 omitted on openbfme_tests (OPENBFME_FAST_MSVC_TESTS=ON), the working set fits easily in 2G.
+      CCACHE_MAXSIZE: 2G
       CCACHE_COMPRESSLEVEL: "6"
       CCACHE_NOHASHDIR: "1"
       # cl.exe's timestamp differs between runners, and ccache's default check then misses every compile
@@ -382,6 +499,7 @@ jobs:
       # Batch generated class bindings only. Engine and test files still compile separately.
       OPENBFME_GODOTCPP_UNITY: "ON"
       OPENBFME_FAST_MSVC_TESTS: "ON"
+      OPENBFME_CI_TESTS_ONLY_X87: ${{ needs.changes.outputs.retail_helpers == 'true' && '0' || '1' }}
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
       OPENBFME_AUDIO_FIXTURES: ${{ github.workspace }}\workspace\audio_fixtures
@@ -419,10 +537,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-msvc-v2-${{ github.sha }}
+          key: ccache-msvc-v3-${{ github.sha }}
           restore-keys: |
+            ccache-msvc-v3-
             ccache-msvc-v2-
-            ccache-msvc-
       - name: Build (build.bat)
         shell: pwsh
         run: |
@@ -435,27 +553,30 @@ jobs:
         shell: bash
         run: bash tools/release/ccache_save.sh
       - name: Save the compiler cache (pushes only)
-        # Seed the larger working set once, even if the old cache missed less than 5%.
-        if: github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.msvc_cache.outputs.cache-matched-key, 'ccache-msvc-v2-'))
+        # Seed the leaner v3 cache once, even if the old cache missed less than 5%.
+        if: github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.msvc_cache.outputs.cache-matched-key, 'ccache-msvc-v3-'))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-msvc-v2-${{ github.sha }}
+          key: ccache-msvc-v3-${{ github.sha }}
       - name: Unit tests (the tests that need the game skip)
         shell: bash
-        run: engine/build/openbfme_tests.exe
+        run: python tools/release/run_doctest_parallel.py --jobs 4 --serial-files "*test_netlag2.cpp,*test_mpdrop3_farewell.cpp,*test_onlinemenu1.cpp" engine/build/openbfme_tests.exe
 
   macos:
     name: macOS arm64 build and unit tests
     # the configuration of the Mac package (tools/release/package_macos.py cmake_configure_args) without the export
     runs-on: macos-15
-    needs: fixtures
+    needs: [fixtures, changes]
+    if: needs.changes.outputs.engine == 'true'
     # a cold compiler cache took 38 minutes (2026-11-04), and the unit tests take 2 more
     timeout-minutes: 60
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 2G
+      CCACHE_MAXSIZE: 1G
+      CCACHE_COMPRESSLEVEL: "6"
       CCACHE_NOHASHDIR: "1"
+      OPENBFME_GODOTCPP_UNITY: "ON"
       OPENBFME_AUDIO_FIXTURES: ${{ github.workspace }}/workspace/audio_fixtures
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -480,11 +601,14 @@ jobs:
           name: mp3-reference-fixtures
           path: workspace/audio_fixtures
       - name: Restore the compiler cache
+        id: macos_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-macos-${{ github.sha }}
-          restore-keys: ccache-macos-
+          key: ccache-macos-v2-${{ github.sha }}
+          restore-keys: |
+            ccache-macos-v2-
+            ccache-macos-
       - name: Configure
         run: >-
           cmake -S engine -B engine/build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENBFME_BUILD_TESTS=ON -DOPENBFME_BUILD_GODOT=ON
@@ -501,36 +625,61 @@ jobs:
         run: bash tools/release/ccache_save.sh
       - name: Save the compiler cache (pushes only)
         # a push to main saves the cache pull requests restore; a ci/** branch's cache is visible to that branch only
-        if: github.event_name == 'push' && steps.refresh.outputs.save == 'true'
+        if: github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.macos_cache.outputs.cache-matched-key, 'ccache-macos-v2-'))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-macos-${{ github.sha }}
+          key: ccache-macos-v2-${{ github.sha }}
       - name: Unit tests (the tests that need the game skip)
         # includes the console filter tests: the real macOS /dev/null sink, privacy filtering and bounded shutdown
         # without three files of network timing tests that fail in about a quarter of the runs on this runner; Linux and Windows still run them
         run: |
-          engine/build-macos/openbfme_tests -sfe="*test_netlag2.cpp,*test_mpdrop3_farewell.cpp,*test_onlinemenu1.cpp"
+          python3 tools/release/run_doctest_parallel.py --jobs 4 engine/build-macos/openbfme_tests -- -sfe="*test_netlag2.cpp,*test_mpdrop3_farewell.cpp,*test_onlinemenu1.cpp"
 
   ci:
     name: CI
-    # the one required check: it runs even when a job it needs failed or was cancelled, and passes only when every one succeeded
+    # the one required check: it runs even when a job it needs failed or was cancelled, and passes only when every active check succeeded
+    # (on pull requests, path-filtered jobs may be skipped only when `changes` marked that scope untouched; push/merge_group require all success)
     if: always()
-    needs: [cirdan-gate, gate, release, fixtures, linux, windows, windows-tests, msvc, macos]
+    needs: [changes, cirdan-gate, gate, python-extra, release, fixtures, linux, windows, windows-tests, msvc, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Every check succeeded
         env:
+          EVENT_NAME: ${{ github.event_name }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
           python3 - <<'EOF'
           import json, os, sys
           needs = json.loads(os.environ["RESULTS"])
-          want = {"cirdan-gate", "gate", "release", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos"}
-          bad = sorted(f"{k}: {v['result']}" for k, v in needs.items() if v["result"] != "success")
+          event = os.environ.get("EVENT_NAME", "")
+          want = {"changes", "cirdan-gate", "gate", "python-extra", "release", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos"}
+          bad = []
           if set(needs) != want:
               bad.append(f"the jobs are {sorted(needs)}, not {sorted(want)}")
+          changes = needs.get("changes", {})
+          outputs = (changes.get("outputs") or {}) if changes.get("result") == "success" else {}
+          scope_for = {
+              "changes": None,
+              "cirdan-gate": None,
+              "gate": None,
+              "python-extra": "linux_py",
+              "release": "release",
+              "fixtures": "engine",
+              "linux": "engine",
+              "windows": "windows",
+              "windows-tests": "windows",
+              "msvc": "engine",
+              "macos": "engine",
+          }
+          for job in sorted(want & set(needs)):
+              res = needs[job]["result"]
+              scope = scope_for[job]
+              allow_skip = event == "pull_request" and scope is not None and outputs.get(scope) == "false"
+              expected = "skipped" if allow_skip else "success"
+              if res != expected:
+                  bad.append(f"{job}: {res}")
           for b in bad:
               print(f"CI FAILED: {b}")
           print("CI ok" if not bad else "CI FAILED")

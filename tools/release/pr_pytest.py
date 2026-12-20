@@ -60,6 +60,7 @@ SUBSET = [
     "tools/release/test_nightly.py",
     "tools/release/test_pdb_tools.py",
     "tools/release/test_release_tools.py",
+    "tools/release/test_run_doctest_parallel.py",
     "tools/release/test_windows_player_walk.py",
     "tools/release/test_wine_suite.py",
     "tools/render/test_d3d9_disasm.py",

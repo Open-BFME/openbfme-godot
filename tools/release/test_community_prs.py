@@ -631,7 +631,7 @@ OLD_LINE_88 = 'run: engine/build/openbfme_tests --test-case-exclude="audio decod
 
 def test_the_real_workflow_parses_and_the_old_unparsable_line_is_refused():
     assert public_workflows.yaml_problems(".github/workflows/pr.yml", PR_YML) == []
-    old = '        run: |\n          engine/build/openbfme_tests\n'
+    old = '        run: |\n          python3 tools/release/run_doctest_parallel.py --jobs 4 --serial-files "*test_netlag2.cpp,*test_mpdrop3_farewell.cpp,*test_onlinemenu1.cpp" engine/build/openbfme_tests\n'
     assert old in PR_YML
     probs = public_workflows.workflow_problems(".github/workflows/pr.yml", PR_YML.replace(old, "        " + OLD_LINE_88 + "\n", 1))
     assert len(probs) == 1 and "not valid YAML (mapping values are not allowed here)" in probs[0], probs
@@ -664,7 +664,7 @@ def test_the_ci_check_needs_every_other_job():
     script = ci["steps"][0]["run"]
     want = re.search(r"want = (\{[^}]*\})", script).group(1)
     assert eval(want) == others, want
-    assert 'v["result"] != "success"' in script   # skipped and cancelled fail too
+    assert 'res != expected' in script and 'expected = "skipped" if allow_skip else "success"' in script   # unexpected skipped/cancelled fail too
     names = [j.get("name") for j in jobs.values()]
     assert len(set(names)) == len(names) and names.count("CI") == 1
 
@@ -707,7 +707,7 @@ def test_ci_builds_have_verified_audio_before_configure_and_test():
     generate = "python3 tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures"
     for name, build in (("linux", "cmake -S engine"), ("windows", "tools/release/build_windows.sh")):
         job = jobs[name]
-        assert job.get("needs") == "cirdan-gate"
+        assert job.get("needs") == ["cirdan-gate", "changes"]
         commands = [step.get("run", "") for step in job["steps"]]
         install = next(i for i, cmd in enumerate(commands) if "apt-get install" in cmd and {"lame", "mpg123"} <= set(cmd.split()))
         assert install < commands.index(generate) < next(i for i, cmd in enumerate(commands) if build in cmd)
@@ -717,25 +717,26 @@ def test_ci_builds_have_verified_audio_before_configure_and_test():
         job = jobs[name]
         downloads = [step["with"]["name"] for step in job["steps"] if step.get("uses", "").startswith("actions/download-artifact@")]
         if name == "windows-tests":
-            assert job["needs"] == "windows" and downloads == ["windows-binaries"]
+            assert job["needs"] == ["windows", "changes"] and downloads == ["windows-binaries"]
             upload = next(s for s in jobs["windows"]["steps"] if s.get("uses", "").startswith("actions/upload-artifact@"))
             assert upload["with"]["name"] == "windows-binaries"
             assert "workspace/audio_fixtures/*.mp3.bin" in upload["with"]["path"].splitlines()
-            commands = [s.get("run") for s in job["steps"]]
+            commands = [s.get("run", "") for s in job["steps"]]
             check = generate.replace("python3 ", "python ") + " --check-only"
-            assert commands.index(check) < commands.index("build/windows/build/openbfme_tests.exe")
+            unit = next(i for i, cmd in enumerate(commands) if "build/windows/build/openbfme_tests.exe" in cmd)
+            assert commands.index(check) < unit
         else:
-            assert job["needs"] == "fixtures" and downloads == ["mp3-reference-fixtures"]
+            assert job["needs"] == ["fixtures", "changes"] and downloads == ["mp3-reference-fixtures"]
 
 
 def test_ci_msvc_cache_migration_keeps_the_old_seed_and_push_only_writes():
     import yaml
     job = yaml.safe_load(PR_YML)["jobs"]["msvc"]
     restore, save = [s for s in job["steps"] if s.get("uses", "").startswith("actions/cache/")]
-    assert restore["with"]["key"] == save["with"]["key"] == "ccache-msvc-v2-${{ github.sha }}"
-    assert restore["with"]["restore-keys"].splitlines() == ["ccache-msvc-v2-", "ccache-msvc-"]
+    assert restore["with"]["key"] == save["with"]["key"] == "ccache-msvc-v3-${{ github.sha }}"
+    assert restore["with"]["restore-keys"].splitlines() == ["ccache-msvc-v3-", "ccache-msvc-v2-"]
     assert save["if"] == ("github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || "
-                          f"!startsWith(steps.{restore['id']}.outputs.cache-matched-key, 'ccache-msvc-v2-'))")
+                          f"!startsWith(steps.{restore['id']}.outputs.cache-matched-key, 'ccache-msvc-v3-'))")
 
 
 def test_the_ci_script_fails_on_every_non_success(tmp_path):
@@ -744,10 +745,12 @@ def test_the_ci_script_fails_on_every_non_success(tmp_path):
     body = script.split("<<'EOF'\n", 1)[1].rsplit("EOF", 1)[0]
     f = tmp_path / "ci.py"
     f.write_text(body)
-    names = ("cirdan-gate", "gate", "release", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos")
+    names = ("changes", "cirdan-gate", "gate", "python-extra", "release", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos")
+    all_on = {"engine": "true", "windows": "true", "release": "true", "linux_py": "true"}
 
-    def ci(results):
-        env = {**os.environ, "RESULTS": json.dumps({k: {"result": v, "outputs": {}} for k, v in results.items()})}
+    def ci(results, event="push", outputs=all_on):
+        payload = {k: {"result": v, "outputs": outputs if k == "changes" else {}} for k, v in results.items()}
+        env = {**os.environ, "EVENT_NAME": event, "RESULTS": json.dumps(payload)}
         return subprocess.run([sys.executable, str(f)], env=env, capture_output=True, text=True)
     r = ci({n: "success" for n in names})
     assert r.returncode == 0 and r.stdout.strip() == "CI ok", r.stdout
@@ -758,6 +761,15 @@ def test_the_ci_script_fails_on_every_non_success(tmp_path):
         r = ci({m: "success" for m in names if m != n})
         assert r.returncode == 1 and f"not {sorted(names)}" in r.stdout, r.stdout
     assert ci({}).returncode == 1
+    # On pull_request, path-filtered jobs may be skipped only when `changes` marked their scope false.
+    docs_only = {"engine": "false", "windows": "false", "release": "false", "linux_py": "false"}
+    docs_results = {n: ("success" if n in ("changes", "cirdan-gate", "gate") else "skipped") for n in names}
+    r = ci(docs_results, event="pull_request", outputs=docs_only)
+    assert r.returncode == 0 and r.stdout.strip() == "CI ok", r.stdout
+    # Never allow skipping on push even if outputs say false, and never allow skipping gate/cirdan-gate on PR.
+    assert ci(docs_results, event="push", outputs=docs_only).returncode == 1
+    assert ci({**docs_results, "gate": "skipped"}, event="pull_request", outputs=docs_only).returncode == 1
+    assert ci({**docs_results, "cirdan-gate": "failure"}, event="pull_request", outputs=docs_only).returncode == 1
 
 
 def test_the_github_folder_holds_approved_files_only(repo):
@@ -959,11 +971,11 @@ def test_required_python_groups_cover_the_whole_suite_once():
     groups = []
     assert jobs["release"]["strategy"]["matrix"]["half"] == [0, 1]
     assert "--release-half=${{ matrix.half }}" in jobs["release"]["steps"][-1]["run"]
-    for name in ("gate", "linux", "release"):
-        assert name in jobs["ci"]["needs"]
-        commands = [s["run"] for s in jobs[name]["steps"] if "tools/release/pr_pytest.py" in s.get("run", "")]
-        assert len(commands) == 1 and commands[0].split()[2] == f"--group={name}"
-        files = pr_pytest.group_files(name)
+    for job_name, group in (("gate", "gate"), ("python-extra", "linux"), ("release", "release")):
+        assert job_name in jobs["ci"]["needs"]
+        commands = [s["run"] for s in jobs[job_name]["steps"] if "tools/release/pr_pytest.py" in s.get("run", "")]
+        assert len(commands) == 1 and commands[0].split()[2] == f"--group={group}"
+        files = pr_pytest.group_files(group)
         assert files
         groups.extend(files)
     assert sorted(groups) == sorted(pr_pytest.SUBSET)

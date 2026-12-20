@@ -45,10 +45,22 @@ endif()
 
 # Native Windows builds keep matching private symbols in every configuration,
 # including optimized Release. /Z7 embeds library debug info in its object files.
+# On MSVC CI (OPENBFME_FAST_MSVC_TESTS=ON), keep full /Z7 + /DEBUG:FULL on the
+# engine and GDExtension, but omit debug info on openbfme_tests to prevent
+# multi-GiB ccache bloat and multi-minute test-runner PDB links.
 if(MSVC)
-    add_compile_options(/Z7)
-    add_link_options(/DEBUG:FULL /INCREMENTAL:NO "/PDBALTPATH:%_PDB%"
-        "$<$<NOT:$<CONFIG:Debug>>:/OPT:REF>" "$<$<NOT:$<CONFIG:Debug>>:/OPT:ICF>")
+    if("$ENV{OPENBFME_FAST_MSVC_TESTS}" STREQUAL "ON")
+        add_compile_options("$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,openbfme_tests>>:/Z7>")
+        add_link_options("$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,openbfme_tests>>:/DEBUG:FULL>"
+            "$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,openbfme_tests>>:/PDBALTPATH:%_PDB%>"
+            "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,openbfme_tests>:/DEBUG:NONE>"
+            /INCREMENTAL:NO
+            "$<$<NOT:$<CONFIG:Debug>>:/OPT:REF>" "$<$<NOT:$<CONFIG:Debug>>:/OPT:ICF>")
+    else()
+        add_compile_options(/Z7)
+        add_link_options(/DEBUG:FULL /INCREMENTAL:NO "/PDBALTPATH:%_PDB%"
+            "$<$<NOT:$<CONFIG:Debug>>:/OPT:REF>" "$<$<NOT:$<CONFIG:Debug>>:/OPT:ICF>")
+    endif()
 endif()
 
 # WINCRASH-1: the llvm-mingw Windows build (tools/release/build_windows.sh) writes CodeView line tables to a PDB next to the GDExtension DLL
@@ -68,9 +80,21 @@ if(MINGW AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         list(APPEND OPENBFME_PREFIX_MAPS "-ffile-prefix-map=${LLVM_MINGW_ROOT}/=llvm-mingw/")
     endif()
     list(APPEND OPENBFME_PREFIX_MAPS "-ffile-prefix-map=${CMAKE_BINARY_DIR}/=build/")
-    add_compile_options(-gcodeview -gline-tables-only -gno-codeview-command-line -fdebug-compilation-dir=. -fcoverage-compilation-dir=.
-                        ${OPENBFME_PREFIX_MAPS})
-    add_link_options("-Wl,--pdb=" "-Wl,-Xlink=-pdbaltpath:%_PDB%" "-Wl,-Xlink=-pdbsourcepath:C:/openbfme")
+    if("$ENV{OPENBFME_FAST_CI_TESTS}" STREQUAL "ON")
+        # CI cross-build: keep full CodeView line tables and PDB on the shipped GDExtension DLL
+        # (WINCRASH-1), but skip debug info on openbfme_tests to keep ccache well under GitHub's 10 GiB cap.
+        add_compile_options("$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,openbfme_tests>>:-gcodeview>"
+                            "$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,openbfme_tests>>:-gline-tables-only>"
+                            -gno-codeview-command-line -fdebug-compilation-dir=. -fcoverage-compilation-dir=.
+                            ${OPENBFME_PREFIX_MAPS})
+        add_link_options("$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,openbfme_tests>>:-Wl,--pdb=>"
+                         "$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,openbfme_tests>>:-Wl,-Xlink=-pdbaltpath:%_PDB%>"
+                         "$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,openbfme_tests>>:-Wl,-Xlink=-pdbsourcepath:C:/openbfme>")
+    else()
+        add_compile_options(-gcodeview -gline-tables-only -gno-codeview-command-line -fdebug-compilation-dir=. -fcoverage-compilation-dir=.
+                            ${OPENBFME_PREFIX_MAPS})
+        add_link_options("-Wl,--pdb=" "-Wl,-Xlink=-pdbaltpath:%_PDB%" "-Wl,-Xlink=-pdbsourcepath:C:/openbfme")
+    endif()
 endif()
 # WINCRASH-1: a release build for Linux testers can keep the GDExtension's symbols: -DOPENBFME_LINUX_DEBUG_FILE=ON compiles with -g (paths
 # remapped as above) and splits them into godot/bin/<lib>.so.debug after the link; the .so itself is stripped as godot-cpp's `-s` strips
