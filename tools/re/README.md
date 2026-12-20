@@ -113,4 +113,4 @@ python3 tools/re/decomp_parity.py --decomp /path/to/BFME2-Rebuild --only ActiveB
 
 It uses Python's standard library only with regex-based C++ heuristics (not a full C++ AST parser),
 resolves `p.add(...)` and `Parent::buildFieldParse(p)` inheritance chains (with cycle protection),
-compares INI field names case-insensitively, and emits deterministic JSON/Markdown output.
+compares INI field names case-sensitively (matching `INI::findFieldParse`'s `strcmp`), and emits deterministic JSON/Markdown output.

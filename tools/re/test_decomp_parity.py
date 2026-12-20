@@ -237,12 +237,14 @@ static const FieldParse kAltBranch[] = {
 };
 void QualifiedUserModuleData::buildFieldParse(MultiIniFieldParse &p) {
     UpgradeBaseModuleData::buildBaseFieldParse(p);
+    p.add(kQualifiedUser);
     p.add(ModEngineFeatures::has(ModEngineFeature::Demo) ? kAltBranch : kQualifiedUser);
     p.add(HelperTables::extraHelper());
     p.add(WrongNs::extraHelper());
     p.add(dynamicVec.data());
     p.add(PointerRetModuleData::getFieldParse(true), 0);
     p.add(PointerRetModuleData::getFieldParse(someFlag), 0);
+    p.add(BoolParamModuleData::getFieldParse(), 0);
 }
 
 const FieldParse *BoolParamModuleData::getFieldParse(bool horde) {
@@ -300,7 +302,6 @@ void CollidingTableUserData::buildFieldParse(MultiIniFieldParse &p) {
     assert classes["QualifiedUser"].fields == [
         "TriggeredBy",
         "Permanent",
-        "ModBranchField",
         "DieMuxA",
         "DieMuxB",
         "ObjectMacroField",
@@ -310,11 +311,13 @@ void CollidingTableUserData::buildFieldParse(MultiIniFieldParse &p) {
         "NamespacedHelperField",
     ]
     assert classes["QualifiedUser"].unresolved_field_refs == {
+        "ModEngineFeatures::has(ModEngineFeature::Demo) ? kAltBranch : kQualifiedUser",
         "WrongNs::extraHelper",
         "dynamicVec.data()",
         "macro:UNKNOWN_MACRO",
         "PointerRetModuleData::getFieldParse(true)",
         "PointerRetModuleData::getFieldParse(someFlag)",
+        "BoolParamModuleData::getFieldParse",
     }
     assert classes["PlainBoolUser"].fields == ["CrewMax", "TransferSelection"]
     assert classes["HordeBoolUser"].fields == ["CrewMax"]
@@ -328,7 +331,7 @@ void CollidingTableUserData::buildFieldParse(MultiIniFieldParse &p) {
     assert classes["CollidingTableUser"].unresolved_field_refs == {"ambiguous:kCollidingTable"}
 
 
-def test_case_insensitive_field_diff_and_method_extraction(tmp_path: Path):
+def test_case_sensitive_field_diff_and_method_extraction(tmp_path: Path):
     decomp = tmp_path / "decomp"
     repo = tmp_path / "repo"
 
@@ -370,7 +373,7 @@ void ActiveBody::onlyInDecomp() {}
             "engine/src/GameLogic/ActiveBody.cpp": """
 // RW 0x8C3841, BFME2 0x8C1000
 static const FieldParse kActiveBodyFieldParse[] = {
-    { "maxhealth", INI::parseReal, nullptr, 0 },
+    { "MaxHealth", INI::parseReal, nullptr, 0 },
     { "SHAREDFIELD", INI::parseReal, nullptr, 0 },
     { "ExtraInEngine", INI::parseBool, nullptr, 0 },
     { nullptr, nullptr, nullptr, 0 }
@@ -395,7 +398,7 @@ void ActiveBody::engineHelper() {}
     assert summary["by_status"]["ported"] == {
         "total": 1,
         "with_decomp": 1,
-        "missing_fields": 1,
+        "missing_fields": 2,
         "missing_methods": 2,
     }
     assert summary["by_status"]["missing"] == {
@@ -409,8 +412,9 @@ void ActiveBody::engineHelper() {}
     assert mod["has_engine"] is True
     assert mod["has_decomp"] is True
     assert report["extra_decomp_classes"] == []
-    assert mod["missing_fields"] == ["MissingInEngine"]
-    assert mod["extra_engine_fields"] == ["ExtraInEngine"]
+    # INI findFieldParse uses strcmp: case-only mismatch ("SharedField" vs "SHAREDFIELD") is missing/extra.
+    assert mod["missing_fields"] == ["MissingInEngine", "SharedField"]
+    assert mod["extra_engine_fields"] == ["ExtraInEngine", "SHAREDFIELD"]
     assert mod["missing_methods"] == ["onDamageTaken", "onlyInDecomp"]
     assert mod["engine_only_methods"] == ["engineHelper"]
     assert mod["rw_cites"] == 1
@@ -433,6 +437,9 @@ void UnverifiedModModuleData::buildFieldParse(MultiIniFieldParse &p) {
     p.add(kUnverified);
     p.add(MissingHelper::table());
 }
+void ExtraUnverifiedData::buildFieldParse(MultiIniFieldParse &p) {
+    p.add(ExtraMissing::table());
+}
 """,
     )
     _make_minimal_repo(
@@ -451,14 +458,18 @@ void UnverifiedModModuleData::buildFieldParse(MultiIniFieldParse &p) {
     assert report["summary"]["by_status"]["ported"]["missing_fields"] == 0
     assert report["summary"]["total_missing_fields"] == 0
     assert report["summary"]["total_missing_fields_ported_or_parsed"] == 0
-    assert report["summary"]["unverified_decomp_field_refs"] == 2
+    assert report["summary"]["unverified_decomp_field_refs"] == 3
     mod = report["modules"][0]
     assert mod["fields_unverified"] is True
     assert mod["unresolved_decomp_field_refs"] == ["MissingHelper::table", "macro:MY_HEADER_MACRO"]
     assert mod["missing_fields"] == ["KnownField"]
+    extra = report["extra_decomp_classes"][0]
+    assert extra["class"] == "ExtraUnverified"
+    assert extra["fields_unverified"] is True
+    assert extra["unresolved_decomp_field_refs"] == ["ExtraMissing::table"]
     md = dp.render_markdown(report)
     assert "## Top Ported / Parsed-Only Modules Missing `FieldParse` Fields\n\n_None._" in md
-    assert "decomp: **2**" in md
+    assert "decomp: **3**" in md
 
 
 def test_cli_json_md_determinism_only_filter_and_xmap(tmp_path: Path):

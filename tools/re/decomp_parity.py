@@ -354,69 +354,15 @@ def _expand_macro_body(params: list[str], body: str, args: list[str]) -> str:
     return token_re.sub(lambda mm: mapping[mm.group(1)] if mm.group(1) else mm.group(0), body)
 
 
-def _split_top_level_ternary(expr: str) -> tuple[str, str] | None:
-    """If expr is a top-level `cond ? true_expr : false_expr`, return (true_expr, false_expr)."""
-    depth_paren = 0
-    depth_bracket = 0
-    depth_brace = 0
-    q_idx = -1
-    nested_q = 0
-    i = 0
-    n = len(expr)
-    while i < n:
-        ch = expr[i]
-        if ch == '"' or ch == "'":
-            quote = ch
-            i += 1
-            while i < n:
-                if expr[i] == "\\":
-                    i += 2
-                    continue
-                if expr[i] == quote:
-                    i += 1
-                    break
-                i += 1
-            continue
-        if ch == "(":
-            depth_paren += 1
-        elif ch == ")" and depth_paren > 0:
-            depth_paren -= 1
-        elif ch == "[":
-            depth_bracket += 1
-        elif ch == "]" and depth_bracket > 0:
-            depth_bracket -= 1
-        elif ch == "{":
-            depth_brace += 1
-        elif ch == "}" and depth_brace > 0:
-            depth_brace -= 1
-        elif depth_paren == 0 and depth_bracket == 0 and depth_brace == 0:
-            if ch == "?":
-                if q_idx == -1:
-                    q_idx = i
-                else:
-                    nested_q += 1
-            elif ch == ":" and q_idx != -1:
-                if i + 1 < n and expr[i + 1] == ":":
-                    i += 2
-                    continue
-                if i > 0 and expr[i - 1] == ":":
-                    i += 1
-                    continue
-                if nested_q == 0:
-                    return expr[q_idx + 1 : i].strip(), expr[i + 1 :].strip()
-                nested_q -= 1
-        i += 1
-    return None
-
-
 def _extract_ref_leaves(expr: str) -> list[tuple[str, str, str, str]]:
-    """Parse a p.add(...) first argument into (qual, name, bool_arg, raw_unresolved) tuples."""
+    """Parse a p.add(...) first argument into (qual, name, bool_arg, raw_unresolved) tuples.
+
+    Conditional/ternary expressions and non-bool call arguments are returned as raw_unresolved
+    rather than silently unioning mutually exclusive branches or guessing defaults.
+    """
     s = expr.strip()
     while s.startswith("(") and s.endswith(")") and _find_matching_delim(s, 0, "(", ")") == len(s) - 1:
         s = s[1:-1].strip()
-    ternary = _split_top_level_ternary(s)
-    if ternary is not None:
-        return _extract_ref_leaves(ternary[0]) + _extract_ref_leaves(ternary[1])
     m = _SIMPLE_REF_RE.fullmatch(s)
     if m:
         qual = m.group(1) or ""
@@ -552,13 +498,12 @@ def _extract_table_fields(
 
 
 def _unescape_c_string_list(values: Iterable[str]) -> list[str]:
-    """Deduplicate field names case-insensitively while preserving first-seen casing."""
+    """Deduplicate field names case-sensitively (matching INI findFieldParse std::strcmp) preserving order."""
     seen: set[str] = set()
     out: list[str] = []
     for val in values:
-        key = val.lower()
-        if key not in seen:
-            seen.add(key)
+        if val not in seen:
+            seen.add(val)
             out.append(val)
     return out
 
@@ -1113,7 +1058,8 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 if tbl.unresolved and c in classes:
                     classes[c].unresolved_field_refs.update(tbl.unresolved)
 
-    # Associate bool-parameterized getFieldParse(bool) helpers (e.g. SiegeEngineContainModuleData::getFieldParse(bool horde)).
+    # Associate bool-parameterized getFieldParse(bool) helpers strictly per literal branch
+    # (never install a guessed default without a literal true/false argument at the call site).
     for rel_path, sp_ns, cls_name, meth_name, true_ident, false_ident in qual_bool_returns:
         true_tbl = local_tables.get((rel_path, cls_name, meth_name, true_ident)) or _lookup_file_scope_table(rel_path, sp_ns, true_ident)
         false_tbl = local_tables.get((rel_path, cls_name, meth_name, false_ident)) or _lookup_file_scope_table(rel_path, sp_ns, false_ident)
@@ -1121,13 +1067,6 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             tables_by_qual_arg[(cls_name, meth_name, "true")] = (list(true_tbl.fields), set(true_tbl.unresolved))
         if false_tbl is not None:
             tables_by_qual_arg[(cls_name, meth_name, "false")] = (list(false_tbl.fields), set(false_tbl.unresolved))
-            # Default (non-horde / false) variant represents the class's own table when called without a literal bool.
-            tables_by_qual_name[(cls_name, meth_name)].extend(false_tbl.fields)
-            unres_by_qual_name[(cls_name, meth_name)].update(false_tbl.unresolved)
-            c = canonical_name(cls_name)
-            own_fields_raw[c].extend(false_tbl.fields)
-            if false_tbl.unresolved and c in classes:
-                classes[c].unresolved_field_refs.update(false_tbl.unresolved)
 
     # Associate qualified helper functions/methods (including getFieldParse) returning a file-scope FieldParse table.
     for rel_path, sp_ns, cls_name, meth_name, ident in qual_fn_returns:
@@ -1439,10 +1378,11 @@ def load_xmap(path: Path) -> XmapData:
 
 
 def _diff_fields(decomp_fields: list[str], engine_fields: list[str]) -> tuple[list[str], list[str]]:
-    decomp_map = {f.lower(): f for f in decomp_fields}
-    engine_map = {f.lower(): f for f in engine_fields}
-    missing = [decomp_map[k] for k in sorted(decomp_map) if k not in engine_map]
-    extra = [engine_map[k] for k in sorted(engine_map) if k not in decomp_map]
+    """Compare FieldParse token names case-sensitively (matching INI findFieldParse std::strcmp)."""
+    decomp_set = set(decomp_fields)
+    engine_set = set(engine_fields)
+    missing = sorted(decomp_set - engine_set)
+    extra = sorted(engine_set - decomp_set)
     return missing, extra
 
 
@@ -1572,8 +1512,14 @@ def build_report(
             extra_entry["xmap"] = xmap_by_class.get(canon)
         extra_decomp.append(extra_entry)
 
-    unverified_engine_refs = sum(len(m["unresolved_engine_field_refs"]) for m in modules)  # type: ignore[arg-type]
-    unverified_decomp_refs = sum(len(m["unresolved_decomp_field_refs"]) for m in modules)  # type: ignore[arg-type]
+    unverified_engine_refs = (
+        sum(len(m["unresolved_engine_field_refs"]) for m in modules)  # type: ignore[arg-type]
+        + sum(len(e["unresolved_engine_field_refs"]) for e in extra_decomp)  # type: ignore[arg-type]
+    )
+    unverified_decomp_refs = (
+        sum(len(m["unresolved_decomp_field_refs"]) for m in modules)  # type: ignore[arg-type]
+        + sum(len(e["unresolved_decomp_field_refs"]) for e in extra_decomp)  # type: ignore[arg-type]
+    )
     summary = {
         "total_modules": len(modules),
         "by_status": by_status,
