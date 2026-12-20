@@ -19,6 +19,8 @@ def _write(path: Path, text: str) -> Path:
 
 def _make_minimal_repo(root: Path, status_text: str, engine_files: dict[str, str]) -> Path:
     _write(root / "engine" / "tests" / "data" / "module_status.tsv", status_text)
+    for sub in dp.ENGINE_SUBDIRS:
+        (root / sub).mkdir(parents=True, exist_ok=True)
     for rel, content in engine_files.items():
         _write(root / rel, content)
     return root
@@ -141,6 +143,66 @@ void SecondLocalBehaviorData::buildFieldParse(MultiIniFieldParse &p) {
 enum class ShouldNotBeAClass : int { ValueA = 0 };
 """,
     )
+    # Cross-file non-static helper returning a file-scope table (like DieMuxContainFieldParse in TransportContainData.cpp)
+    # plus UpgradeModuleData::buildBaseFieldParse forwarded inline and called both qualified and unqualified via inheritance.
+    _write(
+        src_dir / "HelperProvider.cpp",
+        """
+namespace {
+static const FieldParse kSharedDieMux[] = {
+    { "DeathTypes", INI::parseBitString32, nullptr, 0 },
+    { "ExemptStatus", INI::parseBitString32, nullptr, 0 },
+    { nullptr, nullptr, nullptr, 0 }
+};
+}
+const FieldParse *SharedDieMuxFieldParse() {
+    return kSharedDieMux;
+}
+""",
+    )
+    _write(
+        src_dir / "UpgradeBase.h",
+        """
+struct UpgradeBaseModuleData {
+    static void buildBaseFieldParse(MultiIniFieldParse &p);
+    static void buildFieldParse(MultiIniFieldParse &p) { buildBaseFieldParse(p); }
+};
+struct DerivedUpgradeModuleData : public UpgradeBaseModuleData {
+    static void buildFieldParse(MultiIniFieldParse &p);
+};
+""",
+    )
+    _write(
+        src_dir / "UpgradeBase.cpp",
+        """
+static const FieldParse kUpgradeMux[] = {
+    { "TriggeredBy", INI::parseAsciiStringVector, nullptr, 0 },
+    { "Permanent", INI::parseBool, nullptr, 0 },
+    { nullptr, nullptr, nullptr, 0 }
+};
+void UpgradeBaseModuleData::buildBaseFieldParse(MultiIniFieldParse &p) {
+    p.add(kUpgradeMux);
+}
+static const FieldParse kDerivedUpgrade[] = {
+    { "BonusLevel", INI::parseInt, nullptr, 0 },
+    { nullptr, nullptr, nullptr, 0 }
+};
+void DerivedUpgradeModuleData::buildFieldParse(MultiIniFieldParse &p) {
+    buildBaseFieldParse(p);
+    p.add(kDerivedUpgrade);
+    p.add(SharedDieMuxFieldParse(), 0);
+}
+static const FieldParse kQualifiedUser[] = {
+    { "SpawnCount", INI::parseInt, nullptr, 0 },
+    ROW_MACRO("MacroField", INI::parseReal, m_macro),
+    { nullptr, nullptr, nullptr, 0 }
+};
+void QualifiedUserModuleData::buildFieldParse(MultiIniFieldParse &p) {
+    UpgradeBaseModuleData::buildBaseFieldParse(p);
+    p.add(kQualifiedUser);
+}
+""",
+    )
     classes = dp.scan_source_tree([src_dir], src_dir)
     assert classes["BaseBehavior"].fields == ["BaseField", "SharedCase"]
     assert classes["DerivedBehavior"].fields == ["BaseField", "SharedCase", "DerivedField"]
@@ -154,6 +216,9 @@ enum class ShouldNotBeAClass : int { ValueA = 0 };
     assert classes["FirstLocal"].fields == ["FirstOnlyField"]
     assert classes["SecondLocal"].fields == ["SecondOnlyField"]
     assert "ShouldNotBeAClass" not in classes
+    assert classes["UpgradeBase"].fields == ["TriggeredBy", "Permanent"]
+    assert classes["DerivedUpgrade"].fields == ["TriggeredBy", "Permanent", "BonusLevel", "DeathTypes", "ExemptStatus"]
+    assert classes["QualifiedUser"].fields == ["TriggeredBy", "Permanent", "SpawnCount", "MacroField"]
 
 
 def test_case_insensitive_field_diff_and_method_extraction(tmp_path: Path):
@@ -399,6 +464,16 @@ def test_loud_failures(tmp_path: Path, capsys):
         "--xmap", str(bad_xmap),
     ]) == 1
     assert "Invalid decomp_cpp" in capsys.readouterr().err
+
+    # Partial --repo missing one of ENGINE_SUBDIRS must fail loudly instead of silently skipping it
+    partial_repo = tmp_path / "partial_repo"
+    _write(partial_repo / "engine/tests/data/module_status.tsv", "ActiveBody\tBehavior\tported\n")
+    _write(partial_repo / "engine/src/GameLogic/A.cpp", "void ActiveBody::tick() {}\n")
+    assert dp.main([
+        "--decomp", str(good_decomp),
+        "--repo", str(partial_repo),
+    ]) == 1
+    assert "Source directory not found" in capsys.readouterr().err
 
 
 def test_real_module_status_tsv_smoke(tmp_path: Path):

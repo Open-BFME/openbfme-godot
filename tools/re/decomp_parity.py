@@ -2,9 +2,10 @@
 """Automated decompilation parity tracker (BFME2-Rebuild / Open-BFME-2 vs. engine/src).
 
 Scans a local C++ decompilation clone and OpenBFME's engine/src/ (GameLogic, Common,
-GameClient), extracts INI FieldParse tables (with p.add and Parent::buildFieldParse
-inheritance resolution), class/method inventories, and RW/BFME2 source citations, joins
-them against engine/tests/data/module_status.tsv (and optionally rw_map.csv from
+GameClient, GameEngineDevice), extracts INI FieldParse tables (with p.add and
+Parent::buildFieldParse / buildBaseFieldParse inheritance resolution), class/method
+inventories, and RW/BFME2 source citations, joins them against
+engine/tests/data/module_status.tsv (and optionally rw_map.csv from
 tools/re/match_rotwk.py), and emits deterministic JSON and/or Markdown parity reports.
 
 Uses Python standard library only.
@@ -27,7 +28,13 @@ from pathlib import Path
 from typing import Iterable
 
 CPP_EXTENSIONS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl"}
-ENGINE_SUBDIRS = ("engine/src/GameLogic", "engine/src/Common", "engine/src/GameClient")
+ENGINE_SUBDIRS = (
+    "engine/src/GameLogic",
+    "engine/src/Common",
+    "engine/src/GameClient",
+    "engine/src/GameEngineDevice",
+)
+FIELD_PARSE_METHODS = ("buildFieldParse", "buildBaseFieldParse", "getFieldParse")
 VALID_STATUSES = ("ported", "parsed-only", "base-ai", "missing")
 EXPECTED_HEADER_3 = ("class", "type", "status")
 EXPECTED_HEADER_6 = ("class", "type", "status", "typed", "ai", "drawkind")
@@ -133,7 +140,7 @@ _FREE_FIELDPARSE_FN_RE = re.compile(
 )
 
 _CLASS_DECL_RE = re.compile(
-    r"\b(?:class|struct)\s+(?:[A-Z_][A-Z0-9_]*\s+)*([A-Za-z_]\w*)\s*(?:final\s*)?(?::[^{;]+)?\{"
+    r"\b(?:class|struct)\s+(?:[A-Z_][A-Z0-9_]*\s+)*([A-Za-z_]\w*)\s*(?:final\s*)?(?::([^{;]+))?\{"
 )
 
 _IN_CLASS_METHOD_RE = re.compile(
@@ -149,7 +156,9 @@ _IN_CLASS_METHOD_RE = re.compile(
 _P_ADD_RE = re.compile(
     r"\b[A-Za-z_]\w*\s*\.add\s*\(\s*(?:&?\s*)?(?:(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)::)?([A-Za-z_]\w*)"
 )
-_PARENT_BUILD_RE = re.compile(r"\b([A-Za-z_]\w*)::buildFieldParse\s*\(")
+_PARENT_BUILD_RE = re.compile(r"\b([A-Za-z_]\w*)::(?:buildFieldParse|buildBaseFieldParse)\s*\(")
+_UNQUALIFIED_BUILD_BASE_RE = re.compile(r"(?<!::)\bbuildBaseFieldParse\s*\(")
+_RETURN_IDENT_RE = re.compile(r"\breturn\s+(?:&?\s*)?([A-Za-z_]\w*)\s*;")
 _RW_CITE_RE = re.compile(r"\bRW\s+0x[0-9A-Fa-f]{4,8}\b")
 _BFME2_CITE_RE = re.compile(r"\bBFME2\s+0x[0-9A-Fa-f]{4,8}\b")
 
@@ -213,8 +222,37 @@ def canonical_name(name: str) -> str:
     return base
 
 
+def _find_matching_delim(text: str, open_idx: int, open_ch: str, close_ch: str) -> int:
+    """Return index of close_ch matching text[open_idx] == open_ch, or -1 if unmatched."""
+    depth = 0
+    i = open_idx
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"' or ch == "'":
+            quote = ch
+            i += 1
+            while i < n:
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
 def _extract_table_fields(body: str) -> list[str]:
-    """Extract string field names from a FieldParse initializer body."""
+    """Extract string field names from a FieldParse initializer body (brace rows and row macros)."""
     fields: list[str] = []
     i = 0
     n = len(body)
@@ -243,6 +281,27 @@ def _extract_table_fields(body: str) -> list[str]:
                 if m:
                     fields.append(m.group(1))
             i = end + 1
+            continue
+        if ch.isalpha() or ch == "_":
+            j = i + 1
+            while j < n and (body[j].isalnum() or body[j] == "_"):
+                j += 1
+            k = j
+            while k < n and body[k].isspace():
+                k += 1
+            if k < n and body[k] == "(":
+                end = _find_matching_delim(body, k, "(", ")")
+                if end == -1:
+                    break
+                entry = body[k + 1 : end].strip()
+                if entry:
+                    first_arg = entry.split(",", 1)[0].strip()
+                    m = _STRING_LITERAL_RE.fullmatch(first_arg)
+                    if m:
+                        fields.append(m.group(1))
+                i = end + 1
+                continue
+            i = j
             continue
         i += 1
     return fields
@@ -357,9 +416,41 @@ def _enclosing_function(spans: list[FunctionSpan], pos: int) -> FunctionSpan | N
     return best
 
 
-def _extract_in_class_methods(text: str) -> list[tuple[str, str]]:
-    """Extract (class_name, method_name) pairs from class/struct definitions."""
-    results: list[tuple[str, str]] = []
+def _split_base_list(base_spec: str) -> list[str]:
+    """Parse C++ base-class list (outside template angle brackets) into raw base class names."""
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    for idx, ch in enumerate(base_spec):
+        if ch == "<":
+            depth += 1
+        elif ch == ">" and depth > 0:
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(base_spec[start:idx])
+            start = idx + 1
+    parts.append(base_spec[start:])
+    bases: list[str] = []
+    for part in parts:
+        # Strip template args and access/virtual specifiers.
+        cleaned = re.sub(r"<[^>]*>", "", part)
+        tokens = [
+            t for t in cleaned.split()
+            if t not in ("public", "protected", "private", "virtual")
+        ]
+        if not tokens:
+            continue
+        ident = tokens[-1].split("::")[-1].strip()
+        if re.fullmatch(r"[A-Za-z_]\w*", ident) and ident not in NON_CLASS_QUALIFIERS:
+            bases.append(ident)
+    return bases
+
+
+def _extract_in_class_info(text: str) -> tuple[list[tuple[str, str]], list[FunctionSpan], list[tuple[str, str]]]:
+    """Extract in-class methods, inline FieldParse method bodies, and (derived, base) pairs."""
+    methods: list[tuple[str, str]] = []
+    inline_fp_spans: list[FunctionSpan] = []
+    base_pairs: list[tuple[str, str]] = []
     for m in _CLASS_DECL_RE.finditer(text):
         prefix = text[max(0, m.start() - 16) : m.start()].rstrip()
         if re.search(r"\benum$", prefix):
@@ -367,6 +458,10 @@ def _extract_in_class_methods(text: str) -> list[tuple[str, str]]:
         cls = m.group(1)
         if cls in NON_CLASS_QUALIFIERS:
             continue
+        base_spec = m.group(2)
+        if base_spec:
+            for base_cls in _split_base_list(base_spec):
+                base_pairs.append((cls, base_cls))
         open_idx = m.end() - 1
         close_idx = _find_matching_brace(text, open_idx)
         if close_idx == -1:
@@ -397,7 +492,21 @@ def _extract_in_class_methods(text: str) -> list[tuple[str, str]]:
                     header = re.sub(r"^\s*(?:public|protected|private)\s*:", "", header)
                     mm = _IN_CLASS_METHOD_RE.search(header)
                     if mm and _is_valid_method_name(cls, mm.group(1)):
-                        results.append((cls, mm.group(1)))
+                        meth = mm.group(1)
+                        methods.append((cls, meth))
+                        if meth in FIELD_PARSE_METHODS:
+                            abs_open = open_idx + 1 + i
+                            abs_close = _find_matching_brace(text, abs_open)
+                            if abs_close != -1:
+                                inline_fp_spans.append(
+                                    FunctionSpan(
+                                        cls=cls,
+                                        method=meth,
+                                        start=open_idx + 1 + stmt_start,
+                                        body_start=abs_open,
+                                        body_end=abs_close,
+                                    )
+                                )
                 depth += 1
             elif ch == "}":
                 if depth > 0:
@@ -409,17 +518,19 @@ def _extract_in_class_methods(text: str) -> list[tuple[str, str]]:
                 stmt = re.sub(r"^\s*(?:public|protected|private)\s*:", "", stmt)
                 mm = _IN_CLASS_METHOD_RE.search(stmt)
                 if mm and _is_valid_method_name(cls, mm.group(1)):
-                    results.append((cls, mm.group(1)))
+                    methods.append((cls, mm.group(1)))
                 stmt_start = i + 1
             i += 1
-    return results
+    return methods, inline_fp_spans, base_pairs
 
 
 def _collect_cpp_files(roots: Iterable[Path]) -> list[Path]:
     files: list[Path] = []
     for root in roots:
+        if not root.exists():
+            raise ParityError(f"Source directory not found: {root}")
         if not root.is_dir():
-            continue
+            raise ParityError(f"Source path is not a directory: {root}")
         for path in sorted(root.rglob("*")):
             if path.is_file() and path.suffix.lower() in CPP_EXTENSIONS:
                 files.append(path)
@@ -441,9 +552,13 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
     public_free_fn_tables: dict[str, list[list[str]]] = defaultdict(list)
     tables_by_qual_name: dict[tuple[str, str], list[str]] = defaultdict(list)
 
-    # Track per-canonical-class buildFieldParse table refs and parent calls.
+    # Track per-canonical-class buildFieldParse table refs, parent calls, and C++ inheritance.
     build_refs: dict[str, list[tuple[str, str, str, str, str]]] = defaultdict(list)  # (rel_path, sp_cls, sp_meth, qualifier, table_name)
     parent_calls: dict[str, set[str]] = defaultdict(set)
+    cpp_bases: dict[str, set[str]] = defaultdict(set)
+    has_build_base_fn: set[str] = set()
+    needs_base_build_parse: set[str] = set()
+    get_fp_returns: list[tuple[str, str, str]] = []  # (rel_path, cls_name, returned_ident)
 
     def _get_class(raw_name: str, rel_path: str | None = None) -> ClassInfo:
         canon = canonical_name(raw_name)
@@ -468,9 +583,16 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
         cleaned = strip_comments(raw)
 
         file_canon_classes: set[str] = set()
-        fn_spans = _extract_functions(cleaned)
+        in_class_methods, inline_fp_spans, base_pairs = _extract_in_class_info(cleaned)
+        fn_spans = _extract_functions(cleaned) + inline_fp_spans
         free_fp_spans = _extract_free_fieldparse_fns(cleaned)
         all_fn_spans = fn_spans + free_fp_spans
+
+        for derived_cls, base_cls in base_pairs:
+            d_canon = canonical_name(derived_cls)
+            b_canon = canonical_name(base_cls)
+            if d_canon != b_canon:
+                cpp_bases[d_canon].add(b_canon)
 
         for sp in fn_spans:
             canon = canonical_name(sp.cls)
@@ -478,18 +600,25 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             info = _get_class(sp.cls, rel_path)
             if _is_valid_method_name(sp.cls, sp.method):
                 info.methods.add(sp.method)
-            if sp.method in ("buildFieldParse", "getFieldParse"):
+            if sp.method == "buildBaseFieldParse":
+                has_build_base_fn.add(canon)
+            if sp.method in FIELD_PARSE_METHODS:
                 body = cleaned[sp.body_start + 1 : sp.body_end]
                 for add_m in _P_ADD_RE.finditer(body):
                     build_refs[canon].append((rel_path, sp.cls, sp.method, add_m.group(1) or "", add_m.group(2)))
-                if sp.method == "buildFieldParse":
+                if sp.method in ("buildFieldParse", "buildBaseFieldParse"):
                     for par_m in _PARENT_BUILD_RE.finditer(body):
                         parent_canon = canonical_name(par_m.group(1))
                         if parent_canon != canon:
                             parent_calls[canon].add(parent_canon)
                             info.parent_classes.add(parent_canon)
+                    if _UNQUALIFIED_BUILD_BASE_RE.search(body):
+                        needs_base_build_parse.add(canon)
+                if sp.method == "getFieldParse":
+                    for ret_m in _RETURN_IDENT_RE.finditer(body):
+                        get_fp_returns.append((rel_path, sp.cls, ret_m.group(1)))
 
-        for cls_name, method_name in _extract_in_class_methods(cleaned):
+        for cls_name, method_name in in_class_methods:
             info = _get_class(cls_name, rel_path)
             info.methods.add(method_name)
             file_canon_classes.add(info.canonical)
@@ -529,11 +658,24 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 tables_by_qual_name[(qualifier, tbl_name)].extend(fields)
                 info = _get_class(qualifier, rel_path)
                 file_canon_classes.add(info.canonical)
-            elif enc_cls and enc_method in ("buildFieldParse", "getFieldParse"):
+            elif enc_cls and enc_method in FIELD_PARSE_METHODS:
                 info = _get_class(enc_cls, rel_path)
                 file_canon_classes.add(info.canonical)
                 if enc_method == "getFieldParse":
                     tables_by_qual_name[(enc_cls, "getFieldParse")].extend(fields)
+
+        # Free helper functions that return a file-scope FieldParse table (e.g. DieMuxContainFieldParse() { return kDieMuxParse; }).
+        for sp in free_fp_spans:
+            body = cleaned[sp.body_start + 1 : sp.body_end]
+            for ret_m in _RETURN_IDENT_RE.finditer(body):
+                ident = ret_m.group(1)
+                if (rel_path, "", sp.method, ident) in local_tables:
+                    continue
+                file_tbl = file_scope_tables.get((rel_path, ident))
+                if file_tbl is not None:
+                    free_fn_tables_by_file[(rel_path, sp.method)].extend(file_tbl.fields)
+                    if not sp.is_static:
+                        file_public_free_fns[sp.method].extend(file_tbl.fields)
 
         for fn_name, fn_fields in file_public_free_fns.items():
             public_free_fn_tables[fn_name].append(fn_fields)
@@ -543,13 +685,38 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 classes[canon].rw_cites += rw_count
                 classes[canon].bfme2_cites += bfme2_count
 
-    # Associate direct tables (qualified or inside buildFieldParse/getFieldParse).
+    # Associate direct tables (qualified or inside buildFieldParse/buildBaseFieldParse/getFieldParse).
     own_fields_raw: dict[str, list[str]] = defaultdict(list)
     for tbl in all_tables:
         if tbl.qualifier:
             own_fields_raw[canonical_name(tbl.qualifier)].extend(tbl.fields)
-        elif tbl.enclosing_cls and tbl.enclosing_method in ("buildFieldParse", "getFieldParse"):
+        elif tbl.enclosing_cls and tbl.enclosing_method in FIELD_PARSE_METHODS:
             own_fields_raw[canonical_name(tbl.enclosing_cls)].extend(tbl.fields)
+
+    # Associate getFieldParse() methods returning a file-scope FieldParse table.
+    for rel_path, cls_name, ident in get_fp_returns:
+        if (rel_path, cls_name, "getFieldParse", ident) in local_tables:
+            continue
+        file_tbl = file_scope_tables.get((rel_path, ident))
+        if file_tbl is not None:
+            own_fields_raw[canonical_name(cls_name)].extend(file_tbl.fields)
+            tables_by_qual_name[(cls_name, "getFieldParse")].extend(file_tbl.fields)
+
+    # Resolve unqualified buildBaseFieldParse(p) calls through C++ base-class inheritance.
+    for canon in sorted(needs_base_build_parse):
+        stack = list(sorted(cpp_bases.get(canon, ())))
+        visited = {canon}
+        while stack:
+            anc = stack.pop()
+            if anc in visited:
+                continue
+            visited.add(anc)
+            if anc in has_build_base_fn:
+                parent_calls[canon].add(anc)
+                if canon in classes:
+                    classes[canon].parent_classes.add(anc)
+            else:
+                stack.extend(sorted(cpp_bases.get(anc, ())))
 
     # Associate tables referenced via p.add(...) inside buildFieldParse/getFieldParse.
     for canon, refs in build_refs.items():
