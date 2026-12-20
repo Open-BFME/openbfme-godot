@@ -139,6 +139,13 @@ _FREE_FIELDPARSE_FN_RE = re.compile(
     r"const\s+FieldParse\s*\*\s*([A-Za-z_]\w*)\s*\([^;{]*?\)\s*\{"
 )
 
+_FREE_FIELDPARSE_DECL_RE = re.compile(
+    r"(?:^|[;{}\n])[ \t]*((?:(?:static|inline|extern)\s+)*)"
+    r"const\s+FieldParse\s*\*\s*([A-Za-z_]\w*)\s*\([^;{]*?\)\s*;"
+)
+
+_INCLUDE_RE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.MULTILINE)
+
 _CLASS_DECL_RE = re.compile(
     r"\b(?:class|struct)\s+(?:[A-Z_][A-Z0-9_]*\s+)*([A-Za-z_]\w*)\s*(?:final\s*)?(?::([^{;]+))?\{"
 )
@@ -163,7 +170,7 @@ _RETURN_IDENT_RE = re.compile(r"\breturn\s+(?:&?\s*)?([A-Za-z_]\w*)\s*;")
 _RETURN_TERNARY_RE = re.compile(
     r"\breturn\s+[^;?]+\?\s*(?:&?\s*)?([A-Za-z_]\w*)\s*:\s*(?:&?\s*)?([A-Za-z_]\w*)\s*;"
 )
-_NAMESPACE_RE = re.compile(r"\bnamespace\s+([A-Za-z_]\w*)\s*\{")
+_NAMESPACE_RE = re.compile(r"\bnamespace(?:\s+([A-Za-z_]\w*))?\s*\{")
 _PP_DIRECTIVE_RE = re.compile(
     r"^[ \t]*#[ \t]*(define|undef)[ \t]+([A-Za-z_]\w*)(?:\(([^)\n]*)\))?[ \t]*((?:[^\n\\]|\\\r?\n|\\[^\r\n])*)",
     re.MULTILINE,
@@ -636,26 +643,31 @@ def _extract_functions(text: str) -> list[FunctionSpan]:
 
 
 def _extract_namespaces(text: str) -> list[tuple[str, int, int]]:
-    """Return (namespace_name, body_start, body_end) spans for named namespaces."""
+    """Return (namespace_name, body_start, body_end) spans for named and anonymous (name=='') namespaces."""
     spans: list[tuple[str, int, int]] = []
     for m in _NAMESPACE_RE.finditer(text):
         open_idx = m.end() - 1
         close_idx = _find_matching_brace(text, open_idx)
         if close_idx != -1:
-            spans.append((m.group(1), open_idx, close_idx))
+            spans.append((m.group(1) or "", open_idx, close_idx))
     return spans
 
 
 def _enclosing_namespace(ns_spans: list[tuple[str, int, int]], pos: int) -> str:
+    """Return innermost enclosing named namespace at pos (empty string for global/anonymous-only scope)."""
     best_name = ""
     best_len = -1
     for name, start, end in ns_spans:
-        if start <= pos <= end:
+        if name and start <= pos <= end:
             span_len = end - start
             if best_len == -1 or span_len < best_len:
                 best_name = name
                 best_len = span_len
     return best_name
+
+
+def _in_anonymous_namespace(ns_spans: list[tuple[str, int, int]], pos: int) -> bool:
+    return any((not name) and start <= pos <= end for name, start, end in ns_spans)
 
 
 def _extract_free_fieldparse_fns(text: str) -> list[FunctionSpan]:
@@ -816,26 +828,38 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
     classes: dict[str, ClassInfo] = {}
     all_tables: list[FieldTable] = []
     local_tables: dict[tuple[str, str, str, str], FieldTable] = {}
-    file_scope_tables: dict[tuple[str, str], FieldTable] = {}
-    free_fn_tables_by_file: dict[tuple[str, str], list[str]] = defaultdict(list)
-    free_fn_unres_by_file: dict[tuple[str, str], set[str]] = defaultdict(set)
-    public_free_fn_tables: dict[str, list[tuple[list[str], set[str]]]] = defaultdict(list)
+    file_scope_tables: dict[tuple[str, str, str], FieldTable] = {}
+    free_fn_tables_by_file: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+    free_fn_unres_by_file: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    public_free_fn_tables: dict[tuple[str, str], list[tuple[list[str], set[str]]]] = defaultdict(list)
     tables_by_qual_name: dict[tuple[str, str], list[str]] = defaultdict(list)
     unres_by_qual_name: dict[tuple[str, str], set[str]] = defaultdict(set)
     tables_by_qual_arg: dict[tuple[str, str, str], tuple[list[str], set[str]]] = {}
 
+    # Track #include graph and free FieldParse declarations per file for cross-TU visibility.
+    file_includes: dict[str, list[str]] = {}
+    file_free_fp_decls: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    all_rel_paths: list[str] = []
+
     # Track per-canonical-class buildFieldParse table refs, parent calls, and C++ inheritance.
-    # (rel_path, sp_cls, sp_meth, qualifier, table_name, bool_arg, raw_unresolved)
-    build_refs: dict[str, list[tuple[str, str, str, str, str, str, str]]] = defaultdict(list)
+    # (rel_path, sp_ns, sp_cls, sp_meth, qualifier, table_name, bool_arg, raw_unresolved)
+    build_refs: dict[str, list[tuple[str, str, str, str, str, str, str, str]]] = defaultdict(list)
     parent_calls: dict[str, set[str]] = defaultdict(set)
     raw_parent_calls: dict[str, list[tuple[str, str, str]]] = defaultdict(list)  # canon -> [(raw_cls, parent_canon, method)]
     cpp_bases: dict[str, set[str]] = defaultdict(set)
     has_build_field_parse: set[str] = set()
     has_build_base_fn: set[str] = set()
     needs_base_build_parse: set[str] = set()
-    qual_fn_returns: list[tuple[str, str, str, str]] = []  # (rel_path, cls_or_ns, method, returned_ident)
-    qual_bool_returns: list[tuple[str, str, str, str, str]] = []  # (rel_path, cls_name, method, true_ident, false_ident)
+    qual_fn_returns: list[tuple[str, str, str, str, str]] = []  # (rel_path, sp_ns, cls_or_ns, method, returned_ident)
+    qual_bool_returns: list[tuple[str, str, str, str, str, str]] = []  # (rel_path, sp_ns, cls_name, method, true_ident, false_ident)
     bool_returning_fns: set[tuple[str, str, str]] = set()
+
+    def _lookup_file_scope_table(rel_path: str, call_ns: str, ident: str) -> FieldTable | None:
+        if call_ns:
+            hit = file_scope_tables.get((rel_path, call_ns, ident))
+            if hit is not None:
+                return hit
+        return file_scope_tables.get((rel_path, "", ident))
 
     def _get_class(raw_name: str, rel_path: str | None = None) -> ClassInfo:
         canon = canonical_name(raw_name)
@@ -850,6 +874,7 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
 
     for path in files:
         rel_path = path.relative_to(base_dir).as_posix()
+        all_rel_paths.append(rel_path)
         try:
             raw = path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
@@ -862,6 +887,13 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
         file_canon_classes: set[str] = set()
         macro_events = _collect_macro_events(cleaned)
         ns_spans = _extract_namespaces(cleaned)
+        file_includes[rel_path] = [m.group(1).replace("\\", "/") for m in _INCLUDE_RE.finditer(cleaned)]
+        for decl_m in _FREE_FIELDPARSE_DECL_RE.finditer(cleaned):
+            quals = decl_m.group(1) or ""
+            if "static" in quals.split() or _in_anonymous_namespace(ns_spans, decl_m.start()):
+                continue
+            decl_ns = _enclosing_namespace(ns_spans, decl_m.start())
+            file_free_fp_decls[rel_path].add((decl_ns, decl_m.group(2)))
         in_class_methods, inline_fp_spans, base_pairs = _extract_in_class_info(cleaned)
         fn_spans = _extract_functions(cleaned) + inline_fp_spans
         free_fp_spans = _extract_free_fieldparse_fns(cleaned)
@@ -877,6 +909,7 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             canon = canonical_name(sp.cls)
             file_canon_classes.add(canon)
             info = _get_class(sp.cls, rel_path)
+            sp_ns = _enclosing_namespace(ns_spans, sp.start)
             if _is_valid_method_name(sp.cls, sp.method):
                 info.methods.add(sp.method)
             if sp.method == "buildFieldParse":
@@ -886,7 +919,7 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             if sp.method in FIELD_PARSE_METHODS:
                 body = cleaned[sp.body_start + 1 : sp.body_end]
                 for qual, tbl_name, bool_arg, raw_unres in _extract_p_add_refs(body):
-                    build_refs[canon].append((rel_path, sp.cls, sp.method, qual, tbl_name, bool_arg, raw_unres))
+                    build_refs[canon].append((rel_path, sp_ns, sp.cls, sp.method, qual, tbl_name, bool_arg, raw_unres))
                 if sp.method in ("buildFieldParse", "buildBaseFieldParse"):
                     for par_m in _PARENT_BUILD_RE.finditer(body):
                         raw_parent = par_m.group(1)
@@ -899,22 +932,22 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 if sp.method == "getFieldParse":
                     tern_m = _RETURN_TERNARY_RE.search(body)
                     if tern_m:
-                        qual_bool_returns.append((rel_path, sp.cls, sp.method, tern_m.group(1), tern_m.group(2)))
+                        qual_bool_returns.append((rel_path, sp_ns, sp.cls, sp.method, tern_m.group(1), tern_m.group(2)))
                         bool_returning_fns.add((rel_path, sp.cls, sp.method))
                     else:
                         for ret_m in _RETURN_IDENT_RE.finditer(body):
-                            qual_fn_returns.append((rel_path, sp.cls, sp.method, ret_m.group(1)))
+                            qual_fn_returns.append((rel_path, sp_ns, sp.cls, sp.method, ret_m.group(1)))
             else:
                 body = cleaned[sp.body_start + 1 : sp.body_end]
                 for ret_m in _RETURN_IDENT_RE.finditer(body):
-                    qual_fn_returns.append((rel_path, sp.cls, sp.method, ret_m.group(1)))
+                    qual_fn_returns.append((rel_path, sp_ns, sp.cls, sp.method, ret_m.group(1)))
 
         for cls_name, method_name in in_class_methods:
             info = _get_class(cls_name, rel_path)
             info.methods.add(method_name)
             file_canon_classes.add(info.canonical)
 
-        file_public_free_fns: dict[str, tuple[list[str], set[str]]] = {}
+        file_public_free_fns: dict[tuple[str, str], tuple[list[str], set[str]]] = {}
         fn_local_table_fields: dict[tuple[str, str], dict[str, list[str]]] = defaultdict(dict)
         for tbl_m in _FIELD_PARSE_HEADER_RE.finditer(cleaned):
             qualifier = tbl_m.group(1) or ""
@@ -922,7 +955,7 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             open_idx = tbl_m.end() - 1
             close_idx = _find_matching_brace(cleaned, open_idx)
             if close_idx == -1:
-                continue
+                raise ParityError(f"Unterminated FieldParse table '{tbl_name}' in {rel_path}")
             body = cleaned[open_idx + 1 : close_idx]
             active_macros = _active_macros_at(macro_events, tbl_m.start())
             enc = _enclosing_function(all_fn_spans, tbl_m.start())
@@ -944,19 +977,43 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             )
             all_tables.append(tbl)
             if enc_cls or enc_method:
-                local_tables[(rel_path, enc_cls, enc_method, tbl_name)] = tbl
-            else:
-                file_scope_tables[(rel_path, tbl_name)] = tbl
+                loc_key = (rel_path, enc_cls, enc_method, tbl_name)
+                if loc_key in local_tables:
+                    local_tables[loc_key] = FieldTable(
+                        name=tbl_name,
+                        qualifier=qualifier,
+                        fields=[],
+                        rel_path=rel_path,
+                        enclosing_cls=enc_cls,
+                        enclosing_method=enc_method,
+                        unresolved={f"ambiguous:{tbl_name}"},
+                    )
+                else:
+                    local_tables[loc_key] = tbl
+            elif not qualifier:
+                tbl_ns = _enclosing_namespace(ns_spans, tbl_m.start())
+                fs_key = (rel_path, tbl_ns, tbl_name)
+                if fs_key in file_scope_tables:
+                    file_scope_tables[fs_key] = FieldTable(
+                        name=tbl_name,
+                        qualifier="",
+                        fields=[],
+                        rel_path=rel_path,
+                        unresolved={f"ambiguous:{tbl_name}"},
+                    )
+                else:
+                    file_scope_tables[fs_key] = tbl
             if not enc_cls and enc_method:
                 # Free helper function returning const FieldParse * (e.g. tunnelFieldParse()).
-                free_fn_tables_by_file[(rel_path, enc_method)].extend(fields)
-                free_fn_unres_by_file[(rel_path, enc_method)].update(tbl_unres)
                 enc_ns = _enclosing_namespace(ns_spans, enc.start) if enc is not None else ""
+                enc_anon = _in_anonymous_namespace(ns_spans, enc.start) if enc is not None else False
+                free_fn_tables_by_file[(rel_path, enc_ns, enc_method)].extend(fields)
+                free_fn_unres_by_file[(rel_path, enc_ns, enc_method)].update(tbl_unres)
                 if enc_ns:
                     tables_by_qual_name[(enc_ns, enc_method)].extend(fields)
                     unres_by_qual_name[(enc_ns, enc_method)].update(tbl_unres)
-                if enc is not None and not enc.is_static:
-                    pf, pu = file_public_free_fns.setdefault(enc_method, ([], set()))
+                if enc is not None and not enc.is_static and not enc_anon:
+                    pf, pu = file_public_free_fns.setdefault((enc_ns, enc_method), ([], set()))
                     pf.extend(fields)
                     pu.update(tbl_unres)
             if qualifier:
@@ -979,29 +1036,67 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
         for sp in free_fp_spans:
             body = cleaned[sp.body_start + 1 : sp.body_end]
             sp_ns = _enclosing_namespace(ns_spans, sp.start)
+            sp_anon = _in_anonymous_namespace(ns_spans, sp.start)
             for ret_m in _RETURN_IDENT_RE.finditer(body):
                 ident = ret_m.group(1)
                 if (rel_path, "", sp.method, ident) in local_tables:
                     continue
-                file_tbl = file_scope_tables.get((rel_path, ident))
+                file_tbl = _lookup_file_scope_table(rel_path, sp_ns, ident)
                 if file_tbl is not None:
-                    free_fn_tables_by_file[(rel_path, sp.method)].extend(file_tbl.fields)
-                    free_fn_unres_by_file[(rel_path, sp.method)].update(file_tbl.unresolved)
+                    free_fn_tables_by_file[(rel_path, sp_ns, sp.method)].extend(file_tbl.fields)
+                    free_fn_unres_by_file[(rel_path, sp_ns, sp.method)].update(file_tbl.unresolved)
                     if sp_ns:
                         tables_by_qual_name[(sp_ns, sp.method)].extend(file_tbl.fields)
                         unres_by_qual_name[(sp_ns, sp.method)].update(file_tbl.unresolved)
-                    if not sp.is_static:
-                        pf, pu = file_public_free_fns.setdefault(sp.method, ([], set()))
+                    if not sp.is_static and not sp_anon:
+                        pf, pu = file_public_free_fns.setdefault((sp_ns, sp.method), ([], set()))
                         pf.extend(file_tbl.fields)
                         pu.update(file_tbl.unresolved)
 
-        for fn_name, fn_pair in file_public_free_fns.items():
-            public_free_fn_tables[fn_name].append(fn_pair)
+        for fn_key, fn_pair in file_public_free_fns.items():
+            public_free_fn_tables[fn_key].append(fn_pair)
 
         if rw_count or bfme2_count:
             for canon in sorted(file_canon_classes):
                 classes[canon].rw_cites += rw_count
                 classes[canon].bfme2_cites += bfme2_count
+
+    # Resolve #include edges among scanned files for cross-TU helper visibility checks.
+    rel_path_set = set(all_rel_paths)
+    resolved_includes: dict[str, list[str]] = {}
+    for rel_path, incs in file_includes.items():
+        parent_dir = str(Path(rel_path).parent.as_posix())
+        targets: list[str] = []
+        for inc in incs:
+            cand_rel = f"{parent_dir}/{inc}" if parent_dir and parent_dir != "." else inc
+            if cand_rel in rel_path_set:
+                targets.append(cand_rel)
+                continue
+            if inc in rel_path_set:
+                targets.append(inc)
+                continue
+            suffix = "/" + inc
+            for p in all_rel_paths:
+                if p.endswith(suffix):
+                    targets.append(p)
+        resolved_includes[rel_path] = targets
+
+    visible_files_cache: dict[str, set[str]] = {}
+
+    def _visible_files(rel_path: str) -> set[str]:
+        cached = visible_files_cache.get(rel_path)
+        if cached is not None:
+            return cached
+        vis: set[str] = {rel_path}
+        stack = list(resolved_includes.get(rel_path, ()))
+        while stack:
+            cur = stack.pop()
+            if cur in vis:
+                continue
+            vis.add(cur)
+            stack.extend(resolved_includes.get(cur, ()))
+        visible_files_cache[rel_path] = vis
+        return vis
 
     # Associate direct tables (qualified or inside buildFieldParse/buildBaseFieldParse/getFieldParse).
     own_fields_raw: dict[str, list[str]] = defaultdict(list)
@@ -1019,9 +1114,9 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                     classes[c].unresolved_field_refs.update(tbl.unresolved)
 
     # Associate bool-parameterized getFieldParse(bool) helpers (e.g. SiegeEngineContainModuleData::getFieldParse(bool horde)).
-    for rel_path, cls_name, meth_name, true_ident, false_ident in qual_bool_returns:
-        true_tbl = local_tables.get((rel_path, cls_name, meth_name, true_ident)) or file_scope_tables.get((rel_path, true_ident))
-        false_tbl = local_tables.get((rel_path, cls_name, meth_name, false_ident)) or file_scope_tables.get((rel_path, false_ident))
+    for rel_path, sp_ns, cls_name, meth_name, true_ident, false_ident in qual_bool_returns:
+        true_tbl = local_tables.get((rel_path, cls_name, meth_name, true_ident)) or _lookup_file_scope_table(rel_path, sp_ns, true_ident)
+        false_tbl = local_tables.get((rel_path, cls_name, meth_name, false_ident)) or _lookup_file_scope_table(rel_path, sp_ns, false_ident)
         if true_tbl is not None:
             tables_by_qual_arg[(cls_name, meth_name, "true")] = (list(true_tbl.fields), set(true_tbl.unresolved))
         if false_tbl is not None:
@@ -1035,10 +1130,10 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 classes[c].unresolved_field_refs.update(false_tbl.unresolved)
 
     # Associate qualified helper functions/methods (including getFieldParse) returning a file-scope FieldParse table.
-    for rel_path, cls_name, meth_name, ident in qual_fn_returns:
+    for rel_path, sp_ns, cls_name, meth_name, ident in qual_fn_returns:
         if (rel_path, cls_name, meth_name, ident) in local_tables:
             continue
-        file_tbl = file_scope_tables.get((rel_path, ident))
+        file_tbl = _lookup_file_scope_table(rel_path, sp_ns, ident)
         if file_tbl is not None:
             tables_by_qual_name[(cls_name, meth_name)].extend(file_tbl.fields)
             unres_by_qual_name[(cls_name, meth_name)].update(file_tbl.unresolved)
@@ -1101,9 +1196,9 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             classes[canon].unresolved_field_refs.add("buildBaseFieldParse")
 
     # Associate tables referenced via p.add(...) inside buildFieldParse/getFieldParse.
-    # Never silently discard a qualifier, ignore an explicit bool argument, or drop an unresolved ref.
+    # Never silently discard a qualifier, ignore an explicit bool argument, or adopt an invisible helper.
     for canon, refs in build_refs.items():
-        for rel_path, sp_cls, sp_meth, qual, tbl_name, bool_arg, raw_unres in refs:
+        for rel_path, sp_ns, sp_cls, sp_meth, qual, tbl_name, bool_arg, raw_unres in refs:
             if raw_unres:
                 classes[canon].unresolved_field_refs.add(raw_unres)
                 continue
@@ -1143,22 +1238,35 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 own_fields_raw[canon].extend(member_fields)
                 classes[canon].unresolved_field_refs.update(unres_by_qual_name.get((sp_cls, tbl_name), ()))
                 continue
-            # Otherwise check file-scope tables in the same translation unit.
-            file_tbl = file_scope_tables.get((rel_path, tbl_name))
+            # Otherwise check file-scope tables in the same translation unit (respecting namespace & collisions).
+            file_tbl = _lookup_file_scope_table(rel_path, sp_ns, tbl_name)
             if file_tbl is not None:
                 own_fields_raw[canon].extend(file_tbl.fields)
                 classes[canon].unresolved_field_refs.update(file_tbl.unresolved)
                 continue
-            # Otherwise check same-file free FieldParse helper functions, then unique cross-file non-static helpers.
-            fn_fields = free_fn_tables_by_file.get((rel_path, tbl_name))
-            if fn_fields is not None:
-                own_fields_raw[canon].extend(fn_fields)
-                classes[canon].unresolved_field_refs.update(free_fn_unres_by_file.get((rel_path, tbl_name), ()))
+            # Otherwise check same-file free FieldParse helper functions in visible namespaces.
+            fn_ns_candidates = [sp_ns, ""] if sp_ns else [""]
+            resolved_same_file_fn = False
+            for cand_ns in fn_ns_candidates:
+                if (rel_path, cand_ns, tbl_name) in free_fn_tables_by_file:
+                    own_fields_raw[canon].extend(free_fn_tables_by_file[(rel_path, cand_ns, tbl_name)])
+                    classes[canon].unresolved_field_refs.update(free_fn_unres_by_file.get((rel_path, cand_ns, tbl_name), ()))
+                    resolved_same_file_fn = True
+                    break
+            if resolved_same_file_fn:
                 continue
-            pub_list = public_free_fn_tables.get(tbl_name)
-            if pub_list is not None and len(pub_list) == 1:
-                own_fields_raw[canon].extend(pub_list[0][0])
-                classes[canon].unresolved_field_refs.update(pub_list[0][1])
+            # Cross-file non-static helpers must be visible in the call site's namespace AND declared via an included header.
+            vis_files = _visible_files(rel_path)
+            resolved_cross_file_fn = False
+            for cand_ns in fn_ns_candidates:
+                if any((cand_ns, tbl_name) in file_free_fp_decls.get(vf, ()) for vf in vis_files):
+                    pub_list = public_free_fn_tables.get((cand_ns, tbl_name))
+                    if pub_list is not None and len(pub_list) == 1:
+                        own_fields_raw[canon].extend(pub_list[0][0])
+                        classes[canon].unresolved_field_refs.update(pub_list[0][1])
+                        resolved_cross_file_fn = True
+                    break
+            if resolved_cross_file_fn:
                 continue
             classes[canon].unresolved_field_refs.add(tbl_name)
 

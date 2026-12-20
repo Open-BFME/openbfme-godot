@@ -146,6 +146,10 @@ enum class ShouldNotBeAClass : int { ValueA = 0 };
     # Cross-file non-static helper returning a file-scope table (like DieMuxContainFieldParse in TransportContainData.cpp)
     # plus UpgradeModuleData::buildBaseFieldParse forwarded inline and called both qualified and unqualified via inheritance.
     _write(
+        src_dir / "HelperProvider.h",
+        "const FieldParse *SharedDieMuxFieldParse();\n",
+    )
+    _write(
         src_dir / "HelperProvider.cpp",
         """
 namespace {
@@ -157,6 +161,10 @@ static const FieldParse kSharedDieMux[] = {
 }
 const FieldParse *SharedDieMuxFieldParse() {
     return kSharedDieMux;
+}
+const FieldParse *UnincludedGlobalHelper() {
+    static const FieldParse t[] = { { "ShouldNotLeak", INI::parseInt, nullptr, 0 }, { nullptr, nullptr, nullptr, 0 } };
+    return t;
 }
 
 namespace HelperTables {
@@ -185,6 +193,7 @@ struct DerivedUpgradeModuleData : public UpgradeBaseModuleData {
     _write(
         src_dir / "UpgradeBase.cpp",
         """
+#include "HelperProvider.h"
 static const FieldParse kUpgradeMux[] = {
     { "TriggeredBy", INI::parseAsciiStringVector, nullptr, 0 },
     { "Permanent", INI::parseBool, nullptr, 0 },
@@ -256,6 +265,20 @@ void HordeBoolUserBehaviorData::buildFieldParse(MultiIniFieldParse &p) {
 void OrphanParentCallerData::buildFieldParse(MultiIniFieldParse &p) {
     MissingParentModuleData::buildFieldParse(p);
     buildBaseFieldParse(p);
+    p.add(UnincludedGlobalHelper());
+    p.add(extraHelper());
+}
+
+static const FieldParse kCollidingTable[] = {
+    { "FirstColliding", INI::parseInt, nullptr, 0 },
+    { nullptr, nullptr, nullptr, 0 }
+};
+static const FieldParse kCollidingTable[] = {
+    { "SecondColliding", INI::parseInt, nullptr, 0 },
+    { nullptr, nullptr, nullptr, 0 }
+};
+void CollidingTableUserData::buildFieldParse(MultiIniFieldParse &p) {
+    p.add(kCollidingTable);
 }
 """,
     )
@@ -298,7 +321,11 @@ void OrphanParentCallerData::buildFieldParse(MultiIniFieldParse &p) {
     assert classes["OrphanParentCaller"].unresolved_field_refs == {
         "MissingParentModuleData::buildFieldParse",
         "buildBaseFieldParse",
+        "UnincludedGlobalHelper",
+        "extraHelper",
     }
+    assert classes["CollidingTableUser"].fields == []
+    assert classes["CollidingTableUser"].unresolved_field_refs == {"ambiguous:kCollidingTable"}
 
 
 def test_case_insensitive_field_diff_and_method_extraction(tmp_path: Path):
@@ -604,6 +631,18 @@ def test_loud_failures(tmp_path: Path, capsys):
         "--xmap", str(empty_xmap),
     ]) == 1
     assert "no class entries" in capsys.readouterr().err
+
+    # Unterminated FieldParse table must fail loudly
+    broken_decomp = tmp_path / "broken_decomp"
+    _write(
+        broken_decomp / "Broken.cpp",
+        'static const FieldParse kBroken[] = {\n    { "FieldA", INI::parseInt, nullptr, 0 },\n',
+    )
+    assert dp.main([
+        "--decomp", str(broken_decomp),
+        "--repo", str(repo),
+    ]) == 1
+    assert "Unterminated FieldParse table" in capsys.readouterr().err
 
     # Partial --repo missing one of ENGINE_SUBDIRS must fail loudly instead of silently skipping it
     partial_repo = tmp_path / "partial_repo"
