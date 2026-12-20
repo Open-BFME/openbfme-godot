@@ -578,14 +578,13 @@ void FormationPlacement::aim(const ICoord2D &pixel)
 	ui.formationAngle = angle;
 	ui.formationDragLength = length;
 	ui.formationData = m_ctx.formations;
-	const auto slots = m_ctx.formations->layout(m_ctx.logic, m_selection, ui.formationType, m_anchor);
-	const float rotated = SimMath::addf32(angle, 1.5707964f);
-	const float c = SimMath::cosDet(rotated), s = SimMath::sinDet(rotated);
+	auto slots = m_ctx.formations->layout(m_ctx.logic, m_selection, ui.formationType, m_anchor);
+	FormationAssistant::rotateSlots(slots, angle);
+	FormationAssistant::optimizeUnits(m_ctx.logic, slots, m_anchor);
 	ui.formationSlots.clear();
 	for (const auto &slot : slots)
 	{
-		Coord3D p{ SimMath::subf32(SimMath::addf32(m_anchor.x, SimMath::mulf32(slot.offset.x, c)), SimMath::mulf32(slot.offset.y, s)),
-				   SimMath::addf32(SimMath::addf32(m_anchor.y, SimMath::mulf32(slot.offset.x, s)), SimMath::mulf32(slot.offset.y, c)), 0 };
+		Coord3D p{ SimMath::addf32(m_anchor.x, slot.offset.x), SimMath::addf32(m_anchor.y, slot.offset.y), 0 };
 		p.z = m_ctx.logic.getGroundHeight(p.x, p.y);
 		ui.formationSlots.push_back({ slot.object, p, angle, 0, slot.preview });
 	}

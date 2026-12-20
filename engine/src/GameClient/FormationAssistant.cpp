@@ -8,6 +8,7 @@
 #include "Common/AsciiString.h"
 #include "Common/INI.h"
 #include "Common/INIException.h"
+#include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/SimMath.h"
@@ -297,6 +298,111 @@ std::vector<FormationAssistant::Slot> FormationAssistant::layout(GameLogic &logi
 
 		}
 	return result;
+}
+
+// TARGET FACTS (identical in both RotWK 2.01 and BFME2 1.06):
+//   Formation::rotate (RW 0x831CB0 / BFME2 0x82245F): rotates each slot's planar offset by angle + pi/2 (RW 0xBD89D0 = 0x3FC90FDB).
+void FormationAssistant::rotateSlots(std::vector<Slot> &slots, float angle)
+{
+	const float theta = SimMath::addf32(angle, 1.5707964f);
+	const float c = SimMath::cosDet(theta);
+	const float s = SimMath::sinDet(theta);
+	for (Slot &slot : slots)
+	{
+		const float x = slot.offset.x;
+		const float y = slot.offset.y;
+		slot.offset.x = SimMath::subf32(SimMath::mulf32(x, c), SimMath::mulf32(y, s));
+		slot.offset.y = SimMath::addf32(SimMath::mulf32(x, s), SimMath::mulf32(y, c));
+	}
+}
+
+namespace
+{
+// RW 0x831252 / BFME2 0x8219F4: squared 2D Euclidean distance from an object's position to a rotated world slot position.
+float slotDistanceSq(const Coord3D &slotWorldPos, const Object &obj)
+{
+	const Coord3D *p = obj.getPosition();
+	const float dx = SimMath::subf32(p->x, slotWorldPos.x);
+	const float dy = SimMath::subf32(p->y, slotWorldPos.y);
+	return SimMath::addf32(SimMath::mulf32(dx, dx), SimMath::mulf32(dy, dy));
+}
+
+// RW 0x830FE5 / BFME2 0x8216A2: origin + slot's rotated planar offset.
+Coord3D slotWorldPos(const Coord3D &origin, const FormationAssistant::Slot &slot)
+{
+	return Coord3D{ SimMath::addf32(origin.x, slot.offset.x), SimMath::addf32(origin.y, slot.offset.y), 0.0f };
+}
+} // namespace
+
+// TARGET FACTS (identical 161-instruction algorithm in both RotWK 2.01 RW 0x834CA4 and BFME2 1.06 BFME2 0x82550E):
+//   Formation::optimizeUnits(const Coord3D *origin): partitions slots by identical ThingTemplate (FormationUnitTemplateLess,
+//   RW 0x8324DF / BFME2 0x822CA8; deterministic template-name order here instead of raw pointer order for lockstep parity),
+//   sets swap budget = N * N (RW 0x834D11 / BFME2 0x82557B), and within each same-template run swaps slot objectIDs whenever
+//   distSq(posA, objA) + distSq(posB, objB) > distSq(posA, objB) + distSq(posB, objA), restarting the inner scan from i + 1
+//   after each swap (RW 0x834E08 / BFME2 0x825672).
+void FormationAssistant::optimizeUnits(GameLogic &logic, std::vector<Slot> &slots, const Coord3D &origin)
+{
+	if (slots.size() < 2)
+		return;
+	struct Entry
+	{
+		size_t slotIndex;
+		std::string templateKey;
+	};
+	std::vector<Entry> order;
+	order.reserve(slots.size());
+	for (size_t i = 0; i < slots.size(); ++i)
+	{
+		const Object *o = logic.findObjectByID(slots[i].object);
+		std::string key;
+		if (o && o->getTemplate())
+			key = AsciiStringUtil::lowered(o->getTemplate()->getName());
+		order.push_back({ i, std::move(key) });
+	}
+	std::stable_sort(order.begin(), order.end(), [](const Entry &a, const Entry &b) { return a.templateKey < b.templateKey; });
+
+	std::uint64_t budget = static_cast<std::uint64_t>(order.size()) * static_cast<std::uint64_t>(order.size());
+	size_t runBegin = 0;
+	while (runBegin < order.size())
+	{
+		size_t runEnd = runBegin + 1;
+		while (runEnd < order.size() && order[runEnd].templateKey == order[runBegin].templateKey)
+			++runEnd;
+		// Slots without a resolved template cannot be proven identical; skip them.
+		if (!order[runBegin].templateKey.empty() && runEnd - runBegin >= 2)
+		{
+			for (size_t i = runBegin; i + 1 < runEnd; ++i)
+			{
+				Slot &slotA = slots[order[i].slotIndex];
+				const Coord3D posA = slotWorldPos(origin, slotA);
+				Object *objA = logic.findObjectByID(slotA.object);
+				if (!objA)
+					continue;
+				float dAA = slotDistanceSq(posA, *objA);
+				for (size_t j = i + 1; j < runEnd; ++j)
+				{
+					Slot &slotB = slots[order[j].slotIndex];
+					const Coord3D posB = slotWorldPos(origin, slotB);
+					Object *objB = logic.findObjectByID(slotB.object);
+					if (!objB)
+						continue;
+					const float curCost = SimMath::addf32(dAA, slotDistanceSq(posB, *objB));
+					const float swapCost = SimMath::addf32(slotDistanceSq(posA, *objB), slotDistanceSq(posB, *objA));
+					if (curCost > swapCost)
+					{
+						if (budget == 0)
+							return;
+						--budget;
+						std::swap(slotA.object, slotB.object);
+						objA = objB;
+						dAA = slotDistanceSq(posA, *objA);
+						j = i; // restart inner scan from i + 1 after swap (RW 0x834E08 / BFME2 0x825672)
+					}
+				}
+			}
+		}
+		runBegin = runEnd;
+	}
 }
 
 // Port adaptation: preview cells denote the visual centre of the occupied ranks.
