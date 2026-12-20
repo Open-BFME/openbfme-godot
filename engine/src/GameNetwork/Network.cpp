@@ -297,12 +297,14 @@ void Network::setFrameDue(UnsignedInt frame, std::uint32_t msFromNow)
 long long Network::earlyLeadMs() const
 {
 	long long worst = -1;
+	bool anyRemote = false;
 	for (int s = 0; s < MAX_SLOTS; ++s)
 	{
 		if (s == m_config.localSlot || !hasConnection(s))
 		{
 			continue;
 		}
+		anyRemote = true;
 		const int planned = m_transport.plannedRoundTripMs(s);
 		if (planned < 0)
 		{
@@ -310,9 +312,15 @@ long long Network::earlyLeadMs() const
 		}
 		worst = std::max(worst, (long long)planned);
 	}
-	if (worst < 0)
+	if (!anyRemote)
 	{
-		return -1;
+		// lane NETLAG-2 (OpenBFME extension beyond retail RotWK 2.01 RW 0x8D4301 / 0x8D3AF1, BFME2 decomp
+		// ConnectionManager::sendLocalCommand / sendLocalCommandDirect, tier A; shared by both BFME2 1.06 and
+		// RotWK 2.01): with no connected remote peers (solo online match vs AI, or the last remaining player
+		// after all remote peers departed), no wire delivery lead is needed. Return 1 ms so early orders stay
+		// open while `until >= 1` and close immediately when `setFrameDue(frame, 0)` marks the frame due now
+		// (`until == 0 < 1`), emitting FRAMEINFO without stalling.
+		return 1;
 	}
 	long long oneWayMs = (worst + 1) / 2;
 	oneWayMs += oneWayMs * (long long)m_config.settings.runAheadSlack / 100;
@@ -2200,8 +2208,8 @@ std::vector<std::string> Network::stopLines()
 		"frame's simulation and the phase between the peers' clocks, measured on the staging relay), in whole 200 ms periods, + 1; it is decided at least "
 		"once a second and falls one frame per decision once there is 50 ms more room; a one-way latency under about 159 ms keeps RotWK's one frame. "
 		"OpenBFME beyond retail (lane NETLAG-2, the owner's choice): with early orders (NetworkConfig::earlyOrders, on unless --no-early-orders) a player's "
-		"order runs one frame before the run-ahead's frame while that frame is at least the planned one-way latency + 10 % + 40 ms away (its FRAMEINFO "
-		"is held until then); RotWK always waits for the router's frame + 1",
+		"order runs one frame before the run-ahead's frame while that frame is at least the planned one-way latency + 10 % + 40 ms away (1 ms when no "
+		"remote peer is connected; its FRAMEINFO is held until then); RotWK always waits for the router's frame + 1",
 	};
 }
 

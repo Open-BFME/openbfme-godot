@@ -1055,6 +1055,87 @@ TEST_CASE("netlag2 early orders: the early frame's FRAMEINFO waits until the lea
 	}
 }
 
+TEST_CASE("netlag2 early orders: solo online match (no remote peers) uses 1 ms lead so orders run without extra frame delay and close immediately when due")
+{
+	auto setupSolo = [](Game &g, bool early) {
+		NetworkConfig c = configFor(0, 1);
+		c.runAhead = 1;
+		c.earlyOrders = early;
+		g.peers[0].net = std::make_unique<Network>(c, g.hub.endpoint(0));
+		Hub *h = &g.hub;
+		g.peers[0].net->setClock([h] { return h->clock; });
+		g.peers[0].net->sendLoadComplete();
+	};
+
+	// 1. Solo online match vs AI: earlyLeadMs() is 1 ms; order issued before due runs on frame 10 (delay 0),
+	// and setFrameDue(10, 0) closes the window on the same update without advancing the clock.
+	{
+		Game g(1);
+		setupSolo(g, true);
+		CHECK(g.peers[0].net->earlyLeadMs() == 1);
+		netlag2WarmUpAndIssue(g, 150);
+		g.peers[0].step(10); // frame 10 stays open while 150 ms away; order tagged for frame 10
+		CHECK(g.peers[0].net->earlyOrdersSent() == 1);
+		CHECK_FALSE(g.peers[0].net->isFrameReady(10));
+
+		// Frame 10 becomes due now (msFromNow = 0): FRAMEINFO goes out immediately with zero clock advance.
+		g.peers[0].net->setFrameDue(10, 0);
+		g.peers[0].step(11);
+		CHECK(g.peers[0].frame == 11);
+		CHECK(relayFrameOf(g.peers[0], 10) == 10);
+		CHECK(g.peers[0].net->errors().empty());
+	}
+
+	// 2. Order issued when frame 10 is already due (msFromNow = 0) waits for frame 11.
+	{
+		Game g(1);
+		setupSolo(g, true);
+		netlag2WarmUpAndIssue(g, 0);
+		for (int t = 0; t < 40; ++t)
+		{
+			g.tick(100000, 10);
+		}
+		CHECK(g.peers[0].net->earlyOrdersSent() == 0);
+		CHECK(relayFrameOf(g.peers[0], 10) == 11);
+		CHECK(g.peers[0].net->errors().empty());
+	}
+
+	// 3. With earlyOrders disabled (--no-early-orders), solo match keeps frame + 1.
+	{
+		Game g(1);
+		setupSolo(g, false);
+		netlag2WarmUpAndIssue(g, 150);
+		for (int t = 0; t < 10; ++t)
+		{
+			g.tick(100000, 10);
+		}
+		CHECK(g.peers[0].net->earlyOrdersSent() == 0);
+		CHECK(relayFrameOf(g.peers[0], 10) == 11);
+		CHECK(g.peers[0].net->errors().empty());
+	}
+
+	// 4. Two-player match where remote peer has unmeasured RTT (-1) then leaves: lead switches -1 -> 1 ms.
+	{
+		Game g(2);
+		netlag2Setup(g, -1, true);
+		CHECK(g.peers[0].net->earlyLeadMs() == -1);
+		for (int t = 0; t < 20; ++t)
+		{
+			g.tick(5, 50);
+		}
+		REQUIRE(g.peers[0].frame == 5);
+		REQUIRE(g.peers[1].frame == 5);
+		g.peers[1].net->leave(g.peers[1].frame);
+		for (int t = 0; t < 30; ++t)
+		{
+			g.tick(10, 20);
+		}
+		REQUIRE_FALSE(g.peers[0].net->hasConnection(1));
+		CHECK(g.peers[0].net->earlyLeadMs() == 1);
+		CHECK(g.peers[0].net->errors().empty());
+	}
+}
+
 TEST_CASE("netlag1: the lockstep driver measures each local command's delay in frames and to its effect: a local game runs a command on the next batch "
 		  "(0 frames), a network game on the batch of its execution frame (the run-ahead)")
 {
