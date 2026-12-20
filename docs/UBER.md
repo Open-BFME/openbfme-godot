@@ -1,4 +1,15 @@
-# Uber performance mode
+# Uber performance mode (Enhanced simulation scaling)
+
+> **Relationship to Original vs. Enhanced ([docs/ROADMAP.md](ROADMAP.md)):**
+> Uber is the parallel & GPU-offloaded simulation scaling foundation of
+> **Enhanced mode**. Today's Uber implementation targets the same game rules
+> (aside from the queue/path changes documented below); broader Enhanced-mode
+> game-logic improvements are planned follow-up work. In the current codebase,
+> the profile enum and option key remain named `SimulationProfile::Faithful` /
+> `SimulationProfile::Uber` and `OpenBFMEUberPerformance`, and `ProfileIdentity`
+> still serializes `Faithful` (Original) as `"profile enhanced"` and `Uber`
+> (Enhanced) as `"profile uber"` until a dedicated code/UI alignment PR updates
+> them.
 
 The owner's bar (2026-10-11): **144 fps or more, sustained, with 10,000 to
 40,000 units alive and fighting** (horde members count as units), the 1% low
@@ -8,8 +19,11 @@ threads, Windows). The Steam Deck's numbers are reported next to it.
 
 This file is the design for getting there, the budget per system, the phases,
 and the recorded measurements from UBER-1 / RENDERWAIT-1. The dated numbers below
-are historical measurements, not a fresh benchmark of this checkout. Lane UBER-1 delivered phase U1;
-U2-U5 remain planned work.
+are historical measurements, not a fresh benchmark of this checkout. Documented
+phase sections delivered so far include `U1`, `PATHPERF-4`, `UBER-2A`,
+`UBER-3P`, `PERF-HD`, `UBER-PATH`, and `PERF-WS` (the first piece of `U4`),
+alongside additional landed code lanes (`UBER-2B`, `UBER-2C`, `UBER-3W`,
+`UBER-HASH`); `U2–U3`, `U5`, and the remainder of `U4` remain planned work.
 
 ## What the mode is
 
