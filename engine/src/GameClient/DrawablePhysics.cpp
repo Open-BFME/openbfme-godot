@@ -41,6 +41,62 @@
 // the five bodies follows the BFME2 donor (INFERENCE that RotWK keeps it)
 // ------------------------------------------------------------------------------------------------
 
+namespace
+{
+// RenderInterpolation::Pose keeps `angle` authoritative when `zRotation` is true (leaving `basis`
+// at identity on interpolated moving frames) and `basis` authoritative when `zRotation` is false
+// (`angle` is not updated by slerpBasis). Resolve the effective basis / heading / yaw per that
+// contract so presentation physics (RW 0x67BE90, RW 0x677026, RW 0x67B7AA, RW 0x6732DC; donor
+// BFME2 0x0027BB65, 0x00276CFB, 0x0027B47F, 0x00272FB6) operates in the drawable's actual facing
+// frame for both BFME2 1.06 and RotWK 2.01.
+void resolvePoseBasis(const RenderInterpolation::Pose &pose, float outBasis[9])
+{
+	if (pose.zRotation)
+	{
+		// Same row-major Z-rotation layout as Thing::setOrientationTrig (columns X=(c,s,0), Y=(-s,c,0), Z=(0,0,1))
+		const float c = std::cos(pose.angle);
+		const float s = std::sin(pose.angle);
+		outBasis[0] = c;
+		outBasis[1] = -s;
+		outBasis[2] = 0.0f;
+		outBasis[3] = s;
+		outBasis[4] = c;
+		outBasis[5] = 0.0f;
+		outBasis[6] = 0.0f;
+		outBasis[7] = 0.0f;
+		outBasis[8] = 1.0f;
+		return;
+	}
+	std::memcpy(outBasis, pose.basis, sizeof(float) * 9);
+}
+
+Coord3D resolvePoseHeading(const RenderInterpolation::Pose &pose)
+{
+	if (pose.zRotation)
+	{
+		return Coord3D{ std::cos(pose.angle), std::sin(pose.angle), 0.0f };
+	}
+	Coord3D dir{ pose.basis[0], pose.basis[3], 0.0f };
+	const float dirLen = std::sqrt(dir.x * dir.x + dir.y * dir.y);
+	if (dirLen > 0.0f)
+	{
+		dir.x /= dirLen;
+		dir.y /= dirLen;
+		return dir;
+	}
+	return Coord3D{ 1.0f, 0.0f, 0.0f };
+}
+
+float resolvePoseYaw(const RenderInterpolation::Pose &pose)
+{
+	if (pose.zRotation)
+	{
+		return pose.angle;
+	}
+	return std::atan2(pose.basis[3], pose.basis[0]);
+}
+} // namespace
+
 bool Drawable::calcPitchRoll(const Coord3D &pos, const Coord3D &dir, const LocomotorTemplate *loco, float &pitch, float &roll)
 {
 	Coord3D perp;
@@ -216,17 +272,7 @@ void Drawable::calcPhysicsXformWheels(const LocomotorTemplate *loco, const Objec
 	}
 
 	const Coord3D &pos = pose.position;
-	Coord3D dir{ pose.basis[0], pose.basis[3], 0.0f };
-	float dirLen = std::sqrt(dir.x * dir.x + dir.y * dir.y);
-	if (dirLen > 0.0f)
-	{
-		dir.x /= dirLen;
-		dir.y /= dirLen;
-	}
-	else
-	{
-		dir = Coord3D{ 1.0f, 0.0f, 0.0f };
-	}
+	const Coord3D dir = resolvePoseHeading(pose);
 
 	float groundPitch = 0.0f;
 	float groundRoll = 0.0f;
@@ -474,7 +520,7 @@ void Drawable::calcPhysicsXformHugeFourLegs(const LocomotorTemplate *loco, const
 	}
 
 	const Coord3D &pos = pose.position;
-	float direction = pose.angle;
+	float direction = resolvePoseYaw(pose);
 	float s = std::sin(direction);
 	float c = std::cos(direction);
 
@@ -592,17 +638,7 @@ void Drawable::calcPhysicsXformShip(const LocomotorTemplate *loco, const ObjectS
 		}
 	}
 
-	Coord3D dir{ pose.basis[0], pose.basis[3], 0.0f };
-	float dirLen = std::sqrt(dir.x * dir.x + dir.y * dir.y);
-	if (dirLen > 0.0f)
-	{
-		dir.x /= dirLen;
-		dir.y /= dirLen;
-	}
-	else
-	{
-		dir = Coord3D{ 1.0f, 0.0f, 0.0f };
-	}
+	const Coord3D dir = resolvePoseHeading(pose);
 
 	Coord3D vel;
 	vel.x = pose.position.x - rec.previousPos.x;
@@ -682,11 +718,13 @@ void Drawable::applyPhysicsXform(const ObjectSnapshot &rec, const RenderInterpol
 		const PhysicsXformInfo &info = m_lastPhysicsInfo;
 
 		Matrix3D mtx;
+		float baseBasis[9];
+		resolvePoseBasis(pose, baseBasis);
 		for (int r = 0; r < 3; ++r)
 		{
 			for (int c = 0; c < 3; ++c)
 			{
-				mtx.Row[r][c] = pose.basis[r * 3 + c];
+				mtx.Row[r][c] = baseBasis[r * 3 + c];
 			}
 		}
 		mtx.Row[0][3] = pose.position.x;

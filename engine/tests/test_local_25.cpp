@@ -412,3 +412,250 @@ TEST_CASE("LOCAL-25: calcPhysicsXform - appearance cases (treads, ship, giant bi
 	snap.locomotorTemplate = &infLoco;
 	CHECK_FALSE(d.calcPhysicsXform(snap, pose, xfInfo));
 }
+
+TEST_CASE("LOCAL-25: interpolated moving wheeled drawable preserves yaw and slope heading (RW 0x677026, RW 0x67BE90)")
+{
+	objtest::World w;
+	const std::string objIni =
+		"Object TestMovingPorter\n"
+		"  Geometry = BOX\n"
+		"  GeometryMajorRadius = 15.0\n"
+		"  GeometryMinorRadius = 8.0\n"
+		"  GeometryHeight = 8.0\n"
+		"End\n";
+	REQUIRE(w.load(objIni).empty());
+	const ThingTemplate *tt = w.get("TestMovingPorter");
+	REQUIRE(tt != nullptr);
+
+	auto makeZBasis = [](float angle, float out[9]) {
+		const float c = std::cos(angle);
+		const float s = std::sin(angle);
+		out[0] = c;    out[1] = -s;   out[2] = 0.0f;
+		out[3] = s;    out[4] = c;    out[5] = 0.0f;
+		out[6] = 0.0f; out[7] = 0.0f; out[8] = 1.0f;
+	};
+
+	MemoryFileSource fs;
+	WW3DAssetManager assets(fs);
+	W3DLuaDrawScriptHost::Options hostOpt;
+	DrawServices flatServices(assets, w.modules, hostOpt);
+	flatServices.groundHeight = [](float /*x*/, float /*y*/, Coord3D *normal) -> float {
+		if (normal)
+		{
+			*normal = Coord3D{ 0.0f, 0.0f, 1.0f };
+		}
+		return 0.0f;
+	};
+
+	LocomotorTemplate wheelLoco;
+	wheelLoco.m_appearance = LOCO_WHEELS_FOUR;
+	wheelLoco.m_hasSuspension = true;
+	wheelLoco.m_pitchStiffness = 0.2f;
+	wheelLoco.m_rollStiffness = 0.2f;
+	wheelLoco.m_pitchDamping = 0.1f;
+	wheelLoco.m_rollDamping = 0.1f;
+	wheelLoco.m_uniformAxialDamping = 0.8f;
+	wheelLoco.m_accelerationPitchLimit = 0.35f;
+	wheelLoco.m_maximumWheelExtension = -5.0f;
+	wheelLoco.m_bounceAmount = 0.0f;
+	wheelLoco.m_maxSpeed = 50.0f;
+
+	// 1. Flat ground, actively moving and turning (0.5 -> 2.0 rad, alpha 0.5 -> 1.25 rad).
+	// RenderInterpolation::smoothPose returns zRotation=true with pose.basis left at identity.
+	std::vector<std::string> problems;
+	Drawable dFlat(flatServices, tt, (DrawableID)4, (ObjectID)40, {}, problems);
+	REQUIRE(problems.empty());
+
+	ObjectSnapshot snapFlat;
+	snapFlat.id = 40;
+	snapFlat.tmpl = tt;
+	snapFlat.previousPos = Coord3D{ 30.0f, 50.0f, 0.0f };
+	snapFlat.recordedPos = Coord3D{ 40.0f, 50.0f, 0.0f };
+	snapFlat.position = Coord3D{ 50.0f, 50.0f, 0.0f };
+	snapFlat.nextPos = Coord3D{ 60.0f, 50.0f, 0.0f };
+	snapFlat.lastMovedFrame = 10;
+	snapFlat.recordedAngle = 0.5f;
+	snapFlat.angle = 2.0f;
+	makeZBasis(snapFlat.recordedAngle, snapFlat.recordedBasis);
+	makeZBasis(snapFlat.angle, snapFlat.basis);
+	snapFlat.moveSpeed = 30.0f;
+	snapFlat.aboveTerrain = false;
+	snapFlat.locomotorTemplate = &wheelLoco;
+
+	Drawable::SyncPrep prepFlat;
+	dFlat.prepareSync(snapFlat, 10, 0.5, true, prepFlat);
+	dFlat.commitSync(prepFlat);
+	dFlat.applyPhysicsXform(snapFlat, prepFlat.pose);
+	REQUIRE(prepFlat.pose.zRotation);
+	REQUIRE(dFlat.hasPhysicsXform());
+
+	CHECK(prepFlat.pose.angle == 1.25f);
+	const float expectedCos = std::cos(prepFlat.pose.angle);
+	const float expectedSin = std::sin(prepFlat.pose.angle);
+	float presBasis[9];
+	Coord3D presPos;
+	dFlat.getPresentationPose(presBasis, presPos);
+	CHECK(presBasis[0] == expectedCos);
+	CHECK(presBasis[1] == -expectedSin);
+	CHECK(presBasis[2] == 0.0f);
+	CHECK(presBasis[3] == expectedSin);
+	CHECK(presBasis[4] == expectedCos);
+	CHECK(presBasis[5] == 0.0f);
+	CHECK(presBasis[6] == 0.0f);
+	CHECK(presBasis[7] == 0.0f);
+	CHECK(presBasis[8] == 1.0f);
+
+	// 2. Sloped terrain (normal tilted along X: (-0.5, 0, sqrt(0.75))) with a moving unit facing West (pi).
+	// Before the fix, calcPhysicsXformWheels read identity pose.basis -> dir=(1,0) -> groundPitch = asin(-0.5)
+	// instead of dir=(-1,0) -> groundPitch = asin(+0.5).
+	DrawServices slopeServices(assets, w.modules, hostOpt);
+	slopeServices.groundHeight = [](float /*x*/, float /*y*/, Coord3D *normal) -> float {
+		if (normal)
+		{
+			*normal = Coord3D{ -0.5f, 0.0f, std::sqrt(0.75f) };
+		}
+		return 0.0f;
+	};
+
+	Drawable dWest(slopeServices, tt, (DrawableID)5, (ObjectID)41, {}, problems);
+	REQUIRE(problems.empty());
+
+	constexpr float kPi = 3.14159265358979323846f;
+	ObjectSnapshot snapWest = snapFlat;
+	snapWest.id = 41;
+	snapWest.recordedAngle = kPi;
+	snapWest.angle = kPi;
+	makeZBasis(kPi, snapWest.recordedBasis);
+	makeZBasis(kPi, snapWest.basis);
+
+	Drawable::SyncPrep prepWest;
+	dWest.prepareSync(snapWest, 10, 0.5, true, prepWest);
+	dWest.commitSync(prepWest);
+	dWest.applyPhysicsXform(snapWest, prepWest.pose);
+	REQUIRE(prepWest.pose.zRotation);
+	REQUIRE(dWest.hasPhysicsXform());
+	REQUIRE(dWest.locoInfo() != nullptr);
+
+	// One step from m_pitch=0, m_pitchRate=0 with groundPitch = asin((-0.5)*(-1.0)) = asin(0.5):
+	// pitchRate = (-0.2 * (0 - groundPitch)) * 0.5 (positive rate halved), pitch = pitchRate * 0.8.
+	const float expectedGroundPitch = std::asin(0.5f);
+	const float expectedPitchRate = (-wheelLoco.m_pitchStiffness * (0.0f - expectedGroundPitch)) * 0.5f;
+	const float expectedPitch = expectedPitchRate * wheelLoco.m_uniformAxialDamping;
+	CHECK(dWest.locoInfo()->m_pitch == expectedPitch);
+}
+
+TEST_CASE("LOCAL-25: ship and huge four-legs physics respect Pose::zRotation contract (RW 0x6732DC, RW 0x67B7AA)")
+{
+	objtest::World w;
+	const std::string objIni =
+		"Object TestShipAndMumakil\n"
+		"  Geometry = BOX\n"
+		"  GeometryMajorRadius = 20.0\n"
+		"  GeometryMinorRadius = 10.0\n"
+		"  GeometryHeight = 15.0\n"
+		"End\n";
+	REQUIRE(w.load(objIni).empty());
+	const ThingTemplate *tt = w.get("TestShipAndMumakil");
+	REQUIRE(tt != nullptr);
+
+	MemoryFileSource fs;
+	WW3DAssetManager assets(fs);
+	W3DLuaDrawScriptHost::Options hostOpt;
+	DrawServices rampServices(assets, w.modules, hostOpt);
+	rampServices.groundHeight = [](float /*x*/, float y, Coord3D *normal) -> float {
+		if (normal)
+		{
+			*normal = Coord3D{ 0.0f, 0.0f, 1.0f };
+		}
+		return 0.25f * y; // slopes up toward North (+Y)
+	};
+
+	std::vector<std::string> problems;
+	Drawable dShipEast(rampServices, tt, (DrawableID)6, (ObjectID)50, {}, problems);
+	Drawable dShipWest(rampServices, tt, (DrawableID)7, (ObjectID)51, {}, problems);
+	REQUIRE(problems.empty());
+
+	LocomotorTemplate shipLoco;
+	shipLoco.m_appearance = LOCO_SHIP;
+	shipLoco.m_pitchStiffness = 0.1f;
+	shipLoco.m_rollStiffness = 0.1f;
+	shipLoco.m_pitchDamping = 0.05f;
+	shipLoco.m_rollDamping = 0.05f;
+	shipLoco.m_uniformAxialDamping = 0.8f;
+	shipLoco.m_accelerationPitchLimit = 0.4f;
+	shipLoco.m_forwardVelocityPitchFactor = 0.02f;
+	shipLoco.m_forwardAccelerationPitchFactor = 0.01f;
+	shipLoco.m_lateralAccelerationRollFactor = 0.01f;
+
+	// Ship moving forward East (+10, 0) vs moving forward West (-10, 0) with zRotation=true and identity pose.basis.
+	constexpr float kPi = 3.14159265358979323846f;
+	ObjectSnapshot snapEast;
+	snapEast.locomotorTemplate = &shipLoco;
+	snapEast.previousPos = Coord3D{ 0.0f, 0.0f, 0.0f };
+	snapEast.position = Coord3D{ 10.0f, 0.0f, 0.0f };
+	RenderInterpolation::Pose poseEast;
+	poseEast.position = snapEast.position;
+	poseEast.angle = 0.0f;
+	poseEast.zRotation = true;
+
+	ObjectSnapshot snapWest = snapEast;
+	snapWest.previousPos = Coord3D{ 0.0f, 0.0f, 0.0f };
+	snapWest.position = Coord3D{ -10.0f, 0.0f, 0.0f };
+	RenderInterpolation::Pose poseWest;
+	poseWest.position = snapWest.position;
+	poseWest.angle = kPi;
+	poseWest.zRotation = true; // poseWest.basis intentionally left at identity (matches retailPose/smoothPose)
+
+	PhysicsXformInfo infoEast, infoWest;
+	REQUIRE(dShipEast.calcPhysicsXform(snapEast, poseEast, infoEast));
+	REQUIRE(dShipWest.calcPhysicsXform(snapWest, poseWest, infoWest));
+	REQUIRE(dShipEast.locoInfo() != nullptr);
+	REQUIRE(dShipWest.locoInfo() != nullptr);
+	CHECK(dShipWest.locoInfo()->m_pitchRate == dShipEast.locoInfo()->m_pitchRate);
+	CHECK(dShipWest.locoInfo()->m_accelerationPitchRate == dShipEast.locoInfo()->m_accelerationPitchRate);
+
+	// Huge four-legs with zRotation=false (slerped non-Z basis where retailPose leaves pose.angle = 0):
+	// basis X-axis points North (0, 1, 0), rolled slightly so !isZRotation.
+	Drawable dLegsRef(rampServices, tt, (DrawableID)8, (ObjectID)52, {}, problems);
+	Drawable dLegsSlerp(rampServices, tt, (DrawableID)9, (ObjectID)53, {}, problems);
+	REQUIRE(problems.empty());
+
+	LocomotorTemplate hugeLoco;
+	hugeLoco.m_appearance = LOCO_LEGS_FOUR_HUGE;
+	hugeLoco.m_pitchStiffness = 0.2f;
+	hugeLoco.m_rollStiffness = 0.2f;
+	hugeLoco.m_pitchDamping = 0.1f;
+	hugeLoco.m_rollDamping = 0.1f;
+	hugeLoco.m_uniformAxialDamping = 0.8f;
+	hugeLoco.m_accelerationPitchLimit = 0.35f;
+
+	ObjectSnapshot snapLegs;
+	snapLegs.locomotorTemplate = &hugeLoco;
+	snapLegs.position = Coord3D{ 0.0f, 0.0f, 0.0f };
+	snapLegs.previousPos = snapLegs.position;
+
+	const float northYaw = std::atan2(1.0f, 0.0f);
+	RenderInterpolation::Pose poseLegsRef;
+	poseLegsRef.position = snapLegs.position;
+	poseLegsRef.angle = northYaw;
+	poseLegsRef.zRotation = true;
+
+	RenderInterpolation::Pose poseLegsSlerp;
+	poseLegsSlerp.position = snapLegs.position;
+	poseLegsSlerp.angle = 0.0f; // stale / untouched by slerpBasis
+	poseLegsSlerp.zRotation = false;
+	const float cr = std::cos(0.25f);
+	const float sr = std::sin(0.25f);
+	// Orthonormal basis with X=(0,1,0), Y=(-cr,0,sr), Z=(sr,0,cr)
+	poseLegsSlerp.basis[0] = 0.0f; poseLegsSlerp.basis[1] = -cr;  poseLegsSlerp.basis[2] = sr;
+	poseLegsSlerp.basis[3] = 1.0f; poseLegsSlerp.basis[4] = 0.0f; poseLegsSlerp.basis[5] = 0.0f;
+	poseLegsSlerp.basis[6] = 0.0f; poseLegsSlerp.basis[7] = sr;   poseLegsSlerp.basis[8] = cr;
+
+	PhysicsXformInfo infoLegsRef, infoLegsSlerp;
+	REQUIRE(dLegsRef.calcPhysicsXform(snapLegs, poseLegsRef, infoLegsRef));
+	REQUIRE(dLegsSlerp.calcPhysicsXform(snapLegs, poseLegsSlerp, infoLegsSlerp));
+	REQUIRE(dLegsRef.locoInfo() != nullptr);
+	REQUIRE(dLegsSlerp.locoInfo() != nullptr);
+	CHECK(dLegsSlerp.locoInfo()->m_pitch == dLegsRef.locoInfo()->m_pitch);
+	CHECK(infoLegsSlerp.m_totalPitch == infoLegsRef.m_totalPitch);
+}
