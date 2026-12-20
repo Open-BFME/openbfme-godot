@@ -22,6 +22,7 @@
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/ObjectTypes.h"
 
+#include "Common/GameEdition.h"
 #include "Common/INIDataTypes.h"
 
 #include <memory>
@@ -61,6 +62,10 @@ public:
 	// member's stale goal reservation up front so units shifting or rotating in place do not collide with teammates' old
 	// goals, then moves each accepted unit to its optimized formation slot with final facing (and attack-move when requested).
 	void groupMoveToFormationSlots(const std::vector<FormationSlotGoal> &slots, CommandSourceType source, float finalAngle, bool attackMove);
+	// Edition rule (AGENTS.md): MSG_DO_MOVETO_FORMATION jumps to AIGroup::cohereMoveSpeed(false) in RotWK 2.01
+	// (RW 0x77BBED -> 0x77AAEB -> 0x77005F(0)), while BFME2 1.06 skips speed matching and jumps to the group cleanup
+	// epilogue (BFME2 0x778D6D -> 0x77A142).
+	static constexpr bool formationMoveCoheresSpeed(GameEdition edition) { return edition != GameEdition::BFME2_106; }
 	// lane PORT-13: RW 0x774E2F (AIGroup::groupAttackMoveToPosition): with more than one member, AIData AttackMoveUsesFormations (+ 0xBA), a player's order and
 	// AIData UseFormations (+ 0xBD), the group is offered to gatherAndMoveInFormation(pos, CMD_FROM_PLAYER, /*mode=*/1, /*ground=*/true) (no tighten rectangle
 	// check); else, and when that refuses, every unit takes the plain attack-move (groupMoveToPosition + armAttackMove, `maxShots` on the current weapon)

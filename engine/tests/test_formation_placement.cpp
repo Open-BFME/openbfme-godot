@@ -666,3 +666,39 @@ TEST_CASE("formation move: paralyzed member keeps its pathfinder goal reservatio
 	CHECK(paralyzed->getPosition()->y == posBefore.y);
 	CHECK(mobile->getPosition()->x > 400.0f); // tolerance: mobile unit advanced east toward the new formation
 }
+
+TEST_CASE("formation move: edition rule applies cohereMoveSpeed(false) in RotWK 2.01 and skips it in BFME2 1.06")
+{
+	auto runForEdition = [](GameEdition edition) -> float {
+		movetest::MoveWorld world;
+		world.logic->setEdition(edition);
+		world.buildMap();
+		auto *fast = world.spawn("Walker", 300, 300);  // Speed = 55 (11.0 / logic frame)
+		auto *slow = world.spawn("Horde", 420, 300);   // Speed = 50 (10.0 / logic frame)
+		world.frames(2);
+		FormationAssistant formations;
+		std::string error;
+		REQUIRE(formations.scan("FormationAssistant\n ColumnPadding = 40\n UnitDefinition Unit\n ObjectFilter = ALL\n End\n "
+								"FormationTemplate Line\n Rows\n Row = Unit Unit\n End\n End\nEnd\n",
+								&error));
+		world.aiCommands.setFormationAssistant(&formations);
+		const auto player = world.playerIndex("Alice");
+		world.select(player, { fast, slow });
+		GameMessage msg(MSG_DO_MOVETO_FORMATION, player);
+		msg.appendLocationArgument({ 360, 480, 0 });
+		msg.appendRealArgument(1.5707964f);
+		msg.appendIntegerArgument(0);
+		msg.appendBooleanArgument(false);
+		world.send(msg);
+		world.frames(1);
+		auto *ai = fast->getAIUpdateInterface();
+		REQUIRE(ai != nullptr);
+		auto *loco = ai->curLocomotor();
+		REQUIRE(loco != nullptr);
+		return loco->temporarySpeedCap();
+	};
+	// RotWK 2.01 (RW 0x77BBED -> 0x77AAEB -> 0x77005F(0)): caps the faster unit to the slower member's speed (10.0).
+	CHECK(runForEdition(GameEdition::RotWK201) == 10.0f);
+	// BFME2 1.06 (BFME2 0x778D6D -> 0x77A142): skips speed matching, leaving the faster unit uncapped (-1.0).
+	CHECK(runForEdition(GameEdition::BFME2_106) == -1.0f);
+}

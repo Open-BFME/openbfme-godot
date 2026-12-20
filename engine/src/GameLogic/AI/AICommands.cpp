@@ -247,7 +247,7 @@ bool AICommands::formationMove(GameLogic &logic, const GameMessage &m)
 		return false;
 	}
 	// MoveToFormationGroupOrder::rva00547CB6 (RW 0x94E585 / BFME2 0x947CB6): build -> rotate (RW 0x831CB0 / BFME2 0x82245F)
-	// -> optimizeUnits (RW 0x834CA4 / BFME2 0x82550E) -> per-unit oriented move + speed matching (RW 0x77AAEB).
+	// -> optimizeUnits (RW 0x834CA4 / BFME2 0x82550E) -> per-unit oriented move (RotWK 2.01 adds speed matching at RW 0x77AAEB).
 	FormationAssistant::rotateSlots(slots, angle->real);
 	FormationAssistant::optimizeUnits(logic, slots, dest->location);
 	const float facingCos = SimMath::cosDet(angle->real), facingSin = SimMath::sinDet(angle->real);
@@ -267,11 +267,14 @@ bool AICommands::formationMove(GameLogic &logic, const GameMessage &m)
 		goals.push_back(AIGroup::FormationSlotGoal{ slot.object, position });
 	}
 	// MSG_DO_MOVETO_FORMATION (RW 0x77BB58 / BFME2 0x778CD8): releases stale goal reservations across the whole formation
-	// before pathfinding, moves each member to its optimized slot, then matches group speeds without a leader
-	// (RotWK RW 0x77AAEB -> 0x77005F(0); BFME2 0x778D6D skips speed matching and jumps to 0x77A142).
+	// before pathfinding, moves each member to its optimized slot, then matches group speeds without a leader in RotWK 2.01
+	// only (RW 0x77BBED -> 0x77AAEB -> 0x77005F(0); BFME2 1.06 jumps straight from 0x778D6D to 0x77A142 without speed matching).
 	AIGroup group(logic, ids);
 	group.groupMoveToFormationSlots(goals, CMD_FROM_PLAYER, angle->real, attack->boolean);
-	group.cohereMoveSpeed(false);
+	if (AIGroup::formationMoveCoheresSpeed(logic.edition()))
+	{
+		group.cohereMoveSpeed(false);
+	}
 	++m_stats.formationMoves;
 	return true;
 }
