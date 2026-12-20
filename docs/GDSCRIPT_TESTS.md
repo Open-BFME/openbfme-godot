@@ -237,6 +237,7 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/object_corpus_sweep.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/object_shadow_building_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
 | `godot/tests/object_shadow_instances_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
+| `godot/tests/object_shadow_margin_test.gd` | `tools/test_gdscript.py::test_game_script` | Allowlisted: W3DInstancer shadow pose margin and object_shadows.gd LOD wiring without retail assets; headless, 20 s timeout. |
 | `godot/tests/object_shadow_render_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
 | `godot/tests/occlude1_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets (a retail model in W3DInstancer); `godot --headless --path godot --script res://tests/occlude1_test.gd`. |
 | `godot/tests/online16_fix_bridge_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |

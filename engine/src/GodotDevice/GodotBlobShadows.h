@@ -61,6 +61,7 @@ private:
 		MultiMeshInstance2D *node = nullptr;
 		Ref<MultiMesh> mm;
 		std::vector<float> buffer;
+		PackedFloat32Array uploadBuffer; // persistent MultiMesh upload staging buffer (resized only when capacity grows)
 		int count = 0;
 		bool valid = false; // the texture loaded
 	};

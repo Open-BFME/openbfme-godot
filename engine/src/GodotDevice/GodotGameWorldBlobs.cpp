@@ -197,9 +197,16 @@ void GameWorld::update_blob_shadows()
 			const ModelConditionInfo *state = e.draw->currentModelState();
 			// a draw without a render object makes no shadow (BFME2 allocateShadows 0xB9B4A: only with a render object; a horde's Model = None)
 			bool rendered = false;
-			for (const std::string &name : state ? state->modelNames : std::vector<std::string>())
+			if (state)
 			{
-				rendered = rendered || (!name.empty() && !isNoneModel(name));
+				for (const std::string &name : state->modelNames)
+				{
+					if (!name.empty() && !isNoneModel(name))
+					{
+						rendered = true;
+						break;
+					}
+				}
 			}
 			if (!rendered)
 			{
@@ -290,9 +297,16 @@ void GameWorld::update_decal_shadows(double deltaMs)
 			}
 			const ModelConditionInfo *state = e.draw->currentModelState();
 			bool rendered = false; // as the blobs: a draw without a render object makes no shadow (BFME2 allocateShadows 0xB9B4A)
-			for (const std::string &name : state ? state->modelNames : std::vector<std::string>())
+			if (state)
 			{
-				rendered = rendered || (!name.empty() && !isNoneModel(name));
+				for (const std::string &name : state->modelNames)
+				{
+					if (!name.empty() && !isNoneModel(name))
+					{
+						rendered = true;
+						break;
+					}
+				}
 			}
 			if (!rendered)
 			{

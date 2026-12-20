@@ -101,6 +101,17 @@ func _run() -> void:
 	inst.set_global_time(1.0)
 	inst.update_now()
 	_check(inst.get_instance_palette(b) != before, "off-camera caster continues animating")
+	# Bounded shadow pose margin: distant off-camera casters beyond the margin are pose-culled, while near ones still animate
+	var before_margin: PackedFloat32Array = inst.get_instance_palette(b)
+	ClassDB.class_call_static("W3DInstancer", "set_shadow_pose_margin", 800.0)
+	inst.set_global_time(1.5)
+	inst.update_now()
+	_check(inst.get_instance_palette(b) == before_margin, "distant off-camera caster is pose-culled beyond shadow_pose_margin")
+	camera.position = Vector3(100, 0, 400)
+	inst.set_global_time(1.35)
+	inst.update_now()
+	_check(inst.get_instance_palette(b) != before_margin, "near off-camera caster within shadow_pose_margin continues animating")
+	ClassDB.class_call_static("W3DInstancer", "set_shadow_pose_margin", -1.0)
 	ClassDB.class_call_static("W3DInstancer", "set_shadow_maps_enabled", false)
 	var names := PackedStringArray()
 	for sub in inst.get_model_report(model).sub_objects:
