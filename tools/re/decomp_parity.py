@@ -153,12 +153,16 @@ _IN_CLASS_METHOD_RE = re.compile(
     re.MULTILINE,
 )
 
-_P_ADD_RE = re.compile(
-    r"\b[A-Za-z_]\w*\s*\.add\s*\(\s*(?:&?\s*)?(?:(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)::)?([A-Za-z_]\w*)"
+_P_ADD_CALL_RE = re.compile(r"\b[A-Za-z_]\w*\s*\.add\s*\(")
+_SIMPLE_REF_RE = re.compile(
+    r"^&?\s*(?:(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)::)?([A-Za-z_]\w*)(?:\s*\(([^()]*)\))?$"
 )
 _PARENT_BUILD_RE = re.compile(r"\b([A-Za-z_]\w*)::(?:buildFieldParse|buildBaseFieldParse)\s*\(")
 _UNQUALIFIED_BUILD_BASE_RE = re.compile(r"(?<!::)\bbuildBaseFieldParse\s*\(")
 _RETURN_IDENT_RE = re.compile(r"\breturn\s+(?:&?\s*)?([A-Za-z_]\w*)\s*;")
+_RETURN_TERNARY_RE = re.compile(
+    r"\breturn\s+[^;?]+\?\s*(?:&?\s*)?([A-Za-z_]\w*)\s*:\s*(?:&?\s*)?([A-Za-z_]\w*)\s*;"
+)
 _NAMESPACE_RE = re.compile(r"\bnamespace\s+([A-Za-z_]\w*)\s*\{")
 _PP_DIRECTIVE_RE = re.compile(
     r"^[ \t]*#[ \t]*(define|undef)[ \t]+([A-Za-z_]\w*)(?:\(([^)\n]*)\))?[ \t]*((?:[^\n\\]|\\\r?\n|\\[^\r\n])*)",
@@ -343,12 +347,103 @@ def _expand_macro_body(params: list[str], body: str, args: list[str]) -> str:
     return token_re.sub(lambda mm: mapping[mm.group(1)] if mm.group(1) else mm.group(0), body)
 
 
+def _split_top_level_ternary(expr: str) -> tuple[str, str] | None:
+    """If expr is a top-level `cond ? true_expr : false_expr`, return (true_expr, false_expr)."""
+    depth_paren = 0
+    depth_bracket = 0
+    depth_brace = 0
+    q_idx = -1
+    nested_q = 0
+    i = 0
+    n = len(expr)
+    while i < n:
+        ch = expr[i]
+        if ch == '"' or ch == "'":
+            quote = ch
+            i += 1
+            while i < n:
+                if expr[i] == "\\":
+                    i += 2
+                    continue
+                if expr[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "(":
+            depth_paren += 1
+        elif ch == ")" and depth_paren > 0:
+            depth_paren -= 1
+        elif ch == "[":
+            depth_bracket += 1
+        elif ch == "]" and depth_bracket > 0:
+            depth_bracket -= 1
+        elif ch == "{":
+            depth_brace += 1
+        elif ch == "}" and depth_brace > 0:
+            depth_brace -= 1
+        elif depth_paren == 0 and depth_bracket == 0 and depth_brace == 0:
+            if ch == "?":
+                if q_idx == -1:
+                    q_idx = i
+                else:
+                    nested_q += 1
+            elif ch == ":" and q_idx != -1:
+                if i + 1 < n and expr[i + 1] == ":":
+                    i += 2
+                    continue
+                if i > 0 and expr[i - 1] == ":":
+                    i += 1
+                    continue
+                if nested_q == 0:
+                    return expr[q_idx + 1 : i].strip(), expr[i + 1 :].strip()
+                nested_q -= 1
+        i += 1
+    return None
+
+
+def _extract_ref_leaves(expr: str) -> list[tuple[str, str, str, str]]:
+    """Parse a p.add(...) first argument into (qual, name, bool_arg, raw_unresolved) tuples."""
+    s = expr.strip()
+    while s.startswith("(") and s.endswith(")") and _find_matching_delim(s, 0, "(", ")") == len(s) - 1:
+        s = s[1:-1].strip()
+    ternary = _split_top_level_ternary(s)
+    if ternary is not None:
+        return _extract_ref_leaves(ternary[0]) + _extract_ref_leaves(ternary[1])
+    m = _SIMPLE_REF_RE.fullmatch(s)
+    if m:
+        qual = m.group(1) or ""
+        name = m.group(2)
+        raw_args = (m.group(3) or "").strip()
+        bool_arg = raw_args if raw_args in ("true", "false") else ""
+        return [(qual, name, bool_arg, "")]
+    return [("", "", "", s)]
+
+
+def _extract_p_add_refs(body: str) -> list[tuple[str, str, str, str]]:
+    """Extract all table/helper references from p.add(...) calls in a function body."""
+    refs: list[tuple[str, str, str, str]] = []
+    for m in _P_ADD_CALL_RE.finditer(body):
+        open_idx = m.end() - 1
+        close_idx = _find_matching_delim(body, open_idx, "(", ")")
+        if close_idx == -1:
+            continue
+        inner = body[open_idx + 1 : close_idx].strip()
+        if not inner:
+            continue
+        first_arg = _split_top_level_args(inner)[0]
+        if first_arg:
+            refs.extend(_extract_ref_leaves(first_arg))
+    return refs
+
+
 def _extract_table_fields(
     body: str,
     macros: dict[str, tuple[list[str] | None, str]] | None = None,
     depth: int = 0,
+    local_table_fields: dict[str, list[str]] | None = None,
 ) -> list[str]:
-    """Extract string field names from a FieldParse initializer body (brace rows and row macros)."""
+    """Extract string field names from a FieldParse initializer body (brace rows, row macros, table[i] refs)."""
     fields: list[str] = []
     i = 0
     n = len(body)
@@ -396,7 +491,7 @@ def _extract_table_fields(
                 if macro_def is not None and macro_def[0] is not None and depth < 4:
                     expanded = _expand_macro_body(macro_def[0], macro_def[1], args)
                     sub_macros = {mk: mv for mk, mv in macros.items() if mk != ident} if macros else None
-                    fields.extend(_extract_table_fields(expanded, sub_macros, depth + 1))
+                    fields.extend(_extract_table_fields(expanded, sub_macros, depth + 1, local_table_fields))
                 else:
                     # Unknown/header-defined row macro (e.g. FIELD(T, "Name", ...) or LIGHT_ROW("Name", ...)):
                     # scan arguments for the first string literal field name.
@@ -407,10 +502,21 @@ def _extract_table_fields(
                             break
                 i = end + 1
                 continue
+            if k < n and body[k] == "[" and local_table_fields is not None and ident in local_table_fields:
+                end = _find_matching_delim(body, k, "[", "]")
+                if end != -1:
+                    idx_str = body[k + 1 : end].strip()
+                    if idx_str.isdigit():
+                        idx_val = int(idx_str)
+                        src_fields = local_table_fields[ident]
+                        if 0 <= idx_val < len(src_fields):
+                            fields.append(src_fields[idx_val])
+                    i = end + 1
+                    continue
             macro_def = macros.get(ident) if macros else None
             if macro_def is not None and macro_def[0] is None and depth < 4:
                 sub_macros = {mk: mv for mk, mv in macros.items() if mk != ident} if macros else None
-                fields.extend(_extract_table_fields(macro_def[1], sub_macros, depth + 1))
+                fields.extend(_extract_table_fields(macro_def[1], sub_macros, depth + 1, local_table_fields))
             i = j
             continue
         i += 1
@@ -685,14 +791,18 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
     free_fn_tables_by_file: dict[tuple[str, str], list[str]] = defaultdict(list)
     public_free_fn_tables: dict[str, list[list[str]]] = defaultdict(list)
     tables_by_qual_name: dict[tuple[str, str], list[str]] = defaultdict(list)
+    tables_by_qual_arg: dict[tuple[str, str, str], list[str]] = {}
 
     # Track per-canonical-class buildFieldParse table refs, parent calls, and C++ inheritance.
-    build_refs: dict[str, list[tuple[str, str, str, str, str]]] = defaultdict(list)  # (rel_path, sp_cls, sp_meth, qualifier, table_name)
+    # (rel_path, sp_cls, sp_meth, qualifier, table_name, bool_arg, raw_unresolved)
+    build_refs: dict[str, list[tuple[str, str, str, str, str, str, str]]] = defaultdict(list)
     parent_calls: dict[str, set[str]] = defaultdict(set)
     cpp_bases: dict[str, set[str]] = defaultdict(set)
     has_build_base_fn: set[str] = set()
     needs_base_build_parse: set[str] = set()
     qual_fn_returns: list[tuple[str, str, str, str]] = []  # (rel_path, cls_or_ns, method, returned_ident)
+    qual_bool_returns: list[tuple[str, str, str, str, str]] = []  # (rel_path, cls_name, method, true_ident, false_ident)
+    bool_returning_fns: set[tuple[str, str, str]] = set()
 
     def _get_class(raw_name: str, rel_path: str | None = None) -> ClassInfo:
         canon = canonical_name(raw_name)
@@ -740,8 +850,8 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 has_build_base_fn.add(canon)
             if sp.method in FIELD_PARSE_METHODS:
                 body = cleaned[sp.body_start + 1 : sp.body_end]
-                for add_m in _P_ADD_RE.finditer(body):
-                    build_refs[canon].append((rel_path, sp.cls, sp.method, add_m.group(1) or "", add_m.group(2)))
+                for qual, tbl_name, bool_arg, raw_unres in _extract_p_add_refs(body):
+                    build_refs[canon].append((rel_path, sp.cls, sp.method, qual, tbl_name, bool_arg, raw_unres))
                 if sp.method in ("buildFieldParse", "buildBaseFieldParse"):
                     for par_m in _PARENT_BUILD_RE.finditer(body):
                         parent_canon = canonical_name(par_m.group(1))
@@ -751,8 +861,13 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                     if _UNQUALIFIED_BUILD_BASE_RE.search(body):
                         needs_base_build_parse.add(canon)
                 if sp.method == "getFieldParse":
-                    for ret_m in _RETURN_IDENT_RE.finditer(body):
-                        qual_fn_returns.append((rel_path, sp.cls, sp.method, ret_m.group(1)))
+                    tern_m = _RETURN_TERNARY_RE.search(body)
+                    if tern_m:
+                        qual_bool_returns.append((rel_path, sp.cls, sp.method, tern_m.group(1), tern_m.group(2)))
+                        bool_returning_fns.add((rel_path, sp.cls, sp.method))
+                    else:
+                        for ret_m in _RETURN_IDENT_RE.finditer(body):
+                            qual_fn_returns.append((rel_path, sp.cls, sp.method, ret_m.group(1)))
             else:
                 body = cleaned[sp.body_start + 1 : sp.body_end]
                 for ret_m in _RETURN_IDENT_RE.finditer(body):
@@ -764,6 +879,7 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             file_canon_classes.add(info.canonical)
 
         file_public_free_fns: dict[str, list[str]] = defaultdict(list)
+        fn_local_table_fields: dict[tuple[str, str], dict[str, list[str]]] = defaultdict(dict)
         for tbl_m in _FIELD_PARSE_HEADER_RE.finditer(cleaned):
             qualifier = tbl_m.group(1) or ""
             tbl_name = tbl_m.group(2)
@@ -773,10 +889,13 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 continue
             body = cleaned[open_idx + 1 : close_idx]
             active_macros = _active_macros_at(macro_events, tbl_m.start())
-            fields = _extract_table_fields(body, active_macros)
             enc = _enclosing_function(all_fn_spans, tbl_m.start())
             enc_cls = enc.cls if enc else ""
             enc_method = enc.method if enc else ""
+            local_map = fn_local_table_fields.get((enc_cls, enc_method)) if (enc_cls or enc_method) else None
+            fields = _extract_table_fields(body, active_macros, local_table_fields=local_map)
+            if enc_cls or enc_method:
+                fn_local_table_fields[(enc_cls, enc_method)][tbl_name] = fields
             tbl = FieldTable(
                 name=tbl_name,
                 qualifier=qualifier,
@@ -805,7 +924,7 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             elif enc_cls and enc_method in FIELD_PARSE_METHODS:
                 info = _get_class(enc_cls, rel_path)
                 file_canon_classes.add(info.canonical)
-                if enc_method == "getFieldParse":
+                if enc_method == "getFieldParse" and (rel_path, enc_cls, enc_method) not in bool_returning_fns:
                     tables_by_qual_name[(enc_cls, "getFieldParse")].extend(fields)
             elif enc_cls and enc_method:
                 # Qualified helper method/function defining a local FieldParse table (e.g. Ns::helper() or Cls::getSubFieldParse()).
@@ -841,7 +960,20 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
         if tbl.qualifier:
             own_fields_raw[canonical_name(tbl.qualifier)].extend(tbl.fields)
         elif tbl.enclosing_cls and tbl.enclosing_method in FIELD_PARSE_METHODS:
-            own_fields_raw[canonical_name(tbl.enclosing_cls)].extend(tbl.fields)
+            if (tbl.rel_path, tbl.enclosing_cls, tbl.enclosing_method) not in bool_returning_fns:
+                own_fields_raw[canonical_name(tbl.enclosing_cls)].extend(tbl.fields)
+
+    # Associate bool-parameterized getFieldParse(bool) helpers (e.g. SiegeEngineContainModuleData::getFieldParse(bool horde)).
+    for rel_path, cls_name, meth_name, true_ident, false_ident in qual_bool_returns:
+        true_tbl = local_tables.get((rel_path, cls_name, meth_name, true_ident)) or file_scope_tables.get((rel_path, true_ident))
+        false_tbl = local_tables.get((rel_path, cls_name, meth_name, false_ident)) or file_scope_tables.get((rel_path, false_ident))
+        if true_tbl is not None:
+            tables_by_qual_arg[(cls_name, meth_name, "true")] = list(true_tbl.fields)
+        if false_tbl is not None:
+            tables_by_qual_arg[(cls_name, meth_name, "false")] = list(false_tbl.fields)
+            # Default (non-horde / false) variant represents the class's own table when called without a literal bool.
+            tables_by_qual_name[(cls_name, meth_name)].extend(false_tbl.fields)
+            own_fields_raw[canonical_name(cls_name)].extend(false_tbl.fields)
 
     # Associate qualified helper functions/methods (including getFieldParse) returning a file-scope FieldParse table.
     for rel_path, cls_name, meth_name, ident in qual_fn_returns:
@@ -872,8 +1004,14 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
     # Associate tables referenced via p.add(...) inside buildFieldParse/getFieldParse.
     # Never silently discard a qualifier or drop an unresolved ref: record unresolved refs explicitly.
     for canon, refs in build_refs.items():
-        for rel_path, sp_cls, sp_meth, qual, tbl_name in refs:
+        for rel_path, sp_cls, sp_meth, qual, tbl_name, bool_arg, raw_unres in refs:
+            if raw_unres:
+                classes[canon].unresolved_field_refs.add(raw_unres)
+                continue
             if qual:
+                if bool_arg and (qual, tbl_name, bool_arg) in tables_by_qual_arg:
+                    own_fields_raw[canon].extend(tables_by_qual_arg[(qual, tbl_name, bool_arg)])
+                    continue
                 qual_fields = tables_by_qual_name.get((qual, tbl_name))
                 if qual_fields is not None:
                     own_fields_raw[canon].extend(qual_fields)
@@ -885,7 +1023,10 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             if local_tbl is not None:
                 own_fields_raw[canon].extend(local_tbl.fields)
                 continue
-            # Check member helper on the same class (e.g. p.add(getFieldParse()) or p.add(getWaitForLeaderFieldParse())).
+            # Check bool-parameterized or plain member helper on the same class.
+            if bool_arg and (sp_cls, tbl_name, bool_arg) in tables_by_qual_arg:
+                own_fields_raw[canon].extend(tables_by_qual_arg[(sp_cls, tbl_name, bool_arg)])
+                continue
             member_fields = tables_by_qual_name.get((sp_cls, tbl_name))
             if member_fields is not None:
                 own_fields_raw[canon].extend(member_fields)
@@ -1040,6 +1181,9 @@ def load_xmap(path: Path) -> dict[str, dict[str, object]]:
     except (OSError, UnicodeDecodeError, csv.Error) as exc:
         raise ParityError(f"Failed to read xmap CSV {path}: {exc}") from exc
 
+    if not buckets:
+        raise ParityError(f"xmap CSV contains no class entries: {path}")
+
     result: dict[str, dict[str, object]] = {}
     for key in sorted(buckets):
         entry = buckets[key]
@@ -1102,18 +1246,22 @@ def build_report(
         missing_methods = sorted(dec_mset - eng_mset)
         engine_only_methods = sorted(eng_mset - dec_mset)
 
+        eng_unres = sorted(eng.unresolved_field_refs) if eng else []
+        dec_unres = sorted(dec.unresolved_field_refs) if dec else []
+        engine_fields_unverified = bool(eng_unres)
+
         st_bucket = by_status[row.status]
         st_bucket["total"] += 1
         if has_decomp:
             st_bucket["with_decomp"] += 1
-        st_bucket["missing_fields"] += len(missing_fields)
+        if not engine_fields_unverified:
+            st_bucket["missing_fields"] += len(missing_fields)
+            total_missing_fields_all += len(missing_fields)
+            if row.status in ("ported", "parsed-only"):
+                total_missing_fields_ported_or_parsed += len(missing_fields)
         if eng is not None and dec is not None:
             st_bucket["missing_methods"] += len(missing_methods)
             total_missing_methods_matched += len(missing_methods)
-
-        total_missing_fields_all += len(missing_fields)
-        if row.status in ("ported", "parsed-only"):
-            total_missing_fields_ported_or_parsed += len(missing_fields)
 
         entry: dict[str, object] = {
             "class": row.cls,
@@ -1129,12 +1277,13 @@ def build_report(
             "decomp_field_count": len(dec_fields),
             "missing_fields": missing_fields,
             "extra_engine_fields": extra_engine_fields,
+            "engine_fields_unverified": engine_fields_unverified,
             "engine_method_count": len(eng_methods),
             "decomp_method_count": len(dec_methods),
             "missing_methods": missing_methods,
             "engine_only_methods": engine_only_methods,
-            "unresolved_engine_field_refs": sorted(eng.unresolved_field_refs) if eng else [],
-            "unresolved_decomp_field_refs": sorted(dec.unresolved_field_refs) if dec else [],
+            "unresolved_engine_field_refs": eng_unres,
+            "unresolved_decomp_field_refs": dec_unres,
             "rw_cites": eng.rw_cites if eng else 0,
             "bfme2_cites": eng.bfme2_cites if eng else 0,
         }
@@ -1242,7 +1391,7 @@ def render_markdown(report: dict[str, object]) -> str:
     # Section 2: Top ported / parsed-only modules with missing FieldParse fields
     field_gaps = [
         m for m in modules
-        if m["status"] in ("ported", "parsed-only") and m["missing_fields"]
+        if m["status"] in ("ported", "parsed-only") and m["missing_fields"] and not m.get("engine_fields_unverified")
     ]
     field_gaps.sort(key=lambda m: (-len(m["missing_fields"]), m["class"]))  # type: ignore[arg-type]
     lines.extend([

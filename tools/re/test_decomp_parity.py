@@ -217,11 +217,34 @@ static const FieldParse kQualifiedUser[] = {
 };
 #undef DM_ROWS
 #undef OBJ_ROWS
+static const FieldParse kAltBranch[] = {
+    { "ModBranchField", INI::parseBool, nullptr, 0 },
+    { nullptr, nullptr, nullptr, 0 }
+};
 void QualifiedUserModuleData::buildFieldParse(MultiIniFieldParse &p) {
     UpgradeBaseModuleData::buildBaseFieldParse(p);
-    p.add(kQualifiedUser);
+    p.add(ModEngineFeatures::has(ModEngineFeature::Demo) ? kAltBranch : kQualifiedUser);
     p.add(HelperTables::extraHelper());
     p.add(WrongNs::extraHelper());
+    p.add(dynamicVec.data());
+}
+
+const FieldParse *BoolParamModuleData::getFieldParse(bool horde) {
+    static const FieldParse table[] = {
+        { "CrewMax", INI::parseInt, nullptr, 0 },
+        { "TransferSelection", INI::parseBool, nullptr, 0 },
+        { nullptr, nullptr, nullptr, 0 }
+    };
+    static const FieldParse hordeTable[] = {
+        table[0], { nullptr, nullptr, nullptr, 0 }
+    };
+    return horde ? hordeTable : table;
+}
+void PlainBoolUserBehaviorData::buildFieldParse(MultiIniFieldParse &p) {
+    p.add(BoolParamModuleData::getFieldParse(false), 0);
+}
+void HordeBoolUserBehaviorData::buildFieldParse(MultiIniFieldParse &p) {
+    p.add(BoolParamModuleData::getFieldParse(true), 0);
 }
 """,
     )
@@ -243,6 +266,7 @@ void QualifiedUserModuleData::buildFieldParse(MultiIniFieldParse &p) {
     assert classes["QualifiedUser"].fields == [
         "TriggeredBy",
         "Permanent",
+        "ModBranchField",
         "DieMuxA",
         "DieMuxB",
         "ObjectMacroField",
@@ -251,7 +275,9 @@ void QualifiedUserModuleData::buildFieldParse(MultiIniFieldParse &p) {
         "SecondArgField",
         "NamespacedHelperField",
     ]
-    assert classes["QualifiedUser"].unresolved_field_refs == {"WrongNs::extraHelper"}
+    assert classes["QualifiedUser"].unresolved_field_refs == {"WrongNs::extraHelper", "dynamicVec.data()"}
+    assert classes["PlainBoolUser"].fields == ["CrewMax", "TransferSelection"]
+    assert classes["HordeBoolUser"].fields == ["CrewMax"]
 
 
 def test_case_insensitive_field_diff_and_method_extraction(tmp_path: Path):
@@ -500,6 +526,15 @@ def test_loud_failures(tmp_path: Path, capsys):
         "--xmap", str(bad_xmap),
     ]) == 1
     assert "Invalid decomp_cpp" in capsys.readouterr().err
+
+    # Header-only xmap (no class entries) must fail loudly
+    empty_xmap = _write(tmp_path / "empty_xmap.csv", "tier,decomp_qualname,decomp_cpp\n")
+    assert dp.main([
+        "--decomp", str(good_decomp),
+        "--repo", str(repo),
+        "--xmap", str(empty_xmap),
+    ]) == 1
+    assert "no class entries" in capsys.readouterr().err
 
     # Partial --repo missing one of ENGINE_SUBDIRS must fail loudly instead of silently skipping it
     partial_repo = tmp_path / "partial_repo"
