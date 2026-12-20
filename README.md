@@ -134,13 +134,16 @@ the original are still missing.
 | War of the Ring | 🟡 Partial | RotWK 2.01 strategic map, real-time battles, saving/loading, and LAN/online War of the Ring ([docs/WOTR-ONLINE.md](docs/WOTR-ONLINE.md)); BFME2-edition WotR is planned ([docs/WOTR-EDITIONS.md](docs/WOTR-EDITIONS.md)) |
 | Mods | 🟡 Partial | retail `-mod` folders and archives mount and load ([docs/MODS.md](docs/MODS.md)); full mod-corpus compatibility (Edain first) is in progress |
 
-**Faithful first.** OpenBFME copies the original game's behaviour; it does
-not reinvent it. Where the evidence runs out and the team has to make an
-educated guess, that guess is not hidden: it is recorded as an *acceptance
-stop* in [docs/STOPS.md](docs/STOPS.md), reported by the game at runtime and
-pinned by a test (`python3 tools/stops_count.py` counts the open ones). Some are
-big (retail save files), most are small details waiting for better evidence. Current
-priorities are in [docs/ROADMAP.md](docs/ROADMAP.md).
+**Original first, Enhanced without limits.** OpenBFME's default **Original**
+mode faithfully recreates the original game's rules — where evidence runs out
+and the team has to make an educated guess, it is never hidden: it is recorded
+as an *acceptance stop* in [docs/STOPS.md](docs/STOPS.md), reported at runtime
+and pinned by a test (`python3 tools/stops_count.py` counts the open ones).
+Alongside Original, our opt-in **Enhanced** mode (Enhanced-only multiplayer and
+replays) pushes modern hardware, FPS, graphics, and improved game logic past
+retail constraints — while client-side graphics and rendering upgrades stay
+available to Original players too. Current priorities are in
+[docs/ROADMAP.md](docs/ROADMAP.md).
 
 **Latest version.** The newest build and its patch notes are on the
 [releases page](https://github.com/Open-BFME/openbfme-godot/releases); the
@@ -148,10 +151,9 @@ history is in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ## Where it's going
 
-1. Skirmish and online multiplayer feel, bug fixes, and high-FPS performance.
-2. Systematic retail gameplay parity against the BFME2 decompilation and RotWK 2.01 binary.
-3. Campaigns (RotWK + BFME2 Good & Evil) and War of the Ring polish.
-4. Full mod compatibility, with Edain first.
+1. Ultra-high-FPS rendering, match feel, modern graphics, upscaling, and raytracing exploration (benefiting both Original and Enhanced).
+2. Systematic **Original** retail parity across RotWK 2.01 & BFME2 1.06 (campaigns, War of the Ring, AI, zero-desync online play, and full `-mod` support starting with Edain).
+3. **Enhanced** mode pushing modern hardware and better game logic to the limit (parallel/GPU-offloaded simulation for massive battles, smarter pathing & AI, Enhanced-only multiplayer).
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for current focus areas and how to pick up work.
 

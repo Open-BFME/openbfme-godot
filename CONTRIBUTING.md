@@ -7,7 +7,11 @@ Read [`AGENTS.md`](AGENTS.md) first for the architecture map, game-edition rules
 ## Before you start
 
 1. **Check open issues and PRs.** Browse [GitHub Issues](https://github.com/Open-BFME/openbfme-godot/issues) and [open pull requests](https://github.com/Open-BFME/openbfme-godot/pulls). For anything larger than a quick fix, comment on an issue (or open one using the issue templates) to claim it before writing code so contributors do not duplicate work.
-2. **Start small if you are new.** A focused bug fix, INI parser field, unit test, or single module port is much faster to review and merge than a multi-system rewrite.
+2. **Pick the right track (`Original` vs `Enhanced` vs `Rendering`).**
+   - **Original mode** (default) ports retail RotWK 2.01 / BFME2 1.06 behaviour faithfully from the binary/decomp and must never invent rules or break retail parity.
+   - **Enhanced mode** (opt-in; currently backed by `SimulationProfile::Uber` in code while expanding per `docs/ROADMAP.md` and `docs/UBER.md`) pushes modern hardware and better game logic to the limit — strictly isolated from Original, compatible only with other Enhanced peers, and still deterministic across OSes and core counts.
+   - **Client rendering, graphics, and FPS optimizations** (`GodotDevice/`, `godot/`) stay strictly outside simulation so both Original and Enhanced players benefit.
+3. **Start small if you are new.** A focused bug fix, INI parser field, unit test, rendering speedup, or single module port is much faster to review and merge than a multi-system rewrite.
 
 ## The one rule: no game files
 
@@ -44,19 +48,15 @@ AI-assisted contributions are welcome — OpenBFME itself is built with AI assis
 - **Point your agent at `AGENTS.md`.** Most tools (Claude Code, Codex, Antigravity, Cursor, OpenCode, Copilot) read `AGENTS.md` or `CLAUDE.md` automatically. Make sure it also follows `REVIEW.md` and `docs/PLAN.md`.
 - **You own every line in your PR.** Read the diff yourself before opening the PR. Do not paste unreviewed agent output.
 - **Never submit fabricated citations or fake verification.** Every `RW 0x...` / `BFME2 0x...` address or decomp reference must be genuinely verified, and never claim retail tests or in-game checks passed unless you actually ran them with game files present.
-- **Unverified or sprawling PRs will be closed.** PRs that ignore `REVIEW.md`, dump unrelated changes, invent gameplay rules instead of porting retail behaviour, or bypass checks with loose tolerances will not be merged.
+- **Unverified or sprawling PRs will be closed.** PRs that ignore `REVIEW.md`, dump unrelated changes, invent gameplay rules inside Original mode instead of porting retail behaviour (or leak Enhanced-only logic into Original), or bypass checks with loose tolerances will not be merged.
 
 ## Opening a pull request
 
 1. Fork the repository and branch from `main` (repository collaborators can branch directly in `Open-BFME/openbfme-godot`).
 2. Build and run the unit tests as [Build from source](README.md#build-from-source) describes. Without the game folders the tests that
    need the game skip; that is fine for most changes. If you have the games, run them with the folders set too and report what you ran.
-3. Keep the pull request to one change. Follow the code around it: keep the original SAGE (Zero Hour) class and file names, and for game
-   behaviour name the source it follows in a comment (the retail binary `RW 0x...` / `BFME2 0x...`, [Open-BFME/BFME2-Rebuild](https://github.com/Open-BFME/BFME2-Rebuild),
-   [Open-BFME/Open-BFME-1](https://github.com/Open-BFME/Open-BFME-1), or the Zero Hour source). We port the original behaviour; we do not
-   invent new rules. Simulation code must stay deterministic (it runs in lockstep multiplayer across Windows, Linux, and macOS): its maths
-   goes through `engine/src/GameLogic/SimMath.h`.
-4. Open the pull request against `main` and fill in `.github/pull_request_template.md` completely (including the **Editions** section).
+3. Keep the pull request to one change. Follow the code around it: keep the original SAGE (Zero Hour) class and file names. For **Original** (or shared) game behaviour, name the source it follows in a comment (the retail binary `RW 0x...` / `BFME2 0x...`, [Open-BFME/BFME2-Rebuild](https://github.com/Open-BFME/BFME2-Rebuild), [Open-BFME/Open-BFME-1](https://github.com/Open-BFME/Open-BFME-1), or the Zero Hour source) — do not invent rules in Original mode. For **Enhanced-only** logic or parallel-scaling improvements, gate them strictly behind the Enhanced simulation profile so Original hashes never change, document the intentional divergence (naming the retail routine/system being diverged from while Círdan's deterministic `sources` check still requires a source citation on `GameLogic/` / `GameNetwork/` edits), and state the affected mode in both the commit message and PR description. Simulation code in both modes must stay deterministic across Windows, Linux, and macOS (and across thread counts): its maths goes through `engine/src/GameLogic/SimMath.h`.
+4. Open the pull request against `main` and fill in `.github/pull_request_template.md` completely (including the **Editions and mode** section).
 
 ## Where new things go
 

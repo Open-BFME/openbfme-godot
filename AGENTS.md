@@ -1,6 +1,6 @@
 # OpenBFME — Contributor and Coding-Agent Handbook
 
-OpenBFME is a faithful C++17 + Godot 4.7 rebuild of **The Battle for Middle-earth II: The Rise of the Witch-king 2.01** (and growing **BFME2 1.06** support) that loads the player's own game files at runtime. This file is the single canonical guide for human contributors and AI coding agents (Claude Code, Codex, Antigravity, Cursor, OpenCode, Copilot).
+OpenBFME is a C++17 + Godot 4.7 rebuild of **The Battle for Middle-earth II: The Rise of the Witch-king 2.01** (and growing **BFME2 1.06** support) that loads the player's own game files at runtime, supporting both a retail-faithful **Original** mode and an opt-in **Enhanced** mode that pushes modern hardware, graphics, and game logic beyond retail limits. This file is the single canonical guide for human contributors and AI coding agents (Claude Code, Codex, Antigravity, Cursor, OpenCode, Copilot).
 
 Read `CONTRIBUTING.md` for the PR process, `REVIEW.md` for the exact rules enforced on every PR, and `docs/PLAN.md` for deep engineering specs and acceptance gates.
 
@@ -9,6 +9,18 @@ Read `CONTRIBUTING.md` for the PR process, `REVIEW.md` for the exact rules enfor
 1. **Check open issues and PRs first.** For anything larger than a small bug fix, comment on an existing issue or open one before writing code so two people (or agents) do not build the same change in parallel.
 2. **Keep every PR focused on one change.** Small, single-purpose PRs review fast and pass automated checks cleanly.
 3. **Never commit game files or personal data.** Nothing from EA's installs or archives (original, extracted, or converted), and no local machine paths, e-mail addresses, or personal install logs.
+
+## Original vs. Enhanced modes
+
+OpenBFME has **two simulation modes** plus a **client-only rendering layer** that benefits both:
+
+| Track | Scope & multiplayer | Rules & engineering bar |
+|---|---|---|
+| **Original** *(default)* | Retail-faithful 5 Hz simulation (`RotWK 2.01` / `BFME2 1.06`), retail `-mod` parity, long-term retail replay/cross-play target. | Port retail behaviour from `game.dat` / decomp / Zero Hour (`REVIEW.md` rule 5). Never invent gameplay rules or disturb Original golden hash pins. |
+| **Enhanced** *(opt-in)* | OpenBFME's flagship modern experience: multi-core & GPU-offloaded simulation, ultra-high FPS ceilings, massive battles, and **better game logic** (smarter pathing, unit responsiveness, AI, mechanics fixes). Compatible **only** with other Enhanced peers/replays — never mixed with Original. | Explicitly gated behind the Enhanced simulation profile (zero drift on Original hashes). Still strictly cross-OS and thread-count deterministic among Enhanced peers (`REVIEW.md` rule 4), documented as an intentional Enhanced divergence, and verified by exact tests. Mods are supported where compatible. |
+| **Client rendering & visuals** | `GodotDevice/` and `godot/`: high-FPS instancing/GPU skinning, modern lighting/shaders/weather (`Look: Enhanced`), upscaling (built-in bilinear/FSR 1/FSR 2; planned FSR 3/DLSS/XeSS), and future raytracing/GI. | Strictly presentation-only — must never mutate simulation state or consume simulation RNG. Because of that boundary, **most modern graphical and FPS upgrades work in Original mode too** (with visual departures behind `Look: Enhanced` or an explicit OpenBFME option). |
+
+> **Current code names during transition:** The simulation profile enum in [`engine/src/Common/SimulationProfile.h`](engine/src/Common/SimulationProfile.h) currently names these `SimulationProfile::Faithful` (Original) and `SimulationProfile::Uber` (the parallel-simulation foundation of Enhanced, `OpenBFMEUberPerformance` in `Options.ini`; see `docs/UBER.md`), while visual look uses `OpenBFMELook` (`original` / `enhanced`). **Watch out for the legacy wire-identity trap:** in [`engine/src/GameNetwork/ProfileIdentity.h`](engine/src/GameNetwork/ProfileIdentity.h), `"profile enhanced"` currently identifies `Faithful` (**Original**), whereas `"profile uber"` identifies `Uber` (**Enhanced**) until renamed. State which mode(s) your PR affects (`Original + Enhanced`, `Original only`, `Enhanced only`, or `Presentation / client only`) in your commit and PR description.
 
 ## Game editions
 
@@ -57,7 +69,7 @@ Key boundaries:
 
 ## Sources of truth (priority order)
 
-Port original behaviour; do not invent new rules.
+For **Original** mode (and any shared behaviour), port original behaviour; do not invent new rules. Intentional **Enhanced-only** gameplay improvements and parallel-simulation changes must be strictly gated behind the Enhanced simulation profile so Original behaviour and hashes never move; until `services/cirdan/cirdan.py`'s deterministic `sources` check is updated for Enhanced-only PRs, cite the retail routine/system being diverged from (or explain any `sources` finding for maintainer review).
 
 1. Target edition's clean `game.dat` (`RW 0x...` for RotWK 2.01; `BFME2 0x...` for BFME2 1.06).
 2. [Open-BFME/BFME2-Rebuild](https://github.com/Open-BFME/BFME2-Rebuild) matching C++ (BFME2 1.06; supersedes the archived `Open-BFME/Open-BFME-2` repo).
@@ -149,7 +161,8 @@ Every PR is reviewed automatically by **Círdan** (`docs/CIRDAN.md`) against `RE
 
 - `CONTRIBUTING.md` — full PR workflow, fork policy, AI-assisted PR guidelines, and CI breakdown
 - `REVIEW.md` — exact rules 1–8 enforced by Círdan and human reviewers
-- `docs/PLAN.md` — standing engineering rules, numerics, profiles, and acceptance stops
+- `docs/PLAN.md` — standing engineering rules, numerics, Original/Enhanced profiles, and acceptance stops
+- `docs/UBER.md` — parallel & GPU-offloaded simulation scaling plan (foundation of Enhanced mode)
 - `docs/EDITIONS.md` — BFME2 1.06 vs RotWK 2.01 architecture and roadmap
 - `docs/CIRDAN.md` — how the automated Círdan reviewer works
 - `docs/ROADMAP.md` — current project priorities and active focus areas

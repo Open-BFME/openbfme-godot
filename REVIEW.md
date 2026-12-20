@@ -23,10 +23,18 @@ only. Authors follow the same rules, which also appear in `AGENTS.md`,
    not depend on wall clocks, render state or unordered container order.
    Network code may use clocks for pacing and timeouts. Work moved onto a job
    pool must produce the serial result, and a test must compare the two.
-5. **Sources.** Game behaviour names the source it follows (`RW 0x...`,
-   `BFME2 0x...`, a decomp file or Zero Hour). It keeps target facts, donor
-   facts and inference apart, and a lower source never overrides an
-   established difference.
+5. **Sources (Original vs. Enhanced).** Original-mode (and shared) game
+   behaviour names the source it follows (`RW 0x...`, `BFME2 0x...`, a decomp
+   file or Zero Hour), keeps target facts, donor facts and inference apart, and
+   never lets a lower source override an established difference. Intentional
+   **Enhanced-only** gameplay or parallel-scaling changes do not need to match
+   retail behaviour, but must be strictly gated behind the Enhanced simulation
+   profile (leaving Original behaviour and hashes untouched), document their
+   intentional divergence, and still satisfy rule 4 (determinism) and rule 6
+   (exact tests). *(Note: until `services/cirdan/cirdan.py` and `.cirdan/config.json`
+   are updated in a follow-up PR, Círdan's deterministic `sources` check still
+   requires a source citation on `GameLogic/` / `GameNetwork/` code edits, so
+   Enhanced-only PRs should also name the retail system they diverge from.)*
 6. **Proof.** A logic, data, state or protocol fix needs a test that fails
    without the fix. A purely visual fix needs before and after captures
    attached to the pull request. Assertions state exact values; a bound needs

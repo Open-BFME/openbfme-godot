@@ -4,17 +4,21 @@
 
 <!-- One or two sentences: what a player or developer will notice. Link the issue it fixes, if any: "Fixes #123". -->
 
-## Editions
+## Editions and mode
 
-<!-- Required for simulation/engine changes (AGENTS.md rule 1):
-     State "RotWK only", "BFME2 only", "both", or "N/A (docs/tooling only)".
+<!-- Required for engine/gameplay changes (AGENTS.md):
+     - Editions: "RotWK only", "BFME2 only", "both", or "N/A (docs/tooling only)".
+     - Mode: "Original + Enhanced", "Original only", "Enhanced only", or "Presentation / client only".
      If touching a shared parser, data table, module, or startup path, say how BFME1, BFME2, and RotWK were checked (REVIEW.md rule 1). -->
 
 ## Sources
 
-<!-- Required for gameplay/engine behaviour changes (REVIEW.md rule 5):
+<!-- Required for Original (or shared) gameplay behaviour changes (REVIEW.md rule 5):
      Cite verified sources (`RW 0x...`, `BFME2 0x...`, `Open-BFME/BFME2-Rebuild` / `Open-BFME-1` file, or Zero Hour).
-     Keep target facts, donor facts, and inference apart. Never guess or fabricate addresses. Delete if not a gameplay change. -->
+     Keep target facts, donor facts, and inference apart. Never guess or fabricate addresses.
+     For Enhanced-only logic/scaling changes, state the intentional divergence, confirm Original behaviour/hashes are untouched,
+     and name the retail system being diverged from (required by Círdan's deterministic check on GameLogic/GameNetwork edits).
+     Delete if not a gameplay change. -->
 
 ## How it was checked
 
