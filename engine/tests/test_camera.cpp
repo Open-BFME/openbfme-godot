@@ -207,6 +207,133 @@ TEST_CASE("camera: the height field is the block maximum grown with a slope limi
 	CHECK(swapped.cell(1, 1) == 100.0f);
 }
 
+TEST_CASE("camera: DisplayedCameraView interpolates committed frames without backwards snap on mid-tick rotation or bookmark restore")
+{
+	CameraSettings s;
+	std::string err;
+	REQUIRE_MESSAGE(CameraSettings::scan(kGameData, s, &err), err);
+	NameKeyGenerator keys;
+	RwBinaryData rwData;
+	RwGrammar grammar(rwData);
+	ModuleFactory modules(keys, grammar);
+	ThingFactory things(keys, modules, grammar);
+	PlayerTemplateStore templates(keys);
+	TeamFactory teams;
+	PlayerList players(keys, templates, teams);
+	GameLogic logic(things, modules, players, RandomAlgorithm::ZH_CarryChain);
+	WorldHeightMap map = flatMap(16, 1280);
+	TacticalCamera c(s);
+	c.setViewport(1024, 768);
+	c.startMap(logic, map, nullptr, Coord3D{ 50.0f, 50.0f, 0.0f });
+
+	DisplayedCameraView shown;
+	shown.cam = &c;
+
+	// 1. Mid-tick rotation (e.g. MMB drag before commitFrame) must not jump ahead and snap backwards when alpha wraps.
+	const Coord3D eye0 = c.eye();
+	const Coord3D tgt0 = c.target();
+	c.setAngle(0.4f);
+	const Coord3D eye1 = c.eye();
+	REQUIRE(eye1.x != eye0.x);
+
+	shown.present(1024, 768, 0.85);
+	CHECK(shown.eye().x == eye0.x);
+	CHECK(shown.eye().y == eye0.y);
+	CHECK(shown.eye().z == eye0.z);
+	CHECK(shown.PinholeView::position().x == tgt0.x);
+
+	// Next 30 Hz tick commits [eye0, eye1]; alpha=0 starts seamlessly at eye0 (C0-continuous, no backwards jump).
+	c.commitFrame();
+	CHECK(c.previousEye().x == eye0.x);
+	CHECK(c.committedEye().x == eye1.x);
+
+	shown.present(1024, 768, 0.0);
+	CHECK(shown.eye().x == eye0.x);
+	CHECK(shown.eye().y == eye0.y);
+	CHECK(shown.eye().z == eye0.z);
+
+	const float half = 0.5f;
+	shown.present(1024, 768, half);
+	CHECK(shown.eye().x == eye0.x + (eye1.x - eye0.x) * half);
+	CHECK(shown.eye().y == eye0.y + (eye1.y - eye0.y) * half);
+	CHECK(shown.eye().z == eye0.z + (eye1.z - eye0.z) * half);
+
+	// Continuous mid-tick drag toward eye2 must stay on the committed interval [eye0, eye1] until the next commitFrame.
+	c.setAngle(0.8f);
+	const Coord3D eye2 = c.eye();
+	REQUIRE(eye2.x != eye1.x);
+	const float late = 0.9f;
+	shown.present(1024, 768, late);
+	CHECK(shown.eye().x == eye0.x + (eye1.x - eye0.x) * late);
+	CHECK(shown.eye().y == eye0.y + (eye1.y - eye0.y) * late);
+	CHECK(shown.eye().z == eye0.z + (eye1.z - eye0.z) * late);
+
+	c.commitFrame();
+	shown.present(1024, 768, 0.0);
+	CHECK(shown.eye().x == eye1.x);
+	CHECK(shown.eye().y == eye1.y);
+	CHECK(shown.eye().z == eye1.z);
+
+	// 2. Explicit snapInterpolation takes effect immediately between ticks.
+	c.setAngle(1.1f);
+	c.snapInterpolation();
+	shown.present(1024, 768, 0.25);
+	CHECK(shown.eye().x == c.eye().x);
+	CHECK(shown.eye().y == c.eye().y);
+	CHECK(shown.eye().z == c.eye().z);
+
+	// 3. Bookmark restore (CMSG_META_VIEW_VIEW1) restores pos/angle/pitch/height atomically, snaps interpolation,
+	// and fires the jump handler once with the complete restored pose.
+	InGameUI ui;
+	MessageStream stream;
+	HudContext ctx{ logic, nullptr, c, ui, stream, nullptr, MouseSettings{}, {} };
+	LookAtTranslator lookAt(ctx, c);
+	stream.attachTranslator(&lookAt, 60);
+
+	c.setLocation(Coord3D{ 60.0f, 70.0f, 0.0f }, 0.6f, 0.2f, 210.0f);
+	const Coord3D savedEye = c.eye();
+	const Coord3D savedTarget = c.target();
+	stream.append(CMSG_META_SAVE_VIEW1);
+	(void)stream.propagate();
+
+	c.setLocation(Coord3D{ 20.0f, 20.0f, 0.0f }, 0.0f, 0.0f, 300.0f);
+	REQUIRE(c.eye().x != savedEye.x);
+	REQUIRE(c.getHeightAboveGround() == 300.0f);
+
+	int jumpCalls = 0;
+	DisplayedCameraView jumpShown;
+	jumpShown.cam = &c;
+	c.setJumpHandler([&]() {
+		++jumpCalls;
+		jumpShown.present(1024, 768, 1.0);
+	});
+
+	stream.append(CMSG_META_VIEW_VIEW1);
+	(void)stream.propagate();
+	c.setJumpHandler({});
+
+	CHECK(jumpCalls == 1);
+	CHECK(c.getAngle() == 0.6f);
+	CHECK(c.getPitch() == 0.2f);
+	CHECK(c.getHeightAboveGround() == 210.0f);
+	CHECK(jumpShown.eye().x == savedEye.x);
+	CHECK(jumpShown.eye().y == savedEye.y);
+	CHECK(jumpShown.eye().z == savedEye.z);
+	CHECK(jumpShown.PinholeView::position().x == savedTarget.x);
+	CHECK(jumpShown.PinholeView::position().y == savedTarget.y);
+	CHECK(jumpShown.PinholeView::position().z == savedTarget.z);
+	CHECK(c.committedEye().x == savedEye.x);
+	CHECK(c.committedEye().y == savedEye.y);
+	CHECK(c.committedEye().z == savedEye.z);
+	shown.present(1024, 768, 0.25);
+	CHECK(shown.eye().x == savedEye.x);
+	CHECK(shown.eye().y == savedEye.y);
+	CHECK(shown.eye().z == savedEye.z);
+	CHECK(shown.PinholeView::position().x == savedTarget.x);
+	CHECK(shown.PinholeView::position().y == savedTarget.y);
+	CHECK(shown.PinholeView::position().z == savedTarget.z);
+}
+
 
 // ---- the binary (RW_GAME_DAT) ---------------------------------------------------------------------------------------------------------------------
 

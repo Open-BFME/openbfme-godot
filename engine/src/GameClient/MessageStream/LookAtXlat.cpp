@@ -291,11 +291,9 @@ MessageDisposition LookAtTranslator::translate(const ClientMessage &msg)
 		if (v.valid)
 		{
 			// ZH View::setLocation: setPosition, setAngle, setPitch, setZoom (RotWK's ViewLocation keeps seven floats, RW View slots 0xFC / 0x104 /
-			// 0x10C / 0x128: INFERENCE: the position, the angle, the pitch and the zoom, here the height above the ground)
-			m_camera.lookAt(v.pos);
-			m_camera.setAngle(v.angle);
-			m_camera.setPitch(v.pitch);
-			m_camera.setHeightAboveGround(v.height);
+			// 0x10C / 0x128: INFERENCE: the position, the angle, the pitch and the zoom, here the height above the ground). Restored atomically so
+			// interpolation snaps and the jump handler runs once with the full bookmark pose.
+			m_camera.setLocation(v.pos, v.angle, v.pitch, v.height);
 		}
 		return MessageDisposition::Destroy;
 	}
