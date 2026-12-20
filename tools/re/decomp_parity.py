@@ -1,0 +1,1121 @@
+#!/usr/bin/env python3
+"""Automated decompilation parity tracker (BFME2-Rebuild / Open-BFME-2 vs. engine/src).
+
+Scans a local C++ decompilation clone and OpenBFME's engine/src/ (GameLogic, Common,
+GameClient), extracts INI FieldParse tables (with p.add and Parent::buildFieldParse
+inheritance resolution), class/method inventories, and RW/BFME2 source citations, joins
+them against engine/tests/data/module_status.tsv (and optionally rw_map.csv from
+tools/re/match_rotwk.py), and emits deterministic JSON and/or Markdown parity reports.
+
+Uses Python standard library only.
+
+    python3 tools/re/decomp_parity.py --decomp /path/to/BFME2-Rebuild
+    python3 tools/re/decomp_parity.py --decomp /path/to/BFME2-Rebuild \\
+        --out-json parity.json --out-md parity.md
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import re
+import sys
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Iterable
+
+CPP_EXTENSIONS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl"}
+ENGINE_SUBDIRS = ("engine/src/GameLogic", "engine/src/Common", "engine/src/GameClient")
+VALID_STATUSES = ("ported", "parsed-only", "base-ai", "missing")
+EXPECTED_HEADER_3 = ("class", "type", "status")
+EXPECTED_HEADER_6 = ("class", "type", "status", "typed", "ai", "drawkind")
+
+CPP_KEYWORDS = {
+    "alignas",
+    "alignof",
+    "auto",
+    "bool",
+    "break",
+    "case",
+    "catch",
+    "char",
+    "class",
+    "const",
+    "constexpr",
+    "const_cast",
+    "continue",
+    "default",
+    "delete",
+    "do",
+    "double",
+    "dynamic_cast",
+    "else",
+    "enum",
+    "explicit",
+    "extern",
+    "false",
+    "final",
+    "float",
+    "for",
+    "friend",
+    "goto",
+    "if",
+    "inline",
+    "int",
+    "long",
+    "mutable",
+    "namespace",
+    "new",
+    "noexcept",
+    "nullptr",
+    "operator",
+    "override",
+    "private",
+    "protected",
+    "public",
+    "register",
+    "reinterpret_cast",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "static_assert",
+    "static_cast",
+    "struct",
+    "switch",
+    "template",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typedef",
+    "typename",
+    "union",
+    "unsigned",
+    "using",
+    "virtual",
+    "void",
+    "volatile",
+    "while",
+}
+
+NON_CLASS_QUALIFIERS = CPP_KEYWORDS | {"std", "INI", "NULL"}
+
+_COMMENT_OR_LITERAL_RE = re.compile(
+    r"//[^\n]*"
+    r"|/\*.*?\*/"
+    r'|"(?:\\.|[^"\\])*"'
+    r"|'(?:\\.|[^'\\])*'",
+    re.DOTALL,
+)
+
+_FIELD_PARSE_HEADER_RE = re.compile(
+    r"\bFieldParse\s+(?:([A-Za-z_]\w*)::)?([A-Za-z_]\w*)\s*\[\s*\]\s*=\s*\{",
+)
+
+_STRING_LITERAL_RE = re.compile(r'"((?:\\.|[^"\\])*)"')
+
+_OUT_OF_LINE_DEF_RE = re.compile(
+    r"(?:^|[;{}\n])[ \t]*(?:template\s*<[^>]*>\s*)?"
+    r"(?:(?:static|inline|virtual|extern|constexpr|explicit)\s+)*"
+    r"(?:[A-Za-z_:][\w:*&<>,\s]*?[\s*&])?"
+    r"(?<![A-Za-z0-9_])([A-Za-z_]\w*)::(~?[A-Za-z_]\w*)\s*\([^;{]*?\)\s*"
+    r"(?:(?:const|noexcept|override|final)\b(?:\s*\([^)]*\))?\s*)*"
+    r"(?::\s*[^{;]+?)?\{"
+)
+
+_FREE_FIELDPARSE_FN_RE = re.compile(
+    r"(?:^|[;{}\n])[ \t]*((?:(?:static|inline|extern)\s+)*)"
+    r"const\s+FieldParse\s*\*\s*([A-Za-z_]\w*)\s*\([^;{]*?\)\s*\{"
+)
+
+_CLASS_DECL_RE = re.compile(
+    r"\b(?:class|struct)\s+(?:[A-Z_][A-Z0-9_]*\s+)*([A-Za-z_]\w*)\s*(?:final\s*)?(?::[^{;]+)?\{"
+)
+
+_IN_CLASS_METHOD_RE = re.compile(
+    r"^[ \t]*(?:template\s*<[^>]*>\s*)?"
+    r"(?:(?:static|inline|virtual|explicit|constexpr|friend)\s+)*"
+    r"(?:[A-Za-z_:][\w:*&<>,\s]*?[\s*&])"
+    r"(?<![A-Za-z0-9_])(~?[A-Za-z_]\w*)\s*\([^;{]*?\)\s*"
+    r"(?:(?:const|noexcept|override|final)\b(?:\s*\([^)]*\))?\s*)*"
+    r"(?:=\s*(?:0|default|delete)\s*)?(?:;|\{)",
+    re.MULTILINE,
+)
+
+_P_ADD_RE = re.compile(
+    r"\b[A-Za-z_]\w*\s*\.add\s*\(\s*(?:&?\s*)?(?:(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)::)?([A-Za-z_]\w*)"
+)
+_PARENT_BUILD_RE = re.compile(r"\b([A-Za-z_]\w*)::buildFieldParse\s*\(")
+_RW_CITE_RE = re.compile(r"\bRW\s+0x[0-9A-Fa-f]{4,8}\b")
+_BFME2_CITE_RE = re.compile(r"\bBFME2\s+0x[0-9A-Fa-f]{4,8}\b")
+
+
+class ParityError(RuntimeError):
+    """Named error raised on invalid inputs or malformed data."""
+
+
+def strip_comments(source: str) -> str:
+    """Remove // and /* */ comments while preserving string and character literals."""
+
+    def _repl(match: re.Match[str]) -> str:
+        tok = match.group(0)
+        if tok.startswith("//"):
+            return ""
+        if tok.startswith("/*"):
+            newlines = tok.count("\n")
+            return "\n" * newlines if newlines else " "
+        return tok
+
+    return _COMMENT_OR_LITERAL_RE.sub(_repl, source)
+
+
+def _find_matching_brace(text: str, open_idx: int) -> int:
+    """Return index of '}' matching text[open_idx] == '{', or -1 if unmatched."""
+    depth = 0
+    i = open_idx
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"' or ch == "'":
+            quote = ch
+            i += 1
+            while i < n:
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def canonical_name(name: str) -> str:
+    """Normalize a module/class name by stripping namespace and *ModuleData/*BehaviorData/*Data."""
+    base = name.split("::")[-1].strip()
+    for suffix in ("ModuleData", "BehaviorData"):
+        if base.endswith(suffix) and len(base) > len(suffix):
+            return base[: -len(suffix)]
+    if base.endswith("Data") and len(base) > 4:
+        return base[:-4]
+    return base
+
+
+def _extract_table_fields(body: str) -> list[str]:
+    """Extract string field names from a FieldParse initializer body."""
+    fields: list[str] = []
+    i = 0
+    n = len(body)
+    while i < n:
+        ch = body[i]
+        if ch == '"' or ch == "'":
+            quote = ch
+            i += 1
+            while i < n:
+                if body[i] == "\\":
+                    i += 2
+                    continue
+                if body[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "{":
+            end = _find_matching_brace(body, i)
+            if end == -1:
+                break
+            entry = body[i + 1 : end].strip()
+            if entry:
+                first_arg = entry.split(",", 1)[0].strip()
+                m = _STRING_LITERAL_RE.fullmatch(first_arg)
+                if m:
+                    fields.append(m.group(1))
+            i = end + 1
+            continue
+        i += 1
+    return fields
+
+
+def _unescape_c_string_list(values: Iterable[str]) -> list[str]:
+    """Deduplicate field names case-insensitively while preserving first-seen casing."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for val in values:
+        key = val.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(val)
+    return out
+
+
+@dataclass
+class FunctionSpan:
+    cls: str
+    method: str
+    start: int
+    body_start: int
+    body_end: int
+    is_static: bool = False
+
+
+@dataclass
+class FieldTable:
+    name: str
+    qualifier: str
+    fields: list[str]
+    rel_path: str
+    enclosing_cls: str = ""
+    enclosing_method: str = ""
+
+
+@dataclass
+class ClassInfo:
+    canonical: str
+    raw_names: set[str] = field(default_factory=set)
+    fields: list[str] = field(default_factory=list)
+    own_fields: list[str] = field(default_factory=list)
+    parent_classes: set[str] = field(default_factory=set)
+    methods: set[str] = field(default_factory=set)
+    files: set[str] = field(default_factory=set)
+    rw_cites: int = 0
+    bfme2_cites: int = 0
+
+
+@dataclass
+class ModuleStatusRow:
+    cls: str
+    mod_type: str
+    status: str
+    typed: str = ""
+    ai: str = ""
+    drawkind: str = ""
+
+
+def _is_valid_method_name(cls: str, method: str) -> bool:
+    if not cls or not method:
+        return False
+    if cls in NON_CLASS_QUALIFIERS or method in CPP_KEYWORDS:
+        return False
+    if method.startswith("~") or method == cls:
+        return False
+    if method.startswith("operator"):
+        return False
+    return True
+
+
+def _extract_functions(text: str) -> list[FunctionSpan]:
+    spans: list[FunctionSpan] = []
+    for m in _OUT_OF_LINE_DEF_RE.finditer(text):
+        cls = m.group(1)
+        method = m.group(2)
+        if cls in NON_CLASS_QUALIFIERS:
+            continue
+        open_idx = m.end() - 1
+        close_idx = _find_matching_brace(text, open_idx)
+        if close_idx == -1:
+            continue
+        spans.append(FunctionSpan(cls=cls, method=method, start=m.start(), body_start=open_idx, body_end=close_idx))
+    return spans
+
+
+def _extract_free_fieldparse_fns(text: str) -> list[FunctionSpan]:
+    spans: list[FunctionSpan] = []
+    for m in _FREE_FIELDPARSE_FN_RE.finditer(text):
+        specifiers = m.group(1) or ""
+        fn_name = m.group(2)
+        if fn_name in CPP_KEYWORDS:
+            continue
+        open_idx = m.end() - 1
+        close_idx = _find_matching_brace(text, open_idx)
+        if close_idx == -1:
+            continue
+        is_static = bool(re.search(r"\bstatic\b", specifiers))
+        spans.append(
+            FunctionSpan(cls="", method=fn_name, start=m.start(), body_start=open_idx, body_end=close_idx, is_static=is_static)
+        )
+    return spans
+
+
+def _enclosing_function(spans: list[FunctionSpan], pos: int) -> FunctionSpan | None:
+    best: FunctionSpan | None = None
+    for sp in spans:
+        if sp.body_start <= pos <= sp.body_end:
+            if best is None or (sp.body_end - sp.body_start) < (best.body_end - best.body_start):
+                best = sp
+    return best
+
+
+def _extract_in_class_methods(text: str) -> list[tuple[str, str]]:
+    """Extract (class_name, method_name) pairs from class/struct definitions."""
+    results: list[tuple[str, str]] = []
+    for m in _CLASS_DECL_RE.finditer(text):
+        prefix = text[max(0, m.start() - 16) : m.start()].rstrip()
+        if re.search(r"\benum$", prefix):
+            continue
+        cls = m.group(1)
+        if cls in NON_CLASS_QUALIFIERS:
+            continue
+        open_idx = m.end() - 1
+        close_idx = _find_matching_brace(text, open_idx)
+        if close_idx == -1:
+            continue
+        body = text[open_idx + 1 : close_idx]
+        # Walk top-level statements inside the class body so inline method bodies are skipped.
+        depth = 0
+        stmt_start = 0
+        i = 0
+        n = len(body)
+        while i < n:
+            ch = body[i]
+            if ch == '"' or ch == "'":
+                quote = ch
+                i += 1
+                while i < n:
+                    if body[i] == "\\":
+                        i += 2
+                        continue
+                    if body[i] == quote:
+                        i += 1
+                        break
+                    i += 1
+                continue
+            if ch == "{":
+                if depth == 0:
+                    header = body[stmt_start : i + 1]
+                    header = re.sub(r"^\s*(?:public|protected|private)\s*:", "", header)
+                    mm = _IN_CLASS_METHOD_RE.search(header)
+                    if mm and _is_valid_method_name(cls, mm.group(1)):
+                        results.append((cls, mm.group(1)))
+                depth += 1
+            elif ch == "}":
+                if depth > 0:
+                    depth -= 1
+                if depth == 0:
+                    stmt_start = i + 1
+            elif ch == ";" and depth == 0:
+                stmt = body[stmt_start : i + 1]
+                stmt = re.sub(r"^\s*(?:public|protected|private)\s*:", "", stmt)
+                mm = _IN_CLASS_METHOD_RE.search(stmt)
+                if mm and _is_valid_method_name(cls, mm.group(1)):
+                    results.append((cls, mm.group(1)))
+                stmt_start = i + 1
+            i += 1
+    return results
+
+
+def _collect_cpp_files(roots: Iterable[Path]) -> list[Path]:
+    files: list[Path] = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*")):
+            if path.is_file() and path.suffix.lower() in CPP_EXTENSIONS:
+                files.append(path)
+    return sorted(files, key=lambda p: p.as_posix())
+
+
+def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassInfo]:
+    """Scan C/C++ source roots and return canonical-name -> ClassInfo."""
+    files = _collect_cpp_files(roots)
+    if not files:
+        joined = ", ".join(str(r) for r in roots)
+        raise ParityError(f"No C/C++ source files found under: {joined}")
+
+    classes: dict[str, ClassInfo] = {}
+    all_tables: list[FieldTable] = []
+    local_tables: dict[tuple[str, str, str, str], FieldTable] = {}
+    file_scope_tables: dict[tuple[str, str], FieldTable] = {}
+    free_fn_tables_by_file: dict[tuple[str, str], list[str]] = defaultdict(list)
+    public_free_fn_tables: dict[str, list[list[str]]] = defaultdict(list)
+    tables_by_qual_name: dict[tuple[str, str], list[str]] = defaultdict(list)
+
+    # Track per-canonical-class buildFieldParse table refs and parent calls.
+    build_refs: dict[str, list[tuple[str, str, str, str, str]]] = defaultdict(list)  # (rel_path, sp_cls, sp_meth, qualifier, table_name)
+    parent_calls: dict[str, set[str]] = defaultdict(set)
+
+    def _get_class(raw_name: str, rel_path: str | None = None) -> ClassInfo:
+        canon = canonical_name(raw_name)
+        info = classes.get(canon)
+        if info is None:
+            info = ClassInfo(canonical=canon)
+            classes[canon] = info
+        info.raw_names.add(raw_name.split("::")[-1])
+        if rel_path:
+            info.files.add(rel_path)
+        return info
+
+    for path in files:
+        rel_path = path.relative_to(base_dir).as_posix()
+        try:
+            raw = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise ParityError(f"Failed to read source file {rel_path}: {exc}") from exc
+
+        rw_count = len(_RW_CITE_RE.findall(raw))
+        bfme2_count = len(_BFME2_CITE_RE.findall(raw))
+        cleaned = strip_comments(raw)
+
+        file_canon_classes: set[str] = set()
+        fn_spans = _extract_functions(cleaned)
+        free_fp_spans = _extract_free_fieldparse_fns(cleaned)
+        all_fn_spans = fn_spans + free_fp_spans
+
+        for sp in fn_spans:
+            canon = canonical_name(sp.cls)
+            file_canon_classes.add(canon)
+            info = _get_class(sp.cls, rel_path)
+            if _is_valid_method_name(sp.cls, sp.method):
+                info.methods.add(sp.method)
+            if sp.method in ("buildFieldParse", "getFieldParse"):
+                body = cleaned[sp.body_start + 1 : sp.body_end]
+                for add_m in _P_ADD_RE.finditer(body):
+                    build_refs[canon].append((rel_path, sp.cls, sp.method, add_m.group(1) or "", add_m.group(2)))
+                if sp.method == "buildFieldParse":
+                    for par_m in _PARENT_BUILD_RE.finditer(body):
+                        parent_canon = canonical_name(par_m.group(1))
+                        if parent_canon != canon:
+                            parent_calls[canon].add(parent_canon)
+                            info.parent_classes.add(parent_canon)
+
+        for cls_name, method_name in _extract_in_class_methods(cleaned):
+            info = _get_class(cls_name, rel_path)
+            info.methods.add(method_name)
+            file_canon_classes.add(info.canonical)
+
+        file_public_free_fns: dict[str, list[str]] = defaultdict(list)
+        for tbl_m in _FIELD_PARSE_HEADER_RE.finditer(cleaned):
+            qualifier = tbl_m.group(1) or ""
+            tbl_name = tbl_m.group(2)
+            open_idx = tbl_m.end() - 1
+            close_idx = _find_matching_brace(cleaned, open_idx)
+            if close_idx == -1:
+                continue
+            body = cleaned[open_idx + 1 : close_idx]
+            fields = _extract_table_fields(body)
+            enc = _enclosing_function(all_fn_spans, tbl_m.start())
+            enc_cls = enc.cls if enc else ""
+            enc_method = enc.method if enc else ""
+            tbl = FieldTable(
+                name=tbl_name,
+                qualifier=qualifier,
+                fields=fields,
+                rel_path=rel_path,
+                enclosing_cls=enc_cls,
+                enclosing_method=enc_method,
+            )
+            all_tables.append(tbl)
+            if enc_cls or enc_method:
+                local_tables[(rel_path, enc_cls, enc_method, tbl_name)] = tbl
+            else:
+                file_scope_tables[(rel_path, tbl_name)] = tbl
+            if not enc_cls and enc_method:
+                # Free helper function returning const FieldParse * (e.g. tunnelFieldParse()).
+                free_fn_tables_by_file[(rel_path, enc_method)].extend(fields)
+                if enc is not None and not enc.is_static:
+                    file_public_free_fns[enc_method].extend(fields)
+            if qualifier:
+                tables_by_qual_name[(qualifier, tbl_name)].extend(fields)
+                info = _get_class(qualifier, rel_path)
+                file_canon_classes.add(info.canonical)
+            elif enc_cls and enc_method in ("buildFieldParse", "getFieldParse"):
+                info = _get_class(enc_cls, rel_path)
+                file_canon_classes.add(info.canonical)
+                if enc_method == "getFieldParse":
+                    tables_by_qual_name[(enc_cls, "getFieldParse")].extend(fields)
+
+        for fn_name, fn_fields in file_public_free_fns.items():
+            public_free_fn_tables[fn_name].append(fn_fields)
+
+        if rw_count or bfme2_count:
+            for canon in sorted(file_canon_classes):
+                classes[canon].rw_cites += rw_count
+                classes[canon].bfme2_cites += bfme2_count
+
+    # Associate direct tables (qualified or inside buildFieldParse/getFieldParse).
+    own_fields_raw: dict[str, list[str]] = defaultdict(list)
+    for tbl in all_tables:
+        if tbl.qualifier:
+            own_fields_raw[canonical_name(tbl.qualifier)].extend(tbl.fields)
+        elif tbl.enclosing_cls and tbl.enclosing_method in ("buildFieldParse", "getFieldParse"):
+            own_fields_raw[canonical_name(tbl.enclosing_cls)].extend(tbl.fields)
+
+    # Associate tables referenced via p.add(...) inside buildFieldParse/getFieldParse.
+    for canon, refs in build_refs.items():
+        for rel_path, sp_cls, sp_meth, qual, tbl_name in refs:
+            if qual:
+                qual_fields = tables_by_qual_name.get((qual, tbl_name))
+                if qual_fields:
+                    own_fields_raw[canon].extend(qual_fields)
+                continue
+            # Prefer a table declared inside the same enclosing function (never steal another function's local).
+            local_tbl = local_tables.get((rel_path, sp_cls, sp_meth, tbl_name))
+            if local_tbl is not None:
+                own_fields_raw[canon].extend(local_tbl.fields)
+                continue
+            # Otherwise check file-scope tables in the same translation unit.
+            file_tbl = file_scope_tables.get((rel_path, tbl_name))
+            if file_tbl is not None:
+                own_fields_raw[canon].extend(file_tbl.fields)
+                continue
+            # Otherwise check same-file free FieldParse helper functions, then unique cross-file non-static helpers.
+            fn_fields = free_fn_tables_by_file.get((rel_path, tbl_name))
+            if fn_fields is not None:
+                own_fields_raw[canon].extend(fn_fields)
+                continue
+            pub_list = public_free_fn_tables.get(tbl_name)
+            if pub_list is not None and len(pub_list) == 1:
+                own_fields_raw[canon].extend(pub_list[0])
+
+    # Resolve inheritance chains with cycle protection (skip caching truncated cycle results).
+    resolved_cache: dict[str, list[str]] = {}
+
+    def _resolve_fields(canon: str, visiting: set[str]) -> tuple[list[str], bool]:
+        if canon in resolved_cache:
+            return resolved_cache[canon], False
+        if canon in visiting:
+            return [], True
+        visiting.add(canon)
+        combined: list[str] = []
+        hit_cycle = False
+        for parent in sorted(parent_calls.get(canon, ())):
+            parent_fields, parent_cycled = _resolve_fields(parent, visiting)
+            combined.extend(parent_fields)
+            hit_cycle = hit_cycle or parent_cycled
+        combined.extend(own_fields_raw.get(canon, ()))
+        visiting.remove(canon)
+        deduped = _unescape_c_string_list(combined)
+        if not hit_cycle:
+            resolved_cache[canon] = deduped
+        return deduped, hit_cycle
+
+    for canon in sorted(classes):
+        info = classes[canon]
+        info.own_fields = _unescape_c_string_list(own_fields_raw.get(canon, ()))
+        info.fields, _ = _resolve_fields(canon, set())
+
+    return classes
+
+
+def load_module_status(path: Path) -> list[ModuleStatusRow]:
+    """Load engine/tests/data/module_status.tsv (3- or 6-column, headerless or with header)."""
+    if not path.is_file():
+        raise ParityError(f"module_status.tsv not found: {path}")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ParityError(f"Failed to read module_status.tsv {path}: {exc}") from exc
+
+    rows: list[ModuleStatusRow] = []
+    seen_classes: set[str] = set()
+    saw_data = False
+    for lineno, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.strip("\r")
+        if not line.strip():
+            continue
+        cols = line.split("\t")
+        if not saw_data and len(cols) in (3, 6):
+            lower_cols = tuple(c.strip().lower() for c in cols)
+            if lower_cols == EXPECTED_HEADER_3 or lower_cols == EXPECTED_HEADER_6:
+                continue
+            if lower_cols[0] == "class" or lower_cols[2] not in VALID_STATUSES:
+                raise ParityError(
+                    f"Malformed module_status.tsv header or row at {path}:{lineno}: {raw_line!r}"
+                )
+        if len(cols) not in (3, 6):
+            raise ParityError(
+                f"Malformed module_status.tsv row at {path}:{lineno}: expected 3 or 6 tab-separated columns, got {len(cols)}"
+            )
+        cls, mod_type, status = (c.strip() for c in cols[:3])
+        if not cls or not mod_type or not status:
+            raise ParityError(f"Empty required field in module_status.tsv at {path}:{lineno}: {raw_line!r}")
+        if status not in VALID_STATUSES:
+            raise ParityError(
+                f"Unknown status {status!r} in module_status.tsv at {path}:{lineno} (expected one of {', '.join(VALID_STATUSES)})"
+            )
+        if cls in seen_classes:
+            raise ParityError(f"Duplicate class {cls!r} in module_status.tsv at {path}:{lineno}")
+        seen_classes.add(cls)
+        saw_data = True
+        typed, ai, drawkind = (c.strip() for c in cols[3:6]) if len(cols) == 6 else ("", "", "")
+        rows.append(ModuleStatusRow(cls=cls, mod_type=mod_type, status=status, typed=typed, ai=ai, drawkind=drawkind))
+    if not rows:
+        raise ParityError(f"module_status.tsv contains no module rows: {path}")
+    return rows
+
+
+def load_xmap(path: Path) -> dict[str, dict[str, object]]:
+    """Load rw_map.csv and aggregate tier counts / counterparts per canonical class name."""
+    if not path.is_file():
+        raise ParityError(f"xmap file not found: {path}")
+    try:
+        with path.open("r", encoding="utf-8", newline="") as fh:
+            reader = csv.DictReader(fh)
+            fieldnames = set(reader.fieldnames or ())
+            if "tier" not in fieldnames or not (fieldnames & {"decomp_qualname", "rtti", "decomp_source"}):
+                raise ParityError(
+                    f"Malformed xmap CSV {path}: requires 'tier' and at least one of decomp_qualname, rtti, decomp_source"
+                )
+            buckets: dict[str, dict[str, object]] = {}
+            for lineno, row in enumerate(reader, start=2):
+                tier = (row.get("tier") or "").strip()
+                if not tier:
+                    raise ParityError(f"Empty 'tier' in xmap CSV {path}:{lineno}")
+                raw_cpp = (row.get("decomp_cpp") or "").strip()
+                has_cpp = False
+                if raw_cpp:
+                    try:
+                        cpp_val = float(raw_cpp)
+                    except ValueError as exc:
+                        raise ParityError(f"Invalid decomp_cpp {raw_cpp!r} in xmap CSV {path}:{lineno}") from exc
+                    if not math.isfinite(cpp_val):
+                        raise ParityError(f"Non-finite decomp_cpp {raw_cpp!r} in xmap CSV {path}:{lineno}")
+                    has_cpp = cpp_val > 0.0
+                candidates: set[str] = set()
+                dq = (row.get("decomp_qualname") or "").strip()
+                if "::" in dq:
+                    candidates.add(canonical_name(dq.rsplit("::", 1)[0].split("::")[-1]))
+                rtti = (row.get("rtti") or "").strip()
+                for part in rtti.split("|"):
+                    part = part.strip()
+                    if part:
+                        candidates.add(canonical_name(part.split("::")[-1]))
+                if not candidates:
+                    src = (row.get("decomp_source") or "").strip()
+                    if src:
+                        candidates.add(canonical_name(Path(src).stem))
+                for cand in candidates:
+                    entry = buckets.get(cand)
+                    if entry is None:
+                        entry = {"tiers": Counter(), "matched_count": 0, "decomp_cpp_count": 0, "examples": set()}
+                        buckets[cand] = entry
+                    tiers: Counter[str] = entry["tiers"]  # type: ignore[assignment]
+                    tiers[tier] += 1
+                    if tier != "-":
+                        entry["matched_count"] = int(entry["matched_count"]) + 1  # type: ignore[arg-type]
+                    if has_cpp:
+                        entry["decomp_cpp_count"] = int(entry["decomp_cpp_count"]) + 1  # type: ignore[arg-type]
+                    if dq:
+                        examples: set[str] = entry["examples"]  # type: ignore[assignment]
+                        examples.add(dq)
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        raise ParityError(f"Failed to read xmap CSV {path}: {exc}") from exc
+
+    result: dict[str, dict[str, object]] = {}
+    for key in sorted(buckets):
+        entry = buckets[key]
+        tiers = entry["tiers"]  # type: ignore[assignment]
+        examples = entry["examples"]  # type: ignore[assignment]
+        result[key] = {
+            "tiers": {k: tiers[k] for k in sorted(tiers)},
+            "matched_count": entry["matched_count"],
+            "decomp_cpp_count": entry["decomp_cpp_count"],
+            "examples": sorted(examples)[:5],
+        }
+    return result
+
+
+def _diff_fields(decomp_fields: list[str], engine_fields: list[str]) -> tuple[list[str], list[str]]:
+    decomp_map = {f.lower(): f for f in decomp_fields}
+    engine_map = {f.lower(): f for f in engine_fields}
+    missing = [decomp_map[k] for k in sorted(decomp_map) if k not in engine_map]
+    extra = [engine_map[k] for k in sorted(engine_map) if k not in decomp_map]
+    return missing, extra
+
+
+def build_report(
+    status_rows: list[ModuleStatusRow],
+    engine_classes: dict[str, ClassInfo],
+    decomp_classes: dict[str, ClassInfo],
+    xmap: dict[str, dict[str, object]] | None = None,
+    only: str | None = None,
+) -> dict[str, object]:
+    """Join status rows, engine scan, decomp scan, and optional xmap into a deterministic report dict."""
+    only_lower = only.lower() if only else None
+
+    filtered_rows = [
+        r for r in status_rows if not only_lower or only_lower in r.cls.lower()
+    ]
+    status_names = {r.cls for r in status_rows}
+
+    modules: list[dict[str, object]] = []
+    by_status: dict[str, dict[str, int]] = {
+        st: {"total": 0, "with_decomp": 0, "missing_fields": 0, "missing_methods": 0}
+        for st in VALID_STATUSES
+    }
+    total_missing_fields_all = 0
+    total_missing_fields_ported_or_parsed = 0
+    total_missing_methods_matched = 0
+
+    for row in sorted(filtered_rows, key=lambda r: r.cls):
+        eng = engine_classes.get(row.cls)
+        dec = decomp_classes.get(row.cls)
+        has_decomp = dec is not None and (bool(dec.fields) or bool(dec.methods))
+        eng_fields = eng.fields if eng else []
+        dec_fields = dec.fields if dec else []
+        missing_fields, extra_engine_fields = _diff_fields(dec_fields, eng_fields)
+
+        eng_methods = sorted(eng.methods) if eng else []
+        dec_methods = sorted(dec.methods) if dec else []
+        eng_mset = set(eng_methods)
+        dec_mset = set(dec_methods)
+        missing_methods = sorted(dec_mset - eng_mset)
+        engine_only_methods = sorted(eng_mset - dec_mset)
+
+        st_bucket = by_status[row.status]
+        st_bucket["total"] += 1
+        if has_decomp:
+            st_bucket["with_decomp"] += 1
+        st_bucket["missing_fields"] += len(missing_fields)
+        if eng is not None and dec is not None:
+            st_bucket["missing_methods"] += len(missing_methods)
+            total_missing_methods_matched += len(missing_methods)
+
+        total_missing_fields_all += len(missing_fields)
+        if row.status in ("ported", "parsed-only"):
+            total_missing_fields_ported_or_parsed += len(missing_fields)
+
+        entry: dict[str, object] = {
+            "class": row.cls,
+            "type": row.mod_type,
+            "status": row.status,
+            "has_engine": eng is not None,
+            "has_decomp": has_decomp,
+            "engine_raw_names": sorted(eng.raw_names) if eng else [],
+            "decomp_raw_names": sorted(dec.raw_names) if dec else [],
+            "engine_files": sorted(eng.files) if eng else [],
+            "decomp_files": sorted(dec.files) if dec else [],
+            "engine_field_count": len(eng_fields),
+            "decomp_field_count": len(dec_fields),
+            "missing_fields": missing_fields,
+            "extra_engine_fields": extra_engine_fields,
+            "engine_method_count": len(eng_methods),
+            "decomp_method_count": len(dec_methods),
+            "missing_methods": missing_methods,
+            "engine_only_methods": engine_only_methods,
+            "rw_cites": eng.rw_cites if eng else 0,
+            "bfme2_cites": eng.bfme2_cites if eng else 0,
+        }
+        if xmap is not None:
+            entry["xmap"] = xmap.get(row.cls)
+        modules.append(entry)
+
+    extra_decomp: list[dict[str, object]] = []
+    for canon in sorted(decomp_classes):
+        if canon in status_names:
+            continue
+        if only_lower and only_lower not in canon.lower():
+            continue
+        dec = decomp_classes[canon]
+        if not dec.fields and not dec.methods:
+            continue
+        eng = engine_classes.get(canon)
+        missing_fields, extra_engine_fields = _diff_fields(dec.fields, eng.fields if eng else [])
+        extra_entry: dict[str, object] = {
+            "class": canon,
+            "has_engine": eng is not None,
+            "decomp_raw_names": sorted(dec.raw_names),
+            "decomp_files": sorted(dec.files),
+            "decomp_field_count": len(dec.fields),
+            "engine_field_count": len(eng.fields) if eng else 0,
+            "missing_fields": missing_fields,
+            "extra_engine_fields": extra_engine_fields,
+            "decomp_method_count": len(dec.methods),
+            "engine_method_count": len(eng.methods) if eng else 0,
+        }
+        if xmap is not None:
+            extra_entry["xmap"] = xmap.get(canon)
+        extra_decomp.append(extra_entry)
+
+    summary = {
+        "total_modules": len(modules),
+        "by_status": by_status,
+        "total_missing_fields": total_missing_fields_all,
+        "total_missing_fields_ported_or_parsed": total_missing_fields_ported_or_parsed,
+        "total_missing_methods_matched": total_missing_methods_matched,
+        "extra_decomp_class_count": len(extra_decomp),
+        "xmap_loaded": xmap is not None,
+        "filter_only": only,
+    }
+    return {
+        "summary": summary,
+        "modules": modules,
+        "extra_decomp_classes": extra_decomp,
+    }
+
+
+def _fmt_list_preview(items: list[str], limit: int = 8) -> str:
+    if not items:
+        return "-"
+    shown = ", ".join(f"`{x}`" for x in items[:limit])
+    if len(items) > limit:
+        shown += f" (+{len(items) - limit} more)"
+    return shown
+
+
+def render_markdown(report: dict[str, object]) -> str:
+    """Render deterministic human-readable Markdown report."""
+    summary: dict[str, object] = report["summary"]  # type: ignore[assignment]
+    by_status: dict[str, dict[str, int]] = summary["by_status"]  # type: ignore[assignment]
+    modules: list[dict[str, object]] = report["modules"]  # type: ignore[assignment]
+    extra: list[dict[str, object]] = report["extra_decomp_classes"]  # type: ignore[assignment]
+
+    lines: list[str] = [
+        "# Decompilation Parity Report",
+        "",
+    ]
+    if summary.get("filter_only"):
+        lines.append(f"Filter: `--only {summary['filter_only']}`")
+        lines.append("")
+
+    lines.extend([
+        "## Summary",
+        "",
+        "| Status | Modules | With Decomp | Missing Fields | Missing Methods (Matched) |",
+        "|---|---:|---:|---:|---:|",
+    ])
+    for st in VALID_STATUSES:
+        b = by_status[st]
+        lines.append(f"| `{st}` | {b['total']} | {b['with_decomp']} | {b['missing_fields']} | {b['missing_methods']} |")
+    lines.extend([
+        "",
+        f"- Total modules tracked: **{summary['total_modules']}**",
+        f"- Missing `FieldParse` fields (`ported` / `parsed-only`): **{summary['total_missing_fields_ported_or_parsed']}**",
+        f"- Missing `FieldParse` fields (all statuses): **{summary['total_missing_fields']}**",
+        f"- Missing methods (matched classes): **{summary['total_missing_methods_matched']}**",
+        f"- Extra decomp classes not in `module_status.tsv`: **{summary['extra_decomp_class_count']}**",
+        "",
+    ])
+
+    # Section 2: Top ported / parsed-only modules with missing FieldParse fields
+    field_gaps = [
+        m for m in modules
+        if m["status"] in ("ported", "parsed-only") and m["missing_fields"]
+    ]
+    field_gaps.sort(key=lambda m: (-len(m["missing_fields"]), m["class"]))  # type: ignore[arg-type]
+    lines.extend([
+        "## Top Ported / Parsed-Only Modules Missing `FieldParse` Fields",
+        "",
+    ])
+    if field_gaps:
+        lines.append("| Module | Status | Missing | Decomp Fields | Engine Fields | RW/BFME2 Cites | Sample Missing Fields |")
+        lines.append("|---|---|---:|---:|---:|---:|---|")
+        for m in field_gaps[:30]:
+            cites = f"{m['rw_cites']}/{m['bfme2_cites']}"
+            lines.append(
+                f"| `{m['class']}` | `{m['status']}` | {len(m['missing_fields'])} "  # type: ignore[arg-type]
+                f"| {m['decomp_field_count']} | {m['engine_field_count']} | {cites} "
+                f"| {_fmt_list_preview(m['missing_fields'])} |"  # type: ignore[arg-type]
+            )
+    else:
+        lines.append("_None._")
+    lines.append("")
+
+    # Section 3: Unported modules with decomp C++ available
+    unported = [
+        m for m in modules
+        if m["status"] in ("missing", "base-ai", "parsed-only") and m["has_decomp"]
+    ]
+    status_rank = {"missing": 0, "parsed-only": 1, "base-ai": 2}
+    unported.sort(
+        key=lambda m: (
+            status_rank.get(str(m["status"]), 9),
+            -int(m["decomp_field_count"]),  # type: ignore[arg-type]
+            -int(m["decomp_method_count"]),  # type: ignore[arg-type]
+            str(m["class"]),
+        )
+    )
+    lines.extend([
+        "## Unported Modules With Decomp C++ Available",
+        "",
+    ])
+    if unported:
+        has_xmap = bool(summary.get("xmap_loaded"))
+        header = "| Module | Type | Status | Decomp Fields | Decomp Methods |"
+        sep = "|---|---|---|---:|---:|"
+        if has_xmap:
+            header += " RotWK Tiers |"
+            sep += "---|"
+        lines.extend([header, sep])
+        for m in unported[:30]:
+            row_str = (
+                f"| `{m['class']}` | `{m['type']}` | `{m['status']}` "
+                f"| {m['decomp_field_count']} | {m['decomp_method_count']} |"
+            )
+            if has_xmap:
+                xm = m.get("xmap")
+                if isinstance(xm, dict):
+                    tiers = xm.get("tiers", {})
+                    tier_str = (", ".join(f"{k}:{v}" for k, v in tiers.items()) or "-") if isinstance(tiers, dict) else "-"
+                else:
+                    tier_str = "-"
+                row_str += f" {tier_str} |"
+            lines.append(row_str)
+    else:
+        lines.append("_None._")
+    lines.append("")
+
+    # Section 4: Modules with largest method gaps (matched classes)
+    method_gaps = [
+        m for m in modules
+        if m["has_engine"] and m["has_decomp"] and m["missing_methods"]
+    ]
+    method_gaps.sort(key=lambda m: (-len(m["missing_methods"]), str(m["class"])))  # type: ignore[arg-type]
+    lines.extend([
+        "## Modules With Largest Method Gaps",
+        "",
+    ])
+    if method_gaps:
+        lines.append("| Module | Status | Missing Methods | Decomp Methods | Engine Methods | Sample Missing Methods |")
+        lines.append("|---|---|---:|---:|---:|---|")
+        for m in method_gaps[:30]:
+            lines.append(
+                f"| `{m['class']}` | `{m['status']}` | {len(m['missing_methods'])} "  # type: ignore[arg-type]
+                f"| {m['decomp_method_count']} | {m['engine_method_count']} "
+                f"| {_fmt_list_preview(m['missing_methods'])} |"  # type: ignore[arg-type]
+            )
+    else:
+        lines.append("_None._")
+    lines.append("")
+
+    # Section 5: Extra decomp classes not in module_status.tsv
+    extra_sorted = sorted(
+        extra,
+        key=lambda e: (-int(e["decomp_field_count"]), -int(e["decomp_method_count"]), str(e["class"])),  # type: ignore[arg-type]
+    )
+    lines.extend([
+        "## Extra Decomp Classes Not in `module_status.tsv`",
+        "",
+    ])
+    if extra_sorted:
+        lines.append("| Class | In Engine | Decomp Fields | Missing Fields | Decomp Methods |")
+        lines.append("|---|---|---:|---:|---:|")
+        for e in extra_sorted[:30]:
+            lines.append(
+                f"| `{e['class']}` | {'yes' if e['has_engine'] else 'no'} "
+                f"| {e['decomp_field_count']} | {len(e['missing_fields'])} | {e['decomp_method_count']} |"  # type: ignore[arg-type]
+            )
+        if len(extra_sorted) > 30:
+            lines.append("")
+            lines.append(f"_Showing top 30 of {len(extra_sorted)} extra decomp classes._")
+    else:
+        lines.append("_None._")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    default_repo = Path(__file__).resolve().parents[2]
+    ap.add_argument(
+        "--decomp",
+        type=Path,
+        required=True,
+        help="Root directory of a local C++ decompilation clone (e.g., Open-BFME/BFME2-Rebuild).",
+    )
+    ap.add_argument(
+        "--repo",
+        type=Path,
+        default=default_repo,
+        help="OpenBFME repository root (default: repo containing this script).",
+    )
+    ap.add_argument(
+        "--module-status",
+        type=Path,
+        default=None,
+        help="Path to module_status.tsv (default: <repo>/engine/tests/data/module_status.tsv).",
+    )
+    ap.add_argument(
+        "--xmap",
+        type=Path,
+        default=None,
+        help="Optional path to rw_map.csv from tools/re/match_rotwk.py.",
+    )
+    ap.add_argument(
+        "--out-json",
+        type=Path,
+        default=None,
+        help="Write structured deterministic JSON report to this path.",
+    )
+    ap.add_argument(
+        "--out-md",
+        type=Path,
+        default=None,
+        help="Write human-readable Markdown parity report to this path.",
+    )
+    ap.add_argument(
+        "--only",
+        type=str,
+        default=None,
+        help="Case-insensitive substring filter on canonical module/class name.",
+    )
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = build_parser()
+    args = ap.parse_args(argv)
+
+    try:
+        decomp_dir: Path = args.decomp.resolve()
+        if not decomp_dir.exists():
+            raise ParityError(f"--decomp path does not exist: {args.decomp}")
+        if not decomp_dir.is_dir():
+            raise ParityError(f"--decomp path is not a directory: {args.decomp}")
+
+        repo_dir: Path = args.repo.resolve()
+        if not repo_dir.is_dir():
+            raise ParityError(f"--repo path is not a directory: {args.repo}")
+
+        status_path: Path = (
+            args.module_status.resolve()
+            if args.module_status is not None
+            else repo_dir / "engine" / "tests" / "data" / "module_status.tsv"
+        )
+
+        status_rows = load_module_status(status_path)
+        xmap_data = load_xmap(args.xmap.resolve()) if args.xmap is not None else None
+
+        decomp_classes = scan_source_tree([decomp_dir], decomp_dir)
+        engine_roots = [repo_dir / sub for sub in ENGINE_SUBDIRS]
+        engine_classes = scan_source_tree(engine_roots, repo_dir)
+
+        report = build_report(
+            status_rows=status_rows,
+            engine_classes=engine_classes,
+            decomp_classes=decomp_classes,
+            xmap=xmap_data,
+            only=args.only,
+        )
+        md_text = render_markdown(report)
+
+        if args.out_json is not None:
+            args.out_json.parent.mkdir(parents=True, exist_ok=True)
+            args.out_json.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        if args.out_md is not None:
+            args.out_md.parent.mkdir(parents=True, exist_ok=True)
+            args.out_md.write_text(md_text, encoding="utf-8")
+        if args.out_json is None and args.out_md is None:
+            sys.stdout.write(md_text)
+    except ParityError as exc:
+        print(f"decomp_parity: ERROR: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
