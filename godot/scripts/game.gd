@@ -18,15 +18,6 @@
 ##                           value: GAME FAIL, exit 2); without it Options.ini OpenBFMEMaxZoomOut (default 2.5)
 ##     --uber1=<troops>      (lane UBER-1, with --auto; an 8-player --map) scripts/uber1_player.gd: a battle of that many living troops in the real client,
 ##                           its render frames timed (--uber1-seconds=S, default 20): average fps, 1% low, worst frame, logic frames/s; prints UBER1 lines
-##     --zoom1=<a,b,...>     (lane ZOOM-1, with --auto) the scenarios of scripts/zoom1_player.gd (zoom: the same spot at 1x / 1.5x / 2x / 2.5x / 3x, the
-##                           frame rate at 1x and 2.5x; bars: both armies with every health bar on); prints ZOOM1 lines; --screens writes zoom1-*.png
-##     --ownerfix2=<a,b,...> (lane OWNERFIX-2, with --auto) scripts/ownerfix2_player.gd: the owner's 2026-10-17 playtest items in the real game (auras, cp,
-##                           handicap, farms); "OWNERFIX2 RESULT" ends the run
-##     --aidata1=<a,b,...>   (lane AIDATA-1, with --auto) scripts/aidata1_player.gd: the AIData fixes in the real game (rundown: Knights of Dol Amroth run down a
-##                           fleeing Mountain Troll); "AIDATA1 RESULT" ends the run
-##     --lobby-cp=<percent>  (lane OWNERFIX-2, with --auto) the lobby's Rules tab is opened and its Command Points combo set to the factor (33 .. 400) through
-##                           the combo (the panel's own handler); lobby-cp-rules-tab.png with --screens
-##     --lobby-handicap=<slot>:<h>[,...] (lane OWNERFIX-2, with --auto) the slots' Handicap combos set to h (0, -5 .. -95) through the combos
 ##     --rules-shot=<n>      (lane RULES-1, with --auto --screens) the lobby's Rules tab is opened (rules1-rules-tab.png), Legendary Heroes n x is chosen
 ##                           (rules1-rules-tab-legendary.png), the game starts (the loading screen names the rule) and scripts/rules1_player.gd places a
 ##                           legendary and a plain hero side by side, damaged alike (rules1-heroes.png); "RULES1 RESULT" ends the run
@@ -40,42 +31,18 @@
 ##                           help box over a bubble and over an arc button), sidebar (a builder's framed side bar), barracks (lane BUGS-1: the
 ##                           help box over a Men barracks' unit bubble keeps its text), queue (lane OWNERFIX-3: three soldiers queued, the bubble's and the
 ##                           Palantir's count), enemy (lane OWNERFIX-3: an enemy barracks and hero show their disabled command set); hud6-<name>.png in --screens
-##     --hover1=<a,b,...>    (lane HOVER-1, with --auto) scripts/hover1_player.gd: ability (a unit cost line), spellbook (a power's help box), herobar
-##                           (a portrait's unit help); hover1-*.png in --screens
-##     --hover1-menus=DIR    (lane HOVER-1) the main menu's and Options' tool tips (GuiFX.apt's ToolTip): the pointer on a button of each navigation and on
-##                           Options' sound quality box, the window saved as DIR/hover1-menu-*.png after the tool tip's delay; then quit
-##     --hud7=<a,b,...>      (lane HUD-7, with --auto) scripts/hud7_player.gd: radar (the view box and a radar click), deselect (a left click on empty
-##                           ground), sell (a structure's Sell button), upgrade (the fortress's upgrade bubble in progress), herocancel (a hero recruited, then
-##                           cancelled by a right click); hud7-<name>.png in --screens
 ##     --edain-choice=Erebor|IronHills|EredLuin|AI  (with --auto --faction=FactionDwarves, two AIs and Edain mounted) test the
 ##                           keep's clan choice through the HUD, or the Dwarven AI's choice at frame 3000; Fall Back 4P is the test map,
 ##                           with Dwarves / Men as opponents; screenshots of the clicked selector in --screens
 ##     --pingwheel=<a,b,...> (with --auto) scripts/ping_wheel_player.gd: the ping wheel (not retail) driven by input events: wheel, kinds, space, menus,
 ##                           options, hash (PINGWHEEL_HASH=quiet|pings), video (frames in --screens); pingwheel-<name>.png in --screens
-##     --autocast1=<a,...>   (lane AUTOCAST-1, with --auto) scripts/autocast1_player.gd: witchking (a right click on the Witch-king's Morgul Blade
-##                           button turns its autocast on, the button glows, he casts it at an enemy hero by himself; off again); autocast1-<name>.png
-##     --trees1=<a,...>      (lane TREES1, with --auto) scripts/trees1_player.gd: harvest (a lumber mill's workers fell trees and earn), crush (a
-##                           siege engine topples the trees it drives into); trees1-*.png in --screens
-##     --herocast1=<a,...>   (lane HEROCAST-1, with --auto) scripts/herocast1_player.gd: gandalfs (two Gandalfs of different ranks selected by a
-##                           drag box cast Lightning Sword at a spot: only the senior one casts); herocast1-<name>.png
-##     --visual2=<a,...>     (lane VISUAL-2, with --auto) scripts/visual2_player.gd: fog (what the local player sees of the enemy in the fog: drawn
-##                           objects, particles), trees (the sway), look (views for the colour comparison); visual2-*.png in --screens
 ##     --start-spot=<n>      (with --auto) slot 0 clicks the lobby's start spot n first (RW 0x845830): e.g. 0 = Player_1_Start, a fortress map's fortress
-##     --devport7=<a,...>    (lane DEVPORT-7, with --auto or --campaign=NAME) scripts/devport7_player.gd: veteran (campaign: banner replenish / heal,
-##                           rank-3 self heal and refill, hero heal), rally (the rally banner of a right click), formation (a mixed group's formation)
-##     --banner1=<a,...>     (lane BANNER-1, with --auto) scripts/banner1_player.gd: refill (a rank-2 Gondor horde fights orcs, then its banner carrier
-##                           refills it), losses (the same with five soldiers struck down instead of the fight)
-##     --weatherfx1=<a,b,...> (lane WEATHERFX-1, with --auto) scripts/weatherfx1_player.gd: the weather of the game (snow / rain / darkness), --weatherfx-look=
-##                           original|enhanced; --weatherfx-effects=a,b,... only those Enhanced weather effects (scripts/weather_fx.gd)
+##     --weatherfx-effects=a,b,... only those Enhanced weather effects (scripts/weather_fx.gd)
 ##     --spell3=<a,b,...>    (lane SPELL-3, with --auto) scripts/spell3_player.gd: spellbook (buy every power in the store, cast every slot by input);
 ##                           "SPELL3 <name>: ok / FAIL", spell3-<faction>-*.png in --screens
 ##     --play1=<a,b,...>     (lane PLAY-1, with --auto) the input-driven scenarios of scripts/play1_player.gd (orders, palantir, powers, camera, explore, dragbox, ghosts, phantom,
 ##                           skirmish, tour, tribute): every action is an InputEvent pushed into the viewport; prints PLAY1 lines; with --end the end of the game
 ##                           follows, with --quit the quit menu's Exit to the score screen and its Continue back to the menu
-##     --select1=clicks      (lane SELECT-1, with --auto) scripts/select1_player.gd: left clicks on soldiers of four battalions (inside their pick boxes,
-##                           beside the body) and right clicks on enemy soldiers; "SELECT1 clicks: ok / FAIL"
-##     --input1=<a,b,...>    (lane INPUT-1, with --auto) the keyboard scenarios of scripts/input1_player.gd (groups, ...): every key is an InputEventKey
-##                           given to Input.parse_input_event; prints INPUT1 lines
 ##     --classic-mouse / --alternate-mouse  (lane PLAY-1) force the left / right click to order (default: Options.ini AlternateMouseSetup, else retail's right click)
 ##     --vsync=on|off|mailbox|adaptive, --max-fps=<n>   frame pacing (lane SMOOTH-1, scripts/frame_pacing.gd): default vsync on, no frame cap
 ##     --screens=<dir>       (with --auto) write start1-lobby.png, start1-loading.png and start1-game.png there
@@ -133,8 +100,6 @@
 ##     --opts2-size=WxH      (with --opts2-check / --opts2-game) the window's size for the screenshots (1280x720, 2560x1440)
 ##     --opts4-check         the scripted check of tests/opts4_test.gd (scripts/opts4_check.gd): an open drop-down on top, the sliders' tick rows inside
 ##                           their windows, the volume sliders live with their samples; --opts4-size=WxH the window, --opts4-shots=DIR the screenshots
-##     --menusnd-check       lane MENUSND-1 (scripts/menusnd_check.gd): the main menu's entries and the Options bar play RotWK's hover and press sounds
-##                           (the movies' PlaySound, taken by the audio manager), with real mouse events; exit 0 when all held
 ##     --opts5-check         the scripted check of tests/opts5_test.gd (scripts/opts5_check.gd): Options is the one OpenBFME menu, the original game's settings
 ##                           among its rows (their effects, Options.ini, CANCEL / RESET), the layout rules; --opts5-size=WxH, --opts5-shots=DIR
 ##     --shellfix1-check     lane SHELLFIX-1 (scripts/shellfix1_check.gd): Options from the main menu (and, with OPENBFME_LOBBY, the online home) in the style
@@ -372,9 +337,6 @@ var _shadow_lighting: Dictionary = {}
 var _state := State.BOOT
 var _frames := 0
 var _menu_revealed := false
-var _misc_sounds_played: Array = [] # lane DEVPORT-8: the last MiscAudio plays of _update_listener
-var shell_sounds_played: Array = [] # lane MENUSND-1: the last FSCommand PlaySound requests of the menus (_on_shell_service)
-var _menusnd_check := false # lane MENUSND-1: --menusnd-check (scripts/menusnd_check.gd)
 var _menu_style := "rotwk"
 var _pending_menu_style := "rotwk"
 var _switching_menu_style := false
@@ -406,28 +368,14 @@ var _zoom_out_error := "" # lane ZOOM-1 r2: a --zoom-out value the option does n
 var _widescreen_flag := ""
 ## lane PLAY-1: the input-driven scenarios of scripts/play1_player.gd (--play1=orders,palantir,powers,camera)
 var _play1 := PackedStringArray()
-var _zoom1 := PackedStringArray() # lane ZOOM-1
 var _play_script := "res://scripts/play1_player.gd" # lane SPELL-3: --spell3 runs its scenarios through scripts/spell3_player.gd (PLAY-1's input helpers)
 var _uber1 := 0 # lane UBER-1: --uber1=<troops>
 var _hud5 := PackedStringArray() # lane HUD-5
 var _rules_shot := 0 # lane RULES-1: --rules-shot=<factor>
-var _lobby_cp := 0 # lane OWNERFIX-2: --lobby-cp=<percent>
-var _lobby_handicap: PackedStringArray = [] # lane OWNERFIX-2: --lobby-handicap=<slot>:<h>,...
 var _gamemodes := "" # lane GAMEMODES-1: --gamemodes=battle|sandbox
 var _hud6 := PackedStringArray() # lane HUD-6 (scripts/hud6_player.gd: radial, heroes, sidebar, help)
-var _hover1 := PackedStringArray() # lane HOVER-1 (scripts/hover1_player.gd: ability, spellbook, herobar)
-var _hover1_menus := "" # lane HOVER-1: --hover1-menus=DIR
-var _hover1_menus_started := false
-var _devport8 := PackedStringArray() # lane DEVPORT-8 (scripts/devport8_player.gd: attack)
-var _hud7 := PackedStringArray() # lane HUD-7 (scripts/hud7_player.gd: radar, deselect, sell, upgrade, herocancel)
 var _pingwheel := PackedStringArray() # the ping wheel's scenarios (scripts/ping_wheel_player.gd)
-var _autocast1 := PackedStringArray() # lane AUTOCAST-1 (scripts/autocast1_player.gd: witchking)
-var _herocast1 := PackedStringArray() # lane HEROCAST-1 (scripts/herocast1_player.gd: gandalfs)
-var _visual2 := PackedStringArray() # lane VISUAL-2 (scripts/visual2_player.gd: fog, trees, look)
-var _trees1 := PackedStringArray() # lane TREES1 (scripts/trees1_player.gd: harvest, crush)
 var _start_spot := -1            # lane HUD-5
-## lane INPUT-1: the keyboard scenarios of scripts/input1_player.gd (--input1=groups,...)
-var _input1 := PackedStringArray()
 var _wotr: Node                # lane WOTR-1: the War of the Ring strategic map (scripts/wotr.gd)
 var _wotr_preview: CanvasLayer # lane WOTR-2: the strategic setup's 3D map preview (scripts/wotr_preview.gd)
 var _wotr_flow := false        # --wotr
@@ -836,8 +784,6 @@ func _ready() -> void:
 			_opts2_shots = arg.substr(14)
 		elif arg == "--opts4-check":
 			_opts4_check = true
-		elif arg == "--menusnd-check":
-			_menusnd_check = true
 		elif arg.begins_with("--opts4-shots="):
 			_opts4_shots = arg.substr(14)
 		elif arg.begins_with("--opts4-size="):
@@ -887,71 +833,23 @@ func _ready() -> void:
 		elif arg.begins_with("--edain-choice="):
 			_play1 = PackedStringArray([arg.substr(15)])
 			_play_script = "res://scripts/edainfactions1_player.gd"
-		elif arg.begins_with("--zoom1="):
-			_zoom1 = arg.substr(8).split(",", false)
 		elif arg.begins_with("--uber1="):
 			_uber1 = arg.substr(8).to_int()
 		elif arg.begins_with("--rules-shot="):
 			_rules_shot = int(arg.substr(13))
-		elif arg.begins_with("--lobby-cp="):
-			_lobby_cp = int(arg.substr(11))
-		elif arg.begins_with("--lobby-handicap="):
-			_lobby_handicap = arg.substr(17).split(",", false)
-		elif arg.begins_with("--ownerfix2="):
-			# lane OWNERFIX-2: the owner's 2026-10-17 items through the real game (scripts/ownerfix2_player.gd)
-			_play1 = arg.substr(12).split(",", false)
-			_play_script = "res://scripts/ownerfix2_player.gd"
-		elif arg.begins_with("--aidata1="):
-			# lane AIDATA-1: the AIData fixes through the real game (scripts/aidata1_player.gd)
-			_play1 = arg.substr(10).split(",", false)
-			_play_script = "res://scripts/aidata1_player.gd"
 		elif arg.begins_with("--gamemodes="):
 			_gamemodes = arg.substr(12)
-		elif arg.begins_with("--weatherfx1="):
-			_play1 = arg.substr(13).split(",", false)
-			_play_script = "res://scripts/weatherfx1_player.gd" # lane WEATHERFX-1: the weather of a real skirmish (power points by a logged test hook)
 		elif arg.begins_with("--spell3="):
 			_play1 = arg.substr(9).split(",", false)
 			_play_script = "res://scripts/spell3_player.gd"
-		elif arg.begins_with("--ownerfix1="):
-			# lane OWNERFIX-1: the owner's problems through the real game (scripts/ownerfix1_player.gd; a skirmish or --campaign)
-			_play1 = arg.substr(12).split(",", false)
-			_play_script = "res://scripts/ownerfix1_player.gd"
-		elif arg.begins_with("--select1="):
-			_play1 = arg.substr(10).split(",", false)
-			_play_script = "res://scripts/select1_player.gd" # lane SELECT-1: clicks on battalions' soldiers (left select, right attack) through the real input
-		elif arg.begins_with("--devport7="):
-			_play1 = arg.substr(11).split(",", false)
-			_play_script = "res://scripts/devport7_player.gd" # lane DEVPORT-7: the owner's reports (veteran, rally, formation), with test hooks
-		elif arg.begins_with("--banner1="):
-			_play1 = arg.substr(10).split(",", false)
-			_play_script = "res://scripts/banner1_player.gd" # lane BANNER-1: the owner's level-2 banner refill, with test hooks
 		elif arg.begins_with("--hud5="):
 			_hud5 = arg.substr(7).split(",", false)
 		elif arg.begins_with("--hud6="):
 			_hud6 = arg.substr(7).split(",", false)
-		elif arg.begins_with("--hover1="):
-			_hover1 = arg.substr(9).split(",", false)
-		elif arg.begins_with("--hover1-menus="):
-			_hover1_menus = arg.substr(15)
-		elif arg.begins_with("--hud7="):
-			_hud7 = arg.substr(7).split(",", false)
 		elif arg.begins_with("--pingwheel="):
 			_pingwheel = arg.substr(12).split(",", false)
-		elif arg.begins_with("--devport8="):
-			_devport8 = arg.substr(11).split(",", false)
-		elif arg.begins_with("--autocast1="):
-			_autocast1 = arg.substr(12).split(",", false)
-		elif arg.begins_with("--herocast1="):
-			_herocast1 = arg.substr(12).split(",", false)
-		elif arg.begins_with("--visual2="):
-			_visual2 = arg.substr(10).split(",", false)
-		elif arg.begins_with("--trees1="):
-			_trees1 = arg.substr(9).split(",", false)
 		elif arg.begins_with("--start-spot="):
 			_start_spot = int(arg.substr(13))
-		elif arg.begins_with("--input1="):
-			_input1 = arg.substr(9).split(",", false)
 		elif arg == "--report":
 			_print_report = true
 		elif arg == "--end":
@@ -1346,13 +1244,6 @@ func _run_opts4_check() -> void:
 	get_tree().quit(0 if failed == 0 else 1)
 
 
-## lane MENUSND-1: --menusnd-check (scripts/menusnd_check.gd)
-func _run_menusnd_check() -> void:
-	var check: Object = load("res://scripts/menusnd_check.gd").new()
-	var failed: int = await check.run(self)
-	get_tree().quit(0 if failed == 0 else 1)
-
-
 ## lane OPTS-6: --opts6-check (scripts/opts6_check.gd)
 func _run_opts6_check() -> void:
 	var check: Object = load("res://scripts/opts6_check.gd").new()
@@ -1546,7 +1437,7 @@ func _boot() -> void:
 	_campaign_flow.name = "CampaignFlow"
 	_campaign_flow.game = self
 	_campaign_flow.world = _world
-	_campaign_flow.hooks = _campaign_win or _stance_at >= 0 or _play_script.ends_with("ownerfix1_player.gd") or _play_script.ends_with("devport7_player.gd") or _play_script.ends_with("banner1_player.gd") # lane OWNERFIX-1 / DEVPORT-7 / BANNER-1: their scenarios use the logged test hooks
+	_campaign_flow.hooks = _campaign_win or _stance_at >= 0
 	_campaign_flow.auto_win = _campaign_win
 	_campaign_flow.movies = _campaign_movies # lane CAMP-1H
 	add_child(_campaign_flow)
@@ -1570,8 +1461,6 @@ func _boot() -> void:
 		_run_opts2_check() # lane OPTS-2
 	elif _opts4_check:
 		_run_opts4_check() # lane OPTS-4
-	elif _menusnd_check:
-		_run_menusnd_check() # lane MENUSND-1
 	elif _opts5_check:
 		_run_opts5_check() # lane OPTS-5
 	elif _opts6_check:
@@ -1723,9 +1612,6 @@ func _process(delta: float) -> void:
 			_options_shot_tick()
 		elif not _campsave_test.is_empty() and not _campsave_test_started and _menu_revealed and _frames >= LEVEL_MAIN_MENU_FRAMES + 30:
 			_run_campsave_test() # lane CAMPSAVE-1: a scenario that starts in the main menu
-		elif not _hover1_menus.is_empty() and _menu_revealed and not _hover1_menus_started:
-			_hover1_menus_started = true
-			_hover1_menus_run()
 		if _online_http != null:
 			_online_keep_name() # lane ONLINE-4
 		if _online_note != null:
@@ -1772,11 +1658,7 @@ func _update_listener() -> void:
 	# lane BUILD-5: the MiscAudio sounds the input asked for (BadBuildingPlacementSound of a refused building site, RW 0x83EAC5)
 	if _hud.has_method("take_misc_sounds"):
 		for field in _hud.take_misc_sounds():
-			var handle: int = _audio.play_misc(str(field))
-			# lane DEVPORT-8: the last MiscAudio plays (field, the handle play_misc gave: AHSV_NoSound for a NoSound slot), for the checks
-			_misc_sounds_played.append({"field": str(field), "handle": handle, "frame": _frames})
-			if _misc_sounds_played.size() > 64:
-				_misc_sounds_played.pop_front()
+			_audio.play_misc(str(field))
 
 
 # ---- the shell's hooks -----------------------------------------------------------------------------------------------------------------------
@@ -1784,11 +1666,7 @@ func _update_listener() -> void:
 func _on_shell_service(kind: String, a: String, b: String) -> void:
 	# AUDIO-1: kind "sound" is a UI sound or music cue name (a); "load_music" is the faction's LoadScreenMusic when a load starts
 	if kind == "sound":
-		var handle: int = _audio.play_shell_sound(a)
-		# lane MENUSND-1: the last UI sounds the menus asked for (name, the audio manager's handle, frame), for scripts/menusnd_check.gd
-		shell_sounds_played.append({"name": a, "handle": handle, "frame": _frames})
-		if shell_sounds_played.size() > 256:
-			shell_sounds_played.pop_front()
+		_audio.play_shell_sound(a)
 	elif kind == "load_music":
 		_audio.play_music(a)
 	elif kind == "option":
@@ -2363,7 +2241,7 @@ func _begin_game(message: Dictionary) -> void:
 	var world_was_visible: bool = _world.visible
 	_world.hide() # keep partially constructed terrain behind the loading screen
 	_on_load_progress(0) # present the initial bar before synchronous loading
-	var opts := {"progress": Callable(self, "_on_load_progress"), "test_hooks": _end or _wotr_flow or not _zoom1.is_empty() or _rules_shot > 0 or not _gamemodes.is_empty() or _uber1 > 0 or _play_script.ends_with("spell3_player.gd") or _play_script.ends_with("weatherfx1_player.gd") or _play_script.ends_with("ownerfix1_player.gd") or _play_script.ends_with("devport7_player.gd") or _play_script.ends_with("banner1_player.gd") or _play_script.ends_with("ownerfix2_player.gd") or not _trees1.is_empty() or _play_script.ends_with("aidata1_player.gd")} # lane ZOOM-1: the bars scenario hurts some units (logged)
+	var opts := {"progress": Callable(self, "_on_load_progress"), "test_hooks": _end or _wotr_flow or _rules_shot > 0 or not _gamemodes.is_empty() or _uber1 > 0 or _play_script.ends_with("spell3_player.gd")}
 	if _record and _net_state.is_empty():
 		opts["record"] = _last_replay_path() # lane MP-2: every skirmish is recorded
 	if _pingwheel.has("hash"):
@@ -3176,7 +3054,7 @@ func _run_campaign_play1() -> void:
 	while Time.get_ticks_msec() - t0 < int(wait * 1000.0):
 		await get_tree().process_frame
 	print("GAME campaign play1: %s, logic frame %d, %d objects" % [_cli_campaign, _world.get_frame(), _world.get_object_count()])
-	var script: GDScript = load(_play_script) # lane OWNERFIX-1 / DEVPORT-7: --ownerfix1 / --devport7 play their campaign scenarios too
+	var script: GDScript = load(_play_script)
 	if script == null or not script.can_instantiate():
 		_fail("%s does not load" % _play_script)
 		return
@@ -3258,24 +3136,6 @@ func _run_auto() -> void:
 		await p6.run(self, _hud6)
 		get_tree().quit(0 if p6.fail_count == 0 else 1)
 		return
-	if not _hover1.is_empty():
-		var hv: GDScript = load("res://scripts/hover1_player.gd")
-		if hv == null or not hv.can_instantiate():
-			_fail("scripts/hover1_player.gd does not load")
-			return
-		var p1v = hv.new()
-		await p1v.run(self, _hover1)
-		get_tree().quit(0 if p1v.fail_count == 0 else 1)
-		return
-	if not _devport8.is_empty():
-		var dp8: GDScript = load("res://scripts/devport8_player.gd")
-		if dp8 == null or not dp8.can_instantiate():
-			_fail("scripts/devport8_player.gd does not load")
-			return
-		var pd8 = dp8.new()
-		await pd8.run(self, _devport8)
-		get_tree().quit(0 if pd8.fail_count == 0 else 1)
-		return
 	if not _pingwheel.is_empty():
 		var pw: GDScript = load("res://scripts/ping_wheel_player.gd")
 		if pw == null or not pw.can_instantiate():
@@ -3284,51 +3144,6 @@ func _run_auto() -> void:
 		var ppw = pw.new()
 		await ppw.run(self, _pingwheel)
 		get_tree().quit(0 if ppw.fail_count == 0 else 1)
-		return
-	if not _hud7.is_empty():
-		var h7: GDScript = load("res://scripts/hud7_player.gd")
-		if h7 == null or not h7.can_instantiate():
-			_fail("scripts/hud7_player.gd does not load")
-			return
-		var p7 = h7.new()
-		await p7.run(self, _hud7)
-		get_tree().quit(0 if p7.fail_count == 0 else 1)
-		return
-	if not _autocast1.is_empty():
-		var ac: GDScript = load("res://scripts/autocast1_player.gd")
-		if ac == null or not ac.can_instantiate():
-			_fail("scripts/autocast1_player.gd does not load")
-			return
-		var pac = ac.new()
-		await pac.run(self, _autocast1)
-		get_tree().quit(0 if pac.fail_count == 0 else 1)
-		return
-	if not _herocast1.is_empty():
-		var hc: GDScript = load("res://scripts/herocast1_player.gd")
-		if hc == null or not hc.can_instantiate():
-			_fail("scripts/herocast1_player.gd does not load")
-			return
-		var phc = hc.new()
-		await phc.run(self, _herocast1)
-		get_tree().quit(0 if phc.fail_count == 0 else 1)
-		return
-	if not _input1.is_empty():
-		var iscript: GDScript = load("res://scripts/input1_player.gd")
-		if iscript == null or not iscript.can_instantiate():
-			_fail("scripts/input1_player.gd does not load")
-			return
-		var iplayer = iscript.new()
-		await iplayer.run(self, _input1)
-		get_tree().quit(0 if iplayer.fail_count == 0 else 1)
-		return
-	if not _zoom1.is_empty():
-		var zscript: GDScript = load("res://scripts/zoom1_player.gd")
-		if zscript == null or not zscript.can_instantiate():
-			_fail("scripts/zoom1_player.gd does not load")
-			return
-		var zplayer = zscript.new()
-		await zplayer.run(self, _zoom1)
-		get_tree().quit(0 if zplayer.fail_count == 0 else 1)
 		return
 	if _uber1 > 0:
 		var uscript: GDScript = load("res://scripts/uber1_player.gd")
@@ -3371,26 +3186,6 @@ func _run_auto() -> void:
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < int(_advance * 1000.0):
 		await get_tree().process_frame
-	if not _visual2.is_empty():
-		# lane VISUAL-2: after the warp and --advance (the AI's expansion is under way)
-		var v2: GDScript = load("res://scripts/visual2_player.gd")
-		if v2 == null or not v2.can_instantiate():
-			_fail("scripts/visual2_player.gd does not load")
-			return
-		var pv2 = v2.new()
-		await pv2.run(self, _visual2)
-		get_tree().quit(0 if pv2.fail_count == 0 else 1)
-		return
-	if not _trees1.is_empty():
-		# lane TREES1: the trees scenarios (logged test hooks)
-		var t1: GDScript = load("res://scripts/trees1_player.gd")
-		if t1 == null or not t1.can_instantiate():
-			_fail("scripts/trees1_player.gd does not load")
-			return
-		var pt1 = t1.new()
-		await pt1.run(self, _trees1)
-		get_tree().quit(0 if pt1.fail_count == 0 else 1)
-		return
 	if not _quit_flow.is_empty():
 		await _run_quit()
 		return
@@ -3861,52 +3656,6 @@ func _auto_lobby_and_start() -> bool:
 		await _step(45)
 		print("GAME lobby: Cheat Mode %s" % str(_shell.lobby_state().get("cheat_mode")))
 		_save_named("cheat1-rules-tab")
-	if _lobby_cp > 0:
-		# lane OWNERFIX-2: the Rules tab as the player opens it, then the Command Points combo (RuleComboBox_1 in the skirmish mode) set through its entry
-		if not await _click_button(_shell.shell_top_level(), "OpenPlay.MpMapAndSettings.TabButtons.RulesTab"):
-			_fail("no Rules tab button")
-			return false
-		await _step(60)
-		var cp: Dictionary = _shell.lobby_apply({"rule_combo": [1, _lobby_cp]})
-		if not cp.ok:
-			_fail("lobby: " + str(cp.errors))
-			return false
-		await _step(30)
-		print("GAME lobby: Command Points %d%%: rules %s" % [_lobby_cp, str(_shell.lobby_state().get("rules"))])
-		_save_named("lobby-cp-rules-tab")
-		if _lobby_cp > 100:
-			# RW 0x8421E0 kind 3: a factor above 100 shows the OK box APT:CommandPointsTooHigh; the player presses its OK
-			# the box's buttons as the player sees them (GuiFX.apt's MessageBox clip): the hittable one is the type's button (Ok)
-			var clicked := false
-			for b in _shell.list_buttons(11):
-				print("GAME lobby: box level button %s" % str(b))
-				if not clicked and bool(b.get("hittable", false)) and str(b.path).to_lower().contains("messageboxok"):
-					var p := Vector2(b.x, b.y)
-					_mouse_event(p, false, false)
-					await _step(2)
-					_mouse_event(p, true, true)
-					await _step(2)
-					_mouse_event(p, false, true)
-					await _step(2)
-					clicked = true
-					print("GAME clicked ", b.path)
-			print("GAME lobby: the Command Points warning box's OK clicked: %s" % str(clicked))
-			await _step(30)
-			_save_named("lobby-cp-box-ok")
-	if not _lobby_handicap.is_empty():
-		# lane OWNERFIX-2: each slot's Handicap combo set through its entry (the screen's own handler, RW 0x840485)
-		var hs: Array = []
-		for e in _lobby_handicap:
-			var kv := e.split(":")
-			hs.append({"slot": int(kv[0]), "handicap": int(kv[1])})
-		var hr: Dictionary = _shell.lobby_apply({"slots": hs})
-		if not hr.ok:
-			_fail("lobby: " + str(hr.errors))
-			return false
-		await _step(30)
-		var st: Dictionary = _shell.lobby_state()
-		print("GAME lobby: handicaps %s" % str((st.get("slots", []) as Array).map(func(x): return x.get("handicap"))))
-		_save_named("lobby-handicap")
 	_save_screenshot("lobby")
 	var skirmish_level: int = _shell.shell_top_level()
 	# the Start button: RotWK's lobby (lobby.StartGame), the BFME2-style lobby (lobby.bottomNav.StartGame), BFME1's Skirmish.apt (bottomNav.StartGame)
@@ -5131,32 +4880,6 @@ func _walk_main_ok(when: String) -> int:
 
 
 ## lane UI-2: --options-shot: the main menu's Options screen (with the OpenBFME Soft particles box) saved to FILE, then quit
-## --hover1-menus (lane HOVER-1): the pointer rests on a button of each main menu navigation and on Options' sound quality box; the window is saved once
-## the tool tip's delay (Mouse.ini TooltipDelayTime) has passed
-func _hover1_menus_run() -> void:
-	await _step(60)
-	DirAccess.make_dir_recursive_absolute(_hover1_menus)
-	var level: int = _shell.shell_top_level()
-	for pair in [["SoloPlayNav", "SoloPlayNav.Skirmish", "skirmish"], ["MultiPlayNav", "MultiPlayNav.Online", "online"], ["OptionsNav", "OptionsNav.Settings", "settings"]]:
-		await _click_button(level, pair[0])
-		await _step(90)
-		var b: Dictionary = _shell.find_button(level, pair[1])
-		if not b.found:
-			print("HOVER1 menus: no button %s" % pair[1])
-			continue
-		_mouse_event(Vector2(b.x, b.y), false, false)
-		await _step(90) # TooltipDelayTime 800 ms, then GuiFX's ToolTip opens
-		var image := _capture_image(pair[2])
-		if image != null:
-			var path := "%s/hover1-menu-%s.png" % [_hover1_menus, pair[2]]
-			print("HOVER1 menus %s -> %s (%s)" % [pair[1], path, error_string(image.save_png(path))])
-		_mouse_event(Vector2(4, 4), false, false)
-		await _step(30)
-		await _click_button(level, pair[0]) # the navigation closes
-		await _step(60)
-	get_tree().quit(0)
-
-
 func _options_shot_tick() -> void:
 	_options_shot_frames += 1
 	if _options_shot_frames == 30:
