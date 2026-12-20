@@ -95,6 +95,9 @@ public:
 	Coord3D position() const override { return m_pos; }
 	// RW 0x48CEA3 / BFME2 W3DView::lookAt: centre on the ground point immediately, including the displayed pose (z is not used).
 	void lookAt(const Coord3D &world) override;
+	// ZH View::setLocation (bookmark restore, RW View slots 0xFC / 0x104 / 0x10C / 0x128): restore position, angle, pitch and
+	// height above ground atomically, snapping interpolation and firing the jump handler once with the complete pose.
+	void setLocation(const Coord3D &world, float angle, float pitch, float height);
 
 	// ---- View state ----
 	float getAngle() const { return m_angle; }
@@ -169,10 +172,14 @@ public:
 	// the camera pose: the eye and the point it looks at (SAGE axes: x east, y north, z up)
 	const Coord3D &eye() const { return m_eye; }
 	const Coord3D &target() const { return m_target; }
-	// The pose committed at the end of the previous client frame (render interpolation: previous -> eye() / target(), the live pose). commitFrame() closes a client frame: it makes
-	// the live pose the committed one, so the movement of the next frame (the translator's scroll, then update) is interpolated from it.
+	// The completed 30 Hz client-frame endpoints (previousEye() -> committedEye(), previousTarget() -> committedTarget())
+	// that DisplayedCameraView::present() interpolates between. commitFrame() closes a client frame: it promotes the
+	// previous committed pose to previous and copies the live pose into committed, so mid-tick mutations (such as MMB
+	// rotation or camera reset) never jump ahead before commitFrame() and snap backwards when alpha wraps.
 	const Coord3D &previousEye() const { return m_prevEye; }
 	const Coord3D &previousTarget() const { return m_prevTarget; }
+	const Coord3D &committedEye() const { return m_committedEye; }
+	const Coord3D &committedTarget() const { return m_committedTarget; }
 	// lane MOVE-2 r2: a pose set from outside the 30 Hz client frames (a script's lookAt / height, called every render frame by the viewers) is drawn at once: the
 	// committed and previous poses become the live one. Without it the render interpolation mixed the previous committed pose with a live pose that had moved
 	// meanwhile, and a camera moved every render frame stepped at 30 Hz (frame-to-frame screen motion alternating about 4 : 1 at 60 fps)

@@ -481,6 +481,50 @@ void TacticalCamera::lookAt(const Coord3D &world)
 	}
 }
 
+void TacticalCamera::setLocation(const Coord3D &world, float angle, float pitch, float height)
+{
+	// ZH View::setLocation (bookmark restore, LookAtXlat CMSG_META_VIEW_VIEW1..8): apply position, ground level,
+	// angle, pitch and height atomically before rebuilding the view, snapping interpolation, and notifying the
+	// jump handler once with the complete restored pose.
+	m_pos.x = world.x;
+	m_pos.y = world.y;
+	m_pos.z = 0.0f;
+	const float terrain = sampleTerrainHeight(m_pos.x, m_pos.y);
+	if (terrain != m_groundLevel)
+	{
+		m_groundLevel = terrain;
+	}
+	m_angle = normAngle(angle);
+	m_pitch = pitch;
+	if (-kPitchLimit > m_pitch)
+	{
+		m_pitch = -kPitchLimit;
+	}
+	else if (m_pitch > kPitchLimit)
+	{
+		m_pitch = kPitchLimit;
+	}
+	m_heightAboveGround = height;
+	if (m_zoomLimited)
+	{
+		if (m_heightAboveGround < m_minHeight)
+		{
+			m_heightAboveGround = m_minHeight;
+		}
+		if (m_heightAboveGround > zoomOutLimit())
+		{
+			m_heightAboveGround = zoomOutLimit();
+		}
+	}
+	m_constraintValid = false;
+	setCameraTransform();
+	snapInterpolation();
+	if (m_jumpHandler)
+	{
+		m_jumpHandler();
+	}
+}
+
 void TacticalCamera::setAngle(float angle)
 {
 	m_angle = normAngle(angle);
@@ -1080,10 +1124,11 @@ std::vector<std::string> TacticalCamera::acceptanceStops()
 
 void DisplayedCameraView::present(int width, int height, double alpha)
 {
-	// the device's applyCamera (lane SMOOTH-1): the eye and target each mixed in float by alpha
+	// the device's applyCamera (lane SMOOTH-1): interpolate the completed client-frame interval
+	// [previous, committed] by alpha so live mid-tick mutations do not jump ahead and snap back at commitFrame().
 	const float a = (float)alpha;
 	auto mix = [a](const Coord3D &p, const Coord3D &q) { return Coord3D{ p.x + (q.x - p.x) * a, p.y + (q.y - p.y) * a, p.z + (q.z - p.z) * a }; };
 	setScreen(width, height);
 	setFov(cam->verticalFov());
-	set(mix(cam->previousEye(), cam->eye()), mix(cam->previousTarget(), cam->target()));
+	set(mix(cam->previousEye(), cam->committedEye()), mix(cam->previousTarget(), cam->committedTarget()));
 }
