@@ -213,9 +213,10 @@ TEST_CASE("camera: DisplayedCameraView interpolates committed frames without bac
 	std::string err;
 	REQUIRE_MESSAGE(CameraSettings::scan(kGameData, s, &err), err);
 	NameKeyGenerator keys;
-	RwBinaryData rwData;
-	RwGrammar grammar(rwData);
+	keys.init();
+	RwGrammar grammar(RwBinaryData::embedded());
 	ModuleFactory modules(keys, grammar);
+	modules.init();
 	ThingFactory things(keys, modules, grammar);
 	PlayerTemplateStore templates(keys);
 	TeamFactory teams;
