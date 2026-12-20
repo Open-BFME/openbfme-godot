@@ -700,3 +700,122 @@ void ActiveBody::tick() {}
     assert active["missing_fields"] == ["SyntheticOnlyField"]
     assert active["has_engine"] is True
     assert active["has_decomp"] is True
+
+
+def test_adversarial_edge_cases(tmp_path: Path):
+    src = tmp_path / "src"
+    _write(
+        src / "Provider.cpp",
+        """
+namespace HelperNs {
+static const FieldParse *secretHelper() {
+    static const FieldParse t[] = { { "SecretStatic", INI::parseInt, nullptr, 0 }, { nullptr, nullptr, nullptr, 0 } };
+    return t;
+}
+namespace {
+const FieldParse *anonHelper() {
+    static const FieldParse t[] = { { "SecretAnon", INI::parseInt, nullptr, 0 }, { nullptr, nullptr, nullptr, 0 } };
+    return t;
+}
+}
+}
+const FieldParse *freeCondHelper(bool flag) {
+    static const FieldParse a[] = { { "BranchA", INI::parseInt, nullptr, 0 }, { nullptr, nullptr, nullptr, 0 } };
+    static const FieldParse b[] = { { "BranchB", INI::parseInt, nullptr, 0 }, { nullptr, nullptr, nullptr, 0 } };
+    return flag ? a : b;
+}
+""",
+    )
+    _write(
+        src / "Provider.h",
+        "const FieldParse *freeCondHelper(bool flag);\n",
+    )
+    _write(
+        src / "Consumer.cpp",
+        """
+#include "Provider.h"
+static const FieldParse kBaseOnly[] = { { "BaseOnly", INI::parseInt, nullptr, 0 }, { nullptr, nullptr, nullptr, 0 } };
+static const FieldParse kParentExtra[] = { { "ParentExtra", INI::parseInt, nullptr, 0 }, { nullptr, nullptr, nullptr, 0 } };
+void SplitParentModuleData::buildBaseFieldParse(MultiIniFieldParse &p) {
+    p.add(kBaseOnly);
+}
+void SplitParentModuleData::buildFieldParse(MultiIniFieldParse &p) {
+    buildBaseFieldParse(p);
+    p.add(kParentExtra);
+}
+void SplitChildModuleData::buildFieldParse(MultiIniFieldParse &p) {
+    SplitParentModuleData::buildBaseFieldParse(p);
+}
+
+const FieldParse *IfBoolModuleData::getFieldParse(bool horde) {
+    static const FieldParse a[] = { { "NormalOnly", INI::parseInt, nullptr, 0 }, { nullptr, nullptr, nullptr, 0 } };
+    static const FieldParse b[] = { { "HordeOnly", INI::parseInt, nullptr, 0 }, { nullptr, nullptr, nullptr, 0 } };
+    if (horde) { return b; }
+    return a;
+}
+void BadIndexModuleData::buildFieldParse(MultiIniFieldParse &p) {
+    static const FieldParse base[] = {
+        UNKNOWN_SLOT("RealZero"),
+        { "RealOne", INI::parseInt, nullptr, 0 },
+        { nullptr, nullptr, nullptr, 0 }
+    };
+    static const FieldParse derived[] = {
+        base[0],
+        { nullptr, nullptr, nullptr, 0 }
+    };
+    p.add(derived);
+}
+void LeakCheckModuleData::buildFieldParse(MultiIniFieldParse &p) {
+    p.add(HelperNs::secretHelper());
+    p.add(HelperNs::anonHelper());
+    p.add(freeCondHelper());
+    p.add(IfBoolModuleData::getFieldParse());
+    p.add(kUnterminated;
+}
+""",
+    )
+    classes = dp.scan_source_tree([src], src)
+    assert classes["SplitParent"].fields == ["BaseOnly", "ParentExtra"]
+    assert classes["SplitChild"].fields == ["BaseOnly"]
+    assert classes["BadIndex"].fields == ["RealOne"]
+    assert "index:base[0]" in classes["BadIndex"].unresolved_field_refs
+    assert classes["LeakCheck"].fields == []
+    assert classes["LeakCheck"].unresolved_field_refs == {
+        "HelperNs::secretHelper",
+        "HelperNs::anonHelper",
+        "conditional:freeCondHelper",
+        "conditional:IfBoolModuleData::getFieldParse",
+        "p.add(kUnterminated;",
+    }
+
+    # Negative decomp_cpp rejected; "/" decomp_source counted as unattributed rather than empty class ""
+    neg_xmap = _write(tmp_path / "neg.csv", "tier,decomp_qualname,decomp_cpp\nA,Foo::tick,-1.0\n")
+    try:
+        dp.load_xmap(neg_xmap)
+        raise AssertionError("Expected ParityError on negative decomp_cpp")
+    except dp.ParityError as exc:
+        assert "Invalid decomp_cpp" in str(exc)
+
+    slash_xmap = _write(
+        tmp_path / "slash.csv",
+        "tier,decomp_qualname,decomp_cpp,decomp_source\nA,Foo::tick,1.0,Foo.cpp\nB,,0.0,/\n",
+    )
+    xm = dp.load_xmap(slash_xmap)
+    assert list(xm.by_class.keys()) == ["Foo"]
+    assert xm.unattributed_rows == 1
+    assert xm.unattributed_tiers == {"B": 1}
+
+    # Section 5 renders `unverified` for unverified extra_decomp_classes and --only matches raw_names
+    status_rows = [dp.ModuleStatusRow(cls="TrackedMod", mod_type="Behavior", status="ported")]
+    dec_classes = {
+        "Beta": dp.ClassInfo(
+            canonical="Beta",
+            raw_names={"BetaModuleData"},
+            fields=["F1"],
+            unresolved_field_refs={"Missing::tbl"},
+        )
+    }
+    rep = dp.build_report(status_rows, {}, dec_classes, only="ModuleData")
+    assert [e["class"] for e in rep["extra_decomp_classes"]] == ["Beta"]
+    md = dp.render_markdown(rep)
+    assert "| `Beta` | no | 1 | `unverified` | 0 |" in md
