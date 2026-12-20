@@ -3,6 +3,20 @@
 BFME1 is an experimental, separate game mode. It uses a BFME1 installation for
 both menus and gameplay, without mixing in BFME2 or RotWK data.
 
+## Scope & maintenance freeze
+
+BFME1 support is **frozen in maintenance-only experimental mode** (stop `S-5017`:
+RotWK's rules on BFME1 data) while active development focuses on BFME2 1.06 and
+RotWK 2.01 parity:
+
+- **Out of scope during the freeze:** new BFME1-specific simulation rules,
+  BFME1 campaign work, or new BFME1-only UI features.
+- **Ongoing non-regression guarantee (`AGENTS.md` rule 6):** changes to shared
+  parsers, data tables, or startup paths must continue to check BFME1 data and
+  must not regress BFME1 startup or break `test_bfme1_fields` /
+  `test_bfme1_isolation` (a field BFME1 uses is handled or reported, never
+  rejected by accident).
+
 The main menu loads BFME1's mapped textures from `art/textures`, including
 JPEG colour with a companion PNG alpha mask. The backdrop and native
 `RenderImage` logo use the same texture loader as the menu gadgets.

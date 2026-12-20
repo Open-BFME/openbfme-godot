@@ -366,15 +366,12 @@ Once snapshots exist, a rejoin doesn't need frame 0:
   dropped. Its block is skipped by size, which is retail's own patch rule
   (ZH `Object::xfer`). Every dropped thing is listed in a load report on
   screen. **A missing mod** is a refusal that names the mod and its hash.
-- **SDK extension state:** a namespaced module or system writes its own
-  blocks, named `<ns>:<name>`, with its own (earliest, current) version
-  bytes. Those versions are declared in the mod's manifest, and the identity
-  carries them. A Luau simulation script's state is serialized by the
-  runtime in creation-counter order (ARCH-1's deterministic iteration). The
-  same `migrate(oldState, oldVersion)` hook that ARCH-1 proposes for hot
-  reload upgrades an older script state. A namespace that is missing on load
-  is a refusal, never a skip, because a script's state can't be dropped
-  safely. All of this is SDK-2's work, with this framework under it.
+- **SDK extension state:** if a future extension SDK adds namespaced modules or
+  systems, each writes its own blocks named `<ns>:<name>` with its own
+  (earliest, current) version bytes declared in the mod's manifest and included
+  in the identity. A namespace missing on load is a refusal, never a skip,
+  because extension state cannot be dropped safely. *(An earlier Luau SDK-2
+  prototype is archived at tag `archive/luau-2026-12`; see `docs/MODS.md`.)*
 - **Retail-format saves never carry mod or SDK state** (PLAN). A modded
   game's retail export, if it is ever built, is refused when SDK extensions
   are active.
@@ -482,7 +479,7 @@ Sizes are in lanes (one implementation pass plus review), as in the ROADMAP.
 | **SAVE-6** | **The version discipline:** the `current` bump rule in review, T7's archive of release saves on the CI hosts, and the old-build catch-up converter (if D8 says yes). | 1 | SAVE-4, first release with snapshots |
 | **SAVE-7** | **Retail import:** retail-dialect reads for every block the inventory lists, the skip report for unported state, and campaign and skirmish first (WotR when it exists). | 3-6 | SAVE-A0, SAVE-4, the logic port's coverage |
 | **SAVE-8** | **Retail export (optional):** retail-dialect writes, checked by retail loading our files on Windows. | 2-4 | SAVE-7, D4, the owner's desktop |
-| (SDK-2) | Mod and SDK state in saves, per namespace (ARCH-1's SDK-2 owns it) | +0.5 | SAVE-4 |
+| (Future SDK) | Mod/extension state in saves, per namespace (earlier Luau SDK-2 prototype archived at `archive/luau-2026-12`) | +0.5 | SAVE-4 |
 
 Recommended order: **SAVE-2 and SAVE-A0 now**, side by side. SAVE-2 gives
 players saves this month and costs about one lane. SAVE-A0 is research only.
