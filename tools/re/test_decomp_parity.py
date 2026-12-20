@@ -207,16 +207,21 @@ void DerivedUpgradeModuleData::buildFieldParse(MultiIniFieldParse &p) {
     { "DieMuxB", INI::parseInt, nullptr, 0 }
 #define OBJ_ROWS \
     { "ObjectMacroField", INI::parseReal, nullptr, 0 }
+#define ROW_MACRO(name, parse, field) { name, parse, nullptr, 0 }
+#define FIELD_MACRO(T, name, field) { name, INI::parseReal, nullptr, 0 }
 static const FieldParse kQualifiedUser[] = {
     DM_ROWS(QualifiedUserModuleData),
     OBJ_ROWS,
     { "SpawnCount", INI::parseInt, nullptr, 0 },
     ROW_MACRO("MacroField", INI::parseReal, m_macro),
     FIELD_MACRO(QualifiedUserModuleData, "SecondArgField", m_second),
+    UNKNOWN_MACRO("NotGuessed"),
     { nullptr, nullptr, nullptr, 0 }
 };
 #undef DM_ROWS
 #undef OBJ_ROWS
+#undef ROW_MACRO
+#undef FIELD_MACRO
 static const FieldParse kAltBranch[] = {
     { "ModBranchField", INI::parseBool, nullptr, 0 },
     { nullptr, nullptr, nullptr, 0 }
@@ -227,6 +232,8 @@ void QualifiedUserModuleData::buildFieldParse(MultiIniFieldParse &p) {
     p.add(HelperTables::extraHelper());
     p.add(WrongNs::extraHelper());
     p.add(dynamicVec.data());
+    p.add(PointerRetModuleData::getFieldParse(true), 0);
+    p.add(PointerRetModuleData::getFieldParse(someFlag), 0);
 }
 
 const FieldParse *BoolParamModuleData::getFieldParse(bool horde) {
@@ -275,7 +282,13 @@ void HordeBoolUserBehaviorData::buildFieldParse(MultiIniFieldParse &p) {
         "SecondArgField",
         "NamespacedHelperField",
     ]
-    assert classes["QualifiedUser"].unresolved_field_refs == {"WrongNs::extraHelper", "dynamicVec.data()"}
+    assert classes["QualifiedUser"].unresolved_field_refs == {
+        "WrongNs::extraHelper",
+        "dynamicVec.data()",
+        "macro:UNKNOWN_MACRO",
+        "PointerRetModuleData::getFieldParse(true)",
+        "PointerRetModuleData::getFieldParse(someFlag)",
+    }
     assert classes["PlainBoolUser"].fields == ["CrewMax", "TransferSelection"]
     assert classes["HordeBoolUser"].fields == ["CrewMax"]
 
@@ -367,6 +380,50 @@ void ActiveBody::engineHelper() {}
     assert mod["engine_only_methods"] == ["engineHelper"]
     assert mod["rw_cites"] == 1
     assert mod["bfme2_cites"] == 1
+
+
+def test_unresolved_decomp_field_refs_mark_fields_unverified(tmp_path: Path):
+    decomp = tmp_path / "decomp"
+    repo = tmp_path / "repo"
+
+    _write(
+        decomp / "UnverifiedMod.cpp",
+        """
+static const FieldParse kUnverified[] = {
+    { "KnownField", INI::parseInt, nullptr, 0 },
+    MY_HEADER_MACRO("UnknownRow"),
+    { nullptr, nullptr, nullptr, 0 }
+};
+void UnverifiedModModuleData::buildFieldParse(MultiIniFieldParse &p) {
+    p.add(kUnverified);
+    p.add(MissingHelper::table());
+}
+""",
+    )
+    _make_minimal_repo(
+        repo,
+        "UnverifiedMod\tBehavior\tported\n",
+        {
+            "engine/src/GameLogic/UnverifiedMod.cpp": "void UnverifiedMod::tick() {}\n",
+        },
+    )
+
+    status_rows = dp.load_module_status(repo / "engine/tests/data/module_status.tsv")
+    eng = dp.scan_source_tree([repo / "engine/src/GameLogic"], repo)
+    dec = dp.scan_source_tree([decomp], decomp)
+    report = dp.build_report(status_rows, eng, dec)
+
+    assert report["summary"]["by_status"]["ported"]["missing_fields"] == 0
+    assert report["summary"]["total_missing_fields"] == 0
+    assert report["summary"]["total_missing_fields_ported_or_parsed"] == 0
+    assert report["summary"]["unverified_decomp_field_refs"] == 2
+    mod = report["modules"][0]
+    assert mod["fields_unverified"] is True
+    assert mod["unresolved_decomp_field_refs"] == ["MissingHelper::table", "macro:MY_HEADER_MACRO"]
+    assert mod["missing_fields"] == ["KnownField"]
+    md = dp.render_markdown(report)
+    assert "## Top Ported / Parsed-Only Modules Missing `FieldParse` Fields\n\n_None._" in md
+    assert "decomp: **2**" in md
 
 
 def test_cli_json_md_determinism_only_filter_and_xmap(tmp_path: Path):
@@ -509,14 +566,14 @@ def test_loud_failures(tmp_path: Path, capsys):
     ]) == 1
     assert "no module rows" in capsys.readouterr().err
 
-    # Duplicate class in module_status.tsv
-    dup_tsv = _write(tmp_path / "dup.tsv", "ActiveBody\tBehavior\tported\nActiveBody\tBehavior\tported\n")
+    # Duplicate class in module_status.tsv (exact and canonical)
+    dup_tsv = _write(tmp_path / "dup.tsv", "ActiveBody\tBehavior\tported\nActiveBodyModuleData\tBehavior\tported\n")
     assert dp.main([
         "--decomp", str(good_decomp),
         "--repo", str(repo),
         "--module-status", str(dup_tsv),
     ]) == 1
-    assert "Duplicate class" in capsys.readouterr().err
+    assert "Duplicate canonical class" in capsys.readouterr().err
 
     # Malformed decomp_cpp in xmap
     bad_xmap = _write(tmp_path / "bad_xmap.csv", "tier,decomp_qualname,decomp_cpp\nA,Foo::tick,not_a_float\n")

@@ -415,8 +415,9 @@ def _extract_ref_leaves(expr: str) -> list[tuple[str, str, str, str]]:
         qual = m.group(1) or ""
         name = m.group(2)
         raw_args = (m.group(3) or "").strip()
-        bool_arg = raw_args if raw_args in ("true", "false") else ""
-        return [(qual, name, bool_arg, "")]
+        if raw_args and raw_args not in ("true", "false"):
+            return [("", "", "", s)]
+        return [(qual, name, raw_args, "")]
     return [("", "", "", s)]
 
 
@@ -437,13 +438,21 @@ def _extract_p_add_refs(body: str) -> list[tuple[str, str, str, str]]:
     return refs
 
 
+_SENTINEL_FIRST_ARGS = {"0", "nullptr", "NULL"}
+
+
 def _extract_table_fields(
     body: str,
     macros: dict[str, tuple[list[str] | None, str]] | None = None,
     depth: int = 0,
     local_table_fields: dict[str, list[str]] | None = None,
+    unresolved: set[str] | None = None,
 ) -> list[str]:
-    """Extract string field names from a FieldParse initializer body (brace rows, row macros, table[i] refs)."""
+    """Extract string field names from a FieldParse initializer body (brace rows, defined macros, table[i] refs).
+
+    Any unparseable row (non-literal first arg, unknown macro, out-of-range table[i], depth limit exceeded)
+    is recorded in `unresolved` rather than guessed or silently dropped.
+    """
     fields: list[str] = []
     i = 0
     n = len(body)
@@ -464,6 +473,8 @@ def _extract_table_fields(
         if ch == "{":
             end = _find_matching_brace(body, i)
             if end == -1:
+                if unresolved is not None:
+                    unresolved.add("row:unterminated_brace")
                 break
             entry = body[i + 1 : end].strip()
             if entry:
@@ -471,6 +482,9 @@ def _extract_table_fields(
                 m = _STRING_LITERAL_RE.fullmatch(first_arg)
                 if m:
                     fields.append(m.group(1))
+                elif first_arg not in _SENTINEL_FIRST_ARGS:
+                    if unresolved is not None:
+                        unresolved.add(f"row:{first_arg}")
             i = end + 1
             continue
         if ch.isalpha() or ch == "_":
@@ -484,6 +498,8 @@ def _extract_table_fields(
             if k < n and body[k] == "(":
                 end = _find_matching_delim(body, k, "(", ")")
                 if end == -1:
+                    if unresolved is not None:
+                        unresolved.add(f"macro:{ident}")
                     break
                 entry = body[k + 1 : end].strip()
                 args = _split_top_level_args(entry) if entry else []
@@ -491,32 +507,37 @@ def _extract_table_fields(
                 if macro_def is not None and macro_def[0] is not None and depth < 4:
                     expanded = _expand_macro_body(macro_def[0], macro_def[1], args)
                     sub_macros = {mk: mv for mk, mv in macros.items() if mk != ident} if macros else None
-                    fields.extend(_extract_table_fields(expanded, sub_macros, depth + 1, local_table_fields))
+                    fields.extend(_extract_table_fields(expanded, sub_macros, depth + 1, local_table_fields, unresolved))
                 else:
-                    # Unknown/header-defined row macro (e.g. FIELD(T, "Name", ...) or LIGHT_ROW("Name", ...)):
-                    # scan arguments for the first string literal field name.
-                    for arg in args:
-                        m = _STRING_LITERAL_RE.fullmatch(arg)
-                        if m:
-                            fields.append(m.group(1))
-                            break
+                    if unresolved is not None:
+                        unresolved.add(f"macro:{ident}")
                 i = end + 1
                 continue
-            if k < n and body[k] == "[" and local_table_fields is not None and ident in local_table_fields:
+            if k < n and body[k] == "[":
                 end = _find_matching_delim(body, k, "[", "]")
-                if end != -1:
-                    idx_str = body[k + 1 : end].strip()
-                    if idx_str.isdigit():
-                        idx_val = int(idx_str)
-                        src_fields = local_table_fields[ident]
-                        if 0 <= idx_val < len(src_fields):
-                            fields.append(src_fields[idx_val])
-                    i = end + 1
-                    continue
+                if end == -1:
+                    if unresolved is not None:
+                        unresolved.add(f"index:{ident}")
+                    break
+                idx_str = body[k + 1 : end].strip()
+                resolved_idx = False
+                if local_table_fields is not None and ident in local_table_fields and idx_str.isdigit():
+                    idx_val = int(idx_str)
+                    src_fields = local_table_fields[ident]
+                    if 0 <= idx_val < len(src_fields):
+                        fields.append(src_fields[idx_val])
+                        resolved_idx = True
+                if not resolved_idx and unresolved is not None:
+                    unresolved.add(f"index:{ident}[{idx_str}]")
+                i = end + 1
+                continue
             macro_def = macros.get(ident) if macros else None
             if macro_def is not None and macro_def[0] is None and depth < 4:
                 sub_macros = {mk: mv for mk, mv in macros.items() if mk != ident} if macros else None
-                fields.extend(_extract_table_fields(macro_def[1], sub_macros, depth + 1, local_table_fields))
+                fields.extend(_extract_table_fields(macro_def[1], sub_macros, depth + 1, local_table_fields, unresolved))
+            elif ident not in _SENTINEL_FIRST_ARGS:
+                if unresolved is not None:
+                    unresolved.add(f"ident:{ident}")
             i = j
             continue
         i += 1
@@ -553,6 +574,7 @@ class FieldTable:
     rel_path: str
     enclosing_cls: str = ""
     enclosing_method: str = ""
+    unresolved: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -789,9 +811,11 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
     local_tables: dict[tuple[str, str, str, str], FieldTable] = {}
     file_scope_tables: dict[tuple[str, str], FieldTable] = {}
     free_fn_tables_by_file: dict[tuple[str, str], list[str]] = defaultdict(list)
-    public_free_fn_tables: dict[str, list[list[str]]] = defaultdict(list)
+    free_fn_unres_by_file: dict[tuple[str, str], set[str]] = defaultdict(set)
+    public_free_fn_tables: dict[str, list[tuple[list[str], set[str]]]] = defaultdict(list)
     tables_by_qual_name: dict[tuple[str, str], list[str]] = defaultdict(list)
-    tables_by_qual_arg: dict[tuple[str, str, str], list[str]] = {}
+    unres_by_qual_name: dict[tuple[str, str], set[str]] = defaultdict(set)
+    tables_by_qual_arg: dict[tuple[str, str, str], tuple[list[str], set[str]]] = {}
 
     # Track per-canonical-class buildFieldParse table refs, parent calls, and C++ inheritance.
     # (rel_path, sp_cls, sp_meth, qualifier, table_name, bool_arg, raw_unresolved)
@@ -878,7 +902,7 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             info.methods.add(method_name)
             file_canon_classes.add(info.canonical)
 
-        file_public_free_fns: dict[str, list[str]] = defaultdict(list)
+        file_public_free_fns: dict[str, tuple[list[str], set[str]]] = {}
         fn_local_table_fields: dict[tuple[str, str], dict[str, list[str]]] = defaultdict(dict)
         for tbl_m in _FIELD_PARSE_HEADER_RE.finditer(cleaned):
             qualifier = tbl_m.group(1) or ""
@@ -893,7 +917,8 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             enc_cls = enc.cls if enc else ""
             enc_method = enc.method if enc else ""
             local_map = fn_local_table_fields.get((enc_cls, enc_method)) if (enc_cls or enc_method) else None
-            fields = _extract_table_fields(body, active_macros, local_table_fields=local_map)
+            tbl_unres: set[str] = set()
+            fields = _extract_table_fields(body, active_macros, local_table_fields=local_map, unresolved=tbl_unres)
             if enc_cls or enc_method:
                 fn_local_table_fields[(enc_cls, enc_method)][tbl_name] = fields
             tbl = FieldTable(
@@ -903,6 +928,7 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 rel_path=rel_path,
                 enclosing_cls=enc_cls,
                 enclosing_method=enc_method,
+                unresolved=tbl_unres,
             )
             all_tables.append(tbl)
             if enc_cls or enc_method:
@@ -912,13 +938,18 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             if not enc_cls and enc_method:
                 # Free helper function returning const FieldParse * (e.g. tunnelFieldParse()).
                 free_fn_tables_by_file[(rel_path, enc_method)].extend(fields)
+                free_fn_unres_by_file[(rel_path, enc_method)].update(tbl_unres)
                 enc_ns = _enclosing_namespace(ns_spans, enc.start) if enc is not None else ""
                 if enc_ns:
                     tables_by_qual_name[(enc_ns, enc_method)].extend(fields)
+                    unres_by_qual_name[(enc_ns, enc_method)].update(tbl_unres)
                 if enc is not None and not enc.is_static:
-                    file_public_free_fns[enc_method].extend(fields)
+                    pf, pu = file_public_free_fns.setdefault(enc_method, ([], set()))
+                    pf.extend(fields)
+                    pu.update(tbl_unres)
             if qualifier:
                 tables_by_qual_name[(qualifier, tbl_name)].extend(fields)
+                unres_by_qual_name[(qualifier, tbl_name)].update(tbl_unres)
                 info = _get_class(qualifier, rel_path)
                 file_canon_classes.add(info.canonical)
             elif enc_cls and enc_method in FIELD_PARSE_METHODS:
@@ -926,9 +957,11 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 file_canon_classes.add(info.canonical)
                 if enc_method == "getFieldParse" and (rel_path, enc_cls, enc_method) not in bool_returning_fns:
                     tables_by_qual_name[(enc_cls, "getFieldParse")].extend(fields)
+                    unres_by_qual_name[(enc_cls, "getFieldParse")].update(tbl_unres)
             elif enc_cls and enc_method:
                 # Qualified helper method/function defining a local FieldParse table (e.g. Ns::helper() or Cls::getSubFieldParse()).
                 tables_by_qual_name[(enc_cls, enc_method)].extend(fields)
+                unres_by_qual_name[(enc_cls, enc_method)].update(tbl_unres)
 
         # Free helper functions that return a file-scope FieldParse table (e.g. DieMuxContainFieldParse() { return kDieMuxParse; }).
         for sp in free_fp_spans:
@@ -941,13 +974,17 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 file_tbl = file_scope_tables.get((rel_path, ident))
                 if file_tbl is not None:
                     free_fn_tables_by_file[(rel_path, sp.method)].extend(file_tbl.fields)
+                    free_fn_unres_by_file[(rel_path, sp.method)].update(file_tbl.unresolved)
                     if sp_ns:
                         tables_by_qual_name[(sp_ns, sp.method)].extend(file_tbl.fields)
+                        unres_by_qual_name[(sp_ns, sp.method)].update(file_tbl.unresolved)
                     if not sp.is_static:
-                        file_public_free_fns[sp.method].extend(file_tbl.fields)
+                        pf, pu = file_public_free_fns.setdefault(sp.method, ([], set()))
+                        pf.extend(file_tbl.fields)
+                        pu.update(file_tbl.unresolved)
 
-        for fn_name, fn_fields in file_public_free_fns.items():
-            public_free_fn_tables[fn_name].append(fn_fields)
+        for fn_name, fn_pair in file_public_free_fns.items():
+            public_free_fn_tables[fn_name].append(fn_pair)
 
         if rw_count or bfme2_count:
             for canon in sorted(file_canon_classes):
@@ -958,22 +995,32 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
     own_fields_raw: dict[str, list[str]] = defaultdict(list)
     for tbl in all_tables:
         if tbl.qualifier:
-            own_fields_raw[canonical_name(tbl.qualifier)].extend(tbl.fields)
+            c = canonical_name(tbl.qualifier)
+            own_fields_raw[c].extend(tbl.fields)
+            if tbl.unresolved and c in classes:
+                classes[c].unresolved_field_refs.update(tbl.unresolved)
         elif tbl.enclosing_cls and tbl.enclosing_method in FIELD_PARSE_METHODS:
             if (tbl.rel_path, tbl.enclosing_cls, tbl.enclosing_method) not in bool_returning_fns:
-                own_fields_raw[canonical_name(tbl.enclosing_cls)].extend(tbl.fields)
+                c = canonical_name(tbl.enclosing_cls)
+                own_fields_raw[c].extend(tbl.fields)
+                if tbl.unresolved and c in classes:
+                    classes[c].unresolved_field_refs.update(tbl.unresolved)
 
     # Associate bool-parameterized getFieldParse(bool) helpers (e.g. SiegeEngineContainModuleData::getFieldParse(bool horde)).
     for rel_path, cls_name, meth_name, true_ident, false_ident in qual_bool_returns:
         true_tbl = local_tables.get((rel_path, cls_name, meth_name, true_ident)) or file_scope_tables.get((rel_path, true_ident))
         false_tbl = local_tables.get((rel_path, cls_name, meth_name, false_ident)) or file_scope_tables.get((rel_path, false_ident))
         if true_tbl is not None:
-            tables_by_qual_arg[(cls_name, meth_name, "true")] = list(true_tbl.fields)
+            tables_by_qual_arg[(cls_name, meth_name, "true")] = (list(true_tbl.fields), set(true_tbl.unresolved))
         if false_tbl is not None:
-            tables_by_qual_arg[(cls_name, meth_name, "false")] = list(false_tbl.fields)
+            tables_by_qual_arg[(cls_name, meth_name, "false")] = (list(false_tbl.fields), set(false_tbl.unresolved))
             # Default (non-horde / false) variant represents the class's own table when called without a literal bool.
             tables_by_qual_name[(cls_name, meth_name)].extend(false_tbl.fields)
-            own_fields_raw[canonical_name(cls_name)].extend(false_tbl.fields)
+            unres_by_qual_name[(cls_name, meth_name)].update(false_tbl.unresolved)
+            c = canonical_name(cls_name)
+            own_fields_raw[c].extend(false_tbl.fields)
+            if false_tbl.unresolved and c in classes:
+                classes[c].unresolved_field_refs.update(false_tbl.unresolved)
 
     # Associate qualified helper functions/methods (including getFieldParse) returning a file-scope FieldParse table.
     for rel_path, cls_name, meth_name, ident in qual_fn_returns:
@@ -982,8 +1029,12 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
         file_tbl = file_scope_tables.get((rel_path, ident))
         if file_tbl is not None:
             tables_by_qual_name[(cls_name, meth_name)].extend(file_tbl.fields)
+            unres_by_qual_name[(cls_name, meth_name)].update(file_tbl.unresolved)
             if meth_name == "getFieldParse":
-                own_fields_raw[canonical_name(cls_name)].extend(file_tbl.fields)
+                c = canonical_name(cls_name)
+                own_fields_raw[c].extend(file_tbl.fields)
+                if file_tbl.unresolved and c in classes:
+                    classes[c].unresolved_field_refs.update(file_tbl.unresolved)
 
     # Resolve unqualified buildBaseFieldParse(p) calls through C++ base-class inheritance.
     for canon in sorted(needs_base_build_parse):
@@ -1002,77 +1053,97 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 stack.extend(sorted(cpp_bases.get(anc, ())))
 
     # Associate tables referenced via p.add(...) inside buildFieldParse/getFieldParse.
-    # Never silently discard a qualifier or drop an unresolved ref: record unresolved refs explicitly.
+    # Never silently discard a qualifier, ignore an explicit bool argument, or drop an unresolved ref.
     for canon, refs in build_refs.items():
         for rel_path, sp_cls, sp_meth, qual, tbl_name, bool_arg, raw_unres in refs:
             if raw_unres:
                 classes[canon].unresolved_field_refs.add(raw_unres)
                 continue
             if qual:
-                if bool_arg and (qual, tbl_name, bool_arg) in tables_by_qual_arg:
-                    own_fields_raw[canon].extend(tables_by_qual_arg[(qual, tbl_name, bool_arg)])
+                if bool_arg:
+                    arg_hit = tables_by_qual_arg.get((qual, tbl_name, bool_arg))
+                    if arg_hit is not None:
+                        own_fields_raw[canon].extend(arg_hit[0])
+                        classes[canon].unresolved_field_refs.update(arg_hit[1])
+                    else:
+                        classes[canon].unresolved_field_refs.add(f"{qual}::{tbl_name}({bool_arg})")
                     continue
                 qual_fields = tables_by_qual_name.get((qual, tbl_name))
                 if qual_fields is not None:
                     own_fields_raw[canon].extend(qual_fields)
+                    classes[canon].unresolved_field_refs.update(unres_by_qual_name.get((qual, tbl_name), ()))
                 else:
                     classes[canon].unresolved_field_refs.add(f"{qual}::{tbl_name}")
+                continue
+            if bool_arg:
+                arg_hit = tables_by_qual_arg.get((sp_cls, tbl_name, bool_arg))
+                if arg_hit is not None:
+                    own_fields_raw[canon].extend(arg_hit[0])
+                    classes[canon].unresolved_field_refs.update(arg_hit[1])
+                else:
+                    classes[canon].unresolved_field_refs.add(f"{tbl_name}({bool_arg})")
                 continue
             # Prefer a table declared inside the same enclosing function (never steal another function's local).
             local_tbl = local_tables.get((rel_path, sp_cls, sp_meth, tbl_name))
             if local_tbl is not None:
                 own_fields_raw[canon].extend(local_tbl.fields)
+                classes[canon].unresolved_field_refs.update(local_tbl.unresolved)
                 continue
-            # Check bool-parameterized or plain member helper on the same class.
-            if bool_arg and (sp_cls, tbl_name, bool_arg) in tables_by_qual_arg:
-                own_fields_raw[canon].extend(tables_by_qual_arg[(sp_cls, tbl_name, bool_arg)])
-                continue
+            # Check plain member helper on the same class.
             member_fields = tables_by_qual_name.get((sp_cls, tbl_name))
             if member_fields is not None:
                 own_fields_raw[canon].extend(member_fields)
+                classes[canon].unresolved_field_refs.update(unres_by_qual_name.get((sp_cls, tbl_name), ()))
                 continue
             # Otherwise check file-scope tables in the same translation unit.
             file_tbl = file_scope_tables.get((rel_path, tbl_name))
             if file_tbl is not None:
                 own_fields_raw[canon].extend(file_tbl.fields)
+                classes[canon].unresolved_field_refs.update(file_tbl.unresolved)
                 continue
             # Otherwise check same-file free FieldParse helper functions, then unique cross-file non-static helpers.
             fn_fields = free_fn_tables_by_file.get((rel_path, tbl_name))
             if fn_fields is not None:
                 own_fields_raw[canon].extend(fn_fields)
+                classes[canon].unresolved_field_refs.update(free_fn_unres_by_file.get((rel_path, tbl_name), ()))
                 continue
             pub_list = public_free_fn_tables.get(tbl_name)
             if pub_list is not None and len(pub_list) == 1:
-                own_fields_raw[canon].extend(pub_list[0])
+                own_fields_raw[canon].extend(pub_list[0][0])
+                classes[canon].unresolved_field_refs.update(pub_list[0][1])
                 continue
             classes[canon].unresolved_field_refs.add(tbl_name)
 
     # Resolve inheritance chains with cycle protection (skip caching truncated cycle results).
-    resolved_cache: dict[str, list[str]] = {}
+    resolved_cache: dict[str, tuple[list[str], set[str]]] = {}
 
-    def _resolve_fields(canon: str, visiting: set[str]) -> tuple[list[str], bool]:
+    def _resolve_fields(canon: str, visiting: set[str]) -> tuple[list[str], set[str], bool]:
         if canon in resolved_cache:
-            return resolved_cache[canon], False
+            cached_fields, cached_unres = resolved_cache[canon]
+            return cached_fields, cached_unres, False
         if canon in visiting:
-            return [], True
+            return [], set(), True
         visiting.add(canon)
         combined: list[str] = []
+        combined_unres: set[str] = set(classes[canon].unresolved_field_refs) if canon in classes else set()
         hit_cycle = False
         for parent in sorted(parent_calls.get(canon, ())):
-            parent_fields, parent_cycled = _resolve_fields(parent, visiting)
+            parent_fields, parent_unres, parent_cycled = _resolve_fields(parent, visiting)
             combined.extend(parent_fields)
+            combined_unres.update(parent_unres)
             hit_cycle = hit_cycle or parent_cycled
         combined.extend(own_fields_raw.get(canon, ()))
         visiting.remove(canon)
         deduped = _unescape_c_string_list(combined)
         if not hit_cycle:
-            resolved_cache[canon] = deduped
-        return deduped, hit_cycle
+            resolved_cache[canon] = (deduped, combined_unres)
+        return deduped, combined_unres, hit_cycle
 
     for canon in sorted(classes):
         info = classes[canon]
         info.own_fields = _unescape_c_string_list(own_fields_raw.get(canon, ()))
-        info.fields, _ = _resolve_fields(canon, set())
+        info.fields, resolved_unres, _ = _resolve_fields(canon, set())
+        info.unresolved_field_refs = set(resolved_unres)
 
     return classes
 
@@ -1087,7 +1158,7 @@ def load_module_status(path: Path) -> list[ModuleStatusRow]:
         raise ParityError(f"Failed to read module_status.tsv {path}: {exc}") from exc
 
     rows: list[ModuleStatusRow] = []
-    seen_classes: set[str] = set()
+    seen_canons: dict[str, str] = {}
     saw_data = False
     for lineno, raw_line in enumerate(text.splitlines(), start=1):
         line = raw_line.strip("\r")
@@ -1113,9 +1184,12 @@ def load_module_status(path: Path) -> list[ModuleStatusRow]:
             raise ParityError(
                 f"Unknown status {status!r} in module_status.tsv at {path}:{lineno} (expected one of {', '.join(VALID_STATUSES)})"
             )
-        if cls in seen_classes:
-            raise ParityError(f"Duplicate class {cls!r} in module_status.tsv at {path}:{lineno}")
-        seen_classes.add(cls)
+        canon = canonical_name(cls)
+        if canon in seen_canons:
+            raise ParityError(
+                f"Duplicate canonical class {canon!r} ({seen_canons[canon]!r} vs {cls!r}) in module_status.tsv at {path}:{lineno}"
+            )
+        seen_canons[canon] = cls
         saw_data = True
         typed, ai, drawkind = (c.strip() for c in cols[3:6]) if len(cols) == 6 else ("", "", "")
         rows.append(ModuleStatusRow(cls=cls, mod_type=mod_type, status=status, typed=typed, ai=ai, drawkind=drawkind))
@@ -1234,7 +1308,7 @@ def build_report(
         canon = canonical_name(row.cls)
         eng = engine_classes.get(canon)
         dec = decomp_classes.get(canon)
-        has_decomp = dec is not None and (bool(dec.fields) or bool(dec.methods))
+        has_decomp = dec is not None and (bool(dec.fields) or bool(dec.methods) or bool(dec.unresolved_field_refs))
         eng_fields = eng.fields if eng else []
         dec_fields = dec.fields if dec else []
         missing_fields, extra_engine_fields = _diff_fields(dec_fields, eng_fields)
@@ -1248,13 +1322,13 @@ def build_report(
 
         eng_unres = sorted(eng.unresolved_field_refs) if eng else []
         dec_unres = sorted(dec.unresolved_field_refs) if dec else []
-        engine_fields_unverified = bool(eng_unres)
+        fields_unverified = bool(eng_unres or dec_unres)
 
         st_bucket = by_status[row.status]
         st_bucket["total"] += 1
         if has_decomp:
             st_bucket["with_decomp"] += 1
-        if not engine_fields_unverified:
+        if not fields_unverified:
             st_bucket["missing_fields"] += len(missing_fields)
             total_missing_fields_all += len(missing_fields)
             if row.status in ("ported", "parsed-only"):
@@ -1277,7 +1351,7 @@ def build_report(
             "decomp_field_count": len(dec_fields),
             "missing_fields": missing_fields,
             "extra_engine_fields": extra_engine_fields,
-            "engine_fields_unverified": engine_fields_unverified,
+            "fields_unverified": fields_unverified,
             "engine_method_count": len(eng_methods),
             "decomp_method_count": len(dec_methods),
             "missing_methods": missing_methods,
@@ -1298,10 +1372,12 @@ def build_report(
         if only_lower and only_lower not in canon.lower():
             continue
         dec = decomp_classes[canon]
-        if not dec.fields and not dec.methods:
+        if not dec.fields and not dec.methods and not dec.unresolved_field_refs:
             continue
         eng = engine_classes.get(canon)
         missing_fields, extra_engine_fields = _diff_fields(dec.fields, eng.fields if eng else [])
+        extra_eng_unres = sorted(eng.unresolved_field_refs) if eng else []
+        extra_dec_unres = sorted(dec.unresolved_field_refs)
         extra_entry: dict[str, object] = {
             "class": canon,
             "has_engine": eng is not None,
@@ -1311,6 +1387,9 @@ def build_report(
             "engine_field_count": len(eng.fields) if eng else 0,
             "missing_fields": missing_fields,
             "extra_engine_fields": extra_engine_fields,
+            "fields_unverified": bool(extra_eng_unres or extra_dec_unres),
+            "unresolved_engine_field_refs": extra_eng_unres,
+            "unresolved_decomp_field_refs": extra_dec_unres,
             "decomp_method_count": len(dec.methods),
             "engine_method_count": len(eng.methods) if eng else 0,
         }
@@ -1382,7 +1461,7 @@ def render_markdown(report: dict[str, object]) -> str:
     ])
     if summary.get("unverified_engine_field_refs") or summary.get("unverified_decomp_field_refs"):
         lines.append(
-            f"- `unverified`: unresolved `p.add(...)` field table refs — "
+            f"- `unverified`: unresolved field-parse refs — "
             f"engine: **{summary['unverified_engine_field_refs']}**, "
             f"decomp: **{summary['unverified_decomp_field_refs']}**"
         )
@@ -1391,7 +1470,7 @@ def render_markdown(report: dict[str, object]) -> str:
     # Section 2: Top ported / parsed-only modules with missing FieldParse fields
     field_gaps = [
         m for m in modules
-        if m["status"] in ("ported", "parsed-only") and m["missing_fields"] and not m.get("engine_fields_unverified")
+        if m["status"] in ("ported", "parsed-only") and m["missing_fields"] and not m.get("fields_unverified")
     ]
     field_gaps.sort(key=lambda m: (-len(m["missing_fields"]), m["class"]))  # type: ignore[arg-type]
     lines.extend([
