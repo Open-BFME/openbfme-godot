@@ -270,7 +270,8 @@ public:
 	// run-ahead's one is at least earlyLeadMs() away executes on that frame, and that frame's FRAMEINFO goes out only once it is closer than the lead
 	void setFrameDue(UnsignedInt frame, std::uint32_t msFromNow);
 	// the time a FRAMEINFO needs to reach every peer before its frame runs there: the planned one-way latency to the farthest peer + NetworkRunAheadSlack
-	// percent + a margin; -1 while a peer's round trip is unknown (no early orders then)
+	// percent + a margin; -1 while a connected remote peer's round trip is unknown (no early orders then); 1 ms when no remote peer is connected (e.g. a
+	// solo online match vs AI or the last remaining player), keeping early orders open until the frame itself becomes due (until == 0)
 	long long earlyLeadMs() const;
 	unsigned long long earlyOrdersSent() const { return m_earlyOrders; }
 	// lane MP-2: the run-ahead this peer uses now, and how often the adaptation changed it
