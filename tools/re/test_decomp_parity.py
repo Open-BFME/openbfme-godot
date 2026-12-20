@@ -158,6 +158,16 @@ static const FieldParse kSharedDieMux[] = {
 const FieldParse *SharedDieMuxFieldParse() {
     return kSharedDieMux;
 }
+
+namespace HelperTables {
+const FieldParse *extraHelper() {
+    static const FieldParse t[] = {
+        { "NamespacedHelperField", INI::parseReal, nullptr, 0 },
+        { nullptr, nullptr, nullptr, 0 }
+    };
+    return t;
+}
+}
 """,
     )
     _write(
@@ -192,14 +202,25 @@ void DerivedUpgradeModuleData::buildFieldParse(MultiIniFieldParse &p) {
     p.add(kDerivedUpgrade);
     p.add(SharedDieMuxFieldParse(), 0);
 }
+#define DM_ROWS(T) \
+    { "DieMuxA", INI::parseBool, nullptr, 0 }, \
+    { "DieMuxB", INI::parseInt, nullptr, 0 }
+#define OBJ_ROWS \
+    { "ObjectMacroField", INI::parseReal, nullptr, 0 }
 static const FieldParse kQualifiedUser[] = {
+    DM_ROWS(QualifiedUserModuleData),
+    OBJ_ROWS,
     { "SpawnCount", INI::parseInt, nullptr, 0 },
     ROW_MACRO("MacroField", INI::parseReal, m_macro),
+    FIELD_MACRO(QualifiedUserModuleData, "SecondArgField", m_second),
     { nullptr, nullptr, nullptr, 0 }
 };
+#undef DM_ROWS
+#undef OBJ_ROWS
 void QualifiedUserModuleData::buildFieldParse(MultiIniFieldParse &p) {
     UpgradeBaseModuleData::buildBaseFieldParse(p);
     p.add(kQualifiedUser);
+    p.add(HelperTables::extraHelper());
 }
 """,
     )
@@ -218,7 +239,17 @@ void QualifiedUserModuleData::buildFieldParse(MultiIniFieldParse &p) {
     assert "ShouldNotBeAClass" not in classes
     assert classes["UpgradeBase"].fields == ["TriggeredBy", "Permanent"]
     assert classes["DerivedUpgrade"].fields == ["TriggeredBy", "Permanent", "BonusLevel", "DeathTypes", "ExemptStatus"]
-    assert classes["QualifiedUser"].fields == ["TriggeredBy", "Permanent", "SpawnCount", "MacroField"]
+    assert classes["QualifiedUser"].fields == [
+        "TriggeredBy",
+        "Permanent",
+        "DieMuxA",
+        "DieMuxB",
+        "ObjectMacroField",
+        "SpawnCount",
+        "MacroField",
+        "SecondArgField",
+        "NamespacedHelperField",
+    ]
 
 
 def test_case_insensitive_field_diff_and_method_extraction(tmp_path: Path):
@@ -258,7 +289,7 @@ void ActiveBody::onlyInDecomp() {}
 
     _make_minimal_repo(
         repo,
-        "ActiveBody\tBehavior\tported\n\nMissingMod\tBehavior\tmissing\n",
+        "ActiveBodyModuleData\tBehavior\tported\n\nMissingMod\tBehavior\tmissing\n",
         {
             "engine/src/GameLogic/ActiveBody.cpp": """
 // RW 0x8C3841, BFME2 0x8C1000
@@ -298,7 +329,10 @@ void ActiveBody::engineHelper() {}
         "missing_methods": 0,
     }
 
-    mod = next(m for m in report["modules"] if m["class"] == "ActiveBody")
+    mod = next(m for m in report["modules"] if m["class"] == "ActiveBodyModuleData")
+    assert mod["has_engine"] is True
+    assert mod["has_decomp"] is True
+    assert report["extra_decomp_classes"] == []
     assert mod["missing_fields"] == ["MissingInEngine"]
     assert mod["extra_engine_fields"] == ["ExtraInEngine"]
     assert mod["missing_methods"] == ["onDamageTaken", "onlyInDecomp"]

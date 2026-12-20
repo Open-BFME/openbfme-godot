@@ -159,6 +159,11 @@ _P_ADD_RE = re.compile(
 _PARENT_BUILD_RE = re.compile(r"\b([A-Za-z_]\w*)::(?:buildFieldParse|buildBaseFieldParse)\s*\(")
 _UNQUALIFIED_BUILD_BASE_RE = re.compile(r"(?<!::)\bbuildBaseFieldParse\s*\(")
 _RETURN_IDENT_RE = re.compile(r"\breturn\s+(?:&?\s*)?([A-Za-z_]\w*)\s*;")
+_NAMESPACE_RE = re.compile(r"\bnamespace\s+([A-Za-z_]\w*)\s*\{")
+_PP_DIRECTIVE_RE = re.compile(
+    r"^[ \t]*#[ \t]*(define|undef)[ \t]+([A-Za-z_]\w*)(?:\(([^)\n]*)\))?[ \t]*((?:[^\n\\]|\\\r?\n|\\[^\r\n])*)",
+    re.MULTILINE,
+)
 _RW_CITE_RE = re.compile(r"\bRW\s+0x[0-9A-Fa-f]{4,8}\b")
 _BFME2_CITE_RE = re.compile(r"\bBFME2\s+0x[0-9A-Fa-f]{4,8}\b")
 
@@ -251,7 +256,98 @@ def _find_matching_delim(text: str, open_idx: int, open_ch: str, close_ch: str) 
     return -1
 
 
-def _extract_table_fields(body: str) -> list[str]:
+def _split_top_level_args(text: str) -> list[str]:
+    """Split comma-separated macro/call arguments respecting quotes, parens, and braces."""
+    args: list[str] = []
+    depth_paren = 0
+    depth_brace = 0
+    start = 0
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"' or ch == "'":
+            quote = ch
+            i += 1
+            while i < n:
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "(":
+            depth_paren += 1
+        elif ch == ")" and depth_paren > 0:
+            depth_paren -= 1
+        elif ch == "{":
+            depth_brace += 1
+        elif ch == "}" and depth_brace > 0:
+            depth_brace -= 1
+        elif ch == "," and depth_paren == 0 and depth_brace == 0:
+            args.append(text[start:i].strip())
+            start = i + 1
+        i += 1
+    tail = text[start:].strip()
+    if tail or args:
+        args.append(tail)
+    return args
+
+
+def _collect_macro_events(text: str) -> list[tuple[int, str, str, list[str] | None, str]]:
+    """Collect (#define / #undef) events in source order for FieldParse row-macro expansion."""
+    events: list[tuple[int, str, str, list[str] | None, str]] = []
+    for m in _PP_DIRECTIVE_RE.finditer(text):
+        kind = m.group(1)
+        name = m.group(2)
+        raw_params = m.group(3)
+        raw_body = m.group(4) or ""
+        if kind == "undef":
+            events.append((m.start(), "undef", name, None, ""))
+            continue
+        body = re.sub(r"\\\r?\n", " ", raw_body).strip()
+        params = [p.strip() for p in raw_params.split(",") if p.strip()] if raw_params is not None else None
+        events.append((m.start(), "define", name, params, body))
+    return events
+
+
+def _active_macros_at(
+    events: list[tuple[int, str, str, list[str] | None, str]],
+    pos: int,
+) -> dict[str, tuple[list[str] | None, str]]:
+    active: dict[str, tuple[list[str] | None, str]] = {}
+    for ev_pos, kind, name, params, body in events:
+        if ev_pos > pos:
+            break
+        if kind == "undef":
+            active.pop(name, None)
+        else:
+            active[name] = (params, body)
+    return active
+
+
+def _expand_macro_body(params: list[str], body: str, args: list[str]) -> str:
+    """Substitute macro parameters into body (only outside string literals when non-matching)."""
+    if not params:
+        return body
+    mapping = {p: args[idx] for idx, p in enumerate(params) if idx < len(args)}
+    if not mapping:
+        return body
+    token_re = re.compile(
+        r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|\b('
+        + "|".join(re.escape(p) for p in mapping)
+        + r")\b"
+    )
+    return token_re.sub(lambda mm: mapping[mm.group(1)] if mm.group(1) else mm.group(0), body)
+
+
+def _extract_table_fields(
+    body: str,
+    macros: dict[str, tuple[list[str] | None, str]] | None = None,
+    depth: int = 0,
+) -> list[str]:
     """Extract string field names from a FieldParse initializer body (brace rows and row macros)."""
     fields: list[str] = []
     i = 0
@@ -276,7 +372,7 @@ def _extract_table_fields(body: str) -> list[str]:
                 break
             entry = body[i + 1 : end].strip()
             if entry:
-                first_arg = entry.split(",", 1)[0].strip()
+                first_arg = _split_top_level_args(entry)[0]
                 m = _STRING_LITERAL_RE.fullmatch(first_arg)
                 if m:
                     fields.append(m.group(1))
@@ -286,6 +382,7 @@ def _extract_table_fields(body: str) -> list[str]:
             j = i + 1
             while j < n and (body[j].isalnum() or body[j] == "_"):
                 j += 1
+            ident = body[i:j]
             k = j
             while k < n and body[k].isspace():
                 k += 1
@@ -294,13 +391,26 @@ def _extract_table_fields(body: str) -> list[str]:
                 if end == -1:
                     break
                 entry = body[k + 1 : end].strip()
-                if entry:
-                    first_arg = entry.split(",", 1)[0].strip()
-                    m = _STRING_LITERAL_RE.fullmatch(first_arg)
-                    if m:
-                        fields.append(m.group(1))
+                args = _split_top_level_args(entry) if entry else []
+                macro_def = macros.get(ident) if macros else None
+                if macro_def is not None and macro_def[0] is not None and depth < 4:
+                    expanded = _expand_macro_body(macro_def[0], macro_def[1], args)
+                    sub_macros = {mk: mv for mk, mv in macros.items() if mk != ident} if macros else None
+                    fields.extend(_extract_table_fields(expanded, sub_macros, depth + 1))
+                else:
+                    # Unknown/header-defined row macro (e.g. FIELD(T, "Name", ...) or LIGHT_ROW("Name", ...)):
+                    # scan arguments for the first string literal field name.
+                    for arg in args:
+                        m = _STRING_LITERAL_RE.fullmatch(arg)
+                        if m:
+                            fields.append(m.group(1))
+                            break
                 i = end + 1
                 continue
+            macro_def = macros.get(ident) if macros else None
+            if macro_def is not None and macro_def[0] is None and depth < 4:
+                sub_macros = {mk: mv for mk, mv in macros.items() if mk != ident} if macros else None
+                fields.extend(_extract_table_fields(macro_def[1], sub_macros, depth + 1))
             i = j
             continue
         i += 1
@@ -387,6 +497,29 @@ def _extract_functions(text: str) -> list[FunctionSpan]:
             continue
         spans.append(FunctionSpan(cls=cls, method=method, start=m.start(), body_start=open_idx, body_end=close_idx))
     return spans
+
+
+def _extract_namespaces(text: str) -> list[tuple[str, int, int]]:
+    """Return (namespace_name, body_start, body_end) spans for named namespaces."""
+    spans: list[tuple[str, int, int]] = []
+    for m in _NAMESPACE_RE.finditer(text):
+        open_idx = m.end() - 1
+        close_idx = _find_matching_brace(text, open_idx)
+        if close_idx != -1:
+            spans.append((m.group(1), open_idx, close_idx))
+    return spans
+
+
+def _enclosing_namespace(ns_spans: list[tuple[str, int, int]], pos: int) -> str:
+    best_name = ""
+    best_len = -1
+    for name, start, end in ns_spans:
+        if start <= pos <= end:
+            span_len = end - start
+            if best_len == -1 or span_len < best_len:
+                best_name = name
+                best_len = span_len
+    return best_name
 
 
 def _extract_free_fieldparse_fns(text: str) -> list[FunctionSpan]:
@@ -583,6 +716,8 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
         cleaned = strip_comments(raw)
 
         file_canon_classes: set[str] = set()
+        macro_events = _collect_macro_events(cleaned)
+        ns_spans = _extract_namespaces(cleaned)
         in_class_methods, inline_fp_spans, base_pairs = _extract_in_class_info(cleaned)
         fn_spans = _extract_functions(cleaned) + inline_fp_spans
         free_fp_spans = _extract_free_fieldparse_fns(cleaned)
@@ -632,7 +767,8 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             if close_idx == -1:
                 continue
             body = cleaned[open_idx + 1 : close_idx]
-            fields = _extract_table_fields(body)
+            active_macros = _active_macros_at(macro_events, tbl_m.start())
+            fields = _extract_table_fields(body, active_macros)
             enc = _enclosing_function(all_fn_spans, tbl_m.start())
             enc_cls = enc.cls if enc else ""
             enc_method = enc.method if enc else ""
@@ -652,6 +788,9 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             if not enc_cls and enc_method:
                 # Free helper function returning const FieldParse * (e.g. tunnelFieldParse()).
                 free_fn_tables_by_file[(rel_path, enc_method)].extend(fields)
+                enc_ns = _enclosing_namespace(ns_spans, enc.start) if enc is not None else ""
+                if enc_ns:
+                    tables_by_qual_name[(enc_ns, enc_method)].extend(fields)
                 if enc is not None and not enc.is_static:
                     file_public_free_fns[enc_method].extend(fields)
             if qualifier:
@@ -667,6 +806,7 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
         # Free helper functions that return a file-scope FieldParse table (e.g. DieMuxContainFieldParse() { return kDieMuxParse; }).
         for sp in free_fp_spans:
             body = cleaned[sp.body_start + 1 : sp.body_end]
+            sp_ns = _enclosing_namespace(ns_spans, sp.start)
             for ret_m in _RETURN_IDENT_RE.finditer(body):
                 ident = ret_m.group(1)
                 if (rel_path, "", sp.method, ident) in local_tables:
@@ -674,6 +814,8 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 file_tbl = file_scope_tables.get((rel_path, ident))
                 if file_tbl is not None:
                     free_fn_tables_by_file[(rel_path, sp.method)].extend(file_tbl.fields)
+                    if sp_ns:
+                        tables_by_qual_name[(sp_ns, sp.method)].extend(file_tbl.fields)
                     if not sp.is_static:
                         file_public_free_fns[sp.method].extend(file_tbl.fields)
 
@@ -725,6 +867,16 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 qual_fields = tables_by_qual_name.get((qual, tbl_name))
                 if qual_fields:
                     own_fields_raw[canon].extend(qual_fields)
+                    continue
+                # Fallback for qualified calls to free FieldParse helpers (e.g. Ns::helper())
+                # whose enclosing namespace wasn't matched directly.
+                fn_fields = free_fn_tables_by_file.get((rel_path, tbl_name))
+                if fn_fields is not None:
+                    own_fields_raw[canon].extend(fn_fields)
+                    continue
+                pub_list = public_free_fn_tables.get(tbl_name)
+                if pub_list is not None and len(pub_list) == 1:
+                    own_fields_raw[canon].extend(pub_list[0])
                 continue
             # Prefer a table declared inside the same enclosing function (never steal another function's local).
             local_tbl = local_tables.get((rel_path, sp_cls, sp_meth, tbl_name))
@@ -912,9 +1064,9 @@ def build_report(
     only_lower = only.lower() if only else None
 
     filtered_rows = [
-        r for r in status_rows if not only_lower or only_lower in r.cls.lower()
+        r for r in status_rows if not only_lower or only_lower in r.cls.lower() or only_lower in canonical_name(r.cls).lower()
     ]
-    status_names = {r.cls for r in status_rows}
+    status_canons = {canonical_name(r.cls) for r in status_rows}
 
     modules: list[dict[str, object]] = []
     by_status: dict[str, dict[str, int]] = {
@@ -926,8 +1078,9 @@ def build_report(
     total_missing_methods_matched = 0
 
     for row in sorted(filtered_rows, key=lambda r: r.cls):
-        eng = engine_classes.get(row.cls)
-        dec = decomp_classes.get(row.cls)
+        canon = canonical_name(row.cls)
+        eng = engine_classes.get(canon)
+        dec = decomp_classes.get(canon)
         has_decomp = dec is not None and (bool(dec.fields) or bool(dec.methods))
         eng_fields = eng.fields if eng else []
         dec_fields = dec.fields if dec else []
@@ -975,12 +1128,12 @@ def build_report(
             "bfme2_cites": eng.bfme2_cites if eng else 0,
         }
         if xmap is not None:
-            entry["xmap"] = xmap.get(row.cls)
+            entry["xmap"] = xmap.get(canon)
         modules.append(entry)
 
     extra_decomp: list[dict[str, object]] = []
     for canon in sorted(decomp_classes):
-        if canon in status_names:
+        if canon in status_canons:
             continue
         if only_lower and only_lower not in canon.lower():
             continue
