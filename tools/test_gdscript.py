@@ -77,12 +77,13 @@ LAUNCHER_OWNERS = {
 # Fixtures, opt-in rendered walks, and the LAN child launched by start_test.gd.
 SUPPORT = {
     **dict.fromkeys(("caster_transport_walk.gd", "caster_director_walk.gd", "caster_overlay_walk.gd",
-                    "caster_pip_walk.gd", "caster_live_walk.gd", "friends_walk.gd", "social_walk.gd"),
+                    "caster_pip_walk.gd", "caster_live_walk.gd"),
                    "godot/scripts/game.gd"),
+    **dict.fromkeys(("friends_walk.gd", "social_walk.gd", "online_war_walk.gd"),
+                   "godot/scripts/online_walk.gd"),
     "social_privacy_walk.gd": "godot/tests/social_walk.gd",
     "new_game_loading_art_host.gd": "godot/tests/new_game_loading_art_test.gd",
     "online_social_node.gd": "godot/tests/online_social_node.tscn",
-    "online_war_walk.gd": "godot/scripts/game.gd",
     "smoke_checks.gd": "godot/tests/smoke_test.gd",
     "uberjoin1_lan_test.gd": "godot/tests/start_test.gd",
     "save_route_game.gd": "godot/tests/save_route_test.gd",
