@@ -2167,7 +2167,8 @@ void W3DInstancer::write_buffers()
 				continue;
 			}
 			wrote = true;
-			const bool updateShadow = m.BuffersDirty || d.PoseDirty || (d.ShadowMM.is_valid() && !d.ShadowBoxValid);
+			// consumeQueries skips HasSorted draws, so include it here when a bone-queried pose is consumed by a sorted rewrite
+			const bool updateShadow = m.BuffersDirty || d.PoseDirty || (d.Mesh->HasSorted && consumeQueries) || (d.ShadowMM.is_valid() && !d.ShadowBoxValid);
 			d.PoseDirty = false;
 			d.Dithered = 0;
 			const int bone = d.Sub->BoneIndex;
