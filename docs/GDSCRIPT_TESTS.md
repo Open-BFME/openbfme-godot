@@ -195,13 +195,13 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/bfme2camp1_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/campsave1_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/caster_director_test.gd` | `tools/caster/test_caster_godot.py` | Existing argument-aware fixture runner; its prerequisites still apply. |
-| `godot/tests/caster_director_walk.gd` | `godot/scripts/game.gd` | Support/opt-in walk, not an independently scheduled test. |
+| `godot/tests/caster_director_walk.gd` | `godot/scripts/game_replay.gd` | Support/opt-in walk, not an independently scheduled test. |
 | `godot/tests/caster_end_fixture.gd` | `tools/caster/test_caster_godot.py` | Existing argument-aware fixture runner; its prerequisites still apply. |
 | `godot/tests/caster_live_walk.gd` | `godot/scripts/game.gd` | Support/opt-in walk, not an independently scheduled test. |
 | `godot/tests/caster_overlay_test.gd` | `tools/caster/test_caster_godot.py` | Existing argument-aware fixture runner; its prerequisites still apply. |
-| `godot/tests/caster_overlay_walk.gd` | `godot/scripts/game.gd` | Support/opt-in walk, not an independently scheduled test. |
-| `godot/tests/caster_pip_walk.gd` | `godot/scripts/game.gd` | Support/opt-in walk, not an independently scheduled test. |
-| `godot/tests/caster_transport_walk.gd` | `godot/scripts/game.gd` | Support/opt-in walk, not an independently scheduled test. |
+| `godot/tests/caster_overlay_walk.gd` | `godot/scripts/game_replay.gd` | Support/opt-in walk, not an independently scheduled test. |
+| `godot/tests/caster_pip_walk.gd` | `godot/scripts/game_replay.gd` | Support/opt-in walk, not an independently scheduled test. |
+| `godot/tests/caster_transport_walk.gd` | `godot/scripts/game_replay.gd` | Support/opt-in walk, not an independently scheduled test. |
 | `godot/tests/caster_vision_test.gd` | `tools/caster/test_caster_godot.py` | Existing argument-aware fixture runner; its prerequisites still apply. |
 | `godot/tests/controller_main_menu_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/controller_menu_test.gd` | `tools/test_gdscript.py::test_game_script` | Allowlisted: controller menu mapping against a stub shell; headless, 20 s timeout. |

@@ -325,3 +325,56 @@ func run_quit(game: Node) -> void:
 		game.get_tree().quit(1)
 		return
 	await _finish_end_flow(game, faction, "end2")
+
+
+## --net-end (lanes END-1 / END-2): at --net-frames the joiner surrenders through the quit menu (Esc, Forfeit, its confirmation: MSG_SELF_DESTRUCT(false) on
+## the lockstep), both peers see the end (the joiner's defeat, the host's victory), leave by the end-game timer (lane PLAY-1) to the score screen (type 3), and its
+## Continue opens the LAN lobby again: the host hosts, the joiner joins, and a second LAN game starts and runs 20 frames
+func run_net_end_flow(game: Node, desyncs: int) -> void:
+	var ok := desyncs == 0
+	var surrender: bool = not game._net_join.is_empty()
+	if surrender:
+		await game._press_escape()
+		await game._wait_seconds(4.0)
+		var st: Dictionary = game._shell.quit_menu({"kind": "state"})
+		print("GAME NET END quit menu: ", JSON.stringify(st))
+		game._save_named("end2-lan-quitmenu")
+		ok = ok and st.get("popup_type", "") == "Forfeit" and str(st.get("disabled", [])) == str(["Save", "Load"])
+		ok = ok and await game._click_quit("Restart")
+		await game._wait_seconds(2.0)
+		game._save_named("end2-lan-surrender-confirm")
+		ok = ok and await game._click_quit("Yes")
+	var waited := 0.0
+	while waited < 40.0 and not game._world.get_end_game_state().get("shown", false):
+		await game._wait_seconds(0.25)
+		waited += 0.25
+	var es: Dictionary = game._world.get_end_game_state()
+	print("GAME NET END end screen: shown %s, victory %s, surrendered %s" % [str(es.get("shown", false)), str(es.get("victory_screen", false)), str(surrender)])
+	ok = ok and es.get("shown", false) and es.get("victory_screen", false) == (not surrender)
+	await game._wait_seconds(2.0)
+	game._save_named("end2-lan-%s" % ("defeat" if surrender else "victory"))
+	# lane PLAY-1: the end-game timer (RW 0x602FFE, 25 logic frames after the local side's VICTORY / DEFEAT) leaves the game to the score screen
+	# (MSG_CLEAR_GAME_DATA, RW 0x603533): no quit menu is needed
+	waited = 0.0
+	while game._state != game.State.SCORE and waited < 30.0:
+		await game._wait_seconds(0.25)
+		waited += 0.25
+	print("GAME END left by the end-game timer: %s after %.2f s" % [str(game._state == game.State.SCORE), waited])
+	var sd: Dictionary = game._score_report.get("score_screen", {})
+	var entries: Array = sd.get("entries", [])
+	var local_result: int = entries[0].get("result", -1) if entries.size() > 0 else -1
+	print("GAME NET END score screen type %d, entries %d, local result %d, net state '%s'" % [sd.get("type", -1), entries.size(), local_result, game._net_state])
+	ok = ok and sd.get("type", -1) == 3 and game._state == game.State.SCORE and local_result == (1 if surrender else 0)
+	await game._wait_seconds(2.0)
+	game._score_continue() # the LAN lobby again
+	waited = 0.0
+	while waited < 90.0 and not (game._state == game.State.PLAYING and game._world.net_status().get("frame", 0) >= 20):
+		await game._wait_seconds(0.25)
+		waited += 0.25
+	var ns: Dictionary = game._world.net_status()
+	print("GAME NET END next game: local slot %d, net active %s, logic frame %d, games started %d, desyncs %d" % [game._last_local_slot, str(ns.get("active", false)),
+		ns.get("frame", 0), game._games_started, ns.get("desyncs", []).size()])
+	ok = ok and game._games_started == 2 and ns.get("active", false) and ns.get("frame", 0) >= 20 and ns.get("desyncs", []).size() == 0
+	print("GAME NET END RESULT: %s" % ("ok" if ok else "FAILED"))
+	game._world.net_finish()
+	game.get_tree().quit(0 if ok else 1)
