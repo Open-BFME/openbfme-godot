@@ -456,6 +456,7 @@ class ClassInfo:
     fields: list[str] = field(default_factory=list)
     own_fields: list[str] = field(default_factory=list)
     parent_classes: set[str] = field(default_factory=set)
+    unresolved_field_refs: set[str] = field(default_factory=set)
     methods: set[str] = field(default_factory=set)
     files: set[str] = field(default_factory=set)
     rw_cites: int = 0
@@ -691,7 +692,7 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
     cpp_bases: dict[str, set[str]] = defaultdict(set)
     has_build_base_fn: set[str] = set()
     needs_base_build_parse: set[str] = set()
-    get_fp_returns: list[tuple[str, str, str]] = []  # (rel_path, cls_name, returned_ident)
+    qual_fn_returns: list[tuple[str, str, str, str]] = []  # (rel_path, cls_or_ns, method, returned_ident)
 
     def _get_class(raw_name: str, rel_path: str | None = None) -> ClassInfo:
         canon = canonical_name(raw_name)
@@ -751,7 +752,11 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                         needs_base_build_parse.add(canon)
                 if sp.method == "getFieldParse":
                     for ret_m in _RETURN_IDENT_RE.finditer(body):
-                        get_fp_returns.append((rel_path, sp.cls, ret_m.group(1)))
+                        qual_fn_returns.append((rel_path, sp.cls, sp.method, ret_m.group(1)))
+            else:
+                body = cleaned[sp.body_start + 1 : sp.body_end]
+                for ret_m in _RETURN_IDENT_RE.finditer(body):
+                    qual_fn_returns.append((rel_path, sp.cls, sp.method, ret_m.group(1)))
 
         for cls_name, method_name in in_class_methods:
             info = _get_class(cls_name, rel_path)
@@ -802,6 +807,9 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 file_canon_classes.add(info.canonical)
                 if enc_method == "getFieldParse":
                     tables_by_qual_name[(enc_cls, "getFieldParse")].extend(fields)
+            elif enc_cls and enc_method:
+                # Qualified helper method/function defining a local FieldParse table (e.g. Ns::helper() or Cls::getSubFieldParse()).
+                tables_by_qual_name[(enc_cls, enc_method)].extend(fields)
 
         # Free helper functions that return a file-scope FieldParse table (e.g. DieMuxContainFieldParse() { return kDieMuxParse; }).
         for sp in free_fp_spans:
@@ -835,14 +843,15 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
         elif tbl.enclosing_cls and tbl.enclosing_method in FIELD_PARSE_METHODS:
             own_fields_raw[canonical_name(tbl.enclosing_cls)].extend(tbl.fields)
 
-    # Associate getFieldParse() methods returning a file-scope FieldParse table.
-    for rel_path, cls_name, ident in get_fp_returns:
-        if (rel_path, cls_name, "getFieldParse", ident) in local_tables:
+    # Associate qualified helper functions/methods (including getFieldParse) returning a file-scope FieldParse table.
+    for rel_path, cls_name, meth_name, ident in qual_fn_returns:
+        if (rel_path, cls_name, meth_name, ident) in local_tables:
             continue
         file_tbl = file_scope_tables.get((rel_path, ident))
         if file_tbl is not None:
-            own_fields_raw[canonical_name(cls_name)].extend(file_tbl.fields)
-            tables_by_qual_name[(cls_name, "getFieldParse")].extend(file_tbl.fields)
+            tables_by_qual_name[(cls_name, meth_name)].extend(file_tbl.fields)
+            if meth_name == "getFieldParse":
+                own_fields_raw[canonical_name(cls_name)].extend(file_tbl.fields)
 
     # Resolve unqualified buildBaseFieldParse(p) calls through C++ base-class inheritance.
     for canon in sorted(needs_base_build_parse):
@@ -861,27 +870,25 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 stack.extend(sorted(cpp_bases.get(anc, ())))
 
     # Associate tables referenced via p.add(...) inside buildFieldParse/getFieldParse.
+    # Never silently discard a qualifier or drop an unresolved ref: record unresolved refs explicitly.
     for canon, refs in build_refs.items():
         for rel_path, sp_cls, sp_meth, qual, tbl_name in refs:
             if qual:
                 qual_fields = tables_by_qual_name.get((qual, tbl_name))
-                if qual_fields:
+                if qual_fields is not None:
                     own_fields_raw[canon].extend(qual_fields)
-                    continue
-                # Fallback for qualified calls to free FieldParse helpers (e.g. Ns::helper())
-                # whose enclosing namespace wasn't matched directly.
-                fn_fields = free_fn_tables_by_file.get((rel_path, tbl_name))
-                if fn_fields is not None:
-                    own_fields_raw[canon].extend(fn_fields)
-                    continue
-                pub_list = public_free_fn_tables.get(tbl_name)
-                if pub_list is not None and len(pub_list) == 1:
-                    own_fields_raw[canon].extend(pub_list[0])
+                else:
+                    classes[canon].unresolved_field_refs.add(f"{qual}::{tbl_name}")
                 continue
             # Prefer a table declared inside the same enclosing function (never steal another function's local).
             local_tbl = local_tables.get((rel_path, sp_cls, sp_meth, tbl_name))
             if local_tbl is not None:
                 own_fields_raw[canon].extend(local_tbl.fields)
+                continue
+            # Check member helper on the same class (e.g. p.add(getFieldParse()) or p.add(getWaitForLeaderFieldParse())).
+            member_fields = tables_by_qual_name.get((sp_cls, tbl_name))
+            if member_fields is not None:
+                own_fields_raw[canon].extend(member_fields)
                 continue
             # Otherwise check file-scope tables in the same translation unit.
             file_tbl = file_scope_tables.get((rel_path, tbl_name))
@@ -896,6 +903,8 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             pub_list = public_free_fn_tables.get(tbl_name)
             if pub_list is not None and len(pub_list) == 1:
                 own_fields_raw[canon].extend(pub_list[0])
+                continue
+            classes[canon].unresolved_field_refs.add(tbl_name)
 
     # Resolve inheritance chains with cycle protection (skip caching truncated cycle results).
     resolved_cache: dict[str, list[str]] = {}
@@ -1124,6 +1133,8 @@ def build_report(
             "decomp_method_count": len(dec_methods),
             "missing_methods": missing_methods,
             "engine_only_methods": engine_only_methods,
+            "unresolved_engine_field_refs": sorted(eng.unresolved_field_refs) if eng else [],
+            "unresolved_decomp_field_refs": sorted(dec.unresolved_field_refs) if dec else [],
             "rw_cites": eng.rw_cites if eng else 0,
             "bfme2_cites": eng.bfme2_cites if eng else 0,
         }
@@ -1158,6 +1169,8 @@ def build_report(
             extra_entry["xmap"] = xmap.get(canon)
         extra_decomp.append(extra_entry)
 
+    unverified_engine_refs = sum(len(m["unresolved_engine_field_refs"]) for m in modules)  # type: ignore[arg-type]
+    unverified_decomp_refs = sum(len(m["unresolved_decomp_field_refs"]) for m in modules)  # type: ignore[arg-type]
     summary = {
         "total_modules": len(modules),
         "by_status": by_status,
@@ -1165,6 +1178,8 @@ def build_report(
         "total_missing_fields_ported_or_parsed": total_missing_fields_ported_or_parsed,
         "total_missing_methods_matched": total_missing_methods_matched,
         "extra_decomp_class_count": len(extra_decomp),
+        "unverified_engine_field_refs": unverified_engine_refs,
+        "unverified_decomp_field_refs": unverified_decomp_refs,
         "xmap_loaded": xmap is not None,
         "filter_only": only,
     }
@@ -1215,8 +1230,14 @@ def render_markdown(report: dict[str, object]) -> str:
         f"- Missing `FieldParse` fields (all statuses): **{summary['total_missing_fields']}**",
         f"- Missing methods (matched classes): **{summary['total_missing_methods_matched']}**",
         f"- Extra decomp classes not in `module_status.tsv`: **{summary['extra_decomp_class_count']}**",
-        "",
     ])
+    if summary.get("unverified_engine_field_refs") or summary.get("unverified_decomp_field_refs"):
+        lines.append(
+            f"- `unverified`: unresolved `p.add(...)` field table refs — "
+            f"engine: **{summary['unverified_engine_field_refs']}**, "
+            f"decomp: **{summary['unverified_decomp_field_refs']}**"
+        )
+    lines.append("")
 
     # Section 2: Top ported / parsed-only modules with missing FieldParse fields
     field_gaps = [

@@ -221,6 +221,7 @@ void QualifiedUserModuleData::buildFieldParse(MultiIniFieldParse &p) {
     UpgradeBaseModuleData::buildBaseFieldParse(p);
     p.add(kQualifiedUser);
     p.add(HelperTables::extraHelper());
+    p.add(WrongNs::extraHelper());
 }
 """,
     )
@@ -250,6 +251,7 @@ void QualifiedUserModuleData::buildFieldParse(MultiIniFieldParse &p) {
         "SecondArgField",
         "NamespacedHelperField",
     ]
+    assert classes["QualifiedUser"].unresolved_field_refs == {"WrongNs::extraHelper"}
 
 
 def test_case_insensitive_field_diff_and_method_extraction(tmp_path: Path):
