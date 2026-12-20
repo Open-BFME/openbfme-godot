@@ -3,6 +3,7 @@
 
 #include "GameLogic/AI/AIGroup.h"
 
+#include "GameLogic/AI/AIGarrisonStates.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "Common/Thing/KindOfTokens.h"
 #include "GameLogic/GameLogic.h"
@@ -390,6 +391,67 @@ void AIGroup::groupMoveToPosition(const Coord3D &posIn, bool addWaypoint, Comman
 		else
 		{
 			ai->aiFollowPathAppend(dest, source);
+		}
+	}
+}
+
+void AIGroup::groupMoveToFormationSlots(const std::vector<FormationSlotGoal> &slots, CommandSourceType source, float finalAngle, bool attackMove)
+{
+	AIWorld *world = m_logic.aiWorld();
+	if (!world || slots.empty())
+	{
+		return;
+	}
+	world->noteStop(stopLine());
+	releaseWeaponLockForGroup(LOCKED_TEMPORARILY); // RW 0x77BBB7 -> 0x76FB64(1) / BFME2 0x778D37 -> 0x76D3F2(1)
+	struct AcceptedSlot
+	{
+		Object *obj;
+		AIUpdateInterface *ai;
+		Coord3D dest;
+	};
+	std::vector<AcceptedSlot> accepted;
+	accepted.reserve(slots.size());
+	// Pass 1: validate every member with pure checks (Object::isMobile RW 0x690E97 / BFME2 0x6907A1 and aiDoCommand's
+	// gate RW 0x667174) before clearing stale goal reservations so refused or immobile/disabled members keep their state
+	// and reservations intact, while accepted members clear teammates' old reservations before any unit pathfinds.
+	for (const FormationSlotGoal &slot : slots)
+	{
+		Object *o = m_logic.findObjectByID(slot.object);
+		if (!o || o->isDestroyed())
+		{
+			continue;
+		}
+		AIUpdateInterface *ai = o->getAIUpdateInterface();
+		if (!ai || !GarrisonRules::isMobile(*o))
+		{
+			continue;
+		}
+		if (!ai->allowedToRespondToCommand(source, AIUpdateInterface::kCommandUnidentifiedMove))
+		{
+			continue;
+		}
+		if (world->mapReady())
+		{
+			world->pathfinder().removeGoal(world->adapterFor(*o));
+		}
+		accepted.push_back(AcceptedSlot{ o, ai, clampWaypointPosition(slot.position) });
+	}
+	// Pass 2: issue each member's oriented move (and attack-move when flagged; RW 0x94E72B / BFME2 0x947E5C).
+	// aiMoveToPositionAndOrientate executes acceptCommand(...) once per member.
+	for (const AcceptedSlot &entry : accepted)
+	{
+		Coord3D taken;
+		if (entry.ai->aiMoveToPositionAndOrientate(entry.dest, finalAngle, source, &taken))
+		{
+			if (source == CMD_FROM_PLAYER)
+			{
+				delayMoodCheckForStealth(*entry.obj, *entry.ai);
+			}
+			if (attackMove)
+			{
+				entry.ai->armAttackMove(taken, source);
+			}
 		}
 	}
 }

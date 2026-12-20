@@ -239,27 +239,42 @@ bool AICommands::formationMove(GameLogic &logic, const GameMessage &m)
 	const auto ids=selection(logic,m.getPlayerIndex());
 	// An assistant set explicitly (setFormationAssistant: the unit tests' synthetic worlds) wins over the registered world's, so a retail
 	// world left registered by another test cannot replace it; the game sets none and uses the world's FormationAssistant.ini
-	const auto &assistant=m_formations?*m_formations:world->formations();
-	const auto slots=assistant.layout(logic,ids,type->integer,dest->location);
-	if(slots.empty()){++m_stats.rejected;return false;}
-	const float c=SimMath::cosDet(SimMath::addf32(angle->real,1.5707964f)),s=SimMath::sinDet(SimMath::addf32(angle->real,1.5707964f));
-	for(const auto &slot:slots) {
-		Coord3D position{SimMath::subf32(SimMath::addf32(dest->location.x,SimMath::mulf32(slot.offset.x,c)),SimMath::mulf32(slot.offset.y,s)),SimMath::addf32(SimMath::addf32(dest->location.y,SimMath::mulf32(slot.offset.x,s)),SimMath::mulf32(slot.offset.y,c)),0};
-		// The preview centres occupied ranks; the horde object origin need not.
-		if(const auto *object=logic.findObjectByID(slot.object)) {
-		 const auto center=FormationAssistant::rankCenter(*object);
-		 const float facingCos=SimMath::cosDet(angle->real),facingSin=SimMath::sinDet(angle->real);
-		 position.x=SimMath::subf32(position.x,SimMath::subf32(SimMath::mulf32(center.x,facingCos),SimMath::mulf32(center.y,facingSin)));
-		 position.y=SimMath::subf32(position.y,SimMath::addf32(SimMath::mulf32(center.x,facingSin),SimMath::mulf32(center.y,facingCos)));
-		}
-		position.z=logic.getGroundHeight(position.x,position.y);
-		// PR #88 review fix 4, issue #100: with the attack flag set, groupMoveToPosition arms each member's attack-move toward the slot goal its oriented
-		// move installed (RW 0x94E72B -> RW 0x770CA5), and only when that move was accepted; a refused member keeps its earlier intent
-		AIGroup group(logic,{slot.object});group.groupMoveToPosition(position,false,CMD_FROM_PLAYER,true,angle->real,attack->boolean);
+	const auto &assistant = m_formations ? *m_formations : world->formations();
+	auto slots = assistant.layout(logic, ids, type->integer, dest->location);
+	if (slots.empty())
+	{
+		++m_stats.rejected;
+		return false;
 	}
-	// MSG_DO_MOVETO_FORMATION (RW 0x77BB58) jumps to RW 0x77AAEB after either move order: the whole selection's speed matching without a leader,
-	// RW 0x77005F(0) (the slots above are ordered one member at a time; the group here is the selection's)
-	AIGroup(logic,ids).cohereMoveSpeed(false);
+	// MoveToFormationGroupOrder::rva00547CB6 (RW 0x94E585 / BFME2 0x947CB6): build -> rotate (RW 0x831CB0 / BFME2 0x82245F)
+	// -> optimizeUnits (RW 0x834CA4 / BFME2 0x82550E) -> per-unit oriented move (RotWK 2.01 adds speed matching at RW 0x77AAEB).
+	FormationAssistant::rotateSlots(slots, angle->real);
+	FormationAssistant::optimizeUnits(logic, slots, dest->location);
+	const float facingCos = SimMath::cosDet(angle->real), facingSin = SimMath::sinDet(angle->real);
+	std::vector<AIGroup::FormationSlotGoal> goals;
+	goals.reserve(slots.size());
+	for (const auto &slot : slots)
+	{
+		Coord3D position{ SimMath::addf32(dest->location.x, slot.offset.x), SimMath::addf32(dest->location.y, slot.offset.y), 0 };
+		// The preview centres occupied ranks; the horde object origin need not.
+		if (const auto *object = logic.findObjectByID(slot.object))
+		{
+			const auto center = FormationAssistant::rankCenter(*object);
+			position.x = SimMath::subf32(position.x, SimMath::subf32(SimMath::mulf32(center.x, facingCos), SimMath::mulf32(center.y, facingSin)));
+			position.y = SimMath::subf32(position.y, SimMath::addf32(SimMath::mulf32(center.x, facingSin), SimMath::mulf32(center.y, facingCos)));
+		}
+		position.z = logic.getGroundHeight(position.x, position.y);
+		goals.push_back(AIGroup::FormationSlotGoal{ slot.object, position });
+	}
+	// MSG_DO_MOVETO_FORMATION (RW 0x77BB58 / BFME2 0x778CD8): releases stale goal reservations across the whole formation
+	// before pathfinding, moves each member to its optimized slot, then matches group speeds without a leader in RotWK 2.01
+	// only (RW 0x77BBED -> 0x77AAEB -> 0x77005F(0); BFME2 1.06 jumps straight from 0x778D6D to 0x77A142 without speed matching).
+	AIGroup group(logic, ids);
+	group.groupMoveToFormationSlots(goals, CMD_FROM_PLAYER, angle->real, attack->boolean);
+	if (AIGroup::formationMoveCoheresSpeed(logic.edition()))
+	{
+		group.cohereMoveSpeed(false);
+	}
 	++m_stats.formationMoves;
 	return true;
 }
