@@ -312,7 +312,7 @@ def environments(s: dict, method: str, name: str, sub: str | None, pid: str | No
         body = json.loads(sys.stdin.read() if infile in (None, "-") else Path(infile).read_text())
         ids = {v: k for k, v in s.get("users", {}).items()}
         def login(i):
-            return ids.get(i) or next((u for u in ("Ancalgonn", "tester", "release-bot")
+            return ids.get(i) or next((u for u in ("admiraly", "tester", "release-bot")
                                        if 1000 + int(hashlib.sha256(u.lower().encode()).hexdigest()[:6], 16) == i), f"user{i}")
         rules = []
         if body.get("reviewers"):

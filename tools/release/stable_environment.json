@@ -3,7 +3,7 @@
   "environment": "stable-signing",
   "secret": "OPENBFME_STABLE_SIGNING_KEY",
   "key_label": "stable-2026",
-  "reviewers": ["Ancalgonn"],
+  "reviewers": ["admiraly"],
   "prevent_self_review": true,
   "can_admins_bypass": false,
   "deployment_branches": ["main"]
