@@ -295,7 +295,6 @@ var _perf_parts := {}
 var _perf_last := 0
 var _perf_prev_us := 0
 const DisplaySettings := preload("res://scripts/display_settings.gd") # lane OPTS-1
-const OnlineStats := preload("res://scripts/online_stats.gd") # lane ONLINECOUNT-1
 const MenuText := preload("res://scripts/menu_text.gd") # lane MENUFIX-1: OpenBFME's lines over the menus in the menus' look
 const AppIcon := preload("res://scripts/app_icon.gd") # lane OWNERFIX-3: the OpenBFME window icon (not Godot's)
 var _display: RefCounted                 # lane OPTS-1: the display settings in effect (openbfme-display.cfg)
@@ -513,6 +512,7 @@ var _menu_walk_only := "" # lane CAH-2 r2: --menu-walk-only=BUTTON (one button, 
 var _menu_walk_drop := "" # lane CAH-2 r2: --menu-walk-drop=ACTION (TEST HOOK: the host ignores that shell request, so the walk must fail)
 var _menu_walk_driver: RefCounted = null
 var _online_walk_driver: RefCounted = null
+var _online_hub_driver: RefCounted = null
 var _lan_script_driver: RefCounted = null
 var _options_shot_frames := 0
 var _lan_phase := 0
@@ -3982,276 +3982,56 @@ func _print_perf_stat(w: Dictionary) -> void:
 	print("GAME PERF STAT window %d frames=%d main %s" % [w.index, w.frames, " ".join(parts)])
 
 
-# ---- lane ONLINE-2: an online game (the lobby service's START, the relay) ------------------------------------------------------------------------------
+# ---- lane ONLINE-2 / ONLINE-4 / ONLINEHUB-1 / ONLINECOUNT-1 (scripts/game_online_hub.gd) -----------------------------------------------------------------
+
+func _online_hub() -> RefCounted:
+	if _online_hub_driver == null:
+		_online_hub_driver = load("res://scripts/game_online_hub.gd").new()
+	return _online_hub_driver
+
 
 func _online_open() -> void:
-	_online = load("res://scripts/online_lobby.gd").new()
-	_online.lobby_url = _online_lobby if not _online_lobby.is_empty() else OS.get_environment("OPENBFME_LOBBY")
-	_online.player_name = _online_name if not _online_name.is_empty() else (_net_name if _net_name != "Joiner" else "Player")
-	_online.token = OS.get_environment("OPENBFME_LOBBY_TOKEN")
-	_online.profile = _world.net_profile_digest()
-	_online.mode = "uber" if _world.simulation_profile() == "uber" else "normal" # lane UBERJOIN-1
-	_online.join_id = _online_join
-	_online.invite_id = _online_invite
-	_online.rejoin = _online_rejoin # lane ONLINE-3
-	_online.spectate = _online_spectate
-	if _online_host:
-		var slots: Array = []
-		for spec in _online_slots.split(";"):
-			var f := spec.split(":")
-			var slot := {"state": f[0]}
-			if f.size() >= 4:
-				slot.merge({"faction": int(f[1]), "color": slots.size(), "startPos": int(f[2]), "team": int(f[3])})
-			slots.append(slot)
-		_online.host_setup = {"name": "%s's game" % _online.player_name, "players": _online_players,
-			"setup": {"map": _map_key, "startingCash": 1500, "slots": slots}}
-	_online.started.connect(_on_online_started)
-	_online.failed.connect(func(m: String): _fail("online: " + m))
-	_online.build_refused.connect(_on_online_build_refused) # lane JOINVER-1
-	_online.notice.connect(func(m: String): Release._message(m, "Online notice", "", false))
-	_online_report_panel(_online.lobby_url)
-	_online.report_context.connect(func(context: Dictionary): _online_reports.set_context(context))
-	add_child(_online)
-	print("GAME ONLINE lobby %s, profile %s, %s" % [_online.lobby_url, _online.profile, "rejoin" if _online_rejoin else ("spectate " + _online_join) if _online_spectate else ("join " + _online_join) if not _online_join.is_empty() else "host"])
-	_online.begin()
+	_online_hub().online_open(self)
 
 
-# ---- lane ONLINE-4: the online screens (OnlineShell.apt on the lobby service) -----------------------------------------------------------------------------
-
-## The lobby the online screens use: --online-lobby, OPENBFME_LOBBY, Options.ini's OpenBFMEOnlineLobby, then the release default
-# ---- lane ONLINEHUB-1: the platform API, the game records and the results ----------------------------------------------------------------------
-
-func _platform_base_url() -> String:
-	if not _platform_url.is_empty():
-		return _platform_url
-	var env := OS.get_environment("OPENBFME_PLATFORM")
-	if not env.is_empty():
-		return env
-	var configured: String = str(_shell.get_options().get("OpenBFMEPlatformUrl", ""))
-	return configured if not configured.is_empty() else PLATFORM_DEFAULT_URL
-
-
-## the install id (platform-api.md: 128 random bits, made once, kept in the user data folder); never printed whole
-func _platform_install_id() -> String:
-	if FileAccess.file_exists(INSTALL_ID_FILE):
-		var kept := FileAccess.get_file_as_string(INSTALL_ID_FILE).strip_edges()
-		var ok := kept.length() == 32
-		for c in kept:
-			ok = ok and "0123456789abcdef".contains(c)
-		if ok:
-			return kept
-		printerr("GAME PLATFORM the kept install id is not 32 hex digits: a new one is made")
-	var id := Crypto.new().generate_random_bytes(16).hex_encode()
-	var f := FileAccess.open(INSTALL_ID_FILE, FileAccess.WRITE)
-	if f == null:
-		printerr("GAME PLATFORM the install id could not be kept: ", error_string(FileAccess.get_open_error()))
-	else:
-		f.store_string(id)
-	return id
-
-
-## the client metadata every platform write carries (docs/PLATFORM_API.md): windows / linux / macos and the game's version tag, sent exactly (1 .. 64
-## characters; "" when the platform is none of the three: the platform client then refuses every write by name)
-func _platform_client_name() -> String:
-	match OS.get_name():
-		"Windows":
-			return "windows"
-		"Linux":
-			return "linux"
-		"macOS":
-			return "macos"
-	return ""
-
-
-func _platform_client_version() -> String:
-	var v: String = str(Release.info.version()) if Release.info != null else ""
-	return v.substr(0, 64) if not v.is_empty() else "unknown"
-
-
-func _share_results() -> bool:
-	return str(_shell.get_options().get("OpenBFMEShareResults", "yes")).to_lower() != "no"
-
-
-## the records of the games this installation played (the STATS pages) and the platform client with its transport. Nothing is sent from here: a
-## request goes out only when the player opens an online page or a LAN / online game ends (and shares results)
 func _platform_setup() -> void:
-	if _platform_ready:
-		return
-	_platform_ready = true
-	var text := FileAccess.get_file_as_string(RECORDS_FILE) if FileAccess.file_exists(RECORDS_FILE) else ""
-	var rr: Dictionary = _shell.set_game_records(text)
-	print("GAME RECORDS: %d games recorded, %d lines refused" % [int(rr.get("count", 0)), (rr.get("rejected", []) as Array).size()])
-	for why in rr.get("rejected", []):
-		printerr("GAME RECORDS refused: ", why)
-	_platform_configure()
-	var url := _platform_base_url()
-	_platform_http = load("res://scripts/online_http.gd").new()
-	_platform_http.name = "PlatformHttp"
-	_platform_http.kind = "platform"
-	_platform_http.shell = _shell
-	_platform_http.lobby_url = url
-	add_child(_platform_http)
-	print("GAME PLATFORM: %s" % url)
+	_online_hub().platform_setup(self)
 
 
 func _platform_configure() -> void:
-	var name := _online_saved_name if not _online_saved_name.is_empty() else str(_shell.get_options().get("OpenBFMEOnlineName", ""))
-	var opts := {"base_url": _platform_base_url(), "install": _platform_install_id(), "nick": name, "share_results": _share_results(),
-		"client_platform": _platform_client_name(), "client_version": _platform_client_version()}
-	if not OS.get_environment("OPENBFME_PLATFORM_RETRY_S").is_empty():
-		opts["result_retry_s"] = int(OS.get_environment("OPENBFME_PLATFORM_RETRY_S")) # the tests' short retry (tools/platform_fake/test_onlinehub1_game.py)
-	var r: Dictionary = _shell.set_platform(opts)
-	if not r.get("ok", false):
-		printerr("GAME PLATFORM error: ", r.get("error", ""))
+	_online_hub().platform_configure(self)
 
-
-var _platform_sharing := true
 
 func _platform_tick() -> void:
-	# the Options row "Share my game results for statistics": turned off, the results queued or waiting for their retry are dropped at once
-	var share := _share_results()
-	if share != _platform_sharing:
-		_platform_sharing = share
-		_shell.set_share_results(share)
-		print("GAME PLATFORM sharing results: ", share)
-	for e in _shell.platform_events():
-		if e.kind == "result_sent":
-			print("GAME PLATFORM result sent: game %s" % e.id)
-		elif e.kind == "result_dropped":
-			printerr("GAME PLATFORM result not sent: game %s: %s" % [e.id, e.text])
+	_online_hub().platform_tick(self)
 
 
-## what the score screen will record: the kind of game and its id (a LAN game's id is the same on every peer: made from the shared start message)
 func _hub_begin(message: Dictionary) -> void:
-	_game_start_unix = int(Time.get_unix_time_from_system())
-	_last_game_online = not _hub_online.is_empty() # DEVINPR-1 (review of WP-C)
-	if not _hub_online.is_empty():
-		_hub_kind = "online"
-		_hub_game_id = str(_hub_online.get("id", ""))
-		_hub_online = {}
-	elif _game_kind == "lan":
-		_hub_kind = "lan"
-		var names := PackedStringArray()
-		for sl in message.get("slots", []):
-			names.append(str(sl.get("name", "")))
-		_hub_game_id = "lan-" + ("%s|%s|%s" % [str(message.get("seed", 0)), str(message.get("map", "")), "|".join(names)]).sha256_text().substr(0, 32)
-	elif _game_kind == "skirmish" or _game_kind == "restart":
-		_hub_kind = "skirmish"
-		_hub_game_id = "sk-" + Crypto.new().generate_random_bytes(8).hex_encode()
-	else:
-		_hub_kind = ""
-		_hub_game_id = ""
+	_online_hub().hub_begin(self, message)
 
 
-## the score screen opened: the game is recorded (user://game_records.jsonl) and, for a LAN or online game the player shares, reported in the background
 func _record_finished_game(r: Dictionary) -> void:
-	var base: Dictionary = r.get("record", {})
-	if base.is_empty() or _hub_kind.is_empty() or not _platform_ready:
-		print("GAME RECORD: not recorded (%s)" % ("an observer, a replay or no game record" if base.is_empty() else "not a skirmish, LAN or online game"))
-		return
-	base["id"] = _hub_game_id
-	base["kind"] = _hub_kind
-	base["mode"] = _world.simulation_profile() if _world.has_method("simulation_profile") else "faithful"
-	base["end"] = int(Time.get_unix_time_from_system())
-	base["start"] = mini(_game_start_unix, base.end - int(base.get("duration_s", 0))) # the service: duration_s is at most end - start + 300
-	_platform_configure() # the share option as it is now
-	var res: Dictionary = _shell.record_game(JSON.stringify(base))
-	_hub_kind = ""
-	if not res.get("ok", false):
-		printerr("GAME RECORD error: ", res.get("error", ""))
-		return
-	if FileAccess.file_exists(RECORDS_FILE) and FileAccess.get_file_as_bytes(RECORDS_FILE).size() > RECORDS_FILE_MAX:
-		var lines := FileAccess.get_file_as_string(RECORDS_FILE).split("\n", false)
-		var keep := lines.slice(lines.size() / 2)
-		var w := FileAccess.open(RECORDS_FILE, FileAccess.WRITE)
-		if w != null:
-			w.store_string("\n".join(keep) + "\n")
-	var f := FileAccess.open(RECORDS_FILE, FileAccess.READ_WRITE if FileAccess.file_exists(RECORDS_FILE) else FileAccess.WRITE)
-	if f == null:
-		printerr("GAME RECORD error: %s cannot be written: %s" % [RECORDS_FILE, error_string(FileAccess.get_open_error())])
-		return
-	f.seek_end()
-	f.store_string(str(res.line) + "\n")
-	print("GAME RECORD %s (%s): %s" % [base.id, base.kind, "reported" if res.get("reported", false) else "not reported: " + str(res.get("not_reported", ""))])
+	_online_hub().record_finished_game(self, r)
 
 
 func _online_lobby_url() -> String:
-	if not _online_lobby.is_empty():
-		return _online_lobby
-	var env := OS.get_environment("OPENBFME_LOBBY")
-	if not env.is_empty():
-		return env
-	var opts: Dictionary = _shell.get_options()
-	var configured: String = str(opts.get("OpenBFMEOnlineLobby", ""))
-	return configured if not configured.is_empty() else ONLINE_DEFAULT_LOBBY
+	return _online_hub().online_lobby_url(self)
 
 
-## The main menu's Online (RW 0x91D7A3 pushes OnlineShell.apt): the shell's lobby client, its HTTP transport, then the screens
 func _open_online_shell() -> void:
-	_sync_simulation_profile() # the lobby compares the profile identity at the join
-	var url := _online_lobby_url()
-	var name := _online_name if not _online_name.is_empty() else str(_shell.get_options().get("OpenBFMEOnlineName", ""))
-	_online_saved_name = name
-	# lane ONLINE-4: ONLINE-3's kept lobby session (a restarted game signs in as the same player: the screens offer its running game's Rejoin)
-	var session := ""
-	if FileAccess.file_exists(ONLINE_SESSION_FILE):
-		session = FileAccess.get_file_as_string(ONLINE_SESSION_FILE).strip_edges()
-	_online_saved_session = session
-	var options: Dictionary = load("res://scripts/online_identity.gd").identity()
-	if options.has("error"):
-		_fail("online screens: " + str(options.error))
-		return
-	options.merge({"lobby_url": url, "remembered_name": name, "session_token": session, "build": load("res://scripts/online_identity.gd").build_info()})
-	var r: Dictionary = _shell.set_online(_world, options)
-	if not r.ok:
-		_fail("online screens: " + str(r.get("error", "")))
-		return
-	if _online_http != null:
-		_online_http.queue_free()
-	_online_http = load("res://scripts/online_http.gd").new()
-	_online_http.name = "OnlineHttp"
-	_online_http.shell = _shell
-	_online_http.lobby_url = url
-	add_child(_online_http)
-	_online_report_panel(url)
-	if _online_social != null:
-		_online_social.queue_free()
-	_online_social = load("res://scripts/online_social.gd").new()
-	_online_social.shell = _shell
-	_online_social.reports = _online_reports
-	add_child(_online_social)
-	print("GAME ONLINE screens: lobby %s (online play is a test feature)" % url)
-	_online_test_note()
-	if not _shell.shell_push("OnlineShell.apt"):
-		_fail("the shell refused OnlineShell.apt: " + str(_shell.get_shell_report().errors))
+	_online_hub().open_online_shell(self)
 
 
-func _online_report_panel(url: String) -> void:
-	if _online_reports != null and _online_reports.lobby_url == url:
-		return
-	if _online_reports != null:
-		_online_reports.queue_free()
-	_online_reports = load("res://scripts/online_reports.gd").new()
-	_online_reports.lobby_url = url
-	add_child(_online_reports)
+func _online_count_tick() -> void:
+	_online_hub().online_count_tick(self)
 
 
-## The whole Online menu is a test feature (docs/PLAYING.md): a note in the top left corner says so while its screens are up (the retail screens keep
-## that corner free; the version corner is top right)
-func _online_test_note() -> void:
-	if _online_note != null:
-		return
-	_online_note = CanvasLayer.new()
-	_online_note.layer = 100
-	_online_note.name = "OnlineTestNote"
-	var label := Label.new()
-	label.name = "Note"
-	label.text = "Online play is a test feature"
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.set_meta("game_text", true) # the game's own text (not a developer overlay)
-	_online_note.add_child(label)
-	add_child(_online_note)
-	_style_menu_texts() # lane MENUFIX-1: the menus' look, in the top left corner under the fps counter's line
+func _online_count_show(text: String) -> void:
+	_online_hub().online_count_show(self, text)
+
+
+func _online_keep_name() -> void:
+	_online_hub().online_keep_name(self)
 
 
 ## lane MENUFIX-1: OpenBFME's own lines over the menus in the menus' look (scripts/menu_text.gd) at the window's size; again on every resize. The top
@@ -4283,108 +4063,6 @@ func _report_menu_text_errors() -> void:
 		if not _menu_text_reported.has(face):
 			_menu_text_reported[face] = true
 			push_error("GAME ERROR menu text: the archives have no %s; OpenBFME's lines over the menus use Godot's face" % face)
-
-
-## lane ONLINECOUNT-1: "N players online" (scripts/online_stats.gd). The main menu shows it in its own line, the online menu's pages under the test-feature note;
-## the count is asked for only while one of those is on top, never in a game, and not at all when the player turned it off
-func _online_count_tick() -> void:
-	var stack: PackedStringArray = _shell.shell_stack()
-	if _shell.online_status().get("signed_in", false):
-		if _stats != null:
-			_stats.set_mode("")
-		var social: Dictionary = _shell.online_social_status()
-		var stats: Dictionary = social.get("stats", {})
-		var text := OnlineStats.line(stats, stats.has("games_open")) if not str(social.get("seq", "")).is_empty() and stats.has("players") and stack.has("OnlineShell.apt") and _stats_off.is_empty() else ""
-		var ping := _online_ping_line() if stack.has("OnlineShell.apt") else ""
-		if not ping.is_empty():
-			text = ping if text.is_empty() else text + "\n" + ping
-		# lane ONLINEMENU-1: what waits in the Messenger (friend requests, invites, unread chat) or the last friends result (scripts/online_social.gd)
-		var social_line: String = _online_social.corner_line() if _online_social != null and stack.has("OnlineShell.apt") else ""
-		if not social_line.is_empty():
-			text = social_line if text.is_empty() else text + "\n" + social_line
-		if (_stats_label != null and _stats_label.text != text) or (_stats_label == null and not text.is_empty()):
-			_online_count_show(text)
-		return
-	var mode := ""
-	if _menu_revealed and stack.size() > 0:
-		# the staging room (the player is in a game of the lobby) shows no count and asks nothing: its own polls keep the player counted
-		mode = ("" if _shell.online_status().get("in_game", false) else "online") if stack.has("OnlineShell.apt") else ("menu" if stack[-1] == "MainMenu.apt" else "")
-	if _stats == null:
-		if mode.is_empty() or not _stats_off.is_empty():
-			return
-		var named := not _online_lobby.is_empty() or not OS.get_environment("OPENBFME_LOBBY").is_empty()
-		var dev := not OS.has_feature("template") or DisplayServer.get_name() == "headless" or _scripted_run()
-		var made: Dictionary = OnlineStats.start(self, _online_lobby_url(), func() -> String: return str(_shell.online_status().get("session_token", "")),
-			OS.get_cmdline_user_args(), OS.get_environment(OnlineStats.OFF_ENV), _shell.get_options(), OnlineStats.read_launcher_state(), dev and not named)
-		if made.why != "":
-			_stats_off = made.why
-			print("GAME ONLINE count: not asked for: %s" % _stats_off)
-			return
-		print("GAME ONLINE count: asked for from the lobby while the menus show; ", OnlineStats.STOP_LINE)
-		_stats = made.node
-		_stats.visible_check = func() -> bool: return DisplayServer.get_name() == "headless" or (DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_MINIMIZED and get_window().has_focus())
-		_stats.changed.connect(_online_count_show)
-		_stats.counts_changed.connect(func(c: Dictionary) -> void: _shell.online_set_counts(c)) # lane ONLINEUX-1 r2: the home page's ticker
-	_stats.set_mode(mode)
-	if _stats_label != null:
-		# lane MENUFIX-1: the online pages show it under the test-feature note
-		_stats_label.position = Vector2(_stats_label.position.x, _menu_text_top + (_menu_text_line if mode == "online" else 0.0))
-
-
-## lane ONLINEMENU-1 (owner, 2026-10-20: "the player can just see their ping on the side"): "Ping: 42 ms" under the count while signed in: the
-## round trip to the game server (the relay every game goes through; the room's, else the one the lobby names), measured every minute; Options >
-## Online's "Show my ping" turns it off
-func _online_ping_line() -> String:
-	if str(_shell.get_options().get("OpenBFMEShowPing", "yes")).to_lower() == "no":
-		return ""
-	var ping := str(_shell.online_status().get("relay_ping", ""))
-	if ping.is_empty():
-		return ""
-	return "Ping: no answer from the game server" if ping == "none" else "Ping: %s ms" % ping
-
-
-func _online_count_show(text: String) -> void:
-	if _stats_label == null:
-		var layer := CanvasLayer.new()
-		layer.layer = 100
-		layer.name = "OnlineCountLayer"
-		_stats_label = Label.new()
-		_stats_label.name = "OnlineCount"
-		_stats_label.position = Vector2(8, _menu_text_top)
-		_stats_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_stats_label.tooltip_text = "Players in OpenBFME's online lobbies and games"
-		_stats_label.set_meta("game_text", true)
-		layer.add_child(_stats_label)
-		add_child(layer)
-		_style_menu_texts() # lane MENUFIX-1
-	_stats_label.text = text
-	_stats_label.visible = not text.is_empty()
-	if _stats != null:
-		_shell.online_set_counts(_stats.counts()) # lane ONLINEUX-1: the online home page's ticker (players online, games in progress)
-	print("GAME ONLINE count shown: %s" % (text if not text.is_empty() else "(nothing)"))
-
-
-## The guest name of the last sign-in goes to Options.ini (OpenBFMEOnlineName); a scripted run never writes the player's file
-func _online_keep_name() -> void:
-	var st: Dictionary = _shell.online_status()
-	var session: String = str(st.get("session_token", ""))
-	if not session.is_empty() and session != _online_saved_session:
-		# lane ONLINE-4: the lobby session goes where ONLINE-3's rejoin reads it (also in a scripted run: the rejoin test restarts the game)
-		_online_saved_session = session
-		var f := FileAccess.open(ONLINE_SESSION_FILE, FileAccess.WRITE)
-		if f != null:
-			f.store_string(session + "\n")
-			print("GAME ONLINE lobby session kept for a rejoin")
-	var name: String = str(st.get("remembered_name", ""))
-	if name.is_empty() or name == _online_saved_name:
-		return
-	_online_saved_name = name
-	if _scripted_run():
-		print("GAME ONLINE remembered name %s (a scripted run: Options.ini not written)" % name)
-		return
-	if _shell.set_option("OpenBFMEOnlineName", name):
-		var saved: Dictionary = _shell.save_options()
-		print("GAME ONLINE remembered name %s: %s" % [name, "saved" if saved.ok else str(saved.error)])
 
 
 # ---- lane ONLINE-4 / ONLINEHUB-1: --online-walk (scripts/online_walk.gd) ---------------------------------------------------------------------------------
@@ -4430,27 +4108,7 @@ func _capture_tick() -> void:
 
 
 func _on_online_started(start_json: String) -> void:
-	# lane ONLINEHUB-1: the game's id for its record and result: the platform's match (Quick Match, tournament) or the lobby's game
-	var ps: Dictionary = _shell.platform_status()
-	var match_id := str(ps.get("match_id", ""))
-	var game_id := str(_shell.online_status().get("game_id", ""))
-	if game_id.is_empty(): # lane SOLO-3: a game started without the online screens (--online-host / --online-join): the START names the lobby's game
-		var start: Variant = JSON.parse_string(start_json)
-		game_id = str(start.get("game", "")) if start is Dictionary else ""
-	_hub_online = {"id": match_id if not match_id.is_empty() else game_id, "match": match_id,
-		"tournament": str(ps.get("tournament_id", ""))}
-	var r: Dictionary = _world.net_online(start_json)
-	print("GAME ONLINE start: ", AptMenuPlayer.online_redact(str(r)))
-	if not r.ok:
-		var why := AptMenuPlayer.online_redact(str(r.get("error", "")))
-		# Sol r1: from the online screens a START that cannot be played is a lobby error the player is told about (back at the game list); the
-		# command-line path (ONLINE-2's --online-*) has no screen to go back to
-		if _online == null and _shell.online_start_failed(why):
-			printerr("GAME ONLINE error: the START was not played: ", why)
-			return
-		_fail("online: " + why)
-		return
-	_net_state = "lobby" # net_poll reports the START as started: the LAN path loads and plays it
+	_online_hub().on_online_started(self, start_json)
 
 
 # ---- lane MP-1: a LAN game ---------------------------------------------------------------------------------------------------------------------
@@ -5030,105 +4688,17 @@ func _net_disconnect_tick(dc: Dictionary) -> void:
 		_exit_to_score_screen()
 
 
-## lane MP-2: replays. The folder (retail: Replays\ of the user data, RW 0xC2EEF0) and the file every game is recorded to (retail: GUI:LastReplay)
-func _replay_dir() -> String:
-	var dir := OS.get_user_data_dir().path_join("Replays")
-	DirAccess.make_dir_recursive_absolute(dir)
-	return dir
-
-
-func _last_replay_name() -> String:
-	var t: Dictionary = _shell.fetch_text("GUI:LastReplay")
-	var name: String = t.get("text", "")
-	return name if t.get("found", false) and not name.is_empty() else "Last Replay"
-
-
+## lane MP-2: replays & desync box (scripts/game_replay.gd)
 func _last_replay_path() -> String:
-	return _replay_dir().path_join(_last_replay_name() + ".replay")
+	return load("res://scripts/game_replay.gd").new().last_replay_path(self)
 
 
-## The main menu's Load Replay (RW 0x91C36C -> RW 0x816655(mode 2, Replay)): SaveLoad.apt's replay page with the folder's files
 func _open_replay_menu() -> void:
-	var rows: Array = []
-	for f in _world.list_replays(_replay_dir()):
-		var dt: Dictionary = Time.get_datetime_dict_from_unix_time(int(f.get("modified", 0)) + int(Time.get_time_zone_from_system().get("bias", 0)) * 60) # local time
-		var map_key: String = str(f.get("map", ""))
-		rows.append({"path": f.path, "name": str(f.file).get_basename(), "map": map_key.get_file().get_basename(),
-			"date": "%02d/%02d/%04d" % [dt.month, dt.day, dt.year], "time": "%02d:%02d" % [dt.hour, dt.minute], "compatible": f.get("profile_ok", false)})
-	_shell.set_save_load({"mode": 2, "flags": 4, "last_replay": _last_replay_name(), "replays": rows})
-	print("GAME replay menu: %d replays in %s" % [rows.size(), _replay_dir()])
-	if not _shell.shell_push("SaveLoad.apt"):
-		printerr("GAME the shell refused SaveLoad.apt: ", _shell.get_shell_report().errors)
+	load("res://scripts/game_replay.gd").new().open_replay_menu(self)
 
 
-## A replay played back: prepared like a new game (the recorded lobby message), the load screen, then the game with the recording as its frame driver
 func _begin_replay(path: String) -> void:
-	print("GAME replay: ", path)
-	if _state == State.SCORE:
-		_score_continue()
-		await _step(LEVEL_MAIN_MENU_FRAMES)
-	_sync_simulation_profile() # lane UBER-1 (review): the identity a replay is checked against is the player's current option's
-	var prep: Dictionary = _world.prepare_replay(path)
-	if not prep.ok:
-		var reason := "\n".join(prep.errors)
-		printerr("GAME replay refused: ", reason)
-		# lane DEVPORT-7: a refused replay (also one given on the command line) is named on the replay list and the game stays up
-		var name := path.get_file().get_basename()
-		if not _shell.save_load_refused(name, reason):
-			_open_replay_menu() # a command-line replay or the score screen did not start on the list
-			if not _shell.save_load_refused(name, reason):
-				_fail("could not display the replay refusal: " + reason)
-		return
-	_last_local_slot = int(prep.get("local_slot", -1))
-	_state = State.LOADING
-	_game_kind = "replay"
-	_shell_leave_for_game() # lane CAMP-2
-	var cards: Dictionary = _shell.set_load_screen_from_game(prep.resolved)
-	if cards.has("error"):
-		_fail("load screen: " + cards.error)
-		return
-	# lane MENU-1: a replay is game mode 3: GameLogic::getLoadScreen (RW 0x626A87) shows the picture screen with a random film still
-	# (StillImage_Film01 .. 21, RW 0x626362), not the players' LoadScreen.apt
-	var choice: Dictionary = _shell.choose_load_screen({"game_mode": 3})
-	if not String(choice.get("error", "")).is_empty():
-		_fail("load screen: " + String(choice.error))
-		return
-	var shown: Dictionary = _shell.show_still_load_screen(String(choice.picture))
-	if not shown.ok:
-		_fail("load screen: " + str(shown.error))
-		return
-	for i in 4:
-		await get_tree().process_frame
-	_shell.auto_process = false
-	var rep: Dictionary = _world.start_replay({"progress": Callable(self, "_on_load_progress")})
-	_report = rep
-	if not rep.ok:
-		for e in rep.errors.slice(0, 20):
-			print("  replay load error: ", e)
-		_fail("start_replay failed")
-		return
-	print("GAME replay loaded: %d frames, %d commands" % [rep.final_frame, rep.commands])
-	_replay_active = true
-	_enter_game(rep)
-	if _replay_speed != 1.0:
-		_world.set_time_scale(_replay_speed)
-	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--caster-check="):
-			var walk = load("res://tests/caster_transport_walk.gd").new()
-			var failed: int = await walk.run(self, arg.trim_prefix("--caster-check="))
-			get_tree().quit(0 if failed == 0 else 1)
-		elif arg.begins_with("--caster-director-check="):
-			var walk = load("res://tests/caster_director_walk.gd").new()
-			var failed: int = await walk.run(self, arg.trim_prefix("--caster-director-check="))
-			get_tree().quit(0 if failed == 0 else 1)
-		elif arg.begins_with("--caster-overlay-check="):
-			var walk = load("res://tests/caster_overlay_walk.gd").new()
-			var failed: int = await walk.run(self, arg.trim_prefix("--caster-overlay-check="))
-			get_tree().quit(0 if failed == 0 else 1)
-		elif arg.begins_with("--caster-pip-check="):
-			var walk = load("res://tests/caster_pip_walk.gd").new()
-			var failed: int = await walk.run(self, arg.trim_prefix("--caster-pip-check="))
-			get_tree().quit(0 if failed == 0 else 1)
+	await load("res://scripts/game_replay.gd").new().begin_replay(self, path)
 
 
 func _replay_tick() -> void:
@@ -5175,45 +4745,8 @@ func _print_replay_watch(frame: int) -> void:
 			str(full.get("conditions", [])), str(queue), eco_line])
 
 
-## lane MP-2: RW 0x6290C7's message box after the first CRC mismatch of a game (type 4, GUI:DesyncTitle / GUI:DesyncText); the dump's path follows the text.
-## The box is drawn by the presentation layer (the retail message box movie is not ported: S-1124); the game goes on.
 func _show_desync_box(dumps: Array) -> void:
-	var title: String = _shell.fetch_text("GUI:DesyncTitle").text
-	var text: String = _shell.fetch_text("GUI:DesyncText").text
-	if not dumps.is_empty():
-		text += "\n\n" + str(dumps[0])
-	print("GAME NET desync message: %s / %s" % [title, text])
-	var layer := CanvasLayer.new()
-	layer.layer = 95
-	add_child(layer)
-	var panel := PanelContainer.new()
-	panel.anchor_left = 0.25
-	panel.anchor_right = 0.75
-	panel.anchor_top = 0.3
-	panel.offset_bottom = 0
-	layer.add_child(panel)
-	var box := VBoxContainer.new()
-	panel.add_child(box)
-	var t := Label.new()
-	t.set_meta("game_text", true) # lane CAMP-2
-	t.text = title
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	t.add_theme_font_size_override("font_size", 24)
-	box.add_child(t)
-	var body := Label.new()
-	body.set_meta("game_text", true)
-	body.text = text
-	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(body)
-	var ok := Button.new()
-	ok.text = _shell.fetch_text("GUI:Ok").text
-	ok.pressed.connect(func(): layer.queue_free())
-	box.add_child(ok)
-	_game_nodes.append(layer)
-	if not _net_shot_desync.is_empty():
-		await get_tree().create_timer(1.0).timeout
-		get_viewport().get_texture().get_image().save_png(_net_shot_desync)
-		print("GAME NET desync screenshot: ", _net_shot_desync)
+	await load("res://scripts/game_replay.gd").new().show_desync_box(self, dumps)
 
 
 # lane PERF-1: the main thread's CPU time in ms (Linux: /proc/self/task/<pid>/schedstat, nanoseconds on the CPU; -1 elsewhere): a frame cost that other
@@ -5226,57 +4759,9 @@ func _main_thread_cpu_ms() -> float:
 	return float(parts[0]) / 1.0e6 if parts.size() > 0 else -1.0
 
 
-## --net-end (lanes END-1 / END-2): at --net-frames the joiner surrenders through the quit menu (Esc, Forfeit, its confirmation: MSG_SELF_DESTRUCT(false) on
-## the lockstep), both peers see the end (the joiner's defeat, the host's victory), leave by the end-game timer (lane PLAY-1) to the score screen (type 3), and its
-## Continue opens the LAN lobby again: the host hosts, the joiner joins, and a second LAN game starts and runs 20 frames
+## --net-end (lanes END-1 / END-2, scripts/end_auto.gd)
 func _net_end_flow(desyncs: int) -> void:
-	var ok := desyncs == 0
-	var surrender := not _net_join.is_empty()
-	if surrender:
-		await _press_escape()
-		await _wait_seconds(4.0)
-		var st: Dictionary = _shell.quit_menu({"kind": "state"})
-		print("GAME NET END quit menu: ", JSON.stringify(st))
-		_save_named("end2-lan-quitmenu")
-		ok = ok and st.get("popup_type", "") == "Forfeit" and str(st.get("disabled", [])) == str(["Save", "Load"])
-		ok = ok and await _click_quit("Restart")
-		await _wait_seconds(2.0)
-		_save_named("end2-lan-surrender-confirm")
-		ok = ok and await _click_quit("Yes")
-	var waited := 0.0
-	while waited < 40.0 and not _world.get_end_game_state().get("shown", false):
-		await _wait_seconds(0.25)
-		waited += 0.25
-	var es: Dictionary = _world.get_end_game_state()
-	print("GAME NET END end screen: shown %s, victory %s, surrendered %s" % [str(es.get("shown", false)), str(es.get("victory_screen", false)), str(surrender)])
-	ok = ok and es.get("shown", false) and es.get("victory_screen", false) == (not surrender)
-	await _wait_seconds(2.0)
-	_save_named("end2-lan-%s" % ("defeat" if surrender else "victory"))
-	# lane PLAY-1: the end-game timer (RW 0x602FFE, 25 logic frames after the local side's VICTORY / DEFEAT) leaves the game to the score screen
-	# (MSG_CLEAR_GAME_DATA, RW 0x603533): no quit menu is needed
-	waited = 0.0
-	while _state != State.SCORE and waited < 30.0:
-		await _wait_seconds(0.25)
-		waited += 0.25
-	print("GAME END left by the end-game timer: %s after %.2f s" % [str(_state == State.SCORE), waited])
-	var sd: Dictionary = _score_report.get("score_screen", {})
-	var entries: Array = sd.get("entries", [])
-	var local_result: int = entries[0].get("result", -1) if entries.size() > 0 else -1
-	print("GAME NET END score screen type %d, entries %d, local result %d, net state '%s'" % [sd.get("type", -1), entries.size(), local_result, _net_state])
-	ok = ok and sd.get("type", -1) == 3 and _state == State.SCORE and local_result == (1 if surrender else 0)
-	await _wait_seconds(2.0)
-	_score_continue() # the LAN lobby again
-	waited = 0.0
-	while waited < 90.0 and not (_state == State.PLAYING and _world.net_status().get("frame", 0) >= 20):
-		await _wait_seconds(0.25)
-		waited += 0.25
-	var ns: Dictionary = _world.net_status()
-	print("GAME NET END next game: local slot %d, net active %s, logic frame %d, games started %d, desyncs %d" % [_last_local_slot, str(ns.get("active", false)),
-		ns.get("frame", 0), _games_started, ns.get("desyncs", []).size()])
-	ok = ok and _games_started == 2 and ns.get("active", false) and ns.get("frame", 0) >= 20 and ns.get("desyncs", []).size() == 0
-	print("GAME NET END RESULT: %s" % ("ok" if ok else "FAILED"))
-	_world.net_finish()
-	get_tree().quit(0 if ok else 1)
+	await load("res://scripts/end_auto.gd").new().run_net_end_flow(self, desyncs)
 
 
 # ---- lane MP-2: the LAN lobby ------------------------------------------------------------------------------------------------------------------
