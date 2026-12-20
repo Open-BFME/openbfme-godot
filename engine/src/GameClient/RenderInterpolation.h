@@ -43,6 +43,9 @@ bool isZRotation(const float basis[9]);
 void slerpBasis(const float from[9], const float to[9], float a, float out[9]);
 
 // The drawable's render pose for one object.
+// Contract: when `zRotation` is true, `angle` is authoritative and `basis` may remain identity on
+// interpolated frames (allowing Drawable::prepareSync to skip trigonometry when the angle is cached).
+// When `zRotation` is false, `basis` is authoritative and `angle` is not updated by slerpBasis.
 struct Pose
 {
 	Coord3D position;
