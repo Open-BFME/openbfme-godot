@@ -1,0 +1,64 @@
+name: Bug report
+description: Report a crash, gameplay bug, visual glitch, performance issue, or multiplayer desync
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check open issues first to avoid duplicates. **Never upload retail game files** (`.big`, `.w3d`, `.dds`, `.map`, `game.dat`, etc.) or personal paths.
+
+  - type: input
+    id: version
+    attributes:
+      label: OpenBFME version or commit
+      description: Shown in the top-right corner of the menus (e.g. `v0.4.12`, a nightly tag, or a git commit SHA).
+      placeholder: "v0.4.12"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows x64
+        - Linux x64
+        - macOS arm64 (Apple Silicon)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Game edition / mode
+      options:
+        - RotWK 2.01 (default)
+        - BFME2 1.06 (OPENBFME_EDITION=bfme2)
+        - BFME1 (experimental / maintenance-only)
+        - Online / LAN multiplayer
+        - Launcher / Installer
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: What happened and how to reproduce it
+      description: Map, faction, units/heroes, graphics/profile settings (Faithful vs Uber), and exact steps to reproduce.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected retail behaviour
+      description: What happens in the original RotWK 2.01 / BFME2 1.06 game?
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Session log, screenshots, or crash details
+      description: Click **Logs** in the menu (or **Open log folder** on a crash dialog) and attach the session log file — do not copy the console window.
+    validations:
+      required: false

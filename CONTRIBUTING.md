@@ -1,7 +1,13 @@
 # Contributing to OpenBFME
 
-Thanks for wanting to help. Bug fixes, ports of missing game behaviour, tests, tools and documentation are all welcome. This page says
-how a pull request gets from your fork into a release.
+Thanks for wanting to help. Bug fixes, ports of missing game behaviour, performance improvements, tests, tools, and documentation are all welcome.
+
+Read [`AGENTS.md`](AGENTS.md) first for the architecture map, game-edition rules, sources of truth, build commands, and engineering invariants. This page covers how a pull request gets from your branch into `main`.
+
+## Before you start
+
+1. **Check open issues and PRs.** Browse [GitHub Issues](https://github.com/Open-BFME/openbfme-godot/issues) and [open pull requests](https://github.com/Open-BFME/openbfme-godot/pulls). For anything larger than a quick fix, comment on an issue (or open one using the issue templates) to claim it before writing code so contributors do not duplicate work.
+2. **Start small if you are new.** A focused bug fix, INI parser field, unit test, or single module port is much faster to review and merge than a multi-system rewrite.
 
 ## The one rule: no game files
 
@@ -11,7 +17,7 @@ never contains anything from those games, and a pull request that adds any of it
 - no files from the game's install or its archives (`.big`, `.w3d`, `.dds`, `.tga`, `.wav`, `.mp3`, `.map`, `.str`, `.csf`, `.apt`,
   `game.dat` ...), whatever their name;
 - nothing extracted, converted or re-encoded from them (textures saved as PNG, sounds as OGG, maps as JSON, string tables as text);
-- no screenshots or recordings of the original game in the repository.
+- no screenshots or recordings of the original game in the repository (attach visual before/after captures to the pull request description instead).
 
 Code reads the game's files at runtime from the folders in `ROTWK_INSTALL` and `BFME2_INSTALL`. A test that needs them uses the shared
 retail mount (`engine/tests/RetailTestMount.cpp`) and skips, saying so, when the folders are not set. Test data you need is generated
@@ -31,16 +37,26 @@ AsciiDoc underlines of other lengths, such as `=====`, are allowed. The current 
 literal test fixtures, so there is **no allowlist and no path exemption**; tests should generate marker lines at runtime. Reads use one
 `git cat-file --batch` process, one blob at a time, to keep large commits fast without buffering all their contents.
 
+## Using AI coding agents
+
+AI-assisted contributions are welcome — OpenBFME itself is built with AI assistance — provided they meet the exact same engineering bar as human-written code:
+
+- **Point your agent at `AGENTS.md`.** Most tools (Claude Code, Codex, Antigravity, Cursor, OpenCode, Copilot) read `AGENTS.md` or `CLAUDE.md` automatically. Make sure it also follows `REVIEW.md` and `docs/PLAN.md`.
+- **You own every line in your PR.** Read the diff yourself before opening the PR. Do not paste unreviewed agent output.
+- **Never submit fabricated citations or fake verification.** Every `RW 0x...` / `BFME2 0x...` address or decomp reference must be genuinely verified, and never claim retail tests or in-game checks passed unless you actually ran them with game files present.
+- **Unverified or sprawling PRs will be closed.** PRs that ignore `REVIEW.md`, dump unrelated changes, invent gameplay rules instead of porting retail behaviour, or bypass checks with loose tolerances will not be merged.
+
 ## Opening a pull request
 
-1. Fork the repository and branch from `main`.
+1. Fork the repository and branch from `main` (repository collaborators can branch directly in `Open-BFME/openbfme-godot`).
 2. Build and run the unit tests as [Build from source](README.md#build-from-source) describes. Without the game folders the tests that
-   need the game skip; that is fine for most changes. If you have the games, run them with the folders set too.
+   need the game skip; that is fine for most changes. If you have the games, run them with the folders set too and report what you ran.
 3. Keep the pull request to one change. Follow the code around it: keep the original SAGE (Zero Hour) class and file names, and for game
-   behaviour name the source it follows in a comment (the retail game, a BFME decompile or the Zero Hour source). We port the original
-   behaviour; we do not invent new rules. Simulation code must stay deterministic (it runs in lockstep multiplayer across Windows and
-   Linux): its maths goes through `engine/src/GameLogic/SimMath.h`.
-4. Open the pull request against `main` and fill in the template.
+   behaviour name the source it follows in a comment (the retail binary `RW 0x...` / `BFME2 0x...`, [Open-BFME/BFME2-Rebuild](https://github.com/Open-BFME/BFME2-Rebuild),
+   [Open-BFME/Open-BFME-1](https://github.com/Open-BFME/Open-BFME-1), or the Zero Hour source). We port the original behaviour; we do not
+   invent new rules. Simulation code must stay deterministic (it runs in lockstep multiplayer across Windows, Linux, and macOS): its maths
+   goes through `engine/src/GameLogic/SimMath.h`.
+4. Open the pull request against `main` and fill in `.github/pull_request_template.md` completely (including the **Editions** section).
 
 ## Where new things go
 
@@ -61,6 +77,9 @@ tools collect them. Please do not add to the old shared lists.
 
 - Stage your changes with `git add`, then run `python3 tools/precommit.py` from the repository root. The commit gate checks staged
   files, not unstaged edits.
+- Run the public tree audit on your staged tree: `python3 tools/release/pr_audit.py --tree $(git write-tree)`.
+- Run Círdan's deterministic checks locally before pushing:
+  `python3 services/cirdan/cirdan.py review --no-llm --repo . --base origin/main --head HEAD`
 - Assert exact expected values in tests: for an expected count of 3, use `CHECK(count == 3);`, not `CHECK(count > 0);` or
   `doctest::Approx`. If a bound really is needed, explain why with `// tolerance: <reason>` (GDScript `# tolerance: <reason>`) on the
   same line or the line above.
@@ -71,19 +90,21 @@ tools collect them. Please do not add to the old shared lists.
 - If you add or close a stop, run `python3 tools/stops_count.py`: it checks the register.
 - Retail-data tests need your own game files through `ROTWK_INSTALL` and `BFME2_INSTALL`; they skip without them, as on public CI.
   The Godot smoke test also needs the installed games. Never add game files to your PR.
-- Install the Python test dependencies with `python -m pip install -r tools/requirements-test.txt` (a virtual environment is handy).
-- Run the Python tests with `python -m pytest -n 6 -q tools`. Some tests also need game files, built helpers or extra dependencies;
+- Install the Python test dependencies with `python3 -m pip install -r tools/requirements-test.txt` (a virtual environment is handy).
+- Run the Python tests with `python3 -m pytest -n 6 -q tools`. Some tests also need game files, built helpers or extra dependencies;
   public CI runs the subset that needs none of those.
 
 ## What we check
 
-Every pull request runs `.github/workflows/pr.yml` on GitHub's own runners, with no secrets and read-only access. The check named
-**CI** sums it up: it passes only when every job below passed.
+Every pull request runs `.github/workflows/pr.yml` on GitHub's own runners, with no secrets and read-only access. Pull requests classify
+changed paths first so docs-only or tooling-only PRs skip untouched C++ toolchains; pushes to `main` always run every job. The check
+named **CI** sums it up: it passes only when every applicable job passed (and every skipped job was explicitly path-filtered on a PR).
 
+- **Cirdan review gate:** waits for **Círdan** (`docs/CIRDAN.md`) to finish reviewing the PR against `REVIEW.md` rules 1–6 and 8 (rule 7 is checked by maintainers via the PR template) and fails fast (blocking heavy C++ jobs and the aggregate **CI** check) if Círdan reports `FAIL`;
 - the commit gate (`tools/precommit.py`) on the files your pull request changes;
 - the public tree audit (`tools/release/pr_audit.py`): no game files, no private paths, no binaries or archives that are not listed,
-  nothing in a folder that must stay out, and the rules for this `.github` folder (workflows that parse, with read-only permissions,
-  no secrets, actions pinned by commit, GitHub's runners only);
+  nothing in a folder that must stay out, and the rules for this `.github` folder (workflows and issue templates that parse, read-only
+  permissions, no secrets, actions pinned by commit, GitHub's runners only);
 - actionlint and zizmor on the workflows;
 - a Linux build of the engine and its unit tests without game files;
 - a Windows build (the release's llvm-mingw cross build), whose unit tests and asset-free Godot scripts then run on real Windows;
@@ -94,8 +115,12 @@ Every pull request runs `.github/workflows/pr.yml` on GitHub's own runners, with
 `.github/workflows/sanitizers.yml` also runs the Linux unit tests under the memory, undefined behaviour and thread sanitizers. It is not
 part of **CI**, so it does not block a pull request yet.
 
-Review bots look at each pull request against `REVIEW.md`. Their comments are advice. Check each one against the code,
-fix the real ones, and answer the others with a written reason. Do not resolve a thread silently.
+**Círdan** (`docs/CIRDAN.md`) reviews every pull request automatically (including pull requests from external forks) against `REVIEW.md`
+rules 1–6 and 8, posting a summary comment, inline findings, and a `neutral` `Cirdan review` check run (it never submits a GitHub PR
+approval). Because `Cirdan review gate` is part of **CI**, a `FAIL` verdict blocks **CI** until findings are fixed (or, for a genuine false
+positive, a maintainer reviews the explanation and overrides or re-triggers `/cirdan review`). Check each finding against the code, fix every
+real issue, and answer any false positive with a written technical reason — never resolve a thread silently. Maintainers can re-trigger
+Círdan manually by commenting `/cirdan review` on the pull request.
 
 A maintainer then reviews the change. We may ask for changes, or for a test that shows the behaviour against the original game.
 
@@ -103,9 +128,11 @@ A maintainer then reviews the change. We may ask for changes, or for a test that
 
 `main` is the one line of development, and nightly builds are made from it.
 
-1. **Checked.** The **CI** check passes on your pull request's current head.
-2. **Reviewed.** A maintainer reviews it at that head, and runs the tests that need the game files when the change touches them.
-3. **Merged.** It is merged into `main` with a merge commit, so your commits keep you as their author.
+1. **Checked.** **Círdan** passes (or any findings are resolved) and the **CI** check passes on your pull request's current head.
+2. **Reviewed.** External fork pull requests always wait for a maintainer to review and merge them (even after Círdan reports `PASS`),
+   including running retail-data tests locally when the change touches retail behaviour. Trusted repository collaborators' open,
+   non-draft PRs may auto-merge once Círdan reports a clean `PASS` with full coverage and **CI** is green.
+3. **Merged.** It is merged into `main` so your commits keep you as their author.
 
 Please do not push to a pull request after its review unless we ask you to: the review is for the commit it looked at.
 

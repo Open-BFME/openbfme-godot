@@ -8,7 +8,7 @@ BFME2 1.06 and RotWK 2.01. BFME2 is the base and RotWK is BFME2 plus its
 differences. Source priority is per edition: that edition's own binary first
 (the clean BFME2 1.06 `game.dat`, md5 `34391b253b0ee12d6cec1178f46d3bf9`, for
 BFME2; the RotWK 2.01 `game.dat` for RotWK, rule 9), then that edition's
-decomp (Open-BFME-2 for BFME2; none yet for RotWK), then the other edition.
+decomp (`Open-BFME/BFME2-Rebuild`, formerly `Open-BFME-2`, for BFME2; none yet for RotWK), then the other edition.
 Until the BFME2 edition is switched on, every game runs RotWK's rules.
 BFME1 is frozen in maintenance-only experimental mode (RotWK's rules on BFME1
 data, `S-5017`; see `docs/BFME1.md#scope--maintenance-freeze`). The contributor
@@ -51,8 +51,8 @@ saves and replays carry its own engine/data/profile identity, not retail formats
 
 1. **Port, don't invent. Sources, in priority order:**
    1. the target binary (a verified clean RotWK 2.01 engine, see rule 9);
-   2. Open-BFME-2 matching C++ (BFME2 1.06);
-   3. Open-BFME-1 matching C++ (BFME1);
+   2. `Open-BFME/BFME2-Rebuild` (formerly `Open-BFME-2`) matching C++ (BFME2 1.06);
+   3. `Open-BFME/Open-BFME-1` matching C++ (BFME1);
    4. Zero Hour source.
 
    A lower source never overrides an established BFME/RotWK difference. A ZH
