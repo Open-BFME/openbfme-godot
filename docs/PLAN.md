@@ -10,9 +10,10 @@ differences. Source priority is per edition: that edition's own binary first
 BFME2; the RotWK 2.01 `game.dat` for RotWK, rule 9), then that edition's
 decomp (Open-BFME-2 for BFME2; none yet for RotWK), then the other edition.
 Until the BFME2 edition is switched on, every game runs RotWK's rules.
-BFME1 keeps its current mode (RotWK's rules on BFME1 data, S-5017). The
-contributor rules for editions are in `AGENTS.md`; the measured size of the
-work is in `docs/EDITIONS.md`.
+BFME1 is frozen in maintenance-only experimental mode (RotWK's rules on BFME1
+data, `S-5017`; see `docs/BFME1.md#scope--maintenance-freeze`). The contributor
+rules for editions are in `AGENTS.md`; the measured size of the work is in
+`docs/EDITIONS.md`.
 
 ## Two profiles, designed in from the start
 
@@ -215,7 +216,7 @@ against both parents, so a merge that takes one parent's pin is not flagged.
 Reviewers still judge whether the reason fits the code change (`REVIEW.md`,
 rule 3).
 
-## Roles
+## Review and contribution workflow
 
-Opus plans and orchestrates, Sonnet implements, Sol 6.1 reviews every lane
-before it is merged.
+Pull requests follow `CONTRIBUTING.md` and `REVIEW.md`, with automated review
+from Círdan (`docs/CIRDAN.md`) and maintainer approval before merge.

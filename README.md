@@ -161,7 +161,9 @@ the base: its rules come from the clean BFME2 1.06 program (`game.dat`), with
 the Open-BFME-2 decompilation as the reading aid. RotWK is BFME2 plus its
 changes. Today every game still runs RotWK's rules; the BFME2 edition is
 being built behind a developer switch (see [docs/EDITIONS.md](docs/EDITIONS.md)).
-Mods will declare which edition they are for. BFME1 comes later.
+Mods will declare which edition they are for. BFME1 is currently frozen in
+maintenance-only experimental mode (see
+[docs/BFME1.md](docs/BFME1.md#scope--maintenance-freeze)).
 
 ## Build from source
 

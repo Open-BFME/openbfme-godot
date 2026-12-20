@@ -8,8 +8,9 @@ The engine is growing two editions with their own rules (owner decision,
   decompilation is the reading aid.
 - **RotWK 2.01** is BFME2 plus its differences (`RW 0x...` cites).
 
-Today every game runs RotWK's rules. BFME1 keeps its own mode (RotWK's rules
-on BFME1 data, stop S-5017).
+Today every game runs RotWK's rules. BFME1 is frozen in maintenance-only
+experimental mode (RotWK's rules on BFME1 data, stop `S-5017`; see
+`docs/BFME1.md#scope--maintenance-freeze`).
 
 ## Phase 0 (lane BFME2MODE-0)
 

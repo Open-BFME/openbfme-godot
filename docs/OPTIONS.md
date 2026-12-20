@@ -262,8 +262,9 @@ another profile). Tabs:
   RW 0x68D8F7), a garrisoned unit (its drawable is hidden, RW 0x67055A) or an
   enemy's invisible unit.
 - Measured on Evendim (8 players, 7 hard computers, 7 minutes of game time,
-  both armies in view; `--zoom1=bars,zoom,perf --vsync=off`, 1x / 2.5x
-  alternated twice, Godot's measured viewport GPU and render-CPU time):
+  both armies in view; taken with the historical `--zoom1` measurement harness
+  at 1x / 2.5x alternated twice with `--vsync=off`, Godot's measured viewport
+  GPU and render-CPU time):
 
   | Machine | Window | Frame 1x / 2.5x | GPU 1x / 2.5x | Render CPU 1x / 2.5x |
   |---|---|---|---|---|

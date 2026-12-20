@@ -9,8 +9,9 @@ OpenBFME is growing two editions of the game, each with its own rules:
   2.01 `game.dat` (cited as `RW 0x...`).
 
 Today every game runs RotWK's rules. The BFME2 edition exists only behind a
-developer switch (`OPENBFME_EDITION=bfme2`, see `docs/EDITIONS.md`). BFME1
-keeps its current mode (RotWK's rules on BFME1 data, stop S-5017).
+developer switch (`OPENBFME_EDITION=bfme2`, see `docs/EDITIONS.md`). BFME1 is
+frozen in maintenance-only experimental mode (RotWK's rules on BFME1 data, stop
+`S-5017`; see `docs/BFME1.md#scope--maintenance-freeze`).
 
 ## Rules for every change
 
