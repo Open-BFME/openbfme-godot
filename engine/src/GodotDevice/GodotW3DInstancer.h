@@ -42,10 +42,12 @@
 #include <godot_cpp/variant/transform3d.hpp>
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
+#include <limits>
 #include <map>
 #include <set>
 #include <memory>
@@ -173,6 +175,20 @@ public:
 	void set_shadow_receiving(bool enabled) { ShadowReceiving = enabled; }
 	// Engine-wide, set with the w3d_shadow global (object_shadows.gd): while no shadow map is drawn, casters are pose-culled like any instance.
 	static void set_shadow_maps_enabled(bool enabled) { ShadowMapsEnabled = enabled; }
+	// Engine-wide world-space frustum expansion (SAGE units) for pose-culling shadow casters while ShadowMapsEnabled is true.
+	// Negative or non-finite values keep every off-screen shadow caster posed unconditionally (the default, -1.0).
+	static void set_shadow_pose_margin(double margin)
+	{
+		if (std::isfinite(margin) && margin >= 0.0 && margin <= (double)std::numeric_limits<float>::max())
+		{
+			ShadowPoseMargin = (margin == 0.0) ? 0.0f : (float)margin;
+		}
+		else
+		{
+			ShadowPoseMargin = -1.0f;
+		}
+	}
+	static double get_shadow_pose_margin() { return (double)ShadowPoseMargin; }
 	// lane MAPCAST-1: retail's shadow mapping (GlobalData + 0x62, ShadowLOD High / UltraHigh): the kind-2 casters join the shadow batches. A change makes
 	// every instancer pack its shadow batches again on its next frame (an instancer without automatic updates too)
 	static void set_retail_shadow_mapping(bool enabled)
@@ -303,6 +319,7 @@ private:
 		AABB Box;                       // lane GPUPERF-2: the drawn instances' spheres in the instancer's space (the MultiMeshes' and the shadows' box)
 		bool Rigid = false;             // the mesh is rigid (INSTANCE_CUSTOM.w carries the pivot)
 		uint64_t PackedEpoch = 0;       // lane GPUPERF-2: the InView computation the buffer was packed with (0: none)
+		bool ShadowBoxValid = false;    // ShadowMM already has its culled custom_aabb for the current DrawCulling state
 	};
 	struct Model
 	{
@@ -385,7 +402,7 @@ private:
 	// instance whose sphere meets them; pack_draw writes d's buffer from d.Order (minus the culled ones while culling) with the MultiMeshes' boxes
 	bool cull_frustum(std::vector<Plane> &planes, Transform3D &nodeXf) const;
 	void compute_in_view(const std::vector<Plane> &planes, const Transform3D &nodeXf);
-	void pack_draw(Model &m, DrawItem &d);
+	void pack_draw(Model &m, DrawItem &d, bool updateShadow = true);
 	void cull_draws(); // frame_pre_draw
 	const HAnimClass *resolve_clip_cached(Model &m, const std::string &name);
 	void allocate_palette(Instance &inst);   // SMOOTH-1: a block of the palette for one instance (a free block of the size, else the end)
@@ -413,6 +430,7 @@ private:
 	std::vector<Instance> Instances;
 	bool ShadowReceiving = false;
 	static inline bool ShadowMapsEnabled = false;
+	static inline float ShadowPoseMargin = -1.0f;   // < 0: keep every off-screen shadow caster posed unconditionally
 	static inline bool RetailShadowMapping = false; // lane MAPCAST-1
 	static inline int ShadowMappingEpoch = 0;       // lane MAPCAST-1: bumped by set_retail_shadow_mapping
 	int SeenMappingEpoch = 0;                       // lane MAPCAST-1: the epoch this instancer's shadow batches were packed for
@@ -501,6 +519,7 @@ private:
 	Transform3D CullNodeXf;
 	uint64_t InViewEpoch = 0;                    // counts compute_in_view (a draw packed with an older one is checked again)
 	int DrawCulled = 0;                          // instance slots left out of the draw lists by the last compaction
+	int64_t ShadowBufferWrites = 0;              // cumulative ShadowMM->set_buffer calls across write_buffers and cull_draws
 	double CullMs = 0.0;
 	std::vector<int> PackScratch;
 	int PoseCulled = 0;                          // instances whose pose the last update left pending (outside the frustum)

@@ -190,6 +190,23 @@ func _case_off_screen_shadow(inst: Node3D, camera: Camera3D, model: int, front: 
 		clampi(int(camera.unproject_position(Vector3(100, 0, -100)).y), 0, image.get_height() - 1))
 	# tolerance: the lit sample is the same ground without either shadow; the gap the off-screen caster makes is 1.0 against 0.73, far above 0.06
 	_check(shadowed.get_luminance() + 0.06 < lit.get_luminance(), "shadow: the off-screen caster darkens the ground (%s against %s)" % [_fmt(shadowed), _fmt(lit)])
+	# Camera pans repack only the colour MultiMeshes once ShadowBoxValid is set; shadow batches re-upload only on caster changes.
+	var items: int = int(inst.get_model_report(model).draw_items)
+	var shadow_writes_before: int = int(inst.get_stats().shadow_buffer_writes)
+	camera.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, 0, -10000))
+	camera.look_at(Vector3(0, 0, 0))
+	await _frames(2)
+	_check(int(inst.get_stats().visible_draw_instances) == 0, "shadow: panning away empties colour draw list")
+	_check(int(inst.get_stats().shadow_buffer_writes) == shadow_writes_before, "shadow: camera pan away does not re-upload shadow batches (%d vs %d)" % [int(inst.get_stats().shadow_buffer_writes), shadow_writes_before])
+	camera.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, 35, 20))
+	camera.look_at(Vector3(0, 0, -100))
+	await _frames(2)
+	_check(int(inst.get_stats().visible_draw_instances) == items, "shadow: panning back restores visible colour draw list")
+	_check(int(inst.get_stats().shadow_buffer_writes) == shadow_writes_before, "shadow: camera pan back does not re-upload shadow batches (%d vs %d)" % [int(inst.get_stats().shadow_buffer_writes), shadow_writes_before])
+	inst.set_instance_cast_shadow(caster, false)
+	await _frames(2)
+	_check(int(inst.get_stats().shadow_buffer_writes) == shadow_writes_before + items, "shadow: caster change re-uploads every shadow batch once (%d vs %d)" % [int(inst.get_stats().shadow_buffer_writes), shadow_writes_before + items])
+	ClassDB.class_call_static("W3DInstancer", "set_shadow_maps_enabled", false)
 
 
 func _fmt(c: Color) -> String:

@@ -156,14 +156,20 @@ void BlobShadowLayer::end()
 		{
 			continue;
 		}
-		if (b.mm->get_instance_count() < b.count)
+		if (b.count > 0)
 		{
-			b.mm->set_instance_count(std::max(b.count, b.mm->get_instance_count() * 2));
+			if (b.mm->get_instance_count() < b.count)
+			{
+				b.mm->set_instance_count(std::max(b.count, b.mm->get_instance_count() * 2));
+			}
+			const int64_t required = (int64_t)b.mm->get_instance_count() * 8;
+			if (b.uploadBuffer.size() != required)
+			{
+				b.uploadBuffer.resize(required);
+			}
+			std::copy(b.buffer.begin(), b.buffer.end(), b.uploadBuffer.ptrw());
+			b.mm->set_buffer(b.uploadBuffer);
 		}
-		PackedFloat32Array data;
-		data.resize((int64_t)b.mm->get_instance_count() * 8);
-		std::copy(b.buffer.begin(), b.buffer.end(), data.ptrw());
-		b.mm->set_buffer(data);
 		b.mm->set_visible_instance_count(b.count);
 		b.node->set_visible(b.count > 0);
 		total += b.count;

@@ -103,6 +103,7 @@ ALLOWLIST = {
     "cah_camera_test.gd": "camera geometry against synthetic bounds",
     "menustyle_settings_test.gd": "temporary Options.ini and shell/game spies",
     "net_score_continue_test.gd": "score transitions against shell/audio stubs",
+    "object_shadow_margin_test.gd": "W3DInstancer shadow pose margin and object_shadows.gd LOD wiring without retail assets",
     "controller_menu_test.gd": "controller menu mapping against a stub shell",
     "controller_routing_test.gd": "controller input routing and scaled, letterboxed pointer motion/clicks",
     "online_list_test.gd": "online list parsing and paging against synthetic responses",

@@ -406,6 +406,8 @@ void W3DInstancer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("set_instance_cast_shadow", "instance", "enabled"), &W3DInstancer::set_instance_cast_shadow);
 	ClassDB::bind_method(D_METHOD("set_shadow_receiving", "enabled"), &W3DInstancer::set_shadow_receiving);
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("set_shadow_maps_enabled", "enabled"), &W3DInstancer::set_shadow_maps_enabled);
+	ClassDB::bind_static_method("W3DInstancer", D_METHOD("set_shadow_pose_margin", "margin"), &W3DInstancer::set_shadow_pose_margin);
+	ClassDB::bind_static_method("W3DInstancer", D_METHOD("get_shadow_pose_margin"), &W3DInstancer::get_shadow_pose_margin);
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("set_retail_shadow_mapping", "enabled"), &W3DInstancer::set_retail_shadow_mapping); // lane MAPCAST-1
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("get_retail_shadow_mapping"), &W3DInstancer::get_retail_shadow_mapping);
 	ClassDB::bind_method(D_METHOD("set_instance_shadow_caster", "instance", "kind"), &W3DInstancer::set_instance_shadow_caster);
@@ -2165,6 +2167,8 @@ void W3DInstancer::write_buffers()
 				continue;
 			}
 			wrote = true;
+			// consumeQueries skips HasSorted draws, so include it here when a bone-queried pose is consumed by a sorted rewrite
+			const bool updateShadow = m.BuffersDirty || d.PoseDirty || (d.Mesh->HasSorted && consumeQueries) || (d.ShadowMM.is_valid() && !d.ShadowBoxValid);
 			d.PoseDirty = false;
 			d.Dithered = 0;
 			const int bone = d.Sub->BoneIndex;
@@ -2229,7 +2233,7 @@ void W3DInstancer::write_buffers()
 				const bool forcedOpaque = d.Mesh->HasOpaque && fade_warmup_active() && !AlphaOverride && inst.Opacity >= 0.999f;
 				if (d.Mesh->HasOpaque && !AlphaOverride && !forcedOpaque && src.Pose.PivotFade[(size_t)bone] * inst.Opacity < 0.999f) ++d.Dithered;
 			}
-			pack_draw(m, d); // lane GPUPERF-2: the buffer, the MultiMeshes' boxes and the shadow batch
+			pack_draw(m, d, updateShadow); // lane GPUPERF-2: the buffer, the MultiMeshes' boxes and the shadow batch
 			visible += (int)d.Packed.size();
 			m.Dithered += d.Dithered;
 		}
@@ -2286,9 +2290,10 @@ void W3DInstancer::set_draw_culling(bool enabled)
 	for (std::unique_ptr<Model> &m : Models)
 	{
 		m->BuffersDirty = true; // every draw list is written again (all instances, or the ones in view) by the next update
-		if (!enabled)
+		for (DrawItem &d : m->Draws)
 		{
-			for (DrawItem &d : m->Draws)
+			d.ShadowBoxValid = false;
+			if (!enabled)
 			{
 				d.MM->set_custom_aabb(kMultiMeshBounds); // the large box again (lane PERF-HD: Godot need not walk the slots)
 				if (d.ShadowMM.is_valid())
@@ -2372,13 +2377,13 @@ void W3DInstancer::compute_in_view(const std::vector<Plane> &planes, const Trans
 	++InViewEpoch;
 }
 
-void W3DInstancer::pack_draw(Model &m, DrawItem &d)
+void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
 {
 	const int bone = d.Sub->BoneIndex;
 	const bool culling = DrawCulling && InViewValid;
 	const float radius = culling ? cull_radius(m) : 0.0f;
 	d.Packed.clear();
-	float *buf = d.Buffer.ptrw();
+	float *buf = nullptr;
 	int count = 0;
 	AABB box;
 	// the instance matrix (transform, palette, fade, house colour, shading flags): shared by the colour and the shadow batches, so a shadow batch can
@@ -2411,6 +2416,10 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d)
 		{
 			continue; // lane GPUPERF-2: outside every camera's frustum
 		}
+		if (!buf)
+		{
+			buf = d.Buffer.ptrw();
+		}
 		const Instance &inst = Instances[(size_t)id];
 		fill(inst, buf + (size_t)count * 16);
 		if (culling)
@@ -2421,7 +2430,10 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d)
 		d.Packed.push_back(id);
 		++count;
 	}
-	d.MM->set_buffer(d.Buffer);
+	if (count > 0)
+	{
+		d.MM->set_buffer(d.Buffer);
+	}
 	d.MM->set_visible_instance_count(count);
 	if (culling)
 	{
@@ -2431,13 +2443,19 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d)
 		d.MM->set_custom_aabb(d.Box);
 	}
 	d.PackedEpoch = culling ? InViewEpoch : 0;
+	if (!updateShadow)
+	{
+		return;
+	}
 	// Share the actual surface shaders: skinning, vegetation sway and alpha cutouts must match the visible mesh.
 	// Separate batches are necessary because casting is a GeometryInstance property, while eligibility is per drawable.
 	// lane GPUPERF-2 review: the shadow batch is built from every caster of the draw item, not from the camera-visible Packed list: an instance behind the
 	// camera or outside its frustum still throws a shadow onto the visible ground (update_now keeps such a caster posed for exactly this case), and a
 	// shadow-only batch culled with the colour batch would lose it. Its box is the casters' spheres, so the shadow pass has the casters it needs.
+	// Because the shadow batch does not depend on camera frustum membership, cull_draws skips this pass once ShadowBoxValid is set.
 	int shadowCount = 0;
 	AABB shadowBox;
+	float *shadowBuffer = nullptr;
 	for (int id : d.Order)
 	{
 		const Instance &inst = Instances[(size_t)id];
@@ -2445,6 +2463,28 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d)
 		{
 			continue;
 		}
+		if (!shadowBuffer)
+		{
+			if (d.ShadowMM.is_null())
+			{
+				d.ShadowMM.instantiate();
+				d.ShadowMM->set_transform_format(MultiMesh::TRANSFORM_3D);
+				d.ShadowMM->set_use_custom_data(true);
+				d.ShadowMM->set_mesh(d.Mesh->Mesh);
+				MultiMeshInstance3D *shadow = memnew(MultiMeshInstance3D);
+				shadow->set_name(String(d.Node->get_name()) + "_shadow");
+				shadow->set_multimesh(d.ShadowMM);
+				shadow->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_SHADOWS_ONLY);
+				add_child(shadow);
+			}
+			if (d.ShadowMM->get_instance_count() != d.Allocated)
+			{
+				d.ShadowMM->set_instance_count(d.Allocated);
+				d.ShadowBuffer.resize((int64_t)d.Allocated * 16);
+			}
+			shadowBuffer = d.ShadowBuffer.ptrw();
+		}
+		fill(inst, shadowBuffer + (size_t)shadowCount * 16);
 		if (culling)
 		{
 			const AABB sphereBox = sphereBoxOf(inst);
@@ -2452,44 +2492,20 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d)
 		}
 		++shadowCount;
 	}
-	if (shadowCount != 0 && d.ShadowMM.is_null())
-	{
-		d.ShadowMM.instantiate();
-		d.ShadowMM->set_transform_format(MultiMesh::TRANSFORM_3D);
-		d.ShadowMM->set_use_custom_data(true);
-		d.ShadowMM->set_mesh(d.Mesh->Mesh);
-		MultiMeshInstance3D *shadow = memnew(MultiMeshInstance3D);
-		shadow->set_name(String(d.Node->get_name()) + "_shadow");
-		shadow->set_multimesh(d.ShadowMM);
-		shadow->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_SHADOWS_ONLY);
-		add_child(shadow);
-	}
 	if (d.ShadowMM.is_valid())
 	{
-		if (d.ShadowMM->get_instance_count() != d.Allocated)
+		if (shadowCount > 0)
 		{
-			d.ShadowMM->set_instance_count(d.Allocated);
-			d.ShadowBuffer.resize((int64_t)d.Allocated * 16);
+			d.ShadowMM->set_buffer(d.ShadowBuffer);
+			++ShadowBufferWrites;
 		}
-		float *shadowBuffer = d.ShadowBuffer.ptrw();
-		int out = 0;
-		for (int id : d.Order)
-		{
-			const Instance &inst = Instances[(size_t)id];
-			if (!casts_shadow(inst))
-			{
-				continue;
-			}
-			fill(inst, shadowBuffer + (size_t)out * 16);
-			++out;
-		}
-		d.ShadowMM->set_buffer(d.ShadowBuffer);
 		d.ShadowMM->set_visible_instance_count(shadowCount);
 		if (culling)
 		{
 			d.ShadowMM->set_custom_aabb(shadowCount > 0 ? shadowBox : AABB(Vector3(), Vector3(1, 1, 1)));
 		}
 	}
+	d.ShadowBoxValid = culling;
 }
 
 void W3DInstancer::cull_draws()
@@ -2532,9 +2548,10 @@ void W3DInstancer::cull_draws()
 						PackScratch.push_back(id);
 					}
 				}
-				if (PackScratch != d.Packed || d.MM->get_visible_instance_count() != (int)d.Packed.size())
+				const bool needShadow = d.ShadowMM.is_valid() && !d.ShadowBoxValid;
+				if (PackScratch != d.Packed || d.MM->get_visible_instance_count() != (int)d.Packed.size() || needShadow)
 				{
-					pack_draw(*mp, d);
+					pack_draw(*mp, d, needShadow);
 				}
 				d.PackedEpoch = InViewEpoch;
 			}
@@ -2656,13 +2673,18 @@ void W3DInstancer::update_now()
 		Instance &inst = Instances[i];
 		if (!inst.Removed && (inst.PoseStale || (timeMoved && inst.Anim != nullptr && !inst.Explicit) || inst.ShareLeader >= 0))
 		{
-			if (cull && !(casts_shadow(inst) && ShadowMapsEnabled)) // an off-screen caster still throws an on-screen shadow
+			const bool shadowCaster = casts_shadow(inst) && ShadowMapsEnabled;
+			if (cull && (!shadowCaster || ShadowPoseMargin >= 0.0f)) // an off-screen caster near the frustum still throws an on-screen shadow
 			{
 				// the bounding sphere of the model around the instance's origin, scaled by the larger of the node's and the instance's scale
 				const Vector3 centre = nodeXf.xform(inst.Xf.origin);
 				const Vector3 sc = inst.Xf.basis.get_scale_abs();
 				const Vector3 ns = nodeXf.basis.get_scale_abs();
 				real_t r = cull_radius(*Models[(size_t)inst.Model]) * std::max(sc.x, std::max(sc.y, sc.z)) * std::max(ns.x, std::max(ns.y, ns.z));
+				if (shadowCaster)
+				{
+					r += (real_t)ShadowPoseMargin;
+				}
 				bool outside = false;
 				for (const Plane &pl : frustum)
 				{
@@ -2992,6 +3014,7 @@ Dictionary W3DInstancer::get_stats() const
 	s["draw_culling"] = DrawCulling;         // lane GPUPERF-2: set_draw_culling, the slots the last compaction left out of the draw lists, its time
 	s["draw_culled"] = DrawCulled;
 	s["draw_cull_ms"] = CullMs;
+	s["shadow_buffer_writes"] = ShadowBufferWrites; // cumulative ShadowMM->set_buffer uploads
 	return s;
 }
 
