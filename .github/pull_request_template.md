@@ -1,27 +1,35 @@
-<!-- Thanks for helping! Please read CONTRIBUTING.md first. Keep what applies, delete the rest. -->
+<!-- Thanks for helping! Read AGENTS.md, CONTRIBUTING.md, and REVIEW.md first. Keep what applies, delete the rest. -->
 
 ## What this changes
 
-<!-- One or two sentences: what a player (or a developer) will notice. Link the issue it fixes, if any: "Fixes #123". -->
+<!-- One or two sentences: what a player or developer will notice. Link the issue it fixes, if any: "Fixes #123". -->
 
 ## Editions
 
-<!-- Which of BFME1, BFME2 and RotWK does this change affect? How did you check the others? -->
+<!-- Required for simulation/engine changes (AGENTS.md rule 1):
+     State "RotWK only", "BFME2 only", "both", or "N/A (docs/tooling only)".
+     If touching a shared parser, data table, module, or startup path, say how BFME1, BFME2, and RotWK were checked (REVIEW.md rule 1). -->
+
+## Sources
+
+<!-- Required for gameplay/engine behaviour changes (REVIEW.md rule 5):
+     Cite verified sources (`RW 0x...`, `BFME2 0x...`, `Open-BFME/BFME2-Rebuild` / `Open-BFME-1` file, or Zero Hour).
+     Keep target facts, donor facts, and inference apart. Never guess or fabricate addresses. Delete if not a gameplay change. -->
 
 ## How it was checked
 
-<!-- What you ran: the unit tests, a game you played, a screenshot of the change. The pull request checks run by themselves.
-     Logic, data, state and protocol fixes: name the test that fails without the fix.
-     Visual fixes: attach before and after captures to this pull request; never commit them.
-     Say which retail tests or games you ran with the game files present, since CI skips those. -->
+<!-- What you ran locally:
+     - Logic, data, state, and protocol fixes: name the test that fails without the fix (REVIEW.md rule 6).
+     - Visual fixes: attach before/after captures to this PR description; never commit them.
+     - Retail coverage (REVIEW.md rule 7): public CI has no game files, so retail tests SKIP there. State explicitly which retail tests or in-game checks you ran with ROTWK_INSTALL/BFME2_INSTALL set (or state clearly that no retail tests were run locally). -->
 
 ## Checklist
 
-- [ ] Ran the commit gate (`python3 tools/precommit.py`) on my staged changes.
-- [ ] New things have files of their own, not entries in a shared list ("Where new things go" in CONTRIBUTING.md).
-- [ ] No game files: nothing from the game's install (.big, .w3d, .dds, .tga, .wav, .mp3, .map, .str, .csf, game.dat ...), nothing extracted
-      from them and nothing converted from them (the commit gate refuses them by name and by content).
-- [ ] No personal data: no paths of my own machine, no e-mail addresses, no logs of my install.
-- [ ] I wrote this change myself (or say below where it comes from and under which licence) and it may be published under the GPL-3.0.
-- [ ] For game behaviour: the source it follows (the retail game, a BFME decompile, Zero Hour) is named in a comment.
-- [ ] If this fixes a regression, the description says what introduced it (`Regression from <sha or #PR>`).
+- [ ] Ran the commit gate (`python3 tools/precommit.py`) on staged changes.
+- [ ] Ran the public tree audit (`python3 tools/release/pr_audit.py --tree $(git write-tree)`).
+- [ ] Ran Círdan's deterministic checks locally on the committed branch before pushing (`python3 services/cirdan/cirdan.py review --no-llm --repo . --base origin/main --head HEAD`).
+- [ ] New things have files of their own, not entries in legacy shared lists ("Where new things go" in `AGENTS.md` / `CONTRIBUTING.md`).
+- [ ] No game files: nothing from the games' installs (`.big`, `.w3d`, `.dds`, `.tga`, `.wav`, `.mp3`, `.map`, `.str`, `.csf`, `game.dat`, ...), nothing extracted or converted from them.
+- [ ] No personal data: no local machine paths, no e-mail addresses, no logs of my install.
+- [ ] I own and reviewed every line in this PR (including any AI-assisted code), stated any third-party source/licence below, and agree to publish it under GPL-3.0.
+- [ ] If this fixes a regression, the description names what introduced it (`Regression from <sha or #PR>`).

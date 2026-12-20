@@ -4,9 +4,9 @@ before anything is pushed; --plan too) and on every pull request (.github/workfl
 
 A community pull request can change .github/ like any other file, and a sync carries what the archive holds, so a workflow that could reach
 a secret, write to the repository or run on a private machine must never get there. The rules (a hit is a failure; nothing is skipped):
-  * .github/ holds only APPROVED files: the pull request template, workflows (.github/workflows/<name>.yml) and the workflow linter's
-    zizmor.yml; anything else there
-    (other templates, dependabot, funding, CODEOWNERS ...) is refused until it is reviewed and added to APPROVED;
+  * .github/ holds only APPROVED files: the pull request template, workflows (.github/workflows/<name>.yml), GitHub issue-form templates
+    (.github/ISSUE_TEMPLATE/<name>.yml, YAML-parsed), and the workflow linter's zizmor.yml; anything else there
+    (markdown templates, dependabot, funding, CODEOWNERS ...) is refused until it is reviewed and added to APPROVED;
   * a workflow parses as YAML (PyYAML's safe loader) into a mapping: GitHub refuses a file it cannot parse and runs none of its jobs
     (lane PUBLICCI-1: a plain `run:` value holding ": " made every run of pr.yml fail as a "workflow file issue" while the text rules
     below passed it); without PyYAML the check fails, it is never skipped;
@@ -56,8 +56,9 @@ import subprocess
 import sys
 
 # .github/zizmor.yml: the workflow linter's configuration (pr.yml runs zizmor on .github/workflows), reviewed 2026-10-24: lint rules only
+# .github/ISSUE_TEMPLATE/<name>.yml: static GitHub Issue Forms YAML (no executable code or token access), reviewed 2026-12-20
 APPROVED = (re.compile(r"\.github/pull_request_template\.md"), re.compile(r"\.github/workflows/[a-z0-9][a-z0-9_-]*\.yml"),
-            re.compile(r"\.github/zizmor\.yml"))
+            re.compile(r"\.github/ISSUE_TEMPLATE/[a-z0-9][a-z0-9_-]*\.yml"), re.compile(r"\.github/zizmor\.yml"))
 REFUSED_TRIGGERS = ("pull_request_target", "workflow_run", "issue_comment")
 ALLOWED_TRIGGERS = ("pull_request", "merge_group", "push", "workflow_dispatch")
 USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)\s*(?:#.*)?$")
@@ -158,7 +159,7 @@ def crash_key_problems(path: str, text: str) -> tuple[list[str], set[int]]:
     return probs, (set() if probs else allowed)
 
 
-def yaml_problems(path: str, text: str) -> list[str]:
+def yaml_problems(path: str, text: str, kind: str = "workflow") -> list[str]:
     """the file must load as a YAML mapping; PyYAML missing is a failure (fail closed), not a skip"""
     try:
         import yaml
@@ -170,9 +171,11 @@ def yaml_problems(path: str, text: str) -> list[str]:
         mark = getattr(e, "problem_mark", None)
         where = f":{mark.line + 1}:{mark.column + 1}" if mark else ""
         what = getattr(e, "problem", None) or str(e).splitlines()[0]
-        return [f"{path}{where}: not valid YAML ({what}): GitHub would refuse the whole workflow"]
+        noun = f"the whole {kind}" if kind == "workflow" else f"the {kind}"
+        return [f"{path}{where}: not valid YAML ({what}): GitHub would refuse {noun}"]
     if not isinstance(doc, dict):
-        return [f"{path}: the YAML is not a mapping (a workflow is one)"]
+        article = "an" if kind[:1].lower() in "aeiou" else "a"
+        return [f"{path}: the YAML is not a mapping ({article} {kind} is one)"]
     return []
 
 
@@ -387,14 +390,15 @@ def tree_problems(git_dir: str | None, tree: str) -> list[str]:
         if kind != "blob" or mode not in ("100644", "100755") or not any(a.fullmatch(path) for a in APPROVED):
             probs.append(f"{path}: not an approved file of the public GitHub folder (public_workflows.py APPROVED)")
             continue
-        if path.startswith(".github/workflows/"):
+        if path.startswith((".github/workflows/", ".github/ISSUE_TEMPLATE/")):
             data = subprocess.run(g + ["cat-file", "blob", oid], capture_output=True, check=True).stdout
             try:
                 text = data.decode("utf-8")
             except UnicodeDecodeError:
                 probs.append(f"{path}: not UTF-8 text")
                 continue
-            probs += workflow_problems(path, text)
+            probs += (workflow_problems(path, text) if path.startswith(".github/workflows/")
+                      else yaml_problems(path, text, kind="issue template"))
     return probs
 
 

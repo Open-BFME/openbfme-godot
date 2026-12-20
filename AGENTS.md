@@ -1,40 +1,155 @@
-# Agent and contributor rules: game editions
+# OpenBFME — Contributor and Coding-Agent Handbook
+
+OpenBFME is a faithful C++17 + Godot 4.7 rebuild of **The Battle for Middle-earth II: The Rise of the Witch-king 2.01** (and growing **BFME2 1.06** support) that loads the player's own game files at runtime. This file is the single canonical guide for human contributors and AI coding agents (Claude Code, Codex, Antigravity, Cursor, OpenCode, Copilot).
+
+Read `CONTRIBUTING.md` for the PR process, `REVIEW.md` for the exact rules enforced on every PR, and `docs/PLAN.md` for deep engineering specs and acceptance gates.
+
+## Before you start
+
+1. **Check open issues and PRs first.** For anything larger than a small bug fix, comment on an existing issue or open one before writing code so two people (or agents) do not build the same change in parallel.
+2. **Keep every PR focused on one change.** Small, single-purpose PRs review fast and pass automated checks cleanly.
+3. **Never commit game files or personal data.** Nothing from EA's installs or archives (original, extracted, or converted), and no local machine paths, e-mail addresses, or personal install logs.
+
+## Game editions
 
 OpenBFME is growing two editions of the game, each with its own rules:
 
-- **BFME2 1.06**: the base. Its rules come from the clean BFME2 1.06
-  `game.dat` (md5 `34391b253b0ee12d6cec1178f46d3bf9`); the Open-BFME-2
-  decompilation is the reading aid, not the authority.
-- **RotWK 2.01**: BFME2 plus its differences. Its rules come from the RotWK
-  2.01 `game.dat` (cited as `RW 0x...`).
+- **BFME2 1.06**: the base. Its rules come from the clean BFME2 1.06 `game.dat` (md5 `34391b253b0ee12d6cec1178f46d3bf9`); the [Open-BFME/BFME2-Rebuild](https://github.com/Open-BFME/BFME2-Rebuild) decompilation (and its archived predecessor `Open-BFME/Open-BFME-2`) is the reading aid, not the authority.
+- **RotWK 2.01**: BFME2 plus its differences. Its rules come from the RotWK 2.01 `game.dat` (cited as `RW 0x...`).
 
-Today every game runs RotWK's rules. The BFME2 edition exists only behind a
-developer switch (`OPENBFME_EDITION=bfme2`, see `docs/EDITIONS.md`). BFME1 is
-frozen in maintenance-only experimental mode (RotWK's rules on BFME1 data, stop
-`S-5017`; see `docs/BFME1.md#scope--maintenance-freeze`).
+Today every game runs RotWK's rules. The BFME2 edition exists behind a developer switch (`OPENBFME_EDITION=bfme2`, see `docs/EDITIONS.md`). BFME1 is frozen in maintenance-only experimental mode (RotWK's rules on BFME1 data, stop `S-5017`; see `docs/BFME1.md#scope--maintenance-freeze`).
 
-## Rules for every change
+### Rules for every change
 
-1. **State the editions.** Every simulation change says in its commit /
-   pull request / report which editions it affects ("RotWK only", "both",
-   "BFME2 only").
-2. **Cite both sources where the games differ.** A function whose behaviour
-   differs between the editions cites the RotWK address (`RW 0x...`) and the
-   BFME2 one (the BFME2 1.06 `game.dat` address, `BFME2 0x...`, or the
-   decomp's file / `Rva` row). `tools/re/rw2decomp.py` and
-   `tools/re/pair_diff.py` find the pair; `tools/re/edition_census.py` lists
-   which functions differ.
-3. **Never fall back silently.** A rule that one edition has and the other
-   lacks is a named error, an `unverified` report line or a registered stop
-   (`docs/STOPS.md`), never the other edition's rule used quietly.
-4. **Per-system variants, not scattered checks.** Edition differences live
-   in one variant per system (AI, hordes, castles, War of the Ring, ...)
-   reached through one edition accessor, not in per-function `if` tests on
-   strings or install paths spread through the code.
+1. **State the editions.** Every simulation change says in its commit, pull request, and report which editions it affects (`RotWK only`, `both`, `BFME2 only`).
+2. **Cite both sources where the games differ.** A function whose behaviour differs between the editions cites the RotWK address (`RW 0x...`) and the BFME2 one (`BFME2 0x...`, or the decomp's file / `Rva` row). `tools/re/rw2decomp.py` and `tools/re/pair_diff.py` find the pair; `tools/re/edition_census.py` lists which functions differ.
+3. **Never fall back silently.** A rule that one edition has and the other lacks is a named error, an `unverified` report line, or a registered stop (`docs/STOPS.md`), never the other edition's rule used quietly.
+4. **Per-system variants, not scattered checks.** Edition differences live in one variant per system (AI, hordes, castles, War of the Ring, ...) reached through one edition accessor, not in per-function `if` tests on strings or install paths spread through the code.
 5. **Mods declare their edition.** A mod is loaded for the edition it names.
-6. **Check every edition.** A change to a shared parser, data table or startup
-   path is checked against BFME1, BFME2 and RotWK data; a field another
-   edition uses is handled or reported, never rejected by accident.
+6. **Check every edition.** A change to a shared parser, data table, or startup path is checked against BFME1, BFME2, and RotWK data; a field another edition uses is handled or reported, never rejected by accident.
 
-Everything else (sources, numerics, tests, the commit gate, privacy) is in
-`CLAUDE.md`, `docs/PLAN.md` and `REVIEW.md`.
+## Architecture at a glance
+
+```text
+engine/src/
+  Common/          Shared types, BIG/INI/W3D parsers, archive policy, edition/mod mount
+  GameLogic/       Deterministic 5 Hz simulation (objects, modules, AI, pathfinding, SimMath.h)
+  GameClient/      Client-side presentation logic (drawables, FX, APT, audio, HUD logic)
+  GameNetwork/     Lockstep networking, packet router, replays, LAN/online protocol
+  GodotDevice/     Godot 4.7 GDExtension bridge, W3D rendering, render interpolation, input
+  Libraries/       Supporting C++ libraries
+  Main/            GDExtension entry point
+engine/tests/      doctest C++ unit tests (retail tests skip cleanly without game installs)
+godot/             Godot 4.7 project, shaders, scenes, thin UI glue scripts
+launcher/          OpenBFME Launcher (updates, game-file download/verification, online social)
+services/          Self-hosted services (cirdan/ PR reviewer, online/ lobby/relay/platform)
+tools/             Pre-commit gate, CI/release audits, RE helpers, test drivers
+docs/              Engineering specs, edition docs, stop register, living roadmap
+workspace/         Gitignored local folder for retail installs, fixtures, and decomp clones
+```
+
+Key boundaries:
+
+- **Simulation stays Godot-free.** Engine code with no Godot dependency belongs in `openbfme_core` (`Common/`, `GameLogic/`, `GameClient/`, `GameNetwork/`), where it is fast to unit-test without Godot.
+- **Render never drives simulation.** `GodotDevice/` renders and interpolates at arbitrary frame rates; it must never mutate authoritative simulation state or consume simulation RNG.
+- **Keep `godot/scripts/game.gd` thin.** Do not add game rules or large new UI features into `game.gd`; put simulation in C++ and new GDScript UI helpers in dedicated scripts under `godot/scripts/`.
+- **Keep original SAGE names.** Match Zero Hour / BFME class and file names wherever the original engine has them.
+
+## Sources of truth (priority order)
+
+Port original behaviour; do not invent new rules.
+
+1. Target edition's clean `game.dat` (`RW 0x...` for RotWK 2.01; `BFME2 0x...` for BFME2 1.06).
+2. [Open-BFME/BFME2-Rebuild](https://github.com/Open-BFME/BFME2-Rebuild) matching C++ (BFME2 1.06; supersedes the archived `Open-BFME/Open-BFME-2` repo).
+3. [Open-BFME/Open-BFME-1](https://github.com/Open-BFME/Open-BFME-1) matching C++ (BFME1).
+4. EA's *Command & Conquer Generals: Zero Hour* GPL-3 source (SAGE base engine).
+
+A lower source never overrides an established BFME/RotWK difference. In comments on ported gameplay code, keep **target facts**, **donor facts**, and **inference** clearly separated.
+
+## Non-negotiable engineering invariants
+
+- **Cross-platform determinism (`REVIEW.md` rule 4):** Simulation logic runs in lockstep across Linux, Windows, and macOS (x86-64 and arm64). Route simulation floating-point arithmetic, math functions, and float-to-integer conversions through `engine/src/GameLogic/SimMath.h`. Never depend on wall clocks, render state, pointer addresses, or unordered container iteration order. Work moved onto a job pool must match the serial result bit-for-bit, verified by a test.
+- **No silent fallbacks (`REVIEW.md` rule 2):** A missing file, unknown archive, failed parse, or unverified rule must produce a named error, an `unverified` line, or a registered acceptance stop (`docs/STOPS.md`), never a quiet default.
+- **Mod compatibility from day one (`docs/PLAN.md` rule 6):** Never hard-code retail template names, counts, or faction lists in engine code (retail facts belong in tests and golden data). Keep registries complete and parser acceptance/rejection faithful to retail.
+- **Exact test assertions (`REVIEW.md` rule 6):** Assert exact values (`CHECK(count == 3);`), not loose bounds (`CHECK(count > 0);` or `doctest::Approx`). If a bound is genuinely warranted, justify it with `// tolerance: <reason>` (GDScript `# tolerance: <reason>`) on the same line or the line above.
+- **Golden hash pins (`REVIEW.md` rule 3):** Any commit adding lines to `engine/tests/data/**/*.hashes` must include the gameplay change that explains it and an added `// pin: <reason>` line in a staged C++ test under `engine/tests/`.
+
+## Where new things go
+
+To prevent merge conflicts across parallel PRs, never append to legacy shared lists — add a dedicated file instead:
+
+| You add | Where it goes |
+|---|---|
+| A C++ unit test | `engine/tests/test_<name>.cpp` (auto-discovered by CMake) |
+| Engine sources or a module class | `engine/cmake/features/<Name>.cmake` (see `engine/cmake/Features.cmake`) |
+| A ported module's status | Its own row in `engine/tests/data/module_status.tsv` |
+| An acceptance stop | `docs/stops/S-<number>.md` (see `docs/stops/README.md`) |
+| A save-audit closed-set reason | `tools/save/closed_sets.d/<Name>.json` |
+| A non-simulation source exemption | `tools/sim/sim_policy.d/<Name>.json` |
+| What a module saves | A comment above its `xfer` method (do not add rows to `docs/SAVES.md`) |
+
+## Build, test, and pre-PR checks
+
+### Linux (GCC or Clang)
+
+```sh
+cmake -S engine -B engine/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build engine/build --target openbfme openbfme_tests
+engine/build/openbfme_tests                         # retail tests skip cleanly if installs unset
+```
+
+### Windows (x64 Native Tools Command Prompt)
+
+```bat
+build.bat
+run_tests.bat
+```
+
+### macOS (Apple Silicon / arm64)
+
+See `docs/MACOS.md` for prerequisites, CMake configuration, and packaging.
+
+### Retail tests vs public CI
+
+Set `ROTWK_INSTALL` and `BFME2_INSTALL` to run retail-data tests and the Godot smoke test (`godot --headless --path godot --script res://tests/smoke_test.gd`). Public GitHub Actions CI has **no game files** (`REVIEW.md` rule 7): retail tests print `SKIP` there and count as green. Always state explicitly in your PR which retail tests or in-game checks you actually ran locally.
+
+### Mandatory local checks before committing and pushing
+
+Stage explicit file paths (`git add <paths>`), then run the pre-commit and tree audits on your staged blobs:
+
+```sh
+python3 tools/precommit.py                          # commit gate on staged blobs (install as .git/hooks/pre-commit)
+python3 tools/release/pr_audit.py --tree $(git write-tree)
+```
+
+After committing (before pushing), run Círdan's deterministic checks against `origin/main` (it diffs committed `HEAD`, not unstaged or uncommitted staged edits):
+
+```sh
+python3 services/cirdan/cirdan.py review --no-llm --repo . --base origin/main --head HEAD
+```
+
+If you added or closed a stop, also run `python3 tools/stops_count.py`. For Python tooling changes, run `python3 -m pytest -n 6 -q tools` (with `tools/requirements-test.txt` installed).
+
+## Passing Círdan and CI on the first try
+
+Every PR is reviewed automatically by **Círdan** (`docs/CIRDAN.md`) against `REVIEW.md` rules 1–6 and 8 (rule 7 is checked via the PR template and maintainer review) and built by `.github/workflows/pr.yml`:
+
+- **Círdan gates heavy CI.** Círdan's own check run (`Cirdan review`) stays `neutral` and never approves PRs, while `.github/workflows/pr.yml`'s `Cirdan review gate` job fails fast (blocking heavy C++ CI jobs and the aggregate **CI** check) if Círdan reports `FAIL`. Address every real finding; if you hit a false positive, reply with a concrete technical reason and ask a maintainer to override or re-run `/cirdan review`.
+- **State editions, sources, and proof in the PR.** Fill out `.github/pull_request_template.md` completely: affected editions, source citations for gameplay code, failing-before-fix test name (or before/after screenshots attached to the PR — never committed — for purely visual changes), and honest retail test status.
+- **Scope-filtered CI.** Docs-only PRs skip heavy C++ builds; engine PRs build and test on Linux, Windows (llvm-mingw cross + MSVC), and macOS arm64.
+
+## Strict honesty rules for AI coding agents
+
+- **Never invent citations.** Never guess or fabricate `RW 0x...` / `BFME2 0x...` addresses, symbol names, or binary offsets. Only cite addresses verified directly from the binary, decompilation, or existing verified docs in this repo.
+- **Never misreport test coverage.** If a test skipped (e.g., missing retail files or fixtures) or was not executed locally, say so plainly — never claim it passed.
+- **Never hide failures.** Do not silence failing tests with unjustified `// tolerance:`, `SKIP`, weakened assertions, or silent fallback defaults.
+- **Never leak private state.** Never commit local agent override files, `workspace/`, personal paths, credentials, tokens, or retail game bytes.
+
+## Key references
+
+- `CONTRIBUTING.md` — full PR workflow, fork policy, AI-assisted PR guidelines, and CI breakdown
+- `REVIEW.md` — exact rules 1–8 enforced by Círdan and human reviewers
+- `docs/PLAN.md` — standing engineering rules, numerics, profiles, and acceptance stops
+- `docs/EDITIONS.md` — BFME2 1.06 vs RotWK 2.01 architecture and roadmap
+- `docs/CIRDAN.md` — how the automated Círdan reviewer works
+- `docs/ROADMAP.md` — current project priorities and active focus areas

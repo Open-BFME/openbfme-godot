@@ -1,32 +1,12 @@
-# Claude contributor note
+# Claude Code Contributor Note
 
-The rebuild targets RotWK 2.01 retail, loading the user's original game
-files at runtime. `docs/PLAN.md` holds the standing engineering rules and
-acceptance gates; follow it.
+Read and follow [`AGENTS.md`](AGENTS.md) first — it is the canonical contributor and coding-agent handbook for OpenBFME (game editions, architecture, sources of truth, determinism, build/test commands, pre-commit checks, and Círdan review rules).
 
-- Game files, extracted retail data and decomp clones live under the
-  ignored `workspace/` (decomps: `workspace/reference/open-bfme-1`,
-  `workspace/reference/open-bfme-2`). Never commit retail-format bytes.
-- `tools/precommit.py` is the commit gate; install it as the pre-commit
-  hook and never bypass it.
-- Stage explicit paths. On Windows, use Windows-native commands.
-- A new feature never edits a shared list: see "Where new things go" in
-  `CONTRIBUTING.md`.
+## Quick reminders
 
-## Build and test (rebuild scaffold)
-
-- `build.bat` - configures `engine/` with CMake+Ninja under MSVC (vcvars64 via
-  vswhere) and builds the `openbfme` GDExtension into `godot/bin/` plus
-  `engine/build/openbfme_tests.exe`. `build.bat Debug` for a debug build. It also
-  (incrementally) builds the test helper executables in `tools/` (x87_oracle,
-  retail_oracle and the engine drivers); the tests fail with "stale helper: ... rebuild
-  with ..." when one is older than its sources.
-- `run_tests.bat` - C++ unit tests (doctest), then the headless Godot smoke test
-  `godot/tests/smoke_test.gd`. Needs `GODOT` (the 4.7 `_console.exe`); with
-  `ROTWK_INSTALL`/`BFME2_INSTALL` unset the smoke test prints SKIP and the script
-  exits 77. Exit 0 = everything passed.
-- Engine code with no Godot dependency goes in `openbfme_core` (unit-testable);
-  Godot-facing classes go in `engine/src/GodotDevice/`. Keep ZH class/file names
-  and cite the ZH or decompile file a port comes from.
-- No fallbacks: a missing file, unknown archive or failed parse is an error that
-  reaches the report/test, never a silent default.
+- **No game files, no personal data.** Retail installs, extracted data, and reference decomp clones (e.g., [Open-BFME/BFME2-Rebuild](https://github.com/Open-BFME/BFME2-Rebuild) and [Open-BFME/Open-BFME-1](https://github.com/Open-BFME/Open-BFME-1)) live under the gitignored `workspace/` directory. Never commit retail-format bytes or local paths.
+- **No silent fallbacks.** A missing file, unknown archive, failed parse, or unverified edition rule is a named error, `unverified` line, or registered stop (`docs/STOPS.md`), never a quiet default.
+- **Commit gate.** Stage explicit paths and run `python3 tools/precommit.py` (install it as `.git/hooks/pre-commit` and never bypass it), plus `python3 tools/release/pr_audit.py --tree $(git write-tree)`.
+- **Zero-conflict file layout.** Never append new tests, modules, stops, or exemptions to legacy shared lists — see *Where new things go* in `AGENTS.md` and `CONTRIBUTING.md`.
+- **Platform builds.** Linux uses `cmake -S engine -B engine/build -G Ninja` (see `AGENTS.md`); Windows uses `build.bat` / `run_tests.bat` with Windows-native commands (see `docs/WINDOWS.md`); macOS arm64 instructions live in `docs/MACOS.md`.
+- **Standing specs and review rules.** Follow `docs/PLAN.md`, `REVIEW.md`, `CONTRIBUTING.md`, `docs/EDITIONS.md`, `docs/CIRDAN.md`, and `docs/ROADMAP.md`.

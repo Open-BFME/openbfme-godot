@@ -1,0 +1,45 @@
+name: Gameplay parity / feature port
+description: Propose or claim work on a missing retail behaviour, module port, performance optimization, or stop burn-down item
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [`AGENTS.md`](https://github.com/Open-BFME/openbfme-godot/blob/main/AGENTS.md), [`CONTRIBUTING.md`](https://github.com/Open-BFME/openbfme-godot/blob/main/CONTRIBUTING.md), and [`REVIEW.md`](https://github.com/Open-BFME/openbfme-godot/blob/main/REVIEW.md) before starting work.
+
+  - type: dropdown
+    id: editions
+    attributes:
+      label: Editions affected
+      options:
+        - Both BFME2 1.06 and RotWK 2.01
+        - RotWK 2.01 only
+        - BFME2 1.06 only
+        - Cross-cutting (rendering / performance / tooling / docs)
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and goal
+      description: Which module, subsystem, performance bottleneck, or acceptance stop (`S-xxxx`) does this cover? Keep each issue focused on one concrete deliverable.
+    validations:
+      required: true
+
+  - type: textarea
+    id: sources
+    attributes:
+      label: Behaviour sources (verified only)
+      description: Cite verified RotWK (`RW 0x...`) / BFME2 (`BFME2 0x...`) addresses, `Open-BFME/BFME2-Rebuild` or `Open-BFME-1` files, Zero Hour files, or existing stop IDs (`docs/STOPS.md`). Leave blank if not yet investigated — never guess addresses.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: coordination
+    attributes:
+      label: Contributor coordination
+      options:
+        - label: I checked open issues and pull requests to avoid duplicate work.
+          required: true
+        - label: I plan to work on a pull request for this item (comment below if you start or pause work).
+          required: false

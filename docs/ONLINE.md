@@ -5,8 +5,8 @@ and **LAN** games (the game's Multiplayer menu); the main menu's **Online**
 opens RotWK's own online screens on the OpenBFME lobby (phase O2, below), and
 the command line and `openbfme://join` links reach the same lobby (phase O1).
 
-The plan (the owner's direction of 2026-10-08, docs/ROADMAP.md, "Online
-multiplayer direction" and M6):
+The plan (the owner's direction of 2026-10-08, archived in
+`docs/history/ROADMAP-2026-10.md`, "Online multiplayer direction" and M6):
 
 - **An OpenBFME relay service** carries online games: a lobby and server
   browser in place of the old GameSpy service, with accounts.

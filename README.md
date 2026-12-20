@@ -7,13 +7,13 @@
 [![Latest alpha build](https://img.shields.io/github/v/release/Open-BFME/openbfme-godot?include_prereleases&label=alpha)](https://github.com/Open-BFME/openbfme-godot/releases)
 [![Licence: GPL-3.0](https://img.shields.io/github/license/Open-BFME/openbfme-godot)](LICENSE)
 [![Godot 4.7](https://img.shields.io/badge/Godot-4.7-478cbf?logo=godotengine&logoColor=white)](https://godotengine.org)
-[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-555)](#play-it)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS%20arm64-555)](#play-it)
 
-<a href="https://github.com/Open-BFME/openbfme-godot/releases"><img alt="Download the alpha build (Windows / Linux)" src="https://img.shields.io/badge/Download-the%20alpha%20build%20for%20Windows%20%2F%20Linux-2ea44f?style=for-the-badge&logo=github"></a>
+<a href="https://github.com/Open-BFME/openbfme-godot/releases"><img alt="Download the alpha build (Windows / Linux / macOS)" src="https://img.shields.io/badge/Download-the%20alpha%20build%20for%20Windows%20%2F%20Linux%20%2F%20macOS-2ea44f?style=for-the-badge&logo=github"></a>
 
-<sub>The newest alpha build is at the top of the releases page: one file per system, <code>openbfme-…-windows-x64.zip</code> or <code>openbfme-…-linux-x64.tar.gz</code>, with the game and the launcher in it.</sub>
+<sub>The newest alpha build is at the top of the releases page: one file per system — <code>openbfme-…-windows-x64.zip</code>, <code>openbfme-…-linux-x64.tar.gz</code>, or <code>openbfme-…-macos-arm64.zip</code> — with the game and the launcher in it.</sub>
 
-[Play it](#play-it) · [Status](#status) · [Where it's going](#where-its-going) · [Build from source](#build-from-source) · [Player guide](docs/PLAYING.md) · [Roadmap](docs/ROADMAP.md)
+[Play it](#play-it) · [Status](#status) · [Where it's going](#where-its-going) · [Build from source](#build-from-source) · [Contribute](CONTRIBUTING.md) · [Player guide](docs/PLAYING.md) · [Roadmap](docs/ROADMAP.md)
 
 </div>
 
@@ -57,22 +57,26 @@ for game folders, updates, crashes, logs and online errors on Windows,
 Linux and macOS.
 
 **You need** **The Rise of the Witch-king 2.01** and **The Battle for
-Middle-earth II 1.06**, in any language, and x86-64 Windows 10/11 or x86-64
-Linux with GLIBC 2.28 or newer and Vulkan graphics (or Direct3D 12 on Windows).
+Middle-earth II 1.06**, in any language, and x86-64 Windows 10/11 (Vulkan or
+Direct3D 12), x86-64 Linux (GLIBC 2.28+, Vulkan), or **macOS 13+ on Apple
+Silicon** (arm64, Metal — no Intel/Rosetta build).
 
 1. **Download OpenBFME** from
    [GitHub Releases](https://github.com/Open-BFME/openbfme-godot/releases):
-   `openbfme-<version>-windows-x64.zip` or
-   `openbfme-<version>-linux-x64.tar.gz`. It is one file with the game and the
+   `openbfme-<version>-windows-x64.zip`,
+   `openbfme-<version>-linux-x64.tar.gz`, or
+   `openbfme-<version>-macos-arm64.zip`. It is one file with the game and the
    launcher in it. Unpack it into a folder you can write to.
 2. **Start the game or the launcher**: `OpenBFME.exe` or
-   `OpenBFMELauncher.exe` (on Linux `./OpenBFME.x86_64` or
-   `./OpenBFMELauncher.x86_64`). The game is ready to play, with no first
-   download, and whichever one you start keeps OpenBFME up to date: a newer
-   build is downloaded in the background, checked against the signed release,
-   and used from your next start. On Windows, SmartScreen may say
-   *Windows protected your PC*, because the files are not code-signed yet:
-   choose *More info*, then *Run anyway*.
+   `OpenBFMELauncher.exe` (Linux: `./OpenBFME.x86_64` or
+   `./OpenBFMELauncher.x86_64`; macOS: keep `OpenBFME.app` and
+   `OpenBFME Launcher.app` together and open either in Finder). On Windows and
+   Linux, whichever one you start keeps OpenBFME up to date: a newer build is
+   downloaded in the background, checked against the signed release, and used
+   from your next start. On Windows, SmartScreen may say *Windows protected
+   your PC* because the files are not code-signed yet: choose *More info*,
+   then *Run anyway*. On macOS, the apps are ad-hoc signed; see
+   [docs/PLAYING.md](docs/PLAYING.md#installing) for first-open steps.
 3. **Play.** On the first start the game looks for your RotWK and BFME2
    folders (the registry entries the original installers write, and on Linux
    also Wine, Proton, Lutris, Heroic and Bottles prefixes). Confirm them or
@@ -90,6 +94,7 @@ removed:
 |---|---|
 | Windows | `%APPDATA%\Godot\app_userdata\OpenBFME\logs\` |
 | Linux | `~/.local/share/godot/app_userdata/OpenBFME/logs/` |
+| macOS | `~/Library/Application Support/Godot/app_userdata/OpenBFME/logs/` |
 
 You never have to find it by hand: click **Logs** next to the version number
 in the menus, or **Open log folder** in any error or crash message. After a
@@ -111,31 +116,31 @@ the original are still missing.
 | Area | Status | Notes |
 |---|---|---|
 | Finding and checking your game files | ✅ Works | 2.01 / 1.06 installs in any language (the languages the All In One service lists are checked by MD5; others load with an in-game warning and a *Copy details* button so you can send them to us); the launcher's download picks the text and voice language |
-| Skirmish, all 7 factions | ✅ Works | Men, Elves, Dwarves, Isengard, Mordor, Goblins and Angmar; scripted test players played 71 games through the real menus and controls in the latest full sweep, every faction, with no crash or stall |
+| Skirmish, all 7 factions | ✅ Works | Men, Elves, Dwarves, Isengard, Mordor, Goblins and Angmar |
 | Combat, hordes, heroes, spell book | ✅ Works | horde formations, cavalry charges, sieges, powers; details are still being matched to the original |
-| Team colours | 🟡 Partial | units and buildings show their player's colour, but how the colour is blended in is an educated guess, not yet checked against the original |
+| Team colours | 🟡 Partial | units and buildings show their player's colour, with minor parity details still open |
 | Building, economy, upgrades | ✅ Works | builders, walls, castles, resources, upgrades and experience |
-| Computer opponent | 🟡 Partial | builds a base, trains armies and heroes, uses its spell book and most of its powers, attacks and finishes games; defending and expanding are not yet like the original |
+| Computer opponent | 🟡 Partial | builds a base, trains armies and heroes, uses its spell book and most of its powers, attacks and finishes games; defending and expanding still carry open inferences (`S-413`, `S-415`, `S-417`) |
 | In-game interface | ✅ Works | Palantir, command bar, RotWK's radar and pings, health bars and levels, control groups, camera bookmarks, hotkeys, right-click orders as in the original |
-| Main menu and options | 🟡 Partial | real menus with the original layout; the credits roll; the graphics detail level sets particles, texture quality and health bars, but shadows and the other detail rows are not drawn yet; OpenBFME's own settings inside Options |
+| Main menu, options and shadows | 🟡 Partial | real menus with the original layout, credits, directional object shadow maps (Medium/High/UltraHigh), blob/decal shadows, graphics detail presets, and OpenBFME's own settings inside Options ([docs/OPTIONS.md](docs/OPTIONS.md), [docs/OBJECT_SHADOWS.md](docs/OBJECT_SHADOWS.md)) |
 | Sound and music | 🟡 Partial | voices, effects, music and the original stereo image; some sounds (damage sounds, scripted music, parts of the big-battle ambience) are missing |
 | Movies | ✅ Works | the start-up logos and intro, and the campaign movies (no subtitles) |
 | Campaign | 🟡 Partial | missions start from the menu with their movies and narration; missions and campaign progress can be saved and loaded, including the between-mission menu and auto-save; saves are OpenBFME's own format and heroes do not carry over between missions yet |
-| LAN multiplayer | ✅ Works | Windows and Linux players in one game, disconnect screen, every game recorded |
-| Replays | 🟡 Partial | every game is recorded and can be watched from *Load Replay*; no saving under a name, no replay controls |
+| LAN multiplayer | ✅ Works | cross-OS lockstep play, disconnect screen, every game recorded |
+| Online multiplayer | 🟡 Partial | server browser, rejoin, spectating, Quick Match/tournaments, accounts, friends, and statistics through OpenBFME's self-hosted lobby and relay ([player guide](docs/PLAYING.md#online-play-test-feature)) |
+| Replays | 🟡 Partial | every game is recorded, can be watched from *Load Replay* or opened directly via the launcher (`--replay` / drag-and-drop), with observer/caster overlays; native OpenBFME format rather than retail `.BfME2Replay` |
 | Create-a-Hero | ✅ Works | the hero builder, colours and saving; heroes can be fielded in skirmish and LAN |
 | Save / load | 🟡 Partial | skirmish and campaign missions save and load through the original Save / Load screens (OpenBFME's own save files, not the original game's) |
-| War of the Ring | ❌ Not yet | |
-| Online multiplayer | 🟡 Test feature | server browser, rejoin and spectating through an OpenBFME lobby and relay; the launcher's Multiplayer screen supports sign-in, friends and invitations; the lobby is configurable ([player guide](docs/PLAYING.md#online-play-test-feature)) |
-| Mods | ❌ Not yet | designed in from the start; Edain is the first target |
+| War of the Ring | 🟡 Partial | RotWK 2.01 strategic map, real-time battles, saving/loading, and LAN/online War of the Ring ([docs/WOTR-ONLINE.md](docs/WOTR-ONLINE.md)); BFME2-edition WotR is planned ([docs/WOTR-EDITIONS.md](docs/WOTR-EDITIONS.md)) |
+| Mods | 🟡 Partial | retail `-mod` folders and archives mount and load ([docs/MODS.md](docs/MODS.md)); full mod-corpus compatibility (Edain first) is in progress |
 
 **Faithful first.** OpenBFME copies the original game's behaviour; it does
 not reinvent it. Where the evidence runs out and the team has to make an
 educated guess, that guess is not hidden: it is recorded as an *acceptance
 stop* in [docs/STOPS.md](docs/STOPS.md), reported by the game at runtime and
 pinned by a test (`python3 tools/stops_count.py` counts the open ones). Some are
-big (retail save files), most are small details waiting for better evidence. The plan to
-get to a 1:1 game is in [docs/ROADMAP.md](docs/ROADMAP.md).
+big (retail save files), most are small details waiting for better evidence. Current
+priorities are in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 **Latest version.** The newest build and its patch notes are on the
 [releases page](https://github.com/Open-BFME/openbfme-godot/releases); the
@@ -143,24 +148,22 @@ history is in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ## Where it's going
 
-1. Skirmish and multiplayer parity with the original: every faction, the
-   computer opponent, LAN and online games, replays.
-2. The Rise of the Witch-king campaign.
-3. The Battle for Middle-earth II Good and Evil campaigns.
-4. War of the Ring.
-5. Mods, with Edain first.
+1. Skirmish and online multiplayer feel, bug fixes, and high-FPS performance.
+2. Systematic retail gameplay parity against the BFME2 decompilation and RotWK 2.01 binary.
+3. Campaigns (RotWK + BFME2 Good & Evil) and War of the Ring polish.
+4. Full mod compatibility, with Edain first.
 
-The full plan, with what is done and what is next, is in
-[docs/ROADMAP.md](docs/ROADMAP.md).
+See [docs/ROADMAP.md](docs/ROADMAP.md) for current focus areas and how to pick up work.
 
 ### Game editions
 
 The engine is growing two editions, each with its own rules: **The Battle
 for Middle-earth II 1.06** and **The Rise of the Witch-king 2.01**. BFME2 is
 the base: its rules come from the clean BFME2 1.06 program (`game.dat`), with
-the Open-BFME-2 decompilation as the reading aid. RotWK is BFME2 plus its
-changes. Today every game still runs RotWK's rules; the BFME2 edition is
-being built behind a developer switch (see [docs/EDITIONS.md](docs/EDITIONS.md)).
+[Open-BFME/BFME2-Rebuild](https://github.com/Open-BFME/BFME2-Rebuild) (formerly
+`Open-BFME-2`) as the reading aid. RotWK is BFME2 plus its changes. Today every
+game still runs RotWK's rules; the BFME2 edition is being built behind a
+developer switch (see [docs/EDITIONS.md](docs/EDITIONS.md)).
 Mods will declare which edition they are for. BFME1 is currently frozen in
 maintenance-only experimental mode (see
 [docs/BFME1.md](docs/BFME1.md#scope--maintenance-freeze)).
@@ -209,8 +212,11 @@ check, it exits 0 when all pass, 77 for a smoke/shader prerequisite skip,
 and 1 for a failure. Overriding `SIM_AUDIT_ARGS=--ast=skip` only warns and
 continues, so a final 0 with that override is not proof of an AST pass. Windows builds
 can also be cross-compiled from Linux with `tools/release/build_windows.sh`;
-see [docs/WINDOWS.md](docs/WINDOWS.md). Packaging and releases are described
-in [docs/RELEASE.md](docs/RELEASE.md).
+see [docs/WINDOWS.md](docs/WINDOWS.md).
+
+**macOS (Apple Silicon / arm64):** see [docs/MACOS.md](docs/MACOS.md) for Xcode
+Command Line Tools, CMake/Ninja build, and `.app` packaging instructions.
+Packaging and releases are described in [docs/RELEASE.md](docs/RELEASE.md).
 
 MP3 decoder tests use the reference-machine fixtures (LAME 3.100, matching
 `engine/tests/data/audio/mp3_golden.tsv`). Test-enabled configuration first checks
@@ -235,13 +241,13 @@ load order is documented in `engine/src/Common/RetailArchivePolicy.h`.
 
 ## How it's made
 
-The work is split into lanes, each porting one system from the RotWK 2.01
-program, the Open-BFME decompiles and the Zero Hour source, citing the exact
-address or file it comes from. Every change is reviewed before it is merged,
-and gates run the real retail data: the unit tests, scripted skirmish and LAN
-games, replays that must match frame by frame, and Windows-vs-Linux lockstep
-games that must stay in sync. The standing rules are in
-[docs/PLAN.md](docs/PLAN.md).
+OpenBFME ports systems directly from the RotWK 2.01 binary, the Open-BFME
+decompilations, and EA's Zero Hour source, citing the exact address or file
+each behaviour comes from. Every pull request is checked by automated CI
+(Linux, Windows, and macOS builds + unit tests) and reviewed by
+[Círdan](docs/CIRDAN.md) against [REVIEW.md](REVIEW.md) before maintainer
+review. The standing rules are in [docs/PLAN.md](docs/PLAN.md) and
+[AGENTS.md](AGENTS.md).
 
 ## Devlogs
 
@@ -251,7 +257,7 @@ Video devlogs on the [OpenBFME YouTube channel](https://www.youtube.com/@OpenBFM
 - [Devblog #2](https://www.youtube.com/watch?v=tynar_O2_ps)
 - [Devlog #3: You Asked, We Fixed](https://www.youtube.com/watch?v=15T9RJKba9g)
 
-## Feedback and bug reports
+## Feedback, bug reports, and contributing
 
 - **Bugs:** open an issue on
   [GitHub](https://github.com/Open-BFME/openbfme-godot/issues), or post in
@@ -261,20 +267,20 @@ Video devlogs on the [OpenBFME YouTube channel](https://www.youtube.com/@OpenBFM
   [Logs](#play-it)), and say which version you played (it is shown in the top
   right corner of the menus) and what you did. On Windows, send the log file,
   not a copy of the console window.
-- Community reports and their state are tracked in the
-  [roadmap](docs/ROADMAP.md#community-feedback-intake-fb-items-updated-2026-10-10).
-- **Pull requests** are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) says how
-  they are checked, reviewed and merged with the next release (and that game
-  files never go into the repository).
+- **Contributing (humans and AI coding agents):** start with
+  [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md) — they cover
+  architecture, edition rules, local checks, Círdan review, and how pull
+  requests land (and that game files never go into the repository).
 
 ## Behaviour references
 
 - RotWK 2.01 INI files: every number in the game.
 - EA's Command & Conquer Generals: Zero Hour source (GPL-3): the SAGE
   engine that BFME was built on.
-- [Open-BFME-1](https://github.com/Open-BFME/Open-BFME-1) and
-  [Open-BFME-2](https://github.com/Open-BFME/Open-BFME-2): matching
-  decompilations of BFME1 and BFME2.
+- [Open-BFME/BFME2-Rebuild](https://github.com/Open-BFME/BFME2-Rebuild) (active
+  BFME2 1.06 byte-matching rebuild; replaces the archived
+  [Open-BFME-2](https://github.com/Open-BFME/Open-BFME-2) repo) and
+  [Open-BFME-1](https://github.com/Open-BFME/Open-BFME-1).
 
 ## Licence
 

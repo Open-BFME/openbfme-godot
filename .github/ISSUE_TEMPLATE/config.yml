@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Contributor & Coding-Agent Handbook (AGENTS.md)
+    url: https://github.com/Open-BFME/openbfme-godot/blob/main/AGENTS.md
+    about: Read this before opening a pull request or running a coding agent on this repository.
+  - name: Troubleshooting & Session Logs Guide
+    url: https://github.com/Open-BFME/openbfme-godot/blob/main/docs/TROUBLESHOOTING.md
+    about: How to locate logs and resolve install, launcher, crash, or online errors.

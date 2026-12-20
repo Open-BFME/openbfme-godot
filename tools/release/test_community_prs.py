@@ -571,10 +571,11 @@ def test_credit_lines():
 PR_YML = (REPO / ".github/workflows/pr.yml").read_text()
 
 
-def _tree_of(repo: Path, files: dict[str, str], links: dict[str, str] | None = None) -> str:
+def _tree_of(repo: Path, files: dict[str, str | bytes], links: dict[str, str] | None = None) -> str:
     entries = []
     for name, text in files.items():
-        oid = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"], input=text.encode(), capture_output=True,
+        raw = text if isinstance(text, bytes) else text.encode()
+        oid = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"], input=raw, capture_output=True,
                              check=True).stdout.decode().strip()
         entries.append((name, "100644", oid))
     for name, target in (links or {}).items():
@@ -773,12 +774,24 @@ def test_the_ci_script_fails_on_every_non_success(tmp_path):
 
 
 def test_the_github_folder_holds_approved_files_only(repo):
-    ok = {".github/workflows/pr.yml": PR_YML, ".github/pull_request_template.md": "x\n", "README.md": "r\n"}
+    ok = {".github/workflows/pr.yml": PR_YML, ".github/pull_request_template.md": "x\n",
+          ".github/ISSUE_TEMPLATE/bug_report.yml": "name: Bug report\ndescription: File a bug\n",
+          ".github/ISSUE_TEMPLATE/config.yml": "blank_issues_enabled: true\n",
+          "README.md": "r\n"}
     assert public_workflows.tree_problems(str(repo), _tree_of(repo, ok)) == []
     for extra in (".github/dependabot.yml", ".github/FUNDING.yml", ".github/CODEOWNERS", ".github/workflows/x.yaml",
-                  ".github/workflows/sub/y.yml", ".github/ISSUE_TEMPLATE/bug.md", ".github/workflows/Upper.yml"):
+                  ".github/workflows/sub/y.yml", ".github/ISSUE_TEMPLATE/bug.md", ".github/ISSUE_TEMPLATE/Upper.yml",
+                  ".github/ISSUE_TEMPLATE/sub/x.yml", ".github/workflows/Upper.yml"):
         probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, extra: "on:\n"}))
         assert probs == [f"{extra}: not an approved file of the public GitHub folder (public_workflows.py APPROVED)"], (extra, probs)
+    probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/ISSUE_TEMPLATE/bad.yml": "name: [unclosed\n"}))
+    assert len(probs) == 1 and probs[0].startswith(".github/ISSUE_TEMPLATE/bad.yml:") and "not valid YAML" in probs[0] and "issue template" in probs[0], probs
+    probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/ISSUE_TEMPLATE/seq.yml": "- a\n- b\n"}))
+    assert probs == [".github/ISSUE_TEMPLATE/seq.yml: the YAML is not a mapping (an issue template is one)"], probs
+    probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/ISSUE_TEMPLATE/bin.yml": b"\xff\xfe"}))
+    assert probs == [".github/ISSUE_TEMPLATE/bin.yml: not UTF-8 text"], probs
+    probs = public_workflows.tree_problems(str(repo), _tree_of(repo, ok, links={".github/ISSUE_TEMPLATE/l.yml": "../../x"}))
+    assert probs == [".github/ISSUE_TEMPLATE/l.yml: not an approved file of the public GitHub folder (public_workflows.py APPROVED)"], probs
     probs = public_workflows.tree_problems(str(repo), _tree_of(repo, ok, links={".github/workflows/l.yml": "../../x"}))
     assert any("not an approved file" in p for p in probs), probs
     bad = PR_YML.replace("  pull_request:\n", "  pull_request_target:\n")

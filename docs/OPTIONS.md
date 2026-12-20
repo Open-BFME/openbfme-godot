@@ -297,7 +297,7 @@ another profile). Tabs:
   camera is client state: the simulation, replays and multiplayer never read
   it (sim_audit). `--widescreen=original|wider` sets it for one run.
 
-Left out, with the reason, in `docs/ROADMAP.md`: a separate shadow map resolution control (atlas size follows ShadowLOD), tooltip delay (the HUD's tooltips are not ported),
+Left out, with the reason, in `docs/history/ROADMAP-2026-10.md` (M8 options list): a separate shadow map resolution control (atlas size follows ShadowLOD), tooltip delay (the HUD's tooltips are not ported),
 double-click guard (RotWK 2.01 never reads it), colour-blind player colours
 (player colours are part of the game setup), hotkey rebinding.
 
