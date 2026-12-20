@@ -100,7 +100,8 @@ print("[doctest] assertions: 3 | 3 passed | 0 failed |")
 """,
     )
     assert rdp.main(["--jobs", "2", "--chunks-per-job", "1", str(fake_fail)]) == 1
-    assert rdp.main(["--jobs", "2", str(fake_fail), "--", "--first=1"]) == 2
+    for bad_flag in ("--first=1", "-first=1", "--f=1", "--dt-first=1", "-dt-l=3", "--last=2"):
+        assert rdp.main(["--jobs", "2", str(fake_fail), "--", bad_flag]) == 2
 
     fake_mismatch = _make_fake_doctest(
         tmp_path,

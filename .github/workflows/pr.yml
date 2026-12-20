@@ -64,7 +64,7 @@ jobs:
                       print(f"scope {k}={val}")
 
           if os.environ.get("EVENT_NAME") != "pull_request":
-              emit({"engine": True, "windows": True, "release": True, "linux_py": True, "retail_helpers": False})
+              emit({"engine": True, "windows": True, "release": True, "linux_py": True, "retail_helpers": True})
               raise SystemExit(0)
 
           res = subprocess.run(

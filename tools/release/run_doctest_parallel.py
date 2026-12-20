@@ -29,21 +29,24 @@ from typing import Sequence
 COUNT_RE = re.compile(r"^\[doctest\]\s+unskipped test cases passing the current filters:\s+(\d+)\s*$", re.MULTILINE)
 CASES_RE = re.compile(r"^\[doctest\]\s+test cases:\s+(\d+)\s+\|\s+(\d+)\s+passed\s+\|\s+(\d+)\s+failed\b", re.MULTILINE)
 ASSERT_RE = re.compile(r"^\[doctest\]\s+assertions:\s+(\d+)\s+\|\s+(\d+)\s+passed\s+\|\s+(\d+)\s+failed\b", re.MULTILINE)
-FORBIDDEN_RANGE_FLAGS = ("-f", "--first", "-l", "--last")
+RANGE_FLAG_RE = re.compile(r"^--?(?:dt-)?(?:f|first|l|last)(?:=|$)")
+SFE_EQ_RE = re.compile(r"^--?(?:dt-)?(?:sfe|source-file-exclude)=(.*)$")
+SFE_BARE_RE = re.compile(r"^--?(?:dt-)?(?:sfe|source-file-exclude)$")
+SF_FLAG_RE = re.compile(r"^--?(?:dt-)?(?:sf|source-file)(?:=|$)")
 
 
 def split_sfe(doctest_args: Sequence[str]) -> tuple[list[str], list[str]]:
-    """Extract any -sfe/--source-file-exclude patterns from doctest_args."""
+    """Extract any -sfe/--source-file-exclude patterns (including -dt- prefixes) from doctest_args."""
     rest: list[str] = []
     excluded: list[str] = []
     i = 0
     while i < len(doctest_args):
         arg = doctest_args[i]
-        if arg.startswith("-sfe=") or arg.startswith("--source-file-exclude="):
-            _, val = arg.split("=", 1)
-            excluded.extend(p for p in val.split(",") if p)
+        m = SFE_EQ_RE.match(arg)
+        if m:
+            excluded.extend(p for p in m.group(1).split(",") if p)
             i += 1
-        elif arg in ("-sfe", "--source-file-exclude") and i + 1 < len(doctest_args):
+        elif SFE_BARE_RE.match(arg) and i + 1 < len(doctest_args):
             excluded.extend(p for p in doctest_args[i + 1].split(",") if p)
             i += 2
         else:
@@ -53,10 +56,7 @@ def split_sfe(doctest_args: Sequence[str]) -> tuple[list[str], list[str]]:
 
 
 def has_range_flag(doctest_args: Sequence[str]) -> bool:
-    for arg in doctest_args:
-        if arg in FORBIDDEN_RANGE_FLAGS or any(arg.startswith(f + "=") for f in FORBIDDEN_RANGE_FLAGS):
-            return True
-    return False
+    return any(RANGE_FLAG_RE.match(arg) for arg in doctest_args)
 
 
 def make_chunks(total: int, num_chunks: int) -> list[tuple[int, int]]:
@@ -105,7 +105,7 @@ def parse_summary(stdout: str) -> tuple[int, int, int, int, int]:
 
 
 def run_shard(exe: str, args: Sequence[str], first: int, last: int, expected_total: int) -> tuple[int, int, str]:
-    cmd = [exe, f"--first={first}", f"--last={last}", *args]
+    cmd = [exe, *args, f"--first={first}", f"--last={last}"]
     with tempfile.TemporaryDirectory(prefix="doctest-shard-") as tmpdir:
         env = dict(os.environ)
         env["TMPDIR"] = tmpdir
@@ -188,7 +188,7 @@ def main(argv: Sequence[str]) -> int:
         return 2
 
     base_args, caller_sfe = split_sfe(extra)
-    has_explicit_sf = any(a == "-sf" or a == "--source-file" or a.startswith("-sf=") or a.startswith("--source-file=") for a in base_args)
+    has_explicit_sf = any(SF_FLAG_RE.match(a) for a in base_args)
     serial_req = [] if has_explicit_sf else [p for p in ns.serial_files.split(",") if p]
     caller_sfe_set = set(caller_sfe)
     # Respect caller exclusions: never run a file serially if the caller already excluded it.
