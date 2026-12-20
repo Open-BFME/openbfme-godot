@@ -1371,7 +1371,7 @@ list's first entry, and `check_draft.py` refuses a stable draft that is not sign
 **The environment, as code.** `tools/release/stable_environment.json` is the configuration; `tools/release/stable_environment.py` applies and
 checks it:
 - `environment` `stable-signing`, `secret` `OPENBFME_STABLE_SIGNING_KEY`, `key_label` `stable-2026` (its key in `launcher/release_keys.pub`);
-- `reviewers` `["Ancalgonn"]`: the owner, the one required reviewer;
+- `reviewers` `["admiraly"]`: the owner, the one required reviewer;
 - `prevent_self_review` true: whoever started the run cannot approve it;
 - `can_admins_bypass` false: no administrator can deploy without the review;
 - `deployment_branches` `["main"]`: a run on any other branch cannot enter it.
@@ -1443,7 +1443,7 @@ neither needs a key or can sign.
 2. **The release account** (a second GitHub account; the owner's clicks):
    1. In a private browser window, github.com, Sign up: a new account (for example `openbfme-release`) with an e-mail address you control;
       then Settings, Password and authentication, Enable two-factor authentication.
-   2. As Ancalgonn: github.com/orgs/Open-BFME/people, Invite member: the new account. In the repository: Settings, Collaborators and
+   2. As admiraly: github.com/orgs/Open-BFME/people, Invite member: the new account. In the repository: Settings, Collaborators and
       teams, Add people, the new account, role **Write**. Give it the push rights the release automation needs. In Settings, Rules,
       Rulesets, open each ruleset whose bypass list the automation uses today (`main` and the `v*` tags) and add the new account's team
       to the bypass list (a team that holds only that account).
@@ -1452,13 +1452,13 @@ neither needs a key or can sign.
       - repository permissions Contents read and write, Actions read and write, Workflows read and write, Pull requests read and write
         (Metadata read is added by itself);
       - expiry one year.
-      If the organisation asks for it, approve the token as Ancalgonn: organisation Settings, Personal access tokens, Pending requests.
+      If the organisation asks for it, approve the token as admiraly: organisation Settings, Personal access tokens, Pending requests.
    4. The coordinator, on your go: steps 3 and 4 first (they need an admin login). Then on each release host:
-      `gh auth login --with-token < <the token file>` for the new account and `gh auth logout -u Ancalgonn`, and remove any stored
+      `gh auth login --with-token < <the token file>` for the new account and `gh auth logout -u admiraly`, and remove any stored
       credential of the owner's account. Then `gh api user --jq .login` must print the new account.
 3. **The environment** (the owner's clicks; or `python3 tools/release/stable_environment.py apply --execute` with an admin login):
    repository Settings, Environments, New environment, name `stable-signing`, Configure environment:
-   - tick **Required reviewers** and add **Ancalgonn**; tick **Prevent self-review**;
+   - tick **Required reviewers** and add **admiraly**; tick **Prevent self-review**;
    - leave Wait timer off;
    - untick **Allow administrators to bypass configured protection rules**;
    - Deployment branches and tags: **Selected branches and tags**, then Add deployment branch or tag rule: Ref type **Branch**, Name

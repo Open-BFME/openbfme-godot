@@ -20,7 +20,7 @@ CFG = se.load_config()
 
 def test_the_committed_configuration():
     assert CFG["environment"] == "stable-signing" and CFG["secret"] == "OPENBFME_STABLE_SIGNING_KEY"
-    assert CFG["reviewers"] == ["Ancalgonn"] and CFG["prevent_self_review"] is True and CFG["can_admins_bypass"] is False
+    assert CFG["reviewers"] == ["admiraly"] and CFG["prevent_self_review"] is True and CFG["can_admins_bypass"] is False
     assert CFG["deployment_branches"] == ["main"]
     # the key it names is the second entry of the committed list, never the first (the Deck key)
     import release_keys
@@ -37,9 +37,9 @@ def test_the_committed_configuration():
     ("deployment_branches", ["main", "release"], "deployment_branches must be exactly"),
     ("deployment_branches", ["*"], "deployment_branches must be exactly"),
     ("reviewers", [], "reviewers is not a list"),
-    ("reviewers", ["Ancalgonn", "ancalgonn"], "reviewers is not a list"),
+    ("reviewers", ["admiraly", "ADMIRALY"], "reviewers is not a list"),
     ("reviewers", ["a b"], "reviewers is not a list"),
-    ("reviewers", "Ancalgonn", "reviewers is not a list"),
+    ("reviewers", "admiraly", "reviewers is not a list"),
     ("environment", "nightly-signing", "is not the nightly one"),
     ("environment", "Stable Signing", "is not a plain name"),
     ("secret", "openbfme", "is not an upper-case name"),
@@ -62,7 +62,7 @@ def test_a_configuration_with_more_or_fewer_keys_is_refused():
         se.load_config("{not json")
 
 
-def record(reviewers=("Ancalgonn",), prevent=True, bypass=False, rules=()):
+def record(reviewers=("admiraly",), prevent=True, bypass=False, rules=()):
     return {"name": "stable-signing", "can_admins_bypass": bypass,
             "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
             "protection_rules": [{"type": "required_reviewers", "prevent_self_review": prevent,
@@ -75,7 +75,7 @@ MAIN = {"total_count": 1, "branch_policies": [{"id": 1, "name": "main", "type": 
 
 def test_the_exact_record_passes_and_a_wait_timer_is_allowed():
     assert se.environment_problems(CFG, record(), MAIN) == []
-    assert se.environment_problems(CFG, record(reviewers=("ancalgonn",)), MAIN) == [], "GitHub logins are case-insensitive"
+    assert se.environment_problems(CFG, record(reviewers=("ADMIRALY",)), MAIN) == [], "GitHub logins are case-insensitive"
     assert se.environment_problems(CFG, record(rules=({"type": "wait_timer", "wait_timer": 5},)), MAIN) == []
 
 
@@ -83,8 +83,8 @@ def test_the_exact_record_passes_and_a_wait_timer_is_allowed():
     (record(bypass=True), MAIN, "administrators can bypass"),
     (dict(record(), can_admins_bypass=None), MAIN, "administrators can bypass"),
     (record(prevent=False), MAIN, "'Prevent self-review' is off"),
-    (record(reviewers=()), MAIN, "the required reviewers are [], not ['Ancalgonn']"),
-    (record(reviewers=("Ancalgonn", "someone")), MAIN, "the required reviewers are"),
+    (record(reviewers=()), MAIN, "the required reviewers are [], not ['admiraly']"),
+    (record(reviewers=("admiraly", "someone")), MAIN, "the required reviewers are"),
     (dict(record(), protection_rules=[{"type": "branch_policy"}]), MAIN, "0 required-reviewers rules"),
     (dict(record(), protection_rules=record()["protection_rules"][:1]), MAIN, "0 branch policy rules"),
     (record(rules=({"type": "required_reviewers", "prevent_self_review": True, "reviewers": []},)), MAIN, "2 required-reviewers rules"),
@@ -105,13 +105,13 @@ def test_every_difference_is_named(env, pol, why):
 
 def test_the_dispatcher_must_not_be_a_reviewer():
     assert se.dispatcher_problems(CFG, "release-bot") == []
-    for who in ("Ancalgonn", "ANCALGONN"):
+    for who in ("admiraly", "ADMIRALY"):
         assert "is a required reviewer" in se.dispatcher_problems(CFG, who)[0]
     for who in ("", None, "a b", "x" * 50):
         assert "is not a GitHub login" in se.dispatcher_problems(CFG, who)[0]
 
 
-def approval(login="Ancalgonn", state="approved", env="stable-signing"):
+def approval(login="admiraly", state="approved", env="stable-signing"):
     return {"state": state, "comment": "", "environments": [{"name": env}], "user": {"login": login}}
 
 
@@ -122,7 +122,7 @@ def approval(login="Ancalgonn", state="approved", env="stable-signing"):
     ([approval(login="someone")], "release-bot", "no configured reviewer approved"),
     ([approval(env="other")], "release-bot", "no configured reviewer approved"),
     ([approval(), approval(state="rejected")], "release-bot", "is not an approval"),
-    ([approval()], "Ancalgonn", "a self-approval"),
+    ([approval()], "admiraly", "a self-approval"),
     ({"x": 1}, "release-bot", "not a list"),
 ])
 def test_the_approval(approvals, trig, why):
@@ -171,8 +171,8 @@ def test_apply_prints_then_creates_exactly_the_configuration(gh):
 
 def test_check_with_this_machines_gh_account(gh):
     cli(gh, "apply", "--repo", "Test/repo", "--execute")
-    r = cli(gh, "check", "--repo", "Test/repo", "--dispatcher-is-gh-user", FAKE_GH_USER="Ancalgonn")
-    assert r.returncode == 1 and "(Ancalgonn) is a required reviewer" in r.stderr
+    r = cli(gh, "check", "--repo", "Test/repo", "--dispatcher-is-gh-user", FAKE_GH_USER="admiraly")
+    assert r.returncode == 1 and "(admiraly) is a required reviewer" in r.stderr
     r = cli(gh, "check", "--repo", "Test/repo", "--dispatcher-is-gh-user", FAKE_GH_USER="release-bot")
     assert r.returncode == 0, r.stderr
     r = cli(gh, "check", "--repo", "Test/repo", FAKE_GH_FAULT="env-read-fail")
@@ -187,7 +187,7 @@ def test_approval_cli(gh):
     assert r.returncode == 0 and "APPROVAL ok: run 77" in r.stdout, r.stderr
     r = cli(gh, "approval", "--repo", "Test/repo", GITHUB_RUN_ID="78", GITHUB_TRIGGERING_ACTOR="release-bot")
     assert r.returncode == 1 and "no configured reviewer approved" in r.stderr
-    r = cli(gh, "approval", "--repo", "Test/repo", GITHUB_RUN_ID="77", GITHUB_TRIGGERING_ACTOR="Ancalgonn")
+    r = cli(gh, "approval", "--repo", "Test/repo", GITHUB_RUN_ID="77", GITHUB_TRIGGERING_ACTOR="admiraly")
     assert r.returncode == 1 and "is a required reviewer" in r.stderr
     r = cli(gh, "approval", "--repo", "Test/repo", GITHUB_RUN_ID="x", GITHUB_TRIGGERING_ACTOR="release-bot")
     assert r.returncode == 1 and "not a number" in r.stderr
