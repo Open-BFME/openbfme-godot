@@ -157,7 +157,7 @@ _P_ADD_CALL_RE = re.compile(r"\b[A-Za-z_]\w*\s*\.add\s*\(")
 _SIMPLE_REF_RE = re.compile(
     r"^&?\s*(?:(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)::)?([A-Za-z_]\w*)(?:\s*\(([^()]*)\))?$"
 )
-_PARENT_BUILD_RE = re.compile(r"\b([A-Za-z_]\w*)::(?:buildFieldParse|buildBaseFieldParse)\s*\(")
+_PARENT_BUILD_RE = re.compile(r"\b([A-Za-z_]\w*)::(buildFieldParse|buildBaseFieldParse)\s*\(")
 _UNQUALIFIED_BUILD_BASE_RE = re.compile(r"(?<!::)\bbuildBaseFieldParse\s*\(")
 _RETURN_IDENT_RE = re.compile(r"\breturn\s+(?:&?\s*)?([A-Za-z_]\w*)\s*;")
 _RETURN_TERNARY_RE = re.compile(
@@ -601,6 +601,13 @@ class ModuleStatusRow:
     drawkind: str = ""
 
 
+@dataclass
+class XmapData:
+    by_class: dict[str, dict[str, object]]
+    unattributed_rows: int = 0
+    unattributed_tiers: dict[str, int] = field(default_factory=dict)
+
+
 def _is_valid_method_name(cls: str, method: str) -> bool:
     if not cls or not method:
         return False
@@ -821,7 +828,9 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
     # (rel_path, sp_cls, sp_meth, qualifier, table_name, bool_arg, raw_unresolved)
     build_refs: dict[str, list[tuple[str, str, str, str, str, str, str]]] = defaultdict(list)
     parent_calls: dict[str, set[str]] = defaultdict(set)
+    raw_parent_calls: dict[str, list[tuple[str, str, str]]] = defaultdict(list)  # canon -> [(raw_cls, parent_canon, method)]
     cpp_bases: dict[str, set[str]] = defaultdict(set)
+    has_build_field_parse: set[str] = set()
     has_build_base_fn: set[str] = set()
     needs_base_build_parse: set[str] = set()
     qual_fn_returns: list[tuple[str, str, str, str]] = []  # (rel_path, cls_or_ns, method, returned_ident)
@@ -870,6 +879,8 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             info = _get_class(sp.cls, rel_path)
             if _is_valid_method_name(sp.cls, sp.method):
                 info.methods.add(sp.method)
+            if sp.method == "buildFieldParse":
+                has_build_field_parse.add(canon)
             if sp.method == "buildBaseFieldParse":
                 has_build_base_fn.add(canon)
             if sp.method in FIELD_PARSE_METHODS:
@@ -878,10 +889,11 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                     build_refs[canon].append((rel_path, sp.cls, sp.method, qual, tbl_name, bool_arg, raw_unres))
                 if sp.method in ("buildFieldParse", "buildBaseFieldParse"):
                     for par_m in _PARENT_BUILD_RE.finditer(body):
-                        parent_canon = canonical_name(par_m.group(1))
+                        raw_parent = par_m.group(1)
+                        parent_meth = par_m.group(2)
+                        parent_canon = canonical_name(raw_parent)
                         if parent_canon != canon:
-                            parent_calls[canon].add(parent_canon)
-                            info.parent_classes.add(parent_canon)
+                            raw_parent_calls[canon].append((raw_parent, parent_canon, parent_meth))
                     if _UNQUALIFIED_BUILD_BASE_RE.search(body):
                         needs_base_build_parse.add(canon)
                 if sp.method == "getFieldParse":
@@ -1036,10 +1048,43 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 if file_tbl.unresolved and c in classes:
                     classes[c].unresolved_field_refs.update(file_tbl.unresolved)
 
-    # Resolve unqualified buildBaseFieldParse(p) calls through C++ base-class inheritance.
+    # Resolve qualified Parent::buildFieldParse / Parent::buildBaseFieldParse calls.
+    # If the target class (and its scanned C++ ancestors) has no scanned definition for the called method,
+    # record an unresolved ref rather than silently omitting ancestor fields.
+    for canon, calls in raw_parent_calls.items():
+        for raw_parent, parent_canon, parent_meth in calls:
+            target_set = has_build_field_parse if parent_meth == "buildFieldParse" else has_build_base_fn
+            if parent_canon in target_set:
+                parent_calls[canon].add(parent_canon)
+                if canon in classes:
+                    classes[canon].parent_classes.add(parent_canon)
+                continue
+            # Also check inherited static definitions via scanned C++ bases of parent_canon.
+            stack = list(sorted(cpp_bases.get(parent_canon, ())))
+            visited = {parent_canon}
+            found_anc = False
+            while stack:
+                anc = stack.pop()
+                if anc in visited:
+                    continue
+                visited.add(anc)
+                if anc in target_set:
+                    parent_calls[canon].add(anc)
+                    if canon in classes:
+                        classes[canon].parent_classes.add(anc)
+                    found_anc = True
+                else:
+                    stack.extend(sorted(cpp_bases.get(anc, ())))
+            if not found_anc and canon in classes:
+                classes[canon].unresolved_field_refs.add(f"{raw_parent}::{parent_meth}")
+
+    # Resolve unqualified buildBaseFieldParse(p) calls (self-defined or through C++ base-class inheritance).
     for canon in sorted(needs_base_build_parse):
+        if canon in has_build_base_fn:
+            continue
         stack = list(sorted(cpp_bases.get(canon, ())))
         visited = {canon}
+        found_anc = False
         while stack:
             anc = stack.pop()
             if anc in visited:
@@ -1049,8 +1094,11 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 parent_calls[canon].add(anc)
                 if canon in classes:
                     classes[canon].parent_classes.add(anc)
+                found_anc = True
             else:
                 stack.extend(sorted(cpp_bases.get(anc, ())))
+        if not found_anc and canon in classes:
+            classes[canon].unresolved_field_refs.add("buildBaseFieldParse")
 
     # Associate tables referenced via p.add(...) inside buildFieldParse/getFieldParse.
     # Never silently discard a qualifier, ignore an explicit bool argument, or drop an unresolved ref.
@@ -1198,7 +1246,7 @@ def load_module_status(path: Path) -> list[ModuleStatusRow]:
     return rows
 
 
-def load_xmap(path: Path) -> dict[str, dict[str, object]]:
+def load_xmap(path: Path) -> XmapData:
     """Load rw_map.csv and aggregate tier counts / counterparts per canonical class name."""
     if not path.is_file():
         raise ParityError(f"xmap file not found: {path}")
@@ -1211,6 +1259,8 @@ def load_xmap(path: Path) -> dict[str, dict[str, object]]:
                     f"Malformed xmap CSV {path}: requires 'tier' and at least one of decomp_qualname, rtti, decomp_source"
                 )
             buckets: dict[str, dict[str, object]] = {}
+            unattributed_rows = 0
+            unattributed_tiers: Counter[str] = Counter()
             for lineno, row in enumerate(reader, start=2):
                 tier = (row.get("tier") or "").strip()
                 if not tier:
@@ -1238,6 +1288,10 @@ def load_xmap(path: Path) -> dict[str, dict[str, object]]:
                     src = (row.get("decomp_source") or "").strip()
                     if src:
                         candidates.add(canonical_name(Path(src).stem))
+                if not candidates:
+                    unattributed_rows += 1
+                    unattributed_tiers[tier] += 1
+                    continue
                 for cand in candidates:
                     entry = buckets.get(cand)
                     if entry is None:
@@ -1269,7 +1323,11 @@ def load_xmap(path: Path) -> dict[str, dict[str, object]]:
             "decomp_cpp_count": entry["decomp_cpp_count"],
             "examples": sorted(examples)[:5],
         }
-    return result
+    return XmapData(
+        by_class=result,
+        unattributed_rows=unattributed_rows,
+        unattributed_tiers={k: unattributed_tiers[k] for k in sorted(unattributed_tiers)},
+    )
 
 
 def _diff_fields(decomp_fields: list[str], engine_fields: list[str]) -> tuple[list[str], list[str]]:
@@ -1284,10 +1342,19 @@ def build_report(
     status_rows: list[ModuleStatusRow],
     engine_classes: dict[str, ClassInfo],
     decomp_classes: dict[str, ClassInfo],
-    xmap: dict[str, dict[str, object]] | None = None,
+    xmap: XmapData | dict[str, dict[str, object]] | None = None,
     only: str | None = None,
 ) -> dict[str, object]:
     """Join status rows, engine scan, decomp scan, and optional xmap into a deterministic report dict."""
+    xmap_by_class: dict[str, dict[str, object]] | None
+    xmap_unattributed_rows = 0
+    xmap_unattributed_tiers: dict[str, int] = {}
+    if isinstance(xmap, XmapData):
+        xmap_by_class = xmap.by_class
+        xmap_unattributed_rows = xmap.unattributed_rows
+        xmap_unattributed_tiers = dict(xmap.unattributed_tiers)
+    else:
+        xmap_by_class = xmap
     only_lower = only.lower() if only else None
 
     filtered_rows = [
@@ -1361,8 +1428,8 @@ def build_report(
             "rw_cites": eng.rw_cites if eng else 0,
             "bfme2_cites": eng.bfme2_cites if eng else 0,
         }
-        if xmap is not None:
-            entry["xmap"] = xmap.get(canon)
+        if xmap_by_class is not None:
+            entry["xmap"] = xmap_by_class.get(canon)
         modules.append(entry)
 
     extra_decomp: list[dict[str, object]] = []
@@ -1393,8 +1460,8 @@ def build_report(
             "decomp_method_count": len(dec.methods),
             "engine_method_count": len(eng.methods) if eng else 0,
         }
-        if xmap is not None:
-            extra_entry["xmap"] = xmap.get(canon)
+        if xmap_by_class is not None:
+            extra_entry["xmap"] = xmap_by_class.get(canon)
         extra_decomp.append(extra_entry)
 
     unverified_engine_refs = sum(len(m["unresolved_engine_field_refs"]) for m in modules)  # type: ignore[arg-type]
@@ -1408,7 +1475,9 @@ def build_report(
         "extra_decomp_class_count": len(extra_decomp),
         "unverified_engine_field_refs": unverified_engine_refs,
         "unverified_decomp_field_refs": unverified_decomp_refs,
-        "xmap_loaded": xmap is not None,
+        "xmap_loaded": xmap_by_class is not None,
+        "xmap_unattributed_rows": xmap_unattributed_rows,
+        "xmap_unattributed_tiers": xmap_unattributed_tiers,
         "filter_only": only,
     }
     return {
@@ -1464,6 +1533,12 @@ def render_markdown(report: dict[str, object]) -> str:
             f"- `unverified`: unresolved field-parse refs — "
             f"engine: **{summary['unverified_engine_field_refs']}**, "
             f"decomp: **{summary['unverified_decomp_field_refs']}**"
+        )
+    if summary.get("xmap_unattributed_rows"):
+        unattr_tiers: dict[str, int] = summary.get("xmap_unattributed_tiers", {})  # type: ignore[assignment]
+        tier_str = ", ".join(f"{k}:{v}" for k, v in sorted(unattr_tiers.items()))
+        lines.append(
+            f"- `unverified`: xmap rows without class attribution: **{summary['xmap_unattributed_rows']}** (`{tier_str}`)"
         )
     lines.append("")
 

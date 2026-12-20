@@ -253,6 +253,10 @@ void PlainBoolUserBehaviorData::buildFieldParse(MultiIniFieldParse &p) {
 void HordeBoolUserBehaviorData::buildFieldParse(MultiIniFieldParse &p) {
     p.add(BoolParamModuleData::getFieldParse(true), 0);
 }
+void OrphanParentCallerData::buildFieldParse(MultiIniFieldParse &p) {
+    MissingParentModuleData::buildFieldParse(p);
+    buildBaseFieldParse(p);
+}
 """,
     )
     classes = dp.scan_source_tree([src_dir], src_dir)
@@ -291,6 +295,10 @@ void HordeBoolUserBehaviorData::buildFieldParse(MultiIniFieldParse &p) {
     }
     assert classes["PlainBoolUser"].fields == ["CrewMax", "TransferSelection"]
     assert classes["HordeBoolUser"].fields == ["CrewMax"]
+    assert classes["OrphanParentCaller"].unresolved_field_refs == {
+        "MissingParentModuleData::buildFieldParse",
+        "buildBaseFieldParse",
+    }
 
 
 def test_case_insensitive_field_diff_and_method_extraction(tmp_path: Path):
@@ -453,7 +461,8 @@ void ExtraClass::helper() {}
         "rotwk_rva,size,tier,score,how,bfme2_rva,bfme2_size,decomp_status,decomp_cpp,decomp_source,decomp_name,decomp_qualname,tu,near_source,subsystem,rotwk_name,rtti,rotwk_file\n"
         "0x1000,32,A,1.0,exact,0x1000,32,authored,1.0,Foo.cpp,tick,GameLogic::Foo::tick,Foo,Foo.cpp,GameLogic,tick,Foo,Foo.cpp\n"
         "0x1100,16,-,0.0,none,,,none,,Foo.cpp,onlyRotwk,GameLogic::Foo::onlyRotwk,Foo,Foo.cpp,GameLogic,onlyRotwk,Foo,Foo.cpp\n"
-        "0x2000,16,B,0.95,shape,0x2000,16,authored,1.0,Bar.cpp,tick,Bar::tick,Bar,Bar.cpp,GameLogic,tick,Bar,Bar.cpp\n",
+        "0x2000,16,B,0.95,shape,0x2000,16,authored,1.0,Bar.cpp,tick,Bar::tick,Bar,Bar.cpp,GameLogic,tick,Bar,Bar.cpp\n"
+        "0x3000,16,C,0.8,shape,0x3000,16,none,,,,,,,,,\n",
     )
 
     out_json_1 = tmp_path / "r1.json"
@@ -482,6 +491,8 @@ void ExtraClass::helper() {}
 
     data = json.loads(out_json_1.read_text(encoding="utf-8"))
     assert data["summary"]["xmap_loaded"] is True
+    assert data["summary"]["xmap_unattributed_rows"] == 1
+    assert data["summary"]["xmap_unattributed_tiers"] == {"C": 1}
     assert data["summary"]["extra_decomp_class_count"] == 1
     assert data["extra_decomp_classes"][0]["class"] == "ExtraClass"
     foo = next(m for m in data["modules"] if m["class"] == "Foo")
@@ -497,6 +508,7 @@ void ExtraClass::helper() {}
     assert "## Modules With Largest Method Gaps" in md
     assert "## Extra Decomp Classes Not in `module_status.tsv`" in md
     assert "A:1" in md
+    assert "xmap rows without class attribution: **1** (`C:1`)" in md
 
     # --only filter narrows modules and extra classes
     filtered_json = tmp_path / "filtered.json"
