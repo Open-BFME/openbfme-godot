@@ -51,6 +51,16 @@ public:
 	// AIGroup::groupAttackMoveToPosition's, lane PORT-13)
 	void groupMoveToPosition(const Coord3D &pos, bool addWaypoint, CommandSourceType source, bool haveFinalAngle = false, float finalAngle = 0.0f,
 		bool attackMove = false);
+	struct FormationSlotGoal
+	{
+		ObjectID object = INVALID_ID;
+		Coord3D position{};
+	};
+	// MSG_DO_MOVETO_FORMATION (RW 0x77BB58 / BFME2 0x778CD8 -> MoveToFormationGroupOrder RW 0x94E585 / BFME2 0x947CB6):
+	// releases temporary weapon locks (RW 0x77BBB7 -> 0x76FB64(1) / BFME2 0x778D37 -> 0x76D3F2(1)), clears every accepted
+	// member's stale goal reservation up front so units shifting or rotating in place do not collide with teammates' old
+	// goals, then moves each accepted unit to its optimized formation slot with final facing (and attack-move when requested).
+	void groupMoveToFormationSlots(const std::vector<FormationSlotGoal> &slots, CommandSourceType source, float finalAngle, bool attackMove);
 	// lane PORT-13: RW 0x774E2F (AIGroup::groupAttackMoveToPosition): with more than one member, AIData AttackMoveUsesFormations (+ 0xBA), a player's order and
 	// AIData UseFormations (+ 0xBD), the group is offered to gatherAndMoveInFormation(pos, CMD_FROM_PLAYER, /*mode=*/1, /*ground=*/true) (no tighten rectangle
 	// check); else, and when that refuses, every unit takes the plain attack-move (groupMoveToPosition + armAttackMove, `maxShots` on the current weapon)

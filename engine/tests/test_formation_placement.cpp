@@ -449,3 +449,220 @@ TEST_CASE("formation chord: a formation order made with the attack-move button c
 	CHECK(r.ui.getGUICommand() == nullptr);
 	CHECK_FALSE(r.ui.isInAttackMoveToMode());
 }
+
+TEST_CASE("formation assistant: optimizeUnits eliminates crossing paths for same-template units (RW 0x834CA4 / BFME2 0x82550E)")
+{
+	// Test both north (+pi/2) and south (-pi/2) facings regardless of selection order:
+	// without optimizeUnits, layout() sorts only by distance to origin and fills center-out without considering the rotated facing,
+	// so west-to-east units criss-cross into each other's slots.
+	for (float angle : { 1.5707964f, -1.5707964f })
+	{
+		for (bool reverseSelection : { false, true })
+		{
+			movetest::MoveWorld world;
+			world.buildMap();
+			auto *u0 = world.spawn("Walker", 200, 300);
+			auto *u1 = world.spawn("Walker", 300, 300);
+			auto *u2 = world.spawn("Walker", 400, 300);
+			auto *u3 = world.spawn("Walker", 500, 300);
+			world.frames(2);
+			FormationAssistant formations;
+			std::string error;
+			REQUIRE(formations.scan("FormationAssistant\n ColumnPadding = 40\n UnitDefinition Unit\n ObjectFilter = ALL\n End\n "
+									"FormationTemplate Line4\n Rows\n Row = Unit Unit Unit Unit\n End\n End\nEnd\n",
+									&error));
+			world.aiCommands.setFormationAssistant(&formations);
+			const auto player = world.playerIndex("Alice");
+			if (reverseSelection)
+				world.select(player, { u3, u2, u1, u0 });
+			else
+				world.select(player, { u0, u1, u2, u3 });
+			GameMessage message(MSG_DO_MOVETO_FORMATION, player);
+			message.appendLocationArgument({ 350, 500, 0 });
+			message.appendRealArgument(angle);
+			message.appendIntegerArgument(0);
+			message.appendBooleanArgument(false);
+			world.send(message);
+			world.frames(160);
+			// Regardless of facing or selection order, west-to-east units must arrive strictly west-to-east (zero crossing).
+			CHECK(u0->getPosition()->x < u1->getPosition()->x); // tolerance: non-crossing spatial ordering invariant
+			CHECK(u1->getPosition()->x < u2->getPosition()->x); // tolerance: non-crossing spatial ordering invariant
+			CHECK(u2->getPosition()->x < u3->getPosition()->x); // tolerance: non-crossing spatial ordering invariant
+		}
+	}
+}
+
+TEST_CASE("formation assistant: optimizeUnits swaps only within identical ThingTemplates (RW 0x8324DF / BFME2 0x822CA8)")
+{
+	movetest::MoveWorld world;
+	// Front row wants Hordes, back row wants Walkers. Place Walkers closer to the front row and Hordes closer to the back row,
+	// with each pair also inverted east/west so intra-template swaps are needed while cross-template swaps would be even shorter.
+	auto *hordeWest = world.spawn("Horde", 200, 100);
+	auto *hordeEast = world.spawn("Horde", 400, 100);
+	auto *walkerWest = world.spawn("Walker", 200, 450);
+	auto *walkerEast = world.spawn("Walker", 400, 450);
+	FormationAssistant formations;
+	std::string error;
+	REQUIRE(formations.scan("FormationAssistant\n RowPadding = 40\n ColumnPadding = 40\n "
+							"UnitDefinition Front\n ObjectFilter = NONE +Horde\n End\n "
+							"UnitDefinition Back\n ObjectFilter = NONE +Walker\n End\n "
+							"FormationTemplate TwoRow\n Rows\n Row = Front Front\n Row = Back Back\n End\n End\nEnd\n",
+							&error));
+	const Coord3D origin{ 300, 500, 0 };
+	auto slots = formations.layout(*world.logic, { hordeEast->getID(), hordeWest->getID(), walkerEast->getID(), walkerWest->getID() }, 0, origin);
+	REQUIRE(slots.size() == 4);
+	// Facing north (+pi/2): theta = pi -> rotated X = -slot.x, rotated Y = -slot.y (so row 0 is at y=500, row 1 is behind at y<500).
+	FormationAssistant::rotateSlots(slots, 1.5707964f);
+	FormationAssistant::optimizeUnits(*world.logic, slots, origin);
+
+	// Front row (slots 0 & 1) must still hold ONLY Hordes, arranged west-to-east without crossing.
+	// Back row (slots 2 & 3) must still hold ONLY Walkers, arranged west-to-east without crossing.
+	const auto worldX = [&](const FormationAssistant::Slot &s) { return origin.x + s.offset.x; };
+	auto findSlot = [&](ObjectID id) -> const FormationAssistant::Slot & {
+		for (const auto &s : slots)
+			if (s.object == id)
+				return s;
+		FAIL("missing unit in optimized formation");
+		return slots[0];
+	};
+	const auto &sHW = findSlot(hordeWest->getID());
+	const auto &sHE = findSlot(hordeEast->getID());
+	const auto &sWW = findSlot(walkerWest->getID());
+	const auto &sWE = findSlot(walkerEast->getID());
+	CHECK(sHW.offset.y == doctest::Approx(0.0f)); // tolerance: sin(pi) float32 residue on rotated row 0
+	CHECK(sHE.offset.y == doctest::Approx(0.0f)); // tolerance: sin(pi) float32 residue on rotated row 0
+	CHECK(sWW.offset.y < -10.0f);                 // tolerance: back row sits behind origin after +pi rotation
+	CHECK(sWE.offset.y < -10.0f);                 // tolerance: back row sits behind origin after +pi rotation
+	CHECK(worldX(sHW) < worldX(sHE));             // tolerance: non-crossing west-to-east ordering within Horde row
+	CHECK(worldX(sWW) < worldX(sWE));             // tolerance: non-crossing west-to-east ordering within Walker row
+}
+
+TEST_CASE("formation move: groupMoveToFormationSlots releases stale goal reservations across members and honors held units")
+{
+	movetest::MoveWorld world;
+	world.buildMap();
+	auto *u0 = world.spawn("Walker", 300, 300);
+	auto *u1 = world.spawn("Walker", 420, 300);
+	auto *held = world.spawn("Walker", 540, 300);
+	world.frames(2);
+	FormationAssistant formations;
+	std::string error;
+	REQUIRE(formations.scan("FormationAssistant\n ColumnPadding = 40\n UnitDefinition Unit\n ObjectFilter = ALL\n End\n "
+							"FormationTemplate Line\n Rows\n Row = Unit Unit Unit\n End\n End\nEnd\n",
+							&error));
+	world.aiCommands.setFormationAssistant(&formations);
+	const auto player = world.playerIndex("Alice");
+	// First formation move establishes pathfinder goal reservations for u0 and u1.
+	world.select(player, { u0, u1 });
+	GameMessage first(MSG_DO_MOVETO_FORMATION, player);
+	first.appendLocationArgument({ 360, 400, 0 });
+	first.appendRealArgument(1.5707964f);
+	first.appendIntegerArgument(0);
+	first.appendBooleanArgument(false);
+	world.send(first);
+	world.frames(120);
+	const Coord3D afterFirst0 = *u0->getPosition();
+	const Coord3D afterFirst1 = *u1->getPosition();
+	CHECK(afterFirst0.x < afterFirst1.x); // tolerance: non-crossing west-to-east ordering
+
+	// Tight shift right so u0's target slot lands directly on u1's previously reserved goal, while a DISABLED_HELD unit stays put.
+	held->setDisabled(DISABLED_HELD, 999999);
+	const Coord3D heldStart = *held->getPosition();
+	world.select(player, { u0, u1, held });
+	GameMessage shifted(MSG_DO_MOVETO_FORMATION, player);
+	shifted.appendLocationArgument({ afterFirst1.x + 60.0f, 400, 0 });
+	shifted.appendRealArgument(1.5707964f);
+	shifted.appendIntegerArgument(0);
+	shifted.appendBooleanArgument(true); // exercise attack-move flag too
+	world.send(shifted);
+	world.frames(140);
+	// u0 and u1 still maintain non-crossing west-to-east order and advance cleanly without deflecting off stale reservations.
+	CHECK(u0->getPosition()->x < u1->getPosition()->x);     // tolerance: non-crossing west-to-east ordering
+	CHECK(u0->getPosition()->x > afterFirst0.x + 10.0f);    // tolerance: u0 advanced east into shifted formation
+	CHECK(held->getPosition()->x == heldStart.x);
+	CHECK(held->getPosition()->y == heldStart.y);
+}
+
+TEST_CASE("formation preview: FormationPlacement::aim matches optimizeUnits slot assignment")
+{
+	Rig r;
+	std::string error;
+	REQUIRE(r.formations.scan("FormationAssistant\n ColumnPadding = 40\n UnitDefinition Unit\n ObjectFilter = ALL\n End\n "
+							  "FormationTemplate Line2\n Rows\n Row = Unit Unit\n End\n End\n "
+							  "FormationSelection Line2\n MaxDragLength = 400\n MaxUnitsSelected = 10\n End\nEnd\n",
+							  &error));
+	auto *u0 = r.world.logic->findObjectByID(r.ui.selected()[0]);
+	REQUIRE(u0 != nullptr);
+	auto *u1 = r.world.unit("Slasher", 'A', 400, 100);
+	r.ui.deselectAll(false);
+	r.ui.selectObject(u1->getID());
+	r.ui.selectObject(u0->getID());
+	// Drag north from (250, 250) so slot X runs west-to-east while selection order is east-to-west.
+	r.send(button(CMSG_RAW_MOUSE_LEFT_BUTTON_DOWN, 250, 250, 1000));
+	r.send(button(CMSG_RAW_MOUSE_RIGHT_BUTTON_DOWN, 250, 250, 1020));
+	r.send(button(CMSG_RAW_MOUSE_POSITION, 250, 350, 1040));
+	REQUIRE(r.ui.formationActive);
+	REQUIRE(r.ui.formationSlots.size() == 2);
+	float x0 = 0, x1 = 0;
+	for (const auto &s : r.ui.formationSlots)
+	{
+		if (s.object == u0->getID())
+			x0 = s.position.x;
+		if (s.object == u1->getID())
+			x1 = s.position.x;
+	}
+	// u0 is at x=100 (west) and u1 is at x=400 (east), so preview must assign u0 west of u1.
+	CHECK(x0 < x1); // tolerance: non-crossing preview slot ordering
+}
+
+TEST_CASE("formation move: paralyzed member keeps its pathfinder goal reservation and state intact")
+{
+	movetest::MoveWorld world;
+	world.buildMap();
+	auto *mobile = world.spawn("Walker", 300, 300);
+	auto *paralyzed = world.spawn("Walker", 420, 300);
+	world.frames(2);
+	FormationAssistant formations;
+	std::string error;
+	REQUIRE(formations.scan("FormationAssistant\n ColumnPadding = 40\n UnitDefinition Unit\n ObjectFilter = ALL\n End\n "
+							"FormationTemplate Line\n Rows\n Row = Unit Unit\n End\n End\nEnd\n",
+							&error));
+	world.aiCommands.setFormationAssistant(&formations);
+	const auto player = world.playerIndex("Alice");
+	// Give both units an initial formation move so both have active pathfinder goal reservations.
+	world.select(player, { mobile, paralyzed });
+	GameMessage first(MSG_DO_MOVETO_FORMATION, player);
+	first.appendLocationArgument({ 360, 420, 0 });
+	first.appendRealArgument(1.5707964f);
+	first.appendIntegerArgument(0);
+	first.appendBooleanArgument(false);
+	world.send(first);
+	world.frames(4);
+
+	AIWorld *aiWorld = world.logic->aiWorld();
+	REQUIRE(aiWorld != nullptr);
+	Coord3D goalBefore{};
+	REQUIRE(aiWorld->pathfinder().goalPosition(aiWorld->adapterFor(*paralyzed), &goalBefore));
+
+	// Paralyze the second unit (DISABLED_PARALYZED: Object::isMobile RW 0x690E97 / BFME2 0x6907A1 returns false)
+	// and issue a new formation move to the selection.
+	paralyzed->setDisabled(DISABLED_PARALYZED, 999999);
+	const Coord3D posBefore = *paralyzed->getPosition();
+	GameMessage second(MSG_DO_MOVETO_FORMATION, player);
+	second.appendLocationArgument({ 520, 420, 0 });
+	second.appendRealArgument(1.5707964f);
+	second.appendIntegerArgument(0);
+	second.appendBooleanArgument(false);
+	world.send(second);
+	world.frames(1);
+
+	// Pass 1 must not delete the paralyzed unit's existing pathfinder goal reservation, while the mobile unit accepts the new move.
+	Coord3D goalAfter{};
+	CHECK(aiWorld->pathfinder().goalPosition(aiWorld->adapterFor(*paralyzed), &goalAfter));
+	CHECK(goalAfter.x == goalBefore.x);
+	CHECK(goalAfter.y == goalBefore.y);
+	world.frames(80);
+	CHECK(paralyzed->getPosition()->x == posBefore.x);
+	CHECK(paralyzed->getPosition()->y == posBefore.y);
+	CHECK(mobile->getPosition()->x > 400.0f); // tolerance: mobile unit advanced east toward the new formation
+}

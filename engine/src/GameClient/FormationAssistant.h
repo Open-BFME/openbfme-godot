@@ -55,6 +55,11 @@ class FormationAssistant
 	bool scan(const std::string &text, std::string *error);
 	int choose(float distance, size_t count) const;
 	std::vector<Slot> layout(GameLogic &logic, const std::vector<unsigned> &ids, int type, const Coord3D &origin) const;
+	// RW 0x831CB0 / BFME2 0x82245F (Formation::rva0042245F): rotate each slot's offset by angle + pi/2.
+	static void rotateSlots(std::vector<Slot> &slots, float angle);
+	// RW 0x834CA4 / BFME2 0x82550E (Formation::optimizeUnits): pairwise swap same-template units among
+	// already-rotated slots whenever swapping reduces the sum of squared 2D Euclidean distances (budget N*N).
+	static void optimizeUnits(GameLogic &logic, std::vector<Slot> &slots, const Coord3D &origin);
 	static std::vector<Coord2D> rankOffsets(const Object &object);
 	static Coord2D rankCenter(const Object &object);
 	const Decal *decal(const std::string &name, bool item = false) const;
