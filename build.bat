@@ -36,7 +36,12 @@ if errorlevel 1 exit /b 1
 
 rem The helper executables the tests drive (x87_oracle, retail_oracle, numeric/apt/hash drivers): incremental,
 rem rebuilt only when older than their sources (tools\retail_oracle\helpers.json). The tests refuse stale ones.
-call "%ROOT%tools\retail_oracle\build.bat"
+rem CI without retail game files sets OPENBFME_CI_TESTS_ONLY_X87=1 to build only x87_oracle.exe.
+if /I "%OPENBFME_CI_TESTS_ONLY_X87%"=="1" (
+    call "%ROOT%tools\x87_oracle\build.bat"
+) else (
+    call "%ROOT%tools\retail_oracle\build.bat"
+)
 if errorlevel 1 exit /b 1
 echo BUILD OK: godot\bin\ and engine\build\openbfme_tests.exe, test helpers in tools\
 exit /b 0
