@@ -165,6 +165,8 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // #368 (ObjectCreationUpgrade enslaves what it creates, one random draw each, RW 0x8B86DB) and
 // #509 (the burning death, RW 0x8C4169) with its BurningDeathTime read from the #define (a fire death in a battle takes 25 frames, not none) move the battle.
 // Measured on main after #583; each cause found by running this test at every merge since 716bff11.
+// pin: AIAttackState::update() dead/fleeing victim delegation (RW 0x00751438 / BFME2 0x0074F758, S-583) and inner-state
+// isGoalObjectDestroyed() checks (RW 0x008DBDFF) move battle3000_40 from frame 15 (first kill); 1/4/16-thread hashes still match bit-for-bit.
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {
