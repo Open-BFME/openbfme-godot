@@ -19,6 +19,7 @@
 
 #include "GodotDevice/GodotW3DMaterial.h"
 
+#include "GameEngineDevice/W3DDevice/GameClient/W3DGpuPoseData.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 #include "Libraries/WWVegas/WW3D2/htree.h"
 #include "Libraries/WWVegas/WW3D2/meshrender.h"
@@ -220,6 +221,11 @@ public:
 	void set_time_scale(double scale) { TimeScale = scale; }
 	void set_worker_threads(int count);
 	int get_worker_threads() const { return Workers; }
+	// Presentation only (issue #622 / UBER Phase U2): evaluate eligible skeletal animation poses on the GPU via a
+	// RenderingDevice compute shader writing directly into w3d_palette. Automatically falls back to CPU on headless /
+	// Compatibility or for clips/instances using dynamic visibility/fade, step keys, bone spins, or sorted draws.
+	void set_gpu_skinning(bool enabled);
+	bool get_gpu_skinning() const { return GpuSkinning; }
 	// lane PERF-3 (presentation only): instances whose bounds lie outside the current camera's frustum are not posed; their pose stays pending and is
 	// evaluated in the first update that sees them (and by the bone queries below). Godot draws a MultiMesh whole, so a culled instance is drawn with its
 	// last pose, off screen. Off by default; additional views must supply their frustum or leave culling disabled.
@@ -370,6 +376,16 @@ private:
 		bool Removed = false;                 // remove_instance: skipped by the pose and buffer passes
 		float Opacity = 1.0f;                 // set_instance_opacity (lane PROJ-2)
 		bool PoseStale = true;                // SMOOTH-1: the pose inputs changed since the last evaluation (clip-driven instances follow GlobalTime)
+		bool GpuPosed = false;                // #622: latest pose matrices live in GPU PaletteRD rather than CPU PaletteImage
+		bool CpuPoseValid = false;            // #622: CPU Pose.Transform holds the latest evaluated pose (false after GPU evaluation until queried)
+		bool HasLastGpuJob = false;           // #622: LastGpuJob holds the most recent GPU compute dispatch for this instance
+		std::uint64_t GpuDispatchedEpoch = 0u;
+		W3DGpuPoseJob LastGpuJob;
+		const HAnimClass *LastGpuAnim0 = nullptr;
+		const HAnimClass *LastGpuAnim1 = nullptr;
+		const W3DGpuClipEntry *LastGpuVisClip0 = nullptr;
+		const W3DGpuClipEntry *LastGpuVisClip1 = nullptr;
+		float LastGpuVisPct = -1.0f;
 		bool QueryPosePending = false;        // deduplicates bone-query evaluations until a baseline model consumption trigger
 		float ShareDelta = -1.0f;             // lane PERF-HD: set_instance_pose_share (< 0: never shares)
 		int ShareLeader = -1;                 // lane PERF-HD: the instance whose pose and palette block this one is drawn with this frame (-1: its own)
@@ -396,6 +412,9 @@ private:
 	void rebuild_layout();
 	void evaluate_pose(Instance &inst) const;
 	void evaluate_animation_pose(Instance &inst) const; ///< the animation part of evaluate_pose (lane COMBAT-4 adds the bone spins after it)
+	float resolve_clip_frame(const Instance &inst) const;
+	bool try_prepare_gpu_pose(Instance &inst, const Model &m, W3DGpuPoseJob &outJob);
+	void sync_gpu_pose_bank();
 	void write_palette(const Instance &inst);
 	void write_buffers();
 	// lane GPUPERF-2: draw culling. cull_frustum gathers the camera planes (false without a camera: nothing is culled); compute_in_view marks every live
@@ -469,6 +488,7 @@ private:
 	int PaletteDirtyRow1 = -1;                   // inclusive; empty when row1 < row0
 	int PaletteRowsUploaded = 0;
 	std::vector<std::uint8_t> PaletteDirtyMap;   // lane PERF-HD: per palette row, changed since the last upload
+	std::vector<std::uint8_t> PaletteUploadedMask; // #622: per palette row uploaded from CPU this frame (when !PaletteUploadFull)
 	bool PaletteUploadFull = false;
 	double PosedTime = -1.0;                     // GlobalTime of the last evaluation of clip-driven instances
 	bool HaveLastCamera = false;
@@ -482,6 +502,18 @@ private:
 	std::uint32_t MapperSyncMs = 0xFFFFFFFFu;     // the mapper clock of the last update_mappers
 	size_t MapperCount = 0;
 	int PoseEvaluations = 0, BufferWrites = 0;   // stats of the last update: instances posed, models rewritten
+	bool GpuSkinning = true;                     // #622: GPU compute pose evaluation (active when PaletteOnRd && !GpuPoseFailed)
+	bool GpuPoseFailed = false;                  // #622: render-thread compute setup failed; permanently falls back to CPU with warning
+	W3DGpuPoseBank GpuBank;                      // #622: baked hierarchies & clips for GPU compute skinning
+	std::uint64_t GpuBankUploadedVersion = 0u;   // #622: last GpuBank.version() enqueued to PaletteQueue
+	std::size_t GpuUploadedPivots = 0u;          // #622: element count already synced to render-thread pivots SSBO
+	std::size_t GpuUploadedClips = 0u;           // #622: element count already synced to render-thread clips SSBO
+	std::size_t GpuUploadedSamples = 0u;         // #622: element count already synced to render-thread samples SSBO
+	std::vector<size_t> CpuStaleScratch;         // #622: per-frame CPU-fallback pose indices
+	std::vector<size_t> GpuStaleScratch;         // #622: per-frame GPU-evaluated pose indices
+	std::vector<W3DGpuPoseJob> GpuJobsScratch;   // #622: packed 48B compute jobs for the current frame
+	std::uint64_t GpuUpdateEpoch = 0u;           // #622: monotonically increments each update_now() to deduplicate restore jobs
+	int GpuPoseEvaluations = 0;                  // #622: instances posed on GPU in the last update
 
 	double GlobalTime = 0.0;
 	double TimeScale = 1.0;
