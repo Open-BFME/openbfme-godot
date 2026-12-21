@@ -112,5 +112,8 @@ python3 tools/re/decomp_parity.py --decomp /path/to/BFME2-Rebuild --only ActiveB
 ```
 
 It uses Python's standard library only with regex-based C++ heuristics (not a full C++ AST parser),
-resolves `p.add(...)` and `Parent::buildFieldParse(p)` inheritance chains (with cycle protection),
-compares INI field names case-sensitively (matching `INI::findFieldParse`'s `strcmp`), and emits deterministic JSON/Markdown output.
+automatically focuses on `src/Code` + `include` when pointed at a `BFME2-Rebuild` checkout (skipping bundled
+`reference/` and `vendor/` trees unless `--include-reference` is passed), resolves `p.add(...)`, file-local
+type aliases, and C++/`Parent::buildFieldParse(p)` inheritance chains (with cycle protection), filters
+SAGE boilerplate/slot methods by default (`--include-boilerplate` to include them), compares INI field names
+case-sensitively (matching `INI::findFieldParse`'s `strcmp`), and emits deterministic JSON/Markdown output.

@@ -146,6 +146,20 @@ _FREE_FIELDPARSE_DECL_RE = re.compile(
 
 _INCLUDE_RE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.MULTILINE)
 
+_TYPE_ALIAS_RE = re.compile(
+    r"(?:^|[;{}\n])[ \t]*"
+    r"(?:using\s+([A-Za-z_]\w*)\s*=\s*(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)\s*;"
+    r"|typedef\s+(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*;)"
+)
+
+SAGE_BOILERPLATE_METHOD_RE = re.compile(
+    r"^(?:GetSnapshotName|friend_newModuleData|friend_newModuleInstance|"
+    r"getModuleNameKey|getInterfaceMask|DoXfer|IsCRC|SkipBadBlock|"
+    r"(?:contain|garrison|dock)?[Ss]lot\d+|vfunc_0x[0-9A-Fa-f]+|"
+    r"rva[0-9A-Fa-f]+|(?:get|set|clear|is)Unk0x[0-9A-Fa-f]+\w*|getM[0-9A-Fa-f]+|"
+    r"bfmeGoCS\w*|bfmePrivateCommand\w*)$"
+)
+
 _CLASS_DECL_RE = re.compile(
     r"\b(?:class|struct)\s+(?:[A-Z_][A-Z0-9_]*\s+)*([A-Za-z_]\w*)\s*(?:final\s*)?(?::([^{;]+))?\{"
 )
@@ -747,6 +761,36 @@ def _extract_in_class_info(text: str) -> tuple[list[tuple[str, str]], list[Funct
     return methods, inline_fp_spans, base_pairs
 
 
+def _collect_file_type_aliases(text: str) -> dict[str, str]:
+    """Collect unambiguous file-local `using Alias = Target;` / `typedef Target Alias;` mappings."""
+    raw_aliases: dict[str, str | None] = {}
+    for m in _TYPE_ALIAS_RE.finditer(text):
+        if m.group(1):
+            alias, target = m.group(1), m.group(2)
+        else:
+            target, alias = m.group(3), m.group(4)
+        if alias == target or alias in NON_CLASS_QUALIFIERS or target in NON_CLASS_QUALIFIERS:
+            continue
+        if alias not in raw_aliases:
+            raw_aliases[alias] = target
+        elif raw_aliases[alias] != target:
+            raw_aliases[alias] = None
+    return {k: v for k, v in raw_aliases.items() if v is not None}
+
+
+def _resolve_decomp_roots(decomp_dir: Path, include_reference: bool = False) -> list[Path]:
+    """Select the BFME2 decomp source roots, skipping bundled reference/vendor trees by default."""
+    if not include_reference:
+        src_code = decomp_dir / "src" / "Code"
+        inc_dir = decomp_dir / "include"
+        if src_code.is_dir():
+            return [src_code, inc_dir] if inc_dir.is_dir() else [src_code]
+        src_dir = decomp_dir / "src"
+        if src_dir.is_dir() and ((decomp_dir / "reference").is_dir() or (decomp_dir / "vendor").is_dir()):
+            return [src_dir, inc_dir] if inc_dir.is_dir() else [src_dir]
+    return [decomp_dir]
+
+
 def _collect_cpp_files(roots: Iterable[Path]) -> list[Path]:
     files: list[Path] = []
     for root in roots:
@@ -859,6 +903,7 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
         file_canon_classes: set[str] = set()
         macro_events = _collect_macro_events(cleaned)
         ns_spans = _extract_namespaces(cleaned)
+        type_aliases = _collect_file_type_aliases(cleaned)
         file_includes[rel_path] = [m.group(1).replace("\\", "/") for m in _INCLUDE_RE.finditer(cleaned)]
         for decl_m in _FREE_FIELDPARSE_DECL_RE.finditer(cleaned):
             quals = decl_m.group(1) or ""
@@ -868,11 +913,17 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
             file_free_fp_decls[rel_path].add((decl_ns, decl_m.group(2)))
         in_class_methods, inline_fp_spans, base_pairs = _extract_in_class_info(cleaned)
         fn_spans = _extract_functions(cleaned) + inline_fp_spans
+        if type_aliases:
+            for sp in fn_spans:
+                if sp.cls in type_aliases:
+                    sp.cls = type_aliases[sp.cls]
         free_fp_spans = _extract_free_fieldparse_fns(cleaned)
         all_fn_spans = fn_spans + free_fp_spans
 
         for derived_cls, base_cls in base_pairs:
-            d_canon = canonical_name(derived_cls)
+            d_info = _get_class(derived_cls, rel_path)
+            file_canon_classes.add(d_info.canonical)
+            d_canon = d_info.canonical
             b_canon = canonical_name(base_cls)
             if d_canon != b_canon:
                 cpp_bases[d_canon].add(b_canon)
@@ -895,7 +946,7 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 if sp.method in ("buildFieldParse", "buildBaseFieldParse"):
                     caller_scope = "base" if sp.method == "buildBaseFieldParse" else "all"
                     for par_m in _PARENT_BUILD_RE.finditer(body):
-                        raw_parent = par_m.group(1)
+                        raw_parent = type_aliases.get(par_m.group(1), par_m.group(1))
                         parent_meth = par_m.group(2)
                         parent_canon = canonical_name(raw_parent)
                         if parent_canon != canon or (caller_scope == "all" and parent_meth == "buildBaseFieldParse"):
@@ -939,7 +990,8 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
         file_public_free_fns: dict[tuple[str, str], tuple[list[str], set[str]]] = {}
         fn_local_table_fields: dict[tuple[str, str], dict[str, list[str] | None]] = defaultdict(dict)
         for tbl_m in _FIELD_PARSE_HEADER_RE.finditer(cleaned):
-            qualifier = tbl_m.group(1) or ""
+            raw_qualifier = tbl_m.group(1) or ""
+            qualifier = type_aliases.get(raw_qualifier, raw_qualifier)
             tbl_name = tbl_m.group(2)
             open_idx = tbl_m.end() - 1
             close_idx = _find_matching_brace(cleaned, open_idx)
@@ -1306,6 +1358,25 @@ def scan_source_tree(roots: Iterable[Path], base_dir: Path) -> dict[str, ClassIn
                 continue
             dest_unres.add(tbl_name)
 
+    # Classes without their own buildFieldParse / FieldParse definition inherit fields from scanned C++ bases
+    # (e.g. StructureBody : public ActiveBody, FellBeastSwoopPower : public SpecialAbilityUpdate).
+    for canon in sorted(classes):
+        has_own_fp = (
+            canon in has_build_field_parse
+            or canon in has_build_base_fn
+            or bool(own_fields_raw.get(canon))
+            or bool(own_base_fields_raw.get(canon))
+            or bool(build_refs.get(canon))
+            or bool(raw_parent_calls.get((canon, "all")))
+            or bool(classes[canon].unresolved_field_refs)
+        )
+        if has_own_fp:
+            continue
+        for base_canon in sorted(cpp_bases.get(canon, ())):
+            if base_canon in classes:
+                parent_calls[(canon, "all")].add((base_canon, "all"))
+                classes[canon].parent_classes.add(base_canon)
+
     # Resolve inheritance chains with cycle protection (skip caching truncated cycle results).
     resolved_cache: dict[tuple[str, str], tuple[list[str], set[str]]] = {}
 
@@ -1506,6 +1577,7 @@ def build_report(
     decomp_classes: dict[str, ClassInfo],
     xmap: XmapData | dict[str, dict[str, object]] | None = None,
     only: str | None = None,
+    include_boilerplate: bool = False,
 ) -> dict[str, object]:
     """Join status rows, engine scan, decomp scan, and optional xmap into a deterministic report dict."""
     xmap_by_class: dict[str, dict[str, object]] | None
@@ -1532,6 +1604,7 @@ def build_report(
     total_missing_fields_all = 0
     total_missing_fields_ported_or_parsed = 0
     total_missing_methods_matched = 0
+    boilerplate_methods_filtered = 0
 
     for row in sorted(filtered_rows, key=lambda r: r.cls):
         canon = canonical_name(row.cls)
@@ -1542,8 +1615,15 @@ def build_report(
         dec_fields = dec.fields if dec else []
         missing_fields, extra_engine_fields = _diff_fields(dec_fields, eng_fields)
 
-        eng_methods = sorted(eng.methods) if eng else []
-        dec_methods = sorted(dec.methods) if dec else []
+        raw_eng_methods = sorted(eng.methods) if eng else []
+        raw_dec_methods = sorted(dec.methods) if dec else []
+        if include_boilerplate:
+            eng_methods = raw_eng_methods
+            dec_methods = raw_dec_methods
+        else:
+            eng_methods = [m for m in raw_eng_methods if not SAGE_BOILERPLATE_METHOD_RE.match(m)]
+            dec_methods = [m for m in raw_dec_methods if not SAGE_BOILERPLATE_METHOD_RE.match(m)]
+            boilerplate_methods_filtered += len(raw_dec_methods) - len(dec_methods)
         eng_mset = set(eng_methods)
         dec_mset = set(dec_methods)
         missing_methods = sorted(dec_mset - eng_mset)
@@ -1640,6 +1720,7 @@ def build_report(
         "total_missing_fields": total_missing_fields_all,
         "total_missing_fields_ported_or_parsed": total_missing_fields_ported_or_parsed,
         "total_missing_methods_matched": total_missing_methods_matched,
+        "boilerplate_methods_filtered": boilerplate_methods_filtered,
         "extra_decomp_class_count": len(extra_decomp),
         "unverified_engine_field_refs": unverified_engine_refs,
         "unverified_decomp_field_refs": unverified_decomp_refs,
@@ -1696,6 +1777,11 @@ def render_markdown(report: dict[str, object]) -> str:
         f"- Missing methods (matched classes): **{summary['total_missing_methods_matched']}**",
         f"- Extra decomp classes not in `module_status.tsv`: **{summary['extra_decomp_class_count']}**",
     ])
+    if summary.get("boilerplate_methods_filtered"):
+        lines.append(
+            f"- SAGE boilerplate/slot methods filtered: **{summary['boilerplate_methods_filtered']}** "
+            f"(pass `--include-boilerplate` to include)"
+        )
     if summary.get("unverified_engine_field_refs") or summary.get("unverified_decomp_field_refs"):
         lines.append(
             f"- `unverified`: unresolved field-parse refs — "
@@ -1876,6 +1962,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Case-insensitive substring filter on canonical module/class name.",
     )
+    ap.add_argument(
+        "--include-reference",
+        action="store_true",
+        help="Scan the entire --decomp tree instead of skipping bundled reference/ and vendor/ directories.",
+    )
+    ap.add_argument(
+        "--include-boilerplate",
+        action="store_true",
+        help="Include SAGE boilerplate/placeholder methods (GetSnapshotName, friend_newModule*, containSlot*, rva*) in method diffs.",
+    )
     return ap
 
 
@@ -1903,7 +1999,8 @@ def main(argv: list[str] | None = None) -> int:
         status_rows = load_module_status(status_path)
         xmap_data = load_xmap(args.xmap.resolve()) if args.xmap is not None else None
 
-        decomp_classes = scan_source_tree([decomp_dir], decomp_dir)
+        decomp_roots = _resolve_decomp_roots(decomp_dir, include_reference=args.include_reference)
+        decomp_classes = scan_source_tree(decomp_roots, decomp_dir)
         engine_roots = [repo_dir / sub for sub in ENGINE_SUBDIRS]
         engine_classes = scan_source_tree(engine_roots, repo_dir)
 
@@ -1913,6 +2010,7 @@ def main(argv: list[str] | None = None) -> int:
             decomp_classes=decomp_classes,
             xmap=xmap_data,
             only=args.only,
+            include_boilerplate=args.include_boilerplate,
         )
         md_text = render_markdown(report)
 
