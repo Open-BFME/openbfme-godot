@@ -55,7 +55,11 @@
 //     the frames, the CRCs compared); [--net-pause-at FRAME] at that protocol frame the local player pauses the game (every peer stops before one
 //     frame); [--net-resume-ms MS] once the game has been paused MS ms this peer resumes it (any player may); [--rejoin-window-ms N] an online
 //     game's rejoin window (default 300000)
-//   openbfme_peer --rotwk DIR --bfme2 DIR --replay FILE [--report FILE]
+//   openbfme_peer --rotwk DIR --bfme2 DIR --replay FILE [--report FILE] [--telemetry FILE] [--telemetry-interval N] [--telemetry-positions] [--max-frames N]
+//   openbfme_peer --rotwk DIR --bfme2 DIR --retail-replay FILE [--uber] [--rng zh|rotwk] [--max-frames N] [--fail-on-retail-crc]
+//     [--telemetry FILE] [--telemetry-interval N] [--telemetry-positions] [--report FILE]
+//   openbfme_peer --rotwk DIR --bfme2 DIR --solo --map KEY --seed N --slot "..." [--frames N] [--uber] [--rng zh|rotwk]
+//     [--telemetry FILE] [--telemetry-interval N] [--telemetry-positions] [--hashes FILE] [--report FILE]
 //   lane ANTICHEAT-1: ... --replay FILE --fog-check OUT.json [--game-id ID]   also runs the integrity check D1 (GameNetwork/OrdersIntoFog.h: orders on
 //     objects the player could not see) over the re-simulation and writes its JSON report; the check abstains when the replay lost a command, has no
 //     recorded hashes, starts from a save or the re-simulation does not reproduce them (crc_parity); without an end record (a relay log's replay) the
@@ -109,6 +113,8 @@
 #include "Common/PlayerTemplate.h"
 #include "Common/BuildVersion.h"
 #include "Common/Recorder.h"
+#include "Common/RetailReplay.h"
+#include "Common/StateHash.h"
 #include "Common/System/SaveGame/SaveGameFile.h"
 #include "GameClient/CommandLogLoad.h"
 #include "Common/Sha256.h"
@@ -171,6 +177,8 @@
 #include <cstring>
 #include <exception>
 #include <fstream>
+#include <iomanip>
+#include <locale>
 #include <set>
 #include <iterator>
 #include <map>
@@ -261,6 +269,16 @@ struct Args
 	int spectateObserveEvery = 0;           ///< lane ONLINE-3: --spectate-observe N (every N frames the spectator's view steps to the next player)
 	bool frameTimes = false;                ///< lane ONLINE-3: --frame-times (the report's frame_ms lines: when every 100th frame ran)
 	std::string readTrace;                  ///< lane PROFILE-3: --read-trace FILE (every path the game asks the mounted files for)
+	std::string retailReplay;               ///< --retail-replay FILE: play a retail .BfME2Replay headlessly
+	bool solo = false;                      ///< --solo: run a local offline skirmish without TCP/UDP networking
+	std::string telemetry;                  ///< --telemetry FILE: emit deterministic per-frame JSONL telemetry
+	int telemetryInterval = 50;             ///< --telemetry-interval N: frames between telemetry checkpoints (default 50)
+	bool telemetryIntervalGiven = false;
+	bool telemetryPositions = false;        ///< --telemetry-positions: include per-object [x,y,z] coordinates in telemetry
+	int maxFrames = 0;                      ///< --max-frames N: optional frame cap for --replay / --retail-replay (0 = full replay)
+	bool failOnRetailCrc = false;           ///< --fail-on-retail-crc: exit 2 when retail MSG_LOGIC_CRC differs from OpenBFME state hash
+	RandomAlgorithm rngAlgorithm = RandomAlgorithm::ZH_CarryChain; ///< --rng zh|rotwk (default zh)
+	bool rngGiven = false;
 };
 
 // lane PROFILE-3: --read-trace's set (ArchiveFileSystem::setReadTrace), written to Args::readTrace when the process ends
@@ -435,6 +453,53 @@ bool parseArgs(int argc, char **argv, Args &a, std::string &error)
 				return false;
 			}
 		}
+		else if (k == "--retail-replay" && next(a.retailReplay)) {}
+		else if (k == "--solo") a.solo = true;
+		else if (k == "--telemetry" && next(a.telemetry)) {}
+		else if (k == "--telemetry-interval" && next(v))
+		{
+			char *end = nullptr;
+			errno = 0;
+			const long iv = std::strtol(v.c_str(), &end, 10);
+			if (errno == ERANGE || end == v.c_str() || *end != '\0' || iv < 1 || iv > INT_MAX)
+			{
+				error = "--telemetry-interval needs a positive integer";
+				return false;
+			}
+			a.telemetryInterval = (int)iv;
+			a.telemetryIntervalGiven = true;
+		}
+		else if (k == "--telemetry-positions") a.telemetryPositions = true;
+		else if (k == "--max-frames" && next(v))
+		{
+			char *end = nullptr;
+			errno = 0;
+			const long mf = std::strtol(v.c_str(), &end, 10);
+			if (errno == ERANGE || end == v.c_str() || *end != '\0' || mf < 1 || mf > INT_MAX)
+			{
+				error = "--max-frames needs a positive integer";
+				return false;
+			}
+			a.maxFrames = (int)mf;
+		}
+		else if (k == "--fail-on-retail-crc") a.failOnRetailCrc = true;
+		else if (k == "--rng" && next(v))
+		{
+			if (v == "zh")
+			{
+				a.rngAlgorithm = RandomAlgorithm::ZH_CarryChain;
+			}
+			else if (v == "rotwk")
+			{
+				a.rngAlgorithm = RandomAlgorithm::RotWK_GameDat_LCG;
+			}
+			else
+			{
+				error = "--rng must be 'zh' or 'rotwk', got '" + v + "'";
+				return false;
+			}
+			a.rngGiven = true;
+		}
 		else
 		{
 			if (error.empty())
@@ -464,6 +529,49 @@ bool parseArgs(int argc, char **argv, Args &a, std::string &error)
 	{
 		error = "--lan-pump-ms requires --lan-host or --lan-join";
 		return false;
+	}
+	{
+		int exclusiveModes = 0;
+		exclusiveModes += !a.replay.empty() ? 1 : 0;
+		exclusiveModes += !a.retailReplay.empty() ? 1 : 0;
+		exclusiveModes += a.solo ? 1 : 0;
+		exclusiveModes += !a.relayLog.empty() ? 1 : 0;
+		exclusiveModes += (a.hostPort != -1 || !a.join.empty() || a.lanHost || a.lanJoin || !a.onlineStart.empty()) ? 1 : 0;
+		if (exclusiveModes > 1)
+		{
+			error = "--replay, --retail-replay, --solo, --relay-log, and network game modes are mutually exclusive";
+			return false;
+		}
+		if (!a.loadSave.empty() && a.replay.empty())
+		{
+			error = "--load-save requires --replay";
+			return false;
+		}
+		if (a.failOnRetailCrc && a.retailReplay.empty())
+		{
+			error = "--fail-on-retail-crc requires --retail-replay";
+			return false;
+		}
+		if (a.maxFrames > 0 && a.replay.empty() && a.retailReplay.empty())
+		{
+			error = "--max-frames requires --replay or --retail-replay";
+			return false;
+		}
+		if (a.rngGiven && a.retailReplay.empty() && !a.solo)
+		{
+			error = "--rng requires --retail-replay or --solo";
+			return false;
+		}
+		if ((a.telemetryIntervalGiven || a.telemetryPositions) && a.telemetry.empty())
+		{
+			error = "--telemetry-interval and --telemetry-positions require --telemetry";
+			return false;
+		}
+		if (!a.telemetry.empty() && a.replay.empty() && a.retailReplay.empty() && !a.solo)
+		{
+			error = "--telemetry requires --replay, --retail-replay, or --solo";
+			return false;
+		}
 	}
 	return true;
 }
@@ -774,6 +882,357 @@ void writeReport(const std::string &path, const std::string &text)
 	o << text;
 }
 
+std::string jsonEscape(const std::string &s)
+{
+	std::string out;
+	out.reserve(s.size() + 2);
+	out.push_back('"');
+	for (std::size_t i = 0; i < s.size();)
+	{
+		const unsigned char c = (unsigned char)s[i];
+		switch (c)
+		{
+			case '"':  out += "\\\""; ++i; break;
+			case '\\': out += "\\\\"; ++i; break;
+			case '\b': out += "\\b";  ++i; break;
+			case '\f': out += "\\f";  ++i; break;
+			case '\n': out += "\\n";  ++i; break;
+			case '\r': out += "\\r";  ++i; break;
+			case '\t': out += "\\t";  ++i; break;
+			default:
+				if (c < 0x20u)
+				{
+					char buf[8];
+					std::snprintf(buf, sizeof(buf), "\\u%04x", (unsigned)c);
+					out += buf;
+					++i;
+				}
+				else if (c < 0x80u)
+				{
+					out.push_back((char)c);
+					++i;
+				}
+				else
+				{
+					// Pass through valid UTF-8 sequences; escape lone non-UTF-8 bytes as \u00XX so JSONL stays valid UTF-8.
+					std::size_t seqLen = 0;
+					if ((c & 0xE0u) == 0xC0u && c >= 0xC2u && i + 1 < s.size() && (((unsigned char)s[i + 1]) & 0xC0u) == 0x80u)
+					{
+						seqLen = 2;
+					}
+					else if ((c & 0xF0u) == 0xE0u && i + 2 < s.size() && (((unsigned char)s[i + 1]) & 0xC0u) == 0x80u &&
+						(((unsigned char)s[i + 2]) & 0xC0u) == 0x80u && !(c == 0xE0u && (unsigned char)s[i + 1] < 0xA0u) &&
+						!(c == 0xEDu && (unsigned char)s[i + 1] >= 0xA0u))
+					{
+						seqLen = 3;
+					}
+					else if ((c & 0xF8u) == 0xF0u && c <= 0xF4u && i + 3 < s.size() && (((unsigned char)s[i + 1]) & 0xC0u) == 0x80u &&
+						(((unsigned char)s[i + 2]) & 0xC0u) == 0x80u && (((unsigned char)s[i + 3]) & 0xC0u) == 0x80u &&
+						!(c == 0xF0u && (unsigned char)s[i + 1] < 0x90u) && !(c == 0xF4u && (unsigned char)s[i + 1] >= 0x90u))
+					{
+						seqLen = 4;
+					}
+					if (seqLen > 0)
+					{
+						out.append(s, i, seqLen);
+						i += seqLen;
+					}
+					else
+					{
+						char buf[8];
+						std::snprintf(buf, sizeof(buf), "\\u%04x", (unsigned)c);
+						out += buf;
+						++i;
+					}
+				}
+				break;
+		}
+	}
+	out.push_back('"');
+	return out;
+}
+
+// Deterministic JSONL match telemetry writer matching tools/replay/replay_diff.py's schema.
+class TelemetryWriter
+{
+public:
+	bool open(const std::string &path, int interval, bool includePositions, std::string *error)
+	{
+		if (path.empty())
+		{
+			return true;
+		}
+		m_path = path;
+		m_interval = interval > 0 ? (UnsignedInt)interval : 1u;
+		m_includePositions = includePositions;
+		m_out.open(PathIO::native(path), std::ios::binary | std::ios::trunc);
+		if (!m_out)
+		{
+			if (error) *error = "cannot open telemetry output " + path;
+			return false;
+		}
+		m_open = true;
+		return true;
+	}
+
+	bool isOpen() const { return m_open; }
+	unsigned long long recordsWritten() const { return m_written; }
+
+	bool shouldEmit(UnsignedInt frame, bool force) const
+	{
+		if (!m_open)
+		{
+			return false;
+		}
+		if (m_hasLastFrame && frame <= m_lastFrame)
+		{
+			return false;
+		}
+		return force || !m_hasLastFrame || (frame % m_interval == 0);
+	}
+
+	bool emit(LiveGame &game, std::string *error)
+	{
+		if (!m_open)
+		{
+			return true;
+		}
+		const UnsignedInt frame = game.frame();
+		if (m_hasLastFrame && frame <= m_lastFrame)
+		{
+			return true;
+		}
+
+		const std::uint32_t stateHash = game.logic().computeStateHash();
+		const int structureBit = ObjectTemplateInfoBuilder::kindOfIndex("STRUCTURE");
+		const int hordeBit = ObjectTemplateInfoBuilder::kindOfIndex("HORDE");
+		const int heroBit = ObjectTemplateInfoBuilder::kindOfIndex("HERO");
+		const int inertBit = ObjectTemplateInfoBuilder::kindOfIndex("INERT");
+		const int projectileBit = ObjectTemplateInfoBuilder::kindOfIndex("PROJECTILE");
+		const int moveOnlyBit = ObjectTemplateInfoBuilder::kindOfIndex("MOVE_ONLY");
+
+		auto hasBit = [](const Object &o, int bit) { return bit >= 0 && o.isKindOf((unsigned)bit); };
+
+		struct PlayerAgg
+		{
+			int structures = 0;
+			int units = 0;
+			int hordes = 0;
+			int heroes = 0;
+			std::map<std::string, int> buildingCounts;
+			std::map<std::string, int> unitCounts;
+			std::vector<std::pair<ObjectID, Coord3D>> posObjects;
+		};
+		std::map<int, PlayerAgg> byPlayer;
+		int totalObjects = 0;
+
+		for (const Object *o = game.logic().getFirstObject(); o; o = o->getNextObject())
+		{
+			if (o->isEffectivelyDead() || o->isDestroyed())
+			{
+				continue;
+			}
+			++totalObjects;
+			const Player *owner = o->getControllingPlayer();
+			if (!owner || !owner->getPlayerTemplate() || !owner->getPlayerTemplate()->m_playableSide)
+			{
+				continue;
+			}
+			PlayerAgg &agg = byPlayer[owner->getPlayerIndex()];
+			const std::string tname = o->getTemplate() ? o->getTemplate()->getName() : std::string("<unknown>");
+			const bool isStruct = hasBit(*o, structureBit);
+			const bool isHorde = hasBit(*o, hordeBit);
+			const bool isHero = hasBit(*o, heroBit);
+			const bool isInert = hasBit(*o, inertBit);
+			const bool isProj = hasBit(*o, projectileBit);
+			const bool isMoveOnly = hasBit(*o, moveOnlyBit);
+			if (isStruct)
+			{
+				++agg.structures;
+				++agg.buildingCounts[tname];
+			}
+			else
+			{
+				if (isHorde)
+				{
+					++agg.hordes;
+				}
+				if (isHero)
+				{
+					++agg.heroes;
+				}
+				if (!isHorde && !isInert && !isProj && !isMoveOnly)
+				{
+					++agg.units;
+					++agg.unitCounts[tname];
+				}
+			}
+			if (!isInert && !isProj && o->getPosition())
+			{
+				agg.posObjects.emplace_back(o->getID(), *o->getPosition());
+			}
+		}
+
+		unsigned long long unhandledTotal = 0;
+		for (const auto &kv : game.dispatch().unhandled())
+		{
+			unhandledTotal += kv.second;
+		}
+
+		const LiveGame::Report rep = game.report();
+		std::set<std::string> currentStops(rep.stops.begin(), rep.stops.end());
+		for (const std::string &s : game.dispatch().acceptanceStops())
+		{
+			currentStops.insert(s);
+		}
+		std::vector<std::string> newStops;
+		for (const std::string &s : currentStops)
+		{
+			if (m_seenStops.insert(s).second)
+			{
+				newStops.push_back(s);
+			}
+		}
+
+		char hexBuf[16];
+		std::snprintf(hexBuf, sizeof(hexBuf), "%08X", stateHash);
+		std::ostringstream js;
+		js.imbue(std::locale::classic());
+		js << "{\"frame\":" << frame
+		   << ",\"state_hash\":" << jsonEscape(hexBuf)
+		   << ",\"total_objects\":" << totalObjects
+		   << ",\"unhandled_commands\":" << unhandledTotal
+		   << ",\"stops_count\":" << m_seenStops.size()
+		   << ",\"new_stops\":[";
+		for (std::size_t i = 0; i < newStops.size(); ++i)
+		{
+			if (i > 0) js << ",";
+			js << jsonEscape(newStops[i]);
+		}
+		js << "],\"players\":[";
+
+		bool firstPlayer = true;
+		const PlayerList &plist = game.logic().players();
+		for (int i = 0; i < plist.getPlayerCount(); ++i)
+		{
+			const Player *p = plist.getNthPlayer(i);
+			if (!p || !p->getPlayerTemplate() || !p->getPlayerTemplate()->m_playableSide)
+			{
+				continue;
+			}
+			if (!firstPlayer) js << ",";
+			firstPlayer = false;
+			PlayerAgg &agg = byPlayer[p->getPlayerIndex()];
+			std::sort(agg.posObjects.begin(), agg.posObjects.end(), [](const auto &lhs, const auto &rhs) { return lhs.first < rhs.first; });
+			StateHasher posHasher;
+			for (const auto &po : agg.posObjects)
+			{
+				posHasher.addU32((std::uint32_t)po.first);
+				posHasher.addFloat(po.second.x);
+				posHasher.addFloat(po.second.y);
+				posHasher.addFloat(po.second.z);
+			}
+			char posHex[16];
+			std::snprintf(posHex, sizeof(posHex), "%08X", posHasher.value());
+			const std::uint32_t money = p->getMoney() ? p->getMoney()->countMoney() : 0u;
+			const int cpUsed = p->commandPoints().initialized() ? std::max(0, p->commandPoints().getUsage()) : 0;
+			const int cpMax = p->commandPoints().initialized() ? std::max(0, p->commandPointLimit()) : 0;
+
+			js << "{\"index\":" << p->getPlayerIndex()
+			   << ",\"name\":" << jsonEscape(p->getPlayerName())
+			   << ",\"side\":" << jsonEscape(p->getSide())
+			   << ",\"difficulty\":" << p->getSkirmishDifficulty()
+			   << ",\"money\":" << money
+			   << ",\"cp_used\":" << cpUsed
+			   << ",\"cp_max\":" << cpMax
+			   << ",\"structures\":" << agg.structures
+			   << ",\"units\":" << agg.units
+			   << ",\"hordes\":" << agg.hordes
+			   << ",\"heroes\":" << agg.heroes
+			   << ",\"defeated\":" << (p->isDefeated() ? "true" : "false")
+			   << ",\"building_counts\":{";
+			bool firstMap = true;
+			for (const auto &kv : agg.buildingCounts)
+			{
+				if (!firstMap) js << ",";
+				firstMap = false;
+				js << jsonEscape(kv.first) << ":" << kv.second;
+			}
+			js << "},\"unit_counts\":{";
+			firstMap = true;
+			for (const auto &kv : agg.unitCounts)
+			{
+				if (!firstMap) js << ",";
+				firstMap = false;
+				js << jsonEscape(kv.first) << ":" << kv.second;
+			}
+			js << "},\"unit_positions_hash\":" << jsonEscape(posHex);
+			if (m_includePositions)
+			{
+				js << ",\"positions\":{";
+				bool firstPos = true;
+				js << std::fixed << std::setprecision(4);
+				for (const auto &po : agg.posObjects)
+				{
+					if (!std::isfinite(po.second.x) || !std::isfinite(po.second.y) || !std::isfinite(po.second.z))
+					{
+						if (error)
+						{
+							*error = "non-finite position for object " + std::to_string((unsigned long long)po.first) + " at frame " + std::to_string(frame);
+						}
+						return false;
+					}
+					if (!firstPos) js << ",";
+					firstPos = false;
+					js << "\"" << (unsigned long long)po.first << "\":[" << (double)po.second.x << "," << (double)po.second.y << "," << (double)po.second.z << "]";
+				}
+				js << "}";
+			}
+			js << "}";
+		}
+		js << "]}\n";
+		m_out << js.str();
+		if (!m_out)
+		{
+			if (error) *error = "write failed for telemetry output " + m_path;
+			return false;
+		}
+		m_hasLastFrame = true;
+		m_lastFrame = frame;
+		++m_written;
+		return true;
+	}
+
+	bool close(std::string *error)
+	{
+		if (!m_open)
+		{
+			return true;
+		}
+		m_out.flush();
+		const bool ok = (bool)m_out;
+		m_out.close();
+		m_open = false;
+		if (!ok)
+		{
+			if (error) *error = "flush failed for telemetry output " + m_path;
+			return false;
+		}
+		return true;
+	}
+
+private:
+	std::string m_path;
+	std::ofstream m_out;
+	UnsignedInt m_interval = 50;
+	bool m_includePositions = false;
+	bool m_open = false;
+	bool m_hasLastFrame = false;
+	UnsignedInt m_lastFrame = 0;
+	unsigned long long m_written = 0;
+	std::set<std::string> m_seenStops;
+};
+
 // lane ANTICHEAT-1: the evidence view's frames (openbfme_peer --fog-check-dump): what the viewed player's shroud showed and where every player object was
 void dumpFogState(const Args &a, GameLogic &logic, UnsignedInt next)
 {
@@ -996,11 +1455,37 @@ int runReplay(const Args &a, World &w)
 	{
 		game.setFrameDriver(&playback);
 	}
-	while (!playback.finished())
+	TelemetryWriter telemetry;
+	if (!telemetry.open(a.telemetry, a.telemetryInterval, a.telemetryPositions, &error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	if (telemetry.shouldEmit(game.frame(), true) && !telemetry.emit(game, &error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	while (!playback.finished() && (a.maxFrames <= 0 || game.frame() < (UnsignedInt)a.maxFrames))
 	{
 		game.advance(0.2);
+		if (telemetry.shouldEmit(game.frame(), false) && !telemetry.emit(game, &error))
+		{
+			std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+			return 1;
+		}
 	}
 	game.drainFrames();
+	if (telemetry.shouldEmit(game.frame(), true) && !telemetry.emit(game, &error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	if (!telemetry.close(&error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
 	if (checks)
 	{
 		std::string parity = "none";
@@ -1117,8 +1602,284 @@ int runReplay(const Args &a, World &w)
 			playback.firstMismatch().played);
 		r << b;
 	}
+	const bool stoppedEarly = a.maxFrames > 0 && game.frame() < replay.finalFrame;
+	if (stoppedEarly)
+	{
+		r << "stopped_early 1 max_frames " << a.maxFrames << "\n";
+	}
+	if (!a.telemetry.empty())
+	{
+		r << "telemetry " << a.telemetry << " records " << telemetry.recordsWritten() << "\n";
+	}
 	writeReport(a.report, r.str());
-	return playback.hasMismatch() || !replay.lost.empty() || (replay.complete && finalHash != replay.finalHash) ? 2 : 0;
+	return playback.hasMismatch() || !replay.lost.empty() || (!stoppedEarly && replay.complete && finalHash != replay.finalHash) ? 2 : 0;
+}
+
+int runRetailReplay(const Args &a, World &w)
+{
+	std::string error;
+	RetailReplayFile rf;
+	if (!RetailReplayFile::load(a.retailReplay, rf, &error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	NewGameMessage ngm;
+	const SimulationProfile simProfile = a.uber ? SimulationProfile::Uber : SimulationProfile::Faithful;
+	if (!rf.buildNewGameMessage(w.maps, w.world->setupPlayerTemplates().getPlayerTemplateCount(), (int)w.settings.multiplayerColors.size(), simProfile, ngm, &error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	NewGameStart start(a.rngAlgorithm);
+	if (!NewGame::prepareNewGame(ngm, w.world->setupPlayerTemplates(), w.settings, w.maps, a.rngAlgorithm, start, &error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	start.localSlot = rf.header.localSlot;
+	if (rf.header.localSlot < 0)
+	{
+		start.observer = true;
+	}
+	ArchiveW3DFileSource source(*w.fs);
+	WW3DAssetManager assets(source);
+	LiveGame game(*w.world, *w.fs, assets, w.options);
+	LiveGame::Options o;
+	o.start = &start;
+	if (!game.load(o, &error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	RegisterLogicCRCHandler(game.dispatch());
+	RetailReplayPlayback playback(rf, a.maxFrames > 0 ? (UnsignedInt)a.maxFrames : 0u);
+	game.setFrameDriver(&playback);
+
+	TelemetryWriter telemetry;
+	if (!telemetry.open(a.telemetry, a.telemetryInterval, a.telemetryPositions, &error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	if (telemetry.shouldEmit(game.frame(), true) && !telemetry.emit(game, &error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	while (game.frame() < playback.stopFrame() && !playback.finished())
+	{
+		game.advance(0.2);
+		const UnsignedInt f = game.frame();
+		const bool isCrcFrame = rf.crcByLogicFrame.count(f) != 0;
+		if (telemetry.shouldEmit(f, isCrcFrame) && !telemetry.emit(game, &error))
+		{
+			std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+			return 1;
+		}
+	}
+	game.drainFrames();
+	if (telemetry.shouldEmit(game.frame(), true) && !telemetry.emit(game, &error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	if (!telemetry.close(&error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+
+	std::ostringstream r;
+	r << "retail_replay " << a.retailReplay << "\n";
+	r << "rng " << (a.rngAlgorithm == RandomAlgorithm::ZH_CarryChain ? "ZH_CarryChain" : "RotWK_GameDat_LCG") << "\n";
+	r << "profile_mode " << simulationProfileName(simProfile) << "\n";
+	r << "complete " << (rf.complete ? 1 : 0) << "\n";
+	for (const std::string &why : rf.incompleteReasons)
+	{
+		r << "incomplete_reason " << why << "\n";
+	}
+	r << "frames " << game.frame() << " of " << rf.targetFinalFrame() << "\n";
+	if (a.maxFrames > 0 && game.frame() < rf.targetFinalFrame())
+	{
+		r << "stopped_early 1 max_frames " << a.maxFrames << "\n";
+	}
+	r << "commands_converted " << rf.convertedCommandCount() << "\n";
+	r << "commands_fed " << playback.commandsFed() << "\n";
+	r << "dropped_messages " << rf.droppedMessages.size() << "\n";
+	for (const RetailReplayDroppedMessage &dm : rf.droppedMessages)
+	{
+		r << "dropped_message frame " << dm.frame << " type " << dm.type << " player " << dm.player << " reason " << dm.reason << "\n";
+	}
+	r << "frame_zero_skipped " << playback.frameZeroCommandsSkipped() << "\n";
+	r << "crc_checkpoints_total " << rf.crcByLogicFrame.size() << "\n";
+	r << "crc_checkpoints_compared " << playback.crcCheckpointsCompared() << "\n";
+	r << "crc_checkpoints_matched " << playback.crcCheckpointsMatched() << "\n";
+	r << "crc_checkpoints_mismatched " << playback.crcCheckpointsMismatched() << "\n";
+	r << "crc_checkpoints_retail_desync " << playback.crcCheckpointsRetailDesync() << "\n";
+	char b[96];
+	if (playback.hasCrcMismatch())
+	{
+		std::snprintf(b, sizeof(b), "first_crc_mismatch frame %u retail 0x%08X played 0x%08X\n",
+			playback.firstCrcMismatch().frame, playback.firstCrcMismatch().retailCrc, playback.firstCrcMismatch().playedHash);
+		r << b;
+	}
+	std::snprintf(b, sizeof(b), "final_hash 0x%08X\n", game.logic().computeStateHash());
+	r << b;
+	unsigned long long unhandledTotal = 0;
+	for (const auto &kv : game.dispatch().unhandled())
+	{
+		unhandledTotal += kv.second;
+	}
+	r << "unhandled_commands " << unhandledTotal << "\n";
+	if (!a.telemetry.empty())
+	{
+		r << "telemetry " << a.telemetry << " records " << telemetry.recordsWritten() << "\n";
+	}
+	writeReport(a.report, r.str());
+	return (a.failOnRetailCrc && playback.hasCrcMismatch()) ? 2 : 0;
+}
+
+int runSolo(const Args &a, World &w)
+{
+	std::string error;
+	NewGameMessage ngm;
+	if (!buildGame(a, w, ngm, error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	NewGameStart start(a.rngAlgorithm);
+	if (!NewGame::prepareNewGame(ngm, w.world->setupPlayerTemplates(), w.settings, w.maps, a.rngAlgorithm, start, &error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	ArchiveW3DFileSource source(*w.fs);
+	WW3DAssetManager assets(source);
+	LiveGame game(*w.world, *w.fs, assets, w.options);
+	LiveGame::Options o;
+	o.start = &start;
+	if (!game.load(o, &error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	RegisterLogicCRCHandler(game.dispatch());
+
+	TelemetryWriter telemetry;
+	if (!telemetry.open(a.telemetry, a.telemetryInterval, a.telemetryPositions, &error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	struct SoloHashRow
+	{
+		UnsignedInt frame;
+		std::uint32_t hash;
+		std::uint32_t rng;
+	};
+	std::vector<SoloHashRow> hashes;
+	auto recordHash = [&]() {
+		if (!a.hashes.empty())
+		{
+			std::uint32_t rng = 0x811C9DC5u;
+			for (std::uint32_t sw : game.logic().random().seedArray())
+			{
+				rng = (rng ^ sw) * 0x01000193u;
+			}
+			hashes.push_back({ game.frame(), game.logic().computeStateHash(), rng });
+		}
+	};
+	recordHash();
+	if (telemetry.shouldEmit(game.frame(), true) && !telemetry.emit(game, &error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	const UnsignedInt targetFrames = a.frames > 0 ? (UnsignedInt)a.frames : 0u;
+	while (game.frame() < targetFrames)
+	{
+		game.advance(0.2);
+		recordHash();
+		if (telemetry.shouldEmit(game.frame(), false) && !telemetry.emit(game, &error))
+		{
+			std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+			return 1;
+		}
+	}
+	if (telemetry.shouldEmit(game.frame(), true) && !telemetry.emit(game, &error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	if (!telemetry.close(&error))
+	{
+		std::fprintf(stderr, "openbfme_peer: %s\n", error.c_str());
+		return 1;
+	}
+	if (!a.hashes.empty())
+	{
+		std::ofstream h(PathIO::native(a.hashes), std::ios::binary | std::ios::trunc);
+		char hb[64];
+		for (const SoloHashRow &row : hashes)
+		{
+			std::snprintf(hb, sizeof(hb), "%u 0x%08X 0x%08X\n", row.frame, row.hash, row.rng);
+			h << hb;
+		}
+		if (!h)
+		{
+			std::fprintf(stderr, "openbfme_peer: cannot write hashes %s\n", a.hashes.c_str());
+			return 1;
+		}
+	}
+
+	std::ostringstream r;
+	r << "solo 1\n";
+	r << "rng " << (a.rngAlgorithm == RandomAlgorithm::ZH_CarryChain ? "ZH_CarryChain" : "RotWK_GameDat_LCG") << "\n";
+	r << "profile_mode " << simulationProfileName(ngm.game.simulationProfile) << "\n";
+	r << "frames " << game.frame() << "\n";
+	char b[96];
+	std::snprintf(b, sizeof(b), "final_hash 0x%08X\n", game.logic().computeStateHash());
+	r << b;
+	r << "objects " << game.logic().report().objects << "\n";
+	int defeated = 0;
+	for (int i = 0; i < game.logic().players().getPlayerCount(); ++i)
+	{
+		defeated += game.logic().players().getNthPlayer(i)->isDefeated() ? 1 : 0;
+	}
+	r << "players_defeated " << defeated << "\n";
+	unsigned long long unhandledTotal = 0;
+	for (const auto &kv : game.dispatch().unhandled())
+	{
+		unhandledTotal += kv.second;
+	}
+	r << "unhandled_commands " << unhandledTotal << "\n";
+	const LiveGame::Report lr = game.report();
+	for (int sl = 0; sl < MAX_SLOTS && (size_t)sl < lr.startSlotPlayers.size(); ++sl)
+	{
+		const Player *p = game.logic().players().findPlayerWithName(lr.startSlotPlayers[(size_t)sl]);
+		if (!p || !ngm.game.slots[sl].isOccupied())
+		{
+			continue;
+		}
+		int n = 0;
+		for (const Object *o = game.logic().getFirstObject(); o; o = o->getNextObject())
+		{
+			n += o->getControllingPlayer() == p && !o->isEffectivelyDead() ? 1 : 0;
+		}
+		r << "slot_objects " << sl << " " << n << " defeated " << (p->isDefeated() ? 1 : 0) << "\n";
+		const ScoreKeeper &sk = p->getScoreKeeper();
+		r << "score " << sl << " " << sk.computeScore(w.settings, game.frame()) << " units_built " << sk.unitsBuilt() << " units_lost " << sk.unitsLost()
+		  << " units_destroyed " << sk.totalUnitsDestroyed() << " structures_built " << sk.structuresBuilt() << " structures_lost " << sk.structuresLost()
+		  << " units_alive " << sk.unitsAlive() << " structures_alive " << sk.structuresAlive() << " money_earned " << sk.moneyEarned() << "\n";
+	}
+	if (!a.telemetry.empty())
+	{
+		r << "telemetry " << a.telemetry << " records " << telemetry.recordsWritten() << "\n";
+	}
+	writeReport(a.report, r.str());
+	return 0;
 }
 // lane ONLINE-2: the START file the lobby service built, as the LobbyStart a LAN lobby would give
 bool readOnlineStart(const Args &a, const World &w, LobbyStart &out, std::string &error, OnlineStart::Kind kind = OnlineStart::Kind::Start)
@@ -1505,6 +2266,14 @@ static int peerMain(int argc, char **argv)
 	if (!a.replay.empty())
 	{
 		return runReplay(a, w);
+	}
+	if (!a.retailReplay.empty())
+	{
+		return runRetailReplay(a, w);
+	}
+	if (a.solo)
+	{
+		return runSolo(a, w);
 	}
 	if (!a.relayLog.empty())
 	{

@@ -12,7 +12,7 @@ python3 tools/replay/rotwk_replay.py path/to/match.BfME2Replay [--json] [--messa
 
 ## `replay_diff.py`
 
-Two subcommands:
+Three subcommands:
 
 1. **`audit`** — Audits a retail `.BfME2Replay` against OpenBFME's live `GameLogicDispatch` handler registrations (`engine/src/GameLogic/` & `GameNetwork/`), listing exact command coverage, unhandled `MSG_*` types (with first frame and issuing players), stream-control messages, per-player command totals, slot/AI setup, and retail CRC checkpoints:
 
@@ -21,7 +21,7 @@ python3 tools/replay/replay_diff.py audit path/to/match.BfME2Replay \
   --out-json workspace/reports/audit.json --out-md workspace/reports/audit.md
 ```
 
-2. **`diff`** — Compares two OpenBFME telemetry JSONL runs (e.g. Original vs. Enhanced, Commit A vs. Commit B, or two AI difficulty runs) or one telemetry run against a retail `.BfME2Replay`'s CRC timeline, pinpointing the exact first divergent frame per hash and per gameplay metric (`money`, `cp_used`, `structures`, `units`, `hordes`, `heroes`, template counts, 2D/3D position drift, player metadata):
+2. **`diff`** — Compares two OpenBFME telemetry JSONL runs (e.g. Original vs. Enhanced, Commit A vs. Commit B, or two AI difficulty runs) or one telemetry run against a retail `.BfME2Replay`'s CRC timeline, pinpointing the exact first divergent frame per hash and per gameplay metric (`money`, `cp_used`, `structures`, `units`, `hordes`, `heroes`, template counts, 2D/3D position drift, player metadata, `new_stops`):
 
 ```sh
 python3 tools/replay/replay_diff.py diff run_a.jsonl run_b.jsonl \
@@ -29,4 +29,20 @@ python3 tools/replay/replay_diff.py diff run_a.jsonl run_b.jsonl \
 
 python3 tools/replay/replay_diff.py diff openbfme.jsonl \
   --retail path/to/match.BfME2Replay --out-md diff.md
+```
+
+3. **`run`** — Drives `openbfme_peer --retail-replay` headlessly on a retail `.BfME2Replay`, collects deterministic telemetry JSONL, and diffs it against retail CRC checkpoints (or compares Original vs. Enhanced via `--compare-uber`, or two builds via `--peer-b`):
+
+```sh
+python3 tools/replay/replay_diff.py run path/to/match.BfME2Replay \
+  --peer path/to/openbfme_peer --compare-uber --max-frames 600 \
+  --out-json workspace/reports/run_diff.json --out-md workspace/reports/run_diff.md
+```
+
+`openbfme_peer` also supports `--solo` for headless offline AI-vs-AI skirmish telemetry without networking:
+
+```sh
+openbfme_peer --solo --map "maps/map mp evendim/map mp evendim.map" --seed 1234 \
+  --slot "hard,FactionMen,0,0" --slot "brutal,FactionMordor,1,1" --frames 600 \
+  --telemetry workspace/reports/solo.jsonl --telemetry-interval 50
 ```
