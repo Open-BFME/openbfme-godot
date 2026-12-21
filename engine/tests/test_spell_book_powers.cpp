@@ -348,9 +348,9 @@ TEST_CASE("SPELL-2 retail: every faction buys and casts its spell book powers; t
 			else if (const OCLSpecialPower *ocl = dynamic_cast<const OCLSpecialPower *>(sp))
 			{
 				const int where0 = ocl->data()->m_createLocation;
-				if (where0 == 0 || where0 == 1 || where0 == 2 || where0 == 6 || where0 == 7)
+				if (where0 == 7)
 				{
-					// the map edge / spawn point cases are counted, not run (S-530): the stop must count this cast
+					// the army spawn point case is counted, not run (S-530): the stop must count this cast
 					affected = module->unportedEffects() > unportedBefore;
 					effect = "CreateLocation " + std::to_string(where0) + " counted (S-530), nothing made";
 					++stopped;
@@ -475,7 +475,7 @@ TEST_CASE("SPELL-2 retail: every faction buys and casts its spell book powers; t
 		cls << c.first << " " << c.second << ", ";
 	}
 	MESSAGE("SPELL-2: powers checked (tier 1 / 2 / 4 summons): " << checked << "; tier-4 summons with an effect: " << tier4Summons << "; casts stopped at S-530: " << stopped << "; classes: " << cls.str());
-	CHECK(stopped == 1); // SpellBookDragonStrike (CREATE_AT_EDGE_NEAR_TARGET_AND_MOVE_TO_LOCATION)
+	CHECK(stopped == 0); // SpellBookDragonStrike (CREATE_AT_EDGE_NEAR_TARGET_AND_MOVE_TO_LOCATION) now spawns at the edge and strafes
 	CHECK(tier4Summons >= 7);
 	CHECK(g.spell.malformed() == 0u);
 }

@@ -177,6 +177,7 @@ bool PathfindConfigLoader::load(ArchiveFileSystem &fs, PathfindConfig &out, std:
 		c.adjustToMeleeLimit = 400;
 		c.findMeleeEngagementLimit = 50;
 		c.adjustToPossibleLimit = 400;
+		c.adjustToNearestValidCellLimit = 400;
 		c.examineTowardsGoalLimit = 25000;
 	}
 	else
@@ -190,6 +191,7 @@ bool PathfindConfigLoader::load(ArchiveFileSystem &fs, PathfindConfig &out, std:
 	if (!getInt(gd, "MaxCellsAdjustToMeleeDestination", c.adjustToMeleeLimit, "gamedata.ini", error)) return false;
 	if (!getInt(gd, "MaxCellsFindMeleeEngagementLocation", c.findMeleeEngagementLimit, "gamedata.ini", error)) return false;
 	if (!getInt(gd, "MaxCellsAdjustToPossibleDestination", c.adjustToPossibleLimit, "gamedata.ini", error)) return false;
+	if (!getInt(gd, "MaxCellsAdjustToNearestValidCell", c.adjustToNearestValidCellLimit, "gamedata.ini", error)) return false;
 	if (!getInt(gd, "MaxCellsToExamineTowardsGoal", c.examineTowardsGoalLimit, "gamedata.ini", error)) return false;
 	}
 	// lane MOVE-3: PlanningModeEnabled keeps the constructor's Yes (RW 0x643982) unless GameData names it

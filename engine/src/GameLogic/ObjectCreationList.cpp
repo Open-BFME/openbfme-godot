@@ -30,6 +30,7 @@
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Module/SlavedUpdate.h"
+#include "GameLogic/Module/StrafeAreaUpdate.h"
 #include "GameLogic/Module/StructureModules.h"
 #include "GameLogic/Module/FadeAndDieOrnamentUpdate.h"
 #include "GameLogic/Object/ExperienceTracker.h"
@@ -838,7 +839,12 @@ std::vector<Object *> ObjectCreationList::createObjectNugget(GameLogic &logic, c
 			}
 			if (n.moveUsesStrafeUpdate)
 			{
-				unported(logic, m_unportedUses, "MoveUsesStrafeUpdate (RW 0x7A82AF)");
+				// RW 0x005F282F .. 0x005F2885 / BFME2 0x005F2FE0 .. 0x005F3036: StrafeAreaUpdate::startStrafe(where, *secondary);
+				// when it returns true, skip the fallback aiMoveToPosition; retail then falls through to OrientInSecondaryDirection (RW 0x005F28E3).
+				if (StrafeAreaUpdate *strafe = StrafeAreaUpdate::findOn(*o); strafe && strafe->startStrafe(where, *secondary))
+				{
+					continue;
+				}
 			}
 			ai->aiMoveToPosition(*secondary, CMD_FROM_PLAYER); // RW 0x5F28A7: AI command 0 from source 0 (RW 0x7536DD(0, 0)) through the AI's vslot 0x20
 		}

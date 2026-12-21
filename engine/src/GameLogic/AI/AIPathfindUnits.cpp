@@ -1849,6 +1849,85 @@ bool Pathfinder::adjustToPossibleDestination(PathfindObject &obj, const Pathfind
 	return false;
 }
 
+bool Pathfinder::adjustToNearestValidCell(Coord3D *pos)
+{
+	// RW 0x006EF173 / BFME2 0x006EDDA9: worldToCell(pos, center=true) (RW 0x006E8DD5); out-of-bounds returns false.
+	if (!pos)
+	{
+		return false;
+	}
+	ICoord2D centerCell;
+	if (worldToCell(pos, true, &centerCell))
+	{
+		return false;
+	}
+	// RW 0x006E88B1 / BFME2 0x006E7440 predicate: an out-of-grid/null cell intentionally returns true (retail checks `test eax, eax; jz return_true`);
+	// otherwise rejects bit 18 (impassableToPlayers) and only cell types WATER (1), CLIFF (2), OBSTACLE (4), BRIDGE_IMPASSABLE (5)
+	// (intentionally accepting CLEAR (0), BRIDGE_PASSABLE (3), IMPASSABLE (6), DEEP_WATER (7), WALL_EDGE (8)).
+	auto isValidCell = [&](int gx, int gy) -> bool {
+		const PathfindCell *c = getCell(LAYER_GROUND, gx, gy);
+		if (!c)
+		{
+			return true;
+		}
+		if (c->getImpassableToPlayers())
+		{
+			return false;
+		}
+		const PathfindCell::CellType t = c->getType();
+		return t != PathfindCell::CELL_WATER && t != PathfindCell::CELL_CLIFF && t != PathfindCell::CELL_OBSTACLE && t != PathfindCell::CELL_BRIDGE_IMPASSABLE;
+	};
+	ICoord2D found = centerCell;
+	if (!isValidCell(centerCell.x, centerCell.y))
+	{
+		// RW 0x006EC56B IterateCircular1: outward square rings of 4 legs (+x d, +y d, -x d+1, -y d+1), finishing the first ring that yields a match
+		// and selecting the minimum x*x + y*y cell in that ring.
+		int limit = m_config.adjustToNearestValidCellLimit;
+		int d = 1;
+		int ring = 4;
+		int x = 0, y = 0;
+		int bestDistSq = 0;
+		auto visit = [&]() {
+			const int distSq = x * x + y * y;
+			if (bestDistSq != 0 && distSq >= bestDistSq)
+			{
+				return;
+			}
+			if (isValidCell(centerCell.x + x, centerCell.y + y))
+			{
+				bestDistSq = distSq;
+				found = { centerCell.x + x, centerCell.y + y };
+			}
+		};
+		while (limit > 0)
+		{
+			limit -= ring + 2;
+			for (int k = 0; k < d; ++k) { ++x; visit(); }
+			for (int k = 0; k < d; ++k) { ++y; visit(); }
+			for (int k = 0; k < d + 1; ++k) { --x; visit(); }
+			for (int k = 0; k < d + 1; ++k) { --y; visit(); }
+			if (bestDistSq != 0)
+			{
+				break;
+			}
+			d += 2;
+			ring += 8;
+		}
+		if (bestDistSq == 0)
+		{
+			return false;
+		}
+	}
+	// RW 0x006EF1C3 .. 0x006EF21D: (float)(fx * 10) + 1.0f (RW 0x00BD1908), (float)(fy * 10) + 1.0f, z = getGroundHeight(x, y) (TerrainLogic vslot 0x1C for LAYER_GROUND).
+	pos->x = SimMath::addf32(SimMath::sseFromInt32(found.x * 10), 1.0f);
+	pos->y = SimMath::addf32(SimMath::sseFromInt32(found.y * 10), 1.0f);
+	if (m_terrain)
+	{
+		pos->z = m_terrain->getGroundHeight(pos->x, pos->y);
+	}
+	return true;
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // queue
 // ---------------------------------------------------------------------------------------------------------

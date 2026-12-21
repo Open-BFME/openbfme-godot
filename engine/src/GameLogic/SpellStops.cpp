@@ -44,11 +44,11 @@ std::vector<std::string> SpellStops::lines()
 		"[S-530] ObjectCreationList: the block (RW 0x5F0462) and its five nugget tables parse; lane SUMMON-1: the CreateObject nugget runs (RW 0x5F275D / 0x5F0EE6 / "
 		"0x5F1B5A with their logic random draws: the upgrades test, RequiresLivePlayer, DestinationPlayer, MaxSimultaneousOfType, SpreadFormation, the lifetime, "
 		"JUST_BUILT, the health, onEnslave, the dispositions and their forces, ContainInsideSourceObject, VeterancyLevel, InheritScriptingName, the secondary "
-		"position's move and facing); not run (counted, noted once each as '[S-530] ObjectCreationList: not run: ...'): the other nugget kinds, PutInContainer, "
-		"ClearRemovables, TREE / SHRUB / OPTIMIZED_PROP templates, WaypointSpawnPoints, OffsetInLocalSpace, MoveUsesStrafeUpdate, StartingBusyTime, InvulnerableTime, "
-		"the FloatUpdate / SpawnedModelConditionCreate dispositions; OCLSpecialPower runs CREATE_AT_LOCATION, USE_OWNER_OBJECT, "
-		"CREATE_ABOVE_LOCATION, USE_SECONDARY_OBJECT_LOCATION and UpgradeName (lane SPELL-2); its secondary position, the map edge cases (0, 1, 2, 6) and the army "
-		"spawn points (7) are counted",
+		"position's move and facing, MoveUsesStrafeUpdate); not run (counted, noted once each as '[S-530] ObjectCreationList: not run: ...'): the other nugget kinds, PutInContainer, "
+		"ClearRemovables, TREE / SHRUB / OPTIMIZED_PROP templates, WaypointSpawnPoints, OffsetInLocalSpace, StartingBusyTime, InvulnerableTime, "
+		"the FloatUpdate / SpawnedModelConditionCreate dispositions; OCLSpecialPower runs CREATE_AT_EDGE_NEAR_SOURCE, CREATE_AT_EDGE_NEAR_TARGET, "
+		"CREATE_AT_EDGE_NEAR_TARGET_AND_MOVE_TO_LOCATION, CREATE_AT_LOCATION, USE_OWNER_OBJECT, CREATE_ABOVE_LOCATION, CREATE_AT_EDGE_FARTHEST_FROM_TARGET, "
+		"USE_SECONDARY_OBJECT_LOCATION and UpgradeName; case 4 / 8 secondary positions and army spawn points (7) are counted",
 		"[S-531] casting: the ActionManager test (RW 0x82DFB7) keeps only the module / percent-ready / requirements parts (unit cost, range, terrain, shroud and forbidden objects "
 		"are not tested); a multi-member group's senior-hero choice and member order are ported (lane HEROCAST-1, RW 0x76F5DB / 0x76F774 / 0x77097E); the light point test and cost (RW 0x6AA8FB, 0x6AA91D) "
 		"are ported (PORT-113: TheLightPointSystem RW 0xDE8C04 and the player's tracker; the War of the Ring screens that show the points are not); the spell "

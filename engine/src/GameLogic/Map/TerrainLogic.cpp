@@ -235,6 +235,24 @@ bool TerrainLogic::findClosestEdgePoint(size_t boundary, const Coord3D &closestT
 	return true;
 }
 
+bool TerrainLogic::findFarthestEdgePoint(size_t boundary, const Coord3D &farthestFrom, Coord3D &out) const
+{
+	float maxX = 0.0f, maxY = 0.0f;
+	if (!getExtent(boundary, maxX, maxY) || !std::isfinite(farthestFrom.x) || !std::isfinite(farthestFrom.y))
+	{
+		return false;
+	}
+	// RW 0x0067DA48..0x0067DAE3 / BFME2 0x0067D6DF: mid = (hi - lo) * 0.5f (RW 0x00BD869C); comiss mid, pos; ja keeps hi, else lo (= 0).
+	const float midX = SimMath::mulf32(maxX, 0.5f);
+	const float midY = SimMath::mulf32(maxY, 0.5f);
+	Coord3D result;
+	result.x = midX > farthestFrom.x ? maxX : 0.0f;
+	result.y = midY > farthestFrom.y ? maxY : 0.0f;
+	result.z = getGroundHeight(result.x, result.y);
+	out = result;
+	return true;
+}
+
 namespace
 {
 // the line-of-sight walk's cell centre on one axis (SSE: cvtsi2ss, mulss 10, addss 5)

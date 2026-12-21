@@ -244,6 +244,7 @@ GameData
  MaxCellsAdjustToMeleeDestination = 100
  MaxCellsFindMeleeEngagementLocation = 100
  MaxCellsAdjustToPossibleDestination = 100
+ MaxCellsAdjustToNearestValidCell = 100
  MaxCellsToExamineTowardsGoal = 100
  MovementPenaltyDamageState = DAMAGED
 End
