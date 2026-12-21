@@ -1666,7 +1666,7 @@ StateReturnType AIMoveToState::onEnter()
 		{
 			m_ai.m_pf.snapClosestGoalPosition(obj, &m_goal);
 		}
-		m_ai.m_pf.updateGoal(obj, &m_goal, m_ai.m_pf.getLayerAt(m_goal.x, m_goal.y, m_goal.z)); // lane WALL-1: the goal's layer (RW 0x680A75)
+		m_ai.m_pf.updateGoal(obj, &m_goal, m_ai.m_pf.getLayerAt(obj, m_goal)); // RW 0x74DD15 -> 0x68B3AB -> 0x8E28AC -> 0x680A75 / BFME2 0x74C381 -> 0x68ACDC -> 0x8DE4E2 -> 0x6802FE: the goal's layer for the unit
 		m_ai.m_pf.setIgnoreObstacleID(PATHFIND_INVALID_ID);
 	}
 	const Coord3D pos = obj.getPosition();

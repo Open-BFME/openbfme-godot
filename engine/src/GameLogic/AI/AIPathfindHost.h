@@ -236,6 +236,8 @@ public:
 	// RW obj+0x27C: the object this one is contained in (a horde member's horde), or null; 0x693A1A(obj, 0) is the top container
 	virtual const PathfindObject *getContainer() const { return nullptr; }
 	virtual const PathfindObject *getTopContainer() const { return nullptr; }
+	// RW Object + 0x258 / BFME2 Object + 0x250 (Object::getContain != null): read by Pathfinder::examineShortcutCell (RW 0x6F6EF6 / BFME2 0x6F5AC4)
+	virtual bool hasContain() const { return false; }
 	// RW 0x68B47F: the unit stands where its goal is (the goal slot and the position slot name the same cell)
 	virtual bool isParked() const { return false; }
 	// AIUpdateInterface

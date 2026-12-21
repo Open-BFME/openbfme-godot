@@ -332,7 +332,7 @@ StateReturnType AIFollowPathAsTeamState::update()
 				m_goal.z = SimMath::mulf32(SimMath::addf32(pos.z, m_goal.z), 0.5f);
 				m_steppedBack = true;
 			}
-			a.world().pathfinder().updateGoal(a.adapter(), &m_goal, a.world().pathfinder().getLayerAt(m_goal.x, m_goal.y)); // RW 0x68B3AB (lane WALL-1: the goal's layer)
+			a.world().pathfinder().updateGoal(a.adapter(), &m_goal, a.world().pathfinder().getLayerAt(a.adapter(), m_goal)); // RW 0x7504DB -> 0x68B3AB -> 0x8E28AC -> 0x680A75 / BFME2 0x74EB47 -> 0x68ACDC -> 0x8DE4E2 -> 0x6802FE: the goal's layer for the unit
 		}
 	}
 	startMove(adjusts); // the internal move's computePath (vslot 0x44)
