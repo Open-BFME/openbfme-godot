@@ -85,6 +85,14 @@ public:
 
 	// Playable area of a boundary: x in [0, b.x*10], y in [0, b.y*10] (W3DTerrainLogic.cpp:200-222).
 	bool getExtent(size_t boundary, float &maxX, float &maxY) const;
+	// True when `boundary` exists and `pos` lies strictly inside (0, maxX) x (0, maxY)
+	// (ZH Region3D::isInRegionNoZ; inlined at RW 0x00664A4C..0x00664A74 / BFME2 0x00664C48..0x00664C70).
+	bool isInBoundaryNoZ(size_t boundary, const Coord3D &pos) const;
+	// RW 0x0067D949 (W3DTerrainLogic vtable 0xBDB810 slot 0x34) / BFME2 0x0067D5E0 (RVA 0x0027D5E0, tier A;
+	// ZH TerrainLogic::findClosestEdgePoint): snaps the single axis closest to an edge of `boundary`
+	// ([0, maxX] x [0, maxY], tie-break top -> right -> bottom -> left) onto that edge and sets
+	// z = getGroundHeight(x, y). False (leaving `out` unchanged) if `boundary` does not exist.
+	bool findClosestEdgePoint(size_t boundary, const Coord3D &closestTo, Coord3D &out) const;
 	// lane HUD-7: RotWK's getExtent (W3DTerrainLogic vtable RW 0xBDB810 slot 0x24, RW 0x4626A3; caveat S-001): lo (0, 0), hi the LARGEST x and the largest y over
 	// every boundary (each compared as a float, then times 10.0f, RW 0xBD83D8), not the active one as ZH. False without boundaries (RotWK: hi (0, 0)).
 	bool getLargestExtent(float &maxX, float &maxY) const;

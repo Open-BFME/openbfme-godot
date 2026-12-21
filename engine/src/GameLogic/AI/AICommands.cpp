@@ -8,6 +8,7 @@
 #include "Common/PlayerList.h"
 #include "Common/Player.h"
 #include "GameLogic/AI/AIGroup.h"
+#include "GameLogic/AI/AIGuard.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
@@ -45,6 +46,8 @@ void AICommands::registerHandlers(GameLogicDispatch &d)
 	}
 	d.registerHandler(MSG_DO_FORCE_ATTACK_GROUND, "PLAY-2", [this](GameLogic &l, const GameMessage &m) { return forceAttackGround(l, m); });
 	d.registerHandler(MSG_DO_STOP, kLane, [this](GameLogic &l, const GameMessage &m) { return stop(l, m); });
+	d.registerHandler(MSG_DO_GUARD_POSITION, "PLAY-4", [this](GameLogic &l, const GameMessage &m) { return guardPosition(l, m); });
+	d.registerHandler(MSG_DO_GUARD_OBJECT, "PLAY-4", [this](GameLogic &l, const GameMessage &m) { return guardObject(l, m); });
 	d.registerHandler(MSG_DO_ROTATE_FIRINGARC, kLane, [this](GameLogic &logic, const GameMessage &m) {
 		const auto *target=arg(m,0,ARGUMENTDATATYPE_LOCATION);
 		// PR #88 review fix 5: a non-finite target from a malformed peer message is rejected (a NaN facing breaks the locomotor goal)
@@ -216,6 +219,49 @@ bool AICommands::stop(GameLogic &logic, const GameMessage &m)
 	AIGroup group(logic, selection(logic, m.getPlayerIndex()));
 	group.groupIdle(CMD_FROM_PLAYER);
 	++m_stats.stops;
+	return true;
+}
+
+// RW 0x0077AB6A / BFME2 0x0077860D (ZH GameLogicDispatch.cpp:834): MSG_DO_GUARD_POSITION (location, GuardMode);
+// client emits via GUICommandTranslator.cpp:128. Neither guard handler clears temporary speed caps in retail
+// (both jump directly to the dispatcher epilogue at RW 0x0077CFE6 / BFME2 0x0077AB42).
+bool AICommands::guardPosition(GameLogic &logic, const GameMessage &m)
+{
+	const GameMessageArgument *where = arg(m, 0, ARGUMENTDATATYPE_LOCATION);
+	const GameMessageArgument *mode = arg(m, 1, ARGUMENTDATATYPE_INTEGER);
+	if (!where || !mode || !validPlayer(logic, m) || !finiteLocation(where->location) ||
+		mode->integer < GUARDMODE_NORMAL || mode->integer > GUARDMODE_GUARD_FLYING_UNITS_ONLY)
+	{
+		++m_stats.rejected;
+		return false;
+	}
+	AIGroup group(logic, selection(logic, m.getPlayerIndex()));
+	group.groupGuardPosition(where->location, mode->integer, CMD_FROM_PLAYER);
+	++m_stats.guardPositions;
+	return true;
+}
+
+// RW 0x0077ABB5 / BFME2 0x00778658 (ZH GameLogicDispatch.cpp:847): MSG_DO_GUARD_OBJECT (objectID, GuardMode);
+// client emits via GUICommandTranslator.cpp:109 (client pick promotes horde members; retail logic passes the
+// resolved object directly to AIGroup::groupGuardObject).
+bool AICommands::guardObject(GameLogic &logic, const GameMessage &m)
+{
+	const GameMessageArgument *who = arg(m, 0, ARGUMENTDATATYPE_OBJECTID);
+	const GameMessageArgument *mode = arg(m, 1, ARGUMENTDATATYPE_INTEGER);
+	if (!who || !mode || !validPlayer(logic, m) ||
+		mode->integer < GUARDMODE_NORMAL || mode->integer > GUARDMODE_GUARD_FLYING_UNITS_ONLY)
+	{
+		++m_stats.rejected;
+		return false;
+	}
+	Object *target = logic.findObjectByID(who->objectID);
+	if (!target || target->isDestroyed())
+	{
+		return true; // RW 0x0077ABCC / BFME2 0x0077866F: missing/destroyed target is a no-op
+	}
+	AIGroup group(logic, selection(logic, m.getPlayerIndex()));
+	group.groupGuardObject(*target, mode->integer, CMD_FROM_PLAYER);
+	++m_stats.guardObjects;
 	return true;
 }
 
