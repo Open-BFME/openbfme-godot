@@ -327,7 +327,7 @@ int GameWindow::winHide(bool hide)
 	return WIN_ERR_OK;
 }
 
-bool GameWindow::winIsHidden() { return BitTest(m_status, WIN_STATUS_HIDDEN); }
+bool GameWindow::winIsHidden() const { return BitTest(m_status, WIN_STATUS_HIDDEN); }
 
 std::uint32_t GameWindow::winSetStatus(std::uint32_t status)
 {

@@ -17,6 +17,112 @@ void AptButtonInst::setup(const AptCharRef &ref)
 {
 	m_char = ref;
 	m_info = ref.character ? ref.character->button.get() : nullptr;
+	m_hitRecords.clear();
+	if (m_info && m_char.file)
+	{
+		const bool hasMesh = !m_info->triangles.empty() && !m_info->vertices.empty();
+		float meshMinX = 0.0f, meshMinY = 0.0f, meshMaxX = 0.0f, meshMaxY = 0.0f;
+		bool meshBoundsValid = false;
+		if (hasMesh)
+		{
+			const std::vector<float> &v = m_info->vertices;
+			for (std::size_t t = 0; t + 2 < m_info->triangles.size(); t += 3)
+			{
+				const std::size_t idx[3] = { m_info->triangles[t], m_info->triangles[t + 1], m_info->triangles[t + 2] };
+				if (idx[0] * 2 + 1 >= v.size() || idx[1] * 2 + 1 >= v.size() || idx[2] * 2 + 1 >= v.size())
+				{
+					continue;
+				}
+				bool triFinite = true;
+				for (int k = 0; k < 3; ++k)
+				{
+					const float vx = v[idx[k] * 2];
+					const float vy = v[idx[k] * 2 + 1];
+					if (!std::isfinite(vx) || !std::isfinite(vy))
+					{
+						triFinite = false;
+						break;
+					}
+				}
+				if (!triFinite)
+				{
+					continue;
+				}
+				for (int k = 0; k < 3; ++k)
+				{
+					const float vx = v[idx[k] * 2];
+					const float vy = v[idx[k] * 2 + 1];
+					if (!meshBoundsValid)
+					{
+						meshMinX = meshMaxX = vx;
+						meshMinY = meshMaxY = vy;
+						meshBoundsValid = true;
+					}
+					else
+					{
+						meshMinX = std::min(meshMinX, vx);
+						meshMaxX = std::max(meshMaxX, vx);
+						meshMinY = std::min(meshMinY, vy);
+						meshMaxY = std::max(meshMaxY, vy);
+					}
+				}
+			}
+		}
+		for (const AptButtonRecord &rec : m_info->records)
+		{
+			if (!(rec.stateMask & 8))
+			{
+				continue;
+			}
+			AptCharRef resolved;
+			std::string error;
+			if (!m_apt.resolveCharacter(m_char.file, rec.characterId, resolved, &error) || !resolved.character)
+			{
+				continue;
+			}
+			HitRecord hr;
+			hr.matrix.a = rec.matrix[0];
+			hr.matrix.b = rec.matrix[1];
+			hr.matrix.c = rec.matrix[2];
+			hr.matrix.d = rec.matrix[3];
+			hr.matrix.tx = rec.translation[0];
+			hr.matrix.ty = rec.translation[1];
+			if (resolved.character->type == APT_CHAR_SHAPE)
+			{
+				if (hasMesh)
+				{
+					if (!meshBoundsValid)
+					{
+						continue;
+					}
+					hr.minX = meshMinX;
+					hr.minY = meshMinY;
+					hr.maxX = meshMaxX;
+					hr.maxY = meshMaxY;
+					hr.useTriangles = true;
+				}
+				else
+				{
+					hr.minX = resolved.character->bounds[0];
+					hr.minY = resolved.character->bounds[1];
+					hr.maxX = resolved.character->bounds[2];
+					hr.maxY = resolved.character->bounds[3];
+					hr.useTriangles = false;
+				}
+				m_hitRecords.push_back(hr);
+			}
+			else if (resolved.character->type == APT_CHAR_EDITTEXT && resolved.character->text)
+			{
+				hr.minX = resolved.character->text->bounds[0];
+				hr.minY = resolved.character->text->bounds[1];
+				hr.maxX = resolved.character->text->bounds[2];
+				hr.maxY = resolved.character->text->bounds[3];
+				hr.useTriangles = false;
+				m_hitRecords.push_back(hr);
+			}
+		}
+	}
+	m_apt.markVisualDirty();
 }
 
 void AptButtonInst::rebuild()
@@ -76,6 +182,7 @@ void AptButtonInst::setState(State state)
 	}
 	m_state = state;
 	rebuild();
+	m_apt.markVisualDirty();
 }
 
 void AptButtonInst::advance()
@@ -134,75 +241,50 @@ void AptButtonInst::destroy(bool fireUnload)
 bool AptButtonInst::hitTest(float stageX, float stageY) const
 {
 	// AptInput 0x00AFA420: every Hit record (state mask 8) places the button's hit mesh (a shape record) or its text bounds
-	// (an edit text record) with the record matrix under the button's own matrix; the first record containing the point wins
-	if (!m_info)
+	// (an edit text record) with the record matrix under the button's own matrix; the first record containing the point wins.
+	if (!m_info || m_hitRecords.empty())
 	{
 		return false;
 	}
 	const AptMatrix global = globalMatrix();
-	for (const AptButtonRecord &rec : m_info->records)
+	const std::vector<float> &v = m_info->vertices;
+	for (const HitRecord &hr : m_hitRecords)
 	{
-		if (!(rec.stateMask & 8))
-		{
-			continue;
-		}
-		AptMatrix recM;
-		recM.a = rec.matrix[0];
-		recM.b = rec.matrix[1];
-		recM.c = rec.matrix[2];
-		recM.d = rec.matrix[3];
-		recM.tx = rec.translation[0];
-		recM.ty = rec.translation[1];
 		bool ok = false;
-		AptMatrix inv = global.concat(recM).inverse(&ok);
+		const AptMatrix inv = global.concat(hr.matrix).inverse(&ok);
 		if (!ok)
 		{
 			continue;
 		}
 		float lx, ly;
 		inv.apply(stageX, stageY, lx, ly);
-		AptCharRef ref;
-		std::string error;
-		if (!m_apt.resolveCharacter(m_char.file, rec.characterId, ref, &error))
+		if (!(lx >= hr.minX && lx <= hr.maxX && ly >= hr.minY && ly <= hr.maxY))
 		{
 			continue;
 		}
-		if (ref.character->type == APT_CHAR_SHAPE)
+		if (!hr.useTriangles)
 		{
-			const std::vector<float> &v = m_info->vertices;
-			if (m_info->triangles.empty() || v.empty())
+			return true;
+		}
+		for (std::size_t t = 0; t + 2 < m_info->triangles.size(); t += 3)
+		{
+			const std::size_t i0 = m_info->triangles[t], i1 = m_info->triangles[t + 1], i2 = m_info->triangles[t + 2];
+			if (i0 * 2 + 1 >= v.size() || i1 * 2 + 1 >= v.size() || i2 * 2 + 1 >= v.size())
 			{
-				// no mesh in the button: the shape's bounds
-				if (lx >= ref.character->bounds[0] && lx <= ref.character->bounds[2] && ly >= ref.character->bounds[1] && ly <= ref.character->bounds[3])
-				{
-					return true;
-				}
 				continue;
 			}
-			for (std::size_t t = 0; t + 2 < m_info->triangles.size(); t += 3)
+			const float ax = v[i0 * 2], ay = v[i0 * 2 + 1], bx = v[i1 * 2], by = v[i1 * 2 + 1], cx = v[i2 * 2], cy = v[i2 * 2 + 1];
+			auto sign = [](float px, float py, float qx, float qy, float rx, float ry) { return (px - rx) * (qy - ry) - (qx - rx) * (py - ry); };
+			const float d1 = sign(lx, ly, ax, ay, bx, by);
+			const float d2 = sign(lx, ly, bx, by, cx, cy);
+			const float d3 = sign(lx, ly, cx, cy, ax, ay);
+			if (!std::isfinite(d1) || !std::isfinite(d2) || !std::isfinite(d3))
 			{
-				std::size_t i0 = m_info->triangles[t], i1 = m_info->triangles[t + 1], i2 = m_info->triangles[t + 2];
-				if (i0 * 2 + 1 >= v.size() || i1 * 2 + 1 >= v.size() || i2 * 2 + 1 >= v.size())
-				{
-					continue;
-				}
-				float ax = v[i0 * 2], ay = v[i0 * 2 + 1], bx = v[i1 * 2], by = v[i1 * 2 + 1], cx = v[i2 * 2], cy = v[i2 * 2 + 1];
-				auto sign = [](float px, float py, float qx, float qy, float rx, float ry) { return (px - rx) * (qy - ry) - (qx - rx) * (py - ry); };
-				float d1 = sign(lx, ly, ax, ay, bx, by);
-				float d2 = sign(lx, ly, bx, by, cx, cy);
-				float d3 = sign(lx, ly, cx, cy, ax, ay);
-				bool neg = (d1 < 0) || (d2 < 0) || (d3 < 0);
-				bool pos = (d1 > 0) || (d2 > 0) || (d3 > 0);
-				if (!(neg && pos))
-				{
-					return true;
-				}
+				continue;
 			}
-		}
-		else if (ref.character->type == APT_CHAR_EDITTEXT && ref.character->text)
-		{
-			const float *b = ref.character->text->bounds;
-			if (lx >= b[0] && lx <= b[2] && ly >= b[1] && ly <= b[3])
+			const bool neg = (d1 < 0) || (d2 < 0) || (d3 < 0);
+			const bool pos = (d1 > 0) || (d2 > 0) || (d3 > 0);
+			if (!(neg && pos))
 			{
 				return true;
 			}

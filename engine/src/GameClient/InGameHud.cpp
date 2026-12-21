@@ -1337,18 +1337,14 @@ bool InGameHud::radarSquare(float out[4])
 	{
 		return false;
 	}
-	AptRenderList list;
-	m_wm->apt().buildRenderList(list);
-	const AptRenderCommand *clip = nullptr;
-	for (const AptRenderCommand &c : list.commands)
+	const std::uint64_t epoch = m_wm->apt().visualEpoch();
+	if (!m_radarClipCached || m_radarClipEpoch != epoch)
 	{
-		if (c.kind == AptRenderCommand::Kind::Placeholder && c.nativeTag && c.symbolName == "AptPalantir::RenderRadar")
-		{
-			clip = &c;
-			break;
-		}
+		m_radarClipFound = m_wm->apt().findNativePlaceholder("AptPalantir::RenderRadar", m_radarClipMatrix, m_radarClipBounds);
+		m_radarClipEpoch = epoch;
+		m_radarClipCached = true;
 	}
-	if (!clip)
+	if (!m_radarClipFound)
 	{
 		return false;
 	}
@@ -1356,13 +1352,13 @@ bool InGameHud::radarSquare(float out[4])
 	m.windowW = (float)m_windowW;
 	m.windowH = (float)m_windowH;
 	float lo[2] = { 1e9f, 1e9f }, hi[2] = { -1e9f, -1e9f };
-	const float xs[2] = { clip->bounds[0], clip->bounds[2] }, ys[2] = { clip->bounds[1], clip->bounds[3] };
+	const float xs[2] = { m_radarClipBounds[0], m_radarClipBounds[2] }, ys[2] = { m_radarClipBounds[1], m_radarClipBounds[3] };
 	for (int i = 0; i < 2; ++i)
 	{
 		for (int j = 0; j < 2; ++j)
 		{
 			float sx, sy, wx, wy;
-			clip->matrix.apply(xs[i], ys[j], sx, sy);
+			m_radarClipMatrix.apply(xs[i], ys[j], sx, sy);
 			m.stageToWindow(sx, sy, wx, wy);
 			lo[0] = std::min(lo[0], wx);
 			lo[1] = std::min(lo[1], wy);

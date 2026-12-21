@@ -529,3 +529,19 @@ bool AptGadgetLayer::textInput(char16_t ch)
 {
 	return m_gwm.winProcessChar(ch) == WIN_INPUT_USED;
 }
+
+bool AptGadgetLayer::hasActiveContent() const
+{
+	if (!m_placed.empty() || (bool)m_decorator || (m_pickers && !m_pickers->pickers().empty()))
+	{
+		return true;
+	}
+	for (const GameWindow *w = m_gwm.winGetWindowList(); w != nullptr; w = w->winGetNext())
+	{
+		if (!w->winIsHidden())
+		{
+			return true;
+		}
+	}
+	return false;
+}

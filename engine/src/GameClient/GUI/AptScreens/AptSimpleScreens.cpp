@@ -751,9 +751,15 @@ void AptPlayerTribute::updateRowViewport(RowViewport &viewport, const std::strin
 					sprite->playing = source->playing;
 				}
 			}
-			row->matrix.ty = viewport.firstY + (i - viewport.first) * viewport.step;
+			const float nextTy = viewport.firstY + (i - viewport.first) * viewport.step;
+			const bool nextVis = i >= viewport.first && i < viewport.first + visibleCount;
+			if (row->matrix.ty != nextTy || row->visible != nextVis)
+			{
+				windows().apt().markVisualDirty();
+			}
+			row->matrix.ty = nextTy;
 			row->asChanged = true;
-			row->visible = i >= viewport.first && i < viewport.first + visibleCount;
+			row->visible = nextVis;
 		}
 	}
 	AptGadgetLayer *layer = windows().gadgetLayer();
@@ -1111,8 +1117,14 @@ void AptLoadScreen::frameUpdate()
 				return;
 			}
 			const int visibleRow = i - m_firstCard;
-			row->visible = visibleRow >= 0 && visibleRow < LEGACY_MAX_SLOTS;
-			if (row->visible) row->matrix.ty = m_cardY[col][visibleRow];
+			const bool nextVis = visibleRow >= 0 && visibleRow < LEGACY_MAX_SLOTS;
+			const float nextTy = nextVis ? m_cardY[col][visibleRow] : row->matrix.ty;
+			if (row->visible != nextVis || row->matrix.ty != nextTy)
+			{
+				windows().apt().markVisualDirty();
+			}
+			row->visible = nextVis;
+			if (row->visible) row->matrix.ty = nextTy;
 			row->asChanged = true;
 		}
 	}
@@ -2241,6 +2253,7 @@ void AptOptionsScreen::frameUpdate()
 			AptCharacterInst *b = below.back();
 			below.pop_back();
 			b->enabled = false;
+			b->apt().markVisualDirty();
 			if (AptSpriteInst *s = b->asSprite())
 			{
 				for (AptCharacterInst *c : s->children())
@@ -2346,10 +2359,11 @@ AptTextInst *AptOptionsScreen::firstText(AptCharacterInst *under, const std::str
 void AptOptionsScreen::setFieldText(AptTextInst *field, const std::string &text)
 {
 	// a field bound to a variable shows the variable (AptRenderList: the parent timeline's member); else its own text
-	if (field->text != text)
+	if (field->text != text || !field->textAssigned)
 	{
 		field->text = text;
 		field->textAssigned = true;
+		field->apt().markVisualDirty();
 	}
 	if (!field->variable.empty() && field->variable.find_first_of("./") == std::string::npos && field->parent())
 	{
@@ -2475,11 +2489,16 @@ void AptOptionsScreen::updateEntry()
 
 void AptOptionsScreen::setExtensionHidden(bool hidden)
 {
+	bool changed = false;
 	for (const char *path : m_movieLayout->frames)
 	{
 		if (AptCharacterInst *f = find(path))
 		{
-			f->visible = !hidden;
+			if (f->visible != !hidden)
+			{
+				f->visible = !hidden;
+				changed = true;
+			}
 		}
 	}
 	// lane SHELLFIX-1: BFME2 1.06's Options.apt draws each settings frame's border as an unnamed clip beside the named frame (Main's depths 3, 27 and 51;
@@ -2493,7 +2512,11 @@ void AptOptionsScreen::setExtensionHidden(bool hidden)
 			{
 				if (c && c->asSprite() && c->instName().empty() && !firstText(c, std::string()))
 				{
-					c->visible = !hidden;
+					if (c->visible != !hidden)
+					{
+						c->visible = !hidden;
+						changed = true;
+					}
 				}
 			}
 		}
@@ -2504,7 +2527,11 @@ void AptOptionsScreen::setExtensionHidden(bool hidden)
 		{
 			if (c->instName().compare(0, std::strlen(kTooltipPrefix), kTooltipPrefix) == 0)
 			{
-				c->visible = !hidden;
+				if (c->visible != !hidden)
+				{
+					c->visible = !hidden;
+					changed = true;
+				}
 			}
 		}
 	}
@@ -2515,13 +2542,21 @@ void AptOptionsScreen::setExtensionHidden(bool hidden)
 		{
 			// the movie's own text (a "$label" the text records resolve) and the variable the field shows
 			const SavedField &f = m_savedSubtitles[i];
-			subtitles[i]->text = f.text;
-			subtitles[i]->textAssigned = f.assigned;
+			if (subtitles[i]->text != f.text || subtitles[i]->textAssigned != f.assigned)
+			{
+				subtitles[i]->text = f.text;
+				subtitles[i]->textAssigned = f.assigned;
+				changed = true;
+			}
 			if (AptCharacterInst *holder = f.hasVariable ? subtitles[i]->parent() : nullptr)
 			{
 				holder->setMember(subtitles[i]->variable, f.variableValue);
 			}
 		}
+	}
+	if (changed)
+	{
+		windows().apt().markVisualDirty();
 	}
 }
 

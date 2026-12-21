@@ -100,6 +100,8 @@ public:
 	}
 	bool hasDecorator() const { return (bool)m_decorator; }
 	const void *decoratorOwner() const { return m_decoratorOwner; }
+	// Presentation-only check: true when any gadget window, placed component, decorator, or color picker is active.
+	bool hasActiveContent() const;
 
 	// ---- input (stage coordinates) --------------------------------------------------------------------------------------------------------
 	// Each returns true when a gadget took the event (the Apt movie must not see it).

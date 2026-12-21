@@ -869,9 +869,15 @@ void AptSkirmish::updateExtendedRows()
 	for (int i = 0; i < count; ++i)
 	{
 		AptCharacterInst *row = parent->childByName("~" + std::to_string(i));
-		row->matrix.ty = extended ? m_retailRowY[0] + (i - m_firstVisibleSlot) * (m_retailRowY[1] - m_retailRowY[0]) : m_retailRowY[(size_t)i];
+		const float nextTy = extended ? m_retailRowY[0] + (i - m_firstVisibleSlot) * (m_retailRowY[1] - m_retailRowY[0]) : m_retailRowY[(size_t)i];
+		const bool nextVis = i >= m_firstVisibleSlot && i < m_firstVisibleSlot + LEGACY_MAX_SLOTS;
+		if (row->matrix.ty != nextTy || row->visible != nextVis)
+		{
+			windows().apt().markVisualDirty();
+		}
+		row->matrix.ty = nextTy;
 		row->asChanged = true;
-		row->visible = i >= m_firstVisibleSlot && i < m_firstVisibleSlot + LEGACY_MAX_SLOTS;
+		row->visible = nextVis;
 	}
 	AptGadgetLayer *layer = windows().gadgetLayer();
 	if (!layer) return;

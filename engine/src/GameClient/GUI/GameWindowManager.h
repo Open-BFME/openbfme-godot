@@ -103,6 +103,7 @@ public:
 	int winDestroyAll();
 	void processDestroyList();
 	GameWindow *winGetWindowList() { return m_windowList; }
+	const GameWindow *winGetWindowList() const { return m_windowList; }
 	GameWindow *winGetWindowFromId(GameWindow *window, int id);
 	int windowCount() const { return (int)m_owned.size(); }
 	// lane WINCRASH-1 (tests): is `window` a window of this manager that is not destroyed or waiting for destruction?

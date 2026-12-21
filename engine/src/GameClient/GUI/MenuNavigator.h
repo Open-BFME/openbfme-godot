@@ -111,6 +111,7 @@ public:
 	bool frameShown() const { return m_frameShown && !m_focusId.empty(); }
 	// The focus frame over everything (an OpenRect two stage pixels outside the target, in the menus' highlight colour)
 	void appendFocusFrame(GadgetDrawList &out) const;
+	bool hasOverlay() const { return m_frameShown || m_controllerSections; }
 	static constexpr Color kFrameColor = 0xFFBFEDFFu; // the pale blue of Options.apt's row labels (OpenBFMEOptionsPage::kLabelColor); not retail
 	static constexpr int kSliderSteps = 20;           // Left / Right move a slider by a twentieth of its range (at least 1)
 

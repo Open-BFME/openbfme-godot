@@ -269,8 +269,14 @@ public:
 		float uvLo[2] = { 0.0f, 0.0f };
 		float uvHi[2] = { 1.0f, 1.0f };
 	};
-	void setRenderPicture(const std::string &renderName, const RenderPicture &picture) { m_renderPictures[renderName] = picture; }
-	void clearRenderPicture(const std::string &renderName) { m_renderPictures.erase(renderName); }
+	void setRenderPicture(const std::string &renderName, const RenderPicture &picture) { m_renderPictures[renderName] = picture; markVisualDirty(); }
+	void clearRenderPicture(const std::string &renderName)
+	{
+		if (m_renderPictures.erase(renderName) > 0)
+		{
+			markVisualDirty();
+		}
+	}
 	const RenderPicture *renderPicture(const std::string &renderName) const
 	{
 		auto it = m_renderPictures.find(renderName);
@@ -281,11 +287,23 @@ public:
 	// AptMainMenu::RenderCredits RW 0x91B1B8): the device calls it with the clip's rectangle in stage units and draws the list it fills in the
 	// clip's place of the render list. clearRenderCallback removes it (the clip then draws nothing, as retail's callback with no object).
 	typedef std::function<void(float x, float y, float w, float h, GadgetDrawList &out)> RenderCallback;
-	void setRenderCallback(const std::string &renderName, RenderCallback callback) { m_renderCallbacks[renderName] = std::move(callback); }
-	void clearRenderCallback(const std::string &renderName) { m_renderCallbacks.erase(renderName); }
+	void setRenderCallback(const std::string &renderName, RenderCallback callback) { m_renderCallbacks[renderName] = std::move(callback); markVisualDirty(); }
+	void clearRenderCallback(const std::string &renderName)
+	{
+		if (m_renderCallbacks.erase(renderName) > 0)
+		{
+			markVisualDirty();
+		}
+	}
 	// lane PLATFORMICON-1: an icon left of the movie text field that shows the record `label` (GUI/TextBadges.h)
-	void setTextBadge(const std::string &label, const TextBadge &badge) { m_textBadges[label] = badge; }
-	void clearTextBadge(const std::string &label) { m_textBadges.erase(label); }
+	void setTextBadge(const std::string &label, const TextBadge &badge) { m_textBadges[label] = badge; markVisualDirty(); }
+	void clearTextBadge(const std::string &label)
+	{
+		if (m_textBadges.erase(label) > 0)
+		{
+			markVisualDirty();
+		}
+	}
 	const TextBadgeMap &textBadges() const { return m_textBadges; }
 	const RenderCallback *renderCallback(const std::string &renderName) const
 	{
@@ -387,7 +405,14 @@ public:
 	void setTooltipNameMap(const std::map<std::string, std::string> &names) { m_tooltipNames = names; }
 	// lane HOVER-2: the in-game mouse-over tool tip (InGameUI::createMouseoverHint RW 0x69F637 -> Mouse::setCursorTooltip RW 0x5EE1A6: a text, not a label),
 	// set by the HUD each frame; the cursor tool tip shows it while no window's label is set (a window under the pointer wins, as in retail: S-7187)
-	void setWorldTooltip(const std::u16string &text) { m_worldTooltip = text; }
+	void setWorldTooltip(const std::u16string &text)
+	{
+		if (m_worldTooltip != text)
+		{
+			m_worldTooltip = text;
+			markVisualDirty();
+		}
+	}
 	const std::u16string &worldTooltip() const { return m_worldTooltip; }
 
 	// ---- diagnostics ------------------------------------------------------------------------------------------
@@ -410,6 +435,10 @@ public:
 	void setMinimumFrameTime(bool on) { m_minFrameTime = on; }
 	// the movie frames the last update stepped (Apt::update's count; 0 when its time stayed below a frame)
 	int lastAptSteps() const { return m_lastAptSteps; }
+	// Presentation-only cache invalidation counter: bumped whenever shell/window/text/gadget/tooltip state mutates.
+	std::uint64_t visualEpoch() const { return m_visualEpoch; }
+	void markVisualDirty() { ++m_visualEpoch; }
+	bool hasActiveGadgets() const;
 
 	// ---- AptHost ----------------------------------------------------------------------------------------------
 	bool isComponentSymbol(const std::string &movieName, const std::string &symbolName) override;
@@ -481,6 +510,7 @@ private:
 	bool m_minFrameTime = false;   // +0x1C4
 	bool m_inAptUpdate = false;    // +0x1AE
 	int m_lastAptSteps = 0;
+	std::uint64_t m_visualEpoch = 1;
 
 	std::map<std::string, CommandFn> m_commands;
 	std::vector<std::string> m_invokedCommands; // lane MENUWORK-1

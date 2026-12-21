@@ -122,7 +122,11 @@ void Apt::noteBackgroundColor(const std::uint8_t rgba[4])
 {
 	// 0x00B0F4CE: the first background colour item of the process reaches the engine (callback at 0x00E17738);
 	// later ones are ignored.  Kept here for the renderer.
-	std::copy(rgba, rgba + 4, m_background);
+	if (!std::equal(rgba, rgba + 4, m_background))
+	{
+		std::copy(rgba, rgba + 4, m_background);
+		markVisualDirty();
+	}
 }
 
 // ---- movie data -----------------------------------------------------------------------------------------------
@@ -440,6 +444,7 @@ bool Apt::loadMovie(int level, const std::string &movieName, std::string *error)
 	root->needsLoad = true;
 	root->advance();
 	runActions();
+	markVisualDirty();
 	return true;
 }
 
@@ -456,6 +461,7 @@ bool Apt::unloadLevel(int level)
 	root->destroy(true);
 	m_input->forget(root);
 	m_userHost.levelUnloaded(level); // lane WINCRASH-1
+	markVisualDirty();
 	return true;
 }
 
@@ -520,6 +526,7 @@ void Apt::stepFrame(int frameMs)
 	processLoads();
 	m_clockMs += frameMs;
 	++m_frameCount;
+	markVisualDirty();
 	if (m_gc.objectCount() > m_gcAfter)
 	{
 		collectGarbage();
@@ -749,6 +756,7 @@ bool Apt::executeProgram(const std::shared_ptr<const AptCodeBlock> &code, AptCha
 	AptSpriteInst *root = target ? target->movieRoot() : nullptr;
 	bool ok = m_vm->execute(*code, target, root);
 	m_scriptTarget = prev;
+	markVisualDirty();
 	return ok;
 }
 
@@ -769,6 +777,7 @@ void Apt::callEventProgram(const std::shared_ptr<const AptCodeBlock> &code, AptC
 	m_scriptTarget = target;
 	m_vm->callFunction(AptValue::object(fn), AptValue::object(target), std::vector<AptValue>());
 	m_scriptTarget = prev;
+	markVisualDirty();
 }
 
 bool Apt::invoke(AptCharacterInst *scope, const std::string &function, const std::vector<std::string> &args, std::string *result, std::string *error)
@@ -804,6 +813,7 @@ bool Apt::invokeValues(AptCharacterInst *scope, const std::string &function, con
 	m_scriptTarget = scope;
 	AptValue r = m_vm->callFunction(fn, AptValue::object(scope), values);
 	m_scriptTarget = prev;
+	markVisualDirty();
 	// lane HUD-3: the host's call does NOT flush the new-instance list. BFME2's call-function entry (0x00ACCB80, RotWK's 0x00AE0CF0 via 0x0062279C) reaches
 	// neither the flush (0x00AE4390, called only from the pool run 0x00AE6540 and two natives) nor the pool within six levels of direct calls: the clips a call
 	// creates are first advanced by the next frame step (advanceChildren), whose pool then runs their frame-0 actions on frame 0. Flushing here advanced them
@@ -1134,6 +1144,7 @@ bool Apt::duplicateClip(AptSpriteInst *context, const AptValue &source, const Ap
 	copy->matrix = src->matrix;
 	copy->color = src->color;
 	copy->visible = src->visible;
+	markVisualDirty();
 	copy->clipDepth = src->clipDepth;
 	noteOnce("duplicate-copies-placement-only", std::string()); // UNVERIFIED (S-104): clip actions and properties
 	return true;
@@ -1222,6 +1233,7 @@ void Apt::collectGarbage()
 	{
 		return;
 	}
+	m_input->invalidateCaches();
 	m_gc.collect([this](AptGC &gc) { markRoots(gc); });
 	m_gcAfter = std::max<std::size_t>(4096, m_gc.objectCount() * 2);
 }

@@ -152,6 +152,11 @@ void AptInput::processQueued()
 	// 0x00AFB910: the queue is drained in order; the first event of the batch is flagged (0x00AFB938 `sete al`)
 	std::vector<Event> events;
 	events.swap(m_queue);
+	if (events.empty())
+	{
+		return;
+	}
+	m_apt.markVisualDirty();
 	bool first = true;
 	for (const Event &e : events)
 	{
@@ -161,8 +166,18 @@ void AptInput::processQueued()
 	}
 }
 
+void AptInput::invalidateCaches()
+{
+	m_buttonCache.clear();
+	m_buttonCacheEpoch = 0;
+	m_buttonCacheFloor = -2;
+	m_hitCacheValid = false;
+	m_hitCacheResult = nullptr;
+}
+
 void AptInput::forget(AptSpriteInst *level)
 {
+	invalidateCaches();
 	auto inLevel = [&](AptCharacterInst *c) {
 		for (; c; c = c->parent())
 		{
@@ -259,21 +274,43 @@ void AptInput::collectButtons(std::vector<AptButtonInst *> &out) const
 AptButtonInst *AptInput::hitTestButtons(float x, float y)
 {
 	// 0x00AFA420: from the last button of the list to the first; a Hit record (state mask 8) whose mesh contains the point
-	std::vector<AptButtonInst *> buttons;
-	collectButtons(buttons);
-	for (std::size_t i = buttons.size(); i-- > 0;)
+	const std::uint64_t epoch = m_apt.visualEpoch();
+	if (m_hitCacheValid && m_hitCacheEpoch == epoch && m_hitCacheFloor == m_inputFloor && m_hitCacheX == x && m_hitCacheY == y)
 	{
-		AptButtonInst *b = buttons[i];
+		return m_hitCacheResult;
+	}
+	if (m_buttonCacheEpoch != epoch || m_buttonCacheFloor != m_inputFloor)
+	{
+		m_buttonCache.clear();
+		collectButtons(m_buttonCache);
+		m_buttonCacheEpoch = epoch;
+		m_buttonCacheFloor = m_inputFloor;
+	}
+	AptButtonInst *found = nullptr;
+	for (std::size_t i = m_buttonCache.size(); i-- > 0;)
+	{
+		AptButtonInst *b = m_buttonCache[i];
 		if (!b->enabled || !treeVisible(*b))
 		{
 			continue;
 		}
 		if (b->hitTest(x, y))
 		{
-			return b;
+			found = b;
+			break;
 		}
 	}
-	return nullptr;
+	// Only cache finite queries (NaN != NaN naturally skips hits above, and avoiding storing NaN keeps cache state clean).
+	if (x == x && y == y)
+	{
+		m_hitCacheValid = true;
+		m_hitCacheEpoch = epoch;
+		m_hitCacheFloor = m_inputFloor;
+		m_hitCacheX = x;
+		m_hitCacheY = y;
+		m_hitCacheResult = found;
+	}
+	return found;
 }
 
 bool AptInput::pointInsideBounds(const AptCharacterInst &clip) const

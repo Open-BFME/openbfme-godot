@@ -179,7 +179,11 @@ void Shell::showShellMap(bool use)
 	// RW 0x75DE01 (the shell map branch is not ported: S-1912)
 	m_lowLodBackdrop = use && !m_environment.shellMapOn;
 	m_lowLodShown = false;
-	m_backdropImage.clear(); // RW 0x65CFF6
+	if (!m_backdropImage.empty())
+	{
+		m_backdropImage.clear(); // RW 0x65CFF6
+		m_windows.markVisualDirty();
+	}
 	if (use && m_environment.shellMapOn)
 	{
 		m_windows.note("shell-map", "[S-1912] GameData ShellMapOn = Yes: the shell map is not ported, nothing is drawn behind the shell");
@@ -197,6 +201,7 @@ void Shell::update()
 	{
 		m_lowLodShown = true;
 		m_backdropImage = "ShellMapLowLOD";
+		m_windows.markVisualDirty();
 		m_windows.note("shell-map", "[S-1912] the backdrop ShellMapLowLOD is shown without its window transition FadeInGameMovie_NoAudio");
 	}
 }

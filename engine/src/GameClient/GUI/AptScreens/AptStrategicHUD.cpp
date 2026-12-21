@@ -210,8 +210,13 @@ void AptStrategicHUD::setViewportSize(int width, int height, bool fit)
 		{
 			anchor = stageWidth * 0.5f;
 		}
-		clip->viewportTransform.a = scale;
-		clip->viewportTransform.tx = anchor * (1.0f - scale);
+		const float tx = anchor * (1.0f - scale);
+		if (clip->viewportTransform.a != scale || clip->viewportTransform.tx != tx)
+		{
+			clip->viewportTransform.a = scale;
+			clip->viewportTransform.tx = tx;
+			windows().apt().markVisualDirty();
+		}
 	}
 }
 

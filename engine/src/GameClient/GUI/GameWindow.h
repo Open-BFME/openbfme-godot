@@ -276,7 +276,7 @@ public:
 	int winEnable(bool enable);
 	bool winGetEnabled();
 	int winHide(bool hide);
-	bool winIsHidden();
+	bool winIsHidden() const;
 	// The placeholder clip of this component window left the display list (WindowManager::componentInstanceDestroyed): the window stays (its
 	// screen may still read it) but is never shown again; a later winHide(false) keeps it hidden.
 	void winSetClipRemoved() { m_clipRemoved = true; }
@@ -367,6 +367,7 @@ public:
 	void winSetNext(GameWindow *next) { m_next = next; }
 	void winSetPrev(GameWindow *prev) { m_prev = prev; }
 	GameWindow *winGetNext() { return m_next; }
+	const GameWindow *winGetNext() const { return m_next; }
 	GameWindow *winGetPrev() { return m_prev; }
 
 	int winSetSystemFunc(GameWinSystemFunc system);

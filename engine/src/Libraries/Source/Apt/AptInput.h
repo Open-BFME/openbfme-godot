@@ -106,10 +106,18 @@ public:
 
 	// lane OPTS-6 (NOT RETAIL: the port's modal screen): levels below `level` take no pointer input (their buttons and clips are not hit), -1 none. A
 	// screen that covers the stage over a game (Options.apt, WindowManager::capturesMouse) sets its own level: the Palantir under it hears no click
-	void setInputFloor(int level) { m_inputFloor = level; }
+	void setInputFloor(int level)
+	{
+		if (m_inputFloor != level)
+		{
+			m_inputFloor = level;
+			invalidateCaches();
+		}
+	}
 	int inputFloor() const { return m_inputFloor; }
 
 	void forget(AptSpriteInst *level); // a level was unloaded: drop references into it
+	void invalidateCaches();           // drop non-root button/hit caches before GC or floor changes
 	void markRoots(AptGC &gc);
 
 private:
@@ -138,4 +146,15 @@ private:
 	int m_inputFloor = -1; // lane OPTS-6
 	std::vector<AptValue> m_mouseListeners;
 	std::vector<AptValue> m_keyListeners;
+
+	// Presentation-only hitTestButtons caches invalidated on Apt::visualEpoch(), inputFloor, forget, and GC.
+	std::vector<AptButtonInst *> m_buttonCache;
+	std::uint64_t m_buttonCacheEpoch = 0;
+	int m_buttonCacheFloor = -2;
+	bool m_hitCacheValid = false;
+	std::uint64_t m_hitCacheEpoch = 0;
+	int m_hitCacheFloor = -2;
+	float m_hitCacheX = 0.0f;
+	float m_hitCacheY = 0.0f;
+	AptButtonInst *m_hitCacheResult = nullptr;
 };

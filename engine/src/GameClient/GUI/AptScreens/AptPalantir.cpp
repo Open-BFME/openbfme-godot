@@ -935,6 +935,7 @@ void AptPalantir::setViewportSize(int width, int height)
 		return;
 	}
 	const float scale = AptWidescreen::correction(stageWidth, stageHeight, width, height, m_squeeze.of(root->timelineFile));
+	bool changed = false;
 	for (AptCharacterInst *child : root->children())
 	{
 		const std::string &name = child->instName();
@@ -951,8 +952,17 @@ void AptPalantir::setViewportSize(int width, int height)
 		{
 			anchor = stageWidth * 0.5f;
 		}
-		child->viewportTransform.a = scale;
-		child->viewportTransform.tx = anchor * (1.0f - scale);
+		const float tx = anchor * (1.0f - scale);
+		if (child->viewportTransform.a != scale || child->viewportTransform.tx != tx)
+		{
+			child->viewportTransform.a = scale;
+			child->viewportTransform.tx = tx;
+			changed = true;
+		}
+	}
+	if (changed)
+	{
+		windows().apt().markVisualDirty();
 	}
 }
 

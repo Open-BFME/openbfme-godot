@@ -385,4 +385,9 @@ private:
 	bool m_broadcastClean = false;
 	bool m_rightPosted = false;                    // lane AUTOCAST-1: a right press went into the Apt (its release follows it)
 	bool commandContentAt(int x, int y);           // lane AUTOCAST-1: a Palantir command button content is under the window point
+	std::uint64_t m_radarClipEpoch = 0;
+	bool m_radarClipCached = false;
+	bool m_radarClipFound = false;
+	AptMatrix m_radarClipMatrix;
+	float m_radarClipBounds[4] = {};
 };

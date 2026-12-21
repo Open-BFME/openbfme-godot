@@ -55,7 +55,17 @@ private:
 	friend class AptInput;
 	void rebuild();
 
+	// Pre-resolved Hit (state mask 8) records with local AABB bounds so hitTest avoids per-frame
+	// character resolution and rejects points outside the hit mesh before testing triangles.
+	struct HitRecord
+	{
+		AptMatrix matrix;
+		float minX = 0.0f, minY = 0.0f, maxX = 0.0f, maxY = 0.0f;
+		bool useTriangles = false;
+	};
+
 	const AptButtonInfo *m_info = nullptr;
 	State m_state = State::None;
 	std::vector<AptCharacterInst *> m_children;
+	std::vector<HitRecord> m_hitRecords;
 };
