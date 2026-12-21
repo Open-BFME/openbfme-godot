@@ -413,6 +413,9 @@ const FieldParse kGameDataFields[] = {
 	// PORT-114 (issue fork issue 298): GameData WeaponBonus, row RW 0xC004D0 (parser RW 0x6CB559, GlobalData +0xAD0), the global weapon bonus set the object's
 	// computeBonus adds (RW 0x6CA7AC -> 0x6CA7CF load, 0x6CA4B5 / 0x6CA434 add)
 	{ "WeaponBonus", parseWeaponBonus, nullptr, (int)offsetof(BlockState, values.globalWeaponBonusSet) },
+	// GameData AttributeModifierArmorMaxBonus (row RW 0xC00490 / BFME2 0xBE9430, parsePercentToReal RW 0x42EEFA / BFME2 0x42F1BA, GlobalData + 0xAE8):
+	// cap on summed ARMOR attribute modifiers (GlobalData ctor 1.0f at RW 0x643054 / BFME2 0x6369C3; retail gamedata.ini 75%)
+	{ "AttributeModifierArmorMaxBonus", INI::parsePercentToReal, nullptr, (int)offsetof(BlockState, values.attributeModifierArmorMaxBonus) },
 	{ nullptr, noteUnapplied, nullptr, 0 }
 };
 const FieldParse kAIDataFields[] = {
@@ -943,6 +946,10 @@ void GameLogicSettings::crc(StateHasher &h) const
 				h.addFloat(globalWeaponBonusSet->get(c, f));
 			}
 		}
+	}
+	if (attributeModifierArmorMaxBonus != 0.75f)
+	{
+		h.addFloat(attributeModifierArmorMaxBonus); // retail BFME2 1.06 and RotWK 2.01 gamedata.ini set 75%, so retail games keep their pre-port settings hash while mods changing or omitting it hash deterministically
 	}
 	h.addString(specialPowerViewObject); // lane SPELL-2
 	for (unsigned c : initialCredits)

@@ -561,7 +561,7 @@ public:
 		}
 		return v;
 	}
-	float armorMaxBonus() override { return 0.75f; } // GlobalData AttributeModifierArmorMaxBonus (RW +0xAE8, retail 75%): the table is GameData's, not loaded (S-322)
+	float armorMaxBonus() override { return m_logic.settings().attributeModifierArmorMaxBonus; } // GlobalData AttributeModifierArmorMaxBonus (RW 0xC00490 / BFME2 0xBE9430, +0xAE8)
 
 private:
 	GameLogic &m_logic;

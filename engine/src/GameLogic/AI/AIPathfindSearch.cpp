@@ -810,8 +810,12 @@ bool Pathfinder::examineShortcutCell(PathfindCell *from, PathfindCell *to, int x
 		}
 		if (to->getBit23())
 		{
-			// RW: abort unless the goal is ground and the unit is a ship on water (ships are not modelled: always abort)
-			return true;
+			// RW 0x6F6EDD .. 0x6F6F13 / BFME2 0x6F5AAB .. 0x6F5AE1: abort unless the goal cell is CELL_CLEAR (type 0) and the unit has a ContainModule
+			// (Object + 0x258 in RotWK, + 0x250 in BFME2) and is KindOf SHIP (bit 191, template + 0x11F bit 0x80)
+			if (!(d.goal && d.goal->getType() == PathfindCell::CELL_CLEAR && d.obj && d.obj->hasContain() && d.obj->isKindOf(PK_SHIP)))
+			{
+				return true;
+			}
 		}
 		if (to->getType() == PathfindCell::CELL_CLIFF)
 		{

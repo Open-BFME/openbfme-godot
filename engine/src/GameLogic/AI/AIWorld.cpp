@@ -640,6 +640,8 @@ const PathfindObject *ObjectPathfindAdapter::getTopContainer() const
 	return top == m_object ? this : &m_world.adapterFor(*top);
 }
 
+bool ObjectPathfindAdapter::hasContain() const { return m_object->getContain() != nullptr; }
+
 // RW 0x68B47F: the goal slot and the position slot of the unit name the same cell
 bool ObjectPathfindAdapter::isParked() const
 {

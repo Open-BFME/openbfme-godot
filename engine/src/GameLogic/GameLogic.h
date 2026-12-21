@@ -411,6 +411,10 @@ struct GameLogicSettings
 	// PORT-114 (fork issue 298): GameData's global WeaponBonus set (row RW 0xC004D0, parser RW 0x6CB559, GlobalData + 0xAD0).
 	std::shared_ptr<WeaponBonusSet> globalWeaponBonusSet;
 	bool weaponBonusLoaded = false;
+	// GameData AttributeModifierArmorMaxBonus (row RW 0xC00490 / BFME2 0xBE9430, parsePercentToReal RW 0x42EEFA / BFME2 0x42F1BA, GlobalData + 0xAE8):
+	// upper cap on summed ARMOR attribute modifiers in AdjustDamage (RW 0x5D8AE9). The GlobalData constructor sets 1.0f (RW 0x643054 .. 0x643079 /
+	// BFME2 0x6369C3 .. 0x6369E8); both BFME2 1.06 and RotWK 2.01 gamedata.ini set 75% (0.75f). Hashed in crc() whenever != 0.75f.
+	float attributeModifierArmorMaxBonus = 1.0f;
 	unsigned initialCredits[5] = { 0, 0, 0, 0, 0 };  ///< MultiplayerSettings InitialCreditsVeryLow .. VeryHigh: the lobby's money choices
 	// lane CHAT-1: MultiplayerSettings MaxBeaconsPerPlayer (+ 0x18): a player's beacons at most (retail multiplayer.ini: 3). INFERENCE: the default is ZH's
 	// MultiplayerSettings constructor value (RotWK's constructor was not read). Not hashed (crc below): data every peer of a game reads alike (the profile)

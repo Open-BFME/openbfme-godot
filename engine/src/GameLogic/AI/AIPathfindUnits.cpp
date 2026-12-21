@@ -1716,8 +1716,8 @@ bool Pathfinder::adjustDestination(PathfindObject &obj, const PathfindLocomotorI
 	// lane WARG-1: RW 0x6FE456 takes the cell with RW 0x6E8CE6, which does not clamp: the ring search of an off-map destination looks around its off-grid cell
 	// (the cells off the grid fail checkForAdjust), not around a clamped one on the map's edge row
 	const ICoord2D cell = worldToCellUnclamped(dest, center);
-	// RW 0x680A75 (TerrainLogic::getLayerForDestination): the destination's own layer (lane WALL-1: a wall top's or a ramp's; the ground elsewhere)
-	const PathfindLayerEnum layer = getLayerAt(dest->x, dest->y, dest->z);
+	// RW 0x6FE536 -> 0x680A75 / BFME2 0x6FD0AF -> 0x6802FE (TerrainLogic::getLayerForDestination(obj, dest)): the destination's layer for the unit
+	const PathfindLayerEnum layer = getLayerAt(obj, *dest);
 	bool candidate = false;
 	Coord3D found = *dest;
 	if (checkForAdjust(obj, loco, isHuman, cell.x, cell.y, layer, &found, candidate))
