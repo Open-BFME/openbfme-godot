@@ -19,10 +19,14 @@
 
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/time.hpp>
+#include <godot_cpp/classes/rd_shader_source.hpp>
+#include <godot_cpp/classes/rd_shader_spirv.hpp>
 #include <godot_cpp/classes/rd_texture_format.hpp>
 #include <godot_cpp/classes/rd_texture_view.hpp>
+#include <godot_cpp/classes/rd_uniform.hpp>
 #include <godot_cpp/classes/rendering_device.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/classes/uniform_set_cache_rd.hpp>
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/geometry_instance3d.hpp>
@@ -115,6 +119,8 @@ struct PaletteRdQueue
 		{
 			Create,
 			Upload,
+			GpuBankSync,
+			GpuPose,
 			Release
 		} kind = Upload;
 		int height = 0;
@@ -127,6 +133,14 @@ struct PaletteRdQueue
 		std::vector<std::pair<int, int>> runs;
 		PackedByteArray fallback; // whole palette, used only if a partial copy is rejected
 		Ref<Texture2DRD> sampler;
+		// #622: GPU skeletal pose bank sync (append-only byte tails) & compute dispatch payloads
+		std::uint32_t pivotsOffset = 0u;
+		std::uint32_t clipsOffset = 0u;
+		std::uint32_t samplesOffset = 0u;
+		PackedByteArray pivotsBytes;
+		PackedByteArray clipsBytes;
+		PackedByteArray samplesBytes;
+		std::uint32_t jobCount = 0u;
 	};
 
 	std::mutex mu;
@@ -134,11 +148,29 @@ struct PaletteRdQueue
 	bool scheduled = false;
 	bool retired = false;
 	RID palette;
+	int palette_height = 0;
 	RID stage;
 	int stage_rows = 0;
+	// #622: render-thread-owned GPU compute pose pipeline and SSBOs
+	RID pose_shader;
+	RID pose_pipeline;
+	RID pivots_buf;
+	RID clips_buf;
+	RID samples_buf;
+	RID jobs_buf;
+	int64_t pivots_cap = 0;
+	int64_t clips_cap = 0;
+	int64_t samples_cap = 0;
+	int64_t jobs_cap = 0;
+	int64_t pivots_used = 0;
+	int64_t clips_used = 0;
+	int64_t samples_used = 0;
 	Ref<Texture2DRD> sampler;
 	std::atomic<bool> force_full{ false };
 	std::atomic<bool> create_failed{ false };
+	std::atomic<bool> gpu_pose_failed{ false };
+	std::mutex gpu_err_mu;
+	std::string gpu_pose_error;
 	// lane PERF-CLIENT: the staging byte arrays the render thread is done with, handed out again by take(): an upload of several megabytes a frame
 	// allocated (and the system zeroed) a new array every frame
 	std::vector<PackedByteArray> spare;
@@ -146,7 +178,20 @@ struct PaletteRdQueue
 	void enqueue(Op op, bool retire);
 	PackedByteArray take(int64_t bytes);
 	void give(PackedByteArray &bytes);
+	void fail_gpu_pose(const std::string &reason);
 };
+
+void PaletteRdQueue::fail_gpu_pose(const std::string &reason)
+{
+	{
+		std::lock_guard<std::mutex> lock(gpu_err_mu);
+		if (gpu_pose_error.empty())
+		{
+			gpu_pose_error = reason;
+		}
+	}
+	gpu_pose_failed.store(true, std::memory_order_release);
+}
 
 PackedByteArray PaletteRdQueue::take(int64_t bytes)
 {
@@ -219,6 +264,49 @@ static void palette_rd_apply(int64_t raw)
 		}
 		rid = RID();
 	};
+	auto upload_ssbo = [&](RID &buf, int64_t &cap, int64_t &used, uint32_t offset, const PackedByteArray &bytes, bool preserveOld, const char *label) -> bool {
+		if (bytes.is_empty())
+		{
+			return true;
+		}
+		const int64_t needed = (int64_t)offset + bytes.size();
+		if (needed > 0x7FFFFFFFLL)
+		{
+			queue->fail_gpu_pose(std::string("GPU pose ") + label + " storage buffer exceeded 2 GiB limit");
+			return false;
+		}
+		if (!buf.is_valid() || needed > cap)
+		{
+			const int64_t prevCap = cap;
+			const int64_t alloc = std::min<int64_t>(0x7FFFFFFFLL, std::max<int64_t>(needed, std::max<int64_t>(4096, prevCap * 2)));
+			RID created = rd->storage_buffer_create((uint32_t)alloc);
+			if (!created.is_valid())
+			{
+				queue->fail_gpu_pose(std::string("GPU pose ") + label + " storage buffer creation failed");
+				return false;
+			}
+			if (preserveOld && buf.is_valid() && used > 0)
+			{
+				const int64_t copyLen = std::min<int64_t>(used, (int64_t)offset);
+				if (copyLen > 0 && rd->buffer_copy(buf, created, 0u, 0u, (uint32_t)copyLen) != OK)
+				{
+					rd->free_rid(created);
+					queue->fail_gpu_pose(std::string("GPU pose ") + label + " storage buffer copy failed");
+					return false;
+				}
+			}
+			free_rid(buf);
+			buf = created;
+			cap = alloc;
+		}
+		if (rd->buffer_update(buf, offset, (uint32_t)bytes.size(), bytes) != OK)
+		{
+			queue->fail_gpu_pose(std::string("GPU pose ") + label + " storage buffer update failed");
+			return false;
+		}
+		used = preserveOld ? std::max<int64_t>(used, needed) : needed;
+		return true;
+	};
 	for (PaletteRdQueue::Op &op : batch)
 	{
 		if (op.kind == PaletteRdQueue::Op::Create)
@@ -228,16 +316,26 @@ static void palette_rd_apply(int64_t raw)
 				queue->create_failed.store(true, std::memory_order_release);
 				continue;
 			}
+			const BitField<RenderingDevice::TextureUsageBits> baseUsage = RenderingDevice::TEXTURE_USAGE_SAMPLING_BIT |
+				RenderingDevice::TEXTURE_USAGE_CAN_UPDATE_BIT | RenderingDevice::TEXTURE_USAGE_CAN_COPY_FROM_BIT |
+				RenderingDevice::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+			const BitField<RenderingDevice::TextureUsageBits> storageUsage = baseUsage | RenderingDevice::TEXTURE_USAGE_STORAGE_BIT;
 			Ref<RDTextureFormat> fmt;
 			fmt.instantiate();
 			fmt->set_width(W3D_PALETTE_WIDTH);
 			fmt->set_height(op.height);
 			fmt->set_format(RenderingDevice::DATA_FORMAT_R32G32B32A32_SFLOAT);
-			fmt->set_usage_bits(RenderingDevice::TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice::TEXTURE_USAGE_CAN_UPDATE_BIT |
-				RenderingDevice::TEXTURE_USAGE_CAN_COPY_FROM_BIT | RenderingDevice::TEXTURE_USAGE_CAN_COPY_TO_BIT);
+			const bool wantStorage = !queue->gpu_pose_failed.load(std::memory_order_relaxed);
+			fmt->set_usage_bits(wantStorage ? storageUsage : baseUsage);
 			Ref<RDTextureView> view;
 			view.instantiate();
-			const RID created = rd->texture_create(fmt, view);
+			RID created = rd->texture_create(fmt, view);
+			if (!created.is_valid() && wantStorage)
+			{
+				queue->fail_gpu_pose("w3d_palette texture could not be created with TEXTURE_USAGE_STORAGE_BIT; falling back to CPU pose evaluation");
+				fmt->set_usage_bits(baseUsage);
+				created = rd->texture_create(fmt, view);
+			}
 			const RID previous = queue->palette;
 			if (!created.is_valid())
 			{
@@ -245,6 +343,7 @@ static void palette_rd_apply(int64_t raw)
 				continue;
 			}
 			queue->palette = created;
+			queue->palette_height = op.height;
 			queue->create_failed.store(false, std::memory_order_release);
 			// Skip the sampler when the node is already going away. A later Release in this batch (or the next) frees the RID.
 			if (!dropping && op.sampler.is_valid())
@@ -257,6 +356,109 @@ static void palette_rd_apply(int64_t raw)
 			}
 			free_rid(queue->stage);
 			queue->stage_rows = 0;
+		}
+		else if (op.kind == PaletteRdQueue::Op::GpuBankSync)
+		{
+			if (!rd || queue->gpu_pose_failed.load(std::memory_order_relaxed))
+			{
+				continue;
+			}
+			upload_ssbo(queue->pivots_buf, queue->pivots_cap, queue->pivots_used, op.pivotsOffset, op.pivotsBytes, true, "pivots");
+			if (!queue->gpu_pose_failed.load(std::memory_order_relaxed))
+			{
+				upload_ssbo(queue->clips_buf, queue->clips_cap, queue->clips_used, op.clipsOffset, op.clipsBytes, true, "clips");
+			}
+			if (!queue->gpu_pose_failed.load(std::memory_order_relaxed))
+			{
+				upload_ssbo(queue->samples_buf, queue->samples_cap, queue->samples_used, op.samplesOffset, op.samplesBytes, true, "samples");
+			}
+		}
+		else if (op.kind == PaletteRdQueue::Op::GpuPose)
+		{
+			if (!rd || !queue->palette.is_valid() || queue->gpu_pose_failed.load(std::memory_order_relaxed) || op.jobCount == 0u || op.bytes.is_empty())
+			{
+				continue;
+			}
+			if (!queue->pivots_buf.is_valid() || !queue->clips_buf.is_valid() || !queue->samples_buf.is_valid())
+			{
+				queue->fail_gpu_pose("GPU pose dispatched before bank buffers were uploaded");
+				continue;
+			}
+			if (!queue->pose_shader.is_valid())
+			{
+				Ref<RDShaderSource> src;
+				src.instantiate();
+				src->set_language(RenderingDevice::SHADER_LANGUAGE_GLSL);
+				src->set_stage_source(RenderingDevice::SHADER_STAGE_COMPUTE, String(W3D_Gpu_Pose_Compute_GLSL()));
+				Ref<RDShaderSPIRV> spirv = rd->shader_compile_spirv_from_source(src);
+				if (spirv.is_null() || !spirv->get_stage_compile_error(RenderingDevice::SHADER_STAGE_COMPUTE).is_empty())
+				{
+					const std::string err = spirv.is_valid() ? toNative(spirv->get_stage_compile_error(RenderingDevice::SHADER_STAGE_COMPUTE)) : std::string("null SPIR-V");
+					queue->fail_gpu_pose("GPU pose compute shader compile failed: " + err);
+					continue;
+				}
+				queue->pose_shader = rd->shader_create_from_spirv(spirv);
+				queue->pose_pipeline = queue->pose_shader.is_valid() ? rd->compute_pipeline_create(queue->pose_shader) : RID();
+				if (!queue->pose_pipeline.is_valid())
+				{
+					free_rid(queue->pose_shader);
+					queue->pose_pipeline = RID();
+					queue->fail_gpu_pose("GPU pose compute pipeline creation failed");
+					continue;
+				}
+			}
+			int64_t jobsUsed = 0;
+			if (!upload_ssbo(queue->jobs_buf, queue->jobs_cap, jobsUsed, 0u, op.bytes, false, "jobs"))
+			{
+				continue;
+			}
+			Ref<RDUniform> u0, u1, u2, u3, u4;
+			u0.instantiate();
+			u0->set_uniform_type(RenderingDevice::UNIFORM_TYPE_IMAGE);
+			u0->set_binding(0);
+			u0->add_id(queue->palette);
+			u1.instantiate();
+			u1->set_uniform_type(RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER);
+			u1->set_binding(1);
+			u1->add_id(queue->pivots_buf);
+			u2.instantiate();
+			u2->set_uniform_type(RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER);
+			u2->set_binding(2);
+			u2->add_id(queue->clips_buf);
+			u3.instantiate();
+			u3->set_uniform_type(RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER);
+			u3->set_binding(3);
+			u3->add_id(queue->samples_buf);
+			u4.instantiate();
+			u4->set_uniform_type(RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER);
+			u4->set_binding(4);
+			u4->add_id(queue->jobs_buf);
+			TypedArray<Ref<RDUniform>> uniforms;
+			uniforms.push_back(u0);
+			uniforms.push_back(u1);
+			uniforms.push_back(u2);
+			uniforms.push_back(u3);
+			uniforms.push_back(u4);
+			const RID uniformSet = UniformSetCacheRD::get_cache(queue->pose_shader, 0, uniforms);
+			if (!uniformSet.is_valid())
+			{
+				queue->fail_gpu_pose("GPU pose uniform set creation failed");
+				continue;
+			}
+			W3DGpuPosePushConstants pc;
+			pc.jobCount = op.jobCount;
+			pc.paletteWidthMask = (std::uint32_t)(W3D_PALETTE_WIDTH - 1);
+			pc.paletteWidthShift = (std::uint32_t)W3D_PALETTE_WIDTH_LOG2;
+			pc.paletteHeight = (std::uint32_t)std::max(0, queue->palette_height);
+			PackedByteArray pcBytes;
+			pcBytes.resize((int64_t)sizeof(pc));
+			std::memcpy(pcBytes.ptrw(), &pc, sizeof(pc));
+			const int64_t cl = rd->compute_list_begin();
+			rd->compute_list_bind_compute_pipeline(cl, queue->pose_pipeline);
+			rd->compute_list_bind_uniform_set(cl, uniformSet, 0);
+			rd->compute_list_set_push_constant(cl, pcBytes, (uint32_t)sizeof(pc));
+			rd->compute_list_dispatch(cl, (op.jobCount + 63u) / 64u, 1u, 1u);
+			rd->compute_list_end();
 		}
 		else if (op.kind == PaletteRdQueue::Op::Upload)
 		{
@@ -327,7 +529,21 @@ static void palette_rd_apply(int64_t raw)
 			}
 			free_rid(queue->palette);
 			free_rid(queue->stage);
+			free_rid(queue->pivots_buf);
+			free_rid(queue->clips_buf);
+			free_rid(queue->samples_buf);
+			free_rid(queue->jobs_buf);
+			free_rid(queue->pose_shader); // also frees the compute pipeline created from it
+			queue->pose_pipeline = RID();
+			queue->palette_height = 0;
 			queue->stage_rows = 0;
+			queue->pivots_cap = 0;
+			queue->clips_cap = 0;
+			queue->samples_cap = 0;
+			queue->jobs_cap = 0;
+			queue->pivots_used = 0;
+			queue->clips_used = 0;
+			queue->samples_used = 0;
 			std::lock_guard<std::mutex> lock(queue->mu);
 			queue->sampler.unref();
 		}
@@ -336,9 +552,9 @@ static void palette_rd_apply(int64_t raw)
 	{
 		for (PaletteRdQueue::Op &op : batch)
 		{
-			if (op.kind == PaletteRdQueue::Op::Upload)
+			if (op.kind == PaletteRdQueue::Op::Upload || op.kind == PaletteRdQueue::Op::GpuPose)
 			{
-				queue->give(op.bytes); // the device copied them (texture_update stages its own copy)
+				queue->give(op.bytes); // the device copied them (texture_update / buffer_update stage their own copy)
 			}
 		}
 	}
@@ -424,6 +640,8 @@ void W3DInstancer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("set_time_scale", "scale"), &W3DInstancer::set_time_scale);
 	ClassDB::bind_method(D_METHOD("set_worker_threads", "count"), &W3DInstancer::set_worker_threads);
 	ClassDB::bind_method(D_METHOD("get_worker_threads"), &W3DInstancer::get_worker_threads);
+	ClassDB::bind_method(D_METHOD("set_gpu_skinning", "enabled"), &W3DInstancer::set_gpu_skinning);
+	ClassDB::bind_method(D_METHOD("get_gpu_skinning"), &W3DInstancer::get_gpu_skinning);
 	ClassDB::bind_method(D_METHOD("set_pose_culling", "enabled"), &W3DInstancer::set_pose_culling); // lane PERF-3
 	ClassDB::bind_method(D_METHOD("set_extra_pose_frustum", "planes"), &W3DInstancer::set_extra_pose_frustum);
 	ClassDB::bind_method(D_METHOD("get_pose_culling"), &W3DInstancer::get_pose_culling);
@@ -693,6 +911,34 @@ void W3DInstancer::set_worker_threads(int count)
 	Workers = count;
 }
 
+void W3DInstancer::set_gpu_skinning(bool enabled)
+{
+	if (GpuSkinning == enabled)
+	{
+		return;
+	}
+	GpuSkinning = enabled;
+	for (Instance &inst : Instances)
+	{
+		if (!inst.Removed && inst.GpuPosed)
+		{
+			inst.PoseStale = true;
+			if (!enabled)
+			{
+				inst.GpuPosed = false;
+				inst.CpuPoseValid = false;
+				inst.HasLastGpuJob = false;
+				inst.LastGpuAnim0 = nullptr;
+				inst.LastGpuAnim1 = nullptr;
+				inst.LastGpuVisClip0 = nullptr;
+				inst.LastGpuVisClip1 = nullptr;
+				inst.LastGpuVisPct = -1.0f;
+			}
+		}
+	}
+	note_pose_dirty();
+}
+
 void W3DInstancer::run_parallel(size_t count, const std::function<void(size_t, size_t)> &fn)
 {
 	if (Workers <= 1 || count < 64)
@@ -718,6 +964,16 @@ Dictionary W3DInstancer::setup(const Ref<RetailFileSystem> &fs)
 	}
 	else
 	{
+		if (PaletteQueue)
+		{
+			release_palette_rd();
+		}
+		GpuBank.clear();
+		GpuBankUploadedVersion = 0u;
+		GpuUploadedPivots = 0u;
+		GpuUploadedClips = 0u;
+		GpuUploadedSamples = 0u;
+		GpuPoseFailed = false;
 		FsRef = fs;
 		Source = fs->renderW3DSource(); // lane SDK-0: the asset packs in front (render side only)
 		Assets.reset(new WW3DAssetManager(*Source));
@@ -1301,6 +1557,13 @@ bool W3DInstancer::remove_instance(int64_t instance)
 
 		inst.PaletteSize = 0;
 		inst.PaletteAnimated = false;
+		inst.GpuPosed = false;
+		inst.CpuPoseValid = false;
+		inst.HasLastGpuJob = false;
+		inst.LastGpuAnim0 = nullptr;
+		inst.LastGpuAnim1 = nullptr;
+		inst.LastGpuVisClip0 = nullptr;
+		inst.LastGpuVisClip1 = nullptr;
 		inst.Pose = HTreePose();
 		decltype(inst.DrawPoseState)().swap(inst.DrawPoseState);
 	}
@@ -1417,6 +1680,13 @@ void W3DInstancer::adopt_animated_palette(Instance &inst)
 		}
 	}
 	inst.PaletteOffset = neu;
+	inst.GpuPosed = false;
+	inst.CpuPoseValid = false;
+	inst.HasLastGpuJob = false;
+	inst.LastGpuAnim0 = nullptr;
+	inst.LastGpuAnim1 = nullptr;
+	inst.LastGpuVisClip0 = nullptr;
+	inst.LastGpuVisClip1 = nullptr;
 	if (PaletteImage.is_valid() && old != neu)
 	{
 		std::uint8_t *bytes = PaletteImage->ptrw();
@@ -1458,6 +1728,25 @@ void W3DInstancer::release_palette_rd()
 {
 	// The node may be freed before the render thread runs. RIDs live in PaletteQueue, and the queued callable does not touch this.
 	PaletteOnRd = false;
+	GpuBankUploadedVersion = 0u;
+	GpuUploadedPivots = 0u;
+	GpuUploadedClips = 0u;
+	GpuUploadedSamples = 0u;
+	for (Instance &inst : Instances)
+	{
+		if (!inst.Removed && inst.GpuPosed)
+		{
+			inst.PoseStale = true;
+			inst.GpuPosed = false;
+			inst.CpuPoseValid = false;
+			inst.HasLastGpuJob = false;
+			inst.LastGpuAnim0 = nullptr;
+			inst.LastGpuAnim1 = nullptr;
+			inst.LastGpuVisClip0 = nullptr;
+			inst.LastGpuVisClip1 = nullptr;
+			inst.LastGpuVisPct = -1.0f;
+		}
+	}
 	PaletteRdQueue *queue = PaletteQueue;
 	PaletteQueue = nullptr;
 	if (queue)
@@ -1609,6 +1898,15 @@ void W3DInstancer::upload_palette()
 				op.row0 = op.runs.front().first;
 				op.rows = total;
 				PaletteRowsUploaded = total;
+				PaletteUploadedMask.assign((size_t)PaletteHeight, (std::uint8_t)0);
+				for (const std::pair<int, int> &run : op.runs)
+				{
+					const int rEnd = std::min(PaletteHeight, run.first + run.second);
+					for (int r = std::max(0, run.first); r < rEnd; ++r)
+					{
+						PaletteUploadedMask[(size_t)r] = 1u;
+					}
+				}
 			}
 			else
 			{
@@ -1621,6 +1919,15 @@ void W3DInstancer::upload_palette()
 			const std::uint8_t *src = PaletteImage->ptr() + (uploadFull ? 0 : (size_t)row0 * W3D_PALETTE_WIDTH * 16);
 			op.bytes = PaletteQueue->take(nbytes);
 			std::memcpy(op.bytes.ptrw(), src, (size_t)nbytes);
+			if (!uploadFull)
+			{
+				PaletteUploadedMask.assign((size_t)PaletteHeight, (std::uint8_t)0);
+				const int rEnd = std::min(PaletteHeight, row0 + rows);
+				for (int r = std::max(0, row0); r < rEnd; ++r)
+				{
+					PaletteUploadedMask[(size_t)r] = 1u;
+				}
+			}
 		}
 		// A partial copy that can still succeed copies only the dirty rows. The whole image is copied
 		// above when uploadFull is set (the copy will not be attempted, or an earlier copy failed).
@@ -1959,6 +2266,25 @@ void W3DInstancer::evaluate_pose(Instance &inst) const
 	}
 }
 
+float W3DInstancer::resolve_clip_frame(const Instance &inst) const
+{
+	if (inst.Explicit || inst.Anim == nullptr)
+	{
+		return inst.Frame0;
+	}
+	const double fps = inst.Anim->Get_Frame_Rate();
+	const int frames = inst.Anim->Get_Num_Frames();
+	double frame = 0.0;
+	if (frames > 1)
+	{
+		// BFME LOOP mode wraps by N - 1 (spec 4.5 table, Rva0076C080AdvanceAnimation.cpp:385-411)
+		const double span = (double)(frames - 1);
+		frame = std::fmod((GlobalTime * inst.Speed + inst.Start) * fps, span);
+		if (frame < 0.0) frame += span;
+	}
+	return (float)frame;
+}
+
 void W3DInstancer::evaluate_animation_pose(Instance &inst) const
 {
 	const Model &m = *Models[(size_t)inst.Model];
@@ -1976,18 +2302,151 @@ void W3DInstancer::evaluate_animation_pose(Instance &inst) const
 		inst.Inexact = !inst.Pose.ExactOperationOrder;
 		return;
 	}
-	const double fps = inst.Anim->Get_Frame_Rate();
-	const int frames = inst.Anim->Get_Num_Frames();
-	double frame = 0.0;
-	if (frames > 1)
-	{
-		// BFME LOOP mode wraps by N - 1 (spec 4.5 table, Rva0076C080AdvanceAnimation.cpp:385-411)
-		const double span = (double)(frames - 1);
-		frame = std::fmod((GlobalTime * inst.Speed + inst.Start) * fps, span);
-		if (frame < 0.0) frame += span;
-	}
-	tree.Anim_Pose(Matrix3D(), inst.Anim, (float)frame, inst.Pose);
+	tree.Anim_Pose(Matrix3D(), inst.Anim, resolve_clip_frame(inst), inst.Pose);
 	inst.Inexact = !inst.Pose.ExactOperationOrder;
+}
+
+bool W3DInstancer::try_prepare_gpu_pose(Instance &inst, const Model &m, W3DGpuPoseJob &outJob)
+{
+	if (!inst.Anim || !inst.BoneSpins.empty() || m.HasSorted || inst.PaletteSize <= 0 || !m.Proto || !m.Proto->Tree)
+	{
+		return false;
+	}
+	const HTreeClass &tree = *m.Proto->Tree;
+	const W3DGpuHierarchyEntry &hier = GpuBank.ensureHierarchy(tree);
+	if (!hier.eligible)
+	{
+		return false;
+	}
+	const W3DGpuClipEntry &c0 = GpuBank.ensureClip(tree, *inst.Anim);
+	const float frame0 = resolve_clip_frame(inst);
+	if (!W3DGpuPoseBank::frameInRange(c0, frame0))
+	{
+		return false;
+	}
+	const W3DGpuClipEntry *c1 = nullptr;
+	float frame1 = 0.0f;
+	float blendPct = 0.0f;
+	if (inst.Explicit && inst.Anim1 != nullptr)
+	{
+		c1 = &GpuBank.ensureClip(tree, *inst.Anim1);
+		frame1 = inst.Frame1;
+		blendPct = inst.Percentage;
+		if (!W3DGpuPoseBank::frameInRange(*c1, frame1) || !std::isfinite(blendPct))
+		{
+			return false;
+		}
+	}
+	const float scale = tree.Get_Scale_Factor();
+	if (!std::isfinite(scale))
+	{
+		return false;
+	}
+
+	outJob = W3DGpuPoseJob{};
+	outJob.paletteOffset = (std::uint32_t)inst.PaletteOffset;
+	outJob.hierarchyOffset = hier.offset;
+	outJob.pivotCount = hier.pivotCount;
+	outJob.clip0Index = c0.clipIndex;
+	outJob.frame0 = frame0;
+	outJob.clip1Index = c1 ? (std::int32_t)c1->clipIndex : -1;
+	outJob.frame1 = frame1;
+	outJob.blendPct = blendPct;
+	outJob.scaleFactor = scale;
+
+	// Update per-pivot constant visibility & fade so write_buffers / pack_draw / get_instance_max_fade_native stay exact.
+	const int pivotCount = (int)hier.pivotCount;
+	if ((int)inst.Pose.IsVisible.size() != pivotCount || (int)inst.Pose.PivotFade.size() != pivotCount)
+	{
+		inst.Pose.Resize(pivotCount);
+		inst.LastGpuVisClip0 = nullptr;
+	}
+	if (inst.LastGpuVisClip0 != &c0 || inst.LastGpuVisClip1 != c1 || (c1 != nullptr && inst.LastGpuVisPct != blendPct))
+	{
+		if (!c1)
+		{
+			inst.Pose.IsVisible = c0.constVis;
+			inst.Pose.PivotFade = c0.constFade;
+		}
+		else
+		{
+			const int numAnimPivots = std::min((int)c0.numPivots, (int)c1->numPivots);
+			inst.Pose.IsVisible[0] = 1u;
+			inst.Pose.PivotFade[0] = 1.0f;
+			for (int p = 1; p < pivotCount; ++p)
+			{
+				if (p < numAnimPivots)
+				{
+					inst.Pose.IsVisible[(size_t)p] = (c0.constVis[(size_t)p] || c1->constVis[(size_t)p]) ? 1u : 0u;
+					inst.Pose.PivotFade[(size_t)p] = (c1->constFade[(size_t)p] - c0.constFade[(size_t)p]) * blendPct + c0.constFade[(size_t)p];
+				}
+				else
+				{
+					inst.Pose.IsVisible[(size_t)p] = 1u;
+					inst.Pose.PivotFade[(size_t)p] = 1.0f;
+				}
+			}
+		}
+		inst.LastGpuVisClip0 = &c0;
+		inst.LastGpuVisClip1 = c1;
+		inst.LastGpuVisPct = blendPct;
+	}
+	inst.Inexact = c1 != nullptr || c0.inexactSingle;
+	inst.GpuPosed = true;
+	inst.CpuPoseValid = false;
+	inst.HasLastGpuJob = true;
+	inst.LastGpuJob = outJob;
+	inst.LastGpuAnim0 = inst.Anim;
+	inst.LastGpuAnim1 = c1 ? inst.Anim1 : nullptr;
+	inst.PoseStale = false;
+	return true;
+}
+
+void W3DInstancer::sync_gpu_pose_bank()
+{
+	if (!PaletteOnRd || !PaletteQueue || GpuBank.version() == GpuBankUploadedVersion)
+	{
+		return;
+	}
+	const std::uint64_t pivTotal = (std::uint64_t)GpuBank.pivots().size() * sizeof(W3DGpuPivotBase);
+	const std::uint64_t clipTotal = (std::uint64_t)GpuBank.clips().size() * sizeof(W3DGpuClipHeader);
+	const std::uint64_t sampTotal = (std::uint64_t)GpuBank.samples().size() * sizeof(W3DGpuChannelSample);
+	if (pivTotal > 0x7FFFFFFFULL || clipTotal > 0x7FFFFFFFULL || sampTotal > 0x7FFFFFFFULL)
+	{
+		PaletteQueue->fail_gpu_pose("GPU pose bank exceeded 2 GiB storage buffer limit");
+		return;
+	}
+	PaletteRdQueue::Op op;
+	op.kind = PaletteRdQueue::Op::GpuBankSync;
+	if (GpuBank.pivots().size() > GpuUploadedPivots)
+	{
+		const std::size_t delta = GpuBank.pivots().size() - GpuUploadedPivots;
+		op.pivotsOffset = (std::uint32_t)(GpuUploadedPivots * sizeof(W3DGpuPivotBase));
+		const int64_t bytes = (int64_t)(delta * sizeof(W3DGpuPivotBase));
+		op.pivotsBytes.resize(bytes);
+		std::memcpy(op.pivotsBytes.ptrw(), GpuBank.pivots().data() + GpuUploadedPivots, (size_t)bytes);
+		GpuUploadedPivots = GpuBank.pivots().size();
+	}
+	if (GpuBank.clips().size() > GpuUploadedClips)
+	{
+		const std::size_t delta = GpuBank.clips().size() - GpuUploadedClips;
+		op.clipsOffset = (std::uint32_t)(GpuUploadedClips * sizeof(W3DGpuClipHeader));
+		const int64_t bytes = (int64_t)(delta * sizeof(W3DGpuClipHeader));
+		op.clipsBytes.resize(bytes);
+		std::memcpy(op.clipsBytes.ptrw(), GpuBank.clips().data() + GpuUploadedClips, (size_t)bytes);
+		GpuUploadedClips = GpuBank.clips().size();
+	}
+	if (GpuBank.samples().size() > GpuUploadedSamples)
+	{
+		const std::size_t delta = GpuBank.samples().size() - GpuUploadedSamples;
+		op.samplesOffset = (std::uint32_t)(GpuUploadedSamples * sizeof(W3DGpuChannelSample));
+		const int64_t bytes = (int64_t)(delta * sizeof(W3DGpuChannelSample));
+		op.samplesBytes.resize(bytes);
+		std::memcpy(op.samplesBytes.ptrw(), GpuBank.samples().data() + GpuUploadedSamples, (size_t)bytes);
+		GpuUploadedSamples = GpuBank.samples().size();
+	}
+	GpuBankUploadedVersion = GpuBank.version();
+	PaletteQueue->enqueue(std::move(op), false);
 }
 
 float W3DInstancer::cull_radius(Model &m) const
@@ -2032,6 +2491,21 @@ PackedFloat32Array W3DInstancer::get_instance_palette(int64_t instance) const
 	{
 		return out;
 	}
+	if (inst.GpuPosed && inst.HasLastGpuJob)
+	{
+		std::vector<Matrix3D> transforms;
+		if (!W3D_Gpu_Pose_Evaluate_Ref(GpuBank, inst.LastGpuJob, transforms) || (int)transforms.size() * W3D_PALETTE_TEXELS_PER_PIVOT != inst.PaletteSize)
+		{
+			return out;
+		}
+		out.resize((int64_t)inst.PaletteSize * 4);
+		float *dst = out.ptrw();
+		for (size_t p = 0; p < transforms.size(); ++p)
+		{
+			std::memcpy(dst + p * 12, &transforms[p].Row[0][0], sizeof(float) * 12);
+		}
+		return out;
+	}
 	out.resize((int64_t)inst.PaletteSize * 4);
 	const PackedByteArray data = PaletteImage->get_data();
 	std::memcpy(out.ptrw(), data.ptr() + (size_t)inst.PaletteOffset * 16, (size_t)inst.PaletteSize * 16);
@@ -2041,15 +2515,46 @@ PackedFloat32Array W3DInstancer::get_instance_palette(int64_t instance) const
 void W3DInstancer::ensure_pose(int64_t instance) const
 {
 	const Instance &inst = Instances[(size_t)instance];
-	if (PoseCulling && inst.PoseStale && !inst.Removed)
+	if (inst.Removed)
+	{
+		return;
+	}
+	if (PoseCulling && inst.PoseStale)
 	{
 		Instance &mut = const_cast<Instance &>(inst); // the pose is a cache of the instance's inputs: evaluating it does not change what the instance is
 		evaluate_pose(mut);
+		mut.CpuPoseValid = true;
+		// evaluate_pose overwrote Pose.IsVisible / Pose.PivotFade with the queried clip's values; invalidate the GPU
+		// vis/fade memo so a later GPU pose on the previous clip refreshes them instead of keeping the queried values.
+		mut.LastGpuVisClip0 = nullptr;
+		mut.LastGpuVisClip1 = nullptr;
+		mut.LastGpuVisPct = -1.0f;
 		if (!mut.QueryPosePending)
 		{
 			Models[(size_t)inst.Model]->QueriedPoseIds.push_back((int)instance);
 			mut.QueryPosePending = true;
 		}
+		return;
+	}
+	if (inst.GpuPosed && !inst.CpuPoseValid)
+	{
+		Instance &mut = const_cast<Instance &>(inst);
+		if (inst.HasLastGpuJob && inst.LastGpuAnim0 != nullptr)
+		{
+			const HTreeClass &tree = *Models[(size_t)inst.Model]->Proto->Tree;
+			if (inst.LastGpuAnim1 != nullptr)
+			{
+				tree.Blend_Pose(Matrix3D(), inst.LastGpuAnim0, inst.LastGpuJob.frame0, inst.LastGpuAnim1, inst.LastGpuJob.frame1, inst.LastGpuJob.blendPct, mut.Pose);
+			}
+			else
+			{
+				tree.Anim_Pose(Matrix3D(), inst.LastGpuAnim0, inst.LastGpuJob.frame0, mut.Pose);
+			}
+			mut.CpuPoseValid = true;
+			return;
+		}
+		evaluate_pose(mut);
+		mut.CpuPoseValid = true;
 	}
 }
 
@@ -2666,6 +3171,49 @@ void W3DInstancer::update_now()
 			cull = true;
 		}
 	}
+	// #622: if RD palette texture creation failed on an earlier render-thread pass, drop RD now before deciding
+	// whether to dispatch GPU poses for this frame.
+	if (PaletteOnRd && PaletteQueue && PaletteQueue->create_failed.load(std::memory_order_acquire))
+	{
+		release_palette_rd();
+		PaletteRD.unref();
+		if (PaletteImage.is_valid())
+		{
+			PaletteTexture = ImageTexture::create_from_image(PaletteImage);
+		}
+		LayoutDirty = true;
+		rebuild_layout();
+	}
+	// #622: check if the render-thread GPU compute path failed on an earlier dispatch and recover cleanly onto CPU.
+	if (PaletteOnRd && PaletteQueue && PaletteQueue->gpu_pose_failed.load(std::memory_order_acquire))
+	{
+		if (!GpuPoseFailed)
+		{
+			GpuPoseFailed = true;
+			std::string err;
+			{
+				std::lock_guard<std::mutex> lock(PaletteQueue->gpu_err_mu);
+				err = PaletteQueue->gpu_pose_error;
+			}
+			warn("GPU skeletal pose evaluation disabled (falling back to CPU): " + (err.empty() ? std::string("unknown render-thread error") : err));
+			for (Instance &inst : Instances)
+			{
+				if (!inst.Removed && inst.GpuPosed)
+				{
+					inst.PoseStale = true;
+					inst.GpuPosed = false;
+					inst.CpuPoseValid = false;
+					inst.HasLastGpuJob = false;
+					inst.LastGpuAnim0 = nullptr;
+					inst.LastGpuAnim1 = nullptr;
+					inst.LastGpuVisClip0 = nullptr;
+					inst.LastGpuVisClip1 = nullptr;
+					inst.LastGpuVisPct = -1.0f;
+				}
+			}
+		}
+	}
+
 	PoseCulled = 0;
 	StaleScratch.clear();
 	for (size_t i = 0; i < Instances.size(); ++i)
@@ -2789,11 +3337,41 @@ void W3DInstancer::update_now()
 		}
 		StaleScratch.resize(kept);
 	}
-	PaletteWrite = StaleScratch.empty() || PaletteImage.is_null() ? nullptr : reinterpret_cast<float *>(PaletteImage->ptrw()); // the image's buffer (not shared: no copy)
-	run_parallel(StaleScratch.size(), [&](size_t begin, size_t end) {
+	const bool useGpuPose = GpuSkinning && PaletteOnRd && PaletteQueue != nullptr && !GpuPoseFailed;
+	++GpuUpdateEpoch;
+	CpuStaleScratch.clear();
+	GpuStaleScratch.clear();
+	GpuJobsScratch.clear();
+	if (useGpuPose)
+	{
+		GpuJobsScratch.reserve(StaleScratch.size());
+		for (size_t k = 0; k < StaleScratch.size(); ++k)
+		{
+			const size_t id = StaleScratch[k];
+			Instance &inst = Instances[id];
+			const Model &m = *Models[(size_t)inst.Model];
+			W3DGpuPoseJob job;
+			if (try_prepare_gpu_pose(inst, m, job))
+			{
+				inst.GpuDispatchedEpoch = GpuUpdateEpoch;
+				GpuStaleScratch.push_back(id);
+				GpuJobsScratch.push_back(job);
+			}
+			else
+			{
+				CpuStaleScratch.push_back(id);
+			}
+		}
+	}
+	else
+	{
+		CpuStaleScratch.assign(StaleScratch.begin(), StaleScratch.end());
+	}
+	PaletteWrite = CpuStaleScratch.empty() || PaletteImage.is_null() ? nullptr : reinterpret_cast<float *>(PaletteImage->ptrw()); // the image's buffer (not shared: no copy)
+	run_parallel(CpuStaleScratch.size(), [&](size_t begin, size_t end) {
 		for (size_t k = begin; k < end; ++k)
 		{
-			Instance &inst = Instances[StaleScratch[k]];
+			Instance &inst = Instances[CpuStaleScratch[k]];
 			try
 			{
 				evaluate_pose(inst);
@@ -2807,6 +3385,10 @@ void W3DInstancer::update_now()
 				}
 			}
 			write_palette(inst);
+			inst.GpuPosed = false;
+			inst.CpuPoseValid = true;
+			inst.HasLastGpuJob = false;
+			inst.LastGpuVisClip0 = nullptr;
 			inst.PoseStale = false;
 		}
 	});
@@ -2818,7 +3400,7 @@ void W3DInstancer::update_now()
 	{
 		const Instance &inst = Instances[i];
 		const Instance &src = pose_source(inst);
-		if (inst.ShareLeader < 0)
+		if (inst.ShareLeader < 0 && !inst.GpuPosed)
 		{
 			note_palette_rows(inst.PaletteOffset, inst.PaletteSize);
 		}
@@ -2842,7 +3424,8 @@ void W3DInstancer::update_now()
 			}
 		}
 	}
-	PoseEvaluations = (int)(StaleScratch.size() - MemberScratch.size());
+	GpuPoseEvaluations = (int)GpuStaleScratch.size();
+	PoseEvaluations = (int)(CpuStaleScratch.size() + GpuStaleScratch.size());
 	if (PoseCulled > 0)
 	{
 		warn(W3D_Pose_Cull_Stop().Message); // S-1730 (once: warn keeps each message once)
@@ -2874,6 +3457,51 @@ void W3DInstancer::update_now()
 	// Changed rows only. A static prop stays where it was uploaded; a prop that starts animating has been moved into the animated pool
 	// so its row is inside this span. A missed row would keep the previous pose on the GPU.
 	upload_palette();
+	// Any CPU upload (full palette growth/fallback, or partial dirty rows + bridged gap rows) writes CPU PaletteImage bytes
+	// over whole palette rows on the GPU. Re-dispatch any GPU-posed instance whose palette block overlaps an uploaded row
+	// (and wasn't already dispatched this frame) so its GPU-computed matrices are restored immediately after Op::Upload.
+	if (PaletteRowsUploaded > 0 && PaletteOnRd && PaletteQueue && !GpuPoseFailed)
+	{
+		for (const Instance &inst : Instances)
+		{
+			if (inst.Removed || !inst.GpuPosed || !inst.HasLastGpuJob || inst.ShareLeader >= 0 ||
+				inst.GpuDispatchedEpoch == GpuUpdateEpoch || inst.PaletteSize <= 0)
+			{
+				continue;
+			}
+			bool clobbered = PaletteUploadFull;
+			if (!clobbered && PaletteUploadedMask.size() == (size_t)PaletteHeight)
+			{
+				const int r0 = std::max(0, inst.PaletteOffset / W3D_PALETTE_WIDTH);
+				const int r1 = std::min(PaletteHeight - 1, (inst.PaletteOffset + inst.PaletteSize - 1) / W3D_PALETTE_WIDTH);
+				for (int r = r0; r <= r1; ++r)
+				{
+					if (PaletteUploadedMask[(size_t)r] != 0u)
+					{
+						clobbered = true;
+						break;
+					}
+				}
+			}
+			if (clobbered)
+			{
+				W3DGpuPoseJob restore = inst.LastGpuJob;
+				restore.paletteOffset = (std::uint32_t)inst.PaletteOffset;
+				GpuJobsScratch.push_back(restore);
+			}
+		}
+	}
+	if (PaletteOnRd && PaletteQueue && !GpuPoseFailed && !GpuJobsScratch.empty())
+	{
+		sync_gpu_pose_bank();
+		PaletteRdQueue::Op op;
+		op.kind = PaletteRdQueue::Op::GpuPose;
+		op.jobCount = (std::uint32_t)GpuJobsScratch.size();
+		const int64_t bytes = (int64_t)(GpuJobsScratch.size() * sizeof(W3DGpuPoseJob));
+		op.bytes = PaletteQueue->take(bytes);
+		std::memcpy(op.bytes.ptrw(), GpuJobsScratch.data(), (size_t)bytes);
+		PaletteQueue->enqueue(std::move(op), false);
+	}
 	UploadMs = msSince(t0);
 	PoseDirty = false;
 }
@@ -2999,6 +3627,11 @@ Dictionary W3DInstancer::get_stats() const
 	s["pose_ms"] = PoseMs;
 	s["upload_ms"] = UploadMs;
 	s["pose_evaluations"] = PoseEvaluations; // SMOOTH-1: instances posed in the last update (only the changed ones)
+	s["gpu_skinning"] = GpuSkinning;
+	s["gpu_skinning_active"] = GpuSkinning && PaletteOnRd && !GpuPoseFailed;
+	s["gpu_pose_evaluations"] = GpuPoseEvaluations;
+	s["gpu_clips_baked"] = (int64_t)GpuBank.clipCount();
+	s["gpu_hierarchies_baked"] = (int64_t)GpuBank.hierarchyCount();
 	s["pose_shared"] = PoseShared;           // lane PERF-HD: instances drawn with their horde group's pose in the last update
 	s["pose_culled"] = PoseCulled;           // lane PERF-3: instances whose pose the last update left pending (outside the frustum, set_pose_culling)
 	s["buffer_writes"] = BufferWrites;       // SMOOTH-1: models whose MultiMesh buffers were rewritten in the last update

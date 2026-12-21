@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameEngineDevice/W3DDevice/GameClient/W3DGpuPoseData.cpp",
+  "reason": "Client-only GPU skeletal pose baking, GLSL compute shader source, and presentation reference math for W3DInstancer (#622); never mutates simulation state or consumes simulation RNG"
+ }
+]
