@@ -35,6 +35,14 @@
 //     - reactToTransformChange:   BFME2 0x000CFDFB
 //     - xfer:                     BFME2 0x000CFAB1
 //
+// BFME1 left out: it runs RotWK's draw above on BFME1 data (maintenance freeze, stop S-5017). BFME1's own module (read in Open-BFME-1's
+// byte-matched C++, lotrbfme.exe) differs:
+//     - W3DLightDraw ctor:        BFME1 0x007583A0: the same (+0x14 / +0x18 / +0x1C = 0, phase = Random_Float * 30.0, light setup as above)
+//     - doDrawModule:             BFME1 0x00758890 (vtable 0x01122B20 slot 9): the same position, flicker and pulse arithmetic, but the phase
+//                                 steps a fixed 0.2 a draw and the flicker countdown restarts at 5.0 / FlickerFrequency draws (RotWK: 1 / and
+//                                 LOGICFRAMES_PER_SECOND / FlickerFrequency)
+//     - setHidden:                none of its own: the vtable keeps DrawModule's slots, so stealth does not switch a BFME1 light off
+//
 // INFERENCE (stop S-113): retail draws a drawable once per Display::draw at its 30 FPS limit; the port runs the draw on a 30 Hz client step (at
 // most one draw per client frame, as a slower retail frame draws once too). Random_Float is an MSVCR71 rand() of the light draws' own (retail
 // shares the process's), so the phases and flicker targets follow retail's arithmetic but not its sequence.
