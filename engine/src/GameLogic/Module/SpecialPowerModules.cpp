@@ -35,6 +35,9 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Economy.h"
 #include "GameLogic/AI/AIGroup.h"
+#include "GameLogic/AI/AIPathfind.h"
+#include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "GameLogic/AttributeModifiers.h"
@@ -1161,18 +1164,18 @@ const ObjectCreationList *OCLSpecialPower::pickOCL() const
 	return TheObjectCreationListStore ? TheObjectCreationListStore->findObjectCreationList(oclName) : nullptr;
 }
 
-void OCLSpecialPower::createOCL(const ObjectCreationList *ocl, const Coord3D &where, bool hasSecondary)
+void OCLSpecialPower::createOCL(const ObjectCreationList *ocl, const Coord3D &where, const Coord3D *secondary, bool countUnportedSecondary)
 {
 	if (!ocl)
 	{
 		return; // RW 0x8C7690: no list, nothing made
 	}
-	if (hasSecondary)
+	if (countUnportedSecondary)
 	{
 		++m_unported; // the OCL's secondary position (RW 0x5F00CA's third argument) is not handed to the CreateObject port (S-530)
 	}
 	Object *obj = getObject();
-	for (Object *o : ocl->create(obj->logic(), obj, where))
+	for (Object *o : ocl->create(obj->logic(), obj, where, secondary))
 	{
 		m_created.push_back(o->getID());
 	}
@@ -1184,7 +1187,7 @@ void OCLSpecialPower::doSpecialPower(unsigned options)
 	m_created.clear();
 	const Coord3D pos = *getObject()->getPosition();
 	baseDo(&pos, nullptr, options);
-	createOCL(pickOCL(), pos, false);
+	createOCL(pickOCL(), pos);
 }
 
 // RW 0x8C73D7: doSpecialPowerAtLocation at the target's position (vslot 0x30)
@@ -1197,33 +1200,91 @@ void OCLSpecialPower::doSpecialPowerAtObject(Object *target, unsigned options)
 	}
 }
 
-// RW 0x8C75D8: the base at the location, the OCL (RW 0x8C7393), the CreateLocation switch (RW 0x8C7623, table RW 0xDB32D8), then the UpgradeName grant
+// RW 0x8C75D8 / BFME2 0x8C3365: the base at the location, the OCL (RW 0x8C7393), the CreateLocation switch (RW 0x8C7623, table RW 0x8C79F3), then the UpgradeName grant
 void OCLSpecialPower::doSpecialPowerAtLocation(const Coord3D &loc, unsigned options)
 {
 	m_created.clear();
 	Object *obj = getObject();
 	baseDo(&loc, nullptr, options);
 	const ObjectCreationList *ocl = pickOCL();
+	auto resolveEdge = [&](const Coord3D &ref, bool farthest, bool raiseAbove, Coord3D &edge) -> bool {
+		GameLogic &logic = obj->logic();
+		const TerrainLogic *terrain = logic.terrain();
+		const size_t boundary = (size_t)logic.activeBoundary();
+		const bool ok = terrain && (farthest ? terrain->findFarthestEdgePoint(boundary, ref, edge) : terrain->findClosestEdgePoint(boundary, ref, edge));
+		if (!ok)
+		{
+			logic.reportError("OCLSpecialPower RW 0x8C75D8: map-edge CreateLocation on a game without an active map boundary or non-finite reference position");
+			return false;
+		}
+		if (raiseAbove)
+		{
+			// RW 0x008C7759 .. 0x008C776F / BFME2 0x008C34E5 .. 0x008C34FB: retail adds 300.0f (RW 0x00BD9E90) BEFORE adjustToNearestValidCell,
+			// so when adjustToNearestValidCell succeeds it resets z to ground height (TerrainLogic vslot 0x1C), keeping z + 300 only if the edge falls outside the grid.
+			edge.z = SimMath::addf32(edge.z, 300.0f);
+		}
+		if (AIWorld *ai = logic.aiWorld())
+		{
+			ai->pathfinder().adjustToNearestValidCell(&edge); // RW 0x006EF173 / BFME2 0x006EDDA9
+		}
+		return true;
+	};
 	switch (m_data->m_createLocation)
 	{
+	case 0: // CREATE_AT_EDGE_NEAR_SOURCE (RW 0x008C762A / BFME2 0x008C33B7)
+	{
+		Coord3D edge;
+		if (resolveEdge(*obj->getPosition(), false, false, edge))
+		{
+			createOCL(ocl, edge, &loc);
+		}
+		break;
+	}
+	case 1: // CREATE_AT_EDGE_NEAR_TARGET (RW 0x008C7661 / BFME2 0x008C33EE: secondary = nullptr)
+	{
+		Coord3D edge;
+		if (resolveEdge(loc, false, false, edge))
+		{
+			createOCL(ocl, edge, nullptr);
+		}
+		break;
+	}
+	case 2: // CREATE_AT_EDGE_NEAR_TARGET_AND_MOVE_TO_LOCATION (RW 0x008C7727 / BFME2 0x008C34B4: Dragon Strike)
+	{
+		Coord3D edge;
+		if (resolveEdge(loc, false, false, edge))
+		{
+			createOCL(ocl, edge, &loc);
+		}
+		break;
+	}
 	case 3: // CREATE_AT_LOCATION
-		createOCL(ocl, loc, false);
+		createOCL(ocl, loc);
 		break;
 	case 4: // USE_OWNER_OBJECT (RW 0x8C7660: RW 0x5F006B with the object, the location twice)
-		createOCL(ocl, loc, true);
+		createOCL(ocl, loc, nullptr, true);
 		break;
 	case 5: // CREATE_ABOVE_LOCATION: z + 300.0f (RW 0xBD9E90; an SSE single add)
 	{
 		Coord3D p = loc;
 		p.z = SimMath::addf32(p.z, 300.0f);
-		createOCL(ocl, p, false);
+		createOCL(ocl, p);
+		break;
+	}
+	case 6: // CREATE_AT_EDGE_FARTHEST_FROM_TARGET (RW 0x008C773C / BFME2 0x008C34C9)
+	{
+		Coord3D edge;
+		if (resolveEdge(loc, true, true, edge))
+		{
+			createOCL(ocl, edge, &loc);
+		}
 		break;
 	}
 	case 8: // USE_SECONDARY_OBJECT_LOCATION (RW 0x8C78A4)
 	{
 		if (!m_data->m_nearestSecondaryObjectFilter)
 		{
-			createOCL(ocl, loc, false); // RW 0x8C78B6: no valid filter: at the location
+			createOCL(ocl, loc); // RW 0x8C78B6: no valid filter: at the location
 			break;
 		}
 		// RW 0x8C7988 .. 0x8C79BB: ThePartitionManager's closest object to the location (range FLT_MAX, RW 0xBD1910; distance type 0) that the filter allows
@@ -1231,21 +1292,12 @@ void OCLSpecialPower::doSpecialPowerAtLocation(const Coord3D &loc, unsigned opti
 		Player *p = obj->getControllingPlayer();
 		PartitionFilterFn allowed([&](Object &o) { return ObjectFilterMatch::allows(obj->logic(), *m_data->m_nearestSecondaryObjectFilter, o, p); });
 		Object *best = obj->logic().partition().getClosestObject(loc, std::numeric_limits<float>::max(), FROM_CENTER_2D, { &allowed });
-		createOCL(ocl, loc, best != nullptr); // RW 0x8C76A0: at the location, the found object's position as the secondary
+		createOCL(ocl, loc, nullptr, best != nullptr); // RW 0x8C76A0: at the location, the found object's position as the secondary
 		m_secondaryUsed = best ? best->getID() : (ObjectID)INVALID_ID;
 		break;
 	}
-	default: // 0, 1, 2, 6: the map edge points (TerrainLogic vslots 0x34 / 0x38, RW 0x6EF173); 7: the army spawn waypoints. Not ported (S-530)
+	default: // 7: USE_ARMY_SPAWN_POINT (army spawn waypoints). Not ported (S-530)
 		++m_unported;
-		if (m_data->m_createLocation == 2)
-		{
-			// lane SPELL-3 (stop S-931): CREATE_AT_EDGE_NEAR_TARGET_AND_MOVE_TO_LOCATION (RW 0x8C7727: the edge point nearest the target, TerrainLogic vslot 0x34,
-			// adjusted by the pathfinder RW 0x6EF173; the OCL made there with the target as its secondary position, RW 0x5F00CA) is the spell book's Dragon Strike:
-			// its dragon's flight needs the OCL's IssueMoveAfterCreation / MoveUsesStrafeUpdate (RW 0x5F27F1 .. 0x5F28C3), StrafeAreaUpdate (RW 0x7A82AF / 0x7A8368)
-			// and GiantBirdAIUpdate's aircraft interface (AIUpdateInterface vslots 0x188 / 0x1B8 / 0x238), none of them ported
-			obj->logic().noteStop("[S-931] OCLSpecialPower CREATE_AT_EDGE_NEAR_TARGET_AND_MOVE_TO_LOCATION (Dragon Strike): the edge spawn, the OCL's strafe move, "
-								  "StrafeAreaUpdate and GiantBirdAIUpdate's aircraft interface are not ported: nothing is made");
-		}
 		break;
 	}
 	SpecialPowerModules::grantPlayerUpgrades(*obj, m_data->m_upgradeNames);

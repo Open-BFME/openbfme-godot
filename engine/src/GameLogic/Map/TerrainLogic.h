@@ -93,6 +93,10 @@ public:
 	// ([0, maxX] x [0, maxY], tie-break top -> right -> bottom -> left) onto that edge and sets
 	// z = getGroundHeight(x, y). False (leaving `out` unchanged) if `boundary` does not exist.
 	bool findClosestEdgePoint(size_t boundary, const Coord3D &closestTo, Coord3D &out) const;
+	// RW 0x0067DA48 (W3DTerrainLogic vtable 0xBDB810 slot 0x38) / BFME2 0x0067D6DF (ZH TerrainLogic::findFarthestEdgePoint):
+	// picks the corner of `boundary` ([0, maxX] x [0, maxY]) farthest from `farthestFrom` on each axis
+	// (midX > x ? maxX : 0.0f, midY > y ? maxY : 0.0f) and sets z = getGroundHeight(x, y).
+	bool findFarthestEdgePoint(size_t boundary, const Coord3D &farthestFrom, Coord3D &out) const;
 	// lane HUD-7: RotWK's getExtent (W3DTerrainLogic vtable RW 0xBDB810 slot 0x24, RW 0x4626A3; caveat S-001): lo (0, 0), hi the LARGEST x and the largest y over
 	// every boundary (each compared as a float, then times 10.0f, RW 0xBD83D8), not the active one as ZH. False without boundaries (RotWK: hi (0, 0)).
 	bool getLargestExtent(float &maxX, float &maxY) const;

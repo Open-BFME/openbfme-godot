@@ -516,7 +516,7 @@ StopSpecialPower	Behavior	ported
 
 StoreObjectsSpecialPower	Behavior	ported
 
-StrafeAreaUpdate	Behavior	missing
+StrafeAreaUpdate	Behavior	ported
 
 StructureBody	Behavior	ported
 

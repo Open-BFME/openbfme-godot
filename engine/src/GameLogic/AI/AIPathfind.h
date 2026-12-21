@@ -60,8 +60,9 @@ struct PathfindConfig
 	float castleSiegeStandBackDistance = 0.0f; // AIData CastleSiegeStandBackDistance (RW AIData +0xD4, row RW 0xC1CF00): RW 0x7463E8's extra back-off (lane PHYS-1)
 	bool attackUsesLineOfSight = false; // AIData AttackUsesLineOfSight (RW AIData +0x67, row RW 0xC1CCA0, parseBool): the attack view test RW 0x6F4557 (lane ATTACKPATH-1)
 	int findAttackPathLimit = 0;       // GameData MaxCellsFindAttackPath (+0x1214, row RW 0xC01190): the cells findAttackPath RW 0x6FC18E expands (lane PHYS-1)
-	int adjustToPossibleLimit = 0;     // GameData MaxCellsAdjustToPossibleDestination
-	int examineTowardsGoalLimit = 0;   // GameData MaxCellsToExamineTowardsGoal (+0x121C): the cells the straight-line shortcut may visit per search
+	int adjustToPossibleLimit = 0;       // GameData MaxCellsAdjustToPossibleDestination
+	int adjustToNearestValidCellLimit = 400; // GameData MaxCellsAdjustToNearestValidCell (+0x1208, row RW 0x00C01160; ctor RW 0x006439E6 = 400)
+	int examineTowardsGoalLimit = 0;     // GameData MaxCellsToExamineTowardsGoal (+0x121C): the cells the straight-line shortcut may visit per search
 	// GameData PlanningModeEnabled (RW GameData + 0x11CA, field row RW 0xBFF710, parseBool RW 0x42E558; lane MOVE-3): MSG_DO_MOVETO / MSG_DO_ATTACKMOVETO go to the
 	// group manager's move order while set. The GameData constructor sets it (RW 0x643982), so it is Yes unless the INI says otherwise (retail never names it)
 	bool planningModeEnabled = true;
@@ -1114,6 +1115,9 @@ public:
 	// RW 0x6FE456 (ring search 0x6FA2A4, checkForAdjust 0x6F66D9)
 	bool adjustDestination(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest, const Coord3D *groupDest = nullptr);
 	bool adjustToPossibleDestination(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest);
+	// RW 0x006EF173 / BFME2 0x006EDDA9: IterateCircular1 (RW 0x006EC56B, budget MaxCellsAdjustToNearestValidCell) with predicate RW 0x006E88B1;
+	// snaps `pos` to (fx*10 + 1.0f, fy*10 + 1.0f, getGroundHeight). Returns false (leaving `pos` unchanged) if out of bounds or no cell found.
+	bool adjustToNearestValidCell(Coord3D *pos);
 
 	// ---- the search ----
 	// RW findPath 0x6FE7FE / internalFindPath 0x6FD06F: a short valid path between the locations, or null. `partial` (may be

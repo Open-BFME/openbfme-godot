@@ -28,6 +28,7 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/CastleModules.h"
 #include "GameLogic/Module/ExtraUpdateModules.h"
+#include "GameLogic/Module/StrafeAreaUpdate.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/SpellBookPowers.h"
 #include "GameLogic/Module/SpellEffectModules.h"
@@ -645,7 +646,7 @@ TEST_CASE("SPELL-3 retail: area damage: Earthquake makes its six ground pieces, 
 	CHECK(after < before);
 }
 
-TEST_CASE("SPELL-3 retail: Dragon Strike (S-931): the map-edge strafe run is not ported; the cast takes its recharge, makes nothing and notes the stop")
+TEST_CASE("SPELL-3 retail: Dragon Strike (S-931): spawns at the map edge, sweeps fire over enemies at target, and fades out at the opposite edge")
 {
 	OPENBFME_REQUIRE_START(shared);
 	auto ctx = shared->world->enterContext();
@@ -653,17 +654,69 @@ TEST_CASE("SPELL-3 retail: Dragon Strike (S-931): the map-edge strafe run is not
 	const SpecialPowerTemplate *strike = g.grant("SpellBookDragonStrike");
 	const OCLSpecialPower *ocl = oclOf(g, strike);
 	REQUIRE(ocl);
+	const Coord3D target{ 3000.0f, 3000.0f, 0.0f };
+	std::vector<Object *> foes;
+	std::vector<ObjectID> foeIds;
+	for (int i = 0; i < 6; ++i)
+	{
+		Object *o = g.place("GondorFighter", 1, target.x - 50.0f + 20.0f * (float)i, target.y);
+		foes.push_back(o);
+		foeIds.push_back(o->getID());
+	}
+	const float healthBefore = g.health(foes);
 	const unsigned long long before = ocl->unportedEffects();
-	g.castAt(strike, Coord3D{ 3000.0f, 3000.0f, 0.0f });
-	CHECK(ocl->created().empty());
-	CHECK(ocl->unportedEffects() == before + 1u);
+	g.castAt(strike, target);
+	CHECK(ocl->unportedEffects() == before);
 	CHECK(ocl->getPercentReady() < 1.0f); // the recharge started
+	REQUIRE(ocl->created().size() == 1u);
+	const ObjectID dragonId = ocl->created().front();
+	Object *dragon = g.logic->findObjectByID(dragonId);
+	REQUIRE(dragon != nullptr);
+	bool sawStrafing = false;
+	bool sawExiting = false;
+	bool dragonDead = false;
+	for (int f = 0; f < 800; ++f)
+	{
+		g.logic->runLogicFrame();
+		dragon = g.logic->findObjectByID(dragonId);
+		if (!dragon || dragon->isEffectivelyDead())
+		{
+			dragonDead = true;
+			break;
+		}
+		if (const StrafeAreaUpdate *strafe = StrafeAreaUpdate::findOn(*dragon))
+		{
+			if (strafe->state() == 1)
+			{
+				sawStrafing = true;
+			}
+			else if (strafe->state() == 2)
+			{
+				sawExiting = true;
+			}
+		}
+	}
+	foes.clear();
+	for (ObjectID id : foeIds)
+	{
+		if (Object *o = g.logic->findObjectByID(id))
+		{
+			foes.push_back(o);
+		}
+	}
+	const float healthAfter = g.health(foes);
+	MESSAGE("SPELL-3 dragon strike: sawStrafing=" << sawStrafing << " sawExiting=" << sawExiting << " dead=" << dragonDead
+		<< " enemy health " << healthBefore << " -> " << healthAfter);
+	CHECK(sawStrafing);
+	CHECK(sawExiting);
+	CHECK(dragonDead);
+	CHECK(healthAfter < healthBefore); // tolerance: dragon fire damages/kills enemy infantry along the sweep path
 	bool noted = false;
 	for (const std::string &l : g.logic->report().stops)
 	{
 		noted = noted || l.rfind("[S-931]", 0) == 0;
 	}
-	CHECK(noted);
+	CHECK_FALSE(noted);
 }
 
 TEST_CASE("SPELL-3 retail (review r1): a camouflaged unit loses its cover when Devastation fells its grove (the stealth tree query reads the live tree list)")
