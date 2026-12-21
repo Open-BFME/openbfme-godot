@@ -247,6 +247,10 @@ AptMatrix baseOf(std::vector<Clip> &moved, AptCharacterInst &inst)
 template <class Clip>
 void write(std::vector<Clip> &moved, AptCharacterInst &inst, const AptMatrix &base, const AptMatrix &to)
 {
+	if (!sameMatrix(inst.matrix, to))
+	{
+		inst.apt().markVisualDirty();
+	}
 	inst.matrix = to;
 	for (Clip &m : moved)
 	{
@@ -454,9 +458,10 @@ void AptMainMenu::updateExtraRows()
 	hidden = isRow(hidden) && baseOf(moved, *hidden).ty < belowBase.ty ? hidden : nullptr;
 	const float hiddenTy = hidden ? baseOf(moved, *hidden).ty : 0.0f;
 	const float grow = (hidden ? 1.0f : 2.0f) * step;
-	if (hidden)
+	if (hidden && hidden->visible)
 	{
 		hidden->visible = false;
+		windows().apt().markVisualDirty();
 	}
 	// the rows above the insertion row move up two places
 	float rowsTop = 0;
@@ -489,6 +494,12 @@ void AptMainMenu::updateExtraRows()
 		}
 		AptMatrix to = sourceBase;
 		to.ty = belowBase.ty + (float)(i + 1) * step;
+		const bool colorChanged = !std::equal(added[i]->color.mul, added[i]->color.mul + 4, source->color.mul) ||
+			!std::equal(added[i]->color.add, added[i]->color.add + 4, source->color.add);
+		if (!sameMatrix(added[i]->matrix, to) || added[i]->visible != source->visible || colorChanged)
+		{
+			windows().apt().markVisualDirty();
+		}
 		added[i]->matrix = to;
 		added[i]->visible = source->visible;
 		added[i]->color = source->color;

@@ -460,6 +460,7 @@ bool AptCharacterInst::setProperty(const std::string &n, const AptValue &value)
 	{
 		return false;
 	}
+	m_apt.markVisualDirty();
 	if (n == "enabled")
 	{
 		enabled = value.toBoolean(7);
@@ -651,6 +652,7 @@ bool AptCharacterInst::getOwn(const std::string &name, AptValue &out) const
 
 void AptCharacterInst::setOwn(const std::string &name, const AptValue &value)
 {
+	m_apt.markVisualDirty();
 	if (setProperty(lowerName(name), value))
 	{
 		return;
@@ -661,6 +663,7 @@ void AptCharacterInst::setOwn(const std::string &name, const AptValue &value)
 void AptCharacterInst::destroy(bool)
 {
 	m_defined = false;
+	m_apt.markVisualDirty();
 	m_apt.clearTimersOf(this);
 	m_apt.noteInstanceDestroyed(this);
 }
@@ -737,6 +740,7 @@ void AptSpriteInst::reorderChild(AptCharacterInst *child, int newDepth)
 	unlinkChild(child);
 	child->m_depth = newDepth;
 	insertChild(child);
+	m_apt.markVisualDirty();
 }
 
 void AptSpriteInst::unlinkChild(AptCharacterInst *inst)
@@ -914,6 +918,7 @@ void AptSpriteInst::gotoFrame(int target)
 	{
 		return; // 0x00AE2C60..0x00AE2C79: out of range or already there: nothing happens (not even the frame actions)
 	}
+	m_apt.markVisualDirty();
 	if (target == frame + 1)
 	{
 		frame = target;
@@ -1286,6 +1291,7 @@ void AptSpriteInst::applyPlaceFields(AptCharacterInst &inst, const AptPlaceObjec
 	{
 		registerName(inst, place.name); // 0x00AF8977: a move with a name renames
 	}
+	m_apt.markVisualDirty();
 }
 
 AptCharacterInst *AptSpriteInst::placeObject(const AptPlaceObject &place, const AptFile &placeFile, const std::shared_ptr<const AptFile> &placeFileShared)
@@ -1401,6 +1407,7 @@ AptCharacterInst *AptSpriteInst::attachCharacter(const AptCharRef &refIn, const 
 	inst->m_depth = depth;
 	insertChild(inst);
 	registerName(*inst, name);
+	m_apt.markVisualDirty();
 	if (inst->type() == Type::Sprite || inst->type() == Type::Button)
 	{
 		m_apt.noteNewInstance(inst);
@@ -1456,6 +1463,7 @@ AptSpriteInst *AptSpriteInst::createEmptyClip(const std::string &name, int depth
 	s->setProto(m_apt.movieClipPrototype());
 	insertChild(s);
 	registerName(*s, name);
+	m_apt.markVisualDirty();
 	return s;
 }
 
@@ -1651,6 +1659,7 @@ void AptSpriteInst::becomeMovie(const std::shared_ptr<const AptFile> &movie)
 	m_defined = true;
 	eventFlags = 0;
 	clipEvents.clear();
+	m_apt.markVisualDirty();
 }
 
 void AptSpriteInst::unloadContent()
@@ -1669,6 +1678,7 @@ void AptSpriteInst::unloadContent()
 	{
 		deleteOwn(n);
 	}
+	m_apt.markVisualDirty();
 }
 
 bool AptSpriteInst::contentBounds(float &x0, float &y0, float &x1, float &y1) const
@@ -1770,16 +1780,19 @@ void AptTextInst::setOwn(const std::string &name, const AptValue &value)
 	{
 		text = value.toString();
 		textAssigned = true;
+		m_apt.markVisualDirty();
 		return;
 	}
 	if (n == "variable")
 	{
 		variable = value.toString();
+		m_apt.markVisualDirty();
 		return;
 	}
 	if (n == "textcolor")
 	{
 		colorArgb = (std::uint32_t)value.toInteger() | 0xFF000000u; // 0x00AEEB20..0x00AEEB3B: alpha is forced to 255
+		m_apt.markVisualDirty();
 		return;
 	}
 	AptCharacterInst::setOwn(name, value);

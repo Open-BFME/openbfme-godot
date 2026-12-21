@@ -470,17 +470,22 @@ public:
 	};
 	std::uint32_t addButton(const std::vector<std::pair<std::uint32_t, std::uint32_t>> &recordsMaskChar, const std::vector<ButtonAction> &actions)
 	{
+		return addButtonMesh(recordsMaskChar, actions, { 0, 0, 10, 0, 10, 10, 0, 10 }, { 0, 1, 2, 0, 2, 3 });
+	}
+	std::uint32_t addButtonMesh(const std::vector<std::pair<std::uint32_t, std::uint32_t>> &recordsMaskChar, const std::vector<ButtonAction> &actions,
+		const std::vector<float> &verts, const std::vector<std::uint16_t> &tris)
+	{
 		std::uint32_t vtx = structAt();
-		float v[8] = { 0, 0, 10, 0, 10, 10, 0, 10 };
-		for (float f : v)
+		for (float f : verts)
 		{
 			emit32(floatBits(f));
 		}
 		std::uint32_t tri = structAt();
-		std::uint16_t t[6] = { 0, 1, 2, 0, 2, 3 };
-		for (int i = 0; i < 6; i += 2)
+		for (std::size_t i = 0; i < tris.size(); i += 2)
 		{
-			emit32((std::uint32_t)t[i] | ((std::uint32_t)t[i + 1] << 16));
+			const std::uint32_t lo = tris[i];
+			const std::uint32_t hi = (i + 1 < tris.size()) ? tris[i + 1] : 0u;
+			emit32(lo | (hi << 16));
 		}
 		std::uint32_t recs = structAt();
 		for (const auto &r : recordsMaskChar)
@@ -516,8 +521,8 @@ public:
 		{
 			emit32(floatBits(f));
 		}
-		emit32(2);   // triangle count
-		emit32(4);   // vertex count
+		emit32((std::uint32_t)(tris.size() / 3));   // triangle count
+		emit32((std::uint32_t)(verts.size() / 2));  // vertex count
 		emit32(vtx);
 		emit32(tri);
 		emit32((std::uint32_t)recordsMaskChar.size());

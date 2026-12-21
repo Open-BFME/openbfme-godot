@@ -317,9 +317,15 @@ void AptTimeLine::frameUpdate()
 			windows().note("extended-layout-error", "missing score player row " + name);
 			return;
 		}
-		row->matrix.ty = m_firstPlayerY + (i - m_firstPlayer) * m_playerStep;
+		const float nextTy = m_firstPlayerY + (i - m_firstPlayer) * m_playerStep;
+		const bool nextVis = standingsVisible && i >= m_firstPlayer && i < m_firstPlayer + LEGACY_MAX_SLOTS;
+		if (row->matrix.ty != nextTy || row->visible != nextVis)
+		{
+			windows().apt().markVisualDirty();
+		}
+		row->matrix.ty = nextTy;
 		row->asChanged = true;
-		row->visible = standingsVisible && i >= m_firstPlayer && i < m_firstPlayer + LEGACY_MAX_SLOTS;
+		row->visible = nextVis;
 	}
 	layer->syncPlacements();
 	m_playerRange->winHide(!standingsVisible);

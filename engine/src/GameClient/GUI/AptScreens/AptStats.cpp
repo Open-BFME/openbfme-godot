@@ -377,6 +377,7 @@ void AptStats::writeCardFields()
 				{
 					t->text = want;
 					t->textAssigned = true;
+					m_windows.apt().markVisualDirty();
 				}
 			}
 		}

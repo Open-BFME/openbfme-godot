@@ -68,6 +68,23 @@ const AptImageMap *Apt::imageMapOf(const std::string &movie)
 	return it->second.get();
 }
 
+const std::vector<const char *> *Apt::exportsFor(const AptFile &file, std::uint32_t characterId)
+{
+	auto fit = m_fileExports.find(&file);
+	if (fit == m_fileExports.end())
+	{
+		auto &byChar = m_fileExports[&file];
+		byChar.reserve(file.exports.size());
+		for (const AptExport &e : file.exports)
+		{
+			byChar[e.characterId].push_back(e.name.c_str());
+		}
+		fit = m_fileExports.find(&file);
+	}
+	auto cit = fit->second.find(characterId);
+	return cit == fit->second.end() ? nullptr : &cit->second;
+}
+
 const AptImageMapEntry *Apt::importedImage(const AptFile &importer, std::uint32_t slot, std::string &movie)
 {
 	for (const AptImport &im : importer.imports)
@@ -175,28 +192,32 @@ void Apt::buildRenderList(AptRenderList &out)
 			}
 		}
 
-		// native component placeholder: an exported symbol the host flags
+		// native component placeholder: an exported symbol the host flags (O(1) per-file index instead of scanning every export per clip)
 		if (inst->charRef().character && inst->charRef().file && inst->type() != AptCharacterInst::Type::Movie)
 		{
 			const AptFile &f = *inst->charRef().file;
-			for (const AptExport &e : f.exports)
+			if (const std::vector<const char *> *names = exportsFor(f, inst->charRef().character->id))
 			{
-				if (e.characterId == inst->charRef().character->id && m_userHost.isComponentSymbol(f.name, e.name))
+				for (const char *sym : *names)
 				{
-					AptRenderCommand cmd = base;
-					cmd.kind = AptRenderCommand::Kind::Placeholder;
-					cmd.symbolMovie = f.name;
-					cmd.symbolName = e.name;
-					float x0, y0, x1, y1;
-					if (inst->contentBounds(x0, y0, x1, y1))
+					const std::string symStr(sym);
+					if (m_userHost.isComponentSymbol(f.name, symStr))
 					{
-						cmd.bounds[0] = x0;
-						cmd.bounds[1] = y0;
-						cmd.bounds[2] = x1;
-						cmd.bounds[3] = y1;
+						AptRenderCommand cmd = base;
+						cmd.kind = AptRenderCommand::Kind::Placeholder;
+						cmd.symbolMovie = f.name;
+						cmd.symbolName = symStr;
+						float x0, y0, x1, y1;
+						if (inst->contentBounds(x0, y0, x1, y1))
+						{
+							cmd.bounds[0] = x0;
+							cmd.bounds[1] = y0;
+							cmd.bounds[2] = x1;
+							cmd.bounds[3] = y1;
+						}
+						out.commands.push_back(std::move(cmd));
+						return;
 					}
-					out.commands.push_back(std::move(cmd));
-					return;
 				}
 			}
 		}
@@ -374,9 +395,8 @@ void Apt::buildRenderList(AptRenderList &out)
 			case AptCharacterInst::Type::Movie:
 			{
 				const AptSpriteInst *s = inst->asSprite();
-				std::vector<AptCharacterInst *> kids = s->children();
 				std::int32_t maskEnd = -1; // the clip depth of the mask in force (-1: none)
-				for (AptCharacterInst *k : kids)
+				for (AptCharacterInst *k : s->children())
 				{
 					if (maskEnd >= 0 && k->depth() > maskEnd)
 					{
@@ -421,8 +441,7 @@ void Apt::buildRenderList(AptRenderList &out)
 			case AptCharacterInst::Type::Button:
 			{
 				AptButtonInst *b = inst->asButton();
-				std::vector<AptCharacterInst *> kids = b->children();
-				for (AptCharacterInst *k : kids)
+				for (AptCharacterInst *k : b->children())
 				{
 					emit(k, M, C, level, childPath(inst, base.path, k));
 				}
@@ -441,4 +460,87 @@ void Apt::buildRenderList(AptRenderList &out)
 		emit(m_levels[lvl], AptMatrix(), AptColorTransform(), lvl, m_levels[lvl] ? m_levels[lvl]->targetPath() : std::string());
 	}
 	out.unverified.assign(unverified.begin(), unverified.end());
+}
+
+bool Apt::findNativePlaceholder(const std::string &symbolName, AptMatrix &outMatrix, float outBounds[4])
+{
+	std::function<bool(AptCharacterInst *, const AptMatrix &)> visit;
+	visit = [&](AptCharacterInst *inst, const AptMatrix &parentM) -> bool {
+		if (!inst || !inst->defined() || !inst->visible)
+		{
+			return false;
+		}
+		const AptMatrix M = parentM.concat(inst->viewportTransform.concat(inst->matrix));
+		if (inst->isSpriteBase() && inst->type() != AptCharacterInst::Type::Movie)
+		{
+			AptValue tag;
+			if (inst->getOwn("_type", tag) && tag.isString())
+			{
+				if (tag.toString() == symbolName)
+				{
+					outMatrix = M;
+					outBounds[0] = 0.0f;
+					outBounds[1] = 0.0f;
+					outBounds[2] = 0.0f;
+					outBounds[3] = 0.0f;
+					float x0, y0, x1, y1;
+					if (inst->contentBounds(x0, y0, x1, y1))
+					{
+						outBounds[0] = x0;
+						outBounds[1] = y0;
+						outBounds[2] = x1;
+						outBounds[3] = y1;
+					}
+					return true;
+				}
+				return false;
+			}
+		}
+		if (inst->charRef().character && inst->charRef().file && inst->type() != AptCharacterInst::Type::Movie)
+		{
+			const AptFile &f = *inst->charRef().file;
+			if (const std::vector<const char *> *names = exportsFor(f, inst->charRef().character->id))
+			{
+				for (const char *sym : *names)
+				{
+					if (m_userHost.isComponentSymbol(f.name, std::string(sym)))
+					{
+						return false;
+					}
+				}
+			}
+		}
+		switch (inst->type())
+		{
+			case AptCharacterInst::Type::Sprite:
+			case AptCharacterInst::Type::Movie:
+				for (AptCharacterInst *k : inst->asSprite()->children())
+				{
+					if (visit(k, M))
+					{
+						return true;
+					}
+				}
+				return false;
+			case AptCharacterInst::Type::Button:
+				for (AptCharacterInst *k : inst->asButton()->children())
+				{
+					if (visit(k, M))
+					{
+						return true;
+					}
+				}
+				return false;
+			default:
+				return false;
+		}
+	};
+	for (const auto &kv : m_levels)
+	{
+		if (visit(kv.second, AptMatrix()))
+		{
+			return true;
+		}
+	}
+	return false;
 }

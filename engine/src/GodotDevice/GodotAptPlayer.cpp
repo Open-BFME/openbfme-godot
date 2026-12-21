@@ -892,6 +892,9 @@ struct AptMenuPlayer::Impl
 	Vector2 lastWindow;
 	bool lastFit = false;
 	bool dirty = true;
+	bool hadGadgets = false;
+	std::uint64_t renderedAptEpoch = 0;
+	std::uint64_t renderedWmEpoch = 0;
 	double carryMs = 0;
 	std::uint64_t frames = 0, steps = 0, rebuilds = 0;
 	std::uint64_t stepUs = 0, listUs = 0, canvasUs = 0, submitUs = 0;
@@ -4002,8 +4005,12 @@ int AptMenuPlayer::tick(double delta)
 	}
 	if (m->external)
 	{
-		// lane HUD-1: the window manager that owns the Apt player is stepped by its owner (InGameHud::update); the picture changes every frame
-		m->dirty = true;
+		// lane HUD-1: the window manager that owns the Apt player is stepped by its owner (InGameHud::update);
+		// rebuild only when APT / WindowManager state or gadgets actually changed since the last render.
+		if (m->A()->visualEpoch() != m->renderedAptEpoch || m->external->visualEpoch() != m->renderedWmEpoch || m->external->hasActiveGadgets() || m->hadGadgets || !m->drawnValid)
+		{
+			m->dirty = true;
+		}
 		m->frames += 1;
 		return 0;
 	}
@@ -4015,15 +4022,15 @@ int AptMenuPlayer::tick(double delta)
 	int stepped = 0;
 	if (m->shell)
 	{
-		// WindowManager::update (retail 0x0046E850): pending pop / loads, focus, the movies, the gadget layer, the screens' updates, the tooltip.  Gadgets change
-		// with input between movie steps, so the canvas is rebuilt on every tick in shell mode.
+		// WindowManager::update (retail 0x0046E850): pending pop / loads, focus, the movies, the gadget layer, the screens' updates, the tooltip.
+		// Rebuild the APT render list / canvas only when the movie actually stepped, window/APT state mutated, or gadgets / tooltips are active.
 		m->shell->wm->update(ms);
 		if (m->shell->strategicHud)
 		{
 			const Vector2 window = windowSize();
 			m->shell->strategicHud->setViewportSize((int)window.x, (int)window.y, m_fit);
 		}
-		stepped = 1;
+		stepped = m->shell->wm->lastAptSteps();
 		if (m->shell->cursorTooltip && m->shell->metrics)
 		{
 			// lane HOVER-1: Mouse::drawTooltip once a frame (RW 0x5EE7A8) at the pointer's stage position
@@ -4035,10 +4042,18 @@ int AptMenuPlayer::tick(double delta)
 				m->dirty = true;
 			}
 		}
+		if (m->A()->visualEpoch() != m->renderedAptEpoch || m->shell->wm->visualEpoch() != m->renderedWmEpoch || m->shell->wm->hasActiveGadgets() || m->hadGadgets || (m->shell->nav && m->shell->nav->hasOverlay()) || m->stillLoadOn || !m->drawnValid)
+		{
+			m->dirty = true;
+		}
 	}
 	else
 	{
 		stepped = m->A()->update(ms);
+		if (m->A()->visualEpoch() != m->renderedAptEpoch)
+		{
+			m->dirty = true;
+		}
 	}
 	m->stepUs += Time::get_singleton()->get_ticks_usec() - t0;
 	m->frames += 1;
@@ -4095,6 +4110,9 @@ void AptMenuPlayer::clearCanvas()
 	}
 	m->items.clear();
 	m->drawnValid = false;
+	m->hadGadgets = false;
+	m->renderedAptEpoch = 0;
+	m->renderedWmEpoch = 0;
 	m->gadgetAnchors.clear(); // lane MENU-1
 	m->drawnBackdrop.clear(); // lane CAMP-2
 	freeItemPool();
@@ -4170,11 +4188,53 @@ void AptMenuPlayer::render(bool force)
 		m->lastWindow = window;
 		m->lastFit = m_fit;
 	}
-	if (!force && !m->dirty)
+	WindowManager *wm = m->external ? m->external : (m->shell ? m->shell->wm.get() : nullptr);
+	const std::uint64_t aptEpoch = m->A()->visualEpoch();
+	const std::uint64_t wmEpoch = wm ? wm->visualEpoch() : 0;
+	const bool navOverlay = m->shell && m->shell->nav && m->shell->nav->hasOverlay();
+	if (!force && !m->dirty && m->drawnValid && aptEpoch == m->renderedAptEpoch && wmEpoch == m->renderedWmEpoch && (!wm || !wm->hasActiveGadgets()) && !m->hadGadgets && !navOverlay && !m->stillLoadOn)
+	{
+		// Nothing in the APT display tree or shell state mutated since the last build: skip buildRenderList / BuildAptCanvas
+		// and only refresh dynamic native / callback placeholders in place. Neither rebuilds nor unchanged_frames increments
+		// so the partial_frames + unchanged_frames == rebuilds invariant stays intact.
+		bool hasNative = false;
+		bool hasCallback = false;
+		for (const Impl::Segment &g : m->segments)
+		{
+			hasNative = hasNative || !g.nativeSlots.empty();
+			hasCallback = hasCallback || !g.callbackSlots.empty();
+		}
+		if ((hasNative && m->nativeHook) || hasCallback)
+		{
+			if (hasNative && m->nativeHook)
+			{
+				m->nativeHook->beginCanvas();
+			}
+			for (size_t i = 0; i < m->segments.size(); ++i)
+			{
+				if (hasNative && m->nativeHook && !m->segments[i].nativeSlots.empty())
+				{
+					redrawNativePlaceholders(i);
+				}
+				if (hasCallback && !m->segments[i].callbackSlots.empty())
+				{
+					redrawCallbackPlaceholders(i);
+				}
+			}
+			if (hasNative && m->nativeHook)
+			{
+				m->nativeHook->endCanvas();
+			}
+		}
+		return;
+	}
+	if (!force && !m->dirty && !m->drawnValid && aptEpoch == m->renderedAptEpoch && wmEpoch == m->renderedWmEpoch)
 	{
 		return;
 	}
 	m->dirty = false;
+	m->renderedAptEpoch = aptEpoch;
+	m->renderedWmEpoch = wmEpoch;
 	// the stage is the lowest loaded level's movie size
 	const std::vector<int> levels = m->A()->loadedLevels();
 	if (levels.empty())
@@ -4249,6 +4309,7 @@ void AptMenuPlayer::render(bool force)
 	{
 		appendTextBadges(rl, m->shell->wm->textBadges(), m->gadgets); // lane PLATFORMICON-1: the icons beside the movie rows' names
 	}
+	m->hadGadgets = haveGadgets && !m->gadgets.commands.empty();
 	// lane HUDREDRAW-1: the list's segments against the ones on screen (AptCanvasPlanRedraw): with the same gadgets on screen, the segments whose ops changed
 	// are drawn again, the others keep their items
 	const std::vector<AptCanvasSegment> segments = AptCanvasSegments(m->list);
@@ -5615,7 +5676,11 @@ void AptMenuPlayer::set_level_visible(int level, bool visible)
 	}
 	if (AptSpriteInst *root = m->A()->level(level))
 	{
-		root->visible = visible;
+		if (root->visible != visible)
+		{
+			root->visible = visible;
+			m->A()->markVisualDirty();
+		}
 		m->dirty = true;
 	}
 }

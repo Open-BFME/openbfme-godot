@@ -29,6 +29,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 class AptInput;
@@ -104,6 +105,9 @@ public:
 	int msPerFrame() const; // of the lowest loaded level; 0 when nothing is loaded
 	std::int64_t clockMs() const { return m_clockMs; }
 	std::uint64_t frameCount() const { return m_frameCount; }
+	// Presentation-only cache invalidation counter: bumped whenever movie state, display lists, or properties mutate.
+	std::uint64_t visualEpoch() const { return m_visualEpoch; }
+	void markVisualDirty() { ++m_visualEpoch; }
 
 	// ---- mouse / stage state ------------------------------------------------------------------------------
 	void mousePosition(float &x, float &y) const { x = m_mouseX; y = m_mouseY; }
@@ -192,6 +196,7 @@ public:
 
 	// Rendering (AptRenderList.h)
 	void buildRenderList(AptRenderList &out);
+	bool findNativePlaceholder(const std::string &symbolName, AptMatrix &outMatrix, float outBounds[4]);
 
 private:
 	friend class AptPlayerHost;
@@ -264,8 +269,13 @@ private:
 	// lane HUD-6: the .dat entry of an image character an import fills (the exporting movie's), its movie in `movie`; null when the slot is no import
 	const AptImageMapEntry *importedImage(const AptFile &importer, std::uint32_t slot, std::string &movie);
 	const AptImageMap *imageMapOf(const std::string &movie);
+	const std::vector<const char *> *exportsFor(const AptFile &file, std::uint32_t characterId);
 	std::size_t m_gcAfter = 4096;
+	std::uint64_t m_visualEpoch = 1;
 	// Component notifications: the export names of a character (static movie data) and the instances the host was told about.
 	std::map<std::pair<const AptFile *, std::uint32_t>, std::vector<std::string>> m_exportNames;
+	// Per-file export index keyed by AptFile* -> characterId -> export names.
+	// Safe lifetime invariant: every loaded AptFile reachable from m_levels is retained in m_keepMovies for the lifetime of Apt.
+	std::unordered_map<const AptFile *, std::unordered_map<std::uint32_t, std::vector<const char *>>> m_fileExports;
 	std::set<AptCharacterInst *> m_componentInstances;
 };

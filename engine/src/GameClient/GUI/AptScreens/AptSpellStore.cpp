@@ -115,8 +115,14 @@ void AptSpellStore::setViewportSize(int width, int height)
 		return;
 	}
 	const float scale = AptWidescreen::correction(stageWidth, stageHeight, width, height, m_squeeze.of(root->timelineFile));
-	root->viewportTransform.a = scale;
-	root->viewportTransform.tx = stageWidth * 0.5f * (1.0f - scale);
+	const float tx = stageWidth * 0.5f * (1.0f - scale);
+	bool changed = false;
+	if (root->viewportTransform.a != scale || root->viewportTransform.tx != tx)
+	{
+		root->viewportTransform.a = scale;
+		root->viewportTransform.tx = tx;
+		changed = true;
+	}
 	// Presentation correction: SpellStore.apt's Title.instance1 contains the stage-wide
 	// banner and translucent shade. Keep that backdrop at its authored stage width;
 	// the title plate, text and the View3D power globe keep the proportional mapping.
@@ -126,7 +132,17 @@ void AptSpellStore::setViewportSize(int width, int height)
 	if (backdrop)
 	{
 		const AptMatrix parent = root->matrix.concat(title->matrix);
-		backdrop->viewportTransform = parent.inverse(nullptr).concat(root->viewportTransform.inverse(nullptr)).concat(parent);
+		const AptMatrix next = parent.inverse(nullptr).concat(root->viewportTransform.inverse(nullptr)).concat(parent);
+		const AptMatrix &cur = backdrop->viewportTransform;
+		if (cur.a != next.a || cur.b != next.b || cur.c != next.c || cur.d != next.d || cur.tx != next.tx || cur.ty != next.ty)
+		{
+			backdrop->viewportTransform = next;
+			changed = true;
+		}
+	}
+	if (changed)
+	{
+		windows().apt().markVisualDirty();
 	}
 }
 
