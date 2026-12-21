@@ -326,6 +326,8 @@ private:
 		bool Rigid = false;             // the mesh is rigid (INSTANCE_CUSTOM.w carries the pivot)
 		uint64_t PackedEpoch = 0;       // lane GPUPERF-2: the InView computation the buffer was packed with (0: none)
 		bool ShadowBoxValid = false;    // ShadowMM already has its culled custom_aabb for the current DrawCulling state
+		std::vector<std::uint32_t> SortBoneChain; // #622: root-to-bone ancestor chain for sorted-draw depth without full CPU pose
+		bool SortBoneChainValid = false;
 	};
 	struct Model
 	{
