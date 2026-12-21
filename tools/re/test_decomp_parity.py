@@ -819,3 +819,99 @@ void LeakCheckModuleData::buildFieldParse(MultiIniFieldParse &p) {
     assert [e["class"] for e in rep["extra_decomp_classes"]] == ["Beta"]
     md = dp.render_markdown(rep)
     assert "| `Beta` | no | 1 | `unverified` | 0 |" in md
+
+
+def test_type_aliases_base_field_inheritance_boilerplate_and_decomp_roots(tmp_path: Path):
+    decomp = tmp_path / "bfme2_rebuild"
+    repo = tmp_path / "repo"
+
+    # Simulate BFME2-Rebuild layout with src/Code, include, and bundled reference/ (Zero Hour)
+    _write(
+        decomp / "include" / "BaseBody.h",
+        """
+class BaseBody {
+public:
+    void GetSnapshotName();
+    void friend_newModuleData();
+    void containSlot11();
+    void rva0045523A();
+    void realMissingMethod();
+};
+""",
+    )
+    _write(
+        decomp / "src" / "Code" / "BaseBody.cpp",
+        """
+static const FieldParse kBase[] = {
+    { "MaxHealth", INI::parseReal, nullptr, 0 },
+    { nullptr, nullptr, nullptr, 0 }
+};
+void BaseBodyModuleData::buildFieldParse(MultiIniFieldParse &p) { p.add(kBase); }
+""",
+    )
+    _write(
+        decomp / "reference" / "ZeroHour" / "Overlord.cpp",
+        """
+static const FieldParse kOverlord[] = { { "ZHOnly", INI::parseInt, nullptr, 0 }, { nullptr, nullptr, nullptr, 0 } };
+void OverlordContainModuleData::buildFieldParse(MultiIniFieldParse &p) { p.add(kOverlord); }
+""",
+    )
+
+    # Engine side: file-local `using Data = ...;` alias + thin subclass inheriting C++ base fields
+    _make_minimal_repo(
+        repo,
+        "BaseBody\tBehavior\tported\nThinBody\tBehavior\tported\n",
+        {
+            "engine/src/GameLogic/Bodies.h": """
+class BaseBody {};
+class ThinBody : public BaseBody {};
+""",
+            "engine/src/GameLogic/Bodies.cpp": """
+using Data = BaseBodyModuleData;
+static const FieldParse kBaseFields[] = {
+    { "MaxHealth", INI::parseReal, nullptr, 0 },
+    { nullptr, nullptr, nullptr, 0 }
+};
+void Data::buildFieldParse(MultiIniFieldParse &p) { p.add(kBaseFields); }
+void BaseBody::tick() {}
+""",
+        },
+    )
+
+    out_json = tmp_path / "out.json"
+    out_md = tmp_path / "out.md"
+    assert dp.main([
+        "--decomp", str(decomp),
+        "--repo", str(repo),
+        "--out-json", str(out_json),
+        "--out-md", str(out_md),
+    ]) == 0
+    data = json.loads(out_json.read_text(encoding="utf-8"))
+    # reference/ZeroHour must be skipped by default
+    assert [e["class"] for e in data["extra_decomp_classes"]] == []
+    # Boilerplate methods filtered by default; only realMissingMethod remains
+    assert data["summary"]["boilerplate_methods_filtered"] == 4
+    base_mod = next(m for m in data["modules"] if m["class"] == "BaseBody")
+    assert base_mod["engine_field_count"] == 1
+    assert base_mod["missing_fields"] == []
+    assert base_mod["missing_methods"] == ["realMissingMethod"]
+    # ThinBody inherits BaseBody's field via C++ base class
+    thin_mod = next(m for m in data["modules"] if m["class"] == "ThinBody")
+    assert thin_mod["engine_field_count"] == 1
+    md = out_md.read_text(encoding="utf-8")
+    assert "SAGE boilerplate/slot methods filtered: **4**" in md
+
+    # --include-boilerplate and --include-reference opt back in
+    out_all = tmp_path / "out_all.json"
+    assert dp.main([
+        "--decomp", str(decomp),
+        "--repo", str(repo),
+        "--include-reference",
+        "--include-boilerplate",
+        "--out-json", str(out_all),
+    ]) == 0
+    data_all = json.loads(out_all.read_text(encoding="utf-8"))
+    assert [e["class"] for e in data_all["extra_decomp_classes"]] == ["OverlordContain"]
+    assert data_all["summary"]["boilerplate_methods_filtered"] == 0
+    base_all = next(m for m in data_all["modules"] if m["class"] == "BaseBody")
+    assert len(base_all["missing_methods"]) == 5
