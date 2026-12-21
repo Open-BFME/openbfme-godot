@@ -15,14 +15,15 @@
 //     (+ 0x1A0) is not written.
 //
 // INFERENCE / NOT PORTED: the port keeps one guard target type (+ 0x54) starting at LOCATION (0), not retail's two starting at NONE (4); this command
-// leaves + 0x54 as it is (the port has no NONE; its only other writer is guardHere, LOCATION unless AREA; no area guard is ported, S-1186). The
-// player's extent clamp has no caller (the players' guard message is not ported): such a call is counted as an unported command and refused. The
-// wake-up after the state change is the port's convention for the AI commands (aiHunt).
+// leaves + 0x54 as it is (the port has no NONE; its only other writer is guardHere, LOCATION unless AREA). The player's extent clamp (RW 0x664A2C /
+// BFME2 0x00664BC2, RVA 0x00264BC2) clamps out-of-bounds CMD_FROM_PLAYER positions to TerrainLogic::findClosestEdgePoint on GameLogic::activeBoundary().
+// The wake-up after the state change is the port's convention for the AI commands (aiHunt).
 
 #include "Common/Team.h"
 #include "GameLogic/AI/AIGarrisonStates.h"
 #include "GameLogic/AI/AIGuard.h"
 #include "GameLogic/Combat/CombatNames.h"
+#include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/GameLogic.h"
@@ -32,11 +33,6 @@
 
 bool AIUpdateInterface::aiGuardPosition(const Coord3D &pos, int mode, CommandSourceType source)
 {
-	if (source == CMD_FROM_PLAYER)
-	{
-		aiUnported("aiGuardPosition from a player (the extent clamp RW 0x664A2C)", source);
-		return false;
-	}
 	if (!acceptCommand(source, 0x1E))
 	{
 		return false; // RW 0x667174
@@ -47,9 +43,30 @@ bool AIUpdateInterface::aiGuardPosition(const Coord3D &pos, int mode, CommandSou
 	{
 		return false; // RW 0x6649D7 .. 0x6649FD
 	}
+	// RW 0x00664A3B..0x00664A90 / BFME2 0x00664BC2 (RVA 0x00264BC2): a player's guard position outside the
+	// strict interior of the active boundary snaps to TerrainLogic::findClosestEdgePoint (RW 0x0067D949 / BFME2 0x0067D5E0).
+	Coord3D guardPos = pos;
+	if (source == CMD_FROM_PLAYER)
+	{
+		const TerrainLogic *terrain = obj.logic().terrain();
+		const int boundary = obj.logic().activeBoundary();
+		if (terrain && boundary >= 0 && !terrain->isInBoundaryNoZ((size_t)boundary, guardPos))
+		{
+			Coord3D clamped{};
+			if (terrain->findClosestEdgePoint((size_t)boundary, guardPos, clamped))
+			{
+				guardPos = clamped;
+			}
+			else
+			{
+				obj.logic().reportError("aiGuardPosition: failed to clamp CMD_FROM_PLAYER location to active boundary");
+				return false;
+			}
+		}
+	}
 	// RW 0x6649FF: + 0x54 becomes LOCATION only when it is NONE, else + 0x50 is written; the port's + 0x54 starts at LOCATION (see the header), so it is
 	// left as it is
-	m_guardLocation = pos;
+	m_guardLocation = guardPos;
 	m_guardMode = mode;
 	m_machine->clear();
 	setLastCommandSource(source);
@@ -131,11 +148,14 @@ bool AIUpdateInterface::aiGuardTeam(const Team &team, int mode, CommandSourceTyp
 	return true;
 }
 
-// RW 0x664B19 privateGuardObject(target, mode, source) (AI vslot 0x100; command 0x1F RW 0x771805: AICommandParms(0x1F, source) (RW 0x7536DD) with the object
-// (parms + 0x14) and the mode (+ 0x34), then aiDoCommand): nothing for a HORDE_MEMBER (status 0x26), an immobile object (RW 0x690E97) or a PROJECTILE
-// (template + 0x10B bit 1); the guard target type OBJECT goes to + 0x54 when it is NONE (4), else to + 0x50; + 0x4C = the mode, + 0x64 = the object's id
-// (Object + 0x74), the machine cleared (vslot 0x14), + 0x48 = the source, setState(0x10, AI_GUARD). The guard team (+ 0x68) and location (+ 0x58) are
-// not written. INFERENCE: "+ 0x54 is NONE" as in aiGuardArea (above).
+// RW 0x664B19 / BFME2 0x00664D0E (RVA 0x00264D0E) privateGuardObject(target, mode, source) (AI vslot 0x100; command 0x1F RW 0x771805:
+// AICommandParms(0x1F, source) (RW 0x7536DD) with the object (parms + 0x14) and the mode (+ 0x34), then aiDoCommand): nothing for a HORDE_MEMBER
+// (status 0x26), an immobile object (RW 0x690E97) or a PROJECTILE (template + 0x10B bit 1); the guard target type OBJECT goes to + 0x54 when it is
+// NONE (4), else to + 0x50; + 0x4C = the mode, + 0x64 = the object's id (Object + 0x74), the machine cleared (vslot 0x14), + 0x48 = the source,
+// setState(0x10, AI_GUARD). The guard team (+ 0x68) and location (+ 0x58) are not written. Note that in both RotWK 2.01 (RW 0x00752DC7) and BFME2
+// 1.06 (BFME2 0x0075135D), AIGuardState::onExit never calls clearGuardTargetType() (only AITunnelNetworkGuardState::onExit at RW 0x00743B6D /
+// BFME2 0x00742120 does), so a unit that already entered guardHere() keeps + 0x54 == GUARDTARGET_LOCATION in retail. INFERENCE: "+ 0x54 is NONE" as
+// in aiGuardArea (above).
 bool AIUpdateInterface::aiGuardObject(const Object &target, int mode, CommandSourceType source)
 {
 	if (!acceptCommand(source, 0x1F))

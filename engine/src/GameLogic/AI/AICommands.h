@@ -50,6 +50,7 @@ public:
 	{
 		unsigned long long attacks = 0, forceAttacks = 0, attackMoves = 0, attackOrdersAccepted = 0; // lane COMBAT-1
 		unsigned long long forceAttackGrounds = 0;                                                  // lane PLAY-2
+		unsigned long long guardPositions = 0, guardObjects = 0;                                    // MSG_DO_GUARD_POSITION / _OBJECT
 		unsigned long long moves = 0, forceMoves = 0, attackMovesAsMoves = 0, waypoints = 0, stops = 0, formationMoves = 0, orientMoves = 0;
 		unsigned long long rejected = 0; // malformed messages (missing arguments, unknown player)
 	};
@@ -61,6 +62,8 @@ private:
 	bool attackObject(GameLogic &logic, const GameMessage &m); // lane COMBAT-1: MSG_DO_ATTACK_OBJECT / MSG_DO_FORCE_ATTACK_OBJECT (ZH AIGroup::groupAttackObject)
 	bool forceAttackGround(GameLogic &logic, const GameMessage &m); // lane PLAY-2: MSG_DO_FORCE_ATTACK_GROUND (RW 0x77AF93)
 	bool stop(GameLogic &logic, const GameMessage &m);
+	bool guardPosition(GameLogic &logic, const GameMessage &m);
+	bool guardObject(GameLogic &logic, const GameMessage &m);
 	bool formationMove(GameLogic &logic, const GameMessage &m);
 	bool moveAndOrientate(GameLogic &logic, const GameMessage &m);
 	bool validPlayer(GameLogic &logic, const GameMessage &m);

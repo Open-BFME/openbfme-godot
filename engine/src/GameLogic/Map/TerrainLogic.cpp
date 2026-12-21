@@ -176,6 +176,65 @@ bool TerrainLogic::getLargestExtent(float &maxX, float &maxY) const
 	return true;
 }
 
+bool TerrainLogic::isInBoundaryNoZ(size_t boundary, const Coord3D &pos) const
+{
+	float maxX = 0.0f, maxY = 0.0f;
+	if (!getExtent(boundary, maxX, maxY))
+	{
+		return false;
+	}
+	// RW 0x00664A4C..0x00664A74 / BFME2 0x00664C48..0x00664C70 (ZH Region3D::isInRegionNoZ): strict interior test.
+	return pos.x > 0.0f && pos.x < maxX && pos.y > 0.0f && pos.y < maxY;
+}
+
+bool TerrainLogic::findClosestEdgePoint(size_t boundary, const Coord3D &closestTo, Coord3D &out) const
+{
+	float maxX = 0.0f, maxY = 0.0f;
+	if (!getExtent(boundary, maxX, maxY) || !std::isfinite(closestTo.x) || !std::isfinite(closestTo.y))
+	{
+		return false;
+	}
+	// RW 0x0067D961..0x0067D9B1 / BFME2 0x0067D5E0 (RVA 0x0027D5E0, tier A): fld a; fsub b (x87 PC24),
+	// fstp qword, MSVCR71 fabs (RW 0xA3CF8A), fstp dword; order: top (lo.y=0), right (hi.x), bottom (hi.y), left (lo.x=0).
+	auto dist = [](float a, float b) { return SimMath::fstpDword(SimMath::absD(SimMath::pc24SubW((double)a, (double)b))); };
+	const float distances[4] = {
+		dist(closestTo.y, 0.0f),
+		dist(closestTo.x, maxX),
+		dist(closestTo.y, maxY),
+		dist(closestTo.x, 0.0f),
+	};
+	float bestDistance = distances[0];
+	int bestIndex = 0;
+	for (int i = 1; i < 4; ++i)
+	{
+		if (distances[i] < bestDistance)
+		{
+			bestDistance = distances[i];
+			bestIndex = i;
+		}
+	}
+	Coord3D result = closestTo;
+	if (bestIndex == 0)
+	{
+		result.y = 0.0f;
+	}
+	else if (bestIndex == 1)
+	{
+		result.x = maxX;
+	}
+	else if (bestIndex == 2)
+	{
+		result.y = maxY;
+	}
+	else
+	{
+		result.x = 0.0f;
+	}
+	result.z = getGroundHeight(result.x, result.y);
+	out = result;
+	return true;
+}
+
 namespace
 {
 // the line-of-sight walk's cell centre on one axis (SSE: cvtsi2ss, mulss 10, addss 5)

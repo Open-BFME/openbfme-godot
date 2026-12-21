@@ -94,6 +94,10 @@ public:
 	static const char *planningStopLine();
 	// ZH AIGroup::groupIdle
 	void groupIdle(CommandSourceType source);
+	// RW 0x7726F5 / BFME2 0x007703CF (RVA 0x003703CF, tier A): AIGroup::groupGuardPosition
+	void groupGuardPosition(const Coord3D &pos, int mode, CommandSourceType source);
+	// RW 0x772736 / BFME2 0x00770410 (RVA 0x00370410, tier A): AIGroup::groupGuardObject
+	void groupGuardObject(const Object &target, int mode, CommandSourceType source);
 
 	// ---- lane PLAY-2: the force-attack commands (RW 0x77AED3 / 0x77AF93 in GameLogicDispatch RW 0x779A3D) ----
 	// RW 0x76FCBF (BFME2 decomp AIGroup.cpp:AIGroup::isIdle, tier B same-shape): every member's AI is idle or the member is effectively dead

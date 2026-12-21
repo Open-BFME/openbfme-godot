@@ -886,3 +886,27 @@ void AIGroup::clearTemporarySpeedCaps()
 		}
 	}
 }
+
+// RW 0x7726F5 / BFME2 0x007703CF (RVA 0x003703CF, tier A)
+void AIGroup::groupGuardPosition(const Coord3D &pos, int mode, CommandSourceType source)
+{
+	for (Object *o : m_members)
+	{
+		if (AIUpdateInterface *ai = o->getAIUpdateInterface())
+		{
+			ai->aiGuardPosition(pos, mode, source);
+		}
+	}
+}
+
+// RW 0x772736 / BFME2 0x00770410 (RVA 0x00370410, tier A)
+void AIGroup::groupGuardObject(const Object &target, int mode, CommandSourceType source)
+{
+	for (Object *o : m_members)
+	{
+		if (AIUpdateInterface *ai = o->getAIUpdateInterface())
+		{
+			ai->aiGuardObject(target, mode, source);
+		}
+	}
+}
