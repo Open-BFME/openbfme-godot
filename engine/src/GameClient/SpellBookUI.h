@@ -130,7 +130,7 @@ public:
 	bool targeting() const { return m_targeting >= 0; }
 	const Button *targetButton() const;
 	// lane SPELL-4: whether the targeting power may be cast at `where` (RW 0x6A4260 -> RW 0x82DFB7(..., 1)): the valid / invalid hint of the radius cursor.
-	// UNPORTED: the generic tests passed but the power type's own test is not ported (S-1874: the summons' spot test, the building powers, Rebuild's scan);
+	// UNPORTED: the generic tests passed but the power type's own test is not ported (S-1874: remaining unported types 0x27 / 0x38);
 	// stop S-4641: the hint and the click then take it as valid (the cast goes through as before this lane), and the HUD reports the stop
 	enum class Target
 	{

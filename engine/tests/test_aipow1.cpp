@@ -337,7 +337,7 @@ TEST_CASE("AIPOW-1: the ActionManager's per-type tables: RW 0x82D6B1 (targetless
 	}
 	// RW 0x82E8FE: type - 10 above 0x94 -> no; the byte table RW 0x82EE0D picks RW 0x82EDE1's target
 	const std::map<std::uint32_t, int> targets = { { 0x82E23Fu, 0 }, { 0x82E91Au, 1 }, { 0x82ED8Eu, 2 }, { 0x82ED95u, 3 }, { 0x82EC27u, 4 }, { 0x82ED67u, 5 },
-		                                           { 0x82EDBCu, 6 }, { 0x82E93Cu, 6 }, { 0x82EA58u, 7 }, { 0x82EB27u, 8 } };
+		                                           { 0x82EDBCu, 6 }, { 0x82E93Cu, 9 }, { 0x82EA58u, 7 }, { 0x82EB27u, 8 } };
 	for (int type = 0; type < 0xA0; ++type)
 	{
 		int expected = 0;
@@ -840,14 +840,14 @@ TEST_CASE("AIPOW-1 r2: the spell book's ASSIST_BATTLE_BUFF (RW 0x9E896E) with it
 	}
 	if (rebuild)
 	{
-		// the rebuild power's type (0x57) is one of S-1874's unported location tests: a wounded structure is chosen, the ActionManager answers no (counted)
+		// Rebuild (type 0x57, RW 0x82E93C / BFME2 0x81DCCE): undamaged fortress -> false; damaged completed allied fortress -> true (no S-1874 unported hit)
 		Object *fortress = firstOf(*a.logic, a.ai, "COMMANDCENTER");
 		REQUIRE(fortress);
 		CHECK(rebuild->decideNow() == false);
 		setHealthRatio(*fortress, 0.4f);
 		const unsigned long long before = ActionManager::stats().unportedTypeTests[0x57];
-		CHECK(rebuild->decideNow() == false);
-		CHECK(ActionManager::stats().unportedTypeTests[0x57] > before);
+		CHECK(rebuild->decideNow() == true);
+		CHECK(ActionManager::stats().unportedTypeTests[0x57] == before);
 	}
 }
 
@@ -1820,9 +1820,9 @@ TEST_CASE("RAI-POW-2: CITADEL (RW 0x9E6CCB) draws its point along the AI base ->
 	CHECK(cit->data()->m_commandButtonName == "Command_SpellBookCitadel");
 	readySpellPower(*book, *cit, a.logic->getFrame());
 	// the body: the target is the enemy record's first DOZER_FACTORY (the human's citadel); the two draws are RW 0x6D332C at "AISpellBookCitadel.cpp"
-	// lines 0x49 / 0x51, both (0, 1), and the point is base + (target - base) * t1 with the perpendicular (t2 * dy, -t2 * dx) offset. The ActionManager's
-	// building-power placement test for type 0x67 is stop S-1874's unported branch (with its forbidden-object filter): it refuses the point, and the
-	// 15 .. 150 walk, so the decision answers no, as it does in this port today
+	// lines 0x49 / 0x51, (0, 1) and (-1, 1), and the point is base + (target - base) * t1 with the perpendicular (t2 * dy, -t2 * dx) offset. For seed 5501
+	// the ported building-power placement test (type 0x67, RW 0x82E2DE / BFME2 0x81D94A) and generic location checks refuse both the point and the 15 .. 150
+	// random walk, so the decision answers no
 	const Coord3D &base = ai->build.startPosition; // RW 0x8F0284 -> RW 0x90CD45
 	const Coord3D &goal = *citadel->getPosition();
 	const float dx = SimMath::subf32(goal.x, base.x), dy = SimMath::subf32(goal.y, base.y), dz = SimMath::subf32(goal.z, base.z);
@@ -1854,7 +1854,7 @@ TEST_CASE("RAI-POW-2: CITADEL (RW 0x9E6CCB) draws its point along the AI base ->
 	CHECK(cit->proposedLocationForTest().x == expected.x);
 	CHECK(cit->proposedLocationForTest().y == expected.y);
 	CHECK(cit->proposedLocationForTest().z == expected.z);
-	CHECK(ActionManager::canDoSpecialPowerAtLocation(*book, *cit->decision()->button, expected) == false); // S-1874: type 0x67 is not ported
+	CHECK(ActionManager::canDoSpecialPowerAtLocation(*book, *cit->decision()->button, expected) == false); // ported 0x67 refuses seed 5501's point
 	CHECK(yes == false);
 	CHECK(log.size() == 4); // the point's two draws, then RW 0xA01C9C's random walk's two: the walk tried and was refused too
 	// a human's spell book never decides (RW 0x6A950B: no skirmish AI for his player)

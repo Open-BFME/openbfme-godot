@@ -8,17 +8,21 @@
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Contain/OpenContainRuntime.h"
+#include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/CastleModules.h"
+#include "GameLogic/Module/NotifyCrushModules.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "Common/Upgrade.h"
 #include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Module/SpecialAbilityModules.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Object/ObjectGeometry.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectFilter.h"
 #include "GameLogic/ObjectFilterMatch.h"
@@ -41,10 +45,10 @@ const char *const kStopRequirements =
 	"[S-1873] the location requirements RW 0x897E01: RW 0x896DB4 (power type 0x20: the object's special ability state, RW 0x68C89B, and its AI's last "
 	"command frame) is not ported (answers no for that type); only SpecialAbilityUpdate answers the special power update interface (vslot 0x64)";
 const char *const kStopTypeTest =
-	"[S-1874] ActionManager RW 0x82DFB7: the per-power-type tests of the building powers (0x52, 0x61, 0x67, 0x6A: RW 0x82E2DE), 0x27 (RW 0x67F52B), 0x38 "
-	"(RW 0x76A247), 0x41 (RW 0x82E252), 0x49 (RW 0x680A75 layer) and 0x57 (the rebuild scan RW 0x82E93C) are not ported, and the summons' spot test (0x55, 0x56, "
-	"0x5B, 0x5D .. 0x5F, 0x73, 0x76, 0x78, 0x7B, 0x7C, 0x7E, 0x96, 0x9A: RW 0x82E586) is ported (lane SUMMONLOC-1: the partition's geometry overlap, distance "
-	"type 4, on the template's shapes, S-1020): the unported types answer no (counted per type)";
+	"[S-1874] ActionManager RW 0x82DFB7: the per-power-type tests of 0x27 (RW 0x67F52B) and 0x38 (RW 0x76A247) are not ported; the summons' spot test "
+	"(0x55, 0x56, 0x5B, 0x5D .. 0x5F, 0x73, 0x76, 0x78, 0x7B, 0x7C, 0x7E, 0x96, 0x9A: RW 0x82E586), the building powers (0x52, 0x61, 0x67, 0x6A: RW 0x82E2DE / "
+	"BFME2 0x81D94A), 0x41 (RW 0x82E252 / BFME2 0x81D8BE), 0x49 (RW 0x82E21A / BFME2 0x81D886) and 0x57 Rebuild (RW 0x82E93C / BFME2 0x81DCCE) are ported: "
+	"the remaining unported types answer no (counted per type)";
 
 const char *const kStopObjectTypeTest =
 	"[S-7140] ActionManager::canDoSpecialPowerAtObject (RW 0x82D925, lane MODCOMPAT-MOD1): the per-power-type object tests of the capture types (0x1D "
@@ -253,9 +257,10 @@ enum FinalTest
 	FINAL_NOT_SHROUD,  // RW 0x82ED95: the status is not SHROUDED (2)
 	FINAL_GRID_CLIFF,  // RW 0x82EC27 (0x48 .. 0x4A)
 	FINAL_RANGE,       // RW 0x82ED67 (0x92)
-	FINAL_UNPORTED,    // 0x27, 0x57
+	FINAL_UNPORTED,    // 0x27
 	FINAL_GRID_PLANE,  // RW 0x82EA58 (0x59, 0x68)
-	FINAL_ARMY         // RW 0x82EB27 (0x63)
+	FINAL_ARMY,        // RW 0x82EB27 (0x63)
+	FINAL_REBUILD      // RW 0x82E93C / BFME2 0x81DCCE (0x57)
 };
 
 FinalTest finalTestOf(int type)
@@ -275,8 +280,10 @@ FinalTest finalTestOf(int type)
 		return FINAL_GRID_CLIFF;
 	case 0x92:
 		return FINAL_RANGE;
-	case 0x27: case 0x57:
+	case 0x27:
 		return FINAL_UNPORTED;
+	case 0x57:
+		return FINAL_REBUILD;
 	case 0x59: case 0x68:
 		return FINAL_GRID_PLANE;
 	case 0x63:
@@ -321,6 +328,128 @@ bool hasKindBit(const Object &o, int bit)
 	return bit >= 0 && o.isKindOf((unsigned)bit);
 }
 
+// Shared 0.2*r grid scan of RW 0x82E423 .. 0x82E4FE (building powers) and RW 0x82E753 .. 0x82E815 (summons), identical in BFME2 0x81DA8F .. 0x81DB68:
+// x and y from cvttss2si(loc - r) to cvttss2si(loc + r) stepping by cvttss2si(r * 0.2f + (float)v), refused by thirdPlane (vslot 0x54) or isCliffCell (vslot 0x50).
+bool radiusFifthGridClear(GameLogic &logic, const Coord3D &loc, float r)
+{
+	const PathfindTerrain *terrain = terrainOf(logic);
+	if (!terrain)
+	{
+		throw std::logic_error("ActionManager RW 0x82E477 / 0x82E753: the game has no terrain");
+	}
+	const float stepScale = SimMath::mulf32(r, 0.2f); // RW 0xBDAD78 = 0.2f
+	const int x1 = SimMath::truncToInt32(SimMath::addf32(loc.x, r)), y0 = SimMath::truncToInt32(SimMath::subf32(loc.y, r));
+	const int y1 = SimMath::truncToInt32(SimMath::addf32(loc.y, r)), x0 = SimMath::truncToInt32(SimMath::subf32(loc.x, r));
+	for (int y = y0; y <= y1;)
+	{
+		for (int x = x0; x <= x1;)
+		{
+			const float fx = (float)x, fy = (float)y;
+			if (terrain->thirdPlane(fx, fy) || terrain->isCliffCell(fx, fy))
+			{
+				return false;
+			}
+			const int nx = SimMath::truncToInt32(SimMath::addf32(stepScale, fx));
+			if (nx <= x)
+			{
+				throw std::logic_error("ActionManager RW 0x82E4C1 / 0x82E7F1: a 0.2*r grid step of 0 never ends in retail");
+			}
+			x = nx;
+		}
+		const int ny = SimMath::truncToInt32(SimMath::addf32(stepScale, (float)y));
+		if (ny <= y)
+		{
+			throw std::logic_error("ActionManager RW 0x82E4DF / 0x82E80F: a 0.2*r grid step of 0 never ends in retail");
+		}
+		y = ny;
+	}
+	return true;
+}
+
+const CastleBehavior *findCastleBehavior(const Object &o)
+{
+	for (const std::unique_ptr<BehaviorModule> &m : o.modules())
+	{
+		if (const CastleBehavior *castle = dynamic_cast<const CastleBehavior *>(m.get()))
+		{
+			return castle;
+		}
+	}
+	return nullptr;
+}
+
+// RW 0x82E2DE .. 0x82E541 / BFME2 0x81D94A .. 0x81DBB0 (building powers 0x52, 0x61, 0x67, 0x6A):
+// CYLINDER (height 20.0f RW 0xBDBC6C, radii r = RadiusCursorRadius) at loc, angle 0; STRUCTURE objects (no alive filter in retail) within r + 500.0f
+// (RW 0xBDD97C, FROM_CENTER_3D): with a CastleBehavior (RW 0x68BDA5 / 0x797ED7) reject if MaxCastleRadius + r > dist3D (x87 PC24), else reject if
+// GeometryInfo::collidesWith (RW 0xAD2CE0); then the 0.2*r thirdPlane/cliff grid scan; finally shroud status is CLEAR (0).
+bool buildingSpotClear(Object &obj, const Coord3D &loc, const SpecialPowerTemplate &t)
+{
+	GameLogic &logic = obj.logic();
+	const float r = t.m_radiusCursorRadius;
+	static const int kStructure = kindBit("STRUCTURE");
+	ObjectGeometry::Shape cylShape;
+	cylShape.type = ObjectGeometry::SHAPE_CYLINDER;
+	cylShape.height = 20.0f; // RW 0xBDBC6C / BFME2 0xBC5CCC
+	cylShape.majorRadius = r;
+	cylShape.minorRadius = r;
+	const std::vector<ObjectGeometry::Shape> cyl{ cylShape };
+	PartitionFilterFn structure([](Object &o) { return hasKindBit(o, kStructure); });
+	for (const PartitionHit &h : logic.partition().iterateObjectsInRange(loc, SimMath::addf32(r, 500.0f), FROM_CENTER_3D, { &structure }, ITER_FASTEST))
+	{
+		const Object &c = *h.object;
+		if (const CastleBehavior *castle = findCastleBehavior(c))
+		{
+			if (!castle->data())
+			{
+				throw std::logic_error("ActionManager RW 0x82E388: CastleBehavior has no module data");
+			}
+			const float castleRadius = castle->data()->m_maxCastleRadius;
+			const Coord3D *p = c.getPosition();
+			const double len = SimMath::sqrtPC24((double)SimMath::sumSquares3(SimMath::subf32(loc.x, p->x), SimMath::subf32(loc.y, p->y), SimMath::subf32(loc.z, p->z)));
+			if (SimMath::pc24AddW((double)castleRadius, (double)r) > len)
+			{
+				return false;
+			}
+		}
+		else if (NotifyCrushModules::geometriesOverlap(c.geometryShapes(), *c.getPosition(), c.getOrientation(), cyl, loc, 0.0f))
+		{
+			return false;
+		}
+	}
+	if (!radiusFifthGridClear(logic, loc, r))
+	{
+		return false;
+	}
+	return shroudAt(obj, loc) == CELLSHROUD_CLEAR;
+}
+
+// RW 0x82E93C .. 0x82EA56 / BFME2 0x81DCCE .. 0x81DDE3 (Rebuild 0x57):
+// alive allied STRUCTURE objects within (float)trunc(RadiusCursorRadius) (FROM_CENTER_2D); skip structures under construction (0.0f <= constructionPercent < 99.0f,
+// RW 0xC1B594 / 0xBE49F0); return true if any has body->getMaxHealth() > body->getHealth().
+bool rebuildSpotHasDamagedAlly(Object &obj, const Coord3D &loc, const SpecialPowerTemplate &t)
+{
+	GameLogic &logic = obj.logic();
+	const float r = (float)SimMath::truncToInt32(t.m_radiusCursorRadius);
+	static const int kStructure = kindBit("STRUCTURE");
+	PartitionFilterFn alive([](Object &o) { return !o.isEffectivelyDead(); });
+	PartitionFilterFn structure([](Object &o) { return hasKindBit(o, kStructure); });
+	PartitionFilterFn allied([&](Object &o) { return obj.getRelationship(o) == ALLIES; });
+	for (const PartitionHit &h : logic.partition().iterateObjectsInRange(loc, r, FROM_CENTER_2D, { &alive, &structure, &allied }, ITER_FASTEST))
+	{
+		const float pct = h.object->getConstructionPercent(); // Object + 0x288 (RW) / + 0x280 (BFME2)
+		if (!(pct < 0.0f) && 99.0f > pct)
+		{
+			continue;
+		}
+		const BodyModuleInterface *body = h.object->getBodyModule();
+		if (body && body->getMaxHealth() > body->getHealth())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 // RW 0x82E586 (the summons): RadiusCursorRadius r; the objects overlapping the circle r (distance type 4, RW 0xA39340) that have none of INERT,
 // NO_COLLIDE, IGNORED_IN_GUI, ROCK_VENDOR, TAINTEFFECT (RW 0x6615E5(0, 0x59, 0x1E, 0x2F, 0x88, 0xAF) as the excluded mask of RW 0x445139) and are alive:
 // one that is IMMOBILE or STRUCTURE (RW 0x46E72F(0, 2, 7), any) but neither BASE_SITE nor CRATE, or whose template ShockwaveResistance (+ 0x620) is
@@ -353,14 +482,7 @@ bool summonSpotClear(Object &obj, const Coord3D &loc, const SpecialPowerTemplate
 	PartitionFilterFn baseSite([](Object &o) { return hasKindBit(o, kBaseSite); });
 	for (const PartitionHit &h : logic.partition().iterateObjectsInRange(loc, SimMath::addf32(r, 500.0f), FROM_CENTER_2D, { &baseSite }, ITER_FASTEST))
 	{
-		const CastleBehavior *castle = nullptr; // RW 0x68BDA5 with the CastleBehavior key (RW 0x797AC1)
-		for (const std::unique_ptr<BehaviorModule> &m : h.object->modules())
-		{
-			if ((castle = dynamic_cast<const CastleBehavior *>(m.get())) != nullptr)
-			{
-				break;
-			}
-		}
+		const CastleBehavior *castle = findCastleBehavior(*h.object); // RW 0x68BDA5 with the CastleBehavior key (RW 0x797AC1)
 		if (!castle)
 		{
 			continue;
@@ -374,36 +496,9 @@ bool summonSpotClear(Object &obj, const Coord3D &loc, const SpecialPowerTemplate
 			return false;
 		}
 	}
-	const PathfindTerrain *terrain = terrainOf(logic);
-	if (!terrain)
+	if (!radiusFifthGridClear(logic, loc, r))
 	{
-		throw std::logic_error("ActionManager RW 0x82E753: the game has no terrain");
-	}
-	const float stepScale = SimMath::mulf32(r, 0.2f);
-	const int x1 = SimMath::truncToInt32(SimMath::addf32(loc.x, r)), y0 = SimMath::truncToInt32(SimMath::subf32(loc.y, r));
-	const int y1 = SimMath::truncToInt32(SimMath::addf32(loc.y, r)), x0 = SimMath::truncToInt32(SimMath::subf32(loc.x, r));
-	for (int y = y0; y <= y1;)
-	{
-		for (int x = x0; x <= x1;)
-		{
-			const float fx = (float)x, fy = (float)y;
-			if (terrain->thirdPlane(fx, fy) || terrain->isCliffCell(fx, fy))
-			{
-				return false;
-			}
-			const int nx = SimMath::truncToInt32(SimMath::addf32(stepScale, fx));
-			if (nx <= x)
-			{
-				throw std::logic_error("ActionManager RW 0x82E7F1: a summon grid step of 0 never ends in retail");
-			}
-			x = nx;
-		}
-		const int ny = SimMath::truncToInt32(SimMath::addf32(stepScale, (float)y));
-		if (ny <= y)
-		{
-			throw std::logic_error("ActionManager RW 0x82E80F: a summon grid step of 0 never ends in retail");
-		}
-		y = ny;
+		return false;
 	}
 	return shroudAt(obj, loc) == CELLSHROUD_CLEAR;
 }
@@ -792,14 +887,49 @@ bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialP
 	// RW 0x82E1C2 .. 0x82E8EF: the per-type tests before the final switch
 	switch (type)
 	{
-	case 0x52: case 0x61: case 0x67: case 0x6A: // RW 0x82E2DE (the building powers)
-		return unportedAnswer(unported, logic, type);
+	case 0x52: case 0x61: case 0x67: case 0x6A: // RW 0x82E2DE / BFME2 0x81D94A (the building powers)
+		return buildingSpotClear(obj, loc, t);
 	case 0x55: case 0x56: case 0x5B: case 0x5D: case 0x5E: case 0x5F: case 0x73: case 0x76: case 0x78: case 0x7B: case 0x7C: case 0x7E: case 0x96: case 0x9A:
 		// RW 0x82E586 (the final switch is not reached): its first scan is the partition's geometry overlap (distance type 4, RW 0xA3C7D0 -> RW 0xAD2CE0)
 		return summonSpotClear(obj, loc, t);
-	case 0x41:                                                                          // RW 0x82E252
-	case 0x49:                                                                          // RW 0x82E21A
-		return unportedAnswer(unported, logic, type);
+	case 0x41:
+	{
+		// RW 0x82E252 .. 0x82E2B9 / BFME2 0x81D8BE .. 0x81D928: moduleAllows (already checked above), no STRUCTURE (no alive filter in retail) within obj
+		// boundingCircleRadius (Object + 0xB8, FROM_CENTER_3D), and TheTerrainLogic->getLayerForDestination(nullptr, &loc) == LAYER_GROUND; then falls through
+		// to finalTestOf(0x41) (FINAL_CLEAR).
+		static const int kStructure = kindBit("STRUCTURE");
+		PartitionFilterFn structure([](Object &o) { return hasKindBit(o, kStructure); });
+		if (logic.partition().getClosestObject(loc, CombatQueries::boundingCircleRadius(obj), FROM_CENTER_3D, { &structure }))
+		{
+			return false;
+		}
+		AIWorld *world = logic.aiWorld();
+		if (!world)
+		{
+			throw std::logic_error("ActionManager RW 0x82E2AF: the game has no pathfinder");
+		}
+		if (world->pathfinder().getLayerAt(loc.x, loc.y, loc.z) != LAYER_GROUND)
+		{
+			return false;
+		}
+		break;
+	}
+	case 0x49:
+	{
+		// RW 0x82E21A .. 0x82E239 / BFME2 0x81D886 .. 0x81D8A5: cell at getLayerForDestination(nullptr, &loc) exists and is not type 5 (RW 0x6EAD90);
+		// then falls through to finalTestOf(0x49) (FINAL_GRID_CLIFF).
+		AIWorld *world = logic.aiWorld();
+		if (!world)
+		{
+			throw std::logic_error("ActionManager RW 0x82E232: the game has no pathfinder");
+		}
+		const PathfindCell *cell = world->pathfinder().getCell(world->pathfinder().getLayerAt(loc.x, loc.y, loc.z), &loc);
+		if (!cell || (int)cell->getType() == 5)
+		{
+			return false;
+		}
+		break;
+	}
 	case 0x8C:
 	{
 		// RW 0x82E860 (0x8C): no STRUCTURE (KindOf bit 7, RW 0x444D39(0, 7) / 0x445139) within 1.0 of the location (distance type 0, RW 0xA39090); the
@@ -880,6 +1010,8 @@ bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialP
 		const double r2 = SimMath::pc24MulW((double)t.m_viewObjectRange, (double)t.m_viewObjectRange);
 		return !(r2 < d2);
 	}
+	case FINAL_REBUILD:
+		return rebuildSpotHasDamagedAlly(obj, loc, t);
 	case FINAL_UNPORTED:
 		return unportedAnswer(unported, logic, type);
 	case FINAL_NO:

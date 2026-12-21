@@ -373,8 +373,31 @@ TEST_CASE("SPELL-4 retail: Men of the West: each targeted spell book power aims 
 		const RadiusDecalTemplate *t = templates.find(e.cursor);
 		REQUIRE(t);
 		const float radius = b->power->getRadiusCursorRadius();
+		const bool isRebuild = std::string(e.command) == "Command_SpellBookRebuild";
 		REQUIRE(r.hud->pressSpell(b->index));
 		REQUIRE(r.hud->spellBar().targeting());
+		if (isRebuild)
+		{
+			// RW 0x82E93C (type 0x57): empty ground with no damaged completed allied structure is refused (red)
+			r.rig.lookAt(target);
+			const ICoord2D emptyPx = r.rig.screenOf(target);
+			r.hud->mouseMove(emptyPx.x, emptyPx.y, 0);
+			r.hud->update(0.034);
+			CHECK_FALSE(r.hud->radiusCursor().decal().valid);
+			CHECK(r.hud->radiusCursor().decal().rgb == 0xFF1414u);
+			// Spawn a completed damaged allied farm at target so Rebuild becomes valid there (destroyed by the loop cleanup below)
+			std::string farmErr;
+			Object *farm = r.rig.game->createObject("GondorFarm", r.rig.index(), target, 0.0f, &farmErr);
+			REQUIRE_MESSAGE(farm, farmErr);
+			farm->friend_onBuildComplete();
+			r.frames(12); // advance a logic frame (5 Hz / 60 Hz client) so PartitionManager indexes the new structure at target
+			DamageInfo dmg;
+			dmg.m_input.m_damageType = DAMAGE_UNRESISTABLE;
+			dmg.m_input.m_deathType = DEATH_NORMAL;
+			dmg.m_input.m_amount = 100.0f;
+			farm->attemptDamage(dmg);
+			REQUIRE(farm->getBodyModule()->getHealth() == farm->getBodyModule()->getMaxHealth() - 100.0f);
+		}
 		// aim at a valid spot: the button's template, 2 * RadiusCursorRadius, white, the throb of this client frame, no pointer
 		r.rig.lookAt(target);
 		const ICoord2D px = r.rig.screenOf(target);
@@ -429,7 +452,7 @@ TEST_CASE("SPELL-4 retail: Men of the West: each targeted spell book power aims 
 				logic.destroyObject(o);
 			}
 		}
-		r.frames(2);
+		r.frames(12);
 	}
 	// the powers whose location test is not ported (S-1874) were let through and reported, once each (S-4641)
 	std::vector<std::string> unported;
@@ -443,8 +466,8 @@ TEST_CASE("SPELL-4 retail: Men of the West: each targeted spell book power aims 
 		}
 	}
 	CHECK(s4640 == 1);
-	// (lane SUMMONLOC-1: the summons' spot test runs now: Tom Bombadil and the Hobbit, Rohan and Dunedain allies are tested, not reported)
-	CHECK(unported == std::vector<std::string>{ "SpellBookRebuild", "SpellBookSpawnLoneTower" });
+	// All 11 Men of the West targeted spellbook powers (including Rebuild 0x57 and Lone Tower 0x52) now run their ported retail location tests.
+	CHECK(unported.empty());
 }
 
 // lane SUMMONLOC-1: the summons' spot test (RW 0x82E586, the first scan the partition's geometry overlap RW 0xA3C7D0 -> RW 0xAD2CE0): no live

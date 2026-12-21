@@ -1835,9 +1835,9 @@ static void checkForNewUpgrades(GameLogic &logic, AISkirmishPlayer &ai, Player &
 }
 
 // RW 0x8F0502 (lane AI5, S-413; RotWK only): at + 0x158 (the AI's retryTimer, FPS * 30 at creation) and every 2 seconds after, the player info record's reserve
-// target (+ 0xC -> + 0x18) becomes max(the unit builder's hero cost + 0x48 (unsigned: -1 = none), min(difficulty, 2) * 5000); while it is -1 or the reserve is
-// below it, money * (PercentToSave[phase] / (3 - d)) (x87 at PC24: the quotient, then the product) above 1.0 with more than 2 economy structures is moved from
-// the money into the reserve (ftol, RW 0x99E773 -> RW 0x7B17EF(amount, 0, 1): the withdrawal's sound is the client's)
+// target (+ 0xC -> + 0x18) becomes signed max(the unit builder's hero cost + 0x48 (-1 = none), min(difficulty, 2) * 5000) (RW 0x8F056C: cmp ecx, eax; jg);
+// while it is -1 or the reserve is below it (unsigned), money * (PercentToSave[phase] / (3 - d)) (x87 at PC24: the quotient, then the product) above 1.0 with
+// more than 2 economy structures is moved from the money into the reserve (ftol, RW 0x99E773 -> RW 0x7B17EF(amount, 0, 1): the withdrawal's sound is the client's)
 void AIBaseBuilder::saveMoney(GameLogic &logic, AISkirmishPlayer &ai, Player &player)
 {
 	const std::uint32_t frame = logic.getFrame();
@@ -1850,9 +1850,9 @@ void AIBaseBuilder::saveMoney(GameLogic &logic, AISkirmishPlayer &ai, Player &pl
 	{
 		const int economy = (int)rec->economy().size(); // RW 0x945ADA on + 0xC
 		const int d = player.getSkirmishDifficulty() < 2 ? player.getSkirmishDifficulty() : 2; // RW 0x6AA61B
-		const std::uint32_t cap = (std::uint32_t)(d * 5000);
-		const std::uint32_t heroCost = (std::uint32_t)ai.build.units.heroCost; // AIPlayer + 0x80
-		const std::uint32_t target = heroCost <= cap ? cap : heroCost;
+		const int cap = d * 5000;
+		const int heroCost = ai.build.units.heroCost; // AIPlayer + 0x80 (signed: -1 when no hero is queued)
+		const std::uint32_t target = (std::uint32_t)(heroCost > cap ? heroCost : cap); // RW 0x8F056C .. 0x8F0579: signed cmp + jg
 		rec->setReserveTarget(target);
 		if (target == 0xFFFFFFFFu || rec->reserve() < target)
 		{

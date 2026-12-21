@@ -504,9 +504,9 @@ TEST_CASE("ai5 money saver: every 2 seconds the reserve target is max(hero cost,
 			rec.setReserve(0);
 			player.getMoney()->withdraw(player.getMoney()->countMoney(), false);
 			player.getMoney()->deposit(1000, false);
-			const std::uint32_t heroCost = (std::uint32_t)ai.build.units.heroCost;
-			const std::uint32_t cap = (std::uint32_t)(d * 5000);
-			const std::uint32_t target = heroCost <= cap ? cap : heroCost;
+			const int heroCost = ai.build.units.heroCost;
+			const int cap = d * 5000;
+			const std::uint32_t target = (std::uint32_t)(heroCost > cap ? heroCost : cap);
 			const bool economy = rec.economy().size() > 2u;
 			const float v = SimMath::mulf32(1000.0f, SimMath::divf32(ai.army->percentToSave[ai.build.phase], (float)(3 - d)));
 			const std::uint32_t amount = (1.0f < v && economy) ? SimMath::ftol2Low32((double)v) : 0u;
