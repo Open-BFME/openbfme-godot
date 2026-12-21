@@ -401,7 +401,15 @@ void GameLogic::xferControlBarOverrides(Xfer &x)
 	CommandStore *const commands = commandStore();
 	if (!commands)
 	{
-		throw XferException("the control bar overrides need the world's command store");
+		// a logic without its world's command store (a version 8 save for the active boundary, or a test world) has no overrides: it writes the empty
+		// list and loads only an empty one
+		std::uint32_t none = 0;
+		x.xferUnsignedInt(&none);
+		if (x.isLoading() && none != 0)
+		{
+			throw XferException("the control bar overrides need the world's command store");
+		}
+		return;
 	}
 	// an entry is at least the slot and two string lengths (6 bytes); in memory a map node
 	std::uint32_t n = (std::uint32_t)commands->controlBarOverrides().size();
