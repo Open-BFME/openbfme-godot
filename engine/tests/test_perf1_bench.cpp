@@ -619,6 +619,9 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // pin: AIAttackState::update() dead/fleeing victim delegation (RW 0x00751438 / BFME2 0x0074F758, S-583) and inner-state
 // isGoalObjectDestroyed() checks (RW 0x008DBDFF) keep driving HordeSquishState crush chaining, FinishAttackOnceStarted, and
 // AIMeleeReAcquireState on victim death; big_battle_400 moves from frame 40 and skirmish4_6000 moves from frame 654 (allied_blob_300 unchanged).
+// pin: AIBaseBuilder::saveMoney signed max(heroCost, min(difficulty, 2) * 5000) (RW 0x8F0502 / 0x8F056C cmp+jg, RotWK only)
+// fixes the unsigned cast of heroCost == -1 to 0xFFFFFFFFu that made Skirmish AIs hoard money indefinitely when no hero was queued;
+// skirmish4_6000 moves from frame 148 (retryTimer = 150), while big_battle_400 and allied_blob_300 are unchanged.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
