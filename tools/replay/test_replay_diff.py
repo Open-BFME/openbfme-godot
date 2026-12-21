@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import struct
 import sys
 from pathlib import Path
@@ -509,3 +511,140 @@ def test_truncated_coverage_and_loud_validation_errors(tmp_path: Path, capsys):
     bad_replay.write_bytes(b"NOTABIGFILE")
     assert rd.main(["audit", str(bad_replay), "--repo", str(REPO_ROOT)]) == 1
     assert "Failed to parse retail replay" in capsys.readouterr().err
+
+
+def _make_fake_peer(directory: Path, name: str, script_body: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    impl = directory / f"{name}_impl.py"
+    impl.write_text(script_body, encoding="utf-8")
+    if os.name == "nt":
+        wrapper = directory / f"{name}.cmd"
+        wrapper.write_text(f'@echo off\r\n"{sys.executable}" "{impl}" %*\r\n', encoding="utf-8")
+        return wrapper
+    wrapper = directory / f"{name}.sh"
+    wrapper.write_text(
+        f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(impl))} \"$@\"\n",
+        encoding="utf-8",
+    )
+    wrapper.chmod(0o755)
+    return wrapper
+
+
+def test_run_subcommand_single_and_compare_uber_and_errors(tmp_path: Path, capsys):
+    replay = _build_synthetic_retail_replay(
+        tmp_path / "run_match.BfME2Replay",
+        messages=[
+            _crc_msg(100, 3, 0xAAAA0001),
+            _pack_msg(105, rr.MSG_CLEAR_GAME_DATA, 3, []),
+        ],
+        frame_count=105,
+    )
+    fake_peer = _make_fake_peer(
+        tmp_path / "build_a",
+        "openbfme_peer",
+        """
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+tel = Path(args[args.index("--telemetry") + 1])
+rep = Path(args[args.index("--report") + 1])
+uber = "--uber" in args
+if "--max-frames" in args and args[args.index("--max-frames") + 1] == "999":
+    sys.stderr.write("simulated peer failure\\n")
+    raise SystemExit(2)
+rows = [
+    {"frame": 1, "state_hash": "00000001", "total_objects": 5, "unhandled_commands": 0, "stops_count": 0, "new_stops": [], "players": []},
+    {"frame": 100, "state_hash": "AAAA0002" if uber else "AAAA0001", "total_objects": 6 if uber else 5,
+     "unhandled_commands": 0, "stops_count": 0, "new_stops": [], "players": []},
+]
+tel.write_text("\\n".join(json.dumps(r) for r in rows) + "\\n", encoding="utf-8")
+rep.write_text("retail_replay ok\\n", encoding="utf-8")
+""",
+    )
+
+    out_json = tmp_path / "single.json"
+    out_md = tmp_path / "single.md"
+    out_tel = tmp_path / "single.jsonl"
+    out_rep = tmp_path / "single_report.txt"
+    rc = rd.main([
+        "run", str(replay),
+        "--peer", str(fake_peer),
+        "--telemetry-interval", "25",
+        "--max-frames", "100",
+        "--out-telemetry", str(out_tel),
+        "--out-report", str(out_rep),
+        "--out-json", str(out_json),
+        "--out-md", str(out_md),
+    ])
+    assert rc == 0
+    assert out_tel.is_file()
+    assert out_rep.read_text(encoding="utf-8") == "retail_replay ok\n"
+    single = json.loads(out_json.read_text(encoding="utf-8"))
+    assert single["mode"] == "telemetry_vs_retail"
+    assert single["crc_parity"]["matched_checkpoints"] == 1
+    assert single["crc_parity"]["mismatched_checkpoints"] == 0
+
+    # --compare-uber runs Original vs Enhanced on the same peer and reports frame 100 divergence + retail overlay
+    cmp_json = tmp_path / "cmp.json"
+    cmp_tel_a = tmp_path / "orig.jsonl"
+    cmp_tel_b = tmp_path / "enh.jsonl"
+    rc2 = rd.main([
+        "run", str(replay),
+        "--peer", str(fake_peer),
+        "--compare-uber",
+        "--out-telemetry", str(cmp_tel_a),
+        "--out-telemetry-b", str(cmp_tel_b),
+        "--out-json", str(cmp_json),
+    ])
+    assert rc2 == 0
+    assert cmp_tel_a.is_file() and cmp_tel_b.is_file()
+    cmp_doc = json.loads(cmp_json.read_text(encoding="utf-8"))
+    assert cmp_doc["mode"] == "telemetry_vs_telemetry"
+    assert cmp_doc["label_a"] == "original"
+    assert cmp_doc["label_b"] == "enhanced"
+    assert cmp_doc["first_hash_divergence"] == {"frame": 100, "hash_a": "AAAA0001", "hash_b": "AAAA0002"}
+    assert cmp_doc["retail_crc_parity"]["a"]["matched_checkpoints"] == 1
+    assert cmp_doc["retail_crc_parity"]["b"]["mismatched_checkpoints"] == 1
+
+    # --peer-b with matching filename disambiguates labels automatically
+    fake_peer_b = _make_fake_peer(
+        tmp_path / "build_b",
+        "openbfme_peer",
+        """
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+tel = Path(args[args.index("--telemetry") + 1])
+rep = Path(args[args.index("--report") + 1])
+rows = [
+    {"frame": 1, "state_hash": "00000001", "total_objects": 5, "unhandled_commands": 0, "stops_count": 0, "new_stops": [], "players": []},
+    {"frame": 100, "state_hash": "AAAA0001", "total_objects": 5, "unhandled_commands": 0, "stops_count": 0, "new_stops": [], "players": []},
+]
+tel.write_text("\\n".join(json.dumps(r) for r in rows) + "\\n", encoding="utf-8")
+rep.write_text("peer_b ok\\n", encoding="utf-8")
+""",
+    )
+    pb_json = tmp_path / "pb.json"
+    assert rd.main(["run", str(replay), "--peer", str(fake_peer), "--peer-b", str(fake_peer_b), "--out-json", str(pb_json)]) == 0
+    pb_doc = json.loads(pb_json.read_text(encoding="utf-8"))
+    assert pb_doc["label_a"] == "build_a/openbfme_peer"
+    assert pb_doc["label_b"] == "build_b/openbfme_peer"
+    assert pb_doc["coverage"]["identical_frames"] == 2
+
+    # Non-zero peer exit surfaces as ReplayDiffError (exit 1)
+    assert rd.main(["run", str(replay), "--peer", str(fake_peer), "--max-frames", "999"]) == 1
+    assert "simulated peer failure" in capsys.readouterr().err
+
+    # Invalid flag combinations fail loudly
+    assert rd.main(["run", str(replay), "--peer", str(fake_peer), "--compare-uber", "--uber"]) == 1
+    assert "cannot be combined" in capsys.readouterr().err
+    assert rd.main(["run", str(replay), "--peer", str(fake_peer), "--edition", "bfme2", "--rotwk", str(tmp_path)]) == 1
+    assert "--rotwk cannot be combined" in capsys.readouterr().err
+    assert rd.main(["run", str(replay), "--peer", str(fake_peer), "--compare-uber", "--out-telemetry", str(cmp_tel_a), "--out-telemetry-b", str(cmp_tel_a)]) == 1
+    assert "same path" in capsys.readouterr().err
+    assert rd.main(["run", str(replay), "--peer", str(fake_peer), "--out-telemetry-b", str(tmp_path / "x.jsonl")]) == 1
+    assert "require --compare-uber or --peer-b" in capsys.readouterr().err
+    assert rd.main(["run", str(replay), "--peer", str(fake_peer), "--telemetry-interval", "0"]) == 1
+    assert "--telemetry-interval must be >= 1" in capsys.readouterr().err
+    assert rd.main(["run", str(replay), "--peer", str(tmp_path / "missing_peer")]) == 1
+    assert "binary not found" in capsys.readouterr().err

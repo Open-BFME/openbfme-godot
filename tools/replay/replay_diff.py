@@ -9,6 +9,7 @@ counts, unit positions, or CRC checksums diverge.
 Subcommands:
     python3 tools/replay/replay_diff.py audit <file.BfME2Replay> [--repo DIR] [--out-json F] [--out-md F]
     python3 tools/replay/replay_diff.py diff <a.jsonl> [b.jsonl] [--retail <file.BfME2Replay>] [--out-json F] [--out-md F]
+    python3 tools/replay/replay_diff.py run <file.BfME2Replay> --peer <openbfme_peer> [--compare-uber | --peer-b <peer2>] [--out-json F] [--out-md F]
 
 Stdlib only. Never stores or commits retail bytes.
 """
@@ -19,7 +20,9 @@ import collections
 import json
 import math
 import re
+import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -1240,6 +1243,165 @@ def render_diff_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _invoke_peer_retail_replay(
+    peer: Path,
+    replay_path: Path,
+    telemetry_out: Path,
+    *,
+    rotwk: Path | None = None,
+    bfme2: Path | None = None,
+    edition: str = "rotwk",
+    uber: bool = False,
+    rng: str = "zh",
+    telemetry_interval: int = 50,
+    telemetry_positions: bool = False,
+    max_frames: int | None = None,
+    report_out: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
+    if not peer.is_file():
+        raise ReplayDiffError(f"openbfme_peer binary not found: {peer}")
+    if not replay_path.is_file():
+        raise ReplayDiffError(f"Retail replay file not found: {replay_path}")
+    if telemetry_interval < 1:
+        raise ReplayDiffError(f"--telemetry-interval must be >= 1, got {telemetry_interval}")
+    if max_frames is not None and max_frames < 1:
+        raise ReplayDiffError(f"--max-frames must be >= 1, got {max_frames}")
+    if edition not in ("rotwk", "bfme2"):
+        raise ReplayDiffError(f"--edition must be 'rotwk' or 'bfme2', got {edition!r}")
+    if edition == "bfme2" and rotwk is not None:
+        raise ReplayDiffError("--rotwk cannot be combined with --edition bfme2")
+    if rng not in ("zh", "rotwk"):
+        raise ReplayDiffError(f"--rng must be 'zh' or 'rotwk', got {rng!r}")
+
+    telemetry_out.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [str(peer)]
+    if edition == "bfme2":
+        cmd.append("--edition=bfme2")
+    elif rotwk is not None:
+        cmd.extend(["--rotwk", str(rotwk)])
+    if bfme2 is not None:
+        cmd.extend(["--bfme2", str(bfme2)])
+    if uber:
+        cmd.append("--uber")
+    cmd.extend([
+        "--rng", rng,
+        "--retail-replay", str(replay_path),
+        "--telemetry", str(telemetry_out),
+        "--telemetry-interval", str(telemetry_interval),
+    ])
+    if telemetry_positions:
+        cmd.append("--telemetry-positions")
+    if max_frames is not None:
+        cmd.extend(["--max-frames", str(max_frames)])
+    if report_out is not None:
+        report_out.parent.mkdir(parents=True, exist_ok=True)
+        cmd.extend(["--report", str(report_out)])
+
+    try:
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise ReplayDiffError(f"Failed to execute {peer}: {exc}") from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise ReplayDiffError(
+            f"openbfme_peer ({peer.name}) failed with exit code {proc.returncode}"
+            + (f": {detail}" if detail else "")
+        )
+    return proc
+
+
+def run_retail_replay_diff(
+    replay_path: Path,
+    peer: Path,
+    *,
+    peer_b: Path | None = None,
+    compare_uber: bool = False,
+    rotwk: Path | None = None,
+    bfme2: Path | None = None,
+    edition: str = "rotwk",
+    uber: bool = False,
+    rng: str = "zh",
+    telemetry_interval: int = 50,
+    telemetry_positions: bool = False,
+    max_frames: int | None = None,
+    out_telemetry: Path | None = None,
+    out_telemetry_b: Path | None = None,
+    out_report: Path | None = None,
+    out_report_b: Path | None = None,
+    label_a: str | None = None,
+    label_b: str | None = None,
+) -> dict[str, Any]:
+    """Run openbfme_peer headlessly on a retail .BfME2Replay and diff telemetry against retail (or A vs B)."""
+    if compare_uber and peer_b is not None:
+        raise ReplayDiffError("--compare-uber and --peer-b are mutually exclusive")
+    if compare_uber and uber:
+        raise ReplayDiffError("--compare-uber cannot be combined with --uber")
+    two_run = compare_uber or peer_b is not None
+    if not two_run and (out_telemetry_b is not None or out_report_b is not None):
+        raise ReplayDiffError("--out-telemetry-b / --out-report-b require --compare-uber or --peer-b")
+
+    with tempfile.TemporaryDirectory(prefix="openbfme_replay_diff_") as tmpdir:
+        tmp = Path(tmpdir)
+        tel_a = out_telemetry.resolve() if out_telemetry is not None else tmp / "run_a.jsonl"
+        rep_a = out_report.resolve() if out_report is not None else tmp / "report_a.txt"
+        tel_b = out_telemetry_b.resolve() if out_telemetry_b is not None else tmp / "run_b.jsonl"
+        rep_b = out_report_b.resolve() if out_report_b is not None else tmp / "report_b.txt"
+        if two_run:
+            if tel_a == tel_b:
+                raise ReplayDiffError(f"--out-telemetry and --out-telemetry-b resolve to the same path: {tel_a}")
+            if rep_a == rep_b:
+                raise ReplayDiffError(f"--out-report and --out-report-b resolve to the same path: {rep_a}")
+
+        _invoke_peer_retail_replay(
+            peer,
+            replay_path,
+            tel_a,
+            rotwk=rotwk,
+            bfme2=bfme2,
+            edition=edition,
+            uber=uber,
+            rng=rng,
+            telemetry_interval=telemetry_interval,
+            telemetry_positions=telemetry_positions,
+            max_frames=max_frames,
+            report_out=rep_a,
+        )
+        rec_a = load_telemetry_jsonl(tel_a)
+        second_peer = peer if compare_uber else peer_b
+        if compare_uber:
+            default_a, default_b = "original", "enhanced"
+        elif second_peer is not None and peer.stem == second_peer.stem:
+            pa = f"{peer.parent.name}/{peer.stem}"
+            pb = f"{second_peer.parent.name}/{second_peer.stem}"
+            default_a, default_b = (pa, pb) if pa != pb else ("peer_a", "peer_b")
+        else:
+            default_a = peer.stem
+            default_b = second_peer.stem if second_peer is not None else "run_b"
+        eff_label_a = label_a or default_a
+
+        if not two_run:
+            return diff_telemetry_runs(rec_a, None, label_a=eff_label_a, retail_path=replay_path)
+
+        assert second_peer is not None
+        _invoke_peer_retail_replay(
+            second_peer,
+            replay_path,
+            tel_b,
+            rotwk=rotwk,
+            bfme2=bfme2,
+            edition=edition,
+            uber=True if compare_uber else uber,
+            rng=rng,
+            telemetry_interval=telemetry_interval,
+            telemetry_positions=telemetry_positions,
+            max_frames=max_frames,
+            report_out=rep_b,
+        )
+        rec_b = load_telemetry_jsonl(tel_b)
+        eff_label_b = label_b or default_b
+        return diff_telemetry_runs(rec_a, rec_b, label_a=eff_label_a, label_b=eff_label_b, retail_path=replay_path)
+
+
 def build_parser() -> argparse.ArgumentParser:
     default_repo = Path(__file__).resolve().parents[2]
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -1259,6 +1421,28 @@ def build_parser() -> argparse.ArgumentParser:
     p_diff.add_argument("--label-b", type=str, default=None)
     p_diff.add_argument("--out-json", type=Path, default=None)
     p_diff.add_argument("--out-md", type=Path, default=None)
+
+    p_run = sub.add_parser("run", help="Run openbfme_peer headlessly on a retail .BfME2Replay and diff telemetry.")
+    p_run.add_argument("replay", type=Path, help="Path to retail .BfME2Replay file.")
+    p_run.add_argument("--peer", type=Path, required=True, help="Path to openbfme_peer executable.")
+    p_run.add_argument("--peer-b", type=Path, default=None, help="Optional second openbfme_peer executable for A/B diff.")
+    p_run.add_argument("--compare-uber", action="store_true", help="Run Original vs. Enhanced (--uber) on --peer and diff.")
+    p_run.add_argument("--rotwk", type=Path, default=None, help="Path to RotWK install (optional if ROTWK_INSTALL set).")
+    p_run.add_argument("--bfme2", type=Path, default=None, help="Path to BFME2 install (optional if BFME2_INSTALL set).")
+    p_run.add_argument("--edition", choices=("rotwk", "bfme2"), default="rotwk")
+    p_run.add_argument("--uber", action="store_true", help="Run under Enhanced (--uber) simulation profile.")
+    p_run.add_argument("--rng", choices=("zh", "rotwk"), default="zh")
+    p_run.add_argument("--telemetry-interval", type=int, default=50)
+    p_run.add_argument("--telemetry-positions", action="store_true")
+    p_run.add_argument("--max-frames", type=int, default=None)
+    p_run.add_argument("--out-telemetry", type=Path, default=None, help="Save run A telemetry JSONL here.")
+    p_run.add_argument("--out-telemetry-b", type=Path, default=None, help="Save run B telemetry JSONL here.")
+    p_run.add_argument("--out-report", type=Path, default=None, help="Save run A peer report here.")
+    p_run.add_argument("--out-report-b", type=Path, default=None, help="Save run B peer report here.")
+    p_run.add_argument("--label-a", type=str, default=None)
+    p_run.add_argument("--label-b", type=str, default=None)
+    p_run.add_argument("--out-json", type=Path, default=None)
+    p_run.add_argument("--out-md", type=Path, default=None)
     return ap
 
 
@@ -1288,6 +1472,29 @@ def main(argv: list[str] | None = None) -> int:
             label_b = args.label_b or (args.telemetry_b.stem if args.telemetry_b is not None else "run_b")
             retail = args.retail.resolve() if args.retail is not None else None
             report = diff_telemetry_runs(rec_a, rec_b, label_a=label_a, label_b=label_b, retail_path=retail)
+            _emit(report, render_diff_markdown(report), args.out_json, args.out_md)
+            return 0
+        if args.command == "run":
+            report = run_retail_replay_diff(
+                args.replay.resolve(),
+                args.peer.resolve(),
+                peer_b=args.peer_b.resolve() if args.peer_b is not None else None,
+                compare_uber=args.compare_uber,
+                rotwk=args.rotwk.resolve() if args.rotwk is not None else None,
+                bfme2=args.bfme2.resolve() if args.bfme2 is not None else None,
+                edition=args.edition,
+                uber=args.uber,
+                rng=args.rng,
+                telemetry_interval=args.telemetry_interval,
+                telemetry_positions=args.telemetry_positions,
+                max_frames=args.max_frames,
+                out_telemetry=args.out_telemetry,
+                out_telemetry_b=args.out_telemetry_b,
+                out_report=args.out_report,
+                out_report_b=args.out_report_b,
+                label_a=args.label_a,
+                label_b=args.label_b,
+            )
             _emit(report, render_diff_markdown(report), args.out_json, args.out_md)
             return 0
     except ReplayDiffError as exc:
