@@ -54,6 +54,10 @@ _FOR_RANGE_RE = re.compile(
 _FOR_INIT_LIST_RE = re.compile(
     r"for\s*\(\s*(?:const\s+)?(?:int|GameMessageType)\s+([A-Za-z_]\w*)\s*:\s*\{([^}]*)\}\s*\)"
 )
+_FOR_HEADER_DECL_RE = re.compile(
+    r"\bfor\s*\(\s*(?:const\s+)?(?:(?:unsigned|signed|long|short)\s+)*"
+    r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*\s*[&*]?\s*([A-Za-z_]\w*)\s*[=:]"
+)
 _SCOPE_DECL_RE = re.compile(r"\b(?:class|struct|namespace)\s+([A-Za-z_]\w*)(?:\s*:[^{;]+)?\s*\{")
 _CONST_INT_RE = re.compile(
     r"\b(?:(?:static\s+)?constexpr\s+(?:int|unsigned|std::size_t|size_t)\s+([A-Za-z_]\w*)\s*=\s*(\d+)\s*;"
@@ -82,7 +86,7 @@ def strip_cpp_comments(source: str) -> str:
     return _COMMENT_OR_LITERAL_RE.sub(_repl, source)
 
 
-def _find_matching_brace(text: str, open_idx: int) -> int:
+def _find_matching_delim(text: str, open_idx: int, open_ch: str, close_ch: str) -> int:
     depth = 0
     i = open_idx
     n = len(text)
@@ -110,14 +114,18 @@ def _find_matching_brace(text: str, open_idx: int) -> int:
                     break
                 i += 1
             continue
-        if ch == "{":
+        if ch == open_ch:
             depth += 1
-        elif ch == "}":
+        elif ch == close_ch:
             depth -= 1
             if depth == 0:
                 return i
         i += 1
     return -1
+
+
+def _find_matching_brace(text: str, open_idx: int) -> int:
+    return _find_matching_delim(text, open_idx, "{", "}")
 
 
 def _collect_scoped_header_constants(repo_dir: Path) -> tuple[dict[tuple[str, str], int], dict[str, int]]:
@@ -229,6 +237,7 @@ def scan_registered_handlers(repo_dir: Path) -> DispatcherInventory:
 
             # Collect loop scopes: (body_start, body_end, var_name, kind, payload)
             loop_scopes: list[tuple[int, int, str, str, Any]] = []
+            recorded_spans: set[tuple[int, int, str]] = set()
             for fm in _FOR_RANGE_RE.finditer(text):
                 var, lo = fm.group(1), int(fm.group(2))
                 hi_tok = fm.group(3)
@@ -239,15 +248,16 @@ def scan_registered_handlers(repo_dir: Path) -> DispatcherInventory:
                     hi = scoped_consts.get((owner, cname))
                 else:
                     hi = global_consts.get(hi_tok)
-                if hi is None:
-                    continue
                 pos = fm.end()
                 while pos < len(text) and text[pos].isspace():
                     pos += 1
                 if pos < len(text) and text[pos] == "{":
                     end = _find_matching_brace(text, pos)
                     if end != -1:
-                        loop_scopes.append((pos, end, var, "range", (lo, hi)))
+                        # Always record the scope (payload=None when hi is unresolved) so an inner
+                        # unresolved loop shadows any outer resolved loop using the same variable.
+                        loop_scopes.append((pos, end, var, "range", (lo, hi) if hi is not None else None))
+                        recorded_spans.add((pos, end, var))
             for fm in _FOR_INIT_LIST_RE.finditer(text):
                 var, items_raw = fm.group(1), fm.group(2)
                 pos = fm.end()
@@ -258,6 +268,23 @@ def scan_registered_handlers(repo_dir: Path) -> DispatcherInventory:
                     if end != -1:
                         names = re.findall(r"\b(MSG_[A-Z0-9_]+)\b", items_raw)
                         loop_scopes.append((pos, end, var, "init_list", names))
+                        recorded_spans.add((pos, end, var))
+            # Any other `for (<type> var ...)` loop (e.g. `<=`, runtime bounds, range-for over a vector)
+            # also poisons `var` inside its body so it can never fall back to an outer resolved loop.
+            for fm in _FOR_HEADER_DECL_RE.finditer(text):
+                var = fm.group(1)
+                paren_open = text.find("(", fm.start())
+                paren_close = _find_matching_delim(text, paren_open, "(", ")") if paren_open != -1 else -1
+                if paren_close == -1:
+                    continue
+                pos = paren_close + 1
+                while pos < len(text) and text[pos].isspace():
+                    pos += 1
+                if pos < len(text) and text[pos] == "{":
+                    end = _find_matching_brace(text, pos)
+                    if end != -1 and (pos, end, var) not in recorded_spans:
+                        loop_scopes.append((pos, end, var, "unresolved", None))
+                        recorded_spans.add((pos, end, var))
 
             for cm in _REGISTER_CALL_RE.finditer(text):
                 expr = cm.group(1).strip()
@@ -268,42 +295,51 @@ def scan_registered_handlers(repo_dir: Path) -> DispatcherInventory:
                     _record(enum_by_name[expr_nocast], rel)
                     continue
 
-                # Prefer innermost enclosing loop scope when variable names shadow each other.
+                # Prefer innermost enclosing loop scope when variable names shadow each other
+                # (including unresolved inner loops, which poison the variable).
                 plus_m = re.fullmatch(r"(MSG_[A-Z0-9_]+)\s*\+\s*([A-Za-z_]\w*)", expr_nocast)
                 if plus_m:
                     base_name, var = plus_m.group(1), plus_m.group(2)
                     matching_scopes = [
-                        (bend - bstart, payload)
+                        (bend - bstart, kind, payload)
                         for bstart, bend, lvar, kind, payload in loop_scopes
-                        if kind == "range" and lvar == var and bstart <= pos <= bend
+                        if lvar == var and bstart <= pos <= bend
                     ]
                     if base_name in enum_by_name and matching_scopes:
                         matching_scopes.sort(key=lambda item: item[0])
-                        lo, hi = matching_scopes[0][1]
-                        base_id = enum_by_name[base_name]
-                        for offset in range(lo, hi):
-                            target_id = base_id + offset
-                            if target_id in enum_by_id:
-                                _record(target_id, rel)
-                            else:
-                                unresolved.append(f"{rel}: out-of-enum registerHandler({base_name} + {offset} = {target_id})")
+                        _, inner_kind, inner_payload = matching_scopes[0]
+                        if inner_kind == "range" and inner_payload is not None:
+                            lo, hi = inner_payload
+                            base_id = enum_by_name[base_name]
+                            for offset in range(lo, hi):
+                                target_id = base_id + offset
+                                if target_id in enum_by_id:
+                                    _record(target_id, rel)
+                                else:
+                                    unresolved.append(f"{rel}: out-of-enum registerHandler({base_name} + {offset} = {target_id})")
+                        else:
+                            unresolved.append(f"{rel}: registerHandler({expr})")
                     else:
                         unresolved.append(f"{rel}: registerHandler({expr})")
                     continue
 
                 if re.fullmatch(r"[A-Za-z_]\w*", expr_nocast):
                     matching_scopes = [
-                        (bend - bstart, payload)
+                        (bend - bstart, kind, payload)
                         for bstart, bend, lvar, kind, payload in loop_scopes
-                        if kind == "init_list" and lvar == expr_nocast and bstart <= pos <= bend
+                        if lvar == expr_nocast and bstart <= pos <= bend
                     ]
                     if matching_scopes:
                         matching_scopes.sort(key=lambda item: item[0])
-                        for msg_name in matching_scopes[0][1]:
-                            if msg_name in enum_by_name:
-                                _record(enum_by_name[msg_name], rel)
-                            else:
-                                unresolved.append(f"{rel}: unknown loop msg {msg_name}")
+                        _, inner_kind, inner_payload = matching_scopes[0]
+                        if inner_kind == "init_list" and inner_payload is not None:
+                            for msg_name in inner_payload:
+                                if msg_name in enum_by_name:
+                                    _record(enum_by_name[msg_name], rel)
+                                else:
+                                    unresolved.append(f"{rel}: unknown loop msg {msg_name}")
+                        else:
+                            unresolved.append(f"{rel}: registerHandler({expr})")
                     else:
                         unresolved.append(f"{rel}: registerHandler({expr})")
                     continue
@@ -672,11 +708,12 @@ def load_telemetry_jsonl(path: Path) -> list[dict[str, Any]]:
                 "positions": positions,
             }
 
-        raw_stops = obj.get("new_stops", [])
-        if raw_stops is None:
-            raw_stops = []
-        if not isinstance(raw_stops, list) or not all(isinstance(s, str) for s in raw_stops):
-            raise ReplayDiffError(f"{where}: 'new_stops' must be a list of strings")
+        new_stops: list[str] | None = None
+        if "new_stops" in obj and obj["new_stops"] is not None:
+            raw_stops = obj["new_stops"]
+            if not isinstance(raw_stops, list) or not all(isinstance(s, str) for s in raw_stops):
+                raise ReplayDiffError(f"{where}: 'new_stops' must be a list of strings")
+            new_stops = list(raw_stops)
 
         records.append({
             "frame": frame,
@@ -684,7 +721,7 @@ def load_telemetry_jsonl(path: Path) -> list[dict[str, Any]]:
             "total_objects": total_objects,
             "unhandled_commands": unhandled_commands,
             "stops_count": stops_count,
-            "new_stops": list(raw_stops),
+            "new_stops": new_stops,
             "players": players,
         })
 
@@ -807,6 +844,7 @@ def _evaluate_retail_crc_parity(
         "matched_checkpoints": matched,
         "mismatched_checkpoints": mismatched,
         "unverified_retail_desync_checkpoints": unverified_desync,
+        "no_checkpoints_compared": len(checkpoints) == 0,
         "first_mismatch_frame": first_mismatch,
         "checkpoints": checkpoints,
     }
@@ -842,7 +880,7 @@ def diff_telemetry_runs(
         all_stops: list[str] = []
         seen_stops: set[str] = set()
         for r in records_a:
-            for st in r["new_stops"]:
+            for st in (r["new_stops"] or ()):
                 if st not in seen_stops:
                     seen_stops.add(st)
                     all_stops.append(st)
@@ -986,6 +1024,19 @@ def diff_telemetry_runs(
                 else:
                     global_deltas[gkey] = {"a": va, "b": vb, "delta": vb - va}
 
+        stops_a, stops_b = ra["new_stops"], rb["new_stops"]
+        if stops_a != stops_b:
+            first_metric_div.setdefault("new_stops", f)
+            if stops_a is None or stops_b is None:
+                global_deltas["new_stops"] = {"a": stops_a, "b": stops_b, "presence_mismatch": True}
+            else:
+                global_deltas["new_stops"] = {
+                    "a": stops_a,
+                    "b": stops_b,
+                    "only_in_a": sorted(set(stops_a) - set(stops_b)),
+                    "only_in_b": sorted(set(stops_b) - set(stops_a)),
+                }
+
         if hash_eq and not player_diffs and not global_deltas:
             identical_frames += 1
         else:
@@ -1041,13 +1092,15 @@ def render_diff_markdown(report: dict[str, Any]) -> str:
             f"- Retail CRC checkpoints compared: **{cov['retail_crc_checkpoints_compared']} / {cov['retail_crc_checkpoints_total']}** "
             f"(matched: **{crc['matched_checkpoints']}**, mismatched: **{crc['mismatched_checkpoints']}**, "
             f"retail desync: **{crc['unverified_retail_desync_checkpoints']}**)",
-            f"- First CRC mismatch frame: `{crc['first_mismatch_frame'] if crc['first_mismatch_frame'] is not None else 'none'}`",
+            f"- First CRC mismatch frame: `{'n/a (no checkpoints compared)' if crc['no_checkpoints_compared'] else (crc['first_mismatch_frame'] if crc['first_mismatch_frame'] is not None else 'none')}`",
             f"- Final state (`frame {fin['frame']}`): hash `{fin['state_hash']}`, objects **{fin['total_objects']}**, "
             f"unhandled commands **{fin['unhandled_commands'] if fin['unhandled_commands'] is not None else 'n/a'}**, "
             f"stops **{fin['stops_count'] if fin['stops_count'] is not None else 'n/a'}**",
         ]
         if not report["retail_complete"]:
             lines.append(f"- `unverified`: retail replay incomplete — {'; '.join(report['retail_incomplete_reasons'])}")
+        if crc["no_checkpoints_compared"]:
+            lines.append("- `unverified`: no retail `MSG_LOGIC_CRC` checkpoints were compared (no CRC parity evidence)")
         if crc["unverified_retail_desync_checkpoints"]:
             lines.append(
                 f"- `unverified`: **{crc['unverified_retail_desync_checkpoints']}** retail CRC checkpoint(s) "
@@ -1123,15 +1176,19 @@ def render_diff_markdown(report: dict[str, Any]) -> str:
     if report.get("retail_crc_parity"):
         rcp = report["retail_crc_parity"]
         ra_c, rb_c = rcp["a"], rcp["b"]
+        ra_first = "n/a" if ra_c["no_checkpoints_compared"] else (ra_c["first_mismatch_frame"] if ra_c["first_mismatch_frame"] is not None else "none")
+        rb_first = "n/a" if rb_c["no_checkpoints_compared"] else (rb_c["first_mismatch_frame"] if rb_c["first_mismatch_frame"] is not None else "none")
         lines.append(
             f"- Retail replay overlay (`{report['retail_file']}`): "
             f"`{la}` matched **{ra_c['matched_checkpoints']}/{ra_c['compared_checkpoints']}** "
-            f"(first mismatch: `{ra_c['first_mismatch_frame'] if ra_c['first_mismatch_frame'] is not None else 'none'}`), "
+            f"(first mismatch: `{ra_first}`), "
             f"`{lb}` matched **{rb_c['matched_checkpoints']}/{rb_c['compared_checkpoints']}** "
-            f"(first mismatch: `{rb_c['first_mismatch_frame'] if rb_c['first_mismatch_frame'] is not None else 'none'}`)"
+            f"(first mismatch: `{rb_first}`)"
         )
         if not report.get("retail_complete", True):
             lines.append(f"- `unverified`: retail replay incomplete — {'; '.join(report.get('retail_incomplete_reasons', []))}")
+        if ra_c["no_checkpoints_compared"] or rb_c["no_checkpoints_compared"]:
+            lines.append("- `unverified`: no retail `MSG_LOGIC_CRC` checkpoints were compared for one or both runs")
         if ra_c["unverified_retail_desync_checkpoints"] or rb_c["unverified_retail_desync_checkpoints"]:
             lines.append("- `unverified`: retail replay contained cross-player or duplicate CRC disagreements")
         if ra_c["missing_in_telemetry_frames"] or rb_c["missing_in_telemetry_frames"]:
@@ -1160,7 +1217,12 @@ def render_diff_markdown(report: dict[str, Any]) -> str:
             "|---:|---|---|---|---|",
         ])
         for fd in report["frame_diffs"][:20]:
-            gparts = [f"{k}:{v['a']}->{v['b']}" for k, v in sorted(fd["global_deltas"].items())]
+            gparts = []
+            for k, v in sorted(fd["global_deltas"].items()):
+                if k == "new_stops":
+                    gparts.append("new_stops:presence" if v.get("presence_mismatch") else "new_stops:diff")
+                else:
+                    gparts.append(f"{k}:{v['a']}->{v['b']}")
             pparts = []
             for pd in fd["player_diffs"]:
                 if "deltas" not in pd:

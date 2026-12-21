@@ -218,10 +218,15 @@ void reg(GameLogicDispatch &d) {
         int y = 2'000;
     }
     for (int i = 0; i < Target::COUNT; ++i) {
-        d.registerHandler(MSG_R0 + i, "L", h);
+        for (int i = 0; i < Unrelated::COUNT; ++i) {
+            d.registerHandler(MSG_R0 + i, "L", h);
+        }
+        for (int i = 0; i <= 1; ++i) {
+            d.registerHandler(MSG_R0 + i, "L", h);
+        }
     }
-    for (int j = 0; j < Unrelated::COUNT; ++j) {
-        d.registerHandler(MSG_R0 + j, "L", h);
+    for (int m = 0; m < Target::COUNT; ++m) {
+        d.registerHandler(MSG_R0 + m, "L", h);
     }
     for (int k = 0; k < 3; ++k) {
         d.registerHandler(MSG_R0 + k, "L", h);
@@ -233,11 +238,12 @@ void reg(GameLogicDispatch &d) {
     (repo / "engine/src/GameNetwork").mkdir(parents=True, exist_ok=True)
 
     inv = rd.scan_registered_handlers(repo)
-    # Shadowed inner loop registers MSG_C/MSG_D (NOT MSG_B); Target::COUNT resolves MSG_R0/MSG_R1
+    # Shadowed inner loop registers MSG_C/MSG_D (NOT MSG_B); inner unresolved `i` must shadow outer `i`!
     assert inv.handled_ids == {1001, 1003, 1004, 1010, 1011}
     assert inv.unresolved_registrations == [
         "engine/src/GameLogic/Reg.cpp: out-of-enum registerHandler(MSG_R0 + 2 = 1012)",
-        "engine/src/GameLogic/Reg.cpp: registerHandler(MSG_R0 + j)",
+        "engine/src/GameLogic/Reg.cpp: registerHandler(MSG_R0 + i)",
+        "engine/src/GameLogic/Reg.cpp: registerHandler(MSG_R0 + i)",
         "engine/src/GameLogic/Reg.cpp: registerHandler(dynamicType())",
     ]
 
@@ -379,20 +385,61 @@ def test_retail_desync_player_metadata_roster_and_stops_markdown(tmp_path: Path)
     assert "`S-6006`" in smd
     assert "absent from telemetry (`100`)" in smd
 
-    # Metadata & roster diffs between two runs with identical numeric metrics
+    # Metadata, roster, and new_stops diffs between two runs with identical numeric metrics & hashes
     ra = _write_jsonl(
         tmp_path / "meta_a.jsonl",
-        [{"frame": 0, "state_hash": "00000001", "total_objects": 2,
+        [{"frame": 0, "state_hash": "00000001", "total_objects": 2, "stops_count": 1, "new_stops": ["S-191"],
           "players": [_player(0, "Alice", "Men", -1), _player(1, "AI", "Mordor", 2)]}],
     )
     rb = _write_jsonl(
         tmp_path / "meta_b.jsonl",
-        [{"frame": 0, "state_hash": "00000001", "total_objects": 2,
+        [{"frame": 0, "state_hash": "00000001", "total_objects": 2, "stops_count": 1, "new_stops": ["S-6006"],
           "players": [_player(0, "Bob", "Mordor", 3)]}],
     )
     rep = rd.diff_telemetry_runs(rd.load_telemetry_jsonl(ra), rd.load_telemetry_jsonl(rb))
     assert rep["coverage"]["divergent_frames"] == 1
-    assert rep["first_metric_divergence"] == {"player_metadata": 0, "player_roster": 0}
+    assert rep["first_metric_divergence"] == {"new_stops": 0, "player_metadata": 0, "player_roster": 0}
+    assert rep["frame_diffs"][0]["global_deltas"]["new_stops"] == {
+        "a": ["S-191"],
+        "b": ["S-6006"],
+        "only_in_a": ["S-191"],
+        "only_in_b": ["S-6006"],
+    }
+    assert "new_stops:diff" in rd.render_diff_markdown(rep)
+
+    # Omitted new_stops vs explicit empty list [] must report a presence mismatch, not identical frames
+    rs_none = _write_jsonl(
+        tmp_path / "stops_none.jsonl",
+        [{"frame": 0, "state_hash": "00000001", "total_objects": 2, "players": []}],
+    )
+    rs_empty = _write_jsonl(
+        tmp_path / "stops_empty.jsonl",
+        [{"frame": 0, "state_hash": "00000001", "total_objects": 2, "new_stops": [], "players": []}],
+    )
+    rep_pres = rd.diff_telemetry_runs(rd.load_telemetry_jsonl(rs_none), rd.load_telemetry_jsonl(rs_empty))
+    assert rep_pres["coverage"]["divergent_frames"] == 1
+    assert rep_pres["first_metric_divergence"] == {"new_stops": 0}
+    assert rep_pres["frame_diffs"][0]["global_deltas"]["new_stops"] == {
+        "a": None,
+        "b": [],
+        "presence_mismatch": True,
+    }
+    assert "new_stops:presence" in rd.render_diff_markdown(rep_pres)
+
+    # Complete retail replay with ZERO MSG_LOGIC_CRC checkpoints must emit explicit `unverified`
+    no_crc_replay = _build_synthetic_retail_replay(
+        tmp_path / "no_crc.BfME2Replay",
+        messages=[_pack_msg(10, rr.MSG_CLEAR_GAME_DATA, 0, [])],
+        frame_count=10,
+    )
+    no_crc_tel = _write_jsonl(
+        tmp_path / "no_crc.jsonl",
+        [{"frame": 10, "state_hash": "00000001", "total_objects": 2, "players": []}],
+    )
+    no_crc_rep = rd.diff_telemetry_runs(rd.load_telemetry_jsonl(no_crc_tel), None, retail_path=no_crc_replay)
+    assert no_crc_rep["retail_complete"] is True
+    assert no_crc_rep["crc_parity"]["no_checkpoints_compared"] is True
+    assert "`unverified`: no retail `MSG_LOGIC_CRC` checkpoints were compared" in rd.render_diff_markdown(no_crc_rep)
 
 
 def test_truncated_coverage_and_loud_validation_errors(tmp_path: Path, capsys):
