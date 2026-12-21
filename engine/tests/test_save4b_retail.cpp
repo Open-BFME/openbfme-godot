@@ -397,6 +397,7 @@ TEST_CASE("save4b retail T4: a real 4-player skirmish's snapshot is written (SAV
 	// pin: merge queue q76 (measured once on the merged tree and at each merge point: ATTACKMOVE-2's attack-move retry tail, RW 0x755798, moves the 4-AI play; ISMOBILE-1 and #413 #414 #417 #421 #412 #410 keep the census): an AutoHealBehavior and HordeDispatchSpecialPower object; no CommandButtonHuntUpdate object (112)
 	// pin: #367 (LargeGroupAudioUpdate runs while its unit is disabled, one random draw each time, RW 0x8AF0D0) moves the
 	// 4-AI play (measured on main after #583; each cause found by running this test at every merge since 716bff11): a CommandButtonHuntUpdate object; no AutoHealBehavior object (112)
+	// pin: AIAttackState::update() dead/fleeing victim delegation (RW 0x00751438 / BFME2 0x0074F758, S-583) moves the 4-AI play from frame 654: no RepairSpecialPower object at frame 3000 (111)
 	CHECK(classes == std::set<std::string>{
 		"ActiveBody", "AISpecialPowerUpdate", "ArmorUpgrade", "ArrowStormUpdate", "AttributeModifierAuraUpdate", "AttributeModifierPoolUpdate",
 		"AttributeModifierUpgrade", "AudioLoopUpgrade", "AutoAbilityBehavior", "AutoDepositUpdate", "AutoPickUpUpdate", "BannerCarrierUpdate",
@@ -411,7 +412,7 @@ TEST_CASE("save4b retail T4: a real 4-player skirmish's snapshot is written (SAV
 		"LargeGroupAudioUpdate", "LargeGroupBonusUpdate", "LevelUpUpgrade", "LifetimeUpdate", "ModelConditionUpgrade", "MonitorConditionUpdate",
 		"ObjectCreationUpgrade", "OCLSpecialPower", "PassiveAreaEffectBehavior", "PhysicsBehavior", "PickupStuffUpdate", "PlayerHealSpecialPower",
 		"PlayerUpgradeSpecialPower", "PorcupineFormationBodyModule", "ProductionSpeedBonus", "ProductionUpdate", "QueueProductionExitUpdate",
-		"RebuildHoleExposeDie", "RecoveryHelper", "RefundDie", "RepairSpecialPower", "ScavengerSpecialPower", "ShareExperienceBehavior",
+		"RebuildHoleExposeDie", "RecoveryHelper", "RefundDie", "ScavengerSpecialPower", "ShareExperienceBehavior",
 		"SiegeDeployHordeSpecialPower", "SlaughterHordeContain", "SlavedUpdate", "SlaveWatcherBehavior", "SlowDeathBehavior", "SMCHelper", "SpawnBehavior",
 		"SpawnPointProductionExitUpdate", "SpawnUnitBehavior", "SpecialAbilityUpdate", "SpecialPowerModule", "SpellRechargeModifierUpgrade",
 		"SquishCollide", "StancesBehavior", "StatusBitsUpgrade", "StealthDetectorUpdate", "StructureBody", "StructureCollapseUpdate", "SubObjectsUpgrade",

@@ -36,7 +36,7 @@
 //   * 0xE5 onEnter RW 0x74D46D: within LOGICFRAMES_PER_SECOND / 4 frames of the last run -> FAILURE; IS_MELEE_ATTACKING off; a horde member inside its horde, no weapon
 //     -> FAILURE; a victim that is gone or stealthed is replaced by the nearest enemy within 2 * MeleeApproachDist (RW 0x660D2C / 0x660EC6 filters, RW 0xA39090),
 //     else the victim stays the goal; the current victim, the frame stored, SUCCESS.
-// INFERENCE (stop S-787): the machine-busy test (RW 0x8DBDFF), RW 0x694C0D (stealth: none), RW 0x792973, RW 0x744B25, AI vslot 0x168 and the + 0x3CC byte are not
+// INFERENCE (stop S-787): RW 0x694C0D (stealth: none), RW 0x792973, RW 0x744B25, AI vslot 0x168 and the + 0x3CC byte are not
 // ported (taken as false); STAND_GROUND's RW 0x6FF7FA is "the weapon reaches"; the fire-during-approach sub-state of 0xE2 (+ 0x4C / + 0x50, RW 0x740E39) and the
 // run-down speed of a fleeing victim are not ported; the own-position reservation does not write AI + 0x180 / + 0x3B0 (RW 0x68B411); the re-acquisition filters of
 // 0xE5 are TargetFinder's (S-326); RW 0x68C9AC is the victim's position; 0xE2's siege-deploy use (RW 0x7463E8) is not ported (0xE1's is, SIEGEMELEE-1).
@@ -68,7 +68,7 @@ const char *const kStopMeleeMachine =
 	"[S-787] melee machine: the per-unit melee attack machine RW 0x744B71 (kind 2 of RW 0x74CED6) is ported: AIAttackMeleeApproachState 0xE1 (RW 0x74EF4B / 0x74B001, "
 	"computePath RW 0x746DB6 -> requestMeleeApproachPath), AIAttackMeleeSquishState 0xE9 (the horde 0xC8 class), AIAttackMeleeEngageState 0xE2 (RW 0x74F599 / 0x74B1D6, "
 	"computePath RW 0x7471CF with the engagement destination RW 0x6F37B3 and the back-off RW 0x7463E8), AIMeleeReAcquireState 0xE5 (RW 0x74D46D), aim / fire / wait "
-	"0xE6 / 0xE7 / 0xE8; an ordinary non-crushing horde member inside its horde requests no path through 0xE1 / 0xE2 (0xE5 always refuses it; a crushing member can dispatch 0xE9, which can path); INFERENCE: the machine-busy test, stealth, RW 0x792973 / 0x744B25 / AI vslot 0x168 / + 0x3CC "
+	"0xE6 / 0xE7 / 0xE8; an ordinary non-crushing horde member inside its horde requests no path through 0xE1 / 0xE2 (0xE5 always refuses it; a crushing member can dispatch 0xE9, which can path); INFERENCE: stealth, RW 0x792973 / 0x744B25 / AI vslot 0x168 / + 0x3CC "
 	"are false, STAND_GROUND's RW 0x6FF7FA is the reach test, the fire-during-approach sub-state and the run-down speed of 0xE2 are not ported, the own-position "
 	"reservation does not write AI + 0x180, 0xE5's re-acquisition uses TargetFinder, RW 0x6F37B3's obstacle-zone mapping / siege branches are not ported; RW 0x7463E8's "
 	"CanApproachToTarget (RW 0x6FB754) is ported (lane PLAY-4) with the quick path test quickDoesPathExist (RW 0x6F5BB0, lane QPATH-1); the reach of a melee weapon "
@@ -79,9 +79,27 @@ Object *victimOf(const AIState &s)
 	return s.machine().goalObject();
 }
 
+// RW 0x008DBDFF StateMachine::isGoalObjectDestroyed: goal id 0 -> false; unresolved id or dead object -> true
+bool goalDestroyed(const AIStateMachine &m)
+{
+	const ObjectID id = m.goalObjectID();
+	if (id == INVALID_ID)
+	{
+		return false;
+	}
+	const Object *g = m.owner().getObject()->logic().findObjectByID(id);
+	return !g || g->isEffectivelyDead();
+}
+
 bool victimGone(const Object *v)
 {
 	return !v || !CombatQueries::isAlive(*v);
+}
+
+bool victimGoneOrFleeing(const Object *v)
+{
+	static const int kFleeOffMap = CombatNames::status("FLEE_OFF_MAP");
+	return victimGone(v) || v->testStatus((unsigned)kFleeOffMap);
 }
 
 bool hasWeapon(Object &o)
@@ -302,7 +320,12 @@ StateReturnType AIAttackMeleeApproachState::onEnter()
 	AIUpdateInterface &a = ai();
 	Object &self = owner();
 	a.noteLogicStop(kStopMeleeMachine);
+	// RW 0x0074EF5E..0x0074EF6A: StateMachine::isGoalObjectDestroyed -> STATE_FAILURE (also fail on FLEE_OFF_MAP target)
 	Object *victim = victimOf(*this);
+	if (goalDestroyed(machine()) || (victim && victim->testStatus((unsigned)CombatNames::status("FLEE_OFF_MAP"))))
+	{
+		return STATE_FAILURE;
+	}
 	if (self.testStatus((unsigned)CombatNames::status("STAND_GROUND")))
 	{
 		// RW 0x6FF7FA (S-787: the reach test)
@@ -360,8 +383,14 @@ StateReturnType AIAttackMeleeApproachState::update()
 {
 	AIUpdateInterface &a = ai();
 	Object &self = owner();
-	setMeleeFlag(self, false);
+	// RW 0x0074B01E..0x0074B03A -> 0x0074B192: StateMachine::isGoalObjectDestroyed -> notifyVictimIsDead, STATE_FAILURE (also fail on FLEE_OFF_MAP target)
 	Object *victim = victimOf(*this);
+	if (goalDestroyed(machine()) || (victim && victim->testStatus((unsigned)CombatNames::status("FLEE_OFF_MAP"))))
+	{
+		a.notifyVictimIsDead();
+		return STATE_FAILURE;
+	}
+	setMeleeFlag(self, false);
 	if (!victim || self.testStatus((unsigned)CombatNames::status("NOT_IN_WORLD")))
 	{
 		return STATE_FAILURE;
@@ -532,7 +561,8 @@ StateReturnType AIAttackMeleeEngageState::onEnter()
 	m_waitUntil = 0;
 	m_pending = false;
 	Object *victim = victimOf(*this);
-	if (victimGone(victim) || self.testStatus((unsigned)CombatNames::status("FLEE_OFF_MAP")) || !hasWeapon(self))
+	// RW 0x0074F65A..0x0074F672: fail on dead or FLEE_OFF_MAP victim (0x32 is tested on victim `esi`, not self)
+	if (victimGoneOrFleeing(victim) || !hasWeapon(self))
 	{
 		return STATE_FAILURE;
 	}
@@ -568,7 +598,7 @@ StateReturnType AIAttackMeleeEngageState::update()
 	AIUpdateInterface &a = ai();
 	Object &self = owner();
 	Object *victim = victimOf(*this);
-	if (victimGone(victim) || self.testStatus((unsigned)CombatNames::status("NOT_IN_WORLD")))
+	if (victimGoneOrFleeing(victim) || self.testStatus((unsigned)CombatNames::status("NOT_IN_WORLD")))
 	{
 		return STATE_FAILURE;
 	}
@@ -698,7 +728,7 @@ StateReturnType AIMeleeReAcquireState::onEnter()
 		return STATE_FAILURE;
 	}
 	Object *victim = victimOf(*this);
-	if (victimGone(victim))
+	if (victimGoneOrFleeing(victim))
 	{
 		const float range = SimMath::mulf32(a.world().pathfinder().config().meleeApproachDist, 2.0f);
 		// RW 0x74D46D (S-001 caveat), matching BFME2 AIMeleeReAcquireStateOnEnter.cpp:
@@ -706,7 +736,10 @@ StateReturnType AIMeleeReAcquireState::onEnter()
 		// and the kind filter refusing UNATTACKABLE, INERT and NOT_AUTOACQUIRABLE.
 		victim = self.logic().combat().targets().findClosestEnemy(self, range, TargetFinder::MEMBERS_ONLY | TargetFinder::IGNORE_INSIGNIFICANT_BUILDINGS, CMD_FROM_AI);
 	}
-	machine().setGoalObject(victim ? victim->getID() : (ObjectID)INVALID_ID);
+	const ObjectID nextId = victim ? victim->getID() : (ObjectID)INVALID_ID;
+	machine().setGoalObject(nextId);
+	// RW 0x0074D524..0x0074D52A -> 0x006627F0 (AIUpdateInterface::friend_setGoalObject): keep the outer AI state machine's goal in sync
+	a.stateMachine().setGoalObject(nextId);
 	a.setCurrentVictim(victim);
 	m_lastFrame = a.frame();
 	m_ran = true;

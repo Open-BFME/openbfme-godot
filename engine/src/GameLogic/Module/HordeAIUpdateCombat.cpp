@@ -150,8 +150,25 @@ float absF(float a)
 // INFERENCE (stop S-583): the AI byte +0x3CC (its only writer clears it: taken as 0), the state's own pending byte + 0x49 (the port's internal move keeps its own wait), the
 // line test of crushPolicy (RW 0x6F5BB0) is not ported (taken as passing); RW 0x701443 is lane TARGET-1's AI::findClosestEnemy (merge queue q23; FLANK-1 had the
 // TargetFinder stand-in) and a zero-length direction keeps the victim's point (retail's normalise gives NaN); the stealth test of the goal is RW 0x694C0D (lane STEALTH-1).
-// NOT REACHED YET (S-583): RotWK's AIAttackState::update (RW 0x7510EC) keeps running this inner machine when the outer victim is dead (non-ARMY_OF_DEAD), the port's
-// AIAttackState (AIAttack.cpp, ZH donor) ends the attack first, so the re-acquisition only runs in a machine of its own (test_flank1.cpp).
+// Reached from AIAttackState::update (RW 0x00751438 / BFME2 0x0074F758), which keeps driving the inner machine when the outer victim dies (non-ARMY_OF_DEAD).
+// RW 0x008DBDFF StateMachine::isGoalObjectDestroyed: goal id 0 -> false; an id that no longer resolves -> true; else the object's dead bit (+ 0x458 bit 0)
+bool goalDestroyed(const AIStateMachine &m)
+{
+	const ObjectID id = m.goalObjectID();
+	if (id == INVALID_ID)
+	{
+		return false;
+	}
+	const Object *g = m.owner().getObject()->logic().findObjectByID(id);
+	return !g || g->isEffectivelyDead();
+}
+
+bool victimDeadOrFleeing(const Object *v)
+{
+	static const int kFleeOffMap = CombatNames::status("FLEE_OFF_MAP");
+	return !v || !CombatQueries::isAlive(*v) || v->testStatus((unsigned)kFleeOffMap);
+}
+
 struct HordeSquishState : AIState
 {
 	explicit HordeSquishState(AIStateMachine &m) : AIState(m, "AIAttackMeleeSquishState") {}
@@ -161,17 +178,7 @@ struct HordeSquishState : AIState
 	bool m_flagSet = false;
 	bool m_reacquire = true; // + 0x64 (lane FLANK-1): the ctor's 1, cleared and set again only by the update's re-acquisition
 
-	// RW 0x8DBDFF StateMachine::isGoalObjectDestroyed: goal id 0 -> false; an id that no longer resolves -> true; else the object's dead bit (+ 0x458 bit 0)
-	bool goalDestroyed() const
-	{
-		const ObjectID id = machine().goalObjectID();
-		if (id == INVALID_ID)
-		{
-			return false;
-		}
-		const Object *g = ai().getObject()->logic().findObjectByID(id);
-		return !g || g->isEffectivelyDead();
-	}
+	bool goalDestroyed() const { return ::goalDestroyed(machine()); }
 
 	static Object *victimHorde(Object &v)
 	{
@@ -670,7 +677,7 @@ struct HordeMeleeApproachState : AIState
 		{
 			return STATE_FAILURE;
 		}
-		if (!CombatQueries::isAlive(*victim))
+		if (victimDeadOrFleeing(victim))
 		{
 			return STATE_SUCCESS;
 		}
@@ -702,7 +709,13 @@ struct HordeMeleeApproachState : AIState
 	{
 		HordeAIUpdate &h = hordeAi(*this);
 		Object &self = *h.getObject();
+		// RW 0x0074AA20..0x0074AA3F / BFME2 0x00749013: StateMachine::isGoalObjectDestroyed -> notifyVictimIsDead, STATE_FAILURE (also fail on FLEE_OFF_MAP target)
 		Object *victim = machine().goalObject();
+		if (goalDestroyed(machine()) || (victim && victim->testStatus((unsigned)CombatNames::status("FLEE_OFF_MAP"))))
+		{
+			h.notifyVictimIsDead();
+			return STATE_FAILURE;
+		}
 		if (!victim)
 		{
 			return STATE_FAILURE;
@@ -869,7 +882,7 @@ struct HordeMeleeWaitState : AIState
 	StateReturnType onEnter() override
 	{
 		Object *goal = machine().goalObject();
-		if (!goal || !CombatQueries::isAlive(*goal))
+		if (victimDeadOrFleeing(goal))
 		{
 			return STATE_SUCCESS;
 		}
@@ -908,7 +921,7 @@ struct HordeMeleeWaitState : AIState
 	{
 		HordeAIUpdate &h = hordeAi(*this);
 		Object *victim = machine().goalObject();
-		if (!victim || !CombatQueries::isAlive(*victim))
+		if (victimDeadOrFleeing(victim))
 		{
 			return STATE_SUCCESS;
 		}
@@ -963,7 +976,7 @@ struct HordeMeleeWaitPathState : AIState
 	{
 		HordeAIUpdate &h = hordeAi(*this);
 		Object *victim = machine().goalObject();
-		if (!victim || !CombatQueries::isAlive(*victim))
+		if (victimDeadOrFleeing(victim))
 		{
 			return STATE_SUCCESS;
 		}
@@ -1881,9 +1894,8 @@ const char *HordeAIUpdate::squishStopLine()
 {
 	return "[S-583] horde crush attack: AIAttackMeleeSquishState is the RotWK body (onEnter RW 0x74F21A, update RW 0x74F31F, computePath RW 0x742271, crushPolicy RW 0x69519A, onExit "
 	       "RW 0x74B1B7; lane FLANK-1: the destroyed-goal test RW 0x8DBDFF, the flung-goal test RW 0x792973, the re-acquisition of the next victim when the goal dies, the blocked / "
-	       "no-path rules of computePath); NOT ported: the AI byte +0x3CC (taken as 0), crushPolicy's line test RW 0x6F5BB0 (taken as passing), the state's pending byte + 0x49, "
-	       "and RW 0x701443 is lane TARGET-1's AI::findClosestEnemy (merge queue q23); the re-acquisition is not reached in a game until AIAttackState::update follows RW 0x7510EC "
-	       "(retail keeps running the inner machine on a dead victim, the port's ZH-donor state ends the attack first)";
+	       "no-path rules of computePath; reached via AIAttackState::update RW 0x751438 / BFME2 0x74F758); NOT ported: the AI byte +0x3CC (taken as 0), crushPolicy's line test "
+	       "RW 0x6F5BB0 (taken as passing), the state's pending byte + 0x49, and RW 0x701443 is lane TARGET-1's AI::findClosestEnemy (merge queue q23)";
 }
 
 const char *HordeAIUpdate::approachStopLine()
@@ -1891,7 +1903,7 @@ const char *HordeAIUpdate::approachStopLine()
 	return "[S-590] horde melee approach: AIAttackMeleeHordeApproachTargetState is the RotWK body (onEnter RW 0x74EB5C, update RW 0x74AA03, computePath RW 0x74A594, onExit RW 0x74AC0C: "
 	       "the fleeing test RW 0x7468D5, the run-down speed and RUNNING_DOWN_FROM_BEHIND, the run-down attack orders RW 0x87631F, the re-path rule, the lead point of a fleeing goal, "
 	       "the snap within sqrt(12.5), RW 0x7463E8 as Pathfinder::meleeBackOff, the goal point's helpers RW 0x6F2F8F / 0x746783 / 0x6FB67A since lane ATTACKPATH-1); NOT ported: "
-	       "STAND_GROUND's RW 0x6FF7FA, the machine-busy test; INFERENCE: the snap condition (AI slot 0x224) is 'not moving'";
+	       "STAND_GROUND's RW 0x6FF7FA; INFERENCE: the snap condition (AI slot 0x224) is 'not moving'";
 }
 
 // RW 0x86BE9A

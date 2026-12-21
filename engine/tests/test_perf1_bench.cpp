@@ -616,6 +616,9 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // #368 (ObjectCreationUpgrade enslaves what it creates, one random draw each, RW 0x8B86DB) and
 // #509 (the burning death, RW 0x8C4169) with its BurningDeathTime read from the #define (a fire death in a battle takes 25 frames, not none) move the big battle and the skirmish.
 // Measured on main after #583; each cause found by running this test at every merge since 716bff11.
+// pin: AIAttackState::update() dead/fleeing victim delegation (RW 0x00751438 / BFME2 0x0074F758, S-583) and inner-state
+// isGoalObjectDestroyed() checks (RW 0x008DBDFF) keep driving HordeSquishState crush chaining, FinishAttackOnceStarted, and
+// AIMeleeReAcquireState on victim death; big_battle_400 moves from frame 40 and skirmish4_6000 moves from frame 654 (allied_blob_300 unchanged).
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,

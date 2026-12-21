@@ -493,7 +493,7 @@ TEST_CASE("decomp2 S-415: the skirmish AI builds heroes of its HeroBuildOrder af
 		INFO(std::string(faction));
 		std::string error;
 		buildtest::Game g;
-		REQUIRE_MESSAGE(buildtest::startGame(*s, "FactionMen", faction, 58, g, &error), error);
+		REQUIRE_MESSAGE(buildtest::startGame(*s, "FactionMen", faction, 59, g, &error), error);
 		GameLogic &logic = g.live->logic();
 		Player *cpu = g.live->players().findPlayerWithName(g.live->report().startSlotPlayers[1]);
 		REQUIRE(cpu);
@@ -585,6 +585,10 @@ TEST_CASE("decomp2 S-415: the skirmish AI builds heroes of its HeroBuildOrder af
 	// command points) and no hero comes out. Seeds 53..67 measured on the merged tree (a CI host): 2 / 1 / 2 / 4 / 2 / 4 / 0 / 1 / 1 / 2 / 0 / 3 / 3 / 3 / 2 requests and 2 / 1 / 2 / 3 / 1 / 3 / 0 /
 	// 1 / 1 / 0 / 0 / 2 / 2 / 2 / 1 heroes out; seed 58: 4 requests and 3 heroes (Dwarves DwarvenGloin out at 5152, Wild WildGoblinKing 2502, Angmar AngmarKarsh
 	// 7477; Men GondorAragornMP requested at 8906)
+	// pin: AIAttackState::update() dead/fleeing victim delegation (RW 0x00751438 / BFME2 0x0074F758, S-583) and inner-state
+	// isGoalObjectDestroyed() / AIMeleeReAcquireState outer goal sync (RW 0x008DBDFF / 0x0074D524 -> 0x006627F0) move Easy-AI
+	// fights/economy so seed 58 builds 0 heroes within 9000 frames; seed 59 produces 4 hero requests and 4 heroes out
+	// (Isengard IsengardSharku 8227, Mordor MordorGothmog 5202, Wild WildAzog 2252, Angmar AngmarHwaldar 2252).
 	CHECK(requests >= 1);
 	CHECK(heroesOut >= 1);
 }
