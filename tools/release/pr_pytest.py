@@ -68,6 +68,7 @@ SUBSET = [
     "tools/render/test_sharpness.py",
     "tools/render/test_standing_water_grid_oracle.py",
     "tools/replay/test_rotwk_replay.py",
+    "tools/replay/test_replay_diff.py",
     "tools/retail_oracle/test_helpers.py",
     "tools/rw_object_model/test_module_coverage.py",
     "tools/rw_object_model/test_rw_object_model.py",
