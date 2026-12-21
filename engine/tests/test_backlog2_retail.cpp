@@ -769,9 +769,9 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// #409 keep it)
 	// pin: #569 (CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION, RW 0x7C8657: the skirmish libraries' start teams now exist and are hashed; measured on main after #583; each cause found by running this test at every merge since 716bff11; goals and
 	// positions unchanged): 0xF93A5927 -> 0x26BDC379
-	// pin: Player::setPlayerType (RW 0x6AA450; goals and positions unchanged, measured on the lane's tree): 0xF93A5927 -> 0x96A0B76D: a computer
-	// side without a skirmish AI gets a plain AIPlayer, whose ctor clears Player + 0x358 (RW 0x8F7FB5); the hashed flag is all that moves (checked with it unhashed)
-	CHECK(a.hashes.back() == 0x26BDC379U);   // q19: BACKLOG-8 hashes the formation and march rows of AIData / GameData in GameLogicSettings::crc (unconditionally) and moves the march;
+	// pin: Player::setPlayerType (RW 0x6AA450; goals and positions unchanged, measured on main d707a70c + the lane): 0x26BDC379 -> 0xA93DFA0F: a computer
+	// side without a skirmish AI gets a plain AIPlayer, whose ctor clears Player + 0x358 (RW 0x8F7FB5); the hashed flag is all that moves (with the flag hashed as true the old value holds)
+	CHECK(a.hashes.back() == 0xA93DFA0FU);   // q19: BACKLOG-8 hashes the formation and march rows of AIData / GameData in GameLogicSettings::crc (unconditionally) and moves the march;
 	                                         // re-measured on the merged tree (a CI host); was 0x78A9CB12 (q18: DEVPORT-3C castle keep gate / Horde removal record, before 0x2BD4804B); goals and positions unchanged
 	// every unit left the spot it stood on
 	CHECK(a.positions[0] != a.goals[0]);
