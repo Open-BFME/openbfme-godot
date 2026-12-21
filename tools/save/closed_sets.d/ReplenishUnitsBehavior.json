@@ -1,0 +1,3 @@
+{
+ "GameLogic/Module/ReplenishUnitsBehavior.cpp::ReplenishUnitsBehavior::xfer::m_replenished#1": "open: a statistic counter (the replenishes done, hashed, never read by the logic)"
+}
