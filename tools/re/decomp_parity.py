@@ -154,7 +154,7 @@ _TYPE_ALIAS_RE = re.compile(
 
 SAGE_BOILERPLATE_METHOD_RE = re.compile(
     r"^(?:GetSnapshotName|friend_newModuleData|friend_newModuleInstance|"
-    r"getModuleNameKey|getInterfaceMask|DoXfer|IsCRC|SkipBadBlock|"
+    r"getModuleNameKey|getInterfaceMask|"
     r"(?:contain|garrison|dock)?[Ss]lot\d+|vfunc_0x[0-9A-Fa-f]+|"
     r"rva[0-9A-Fa-f]+|(?:get|set|clear|is)Unk0x[0-9A-Fa-f]+\w*|getM[0-9A-Fa-f]+|"
     r"bfmeGoCS\w*|bfmePrivateCommand\w*)$"
