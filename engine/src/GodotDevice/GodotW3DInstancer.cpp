@@ -2236,6 +2236,40 @@ void W3DInstancer::rebuild_layout()
 		for (DrawItem &d : mp->Draws)
 		{
 			mp->HasSorted = mp->HasSorted || d.Mesh->HasSorted;
+			if (d.Mesh->HasSorted && !d.SortBoneChainValid && d.Sub && mp->Proto && mp->Proto->Tree)
+			{
+				const HTreeClass &tree = *mp->Proto->Tree;
+				d.SortBoneChain.clear();
+				if (d.Sub->BoneIndex == 0)
+				{
+					d.SortBoneChainValid = true;
+				}
+				else if (d.Sub->BoneIndex > 0 && d.Sub->BoneIndex < tree.Num_Pivots())
+				{
+					bool ok = true;
+					int cur = d.Sub->BoneIndex;
+					while (cur > 0)
+					{
+						d.SortBoneChain.push_back((std::uint32_t)cur);
+						const int parent = tree.Get_Pivot(cur).ParentIdx;
+						if (parent < 0 || parent >= cur)
+						{
+							ok = false;
+							break;
+						}
+						cur = parent;
+					}
+					if (ok)
+					{
+						std::reverse(d.SortBoneChain.begin(), d.SortBoneChain.end());
+						d.SortBoneChainValid = true;
+					}
+					else
+					{
+						d.SortBoneChain.clear();
+					}
+				}
+			}
 			if (n > d.Allocated)
 			{
 				const int capacity = std::max(n, std::max(4, (d.Allocated * 3) / 2));
@@ -2308,7 +2342,7 @@ void W3DInstancer::evaluate_animation_pose(Instance &inst) const
 
 bool W3DInstancer::try_prepare_gpu_pose(Instance &inst, const Model &m, W3DGpuPoseJob &outJob)
 {
-	if (!inst.Anim || !inst.BoneSpins.empty() || m.HasSorted || inst.PaletteSize <= 0 || !m.Proto || !m.Proto->Tree)
+	if (!inst.Anim || !inst.BoneSpins.empty() || inst.PaletteSize <= 0 || !m.Proto || !m.Proto->Tree)
 	{
 		return false;
 	}
@@ -2709,7 +2743,26 @@ void W3DInstancer::write_buffers()
 					for (size_t k = 0; k < ids.size(); ++k)
 					{
 						const Instance &inst = Instances[(size_t)ids[k]];
-						const ::Vector3 t = pose_source(inst).Pose.Transform[(size_t)bone].Get_Translation();
+						const int srcId = inst.ShareLeader >= 0 ? inst.ShareLeader : ids[k];
+						const Instance &src = Instances[(size_t)srcId];
+						::Vector3 t;
+						if (src.GpuPosed && !src.CpuPoseValid)
+						{
+							if (src.HasLastGpuJob && d.SortBoneChainValid &&
+								W3D_Gpu_Pose_Bone_Translation_Ref(GpuBank, src.LastGpuJob, d.SortBoneChain, t))
+							{
+								// Single ancestor-chain translation for sorted draw depth (avoids full-skeleton CPU pose).
+							}
+							else
+							{
+								ensure_pose(srcId);
+								t = src.Pose.Transform[(size_t)bone].Get_Translation();
+							}
+						}
+						else
+						{
+							t = src.Pose.Transform[(size_t)bone].Get_Translation();
+						}
 						const Vector3 world = nodeXf.xform(inst.Xf.xform(Vector3(t.X, t.Z, -t.Y))); // W3D (x, y, z) -> Godot (x, z, -y)
 						depth[k] = (world.x - camPos.X) * camForward.X + (world.y - camPos.Y) * camForward.Y + (world.z - camPos.Z) * camForward.Z;
 					}

@@ -1081,3 +1081,140 @@ bool W3D_Gpu_Pose_Evaluate_Ref(const W3DGpuPoseBank &bank, const W3DGpuPoseJob &
 	}
 	return true;
 }
+
+bool W3D_Gpu_Pose_Bone_Translation_Ref(const W3DGpuPoseBank &bank, const W3DGpuPoseJob &job,
+	const std::vector<std::uint32_t> &boneChain, Vector3 &outTranslation)
+{
+	if (job.pivotCount == 0u || job.pivotCount > W3D_GPU_MAX_PIVOTS)
+	{
+		return false;
+	}
+	if ((std::size_t)job.hierarchyOffset + job.pivotCount > bank.pivots().size())
+	{
+		return false;
+	}
+	if (job.clip0Index >= bank.clips().size())
+	{
+		return false;
+	}
+	const bool blended = job.clip1Index >= 0;
+	if (blended && (std::size_t)job.clip1Index >= bank.clips().size())
+	{
+		return false;
+	}
+	const W3DGpuClipHeader &c0 = bank.clips()[job.clip0Index];
+	if (c0.numFrames == 0u || (std::size_t)c0.sampleOffset + (std::size_t)c0.numFrames * c0.numPivots > bank.samples().size())
+	{
+		return false;
+	}
+	if (blended)
+	{
+		const W3DGpuClipHeader &c1 = bank.clips()[(std::size_t)job.clip1Index];
+		if (c1.numFrames == 0u || (std::size_t)c1.sampleOffset + (std::size_t)c1.numFrames * c1.numPivots > bank.samples().size())
+		{
+			return false;
+		}
+	}
+	if (boneChain.empty())
+	{
+		outTranslation = Vector3(0.0f, 0.0f, 0.0f);
+		return true;
+	}
+
+	const auto &pivots = bank.pivots();
+	const auto &samples = bank.samples();
+	RefQT cur = RefQT{ { 0.0f, 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f } };
+	std::uint32_t prevPivot = 0u;
+
+	if (!blended)
+	{
+		const bool isRaw = (c0.flags & W3D_GPU_CLIP_FLAG_RAW) != 0u;
+		const bool motionArm = (!isRaw) && ((c0.flags & W3D_GPU_CLIP_FLAG_MOTION_ARM) != 0u);
+		for (std::uint32_t p : boneChain)
+		{
+			if (p == 0u || p >= job.pivotCount)
+			{
+				return false;
+			}
+			const W3DGpuPivotBase &piv = pivots[(std::size_t)job.hierarchyOffset + p];
+			const std::uint32_t parent = piv.parentIdx > 0 ? (std::uint32_t)piv.parentIdx : 0u;
+			if (parent != prevPivot)
+			{
+				return false;
+			}
+			RefQT W;
+			refComposeBase(motionArm, cur, piv, W);
+			if (p < c0.numPivots)
+			{
+				float trans[3], q[4];
+				bool hasRot = false;
+				refSampleClip(samples, c0, p, job.frame0, isRaw, trans, q, hasRot);
+				if (motionArm || job.scaleFactor != 1.0f)
+				{
+					trans[0] *= job.scaleFactor;
+					trans[1] *= job.scaleFactor;
+					trans[2] *= job.scaleFactor;
+				}
+				refApplyTranslation(motionArm, hasRot, W, trans[0], trans[1], trans[2]);
+				if (hasRot)
+				{
+					refApplyRotation(motionArm, W, q);
+				}
+			}
+			cur = W;
+			prevPivot = p;
+		}
+	}
+	else
+	{
+		const W3DGpuClipHeader &c1 = bank.clips()[(std::size_t)job.clip1Index];
+		const std::uint32_t numAnimPivots = std::min(c0.numPivots, c1.numPivots);
+		for (std::uint32_t p : boneChain)
+		{
+			if (p == 0u || p >= job.pivotCount)
+			{
+				return false;
+			}
+			const W3DGpuPivotBase &piv = pivots[(std::size_t)job.hierarchyOffset + p];
+			const std::uint32_t parent = piv.parentIdx > 0 ? (std::uint32_t)piv.parentIdx : 0u;
+			if (parent != prevPivot)
+			{
+				return false;
+			}
+			RefQT W;
+			refComposeBase(false, cur, piv, W);
+			if (p < numAnimPivots)
+			{
+				float t0[3], t1[3], q0[4], q1[4];
+				bool got0 = false, got1 = false;
+				refSampleClip(samples, c0, p, job.frame0, false, t0, q0, got0);
+				refSampleClip(samples, c1, p, job.frame1, false, t1, q1, got1);
+				float lerped[3] = {
+					(t1[0] - t0[0]) * job.blendPct + t0[0],
+					(t1[1] - t0[1]) * job.blendPct + t0[1],
+					(t1[2] - t0[2]) * job.blendPct + t0[2],
+				};
+				if (job.scaleFactor != 1.0f)
+				{
+					lerped[0] *= job.scaleFactor;
+					lerped[1] *= job.scaleFactor;
+					lerped[2] *= job.scaleFactor;
+				}
+				const bool hasRot = got0 || got1;
+				refApplyTranslation(false, hasRot, W, lerped[0], lerped[1], lerped[2]);
+				if (hasRot)
+				{
+					if (!got0) { q0[0] = 0.0f; q0[1] = 0.0f; q0[2] = 0.0f; q0[3] = 1.0f; }
+					if (!got1) { q1[0] = 0.0f; q1[1] = 0.0f; q1[2] = 0.0f; q1[3] = 1.0f; }
+					float q[4];
+					refNlerp(q, q0, q1, job.blendPct);
+					refApplyRotation(false, W, q);
+				}
+			}
+			cur = W;
+			prevPivot = p;
+		}
+	}
+	outTranslation = Vector3(cur.T[0], cur.T[1], cur.T[2]);
+	return true;
+}

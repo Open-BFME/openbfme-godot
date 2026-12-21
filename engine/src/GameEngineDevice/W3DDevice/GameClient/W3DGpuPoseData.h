@@ -154,3 +154,9 @@ const char *W3D_Gpu_Pose_Compute_GLSL();
 // Pure C++ reference evaluator executing the exact same math as W3D_Gpu_Pose_Compute_GLSL(), for unit-testing
 // numerical parity against HTreeClass::Anim_Pose / Anim_Pose_Raw / Blend_Pose without requiring a GPU device.
 bool W3D_Gpu_Pose_Evaluate_Ref(const W3DGpuPoseBank &bank, const W3DGpuPoseJob &job, std::vector<Matrix3D> &outTransforms);
+
+// Evaluates only a single root-to-bone ancestor chain (excluding root 0, ending at the target pivot) using the exact
+// same math as W3D_Gpu_Pose_Compute_GLSL(), returning its model-space translation for back-to-front sorted draw depth
+// ordering without evaluating the full skeleton on the CPU.
+bool W3D_Gpu_Pose_Bone_Translation_Ref(const W3DGpuPoseBank &bank, const W3DGpuPoseJob &job,
+	const std::vector<std::uint32_t> &boneChain, Vector3 &outTranslation);

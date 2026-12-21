@@ -16,6 +16,7 @@
 #include "Libraries/WWVegas/WW3D2/w3d_file.h"
 #include "Libraries/WWVegas/WWLib/chunkio.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -294,6 +295,13 @@ TEST_CASE("W3DGpuPoseBank: raw animation single-clip parity, ScaleFactor, and vi
 		REQUIRE(W3D_Gpu_Pose_Evaluate_Ref(bank, job, gpu));
 		INFO("raw frame " << f);
 		CHECK(maxMatrixDelta(cpu.Transform, gpu) == 0.0f);
+
+		// Single-clip raw ancestor-chain bone translation matches bit-for-bit (with ScaleFactor = 2.0).
+		Vector3 rawLeafT;
+		REQUIRE(W3D_Gpu_Pose_Bone_Translation_Ref(bank, job, { 1u, 2u, 3u }, rawLeafT));
+		CHECK(rawLeafT.X == gpu[3].Get_Translation().X);
+		CHECK(rawLeafT.Y == gpu[3].Get_Translation().Y);
+		CHECK(rawLeafT.Z == gpu[3].Get_Translation().Z);
 	}
 
 	// Constant non-1 fade and constant hidden pivot are preserved in constFade / constVis.
@@ -396,6 +404,11 @@ TEST_CASE("W3DGpuPoseBank: compressed AdaptiveDelta & BFME2MotionChannel parity 
 		REQUIRE(W3D_Gpu_Pose_Evaluate_Ref(bank, job0, gpu0));
 		// tolerance: GLSL/ref 1/sqrt(len) vs BFME2_Inverse_Sqrt (x87 12-bit rsqrt + 1 Newton step) differs at ~1e-6
 		CHECK(maxMatrixDelta(cpu0.Transform, gpu0) <= 5e-5f);
+		Vector3 classicLeafT;
+		REQUIRE(W3D_Gpu_Pose_Bone_Translation_Ref(bank, job0, { 1u, 2u, 3u }, classicLeafT));
+		CHECK(classicLeafT.X == gpu0[3].Get_Translation().X);
+		CHECK(classicLeafT.Y == gpu0[3].Get_Translation().Y);
+		CHECK(classicLeafT.Z == gpu0[3].Get_Translation().Z);
 
 		W3DGpuPoseJob job1;
 		job1.hierarchyOffset = hier.offset;
@@ -406,6 +419,11 @@ TEST_CASE("W3DGpuPoseBank: compressed AdaptiveDelta & BFME2MotionChannel parity 
 		REQUIRE(W3D_Gpu_Pose_Evaluate_Ref(bank, job1, gpu1));
 		// tolerance: GLSL/ref 1/sqrt(len) vs BFME2_Inverse_Sqrt differs at ~1e-6
 		CHECK(maxMatrixDelta(cpu1.Transform, gpu1) <= 5e-5f);
+		Vector3 motionLeafT;
+		REQUIRE(W3D_Gpu_Pose_Bone_Translation_Ref(bank, job1, { 1u, 2u, 3u }, motionLeafT));
+		CHECK(motionLeafT.X == gpu1[3].Get_Translation().X);
+		CHECK(motionLeafT.Y == gpu1[3].Get_Translation().Y);
+		CHECK(motionLeafT.Z == gpu1[3].Get_Translation().Z);
 	}
 
 	// Blend_Pose across classicAD and motionAD at several blend percentages (including 0 and 1).
@@ -426,6 +444,29 @@ TEST_CASE("W3DGpuPoseBank: compressed AdaptiveDelta & BFME2MotionChannel parity 
 		REQUIRE(W3D_Gpu_Pose_Evaluate_Ref(bank, job, gpuBlend));
 		// tolerance: GLSL/ref 1/sqrt(len) vs BFME2_Inverse_Sqrt in nlerp differs at ~1e-6
 		CHECK(maxMatrixDelta(cpuBlend.Transform, gpuBlend) <= 5e-5f);
+
+		// Ancestor-chain bone translation helper must match the full evaluator bit-for-bit on every pivot.
+		const std::vector<std::uint32_t> chain1 = { 1u };
+		const std::vector<std::uint32_t> chain3 = { 1u, 2u, 3u };
+		Vector3 t0, t1, t3;
+		REQUIRE(W3D_Gpu_Pose_Bone_Translation_Ref(bank, job, {}, t0));
+		CHECK(t0.X == 0.0f);
+		CHECK(t0.Y == 0.0f);
+		CHECK(t0.Z == 0.0f);
+		REQUIRE(W3D_Gpu_Pose_Bone_Translation_Ref(bank, job, chain1, t1));
+		CHECK(t1.X == gpuBlend[1].Get_Translation().X);
+		CHECK(t1.Y == gpuBlend[1].Get_Translation().Y);
+		CHECK(t1.Z == gpuBlend[1].Get_Translation().Z);
+		REQUIRE(W3D_Gpu_Pose_Bone_Translation_Ref(bank, job, chain3, t3));
+		CHECK(t3.X == gpuBlend[3].Get_Translation().X);
+		CHECK(t3.Y == gpuBlend[3].Get_Translation().Y);
+		CHECK(t3.Z == gpuBlend[3].Get_Translation().Z);
+		// Broken chain (skipping parent 2 -> jumping 1 -> 3) and invalid job (even with empty chain) are rejected cleanly.
+		Vector3 badT;
+		CHECK_FALSE(W3D_Gpu_Pose_Bone_Translation_Ref(bank, job, { 1u, 3u }, badT));
+		W3DGpuPoseJob badJob = job;
+		badJob.pivotCount = 0u;
+		CHECK_FALSE(W3D_Gpu_Pose_Bone_Translation_Ref(bank, badJob, {}, badT));
 	}
 }
 
@@ -547,6 +588,23 @@ TEST_CASE("W3DGpuPoseBank: retail RotWK models & clips match HTreeClass::Anim_Po
 			INFO(p.model << " / " << res0 << " frame=" << f);
 			// tolerance: GLSL/ref 1/sqrt(len) vs BFME2_Inverse_Sqrt + sparse timecoded chord approximation across a 1-frame step
 			CHECK(maxMatrixDelta(cpu.Transform, gpu) <= 2e-3f);
+
+			// Verify single-bone ancestor-chain translation matches the full GPU evaluator bit-for-bit on every pivot.
+			for (int target = 1; target < tree.Num_Pivots(); ++target)
+			{
+				std::vector<std::uint32_t> chain;
+				for (int cur = target; cur > 0; cur = tree.Get_Pivot(cur).ParentIdx)
+				{
+					chain.push_back((std::uint32_t)cur);
+				}
+				std::reverse(chain.begin(), chain.end());
+				Vector3 bt;
+				REQUIRE(W3D_Gpu_Pose_Bone_Translation_Ref(bank, job, chain, bt));
+				const Vector3 fullT = gpu[(std::size_t)target].Get_Translation();
+				CHECK(bt.X == fullT.X);
+				CHECK(bt.Y == fullT.Y);
+				CHECK(bt.Z == fullT.Z);
+			}
 		}
 
 		// Two-clip Blend_Pose parity
