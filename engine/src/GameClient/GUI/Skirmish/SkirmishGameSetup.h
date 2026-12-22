@@ -57,6 +57,9 @@ public:
 	// the map allows AI) EasyAI, MediumAI, HardAI, BrutalAI (RotWK 0x841xxx: four AI levels, item data 2..5).  The map allows AI when one of its player records has the flag at +0x11 (not in MapCache's
 	// fields: every cached multiplayer map is taken to allow AI [S-178]).
 	std::vector<SkirmishComboEntry> playerEntries(int slot) const;
+	// OpenBFME (Commander v2): the AI that plays by a human's rules is one more entry when the environment has OPENBFME_COMMANDER (it cannot play yet), never in a
+	// network game: the online lobby's server does not know the state
+	bool commanderOffered() const;
 	// RotWK MpGameSetup faction population (0x844BD4, S-001 caveat): Random, then the store's templates in store order whose PlayableSide is true (+0x151)
 	// and IsObserver false (+0x150), the text the template's DisplayName label (accessor 0x62772D), item data = the store index.  The read body does not
 	// need a StartingBuilding, a "SIDE:" label or one entry per side; its mode / map / start and hero restrictions are not recovered [S-178].

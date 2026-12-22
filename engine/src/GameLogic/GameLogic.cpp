@@ -648,6 +648,7 @@ void GameLogic::update(int phase)
 		m_dot->update(); // RW 0x62E8C9 .. 0x62E8CF: GameLogic + 0x174, the DOTManager (lane DECOMP-1)
 		m_invisibility->update(); // RW 0x62E8D4 .. 0x62E8DA: GameLogic + 0x178, the last of that row, before the command list (lane STEALTH-1)
 		runRow(ROW_COMMAND_LIST);
+		m_skirmishAI->commanders().update(); // OpenBFME (Commander v2): their orders come after the players' commands
 		runRow(ROW_DRAWABLE_CALLBACK);
 	}
 	if (phase == 2)

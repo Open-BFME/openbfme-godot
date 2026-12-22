@@ -878,7 +878,8 @@ and review counts describe those runs, not fixed counts for every build.
   - `obfme:SkirmishAI` (lists 0 and 1; `SkirmishAIManager::xfer`): the data's identity (SkirmishAIStore::crc, another data set is refused), the player info
     records, every build request **once** in a table the lists refer to by index (the farm site pool, the base slots, the queues and the builders share
     requests), the groups with every AI's builders and brain, the errors and counters. Data pointers are found again: the army by its side, a base's
-    template by its index among its side's templates.
+    template by its index among its side's templates. Version 10 (OpenBFME, Commander v2) is written only in a game with a commander (`AICommanders::xfer`: what it has
+    seen, its brain) and loads only into a game with the same ones; every other game keeps its older version and bytes.
 - **The rules for xfer authors** (above; SAVE-4a review r1, merged at b40daf2e) hold for all five blocks: every container size goes through
   `xferVectorSize` / `xferCount` with its fewest encoded bytes; a load reads into temporaries (a pending record for the partition and the emotions, a
   fresh manager for the shroud and the skirmish AI, decoded cells, infos, zones, rings and reservations for the pathfinder) and changes nothing until

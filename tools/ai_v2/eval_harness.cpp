@@ -10,10 +10,12 @@
 //       cash=N        starting resources (default 1000)
 //       hash=N        the state hash is chained every N frames, and at the end (0: only at the end)
 //       audit=N       every N frames AIFair is compared with what the client draws for each player (0: off)
+//       save=N        the game is saved at frame N; when it is over, a new one loads the save and plays the rest again: the hashes of every frame must agree (0: off)
 //
-// Start position 0 belongs to f0 / c0, 1 to f1 / c1. Controllers: idle (a player who gives no order), easy, medium, hard, brutal (the retail skirmish AI).
+// Start position 0 belongs to f0 / c0, 1 to f1 / c1. Controllers: idle (a player who gives no order), easy, medium, hard, brutal (the retail skirmish AI),
+// commander (AICommanders without a brain: it looks and remembers), drill (a commander that gives random orders of every kind: CommanderDrill.h).
 //
-// Status "ok" is a match that was played. Anything else ("load_failed", "bad_job") is a match that did not happen; it must never be counted as a draw.
+// Status "ok" is a match that was played. Anything else ("load_failed", "save_failed", "bad_job") is a match that did not happen; it must never be counted as a draw.
 //
 // Losses are measured, not inferred: every frame, each living man of a horde and each single object is known by id with its share of the build cost (ArmyValue). One
 // that is dead or gone in the next frame is a loss at its full share; a building under a sell order is booked apart.
@@ -21,6 +23,7 @@
 // Needs ROTWK_INSTALL and BFME2_INSTALL. Set OPENBFME_LOGIC_THREADS=1 when several workers share a machine.
 
 #include "../../engine/tests/StartTestUtil.h"
+#include "CommanderDrill.h"
 
 #include "Common/NumericState.h"
 #include "Common/Player.h"
@@ -39,9 +42,11 @@
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SkirmishAI/AIFair.h"
 #include "GameLogic/SkirmishAI/ArmyValue.h"
+#include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 #include "GameLogic/System/InvisibilityManager.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -53,6 +58,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace
@@ -104,7 +110,7 @@ struct Job
 {
 	std::string id, map, faction[2], controller[2];
 	std::uint32_t seed = 0;
-	int frames = 0, cash = 1000, hashEvery = 25, auditEvery = 0;
+	int frames = 0, cash = 1000, hashEvery = 25, auditEvery = 0, saveAt = 0;
 };
 
 bool wholeNumber(const std::string &text, long long lo, long long hi, long long &out)
@@ -135,6 +141,7 @@ bool parseJob(const std::string &line, Job &job, std::string &error)
 		else if (key == "cash") { ok = wholeNumber(value, 0, 1000000, n); job.cash = (int)n; }
 		else if (key == "hash") { ok = wholeNumber(value, 0, 1000000, n); job.hashEvery = (int)n; }
 		else if (key == "audit") { ok = wholeNumber(value, 0, 1000000, n); job.auditEvery = (int)n; }
+		else if (key == "save") { ok = wholeNumber(value, 0, 1000000, n); job.saveAt = (int)n; }
 		else ok = false;
 		if (!ok)
 		{
@@ -154,7 +161,7 @@ bool parseJob(const std::string &line, Job &job, std::string &error)
 bool slotOf(const std::string &controller, SlotState &out)
 {
 	static const std::map<std::string, SlotState> states = { { "idle", SLOT_PLAYER }, { "easy", SLOT_EASY_AI }, { "medium", SLOT_MED_AI }, { "hard", SLOT_HARD_AI },
-		{ "brutal", SLOT_BRUTAL_AI } };
+		{ "brutal", SLOT_BRUTAL_AI }, { "commander", SLOT_COMMANDER_AI }, { "drill", SLOT_COMMANDER_AI } };
 	const auto it = states.find(controller);
 	if (it == states.end())
 	{
@@ -395,6 +402,130 @@ struct EngineStop : std::runtime_error
 	using std::runtime_error::runtime_error;
 };
 
+// the hash of a frame in its parts, to say where two games come apart
+class StateOfFrame
+{
+public:
+	explicit StateOfFrame(const GameLogic &logic)
+	{
+		std::vector<GameLogic::StateHashSection> sections;
+		std::vector<GameLogic::ObjectStateHash> objects;
+		logic.computeStateHashBreakdown(sections, &objects);
+		for (const GameLogic::StateHashSection &section : sections)
+		{
+			m_sections.push_back(section.value);
+		}
+		for (const GameLogic::ObjectStateHash &object : objects)
+		{
+			m_objects.emplace_back(object.id, object.value);
+		}
+	}
+	// "" when `other` is in the same state
+	std::string difference(const GameLogic &other) const
+	{
+		const StateOfFrame o(other);
+		const std::vector<std::string> names = other.stateHashSectionNames();
+		std::string out;
+		for (size_t i = 0; i < m_sections.size(); ++i)
+		{
+			if (m_sections[i] != o.m_sections.at(i))
+			{
+				out += (out.empty() ? "" : ", ") + names.at(i);
+			}
+		}
+		if (out.empty())
+		{
+			return out;
+		}
+		int named = 0;
+		for (size_t i = 0; i < std::min(m_objects.size(), o.m_objects.size()) && named < 5; ++i)
+		{
+			if (m_objects[i] != o.m_objects[i])
+			{
+				const Object *obj = other.findObjectByID(m_objects[i].first);
+				out += "; object " + std::to_string(m_objects[i].first) + " " + (obj ? obj->getTemplate()->getName() : std::string("(gone)"));
+				++named;
+			}
+		}
+		return out;
+	}
+
+private:
+	std::vector<std::uint32_t> m_sections;
+	std::vector<std::pair<ObjectID, std::uint32_t>> m_objects;
+};
+
+// one running game of a job
+class Match
+{
+public:
+	typedef std::map<int, long long> Orders; ///< message type -> how many a commander sent
+
+	Match(starttest::Shared &s) : m_source(*s.mount->fs), m_assets(m_source), m_start(RandomAlgorithm::ZH_CarryChain), m_game(*s.world, *s.mount->fs, m_assets, s.options) {}
+
+	// "" or why there is no game
+	std::string load(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, const NewGameMessage &m, const Job &job)
+	{
+		std::string error;
+		if (!NewGame::prepareNewGame(m, s.world->playerTemplates(), s.settings, maps, RandomAlgorithm::ZH_CarryChain, m_start, &error))
+		{
+			return "prepareNewGame: " + error;
+		}
+		LiveGame::Options options;
+		options.start = &m_start;
+		if (!m_game.load(options, &error))
+		{
+			return "load: " + error;
+		}
+		if (!m_game.report().startErrors.empty())
+		{
+			return "start: " + m_game.report().startErrors.front();
+		}
+		AICommanders &commanders = logic().skirmishAI().commanders();
+		for (int i = 0; i < 2; ++i)
+		{
+			players[i] = playerAtStart(logic(), i);
+			if (!players[i])
+			{
+				return "start position " + std::to_string(i) + " has no player";
+			}
+			if (job.controller[i] == "drill")
+			{
+				commanders.setBrain(players[i]->getPlayerIndex(), std::make_unique<CommanderDrill>(job.seed * 2u + (std::uint32_t)i));
+			}
+		}
+		GameLogicDispatch &dispatch = m_game.dispatch();
+		commanders.setSink([this, &dispatch](const GameMessage &order) {
+			++orders[order.getPlayerIndex() == players[0]->getPlayerIndex() ? 0 : 1][order.getType()];
+			dispatch.dispatch(order);
+		});
+		return std::string();
+	}
+	void step()
+	{
+		NumericState::normalizeFloatingPointEnvironment(); // as LiveGame::advance does before a frame
+		try
+		{
+			logic().runLogicFrame();
+		}
+		catch (const std::exception &e) // a stop the engine reports itself: a fault of the game, not a result
+		{
+			throw EngineStop(std::string(e.what()) + " (frame " + std::to_string(logic().getFrame()) + ")");
+		}
+	}
+	LiveGame &game() { return m_game; }
+	GameLogic &logic() { return m_game.logic(); }
+
+	const Player *players[2] = { nullptr, nullptr };
+	Orders orders[2];
+
+private:
+	ArchiveW3DFileSource m_source;
+	WW3DAssetManager m_assets;
+	NewGameStart m_start;
+	LiveGame m_game;
+};
+
 std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, const Job &job)
 {
 	const Clock::time_point t0 = Clock::now();
@@ -419,31 +550,13 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 		slot.color = i;
 		slot.teamNumber = i;
 	}
-	std::string error;
-	NewGameStart start(RandomAlgorithm::ZH_CarryChain);
-	if (!NewGame::prepareNewGame(m, s.world->playerTemplates(), s.settings, maps, RandomAlgorithm::ZH_CarryChain, start, &error))
+	auto match = std::make_unique<Match>(s);
+	if (const std::string why = match->load(s, maps, m, job); !why.empty())
 	{
-		return failure(job, "load_failed", "prepareNewGame: " + error);
+		return failure(job, "load_failed", why);
 	}
-	ArchiveW3DFileSource source(*s.mount->fs);
-	WW3DAssetManager assets(source);
-	LiveGame game(*s.world, *s.mount->fs, assets, s.options);
-	LiveGame::Options options;
-	options.start = &start;
-	if (!game.load(options, &error))
-	{
-		return failure(job, "load_failed", "load: " + error);
-	}
-	if (!game.report().startErrors.empty())
-	{
-		return failure(job, "load_failed", "start: " + game.report().startErrors.front());
-	}
-	GameLogic &logic = game.logic();
-	const Player *players[2] = { playerAtStart(logic, 0), playerAtStart(logic, 1) };
-	if (!players[0] || !players[1])
-	{
-		return failure(job, "load_failed", "a start position has no player");
-	}
+	GameLogic &logic = match->logic();
+	const Player *const *const players = match->players;
 	const double loadMs = msSince(t0);
 
 	LossLedger losses(logic, players[0], players[1]);
@@ -459,18 +572,21 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 	};
 	bool defeated[2] = { false, false };
 	int frames = 0;
+	std::vector<std::uint8_t> save;
+	std::vector<StateOfFrame> sinceSave; // the frame of the save first
 	while (frames < job.frames && !defeated[0] && !defeated[1])
 	{
-		NumericState::normalizeFloatingPointEnvironment(); // as LiveGame::advance does before a frame
-		try
-		{
-			logic.runLogicFrame();
-		}
-		catch (const std::exception &e) // a stop the engine reports itself: a fault of the game, not a result
-		{
-			throw EngineStop(std::string(e.what()) + " (frame " + std::to_string(logic.getFrame()) + ")");
-		}
+		match->step();
 		++frames;
+		if (job.saveAt > 0 && frames >= job.saveAt)
+		{
+			std::string error;
+			if (frames == job.saveAt && !logic.saveSnapshot(save, &error))
+			{
+				return failure(job, "save_failed", error);
+			}
+			sinceSave.emplace_back(logic);
+		}
 		losses.scan();
 		if (job.hashEvery > 0 && frames % job.hashEvery == 0)
 		{
@@ -508,7 +624,72 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 			<< ",\"blind\":" << audit.blind << ",\"hiddenInside\":" << audit.hiddenInside << ",\"hiddenByStealth\":" << audit.hiddenByStealth << ",\"firstLeak\":"
 			<< quoted(audit.firstLeak) << ",\"firstBlind\":" << quoted(audit.firstBlind) << "}";
 	}
-	out << ",\"loadMs\":" << (long)loadMs << ",\"playMs\":" << (long)(msSince(t0) - loadMs) << ",\"rssMiB\":" << residentMiB() << "}";
+	if (!logic.skirmishAI().commanders().empty())
+	{
+		out << ",\"commanders\":[";
+		for (int i = 0; i < 2; ++i)
+		{
+			const AICommanders::Commander *c = logic.skirmishAI().commanders().find(players[i]->getPlayerIndex());
+			out << (i ? "," : "");
+			if (!c)
+			{
+				out << "null";
+				continue;
+			}
+			out << "{\"messages\":" << c->messages << ",\"known\":" << c->knowledge.records().size() << ",\"orders\":{";
+			const char *comma = "";
+			for (const auto &[type, times] : match->orders[i])
+			{
+				out << comma << quoted(GameMessageTypeName(type)) << ":" << times;
+				comma = ",";
+			}
+			out << "},\"tally\":{";
+			comma = "";
+			if (const CommanderDrill *drill = dynamic_cast<const CommanderDrill *>(c->brain.get()))
+			{
+				for (const auto &[what, times] : drill->tally())
+				{
+					out << comma << quoted(what) << ":" << times;
+					comma = ",";
+				}
+			}
+			out << "}}";
+		}
+		out << "],\"unhandled\":{";
+		const char *comma = "";
+		for (const auto &[type, times] : match->game().dispatch().unhandled())
+		{
+			out << comma << quoted(GameMessageTypeName(type)) << ":" << times;
+			comma = ",";
+		}
+		const std::vector<std::string> &errors = match->game().dispatch().errors();
+		out << "},\"dispatchErrors\":" << errors.size() << ",\"firstDispatchError\":" << quoted(errors.empty() ? std::string() : errors.front());
+	}
+	const double playMs = msSince(t0) - loadMs;
+	if (!save.empty())
+	{
+		// a new game of the same setup takes the save and plays the rest again (one world holds one game at a time)
+		match.reset();
+		match = std::make_unique<Match>(s);
+		std::string error = match->load(s, maps, m, job);
+		if (!error.empty() || !match->game().loadSnapshot(save, &error))
+		{
+			return failure(job, "save_failed", error);
+		}
+		int differsAt = -1;
+		std::string difference;
+		for (size_t i = 0; i < sinceSave.size() && differsAt < 0; ++i)
+		{
+			if (i > 0)
+			{
+				match->step();
+			}
+			difference = sinceSave[i].difference(match->logic());
+			differsAt = difference.empty() ? -1 : job.saveAt + (int)i;
+		}
+		out << ",\"save\":{\"bytes\":" << save.size() << ",\"frames\":" << sinceSave.size() - 1 << ",\"differsAt\":" << differsAt << ",\"difference\":" << quoted(difference) << "}";
+	}
+	out << ",\"loadMs\":" << (long)loadMs << ",\"playMs\":" << (long)playMs << ",\"rssMiB\":" << residentMiB() << "}";
 	return out.str();
 }
 
