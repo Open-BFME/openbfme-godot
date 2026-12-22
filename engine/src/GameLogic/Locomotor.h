@@ -501,6 +501,7 @@ public:
 enum LocomotorFlags
 {
 	LOCOMOTOR_FLAG_BRAKING = 0x01,      // RW 0x5E5970 sets, 0x5E5911 clears
+	LOCOMOTOR_FLAG_ALLOW_INVALID_POSITION = 0x02, // ZH ALLOW_INVALID_POSITION: set by the two runs off the map (RW 0x74BA3F / 0x752E5F); no mover of the port reads it (S-1101)
 	LOCOMOTOR_FLAG_BIT2 = 0x04,         // cleared by the dispatcher on entry (RW 0x5E8875); set by maintainCurrentPosition with the held position (RW 0x5E7D2A, lane EXIT-1)
 	LOCOMOTOR_FLAG_NO_BRAKE = 0x10,     // moveForward does not start braking while it is set (setter not located)
 	LOCOMOTOR_FLAG_OVER_WATER = 0x20,   // the HOVER mover's last water test (RW 0x5E745D, ZH OVER_WATER; lane SHIP-1)

@@ -335,6 +335,8 @@ public:
 	void aiCombine(Object *other, CommandSourceType source);
 	// RW 0x881FF3: AI command 0x2E -> AI vslot 0x13C RW 0x66491A: nothing for an object that cannot move (RW 0x690E97); else state 20 (flee), not ported: counted (S-221)
 	void aiFleeFromObject(Object *from, CommandSourceType source);
+	// AI commands 0x38 / 0x41 (GameLogic/AI/AIRunOffMapState.h): to `pos`, then the object is destroyed (0x38) or dies (0x41)
+	void aiRunOffMap(const Coord3D &pos, bool dies, CommandSourceType source);
 
 	// ---- lane LUMBER1: the supply commands (GameLogic/AI/AIHarvest.h, GameLogic/AI/AIDock.h) ----
 	// RW 0x771655 aiHarvest (AI command 0x19) -> privateHarvest RW 0x664657: a mobile object goes to AI_HARVEST (47) with the position as its goal
