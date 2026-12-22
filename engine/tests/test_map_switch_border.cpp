@@ -284,13 +284,9 @@ TEST_CASE("MAP_SWITCH_BORDER save: obfme:GameLogic version 8 carries the active 
 	a.switchTo(2);
 	std::vector<std::uint8_t> saved, again;
 	a.logic().gameState().saveBlocks(kCore, saved);
-	// xferCore's last 8 bytes: version 7's slot (PR #549's control bar overrides, their count 0), then the boundary (the stream's block frame follows)
+	// xferCore's last 8 bytes: version 7's control bar overrides (none: their count 0), then the boundary (the stream's block frame follows)
 	const std::vector<std::uint8_t> last = { 0, 0, 0, 0, 2, 0, 0, 0 };
-	const auto at = std::find_end(saved.begin(), saved.end(), last.begin(), last.end());
-	REQUIRE(at != saved.end());
-	std::vector<std::uint8_t> withOverrides = saved;
-	withOverrides[(size_t)(at - saved.begin())] = 1;
-	CHECK(loadError(b.logic(), kCore, withOverrides).find("control bar overrides in a stream this build does not keep them in") != std::string::npos);
+	REQUIRE(std::find_end(saved.begin(), saved.end(), last.begin(), last.end()) != saved.end());
 	b.logic().gameState().loadBlocks(kCore, saved);
 	CHECK(b.logic().activeBoundary() == 2);
 	CHECK(b.shroud.cellCountX() == 38);

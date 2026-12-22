@@ -20,6 +20,7 @@
 #include "Common/GameState.h"
 #include "Common/Snapshot.h"
 #include "Common/Xfer.h"
+#include "GameClient/ControlBarCommands.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
@@ -222,12 +223,15 @@ void GameLogic::xferCore(Xfer &x)
 	// + 0x10) and the campaign's carry-over after it; WOTR2 milestone 7: version 4 adds the War of the Ring battle's army tags after those (it was
 	// version 3 on feature/wotr before the archive merge: never released); PORT-43: version 5 adds GameLogic + 0x118 (m_rankLevelLimit, retail
 	// GameLogic::xfer RW 0x630D6F .. 0x630D78) when PLAYER_SET_RANKLEVELLIMIT scripted it; PORT-301: version 6 adds GameLogic + 0x9F
-	// (m_heroExperienceSharing, RW 0x62D299 default true) when toggled off; version 7 is reserved for PR #549's control bar overrides (written here as their empty list); MAP_SWITCH_BORDER: version 8 adds TheTerrainLogic's active boundary (+ 0x3C,
-	// retail's TerrainLogic::xfer RW 0x683FDF) when a script switched it.
+	// (m_heroExperienceSharing, RW 0x62D299 default true) when toggled off; version 7 adds the scripts' control bar overrides (RW GameLogic + 0x24,
+	// saved by RW 0x6308F3 from 0x630EE0; OpenBFME keeps them in the world's CommandStore) when there are any; MAP_SWITCH_BORDER: version 8 adds
+	// TheTerrainLogic's active boundary (+ 0x3C, retail's TerrainLogic::xfer RW 0x683FDF) when a script switched it.
 	// Each version is written only when its state is there, so every other game's snapshot is byte-identical to version 1's (an older snapshot loads with
 	// none of the later state)
 	const bool campaignState = !m_buildableOverrides.empty() || m_campaignCarryover.has_value();
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || activeBoundary() != 0 ? 8 : !m_heroExperienceSharing ? 6 : m_rankLevelLimitScripted ? 5 : m_livingWorldTags.inUse() ? 4 : campaignState ? 3 : m_cheatMode.enabled() ? 2 : 1) };
+	const CommandStore *const commands = commandStore();
+	const bool controlBarOverrides = commands && !commands->controlBarOverrides().empty();
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || activeBoundary() != 0 ? 8 : controlBarOverrides ? 7 : !m_heroExperienceSharing ? 6 : m_rankLevelLimitScripted ? 5 : m_livingWorldTags.inUse() ? 4 : campaignState ? 3 : m_cheatMode.enabled() ? 2 : 1) };
 	x.xferVersion(v);
 	x.xferUnsignedInt(&m_frame);
 	x.xferBool(&m_frameAdvance);
@@ -364,18 +368,16 @@ void GameLogic::xferCore(Xfer &x)
 	{
 		m_heroExperienceSharing = true; // RW 0x62D299 default for saves before v6
 	}
-	// MAP_SWITCH_BORDER: a load switches to the saved boundary as retail's does (RW 0x683FF4 .. 0x684000: setActiveBoundary, RW 0x680E15), before the
-	// partition, shroud and economy blocks load into the grids it sizes; a save before version 8 has boundary 0
 	if (v.current >= 7)
 	{
-		// v7 slot reserved for PR #549: an empty control bar override list (its count, 0); this build keeps no overrides
-		std::uint32_t overrides = 0;
-		x.xferUnsignedInt(&overrides);
-		if (x.isLoading() && overrides != 0)
-		{
-			throw XferException("control bar overrides in a stream this build does not keep them in");
-		}
+		xferControlBarOverrides(x);
 	}
+	else if (x.isLoading() && commandStore())
+	{
+		commandStore()->clearControlBarOverrides(); // a save before v7 has none
+	}
+	// MAP_SWITCH_BORDER: a load switches to the saved boundary as retail's does (RW 0x683FF4 .. 0x684000: setActiveBoundary, RW 0x680E15), before the
+	// partition, shroud and economy blocks load into the grids it sizes; a save before version 8 has boundary 0
 	std::int32_t boundary = x.isLoading() ? 0 : activeBoundary();
 	if (v.current >= 8)
 	{
@@ -388,6 +390,61 @@ void GameLogic::xferCore(Xfer &x)
 		{
 			throw XferException("the snapshot's active boundary " + std::to_string(boundary) + " is not a boundary of this map");
 		}
+	}
+}
+
+// RW 0x6308F3 (save 0x630EE0, load 0x630F9B): per override the slot, the set's name and the button's name ("" for an emptied slot); retail ends the list
+// with slot -1, OpenBFME writes the count first. A load resolves the name with the final override lookup (RW 0x71D6EA); a name that is no button
+// loads as an emptied slot, as retail. A load replaces the store's overrides
+void GameLogic::xferControlBarOverrides(Xfer &x)
+{
+	CommandStore *const commands = commandStore();
+	if (!commands)
+	{
+		// a logic without its world's command store (a version 8 save for the active boundary, or a test world) has no overrides: it writes the empty
+		// list and loads only an empty one
+		std::uint32_t none = 0;
+		x.xferUnsignedInt(&none);
+		if (x.isLoading() && none != 0)
+		{
+			throw XferException("the control bar overrides need the world's command store");
+		}
+		return;
+	}
+	// an entry is at least the slot and two string lengths (6 bytes); in memory a map node
+	std::uint32_t n = (std::uint32_t)commands->controlBarOverrides().size();
+	x.xferCount(&n, 6, sizeof(CommandStore::ControlBarOverrides::value_type) + Xfer::kNodeBytes);
+	CommandStore::ControlBarOverrides loaded;
+	auto it = commands->controlBarOverrides().begin();
+	for (std::uint32_t i = 0; i < n; ++i)
+	{
+		std::int32_t slot = 0;
+		std::string setName;
+		std::string buttonName;
+		if (!x.isLoading())
+		{
+			slot = it->first.first;
+			setName = it->first.second;
+			buttonName = it->second ? it->second->m_name : std::string();
+			++it;
+		}
+		x.xferInt(&slot);
+		const int maxSlot = m_edition == GameEdition::BFME2_106 ? 32 : CommandSet::MAX_BUTTONS; // RW 0x7BD68A / 0x7C67FE: 33; BFME2 0x7BCBA9 / 0x7C5D64: 32
+		SnapshotXfer::checkRange(slot, 0, maxSlot - 1, "a control bar override's slot");
+		x.xferAsciiString(&setName);
+		x.xferAsciiString(&buttonName);
+		if (x.isLoading())
+		{
+			const CommandButton *b = buttonName.empty() ? nullptr : commands->findCommandButton(buttonName);
+			if (!loaded.emplace(std::make_pair((int)slot, setName), b).second)
+			{
+				throw XferException("the control bar override of " + setName + " slot " + std::to_string(slot) + " is saved twice");
+			}
+		}
+	}
+	if (x.isLoading())
+	{
+		commands->setControlBarOverrides(std::move(loaded));
 	}
 }
 
