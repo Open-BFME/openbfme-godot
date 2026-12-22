@@ -494,7 +494,7 @@ SpecialPowerModule	Behavior	ported
 
 SpecialPowerTimerRefreshSpecialPower	Behavior	ported
 
-SpellRechargeModifierUpgrade	Behavior	missing
+SpellRechargeModifierUpgrade	Behavior	ported
 
 SplitHordeSpecialPower	Behavior	ported
 
