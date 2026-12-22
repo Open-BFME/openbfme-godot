@@ -33,10 +33,24 @@ void TooltipUpgradeModuleData::buildFieldParse(MultiIniFieldParse &p)
 	p.add(kTooltipUpgrade);
 }
 
+void TooltipUpgrade::clearSiblingOwnership(Object &obj)
+{
+	for (const std::unique_ptr<BehaviorModule> &mod : obj.modules())
+	{
+		if (auto *tu = dynamic_cast<TooltipUpgrade *>(mod.get()))
+		{
+			tu->m_ownsOverride = false;
+		}
+	}
+}
+
 void TooltipUpgrade::upgradeImplementation()
 {
 	// BFME2 0x004B7A9D (O004B7A9D.cpp): sets the single display name and description overrides on the object
-	getObject()->setTooltipOverrides(m_data->m_displayName, m_data->m_description);
+	Object *obj = getObject();
+	clearSiblingOwnership(*obj);
+	m_ownsOverride = true;
+	obj->setTooltipOverrides(m_data->m_displayName, m_data->m_description);
 }
 
 void TooltipUpgrade::processUpgradeRemoval()
@@ -47,11 +61,14 @@ void TooltipUpgrade::processUpgradeRemoval()
 	{
 		return;
 	}
-	getObject()->clearTooltipOverrides();
+	Object *obj = getObject();
+	clearSiblingOwnership(*obj);
+	obj->clearTooltipOverrides();
 	setUpgradeExecuted(false);
 }
 
-// Version 2 is the ported layout (UpgradeModule::xfer, matching BFME2 0x004B79AD's 0x1C size).
+// Version 2 is the ported layout (UpgradeModule::xfer + m_ownsOverride so save/load restores the exact
+// single active override regardless of module-list order).
 // Version 1 is the pre-port UnportedBehaviorModule shell (BehaviorModule block only, loaded un-executed).
 void TooltipUpgrade::xfer(Xfer &x)
 {
@@ -60,11 +77,13 @@ void TooltipUpgrade::xfer(Xfer &x)
 	if (v.current < 2)
 	{
 		xferBehaviorModule(x);
+		m_ownsOverride = false;
 		setUpgradeExecuted(false);
 		return;
 	}
 	UpgradeModule::xfer(x);
-	if (x.isLoading() && isAlreadyUpgraded())
+	x.xferBool(&m_ownsOverride);
+	if (x.isLoading() && m_ownsOverride)
 	{
 		getObject()->setTooltipOverrides(m_data->m_displayName, m_data->m_description);
 	}

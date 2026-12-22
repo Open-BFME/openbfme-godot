@@ -55,5 +55,7 @@ protected:
 	void processUpgradeRemoval() override; // BFME2 0x004B7ADB
 
 private:
+	static void clearSiblingOwnership(Object &obj);
 	const TooltipUpgradeModuleData *m_data;
+	bool m_ownsOverride = false; ///< true only for the module that currently holds the object's single tooltip override
 };

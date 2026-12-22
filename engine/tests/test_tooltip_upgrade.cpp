@@ -87,40 +87,40 @@ TEST_CASE("TooltipUpgrade: single override, donor removal semantics, and v1/v2 x
 	REQUIRE(treb != nullptr);
 	REQUIRE(banner != nullptr);
 
-	// Granting Upgrade_Trebuchet sets the object's single tooltip override.
+	// Granting Upgrade_Banner first, then Upgrade_Trebuchet (earlier in module list):
+	// save/load of both modules in module-list order must restore Upgrade_Trebuchet (the newest applied),
+	// not Upgrade_Banner (the last-listed module).
+	hub->giveUpgrade(banner);
+	CHECK(TooltipUpgrade::displayNameOf(*hub) == "OBJECT:BannerWallHub");
 	hub->giveUpgrade(treb);
-	CHECK(mods[0]->isAlreadyUpgraded() == true);
 	CHECK(TooltipUpgrade::displayNameOf(*hub) == "OBJECT:TrebuchetWallHub");
 	CHECK(TooltipUpgrade::descriptionOf(*hub) == "CONTROLBAR:TrebuchetWallHubDesc");
 
-	// Granting Upgrade_Banner replaces the single override.
-	hub->giveUpgrade(banner);
-	CHECK(mods[1]->isAlreadyUpgraded() == true);
-	CHECK(TooltipUpgrade::displayNameOf(*hub) == "OBJECT:BannerWallHub");
-	CHECK(TooltipUpgrade::descriptionOf(*hub) == "CONTROLBAR:BannerWallHubDesc");
-
-	// Direct UpgradeMux::removeUpgrade (BFME2 0x004B7ADB while isAlreadyUpgraded() is true)
-	// clears the single override without resurrecting Upgrade_Trebuchet's label.
-	mods[1]->removeUpgrade();
-	CHECK(mods[1]->isAlreadyUpgraded() == false);
-	CHECK(TooltipUpgrade::displayNameOf(*hub) == "");
-	CHECK(TooltipUpgrade::descriptionOf(*hub) == "");
-
-	// Save executed Upgrade_Trebuchet via v2 xfer, clear, then restore.
 	XferSave saver;
 	mods[0]->xfer(saver);
+	mods[1]->xfer(saver);
 	const std::vector<std::uint8_t> v2Bytes = saver.data();
 
-	mods[0]->setUpgradeExecuted(false);
 	hub->clearTooltipOverrides();
+	mods[0]->setUpgradeExecuted(false);
+	mods[1]->setUpgradeExecuted(false);
 	CHECK(TooltipUpgrade::displayNameOf(*hub) == "");
 
 	XferLoad v2Loader(v2Bytes);
 	mods[0]->xfer(v2Loader);
+	mods[1]->xfer(v2Loader);
 	CHECK(v2Loader.atEnd() == true);
 	CHECK(mods[0]->isAlreadyUpgraded() == true);
+	CHECK(mods[1]->isAlreadyUpgraded() == true);
 	CHECK(TooltipUpgrade::displayNameOf(*hub) == "OBJECT:TrebuchetWallHub");
 	CHECK(TooltipUpgrade::descriptionOf(*hub) == "CONTROLBAR:TrebuchetWallHubDesc");
+
+	// Direct UpgradeMux::removeUpgrade (BFME2 0x004B7ADB while isAlreadyUpgraded() is true)
+	// clears the single override without resurrecting Upgrade_Banner's label.
+	mods[0]->removeUpgrade();
+	CHECK(mods[0]->isAlreadyUpgraded() == false);
+	CHECK(TooltipUpgrade::displayNameOf(*hub) == "");
+	CHECK(TooltipUpgrade::descriptionOf(*hub) == "");
 
 	// Pre-port v1 UnportedBehaviorModule shell (outer v1 + BehaviorModule/ObjectModule/Module v1) loads cleanly un-executed.
 	XferSave v1Saver;
