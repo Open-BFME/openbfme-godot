@@ -1346,6 +1346,36 @@ TEST_CASE("Locomotor xfer version 2 (the crc / xfer audit): the attack height st
 	CHECK(error == "locomotor: the attack height state 3 is outside 0 .. 2");
 }
 
+TEST_CASE("Locomotor xfer: a hover unit saved over water keeps its OVER_WATER flag (the snapshot refused to load), a bit no mover sets is refused")
+{
+	LocoFixture f("  Surfaces = AIR\n  TurnTime = 500\n  Acceleration = 2000\n  Braking = 2000\n  ZAxisBehavior = NO_Z_MOTIVE_FORCE\n  Appearance = HOVER\n");
+	Locomotor loco(f.tmpl());
+	MockHost h;
+	h.place(0, 0, 0);
+	h.underwater = true;
+	loco.locomotorMoveTowardsPosition(h, Coord3D{ 100, 50, 0 }, 112.0f, 11.0f);
+	REQUIRE((loco.flags() & LOCOMOTOR_FLAG_OVER_WATER) == (unsigned)LOCOMOTOR_FLAG_OVER_WATER);
+	auto load = [&f](Locomotor &from, Locomotor &to) -> std::string {
+		XferSave s;
+		from.xfer(s);
+		try
+		{
+			XferLoad in(s.data());
+			to.xfer(in);
+		}
+		catch (const XferException &e)
+		{
+			return e.what();
+		}
+		return "";
+	};
+	Locomotor loaded(f.tmpl());
+	CHECK(load(loco, loaded) == "");
+	CHECK(loaded.flags() == loco.flags());
+	loco.setFlags(0x100);
+	CHECK(load(loco, loaded) == "locomotor: the flags 256 hold bits no mover sets");
+}
+
 TEST_CASE("ambient flight: idle wings circle in both directions and climb without moving perched birds")
 {
 	for (int direction : { -1, 1 })
