@@ -22,7 +22,11 @@
 //       - xfer (BFME2 0x004B5E06): version (1, 2), bool m_built (v >= 2), UpgradeModule::xfer.
 //       - upgradeImplementation (BFME2 0x004B5F9F): incSpellRechargeModifierCount(), index = clamp(count - 1, 0, size - 1), setSpellRechargeModifier(percentage[index]).
 //       - upgradeRemovalImplementation (BFME2 0x004B5E46): when isAlreadyUpgraded(), decSpellRechargeModifierCount(), updates modifier from percentage[clamp(count - 1, 0, size - 1)].
-//       - onCapture (BFME2 0x004B5EC4): decrements oldOwner, increments newOwner, updates both modifiers, setUpgradeExecuted(true).
+//       - onCapture (BFME2 0x004B5EC4): donor transfers count/modifier unconditionally and sets upgradeExecuted(true).
+//   * Inference (not verified against RotWK game.dat): onCapture guards on isAlreadyUpgraded() (matching
+//     CostModifierUpgrade::onCapture RW 0x8B9C4D) so capturing an un-upgraded module does not steal a count
+//     from oldOwner or grant newOwner a phantom bonus; applyForCount clears rechargeDiscount to 0.0f when
+//     count <= 0 or Percentage is empty.
 #pragma once
 
 #include "GameLogic/Module/UpgradeModule.h"

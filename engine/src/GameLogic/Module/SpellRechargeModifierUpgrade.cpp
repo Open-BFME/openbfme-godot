@@ -101,8 +101,10 @@ void SpellRechargeModifierUpgrade::processUpgradeRemoval()
 
 void SpellRechargeModifierUpgrade::onCapture(Player *oldOwner, Player *newOwner)
 {
-	// BFME2 0x004B5EC4 (O004B5D0B.cpp); guarded by isAlreadyUpgraded() like CostModifierUpgrade::onCapture
-	// so capturing a never-granted module does not steal a count from oldOwner or grant newOwner a phantom bonus.
+	// Donor fact (BFME2 0x004B5EC4, O004B5D0B.cpp): decrements oldOwner, increments newOwner, updates both
+	// modifiers, and sets upgradeExecuted(true) without checking isAlreadyUpgraded().
+	// Inference (not verified in RotWK game.dat): guard on isAlreadyUpgraded() (matching CostModifierUpgrade
+	// RW 0x8B9C4D) so capturing a never-granted module does not steal a count or grant a phantom bonus.
 	if (!isAlreadyUpgraded())
 	{
 		return;
