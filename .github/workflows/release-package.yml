@@ -1,11 +1,12 @@
-# Lane MACACT-1: one platform's release package built on GitHub's own runners, for tools/release/autorelease.sh (docs/RELEASE.md, "Release
-# builds on GitHub Actions"). The release's Deck pushes the exact public commit it will publish to a staging branch (staging/<version>),
+# Lane MACACT-1: one platform's release package built on GitHub's own runners (Linux/Windows) or Blacksmith's managed macOS runner
+# (blacksmith-6vcpu-macos-15), for tools/release/autorelease.sh (docs/RELEASE.md, "Release builds on GitHub Actions"). The release's Deck pushes the exact public commit it will publish to a staging branch (staging/<version>),
 # dispatches this workflow on it with the commit, the version, the platform and a one-time request id, waits for the run, downloads the
 # artifact, checks it the way it checks a build of its own hosts, and only then seals and signs. Nothing here is signed with the release
-# key and nothing here can reach it: no secrets (not even GITHUB_TOKEN's write scopes: `contents: read`), no caches (a fresh build, and no
-# cache another workflow could have written), every action pinned by its full commit sha, every download checked against a pinned hash.
+# key and nothing here can reach it: no signing secrets (not even GITHUB_TOKEN's write scopes: `contents: read`; CRASHACT-1 passes only the
+# extractable crash client key to the macOS package step), no caches (a fresh build, and no cache another workflow could have written),
+# every action pinned by its full commit sha, every download checked against a pinned hash.
 #
-#   macos    macos-15 (arm64): tools/release/package_macos.py as the Mac build host ran it before RELGH-2: a fresh
+#   macos    blacksmith-6vcpu-macos-15 (arm64): tools/release/package_macos.py as the Mac build host ran it before RELGH-2: a fresh
 #            arm64 build, macOS 13 minimum, the Godot 4.7.2 export with the pinned templates, ad-hoc codesign (no Apple key), the strict
 #            audit. Artifact: <stem>.zip, <stem>.zip.sha256, <stem>.inventory.txt, README-MAC.txt (the set autorelease.sh accepts).
 #   linux    ubuntu-24.04: tools/release/build_linux.sh (Godot's own Linux SDK: the GLIBC 2.28 floor, checked there). Artifact: the GDExtension
@@ -80,7 +81,7 @@ jobs:
   macos:
     name: macOS arm64 package
     if: inputs.platform == 'macos'
-    runs-on: macos-15
+    runs-on: blacksmith-6vcpu-macos-15
     timeout-minutes: 120
     steps:
       - name: Check the inputs

@@ -566,7 +566,7 @@ jobs:
   macos:
     name: macOS arm64 build and unit tests
     # the configuration of the Mac package (tools/release/package_macos.py cmake_configure_args) without the export
-    runs-on: macos-15
+    runs-on: blacksmith-6vcpu-macos-15
     needs: [fixtures, changes]
     if: needs.changes.outputs.engine == 'true'
     # a cold compiler cache took 38 minutes (2026-11-04), and the unit tests take 2 more

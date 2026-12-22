@@ -269,5 +269,5 @@ def test_the_workflow_matches_what_actions_build_accepts():
         # the inputs reach the scripts through the environment only (no ${{ }} inside a run: block)
         for s in job["steps"]:
             assert "${{" not in s.get("run", ""), (platform, s.get("name"))
-    assert doc["jobs"]["macos"]["runs-on"] == "macos-15"
+    assert doc["jobs"]["macos"]["runs-on"] == "blacksmith-6vcpu-macos-15"
     assert "pdb" not in json.dumps(doc["jobs"]["windows"]["steps"][-1]).lower(), "the private PDB is never uploaded"
