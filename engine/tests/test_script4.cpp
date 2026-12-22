@@ -1074,7 +1074,17 @@ TEST_CASE("script4 COMMANDBAR_ADD_BUTTON_OBJECTTYPE_SLOT (RW 0x7BD65B): the butt
 	run(e, addButton("Command_Upg", "Commando", 33));
 	CHECK(commando.getCommandButton(32) == upg);
 
-	// BFME2 1.06 (BFME2 0x7BCBA9) accepts only slots 1 .. 32; slot 33 does nothing
+	// REMOVE reads the overrides: the added STOP in index 0 goes, index 2 stays empty
+	run(e, removeButton("Command_Halt", "Commando"));
+	CHECK(commando.getCommandButton(0) == nullptr);
+	CHECK(commando.getCommandButton(2) == nullptr);
+	CHECK(commando.getCommandButton(32) == upg);
+	CHECK(e.stats().unportedActions.empty());
+	CHECK(e.stats().clientRequests.empty());
+}
+
+TEST_CASE("script4 COMMANDBAR_ADD_BUTTON_OBJECTTYPE_SLOT (BFME2 0x7BCBA9): BFME2 1.06 accepts only slots 1 .. 32; slot 33 does nothing")
+{
 	OverrideWorld f2;
 	f2.w.logic->setEdition(GameEdition::BFME2_106);
 	ScriptEngine &e2 = f2.engine();
@@ -1085,14 +1095,6 @@ TEST_CASE("script4 COMMANDBAR_ADD_BUTTON_OBJECTTYPE_SLOT (RW 0x7BD65B): the butt
 	CHECK(f2.store.controlBarOverrides().size() == before2);
 	run(e2, addButton("Command_Upg", "Commando", 32));
 	CHECK(commando2.getCommandButton(31) == upg2);
-
-	// REMOVE reads the overrides: the added STOP in index 0 goes, index 2 stays empty
-	run(e, removeButton("Command_Halt", "Commando"));
-	CHECK(commando.getCommandButton(0) == nullptr);
-	CHECK(commando.getCommandButton(2) == nullptr);
-	CHECK(commando.getCommandButton(32) == upg);
-	CHECK(e.stats().unportedActions.empty());
-	CHECK(e.stats().clientRequests.empty());
 }
 
 TEST_CASE("script4 control bar overrides (RW GameLogic + 0x24): hashed and saved only when there are any (snapshot version 7), restored by a load, "
