@@ -325,17 +325,24 @@ def _blacksmith_macos_lines(path: str, text: str) -> tuple[list[str], set[int]]:
     allowed_jobs = {job for wf, job in BLACKSMITH_MACOS_JOBS if wf == path}
     if not allowed_jobs:
         return [], set()
+    lines = text.splitlines()
     try:
         import yaml
         doc = yaml.safe_load(text)
-    except Exception:  # noqa: BLE001 (yaml_problems names the parse failure)
-        return [], set()
+    except Exception:  # noqa: BLE001 (yaml_problems already fails closed with the parse/import error)
+        allowed: set[int] = set()
+        for name in allowed_jobs:
+            block = _job_block(lines, name)
+            found = [i for i in range(*block)
+                     if lines[i].split("#", 1)[0].rstrip() == f"    runs-on: {BLACKSMITH_MACOS_RUNNER}"] if block else []
+            if len(found) == 1:
+                allowed.add(found[0] + 1)
+        return [], allowed
     if not isinstance(doc, dict):
         return [], set()
     jobs = doc.get("jobs") if isinstance(doc.get("jobs"), dict) else {}
-    lines = text.splitlines()
     probs: list[str] = []
-    allowed: set[int] = set()
+    allowed = set()
     for name, job in jobs.items():
         if not isinstance(job, dict):
             continue
