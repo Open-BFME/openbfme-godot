@@ -2,7 +2,7 @@
 // Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0 (UpgradeModule.h).
 //
 // TooltipUpgrade: overrides an object's tooltip DisplayName and Description string labels when its
-// trigger upgrade completes, and clears the override when the upgrade is removed.
+// trigger upgrade completes, and clears the override when removed while executed.
 //
 // Target facts (RotWK 2.01, engine/data/rotwk-201/module-registry.json & field-tables.json):
 //   * Module registration: create RW 0x6504C2, createData RW 0x655697, vtable RW 0xC09AD0, site RW 0x65A7F2,
@@ -14,13 +14,11 @@
 // Donor facts (BFME2 1.06, Open-BFME/BFME2-Rebuild):
 //   * TooltipUpgradeModuleData.h (size 0x120): m_displayName (+0x118), m_description (+0x11C).
 //   * src/unk/O004B7A9D.cpp:
-//       - upgradeImplementation (BFME2 0x004B7A9D): sets display name and description overrides on the
-//         object's drawable and marks UI dirty.
-//       - upgradeRemovalImplementation (BFME2 0x004B7ADB): when isAlreadyUpgraded(), clears tooltip
-//         string overrides on the drawable, marks UI dirty, and sets upgradeExecuted(false).
-//   * src/unk/O004B79AD.cpp: runtime size 0x1C == sizeof(UpgradeModule); xfer is UpgradeModule::xfer.
-//     Here m_appliedFrame records the logic frame + 1 of the latest application so multiple TooltipUpgrade
-//     modules on one object resolve newest-wins for presentation readers (same pattern as ObjectImageUpgrade).
+//       - upgradeImplementation (BFME2 0x004B7A9D): sets single display name and description overrides
+//         on the object's drawable and marks UI dirty.
+//       - upgradeRemovalImplementation (BFME2 0x004B7ADB): only when isAlreadyUpgraded(), clears the
+//         drawable's tooltip string overrides, marks UI dirty, and calls setUpgradeExecuted(false).
+//   * src/unk/O004B79AD.cpp: runtime size 0x1C == sizeof(UpgradeModule); no extra state beyond UpgradeModule.
 #pragma once
 
 #include "GameLogic/Module/UpgradeModule.h"
@@ -29,7 +27,6 @@
 
 class ModuleFactory;
 class Object;
-class StateHasher;
 
 class TooltipUpgradeModuleData : public UpgradeModuleData
 {
@@ -46,10 +43,8 @@ public:
 	TooltipUpgrade(Thing *thing, const TooltipUpgradeModuleData *data)
 		: UpgradeModule(thing, data), m_data(data) {}
 
-	void crc(StateHasher &h) const override;
-
-	// Presentation lookups: returns the most recently applied active TooltipUpgrade's DisplayName / Description
-	// label on `obj`, or empty string when no TooltipUpgrade override is active.
+	// Presentation lookups: returns the object's single active TooltipUpgrade DisplayName / Description
+	// override, or empty string when none is set.
 	static std::string displayNameOf(const Object &obj);
 	static std::string descriptionOf(const Object &obj);
 
@@ -60,7 +55,5 @@ protected:
 	void processUpgradeRemoval() override; // BFME2 0x004B7ADB
 
 private:
-	static std::string lookupField(const Object &obj, bool wantDescription);
 	const TooltipUpgradeModuleData *m_data;
-	unsigned m_appliedFrame = 0; ///< logic frame + 1 of the last application; 0 = not active
 };

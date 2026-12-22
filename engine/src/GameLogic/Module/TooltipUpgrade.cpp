@@ -8,9 +8,7 @@
 #include "GameLogic/Module/TooltipUpgrade.h"
 #include "GameLogic/SnapshotXfer.h"
 
-#include "Common/StateHash.h"
 #include "Common/Thing/ModuleFactory.h"
-#include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
 
 #include <cstddef>
@@ -37,60 +35,49 @@ void TooltipUpgradeModuleData::buildFieldParse(MultiIniFieldParse &p)
 
 void TooltipUpgrade::upgradeImplementation()
 {
-	// BFME2 0x004B7A9D (O004B7A9D.cpp): record active DisplayName / Description override for UI readers
-	m_appliedFrame = getObject()->logic().getFrame() + 1u;
+	// BFME2 0x004B7A9D (O004B7A9D.cpp): sets the single display name and description overrides on the object
+	getObject()->setTooltipOverrides(m_data->m_displayName, m_data->m_description);
 }
 
 void TooltipUpgrade::processUpgradeRemoval()
 {
-	// BFME2 0x004B7ADB (O004B7A9D.cpp): clear tooltip string overrides and mark not executed
-	m_appliedFrame = 0u;
+	// BFME2 0x004B7ADB (O004B7A9D.cpp): clears tooltip overrides only when isAlreadyUpgraded(),
+	// preserving the retail quirk where Object::removeUpgrade clears executed first via resetUpgrade.
+	if (!isAlreadyUpgraded())
+	{
+		return;
+	}
+	getObject()->clearTooltipOverrides();
 	setUpgradeExecuted(false);
 }
 
-void TooltipUpgrade::crc(StateHasher &h) const
-{
-	UpgradeModule::crc(h);
-	h.addU32(m_appliedFrame);
-}
-
-// Saves UpgradeModule::xfer + m_appliedFrame (same layout as ObjectImageUpgrade::xfer).
+// Version 2 is the ported layout (UpgradeModule::xfer, matching BFME2 0x004B79AD's 0x1C size).
+// Version 1 is the pre-port UnportedBehaviorModule shell (BehaviorModule block only, loaded un-executed).
 void TooltipUpgrade::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
-	UpgradeModule::xfer(x);
-	x.xferUnsignedInt(&m_appliedFrame);
-}
-
-std::string TooltipUpgrade::lookupField(const Object &obj, bool wantDescription)
-{
-	std::string best;
-	unsigned bestFrame = 0u;
-	for (const std::unique_ptr<BehaviorModule> &mod : obj.modules())
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
+	if (v.current < 2)
 	{
-		const auto *tu = dynamic_cast<const TooltipUpgrade *>(mod.get());
-		if (!tu || tu->m_appliedFrame == 0u)
-		{
-			continue;
-		}
-		const std::string &val = wantDescription ? tu->m_data->m_description : tu->m_data->m_displayName;
-		if (!val.empty() && tu->m_appliedFrame >= bestFrame)
-		{
-			bestFrame = tu->m_appliedFrame;
-			best = val;
-		}
+		xferBehaviorModule(x);
+		setUpgradeExecuted(false);
+		return;
 	}
-	return best;
+	UpgradeModule::xfer(x);
+	if (x.isLoading() && isAlreadyUpgraded())
+	{
+		getObject()->setTooltipOverrides(m_data->m_displayName, m_data->m_description);
+	}
 }
 
 std::string TooltipUpgrade::displayNameOf(const Object &obj)
 {
-	return lookupField(obj, false);
+	return obj.tooltipDisplayNameOverride();
 }
 
 std::string TooltipUpgrade::descriptionOf(const Object &obj)
 {
-	return lookupField(obj, true);
+	return obj.tooltipDescriptionOverride();
 }
 
 void TooltipUpgrade::registerClass(ModuleFactory &factory)

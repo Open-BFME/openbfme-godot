@@ -1,7 +1,8 @@
 // OpenBFME unit tests. GPL-3.0.
 // TooltipUpgrade (RW 0x6504C2 / RW 0xC6F898; BFME2 0x004B7A9D / 0x004B7ADB):
-// granting/removing upgrades updates DisplayName and Description overrides, newest applied wins when
-// multiple TooltipUpgrade modules exist, MouseoverTooltip reads the override, and xfer round-trips.
+// granting upgrades sets the single DisplayName/Description override on the object, removal respects
+// BFME2's isAlreadyUpgraded() guard and clears without resurrecting prior overrides, and xfer supports
+// both v2 round-trips and pre-port v1 UnportedBehaviorModule shells.
 
 #include "doctest.h"
 
@@ -30,6 +31,7 @@ const char kTooltipUpgradeINI[] =
 	"Object TestWallHub\n"
 	"  KindOf = STRUCTURE SELECTABLE\n"
 	"  DisplayName = OBJECT:BaseWallHub\n"
+	"  Description = CONTROLBAR:BaseWallHubDesc\n"
 	"  Body = ActiveBody ModuleTag_Body\n"
 	"    MaxHealth = 500\n"
 	"  End\n"
@@ -54,25 +56,28 @@ struct TooltipUpgradeWorld : combattest::CombatWorld
 	}
 };
 
-TooltipUpgrade *firstTooltipUpgrade(Object &o)
+std::vector<TooltipUpgrade *> tooltipUpgradesOf(Object &o)
 {
+	std::vector<TooltipUpgrade *> out;
 	for (const std::unique_ptr<BehaviorModule> &m : o.modules())
 	{
 		if (auto *u = dynamic_cast<TooltipUpgrade *>(m.get()))
 		{
-			return u;
+			out.push_back(u);
 		}
 	}
-	return nullptr;
+	return out;
 }
 } // namespace
 
-TEST_CASE("TooltipUpgrade: grant, newest-wins override, removal, and xfer round-trip")
+TEST_CASE("TooltipUpgrade: single override, donor removal semantics, and v1/v2 xfer")
 {
 	TooltipUpgradeWorld world;
-
-	Object *hub = world.spawn("TestWallHub", 0, 40.0f, 40.0f);
+	Object *hub = world.spawn("TestWallHub", 40.0f, 40.0f);
 	REQUIRE(hub != nullptr);
+
+	const std::vector<TooltipUpgrade *> mods = tooltipUpgradesOf(*hub);
+	REQUIRE(mods.size() == 2);
 
 	CHECK(TooltipUpgrade::displayNameOf(*hub) == "");
 	CHECK(TooltipUpgrade::descriptionOf(*hub) == "");
@@ -82,36 +87,50 @@ TEST_CASE("TooltipUpgrade: grant, newest-wins override, removal, and xfer round-
 	REQUIRE(treb != nullptr);
 	REQUIRE(banner != nullptr);
 
-	// Granting Upgrade_Trebuchet activates its DisplayName & Description.
+	// Granting Upgrade_Trebuchet sets the object's single tooltip override.
 	hub->giveUpgrade(treb);
+	CHECK(mods[0]->isAlreadyUpgraded() == true);
 	CHECK(TooltipUpgrade::displayNameOf(*hub) == "OBJECT:TrebuchetWallHub");
 	CHECK(TooltipUpgrade::descriptionOf(*hub) == "CONTROLBAR:TrebuchetWallHubDesc");
 
-	// Advancing a frame and granting Upgrade_Banner overrides with the newer TooltipUpgrade.
-	world.logic->runLogicFrame();
+	// Granting Upgrade_Banner replaces the single override.
 	hub->giveUpgrade(banner);
+	CHECK(mods[1]->isAlreadyUpgraded() == true);
 	CHECK(TooltipUpgrade::displayNameOf(*hub) == "OBJECT:BannerWallHub");
 	CHECK(TooltipUpgrade::descriptionOf(*hub) == "CONTROLBAR:BannerWallHubDesc");
 
-	// Removing Upgrade_Banner falls back to the still-active Upgrade_Trebuchet override.
-	hub->removeUpgrade(banner);
-	CHECK(TooltipUpgrade::displayNameOf(*hub) == "OBJECT:TrebuchetWallHub");
-	CHECK(TooltipUpgrade::descriptionOf(*hub) == "CONTROLBAR:TrebuchetWallHubDesc");
-
-	// Save active TooltipUpgrade state via xfer, remove upgrade, then restore.
-	TooltipUpgrade *trebMod = firstTooltipUpgrade(*hub);
-	REQUIRE(trebMod != nullptr);
-	XferSave saver;
-	trebMod->xfer(saver);
-	const std::vector<std::uint8_t> bytes = saver.data();
-
-	hub->removeUpgrade(treb);
+	// Direct UpgradeMux::removeUpgrade (BFME2 0x004B7ADB while isAlreadyUpgraded() is true)
+	// clears the single override without resurrecting Upgrade_Trebuchet's label.
+	mods[1]->removeUpgrade();
+	CHECK(mods[1]->isAlreadyUpgraded() == false);
 	CHECK(TooltipUpgrade::displayNameOf(*hub) == "");
 	CHECK(TooltipUpgrade::descriptionOf(*hub) == "");
 
-	XferLoad loader(bytes);
-	trebMod->xfer(loader);
-	CHECK(loader.atEnd() == true);
+	// Save executed Upgrade_Trebuchet via v2 xfer, clear, then restore.
+	XferSave saver;
+	mods[0]->xfer(saver);
+	const std::vector<std::uint8_t> v2Bytes = saver.data();
+
+	mods[0]->setUpgradeExecuted(false);
+	hub->clearTooltipOverrides();
+	CHECK(TooltipUpgrade::displayNameOf(*hub) == "");
+
+	XferLoad v2Loader(v2Bytes);
+	mods[0]->xfer(v2Loader);
+	CHECK(v2Loader.atEnd() == true);
+	CHECK(mods[0]->isAlreadyUpgraded() == true);
 	CHECK(TooltipUpgrade::displayNameOf(*hub) == "OBJECT:TrebuchetWallHub");
 	CHECK(TooltipUpgrade::descriptionOf(*hub) == "CONTROLBAR:TrebuchetWallHubDesc");
+
+	// Pre-port v1 UnportedBehaviorModule shell (outer v1 + BehaviorModule/ObjectModule/Module v1) loads cleanly un-executed.
+	XferSave v1Saver;
+	for (int i = 0; i < 4; ++i)
+	{
+		XferVersion v1{ 1, 1 };
+		v1Saver.xferVersion(v1);
+	}
+	XferLoad v1Loader(v1Saver.data());
+	mods[0]->xfer(v1Loader);
+	CHECK(v1Loader.atEnd() == true);
+	CHECK(mods[0]->isAlreadyUpgraded() == false);
 }

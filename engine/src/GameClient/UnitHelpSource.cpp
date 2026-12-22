@@ -204,8 +204,10 @@ UnitHelpSource::Text UnitHelpSource::compose(const Object &obj, const GameTextSo
 	}
 	// the battles fought (Object + 0x488): not ported (S-852)
 	t.unported.push_back("TOOLTIP:BattlesFought (Object + 0x488 is not ported, S-852)");
-	// the description (RW 0x8EC09C): the template's Description text
-	const UnicodeString description = CommandButtonHelp::templateText(*tt, "Description", text);
+	// the description (RW 0x8EC09C): TooltipUpgrade override (BFME2 0x004B7A9D), else the template's Description text
+	const std::string upgradedDesc = TooltipUpgrade::descriptionOf(obj);
+	const UnicodeString description = !upgradedDesc.empty() ? fetchOrMissing(text, upgradedDesc)
+	                                                        : CommandButtonHelp::templateText(*tt, "Description", text);
 	if (!description.empty())
 	{
 		append(t.text, description);
