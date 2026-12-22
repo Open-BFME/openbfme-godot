@@ -142,12 +142,8 @@ public:
 		m_nameKey = key;
 		m_displayName = displayName;
 	}
-	void setPlayerType(PlayerType type, bool skirmish)
-	{
-		m_type = type;
-		m_skirmish = skirmish;
-		resetAITeamSeconds(); // RW 0x6AA450 deletes the player's AIPlayer (+ 0x2FC) and makes a new one (RW 0x8F7F2B) for a computer player
-	}
+	// RW 0x6AA450 Player::setPlayerType: the type, and the effect of the AI it makes on canBuildUnits (+ 0x358); see Player.cpp
+	void setPlayerType(PlayerType type, bool skirmish);
 	void setMultiplayerStartIndex(int i) { m_mpStartIndex = i; }
 
 	void crc(StateHasher &hasher) const;
@@ -159,7 +155,10 @@ public:
 
 	// ---- lane PROD-1: what production reads of a player ------------------------------------------------------------------------
 	// (the command points are the economy's, lane ECON-1: commandPoints() above, Economy::canAffordCommandPoints for the production checks)
-	// RW 0x6AC856 Player::allowedToBuild's inputs: +0x358 units, +0x359 structures (both true at start) and the set of template ids at +0x720 the scripts forbade
+	// RW 0x6AC856 Player::allowedToBuild's inputs: +0x358 units, +0x359 structures and the set of template ids at +0x720 the scripts forbade. Player::init sets
+	// both true (RW 0x6B03DE / 0x6B03E5); setPlayerType then clears +0x358 for a computer player that gets a plain AIPlayer (campaign computer players, a
+	// skirmish map's own computer sides; RW 0x8F7FB5), a skirmish AI slot keeps it (RW 0x8F3E5C). PLAYER_DISABLE/ENABLE_UNIT_CONSTRUCTION (RW 0x7BBE27 /
+	// 0x7BBEE6) and the save (Player::xfer RW 0x6B2607) write it too
 	void setCanBuildUnits(bool v) { m_canBuildUnits = v; }
 	void setCanBuildBase(bool v) { m_canBuildBase = v; }
 	bool canBuildUnits() const { return m_canBuildUnits; }

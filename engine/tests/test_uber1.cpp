@@ -167,6 +167,8 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // Measured on main after #583; each cause found by running this test at every merge since 716bff11.
 // pin: AIAttackState::update() dead/fleeing victim delegation (RW 0x00751438 / BFME2 0x0074F758, S-583) and inner-state
 // isGoalObjectDestroyed() checks (RW 0x008DBDFF) move battle3000_40 from frame 15 (first kill); 1/4/16-thread hashes still match bit-for-bit.
+// pin: Player::setPlayerType (RW 0x6AA450, AIPlayer ctor RW 0x8F7FB5): the hashed Player + 0x358 of the computer sides without a skirmish AI moves the
+// vector from frame 0, nothing else (with the flag hashed as true the old vector holds). Re-measured once (OPENBFME_UBER1_REGEN=1, Windows MSVC) on main d707a70c + the lane.
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {

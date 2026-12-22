@@ -622,6 +622,9 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // pin: AIBaseBuilder::saveMoney signed max(heroCost, min(difficulty, 2) * 5000) (RW 0x8F0502 / 0x8F056C cmp+jg, RotWK only)
 // fixes the unsigned cast of heroCost == -1 to 0xFFFFFFFFu that made Skirmish AIs hoard money indefinitely when no hero was queued;
 // skirmish4_6000 moves from frame 148 (retryTimer = 150), while big_battle_400 and allied_blob_300 are unchanged.
+// pin: Player::setPlayerType (RW 0x6AA450): a computer side without a skirmish AI gets a plain AIPlayer, whose ctor clears Player + 0x358 (RW 0x8F7FB5),
+// so the hashed flag moves both vectors from frame 0. Re-measured on main d707a70c + the lane with OPENBFME_PERF1_REGEN=1; with the flag hashed as true
+// the old vectors still pass, so nothing else moves.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
@@ -681,6 +684,8 @@ TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after a
 // with the build before the collision module caches (upstream main 87579746): the contact pairs' lookups must not change a frame. OPENBFME_PERF1_REGEN=1
 // rewrites the vector, as above. Merge queue q33 measured it on the archive's tree at #164's merge point (where every other PERF-1 / UBER-1 vector is the
 // archive's, byte for byte), then once on the merged tree: MODCOMPAT-MOD1 and #133 each move it, #166 keeps it.
+// pin: Player::setPlayerType (RW 0x6AA450, AIPlayer ctor RW 0x8F7FB5): the hashed Player + 0x358 of the computer sides without a skirmish AI moves the
+// vector from frame 0, nothing else (with the flag hashed as true the old vector holds). Re-measured with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the allied blob (300 frames) hashes as the build before the collision module caches did in every frame")
 {
 	const std::vector<std::uint32_t> blobRef = perf1::readHashes("allied_blob_300.hashes");

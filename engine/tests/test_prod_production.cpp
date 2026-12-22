@@ -4,6 +4,7 @@
 
 #include "doctest.h"
 #include "ProdTestUtil.h"
+#include "ScriptTestUtil.h"
 
 #include "Common/ModEngineFeatures.h"
 #include "Common/PlayerHeroList.h"
@@ -13,6 +14,8 @@
 #include "GameClient/MessageStream/MessageStream.h"
 #include "GameLogic/GameLogicDispatch.h"
 #include "GameLogic/Module/ExitInterface.h"
+#include "GameLogic/ScriptEngine/ScriptActions.h"
+#include "GameLogic/ScriptEngine/ScriptEngine.h"
 
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -992,4 +995,66 @@ TEST_CASE("production: the post-exit fade delay counts down in the completion pa
 	REQUIRE(madeAt != 0);
 	REQUIRE(exitedAt != 0);
 	CHECK(exitedAt - madeAt == 8); // 5 passes + 3 sold frames; the old top-of-update decrement finalized after 5
+}
+
+TEST_CASE("production: a campaign computer player (a plain AIPlayer: + 0x358 = 0 at RW 0x8F7FB5) can neither queue nor advance a unit until "
+		  "PLAYER_ENABLE_UNIT_CONSTRUCTION (RW 0x7BBEE6); a STRUCTURE entry and an upgrade entry go on (Player::allowedToBuild RW 0x6AC856)")
+{
+	ProdWorld f;
+	f.load(kBarracksObjects);
+	f.load("Object Outpost\n  BuildCost = 50\n  BuildTime = 10.0\n  KindOf = STRUCTURE SELECTABLE\nEnd\n"
+		   "CommandButton Command_BuildSoldier\n  Command = UNIT_BUILD\n  Object = Soldier\n  Options = CANCELABLE\nEnd\n"
+		   "CommandButton Command_BuildOutpost\n  Command = UNIT_BUILD\n  Object = Outpost\n  Options = CANCELABLE\nEnd\n"
+		   "CommandSet BarracksSet\n  1 = Command_BuildSoldier\n  2 = Command_BuildOutpost\nEnd\n");
+	{
+		ScriptEngine::SideScripts side;
+		side.sideName = "";
+		static ScriptList empty;
+		side.lists.push_back(&empty);
+		f.logic->scriptEngine().newGame({ side }, nullptr, nullptr, false);
+	}
+	Player *bob = f.players.findPlayerWithName("Bob");
+	REQUIRE(bob);
+	REQUIRE(bob->canBuildUnits()); // the fixture's Bob is a skirmish AI slot (AISkirmishPlayer, RW 0x8F3E5C)
+	// what PlayerList::newGame does for a campaign map's computer side (initFromDict RW 0x6B0A01 -> RW 0x6AA450 with skirmish false)
+	bob->setPlayerType(PLAYER_COMPUTER, false);
+	REQUIRE_FALSE(bob->canBuildUnits());
+	Object *unitHall = f.make("Barracks", f.teamOf("Bob"));
+	Object *structureHall = f.make("Barracks", f.teamOf("Bob"));
+	Object *upgradeHall = f.make("Barracks", f.teamOf("Bob"));
+	REQUIRE(unitHall);
+	REQUIRE(structureHall);
+	REQUIRE(upgradeHall);
+	ProductionUpdateInterface *unitPu = unitHall->getProductionUpdate(), *structurePu = structureHall->getProductionUpdate(), *upgradePu = upgradeHall->getProductionUpdate();
+	const ThingTemplate *soldier = f.w.get("Soldier"), *outpost = f.w.get("Outpost");
+	// queueing: canMakeUnit's command set test (RW 0x7950C7) asks Player::canBuild RW 0x6AC927, which asks RW 0x6AC856 first: no unit, a STRUCTURE yes
+	CHECK(BuildAssistant::canMakeUnit(*unitHall, soldier, -1) == CANMAKE_NO_PREREQUISITES);
+	CHECK_FALSE(unitPu->queueCreateUnit(soldier, -1, unitPu->requestUniqueUnitID(), -1, false, std::string(), false));
+	CHECK(BuildAssistant::canMakeUnit(*structureHall, outpost, -1) == CANMAKE_OK);
+	REQUIRE(structurePu->queueCreateUnit(outpost, -1, structurePu->requestUniqueUnitID(), -1, false, std::string(), false));
+	const UpgradeTemplate *basic = TheUpgradeCenter->findUpgrade("Upgrade_Basic");
+	REQUIRE(basic);
+	REQUIRE(upgradePu->queueUpgrade(basic));
+	f.frames(10);
+	CHECK(unitPu->getProductionCount() == 0);
+	REQUIRE(structurePu->firstProduction());
+	CHECK(structurePu->firstProduction()->framesUnderConstruction == 10.0f); // the STRUCTURE entry passes RW 0x8A1E2D with + 0x358 = 0
+	CHECK(bob->hasUpgradeComplete(basic));                                   // an upgrade entry is not asked (RW 0x8A1E08 .. 0x8A1E13: types 1 and 3 only)
+	CHECK(upgradePu->getProductionCount() == 0);
+	// PLAYER_ENABLE_UNIT_CONSTRUCTION (RW 0x7BBEE6: + 0x358 = 1): the unit can be queued and its entry counts
+	ScriptActions::execute(f.logic->scriptEngine(), scripttest::act("PLAYER_ENABLE_UNIT_CONSTRUCTION", { scripttest::sp(11, "Bob") }));
+	CHECK(bob->canBuildUnits());
+	REQUIRE(unitPu->queueCreateUnit(soldier, -1, unitPu->requestUniqueUnitID(), -1, false, std::string(), false));
+	f.frames(10);
+	REQUIRE(unitPu->firstProduction());
+	CHECK(unitPu->firstProduction()->framesUnderConstruction == 10.0f);
+	CHECK(unitPu->firstProduction()->percentComplete == 20.0f); // 10 of 50 frames (BuildTime 10 s)
+	// PLAYER_DISABLE_UNIT_CONSTRUCTION (RW 0x7BBE27: + 0x358 = 0): the queued unit entry makes no progress (RW 0x8A1E02 .. 0x8A1E82), the STRUCTURE goes on
+	ScriptActions::execute(f.logic->scriptEngine(), scripttest::act("PLAYER_DISABLE_UNIT_CONSTRUCTION", { scripttest::sp(11, "Bob") }));
+	CHECK_FALSE(bob->canBuildUnits());
+	f.frames(5);
+	CHECK(unitPu->firstProduction()->framesUnderConstruction == 10.0f);
+	CHECK(unitPu->firstProduction()->percentComplete == 20.0f);
+	REQUIRE(structurePu->firstProduction());
+	CHECK(structurePu->firstProduction()->framesUnderConstruction == 25.0f); // 10 + 10 + 5 frames of 50
 }
