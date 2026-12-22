@@ -209,6 +209,8 @@ void AIKnowledge::xfer(Xfer &x, const GameLogic &logic)
 				throw XferException("commander: a known object is a '" + name + "', which this game's data does not have");
 			}
 			AIXfer::inRange(r.owner, -1, logic.players().getPlayerCount() - 1, "commander: a known object's owner");
+			AIXfer::inRange(r.men, 0, 0x7FFFFFFF, "commander: a known object's men");
+			AIXfer::inRange(r.permille, 0, 0x7FFFFFFF, "commander: a known object's strength");
 		}
 	});
 }
