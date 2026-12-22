@@ -539,7 +539,7 @@ RelayCore::Action RelayCore::hello(const RelayAddress &from, const std::uint8_t 
 				if (m_options.logDir.empty())
 				{
 					++m_stats.refused;
-					m_errors.push_back("canonical game " + hex64(g.id) + ": the relay keeps no game log (logDir unset)");
+					error("canonical game " + hex64(g.id) + ": the relay keeps no game log (logDir unset)");
 					m_games.erase(t.gameId);
 					return reply(from, encodeRefused(REFUSE_VERSION));
 				}
@@ -567,7 +567,7 @@ RelayCore::Action RelayCore::hello(const RelayAddress &from, const std::uint8_t 
 				g.canonical = std::make_unique<RelayCanonicalAuthority>(ao);
 				if (g.canonical->failed())
 				{
-					m_errors.push_back("canonical game " + hex64(g.id) + ": " + g.canonical->failure());
+					error("canonical game " + hex64(g.id) + ": " + g.canonical->failure());
 				}
 			}
 		}
@@ -657,7 +657,7 @@ RelayCore::Action RelayCore::hello(const RelayAddress &from, const std::uint8_t 
 		if (g.canonical)
 		{
 			std::string bindError;
-			if (!g.canonical->bind(t.slot, t.generation, /*rejoin*/ true, bindError)) m_errors.push_back("canonical bind: " + bindError);
+			if (!g.canonical->bind(t.slot, t.generation, /*rejoin*/ true, bindError)) error("canonical bind: " + bindError);
 		}
 		return reply(from, encodeWelcome(g.id, t.slot, s.session, g.canonical ? 1 : 0));
 	}
@@ -715,7 +715,7 @@ RelayCore::Action RelayCore::hello(const RelayAddress &from, const std::uint8_t 
 		std::string bindError;
 		if (!g.canonical->bind(t.slot, t.generation, /*rejoin*/ false, bindError))
 		{
-			m_errors.push_back("canonical bind: " + bindError);
+			error("canonical bind: " + bindError);
 		}
 	}
 	return reply(from, encodeWelcome(g.id, t.slot, s.session, g.canonical ? 1 : 0));
@@ -2158,7 +2158,7 @@ void RelayCore::close(Game &g, std::uint8_t reason, std::uint64_t nowMs)
 		std::string finError;
 		if (!g.canonical->finish(finError))
 		{
-			m_errors.push_back("canonical game " + hex64(g.id) + " end record: " + finError);
+			error("canonical game " + hex64(g.id) + " end record: " + finError);
 		}
 	}
 	if (g.log && !g.legacyLog)
@@ -2352,7 +2352,7 @@ void RelayCore::tick(std::uint64_t nowMs, std::vector<Action> *out)
 			}
 			if (g.canonical->failed())
 			{
-				m_errors.push_back("canonical game " + hex64(kv.first) + ": " + g.canonical->failure());
+				error("canonical game " + hex64(kv.first) + ": " + g.canonical->failure());
 			}
 		}
 		std::vector<RelayProtocol::SlotStatus> st;

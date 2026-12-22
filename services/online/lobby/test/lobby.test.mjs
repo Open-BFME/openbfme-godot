@@ -2393,3 +2393,125 @@ test('LOBBYSEC-1: stored nicknames that repair to the same text keep the first (
   assert.equal(game.status, 200, JSON.stringify(game.body));
   assert.equal(game.body.game.name, 'Mordor 🔥');
 });
+
+test('cleanup: finished games drop from running list and mine(), refuse rejoin/spectate without extending touched', async () => {
+  const env = fakeEnv();
+  const lobby = new Lobby(env, configFromEnv(ENV));
+  const { a, b } = await twoGuests(lobby);
+  const c = (await call(lobby, 'POST', '/v1/auth/guest', { body: { name: 'Watcher' } })).body;
+  const created = await call(lobby, 'POST', '/v1/games', { token: a.token, body: { name: 'done soon', profile: PROFILE, setup } });
+  assert.equal(created.status, 200);
+  const id = created.body.id;
+  assert.equal((await call(lobby, 'POST', `/v1/games/${id}/join`, { token: b.token, body: { profile: PROFILE } })).status, 200);
+  assert.equal((await call(lobby, 'POST', `/v1/games/${id}/ready`, { token: b.token, body: { ready: true } })).status, 200);
+  assert.equal((await call(lobby, 'POST', `/v1/games/${id}/start`, { token: a.token })).status, 200);
+
+  // While running: visible in list?running=1 and in mine().games
+  assert.ok((await call(lobby, 'GET', '/v1/games?running=1', { token: c.token })).body.games.some((g) => g.id === id));
+  assert.ok((await call(lobby, 'GET', '/v1/mine', { token: a.token })).body.games.some((g) => g.id === id));
+
+  const touchedBefore = lobby.games.get(id).touched;
+  await lobby.markFinished(id);
+  env.advance(5000);
+
+  // After finishing: hidden from running list and mine().games; rejoin and spectate return 409 finished without bumping touched
+  assert.equal((await call(lobby, 'GET', '/v1/games?running=1', { token: c.token })).body.games.some((g) => g.id === id), false);
+  assert.equal((await call(lobby, 'GET', '/v1/mine', { token: a.token })).body.games.some((g) => g.id === id), false);
+  const rj = await call(lobby, 'POST', `/v1/games/${id}/rejoin`, { token: a.token });
+  assert.equal(rj.status, 409);
+  assert.equal(rj.body.error, 'finished');
+  const sp = await call(lobby, 'POST', `/v1/games/${id}/spectate`, { token: c.token });
+  assert.equal(sp.status, 409);
+  assert.equal(sp.body.error, 'finished');
+  assert.equal(lobby.games.get(id).touched, touchedBefore);
+
+  // A player who left a finished game still sees it in mine().left until swept
+  assert.equal((await call(lobby, 'POST', `/v1/games/${id}/leave`, { token: b.token })).status, 200);
+  assert.ok((await call(lobby, 'GET', '/v1/mine', { token: b.token })).body.left.includes(id));
+});
+
+test('cleanup: sweep clears phaseWar entries and cancels invites; admin close wakes waiters and cancels invites', async () => {
+  const env = fakeEnv();
+  const lobby = new Lobby(env, configFromEnv({ ...ENV, ADMIN_KEY: 'aa'.repeat(32), MOD_KEY: 'bb'.repeat(32) }));
+  const cancelled = [];
+  const origCancel = lobby.social.cancelGameInvites.bind(lobby.social);
+  lobby.social.cancelGameInvites = (id) => { cancelled.push(id); return origCancel(id); };
+
+  const { a, b } = await twoGuests(lobby);
+  const id1 = (await call(lobby, 'POST', '/v1/games', { token: a.token, body: { name: 'war sweep', profile: PROFILE, setup } })).body.id;
+  lobby.games.get(id1).phases = [{ game: '1111111111111111', phase: 1 }];
+  lobby.phaseWar.set('1111111111111111', id1);
+  env.advance(lobby.config.openGameIdleMs + 1);
+  lobby.sweep();
+  assert.equal(lobby.games.has(id1), false);
+  assert.equal(lobby.phaseWar.has('1111111111111111'), false);
+  assert.ok(cancelled.includes(id1));
+
+  // adminCloseGame wakes a held poll and cancels invites
+  const id2 = (await call(lobby, 'POST', '/v1/games', { token: b.token, body: { name: 'admin close', profile: PROFILE, setup } })).body.id;
+  let woke = false;
+  const waiter = () => {
+    woke = true;
+    lobby.waiters.delete(id2);
+  };
+  lobby.waiters.set(id2, new Set([waiter]));
+  await lobby.adminCloseGame(id2, 'cleanup test', lobby.games.get(id2).seq);
+  assert.equal(lobby.games.has(id2), false);
+  assert.equal(woke, true);
+  assert.ok(cancelled.includes(id2));
+  assert.equal(lobby.waiters.has(id2), false);
+});
+
+test('cleanup: adminKickGame on host wakes waiters and cancels invites', async () => {
+  const env = fakeEnv();
+  const lobby = new Lobby(env, configFromEnv({ ...ENV, ADMIN_KEY: 'aa'.repeat(32), MOD_KEY: 'bb'.repeat(32) }));
+  const cancelled = [];
+  const origCancel = lobby.social.cancelGameInvites.bind(lobby.social);
+  lobby.social.cancelGameInvites = (id) => { cancelled.push(id); return origCancel(id); };
+
+  const a = (await call(lobby, 'POST', '/v1/auth/guest', { body: { name: 'Host' } })).body;
+  const id = (await call(lobby, 'POST', '/v1/games', { token: a.token, body: { name: 'host kick', profile: PROFILE, setup } })).body.id;
+  let woke = false;
+  lobby.waiters.set(id, new Set([() => { woke = true; lobby.waiters.delete(id); }]));
+  const g = lobby.games.get(id);
+  await lobby.adminKickGame(id, 0, 'moderation', g.seq, g.slots[0].account, g.slots[0].install ?? null);
+  assert.equal(lobby.games.has(id), false);
+  assert.equal(woke, true);
+  assert.ok(cancelled.includes(id));
+});
+
+test('cleanup: server.mjs periodic sweep removes idle games without incoming requests and rejects invalid SWEEP_INTERVAL_MS', async () => {
+  const { mkdtempSync, rmSync, existsSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { startServer } = await import('../src/server.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'openbfme-sweep-'));
+  try {
+    for (const bad of ['Infinity', 'abc', '-1', '']) {
+      assert.throws(() => startServer({ ...ENV, LOBBY_DATA: dir, LOBBY_BIND: '127.0.0.1:0', SWEEP_INTERVAL_MS: bad }, { log: () => {} }),
+        /SWEEP_INTERVAL_MS/);
+    }
+    const { server, lobby, port } = await startServer({ ...ENV, LOBBY_DATA: dir, LOBBY_BIND: '127.0.0.1:0', SWEEP_INTERVAL_MS: '25' }, { log: () => {} });
+    try {
+      const base = `http://127.0.0.1:${port}`;
+      const auth = await (await fetch(`${base}/v1/auth/guest`, { method: 'POST', body: JSON.stringify({ v: 1, name: 'Idle' }) })).json();
+      const created = await (await fetch(`${base}/v1/games`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${auth.token}` },
+        body: JSON.stringify({ v: 1, name: 'stale room', profile: PROFILE, setup }),
+      })).json();
+      assert.ok(lobby.games.has(created.id));
+      lobby.games.get(created.id).touched -= lobby.config.openGameIdleMs + 1000;
+      const deadline = Date.now() + 2000;
+      while (lobby.games.has(created.id) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      assert.equal(lobby.games.has(created.id), false);
+      assert.equal(existsSync(join(dir, 'games', `${created.id}.json`)), false);
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

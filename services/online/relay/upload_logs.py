@@ -19,6 +19,7 @@ import json
 import hashlib
 import hmac
 import os
+import stat
 import sys
 import time
 import urllib.error
@@ -107,15 +108,30 @@ def upload_all(logs: Path, lobby: str, key: bytes) -> tuple[int, int]:
 
 
 def prune(logs: Path, keep_days: float, now: float | None = None) -> None:
-    """Deletes what is older than keep_days: uploaded logs and sidecars, and (online batch r6) a sidecar in the log directory with no log beside it."""
-    cutoff = (time.time() if now is None else now) - keep_days * 86400
+    """Deletes what is older than keep_days: uploaded logs and sidecars, orphaned sidecars, and stale .part logs."""
+    current = time.time() if now is None else now
+    cutoff = current - keep_days * 86400
+    part_cutoff = min(cutoff, current - 86400) if keep_days > 0 else None
     done = logs / "uploaded"
     old = [*done.glob("*.obfmerlog"), *done.glob("*.obfmerlog.input")]
     old += [side for side in logs.glob("*.obfmerlog.input") if not (logs / side.name[:-len(".input")]).exists()]
     for path in old:
-        if path.stat().st_mtime < cutoff:
-            path.unlink()
-            print(f"upload_logs: {path.name} older than {keep_days:g} days: deleted")
+        try:
+            st = path.lstat()
+            if stat.S_ISREG(st.st_mode) and st.st_mtime < cutoff:
+                path.unlink(missing_ok=True)
+                print(f"upload_logs: {path.name} older than {keep_days:g} days: deleted")
+        except FileNotFoundError:
+            continue
+    if part_cutoff is not None:
+        for path in logs.glob("*.obfmerlog.part"):
+            try:
+                st = path.lstat()
+                if stat.S_ISREG(st.st_mode) and st.st_mtime < part_cutoff:
+                    path.unlink(missing_ok=True)
+                    print(f"upload_logs: {path.name} older than {keep_days:g} days: deleted")
+            except FileNotFoundError:
+                continue
 
 
 def status_body(relay_id: str, logs: Path, status_file, uploaded: int, failed: int, now=None) -> bytes:

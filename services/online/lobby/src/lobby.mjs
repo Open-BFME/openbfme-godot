@@ -1346,16 +1346,34 @@ export class Lobby {
       relay: this.config.relays[0]?.address ?? null,
     };
   }
+  forgetGame(id, g = this.games.get(id)) {
+    if (g) {
+      for (const ph of g.phases ?? []) {
+        if (this.phaseWar.get(ph.game) === id) this.phaseWar.delete(ph.game);
+      }
+    }
+    this.games.delete(id);
+  }
   sweep() {
     const now = this.env.now();
+    const removed = [];
     for (const [id, g] of this.games) {
       const keep = g.state === 'started' ? this.config.startedGameKeepMs : this.config.openGameIdleMs;
       if (now - g.touched > keep) {
         if (typeof this.env.store.reportTransaction === 'function' && g.reportEndedAt == null) continue;
-        this.games.delete(id);
-        this.env.store.deleteGame?.(id);
+        this.forgetGame(id, g);
+        try {
+          Promise.resolve(this.env.store.deleteGame?.(id)).catch(() => {});
+        } catch {}
         this.wake(id);
+        this.social.cancelGameInvites(id);
+        removed.push(g);
       }
+    }
+    for (const g of removed) {
+      try {
+        Promise.resolve(this.social.roomChanged(g)).catch(() => {});
+      } catch {}
     }
   }
   async prepareReportExpiries({ cleanup = true } = {}) {
@@ -1637,7 +1655,7 @@ export class Lobby {
     this.sweep();
     const routing = account?.routing ?? '';
     const games = [...this.games.values()].filter((g) => (g.routing ?? '') === routing && !this.deniedFromGame(g, account ?? {})
-      && !g.roomCode && (g.state === 'open' || (running && g.state === 'started'))
+      && !g.roomCode && (g.state === 'open' || (running && g.state === 'started' && !g.finished))
       && (capacityOf(g) <= MAX_SLOTS || maxSlots === WIDE_SLOTS))
       .sort((a, b) => (b.state === 'open') - (a.state === 'open') || b.created - a.created).slice(0, 200).map((g) => this.publicGame(g));
     return { v: VERSION, games };
@@ -1718,7 +1736,7 @@ export class Lobby {
       this.event(candidate, 'the host closed the game');
       await this.save(candidate, { wake: false });
       restoreGame(g, candidate);
-      this.games.delete(id);
+      this.forgetGame(id, g);
       try {
         await this.env.store.deleteGame?.(id);
       } catch {}
@@ -2080,7 +2098,7 @@ export class Lobby {
     const started = [...this.games.values()]
       .filter((g) => (g.routing ?? '') === account.routing && !this.deniedFromGame(g, account) && g.state === 'started' && this.slotOf(g, account) >= 0);
     const games = started
-      .filter((g) => !g.left?.[this.slotOf(g, account)])
+      .filter((g) => !g.finished && !g.left?.[this.slotOf(g, account)])
       .map((g) => ({ ...this.publicGame(g), slot: this.slotOf(g, account), rejoin: `/v1/games/${g.id}/rejoin` }));
     const left = started
       .filter((g) => g.left?.[this.slotOf(g, account)])
@@ -2206,6 +2224,7 @@ export class Lobby {
     const slot = this.slotOf(g, account);
     if (slot < 0) throw new LobbyError(403, 'not_in_game', 'you have no slot in this game');
     if (g.state !== 'started' || !g.starts?.[slot]) throw new LobbyError(409, 'not_started', 'the game has not started');
+    if (g.finished) throw new LobbyError(409, 'finished', 'the game has finished');
     if (g.left?.[slot]) throw new LobbyError(409, 'left', 'you left this game: it can not be rejoined'); // ONLINEUX-1
     // WOTR2 S-4075: a War of the Ring is never rejoined, in any phase: RotWK 2.01 has no reconnect (a dropped player is gone for good) and the
     // players' games hand a dropped player over at once (LobbyStart::holdsForRejoin), so a rejoin ticket would only meet a war that moved on
@@ -2236,6 +2255,7 @@ export class Lobby {
     if (capacityOf(g) > MAX_SLOTS && account.maxSlots !== WIDE_SLOTS) throw new LobbyError(409, 'capacity', NEEDS_WIDE); // ONLINE16-FIX
     if (g.setup.requireAuth && account.maxSlots === undefined) throw new LobbyError(409, 'update', NEEDS_AUTH);
     if (g.state !== 'started' || !g.starts) throw new LobbyError(409, 'not_started', 'the game has not started yet: ask again once it has');
+    if (g.finished) throw new LobbyError(409, 'finished', 'the game has finished');
     if (g.setup.gameMode === 1) throw new LobbyError(409, 'not_available', 'online War of the Ring spectators need a strategic relay log');
     const index = g.spectatorsIssued ?? 0;
     if (index >= 16) throw new LobbyError(409, 'spectators_full', 'the game has had its 16 spectator places');
@@ -2654,9 +2674,14 @@ export class Lobby {
       await this.finishReportRoster(id, candidate);
       restoreGame(g, candidate);
       this.event(g, 'the room was closed');
-      await this.save(g);
-      this.games.delete(id);
-      await this.env.store.deleteGame?.(id);
+      await this.save(g, { wake: false });
+      this.forgetGame(id, g);
+      try {
+        await this.env.store.deleteGame?.(id);
+      } catch {}
+      this.wake(id);
+      this.social.cancelGameInvites(id);
+      await this.social.roomChanged(g);
       return { v: VERSION, id, closed: true, effect };
     }
     if (target.state !== 'player') throw bad('bad_field', 'kick a player slot');
@@ -2695,9 +2720,14 @@ export class Lobby {
     await this.finishReportRoster(id, candidate);
     restoreGame(g, candidate);
     this.event(g, 'the room was closed');
-    await this.save(g);
-    this.games.delete(id);
-    await this.env.store.deleteGame?.(id);
+    await this.save(g, { wake: false });
+    this.forgetGame(id, g);
+    try {
+      await this.env.store.deleteGame?.(id);
+    } catch {}
+    this.wake(id);
+    this.social.cancelGameInvites(id);
+    await this.social.roomChanged(g);
     return { v: VERSION, id, closed: true };
   }
 
