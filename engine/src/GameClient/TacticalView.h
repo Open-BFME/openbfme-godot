@@ -28,6 +28,8 @@ public:
 
 	// ZH View::screenToTerrain: where the ray under `pixel` meets the ground (the logic's height field); false when it never does within `maxDistance`
 	bool screenToTerrain(const ICoord2D &pixel, const GameLogic &logic, Coord3D &out, float maxDistance = 100000.0f) const;
+	// Same height-field march for a ray already returned by screenToRay.
+	static bool rayToTerrain(const Coord3D &origin, const Coord3D &direction, const GameLogic &logic, Coord3D &out, float maxDistance = 100000.0f);
 };
 
 // A perspective camera: eye, forward and a world up. lookAt moves the eye by the same offset as the target.

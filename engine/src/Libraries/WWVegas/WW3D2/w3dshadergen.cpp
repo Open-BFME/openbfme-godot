@@ -847,8 +847,10 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		// Presentation extension (S-4640): project targeting previews onto upward opaque object faces too.
 		// Same linear-space composition as terrain.gdshader; retail stencil/receiver parity is unverified.
 		line("\tvec4 cursor = sel_up ? radius_cursor_sample(sel_at.xy) : vec4(0.0);");
-		line("\tif (radius_cursor_params.y > 0.5) { ALBEDO = mix(ALBEDO, w3d_to_linear(cursor.rgb), cursor.a); sel_keep *= 1.0 - cursor.a; }");
-		line("\telse { ALBEDO += w3d_to_linear(cursor.rgb) * cursor.a; }");
+		line("\tif (cursor.a > 0.0) {");
+		line("\t\tif (radius_cursor_params.y > 0.5) { ALBEDO = mix(ALBEDO, w3d_to_linear(cursor.rgb), cursor.a); sel_keep *= 1.0 - cursor.a; }");
+		line("\t\telse { ALBEDO += w3d_to_linear(cursor.rgb) * cursor.a; }");
+		line("\t}");
 	}
 	switch ((W3DGodotBlend)k.Blend)
 	{

@@ -79,11 +79,13 @@ void fragment() {
 	}
 	// Composite the retail radius texture with the terrain, as with selection decals.
 	vec4 cursor = radius_cursor_sample(v_sage_xy);
-	if (radius_cursor_params.y > 0.5) {
-		ALBEDO = mix(ALBEDO, retail_output(cursor.rgb), cursor.a);
-		ground_weight *= 1.0 - cursor.a;
-	} else {
-		ALBEDO += retail_output(cursor.rgb) * cursor.a;
+	if (cursor.a > 0.0) {
+		if (radius_cursor_params.y > 0.5) {
+			ALBEDO = mix(ALBEDO, retail_output(cursor.rgb), cursor.a);
+			ground_weight *= 1.0 - cursor.a;
+		} else {
+			ALBEDO += retail_output(cursor.rgb) * cursor.a;
+		}
 	}
 	// Keep selection and placement overlays above shadows, as before.
 	v_shadow_color = shadow_gamma;

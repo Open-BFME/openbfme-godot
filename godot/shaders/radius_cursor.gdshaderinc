@@ -11,6 +11,11 @@ vec4 radius_cursor_sample(vec2 world) {
 		return vec4(0.0);
 	}
 	vec2 d = world - radius_cursor_transform.xy;
+	// Reject pixels outside the rotated quad's circumscribed square before trig or texture fetch.
+	float half_diag = size * 0.7072;
+	if (abs(d.x) > half_diag || abs(d.y) > half_diag) {
+		return vec4(0.0);
+	}
 	float c = cos(radius_cursor_transform.w);
 	float s = sin(radius_cursor_transform.w);
 	// Inverse Godot Y rotation, with SAGE y mapped to -Godot z.

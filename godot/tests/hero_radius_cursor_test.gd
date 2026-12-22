@@ -109,7 +109,9 @@ func _run() -> void:
 				if before.get_luminance() - after.get_luminance() > 0.02: brighter_pixels += 1
 		# tolerance: a visible white overlay must brighten pixels; counts vary with GPU sampling and antialiasing.
 		_check(brighter_pixels > 0, "cursor state was active but no white texture reached the terrain pixels")
-		# Restore the texture with the frozen scene before exercising cancellation.
+		# Restore the global transform written directly above: drawRadiusCursor() caches
+		# unchanged globals to avoid per-frame terrain buffer flushes.
+		RenderingServer.global_shader_parameter_set("radius_cursor_transform", Vector4(cursor.x, cursor.y, cursor.size, cursor.angle))
 		hud.set_process(true)
 		await process_frame
 		await process_frame
