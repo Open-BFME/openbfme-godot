@@ -2107,11 +2107,12 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 	if (name == "COMMANDBAR_ADD_BUTTON_OBJECTTYPE_SLOT")
 	{
 		// case 0x138 (RW 0x7CE42A) -> RW 0x7BD65B(button P0, type P1, slot P2): with the type and the button (final override, RW 0x71D6EA) found and
-		// 1 <= slot <= 33, the type's CommandSet name gets the button in slot - 1 (RW 0x6308A4). The set itself isn't looked up
+		// 1 <= slot <= maxSlot (RotWK RW 0x7BD68A: 33; BFME2 0x7BCBA9: 32), the type's CommandSet name gets the button in slot - 1 (RW 0x6308A4). The set itself isn't looked up
 		const ThingTemplate *tt = logic.things().findTemplate(param(a, 1).stringValue); // RW 0x6D1305
 		const CommandButton *b = tt && TheCommandStore ? TheCommandStore->findCommandButton(param(a, 0).stringValue) : nullptr;
 		const int slot = param(a, 2).intValue; // checked before the - 1, so no map value overflows
-		if (b && slot >= 1 && slot <= CommandSet::MAX_BUTTONS) // RW 0x7BD685 .. 0x7BD68E
+		const int maxSlot = logic.edition() == GameEdition::BFME2_106 ? 32 : CommandSet::MAX_BUTTONS; // RW 0x7BD68A: 0x21 (33); BFME2 0x7BCBA9: 0x20 (32)
+		if (b && slot >= 1 && slot <= maxSlot)
 		{
 			const FieldValue *v = tt->findField("CommandSet");
 			const std::string *own = v ? std::get_if<std::string>(v) : nullptr;
