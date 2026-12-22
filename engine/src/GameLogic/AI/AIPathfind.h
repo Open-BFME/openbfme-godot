@@ -1759,6 +1759,15 @@ public:
 		bool anyPortal = false;
 	};
 
+	// the snapshot's version 4 (AIPathfindSnapshot.cpp): the cost a former search left in a kept cell record (layer 0: the ground grid)
+	struct LeftoverCost
+	{
+		std::uint8_t layer = 0;
+		std::uint32_t cell = 0;
+		std::uint16_t cost = 0;
+	};
+	std::vector<LeftoverCost> leftoverCosts() const;
+
 private:
 	void xferWalls(Xfer &x, WallState &w);
 	void applyWalls(WallState &w, bool loaded);

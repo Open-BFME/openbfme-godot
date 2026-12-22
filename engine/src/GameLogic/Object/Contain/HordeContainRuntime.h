@@ -430,6 +430,11 @@ public:
 	// RW 0x86C7F6 / 0x875FB2 (slots 0x60 / 0x68): the horde object keeps its id, AI, selection and transform and takes the AlternateFormation template's HordeContain;
 	// the members (and the banner carrier) move into it and walk to their new slots. Returns the new contain (this module is gone afterwards), null when nothing happened
 	HordeContain *toggleFormation();
+	// the snapshot (Object::xfer version 5): the template whose formation this contain is after a swap, null for the horde template's own. The module data is a
+	// template's and is not saved, so a load installs the formation (loadFormation) before the modules' own state comes back
+	const ThingTemplate *swappedFormation() const { return m_formationOf; }
+	// a load's horde takes the empty contain of `of`'s formation in place of its own (no members, no slot table: HordeContain::xfer brings them)
+	static void loadFormation(Object &horde, const ThingTemplate &of);
 	// lane COMBAT-3: the formation's AttributeModifiers (module data + 0x22C): interface slot 0x1E4 (RW 0x86C92D) gives every list to the members and the horde's
 	// own pool (slot 0x1D8 with duration -1: the list's own), slot 0x1E8 (RW 0x86C962) takes them back (slot 0x1DC). The porcupine formations' CRUSHED_DECELERATE
 	// 1000% reaches the pikemen this way.
@@ -476,7 +481,10 @@ private:
 	// pass stops)
 	int emotionMemberOrder(Object &member, Object *scarer, Coord3D &pos, float &angle);
 
+	static HordeContain *makeFormation(Object &horde, const ThingTemplate &of);
+
 	const HordeContainBehaviorData *m_data;
+	const ThingTemplate *m_formationOf = nullptr; ///< see swappedFormation
 	std::unique_ptr<HordeContainCore> m_core;
 	friend struct XpTestAccess; // lane XP-1 tests: isolated state hash mutations
 	ContainedItemsList m_members;
