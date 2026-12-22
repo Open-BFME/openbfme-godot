@@ -6,9 +6,9 @@
 #endif
 
 #include "GameLogic/Module/LocomotorSetUpgrade.h"
-#include "GameLogic/SnapshotXfer.h"
 
 #include "Common/Thing/ModuleFactory.h"
+#include "Common/Xfer.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Object/Object.h"
 
@@ -50,10 +50,19 @@ void LocomotorSetUpgrade::processUpgradeRemoval()
 	}
 }
 
-// BFME2 0x004B8710: version (1, 1), then UpgradeModule::xfer (no extra state beyond UpgradeModule)
+// RW 0x8BC857 / BFME2 0x8B8710: a version, then UpgradeModule::xfer (no extra state beyond UpgradeModule). OpenBFME version 2 is that layout. Version 1 is
+// the block of the unported shell (UnportedBehaviorModule::xfer: the BehaviorModule block alone) in saves made before the port: it loads not executed, so
+// the object's next upgrade walk (Object::updateUpgradeModules, RW 0x6936FE) runs the upgrade the object holds.
 void LocomotorSetUpgrade::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
+	if (v.current < 2)
+	{
+		xferBehaviorModule(x);
+		setUpgradeExecuted(false);
+		return;
+	}
 	UpgradeModule::xfer(x);
 }
 
