@@ -26,6 +26,11 @@ bool TacticalView::screenToTerrain(const ICoord2D &pixel, const GameLogic &logic
 	{
 		return false;
 	}
+	return rayToTerrain(o, d, logic, out, maxDistance);
+}
+
+bool TacticalView::rayToTerrain(const Coord3D &o, const Coord3D &d, const GameLogic &logic, Coord3D &out, float maxDistance)
+{
 	// march along the ray until it passes below the ground, then bisect (ZH W3DView::screenToTerrain intersects the height field the same way). Lane WALL-1:
 	// the surface is the highest walkable layer (a wall top, a ramp), so a click on a wall's top lands on it and not on the terrain behind the wall
 	const float step = 8.0f;

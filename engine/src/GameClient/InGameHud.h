@@ -378,6 +378,25 @@ private:
 	bool m_targetingCursor = false; ///< power targeting set the pointer (it is given back at its end)
 	std::set<std::string> m_cursorStopPowers; ///< the powers whose unported location test the cursor met (S-4641), once each
 	std::vector<std::string> m_cursorStops;
+	// Presentation-only cache for updateRadiusCursor() so stationary frames between 5 Hz ticks skip
+	// ray-marching screenToTerrain() and ActionManager::canDoSpecialPowerAtLocation() partition queries.
+	struct RadiusPickCache
+	{
+		bool valid = false;
+		bool hit = false;
+		bool spell = false;
+		bool spellReady = false;
+		const GameLogic *logic = nullptr;
+		ObjectID source = INVALID_ID;
+		const SpecialPowerTemplate *power = nullptr;
+		unsigned options = 0;
+		unsigned frame = 0;
+		int pointerX = 0, pointerY = 0;
+		Coord3D rayOrigin{}, rayDir{};
+		Coord3D at{};
+		InGameSpellBookModel::Target verdict = InGameSpellBookModel::Target::INVALID;
+	};
+	RadiusPickCache m_radiusPickCache;
 	void send(const std::vector<GameMessage> &msgs);
 	int m_windowW = 1024, m_windowH = 768;
 	bool m_booted = false;
