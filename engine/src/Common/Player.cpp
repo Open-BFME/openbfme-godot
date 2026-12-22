@@ -130,7 +130,6 @@ void Player::init(const PlayerTemplate *pt, std::uint32_t defaultStartingCash)
 	m_upgradesCompleted = UpgradeMaskType{};
 	m_costModifiers.clear();
 	m_upgradeDiscounts.clear();
-	m_spellRechargeModifier = 0.0f;
 	m_spellRechargeModifierCount = 0;
 	m_heroes.clear(); // HERO-1: the list is filled at the game start (RW 0x6B16EC)
 	resetAIPlayerRepair(); // LOCAL-94: RW AIPlayer::init (RW 0x8F83F9)
@@ -325,10 +324,9 @@ void Player::crc(StateHasher &h) const
 		}
 		h.addFloat(d.current);
 	}
-	if (m_spellRechargeModifierCount != 0 || m_spellRechargeModifier != 0.0f)
+	if (m_spellRechargeModifierCount != 0)
 	{
 		h.addI32(m_spellRechargeModifierCount);
-		h.addFloat(m_spellRechargeModifier);
 	}
 	h.addU32(m_defaultTeam ? m_defaultTeam->getID() : 0u);
 	h.addU32((std::uint32_t)m_playerRelations.size());
@@ -795,10 +793,9 @@ void Player::checkLoadedIndices(int playerCount) const
 
 void Player::xfer(Xfer &x, TeamFactory &teams)
 {
-	// Version 2 adds ResourceGatheringManager, 3 the AIPlayer repair queue, 4 light points, 5 AI team seconds, and 6 spell recharge modifier.
+	// Version 2 adds ResourceGatheringManager, 3 the AIPlayer repair queue, 4 light points, 5 AI team seconds, and 6 spell recharge modifier count.
 	// Write the lowest version that holds the player's state.
-	const bool spellRechargeSet = (m_spellRechargeModifierCount != 0 || m_spellRechargeModifier != 0.0f);
-	const std::uint8_t saveVer = spellRechargeSet ? 6 : (m_aiTeamSecondsSet ? 5 : (!m_lightPoints.isUntouched() ? 4 : (!isAIPlayerRepairUntouched() ? 3 : 2)));
+	const std::uint8_t saveVer = (m_spellRechargeModifierCount != 0) ? 6 : (m_aiTeamSecondsSet ? 5 : (!m_lightPoints.isUntouched() ? 4 : (!isAIPlayerRepairUntouched() ? 3 : 2)));
 	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 6 : saveVer) };
 	x.xferVersion(v);
 	// the identity the START made: checked, never overwritten
@@ -1010,13 +1007,11 @@ void Player::xfer(Xfer &x, TeamFactory &teams)
 	}
 	if (v.current >= 6)
 	{
-		x.xferReal(&m_spellRechargeModifier);
 		x.xferInt(&m_spellRechargeModifierCount);
 		SnapshotXfer::checkRange(m_spellRechargeModifierCount, 0, 0x7FFFFFFF, "player '" + m_name + "': spellRechargeModifierCount");
 	}
 	else if (x.isLoading())
 	{
-		m_spellRechargeModifier = 0.0f;
 		m_spellRechargeModifierCount = 0;
 	}
 }

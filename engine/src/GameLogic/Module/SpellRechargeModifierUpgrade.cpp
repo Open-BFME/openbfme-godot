@@ -53,14 +53,15 @@ SpellRechargeModifierUpgrade::SpellRechargeModifierUpgrade(Thing *thing, const S
 
 void SpellRechargeModifierUpgrade::applyForCount(Player &player) const
 {
-	if (m_data->m_percentage.empty())
+	const int count = player.getSpellRechargeModifierCount();
+	if (count <= 0 || m_data->m_percentage.empty())
 	{
+		player.science().setRechargeDiscount(0.0f);
 		return;
 	}
-	int index = player.getSpellRechargeModifierCount() - 1;
-	index = std::max(0, index);
+	int index = count - 1;
 	index = std::min(static_cast<int>(m_data->m_percentage.size()) - 1, index);
-	player.setSpellRechargeModifier(m_data->m_percentage[static_cast<size_t>(index)]);
+	player.science().setRechargeDiscount(m_data->m_percentage[static_cast<size_t>(index)]);
 }
 
 void SpellRechargeModifierUpgrade::onBuildComplete()
@@ -100,7 +101,12 @@ void SpellRechargeModifierUpgrade::processUpgradeRemoval()
 
 void SpellRechargeModifierUpgrade::onCapture(Player *oldOwner, Player *newOwner)
 {
-	// BFME2 0x004B5EC4 (O004B5D0B.cpp)
+	// BFME2 0x004B5EC4 (O004B5D0B.cpp); guarded by isAlreadyUpgraded() like CostModifierUpgrade::onCapture
+	// so capturing a never-granted module does not steal a count from oldOwner or grant newOwner a phantom bonus.
+	if (!isAlreadyUpgraded())
+	{
+		return;
+	}
 	if (oldOwner)
 	{
 		oldOwner->decSpellRechargeModifierCount();

@@ -1,7 +1,7 @@
 // OpenBFME unit tests. GPL-3.0.
 // SpellRechargeModifierUpgrade (RW 0x650104 / RW 0xC6F0D0; BFME2 0x004B5DDC / 0x004B5E06 / 0x004B5E46 / 0x004B5EC4 / 0x004B5F9F):
-// tests Percentage parsing, StartsActive onBuildComplete, upgradeImplementation/removal clamping,
-// onCapture transfer between players, and xfer round-trip.
+// tests Percentage parsing, PlayerScience::rechargeDiscount() wiring (RW Player +0x718),
+// StartsActive onBuildComplete, count==0 clearing to 0.0f, guarded onCapture transfer, and v1/v2 xfer.
 
 #include "doctest.h"
 
@@ -73,7 +73,7 @@ SpellRechargeModifierUpgrade *findSrm(Object &o)
 }
 } // namespace
 
-TEST_CASE("SpellRechargeModifierUpgrade: upgrade grant, stacking clamp, capture, and xfer")
+TEST_CASE("SpellRechargeModifierUpgrade: PlayerScience::rechargeDiscount wiring, stacking, capture guard, and clear on 0")
 {
 	SpellRechargeWorld world;
 	Object *well1 = world.spawn("TestWellOfPower", 40.0f, 40.0f);
@@ -90,31 +90,45 @@ TEST_CASE("SpellRechargeModifierUpgrade: upgrade grant, stacking clamp, capture,
 	REQUIRE(p0 != p1);
 
 	CHECK(p0->getSpellRechargeModifierCount() == 0);
-	CHECK(p0->getSpellRechargeModifier() == 0.0f);
+	CHECK(p0->science().rechargeDiscount() == 0.0f);
 
 	const UpgradeTemplate *up = TheUpgradeCenter->findUpgrade("Upgrade_SpellRecharge");
 	REQUIRE(up != nullptr);
 
-	// 1st upgraded well -> count 1, index 0 -> -0.25f
+	// Capturing an un-upgraded well must be a no-op (no count stolen or phantom bonus granted).
+	SpellRechargeModifierUpgrade *mod2 = findSrm(*well2);
+	REQUIRE(mod2 != nullptr);
+	mod2->onCapture(p0, p1);
+	CHECK(mod2->isAlreadyUpgraded() == false);
+	CHECK(p0->getSpellRechargeModifierCount() == 0);
+	CHECK(p1->getSpellRechargeModifierCount() == 0);
+	CHECK(p1->science().rechargeDiscount() == 0.0f);
+
+	// 1st upgraded well -> count 1, index 0 -> -0.25f on PlayerScience::rechargeDiscount()
 	well1->giveUpgrade(up);
 	CHECK(p0->getSpellRechargeModifierCount() == 1);
-	CHECK(p0->getSpellRechargeModifier() == -0.25f);
+	CHECK(p0->science().rechargeDiscount() == -0.25f);
 
 	// 2nd upgraded well -> count 2, index 1 -> -0.50f
 	well2->giveUpgrade(up);
 	CHECK(p0->getSpellRechargeModifierCount() == 2);
-	CHECK(p0->getSpellRechargeModifier() == -0.5f);
+	CHECK(p0->science().rechargeDiscount() == -0.5f);
 
-	// Capture well2 from p0 -> p1: p0 drops to count 1 (-0.25f), p1 rises to count 1 (-0.25f).
-	SpellRechargeModifierUpgrade *mod2 = findSrm(*well2);
-	REQUIRE(mod2 != nullptr);
+	// Capture upgraded well2 from p0 -> p1: p0 drops to count 1 (-0.25f), p1 rises to count 1 (-0.25f).
 	mod2->onCapture(p0, p1);
 	CHECK(p0->getSpellRechargeModifierCount() == 1);
-	CHECK(p0->getSpellRechargeModifier() == -0.25f);
+	CHECK(p0->science().rechargeDiscount() == -0.25f);
 	CHECK(p1->getSpellRechargeModifierCount() == 1);
-	CHECK(p1->getSpellRechargeModifier() == -0.25f);
+	CHECK(p1->science().rechargeDiscount() == -0.25f);
 
-	// xfer round-trips module state cleanly.
+	// Removing last well from p0 (count -> 0) clears PlayerScience::rechargeDiscount() back to 0.0f.
+	SpellRechargeModifierUpgrade *mod1 = findSrm(*well1);
+	REQUIRE(mod1 != nullptr);
+	mod1->removeUpgrade();
+	CHECK(p0->getSpellRechargeModifierCount() == 0);
+	CHECK(p0->science().rechargeDiscount() == 0.0f);
+
+	// v2 xfer round-trips module state cleanly.
 	XferSave saver;
 	mod2->xfer(saver);
 	const std::vector<std::uint8_t> bytes = saver.data();
@@ -142,5 +156,5 @@ TEST_CASE("SpellRechargeModifierUpgrade: StartsActive activates on onBuildComple
 	mod->onBuildComplete();
 	CHECK(mod->isAlreadyUpgraded() == true);
 	CHECK(p0->getSpellRechargeModifierCount() == 1);
-	CHECK(p0->getSpellRechargeModifier() == -0.25f);
+	CHECK(p0->science().rechargeDiscount() == -0.25f);
 }

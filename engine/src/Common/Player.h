@@ -326,12 +326,11 @@ public:
 	// upgrade, contributes its current value)
 	float getUpgradeCostChange(const std::string &upgradeName) const;
 
-	// BFME2 0x002AA0B1 .. 0x002AA0CD (Player +0x6F8 / +0x6FC): SpellRechargeModifierUpgrade's player state
-	float getSpellRechargeModifier() const { return m_spellRechargeModifier; }
+	// BFME2 0x002AA0B8 .. 0x002AA0C6 (Player +0x6FC): SpellRechargeModifierUpgrade's active count
+	// (the discount value itself lives in PlayerScience::m_rechargeDiscount / RW Player +0x718).
 	int getSpellRechargeModifierCount() const { return m_spellRechargeModifierCount; }
 	void incSpellRechargeModifierCount() { ++m_spellRechargeModifierCount; }
 	void decSpellRechargeModifierCount() { if (m_spellRechargeModifierCount > 0) --m_spellRechargeModifierCount; }
-	void setSpellRechargeModifier(float modifier) { m_spellRechargeModifier = modifier; }
 
 	// ---- lane SPELL-1: rank, skill points, science purchase points and sciences (RW Player + 8 .. + 0x30, + 0x310) ----------------------
 	PlayerScience &science() { return m_science; }
@@ -429,7 +428,6 @@ private:
 	PlayerHeroList m_heroes; // HERO-1 (RW + 0x758)
 	std::vector<CostModifier> m_costModifiers;
 	std::vector<UpgradeDiscount> m_upgradeDiscounts;
-	float m_spellRechargeModifier = 0.0f; ///< BFME2 Player +0x6F8
 	int m_spellRechargeModifierCount = 0; ///< BFME2 Player +0x6FC
 	PlayerEconomyHost *m_host = nullptr; ///< not state: set by the PlayerList
 	Team *m_defaultTeam = nullptr;
