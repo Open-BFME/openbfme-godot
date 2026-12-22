@@ -728,7 +728,7 @@ TEST_CASE("save4d hostile streams: an oversized count, a duplicate or dangling r
 		Object *f1 = a.farmAt("Alice", 10, 10, true);
 		Object *f2 = a.farmAt("Bob", 12, 10, false);
 		const std::vector<std::uint8_t> good = blockBytes(*a.logic, "obfme:Economy");
-		const size_t trm = payloadOf("obfme:Economy") + 21;
+		const size_t trm = payloadOf("obfme:Economy") + 22; // version 2 adds the 1-byte scaleCommandPoints flag
 		const size_t grid = trm + 5 + 2 * 9 + 24;
 		REQUIRE(getU32(good, trm + 5) == f1->getID());
 		REQUIRE(getU32(good, trm + 14) == f2->getID());
