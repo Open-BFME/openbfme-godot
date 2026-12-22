@@ -2081,9 +2081,10 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 			return true;
 		}
 		const std::string &buttonName = param(a, 0).stringValue;
+		const int maxSlot = logic.edition() == GameEdition::BFME2_106 ? 32 : CommandSet::MAX_BUTTONS; // RW 0x7C67FE: 0x21 (33); BFME2 0x7C5D64 / 0x7C5DF1: 0x20 (32)
 		auto removeFrom = [&](const std::string &setName) {
 			const CommandSet *set = TheCommandStore->findCommandSet(setName); // RW 0x71EFA2
-			for (int i = 0; set && i < CommandSet::MAX_BUTTONS; ++i)           // RW 0x7C67FE: 0x21 slots, also under a 64-slot mod
+			for (int i = 0; set && i < maxSlot; ++i)                          // also under a 64-slot mod (retail leaves the scan at 33)
 			{
 				const CommandButton *b = set->getCommandButton(i);
 				if (b && b->m_name == buttonName) // RW 0x4065AA: case-sensitive

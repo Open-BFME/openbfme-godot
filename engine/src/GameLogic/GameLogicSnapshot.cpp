@@ -429,7 +429,8 @@ void GameLogic::xferControlBarOverrides(Xfer &x)
 			++it;
 		}
 		x.xferInt(&slot);
-		SnapshotXfer::checkRange(slot, 0, CommandSet::STORAGE - 1, "a control bar override's slot");
+		const int maxSlot = m_edition == GameEdition::BFME2_106 ? 32 : CommandSet::MAX_BUTTONS; // RW 0x7BD68A / 0x7C67FE: 33; BFME2 0x7BCBA9 / 0x7C5D64: 32
+		SnapshotXfer::checkRange(slot, 0, maxSlot - 1, "a control bar override's slot");
 		x.xferAsciiString(&setName);
 		x.xferAsciiString(&buttonName);
 		if (x.isLoading())
