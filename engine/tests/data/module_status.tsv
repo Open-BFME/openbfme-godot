@@ -428,7 +428,7 @@ ReplaceObjectUpdate	Behavior	missing
 
 ReplaceSelfUpgrade	Behavior	ported
 
-ReplenishUnitsBehavior	Behavior	missing
+ReplenishUnitsBehavior	Behavior	ported
 
 RespawnBody	Behavior	ported
 
