@@ -13,19 +13,25 @@
 #include "GameLogic/Module/UnportedModule.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
+
+namespace
+{
+const char kLocoUpgradeObjects[] =
+	"Upgrade Upgrade_TestLocoSet\n Type = OBJECT\nEnd\n"
+	"Object TestLocoUpgrade\n KindOf = INFANTRY SELECTABLE\n"
+	" Behavior = AIUpdateInterface AI\n End\n"
+	" Behavior = LocomotorSetUpgrade Upgrade\n  TriggeredBy = Upgrade_TestLocoSet\n End\n"
+	" LocomotorSet\n  Locomotor = WalkerLoco\n  Condition = SET_NORMAL\n  Speed = 55\n End\n"
+	" LocomotorSet\n  Locomotor = WalkerLoco\n  Condition = SET_NORMAL_UPGRADED\n  Speed = 80\n End\nEnd\n";
+} // namespace
 
 TEST_CASE("locomotor set upgrade old save: the unported shell's block loads not executed and the next upgrade walk runs the upgrade; a later version is refused")
 {
 	movetest::MoveWorld w;
-	const std::string error = w.w.load(
-		"Upgrade Upgrade_TestLocoSet\n Type = OBJECT\nEnd\n"
-		"Object TestLocoUpgrade\n KindOf = INFANTRY SELECTABLE\n"
-		" Behavior = AIUpdateInterface AI\n End\n"
-		" Behavior = LocomotorSetUpgrade Upgrade\n  TriggeredBy = Upgrade_TestLocoSet\n End\n"
-		" LocomotorSet\n  Locomotor = WalkerLoco\n  Condition = SET_NORMAL\n  Speed = 55\n End\n"
-		" LocomotorSet\n  Locomotor = WalkerLoco\n  Condition = SET_NORMAL_UPGRADED\n  Speed = 80\n End\nEnd\n");
+	const std::string error = w.w.load(kLocoUpgradeObjects);
 	REQUIRE_MESSAGE(error.empty(), error);
 	w.buildMap();
 	Object *o = w.spawn("TestLocoUpgrade", 300, 300);
@@ -69,4 +75,43 @@ TEST_CASE("locomotor set upgrade old save: the unported shell's block loads not 
 	later.front() = 3;
 	XferLoad load3(later);
 	CHECK_THROWS_AS(m->xfer(load3), XferException);
+}
+
+TEST_CASE("locomotor set upgrade old save: a whole game saved with the unported shell loads with the held upgrade applied, and without it unapplied")
+{
+	for (bool held : { true, false })
+	{
+		CAPTURE(held);
+		movetest::MoveWorld w;
+		std::string error = w.w.load(kLocoUpgradeObjects);
+		REQUIRE_MESSAGE(error.empty(), error);
+		w.buildMap();
+		Object *o = w.spawn("TestLocoUpgrade", 300, 300);
+		const ObjectID id = o->getID();
+		// the game as it was before the port: the shell in the module's place, the upgrade granted to no effect
+		auto *ported = dynamic_cast<LocomotorSetUpgrade *>(o->findModule("LocomotorSetUpgrade"));
+		REQUIRE(ported);
+		o->friend_replaceModule(ported, std::make_unique<UnportedBehaviorModule>(o, ported->getModuleData(), MODULEINTERFACE_UPGRADE));
+		if (held)
+		{
+			o->giveUpgrade(TheUpgradeCenter->findUpgrade("Upgrade_TestLocoSet"));
+		}
+		REQUIRE(o->getAIUpdateInterface()->curLocomotorSet() == LOCOMOTORSET_NORMAL);
+		std::vector<std::uint8_t> saved;
+		REQUIRE_MESSAGE(w.logic->saveSnapshot(saved, &error), error);
+
+		REQUIRE_MESSAGE(w.logic->loadSnapshot(saved, &error), error);
+		o = w.logic->findObjectByID(id); // the load makes the objects again
+		REQUIRE(o);
+		auto *m = dynamic_cast<LocomotorSetUpgrade *>(o->findModule("LocomotorSetUpgrade"));
+		REQUIRE(m);
+		CHECK(m->isAlreadyUpgraded() == held);
+		CHECK(o->getAIUpdateInterface()->curLocomotorSet() == (held ? LOCOMOTORSET_NORMAL_UPGRADED : LOCOMOTORSET_NORMAL));
+		// a save of the loaded game is the port's own layout and changes nothing more
+		REQUIRE_MESSAGE(w.logic->saveSnapshot(saved, &error), error);
+		REQUIRE_MESSAGE(w.logic->loadSnapshot(saved, &error), error);
+		o = w.logic->findObjectByID(id);
+		REQUIRE(o);
+		CHECK(o->getAIUpdateInterface()->curLocomotorSet() == (held ? LOCOMOTORSET_NORMAL_UPGRADED : LOCOMOTORSET_NORMAL));
+	}
 }
