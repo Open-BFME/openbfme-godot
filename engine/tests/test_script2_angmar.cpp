@@ -184,8 +184,9 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// pin: merge queue q66 (measured once on the merged tree and at each merge point; #338's idle stance countdown, RW 0x7553AB / 0x743864: a Battle / HoldGround / Porcupine unit idle after a fight or a move guards where it stands again, moves the AI game, #363 keeps it): banner carrier hits 38 -> 68, wolf rider hits 482 -> 569, the last sling hit takes 457 (719); the defend cases' victory frames 2421 / 2417
 		// pin: #367 (LargeGroupAudioUpdate runs while its unit is disabled, one random draw each time, RW 0x8AF0D0)
 		// moves it (measured on main after #583; each cause found by running this test at every merge since 716bff11): banner carrier hits 68 -> 38, wolf rider hits 569 -> 587, the last sling hit takes 639 (457)
-		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 38 }, { "AngmarTrollSling dealt 1350 taken 639", 1 },
-			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 587 } };
+		// pin: #646 (AIAttackState::update's dead / fleeing victim delegation, RW 0x00751438, and the inner states' isGoalObjectDestroyed checks, RW 0x008DBDFF, S-583; found by running this test at every merge since f610a58b, unchanged through c293f593) moves it: banner carrier hits 38 -> 59, wolf rider hits 587 -> 552, the last sling hit takes 529 (639)
+		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 59 }, { "AngmarTrollSling dealt 1350 taken 529", 1 },
+			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 552 } };
 		CHECK(kinds == expected);
 	};
 	if (!saved)
