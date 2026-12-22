@@ -280,6 +280,40 @@ export function startServer(env = readEnv(), { log = console.log } = {}) {
       });
     });
   });
+  const rawSweep = env.SWEEP_INTERVAL_MS;
+  const sweepMs = rawSweep === undefined || rawSweep === null ? 60000 : Number(rawSweep);
+  if (typeof rawSweep === 'string' && rawSweep.trim() === '' || !Number.isInteger(sweepMs) || sweepMs < 0 || sweepMs > 2147483647) {
+    throw new Error('SWEEP_INTERVAL_MS must be an integer between 0 and 2147483647');
+  }
+  let closed = false;
+  let sweepTimer = null;
+  const scheduleSweep = () => {
+    if (closed || sweepMs <= 0) return;
+    sweepTimer = setTimeout(() => {
+      sweepTimer = null;
+      if (closed) return;
+      const task = chain.then(async () => {
+        if (closed) return;
+        try {
+          await lobby.prepareReportExpiries?.();
+        } catch (e) {
+          log(`lobby: report expiry failed: ${e.message}`);
+        }
+        if (closed) return;
+        lobby.sweep();
+      }).catch((e) => log(`lobby: sweep failed: ${e.message}`)).finally(() => scheduleSweep());
+      chain = task;
+    }, sweepMs);
+    sweepTimer.unref?.();
+  };
+  scheduleSweep();
+  server.on('close', () => {
+    closed = true;
+    if (sweepTimer) {
+      clearTimeout(sweepTimer);
+      sweepTimer = null;
+    }
+  });
   return new Promise((resolve) => server.listen(Number(port), host, () => {
     log(`openbfme lobby: listening on ${host}:${server.address().port}, data ${dataDir}, relays ${env.RELAYS}`);
     resolve({ server, lobby, port: server.address().port });
