@@ -45,10 +45,12 @@ MAX_INPUT_CHARS = 5_000_000
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 RETAIL_SUFFIXES = {".big", ".w3d", ".dds", ".tga", ".map", ".apt", ".bse", ".wav", ".mp3", ".vp6", ".csf", ".str", ".wnd", ".dat"}
 CPP_SUFFIXES = {".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh", ".inl"}
-MATH_FUNCS = re.compile(r"\b(sin|cos|tan|asin|acos|atan2|sinh|cosh|tanh|pow|exp|log|log2|log10|sqrt|fabs|floor|ceil|round)\s*\(")
+# A member call (`.random(`, `->floor(`) names a class's own method, such as GameLogic::random() for the logic's deterministic generator, not the C
+# library function: the patterns skip a name right after `.` or `->`; a qualified or free call (`std::rand(`, `sqrt(`) is still caught
+MATH_FUNCS = re.compile(r"(?<![.>])\b(sin|cos|tan|asin|acos|atan2|sinh|cosh|tanh|pow|exp|log|log2|log10|sqrt|fabs|floor|ceil|round)\s*\(")
 SIMMATH_QUALIFIED = re.compile(r"SimMath::\w+")
-RAND_CALL = re.compile(r"\b(srand|rand|random)\s*\(")
-CLOCK_CALL = re.compile(r"\b(time|clock|GetTickCount|QueryPerformanceCounter)\s*\(|chrono::\w+_clock|steady_clock|system_clock")
+RAND_CALL = re.compile(r"(?<![.>])\b(srand|rand|random)\s*\(")
+CLOCK_CALL = re.compile(r"(?<![.>])\b(time|clock|GetTickCount|QueryPerformanceCounter)\s*\(|chrono::\w+_clock|steady_clock|system_clock")
 PIN_COMMENT = re.compile(r"//\s*pin:\s*\S")
 _CPP_TOKEN = re.compile(r"""//[^\n]*|/\*.*?\*/|(?<!\w)(?:u8|[uUL])?R"([^()\\\s]*)\(.*?\)\1"|"(?:\\.|[^"\\\n])*"|(?<![0-9A-Fa-f])'(?:\\.|[^'\\\n])*'""", re.S)
 CITATION = re.compile(r"(RW\s+0x|BFME2\s+0x|Zero Hour|\bZH\b|game\.dat)", re.I)

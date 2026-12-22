@@ -156,6 +156,15 @@ class DeterministicTests(unittest.TestCase):
         self.assertNotIn("`None`", det_clock[0]["message"])
         self.assertIn("steady_clock", det_clock[0]["message"])
 
+    def test_determinism_member_calls_are_not_raw_functions(self):
+        for line in ["const int first = obj->logic().random().getValue(1, n, kFile, 0x74);",
+                     "float y = box.floor(x);", "int t = timer->time();", "auto v = engine.sqrt(x);"]:
+            result = self.review(diff_of("engine/src/GameLogic/Foo.cpp", [line]))
+            self.assertNotIn("determinism", [f["rule"] for f in result["findings"]], line)
+        for line in ["int r = rand();", "int r = std::rand();", "float y = std::sqrt(x);", "long t = time(nullptr);", "int r = random();"]:
+            result = self.review(diff_of("engine/src/GameLogic/Foo.cpp", [line]))
+            self.assertIn("determinism", [f["rule"] for f in result["findings"]], line)
+
     def test_editions_finished_cpp_no_finding(self):
         result = self.review(diff_of("engine/src/GameLogic/Finished.cpp", ["int x = 1;"]))
         self.assertNotIn("editions", [f["rule"] for f in result["findings"]])
