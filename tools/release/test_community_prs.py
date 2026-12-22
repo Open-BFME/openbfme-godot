@@ -622,6 +622,8 @@ def test_the_real_workflow_passes_the_policy():
     ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-2vcpu-windows-2025\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
     ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-12vcpu-macos-15\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
     ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-6vcpu-macos-15\n    timeout-minutes: 5", "outside approved macOS jobs"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", '"runs-on": blacksmith-6vcpu-macos-15\n    timeout-minutes: 5', "outside approved macOS jobs"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [blacksmith-6vcpu-macos-15]\n    timeout-minutes: 5", "outside approved macOS jobs"),
 ])
 def test_each_workflow_rule_catches_its_mutation(old, new, why):
     assert old in PR_YML, old

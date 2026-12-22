@@ -192,13 +192,18 @@ def test_environment_is_refused_in_every_other_workflow(path):
     "  sign:\n",
     "  sign-stable:\n",
 ])
-def test_blacksmith_runner_is_refused_in_release_workflow(job_marker):
+@pytest.mark.parametrize("bad_line", [
+    "runs-on: blacksmith-6vcpu-macos-15",
+    '"runs-on": blacksmith-6vcpu-macos-15',
+    "runs-on: [blacksmith-6vcpu-macos-15]",
+])
+def test_blacksmith_runner_is_refused_in_release_workflow(job_marker, bad_line):
     assert job_marker in TEXT
     idx = TEXT.index(job_marker)
     end = TEXT.index("runs-on: ubuntu-24.04", idx)
-    mut = TEXT[:end] + "runs-on: blacksmith-6vcpu-macos-15" + TEXT[end + len("runs-on: ubuntu-24.04"):]
+    mut = TEXT[:end] + bad_line + TEXT[end + len("runs-on: ubuntu-24.04"):]
     probs = public_workflows.workflow_problems(PATH, mut)
-    assert any("runs-on is not one GitHub-hosted runner" in p for p in probs), probs
+    assert any("outside approved macOS jobs" in p for p in probs), probs
 
 
 @pytest.mark.parametrize("job_marker", ["  linux:\n", "  windows:\n"])

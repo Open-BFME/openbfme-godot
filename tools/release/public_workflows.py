@@ -320,11 +320,20 @@ def reusable_problems(path: str, text: str) -> list[str]:
     return probs
 
 
+def _contains_blacksmith(node) -> bool:
+    """Return True if a parsed YAML value (str, list, dict) references Blacksmith anywhere."""
+    if isinstance(node, str):
+        return "blacksmith" in node.lower()
+    if isinstance(node, list):
+        return any(_contains_blacksmith(item) for item in node)
+    if isinstance(node, dict):
+        return any(_contains_blacksmith(k) or _contains_blacksmith(v) for k, v in node.items())
+    return False
+
+
 def _blacksmith_macos_lines(path: str, text: str) -> tuple[list[str], set[int]]:
     """Allow BLACKSMITH_MACOS_RUNNER only on jobs explicitly listed in BLACKSMITH_MACOS_JOBS (never signing, Linux, or Windows jobs)."""
     allowed_jobs = {job for wf, job in BLACKSMITH_MACOS_JOBS if wf == path}
-    if not allowed_jobs:
-        return [], set()
     lines = text.splitlines()
     try:
         import yaml
@@ -355,7 +364,7 @@ def _blacksmith_macos_lines(path: str, text: str) -> tuple[list[str], set[int]]:
                 probs.append(f"{path}: job {name} does not write `    runs-on: {BLACKSMITH_MACOS_RUNNER}` exactly once")
             else:
                 allowed.add(found[0] + 1)
-        elif isinstance(runs_on, str) and "blacksmith" in runs_on.lower():
+        elif _contains_blacksmith(runs_on):
             probs.append(f"{path}: job {name} uses Blacksmith runner {runs_on!r} outside approved macOS jobs")
     return probs, (set() if probs else allowed)
 
