@@ -213,6 +213,16 @@ std::u16string CheatModeRule::label()
 	return u"Cheat Mode (OpenBFME rule)";
 }
 
+std::u16string CommandPointScalingRule::label()
+{
+	return u"Command Point Scaling (OpenBFME rule)";
+}
+
+std::u16string CommandPointScalingRule::choiceText(bool scaleAll)
+{
+	return scaleAll ? u"Base + Gained + Cap" : u"Cap only (Default)";
+}
+
 std::u16string LegendaryHeroes::choiceText(int factor)
 {
 	if (factor <= kOff)

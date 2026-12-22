@@ -2642,7 +2642,7 @@ void AptOnlineShell::lobbyChanged()
 	if (m_client->amIHost() && (now.mapName != was.mapName || now.gameMode != was.gameMode || now.scenario != was.scenario ||
 								   now.resumeSave != was.resumeSave || now.resumeHash != was.resumeHash || now.startingCash != was.startingCash ||
 								   now.superweaponRestriction != was.superweaponRestriction || now.legendaryHeroes != was.legendaryHeroes ||
-								   now.rules != was.rules || now.cheatModeOn() != was.cheatModeOn()))
+								   now.scaleCommandPoints != was.scaleCommandPoints || now.rules != was.rules || now.cheatModeOn() != was.cheatModeOn()))
 	{
 		m_client->setSetup(now);
 	}

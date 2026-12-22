@@ -333,7 +333,7 @@ std::unique_ptr<GameMessage> NetPacket::readGameMessage(NetByteReader &r, std::s
 	return m;
 }
 
-void NetPacket::writeGameInfo(NetByteWriter &w, const SkirmishGameInfo &g, bool warFields)
+void NetPacket::writeGameInfo(NetByteWriter &w, const SkirmishGameInfo &g, bool warFields, bool scaleCpField)
 {
 	bool extended = g.mapStartCount != LEGACY_MAX_SLOTS;
 	for (int i = LEGACY_MAX_SLOTS; i < MAX_SLOTS; ++i)
@@ -396,10 +396,14 @@ void NetPacket::writeGameInfo(NetByteWriter &w, const SkirmishGameInfo &g, bool 
 		w.str(g.resumeSave); // step 4 (lobby 10 / START 11 / LAN API 6): a resumed war's save identity and state hash
 		w.u32(g.resumeHash);
 	}
+	if (scaleCpField)
+	{
+		w.u8(g.scaleCommandPoints ? 1 : 0); // OpenBFME rule: Command Point Scaling
+	}
 }
 
 bool NetPacket::readGameInfo(NetByteReader &r, SkirmishGameInfo &g, std::string *error, bool profileOptionalAtEnd, bool slotHandicaps, bool cheatField,
-	bool warFields)
+	bool warFields, bool scaleCpField)
 {
 	g = SkirmishGameInfo();
 	const std::int32_t firstState = r.i32();
@@ -489,6 +493,10 @@ bool NetPacket::readGameInfo(NetByteReader &r, SkirmishGameInfo &g, std::string 
 		g.resumeSave = r.str(); // step 4
 		g.resumeHash = r.u32();
 	}
+	if (scaleCpField && !handicapsAbsent)
+	{
+		g.scaleCommandPoints = r.flag();
+	}
 	if (r.failed())
 	{
 		return failWith(error, r.badFlag() ? "GameInfo with a flag that is not 0 / 1" : "truncated GameInfo");
@@ -542,6 +550,10 @@ bool NetPacket::readGameInfo(NetByteReader &r, SkirmishGameInfo &g, std::string 
 		return failWith(error, g.warOfTheRing() ? "GameInfo War of the Ring without a scenario (or a name over " + std::to_string(kMaxScenarioName) + " bytes)"
 		                                        : "GameInfo open play names the scenario \"" + g.scenario + "\"");
 	}
+	if (g.scaleCommandPoints && g.warOfTheRing())
+	{
+		return failWith(error, "GameInfo Command Point Scaling is Open Play only");
+	}
 	// WOTR2 milestone 8 (step 4): only a war is resumed; its save identity is an MD5 (32 lower-case hex digits)
 	if (g.resumed())
 	{
@@ -575,15 +587,15 @@ bool NetPacket::readGameInfo(NetByteReader &r, SkirmishGameInfo &g, std::string 
 	return true;
 }
 
-void NetPacket::writeNewGameMessage(NetByteWriter &w, const NewGameMessage &m, bool warFields)
+void NetPacket::writeNewGameMessage(NetByteWriter &w, const NewGameMessage &m, bool warFields, bool scaleCpField)
 {
 	w.u8(m.mode == NewGameMode::Skirmish ? 1 : 0);
 	w.i32(m.difficulty);
 	w.i32(m.rankPoints);
-	writeGameInfo(w, m.game, warFields);
+	writeGameInfo(w, m.game, warFields, scaleCpField);
 }
 
-bool NetPacket::readNewGameMessage(NetByteReader &r, NewGameMessage &m, std::string *error, bool slotHandicaps, bool cheatField, bool warFields)
+bool NetPacket::readNewGameMessage(NetByteReader &r, NewGameMessage &m, std::string *error, bool slotHandicaps, bool cheatField, bool warFields, bool scaleCpField)
 {
 	const std::uint8_t mode = r.u8();
 	if (mode > 1)
@@ -593,7 +605,7 @@ bool NetPacket::readNewGameMessage(NetByteReader &r, NewGameMessage &m, std::str
 	m.mode = mode ? NewGameMode::Skirmish : NewGameMode::SinglePlayer;
 	m.difficulty = r.i32();
 	m.rankPoints = r.i32();
-	return readGameInfo(r, m.game, error, false, slotHandicaps, cheatField, warFields);
+	return readGameInfo(r, m.game, error, false, slotHandicaps, cheatField, warFields, scaleCpField);
 }
 
 std::vector<std::uint8_t> NetPacket::encodeCommand(const NetCommandMsg &c, std::string *error, MessageFamily family)

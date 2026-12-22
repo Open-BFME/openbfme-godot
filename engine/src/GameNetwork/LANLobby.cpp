@@ -18,9 +18,9 @@ enum : std::uint8_t
 constexpr std::uint64_t kResendMs = 150;
 constexpr std::uint8_t kLobbyVersion = LANLobby::kVersion;
 // lane P16: the START of a wide (16-slot-record) game; the rest of the datagram is identical to kLobbyVersion (5 before CHEAT-1's Cheat Mode field, 7
-// before WOTR2 milestone 8's game mode, 9 before step 4's resume fields, now 11). The legacy START's version byte is kLobbyVersion, so the two share one number space: 7 is never a lobby
-// version (a START of 7 is an older extended one, refused by name)
-constexpr std::uint8_t kExtendedStartVersion = 11;
+// before WOTR2 milestone 8's game mode, 9 before step 4's resume fields, 11 before Command Point Scaling, now 13). The legacy START's version byte is kLobbyVersion, so the two share one number space: 11 is never a lobby
+// version (a START of 11 is an older extended one, refused by name)
+constexpr std::uint8_t kExtendedStartVersion = 13;
 
 NetByteWriter header(std::uint8_t kind)
 {
@@ -45,7 +45,7 @@ std::vector<std::uint8_t> LANLobby::encodeStart(const LobbyStart &s)
 	NetByteWriter w = header(LOBBY_START);
 	w.u8(s.game.game.serializedSlotCount() == LEGACY_MAX_SLOTS ? kLobbyVersion : kExtendedStartVersion);
 	w.str(s.profile.text);
-	NetPacket::writeNewGameMessage(w, s.game, true); // WOTR2 milestone 8: the game mode and scenario (versions 8 / 9)
+	NetPacket::writeNewGameMessage(w, s.game, true, true); // versions 8+: game mode; versions 12+: scaleCommandPoints
 	w.i32(s.runAhead);
 	w.i32(s.crcInterval);
 	// lane P16: the per-slot network entries follow the record's wire layout: 8 for a legacy (<=8 start) map, 16 for an extended one
@@ -80,7 +80,7 @@ bool LANLobby::decodeStart(const std::vector<std::uint8_t> &d, LobbyStart &out, 
 		return false;
 	}
 	out.profile = ProfileIdentity::fromText(r.str());
-	if (!NetPacket::readNewGameMessage(r, out.game, error, true, true, true))
+	if (!NetPacket::readNewGameMessage(r, out.game, error, true, true, true, true))
 	{
 		return false;
 	}

@@ -3509,6 +3509,7 @@ Dictionary AptMenuPlayer::lobby_state()
 		rules.push_back((int64_t)r);
 	}
 	out["rules"] = rules;
+	out["scale_command_points"] = g.scaleCommandPoints;
 	out["cheat_mode"] = (int64_t)g.cheatMode; // lane CHEAT-1: -1 off, else the cheat seat's slot
 	Array slots;
 	for (int i = 0; i < g.serializedSlotCount(); ++i)
@@ -3638,6 +3639,20 @@ Dictionary AptMenuPlayer::lobby_apply(const Dictionary &spec)
 		if (row < 0)
 		{
 			errors.push_back(combo ? "the Legendary Heroes combo has no such factor" : "the Rules tab's Legendary Heroes row is not placed (open the tab first)");
+		}
+		else
+		{
+			GadgetComboBoxSetSelectedPos(combo, row, false);
+		}
+	}
+	if (spec.has("scale_command_points"))
+	{
+		GameWindow *combo = screen->scaleCommandPointsWindow();
+		const int want = (bool)spec["scale_command_points"] ? CommandPointScalingRule::kBaseAndGain : CommandPointScalingRule::kCapOnly;
+		const int row = combo ? itemRow(combo, (std::intptr_t)want) : -1;
+		if (row < 0)
+		{
+			errors.push_back(combo ? "the Command Point Scaling combo has no such choice" : "the Rules tab's Command Point Scaling row is not placed (open the tab first)");
 		}
 		else
 		{

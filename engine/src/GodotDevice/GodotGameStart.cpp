@@ -165,6 +165,7 @@ Dictionary newGameToDictionary(const NewGameMessage &m)
 	}
 	d["rules"] = rules;
 	d["legendary_heroes"] = m.game.legendaryHeroes;
+	d["scale_command_points"] = m.game.scaleCommandPoints;
 	d["cheat_mode"] = m.game.cheatMode; // lane CHEAT-1: -1 off, else the cheat seat's slot
 	d["game_mode"] = m.game.gameMode;                          // WOTR2 milestone 8: GT (+ 0x5C)
 	d["scenario"] = String::utf8(m.game.scenario.c_str()); // WOTR2 milestone 8: SI (+ 0x58)
@@ -266,6 +267,20 @@ bool newGameFromDictionary(const Dictionary &d, NewGameMessage &out, std::string
 	if (!LegendaryHeroes::valid(m.game.legendaryHeroes))
 	{
 		return fail("legendary_heroes " + std::to_string(m.game.legendaryHeroes) + " (1 .. 4)");
+	}
+	m.game.scaleCommandPoints = false;
+	if (d.has("scale_command_points"))
+	{
+		const Variant scaleVar = d["scale_command_points"];
+		if (scaleVar.get_type() != Variant::BOOL)
+		{
+			return fail("scale_command_points must be a boolean");
+		}
+		m.game.scaleCommandPoints = (bool)scaleVar;
+	}
+	if (m.game.scaleCommandPoints && m.game.warOfTheRing())
+	{
+		return fail("scale_command_points is Open Play only");
 	}
 	// lane CHEAT-1: "cheat_mode" (absent: -1, off); the seat must be a human slot (checked once the slots are read, below)
 	m.game.cheatMode = (int)(int64_t)d.get("cheat_mode", (int64_t)-1);

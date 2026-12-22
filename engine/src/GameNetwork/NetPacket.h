@@ -145,9 +145,10 @@ std::unique_ptr<GameMessage> readGameMessage(NetByteReader &r, std::string *erro
 // OpenBFME P16: legacy records have no prefix and exactly 8 slots. Extended records begin with this invalid legacy slot state,
 // then i32 mapStartCount (9..16), then 16 slots. Slots beyond mapStartCount must be closed. Old readers reject the tag as a slot state.
 constexpr std::int32_t kExtendedGameInfoTag = -16;
-// WOTR2 milestone 8 (step 2): `warFields`: the game mode (u8) and the scenario (str) follow Cheat Mode. Only the LAN messages of LANAPI protocol 5 and
-// LANLobby version 8 / 9 carry them; a replay, a save and every older message do not (their bytes are unchanged): read without them, a game is open play
-void writeGameInfo(NetByteWriter &w, const SkirmishGameInfo &g, bool warFields = false);
+// WOTR2 milestone 8 (step 2): `warFields`: the game mode (u8) and the scenario (str) follow Cheat Mode. Only the LAN messages of LANAPI protocol 5+ and
+// LANLobby version 8+ carry them; a replay, a save and every older message do not (their bytes are unchanged): read without them, a game is open play.
+// `scaleCpField`: OpenBFME's opt-in Command Point Scaling flag (u8 0/1); written on LANAPI protocol 8+, LANLobby version 12+, and replays version 13+.
+void writeGameInfo(NetByteWriter &w, const SkirmishGameInfo &g, bool warFields = false, bool scaleCpField = false);
 // lane UBERJOIN-1: `profileOptionalAtEnd`: the simulation profile (the last field) may be absent when the packet ends right before it (the game list's
 // announcement, the one place a GameInfo is the packet's tail: an announcement of a peer that predates UBER-1 lists as Faithful). Present, it is checked as
 // ever (a value this build does not know is refused); a GameInfo with more bytes after it never takes the shortcut
@@ -155,9 +156,10 @@ void writeGameInfo(NetByteWriter &w, const SkirmishGameInfo &g, bool warFields =
 // format 5 / 6 replay or save: every handicap 0). An announcement without the profile has none either (every handicap 0); one with the profile must carry
 // them (the LAN protocol version that carries them refuses older peers first). A handicap outside 0, -5 .. -95 (SkirmishGameSlot::handicapValid) is refused
 bool readGameInfo(NetByteReader &r, SkirmishGameInfo &g, std::string *error, bool profileOptionalAtEnd = false, bool slotHandicaps = true, bool cheatField = true,
-	bool warFields = false);
-void writeNewGameMessage(NetByteWriter &w, const NewGameMessage &m, bool warFields = false);
-bool readNewGameMessage(NetByteReader &r, NewGameMessage &m, std::string *error, bool slotHandicaps = true, bool cheatField = true, bool warFields = false);
+	bool warFields = false, bool scaleCpField = false);
+void writeNewGameMessage(NetByteWriter &w, const NewGameMessage &m, bool warFields = false, bool scaleCpField = false);
+bool readNewGameMessage(NetByteReader &r, NewGameMessage &m, std::string *error, bool slotHandicaps = true, bool cheatField = true, bool warFields = false,
+	bool scaleCpField = false);
 constexpr std::size_t kMaxScenarioName = 128; ///< WOTR2 milestone 8: a longer scenario name is refused (retail sends a byte index)
 } // namespace NetPacket
 

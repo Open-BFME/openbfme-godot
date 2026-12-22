@@ -1303,6 +1303,7 @@ export class Lobby {
       password: !!g.password,
       mode: g.mode ?? 'normal',
       cheatMode: !!g.setup.cheatMode, // CHEAT-1: tagged in the server browser before anyone joins
+      ...(g.setup.scaleCommandPoints ? { scaleCommandPoints: true } : {}),
       // WOTR-9: a War of the Ring game says so in the list, with its scenario and whether it resumes a saved war (absent on a skirmish: its old shape)
       ...(g.setup.gameMode === 1 ? { gameMode: 1, scenario: g.setup.scenario, resume: !!g.setup.resumeSave } : {}),
       // lane JOINVER-1: the host's build and the game's profile id, so a client greys out a game it cannot join before the player clicks it
@@ -1507,6 +1508,8 @@ export class Lobby {
       legendaryHeroes: intIn(setup.legendaryHeroes ?? 1, 1, 4, 'setup.legendaryHeroes'),
       // CHEAT-1: the host's open Cheat Mode (every player sees it in the list before joining; the START names the host's slot as the cheat seat)
       cheatMode: setup.cheatMode ?? false,
+      // OpenBFME rule: optional Command Point Scaling (absent/false: Cap only)
+      scaleCommandPoints: setup.scaleCommandPoints ?? false,
       // lane ONLINE-3: how far behind the players the spectators watch (seconds of game time; the relay holds the log back that far)
       spectatorDelay: intIn(setup.spectatorDelay ?? 120, 0, 600, 'setup.spectatorDelay'),
       rules: setup.rules ?? null,
@@ -1524,6 +1527,8 @@ export class Lobby {
       ...warSetupOf(setup),
     };
     if (typeof out.cheatMode !== 'boolean') throw bad('bad_field', 'setup.cheatMode must be true or false');
+    if (typeof out.scaleCommandPoints !== 'boolean') throw bad('bad_field', 'setup.scaleCommandPoints must be true or false');
+    if (out.scaleCommandPoints && out.gameMode === 1) throw bad('bad_field', 'setup.scaleCommandPoints is Open Play only (not War of the Ring)');
     if (out.rules !== null) {
       if (!Array.isArray(out.rules) || out.rules.length !== 10) throw bad('bad_field', 'setup.rules must be null or 10 integers');
       out.rules.forEach((r, i) => intIn(r, -2147483648, 2147483647, `setup.rules[${i}]`));
@@ -1827,6 +1832,7 @@ export class Lobby {
     // WOTR-9: back to a skirmish (gameMode 0) or to a new war (resumeSave "") drops the stored war fields that no longer apply
     const kept = { ...g.setup };
     if (body.gameMode === 0) Object.assign(kept, { scenario: undefined, resumeSave: undefined, resumeHash: undefined });
+    if (body.gameMode === 1) kept.scaleCommandPoints = false;
     if (body.resumeSave === '') kept.resumeHash = undefined;
     const setup = this.checkSetup({ ...kept, ...body }, false);
     if (g.roomCode && setup.cheatMode) throw bad('bad_field', 'a room with a room_code has no Cheat Mode'); // CHEAT-1
@@ -1982,6 +1988,7 @@ export class Lobby {
       // CHEAT-1: the cheat seat is the host's slot (only when the host turned Cheat Mode on: a game without it has no field, as before CHEAT-1). The START is
       // the lobby's game record (starts/<id>.json): stats and any ranking read the field and leave the game out
       ...(candidate.setup.cheatMode ? { cheatMode: candidate.hostSlot } : {}),
+      ...(candidate.setup.scaleCommandPoints ? { scaleCommandPoints: true } : {}),
       slots: candidate.slots.slice(0, last).map((s) => (s.state === 'player' || AI_STATES.has(s.state)
         ? { state: s.state, name: s.name, faction: s.faction, color: s.color, startPos: s.startPos, team: s.team, handicap: s.handicap ?? 0, ...(s.state === 'player' && s.cah ? { cah: s.cah } : {}) }
         : { state: s.state })),

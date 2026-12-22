@@ -596,6 +596,7 @@ void AptSkirmish::reloadGameForProfile()
 
 // OpenBFME's own entries beside RotWK's record (not retail: RotWK's GameInfo text stays as retail writes it)
 static const char *const kLegendaryKey = "OpenBFMELegendaryHeroes"; // the Legendary Heroes factor, 1 .. 4
+static const char *const kScaleCpKey = "OpenBFMEScaleCommandPoints"; // Command Point Scaling, 0 cap only .. 1 base + gained + cap
 static const char *const kHeroesKey = "OpenBFMEHeroes";             // per slot: "-" none, "random", or the hero's unique id; ',' between slots
 
 void AptSkirmish::restoreExtensions(int mode)
@@ -604,6 +605,26 @@ void AptSkirmish::restoreExtensions(int mode)
 	if (!legendary.empty() && !m_setup->setLegendaryHeroes(std::atoi(legendary.c_str())))
 	{
 		windows().note("skirmish-kept-game", "the kept Legendary Heroes factor '" + legendary + "' is not offered: Off");
+	}
+	const std::string scaleCp = m_profiles->profileValue(mode, kScaleCpKey);
+	if (!scaleCp.empty())
+	{
+		if (scaleCp == "1")
+		{
+			if (!m_setup->setScaleCommandPoints(true))
+			{
+				windows().note("skirmish-kept-game", "the kept Command Point Scaling setting is Open Play only: Cap only");
+			}
+		}
+		else if (scaleCp == "0")
+		{
+			m_setup->setScaleCommandPoints(false);
+		}
+		else
+		{
+			m_setup->setScaleCommandPoints(false);
+			windows().note("skirmish-kept-game", "the kept Command Point Scaling setting '" + scaleCp + "' is not offered: Cap only");
+		}
 	}
 	const std::string heroes = m_profiles->profileValue(mode, kHeroesKey);
 	const CreateAHeroHeroList *list = m_env.createAHero ? m_env.createAHero->heroes : nullptr;
@@ -668,6 +689,7 @@ void AptSkirmish::keepGame()
 	m_profiles->setProfileValue(mode, "GameInfo", SkirmishGameInfoToString(m_setup->info(), mode));
 	m_profiles->setProfileValue(mode, "HeroIndexes", SkirmishHeroIndexesString());
 	m_profiles->setProfileValue(mode, kLegendaryKey, std::to_string(m_setup->info().legendaryHeroes)); // lane UI-6 review: OpenBFME's own keys
+	m_profiles->setProfileValue(mode, kScaleCpKey, m_setup->info().scaleCommandPoints ? "1" : "0");
 	m_profiles->setProfileValue(mode, kHeroesKey, extensionHeroes());
 	m_profiles->flush();
 }

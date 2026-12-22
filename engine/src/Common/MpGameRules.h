@@ -128,3 +128,14 @@ namespace CheatModeRule
 // the Rules tab's check row and the marks of a Cheat Mode game (the game lists, the load screen, the in-game marker): English, marked as OpenBFME's
 std::u16string label();
 }
+
+// ---- OpenBFME: Command Point Scaling (not a retail rule: Common/CommandPoints.h) ------------------------------------------------------------------
+namespace CommandPointScalingRule
+{
+constexpr int kCapOnly = 0;
+constexpr int kBaseAndGain = 1;
+constexpr std::array<int, 2> kChoices{ { kCapOnly, kBaseAndGain } };
+inline bool valid(int value) { return value == kCapOnly || value == kBaseAndGain; }
+std::u16string label();
+std::u16string choiceText(bool scaleAll);
+}

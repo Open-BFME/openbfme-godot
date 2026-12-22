@@ -123,7 +123,7 @@ int AptSkirmish::ruleComboCount() const
 		return 0;
 	}
 	const int mode = m_setup->rulesMode();
-	return MpGameRules::numComboBoxes(mode) + (mode == RULES_MODE_SKIRMISH ? 1 : 0);
+	return MpGameRules::numComboBoxes(mode) + (mode == RULES_MODE_SKIRMISH ? 2 : 0);
 }
 
 void AptSkirmish::initRuleGadget(const std::string &name, GameWindow *window)
@@ -181,6 +181,7 @@ void AptSkirmish::refileRules()
 	m_rulesPopulated = false;
 	m_ruleWindows.fill(nullptr);
 	m_legendaryCombo = nullptr;
+	m_scaleCpCombo = nullptr;
 	m_cheatCheck = nullptr;
 	tryPopulateRules();
 }
@@ -268,6 +269,16 @@ void AptSkirmish::populateRuleCombos()
 		fillRuleCombo(window, m_setup->legendaryHeroesEntries());
 		window->winHide(false);
 		updateLegendaryGadget();
+	}
+	// OpenBFME: the Command Point Scaling row follows Legendary Heroes (mode 0 only)
+	if (mode == RULES_MODE_SKIRMISH && (std::size_t)row < m_ruleCombos.size() && m_ruleCombos[(std::size_t)row])
+	{
+		GameWindow *window = m_ruleCombos[(std::size_t)row];
+		m_scaleCpCombo = window;
+		windows().setAptText("APT:RuleComboBox_" + std::to_string(row++), toUtf8(CommandPointScalingRule::label()));
+		fillRuleCombo(window, m_setup->scaleCommandPointsEntries());
+		window->winHide(false);
+		updateScaleCpGadget();
 	}
 	const int rows = ruleComboCount();
 	while (row < rows && (std::size_t)row < m_ruleCombos.size())
@@ -365,6 +376,10 @@ void AptSkirmish::enableRuleGadgets()
 	{
 		m_legendaryCombo->winEnable(host);
 	}
+	if (m_scaleCpCombo)
+	{
+		m_scaleCpCombo->winEnable(host);
+	}
 	if (m_cheatCheck)
 	{
 		m_cheatCheck->winEnable(host);
@@ -406,6 +421,18 @@ void AptSkirmish::updateLegendaryGadget()
 	m_ruleInput = true;
 }
 
+void AptSkirmish::updateScaleCpGadget()
+{
+	if (!m_scaleCpCombo || !m_setup)
+	{
+		return;
+	}
+	m_ruleInput = false;
+	selectComboValue(m_scaleCpCombo, m_setup->info().scaleCommandPoints ? CommandPointScalingRule::kBaseAndGain : CommandPointScalingRule::kCapOnly);
+	m_scaleCpCombo->winEnable(amIHost());
+	m_ruleInput = true;
+}
+
 void AptSkirmish::updateCheatGadget()
 {
 	if (!m_cheatCheck || !m_setup)
@@ -426,6 +453,7 @@ void AptSkirmish::refreshRuleGadgets()
 		updateRuleGadget(rule);
 	}
 	updateLegendaryGadget();
+	updateScaleCpGadget();
 	updateCheatGadget();
 }
 
@@ -459,6 +487,20 @@ bool AptSkirmish::onRuleGadget(GameWindow *gadget)
 				return true;
 			}
 			ruleChanged(-1, false);
+		}
+		return true;
+	}
+	if (gadget == m_scaleCpCombo)
+	{
+		if (m_ruleInput && !m_refreshing)
+		{
+			const int value = comboValue(gadget);
+			if (!amIHost() || !CommandPointScalingRule::valid(value) || !m_setup->setScaleCommandPoints(value == CommandPointScalingRule::kBaseAndGain))
+			{
+				updateScaleCpGadget(); // a client's or an unknown choice shows the model again
+				return true;
+			}
+			ruleChanged(-3, false);
 		}
 		return true;
 	}
@@ -518,7 +560,7 @@ void AptSkirmish::ruleChanged(int kind, bool reset)
 	else
 	{
 		notice = fetchOrMissing(m_env.gameText, "GUI:RuleChangeWarning") + u" " +
-			(kind == -2 ? CheatModeRule::label() : kind < 0 ? LegendaryHeroes::label() : m_setup->ruleName(kind)); // -2: lane CHEAT-1's Cheat Mode
+			(kind == -3 ? CommandPointScalingRule::label() : kind == -2 ? CheatModeRule::label() : kind < 0 ? LegendaryHeroes::label() : m_setup->ruleName(kind)); // -2: Cheat Mode, -3: Command Point Scaling
 	}
 	if (!notice.empty())
 	{
@@ -572,6 +614,7 @@ void AptSkirmish::pruneRuleGadgets(const std::set<const GameWindow *> &alive)
 		check(w);
 	}
 	check(m_legendaryCombo);
+	check(m_scaleCpCombo);
 	check(m_cheatCheck);
 	if (lost)
 	{
@@ -579,6 +622,7 @@ void AptSkirmish::pruneRuleGadgets(const std::set<const GameWindow *> &alive)
 		m_rulesPopulated = false;
 		m_ruleWindows.fill(nullptr);
 		m_legendaryCombo = nullptr;
+		m_scaleCpCombo = nullptr;
 		m_cheatCheck = nullptr;
 	}
 }

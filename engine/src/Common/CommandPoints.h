@@ -60,6 +60,7 @@ struct CommandPointsSource
 	int territoryEvilTerm = 0;
 	int lobbyPercent = 100;      ///< TheGameInfo + 0x6C when TheGameInfo exists and GameLogic + 0x114 == 3 (applied to the cap), else 100
 	bool applyLobbyPercent = false;
+	bool scaleAll = false;       ///< OpenBFME rule (not retail): also scale base, building bonuses, and upgrade records by lobbyPercent
 };
 
 class CommandPoints
@@ -91,6 +92,8 @@ public:
 	int getTerritoryGood() const { return m_territoryGood; }
 	int getTerritoryEvil() const { return m_territoryEvil; }
 	bool scriptSet() const { return m_scriptSet; }
+	bool scaleAll() const { return m_scaleAll; }
+	int lobbyPercent() const { return m_lobbyPercent; }
 	// not a retail field: whether init() ran (RW 0x6A7C86). Production refuses to ask an uninitialised pool (no silent default): Economy::canAffordCommandPoints throws
 	bool initialized() const { return m_initialized; }
 	void setTerritoryCounters(int good, int evil)
@@ -130,4 +133,6 @@ private:
 	std::vector<Record> m_records; // +0x20
 	bool m_scriptSet = false; // +0x2C
 	bool m_initialized = false; // not retail: init() ran
+	bool m_scaleAll = false;    // OpenBFME rule (not retail): scale base + bonuses + records in getLimit()
+	int m_lobbyPercent = 100;   // OpenBFME rule (not retail): percent applied when m_scaleAll is true
 };

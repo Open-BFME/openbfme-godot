@@ -347,6 +347,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 	{
 		m_logic->economy().context().lobbyCommandPointPercent = gameRules[RULE_COMMAND_POINT_FACTOR];
 	}
+	m_logic->economy().context().scaleCommandPoints = options.start && options.start->message.game.scaleCommandPoints;
 	// lane RULES-1: the rules the logic reads later (the "ringheroes" game mode, RW 0x7E9E83) and OpenBFME's Legendary Heroes factor (Object::friend_initObject
 	// scales every hero made from here on, the map's own heroes and the starting bases' included)
 	// lane GAMEMODES-1: TheGameInfo->isSandbox() (vslot 0x50, RW 0x800C8F) for the logic's readers (VictoryConditions RW 0x808C5B / 0x809034): the lobby's

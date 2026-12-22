@@ -230,7 +230,7 @@ TEST_CASE("mp2 lan: discovery identifies a process across addresses, not games b
 			w.wstr(u"Same name");
 			w.u8(0);
 			w.str(profileFor("").digest);
-			NetPacket::writeGameInfo(w, hostedGame(), true); // WOTR2 milestone 8: LANAPI protocol 5
+			NetPacket::writeGameInfo(w, hostedGame(), true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints
 		}
 		REQUIRE(socket.sendTo(NetAddress{ 0x7F000001u, observer.lobbyPort() }, w.data().data(), w.data().size()));
 		lan.run(10);
@@ -949,12 +949,12 @@ TEST_CASE("mp2 lan (review): a flag byte other than 0 / 1 is an error in every m
 	announce.wstr(u"Fake");
 	announce.u8(7); // in progress
 	announce.str(profile.digest);
-	NetPacket::writeGameInfo(announce, g, true); // WOTR2 milestone 8: LANAPI protocol 5
+	NetPacket::writeGameInfo(announce, g, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints
 	refusedByClient(announce, "announcement in-progress flag 7");
 	CHECK(client.games().empty());
 	// a GameInfo whose slot carries accepted = 7: write it, then patch the byte after slot 0's name
 	NetByteWriter info;
-	NetPacket::writeGameInfo(info, g, true); // WOTR2 milestone 8: LANAPI protocol 5
+	NetPacket::writeGameInfo(info, g, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints
 	std::vector<std::uint8_t> patched = info.data();
 	const size_t acceptedAt = 4 + 4 + 2 * g.slots[0].name.size(); // i32 state, u32 name length, UTF-16 units (NetByteWriter::wstr)
 	REQUIRE(patched.size() > acceptedAt);
@@ -978,7 +978,7 @@ TEST_CASE("mp2 lan (review): a flag byte other than 0 / 1 is an error in every m
 	NetByteWriter options = header(LANMessageType::GAME_OPTIONS, u"Fake");
 	options.u8(0); // OPT_FULL
 	options.wstr(u"Fake");
-	NetPacket::writeGameInfo(options, g, true); // WOTR2 milestone 8: LANAPI protocol 5
+	NetPacket::writeGameInfo(options, g, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints
 	for (int s = 0; s < g.serializedSlotCount(); ++s)
 	{
 		options.u32(fakeAddress.ip);
@@ -1125,7 +1125,7 @@ TEST_CASE("mp2 lan (review): every field of a slot request is kKeep, -1 or withi
 	NetByteWriter options = header(LANMessageType::GAME_OPTIONS);
 	options.u8(0); // OPT_FULL
 	options.wstr(u"Mallory");
-	NetPacket::writeGameInfo(options, g, true); // WOTR2 milestone 8: LANAPI protocol 5
+	NetPacket::writeGameInfo(options, g, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints
 	for (int s = 0; s < g.serializedSlotCount(); ++s)
 	{
 		options.u32(fakeAddress.ip);
@@ -1814,8 +1814,8 @@ TEST_CASE("ownerfix2 lan: a joiner's handicap reaches the host and every player 
 
 TEST_CASE("ownerfix2 lan: the protocol versions moved with the handicap layouts (LANAPI 3, LANLobby 4); the previous versions and the four-field slot request are refused by name")
 {
-	CHECK(LANAPI::kProtocolVersion == 7); // WOTR2: 7 the save answers' request serial (lobby unchanged); milestone 8 step 4: 6 / 10 the resume fields // lane CHEAT-1: 4 / 6 added the GameInfo's Cheat Mode; WOTR2 milestone 8: 5 / 8 its game mode and scenario
-	CHECK(LANLobby::kVersion == 10); // (5 and 7 were extended STARTs: never a lobby version)
+	CHECK(LANAPI::kProtocolVersion == 8); // 8: Command Point Scaling; WOTR2: 7 the save answers' request serial; milestone 8 step 4: 6 / 10 the resume fields
+	CHECK(LANLobby::kVersion == 12); // (5, 7, 9, and 11 were extended STARTs: never a lobby version)
 	// a START of the previous lobby version (3: the GameInfo without the handicaps) is refused by its version byte, before any GameInfo is read
 	LobbyStart start;
 	start.game.game = hostedGame();
@@ -1831,7 +1831,7 @@ TEST_CASE("ownerfix2 lan: the protocol versions moved with the handicap layouts 
 	CHECK(out.game.game.slots[0].handicap == -30);
 	bytes[3] = 3;
 	CHECK_FALSE(LANLobby::decodeStart(bytes, out, &error));
-	CHECK(error == "lobby START version 3 (this build speaks 10, 11 for a 16-slot map)");
+	CHECK(error == "lobby START version 3 (this build speaks 12, 13 for a 16-slot map)");
 	// a lobby message of protocol 2 and a protocol 3 slot request in the four-field layout of protocol 2: refused, the host's setup unchanged
 	LANAPI::Options o;
 	o.playerTemplateCount = 16;
@@ -1871,7 +1871,7 @@ TEST_CASE("ownerfix2 lan: the protocol versions moved with the handicap layouts 
 	size_t errors = host.errors().size();
 	deliver(oldJoin);
 	REQUIRE(host.errors().size() == errors + 1);
-	CHECK(host.errors().back().rfind("a LAN lobby message of version 2 (this build speaks 7) from ", 0) == 0);
+	CHECK(host.errors().back().rfind("a LAN lobby message of version 2 (this build speaks 8) from ", 0) == 0);
 	CHECK_FALSE(host.currentGame()->info.slots[1].isHuman());
 	NetByteWriter join = header(LANAPI::kProtocolVersion, LANMessageType::REQUEST_JOIN);
 	join.str(profile.digest);

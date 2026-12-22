@@ -149,6 +149,10 @@ LoadScreenInfo makeLoadScreenInfo(const SkirmishGameInfo &game, const SkirmishSe
 	{
 		info.rulesSummary = LegendaryHeroes::label() + u": " + LegendaryHeroes::choiceText(game.legendaryHeroes);
 	}
+	if (game.scaleCommandPoints)
+	{
+		info.rulesSummary += (info.rulesSummary.empty() ? u"" : u"; ") + CommandPointScalingRule::label() + u": " + CommandPointScalingRule::choiceText(true);
+	}
 	// lane UBER-1: the Uber performance mode is on the load screen too, so nobody is surprised the game is not the original's simulation
 	if (game.simulationProfile == SimulationProfile::Uber)
 	{

@@ -95,6 +95,7 @@ struct EconomyContext
 	bool livingWorld = false;
 	bool gameInfoPresent = true;
 	int lobbyCommandPointPercent = 100;
+	bool scaleCommandPoints = false; ///< OpenBFME rule (not retail): scale base, building bonuses, and upgrade records by lobbyCommandPointPercent
 	bool scoring = true;
 	// lane GAMEMODES-1: TheGameInfo vslot 0x50, GameInfo::isSandbox (RW 0x800C8F; SkirmishGameInfo::isSandbox): a game whose occupied slots are all on the
 	// local slot's team (the lobby's "Entering sandbox mode..."). VictoryConditions reads it (RW 0x808C5B: no allied victory; RW 0x809034: the keep-score
