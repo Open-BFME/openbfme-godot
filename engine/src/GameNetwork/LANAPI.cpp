@@ -428,7 +428,7 @@ std::vector<std::uint8_t> LANAPI::gameAnnounce() const
 	w.wstr(m_current.name);
 	w.u8(m_current.inProgress ? 1 : 0);
 	w.str(m_profile.digest);
-	NetPacket::writeGameInfo(w, m_current.info, true); // WOTR2 milestone 8: protocol 5 carries the game mode
+	NetPacket::writeGameInfo(w, m_current.info, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints
 	std::vector<std::uint8_t> b = w.take();
 	h.insert(h.end(), b.begin(), b.end());
 	return h;
@@ -445,7 +445,7 @@ void LANAPI::broadcastOptions()
 	NetByteWriter w;
 	w.u8(OPT_FULL);
 	w.wstr(m_current.name);
-	NetPacket::writeGameInfo(w, m_current.info, true); // WOTR2 milestone 8: protocol 5 carries the game mode
+	NetPacket::writeGameInfo(w, m_current.info, true, true); // protocol 5: game mode; protocol 8: scaleCommandPoints
 	// lane P16: the trailing per-slot entries follow the record's wire layout: 8 for a legacy (<=8 start) map, 16 for an extended one
 	for (int s = 0; s < m_current.info.serializedSlotCount(); ++s)
 	{
@@ -1471,7 +1471,7 @@ bool LANAPI::handleGameAnnounce(NetByteReader &r, std::uint32_t nonce, const Net
 	g.inProgress = r.flag();
 	g.profileDigest = r.str();
 	std::string error;
-	if (!NetPacket::readGameInfo(r, g.info, &error, true, true, true, true) || r.failed() || !r.atEnd()) // lane UBERJOIN-1: an announcement without the profile is Faithful
+	if (!NetPacket::readGameInfo(r, g.info, &error, true, true, true, true, true) || r.failed() || !r.atEnd()) // lane UBERJOIN-1: an announcement without the profile is Faithful; protocol 8: scaleCommandPoints
 	{
 		m_errors.push_back("a malformed game announcement from " + from.text() + ": " + (error.empty() ? std::string("truncated or trailing bytes") : error));
 		return false;
@@ -1607,7 +1607,7 @@ bool LANAPI::handleGameOptions(NetByteReader &r, const NetAddress &from, std::ui
 	LANGame g;
 	g.name = r.wstr();
 	std::string error;
-	if (!NetPacket::readGameInfo(r, g.info, &error, false, true, true, true)) // WOTR2 milestone 8: protocol 5
+	if (!NetPacket::readGameInfo(r, g.info, &error, false, true, true, true, true)) // protocol 5: game mode; protocol 8: scaleCommandPoints
 	{
 		m_errors.push_back("malformed game options: " + error);
 		return false;

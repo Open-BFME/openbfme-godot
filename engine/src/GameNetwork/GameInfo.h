@@ -163,6 +163,8 @@ struct SkirmishGameInfo
 	GameRules rules = MpGameRules::none();
 	// lane RULES-1, OpenBFME (not retail): the Legendary Heroes factor, 1 (off) .. 4 (LegendaryHeroes in Common/MpGameRules.h)
 	int legendaryHeroes = LegendaryHeroes::kOff;
+	// OpenBFME (not retail): when true, CommandPointFactor also scales starting CP, building bonuses, and upgrade records (Common/CommandPoints.h)
+	bool scaleCommandPoints = false;
 	// lane UBER-1, OpenBFME (not retail): the simulation profile (Common/SimulationProfile.h): Faithful, or the opt-in Uber performance mode the host's
 	// OpenBFME option chose; every peer's profile identity must say the same (GameNetwork/ProfileIdentity.h), so a mismatch is refused at the lobby
 	SimulationProfile simulationProfile = SimulationProfile::Faithful;
@@ -305,7 +307,7 @@ struct SkirmishGameInfo
 		}
 		return mapStartCount == o.mapStartCount && mapName == o.mapName && mapCRC == o.mapCRC && mapSize == o.mapSize && mapMask == o.mapMask && seed == o.seed && startingCash == o.startingCash
 			&& superweaponRestriction == o.superweaponRestriction && inProgress == o.inProgress && rules == o.rules && legendaryHeroes == o.legendaryHeroes
-			&& simulationProfile == o.simulationProfile && cheatMode == o.cheatMode && gameMode == o.gameMode && scenario == o.scenario && resumeSave == o.resumeSave && resumeHash == o.resumeHash;
+			&& scaleCommandPoints == o.scaleCommandPoints && simulationProfile == o.simulationProfile && cheatMode == o.cheatMode && gameMode == o.gameMode && scenario == o.scenario && resumeSave == o.resumeSave && resumeHash == o.resumeHash;
 	}
 };
 

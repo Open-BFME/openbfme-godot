@@ -6,6 +6,9 @@
 #include "GameLogic/ObjectFilterMatch.h"
 #include "Common/Xfer.h"
 
+#include <algorithm>
+#include <limits>
+
 void CommandPoints::reset()
 {
 	// RW 0x6A8183
@@ -17,6 +20,28 @@ void CommandPoints::reset()
 	m_records.clear();
 	m_scriptSet = false;
 	m_initialized = false;
+	m_scaleAll = false;
+	m_lobbyPercent = 100;
+}
+
+std::int32_t scalePercentClamp(std::int64_t total, std::int32_t percent)
+{
+	if (total == 0 || percent == 0)
+	{
+		return 0;
+	}
+	const bool negative = (total < 0) != (percent < 0);
+	const std::uint64_t absTotal = total < 0 ? (static_cast<std::uint64_t>(-(total + 1)) + 1u) : static_cast<std::uint64_t>(total);
+	const std::uint64_t absPct = static_cast<std::uint64_t>(percent < 0 ? -static_cast<std::int64_t>(percent) : static_cast<std::int64_t>(percent));
+	// Overflow-safe check for absTotal * absPct > INT64_MAX before dividing by 100.
+	constexpr std::uint64_t kMaxI64 = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+	if (absTotal > kMaxI64 / absPct)
+	{
+		return negative ? std::numeric_limits<std::int32_t>::min() : std::numeric_limits<std::int32_t>::max();
+	}
+	const std::int64_t mag = static_cast<std::int64_t>((absTotal * absPct) / 100u);
+	const std::int64_t signedVal = negative ? -mag : mag;
+	return static_cast<std::int32_t>(std::clamp<std::int64_t>(signedVal, std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max()));
 }
 
 void CommandPoints::init(int playerIndex, const CommandPointsSource &source)
@@ -35,23 +60,50 @@ void CommandPoints::init(int playerIndex, const CommandPointsSource &source)
 		m_base = base;
 	}
 	// RW 0x6A7DE2 .. 0x6A7E07: TheGameInfo exists and GameLogic + 0x114 == 3: cap = cap * TheGameInfo[+0x6C] / 100 (32-bit imul, idiv by 100)
+	m_scaleAll = false;
+	m_lobbyPercent = 100;
 	if (source.applyLobbyPercent)
 	{
-		const std::int32_t product = CpMath::mul(source.lobbyPercent, m_cap); // imul: 32-bit, wraps
-		m_cap = product / 100;                                                                                   // cdq; idiv 100: truncates toward zero
+		m_scaleAll = source.scaleAll;
+		m_lobbyPercent = m_scaleAll ? source.lobbyPercent : 100;
+		if (m_scaleAll)
+		{
+			m_cap = scalePercentClamp(static_cast<std::int64_t>(m_cap), source.lobbyPercent);
+		}
+		else
+		{
+			const std::int32_t product = CpMath::mul(source.lobbyPercent, m_cap); // imul: 32-bit, wraps
+			m_cap = product / 100;                                               // cdq; idiv 100: truncates toward zero
+		}
 	}
 }
 
 void CommandPoints::setFromScript(int base, int cap)
 {
-	// RW 0x6A7ACD
+	// RW 0x6A7ACD; clear OpenBFME scaling so script base and cap stay symmetric
 	m_base = base;
 	m_cap = cap;
 	m_scriptSet = true;
+	m_scaleAll = false;
+	m_lobbyPercent = 100;
 }
 
 int CommandPoints::getLimit(const std::function<bool(const ObjectFilter &)> &recordFilterSatisfied) const
 {
+	// OpenBFME rule (not retail): when enabled, scale starting base, building bonuses, and active upgrade records before capping.
+	if (m_scaleAll && m_lobbyPercent != 100)
+	{
+		std::int64_t total = static_cast<std::int64_t>(m_bonus) + static_cast<std::int64_t>(m_base);
+		for (const Record &r : m_records)
+		{
+			if (!ObjectFilterMatch::isValid(r.filter.get()) || recordFilterSatisfied(*r.filter))
+			{
+				total += static_cast<std::int64_t>(r.value);
+			}
+		}
+		const std::int32_t result = scalePercentClamp(total, m_lobbyPercent);
+		return result > m_cap ? m_cap : result;
+	}
 	// RW 0x6A7B9F
 	int total = CpMath::add(m_bonus, m_base);
 	for (const Record &r : m_records)
@@ -116,13 +168,19 @@ void CommandPoints::crc(StateHasher &h) const
 		h.addU32(r.objectId);
 		ObjectFilterMatch::crc(h, r.filter.get());
 	}
+	if (m_scaleAll)
+	{
+		// OpenBFME rule: hashed only when active so Original games keep identical hashes
+		h.addBool(true);
+		h.addI32(m_lobbyPercent);
+	}
 }
 
 // lane SAVE-4a: OpenBFME native layout (the RotWK command point block of the player is not inventoried by name, docs/SAVES-RETAIL.md): the fields crc hashes,
-// in its order, the records in list order
+// in its order, the records in list order; version 2 adds the opt-in Command Point Scaling fields
 void CommandPoints::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 1 };
+	XferVersion v{ 1, 2 };
 	x.xferVersion(v);
 	x.xferInt(&m_base);
 	x.xferInt(&m_usage);
@@ -139,5 +197,15 @@ void CommandPoints::xfer(Xfer &x)
 		x.xferInt(&r.value);
 		x.xferObjectID(&r.objectId); // an object id (the same u32)
 		ObjectFilterMatch::xfer(x, r.filter);
+	}
+	if (v.current >= 2)
+	{
+		x.xferBool(&m_scaleAll);
+		x.xferInt(&m_lobbyPercent);
+	}
+	else if (x.isLoading())
+	{
+		m_scaleAll = false;
+		m_lobbyPercent = 100;
 	}
 }

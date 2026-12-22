@@ -3855,7 +3855,7 @@ TEST_CASE("rulesov1 retail: the online staging room's RULES tab shows one set of
 			CHECK_MESSAGE(filed.count(w), "an unfiled " << n << " is shown in the browser");
 		}
 	}
-	CHECK(shownRows == 7); // Initial Resources, Command Point Factor, Legendary Heroes; Allow Custom Heroes, Allow Ring Heroes, Clan Game, Cheat Mode
+	CHECK(shownRows == 8); // Initial Resources, Command Point Factor, Legendary Heroes, Command Point Scaling; Allow Custom Heroes, Allow Ring Heroes, Clan Game, Cheat Mode
 }
 #endif
 

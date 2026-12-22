@@ -306,6 +306,7 @@ void Economy::initCommandPoints(Player &player)
 	{
 		src.applyLobbyPercent = true;
 		src.lobbyPercent = m_context.lobbyCommandPointPercent;
+		src.scaleAll = m_context.scaleCommandPoints;
 	}
 	player.commandPoints().init(index, src);
 }
@@ -655,9 +656,10 @@ void Economy::crc(StateHasher &h) const
 
 // lane SAVE-4d: OpenBFME native layout (the economy is the port's own grouping; S-4253). The settings are configuration (GameData, set before the game
 // starts, never written by the simulation): not saved, their state hash is checked so that a snapshot of other data is refused by name. The game context
-// (the mode, kind, Living World, game info, lobby command point percent, the keep-score switch, sandbox) follows: all of it is the game's START except the
-// keep-score switch (setScoring), so a load checks the rest against this game's (a closed set: the START's values) and takes the switch. Then the
-// TerrainResourceManager in retail's layout (TerrainResourceManager::xfer). The seams, the income log and the counts are the client's or statistics.
+// (the mode, kind, Living World, game info, lobby command point percent, the keep-score switch, sandbox, and version 2's opt-in scaleCommandPoints) follows:
+// all of it is the game's START except the keep-score switch (setScoring), so a load checks the rest against this game's (a closed set: the START's values)
+// and takes the switch. Then the TerrainResourceManager in retail's layout (TerrainResourceManager::xfer). The seams, the income log and the counts are the
+// client's or statistics.
 void Economy::xfer(Xfer &x)
 {
 	const bool loading = x.isLoading();
@@ -665,7 +667,7 @@ void Economy::xfer(Xfer &x)
 	{
 		m_hasPendingScoring = false;
 	}
-	XferVersion v{ 1, 1 };
+	XferVersion v{ 1, 2 };
 	x.xferVersion(v);
 	StateHasher settings;
 	m_settings.crc(settings);
@@ -687,15 +689,29 @@ void Economy::xfer(Xfer &x)
 	x.xferInt(&c.lobbyCommandPointPercent);
 	x.xferBool(&c.scoring);
 	x.xferBool(&c.sandbox);
+	if (v.current >= 2)
+	{
+		x.xferBool(&c.scaleCommandPoints);
+	}
+	else if (loading)
+	{
+		c.scaleCommandPoints = false;
+	}
 	if (loading)
 	{
 		const EconomyContext &m = m_context;
 		if (c.gameMode != m.gameMode || c.gameKind != m.gameKind || c.livingWorld != m.livingWorld || c.gameInfoPresent != m.gameInfoPresent ||
-			c.lobbyCommandPointPercent != m.lobbyCommandPointPercent || c.sandbox != m.sandbox)
+			c.lobbyCommandPointPercent != m.lobbyCommandPointPercent || c.sandbox != m.sandbox || c.scaleCommandPoints != m.scaleCommandPoints)
 		{
+			const std::string scaleSaved = (c.scaleCommandPoints || m.scaleCommandPoints)
+				? (c.scaleCommandPoints ? ", scale command points on" : ", scale command points off")
+				: std::string();
+			const std::string scaleMine = (c.scaleCommandPoints || m.scaleCommandPoints)
+				? (m.scaleCommandPoints ? ", scale command points on" : ", scale command points off")
+				: std::string();
 			throw XferException("economy: the snapshot's game (mode " + std::to_string(c.gameMode) + ", kind " + std::to_string(c.gameKind) +
-				", command points " + std::to_string(c.lobbyCommandPointPercent) + "%) is not this game's (mode " + std::to_string(m.gameMode) + ", kind " +
-				std::to_string(m.gameKind) + ", command points " + std::to_string(m.lobbyCommandPointPercent) + "%)");
+				", command points " + std::to_string(c.lobbyCommandPointPercent) + "%" + scaleSaved + ") is not this game's (mode " + std::to_string(m.gameMode) + ", kind " +
+				std::to_string(m.gameKind) + ", command points " + std::to_string(m.lobbyCommandPointPercent) + "%" + scaleMine + ")");
 		}
 	}
 	m_resources.xfer(x);

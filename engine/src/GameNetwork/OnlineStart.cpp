@@ -438,6 +438,20 @@ bool parse(const std::string &json, const ProfileIdentity &ownProfile, const Lim
 		}
 		g.cheatMode = (int)seat;
 	}
+	// OpenBFME rule: optional "scaleCommandPoints" (absent: false)
+	g.scaleCommandPoints = false;
+	if (const JsonValue *scale = setup->get("scaleCommandPoints"); scale && scale->type != JsonValue::NUL)
+	{
+		if (scale->type != JsonValue::BOOL)
+		{
+			return fail(error, "\"scaleCommandPoints\" must be true or false");
+		}
+		g.scaleCommandPoints = scale->boolean;
+	}
+	if (g.scaleCommandPoints && g.warOfTheRing())
+	{
+		return fail(error, "\"scaleCommandPoints\" is Open Play only");
+	}
 	// lane PLATFORMICON-1: the optional top-level "platforms" (lobby.mjs signAndStart: one entry per slot, null or windows / linux / macos). Display data for
 	// the running game's player list: only a human slot's entry counts, and anything unusable (not an array, a wrong length, another value) is no icon,
 	// never a refusal of the START

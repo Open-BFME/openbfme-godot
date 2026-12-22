@@ -138,6 +138,7 @@ public:
 	// the gadget that shows a rule (AptMpGameRules + 0x7C), and OpenBFME's Legendary Heroes combo
 	GameWindow *ruleWindow(int rule) const { return (unsigned)rule < (unsigned)NUM_GAME_RULES ? m_ruleWindows[(size_t)rule] : nullptr; }
 	GameWindow *legendaryHeroesWindow() const { return m_legendaryCombo; }
+	GameWindow *scaleCommandPointsWindow() const { return m_scaleCpCombo; }
 	// lane CHEAT-1: OpenBFME's Cheat Mode check row (null while the screen does not offer it)
 	GameWindow *cheatModeWindow() const { return m_cheatCheck; }
 	AptMessageBox *ruleBox() const { return m_ruleBox.get(); } // lane OWNERFIX-2: the Rules tab's warning box (APT:CommandPointsTooHigh), for the harness
@@ -331,12 +332,13 @@ private:
 	void enableRuleGadgets();                                         ///< RW 0x57E97A's RotWK twin: enabled = host and shown
 	void updateRuleGadget(int rule);                                  ///< RW 0x986624
 	void updateLegendaryGadget();
+	void updateScaleCpGadget();
 	void updateCheatGadget(); // lane CHEAT-1
 	bool onRuleGadget(GameWindow *gadget);                            ///< RW 0x986776: true when `gadget` is a rule gadget
 	void ruleChanged(int kind, bool reset);                           ///< RW 0x8421E0
 	void resetRules();                                                ///< AptMpGameRules::Reset RW 0x98674C
 	void pruneRuleGadgets(const std::set<const GameWindow *> &alive);
-	int ruleComboCount() const;                                       ///< MpGameRules::NumComboBoxes: the mode's rows, + 1 for Legendary Heroes in mode 0
+	int ruleComboCount() const;                                       ///< MpGameRules::NumComboBoxes: the mode's rows, + 2 for Legendary Heroes and Command Point Scaling in mode 0
 	int ruleCheckCount() const;                                       ///< MpGameRules::NumCheckBoxes: the mode's rows, + 1 for Cheat Mode (lane CHEAT-1) in mode 0
 	bool amIHost() const { return m_hostMode; }
 	// lane FB7-1: a click on a start spot of the map window (RW 0x845830, messages 0x4008 / 0x4009 = GBM_SELECTED / GBM_SELECTED_RIGHT); true when
@@ -479,6 +481,7 @@ private:
 	std::array<GameWindow *, NUM_GAME_RULES> m_ruleWindows{};
 	std::array<int, NUM_GAME_RULES> m_ruleStates{};
 	GameWindow *m_legendaryCombo = nullptr;
+	GameWindow *m_scaleCpCombo = nullptr;
 	GameWindow *m_cheatCheck = nullptr; // lane CHEAT-1
 	bool m_ruleInput = true;
 	bool m_rulesPopulated = false;

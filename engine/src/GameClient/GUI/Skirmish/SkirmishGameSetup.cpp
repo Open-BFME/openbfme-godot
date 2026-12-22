@@ -612,6 +612,7 @@ void SkirmishGameSetup::setStrategicMode(bool strategic)
 	m_info.gameMode = strategic ? 1 : 0; // WOTR2 milestone 8: GT (+ 0x5C); the scenario follows (setWarScenario)
 	m_info.scenario.clear();
 	m_info.rules = MpGameRules::defaults(rulesMode());
+	m_info.scaleCommandPoints = false;
 	m_info.cheatMode = -1; // lane CHEAT-1: Cheat Mode is a mode 0 rule
 }
 
@@ -655,6 +656,7 @@ void SkirmishGameSetup::resetRules()
 {
 	m_info.rules = MpGameRules::defaults(rulesMode());
 	m_info.legendaryHeroes = LegendaryHeroes::kOff;
+	m_info.scaleCommandPoints = false;
 	m_info.cheatMode = -1; // lane CHEAT-1
 }
 
@@ -694,6 +696,27 @@ std::vector<SkirmishComboEntry> SkirmishGameSetup::legendaryHeroesEntries() cons
 			text += label("VALUE:Default");
 		}
 		out.push_back({ text, 0xFFFFFFFFu, factor });
+	}
+	return out;
+}
+
+bool SkirmishGameSetup::setScaleCommandPoints(bool scaleAll)
+{
+	if (scaleAll && rulesMode() != RULES_MODE_SKIRMISH)
+	{
+		return false;
+	}
+	m_info.scaleCommandPoints = scaleAll;
+	return true;
+}
+
+std::vector<SkirmishComboEntry> SkirmishGameSetup::scaleCommandPointsEntries() const
+{
+	std::vector<SkirmishComboEntry> out;
+	for (int choice : CommandPointScalingRule::kChoices)
+	{
+		const bool scaleAll = choice == CommandPointScalingRule::kBaseAndGain;
+		out.push_back({ CommandPointScalingRule::choiceText(scaleAll), 0xFFFFFFFFu, choice });
 	}
 	return out;
 }

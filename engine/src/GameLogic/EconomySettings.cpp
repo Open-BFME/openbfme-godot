@@ -369,4 +369,8 @@ void EconomyContext::crc(StateHasher &h) const
 	{
 		h.addBool(true); // lane GAMEMODES-1: hashed only when set, so every game that is not a sandbox hashes as before
 	}
+	if (scaleCommandPoints)
+	{
+		h.addBool(true); // OpenBFME rule: hashed only when set, so Original games hash identically
+	}
 }
