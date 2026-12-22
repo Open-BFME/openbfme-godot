@@ -1,6 +1,9 @@
 // OpenBFME. GPL-3.0. The two states of a unit that runs off the map (issue #631); editions: both.
 //
-// TARGET FACTS (RotWK game.dat; BFME2 decomp AIStates.cpp AIMoveAndDeleteState, BFME2 0x74ECDB / 0x74A02D / 0x74A0CB, has the same bodies):
+// TARGET FACTS (read from each edition's game.dat; the bodies are the same but for member offsets. RotWK addresses below, BFME2's here):
+//   BFME2 commands 0x38 / 0x41: 0x862224 / 0x862290, handlers 0x66B78E / 0x66B7FC. State 0x1E: constructor 0x742DAB, onEnter 0x74ECDB, update 0x74A02D,
+//   xfer 0x740F42. State 0x37: constructor 0x742DD2 (registered at 0x752916), onEnter 0x74FFBE, update 0x7513C9, xfer 0x742502. Both: onExit 0x74A0CB.
+//   (DONOR: the BFME2 decomp's AIStates.cpp names the first, AIMoveAndDeleteState.)
 //   * the commands: 0x38 (RW 0x865332 -> jump table RW 0x66B07C -> AI vslot 0x54, RW 0x66B7A2) and 0x41 (RW 0x86539E -> AI vslot 0x58, RW 0x66B817): an
 //     object that cannot move (RW 0x690E97) does nothing; else the locomotor's preferred point (RW 0x5E39CE), the machine cleared, the goal set (clipped
 //     for a player's, RW 0x6654AD), the blocked frames and flag cleared, the source kept, state 0x1E (0x38) or 0x37 (0x41). Every AI class shares both.

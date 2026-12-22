@@ -11,7 +11,7 @@
 //   * triggerFlee (RW 0x86540A / BFME2 0x8622FC): nothing without an AI; the target is the named waypoint, else 500 (RW 0xBDD97C) ahead on the ground. When
 //     the quick path test (RW 0x6F5BB0) finds no way there, the last damage's source gets the kill (RW 0x6955BC) and the unit dies (RW 0x698EC3(8, 0)).
 //     Else AI command 0x41 (DieOnMap) or 0x38 from CMD_FROM_AI (AIRunOffMapState.h), status 0x32 (FLEE_OFF_MAP) and model condition 0xFC (RUNNING_OFF_MAP).
-//   * Object::runOffMapOrDie (RW 0x699282): the kill credit; with this module the unit leaves its horde (the horde interface's slot 0x38, RW 0x87393E) and
+//   * Object::runOffMapOrDie (RW 0x699282 / BFME2 0x698893): the kill credit; with this module the unit leaves its horde (the horde interface's slot 0x38, RW 0x87393E) and
 //     triggerFlee runs, true; without it the unit is killed, false.
 //   * xfer: slot 3, RW 0x9933FE: a version and BehaviorModule's. No member of its own.
 // NOT PORTED here: the callers other than DetachableRiderUpdate: the rampage state's (RW 0x7518C9: no such state yet, so nothing triggers a mumakil), and the
