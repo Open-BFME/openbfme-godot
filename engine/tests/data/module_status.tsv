@@ -424,7 +424,7 @@ RepairDockUpdate	Behavior	missing
 
 RepairSpecialPower	Behavior	ported
 
-ReplaceObjectUpdate	Behavior	missing
+ReplaceObjectUpdate	Behavior	ported
 
 ReplaceSelfUpgrade	Behavior	ported
 
