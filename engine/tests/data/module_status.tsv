@@ -6,7 +6,7 @@ AIUpdateInterface	Behavior	ported
 
 AODCrushCollide	Behavior	missing
 
-AODHordeContain	Behavior	missing
+AODHordeContain	Behavior	ported
 
 ActivateModuleSpecialPower	Behavior	ported
 
