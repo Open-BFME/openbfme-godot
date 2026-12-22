@@ -918,8 +918,8 @@ std::vector<std::string> UpgradeModuleClasses::stopLines()
 	const Stats &s = stats();
 	return {
 		"[S-480] upgrade module classes: the UpgradeMux and StatusBits / ModelCondition / Armor / WeaponSet / CommandSet / SubObjects / RemoveUpgrade / CommandPoints / "
-		"CostModifier upgrades and GrantUpgradeCreate run; LevelUpUpgrade and ExperienceScalarUpgrade (lane XP-1) run; every other upgrade class the binary registers (AttributeModifierUpgrade, "
-		"UnpauseSpecialPowerUpgrade, GeometryUpgrade, MaxHealthUpgrade, LocomotorSetUpgrade, "
+		"CostModifier / LocomotorSet upgrades and GrantUpgradeCreate run; LevelUpUpgrade and ExperienceScalarUpgrade (lane XP-1) run; every other upgrade class the binary registers (AttributeModifierUpgrade, "
+		"UnpauseSpecialPowerUpgrade, GeometryUpgrade, MaxHealthUpgrade, "
 		"...; DoCommandUpgrade runs since lane SUMMON-1 (S-5145); CastleUpgrade, ObjectCreationUpgrade and ReplaceSelfUpgrade run since lane FACT-A) and InheritUpgradeCreate / UpgradeDie are UnportedModules (S-140): a granted upgrade does nothing through them; " +
 			std::to_string(unknownUpgradeNames().size()) + " unknown upgrade names met at run time (RW's debug messages)",
 		"[S-482] upgrade walks: onUpgradeCompleted / onUpgradeRemoved (RW 0x6AE483 / 0x6AE546) walk the player's teams' members; here the logic object list in list order "
