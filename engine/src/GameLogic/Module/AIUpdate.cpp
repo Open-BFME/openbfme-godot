@@ -1688,12 +1688,13 @@ Coord3D AIUpdateInterface::machineGoalPosition() const
 // ---------------------------------------------------------------------------------------------------------------------------------
 // locomotors (B1 AIUpdate.cpp:2326-2430)
 // ---------------------------------------------------------------------------------------------------------------------------------
+// RW 0x6624E5 / BFME2 0x662804: the flag, then slot 0x238 (chooseLocomotorSet, RW 0x6680B2 / BFME2 0x668B20) when the normal or the upgraded set is current.
+// The current set is not cleared first: an object without the wanted set keeps the one it has, and a set that is current already is not made again
 void AIUpdateInterface::setLocomotorUpgrade(bool on)
 {
 	m_upgradedLocomotors = on;
 	if (m_curLocomotorSet == LOCOMOTORSET_NORMAL || m_curLocomotorSet == LOCOMOTORSET_NORMAL_UPGRADED)
 	{
-		m_curLocomotorSet = -1;
 		chooseLocomotorSet(LOCOMOTORSET_NORMAL);
 	}
 }
