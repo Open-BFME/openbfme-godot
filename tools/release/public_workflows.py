@@ -5,7 +5,7 @@ before anything is pushed; --plan too) and on every pull request (.github/workfl
 A community pull request can change .github/ like any other file, and a sync carries what the archive holds, so a workflow that could reach
 a secret, write to the repository or run on a private machine must never get there. The rules (a hit is a failure; nothing is skipped):
   * .github/ holds only APPROVED files: the pull request template, workflows (.github/workflows/<name>.yml), GitHub issue-form templates
-    (.github/ISSUE_TEMPLATE/<name>.yml, YAML-parsed), and the workflow linter's zizmor.yml; anything else there
+    (.github/ISSUE_TEMPLATE/<name>.yml, YAML-parsed), and the workflow linters' zizmor.yml and actionlint.yml; anything else there
     (markdown templates, dependabot, funding, CODEOWNERS ...) is refused until it is reviewed and added to APPROVED;
   * a workflow parses as YAML (PyYAML's safe loader) into a mapping: GitHub refuses a file it cannot parse and runs none of its jobs
     (lane PUBLICCI-1: a plain `run:` value holding ": " made every run of pr.yml fail as a "workflow file issue" while the text rules
@@ -16,8 +16,9 @@ a secret, write to the repository or run on a private machine must never get the
   * no `secrets.` reference at all (GITHUB_TOKEN included), no `id-token`, no `: write` permission anywhere, and a top-level
     `permissions:` block that is exactly `contents: read`;
   * every `uses:` names an action by its full 40-hex commit sha (a tag can be moved) or a local `./` path;
-  * GitHub-hosted runners only (`runs-on: ubuntu-*`, `windows-*`, `macos-*`): a `self-hosted` label or any other runner name is refused (it
-    would also name private machines).
+  * GitHub-hosted runners only (`runs-on: ubuntu-*`, `windows-*`, `macos-*`), except `jobs.macos` in `pr.yml` and `release-package.yml`,
+    which alone may use `blacksmith-6vcpu-macos-15`: a `self-hosted` label or any other runner name is refused (it would also name private
+    machines or move signing/Linux/Windows jobs onto third-party runners).
 The checks read the YAML as text, line by line, and are deliberately stricter than YAML: a construct they cannot read (a flow-style
 `on: [..]` with a refused trigger, a `uses:` in a form they do not know) fails.
 Lane SIGNKMS-1, RELGH-2: ONE exception, the release workflow (.github/workflows/release.yml, RELEASE_WORKFLOW): the job that signs a
@@ -56,17 +57,24 @@ import subprocess
 import sys
 
 # .github/zizmor.yml: the workflow linter's configuration (pr.yml runs zizmor on .github/workflows), reviewed 2026-10-24: lint rules only
+# .github/actionlint.yml: actionlint's configuration (pr.yml runs actionlint -color), reviewed 2026-12-22: Blacksmith macOS runner label only
 # .github/ISSUE_TEMPLATE/<name>.yml: static GitHub Issue Forms YAML (no executable code or token access), reviewed 2026-12-20
 APPROVED = (re.compile(r"\.github/pull_request_template\.md"), re.compile(r"\.github/workflows/[a-z0-9][a-z0-9_-]*\.yml"),
-            re.compile(r"\.github/ISSUE_TEMPLATE/[a-z0-9][a-z0-9_-]*\.yml"), re.compile(r"\.github/zizmor\.yml"))
+            re.compile(r"\.github/ISSUE_TEMPLATE/[a-z0-9][a-z0-9_-]*\.yml"), re.compile(r"\.github/zizmor\.yml"),
+            re.compile(r"\.github/actionlint\.yml"))
 REFUSED_TRIGGERS = ("pull_request_target", "workflow_run", "issue_comment")
 ALLOWED_TRIGGERS = ("pull_request", "merge_group", "push", "workflow_dispatch")
 USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)\s*(?:#.*)?$")
 PINNED = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}")
 RUNS_ON = re.compile(r"^\s*runs-on:\s*(.*?)\s*(?:#.*)?$")
 HOSTED = re.compile(r"(?:ubuntu|windows|macos)-[a-z0-9.-]+")
+PR_WORKFLOW = ".github/workflows/pr.yml"
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
 REUSABLE_WORKFLOW = ".github/workflows/release-package.yml"
+BLACKSMITH_MACOS_RUNNER = "blacksmith-6vcpu-macos-15"
+BLACKSMITH_MACOS_JOBS = frozenset({(PR_WORKFLOW, "macos"), (REUSABLE_WORKFLOW, "macos")})
+ACTIONLINT_CONFIG = ".github/actionlint.yml"
+ACTIONLINT_DOC = {"self-hosted-runner": {"labels": [BLACKSMITH_MACOS_RUNNER]}}
 SECRETS_KEY = re.compile(r"^\s*(?:-\s+)?[\"']?secrets[\"']?\s*:")
 RELEASE_SECRET = "${{ secrets.OPENBFME_NIGHTLY_SIGNING_KEY }}"
 RELEASE_SECRET_LINE = "          NIGHTLY_SIGNING_KEY: " + RELEASE_SECRET
@@ -312,6 +320,51 @@ def reusable_problems(path: str, text: str) -> list[str]:
     return probs
 
 
+def _blacksmith_macos_lines(path: str, text: str) -> tuple[list[str], set[int]]:
+    """Allow BLACKSMITH_MACOS_RUNNER only on jobs explicitly listed in BLACKSMITH_MACOS_JOBS (never signing, Linux, or Windows jobs)."""
+    allowed_jobs = {job for wf, job in BLACKSMITH_MACOS_JOBS if wf == path}
+    if not allowed_jobs:
+        return [], set()
+    try:
+        import yaml
+        doc = yaml.safe_load(text)
+    except Exception:  # noqa: BLE001 (yaml_problems names the parse failure)
+        return [], set()
+    if not isinstance(doc, dict):
+        return [], set()
+    jobs = doc.get("jobs") if isinstance(doc.get("jobs"), dict) else {}
+    lines = text.splitlines()
+    probs: list[str] = []
+    allowed: set[int] = set()
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        runs_on = job.get("runs-on")
+        if name in allowed_jobs and runs_on == BLACKSMITH_MACOS_RUNNER:
+            block = _job_block(lines, name)
+            found = [i for i in range(*block)
+                     if lines[i].split("#", 1)[0].rstrip() == f"    runs-on: {BLACKSMITH_MACOS_RUNNER}"] if block else []
+            if len(found) != 1:
+                probs.append(f"{path}: job {name} does not write `    runs-on: {BLACKSMITH_MACOS_RUNNER}` exactly once")
+            else:
+                allowed.add(found[0] + 1)
+        elif isinstance(runs_on, str) and "blacksmith" in runs_on.lower():
+            probs.append(f"{path}: job {name} uses Blacksmith runner {runs_on!r} outside approved macOS jobs")
+    return probs, (set() if probs else allowed)
+
+
+def actionlint_config_problems(path: str, text: str) -> list[str]:
+    """Validate .github/actionlint.yml so it can only allow BLACKSMITH_MACOS_RUNNER and cannot suppress lint rules or add wildcards."""
+    probs = yaml_problems(path, text, kind="actionlint config")
+    if probs:
+        return probs
+    import yaml
+    doc = yaml.safe_load(text)
+    if doc != ACTIONLINT_DOC:
+        return [f"{path}: must be exactly {ACTIONLINT_DOC!r} (no extra runner labels, config-variables, or ignore rules)"]
+    return []
+
+
 def workflow_problems(path: str, text: str) -> list[str]:
     probs = yaml_problems(path, text) + reusable_problems(path, text)
     lines = text.splitlines()
@@ -321,6 +374,8 @@ def workflow_problems(path: str, text: str) -> list[str]:
         probs += more
     crash_probs, crash_lines = crash_key_problems(path, text)   # CRASHACT-1
     probs += crash_probs
+    blacksmith_probs, blacksmith_lines = _blacksmith_macos_lines(path, text)
+    probs += blacksmith_probs
     for n, line in enumerate(lines, 1):
         code = line   # comments included: a refused word in a comment fails too (stricter than YAML, never looser)
         low = code.lower()
@@ -348,8 +403,8 @@ def workflow_problems(path: str, text: str) -> list[str]:
             if not m or not (m.group(1).startswith("./") or PINNED.fullmatch(m.group(1))):
                 probs.append(f"{path}:{n}: an action not pinned by its full commit sha")
         m = RUNS_ON.match(code)
-        if m and not HOSTED.fullmatch(m.group(1).strip("'\"")):
-            probs.append(f"{path}:{n}: runs-on is not one GitHub-hosted runner (ubuntu-*, windows-*, macos-*)")
+        if m and not HOSTED.fullmatch(m.group(1).strip("'\"")) and n not in blacksmith_lines:
+            probs.append(f"{path}:{n}: runs-on is not one GitHub-hosted runner (ubuntu-*, windows-*, macos-*) or approved Blacksmith macOS runner (blacksmith-6vcpu-macos-15)")
     # the triggers: the top-level `on:` block's keys (block style), or a refusal
     on = [i for i, line in enumerate(lines) if re.match(r"^(?:on|\"on\"|'on'):", line)]
     if len(on) != 1:
@@ -390,15 +445,19 @@ def tree_problems(git_dir: str | None, tree: str) -> list[str]:
         if kind != "blob" or mode not in ("100644", "100755") or not any(a.fullmatch(path) for a in APPROVED):
             probs.append(f"{path}: not an approved file of the public GitHub folder (public_workflows.py APPROVED)")
             continue
-        if path.startswith((".github/workflows/", ".github/ISSUE_TEMPLATE/")):
+        if path.startswith((".github/workflows/", ".github/ISSUE_TEMPLATE/")) or path == ACTIONLINT_CONFIG:
             data = subprocess.run(g + ["cat-file", "blob", oid], capture_output=True, check=True).stdout
             try:
                 text = data.decode("utf-8")
             except UnicodeDecodeError:
                 probs.append(f"{path}: not UTF-8 text")
                 continue
-            probs += (workflow_problems(path, text) if path.startswith(".github/workflows/")
-                      else yaml_problems(path, text, kind="issue template"))
+            if path == ACTIONLINT_CONFIG:
+                probs += actionlint_config_problems(path, text)
+            elif path.startswith(".github/workflows/"):
+                probs += workflow_problems(path, text)
+            else:
+                probs += yaml_problems(path, text, kind="issue template")
     return probs
 
 

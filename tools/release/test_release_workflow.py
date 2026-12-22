@@ -186,6 +186,31 @@ def test_environment_is_refused_in_every_other_workflow(path):
     assert not any("deployment environment" in p for p in public_workflows.workflow_problems(PATH, TEXT))
 
 
+@pytest.mark.parametrize("job_marker", [
+    "  plan:\n",
+    "  package:\n",
+    "  sign:\n",
+    "  sign-stable:\n",
+])
+def test_blacksmith_runner_is_refused_in_release_workflow(job_marker):
+    assert job_marker in TEXT
+    idx = TEXT.index(job_marker)
+    end = TEXT.index("runs-on: ubuntu-24.04", idx)
+    mut = TEXT[:end] + "runs-on: blacksmith-6vcpu-macos-15" + TEXT[end + len("runs-on: ubuntu-24.04"):]
+    probs = public_workflows.workflow_problems(PATH, mut)
+    assert any("runs-on is not one GitHub-hosted runner" in p for p in probs), probs
+
+
+@pytest.mark.parametrize("job_marker", ["  linux:\n", "  windows:\n"])
+def test_blacksmith_runner_is_refused_in_non_macos_release_package_jobs(job_marker):
+    assert job_marker in PKG_TEXT
+    idx = PKG_TEXT.index(job_marker)
+    end = PKG_TEXT.index("runs-on: ubuntu-24.04", idx)
+    mut = PKG_TEXT[:end] + "runs-on: blacksmith-6vcpu-macos-15" + PKG_TEXT[end + len("runs-on: ubuntu-24.04"):]
+    probs = public_workflows.workflow_problems(PKG_PATH, mut)
+    assert any("outside approved macOS jobs" in p for p in probs), probs
+
+
 def test_the_workflow_has_no_kind_and_no_cloud_credential():
     import yaml
     doc = yaml.safe_load(TEXT)
