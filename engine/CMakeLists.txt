@@ -820,5 +820,12 @@ if(MSVC AND TARGET openbfme_tests AND "$ENV{OPENBFME_FAST_MSVC_TESTS}" STREQUAL 
     endforeach()
 endif()
 
+# Commander v2: the match harness (docs/COMMANDER-V2-SPEC.md), built by name only and part of no shipped build
+add_executable(openbfme_eval_harness EXCLUDE_FROM_ALL ../tools/ai_v2/eval_harness.cpp tests/RetailTestMount.cpp tests/StartTestUtil.cpp)
+target_link_libraries(openbfme_eval_harness PRIVATE openbfme_core)
+target_include_directories(openbfme_eval_harness PRIVATE src tests)
+target_compile_definitions(openbfme_eval_harness PRIVATE OPENBFME_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+openbfme_sim_register_target(openbfme_eval_harness)
+
 # the contract holds for every target that carries simulation code or links it: nothing added to a target after its registration may override it
 openbfme_sim_check_targets()
