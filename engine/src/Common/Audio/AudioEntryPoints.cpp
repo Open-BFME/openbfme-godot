@@ -212,6 +212,25 @@ AudioHandle playSoundForObject(const std::string &n, std::uint32_t id, int playe
 	return AHSV_Error;
 }
 
+AudioHandle playMiscSoundForObject(const std::string &miscFieldName, std::uint32_t id, int player)
+{
+	AudioManager *mgr = nullptr;
+	switch (route(Binding::Manager, [miscFieldName, id, player]() { playMiscSoundForObject(miscFieldName, id, player); }, &mgr))
+	{
+	case Route::Run:
+	{
+		const std::string &eventName = mgr->miscAudio(miscFieldName);
+		return eventName.empty() ? AHSV_Error : mgr->playSoundForObject(eventName, id, player);
+	}
+	case Route::Deferred:
+		return AHSV_Error;
+	case Route::Unbound:
+		break;
+	}
+	g_without.fetch_add(1, std::memory_order_relaxed);
+	return AHSV_Error;
+}
+
 AudioHandle playSoundAtPositionForPlayer(const std::string &n, const Coord3D &p, int player)
 {
 	AudioManager *mgr = nullptr;

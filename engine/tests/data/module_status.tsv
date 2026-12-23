@@ -578,7 +578,7 @@ TransportContain	Behavior	ported
 
 TunnelContain	Behavior	ported
 
-UnitCrateCollide	Behavior	missing
+UnitCrateCollide	Behavior	ported
 
 UnleashSpecialPower	Behavior	ported
 
