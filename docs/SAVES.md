@@ -736,7 +736,8 @@ and review counts describe those runs, not fixed counts for every build.
   ids for TeamFactory's post-process (S-4191).
 - **Object::xfer**: the object's fields (the crc's and what it leaves out), its ExperienceTracker, its ObjectWeapons (the weapon set
   the flags select, each Weapon, the FiringTracker), then retail's module loop (RW 0x697F28: a u16 count, per module its tag and a
-  block). The modules must be the object's own, in order (strict where retail skips).
+  block). The modules must be the object's own, in order (strict where retail skips). A horde that switched its formation carries another template's
+  HordeContain: since version 5 (written only for such a horde) the object names that template, and a load installs its contain before the modules load.
 - **Every module runtime class** outside the AI update family has an xfer of its own, declared with `OBFME_MODULE_XFER`; Object::xfer
   refuses an instance whose class has none or would inherit its base's, naming the class. The base chain is retail's framing
   (ObjectModule RW 0x7082E2, BehaviorModule RW 0x8CD4AA, UpdateModule RW 0x850C60, UpgradeMux RW 0x8D27E8, UpgradeModule
@@ -866,7 +867,8 @@ and review counts describe those runs, not fixed counts for every build.
     report's counters; the post-process checks every id. The per-object nuggets are the EmotionTrackerUpdate module's (SAVE-4b).
   - `obfme:AIWorld` (list 0; `AIWorld::xfer`): the AI modules' object ids first (another set is refused before anything changes), the pathfinder
     (`Pathfinder::xfer`: the configuration and extents as a hash the game's must match, the cells' class words and zones in runs, every cell info with its
-    obstacle and its occupant chains **in order**, the zone manager, both request rings, every unit's goal and position slots), every pathfinder view's
+    obstacle and its occupant chains **in order**, the zone manager, both request rings, every unit's goal and position slots; since version 4 the cost a
+    former search left in a kept cell info, which the block search of the next one may read), every pathfinder view's
     layer, then **every AI update module in object id order, each in a BLOK** (`AIUpdateInterface::xferAIState`, with HordeAIUpdate's and DozerAIUpdate's
     own fields): the module's fields, the turret (TurretAI with its machine), the mover (AIMover with its path, `Path::xfer`: the nodes and their optimised
     links as indices), the locomotor set made again from its id and each locomotor, and the state machine with **every defined state's xfer** (retail keeps
