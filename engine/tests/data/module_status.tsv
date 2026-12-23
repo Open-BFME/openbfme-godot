@@ -254,7 +254,7 @@ GrantUpgradeCreate	Behavior	ported
 
 HealContain	Behavior	missing
 
-HealCrateCollide	Behavior	missing
+HealCrateCollide	Behavior	ported
 
 HeightDieUpdate	Behavior	missing
 
