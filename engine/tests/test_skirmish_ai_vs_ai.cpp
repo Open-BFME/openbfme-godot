@@ -979,7 +979,10 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 	// outer goal sync (RW 0x0074D524 -> 0x006627F0) move the AIs' fights: seed 2 stays open at 9000 with an updated progress table,
 	// seed 7 ends with Mordor's defeat (start position 1) at 3936 (2181 before), seed 1234 ends with Mordor's defeat (start position 0)
 	// at 8527 (7671 before). Engine pins, not retail values.
-	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, -1, -1 }, Game{ "FactionMen", "FactionMordor", 7u, 1, 3936 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 8527 } })
+	// pin: the rotated rectangle (a turned LARGE_RECTANGLE_PATHFIND unit reserves and checks its turned rectangle, RW 0x8E216E / 0x6F0195)
+	// moves the AIs' hordes: seed 2 stays open at 9000 with a new table, seed 7 ends with Mordor's defeat (start position 1) at 7537 (3936), seed 1234 with
+	// Mordor's defeat (start position 0) at 6429 (8527). Engine pins, not retail values.
+	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, -1, -1 }, Game{ "FactionMen", "FactionMordor", 7u, 1, 7537 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 6429 } })
 	{
 		INFO(g.a << " vs " << g.b << " seed " << g.seed);
 		VersusRun run;
@@ -1050,15 +1053,15 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 			// pin: merge queue q76 (measured once on the merged tree and at each merge point; see above): a new table from the first window on; the game ends with Mordor's defeat at 7155
 			// pin: AIAttackState::update() dead/fleeing victim delegation (RW 0x00751438 / BFME2 0x0074F758, S-583) + AIMeleeReAcquireState outer goal sync: updated seed 2 progress table (still open at 9000)
 			CHECK(run.progress ==
-		"frame 1000: [0 attacks 1 built 86u/8s destroyed 21u/2s] [1 attacks 0 built 76u/7s destroyed 18u/1s]\n"
-		"frame 2000: [0 attacks 2 built 288u/11s destroyed 140u/3s] [1 attacks 3 built 184u/11s destroyed 163u/2s]\n"
-		"frame 3000: [0 attacks 3 built 442u/14s destroyed 207u/4s] [1 attacks 6 built 279u/13s destroyed 337u/3s]\n"
-		"frame 4000: [0 attacks 7 built 671u/16s destroyed 290u/4s] [1 attacks 6 built 358u/15s destroyed 536u/3s]\n"
-		"frame 5000: [0 attacks 10 built 745u/20s destroyed 343u/5s] [1 attacks 9 built 417u/17s destroyed 641u/4s]\n"
-		"frame 6000: [0 attacks 13 built 851u/24s destroyed 454u/5s] [1 attacks 10 built 533u/19s destroyed 728u/5s]\n"
-		"frame 7000: [0 attacks 16 built 935u/27s destroyed 611u/5s] [1 attacks 11 built 649u/22s destroyed 809u/7s]\n"
-		"frame 8000: [0 attacks 17 built 987u/31s destroyed 700u/5s] [1 attacks 13 built 773u/24s destroyed 891u/8s]\n"
-		"frame 9000: [0 attacks 22 built 1123u/31s destroyed 913u/9s] [1 attacks 15 built 940u/25s destroyed 1049u/8s]\n");
+		"frame 1000: [0 attacks 0 built 71u/8s destroyed 23u/2s] [1 attacks 1 built 91u/8s destroyed 18u/1s]\n"
+		"frame 2000: [0 attacks 4 built 232u/10s destroyed 175u/3s] [1 attacks 3 built 197u/9s destroyed 81u/2s]\n"
+		"frame 3000: [0 attacks 6 built 359u/13s destroyed 222u/3s] [1 attacks 5 built 288u/13s destroyed 270u/3s]\n"
+		"frame 4000: [0 attacks 8 built 578u/15s destroyed 324u/3s] [1 attacks 7 built 390u/16s destroyed 472u/4s]\n"
+		"frame 5000: [0 attacks 10 built 764u/19s destroyed 419u/5s] [1 attacks 9 built 486u/16s destroyed 676u/6s]\n"
+		"frame 6000: [0 attacks 14 built 904u/22s destroyed 515u/10s] [1 attacks 9 built 540u/20s destroyed 769u/8s]\n"
+		"frame 7000: [0 attacks 16 built 941u/26s destroyed 571u/11s] [1 attacks 10 built 582u/21s destroyed 914u/10s]\n"
+		"frame 8000: [0 attacks 17 built 1036u/28s destroyed 635u/11s] [1 attacks 11 built 644u/21s destroyed 962u/10s]\n"
+		"frame 9000: [0 attacks 18 built 1117u/30s destroyed 712u/16s] [1 attacks 13 built 691u/23s destroyed 1063u/10s]\n");
 		}
 	}
 }

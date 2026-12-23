@@ -169,6 +169,8 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // isGoalObjectDestroyed() checks (RW 0x008DBDFF) move battle3000_40 from frame 15 (first kill); 1/4/16-thread hashes still match bit-for-bit.
 // pin: Player::setPlayerType (RW 0x6AA450, AIPlayer ctor RW 0x8F7FB5): the hashed Player + 0x358 of the computer sides without a skirmish AI moves the
 // vector from frame 0, nothing else (with the flag hashed as true the old vector holds). Re-measured once (OPENBFME_UBER1_REGEN=1, Windows MSVC) on main d707a70c + the lane.
+// pin: the rotated rectangle (a turned LARGE_RECTANGLE_PATHFIND unit reserves and checks its turned rectangle, RW 0x8E216E / 0x6F0195) moves the
+// vector from frame 0. Re-measured with OPENBFME_UBER1_REGEN=1.
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {

@@ -86,10 +86,8 @@ const char *const kRaisedLayers =
 	"ramp's edge cell joins a walkway by BFME2's rule (RotWK's not compared), the walkway zones are numbered after the ground zones, a unit's layer on a walkway "
 	"follows the walkway's cells (UpdateLayer / AdjustLayer inferred) and the ground cells beside a ramp between two raised levels are not made type 2 (RW 0x9356DF's last pass)";
 const char *const kRaisedLayerCount = "S-4856 more than 14 raised walkway heights: the walkway is left out (RW: layers 2 .. 15)";
-const char *const kLargeRectFootprint =
-	"S-164 LARGE_RECTANGLE_PATHFIND footprints are axis-aligned boxes: the rotated polygon fill (RW 0x6ECC06 / 0x8E1E64) is not decoded";
 const char *const kLargeRectReservation =
-	"S-164 rotated LARGE_RECTANGLE_PATHFIND reservations use the unrotated box: the polygon fill (RW 0x8E1E64) is not decoded";
+	"S-164 a horde's LARGE_RECTANGLE_PATHFIND reservation keeps its full size: RW 0x8E231B shrinks it with the horde's fill, as the destination check does (RW 0x6F18A0)";
 const char *const kQueueFull = "S-164 pathfind request queue full (512 entries): the request is refused";
 const char *const kQueueTime =
 	"S-164 processPathfindQueue ignores the wall-clock frame-time budget of RW 0x6F2364 (GameData +0x11C0, 0x6ED163 when exceeded): the cell budget alone decides, so the port stays deterministic";

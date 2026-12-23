@@ -16,8 +16,9 @@
 //   * adjustDestination RW 0x6FE456 with the ring search 0x6FA2A4 and the per-cell test 0x6F66D9 / 0x6F83EB;
 //   * the request queue and processPathfindQueue RW 0x6F2364, 0x6ED0FB.
 // DONOR (ZH AIPathfind.cpp:4924-5650, 5648-5965, 9694-10112): the shape of the above where RW was not read. See docs/STOPS.md S-163 and
-// S-164 for what is not ported (kind-1 slot, rotated-rectangle fill, the partition grid).
+// S-164 for what is not ported (kind-1 slot, the partition grid); the turned rectangle is AIPathfindRectangle.h.
 
+#include "GameLogic/AI/AIPathfindRectangle.h"
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/AI/AIPathfindStops.h"
@@ -1045,8 +1046,7 @@ bool Pathfinder::checkDestination(const PathfindObject *obj, int cellX, int cell
 	const PathfindObjectID selfId = obj->hasAI() ? obj->getID() : PATHFIND_INVALID_ID;
 	if (!aircraft && obj->isKindOf(PK_LARGE_RECTANGLE_PATHFIND))
 	{
-		// the rotated rectangle of the unit (RW 0x6F0195, the polygon fill 0x6ECC06 is not decoded: the footprint is the box of
-		// the same size around the cell, S-164)
+		// the unit's rectangle, turned by its goal slot's heading (RW 0x6F1913 .. 0x6F1922: RW 0x68B425, then RW 0x6F0195)
 		const PathfindGeometry &g = obj->getGeometry();
 		int w = (int)((g.majorRadius * 2.0f + 4.0f) * 0.1f);
 		int h = (int)((g.minorRadius * 2.0f + 4.0f) * 0.1f);
@@ -1059,19 +1059,12 @@ bool Pathfinder::checkDestination(const PathfindObject *obj, int cellX, int cell
 			w = SimMath::truncToInt32(SimMath::addf32(SimMath::mulf32(SimMath::subf32((float)w, 2.0f), ratio), 2.0f));
 			h = SimMath::truncToInt32(SimMath::addf32(SimMath::mulf32(SimMath::subf32((float)h, 2.0f), ratio), 2.0f));
 		}
-		note(pathstops::kLargeRectFootprint);
-		const int x0 = cellX - w / 2, y0 = cellY - h / 2;
 		const PathfindMovement mv = makeMovement(obj, PathfindLocomotorInfo{ 0xFFFFFFFFu, false, false }); // the same for every cell (lane PATHPERF-1: built once)
-		for (int i = x0; i < x0 + (w > 0 ? w : 1); i++)
-		{
-			for (int j = y0; j < y0 + (h > 0 ? h : 1); j++)
-			{
-				const PathfindCell *cell = getCell(layer, i, j);
-				if (!cell) return false;
-				if (blockerCallback(obj, cell, out, false, ignoreId, ignoreUnits, &mv, isHuman)) return false;
-			}
-		}
-		return true;
+		const ICoord2D centre{ cellX, cellY };
+		return PathfindRectangle::fill(centre, w, h, goalAngle(obj->getID()), [&](int x, int y) {
+			const PathfindCell *cell = getCell(layer, x, y); // RW 0x6ECD9C: no cell there, nothing to ask
+			return cell && blockerCallback(obj, cell, out, false, ignoreId, ignoreUnits, &mv, isHuman) ? 1 : 0;
+		}) == 0;
 	}
 	for (int i = cellX - r; i < cellX + n; i++)
 	{
@@ -1129,23 +1122,26 @@ ICoord2D Pathfinder::cellOfPosition(const PathfindObject &obj, const Coord3D &po
 void Pathfinder::footprintCells(const PathfindObject &obj, const ICoord2D &cell, int angleCode, std::vector<ICoord2D> &out)
 {
 	out.clear();
-	int w, h;
 	if (obj.isKindOf(PK_LARGE_RECTANGLE_PATHFIND))
 	{
+		// RW 0x8E231B: the rectangle turned by the slot's angle (RW 0x8E1AEC), through RW 0x8E216E
 		const PathfindGeometry &g = obj.getGeometry();
-		w = (int)((g.majorRadius * 2.0f + 4.0f) * 0.1f);
-		h = (int)((g.minorRadius * 2.0f + 4.0f) * 0.1f);
-		if (w < 1) w = 1;
-		if (h < 1) h = 1;
-		if (angleCode != 0)
+		const int width = (int)((g.majorRadius * 2.0f + 4.0f) * 0.1f), height = (int)((g.minorRadius * 2.0f + 4.0f) * 0.1f);
+		int count = 0, slots = 0;
+		if (obj.hordeFill(count, slots) && count != slots)
 		{
 			note(pathstops::kLargeRectReservation);
 		}
+		PathfindRectangle::fill(cell, width, height, angleCode == 0 ? 0.0f : SimMath::mulf32((float)angleCode, 0.5235988f), [&](int x, int y) {
+			if (getCell(LAYER_GROUND, x, y))
+			{
+				out.push_back(ICoord2D{ x, y });
+			}
+			return 0;
+		});
+		return;
 	}
-	else
-	{
-		w = h = footprintSize(&obj);
-	}
+	const int w = footprintSize(&obj), h = w;
 	const int x0 = cell.x - w / 2;
 	const int y0 = cell.y - h / 2;
 	for (int i = x0; i < x0 + w; i++)
