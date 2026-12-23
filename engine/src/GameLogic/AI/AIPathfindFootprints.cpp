@@ -167,7 +167,11 @@ void Pathfinder::classifyObjectFootprint(PathfindObject &obj, bool insert, bool 
 	// (BlueMoutainBridge's model has none of those its INI names: its cells stay the clear ground under it). A wall piece with a top or a ramp but no
 	// RaisedWallMesh keeps its footprint here (S-4840): without it Helm's Deep's siege attacks change and a ram no longer reaches the wall.
 	// A WALL_UPGRADE is left out while its flag is not retail's (S-4840 above): without the override retail clears it and keeps the footprint
-	if (walkOnWall && !obj.isKindOf(PK_WALL_UPGRADE) && obj.hasWallDrawable() && !obj.getWallGeometry())
+	// BFME1 (S-5017, RotWK's rules on its data): its binary was not read for this rule. If BFME1 differs, a walk-on piece without wall meshes is crossable where it
+	// should block.
+	// The meshes here follow the model conditions (retail asks the module data, which does not change), so an object stamped with its meshes can leave
+	// without them: a removal that finds the object's own cells runs in full
+	if (walkOnWall && !obj.isKindOf(PK_WALL_UPGRADE) && obj.hasWallDrawable() && !obj.getWallGeometry() && (insert || !footprintHoldsCells(obj)))
 	{
 		return;
 	}
@@ -179,6 +183,29 @@ void Pathfinder::classifyObjectFootprint(PathfindObject &obj, bool insert, bool 
 		// the meshes but without the KindOf (Erebor's DaleBridge, flush with the terrain) is no wall top or ramp
 		classifyWall(obj, true);
 	}
+}
+
+// #670: whether a ground cell in the object's bounds is its obstacle (the region of the footprint's own post pass, RW 0x937469)
+bool Pathfinder::footprintHoldsCells(const PathfindObject &obj)
+{
+	float box[4];
+	obj.getGeometry().boundingBox2D(obj.getPosition(), obj.getOrientation(), box);
+	const int loX = std::max(realToIntFloor(SimMath::pc24Mul(box[0], 0.1f)) - 1, m_extent.lo.x);
+	const int loY = std::max(realToIntFloor(SimMath::pc24Mul(box[1], 0.1f)) - 1, m_extent.lo.y);
+	const int hiX = std::min(realToIntCeil(SimMath::pc24Mul(box[2], 0.1f)) + 1, m_extent.hi.x);
+	const int hiY = std::min(realToIntCeil(SimMath::pc24Mul(box[3], 0.1f)) + 1, m_extent.hi.y);
+	for (int y = loY; y <= hiY; ++y)
+	{
+		for (int x = loX; x <= hiX; ++x)
+		{
+			const PathfindCell *cell = getCell(LAYER_GROUND, x, y);
+			if (cell && cell->getObstacleID() == obj.getID())
+			{
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 void Pathfinder::internal_classifyObjectFootprint(PathfindObject &obj, bool insert, bool walkOnWall, bool keepGateFlag)

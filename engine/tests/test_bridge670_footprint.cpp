@@ -64,6 +64,24 @@ struct DeckWorld
 };
 } // namespace
 
+namespace
+{
+// a wall top away from the deck's cells
+PathfindWallSurface farTop()
+{
+	PathfindWallSurface s;
+	PathfindWallTriangle t;
+	t.v[0] = { 300.0f, 300.0f, 60.0f };
+	t.v[1] = { 350.0f, 300.0f, 60.0f };
+	t.v[2] = { 350.0f, 350.0f, 60.0f };
+	s.triangles = { t };
+	s.loX = s.loY = 300.0f;
+	s.hiX = s.hiY = 350.0f;
+	s.height = 60.0f;
+	return s;
+}
+} // namespace
+
 TEST_CASE("bridge670: a walk-on object whose drawable has none of the wall meshes leaves the ground under it clear, in and out of the map")
 {
 	DeckWorld w;
@@ -85,18 +103,43 @@ TEST_CASE("bridge670: the footprint stays without a drawable, with CAN_NOT_WALK_
 	{
 		// a RaisedWallMesh keeps the footprint in retail too; a WallBoundsMesh or RampMesh alone does here (S-4840)
 		DeckWorld w;
-		PathfindWallSurface s;
-		PathfindWallTriangle t;
-		t.v[0] = { 300.0f, 300.0f, 60.0f };
-		t.v[1] = { 350.0f, 300.0f, 60.0f };
-		t.v[2] = { 350.0f, 350.0f, 60.0f };
-		s.triangles = { t };
-		s.loX = s.loY = 300.0f;
-		s.hiX = s.hiY = 350.0f;
-		s.height = 60.0f;
-		w.deck.walls.raised.push_back(s);
+		w.deck.walls.raised.push_back(farTop());
 		w.blocked();
 	}
+}
+
+TEST_CASE("bridge670: an object stamped with its wall meshes gives its cells back when it leaves without them")
+{
+	DeckWorld w;
+	w.deck.walls.raised.push_back(farTop());
+	w.blocked();
+	w.deck.walls = PathfindWallGeometry(); // another model state, without the meshes
+	w.pf->removeObjectFromPathfindMap(w.deck);
+	CHECK(w.centre().getType() == PathfindCell::CELL_CLEAR);
+	CHECK(w.centre().getObstacleID() == PATHFIND_INVALID_ID);
+	w.pf->addObjectToPathfindMap(w.deck); // and back in that state: no footprint
+	CHECK(w.centre().getType() == PathfindCell::CELL_CLEAR);
+}
+
+TEST_CASE("bridge670: an object without wall meshes leaves a wall piece on the same ground as it is")
+{
+	DeckWorld w;
+	DeckObject wall;
+	wall.id = 71;
+	wall.pos = w.deck.pos;
+	wall.structure = true;
+	wall.kinds.insert(PK_WALK_ON_TOP_OF_WALL);
+	wall.geometry = w.deck.geometry;
+	wall.walls.raised.push_back(farTop());
+	w.world.objects[wall.id] = &wall;
+	w.pf->addObjectToPathfindMap(wall);
+	REQUIRE(w.centre().getObstacleID() == wall.id);
+	const bool wallBit = w.centre().getBit17();
+	w.pf->addObjectToPathfindMap(w.deck);
+	w.pf->removeObjectFromPathfindMap(w.deck);
+	CHECK(w.centre().getType() == PathfindCell::CELL_OBSTACLE);
+	CHECK(w.centre().getObstacleID() == wall.id);
+	CHECK(w.centre().getBit17() == wallBit);
 }
 
 TEST_CASE("bridge670 retail: on MAP GOOD Blue Mountain both bridges are clear ground and a hero walks over the second one")
