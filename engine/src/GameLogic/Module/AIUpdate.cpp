@@ -1576,7 +1576,6 @@ void AIUpdateInterface::aiHordeExit(Object *container, CommandSourceType source)
 // RW 0x66491A (AI command 0x2E)
 void AIUpdateInterface::aiFleeFromObject(Object *from, CommandSourceType source)
 {
-	(void)from;
 	if (!acceptCommand(source, 0x2E))
 	{
 		return; // RW 0x667174: aiDoCommand's gate (lane MODULES-3) before the command
@@ -1585,7 +1584,11 @@ void AIUpdateInterface::aiFleeFromObject(Object *from, CommandSourceType source)
 	{
 		return;
 	}
-	aiUnported("aiFleeFromObject (AI command 0x2E: state 20, RW 0x66491A)", source);
+	m_machine->clear();                                         // machine vslot 0x14
+	setLastCommandSource(source);                               // AI + 0x48
+	m_machine->setGoalObject(from ? from->getID() : INVALID_ID); // vslot 0x38
+	m_machine->setState(AI_PANIC);                              // vslot 0x20(0x14)
+	wakeUpNow();
 }
 
 void AIUpdateInterface::aiUnported(const char *command, CommandSourceType)
@@ -2468,6 +2471,11 @@ void AIUpdateInterface::registerClasses(ModuleFactory &modules)
 		{
 			continue;
 		}
+		if (name == "AnimalAIUpdate")
+		{
+			AmbientAIUpdate::registerAnimal(modules);
+			continue;
+		}
 		const bool horde = name == "HordeAIUpdate";
 		modules.bindModuleProc(name, MODULETYPE_BEHAVIOR, [horde, name](Thing *thing, const ModuleData *data, const ModuleFactory::ModuleTemplate &info) -> std::unique_ptr<Module> {
 			// a logic without an AIWorld (the LOGIC-1 fixtures) has no pathfinder to move on: the class is then the explicit unported module of S-140, as before
@@ -2479,9 +2487,9 @@ void AIUpdateInterface::registerClasses(ModuleFactory &modules)
 			{
 				return std::make_unique<HordeAIUpdate>(thing, data);
 			}
-			if (name == "AnimalAIUpdate" || name == "WanderAIUpdate")
+			if (name == "WanderAIUpdate")
 			{
-				return std::make_unique<AmbientAIUpdate>(thing, data, name == "AnimalAIUpdate");
+				return std::make_unique<AmbientAIUpdate>(thing, data, false);
 			}
 			return std::make_unique<AIUpdateInterface>(thing, data);
 		});
