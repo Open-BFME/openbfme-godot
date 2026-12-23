@@ -269,4 +269,6 @@ TEST_CASE("UnleashSpecialPower: xfer v2 round-trip and v1 legacy compatibility")
 		unleashA->xfer(loader);
 	}
 	CHECK(unleashA->friend_getNextCallFrame() == 7u);
+	CHECK(unleashA->isActive() == false);
+	CHECK(unleashA->abilitiesTriggered() == 0u);
 }
