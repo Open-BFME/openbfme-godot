@@ -12,7 +12,6 @@
 ##   --faction=<Name>        the local player's faction (default FactionMen); the opponent is FactionMordor
 ##   --spawn=<Template>:<dx>,<dy>   (repeatable) an object for the local player near the first free spot (SAGE offsets)
 ##   --enemy=<Template>:<dx>,<dy>   (repeatable) an object for the opponent (Player_2) near the first free spot (lane COMBAT-1: the combat scenario)
-##   --profile=faithful|uber the simulation profile: Original (default) or Enhanced (load_map's simulation_profile)
 ##   --alternate-mouse       the right click orders (default: the left click orders)
 ##   --edge-scroll           scroll when the pointer touches the window edge (retail does it in fullscreen only)
 ##   --focus=<x>,<y>         (TUNNEL-1) the map point the --spawn / --enemy offsets start from (default: the centre of Player_1's map objects)
@@ -82,7 +81,6 @@ extends Node3D
 var _map_name := "map mp fall back 4p"
 var _faction := "FactionMen"
 var _spawn_args: Array = []
-var _profile := "faithful"
 var _enemy_args: Array = []
 var _army_args: Array = []    # lane PERF-3: --army=<slot>:<Template>:<dx>,<dy>
 var _perf_stat := ""          # lane PERF-3: --perf-stat=<prefix>
@@ -177,8 +175,6 @@ func _ready() -> void:
 			_map_name = arg.substr(6)
 		elif arg.begins_with("--faction="):
 			_faction = arg.substr(10)
-		elif arg.begins_with("--profile="):
-			_profile = arg.substr(10)
 		elif arg.begins_with("--spawn="):
 			_spawn_args.append(arg.substr(8))
 		elif arg.begins_with("--enemy="):
@@ -364,7 +360,7 @@ func _ready() -> void:
 		slots.append({"player": "Player_3", "faction": _army_factions[3], "human": false, "team": 0, "start_index": 2})
 		slots.append({"player": "Player_4", "faction": _army_factions[4], "human": false, "team": 1, "start_index": 3})
 	# lane BACKLOG3: the proof scenarios run a script action and a hit through the test hooks
-	var rep: Dictionary = _world.load_map(_map_name, {"slots": slots, "seed": 4711, "logic_thread": _logic_thread, "simulation_profile": _profile, "test_hooks": _scenario.begins_with("backlog3") or _scenario == "occlude1"})
+	var rep: Dictionary = _world.load_map(_map_name, {"slots": slots, "seed": 4711, "logic_thread": _logic_thread, "test_hooks": _scenario.begins_with("backlog3") or _scenario == "occlude1"})
 	if not rep.ok:
 		_fail("load_map failed: %s" % [rep.errors.slice(0, 5)])
 		return
