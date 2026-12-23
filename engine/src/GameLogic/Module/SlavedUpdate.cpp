@@ -18,7 +18,6 @@
 #include "GameLogic/Construction.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
-#include "GameLogic/Module/ProneUpdate.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
@@ -213,17 +212,10 @@ void SlavedUpdate::stopSlavedEffects()
 
 void SlavedUpdate::onSlaverDamage(const DamageInfo &info)
 {
-	// RW 0x8A52FB: the AI's command 0x1D with the damage info, CMD_FROM_AI (RW 0x771726; BFME2 0x00262F5E privateGoProne -> ProneUpdate::goProne)
-	if (getObject()->getAIUpdateInterface())
+	// RW 0x8A52FB: the AI's command 0x1D with the damage info, CMD_FROM_AI (RW 0x771726 -> acceptCommand -> BFME2 0x00262F5E privateGoProne)
+	if (AIUpdateInterface *ai = getObject()->getAIUpdateInterface())
 	{
-		for (const std::unique_ptr<BehaviorModule> &mod : getObject()->modules())
-		{
-			if (auto *prone = dynamic_cast<ProneUpdate *>(mod.get()))
-			{
-				prone->goProne(info);
-				break;
-			}
-		}
+		ai->aiGoProne(info, CMD_FROM_AI);
 	}
 }
 

@@ -172,6 +172,8 @@ public:
 	// RW 0x698F06 -> the AI part: the unit is dead (its machine goes to AI_DEAD, its movers stop)
 	void onDie();
 	bool isAiInDeadState() const { return m_mover->isAiDead(); }
+	// RW 0x771726 (command 0x1D) -> acceptCommand -> privateGoProne (BFME2 0x00262F5E -> ProneUpdate::goProne)
+	void aiGoProne(const struct DamageInfo &damageInfo, CommandSourceType source);
 	// the AI module's fields the mood scan reads (the module data is raw: S-326)
 	struct CombatSettings
 	{

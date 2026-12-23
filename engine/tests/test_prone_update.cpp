@@ -98,6 +98,13 @@ TEST_CASE("ProneUpdate: SlavedUpdate::onSlaverDamage triggers goProne, sets PRON
 	CHECK(prone->proneFrames() == 0);
 	CHECK(unit->testModelCondition(kProneBit) == false);
 	CHECK(unit->testStatus(kNoAttackBit) == false);
+
+	// Dead slave is rejected by AIUpdateInterface::acceptCommand and does not go prone.
+	unit->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
+	slaved->onSlaverDamage(dmg);
+	CHECK(prone->proneFrames() == 0);
+	CHECK(unit->testModelCondition(kProneBit) == false);
+	CHECK(unit->testStatus(kNoAttackBit) == false);
 }
 
 TEST_CASE("ProneUpdate: xfer and crc round-trip cleanly")
