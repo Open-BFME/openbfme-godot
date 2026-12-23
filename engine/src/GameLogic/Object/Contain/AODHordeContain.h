@@ -35,6 +35,8 @@
 
 #pragma once
 
+#include "GameLogic/Module/DieModule.h"
+#include "GameLogic/Module/TransportContainBehavior.h"
 #include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 
@@ -72,11 +74,13 @@ struct AODHordeContainModuleData
 class AODHordeContainBehaviorData : public HordeContainBehaviorData
 {
 public:
+	DieMuxData m_dieMux; ///< RW 0xc76bd8 (extra 8)
 	AODHordeContainModuleData aod;
 
 	static void buildFieldParse(MultiIniFieldParse &p)
 	{
 		HordeContainBehaviorData::buildFieldParse(p);
+		p.add(DieMuxContainFieldParse(), (unsigned)offsetof(AODHordeContainBehaviorData, m_dieMux));
 		AODHordeContainModuleData::buildFieldParse(p, (unsigned)offsetof(AODHordeContainBehaviorData, aod));
 	}
 };
