@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/KeyBindings.cpp",
+  "reason": "lane KEYBIND-1 (issue #259): the player's OpenBFMEKeys.ini key bindings the LookAt translator and the free camera toggle read; client input settings, no simulation state"
+ }
+]

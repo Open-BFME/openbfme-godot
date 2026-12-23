@@ -2128,6 +2128,23 @@ Dictionary InGameHudNode::attach(const Ref<RetailFileSystem> &fs, GameWorld *wor
 	cfg.endGameTimer = [world]() { return world->hud_end_game_timer(); };
 	d->hud = std::make_unique<InGameHud>(cfg);
 	d->hud->input().attachCamera(*d->cam);
+	{
+		// lane KEYBIND-1 (issue #259; not retail): the player's key bindings, OpenBFMEKeys.ini in the user data folder beside Options.ini
+		// (AptMenuPlayer::default_options_path), after the CommandMap they must not share a key with; options.key_bindings_path names another file
+		// ("" reads none: the defaults). Each refused line and each changed key is logged; the file never stops the game
+		const String path = options.has("key_bindings_path") ? String(options["key_bindings_path"])
+															  : OS::get_singleton()->get_user_data_dir() + "/" + KeyBindings::kFileName;
+		KeyBindings keys;
+		if (!path.is_empty())
+		{
+			keys.load(path.utf8().get_data(), &d->meta);
+		}
+		for (const std::string &m : keys.messages())
+		{
+			UtilityFunctions::print("GAME key bindings: ", toGodot(m));
+		}
+		d->hud->input().setKeyBindings(keys);
+	}
 	d->hud->setWindowSize((int)window.x, (int)window.y);
 	d->hud->input().commandTranslator().setUseAlternateMouse((bool)options.get("alternate_mouse", false));
 	// lane BUILD-5 r2: the ghost's step runs after the displayed camera (InGameHudNode::_process), drawn by the HUD's own renderer
@@ -3876,10 +3893,13 @@ void InGameHudNode::handleInput(const Ref<InputEvent> &event)
 		}
 		if (dik != 0 && !k->is_echo())
 		{
-			if (dik == ::KEY_Z && k->is_pressed() && (d->keyState & KEY_STATE_CONTROL) && !(d->keyState & ~KEY_STATE_CONTROL) && !d->meta.isBound(::KEY_Z, MOD_CTRL) && d->cam)
+			const KeyBindings::Binding &freeCam = d->hud->input().keyBindings().binding(KeyBindings::ToggleFreeCamera);
+			if (k->is_pressed() && d->hud->input().keyBindings().matches(KeyBindings::ToggleFreeCamera, dik, KeyBindings::modifiersOf(d->keyState)) &&
+				!d->meta.isBound(freeCam.key, freeCam.modState) && d->cam)
 			{
 				// lane INPUT-1: Ctrl+Z toggles the free camera (OpenBFME's presentation option, not retail; the owner's request). No RotWK CommandMap
-				// record takes Ctrl+Z (Z alone is TOGGLE_PLANNING_MODE); a CommandMap that binds it (a mod's) keeps it and the toggle is off
+				// record takes Ctrl+Z (Z alone is TOGGLE_PLANNING_MODE); a CommandMap that binds it (a mod's) keeps it and the toggle is off.
+				// lane KEYBIND-1: the key is the player's ToggleFreeCamera binding (default Ctrl+Z, KeyBindings.h)
 				d->cam->setFreeCamera(!d->cam->freeCamera());
 				++d->freeCameraToggles;
 			}
