@@ -31,14 +31,17 @@
 //     action with exactly its modifiers (MetaMap::isBound, the check lane INPUT-1's Ctrl+Z made), for a watch or pause key with its modifiers or more.
 //     A binding equal to the action's default is never checked against the CommandMap: the defaults are the keys the game always read.
 // Every refused line is reported (messages()); none is a silent default, and a file that cannot be read is reported too. A missing file is no error.
+// lane KEYBIND-3: the OpenBFME screen's Controls tab lists these bindings under the CommandMap's hot keys (rows(), loadForGame: GodotAptPlayer
+// get_command_map), read only like the hot keys.
 // Not covered yet (issue #259): the ping wheel's key (Options.ini OpenBFMEPingKey), the
-// conflict check against the selection's command button hotkeys (HotKeyTranslator: they change with the selection) and editing in the Controls tab.
+// conflict check against the selection's command button hotkeys (HotKeyTranslator: they change with the selection) and editing the bindings in the Controls tab.
 
 #pragma once
 
 #include <string>
 #include <vector>
 
+class ArchiveFileSystem;
 class MetaMap;
 
 class KeyBindings
@@ -68,6 +71,17 @@ public:
 		bool operator!=(const Binding &o) const { return !(*this == o); }
 	};
 
+	// lane KEYBIND-3: a binding as the Controls tab lists it
+	struct Row
+	{
+		std::string action;     ///< the file's name (actionName)
+		std::string label;      ///< what it does, for the screen (actionLabel)
+		std::string key;        ///< bindingText: "SHIFT+KEY_TAB"
+		std::string display;    ///< displayText: "Shift+Tab"
+		std::string defaultKey; ///< bindingText of the default
+		bool changed = false;   ///< the binding is not the default
+	};
+
 	static constexpr const char *kFileName = "OpenBFMEKeys.ini";
 	// lane KEYBIND-2: the Pause key's DirectInput scan code (DIK_PAUSE, dinput.h), named KEY_PAUSE in this file only (the CommandMap has no name for it)
 	static constexpr int kKeyPause = 0xC5;
@@ -76,6 +90,7 @@ public:
 
 	static const char *actionName(Action action);
 	static int actionByName(const std::string &name); ///< -1 when unknown (case insensitive)
+	static const char *actionLabel(Action action);    ///< lane KEYBIND-3: "Scroll the camera up", "Watch the next player", ...
 	static Binding defaultBinding(Action action);
 	// a held key (the camera's): any modifier state, no modifier in the file
 	static bool isHeld(Action action);
@@ -104,8 +119,17 @@ public:
 	bool load(const std::string &path, const MetaMap *commandMap);
 	// one line per refused line or unreadable file ("OpenBFMEKeys.ini line 3: ..."); one per binding that differs from its default ("... set: ...")
 	const std::vector<std::string> &messages() const { return m_messages; }
+	// lane KEYBIND-3: how many of messages() are refused lines or an unreadable file (the others are changed keys)
+	int refusedCount() const { return m_refused; }
+	// lane KEYBIND-3: every action in Action order with its binding now
+	std::vector<Row> rows() const;
+	// lane KEYBIND-3: the bindings the game will use: the CommandMap the HUD loads read from `fs` (Data\INI\CommandMap.ini, then CommandMap.ini except
+	// on BFME1 data: GodotInGameHud attach, ListCommandMap), then the file at `path` over `keys` against it (load). False + *error when the CommandMap
+	// does not load (`keys` unchanged); a refused line is one of keys.messages() and returns true.
+	static bool loadForGame(ArchiveFileSystem &fs, const std::string &path, KeyBindings &keys, std::string *error);
 
 private:
 	Binding m_bindings[ActionCount];
 	std::vector<std::string> m_messages;
+	int m_refused = 0;
 };

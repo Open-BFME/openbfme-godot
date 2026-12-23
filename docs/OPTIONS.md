@@ -135,7 +135,7 @@ disables its Graphics list there; the online rows are enabled only when the onli
 | Show my status | Online | OpenBFME social privacy | `privacy.presence`: Friends / Nobody |
 | Online visibility | Online | OpenBFME social presence | `hidden`: Visible / Appear offline |
 | Uber performance mode | Performance | OpenBFME (UBER-1) | `OpenBFMEUberPerformance` |
-| Hot keys (read only) | Controls | retail data (CommandMap.ini) | |
+| Hot keys (read only) | Controls | retail data (CommandMap.ini), then OpenBFME's keys (OpenBFMEKeys.ini) | |
 
 The social rows require a signed-in identity on a lobby with social support. ACCEPT sends changed privacy/visibility
 to that identity, not to `Options.ini`; defaults are Friends and room players for invitations/challenges, Anyone for
@@ -234,7 +234,7 @@ another profile). Tabs:
 | Audio | Master volume 0 .. 100 (live while it moves, with the sound effects sample: OPTS-4) | `OpenBFMEMasterVolume` | 100 |
 | | Mute in the background | `OpenBFMEMuteUnfocused` | no |
 | | Output device (Godot's list: Windows, Linux, macOS) | `OpenBFMEAudioDevice` | Default |
-| Controls | the CommandMap's hot keys, read only | | |
+| Controls | the CommandMap's hot keys, then OpenBFME's own keys, read only | | |
 
 ### Max zoom-out and Always health bars (lane ZOOM-1)
 
@@ -300,7 +300,8 @@ another profile). Tabs:
 Left out, with the reason, in `docs/history/ROADMAP-2026-10.md` (M8 options list): a separate shadow map resolution control (atlas size follows ShadowLOD), tooltip delay (the HUD's tooltips are not ported),
 double-click guard (RotWK 2.01 never reads it), colour-blind player colours
 (player colours are part of the game setup), hotkey rebinding in the Options screen. The keys OpenBFME's own code reads (the camera keys, the
-free camera toggle) can be moved in `OpenBFMEKeys.ini` beside `Options.ini`: see `docs/KEY_BINDINGS.md`.
+free camera toggle, the watch and pause keys of a network game) can be moved in `OpenBFMEKeys.ini` beside `Options.ini`, and the Controls tab
+lists them under the hot keys: see `docs/KEY_BINDINGS.md`.
 
 ## Main menu style (MENUSTYLE-1)
 

@@ -86,7 +86,7 @@ const HELP := {
 	"OpenBFMEShareResults": "After each LAN or online game: your install id, nickname and the game's summary (map, armies, teams, winner) go to the OpenBFME statistics service. Off: nothing is sent.",
 	"note:Online": "The original game's network settings, and what OpenBFME's online services receive.",
 	"note:Performance": "Uber performance mode changes how the game itself runs: read its warning.",
-	"note:Controls": "The original game's hot keys (CommandMap.ini) as the game reads them. Changing them here comes later.",
+	"note:Controls": "The original game's hot keys (CommandMap.ini), then OpenBFME's (OpenBFMEKeys.ini). Changing them here comes later.",
 }
 ## the retail keys this script writes itself (the original game's screen has no control for them); the shell's retail Save writes the others
 const OWN_RETAIL_KEYS := ["AlternateMouseSetup"]
@@ -717,7 +717,22 @@ func _hotkey_list() -> Array:
 				keys.append("Shift")
 			keys.append(String(row.key).trim_prefix("KEY_").capitalize())
 			_hotkeys.append([name, " + ".join(keys) + (" (double)" if row.transition == 2 else "")])
+		_hotkeys.append_array(_openbfme_key_rows(r))
 	return _hotkeys
+
+
+## lane KEYBIND-3 (issue #259; not retail): OpenBFME's own keys under the CommandMap's (OpenBFMEKeys.ini as the game reads it, GameClient/KeyBindings.h),
+## a moved key with its default; the file's refused lines are counted here and printed to the log
+func _openbfme_key_rows(r: Dictionary) -> Array:
+	var out := [["OpenBFME keys (OpenBFMEKeys.ini)", ""]]
+	for k in r.get("keys", []):
+		out.append([k.label, k.display + (" (default %s)" % k.default if k.changed else "")])
+	for m in r.get("key_messages", []):
+		print("GAME key bindings: ", m)
+	var refused := int(r.get("keys_refused", 0))
+	if refused > 0:
+		out.append(["OpenBFMEKeys.ini: %d line%s not used (see the log)" % [refused, "" if refused == 1 else "s"], ""])
+	return out
 
 
 func hotkey_count() -> int:

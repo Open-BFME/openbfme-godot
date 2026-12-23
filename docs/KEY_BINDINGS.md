@@ -1,4 +1,4 @@
-# Key bindings (KEYBIND-1 and KEYBIND-2, issue #259)
+# Key bindings (KEYBIND-1 to KEYBIND-3, issue #259)
 
 Most keyboard commands come from the games' `CommandMap.ini` files. A few keys
 were read directly by OpenBFME's code instead. KEYBIND-1 gives those keys
@@ -44,6 +44,14 @@ before (Ctrl+Tab is the next player too). When two of them are on one key,
 the one with more modifiers down takes the press: Shift+Tab is the previous
 player, not the next.
 
+## In the Options screen
+
+The OpenBFME screen's Controls tab lists every action under the
+`CommandMap.ini` hot keys, with its key as the game will use it (the file
+checked against the same `CommandMap.ini`). A moved key shows its default.
+When the file has lines the game does not use, the tab counts them and the
+log names each one. The tab is read only: the keys are moved in the file.
+
 ## Refused lines
 
 The game logs every changed key and every refused line
@@ -67,7 +75,10 @@ had. A line is refused when:
 - The ping wheel's key (`Options.ini` `OpenBFMEPingKey`).
 - A check against the command buttons' hotkeys, which change with the
   selection.
-- Editing the bindings in the Options screen's Controls tab.
+- Editing the bindings in the Options screen's Controls tab (it lists them).
+- The Controls tab reads the file at its default place only, not a
+  `key_bindings_path` a test gives the HUD.
 
 The code is `engine/src/GameClient/KeyBindings.h`; the tests are
-`engine/tests/test_keybind1.cpp` and `engine/tests/test_keybind2.cpp`.
+`engine/tests/test_keybind1.cpp`, `engine/tests/test_keybind2.cpp` and
+`engine/tests/test_keybind3.cpp`.
