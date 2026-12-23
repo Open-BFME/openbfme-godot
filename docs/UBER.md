@@ -707,17 +707,6 @@ later one computes.
   compute-then-apply shape, pure reads on the pool and a serial commit in
   list order, is the one the other phases will take.
 
-### Enhanced rule: a unit that runs off the map does not brake
-
-- Uber only, a wanted rule change: a unit fleeing off the map to be removed
-  (AI state 0x1E, the riderless Gondor and Theoden horses) keeps its full
-  speed and is removed when less than one frame's step is left. Retail
-  (RW 0x74BA18 / BFME2 0x74A02D) brakes for the goal as in any move, creeps
-  the last units and then removes it; Faithful keeps that.
-- A unit that dies at the end of its run (state 0x37) brakes in both.
-- Code: `AIRunOffMapState::leavesAtFullSpeed`; tests:
-  `test_enhanced_run_off_map.cpp`.
-
 ### U2: parallel queries and paths, GPU animation (next)
 
 - **Snapshot queries.** Before each module phase, the queries a module will
