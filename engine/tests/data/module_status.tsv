@@ -142,7 +142,7 @@ DeflectSpecialPower	Behavior	ported
 
 DelayedDeathBody	Behavior	ported
 
-DelayedLuaEventUpdate	Behavior	missing
+DelayedLuaEventUpdate	Behavior	ported
 
 DelayedUpgrade	Behavior	missing
 
