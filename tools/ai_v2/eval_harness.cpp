@@ -4,6 +4,7 @@
 // strength: run_eval.py schedules the pairs, runs many workers and does the statistics.
 //
 //   openbfme_eval_harness --list      the playable factions and the 2-player maps of the loaded data, as one JSON line
+//   openbfme_eval_harness --catalog   what each faction can make (AICatalog), as text
 //   openbfme_eval_harness --serve     jobs from stdin, one per line, "key=value" separated by TABs:
 //       id=TEXT  map=MAP  seed=N  f0=FACTION f1=FACTION  c0=CONTROLLER c1=CONTROLLER
 //       frames=N      the match limit in logic frames (5 a game second)
@@ -11,9 +12,13 @@
 //       hash=N        the state hash is chained every N frames, and at the end (0: only at the end)
 //       audit=N       every N frames AIFair is compared with what the client draws for each player (0: off)
 //       save=N        the game is saved at frame N; when it is over, a new one loads the save and plays the rest again: the hashes of every frame must agree (0: off)
+//       eco=N         what each side did with its economy, sampled every N frames (EconomyLog.h; 0: off)
+//       plan0=TEXT plan1=TEXT   other numbers for the plan of a v2 commander, "name:value,name:value" (AIPlan)
+//       journal=1     what the v2 commanders bought and why, line by line
 //
 // Start position 0 belongs to f0 / c0, 1 to f1 / c1. Controllers: idle (a player who gives no order), easy, medium, hard, brutal (the retail skirmish AI),
-// commander (AICommanders without a brain: it looks and remembers), drill (a commander that gives random orders of every kind: CommanderDrill.h).
+// commander (AICommanders without a brain: it looks and remembers), drill (a commander that gives random orders of every kind: CommanderDrill.h),
+// v2 (the commander that plays: CommanderBrain).
 //
 // Status "ok" is a match that was played. Anything else ("load_failed", "save_failed", "bad_job") is a match that did not happen; it must never be counted as a draw.
 //
@@ -24,6 +29,7 @@
 
 #include "../../engine/tests/StartTestUtil.h"
 #include "CommanderDrill.h"
+#include "EconomyLog.h"
 
 #include "Common/NumericState.h"
 #include "Common/Player.h"
@@ -40,8 +46,10 @@
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+#include "GameLogic/SkirmishAI/AICatalog.h"
 #include "GameLogic/SkirmishAI/AIFair.h"
 #include "GameLogic/SkirmishAI/ArmyValue.h"
+#include "GameLogic/SkirmishAI/CommanderBrain.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 #include "GameLogic/System/InvisibilityManager.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
@@ -108,9 +116,10 @@ long residentMiB()
 
 struct Job
 {
-	std::string id, map, faction[2], controller[2];
+	std::string id, map, faction[2], controller[2], plan[2];
 	std::uint32_t seed = 0;
-	int frames = 0, cash = 1000, hashEvery = 25, auditEvery = 0, saveAt = 0;
+	int frames = 0, cash = 1000, hashEvery = 25, auditEvery = 0, saveAt = 0, economyEvery = 0;
+	bool journal = false;
 };
 
 bool wholeNumber(const std::string &text, long long lo, long long hi, long long &out)
@@ -142,6 +151,10 @@ bool parseJob(const std::string &line, Job &job, std::string &error)
 		else if (key == "hash") { ok = wholeNumber(value, 0, 1000000, n); job.hashEvery = (int)n; }
 		else if (key == "audit") { ok = wholeNumber(value, 0, 1000000, n); job.auditEvery = (int)n; }
 		else if (key == "save") { ok = wholeNumber(value, 0, 1000000, n); job.saveAt = (int)n; }
+		else if (key == "eco") { ok = wholeNumber(value, 0, 1000000, n); job.economyEvery = (int)n; }
+		else if (key == "plan0") job.plan[0] = value;
+		else if (key == "plan1") job.plan[1] = value;
+		else if (key == "journal") { ok = wholeNumber(value, 0, 1, n); job.journal = n != 0; }
 		else ok = false;
 		if (!ok)
 		{
@@ -161,13 +174,34 @@ bool parseJob(const std::string &line, Job &job, std::string &error)
 bool slotOf(const std::string &controller, SlotState &out)
 {
 	static const std::map<std::string, SlotState> states = { { "idle", SLOT_PLAYER }, { "easy", SLOT_EASY_AI }, { "medium", SLOT_MED_AI }, { "hard", SLOT_HARD_AI },
-		{ "brutal", SLOT_BRUTAL_AI }, { "commander", SLOT_COMMANDER_AI }, { "drill", SLOT_COMMANDER_AI } };
+		{ "brutal", SLOT_BRUTAL_AI }, { "commander", SLOT_COMMANDER_AI }, { "drill", SLOT_COMMANDER_AI },
+		{ "v2", SLOT_COMMANDER_AI } };
 	const auto it = states.find(controller);
 	if (it == states.end())
 	{
 		return false;
 	}
 	out = it->second;
+	return true;
+}
+
+// "name:value,name:value" into the plan; false if it cannot be read
+bool readPlan(const std::string &text, AIPlan &plan)
+{
+	std::istringstream in(text);
+	std::string item;
+	while (std::getline(in, item, ','))
+	{
+		const size_t colon = item.find(':');
+		const auto &fields = AIPlan::fields();
+		const auto field = std::find_if(fields.begin(), fields.end(), [&](const AIPlan::Field &f) { return item.compare(0, colon, f.name) == 0; });
+		long long n = 0;
+		if (colon == std::string::npos || field == fields.end() || !wholeNumber(item.substr(colon + 1), 0, AIPlan::kMost, n))
+		{
+			return false;
+		}
+		plan.*(field->value) = (int)n;
+	}
 	return true;
 }
 
@@ -489,9 +523,26 @@ public:
 			{
 				return "start position " + std::to_string(i) + " has no player";
 			}
-			if (job.controller[i] == "drill")
+			if (job.controller[i] == "commander")
+			{
+				commanders.setBrain(players[i]->getPlayerIndex(), nullptr);
+			}
+			else if (job.controller[i] == "drill")
 			{
 				commanders.setBrain(players[i]->getPlayerIndex(), std::make_unique<CommanderDrill>(job.seed * 2u + (std::uint32_t)i));
+			}
+			else if (job.controller[i] == "v2")
+			{
+				auto brain = std::make_unique<CommanderBrain>();
+				if (!readPlan(job.plan[i], brain->quartermaster.plan))
+				{
+					return "bad plan '" + job.plan[i] + "'";
+				}
+				if (job.journal)
+				{
+					brain->quartermaster.setJournal([this, i](const std::string &line) { journal[i].push_back(line); });
+				}
+				commanders.setBrain(players[i]->getPlayerIndex(), std::move(brain));
 			}
 		}
 		GameLogicDispatch &dispatch = m_game.dispatch();
@@ -518,6 +569,7 @@ public:
 
 	const Player *players[2] = { nullptr, nullptr };
 	Orders orders[2];
+	std::vector<std::string> journal[2];
 
 private:
 	ArchiveW3DFileSource m_source;
@@ -561,6 +613,7 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 
 	LossLedger losses(logic, players[0], players[1]);
 	FairAudit audit;
+	EconomyLog economy[2] = { EconomyLog(logic, *players[0], job.economyEvery), EconomyLog(logic, *players[1], job.economyEvery) };
 	losses.scan();
 	std::uint32_t chain = 2166136261u;
 	auto chainHash = [&chain, &logic] {
@@ -588,6 +641,11 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 			sinceSave.emplace_back(logic);
 		}
 		losses.scan();
+		if (job.economyEvery > 0)
+		{
+			economy[0].frame();
+			economy[1].frame();
+		}
 		if (job.hashEvery > 0 && frames % job.hashEvery == 0)
 		{
 			chainHash();
@@ -624,6 +682,10 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 			<< ",\"blind\":" << audit.blind << ",\"hiddenInside\":" << audit.hiddenInside << ",\"hiddenByStealth\":" << audit.hiddenByStealth << ",\"firstLeak\":"
 			<< quoted(audit.firstLeak) << ",\"firstBlind\":" << quoted(audit.firstBlind) << "}";
 	}
+	if (job.economyEvery > 0)
+	{
+		out << ",\"economy\":[" << economy[0].json() << "," << economy[1].json() << "]";
+	}
 	if (!logic.skirmishAI().commanders().empty())
 	{
 		out << ",\"commanders\":[";
@@ -653,7 +715,14 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 					comma = ",";
 				}
 			}
-			out << "}}";
+			out << "},\"journal\":[";
+			comma = "";
+			for (const std::string &line : match->journal[i])
+			{
+				out << comma << quoted(line);
+				comma = ",";
+			}
+			out << "]}";
 		}
 		out << "],\"unhandled\":{";
 		const char *comma = "";
@@ -719,14 +788,111 @@ void list(const starttest::Shared &s, const std::vector<MapCacheEntry> &maps)
 	}
 	std::printf("%s]}\n", out.c_str());
 }
+
+void printCatalog(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, const std::string &map, int faction)
+{
+	Job job;
+	job.map = map;
+	NewGameMessage m;
+	m.game.mapName = map;
+	m.game.startingCash = 1000;
+	for (int i = 0; i < 2; ++i)
+	{
+		SkirmishGameSlot &slot = m.game.slots[i];
+		slot.state = SLOT_PLAYER;
+		slot.playerTemplate = faction;
+		slot.name = i == 0 ? u"Player0" : u"Player1";
+		slot.startPos = slot.color = slot.teamNumber = i;
+	}
+	Match match(s);
+	if (const std::string why = match.load(s, maps, m, job); !why.empty())
+	{
+		std::printf("faction %d: %s\n", faction, why.c_str());
+		return;
+	}
+	for (int i = 0; i < 10; ++i)
+	{
+		match.step();
+	}
+	GameLogic &logic = match.logic();
+	const Player &me = *match.players[0];
+	const PlayerTemplate *side = me.getPlayerTemplate();
+	std::vector<std::string> roots;
+	std::map<std::string, int> owned;
+	for (const Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+	{
+		if (o->getControllingPlayer() == &me && ++owned[o->getTemplate()->getName()] == 1)
+		{
+			roots.push_back(o->getTemplate()->getName());
+		}
+	}
+	std::printf("==== %s  cash %u  command points %d / %d\n  starts with", side->getName().c_str(), me.getMoney()->countMoney(), me.commandPoints().getUsage(), me.commandPointLimit());
+	for (const std::string &name : roots)
+	{
+		std::printf(" %s x%d", name.c_str(), owned[name]);
+	}
+	std::printf("\n  each further resource building counts");
+	for (const int percent : side->m_resourceModifierValues)
+	{
+		std::printf(" %d", percent);
+	}
+	std::printf(" %%\n");
+	AICatalog catalog;
+	catalog.build(logic, *side, roots);
+	for (size_t i = 0; i < catalog.items().size(); ++i)
+	{
+		const AICatalog::Item &item = catalog.items()[i];
+		std::printf("%3zu %s%s%s%s%s%s cost %d  %d s  cp %d%+d", i, item.tmpl->getName().c_str(), item.structure ? " STRUCTURE" : "", item.worker ? " WORKER" : "", item.hero ? " HERO" : "",
+			item.horde ? " HORDE" : "", item.wall ? " WALL" : "", item.cost, item.seconds, item.commandPoints, item.commandPointBonus);
+		for (const AICatalog::Income &in : item.income)
+		{
+			std::printf("  income %d / %u frames radius %.0f%s%s%s x%.2f", in.amount, in.interval, in.radius, in.highPriority ? " first" : "", in.upgrade.empty() ? "" : " upgrade ", in.upgrade.c_str(), in.upgradeFactor);
+		}
+		std::printf("\n");
+		for (const AICatalog::Offer &o : item.makers)
+		{
+			if (item.hero)
+			{
+				break; // every hero button of the fortress stands for every hero
+			}
+			std::printf("      from %s [%s %d]", catalog.items()[(size_t)o.at].tmpl->getName().c_str(), o.set.c_str(), o.slot);
+			for (const std::string &need : o.button->m_neededUpgrade)
+			{
+				std::printf(" needs %s", need.c_str());
+			}
+			std::printf("%s\n", o.button->m_neededUpgradeAny ? " (any)" : "");
+		}
+	}
+	for (const auto &[name, u] : catalog.upgrades())
+	{
+		std::printf("  U %s %s cost %d %.0f s\n", name.c_str(), u.ofPlayer ? "PLAYER" : "OBJECT", u.tmpl->getBuildCost(), u.tmpl->getBuildTimeSeconds());
+		for (const AICatalog::Offer &o : u.sellers)
+		{
+			std::printf("      from %s [%s %d] %s", catalog.items()[(size_t)o.at].tmpl->getName().c_str(), o.set.c_str(), o.slot, GUICommandName(o.button->m_command));
+			for (const std::string &need : o.button->m_neededUpgrade)
+			{
+				std::printf(" needs %s", need.c_str());
+			}
+			std::printf("%s\n", o.button->m_neededUpgradeAny ? " (any)" : "");
+		}
+		for (const auto &[at, rank] : u.earned)
+		{
+			std::printf("      %s at rank %d\n", catalog.items()[(size_t)at].tmpl->getName().c_str(), rank);
+		}
+	}
+	for (const std::string &problem : catalog.problems())
+	{
+		std::printf("  ! %s\n", problem.c_str());
+	}
+}
 } // namespace
 
 int main(int argc, char **argv)
 {
 	const std::string mode = argc == 2 ? argv[1] : "";
-	if (mode != "--list" && mode != "--serve")
+	if (mode != "--list" && mode != "--serve" && mode != "--catalog")
 	{
-		std::fprintf(stderr, "usage: openbfme_eval_harness --list | --serve\n");
+		std::fprintf(stderr, "usage: openbfme_eval_harness --list | --catalog | --serve\n");
 		return 2;
 	}
 	starttest::Shared *s = starttest::shared();
@@ -746,6 +912,16 @@ int main(int argc, char **argv)
 	if (mode == "--list")
 	{
 		list(*s, maps);
+		return 0;
+	}
+	if (mode == "--catalog")
+	{
+		const auto flat = std::find_if(maps.begin(), maps.end(), [](const MapCacheEntry &e) { return e.isOfficial && e.isMultiplayer && !e.isScenarioMP && e.numPlayers == 2; });
+		const std::vector<int> factions = s->world->playerTemplates().playableSideIndices(); // a copy: each game sets the templates up again
+		for (const int faction : factions)
+		{
+			printCatalog(*s, maps, flat->name, faction);
+		}
 		return 0;
 	}
 	std::printf("{\"ready\":true}\n");

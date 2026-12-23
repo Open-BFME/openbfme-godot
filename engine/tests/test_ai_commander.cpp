@@ -422,9 +422,12 @@ TEST_CASE("commander: a real skirmish with a commander in the second slot: a hum
 	{
 		game.advance(0.2);
 	}
-	// it remembers the map's neutral buildings, which stand on the explored map; it orders nothing without a brain
+	// it remembers the map's neutral buildings, which stand on the explored map, and has a brain that builds
 	CHECK_FALSE(commanders.all()[0].knowledge.records().empty());
-	CHECK(commanders.all()[0].messages == 0);
+	REQUIRE(commanders.all()[0].brain != nullptr);
+	CHECK(std::string(commanders.all()[0].brain->name()) == "v2");
+	CHECK(commanders.all()[0].messages > 0); // tolerance: exact order count depends on economy plan tuning; checks the live brain acted
+	CHECK(commander->getMoney()->countMoney() < logic.players().getLocalPlayer()->getMoney()->countMoney()); // tolerance: checks the live brain spent starting cash compared to the idle human
 	std::vector<std::uint8_t> bytes, again;
 	REQUIRE_MESSAGE(logic.saveSnapshot(bytes, &error), error);
 	const std::uint32_t hash = logic.computeStateHash();

@@ -1,0 +1,97 @@
+// OpenBFME. GPL-3.0.
+//
+// AIArsenal (Commander v2; OpenBFME, not a port): what a unit is good for in a fight, from its templates alone: how many men, how much each can take of every kind of
+// damage, how hard, how far and how often he strikes. With it the commander compares units it could buy, before one of them exists, against units it has seen.
+//
+// Read from the data: the horde's payload, the bodies' health, the armour and weapon sets that the held upgrades switch on (WeaponSetUpgrade, ArmorUpgrade,
+// MaxHealthUpgrade), the weapons' nuggets with their warheads, scalars and timing, the locomotor's speed and the crush levels. Left out: abilities, leadership,
+// knock-back, terrain, formations.
+//
+// The four numbers the data cannot tell (how many men a blast hits, how many reach the enemy in a melee, how often a rider tramples) are in AIArsenalTuning, fitted by
+// tools/ai_v2/duel against fights the engine played; the game uses the defaults.
+//
+// No simulation state. Integers: a pure function of the data.
+
+#pragma once
+
+#include "Common/Upgrade.h"
+#include "GameLogic/BitFlags.h"
+#include "GameLogic/Damage.h"
+
+#include <array>
+#include <vector>
+
+class AICatalog;
+class ArmorTemplate;
+class DamageNugget;
+class GameLogic;
+class ThingTemplate;
+class WeaponTemplate;
+
+// what the data cannot tell
+struct AIArsenalTuning
+{
+	int menApart = 32;       ///< world units between two men a blast can hit
+	int meleeShare = 600;    ///< per mille of a horde's men who reach the enemy in a melee
+	int trampleFrames = 50;  ///< between two men a rider runs over
+	int freeShots = 600;     ///< per mille of the enemy's way through the range that counts as unanswered
+};
+
+class AIArsenal
+{
+public:
+	typedef AIArsenalTuning Tuning;
+
+	struct Hurt
+	{
+		const DamageNugget *nugget = nullptr;
+		int milli = 0; ///< a thousandth of a hit point, each blow
+	};
+	// what levels and upgrades add (AttributeModifier)
+	struct Bonus
+	{
+		std::array<int, DAMAGE_NUM_TYPES> armor{}; ///< per mille taken off each kind of damage
+		int damageAdd = 0;                         ///< thousandths of a hit point, each blow
+		int damage = 1000, rate = 1000;            ///< per mille
+		int healthAdd = 0, health = 1000;
+	};
+	struct Weapon
+	{
+		std::vector<Hurt> hurts;
+		int cycle = 1; ///< tenths of a frame from one blow to the next
+		int range = 0;
+		bool melee = false, ground = true, structures = false, airborne = false;
+		KindOfMaskType onlyAgainst{};
+		bool choosy = false; ///< onlyAgainst counts
+	};
+	struct Man
+	{
+		const ThingTemplate *tmpl = nullptr;
+		int count = 0;
+		int health = 0;
+		const ArmorTemplate *armor = nullptr;
+		Bonus bonus;
+		std::vector<Weapon> weapons;
+		std::vector<Hurt> trample; ///< his CrushWeapon
+		int crusher = 0, crushable = 0;
+	};
+	struct Fighter
+	{
+		bool evil = false; ///< its player's side, for the warheads that ask
+		std::vector<Man> men;
+		int cost = 0;
+		int speed = 0; ///< world units in 100 frames
+		int range = 0; ///< of most of its men
+		bool structure = false;
+		int health() const;
+	};
+
+	// `held`: the upgrades it has, its player's included; `evil`: its player's side; `rank`: its experience level
+	static Fighter read(GameLogic &logic, const ThingTemplate &tt, const UpgradeMaskType &held, bool evil, int rank = 1);
+	// The two are always enemies.
+	// hit points (thousandths) all men of `a` take from `b` in a frame, `b`'s numbers not limited by its size
+	static long long damagePerFrame(GameLogic &logic, const Fighter &a, const Fighter &b, const Tuning &tuning = {});
+	// how `a` does against `b` when equal money meets: 1000 even, more is better, kLeast .. kMost
+	static int trade(GameLogic &logic, const Fighter &a, const Fighter &b, const Tuning &tuning = {});
+	static constexpr int kLeast = 50, kMost = 20000;
+};

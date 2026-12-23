@@ -1,0 +1,431 @@
+// OpenBFME. GPL-3.0. See AIArsenal.h (Commander v2; not a port).
+
+#include "GameLogic/SkirmishAI/AIArsenal.h"
+
+#include "Common/BuildAssistant.h"
+#include "Common/Thing/ThingFactory.h"
+#include "Common/Thing/ThingTemplate.h"
+#include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/Armor.h"
+#include "GameLogic/ArmorSet.h"
+#include "GameLogic/Combat/ObjectWeapons.h"
+#include "GameLogic/AttributeModifiers.h"
+#include "GameLogic/Economy.h"
+#include "GameLogic/ExperienceLevels.h"
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/ActiveBody.h"
+#include "GameLogic/Module/ExperienceUpgradeModules.h"
+#include "GameLogic/Module/ExtraUpgradeModules.h"
+#include "GameLogic/Module/SquishCollide.h"
+#include "GameLogic/Module/UpgradeModuleClasses.h"
+#include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
+#include "GameLogic/ObjectFilterMatch.h"
+#include "GameLogic/ObjectTemplateInfo.h"
+#include "GameLogic/SimMath.h"
+#include "GameLogic/Weapon.h"
+#include "GameLogic/WeaponNugget.h"
+#include "GameLogic/WeaponSet.h"
+
+#include <algorithm>
+#include <climits>
+
+namespace
+{
+constexpr std::uint32_t kChosenAlone = 1u << 2; // AutoChooseSources FROM_AI: a unit left to itself uses the weapon
+constexpr int kArmsLength = 60;                 // a longer "melee" weapon (a drake's breath) lets everybody strike
+
+bool anyOf(const KindOfMaskType &a, const KindOfMaskType &b)
+{
+	for (size_t i = 0; i < a.size(); ++i)
+	{
+		if (a[i] & b[i])
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+int thousandths(float v)
+{
+	return SimMath::truncToInt32(SimMath::mulf32(v, 1000.0f));
+}
+
+bool switchedOn(const UpgradeModuleData &d, const UpgradeMaskType &held) // UpgradeMux::wouldUpgrade
+{
+	if (!d.m_activationMask.any() || (d.m_requiresAllConflictingTriggers ? held.testForAll(d.m_conflictingMask) : held.testForAny(d.m_conflictingMask)))
+	{
+		return false;
+	}
+	return d.m_requiresAllTriggers ? held.testForAll(d.m_activationMask) : held.testForAny(d.m_activationMask);
+}
+
+bool holds(const UpgradeMaskType &held, const std::vector<std::string> &names, bool all)
+{
+	for (const std::string &name : names)
+	{
+		const UpgradeTemplate *u = TheUpgradeCenter ? TheUpgradeCenter->findUpgrade(name) : nullptr;
+		const bool has = u && held.test((unsigned)u->getMaskBit());
+		if (has != all)
+		{
+			return !all;
+		}
+	}
+	return all;
+}
+
+void addHurts(const WeaponTemplate &weapon, const UpgradeMaskType &held, int percent, int depth, std::vector<AIArsenal::Hurt> &out)
+{
+	for (const std::shared_ptr<WeaponNugget> &n : weapon.m_nuggets)
+	{
+		if ((!n->m_requiredUpgradeNames.empty() && !holds(held, n->m_requiredUpgradeNames, true)) || holds(held, n->m_forbiddenUpgradeNames, false))
+		{
+			continue;
+		}
+		const int kind = n->kind();
+		if (kind == NUGGET_DAMAGE || kind == NUGGET_DOT)
+		{
+			const DamageNugget &d = static_cast<const DamageNugget &>(*n);
+			long long milli = (long long)thousandths(d.m_damage) * percent / 100;
+			if (kind == NUGGET_DOT)
+			{
+				const DOTNugget &dot = static_cast<const DOTNugget &>(d);
+				milli *= std::max(1u, dot.m_damageDuration / std::max(1u, dot.m_damageInterval));
+			}
+			if (milli > 0 && d.m_damageType != DAMAGE_HEALING)
+			{
+				out.push_back(AIArsenal::Hurt{ &d, (int)std::min<long long>(milli, INT_MAX) });
+			}
+		}
+		else if (kind == NUGGET_PROJECTILE && depth < 3 && TheWeaponStore)
+		{
+			if (const WeaponTemplate *warhead = TheWeaponStore->findWeaponTemplate(static_cast<const ProjectileNugget &>(*n).m_warheadTemplateName))
+			{
+				addHurts(*warhead, held, percent, depth + 1, out);
+			}
+		}
+	}
+}
+
+// the attack states' timing when it strikes on and on, in tenths of a frame. They look every other frame after a blow whether the weapon is ready again
+// (WAIT, AIM), and the wind-up takes a frame at least (FIRE)
+int cycleOf(const WeaponTemplate &w)
+{
+	auto frames = [](unsigned v) { return (int)std::min(10000u, v); };
+	auto seen = [&](unsigned least, unsigned most, unsigned atLeast) {
+		const int a = std::max(frames(least), frames(atLeast)), b = std::max(frames(most), frames(atLeast));
+		return a == b ? (a + 1) / 2 * 20 : (a + b) * 5 + 5; // a random time is odd half of the time
+	};
+	const int windUp = std::max(10, frames(w.m_preAttackDelay) * 10 + frames(w.m_preAttackRandomAmount) * 5);
+	const int between = seen(w.m_delayBetweenShotsMin, w.m_delayBetweenShotsMax, w.m_firingDuration);
+	const int shots = std::max(1, w.m_clipSize), windUps = w.m_preAttackType == PREFIRE_PER_SHOT ? shots : w.m_preAttackType == PREFIRE_PER_CLIP ? 1 : 0;
+	int clip = windUps * windUp + (shots - windUps) * 10 + shots * between;
+	if (w.m_clipSize > 0)
+	{
+		clip += std::max(seen(w.m_clipReloadMin, w.m_clipReloadMax, 0) - between, 0);
+	}
+	return std::max(10, clip / shots);
+}
+
+AIArsenal::Weapon readWeapon(const WeaponTemplate &w, const UpgradeMaskType &held)
+{
+	AIArsenal::Weapon out;
+	addHurts(w, held, SimMath::truncToInt32(SimMath::mulf32(std::clamp(w.m_hitPercentage, 0.0f, 1.0f), 100.0f)), 0, out.hurts);
+	out.cycle = cycleOf(w);
+	out.range = SimMath::truncToInt32(std::min(w.m_attackRange, 100000.0f));
+	out.melee = w.m_meleeWeapon && out.range < kArmsLength;
+	out.ground = (w.m_antiMask & WEAPON_ANTI_GROUND) != 0;
+	out.structures = (w.m_antiMask & (WEAPON_ANTI_GROUND | WEAPON_ANTI_STRUCTURE)) != 0;
+	out.airborne = (w.m_antiMask & (WEAPON_ANTI_AIRBORNE_MONSTER | WEAPON_ANTI_AIRBORNE_VEHICLE)) != 0;
+	return out;
+}
+
+void addBonus(const std::string &name, AIArsenal::Bonus &to)
+{
+	const ModifierListTemplate *list = TheAttributeModifierStore ? TheAttributeModifierStore->find(name) : nullptr;
+	for (size_t i = 0; list && i < list->m_modifiers.size(); ++i)
+	{
+		const ModifierListTemplate::Modifier &m = list->m_modifiers[i];
+		switch (m.type)
+		{
+		case ATTRIBUTE_ARMOR:
+			for (size_t type = 0; type < to.armor.size(); ++type)
+			{
+				if (m.names.empty() || std::find(m.names.begin(), m.names.end(), TheDamageNames[type]) != m.names.end())
+				{
+					to.armor[type] += thousandths(m.value);
+				}
+			}
+			break;
+		case ATTRIBUTE_DAMAGE_ADD:
+			to.damageAdd += thousandths(m.value);
+			break;
+		case ATTRIBUTE_DAMAGE_MULT:
+			to.damage = (int)((long long)to.damage * thousandths(m.value) / 1000);
+			break;
+		case ATTRIBUTE_RATE_OF_FIRE:
+			to.rate = (int)((long long)to.rate * thousandths(m.value) / 1000);
+			break;
+		case ATTRIBUTE_HEALTH:
+			to.healthAdd += SimMath::truncToInt32(m.value);
+			break;
+		case ATTRIBUTE_HEALTH_MULT:
+			to.health = (int)((long long)to.health * thousandths(m.value) / 1000);
+			break;
+		default:
+			break;
+		}
+	}
+}
+
+// the levels up to `rank` and the modifier upgrades
+AIArsenal::Bonus bonusOf(const ThingTemplate &tt, const UpgradeMaskType &held, int rank)
+{
+	AIArsenal::Bonus bonus;
+	const auto *levels = TheExperienceLevelSystem ? TheExperienceLevelSystem->levelsFor(tt.getName()) : nullptr;
+	for (size_t i = 0; levels && i < levels->size(); ++i)
+	{
+		const ExperienceLevelTemplate &level = *(*levels)[i];
+		for (size_t k = 0; !level.m_singlePlayerOnly && level.m_rank <= rank && k < level.m_attributeModifiers.size(); ++k)
+		{
+			addBonus(level.m_attributeModifiers[k], bonus);
+		}
+	}
+	for (const ThingTemplate::Nugget &n : tt.behaviorModules().nuggets())
+	{
+		const auto *upgrade = dynamic_cast<const AttributeModifierUpgradeModuleData *>(n.data.get());
+		if (upgrade && switchedOn(*upgrade, held))
+		{
+			addBonus(upgrade->m_attributeModifier, bonus);
+		}
+	}
+	return bonus;
+}
+
+// a level an upgrade gives (basic training, a banner)
+int rankWith(const ThingTemplate &tt, const UpgradeMaskType &held, int rank)
+{
+	for (const ThingTemplate::Nugget &n : tt.behaviorModules().nuggets())
+	{
+		const auto *up = dynamic_cast<const LevelUpUpgradeModuleData *>(n.data.get());
+		if (up && switchedOn(*up, held))
+		{
+			rank += std::max(0, std::min(up->m_levelsToGain, up->m_levelCap - rank));
+		}
+	}
+	return rank;
+}
+
+AIArsenal::Man readMan(GameLogic &logic, const ThingTemplate &named, int count, const UpgradeMaskType &held, int rank)
+{
+	const ThingTemplate &tt = *named.getFinalOverride();
+	AIArsenal::Man man;
+	man.tmpl = &tt;
+	man.count = count;
+	WeaponSetFlags weaponFlags{};
+	ArmorSetFlags armorFlags = 0;
+	float health = 0.0f;
+	for (const ThingTemplate::Nugget &n : tt.behaviorModules().nuggets())
+	{
+		const ModuleData *d = n.data.get();
+		if (const auto *body = dynamic_cast<const ActiveBodyModuleData *>(d))
+		{
+			health = SimMath::addf32(health, body->m_maxHealth);
+		}
+		else if (const auto *weapons = dynamic_cast<const WeaponSetUpgradeModuleData *>(d))
+		{
+			for (size_t i = 0; switchedOn(*weapons, held) && i < weapons->m_weaponCondition.size(); ++i)
+			{
+				weaponFlags[i] |= weapons->m_weaponCondition[i];
+			}
+		}
+		else if (const auto *armor = dynamic_cast<const ArmorUpgradeModuleData *>(d))
+		{
+			if (!armor->m_ignoreArmorUpgrade && !armor->m_killArmorUpgrade && switchedOn(*armor, held))
+			{
+				armorFlags |= 1u << armor->m_armorSetFlag;
+			}
+		}
+	}
+	man.bonus = bonusOf(tt, held, rank);
+	man.health = (int)((long long)(SimMath::truncToInt32(std::min(health, 1000000.0f)) + man.bonus.healthAdd) * man.bonus.health / 1000);
+	if (const ArmorTemplateSet *set = FindArmorTemplateSet(tt.armorTemplateSets(), armorFlags))
+	{
+		man.armor = TheArmorStore ? TheArmorStore->findArmorTemplate(set->m_armorName) : nullptr;
+	}
+	if (const WeaponTemplateSet *set = FindWeaponTemplateSet(tt.weaponTemplateSets(), weaponFlags))
+	{
+		for (int slot = 0; slot < WEAPONSLOT_COUNT; ++slot)
+		{
+			if (set->m_template[slot] && (set->m_autoChooseMask[slot] & kChosenAlone) != 0) // the others belong to abilities
+			{
+				AIArsenal::Weapon w = readWeapon(*set->m_template[slot], held);
+				w.onlyAgainst = set->m_onlyAgainst[slot];
+				w.choosy = anyOf(w.onlyAgainst, w.onlyAgainst);
+				if (!w.hurts.empty())
+				{
+					man.weapons.push_back(std::move(w));
+				}
+			}
+		}
+	}
+	const CrushTemplateInfo crush = CrushTemplateInfo::of(tt);
+	man.crusher = crush.mountedCrusherLevel != 0xFF ? 0 : crush.crusherLevel;
+	man.crushable = crush.crushableLevel;
+	const WeaponTemplate *trample = TheWeaponStore && !crush.crushWeapon.empty() ? TheWeaponStore->findWeaponTemplate(crush.crushWeapon) : nullptr;
+	if (trample && man.crusher > 0)
+	{
+		addHurts(*trample, held, 100, 0, man.trample);
+	}
+	return man;
+}
+
+// does a warhead's filter mean this man, an enemy's?
+bool meansEnemy(GameLogic &logic, const ObjectFilter &f, const AIArsenal::Man &man, bool evil)
+{
+	const bool side = f.side == ObjectFilter::SIDE_ANY || (f.side == ObjectFilter::SIDE_EVIL) == evil;
+	const bool relationship = f.relationships == 0 || (f.relationships & ObjectFilter::REL_ENEMIES) != 0;
+	return side && relationship && ObjectFilterMatch::allowsTemplate(logic, f, *man.tmpl);
+}
+
+// what one man of `by` does to `victim` with these hurts, in thousandths of a hit point; `enemies`: how many stand there
+long long hitFor(GameLogic &logic, const std::vector<AIArsenal::Hurt> &hurts, const AIArsenal::Bonus &bonus, const AIArsenal::Man &victim, bool evil, int enemies, int menApart)
+{
+	long long sum = 0;
+	const int apart = std::max(1, menApart);
+	for (const AIArsenal::Hurt &h : hurts)
+	{
+		const DamageNugget &d = *h.nugget;
+		if (ObjectFilterMatch::isValid(&d.m_specialObjectFilter) && !meansEnemy(logic, d.m_specialObjectFilter, victim, evil))
+		{
+			continue;
+		}
+		long long scalar = 1000;
+		for (const DamageScalarEntry &e : d.m_damageScalar)
+		{
+			if (meansEnemy(logic, e.filter, victim, evil))
+			{
+				scalar = thousandths(e.scalar);
+				break;
+			}
+		}
+		long long armor = 1000;
+		if (victim.armor)
+		{
+			armor = d.m_damageType == DAMAGE_UNRESISTABLE ? thousandths(victim.armor->m_damageScalar)
+			                                              : (long long)thousandths(victim.armor->getCoefficient(d.m_damageType)) * thousandths(victim.armor->m_damageScalar) / 1000;
+		}
+		armor = armor * std::max(0, 1000 - victim.bonus.armor[(size_t)d.m_damageType]) / 1000;
+		const long long radius = SimMath::truncToInt32(std::min(d.m_radius, 1000.0f));
+		const long long arc = std::clamp(thousandths(SimMath::divf32(d.m_damageArc, 3.14159274f)), 0, 1000);
+		const long long hit = std::clamp(1000 + 3142 * radius * radius / (apart * apart) * arc / 1000, 1000LL, 1000LL * std::max(1, enemies)); // thousandths of a man
+		sum += ((long long)h.milli + bonus.damageAdd) * bonus.damage / 1000 * scalar / 1000 * std::max(0LL, armor) / 1000 * hit / 1000;
+	}
+	return sum;
+}
+
+int menOf(const AIArsenal::Fighter &f)
+{
+	int n = 0;
+	for (const AIArsenal::Man &m : f.men)
+	{
+		n += m.count;
+	}
+	return n;
+}
+} // namespace
+
+int AIArsenal::Fighter::health() const
+{
+	long long sum = 0;
+	for (const Man &m : men)
+	{
+		sum += (long long)m.count * m.health;
+	}
+	return (int)std::min<long long>(sum, INT_MAX);
+}
+
+AIArsenal::Fighter AIArsenal::read(GameLogic &logic, const ThingTemplate &named, const UpgradeMaskType &held, bool evil, int rank)
+{
+	const FieldValue *variations = named.getFinalOverride()->findField("BuildVariations"); // the template on the button stands for one of these
+	const std::vector<std::string> *names = variations ? std::get_if<std::vector<std::string>>(variations) : nullptr;
+	const ThingTemplate *variant = names && !names->empty() ? logic.things().findTemplate(names->front()) : nullptr;
+	const ThingTemplate &tt = variant ? *variant->getFinalOverride() : *named.getFinalOverride();
+	Fighter f;
+	f.evil = evil;
+	f.structure = logic.economy().templateKindOf(tt, "STRUCTURE");
+	f.cost = std::max(1, (int)BuildAssistant::buildCost(*named.getFinalOverride()));
+	rank = rankWith(tt, held, rank);
+	for (const ThingTemplate::Nugget &n : tt.behaviorModules().nuggets())
+	{
+		if (const auto *horde = dynamic_cast<const HordeContainBehaviorData *>(n.data.get()))
+		{
+			for (const InitialPayloadEntry &e : horde->horde.m_transport.m_initialPayload)
+			{
+				const ThingTemplate *member = logic.things().findTemplate(e.name);
+				if (member && e.count > 0)
+				{
+					f.men.push_back(readMan(logic, *member, e.count, held, rankWith(*member->getFinalOverride(), held, rank)));
+				}
+			}
+		}
+	}
+	if (f.men.empty())
+	{
+		f.men.push_back(readMan(logic, tt, 1, held, rank));
+	}
+	for (const Man &m : f.men)
+	{
+		for (const Weapon &w : m.weapons)
+		{
+			f.range = std::max(f.range, w.range);
+		}
+	}
+	if (logic.aiWorld() && !f.structure)
+	{
+		const LocomotorSetTemplate &sets = logic.aiWorld()->movementInfo(tt).locomotorSets;
+		const LocomotorSetTemplate::Slot *walk = sets.slots().empty() ? nullptr : &sets.slots().begin()->second;
+		f.speed = walk ? SimMath::truncToInt32(SimMath::mulf32(std::min(walk->speed, 10000.0f), SimMath::divf32(100.0f, (float)LOGICFRAMES_PER_SECOND))) : 0; // a LocomotorSet's Speed is a second's
+	}
+	return f;
+}
+
+long long AIArsenal::damagePerFrame(GameLogic &logic, const Fighter &a, const Fighter &b, const Tuning &tuning)
+{
+	const int enemies = std::max(1, menOf(b));
+	long long sum = 0;
+	for (const Man &by : a.men)
+	{
+		for (const Man &victim : b.men)
+		{
+			long long best = 0;
+			for (const Weapon &w : by.weapons)
+			{
+				if (!(b.structure ? w.structures : w.ground) || (w.choosy && !anyOf(logic.templateInfo(victim.tmpl).kindOf, w.onlyAgainst)))
+				{
+					continue;
+				}
+				const long long each = hitFor(logic, w.hurts, by.bonus, victim, b.evil, enemies, tuning.menApart) * 10 * by.bonus.rate / 1000 / w.cycle;
+				best = std::max(best, w.melee && by.count > 1 ? each * tuning.meleeShare / 1000 : each);
+			}
+			if (by.crusher > victim.crushable && !b.structure)
+			{
+				best += hitFor(logic, by.trample, by.bonus, victim, b.evil, enemies, tuning.menApart) / std::max(1, tuning.trampleFrames);
+			}
+			sum += best * by.count * victim.count / enemies;
+		}
+	}
+	return sum;
+}
+
+int AIArsenal::trade(GameLogic &logic, const Fighter &a, const Fighter &b, const Tuning &tuning)
+{
+	// frames each side's money lasts: its health against what the same money of the other side does
+	const long long fromA = damagePerFrame(logic, a, b, tuning), fromB = damagePerFrame(logic, b, a, tuning);
+	const long long lastsA = fromB > 0 ? (long long)a.health() * 1000 * b.cost / a.cost / fromB : 100000;
+	const long long lastsB = fromA > 0 ? (long long)b.health() * 1000 * a.cost / b.cost / fromA : 100000;
+	const long long ahead = a.range - b.range, chaser = ahead > 0 ? b.speed : a.speed;
+	const long long unanswered = chaser > 0 ? std::abs(ahead) * 100 / chaser * tuning.freeShots / 1000 : 0;
+	const long long left = std::clamp(lastsA, 1LL, 100000LL) + (ahead > 0 ? unanswered : 0), right = std::clamp(lastsB, 1LL, 100000LL) + (ahead < 0 ? unanswered : 0);
+	return (int)std::clamp(left * 1000 / std::max(1LL, right), (long long)kLeast, (long long)kMost);
+}
