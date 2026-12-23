@@ -687,13 +687,13 @@ TEST_CASE("SPELLAUDIT-1 retail: every spell book summon makes the INI's count of
 
 // The BROKEN rows of logs/spellaudit1-matrix.md: each test pins what the port does TODAY next to retail's value (a gate fails on any failed assertion, so
 // no should_fail). The fix that makes a power work changes the pinned line to retail's value (named in the comment beside it).
-TEST_CASE("SPELLAUDIT-1 broken (pinned as it is today): Army of the Dead's six hordes are empty; retail fills each with 16 Oathbreakers (AODHordeContain)")
+TEST_CASE("SPELLAUDIT-1 retail: Army of the Dead's six hordes each fill with 16 Oathbreakers (AODHordeContain)")
 {
 	OPENBFME_REQUIRE_START(shared);
 	auto ctx = shared->world->enterContext();
 	OneCast c(*shared, 0, "SpellBookArmyoftheDead", 60);
 	CHECK(c.made("RohanOathbreakerHordeSmall").size() == 6u);
-	CHECK(c.made("RohanOathbreaker").size() == 0u); // BROKEN: retail 96 (OATHBREAKER_SMALL_HORDE_SIZE 16 x 6); AODHordeContain is not bound
+	CHECK(c.made("RohanOathbreaker").size() == 96u); // OATHBREAKER_SMALL_HORDE_SIZE 16 x 6
 }
 
 TEST_CASE("SPELLAUDIT-1 retail: Dragon Strike makes one SpellBookDragonStrikeDragon from the map edge (OCL_SpellBookDragonStrike, S-931 closed)")
