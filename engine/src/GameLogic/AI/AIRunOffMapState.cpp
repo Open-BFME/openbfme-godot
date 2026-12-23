@@ -13,6 +13,7 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/RunOffMapBehavior.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/SimMath.h"
 
 // RW 0x66B7A2 (command 0x38) / RW 0x66B817 (command 0x41)
 void AIUpdateInterface::aiRunOffMap(const Coord3D &pos, bool dies, CommandSourceType source)
@@ -79,6 +80,11 @@ StateReturnType AIRunOffMapState::update()
 		path->appendNode(&m_goal, LAYER_GROUND);
 		m_appendGoal = false;
 	}
+	if (leavesAtFullSpeed())
+	{
+		obj.logic().destroyObject(&obj);
+		return STATE_SUCCESS;
+	}
 	const StateReturnType status = m_move->update();
 	if (status != STATE_CONTINUE)
 	{
@@ -93,6 +99,25 @@ StateReturnType AIRunOffMapState::update()
 		}
 	}
 	return status;
+}
+
+// ENHANCED ONLY, NOT A PORT: see the header
+bool AIRunOffMapState::leavesAtFullSpeed()
+{
+	Object &obj = owner();
+	Locomotor *loco = ai().curLocomotor();
+	if (m_dies || !obj.logic().uber() || !loco)
+	{
+		return false;
+	}
+	loco->setFlags(loco->flags() | (unsigned)LOCOMOTOR_FLAG_NO_BRAKE);
+	if (m_appendGoal)
+	{
+		return false; // the path, whose end is the goal, is not there yet
+	}
+	const Coord3D &pos = *obj.getPosition();
+	const float left = SimMath::sumSquares2(SimMath::subf32(m_goal.x, pos.x), SimMath::subf32(m_goal.y, pos.y));
+	return left <= SimMath::mulf32(loco->speed(), loco->speed());
 }
 
 // RW 0x74DA04
