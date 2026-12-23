@@ -3,6 +3,9 @@
 
 #include "GameClient/KeyBindings.h"
 
+#include "Common/ArchiveFileSystem.h"
+#include "Common/BfmeGame.h"
+#include "Common/INI.h"
 #include "Common/PathIO.h"
 #include "GameClient/MessageStream/MetaEvent.h"
 
@@ -16,6 +19,7 @@ namespace
 struct ActionRow
 {
 	const char *name;
+	const char *label; // lane KEYBIND-3: the Controls tab's words
 	KeyBindings::Binding binding;
 	bool held;
 	bool moreModifiers; // lane KEYBIND-2: a press that also fires with more modifiers down (KeyBindings::takesMoreModifiers)
@@ -23,18 +27,18 @@ struct ActionRow
 
 // the keys the code read before lanes KEYBIND-1 and KEYBIND-2 (KeyBindings.h)
 const ActionRow kActions[KeyBindings::ActionCount] = {
-	{ "CameraScrollUp", { KEY_UP, MOD_NONE }, true, false },
-	{ "CameraScrollDown", { KEY_DOWN, MOD_NONE }, true, false },
-	{ "CameraScrollLeft", { KEY_LEFT, MOD_NONE }, true, false },
-	{ "CameraScrollRight", { KEY_RIGHT, MOD_NONE }, true, false },
-	{ "CameraRotateLeft", { KEY_KP4, MOD_NONE }, true, false },
-	{ "CameraRotateRight", { KEY_KP6, MOD_NONE }, true, false },
-	{ "CameraZoomIn", { KEY_KP8, MOD_NONE }, true, false },
-	{ "CameraZoomOut", { KEY_KP2, MOD_NONE }, true, false },
-	{ "ToggleFreeCamera", { KEY_Z, MOD_CTRL }, false, false },
-	{ "ObserveNextPlayer", { KEY_TAB, MOD_NONE }, false, true },     // game.gd read Tab without Shift
-	{ "ObservePreviousPlayer", { KEY_TAB, MOD_SHIFT }, false, true }, // and with Shift
-	{ "PauseNetworkGame", { KeyBindings::kKeyPause, MOD_NONE }, false, true },
+	{ "CameraScrollUp", "Scroll the camera up", { KEY_UP, MOD_NONE }, true, false },
+	{ "CameraScrollDown", "Scroll the camera down", { KEY_DOWN, MOD_NONE }, true, false },
+	{ "CameraScrollLeft", "Scroll the camera left", { KEY_LEFT, MOD_NONE }, true, false },
+	{ "CameraScrollRight", "Scroll the camera right", { KEY_RIGHT, MOD_NONE }, true, false },
+	{ "CameraRotateLeft", "Turn the camera left", { KEY_KP4, MOD_NONE }, true, false },
+	{ "CameraRotateRight", "Turn the camera right", { KEY_KP6, MOD_NONE }, true, false },
+	{ "CameraZoomIn", "Zoom in", { KEY_KP8, MOD_NONE }, true, false },
+	{ "CameraZoomOut", "Zoom out", { KEY_KP2, MOD_NONE }, true, false },
+	{ "ToggleFreeCamera", "Free camera on / off", { KEY_Z, MOD_CTRL }, false, false },
+	{ "ObserveNextPlayer", "Watch the next player", { KEY_TAB, MOD_NONE }, false, true },     // game.gd read Tab without Shift
+	{ "ObservePreviousPlayer", "Watch the previous player", { KEY_TAB, MOD_SHIFT }, false, true }, // and with Shift
+	{ "PauseNetworkGame", "Pause a network game", { KeyBindings::kKeyPause, MOD_NONE }, false, true },
 };
 
 constexpr const char *kPauseName = "KEY_PAUSE";
@@ -197,6 +201,11 @@ int KeyBindings::actionByName(const std::string &name)
 	return -1;
 }
 
+const char *KeyBindings::actionLabel(Action action)
+{
+	return action >= 0 && action < ActionCount ? kActions[action].label : "";
+}
+
 KeyBindings::Binding KeyBindings::defaultBinding(Action action)
 {
 	return kActions[action].binding;
@@ -342,6 +351,7 @@ bool KeyBindings::parse(const std::string &text, const MetaMap *commandMap, cons
 	int lineNo = 0;
 	auto refuse = [&](const std::string &why) {
 		m_messages.push_back(source + " line " + std::to_string(lineNo) + ": " + why + ": the line is ignored");
+		++m_refused;
 		ok = false;
 	};
 	while (std::getline(in, raw))
@@ -436,7 +446,40 @@ bool KeyBindings::load(const std::string &path, const MetaMap *commandMap)
 	if (!f || f.bad() || ec)
 	{
 		m_messages.push_back(std::string(kFileName) + ": the file cannot be read: the default keys are used");
+		++m_refused;
 		return false;
 	}
 	return parse(text.str(), commandMap, kFileName);
+}
+
+std::vector<KeyBindings::Row> KeyBindings::rows() const
+{
+	std::vector<Row> out;
+	for (int a = 0; a < ActionCount; ++a)
+	{
+		Row r;
+		r.action = kActions[a].name;
+		r.label = kActions[a].label;
+		r.key = bindingText(m_bindings[a]);
+		r.display = displayText(m_bindings[a]);
+		r.defaultKey = bindingText(kActions[a].binding);
+		r.changed = m_bindings[a] != kActions[a].binding;
+		out.push_back(r);
+	}
+	return out;
+}
+
+bool KeyBindings::loadForGame(ArchiveFileSystem &fs, const std::string &path, KeyBindings &keys, std::string *error)
+{
+	INIEnvironment env;
+	env.fileSystem = &fs;
+	MetaMap map;
+	map.registerBlocks(env);
+	const bool bfme1Keys = isBfme1Data(fs); // BFME1: no root CommandMap.ini (docs/BFME1.md)
+	if (!map.load(env, "Data\\INI\\CommandMap.ini", error) || (!bfme1Keys && !map.load(env, "CommandMap.ini", error)))
+	{
+		return false;
+	}
+	keys.load(path, &map);
+	return true;
 }
