@@ -96,11 +96,46 @@ TEST_CASE("modgap2 give upgrade: automatic delivery chooses the nearest eligible
         REQUIRE(upgrade);
         carrier->giveUpgrade(upgrade);
         w.logic->partition().update();
+        // the search belongs to an ordered ability (RW 0x8A006C, the approach): an order without a target picks the nearest ally
+        auto *ability = dynamic_cast<SpecialAbilityUpdate *>(carrier->findModule("GiveUpgradeUpdate"));
+        REQUIRE(ability);
+        ability->initiateIntentToDoSpecialPower(ability->abilityData()->m_specialPowerTemplate, nullptr, nullptr, 0, 0);
         w.frames(20);
         CHECK(near->hasUpgrade(upgrade));
         CHECK_FALSE(far->hasUpgrade(upgrade));
         CHECK_FALSE(enemy->hasUpgrade(upgrade));
         CHECK_FALSE(near->testStatus(0x42));
+    }
+}
+
+// Issue #676: Blue Mountains' two DwarvenPorters carry only the difficulty bonus their computer owner gave them. Nothing orders their ability, so in
+// retail they never search: the constructor clears the search flag (RW 0x89FB64 / BFME2 0x49C3E1), slot 5 onObjectCreated is the empty RW 0x63F3BF
+// (BFME2 0xB3FD0), and the flag's one store of 1 (RW 0x89FEF4) is in the search the approach runs.
+TEST_CASE("modgap2 give upgrade: a carrier nobody orders keeps its upgrade and stays in the world")
+{
+    for (GameEdition edition : { GameEdition::RotWK201, GameEdition::BFME2_106 }) {
+        GiveWorld w(true);
+        w.logic->setEdition(edition);
+        CAPTURE(gameEditionName(edition));
+        Object *carrier = w.unit("TestUpgradeCarrier", 'A', 300, 300);
+        Object *ally = w.unit("TestUpgradeRecipient", 'A', 305, 300);
+        REQUIRE(carrier);
+        REQUIRE(ally);
+        const UpgradeTemplate *upgrade = TheUpgradeCenter->findUpgrade("Upgrade_Barracks2");
+        REQUIRE(upgrade);
+        carrier->giveUpgrade(upgrade);
+        REQUIRE(ally->affectedByUpgrade(upgrade));
+        auto *give = dynamic_cast<GiveUpgradeUpdate *>(carrier->findModule("GiveUpgradeUpdate"));
+        REQUIRE(give);
+        CHECK_FALSE(give->isSearching());
+        w.logic->partition().update();
+        const ObjectID carrierId = carrier->getID();
+        w.frames(100);
+        REQUIRE(w.logic->findObjectByID(carrierId) == carrier);
+        CHECK_FALSE(give->isSearching());
+        CHECK_FALSE(give->isFading());
+        CHECK(carrier->hasUpgrade(upgrade));
+        CHECK_FALSE(ally->hasUpgrade(upgrade));
     }
 }
 
@@ -158,7 +193,7 @@ TEST_CASE("modgap2 give upgrade: a horde receives the upgrade and passes it to e
     }
 }
 
-TEST_CASE("modgap2 give upgrade xfer: v2 round-trip, v1 UnportedUpdateModule compatibility, and v3 rejection")
+TEST_CASE("modgap2 give upgrade xfer: v3 round-trip, v2 stray search dropped, v1 UnportedUpdateModule compatibility, and v4 rejection")
 {
     GiveWorld w;
     Object *carrier = w.unit("TestUpgradeCarrier", 'A', 300, 300);
@@ -174,22 +209,44 @@ TEST_CASE("modgap2 give upgrade xfer: v2 round-trip, v1 UnportedUpdateModule com
     w.frames(1);
     REQUIRE(give->isActive());
 
-    // v2 round-trip and version 3 rejection
-    XferSave v2Save;
-    give->xfer(v2Save);
-    REQUIRE(!v2Save.data().empty());
-    CHECK(v2Save.data().front() == 2);
+    // v3 round-trip and version 4 rejection
+    XferSave v3Save;
+    give->xfer(v3Save);
+    REQUIRE(!v3Save.data().empty());
+    CHECK(v3Save.data().front() == 3);
     {
-        XferLoad v2Load(v2Save.data());
-        give->xfer(v2Load);
-        CHECK(v2Load.atEnd());
+        XferLoad v3Load(v3Save.data());
+        give->xfer(v3Load);
+        CHECK(v3Load.atEnd());
         CHECK(give->isActive());
     }
     {
-        std::vector<std::uint8_t> badVer = v2Save.data();
-        badVer.front() = 3;
+        std::vector<std::uint8_t> badVer = v3Save.data();
+        badVer.front() = 4;
         XferLoad badLoad(badVer);
         CHECK_THROWS_AS(give->xfer(badLoad), XferException);
+    }
+
+    // a version 2 save of a porter that searched from its creation (no active ability): the search is dropped; the same bytes as version 3 keep it
+    {
+        Object *idle = w.unit("TestUpgradeCarrier", 'A', 400, 400);
+        REQUIRE(idle);
+        auto *idleGive = dynamic_cast<GiveUpgradeUpdate *>(idle->findModule("GiveUpgradeUpdate"));
+        REQUIRE(idleGive);
+        XferSave idleSave;
+        idleGive->xfer(idleSave);
+        std::vector<std::uint8_t> bytes = idleSave.data();
+        REQUIRE(bytes.back() == 0); // m_searching is the last field
+        bytes.back() = 1;
+        XferLoad kept(bytes);
+        idleGive->xfer(kept);
+        CHECK(idleGive->isSearching());
+        bytes.front() = 2;
+        XferLoad dropped(bytes);
+        idleGive->xfer(dropped);
+        CHECK(dropped.atEnd());
+        CHECK_FALSE(idleGive->isActive());
+        CHECK_FALSE(idleGive->isSearching());
     }
 
     // Real v1 legacy payload produced by UnportedUpdateModule (version 1 + UpdateModule + m_calls)

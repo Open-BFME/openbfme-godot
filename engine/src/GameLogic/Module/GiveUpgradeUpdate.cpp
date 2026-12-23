@@ -112,16 +112,10 @@ bool GiveUpgradeUpdate::canGiveUpgradeTo(Object &target) const
 	return target.affectedByUpgrade(u); // RW 0x89FEA8 -> RW 0x694914
 }
 
-void GiveUpgradeUpdate::onObjectCreated()
-{
-	// DeliverUpgrade (module data + 0xE8) is the only gate on the automatic search: the search itself asks it again
-	// (RW 0x89FEDE), so a porter without it never wakes.
-	if (m_giveData->m_deliver)
-	{
-		m_searching = true; // RW 0x89FEF4: module + 0x89
-		setWakeFrame(getObject(), UPDATE_SLEEP(1));
-	}
-}
+// No onObjectCreated: a new porter does not search (#676). The constructor clears module + 0x89 (RW 0x89FB64 / BFME2 0x49C3E1) and slot 5 of the vtable
+// RW 0xC67B58 is the empty RW 0x63F3BF (BFME2 0xC51220 -> 0xB3FD0). The only store of 1 to + 0x89 is in the search (RW 0x89FEF4), whose two callers are the
+// approach of an ordered ability (RW 0x8A006F) and the update of a porter that is already searching (RW 0x8A0100 .. 0x8A0108). The upgrade picker
+// (RW 0x66F468) skips nothing, so a search at creation takes a computer player's difficulty bonus (RW 0x6AC32D) for cargo.
 
 // RW 0x0089FC9D (SP interface slot 0, RW 0xC67B28; DONOR BFME2 0x0049C51A): if searching (+0x89) with a live target
 // (+0x40), do not re-initiate (RW 0x89FCA3 .. 0x89FCB9); otherwise forward to SpecialAbilityUpdate::initiateIntentToDoSpecialPower (RW 0x852E8F).
@@ -350,11 +344,12 @@ void GiveUpgradeUpdate::finishAbility(bool ownerDying, bool aborted)
 }
 
 void GiveUpgradeUpdate::crc(StateHasher &h) const { SpecialAbilityUpdate::crc(h); h.addBool(m_fading); h.addFloat(m_opacity); h.addBool(m_searching); }
-// RW 0x0089FB9F: version 2 is the native layout (SpecialAbilityUpdate::xfer, m_fading, m_opacity, m_searching).
+// RW 0x0089FB9F: version 2 is the native layout (SpecialAbilityUpdate::xfer, m_fading, m_opacity, m_searching). Version 3 (#676) has the same layout: a
+// version 2 save was made while every DeliverUpgrade porter searched from its creation, so its search without an active ability is dropped.
 // Version 1 is the pre-port UnportedUpdateModule shell (UpdateModule + m_calls), which resets base and own fields to defaults.
 void GiveUpgradeUpdate::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 2 };
+	XferVersion v{ 1, 3 };
 	x.xferVersion(v);
 	if (v.current < 2)
 	{
@@ -395,6 +390,11 @@ void GiveUpgradeUpdate::xfer(Xfer &x)
 	x.xferBool(&m_fading);
 	x.xferReal(&m_opacity);
 	x.xferBool(&m_searching);
+	if (x.isLoading() && v.current == 2 && m_searching && !isActive())
+	{
+		m_searching = false;
+		friend_setNextCallFrame((UnsignedInt)UPDATE_SLEEP_FOREVER); // as the constructor leaves it (RW 0x851D42)
+	}
 }
 // RW 0x0089FB79 (getModuleName), RW 0x0089FBF4 (getModuleNameKey), RW 0x0089FC39 / RW 0x0089FB7F (dtor)
 void GiveUpgradeUpdate::registerClass(ModuleFactory &factory)

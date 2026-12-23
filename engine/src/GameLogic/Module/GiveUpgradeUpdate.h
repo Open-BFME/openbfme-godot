@@ -27,7 +27,6 @@ class GiveUpgradeUpdate : public SpecialAbilityUpdate
 public:
 	OBFME_MODULE_XFER(GiveUpgradeUpdate)
 	GiveUpgradeUpdate(Thing *thing, const GiveUpgradeUpdateModuleData *data);
-	void onObjectCreated() override;
 	bool canGiveUpgradeTo(Object &target) const; // RW 0x89FE64
 	void initiateIntentToDoSpecialPower(const SpecialPowerTemplate *t, Object *targetObj, const Coord3D *loc, unsigned options, int extra) override; // RW 0x0089FC9D (SP vtable slot 0; search RW 0x8A006C / RW 0x89FEBD)
 	bool allowsSpecialPowerUse() const override; // RW 0x0089FCD6 (SP vtable slot 8 / +0x20; DONOR BFME2 0x0049C553)
