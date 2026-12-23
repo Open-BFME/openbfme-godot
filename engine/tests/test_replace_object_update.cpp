@@ -12,6 +12,8 @@
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
 #include "GameLogic/FXEvents.h"
+#include "GameLogic/AI/AIEmotionStates.h"
+#include "GameLogic/AI/AIStateMachine.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/ReplaceObjectUpdate.h"
 #include "GameLogic/Module/UnportedModule.h"
@@ -96,11 +98,13 @@ TEST_CASE("replace object update: an enemy in ReplaceRadius becomes a neutral re
 		CHECK(made[0]->getControllingPlayer() == w.players.getNeutralPlayer());
 		CHECK(made[0]->getPosition()->x == 320.0f);
 		CHECK(made[0]->getPosition()->y == 300.0f);
-		// Scatter: AI command 0x2E reached the replacement once (its state 20 is not ported: S-221)
-		const auto &commands = made[0]->getAIUpdateInterface()->unportedCommands();
-		REQUIRE(commands.size() == 1);
-		CHECK(commands.begin()->first == "aiFleeFromObject (AI command 0x2E: state 20, RW 0x66491A)");
-		CHECK(commands.begin()->second == 1);
+		// Scatter: AI command 0x2E (RW 0x66491A, ported in #716) clears the machine, records source as goalObject and enters AI_PANIC (state 20)
+		AIUpdateInterface *ai = made[0]->getAIUpdateInterface();
+		REQUIRE(ai);
+		CHECK(ai->currentStateId() == (unsigned)AI_PANIC);
+		CHECK(ai->stateMachine().goalObject() == source);
+		CHECK(ai->lastCommandSource() == CMD_FROM_AI);
+		CHECK(ai->unportedCommands().empty());
 	}
 }
 
