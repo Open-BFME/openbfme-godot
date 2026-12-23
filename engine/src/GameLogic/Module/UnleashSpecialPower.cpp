@@ -126,7 +126,7 @@ void UnleashSpecialPower::xfer(Xfer &x)
 		m_abilitiesTriggered = 0;
 		m_captures = 0;
 		m_unported = 0;
-		m_activeLoopHeld = false;
+		stopActiveLoopSound();
 		return;
 	}
 	SpecialAbilityUpdate::xfer(x);
