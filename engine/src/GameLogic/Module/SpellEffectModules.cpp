@@ -145,9 +145,20 @@ FireWeaponUpdate::FireWeaponUpdate(Thing *thing, const FireWeaponUpdateModuleDat
 	: UpdateModule(thing, data)
 	, m_data(data)
 {
+	resetWeapons();
+	setWakeFrame(getObject(), UPDATE_SLEEP(1)); // RW 0x88F769 (0x850C32(obj, 1))
+}
+
+void FireWeaponUpdate::resetWeapons()
+{
+	m_records.clear();
+	m_weapon.reset();
+	m_ownHost.reset();
+	m_shots = 0;
+	m_unfired = 0;
 	Object *obj = getObject();
 	const std::uint32_t now = obj->logic().getFrame();
-	for (const FireWeaponNuggetData &n : data->m_nuggets) // RW 0x88F47E ..
+	for (const FireWeaponNuggetData &n : m_data->m_nuggets) // RW 0x88F47E ..
 	{
 		const WeaponTemplate *tmpl = TheWeaponStore ? TheWeaponStore->findWeaponTemplate(n.weaponName) : nullptr; // RW 0x6CC5DF
 		if (!tmpl)
@@ -163,7 +174,6 @@ FireWeaponUpdate::FireWeaponUpdate(Thing *thing, const FireWeaponUpdateModuleDat
 		weaponHost().loadExtraWeapon(*r.weapon); // RW 0x6CEE0F
 		m_records.push_back(std::move(r));
 	}
-	setWakeFrame(obj, UPDATE_SLEEP(1)); // RW 0x88F769 (0x850C32(obj, 1))
 }
 
 FireWeaponUpdate::~FireWeaponUpdate() = default;

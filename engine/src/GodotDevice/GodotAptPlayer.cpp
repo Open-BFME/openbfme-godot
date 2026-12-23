@@ -18,6 +18,7 @@
 #include "Common/INIException.h"
 #include "GameClient/GameLODManager.h"
 #include "GameClient/MessageStream/CommandMapList.h"
+#include "GameClient/KeyBindings.h"
 #include "GameClient/OptionPreferences.h"
 #include "GameClient/GlobalLanguage.h"
 #include "Common/INI.h"
@@ -9997,6 +9998,36 @@ Dictionary AptMenuPlayer::get_command_map()
 	}
 	r["ok"] = true;
 	r["rows"] = rows;
+	// lane KEYBIND-3 (issue #259; not retail): OpenBFME's own keys as the game will use them, OpenBFMEKeys.ini in the user data folder (the HUD's
+	// default path, GodotInGameHud attach) read over the defaults against the same CommandMap; each refused line is one of key_messages
+	KeyBindings keys;
+	Array keyRows, keyMessages;
+	error.clear();
+	int refused = 0;
+	if (!KeyBindings::loadForGame(*m->shell->environment.fileSystem, toNative(OS::get_singleton()->get_user_data_dir() + "/" + KeyBindings::kFileName),
+			keys, &error))
+	{
+		keyMessages.push_back(toGodot(error));
+		++refused;
+	}
+	for (const KeyBindings::Row &k : keys.rows())
+	{
+		Dictionary d;
+		d["action"] = toGodot(k.action);
+		d["label"] = toGodot(k.label);
+		d["key"] = toGodot(k.key);
+		d["display"] = toGodot(k.display);
+		d["default"] = toGodot(k.defaultKey);
+		d["changed"] = k.changed;
+		keyRows.push_back(d);
+	}
+	for (const std::string &msg : keys.messages())
+	{
+		keyMessages.push_back(toGodot(msg));
+	}
+	r["keys"] = keyRows;
+	r["key_messages"] = keyMessages;
+	r["keys_refused"] = refused + keys.refusedCount();
 	return r;
 }
 

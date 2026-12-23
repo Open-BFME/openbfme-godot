@@ -262,7 +262,7 @@ TEST_CASE("p16 retail: public startup rejects unknown states and invalid explici
 		refuses(message, "invalid explicit start position");
 	}
 	auto message = original;
-	message.game.slots[15].state = static_cast<SlotState>(7);
+	message.game.slots[15].state = SLOT_STATE_COUNT;
 	refuses(message, "unknown slot state");
 	message = original;
 	message.game.slots[15].startPos = message.game.slots[0].startPos;
@@ -299,7 +299,7 @@ TEST_CASE("p16 retail: every lobby slot setter respects the map capacity")
 		CHECK_FALSE(setup.setSlotColor(count, -1));
 		CHECK_FALSE(setup.setSlotCreateAHero(count, nullptr, &error));
 		CHECK_FALSE(setup.setSlotStartPos(count, 0));
-		CHECK_FALSE(setup.setSlotState(1, static_cast<SlotState>(7), u""));
+		CHECK_FALSE(setup.setSlotState(1, SLOT_STATE_COUNT, u""));
 		CHECK_FALSE(setup.setSlotColor(0, count == 8 ? 10 : 16));
 		CHECK_FALSE(setup.setSlotStartPos(0, count));
 		CHECK_FALSE(setup.setSlotStartPos(0, -2));

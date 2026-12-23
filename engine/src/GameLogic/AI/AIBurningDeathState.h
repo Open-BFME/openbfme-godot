@@ -31,7 +31,7 @@
 //     xfer (slot 0x0C, RW 0x7441AC): version (1, 1), + 0x4C, + 0x50 (the base move is not saved).
 // NOT PORTED / INFERENCE: removeSelectionFeedback (RW 0x672F0D) is the client's: its one implementer, TerrainResourceClientBehavior, sits on resource buildings and the
 // client's deselect runs it anyway; aiDoCommand's tail for 0x53 (the command kept RW 0x75307D, as for every command the port routes, S-7181); the run off the map
-// itself (S-5308); the save layout adds the move (OpenBFME layout, S-4220, as every move state).
+// itself (GameLogic/Module/RunOffMapBehavior.h: this state always kills); the save layout adds the move (OpenBFME layout, S-4220, as every move state).
 
 #pragma once
 

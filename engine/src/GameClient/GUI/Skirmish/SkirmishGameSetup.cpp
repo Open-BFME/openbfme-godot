@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <set>
 
 namespace
@@ -77,6 +78,8 @@ std::u16string SkirmishGameSetup::stateText(SlotState state) const
 			return label("GUI:HardAI");
 		case SLOT_BRUTAL_AI:
 			return label("GUI:BrutalAI");
+		case SLOT_COMMANDER_AI:
+			return u"Commander AI"; // OpenBFME (Commander v2): no retail text
 		case SLOT_CLOSED:
 		default:
 			return label("GUI:Closed");
@@ -95,7 +98,7 @@ const SkirmishFaction *SkirmishGameSetup::faction(int playerTemplate) const
 // ZH GameSlot::setState (GameInfo.cpp:~255)
 void SkirmishGameSetup::setSlotStateInternal(SkirmishGameSlot &slot, SlotState state, const std::u16string &name)
 {
-	const bool newIsAI = state >= SLOT_EASY_AI && state <= SLOT_BRUTAL_AI;
+	const bool newIsAI = (state >= SLOT_EASY_AI && state <= SLOT_BRUTAL_AI) || state == SLOT_COMMANDER_AI;
 	if (!(slot.isAI() && newIsAI))
 	{
 		slot.color = -1;
@@ -183,6 +186,10 @@ bool SkirmishGameSetup::restoreSaved(const SkirmishGameInfo &saved, const std::s
 		{
 			return fail("the kept game's slot " + std::to_string(i) + " has the handicap " + std::to_string(slot.handicap) + ", which the lobby does not offer (0, -5 .. -95)");
 		}
+		if (slot.isCommander() && !commanderOffered())
+		{
+			return fail("the kept game's slot " + std::to_string(i) + " is a commander, which this lobby does not offer");
+		}
 		if (!slot.isHuman())
 		{
 			slot.name = stateText(slot.state); // GameSlot::setState gives a computer, open or closed slot its state's text
@@ -253,6 +260,11 @@ void SkirmishGameSetup::setPlayerName(const std::u16string &name)
 	m_info.slots[0].name = name;
 }
 
+bool SkirmishGameSetup::commanderOffered() const
+{
+	return !m_network && std::getenv("OPENBFME_COMMANDER") != nullptr;
+}
+
 std::vector<SkirmishComboEntry> SkirmishGameSetup::playerEntries(int slot) const
 {
 	std::vector<SkirmishComboEntry> out;
@@ -267,6 +279,10 @@ std::vector<SkirmishComboEntry> SkirmishGameSetup::playerEntries(int slot) const
 	out.push_back({ label("GUI:MediumAI"), 0xFFFFFFFFu, SLOT_MED_AI });
 	out.push_back({ label("GUI:HardAI"), 0xFFFFFFFFu, SLOT_HARD_AI });
 	out.push_back({ label("GUI:BrutalAI"), 0xFFFFFFFFu, SLOT_BRUTAL_AI });
+	if (commanderOffered())
+	{
+		out.push_back({ stateText(SLOT_COMMANDER_AI), 0xFFFFFFFFu, SLOT_COMMANDER_AI });
+	}
 	return out;
 }
 
@@ -443,13 +459,14 @@ std::vector<int> SkirmishGameSetup::listedMaps() const
 	// (bit 8 drops a map whose +0x24 is 0), not a scenario map (bit 0x10 drops +0x25). RotWK does not collapse maps that show the same name (the
 	// ZH populateMapListboxNoReset std::set did: with Edain, "map edain wor evendim" hid "map mp evendim"); entries without a display name never
 	// reach the cache (RW 0x93B9F0, IniSkirmishSetupSource::loadMapCache). Ordered by player count, then shown name (stable), as the list's
-	// default sort keys (RW 0x84606C) order the rows.
+	// default sort keys (RW 0x84606C) order the rows. A user map (issue #627, UserMapCache.h) is listed with them: the filter passes a map that is not
+	// official (bit 2).
 	const std::vector<MapCacheEntry> &maps = m_source.maps();
 	std::vector<std::pair<std::u16string, int>> named;
 	for (int i = 0; i < (int)maps.size(); ++i)
 	{
 		const MapCacheEntry &m = maps[(std::size_t)i];
-		if (m.name.compare(0, 5, "maps/") == 0 && m.isMultiplayer && !m.isScenarioMP && !m.displayName.empty())
+		if ((m.name.compare(0, 5, "maps/") == 0 || m.isUserMap) && m.isMultiplayer && !m.isScenarioMP && !m.displayName.empty())
 		{
 			named.emplace_back(mapDisplayName(m, true), i);
 		}
@@ -479,7 +496,7 @@ std::vector<SkirmishComboEntry> SkirmishGameSetup::startingCashEntries() const
 
 bool SkirmishGameSetup::setSlotState(int slot, SlotState state, const std::u16string &title)
 {
-	if (slot <= 0 || slot >= MAX_SLOTS || slot >= m_info.mapStartCount || state < SLOT_OPEN || state > SLOT_PLAYER)
+	if (slot <= 0 || slot >= MAX_SLOTS || slot >= m_info.mapStartCount || state < SLOT_OPEN || state >= SLOT_STATE_COUNT || (state == SLOT_COMMANDER_AI && !commanderOffered()))
 	{
 		return false; // handlePlayerSelection: index == 0 || index >= MAX_SLOTS
 	}

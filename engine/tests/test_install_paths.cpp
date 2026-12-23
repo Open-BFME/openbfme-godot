@@ -140,6 +140,28 @@ TEST_CASE("install paths: synthetic disk BIG mounts, remembers and reads every d
 	for (const auto &name : cases()) mountReadRemember(temp.path / fs::u8path(name));
 }
 
+TEST_CASE("install paths: long install path mounts and hashes when CWD is a non-root directory on the same drive")
+{
+	TempDir temp;
+	EnvGuard r("ROTWK_INSTALL", ""), b("BFME2_INSTALL", "");
+	const fs::path prevCwd = fs::current_path();
+	const fs::path work = temp.path / "cwd_dir";
+	fs::create_directories(work);
+	struct CwdGuard
+	{
+		fs::path prev;
+		~CwdGuard()
+		{
+			std::error_code ec;
+			fs::current_path(prev, ec);
+		}
+	} cwdGuard{ prevCwd };
+	fs::current_path(work);
+	std::string longPath = "long";
+	for (int i = 0; i != 7; ++i) longPath += "/" + std::string(45, 'x');
+	mountReadRemember(temp.path / fs::u8path(longPath));
+}
+
 TEST_CASE("install paths: Linux symlinked install and archive retain their identity")
 {
 #ifndef _WIN32

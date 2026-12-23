@@ -300,7 +300,10 @@ struct HudGame
 		ObjectID id = 0;
 		for (Object *o = logic().getFirstObject(); o; o = o->getNextObject())
 		{
-			id = std::max(id, o->getID());
+			if (!GameLogic::isTreeObjectID(o->getID()))
+			{
+				id = std::max(id, o->getID());
+			}
 		}
 		return id;
 	}

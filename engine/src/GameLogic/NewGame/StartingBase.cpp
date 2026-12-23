@@ -13,12 +13,14 @@
 #include "GameLogic/Construction.h"
 #include "GameLogic/FindPositionAround.h"
 #include "GameLogic/Module/CastleModules.h"
+#include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/GameLogicDispatch.h"
 #include "GameLogic/GameMessage.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/SimMath.h"
 #include "Libraries/WWVegas/WWMath/quat.h"
 
@@ -77,6 +79,25 @@ Object *placeObjectAtPosition(GameLogic &logic, Player &player, const std::strin
 		Construction::onStructureConstructionComplete(player, nullptr, *obj, false);
 	}
 	return obj;
+}
+
+// RW 0x629ECE .. 0x629F12, the end of RW 0x629DD9 for a mobile unit: it is moved to a cell that takes it (adjustDestination RW 0x6FE456 with its AI's locomotor
+// set: a unit of an even cell size stands on a cell corner), which is then its reserved goal on the ground layer (RW 0x68B3BD(point, 1)) and its position.
+// A War of the Ring army is placed by other code (RW 0x80EDF1, 0x781FAF), so only the starting units come here
+void settleStartingUnit(GameLogic &logic, Object &unit)
+{
+	AIUpdateInterface *ai = unit.getAIUpdateInterface();
+	if (!ai || !logic.aiWorld() || !logic.aiWorld()->mapReady() || unit.isKindOfName("IMMOBILE"))
+	{
+		return;
+	}
+	Pathfinder &pf = logic.aiWorld()->pathfinder();
+	Coord3D p = *unit.getPosition();
+	if (pf.adjustDestination(ai->adapter(), ai->locomotorInfo(), &p, nullptr))
+	{
+		pf.updateGoal(ai->pathfindObject(), &p, LAYER_GROUND);
+		unit.setPosition(&p);
+	}
 }
 } // namespace
 
@@ -181,6 +202,7 @@ void StartingBase::placeForPlayer(GameLogic &logic, int slotNum, const SkirmishG
 		}
 		const Coord3D &off = pt.m_startingUnitOffset[i];
 		// RW 0x62AE37 .. 0x62AE64: an offset is added to the structure's position, or to the start waypoint's when no structure was made
+		logic.partition().update(); // RW 0x62B0D1: ThePartitionManager vslot 0x28, before every unit: the search below sees the units placed so far
 		const Coord3D base = conYard ? *conYard->getPosition() : wp->location;
 		Coord3D unitPos;
 		if (off.x == 0.0f && off.y == 0.0f && off.z == 0.0f) // RW 0x62B0F9: Coord3D::operator== against (0, 0, 0)
@@ -216,6 +238,7 @@ void StartingBase::placeForPlayer(GameLogic &logic, int slotNum, const SkirmishG
 		}
 		if (Object *unit = placeObjectAtPosition(logic, player, name, unitPos, result))
 		{
+			settleStartingUnit(logic, *unit);
 			Placed pl;
 			pl.templateName = name;
 			pl.id = unit->getID();

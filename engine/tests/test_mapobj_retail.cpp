@@ -362,18 +362,20 @@ TEST_CASE("mapobj retail: the object loop over all 181 maps explains every objec
 	CHECK(totalObjects == 264616);                 // MAP-1 survey: 264,616 objects over the 181 maps (spec 2.7)
 	CHECK(byFate[MAPOBJ_SCORCH] == 412);           // spec 2.7: Scorch objects
 	CHECK(byFate[MAPOBJ_WAYPOINT] == 5015);        // spec 2.7: *Waypoints/Waypoint
-	CHECK(byFate[MAPOBJ_GENERIC_AI] == 330);       // spec 2.7: *GenericAIObjects/GenericAIObject
+	// pin: accuracy/game-start: GenericAIObjectType 0/1 resolves to WallHubTemplate / ExpansionLocatorTemplate (RW 0x70EF74 / BFME2 0x70D773),
+	// turning all 330 GenericAIObjectType = 0 markers across the 181 maps into real full objects (MAPOBJ_GENERIC_AI 330 -> 0, full objects 35500 -> 35830)
+	CHECK(byFate[MAPOBJ_GENERIC_AI] == 0);
 	CHECK(moved == 190);                           // objects moved by GeometryRotationAnchorOffset (Minas Tirith family)
 	CHECK(hordes == 1241);
 	CHECK(hordeUnplaced == 0);                     // every InitialPayload member finds a free slot of a matching rank
 	// S-110: the initial-state keys of full objects that are not derived (every key the objects carry, with its object count; the
 	// 902 `objectInitialHealth != 100` objects start damaged in retail), regression pins of this pipeline
 	CHECK(unported == std::map<std::string, size_t>({
-		{ "objectBasePhase", 29516 }, { "objectEnabled", 35500 },
+		{ "objectBasePhase", 29846 }, { "objectEnabled", 35830 },
 		{ "objectEnabled = false", 3 }, { "objectExperienceLevel", 558 },
-		{ "objectInitialHealth", 35500 }, { "objectInitialHealth != 100", 902 },
+		{ "objectInitialHealth", 35830 }, { "objectInitialHealth != 100", 902 },
 		{ "objectInitialStance", 764 }, { "objectMaxHPs", 142 },
-		{ "objectPowered", 35500 }, { "objectPowered = false", 2 },
+		{ "objectPowered", 35830 }, { "objectPowered = false", 2 },
 		{ "objectUpgradesList", 2858 }, { "objectVeterancy", 142 }, }));
 	// S-115: static draw fields stored, not applied (placed models; no map object sets ForceToBack, and DistanceFog = No is not on any map object either:
 	// the synthetic tests cover those)
@@ -442,7 +444,8 @@ TEST_CASE("mapobj retail: the object loop over all 181 maps explains every objec
 	CHECK(scriptsRun == 17526);
 	CHECK(mapsWithS091 == 95);
 	CHECK(hooksRun == 17790);
-	CHECK(creationDraws == 51414); // full objects + bridges + horde members over the 181 maps: one logic draw each (RW 0x628892)
+	// pin: accuracy/game-start: +330 full WallHubTemplate objects from GenericAIObjectType = 0 (51414 -> 51744)
+	CHECK(creationDraws == 51744); // full objects + bridges + horde members over the 181 maps: one logic draw each (RW 0x628892)
 	{
 		size_t sum = 0;
 		for (const auto &kv : handlersRun) sum += kv.second;

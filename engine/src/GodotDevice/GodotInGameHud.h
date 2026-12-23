@@ -109,6 +109,11 @@ public:
 	// world position (SAGE x, y) under a window pixel; (-1e9, -1e9) when the ray misses the ground
 	// lane CAM-1: the retail tactical camera's state (position, angle, zoom, heights, pose, limits) for the viewers and the tests; empty before attach()
 	Dictionary get_camera() const;
+	// lane KEYBIND-2 (issue #259; not retail): the player's binding of a KeyBindings action (OpenBFMEKeys.ini, by its name) is down now, read from
+	// Input (the key's physical position and either side's modifiers, KeyBindings::fires); game.gd's watch and pause keys poll it
+	bool key_action_down(const String &action) const;
+	// lane KEYBIND-2: that binding as the screen shows it ("Tab", "Shift+Tab", "Pause", "None")
+	String key_action_text(const String &action) const;
 	// lane CHEAT-1: a line in the in-game message log (InGameHud::addPlayerMessageText) and the log's place ({ x, y, point_size }: InGameUI's
 	// MessagePosition in 1024 x 768 units and its point size)
 	void add_player_message(const String &text);

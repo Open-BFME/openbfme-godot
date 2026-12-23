@@ -460,9 +460,10 @@ TEST_CASE("save4c retail T5: each block's version window (RW 0xA1F5B9's two mess
 		// so the block stays version 5, while the loader accepts version 7), (3, 8) since PORT-196 (community #393: the spell book ARMY_BREAKER taken-player list,
 		// written only while it holds an entry: this scene's block stays version 5, while the loader accepts version 8), (3, 9) since PORT-39 (community #396:
 		// each AI's gatherer counts from its side's AIData SideInfo, written once an AI has them: retail aidata.ini gives every side its counts, so this
-		// scene's block is version 9)
+		// scene's block is version 9), (3, 10) since the commander AI (docs/COMMANDER-V2-SPEC.md: its memory, its drill and its order count, written only when
+		// a commander plays: this scene has none, so the block stays version 9, while the loader accepts version 10)
 		const bool skirmish = t == "obfme:SkirmishAI";
-		const std::uint8_t version = skirmish ? 9 : 1, latest = skirmish ? 9 : 1, earliest = skirmish ? 3 : 1;
+		const std::uint8_t version = skirmish ? 9 : 1, latest = skirmish ? 10 : 1, earliest = skirmish ? 3 : 1;
 		REQUIRE(one[at] == version);
 		std::vector<std::uint8_t> above = one, below = one;
 		above[at] = (std::uint8_t)(latest + 1);
@@ -501,7 +502,9 @@ TEST_CASE("save4c retail T5: each block's version window (RW 0xA1F5B9's two mess
 	}
 	// pin: merge queue q76 (measured once on the merged tree and at each merge point: ATTACKMOVE-2's attack-move retry tail, RW 0x755798, moves the 4-AI
 	// play; ISMOBILE-1 and the batch's PRs keep it): the first entry the frame-50 game lacks is 470 (449 before)
-	REQUIRE(lacking == 470);
+	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392), four tree stand-ins (RW 0x62F397), starting-unit settle
+	// (RW 0x629ECE), and WallHubTemplate map objects (RW 0x70EF74) move the 4-AI play; the first frame-600 partition entry the frame-50 game lacks is 544 (470 before).
+	REQUIRE(lacking == 544);
 	CHECK(loadError(early.logic(), { "obfme:Partition" }, part) == "partition: the entry of object " + std::to_string(lacking) + " has no object in the loaded game");
 	// a synthetic game (no map: no AI world, no shroud manager) saves the two blocks with their subsystem absent; a real game refuses them
 	logictest::LogicWorld w;

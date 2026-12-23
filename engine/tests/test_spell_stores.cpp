@@ -271,10 +271,10 @@ TEST_CASE("SPELL-1 retail: the Science, Rank and SpecialPower stores of the pure
 							   << " special powers; SpellBookHeal reload " << h->getReloadTime() << " frames");
 }
 
-TEST_CASE("SPELL-1 stops: the remaining S-520 .. S-532 stops are reported once; resolved S-527 is absent")
+TEST_CASE("SPELL-1 stops: the remaining S-520 .. S-531 stops are reported once; resolved S-527 and S-532 are absent")
 {
 	const std::vector<std::string> lines = SpellStops::lines();
-	const std::vector<int> remaining{ 520, 521, 522, 523, 524, 525, 526, 528, 529, 530, 531, 532 };
+	const std::vector<int> remaining{ 520, 521, 522, 523, 524, 525, 526, 528, 529, 530, 531 };
 	REQUIRE(lines.size() == remaining.size());
 	for (size_t i = 0; i < remaining.size(); ++i)
 	{

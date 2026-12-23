@@ -259,7 +259,11 @@ std::string rankIconFor(const SkirmishGameSlot &slot, const std::u16string &army
 		}
 	}
 	int level = -1;
-	if (slot.isAI())
+	if (slot.isCommander())
+	{
+		level = 9; // OpenBFME (Commander v2): the brutal AI's, the highest a computer player has
+	}
+	else if (slot.isAI())
 	{
 		// RW 0x81CFAA: easy 1, medium 4, hard 6, brutal 9
 		static const int kAILevel[4] = { 1, 4, 6, 9 };

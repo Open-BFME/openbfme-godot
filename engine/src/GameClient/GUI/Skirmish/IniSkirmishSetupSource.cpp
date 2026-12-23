@@ -3,6 +3,7 @@
 
 #include "Common/BfmeGame.h"
 #include "GameClient/GUI/Skirmish/IniSkirmishSetupSource.h"
+#include "GameClient/UserMapCache.h"
 
 #include <algorithm>
 #include <cctype>
@@ -440,7 +441,7 @@ bool IniSkirmishSetupSource::load(ArchiveFileSystem &fs, std::string *error)
 	return loadMapCache(fs, m_maps, error);
 }
 
-bool IniSkirmishSetupSource::loadMapCache(ArchiveFileSystem &fs, std::vector<MapCacheEntry> &out, std::string *error)
+bool IniSkirmishSetupSource::loadMapCache(ArchiveFileSystem &fs, std::vector<MapCacheEntry> &out, std::string *error, UserMapCache::Report *userMaps)
 {
 	std::string text;
 	if (!readFile(fs, "maps\\mapcache.ini", text, error))
@@ -456,12 +457,44 @@ bool IniSkirmishSetupSource::loadMapCache(ArchiveFileSystem &fs, std::vector<Map
 		}
 		return false;
 	}
+	enterMapCacheBlocks(fs, out);
+	// issue #627 (S-5160): the user maps (UserMapCache.h). ZH MapCache::updateCache reads them first and maps\MapCache.ini's blocks then replace a
+	// user block of the same name, so a user block is added only under a name maps\mapcache.ini does not have
+	if (!fs.localFolder().empty())
+	{
+		UserMapCache::Report report;
+		std::vector<MapCacheEntry> users;
+		loadUserMapCache(fs, fs.localFolder(), users, report);
+		for (MapCacheEntry &entry : users)
+		{
+			if (std::none_of(out.begin(), out.end(), [&](const MapCacheEntry &k) { return k.name == entry.name; }))
+			{
+				out.push_back(std::move(entry));
+			}
+		}
+		if (userMaps)
+		{
+			*userMaps = std::move(report);
+		}
+		else
+		{
+			for (const std::string &problem : report.problems)
+			{
+				std::fprintf(stderr, "user maps: %s\n", problem.c_str()); // no report asked for: the problems are printed, never dropped
+			}
+		}
+	}
+	return true;
+}
+
+void IniSkirmishSetupSource::enterMapCacheBlocks(ArchiveFileSystem &fs, std::vector<MapCacheEntry> &blocks)
+{
 	// RW 0x93B9F0 (BFME2 INI::parseMapCacheDefinition, open-bfme-2 INIMapCache.cpp, native 0x5350BA): a block is entered only when its displayName is not
 	// empty and, for an official map, when the map file exists (RW 0xA14AEB doesFileExist), as TheMapCache[lower-cased name] = the block, so a later block
 	// of the same name replaces the earlier one. Edain's mapcache.ini lists the official "map edain dol amroth horde" whose .map is in no archive
 	std::vector<MapCacheEntry> kept;
-	kept.reserve(out.size());
-	for (MapCacheEntry &entry : out)
+	kept.reserve(blocks.size());
+	for (MapCacheEntry &entry : blocks)
 	{
 		if (entry.displayName.empty() || (entry.isOfficial && !fs.doesFileExist(backslashes(entry.name))))
 		{
@@ -477,8 +510,25 @@ bool IniSkirmishSetupSource::loadMapCache(ArchiveFileSystem &fs, std::vector<Map
 			kept.push_back(std::move(entry));
 		}
 	}
-	out = std::move(kept);
-	return true;
+	blocks = std::move(kept);
+}
+
+void IniSkirmishSetupSource::loadUserMapCache(ArchiveFileSystem &fs, const std::string &folder, std::vector<MapCacheEntry> &out, UserMapCache::Report &report)
+{
+	// ZH loadUserMaps: the folder's MapCache.ini first, when there is one, its blocks entered as maps\mapcache.ini's are (RW 0x93B9F0)
+	std::vector<MapCacheEntry> cached;
+	const std::string cacheFile = UserMapCache::cacheFile(folder);
+	if (fs.doesFileExist(cacheFile))
+	{
+		std::string text, cacheError;
+		if (!readFile(fs, cacheFile, text, &cacheError) || !MapCache::parse(text, cached, &cacheError, false))
+		{
+			report.problems.push_back(cacheFile + ": " + cacheError + " (its blocks are not used; every map is read from its file)");
+			cached.clear();
+		}
+		enterMapCacheBlocks(fs, cached);
+	}
+	UserMapCache::scan(fs, folder, std::move(cached), out, report);
 }
 
 // ZH GameInfo::setMap (GameInfo.cpp:513-604) with GameNetwork/FileTransfer.cpp GetStrFileFromMap / GetSoloINIFromMap / GetAssetUsageFromMap /

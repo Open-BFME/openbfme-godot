@@ -45,7 +45,7 @@
         "engine/src/GameLogic/**",
         "engine/src/GameNetwork/**"
       ],
-      "rule": "Game behaviour names the source it follows (RW 0x..., BFME2 0x..., a decomp file or Zero Hour) and keeps target facts, donor facts and inference apart (REVIEW.md rule 5)."
+      "rule": "Original (and shared) game behaviour names the source it follows (RW 0x..., BFME2 0x..., a decomp file or Zero Hour) and keeps target facts, donor facts and inference apart. Intentional Enhanced-only gameplay or parallel-scaling changes do not need to match retail behaviour, but must be strictly gated behind the Enhanced simulation profile (leaving Original behaviour and hashes untouched) and document their intentional divergence (`Enhanced-only: <reason>`) (REVIEW.md rule 5)."
     },
     {
       "id": "proof",

@@ -30,8 +30,9 @@ WanderDistance. Active orders are preserved. Origin state participates in
 native saves and the simulation hash.
 
 The port is checked against RotWK's own functions (RW 0x882058, 0x8ACAFA) and
-is explicitly incomplete (S-5910): animal enemy fleeing, the special-layer
-check (RW 0x881FCC) and WildBeast acquisition remain unported. Destination validation uses the existing pathfinder. WildBeast
+is explicitly incomplete (S-5910): WildBeast acquisition remains unported. An
+animal flees with aiFleeFromObject (RW 0x881FF3, AI state 20) and returns to its
+origin when it stands off the ground layer (RW 0x881FCC). WildBeast
 acquisition is refused with that report rather than treated as civilian
 wandering. This does not add arbitrary movement to static scenery or replace
 map-scripted cinematic paths.
@@ -61,8 +62,8 @@ only image addresses and source paths differ. KindOf eligibility, idle
 check, selectable flag, WildBeast branch and XY random draws agree.
 
 This comparison supports using the matching Open-BFME-2 source to describe
-these target functions. It does not establish full runtime parity: fleeing,
-special-layer checks and WildBeast acquisition remain S-5910, and
+these target functions. It does not establish full runtime parity: WildBeast
+acquisition remains S-5910, and
 the available target executable retains the disputed-provenance caveat S-001.
 No binary bytes or disassembly are included here.
 

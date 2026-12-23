@@ -60,7 +60,7 @@ bool NewGame::prepareNewGame(const NewGameMessage &in, const PlayerTemplateStore
 	SkirmishGameInfo &info = start.message.game;
 	for (int i = 0; i < MAX_SLOTS; ++i)
 	{
-		if (info.slots[i].state < SLOT_OPEN || info.slots[i].state > SLOT_PLAYER)
+		if (info.slots[i].state < SLOT_OPEN || info.slots[i].state >= SLOT_STATE_COUNT)
 		{
 			return failWith(error, "slot " + std::to_string(i + 1) + ": unknown slot state");
 		}

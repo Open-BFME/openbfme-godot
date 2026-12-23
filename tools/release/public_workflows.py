@@ -16,9 +16,10 @@ a secret, write to the repository or run on a private machine must never get the
   * no `secrets.` reference at all (GITHUB_TOKEN included), no `id-token`, no `: write` permission anywhere, and a top-level
     `permissions:` block that is exactly `contents: read`;
   * every `uses:` names an action by its full 40-hex commit sha (a tag can be moved) or a local `./` path;
-  * GitHub-hosted runners only (`runs-on: ubuntu-*`, `windows-*`, `macos-*`), except `jobs.macos` in `pr.yml` and `release-package.yml`,
-    which alone may use `blacksmith-6vcpu-macos-15`: a `self-hosted` label or any other runner name is refused (it would also name private
-    machines or move signing/Linux/Windows jobs onto third-party runners).
+  * GitHub-hosted runners only (`runs-on: ubuntu-*`, `windows-*`, `macos-*`), except the exact per-job Blacksmith managed runners listed in
+    `BLACKSMITH_JOBS` (heavy C++ build jobs in `pr.yml` and `jobs.macos` in `release-package.yml`): a `self-hosted` label or any other
+    runner name is refused (never move `release.yml` signing/packaging jobs or non-macOS `release-package.yml` jobs onto third-party
+    runners).
 The checks read the YAML as text, line by line, and are deliberately stricter than YAML: a construct they cannot read (a flow-style
 `on: [..]` with a refused trigger, a `uses:` in a form they do not know) fails.
 Lane SIGNKMS-1, RELGH-2: ONE exception, the release workflow (.github/workflows/release.yml, RELEASE_WORKFLOW): the job that signs a
@@ -57,7 +58,7 @@ import subprocess
 import sys
 
 # .github/zizmor.yml: the workflow linter's configuration (pr.yml runs zizmor on .github/workflows), reviewed 2026-10-24: lint rules only
-# .github/actionlint.yml: actionlint's configuration (pr.yml runs actionlint -color), reviewed 2026-12-22: Blacksmith macOS runner label only
+# .github/actionlint.yml: actionlint's configuration (pr.yml runs actionlint -color), reviewed 2026-12-23: approved Blacksmith runner labels only
 # .github/ISSUE_TEMPLATE/<name>.yml: static GitHub Issue Forms YAML (no executable code or token access), reviewed 2026-12-20
 APPROVED = (re.compile(r"\.github/pull_request_template\.md"), re.compile(r"\.github/workflows/[a-z0-9][a-z0-9_-]*\.yml"),
             re.compile(r"\.github/ISSUE_TEMPLATE/[a-z0-9][a-z0-9_-]*\.yml"), re.compile(r"\.github/zizmor\.yml"),
@@ -71,10 +72,20 @@ HOSTED = re.compile(r"(?:ubuntu|windows|macos)-[a-z0-9.-]+")
 PR_WORKFLOW = ".github/workflows/pr.yml"
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
 REUSABLE_WORKFLOW = ".github/workflows/release-package.yml"
+BLACKSMITH_LINUX_4 = "blacksmith-4vcpu-ubuntu-2404"
+BLACKSMITH_WINDOWS_4 = "blacksmith-4vcpu-windows-2025"
 BLACKSMITH_MACOS_RUNNER = "blacksmith-6vcpu-macos-15"
-BLACKSMITH_MACOS_JOBS = frozenset({(PR_WORKFLOW, "macos"), (REUSABLE_WORKFLOW, "macos")})
+# Exact per-job allowlist of Blacksmith managed runners. Lightweight/waiting/sanitizer jobs stay on GitHub's free public-repo runners;
+# release.yml (signing/secrets) and non-macOS release-package.yml stay strictly GitHub-hosted.
+BLACKSMITH_JOBS = {
+    (PR_WORKFLOW, "linux"): BLACKSMITH_LINUX_4,
+    (PR_WORKFLOW, "windows"): BLACKSMITH_LINUX_4,
+    (PR_WORKFLOW, "msvc"): BLACKSMITH_WINDOWS_4,
+    (PR_WORKFLOW, "macos"): BLACKSMITH_MACOS_RUNNER,
+    (REUSABLE_WORKFLOW, "macos"): BLACKSMITH_MACOS_RUNNER,
+}
 ACTIONLINT_CONFIG = ".github/actionlint.yml"
-ACTIONLINT_DOC = {"self-hosted-runner": {"labels": [BLACKSMITH_MACOS_RUNNER]}}
+ACTIONLINT_DOC = {"self-hosted-runner": {"labels": sorted(set(BLACKSMITH_JOBS.values()))}}
 SECRETS_KEY = re.compile(r"^\s*(?:-\s+)?[\"']?secrets[\"']?\s*:")
 RELEASE_SECRET = "${{ secrets.OPENBFME_NIGHTLY_SIGNING_KEY }}"
 RELEASE_SECRET_LINE = "          NIGHTLY_SIGNING_KEY: " + RELEASE_SECRET
@@ -331,19 +342,19 @@ def _contains_blacksmith(node) -> bool:
     return False
 
 
-def _blacksmith_macos_lines(path: str, text: str) -> tuple[list[str], set[int]]:
-    """Allow BLACKSMITH_MACOS_RUNNER only on jobs explicitly listed in BLACKSMITH_MACOS_JOBS (never signing, Linux, or Windows jobs)."""
-    allowed_jobs = {job for wf, job in BLACKSMITH_MACOS_JOBS if wf == path}
+def _blacksmith_runner_lines(path: str, text: str) -> tuple[list[str], set[int]]:
+    """Allow Blacksmith runners only for the exact (workflow, job) -> runner pairs in BLACKSMITH_JOBS (never release.yml or unlisted jobs)."""
+    allowed_jobs = {job: runner for (wf, job), runner in BLACKSMITH_JOBS.items() if wf == path}
     lines = text.splitlines()
     try:
         import yaml
         doc = yaml.safe_load(text)
     except Exception:  # noqa: BLE001 (yaml_problems already fails closed with the parse/import error)
         allowed: set[int] = set()
-        for name in allowed_jobs:
+        for name, runner in allowed_jobs.items():
             block = _job_block(lines, name)
             found = [i for i in range(*block)
-                     if lines[i].split("#", 1)[0].rstrip() == f"    runs-on: {BLACKSMITH_MACOS_RUNNER}"] if block else []
+                     if lines[i].split("#", 1)[0].rstrip() == f"    runs-on: {runner}"] if block else []
             if len(found) == 1:
                 allowed.add(found[0] + 1)
         return [], allowed
@@ -356,21 +367,22 @@ def _blacksmith_macos_lines(path: str, text: str) -> tuple[list[str], set[int]]:
         if not isinstance(job, dict):
             continue
         runs_on = job.get("runs-on")
-        if name in allowed_jobs and runs_on == BLACKSMITH_MACOS_RUNNER:
+        expected = allowed_jobs.get(name)
+        if expected is not None and runs_on == expected:
             block = _job_block(lines, name)
             found = [i for i in range(*block)
-                     if lines[i].split("#", 1)[0].rstrip() == f"    runs-on: {BLACKSMITH_MACOS_RUNNER}"] if block else []
+                     if lines[i].split("#", 1)[0].rstrip() == f"    runs-on: {expected}"] if block else []
             if len(found) != 1:
-                probs.append(f"{path}: job {name} does not write `    runs-on: {BLACKSMITH_MACOS_RUNNER}` exactly once")
+                probs.append(f"{path}: job {name} does not write `    runs-on: {expected}` exactly once")
             else:
                 allowed.add(found[0] + 1)
         elif _contains_blacksmith(runs_on):
-            probs.append(f"{path}: job {name} uses Blacksmith runner {runs_on!r} outside approved macOS jobs")
+            probs.append(f"{path}: job {name} uses Blacksmith runner {runs_on!r} outside approved jobs (expected {expected!r})")
     return probs, (set() if probs else allowed)
 
 
 def actionlint_config_problems(path: str, text: str) -> list[str]:
-    """Validate .github/actionlint.yml so it can only allow BLACKSMITH_MACOS_RUNNER and cannot suppress lint rules or add wildcards."""
+    """Validate .github/actionlint.yml so it can only allow approved Blacksmith runner labels and cannot suppress lint rules or add wildcards."""
     probs = yaml_problems(path, text, kind="actionlint config")
     if probs:
         return probs
@@ -390,7 +402,7 @@ def workflow_problems(path: str, text: str) -> list[str]:
         probs += more
     crash_probs, crash_lines = crash_key_problems(path, text)   # CRASHACT-1
     probs += crash_probs
-    blacksmith_probs, blacksmith_lines = _blacksmith_macos_lines(path, text)
+    blacksmith_probs, blacksmith_lines = _blacksmith_runner_lines(path, text)
     probs += blacksmith_probs
     for n, line in enumerate(lines, 1):
         code = line   # comments included: a refused word in a comment fails too (stricter than YAML, never looser)
@@ -420,7 +432,7 @@ def workflow_problems(path: str, text: str) -> list[str]:
                 probs.append(f"{path}:{n}: an action not pinned by its full commit sha")
         m = RUNS_ON.match(code)
         if m and not HOSTED.fullmatch(m.group(1).strip("'\"")) and n not in blacksmith_lines:
-            probs.append(f"{path}:{n}: runs-on is not one GitHub-hosted runner (ubuntu-*, windows-*, macos-*) or approved Blacksmith macOS runner (blacksmith-6vcpu-macos-15)")
+            probs.append(f"{path}:{n}: runs-on is not one GitHub-hosted runner (ubuntu-*, windows-*, macos-*) or approved Blacksmith runner")
     # the triggers: the top-level `on:` block's keys (block style), or a refusal
     on = [i for i, line in enumerate(lines) if re.match(r"^(?:on|\"on\"|'on'):", line)]
     if len(on) != 1:

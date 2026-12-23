@@ -54,6 +54,13 @@ CLOCK_CALL = re.compile(r"(?<![.>])\b(time|clock|GetTickCount|QueryPerformanceCo
 PIN_COMMENT = re.compile(r"//\s*pin:\s*\S")
 _CPP_TOKEN = re.compile(r"""//[^\n]*|/\*.*?\*/|(?<!\w)(?:u8|[uUL])?R"([^()\\\s]*)\(.*?\)\1"|"(?:\\.|[^"\\\n])*"|(?<![0-9A-Fa-f])'(?:\\.|[^'\\\n])*'""", re.S)
 CITATION = re.compile(r"(RW\s+0x|BFME2\s+0x|Zero Hour|\bZH\b|game\.dat)", re.I)
+ENHANCED_DIVERGENCE = re.compile(r"\benhanced(?:-only|\s+only|\s+divergence)\s*:\s*\S", re.I)
+ENHANCED_PROFILE_GUARD = re.compile(
+    r"SimulationProfile::(?:Uber|Enhanced)\b"
+    r"|!=\s*SimulationProfile::Faithful\b"
+    r"|SimulationProfile::Faithful\s*!="
+    r"|\b(?:isUber|isEnhanced|uber|enhanced|uberLimits)\s*\("
+)
 EDITION_WORDS = re.compile(r"\b(BFME1|BFME2|RotWK|Rise of the Witch-king|Battle for Middle-earth|both editions|all editions|every edition)\b", re.I)
 SINGLE_EDITION = re.compile(r"\b(RotWK|BFME2|BFME1)\s+only\b", re.I)
 SHARED_TOKENS = {"ini", "parser", "table", "registry", "startup", "mount", "archive", "loadpath"}
@@ -422,6 +429,43 @@ def _has_code(lines):
     return any(_strip_comment(ln).strip() for ln in lines)
 
 
+def _cpp_code_lines(f, context):
+    """Return added lines with C++ comments and string/char literals stripped."""
+    head_files = context.get("head_files") or {}
+    text = head_files.get(f["path"])
+    if text is not None:
+        stripped = _CPP_TOKEN.sub(lambda m: "\n" * m.group(0).count("\n") + " ", text.replace("\r\n", "\n"))
+        lines = stripped.split("\n")
+        return [lines[n - 1] for n in sorted(f["added"]) if 1 <= n <= len(lines)]
+    return [_CPP_TOKEN.sub(" ", line) for _, line in sorted(f["added"].items())]
+
+
+def _cpp_comment_lines(f, context):
+    """Return comment tokens present on added lines of a C++ file."""
+    head_files = context.get("head_files") or {}
+    text = head_files.get(f["path"])
+    if text is not None:
+        comments_by_line = {}
+        line_no = 1
+        pos = 0
+        raw = text.replace("\r\n", "\n")
+        for m in _CPP_TOKEN.finditer(raw):
+            line_no += raw.count("\n", pos, m.start())
+            tok = m.group(0)
+            if tok.startswith(("//", "/*")):
+                for offset, part in enumerate(tok.split("\n")):
+                    comments_by_line.setdefault(line_no + offset, []).append(part)
+            line_no += tok.count("\n")
+            pos = m.end()
+        return [" ".join(comments_by_line[n]) for n in sorted(f["added"]) if n in comments_by_line]
+    out = []
+    for _, line in sorted(f["added"].items()):
+        parts = [m.group(0) for m in _CPP_TOKEN.finditer(line) if m.group(0).startswith(("//", "/*"))]
+        if parts:
+            out.append(" ".join(parts))
+    return out
+
+
 def deterministic_findings(diff, context):
     findings = []
     text_ctx = ((context.get("pr_body") or "") + "\n" + "\n".join(context.get("commit_messages") or []))
@@ -478,9 +522,22 @@ def deterministic_findings(diff, context):
         findings.append(_finding("proof", "medium", f["path"], min(f["added"]),
                                  "Logic change adds no test; name the test that fails without the fix, or attach before/after captures for a purely visual change (REVIEW.md rule 6)."))
     if gameplay and not has_citation:
-        f = gameplay[0]
-        findings.append(_finding("sources", "medium", f["path"], min(f["added"]),
-                                 "Gameplay change cites no source (RW/BFME2 address, decomp file or Zero Hour) (REVIEW.md rule 5)."))
+        has_enhanced_note = bool(
+            ENHANCED_DIVERGENCE.search(text_ctx)
+            or any(ENHANCED_DIVERGENCE.search(c) for f in gameplay for c in _cpp_comment_lines(f, context))
+        )
+        has_enhanced_guard = any(
+            ENHANCED_PROFILE_GUARD.search(code) for f in gameplay for code in _cpp_code_lines(f, context)
+        )
+        if not (has_enhanced_note and has_enhanced_guard):
+            f = gameplay[0]
+            if has_enhanced_note and not has_enhanced_guard:
+                msg = ("Enhanced-only gameplay change documents a divergence but does not guard behaviour "
+                       "behind the Enhanced simulation profile (SimulationProfile::Uber / uber()) (REVIEW.md rule 5).")
+            else:
+                msg = ("Gameplay change cites no source (RW/BFME2 address, decomp file or Zero Hour) "
+                       "and is not a profile-gated Enhanced-only divergence (REVIEW.md rule 5).")
+            findings.append(_finding("sources", "medium", f["path"], min(f["added"]), msg))
     return findings
 
 
@@ -745,7 +802,8 @@ def _system_prompt(context):
         "(2) no silent fallback - named error, unverified line or registered stop; "
         "(3) golden pins need the explaining gameplay change and a // pin: reason; "
         "(4) simulation maths/clocks through SimMath.h, deterministic lockstep; "
-        "(5) cite RW/BFME2/decomp/Zero Hour sources, keep target/donor/inference apart; "
+        "(5) cite RW/BFME2/decomp/Zero Hour sources for Original/shared gameplay (keep target/donor/inference apart), "
+        "or gate Enhanced-only changes behind the Enhanced simulation profile and document the divergence; "
         "(6) a fix needs a test that fails without it (visual: before/after captures); "
         "(7) CI without game files is not retail evidence - say which retail tests ran; "
         "(8) never commit game files or extracted retail data."

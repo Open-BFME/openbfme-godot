@@ -69,7 +69,7 @@ Key boundaries:
 
 ## Sources of truth (priority order)
 
-For **Original** mode (and any shared behaviour), port original behaviour; do not invent new rules. Intentional **Enhanced-only** gameplay improvements and parallel-simulation changes must be strictly gated behind the Enhanced simulation profile so Original behaviour and hashes never move; until `services/cirdan/cirdan.py`'s deterministic `sources` check is updated for Enhanced-only PRs, cite the retail routine/system being diverged from (or explain any `sources` finding for maintainer review).
+For **Original** mode (and any shared behaviour), port original behaviour; do not invent new rules. Intentional **Enhanced-only** gameplay improvements and parallel-simulation changes must be strictly gated behind the Enhanced simulation profile so Original behaviour and hashes never move, and must document the intentional divergence (`// enhanced-only: <reason>` or an `Enhanced-only: <reason>` note in the commit/PR).
 
 1. Target edition's clean `game.dat` (`RW 0x...` for RotWK 2.01; `BFME2 0x...` for BFME2 1.06).
 2. [Open-BFME/BFME2-Rebuild](https://github.com/Open-BFME/BFME2-Rebuild) matching C++ (BFME2 1.06; supersedes the archived `Open-BFME/Open-BFME-2` repo).
