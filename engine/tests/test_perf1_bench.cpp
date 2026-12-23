@@ -625,6 +625,8 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // pin: Player::setPlayerType (RW 0x6AA450): a computer side without a skirmish AI gets a plain AIPlayer, whose ctor clears Player + 0x358 (RW 0x8F7FB5),
 // so the hashed flag moves both vectors from frame 0. Re-measured on main d707a70c + the lane with OPENBFME_PERF1_REGEN=1; with the flag hashed as true
 // the old vectors still pass, so nothing else moves.
+// pin: the rotated rectangle (a turned LARGE_RECTANGLE_PATHFIND unit reserves and checks its turned rectangle, RW 0x8E216E / 0x6F0195):
+// hordes are such units, so the big battle moves from frame 0 and the skirmish from frame 309. Re-measured with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
@@ -686,6 +688,7 @@ TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after a
 // archive's, byte for byte), then once on the merged tree: MODCOMPAT-MOD1 and #133 each move it, #166 keeps it.
 // pin: Player::setPlayerType (RW 0x6AA450, AIPlayer ctor RW 0x8F7FB5): the hashed Player + 0x358 of the computer sides without a skirmish AI moves the
 // vector from frame 0, nothing else (with the flag hashed as true the old vector holds). Re-measured with OPENBFME_PERF1_REGEN=1.
+// pin: the rotated rectangle (RW 0x8E216E / 0x6F0195, as above) moves the vector from frame 0. Re-measured with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the allied blob (300 frames) hashes as the build before the collision module caches did in every frame")
 {
 	const std::vector<std::uint32_t> blobRef = perf1::readHashes("allied_blob_300.hashes");
