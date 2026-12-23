@@ -14,9 +14,10 @@
 //       - from StartTime + DestructionTime on: the end below, wakes next frame (and looks for another rain);
 //       - else adds -1 / DestructionTime to the rain's scale (interface slot 1), wakes next frame.
 //   * the end, RW 0x8AFD8C / BFME2 0x8AC722: the rain's scale set to 0 (interface slot 0), its object destroyed, the id cleared. The destructor
-//     (RW 0x8AFDD1) runs it too, so deleting the PartTheHeavens object ends a rain it has found.
-//   * xfer RW 0x8AFD35 / BFME2 0x8AC6CB: UpdateModule's, the start frame, the rain's id. The port keeps its own snapshot (S-4190): version 2; version
-//     1, the unported shell's block, still loads.
+//     (RW 0x8AFDD1) runs it too, so deleting the PartTheHeavens object ends a rain it has found. The port does it in onDelete: in the same frame, but
+//     when the object is destroyed, not when the destroy list deletes it, and not at the logic's teardown.
+//   * xfer RW 0x8AFD35 / BFME2 0x8AC6CB: UpdateModule's, then (not for a light CRC) version (1, 1), the start frame, the rain's id. The port keeps its
+//     own snapshot (S-4190): version 2; version 1, the unported shell's block, still loads.
 //
 // In the retail data the only object with a RainOfFireUpdate (RainOfFire in system.ini) is commented out, in both editions: the module finds nothing
 // and sleeps from its first update. RainOfFireUpdate itself is not ported (S-140 reports it); its instances have no RainOfFireUpdateInterface, so here
@@ -54,9 +55,10 @@ public:
 	OBFME_MODULE_XFER(DestroyEnvironmentUpdate)
 	DestroyEnvironmentUpdate(Thing *thing, const DestroyEnvironmentUpdateModuleData *data);
 	UpdateSleepTime update() override;
-	void onDelete() override; ///< the destructor's call, RW 0x8AFDD1
+	void onDelete() override; ///< for the destructor's call, RW 0x8AFDD1
 	void crc(StateHasher &hasher) const override;
 	ObjectID rain() const { return m_rain; }
+	std::uint32_t startFrame() const { return m_startFrame; }
 	static void registerClass(ModuleFactory &modules);
 
 private:

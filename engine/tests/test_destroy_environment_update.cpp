@@ -7,6 +7,7 @@
 
 #include "CombatTestUtil.h"
 
+#include "Common/StateHash.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
 #include "GameLogic/GameLogic.h"
@@ -125,16 +126,19 @@ TEST_CASE("DestroyEnvironmentUpdate: an unported RainOfFireUpdate has no interfa
 TEST_CASE("DestroyEnvironmentUpdate: the rain keeps its scale until StartTime, loses 1 / DestructionTime a frame, is set to 0 and removed (RW 0x8AFEB5)")
 {
 	RainWorld world;
+	world.frames(5); // the start frame is not 0
 	const ObjectID older = world.spawn("TestRainOfFire", 10.0f, 10.0f)->getID();
 	const ObjectID newer = world.spawn("TestRainOfFire", 30.0f, 10.0f)->getID();
 	Object *obj = nullptr;
 	DestroyEnvironmentUpdate *mod = world.heavens(obj);
 	const UnsignedInt start = world.logic->getFrame();
-	while (world.logic->getFrame() < start + 3u)
-	{
-		CHECK(TestRain::log().empty());
-		world.frames(1);
-	}
+	CHECK(start == 5u);
+	CHECK(mod->startFrame() == start);
+	world.frames(1);
+	CHECK(mod->friend_getNextCallFrame() == start + 3u); // sleeps the rest of StartTime
+	world.frames(1);
+	CHECK(TestRain::log().empty());
+	world.frames(1);
 	CHECK(mod->rain() == newer); // the partition manager's list starts with the newest object
 	CHECK(TestRain::log() == std::vector<float>{ -0.25f }); // elapsed 3 has run
 	world.frames(3); // elapsed 4 .. 6
@@ -172,10 +176,15 @@ TEST_CASE("DestroyEnvironmentUpdate: the snapshot keeps the rain; the unported s
 {
 	RainWorld world;
 	const ObjectID rain = world.spawn("TestRainOfFire", 10.0f, 10.0f)->getID();
+	world.frames(5); // the start frame is not 0
 	Object *obj = nullptr;
 	DestroyEnvironmentUpdate *mod = world.heavens(obj);
+	const auto hash = [mod]() { StateHasher h; mod->crc(h); return h.value(); };
+	const auto fresh = hash();
 	world.frames(2);
 	REQUIRE(mod->rain() == rain);
+	const auto found = hash();
+	CHECK(found != fresh); // tolerance: a different state must hash differently, no value is pinned
 	XferSave now;
 	mod->xfer(now);
 	CHECK(now.data().front() == 2);
@@ -189,12 +198,15 @@ TEST_CASE("DestroyEnvironmentUpdate: the snapshot keeps the rain; the unported s
 	mod->xfer(loadOld);
 	CHECK(loadOld.atEnd());
 	CHECK(mod->rain() == INVALID_ID);
+	CHECK(mod->startFrame() == 0u);
 	CHECK(mod->friend_getNextCallFrame() == kForever);
 
 	XferLoad loadNow(now.data());
 	mod->xfer(loadNow);
 	CHECK(loadNow.atEnd());
 	CHECK(mod->rain() == rain);
+	CHECK(mod->startFrame() == 5u);
+	CHECK(hash() == found);
 	XferSave again;
 	mod->xfer(again);
 	CHECK(again.data() == now.data());

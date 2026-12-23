@@ -138,7 +138,7 @@ void DestroyEnvironmentUpdate::crc(StateHasher &h) const
 	h.addU32((std::uint32_t)m_rain);
 }
 
-// OpenBFME native snapshot (S-4190). Version 1 is the block an OpenBFME build wrote while the class was an unported shell (UnportedUpdateModule::xfer: the
+// OpenBFME native snapshot (S-4190). Version 2: the UpdateModule block, the start frame, the id of the rain it has found. Version 1 is the block an OpenBFME build wrote while the class was an unported shell (UnportedUpdateModule::xfer: the
 // UpdateModule block, asleep for good, and the shell's call count, a report counter that is dropped): it knew no rain and keeps the shell's sleep
 void DestroyEnvironmentUpdate::xfer(Xfer &x)
 {
