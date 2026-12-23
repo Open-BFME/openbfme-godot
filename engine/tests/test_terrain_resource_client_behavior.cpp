@@ -135,10 +135,11 @@ TEST_CASE("resource selection: the module counts once per show and once per hide
 	CHECK(s.users() == 1);
 	CHECK(s.cleared == 0);
 	CHECK(s.circles() == Ids{ a->getID(), b->getID() });
+	const ObjectID gone = b->getID();
 	s.logic->destroyObject(b);
 	s.frames(1);
 	s.sync();
-	REQUIRE(s.dm->findByObject(b->getID()) == nullptr);
+	REQUIRE(s.dm->findByObject(gone) == nullptr);
 	CHECK(s.users() == 0);
 	CHECK(s.cleared == 1);
 	CHECK(s.circles().empty());
