@@ -156,7 +156,7 @@ DeployStyleAIUpdate	Behavior	ported
 
 DestroyDie	Behavior	ported
 
-DestroyEnvironmentUpdate	Behavior	missing
+DestroyEnvironmentUpdate	Behavior	ported
 
 DetachableRiderBody	Behavior	ported
 
