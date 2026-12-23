@@ -6,6 +6,7 @@
 #include "GameClient/ClientEvents.h"
 
 #include "Common/AsciiString.h"
+#include "Common/Audio/AudioEntryPoints.h"
 #include "Common/JobSystem.h"
 #include "Common/Prefetch.h"
 #include "Common/Player.h"
@@ -396,6 +397,12 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 			{
 				m_deselectLocalHandler(ev.object, ev.ownerIndex);
 			}
+			break;
+		case ClientEvent::ANNOUNCE_BIRTH:
+			AudioApi::reportEva("HeroInitialSpawn", &ev.position);
+			break;
+		case ClientEvent::ANNOUNCE_DEATH:
+			AudioApi::reportEva("HeroDeath", &ev.position);
 			break;
 		}
 	}

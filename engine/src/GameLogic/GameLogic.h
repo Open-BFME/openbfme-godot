@@ -162,6 +162,9 @@ public:
 	// RW 0x69560B: profile statistics are recorded before the normal kill-score gates.
 	virtual void createAHeroKill(Object &, Object &) {}
 	virtual void heroAttacked(Object &obj) { (void)obj; }
+	// Wave 2 (#642): AnnounceBirthAndDeathBehavior (BFME2 0x004851AD / 0x004851C7 -> InGameUI HeroInitialSpawn / HeroDeath)
+	virtual void announceBirth(Object &obj) { (void)obj; }
+	virtual void announceDeath(Object &obj) { (void)obj; }
 	virtual void deselectDrawable(Object &obj) { (void)obj; }
 	// lane EVADAMAGE-1, RW 0x67B4B7's Eva half: a qualifying hit (ShouldPlayUnderAttackEva) on a local object, with the logic's part of the choice
 	// (GameLogic/Object/EvaDamageNotice.h); the client picks the event, keeps the drawable's far frame and reports it to TheEva

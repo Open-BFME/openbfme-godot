@@ -176,6 +176,18 @@ void ClientEventRecorder::deselectLocal(Object &obj)
 	e.ownerIndex = owner ? owner->getPlayerIndex() : -1;
 }
 
+void ClientEventRecorder::announceBirth(Object &obj)
+{
+	ClientEvent &e = push(ClientEvent::ANNOUNCE_BIRTH, obj);
+	e.position = *obj.getPosition();
+}
+
+void ClientEventRecorder::announceDeath(Object &obj)
+{
+	ClientEvent &e = push(ClientEvent::ANNOUNCE_DEATH, obj);
+	e.position = *obj.getPosition();
+}
+
 void ClientEventRecorder::flashHeroButton(const std::string &templateName, int frames)
 {
 	m_events.emplace_back();
