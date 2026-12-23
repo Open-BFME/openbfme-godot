@@ -724,6 +724,24 @@ later one computes.
 - Code: `AIPathfindSpread.cpp`, `AIGroup::planningMoveToPosition`; tests:
   `test_enhanced_own_destination.cpp`.
 
+### Units go around each other (AVOID)
+
+In Original a unit passes through every unit that is not an enemy (`RW 0x66E2CB`). In Enhanced it goes around them:
+
+- **Places.** A group's units of one kind trade the places of a move order until their ways do not cross (`AIGroupSpread.cpp`).
+- **Looking ahead.** A moving unit looks along its path for units that stand or come the other way and puts a detour into the path that its own footprint fits
+  through, a little cheaper on its right, so two units that meet head on both give way (`AIPathfindAvoid.cpp`). It follows units that go its way and waits a
+  second for one that crosses.
+- **No step into another unit.** A step or turn that would put more of the footprint on another unit is undone (`AIMoveAvoid.cpp`). The unit then tries straight
+  on; a large one that stays held also backs up, which makes room to turn.
+- **Giving up.** After 2 s a held unit whose place lies close by stops where it is when a parked unit is in the way (not a builder or a gatherer); elsewhere it asks the unit in the way to
+  step aside (`RW 0x66DA5F`). After 15 s it goes through the others until it is clear of them, so a narrow place never stays jammed. This is the one case in
+  which units still pass through each other on purpose.
+
+It does not apply to enemies (they block or are crushed as in Original), to a unit attacking its target, to units entering or leaving a container or a building (a recruit keeps to the door's line), or between the
+members of hordes: whole hordes go around each other. The footprint is counted in map cells of 10 units, so units side by side may still overlap by part of a
+cell. Moves take longer than in Original.
+
 ### U2: parallel queries and paths, GPU animation (next)
 
 - **Snapshot queries.** Before each module phase, the queries a module will

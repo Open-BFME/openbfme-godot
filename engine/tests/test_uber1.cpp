@@ -173,6 +173,8 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // vector from frame 0. Re-measured with OPENBFME_UBER1_REGEN=1.
 // pin: every unit of an order gets a place of its own (AIPathfindSpread.cpp, Enhanced only: the wider destination search) moves the vector; the Original
 // pins keep theirs. Re-measured with OPENBFME_UBER1_REGEN=1.
+// pin: units go around each other (AIPathfindAvoid.cpp, AIMoveAvoid.cpp, AIGroupSpread.cpp, Enhanced only) moves the vector; the Original pins keep theirs.
+// Re-measured with OPENBFME_UBER1_REGEN=1.
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {

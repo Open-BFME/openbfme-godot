@@ -1078,7 +1078,7 @@ unsigned AIMover::doLocomotor()
 			break;
 		}
 		case AIGOAL_ANGLE:
-			loco->locomotorMoveTowardsAngle(lh, m_goalAngle); // RW 0x669B00: RW 0x5E98D6 (lane SMOOTH-3: it turns at the locomotor's rate; the port set the heading)
+			moveBesideUnits([&](const Coord3D *) { loco->locomotorMoveTowardsAngle(lh, m_goalAngle); }); // RW 0x669B00: RW 0x5E98D6 (lane SMOOTH-3: it turns at the locomotor's rate; the port set the heading)
 			m_doFinalPosition = false;
 			break;
 		case AIGOAL_ON_PATH:
@@ -1187,8 +1187,14 @@ unsigned AIMover::doLocomotor()
 			{
 				speed = 0.0f;
 			}
-			const float rem = SimMath::addf32(m_path->remainingDistanceFrom(pt), m_pathExtra);
-			loco->locomotorMoveTowardsPosition(lh, pt.position, rem, speed);
+			LocomotorPathPoint to = pt;
+			if (m_pf.uberLimits())
+			{
+				goAroundUnits(speed); // may put a detour into the path
+				to = m_path->computePointAhead(ahead);
+			}
+			const float rem = SimMath::addf32(m_path->remainingDistanceFrom(to), m_pathExtra);
+			moveBesideUnits([&](const Coord3D *straight) { loco->locomotorMoveTowardsPosition(lh, straight ? *straight : to.position, rem, straight && obj.isKindOf(PK_LARGE_RECTANGLE_PATHFIND) ? m_desiredSpeed : speed); });
 			m_doFinalPosition = false;
 			break;
 		}
@@ -1750,8 +1756,12 @@ StateReturnType AIMoveToState::update()
 		while (d < -pi) d = SimMath::addf32(d, SimMath::mulf32(2.0f, pi));
 		if (!(0.31415927f <= d))
 		{
-			host.setOrientation(m_finalAngle);
+			m_ai.moveBesideUnits([&](const Coord3D *) { host.setOrientation(m_finalAngle); });
 			return STATE_SUCCESS;
+		}
+		if (m_ai.m_pf.uberLimits() && m_ai.m_blockedFrames > 5)
+		{
+			return STATE_SUCCESS; // Enhanced (AIMoveAvoid.cpp): no room to turn, the unit keeps its heading
 		}
 		m_ai.setGoalAngle(m_finalAngle);
 		return STATE_CONTINUE;
@@ -1852,6 +1862,14 @@ StateReturnType AIMoveToState::update()
 		}
 		const float ex = SimMath::subf32(pos.x, gx2), ey = SimMath::subf32(pos.y, gy2);
 		if (SimMath::length2d(ex, ey) > 40.0f)
+		{
+			return STATE_CONTINUE;
+		}
+	}
+	if (Coord3D other; m_adjustsDestination && m_ai.placeIsTaken(other))
+	{
+		m_goal = other; // Enhanced (AIMoveAvoid.cpp)
+		if (computePath())
 		{
 			return STATE_CONTINUE;
 		}

@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 
 #include "GameLogic/StateReturnType.h"
@@ -107,6 +108,7 @@ public:
 	virtual const PathfindObject *findPathfindObject(PathfindObjectID id) { (void)id; return nullptr; }
 	// the allied clearing of a new path: the gates of RW 0x666EEA .. 0x666F67 (and 0x66670F, 0x669459), then RW 0x6F503B; default nothing
 	virtual void clearAlliesFromPath(Path &path) { (void)path; }
+	virtual void askToStepAside(PathfindObjectID id) { (void)id; } // Enhanced only (AIMoveAvoid.cpp): an idle ally moves out of this unit's way (RW 0x66DA5F)
 	// a stop line for the logic report (GameLogic::noteStop); default nothing
 	virtual void noteLogicStop(const std::string &line) { (void)line; }
 	// ---- lane MODULES-3 ----
@@ -173,6 +175,15 @@ public:
 	void setDesiredSpeed(float s) { m_desiredSpeed = s; }
 	float desiredSpeed() const { return m_desiredSpeed; }
 	void setPathExtraDistance(float d) { m_pathExtra = d; }
+	// Enhanced only (AIMoveAvoid.cpp)
+	bool leavesBuilding() const;
+	bool avoidsUnits();
+	bool avoidsUnit(const PathfindObject &o);
+	bool sharesGround();
+	bool placeIsTaken(Coord3D &other); // the unit arrived on top of a standing one: `other` is a free place near by
+	bool movesWithin(const PathfindObject &o, float cosine);
+	void goAroundUnits(float &speed);
+	void moveBesideUnits(const std::function<void(const Coord3D *straight)> &move); // runs `move`, undoes it when it puts the unit into another
 	float pathExtraDistance() const { return m_pathExtra; }
 	void startingMove(); // RW 0x6627AF
 	void endingMove();   // RW 0x6627CB

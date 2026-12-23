@@ -1116,6 +1116,15 @@ public:
 	bool adjustDestination(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest, const Coord3D *groupDest = nullptr);
 	// Enhanced only: adjustDestination for a LARGE_RECTANGLE_PATHFIND unit that will reserve its place turned to `heading` (AIPathfindSpread.cpp)
 	bool adjustDestinationFacing(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest, const Coord3D *groupDest, float heading);
+	// Enhanced only (AIPathfindAvoid.cpp): looks along `path` for the units `avoids` names and splices a way around them into it (DETOUR); WAIT: they are
+	// right ahead and there is none
+	enum Avoidance { AVOID_CLEAR, AVOID_DETOUR, AVOID_WAIT };
+	Avoidance goAround(const PathfindObject &obj, const PathfindLocomotorInfo &loco, float speed, Path &path, bool mayDetour, const std::function<bool(const PathfindObject &)> &avoids,
+		const std::function<bool(const PathfindObject &)> &avoidsFar); // avoidsFar: the units further ahead than the next step
+	// the cells of the unit's footprint, standing at `pos` and `angle`, that units `avoids` names hold
+	int avoidedCells(const PathfindObject &obj, const Coord3D &pos, float angle, const std::function<bool(const PathfindObject &)> &avoids);
+	int footprintCellCount(const PathfindObject &obj, const Coord3D &pos, float angle);
+	PathfindObjectID avoidBlocker() const { return m_avoidBlocker; } // after WAIT: a unit in the way
 	bool adjustToPossibleDestination(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest);
 	// RW 0x006EF173 / BFME2 0x006EDDA9: IterateCircular1 (RW 0x006EC56B, budget MaxCellsAdjustToNearestValidCell) with predicate RW 0x006E88B1;
 	// snaps `pos` to (fx*10 + 1.0f, fy*10 + 1.0f, getGroundHeight). Returns false (leaving `pos` unchanged) if out of bounds or no cell found.
@@ -1676,6 +1685,11 @@ private:
 	// Enhanced only: the cells adjustDestination may try (AIPathfindSpread.cpp), and the heading of adjustDestinationFacing's call while it runs
 	int adjustDestinationCells(const PathfindObject &obj, const ICoord2D &cell, PathfindLayerEnum layer, int radius, bool center);
 	const float *m_spreadHeading = nullptr;
+	static float lookAhead(const PathfindObject &obj, float speed);
+	bool lineAvoids(const PathfindObject &obj, const PathfindLocomotorInfo &loco, const Coord3D &a, const Coord3D &b, int allowed, const std::function<bool(const PathfindObject &)> &avoids);
+	Path *detour(const PathfindObject &obj, const PathfindLocomotorInfo &loco, const Coord3D &to, int allowed, const std::function<bool(const PathfindObject &)> &avoids);
+	PathfindObjectID m_avoidBlocker = PATHFIND_INVALID_ID; // scratch: written and read in one doLocomotor pass
+	std::vector<ICoord2D> m_avoidCells; // avoidedCells' scratch
 	static int headingCode(float angle); // RW 0x8E1A99, for AIPathfindSpread.cpp
 	int m_uberSearchCap = 0x7fffffff; // lane PERF-HD: the cap of the search being served (kUberSearchFloor .. the budget left); no cap outside the queue
 	int m_uberSearchAllocs = 0;       // lane PERF-HD: the cells the search being served closed (markClosed) or walked (examineShortcutCell), against the cap

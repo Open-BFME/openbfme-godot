@@ -241,6 +241,20 @@ void AIUpdateInterface::clearAlliesFromPath(Path &path)
 	}
 }
 
+void AIUpdateInterface::askToStepAside(PathfindObjectID id)
+{
+	// Enhanced only (AIMoveAvoid.cpp): RW 0x6F503B's request to one unit, the one in the way
+	Object *other = m_world ? m_world->logic().findObjectByID((ObjectID)id) : nullptr;
+	AIUpdateInterface *oa = other ? other->getAIUpdateInterface() : nullptr;
+	const AllyBits &b = bits();
+	if (!oa || oa->isMoving() || !canBeCleared(*oa) || kind(*other, b.moveForNoone) || other->testStatus((unsigned)b.leavingFactory) ||
+		adapter().getRelationship(m_world->adapterFor(*other)) != PATHFIND_ALLIES)
+	{
+		return;
+	}
+	oa->aiMoveAwayFromUnit(getObject(), *getObject()->getPosition(), CMD_FROM_AI);
+}
+
 // ---- moveAllies (RW 0x6F503B) ----------------------------------------------------------------------------------------------------
 bool AIWorld::moveAllies(AIUpdateInterface &mover, Path &path, bool force)
 {

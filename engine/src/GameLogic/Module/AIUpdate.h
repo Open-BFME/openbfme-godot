@@ -508,6 +508,7 @@ public:
 	bool currentWeaponIsMelee() override;                                               // lane ATTACKPATH-1: RW 0x441B59
 	const PathfindObject *findPathfindObject(PathfindObjectID id) override;
 	void clearAlliesFromPath(Path &path) override;
+	void askToStepAside(PathfindObjectID id) override;
 	void noteLogicStop(const std::string &line) override;
 	// RW 0x66C66E (AI command 0x34 -> RW 0x66DA5F): `unit` asks this unit to step out of its path; `requesterPos` is the start of that path
 	void aiMoveAwayFromUnit(Object *unit, const Coord3D &requesterPos, CommandSourceType source);
