@@ -144,6 +144,12 @@ TEST_CASE("OilSpillUpdate: a BreadcrumbName that is no template still records th
 	world.moveTo(drum, 80.0f, 50.0f);
 	REQUIRE(mod->points().size() == 2u);
 	CHECK(world.crumbs().empty());
+	int named = 0; // two points, one line
+	for (const std::string &e : world.logic->report().errors)
+	{
+		named += e == "OilSpillUpdate of TestOilDrumNoCrumb: BreadcrumbName 'NoSuchBreadcrumb' is not a template; no crumb is laid";
+	}
+	CHECK(named == 1);
 
 	XferSave saver;
 	mod->xfer(saver);

@@ -111,6 +111,11 @@ UpdateSleepTime OilSpillUpdate::update()
 			logic.fxEvents().emit(ev);
 		}
 	}
+	else
+	{
+		// RW 0x88FA27 (je) skips silently and still keeps the point; the port names the bad data (reportError keeps one of each text)
+		logic.reportError("OilSpillUpdate of " + obj->getTemplate()->getName() + ": BreadcrumbName '" + m_oilData->m_breadcrumbName + "' is not a template; no crumb is laid");
+	}
 	m_points.push_back(pos); // RW 0x88FA74 (RW 0x66E1D3)
 	return UPDATE_SLEEP(1);
 }
