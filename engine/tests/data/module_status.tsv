@@ -16,7 +16,7 @@ AimWeaponBehavior	Behavior	ported
 
 AllowBannerSpawnUpgrade	Behavior	ported
 
-AnimalAIUpdate	Behavior	base-ai
+AnimalAIUpdate	Behavior	ported
 
 AnimatedParticleSysBoneClientUpdate	ClientUpdate	missing
 
