@@ -18,20 +18,71 @@ struct ActionRow
 	const char *name;
 	KeyBindings::Binding binding;
 	bool held;
+	bool moreModifiers; // lane KEYBIND-2: a press that also fires with more modifiers down (KeyBindings::takesMoreModifiers)
 };
 
-// the keys the code read before lane KEYBIND-1 (KeyBindings.h)
+// the keys the code read before lanes KEYBIND-1 and KEYBIND-2 (KeyBindings.h)
 const ActionRow kActions[KeyBindings::ActionCount] = {
-	{ "CameraScrollUp", { KEY_UP, MOD_NONE }, true },
-	{ "CameraScrollDown", { KEY_DOWN, MOD_NONE }, true },
-	{ "CameraScrollLeft", { KEY_LEFT, MOD_NONE }, true },
-	{ "CameraScrollRight", { KEY_RIGHT, MOD_NONE }, true },
-	{ "CameraRotateLeft", { KEY_KP4, MOD_NONE }, true },
-	{ "CameraRotateRight", { KEY_KP6, MOD_NONE }, true },
-	{ "CameraZoomIn", { KEY_KP8, MOD_NONE }, true },
-	{ "CameraZoomOut", { KEY_KP2, MOD_NONE }, true },
-	{ "ToggleFreeCamera", { KEY_Z, MOD_CTRL }, false },
+	{ "CameraScrollUp", { KEY_UP, MOD_NONE }, true, false },
+	{ "CameraScrollDown", { KEY_DOWN, MOD_NONE }, true, false },
+	{ "CameraScrollLeft", { KEY_LEFT, MOD_NONE }, true, false },
+	{ "CameraScrollRight", { KEY_RIGHT, MOD_NONE }, true, false },
+	{ "CameraRotateLeft", { KEY_KP4, MOD_NONE }, true, false },
+	{ "CameraRotateRight", { KEY_KP6, MOD_NONE }, true, false },
+	{ "CameraZoomIn", { KEY_KP8, MOD_NONE }, true, false },
+	{ "CameraZoomOut", { KEY_KP2, MOD_NONE }, true, false },
+	{ "ToggleFreeCamera", { KEY_Z, MOD_CTRL }, false, false },
+	{ "ObserveNextPlayer", { KEY_TAB, MOD_NONE }, false, true },     // game.gd read Tab without Shift
+	{ "ObservePreviousPlayer", { KEY_TAB, MOD_SHIFT }, false, true }, // and with Shift
+	{ "PauseNetworkGame", { KeyBindings::kKeyPause, MOD_NONE }, false, true },
 };
+
+constexpr const char *kPauseName = "KEY_PAUSE";
+
+// every bit of `inner` is in `outer`
+bool within(int inner, int outer)
+{
+	return (inner & ~outer) == 0;
+}
+
+// a key name of the file: the CommandMap's, or KEY_PAUSE (KeyBindings.h); KEY_NONE when unknown
+int keyByName(const std::string &upperName)
+{
+	return upperName == kPauseName ? KeyBindings::kKeyPause : MetaMap::keyByName(upperName);
+}
+
+const char *keyName(int key)
+{
+	return key == KeyBindings::kKeyPause ? kPauseName : MetaMap::keyName(key);
+}
+
+// some press fires both actions with these bindings (KeyBindings.h: two actions never fire on one press)
+bool overlap(KeyBindings::Action a, const KeyBindings::Binding &x, KeyBindings::Action b, const KeyBindings::Binding &y)
+{
+	if (x.key != y.key)
+	{
+		return false;
+	}
+	if (KeyBindings::isHeld(a) || KeyBindings::isHeld(b))
+	{
+		return true; // a held key takes its key whatever the modifiers
+	}
+	const bool moreA = KeyBindings::takesMoreModifiers(a), moreB = KeyBindings::takesMoreModifiers(b);
+	if (moreA && moreB)
+	{
+		// both fire once both sets are down; the one with more modifiers takes the press only when one set is within the other
+		return x.modState == y.modState || (!within(x.modState, y.modState) && !within(y.modState, x.modState));
+	}
+	if (moreA)
+	{
+		return within(x.modState, y.modState); // b's exact press has a's modifiers down
+	}
+	if (moreB)
+	{
+		return within(y.modState, x.modState);
+	}
+	return x.modState == y.modState;
+}
 
 std::string upper(const std::string &s)
 {
@@ -89,10 +140,10 @@ bool parseBinding(const std::string &value, KeyBindings::Binding &out, std::stri
 		mods |= bit;
 		rest = trim(rest.substr(plus + 1));
 	}
-	const int key = MetaMap::keyByName(rest);
+	const int key = keyByName(rest);
 	if (key <= KEY_NONE)
 	{
-		*why = "unknown key \"" + rest + "\" (a CommandMap key name such as KEY_A, KEY_KP4 or KEY_UP, or NONE)";
+		*why = "unknown key \"" + rest + "\" (a CommandMap key name such as KEY_A, KEY_KP4 or KEY_UP, KEY_PAUSE, or NONE)";
 		return false;
 	}
 	out.key = key;
@@ -101,7 +152,7 @@ bool parseBinding(const std::string &value, KeyBindings::Binding &out, std::stri
 }
 
 // the CommandMap record that takes the binding's key (KeyBindings.h), "" when none
-std::string commandMapConflict(const MetaMap &map, const KeyBindings::Binding &b, bool held)
+std::string commandMapConflict(const MetaMap &map, const KeyBindings::Binding &b, bool held, bool moreModifiers)
 {
 	for (const MetaMapRec &r : map.records())
 	{
@@ -110,7 +161,8 @@ std::string commandMapConflict(const MetaMap &map, const KeyBindings::Binding &b
 			continue;
 		}
 		// a held key acts under any modifier, so every record on the key meets it; a press only meets a record with its own modifiers
-		if (held || r.modState == b.modState)
+		// lane KEYBIND-2: a watch or pause key meets a record with its modifiers or more
+		if (held || r.modState == b.modState || (moreModifiers && within(b.modState, r.modState)))
 		{
 			return std::string(ClientMessageMetaName(r.meta)) + " (" + KeyBindings::bindingText(KeyBindings::Binding{ r.key, r.modState }) + ")";
 		}
@@ -155,6 +207,11 @@ bool KeyBindings::isHeld(Action action)
 	return kActions[action].held;
 }
 
+bool KeyBindings::takesMoreModifiers(Action action)
+{
+	return kActions[action].moreModifiers;
+}
+
 int KeyBindings::modifiersOf(int keyState)
 {
 	int mods = MOD_NONE;
@@ -192,7 +249,39 @@ std::string KeyBindings::bindingText(const Binding &b)
 	{
 		s += "ALT+";
 	}
-	return s + MetaMap::keyName(b.key);
+	return s + keyName(b.key);
+}
+
+std::string KeyBindings::displayText(const Binding &b)
+{
+	if (b.key == KEY_NONE)
+	{
+		return "None";
+	}
+	std::string s;
+	if (b.modState & MOD_CTRL)
+	{
+		s += "Ctrl+";
+	}
+	if (b.modState & MOD_SHIFT)
+	{
+		s += "Shift+";
+	}
+	if (b.modState & MOD_ALT)
+	{
+		s += "Alt+";
+	}
+	// "KEY_TAB" -> "Tab", "KEY_KP4" -> "Kp4"
+	std::string name = keyName(b.key);
+	if (name.rfind("KEY_", 0) == 0)
+	{
+		name.erase(0, 4);
+	}
+	for (size_t i = 1; i < name.size(); ++i)
+	{
+		name[i] = (char)std::tolower((unsigned char)name[i]);
+	}
+	return s + name;
 }
 
 int KeyBindings::heldActionForKey(int key) const
@@ -215,6 +304,34 @@ bool KeyBindings::matches(Action action, int key, int modState) const
 {
 	const Binding &b = m_bindings[action];
 	return b.key != KEY_NONE && b.key == key && b.modState == modState;
+}
+
+bool KeyBindings::fires(Action action, int key, int modState) const
+{
+	if (isHeld(action))
+	{
+		return false;
+	}
+	if (!takesMoreModifiers(action))
+	{
+		return matches(action, key, modState);
+	}
+	const Binding &b = m_bindings[action];
+	if (b.key == KEY_NONE || b.key != key || !within(b.modState, modState))
+	{
+		return false;
+	}
+	for (int other = 0; other < ActionCount; ++other)
+	{
+		const Binding &o = m_bindings[other];
+		// another watch or pause key on this key whose modifiers are down and hold more of them takes the press (Shift+Tab beside Tab)
+		if (other != action && takesMoreModifiers((Action)other) && o.key == key && within(o.modState, modState) && o.modState != b.modState &&
+			within(b.modState, o.modState))
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 bool KeyBindings::parse(const std::string &text, const MetaMap *commandMap, const std::string &source)
@@ -272,12 +389,8 @@ bool KeyBindings::parse(const std::string &text, const MetaMap *commandMap, cons
 			std::string taken;
 			for (int other = 0; other < ActionCount && taken.empty(); ++other)
 			{
-				if (other == action || m_bindings[other].key != b.key)
-				{
-					continue;
-				}
-				// a held key takes its key whatever the modifiers; two press actions share a key only with other modifiers
-				if (isHeld(a) || isHeld((Action)other) || m_bindings[other].modState == b.modState)
+				// a held key takes its key whatever the modifiers; two press actions share a key only when no press fires both
+				if (other != action && overlap(a, b, (Action)other, m_bindings[other]))
 				{
 					taken = kActions[other].name;
 				}
@@ -289,7 +402,7 @@ bool KeyBindings::parse(const std::string &text, const MetaMap *commandMap, cons
 			}
 			if (commandMap && b != defaultBinding(a))
 			{
-				const std::string record = commandMapConflict(*commandMap, b, isHeld(a));
+				const std::string record = commandMapConflict(*commandMap, b, isHeld(a), takesMoreModifiers(a));
 				if (!record.empty())
 				{
 					refuse(std::string(actionName(a)) + " = " + bindingText(b) + ": the CommandMap binds the key to " + record);

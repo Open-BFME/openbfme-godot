@@ -173,6 +173,58 @@ int dikOf(Key key)
 	return 0;
 }
 
+// lane KEYBIND-2: the Godot key whose scan code dikOf gives `dik` (KEY_NONE when none does): the key a binding names, for Input's physical key state.
+// KeyBindings::kKeyPause is the Pause key, which dikOf leaves out (the HUD's CommandMap has no record on it).
+Key godotKeyOfDik(int dik)
+{
+	if (dik == KeyBindings::kKeyPause)
+	{
+		return Key::KEY_PAUSE;
+	}
+	static const Key probes[] = { Key::KEY_F11, Key::KEY_F12, Key::KEY_ESCAPE, Key::KEY_BACKSPACE, Key::KEY_ENTER, Key::KEY_KP_ENTER, Key::KEY_KP_DIVIDE,
+		Key::KEY_KP_MULTIPLY, Key::KEY_KP_SUBTRACT, Key::KEY_KP_ADD, Key::KEY_KP_PERIOD, Key::KEY_SPACE, Key::KEY_TAB, Key::KEY_UP, Key::KEY_DOWN, Key::KEY_LEFT,
+		Key::KEY_RIGHT, Key::KEY_HOME, Key::KEY_END, Key::KEY_PAGEUP, Key::KEY_PAGEDOWN, Key::KEY_INSERT, Key::KEY_DELETE, Key::KEY_MINUS, Key::KEY_EQUAL,
+		Key::KEY_BRACKETLEFT, Key::KEY_BRACKETRIGHT, Key::KEY_SEMICOLON, Key::KEY_APOSTROPHE, Key::KEY_QUOTELEFT, Key::KEY_BACKSLASH, Key::KEY_COMMA,
+		Key::KEY_PERIOD, Key::KEY_SLASH };
+	auto tryKey = [dik](int k) { return dikOf((Key)k) == dik; };
+	for (int k = (int)Key::KEY_A; k <= (int)Key::KEY_Z; ++k)
+	{
+		if (tryKey(k))
+		{
+			return (Key)k;
+		}
+	}
+	for (int k = (int)Key::KEY_0; k <= (int)Key::KEY_9; ++k)
+	{
+		if (tryKey(k))
+		{
+			return (Key)k;
+		}
+	}
+	for (int k = (int)Key::KEY_F1; k <= (int)Key::KEY_F10; ++k)
+	{
+		if (tryKey(k))
+		{
+			return (Key)k;
+		}
+	}
+	for (int k = (int)Key::KEY_KP_0; k <= (int)Key::KEY_KP_9; ++k)
+	{
+		if (tryKey(k))
+		{
+			return (Key)k;
+		}
+	}
+	for (Key k : probes)
+	{
+		if (tryKey((int)k))
+		{
+			return k;
+		}
+	}
+	return Key::KEY_NONE;
+}
+
 } // namespace
 
 struct HudDevice : public AptNativeHook
@@ -1267,6 +1319,8 @@ void InGameHudNode::_bind_methods()
 	ClassDB::bind_method(D_METHOD("set_broadcast_clean", "on"), &InGameHudNode::set_broadcast_clean);
 	ClassDB::bind_method(D_METHOD("inject_mouse_wheel", "notches", "position"), &InGameHudNode::inject_mouse_wheel);
 	ClassDB::bind_method(D_METHOD("get_camera"), &InGameHudNode::get_camera);
+	ClassDB::bind_method(D_METHOD("key_action_down", "action"), &InGameHudNode::key_action_down); // lane KEYBIND-2
+	ClassDB::bind_method(D_METHOD("key_action_text", "action"), &InGameHudNode::key_action_text); // lane KEYBIND-2
 	ClassDB::bind_method(D_METHOD("set_edge_scroll", "on"), &InGameHudNode::set_edge_scroll);
 	ClassDB::bind_method(D_METHOD("set_free_camera", "on"), &InGameHudNode::set_free_camera);
 	ClassDB::bind_method(D_METHOD("set_view_options", "options"), &InGameHudNode::set_view_options); // lane OPTS-2
@@ -4183,6 +4237,41 @@ void InGameHudNode::set_free_camera(bool on)
 	{
 		d->cam->setFreeCamera(on);
 	}
+}
+
+bool InGameHudNode::key_action_down(const String &action) const
+{
+	const int a = KeyBindings::actionByName(action.utf8().get_data());
+	if (a < 0 || !d->hud)
+	{
+		UtilityFunctions::push_error("InGameHudNode.key_action_down: ", a < 0 ? "unknown action " + action : String("the HUD is not attached"));
+		return false;
+	}
+	const KeyBindings &keys = d->hud->input().keyBindings();
+	const KeyBindings::Binding &b = keys.binding((KeyBindings::Action)a);
+	const Key key = godotKeyOfDik(b.key);
+	Input *in = Input::get_singleton();
+	if (key == Key::KEY_NONE || !in->is_physical_key_pressed(key))
+	{
+		return false;
+	}
+	// the key is a position (a scan code: physical); the modifiers are either side's, as handleInput's key state reads them
+	int mods = MOD_NONE;
+	mods |= in->is_key_pressed(Key::KEY_CTRL) ? MOD_CTRL : 0;
+	mods |= in->is_key_pressed(Key::KEY_SHIFT) ? MOD_SHIFT : 0;
+	mods |= in->is_key_pressed(Key::KEY_ALT) ? MOD_ALT : 0;
+	return keys.fires((KeyBindings::Action)a, b.key, mods);
+}
+
+String InGameHudNode::key_action_text(const String &action) const
+{
+	const int a = KeyBindings::actionByName(action.utf8().get_data());
+	if (a < 0 || !d->hud)
+	{
+		UtilityFunctions::push_error("InGameHudNode.key_action_text: ", a < 0 ? "unknown action " + action : String("the HUD is not attached"));
+		return String();
+	}
+	return toGodot(KeyBindings::displayText(d->hud->input().keyBindings().binding((KeyBindings::Action)a)));
 }
 
 Dictionary InGameHudNode::get_camera() const

@@ -159,7 +159,7 @@ TEST_CASE("keybind1: every refused line is named, and its action keeps the key i
 		&map));
 	CHECK(hasMessage(k, "OpenBFMEKeys.ini line 1: \"CameraScrollUp KEY_W\" is not \"Action = Key\": the line is ignored"));
 	CHECK(hasMessage(k, "OpenBFMEKeys.ini line 2: unknown action \"CameraTilt\": the line is ignored"));
-	CHECK(hasMessage(k, "OpenBFMEKeys.ini line 3: CameraScrollUp: unknown key \"KEY_WW\" (a CommandMap key name such as KEY_A, KEY_KP4 or KEY_UP, or NONE): "
+	CHECK(hasMessage(k, "OpenBFMEKeys.ini line 3: CameraScrollUp: unknown key \"KEY_WW\" (a CommandMap key name such as KEY_A, KEY_KP4 or KEY_UP, KEY_PAUSE, or NONE): "
 						"the line is ignored"));
 	CHECK(hasMessage(k, "OpenBFMEKeys.ini line 4: CameraScrollUp: unknown modifier \"HYPER\" (CTRL, SHIFT or ALT): the line is ignored"));
 	CHECK(hasMessage(k, "OpenBFMEKeys.ini line 5: ToggleFreeCamera: the modifier CTRL is named twice: the line is ignored"));
