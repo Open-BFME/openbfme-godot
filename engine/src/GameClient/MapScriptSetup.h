@@ -60,6 +60,10 @@ public:
 		const std::set<std::string> &droppedMapSides, const std::vector<std::string> &aiTypes, std::string *error);
 
 	const std::vector<ScriptEngine::SideScripts> &sides() const { return m_sides; }
+	// the music script library's lists (AudioSettings MusicScriptLibraryName; SidesList::addMusicScriptReference RW 0x73173A), loaded like a side's library.
+	// The library's file missing: no lists and a note, as retail (RW 0x731433)
+	bool buildMusic(ArchiveFileSystem &fs, const std::string &libraryName, std::string *error);
+	const std::vector<const ScriptList *> &musicLists() const { return m_music.lists; }
 	// the teams the slot sides' libraries add (RW 0x7313B3 / 0x6B07EF), owned by the side, in load order: added to the game's sides before
 	// PlayerList::newGame makes the team prototypes
 	const std::vector<Dict> &libraryTeams() const { return m_libraryTeams; }
@@ -73,6 +77,7 @@ private:
 
 	std::vector<std::unique_ptr<LoadedMap>> m_libraries;
 	std::vector<ScriptEngine::SideScripts> m_sides;
+	ScriptEngine::SideScripts m_music;
 	std::vector<Dict> m_libraryTeams;
 	std::set<std::string> m_teamSides; ///< the sides whose libraries' teams are collected (a started game's slot sides)
 	std::vector<std::string> m_notes;

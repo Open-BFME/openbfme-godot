@@ -2,11 +2,12 @@
 // PORT-7: the enemy scan of RotWK AnimalAIUpdate::update (RW 0x882058), ported into AmbientAIUpdate: the UpdateTimer gate
 // (RW 0x882288 .. RW 0x8822A6) where it sits relative to the idle test (both skip branches land on RW 0x882508), its three
 // filters (relationship flags 3 at RW 0x88235B, alive at RW 0x88233A, the KindOf mask at RW 0x882324 .. RW 0x88232C) and
-// the flee step the port substitutes for aiFleeFromObject (RW 0x881FF3 -> RW 0x8824BC, S-5910). Synthetic data only.
+// aiFleeFromObject (RW 0x881FF3 -> RW 0x8824BC; the flee itself: test_animal_ai_update.cpp). Synthetic data only.
 
 #include "doctest.h"
 #include "MoveTestUtil.h"
 
+#include "GameLogic/AI/AIEmotionStates.h"
 #include "GameLogic/Module/AmbientAIUpdate.h"
 #include "GameLogic/Object/PartitionManager.h"
 
@@ -18,9 +19,9 @@ namespace
 {
 
 // The animals of these tests: Critter scans every 4th frame, Wanderer never scans (UpdateTimer 0) and EveryFrame scans on
-// every frame. All but Wanderer wander never (WanderPercentage 0), so the only order they can receive is the flee step.
-// FleeRange / FleeDistance are the scan's range and the emulated step; SET_PANIC is the locomotor set the flee step selects
-// (S-5910: what stands in for aiFleeFromObject), given its own speed so the selection is visible through curLocomotorSet.
+// every frame. All but Wanderer wander never (WanderPercentage 0), so the only order they can receive is the flee.
+// FleeRange / FleeDistance are the scan's range and the safe path's extra radius; SET_PANIC is the locomotor set state 20
+// selects, given its own speed so the selection is visible through curLocomotorSet.
 const char *kPort7Objects =
 	"ChildObject Critter Walker\n"
 	"  Behavior = AnimalAIUpdate ModuleTag_AI\n"
@@ -77,7 +78,7 @@ TEST_CASE("PORT-7: the enemy scan runs on UpdateTimer frames only (RW 0x882288 .
 	// scan's range walk finds nothing.
 	mw.logic->partition().setRegion(0.0f, 0.0f, 1000.0f, 1000.0f);
 	Object *critter = mw.spawn("Critter", 205, 205);
-	mw.spawn("Walker", 225, 205, 0.0f, mw.teamOf("Bob")); // another player and INFANTRY: a threat in range
+	Object *enemy = mw.spawn("Walker", 225, 205, 0.0f, mw.teamOf("Bob")); // another player and INFANTRY: a threat in range
 	AIUpdateInterface *ai = mw.aiOf(critter);
 	REQUIRE(ai->isIdle());
 	// frames 1 to 3: frame / UpdateTimer leaves a remainder (RW 0x8822A2 div ecx / RW 0x8822A4 test edx,edx / RW 0x8822A6
@@ -89,16 +90,12 @@ TEST_CASE("PORT-7: the enemy scan runs on UpdateTimer frames only (RW 0x882288 .
 		CHECK(ai->currentStateId() == (unsigned)AI_IDLE);
 		CHECK(ai->curLocomotorSet() == (int)LOCOMOTORSET_NORMAL);
 	}
-	// frame 4: the remainder is zero, the scan finds the enemy and the flee step orders a move
+	// frame 4: the remainder is zero, the scan finds the enemy and the animal runs from it
 	mw.frames(1);
 	CHECK(mw.logic->getFrame() == 4u);
-	CHECK(ai->currentStateId() == (unsigned)AI_MOVE_TO);
-	CHECK(ai->curLocomotorSet() == (int)LOCOMOTORSET_PANIC); // the emulated flee takes the panic set (S-5910)
-	// FleeDistance (30) away from the enemy at x 225, so 30 units along -x from the animal at x 205; the enemy shares the
-	// animal's y, so the step leaves y alone
-	const Coord3D goal = ai->stateMachine().goalPosition();
-	CHECK(goal.x == 175.0f);
-	CHECK(goal.y == 205.0f);
+	CHECK(ai->currentStateId() == (unsigned)AI_PANIC);
+	CHECK(ai->curLocomotorSet() == (int)LOCOMOTORSET_PANIC);
+	CHECK(ai->stateMachine().goalObject() == enemy);
 }
 
 TEST_CASE("PORT-7: UpdateTimer 0 turns the scan off and leaves the wander dice of every idle frame running (RW 0x882292)")
@@ -140,7 +137,7 @@ TEST_CASE("PORT-7: the scan takes not-an-ally, alive, INFANTRY/CAVALRY/MONSTER/M
 	CHECK(mw.aiOf(byStructure)->curLocomotorSet() == (int)LOCOMOTORSET_NORMAL);
 	CHECK(mw.aiOf(byTree)->currentStateId() == (unsigned)AI_IDLE);
 	CHECK(mw.aiOf(byTree)->curLocomotorSet() == (int)LOCOMOTORSET_NORMAL);
-	CHECK(mw.aiOf(byEnemy)->currentStateId() == (unsigned)AI_MOVE_TO);
+	CHECK(mw.aiOf(byEnemy)->currentStateId() == (unsigned)AI_PANIC);
 	CHECK(mw.aiOf(byEnemy)->curLocomotorSet() == (int)LOCOMOTORSET_PANIC);
 }
 
@@ -157,18 +154,17 @@ TEST_CASE("PORT-7: the scan runs before the idle test, so a moving animal flees 
 	CHECK(ai->curLocomotorSet() == (int)LOCOMOTORSET_NORMAL);
 	mw.frames(1);
 	// The animal is not idle, so the idle test would skip the rest of the update (RW 0x882508); the scan runs before it and
-	// replaces the player's far goal with a flee step: the panic set and a goal that is no longer the far one.
+	// replaces the player's order with the flee.
 	CHECK(ai->curLocomotorSet() == (int)LOCOMOTORSET_PANIC);
-	CHECK(ai->stateMachine().goalPosition().x != 805.0f);
+	CHECK(ai->currentStateId() == (unsigned)AI_PANIC);
 }
 
-TEST_CASE("PORT-7: the ambient stop line names the ported scan and what stays emulated or unported (S-5910)")
+TEST_CASE("PORT-7: the ambient stop line names the ported scan and flee and what stays unported (S-5910)")
 {
 	const std::string line = AmbientAIUpdate::stopLine();
 	CHECK(line.find("[S-5910]") == 0u);
 	// what this port brings in: the scan of every UpdateTimer frame with its three filters
 	CHECK(line.find("the enemy scan of every UpdateTimer frame with its not-an-ally, alive and KindOf filters") != std::string::npos);
-	// what is emulated rather than ported, and what is still missing
-	CHECK(line.find("aiFleeFromObject (RW 0x881FF3) becoming a step of FleeDistance away with LOCOMOTORSET_PANIC") != std::string::npos);
-	CHECK(line.find("the special-layer check (RW 0x881FCC, with the returning state)") != std::string::npos);
+	CHECK(line.find("An animal flees with aiFleeFromObject (RW 0x881FF3, state 20)") != std::string::npos);
+	CHECK(line.find("Not ported: state 19 and WanderAIUpdate WildBeast acquisition") != std::string::npos);
 }

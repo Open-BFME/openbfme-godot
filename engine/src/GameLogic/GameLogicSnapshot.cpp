@@ -22,6 +22,8 @@
 #include "Common/Xfer.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/Module/LocomotorSetUpgrade.h"
+#include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 #include "GameLogic/System/EmotionSystem.h"
@@ -121,7 +123,19 @@ void GameLogic::registerSnapshotBlocks()
 				m_aiWorld->xfer(x);
 			}
 		},
-		nullptr, { "pathfinder and AI movers", "objects" });
+		[this]() {
+			for (Object *o = getFirstObject(); o; o = o->getNextObject())
+			{
+				for (const std::unique_ptr<BehaviorModule> &m : o->modules())
+				{
+					if (LocomotorSetUpgrade *upgrade = dynamic_cast<LocomotorSetUpgrade *>(m.get()))
+					{
+						upgrade->finishShellLoad(); // a save made before the class was ported
+					}
+				}
+			}
+		},
+		{ "pathfinder and AI movers", "objects" });
 	add4c("obfme:Shroud", kSaveLoadAndDeepCRC,
 		[this, present](Xfer &x) {
 			XferVersion v{ 1, 1 };
@@ -160,8 +174,8 @@ std::vector<std::string> GameLogic::aiSnapshotStopLines()
 		"[S-4221] snapshots: saved state retail rebuilds (INFERENCE that a rebuild would not give it back): the pathfinder's cells and occupant chains in "
 		"order, the partition's node lists in order (retail's CHUNK_Partition, RW 0xA39260 -> 0xA3B040, saves versions only); the shroud's cells are saved "
 		"as retail saves them (RW 0xB51A50 -> 0xB52D50, a different cell layout); an AI's pending-position frame stamp is saved (the crush logic reads it); "
-		"not saved, rebuilt (INFERENCE): the pathfinder's search scratch (a cell info's costs and parent, the free lists of the cell info and occupant pools: "
-		"a search writes them before it reads them), the template caches (movement infos, partition geometry, zone tables), the audio and client bookkeeping "
+		"not saved, rebuilt (INFERENCE): the pathfinder's search scratch (a cell info's total cost and parent, the free lists of the cell info and "
+		"occupant pools: a search writes them before it reads them; its cost so far is saved, the block search reads a former search's), the template caches (movement infos, partition geometry, zone tables), the audio and client bookkeeping "
 		"(an AI's move loop flag, the shroud's local player, callback and display levels); a live object an AI acts through (a unit or dozer factory, a "
 		"free dozer, a team member, an info record's object) must be its player's at a load while its AI runs: the events keep it so (a factory enters "
 		"the unit builder in its object event, RW 0x8F06BF -> 0x9A0838, and leaves it at its death or change of owner, RW 0x8F0C69 -> 0x9A051D; an object "

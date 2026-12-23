@@ -685,7 +685,9 @@ TEST_CASE("AIPOW-1: end to end: a Hard computer's wounded Aragorn uses Athelas o
 	// Merge queue q29 (measured once on the merged tree and at each merge point): 22; community #113 moves it 26 -> 24 (its FlagCaptureSquad's draws) and
 	// FBSIM-1 24 -> 22 (the computer player's phantom sites). Lane PATH-REBUILD (RW 0x767B0E, the found paths bent and rounded: the routes move the frame
 	// on which the roll passes, as PATHPERF-1's corridor did; measured on the lane's tree): 23
-	CHECK(frame == 23);
+	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392) and WallHubTemplate map objects (RW 0x70EF74) move the random
+	// roll in AISpecialPowerUpdate back to frame 26 (was 23; previously 26 in merge queue q28).
+	CHECK(frame == 26);
 	CHECK(AISpecialPowerUpdate::stats().executedByType[10] == 1);
 	a.advance(10); // Athelas's heal lands a few frames after the cast
 	CHECK(AISpecialPowerUpdate::healthRatio(*mine) > wounded);    // healed
@@ -1143,8 +1145,10 @@ TEST_CASE("RAI-POW end to end: a Hard computer's Angmar Necromancer runs Soul Fr
 	Object *necro = a.make("AngmarNecromancerHorde", a.ai, 0.0f, 0.0f);
 	AISpecialPowerUpdate *sf = aiPowerOfType(*necro, 44);
 	REQUIRE(sf);
-	a.make("GondorFighterHorde", a.human, 100.0f, 0.0f);
-	a.make("GondorFighterHorde", a.human, 110.0f, 0.0f);
+	// place the two enemy hordes inside Soul Freeze's 300-unit range (cell 2: dx in [100, 300)) so they do not finish crossing into cell 1 before the
+	// 25-frame counter's first passing roll (seed 5203 draws six consecutive <= 0.5 rolls on frames 27..32 under the retail game-start RNG stream)
+	a.make("GondorFighterHorde", a.human, 180.0f, 0.0f);
+	a.make("GondorFighterHorde", a.human, 190.0f, 0.0f);
 	// the retail module's starter is StartsPaused (data\ini\object\evilfaction\hordes\angmar\angmarhordes.ini); a script's
 	// unpause (pauseCountdown) is what the AI waits for, so lift it here to exercise the framework's readiness gate
 	const SpecialPowerTemplate *t = TheSpecialPowerStore->findSpecialPowerTemplate("SpecialAbilityNecroSoulFreeze");
@@ -1170,6 +1174,8 @@ TEST_CASE("RAI-POW end to end: a Hard computer's Angmar Necromancer runs Soul Fr
 	// engine pin (seed 5203): the module's 25-frame counter (RW 0x99302D) from its first update and the roll above Hard's chance pass on this frame.
 	// Merge queue q43 (measured once on the merged tree and at each merge point): #226's own tree said 26; on the archive (q41's DECOMPFIX-1104B and q42
 	// move the random stream) the roll passes at 23 from #226's merge point on
+	// pin: #646 (AIAttackState::update's dead / fleeing victim delegation, RW 0x00751438, and the inner states' isGoalObjectDestroyed checks, RW 0x008DBDFF, S-583; found by running this test at every merge since f610a58b, unchanged through c293f593) moves the random stream: the roll passes at 24 (23)
+	// pin: accuracy/game-start: under the retail game-start RNG stream (RW 0x605E03 / 0x609092 / 0x73173A) with the hordes placed inside cell 2 at (180, 0) and (190, 0), the roll passes at 23 (24 -> 23)
 	CHECK(frame == 23);
 	CHECK(AISpecialPowerUpdate::stats().executedByType[44] == 1);
 	REQUIRE(necro->getTeam());
@@ -1497,6 +1503,8 @@ TEST_CASE("RAI-POW-2: STRUCTURE_BREAKER_PREF_WALLS (RW 0x9E7942) takes the neare
 	a.logic->destroyObject(wall);
 	a.advance(1);
 	CHECK(walls->decideNow() == false);
+	CHECK(walls->proposedLocationForTest().x == clusterCenter.x);
+	CHECK(walls->proposedLocationForTest().y == clusterCenter.y);
 	// the fallback's candidate exists: the far walls are one cluster whose centre is the grown midpoint (the STRUCTURE_BREAKER test pins its arithmetic)
 	const AIPositionSampler::Group *cluster = nullptr;
 	for (const AIPositionSampler::Group &c : record->positions().groups())
@@ -1509,11 +1517,15 @@ TEST_CASE("RAI-POW-2: STRUCTURE_BREAKER_PREF_WALLS (RW 0x9E7942) takes the neare
 	REQUIRE(cluster);
 	CHECK(cluster->center.x == clusterCenter.x);
 	CHECK(cluster->center.y == clusterCenter.y);
-	// with a busy unit but no wall within 500 the same fallback runs (the wall is gone)
-	Object *mine2 = a.make("GondorFighterHorde", a.ai, 0.0f, 40.0f);
-	Object *theirs2 = a.make("GondorFighterHorde", a.human, 60.0f, 40.0f);
+	// with a busy unit but no wall within 500 the same fallback runs (the wall is gone; (0, -40) keeps far2 at (-420, 300) 540.4 > 500 away,
+	// whereas (0, +40) placed mine2 494.0 < 500 from far2 so RW 0x9E7942 hit far2 instead of falling back)
+	Object *mine2 = a.make("GondorFighterHorde", a.ai, 0.0f, -40.0f);
+	Object *theirs2 = a.make("GondorFighterHorde", a.human, 60.0f, -40.0f);
+	REQUIRE(distance2D(*mine2->getPosition(), *far2->getPosition()) > 500.0f); // tolerance: keeps far2 outside RW 0x9E7942's 500-unit wall scan
 	REQUIRE(mine2->getAIUpdateInterface()->aiAttackObject(theirs2, CMD_FROM_PLAYER));
 	CHECK(walls->decideNow() == false);
+	CHECK(walls->proposedLocationForTest().x == clusterCenter.x);
+	CHECK(walls->proposedLocationForTest().y == clusterCenter.y);
 }
 
 TEST_CASE("RAI-POW-2: STRUCTURE_BASEKILL (RW 0x9E6EF4) takes an enemy DOZER_FACTORY within 500, else refuses while the enemy still lists one")

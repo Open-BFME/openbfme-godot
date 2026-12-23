@@ -152,6 +152,23 @@ bool MapScriptSetup::loadLibrary(ArchiveFileSystem &fs, const std::string &path,
 	return true;
 }
 
+bool MapScriptSetup::buildMusic(ArchiveFileSystem &fs, const std::string &libraryName, std::string *error)
+{
+	m_music = ScriptEngine::SideScripts();
+	std::string path = libraryName;
+	if (path.size() >= 2 && path.front() == '"' && path.back() == '"')
+	{
+		path = path.substr(1, path.size() - 2);
+	}
+	if (path.empty())
+	{
+		m_notes.push_back("AudioSettings MusicScriptLibraryName is empty: no music scripts (RW 0x73173A)");
+		return true;
+	}
+	std::set<std::string> loaded;
+	return loadLibraryList(fs, { path }, m_music, loaded, 0, error);
+}
+
 bool MapScriptSetup::build(ArchiveFileSystem &fs, const SkirmishAIStore &aiStore, const SidesList &sides, const LoadedMap &map,
 	const std::set<std::string> &droppedMapSides, const std::vector<std::string> &aiTypes, std::string *error)
 {

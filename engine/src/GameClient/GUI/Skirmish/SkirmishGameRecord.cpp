@@ -180,7 +180,8 @@ std::string SkirmishGameInfoToString(const SkirmishGameInfo &info, int gameMode)
 		else if (slot.isAI())
 		{
 			// RW 0x802603 .. 0x802620: 2 E, 3 M, 4 H, any other computer B
-			const char c = slot.state == SLOT_EASY_AI ? 'E' : slot.state == SLOT_MED_AI ? 'M' : slot.state == SLOT_HARD_AI ? 'H' : 'B';
+			// OpenBFME (Commander v2): C a commander, which no retail record has
+			const char c = slot.isCommander() ? 'C' : slot.state == SLOT_EASY_AI ? 'E' : slot.state == SLOT_MED_AI ? 'M' : slot.state == SLOT_HARD_AI ? 'H' : 'B';
 			out += format("C%c,%d,%d,%d,%d,%d,%d:", c, slot.color, slot.playerTemplate, slot.startPos, slot.teamNumber, slot.handicap, 0); // lane OWNERFIX-2: + 0x20
 		}
 		else if (slot.state == SLOT_OPEN)
@@ -352,7 +353,7 @@ bool ParseSkirmishGameInfo(const std::string &text, const SkirmishGameRecordLimi
 					}
 					case 'C':
 					{
-						// C<E|M|H|B>,colour,template,start,team,+0x20,hero
+						// C<E|M|H|B|C>,colour,template,start,team,+0x20,hero
 						if (f.size() < 7 || f[0].size() < 2)
 						{
 							return fail(slotText + ": a computer record of " + std::to_string(f.size()) + " fields");
@@ -364,6 +365,7 @@ bool ParseSkirmishGameInfo(const std::string &text, const SkirmishGameRecordLimi
 							case 'M': slot.state = SLOT_MED_AI; break;
 							case 'H': slot.state = SLOT_HARD_AI; break;
 							case 'B': slot.state = SLOT_BRUTAL_AI; break;
+							case 'C': slot.state = SLOT_COMMANDER_AI; break;
 							default: return fail(slotText + ": no computer level '" + f[0].substr(1, 1) + "'");
 						}
 						slot.accepted = true;

@@ -724,11 +724,25 @@ Dictionary GameWorld::setup(const Ref<RetailFileSystem> &fs)
 			result["seconds"] = timing::elapsedSeconds(t0);
 			result["templates"] = (int64_t)m_world->things().templateCount();
 			result["factions"] = (int64_t)m_world->setupPlayerTemplates().playableSideIndices().size();
-			if (!IniSkirmishSetupSource::loadMapCache(*fs->archive_fs(), m_mapCache, &error))
+			UserMapCache::Report userMaps;
+			if (!IniSkirmishSetupSource::loadMapCache(*fs->archive_fs(), m_mapCache, &error, &userMaps))
 			{
 				errors.push_back(toGodot("map cache: " + error));
 				m_world.reset();
 			}
+			// issue #627 (S-5160): the user maps listed with the official ones, and every user map that could not be listed, by path and reason
+			Dictionary userMapReport;
+			Array userMapProblems;
+			for (const std::string &problem : userMaps.problems)
+			{
+				userMapProblems.push_back(toGodot(problem));
+				UtilityFunctions::print("GameWorld: user maps: ", toGodot(problem));
+			}
+			userMapReport["folder"] = toGodot(userMaps.folder);
+			userMapReport["cached"] = (int64_t)userMaps.cached;
+			userMapReport["rebuilt"] = (int64_t)userMaps.rebuilt;
+			userMapReport["problems"] = userMapProblems;
+			result["user_maps"] = userMapReport;
 			m_settings.reset(new GameLogicSettings());
 			if (!GameLogicSettingsLoader::load(*fs->archive_fs(), *m_settings, &error))
 			{

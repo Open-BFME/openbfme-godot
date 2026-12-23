@@ -7,6 +7,7 @@
 
 // Local 174: RW 0x8B2BFD (DetachableRiderUpdateModuleData ??1DetachableRiderUpdateModuleData@@UAE@XZ); RW 0x8B252B (DetachableRiderUpdateModuleData base dtor)
 #include "GameLogic/Module/DetachableRiderUpdate.h"
+#include "GameLogic/Module/RunOffMapBehavior.h"
 
 #include "Common/AsciiString.h"
 #include "Common/INIException.h"
@@ -153,14 +154,7 @@ const FieldParse kDetachableRiderBodyFieldParse[] = {
 #undef DRB_UM_NAMES
 #undef DRB_UM_OFF
 #undef DRB_OFF
-
-const char kRunOffMapStop[] =
-	"[S-6014] DetachableRiderUpdate: a riderless flee calls Object::runOffMapOrDie (RW 0x699282); the port kills (its RW 0x699325 "
-	"branch, kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL)). Not ported: the run off the map when a module offers the run-off-map "
-	"interface (vslot 0x8C; RunOffMapBehavior is unported) and the kill credit to the last damage's source (RW 0x6992D5 -> RW 0x6955BC)";
 } // namespace
-
-const char *DetachableRiderUpdate::runOffMapStopLine() { return kRunOffMapStop; }
 
 // RW 0x8B2FC3 / DONOR BFME2 0x4AEF05 (DetachableRiderUpdateBuildFieldParse.cpp)
 void DetachableRiderUpdateModuleData::buildFieldParse(MultiIniFieldParse &p)
@@ -291,8 +285,7 @@ UpdateSleepTime DetachableRiderUpdate::update()
 						{
 							if (member)
 							{
-								logic.noteStop(kRunOffMapStop);
-								member->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL); // RW 0x8B2F37 -> RW 0x699282 (its kill branch RW 0x699325, S-6014)
+								RunOffMapBehavior::runOffMapOrDie(*member); // RW 0x8B2F37 -> RW 0x699282
 							}
 						}
 					}
@@ -300,8 +293,7 @@ UpdateSleepTime DetachableRiderUpdate::update()
 			}
 			else
 			{
-				logic.noteStop(kRunOffMapStop);
-				obj->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL); // RW 0x8B2F45 -> RW 0x699282 (its kill branch RW 0x699325, S-6014)
+				RunOffMapBehavior::runOffMapOrDie(*obj); // RW 0x8B2F45 -> RW 0x699282
 			}
 		}
 	}

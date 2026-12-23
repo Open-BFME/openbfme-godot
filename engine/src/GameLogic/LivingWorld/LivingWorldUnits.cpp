@@ -220,7 +220,7 @@ UnitInfo buildUnitInfo(const ThingFactory &things, const ExperienceLevelSystem *
 		}
 		for (const ThingTemplate::Nugget &n : tt->behaviorModules().nuggets())
 		{
-			if (n.name == "HordeContain" || n.name == "HorseHordeContain")
+			if (n.name == "HordeContain" || n.name == "HorseHordeContain" || n.name == "AODHordeContain")
 			{
 				u.horde = true;
 				const HordeContainBehaviorData *data = dynamic_cast<const HordeContainBehaviorData *>(n.data.get());

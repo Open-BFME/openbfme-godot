@@ -112,6 +112,7 @@ void Player::init(const PlayerTemplate *pt, std::uint32_t defaultStartingCash)
 	m_nightColor = 0;
 	m_skirmishDifficulty = -1;
 	m_handicap = 0;
+	m_commander = false;
 	m_colorExplicit = false;
 	m_unitsShouldHunt = false; // RW 0x6B0401: + 0x35D cleared by the init (lane DECOMP-2, Sol's review)
 	// RW 0x6B03DE / 0x6B03E5: + 0x358 (units) and + 0x359 (structures) may be built; setPlayerType, called after the init (Player::initFromDict RW 0x6B0866
@@ -130,6 +131,7 @@ void Player::init(const PlayerTemplate *pt, std::uint32_t defaultStartingCash)
 	m_upgradesCompleted = UpgradeMaskType{};
 	m_costModifiers.clear();
 	m_upgradeDiscounts.clear();
+	m_spellRechargeModifierCount = 0;
 	m_heroes.clear(); // HERO-1: the list is filled at the game start (RW 0x6B16EC)
 	resetAIPlayerRepair(); // LOCAL-94: RW AIPlayer::init (RW 0x8F83F9)
 	resetAITeamSeconds();  // SET_BASE_CONSTRUCTION_SPEED: a new game's AIPlayer has no script value (RW 0x8F7F2B)
@@ -322,6 +324,10 @@ void Player::crc(StateHasher &h) const
 			h.addString(n);
 		}
 		h.addFloat(d.current);
+	}
+	if (m_spellRechargeModifierCount != 0)
+	{
+		h.addI32(m_spellRechargeModifierCount);
 	}
 	h.addU32(m_defaultTeam ? m_defaultTeam->getID() : 0u);
 	h.addU32((std::uint32_t)m_playerRelations.size());
@@ -788,10 +794,10 @@ void Player::checkLoadedIndices(int playerCount) const
 
 void Player::xfer(Xfer &x, TeamFactory &teams)
 {
-	// Version 2 adds ResourceGatheringManager, 3 the AIPlayer repair queue, 4 light points and 5 AI team seconds.
+	// Version 2 adds ResourceGatheringManager, 3 the AIPlayer repair queue, 4 light points, 5 AI team seconds, and 6 spell recharge modifier count.
 	// Write the lowest version that holds the player's state.
-	const std::uint8_t saveVer = m_aiTeamSecondsSet ? 5 : (!m_lightPoints.isUntouched() ? 4 : (!isAIPlayerRepairUntouched() ? 3 : 2));
-	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 5 : saveVer) };
+	const std::uint8_t saveVer = (m_spellRechargeModifierCount != 0) ? 6 : (m_aiTeamSecondsSet ? 5 : (!m_lightPoints.isUntouched() ? 4 : (!isAIPlayerRepairUntouched() ? 3 : 2)));
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() ? 6 : saveVer) };
 	x.xferVersion(v);
 	// the identity the START made: checked, never overwritten
 	std::int32_t index = m_index;
@@ -999,6 +1005,15 @@ void Player::xfer(Xfer &x, TeamFactory &teams)
 	else if (x.isLoading())
 	{
 		resetAITeamSeconds(); // a version 2 .. 4 snapshot predates SET_BASE_CONSTRUCTION_SPEED
+	}
+	if (v.current >= 6)
+	{
+		x.xferInt(&m_spellRechargeModifierCount);
+		SnapshotXfer::checkRange(m_spellRechargeModifierCount, 0, 0x7FFFFFFF, "player '" + m_name + "': spellRechargeModifierCount");
+	}
+	else if (x.isLoading())
+	{
+		m_spellRechargeModifierCount = 0;
 	}
 }
 

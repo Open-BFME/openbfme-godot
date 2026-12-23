@@ -13,6 +13,7 @@
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+#include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -32,6 +33,7 @@ void GameLogicDispatch::attach(CommandList &list)
 	{
 		throw std::logic_error("GameLogicDispatch: GameLogic has no `commandList` phase row to install into");
 	}
+	m_logic.skirmishAI().commanders().setSink([this](const GameMessage &m) { dispatch(m); });
 }
 
 bool GameLogicDispatch::executedHere(int type)

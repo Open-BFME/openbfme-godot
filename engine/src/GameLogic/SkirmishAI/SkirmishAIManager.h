@@ -40,6 +40,7 @@
 
 #include "Common/NameKeyGenerator.h"
 #include "GameLogic/SkirmishAI/AIBaseBuilder.h"
+#include "GameLogic/SkirmishAI/AICommander.h"
 #include "GameLogic/SkirmishAI/AIStatCollector.h"
 #include "GameLogic/SkirmishAI/AITacticalAI.h"
 
@@ -129,7 +130,7 @@ struct AISkirmishGroup
 class SkirmishAIManager
 {
 public:
-	explicit SkirmishAIManager(GameLogic &logic) : m_logic(logic) {}
+	explicit SkirmishAIManager(GameLogic &logic) : m_commanders(logic), m_logic(logic) {}
 
 	// the data of this game's world (Default\SkirmishAIData.ini): set before newGame; null = the AI cannot start (reported, never a default)
 	void setStore(const SkirmishAIStore *store) { m_store = store; }
@@ -255,8 +256,12 @@ public:
 	// AnyTypeTemplateDisabledSlots list (manager + 0x970), for the bases a SimpleExpansion adds (RW 0x9B5020 -> RW 0x90D3C7)
 	const std::string &mapFileName() const { return m_mapFileName; }
 	std::vector<std::string> &errors() { return m_errors; }
+	// OpenBFME (Commander v2): the computer players that play by a human's rules; empty in every game without one
+	AICommanders &commanders() { return m_commanders; }
+	const AICommanders &commanders() const { return m_commanders; }
 
 private:
+	AICommanders m_commanders;
 	std::uint32_t m_attackedAtIds = 0;
 	std::uint32_t m_expansionHeuristicFrames = 0;
 	std::string m_mapFileName;

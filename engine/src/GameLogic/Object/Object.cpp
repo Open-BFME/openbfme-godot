@@ -2892,8 +2892,11 @@ void Object::xfer(Xfer &x)
 	// lane BFME2CAMP1: version 2 adds the campaign carry-over bit (Object + 0x458 bit 4). Lane THREATLEVEL-1: version 3 the script threat cache (+ 0x464 /
 	// + 0x468), written only once a refresh armed it (every other object keeps version 2's block)
 	// lane VISIONDEF-1: version 4 the vision ground reference (+ 0x1C4), written only once set (every other object keeps version 2's or 3's block)
+	// version 5 the formation a horde switched to (the template whose HordeContain it carries), written only while it is not its own template's
 	const bool threatArmed = m_scriptThreatDeadline != 0 || m_scriptThreat != 0.0f;
-	XferVersion version{ 1, (std::uint8_t)(x.isLoading() || m_visionGroundRef != 0.0f ? 4 : threatArmed ? 3 : 2) };
+	const HordeContain *horde = x.isLoading() ? nullptr : dynamic_cast<const HordeContain *>(getContain());
+	const ThingTemplate *formation = horde ? horde->swappedFormation() : nullptr;
+	XferVersion version{ 1, (std::uint8_t)(x.isLoading() || formation ? 5 : m_visionGroundRef != 0.0f ? 4 : threatArmed ? 3 : 2) };
 	x.xferVersion(version);
 	// a load never reads its destination: the save-side values are built from the members only when saving (SAVES.md, rules for xfer authors)
 	const bool saving = !x.isLoading();
@@ -3015,6 +3018,14 @@ void Object::xfer(Xfer &x)
 	else if (x.isLoading())
 	{
 		m_visionGroundRef = 0.0f;
+	}
+	if (version.current >= 5)
+	{
+		SnapshotXfer::thingTemplate(x, m_logic, formation);
+		if (x.isLoading() && formation)
+		{
+			HordeContain::loadFormation(*this, *formation); // before the modules below: their tags and blocks are the switched formation's
+		}
 	}
 	x.xferBool(&m_scriptSelectable);
 	x.xferBool(&m_masked); // lane MODCOMPAT-MOD1: RW + 0x459 bit 1

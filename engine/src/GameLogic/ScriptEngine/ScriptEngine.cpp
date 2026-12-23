@@ -36,6 +36,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
+#include <map>
+#include <set>
 #include <stdexcept>
 
 namespace
@@ -136,6 +139,8 @@ void ScriptEngine::reset()
 {
 	m_loaded = false;
 	m_firstUpdate = true;
+	m_musicSide = -1;
+	m_musicLists.clear();
 	m_gameDifficulty = 1;                  // lane CAMP-1H: RW 0x609851 (+ 0x1A5C4 = 1)
 	m_objectsReceiveDifficultyBonus = true; // lane CAMP-1H: RW 0x609857 (+ 0x1A5D5 = 1)
 	m_frameObjectCountChanged = 0;          // lane SKIRMISH-VALUE: RW 0x609750 (+ 0x1A25C = 0)
@@ -253,7 +258,7 @@ void ScriptEngine::buildGroup(const std::vector<ScriptItem> &items, const std::s
 }
 
 void ScriptEngine::newGame(const std::vector<SideScripts> &sides, const std::vector<TriggerArea> *triggers, const std::vector<NamedCamera> *cameras,
-	bool warOfTheRing)
+	bool warOfTheRing, const std::vector<const ScriptList *> &musicLists)
 {
 	reset();
 	m_triggers = triggers;
@@ -272,6 +277,24 @@ void ScriptEngine::newGame(const std::vector<SideScripts> &sides, const std::vec
 		}
 	}
 	m_stats.sides = m_sides.size();
+	// RW 0x73173A (BFME2 0x72FD8E): the music library belongs to the first side whose playerName is empty (none: no music)
+	for (size_t i = 0; i < m_sides.size() && !musicLists.empty() && m_musicSide < 0; ++i)
+	{
+		if (m_sides[i].name.empty())
+		{
+			m_musicSide = (int)i;
+			m_musicLists = musicLists;
+		}
+	}
+	for (size_t i = 0; i < m_sides.size(); ++i)
+	{
+		std::set<std::string> named;
+		firstEvaluationFrames(sides[i].lists, &m_sides[i].root, named);
+		if ((int)i == m_musicSide)
+		{
+			firstEvaluationFrames(m_musicLists, nullptr, named);
+		}
+	}
 	m_loaded = true;
 	// lane TEAMEVENTS-1: from now on a new team runs its production-condition actions at once; the teams made before the scripts existed (see
 	// TeamFactory::setCreateActionsHook) run theirs now, in creation order
@@ -281,6 +304,166 @@ void ScriptEngine::newGame(const std::vector<SideScripts> &sides, const std::vec
 	for (TeamPrototype *proto : teams.takePendingCreateActions())
 	{
 		runTeamCreateActions(*proto);
+	}
+}
+
+// RW 0x607630 (ScriptEngine::newMap; BFME2 0x6062A8 is the per-script part, the same) walks each side's script name index: file order, every group depth, the first script of a name only (RW 0x7B72C3).
+// RW 0x605E03 (checkConditionsForTeamNames) per script: DelayEvaluationSeconds (+ 0x20) < 1 -> + 0x3C = 0; else a draw of 0 .. 2 *
+// LOGICFRAMES_PER_SECOND (line 0xAB4), in a War of the Ring game (RW 0x5DC46C) 0 .. the seconds (line 0xAB9). `root` null: the draws alone.
+// `named` is shared across the side's own lists and its music library (retail holds one name index per side).
+void ScriptEngine::firstEvaluationFrames(const std::vector<const ScriptList *> &lists, RGroup *root, std::set<std::string> &named)
+{
+	std::map<const Script *, RScript *> runtime;
+	std::vector<RGroup *> groups;
+	if (root)
+	{
+		groups.push_back(root);
+	}
+	while (!groups.empty())
+	{
+		RGroup *g = groups.back();
+		groups.pop_back();
+		for (const std::unique_ptr<RScript> &s : g->scripts)
+		{
+			runtime[s->def] = s.get();
+		}
+		for (const std::unique_ptr<RGroup> &c : g->groups)
+		{
+			groups.push_back(c.get());
+		}
+	}
+	const std::function<void(const std::vector<ScriptItem> &)> walk = [&](const std::vector<ScriptItem> &items) {
+		for (const ScriptItem &it : items)
+		{
+			if (it.group)
+			{
+				walk(it.group->items);
+				continue;
+			}
+			if (!it.script || !named.insert(it.script->name).second || it.script->delayEvaluationSeconds < 1)
+			{
+				continue;
+			}
+			const int frame = m_warOfTheRing ? m_logic.random().getValue(0, it.script->delayEvaluationSeconds, "ScriptEngine.cpp", 0xAB9)
+											 : m_logic.random().getValue(0, 2 * LOGICFRAMES_PER_SECOND, "ScriptEngine.cpp", 0xAB4);
+			const auto found = runtime.find(it.script.get());
+			if (found != runtime.end())
+			{
+				found->second->frameToEvaluateAt = (UnsignedInt)frame;
+			}
+		}
+	};
+	for (const ScriptList *list : lists)
+	{
+		if (list)
+		{
+			walk(list->items);
+		}
+	}
+}
+
+// The music library's start script runs in the logic's first script update and sets one timer from the logic generator (SET_RANDOM_MSEC_TIMER, RW 0x609092);
+// its other choices draw the client's (SET_COUNTER_TO_CLIENT_RANDOM_VALUE). The value is the client's concern, the draw every peer's.
+// Walks active immediate non-subroutine scripts in RW 0x60A377 / 0x60BCE5 order (scripts before child groups), following CALL_SUBROUTINE into active
+// subroutines (in retail Music_MusicScripts_Single.map, ___MusicScript_InitController calls ___MusicScript_PhaseInit which runs SET_RANDOM_MSEC_TIMER 600..900).
+// Conditions are not evaluated here (S-711).
+void ScriptEngine::musicStartDraws()
+{
+	std::map<std::string, const Script *> scriptsByName;
+	std::map<std::string, const ScriptGroup *> groupsByName;
+	const std::function<void(const std::vector<ScriptItem> &)> index = [&](const std::vector<ScriptItem> &items) {
+		for (const ScriptItem &it : items)
+		{
+			if (it.group)
+			{
+				groupsByName.emplace(it.group->name, it.group.get());
+				index(it.group->items);
+			}
+			else if (it.script)
+			{
+				scriptsByName.emplace(it.script->name, it.script.get());
+			}
+		}
+	};
+	for (const ScriptList *list : m_musicLists)
+	{
+		if (list)
+		{
+			index(list->items);
+		}
+	}
+	const auto allowedDifficulty = [&](const Script &s) {
+		int difficulty = m_gameDifficulty;
+		if (m_currentPlayer && m_currentPlayer->isSkirmishAI() && m_currentPlayer->getSkirmishDifficulty() >= 0)
+		{
+			difficulty = m_currentPlayer->getSkirmishDifficulty();
+		}
+		if (difficulty == 0)
+		{
+			return s.easy;
+		}
+		if (difficulty == 1)
+		{
+			return s.normal;
+		}
+		if (difficulty > 1 && difficulty < 4)
+		{
+			return s.hard;
+		}
+		return true;
+	};
+	std::set<const Script *> visitedScripts;
+	std::set<const ScriptGroup *> visitedGroups;
+	std::function<void(const Script &)> runScript;
+	const std::function<void(const std::vector<ScriptItem> &)> walk = [&](const std::vector<ScriptItem> &items) {
+		for (const ScriptItem &it : items)
+		{
+			if (it.script && !it.script->isSubroutine && it.script->delayEvaluationSeconds <= 0)
+			{
+				runScript(*it.script);
+			}
+		}
+		for (const ScriptItem &it : items)
+		{
+			if (it.group && it.group->isActive && !it.group->isSubroutine)
+			{
+				walk(it.group->items);
+			}
+		}
+	};
+	runScript = [&](const Script &s) {
+		if (!s.isActive || !allowedDifficulty(s) || !visitedScripts.insert(&s).second)
+		{
+			return;
+		}
+		for (const ScriptActionRec &a : s.actions)
+		{
+			if (a.resolved == ACT_SET_RANDOM_MSEC_TIMER)
+			{
+				m_logic.random().getValue(SimMath::cvttss2si(param(a.params, 1).realValue), SimMath::cvttss2si(param(a.params, 2).realValue), "ScriptEngine.cpp", 0x9FC);
+			}
+			else if (a.resolved == ACT_CALL_SUBROUTINE)
+			{
+				const std::string target = qualify(param(a.params, 0).stringValue).second;
+				const auto gi = groupsByName.find(target);
+				if (gi != groupsByName.end() && gi->second->isSubroutine && gi->second->isActive && visitedGroups.insert(gi->second).second)
+				{
+					walk(gi->second->items);
+				}
+				const auto si = scriptsByName.find(target);
+				if (si != scriptsByName.end() && si->second->isSubroutine)
+				{
+					runScript(*si->second);
+				}
+			}
+		}
+	};
+	for (const ScriptList *list : m_musicLists)
+	{
+		if (list)
+		{
+			walk(list->items);
+		}
 	}
 }
 
@@ -782,6 +965,7 @@ void ScriptEngine::update()
 		return;
 	}
 	// RW 0x60CC67 runs unless the War of the Ring per-player gate says no (not ported: a War of the Ring battle runs every frame here, S-1185)
+	const bool firstUpdate = m_firstUpdate;
 	if (m_firstUpdate)
 	{
 		// RW 0x60A3CB (createNamedCache): the cache is rebuilt from the live objects in object list order, so objects named before the game's scripts
@@ -814,6 +998,10 @@ void ScriptEngine::update()
 		}
 		executeScripts(m_sides[i].root.scripts);
 		executeGroups(m_sides[i].root.groups);
+		if (firstUpdate && (int)i == m_musicSide)
+		{
+			musicStartDraws();
+		}
 		m_currentPlayer = nullptr;
 		m_currentSide.clear();
 	}
@@ -2790,7 +2978,8 @@ std::vector<std::string> ScriptEngine::stopLines()
 		"[S-1183] map scripts: a script with a condition team does not run once per team member",
 		"[S-1184] map scripts: SET_COUNTER_TO_CLIENT_RANDOM_VALUE keeps its low bound (retail draws the client generator RW 0x6D32E4 inside the logic)",
 		"[S-1185] map scripts: the War of the Ring per-player gate and RW 0x862535 are not ported (lane CAMP-1H: the team states, RW 0x6A8541, run); sequential scripts run "
-		"(lane SCRIPT-2) without the wait actions' sequential interface (they pass at once) and the AI busy flag + 0x3CA",
+		"(lane SCRIPT-2) without the wait actions' sequential interface (they pass at once) and the AI busy flag + 0x3CA; a War of the Ring battle runs with the ordinary game's template masks and "
+		"first evaluation draws",
 		"[S-1186] map scripts: the AI orders without an AI state here run as stand-ins: the attack-follow waypoint orders march (attack move) to the end of "
 		"the path along each waypoint's first link, the face orders turn at once; the AI recruiting flag is not ported, nor a group "
 		"attack's firing passengers and giant birds (lane SCRIPT-3: hunt, attitude, the group attack and the waypoint path states are ported, S-1188 / S-1189); "

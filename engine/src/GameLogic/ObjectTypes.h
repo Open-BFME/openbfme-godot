@@ -25,6 +25,11 @@ enum
 	INVALID_ID = 0 ///< ZH GameCommon.h: no object has id 0
 };
 
+// The four fixed stand-in ids for the tree buffer's trees (RW 0x62F397 / BFME2 0x646422), allocated outside GameLogic's counter
+inline constexpr ObjectID kFirstTreeObjectID = (ObjectID)0x5F5E0FC;
+inline constexpr unsigned kTreeObjectIDCount = 4;
+inline bool isTreeObjectID(ObjectID id) { return id >= kFirstTreeObjectID && id < kFirstTreeObjectID + kTreeObjectIDCount; }
+
 typedef std::uint32_t UnsignedInt;
 
 // the same typedefs as GameLogic/BitFlags.h (a repeated identical typedef is legal; that header cannot be included next to

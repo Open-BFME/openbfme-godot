@@ -413,7 +413,8 @@ TEST_CASE("logic retail: a skirmish map loads as live objects with lobby slots; 
 	{
 		std::printf("  stop: %s\n", st.c_str());
 	}
-	CHECK(a.loop.created == 175); // MAPOBJ-1's classification of this map (the MAP-1 survey counts 1209 objects, 175 full ones)
+	// pin: accuracy/game-start: GenericAIObjectType = 0 resolves to WallHubTemplate (RW 0x70EF74), adding the map's 16 wall hub markers (175 -> 191)
+	CHECK(a.loop.created == 191);
 	CHECK(a.loop.hordes == 0);
 	// the lobby slots took over the map's Player_N sides: faction, money (the faction's or the game's), colour and relationships
 	REQUIRE(a.playerSummary.size() == 15);
@@ -788,7 +789,8 @@ TEST_CASE("logic retail: LiveGame ticks the logic on retail's clock, independent
 	// the report carries every stop of every layer and the load-time facts
 	CHECK(rep.map == "map mp fall back 4p");
 	CHECK(rep.loop.created == rep.classifiedFull);
-	CHECK(rep.classifiedFull == 175);
+	// pin: accuracy/game-start: GenericAIObjectType = 0 resolves to WallHubTemplate (RW 0x70EF74), adding the map's 16 wall hub markers (175 -> 191)
+	CHECK(rep.classifiedFull == 191);
 	CHECK(rep.clientOnlyObjects > 500);
 	CHECK(rep.logic.objects == rep.loop.created + rep.loop.contained + rep.spellBooks + spawnedObjects); // SPELL-1: the lobby players' spell books; MOD-4: spawns
 	CHECK(spawnedObjects > 0);

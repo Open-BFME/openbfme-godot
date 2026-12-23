@@ -61,6 +61,10 @@ public:
 	// `camera`, which must be the TacticalView this input was built with and outlive the input. Without it the view is whatever the device layer fills in (a test's PinholeView).
 	void attachCamera(TacticalCamera &camera);
 	TacticalCamera *camera() { return m_camera; }
+	// lane KEYBIND-1 (issue #259; not retail): the player's key bindings (OpenBFMEKeys.ini, GameClient/KeyBindings.h) the LookAt translator's camera
+	// keys follow, now and after attachCamera; the defaults until set
+	void setKeyBindings(const KeyBindings &keys);
+	const KeyBindings &keyBindings() const { return m_keys; }
 	LookAtTranslator *lookAt() { return m_lookAt.get(); }
 	// One client frame of the camera (30 a second, RW 0x64849E: the LookAt tick, then the view's update). `nowMs` is the clock of the edge scroll ramp.
 	void cameraFrame(unsigned nowMs, bool gamePaused = false);
@@ -124,6 +128,7 @@ private:
 	HotKeyTranslator m_hotKey; // lane INPUT-1
 	TacticalCamera *m_camera = nullptr;
 	std::unique_ptr<LookAtTranslator> m_lookAt;
+	KeyBindings m_keys; // lane KEYBIND-1
 	bool m_keyDown[256] = {}; // lane BACKLOG3
 	bool m_ignoreLeftUp = false, m_ignoreRightUp = false, m_ignoreMiddleUp = false;
 	unsigned long long m_sent = 0;

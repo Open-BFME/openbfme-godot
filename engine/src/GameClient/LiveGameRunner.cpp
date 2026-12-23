@@ -286,7 +286,7 @@ int LiveGame::presentedObjectPosition(ObjectID id, Coord3D &position) const
 		position = rec->position;
 		return 1;
 	}
-	return id >= snap->nextObjectId ? -1 : 0; // ids only grow: below the snapshot's next id and absent means gone (also the highest id destroyed)
+	return (id >= snap->nextObjectId && !GameLogic::isTreeObjectID(id)) ? -1 : 0; // ids only grow: below the snapshot's next id (or a fixed tree id) and absent means gone
 }
 
 std::shared_ptr<const LogicSnapshot> LiveGame::latestSnapshot() const

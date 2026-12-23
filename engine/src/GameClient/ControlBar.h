@@ -25,31 +25,16 @@
 #include "GameClient/ControlBarCommands.h"
 #include "GameClient/ControlBarScheme.h"
 #include "GameClient/HudContext.h"
+#include "GameLogic/CommandAvailability.h"
 #include "GameLogic/ObjectTypes.h"
 
 #include <map>
 
 class Player;
 class ProductionUpdateInterface;
-class SpecialPowerTemplate;
 struct HeroRecord;
 #include <string>
 #include <vector>
-
-enum class ButtonState
-{
-	Hidden,     ///< no button in the slot, or not offered (Buildable = No)
-	Enabled,
-	Restricted, ///< shown, cannot be used now (prerequisites, queue full, maxed out, factory disabled, not ported)
-	CantAfford,
-	NotReady,   ///< cooling down (not ported: special powers)
-	Active,     ///< a toggle that is on
-	// lane HUD-7: RotWK's availability 8 (RW 0x9431A6): an upgrade the player or object has or is researching (PLAYER_UPGRADE, OBJECT_UPGRADE, CASTLE_UPGRADE).
-	// updateContextCommand (RW 0x943C1F .. 0x943C46) disables the window and sets the status 0x80000000 and 0x01000000, which the command button clip shows as
-	// "_cantAfford" (RW 0x9D2C31: a disabled window with 0x01000000 -> state 3 of the table RW 0xC8CAF8). Unlike availability 0 it is never hidden by
-	// HIDE_WHILE_DISABLED (RW 0x943B39 tests 0 only), and a press reaches processCommandUI as for a _cantAfford clip
-	Purchased
-};
 
 struct ControlBarButton
 {
@@ -205,8 +190,6 @@ public:
 
 private:
 	void setAttackWindowEnabled(bool enabled);
-	ButtonState evaluate(const CommandButton &b, Object &obj, bool &commandPointsShort, bool ignoreDisabled = false);
-	static const SpecialPowerTemplate *specialPowerOf(const CommandButton &b);
 	// lane FACT-C: the castle object of a castle member (its CastleMemberBehavior's castle id, module + 0x18; RW 0x943140 .. 0x94318E), or null
 	static Object *castleOfMember(Object &obj);
 	std::string heroRecordImage(const HeroRecord &r, const Player &player);

@@ -172,6 +172,8 @@ public:
 	// RW 0x698F06 -> the AI part: the unit is dead (its machine goes to AI_DEAD, its movers stop)
 	void onDie();
 	bool isAiInDeadState() const { return m_mover->isAiDead(); }
+	// RW 0x771726 (command 0x1D) -> acceptCommand -> privateGoProne (BFME2 0x00262F5E -> ProneUpdate::goProne)
+	void aiGoProne(const struct DamageInfo &damageInfo, CommandSourceType source);
 	// the AI module's fields the mood scan reads (the module data is raw: S-326)
 	struct CombatSettings
 	{
@@ -333,8 +335,10 @@ public:
 	// lane COMBINE-1 (GameLogic/AI/AICombineState.h): RW 0x770F43 aiCombine (AI command 0x45) -> RW 0x66AD2A -> AI vslot 0xC8 privateCombine RW 0x664533: with
 	// ActionManager::canCombine (RW 0x82C254) the machine is cleared, `other` is the goal, the source is kept and AICombineState (60) runs
 	void aiCombine(Object *other, CommandSourceType source);
-	// RW 0x881FF3: AI command 0x2E -> AI vslot 0x13C RW 0x66491A: nothing for an object that cannot move (RW 0x690E97); else state 20 (flee), not ported: counted (S-221)
+	// RW 0x881FF3: AI command 0x2E -> AI vslot 0x13C RW 0x66491A: nothing for an object that cannot move (RW 0x690E97); else the machine is cleared, the source kept, `from` the goal object and state 20 (AI_PANIC) runs, on success 21
 	void aiFleeFromObject(Object *from, CommandSourceType source);
+	// AI commands 0x38 / 0x41 (GameLogic/AI/AIRunOffMapState.h): to `pos`, then the object is destroyed (0x38) or dies (0x41)
+	void aiRunOffMap(const Coord3D &pos, bool dies, CommandSourceType source);
 
 	// ---- lane LUMBER1: the supply commands (GameLogic/AI/AIHarvest.h, GameLogic/AI/AIDock.h) ----
 	// RW 0x771655 aiHarvest (AI command 0x19) -> privateHarvest RW 0x664657: a mobile object goes to AI_HARVEST (47) with the position as its goal
@@ -591,7 +595,7 @@ public:
 	unsigned maxCowerTime() const { return m_maxCowerTime; }
 	// lane CASTLEAREA-1: AI vslot 0x180, the animal interface: the base answers null; AnimalAIUpdate's (RW 0x88C915) its + 0x4A8 interface, whose slot 0 (RW
 	// 0x881EEE) answers the module data's + 0x7C, AfraidOfCastles (field table RW 0xC04EE8, parseBool RW 0x42E558; the data constructor RW 0x64BB2C sets it to
-	// 1, and no retail INI sets it: natureunits.ini has it commented out). The rest of AnimalAIUpdate is not ported (S-222): the class runs as the base AI
+	// 1, and no retail INI sets it: natureunits.ini has it commented out). The rest of AnimalAIUpdate is AmbientAIUpdate
 	bool hasAnimalInterface() const { return m_animalInterface; }
 	bool animalAfraidOfCastles() const { return m_animalAfraidOfCastles; }
 	// RW 0x68E43B: the object's vision range (Object + 0x1B0, the template's VisionRange: S-1027) x (1 + the attribute modifier sum of type 16) x the height bonus

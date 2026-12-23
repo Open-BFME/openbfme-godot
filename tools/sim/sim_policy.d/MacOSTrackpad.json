@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GodotDevice/MacOSTrackpad.mm",
+  "reason": "forwards the macOS trackpad's rotate gesture to the HUD, which turns the client camera (InGameHudNode::trackpad_rotate): user input to the view only; issues no command and never touches simulation state"
+ }
+]

@@ -36,7 +36,6 @@
 #include <string>
 
 class Object;
-class ThingTemplate;
 
 enum class EvaluateType
 {
@@ -78,11 +77,9 @@ public:
 private:
 	bool selectionCanAttack();
 	bool selectionCanSetRallyPoint();
-	bool objectCanAttack(Object &obj);
 	// some selected object (or a member of a selected horde) has a weapon that damages the victim (WeaponSet::getAbleToUseWeaponAgainstTarget RW 0x6C8652's
 	// victim loop): false is RotWK's INVALID_SHOT
 	bool selectionCanDamage(Object &victim);
-	bool objectCanDamage(Object &obj, Object &victim);
 	int issueMove(Object *target, const Coord3D *pos, EvaluateType type);
 	// lane FACT-C: RW 0x81E147 (issueSpecialPowerCommand) and the GUI command branch of RW 0x81E60B (evaluateContextCommand) that calls it
 	int issueSpecialPower(const CommandButton &command, Object *target, const Coord3D *pos, EvaluateType type);
@@ -110,7 +107,6 @@ private:
 	ICoord2D m_rightAnchor{}, m_rightLift{};
 	int m_rightDown = 0, m_rightUp = 0;
 	bool m_rightDragged = false; // lane BUILD-5: RotWK CommandTranslator + 0x2C
-	std::map<const ThingTemplate *, bool> m_weaponCache;
 	std::map<std::string, unsigned> m_unportedMeta;
 	std::map<std::string, unsigned> m_clickOutcomes;
 	class Radar *m_radar = nullptr;
