@@ -151,8 +151,8 @@ void Pathfinder::classifyObjectFootprint(PathfindObject &obj, bool insert, bool 
 	}
 	// review of #63 (RW 0x936C68 .. 0x936C97): the wall flag of a WALK_ON_TOP_OF_WALL template is cleared by the object status CAN_NOT_WALK_ON (RW
 	// 0x44DDEC(0x4D)) unless the template is a WALL_UPGRADE (template + 0x11A bit 6), whose flag becomes the drawable's answer instead (RW 0x672F44: the OR
-	// of every draw module's vslot 0xDC). NOT PORTED (S-4840): that answer; the W3DModelDraw family's vtables (RW 0xBE3B78, 0xBE1AD0, 0xBE1E58) have a bare
-	// `ret` there (RW 0x63F3BF), so AL is the vtable address' low byte, nonzero: set, the KindOf's value kept here
+	// of every draw module's vslot 0xDC, for the W3DModelDraw family RW 0x4B582B / BFME2 0x4B5FD5: true once the draw module's WallBoundsMesh override, the
+	// string at draw + 0x260, is set). NOT PORTED (S-4840): that answer, as the override itself is not (S-1423); the KindOf's value is kept here
 	if (walkOnWall && !obj.isKindOf(PK_WALL_UPGRADE) && obj.cannotWalkOn())
 	{
 		walkOnWall = false;
@@ -160,6 +160,16 @@ void Pathfinder::classifyObjectFootprint(PathfindObject &obj, bool insert, bool 
 	if (obj.getHeightAboveTerrain() > 10.0f && !walkOnWall)
 	{
 		return; // don't add bounds that are up in the air
+	}
+	// #670: RW 0x936CB7 .. 0x936CDA (BFME2 0x93034C .. 0x93036F): an object with the wall flag and a drawable whose draw modules give no RaisedWallMesh surface
+	// (RW 0x6728A1 -> draw interface slot 0x94, RW 0x4BA4FF: module data + 0x110) has no footprint at all: only ClassifyWall runs (RW 0x9378A1), and the
+	// cells it does not take keep the terrain's type. PORTED ONLY for an object with none of the wall meshes, where ClassifyWall takes no cell
+	// (BlueMoutainBridge's model has none of those its INI names: its cells stay the clear ground under it). A wall piece with a top or a ramp but no
+	// RaisedWallMesh keeps its footprint here (S-4840): without it Helm's Deep's siege attacks change and a ram no longer reaches the wall.
+	// A WALL_UPGRADE is left out while its flag is not retail's (S-4840 above): without the override retail clears it and keeps the footprint
+	if (walkOnWall && !obj.isKindOf(PK_WALL_UPGRADE) && obj.hasWallDrawable() && !obj.getWallGeometry())
+	{
+		return;
 	}
 	internal_classifyObjectFootprint(obj, insert, walkOnWall, keepGateFlag);
 	if (insert && walkOnWall)
