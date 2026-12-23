@@ -580,7 +580,7 @@ TunnelContain	Behavior	ported
 
 UnitCrateCollide	Behavior	missing
 
-UnleashSpecialPower	Behavior	missing
+UnleashSpecialPower	Behavior	ported
 
 UnpauseSpecialPowerUpgrade	Behavior	ported
 
