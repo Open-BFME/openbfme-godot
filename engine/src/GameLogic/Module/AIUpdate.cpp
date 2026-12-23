@@ -2,6 +2,7 @@
 // See GameLogic/Module/AIUpdate.h for the sources and what is inference.
 
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/ProneUpdate.h"
 #include "GameLogic/AI/AIDock.h"
 #include "GameLogic/AI/AIHarvest.h"
 #include "GameLogic/Module/AmbientAIUpdate.h"
@@ -1053,6 +1054,25 @@ void AIUpdateInterface::aiMoveToPosition(const Coord3D &pos, CommandSourceType s
 	}
 	privateMoveToPosition(pos, source);
 	wakeUpNow();
+}
+
+void AIUpdateInterface::aiGoProne(const DamageInfo &damageInfo, CommandSourceType source)
+{
+	if (!acceptCommand(source, 0x1D))
+	{
+		return; // RW 0x667174 / 0x771726
+	}
+	if (Object *owner = getObject())
+	{
+		for (const std::unique_ptr<BehaviorModule> &mod : owner->modules())
+		{
+			if (auto *prone = dynamic_cast<ProneUpdate *>(mod.get()))
+			{
+				prone->goProne(damageInfo);
+				break;
+			}
+		}
+	}
 }
 
 void AIUpdateInterface::aiMoveToPositionEvenIfSleeping(const Coord3D &pos, CommandSourceType source)
