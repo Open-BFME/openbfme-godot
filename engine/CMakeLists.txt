@@ -55,7 +55,10 @@ if(MSVC)
             "$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,openbfme_tests>>:/PDBALTPATH:%_PDB%>"
             "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,openbfme_tests>:/DEBUG:NONE>"
             /INCREMENTAL:NO
-            "$<$<NOT:$<CONFIG:Debug>>:/OPT:REF>" "$<$<NOT:$<CONFIG:Debug>>:/OPT:ICF>")
+            "$<$<AND:$<NOT:$<CONFIG:Debug>>,$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,openbfme_tests>>>:/OPT:REF>"
+            "$<$<AND:$<NOT:$<CONFIG:Debug>>,$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,openbfme_tests>>>:/OPT:ICF>"
+            "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,openbfme_tests>:/OPT:NOREF>"
+            "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,openbfme_tests>:/OPT:NOICF>")
     else()
         add_compile_options(/Z7)
         add_link_options(/DEBUG:FULL /INCREMENTAL:NO "/PDBALTPATH:%_PDB%"
@@ -807,7 +810,7 @@ if(NOT WIN32)
 endif()
 
 # Shared simulation headers reach hundreds of test files. Save optimizer work
-# on MSVC CI cache misses while keeping the engine and relay in Release mode.
+# on CI cache misses while keeping the engine, GDExtension, and relay in Release mode.
 if(MSVC AND TARGET openbfme_tests AND "$ENV{OPENBFME_FAST_MSVC_TESTS}" STREQUAL "ON")
     get_target_property(_test_sources openbfme_tests SOURCES)
     foreach(_source IN LISTS _test_sources)
@@ -816,6 +819,18 @@ if(MSVC AND TARGET openbfme_tests AND "$ENV{OPENBFME_FAST_MSVC_TESTS}" STREQUAL 
         if(_relative MATCHES "^tests/test_.*[.]cpp$")
             set_property(SOURCE "${_source}" APPEND PROPERTY COMPILE_OPTIONS
                 "$<$<CONFIG:Release>:/Od>" "$<$<CONFIG:Release>:/Ob0>")
+        endif()
+    endforeach()
+endif()
+if((UNIX OR MINGW) AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT OPENBFME_COVERAGE
+   AND TARGET openbfme_tests AND "$ENV{OPENBFME_FAST_CI_TESTS}" STREQUAL "ON")
+    get_target_property(_test_sources openbfme_tests SOURCES)
+    foreach(_source IN LISTS _test_sources)
+        get_filename_component(_absolute "${_source}" ABSOLUTE)
+        file(RELATIVE_PATH _relative "${CMAKE_CURRENT_SOURCE_DIR}" "${_absolute}")
+        if(_relative MATCHES "^tests/test_.*[.]cpp$")
+            set_property(SOURCE "${_source}" APPEND PROPERTY COMPILE_OPTIONS
+                "$<$<CONFIG:Release>:-O1>")
         endif()
     endforeach()
 endif()
