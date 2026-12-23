@@ -1347,7 +1347,11 @@ void HudDevice::drawRadiusCursor()
 		return;
 	}
 	const bool alphaStyle = (rc.style & 0x1420u) != 0;
-	const DecalTextures *dt = unlitDecalFor(rc.texture, alphaStyle ? rc.rgb : (rc.packed & 0xFFFFFFu));
+	const bool additiveStyle = !alphaStyle && (rc.style & 0x10840u) != 0;
+	// Key the cached decal texture on the hint RGB (valid/invalid) rather than rc.packed:
+	// additive styles bake the per-frame throbbing opacity into rc.packed, which would otherwise
+	// allocate/tint a new GPU ImageTexture and flush radius_cursor_texture on every throb frame.
+	const DecalTextures *dt = unlitDecalFor(rc.texture, (alphaStyle || additiveStyle) ? rc.rgb : 0u);
 	if (!dt)
 	{
 		radiusDecalError = "radius cursor " + rc.type + ": no texture " + rc.texture;
@@ -1362,7 +1366,8 @@ void HudDevice::drawRadiusCursor()
 	// opaque W3D shader references these globals, and re-writing them every frame
 	// (especially the sampler2D RID or a zero-then-set toggle) flushes global buffers.
 	const RID tex = dt->albedo->get_rid();
-	const Vector4 params(alphaStyle ? rc.opacity / 255.0f : 1.0f, alphaStyle ? 1.0f : 0.0f, 0.0f, 0.0f);
+	const float opacityScale = (alphaStyle || additiveStyle) ? (rc.opacity / 255.0f) : 0.0f;
+	const Vector4 params(opacityScale, alphaStyle ? 1.0f : 0.0f, 0.0f, 0.0f);
 	const Vector4 transform(rc.position.x, rc.position.y, rc.size, rc.angle);
 	if (!g.bound || tex != g.tex)
 	{
