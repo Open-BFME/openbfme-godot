@@ -1029,6 +1029,18 @@ Dictionary GameWorld::load_map(const String &map_name, const Dictionary &options
 	lo.defaultStartingCash = (std::uint32_t)optInt(options, "default_cash", 0); // 0: the game's DefaultStartingCash
 	lo.maxFramesPerAdvance = (int)optInt(options, "max_frames_per_advance", 10);
 	lo.sixTickPacing = optBool(options, "six_tick_pacing", false);
+	// the simulation profile of a map loaded without a game setup (viewers, scripted tests): "faithful" (default) or "uber"
+	const String profile = options.get("simulation_profile", "faithful");
+	if (profile != "faithful" && profile != "uber")
+	{
+		Dictionary refused;
+		refused["ok"] = false;
+		PackedStringArray why;
+		why.push_back("load_map: unknown simulation profile '" + profile + "' (faithful or uber)");
+		refused["errors"] = why;
+		return refused;
+	}
+	lo.simulationProfile = profile == "uber" ? SimulationProfile::Uber : SimulationProfile::Faithful;
 	// SMOOTH-1 (S-810): the logic on its worker thread (default) or on the main thread (the single-thread fallback); the presentation delay in seconds
 	lo.logicThread = optBool(options, "logic_thread", false); // load_map (viewers, scripted tests): the main thread unless asked
 	lo.presentationDelaySeconds = options.has("presentation_delay") ? (double)options["presentation_delay"] : (lo.logicThread ? 0.03 : 0.0);

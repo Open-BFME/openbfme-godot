@@ -15,6 +15,9 @@
 //     the last damage's source (RW 0x6955BC) and kills it (RW 0x698EC3(8, 0)).
 //     onExit RW 0x74DA04: the machine is unlocked, then the move's (RW 0x748D8A).
 //     xfer RW 0x7428F3 / 0x743F05: a version, the move, + 0x4C.
+// ENHANCED ONLY (SimulationProfile::Uber), a wanted divergence from RW 0x74BA18 / BFME2 0x74A02D: in retail the unit of state 0x1E brakes for the goal as in
+// any move (RW 0x5E594A; neither state sets the locomotor's flag 0x10) and stands there before it is destroyed. In Enhanced it does not brake, and it is
+// destroyed when what is left is one frame's step or less. State 0x37 dies in view, so it keeps retail's halt. Original is untouched.
 // NOT PORTED: a player's voice for the command (RW 0x66B379, client; the only caller gives it from the AI).
 
 #pragma once
@@ -42,6 +45,8 @@ public:
 	void xfer(class Xfer &x) override;
 
 private:
+	bool leavesAtFullSpeed(); // Enhanced only
+
 	const bool m_dies;                     ///< state 0x37
 	std::unique_ptr<AIMoveToState> m_move; ///< the AIInternalMoveToState base
 	Coord3D m_goal{ 0.0f, 0.0f, 0.0f };    ///< + 0x20
