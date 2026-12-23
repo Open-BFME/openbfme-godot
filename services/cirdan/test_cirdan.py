@@ -194,6 +194,73 @@ class DeterministicTests(unittest.TestCase):
         self.assertNotIn("sources", rules)
         self.assertNotIn("proof", rules)
 
+    def test_sources_original_edit_without_citation_fails(self):
+        diff = diff_of("engine/src/GameLogic/Foo.cpp", ["int damage = 42;"]) + diff_of("engine/tests/test_foo.cpp", ["CHECK(1 == 1);"])
+        result = self.review(diff)
+        sources = [f for f in result["findings"] if f["rule"] == "sources"]
+        self.assertEqual(len(sources), 1)
+        self.assertEqual(sources[0]["path"], "engine/src/GameLogic/Foo.cpp")
+
+    def test_sources_enhanced_gated_edit_with_divergence_note_passes(self):
+        test_diff = diff_of("engine/tests/test_foo.cpp", ["CHECK(1 == 1);"])
+        # Code comment divergence marker + uber() guard
+        diff_comment = diff_of("engine/src/GameLogic/Foo.cpp", [
+            "// enhanced-only: batch partition queries on worker pool",
+            "if (logic.uber()) { runBatch(); }",
+        ]) + test_diff
+        res_comment = self.review(diff_comment)
+        self.assertNotIn("sources", [f["rule"] for f in res_comment["findings"]])
+
+        # PR body divergence marker + SimulationProfile::Uber guard
+        diff_pr = diff_of("engine/src/GameLogic/Foo.cpp", [
+            "if (m_simulationProfile == SimulationProfile::Uber) { runBatch(); }",
+        ]) + test_diff
+        res_pr = self.review(diff_pr, {"pr_body": "Enhanced-only: parallel path smoothing"})
+        self.assertNotIn("sources", [f["rule"] for f in res_pr["findings"]])
+
+        # Negated SimulationProfile::Faithful guard + Enhanced divergence marker
+        diff_neg = diff_of("engine/src/GameLogic/Foo.cpp", [
+            "if (m_simulationProfile != SimulationProfile::Faithful) { runBatch(); }",
+        ]) + test_diff
+        res_neg = self.review(diff_neg, {"commit_messages": ["Enhanced divergence: faster flocking"]})
+        self.assertNotIn("sources", [f["rule"] for f in res_neg["findings"]])
+
+    def test_sources_ungated_or_spoofed_enhanced_edit_fails(self):
+        test_diff = diff_of("engine/tests/test_foo.cpp", ["CHECK(1 == 1);"])
+        cases = [
+            # Un-gated edit claiming Enhanced in comment
+            (diff_of("engine/src/GameLogic/Foo.cpp", ["// enhanced-only: smarter targeting", "int x = 1;"]), {}),
+            # Un-gated edit claiming Enhanced in PR body
+            (diff_of("engine/src/GameLogic/Foo.cpp", ["int x = 1;"]), {"pr_body": "Enhanced-only: smarter targeting"}),
+            # Guard only inside comment or string literal (not real code)
+            (diff_of("engine/src/GameLogic/Foo.cpp", ["// enhanced-only: fake guard", "// if (logic.uber())", 'const char *s = "SimulationProfile::Uber";']), {}),
+            # Non-negated Faithful assignment is not an Enhanced guard
+            (diff_of("engine/src/GameLogic/Foo.cpp", ["// enhanced-only: not guarded", "SimulationProfile p = SimulationProfile::Faithful;"]), {}),
+            # Divergence marker inside string literal (not a comment)
+            (diff_of("engine/src/GameLogic/Foo.cpp", ['const char *s = "enhanced-only: in string";', "if (logic.uber()) { runBatch(); }"]), {}),
+            # Empty divergence reason
+            (diff_of("engine/src/GameLogic/Foo.cpp", ["// enhanced-only:", "if (logic.uber()) { runBatch(); }"]), {}),
+            # Profile guard without any divergence note or retail citation
+            (diff_of("engine/src/GameLogic/Foo.cpp", ["if (logic.uber()) { runBatch(); }"]), {}),
+        ]
+        for code_diff, ctx in cases:
+            result = self.review(code_diff + test_diff, ctx)
+            sources = [f for f in result["findings"] if f["rule"] == "sources"]
+            self.assertEqual(len(sources), 1, (code_diff, ctx))
+
+        # head_files block comment spoofing guard must still fail
+        spoof_src = "int ctx;\n/*\nif (logic.uber()) { runBatch(); }\n*/\nint x = 1;\n"
+        spoof_diff = (
+            "diff --git a/engine/src/GameLogic/Foo.cpp b/engine/src/GameLogic/Foo.cpp\n"
+            "--- a/engine/src/GameLogic/Foo.cpp\n+++ b/engine/src/GameLogic/Foo.cpp\n"
+            "@@ -1,2 +1,5 @@\n int ctx;\n+/*\n+if (logic.uber()) { runBatch(); }\n+*/\n int x = 1;\n"
+        )
+        res_block = self.review(spoof_diff + test_diff, {
+            "pr_body": "Enhanced-only: block comment spoof",
+            "head_files": {"engine/src/GameLogic/Foo.cpp": spoof_src},
+        })
+        self.assertEqual(len([f for f in res_block["findings"] if f["rule"] == "sources"]), 1)
+
     def test_config_rule_disable_and_severity(self):
         cfg = base_config(rules=[{"id": "determinism", "enabled": False}])
         result = self.review(diff_of("engine/src/GameLogic/Foo.cpp", ["float y = sqrt(x);"]), config=cfg)

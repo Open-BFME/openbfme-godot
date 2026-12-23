@@ -16,8 +16,8 @@
 <!-- Required for Original (or shared) gameplay behaviour changes (REVIEW.md rule 5):
      Cite verified sources (`RW 0x...`, `BFME2 0x...`, `Open-BFME/BFME2-Rebuild` / `Open-BFME-1` file, or Zero Hour).
      Keep target facts, donor facts, and inference apart. Never guess or fabricate addresses.
-     For Enhanced-only logic/scaling changes, state the intentional divergence, confirm Original behaviour/hashes are untouched,
-     and name the retail system being diverged from (required by Círdan's deterministic check on GameLogic/GameNetwork edits).
+     For Enhanced-only logic/scaling changes, document the intentional divergence (`Enhanced-only: <reason>`), confirm Original behaviour/hashes are untouched,
+     and ensure the diff guards the behaviour behind the Enhanced simulation profile (`SimulationProfile::Uber` / `uber()`).
      Delete if not a gameplay change. -->
 
 ## How it was checked
