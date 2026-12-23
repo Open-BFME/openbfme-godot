@@ -145,6 +145,7 @@ TEST_CASE("EvaAnnounceClientCreate: parses all 8 RotWK fields and dispatches Own
 	// Subsequent ticks do not re-fire.
 	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
 	CHECK(events.size() == 2u);
+	world.logic->setClientHooks(nullptr);
 }
 
 TEST_CASE("EvaAnnounceClientCreate: honors DelayBeforeAnnouncementMS, OnlyIfVisible, None, and UseObjectsPosition=No")
@@ -216,4 +217,5 @@ TEST_CASE("EvaAnnounceClientCreate: honors DelayBeforeAnnouncementMS, OnlyIfVisi
 	REQUIRE(events.size() == 1u);
 	CHECK(events[0].name == "EvaDelayedEnemy");
 	CHECK(events[0].hasPosition == false);
+	world.logic->setClientHooks(nullptr);
 }
