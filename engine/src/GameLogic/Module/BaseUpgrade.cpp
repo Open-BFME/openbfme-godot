@@ -101,16 +101,34 @@ void BaseUpgrade::upgradeImplementation()
 	}
 	else if (!m_data->m_placementPrefix.empty())
 	{
-		constexpr int kMaxPlacementBones = 32;
-		float bones[kMaxPlacementBones][12];
-		const int count = provider->multiLogicalBones(*obj, m_data->m_placementPrefix, obj->getModelConditionBits(), kMaxPlacementBones, bones);
+		bool resolved = false;
+		float selectedBone[12]{};
 		const int index = m_data->m_placementIndex;
-		if (index > 0 && index < count)
+		if (index == 0)
+		{
+			resolved = provider->singleLogicalBone(*obj, m_data->m_placementPrefix, selectedBone);
+		}
+		else if (index > 0)
+		{
+			constexpr int kMaxPlacementBones = 32;
+			float bones[kMaxPlacementBones][12];
+			const int count = provider->multiLogicalBones(*obj, m_data->m_placementPrefix, obj->getModelConditionBits(), kMaxPlacementBones, bones);
+			if (index <= count)
+			{
+				for (int i = 0; i < 12; ++i)
+				{
+					selectedBone[i] = bones[index - 1][i];
+				}
+				resolved = true;
+			}
+		}
+
+		if (resolved)
 		{
 			const float *t = obj->getBasis();
 			const Coord3D &p = *obj->getPosition();
 			const float tt[3] = { p.x, p.y, p.z };
-			const float *b = bones[index];
+			const float *b = selectedBone;
 			float w[3];
 			for (int r = 0; r < 3; ++r)
 			{
@@ -121,6 +139,11 @@ void BaseUpgrade::upgradeImplementation()
 			const float m10 = SimMath::addf32(SimMath::addf32(SimMath::mulf32(t[5], b[8]), SimMath::mulf32(t[4], b[4])), SimMath::mulf32(t[3], b[0]));
 			pos = Coord3D{ w[0], w[1], w[2] };
 			angle = (float)SimMath::atan2d(m10, m00);
+		}
+		else
+		{
+			logic.reportError("BaseUpgrade of " + ownerName + ": placement bone '" + m_data->m_placementPrefix +
+				"' index " + std::to_string(index) + " was not found; falling back to owner transform");
 		}
 	}
 

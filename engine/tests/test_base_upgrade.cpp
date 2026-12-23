@@ -123,22 +123,23 @@ TEST_CASE("BaseUpgrade: spawns building at configured placement bone when bone p
 	BaseUpgradeWorld world;
 	StubPlacementBones provider;
 	provider.expectedPrefix = "TOWERBONE";
-	provider.boneCount = 3;
-	// Identity rotation for bones 0 and 1; bone 2 translated by (20, -10, 4) and rotated +90 deg around Z.
-	for (int i = 0; i < 3; ++i)
+	provider.boneCount = 2;
+	// multiLogicalBones returns suffix 01 at bones[0] and suffix 02 at bones[1].
+	// PlacementIndex = 2 selects bones[1] (the last valid bone): translated by (20, -10, 4) and rotated +90 deg around Z.
+	for (int i = 0; i < 2; ++i)
 	{
 		provider.bones[i][0] = 1.0f;
 		provider.bones[i][5] = 1.0f;
 		provider.bones[i][10] = 1.0f;
 	}
-	// Bone 2: cos(pi/2)=0, sin(pi/2)=1 -> row0=(0,-1,0,20), row1=(1,0,0,-10), row2=(0,0,1,4)
-	provider.bones[2][0] = 0.0f;
-	provider.bones[2][1] = -1.0f;
-	provider.bones[2][3] = 20.0f;
-	provider.bones[2][4] = 1.0f;
-	provider.bones[2][5] = 0.0f;
-	provider.bones[2][7] = -10.0f;
-	provider.bones[2][11] = 4.0f;
+	// Bone 1 (suffix 02): cos(pi/2)=0, sin(pi/2)=1 -> row0=(0,-1,0,20), row1=(1,0,0,-10), row2=(0,0,1,4)
+	provider.bones[1][0] = 0.0f;
+	provider.bones[1][1] = -1.0f;
+	provider.bones[1][3] = 20.0f;
+	provider.bones[1][4] = 1.0f;
+	provider.bones[1][5] = 0.0f;
+	provider.bones[1][7] = -10.0f;
+	provider.bones[1][11] = 4.0f;
 	world.logic->combat().setLaunchOffsets(&provider);
 
 	Object *fortress = world.unit("TestFortressHost", 'A', 150.0f, 180.0f);
@@ -166,6 +167,15 @@ TEST_CASE("BaseUpgrade: spawns building at configured placement bone when bone p
 	CHECK(tower->getPosition()->y == 170.0f);
 	CHECK(tower->getPosition()->z == 4.0f);
 	CHECK(tower->getOrientation() == (float)SimMath::atan2d(1.0f, 0.0f));
+
+	// Out-of-range placement index reports an error and falls back to owner transform.
+	provider.boneCount = 1;
+	Object *fortressMiss = world.unit("TestFortressHost", 'A', 220.0f, 240.0f);
+	REQUIRE(fortressMiss != nullptr);
+	fortressMiss->setOrientation(0.5f);
+	fortressMiss->giveUpgrade(up);
+	REQUIRE(world.logic->report().errors.size() == 1u);
+	CHECK(world.logic->report().errors[0].find("was not found") != std::string::npos);
 }
 
 TEST_CASE("BaseUpgrade: reports error and falls back to owner transform without bone provider, and reports missing template")
