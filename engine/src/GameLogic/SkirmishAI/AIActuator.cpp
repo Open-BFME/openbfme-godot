@@ -57,6 +57,10 @@ const CommandSet *commandSetOf(const Object &obj)
 	return TheCommandStore && !name.empty() ? TheCommandStore->findCommandSet(name) : nullptr;
 }
 
+// what makes the ghost of a new building red
+constexpr unsigned kGhostRules =
+	LLF_TERRAIN_RESTRICTIONS | LLF_CLEAR_PATH | LLF_NO_OBJECT_OVERLAP | LLF_USE_QUICK_PATHFIND | LLF_UNREAD_0x10 | LLF_IGNORE_FOGGED | LLF_PENDING_STRUCTURES;
+
 const FormationAssistant *formations()
 {
 	const RetailObjectWorld *world = RetailObjectWorld::currentContext();
@@ -927,6 +931,14 @@ AIActuator::Result AIActuator::press(const Units &units, int slot, const Target 
 	}
 }
 
+bool AIActuator::siteIsLegal(ObjectID builder, const ThingTemplate &what, const Target &target) const
+{
+	Object *with = mine(builder);
+	Coord3D where;
+	return with && target.hasPlace && std::isfinite(target.angle) && place(target.place.x, target.place.y, where)
+		&& BuildPlacement::isLocationLegalToBuild(m_logic, where, *what.getFinalOverride(), target.angle, kGhostRules, with, nullptr) == LBC_OK;
+}
+
 // PlaceEventTranslator::leftClick
 AIActuator::Result AIActuator::pressBuild(const Units &units, Object &builder, const CommandButton &b, const Target &target)
 {
@@ -962,8 +974,7 @@ AIActuator::Result AIActuator::pressBuild(const Units &units, Object &builder, c
 		send(m);
 		return Result::Sent;
 	}
-	const unsigned rules = LLF_TERRAIN_RESTRICTIONS | LLF_CLEAR_PATH | LLF_NO_OBJECT_OVERLAP | LLF_USE_QUICK_PATHFIND | LLF_UNREAD_0x10 | LLF_IGNORE_FOGGED | LLF_PENDING_STRUCTURES;
-	if (BuildPlacement::isLocationLegalToBuild(m_logic, where, final, target.angle, rules, &builder, nullptr) != LBC_OK)
+	if (BuildPlacement::isLocationLegalToBuild(m_logic, where, final, target.angle, kGhostRules, &builder, nullptr) != LBC_OK)
 	{
 		return Result::BadPlace;
 	}
