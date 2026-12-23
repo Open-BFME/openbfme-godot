@@ -5,13 +5,14 @@
 //     BuildableHeroesMP).  LOGIC-1's PlayerTemplateStore is the real parse (full field table, retail-exact acceptance); it replaces this scan.
 //   * data\ini\multiplayer.ini: `MultiplayerSettings` InitialCredits* and the `MultiplayerColor` blocks (RGBColor, TooltipName, AvailableInWotR).
 //   * data\ini\gamedata.ini: GameData `DefaultStartingCash`.
-//   * maps\mapcache.ini through MapCache::parse (the 122 maps of RotWK 2.01).
+//   * maps\mapcache.ini through MapCache::parse (the 122 maps of RotWK 2.01), then the user maps folder's maps (UserMapCache.h, issue #627).
 // Stop S-178 records what the scans do not check (unknown keys are skipped without validation, block keywords are matched by name).
 
 #pragma once
 
 #include "Common/ArchiveFileSystem.h"
 #include "GameClient/GUI/Skirmish/SkirmishSetup.h"
+#include "GameClient/UserMapCache.h"
 
 class IniSkirmishSetupSource : public SkirmishSetupSource
 {
@@ -28,8 +29,14 @@ public:
 	bool fileExists(const std::string &path) const override;
 	bool hasFileSystem() const override { return m_fs != nullptr; }
 
-	// Shared with WorldSkirmishSetupSource: the map cache read and the files-next-to-the-map mask.
-	static bool loadMapCache(ArchiveFileSystem &fs, std::vector<MapCacheEntry> &out, std::string *error);
+	// Shared with WorldSkirmishSetupSource: the map cache read and the files-next-to-the-map mask. With a local folder (the user maps folder,
+	// ArchiveFileSystem::setLocalFolder) its maps are added (issue #627, UserMapCache.h); what could not be listed goes to *userMaps, or is printed
+	// when no report is asked for.
+	static bool loadMapCache(ArchiveFileSystem &fs, std::vector<MapCacheEntry> &out, std::string *error, UserMapCache::Report *userMaps = nullptr);
+	// RW 0x93B9F0: the parsed blocks a MapCache.ini enters (a display name; an official map's file exists; a later block of a name replaces it)
+	static void enterMapCacheBlocks(ArchiveFileSystem &fs, std::vector<MapCacheEntry> &blocks);
+	// ZH MapCache::loadUserMaps: the folder's MapCache.ini (entered as above), then UserMapCache::scan
+	static void loadUserMapCache(ArchiveFileSystem &fs, const std::string &folder, std::vector<MapCacheEntry> &out, UserMapCache::Report &report);
 	static int mapContentsMaskIn(ArchiveFileSystem *fs, const MapCacheEntry &map);
 
 	// The scans on text (tests, mods).
