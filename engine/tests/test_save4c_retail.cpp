@@ -460,9 +460,10 @@ TEST_CASE("save4c retail T5: each block's version window (RW 0xA1F5B9's two mess
 		// so the block stays version 5, while the loader accepts version 7), (3, 8) since PORT-196 (community #393: the spell book ARMY_BREAKER taken-player list,
 		// written only while it holds an entry: this scene's block stays version 5, while the loader accepts version 8), (3, 9) since PORT-39 (community #396:
 		// each AI's gatherer counts from its side's AIData SideInfo, written once an AI has them: retail aidata.ini gives every side its counts, so this
-		// scene's block is version 9)
+		// scene's block is version 9), (3, 10) since the commander AI (docs/COMMANDER-V2-SPEC.md: its memory, its drill and its order count, written only when
+		// a commander plays: this scene has none, so the block stays version 9, while the loader accepts version 10)
 		const bool skirmish = t == "obfme:SkirmishAI";
-		const std::uint8_t version = skirmish ? 9 : 1, latest = skirmish ? 9 : 1, earliest = skirmish ? 3 : 1;
+		const std::uint8_t version = skirmish ? 9 : 1, latest = skirmish ? 10 : 1, earliest = skirmish ? 3 : 1;
 		REQUIRE(one[at] == version);
 		std::vector<std::uint8_t> above = one, below = one;
 		above[at] = (std::uint8_t)(latest + 1);

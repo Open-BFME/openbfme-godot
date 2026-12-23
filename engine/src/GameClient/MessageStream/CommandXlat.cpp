@@ -9,7 +9,6 @@
 #include "GameLogic/AI/AIGarrisonStates.h"
 #include "GameLogic/ActionManager.h"
 #include "GameLogic/Combat/CombatNames.h"
-#include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Object/Contain/GarrisonContainRuntime.h"
 
 #include "Common/BuildAssistant.h"
@@ -20,18 +19,13 @@
 #include "GameClient/HudObjects.h"
 #include "GameLogic/GameMessage.h"
 #include "GameLogic/BeaconCommands.h"
+#include "GameLogic/CommandAvailability.h"
 #include "GameLogic/Combat/CombatNames.h"
-#include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/BloodthirstyUpdate.h"
-#include "GameLogic/Module/SiegeModules.h"
-#include "GameLogic/Module/SpawnBehavior.h"
-#include "GameLogic/AI/AIPathfind.h"
-#include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Object/Object.h"
-#include "GameLogic/SimMath.h"
 
 #include <cstdlib>
 
@@ -117,103 +111,13 @@ bool CommandTranslator::areSelectedObjectsControllable() const
 	return first && !first->isDestroyed() && HudObjects::isLocallyControlled(m_ctx, *first);
 }
 
-bool CommandTranslator::objectCanAttack(Object &obj)
-{
-	const ThingTemplate *tt = obj.getTemplate();
-	if (tt)
-	{
-		auto it = m_weaponCache.find(tt);
-		if (it == m_weaponCache.end())
-		{
-			it = m_weaponCache.emplace(tt, ObjectTemplateInfoBuilder::build(*tt).canPossiblyHaveAnyWeapon).first;
-		}
-		if (it->second)
-		{
-			return true;
-		}
-	}
-	if (ContainModuleInterface *contain = obj.getContain())
-	{
-		if (const ContainModuleInterface::ContainedItemsList *items = contain->getContainedItemsList())
-		{
-			for (Object *member : *items)
-			{
-				if (member && member != &obj && objectCanAttack(*member))
-				{
-					return true;
-				}
-			}
-		}
-	}
-	return false;
-}
-
-bool CommandTranslator::objectCanDamage(Object &obj, Object &victim)
-{
-	// RW 0x6C8652 WeaponSet::getAbleToUseWeaponAgainstTarget, its victim loop (RW 0x6C891B .. 0x6C8993): the locked slot only (+ 0x24, + 0x20), else slots 5 .. 0;
-	// a weapon that canDamage the victim (RW 0x6CDBF3, its damage estimate after the victim's armour) and whose slot's OnlyAgainst (+ 0xEC, RW 0x6C824C) is empty
-	// or names a KindOf of the victim (RW 0x70C548) makes the attack possible. INFERENCE (S-286): ObjectWeapons::canAttackObject stands for the eligibility
-	// tests before the loop, and the members of a horde are asked as objectCanAttack asks them
-	if (ObjectWeapons *weapons = obj.getWeapons(); weapons && weapons->canAttackObject(victim, CMD_FROM_PLAYER, false))
-	{
-		const int first = weapons->isCurWeaponLocked() ? weapons->curSlot() : WEAPONSLOT_COUNT - 1;
-		const int last = weapons->isCurWeaponLocked() ? weapons->curSlot() : PRIMARY_WEAPON;
-		const WeaponTemplateSet *set = weapons->templateSet();
-		for (int slot = first; slot >= last; --slot)
-		{
-			const Weapon *weapon = weapons->weaponInSlot(slot);
-			if (!weapon || !weapons->canDamage(*weapon, victim))
-			{
-				continue;
-			}
-			bool onlyAgainst = false, matches = false;
-			for (size_t word = 0; set && word < set->m_onlyAgainst[slot].size(); ++word)
-			{
-				onlyAgainst = onlyAgainst || set->m_onlyAgainst[slot][word] != 0;
-				matches = matches || (set->m_onlyAgainst[slot][word] & victim.getKindOf()[word]) != 0;
-			}
-			if (!onlyAgainst || matches)
-			{
-				return true;
-			}
-		}
-	}
-	if (ContainModuleInterface *contain = obj.getContain())
-	{
-		if (const ContainModuleInterface::ContainedItemsList *items = contain->getContainedItemsList())
-		{
-			for (Object *member : *items)
-			{
-				if (member && member != &obj && objectCanDamage(*member, victim))
-				{
-					return true;
-				}
-			}
-		}
-	}
-	// PORT-198: RW 0x6913B7 .. 0x691416 asks the spawner's slaves when the spawner itself has no weapon. RW 0x6C8A01 reads the
-	// spawn interface slot 6; the answer is the first slave whose weapons can attack (SPAWN_ATTACK_NEW_TARGET, CMD_FROM_PLAYER).
-	if (obj.isKindOf((unsigned)CombatNames::kindOf("SPAWNS_ARE_THE_WEAPONS")))
-	{
-		if (const SpawnBehaviorInterface *spawn = SpawnBehaviorInterface::of(obj))
-		{
-			const SpawnCanAttackResult result = spawn->canAnySlavesUseWeaponAgainstTarget(SPAWN_ATTACK_NEW_TARGET, &victim, nullptr, CMD_FROM_PLAYER);
-			if (result >= SPAWN_ATTACKRESULT_POSSIBLE_AFTER_MOVING)
-			{
-				return true;
-			}
-		}
-	}
-	return false;
-}
-
 bool CommandTranslator::selectionCanDamage(Object &victim)
 {
 	for (ObjectID id : m_ctx.ui.selected())
 	{
 		if (Object *o = m_ctx.logic.findObjectByID(id))
 		{
-			if (objectCanDamage(*o, victim))
+			if (CommandAvailability::canDamage(*o, victim))
 			{
 				return true;
 			}
@@ -247,7 +151,7 @@ bool CommandTranslator::selectionCanAttack()
 	{
 		if (Object *o = m_ctx.logic.findObjectByID(id))
 		{
-			if (objectCanAttack(*o))
+			if (CommandAvailability::canAttackAnything(*o))
 			{
 				return true;
 			}
@@ -341,7 +245,7 @@ int CommandTranslator::evaluateForceAttack(Object *target, const Coord3D *pos, E
 	// selected object with an object decides (RW 0x81DFB5 -> RW 0x81D9DE: Object::isAbleToAttack RW 0x691269, then getAbleToAttackSpecificObject RW
 	// 0x68D6A6 (forced) for an object, getAbleToUseWeaponAgainstTarget RW 0x68B5FA for the ground: POSSIBLE / POSSIBLE_AFTER_MOVING give the command).
 	// MSG_DO_FORCE_ATTACK_OBJECT (0x426) carries the object and the position, MSG_DO_FORCE_ATTACK_GROUND (0x427) the position.
-	// INFERENCE: the attack tests are canPossiblyHaveAnyWeapon of the object or a member of its horde (objectCanAttack), as elsewhere here (S-286).
+	// INFERENCE: the attack tests are canPossiblyHaveAnyWeapon of the object or a member of its horde (canAttackAnything), as elsewhere here (S-286).
 	if (!target && !pos)
 	{
 		return 0;
@@ -354,7 +258,7 @@ int CommandTranslator::evaluateForceAttack(Object *target, const Coord3D *pos, E
 			break;
 		}
 	}
-	if (!first || !objectCanAttack(*first))
+	if (!first || !CommandAvailability::canAttackAnything(*first))
 	{
 		// RW 0x81E594 .. 0x81E5A3: the invalid hint (0xB2, GenericInvalid) is only for the eligibility result 1; result 0 (no attacker) gives no hint.
 		// The boolean test here stands for result 0 (S-286), so no hint (lane INPUT-1 r4)
@@ -1249,76 +1153,16 @@ int CommandTranslator::evaluateGUISpecialPower(const CommandButton &command, Obj
 	return msgType;
 }
 
-// Lane FACT-C. TARGET FACTS (caveat S-001): after its attack test, evaluateContextCommand (RW 0x81E60B) asks ActionManager check 0xC (RW 0x69D27E case 0xC: some
-// selected object passes canCaptureBuilding RW 0x82D0A1 with its module of power type 0x1D, Object::findSpecialPowerModuleInterface RW 0x691526); then it walks
-// the 33 buttons of the first selected object's command set (RW 0x71EFA2 on RW 0x69156B) for a SPECIAL_POWER button whose power's type (template + 0x1C) is
-// 0x1A or 0x1D (SPECIAL_BLACKLOTUS_CAPTURE_BUILDING / SPECIAL_INFANTRY_CAPTURE_BUILDING) and issues it at the building (issueSpecialPowerCommand RW 0x81E147); the
-// hint is the CaptureBuilding cursor (0xC3) for type 0x1D.
-// canCaptureBuilding (RW 0x82D0A1, tier B same-shape with BFME2 0x81C79C, decomp ActionManagerSpecialPowerChecks.cpp:660), the parts ported: the capturer
-// has the power module and it is fully ready; the target is a STRUCTURE (template + 0x108 bit 7), not IMMUNE_TO_CAPTURE (+ 0x110 bit 17); the power has no
-// ObjectFilter (none in retail data; a filter is S-2002) so the target must be CAPTURABLE (+ 0x10C bit 17) with a LINKED_TO_FLAG object (KindOf 50) within 150
-// of it (ThePartitionManager::getClosestObject, 3D distance); not UNDER_CONSTRUCTION or SOLD; not an ally of the capturer; no garrisoned riders.
-// NOT PORTED (S-2002): the + 0x438 / + 0x110 status pair, the + 0x80 word, the shroud test (isObjectShroudedForAction), CAPTURE_FORBIDDEN, the per-player
-// refusal RW 0x6943B2, the stealth riders and the vision test RW 0x41B80F (BFME2).
+// the rule and its target facts: CommandAvailability::canCapture
 bool CommandTranslator::canCaptureBuilding(const Object &capturer, const Object &target)
 {
-	const SpecialPowerModuleInterface *module = nullptr;
-	for (const std::unique_ptr<BehaviorModule> &m : capturer.modules())
-	{
-		SpecialPowerModuleInterface *sp = m->getSpecialPower();
-		if (!module && sp && sp->getSpecialPowerTemplate() && sp->getSpecialPowerTemplate()->getSpecialPowerType() == 0x1D)
-		{
-			module = sp;
-		}
-	}
-	if (!module || module->getPercentReadyForDisplay() < 1.0f)
-	{
-		return false;
-	}
-	if (!target.isKindOfName("STRUCTURE") || target.isKindOfName("IMMUNE_TO_CAPTURE"))
-	{
-		return false;
-	}
-	if (module->getSpecialPowerTemplate()->m_objectFilter)
+	bool unportedFilter = false;
+	const bool can = CommandAvailability::canCapture(capturer, target, &unportedFilter);
+	if (unportedFilter)
 	{
 		++m_unportedMeta["capture with a power ObjectFilter (S-2002)"];
-		return false;
 	}
-	if (!target.isKindOfName("CAPTURABLE"))
-	{
-		return false;
-	}
-	bool flag = false;
-	for (Object *o = m_ctx.logic.getFirstObject(); o && !flag; o = o->getNextObject())
-	{
-		if (o->isKindOfName("LINKED_TO_FLAG"))
-		{
-			const float dx = SimMath::subf32(o->getPosition()->x, target.getPosition()->x), dy = SimMath::subf32(o->getPosition()->y, target.getPosition()->y),
-			            dz = SimMath::subf32(o->getPosition()->z, target.getPosition()->z);
-			flag = SimMath::addf32(SimMath::addf32(SimMath::mulf32(dx, dx), SimMath::mulf32(dy, dy)), SimMath::mulf32(dz, dz)) <= 22500.0f; // 150^2
-		}
-	}
-	if (!flag)
-	{
-		return false;
-	}
-	static const int kSold = ObjectTemplateInfoBuilder::objectStatusIndex("SOLD");
-	if (target.isUnderConstruction() || (kSold >= 0 && target.testStatus((unsigned)kSold)))
-	{
-		return false;
-	}
-	if (HudObjects::relationshipToLocal(m_ctx, target) == ALLIES)
-	{
-		return false;
-	}
-	if (const ContainModuleInterface *contain = target.getContain())
-	{
-		if (contain->getContainCount() > 0)
-		{
-			return false;
-		}
-	}
-	return true;
+	return can;
 }
 
 int CommandTranslator::evaluateCapture(Object *obj, const Coord3D *pos, EvaluateType type)
@@ -1356,79 +1200,10 @@ int CommandTranslator::evaluateCapture(Object *obj, const Coord3D *pos, Evaluate
 	return 0;
 }
 
-// Lane SIEGE-1. TARGET FACTS (RotWK game.dat, caveat S-001): InGameUI's siege test RW 0x69D674 (BFME2 0x69CC19, decomp InGameUISiegeDeployTarget.cpp): a target
-// that is WALK_ON_TOP_OF_WALL (template + 0x10F bit 4, KindOf 60) with a selection; for every selected drawable's object that is not contained (+ 0x27C): the
-// button Command_SpecialAbilitySiegeLadderDeploy for a SIEGE_LADDER (+ 0x119 bit 3), else Command_SpecialAbilitySiegeDeploy (RW 0x71D6EA); the object must be
-// a SIEGE_TOWER (+ 0x113 bit 5) without status DEPLOYED (0x3B, RW 0x44DDEC), able to use the button (RW 0x692A75: its power's module, the button in its
-// command set) and the button ready for it (RW 0x75CC3E: the power's module fully ready); then an object without an AI answers yes, and so does one whose
-// target has a SiegeDockingBehavior that gives it no approach point (dock interface slot 1, RW 0x85CA8A) or an approach point its AI reaches by a quick path
-// (RW 0x66403D -> RW 0x6F5BB0 quickDoesPathExist from the object's position with its locomotor set). evaluateContextCommand (RW 0x81E60B, after the
-// GUI command and the force-move tests, before the enter and attack tests): a hint is the attack hint (0xB1, the AttackObj cursor); a command is
-// MSG_DO_SPECIAL_POWER_AT_OBJECT (0x412) with Command_SpecialAbilitySiegeDeploy's power { the template id, the target, the button's options, no source, the
-// target's position } (the unit voice of the button, RW 0x8DD5FF, is the client's audio: not played).
-// INFERENCE (S-4944): the TheInGameUI byte + 0x8B0 the branch requires clear is not identified (taken as clear); the selection is the port's selected object ids.
+// the rule and its target facts: CommandAvailability::canSiegeDeploy
 bool CommandTranslator::canSiegeDeploy(const Object &target)
 {
-	if (!target.isKindOfName("WALK_ON_TOP_OF_WALL") || m_ctx.ui.selected().empty())
-	{
-		return false;
-	}
-	static const int kDeployed = ObjectTemplateInfoBuilder::objectStatusIndex("DEPLOYED");
-	for (ObjectID id : m_ctx.ui.selected())
-	{
-		Object *o = m_ctx.logic.findObjectByID(id);
-		if (!o || o->getContainedBy())
-		{
-			continue;
-		}
-		const CommandButton *button = TheCommandStore ? TheCommandStore->findCommandButton(o->isKindOfName("SIEGE_LADDER") ? "Command_SpecialAbilitySiegeLadderDeploy"
-		                                                                                                                  : "Command_SpecialAbilitySiegeDeploy")
-		                                              : nullptr;
-		if (!button || !o->isKindOfName("SIEGE_TOWER") || (kDeployed >= 0 && o->testStatus((unsigned)kDeployed)))
-		{
-			continue;
-		}
-		const SpecialPowerTemplate *t = TheSpecialPowerStore && !button->m_specialPowerName.empty() ? TheSpecialPowerStore->findSpecialPowerTemplate(button->m_specialPowerName) : nullptr;
-		SpecialPowerModuleInterface *sp = t ? SpecialPowerModules::findModule(*o, t) : nullptr;
-		const CommandSet *set = TheCommandStore->findCommandSet(o->getCommandSetName());
-		bool inSet = false;
-		for (int i = 0; set && i < CommandSet::MAX_BUTTONS; ++i)
-		{
-			inSet = inSet || set->getCommandButton(i) == button;
-		}
-		if ((t && !sp) || !inSet) // RW 0x692A75
-		{
-			continue;
-		}
-		if (!sp || sp->getPercentReadyForDisplay() != 1.0f) // RW 0x75CC3E
-		{
-			continue;
-		}
-		AIUpdateInterface *ai = o->getAIUpdateInterface();
-		if (!ai)
-		{
-			return true;
-		}
-		SiegeDockingBehavior *dock = SiegeDockingBehavior::of(target);
-		if (dock)
-		{
-			Coord3D approach{};
-			if (!dock->approachPointFor(o->getID(), approach))
-			{
-				return true;
-			}
-			AIWorld *world = m_ctx.logic.aiWorld();
-			if (world && world->mapReady())
-			{
-				const PathfindLocomotorInfo loco = ai->locomotorInfo();
-				if (world->pathfinder().quickDoesPathExist(ai->adapter(), o->getPosition(), &approach, &loco)) // RW 0x66403D -> RW 0x6F5BB0 (lane QPATH-1)
-				{
-					return true;
-				}
-			}
-		}
-	}
-	return false;
+	return CommandAvailability::canSiegeDeploy(m_ctx.ui.selected(), target);
 }
 
 int CommandTranslator::evaluateSiegeDeploy(Object *obj, EvaluateType type)

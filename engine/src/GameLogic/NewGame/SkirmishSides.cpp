@@ -170,7 +170,11 @@ bool SkirmishSides::build(const SidesList &mapSides, const SkirmishGameInfo &inf
 		SidesInfo side;
 		Dict &d = side.dict;
 		d.setAsciiString("playerName", name);
-		d.setBool("playerIsHuman", slot.isHuman());
+		d.setBool("playerIsHuman", slot.isHuman() || slot.isCommander());
+		if (slot.isCommander())
+		{
+			d.setBool("playerIsCommander", true); // OpenBFME (Commander v2): a human to the logic, never the local player
+		}
 		d.setUnicodeString("playerDisplayName", slot.name);
 		d.setAsciiString("playerFaction", pt->getName());
 		std::string allies, enemies;
@@ -213,7 +217,7 @@ bool SkirmishSides::build(const SidesList &mapSides, const SkirmishGameInfo &inf
 		if (anyAI)
 		{
 			d.setBool("playerIsSkirmish", true);
-			if (slot.isAI())
+			if (slot.isRetailAI())
 			{
 				d.setInt("skirmishDifficulty", (int)slot.state - (int)SLOT_EASY_AI);
 			}

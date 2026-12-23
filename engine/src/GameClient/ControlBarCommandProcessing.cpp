@@ -413,7 +413,7 @@ bool ControlBar::pressButton(int slot, bool inPalantir, bool shift)
 		{
 			// lane HERO-1 (S-850): a hero ability. A button that needs a target waits for it (GUICommandTranslator), the others go out at once:
 			// MSG_DO_SPECIAL_POWER { int id, int options, objectID source }
-			const SpecialPowerTemplate *t = specialPowerOf(b);
+			const SpecialPowerTemplate *t = CommandAvailability::specialPowerOf(b);
 			if (!t)
 			{
 				++m_unported["SPECIAL_POWER (no template)"];
@@ -567,7 +567,7 @@ bool ControlBar::rightPressButton(int slot, bool inPalantir, bool shift)
 		case GUI_COMMAND_SPECIAL_POWER_TOGGLE:
 		{
 			// RW 0x941511 (case 0x18) / RW 0x9418F7 (case 0x25): MSG_DO_AUTO_ABILITY { int the power's id (RW 0x688D3C + 0x14), objectID the object (+ 0x74) }
-			const SpecialPowerTemplate *t = specialPowerOf(b);
+			const SpecialPowerTemplate *t = CommandAvailability::specialPowerOf(b);
 			if (!t)
 			{
 				++m_unported["AUTO_ABILITY (no template)"];

@@ -112,6 +112,7 @@ void Player::init(const PlayerTemplate *pt, std::uint32_t defaultStartingCash)
 	m_nightColor = 0;
 	m_skirmishDifficulty = -1;
 	m_handicap = 0;
+	m_commander = false;
 	m_colorExplicit = false;
 	m_unitsShouldHunt = false; // RW 0x6B0401: + 0x35D cleared by the init (lane DECOMP-2, Sol's review)
 	// RW 0x6B03DE / 0x6B03E5: + 0x358 (units) and + 0x359 (structures) may be built; setPlayerType, called after the init (Player::initFromDict RW 0x6B0866
