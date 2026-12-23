@@ -10,6 +10,7 @@
 #include "GameClient/DrawableManager.h"
 #include "GameClient/SwayClientUpdate.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawServices.h"
+#include "GameLogic/Module/StructureToppleUpdate.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 #include "Libraries/WWVegas/WWMath/matrix3d.h"
 
@@ -144,4 +145,88 @@ TEST_CASE("SwayClientUpdate: breeze version change resets phase when randomness 
 	badBreeze.breezeVersion = 5;
 	CHECK(fresh.clientUpdate(badBreeze, 0.0f, true, false, instance, clientRng, 4) == false);
 	CHECK(fresh.curVersion() == -1);
+}
+
+TEST_CASE("SwayClientUpdate: Drawable::getPresentationPose composes swayMatrix and ToppleUpdate stops swaying via STOP_SWAY")
+{
+	const char *kToppleSwayIni = R"(
+Object TestToppleSwayTree
+  KindOf = IMMOBILE SHRUBBERY
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+  End
+  Behavior = ToppleUpdate ModuleTag_Topple
+    ToppleFX = None
+  End
+  ClientUpdate = SwayClientUpdate ModuleTag_Sway
+  End
+End
+)";
+	combattest::CombatWorld world("");
+	SwayClientUpdate::registerClass(world.w.modules);
+	REQUIRE(world.w.load(kToppleSwayIni, INI_LOAD_OVERWRITE, "topple_sway.ini").empty());
+
+	ArchiveW3DFileSource source(world.w.fx.fsys);
+	WW3DAssetManager assets(source);
+	DrawableManager drawables(assets, *world.logic);
+	ClientEventRecorder recorder(*world.logic);
+	world.logic->setClientHooks(&recorder);
+
+	Object *tree = world.unit("TestToppleSwayTree", 'A', 100.0f, 100.0f);
+	REQUIRE(tree != nullptr);
+	drawables.applyEvents(recorder.take());
+	Drawable *draw = drawables.findByObject(tree->getID());
+	REQUIRE(draw != nullptr);
+	SwayClientUpdate *sway = findSway(*draw);
+	REQUIRE(sway != nullptr);
+	CHECK(sway->isSwaying() == true);
+
+	// Apply a known sway step and verify Drawable::getPresentationPose reflects swayMatrix().
+	ScriptEngine::BreezeInfo breeze;
+	breeze.direction = 0.0f;
+	breeze.intensity = 0.25f;
+	breeze.lean = 0.125f;
+	breeze.breezePeriod = 2;
+	breeze.randomness = 0.0f;
+	breeze.breezeVersion = 1;
+	StubClientRandom clientRng;
+	REQUIRE(sway->clientUpdate(breeze, draw->getOrientation(), true, false, draw->swayMatrix(), clientRng, 2) == true);
+	draw->setHasSwayXform(true);
+
+	float poseBasis[9]{};
+	Coord3D posePos{};
+	draw->getPresentationPose(poseBasis, posePos);
+	CHECK(poseBasis[0] == draw->swayMatrix().Row[0][0]);
+	CHECK(poseBasis[2] == draw->swayMatrix().Row[0][2]);
+	CHECK(poseBasis[8] == draw->swayMatrix().Row[2][2]);
+
+	// Trigger ToppleUpdate::applyTopplingForce and verify STOP_SWAY halts swaying on the drawable.
+	ToppleUpdate *topple = nullptr;
+	for (const std::unique_ptr<BehaviorModule> &m : tree->modules())
+	{
+		if (auto *t = dynamic_cast<ToppleUpdate *>(m.get()))
+		{
+			topple = t;
+			break;
+		}
+	}
+	REQUIRE(topple != nullptr);
+	const Coord3D dir{ 1.0f, 0.0f, 0.0f };
+	topple->applyTopplingForce(&dir, 1.0f, 0u);
+
+	const std::vector<ClientEvent> evs = recorder.take();
+	int stopCount = 0;
+	for (const ClientEvent &ev : evs)
+	{
+		if (ev.kind == ClientEvent::STOP_SWAY && ev.object == tree->getID())
+		{
+			++stopCount;
+		}
+	}
+	CHECK(stopCount == 1);
+
+	drawables.applyEvents(evs);
+	CHECK(sway->isSwaying() == false);
+
+	world.logic->setClientHooks(nullptr);
 }

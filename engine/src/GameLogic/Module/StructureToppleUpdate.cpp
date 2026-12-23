@@ -776,6 +776,10 @@ void ToppleUpdate::applyTopplingForce(const Coord3D *toppleDirection, float topp
 	m_toppleState = TOPPLE_FALLING;
 	m_options = options;
 	// RW 0x8ABB78 .. 0x8ABBC4: stops SwayClientUpdate on the drawable (client-side)
+	if (ObjectClientHooks *hooks = self->logic().clientHooks())
+	{
+		hooks->stopSway(*self);
+	}
 	const float currentAngle = toppleNormalizeAngle(self->getOrientation());
 	float toppleAngle = toppleNormalizeAngle(SimMath::fstpDword(SimMath::atan2d(m_toppleDirection.y, m_toppleDirection.x)));
 	if (m_data->m_toppleLeftOrRightOnly)

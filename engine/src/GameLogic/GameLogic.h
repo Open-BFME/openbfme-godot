@@ -184,6 +184,9 @@ public:
 	// player, the client appends MSG_REMOVE_FROM_SELECTED_GROUP (0x3ED) with its id and deselects its drawable (TheInGameUI vslot 0x10C). Appended at the
 	// end of the interface (see setDrawableOpacity)
 	virtual void deselectLocal(Object &obj) { (void)obj; }
+	// RW 0x8ABB78 .. 0x8ABBC4 (StructureToppleUpdate::applyTopplingForce): stop SwayClientUpdate on the drawable.
+	// Appended at the end of the interface (see setDrawableOpacity).
+	virtual void stopSway(Object &obj) { (void)obj; }
 };
 
 class StateHasher;

@@ -406,6 +406,18 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 				m_deselectLocalHandler(ev.object, ev.ownerIndex);
 			}
 			break;
+		case ClientEvent::STOP_SWAY: // RW 0x8ABB78 .. 0x8ABBC4 (StructureToppleUpdate)
+			if (Drawable *d = findByObject(ev.object))
+			{
+				for (const std::unique_ptr<DrawableModule> &mod : d->clientModules())
+				{
+					if (auto *sway = dynamic_cast<SwayClientUpdate *>(mod.get()))
+					{
+						sway->stopSway();
+					}
+				}
+			}
+			break;
 		}
 	}
 }
@@ -676,7 +688,10 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 				{
 					continue;
 				}
-				sway->clientUpdate(breeze, d->getOrientation(), visible, stopOnDeadOrBurned, d->swayMatrix(), m_services.random);
+				if (sway->clientUpdate(breeze, d->getOrientation(), visible, stopOnDeadOrBurned, d->swayMatrix(), m_services.random))
+				{
+					d->setHasSwayXform(true);
+				}
 				if (sway->isSwaying())
 				{
 					anySwaying = true;

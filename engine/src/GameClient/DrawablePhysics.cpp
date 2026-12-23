@@ -753,15 +753,32 @@ void Drawable::applyPhysicsXform(const ObjectSnapshot &rec, const RenderInterpol
 
 void Drawable::getPresentationPose(float outBasis[9], Coord3D &outPos) const
 {
+	float base[9];
 	if (m_hasPhysicsXform)
 	{
-		std::memcpy(outBasis, m_presentationBasis, sizeof(m_presentationBasis));
+		std::memcpy(base, m_presentationBasis, sizeof(m_presentationBasis));
 		outPos = m_presentationPosition;
 	}
 	else
 	{
-		std::memcpy(outBasis, getBasis(), sizeof(float) * 9);
+		std::memcpy(base, getBasis(), sizeof(float) * 9);
 		outPos = *getPosition();
+	}
+	if (!m_hasSwayXform)
+	{
+		std::memcpy(outBasis, base, sizeof(base));
+		return;
+	}
+	// Compose local sway rotation (Drawable::m_instance in retail) onto the world basis: out = base * m_swayMatrix.
+	for (int r = 0; r < 3; ++r)
+	{
+		for (int c = 0; c < 3; ++c)
+		{
+			outBasis[r * 3 + c] =
+				base[r * 3 + 0] * m_swayMatrix.Row[0][c] +
+				base[r * 3 + 1] * m_swayMatrix.Row[1][c] +
+				base[r * 3 + 2] * m_swayMatrix.Row[2][c];
+		}
 	}
 }
 
