@@ -58,7 +58,7 @@ void eraseFirst(std::list<ObjectID> &l, std::list<ObjectID>::iterator it)
 
 std::string ResourceGatheringManager::stopLine()
 {
-	return "[S-5202] ResourceGatheringManager (lane LUMBER1, Player + 0x304): SupplyWarehouseDockUpdate / SupplyWarehouseCreate are not ported (no RotWK retail "
+	return "[S-5202] ResourceGatheringManager (lane LUMBER1, Player + 0x304): SupplyWarehouseDockUpdate is not ported (SupplyWarehouseCreate is ported; no RotWK retail "
 		   "object uses them): a warehouse dock is refused by canTransferSuppliesAt (RW 0x82C5A6 reads its boxes); findBestSupplyCenter's erase of a missing "
 		   "center through the warehouse list (RW 0x8FACB1, ZH's bug) removes the node, the warehouse list's size counter it decrements is not modelled";
 }
