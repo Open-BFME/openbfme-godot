@@ -351,6 +351,11 @@ LiveGameAudio::LiveGameAudio(LiveGame &game, AudioManager &audio)
 	AudioManager *audioPtr = &m_audio;
 	footsteps.audio = [audioPtr]() { return audioPtr; };
 	footsteps.objectPosition = [this](std::uint32_t id, Coord3D *pos) { return objectPosition(id, pos); };
+	m_game.drawables().audioLoops().attach(m_audio, this, [lg](ObjectID id) {
+		const std::shared_ptr<const LogicSnapshot> s = lg->latestSnapshot();
+		const ObjectSnapshot *rec = s ? s->find(id) : nullptr;
+		return rec ? rec->ownerIndex : -1;
+	});
 	// lane AUDIO-4: TheLargeGroupAudio's member calls from the logic
 	m_lga = std::make_unique<LgaRuntime>();
 	m_lga->link = &m_game.logic().largeGroupAudio();
@@ -387,6 +392,7 @@ LiveGameAudio::~LiveGameAudio()
 	}
 	m_game.drawables().animationSounds().audio = nullptr; // lane AUDIO-4: the footsteps stop with this attachment
 	m_game.drawables().animationSounds().objectPosition = nullptr;
+	m_game.drawables().audioLoops().detach(this);
 	// review r1 fix 1: the manager's own lifetime decides, not whether it is the installed one. A destroyed manager is not touched; a surviving one (even
 	// when another manager is installed now) loses exactly this attachment's resolver, queries and sounds
 	if (m_logFile)
@@ -1129,7 +1135,7 @@ std::vector<std::string> LiveGameAudio::acceptanceStops()
 		"the distance gate instead), the processing pass's early check and preload of a soon-due request (RW 0x461AA1 .. 0x461B07, FUN 0x4A7C71); a requeued loop "
 		"whose owner is gone is dropped (port)",
 		"[S-1463] large group audio: RotWK drops a member that leaves the world (RW 0x692313 -> 0x690728 sets INAUDIBLE and calls the module's leave, "
-		"RW 0x8AF09D); the port never sets INAUDIBLE, so a garrisoned or transported member keeps counting (lane AUDIO-4)",
+		"RW 0x8AF09D); the port never sets INAUDIBLE, so a garrisoned or transported member keeps counting (lane AUDIO-4) and a ModelConditionAudioLoopClientBehavior goes on playing",
 		"[S-1464] footsteps (lane AUDIO-4: AnimationSoundClientBehavior and TheAnimationSoundModuleManager, RW 0x8CE75B / 0x83F321): the module's slot 11 is read as "
 		"reactToTransformChange (every re-posed drawable is dirty each render frame), the manager runs once per render frame after the animations advanced "
 		"(retail: per client frame with the lazy advance RW 0x4BFAF4), animations are matched by upper-cased name (retail: name keys)",

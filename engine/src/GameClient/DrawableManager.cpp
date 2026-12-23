@@ -21,6 +21,7 @@ DrawableManager::DrawableManager(WW3DAssetManager &assets, GameLogic &logic)
 {
 	m_slots.resize(1); // slot 0 unused
 	m_services.animationSounds = &m_animationSounds; // lane AUDIO-4
+	m_services.audioLoops = &m_audioLoops;
 	// LOCAL-25: the presentation physics samples the logic's terrain
 	const GameLogic *logicPtr = &logic; // the drawables are made by the game that owns this logic and die with it
 	m_services.groundHeight = [logicPtr](float x, float y, Coord3D *normal) -> float {

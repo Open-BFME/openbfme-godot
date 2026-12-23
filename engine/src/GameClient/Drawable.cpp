@@ -103,6 +103,17 @@ void Drawable::friend_boundToObject()
 	{
 		m->onDrawableBoundToObject();
 	}
+	// the constructor left the drawable dirty (RW 0x679E31), so its first flush hands over the flags it was made with
+	m_boundToObject = true;
+	replaceClientModelConditions();
+}
+
+void Drawable::replaceClientModelConditions()
+{
+	for (std::unique_ptr<DrawableModule> &m : m_clientModules)
+	{
+		m->replaceModelConditionState(m_flags);
+	}
 }
 
 void Drawable::addEntry(DrawServices &services, const ThingTemplate::Nugget &nugget, std::vector<std::string> &problems)
@@ -243,6 +254,10 @@ void Drawable::setModelConditionFlags(const ModelConditionFlags &flags)
 			e.draw->setModelConditionFlags(flags);
 			e.animated = e.draw->needsAdvance();
 		}
+	}
+	if (m_boundToObject)
+	{
+		replaceClientModelConditions();
 	}
 }
 

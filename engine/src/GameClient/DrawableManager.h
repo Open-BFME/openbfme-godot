@@ -15,6 +15,7 @@
 
 #include "GameClient/ClientEvents.h"
 #include "GameClient/AnimationSoundClientBehavior.h"
+#include "GameClient/ModelConditionAudioLoopClientBehavior.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/EvaDamage.h"
 #include "GameClient/LogicSnapshot.h"
@@ -65,6 +66,7 @@ public:
 	DrawServices &services() { return m_services; }
 	// lane AUDIO-4: TheAnimationSoundModuleManager of these drawables (run at the end of syncTransforms, after the animations advanced)
 	AnimationSoundModuleManager &animationSounds() { return m_animationSounds; }
+	ModelConditionAudioLoops &audioLoops() { return m_audioLoops; }
 	// lane PERF-3: syncTransforms runs each drawable's prepareSync on the client job pool (default); false: the loop of syncFromSnapshot in slot order, the
 	// reference the determinism test compares with
 	void setParallelSync(bool on) { m_parallelSync = on; }
@@ -138,6 +140,7 @@ private:
 	std::vector<std::uint8_t> m_advancedScratch;   ///< lane PERF-HD: per slot, its animations advanced on the job pool (advance)
 	std::vector<std::uint8_t> m_containedScratch;  ///< lane PERF-HD: per slot, its record has a container (found on the job pool before the dependency flags)
 	AnimationSoundModuleManager m_animationSounds; ///< lane AUDIO-4 (before the drawables: their modules leave its lists when they go)
+	ModelConditionAudioLoops m_audioLoops;         ///< before the drawables, as m_animationSounds
 	DrawServices m_services;
 	// lane PERF-CLIENT: object id -> drawable id (0: none), indexed by the object id (ids are small and dense: GameLogic hands them out in order); was a
 	// std::map searched per lookup (the audio, the HUD's horde anchors, the dependency flags: tens of thousands a frame in a battle)
