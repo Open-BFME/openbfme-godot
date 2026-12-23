@@ -51,15 +51,15 @@
 //     RW 0x4E9744); the shadow factory puts a new decal before the first one of its texture, else at the head (BFME2 0x10BB11), so the TerrainClaimSegment
 //     shadows (all one texture) precede the placement claim decal and the older claims in the list: RotWK draws the arcs first (they do not overlap);
 //   * the selection feedback (TerrainResourceClientBehavior::createSelectionFeedback, BFME2 decomp TerrainResourceClientBehavior.cpp, slot 17): the holder
-//     at InGameUI + 0x58C counts its users; while it has any, each client frame (ResourceEntryOwner RW twin of BFME2 0x4E7E3A) every claimant whose owner is the
+//     at InGameUI + 0x58C counts its users; its claim decal update (ResourceEntryOwner RW twin of BFME2 0x4E7E3A; who runs it: below) gives every claimant whose owner is the
 //     local player or an ally (getPlayersWithRelationship(local, ALLOW_SAME_PLAYER | ALLOW_ALLIES = 3)) and is Visible (the claim's flag, RW twin of 0x4E81DE)
-//     keeps one decal (TerrainResourceClaimFeedback::Impl::updateClaimedDecalForClaimant, BFME2 0x4E7FCA): TerrainResourceClaimDecal, type 0x20, 2 * radius,
+//     one decal (TerrainResourceClaimFeedback::Impl::updateClaimedDecalForClaimant, BFME2 0x4E7FCA): TerrainResourceClaimDecal, type 0x20, 2 * radius,
 //     colour 0xFF6464C8, opacity 0x80, at the claimant's position; a claimant FOGGED / SHROUDED for the local player has none; a claimant gone loses it.
 //   * the same holder's first user also fills a collector of its own (RW 0x8EC1D6: + 0x1C cleared, mask RW 0x6A8695 (local, 3, false), RW 0x75B8CC,
 //     finished RW 0x8E9B34), so the claim outlines above are drawn while a resource building is selected: a claim made or lost later does not change them;
 //     the last user gone clears them (RW 0x8EC41B). Who is a user: GameClient/TerrainResourceClientBehavior.h.
-// INFERENCE (stop S-5030): retail calls the per-frame claim decal update (RW 0x8EC660, BFME2 0x4E7F22) from nowhere we found, in either edition: the claim
-//   decals may never show there (the port draws them); the device draws a claim segment as an additive decal in the selection decals' grid (lane
+// INFERENCE (stop S-5030): no caller of the claim decal update (RW 0x8EC660, BFME2 0x4E7F22) was found in either edition: the claim decals may never show
+//   there (the port draws them every HUD update while the holder has a user); the device draws a claim segment as an additive decal in the selection decals' grid (lane
 //   ECOCIRCLE-2: the shaders' sel_alpha_at adds texel x colour x opacity, RotWK's SHADOW_ADDITIVE_DECAL blending, without a shader varying) rather than as a
 //   projected shadow; retail's collector has no shroud test (RW 0x8E9C35) but its shroud pass covers the terrain under the shadows, so the device dims a
 //   segment by the cell's display level and drops it when the cell is SHROUDED; the device interpolates the vertex alphas bilinearly across a terrain quad (retail splits it into two triangles); the client form

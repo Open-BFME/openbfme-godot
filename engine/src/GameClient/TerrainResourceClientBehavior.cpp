@@ -93,6 +93,11 @@ void TerrainResourceClaimUsers::remove(TerrainResourceClientBehavior *m)
 	}
 }
 
+bool TerrainResourceClaimUsers::shows(ObjectID object) const
+{
+	return std::any_of(m_shown.begin(), m_shown.end(), [object](TerrainResourceClientBehavior *m) { return m->getDrawable()->getObjectID() == object; });
+}
+
 void TerrainResourceClaimUsers::releaseWhere(const std::function<bool(ObjectID)> &gone)
 {
 	const std::vector<TerrainResourceClientBehavior *> shown = m_shown; // a release takes its module off the list

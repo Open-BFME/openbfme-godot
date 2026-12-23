@@ -12,10 +12,14 @@
 //     collectSelection), further users only count. The last one gone (RW 0x8EC449 -> 0x8EC41B / 0x8E7D1D -> 0x8E7CEF) clears it.
 //   * Who calls the slots: the drawable's on-select (RW 0x67580E / 0x6754E3) and on-deselect (RW 0x675870 / 0x675545). A horde takes its own path there;
 //     any other object only when its controlling player is the local player (RW 0x68B749), at the select as at the deselect. RW 0x672ED1 / 0x672BAB and
-//     RW 0x672F0D / 0x672BE7 then run slot 17 / 18 of every ClientBehavior (and slots 0x6C / 0x70 of the draw modules, which no part of the port has).
+//     RW 0x672F0D / 0x672BE7 then run slot 17 / 18 (byte + 0x44 / + 0x48) of every ClientBehavior; the first also calls byte + 0x6C of the first draw module,
+//     the second byte + 0x70 of every draw module (the port has neither).
 //     Object::onDie (RW 0x699077 -> 0x67561E / BFME2 0x698688) runs RW 0x672F0D for any object that dies.
+//     Further callers, not ported: RW 0x664F93 (an AI update's toggle), RW 0x751C8D (the burning death state), and the horde contain (RW 0x86D04A,
+//     0x86F55F .. 0x86F6C9, 0x872EF0).
 // WHAT IS INFERENCE (OpenBFME): the logic does not call into the client, so releaseWhere stands in for onDie: once per HUD update it releases the
-// shown modules whose object is dead. An object dies in a logic frame, so the outline goes in the next HUD update.
+// shown modules whose object is dead. An object dies in a logic frame, so the outline goes in the next HUD update. The further callers
+// above work on units with an AI or in a horde, so no resource building should reach them (not proven).
 // BFME1 left out: its module factory has no such class, so BFME1 data cannot name it.
 #pragma once
 
@@ -39,6 +43,7 @@ public:
 	// `changed`: true at the first user (RW 0x8EC1D6), false when the last one went (RW 0x8EC41B); null uninstalls
 	void setHandler(std::function<void(bool)> changed) { m_changed = std::move(changed); }
 	int count() const { return (int)m_shown.size(); } ///< + 4
+	bool shows(ObjectID object) const;
 	void releaseWhere(const std::function<bool(ObjectID)> &gone); ///< the HUD's stand-in for Object::onDie's RW 0x67561E
 
 private:

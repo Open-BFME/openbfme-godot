@@ -125,16 +125,12 @@ InGameHud::InGameHud(Config config)
 	m_bar = std::make_unique<ControlBar>(m_input->context());
 	m_radar = std::make_unique<Radar>(m_input->context());
 	m_input->ui().setSelectionHandler([this](ObjectID id, bool selected) {
-		TerrainResourceClientBehavior::selectionChanged(m_config.game.drawables(), m_config.game.logic().findObjectByID(id), m_input->context().localPlayer(), selected);
-	});
-	m_config.game.drawables().resourceClaimUsers().setHandler([this](bool shown) {
-		if (!shown)
+		// a deselect also comes from inside LiveGame::present (the deselect-local handler), where logic() waits for the worker: only when there is something to end
+		if (!selected && !m_config.game.drawables().resourceClaimUsers().shows(id))
 		{
-			m_resourceFeedback.clearSelection();
 			return;
 		}
-		const Player *local = m_input->context().localPlayer();
-		m_resourceFeedback.collectSelection(m_config.game.logic(), local ? local->getPlayerIndex() : -1);
+		TerrainResourceClientBehavior::selectionChanged(m_config.game.drawables(), m_config.game.logic().findObjectByID(id), m_input->context().localPlayer(), selected);
 	});
 	m_input->commandTranslator().setRadar(m_radar.get()); // lane HUD-4: Space (VIEW_LAST_RADAR_EVENT)
 	// lane INPUT-1: a hotkey presses its command button as a click on it would (ControlBar::processCommandUI through pressButton)
@@ -333,6 +329,15 @@ bool InGameHud::boot(std::string *error)
 	m_heroSelect = std::make_unique<InGameHeroSelect>(m_input->context(), builderCycleTimeoutMs);
 	m_config.game.drawables().setHeroAttackedHandler([this](ObjectID id) { m_heroSelect->onHeroAttacked(id); });
 	m_config.game.drawables().setHeroFlashHandler([this](const std::string &name, int frames) { m_heroSelect->flashHeroButton(name, frames); });
+	m_config.game.drawables().resourceClaimUsers().setHandler([this](bool shown) {
+		if (!shown)
+		{
+			m_resourceFeedback.clearSelection();
+			return;
+		}
+		const Player *local = m_input->context().localPlayer();
+		m_resourceFeedback.collectSelection(m_config.game.logic(), local ? local->getPlayerIndex() : -1);
+	});
 	// lane POSTERNPLOT-1, RW 0x85834C .. 0x858389: the local player's object leaves the selection (the message, then TheInGameUI's deselectDrawable)
 	m_config.game.drawables().setDeselectLocalHandler([this](ObjectID id, int ownerIndex) {
 		HudContext &ctx = m_input->context();

@@ -384,7 +384,8 @@ struct HudDevice : public AptNativeHook
 	std::string radiusDecalError; ///< the texture of the cursor that could not be read (also in the HUD's draw errors)
 	void drawRadiusCursor();
 	// lane OWNERFIX-2: the resource claim feedback (InGameHud::resourceFeedback, GameClient/TerrainResourceFeedback.h): the selected resource building's
-	// claim decals, the placement decal (its texture masked by the claimable vertices), the placement's claim arcs (lane ECOCIRCLE-2) and the placement's
+	// claim decals, the placement decal (its texture masked by the claimable vertices), the claim arcs of the placement (lane ECOCIRCLE-2) and of the
+	// selected resource building (counted together in claimArcsDrawn) and the placement's
 	// percentage text; lane PLACEDECAL-1: the decals are in the selection decals' grid (drawSelectionDecals), these count what went in
 	int claimDecalsDrawn = 0;
 	int claimArcsDrawn = 0;

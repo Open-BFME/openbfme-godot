@@ -126,9 +126,12 @@ TEST_CASE("resource selection: the module counts once per show and once per hide
 	mb->createSelectionFeedback(); // a further user only counts
 	CHECK(s.users() == 2);
 	CHECK(s.collected == 1);
+	CHECK(s.dm->resourceClaimUsers().shows(a->getID()));
 	ma->removeSelectionFeedback();
 	ma->removeSelectionFeedback();
 	CHECK_FALSE(ma->feedbackShown());
+	CHECK_FALSE(s.dm->resourceClaimUsers().shows(a->getID()));
+	CHECK(s.dm->resourceClaimUsers().shows(b->getID()));
 	CHECK(s.users() == 1);
 	CHECK(s.cleared == 0);
 	CHECK(s.circles() == Ids{ a->getID(), b->getID() });
