@@ -165,6 +165,25 @@ TEST_CASE("OilSpillUpdate: a BreadcrumbName that is no template still records th
 	CHECK(mod->points()[1].y == 50.0f);
 }
 
+TEST_CASE("OilSpillUpdate: an object without a controlling player lays no crumb and is named in the report")
+{
+	OilSpillWorld world;
+	Object *drum = world.spawn("TestOilDrum", 50.0f, 50.0f);
+	REQUIRE(drum != nullptr);
+	drum->setTeam(nullptr);
+	REQUIRE(drum->getControllingPlayer() == nullptr);
+	world.logic->runLogicFrame();
+	world.logic->runLogicFrame();
+	CHECK(oilSpill(*drum)->points().size() == 1u);
+	CHECK(world.crumbs().empty());
+	int named = 0;
+	for (const std::string &e : world.logic->report().errors)
+	{
+		named += e == "OilSpillUpdate of TestOilDrum: the object has no controlling player; no crumb is laid";
+	}
+	CHECK(named == 1);
+}
+
 TEST_CASE("OilSpillUpdate: an unordered distance lays nothing (RW 0x88FA11: fcomip / jb takes the skip)")
 {
 	OilSpillWorld world;

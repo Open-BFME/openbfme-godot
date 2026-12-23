@@ -98,6 +98,11 @@ UpdateSleepTime OilSpillUpdate::update()
 		{
 			Construction::buildObjectNow(logic, obj, *tt, pos, 0.0f, *owner); // RW 0x88FA52 (TheBuildAssistant slot 0x38), the result unused
 		}
+		else
+		{
+			// retail passes the player on unchecked; the port names it and lays no crumb
+			logic.reportError("OilSpillUpdate of " + obj->getTemplate()->getName() + ": the object has no controlling player; no crumb is laid");
+		}
 		if (!m_oilData->m_oilSpillFX.empty())
 		{
 			FXEvent ev; // RW 0x88FA66: FXList::doFXPos(OilSpillFX, pos, null, 0, null) (RW 0x494615)
