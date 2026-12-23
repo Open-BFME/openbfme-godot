@@ -53,6 +53,7 @@ typedef std::uint32_t DrawableID;
 // The services every draw module of a game shares (one per DrawableManager).
 class ModuleFactory;
 class AnimationSoundModuleManager;
+class ModelConditionAudioLoops;
 class LightPulsePool;
 
 // lane FX-2: the client effect player the draw modules call (GameClient/LiveFX). Read at call time, so drawables made before the player was installed use it too.
@@ -82,6 +83,7 @@ struct DrawServices
 	W3DLuaDrawScriptHost host; ///< the real Lua of the drawable state (lane LUA-1): BeginScript bodies of every draw module
 	DrawableFXHost *fx = nullptr; ///< lane FX-2 (null: EnteringStateFX and ParticleSysBone stay S-095)
 	AnimationSoundModuleManager *animationSounds = nullptr; ///< lane AUDIO-4: TheAnimationSoundModuleManager of the game's drawables
+	ModelConditionAudioLoops *audioLoops = nullptr; ///< the audio ModelConditionAudioLoopClientBehavior plays on
 	LightPulsePool *lightPulses = nullptr; ///< lane FEAT-BLDFX-1 / LOCAL-28: the game's dynamic light pool (W3DLightDraw's and FXList LightPulse's lights), null before the client effects exist
 	// LOCAL-25: terrain height and normal sampler for presentation physics (calcPitchRoll / suspension)
 	std::function<float(float x, float y, Coord3D *normal)> groundHeight;
@@ -412,6 +414,8 @@ private:
 	float m_geometryHeight = -1.0f;          ///< RENDER-2: RW 0xAD1920 of the template's shapes (computed on first use)
 	std::vector<DrawEntry> m_entries;
 	std::vector<std::unique_ptr<DrawableModule>> m_clientModules;
+	bool m_boundToObject = false; ///< friend_boundToObject ran: the client modules hear the model conditions
+	void replaceClientModelConditions(); ///< RW 0x67449C for the client modules of the list + 0x158
 	bool m_clientHidden = false; ///< lane CHAT-1
 	bool m_hasLightDraw = false;      ///< lane LOCAL-28: an entry is a W3DLightDraw (syncLightHidden has work)
 	bool m_logicHiddenForLight = false; ///< lane LOCAL-28: the last synced record's drawableHidden (stepLightDraw keeps the light hidden by it)

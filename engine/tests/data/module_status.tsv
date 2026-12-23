@@ -328,7 +328,7 @@ MineshaftPortalBehaviour	Behavior	missing
 
 MissileUpdate	Behavior	missing
 
-ModelConditionAudioLoopClientBehavior	ClientBehavior	missing
+ModelConditionAudioLoopClientBehavior	ClientBehavior	ported
 
 ModelConditionSoundSelectorClientBehavior	ClientBehavior	ported
 
