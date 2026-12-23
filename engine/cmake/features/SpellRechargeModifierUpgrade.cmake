@@ -1,0 +1,4 @@
+list(APPEND OPENBFME_SIM_SOURCES
+  src/GameLogic/Module/SpellRechargeModifierUpgrade.cpp
+)
+openbfme_logic_module(SpellRechargeModifierUpgrade GameLogic/Module/SpellRechargeModifierUpgrade.h)
