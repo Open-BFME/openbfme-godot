@@ -246,7 +246,10 @@ struct HitTracker
 			{
 				made[o->getID()] = { logic.getFrame(), o->getControllingPlayer(), o->getTemplate() };
 			}
-			top = std::max(top, o->getID());
+			if (!GameLogic::isTreeObjectID(o->getID()))
+			{
+				top = std::max(top, o->getID());
+			}
 		}
 		highest = top;
 		for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
@@ -593,7 +596,10 @@ struct EffectProbe
 		p.bounty = p.player ? p.player->getBountyPercent() : 0.0f;
 		for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
 		{
-			p.highest = std::max(p.highest, o->getID());
+			if (!GameLogic::isTreeObjectID(o->getID()))
+			{
+				p.highest = std::max(p.highest, o->getID());
+			}
 			Seen s;
 			s.owner = o->getControllingPlayer();
 			s.health = o->getBodyModule() ? o->getBodyModule()->getHealth() : 0.0f;

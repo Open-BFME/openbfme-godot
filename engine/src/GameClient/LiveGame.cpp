@@ -36,6 +36,7 @@
 #include "Common/GameCommon.h"
 #include "Common/NumericState.h"
 #include "GameClient/MapClassification.h"
+#include "Common/Audio/AudioIni.h"
 #include "GameClient/MapScriptSetup.h"
 #include "GameLogic/NewGame/SkirmishSides.h"
 #include "GameLogic/Economy.h"
@@ -423,6 +424,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 	// RW 0x62FDA6 (in 0x62F91A, called at 0x63157B): the pathfinder's map exists BEFORE the map's objects and the starting bases; every object that is placed registers its own
 	// footprint when it is placed (RW 0x62E192 for a map object, RW 0x629EC9 -> 0x6E85E9 for a base object; lane BUILD-1)
 	m_ai->newMap(*m_pathTerrain);
+	m_ai->pathfinder().clearLogicalExtent(); // until the first frame's path queue
 	// lane AUDIO-4: RW 0x62FD90 (in 0x62F91A, between load progress 0x13 and 0x14, before the map's objects): TheLargeGroupAudio is enabled with the current
 	// frame as its gate (RW 0x60D4D3): the joins made while the map's objects are created in this frame are dropped, the members notify at their first wake
 	m_logic->largeGroupAudio().enable(m_logic->getFrame());
@@ -557,6 +559,41 @@ bool LiveGame::load(const Options &options, std::string *error)
 	progress(30); // the map's objects (RW 0x62FE02 ff)
 	m_report.loop = MapObjectLoop::create(*m_logic, m_map, m_classified, [](Object &obj, const MapObjectDrawable &d) { DrawableManager::applyPlacement(obj, d); });
 	m_report.secondsLoop = secondsSince(t0);
+	if (m_mapScripts)
+	{
+		// RW 0x62F397 (BFME2 0x646422), after the map's objects and before the starting bases: the four stand-ins for the tree buffer's trees, each with its own fixed object id
+		// (the grab powers' tree targets, ActionManager.cpp), owned by the neutral player's default team. A template that does not exist makes none
+		static const std::pair<const char *, ObjectID> kTrees[] = { { "TheOneTree", (ObjectID)99999999 }, { "TheNonInteractableTree", (ObjectID)0x5F5E0FE },
+			{ "TheGrabbableTree", (ObjectID)0x5F5E0FC }, { "TheHarvestableTree", (ObjectID)0x5F5E0FD } };
+		for (const std::pair<const char *, ObjectID> &tree : kTrees)
+		{
+			const ThingTemplate *tt = m_logic->findObjectByID(tree.second) ? nullptr : m_world.things().findTemplate(tree.first);
+			Player *neutral = m_players->getNeutralPlayer();
+			if (tt && neutral)
+			{
+				m_logic->newObject(tt, neutral->getDefaultTeam(), ObjectStatusMaskType(), tree.second);
+			}
+		}
+	}
+	// RW 0x631392: PlayerList::newMap (RW 0x6A850B) runs Player::newMap (RW 0x6B183D) for every player, and that makes the player's spell book object.
+	// It comes after the starting bases and the victory rules and before the computer players' AI (RW 0x6313A6); each book draws one logic random number.
+	// lane OWNERFIX-1 (the owner: "I can't use the powers I earn" in the first campaign mission): there is no game mode test, so a campaign mission has
+	// them too: the spell book's name is the only mode-dependent part (SpellBookMp in a skirmish / multiplayer game). A bare map load, a viewer or a
+	// script test, has no game start and makes none
+	const auto createSpellBooks = [&]()
+	{
+		for (int i = 0; i < m_players->getPlayerCount(); ++i)
+		{
+			if (SpecialPowerModules::createSpellBook(*m_logic, *m_players->getNthPlayer(i)))
+			{
+				++m_report.spellBooks;
+			}
+		}
+	};
+	if (!options.start && (!options.slots.players.empty() || options.campaign))
+	{
+		createSpellBooks();
+	}
 	if (options.start)
 	{
 		// RW 0x62B197: the starting bases, one slot after the other (progress 40, then one more per slot)
@@ -593,6 +630,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 		// RW cachePlayerPtrs (0x808B6A): the players the victory rules watch, once their bases exist (a game that was not started from a skirmish setup, a map or script test with
 		// no bases, has no victory rules to judge: everyone would be eliminated at frame 25)
 		m_logic->victory().init();
+		createSpellBooks();
 		// RW 0x6313A6 (load progress 97, after the starting bases): TheSkirmishAIManager::newGame gives every computer slot its AI (lane AI-1)
 		m_logic->skirmishAI().setStore(&m_world.skirmishAI());
 		m_logic->skirmishAI().newGame(true, false, mapFileNameOf(options.start->message.game.mapName));
@@ -683,17 +721,10 @@ bool LiveGame::load(const Options &options, std::string *error)
 		m_report.createAHeroes = (int)heroes.size();
 	}
 	m_report.secondsPathfinder = SimMath::subD(secondsSince(t0), m_report.secondsLoop); // load timing (report only)
-	// SPELL-1: each player's spell book object (RW 0x6B183D, the player's game start; its place after the map objects and the bases is an
-	// INFERENCE, S-531), for a started game and a map loaded with lobby slots alike (a bare map load, a viewer or a script test, has no game start)
-	// lane OWNERFIX-1 (the owner: "I can't use the powers I earn" in the first campaign mission): and a campaign mission. RW 0x6B183D is Player::newMap
-	// (BFME2 decomp PlayerNewMapBFME2.cpp, tier B same-shape), run for every player by PlayerList::newMap (RW 0x6A850B, decomp PlayerList.cpp) on every
-	// new map with no game mode test: the spell book's name is the only mode-dependent part (SpellBookMp in a skirmish / multiplayer game)
+	// HERO-1: each player's hero list (RW 0x6B16EC, from the player's game start RW 0x6B183D; the spell books of the same function are made above).
+	// It draws no random numbers, so its place after Create-a-Hero only decides which heroes it can list
 	for (int i = 0; (options.start || !options.slots.players.empty() || options.campaign) && i < m_players->getPlayerCount(); ++i)
 	{
-		if (SpecialPowerModules::createSpellBook(*m_logic, *m_players->getNthPlayer(i)))
-		{
-			++m_report.spellBooks;
-		}
 		HeroSystem::initPlayer(*m_logic, *m_players->getNthPlayer(i)); // HERO-1: the hero list (RW 0x6B16EC, from the same game start RW 0x6B183D)
 		if (options.start && options.start->message.livingWorldBattle.active)
 		{
@@ -889,9 +920,15 @@ bool LiveGame::buildMapScriptSetup(const SidesList &sidesUsed, const std::set<st
 
 bool LiveGame::setupMapScripts(const Options &options, const SidesList &sidesUsed, const std::set<std::string> &slotSides, std::string *error)
 {
-	(void)options;
 	// a started game built it before its players (its libraries' teams); a campaign mission builds it here
 	if (!m_scriptSetup && !buildMapScriptSetup(sidesUsed, slotSides, error))
+	{
+		return false;
+	}
+	// RW 0x62FBA5 .. 0x62FBC2: no music library in a War of the Ring battle, nor on a map whose SidesList + 0xF7C (its lead byte) is 0
+	const bool musicOnMap = !m_map.sides.hasLeadByte || m_map.sides.leadByte != 0;
+	if (musicOnMap && !(options.start && options.start->message.livingWorldBattle.active)
+		&& !m_scriptSetup->buildMusic(m_fs, m_world.audio().settings.musicScriptLibraryName, error))
 	{
 		return false;
 	}
@@ -899,7 +936,7 @@ bool LiveGame::setupMapScripts(const Options &options, const SidesList &sidesUse
 	ScriptEngine &engine = m_logic->scriptEngine();
 	engine.setHost(m_scriptHost.get());
 	engine.newGame(m_scriptSetup->sides(), m_map.chunks.hasTriggerAreas ? &m_map.chunks.triggerAreas : nullptr,
-		m_map.chunks.hasNamedCameras ? &m_map.chunks.namedCameras : nullptr, false);
+		m_map.chunks.hasNamedCameras ? &m_map.chunks.namedCameras : nullptr, false, m_scriptSetup->musicLists());
 	for (const ScriptEngine::SideScripts &s : m_scriptSetup->sides())
 	{
 		std::string line = "side '" + s.sideName + "': " + std::to_string(s.lists.size()) + " script lists";

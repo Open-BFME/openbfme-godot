@@ -57,7 +57,7 @@ CellShroudStatus ShroudView::statusAt(float x, float y) const
 
 const ObjectSnapshot *LogicSnapshot::find(ObjectID id) const
 {
-	if (!idToIndex.empty())
+	if (!idToIndex.empty() && !GameLogic::isTreeObjectID(id))
 	{
 		if (id >= idToIndex.size())
 		{
@@ -427,7 +427,7 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 		ObjectID hi = snap->nextObjectId;
 		for (const ObjectSnapshot &o : snap->objects)
 		{
-			if (o.id >= hi)
+			if (o.id >= hi && !GameLogic::isTreeObjectID(o.id)) // the four trees' fixed ids are found by the binary search
 			{
 				hi = o.id + 1;
 			}
@@ -438,7 +438,10 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 			snap->idToIndex.assign((size_t)hi, -1);
 			for (size_t i = 0; i < snap->objects.size(); ++i)
 			{
-				snap->idToIndex[snap->objects[i].id] = (int)i;
+				if (!GameLogic::isTreeObjectID(snap->objects[i].id))
+				{
+					snap->idToIndex[snap->objects[i].id] = (int)i;
+				}
 			}
 		}
 	}
