@@ -2,6 +2,7 @@
 // See UnitHelpSource.h (lane HOVER-1). Client-only: the help reads the logic, it never changes it.
 
 #include "GameClient/UnitHelpSource.h"
+#include "GameLogic/Module/TooltipUpgrade.h"
 #include "GameClient/LocalizedText.h"
 
 #include "Common/Player.h"
@@ -140,8 +141,10 @@ UnitHelpSource::Text UnitHelpSource::compose(const Object &obj, const GameTextSo
 	{
 		t.unported.push_back("the Create-a-Hero name and template (RW 0x69194E / 0x68FA0F, S-4612)");
 	}
-	// the title: the object's own name (+ 0x494, not ported: empty), else the template's DisplayName text
-	t.title = CommandButtonHelp::templateText(*tt, "DisplayName", text);
+	// the title: TooltipUpgrade override (BFME2 0x004B7A9D), else the template's DisplayName text
+	const std::string upgradedTitle = TooltipUpgrade::displayNameOf(obj);
+	t.title = !upgradedTitle.empty() ? fetchOrMissing(text, upgradedTitle)
+	                                 : CommandButtonHelp::templateText(*tt, "DisplayName", text);
 	// a member of a HORDE container whose own name is set: retail formats "TOOLTIP:VerteranHordeMemberName"; the port's objects carry no own name (+ 0x494),
 	// so the horde's name is always empty and the title stays the member's (S-4612)
 	if (!CommandButtonHelp::templateLabel(*tt, "DisplayNameInvisibleForEnemy").empty())
@@ -201,8 +204,10 @@ UnitHelpSource::Text UnitHelpSource::compose(const Object &obj, const GameTextSo
 	}
 	// the battles fought (Object + 0x488): not ported (S-852)
 	t.unported.push_back("TOOLTIP:BattlesFought (Object + 0x488 is not ported, S-852)");
-	// the description (RW 0x8EC09C): the template's Description text
-	const UnicodeString description = CommandButtonHelp::templateText(*tt, "Description", text);
+	// the description (RW 0x8EC09C): TooltipUpgrade override (BFME2 0x004B7A9D), else the template's Description text
+	const std::string upgradedDesc = TooltipUpgrade::descriptionOf(obj);
+	const UnicodeString description = !upgradedDesc.empty() ? fetchOrMissing(text, upgradedDesc)
+	                                                        : CommandButtonHelp::templateText(*tt, "Description", text);
 	if (!description.empty())
 	{
 		append(t.text, description);

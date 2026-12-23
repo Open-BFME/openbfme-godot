@@ -2,6 +2,7 @@
 // See GameClient/MouseoverTooltip.h for the target facts, the donor and what is inference (lane HOVER-2). Client code: the logic is read, never changed.
 
 #include "GameClient/MouseoverTooltip.h"
+#include "GameLogic/Module/TooltipUpgrade.h"
 
 #include "Common/Player.h"
 #include "Common/PlayerTemplate.h"
@@ -78,9 +79,12 @@ MouseoverTooltip::Result MouseoverTooltip::compose(const Object &obj, GameLogic 
 	{
 		r.unported.push_back("a disguised object's template (SpecialDisguiseUpdate, RW 0x69F7B9, S-7187)");
 	}
-	// the name: the template's DisplayName text; the drawable's script caption and the object's own name override it (decomp lines 477 / 479: not
+	// the name: TooltipUpgrade override (BFME2 0x004B7A9D), else the template's DisplayName text;
+	// the drawable's script caption and the object's own name override it (decomp lines 477 / 479: not
 	// ported, as in the unit help, S-4612)
-	UnicodeString name = CommandButtonHelp::templateText(*tt, "DisplayName", text);
+	const std::string upgradedLabel = TooltipUpgrade::displayNameOf(obj);
+	UnicodeString name = !upgradedLabel.empty() ? fetchOrMissing(text, upgradedLabel)
+	                                            : CommandButtonHelp::templateText(*tt, "DisplayName", text);
 	const UnicodeString displayName = name;
 	if (name.empty())
 	{
