@@ -712,7 +712,7 @@ syncTime += TheW3DFrameLengthInMsec (= 1000/30 = 33) * delta;  WW3D::Sync(syncTi
   `frame += FrameRate * multiplier * direction * (SyncTime - LastSyncTime) * 0.001`
   (`AnimatableFrameProgress.cpp:40-56`).
 - Modes: loop, once, ping-pong, clamp-to-target, backward loop, backward once
-  (`docs/reconstruction/animation-frame-modes.md`).
+  (Open-BFME-2 [`docs/reconstruction/animation-frame-modes.md`](https://github.com/Open-BFME/Open-BFME-2/blob/d7b143eb97/docs/reconstruction/animation-frame-modes.md)).
 - `W3DScriptedModelDraw::processAnimations` (0x0BFDFE) blends 3 animation slots.
   When an animation completes, `adjustAnimation` picks the next one at random from
   the current model condition.
