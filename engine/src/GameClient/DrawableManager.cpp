@@ -5,12 +5,15 @@
 #include "GameClient/RenderInterpolation.h"
 #include "GameClient/ClientEvents.h"
 
+#include "Common/Audio/AudioEntryPoints.h"
 #include "Common/AsciiString.h"
 #include "Common/JobSystem.h"
 #include "Common/Prefetch.h"
 #include "Common/Player.h"
 #include "Common/Team.h"
+#include "GameClient/EvaAnnounceClientCreate.h"
 #include "GameClient/MapObjectRuntime.h"
+#include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Object/Object.h"
 
@@ -233,6 +236,14 @@ void DrawableManager::created(const ClientEvent &ev)
 	++m_created;
 	m_events.push_back({ true, id });
 	m_slots[id]->friend_boundToObject();
+	for (const std::unique_ptr<DrawableModule> &m : m_slots[id]->clientModules())
+	{
+		if (auto *eva = dynamic_cast<EvaAnnounceClientCreate *>(m.get()); eva && eva->isPending())
+		{
+			m_pendingEvaAnnounces.push_back(id);
+			break;
+		}
+	}
 }
 
 void DrawableManager::destroyed(const ClientEvent &ev)
@@ -636,6 +647,59 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 	}
 	// lane AUDIO-4: TheAnimationSoundModuleManager's client update (RW 0x83F321), after the animations advanced and the drawables moved
 	m_animationSounds.update();
+}
+
+void DrawableManager::updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented, bool shroudDrawn,
+	const std::function<void(const std::string &, const Coord3D *)> &reportEva)
+{
+	if (m_pendingEvaAnnounces.empty() || !localPlayer)
+	{
+		return;
+	}
+	const EvaAnnounceClientCreate::ReportEvaFn sink = reportEva
+		? reportEva
+		: EvaAnnounceClientCreate::ReportEvaFn([](const std::string &name, const Coord3D *pos) {
+			  AudioApi::reportEva(name, pos);
+		  });
+	const std::uint32_t frame = logic.getFrame();
+	for (auto it = m_pendingEvaAnnounces.begin(); it != m_pendingEvaAnnounces.end();)
+	{
+		Drawable *d = (*it < m_slots.size()) ? m_slots[*it].get() : nullptr;
+		if (!d)
+		{
+			it = m_pendingEvaAnnounces.erase(it);
+			continue;
+		}
+		Object *obj = logic.findObjectByID(d->getObjectID());
+		if (!obj)
+		{
+			it = m_pendingEvaAnnounces.erase(it);
+			continue;
+		}
+		const bool hidden = d->clientHidden() || d->presentedLook(presented, shroudDrawn).hidden;
+		bool anyPending = false;
+		for (const std::unique_ptr<DrawableModule> &m : d->clientModules())
+		{
+			auto *eva = dynamic_cast<EvaAnnounceClientCreate *>(m.get());
+			if (!eva || !eva->isPending())
+			{
+				continue;
+			}
+			eva->clientUpdate(frame, *obj, *localPlayer, hidden, sink);
+			if (eva->isPending())
+			{
+				anyPending = true;
+			}
+		}
+		if (!anyPending)
+		{
+			it = m_pendingEvaAnnounces.erase(it);
+		}
+		else
+		{
+			++it;
+		}
+	}
 }
 
 void DrawableManager::applyPlacement(Object &obj, const MapObjectDrawable &placement)

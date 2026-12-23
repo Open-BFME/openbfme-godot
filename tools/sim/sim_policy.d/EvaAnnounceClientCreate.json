@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/EvaAnnounceClientCreate.cpp",
+  "reason": "ClientUpdate module (DrawableModule) that announces an Eva event on creation based on local player relationship and drawable visibility (#642 Wave 2); presentation/audio only, never mutates simulation state"
+ }
+]

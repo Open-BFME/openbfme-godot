@@ -1879,6 +1879,8 @@ void InGameHud::presentBeacons()
 		}
 		}
 	}
+	// Wave 2 (#642): EvaAnnounceClientCreate announcements for newly created drawables
+	m_config.game.drawables().updateEvaAnnouncements(logic, local, m_config.game.presentedSnapshot().get(), true);
 	// BeaconClientUpdate (RW 0x8CDCE9) once per logic frame: a shown beacon's minimap pulse, a hidden one stays hidden (the drawable may come later)
 	const std::uint32_t frame = logic.getFrame();
 	if (frame == m_beaconPulseFrame || m_beaconObjects.empty())

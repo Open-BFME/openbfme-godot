@@ -85,6 +85,9 @@ public:
 	// render side: animations by elapsed render milliseconds, then the interpolated poses (alpha in [0, 1))
 	void advance(double elapsedMs);
 	void syncTransforms(const LogicSnapshot &snapshot, double alpha, bool interpolate);
+	// Wave 2 (#642): drives pending EvaAnnounceClientCreate ClientUpdate modules (BFME2 0x004C9A82).
+	void updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented = nullptr, bool shroudDrawn = true,
+		const std::function<void(const std::string &, const Coord3D *)> &reportEva = {});
 
 	struct Report
 	{
@@ -152,6 +155,7 @@ private:
 	size_t m_dependencyUpdates = 0; ///< lane COMBAT-4: dependent drawables whose shared flags changed (RW 0x4BF2D8)
 	std::uint32_t m_nextSeq = 0;
 	size_t m_eventsApplied = 0;
+	std::vector<DrawableID> m_pendingEvaAnnounces; ///< Wave 2 (#642): drawables with pending EvaAnnounceClientCreate modules
 	void advanceClientFrame(double elapsedMs); ///< LOCAL-25: the 30 Hz client frame step (DrawablePhysics.cpp, client only)
 	double m_clientClockMs = 0.0;
 	unsigned m_clientFrame = 0; ///< LOCAL-25: the shared client frame counter the presentation physics steps by
