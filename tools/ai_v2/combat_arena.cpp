@@ -1,0 +1,793 @@
+// OpenBFME. GPL-3.0.
+//
+// openbfme_combat_arena (Commander v2, phase 3): multi-squad mixed-composition combat gate & benchmark calling the EXACT SAME
+// AICombatModel + AIPortfolioSearch + AITactician code that CommanderBrain runs in live games.
+//
+//   openbfme_combat_arena --estimate N --seed S   Gate 3A: winner prediction accuracy of AICombatModel on N uneven multi-squad held-out fights
+//   openbfme_combat_arena --bench N --seed S      Gate 3B: N paired swapped-seat equal-cost fights across all 7 factions (AITactician vs attack-move)
+//       --faction FactionName                     restrict --bench to one faction (default: round-robin across all 7)
+//       --jobs J                                  run N fights across J worker threads (not used internally: single-threaded deterministic worker;
+//                                                 use --offset K --stride M or tools/ai_v2/gate_combat.py for multi-process parallelism)
+//
+// Runs multiple fights per loaded world over both open plains and deterministic terrain obstacles (chokepoints / pillars), using ArmyValue's exact
+// integer milli-resource accounting. Needs ROTWK_INSTALL and BFME2_INSTALL.
+
+#include "../../engine/tests/HordeCompleteTestUtil.h"
+#include "../../engine/tests/StartTestUtil.h"
+
+#include "Common/NumericState.h"
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
+#include "Common/PlayerTemplate.h"
+#include "Common/Team.h"
+#include "Common/Thing/ThingTemplate.h"
+#include "Common/Upgrade.h"
+#include "GameEngineDevice/Win32Device/Common/Win32BIGFileSystem.h"
+#include "GameLogic/AI/AICommands.h"
+#include "GameLogic/AI/AIPathfindHost.h"
+#include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/AI/WeaponCommands.h"
+#include "GameLogic/Combat/CombatState.h"
+#include "GameLogic/Economy.h"
+#include "GameLogic/EconomySettings.h"
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/GameLogicDispatch.h"
+#include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/HeroAbilityModules.h"
+#include "GameLogic/Module/StancesBehavior.h"
+#include "GameLogic/Object/Contain/HordeContainRuntime.h"
+#include "GameLogic/Object/Object.h"
+#include "GameLogic/PlayerCommands.h"
+#include "GameLogic/SpellCommands.h"
+#include "GameLogic/System/ShroudManager.h"
+#include "GameLogic/WeaponSetToggle.h"
+#include "GameLogic/SkirmishAI/AIActuator.h"
+#include "GameLogic/SkirmishAI/AIArsenal.h"
+#include "GameLogic/SkirmishAI/AICatalog.h"
+#include "GameLogic/SkirmishAI/AICombatModel.h"
+#include "GameLogic/SkirmishAI/AIKnowledge.h"
+#include "GameLogic/SkirmishAI/AITactician.h"
+#include "GameLogic/SkirmishAI/ArmyValue.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace
+{
+
+// Open field with optional deterministic obstacle pillars/chokepoints so combat is tested over varied terrain
+class VariedField : public PathfindTerrain
+{
+public:
+	static constexpr float kSize = 2000.0f;
+	int layout = 0; // 0 = open plain, 1 = central rock pillar, 2 = flanking chokepoint walls
+
+	explicit VariedField(int l = 0) : layout(l) {}
+
+	void getMaximumPathfindExtent(float &loX, float &loY, float &hiX, float &hiY) const override
+	{
+		loX = loY = 0.0f;
+		hiX = hiY = kSize;
+	}
+	void getExtent(float &loX, float &loY, float &hiX, float &hiY) const override { getMaximumPathfindExtent(loX, loY, hiX, hiY); }
+	bool isCliffCell(float x, float y) const override { return blocked(x, y); }
+	bool impassableToPlayers(float x, float y) const override { return blocked(x, y); }
+	bool extraPass(float, float) const override { return false; }
+	bool thirdPlane(float, float) const override { return false; }
+	float getGroundHeight(float, float) const override { return 0.0f; }
+	bool isUnderwater(float, float, float *waterZ, float *terrainZ) const override
+	{
+		if (waterZ) *waterZ = 0.0f;
+		if (terrainZ) *terrainZ = 0.0f;
+		return false;
+	}
+
+private:
+	bool blocked(float x, float y) const
+	{
+		if (layout == 1)
+		{
+			// Central 120x120 obstacle forcing flanking routes
+			return x >= 940.0f && x <= 1060.0f && y >= 940.0f && y <= 1060.0f;
+		}
+		if (layout == 2)
+		{
+			// Twin flanking rocks creating a 240-wide central chokepoint
+			const bool top = x >= 950.0f && x <= 1050.0f && y >= 1120.0f && y <= 1320.0f;
+			const bool bot = x >= 950.0f && x <= 1050.0f && y >= 680.0f && y <= 880.0f;
+			return top || bot;
+		}
+		return false;
+	}
+};
+
+struct Field
+{
+	std::unique_ptr<RetailObjectWorld::ContextScope> context;
+	TeamFactory teams;
+	PlayerList players;
+	GameLogic logic;
+	AIWorldConfig cfg;
+	VariedField ground;
+	std::unique_ptr<AIWorld> ai;
+	std::unique_ptr<ShroudManager> shroud;
+	std::string error;
+
+	Field(starttest::Shared &s, const std::string &sideA, const std::string &sideB, unsigned seed, int layout)
+		: context(s.world->enterContext())
+		, players(s.world->nameKeys(), s.world->playerTemplates(), teams)
+		, logic(s.world->things(), s.world->modules(), players, RandomAlgorithm::ZH_CarryChain)
+		, ground(layout)
+	{
+		SkirmishSetup setup;
+		setup.startingMoney = 0;
+		setup.players.push_back({ "A", sideA, true, 0, 0, 1 });
+		setup.players.push_back({ "B", sideB, false, 1, 0, 2 });
+		const std::vector<std::string> errors = players.setupSkirmish(setup);
+		if (!errors.empty() || !GameLogicSettingsLoader::load(*s.mount->fs, logic.settings(), &error) || !EconomySettings::load(*s.mount->fs, logic.economy().settings(), &error)
+			|| !AIWorldConfigLoader::load(*s.mount->fs, cfg, &error))
+		{
+			error = errors.empty() ? error : errors.front();
+			return;
+		}
+		logic.random().seedRandom(seed);
+		logic.economy().initAllCommandPoints();
+		ai = std::make_unique<AIWorld>(logic, cfg, s.world->iniMacros());
+		ai->attach();
+		ai->newMap(ground);
+		shroud = std::make_unique<ShroudManager>(logic);
+		shroud->init(40.0f, 1);
+		shroud->setExtent(0.0f, 0.0f, VariedField::kSize, VariedField::kSize);
+		shroud->attach();
+		const Player *pA = player(0);
+		const Player *pB = player(1);
+		if (pA && pB)
+		{
+			const std::uint32_t mask = (1u << pA->getPlayerIndex()) | (1u << pB->getPlayerIndex());
+			shroud->revealCircle(1000.0f, 1000.0f, 1500.0f, mask, true);
+		}
+	}
+	~Field()
+	{
+		logic.reset();
+		shroud.reset();
+		ai.reset();
+	}
+	Player *player(int i) { return players.findPlayerWithName(i == 0 ? "A" : "B"); }
+};
+
+struct UnitEntry
+{
+	std::string name;
+	int cost = 0;
+	bool hero = false;
+	bool ranged = false;
+	bool cav = false;
+	std::vector<std::string> upgrades;
+};
+
+struct FactionRoster
+{
+	std::string name;
+	std::vector<UnitEntry> units;
+	std::vector<UnitEntry> heroes;
+};
+
+std::vector<FactionRoster> discoverRosters(starttest::Shared &s)
+{
+	Field probe(s, "FactionMen", "FactionMordor", 1, 0);
+	std::vector<FactionRoster> out;
+	const auto &store = s.world->playerTemplates();
+	for (int i = 0; i < store.getPlayerTemplateCount(); ++i)
+	{
+		const PlayerTemplate *side = store.getNthPlayerTemplate(i);
+		if (!side || !side->m_playableSide) continue;
+		AICatalog catalog;
+		catalog.build(probe.logic, *side, {});
+		FactionRoster r;
+		r.name = side->getName();
+		for (size_t k = 0; k < catalog.items().size(); ++k)
+		{
+			const AICatalog::Item &item = catalog.items()[k];
+			const bool isBuildableHero = item.hero
+				&& std::find(side->m_buildableHeroesMP.begin(), side->m_buildableHeroesMP.end(), item.tmpl->getName()) != side->m_buildableHeroesMP.end();
+			if (item.structure || item.worker || item.cost <= 0) continue;
+			if (!isBuildableHero && (item.commandPoints <= 0 || item.makers.empty())) continue;
+			// Skip flying-only monsters/heroes in ground-skirmish arena if they cannot be hit by ground melee (keep fair ground/mixed fights)
+			if (probe.logic.economy().templateKindOf(*item.tmpl, "AIRCRAFT")) continue;
+			const AIArsenal::Fighter f = AIArsenal::read(probe.logic, *item.tmpl, UpgradeMaskType{}, side->m_evil);
+			// Skip pure transports / zero-damage siege towers that can't deal damage to units
+			bool canHurtUnits = false;
+			for (const AIArsenal::Man &m : f.men)
+			{
+				for (const AIArsenal::Weapon &w : m.weapons)
+				{
+					if (w.ground && !w.hurts.empty()) canHurtUnits = true;
+				}
+			}
+			if (!canHurtUnits) continue;
+
+			UnitEntry u;
+			u.name = item.tmpl->getName();
+			u.cost = item.cost;
+			u.hero = item.hero;
+			u.ranged = f.range >= AICombatModel::kRangedMin;
+			u.cav = f.speed >= AICombatModel::kTrampleMinSpeed;
+			for (const auto &[uname, up] : catalog.upgrades())
+			{
+				if (!up.ofPlayer && std::any_of(up.sellers.begin(), up.sellers.end(), [&](const AICatalog::Offer &o) { return o.at == (int)k; }))
+				{
+					u.upgrades.push_back(uname);
+				}
+			}
+			if (u.hero) r.heroes.push_back(std::move(u));
+			else r.units.push_back(std::move(u));
+		}
+		if (r.units.size() >= 3)
+		{
+			out.push_back(std::move(r));
+		}
+	}
+	return out;
+}
+
+struct SpawnSpec
+{
+	UnitEntry unit;
+	bool upgraded = false;
+};
+
+struct Scenario
+{
+	int factionIdx[2] = { 0, 0 };
+	int layout = 0;
+	std::vector<SpawnSpec> army[2];
+	int totalCost[2] = { 0, 0 };
+};
+
+// Build a mixed-composition army near `targetBudget` from `roster`
+std::vector<SpawnSpec> sampleMixedArmy(const FactionRoster &roster, int targetBudget, bool allowHero, std::mt19937 &rng, int &outCost)
+{
+	std::vector<SpawnSpec> list;
+	outCost = 0;
+	auto pick = [&](int n) { return (int)(rng() % (unsigned)n); };
+
+	if (allowHero && !roster.heroes.empty() && targetBudget >= 1400 && pick(3) == 0)
+	{
+		// Pick an affordable hero (<= 60% of budget)
+		std::vector<size_t> ok;
+		for (size_t i = 0; i < roster.heroes.size(); ++i)
+		{
+			if (roster.heroes[i].cost <= targetBudget * 60 / 100) ok.push_back(i);
+		}
+		if (!ok.empty())
+		{
+			const UnitEntry &h = roster.heroes[ok[(size_t)pick((int)ok.size())]];
+			list.push_back({ h, false });
+			outCost += h.cost;
+		}
+	}
+
+	// Fill remaining budget with 2..6 mixed hordes, striving for close budget match
+	for (int guard = 0; guard < 18 && list.size() < 6; ++guard)
+	{
+		const int rem = targetBudget - outCost;
+		if (list.size() >= 2 && rem < 200) break;
+		int bestIdx = -1;
+		int bestDiff = 1000000;
+		const int wantEach = std::max(250, std::min(rem, targetBudget / 4));
+		for (int t = 0; t < 4; ++t)
+		{
+			const int idx = pick((int)roster.units.size());
+			const int c = roster.units[(size_t)idx].cost;
+			if (c > rem + 200 && list.size() >= 2) continue;
+			const int diff = std::abs(c - wantEach);
+			if (diff < bestDiff)
+			{
+				bestDiff = diff;
+				bestIdx = idx;
+			}
+		}
+		if (bestIdx < 0) bestIdx = pick((int)roster.units.size());
+		const UnitEntry &u = roster.units[(size_t)bestIdx];
+		const bool upg = !u.upgrades.empty() && pick(4) == 0;
+		list.push_back({ u, upg });
+		outCost += u.cost;
+		if (outCost >= targetBudget * 93 / 100) break;
+	}
+	return list;
+}
+
+Scenario makeScenario(const std::vector<FactionRoster> &rosters, unsigned seed, bool equalCost, int forcedFactionA, bool mirror = false)
+{
+	std::mt19937 rng(seed);
+	auto pick = [&](int n) { return (int)(rng() % (unsigned)n); };
+
+	Scenario sc;
+	sc.factionIdx[0] = forcedFactionA >= 0 ? forcedFactionA : pick((int)rosters.size());
+	sc.factionIdx[1] = mirror ? sc.factionIdx[0] : pick((int)rosters.size());
+	sc.layout = (pick(10) < 6) ? 0 : (1 + pick(2)); // 60% open, 40% obstacle/chokepoint
+
+	const int baseBudget = 1200 + 250 * pick(7); // 1200 .. 2700
+	int budgetA = baseBudget;
+	int budgetB = baseBudget;
+	if (!equalCost && !mirror)
+	{
+		// Deliberately vary relative strength (0.6x .. 1.6x) so Gate 3A covers both clear and close uneven fights
+		const int pct = 60 + pick(101);
+		budgetB = std::max(600, baseBudget * pct / 100);
+	}
+	sc.army[0] = sampleMixedArmy(rosters[(size_t)sc.factionIdx[0]], budgetA, true, rng, sc.totalCost[0]);
+	if (mirror)
+	{
+		sc.army[1] = sc.army[0];
+		sc.totalCost[1] = sc.totalCost[0];
+	}
+	else
+	{
+		sc.army[1] = sampleMixedArmy(rosters[(size_t)sc.factionIdx[1]], equalCost ? sc.totalCost[0] : budgetB, true, rng, sc.totalCost[1]);
+	}
+	return sc;
+}
+
+struct FightStats
+{
+	long long startMilli[2] = { 0, 0 };
+	long long endMilli[2] = { 0, 0 };
+	int frames = 0;
+	AICombatModel::Outcome predicted;
+};
+
+long long liveArmyMilli(GameLogic &logic, const std::vector<ObjectID> &ids)
+{
+	long long sum = 0;
+	for (ObjectID id : ids)
+	{
+		const Object *o = logic.findObjectByID(id);
+		if (o && !o->isEffectivelyDead())
+		{
+			sum += ArmyValue::milliValue(*o);
+		}
+	}
+	return sum;
+}
+
+// Run one real-engine fight: controlA / controlB = 0 (attack-move baseline) or 1 (AITactician)
+FightStats playFight(starttest::Shared &world, const std::vector<FactionRoster> &rosters, const Scenario &sc, unsigned seed, int controlA, int controlB, int maxFrames, bool trace = false)
+{
+	FightStats st;
+	Field f(world, rosters[(size_t)sc.factionIdx[0]].name, rosters[(size_t)sc.factionIdx[1]].name, seed, sc.layout);
+	if (!f.error.empty())
+	{
+		std::fprintf(stderr, "Field init failed: %s\n", f.error.c_str());
+		return st;
+	}
+
+	std::vector<ObjectID> ids[2];
+	const int anchorX[2] = { 420, 1580 };
+	const int anchorY[2] = { 1000, 1000 };
+
+	for (int s = 0; s < 2; ++s)
+	{
+		const int count = (int)sc.army[s].size();
+		for (int i = 0; i < count; ++i)
+		{
+			const SpawnSpec &sp = sc.army[s][(size_t)i];
+			const ThingTemplate *tt = f.logic.things().findTemplate(sp.unit.name);
+			if (!tt) continue;
+			// Place ranged slightly behind melee so mixed formations start naturally (symmetric for both sides!)
+			const float backOff = sp.unit.ranged ? (s ? 70.0f : -70.0f) : 0.0f;
+			const float x = (s ? 1280.0f : 720.0f) + backOff;
+			const float y = 1000.0f + ((float)i - 0.5f * (float)(count - 1)) * 95.0f;
+			Object *o = f.logic.newObject(tt, f.player(s)->getDefaultTeam(), ObjectStatusMaskType{});
+			if (!o) continue;
+			Coord3D pos{ x, y, 0.0f };
+			o->setPosition(&pos);
+			o->setOrientation(s ? 3.14159f : 0.0f);
+			testutil::completeHorde(o);
+			if (sp.upgraded)
+			{
+				for (const std::string &uname : sp.unit.upgrades)
+				{
+					if (const UpgradeTemplate *u = TheUpgradeCenter->findUpgrade(uname))
+					{
+						o->giveUpgrade(u);
+					}
+				}
+			}
+			ids[s].push_back(o->getID());
+		}
+	}
+
+	PlayerCommands groups;
+	AICommands orders;
+	SpellCommands spells;
+	GameLogicDispatch dispatch(f.logic);
+	orders.registerHandlers(dispatch);
+	groups.registerHandlers(dispatch);
+	WeaponCommands::registerHandlers(dispatch);
+	StancesBehavior::registerHandlers(dispatch);
+	HordeCommands::registerHandlers(dispatch);
+	WeaponSetToggle::registerHandlers(dispatch);
+	HeroAbilityModules::registerHandlers(dispatch);
+	spells.registerHandlers(dispatch);
+
+	AIKnowledge known[2];
+	const AIActuator::Sink sink = [&dispatch](const GameMessage &m) { dispatch.dispatch(m); };
+	AIActuator hands[2] = {
+		AIActuator(f.logic, *f.player(0), known[0], sink),
+		AIActuator(f.logic, *f.player(1), known[1], sink)
+	};
+	AITactician tact[2];
+	tact[0].setRetreatAnchor(anchorX[0], anchorY[0]);
+	tact[1].setRetreatAnchor(anchorX[1], anchorY[1]);
+
+	// Let 2 frames settle horde formations before measuring initial value and predicting outcome
+	for (int k = 0; k < 2; ++k)
+	{
+		NumericState::normalizeFloatingPointEnvironment();
+		f.logic.runLogicFrame();
+	}
+
+	st.startMilli[0] = std::max(1LL, liveArmyMilli(f.logic, ids[0]));
+	st.startMilli[1] = std::max(1LL, liveArmyMilli(f.logic, ids[1]));
+
+	// Evaluate AICombatModel prediction on the initial engagement
+	{
+		std::vector<AICombatModel::Squad> sqA, sqB;
+		for (ObjectID id : ids[0])
+		{
+			if (const Object *o = f.logic.findObjectByID(id); o && !o->isEffectivelyDead())
+			{
+				sqA.push_back(AICombatModel::fromOwnObject(f.logic, *f.player(0), *o));
+			}
+		}
+		for (ObjectID id : ids[1])
+		{
+			if (const Object *o = f.logic.findObjectByID(id); o && !o->isEffectivelyDead())
+			{
+				sqB.push_back(AICombatModel::fromOwnObject(f.logic, *f.player(1), *o));
+			}
+		}
+		const AICombatModel::Engagement eng = AICombatModel::prepare(f.logic, std::move(sqA), std::move(sqB), anchorX[0], anchorY[0]);
+		st.predicted = AICombatModel::estimate(eng);
+	}
+
+	const int ctrl[2] = { controlA, controlB };
+	long long live[2] = { st.startMilli[0], st.startMilli[1] };
+
+	for (int frame = 0; frame < maxFrames && live[0] > 0 && live[1] > 0; ++frame)
+	{
+		for (int s = 0; s < 2; ++s)
+		{
+			known[s].update(f.logic, *f.player(s));
+			if (ctrl[s] == 1)
+			{
+				tact[s].think(f.logic, *f.player(s), known[s], hands[s], true);
+			}
+			else if (frame % 10 == 0)
+			{
+				// Fair attack-move baseline: attack-move toward nearest live enemy whenever idle (or at frame 0)
+				for (ObjectID id : ids[s])
+				{
+					const Object *o = f.logic.findObjectByID(id);
+					if (!o || o->isEffectivelyDead()) continue;
+					const AIUpdateInterface *mind = o->getAIUpdateInterface();
+					if (frame > 0 && mind && !mind->isIdle()) continue;
+					const Object *nearest = nullptr;
+					float bestD2 = 0.0f;
+					for (ObjectID eid : ids[1 - s])
+					{
+						const Object *e = f.logic.findObjectByID(eid);
+						if (!e || e->isEffectivelyDead() || !e->getPosition()) continue;
+						const float dx = e->getPosition()->x - o->getPosition()->x;
+						const float dy = e->getPosition()->y - o->getPosition()->y;
+						const float d2 = dx * dx + dy * dy;
+						if (!nearest || d2 < bestD2)
+						{
+							nearest = e;
+							bestD2 = d2;
+						}
+					}
+					if (!nearest) continue;
+					if (hands[s].move({ id }, nearest->getPosition()->x, nearest->getPosition()->y, AIActuator::Move::Attack) != AIActuator::Result::Sent)
+					{
+						hands[s].attack({ id }, nearest->getID());
+					}
+				}
+			}
+		}
+
+		NumericState::normalizeFloatingPointEnvironment();
+		f.logic.runLogicFrame();
+		st.frames = frame + 1;
+		live[0] = liveArmyMilli(f.logic, ids[0]);
+		live[1] = liveArmyMilli(f.logic, ids[1]);
+		if (trace && (frame % 15 == 0 || live[0] == 0 || live[1] == 0))
+		{
+			std::fprintf(stderr, "    t=%3d crushes=%llu liveA=%lld liveB=%lld\n", frame, (unsigned long long)f.logic.combat().counters().crushes, live[0] / 1000, live[1] / 1000);
+			for (int s = 0; s < 2; ++s)
+			{
+				std::fprintf(stderr, "      S%d(%s):", s, ctrl[s] == 1 ? "TACT" : "AMOV");
+				for (ObjectID id : ids[s])
+				{
+					const Object *o = f.logic.findObjectByID(id);
+					if (!o || o->isEffectivelyDead()) continue;
+					const StancesBehavior *sb = dynamic_cast<const StancesBehavior *>(o->findModule("StancesBehavior"));
+					const int realSt = sb ? (int)sb->getStance() : 0;
+					const AIUpdateInterface *uai = o->getAIUpdateInterface();
+					const unsigned stIdAi = uai ? uai->currentStateId() : 999u;
+					const int isId = uai ? (int)uai->isIdle() : 1;
+					const int pm = ArmyValue::strengthOf(*o).permille();
+					if (ctrl[s] == 1)
+					{
+						auto it = tact[s].memos().find(id);
+						const int scId = it != tact[s].memos().end() ? it->second.script : -1;
+						const int ak = it != tact[s].memos().end() ? it->second.actionKind : -1;
+						const ObjectID tid = it != tact[s].memos().end() ? it->second.target : INVALID_ID;
+						const Object *to = tid != INVALID_ID ? f.logic.findObjectByID(tid) : nullptr;
+						std::fprintf(stderr, " #%u:%s(hp=%d,st=%d,ai=%u/%d,sc=%d,ak=%d,tgt=#%u:%s,pos=%d,%d)",
+							(unsigned)id, o->getTemplate()->getName().c_str(), pm, realSt, stIdAi, isId, scId, ak,
+							(unsigned)tid, (to && to->getTemplate()) ? to->getTemplate()->getName().c_str() : "-",
+							(int)o->getPosition()->x, (int)o->getPosition()->y);
+					}
+					else
+					{
+						std::fprintf(stderr, " #%u:%s(hp=%d,st=%d,ai=%u/%d,pos=%d,%d)",
+							(unsigned)id, o->getTemplate()->getName().c_str(), pm, realSt, stIdAi, isId,
+							(int)o->getPosition()->x, (int)o->getPosition()->y);
+					}
+				}
+				std::fprintf(stderr, "\n");
+			}
+		}
+	}
+
+	st.endMilli[0] = live[0];
+	st.endMilli[1] = live[1];
+	return st;
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+	int estimateN = 0;
+	int benchN = 0;
+	unsigned seedBase = 10000;
+	int maxFrames = 750; // 150s max per skirmish battle
+	int offset = 0;
+	int stride = 1;
+	bool verbose = false;
+	bool dumpUnits = false;
+	bool trace = false;
+	bool mirror = false;
+	std::string onlyFaction;
+
+	for (int i = 1; i < argc; ++i)
+	{
+		const std::string a = argv[i];
+		if (a == "--estimate" && i + 1 < argc) estimateN = std::atoi(argv[++i]);
+		else if (a == "--bench" && i + 1 < argc) benchN = std::atoi(argv[++i]);
+		else if (a == "--seed" && i + 1 < argc) seedBase = (unsigned)std::strtoul(argv[++i], nullptr, 10);
+		else if (a == "--max-frames" && i + 1 < argc) maxFrames = std::atoi(argv[++i]);
+		else if (a == "--offset" && i + 1 < argc) offset = std::atoi(argv[++i]);
+		else if (a == "--stride" && i + 1 < argc) stride = std::max(1, std::atoi(argv[++i]));
+		else if (a == "--verbose") verbose = true;
+		else if (a == "--dump") dumpUnits = true;
+		else if (a == "--trace") trace = true;
+		else if (a == "--mirror") mirror = true;
+		else if (a == "--faction" && i + 1 < argc) onlyFaction = argv[++i];
+	}
+	if (estimateN == 0 && benchN == 0 && !dumpUnits)
+	{
+		std::fprintf(stderr, "Usage: openbfme_combat_arena (--estimate N | --bench N) [--seed S] [--faction Name] [--max-frames F]\n");
+		return 1;
+	}
+
+	const auto t0 = std::chrono::steady_clock::now();
+	starttest::Shared *s = starttest::shared();
+	if (!s || !s->mount || !s->mount->fs || !s->world)
+	{
+		std::fprintf(stderr, "Failed to load retail world: %s\n", s ? s->error.c_str() : "unset");
+		return 1;
+	}
+	const std::vector<FactionRoster> rosters = discoverRosters(*s);
+	const double loadSecs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+	std::fprintf(stderr, "[combat_arena] Loaded retail world in %.2fs (%zu playable factions)\n", loadSecs, rosters.size());
+	for (const auto &r : rosters)
+	{
+		std::fprintf(stderr, "  %-18s units=%2zu heroes=%2zu\n", r.name.c_str(), r.units.size(), r.heroes.size());
+	}
+
+	if (dumpUnits)
+	{
+		Field f(*s, "FactionMen", "FactionMordor", 1, 0);
+		AIKnowledge kn;
+		AIActuator act(f.logic, *f.player(0), kn, [](const GameMessage &) {});
+		const ThingTemplate *dummy = f.logic.things().findTemplate("GondorArcherHorde");
+		const AIArsenal::Fighter archF = dummy ? AIArsenal::read(f.logic, *dummy, UpgradeMaskType{}, false) : AIArsenal::Fighter{};
+		for (const auto &r : rosters)
+		{
+			if (!onlyFaction.empty() && r.name != onlyFaction) continue;
+			std::printf("=== %s ===\n", r.name.c_str());
+			auto dumpList = [&](const std::vector<UnitEntry> &list, const char *tag) {
+				for (const auto &u : list)
+				{
+					const ThingTemplate *tt = f.logic.things().findTemplate(u.name);
+					if (!tt) continue;
+					Object *o = f.logic.newObject(tt, f.player(0)->getDefaultTeam(), ObjectStatusMaskType{});
+					if (!o) continue;
+					testutil::completeHorde(o);
+					const AICombatModel::Squad sq = AICombatModel::fromOwnObject(f.logic, *f.player(0), *o);
+					const long long dpsArch = dummy ? AIArsenal::weaponDamagePerFrame(f.logic, sq.fighter, archF) * 5 / 1000 : 0;
+					const long long trArch = dummy ? AIArsenal::tramplePassDamage(f.logic, sq.fighter, archF) : 0;
+					std::string btnStr;
+					for (const auto &b : act.buttons(o->getID()))
+					{
+						if (b.button && b.state == ButtonState::Enabled && b.button->m_command != GUI_COMMAND_ATTACK_MOVE
+							&& b.button->m_command != GUI_COMMAND_STOP && b.button->m_command != GUI_COMMAND_GUARD
+							&& b.button->m_command != GUI_COMMAND_TOGGLE_STANCE)
+						{
+							if (!btnStr.empty()) btnStr += ",";
+							btnStr += b.button->m_name + "(" + std::to_string(b.button->m_command) + ")";
+						}
+					}
+					std::printf("  [%s] %-30s cost=%4d hp=%5d men=%2d spd=%4d rng=%3d/%3d cr=%d/%d tr=%d rev=%d hgf=%d stDmg=%d/%d/%d stTk=%d/%d/%d dps=%lld tr=%lld btns=[%s]\n",
+						tag, u.name.c_str(), u.cost, sq.maxHp, sq.memberCount, sq.speed, sq.minRange, sq.range,
+						sq.crusher, sq.crushable, (int)sq.canTrample, (int)sq.hasCrushRevenge, (int)sq.holdGroundFreezesMelee,
+						sq.stanceDmgPm[1], sq.stanceDmgPm[2], sq.stanceDmgPm[3],
+						sq.stanceTakenPm[1], sq.stanceTakenPm[2], sq.stanceTakenPm[3], dpsArch, trArch, btnStr.c_str());
+				}
+			};
+			dumpList(r.units, "U");
+			dumpList(r.heroes, "H");
+		}
+		return 0;
+	}
+
+	if (estimateN > 0)
+	{
+		const auto ts = std::chrono::steady_clock::now();
+		int total = 0, correctAll = 0;
+		int uneven = 0, correctUneven = 0;
+		int clearPred = 0, correctClearPred = 0;
+
+		for (int i = offset; i < estimateN; i += stride)
+		{
+			const unsigned seed = seedBase + (unsigned)i;
+			const Scenario sc = makeScenario(rosters, seed, false, -1);
+			const FightStats r = playFight(*s, rosters, sc, seed, 0, 0, maxFrames);
+			const int survA = (int)(r.endMilli[0] * 1000 / std::max(1LL, r.startMilli[0]));
+			const int survB = (int)(r.endMilli[1] * 1000 / std::max(1LL, r.startMilli[1]));
+			if (survA == survB) continue; // exact tie
+			const bool actualAWins = survA > survB;
+			const bool predAWins = r.predicted.ownWins;
+			++total;
+			if (actualAWins == predAWins) ++correctAll;
+
+			// Uneven fight: actual margin >= 15% of army surviving
+			if (std::abs(survA - survB) >= 150)
+			{
+				++uneven;
+				if (actualAWins == predAWins) ++correctUneven;
+				else if (verbose)
+				{
+					std::string aList, bList;
+					for (const auto &sp : sc.army[0]) aList += (aList.empty() ? "" : ",") + sp.unit.name;
+					for (const auto &sp : sc.army[1]) bList += (bList.empty() ? "" : ",") + sp.unit.name;
+					std::fprintf(stderr, "  MISS seed=%u layout=%d A(%s:%d [%s]) vs B(%s:%d [%s]) actual=%d/%d pred=%d/%d frames=%d\n",
+						seed, sc.layout, rosters[(size_t)sc.factionIdx[0]].name.c_str(), sc.totalCost[0], aList.c_str(),
+						rosters[(size_t)sc.factionIdx[1]].name.c_str(), sc.totalCost[1], bList.c_str(),
+						survA, survB, r.predicted.ownSurvivedPermille, r.predicted.enemySurvivedPermille, r.frames);
+				}
+			}
+			// Clear prediction: predicted margin >= 15%
+			if (std::abs(r.predicted.ownSurvivedPermille - r.predicted.enemySurvivedPermille) >= 150)
+			{
+				++clearPred;
+				if (actualAWins == predAWins) ++correctClearPred;
+			}
+		}
+		const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - ts).count();
+		std::printf("{\"mode\":\"estimate\",\"fights\":%d,\"decided\":%d,\"correct_all\":%d,\"acc_all\":%.4f,\"uneven\":%d,\"correct_uneven\":%d,\"acc_uneven\":%.4f,\"clear_pred\":%d,\"correct_clear\":%d,\"acc_clear_pred\":%.4f,\"seconds\":%.2f}\n",
+			estimateN, total, correctAll, total > 0 ? (double)correctAll / total : 0.0,
+			uneven, correctUneven, uneven > 0 ? (double)correctUneven / uneven : 0.0,
+			clearPred, correctClearPred, clearPred > 0 ? (double)correctClearPred / clearPred : 0.0, secs);
+		return 0;
+	}
+
+	if (benchN > 0)
+	{
+		int forcedIdx = -1;
+		if (!onlyFaction.empty())
+		{
+			for (size_t i = 0; i < rosters.size(); ++i)
+			{
+				if (rosters[i].name == onlyFaction) forcedIdx = (int)i;
+			}
+			if (forcedIdx < 0)
+			{
+				std::fprintf(stderr, "Unknown faction: %s\n", onlyFaction.c_str());
+				return 1;
+			}
+		}
+
+		struct FactionAcc
+		{
+			int games = 0;
+			int wins = 0;
+			long long killedMilli = 0;
+			long long lostMilli = 0;
+		};
+		std::map<std::string, FactionAcc> byFaction;
+		FactionAcc totalAcc;
+		const auto ts = std::chrono::steady_clock::now();
+
+		for (int i = offset; i < benchN; i += stride)
+		{
+			const unsigned seed = seedBase + (unsigned)i;
+			const int fA = forcedIdx >= 0 ? forcedIdx : (i % (int)rosters.size());
+			const Scenario sc = makeScenario(rosters, seed, true, fA, mirror);
+
+			// Swapped-seat pair: Game 1 (Tactician on A vs Attack-Move on B), Game 2 (Attack-Move on A vs Tactician on B)
+			for (int seat = 0; seat < 2; ++seat)
+			{
+				const FightStats r = playFight(*s, rosters, sc, seed, seat == 0 ? 1 : 0, seat == 1 ? 1 : 0, maxFrames, trace);
+				const int me = seat;
+				const int foe = 1 - seat;
+				const long long lost = std::max(0LL, r.startMilli[me] - r.endMilli[me]);
+				const long long killed = std::max(0LL, r.startMilli[foe] - r.endMilli[foe]);
+				const int mySurv = (int)(r.endMilli[me] * 1000 / std::max(1LL, r.startMilli[me]));
+				const int foeSurv = (int)(r.endMilli[foe] * 1000 / std::max(1LL, r.startMilli[foe]));
+				const bool won = mySurv > foeSurv;
+
+				const std::string &fName = rosters[(size_t)sc.factionIdx[me]].name;
+				if (verbose)
+				{
+					std::string mList, eList;
+					for (const auto &sp : sc.army[me]) mList += (mList.empty() ? "" : ",") + sp.unit.name;
+					for (const auto &sp : sc.army[foe]) eList += (eList.empty() ? "" : ",") + sp.unit.name;
+					std::fprintf(stderr, "  BENCH seed=%u seat=%d layout=%d %s [%s] vs %s [%s] -> %s killed=%.0f lost=%.0f surv=%d/%d frames=%d\n",
+						seed, seat, sc.layout, fName.c_str(), mList.c_str(), rosters[(size_t)sc.factionIdx[foe]].name.c_str(), eList.c_str(),
+						won ? "WIN" : "LOSS", (double)killed / 1000.0, (double)lost / 1000.0, mySurv, foeSurv, r.frames);
+				}
+				auto &fa = byFaction[fName];
+				++fa.games;
+				if (won) ++fa.wins;
+				fa.killedMilli += killed;
+				fa.lostMilli += lost;
+
+				++totalAcc.games;
+				if (won) ++totalAcc.wins;
+				totalAcc.killedMilli += killed;
+				totalAcc.lostMilli += lost;
+			}
+		}
+		const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - ts).count();
+		const double overallTrade = totalAcc.lostMilli > 0 ? (double)totalAcc.killedMilli / (double)totalAcc.lostMilli : 0.0;
+		std::printf("{\"mode\":\"bench\",\"pairs\":%d,\"games\":%d,\"wins\":%d,\"win_rate\":%.4f,\"killed\":%.1f,\"lost\":%.1f,\"trade\":%.4f,\"seconds\":%.2f,\"by_faction\":{",
+			benchN, totalAcc.games, totalAcc.wins, totalAcc.games > 0 ? (double)totalAcc.wins / totalAcc.games : 0.0,
+			(double)totalAcc.killedMilli / 1000.0, (double)totalAcc.lostMilli / 1000.0, overallTrade, secs);
+		bool first = true;
+		for (const auto &[fn, fa] : byFaction)
+		{
+			const double tr = fa.lostMilli > 0 ? (double)fa.killedMilli / (double)fa.lostMilli : 0.0;
+			std::printf("%s\"%s\":{\"games\":%d,\"wins\":%d,\"win_rate\":%.4f,\"killed\":%.1f,\"lost\":%.1f,\"trade\":%.4f}",
+				first ? "" : ",", fn.c_str(), fa.games, fa.wins, fa.games > 0 ? (double)fa.wins / fa.games : 0.0,
+				(double)fa.killedMilli / 1000.0, (double)fa.lostMilli / 1000.0, tr);
+			first = false;
+		}
+		std::printf("}}\n");
+		return 0;
+	}
+	return 0;
+}

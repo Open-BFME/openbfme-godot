@@ -60,6 +60,8 @@ public:
 		std::vector<Hurt> hurts;
 		int cycle = 1; ///< tenths of a frame from one blow to the next
 		int range = 0;
+		int minRange = 0; ///< MinimumAttackRange (0 if none)
+		int scatter = 0;  ///< ScatterRadius (0 if pinpoint)
 		bool melee = false, ground = true, structures = false, airborne = false;
 		KindOfMaskType onlyAgainst{};
 		bool choosy = false; ///< onlyAgainst counts
@@ -72,8 +74,11 @@ public:
 		const ArmorTemplate *armor = nullptr;
 		Bonus bonus;
 		std::vector<Weapon> weapons;
-		std::vector<Hurt> trample; ///< his CrushWeapon
+		std::vector<Hurt> trample;      ///< his CrushWeapon
+		std::vector<Hurt> crushRevenge; ///< his CrushRevengeWeapon
 		int crusher = 0, crushable = 0;
+		bool crushOnlyWhileCharging = false;
+		bool hasCrushRevenge = false;
 	};
 	struct Fighter
 	{
@@ -91,6 +96,12 @@ public:
 	// The two are always enemies.
 	// hit points (thousandths) all men of `a` take from `b` in a frame, `b`'s numbers not limited by its size
 	static long long damagePerFrame(GameLogic &logic, const Fighter &a, const Fighter &b, const Tuning &tuning = {});
+	// weapon-only damage per frame (thousandths of HP), respecting MinimumAttackRange when `dist >= 0` and excluding trample
+	static long long weaponDamagePerFrame(GameLogic &logic, const Fighter &a, const Fighter &b, int dist = -1, const Tuning &tuning = {});
+	// one clean crush pass of `a` through `b` (whole HP; 0 if `a` cannot safely crush `b` or `b` has CrushRevenge)
+	static long long tramplePassDamage(GameLogic &logic, const Fighter &a, const Fighter &b, const Tuning &tuning = {});
+	// crush-revenge damage (whole HP) inflicted by `victim` onto `crusher` when `crusher` collides frontally with `victim`
+	static long long crushRevengeDamage(GameLogic &logic, const Fighter &victim, const Fighter &crusher, const Tuning &tuning = {});
 	// how `a` does against `b` when equal money meets: 1000 even, more is better, kLeast .. kMost
 	static int trade(GameLogic &logic, const Fighter &a, const Fighter &b, const Tuning &tuning = {});
 	static constexpr int kLeast = 50, kMost = 20000;
