@@ -1,0 +1,138 @@
+// OpenBFME. GPL-3.0.
+// Unit tests for SwayClientUpdate (RotWK RW 0x652730 / 0x65BA63; BFME2 Tier-A 0x004C908B / 0x004C9125 / 0x004C923B).
+
+#include "doctest.h"
+
+#include "CombatTestUtil.h"
+#include "LogicTestUtil.h"
+#include "GameClient/ClientEvents.h"
+#include "GameClient/Drawable.h"
+#include "GameClient/DrawableManager.h"
+#include "GameClient/SwayClientUpdate.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawServices.h"
+#include "Libraries/WWVegas/WW3D2/assetmgr.h"
+#include "Libraries/WWVegas/WWMath/matrix3d.h"
+
+#include <cmath>
+
+namespace
+{
+const char *kSwayIni = R"(
+Object TestSwayTree
+  KindOf = IMMOBILE SHRUBBERY
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+  End
+  ClientUpdate = SwayClientUpdate ModuleTag_Sway
+  End
+End
+)";
+
+struct StubClientRandom : W3DDrawRandom
+{
+	int value(int lo, int) override { return lo; }
+	float real(float lo, float hi) override { return 0.5f * (lo + hi); }
+};
+
+SwayClientUpdate *findSway(Drawable &d)
+{
+	for (const std::unique_ptr<DrawableModule> &m : d.clientModules())
+	{
+		if (auto *s = dynamic_cast<SwayClientUpdate *>(m.get()))
+		{
+			return s;
+		}
+	}
+	return nullptr;
+}
+} // namespace
+
+TEST_CASE("SwayClientUpdate: registers, computes deterministic zero-randomness sway, rotates instanceMatrix, and stops on dead/burned or stopSway")
+{
+	combattest::CombatWorld world("");
+	SwayClientUpdate::registerClass(world.w.modules);
+	REQUIRE(world.w.load(kSwayIni, INI_LOAD_OVERWRITE, "sway.ini").empty());
+
+	ArchiveW3DFileSource source(world.w.fx.fsys);
+	WW3DAssetManager assets(source);
+	DrawableManager drawables(assets, *world.logic);
+	ClientEventRecorder recorder(*world.logic);
+	world.logic->setClientHooks(&recorder);
+
+	Object *tree = world.unit("TestSwayTree", 'A', 100.0f, 100.0f);
+	REQUIRE(tree != nullptr);
+	drawables.applyEvents(recorder.take());
+	Drawable *draw = drawables.findByObject(tree->getID());
+	REQUIRE(draw != nullptr);
+
+	SwayClientUpdate *sway = findSway(*draw);
+	REQUIRE(sway != nullptr);
+	CHECK(sway->isSwaying() == true);
+	CHECK(sway->curVersion() == -1);
+
+	ScriptEngine::BreezeInfo breeze;
+	breeze.direction = 0.0f;
+	breeze.intensity = 0.25f;
+	breeze.lean = 0.125f;
+	breeze.breezePeriod = 2;
+	breeze.randomness = 0.0f;
+	breeze.breezeVersion = 1;
+
+	StubClientRandom clientRng;
+	Matrix3D instance;
+
+	// First update initializes sway (version 1) and applies step 1 even if visible is false.
+	CHECK(sway->clientUpdate(breeze, 0.0f, false, false, instance, clientRng, 2) == true);
+	CHECK(sway->curVersion() == 1);
+	CHECK(sway->directionX() == 0.0f);
+	CHECK(sway->directionY() == 1.0f);
+	CHECK(sway->curAngleLimit() == 0.25f);
+	CHECK(sway->leanAngle() == 0.125f);
+	const float expectedDelta = (1.0f / 4.0f) * SwayClientUpdate::kTwoPi;
+	CHECK(sway->curDelta() == expectedDelta);
+	CHECK(sway->curValue() == expectedDelta);
+	const float expectedAngle1 = std::sin(expectedDelta) * 0.25f + 0.125f;
+	CHECK(sway->curAngle() == expectedAngle1);
+	// Pure Y rotation (directionX == 0, directionY == 1): Row[0][0] == cos(expectedAngle1), Row[0][2] == sin(expectedAngle1).
+	CHECK(instance.Row[0][0] == std::cos(expectedAngle1));
+	CHECK(instance.Row[0][2] == std::sin(expectedAngle1));
+
+	// Invisible on subsequent frame with unchanged breeze version -> skipped.
+	const float prevAngle = sway->curAngle();
+	CHECK(sway->clientUpdate(breeze, 0.0f, false, false, instance, clientRng, 2) == false);
+	CHECK(sway->curAngle() == prevAngle);
+
+	// Visible on next frame with stopOnDeadOrBurned == true -> updates once and stops swaying.
+	CHECK(sway->clientUpdate(breeze, 0.0f, true, true, instance, clientRng, 2) == true);
+	CHECK(sway->isSwaying() == false);
+	CHECK(sway->clientUpdate(breeze, 0.0f, true, false, instance, clientRng, 2) == false);
+}
+
+TEST_CASE("SwayClientUpdate: breeze version change resets phase when randomness is 0 and stopSway halts immediately")
+{
+	SwayClientUpdateModuleData data;
+	SwayClientUpdate sway(nullptr, &data);
+	StubClientRandom clientRng;
+	Matrix3D instance;
+
+	ScriptEngine::BreezeInfo breeze;
+	breeze.direction = 0.0f;
+	breeze.intensity = 0.25f;
+	breeze.lean = 0.0f;
+	breeze.breezePeriod = 1;
+	breeze.randomness = 0.0f;
+	breeze.breezeVersion = 1;
+
+	CHECK(sway.clientUpdate(breeze, 0.0f, true, false, instance, clientRng, 4) == true);
+	CHECK(sway.curValue() == (1.0f / 4.0f) * SwayClientUpdate::kTwoPi);
+
+	// Advance version with randomness == 0: phase resets to 0 before advancing by one step.
+	breeze.breezeVersion = 2;
+	CHECK(sway.clientUpdate(breeze, 0.0f, true, false, instance, clientRng, 4) == true);
+	CHECK(sway.curVersion() == 2);
+	CHECK(sway.curValue() == (1.0f / 4.0f) * SwayClientUpdate::kTwoPi);
+
+	sway.stopSway();
+	CHECK(sway.isSwaying() == false);
+	CHECK(sway.clientUpdate(breeze, 0.0f, true, false, instance, clientRng, 4) == false);
+}

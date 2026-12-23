@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/SwayClientUpdate.cpp",
+  "reason": "ClientUpdate module (DrawableModule) that sways a drawable's local instance matrix from ScriptEngine::BreezeInfo using W3DDrawRandom (#642 Wave 2); presentation only, never mutates simulation state or consumes GameLogicRandom"
+ }
+]
