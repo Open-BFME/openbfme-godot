@@ -322,7 +322,7 @@ LocomotorSetUpgrade	Behavior	ported
 
 ManTheWallsSpecialPower	Behavior	ported
 
-MaxHealthUpgrade	Behavior	missing
+MaxHealthUpgrade	Behavior	ported
 
 MineshaftPortalBehaviour	Behavior	missing
 
