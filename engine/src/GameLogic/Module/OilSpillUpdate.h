@@ -23,7 +23,8 @@
 //       - sleep 1 (wake next frame).
 //   * IgnitionWeaponName is parsed and read nowhere in the module (no RotWK template sets it).
 //   * xfer RW 0x88FA81 / BFME2 0x88C415: version (1, 1) (RW 0x88FA96), FireWeaponUpdate's, then (BFME2-Rebuild's reading: not for a light CRC) the
-//     point count and each point. The port keeps its own snapshot (S-4190): version 1, FireWeaponUpdate's, then the points.
+//     point count and each point. The port keeps its own snapshot (S-4190): version 2, FireWeaponUpdate's, then the points; version 1, the
+//     unported shell's block, still loads.
 // BFME1 left out: its module factory (Open-BFME-1 module_factory.cpp registers FireWeaponUpdate, then FlammableUpdate) has no OilSpillUpdate, so BFME1
 // data cannot name it; RotWK's code here runs for RotWK and BFME2 data alike (the two binaries' update is the same).
 #pragma once

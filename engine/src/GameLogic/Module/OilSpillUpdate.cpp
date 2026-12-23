@@ -81,11 +81,12 @@ UpdateSleepTime OilSpillUpdate::update()
 	if (!m_points.empty())
 	{
 		// RW 0x88F9DA .. 0x88FA11: (pos - last) in scalar SSE, then RW 0x405482: x87 sqrt(y * y + x * x), compared with the spacing as loaded
+		// (fld / fcomip / jb): the spacing below it, or unordered, skips
 		const Coord3D &last = m_points.back();
 		const float dx = SimMath::subf32(pos.x, last.x);
 		const float dy = SimMath::subf32(pos.y, last.y);
 		const double sum = NumericState::pc24AddW(NumericState::pc24MulW(dy, dy), NumericState::pc24MulW(dx, dx));
-		if (NumericState::sqrtPC24(sum) < (double)m_oilData->m_ignitionWeaponSpacing)
+		if (!(NumericState::sqrtPC24(sum) >= (double)m_oilData->m_ignitionWeaponSpacing))
 		{
 			return UPDATE_SLEEP(1);
 		}
@@ -126,10 +127,22 @@ void OilSpillUpdate::crc(StateHasher &h) const
 	}
 }
 
-// RW 0x88FA81 keeps version (1, 1), FireWeaponUpdate's and the points; the port's snapshot (S-4190) is the same order
+// RW 0x88FA81 keeps version (1, 1), FireWeaponUpdate's and the points. OpenBFME native snapshot (S-4190): version 2 is that order. Version 1 is the block an
+// OpenBFME build wrote while the class was an unported shell (UnportedUpdateModule::xfer: the UpdateModule block, asleep for good, and the shell's call
+// count, a report counter that is dropped): such a module laid and fired nothing, so it loads in the constructor's state and keeps the shell's sleep
 void OilSpillUpdate::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
+	if (v.current < 2)
+	{
+		xferUpdateModule(x);
+		std::uint32_t shellCalls = 0;
+		x.xferUnsignedInt(&shellCalls);
+		resetWeapons();
+		m_points.clear();
+		return;
+	}
 	FireWeaponUpdate::xfer(x);
 	SnapshotXfer::coords(x, m_points);
 }

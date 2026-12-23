@@ -11,9 +11,11 @@
 #include "Common/XferSave.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/OilSpillUpdate.h"
+#include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Object/Object.h"
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -155,4 +157,53 @@ TEST_CASE("OilSpillUpdate: a BreadcrumbName that is no template still records th
 	REQUIRE(mod->points().size() == 2u);
 	CHECK(mod->points()[1].x == 80.0f);
 	CHECK(mod->points()[1].y == 50.0f);
+}
+
+TEST_CASE("OilSpillUpdate: an unordered distance lays nothing (RW 0x88FA11: fcomip / jb takes the skip)")
+{
+	OilSpillWorld world;
+	Object *drum = world.spawn("TestOilDrum", 50.0f, 50.0f);
+	REQUIRE(drum != nullptr);
+	OilSpillUpdate *mod = oilSpill(*drum);
+	REQUIRE(mod != nullptr);
+	world.logic->runLogicFrame();
+	world.logic->runLogicFrame();
+	REQUIRE(mod->points().size() == 1u); // the first point has nothing to compare
+	// this world's own template data; the comparison is unordered from here on
+	const_cast<OilSpillUpdateModuleData *>(static_cast<const OilSpillUpdateModuleData *>(mod->getModuleData()))->m_ignitionWeaponSpacing =
+		std::numeric_limits<float>::quiet_NaN();
+	world.moveTo(drum, 90.0f, 50.0f);
+	world.moveTo(drum, 130.0f, 50.0f);
+	CHECK(mod->points().size() == 1u);
+	CHECK(world.crumbs().size() == 1u);
+}
+
+TEST_CASE("OilSpillUpdate: a save from before the port (the unported shell's version 1 block) still loads, asleep; a version 3 is refused")
+{
+	OilSpillWorld world;
+	Object *drum = world.spawn("TestOilDrum", 50.0f, 50.0f);
+	REQUIRE(drum != nullptr);
+	OilSpillUpdate *mod = oilSpill(*drum);
+	REQUIRE(mod != nullptr);
+	world.logic->runLogicFrame();
+	world.logic->runLogicFrame();
+	REQUIRE(mod->points().size() == 1u);
+	UnportedUpdateModule shell(drum, mod->getModuleData(), MODULEINTERFACE_UPDATE);
+	shell.update();
+	REQUIRE(shell.calls() == 1u);
+	XferSave old;
+	shell.xfer(old);
+	REQUIRE(old.data().front() == 1);
+	XferLoad load(old.data());
+	mod->xfer(load);
+	CHECK(load.atEnd());
+	CHECK(mod->points().empty());
+	CHECK(mod->friend_getNextCallFrame() == (UnsignedInt)UPDATE_SLEEP_FOREVER);
+	XferSave now;
+	mod->xfer(now);
+	CHECK(now.data().front() == 2);
+	std::vector<std::uint8_t> future = now.data();
+	future.front() = 3;
+	XferLoad bad(future);
+	CHECK_THROWS_AS(mod->xfer(bad), XferException);
 }
