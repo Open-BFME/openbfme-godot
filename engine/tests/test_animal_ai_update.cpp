@@ -28,8 +28,8 @@ namespace
 const char kObjects[] =
 	"ChildObject Shy Walker\n"
 	"  Behavior = AnimalAIUpdate ModuleTag_AI\n"
-	"    WanderPercentage = 0\n"
-	"    FleeRange = 40\n"
+	"    WanderPercentage = 101\n"
+	"    FleeRange = 60\n"
 	"    FleeDistance = 90\n"
 	"    UpdateTimer = 1\n"
 	"  End\n"
@@ -37,6 +37,14 @@ const char kObjects[] =
 	"    Locomotor = WalkerLoco\n"
 	"    Condition = SET_PANIC\n"
 	"    Speed = 30\n"
+	"  End\n"
+	"End\n"
+	"ChildObject Rover Walker\n"
+	"  Behavior = AnimalAIUpdate ModuleTag_AI\n"
+	"    WanderPercentage = 101\n"
+	"    MaxWanderDistance = 50\n"
+	"    MaxWanderRadius = 200\n"
+	"    UpdateTimer = 0\n"
 	"  End\n"
 	"End\n"
 	"Object Walkway\n"
@@ -47,10 +55,11 @@ const char kObjects[] =
 	"  GeometryHeight = 20\n"
 	"End\n";
 
-// a flat walkway 60 above the ground over (200, 150) .. (360, 310)
+// a flat walkway above the ground over (200, 150) .. (360, 310)
 class WalkwaySource : public PathfindWallMeshSource
 {
 public:
+	float height = 60.0f;
 	bool wallGeometry(const Object &obj, PathfindWallGeometry &out) override
 	{
 		if (!obj.getTemplate() || obj.getTemplate()->getName() != "Walkway")
@@ -59,18 +68,18 @@ public:
 		}
 		PathfindWallSurface s;
 		PathfindWallTriangle a, b;
-		a.v[0] = { 200.0f, 150.0f, 60.0f };
-		a.v[1] = { 360.0f, 150.0f, 60.0f };
-		a.v[2] = { 360.0f, 310.0f, 60.0f };
-		b.v[0] = { 200.0f, 150.0f, 60.0f };
-		b.v[1] = { 360.0f, 310.0f, 60.0f };
-		b.v[2] = { 200.0f, 310.0f, 60.0f };
+		a.v[0] = { 200.0f, 150.0f, height };
+		a.v[1] = { 360.0f, 150.0f, height };
+		a.v[2] = { 360.0f, 310.0f, height };
+		b.v[0] = { 200.0f, 150.0f, height };
+		b.v[1] = { 360.0f, 310.0f, height };
+		b.v[2] = { 200.0f, 310.0f, height };
 		s.triangles = { a, b };
 		s.loX = 200.0f;
 		s.loY = 150.0f;
 		s.hiX = 360.0f;
 		s.hiY = 310.0f;
-		s.height = 60.0f;
+		s.height = height;
 		out = PathfindWallGeometry();
 		out.raised.push_back(s);
 		return true;
@@ -80,8 +89,9 @@ public:
 struct AnimalWorld : MoveWorld
 {
 	WalkwaySource walls;
-	AnimalWorld() : MoveWorld(100, 100, kObjects)
+	explicit AnimalWorld(float walkwayHeight = 60.0f) : MoveWorld(100, 100, kObjects)
 	{
+		walls.height = walkwayHeight;
 		ai->setWallMeshes(&walls);
 		buildMap();
 		logic->partition().setRegion(0.0f, 0.0f, 1000.0f, 1000.0f); // the terrain's extent, which buildMap does not set
@@ -140,7 +150,7 @@ TEST_CASE("AnimalAIUpdate: the scan's flee widens one safe path by FleeDistance 
 		w.frames(1);
 	}
 	REQUIRE(ai->currentStateId() == (unsigned)AI_PANIC);
-	REQUIRE(AnimalWorld::distance(animal, enemy) < 40.0f); // tolerance: still inside FleeRange, where the scan sees the enemy
+	REQUIRE(AnimalWorld::distance(animal, enemy) < 60.0f); // tolerance: still inside FleeRange, where the scan sees the enemy
 	CHECK(ai->safePathRadius() == 120.0f);
 	// the path leads out of 120 + 90
 	Path *path = ai->mover().path();
@@ -178,6 +188,38 @@ TEST_CASE("AnimalAIUpdate: off the ground layer it goes back to its origin and n
 	w.spawn("Walker", 729.0f, 700.0f, 0.0f, w.teamOf("Bob"));
 	w.frames(1);
 	CHECK(ai->currentStateId() == (unsigned)AI_PANIC);
+}
+
+TEST_CASE("AnimalAIUpdate: a wander goal off the ground layer is not ordered (RW 0x882A72)")
+{
+	AnimalWorld w(15.0f); // low enough (below 25) for a goal at z 0 to be on the walkway
+	Object *piece = w.spawn("Walkway", 55.0f, 55.0f);
+	w.ai->addObjectToPathfindMap(*piece);
+	const Coord3D beside{ 180.0f, 230.0f, 0.0f };
+	Object *animal = w.spawn("Rover", beside.x, beside.y);
+	AIUpdateInterface *ai = w.aiOf(animal);
+	Pathfinder &pf = w.ai->pathfinder();
+	REQUIRE(pf.getLayerAt(ai->adapter(), beside) == LAYER_GROUND);
+	REQUIRE(pf.getLayerAt(ai->adapter(), Coord3D{ 240.0f, 230.0f, 0.0f }) == LAYER_TOP);
+	int ordered = 0, refused = 0, offGround = 0;
+	for (int i = 0; i < 60; ++i)
+	{
+		ai->aiIdle(CMD_FROM_AI);
+		animal->setPosition(&beside);
+		w.frames(1); // every idle frame rolls a goal (WanderPercentage 101)
+		if (ai->currentStateId() == (unsigned)AI_IDLE)
+		{
+			++refused;
+			continue;
+		}
+		++ordered;
+		const Coord3D goal = ai->stateMachine().goalPosition();
+		offGround += pf.getLayerAt(ai->adapter(), Coord3D{ goal.x, goal.y, 0.0f }) != LAYER_GROUND;
+	}
+	MESSAGE("ordered " << ordered << ", refused " << refused);
+	CHECK(refused == 43); // measured with this seed
+	CHECK(ordered == 17);
+	CHECK(offGround == 0);
 }
 
 TEST_CASE("AnimalAIUpdate: the enemy it runs from survives the snapshot; a version 1 block (before the flee) loads without one")
