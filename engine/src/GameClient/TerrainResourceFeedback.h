@@ -55,8 +55,11 @@
 //     local player or an ally (getPlayersWithRelationship(local, ALLOW_SAME_PLAYER | ALLOW_ALLIES = 3)) and is Visible (the claim's flag, RW twin of 0x4E81DE)
 //     keeps one decal (TerrainResourceClaimFeedback::Impl::updateClaimedDecalForClaimant, BFME2 0x4E7FCA): TerrainResourceClaimDecal, type 0x20, 2 * radius,
 //     colour 0xFF6464C8, opacity 0x80, at the claimant's position; a claimant FOGGED / SHROUDED for the local player has none; a claimant gone loses it.
-// INFERENCE (stop S-5030): the user count follows the local selection (one user while a selected object's template lists a TerrainResourceClientBehavior;
-//   retail's Drawable select path into slot 17 was not read); the device draws a claim segment as an additive decal in the selection decals' grid (lane
+//   * the same holder's first user also fills a collector of its own (RW 0x8EC1D6: + 0x1C cleared, mask RW 0x6A8695 (local, 3, false), RW 0x75B8CC,
+//     finished RW 0x8E9B34), so the claim outlines above are drawn while a resource building is selected: a claim made or lost later does not change them;
+//     the last user gone clears them (RW 0x8EC41B). Who is a user: GameClient/TerrainResourceClientBehavior.h.
+// INFERENCE (stop S-5030): retail calls the per-frame claim decal update (RW 0x8EC660, BFME2 0x4E7F22) from nowhere we found, in either edition: the claim
+//   decals may never show there (the port draws them); the device draws a claim segment as an additive decal in the selection decals' grid (lane
 //   ECOCIRCLE-2: the shaders' sel_alpha_at adds texel x colour x opacity, RotWK's SHADOW_ADDITIVE_DECAL blending, without a shader varying) rather than as a
 //   projected shadow; retail's collector has no shroud test (RW 0x8E9C35) but its shroud pass covers the terrain under the shadows, so the device dims a
 //   segment by the cell's display level and drops it when the cell is SHROUDED; the device interpolates the vertex alphas bilinearly across a terrain quad (retail splits it into two triangles); the client form
@@ -161,7 +164,11 @@ struct ResourcePlacementFeedback
 class TerrainResourceFeedback
 {
 public:
-	// `selectionUsers`: the selected objects of the local player whose template lists a TerrainResourceClientBehavior (S-5030)
+	// the selection's claim outlines (GameClient/TerrainResourceClientBehavior.h): the first user collects the own and allied Visible claimants as they are
+	// at that moment (RW 0x8EC1D6), the last one gone clears them (RW 0x8EC41B)
+	void collectSelection(const GameLogic &logic, int localPlayer);
+	void clearSelection();
+	// each HUD update; `selectionUsers`: TerrainResourceClaimUsers::count
 	void updateSelection(const GameLogic &logic, int localPlayer, int selectionUsers);
 	// `pending` the template waiting for its site (null: none), `ghost` its drawable's position, `format` the GUI:TerrainResourcePercentageClaimable text
 	void updatePlacement(const GameLogic &logic, int localPlayer, const ThingTemplate *pending, const Coord3D &ghost, const std::u16string &format,
@@ -169,12 +176,13 @@ public:
 	const std::vector<ResourceClaimDecal> &claimedDecals() const { return m_claimed; }
 	const std::vector<ResourceClaimCircle> &claimCircles() const { return m_claimCircles; } ///< the placement's collected claimants (empty: no placement)
 	const std::vector<ResourceClaimArc> &claimArcs() const { return m_claimArcs; } ///< the segments the device draws
+	const std::vector<ResourceClaimCircle> &selectionCircles() const { return m_selectionCircles; } ///< the selection's collected claimants
+	const std::vector<ResourceClaimArc> &selectionArcs() const { return m_selectionArcs; }          ///< their segments
 	// lane PLACEDECAL-1: the placement claim decal and the claims, in RotWK's draw order, as the selection decals' alpha decals (the shaders' grid,
 	// BuildMergeDecalGrid); lane ECOCIRCLE-2: the placement's claim arcs (TerrainClaimSegment.dds, SHADOW_ADDITIVE_DECAL) first: they are the newest of
 	// RotWK's addDecal list
 	TerrainResourceDecalCounts appendDecals(const std::string &claimTexture, const std::string &placeTexture, std::vector<SelectionDecal> &out) const;
 	const ResourcePlacementFeedback &placement() const { return m_placement; }
-	static bool hasClientBehavior(const ThingTemplate &tt);
 	static std::string stopLine(); ///< "[S-5030] ..." (the HUD's stops)
 	static constexpr float kVertexSpacing = 10.0f; ///< MAP_XY_FACTOR (RW 0xBD83D4 = 0.1 the inverse)
 	static constexpr const char *kClaimArcTexture = "TerrainClaimSegment.dds"; ///< the shadow's texture (RW 0xC79088)
@@ -184,7 +192,7 @@ public:
 
 private:
 	void buildClaimCircles(const GameLogic &logic, int localPlayer);
-	void buildClaimArcs(const GameLogic &logic, int localPlayer);
+	static void buildArcs(const GameLogic &logic, int localPlayer, const std::vector<ResourceClaimCircle> &circles, std::vector<ResourceClaimArc> &arcs);
 
 	std::vector<ResourceClaimDecal> m_claimed;
 	ResourcePlacementFeedback m_placement;
@@ -192,4 +200,6 @@ private:
 	std::vector<ResourceClaimCircle> m_claimCircles; ///< the collector of RW 0xDE483C (own / allied Visible claimants only)
 	std::vector<ResourceClaimArc> m_claimArcs;       ///< RW 0x8E9744's TerrainClaimSegment shadows, local player's shroud applied
 	std::uint32_t m_circleSignature = 0;             ///< the claimant set the circles were built from (0: none)
+	std::vector<ResourceClaimCircle> m_selectionCircles; ///< the collector at InGameUI + 0x58C, + 0x1C
+	std::vector<ResourceClaimArc> m_selectionArcs;
 };

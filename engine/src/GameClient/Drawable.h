@@ -54,6 +54,7 @@ typedef std::uint32_t DrawableID;
 class ModuleFactory;
 class AnimationSoundModuleManager;
 class ModelConditionAudioLoops;
+class TerrainResourceClaimUsers;
 class LightPulsePool;
 
 // lane FX-2: the client effect player the draw modules call (GameClient/LiveFX). Read at call time, so drawables made before the player was installed use it too.
@@ -84,6 +85,7 @@ struct DrawServices
 	DrawableFXHost *fx = nullptr; ///< lane FX-2 (null: EnteringStateFX and ParticleSysBone stay S-095)
 	AnimationSoundModuleManager *animationSounds = nullptr; ///< lane AUDIO-4: TheAnimationSoundModuleManager of the game's drawables
 	ModelConditionAudioLoops *audioLoops = nullptr; ///< the audio ModelConditionAudioLoopClientBehavior plays on
+	TerrainResourceClaimUsers *resourceClaimUsers = nullptr; ///< the TerrainResourceClientBehavior modules that show their feedback
 	LightPulsePool *lightPulses = nullptr; ///< lane FEAT-BLDFX-1 / LOCAL-28: the game's dynamic light pool (W3DLightDraw's and FXList LightPulse's lights), null before the client effects exist
 	// LOCAL-25: terrain height and normal sampler for presentation physics (calcPitchRoll / suspension)
 	std::function<float(float x, float y, Coord3D *normal)> groundHeight;
@@ -234,6 +236,9 @@ public:
 	void friend_boundToObject();
 	// lane AUDIO-4: the client modules hear every transform change (Thing::setPosition / setOrientation / setTransform)
 	void reactToTransformChange(const Coord3D *oldPos, float oldAngle) override;
+	// RW 0x672ED1 / 0x672F0D: the selection feedback of the client modules (the callers' rules: GameClient/TerrainResourceClientBehavior.h)
+	void createSelectionFeedback();
+	void removeSelectionFeedback();
 	DrawServices &drawServices() { return m_services; }
 	DrawServices &drawServices() const { return m_services; }
 	bool hasAnimatedEntry() const;

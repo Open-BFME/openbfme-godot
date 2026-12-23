@@ -1,0 +1,4 @@
+list(APPEND OPENBFME_CLIENT_SOURCES
+  src/GameClient/TerrainResourceClientBehavior.cpp
+)
+openbfme_logic_module(TerrainResourceClientBehavior GameClient/TerrainResourceClientBehavior.h)

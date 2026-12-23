@@ -556,7 +556,7 @@ TemporarilyDefectUpdate	Behavior	ported
 
 TerrainResourceBehavior	Behavior	ported
 
-TerrainResourceClientBehavior	ClientBehavior	missing
+TerrainResourceClientBehavior	ClientBehavior	ported
 
 ThreatFinderUpdate	Behavior	ported
 

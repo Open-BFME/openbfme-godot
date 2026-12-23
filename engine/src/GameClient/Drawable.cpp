@@ -108,6 +108,22 @@ void Drawable::friend_boundToObject()
 	replaceClientModelConditions();
 }
 
+void Drawable::createSelectionFeedback()
+{
+	for (std::unique_ptr<DrawableModule> &m : m_clientModules)
+	{
+		m->createSelectionFeedback();
+	}
+}
+
+void Drawable::removeSelectionFeedback()
+{
+	for (std::unique_ptr<DrawableModule> &m : m_clientModules)
+	{
+		m->removeSelectionFeedback();
+	}
+}
+
 void Drawable::replaceClientModelConditions()
 {
 	for (std::unique_ptr<DrawableModule> &m : m_clientModules)

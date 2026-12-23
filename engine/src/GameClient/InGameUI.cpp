@@ -84,16 +84,27 @@ void InGameUI::selectObject(ObjectID id)
 	{
 		markSelectionChanged();
 		m_selected.insert(m_selected.begin(), id); // ZH m_selectedDrawables.push_front: the newest selection is the first one
+		notifySelection(id, true);
+	}
+}
+
+void InGameUI::notifySelection(ObjectID id, bool selected)
+{
+	if (m_selectionHandler)
+	{
+		m_selectionHandler(id, selected);
 	}
 }
 
 void InGameUI::deselectObject(ObjectID id)
 {
-	if (isSelected(id))
+	if (!isSelected(id))
 	{
-		markSelectionChanged();
+		return;
 	}
+	markSelectionChanged();
 	m_selected.erase(std::remove(m_selected.begin(), m_selected.end(), id), m_selected.end());
+	notifySelection(id, false);
 }
 
 void InGameUI::markSelectionChanged()
@@ -110,7 +121,12 @@ void InGameUI::deselectAll(bool postMessage)
 	{
 		markSelectionChanged(); // ZH / RotWK: deselectDrawable of each selected drawable
 	}
+	const std::vector<ObjectID> was = std::move(m_selected);
 	m_selected.clear();
+	for (ObjectID id : was)
+	{
+		notifySelection(id, false);
+	}
 	// ZH deselectAllDrawables (InGameUI.cpp:3260): with postMsg the logic's group is destroyed by a message even when nothing was selected
 	// ("@todo don't we want to not emit this message if there wasn't a group at all"); its argument is TRUE (deletes the entire group)
 	if (postMessage && m_stream)
@@ -181,7 +197,22 @@ void InGameUI::mirrorSelection(const std::vector<ObjectID> &ids)
 	if (m_selected != ids)
 	{
 		markSelectionChanged();
+		const std::vector<ObjectID> was = std::move(m_selected);
 		m_selected = ids;
+		for (ObjectID id : was)
+		{
+			if (!isSelected(id))
+			{
+				notifySelection(id, false);
+			}
+		}
+		for (ObjectID id : ids)
+		{
+			if (std::find(was.begin(), was.end(), id) == was.end())
+			{
+				notifySelection(id, true);
+			}
+		}
 	}
 }
 
