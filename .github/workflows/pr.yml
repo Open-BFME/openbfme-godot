@@ -1,6 +1,8 @@
-# The public pull request checks (CONTRIBUTING.md, "What we check"). They run on GitHub's own runners with no secrets and a read-only
-# token: the trigger is pull_request, so a pull request from a fork gets neither the repository's secrets nor write access, and nothing here
-# asks for them (tools/release/public_workflows.py enforces that on every workflow of this folder, and that each one parses as YAML).
+# The public pull request checks (CONTRIBUTING.md, "What we check"). Lightweight, Python, and test-only jobs run on GitHub's free
+# public-repo runners; the three heavy C++ build jobs (`linux`, `windows`, `msvc`) run on Blacksmith 4-vCPU runners to stay fast while
+# conserving Blacksmith's 3,000 free 2-vCPU minutes/month (`macos` is paused to manual `workflow_dispatch`, so macOS runners are only spent
+# on releases). No job here asks for secrets or write access (`permissions: contents: read`; `tools/release/public_workflows.py` enforces this
+# on every workflow, and `release.yml` signing jobs stay strictly on GitHub-hosted runners).
 # Pushes to main run them too, which also keeps the compiler caches warm for the pull requests (a pull request restores main's caches, it
 # never saves one; only pushes, which need write access, save). ci/** branches are maintainers' test branches; merge_group is the merge
 # queue's run of the same checks.
@@ -314,14 +316,14 @@ jobs:
     name: Linux engine build and unit tests
     needs: [cirdan-gate, changes]
     if: needs.changes.outputs.engine == 'true'
-    runs-on: ubuntu-24.04
-    # Run 49938603573 reached build step 1660 of 1711 at 40 minutes. Allow time for linking and tests on a cold cache.
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 60
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 1G
+      CCACHE_MAXSIZE: 2G
       CCACHE_COMPRESSLEVEL: "6"
       CCACHE_NOHASHDIR: "1"
+      CCACHE_COMPILERCHECK: content
       OPENBFME_AUDIO_FIXTURES: ${{ github.workspace }}/workspace/audio_fixtures
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -338,10 +340,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-linux-v2-${{ github.sha }}
+          key: ccache-linux-v3-${{ github.sha }}
           restore-keys: |
-            ccache-linux-v2-
-            ccache-linux-
+            ccache-linux-v3-
       - name: Configure
         run: >-
           cmake -S engine -B engine/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENBFME_BUILD_GODOT=OFF
@@ -357,11 +358,11 @@ jobs:
         run: bash tools/release/ccache_save.sh
       - name: Save the compiler cache (pushes only)
         # a push to main saves the cache pull requests restore; a ci/** branch's cache is visible to that branch only
-        if: github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.linux_cache.outputs.cache-matched-key, 'ccache-linux-v2-'))
+        if: github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.linux_cache.outputs.cache-matched-key, 'ccache-linux-v3-'))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-linux-v2-${{ github.sha }}
+          key: ccache-linux-v3-${{ github.sha }}
       - name: Unit tests (the tests that need the game skip)
         run: |
           python3 tools/release/run_doctest_parallel.py --jobs 4 --serial-files "*test_netlag2.cpp,*test_mpdrop3_farewell.cpp,*test_onlinemenu1.cpp" engine/build/openbfme_tests
@@ -372,13 +373,16 @@ jobs:
     # PDB scrub and package audit) without the Godot export
     needs: [cirdan-gate, changes]
     if: needs.changes.outputs.windows == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 40
+    outputs:
+      workspace: ${{ steps.ws.outputs.workspace }}
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 1.5G
+      CCACHE_MAXSIZE: 3G
       CCACHE_COMPRESSLEVEL: "6"
       CCACHE_NOHASHDIR: "1"
+      CCACHE_COMPILERCHECK: content
       OPENBFME_GODOTCPP_UNITY: "ON"
       OPENBFME_FAST_CI_TESTS: "ON"
       CMAKE_C_COMPILER_LAUNCHER: ccache
@@ -389,6 +393,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Record workspace path for Windows tests junction
+        id: ws
+        run: echo "workspace=$GITHUB_WORKSPACE" >> "$GITHUB_OUTPUT"
       - name: Install the build tools
         run: |
           sudo apt-get update -q
@@ -400,10 +407,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-windows-v2-${{ github.sha }}
+          key: ccache-windows-v3-${{ github.sha }}
           restore-keys: |
-            ccache-windows-v2-
-            ccache-windows-
+            ccache-windows-v3-
       - name: Build
         run: |
           ccache -z
@@ -415,11 +421,11 @@ jobs:
         run: bash tools/release/ccache_save.sh
       - name: Save the compiler cache (pushes only)
         # a push to main saves the cache pull requests restore; a ci/** branch's cache is visible to that branch only
-        if: github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.win_cache.outputs.cache-matched-key, 'ccache-windows-v2-'))
+        if: github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.win_cache.outputs.cache-matched-key, 'ccache-windows-v3-'))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-windows-v2-${{ github.sha }}
+          key: ccache-windows-v3-${{ github.sha }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-binaries
@@ -458,11 +464,18 @@ jobs:
         # the tests hold the Linux build's absolute paths (test data, helper executables): on Windows those name this drive's root
         shell: pwsh
         env:
-          REPO: ${{ github.event.repository.name }}
+          BUILD_WORKSPACE: ${{ needs.windows.outputs.workspace }}
         run: |
-          $target = "\home\runner\work\$env:REPO"
-          New-Item -ItemType Directory -Force $target | Out-Null
-          New-Item -ItemType Junction -Path "$target\$env:REPO" -Target "$PWD" | Out-Null
+          $raw = $env:BUILD_WORKSPACE.Trim()
+          if ($raw -notmatch '^/[A-Za-z0-9._/-]+$' -or $raw.Contains('..')) {
+            throw "Unexpected BUILD_WORKSPACE: '$raw'"
+          }
+          $link = "\" + $raw.TrimStart('/').Replace('/', '\')
+          $parent = Split-Path -Parent $link
+          New-Item -ItemType Directory -Force $parent | Out-Null
+          if (-not (Test-Path -LiteralPath $link)) {
+            New-Item -ItemType Junction -Path $link -Target "$PWD" | Out-Null
+          }
       - name: Unit tests (the tests that need the game skip)
         if: needs.changes.outputs.engine == 'true'
         run: python tools/release/run_doctest_parallel.py --jobs 4 --serial-files "*test_netlag2.cpp,*test_mpdrop3_farewell.cpp,*test_onlinemenu1.cpp" build/windows/build/openbfme_tests.exe
@@ -483,15 +496,15 @@ jobs:
   msvc:
     name: Windows MSVC build and unit tests (build.bat)
     # the build contributors run on Windows (the release ships llvm-mingw, so no other job compiles with MSVC), from a fresh clone
-    runs-on: windows-2025
+    runs-on: blacksmith-4vcpu-windows-2025
     needs: [fixtures, changes]
     if: needs.changes.outputs.engine == 'true'
     # a cold compiler cache took 37 and 64 minutes (2026-11-05), a warm one ~2 with fast test links + parallel doctest
     timeout-minutes: 90
     env:
       CCACHE_DIR: ${{ github.workspace }}\.ccache
-      # With /Z7 omitted on openbfme_tests (OPENBFME_FAST_MSVC_TESTS=ON), the working set fits easily in 2G.
-      CCACHE_MAXSIZE: 2G
+      # Headroom above ~1.9 GB working set so ccache does not evict live entries across builds.
+      CCACHE_MAXSIZE: 4G
       CCACHE_COMPRESSLEVEL: "6"
       CCACHE_NOHASHDIR: "1"
       # cl.exe's timestamp differs between runners, and ccache's default check then misses every compile
@@ -537,10 +550,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-msvc-v3-${{ github.sha }}
+          key: ccache-msvc-v4-${{ github.sha }}
           restore-keys: |
+            ccache-msvc-v4-
             ccache-msvc-v3-
-            ccache-msvc-v2-
       - name: Build (build.bat)
         shell: pwsh
         run: |
@@ -553,12 +566,12 @@ jobs:
         shell: bash
         run: bash tools/release/ccache_save.sh
       - name: Save the compiler cache (pushes only)
-        # Seed the leaner v3 cache once, even if the old cache missed less than 5%.
-        if: github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.msvc_cache.outputs.cache-matched-key, 'ccache-msvc-v3-'))
+        # Seed the v4 cache once on Blacksmith, even if the old cache missed less than 5%.
+        if: github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.msvc_cache.outputs.cache-matched-key, 'ccache-msvc-v4-'))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-msvc-v3-${{ github.sha }}
+          key: ccache-msvc-v4-${{ github.sha }}
       - name: Unit tests (the tests that need the game skip)
         shell: bash
         run: python tools/release/run_doctest_parallel.py --jobs 4 --serial-files "*test_netlag2.cpp,*test_mpdrop3_farewell.cpp,*test_onlinemenu1.cpp" engine/build/openbfme_tests.exe
@@ -566,16 +579,18 @@ jobs:
   macos:
     name: macOS arm64 build and unit tests
     # the configuration of the Mac package (tools/release/package_macos.py cmake_configure_args) without the export
+    # Paused on PR/push (macOS runner cost); run via manual workflow_dispatch when needed. Releases build macOS in release-package.yml.
     runs-on: blacksmith-6vcpu-macos-15
     needs: [fixtures, changes]
-    if: needs.changes.outputs.engine == 'true'
+    if: github.event_name == 'workflow_dispatch'
     # a cold compiler cache took 38 minutes (2026-11-04), and the unit tests take 2 more
     timeout-minutes: 60
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 1G
+      CCACHE_MAXSIZE: 2G
       CCACHE_COMPRESSLEVEL: "6"
       CCACHE_NOHASHDIR: "1"
+      CCACHE_COMPILERCHECK: content
       OPENBFME_GODOTCPP_UNITY: "ON"
       OPENBFME_AUDIO_FIXTURES: ${{ github.workspace }}/workspace/audio_fixtures
     steps:
@@ -605,10 +620,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-macos-v2-${{ github.sha }}
+          key: ccache-macos-v3-${{ github.sha }}
           restore-keys: |
-            ccache-macos-v2-
-            ccache-macos-
+            ccache-macos-v3-
       - name: Configure
         run: >-
           cmake -S engine -B engine/build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENBFME_BUILD_TESTS=ON -DOPENBFME_BUILD_GODOT=ON
@@ -623,25 +637,25 @@ jobs:
         id: refresh
         shell: bash
         run: bash tools/release/ccache_save.sh
-      - name: Save the compiler cache (pushes only)
-        # a push to main saves the cache pull requests restore; a ci/** branch's cache is visible to that branch only
-        if: github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.macos_cache.outputs.cache-matched-key, 'ccache-macos-v2-'))
+      - name: Save the compiler cache (manual dispatch on main only)
+        # macos runs on workflow_dispatch only; save only when dispatched on main so other branches cannot pollute main's cache
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (steps.refresh.outputs.save == 'true' || !startsWith(steps.macos_cache.outputs.cache-matched-key, 'ccache-macos-v3-'))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-macos-v2-${{ github.sha }}
+          key: ccache-macos-v3-${{ github.sha }}
       - name: Unit tests (the tests that need the game skip)
         # includes the console filter tests: the real macOS /dev/null sink, privacy filtering and bounded shutdown
         # without three files of network timing tests that fail in about a quarter of the runs on this runner; Linux and Windows still run them
         run: |
-          python3 tools/release/run_doctest_parallel.py --jobs 4 engine/build-macos/openbfme_tests -- -sfe="*test_netlag2.cpp,*test_mpdrop3_farewell.cpp,*test_onlinemenu1.cpp"
+          python3 tools/release/run_doctest_parallel.py --jobs 6 engine/build-macos/openbfme_tests -- -sfe="*test_netlag2.cpp,*test_mpdrop3_farewell.cpp,*test_onlinemenu1.cpp"
 
   ci:
     name: CI
     # the one required check: it runs even when a job it needs failed or was cancelled, and passes only when every active check succeeded
     # (on pull requests, path-filtered jobs may be skipped only when `changes` marked that scope untouched; push/merge_group require all success)
     if: always()
-    needs: [changes, cirdan-gate, gate, python-extra, release, fixtures, linux, windows, windows-tests, msvc, macos]
+    needs: [changes, cirdan-gate, gate, python-extra, release, fixtures, linux, windows, windows-tests, msvc]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -654,7 +668,7 @@ jobs:
           import json, os, sys
           needs = json.loads(os.environ["RESULTS"])
           event = os.environ.get("EVENT_NAME", "")
-          want = {"changes", "cirdan-gate", "gate", "python-extra", "release", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos"}
+          want = {"changes", "cirdan-gate", "gate", "python-extra", "release", "fixtures", "linux", "windows", "windows-tests", "msvc"}
           bad = []
           if set(needs) != want:
               bad.append(f"the jobs are {sorted(needs)}, not {sorted(want)}")
@@ -671,7 +685,6 @@ jobs:
               "windows": "windows",
               "windows-tests": "windows",
               "msvc": "engine",
-              "macos": "engine",
           }
           for job in sorted(want & set(needs)):
               res = needs[job]["result"]
