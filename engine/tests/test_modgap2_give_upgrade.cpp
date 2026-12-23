@@ -6,6 +6,7 @@
 #include "Common/Upgrade.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
+#include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/GiveUpgradeUpdate.h"
 #include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Module/SpecialAbilityModules.h"
@@ -247,6 +248,15 @@ TEST_CASE("modgap2 give upgrade xfer: v3 round-trip, v2 stray search dropped, v1
         CHECK(dropped.atEnd());
         CHECK_FALSE(idleGive->isActive());
         CHECK_FALSE(idleGive->isSearching());
+        // the scheduler's block loads after the objects and wakes the module once more: the porter's AI gets no order from it, and the module sleeps
+        AIUpdateInterface *ai = idle->getAIUpdateInterface();
+        REQUIRE(ai);
+        ai->aiIdle(CMD_FROM_PLAYER);
+        REQUIRE(ai->lastCommandSource() == CMD_FROM_PLAYER);
+        XferLoad again(bytes);
+        idleGive->xfer(again);
+        CHECK(idleGive->update() == UPDATE_SLEEP_FOREVER);
+        CHECK(ai->lastCommandSource() == CMD_FROM_PLAYER); // no idle order from the module (CMD_FROM_AI)
     }
 
     // Real v1 legacy payload produced by UnportedUpdateModule (version 1 + UpdateModule + m_calls)

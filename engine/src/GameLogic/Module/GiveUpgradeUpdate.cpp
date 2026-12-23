@@ -293,6 +293,15 @@ void GiveUpgradeUpdate::triggerAbilityEffect()
 
 UpdateSleepTime GiveUpgradeUpdate::update()
 {
+	if (m_droppedSearchWake)
+	{
+		// the wake of a search a version 2 save made at the porter's creation (#676): retail has no such search, so the porter's AI keeps what it is doing
+		m_droppedSearchWake = false;
+		if (!isActive() && !m_searching && !m_fading)
+		{
+			return UPDATE_SLEEP_FOREVER; // as the constructor leaves it (RW 0x851D42)
+		}
+	}
 	const UpdateSleepTime result = SpecialAbilityUpdate::update(); // RW 0x8A00DF -> RW 0x854DF7
 	// RW 0x8A00C9 asks the porter's AI (Object + 0x260, AI vslot 0x23C) about the command it is running and lets the
 	// ability end (RW 0x8A00F2 -> RW 0x8513E4, finishAbility(0, 1)) when the answer is not a special power. The port cannot
@@ -386,6 +395,7 @@ void GiveUpgradeUpdate::xfer(Xfer &x)
 		m_searching = false;
 		return;
 	}
+	if (x.isLoading()) m_droppedSearchWake = false;
 	SpecialAbilityUpdate::xfer(x);
 	x.xferBool(&m_fading);
 	x.xferReal(&m_opacity);
@@ -393,7 +403,7 @@ void GiveUpgradeUpdate::xfer(Xfer &x)
 	if (x.isLoading() && v.current == 2 && m_searching && !isActive())
 	{
 		m_searching = false;
-		friend_setNextCallFrame((UnsignedInt)UPDATE_SLEEP_FOREVER); // as the constructor leaves it (RW 0x851D42)
+		m_droppedSearchWake = true; // obfme:UpdateScheduler loads after the objects and restores the search's wake: update() lets it pass
 	}
 }
 // RW 0x0089FB79 (getModuleName), RW 0x0089FBF4 (getModuleNameKey), RW 0x0089FC39 / RW 0x0089FB7F (dtor)

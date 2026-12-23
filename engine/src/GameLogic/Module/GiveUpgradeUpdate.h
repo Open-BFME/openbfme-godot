@@ -48,5 +48,6 @@ private:
 	HordeContainInterface *hordeProviderOf(const Object &target) const; // RW 0x89FD77
 	const GiveUpgradeUpdateModuleData *m_giveData;
 	bool m_fading = false, m_searching = false;
+	bool m_droppedSearchWake = false; // not saved or hashed: a version 2 save's dropped search still has its wake in the scheduler (xfer)
 	float m_opacity = 1.0f;
 };
