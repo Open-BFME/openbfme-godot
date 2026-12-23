@@ -93,7 +93,8 @@ public:
 	~GameWorld() override;
 
 	// Loads the retail object world (the subsystem INI load with the real parsers, PlayerTemplates and the typed runtime modules: a few
-	// seconds), the GameData / AIData settings and the asset manager. Once per mounted file system. { ok, errors, seconds, templates, factions }
+	// seconds), the GameData / AIData settings and the asset manager. Once per mounted file system. { ok, errors, seconds, templates, factions,
+	// user_maps: { folder, cached, rebuilt, problems } (issue #627: the user maps added to the map cache) }
 	Dictionary setup(const Ref<RetailFileSystem> &fs);
 
 	// C++ access for the other device classes (the shell's lobby lists the logic's PlayerTemplate store and colour list): null / empty until setup() succeeded
@@ -746,7 +747,7 @@ private:
 	Dictionary load_internal(const LiveGame::Options &lo, const String &map_name, const Dictionary &options, const Callable &progress, bool withTerrain);
 	Dictionary campaignHudStart() const; ///< lane BFME2CAMP1: the HUD's start of a campaign mission or tutorial (the local player, the first camera)
 	std::unique_ptr<NewGameStart> m_start;           ///< the prepared new game (LiveGame::Options::start points into it)
-	std::vector<MapCacheEntry> m_mapCache;           ///< maps\\mapcache.ini, read by setup()
+	std::vector<MapCacheEntry> m_mapCache;           ///< maps\\mapcache.ini and the user maps (issue #627), read by setup()
 	struct EntryView
 	{
 		int64_t instance = -1;

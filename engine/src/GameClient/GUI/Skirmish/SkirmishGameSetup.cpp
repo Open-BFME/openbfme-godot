@@ -443,13 +443,14 @@ std::vector<int> SkirmishGameSetup::listedMaps() const
 	// (bit 8 drops a map whose +0x24 is 0), not a scenario map (bit 0x10 drops +0x25). RotWK does not collapse maps that show the same name (the
 	// ZH populateMapListboxNoReset std::set did: with Edain, "map edain wor evendim" hid "map mp evendim"); entries without a display name never
 	// reach the cache (RW 0x93B9F0, IniSkirmishSetupSource::loadMapCache). Ordered by player count, then shown name (stable), as the list's
-	// default sort keys (RW 0x84606C) order the rows.
+	// default sort keys (RW 0x84606C) order the rows. A user map (issue #627, UserMapCache.h) is listed with them: the filter passes a map that is not
+	// official (bit 2).
 	const std::vector<MapCacheEntry> &maps = m_source.maps();
 	std::vector<std::pair<std::u16string, int>> named;
 	for (int i = 0; i < (int)maps.size(); ++i)
 	{
 		const MapCacheEntry &m = maps[(std::size_t)i];
-		if (m.name.compare(0, 5, "maps/") == 0 && m.isMultiplayer && !m.isScenarioMP && !m.displayName.empty())
+		if ((m.name.compare(0, 5, "maps/") == 0 || m.isUserMap) && m.isMultiplayer && !m.isScenarioMP && !m.displayName.empty())
 		{
 			named.emplace_back(mapDisplayName(m, true), i);
 		}
