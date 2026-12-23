@@ -133,6 +133,8 @@ AIArsenal::Weapon readWeapon(const WeaponTemplate &w, const UpgradeMaskType &hel
 	addHurts(w, held, SimMath::truncToInt32(SimMath::mulf32(std::clamp(w.m_hitPercentage, 0.0f, 1.0f), 100.0f)), 0, out.hurts);
 	out.cycle = cycleOf(w);
 	out.range = SimMath::truncToInt32(std::min(w.m_attackRange, 100000.0f));
+	out.minRange = SimMath::truncToInt32(std::clamp(w.m_minimumAttackRange, 0.0f, 100000.0f));
+	out.scatter = SimMath::truncToInt32(std::clamp(w.m_scatterRadius, 0.0f, 1000.0f));
 	out.melee = w.m_meleeWeapon && out.range < kArmsLength;
 	out.ground = (w.m_antiMask & WEAPON_ANTI_GROUND) != 0;
 	out.structures = (w.m_antiMask & (WEAPON_ANTI_GROUND | WEAPON_ANTI_STRUCTURE)) != 0;
@@ -272,10 +274,17 @@ AIArsenal::Man readMan(GameLogic &logic, const ThingTemplate &named, int count, 
 	const CrushTemplateInfo crush = CrushTemplateInfo::of(tt);
 	man.crusher = crush.mountedCrusherLevel != 0xFF ? 0 : crush.crusherLevel;
 	man.crushable = crush.crushableLevel;
+	man.crushOnlyWhileCharging = crush.crushOnlyWhileCharging;
+	man.hasCrushRevenge = !crush.crushRevengeWeapon.empty();
 	const WeaponTemplate *trample = TheWeaponStore && !crush.crushWeapon.empty() ? TheWeaponStore->findWeaponTemplate(crush.crushWeapon) : nullptr;
 	if (trample && man.crusher > 0)
 	{
 		addHurts(*trample, held, 100, 0, man.trample);
+	}
+	const WeaponTemplate *revenge = TheWeaponStore && !crush.crushRevengeWeapon.empty() ? TheWeaponStore->findWeaponTemplate(crush.crushRevengeWeapon) : nullptr;
+	if (revenge)
+	{
+		addHurts(*revenge, held, 100, 0, man.crushRevenge);
 	}
 	return man;
 }
@@ -390,6 +399,100 @@ AIArsenal::Fighter AIArsenal::read(GameLogic &logic, const ThingTemplate &named,
 	return f;
 }
 
+long long AIArsenal::weaponDamagePerFrame(GameLogic &logic, const Fighter &a, const Fighter &b, int dist, const Tuning &tuning)
+{
+	const int enemies = std::max(1, menOf(b));
+	long long sum = 0;
+	for (const Man &by : a.men)
+	{
+		for (const Man &victim : b.men)
+		{
+			long long best = 0;
+			for (const Weapon &w : by.weapons)
+			{
+				if (!(b.structure ? w.structures : w.ground) || (w.choosy && !anyOf(logic.templateInfo(victim.tmpl).kindOf, w.onlyAgainst)))
+				{
+					continue;
+				}
+				if (dist >= 0 && w.minRange > 0 && dist < w.minRange)
+				{
+					continue;
+				}
+				long long each = hitFor(logic, w.hurts, by.bonus, victim, b.evil, enemies, tuning.menApart) * 10 * by.bonus.rate / 1000 / w.cycle;
+				// Scattered artillery (catapults, trebuchets, slings) misses moving mobile squads frequently
+				if (!b.structure && w.scatter > 30)
+				{
+					const long long accPm = std::clamp(40000LL / (40 + w.scatter), 250LL, 1000LL);
+					each = each * accPm / 1000;
+				}
+				best = std::max(best, w.melee && by.count > 1 ? each * tuning.meleeShare / 1000 : each);
+			}
+			sum += best * by.count * victim.count / enemies;
+		}
+	}
+	return sum;
+}
+
+long long AIArsenal::tramplePassDamage(GameLogic &logic, const Fighter &a, const Fighter &b, const Tuning &tuning)
+{
+	if (b.structure)
+	{
+		return 0;
+	}
+	const int enemies = std::max(1, menOf(b));
+	long long totalMilli = 0;
+	for (const Man &by : a.men)
+	{
+		if (by.crusher <= 0 || by.crushOnlyWhileCharging)
+		{
+			continue;
+		}
+		for (const Man &victim : b.men)
+		{
+			if (by.crusher <= victim.crushable)
+			{
+				continue;
+			}
+			// Note: every basic infantry/archer has a tiny chip CrushRevengeWeapon; only true anti-cav revenge blocks trample (checked by caller via crushRevengeDamage)
+			const long long perCollision = !by.trample.empty()
+				? hitFor(logic, by.trample, by.bonus, victim, b.evil, enemies, tuning.menApart)
+				: (long long)victim.health * 1000;
+			// A clean cavalry sweep hits ~1.5x riders (up to 75% of a horde); a single giant crusher (BattleWagon/Mumakil) hits ~3 soldiers per pass
+			const int contacts = std::min(victim.count, std::max(3, by.count * 3 / 2));
+			totalMilli += std::min((long long)victim.count * victim.health * 1000, perCollision * contacts);
+		}
+	}
+	return totalMilli / 1000;
+}
+
+long long AIArsenal::crushRevengeDamage(GameLogic &logic, const Fighter &victim, const Fighter &crusher, const Tuning &tuning)
+{
+	if (victim.structure || crusher.structure)
+	{
+		return 0;
+	}
+	const int crushers = std::max(1, menOf(crusher));
+	long long totalMilli = 0;
+	for (const Man &pike : victim.men)
+	{
+		if (!pike.hasCrushRevenge || pike.crushRevenge.empty())
+		{
+			continue;
+		}
+		for (const Man &rider : crusher.men)
+		{
+			if (rider.crusher <= pike.crushable || rider.crushOnlyWhileCharging)
+			{
+				continue;
+			}
+			const long long perPike = hitFor(logic, pike.crushRevenge, pike.bonus, rider, crusher.evil, crushers, tuning.menApart);
+			const int hits = std::min(pike.count, std::max(2, rider.count));
+			totalMilli += perPike * hits;
+		}
+	}
+	return totalMilli / 1000;
+}
+
 long long AIArsenal::damagePerFrame(GameLogic &logic, const Fighter &a, const Fighter &b, const Tuning &tuning)
 {
 	const int enemies = std::max(1, menOf(b));
@@ -408,9 +511,16 @@ long long AIArsenal::damagePerFrame(GameLogic &logic, const Fighter &a, const Fi
 				const long long each = hitFor(logic, w.hurts, by.bonus, victim, b.evil, enemies, tuning.menApart) * 10 * by.bonus.rate / 1000 / w.cycle;
 				best = std::max(best, w.melee && by.count > 1 ? each * tuning.meleeShare / 1000 : each);
 			}
-			if (by.crusher > victim.crushable && !b.structure)
+			if (by.crusher > victim.crushable && !b.structure && !by.crushOnlyWhileCharging)
 			{
-				best += hitFor(logic, by.trample, by.bonus, victim, b.evil, enemies, tuning.menApart) / std::max(1, tuning.trampleFrames);
+				// Exclude trample bonus only if victim has lethal anti-cav CrushRevenge (not basic infantry chip revenge)
+				const long long rev = victim.hasCrushRevenge && !victim.crushRevenge.empty()
+					? hitFor(logic, victim.crushRevenge, victim.bonus, by, a.evil, std::max(1, menOf(a)), tuning.menApart)
+					: 0;
+				if (rev * 4 < (long long)by.health * 1000)
+				{
+					best += hitFor(logic, by.trample, by.bonus, victim, b.evil, enemies, tuning.menApart) / std::max(1, tuning.trampleFrames);
+				}
 			}
 			sum += best * by.count * victim.count / enemies;
 		}

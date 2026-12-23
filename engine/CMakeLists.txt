@@ -832,6 +832,12 @@ target_link_libraries(openbfme_ai_duel PRIVATE openbfme_core)
 target_include_directories(openbfme_ai_duel PRIVATE src tests)
 target_compile_definitions(openbfme_ai_duel PRIVATE OPENBFME_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 openbfme_sim_register_target(openbfme_ai_duel)
+# phase 3 combat estimator + portfolio search arena (calls the same AITactician code as CommanderBrain)
+add_executable(openbfme_combat_arena EXCLUDE_FROM_ALL ../tools/ai_v2/combat_arena.cpp tests/RetailTestMount.cpp tests/StartTestUtil.cpp)
+target_link_libraries(openbfme_combat_arena PRIVATE openbfme_core)
+target_include_directories(openbfme_combat_arena PRIVATE src tests)
+target_compile_definitions(openbfme_combat_arena PRIVATE OPENBFME_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+openbfme_sim_register_target(openbfme_combat_arena)
 
 # the contract holds for every target that carries simulation code or links it: nothing added to a target after its registration may override it
 openbfme_sim_check_targets()

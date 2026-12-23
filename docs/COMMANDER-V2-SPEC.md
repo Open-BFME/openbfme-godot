@@ -208,3 +208,62 @@ Elves and three of the Goblins, none of the other five, so for those the column 
 of 28 matches the commander was alive after ten minutes in 15 to 18. Five hundred resources more or less for early soldiers hardly changed that. Units also stay where they are made;
 rally points belong to the army (Phase 3).
 
+## Phase 3: combat
+
+Four pieces live in `engine/src/GameLogic/SkirmishAI/` (and are listed in `OPENBFME_SIM_SOURCES`):
+
+1. **`AIArsenal` (combat extensions).** Reads weapon minimum range (`m_minimumAttackRange`), moving-target scatter (`m_scatterRadius`), charge-only crush flags (`crushOnlyWhileCharging`),
+   and anti-cavalry `CrushRevengeWeapon` damage directly from loaded templates, separating weapon DPS (`weaponDamagePerFrame`), trample pass damage (`tramplePassDamage`), and
+   retaliation damage (`crushRevengeDamage`) without hardcoded unit or faction names.
+2. **`AICombatModel`.** Pure 64-bit integer multi-squad Lanchester simulator (zero floating-point arithmetic, zero `<cmath>`). Reads each unit's live `StanceTemplate` damage/armor
+   modifiers (`TheStanceTemplateStore`) and `MeleeBehavior`, scales horde DPS by discrete living soldiers while keeping single-entity heroes and monsters at 100 % DPS until death,
+   separates weapon strikes from trample passes and anti-cav `CrushRevenge`, and scores targets by resource value destroyed per step (`effDps * cost / maxHp`) with melee contact lock
+   and ranged in-range focus fire.
+3. **`AIPortfolioSearch`.** Fixed-budget deterministic Portfolio Greedy Search (`kMaxSearchSquads = 16`, `kPasses = 2`, four uniform seeds plus two coordinate-descent passes with
+   hysteresis) over squad scripts (`FocusBest`, `FocusWeak`, `FocusThreat`, `FocusNearest`, `Trample`, `Kite`, `Screen`, `Retreat`) paired with data-driven stance selection from
+   `StanceTemplate` efficiency and reactive under-fire telemetry.
+4. **`AITactician`.** Shared tactical controller wired into `CommanderBrain` and called identically by `openbfme_combat_arena`. Clusters friendly squads into army groups
+   (`kGroupRadius = 550`), runs `AIPortfolioSearch` on engaged groups (`kEngageRadius = 900`) against strictly fog-limited `AIKnowledge` targets (filtering `HORDE_MEMBER` and
+   `UNATTACKABLE`), issues human `GameMessage` orders through `AIActuator` (asymmetric stance hysteresis, windup-preserving order deduplication, ranged stutter-step kiting against slow
+   melee, `Move::Force` cavalry trample with pike flanking, siege `minRange` pullback, data-driven unit and hero combat powers with active-cast protection, and production rally points),
+   and hashes/transfers its full `OrderMemo` state in `crc()` / `xfer()`.
+
+**Tools.** `openbfme_combat_arena` runs the exact same `AICombatModel`, `AIPortfolioSearch`, and `AITactician` code over open plains and obstacle/chokepoint terrain (`VariedField`),
+discovering all 7 playable factions and all 36 multiplayer heroes dynamically from loaded data. `tools/ai_v2/gate_combat.py` shards the arena across workers and aggregates exact totals.
+
+## Phase 3 results (2026-12-23, `feat/commander-v2-combat`, RotWK 2.01)
+
+All combat gates were measured on held-out seeds never used during development (1,340 fights across all 7 factions, 63 unit types, 36 heroes, and 3 terrain layouts):
+
+| Gate | Suite | Result | Requirement | Verdict |
+|---|---|---|---|---|
+| **3A** | `gate_combat.py --estimate 500 --estimate-seed 50000` (475 uneven of 500 fights) | **87.16 %** (`414 / 475`; all 500: `85.80 %`; clear predictions: `86.78 %`) | ≥ 85 % | **PASS** |
+| **3B (Mirror)** | `gate_combat.py --bench-mirror 210 --mirror-seed 60000` (420 games, 60/faction, symmetric equal armies) | **1.6198x** trade (`354 / 420` wins = `84.3 %`), min faction **1.2842x** | ≥ 1.40x overall, ≥ 1.15x every faction | **PASS** |
+| **3B (Cross-faction)** | `gate_combat.py --bench-cross 210 --cross-seed 70000` (420 games, swapped seats) | **1.4379x** trade (`278 / 420` wins = `66.2 %`) | ≥ 1.40x overall | **PASS** |
+
+Per-faction equal-cost mirror breakdown (60 held-out games each, zero roster asymmetry):
+
+| Faction | Games | Win rate | Trade ratio |
+|---|---|---|---|
+| Men | 60 | 95.0 % | **1.8065x** |
+| Elves | 60 | 80.0 % | **1.5454x** |
+| Dwarves | 60 | 80.0 % | **1.6105x** |
+| Isengard | 60 | 88.3 % | **1.8823x** |
+| Mordor | 60 | 71.7 % | **1.2842x** |
+| Wild (Goblins) | 60 | 83.3 % | **1.4294x** |
+| Angmar | 60 | 91.7 % | **1.8987x** |
+
+**Cross-OS, save/load, fairness, and static audits:**
+
+| Check | Result |
+|---|---|
+| Linux and Windows | 35 of 35 full skirmish matches bit-identical (`14` `v2 vs v2`, `14` `v2 vs brutal`, `7` retail `brutal vs brutal`, all 7 factions, `104,600` frames, `103,368` human orders including `50,364` combat orders, `0` hash diffs, `0` dispatch errors). Linux GCC 15 (VPS) vs Windows Clang `llvm-mingw` under Wine |
+| Save and load | 28 of 28 commander matches saved mid-game (frame `1500` in `v2 vs v2`, frame `2200` mid-combat in `v2 vs brutal`), loaded, and replayed on both Linux and Windows: `40,200` post-save frames compared per OS (`80,400` total), `0` diffs |
+| Fog of war | `874,915` `AIFair` audit samples at 50-frame cadence across the 28 commander matches: `0` leaks, `0` blind |
+| Live skirmish sanity vs Retail Brutal (12 min) | `14 / 14` alive at 12 minutes (`2` outright fortress kills in `< 12 min` with Isengard and Dwarves); live army trade `1.7535x` (`113,488` enemy army killed vs `64,719` lost) before Phase 4 strategy |
+| Unit & retail tests | `test_ai_combat.cpp`: `5 / 5` passed (`102` assertions); all `*test_ai_*`: `58 / 58` passed (`39,885` assertions); `pytest tools/ai_v2`: `22 / 22` passed |
+| Audits | `sim_audit.py` (`libclang 18.1.1`, 463 sim sources): `0` violations; `closed_sets.py`: `0` problems (`1,371` transfers); `precommit.py` & `pr_audit.py`: PASS |
+
+**What this does not show.** Strategic macro decisions belong to Phase 4 (`AIStrategist`): scouting the map proactively, coordinating multi-front economy raids and defence, choosing
+when to commit vs retreat an army as a whole, and siege/fortress closure to win full games reliably under 15 minutes across all maps and factions.
+

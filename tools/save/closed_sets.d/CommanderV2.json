@@ -2,5 +2,14 @@
  "GameLogic/SkirmishAI/AICommander.cpp::AICommanders::xfer::messages#1": "open: a statistic counter (the orders a commander has sent, hashed, never read by the logic)",
  "GameLogic/SkirmishAI/AIKnowledge.cpp::AIKnowledge::xfer::rank#1": "open: a rank as ExperienceTracker::m_rank holds it (the data's ExperienceLevel rank, any int; never an index)",
  "GameLogic/SkirmishAI/AIKnowledge.cpp::AIKnowledge::xfer::firstSeen#1": "open: a frame",
- "GameLogic/SkirmishAI/AIKnowledge.cpp::AIKnowledge::xfer::lastSeen#1": "open: a frame"
+ "GameLogic/SkirmishAI/AIKnowledge.cpp::AIKnowledge::xfer::lastSeen#1": "open: a frame",
+ "GameLogic/SkirmishAI/AITactician.cpp::AITactician::xfer::frame#1": "open: a frame",
+ "GameLogic/SkirmishAI/AITactician.cpp::AITactician::xfer::frame#2": "open: a frame",
+ "GameLogic/SkirmishAI/AITactician.cpp::AITactician::xfer::stanceFrame#1": "open: a frame",
+ "GameLogic/SkirmishAI/AITactician.cpp::AITactician::xfer::stanceFrame#2": "open: a frame",
+ "GameLogic/SkirmishAI/AITactician.cpp::AITactician::xfer::abilityFrame#1": "open: a frame",
+ "GameLogic/SkirmishAI/AITactician.cpp::AITactician::xfer::abilityFrame#2": "open: a frame",
+ "GameLogic/SkirmishAI/AITactician.cpp::AITactician::xfer::lastHitFrame#1": "open: a frame",
+ "GameLogic/SkirmishAI/AITactician.cpp::AITactician::xfer::lastHitFrame#2": "open: a frame",
+ "GameLogic/SkirmishAI/AITactician.cpp::AITactician::xfer::m_lastRallyFrame#1": "open: a frame"
 }

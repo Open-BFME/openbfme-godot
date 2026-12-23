@@ -7,13 +7,16 @@ list(APPEND OPENBFME_SIM_SOURCES
   src/GameLogic/SkirmishAI/AIArsenal.cpp
   src/GameLogic/SkirmishAI/AIBuildSites.cpp
   src/GameLogic/SkirmishAI/AICatalog.cpp
+  src/GameLogic/SkirmishAI/AICombatModel.cpp
   src/GameLogic/SkirmishAI/AICommander.cpp
   src/GameLogic/SkirmishAI/AICompetence.cpp
   src/GameLogic/SkirmishAI/AIFair.cpp
   src/GameLogic/SkirmishAI/AIHoldings.cpp
   src/GameLogic/SkirmishAI/AIKnowledge.cpp
+  src/GameLogic/SkirmishAI/AIPortfolioSearch.cpp
   src/GameLogic/SkirmishAI/AIPurses.cpp
   src/GameLogic/SkirmishAI/AIQuartermaster.cpp
   src/GameLogic/SkirmishAI/AISpellbook.cpp
+  src/GameLogic/SkirmishAI/AITactician.cpp
   src/GameLogic/SkirmishAI/ArmyValue.cpp
 )
