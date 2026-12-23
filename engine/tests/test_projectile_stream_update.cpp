@@ -108,11 +108,12 @@ TEST_CASE("ProjectileStreamUpdate: tracks projectiles, inserts target-switch gap
 	CHECK(stream->firstValidIndex() == stream->nextFreeIndex());
 	CHECK(streamObj->isDestroyed() == false);
 
-	// Destroy owner: next frame considerDying() is true -> streamObj is destroyed.
+	// Destroy owner: next frame considerDying() is true -> streamObj is destroyed and deleted.
+	const ObjectID streamID = streamObj->getID();
 	world.logic->destroyObject(owner);
 	world.logic->runLogicFrame();
 	world.logic->runLogicFrame();
-	CHECK(streamObj->isDestroyed() == true);
+	CHECK(world.logic->findObjectByID(streamID) == nullptr);
 }
 
 TEST_CASE("ProjectileStreamUpdate: setPosition, crc sensitivity, v2 xfer round-trip, and v1 legacy UnportedUpdateModule load")
