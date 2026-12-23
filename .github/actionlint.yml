@@ -1,5 +1,7 @@
 # actionlint configuration (auto-discovered by `actionlint -color`).
-# Blacksmith's managed macOS 15 arm64 runner is approved for macOS jobs only (tools/release/public_workflows.py BLACKSMITH_MACOS_JOBS).
+# Approved Blacksmith managed runners (tools/release/public_workflows.py BLACKSMITH_JOBS).
 self-hosted-runner:
   labels:
+    - blacksmith-4vcpu-ubuntu-2404
+    - blacksmith-4vcpu-windows-2025
     - blacksmith-6vcpu-macos-15

@@ -194,6 +194,7 @@ def test_environment_is_refused_in_every_other_workflow(path):
 ])
 @pytest.mark.parametrize("bad_line", [
     "runs-on: blacksmith-6vcpu-macos-15",
+    "runs-on: blacksmith-8vcpu-ubuntu-2404",
     '"runs-on": blacksmith-6vcpu-macos-15',
     "runs-on: [blacksmith-6vcpu-macos-15]",
 ])
@@ -203,7 +204,7 @@ def test_blacksmith_runner_is_refused_in_release_workflow(job_marker, bad_line):
     end = TEXT.index("runs-on: ubuntu-24.04", idx)
     mut = TEXT[:end] + bad_line + TEXT[end + len("runs-on: ubuntu-24.04"):]
     probs = public_workflows.workflow_problems(PATH, mut)
-    assert any("outside approved macOS jobs" in p for p in probs), probs
+    assert any("outside approved jobs" in p for p in probs), probs
 
 
 @pytest.mark.parametrize("job_marker", ["  linux:\n", "  windows:\n"])
@@ -211,9 +212,9 @@ def test_blacksmith_runner_is_refused_in_non_macos_release_package_jobs(job_mark
     assert job_marker in PKG_TEXT
     idx = PKG_TEXT.index(job_marker)
     end = PKG_TEXT.index("runs-on: ubuntu-24.04", idx)
-    mut = PKG_TEXT[:end] + "runs-on: blacksmith-6vcpu-macos-15" + PKG_TEXT[end + len("runs-on: ubuntu-24.04"):]
+    mut = PKG_TEXT[:end] + "runs-on: blacksmith-8vcpu-ubuntu-2404" + PKG_TEXT[end + len("runs-on: ubuntu-24.04"):]
     probs = public_workflows.workflow_problems(PKG_PATH, mut)
-    assert any("outside approved macOS jobs" in p for p in probs), probs
+    assert any("outside approved jobs" in p for p in probs), probs
 
 
 def test_the_workflow_has_no_kind_and_no_cloud_credential():
