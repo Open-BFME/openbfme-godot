@@ -10,6 +10,7 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Module/AIUpdate.h"
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -118,14 +119,15 @@ TEST_CASE("enhanced go around: a unit goes around one that stands in its way")
 TEST_CASE("enhanced go around: units that meet head on both give way")
 {
 	both({ { "TestWalker", -200, 0, 200, 0 }, { "TestWalker", 200, 0, -200, 0 } }, false, 4, 39, 0, 51);
-	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 300, 0, -300, 0 } }, false, 260, 55, 0, 68);
+	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 300, 0, -300, 0 } }, false, 260, 55, 0, 70);
 }
 
 TEST_CASE("enhanced go around: units whose ways cross do not run into each other")
 {
 	both({ { "TestWalker", -200, 0, 200, 0 }, { "TestWalker", 0, -200, 0, 200 } }, false, 0, 37, 0, 38);
-	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 0, -300, 0, 300 } }, false, 182, 55, 0, 73);
-	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 300, 0, -300, 0 }, { "TestBarge", 0, -300, 0, 300 }, { "TestBarge", 0, 300, 0, -300 } }, false, 511, 55, 0, 104);
+	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 0, -300, 0, 300 } }, false, 182, 55, 0, 100);
+	// four that hold each other in the middle: after 15 s without getting on they go through
+	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 300, 0, -300, 0 }, { "TestBarge", 0, -300, 0, 300 }, { "TestBarge", 0, 300, 0, -300 } }, false, 511, 55, 162, 161);
 }
 
 TEST_CASE("enhanced go around: two groups that meet in a gap both get through")
@@ -137,7 +139,7 @@ TEST_CASE("enhanced go around: two groups that meet in a gap both get through")
 		orders.push_back({ "TestWalker", -x, y, x, y });
 		orders.push_back({ "TestWalker", x, y, -x, y });
 	}
-	both(orders, true, 98, 51, 0, 170);
+	both(orders, true, 98, 51, 0, 233);
 	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 300, 0, -300, 0 } }, true, 260, 55, 0, 89);
 }
 
@@ -170,4 +172,89 @@ TEST_CASE("enhanced go around: a group's units take the places in the order they
 	CHECK(units[0]->getAIUpdateInterface()->isIdle());
 	CHECK(units[1]->getAIUpdateInterface()->isIdle());
 	CHECK(units[2]->getAIUpdateInterface()->isIdle());
+}
+
+TEST_CASE("enhanced go around: a long hull that does not turn never slides sideways")
+{
+	// four barges cross in the middle and hold each other; a held barge goes along its hull, not along its path
+	combattest::CombatWorld w;
+	w.logic->setSimulationProfile(SimulationProfile::Uber);
+	const std::string error = w.w.load(kUnits);
+	REQUIRE_MESSAGE(error.empty(), error);
+	w.buildMap();
+	std::vector<Object *> units;
+	for (const Coord2D &p : { Coord2D{ -300, 0 }, Coord2D{ 300, 0 }, Coord2D{ 0, -300 }, Coord2D{ 0, 300 }, Coord2D{ -300, 80 }, Coord2D{ 300, -80 } })
+	{
+		units.push_back(w.unit("TestBarge", 'A', 500.0f + p.x, 500.0f + p.y));
+		AIGroup group(*w.logic, { units.back()->getID() });
+		group.planningMoveToPosition(Coord3D{ 500.0f - p.x, 500.0f - p.y, 0.0f }, false, CMD_FROM_PLAYER);
+	}
+	int sideways = 0;
+	for (int f = 0; f < 200; ++f)
+	{
+		std::vector<Coord3D> from;
+		std::vector<float> heading;
+		for (Object *u : units)
+		{
+			from.push_back(*u->getPosition());
+			heading.push_back(u->getOrientation());
+		}
+		w.frames(1);
+		for (size_t i = 0; i < units.size(); ++i)
+		{
+			const float x = units[i]->getPosition()->x - from[i].x, y = units[i]->getPosition()->y - from[i].y, a = heading[i];
+			const float side = std::fabs(y * std::cos(a) - x * std::sin(a)), way = std::hypot(x, y);
+			sideways += units[i]->getOrientation() == a && way > 1.0f && side > 0.5f * way ? 1 : 0;
+		}
+	}
+	CHECK(sideways == 0);
+}
+
+namespace
+{
+/// `count` barges in rows of five are sent to one place together and back; the frame of the second trip after which none moves any more
+int lastMove(int count, float spacing, int frames)
+{
+	combattest::CombatWorld w;
+	w.logic->setSimulationProfile(SimulationProfile::Uber);
+	const std::string error = w.w.load(kUnits);
+	REQUIRE_MESSAGE(error.empty(), error);
+	w.buildMap();
+	std::vector<Object *> units;
+	std::vector<ObjectID> ids;
+	for (int i = 0; i < count; ++i)
+	{
+		units.push_back(w.unit("TestBarge", 'A', 300.0f + spacing * (float)(i % 5), 250.0f + 60.0f * (float)(i / 5)));
+		ids.push_back(units.back()->getID());
+	}
+	int last = 0;
+	for (float y : { 700.0f, 300.0f })
+	{
+		AIGroup group(*w.logic, ids);
+		group.planningMoveToPosition(Coord3D{ 500.0f, y, 0.0f }, false, CMD_FROM_PLAYER);
+		last = 0;
+		for (int f = 0; f < frames; ++f)
+		{
+			std::vector<Coord3D> from;
+			for (Object *u : units)
+			{
+				from.push_back(*u->getPosition());
+			}
+			w.frames(1);
+			for (size_t i = 0; i < units.size(); ++i)
+			{
+				last = std::hypot(units[i]->getPosition()->x - from[i].x, units[i]->getPosition()->y - from[i].y) > 0.0f ? f : last;
+			}
+		}
+	}
+	return last;
+}
+} // namespace
+
+TEST_CASE("enhanced go around: a fleet comes to rest")
+{
+	// a barge that backs up and sails into the same obstacle again and again does not get on: it goes through after 15 s and stops after 30 s. Without that count
+	// (AIMover::countHeldFrames) the last barges stop at 423 and 463
+	CHECK(lastMove(10, 125.0f, 600) == 209);
+	CHECK(lastMove(12, 125.0f, 600) == 286);
 }

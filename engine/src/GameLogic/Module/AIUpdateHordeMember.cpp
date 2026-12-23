@@ -353,6 +353,11 @@ unsigned AIUpdateInterface::hordeMemberUpdate()
 			// RW 0x66CD74 .. 0x66CDAA: fld remaining (RW 0x765972), fadd the extra distance, fstp; 1.5 steps
 			const float rem = NumericState::fstpDword(NumericState::pc24AddW((double)path->remainingDistanceFrom(ahead), (double)m_mover->pathExtraDistance()));
 			m_curLocomotor->locomotorMoveTowardsPosition(locomotorHost(), ahead.position, rem, SimMath::mulf32(step, 1.5f));
+			Coord3D beside = *obj->getPosition();
+			if (stepBesideModels(start, goalPos, beside))
+			{
+				obj->setPosition(&beside); // Enhanced
+			}
 		}
 		setCondition(*obj, b.moving);
 		Path *still = m_mover->path();
@@ -362,8 +367,16 @@ unsigned AIUpdateInterface::hordeMemberUpdate()
 		}
 		return 1;
 	}
+	// Enhanced: around the other models; a member that finds no way waits a frame and one that turned aside looks where it goes
+	const bool aside = stepBesideModels(start, goalPos, target);
+	if (aside && target.x == start.x && target.y == start.y)
+	{
+		clearCondition(*obj, b.moving);
+		return 1;
+	}
 	// 9. RW 0x66CDFE .. 0x66D161
-	float facing = SimMath::pc24Add(emotionRelAngle(*obj, goalPos), obj->getOrientation()); // RW 0x4B3D8D; fadd dword + 0x44; fstp
+	const Coord3D facedPos = aside ? target : goalPos;
+	float facing = SimMath::pc24Add(emotionRelAngle(*obj, facedPos), obj->getOrientation()); // RW 0x4B3D8D; fadd dword + 0x44; fstp
 	if (isKind(*obj, b.cavalry))
 	{
 		const float rel = emotionRelAngle(*obj, goalPos);

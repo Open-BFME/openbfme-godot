@@ -241,6 +241,11 @@ void AIUpdateInterface::clearAlliesFromPath(Path &path)
 	}
 }
 
+bool AIUpdateInterface::isSteppingAside() const
+{
+	return m_machine && (m_machine->temporaryStateId() == AI_MOVE_OUT_OF_THE_WAY || m_machine->currentStateId() == AI_MOVE_OUT_OF_THE_WAY);
+}
+
 void AIUpdateInterface::askToStepAside(PathfindObjectID id)
 {
 	// Enhanced only (AIMoveAvoid.cpp): RW 0x6F503B's request to one unit, the one in the way

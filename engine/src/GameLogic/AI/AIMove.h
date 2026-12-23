@@ -108,6 +108,7 @@ public:
 	virtual const PathfindObject *findPathfindObject(PathfindObjectID id) { (void)id; return nullptr; }
 	// the allied clearing of a new path: the gates of RW 0x666EEA .. 0x666F67 (and 0x66670F, 0x669459), then RW 0x6F503B; default nothing
 	virtual void clearAlliesFromPath(Path &path) { (void)path; }
+	virtual bool isSteppingAside() const { return false; } // Enhanced only (AIMoveAvoid.cpp): it makes room for another unit, it has no place to reach
 	virtual void askToStepAside(PathfindObjectID id) { (void)id; } // Enhanced only (AIMoveAvoid.cpp): an idle ally moves out of this unit's way (RW 0x66DA5F)
 	// a stop line for the logic report (GameLogic::noteStop); default nothing
 	virtual void noteLogicStop(const std::string &line) { (void)line; }
@@ -183,7 +184,10 @@ public:
 	bool placeIsTaken(Coord3D &other); // the unit arrived on top of a standing one: `other` is a free place near by
 	bool movesWithin(const PathfindObject &o, float cosine);
 	void goAroundUnits(float &speed);
-	void moveBesideUnits(const std::function<void(const Coord3D *straight)> &move); // runs `move`, undoes it when it puts the unit into another
+	int countHeldFrames();
+	bool keepsCountingHeld(); // a long hull that gets on for a moment is still held up: its count goes down by one, not to zero
+	void moveAlongHull(const std::function<void()> &move); // runs `move`, a long hull goes where its bow points
+	void moveBesideUnits(float straightSpeed, const std::function<void()> &move); // ... and undoes it when it puts the unit into another
 	float pathExtraDistance() const { return m_pathExtra; }
 	void startingMove(); // RW 0x6627AF
 	void endingMove();   // RW 0x6627CB
@@ -214,6 +218,7 @@ public:
 		m_blockedFrames = 0;
 		m_isBlocked = false;
 	}
+	void countBlockedFrame() { ++m_blockedFrames; } // Enhanced only (AIUpdateMemberAvoid.cpp): a horde member that is held up
 	// tests: the blocked flag (+ 0x3B8) as the collision pass leaves it
 	void friend_setBlocked(bool blocked) { m_isBlocked = blocked; }
 	bool retryPath() const { return m_retryPath; }
@@ -327,6 +332,8 @@ private:
 	float m_curMaxBlockedSpeed = AI_FAST_SPEED;
 	float m_bumpSpeedLimit = AI_FAST_SPEED;
 	unsigned m_ignoreUntil = 0;
+	int m_heldFrames = 0;    // Enhanced only (AIMoveAvoid.cpp): the frames a long hull was held up since it last came closer to its goal
+	float m_nearest = -1.0f; // ... and the closest it came, below zero before the first frame of a move
 	PathfindObjectID m_blockerId = PATHFIND_INVALID_ID;
 	PathfindObjectID m_ignoreObstacleId = PATHFIND_INVALID_ID;
 	Coord3D m_requestedDest{ 0.0f, 0.0f, 0.0f };

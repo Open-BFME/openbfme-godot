@@ -375,6 +375,8 @@ public:
 	bool runsHordeMemberUpdate() const;
 	// RW 0x66C748; returns the frames to sleep
 	unsigned hordeMemberUpdate();
+	// Enhanced only (AIUpdateMemberAvoid.cpp): turns the member's step to `target` aside when another model is in the way; true when it did
+	bool stepBesideModels(const Coord3D &start, const Coord3D &goal, Coord3D &target);
 	unsigned long long memberUpdates() const { return m_memberUpdates; } ///< frames run through RW 0x66C748 (a counter, not state)
 	static std::string hordeMemberUpdateStop();
 	bool isDoingGroundMovement() const;       // B1 AIUpdate.cpp:3978
@@ -508,6 +510,7 @@ public:
 	bool currentWeaponIsMelee() override;                                               // lane ATTACKPATH-1: RW 0x441B59
 	const PathfindObject *findPathfindObject(PathfindObjectID id) override;
 	void clearAlliesFromPath(Path &path) override;
+	bool isSteppingAside() const override;
 	void askToStepAside(PathfindObjectID id) override;
 	void noteLogicStop(const std::string &line) override;
 	// RW 0x66C66E (AI command 0x34 -> RW 0x66DA5F): `unit` asks this unit to step out of its path; `requesterPos` is the start of that path

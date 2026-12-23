@@ -138,6 +138,8 @@ void AIMover::startingMove()
 	m_movementComplete = false;
 	m_isMoving = true;
 	m_blockedFrames = 0;
+	m_heldFrames = 0;
+	m_nearest = -1.0f;
 	m_isBlocked = false;
 }
 
@@ -1005,7 +1007,7 @@ unsigned AIMover::doLocomotor()
 	}
 	else
 	{
-		m_blockedFrames = 0;
+		m_blockedFrames = keepsCountingHeld() ? m_blockedFrames - 1 : 0;
 	}
 	const bool blocked = m_blockedFrames > 0;
 	m_isBlocked = false;
@@ -1078,7 +1080,7 @@ unsigned AIMover::doLocomotor()
 			break;
 		}
 		case AIGOAL_ANGLE:
-			moveBesideUnits([&](const Coord3D *) { loco->locomotorMoveTowardsAngle(lh, m_goalAngle); }); // RW 0x669B00: RW 0x5E98D6 (lane SMOOTH-3: it turns at the locomotor's rate; the port set the heading)
+			moveBesideUnits(0.0f, [&] { loco->locomotorMoveTowardsAngle(lh, m_goalAngle); }); // RW 0x669B00: RW 0x5E98D6 (lane SMOOTH-3: it turns at the locomotor's rate; the port set the heading)
 			m_doFinalPosition = false;
 			break;
 		case AIGOAL_ON_PATH:
@@ -1194,7 +1196,7 @@ unsigned AIMover::doLocomotor()
 				to = m_path->computePointAhead(ahead);
 			}
 			const float rem = SimMath::addf32(m_path->remainingDistanceFrom(to), m_pathExtra);
-			moveBesideUnits([&](const Coord3D *straight) { loco->locomotorMoveTowardsPosition(lh, straight ? *straight : to.position, rem, straight && obj.isKindOf(PK_LARGE_RECTANGLE_PATHFIND) ? m_desiredSpeed : speed); });
+			moveBesideUnits(speed, [&] { loco->locomotorMoveTowardsPosition(lh, to.position, rem, speed); });
 			m_doFinalPosition = false;
 			break;
 		}
@@ -1756,7 +1758,7 @@ StateReturnType AIMoveToState::update()
 		while (d < -pi) d = SimMath::addf32(d, SimMath::mulf32(2.0f, pi));
 		if (!(0.31415927f <= d))
 		{
-			m_ai.moveBesideUnits([&](const Coord3D *) { host.setOrientation(m_finalAngle); });
+			m_ai.moveBesideUnits(0.0f, [&] { host.setOrientation(m_finalAngle); });
 			return STATE_SUCCESS;
 		}
 		if (m_ai.m_pf.uberLimits() && m_ai.m_blockedFrames > 5)
@@ -1929,6 +1931,11 @@ void AIMover::crc(StateHasher &h) const
 	h.addBool(m_movementComplete);
 	h.addBool(m_retryPath);
 	h.addBool(m_isAiDead);
+	if (m_nearest >= 0.0f)
+	{
+		h.addI32(m_heldFrames); // Enhanced only: a long hull on its way, everything else hashes as before
+		h.addFloat(m_nearest);
+	}
 	if (m_onPortal)
 	{
 		h.addU32(0x504F5254u); // lane WALL-2: AI + 0x3BB, folded only while set (a unit off portals hashes as before)
