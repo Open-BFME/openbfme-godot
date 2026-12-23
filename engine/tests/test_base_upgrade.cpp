@@ -1,8 +1,9 @@
 // OpenBFME unit tests. GPL-3.0.
 // BaseUpgrade (RW 0x64fb99 / 0x64fbd1 / 0xc6deb8; BFME2 0x004B36FA / 0x004B37CA / 0x004B8710):
-// INI parsing of BuildingTemplateName / PlacementPrefix / PlacementIndex, spawning the building on upgrade
-// trigger with producer/builder/position/orientation set, missing-template safety, v2 xfer round-trip, and
-// v1 pre-port UnportedBehaviorModule save-migration load.
+// INI parsing of BuildingTemplateName / PlacementPrefix / PlacementIndex, spawning the building at
+// the configured placement bone (via ProjectileLaunchOffsets::multiLogicalBones) or falling back to
+// owner transform with error reporting when no provider is installed, missing-template error reporting,
+// v2 xfer round-trip, and v1 pre-port UnportedBehaviorModule save-migration load.
 
 #include "doctest.h"
 
@@ -11,11 +12,16 @@
 #include "Common/Upgrade.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
+#include "GameLogic/Combat/CombatState.h"
+#include "GameLogic/Combat/WeaponDelivery.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/BaseUpgrade.h"
 #include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/SimMath.h"
 
+#include <array>
+#include <cstring>
 #include <string>
 
 namespace
@@ -41,7 +47,42 @@ const char kBaseUpgradeINI[] =
 	"    PlacementPrefix = TOWERBONE\n"
 	"    PlacementIndex = 2\n"
 	"  End\n"
+	"End\n"
+	"Object TestFortressMissingTemplate\n"
+	"  KindOf = STRUCTURE SELECTABLE\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 2000\n"
+	"  End\n"
+	"  Behavior = BaseUpgrade BaseUpgradeTag_01\n"
+	"    TriggeredBy = Upgrade_TestTower\n"
+	"    BuildingTemplateName = NonExistentBuildingTemplate\n"
+	"    PlacementPrefix = TOWERBONE\n"
+	"    PlacementIndex = 1\n"
+	"  End\n"
 	"End\n";
+
+struct StubPlacementBones : ProjectileLaunchOffsets
+{
+	std::string expectedPrefix;
+	int boneCount = 0;
+	float bones[4][12]{};
+
+	bool launchOffset(const Object &, int, int, float[12]) override { return false; }
+
+	int multiLogicalBones(const Object &, const std::string &prefix, const std::array<std::uint32_t, 19> &, int maxBones, float (*out)[12]) override
+	{
+		if (prefix != expectedPrefix)
+		{
+			return 0;
+		}
+		const int n = boneCount < maxBones ? boneCount : maxBones;
+		for (int i = 0; i < n; ++i)
+		{
+			std::memcpy(out[i], bones[i], sizeof(bones[i]));
+		}
+		return n;
+	}
+};
 
 struct BaseUpgradeWorld : combattest::CombatWorld
 {
@@ -77,12 +118,32 @@ Object *findObjectByTemplate(GameLogic &logic, const std::string &name)
 }
 } // namespace
 
-TEST_CASE("BaseUpgrade: parses fields and spawns configured building with producer, builder, position, and orientation on upgrade")
+TEST_CASE("BaseUpgrade: spawns building at configured placement bone when bone provider is installed")
 {
 	BaseUpgradeWorld world;
+	StubPlacementBones provider;
+	provider.expectedPrefix = "TOWERBONE";
+	provider.boneCount = 3;
+	// Identity rotation for bones 0 and 1; bone 2 translated by (20, -10, 4) and rotated +90 deg around Z.
+	for (int i = 0; i < 3; ++i)
+	{
+		provider.bones[i][0] = 1.0f;
+		provider.bones[i][5] = 1.0f;
+		provider.bones[i][10] = 1.0f;
+	}
+	// Bone 2: cos(pi/2)=0, sin(pi/2)=1 -> row0=(0,-1,0,20), row1=(1,0,0,-10), row2=(0,0,1,4)
+	provider.bones[2][0] = 0.0f;
+	provider.bones[2][1] = -1.0f;
+	provider.bones[2][3] = 20.0f;
+	provider.bones[2][4] = 1.0f;
+	provider.bones[2][5] = 0.0f;
+	provider.bones[2][7] = -10.0f;
+	provider.bones[2][11] = 4.0f;
+	world.logic->combat().setLaunchOffsets(&provider);
+
 	Object *fortress = world.unit("TestFortressHost", 'A', 150.0f, 180.0f);
 	REQUIRE(fortress != nullptr);
-	fortress->setOrientation(1.25f);
+	fortress->setOrientation(0.0f);
 
 	BaseUpgrade *mod = findBaseUpgrade(*fortress);
 	REQUIRE(mod != nullptr);
@@ -90,20 +151,48 @@ TEST_CASE("BaseUpgrade: parses fields and spawns configured building with produc
 	CHECK(mod->baseUpgradeData()->m_placementPrefix == "TOWERBONE");
 	CHECK(mod->baseUpgradeData()->m_placementIndex == 2);
 	CHECK(mod->isAlreadyUpgraded() == false);
-	CHECK(findObjectByTemplate(*world.logic, "TestSpawnedTower") == nullptr);
 
 	const UpgradeTemplate *up = TheUpgradeCenter->findUpgrade("Upgrade_TestTower");
 	REQUIRE(up != nullptr);
 	fortress->giveUpgrade(up);
 
 	CHECK(mod->isAlreadyUpgraded() == true);
+	CHECK(world.logic->report().errors.empty());
 	Object *tower = findObjectByTemplate(*world.logic, "TestSpawnedTower");
 	REQUIRE(tower != nullptr);
 	CHECK(tower->getProducerID() == fortress->getID());
 	CHECK(tower->getControllingPlayer() == fortress->getControllingPlayer());
+	CHECK(tower->getPosition()->x == 170.0f);
+	CHECK(tower->getPosition()->y == 170.0f);
+	CHECK(tower->getPosition()->z == 4.0f);
+	CHECK(tower->getOrientation() == (float)SimMath::atan2d(1.0f, 0.0f));
+}
+
+TEST_CASE("BaseUpgrade: reports error and falls back to owner transform without bone provider, and reports missing template")
+{
+	BaseUpgradeWorld world;
+	Object *fortress = world.unit("TestFortressHost", 'A', 150.0f, 180.0f);
+	REQUIRE(fortress != nullptr);
+	fortress->setOrientation(1.25f);
+
+	const UpgradeTemplate *up = TheUpgradeCenter->findUpgrade("Upgrade_TestTower");
+	REQUIRE(up != nullptr);
+	fortress->giveUpgrade(up);
+
+	REQUIRE(world.logic->report().errors.size() == 1u);
+	CHECK(world.logic->report().errors[0].find("no bone provider") != std::string::npos);
+
+	Object *tower = findObjectByTemplate(*world.logic, "TestSpawnedTower");
+	REQUIRE(tower != nullptr);
 	CHECK(tower->getPosition()->x == 150.0f);
 	CHECK(tower->getPosition()->y == 180.0f);
 	CHECK(tower->getOrientation() == 1.25f);
+
+	Object *badHost = world.unit("TestFortressMissingTemplate", 'A', 200.0f, 200.0f);
+	REQUIRE(badHost != nullptr);
+	badHost->giveUpgrade(up);
+	REQUIRE(world.logic->report().errors.size() == 2u);
+	CHECK(world.logic->report().errors[1].find("NonExistentBuildingTemplate") != std::string::npos);
 }
 
 TEST_CASE("BaseUpgrade: v2 xfer round-trip and v1 legacy UnportedBehaviorModule load")

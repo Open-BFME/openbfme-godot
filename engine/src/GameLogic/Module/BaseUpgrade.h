@@ -24,8 +24,10 @@
 //   * xfer (BFME2 0x004B8710): delegates to UpgradeModule::xfer.
 //
 // UNPORTED / INFERENCE:
-//   * Headless simulation objects do not carry a client Drawable for getPristineBonePositions; placement
-//     uses the owner's position and orientation fallback (BFME2 0x004B37CA else-branch).
+//   * Placement bones are queried through the deterministic simulation bone provider
+//     (CombatState::launchOffsets()->multiLogicalBones, matching Drawable::getPristineBonePositions);
+//     when no provider is installed, BaseUpgrade reports via GameLogic::reportError and falls back to
+//     the owner's position and orientation (BFME2 0x004B37CA else-branch).
 //   * Native save version 2 delegates to UpgradeModule::xfer; version 1 loads pre-port saves that stored
 //     an UnportedBehaviorModule shell (xferBehaviorModule only) and resets upgradeExecuted to false.
 

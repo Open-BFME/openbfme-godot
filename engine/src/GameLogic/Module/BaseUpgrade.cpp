@@ -12,9 +12,12 @@
 #include "Common/Thing/ModuleFactory.h"
 #include "Common/Thing/ThingFactory.h"
 #include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/Combat/CombatState.h"
+#include "GameLogic/Combat/WeaponDelivery.h"
 #include "GameLogic/Construction.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/SimMath.h"
 #include "GameLogic/SnapshotXfer.h"
 
 #include <cstddef>
@@ -59,9 +62,9 @@ void BaseUpgrade::registerClass(ModuleFactory &modules)
 }
 
 // Donor fact (BFME2 0x004B37CA): spawns BuildingTemplateName for the controlling player's default team,
-// sets producer and builder to owner, places at placement bone (or owner position/orientation fallback),
-// registers with pathfinder, and notifies player->onStructureCreated.
-// Inference: headless simulation has no Drawable bone query, so placement uses owner position and orientation.
+// sets producer and builder to owner, places at placement bone PlacementPrefix[PlacementIndex] (falling back
+// to owner position/orientation when bone index is out of range), registers with pathfinder, and notifies
+// player->onStructureCreated.
 void BaseUpgrade::upgradeImplementation()
 {
 	Object *obj = getObject();
@@ -69,25 +72,63 @@ void BaseUpgrade::upgradeImplementation()
 	{
 		return;
 	}
+	GameLogic &logic = obj->logic();
+	const std::string ownerName = obj->getTemplate() ? obj->getTemplate()->getName() : std::string("<unknown>");
 	Player *player = obj->getControllingPlayer();
 	if (!player)
 	{
+		logic.reportError("BaseUpgrade of " + ownerName + ": owner has no controlling player; cannot spawn '" + m_data->m_buildingTemplateName + "'");
 		return;
 	}
-	GameLogic &logic = obj->logic();
 	const ThingTemplate *tmpl = logic.things().findTemplate(m_data->m_buildingTemplateName);
 	if (!tmpl)
 	{
+		logic.reportError("BaseUpgrade of " + ownerName + ": BuildingTemplateName '" + m_data->m_buildingTemplateName + "' is not a known template");
 		return;
 	}
 
-	const Coord3D pos = *obj->getPosition();
-	const float angle = obj->getOrientation();
+	Coord3D pos = *obj->getPosition();
+	float angle = obj->getOrientation();
+
+	ProjectileLaunchOffsets *provider = logic.combat().launchOffsets();
+	if (!provider)
+	{
+		if (!m_data->m_placementPrefix.empty())
+		{
+			logic.reportError("BaseUpgrade of " + ownerName + ": no bone provider is installed (no W3D assets), so placement bones '" +
+				m_data->m_placementPrefix + "' cannot be resolved; falling back to owner transform");
+		}
+	}
+	else if (!m_data->m_placementPrefix.empty())
+	{
+		constexpr int kMaxPlacementBones = 32;
+		float bones[kMaxPlacementBones][12];
+		const int count = provider->multiLogicalBones(*obj, m_data->m_placementPrefix, obj->getModelConditionBits(), kMaxPlacementBones, bones);
+		const int index = m_data->m_placementIndex;
+		if (index > 0 && index < count)
+		{
+			const float *t = obj->getBasis();
+			const Coord3D &p = *obj->getPosition();
+			const float tt[3] = { p.x, p.y, p.z };
+			const float *b = bones[index];
+			float w[3];
+			for (int r = 0; r < 3; ++r)
+			{
+				const float v = SimMath::addf32(SimMath::mulf32(t[r * 3 + 2], b[11]), SimMath::mulf32(t[r * 3 + 1], b[7]));
+				w[r] = SimMath::addf32(SimMath::addf32(v, SimMath::mulf32(t[r * 3 + 0], b[3])), tt[r]);
+			}
+			const float m00 = SimMath::addf32(SimMath::addf32(SimMath::mulf32(t[2], b[8]), SimMath::mulf32(t[1], b[4])), SimMath::mulf32(t[0], b[0]));
+			const float m10 = SimMath::addf32(SimMath::addf32(SimMath::mulf32(t[5], b[8]), SimMath::mulf32(t[4], b[4])), SimMath::mulf32(t[3], b[0]));
+			pos = Coord3D{ w[0], w[1], w[2] };
+			angle = (float)SimMath::atan2d(m10, m00);
+		}
+	}
 
 	ObjectStatusMaskType mask{};
 	Object *building = logic.things().newObject(logic, tmpl, player->getDefaultTeam(), mask);
 	if (!building)
 	{
+		logic.reportError("BaseUpgrade of " + ownerName + ": failed to create '" + m_data->m_buildingTemplateName + "'");
 		return;
 	}
 	building->setProducer(obj);
