@@ -779,15 +779,31 @@ public:
 	Object *getLastObject() const { return m_objectTail; }
 	size_t getObjectCount() const { return m_objectCount; }
 	ObjectID getNextObjectID() const { return m_nextObjectID; }
-	ObjectID allocateObjectID() { return m_nextObjectID++; }
+	ObjectID allocateObjectID()
+	{
+		while (isTreeObjectID(m_nextObjectID))
+		{
+			++m_nextObjectID;
+		}
+		return m_nextObjectID++;
+	}
 	// lane MODS-3: edain-unchained.unique-production-id's one counter (pre-increment: the first id is 1)
 	unsigned nextSharedProductionID() { return ++m_sharedProductionID; }
-	// an object made with an explicit id keeps later allocations above it
+	// the four tree stand-ins' own ids (RW 0x62F397 / BFME2 0x646422), outside the counter
+	static bool isTreeObjectID(ObjectID id) { return ::isTreeObjectID(id); }
+	// tests: size of the dense object-id table (fixed tree stand-in ids must not expand it)
+	size_t idTableSizeForTest() const { return m_objectsById.size(); }
+	// an object made with an explicit id keeps later allocations above it (retail's constructor leaves the counter alone, RW 0x699E4A; only the trees' ids
+	// come from outside it)
 	void noteExplicitObjectID(ObjectID id)
 	{
-		if (id >= m_nextObjectID)
+		if (id >= m_nextObjectID && !isTreeObjectID(id))
 		{
 			m_nextObjectID = id + 1;
+			while (isTreeObjectID(m_nextObjectID))
+			{
+				++m_nextObjectID;
+			}
 		}
 	}
 	// what the object layer reads from a template, parsed once. The cache is keyed by the final-override template pointer: call reset()
@@ -1251,6 +1267,7 @@ private:
 	ObjectID m_nextObjectID = 1;
 	unsigned m_sharedProductionID = 0; ///< lane MODS-3: edain-unchained.unique-production-id (saved and hashed only with the feature)
 	std::vector<Object *> m_objectsById; ///< index = id; null for a free or destroyed id
+	std::array<Object *, kTreeObjectIDCount> m_treeObjects{}; ///< fixed tree stand-in ids (0x5F5E0FC .. 0x5F5E0FF), kept out of m_objectsById
 
 	std::vector<UpdateModule *> m_updates[PHASE_COUNT];
 	// lane PERF-WS: the final list's weapon status conditions, computed on the logic job pool before the pass (runModules): one entry per module

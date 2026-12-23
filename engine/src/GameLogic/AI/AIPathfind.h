@@ -938,6 +938,11 @@ public:
 	const PathfindZoneManager &zoneManager() const { return m_zoneManager; }
 	PathfindGridView gridView();
 	void setLogicalExtentFromTerrain();
+	// RW 0x6EA1F2 (newMap) leaves the logical extent as the reset left it (RW 0x6F5A5E: empty); only the path queue fills it (RW 0x6F2364, the first frame). Until
+	// then a human player's unit finds no destination: its starting units stay where they were put, a computer player's are moved to a cell. newMap fills the
+	// extent for a pathfinder on its own (the tools and tests that never run its queue); a game that loads a map empties it again with this.
+	// Note: Pathfinder::configHash() hashes m_logicalExtent, so any frame-0 snapshot saved before frame 1's processPathfindQueue() must reload into a game with the same extent (LiveGame::load always runs frame 1).
+	void clearLogicalExtent() { m_logicalExtent = Extent(); }
 	void getLogicalExtent(ICoord2D &lo, ICoord2D &hi) const { lo = m_logicalExtent.lo; hi = m_logicalExtent.hi; }
 
 	// Acceptance-stop lines (docs/STOPS.md) for what this component did not do exactly; empty when none applied.

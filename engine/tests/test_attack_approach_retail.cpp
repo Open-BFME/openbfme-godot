@@ -271,7 +271,9 @@ TEST_CASE("attack approach: a guarding fortress catapult that picked a structure
 	// pin: lane VISIONDEF-1 (the vision height bonus with RotWK's ThingTemplate defaults and per-object ground reference, RW 0x73FB7A / 0x69264D; measured on the
 	// lane's tree): the guard takes the farm a frame later, 3 (2). Its guard range holds at 1027.8 over those frames (the farm 800 away), so the range is not what
 	// moved the scan's frame: the rest of the game did (every unit with a VisionBonusPercentPerFoot sees otherwise from the start)
-	REQUIRE(picked == 3); // the guard took the far farm; a miss here means a later shot is not the give-up
+	// pin: accuracy/game-start: retail game-start draws (scripts RW 0x605E03, music RW 0x73173A, spell book order RW 0x631392) and map WallHubTemplate objects
+	// (RW 0x70EF74) shift the guard scan's first pickup frame from 3 to 1 (abandon wait remains exactly 2 * LOGICFRAMES_PER_SECOND).
+	REQUIRE(picked == 1); // the guard took the far farm; a miss here means a later shot is not the give-up
 	const unsigned before = lastShot(*catapult);
 	Object *nearFarm = placeAt(logic, "GondorFarm", m.men, spot.x + dir * 300.0f, spot.y + 40.0f); // inside the 500 range, beyond the minimum 150
 	REQUIRE(nearFarm != nullptr);
