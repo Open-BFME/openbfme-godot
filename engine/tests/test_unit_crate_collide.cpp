@@ -4,6 +4,7 @@
 #include "doctest.h"
 
 #include "CombatTestUtil.h"
+#include "Common/Audio/AudioEntryPoints.h"
 #include "Common/Player.h"
 #include "Common/StateHash.h"
 #include "Common/XferLoad.h"
@@ -73,11 +74,13 @@ TEST_CASE("UnitCrateCollide: spawns UnitCount instances of UnitName for collecto
 	REQUIRE(mod != nullptr);
 	CHECK(CrateCollide::isCrate(*crate) == true);
 
+	const std::uint64_t audioCallsBefore = AudioApi::callsWithoutAudio();
 	mod->onCollide(picker, picker->getPosition(), nullptr);
 
 	CHECK(mod->everExecuted() == true);
 	CHECK(mod->executions() == 1u);
 	CHECK(crate->isDestroyed() == true);
+	CHECK(AudioApi::callsWithoutAudio() == audioCallsBefore + 1u);
 
 	int spawnedCount = 0;
 	for (Object *obj = world.logic->getFirstObject(); obj; obj = obj->getNextObject())
@@ -87,8 +90,9 @@ TEST_CASE("UnitCrateCollide: spawns UnitCount instances of UnitName for collecto
 			++spawnedCount;
 			CHECK(obj->getControllingPlayer() == picker->getControllingPlayer());
 			CHECK(obj->getOrientation() == 1.25f);
-			CHECK(obj->getPosition()->x == 100.0f);
-			CHECK(obj->getPosition()->y == 100.0f);
+			const float dx = obj->getPosition()->x - 100.0f;
+			const float dy = obj->getPosition()->y - 100.0f;
+			CHECK(dx * dx + dy * dy <= 20.0f * 20.0f + 0.01f); // tolerance: FindPosition::findPositionAround spreads spawns within maxRadius = 20.0 around (100, 100)
 		}
 	}
 	CHECK(spawnedCount == 2);

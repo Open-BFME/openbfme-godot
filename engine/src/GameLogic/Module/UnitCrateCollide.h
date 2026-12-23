@@ -14,12 +14,9 @@
 //   * executeCrateBehavior (BFME2 0x004BCCBD):
 //       - Finds template UnitName via TheThingFactory->findTemplate; returns false if null.
 //       - Loops UnitCount times: creates object on other->getControllingPlayer()->getDefaultTeam(),
-//         finds position around other->getPosition() (minRadius 0, maxRadius 20), sets orientation and position.
-//       - Plays MiscAudio::m_crateFreeUnit on other->getID() and returns true.
-//
-// Inference / Unported:
-//   * PartitionManager::findPositionAround is not ported yet; spawned units are placed directly at other->getPosition().
-//   * MiscAudio::m_crateFreeUnit pickup sound is not yet wired to AudioApi (CrateCollide::onCollide still emits ExecuteFX).
+//         finds position around other->getPosition() (FindPosition::findPositionAround, RW 0x68592D, minRadius 0, maxRadius 20),
+//         sets orientation and position.
+//       - Plays MiscAudio::m_crateFreeUnit ("CrateFreeUnit") on other->getID() via AudioApi::playMiscSoundForObject and returns true.
 #pragma once
 
 #include "GameLogic/Module/MoneyEventModules.h"
