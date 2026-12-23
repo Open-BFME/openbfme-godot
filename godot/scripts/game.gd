@@ -4350,11 +4350,13 @@ func _net_spectate_tick(st: Dictionary) -> void:
 	if st.frame / 50 != _net_last_print:
 		_net_last_print = st.frame / 50
 		print("GAME NET frame %d hash %08X crcs_compared %d crc_mismatches %d" % [st.frame, st.hash & 0xFFFFFFFF, int(sp.crcs_compared), int(sp.crc_mismatches)])
-	# Tab / Shift+Tab: the next / previous player's view (retail's observeNextPlayer); --net-observe-at the same once
-	var down := Input.is_key_pressed(KEY_TAB)
+	# Tab / Shift+Tab: the next / previous player's view (retail's observeNextPlayer); --net-observe-at the same once. lane KEYBIND-2: the keys are the
+	# player's ObserveNextPlayer / ObservePreviousPlayer (OpenBFMEKeys.ini, GameClient/KeyBindings.h; default Tab / Shift+Tab)
+	var previous: bool = _hud.key_action_down("ObservePreviousPlayer")
+	var down: bool = previous or _hud.key_action_down("ObserveNextPlayer")
 	var cycle := 0
 	if down and not _observe_key_down:
-		cycle = -1 if Input.is_key_pressed(KEY_SHIFT) else 1
+		cycle = -1 if previous else 1
 	_observe_key_down = down
 	if _net_observe_at >= 0 and int(st.frame) >= _net_observe_at:
 		_net_observe_at = -1
@@ -4370,6 +4372,7 @@ func _net_spectate_tick(st: Dictionary) -> void:
 		print("GAME NET observe: %s" % ("every player" if obs.all else "%s (%s)" % [obs.name, obs.faction]))
 		_observe_ms = Time.get_ticks_msec() if not obs.all else 0
 	var text := "Spectating" + (" (%d s behind)" % int(sp.delay) if int(sp.delay) > 0 else "")
+	var next_key: String = _hud.key_action_text("ObserveNextPlayer") # lane KEYBIND-2: the line names the player's key
 	match state:
 		"binding":
 			text += ": connecting to the relay"
@@ -4378,12 +4381,12 @@ func _net_spectate_tick(st: Dictionary) -> void:
 		"ended":
 			text += ": the game has ended"
 	if obs.all:
-		text += "  -  every player  -  Tab: observe a player"
+		text += "  -  every player  -  %s: observe a player" % next_key
 	elif obs.get("pending", false):
-		text += "  -  observing a player  -  Tab: next" # net_status's read of the player waits for a frame where the logic is held (RENDERWAIT-1)
+		text += "  -  observing a player  -  %s: next" % next_key # net_status's read of the player waits for a frame where the logic is held (RENDERWAIT-1)
 	else:
-		text += "  -  observing %s: %d resources, command points %d / %d, power %d, rank %d  -  Tab: next" % [obs.display_name if not str(obs.display_name).is_empty()
-			else obs.name, int(obs.money), int(obs.cp_used), int(obs.cp_limit), int(obs.power_points), int(obs.rank)]
+		text += "  -  observing %s: %d resources, command points %d / %d, power %d, rank %d  -  %s: next" % [obs.display_name if not str(obs.display_name).is_empty()
+			else obs.name, int(obs.money), int(obs.cp_used), int(obs.cp_limit), int(obs.power_points), int(obs.rank), next_key]
 	if is_instance_valid(_spectate_label):
 		_spectate_label.text = text
 		_spectate_label.visible = not is_instance_valid(_caster)
@@ -4442,7 +4445,7 @@ func _net_pause_tick(st: Dictionary) -> void:
 			_net_shot_rejoin = ""
 	if pause.get("paused", false):
 		var who := str(pause.get("by_name", ""))
-		text = "Game paused by %s  -  press Pause to resume" % (who if not who.is_empty() else "a player")
+		text = "Game paused by %s  -  press %s to resume" % [who if not who.is_empty() else "a player", _hud.key_action_text("PauseNetworkGame")] # lane KEYBIND-2
 		if _pause_since == 0:
 			_pause_since = Time.get_ticks_msec()
 			print("GAME NET paused by slot %d before frame %d" % [int(pause.by_slot), int(pause.frame)])
@@ -4459,7 +4462,7 @@ func _net_pause_tick(st: Dictionary) -> void:
 	if _net_pause_at >= 0 and int(st.frame) >= _net_pause_at:
 		_net_pause_at = -1
 		_world.net_pause()
-	var down := Input.is_key_pressed(KEY_PAUSE)
+	var down: bool = _hud.key_action_down("PauseNetworkGame") # lane KEYBIND-2: the player's binding (OpenBFMEKeys.ini; default Pause)
 	if down and not _pause_key_down:
 		if pause.get("paused", false):
 			_world.net_resume()

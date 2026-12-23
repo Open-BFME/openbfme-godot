@@ -10,19 +10,28 @@
 //   CameraRotateLeft / Right               KEY_KP4 / KEY_KP6                          its rotation keys (DIK 0x4B / 0x4D)
 //   CameraZoomIn / Out                     KEY_KP8 / KEY_KP2                          its zoom keys (DIK 0x48 / 0x50)
 //   ToggleFreeCamera                       CTRL+KEY_Z                                 lane INPUT-1's free camera toggle (OpenBFME's option, GodotInGameHud)
-// The camera keys are held keys: as in retail they act whatever modifier is down, so they take no modifier. ToggleFreeCamera is a press and takes one.
+//   ObserveNextPlayer / ObservePreviousPlayer   KEY_TAB / SHIFT+KEY_TAB               lane KEYBIND-2: the next / previous player's view while watching a
+//                                                                                    network game (game.gd, lane ONLINE-3)
+//   PauseNetworkGame                       KEY_PAUSE                                  lane KEYBIND-2: pause / resume a network game for every player (game.gd,
+//                                                                                    lane ONLINE-3, S-3901)
+// The camera keys are held keys: as in retail they act whatever modifier is down, so they take no modifier. ToggleFreeCamera is a press and takes one;
+// it fires with exactly its modifiers. The watch and pause keys (lane KEYBIND-2) are presses that also fire with more modifiers down, as game.gd read
+// them (Tab was the next player with Ctrl down too, Pause paused whatever was down); when two of them on one key fire on one press, the one with more
+// modifiers takes it (Shift+Tab is the previous player, not the next). KEY_PAUSE (DIK_PAUSE 0xC5, dinput.h) is this file's own name: the CommandMap has
+// no name for the key.
 //
 // The file: one "Action = Key" line per binding; ';' or '#' starts a comment; blank lines are skipped. Key is a CommandMap key name (KEY_A, KEY_KP4,
 // KEY_UP, ...: MetaMap::keyByName, the 86 names of RW 0xBF0B50), optionally after "CTRL+", "SHIFT+" and "ALT+" (any order, any case), or NONE
 // (the action has no key). Names are case insensitive. A line is refused, with a named message and the action keeping the key it had, when:
 //   * the action or the key is unknown, or the line has no '=';
 //   * a held camera action is given a modifier;
-//   * the key and modifiers are another action's already (two actions never share a key);
+//   * the key and modifiers are another action's already: two actions never fire on one press (a held key takes its key whatever the modifiers; two
+//     watch or pause keys on one key need modifiers one within the other's, as Tab and Shift+Tab);
 //   * the loaded CommandMap has a record on the key: for a held action with any modifier (the scroll would fire beside the command), for a press
-//     action with exactly its modifiers (MetaMap::isBound, the check lane INPUT-1's Ctrl+Z made). A binding equal to the action's default is never
-//     checked against the CommandMap: the defaults are the keys the game always read.
+//     action with exactly its modifiers (MetaMap::isBound, the check lane INPUT-1's Ctrl+Z made), for a watch or pause key with its modifiers or more.
+//     A binding equal to the action's default is never checked against the CommandMap: the defaults are the keys the game always read.
 // Every refused line is reported (messages()); none is a silent default, and a file that cannot be read is reported too. A missing file is no error.
-// Not covered yet (issue #259): Tab / Shift+Tab and Pause of the network game (GDScript), the ping wheel's key (Options.ini OpenBFMEPingKey), the
+// Not covered yet (issue #259): the ping wheel's key (Options.ini OpenBFMEPingKey), the
 // conflict check against the selection's command button hotkeys (HotKeyTranslator: they change with the selection) and editing in the Controls tab.
 
 #pragma once
@@ -46,6 +55,9 @@ public:
 		CameraZoomIn,
 		CameraZoomOut,
 		ToggleFreeCamera,
+		ObserveNextPlayer,     ///< lane KEYBIND-2
+		ObservePreviousPlayer, ///< lane KEYBIND-2
+		PauseNetworkGame,      ///< lane KEYBIND-2
 		ActionCount
 	};
 	struct Binding
@@ -57,6 +69,8 @@ public:
 	};
 
 	static constexpr const char *kFileName = "OpenBFMEKeys.ini";
+	// lane KEYBIND-2: the Pause key's DirectInput scan code (DIK_PAUSE, dinput.h), named KEY_PAUSE in this file only (the CommandMap has no name for it)
+	static constexpr int kKeyPause = 0xC5;
 
 	KeyBindings(); ///< every action on its default
 
@@ -65,16 +79,23 @@ public:
 	static Binding defaultBinding(Action action);
 	// a held key (the camera's): any modifier state, no modifier in the file
 	static bool isHeld(Action action);
+	// lane KEYBIND-2: a press that also fires with more modifiers down than its own (the watch and pause keys)
+	static bool takesMoreModifiers(Action action);
 	// the MOD_* state of a KEY_STATE_* word, either side's key counting (as the MetaEventTranslator reads it, MetaEvent.cpp)
 	static int modifiersOf(int keyState);
 	// "CTRL+KEY_Z", "KEY_UP", "NONE"
 	static std::string bindingText(const Binding &binding);
+	// lane KEYBIND-2: the binding as a player reads it on screen: "Ctrl+Z", "Shift+Tab", "Pause", "Kp4", "None"
+	static std::string displayText(const Binding &binding);
 
 	const Binding &binding(Action action) const { return m_bindings[action]; }
 	// the held action whose key this is (-1: none)
 	int heldActionForKey(int key) const;
 	// a press of `key` with exactly the MOD_* state `modState` is the binding of `action`
 	bool matches(Action action, int key, int modState) const;
+	// lane KEYBIND-2: a press of `key` with the MOD_* state `modState` fires `action`: matches() for an exact press; for a watch or pause key its
+	// modifiers are down (more may be) and no other such action on the key with more of the modifiers down fires instead. Never a held action.
+	bool fires(Action action, int key, int modState) const;
 
 	// Reads the file's text over the current bindings (line by line, in file order). `commandMap`: the loaded CommandMap the bindings must not
 	// share a key with (null: no such check). `source` names the file in the messages. Returns false when a line was refused.
