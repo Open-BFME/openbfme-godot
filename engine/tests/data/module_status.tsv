@@ -336,7 +336,7 @@ ModelConditionSpecialAbilityUpdate	Behavior	ported
 
 ModelConditionUpgrade	Behavior	ported
 
-MoneyCrateCollide	Behavior	missing
+MoneyCrateCollide	Behavior	ported
 
 MonitorConditionUpdate	Behavior	ported
 
