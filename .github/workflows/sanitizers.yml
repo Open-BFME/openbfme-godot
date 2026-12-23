@@ -67,7 +67,7 @@ jobs:
         # the address space layout the thread sanitizer of Clang 18 can map
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends ninja-build ccache clang-18 libclang-rt-18-dev lame mpg123
+          sudo apt-get install -y -q --no-install-recommends ninja-build ccache lld clang-18 libclang-rt-18-dev lame mpg123
           sudo sysctl vm.mmap_rnd_bits=28
       - name: Generate the reference MP3 streams
         run: python3 tools/audio/gen_mp3_fixtures.py --out workspace/audio_fixtures
@@ -84,7 +84,7 @@ jobs:
         run: >-
           cmake -S engine -B engine/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENBFME_BUILD_GODOT=OFF
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_FLAGS_RELEASE=-O1 -DCMAKE_CXX_FLAGS_RELEASE=-O1
-          "-DCMAKE_C_FLAGS=$FLAGS" "-DCMAKE_CXX_FLAGS=$FLAGS" "-DCMAKE_EXE_LINKER_FLAGS=$FLAGS" "-DCMAKE_SHARED_LINKER_FLAGS=$FLAGS"
+          "-DCMAKE_C_FLAGS=$FLAGS" "-DCMAKE_CXX_FLAGS=$FLAGS" "-DCMAKE_EXE_LINKER_FLAGS=$FLAGS -fuse-ld=lld" "-DCMAKE_SHARED_LINKER_FLAGS=$FLAGS -fuse-ld=lld"
       - name: Build
         run: |
           ccache -z
