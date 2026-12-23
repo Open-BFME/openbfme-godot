@@ -386,7 +386,7 @@ ProductionSpeedBonus	Behavior	ported
 
 ProductionUpdate	Behavior	ported
 
-ProjectileStreamUpdate	Behavior	missing
+ProjectileStreamUpdate	Behavior	ported
 
 ProneUpdate	Behavior	missing
 
