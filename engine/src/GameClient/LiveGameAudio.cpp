@@ -1133,6 +1133,6 @@ std::vector<std::string> LiveGameAudio::acceptanceStops()
 		"[S-1464] footsteps (lane AUDIO-4: AnimationSoundClientBehavior and TheAnimationSoundModuleManager, RW 0x8CE75B / 0x83F321): the module's slot 11 is read as "
 		"reactToTransformChange (every re-posed drawable is dirty each render frame), the manager runs once per render frame after the animations advanced "
 		"(retail: per client frame with the lazy advance RW 0x4BFAF4), animations are matched by upper-cased name (retail: name keys)",
-		"[S-1242] retail sound triggers that never fire here (lane AUDIO-3 sweep): CrushDie's TotalCrushSound / BackEndCrushSound / FrontEndCrushSound (RW 0x8895D8: the module is not ported; no retail template uses it), and the S-707 object sounds not ported yet",
+		"[S-1242] retail sound triggers that never fire here (lane AUDIO-3 sweep): CrushDie now emits OBJECT_SOUND for TotalCrushSound / BackEndCrushSound / FrontEndCrushSound, and the S-707 object sounds not ported yet",
 	};
 }
