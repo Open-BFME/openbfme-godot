@@ -1114,6 +1114,8 @@ public:
 	bool adjustGroundPathPosition(const Coord3D &from, Coord3D *pos);
 	// RW 0x6FE456 (ring search 0x6FA2A4, checkForAdjust 0x6F66D9)
 	bool adjustDestination(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest, const Coord3D *groupDest = nullptr);
+	// Enhanced only: adjustDestination for a LARGE_RECTANGLE_PATHFIND unit that will reserve its place turned to `heading` (AIPathfindSpread.cpp)
+	bool adjustDestinationFacing(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest, const Coord3D *groupDest, float heading);
 	bool adjustToPossibleDestination(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest);
 	// RW 0x006EF173 / BFME2 0x006EDDA9: IterateCircular1 (RW 0x006EC56B, budget MaxCellsAdjustToNearestValidCell) with predicate RW 0x006E88B1;
 	// snaps `pos` to (fx*10 + 1.0f, fy*10 + 1.0f, getGroundHeight). Returns false (leaving `pos` unchanged) if out of bounds or no cell found.
@@ -1671,6 +1673,10 @@ private:
 	bool m_memoActive = false;
 	bool m_searchShortcuts = true;
 	bool m_uberLimits = false; // lane PATHPERF-4
+	// Enhanced only: the cells adjustDestination may try (AIPathfindSpread.cpp), and the heading of adjustDestinationFacing's call while it runs
+	int adjustDestinationCells(const PathfindObject &obj, const ICoord2D &cell, PathfindLayerEnum layer, int radius, bool center);
+	const float *m_spreadHeading = nullptr;
+	static int headingCode(float angle); // RW 0x8E1A99, for AIPathfindSpread.cpp
 	int m_uberSearchCap = 0x7fffffff; // lane PERF-HD: the cap of the search being served (kUberSearchFloor .. the budget left); no cap outside the queue
 	int m_uberSearchAllocs = 0;       // lane PERF-HD: the cells the search being served closed (markClosed) or walked (examineShortcutCell), against the cap
 	bool m_uberBurst = false;  // lane PATHPERF-4: the queue is draining a burst (hashed in an Uber game)

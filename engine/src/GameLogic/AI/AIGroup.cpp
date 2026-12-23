@@ -495,6 +495,29 @@ void AIGroup::planningMoveToPosition(const Coord3D &pos, bool attackMove, Comman
 			PathfindObject &adapter = world->adapterFor(*o);
 			// RW TerrainLogic vslot 0x1C at the point's layer (RW 0x680A75; lane WALL-2: a wall top's, a ramp's or a walkway's height, the terrain elsewhere)
 			Coord3D p{ pos.x, pos.y, pf.getLayerHeight(pos.x, pos.y, pf.getLayerAt(pos.x, pos.y, pos.z)) };
+			if (pf.uberLimits() && adapter.isKindOf(PK_LARGE_RECTANGLE_PATHFIND))
+			{
+				// Enhanced: the place is looked for and reserved at one heading, so the reserved rectangles do not overlap (docs/UBER.md, SPREAD)
+				const float heading = SimMath::pc24Add(ObjectKnockback::relativeAngle2D(*o, p), o->getOrientation());
+				if (!pf.adjustDestinationFacing(adapter, ai->locomotorInfo(), &p, &pos, heading))
+				{
+					p = pos;
+				}
+				pf.updateGoalAngle(adapter, &p, heading, LAYER_GROUND);
+				if (adapter.isKindOf(PK_HORDE))
+				{
+					ai->aiMoveToPosition(p, source);
+				}
+				else
+				{
+					ai->aiMoveToPositionAndOrientate(p, pf.goalAngle(o->getID()), source); // it stops as its place was reserved
+				}
+				if (attackMove)
+				{
+					ai->armAttackMove(ai->stateMachine().goalPosition());
+				}
+				continue;
+			}
 			if (!pf.adjustDestination(adapter, ai->locomotorInfo(), &p, &pos))
 			{
 				p = pos;

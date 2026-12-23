@@ -48,6 +48,11 @@ int angleToCode(float a)
 }
 } // namespace
 
+int Pathfinder::headingCode(float angle)
+{
+	return angleToCode(angle);
+}
+
 Pathfinder::UnitRecord &Pathfinder::unit(PathfindObjectID id)
 {
 	// performance (the same record): a unit already indexed is found through m_unitIndex, not the std::map of every unit (~32k nodes at 30k troops); it is
@@ -1061,7 +1066,7 @@ bool Pathfinder::checkDestination(const PathfindObject *obj, int cellX, int cell
 		}
 		const PathfindMovement mv = makeMovement(obj, PathfindLocomotorInfo{ 0xFFFFFFFFu, false, false }); // the same for every cell (lane PATHPERF-1: built once)
 		const ICoord2D centre{ cellX, cellY };
-		return PathfindRectangle::fill(centre, w, h, goalAngle(obj->getID()), [&](int x, int y) {
+		return PathfindRectangle::fill(centre, w, h, m_spreadHeading ? *m_spreadHeading : goalAngle(obj->getID()), [&](int x, int y) {
 			const PathfindCell *cell = getCell(layer, x, y); // RW 0x6ECD9C: no cell there, nothing to ask
 			return cell && blockerCallback(obj, cell, out, false, ignoreId, ignoreUnits, &mv, isHuman) ? 1 : 0;
 		}) == 0;
@@ -1721,7 +1726,7 @@ bool Pathfinder::adjustDestination(PathfindObject &obj, const PathfindLocomotorI
 		*dest = found;
 		return true;
 	}
-	int limit = m_config.adjustDestinationLimit;
+	int limit = adjustDestinationCells(obj, cell, layer, iRadius, center); // retail's limit in Original
 	int d = 1;
 	int ring = 4;
 	// RW 0x6FA34D / 0x6FA350: the offsets start at the centre once, before the loop (head RW 0x6FA363, back edge RW 0x6FA509), so each layer goes on from

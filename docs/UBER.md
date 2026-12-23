@@ -707,6 +707,23 @@ later one computes.
   compute-then-apply shape, pure reads on the pool and a serial commit in
   list order, is the one the other phases will take.
 
+### Enhanced rule: every unit of an order gets a place of its own
+
+- Uber only, a wanted rule change. Retail's destination adjustment
+  (RW 0x6FE456) tries `MaxCellsAdjustDestination` = 400 cells around the
+  clicked point. That holds about three warships of 20 x 6 cells; the rest
+  of the group stops on the clicked point, on top of each other
+  (RW 0x94DF97). Faithful keeps that.
+- Uber tries up to 10,000 cells (50 each way) when other units, not the
+  terrain, are what makes the point unsuitable. An order to a point the
+  terrain refuses keeps retail's search.
+- A ship, siege engine or other LARGE_RECTANGLE_PATHFIND unit of a player's
+  move order looks for its place, reserves it and stops at one heading (one
+  of the 12 a reservation has), so its hull lies where it was reserved. A
+  horde looks for and reserves its place that way too, but is not turned.
+- Code: `AIPathfindSpread.cpp`, `AIGroup::planningMoveToPosition`; tests:
+  `test_enhanced_own_destination.cpp`.
+
 ### U2: parallel queries and paths, GPU animation (next)
 
 - **Snapshot queries.** Before each module phase, the queries a module will
