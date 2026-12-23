@@ -452,7 +452,7 @@ ShareExperienceBehavior	Behavior	ported
 
 ShipSlowDeathBehavior	Behavior	ported
 
-ShroudCrateCollide	Behavior	missing
+ShroudCrateCollide	Behavior	ported
 
 SiegeAIUpdate	Behavior	ported
 
