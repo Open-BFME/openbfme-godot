@@ -488,7 +488,7 @@ SpecialEnemySenseUpdate	Behavior	ported
 
 SpecialPowerCompletionDie	Behavior	missing
 
-SpecialPowerCreate	Behavior	missing
+SpecialPowerCreate	Behavior	ported
 
 SpecialPowerModule	Behavior	ported
 
