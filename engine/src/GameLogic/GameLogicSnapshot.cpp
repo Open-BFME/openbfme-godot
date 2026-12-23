@@ -22,6 +22,8 @@
 #include "Common/Xfer.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/Module/LocomotorSetUpgrade.h"
+#include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 #include "GameLogic/System/EmotionSystem.h"
@@ -121,7 +123,19 @@ void GameLogic::registerSnapshotBlocks()
 				m_aiWorld->xfer(x);
 			}
 		},
-		nullptr, { "pathfinder and AI movers", "objects" });
+		[this]() {
+			for (Object *o = getFirstObject(); o; o = o->getNextObject())
+			{
+				for (const std::unique_ptr<BehaviorModule> &m : o->modules())
+				{
+					if (LocomotorSetUpgrade *upgrade = dynamic_cast<LocomotorSetUpgrade *>(m.get()))
+					{
+						upgrade->finishShellLoad(); // a save made before the class was ported
+					}
+				}
+			}
+		},
+		{ "pathfinder and AI movers", "objects" });
 	add4c("obfme:Shroud", kSaveLoadAndDeepCRC,
 		[this, present](Xfer &x) {
 			XferVersion v{ 1, 1 };
