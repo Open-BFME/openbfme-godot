@@ -106,6 +106,7 @@ TEST_CASE("SwayClientUpdate: registers, computes deterministic zero-randomness s
 	CHECK(sway->clientUpdate(breeze, 0.0f, true, true, instance, clientRng, 2) == true);
 	CHECK(sway->isSwaying() == false);
 	CHECK(sway->clientUpdate(breeze, 0.0f, true, false, instance, clientRng, 2) == false);
+	world.logic->setClientHooks(nullptr);
 }
 
 TEST_CASE("SwayClientUpdate: breeze version change resets phase when randomness is 0 and stopSway halts immediately")
@@ -135,4 +136,12 @@ TEST_CASE("SwayClientUpdate: breeze version change resets phase when randomness 
 	sway.stopSway();
 	CHECK(sway.isSwaying() == false);
 	CHECK(sway.clientUpdate(breeze, 0.0f, true, false, instance, clientRng, 4) == false);
+
+	// Non-positive breezePeriod does not advance m_curVersion or freeze sway.
+	SwayClientUpdate fresh(nullptr, &data);
+	ScriptEngine::BreezeInfo badBreeze = breeze;
+	badBreeze.breezePeriod = 0;
+	badBreeze.breezeVersion = 5;
+	CHECK(fresh.clientUpdate(badBreeze, 0.0f, true, false, instance, clientRng, 4) == false);
+	CHECK(fresh.curVersion() == -1);
 }

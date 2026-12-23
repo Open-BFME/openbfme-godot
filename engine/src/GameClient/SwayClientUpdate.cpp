@@ -51,8 +51,13 @@ SwayClientUpdate::SwayClientUpdate(Thing *thing, const SwayClientUpdateModuleDat
 {
 }
 
-void SwayClientUpdate::updateSway(const ScriptEngine::BreezeInfo &breeze, float drawableYaw, W3DDrawRandom &clientRng, int maxFPS)
+bool SwayClientUpdate::updateSway(const ScriptEngine::BreezeInfo &breeze, float drawableYaw, W3DDrawRandom &clientRng, int maxFPS)
 {
+	const float denom = (float)maxFPS * (float)breeze.breezePeriod;
+	if (!(denom > 0.0f))
+	{
+		return false;
+	}
 	if (breeze.randomness == 0.0f)
 	{
 		m_curValue = 0.0f;
@@ -61,15 +66,15 @@ void SwayClientUpdate::updateSway(const ScriptEngine::BreezeInfo &breeze, float 
 	const float lo = 1.0f - delta;
 	const float hi = 1.0f + delta;
 	m_curAngleLimit = breeze.intensity * clientRng.real(lo, hi);
-	const float denom = (float)maxFPS * (float)breeze.breezePeriod;
 	const float deltaRand = clientRng.real(lo, hi);
-	m_curDelta = denom > 0.0f ? (deltaRand / denom) * kTwoPi : 0.0f;
+	m_curDelta = (deltaRand / denom) * kTwoPi;
 	m_leanAngle = breeze.lean * clientRng.real(lo, hi);
 	m_curVersion = breeze.breezeVersion;
 
 	const float angle = breeze.direction - drawableYaw;
 	m_directionX = std::sin(angle);
 	m_directionY = std::cos(angle);
+	return true;
 }
 
 bool SwayClientUpdate::clientUpdate(const ScriptEngine::BreezeInfo &breeze, float drawableYaw, bool visible, bool stopOnDeadOrBurned,
@@ -81,7 +86,10 @@ bool SwayClientUpdate::clientUpdate(const ScriptEngine::BreezeInfo &breeze, floa
 	}
 	if (breeze.breezeVersion != m_curVersion)
 	{
-		updateSway(breeze, drawableYaw, clientRng, maxFPS);
+		if (!updateSway(breeze, drawableYaw, clientRng, maxFPS))
+		{
+			return false;
+		}
 	}
 	else if (!visible)
 	{

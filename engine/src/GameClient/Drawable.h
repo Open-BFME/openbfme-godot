@@ -222,6 +222,9 @@ public:
 	std::uint32_t customColorRevision() const { return m_customRevision; }
 	bool drawsInMirror() const { return m_drawsInMirror; }
 	void setDrawsInMirror(bool v) { m_drawsInMirror = v; }
+	// Wave 2 (#642): local sway rotation matrix driven by SwayClientUpdate (BFME2 0x004C923B)
+	Matrix3D &swayMatrix() { return m_swayMatrix; }
+	const Matrix3D &swayMatrix() const { return m_swayMatrix; }
 
 	std::vector<DrawEntry> &entries() { return m_entries; }
 	const std::vector<DrawEntry> &entries() const { return m_entries; }
@@ -408,6 +411,7 @@ private:
 	std::uint32_t m_customRevision = 0;
 	unsigned m_changeCount = 0;
 	bool m_drawsInMirror = false;
+	Matrix3D m_swayMatrix;
 	unsigned m_constructionLogicFrame = ~0u; ///< RENDER-2: the logic frame the cached construction percents were refreshed in
 	float m_geometryHeight = -1.0f;          ///< RENDER-2: RW 0xAD1920 of the template's shapes (computed on first use)
 	std::vector<DrawEntry> m_entries;

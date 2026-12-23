@@ -50,7 +50,8 @@ public:
 	SwayClientUpdate(Thing *thing, const SwayClientUpdateModuleData *data);
 
 	// BFME2 0x004C9125: recomputes per-drawable jittered sway parameters from the script breeze.
-	void updateSway(const ScriptEngine::BreezeInfo &breeze, float drawableYaw, W3DDrawRandom &clientRng, int maxFPS = kDefaultMaxFPS);
+	// Returns false without updating m_curVersion if breezePeriod or maxFPS is non-positive.
+	bool updateSway(const ScriptEngine::BreezeInfo &breeze, float drawableYaw, W3DDrawRandom &clientRng, int maxFPS = kDefaultMaxFPS);
 
 	// BFME2 0x004C923B: advances sway by one client frame and applies incremental X/Y pre-rotations to instanceMatrix.
 	// Returns true when instanceMatrix was updated.
