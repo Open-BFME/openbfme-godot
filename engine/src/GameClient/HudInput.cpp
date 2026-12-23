@@ -130,7 +130,17 @@ void HudInput::attachCamera(TacticalCamera &camera)
 	m_camera = &camera;
 	m_lookAt = std::make_unique<LookAtTranslator>(m_ctx, camera);
 	m_lookAt->setKeyboard([this](int key) { return isKeyDown(key); }); // lane BACKLOG3
+	m_lookAt->setKeys(m_keys);                                          // lane KEYBIND-1
 	m_stream.attachTranslator(m_lookAt.get(), 60); // ZH GameClient.cpp: LookAtTranslator 60 (RW 0x646BC6 pushes 0x3C)
+}
+
+void HudInput::setKeyBindings(const KeyBindings &keys)
+{
+	m_keys = keys;
+	if (m_lookAt)
+	{
+		m_lookAt->setKeys(m_keys);
+	}
 }
 
 void HudInput::cameraFrame(unsigned nowMs, bool gamePaused)

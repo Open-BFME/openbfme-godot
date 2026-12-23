@@ -299,7 +299,8 @@ another profile). Tabs:
 
 Left out, with the reason, in `docs/history/ROADMAP-2026-10.md` (M8 options list): a separate shadow map resolution control (atlas size follows ShadowLOD), tooltip delay (the HUD's tooltips are not ported),
 double-click guard (RotWK 2.01 never reads it), colour-blind player colours
-(player colours are part of the game setup), hotkey rebinding.
+(player colours are part of the game setup), hotkey rebinding in the Options screen. The keys OpenBFME's own code reads (the camera keys, the
+free camera toggle) can be moved in `OpenBFMEKeys.ini` beside `Options.ini`: see `docs/KEY_BINDINGS.md`.
 
 ## Main menu style (MENUSTYLE-1)
 
