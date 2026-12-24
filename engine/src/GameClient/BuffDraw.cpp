@@ -3,7 +3,23 @@
 
 #include "GameClient/BuffDraw.h"
 
+#include "Common/AsciiString.h"
+
 #include <iterator>
+
+namespace
+{
+// RW 0xDA5280: per BuffType the types it hides (bit = type); the second dword (1: normal, 2: complex) is 1 for all
+const unsigned kSuppresses[ClientBuffs::MAX_TYPES] = { 0, 0, 0x40, 0, 0, 0, 0, 0x44, 0 };
+
+// W3DBuffBuffer's sets go by the ModelName, case ignored (RW 0x4D33AE: 0x4065D4 compares module data + 0x08 with each set's name): the fourteen Leadership
+// templates share EXLeaderbuff's
+std::string modelKey(std::string model)
+{
+	AsciiStringUtil::toLower(model);
+	return model;
+}
+} // namespace
 
 void ClientBuffs::updateFade(int &state, float &opacity)
 {
@@ -39,15 +55,15 @@ void ClientBuffs::updateFade(int &state, float &opacity)
 
 void ClientBuffs::release(std::map<std::pair<ObjectID, int>, Buff>::iterator it)
 {
-	auto t = m_perTemplate.find(it->second.thing);
-	if (t != m_perTemplate.end() && t->second > 0)
+	auto t = m_perModel.find(modelKey(it->second.model));
+	if (t != m_perModel.end() && t->second > 0)
 	{
 		--t->second;
 	}
 	m_buffs.erase(it);
 }
 
-bool ClientBuffs::turnOn(ObjectID object, int type, const std::string &thing, const std::string &model, unsigned lifeFrames, unsigned logicFrame)
+bool ClientBuffs::turnOn(ObjectID object, int type, const std::string &thing, const std::string &model, unsigned lifeFrames, unsigned logicFrame, unsigned meshCount)
 {
 	// BuffManager::TurnOnBuff (RW 0x764483): types 1 .. 8; MakeNormalBuff (RW 0x7641A2)
 	if (type >= MAX_TYPES || type < 1 || thing.empty() || model.empty())
@@ -63,10 +79,10 @@ bool ClientBuffs::turnOn(ObjectID object, int type, const std::string &thing, co
 	}
 	if (it == m_buffs.end())
 	{
-		size_t &n = m_perTemplate[thing];
-		if (n >= MAX_PER_TEMPLATE)
+		size_t &n = m_perModel[modelKey(model)];
+		if (n >= MAX_PER_MODEL)
 		{
-			return false; // W3DBuffBuffer::addBuff RW 0x4D33E9: the type's set holds 1000 (the instance stays inactive)
+			return false; // W3DBuffBuffer::addBuff RW 0x4D33E9: the model's set holds 1000 (the instance stays inactive)
 		}
 		++n;
 		Buff b;
@@ -74,6 +90,7 @@ bool ClientBuffs::turnOn(ObjectID object, int type, const std::string &thing, co
 		b.type = type;
 		b.thing = thing;
 		b.model = model;
+		b.meshCount = meshCount;
 		b.serial = ++m_serial;
 		it = m_buffs.emplace(key, b).first;
 	}
@@ -84,6 +101,7 @@ bool ClientBuffs::turnOn(ObjectID object, int type, const std::string &thing, co
 	}
 	it->second.active = true;
 	it->second.expireFrame = logicFrame + lifeFrames;
+	refreshSuppression(object); // RW 0x7644E2
 	return true;
 }
 
@@ -117,23 +135,72 @@ void ClientBuffs::removeObject(ObjectID object)
 	}
 }
 
-void ClientBuffs::update(unsigned logicFrame)
+void ClientBuffs::ownerDead(ObjectID object)
 {
+	for (int type = 1; type < MAX_TYPES; ++type) // RW 0x68DA06 .. 0x68DA16
+	{
+		turnOff(object, type, false);
+	}
+}
+
+void ClientBuffs::refreshSuppression(ObjectID object)
+{
+	// RW 0x7643F9: the masks read the flags of the refresh before, then every flag is written
+	const auto first = m_buffs.lower_bound(std::make_pair(object, 0));
+	unsigned hidden = 0;
+	for (auto it = first; it != m_buffs.end() && it->first.first == object; ++it)
+	{
+		if (it->second.active && !it->second.suppressed) // RW 0x76431D
+		{
+			hidden |= kSuppresses[it->second.type];
+		}
+	}
+	for (auto it = first; it != m_buffs.end() && it->first.first == object; ++it)
+	{
+		it->second.suppressed = (hidden & (1u << it->second.type)) != 0u;
+	}
+}
+
+void ClientBuffs::refresh(unsigned logicFrame)
+{
+	// RW 0x7644EC with its second argument set: RW 0x764442 for every instance, then RW 0x7643F9
 	for (auto it = m_buffs.begin(); it != m_buffs.end();)
 	{
 		Buff &b = it->second;
-		if (b.active && logicFrame >= b.expireFrame) // S-4642: the expiry
+		if (b.active && logicFrame > b.expireFrame) // RW 0x76445B
 		{
 			b.state = FADE_OUT;
 			b.active = false;
 		}
-		updateFade(b.state, b.opacity);
 		auto next = std::next(it);
 		if (b.state == GONE)
 		{
 			release(it);
 		}
 		it = next;
+	}
+	for (auto it = m_buffs.begin(); it != m_buffs.end();)
+	{
+		const ObjectID object = it->first.first;
+		refreshSuppression(object);
+		it = m_buffs.lower_bound(std::make_pair(object, (int)MAX_TYPES)); // the next object
+	}
+}
+
+void ClientBuffs::update(unsigned logicFrame)
+{
+	if (!m_refreshed || logicFrame != m_refreshFrame)
+	{
+		m_refreshed = true;
+		m_refreshFrame = logicFrame;
+		refresh(logicFrame);
+	}
+	for (auto &kv : m_buffs)
+	{
+		for (unsigned mesh = 0; mesh < kv.second.meshCount; ++mesh)
+		{
+			updateFade(kv.second.state, kv.second.opacity); // RW 0x4D2088
+		}
 	}
 }
 

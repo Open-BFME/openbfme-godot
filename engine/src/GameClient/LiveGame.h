@@ -173,6 +173,7 @@ public:
 	// (filled in by the compiler) to waitIdle, which names the site of every blocking wait (logicWaitSites)
 	GameLogic &logic(const char *file = __builtin_FILE(), int line = __builtin_LINE()) { holdLogic(file, line); return *m_logic; }
 	DrawableManager &drawables() { return *m_drawables; }
+	WW3DAssetManager &assets() { return m_assets; } ///< the drawables' models (client side only)
 	// RENDER-2: the launch bone provider the logic's projectile launches ask (CombatState::setLaunchOffsets)
 	DrawableLaunchBones &launchBones(const char *file = __builtin_FILE(), int line = __builtin_LINE()) { holdLogic(file, line); return *m_launchBones; }
 	const LoadedMap &map() const { return m_map; }

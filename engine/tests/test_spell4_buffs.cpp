@@ -59,8 +59,11 @@ TEST_CASE("SPELL-4: ClientBuffs follows BuffManager::TurnOnBuff / MakeNormalBuff
 	REQUIRE(b.turnOn(7, 2, "HealingBuff", "EXHealbuff", 72, 150));
 	CHECK(b.buffs().begin()->second.serial == first);
 	CHECK(b.buffs().begin()->second.expireFrame == 222u);
-	// the expiry: fade out, then released
+	// the expiry: kept on its own frame, off one past it (RW 0x76445B: cmp, jbe)
 	b.update(222);
+	CHECK(b.buffs().begin()->second.state == ClientBuffs::ON);
+	CHECK(b.buffs().begin()->second.active);
+	b.update(223);
 	CHECK(b.buffs().begin()->second.state == ClientBuffs::FADE_OUT);
 	CHECK_FALSE(b.buffs().begin()->second.active);
 	// a refresh while fading out: back to ON at opacity 1, the same TBuff
@@ -76,17 +79,30 @@ TEST_CASE("SPELL-4: ClientBuffs follows BuffManager::TurnOnBuff / MakeNormalBuff
 	// another type is another instance
 	REQUIRE(b.turnOn(7, 3, "HealingBuff", "EXHealbuff", 10, 222));
 	CHECK(b.count() == 2u);
-	// a turn-off fades out (not immediate) and the faded buff is released after 12 frames
+	// a turn-off fades out (not immediate); the faded TBuff stays, at opacity 0, until the first client frame of the next logic frame (RW 0x764503)
 	b.turnOff(7, 3, false);
-	int out = 0;
-	while (b.count() == 2u)
-	{
-		b.update(223);
-		++out;
-		REQUIRE(out < 20); // tolerance: a loop guard only (the exact count is checked after the loop)
-	}
-	CHECK(out == 1); // it was still fading in at 1/12: one step down to 0, then released
+	b.update(223); // it was at 0: one step down, gone
+	REQUIRE(b.count() == 2u);
+	CHECK(b.buffs().rbegin()->second.type == 3);
+	CHECK(b.buffs().rbegin()->second.state == ClientBuffs::GONE);
+	CHECK(b.buffs().rbegin()->second.opacity == 0.0f);
+	b.update(223);
+	CHECK(b.count() == 2u);
+	b.update(224);
+	CHECK(b.count() == 1u);
 	b.turnOff(7, 2, true); // immediate
+	CHECK(b.count() == 0u);
+	// a turn-on of the same template after the fade ended but before the refresh: only state 2 is put back (RW 0x764205), so the TBuff stays gone and the next
+	// refresh releases it (RW 0x764470), however long the new life is
+	REQUIRE(b.turnOn(7, 3, "HealingBuff", "EXHealbuff", 10, 300));
+	b.update(300);
+	b.turnOff(7, 3, false);
+	b.update(300);
+	REQUIRE(b.buffs().begin()->second.state == ClientBuffs::GONE);
+	REQUIRE(b.turnOn(7, 3, "HealingBuff", "EXHealbuff", 1000, 300));
+	CHECK(b.buffs().begin()->second.state == ClientBuffs::GONE);
+	CHECK(b.buffs().begin()->second.shownOpacity() == 0.0f);
+	b.update(301);
 	CHECK(b.count() == 0u);
 	// the object's death releases all its buffs at once
 	REQUIRE(b.turnOn(8, 1, "HealingBuff", "EXHealbuff", 10, 0));
@@ -95,16 +111,92 @@ TEST_CASE("SPELL-4: ClientBuffs follows BuffManager::TurnOnBuff / MakeNormalBuff
 	b.removeObject(8);
 	CHECK(b.count() == 1u);
 	CHECK(b.buffs().begin()->second.object == 9u);
-	// W3DBuffBuffer::addBuff: 1000 TBuffs of a template at most
+	// W3DBuffBuffer::addBuff: 1000 TBuffs of a model at most, whatever their templates (RW 0x4D33AE, case ignored)
 	ClientBuffs many;
 	for (ObjectID id = 1; id <= 1000; ++id)
 	{
 		REQUIRE(many.turnOn(id, 2, "HealingBuff", "EXHealbuff", 10, 0));
 	}
 	CHECK_FALSE(many.turnOn(1001, 2, "HealingBuff", "EXHealbuff", 10, 0));
+	CHECK_FALSE(many.turnOn(1001, 2, "OtherBuff", "exhealbuff", 10, 0));
 	CHECK(many.turnOn(1001, 2, "OtherBuff", "EXOther", 10, 0));
 	many.removeObject(1);
 	CHECK(many.turnOn(1002, 2, "HealingBuff", "EXHealbuff", 10, 0));
+}
+
+TEST_CASE("SPELL-4: a Debuff hides LeaderShip and Buff, LeaderShip hides Buff (RW 0x7643F9, table RW 0xDA5280); the hidden buff keeps fading")
+{
+	auto of = [](const ClientBuffs &b, int type) -> const ClientBuffs::Buff & { return b.buffs().at(std::make_pair((ObjectID)7, type)); };
+	ClientBuffs b;
+	REQUIRE(b.turnOn(7, 6, "B", "EXPosBuff", 1000, 100));
+	REQUIRE(b.turnOn(8, 6, "B", "EXPosBuff", 1000, 100));
+	b.update(100);
+	CHECK_FALSE(of(b, 6).suppressed);
+	CHECK(of(b, 6).shownOpacity() == 0.083333336f);
+	// LeaderShip: Buff hidden from the turn-on on (RW 0x7644E2), still fading in; another object's Buff is not touched
+	REQUIRE(b.turnOn(7, 2, "L", "EXLeaderbuff", 1000, 100));
+	CHECK(of(b, 6).suppressed);
+	CHECK_FALSE(of(b, 2).suppressed);
+	CHECK_FALSE(b.buffs().at(std::make_pair((ObjectID)8, 6)).suppressed);
+	b.update(100);
+	CHECK(of(b, 6).opacity == 0.083333336f + 0.083333336f);
+	CHECK(of(b, 6).shownOpacity() == 0.0f);
+	CHECK(of(b, 2).shownOpacity() == 0.083333336f);
+	// Debuff: both hidden
+	REQUIRE(b.turnOn(7, 7, "D", "EXDebuff", 1000, 100));
+	CHECK(of(b, 2).suppressed);
+	CHECK(of(b, 6).suppressed);
+	CHECK_FALSE(of(b, 7).suppressed);
+	// the other types hide nothing and are not hidden
+	for (int type : { 1, 3, 4, 5, 8 })
+	{
+		REQUIRE(b.turnOn(7, type, "O", "EXO", 1000, 100));
+		CHECK_FALSE(of(b, type).suppressed);
+	}
+	CHECK_FALSE(of(b, 7).suppressed);
+	// the Debuff turned off: nothing changes before the next logic frame's refresh; there both show, for LeaderShip was hidden in the refresh before and its
+	// mask does not count (RW 0x76431D reads + 0x45); one logic frame later it hides Buff again
+	b.turnOff(7, 7, false);
+	b.update(100);
+	CHECK(of(b, 2).suppressed);
+	CHECK(of(b, 6).suppressed);
+	b.update(101);
+	CHECK_FALSE(of(b, 2).suppressed);
+	CHECK_FALSE(of(b, 6).suppressed);
+	b.update(101); // a second client frame of the logic frame refreshes nothing
+	CHECK_FALSE(of(b, 6).suppressed);
+	b.update(102);
+	CHECK_FALSE(of(b, 2).suppressed);
+	CHECK(of(b, 6).suppressed);
+}
+
+TEST_CASE("SPELL-4: a dead object's buffs fade out (RW 0x68D950), and the fade steps once per mesh of the model (RW 0x4D2088)")
+{
+	ClientBuffs b;
+	REQUIRE(b.turnOn(7, 2, "L", "EXLeaderbuff", 1000, 100));
+	REQUIRE(b.turnOn(7, 7, "D", "EXCripple", 1000, 100, 3));
+	REQUIRE(b.turnOn(8, 5, "I", "EXIceStun", 1000, 100, 2));
+	int ice = 0, cripple = 0, leader = 0;
+	for (int frame = 1; frame <= 13; ++frame)
+	{
+		b.update(100);
+		auto done = [&](ObjectID id, int type, int &at) { at = !at && b.buffs().at(std::make_pair(id, type)).state == ClientBuffs::ON ? frame : at; };
+		done(7, 2, leader);
+		done(7, 7, cripple);
+		done(8, 5, ice);
+	}
+	CHECK(leader == 13); // 13 steps
+	CHECK(ice == 7);
+	CHECK(cripple == 5);
+	b.ownerDead(7);
+	CHECK(b.buffs().at(std::make_pair((ObjectID)7, 2)).state == ClientBuffs::FADE_OUT);
+	CHECK(b.buffs().at(std::make_pair((ObjectID)7, 7)).state == ClientBuffs::FADE_OUT);
+	CHECK_FALSE(b.buffs().at(std::make_pair((ObjectID)7, 2)).active);
+	CHECK(b.buffs().at(std::make_pair((ObjectID)8, 5)).state == ClientBuffs::ON);
+	b.update(100);
+	b.ownerDead(7); // called again while it fades: the fade goes on
+	b.update(100);
+	CHECK(b.buffs().at(std::make_pair((ObjectID)7, 2)).opacity == (1.0f - 0.083333336f) - 0.083333336f);
 }
 
 namespace
@@ -152,6 +244,7 @@ struct BuffWorld
 	{
 		rig.game->advance(0.2 / 6.0);
 		fx.flushPending();
+		fx.updateBuffOwners();
 		fx.buffs().update(frame());
 		playback.step();
 	}
@@ -251,49 +344,92 @@ unsigned runUntilBuffs(BuffWorld &w)
 	return w.frame();
 }
 
-// the buffs' expiry as the drawn frames see it: all `expected` buffs active while the logic frame is below `expire`; at the first drawn frame on or past it
-// every one is fading out (inactive); then they are released after the 13-step fade (opacity 1 -> 0 at 1/12 a step: 12 steps to reach 0.0, state GONE on the
-// 13th? the loop counts them)
+// the buffs' expiry as the drawn frames see it: all `expected` buffs active while the logic frame is not past `expire`; at the first drawn frame past it
+// every one is fading out (inactive). `fadeSteps`: the drawn frames of the fade, opacity 1 -> 0 at 1/12 a step; the faded buffs are released by the first
+// drawn frame of the logic frame after
 void checkExpiry(BuffWorld &w, const std::set<ObjectID> &ids, unsigned expire, size_t expected, int &fadeSteps)
 {
 	bool crossed = false;
+	unsigned goneFrame = 0;
 	for (int guard = 0; guard < 4000; ++guard) // tolerance: a loop guard only
 	{
 		w.drawn();
-		size_t active = 0, fading = 0;
+		size_t active = 0, fading = 0, gone = 0;
 		for (const auto &kv : w.fx.buffs().buffs())
 		{
 			if (ids.count(kv.second.object))
 			{
 				active += kv.second.active ? 1u : 0u;
 				fading += kv.second.state == ClientBuffs::FADE_OUT ? 1u : 0u;
+				gone += kv.second.state == ClientBuffs::GONE ? 1u : 0u;
 			}
 		}
-		if (!crossed && w.frame() < expire)
+		if (goneFrame)
+		{
+			if (w.frame() == goneFrame)
+			{
+				REQUIRE(gone == expected);
+				continue;
+			}
+			REQUIRE(w.frame() == goneFrame + 1u);
+			REQUIRE(buffsOn(w.fx.buffs(), ids).empty());
+			return;
+		}
+		if (!crossed && w.frame() <= expire)
 		{
 			REQUIRE(active == expected);
 			REQUIRE(fading == 0u);
+			continue;
 		}
-		else if (!crossed)
+		if (!crossed)
 		{
 			crossed = true;
-			REQUIRE(w.frame() == expire); // the first drawn frame at the expiry sees exactly the expiry frame (six drawn frames a logic frame)
+			REQUIRE(w.frame() == expire + 1u); // six drawn frames a logic frame: the first one past the expiry
 			REQUIRE(active == 0u);
 			REQUIRE(fading == expected);
 			fadeSteps = 0;
 		}
-		if (crossed)
+		++fadeSteps;
+		if (gone)
 		{
-			++fadeSteps;
-			if (buffsOn(w.fx.buffs(), ids).empty())
-			{
-				return;
-			}
+			REQUIRE(gone == expected);
+			goneFrame = w.frame();
 		}
 	}
 	FAIL("the buffs never went");
 }
 } // namespace
+
+TEST_CASE("SPELL-4 retail: a unit that dies fades its buff out (RW 0x68D950, LiveFX::updateBuffOwners), a living one keeps its own")
+{
+	if (!hudtest::haveWorld("spell4 buff owner death"))
+	{
+		return;
+	}
+	hudtest::SharedWorld &s = hudtest::shared();
+	BuffWorld w(s, "FactionMen", "MenFortressCitadel", {});
+	FXDummyObject unit;
+	std::vector<Object *> soldiers;
+	for (float x : { 900.0f, 950.0f })
+	{
+		std::string err;
+		Object *o = w.rig.game->createObject("GondorFighter", w.rig.index(), Coord3D{ x, 700.0f, w.rig.logic().getGroundHeight(x, 700.0f) }, 0.0f, &err);
+		REQUIRE_MESSAGE(o, err);
+		soldiers.push_back(o);
+		unit.id = o->getID();
+		REQUIRE(w.fx.turnOnBuff(unit, 1, "HealingBuff", 100));
+	}
+	auto of = [&w](const Object *o) -> const ClientBuffs::Buff & { return w.fx.buffs().buffs().at(std::make_pair(o->getID(), 1)); };
+	w.fx.updateBuffOwners();
+	CHECK(of(soldiers[0]).active);
+	CHECK(of(soldiers[1]).active);
+	soldiers[0]->friend_setEffectivelyDead(true);
+	w.fx.updateBuffOwners();
+	CHECK_FALSE(of(soldiers[0]).active);
+	CHECK(of(soldiers[0]).state == ClientBuffs::FADE_OUT);
+	CHECK(of(soldiers[1]).active);
+	CHECK(of(soldiers[1]).state == ClientBuffs::FADE_IN);
+}
 
 TEST_CASE("SPELL-4 retail: Heal heals exactly 15 soldiers to full and puts HealingBuff (EXHealbuff, 12 logic frames) on each; the no-cast control shows neither")
 {
@@ -352,7 +488,7 @@ TEST_CASE("SPELL-4 retail: Heal heals exactly 15 soldiers to full and puts Heali
 	}
 	int fadeSteps = 0;
 	checkExpiry(w, soldiers, appeared + 12u, 15u, fadeSteps);
-	CHECK(fadeSteps == 13); // the fade out: 12 steps of 1/12 from the full opacity; released on the 13th (float sum 0.083333336 * 12 stays above 0)
+	CHECK(fadeSteps == 13); // the fade out: 12 steps of 1/12 from the full opacity; the 13th reaches 0 (the float sum of 12 stays above it)
 	CHECK(w.fx.buffs().count() == 0u);
 }
 

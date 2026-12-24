@@ -2650,11 +2650,12 @@ Dictionary GameWorld::get_buff_state() const
 
 void GameWorld::syncBuffs(double dt)
 {
-	// lane SPELL-4 (GameClient/BuffDraw.h): TBuff::UpdateFade once per drawn frame (RotWK draws at 30 a second, S-456), the expiry on the logic frame; each
+	// lane SPELL-4 (GameClient/BuffDraw.h): TBuff::UpdateFade once per mesh of the model in a drawn frame (RotWK draws at 30 a second, S-456), the expiry on the logic frame; each
 	// buff is its W3DBuffDraw model at the drawable's position (RW 0x676711) and instance scale (+ 0x200), not turned (W3DBuffBufferFill: the vertices are
 	// scaled and offset only), faded through the instance opacity (S-4642)
 	W3DInstancer *dyn = instancerOf(m_dynamicId);
 	ClientBuffs &buffs = m_liveFX->buffs();
+	m_liveFX->updateBuffOwners(); // an object that died fades its buffs out (RW 0x68D950)
 	buffs.advance(dt, m_game->logic().getFrame()); // the fade on the 30 Hz client clock (client code: GameClient/BuffDraw.cpp)
 	static const float kIdentity[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
 	std::set<uint64_t> live;
@@ -2689,12 +2690,14 @@ void GameWorld::syncBuffs(double dt)
 		}
 		if (inst->second >= 0)
 		{
-			// lane VISUAL-2 r2: a TBuff shows only while its drawable is visible (RW 0x4D12FA reads the drawable's visible byte +0x441; INFERENCE, S-4642:
-			// it follows the drawable every frame like the position): a buffed object gone into the shroud, invisible or hidden by its container shows none
-			const bool hidden = d->presentedLook(presented.get(), m_shroudDrawn).hidden;
+			// lane VISUAL-2 r2: a TBuff shows only while its drawable is visible: TBuff + 0x44 starts as the drawable's + 0x441 (RW 0x4D136F) and is written
+			// with it every client frame (RW 0x6458C0 -> 0x67055A -> 0x670AF4 -> 0x764358): a buffed object gone into the shroud, invisible or hidden by its
+			// container shows none; nor does one another buff hides (RW 0x4D1CEC), nor one whose cell is not clear for the local player, fogged too (RW 0x4D1CFB ->
+			// 0x4D13F1): it has not the grace a drawable has
+			const bool hidden = d->presentedLook(presented.get(), m_shroudDrawn).hidden || (m_shroudDrawn && m_liveFX->shroudStatusAt(*d->getPosition()) != (int)FX_SHROUD_CLEAR);
 			dyn->set_instance_transform(inst->second, toTransform(kIdentity, *d->getPosition(), d->getInstanceScale()));
-			dyn->set_instance_opacity(inst->second, hidden ? 0.0f : b.opacity);
-			if (!hidden)
+			dyn->set_instance_opacity(inst->second, hidden ? 0.0f : b.shownOpacity());
+			if (!hidden && !b.suppressed)
 			{
 				++m_buffsDrawn;
 			}
