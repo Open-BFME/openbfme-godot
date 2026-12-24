@@ -7,7 +7,8 @@
 extends RefCounted
 
 const STEP := 1.35      # the next size up or down
-const CROWD := 3.5      # drops made per drop wanted: the box is up to STEP / 0.9 too large each way, so that many more fill it as densely
+const CROWD := 4.6      # drops made per drop wanted, so a box larger than the view wants is as dense. The most is 4.52: zoomed fully in, the snow box
+                        # rests one size up (1.35 times too wide both ways) and 2.48 times too high, as the wanted height falls further than the width
 const FADE_TIME := 0.18 # seconds out, and the same back in
 
 var span := 0.0         # the box's width

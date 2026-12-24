@@ -178,6 +178,20 @@ func _weather_box() -> void:
 	for i in 60:
 		box.step(2200.0, 560.0, Vector2.ZERO, 1.0 / 60.0)
 	check(box.fade == 1.0, "box: the drops come back")
+	# zooming all the way in and out again, with the sizes the three callers use: [box, lowest camera, width and height per camera height, highest]
+	for c in [[WeatherBox.new(560.0, 2200.0, 0.425, 560.0, 20.0), 140.0, 2.0, 0.85, 560.0, 20.0, 560.0, 2200.0],
+			[WeatherBox.new(600.0, 2400.0, 0.45, 600.0, 20.0), 150.0, 2.0, 0.9, 600.0, 20.0, 600.0, 2400.0],
+			[WeatherBox.new(700.0, 2600.0, 0.6 / 2.2, 450.0, 40.0), 150.0, 2.2, 0.6, 450.0, 40.0, 700.0, 2600.0]]:
+		var b: WeatherBox = c[0]
+		var worst := 0.0
+		for i in 6000:
+			var h: float = lerpf(c[1], 1300.0, 0.5 + 0.5 * cos(i * TAU / 3000.0))
+			var wide: float = clampf(h * c[2], c[6], c[7])
+			var top: float = minf(h * c[3], c[4])
+			b.step(wide, top, Vector2.ZERO, 1.0 / 60.0)
+			if b.fade == 1.0:
+				worst = maxf(worst, absf(b.crowd * WeatherBox.CROWD * wide * wide * (top + c[5]) / (b.span * b.span * (b.height + c[5])) - 1.0))
+		check(worst < 0.01, "box %d: as dense zoomed fully in as out (off by %.3f)" % [int(c[6]), worst])
 	var code: String = (load("res://shaders/weather_rain.gdshader") as Shader).code
 	check(not code.contains("t * w") and code.contains("drift"), "shader: no drop is placed by time * wind")
 
