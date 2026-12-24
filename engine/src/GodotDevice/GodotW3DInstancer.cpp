@@ -3,6 +3,7 @@
 #include "GodotDevice/GodotGammaComposite.h"
 #include "GodotDevice/GodotGlowEffect.h"
 #include "GodotDevice/GodotW3DInstancer.h"
+#include "GodotDevice/GodotShaderWarmup.h"
 
 #include <cstdio>
 
@@ -3722,6 +3723,69 @@ Dictionary W3DInstancer::get_stats() const
 	s["palette_material_binds"] = PaletteMaterialBinds; // cumulative w3d_palette bindings: one per material and palette texture
 	s["shadow_buffer_writes"] = ShadowBufferWrites; // cumulative ShadowMM->set_buffer uploads
 	return s;
+}
+
+void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, ShaderWarmup &out)
+{
+	if (!Assets || !Materials)
+	{
+		return;
+	}
+	std::set<std::string> meshes, added; // done already: "mesh|texture swaps|form", "shader key|vertex layout"
+	auto add = [&](const W3DShaderKey &key, const ShaderWarmup::Layout &layout, bool castsShadow) {
+		if (!added.insert(key.Id() + "|" + std::to_string(layout.id())).second) return;
+		Ref<ShaderMaterial> material;
+		material.instantiate();
+		material->set_shader(Materials->Get_Shader(key));
+		out.add(material, layout, ShaderWarmup::MULTI_CUSTOM, castsShadow);
+	};
+	for (const ShaderWarmupModel &model : models)
+	{
+		const RenderObjPrototype *proto = Assets->Create_Render_Obj(model.name, nullptr);
+		if (!proto) continue;
+		const std::string form = "|" + Texture_Swap_Suffix(model.swaps) + "|" + (model.colored ? "c" : "") + (model.occluder ? "o" : "") + (model.placement ? "p" : "");
+		Materials->Set_Texture_Swaps(model.swaps);
+		for (const RenderSubObject &sub : proto->SubObjects)
+		{
+			if (sub.Type != RenderSubObject::SUB_MESH || !sub.Mesh || !meshes.insert(AsciiStringUtil::lowered(sub.Name) + form).second) continue;
+			MeshRenderData data;
+			if (!Build_Mesh_Render_Data(*sub.Mesh, data, nullptr)) continue;
+			for (const MeshDrawSurface &surf : data.Surfaces)
+			{
+				if (surf.Kind == MATERIAL_CLASSIC && surf.State.NeverDraws) continue;
+				const int uv0 = surf.StageUVStream[0], uv1 = surf.StageUVStream[1];
+				ShaderWarmup::Layout layout; // the arrays build_mesh gives the surface
+				layout.normal = true;
+				layout.uv = uv0 >= 0 || uv1 >= 0;
+				layout.uv2 = uv1 >= 0 && uv0 >= 0 && uv1 != uv0;
+				layout.color = surf.HasDCG;
+				layout.tangent = !data.Tangent.empty() && data.Camera == MESH_CAMERA_NONE;
+				layout.custom = !data.Skin ? 0 : (data.DualBone ? 3 : 1);
+				const W3DShaderKey plain = Materials->Surface_Key(data, surf, *sub.Mesh, layout.uv2);
+				const bool opaque = plain.Blend == W3D_GODOT_BLEND_OPAQUE;
+				for (const bool baked : { false, true })
+				{
+					W3DShaderKey key = plain;
+					if (baked && (!model.colored || !key.HouseColor)) continue;
+					key.HouseColorBaked = baked;
+					add(key, layout, opaque);
+					if (model.placement)
+					{
+						W3DShaderKey ghost = key;
+						ghost.AlphaOverride = true;
+						add(ghost, layout, false);
+					}
+					if (opaque && key.DepthWrite && !key.DepthTestDisabled) // as ensure_occlusion_passes
+					{
+						W3DShaderKey pass = key;
+						pass.OcclusionPass = model.occluder ? W3D_OCCLUSION_PASS_MARK : W3D_OCCLUSION_PASS_COLOR;
+						add(pass, layout, false);
+					}
+				}
+			}
+		}
+	}
+	Materials->Set_Texture_Swaps({});
 }
 
 Dictionary W3DInstancer::probe_shaders(const Vector3 &origin)
