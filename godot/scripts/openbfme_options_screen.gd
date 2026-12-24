@@ -25,6 +25,8 @@
 ## greys out the main menu"; tests/opts1_test.gd checks the main menu's and Options.apt's buttons across every mode change).
 extends CanvasLayer
 
+const L10n := preload("res://scripts/l10n/l10n.gd")
+
 const DisplaySettings := preload("res://scripts/display_settings.gd")
 const TABS := ["Display", "Graphics", "Audio", "Camera", "Interface", "Online", "Performance", "Controls"]
 ## lane OPTS-5: the tab the menu shows first when the main menu's CUSTOM SETTINGS opened it
@@ -325,8 +327,11 @@ func reset_defaults() -> void:
 	_pending = DisplaySettings.new()
 	_apply_pending()
 	if game_options != null:
+		var christmas_before = _extras.get("OpenBFMEChristmasMod")
 		var uber_before = _extras.get(UBER_KEY)
 		_extras = game_options.defaults()
+		if not _christmas_locked().is_empty() and christmas_before != null:
+			_extras.OpenBFMEChristmasMod = christmas_before
 		if not _uber_locked().is_empty() and uber_before != null:
 			_extras[UBER_KEY] = uber_before # lane UBERJOIN-1: Reset does not change the mode inside a room either
 		if _menu:
@@ -351,6 +356,9 @@ func set_extra(key: String, value: String) -> void:
 		return
 	if key == UBER_KEY and not _uber_locked().is_empty():
 		printerr("GAME OPTIONS %s is locked: %s" % [key, _uber_locked()]) # lane UBERJOIN-1: refused by name, never applied
+		return
+	if key == "OpenBFMEChristmasMod" and not _christmas_locked().is_empty():
+		printerr("GAME OPTIONS ", _christmas_locked())
 		return
 	_extras[key] = value
 	_apply_extras()
@@ -583,6 +591,11 @@ func _extra_check(key: String, label: String, help: String) -> Dictionary:
 	return _check(key, label, str(_extras.get(key, "no")) == "yes", help)
 
 
+func _christmas_locked() -> String:
+	var host: Node = game_options.mod_host() if game_options != null and game_options.has_method("mod_host") else null
+	return host.option_locked("christmas") if host != null else ""
+
+
 ## lane OPTS-5: two columns: the original game's detail level and its custom settings (the Options screen's Graphics list and CUSTOM SETTINGS page) on
 ## the left, OpenBFME's renderer settings on the right ("beside them": the owner's layout)
 func _graphics_rows() -> Array:
@@ -600,7 +613,11 @@ func _graphics_rows() -> Array:
 		_extra_choice("OpenBFMEAnisotropic", "Anisotropic", ANISO_ITEMS, HELP.OpenBFMEAnisotropic),
 		_extra_choice("OpenBFMELook", "Look", LOOK_ITEMS, HELP.OpenBFMELook),
 		_extra_check("OpenBFMESoftParticles", "Soft particles", HELP.OpenBFMESoftParticles),
+		_extra_check("OpenBFMEChristmasMod", L10n.t("game.options.christmas"), L10n.t("game.options.christmas_help")),
 	]:
+		if r.key == "OpenBFMEChristmasMod" and not _christmas_locked().is_empty():
+			r["enabled"] = false
+			r["help"] = _christmas_locked()
 		r["column"] = 1
 		rows.append(r)
 	return _present(rows)

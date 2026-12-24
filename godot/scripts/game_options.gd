@@ -24,6 +24,8 @@ extends Node
 
 const DisplaySettings := preload("res://scripts/display_settings.gd") # lane OWNERFIX-1: TAA through its scaler
 const WeatherFX := preload("res://scripts/weather_fx.gd") # lane WEATHERFX-1
+# A virtual row shared with the launcher. It is never saved in Options.ini.
+const CHRISTMAS_KEY := "OpenBFMEChristmasMod"
 const PREFIX := "OpenBFME"
 const MENU_STYLE_KEY := "OpenBFMEMainMenuStyle"
 const MENU_STYLES := [["rotwk", "Rise of the Witch-king"], ["bfme2", "Battle for Middle-earth II"]]
@@ -35,6 +37,7 @@ const EXTRAS := {
 	"OpenBFMEAnisotropic": {"default": "16x", "choices": ["off", "2x", "4x", "8x", "16x"]},
 	"OpenBFMELook": {"default": "original", "choices": ["original", "enhanced"]},
 	"OpenBFMESoftParticles": {"default": "yes", "choices": ["yes", "no"]},
+	"OpenBFMEChristmasMod": {"default": "no", "choices": ["yes", "no"]},
 	"OpenBFMEUIScale": {"default": "100", "choices": ["100", "125", "150", "200"]},
 	"OpenBFMEFreeCamera": {"default": "no", "choices": ["yes", "no"]},
 	# lane ZOOM-1: the Max zoom-out, times retail's highest camera (TacticalCamera::setZoomOutFactor). The owner's default is 2.5 (2026-10-10: "by default
@@ -181,11 +184,19 @@ func current() -> Dictionary:
 	var out := {}
 	var found := PackedStringArray()
 	for key in EXTRAS:
-		out[key] = value_of(opts, key, found)
+		if key == CHRISTMAS_KEY:
+			var host := mod_host()
+			out[key] = "yes" if host != null and host.option_enabled("christmas") else "no"
+		else:
+			out[key] = value_of(opts, key, found)
 	for key in RETAIL_KEYS:
 		out[key] = value_of(opts, key, found)
 	problems = found
 	return out
+
+
+func mod_host() -> Node:
+	return game.get("_godot_mods") if game != null else null
 
 
 static func defaults() -> Dictionary:
@@ -205,19 +216,28 @@ func scroll_slider(text: String) -> int:
 	return 1 if v < 0 else mini(v, 100)
 
 
-## writes `values` into Options.ini (the shell's entries, then the file); a default extra is written too, so the file says what the player chose; an
-## empty value removes the entry (ScrollFactor's default is its absence)
+## Save the edited game values through the shell. The Christmas switch is
+## shared with the launcher and stored separately in enabled.txt.
 func commit(values: Dictionary) -> Dictionary:
 	if shell == null:
 		return {"ok": false, "error": "no shell"}
 	if values.has(MENU_STYLE_KEY) and not valid(MENU_STYLE_KEY, str(values[MENU_STYLE_KEY])):
 		return {"ok": false, "error": "Unknown main menu style: " + str(values[MENU_STYLE_KEY])}
 	for key in values:
+		if key == CHRISTMAS_KEY:
+			continue
 		if not shell.set_option(key, values[key]):
 			return {"ok": false, "error": "Options.ini cannot hold %s = %s" % [key, values[key]]}
 	var saved: Dictionary = shell.save_options()
 	if not saved.get("ok", false):
 		return saved
+	if values.has(CHRISTMAS_KEY):
+		var host := mod_host()
+		if host == null:
+			return {"ok": false, "error": "OpenBFME mod host unavailable"}
+		var problem: String = host.set_option_mod("christmas", values[CHRISTMAS_KEY] == "yes")
+		if not problem.is_empty():
+			return {"ok": false, "error": problem}
 	# lane MENUSTYLE-1: the new style takes effect at the next clean main menu (game.gd reboots the shell with its presentation source)
 	if values.has(MENU_STYLE_KEY) and game != null:
 		game.request_menu_style(str(values[MENU_STYLE_KEY]))
@@ -256,6 +276,7 @@ func apply_global(values: Dictionary) -> PackedStringArray:
 	done.append("anisotropic " + values.OpenBFMEAnisotropic)
 	apply_look(values.OpenBFMELook)
 	done.append("look " + values.OpenBFMELook)
+	done.append("christmas " + values.OpenBFMEChristmasMod)
 	ProjectSettings.set_setting("openbfme/rendering/soft_particles", values.OpenBFMESoftParticles == "yes")
 	var master := AudioServer.get_bus_index("Master")
 	AudioServer.set_bus_volume_db(master, linear_to_db(values.OpenBFMEMasterVolume.to_int() / 100.0) if values.OpenBFMEMasterVolume.to_int() > 0 else -80.0)
@@ -405,6 +426,9 @@ func apply_detail() -> Dictionary:
 	var wfx = game.get("_weather_fx") if game != null else null
 	if wfx != null and is_instance_valid(wfx):
 		wfx.detail = weather_fx_detail() # lane WEATHERFX-1
+	var gmods = game.get("_godot_mods") if game != null else null
+	if gmods != null and is_instance_valid(gmods) and gmods.has_method("set_detail"):
+		gmods.set_detail(weather_fx_detail())
 	# lane GLOW-1 (S-5231): EffectsLOD VeryLow / Low draw neither the map's colour grade nor the glow (RW 0x48789F)
 	if _world != null and _world.has_method("set_effects_lod"):
 		_world.set_effects_lod(int(_detail.effects_lod))

@@ -718,8 +718,15 @@ PINNED_GAME_ICONS = {
         "8a9c65f2799985c024f5d632b1c450420b202096bb6a5d32ca9d674bded99462",
 }
 
+# The original sleigh is kept as raw GLB in every export. Only this one
+# model from the Christmas artwork (gen_decor.py) is loaded by the game.
+CHRISTMAS_SLEIGH = "openbfme-mods/christmas/santa_sleigh.glb"
+CHRISTMAS_SHA256 = "9f83a040f57eab40b469d49edf9a8256421299471a68f6d27c8e84012d21dd8e"
+
 # the Godot resource types of this project a pack may hold (godot/export_presets.cfg exports scripts as text), each with its format check
 PCK_RULES = [
+    (re.compile(re.escape(CHRISTMAS_SLEIGH) + r"\Z"), "sleigh"),
+    (re.compile(r"^openbfme-mods/christmas/(?:christmas_(?:mod|asset_loader|audio|menu_theme|weather)\.gd|openbfme-mod\.json)\Z"), "text"),
     *((re.compile(re.escape(path) + r"\Z"), "brand") for path in PINNED_GAME_BRANDING),
     *((re.compile(re.escape(path) + r"\Z"), "icon") for path in PINNED_GAME_ICONS),
     (re.compile(r"^\.godot/exported/\d+/export-[0-9a-f]{32}-[\w.-]+\.scn$"), "rsrc"),
@@ -1046,6 +1053,8 @@ def pck_release_problems(
         if rule is None:
             problems.append(f"{where}: not a resource type this project exports")
             continue
+        if rule == "sleigh" and hashlib.sha256(content).hexdigest() != CHRISTMAS_SHA256:
+            problems.append(f"{where}: not the hash-pinned Christmas model")
         if rule == "brand" and hashlib.sha256(content).hexdigest() != PINNED_GAME_BRANDING[path]:
             problems.append(f"{where}: not the hash-pinned owner artwork resource")
         if rule == "icon" and hashlib.sha256(content).hexdigest() != PINNED_GAME_ICONS[path]:

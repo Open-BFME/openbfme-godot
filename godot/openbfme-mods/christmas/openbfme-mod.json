@@ -1,0 +1,18 @@
+{
+  "format": "openbfme.mod 1",
+  "id": "christmas",
+  "name": "Middle-earth Christmas",
+  "version": "1.0.0",
+  "author": "OpenBFME",
+  "scope": "presentation",
+  "description": "Festive units, buildings and trees, falling snow, a winter menu, carols and sleigh flybys. Other players can play without this mod.",
+  "entry": "christmas_mod.gd",
+  "models": {
+    "santa_sleigh": "santa_sleigh.glb"
+  },
+  "editions": [
+    "rotwk",
+    "bfme2"
+  ],
+  "model_pack": true
+}

@@ -100,6 +100,7 @@ func start(name: String, diff: int) -> void:
 	# The menu itself leaves the music alone for the two campaign commands (RW 0x91B43C / 0x91B441 skip RW 0x75D9B1 for 0xD / 0xE). In retail the
 	# transition covers the stop before any movie opens; the port has no transition (S-3303), so the music stops at once (review r1: a fade left the
 	# shell voice playing under the narration for its two seconds)
+	game._godot_mods.exit_menu()
 	var was := str(game._audio.get_music_track())
 	game._audio.stop_music(false)
 	print("CAMPAIGN shell music stopped (RW 0x91BCD2 -> RW 0x75D9B1): '%s' before, '%s' now" % [was, game._audio.get_music_track()])
@@ -528,7 +529,6 @@ func _to_main_menu() -> void:
 		game._shell.tick(0.033)
 	game._shell_back_from_game() # lane CAMP-2
 	game._shell.shell_push("MainMenu.apt")
-	game._audio.play_shell_music(false)
 	game._menu_revealed = false
 	game._frames = 0
 	game._state = game.State.MENU

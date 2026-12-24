@@ -105,6 +105,8 @@ const NewsScreen := preload("res://scripts/ui/news_screen.gd")
 const MultiplayerScreen := preload("res://scripts/ui/multiplayer_screen.gd")
 const ModsScreen := preload("res://scripts/ui/mods_screen.gd")
 const AssetPacks := preload("res://scripts/core/asset_packs.gd") # lane SDK-1
+const OpenBFMEMods := preload("res://scripts/core/openbfme_mods.gd")
+const ChristmasPatch := preload("res://scripts/core/christmas_patch.gd")
 const GamesScreen := preload("res://scripts/ui/games_screen.gd")
 const SettingsScreen := preload("res://scripts/ui/settings_screen.gd")
 const MessagePanel := preload("res://scripts/ui/message_panel.gd")
@@ -125,7 +127,8 @@ const L10n := preload("res://scripts/l10n/l10n.gd")  # lane L10N-1: the launcher
 const CLI_ACTIONS := ["--update", "--install=", "--select=", "--self-update", "--check-game-files", "--channel=", "--list", "--play", "--version", "--free-camera=",
 	"--game=", "--aio=", "--aio-install=", "--auto-update=", "--online-count=", "--open-url", "--lobby=", "--register-url-handler", "--game-start=",
 	"--install-desktop-entry", "--mods-list", "--mods-list=", "--mod-get=", "--mod-use=", "--mod-remove=", "--mod-args", "--replay-association=",
-	"--asset-packs", "--asset-pack-on=", "--asset-pack-off="]
+	"--asset-packs", "--asset-pack-on=", "--asset-pack-off=",
+	"--openbfme-mods", "--openbfme-mod-get=christmas", "--openbfme-mod-on=", "--openbfme-mod-off="]
 const UrlHandler := preload("res://scripts/core/url_handler.gd")
 const DesktopEntry := preload("res://scripts/core/desktop_entry.gd") # lane OWNERFIX-3
 # the test options (honoured only by a development run or a test package); ONLINE-2 r2: also the only arguments allowed before --open-url there
@@ -751,6 +754,29 @@ func _run_mods_cli(args: PackedStringArray, code: int) -> int:
 				ModInstall.size_text(int(p.bytes))])
 			for why in p.problems:
 				Log.line("LAUNCHER ASSET PACK %s problem: %s" % [p.name, why])
+	if "--openbfme-mod-get=christmas" in args:
+		var r := ChristmasPatch.new(updater).install()
+		if r.ok:
+			Log.line("LAUNCHER CHRISTMAS installed and on")
+		else:
+			Log.line("LAUNCHER CHRISTMAS not installed: " + r.error)
+			code = 1
+	for a in args:
+		if a.begins_with("--openbfme-mod-on=") or a.begins_with("--openbfme-mod-off="):
+			var on := a.begins_with("--openbfme-mod-on=")
+			var why := OpenBFMEMods.set_enabled(a.get_slice("=", 1), on)
+			if why != "":
+				Log.line("LAUNCHER OPENBFME MODS cannot turn it %s: %s" % ["on" if on else "off", why])
+				code = 1
+	if "--openbfme-mods" in args:
+		var obm := OpenBFMEMods.list()
+		Log.line("LAUNCHER OPENBFME MODS %d in %s" % [obm.size(), OpenBFMEMods.root()])
+		for m in obm:
+			Log.line("LAUNCHER OPENBFME MOD %s | %s | %s | %s %s" % [m.id, "on" if m.enabled else "off", m.get("scope", ""), m.name, m.get("version", "")])
+			if m.get("model_pack", false):
+				Log.line("LAUNCHER OPENBFME MOD %s models: %d" % [m.id, m.models])
+			for why in m.problems:
+				Log.line("LAUNCHER OPENBFME MOD %s problem: %s" % [m.id, why])
 	if "--mod-args" in args:
 		var ga := updater.game_arguments()
 		Log.line("LAUNCHER game arguments: " + (" ".join(ga.args) if ga.ok else "none, the game is not started: " + ga.error))
@@ -1214,6 +1240,19 @@ func _build_ui() -> void:
 		var why := Paths.show_in_file_manager(dir) if dir != "" else "it cannot be made"
 		if why != "":
 			Log.line("LAUNCHER ASSET PACKS cannot open the folder %s: %s" % [AssetPacks.root(), why]))
+	_mods.openbfme_mod_toggled.connect(func(id: String, on: bool) -> void:
+		var why := OpenBFMEMods.set_enabled(id, on)
+		if why.is_empty():
+			Log.line("LAUNCHER OPENBFME MOD %s turned %s" % [id, "on" if on else "off"])
+		else:
+			Log.line("LAUNCHER OPENBFME MOD %s problem: %s" % [id, why])
+		_refresh_presentation_mods())
+	_mods.openbfme_download.connect(_start_christmas)
+	_mods.open_openbfme_mods.connect(func() -> void:
+		var dir := OpenBFMEMods.ensure_root()
+		var why := Paths.show_in_file_manager(dir) if dir != "" else "it cannot be made"
+		if why != "":
+			Log.line("LAUNCHER OPENBFME MODS cannot open the folder %s: %s" % [OpenBFMEMods.root(), why]))
 	_games_screen = GamesScreen.new()
 	_games_screen.download.connect(_start_aio)
 	_games_screen.forget_folders.connect(_on_forget_folders)
@@ -1229,6 +1268,7 @@ func _build_ui() -> void:
 	_settings.display_changed.connect(_on_display_changed)
 	_settings.display_refresh_requested.connect(_refresh_display)
 	get_window().focus_entered.connect(_refresh_display)
+	get_window().focus_entered.connect(_refresh_presentation_mods)
 	_settings.auto_update_toggled.connect(_on_auto_update)
 	_settings.aio_toggled.connect(_on_aio_toggled)
 	_settings.show_online_count_toggled.connect(_on_online_count_toggled)
@@ -1374,6 +1414,8 @@ func _build_ui() -> void:
 
 
 func _show_screen(key: String) -> void:
+	if key == "mods":
+		_refresh_presentation_mods()
 	_screen = key
 	for k in _screens:
 		_screens[k].visible = k == key
@@ -1676,6 +1718,8 @@ func _on_pause() -> void:
 		_start_aio(_aio_target, true)
 	elif _paused == "mod":
 		_start_mod(_mod_job[0], _mod_job[1])
+	elif _paused == "christmas":
+		_start_christmas()
 	elif _paused == "game":
 		_start_job(_job_install.bind(_paused_release, _paused_pick), "install", String(_paused_release.get("tag", "")))
 	elif _paused == "launcher":
@@ -1699,6 +1743,9 @@ func _on_cancel() -> void:
 	elif _paused == "mod":
 		_set_status(L10n.t("launcher.main.mod_cancelled"))
 		_refresh_mods()
+	elif _paused == "christmas":
+		_remove_partials([ChristmasPatch.ASSET.name])
+		_set_status(L10n.t("launcher.christmas.cancelled"))
 	elif _paused in ["game", "launcher"]:
 		_remove_partials(_paused_assets)
 		_set_status(L10n.t("launcher.main.launcher_cancelled" if _paused == "launcher" else "launcher.main.update_cancelled"))
@@ -1800,7 +1847,7 @@ func _busy() -> bool:
 func _play_blocked() -> bool:
 	# MACFIX-1 (issue #46): the running job first; the update lock's state is a process start (the bundle swap helper)
 	# lane MODS-3: also while a mod downloads (its folder is half old, half new until the download is checked)
-	if _busy() and (_job_kind in ["aio", "mod", "verify-files", "repair-files"] or (_job_target != "" and _job_target == _pv)):
+	if _busy() and (_job_kind in ["aio", "mod", "christmas", "verify-files", "repair-files"] or (_job_target != "" and _job_target == _pv)):
 		return true
 	return updater.macos_updates_enabled() and (updater.macos_transaction or MacOSUpdate.transaction_locked(updater))
 
@@ -1831,8 +1878,8 @@ func _set_buttons() -> void:
 	if _games_screen.offer_bfme1 != (aio.choice == AioInstall.BFME1):
 		_games_screen.set_offer(aio.choice == AioInstall.BFME1, aio.total_size() / 1e9, aio.chosen())
 	_games_screen.set_download_state(aio_running, _paused == "aio", busy and not aio_running, aio.enabled())
-	var mod_running := busy and _job_kind == "mod"
-	_mods.set_state(mod_running, _paused == "mod", busy and not mod_running)
+	var mod_running := busy and _job_kind in ["mod", "christmas"]
+	_mods.set_state(mod_running, _paused in ["mod", "christmas"], busy and not mod_running)
 
 
 func _start_job(job: Callable, kind: String, target := "") -> void:
@@ -1968,7 +2015,7 @@ func _on_progress(text: String, done: int, total: int) -> void:
 		_bar_label.text = _meter.text(done, total)
 		if _job_kind == "aio":
 			_games_screen.set_progress(_bar_title.text + "  ·  " + _bar_label.text, done, total)
-		elif _job_kind == "mod":
+		elif _job_kind in ["mod", "christmas"]:
 			_mods.set_progress(_bar_title.text + "  ·  " + _bar_label.text, done, total)
 		elif _job_kind in ["check", "install"] and _is_downloading(text) and _update_state != "updating":
 			var m := RegEx.create_from_string("-(v\\d+\\.\\d+\\.\\d+(?:-(?:alpha|nightly|preview)\\.\\d+)?)-").search(text)
@@ -2187,10 +2234,15 @@ func _after_aio(r: Dictionary) -> void:
 # ---- mods (lane MODS-3) ------------------------------------------------------------------------------------------------------------------
 
 ## the Mods screen's installed mods, the pick, the unfinished downloads, and the cached list (no network)
+func _refresh_presentation_mods() -> void:
+	_mods.set_openbfme_mods(OpenBFMEMods.list())
+
+
 func _refresh_mods() -> void:
 	if _demo != "":
 		return
 	_mods.set_installed(mods.installed(), mods.active(), mods.partials())
+	_refresh_presentation_mods()
 	_mods.set_asset_packs(AssetPacks.list()) # lane SDK-1
 	if _mods._view.is_empty():
 		var c := mods.cached()
@@ -2261,6 +2313,30 @@ func _after_mod(r: Dictionary, guid: String, enhancements: Array) -> void:
 			_paused = "mod"   # a broken transfer can be resumed
 		_finish(L10n.t("launcher.main.mod_not_installed_status", {"error": r.error}))
 		_message.show_error(L10n.t("launcher.main.mod_not_installed_title"), r.error, _about())
+	_refresh_mods()
+
+
+## The Christmas models: download the patch, build them from the game files, turn the mod on
+func _start_christmas() -> void:
+	_start_job(_job_christmas, "christmas")
+
+
+func _job_christmas() -> void:
+	_after_christmas.call_deferred(ChristmasPatch.new(updater).install())
+
+
+func _after_christmas(r: Dictionary) -> void:
+	if r.ok:
+		_finish(L10n.t("launcher.christmas.installed"))
+	elif r.kind == "stopped" and _stop == "pause":
+		_paused = "christmas"
+		_finish(r.error)
+	elif r.kind == "stopped":
+		_remove_partials([ChristmasPatch.ASSET.name])
+		_finish(L10n.t("launcher.christmas.cancelled"))
+	else:
+		_finish(L10n.t("launcher.christmas.failed", {"error": r.error}))
+		_message.show_error(L10n.t("launcher.christmas.failed_title"), r.error, _about())
 	_refresh_mods()
 
 
