@@ -718,7 +718,7 @@ TEST_CASE("uberjoin1: the lobby client reads and sends a room's performance mode
 		CHECK_MESSAGE(c.games()[0].mode == SimulationProfile::Uber, bad << ": the list is unchanged"); // a refused answer changes nothing
 	}
 	CHECK(performanceModeSwitchPrompt(SimulationProfile::Faithful) ==
-		u"This game uses Normal performance mode. Switch to Normal mode and join? (Your setting changes back after the game.)");
+		u"This game uses Original mode. Switch to Original mode and join? (Your setting changes back after the game.)");
 	// the profile switch: its mode and digest together; a bad digest is refused by name
 	std::string why;
 	const std::string uberDigest = "fedcba9876543210fedcba9876543210";
@@ -772,7 +772,7 @@ TEST_CASE("uberjoin1: the lobby client reads and sends a room's performance mode
 	rs = h.takeRequests();
 	REQUIRE(rs.size() == 1);
 	CHECK(rs[0].body.find(",\"mode\":\"normal\",\"hostSlot\":0") != std::string::npos);
-	// a view with no "mode" is a Normal room
+	// a view with no "mode" is an Original room
 	OnlineLobbyClient o(clientOptions(4, 4));
 	signedIn(o);
 	o.joinGame("0123456789abcdef", "");
@@ -4348,7 +4348,7 @@ struct FakeModeWorld
 
 // lane UBERJOIN-1 (S-4860): the online screens: a game's mode in the list, the Yes / No box on a join in the other mode, Yes switches and joins,
 // No stays in the list, the room shows its mode, leaving puts the player's own mode back
-TEST_CASE("uberjoin1 retail: the server browser tags an Uber game; Join from Normal asks Yes / No: No stays, Yes switches and joins, leaving restores")
+TEST_CASE("uberjoin1 retail: the server browser tags an Enhanced game; Join from Original asks Yes / No: No stays, Yes switches and joins, leaving restores")
 {
 	ONLINE4_REQUIRE_NODE();
 	OPENBFME_REQUIRE_START(s);
@@ -4366,13 +4366,13 @@ TEST_CASE("uberjoin1 retail: the server browser tags an Uber game; Join from Nor
 	REQUIRE(host.clickWhenShown("CreateGamePopup.Accept"));
 	REQUIRE_MESSAGE(runUntil({ &host }, [&] { return host.client.inGame() && host.sh->openPlayState() == 6; }), host.notes());
 	CHECK(host.client.gameMode() == SimulationProfile::Uber);
-	CHECK(std::find(host.sh->chatLines().begin(), host.sh->chatLines().end(), "This room uses Uber performance mode.") != host.sh->chatLines().end());
+	CHECK(std::find(host.sh->chatLines().begin(), host.sh->chatLines().end(), "This room uses Enhanced mode.") != host.sh->chatLines().end());
 	signInAndOpenPlay(join, u"Joiner");
 	REQUIRE_MESSAGE(runUntil({ &host, &join }, [&] { return join.sh->gameRows().size() == 1; }), join.notes());
 	const std::string uberRow = join.sh->gameRows()[0];
 	CHECK(uberRow.rfind("|uber") == uberRow.size() - 5);
-	CHECK(listText(join.sh->gameList(), 0, 3).find("  - UBER") != std::string::npos);
-	const std::string prompt = "mode-switch|This game uses Uber performance mode. Switch to Uber mode and join? (Your setting changes back after the game.)";
+	CHECK(listText(join.sh->gameList(), 0, 3).find("  - ENHANCED") != std::string::npos);
+	const std::string prompt = "mode-switch|This game uses Enhanced mode. Switch to Enhanced mode and join? (Your setting changes back after the game.)";
 	// Join -> the box; nothing is sent and nothing switched until the player answers
 	GadgetListBoxSetSelected(join.sh->gameList(), 0);
 	REQUIRE(join.clickWhenShown("Main.Controls.JoinGame"));
@@ -4405,7 +4405,7 @@ TEST_CASE("uberjoin1 retail: the server browser tags an Uber game; Join from Nor
 	CHECK(join.client.profile() == SimulationProfile::Uber);
 	CHECK(join.client.gameMode() == SimulationProfile::Uber);
 	CHECK(join.sh->boxesShown().size() == 2); // no error box
-	CHECK(std::find(join.sh->chatLines().begin(), join.sh->chatLines().end(), "This room uses Uber performance mode.") != join.sh->chatLines().end());
+	CHECK(std::find(join.sh->chatLines().begin(), join.sh->chatLines().end(), "This room uses Enhanced mode.") != join.sh->chatLines().end());
 	// leaving the room: the player's own mode again, in the world and in the client
 	const int restoresBefore = joinWorld.restores;
 	REQUIRE(join.fx.wm->invokeCallback("AptOnline::CustomMatch::Cancel", ""));
@@ -4423,7 +4423,7 @@ TEST_CASE("uberjoin1 retail: the server browser tags an Uber game; Join from Nor
 	join.dismissBox("Yes");
 	join.tick(20);
 	REQUIRE(join.sh->boxesShown().size() == 4);
-	CHECK(join.sh->boxesShown()[3] == "mode-switch-failed|The performance mode could not be switched: " + joinWorld.refuse);
+	CHECK(join.sh->boxesShown()[3] == "mode-switch-failed|The game mode could not be switched: " + joinWorld.refuse);
 	CHECK_FALSE(join.client.inGame());
 	CHECK(join.client.profile() == SimulationProfile::Faithful);
 	// a refused rejoin / watch after a switch (the game is not running: the lobby refuses the spectator START): the setting is back, the refusal is told

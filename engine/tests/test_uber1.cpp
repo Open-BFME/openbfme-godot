@@ -438,22 +438,22 @@ TEST_CASE("uber1: a replay carries the Uber profile in its identity and its game
 	CHECK(mismatch.find("profile uber") != std::string::npos);
 }
 
-TEST_CASE("uber1: the OpenBFME option OpenBFMEUberPerformance picks the simulation profile (absent or no: Faithful) and the load screen names the mode")
+TEST_CASE("uber1: the option OpenBFMEMode picks the simulation profile (absent or original: Faithful) and the load screen names the mode")
 {
 	OptionPreferences o;
 	CHECK(o.simulationProfile() == SimulationProfile::Faithful);
-	o.parse("OpenBFMEUberPerformance = yes\r\n");
+	o.parse("OpenBFMEMode = enhanced\r\n");
 	CHECK(o.simulationProfile() == SimulationProfile::Uber);
-	o.parse("OpenBFMEUberPerformance = no\r\n");
+	o.parse("OpenBFMEMode = original\r\n");
 	CHECK(o.simulationProfile() == SimulationProfile::Faithful);
-	CHECK(std::string(OptionPreferences::kUberPerformance).rfind(OptionPreferences::kOpenBFMEPrefix, 0) == 0); // an OpenBFME key carries the prefix
+	CHECK(std::string(OptionPreferences::kMode).rfind(OptionPreferences::kOpenBFMEPrefix, 0) == 0); // an OpenBFME key carries the prefix
 	SkirmishGameInfo g;
 	g.slots[0].state = SLOT_PLAYER;
 	g.simulationProfile = SimulationProfile::Uber;
 	EmptySetup setup;
-	CHECK(makeLoadScreenInfo(g, setup, nullptr).rulesSummary == u"Uber performance mode");
+	CHECK(makeLoadScreenInfo(g, setup, nullptr).rulesSummary == u"Enhanced mode");
 	g.legendaryHeroes = 4;
-	CHECK(makeLoadScreenInfo(g, setup, nullptr).rulesSummary.find(u"; Uber performance mode") != std::u16string::npos);
+	CHECK(makeLoadScreenInfo(g, setup, nullptr).rulesSummary.find(u"; Enhanced mode") != std::u16string::npos);
 	g.legendaryHeroes = LegendaryHeroes::kOff;
 	g.simulationProfile = SimulationProfile::Faithful;
 	CHECK(makeLoadScreenInfo(g, setup, nullptr).rulesSummary.empty());

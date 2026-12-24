@@ -36,7 +36,7 @@ const W_CLOUDY := 1
 const W_RAINY := 2
 const W_CLOUDYRAINY := 3
 
-## true while Options "Look" is "enhanced" (game_options.gd apply_look); the effects follow it at the next frame
+## true while the Enhanced mode's picture is on (game_options.gd apply_look); the effects follow it at the next frame
 static var look_enhanced := false
 ## Optional floor for wfx_snow contributed by presentation-only Godot seasonal mods (e.g. ChristmasMod); 0 when none is active.
 static var external_snow_cover := 0.0

@@ -464,7 +464,7 @@ TEST_CASE("uberjoin1 retail: the LAN list tags an Uber game; Join from Normal as
 	REQUIRE(run([&] { return hs->state() == 1 && js->state() == 1; }));
 	CHECK(host.wm->invokeCallback("AptLanLobby::OnCreateGameBttn", ""));
 	REQUIRE(run([&] { return hs->state() == 4; }));
-	CHECK(std::find(hs->chatLines().begin(), hs->chatLines().end(), "This room uses Uber performance mode.") != hs->chatLines().end());
+	CHECK(std::find(hs->chatLines().begin(), hs->chatLines().end(), "This room uses Enhanced mode.") != hs->chatLines().end());
 	REQUIRE(run([&] { return js->gameRows().size() == 1; }));
 	const std::string row = js->gameRows()[0];
 	CHECK(row.rfind("|uber") == row.size() - 5);
@@ -523,11 +523,11 @@ TEST_CASE("uberjoin1 retail: the LAN list tags an Uber game; Join from Normal as
 	// the cells sit under the movie's headers Status, Game Name, Map, Players, Ping (they once stood one column off: the name under Status); an empty cell holds a space
 	REQUIRE(js->gamesList());
 	CHECK(GadgetListBoxGetText(js->gamesList(), 0, 0) == u" ");
-	CHECK(GadgetListBoxGetText(js->gamesList(), 0, 1) == u"Host  - UBER");
+	CHECK(GadgetListBoxGetText(js->gamesList(), 0, 1) == u"Host  - ENHANCED");
 	CHECK(GadgetListBoxGetText(js->gamesList(), 0, 2) == u"map mp adorn river");
 	CHECK(GadgetListBoxGetText(js->gamesList(), 0, 3) == u"1/8");
 	CHECK(GadgetListBoxGetText(js->gamesList(), 0, 4) == u" ");
-	const std::string prompt = "mode-switch|This game uses Uber performance mode. Switch to Uber mode and join? (Your setting changes back after the game.)";
+	const std::string prompt = "mode-switch|This game uses Enhanced mode. Switch to Enhanced mode and join? (Your setting changes back after the game.)";
 	// Join: the box asks; nothing switched, nothing sent
 	REQUIRE(js->gamesList());
 	GadgetListBoxSetSelected(js->gamesList(), 0);
@@ -556,7 +556,7 @@ TEST_CASE("uberjoin1 retail: the LAN list tags an Uber game; Join from Normal as
 	CHECK(current == SimulationProfile::Uber);
 	CHECK(joinLan->profile().simulationProfile() == SimulationProfile::Uber);
 	CHECK(js->boxesShown().size() == 2);
-	CHECK(std::find(js->chatLines().begin(), js->chatLines().end(), "This room uses Uber performance mode.") != js->chatLines().end());
+	CHECK(std::find(js->chatLines().begin(), js->chatLines().end(), "This room uses Enhanced mode.") != js->chatLines().end());
 	// leaving: the player's own mode again
 	const int restoresBefore = restores;
 	CHECK(join.wm->invokeCallback("AptLanLobby::OnCancelBttn", ""));
@@ -572,7 +572,7 @@ TEST_CASE("uberjoin1 retail: the LAN list tags an Uber game; Join from Normal as
 	REQUIRE(run([&] { return js->boxesShown().size() == 3; }));
 	join.wm->fscommand("_level" + std::to_string(js->messageBox()->level()) + ".MessageBox_OnButtonYes", "");
 	REQUIRE(run([&] { return js->boxesShown().size() == 4; }));
-	CHECK(js->boxesShown()[3] == "mode-switch-failed|The performance mode could not be switched: " + refuse);
+	CHECK(js->boxesShown()[3] == "mode-switch-failed|The game mode could not be switched: " + refuse);
 	CHECK(!joinLan->currentGame());
 	CHECK(joinLan->profile().simulationProfile() == SimulationProfile::Faithful);
 }
@@ -710,7 +710,7 @@ TEST_CASE("uberjoin1: sorted LAN list maps display rows to the advertised game f
 	GadgetListBoxSetSelected(screen->gamesList(), 0);
 	CHECK(wm.invokeCallback("AptLanLobby::OnJoinGameBttn", ""));
 	REQUIRE(pump([&] { return screen->boxesShown().size() == 1; }));
-	CHECK(screen->boxesShown()[0].find("mode-switch|This game uses Uber performance mode.") == 0);
+	CHECK(screen->boxesShown()[0].find("mode-switch|This game uses Enhanced mode.") == 0);
 	REQUIRE(screen->messageBox() != nullptr);
 	wm.fscommand("_level" + std::to_string(screen->messageBox()->level()) + ".MessageBox_OnButtonYes", "");
 	REQUIRE(pump([&] { return screen->state() == 4 && hostUber->currentGame()->info.slots[1].isHuman(); }));

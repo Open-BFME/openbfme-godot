@@ -13,6 +13,7 @@
 #include <godot_cpp/classes/decal.hpp>
 #include "GodotDevice/GodotShaderBudget.h"
 #include "Common/MD5.h"
+#include "GameClient/GUI/ProfileSwitch.h"
 #include "GameClient/ObjectShadow.h"
 #include "GameClient/InGameChat.h"
 
@@ -415,6 +416,7 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("caster_observe", "player", "team"), &GameWorld::caster_observe, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("lan_open", "options"), &GameWorld::lan_open); // lane MP-2
 	ClassDB::bind_method(D_METHOD("set_simulation_profile", "name"), &GameWorld::set_simulation_profile); // lane UBER-1
+	ClassDB::bind_method(D_METHOD("running_simulation_profile"), &GameWorld::running_simulation_profile);
 	ClassDB::bind_method(D_METHOD("simulation_profile"), &GameWorld::simulation_profile);                 // lane UBER-1
 	ClassDB::bind_method(D_METHOD("restore_simulation_profile"), &GameWorld::restore_simulation_profile); // lane UBERJOIN-1
 	ClassDB::bind_method(D_METHOD("profile_switched"), &GameWorld::profile_switched);                     // lane UBERJOIN-1
@@ -1133,8 +1135,8 @@ Dictionary GameWorld::prepare_new_game(const Dictionary &message)
 	if (in.game.simulationProfile != m_choice.current)
 	{
 		// lane UBER-1: the game's profile is the setup's (the player's option or the LAN host's); this world runs and records another: refused, never mixed
-		errors.push_back(toGodot(std::string("the game's simulation profile is ") + simulationProfileName(in.game.simulationProfile) + ", this player's is " +
-			simulationProfileName(m_choice.current) + " (the OpenBFME option Uber performance mode)"));
+		errors.push_back(toGodot(std::string("the game's mode is ") + performanceModeName(in.game.simulationProfile) + ", this player's is " +
+			performanceModeName(m_choice.current) + " (Options > Mode)"));
 		return result;
 	}
 	auto start = std::make_unique<NewGameStart>(RandomAlgorithm::ZH_CarryChain);
@@ -1179,8 +1181,8 @@ Dictionary GameWorld::start_new_game(const Dictionary &options)
 		// lane UBER-1 (review): the profile changed between prepare and start (set_simulation_profile in between): the prepared game is not started
 		Dictionary report;
 		Array errors;
-		errors.push_back(toGodot(std::string("the prepared game runs the simulation profile ") + simulationProfileName(m_start->message.game.simulationProfile) +
-			", this player now runs " + simulationProfileName(m_choice.current)));
+		errors.push_back(toGodot(std::string("the prepared game's mode is ") + performanceModeName(m_start->message.game.simulationProfile) +
+			", this player's is now " + performanceModeName(m_choice.current)));
 		report["errors"] = errors;
 		report["ok"] = false;
 		return report;
@@ -1254,6 +1256,7 @@ Dictionary GameWorld::start_new_game(const Dictionary &options)
 Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String &map_name, const Dictionary &options, const Callable &progress, bool withTerrain)
 {
 	const auto worldContext = m_world ? m_world->enterContext() : nullptr; // this world's stores and audio validator while it runs (several worlds may live)
+	const double loadStartMs = nowMs();
 	Dictionary report;
 	Array errors, stops;
 	Dictionary timings;
@@ -1460,6 +1463,18 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	refresh_views(0.0);
 	dyn->update_now();
 	timings["live_layer_ms"] = timing::elapsedMs(t0);
+	const Dictionary warmed = warm_shaders(*dyn, [&]() {
+		if (progress.is_valid())
+		{
+			emit(97); // the loading screen draws a frame
+		}
+		else
+		{
+			RenderingServer::get_singleton()->force_draw(true, 0.0);
+		}
+	}, loadStartMs);
+	report["shader_warmup"] = warmed;
+	timings["shader_warmup_ms"] = warmed["ms"];
 	emit(98);
 
 	// ---- the report ------------------------------------------------------------------------------------------------------
@@ -3101,6 +3116,24 @@ Dictionary GameWorld::get_live_report() const
 	return d;
 }
 
+Ref<Shader> GameWorld::streakShader(bool additive)
+{
+	Ref<Shader> &shader = m_streakShader[additive ? 1 : 0];
+	if (shader.is_null())
+	{
+		shader.instantiate();
+		const String code = String("shader_type spatial;\nrender_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, ")
+			+ (additive ? "blend_add" : "blend_mix")
+			+ ";\nuniform sampler2D tex : hint_default_white, filter_linear_mipmap, repeat_disable;\n"
+			  "void fragment() {\n\tvec4 t = texture(tex, UV) * COLOR;\n"
+			  "\tALBEDO = clamp(t.rgb, 0.0, 1.0);\n" // RENDER-3 (S-831): the gamma-space transparent pass takes the gamma value
+			+ String(additive ? "\tALPHA = 1.0;\n}\n" // PROJ-2: DAT 0xD9B2E4 is SRCBLEND ONE / DSTBLEND ONE: the texture's alpha does not weigh the sum
+							  : "\tALPHA = t.a;\n}\n"); // DAT 0xD9B2F0: SRC_ALPHA / INV_SRC_ALPHA
+		SetShaderCode(shader.ptr(), code, additive ? "W3D streak additive" : "W3D streak alpha");
+	}
+	return shader;
+}
+
 void GameWorld::refresh_streaks(bool record)
 {
 	if (!m_game)
@@ -3229,21 +3262,8 @@ void GameWorld::refresh_streaks(bool record)
 		if (mat.is_null())
 		{
 			++m_lastNewStreakMaterials;
-			const int add = data0.m_additive ? 1 : 0;
-			if (m_streakShader[add].is_null())
-			{
-				m_streakShader[add].instantiate();
-				const String streakCode = String("shader_type spatial;\nrender_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, ")
-					+ (add ? "blend_add" : "blend_mix")
-					+ ";\nuniform sampler2D tex : hint_default_white, filter_linear_mipmap, repeat_disable;\n"
-					  "void fragment() {\n\tvec4 t = texture(tex, UV) * COLOR;\n"
-					  "\tALBEDO = clamp(t.rgb, 0.0, 1.0);\n" // RENDER-3 (S-831): the gamma-space transparent pass takes the gamma value
-					+ String(add ? "\tALPHA = 1.0;\n}\n" // PROJ-2: DAT 0xD9B2E4 is SRCBLEND ONE / DSTBLEND ONE: the texture's alpha does not weigh the sum
-								 : "\tALPHA = t.a;\n}\n"); // DAT 0xD9B2F0: SRC_ALPHA / INV_SRC_ALPHA
-				SetShaderCode(m_streakShader[add].ptr(), streakCode, add ? "W3D streak additive" : "W3D streak alpha");
-			}
 			mat.instantiate();
-			mat->set_shader(m_streakShader[add]);
+			mat->set_shader(streakShader(data0.m_additive));
 			std::vector<std::string> errs;
 			Ref<Texture2D> tex = m_streakTextures && !texture0.empty() ? m_streakTextures->Get_Texture(texture0, errs) : Ref<Texture2D>();
 			if (tex.is_valid())
@@ -5926,6 +5946,11 @@ String GameWorld::simulation_profile() const
 	return simulationProfileName(m_choice.current);
 }
 
+String GameWorld::running_simulation_profile() const
+{
+	return simulationProfileName(m_game ? m_game->logic().simulationProfile() : m_choice.current);
+}
+
 Dictionary GameWorld::get_census() const
 {
 	Dictionary d;
@@ -8062,9 +8087,9 @@ Dictionary GameWorld::prepare_replay(const String &path)
 	if (!mismatch.empty())
 	{
 		// lane DEVPORT-7: a replay of the other simulation profile names both profiles; then the build that made it (save routing)
-		const char *recorded = file->header.profile.simulationProfile() == SimulationProfile::Uber ? "Uber" : "Faithful";
-		const char *current = net_profile().simulationProfile() == SimulationProfile::Uber ? "Uber" : "Faithful";
-		const std::string profiles = std::string(recorded) != current ? std::string("Replay profile: ") + recorded + ". Current profile: " + current + ".\n" : std::string();
+		const char *recorded = performanceModeName(file->header.profile.simulationProfile());
+		const char *current = performanceModeName(net_profile().simulationProfile());
+		const std::string profiles = std::string(recorded) != current ? std::string("Replay mode: ") + recorded + ". Current mode: " + current + ".\n" : std::string();
 		errors.push_back(toGodot(profiles + mismatch));
 		return r;
 	}

@@ -241,6 +241,82 @@ unsigned LiveFX::buffMeshCount(WW3DAssetManager &assets, const std::string &mode
 	return (unsigned)meshes;
 }
 
+namespace
+{
+// a buff template's W3DBuffDraw ModelName; empty with `error` set when BuffLogic::addBuff refuses the template
+std::string buffModelOf(const ThingTemplate &t, const std::string &thingTemplate, std::string &error)
+{
+	const ThingTemplate::ModuleInfo &draws = t.drawModules();
+	const ThingTemplate::Nugget *first = draws.nuggets().empty() ? nullptr : &draws.nuggets().front();
+	const RawModuleData *raw = first ? dynamic_cast<const RawModuleData *>(first->data.get()) : nullptr;
+	if (!first)
+	{
+		error = "No draw module specified for Buff! In Buff (" + thingTemplate + ")";
+		return std::string();
+	}
+	if (first->name != "W3DBuffDraw" || !raw)
+	{
+		error = "Buff " + thingTemplate + " requires a W3DBuffDrawModule.";
+		return std::string();
+	}
+	std::string model;
+	for (const RawModuleData::Line &l : raw->lines())
+	{
+		std::string text = l.text.substr(0, l.text.find(';'));
+		const size_t eq = text.find('=');
+		if (eq == std::string::npos)
+		{
+			continue;
+		}
+		auto trim = [](std::string v) {
+			const size_t b = v.find_first_not_of(" \t\r");
+			const size_t e = v.find_last_not_of(" \t\r");
+			return b == std::string::npos ? std::string() : v.substr(b, e - b + 1);
+		};
+		if (AsciiStringUtil::compareNoCase(trim(text.substr(0, eq)), "ModelName") == 0)
+		{
+			model = trim(text.substr(eq + 1));
+		}
+	}
+	if (model.empty())
+	{
+		error = "Buff " + thingTemplate + ": its W3DBuffDraw has no ModelName";
+	}
+	return model;
+}
+} // namespace
+
+std::vector<std::string> LiveFX::buffModelNames()
+{
+	std::set<std::string> templates;
+	const FXListStore &lists = m_playback.fxLists();
+	for (const std::string &name : lists.listNames())
+	{
+		const FXList *list = lists.findFXList(name);
+		for (size_t i = 0; list && i < list->nuggets().size(); ++i)
+		{
+			const BuffFXNugget *buff = dynamic_cast<const BuffFXNugget *>(list->nuggets()[i].get());
+			if (buff && !buff->m_isComplexBuff)
+			{
+				templates.insert({ buff->m_buffThingTemplate, buff->m_buffOrcTemplate, buff->m_buffInfantryTemplate, buff->m_buffCavalryTemplate,
+					buff->m_buffTrollTemplate, buff->m_buffMumakilTemplate, buff->m_buffShipTemplate, buff->m_buffMonsterTemplate });
+			}
+		}
+	}
+	std::set<std::string> models;
+	for (const std::string &name : templates)
+	{
+		const ThingTemplate *t = m_game.logic().things().findTemplate(name);
+		std::string error;
+		const std::string model = t ? buffModelOf(*t, name, error) : std::string();
+		if (!model.empty())
+		{
+			models.insert(model);
+		}
+	}
+	return std::vector<std::string>(models.begin(), models.end());
+}
+
 bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingTemplate, int lifeFrames)
 {
 	// BuffNugget (BFME2 decomp BuffNuggetFXNugget.cpp): TheThingFactory->findTemplate (none: no buff); Drawable::TurnOnBuff -> MakeNormalBuff ->
@@ -255,50 +331,19 @@ bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingT
 		{
 			return true; // findTemplate answered null: retail makes no buff (nothing to note)
 		}
-		const ThingTemplate::ModuleInfo &draws = t->drawModules();
-		const ThingTemplate::Nugget *first = draws.nuggets().empty() ? nullptr : &draws.nuggets().front();
-		const RawModuleData *raw = first ? dynamic_cast<const RawModuleData *>(first->data.get()) : nullptr;
-		if (!first)
+		std::string error;
+		model.name = buffModelOf(*t, thingTemplate, error);
+		if (!error.empty())
 		{
-			m_buffErrors.insert("No draw module specified for Buff! In Buff (" + thingTemplate + ")");
-		}
-		else if (first->name != "W3DBuffDraw" || !raw)
-		{
-			m_buffErrors.insert("Buff " + thingTemplate + " requires a W3DBuffDrawModule.");
+			m_buffErrors.insert(error);
 		}
 		else
 		{
-			for (const RawModuleData::Line &l : raw->lines())
+			model.meshCount = buffMeshCount(m_game.assets(), model.name, &error);
+			if (model.meshCount == 0)
 			{
-				std::string text = l.text.substr(0, l.text.find(';'));
-				const size_t eq = text.find('=');
-				if (eq == std::string::npos)
-				{
-					continue;
-				}
-				auto trim = [](std::string v) {
-					const size_t b = v.find_first_not_of(" \t\r");
-					const size_t e = v.find_last_not_of(" \t\r");
-					return b == std::string::npos ? std::string() : v.substr(b, e - b + 1);
-				};
-				if (AsciiStringUtil::compareNoCase(trim(text.substr(0, eq)), "ModelName") == 0)
-				{
-					model.name = trim(text.substr(eq + 1));
-				}
-			}
-			if (model.name.empty())
-			{
-				m_buffErrors.insert("Buff " + thingTemplate + ": its W3DBuffDraw has no ModelName");
-			}
-			else
-			{
-				std::string error;
-				model.meshCount = buffMeshCount(m_game.assets(), model.name, &error);
-				if (model.meshCount == 0)
-				{
-					m_buffErrors.insert("Buff " + thingTemplate + ": " + error);
-					model.name.clear();
-				}
+				m_buffErrors.insert("Buff " + thingTemplate + ": " + error);
+				model.name.clear();
 			}
 		}
 		cached = m_buffModels.emplace(thingTemplate, model).first;
