@@ -59,7 +59,7 @@ public:
 	// Main thread, a loading screen over `viewport`. Returns when everything is drawn; the viewport has the camera of before back. The first match after an update
 	// of the game or the driver takes seconds, so the shaders go in small groups, in the order they were added, with `drawFrame` (the loading screen's own
 	// frame) after each. No group starts after `budgetMs`; the rest is built when it is first drawn. Returns how many were drawn.
-	int64_t draw(Viewport *viewport, const std::function<void()> &drawFrame, double budgetMs);
+	int64_t draw(Viewport *viewport, const std::function<void(size_t, size_t)> &drawFrame, double budgetMs);
 
 private:
 	Ref<Mesh> meshOf(const Layout &layout);

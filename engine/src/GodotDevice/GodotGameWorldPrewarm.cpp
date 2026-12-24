@@ -116,7 +116,7 @@ void GameWorld::begin_fade_warmup()
 	W3D_Set_Fade_Warmup(2000); // the instancer reads Godot's engine clock for both ends of the warm-up
 }
 
-void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
+void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, const LoadWork &work)
 {
 	// Lane PERF-4 (owner report 2026-11-10: the first Uruk / the first build flag stutters). The models are built exactly as the live
 	// drawables ask for them (the same instancer, house colours already enabled) and kept under their plain, lower-cased key in
@@ -474,8 +474,11 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 	{
 		m_warmModels.push_back(std::move(w.second));
 	}
+	const size_t total = models.size() * (localColor.kind > 0 ? 2u : 1u);
+	size_t processed = 0;
 	for (const std::string &model : models)
 	{
+		if (work) work(processed++, total);
 		if (m_dynamicModels.count(model))
 		{
 			continue;
@@ -498,6 +501,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 		}
 		for (const std::string &model : models)
 		{
+			if (work) work(processed++, total);
 			const std::string animated = animatedColoredKey(model, {}, localColor);
 			const std::string stationary = staticColoredKey(model, {}, localColor);
 			if (m_dynamicModels.count(animated) || m_dynamicModels.count(stationary))
@@ -540,7 +544,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 	timings["model_preload_ms"] = timing::elapsedMs(t0);
 }
 
-Dictionary GameWorld::warm_shaders(W3DInstancer &dyn, const std::function<void()> &drawFrame, double loadStartMs)
+Dictionary GameWorld::warm_shaders(W3DInstancer &dyn, const std::function<void(size_t, size_t)> &drawFrame, double loadStartMs)
 {
 	const double t0 = nowMs();
 	Dictionary report;

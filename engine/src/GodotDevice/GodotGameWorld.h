@@ -124,7 +124,8 @@ public:
 	Dictionary prepare_new_game(const Dictionary &message);
 	// start_new_game(options): loads the prepared game: the map, the sides and players, the map's objects, every player's starting structure and units, the client
 	// terrain and the live scene under this node, calling options.progress (a Callable taking the percentage 0..100; the milestones of LiveGame::progressMilestones
-	// then 96 terrain, 97 object assets, 98 live objects, 100 done) synchronously.  options: progress: Callable, terrain_options: Dictionary (MapTerrainBuilder),
+	// then 96 terrain, 97 object assets, 98 live objects, 100 done) synchronously. With weighted_progress the callback
+	// receives (percent, stage) instead, and the caller presents 100 only after start_new_game succeeds.  options: progress: Callable, terrain_options: Dictionary (MapTerrainBuilder),
 	// animations / house_colors / texture_animation / max_frames_per_advance as load_map.  Returns load_map's report plus
 	// start: { slot_players, starting_objects: [{ template, id, x, y, z, structure }], errors, progress: [percent], local_player, local_start: Vector3 (Godot space, the
 	// local player's start structure or start waypoint) }.
@@ -182,7 +183,7 @@ public:
 	Dictionary set_asset_packs_used(bool used);
 	// GameLogic::clearGameData (RW 0x7792BC): keeps the score screen's data (when `show_score_screen`) and tears the game down (the worker stopped, the
 	// network session, audio, effects and objects released); a new game may start afterwards. { ok, score_screen: { type, frames, entries: [...] } }
-	Dictionary clear_game_data(bool show_score_screen);
+	Dictionary clear_game_data(bool show_score_screen, const Callable &restartFrame = Callable());
 	// lane END-2, the quit menu: what QuitMenu.apt asks of the game ({in_game, mode, kind, replay, local_defeated, allied_victory}), and the surrender /
 	// exit message (MSG_SELF_DESTRUCT with `transfer`, the local player's, on the lockstep command path)
 	Dictionary get_quit_menu_context();
@@ -817,22 +818,23 @@ private:
 	};
 
 	Array m_commandErrors;
-	void clear_scene();
-	void build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops);
+	void clear_scene(const Callable &restartFrame = Callable());
+	using LoadWork = std::function<void(size_t, size_t)>;
+	void build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops, const LoadWork &work);
 	// S-029 (1): no pivot-fade dither for the first two seconds of a game (GodotGameWorldPrewarm.cpp).
 	void begin_fade_warmup();
 	// Lane PERF-4 (owner report 2026-11-10): every player's units / buildings, their player-coloured variants and the map's neutral
 	// objects, plus GameData's move hint, are built during the load, so the first one of each does not pay the W3D / texture /
 	// material cost in the middle of a game. The models stay in `m_dynamicModels` with no instance (nothing is drawn). The placement
 	// cursor is the ghost renderer's own cache and is not built here.
-	void prewarm_match_models(W3DInstancer &dyn, Dictionary &timings);
+	void prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, const LoadWork &work);
 	// lane PERF-4: the models the load pass did not build (the other model-condition states of the present factions
 	// and the map, i.e. upgrades, rubble, damage variants) are built one per wave while the game runs. A wave never
 	// starts on a busy main frame; the next one waits longer after an expensive model.
 	void prewarm_wave_tick();
 	// GodotShaderWarmup.h: every shader the match's models, effects and projectiles can use is drawn once behind the loading screen
 	// (within a time limit; `loadStartMs`: when this load began). Returns the load report's "shader_warmup": count, left, collect_ms, ms
-	Dictionary warm_shaders(W3DInstancer &dyn, const std::function<void()> &drawFrame, double loadStartMs);
+	Dictionary warm_shaders(W3DInstancer &dyn, const std::function<void(size_t, size_t)> &drawFrame, double loadStartMs);
 	// the model shaders of every match of this session, built: the instancer that made them goes with its match
 	std::set<std::shared_ptr<const Ref<Shader>>> m_sessionShaders;
 	std::vector<ShaderWarmupModel> m_warmModels; // from prewarm_match_models, for warm_shaders

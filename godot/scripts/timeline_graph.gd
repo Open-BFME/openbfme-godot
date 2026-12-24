@@ -4,6 +4,16 @@ var shell: Node2D
 var graph := {}
 var rect := Rect2()
 func _draw() -> void:
+	_draw_graph(false)
+
+# Score frames during synchronous world cleanup cannot wait for a deferred
+# Control redraw. Submit the same geometry to this control's canvas item.
+func present_now() -> void:
+	RenderingServer.canvas_item_clear(get_canvas_item())
+	if visible:
+		_draw_graph(true)
+
+func _draw_graph(immediate: bool) -> void:
 	if graph.is_empty() or rect.size.x <= 0.0:
 		return
 	var lines: Array = graph.get("lines", [])
@@ -21,13 +31,18 @@ func _draw() -> void:
 			var last: Vector2 = pts[pts.size() - 1]
 			out.append(rect.position + Vector2(last.x * rect.size.x, (1.0 - clampf(last.y, 0.0, 1.0)) * rect.size.y))
 			# RW 0x924DD1 twice: width 3 with alpha, then width 1 opaque
-			if pass_i == 0:
-				draw_polyline(out, Color(c, 0.35), 3.0, true)
+			var color := Color(c, 0.35) if pass_i == 0 else c
+			var width := 3.0 if pass_i == 0 else 1.0
+			if immediate:
+				RenderingServer.canvas_item_add_polyline(get_canvas_item(), out, PackedColorArray([color]), width, true)
 			else:
-				draw_polyline(out, c, 1.0, true)
+				draw_polyline(out, color, width, true)
 		# RW 0x9257F2: finish this player before drawing the next player.
 		for marker in marker_commands([l]):
-			draw_texture_rect_region(marker.texture, marker.rect, marker.region)
+			if immediate:
+				RenderingServer.canvas_item_add_texture_rect_region(get_canvas_item(), marker.rect, marker.texture.get_rid(), marker.region)
+			else:
+				draw_texture_rect_region(marker.texture, marker.rect, marker.region)
 
 # RotWK RenderGraph RW 0x9257F2: result at the final sample, fortress marks
 # at their recorded sample. Results 3/4 have no outcome image.

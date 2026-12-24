@@ -72,6 +72,8 @@ public:
 	// RW 0x927FEF (AptSkirmish's vtable slot at 0xC7E898, run when the screen goes): the lobby's game into the current profile's entries (RW 0x821EBD: the
 	// map, the game and the hero indexes), then the preferences' write. Also before a profile change (RW 0x9293F5 at 0x929440)
 	void keepGame();
+	// A restart needs the map callbacks while LoadScreen is up, without saving resolved random choices.
+	bool restoreRestartPreview(const SkirmishGameInfo &game, std::string &error);
 	void runShutdown(bool *immediate) override;
 	const std::string &lastError() const { return m_error; }
 	// How often the movie sent AptSkirmish::OnInitialized.
@@ -378,6 +380,7 @@ private:
 	// screen keeps is dropped when its window no longer exists)
 
 	ShellEnvironment &m_env;
+	bool m_restartPreview = false;
 	std::unique_ptr<SkirmishGameSetup> m_setup;
 	std::unique_ptr<class AptStats> m_statsPage; // lane ONLINEHUB-1: the profile page's statistics (Stats.swf, GUI/AptScreens/AptStats.h)
 	std::unique_ptr<SkirmishProfileStore> m_ownProfiles;

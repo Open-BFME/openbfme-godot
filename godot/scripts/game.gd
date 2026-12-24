@@ -2165,10 +2165,20 @@ func _begin_game(message: Dictionary) -> void:
 		if s.state >= 2:
 			print("GAME   slot %d: state %d faction %d colour %d start %d team %d (was faction %d colour %d start %d)" % [i, s.state, s.player_template, s.color, s.start_pos, s.team, -1, -1, -1])
 	_state = State.LOADING
-	_shell_leave_for_game()
+	if _game_kind != "restart":
+		_shell_leave_for_game()
 	var load_screen_game := resolved.duplicate()
 	load_screen_game["online_game"] = _last_game_online # lane RANKICON-1: an online game (_hub_begin above) reads no local profile stats for its rank icons
+	# LoadScreen's preview components call into the covered lobby. Restart tore it down.
+	if _game_kind == "restart" and _start_stack.has("Skirmish.apt"):
+		if _shell.shell_push("Skirmish.apt"):
+			_shell.tick(0.033) # load the movie before the next push hides it
+			load_screen_game["restart_preview"] = true
+		else:
+			printerr("Restart preview: could not restore Skirmish.apt")
 	var cards: Dictionary = _shell.set_load_screen_from_game(load_screen_game)
+	if cards.has("preview_error"):
+		printerr("Restart preview: ", cards.preview_error)
 	if cards.has("error"):
 		_fail("load screen: " + cards.error)
 		return
@@ -2187,19 +2197,21 @@ func _begin_game(message: Dictionary) -> void:
 		_fail("load screen: %s instead of the players' screen" % str(choice))
 		return
 	_shell_load_screen_push()
+	if _game_kind == "restart":
+		_shell.shell_fscommand("SetBackground", "fadein")
 	# a few frames so the loading screen is on screen before the synchronous load starts
 	for i in 4:
 		await get_tree().process_frame
 	_shell.auto_process = false
-	# LoadScreen opens by hiding the front-end background. Restore its rotating
-	# ring after the opening frames, before presenting load progress.
+	# LoadScreen opens by hiding the front-end background. Restore the ring
+	# behind the cards. The renderer holds it still while this screen is up.
 	_shell.shell_fscommand("SetBackground", "fadein")
 	var started := Time.get_ticks_msec()
 	_load_log.clear()
 	var world_was_visible: bool = _world.visible
 	_world.hide() # keep partially constructed terrain behind the loading screen
-	_on_load_progress(0) # present the initial bar before synchronous loading
-	var opts := {"progress": Callable(self, "_on_load_progress"), "test_hooks": _end or _wotr_flow or _rules_shot > 0 or not _gamemodes.is_empty() or _uber1 > 0 or _play_script.ends_with("spell3_player.gd")}
+	_on_match_progress(0, "Preparing match") # present the initial bar before synchronous loading
+	var opts := {"progress": Callable(self, "_on_match_progress"), "weighted_progress": true, "test_hooks": _end or _wotr_flow or _rules_shot > 0 or not _gamemodes.is_empty() or _uber1 > 0 or _play_script.ends_with("spell3_player.gd")}
 	if _record and _net_state.is_empty():
 		opts["record"] = _last_replay_path() # lane MP-2: every skirmish is recorded
 	if _pingwheel.has("hash"):
@@ -2215,8 +2227,11 @@ func _begin_game(message: Dictionary) -> void:
 		_world.visible = world_was_visible
 		for e in rep.errors.slice(0, 20):
 			print("  load error: ", e)
+		_clear_load_status()
 		_fail("start_new_game failed")
 		return
+	_clear_load_status()
+	_on_load_progress(100)
 	_world.visible = world_was_visible
 	_enter_game(rep)
 	if _online_spectate:
@@ -2407,7 +2422,30 @@ func _shell_load_screen_push() -> void:
 		_fail("the shell refused LoadScreen.apt: " + str(_shell.get_shell_report().errors))
 
 
-## Called by the load with the retail percentage (RotWK updateLoadProgress): the load screen's bar and a frame, synchronously, like retail's loading loop.
+const MatchLoadStatus := preload("res://scripts/match_load_status.gd")
+var _load_status: MatchLoadStatus
+
+
+func _clear_load_status() -> void:
+	if _load_status != null:
+		_load_status.free()
+		_load_status = null
+
+
+func _show_load_status(stage: String, restarting := false) -> void:
+	if _load_status == null:
+		_load_status = MatchLoadStatus.new()
+		add_child(_load_status)
+		_load_status.setup(_shell, _menu_text_errors)
+	_load_status.present(stage, restarting)
+
+
+## Skirmish supplies a stage with its weighted percentage. Other loaders retain retail milestones.
+func _on_match_progress(percent: int, stage: String) -> void:
+	_show_load_status(stage)
+	_on_load_progress(percent)
+
+
 func _on_load_progress(percent: int) -> void:
 	_load_log.append(percent)
 	_shell.set_load_progress(percent)
@@ -3498,10 +3536,22 @@ func _restart_game() -> void:
 		return
 	if _last_new_game.is_empty():
 		return
-	_close_quit_menu()
+	_state = State.LOADING
+	_world.set_auto_advance(false)
+	_close_quit_menu() # QuitMenu keeps the blue in-game background on restart.
 	_restart_stack = _start_stack
+	_draw_restart_frame()
 	_tear_down_game("restart")
 	_begin_game(_last_new_game)
+	_clear_load_status()
+
+
+func _draw_restart_frame() -> void:
+	# Only present the retained menu while game data is being rebuilt.
+	# Its ring uses elapsed time, so no input or simulation tick is needed.
+	_shell.render(true)
+	_show_load_status("Restarting match", true)
+	RenderingServer.force_draw(true, 0.0)
 
 
 ## lane ONLINEUX-1: an online game the online screens started cannot go on (a watched game the relay has closed, a rejoin with nothing to catch up from):
@@ -3605,7 +3655,18 @@ func _tear_down_game(why: String, clear_world: bool = true) -> void:
 		_shell.shell_pop()
 		_shell.tick(0.033)
 	if clear_world:
-		var r: Dictionary = _world.clear_game_data(false)
+		var redraw := Callable()
+		var was_visible: bool = _world.visible
+		if why == "restart":
+			# Retain QuitMenu's live SFE_MenuOverlay until the players' screen
+			# takes over. Only the retiring battlefield should disappear.
+			_world.hide()
+			_draw_restart_frame()
+			redraw = _draw_restart_frame
+		var r: Dictionary = _world.clear_game_data(false, redraw)
+		if why == "restart":
+			_world.visible = was_visible
+			_draw_restart_frame()
 		print("GAME QUIT %s clear_game_data: %s" % [why, JSON.stringify(r)])
 	_camera.current = false
 	_restore_sound_volumes()
@@ -3671,7 +3732,19 @@ func _exit_to_score_screen() -> void:
 	while _shell.shell_stack().size() > 0:
 		_shell.shell_pop()
 		_shell.tick(0.033)
-	var r: Dictionary = _world.clear_game_data(true)
+	# The Skirmish score data is ready before the world reloads the base INIs.
+	# Present it while those files load, with input left to the normal event loop.
+	var early_results: bool = _game_kind in ["skirmish", "restart"] and _start_stack.has("Skirmish.apt") and not (_wotr != null and _wotr.in_battle())
+	var redraw := Callable()
+	var was_visible: bool = _world.visible
+	if early_results:
+		_world.hide()
+		_score_last_draw_ms = -1
+		redraw = _draw_score_frame
+	var r: Dictionary = _world.clear_game_data(true, redraw)
+	if early_results:
+		_world.visible = was_visible
+		_clear_load_status()
 	_score_report = r
 	print("GAME END clear_game_data: ", JSON.stringify(r))
 	_record_finished_game(r) # lane ONLINEHUB-1
@@ -3685,15 +3758,48 @@ func _exit_to_score_screen() -> void:
 	if _wotr != null and _wotr.in_battle():
 		_wotr.on_battle_left(r) # lane WOTR-1: the battle's result goes to the strategic map, not to the score screen
 		return
-	if not _shell.set_score_screen_from_world(_world):
-		_fail("the score screen has no data")
-		return
-	if not _shell.shell_push("TimeLine.apt"):
-		_fail("the shell refused TimeLine.apt: " + str(_shell.get_shell_report().errors))
+	if not _shell.shell_stack().has("TimeLine.apt") and not _open_results():
 		return
 	_audio.stop_music(false)
 	_audio.play_misc("ScoreScreenMusic") # MiscAudio ScoreScreenMusic
-	_install_graph_overlay()
+	if _graph_node == null:
+		_install_graph_overlay()
+
+
+var _score_last_draw_ms := -1
+
+
+func _open_results() -> bool:
+	if not _shell.set_score_screen_from_world(_world):
+		_fail("the score screen has no data")
+		return false
+	if not _shell.shell_push("TimeLine.apt"):
+		_fail("the shell refused TimeLine.apt: " + str(_shell.get_shell_report().errors))
+		return false
+	return true
+
+
+func _draw_score_frame() -> void:
+	var now := Time.get_ticks_msec()
+	if _score_last_draw_ms < 0:
+		if not _open_results():
+			return
+		_install_graph_overlay()
+		# Exit leaves the rune backdrop fully visible. Run the score movie's
+		# short opening fade before the first swap so its panel is opaque when
+		# the graph and standings appear. These ticks do not wait or draw.
+		for i in 6:
+			_shell.tick(0.06)
+	elif now - _score_last_draw_ms < 50:
+		return
+	else:
+		_shell.tick(minf(0.06, (now - _score_last_draw_ms) / 1000.0))
+	_score_last_draw_ms = now
+	_shell.render(true)
+	_score_tick()
+	_graph_node.present_now()
+	_show_load_status("Finishing match")
+	RenderingServer.force_draw(true, 0.0)
 
 
 ## AptTimeLine::RenderGraph is a device-drawn component (S-1063): the lines of the graph the movie's _graphMode picks, drawn over the movie's graph area.

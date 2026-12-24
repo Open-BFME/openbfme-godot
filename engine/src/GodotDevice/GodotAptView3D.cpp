@@ -339,6 +339,21 @@ void AptView3DViewers::syncVisibility(bool forceHidden)
 	}
 }
 
+void AptView3DViewers::setLoading(bool loading)
+{
+	if (loading == (m_ringFrozenAt >= 0.0)) return;
+	const double now = nowMs();
+	if (loading)
+	{
+		m_ringFrozenAt = now;
+	}
+	else
+	{
+		m_ringPausedMs += now - m_ringFrozenAt;
+		m_ringFrozenAt = -1.0;
+	}
+}
+
 void AptView3DViewers::pose(Slot &slot, double now)
 {
 	// Keep the existing incremental clock (including LOOP/PINGPONG boundaries) running while hidden.
@@ -352,6 +367,17 @@ void AptView3DViewers::pose(Slot &slot, double now)
 	if (slot.numFrames > 0)
 	{
 		slot.inst->set_instance_pose_native(slot.instance, slot.clip, (double)slot.anim.frame(), std::string(), 0.0, 0.0);
+	}
+	// These rings rotate via W3D texture mappers, independently of the clip's
+	// fade frame. Forced swaps during synchronous loads skip Node::_process.
+	if (slot.renderObject == "SFE_MenuOverlay" || slot.renderObject == "SFE_MenuBkgrnd")
+	{
+		// Use one clock for both normal and forced frames. Otherwise _process
+		// adds delta again and the next pose can step backwards, wrapping the
+		// texture mapper's unsigned millisecond delta.
+		slot.inst->set_playing(false);
+		const double ringMs = (m_ringFrozenAt >= 0.0 ? m_ringFrozenAt : now) - m_ringPausedMs;
+		slot.inst->set_global_time(ringMs * 0.001);
 	}
 	slot.inst->update_now();
 	slot.faded = AptView3DFadedOut(slot.inst->get_instance_max_fade_native(slot.instance)); // lane VIEW3DFADE-1, applied by syncVisibility
