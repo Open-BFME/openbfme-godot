@@ -4,6 +4,7 @@
 #include "GameClient/AssetPacks.h"
 
 #include "Common/AsciiString.h"
+#include "Common/PathIO.h"
 #include "Common/Sha256.h"
 
 #include <cstdio>
@@ -197,7 +198,7 @@ bool AssetPacks::addPack(const std::string &folder, std::vector<std::string> &er
 			it.disable_recursion_pending();
 			continue;
 		}
-		if (it->is_regular_file(typeEc))
+		if (it->is_regular_file(typeEc) && !PathIO::isMacOSMetadataFile(it->path()))
 		{
 			files.push_back(it->path());
 		}

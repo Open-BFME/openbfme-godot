@@ -28,6 +28,8 @@
 typedef int socklen_type;
 #else
 #include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netdb.h>
 #include <cerrno>
 #include <fcntl.h>
@@ -216,13 +218,42 @@ NetAddress UDP::localAddress() const
 	return out;
 }
 
-bool UDP::sendTo(const NetAddress &to, const std::uint8_t *data, size_t size)
+bool UDP::sendTo(const NetAddress &to, const std::uint8_t *data, size_t size, std::string *error)
 {
+	if (m_socket == kNoSocket)
+	{
+		if (error)
+		{
+			*error = "UDP socket is closed";
+		}
+		return false;
+	}
 	sockaddr_in a{};
 	a.sin_family = AF_INET;
 	a.sin_addr.s_addr = htonl(to.ip);
 	a.sin_port = htons(to.port);
-	return sendto((decltype(socket(0, 0, 0)))m_socket, (const char *)data, (int)size, 0, (sockaddr *)&a, sizeof(a)) == (int)size;
+	const auto sent = sendto((decltype(socket(0, 0, 0)))m_socket, (const char *)data, (int)size, 0, (sockaddr *)&a, sizeof(a));
+	if (sent == (decltype(sent))size)
+	{
+		return true;
+	}
+	if (error)
+	{
+#ifdef _WIN32
+		const int err = WSAGetLastError();
+		*error = "WSA error " + std::to_string(err);
+#else
+		const int err = errno;
+		*error = "errno " + std::to_string(err) + " (" + std::strerror(err) + ")";
+#ifdef __APPLE__
+		if (err == EPERM || err == EACCES || err == EHOSTUNREACH)
+		{
+			*error += " (on macOS, check System Settings > Privacy & Security > Local Network)";
+		}
+#endif
+#endif
+	}
+	return false;
 }
 
 bool UDP::receiveFrom(NetAddress &from, std::vector<std::uint8_t> &data)
@@ -1376,11 +1407,10 @@ void Transport::service()
 
 std::vector<std::uint32_t> LocalIPv4Addresses()
 {
-	// ZH IPEnumeration::getAddresses: gethostname, gethostbyname, every h_addr_list entry (network order -> host order)
 	std::vector<std::uint32_t> out;
 #ifdef _WIN32
+	// ZH IPEnumeration::getAddresses: gethostname, gethostbyname, every h_addr_list entry (network order -> host order)
 	ensureWinsock();
-#endif
 	char host[256] = {};
 	if (gethostname(host, sizeof host - 1) != 0)
 	{
@@ -1397,5 +1427,62 @@ std::vector<std::uint32_t> LocalIPv4Addresses()
 		std::memcpy(&a, he->h_addr_list[i], 4);
 		out.push_back(ntohl(a));
 	}
+#else
+	// POSIX / macOS: enumerate active IPv4 interfaces via getifaddrs without blocking on mDNS (<Host>.local).
+	ifaddrs *ifap = nullptr;
+	if (getifaddrs(&ifap) == 0 && ifap)
+	{
+		for (ifaddrs *ifa = ifap; ifa; ifa = ifa->ifa_next)
+		{
+			if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET)
+			{
+				continue;
+			}
+			const unsigned int flags = ifa->ifa_flags;
+			if (!(flags & IFF_UP) || !(flags & IFF_RUNNING) || (flags & IFF_LOOPBACK))
+			{
+				continue;
+			}
+			const auto *sa = reinterpret_cast<const sockaddr_in *>(ifa->ifa_addr);
+			const std::uint32_t ip = ntohl(sa->sin_addr.s_addr);
+			if (ip != 0 && std::find(out.begin(), out.end(), ip) == out.end())
+			{
+				out.push_back(ip);
+			}
+		}
+		freeifaddrs(ifap);
+	}
+#endif
+	return out;
+}
+
+std::vector<std::uint32_t> LocalBroadcastIPv4Addresses()
+{
+	std::vector<std::uint32_t> out;
+#ifndef _WIN32
+	ifaddrs *ifap = nullptr;
+	if (getifaddrs(&ifap) == 0 && ifap)
+	{
+		for (ifaddrs *ifa = ifap; ifa; ifa = ifa->ifa_next)
+		{
+			if (!ifa->ifa_broadaddr || ifa->ifa_broadaddr->sa_family != AF_INET)
+			{
+				continue;
+			}
+			const unsigned int flags = ifa->ifa_flags;
+			if (!(flags & IFF_UP) || !(flags & IFF_RUNNING) || !(flags & IFF_BROADCAST) || (flags & IFF_LOOPBACK))
+			{
+				continue;
+			}
+			const auto *sa = reinterpret_cast<const sockaddr_in *>(ifa->ifa_broadaddr);
+			const std::uint32_t ip = ntohl(sa->sin_addr.s_addr);
+			if (ip != 0 && ip != 0xFFFFFFFFu && std::find(out.begin(), out.end(), ip) == out.end())
+			{
+				out.push_back(ip);
+			}
+		}
+		freeifaddrs(ifap);
+	}
+#endif
 	return out;
 }
