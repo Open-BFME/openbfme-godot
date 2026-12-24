@@ -416,6 +416,7 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("caster_observe", "player", "team"), &GameWorld::caster_observe, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("lan_open", "options"), &GameWorld::lan_open); // lane MP-2
 	ClassDB::bind_method(D_METHOD("set_simulation_profile", "name"), &GameWorld::set_simulation_profile); // lane UBER-1
+	ClassDB::bind_method(D_METHOD("running_simulation_profile"), &GameWorld::running_simulation_profile);
 	ClassDB::bind_method(D_METHOD("simulation_profile"), &GameWorld::simulation_profile);                 // lane UBER-1
 	ClassDB::bind_method(D_METHOD("restore_simulation_profile"), &GameWorld::restore_simulation_profile); // lane UBERJOIN-1
 	ClassDB::bind_method(D_METHOD("profile_switched"), &GameWorld::profile_switched);                     // lane UBERJOIN-1
@@ -1180,8 +1181,8 @@ Dictionary GameWorld::start_new_game(const Dictionary &options)
 		// lane UBER-1 (review): the profile changed between prepare and start (set_simulation_profile in between): the prepared game is not started
 		Dictionary report;
 		Array errors;
-		errors.push_back(toGodot(std::string("the prepared game runs the simulation profile ") + simulationProfileName(m_start->message.game.simulationProfile) +
-			", this player now runs " + simulationProfileName(m_choice.current)));
+		errors.push_back(toGodot(std::string("the prepared game's mode is ") + performanceModeName(m_start->message.game.simulationProfile) +
+			", this player's is now " + performanceModeName(m_choice.current)));
 		report["errors"] = errors;
 		report["ok"] = false;
 		return report;
@@ -5922,6 +5923,11 @@ void GameWorld::leave_lan_room_and_restore_profile()
 String GameWorld::simulation_profile() const
 {
 	return simulationProfileName(m_choice.current);
+}
+
+String GameWorld::running_simulation_profile() const
+{
+	return simulationProfileName(m_game ? m_game->logic().simulationProfile() : m_choice.current);
 }
 
 Dictionary GameWorld::get_census() const

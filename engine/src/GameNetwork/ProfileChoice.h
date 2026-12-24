@@ -44,7 +44,7 @@ struct ProfileChoice
 		}
 		if (p != current && roomHeld())
 		{
-			*why = "the simulation profile cannot change inside a LAN game (leave it first)";
+			*why = "the game mode cannot change inside a LAN game (leave it first)";
 			return false;
 		}
 		own = current = p;
@@ -61,7 +61,7 @@ struct ProfileChoice
 		}
 		if (p != current && roomHeld())
 		{
-			*why = "the simulation profile cannot change inside a LAN game (leave it first)";
+			*why = "the game mode cannot change inside a LAN game (leave it first)";
 			return false;
 		}
 		current = p;

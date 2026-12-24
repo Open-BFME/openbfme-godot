@@ -1,7 +1,7 @@
 ## Lane OPTS-4: game.gd --opts4-check (with --options-file: a file of the check's own), three Options bugs the owner found in v0.4.0-alpha.3, checked in
 ## the running game at the window's size (--opts4-size=WxH; the owner played at 2560x1440):
 ##   1. an open drop-down list is drawn after everything else of the page and takes the clicks inside it (every drop-down of every OpenBFME tab is opened;
-##      "Look" over "Interface scale" is clicked through), Options.apt's own Graphics list too;
+##      the "Game mode" page included), Options.apt's own Graphics list too;
 ##   2. a slider's tick boxes stay inside its window (Options.apt's seven sliders, the OpenBFME Audio page's Master volume), in window pixels;
 ##   3. a volume slider acts while it moves: the audio manager's volume follows, the request log (OPENBFME_AUDIO_LOG) has the volume lines and the
 ##      sample's request, CANCEL puts the saved volume back.

@@ -9,6 +9,8 @@ class Flow extends "res://scripts/save_flow.gd":
 
 class World extends RefCounted:
 	var catch_up := false
+	func simulation_profile() -> String:
+		return "faithful"
 	func check_save(_path: String) -> Dictionary:
 		return {"ok": true}
 	func prepare_save_load(_path: String) -> Dictionary:
@@ -68,6 +70,8 @@ class Game extends Node:
 	var _end := false
 	var _record := false
 	var _save_test := ""
+	func _sync_simulation_profile() -> bool:
+		return true
 	var _start_stack := PackedStringArray()
 	var _last_local_slot := -1
 	var _last_new_game := {}

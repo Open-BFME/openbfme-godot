@@ -606,8 +606,8 @@ TEST_CASE("save2: a save loads only in the build that made it (refused by name),
 		CHECK(r.crossProfile);
 		const SaveGameCompatibility mp = SaveGameCompatibility::check(h, running, ProfileIdentity::buildId(), "v0.3.0-test", true);
 		CHECK_FALSE(mp.loadable);
-		CHECK(mp.refusal == "this game was saved under the uber execution profile; a multiplayer game needs the same profile on every player (this one runs "
-							"enhanced)");
+		CHECK(mp.refusal == "this game was saved in Enhanced mode; a multiplayer game needs the same game mode on every player (this one runs "
+							"Original)");
 	}
 }
 

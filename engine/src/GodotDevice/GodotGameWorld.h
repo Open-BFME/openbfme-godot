@@ -716,6 +716,7 @@ public:
 	// a game. Diagnostics only: reads the logic between frames
 	Dictionary get_census() const;
 	String simulation_profile() const;
+	String running_simulation_profile() const; // the profile the game being played runs (a mission: always faithful); without a game, simulation_profile()
 	// lane UBERJOIN-1 (GameClient/GUI/ProfileSwitch.h): the lobby screens switch the profile for ONE game (a game list's Yes / No box: "Switch to Enhanced mode
 	// and join?"). The player's own setting (set_simulation_profile, the option) is kept in m_choice.own and never written; restore_simulation_profile
 	// (bound: scripts/game.gd calls it when a game has ended, the screens when the room is left) puts it back. Refused inside a LAN game

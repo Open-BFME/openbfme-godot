@@ -1650,7 +1650,7 @@ TEST_CASE("uberjoin1 lan: a switched player's room lifecycle: a held room pins t
 		CHECK(m.joinChoice.roomHeld());
 		// inside the room the profile is pinned: another switch, and the option's change while it is the game's, are refused with nothing changed
 		CHECK_FALSE(m.joinChoice.switchForGame(SimulationProfile::Faithful, &why));
-		CHECK(why == "the simulation profile cannot change inside a LAN game (leave it first)");
+		CHECK(why == "the game mode cannot change inside a LAN game (leave it first)");
 		CHECK(m.joinChoice.current == SimulationProfile::Uber);
 		CHECK_FALSE(m.joinChoice.restore()); // the room is held: the switch stands
 		CHECK(m.joinChoice.current == SimulationProfile::Uber);
@@ -1725,7 +1725,7 @@ TEST_CASE("uberjoin1 lan: a switched player's room lifecycle: a held room pins t
 		m.run(20);
 		REQUIRE(m.join->currentGame());
 		CHECK_FALSE(m.joinChoice.setOwn(SimulationProfile::Uber, &why));
-		CHECK(why == "the simulation profile cannot change inside a LAN game (leave it first)");
+		CHECK(why == "the game mode cannot change inside a LAN game (leave it first)");
 		CHECK(m.joinChoice.current == SimulationProfile::Faithful);
 		CHECK(m.joinChoice.own == SimulationProfile::Faithful);
 		REQUIRE(m.joinChoice.setOwn(SimulationProfile::Faithful, &why)); // the same setting: fine

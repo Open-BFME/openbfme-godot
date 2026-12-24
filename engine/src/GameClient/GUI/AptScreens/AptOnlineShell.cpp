@@ -798,6 +798,10 @@ std::u16string AptOnlineShell::playerMessage(const std::string &request, const s
 		return u"You can't join this game: it was made with a different OpenBFME version or different game files. Both players need the same "
 			   u"OpenBFME version and unmodified RotWK 2.01 files.";
 	}
+	if (code == "mode")
+	{
+		return u"This game runs the other game mode (Original or Enhanced). Change it in Options > Mode, then join again.";
+	}
 	if (code == "password")
 	{
 		return text("GUI:JoinFailedBadPassword");

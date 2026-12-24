@@ -308,10 +308,11 @@ func apply_global(values: Dictionary) -> PackedStringArray:
 	return done
 
 
-## The picture belongs to the game mode: in a game, the mode that game runs (a lobby can switch it for one game); in the menus, the player's setting
+## The picture belongs to the game mode: in a game, the mode that game runs (a lobby can switch it for one game, a campaign mission is always Original);
+## in the menus, the player's setting
 func look_in_effect(values: Dictionary) -> String:
-	if _in_game and _world != null and _world.has_method("simulation_profile"):
-		return "enhanced" if _world.simulation_profile() == "uber" else "original"
+	if _in_game and _world != null and _world.has_method("running_simulation_profile"):
+		return "enhanced" if _world.running_simulation_profile() == "uber" else "original"
 	return values.OpenBFMEMode
 
 
