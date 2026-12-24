@@ -2463,6 +2463,7 @@ void GameWorld::refresh_views(double deltaMs)
 	}
 	update_blob_shadows(); // lane BLOBSHADOW-1: the drawables' SHADOW_DECAL blobs (client only)
 	update_decal_shadows(deltaMs); // lane DRAWDECAL-1: their alpha / additive decal shadows, for the HUD
+	placeBuffs(); // lane SPELL-4: their buffs' glows
 	const double ts = nowMs();
 	refresh_streaks(true);
 	m_lastStreakMs = timing::elapsedMs(ts);
@@ -2635,6 +2636,8 @@ Dictionary GameWorld::get_buff_state() const
 	Dictionary r;
 	Array list;
 	Array errors;
+	static const float kIdentity[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+	const W3DInstancer *dyn = instancerOf(m_dynamicId);
 	if (m_liveFX)
 	{
 		for (const auto &kv : m_liveFX->buffs().buffs())
@@ -2649,6 +2652,14 @@ Dictionary GameWorld::get_buff_state() const
 			e["state"] = (int64_t)b.state;
 			auto it = m_buffInstances.find(b.serial);
 			e["instance"] = it == m_buffInstances.end() ? (int64_t)-2 : it->second;
+			const Drawable *d = m_game->drawables().findByObject(b.object);
+			if (dyn && d && it != m_buffInstances.end() && it->second >= 0)
+			{
+				// for the tests: where the glow stands, and how far that is from the drawable it belongs to (0 in every drawn frame: placeBuffs)
+				const Vector3 at = dyn->get_instance_transform_native(it->second).origin;
+				e["position"] = at;
+				e["lag"] = at.distance_to(toTransform(kIdentity, *d->getPosition(), 1.0f).origin);
+			}
 			list.push_back(e);
 		}
 		for (const std::string &err : m_liveFX->buffErrors())
@@ -2667,7 +2678,8 @@ void GameWorld::syncBuffs(double dt)
 {
 	// lane SPELL-4 (GameClient/BuffDraw.h): TBuff::UpdateFade once per mesh of the model in a drawn frame (RotWK draws at 30 a second, S-456), the expiry on the logic frame; each
 	// buff is its W3DBuffDraw model at the drawable's position (RW 0x676711) and instance scale (+ 0x200), not turned (W3DBuffBufferFill: the vertices are
-	// scaled and offset only), faded through the instance opacity (S-4642)
+	// scaled and offset only), faded through the instance opacity (S-4642). This half reads the live logic, so it runs only while the logic is held; where
+	// the models stand and whether they show is placeBuffs, in every drawn frame
 	W3DInstancer *dyn = instancerOf(m_dynamicId);
 	ClientBuffs &buffs = m_liveFX->buffs();
 	m_liveFX->updateBuffOwners(); // an object that died fades its buffs out (RW 0x68D950)
@@ -2675,7 +2687,6 @@ void GameWorld::syncBuffs(double dt)
 	static const float kIdentity[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
 	std::set<uint64_t> live;
 	std::vector<::ObjectID> gone;
-	const std::shared_ptr<const LogicSnapshot> presented = m_game->presentedSnapshot(); // lane VISUAL-2 r2
 	for (const auto &kv : buffs.buffs())
 	{
 		const ClientBuffs::Buff &b = kv.second;
@@ -2703,20 +2714,6 @@ void GameWorld::syncBuffs(double dt)
 			const int64_t id = mid >= 0 ? dyn->add_instance(mid, toTransform(kIdentity, *d->getPosition(), d->getInstanceScale()), String(), 0.0, 1.0) : -1;
 			inst = m_buffInstances.emplace(b.serial, id).first;
 		}
-		if (inst->second >= 0)
-		{
-			// lane VISUAL-2 r2: a TBuff shows only while its drawable is visible: TBuff + 0x44 starts as the drawable's + 0x441 (RW 0x4D136F) and is written
-			// with it every client frame (RW 0x6458C0 -> 0x67055A -> 0x670AF4 -> 0x764358): a buffed object gone into the shroud, invisible or hidden by its
-			// container shows none; nor does one another buff hides (RW 0x4D1CEC), nor one whose cell is not clear for the local player, fogged too (RW 0x4D1CFB ->
-			// 0x4D13F1): it has not the grace a drawable has
-			const bool hidden = d->presentedLook(presented.get(), m_shroudDrawn).hidden || (m_shroudDrawn && m_liveFX->shroudStatusAt(*d->getPosition()) != (int)FX_SHROUD_CLEAR);
-			dyn->set_instance_transform(inst->second, toTransform(kIdentity, *d->getPosition(), d->getInstanceScale()));
-			dyn->set_instance_opacity(inst->second, hidden ? 0.0f : b.shownOpacity());
-			if (!hidden && !b.suppressed)
-			{
-				++m_buffsDrawn;
-			}
-		}
 	}
 	for (::ObjectID id : gone)
 	{
@@ -2734,6 +2731,45 @@ void GameWorld::syncBuffs(double dt)
 			dyn->remove_instance(it->second);
 		}
 		it = m_buffInstances.erase(it);
+	}
+}
+
+void GameWorld::placeBuffs()
+{
+	// the drawables have moved to the presented frame (refresh_views): the glows go with them. Only client state and the presented snapshot are read, so
+	// it needs no held logic: placed in syncBuffs they stayed one drawn frame behind their drawable, and stood still while the worker was inside a frame
+	W3DInstancer *dyn = instancerOf(m_dynamicId);
+	if (!dyn || !m_liveFX || m_buffInstances.empty())
+	{
+		return;
+	}
+	static const float kIdentity[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+	const std::shared_ptr<const LogicSnapshot> presented = m_game->presentedSnapshot(); // lane VISUAL-2 r2
+	for (const auto &kv : m_liveFX->buffs().buffs())
+	{
+		const ClientBuffs::Buff &b = kv.second;
+		const auto inst = m_buffInstances.find(b.serial);
+		if (inst == m_buffInstances.end() || inst->second < 0)
+		{
+			continue;
+		}
+		Drawable *d = m_game->drawables().findByObject(b.object);
+		if (!d)
+		{
+			dyn->set_instance_opacity(inst->second, 0.0f); // its drawable is gone: the next held frame removes the instance
+			continue;
+		}
+		// lane VISUAL-2 r2: a TBuff shows only while its drawable is visible: TBuff + 0x44 starts as the drawable's + 0x441 (RW 0x4D136F) and is written
+		// with it every client frame (RW 0x6458C0 -> 0x67055A -> 0x670AF4 -> 0x764358): a buffed object gone into the shroud, invisible or hidden by its
+		// container shows none; nor does one another buff hides (RW 0x4D1CEC), nor one whose cell is not clear for the local player, fogged too (RW 0x4D1CFB ->
+		// 0x4D13F1): it has not the grace a drawable has
+		const bool hidden = d->presentedLook(presented.get(), m_shroudDrawn).hidden || (m_shroudDrawn && m_liveFX->shroudStatusAt(*d->getPosition()) != (int)FX_SHROUD_CLEAR);
+		dyn->set_instance_transform(inst->second, toTransform(kIdentity, *d->getPosition(), d->getInstanceScale()));
+		dyn->set_instance_opacity(inst->second, hidden ? 0.0f : b.shownOpacity());
+		if (!hidden && !b.suppressed)
+		{
+			++m_buffsDrawn;
+		}
 	}
 }
 
