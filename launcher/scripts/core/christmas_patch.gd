@@ -73,7 +73,7 @@ func install() -> Dictionary:
 		return _fail(L10n.t("launcher.christmas.in_use"))
 	# Pause can also stop the build: then the checked download is still there.
 	var patch: String = updater.data_dir.path_join("downloads").path_join(ASSET.name + ".part")
-	if FileAccess.get_size(patch) != ASSET.size or FileAccess.get_sha256(patch) != ASSET.sha256:
+	if not FileAccess.file_exists(patch) or FileAccess.get_size(patch) != ASSET.size or FileAccess.get_sha256(patch) != ASSET.sha256:
 		var got: Dictionary = updater.fetch_asset({"tag": TAG, "assets": {ASSET.name: {"url": URL % [TAG, ASSET.name], "size": ASSET.size}}}, ASSET)
 		if not got.ok:
 			return _fail(L10n.t("launcher.christmas.stopped"), "stopped") if _cancelled() else _fail(got.error)
