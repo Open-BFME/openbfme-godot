@@ -1,14 +1,16 @@
-# Lane MACACT-1: one platform's release package built on GitHub's own runners (Linux/Windows) or Blacksmith's managed macOS runner
-# (blacksmith-6vcpu-macos-15), for tools/release/autorelease.sh (docs/RELEASE.md, "Release builds on GitHub Actions"). The release's Deck pushes the exact public commit it will publish to a staging branch (staging/<version>),
+# Lane MACACT-1: one platform's release package built on GitHub's own runners (Linux/Windows, and macOS by default), with an explicit
+# fallback to Blacksmith's managed macOS runner (blacksmith-6vcpu-macos-15) only when GitHub's hosted macos-15 runner is unavailable, for
+# tools/release/autorelease.sh (docs/RELEASE.md, "Release builds on GitHub Actions"). The release's Deck pushes the exact public commit it will publish to a staging branch (staging/<version>),
 # dispatches this workflow on it with the commit, the version, the platform and a one-time request id, waits for the run, downloads the
 # artifact, checks it the way it checks a build of its own hosts, and only then seals and signs. Nothing here is signed with the release
 # key and nothing here can reach it: no signing secrets (not even GITHUB_TOKEN's write scopes: `contents: read`; CRASHACT-1 passes only the
 # extractable crash client key to the macOS package step), no caches (a fresh build, and no cache another workflow could have written),
 # every action pinned by its full commit sha, every download checked against a pinned hash.
 #
-#   macos    blacksmith-6vcpu-macos-15 (arm64): tools/release/package_macos.py as the Mac build host ran it before RELGH-2: a fresh
-#            arm64 build, macOS 13 minimum, the Godot 4.7.2 export with the pinned templates, ad-hoc codesign (no Apple key), the strict
-#            audit. Artifact: <stem>.zip, <stem>.zip.sha256, <stem>.inventory.txt, README-MAC.txt (the set autorelease.sh accepts).
+#   macos    macos-15 by default (blacksmith-6vcpu-macos-15 when macos_runner=blacksmith): tools/release/package_macos.py as the Mac build
+#            host ran it before RELGH-2: a fresh arm64 build, macOS 13 minimum, the Godot 4.7.2 export with the pinned templates, ad-hoc
+#            codesign (no Apple key), the strict audit. Artifact: <stem>.zip, <stem>.zip.sha256, <stem>.inventory.txt, README-MAC.txt
+#            (the set autorelease.sh accepts).
 #   linux    ubuntu-24.04: tools/release/build_linux.sh (Godot's own Linux SDK: the GLIBC 2.28 floor, checked there). Artifact: the GDExtension
 #            .so, which the Deck compares byte for byte with the build host's.
 #   windows  ubuntu-24.04: tools/release/build_windows.sh --no-export (the release's pinned llvm-mingw cross build; the same toolchain binary
@@ -42,6 +44,10 @@ on:
       request:
         required: true
         type: string
+      macos_runner:
+        required: false
+        type: string
+        default: github
   workflow_dispatch:
     inputs:
       platform:
@@ -64,6 +70,14 @@ on:
         description: the Deck's one-time request id (32 hex)
         required: true
         type: string
+      macos_runner:
+        description: macOS runner (github free default, or blacksmith fallback when GitHub macOS is unavailable)
+        required: false
+        type: choice
+        default: github
+        options:
+          - github
+          - blacksmith
 
 permissions:
   contents: read
@@ -81,15 +95,18 @@ jobs:
   macos:
     name: macOS arm64 package
     if: inputs.platform == 'macos'
-    runs-on: blacksmith-6vcpu-macos-15
+    runs-on: ${{ inputs.macos_runner == 'blacksmith' && 'blacksmith-6vcpu-macos-15' || 'macos-15' }}
     timeout-minutes: 120
     steps:
       - name: Check the inputs
         # the inputs reach the shell only through the environment, never pasted into a script; checked before anything uses them
+        env:
+          IN_MACOS_RUNNER: ${{ inputs.macos_runner }}
         run: |
           [[ "$IN_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "commit is not 40 hex"; exit 1; }
           [[ "$IN_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|nightly|preview)\.[0-9]+)?$ ]] || { echo "version is not a release version"; exit 1; }
           [[ "$IN_REQUEST" =~ ^[0-9a-f]{32}$ ]] || { echo "request is not 32 hex"; exit 1; }
+          [[ "$IN_MACOS_RUNNER" =~ ^(github|blacksmith)?$ ]] || { echo "macos_runner is not github or blacksmith"; exit 1; }
           # dispatched by the Deck on staging/<version>: the ref's head is the commit (this file is the commit's own). Called by the release
           # workflow on main (GITHUB_WORKFLOW_REF names the caller; the runner sets it): its plan job checked the tag and that the commit is on main
           if [ "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]; then

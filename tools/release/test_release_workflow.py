@@ -221,7 +221,9 @@ def test_the_workflow_has_no_kind_and_no_cloud_credential():
     import yaml
     doc = yaml.safe_load(TEXT)
     on = doc.get("on", doc.get(True))
-    assert set(on) == {"workflow_dispatch"} and set(on["workflow_dispatch"]["inputs"]) == {"tag", "commit", "request"}
+    assert set(on) == {"workflow_dispatch"} and set(on["workflow_dispatch"]["inputs"]) == {"tag", "commit", "request", "macos_runner"}
+    assert on["workflow_dispatch"]["inputs"]["macos_runner"]["default"] == "github"
+    assert on["workflow_dispatch"]["inputs"]["macos_runner"]["options"] == ["github", "blacksmith"]
     low = json.dumps(doc, default=str).lower()    # the parsed workflow (comments are not code)
     for word in ("id-token", "kms", "aws", "oidc", "inputs.kind", "cosign", "role", "deck-2026", "release-ed25519"):
         assert word not in low, word
@@ -323,8 +325,11 @@ def test_the_release_builds_call_the_package_workflow():
     for job, platform in (("macos", "macos"), ("linux-lib", "linux"), ("windows-lib", "windows")):
         j = doc["jobs"][job]
         assert j["uses"] == "./.github/workflows/release-package.yml" and j["needs"] == "plan"
-        assert j["with"] == {"platform": platform, "commit": "${{ inputs.commit }}", "version": "${{ inputs.tag }}",
-                             "request": "${{ inputs.request }}"}
+        expected_with = {"platform": platform, "commit": "${{ inputs.commit }}", "version": "${{ inputs.tag }}",
+                         "request": "${{ inputs.request }}"}
+        if job == "macos":
+            expected_with["macos_runner"] = "${{ inputs.macos_runner }}"
+        assert j["with"] == expected_with
         # no permissions (contents: read from the top level); CRASHACT-1: the macOS call alone passes the crash service's client key
         assert set(j) == {"name", "needs", "uses", "with"} | ({"secrets"} if job == "macos" else set())
         assert j.get("secrets", {}) == ({"CRASH_CLIENT_KEY": "${{ secrets.CRASH_CLIENT_KEY }}"} if job == "macos" else {})
@@ -335,7 +340,7 @@ def test_the_release_builds_call_the_package_workflow():
     on = pkg.get("on", pkg.get(True))
     assert set(on) == {"workflow_dispatch", "workflow_call"} and set(on["workflow_call"]) == {"inputs", "secrets"}
     assert on["workflow_call"]["secrets"] == {"CRASH_CLIENT_KEY": {"required": False}}   # CRASHACT-1: the crash key alone
-    assert set(on["workflow_call"]["inputs"]) == set(on["workflow_dispatch"]["inputs"]) == {"platform", "commit", "version", "request"}
+    assert set(on["workflow_call"]["inputs"]) == set(on["workflow_dispatch"]["inputs"]) == {"platform", "commit", "version", "request", "macos_runner"}
     # CRASHACT-1: the crash service's client key is its one secret: declared once (workflow_call) and read once (the macOS package step)
     assert pkg["permissions"] == {"contents": "read"} and PKG_TEXT.count("secrets.") == 1 and PKG_TEXT.count("secrets:") == 1
     assert PKG_TEXT.count("${{ secrets.CRASH_CLIENT_KEY }}") == 1
@@ -938,9 +943,27 @@ a = sys.argv[1:]
 s.setdefault("calls", []).append(a)
 json.dump(s, open({str(sf)!r}, "w"))
 if a[:2] == ["workflow", "run"]:
+    if s.get("on_dispatch_add_run"):
+        req_f = next(x.split("=", 1)[1] for x in a if x.startswith("request="))
+        runner_f = next((x.split("=", 1)[1] for x in a if x.startswith("macos_runner=")), "github")
+        new_id = max([r.get("id", 0) for r in s.get("runs", [])] + [10]) + 1
+        s.setdefault("runs", []).append({{
+            "id": new_id, "status": "completed", "conclusion": s.get("fallback_conclusion", "success"),
+            "head_branch": "main", "event": "workflow_dispatch", "path": ".github/workflows/release.yml",
+            "display_title": f"Release {{s['tag']}} (request {{req_f}})", "_macos_runner": runner_f,
+        }})
+        if s.get("fallback_conclusion", "success") == "success":
+            s.setdefault("releases", []).append({{
+                "id": 99, "tag_name": s["tag"], "draft": True,
+                "body": f"x\\n\\nopenbfme-release-request: {{req_f}}\\n",
+            }})
+        json.dump(s, open({str(sf)!r}, "w"))
     sys.exit(s.get("dispatch_rc", 0))
 if a[0] == "api" and "/actions/workflows/" in a[1]:
     print(json.dumps({{"workflow_runs": s.get("runs", [])}})); sys.exit(0)
+if a[0] == "api" and "/actions/runs/" in a[1] and "/jobs" in a[1]:
+    rid = a[1].split("/actions/runs/", 1)[1].split("/", 1)[0]
+    print(json.dumps({{"jobs": s.get("jobs_by_run", {{}}).get(rid, [])}})); sys.exit(0)
 if a[0] == "api" and a[1].split("?")[0].endswith("/releases"):
     print(json.dumps(s.get("releases", []))); sys.exit(0)
 sys.exit(2)
@@ -1010,6 +1033,53 @@ def test_wait(tmp_path, monkeypatch, capsys, runs, releases, ok, why):
         assert json.loads(rf.read_text())["run_id"] == 7
     else:
         assert rc == 1 and why in cap.err, cap.err
+
+
+def test_wait_falls_back_to_blacksmith_once_when_github_macos_runner_unavailable(tmp_path, monkeypatch, capsys):
+    req = "ab" * 16
+    tag = "v0.4.14-nightly.261023200"
+    jobs = [
+        {"name": "Check the request", "conclusion": "success", "runner_name": "GitHub Actions 1", "steps": [{"name": "Check"}]},
+        {"name": "macOS / macOS arm64 package", "conclusion": "cancelled", "runner_name": "", "steps": []},
+        {"name": "Linux / Linux GDExtension (Godot's Linux SDK)", "conclusion": "success", "runner_name": "GitHub Actions 2", "steps": [{"name": "Build"}]},
+        {"name": "Sign nightly", "conclusion": "skipped", "runner_name": "", "steps": []},
+    ]
+    sf = stand_in_gh(tmp_path, {"tag": tag, "on_dispatch_add_run": True,
+                                "runs": [run_record(req, id=7, conclusion="cancelled")],
+                                "jobs_by_run": {"7": jobs}, "releases": []})
+    monkeypatch.setenv("GH", str(tmp_path / "gh"))
+    rf = tmp_path / "req.json"
+    rf.write_text(json.dumps({"request": req, "tag": tag, "kind": "nightly", "commit": "c" * 40, "run_id": None, "macos_runner": "github"}))
+    rc = actions_release.main(["wait", "--request-file", str(rf), "--timeout", "10", "--poll", "0"])
+    cap = capsys.readouterr()
+    assert rc == 0 and cap.out.strip() == "99", cap.out + cap.err
+    assert "retrying once on blacksmith-6vcpu-macos-15" in cap.err
+    saved = json.loads(rf.read_text())
+    assert saved["macos_runner"] == "blacksmith" and saved["request"] != req and saved["run_id"] == 11
+    dispatches = [c for c in json.loads(sf.read_text())["calls"] if c[:2] == ["workflow", "run"]]
+    assert len(dispatches) == 1 and "macos_runner=blacksmith" in dispatches[0]
+
+
+@pytest.mark.parametrize("macos_runner,jobs", [
+    ("blacksmith", [{"name": "macOS / macOS arm64 package", "conclusion": "cancelled", "runner_name": "", "steps": []}]),
+    ("github", [{"name": "macOS / macOS arm64 package", "conclusion": "cancelled", "runner_name": "GitHub Actions 9", "steps": [{"name": "Build"}]}]),
+    ("github", [{"name": "macOS / macOS arm64 package", "conclusion": "cancelled", "runner_name": "", "steps": []},
+                {"name": "Linux / Linux GDExtension (Godot's Linux SDK)", "conclusion": "failure", "runner_name": "GitHub Actions 2", "steps": [{"name": "Build"}]}]),
+])
+def test_wait_does_not_retry_on_blacksmith_or_mid_run_cancel_or_other_failure(tmp_path, monkeypatch, capsys, macos_runner, jobs):
+    req = "cd" * 16
+    tag = "v0.4.14-nightly.261023200"
+    sf = stand_in_gh(tmp_path, {"tag": tag, "on_dispatch_add_run": True,
+                                "runs": [run_record(req, id=7, conclusion="cancelled")],
+                                "jobs_by_run": {"7": jobs}, "releases": []})
+    monkeypatch.setenv("GH", str(tmp_path / "gh"))
+    rf = tmp_path / "req.json"
+    rf.write_text(json.dumps({"request": req, "tag": tag, "kind": "nightly", "commit": "c" * 40, "run_id": None, "macos_runner": macos_runner}))
+    rc = actions_release.main(["wait", "--request-file", str(rf), "--timeout", "10", "--poll", "0"])
+    cap = capsys.readouterr()
+    assert rc == 1 and "ended cancelled" in cap.err, cap.err
+    dispatches = [c for c in json.loads(sf.read_text())["calls"] if c[:2] == ["workflow", "run"]]
+    assert dispatches == []
 
 
 # ---- sign: the nightly key on tmpfs, sealing and signing ----------------------------------------------------------------------------------
