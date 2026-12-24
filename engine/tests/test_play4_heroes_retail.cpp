@@ -448,9 +448,12 @@ TEST_CASE("play4 heroes retail: every faction's heroes, recruited from the fortr
 				// the scene's attack-moves): ordered, Drogoth 4 strikes (3); the damage and the kills are the same; the fell beasts unchanged
 				// pin: #367 (LargeGroupAudioUpdate runs while its unit is disabled, one random draw each time, RW 0x8AF0D0) moves the scene
 				// (measured on main after #583; each cause found by running this test at every merge since 716bff11): ordered, the Witch-king's 6 strikes take 1500 health and kill 19 (1350, 17); the others are unchanged
-				CHECK(ord.shots == (witchKing ? 6u : 4u));
-				CHECK(ord.lost == 1500.0f);
-				CHECK(ord.membersKilled == (witchKing ? 19u : 20u));
+				// pin: #712 (the game start's random draws, object ids and unit placement as the original; measured on both sides of the merge, 7d7440de and b9102c9b)
+				// moves the scene: ordered, Khamul and Morgomir 6 strikes (4), 1500 health, 19 of 20 killed (20); the Witch-king 6 strikes, 1425 health (1500), 18 killed
+				// (19); Drogoth unchanged
+				CHECK(ord.shots == (drogoth ? 4u : 6u));
+				CHECK(ord.lost == (witchKing ? 1425.0f : 1500.0f));
+				CHECK(ord.membersKilled == (drogoth ? 20u : witchKing ? 18u : 19u));
 				continue;
 			}
 			CHECK(own.walked > 600.0f);
@@ -660,8 +663,13 @@ TEST_CASE("attack1 heroes retail: the mounted Witch-king and Mouth of Sauron, or
 	// attack-moves; ISMOBILE-1 and the batch's PRs keep it): the Mouth of Sauron 8 shots, 8 killed (225 in the crush run, 150 before), 5 swings (75 / 375; 6, 75 /
 	// 450 before), nearest 4.54298 (4.55715), with CRUSHER_LEVEL -1 5 swings taking 375 from 22.8834 (4 taking 300 from 35.8996). The Witch-king, the duels,
 	// the hit sizes and the blocking are unchanged. Engine pins, not retail values.
-	for (const Case &c : { Case{ "FactionAngmar", "AngmarWitchking", 7u, 19u, 225.0f, { 800.0f, 112.0f }, 4u, 375.0f, 1200.0f, { { 1500.0f, 800.0f }, { 700.0f, 700.0f } }, 0, -1, 4u, 1425.0f, 12.1546f, 2.50206f },
-			 Case{ "FactionMordor", "MordorMouthOfSauron", 8u, 8u, 225.0f, { 640.0f, 320.0f }, 5u, 75.0f, 375.0f, { { 1500.0f, 640.0f }, { 860.0f, 640.0f }, { 220.0f, 220.0f } }, 0, -1, 5u, 375.0f, 22.8834f, 4.54298f } })
+	// pin: #712 (the game start's random draws, object ids and unit placement as the original; measured on both sides of the merge, 7d7440de and b9102c9b)
+	// moves the scene: the Witch-king 7 shots, 4 swings of his mace (the first took 375, 1125 outside the run, 225 in the crush run), 18 killed (19), nearest
+	// 0.404912 (2.50206), with CRUSHER_LEVEL -1 4 swings taking 1500 from 13.8644 (1425 from 12.1546); the Mouth of Sauron 7 shots, 7 killed (8, 8; 150 in the
+	// crush run, 225 before), 5 swings (75 / 375), nearest 4.88839 (4.54298), with CRUSHER_LEVEL -1 5 swings taking 375 from 65.333 (22.8834). The duels, the hit
+	// sizes and the blocking are unchanged. Engine pins, not retail values.
+	for (const Case &c : { Case{ "FactionAngmar", "AngmarWitchking", 7u, 18u, 225.0f, { 800.0f, 112.0f }, 4u, 375.0f, 1125.0f, { { 1500.0f, 800.0f }, { 700.0f, 700.0f } }, 0, -1, 4u, 1500.0f, 13.8644f, 0.404912f },
+			 Case{ "FactionMordor", "MordorMouthOfSauron", 7u, 7u, 150.0f, { 640.0f, 320.0f }, 5u, 75.0f, 375.0f, { { 1500.0f, 640.0f }, { 860.0f, 640.0f }, { 220.0f, 220.0f } }, 0, -1, 5u, 375.0f, 65.333f, 4.88839f } })
 	{
 		INFO(std::string(c.hero));
 		const ThingTemplate *tt = s->world->things().findTemplate(c.hero);
