@@ -2557,6 +2557,8 @@ func _caster_seek(target: int, go_live: bool = false) -> void:
 	if DisplayServer.get_name() == "headless":
 		await get_tree().process_frame
 	else:
+		for i in 2: # drawing on its own thread may still finish the frame before this one
+			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
 	var restarted: bool = target < int(replay.frame)
 	var rep: Dictionary = {}

@@ -51,7 +51,8 @@ void freeNow(const TypedArray<RID> &rids, const TypedArray<RID> &dependent)
 
 void waitForDrawnFrames()
 {
-	if (RenderingServer *rs = RenderingServer::get_singleton())
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (rs && !rs->is_on_render_thread()) // on it, nothing is being drawn beside this call, and the wait would never end
 	{
 		rs->force_sync();
 	}

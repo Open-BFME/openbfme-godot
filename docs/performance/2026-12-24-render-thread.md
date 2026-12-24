@@ -20,6 +20,9 @@ separate sessions; compare within a row only.
 
 - A `RenderingDevice` call from the main thread is refused. Free such objects with `RenderThread::freeRids` (`GodotRenderThread.h`), after
   `RenderThread::waitForDrawnFrames` when an effect's callback could still be running.
+- An effect (`CompositorEffect`) waits for the drawn frames when it is freed; without that Godot crashes. An effect written in GDScript draws from an
+  object of its own that the render thread's callback keeps (`pro_lens_effect.gd`, `Passes`), not from `_render_callback`: a queued frame would call an
+  object being deleted. `godot/tests/render_thread_effects_test.gd` frees every effect in mid-frame.
 - The render thread may be a frame behind. State that a callback needs for one frame goes with that frame's commands (`call_on_render_thread` from
   `frame_pre_draw`), not through a frame counter (`GammaCompositeEffect::frameBegin`).
 - An `Image` given to a texture is the renderer's from then on: make a new one for the next update.
