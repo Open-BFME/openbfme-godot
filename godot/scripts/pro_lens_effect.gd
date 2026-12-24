@@ -84,10 +84,15 @@ func _notification(what: int) -> void:
 	if not _neutral.is_empty():
 		for key in ["tonemap_mode", "tonemap_exposure", "glow_enabled", "adjustment_enabled"]:
 			_neutral.environment.set(key, _neutral[key])
+	RenderingServer.force_sync()     # no frame being drawn calls the effect any more
 	if _rd != null:
-		for rid in [_copy, _blur, _tiles, _reach, _params, _probe, _sampler, _pipeline, _shader]:
-			if rid.is_valid():
-				_rd.free_rid(rid)
+		RenderingServer.call_on_render_thread(_free_rids.bind(_rd, [_copy, _blur, _tiles, _reach, _params, _probe, _sampler, _pipeline, _shader]))
+
+
+static func _free_rids(rd: RenderingDevice, rids: Array) -> void:
+	for rid in rids:
+		if rid.is_valid():
+			rd.free_rid(rid)
 
 
 ## `why` the effect draws nothing, kept in `problem` and reported once (an error when the fault is the effect's own).

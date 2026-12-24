@@ -57,6 +57,12 @@ namespace godot
 
 namespace
 {
+// an image of its own for the renderer: a separate render thread reads it while the next poses are written into `image`
+Ref<Image> imageForRenderThread(const Ref<Image> &image)
+{
+	return Image::create_from_data(image->get_width(), image->get_height(), false, image->get_format(), image->get_data());
+}
+
 
 // S-029 (1) warm-up: the first milliseconds of a game keep opaque pivot fades at 1 instead of the W3D screen-door dither.
 std::atomic<uint64_t> g_fadeWarmupUntilMs{ 0 };
@@ -1776,6 +1782,9 @@ void W3DInstancer::bind_palette_gpu()
 		if (PaletteRD.is_null())
 		{
 			PaletteRD.instantiate();
+			// its RenderingServer texture is made here, once: the Create op (render thread) then replaces that texture's content. Left to the first user, the
+			// materials (this thread) and the op could each make one, and the materials kept the empty one: models with no pose, never drawn
+			PaletteRD->get_rid();
 		}
 		if (!PaletteQueue)
 		{
@@ -1794,7 +1803,7 @@ void W3DInstancer::bind_palette_gpu()
 	// Compatibility has no RenderingDevice. ImageTexture::update stays on this thread.
 	release_palette_rd();
 	PaletteRD.unref();
-	PaletteTexture = ImageTexture::create_from_image(PaletteImage);
+	PaletteTexture = ImageTexture::create_from_image(imageForRenderThread(PaletteImage));
 	PaletteFullUpload = true;
 }
 
@@ -1810,7 +1819,7 @@ void W3DInstancer::upload_palette()
 		PaletteRD.unref();
 		if (PaletteImage.is_valid())
 		{
-			PaletteTexture = ImageTexture::create_from_image(PaletteImage);
+			PaletteTexture = ImageTexture::create_from_image(imageForRenderThread(PaletteImage));
 		}
 		LayoutDirty = true;
 	}
@@ -1960,7 +1969,7 @@ void W3DInstancer::upload_palette()
 	if (PaletteTexture.is_valid())
 	{
 		// Compatibility has no partial texture update. The image still holds every pose; this copies all of it.
-		PaletteTexture->update(PaletteImage);
+		PaletteTexture->update(imageForRenderThread(PaletteImage));
 		PaletteUploadFull = true;
 		PaletteRowsUploaded = PaletteHeight;
 	}
@@ -3242,7 +3251,7 @@ void W3DInstancer::update_now()
 		PaletteRD.unref();
 		if (PaletteImage.is_valid())
 		{
-			PaletteTexture = ImageTexture::create_from_image(PaletteImage);
+			PaletteTexture = ImageTexture::create_from_image(imageForRenderThread(PaletteImage));
 		}
 		LayoutDirty = true;
 		rebuild_layout();

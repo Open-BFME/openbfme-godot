@@ -2,6 +2,8 @@
 
 #include "GodotDevice/GodotPostEffects.h"
 
+#include "GodotDevice/GodotRenderThread.h"
+
 #include "GameEngineDevice/W3DDevice/GameClient/W3DLookupTablePostEffect.h"
 #include "GodotDevice/GodotGammaComposite.h"
 
@@ -78,20 +80,8 @@ LookupTablePostEffect::LookupTablePostEffect()
 
 LookupTablePostEffect::~LookupTablePostEffect()
 {
-	RenderingServer *rs = RenderingServer::get_singleton();
-	RenderingDevice *rd = rs ? rs->get_rendering_device() : nullptr;
-	if (!rd)
-	{
-		return;
-	}
-	if (m_shader.is_valid())
-	{
-		rd->free_rid(m_shader); // also frees the pipeline made from it
-	}
-	if (m_sampler.is_valid())
-	{
-		rd->free_rid(m_sampler);
-	}
+	RenderThread::waitForDrawnFrames();
+	RenderThread::freeRids({ m_shader, m_sampler }); // the shader also frees the pipeline made from it
 }
 
 void LookupTablePostEffect::setLookup(const std::vector<std::uint8_t> &volume, float blend)
@@ -112,7 +102,15 @@ void LookupTablePostEffect::setLookup(const std::vector<std::uint8_t> &volume, f
 
 std::string LookupTablePostEffect::problem() const
 {
+	std::lock_guard<std::mutex> lock(m_mutex);
 	return m_problem;
+}
+
+void LookupTablePostEffect::fail(const char *why)
+{
+	std::lock_guard<std::mutex> lock(m_mutex);
+	m_failed = true;
+	m_problem = why;
 }
 
 void LookupTablePostEffect::_render_callback(int32_t p_effect_callback_type, RenderData *p_render_data)
@@ -156,8 +154,7 @@ void LookupTablePostEffect::_render_callback(int32_t p_effect_callback_type, Ren
 		Ref<RDShaderSPIRV> spirv = rd->shader_compile_spirv_from_source(src);
 		if (spirv.is_null() || !spirv->get_stage_compile_error(RenderingDevice::SHADER_STAGE_COMPUTE).is_empty())
 		{
-			m_failed = true;
-			m_problem = "S-1650: the lookup table compute shader did not compile; the map's colour grade is not applied";
+			fail("S-1650: the lookup table compute shader did not compile; the map's colour grade is not applied");
 			bail();
 			return;
 		}
@@ -175,8 +172,7 @@ void LookupTablePostEffect::_render_callback(int32_t p_effect_callback_type, Ren
 		m_sampler = rd->sampler_create(ss);
 		if (!m_pipeline.is_valid() || !m_sampler.is_valid())
 		{
-			m_failed = true;
-			m_problem = "S-1650: the lookup table pipeline could not be created; the map's colour grade is not applied";
+			fail("S-1650: the lookup table pipeline could not be created; the map's colour grade is not applied");
 			bail();
 			return;
 		}
@@ -198,8 +194,7 @@ void LookupTablePostEffect::_render_callback(int32_t p_effect_callback_type, Ren
 		Ref<RDTextureFormat> fmt = rd->texture_get_format(image);
 		if (fmt.is_null() || fmt->get_format() != RenderingDevice::DATA_FORMAT_R16G16B16A16_SFLOAT)
 		{
-			m_failed = true;
-			m_problem = "S-1650: the 3D colour buffer is not RGBA16F; the map's colour grade is not applied";
+			fail("S-1650: the 3D colour buffer is not RGBA16F; the map's colour grade is not applied");
 			bail();
 			return;
 		}
