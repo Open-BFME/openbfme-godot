@@ -113,6 +113,14 @@ func _game_discovery() -> void:
 	config.close()
 	missing = Paths.game_folders(data)
 	_check(not missing.found and missing.source == "config", "remembered folders must both exist")
+	for name in ["R", "B"]:
+		DirAccess.make_dir_recursive_absolute(data.path_join(name))
+	config = FileAccess.open(data.path_join(Paths.CONFIG), FileAccess.WRITE)
+	config.store_string("ROTWK_INSTALL=%s\n" % data.path_join("R"))
+	config.close()
+	OS.set_environment("BFME2_INSTALL", data.path_join("B"))
+	var mixed := Paths.game_folders(data)
+	_check(mixed.found and mixed.source == "env" and mixed.rotwk == data.path_join("R"), "each folder has its own source, as in the game")
 	OS.set_environment("ROTWK_INSTALL", old_rotwk)
 	OS.set_environment("BFME2_INSTALL", old_bfme2)
 

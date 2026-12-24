@@ -67,6 +67,9 @@ LAUNCHER_OWNERS = {
     "log_privacy_test.gd": "tools/release/test_launcher.py",
     "mod_catalog_test.gd": "tools/release/test_mods.py",
     "mods_window_test.gd": "tools/release/test_mods.py",
+    "christmas_patch_test.gd": "tools/release/test_christmas_patch.py",
+    "openbfme_mods_test.gd": "tools/release/test_mods.py",
+    "openbfme_mod_packs_test.gd": "tools/release/test_mods.py",
     "replay_association_test.gd": "tools/release/test_replay_open.py",
     "replay_open_test.gd": "tools/release/test_replay_open.py",
     "update_fault_test.gd": "tools/release/test_launcher_updates.py",
@@ -113,6 +116,8 @@ ALLOWLIST = {
     "wotr_preview_visibility_test.gd": "hidden War of the Ring preview rendering and reveal; synthetic shell, no retail assets or readback",
     "save_failure_menu_test.gd": "late save refusals resume the shell and replace the loading canvas; synthetic world and shell",
     "weatherfx_test.gd": "the Enhanced weather's effects against a stub GameWorld and synthetic images",
+    "christmas_mod_test.gd": "Christmas menu, sleigh, snowfall and teardown through the actual mod host",
+    "openbfme_mod_packs_test.gd": "Shared activation, model pack discovery, migration and Options with isolated fixtures",
 }
 SCRIPT_TIMEOUT = 20
 
@@ -126,6 +131,7 @@ CI_GATES = scripts("""
 # Denylist part 2: manual dedicated invocations only, not pytest skips. Having
 # retail paths, a GPU or an opt-in environment variable must not schedule these.
 DENYLIST = {
+    "christmas_lockstep_test.gd": "manual: private installed game files and a locally built W3D pack, paired solo or loopback runs",
     "wotr_hud_viewport_test.gd": "manual: private RotWK/BFME2 assets, built extension and GPU readback; strategic HUD viewport/render/window-input regression",
     "tutorial_builders_test.gd": "manual: installed tutorial construction and dozer pathfinding",
     "mission_script_presentation_test.gd": "manual: mounted retail tutorials and GPU/rendered marker checks",

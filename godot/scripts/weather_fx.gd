@@ -35,6 +35,8 @@ const W_CLOUDYRAINY := 3
 
 ## true while Options "Look" is "enhanced" (game_options.gd apply_look); the effects follow it at the next frame
 static var look_enhanced := false
+## Optional floor for wfx_snow contributed by presentation-only Godot seasonal mods (e.g. ChristmasMod); 0 when none is active.
+static var external_snow_cover := 0.0
 
 var effects := {} # effect name -> bool (all on by default)
 var globals := {} # the shader globals as last set (_set_global)
@@ -185,6 +187,14 @@ func _exit_tree() -> void:
 		_world.set_weather_fx_sway(1.0)
 
 
+func is_active() -> bool:
+	return _active
+
+
+func drawing_snow() -> bool:
+	return _active and _snow_node.visible
+
+
 ## { active, rain, snow, wet, cover, gloom, storm, flash, strikes, frames, effects } for tests and captures
 func report() -> Dictionary:
 	return {"active": _active, "rain": _rain, "snow": _snow, "wet": _wet, "cover": _cover, "gloom": _gloom, "storm": _storm, "flash": _flash,
@@ -260,7 +270,7 @@ func _process(delta: float) -> void:
 	_set_global("wfx_time", _time)
 	_set_global("wfx_wet", _wet if _on("wet") else 0.0)
 	_set_global("wfx_ripples", _rain if _on("ripples") and _on("wet") else 0.0)
-	_set_global("wfx_snow", _cover if _on("snowcover") else 0.0)
+	_set_global("wfx_snow", maxf(_cover if _on("snowcover") else 0.0, external_snow_cover))
 	_set_global("wfx_clouds", clampf(_rain * 0.45 + _gloom * 0.35, 0.0, 1.0) if _on("clouds") else 0.0)
 	_set_global("wfx_cloud_offset", _cloud_offset)
 	_set_global("wfx_flash", _flash)

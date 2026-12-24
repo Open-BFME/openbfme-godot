@@ -33,6 +33,8 @@ extends Node
 const UpdateHandover := preload("res://scripts/release/update_handover.gd")
 const CrashClient := preload("res://scripts/crash/crash_client.gd")
 const GameOptions := preload("res://scripts/game_options.gd")
+const Mods := preload("res://scripts/presentation_mods.gd")
+const ModHost := preload("res://scripts/openbfme_mod_host.gd")
 const LanguageWarning := preload("res://scripts/release/language_warning.gd")
 const UPDATE_POLL_SECONDS := 1.0
 const UPDATE_NOTE_SECONDS := 15.0   # how long "Up to date" stays in the corner
@@ -456,8 +458,8 @@ func set_in_game(in_game: bool) -> void:
 ## Mounts the retail archives (RetailFileSystem `fs`) from the environment, the remembered folders or the first-run screen. Returns the
 ## mount report ({ok, errors, ...}); with ok false the caller fails with the errors. PR #77: when the mount took language archives no pin covers,
 ## the details are logged and the language warning (scripts/release/language_warning.gd) is shown before the game goes on.
-func mount_retail(fs: RefCounted) -> Dictionary:
-	var mount: Dictionary = await _mount_retail_folders(fs)
+func mount_retail(fs: RefCounted, mods = null, notices := PackedStringArray()) -> Dictionary:
+	var mount: Dictionary = await _mount_retail_folders(fs, mods, notices)
 	# lane SDK-1: the asset pack models that replace nothing or do not fit the model they replace (left out; the game's model is drawn)
 	for note in mount.get("asset_pack_notes", PackedStringArray()):
 		print("RELEASE asset packs: ", note)
@@ -515,7 +517,7 @@ func language_warning(mount: Dictionary) -> bool:
 	return false
 
 
-func _mount_retail_folders(fs: RefCounted) -> Dictionary:
+func _mount_retail_folders(fs: RefCounted, mods = null, notices := PackedStringArray()) -> Dictionary:
 	if OS.get_cmdline_user_args().has("--game=bfme1"):
 		if not mod_args(OS.get_cmdline_user_args(), OS.get_environment("OPENBFME_MOD")).is_empty():
 			return {"ok": false, "errors": ["-mod is RotWK's switch (lane MODS-1); BFME1 mode mounts no mods"]}
@@ -541,9 +543,18 @@ func _mount_retail_folders(fs: RefCounted) -> Dictionary:
 		if a.begins_with("--mod-engine="):
 			engines.push_back(a.trim_prefix("--mod-engine="))
 	fs.set_mod_engines(engines)
-	# lane SDK-0: cosmetic asset packs (drawing only; engine GameClient/AssetPacks.h): every folder in user://asset-packs (name order), then
-	# each --asset-pack=FOLDER; a pack with a problem stops the start with its message rather than being skipped
-	var packs: Dictionary = fs.set_asset_packs(asset_pack_folders(args))
+	# Cosmetic only (GameClient/AssetPacks.h). Pass the exact manifests the host activated.
+	var packs: Dictionary = fs.set_asset_packs(asset_pack_folders(args, mods, OS.get_user_data_dir(), notices))
+	for notice in notices:
+		printerr("RELEASE ", notice)
+	if not notices.is_empty() and not _headless():
+		var warning := AcceptDialog.new()
+		warning.title = "OpenBFME mods"
+		warning.dialog_text = "\n".join(notices)
+		warning.visibility_changed.connect(func():
+			if not warning.visible: warning.queue_free())
+		add_child(warning)
+		warning.popup_centered()
 	if not packs.ok:
 		return {"ok": false, "errors": packs.errors}
 	if not packs.packs.is_empty():
@@ -601,22 +612,122 @@ static func install_mod_args(args: PackedStringArray, env: String) -> PackedStri
 	return out
 
 
-# lane SDK-0: the asset pack folders: user://asset-packs/<pack>/ in name order (drag and drop), then --asset-pack=FOLDER in command-line order.
-# Lane SDK-1: a pack named in user://asset-packs/disabled.txt (one folder name per line; the launcher's Mods page writes it) is left out.
-static func asset_pack_folders(args: PackedStringArray) -> PackedStringArray:
+# A previous build generated this pack into the always-on directory. Reserve
+# that name even when a new pack already exists or the move fails. Never
+# overwrite an existing folder or follow a link to move somebody else's data.
+const LEGACY_CHRISTMAS := "MiddleEarthChristmas"
+const MOD_PACK_ROOT := "openbfme-mod-packs"
+
+
+static func _migrate_christmas(root: String, name: String, mod_root: String, notices: PackedStringArray) -> void:
+	var old := root.path_join(name)
+	var dest := mod_root.path_join("christmas")
+	if Mods.linked(root) or Mods.linked(mod_root) or Mods.linked(dest) or not Mods.legacy_pack(old):
+		return
+	if DirAccess.dir_exists_absolute(dest):
+		print("RELEASE ignoring old MiddleEarthChristmas pack, christmas already installed")
+		return
+	if FileAccess.file_exists(dest):
+		notices.append("Cannot migrate MiddleEarthChristmas from " + old)
+		return
+	var err := DirAccess.make_dir_recursive_absolute(mod_root)
+	if err == OK:
+		err = DirAccess.rename_absolute(old, dest)
+	if err != OK:
+		notices.append("Cannot migrate MiddleEarthChristmas to %s: %s" % [dest, error_string(err)])
+	else:
+		print("RELEASE migrated MiddleEarthChristmas to ", dest)
+
+
+static func _has_model(folder: String) -> bool:
+	var dir := DirAccess.open(folder)
+	if dir == null:
+		return false
+	for file in dir.get_files():
+		if file.get_extension().to_lower() == "w3d" and not dir.is_link(file):
+			return true
+	for child in dir.get_directories():
+		if not dir.is_link(child) and _has_model(folder.path_join(child)):
+			return true
+	return false
+
+
+static func _overlaps(path: String, owned: String) -> bool:
+	var a := path.to_lower().trim_suffix("/") + "/"
+	var b := ProjectSettings.globalize_path(owned).simplify_path().to_lower().trim_suffix("/") + "/"
+	return a.begins_with(b) or b.begins_with(a)
+
+
+# Where a pack folder really is: ordinary packs may be symbolic links (and so may /home), but a link must not reach a mod-owned pack.
+static func _real_path(path: String) -> String:
+	for hop in 32:
+		var at := path
+		var tail := ""
+		while at != at.get_base_dir() and not Mods.linked(at):
+			tail = at.get_file().path_join(tail)
+			at = at.get_base_dir()
+		if at == at.get_base_dir():
+			return path
+		var target := DirAccess.open(at.get_base_dir()).read_link(at.get_file())
+		if target.is_empty():
+			return path
+		if target.is_relative_path():
+			target = at.get_base_dir().path_join(target)
+		path = target.path_join(tail).simplify_path().trim_suffix("/")
+	return path
+
+
+# Ordinary packs in name order, mod-owned packs in activation order, then
+# explicit packs. disabled.txt only controls the launcher's ordinary packs.
+static func asset_pack_folders(args: PackedStringArray, mods = null, user_dir := OS.get_user_data_dir(), notices := PackedStringArray()) -> PackedStringArray:
 	var out := PackedStringArray()
-	var root := ProjectSettings.globalize_path("user://asset-packs")
+	var root := user_dir.path_join("asset-packs")
+	var mod_root := user_dir.path_join(MOD_PACK_ROOT)
 	var names := DirAccess.get_directories_at(root) if DirAccess.dir_exists_absolute(root) else PackedStringArray()
 	names.sort()
 	var off := disabled_asset_packs(root)
 	for n in names:
+		if n.nocasecmp_to(LEGACY_CHRISTMAS) == 0:
+			_migrate_christmas(root, n, mod_root, notices)
+			continue
 		if off.has(n.to_lower()):
 			print("RELEASE asset packs: ", n, " is turned off (asset-packs/disabled.txt)")
 			continue
+		if _overlaps(_real_path(root.path_join(n)), _real_path(mod_root)):
+			print("RELEASE mod-owned pack controlled by its mod: ", root.path_join(n))
+			continue
 		out.push_back(root.path_join(n))
+	if args.has("--no-openbfme-mods"):
+		mods = {}
+	elif mods == null:
+		mods = ModHost.enabled_manifests(args, user_dir.path_join("openbfme-mods"), notices)
+	for id in mods:
+		var mf: Dictionary = mods[id]
+		if mf.get("model_pack", false):
+			var path := mod_root.path_join(id)
+			if Mods.linked(mod_root) or Mods.linked(path):
+				notices.append(Mods.L10n.t("game.mods.link", {"path": path}))
+			elif id == "christmas" and DirAccess.dir_exists_absolute(path):
+				var problem := Mods.pack_problem(path, Mods.edition(args))
+				if problem.is_empty():
+					out.append(path)
+				else:
+					notices.append(problem)
+			elif _has_model(path):
+				out.append(path)
+			elif id == "christmas":
+				notices.append("%s: the models are not installed. Download them under Mods in the OpenBFME launcher, then restart the game." % mf.get("name", id))
+			else:
+				notices.append("%s: no models in %s. Add them there, then restart the game." % [mf.get("name", id), path])
 	for a in args:
 		if a.begins_with("--asset-pack="):
-			out.push_back(a.trim_prefix("--asset-pack="))
+			var path := ProjectSettings.globalize_path(a.trim_prefix("--asset-pack=")).simplify_path().trim_suffix("/")
+			if not path.is_absolute_path():
+				path = ProjectSettings.globalize_path("res://").path_join(path).simplify_path()
+			if _overlaps(_real_path(path), _real_path(mod_root)) or _overlaps(_real_path(path), _real_path(root.path_join(LEGACY_CHRISTMAS))):
+				print("RELEASE mod-owned pack controlled by its mod: ", path)
+			elif not out.has(path):
+				out.push_back(path)
 	return out
 
 

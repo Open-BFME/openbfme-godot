@@ -354,6 +354,7 @@ var _pings: Node3D      # the ping wheel (not retail): scripts/ping_board.gd, th
 var _cheats: Node       # lane CHEAT-1: the open Cheat Mode (scripts/cheat_panel.gd): the lines, the marker and the host's panel
 var _weather_fx: Node3D # lane WEATHERFX-1: scripts/weather_fx.gd, the Enhanced look's weather of the game being played
 var _weather_fx_effects := PackedStringArray() # lane WEATHERFX-1: --weatherfx-effects=a,b,... (only these; default all)
+var _godot_mods: Node3D # OpenBFME-native mod host (scripts/openbfme_mod_host.gd, e.g. Middle-earth Christmas)
 var _cheat_script := ""  # lane CHEAT-1: --cheat-script=FRAME:STEP;... (scripts/cheat_panel.gd)
 var _cheat_lobby := false # lane CHEAT-1: --cheat-lobby (the --auto lobby ticks the Rules tab's Cheat Mode box)
 var _cheat_game := false  # lane CHEAT-1: the game being played / just ended had Cheat Mode (the score screen says so)
@@ -632,7 +633,8 @@ var _intro := "auto"            # lane CAMP-2: --intro (on) / --no-intro (off)
 var _intro_check := false       # lane CAMP-2: --intro-check (tests): the start-up movies, then quit
 ## lane MENU-1: the options a player's own start may carry (the launcher's, the display options); any other option makes a scripted run
 const PLAYER_ARG_PREFIXES := ["--fps", "--dev-overlay", "--intro", "--no-intro", "--alternate-mouse", "--classic-mouse", "--free-camera", "--res=",
-	"--vsync=", "--max-fps=", "--movies=", "--zoom-out=", "--widescreen=", "--online-lobby=", "--no-update-check", "--game=", "--bfme1-install="] # --zoom-out: ZOOM-1, --widescreen: UI-6, player options (PLAYING.md)
+	"--vsync=", "--max-fps=", "--movies=", "--zoom-out=", "--widescreen=", "--online-lobby=", "--no-update-check", "--game=", "--bfme1-install=",
+	"--christmas", "--openbfme-mod=", "--no-openbfme-mods", "--godot-mod="] # --zoom-out: ZOOM-1, --widescreen: UI-6, player options (PLAYING.md)
 var _scripted_skirmish_ini := ""
 
 
@@ -696,6 +698,9 @@ func _ready() -> void:
 		get_tree().quit(code)
 		return
 	_display_setup() # lane OPTS-1: the player's display settings first; the command line below wins for the run
+	_godot_mods = load("res://scripts/openbfme_mod_host.gd").new()
+	add_child(_godot_mods)
+	_godot_mods.init_cli(OS.get_cmdline_user_args())
 	print("FRAME PACING ", preload("res://scripts/frame_pacing.gd").apply_from_args(OS.get_cmdline_user_args())) # lane SMOOTH-1
 	# lane OWNERFIX-3: the window / taskbar / dock icon is the OpenBFME ring (the project sets none, so Godot's logo showed); a failure is reported
 	var icon_error: String = AppIcon.apply()
@@ -720,6 +725,8 @@ func _ready() -> void:
 			_seed = int(arg.substr(7))
 		elif arg.begins_with("--weatherfx-effects="):
 			_weather_fx_effects = arg.substr(20).split(",", false) # lane WEATHERFX-1
+		elif arg == "--christmas" or arg == "--no-openbfme-mods" or arg.begins_with("--openbfme-mod=") or arg.begins_with("--godot-mod="):
+			pass # parsed via OpenBFMEModHost.init_cli above
 		elif arg.begins_with("--cheat-script="):
 			_cheat_script = arg.substr(15) # lane CHEAT-1
 		elif arg == "--cheat-lobby":
@@ -1323,7 +1330,7 @@ func _boot() -> void:
 		return
 	_fs = ClassDB.instantiate("RetailFileSystem")
 	# lane RELEASE-1: the environment, the remembered folders, or the first-run screen (scripts/release/release.gd)
-	var mount: Dictionary = await Release.mount_retail(_fs)
+	var mount: Dictionary = await Release.mount_retail(_fs, _godot_mods.manifests, _godot_mods.errors.duplicate())
 	_rotwk_install = str(mount.get("rotwk_install", "")) # lane CAH-2: the Create-a-Hero save folder's name is in the install's gi.dat
 	if mount.get("quit", false):
 		get_tree().quit(0)
@@ -1414,8 +1421,8 @@ func _boot() -> void:
 	if not _shell.shell_push("MainMenu.apt"):
 		_fail("the shell refused MainMenu.apt: " + str(_shell.get_shell_report().errors))
 		return
-	_audio.play_shell_music(false) # no shell map yet (View3D is a stop): the low-LOD shell music, as menu_viewer
 	_state = State.MENU
+	_enter_shell_music()
 	set_process(true)
 	_campaign_flow = load("res://scripts/campaign_flow.gd").new() # lane CAMP-1
 	_campaign_flow.name = "CampaignFlow"
@@ -1652,6 +1659,7 @@ func _on_shell_service(kind: String, a: String, b: String) -> void:
 	if kind == "sound":
 		_audio.play_shell_sound(a)
 	elif kind == "load_music":
+		_godot_mods.exit_menu()
 		_audio.play_music(a)
 	elif kind == "option":
 		_apply_option(a, b)
@@ -1735,12 +1743,13 @@ func _on_shell_request(action: String, argument: String) -> void:
 
 	elif action == "Credits":
 		# lane UI-4: AptMainMenu::Credits (RW 0x91B5E9): the shell's music gives way (RW 0x35BD3F's twin) to the misc audio's CreditsMusic
+		_godot_mods.exit_menu()
 		_audio.stop_music(false)
 		_audio.play_misc("CreditsMusic")
 	elif action == "CreditsExit":
 		# CreditsExit (RW 0x91B6FD): the music stopped (TheAudio vslot 0x8C (2, 1, 0)) and the shell's music back (RW 0x35C2B9's twin)
 		_audio.stop_music(false)
-		_audio.play_shell_music(false)
+		_enter_shell_music()
 	elif action == "CreateAHero":
 		_cah_begin()
 	elif action == "CreateAHeroExit":
@@ -1906,7 +1915,8 @@ func _apply_pending_menu_style() -> void:
 	if not _shell.shell_push("MainMenu.apt"):
 		_fail("shell style switch refused MainMenu.apt")
 		return
-	_audio.play_shell_music(false)
+	if not _godot_mods.plays_menu_music():
+		_audio.play_shell_music(false)
 	_switching_menu_style = false
 	print("GAME main menu style: ", _menu_style)
 
@@ -2107,7 +2117,7 @@ func _on_shell_screen(filename: String) -> void:
 	if filename == "Palantir.apt" and _control_bar_hidden:
 		_shell.set_level_visible(_palantir_level(), false)
 		print("GAME control bar hidden on the HUD movie's arrival")
-	if _state == State.MENU and filename != "MainMenu.apt":
+	if _state == State.MENU and filename != "MainMenu.apt" and not _godot_mods.plays_menu_music():
 		_audio.play_submenu_music()
 
 
@@ -2221,6 +2231,7 @@ func _begin_game(message: Dictionary) -> void:
 ## shell's pictures away, as a game's start does in retail: the front-end background (Skirmish's start RW 0x9286D7: RW 0x622C88(0)) and the shell backdrop
 ## (RW 0x601C62: showShellMap(0), lane FB7-1). The owner's campaign showed the backdrop (ShellMapLowLOD) over the whole mission (CAMP-2 bug 1)
 func _shell_leave_for_game() -> void:
+	_godot_mods.exit_menu()
 	_shell.shell_hide_background()
 	_shell.shell_show_shell_map(false)
 
@@ -2259,7 +2270,14 @@ func _dev_text_on_screen() -> Array:
 
 ## lane CAMP-2: every way back to the shell (the score screen's Continue, the campaign's return to the main menu) shows the backdrop again (RW 0x7792BC:
 ## showShellMap(1)); the front-end background comes back with the main menu's own FadeInBackground (SetBackground fadein, RW 0x815507)
+func _enter_shell_music() -> void:
+	_godot_mods.enter_menu({"host": self, "audio": _audio, "shell": _shell})
+	if not _godot_mods.plays_menu_music():
+		_audio.play_shell_music(false)
+
+
 func _shell_back_from_game() -> void:
+	_enter_shell_music()
 	_shell.shell_show_shell_map(true)
 	_report_shell_pictures("back in the shell")
 
@@ -2420,6 +2438,7 @@ func _enter_game(rep: Dictionary) -> void:
 	_apply_lighting(rep)
 	_camera.current = true
 	_install_weather_fx() # lane WEATHERFX-1
+	_install_godot_mods()
 	# AUDIO-2 (review r1 fix 2): the live game's audio side before the game advances: sound owners, the player filter, ambient / group / move sounds, TheEva's
 	# side and the in-game music scripts (which replace the load screen music)
 	_audio.stop_music(true)
@@ -2849,6 +2868,27 @@ func _install_weather_fx() -> void:
 	if _game_options != null and _game_options.has_method("weather_fx_detail"):
 		_weather_fx.detail = _game_options.weather_fx_detail()
 	add_child(_weather_fx)
+
+
+func _remove_godot_mods() -> void:
+	if _godot_mods != null and is_instance_valid(_godot_mods):
+		_godot_mods.end_match()
+
+
+func _install_godot_mods() -> void:
+	if _godot_mods == null or not is_instance_valid(_godot_mods):
+		return
+	var d: float = _game_options.weather_fx_detail() if _game_options != null and _game_options.has_method("weather_fx_detail") else 1.0
+	_godot_mods.start_match({
+		"world": _world,
+		"camera": _camera,
+		"env": _env.environment if _env != null else null,
+		"weather_fx": _weather_fx,
+		"detail": d,
+		"game_kind": _game_kind,
+		"host": self,
+		"audio": _audio,
+	})
 
 
 func _apply_lighting(rep: Dictionary) -> void:
@@ -3557,6 +3597,7 @@ func _tear_down_game(why: String, clear_world: bool = true) -> void:
 		_hud = null
 	_hud_installed = false
 	_remove_weather_fx() # lane WEATHERFX-2
+	_remove_godot_mods()
 	_shell.set_tribute_world(null)
 	while _shell.shell_stack().size() > 0:
 		_shell.shell_pop()
@@ -3623,6 +3664,7 @@ func _exit_to_score_screen() -> void:
 		_hud = null
 	_hud_installed = false
 	_remove_weather_fx() # lane WEATHERFX-2: no weather over the score screen and the menus after it
+	_remove_godot_mods()
 	_shell.set_tribute_world(null)
 	while _shell.shell_stack().size() > 0:
 		_shell.shell_pop()
@@ -3750,7 +3792,6 @@ func _score_continue() -> void:
 		covered_hidden = covered_hidden and not bool(_shell.instance_info(levels[i], "").get("visible", true))
 	print("GAME END Continue covered screens hidden: %s (levels %s)" % [covered_hidden, str(levels)])
 	print("GAME STOP [S-1771] Continue pushes the shell's start screens again (retail pops the score screen off the stack it kept through the game, RW 0x75DB34)")
-	_audio.play_shell_music(false)
 	_shell_back_from_game() # lane FB7-1: back in the shell (RW 0x7792BC: showShellMap(1))
 	_menu_revealed = false
 	_frames = 0
