@@ -24,6 +24,7 @@
 
 #include "StartGolden.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -493,7 +494,15 @@ TEST_CASE("retail start: from the main menu through Skirmish and Start to the li
 					continue;
 				}
 				REQUIRE(unit + 1 < (int)mine.size());
-				const Coord3D want = StartingBase::unitPositionFromOffset(mine[0]->position, pt->m_startingUnitOffset[i]);
+				Coord3D want = StartingBase::unitPositionFromOffset(mine[0]->position, pt->m_startingUnitOffset[i]);
+				// #712 (RW 0x629ECE .. 0x629F12): a computer player's unit is moved to a pathfind cell that takes it, for a porter (an even number of cells wide)
+				// the nearest cell corner. A human's stays at its offset: the logical extent is empty before the first frame, so its search finds no cell
+				if (p->getPlayerType() == PLAYER_COMPUTER)
+				{
+					const auto corner = [](float v) { return (float)((std::floor((double)v / 10.0 + 0.5) + 0.05) * 10.0); }; // cells of 10, RW's 0.05 inside
+					want.x = corner(want.x);
+					want.y = corner(want.y);
+				}
 				CHECK(mine[(size_t)unit + 1]->templateName == pt->m_startingUnit[i]);
 				CHECK(mine[(size_t)unit + 1]->position.x == want.x);
 				CHECK(mine[(size_t)unit + 1]->position.y == want.y);

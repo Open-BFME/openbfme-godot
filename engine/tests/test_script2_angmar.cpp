@@ -185,8 +185,12 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// pin: #367 (LargeGroupAudioUpdate runs while its unit is disabled, one random draw each time, RW 0x8AF0D0)
 		// moves it (measured on main after #583; each cause found by running this test at every merge since 716bff11): banner carrier hits 68 -> 38, wolf rider hits 569 -> 587, the last sling hit takes 639 (457)
 		// pin: #646 (AIAttackState::update's dead / fleeing victim delegation, RW 0x00751438, and the inner states' isGoalObjectDestroyed checks, RW 0x008DBDFF, S-583; found by running this test at every merge since f610a58b, unchanged through c293f593) moves it: banner carrier hits 38 -> 59, wolf rider hits 587 -> 552, the last sling hit takes 529 (639)
-		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 59 }, { "AngmarTrollSling dealt 1350 taken 529", 1 },
-			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 552 } };
+		// pin: #704 (a turned LARGE_RECTANGLE_PATHFIND unit reserves and checks its turned rectangle, RW 0x8E216E / 0x6F0195; measured on both sides of its merge)
+		// moves it: banner carrier hits 59 -> 36, wolf rider hits 552 -> 517, the last sling hit takes 997 (529)
+		// pin: #712 (the original's draws, object ids and unit placement at the game start; measured on both sides of its merge) moves it: banner carrier hits
+		// 36 -> 55, wolf rider hits 517 -> 490, the last sling hit takes 754 (997)
+		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 55 }, { "AngmarTrollSling dealt 1350 taken 754", 1 },
+			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 490 } };
 		CHECK(kinds == expected);
 	};
 	if (!saved)
