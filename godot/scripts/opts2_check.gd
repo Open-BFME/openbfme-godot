@@ -89,35 +89,35 @@ func run(p_game: Node, p_shots: String) -> int:
 	check("the Controls tab lists the CommandMap's hot keys (%d) in a list box" % screen.hotkey_count(), screen.hotkey_count() >= 20 and page().has("list"),
 		str(screen.hotkey_count()))
 
-	# lane UBER-1: the Uber performance mode row, its warning in the help line under the pointer
-	await click_tab("Performance")
-	var uber_rows: Dictionary = page().get("rows", {})
-	if uber_rows.has("OpenBFMEUberPerformance") and uber_rows["OpenBFMEUberPerformance"].has("rect"):
-		game._mouse_event((uber_rows["OpenBFMEUberPerformance"].rect as Rect2).get_center() + Vector2(-200, 0), false, false)
+	# lane UBER-1: the game mode row, its warning in the help line under the pointer
+	await click_tab("Mode")
+	var mode_rows: Dictionary = page().get("rows", {})
+	if mode_rows.has("OpenBFMEMode") and mode_rows["OpenBFMEMode"].has("rect"):
+		game._mouse_event((mode_rows["OpenBFMEMode"].rect as Rect2).get_center() + Vector2(-200, 0), false, false)
 		await game._step(8)
 		var help := str(page().get("help", ""))
-		check("the Uber performance mode row warns in its help line", help.begins_with("Not compatible with the original game"), help)
-		await shot("opts2-uber-help-%dx%d" % [root.size.x, root.size.y])
+		check("the game mode row says whom Enhanced plays with", help.contains("only work with other Enhanced players"), help)
+		await shot("opts2-mode-help-%dx%d" % [root.size.x, root.size.y])
 		# lane UBERJOIN-1: inside a lobby room (online or LAN) the row is greyed with the reason, and a change is refused by name
-		var uber_key := "OpenBFMEUberPerformance"
-		var uber_was = screen.extra_value(uber_key)
+		var mode_key := "OpenBFMEMode"
+		var mode_was = screen.extra_value(mode_key)
 		for room in ["an online room", "a LAN room"]:
 			screen.room_getter = func() -> String: return room
 			screen._sync()
 			await game._step(4)
-			var locked_row: Dictionary = page().get("rows", {}).get(uber_key, {})
-			check("in %s the Uber performance mode row is disabled" % room, locked_row.has("enabled") and not bool(locked_row.enabled), JSON.stringify(locked_row))
+			var locked_row: Dictionary = page().get("rows", {}).get(mode_key, {})
+			check("in %s the game mode row is disabled" % room, locked_row.has("enabled") and not bool(locked_row.enabled), JSON.stringify(locked_row))
 			check("... with the reason in its help (%s)" % room, str(locked_row.get("help", "")).contains("You are in %s" % room) and str(locked_row.get("help", "")).contains("Leave the room first"), str(locked_row.get("help", "")))
-			screen.set_extra(uber_key, "yes" if str(uber_was) == "no" else "no")
-			check("a change inside %s is refused: the value stays %s" % [room, str(uber_was)], str(screen.extra_value(uber_key)) == str(uber_was), str(screen.extra_value(uber_key)))
-		await shot("opts2-uber-locked-%dx%d" % [root.size.x, root.size.y])
+			screen.set_extra(mode_key, "enhanced" if str(mode_was) == "original" else "original")
+			check("a change inside %s is refused: the value stays %s" % [room, str(mode_was)], str(screen.extra_value(mode_key)) == str(mode_was), str(screen.extra_value(mode_key)))
+		await shot("opts2-mode-locked-%dx%d" % [root.size.x, root.size.y])
 		screen.room_getter = Callable()
 		screen._sync()
 		await game._step(4)
-		var open_row: Dictionary = page().get("rows", {}).get(uber_key, {})
+		var open_row: Dictionary = page().get("rows", {}).get(mode_key, {})
 		check("out of a room the row is enabled again", bool(open_row.get("enabled", false)), JSON.stringify(open_row))
 	else:
-		check("the Uber performance mode row is on the Performance tab", false, str(uber_rows.keys()))
+		check("the game mode row is on the Mode tab", false, str(mode_rows.keys()))
 
 	# 4. the extras through their gadgets, applied at once
 	await click_tab("Graphics")
@@ -134,7 +134,8 @@ func run(p_game: Node, p_shots: String) -> int:
 	check("anisotropic filtering 16x (the default since lane OWNERFIX-1) is in effect", root.anisotropic_filtering_level == Viewport.ANISOTROPY_16X, str(root.anisotropic_filtering_level))
 	await select("OpenBFMEAnisotropic", 3) # 8x
 	check("anisotropic filtering 8x is applied", root.anisotropic_filtering_level == Viewport.ANISOTROPY_8X, str(root.anisotropic_filtering_level))
-	await select("OpenBFMELook", 1)
+	await click_tab("Mode")
+	await select("OpenBFMEMode", 1)
 	var env: Environment = game._env.environment
 	check("the enhanced look: AgX tone mapping and glow", env.tonemap_mode == Environment.TONE_MAPPER_AGX and env.glow_enabled, "tonemap %d glow %s" % [env.tonemap_mode, env.glow_enabled])
 	await click_tab("Audio")
@@ -174,7 +175,7 @@ func run(p_game: Node, p_shots: String) -> int:
 		if not RETAIL_SAVE_KEYS.has(key) and not after_lines.has(line):
 			lost.append(line)
 	check("the other retail entries are unchanged (%d)" % before_lines.size(), lost.is_empty(), str(lost))
-	for pair in [["OpenBFMEAntiAliasing", "fxaa"], ["OpenBFMEAnisotropic", "8x"], ["OpenBFMELook", "enhanced"], ["OpenBFMEMasterVolume", "50"],
+	for pair in [["OpenBFMEAntiAliasing", "fxaa"], ["OpenBFMEAnisotropic", "8x"], ["OpenBFMEMode", "enhanced"], ["OpenBFMEMasterVolume", "50"],
 			["OpenBFMEHealthBars", "always"], ["OpenBFMEGameClock", "yes"], ["ScrollFactor", "70"], ["OpenBFMEEdgeScroll", "always"]]:
 		check("Options.ini holds %s = %s" % pair, after_lines.has("%s = %s" % pair), "")
 	check("the file is sorted ZH-style (\"key = value\" lines in key order)", _sorted(after_lines), "")
@@ -183,7 +184,8 @@ func run(p_game: Node, p_shots: String) -> int:
 	await open_options()
 	await click_tab("Graphics")
 	await select("OpenBFMEAntiAliasing", 3)
-	await select("OpenBFMELook", 0)
+	await click_tab("Mode")
+	await select("OpenBFMEMode", 0)
 	await click_bar("cancel")
 	check("CANCEL restores the anti-aliasing and the look", root.screen_space_aa == Viewport.SCREEN_SPACE_AA_FXAA and root.msaa_3d == Viewport.MSAA_DISABLED
 		and env.tonemap_mode == Environment.TONE_MAPPER_AGX, "aa %d msaa %d tonemap %d" % [root.screen_space_aa, root.msaa_3d, env.tonemap_mode])
@@ -195,7 +197,7 @@ func run(p_game: Node, p_shots: String) -> int:
 	await game._step(90)
 	var reset := _lines(FileAccess.get_file_as_string(file))
 	check("RESET TO DEFAULTS then ACCEPT: retail behaviour (no anti-aliasing, the original look, the full master volume)", reset.has("OpenBFMEAntiAliasing = off")
-		and reset.has("OpenBFMELook = original") and reset.has("OpenBFMEMasterVolume = 100") and root.msaa_3d == Viewport.MSAA_DISABLED
+		and reset.has("OpenBFMEMode = original") and reset.has("OpenBFMEMasterVolume = 100") and root.msaa_3d == Viewport.MSAA_DISABLED
 		and root.screen_space_aa == Viewport.SCREEN_SPACE_AA_DISABLED and env.tonemap_mode == Environment.TONE_MAPPER_LINEAR, str(reset))
 	print("OPTS2 file before %d bytes, after %d bytes" % [before_text.length(), FileAccess.get_file_as_string(file).length()])
 	return finish()

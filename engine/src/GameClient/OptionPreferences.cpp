@@ -203,5 +203,19 @@ std::vector<std::string> OptionPreferences::migrateLegacyKeys()
 		m_values.erase(it);
 		renamed.push_back(kLegacySoftParticles);
 	}
+	if (has(kLegacyUberPerformance))
+	{
+		if (!has(kMode))
+		{
+			set(kMode, getYesNo(kLegacyUberPerformance, false) ? kModeEnhanced : kModeOriginal);
+		}
+		erase(kLegacyUberPerformance);
+		renamed.push_back(kLegacyUberPerformance);
+	}
+	if (has(kLegacyLook))
+	{
+		erase(kLegacyLook);
+		renamed.push_back(kLegacyLook);
+	}
 	return renamed;
 }

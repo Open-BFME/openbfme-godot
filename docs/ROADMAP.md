@@ -10,9 +10,9 @@ OpenBFME builds toward **two distinct modes** on one shared C++17 + Godot 4.7 en
 
 - **Original** *(default)* — A rock-solid, retail-faithful recreation of **RotWK 2.01** and **BFME2 1.06** with full retail `-mod` parity and long-term retail replay/cross-play fidelity.
 - **Enhanced** *(opt-in)* — **The absolute best modern BFME / RotWK experience modern hardware and software can deliver.** Enhanced players only play and replay with other Enhanced players (never mixed with Original), freeing Enhanced mode to push past retail limits in both **performance** (multi-core/GPU simulation, massive battles, pushing frame rates toward ultra-high desktop ceilings up to 1000 FPS) and **better game logic** (smarter pathing, tighter unit responsiveness, stronger AI, mechanics fixes), while supporting compatible mods where feasible.
-- **Client-side graphics & rendering** stay strictly decoupled from simulation, so **most modern visual and FPS upgrades** (high-FPS instancing/GPU skinning, modern shaders/lighting/weather, upscaling, and future raytracing/GI) can be enjoyed in **Original** mode too without disturbing retail parity.
+- **Client-side graphics & rendering** stay strictly decoupled from simulation, so **performance work** (high-FPS instancing/GPU skinning, threaded drawing, upscaling) serves **Original** mode too without disturbing retail parity. The modern picture (tone mapping, glow, weather, future raytracing/GI) belongs to **Enhanced**.
 
-*(In the current codebase, the simulation profile enum is still named `SimulationProfile::Faithful` / `SimulationProfile::Uber` with `OpenBFMEUberPerformance` in `Options.ini`, the visual look toggle is `OpenBFMELook`, and in `ProfileIdentity` `"profile enhanced"` currently identifies `Faithful` (Original) while `"profile uber"` identifies `Uber` (Enhanced); a dedicated code PR will unify the code/UI naming without breaking live compatibility.)*
+*(Players choose one setting: Options > Mode, `OpenBFMEMode`. In the code the simulation profile enum is still named `SimulationProfile::Faithful` / `SimulationProfile::Uber`, and in `ProfileIdentity` `"profile enhanced"` identifies `Faithful` (Original) while `"profile uber"` identifies `Uber` (Enhanced); recorded replays and saves hold those lines.)*
 
 ## Current priorities
 
@@ -22,7 +22,7 @@ OpenBFME already runs skirmish across all 7 factions, LAN and online multiplayer
 
 - **Smoothness and responsiveness:** keep eliminating camera/input stuttering, animation/facing bugs, and lockstep latency under real network conditions.
 - **Push modern FPS ceilings (144–1000 FPS):** profile and eliminate CPU/GPU bottlenecks across W3D instancing, GPU-side animation/skinning, APT HUD redraws, shaders, culling, and per-frame sweeps so standard matches fly on modern hardware while keeping the logic tick comfortably inside budget.
-- **Modern graphics, upscaling & raytracing:** expand `Look: Enhanced` (AgX tone mapping, glow, weatherFX, modern shadows/lighting), integrate modern upscalers (FSR 3, DLSS, XeSS via GDExtension plugins alongside Godot 4.7's built-in bilinear / FSR 1 / FSR 2 on Forward+), and explore Godot/hardware raytracing and GI — kept strictly client-side so Original players can enable them too.
+- **Modern graphics, upscaling & raytracing:** expand the Enhanced picture (AgX tone mapping, glow, weatherFX, modern shadows/lighting), integrate modern upscalers (FSR 3, DLSS, XeSS via GDExtension plugins alongside Godot 4.7's built-in bilinear / FSR 1 / FSR 2 on Forward+), and explore Godot/hardware raytracing and GI — kept strictly client-side.
 
 ### 2. Original mode — retail parity, editions & mods
 
@@ -38,7 +38,7 @@ OpenBFME already runs skirmish across all 7 factions, LAN and online multiplayer
 - **Parallel & GPU-offloaded simulation ([docs/UBER.md](UBER.md) phases U2–U5):** build on the landed Uber foundation (documented sections `U1`, `PATHPERF-4`, `UBER-2A`, `UBER-3P`, `PERF-HD`, `UBER-PATH`, `PERF-WS`, plus additional landed code lanes `UBER-2B`, `UBER-2C`, `UBER-3W`, `UBER-HASH`) with parallel snapshot queries, cell-budgeted parallel pathfinding, flow fields, SoA horde movement, conflict-free batch collisions, threaded per-player AI, tiled parallel module phases, and GPU culling/shroud for 10,000–40,000+ unit battles.
 - **Better game logic (beyond retail constraints):** because Enhanced mode does not need retail replay/cross-play compatibility, introduce opt-in, deterministic improvements to pathfinding, unit responsiveness, formations, skirmish AI, and long-standing retail mechanics bugs — always strictly isolated behind the Enhanced simulation profile so Original hashes never drift.
 - **Enhanced mod support:** keep compatible mods playable under Enhanced mode where they work cleanly with Enhanced rules.
-- **Code/UI alignment:** unify the `SimulationProfile` enum, `Options.ini` keys, and Options UI around **Original** vs. **Enhanced** once wire/replay compatibility transitions are planned cleanly.
+- **Code alignment:** the options and the player texts say **Original** / **Enhanced**; the `SimulationProfile` enum and the identity lines follow once their replay compatibility is planned.
 
 ## Cross-cutting tracks
 
