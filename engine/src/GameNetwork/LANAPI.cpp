@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <utility>
 
 namespace
@@ -19,6 +20,25 @@ constexpr std::uint32_t kBroadcast = 0xFFFFFFFFu;
 constexpr std::uint32_t kLoopback = 0x7F000001u;
 constexpr std::uint64_t kStartGiveUpMs = 10000; // OpenBFME: a host stops resending GAME_START after this (reported)
 constexpr size_t kMaxDatagramBytes = 65507; // IPv4's 65535 bytes minus its 20-byte header and UDP's 8-byte header
+// OpenBFME wire extension (stop S-724: retail's fixed 472-byte LANMessage at RW 0x84C264 / 0x84C2DF fits a single Ethernet frame;
+// OpenBFME's GAME_START / GAME_OPTIONS carry ProfileIdentity and Create-a-Hero records and must stay <= 1,200 bytes on the wire to
+// avoid IPv4 fragmentation and macOS's 9,216-byte default net.inet.udp.maxdgram EMSGSIZE limit).
+constexpr size_t kMinFragmentChunkBytes = 64;
+constexpr size_t kFragmentMetaBytes = 4 + 2 + 2 + 2 + 4 + 4; // transferId, chunkSize, fragIndex, fragCount, totalBytes, chunk length prefix
+constexpr size_t kMaxFragmentCount = 1024;
+constexpr size_t kMaxPendingFragments = 16;
+constexpr std::uint64_t kFragmentTimeoutMs = 15000;
+
+std::uint32_t fnv1a32(const std::vector<std::uint8_t> &bytes)
+{
+	std::uint32_t h = 2166136261u;
+	for (std::uint8_t b : bytes)
+	{
+		h ^= b;
+		h *= 16777619u;
+	}
+	return h;
+}
 
 NetAddress discoveryAddress(const NetAddress &previous, const NetAddress &incoming)
 {
@@ -369,15 +389,58 @@ std::vector<std::uint8_t> LANAPI::header(std::uint8_t type) const
 
 void LANAPI::sendTo(const NetAddress &to, const std::vector<std::uint8_t> &bytes)
 {
-	if (m_lobbySocket && to.port != 0)
+	if (!m_lobbySocket || to.port == 0)
 	{
-		if (bytes.size() > kMaxDatagramBytes)
-		{
-			m_errors.push_back("LAN datagram of " + std::to_string(bytes.size()) + " bytes exceeds the IPv4 UDP payload limit: not sent to " + to.text());
-		}
-		else if (!m_lobbySocket->sendTo(to, bytes.data(), bytes.size()))
+		return;
+	}
+	if (bytes.size() > kMaxDatagramBytes)
+	{
+		m_errors.push_back("LAN datagram of " + std::to_string(bytes.size()) + " bytes exceeds the IPv4 UDP payload limit: not sent to " + to.text());
+		return;
+	}
+	if (bytes.size() <= kMaxWireDatagramBytes)
+	{
+		if (!m_lobbySocket->sendTo(to, bytes.data(), bytes.size()))
 		{
 			m_errors.push_back("failed to send LAN datagram of " + std::to_string(bytes.size()) + " bytes to " + to.text());
+		}
+		return;
+	}
+	const std::vector<std::uint8_t> prefix = header(LANMessageType::FRAGMENT);
+	if (prefix.size() + kFragmentMetaBytes + kMinFragmentChunkBytes > kMaxWireDatagramBytes)
+	{
+		m_errors.push_back("LAN fragment header of " + std::to_string(prefix.size() + kFragmentMetaBytes) + " bytes leaves no room within " +
+			std::to_string(kMaxWireDatagramBytes) + " bytes: not sent to " + to.text());
+		return;
+	}
+	const size_t chunkSize = kMaxWireDatagramBytes - prefix.size() - kFragmentMetaBytes;
+	const size_t fragCount = (bytes.size() + chunkSize - 1) / chunkSize;
+	if (fragCount < 2 || fragCount > kMaxFragmentCount)
+	{
+		m_errors.push_back("LAN message of " + std::to_string(bytes.size()) + " bytes requires " + std::to_string(fragCount) +
+			" fragments (limit " + std::to_string(kMaxFragmentCount) + "): not sent to " + to.text());
+		return;
+	}
+	const std::uint32_t transferId = fnv1a32(bytes);
+	for (size_t i = 0; i < fragCount; ++i)
+	{
+		const size_t offset = i * chunkSize;
+		const size_t len = std::min(chunkSize, bytes.size() - offset);
+		NetByteWriter w;
+		w.u32(transferId);
+		w.u16((std::uint16_t)chunkSize);
+		w.u16((std::uint16_t)i);
+		w.u16((std::uint16_t)fragCount);
+		w.u32((std::uint32_t)bytes.size());
+		w.bytes(std::vector<std::uint8_t>(bytes.begin() + (std::ptrdiff_t)offset, bytes.begin() + (std::ptrdiff_t)(offset + len)));
+		std::vector<std::uint8_t> d = prefix;
+		const std::vector<std::uint8_t> body = w.take();
+		d.insert(d.end(), body.begin(), body.end());
+		if (!m_lobbySocket->sendTo(to, d.data(), d.size()))
+		{
+			m_errors.push_back("failed to send LAN fragment " + std::to_string(i + 1) + "/" + std::to_string(fragCount) + " (" +
+				std::to_string(d.size()) + " bytes) to " + to.text());
+			return;
 		}
 	}
 }
@@ -1028,6 +1091,7 @@ void LANAPI::update(std::uint64_t now)
 	{
 		handle(from, bytes, now);
 	}
+	pruneFragments(now);
 	// ZH: the periodic announcements
 	const bool resendDue = m_lastResend == 0 || now - m_lastResend >= m_options.resendMs;
 	sendPlatform(resendDue); // lane PLATFORMICON-1
@@ -1148,7 +1212,19 @@ void LANAPI::update(std::uint64_t now)
 	}
 }
 
+void LANAPI::pruneFragments(std::uint64_t now)
+{
+	m_fragments.erase(std::remove_if(m_fragments.begin(), m_fragments.end(), [now](const FragmentBuffer &f) {
+		return now >= f.lastTouched && now - f.lastTouched > kFragmentTimeoutMs;
+	}), m_fragments.end());
+}
+
 void LANAPI::handle(const NetAddress &from, const std::vector<std::uint8_t> &bytes, std::uint64_t now)
+{
+	handleMessage(from, bytes, now, true);
+}
+
+void LANAPI::handleMessage(const NetAddress &from, const std::vector<std::uint8_t> &bytes, std::uint64_t now, bool allowFragment)
 {
 	// lane PLATFORMICON-1: whatever the message changed in the game's slots, the platforms told are copied into them after it
 	struct Sync
@@ -1455,6 +1531,104 @@ void LANAPI::handle(const NetAddress &from, const std::vector<std::uint8_t> &byt
 		{
 			m_peerPlatform[(size_t)s] = kind;
 			m_peerPlatformAddr[(size_t)s] = from;
+		}
+		return;
+	}
+	case LANMessageType::FRAGMENT:
+	{
+		if (!allowFragment)
+		{
+			m_errors.push_back("a nested LAN fragment from " + from.text());
+			return;
+		}
+		const std::uint32_t transferId = r.u32();
+		const std::uint16_t chunkSize = r.u16();
+		const std::uint16_t fragIndex = r.u16();
+		const std::uint16_t fragCount = r.u16();
+		const std::uint32_t totalBytes = r.u32();
+		const std::vector<std::uint8_t> chunk = r.bytes();
+		if (!complete("fragment"))
+		{
+			return;
+		}
+		if (totalBytes <= kMaxWireDatagramBytes || totalBytes > kMaxDatagramBytes || chunkSize < kMinFragmentChunkBytes || chunkSize > kMaxWireDatagramBytes)
+		{
+			m_errors.push_back("a LAN fragment with invalid bounds from " + from.text());
+			return;
+		}
+		const size_t expectedCount = ((size_t)totalBytes + (size_t)chunkSize - 1) / (size_t)chunkSize;
+		if (fragCount < 2 || fragCount > kMaxFragmentCount || (size_t)fragCount != expectedCount || fragIndex >= fragCount)
+		{
+			m_errors.push_back("a LAN fragment with invalid index/count from " + from.text());
+			return;
+		}
+		const size_t offset = (size_t)fragIndex * (size_t)chunkSize;
+		const size_t expectedLen = std::min<size_t>(chunkSize, (size_t)totalBytes - offset);
+		if (chunk.size() != expectedLen)
+		{
+			m_errors.push_back("a LAN fragment with mismatched length from " + from.text());
+			return;
+		}
+		pruneFragments(now);
+		auto it = std::find_if(m_fragments.begin(), m_fragments.end(), [&](const FragmentBuffer &f) {
+			return f.from == from && f.transferId == transferId;
+		});
+		if (it != m_fragments.end())
+		{
+			if (it->totalBytes != totalBytes || it->chunkSize != chunkSize || it->fragCount != fragCount)
+			{
+				m_fragments.erase(it);
+				m_errors.push_back("conflicting LAN fragment metadata from " + from.text());
+				return;
+			}
+		}
+		else
+		{
+			if (m_fragments.size() >= kMaxPendingFragments)
+			{
+				auto oldest = std::min_element(m_fragments.begin(), m_fragments.end(), [](const FragmentBuffer &a, const FragmentBuffer &b) {
+					return a.lastTouched < b.lastTouched;
+				});
+				m_fragments.erase(oldest);
+			}
+			FragmentBuffer buf;
+			buf.from = from;
+			buf.transferId = transferId;
+			buf.chunkSize = chunkSize;
+			buf.fragCount = fragCount;
+			buf.totalBytes = totalBytes;
+			buf.lastTouched = now;
+			buf.data.resize(totalBytes);
+			buf.received.assign(fragCount, false);
+			m_fragments.push_back(std::move(buf));
+			it = m_fragments.end() - 1;
+		}
+		it->lastTouched = now;
+		if (it->received[fragIndex])
+		{
+			if (std::memcmp(it->data.data() + offset, chunk.data(), chunk.size()) != 0)
+			{
+				m_fragments.erase(it);
+				m_errors.push_back("conflicting duplicate LAN fragment from " + from.text());
+				return;
+			}
+		}
+		else
+		{
+			std::memcpy(it->data.data() + offset, chunk.data(), chunk.size());
+			it->received[fragIndex] = true;
+			++it->receivedCount;
+		}
+		if (it->receivedCount == it->fragCount)
+		{
+			std::vector<std::uint8_t> assembled = std::move(it->data);
+			m_fragments.erase(it);
+			if (fnv1a32(assembled) != transferId)
+			{
+				m_errors.push_back("a LAN fragment reassembly failed its integrity check from " + from.text());
+				return;
+			}
+			handleMessage(from, assembled, now, false);
 		}
 		return;
 	}

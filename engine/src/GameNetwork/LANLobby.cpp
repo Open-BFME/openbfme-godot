@@ -4,6 +4,9 @@
 
 #include "GameNetwork/LANLobby.h"
 
+#include <algorithm>
+#include <cstring>
+
 namespace
 {
 constexpr std::uint16_t kLobbyMagic = 0x4C42; // "BL"
@@ -13,7 +16,8 @@ enum : std::uint8_t
 	LOBBY_ACCEPT = 2,
 	LOBBY_REFUSE = 3,
 	LOBBY_START = 4,
-	LOBBY_START_ACK = 5
+	LOBBY_START_ACK = 5,
+	LOBBY_FRAGMENT = 6 ///< OpenBFME: MTU-safe fragment of a lobby datagram exceeding LANLobby::kMaxWireDatagramBytes
 };
 constexpr std::uint64_t kResendMs = 150;
 constexpr std::uint8_t kLobbyVersion = LANLobby::kVersion;
@@ -21,6 +25,25 @@ constexpr std::uint8_t kLobbyVersion = LANLobby::kVersion;
 // before WOTR2 milestone 8's game mode, 9 before step 4's resume fields, 11 before Command Point Scaling, now 13). The legacy START's version byte is kLobbyVersion, so the two share one number space: 11 is never a lobby
 // version (a START of 11 is an older extended one, refused by name)
 constexpr std::uint8_t kExtendedStartVersion = 13;
+constexpr size_t kMaxDatagramBytes = 65507;
+// OpenBFME wire extension (stop S-724: retail LANMessage at RW 0x84C264 is 472 bytes; OpenBFME's JOIN/START carry ProfileIdentity
+// and NewGameMessage and fragment to <= 1,200 bytes to stay below Ethernet MTU and macOS's 9,216-byte default maxdgram).
+constexpr size_t kMinFragmentChunkBytes = 64;
+constexpr size_t kFragmentHeaderBytes = 2 + 1 + 4 + 2 + 2 + 2 + 4 + 4; // magic, kind, transferId, chunkSize, fragIndex, fragCount, totalBytes, chunk length prefix
+constexpr size_t kMaxFragmentCount = 1024;
+constexpr size_t kMaxPendingFragments = 16;
+constexpr std::uint64_t kFragmentTimeoutMs = 15000;
+
+std::uint32_t fnv1a32(const std::vector<std::uint8_t> &bytes)
+{
+	std::uint32_t h = 2166136261u;
+	for (std::uint8_t b : bytes)
+	{
+		h ^= b;
+		h *= 16777619u;
+	}
+	return h;
+}
 
 NetByteWriter header(std::uint8_t kind)
 {
@@ -29,9 +52,147 @@ NetByteWriter header(std::uint8_t kind)
 	w.u8(kind);
 	return w;
 }
-void sendTo(UDP &s, const NetAddress &to, const std::vector<std::uint8_t> &b)
+bool sendTo(UDP &s, const NetAddress &to, const std::vector<std::uint8_t> &b, std::string *error = nullptr)
 {
-	s.sendTo(to, b.data(), b.size());
+	if (b.size() > kMaxDatagramBytes)
+	{
+		if (error)
+		{
+			*error = "lobby datagram of " + std::to_string(b.size()) + " bytes exceeds the IPv4 UDP payload limit (" + std::to_string(kMaxDatagramBytes) + ")";
+		}
+		return false;
+	}
+	if (b.size() <= LANLobby::kMaxWireDatagramBytes)
+	{
+		s.sendTo(to, b.data(), b.size());
+		return true;
+	}
+	const size_t chunkSize = LANLobby::kMaxWireDatagramBytes - kFragmentHeaderBytes;
+	const size_t fragCount = (b.size() + chunkSize - 1) / chunkSize;
+	if (fragCount < 2 || fragCount > kMaxFragmentCount)
+	{
+		if (error)
+		{
+			*error = "lobby message of " + std::to_string(b.size()) + " bytes exceeds the fragment limit";
+		}
+		return false;
+	}
+	const std::uint32_t transferId = fnv1a32(b);
+	for (size_t i = 0; i < fragCount; ++i)
+	{
+		const size_t offset = i * chunkSize;
+		const size_t len = std::min(chunkSize, b.size() - offset);
+		NetByteWriter w = header(LOBBY_FRAGMENT);
+		w.u32(transferId);
+		w.u16((std::uint16_t)chunkSize);
+		w.u16((std::uint16_t)i);
+		w.u16((std::uint16_t)fragCount);
+		w.u32((std::uint32_t)b.size());
+		w.bytes(std::vector<std::uint8_t>(b.begin() + (std::ptrdiff_t)offset, b.begin() + (std::ptrdiff_t)(offset + len)));
+		const std::vector<std::uint8_t> &d = w.data();
+		s.sendTo(to, d.data(), d.size());
+	}
+	return true;
+}
+
+bool reassembleFragment(std::vector<LANLobby::FragmentBuffer> &buffers, const NetAddress &from, NetByteReader &r, std::uint64_t now,
+	std::vector<std::uint8_t> &assembled, std::string *error)
+{
+	auto fail = [&](const std::string &why) {
+		if (error)
+		{
+			*error = why;
+		}
+		return false;
+	};
+	const std::uint32_t transferId = r.u32();
+	const std::uint16_t chunkSize = r.u16();
+	const std::uint16_t fragIndex = r.u16();
+	const std::uint16_t fragCount = r.u16();
+	const std::uint32_t totalBytes = r.u32();
+	const std::vector<std::uint8_t> chunk = r.bytes();
+	if (r.failed() || !r.atEnd())
+	{
+		return fail("a malformed lobby fragment from " + from.text());
+	}
+	if (totalBytes <= LANLobby::kMaxWireDatagramBytes || totalBytes > kMaxDatagramBytes || chunkSize < kMinFragmentChunkBytes ||
+		chunkSize > LANLobby::kMaxWireDatagramBytes)
+	{
+		return fail("a lobby fragment with invalid bounds from " + from.text());
+	}
+	const size_t expectedCount = ((size_t)totalBytes + (size_t)chunkSize - 1) / (size_t)chunkSize;
+	if (fragCount < 2 || fragCount > kMaxFragmentCount || (size_t)fragCount != expectedCount || fragIndex >= fragCount)
+	{
+		return fail("a lobby fragment with invalid index/count from " + from.text());
+	}
+	const size_t offset = (size_t)fragIndex * (size_t)chunkSize;
+	const size_t expectedLen = std::min<size_t>(chunkSize, (size_t)totalBytes - offset);
+	if (chunk.size() != expectedLen)
+	{
+		return fail("a lobby fragment with mismatched length from " + from.text());
+	}
+	buffers.erase(std::remove_if(buffers.begin(), buffers.end(), [now](const LANLobby::FragmentBuffer &f) {
+		return now >= f.lastTouched && now - f.lastTouched > kFragmentTimeoutMs;
+	}), buffers.end());
+	auto it = std::find_if(buffers.begin(), buffers.end(), [&](const LANLobby::FragmentBuffer &f) {
+		return f.from == from && f.transferId == transferId;
+	});
+	if (it != buffers.end())
+	{
+		if (it->totalBytes != totalBytes || it->chunkSize != chunkSize || it->fragCount != fragCount)
+		{
+			buffers.erase(it);
+			return fail("conflicting lobby fragment metadata from " + from.text());
+		}
+	}
+	else
+	{
+		if (buffers.size() >= kMaxPendingFragments)
+		{
+			auto oldest = std::min_element(buffers.begin(), buffers.end(), [](const LANLobby::FragmentBuffer &a, const LANLobby::FragmentBuffer &b) {
+				return a.lastTouched < b.lastTouched;
+			});
+			buffers.erase(oldest);
+		}
+		LANLobby::FragmentBuffer buf;
+		buf.from = from;
+		buf.transferId = transferId;
+		buf.chunkSize = chunkSize;
+		buf.fragCount = fragCount;
+		buf.totalBytes = totalBytes;
+		buf.lastTouched = now;
+		buf.data.resize(totalBytes);
+		buf.received.assign(fragCount, false);
+		buffers.push_back(std::move(buf));
+		it = buffers.end() - 1;
+	}
+	it->lastTouched = now;
+	if (it->received[fragIndex])
+	{
+		if (std::memcmp(it->data.data() + offset, chunk.data(), chunk.size()) != 0)
+		{
+			buffers.erase(it);
+			return fail("conflicting duplicate lobby fragment from " + from.text());
+		}
+	}
+	else
+	{
+		std::memcpy(it->data.data() + offset, chunk.data(), chunk.size());
+		it->received[fragIndex] = true;
+		++it->receivedCount;
+	}
+	if (it->receivedCount < it->fragCount)
+	{
+		return false;
+	}
+	assembled = std::move(it->data);
+	buffers.erase(it);
+	if (fnv1a32(assembled) != transferId)
+	{
+		assembled.clear();
+		return fail("a lobby fragment reassembly failed its integrity check from " + from.text());
+	}
+	return true;
 }
 } // namespace
 
@@ -163,88 +324,112 @@ LANLobbyHost::LANLobbyHost(UDP &socket, const NewGameMessage &game, int hostSlot
 	m_start.addresses[(size_t)hostSlot] = socket.localAddress();
 }
 
+void LANLobbyHost::handleDatagram(const NetAddress &from, const std::vector<std::uint8_t> &d, bool allowFragment)
+{
+	if (!LANLobby::isLobbyDatagram(d))
+	{
+		return;
+	}
+	NetByteReader r(d);
+	r.u16();
+	const std::uint8_t kind = r.u8();
+	if (kind == LOBBY_FRAGMENT)
+	{
+		if (!allowFragment)
+		{
+			m_log.push_back("a nested lobby fragment from " + from.text());
+			return;
+		}
+		std::vector<std::uint8_t> assembled;
+		std::string err;
+		if (reassembleFragment(m_fragments, from, r, NetMilliseconds(), assembled, &err))
+		{
+			handleDatagram(from, assembled, false);
+		}
+		else if (!err.empty())
+		{
+			m_log.push_back(err);
+		}
+		return;
+	}
+	if (kind == LOBBY_JOIN)
+	{
+		const std::uint8_t version = r.u8();
+		const std::u16string name = r.wstr();
+		const ProfileIdentity theirs = ProfileIdentity::fromText(r.str());
+		if (r.failed() || !r.atEnd())
+		{
+			return;
+		}
+		std::string refusal;
+		if (version != kLobbyVersion)
+		{
+			refusal = "lobby version " + std::to_string(version) + " (the host speaks " + std::to_string(kLobbyVersion) + ")";
+		}
+		else if (theirs != m_start.profile)
+		{
+			refusal = "another profile: " + ProfileIdentity::difference(m_start.profile, theirs);
+		}
+		if (!refusal.empty())
+		{
+			m_log.push_back("refused " + from.text() + ": " + refusal);
+			NetByteWriter w = header(LOBBY_REFUSE);
+			w.str(refusal);
+			sendTo(m_socket, from, w.data());
+			return;
+		}
+		int slot = -1;
+		for (int i = 0; i < MAX_SLOTS; ++i)
+		{
+			if (m_filled[(size_t)i] && m_start.addresses[(size_t)i] == from && i != m_start.localSlot)
+			{
+				slot = i; // a repeated JOIN: answer again
+			}
+		}
+		for (int i = 0; i < MAX_SLOTS && slot < 0 && !m_started; ++i)
+		{
+			if (m_start.networkSlot[(size_t)i] && !m_filled[(size_t)i])
+			{
+				slot = i;
+				m_filled[(size_t)i] = true;
+				m_start.addresses[(size_t)i] = from;
+				m_start.game.game.slots[i].name = name;
+				m_log.push_back("slot " + std::to_string(i) + " joined from " + from.text());
+			}
+		}
+		if (slot < 0)
+		{
+			NetByteWriter w = header(LOBBY_REFUSE);
+			w.str(m_started ? "the game has started" : "the game is full");
+			sendTo(m_socket, from, w.data());
+			return;
+		}
+		NetByteWriter w = header(LOBBY_ACCEPT);
+		w.i32(slot);
+		sendTo(m_socket, from, w.data());
+	}
+	else if (kind == LOBBY_START_ACK)
+	{
+		const int slot = r.i32();
+		if (r.failed() || !r.atEnd())
+		{
+			m_log.push_back("a malformed START_ACK from " + from.text()); // lane MP-2 (review): read whole before any state change
+			return;
+		}
+		if (slot >= 0 && slot < MAX_SLOTS && m_start.addresses[(size_t)slot] == from)
+		{
+			m_acked[(size_t)slot] = true;
+		}
+	}
+}
+
 bool LANLobbyHost::poll()
 {
 	NetAddress from;
 	std::vector<std::uint8_t> d;
 	while (m_socket.receiveFrom(from, d))
 	{
-		if (!LANLobby::isLobbyDatagram(d))
-		{
-			continue;
-		}
-		NetByteReader r(d);
-		r.u16();
-		const std::uint8_t kind = r.u8();
-		if (kind == LOBBY_JOIN)
-		{
-			const std::uint8_t version = r.u8();
-			const std::u16string name = r.wstr();
-			const ProfileIdentity theirs = ProfileIdentity::fromText(r.str());
-			if (r.failed() || !r.atEnd())
-			{
-				continue;
-			}
-			std::string refusal;
-			if (version != kLobbyVersion)
-			{
-				refusal = "lobby version " + std::to_string(version) + " (the host speaks " + std::to_string(kLobbyVersion) + ")";
-			}
-			else if (theirs != m_start.profile)
-			{
-				refusal = "another profile: " + ProfileIdentity::difference(m_start.profile, theirs);
-			}
-			if (!refusal.empty())
-			{
-				m_log.push_back("refused " + from.text() + ": " + refusal);
-				NetByteWriter w = header(LOBBY_REFUSE);
-				w.str(refusal);
-				sendTo(m_socket, from, w.data());
-				continue;
-			}
-			int slot = -1;
-			for (int i = 0; i < MAX_SLOTS; ++i)
-			{
-				if (m_filled[(size_t)i] && m_start.addresses[(size_t)i] == from && i != m_start.localSlot)
-				{
-					slot = i; // a repeated JOIN: answer again
-				}
-			}
-			for (int i = 0; i < MAX_SLOTS && slot < 0 && !m_started; ++i)
-			{
-				if (m_start.networkSlot[(size_t)i] && !m_filled[(size_t)i])
-				{
-					slot = i;
-					m_filled[(size_t)i] = true;
-					m_start.addresses[(size_t)i] = from;
-					m_start.game.game.slots[i].name = name;
-					m_log.push_back("slot " + std::to_string(i) + " joined from " + from.text());
-				}
-			}
-			if (slot < 0)
-			{
-				NetByteWriter w = header(LOBBY_REFUSE);
-				w.str(m_started ? "the game has started" : "the game is full");
-				sendTo(m_socket, from, w.data());
-				continue;
-			}
-			NetByteWriter w = header(LOBBY_ACCEPT);
-			w.i32(slot);
-			sendTo(m_socket, from, w.data());
-		}
-		else if (kind == LOBBY_START_ACK)
-		{
-			const int slot = r.i32();
-			if (r.failed() || !r.atEnd())
-			{
-				m_log.push_back("a malformed START_ACK from " + from.text()); // lane MP-2 (review): read whole before any state change
-				continue;
-			}
-			if (slot >= 0 && slot < MAX_SLOTS && m_start.addresses[(size_t)slot] == from)
-			{
-				m_acked[(size_t)slot] = true;
-			}
-		}
+		handleDatagram(from, d, true);
 	}
 	bool allFilled = true;
 	for (int i = 0; i < MAX_SLOTS; ++i)
@@ -275,7 +460,11 @@ bool LANLobbyHost::poll()
 		{
 			if (m_start.networkSlot[(size_t)i] && !m_acked[(size_t)i])
 			{
-				sendTo(m_socket, m_start.addresses[(size_t)i], b);
+				std::string sendErr;
+				if (!sendTo(m_socket, m_start.addresses[(size_t)i], b, &sendErr) && !sendErr.empty())
+				{
+					m_log.push_back(sendErr);
+				}
 			}
 		}
 		m_lastStartSent = now;
@@ -292,70 +481,91 @@ LANLobbyClient::LANLobbyClient(UDP &socket, const NetAddress &host, const std::u
 {
 }
 
+void LANLobbyClient::handleDatagram(const NetAddress &from, const std::vector<std::uint8_t> &d, bool allowFragment)
+{
+	if (!(from == m_host) || !LANLobby::isLobbyDatagram(d))
+	{
+		return;
+	}
+	NetByteReader r(d);
+	r.u16();
+	const std::uint8_t kind = r.u8();
+	if (kind == LOBBY_FRAGMENT)
+	{
+		if (!allowFragment)
+		{
+			return;
+		}
+		std::vector<std::uint8_t> assembled;
+		if (reassembleFragment(m_fragments, from, r, NetMilliseconds(), assembled, nullptr))
+		{
+			handleDatagram(from, assembled, false);
+		}
+		return;
+	}
+	if (kind == LOBBY_ACCEPT)
+	{
+		const int slot = r.i32();
+		if (!r.failed() && r.atEnd() && slot >= 0 && slot < MAX_SLOTS) // lane MP-2 (review): nothing missing, nothing after it
+		{
+			m_slot = slot;
+		}
+	}
+	else if (kind == LOBBY_REFUSE)
+	{
+		const std::string why = r.str();
+		if (r.failed() || !r.atEnd())
+		{
+			return; // lane MP-2 (review): a malformed refusal changes nothing
+		}
+		m_error = "the host refused: " + why;
+	}
+	else if (kind == LOBBY_START && m_slot >= 0)
+	{
+		LobbyStart s;
+		std::string error;
+		if (!LANLobby::decodeStart(d, s, &error))
+		{
+			m_error = error;
+			return;
+		}
+		if (s.profile != m_profile)
+		{
+			m_error = "the host's START has another profile: " + ProfileIdentity::difference(m_profile, s.profile);
+			return;
+		}
+		if (s.game.game.simulationProfile != m_profile.simulationProfile())
+		{
+			// lane UBER-1: a START whose game runs another simulation profile than the identities say: refused
+			m_error = std::string("the host's START has the simulation profile ") + simulationProfileName(s.game.game.simulationProfile);
+			return;
+		}
+		s.localSlot = m_slot;
+		s.addresses[(size_t)m_slot] = m_socket.localAddress();
+		for (int i = 0; i < MAX_SLOTS; ++i)
+		{
+			if (s.networkSlot[(size_t)i] && s.addresses[(size_t)i].ip == 0 && s.addresses[(size_t)i].port == 0)
+			{
+				s.addresses[(size_t)i] = m_host;
+			}
+		}
+		m_start = s;
+		m_started = true;
+		const std::vector<std::uint8_t> ack = LANLobby::encodeStartAck(m_slot);
+		sendTo(m_socket, m_host, ack);
+	}
+}
+
 bool LANLobbyClient::poll()
 {
 	NetAddress from;
 	std::vector<std::uint8_t> d;
 	while (m_socket.receiveFrom(from, d))
 	{
-		if (!(from == m_host) || !LANLobby::isLobbyDatagram(d))
+		handleDatagram(from, d, true);
+		if (!m_error.empty())
 		{
-			continue;
-		}
-		NetByteReader r(d);
-		r.u16();
-		const std::uint8_t kind = r.u8();
-		if (kind == LOBBY_ACCEPT)
-		{
-			const int slot = r.i32();
-			if (!r.failed() && r.atEnd() && slot >= 0 && slot < MAX_SLOTS) // lane MP-2 (review): nothing missing, nothing after it
-			{
-				m_slot = slot;
-			}
-		}
-		else if (kind == LOBBY_REFUSE)
-		{
-			const std::string why = r.str();
-			if (r.failed() || !r.atEnd())
-			{
-				continue; // lane MP-2 (review): a malformed refusal changes nothing
-			}
-			m_error = "the host refused: " + why;
 			return false;
-		}
-		else if (kind == LOBBY_START && m_slot >= 0)
-		{
-			LobbyStart s;
-			std::string error;
-			if (!LANLobby::decodeStart(d, s, &error))
-			{
-				m_error = error;
-				return false;
-			}
-			if (s.profile != m_profile)
-			{
-				m_error = "the host's START has another profile: " + ProfileIdentity::difference(m_profile, s.profile);
-				return false;
-			}
-			if (s.game.game.simulationProfile != m_profile.simulationProfile())
-			{
-				// lane UBER-1: a START whose game runs another simulation profile than the identities say: refused
-				m_error = std::string("the host's START has the simulation profile ") + simulationProfileName(s.game.game.simulationProfile);
-				return false;
-			}
-			s.localSlot = m_slot;
-			s.addresses[(size_t)m_slot] = m_socket.localAddress();
-			for (int i = 0; i < MAX_SLOTS; ++i)
-			{
-				if (s.networkSlot[(size_t)i] && s.addresses[(size_t)i].ip == 0 && s.addresses[(size_t)i].port == 0)
-				{
-					s.addresses[(size_t)i] = m_host;
-				}
-			}
-			m_start = s;
-			m_started = true;
-			const std::vector<std::uint8_t> ack = LANLobby::encodeStartAck(m_slot);
-			sendTo(m_socket, m_host, ack);
 		}
 	}
 	if (m_started)
@@ -369,7 +579,11 @@ bool LANLobbyClient::poll()
 		w.u8(kLobbyVersion);
 		w.wstr(m_name);
 		w.str(m_profile.text);
-		sendTo(m_socket, m_host, w.data());
+		std::string sendErr;
+		if (!sendTo(m_socket, m_host, w.data(), &sendErr) && !sendErr.empty())
+		{
+			m_error = sendErr;
+		}
 		m_lastJoinSent = now;
 	}
 	return false;

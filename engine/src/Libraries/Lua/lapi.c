@@ -526,7 +526,7 @@ LUA_API int lua_getn (lua_State *L, int index) {
   Hash *h = hvalue(luaA_index(L, index));
   const TObject *value = luaH_getstr(h, luaS_new(L, "n"));  /* value = h.n */
   if (ttype(value) == LUA_TNUMBER)
-    return (int)nvalue(value);
+    return luaEA_ftol(nvalue(value));
   else {
     Number max = 0;
     int i = h->size;
@@ -538,7 +538,7 @@ LUA_API int lua_getn (lua_State *L, int index) {
         max = nvalue(key(n));
       n++;
     }
-    return (int)max;
+    return luaEA_ftol(max);
   }
 }
 
