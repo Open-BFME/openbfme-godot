@@ -282,8 +282,9 @@ std::vector<ObjectID> buildSpan(FactRig &r, Object *hub, Object *keep, float tur
 		p.add(f + " " + hub->getTemplate()->getName() + ": a click does not select the hub");
 		return pieces;
 	}
+	const std::vector<ControlBarButton> shown = r.shown(); // `line` points into it
 	const ControlBarButton *line = nullptr;
-	for (const ControlBarButton &b : r.shown())
+	for (const ControlBarButton &b : shown)
 	{
 		if (!line && b.button && b.button->m_command == GUI_COMMAND_DOZER_CONSTRUCT && BuildAssistant::isLineBuildTemplate(r.logic(), b.button->getThingTemplate(), hub))
 		{
@@ -622,8 +623,9 @@ TEST_CASE("FACT-A fortress: every expansion of every pad built from its control 
 				p.add(tag + ": a click does not select the citadel");
 				continue;
 			}
+			const std::vector<ControlBarButton> shown = r.shown(); // `cb` points into it
 			const ControlBarButton *cb = nullptr;
-			for (const ControlBarButton &b : r.shown())
+			for (const ControlBarButton &b : shown)
 			{
 				cb = !cb && b.button && b.button->m_command == GUI_COMMAND_OBJECT_UPGRADE && b.button->m_upgradeName == trigger ? &b : cb;
 			}
