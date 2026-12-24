@@ -1001,7 +1001,7 @@ RetailMountReport MountRetailArchives(Win32BIGFileSystem &fileSystem, const std:
 		std::map<std::string, std::uint64_t> onDiskSizes; // lane CONTRIB-1: for the layout choice
 		for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
 		{
-			if (!it->is_regular_file())
+			if (!it->is_regular_file() || PathIO::isMacOSMetadataFile(it->path()))
 			{
 				continue;
 			}

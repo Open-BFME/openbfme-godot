@@ -88,7 +88,7 @@ public:
 	// lane MP-2: allows datagrams to broadcast addresses (the LAN lobby, ZH UDP::AllowBroadcasts)
 	bool enableBroadcast();
 	NetAddress localAddress() const;
-	bool sendTo(const NetAddress &to, const std::uint8_t *data, size_t size);
+	bool sendTo(const NetAddress &to, const std::uint8_t *data, size_t size, std::string *error = nullptr);
 	// one waiting datagram, false when none
 	bool receiveFrom(NetAddress &from, std::vector<std::uint8_t> &data);
 
@@ -96,9 +96,12 @@ private:
 	long long m_socket;
 };
 
-// lane FB7-1: the machine's IPv4 addresses as ZH IPEnumeration::getAddresses finds them (gethostname, then gethostbyname's address list, in its order;
-// RotWK's Options address list RW 0x719C53 / 0x9122FC is that enumeration): host-order values; empty when the host name does not resolve
+// lane FB7-1: the machine's IPv4 addresses (Windows: ZH IPEnumeration::getAddresses via gethostname/gethostbyname;
+// POSIX/macOS: active non-loopback IPv4 interfaces via getifaddrs without blocking on mDNS): host-order values
 std::vector<std::uint32_t> LocalIPv4Addresses();
+// Directed IPv4 broadcast addresses of active broadcast-capable non-loopback interfaces (POSIX/macOS via getifaddrs;
+// empty on Windows where 255.255.255.255 already reaches active LAN adapters).
+std::vector<std::uint32_t> LocalBroadcastIPv4Addresses();
 
 // monotonic milliseconds (transport pacing only)
 std::uint64_t NetMilliseconds();

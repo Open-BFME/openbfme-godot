@@ -211,6 +211,8 @@ def test_dry_run_is_deterministic_and_does_not_create_output(monkeypatch, capsys
     plan = json.loads(first_capture.out)
     assert plan["commit"] == package_macos.git(repo, "rev-parse", "HEAD")
     assert package_macos.validate_version(plan["version"]) == plan["version"]
+    assert f"-DOPENBFME_VERSION_OVERRIDE={plan['version']}" in plan["steps"][0]["argv"]
+    assert package_macos.DISPLAY_SUFFIX not in " ".join(plan["steps"][0]["argv"])
     assert plan["template_sha256"] == package_macos.preview.TEMPLATE_SHA256
     assert all(step["source_date_epoch"] == plan["commit_timestamp"] for step in plan["steps"][:3])
     assert [step["name"] for step in plan["steps"]] == [
@@ -238,13 +240,13 @@ def test_generic_readme_uses_safe_archive_stem():
 def test_arm64_build_arguments_include_reproducibility_inputs(tmp_path: Path):
     build = tmp_path / "build path"
     extension = tmp_path / "extension path"
-    args = package_macos.cmake_configure_args(build, extension, "v1.2.3-preview.1 Mac Unstable Preview (Apple Silicon)")
+    args = package_macos.cmake_configure_args(build, extension, "v1.2.3-preview.1")
     assert "-DCMAKE_BUILD_TYPE=Release" in args
     assert "-DOPENBFME_BUILD_TESTS=OFF" in args
     assert "-DOPENBFME_BUILD_GODOT=ON" in args
     assert "-DCMAKE_OSX_ARCHITECTURES=arm64" in args
     assert "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0" in args
-    assert "-DOPENBFME_VERSION_OVERRIDE=v1.2.3-preview.1 Mac Unstable Preview (Apple Silicon)" in args
+    assert "-DOPENBFME_VERSION_OVERRIDE=v1.2.3-preview.1" in args
     assert f"-DOPENBFME_GODOT_BIN={extension}" in args
     cmake = (HERE.parents[1] / "engine/CMakeLists.txt").read_text(encoding="utf-8")
     assert "-ffile-prefix-map=${OPENBFME_REPO_ROOT}/=" in cmake

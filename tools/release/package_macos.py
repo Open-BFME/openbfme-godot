@@ -184,7 +184,9 @@ def make_plan(
         "cmake", "-S", str(REPO / "engine"), "-B", build, "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=Release", "-DOPENBFME_BUILD_TESTS=OFF", "-DOPENBFME_BUILD_GODOT=ON",
         "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0",
-        f"-DOPENBFME_VERSION_OVERRIDE={display_version}", f"-DOPENBFME_GODOT_BIN={extension}",
+        # Keep BuildVersion::kVersion clean (no spaces/parentheses) so Online sign-in (<=64 B),
+        # JOINVER-1 build metadata ([0-9A-Za-z._+-]), and isStableChannel() match Linux/Windows.
+        f"-DOPENBFME_VERSION_OVERRIDE={version}", f"-DOPENBFME_GODOT_BIN={extension}",
     ]
     return {
         "commit": commit,
@@ -277,7 +279,8 @@ def package(args: argparse.Namespace) -> int:
         extension_dir = work / "godot-bin"
         extension_dir.mkdir()
         env = sanitized_environment(work, epoch)
-        run_checked(cmake_configure_args(build, extension_dir, display_version), env=env)
+        # Pass the clean release/tag version to the engine binary; keep display_version for VERSION/README.
+        run_checked(cmake_configure_args(build, extension_dir, version), env=env)
         run_checked(["cmake", "--build", str(build), "--target", "openbfme", "-j", str(args.jobs)], env=env)
         library = extension_dir / preview.ARM64_LIBRARY
         if not library.is_file():

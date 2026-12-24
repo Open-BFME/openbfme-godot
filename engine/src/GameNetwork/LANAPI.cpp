@@ -375,21 +375,38 @@ void LANAPI::sendTo(const NetAddress &to, const std::vector<std::uint8_t> &bytes
 		{
 			m_errors.push_back("LAN datagram of " + std::to_string(bytes.size()) + " bytes exceeds the IPv4 UDP payload limit: not sent to " + to.text());
 		}
-		else if (!m_lobbySocket->sendTo(to, bytes.data(), bytes.size()))
+		else
 		{
-			m_errors.push_back("failed to send LAN datagram of " + std::to_string(bytes.size()) + " bytes to " + to.text());
+			std::string why;
+			if (!m_lobbySocket->sendTo(to, bytes.data(), bytes.size(), &why))
+			{
+				m_errors.push_back("failed to send LAN datagram of " + std::to_string(bytes.size()) + " bytes to " + to.text()
+					+ (why.empty() ? std::string() : ": " + why));
+			}
 		}
 	}
 }
 
 void LANAPI::sendToAll(const std::vector<std::uint8_t> &bytes)
 {
-	// RW 0x84C2DF: every lobby port 8086 .. 8093 of the broadcast address (and, OpenBFME, of 127.0.0.1 and the extra targets)
+	// RW 0x84C2DF: every lobby port 8086 .. 8093 of the broadcast address (and, OpenBFME, of each active IPv4
+	// subnet broadcast so macOS/BSD multi-homed or VPN hosts reach LAN interfaces beyond the default route,
+	// plus 127.0.0.1 and the extra targets)
 	std::vector<std::uint32_t> targets = m_options.extraTargets;
+	auto addUnique = [&targets](std::uint32_t ip) {
+		if (std::find(targets.begin(), targets.end(), ip) == targets.end())
+		{
+			targets.push_back(ip);
+		}
+	};
 	if (m_options.broadcast)
 	{
-		targets.push_back(kBroadcast);
-		targets.push_back(kLoopback);
+		addUnique(kBroadcast);
+		for (std::uint32_t subnetBroadcast : LocalBroadcastIPv4Addresses())
+		{
+			addUnique(subnetBroadcast);
+		}
+		addUnique(kLoopback);
 	}
 	for (std::uint32_t ip : targets)
 	{

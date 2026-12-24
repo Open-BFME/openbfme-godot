@@ -8,6 +8,7 @@
 #include "Common/JobSystem.h"
 #include "Common/MD5.h"
 #include "Common/Md5Cache.h"
+#include "Common/PathIO.h"
 #include "GameEngineDevice/Win32Device/Common/Win32BIGFileSystem.h"
 
 #include <algorithm>
@@ -451,7 +452,8 @@ ModMountReport MountRetailMod(Win32BIGFileSystem &fileSystem, const ModOperand &
 			for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
 			{
 				std::error_code typeEc;
-				if (!it->is_symlink(typeEc) && it->is_regular_file(typeEc) && lowerExtension(it->path()) == ".big")
+				if (!it->is_symlink(typeEc) && it->is_regular_file(typeEc) && lowerExtension(it->path()) == ".big"
+					&& !PathIO::isMacOSMetadataFile(it->path()))
 				{
 					names.push_back(it->path().filename().u8string());
 				}
@@ -484,7 +486,7 @@ ModMountReport MountRetailMod(Win32BIGFileSystem &fileSystem, const ModOperand &
 					it.disable_recursion_pending();
 					continue;
 				}
-				if (!it->is_regular_file(typeEc))
+				if (!it->is_regular_file(typeEc) || PathIO::isMacOSMetadataFile(it->path()))
 				{
 					continue;
 				}

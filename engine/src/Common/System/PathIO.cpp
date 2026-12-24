@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -155,5 +156,38 @@ bool checkInstallPath(const std::string &path, std::string &error)
 	}
 #endif
 	return true;
+}
+
+bool isMacOSMetadataFile(const std::filesystem::path &path)
+{
+	const std::string name = path.filename().u8string();
+	if (name.size() == 9)
+	{
+		std::string lower = name;
+		for (char &c : lower)
+		{
+			if (c >= 'A' && c <= 'Z')
+			{
+				c = (char)(c - 'A' + 'a');
+			}
+		}
+		if (lower == ".ds_store")
+		{
+			return true;
+		}
+	}
+	if (name.size() > 2 && name[0] == '.' && name[1] == '_')
+	{
+		// RFC 1740 AppleDouble header magic (0x00051607 big-endian): only skip genuine macOS
+		// resource-fork sidecars so arbitrary or corrupt files starting with "._" fail closed.
+		std::ifstream in(path, std::ios::binary);
+		unsigned char magic[4] = {};
+		if (in.read(reinterpret_cast<char *>(magic), sizeof(magic))
+			&& magic[0] == 0x00 && magic[1] == 0x05 && magic[2] == 0x16 && magic[3] == 0x07)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 }
