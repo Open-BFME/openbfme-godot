@@ -22,14 +22,14 @@ enum : std::uint8_t
 constexpr std::uint64_t kResendMs = 150;
 constexpr std::uint8_t kLobbyVersion = LANLobby::kVersion;
 // lane P16: the START of a wide (16-slot-record) game; the rest of the datagram is identical to kLobbyVersion (5 before CHEAT-1's Cheat Mode field, 7
-// before WOTR2 milestone 8's game mode, 9 before step 4's resume fields, 11 before Command Point Scaling, now 13). The legacy START's version byte is kLobbyVersion, so the two share one number space: 11 is never a lobby
-// version (a START of 11 is an older extended one, refused by name)
-constexpr std::uint8_t kExtendedStartVersion = 13;
+// before WOTR2 milestone 8's game mode, 9 before step 4's resume fields, 11 before Command Point Scaling, 13 before MTU-safe fragmentation, now 15). The legacy START's version byte is kLobbyVersion, so the two share one number space: 13 is never a lobby
+// version (a START of 13 is an older extended one, refused by name)
+constexpr std::uint8_t kExtendedStartVersion = 15;
 constexpr size_t kMaxDatagramBytes = 65507;
 // OpenBFME wire extension (stop S-724: retail LANMessage at RW 0x84C264 is 472 bytes; OpenBFME's JOIN/START carry ProfileIdentity
 // and NewGameMessage and fragment to <= 1,200 bytes to stay below Ethernet MTU and macOS's 9,216-byte default maxdgram).
 constexpr size_t kMinFragmentChunkBytes = 64;
-constexpr size_t kFragmentHeaderBytes = 2 + 1 + 4 + 2 + 2 + 2 + 4 + 4; // magic, kind, transferId, chunkSize, fragIndex, fragCount, totalBytes, chunk length prefix
+constexpr size_t kFragmentHeaderBytes = 2 + 1 + 1 + 4 + 2 + 2 + 2 + 4 + 4; // magic, kind, version, transferId, chunkSize, fragIndex, fragCount, totalBytes, chunk length prefix
 constexpr size_t kMaxFragmentCount = 1024;
 constexpr size_t kMaxPendingFragments = 16;
 constexpr std::uint64_t kFragmentTimeoutMs = 15000;
@@ -64,7 +64,14 @@ bool sendTo(UDP &s, const NetAddress &to, const std::vector<std::uint8_t> &b, st
 	}
 	if (b.size() <= LANLobby::kMaxWireDatagramBytes)
 	{
-		s.sendTo(to, b.data(), b.size());
+		if (!s.sendTo(to, b.data(), b.size()))
+		{
+			if (error)
+			{
+				*error = "failed to send lobby datagram of " + std::to_string(b.size()) + " bytes to " + to.text();
+			}
+			return false;
+		}
 		return true;
 	}
 	const size_t chunkSize = LANLobby::kMaxWireDatagramBytes - kFragmentHeaderBytes;
@@ -83,6 +90,7 @@ bool sendTo(UDP &s, const NetAddress &to, const std::vector<std::uint8_t> &b, st
 		const size_t offset = i * chunkSize;
 		const size_t len = std::min(chunkSize, b.size() - offset);
 		NetByteWriter w = header(LOBBY_FRAGMENT);
+		w.u8(kLobbyVersion);
 		w.u32(transferId);
 		w.u16((std::uint16_t)chunkSize);
 		w.u16((std::uint16_t)i);
@@ -90,7 +98,15 @@ bool sendTo(UDP &s, const NetAddress &to, const std::vector<std::uint8_t> &b, st
 		w.u32((std::uint32_t)b.size());
 		w.bytes(std::vector<std::uint8_t>(b.begin() + (std::ptrdiff_t)offset, b.begin() + (std::ptrdiff_t)(offset + len)));
 		const std::vector<std::uint8_t> &d = w.data();
-		s.sendTo(to, d.data(), d.size());
+		if (!s.sendTo(to, d.data(), d.size()))
+		{
+			if (error)
+			{
+				*error = "failed to send lobby fragment " + std::to_string(i + 1) + "/" + std::to_string(fragCount) + " (" +
+					std::to_string(d.size()) + " bytes) to " + to.text();
+			}
+			return false;
+		}
 	}
 	return true;
 }
@@ -340,6 +356,25 @@ void LANLobbyHost::handleDatagram(const NetAddress &from, const std::vector<std:
 			m_log.push_back("a nested lobby fragment from " + from.text());
 			return;
 		}
+		const std::uint8_t version = r.u8();
+		if (r.failed())
+		{
+			m_log.push_back("a malformed lobby fragment from " + from.text());
+			return;
+		}
+		if (version != kLobbyVersion)
+		{
+			const std::string refusal = "lobby version " + std::to_string(version) + " (the host speaks " + std::to_string(kLobbyVersion) + ")";
+			m_log.push_back("refused " + from.text() + ": " + refusal);
+			NetByteWriter w = header(LOBBY_REFUSE);
+			w.str(refusal);
+			std::string sendErr;
+			if (!sendTo(m_socket, from, w.data(), &sendErr) && !sendErr.empty())
+			{
+				m_log.push_back(sendErr);
+			}
+			return;
+		}
 		std::vector<std::uint8_t> assembled;
 		std::string err;
 		if (reassembleFragment(m_fragments, from, r, NetMilliseconds(), assembled, &err))
@@ -375,7 +410,11 @@ void LANLobbyHost::handleDatagram(const NetAddress &from, const std::vector<std:
 			m_log.push_back("refused " + from.text() + ": " + refusal);
 			NetByteWriter w = header(LOBBY_REFUSE);
 			w.str(refusal);
-			sendTo(m_socket, from, w.data());
+			std::string sendErr;
+			if (!sendTo(m_socket, from, w.data(), &sendErr) && !sendErr.empty())
+			{
+				m_log.push_back(sendErr);
+			}
 			return;
 		}
 		int slot = -1;
@@ -401,12 +440,20 @@ void LANLobbyHost::handleDatagram(const NetAddress &from, const std::vector<std:
 		{
 			NetByteWriter w = header(LOBBY_REFUSE);
 			w.str(m_started ? "the game has started" : "the game is full");
-			sendTo(m_socket, from, w.data());
+			std::string sendErr;
+			if (!sendTo(m_socket, from, w.data(), &sendErr) && !sendErr.empty())
+			{
+				m_log.push_back(sendErr);
+			}
 			return;
 		}
 		NetByteWriter w = header(LOBBY_ACCEPT);
 		w.i32(slot);
-		sendTo(m_socket, from, w.data());
+		std::string sendErr;
+		if (!sendTo(m_socket, from, w.data(), &sendErr) && !sendErr.empty())
+		{
+			m_log.push_back(sendErr);
+		}
 	}
 	else if (kind == LOBBY_START_ACK)
 	{
@@ -496,6 +543,16 @@ void LANLobbyClient::handleDatagram(const NetAddress &from, const std::vector<st
 		{
 			return;
 		}
+		const std::uint8_t version = r.u8();
+		if (r.failed())
+		{
+			return;
+		}
+		if (version != kLobbyVersion)
+		{
+			m_error = "lobby fragment version " + std::to_string(version) + " (this build speaks " + std::to_string(kLobbyVersion) + ")";
+			return;
+		}
 		std::vector<std::uint8_t> assembled;
 		if (reassembleFragment(m_fragments, from, r, NetMilliseconds(), assembled, nullptr))
 		{
@@ -552,7 +609,11 @@ void LANLobbyClient::handleDatagram(const NetAddress &from, const std::vector<st
 		m_start = s;
 		m_started = true;
 		const std::vector<std::uint8_t> ack = LANLobby::encodeStartAck(m_slot);
-		sendTo(m_socket, m_host, ack);
+		std::string sendErr;
+		if (!sendTo(m_socket, m_host, ack, &sendErr) && !sendErr.empty())
+		{
+			m_error = sendErr;
+		}
 	}
 }
 

@@ -1815,7 +1815,7 @@ TEST_CASE("ownerfix2 lan: a joiner's handicap reaches the host and every player 
 TEST_CASE("ownerfix2 lan: the protocol versions moved with the handicap layouts (LANAPI 3, LANLobby 4); the previous versions and the four-field slot request are refused by name")
 {
 	CHECK(LANAPI::kProtocolVersion == 9); // 9: MTU-safe LAN message fragmentation; 8: Command Point Scaling; WOTR2: 7 the save answers' request serial; milestone 8 step 4: 6 / 10 the resume fields
-	CHECK(LANLobby::kVersion == 12); // (5, 7, 9, and 11 were extended STARTs: never a lobby version)
+	CHECK(LANLobby::kVersion == 14); // (5, 7, 9, 11, and 13 were extended STARTs: never a lobby version)
 	// a START of the previous lobby version (3: the GameInfo without the handicaps) is refused by its version byte, before any GameInfo is read
 	LobbyStart start;
 	start.game.game = hostedGame();
@@ -1831,7 +1831,7 @@ TEST_CASE("ownerfix2 lan: the protocol versions moved with the handicap layouts 
 	CHECK(out.game.game.slots[0].handicap == -30);
 	bytes[3] = 3;
 	CHECK_FALSE(LANLobby::decodeStart(bytes, out, &error));
-	CHECK(error == "lobby START version 3 (this build speaks 12, 13 for a 16-slot map)");
+	CHECK(error == "lobby START version 3 (this build speaks 14, 15 for a 16-slot map)");
 	// a lobby message of protocol 2 and a protocol 3 slot request in the four-field layout of protocol 2: refused, the host's setup unchanged
 	LANAPI::Options o;
 	o.playerTemplateCount = 16;

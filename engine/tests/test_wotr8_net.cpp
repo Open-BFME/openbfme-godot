@@ -573,7 +573,7 @@ TEST_CASE("wotr8 net: the wire: the GameInfo's game mode and scenario travel onl
 	start.game.game = war;
 	start.networkSlot[0] = start.networkSlot[1] = start.networkSlot[2] = true;
 	std::vector<std::uint8_t> bytes = LANLobby::encodeStart(start);
-	CHECK(bytes[3] == 12); // lobby 12 (Command Point Scaling)
+	CHECK(bytes[3] == 14); // lobby 14 (MTU-safe lobby fragmentation)
 	LobbyStart out;
 	std::string error;
 	REQUIRE_MESSAGE(LANLobby::decodeStart(bytes, out, &error), error);
@@ -586,7 +586,7 @@ TEST_CASE("wotr8 net: the wire: the GameInfo's game mode and scenario travel onl
 		std::vector<std::uint8_t> old = bytes;
 		old[3] = v;
 		CHECK_FALSE(LANLobby::decodeStart(old, out, &error));
-		CHECK(error == "lobby START version " + std::to_string(v) + " (this build speaks 12, 13 for a 16-slot map)");
+		CHECK(error == "lobby START version " + std::to_string(v) + " (this build speaks 14, 15 for a 16-slot map)");
 	}
 	// a war without a scenario, open play with one, an unknown mode: refused
 	for (int which = 0; which < 3; ++which)

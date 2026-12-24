@@ -380,3 +380,70 @@ TEST_CASE("LANLobby: large JOIN and START (> 9,216 B) fragment into <= 1,200 B d
 	CHECK(client.start().profile.text == profile.text);
 	CHECK(client.slot() == 1);
 }
+
+TEST_CASE("LANLobby: fragment version mismatch is refused by name and send failure surfaces in error()")
+{
+	const ProfileIdentity profile = largeRetailLikeProfile();
+	std::string err;
+	UDP hostSock, peerSock;
+	REQUIRE_MESSAGE(hostSock.bind(0x7F000001u, 0, &err), err);
+	REQUIRE_MESSAGE(peerSock.bind(0x7F000001u, 0, &err), err);
+
+	NewGameMessage msg;
+	msg.game = sampleGame();
+	msg.game.slots[1].state = SLOT_PLAYER;
+	LANLobbyHost host(hostSock, msg, 0, 2, 100, profile);
+
+	// 1. Wrong fragment version sent to host -> host replies LOBBY_REFUSE naming both versions
+	{
+		NetByteWriter w;
+		w.u16(0x4C42);
+		w.u8(6); // LOBBY_FRAGMENT
+		w.u8(12); // pre-fragmentation version
+		w.u32(0x11223344u);
+		w.u16(700);
+		w.u16(0);
+		w.u16(2);
+		w.u32(1400);
+		w.bytes(std::vector<std::uint8_t>(700, 0xAA));
+		REQUIRE(peerSock.sendTo(hostSock.localAddress(), w.data().data(), w.data().size()));
+		CHECK_FALSE(host.poll());
+
+		NetAddress from;
+		std::vector<std::uint8_t> reply;
+		REQUIRE(peerSock.receiveFrom(from, reply));
+		NetByteReader r(reply);
+		CHECK(r.u16() == 0x4C42);
+		CHECK(r.u8() == 3); // LOBBY_REFUSE
+		CHECK(r.str() == "lobby version 12 (the host speaks 14)");
+		CHECK(r.atEnd());
+	}
+
+	// 2. Wrong fragment version sent to client -> client sets error() naming both versions
+	{
+		UDP clientSock;
+		REQUIRE_MESSAGE(clientSock.bind(0x7F000001u, 0, &err), err);
+		LANLobbyClient client(clientSock, peerSock.localAddress(), u"Joiner", profile);
+		NetByteWriter w;
+		w.u16(0x4C42);
+		w.u8(6); // LOBBY_FRAGMENT
+		w.u8(12);
+		w.u32(0x11223344u);
+		w.u16(700);
+		w.u16(0);
+		w.u16(2);
+		w.u32(1400);
+		w.bytes(std::vector<std::uint8_t>(700, 0xAA));
+		REQUIRE(peerSock.sendTo(clientSock.localAddress(), w.data().data(), w.data().size()));
+		CHECK_FALSE(client.poll());
+		CHECK(client.error() == "lobby fragment version 12 (this build speaks 14)");
+	}
+
+	// 3. Unbound socket causes UDP::sendTo to fail -> client reports the fragment send failure in error()
+	{
+		UDP unboundSock;
+		LANLobbyClient client(unboundSock, hostSock.localAddress(), u"Joiner", profile);
+		CHECK_FALSE(client.poll());
+		CHECK(client.error().rfind("failed to send lobby fragment 1/", 0) == 0);
+	}
+}
