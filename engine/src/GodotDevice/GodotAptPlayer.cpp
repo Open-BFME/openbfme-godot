@@ -1171,6 +1171,9 @@ struct AptMenuPlayer::Impl
 			memcpy(data.ptrw(), bytes.data(), bytes.size());
 			Ref<FontFile> font;
 			font.instantiate();
+			// Mipmaps for the render thread, not for the picture (the texts are drawn without them): Godot uploads a glyph atlas without mipmaps from the
+			// very image it goes on drawing glyphs into, which crashes when drawing runs on its own thread; with mipmaps it uploads a copy
+			font->set_generate_mipmaps(true);
 			font->set_data(data);
 			font->get_ascent(16); // forces the face to load, which gives the family name
 			const std::string family = toNative(font->get_font_name());

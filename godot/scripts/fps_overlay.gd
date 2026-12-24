@@ -24,6 +24,7 @@ var _frames := 0
 var _since_us := 0
 var _text := ""
 var _probe_since_us := 0
+var _probe_gpu_ms: Array[float] = [-1.0] # the last frame's GPU time (render thread); below zero: none read yet
 var _probe_samples: Array = []
 
 
@@ -145,7 +146,10 @@ func _probe_tick() -> void:
 		return
 	if now - _probe_since_us < DisplaySettings.PROBE_WARMUP_US:
 		return
-	_probe_samples.append(RenderingServer.viewport_get_measured_render_time_gpu(rid))
+	# read on the render thread, for the next frame: asked from here, every frame would wait for the frame being drawn
+	if _probe_gpu_ms[0] >= 0.0:
+		_probe_samples.append(_probe_gpu_ms[0])
+	RenderingServer.call_on_render_thread(_read_gpu_time.bind(rid, _probe_gpu_ms))
 	if _probe_samples.size() < DisplaySettings.PROBE_FRAMES:
 		return
 	var samples := _probe_samples.duplicate()
@@ -164,10 +168,15 @@ func _probe_tick() -> void:
 	print("GAME DISPLAY graphics probe: median GPU %.1f ms over %d frames -> %s" % [float(samples[samples.size() / 2]), samples.size(), verdict])
 
 
+static func _read_gpu_time(rid: RID, into: Array[float]) -> void:
+	into[0] = RenderingServer.viewport_get_measured_render_time_gpu(rid)
+
+
 func _probe_stop() -> void:
 	if _probe_since_us != 0:
 		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), false)
 	_probe_since_us = 0
+	_probe_gpu_ms = [-1.0]
 	_probe_samples.clear()
 
 

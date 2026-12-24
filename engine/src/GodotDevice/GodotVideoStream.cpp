@@ -135,7 +135,7 @@ bool VP6MovieStream::decodeOne(int64_t index, bool upload)
 		PackedByteArray px;
 		px.resize((int64_t)m_rgba.size());
 		std::memcpy(px.ptrw(), m_rgba.data(), m_rgba.size());
-		m_image->set_data(w, h, false, Image::FORMAT_RGBA8, px);
+		m_image = Image::create_from_data(w, h, false, Image::FORMAT_RGBA8, px); // a new one: the render thread may still be reading the last frame's
 		m_texture->update(m_image);
 	}
 	return true;

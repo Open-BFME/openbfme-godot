@@ -32,6 +32,14 @@ window/size/viewport_height=720
 [rendering]
 
 textures/vram_compression/import_etc2_astc=true
+; drawing runs on a thread of its own; macOS stays on one thread until it is tried there. --render-thread safe turns it off
+driver/threads/thread_model=2
+driver/threads/thread_model.macos=1
+
+[gui]
+
+; needed by the separate render thread, as for the game's own fonts (GodotAptPlayer.cpp, set_generate_mipmaps)
+theme/default_font_generate_mipmaps=true
 
 [openbfme]
 
