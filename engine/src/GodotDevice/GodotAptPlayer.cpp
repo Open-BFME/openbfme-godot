@@ -5580,6 +5580,19 @@ void AptMenuPlayer::drawGadgets(const GadgetDrawList &commands)
 					break; // reported through gadgetErrors
 				}
 				const Vector2 a = toWindow((float)c.x0, (float)c.y0), b = toWindow((float)c.x1, (float)c.y1);
+				// Checkbox sprites share an atlas with opaque controls immediately above and below.
+				// Keep bilinear samples inside the first and last texel centres at fractional scales.
+				// Only the image coordinates change. The gadget's layout and hit rectangle stay intact.
+				if (c.drawer && c.x1 - c.x0 == c.y1 - c.y0 && sm.layer->gadgets().winIsAlive(c.drawer) &&
+					BitTest(const_cast<GameWindow *>(c.drawer)->winGetStyle(), GWS_CHECK_BOX))
+				{
+					const float dx = std::clamp(img->uvHi[0] - img->uvLo[0], -1.0f / texture->get_width(), 1.0f / texture->get_width()) * 0.5f;
+					const float dy = std::clamp(img->uvHi[1] - img->uvLo[1], -1.0f / texture->get_height(), 1.0f / texture->get_height()) * 0.5f;
+					const float lo[] = { img->uvLo[0] + dx, img->uvLo[1] + dy };
+					const float hi[] = { img->uvHi[0] - dx, img->uvHi[1] - dy };
+					addTextureUV(rs, item(), Rect2(a, b - a), texture, lo, hi, colour(c.color));
+					break;
+				}
 				addTextureUV(rs, item(), Rect2(a, b - a), texture, img->uvLo, img->uvHi, colour(c.color));
 				break;
 			}
