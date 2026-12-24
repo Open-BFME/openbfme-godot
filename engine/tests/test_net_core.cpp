@@ -42,13 +42,13 @@ TEST_CASE("p16 net: LAN START preserves the legacy address table and versions ex
 		REQUIRE(bytes.size() > 3);
 		// lane P16: the legacy-capacity START keeps the lobby version (4 for the handicap layout, 6 for CHEAT-1's Cheat Mode field, 8 since WOTR2
 		// milestone 8's game mode); the same START on an extended record has its own number (5, 7, now 9)
-		CHECK(bytes[3] == (capacity == 8 ? 12 : 13)); // Command Point Scaling: lobby 12, extended START 13
+		CHECK(bytes[3] == (capacity == 8 ? 14 : 15)); // MTU-safe lobby fragmentation: lobby 14, extended START 15
 		if (capacity == 8)
 		{
 			NetByteWriter legacy;
 			legacy.u16(0x4C42);
 			legacy.u8(4); // LOBBY_START
-			legacy.u8(12); // the legacy START version (10: resume; 12: Command Point Scaling)
+			legacy.u8(14); // the legacy START version (10: resume; 12: Command Point Scaling; 14: MTU-safe fragmentation)
 			legacy.str(start.profile.text);
 			NetPacket::writeNewGameMessage(legacy, start.game, true, true);
 			legacy.i32(start.runAhead);
@@ -74,7 +74,7 @@ TEST_CASE("p16 net: LAN START preserves the legacy address table and versions ex
 			CHECK_FALSE(LANLobby::decodeStart(std::vector<std::uint8_t>(bytes.begin(), bytes.begin() + n), back, &error));
 		}
 		auto malformed = bytes;
-		malformed[3] = capacity == 8 ? 13 : 12; // the other START layout's version byte (12 legacy, 13 extended)
+		malformed[3] = capacity == 8 ? 15 : 14; // the other START layout's version byte (14 legacy, 15 extended)
 		CHECK_FALSE(LANLobby::decodeStart(malformed, back, &error));
 		CHECK(error.find("slot capacity") != std::string::npos);
 		malformed = bytes;

@@ -70,13 +70,28 @@ namespace LANLobby
 // 4 (lane OWNERFIX-2): the GameInfo slots' handicaps (lane P16: 5 is the same START on an extended, 16-slot record); 6 (lane CHEAT-1): the GameInfo's
 // Cheat Mode (7: on an extended record); 8 (WOTR2 milestone 8): the GameInfo's game mode and scenario (9: on an extended record; 7 is skipped, the
 // legacy START shares the extended START's numbers); 10 (step 4): a resumed war's save identity and state hash (11: on an extended record; 9 is skipped);
-// 12: OpenBFME's opt-in Command Point Scaling flag (13: on an extended record; 11 is skipped)
-constexpr std::uint8_t kVersion = 12;
+// 12: OpenBFME's opt-in Command Point Scaling flag (13: on an extended record; 11 is skipped);
+// 14: MTU-safe lobby datagram fragmentation (LOBBY_FRAGMENT, <= 1,200 bytes on the wire; 15: on an extended record; 13 is skipped)
+constexpr std::uint8_t kVersion = 14;
+constexpr size_t kMaxWireDatagramBytes = 1200; ///< MTU-safe UDP datagram budget (also below macOS's 9,216-byte maxdgram default)
 // the encoded datagrams (exposed for the tests)
 std::vector<std::uint8_t> encodeStart(const LobbyStart &s);
 bool decodeStart(const std::vector<std::uint8_t> &d, LobbyStart &out, std::string *error);
 bool isLobbyDatagram(const std::vector<std::uint8_t> &d);
 std::vector<std::uint8_t> encodeStartAck(int slot);
+
+struct FragmentBuffer
+{
+	NetAddress from;
+	std::uint32_t transferId = 0;
+	std::uint16_t chunkSize = 0;
+	std::uint16_t fragCount = 0;
+	std::uint32_t totalBytes = 0;
+	std::uint64_t lastTouched = 0;
+	std::vector<std::uint8_t> data;
+	std::vector<bool> received;
+	std::uint16_t receivedCount = 0;
+};
 } // namespace LANLobby
 
 class LANLobbyHost
@@ -97,6 +112,8 @@ private:
 	bool m_started = false;
 	std::uint64_t m_lastStartSent = 0;
 	std::vector<std::string> m_log;
+	std::vector<LANLobby::FragmentBuffer> m_fragments;
+	void handleDatagram(const NetAddress &from, const std::vector<std::uint8_t> &d, bool allowFragment);
 };
 
 class LANLobbyClient
@@ -120,4 +137,6 @@ private:
 	std::uint64_t m_lastJoinSent = 0;
 	std::string m_error;
 	LobbyStart m_start;
+	std::vector<LANLobby::FragmentBuffer> m_fragments;
+	void handleDatagram(const NetAddress &from, const std::vector<std::uint8_t> &d, bool allowFragment);
 };

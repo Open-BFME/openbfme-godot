@@ -6,6 +6,8 @@
 ##   "<launcher>" -- --open-url "%1"
 ##   Linux / Steam Deck: ~/.local/share/applications/openbfme-url.desktop with MimeType=x-scheme-handler/openbfme and
 ##   Exec=<launcher> -- --open-url %u, made the default with xdg-mime
+##   macOS: CFBundleURLTypes in OpenBFME Launcher.app/Contents/Info.plist (launcher/export_presets.cfg), registered with
+##   Launch Services (lsregister -f <bundle>); Godot's macOS delegate delivers kAEGetURL as --uri="<url>" in OS.get_cmdline_args()
 ## The "--" puts the link among Godot's user arguments (a bare argument could be taken for a scene path).
 ## ONLINE-2 r2 (Sol r1: Windows splices the link into the command line, so a link with quotes in it adds arguments of its own): a link is only ever
 ## taken in the isolated mode isolated_url() checks: the user arguments are exactly --open-url and one strict link (a development / test build also
@@ -15,6 +17,7 @@ const L10n := preload("res://scripts/l10n/l10n.gd")
 
 const SCHEME := "openbfme"
 const DESKTOP_FILE := "openbfme-url.desktop"
+const MACOS_LSREGISTER := "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 
 ## {ok, action, game} for exactly "openbfme://join/<16 lower-case hex>" with an optional trailing slash; {ok: false, error} for anything else (no
@@ -49,6 +52,46 @@ static func isolated_url(args: PackedStringArray, allow_test_options: bool, test
 	if not p.ok:
 		return {"mode": true, "ok": false, "error": p.error}
 	return {"mode": true, "ok": true, "link": rest[1], "game": p.game, "error": ""}
+
+
+## macOS Launch Services delivers kAEGetURL via Godot's macOS delegate as `--uri="openbfme://..."` (or `--uri=openbfme://...` /
+## bare `openbfme://...`) in OS.get_cmdline_args(). Enforces the same isolation as isolated_url(): a link is accepted ONLY when it
+## is the sole non-`-psn_` argument and matches parse(). Anything else with `--uri=` or `openbfme:` is refused.
+static func macos_launch_url(cmdline_args: PackedStringArray) -> Dictionary:
+	var rest: Array[String] = []
+	var linked := false
+	for a in cmdline_args:
+		if a.begins_with("-psn_"):
+			continue
+		if a.begins_with("--uri=") or a.to_lower().contains(SCHEME + ":"):
+			linked = true
+		rest.append(a)
+	if not linked:
+		return {"mode": false}
+	if rest.size() != 1:
+		return {"mode": true, "ok": false, "error": L10n.t("launcher.url_handler.link_alone", {"count": rest.size()})}
+	var raw: String = rest[0]
+	if raw.begins_with("--uri="):
+		raw = raw.substr(6)
+		if raw.length() >= 2 and raw.begins_with("\"") and raw.ends_with("\""):
+			raw = raw.substr(1, raw.length() - 2)
+	var p := parse(raw)
+	if not p.ok:
+		return {"mode": true, "ok": false, "error": p.error}
+	return {"mode": true, "ok": true, "link": raw, "game": p.game, "error": ""}
+
+
+## Enclosing .app bundle path for a macOS executable (`.../OpenBFME Launcher.app/Contents/MacOS/...`), or "" outside an app bundle.
+static func macos_bundle_path(exe: String) -> String:
+	var normalized := exe.replace("\\", "/").simplify_path()
+	var marker := ".app/Contents/MacOS/"
+	var idx := normalized.rfind(marker)
+	if idx <= 0:
+		return ""
+	var leaf := normalized.substr(idx + marker.length())
+	if leaf.is_empty() or leaf.contains("/"):
+		return ""
+	return normalized.left(idx + 4)
 
 
 ## the game's arguments for a parsed join link (after "--": the game reads its own options from Godot's user arguments)
@@ -95,4 +138,12 @@ static func register(exe: String) -> Dictionary:
 			return {"ok": false, "error": L10n.t("launcher.url_handler.xdg_mime_failed", {"output": "".join(out).strip_edges()})}
 		OS.execute("update-desktop-database", [dir], [], true) # optional: some desktops read the cache
 		return {"ok": true, "error": "", "where": path}
+	if OS.get_name() == "macOS":
+		var bundle := macos_bundle_path(exe)
+		if bundle == "" or not FileAccess.file_exists(bundle.path_join("Contents/Info.plist")):
+			return {"ok": false, "error": L10n.t("launcher.url_handler.macos_not_bundle", {"path": exe})}
+		var out := []
+		if OS.execute(MACOS_LSREGISTER, ["-f", bundle], out, true) != 0:
+			return {"ok": false, "error": L10n.t("launcher.url_handler.lsregister_failed", {"output": "".join(out).strip_edges()})}
+		return {"ok": true, "error": "", "where": bundle}
 	return {"ok": false, "error": L10n.t("launcher.url_handler.unsupported_os", {"os": OS.get_name()})}

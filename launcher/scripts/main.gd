@@ -246,6 +246,19 @@ func _ready() -> void:
 				first.append(a)
 		args = first + args
 	_choose_language(args)  # lane L10N-1: before any text is made
+	# macOS Launch Services delivers openbfme:// URLs via kAEGetURL as `--uri="openbfme://..."` in OS.get_cmdline_args()
+	# rather than user args after "--". Accept only a lone validated join link, enforcing the same isolation as isolated_url().
+	var macos_url_launch := false
+	if OS.get_name() == "macOS" and OS.get_cmdline_user_args().is_empty() and not raw_replay:
+		var mac_url := UrlHandler.macos_launch_url(OS.get_cmdline_args())
+		if mac_url.mode:
+			if not mac_url.ok:
+				Log.line("LAUNCHER link refused, nothing done: " + mac_url.error)
+				get_tree().quit(1)
+				return
+			args.append("--open-url")
+			args.append(mac_url.link)
+			macos_url_launch = true
 	# lane ONLINE-2 r2 (Sol r1): an openbfme:// link is taken only in the isolated mode (UrlHandler.isolated_url: the user arguments are exactly
 	# --open-url <link>), checked before anything else reads the arguments; anything else around a link (Windows splices the link into the command
 	# line: a link with quotes adds arguments) refuses the whole start, so no CLI action of an injected argument ever runs
@@ -254,11 +267,12 @@ func _ready() -> void:
 		Log.line("LAUNCHER link refused, nothing done: " + url_mode.error)
 		get_tree().quit(1)
 		return
-	for a in OS.get_cmdline_args():
-		if a.to_lower().contains(UrlHandler.SCHEME + ":"):
-			Log.line("LAUNCHER link refused, nothing done: a link outside the user arguments (start the launcher with -- --open-url <link>)")
-			get_tree().quit(1)
-			return
+	if not macos_url_launch:
+		for a in OS.get_cmdline_args():
+			if a.to_lower().contains(UrlHandler.SCHEME + ":"):
+				Log.line("LAUNCHER link refused, nothing done: a link outside the user arguments (start the launcher with -- --open-url <link>)")
+				get_tree().quit(1)
+				return
 	Log.line("LAUNCHER OpenBFME Launcher %s (%s, %s) updates from %s" % [info.version, info.commit.left(10) if info.commit != "" else "development run", info.platform(), info.repo])
 	var problem := ""
 	if info.error != "":

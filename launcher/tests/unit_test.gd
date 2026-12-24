@@ -117,6 +117,19 @@ func _url_handler() -> void:
 	_check(entry.contains("MimeType=x-scheme-handler/openbfme;") and entry.contains("Exec=\"/opt/OpenBFME Launcher/OpenBFMELauncher.x86_64\" -- --open-url %u"), "the .desktop entry")
 	var reg: Array = UrlHandler.windows_reg_commands("C:\\Games\\OpenBFMELauncher.exe")
 	_check(reg.size() == 3 and reg[0][1] == "HKCU\\Software\\Classes\\openbfme" and reg[2][4] == "\"C:\\Games\\OpenBFMELauncher.exe\" -- --open-url \"%1\"", "the registry entries (current user only)")
+	var mac_quoted := UrlHandler.macos_launch_url(PackedStringArray(["--uri=\"openbfme://join/0123456789abcdef\""]))
+	_check(mac_quoted.mode and mac_quoted.ok and mac_quoted.game == "0123456789abcdef" and mac_quoted.link == "openbfme://join/0123456789abcdef",
+		"macOS kAEGetURL quoted --uri launches join link")
+	var mac_psn := UrlHandler.macos_launch_url(PackedStringArray(["-psn_0_12345", "--uri=openbfme://join/0123456789abcdef"]))
+	_check(mac_psn.mode and mac_psn.ok and mac_psn.game == "0123456789abcdef", "macOS -psn_ prefix is ignored beside --uri")
+	_check(not UrlHandler.macos_launch_url(PackedStringArray(["--headless"])).mode, "macOS non-link args are not URL mode")
+	for bad_mac in [["--uri=\"openbfme://join/0123456789abcdef\"", "--update"], ["--open-url", "openbfme://join/0123456789abcdef"],
+			["--uri=\"openbfme://run/calc\""], ["--uri=\"openbfme://join/0123456789abcdef\" --update"]]:
+		var bm := UrlHandler.macos_launch_url(PackedStringArray(bad_mac))
+		_check(bm.mode and not bm.ok, "macOS bad/injected URL refused: " + str(bad_mac))
+	_check(UrlHandler.macos_bundle_path("/Applications/OpenBFME Launcher.app/Contents/MacOS/OpenBFME Launcher") == "/Applications/OpenBFME Launcher.app",
+		"macOS bundle path resolved from executable")
+	_check(UrlHandler.macos_bundle_path("/usr/local/bin/OpenBFMELauncher") == "", "non-bundle path returns empty bundle")
 
 
 func _check(ok: bool, what: String) -> void:
