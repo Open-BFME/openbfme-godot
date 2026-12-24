@@ -103,8 +103,8 @@ public:
 	// lane SPELL-4: the BuffNugget's buffs (GameClient/BuffDraw.h): the template's W3DBuffDraw model on the object's drawable
 	bool turnOnBuff(const FXObject &obj, int type, const std::string &thingTemplate, int lifeFrames) override;
 	bool turnOffBuff(const FXObject &obj, int type) override;
-	// every model the FXLists' BuffNuggets can show with its W3DBuffDraw PreDraw, once each, for the load; a template turnOnBuff would refuse is left out (it
-	// reports it at its use)
+	// every model the FXLists' BuffNuggets can show with its W3DBuffDraw PreDraw, once each, for the load; a template without a usable
+	// W3DBuffDraw is left out (turnOnBuff reports it at its use). Whether the model loads is not looked at here: the instancer reports that
 	std::vector<std::pair<std::string, bool>> buffModels();
 	// lane FX-4: the ViewShake calls the effects made (W3DView::shake RW 0x486D86 with the client stream's angle), for the view: the HUD takes them before its
 	// camera's client frame (TacticalCamera::shake). Bounded: without a view taking them, the oldest are dropped

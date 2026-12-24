@@ -48,6 +48,11 @@ TEST_CASE("buff draw pass: additive, unlit, no fog, no culling; the depth test o
 	CHECK(renderModes(Generate_W3D_Shader_Code(over)) == "blend_add, depth_draw_never, depth_test_disabled, cull_disabled, unshaded, shadows_disabled");
 	CHECK(renderModes(Generate_W3D_Shader_Code(pre)) == "blend_add, depth_draw_never, cull_disabled, unshaded, shadows_disabled");
 	CHECK(over.Id() != pre.Id()); // each its own cached shader
+	W3DShaderKey same = pre; // keys that differ in the pass alone: the Id must name it
+	same.BuffPass = over.BuffPass;
+	CHECK(same.Id() != pre.Id());
+	same.BuffPass = 0;
+	CHECK(same.Id() != pre.Id());
 	for (const W3DShaderKey &k : { over, pre })
 	{
 		const std::string code = Generate_W3D_Shader_Code(k);

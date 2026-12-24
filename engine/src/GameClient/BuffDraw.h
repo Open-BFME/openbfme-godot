@@ -33,8 +33,8 @@
 //   UpdateFade (RW 0x4D2088): a model of three meshes (EXCripple, EXDominate) fades three steps a drawn frame.
 // - the look of a buff (RW 0x4D20C6 / 0x4D1ACD) is W3D_Apply_Buff_Pass (w3dshadergen.h): additive, unlit, unfogged, over everything without PreDraw.
 // Stop S-4642: the model is drawn through the live object instancer, so its place among the blended surfaces is Godot's (retail: after the static sort
-//   lists, before the translucent objects and the particles) and a mesh's offset is scaled with the drawable (retail scales the vertices only); all meshes of
-//   a model show the opacity of the drawn frame's last step; a paused game keeps the glow (RW 0x4D20F6 draws none).
+//   lists, before the translucent objects and the particles) and a mesh's offset is scaled with the drawable (retail scales the vertices only); a mesh with
+//   an FX shader material keeps that material's look (no buff model of the games has one); all meshes of a model show the opacity of the drawn frame's last step; a paused game keeps the glow (RW 0x4D20F6 draws none).
 
 #pragma once
 

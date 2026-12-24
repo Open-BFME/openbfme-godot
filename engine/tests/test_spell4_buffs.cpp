@@ -21,6 +21,7 @@
 #include "GameLogic/AttributeModifiers.h"
 #include "GameLogic/Object/AttributeModifierPool.h"
 #include "GameLogic/Object/Object.h"
+#include "Libraries/WWVegas/WW3D2/meshrender.h"
 
 #include <map>
 #include <memory>
@@ -472,6 +473,15 @@ TEST_CASE("SPELL-4 retail: the 22 buff templates' W3DBuffDraw: the model, its me
 			if (sub.Mesh)
 			{
 				CHECK((sub.Mesh->Header.Attributes & W3D_MESH_FLAG_GEOMETRY_TYPE_MASK) == (unsigned)W3D_MESH_FLAG_GEOMETRY_TYPE_NORMAL);
+				// and every surface takes the buff pass: an FX shader material would keep its own look (S-4642)
+				MeshRenderData render;
+				std::string error;
+				REQUIRE_MESSAGE(Build_Mesh_Render_Data(*sub.Mesh, render, &error), error);
+				CHECK_FALSE(render.Surfaces.empty());
+				for (const MeshDrawSurface &surface : render.Surfaces)
+				{
+					CHECK(surface.Kind == MATERIAL_CLASSIC);
+				}
 			}
 		}
 	}

@@ -219,7 +219,7 @@ std::vector<std::string> LiveFX::stops()
 	out.push_back("[S-4642] BuffNugget buffs (GameClient/BuffDraw.h): BuffManager / BuffInstance / TBuff are ported (RW 0x671E56, 0x764483, 0x7641A2, 0x707FFF, "
 				  "0x4D3376, 0x4D12FA, 0x4D1417, the refresh 0x7644EC, the suppression 0x7643F9, death 0x68D950), and the draw states and colour of "
 				  "W3DBuffBuffer (RW 0x4D20C6 / 0x4D1ACD: W3D_Apply_Buff_Pass); the glow model is drawn by the live object instancer, so its order among the "
-				  "blended surfaces is the renderer's and a mesh's offset is scaled with the drawable; a paused game keeps the glow (RW 0x4D20F6 draws none); "
+				  "blended surfaces is the renderer's and a mesh's offset is scaled with the drawable; an FX shader material keeps its own look; a paused game keeps the glow (RW 0x4D20F6 draws none); "
 				  "IsComplexBuff (the glow outline) is unsupported in retail too");
 	return out;
 }
