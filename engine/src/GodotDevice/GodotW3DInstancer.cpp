@@ -2223,10 +2223,20 @@ void W3DInstancer::rebuild_layout()
 	{
 		grow_palette(std::max(PaletteUsed, 1));
 	}
-	for (const Ref<ShaderMaterial> &m : AllMaterials)
+	// Only the materials that do not have this palette yet: a parameter set again, even to the same texture, makes the renderer rebuild
+	// the material's uniform set. Doing that for every material of the match each time one model was added cost a 25 to 35 ms frame
+	// (the background model preload adds one every two seconds).
+	const Ref<Texture2D> palette = palette_sampler();
+	if (PaletteGrown || PaletteBoundTo != palette)
 	{
-		m->set_shader_parameter("w3d_palette", palette_sampler());
+		PaletteBoundCount = 0;
 	}
+	for (; PaletteBoundCount < AllMaterials.size(); ++PaletteBoundCount)
+	{
+		AllMaterials[PaletteBoundCount]->set_shader_parameter("w3d_palette", palette);
+		++PaletteMaterialBinds;
+	}
+	PaletteBoundTo = palette;
 	PaletteGrown = false;
 	PaletteTexels = PaletteUsed;
 	for (std::unique_ptr<Model> &mp : Models)
@@ -3700,6 +3710,7 @@ Dictionary W3DInstancer::get_stats() const
 	s["draw_culling"] = DrawCulling;         // lane GPUPERF-2: set_draw_culling, the slots the last compaction left out of the draw lists, its time
 	s["draw_culled"] = DrawCulled;
 	s["draw_cull_ms"] = CullMs;
+	s["palette_material_binds"] = PaletteMaterialBinds; // cumulative w3d_palette bindings: one per material and palette texture
 	s["shadow_buffer_writes"] = ShadowBufferWrites; // cumulative ShadowMM->set_buffer uploads
 	return s;
 }

@@ -27,6 +27,9 @@ const EFFECTS := ["rain", "wet", "ripples", "snow", "snowcover", "storm", "cloud
 const GLOBALS := ["wfx_enabled", "wfx_time", "wfx_wet", "wfx_ripples", "wfx_snow", "wfx_clouds", "wfx_cloud_offset", "wfx_flash", "wfx_gloom"]
 const RAIN_DROPS := 8000
 const SNOW_FLAKES := 4500
+const SNOW_OPACITY := 0.6
+const SNOW_GUST := 1.0
+const WeatherBox := preload("res://scripts/weather_box.gd")
 # the logic's weather (GlobalWeatherSystem, WeatherData order RW 0xC22CF8)
 const W_NONE := 0
 const W_CLOUDY := 1
@@ -48,6 +51,8 @@ var _audio: Node
 var _rng := RandomNumberGenerator.new()
 var _active := false
 var _time := 0.0
+var _rain_box := WeatherBox.new(700.0, 2600.0, 0.6 / 2.2, 450.0, 40.0)
+var _snow_box := WeatherBox.new(600.0, 2400.0, 0.45, 600.0, 20.0)
 var _cloud_offset := Vector2.ZERO
 var _rain := 0.0       # 0 .. 1 rain falling now (eased)
 var _snow := 0.0       # 0 .. 1 snow falling now (eased)
@@ -94,8 +99,8 @@ func setup(world: Node3D, camera: Camera3D, audio: Node = null, only: PackedStri
 	_rng.seed = 0x5745 # presentation only, its own generator
 	for e in EFFECTS:
 		effects[e] = only.is_empty() or only.has(e)
-	_rain_node = _particles(RAIN_DROPS, false)
-	_snow_node = _particles(SNOW_FLAKES, true)
+	_rain_node = _particles(int(RAIN_DROPS * WeatherBox.CROWD), false)
+	_snow_node = _particles(int(SNOW_FLAKES * WeatherBox.CROWD), true)
 	_mist_node = MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(1.0, 1.0)
@@ -153,7 +158,7 @@ func _particles(count: int, snow: bool) -> MultiMeshInstance3D:
 	mat.set_shader_parameter("snow", snow)
 	if snow:
 		mat.set_shader_parameter("fall_speed", 38.0)
-		mat.set_shader_parameter("opacity", 0.6)
+		mat.set_shader_parameter("opacity", SNOW_OPACITY)
 	node.material_override = mat
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.extra_cull_margin = 16384.0 # the vertex shader places the drops anywhere in the box: never frustum-cull the node
@@ -261,8 +266,8 @@ func _process(delta: float) -> void:
 		_next_strike = -1.0
 	_update_flash(dt)
 	var light := Vector3(1.0 - dark.r, 1.0 - dark.g, 1.0 - dark.b)
-	_update_rain(wind, light)
-	_update_snow(wind, light)
+	_update_rain(dt, wind, light)
+	_update_snow(dt, wind, light)
 	_update_mist(dt, light)
 	_apply_grade(_snow if _on("snow") or _on("snowcover") else 0.0)
 	_set_global("wfx_noise_tex", _noise_tex)
@@ -321,44 +326,52 @@ func _update_view() -> void:
 	_ground = g
 
 
-func _update_rain(wind: Vector2, light: Vector3) -> void:
+func _update_rain(dt: float, wind: Vector2, light: Vector3) -> void:
 	var show := _on("rain") and _rain > 0.01
 	_rain_node.visible = show
 	if not show:
 		return
 	var mat := _rain_node.material_override as ShaderMaterial
 	var h := clampf(_camera.global_position.y - _ground, 150.0, 2000.0)
-	var span := clampf(h * 2.2, 700.0, 2600.0)
 	var top := minf(h * 0.6, 450.0) # not up to the camera: a drop close to it is a large, costly streak
+	_rain_box.step(clampf(h * 2.2, 700.0, 2600.0), top, wind * 2.0, dt)
+	var span := _rain_box.span
+	mat.set_shader_parameter("ceiling", _ground + top)
 	mat.set_shader_parameter("box_min", Vector3(_look.x - span * 0.5, _ground - 40.0, _look.z - span * 0.5))
-	mat.set_shader_parameter("box_size", Vector3(span, top + 40.0, span))
+	mat.set_shader_parameter("box_size", Vector3(span, _rain_box.height + 40.0, span))
 	mat.set_shader_parameter("fall_speed", 650.0)
 	mat.set_shader_parameter("wind", wind * 2.0)
+	mat.set_shader_parameter("drift", _rain_box.drift)
 	mat.set_shader_parameter("drop_length", 26.0)
 	mat.set_shader_parameter("drop_width", 0.45)
 	mat.set_shader_parameter("px_world", _px_world())
-	mat.set_shader_parameter("visible_fraction", _rain * detail)
-	mat.set_shader_parameter("opacity", 0.42)
+	mat.set_shader_parameter("visible_fraction", _rain * detail * _rain_box.crowd)
+	mat.set_shader_parameter("opacity", 0.42 * _rain_box.fade)
 	mat.set_shader_parameter("light", light)
 	mat.set_shader_parameter("flash", _flash)
 	mat.set_shader_parameter("time", _time)
 
 
-func _update_snow(wind: Vector2, light: Vector3) -> void:
+func _update_snow(dt: float, wind: Vector2, light: Vector3) -> void:
 	var show := _on("snow") and _snow > 0.01
 	_snow_node.visible = show
 	if not show:
 		return
 	var mat := _snow_node.material_override as ShaderMaterial
 	var h := clampf(_camera.global_position.y - _ground, 150.0, 2000.0)
-	var span := clampf(h * 2.0, 600.0, 2400.0)
+	var blow := wind + Vector2(12.0, 6.0)
 	var top := minf(h * 0.9, 600.0)
+	_snow_box.step(clampf(h * 2.0, 600.0, 2400.0), top, blow * (1.0 + 3.0 * SNOW_GUST * 0.375), dt)
+	var span := _snow_box.span
+	mat.set_shader_parameter("ceiling", _ground + top)
 	mat.set_shader_parameter("box_min", Vector3(_look.x - span * 0.5, _ground - 20.0, _look.z - span * 0.5))
-	mat.set_shader_parameter("box_size", Vector3(span, top + 20.0, span))
-	mat.set_shader_parameter("wind", wind + Vector2(12.0, 6.0))
-	mat.set_shader_parameter("gust", 1.0)
+	mat.set_shader_parameter("box_size", Vector3(span, _snow_box.height + 20.0, span))
+	mat.set_shader_parameter("wind", blow)
+	mat.set_shader_parameter("drift", _snow_box.drift)
+	mat.set_shader_parameter("opacity", SNOW_OPACITY * _snow_box.fade)
+	mat.set_shader_parameter("gust", SNOW_GUST)
 	mat.set_shader_parameter("px_world", _px_world())
-	mat.set_shader_parameter("visible_fraction", _snow * detail)
+	mat.set_shader_parameter("visible_fraction", _snow * detail * _snow_box.crowd)
 	mat.set_shader_parameter("light", light)
 	mat.set_shader_parameter("flash", _flash)
 	mat.set_shader_parameter("time", _time)
