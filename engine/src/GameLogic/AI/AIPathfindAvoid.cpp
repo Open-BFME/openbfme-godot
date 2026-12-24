@@ -199,7 +199,7 @@ Path *Pathfinder::detour(const PathfindObject &obj, const PathfindLocomotorInfo 
 }
 
 Pathfinder::Avoidance Pathfinder::goAround(const PathfindObject &obj, const PathfindLocomotorInfo &loco, float speed, Path &path, bool mayDetour,
-	const std::function<bool(const PathfindObject &)> &avoids, const std::function<bool(const PathfindObject &)> &avoidsFar)
+	const std::function<bool(const PathfindObject &)> &avoids, const std::function<bool(const PathfindObject &)> &avoidsFar, int mayShare)
 {
 	const Coord3D pos = obj.getPosition();
 	// units that overlap already may move apart: only a place that overlaps more than here is refused
@@ -222,7 +222,7 @@ Pathfinder::Avoidance Pathfinder::goAround(const PathfindObject &obj, const Path
 	Coord3D p;
 	for (bool first = true; ahead < reach && next(ahead, p, angle); ahead = SimMath::addf32(ahead, kSample), first = false)
 	{
-		if (first && avoidedCells(obj, p, angle, avoids) > here)
+		if (first && avoidedCells(obj, p, angle, avoids) > (here > mayShare ? here : mayShare))
 		{
 			blockedSoon = true;
 			soonBlocker = m_avoidBlocker;

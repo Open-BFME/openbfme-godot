@@ -18,6 +18,7 @@ const int kWaitFrames = 75;             // a unit held for 15 s anywhere else ..
 const unsigned kPushThroughFrames = 10; // ... goes through the others for 2 s, so a narrow place never stays jammed
 const float kSettleDistance = 100.0f;
 const float kGain = 10.0f;              // a long hull gets on when it comes this much closer to its goal
+const float kStraight = 0.98f;          // the cosine of 11 degrees: a ship whose way leads further aside has to turn
 const int kEdge = 6;                    // hulls side by side may share a sixth of their cells
 const float kDrift = 0.25f;              // a long hull that does not turn drifts sideways by this part of its way at most
 const float kSameWay = 0.5f, kOncoming = -0.7f; // the cosine of the angle between two headings: within 60 degrees, and beyond 135
@@ -88,6 +89,31 @@ bool AIMover::placeIsTaken(Coord3D &other)
 	return SimMath::length2d(SimMath::subf32(other.x, pos.x), SimMath::subf32(other.y, pos.y)) > 15.0f;
 }
 
+bool AIMover::hasToTurn()
+{
+	if (!m_path)
+	{
+		return false;
+	}
+	const PathfindObject &obj = m_host.pathfindObject();
+	const Coord3D pos = obj.getPosition(), way = m_path->computePointAhead(obj.getGeometry().majorRadius).position;
+	const Coord2D bow = m_host.unitDirectionOf(obj);
+	const float x = SimMath::subf32(way.x, pos.x), y = SimMath::subf32(way.y, pos.y);
+	return SimMath::addf32(SimMath::mulf32(x, bow.x), SimMath::mulf32(y, bow.y)) < SimMath::mulf32(SimMath::length2d(x, y), kStraight);
+}
+
+int AIMover::mayShareCells(bool turning)
+{
+	// ships that all wait for each other's room to turn never get on: one that turns, or has not got clear of the others again
+	// after it, may lie in them with half of its hull
+	const PathfindObject &obj = m_host.pathfindObject();
+	if (!turning || !obj.isKindOf(PK_SHIP) || !obj.isKindOf(PK_LARGE_RECTANGLE_PATHFIND))
+	{
+		return 0;
+	}
+	return m_pf.footprintCellCount(obj, obj.getPosition(), obj.getOrientation()) / 2;
+}
+
 int AIMover::countHeldFrames()
 {
 	// a hull that goes back and forth in front of the same obstacle gets on and is held by turns: only coming closer to its goal counts as getting on
@@ -143,7 +169,7 @@ void AIMover::goAroundUnits(float &speed)
 	PathfindObjectID blocker = PATHFIND_INVALID_ID;
 	bool parked = false;
 	const bool mayDetour = (frame + obj.getID()) % kDetourFrames == 0;
-	if (m_pf.goAround(obj, m_host.locomotorInfo(), m_desiredSpeed < maxSpeed ? m_desiredSpeed : maxSpeed, *m_path, mayDetour, avoids, avoidsFar) == Pathfinder::AVOID_WAIT)
+	if (m_pf.goAround(obj, m_host.locomotorInfo(), m_desiredSpeed < maxSpeed ? m_desiredSpeed : maxSpeed, *m_path, mayDetour, avoids, avoidsFar, mayShareCells(hasToTurn() || sharesGround())) == Pathfinder::AVOID_WAIT)
 	{
 		blocker = m_pf.avoidBlocker();
 		const AIMover *other = m_host.moverOf(blocker);
@@ -207,7 +233,8 @@ void AIMover::moveAlongHull(const std::function<void()> &move)
 	const Coord3D from = obj.getPosition();
 	const float heading = obj.getOrientation();
 	move();
-	if (!m_pf.uberLimits() || !m_pf.isMapReady() || !obj.isKindOf(PK_LARGE_RECTANGLE_PATHFIND) || !isDoingGroundMovement() || leavesBuilding() || m_host.isContained())
+	// a horde is a long rectangle too, but no hull: it shifts sideways as in the original, or its members do not get at the enemy
+	if (!m_pf.uberLimits() || !m_pf.isMapReady() || !obj.isKindOf(PK_LARGE_RECTANGLE_PATHFIND) || obj.isKindOf(PK_HORDE) || !isDoingGroundMovement() || leavesBuilding() || m_host.isContained())
 	{
 		return;
 	}
@@ -215,7 +242,7 @@ void AIMover::moveAlongHull(const std::function<void()> &move)
 	const float speed = m_host.locomotor()->speed();
 	float x = SimMath::subf32(to.x, from.x), y = SimMath::subf32(to.y, from.y);
 	const float length = SimMath::length2d(x, y);
-	const bool snaps = !obj.isKindOf(PK_HORDE) && length > SimMath::addf32(speed, 1.0f); // a horde passes through others, nothing pushes it off its path
+	const bool snaps = length > SimMath::addf32(speed, 1.0f);
 	const bool slides = obj.getOrientation() == heading;
 	if (!snaps && !slides)
 	{
@@ -245,7 +272,7 @@ void AIMover::moveAlongHull(const std::function<void()> &move)
 	if (!m_pf.isLineBlocked(&obj, m_host.locomotorInfo().validSurfaces, obj.getLayer(), from, along))
 	{
 		m_host.setPosition(along);
-		if (m_path && !obj.isKindOf(PK_HORDE))
+		if (m_path)
 		{
 			m_path->updateClosestSegment(along);
 		}
@@ -263,7 +290,7 @@ void AIMover::moveBesideUnits(float straightSpeed, const std::function<void()> &
 	LocomotorHost &lh = m_host.locomotorHost();
 	const auto avoids = [&](const PathfindObject &o) { return avoidsUnit(o); };
 	const auto shared = [&] { return m_pf.avoidedCells(obj, obj.getPosition(), obj.getOrientation(), avoids); };
-	const int before = shared();
+	const int before = shared(), mayShare = mayShareCells(before > 0 || hasToTurn()), allowed = before > mayShare ? before : mayShare;
 	const LocomotorMatrix was = lh.getTransform();
 	const float speedBefore = m_host.locomotor()->speed();
 	const bool large = obj.isKindOf(PK_LARGE_RECTANGLE_PATHFIND);
@@ -276,7 +303,7 @@ void AIMover::moveBesideUnits(float straightSpeed, const std::function<void()> &
 			m_host.locomotor()->setSpeed(0.0f);
 		}
 		moveAlongHull(move);
-		if (shared() <= before)
+		if (shared() <= allowed)
 		{
 			return;
 		}
@@ -316,7 +343,7 @@ void AIMover::moveBesideUnits(float straightSpeed, const std::function<void()> &
 	if (step != 0.0f && !m_pf.isLineBlocked(&obj, m_host.locomotorInfo().validSurfaces, obj.getLayer(), pos, to))
 	{
 		m_host.setPosition(to);
-		if (shared() <= before)
+		if (shared() <= allowed)
 		{
 			if (large)
 			{

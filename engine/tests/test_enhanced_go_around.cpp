@@ -22,6 +22,12 @@ const char *kUnits =
 	"Object TestBarge\n KindOf = MACHINE LARGE_RECTANGLE_PATHFIND SELECTABLE\n Body = ActiveBody BodyTag\n  MaxHealth = 100\n End\n"
 	" Behavior = AIUpdateInterface AITag\n End\n Geometry = BOX\n GeometryMajorRadius = 60\n GeometryMinorRadius = 20\n GeometryHeight = 20\n"
 	" LocomotorSet\n  Locomotor = TestBargeLoco\n  Condition = SET_NORMAL\n  Speed = 60\n End\nEnd\n"
+	"Object TestShip\n KindOf = MACHINE SHIP LARGE_RECTANGLE_PATHFIND SELECTABLE\n Body = ActiveBody BodyTag\n  MaxHealth = 100\n End\n"
+	" Behavior = AIUpdateInterface AITag\n End\n Geometry = BOX\n GeometryMajorRadius = 60\n GeometryMinorRadius = 20\n GeometryHeight = 20\n"
+	" LocomotorSet\n  Locomotor = TestBargeLoco\n  Condition = SET_NORMAL\n  Speed = 60\n End\nEnd\n"
+	"Object TestBlock\n KindOf = HORDE LARGE_RECTANGLE_PATHFIND SELECTABLE\n Body = ActiveBody BodyTag\n  MaxHealth = 100\n End\n"
+	" Behavior = AIUpdateInterface AITag\n End\n Geometry = BOX\n GeometryMajorRadius = 60\n GeometryMinorRadius = 20\n GeometryHeight = 20\n"
+	" LocomotorSet\n  Locomotor = TestBargeLoco\n  Condition = SET_NORMAL\n  Speed = 60\n End\nEnd\n"
 	"Object TestWalker\n KindOf = CAVALRY SELECTABLE\n Body = ActiveBody BodyTag\n  MaxHealth = 100\n End\n"
 	" Behavior = AIUpdateInterface AITag\n End\n Geometry = CYLINDER\n GeometryMajorRadius = 10\n GeometryMinorRadius = 10\n GeometryHeight = 20\n"
 	" LocomotorSet\n  Locomotor = TestBargeLoco\n  Condition = SET_NORMAL\n  Speed = 60\n End\nEnd\n";
@@ -257,4 +263,53 @@ TEST_CASE("enhanced go around: a fleet comes to rest")
 	// (AIMover::countHeldFrames) the last barges stop at 423 and 463
 	CHECK(lastMove(10, 125.0f, 600) == 209);
 	CHECK(lastMove(12, 125.0f, 600) == 286);
+}
+
+TEST_CASE("enhanced go around: ships that have to turn may lie in each other with half of a hull")
+{
+	// four ships that swap sides; four siege engines of the same shape and speed wait for each other's room to turn
+	const auto four = [](const char *unit) {
+		return std::vector<Order>{ { unit, -300, 0, 300, 0 }, { unit, 300, 0, -300, 0 }, { unit, 0, -300, 0, 300 }, { unit, 0, 300, 0, -300 } };
+	};
+	const Passed ships = run(SimulationProfile::Uber, four("TestShip")), barges = run(SimulationProfile::Uber, four("TestBarge"));
+	CHECK(barges.arrivedFrame == 161);
+	CHECK(barges.shared == 162);
+	CHECK(ships.arrivedFrame == 88);
+	CHECK(ships.shared == 609);
+}
+
+TEST_CASE("enhanced go around: a horde shifts sideways as in Original, a hull does not")
+{
+	// a unit gets a new order every third frame, while it still turns to the last one; the steps without a turn that go more than a quarter sideways
+	const auto sideways = [](SimulationProfile profile, const char *unit) {
+		const int every = 3;
+		const float r = 30.0f;
+		combattest::CombatWorld w;
+		w.logic->setSimulationProfile(profile);
+		const std::string error = w.w.load(kUnits);
+		REQUIRE_MESSAGE(error.empty(), error);
+		w.buildMap();
+		Object *u = w.unit(unit, 'A', 500.0f, 500.0f);
+		const Coord2D way[4] = { { r, 0 }, { 0, r }, { -r, 0 }, { 0, -r } };
+		int n = 0;
+		for (int f = 0; f < 200; ++f)
+		{
+			if (f % every == 0)
+			{
+				const Coord2D &d = way[(f / every) * 3 % 4];
+				AIGroup group(*w.logic, { u->getID() });
+				group.planningMoveToPosition(Coord3D{ 500.0f + d.x, 500.0f + d.y, 0.0f }, false, CMD_FROM_PLAYER);
+			}
+			const Coord3D from = *u->getPosition();
+			const float a = u->getOrientation();
+			w.frames(1);
+			const float x = u->getPosition()->x - from.x, y = u->getPosition()->y - from.y;
+			n += u->getOrientation() == a && std::fabs(y * std::cos(a) - x * std::sin(a)) > 0.3f * std::hypot(x, y) + 0.01f ? 1 : 0;
+		}
+		return n;
+	};
+	CHECK(sideways(SimulationProfile::Faithful, "TestBlock") == 1);
+	CHECK(sideways(SimulationProfile::Uber, "TestBlock") == 1); // 0 while the rule for hulls held for hordes too
+	CHECK(sideways(SimulationProfile::Faithful, "TestBarge") == 1);
+	CHECK(sideways(SimulationProfile::Uber, "TestBarge") == 0);
 }

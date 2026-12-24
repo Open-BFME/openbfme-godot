@@ -735,7 +735,9 @@ In Original a unit passes through every unit that is not an enemy (`RW 0x66E2CB`
 - **No step into another unit.** A step or turn that would put more of the footprint on another unit is undone (`AIMoveAvoid.cpp`). The unit then tries a step
   along its heading; a long hull waits 2 s first, then goes back and forward by turns, gathering and losing way smoothly,
   which makes room to turn.
-- **No sliding hulls.** A long hull (a ship, a siege engine) that does not turn goes where its bow points. In Original it follows its path whatever its heading. One
+- **Turning ships.** A ship that has to turn may lie in other ships with half of its hull until it is clear of them again, so ships do not all wait for each
+  other's room to turn.
+- **No sliding hulls.** A long hull (a ship, a siege engine, not a horde) that does not turn goes where its bow points. In Original it follows its path whatever its heading. One
   that left its path comes back to it at its own speed.
 - **Hordes.** A horde walks through other hordes; its members do not walk through anyone (`AIUpdateMemberAvoid.cpp`). A member steps around every model of its own
   side and of neutrals that stands between it and its slot. One that fell behind squeezes past more closely.
@@ -747,7 +749,7 @@ In Original a unit passes through every unit that is not an enemy (`RW 0x66E2CB`
 
 It does not apply to enemies (they block or are crushed as in Original), to a unit attacking its target, to units entering or leaving a container or a building (a recruit keeps to the door's line), or to
 horde members in a melee, which move as in Original. The footprint is counted in map cells of 10 units, so units side by side may still overlap by part of a
-cell. Moves take longer than in Original.
+cell. Moves in a crowd take longer than in Original.
 
 ### U2: parallel queries and paths, GPU animation (next)
 

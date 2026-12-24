@@ -186,6 +186,8 @@ public:
 	bool movesWithin(const PathfindObject &o, float cosine);
 	void goAroundUnits(float &speed);
 	int countHeldFrames();
+	int mayShareCells(bool turning);
+	bool hasToTurn();
 	bool keepsCountingHeld(); // a long hull that gets on for a moment is still held up: its count goes down by one, not to zero
 	void moveAlongHull(const std::function<void()> &move); // runs `move`, a long hull goes where its bow points
 	void moveBesideUnits(float straightSpeed, const std::function<void()> &move); // ... and undoes it when it puts the unit into another

@@ -182,6 +182,7 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // pin: units go around each other (AIPathfindAvoid.cpp, AIMoveAvoid.cpp, AIGroupSpread.cpp, AIUpdateMemberAvoid.cpp, Enhanced only) moves the vector; the Original pins keep theirs.
 // Re-measured with OPENBFME_UBER1_REGEN=1.
 // pin: units that go around each other together with the game start's changes on main. Re-measured with OPENBFME_UBER1_REGEN=1.
+// pin: a horde shifts sideways as in Original again, the rule for long hulls no longer holds for it. Re-measured with OPENBFME_UBER1_REGEN=1.
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {

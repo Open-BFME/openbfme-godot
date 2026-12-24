@@ -1125,7 +1125,7 @@ public:
 	// right ahead and there is none
 	enum Avoidance { AVOID_CLEAR, AVOID_DETOUR, AVOID_WAIT };
 	Avoidance goAround(const PathfindObject &obj, const PathfindLocomotorInfo &loco, float speed, Path &path, bool mayDetour, const std::function<bool(const PathfindObject &)> &avoids,
-		const std::function<bool(const PathfindObject &)> &avoidsFar); // avoidsFar: the units further ahead than the next step
+		const std::function<bool(const PathfindObject &)> &avoidsFar, int mayShare = 0); // avoidsFar: the units further ahead than the next step
 	// the cells of the unit's footprint, standing at `pos` and `angle`, that units `avoids` names hold
 	int avoidedCells(const PathfindObject &obj, const Coord3D &pos, float angle, const std::function<bool(const PathfindObject &)> &avoids);
 	int footprintCellCount(const PathfindObject &obj, const Coord3D &pos, float angle);
