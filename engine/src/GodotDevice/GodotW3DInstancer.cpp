@@ -1557,6 +1557,11 @@ void W3DInstancer::set_instance_transform(int64_t instance, const Transform3D &t
 	}
 }
 
+Transform3D W3DInstancer::get_instance_transform_native(int64_t instance) const
+{
+	return instance >= 0 && instance < (int64_t)Instances.size() ? Instances[(size_t)instance].Xf : Transform3D();
+}
+
 bool W3DInstancer::remove_instance(int64_t instance)
 {
 	if (instance < 0 || instance >= (int64_t)Instances.size())

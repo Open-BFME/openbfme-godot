@@ -1098,7 +1098,8 @@ private:
 	// lane SPELL-4: the BuffNugget buffs (GameClient/BuffDraw.h) as instances of the live objects' instancer, by TBuff serial
 	std::map<uint64_t, int64_t> m_buffInstances;
 	unsigned long long m_buffsDrawn = 0;
-	void syncBuffs(double dt);
+	void syncBuffs(double dt);                 ///< the buffs' clock, their owners and their instances (reads the live logic: held only)
+	void placeBuffs();                         ///< the instances follow the presented drawables, in every refresh_views
 	int64_t buffModel(W3DInstancer &dyn, const std::string &model, bool preDraw); // a buff's glow model in `dyn`, built at its first use; -1: it does not build
 	Array m_fxSetupErrors;
 };
