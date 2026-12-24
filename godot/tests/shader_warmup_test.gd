@@ -65,10 +65,10 @@ func _run() -> void:
 	if not started.ok:
 		quit(1)
 		return
-	var timings: Dictionary = started.get("timings_ms", {})
-	print("SHADERWARMUP load: ", timings.get("shader_warmup_count"), " shaders, ", timings.get("shader_warmup_left"), " left, ", timings.get("shader_warmup_ms"), " ms")
+	var warmed: Dictionary = started.get("shader_warmup", {})
+	print("SHADERWARMUP load: ", warmed.get("count"), " shaders, ", warmed.get("left"), " left, ", warmed.get("ms"), " ms")
 	_check(camera.is_current(), "the camera of before the load is current again")
-	_check(int(timings.get("shader_warmup_left", -1)) == 0, "the load drew every shader it collected")
+	_check(int(warmed.get("left", -1)) == 0, "the load drew every shader it collected")
 	var local: Dictionary = {}
 	for id in _world.get_object_ids():
 		var object: Dictionary = _world.get_object(id)
@@ -78,6 +78,10 @@ func _run() -> void:
 	if local.is_empty():
 		quit(1)
 		return
+	var sun := DirectionalLight3D.new() # as game.gd's _apply_lighting: after the load, with shadow maps
+	root.add_child(sun)
+	sun.rotation_degrees = Vector3(-50, 30, 0)
+	load("res://scripts/object_shadows.gd").configure(sun, {"shadow_color": 0})
 	camera.fov = 50.0
 	camera.near = 10.0
 	camera.far = 6000.0

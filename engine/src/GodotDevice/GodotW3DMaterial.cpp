@@ -959,7 +959,10 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 			}
 			else
 			{
-				hcTex = loadTextures ? Recolored_House_Texture(*hc, HouseColorParams(), hcErrors, out.Notes) : Placeholder_Texture(false);
+				const auto exists = [&](const std::string &p) { return Fs.doesFileExist(p); };
+				hcTex = loadTextures ? Recolored_House_Texture(*hc, HouseColorParams(), hcErrors, out.Notes)
+					: KeyOnly && !Resolve_House_Texture(*hc, exists, isBfme1Data(Fs)).Found ? Ref<Texture2D>() // as the drawn surface: not tinted
+					: Placeholder_Texture(false);
 			}
 			out.Errors.insert(out.Errors.end(), hcErrors.begin(), hcErrors.end());
 			if (hcTex.is_valid())

@@ -27,6 +27,7 @@ struct ShaderWarmupModel // a model whose shaders the match can need (W3DInstanc
 	bool colored = false;   ///< also drawn in a player's colour (add_model_colored)
 	bool occluder = false;  ///< a building: units behind it show through (set_instance_occlusion); else the model can be such a unit
 	bool placement = false; ///< also drawn as the placement cursor's ghost (set_alpha_override)
+	bool selection = false; ///< a wall top or bridge: drawn with the selection decals (Set_Build_Selection_Decals)
 };
 
 class Node3D;
@@ -55,7 +56,7 @@ public:
 
 	void add(const Ref<Material> &material, const Layout &layout, Instancing instancing, bool castsShadow);
 	int64_t size() const { return (int64_t)m_nodes.size(); }
-	// Main thread, a loading screen over `viewport`. Returns when everything is drawn; the viewport has its own camera back. The first match after an update
+	// Main thread, a loading screen over `viewport`. Returns when everything is drawn; the viewport has the camera of before back. The first match after an update
 	// of the game or the driver takes seconds, so the shaders go in small groups, in the order they were added, with `drawFrame` (the loading screen's own
 	// frame) after each. No group starts after `budgetMs`; the rest is built when it is first drawn. Returns how many were drawn.
 	int64_t draw(Viewport *viewport, const std::function<void()> &drawFrame, double budgetMs);

@@ -5,6 +5,7 @@
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/camera3d.hpp>
+#include <godot_cpp/classes/directional_light3d.hpp>
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/multi_mesh.hpp>
 #include <godot_cpp/classes/multi_mesh_instance3d.hpp>
@@ -138,6 +139,10 @@ int64_t ShaderWarmup::draw(Viewport *viewport, const std::function<void()> &draw
 	camera->set_position(Vector3(0, 0, 60));
 	camera->set_far(200.0f);
 	camera->make_current();
+	DirectionalLight3D *sun = memnew(DirectionalLight3D); // the match's own is made after the load: the casters' shadow pipelines need one
+	sun->set_shadow(true);
+	sun->set_param(Light3D::PARAM_SHADOW_MAX_DISTANCE, 200.0f);
+	m_root->add_child(sun);
 	size_t next = 0;
 	while (next < m_nodes.size() && timing::elapsedMs(start) < budgetMs)
 	{
@@ -151,6 +156,10 @@ int64_t ShaderWarmup::draw(Viewport *viewport, const std::function<void()> &draw
 	if (previous)
 	{
 		previous->make_current();
+	}
+	else
+	{
+		camera->clear_current(false); // there was none; without this the viewport picks another one when this goes
 	}
 	viewport->remove_child(m_root);
 	return (int64_t)next;

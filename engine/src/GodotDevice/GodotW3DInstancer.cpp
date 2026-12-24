@@ -3743,7 +3743,7 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 	{
 		const RenderObjPrototype *proto = Assets->Create_Render_Obj(model.name, nullptr);
 		if (!proto) continue;
-		const std::string form = "|" + Texture_Swap_Suffix(model.swaps) + "|" + (model.colored ? "c" : "") + (model.occluder ? "o" : "") + (model.placement ? "p" : "");
+		const std::string form = "|" + Texture_Swap_Suffix(model.swaps) + "|" + (model.colored ? "c" : "") + (model.occluder ? "o" : "") + (model.placement ? "p" : "") + (model.selection ? "s" : "");
 		Materials->Set_Texture_Swaps(model.swaps);
 		for (const RenderSubObject &sub : proto->SubObjects)
 		{
@@ -3769,6 +3769,12 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 					if (baked && (!model.colored || !key.HouseColor)) continue;
 					key.HouseColorBaked = baked;
 					add(key, layout, opaque);
+					if (model.selection && opaque)
+					{
+						W3DShaderKey selected = key;
+						selected.SelectionDecals = true;
+						add(selected, layout, true);
+					}
 					if (model.placement)
 					{
 						W3DShaderKey ghost = key;

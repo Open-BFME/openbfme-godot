@@ -31,6 +31,8 @@ window/size/viewport_height=720
 
 [rendering]
 
+; as object_shadows.gd sets it in every match: shaders warmed up before that (GodotShaderWarmup.h) are built for this format
+lights_and_shadows/directional_shadow/16_bits=false
 textures/vram_compression/import_etc2_astc=true
 ; drawing runs on a thread of its own; macOS stays on one thread until it is tried there. --render-thread safe turns it off
 driver/threads/thread_model=2

@@ -1256,6 +1256,7 @@ Dictionary GameWorld::start_new_game(const Dictionary &options)
 Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String &map_name, const Dictionary &options, const Callable &progress, bool withTerrain)
 {
 	const auto worldContext = m_world ? m_world->enterContext() : nullptr; // this world's stores and audio validator while it runs (several worlds may live)
+	const double loadStartMs = nowMs();
 	Dictionary report;
 	Array errors, stops;
 	Dictionary timings;
@@ -1462,7 +1463,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	refresh_views(0.0);
 	dyn->update_now();
 	timings["live_layer_ms"] = timing::elapsedMs(t0);
-	warm_shaders(*dyn, [&]() {
+	const Dictionary warmed = warm_shaders(*dyn, [&]() {
 		if (progress.is_valid())
 		{
 			emit(97); // the loading screen draws a frame
@@ -1471,7 +1472,9 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		{
 			RenderingServer::get_singleton()->force_draw(true, 0.0);
 		}
-	}, timings);
+	}, loadStartMs);
+	report["shader_warmup"] = warmed;
+	timings["shader_warmup_ms"] = warmed["ms"];
 	emit(98);
 
 	// ---- the report ------------------------------------------------------------------------------------------------------

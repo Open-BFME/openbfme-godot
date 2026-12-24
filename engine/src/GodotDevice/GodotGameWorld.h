@@ -831,7 +831,8 @@ private:
 	// starts on a busy main frame; the next one waits longer after an expensive model.
 	void prewarm_wave_tick();
 	// GodotShaderWarmup.h: every shader the match's models, effects and projectiles can use is drawn once behind the loading screen
-	void warm_shaders(W3DInstancer &dyn, const std::function<void()> &drawFrame, Dictionary &timings);
+	// (within a time limit; `loadStartMs`: when this load began). Returns the load report's "shader_warmup": count, left, collect_ms, ms
+	Dictionary warm_shaders(W3DInstancer &dyn, const std::function<void()> &drawFrame, double loadStartMs);
 	// the model shaders of every match of this session, built: the instancer that made them goes with its match
 	std::set<std::shared_ptr<const Ref<Shader>>> m_sessionShaders;
 	std::vector<ShaderWarmupModel> m_warmModels; // from prewarm_match_models, for warm_shaders
