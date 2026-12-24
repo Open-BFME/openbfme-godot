@@ -181,6 +181,7 @@ public:
 	bool leavesBuilding() const;
 	bool avoidsUnits();
 	bool avoidsUnit(const PathfindObject &o);
+	static bool stepsOver(const PathfindObject &big, const PathfindObject &small); // a mumak over the soldiers and riders of its own side
 	bool sharesGround();
 	bool placeIsTaken(Coord3D &other); // the unit arrived on top of a standing one: `other` is a free place near by
 	bool movesWithin(const PathfindObject &o, float cosine);

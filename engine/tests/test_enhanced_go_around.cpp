@@ -10,6 +10,7 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Module/AIUpdate.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -29,6 +30,18 @@ const char *kUnits =
 	" Behavior = AIUpdateInterface AITag\n End\n Geometry = BOX\n GeometryMajorRadius = 60\n GeometryMinorRadius = 20\n GeometryHeight = 20\n"
 	" LocomotorSet\n  Locomotor = TestBargeLoco\n  Condition = SET_NORMAL\n  Speed = 60\n End\nEnd\n"
 	"Object TestWalker\n KindOf = CAVALRY SELECTABLE\n Body = ActiveBody BodyTag\n  MaxHealth = 100\n End\n"
+	" Behavior = AIUpdateInterface AITag\n End\n Geometry = CYLINDER\n GeometryMajorRadius = 10\n GeometryMinorRadius = 10\n GeometryHeight = 20\n"
+	" LocomotorSet\n  Locomotor = TestBargeLoco\n  Condition = SET_NORMAL\n  Speed = 60\n End\nEnd\n"
+	"Object TestMumak\n KindOf = MONSTER PATH_THROUGH_INFANTRY SELECTABLE\n CrusherLevel = 4\n Body = ActiveBody BodyTag\n  MaxHealth = 100\n End\n"
+	" Behavior = AIUpdateInterface AITag\n End\n Geometry = CYLINDER\n GeometryMajorRadius = 40\n GeometryMinorRadius = 40\n GeometryHeight = 20\n"
+	" LocomotorSet\n  Locomotor = TestBargeLoco\n  Condition = SET_NORMAL\n  Speed = 60\n End\nEnd\n"
+	"Object TestGiant\n KindOf = MONSTER PATH_THROUGH_INFANTRY SELECTABLE\n CrusherLevel = 2\n Body = ActiveBody BodyTag\n  MaxHealth = 100\n End\n"
+	" Behavior = AIUpdateInterface AITag\n End\n Geometry = CYLINDER\n GeometryMajorRadius = 40\n GeometryMinorRadius = 40\n GeometryHeight = 20\n"
+	" LocomotorSet\n  Locomotor = TestBargeLoco\n  Condition = SET_NORMAL\n  Speed = 60\n End\nEnd\n"
+	"Object TestSoldier\n KindOf = INFANTRY SELECTABLE\n Body = ActiveBody BodyTag\n  MaxHealth = 100\n End\n"
+	" Behavior = AIUpdateInterface AITag\n End\n Geometry = CYLINDER\n GeometryMajorRadius = 10\n GeometryMinorRadius = 10\n GeometryHeight = 20\n"
+	" LocomotorSet\n  Locomotor = TestBargeLoco\n  Condition = SET_NORMAL\n  Speed = 60\n End\nEnd\n"
+	"Object TestTroll\n KindOf = INFANTRY TROLL SELECTABLE\n Body = ActiveBody BodyTag\n  MaxHealth = 100\n End\n"
 	" Behavior = AIUpdateInterface AITag\n End\n Geometry = CYLINDER\n GeometryMajorRadius = 10\n GeometryMinorRadius = 10\n GeometryHeight = 20\n"
 	" LocomotorSet\n  Locomotor = TestBargeLoco\n  Condition = SET_NORMAL\n  Speed = 60\n End\nEnd\n";
 
@@ -339,4 +352,63 @@ TEST_CASE("enhanced go around: the archers a mumak carries are not in its way")
 	};
 	CHECK(walked(SimulationProfile::Faithful) == 139);
 	CHECK(walked(SimulationProfile::Uber) == 139); // 0: it stood still when only units directly on it counted as carried
+}
+
+TEST_CASE("enhanced go around: a mumak walks over its own soldiers and riders, not over a troll")
+{
+	// two that meet head on, neither with its goal where the other starts (it would be sent aside first): how close their centres come, in whole units
+	const auto over = [](SimulationProfile profile, const char *one, const char *other) {
+		combattest::CombatWorld w;
+		w.logic->setSimulationProfile(profile);
+		const std::string error = w.w.load(kUnits);
+		REQUIRE_MESSAGE(error.empty(), error);
+		w.buildMap();
+		Object *a = w.unit(one, 'A', 200.0f, 500.0f), *b = w.unit(other, 'A', 800.0f, 500.0f);
+		AIGroup first(*w.logic, { a->getID() }), second(*w.logic, { b->getID() });
+		first.planningMoveToPosition(Coord3D{ 650.0f, 500.0f, 0.0f }, false, CMD_FROM_PLAYER);
+		second.planningMoveToPosition(Coord3D{ 350.0f, 500.0f, 0.0f }, false, CMD_FROM_PLAYER);
+		float closest = 1000.0f;
+		for (int f = 0; f < 200; ++f)
+		{
+			w.frames(1);
+			const Coord3D p = *a->getPosition(), q = *b->getPosition();
+			closest = std::min(closest, std::hypot(p.x - q.x, p.y - q.y));
+		}
+		return std::lround(closest);
+	};
+	for (const char *small : { "TestSoldier", "TestWalker", "TestTroll" })
+	{
+		CAPTURE(small);
+		CHECK(over(SimulationProfile::Faithful, "TestMumak", small) == 12);
+	}
+	CHECK(over(SimulationProfile::Uber, "TestMumak", "TestSoldier") == 12);
+	CHECK(over(SimulationProfile::Uber, "TestMumak", "TestWalker") == 12);
+	CHECK(over(SimulationProfile::Uber, "TestMumak", "TestTroll") == 68);
+	CHECK(over(SimulationProfile::Uber, "TestMumak", "TestMumak") == 81);
+	CHECK(over(SimulationProfile::Uber, "TestGiant", "TestSoldier") == 68); // the mumak too without its exception
+	// and the other way around
+	CHECK(over(SimulationProfile::Uber, "TestSoldier", "TestMumak") == 12);
+	CHECK(over(SimulationProfile::Uber, "TestTroll", "TestMumak") == 68);
+}
+
+TEST_CASE("enhanced go around: soldiers stay where they are when their own mumak walks over them")
+{
+	// how far a standing unit ends from its place after a mumak went past
+	const auto aside = [](SimulationProfile profile, const char *stands) {
+		combattest::CombatWorld w;
+		w.logic->setSimulationProfile(profile);
+		const std::string error = w.w.load(kUnits);
+		REQUIRE_MESSAGE(error.empty(), error);
+		w.buildMap();
+		Object *mumak = w.unit("TestMumak", 'A', 200.0f, 500.0f), *other = w.unit(stands, 'A', 500.0f, 500.0f);
+		AIGroup group(*w.logic, { mumak->getID() });
+		group.planningMoveToPosition(Coord3D{ 800.0f, 500.0f, 0.0f }, false, CMD_FROM_PLAYER);
+		w.frames(100);
+		CHECK(std::lround(mumak->getPosition()->x) == 800);
+		return std::lround(std::hypot(other->getPosition()->x - 500.0f, other->getPosition()->y - 500.0f));
+	};
+	CHECK(aside(SimulationProfile::Faithful, "TestSoldier") == 51);
+	CHECK(aside(SimulationProfile::Uber, "TestSoldier") == 0);
+	CHECK(aside(SimulationProfile::Uber, "TestWalker") == 0);
+	CHECK(aside(SimulationProfile::Uber, "TestTroll") == 51);
 }

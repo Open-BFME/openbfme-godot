@@ -21,6 +21,7 @@ const float kGain = 10.0f;              // a long hull gets on when it comes thi
 const float kStraight = 0.98f;          // the cosine of 11 degrees: a ship whose way leads further aside has to turn
 const int kEdge = 6;                    // hulls side by side may share a sixth of their cells
 const float kDrift = 0.25f;              // a long hull that does not turn drifts sideways by this part of its way at most
+const unsigned kRiderLevel = 3;         // the CrushableLevel of cavalry in the game data: only a mumak crushes above it
 const float kSameWay = 0.5f, kOncoming = -0.7f; // the cosine of the angle between two headings: within 60 degrees, and beyond 135
 } // namespace
 
@@ -34,6 +35,11 @@ bool AIMover::avoidsUnits()
 {
 	return !m_host.pathfindObject().isKindOf(PK_HORDE) && !leavesBuilding() && m_pf.uberLimits() && m_pf.isMapReady() && isDoingGroundMovement() && !m_host.isContained() && !m_host.canPathThroughUnits() && m_ignoreUntil <= m_host.frame() &&
 		m_host.attackTargetOf(m_host.pathfindObject()) == PATHFIND_INVALID_ID && !m_host.isDeployedSiegeTower();
+}
+
+bool AIMover::stepsOver(const PathfindObject &big, const PathfindObject &small)
+{
+	return big.isKindOf(PK_PATH_THROUGH_INFANTRY) && big.getCrusherLevel() > kRiderLevel && (small.isKindOf(PK_INFANTRY) || small.isKindOf(PK_CAVALRY)) && !small.isKindOf(PK_TROLL);
 }
 
 bool AIMover::avoidsUnit(const PathfindObject &o)
@@ -50,6 +56,10 @@ bool AIMover::avoidsUnit(const PathfindObject &o)
 		{
 			return false; // carried, also as a horde (the archers on a mumak): only the carrier stands on the ground
 		}
+	}
+	if (stepsOver(obj, o) || stepsOver(o, obj))
+	{
+		return false;
 	}
 	// an enemy is retail's: it blocks (RW 0x66D16E) or is crushed
 	return obj.getRelationship(o) != PATHFIND_ENEMIES && !o.canPathThroughUnits() && m_host.enterTargetOf(o) != obj.getID();

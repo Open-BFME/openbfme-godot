@@ -187,6 +187,7 @@ enum PathfindKind
 	PK_CAN_SHOOT_OVER_WALLS,       // CAN_SHOOT_OVER_WALLS (214), lane ATTACKPATH-1
 	PK_WALL_SEGMENT,               // WALL_SEGMENT (189), lane ATTACKPATH-1: the view test's wall obstacles (RW 0x6F2D31)
 	PK_WALL_GATE,                  // WALL_GATE (203), lane ATTACKPATH-1
+	PK_TROLL,                      // TROLL, Enhanced only (AIMoveAvoid.cpp)
 	PK_COUNT
 };
 

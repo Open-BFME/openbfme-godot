@@ -109,7 +109,7 @@ bool AIUpdateInterface::stepBesideModels(const Coord3D &start, const Coord3D &go
 		const AIUpdateInterface *ai = o.getAIUpdateInterface();
 		const Object *in = o.getContainedBy();
 		if (&o == obj || !ai || o.isEffectivelyDead() || o.isKindOf((unsigned)kHorde) || o.isKindOf((unsigned)kStructure) || (in && (!in->isKindOf((unsigned)kHorde) || in->getContainedBy())) ||
-			obj->getRelationship(o) == ENEMIES || !ai->adapter().isDoingGroundMovement())
+			obj->getRelationship(o) == ENEMIES || !ai->adapter().isDoingGroundMovement() || AIMover::stepsOver(ai->adapter(), adapter()))
 		{
 			continue;
 		}

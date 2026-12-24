@@ -739,13 +739,15 @@ In Original a unit passes through every unit that is not an enemy (`RW 0x66E2CB`
   other's room to turn.
 - **No sliding hulls.** A long hull (a ship, a siege engine, not a horde) that does not turn goes where its bow points. In Original it follows its path whatever its heading. One
   that left its path comes back to it at its own speed.
+- **Mumakil.** A mumak (`PATH_THROUGH_INFANTRY`, `CrusherLevel` above 3) and the soldiers and riders of its own side walk through each other as in Original, or it
+  could not be steered in its own army. Soldiers that stand in its way stay where they are; in Original the whole horde walks aside (`RW 0x6F503B`). It goes around everything larger: other mumakil, trolls, siege engines.
 - **Hordes.** A horde walks through other hordes; its members do not walk through anyone (`AIUpdateMemberAvoid.cpp`). A member steps around every model of its own
   side and of neutrals that stands between it and its slot. One that fell behind squeezes past more closely.
 - **Giving up.** After 2 s a held unit whose place lies close by stops where it is when a parked unit is in the way (not a builder or a gatherer); elsewhere it asks the unit in the way to
   step aside (`RW 0x66DA5F`). A long hull takes a place further away the longer it is held, up to three times its radius, and one that only steps aside stops as soon as
   it is held and asks no other. After 15 s it goes through the others until it is clear of them, so a narrow place never stays jammed. So does a horde member that fell
   behind and was held up for 15 s. A long hull counts the time since it last came closer to its goal,
-  so going back and forth is not getting on: it goes through after 15 s and stops where it is after 30 s, so a fleet always comes to rest. These are the only cases in which models still pass through each other on purpose.
+  so going back and forth is not getting on: it goes through after 15 s and stops where it is after 30 s, so a fleet always comes to rest. These and the mumakil are the only cases in which models still pass through each other on purpose.
 
 It does not apply to enemies (they block or are crushed as in Original), to a unit attacking its target, to units entering or leaving a container or a building (a recruit keeps to the door's line), to what a unit carries (the archers
 on a mumak), or to

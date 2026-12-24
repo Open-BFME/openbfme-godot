@@ -326,6 +326,10 @@ bool AIWorld::moveAllies(AIUpdateInterface &mover, Path &path, bool force)
 						{
 							continue;
 						}
+						if (m_logic.uber() && (AIMover::stepsOver(self, adapterFor(*other)) || AIMover::stepsOver(adapterFor(*other), self)))
+						{
+							continue; // Enhanced only (docs/UBER.md, AVOID): a mumak walks over its own soldiers, neither makes room for the other
+						}
 						if (kind(obj, b.horde) && (kind(*other, b.horde) || other->getContainedBy() != nullptr))
 						{
 							continue;
