@@ -399,6 +399,13 @@ bool InGameHud::boot(std::string *error)
 	{
 		m_palantirRef->setEvil(local->getPlayerTemplate() && local->getPlayerTemplate()->m_evil);
 	}
+	// Keyboard input can arrive before the Palantir movie attaches its hero strip.
+	// Seed the builder list and translated command bindings before the first event.
+	{
+		const auto worldContext = enterContext();
+		m_heroSelect->trackObjects();
+		registerHotkeys();
+	}
 	m_booted = true;
 	if (m_ownedWindows)
 	{
@@ -727,7 +734,7 @@ void InGameHud::update(double seconds)
 			m_heroSelect->trackObjects();
 		}
 		m_heroSelect->update();
-		if (m_heroSelect->selectAllShown() != m_heroHotkeysSelectAll)
+		if ((m_heroSelect->attached() && m_heroSelect->selectAllShown()) != m_heroHotkeysSelectAll)
 		{
 			registerHotkeys();
 		}
@@ -1255,10 +1262,10 @@ void InGameHud::registerHotkeys()
 	add(m_bar->offBarButtons(), false); // lane INPUT-1 r2: every command window registers (the horde's Attack Move: "&Attack Move", the A key)
 	// lane UI-4: the hero bar's keys (InGameHeroSelectInterface: NonCommand_SelectNearestBuilder from its ctor, NonCommand_SelectAllHeroes while the select-all
 	// button shows, RW 0x92C0A2 / 0x92C1F2): the character after '&' of the command button's TextLabel (RW 0x75A7CB)
-	if (m_heroSelect && m_heroSelect->attached() && TheCommandStore && m_config.gameText)
+	if (m_heroSelect && TheCommandStore && m_config.gameText)
 	{
-		m_heroHotkeysSelectAll = m_heroSelect->selectAllShown();
-		auto addAction = [&](const char *button, std::function<bool()> run) {
+		m_heroHotkeysSelectAll = m_heroSelect->attached() && m_heroSelect->selectAllShown();
+		auto addAction = [&](const char *button, bool onPress, std::function<bool()> run) {
 			const CommandButton *b = TheCommandStore->findCommandButton(button);
 			std::u16string text;
 			if (!b || b->m_textLabel.empty() || !m_config.gameText->fetch(b->m_textLabel.front(), text))
@@ -1273,15 +1280,16 @@ void InGameHud::registerHotkeys()
 			}
 			e.availability = HotKeyTranslator::Availability::Enabled;
 			e.run = std::move(run);
+			e.onPress = onPress;
 			entries.push_back(e);
 		};
-		addAction("NonCommand_SelectNearestBuilder", [this]() {
+		addAction("NonCommand_SelectNearestBuilder", true, [this]() {
 			m_heroSelect->selectNearestBuilder(false);
 			return true;
 		});
 		if (m_heroHotkeysSelectAll)
 		{
-			addAction("NonCommand_SelectAllHeroes", [this]() {
+			addAction("NonCommand_SelectAllHeroes", false, [this]() {
 				m_heroSelect->selectAllHeroes();
 				return true;
 			});

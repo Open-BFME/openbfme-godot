@@ -71,6 +71,38 @@ struct BookRig
 bool hitPoint(InGameHud &hud, int level, const std::string &path, int &x, int &y);
 } // namespace
 
+TEST_CASE("HUD startup: the translated builder shortcut works before the first pointer event")
+{
+	if (!haveWorld("builder shortcut at startup")) return;
+	SharedWorld &s = shared();
+	Rig rig(s, "map mp fall back 4p", "FactionMen");
+	Object *builder = rig.make("MenPorter", 800, 800);
+	REQUIRE(builder);
+	hudaudio::RecordingShellServices services;
+	GameTextTableSource text;
+	std::string error;
+	REQUIRE_MESSAGE(text.table.loadRetail(*s.mount->fs, &error), error);
+	InGameHud::Config cfg{ *rig.game, *s.world, *s.mount->fs, services, rig.view, s.mouse, s.meta, &text };
+	InGameHud hud(cfg);
+	REQUIRE_MESSAGE(hud.boot(&error), error);
+	auto context = hud.enterContext();
+	const CommandButton *button = s.world->commands().findCommandButton("NonCommand_SelectNearestBuilder");
+	REQUIRE(button);
+	REQUIRE_FALSE(button->m_textLabel.empty());
+	std::u16string label;
+	REQUIRE(text.fetch(button->m_textLabel.front(), label));
+	const char32_t key = HotKeyTranslator::hotkeyOf(label);
+	REQUIRE(key != 0); // tolerance: the accelerator varies with the installed language, and zero means unbound.
+	hud.key(KEY_B, KEY_STATE_DOWN, key);
+	hud.update(0.033);
+	CHECK(hud.input().ui().selected() == std::vector<ObjectID>{ builder->getID() });
+	hud.key(KEY_B, KEY_STATE_DOWN | KEY_STATE_AUTOREPEAT, key);
+	hud.key(KEY_B, KEY_STATE_UP, key);
+	hud.update(0.033);
+	CHECK(hud.input().hotKeyTranslator().outcomes().at("enabled") == 1);
+	CHECK(hud.input().ui().selected() == std::vector<ObjectID>{ builder->getID() });
+}
+
 TEST_CASE("hud click audio: spell book active and not-ready movie requests")
 {
 	if (!haveWorld("hud click audio spell book"))

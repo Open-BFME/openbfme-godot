@@ -42,12 +42,14 @@ public:
 		bool inPalantir = false;
 		Availability availability = Availability::Hidden;
 		std::function<bool()> run; ///< lane UI-4: an action of its own (the hero bar's NonCommand_* keys) instead of a command bar button
+		bool onPress = false; // Client shortcut: the builder key acts on the first down, ordinary commands on release.
 	};
 
 	explicit HotKeyTranslator(HudContext &ctx) : m_ctx(ctx) {}
 	MessageDisposition translate(const ClientMessage &message) override;
 
 	// the registered actions (the command bar's windows), replaced whenever the bar changes; the press is ControlBar::pressButton
+	void resetHeld() { m_pressedScan = -1; }
 	void setEntries(std::vector<Entry> entries) { m_entries = std::move(entries); }
 	const std::vector<Entry> &entries() const { return m_entries; }
 	void setPress(std::function<bool(int slot, bool inPalantir)> press) { m_press = std::move(press); }
@@ -63,6 +65,7 @@ public:
 private:
 	const Entry *find(char32_t ch, bool &disabledSeen) const;
 
+	int m_pressedScan = -1;
 	HudContext &m_ctx;
 	std::vector<Entry> m_entries;
 	std::function<bool(int, bool)> m_press;

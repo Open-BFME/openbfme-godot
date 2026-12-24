@@ -102,6 +102,7 @@ void HudInput::key(int key, int keyState, char32_t character)
 
 void HudInput::resetKeys()
 {
+	m_hotKey.resetHeld();
 	m_formation.cancel();
 	for (bool &k : m_keyDown)
 	{
