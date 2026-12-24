@@ -44,6 +44,13 @@ bool AIMover::avoidsUnit(const PathfindObject &o)
 	{
 		return false;
 	}
+	for (const PathfindObject *c = o.getContainer(); c; c = c->getContainer())
+	{
+		if (!c->isKindOf(PK_HORDE))
+		{
+			return false; // carried, also as a horde (the archers on a mumak): only the carrier stands on the ground
+		}
+	}
 	// an enemy is retail's: it blocks (RW 0x66D16E) or is crushed
 	return obj.getRelationship(o) != PATHFIND_ENEMIES && !o.canPathThroughUnits() && m_host.enterTargetOf(o) != obj.getID();
 }

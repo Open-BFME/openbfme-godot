@@ -747,7 +747,8 @@ In Original a unit passes through every unit that is not an enemy (`RW 0x66E2CB`
   behind and was held up for 15 s. A long hull counts the time since it last came closer to its goal,
   so going back and forth is not getting on: it goes through after 15 s and stops where it is after 30 s, so a fleet always comes to rest. These are the only cases in which models still pass through each other on purpose.
 
-It does not apply to enemies (they block or are crushed as in Original), to a unit attacking its target, to units entering or leaving a container or a building (a recruit keeps to the door's line), or to
+It does not apply to enemies (they block or are crushed as in Original), to a unit attacking its target, to units entering or leaving a container or a building (a recruit keeps to the door's line), to what a unit carries (the archers
+on a mumak), or to
 horde members in a melee, which move as in Original. The footprint is counted in map cells of 10 units, so units side by side may still overlap by part of a
 cell. Moves in a crowd take longer than in Original.
 

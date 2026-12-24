@@ -313,3 +313,30 @@ TEST_CASE("enhanced go around: a horde shifts sideways as in Original, a hull do
 	CHECK(sideways(SimulationProfile::Faithful, "TestBarge") == 1);
 	CHECK(sideways(SimulationProfile::Uber, "TestBarge") == 0);
 }
+
+TEST_CASE("enhanced go around: the archers a mumak carries are not in its way")
+{
+	// how far a walker gets in 20 frames with an archer on its front. The archer belongs to a horde, the horde rides on the walker
+	const auto walked = [](SimulationProfile profile) {
+		combattest::CombatWorld w;
+		w.logic->setSimulationProfile(profile);
+		const std::string error = w.w.load(kUnits);
+		REQUIRE_MESSAGE(error.empty(), error);
+		w.buildMap();
+		Object *walker = w.unit("TestWalker", 'A', 300.0f, 500.0f), *archer = w.unit("TestWalker", 'A', 315.0f, 500.0f), *crew = w.unit("TestBlock", 'A', 100.0f, 100.0f);
+		crew->friend_setContainedBy(walker);
+		archer->friend_setContainedBy(crew);
+		AIGroup group(*w.logic, { walker->getID() });
+		group.planningMoveToPosition(Coord3D{ 800.0f, 500.0f, 0.0f }, false, CMD_FROM_PLAYER);
+		for (int f = 0; f < 20; ++f)
+		{
+			w.frames(1);
+			Coord3D p = *walker->getPosition();
+			p.x += 15.0f;
+			archer->setPosition(&p);
+		}
+		return std::lround(walker->getPosition()->x - 300.0f);
+	};
+	CHECK(walked(SimulationProfile::Faithful) == 139);
+	CHECK(walked(SimulationProfile::Uber) == 139); // 0: it stood still when only units directly on it counted as carried
+}

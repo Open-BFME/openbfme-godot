@@ -78,7 +78,7 @@ bool AIUpdateInterface::stepBesideModels(const Coord3D &start, const Coord3D &go
 {
 	Object *obj = getObject();
 	const float dx = SimMath::subf32(target.x, start.x), dy = SimMath::subf32(target.y, start.y);
-	if (!m_world->mapReady() || !m_world->pathfinder().uberLimits() || !obj->getContainedBy() || (dx == 0.0f && dy == 0.0f))
+	if (!m_world->mapReady() || !m_world->pathfinder().uberLimits() || !obj->getContainedBy() || obj->getContainedBy()->getContainedBy() || (dx == 0.0f && dy == 0.0f))
 	{
 		return false;
 	}
@@ -108,7 +108,7 @@ bool AIUpdateInterface::stepBesideModels(const Coord3D &start, const Coord3D &go
 		const Object &o = *hit.object;
 		const AIUpdateInterface *ai = o.getAIUpdateInterface();
 		const Object *in = o.getContainedBy();
-		if (&o == obj || !ai || o.isEffectivelyDead() || o.isKindOf((unsigned)kHorde) || o.isKindOf((unsigned)kStructure) || (in && !in->isKindOf((unsigned)kHorde)) ||
+		if (&o == obj || !ai || o.isEffectivelyDead() || o.isKindOf((unsigned)kHorde) || o.isKindOf((unsigned)kStructure) || (in && (!in->isKindOf((unsigned)kHorde) || in->getContainedBy())) ||
 			obj->getRelationship(o) == ENEMIES || !ai->adapter().isDoingGroundMovement())
 		{
 			continue;
