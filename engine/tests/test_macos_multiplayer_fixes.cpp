@@ -4,10 +4,12 @@
 
 #include "doctest.h"
 
+#include "Common/InstallLocator.h"
 #include "Common/LooseFileScan.h"
 #include "Common/ModMount.h"
 #include "Common/NumericState.h"
 #include "Common/PathIO.h"
+#include "Common/RetailArchivePolicy.h"
 #include "GameClient/AssetPacks.h"
 #include "GameClient/MapChunks.h"
 #include "GameEngineDevice/W3DDevice/GameClient/WorldHeightMap.h"
@@ -237,4 +239,60 @@ TEST_CASE("NumericState canonical environment, UDP send error reporting, and Loc
 		CHECK(ip != 0xFFFFFFFFu);
 		CHECK(unique.insert(ip).second);
 	}
+}
+
+TEST_CASE("InstallLocator::checkInstall, DetectRetailLanguageOfInstall, and MountInstallOverlay ignore AppleDouble sidecars")
+{
+	TempDir tmp;
+	const fs::path installDir = tmp.path / "rotwk";
+	writeText(installDir / "INI.big", "dummy");
+	writeText(installDir / "lang" / "German.big", "dummy");
+	writeBytes(installDir / "._INI.big", makeAppleDouble());
+	writeBytes(installDir / "lang" / "._German.big", makeAppleDouble());
+
+	// DetectRetailLanguageOfInstall ignores lang/._German.big and resolves German.
+	CHECK(DetectRetailLanguageOfInstall(installDir.u8string()) == "German");
+
+	// InstallLocator::checkInstall ignores ._INI.big and lang/._German.big (neither listed as unknown).
+	RetailArchivePolicy policy;
+	policy.game = "rotwk";
+	policy.patch = "2.01";
+	policy.archives.push_back(RetailArchiveEntry{ "INI.big", "00000000000000000000000000000000", 5 });
+	RetailArchiveEntry langEntry{ "lang/English.big", "00000000000000000000000000000000", 5 };
+	langEntry.language = "EN";
+	policy.archives.push_back(langEntry);
+	const InstallLocator::InstallCheck cleanCheck = InstallLocator::checkInstall("rotwk", installDir.u8string(), policy, nullptr);
+	CHECK(cleanCheck.language == "German");
+	CHECK(cleanCheck.unknown.empty());
+
+	// Non-AppleDouble ._fake.big must still be reported as unknown.
+	writeText(installDir / "._fake.big", "not-appledouble");
+	const InstallLocator::InstallCheck badCheck = InstallLocator::checkInstall("rotwk", installDir.u8string(), policy, nullptr);
+	CHECK(badCheck.unknown == std::vector<std::string>{ "._fake.big" });
+
+	// MountInstallOverlay ignores .DS_Store and AppleDouble ._Overlay.big, and fails closed on non-AppleDouble ._corrupt.big.
+	const fs::path overlayDir = tmp.path / "overlay";
+	// Minimal valid empty BIGF archive (magic "BIGF", total size 16 LE, 0 entries BE, header end 16 BE).
+	const std::vector<std::uint8_t> emptyBig = {
+		'B', 'I', 'G', 'F', 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16
+	};
+	writeBytes(overlayDir / "Overlay.big", emptyBig);
+	writeText(overlayDir / ".DS_Store", "Bud1");
+	writeBytes(overlayDir / "._Overlay.big", makeAppleDouble());
+
+	RetailMountReport retail;
+	retail.ok = true;
+	ModMountOptions opts;
+	Win32BIGFileSystem overlayCleanFs;
+	const ModMountReport overlayClean = MountInstallOverlay(overlayCleanFs, retail, overlayDir.u8string(), opts);
+	REQUIRE(overlayClean.ok);
+	CHECK(overlayClean.archives.size() == 1);
+	CHECK(overlayClean.archives[0].canonicalPath == "Overlay.big");
+	CHECK(overlayClean.notes.empty());
+
+	writeText(overlayDir / "._corrupt.big", "NOT_A_BIG_AND_NOT_APPLEDOUBLE");
+	Win32BIGFileSystem overlayBadFs;
+	const ModMountReport overlayBad = MountInstallOverlay(overlayBadFs, retail, overlayDir.u8string(), opts);
+	CHECK_FALSE(overlayBad.ok);
+	CHECK_FALSE(overlayBad.errors.empty());
 }

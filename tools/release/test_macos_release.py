@@ -333,6 +333,47 @@ def test_generic_audit_rejects_extras_wrong_architecture_and_embedded_paths(tmp_
     assert audit_package.developer_path_problem(b"literal /Users/") == ""
 
 
+def test_package_passes_clean_engine_version_for_provenance(monkeypatch, tmp_path: Path):
+    repo = git_repo(tmp_path / "repo")
+    godot = tmp_path / "Godot"
+    templates = tmp_path / "templates.tpz"
+    out = tmp_path / "out"
+    godot.write_text("stub")
+    templates.write_bytes(b"stub")
+    seen: dict[str, object] = {}
+
+    def fake_run_checked(argv, **_kwargs):
+        if argv and argv[0] == "cmake" and "-S" in argv:
+            seen["configure_argv"] = list(argv)
+            ext_arg = next(a for a in argv if a.startswith("-DOPENBFME_GODOT_BIN="))
+            ext_dir = Path(ext_arg.split("=", 1)[1])
+            ext_dir.mkdir(parents=True, exist_ok=True)
+            (ext_dir / package_macos.preview.ARM64_LIBRARY).write_bytes(b"dylib")
+        return ""
+
+    def fake_preview_package(*_args, **kwargs):
+        seen["version"] = kwargs.get("version")
+        seen["engine_version"] = kwargs.get("engine_version")
+
+    monkeypatch.setattr(package_macos, "REPO", repo)
+    monkeypatch.setattr(package_macos.sys, "platform", "darwin")
+    monkeypatch.setattr(package_macos, "validate_submodule", lambda _repo: SUBMODULE_COMMIT)
+    monkeypatch.setattr(package_macos, "validate_preview_sources", lambda _repo: None)
+    monkeypatch.setattr(package_macos, "hash_file", lambda _path: package_macos.preview.TEMPLATE_SHA256)
+    monkeypatch.setattr(package_macos, "run_checked", fake_run_checked)
+    monkeypatch.setattr(package_macos, "tool_version", lambda _args: "1.0")
+    monkeypatch.setattr(package_macos.preview, "package", fake_preview_package)
+
+    rc = package_macos.main([
+        "--version", "v0.4.13-nightly.261224100",
+        "--godot", str(godot), "--templates", str(templates), "--out", str(out),
+    ])
+    assert rc == 0
+    assert "-DOPENBFME_VERSION_OVERRIDE=v0.4.13-nightly.261224100" in seen["configure_argv"]
+    assert seen["engine_version"] == "v0.4.13-nightly.261224100"
+    assert seen["version"] == f"v0.4.13-nightly.261224100 {package_macos.DISPLAY_SUFFIX}"
+
+
 # ---- RELCAND-1 / RELGH-2: the Mac clone tests went with build_macos_release.sh (the Mac host is in no release's path) -------------------
 def test_no_release_script_clones_a_repository_locally():
     """every clone in the release's shell scripts goes over git's transport or is a mirror reference, never a hardlinking local clone"""

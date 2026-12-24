@@ -485,6 +485,11 @@ std::map<std::string, std::uint64_t> languageKeysOfInstall(const std::string &in
 		std::error_code langError;
 		for (fs::directory_iterator f(it->path(), langError), fend; !langError && f != fend; f.increment(langError))
 		{
+			std::error_code entryError;
+			if (!f->is_regular_file(entryError) || PathIO::isMacOSMetadataFile(f->path()))
+			{
+				continue;
+			}
 			keys[normalizedKey("lang/" + f->path().filename().u8string())] = 0;
 		}
 	}

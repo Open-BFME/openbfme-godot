@@ -716,7 +716,7 @@ ModMountReport MountInstallOverlay(Win32BIGFileSystem &out, const RetailMountRep
 				it.disable_recursion_pending();
 				continue;
 			}
-			if (!it->is_regular_file(typeEc))
+			if (!it->is_regular_file(typeEc) || PathIO::isMacOSMetadataFile(it->path()))
 			{
 				continue;
 			}

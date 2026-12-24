@@ -304,7 +304,7 @@ def package(args: argparse.Namespace) -> int:
             f"Template source-path prefix SHA-256: {preview.TEMPLATE_PATH_PREFIX_SHA256}",
         )
         preview.package(
-            str(godot), str(templates), str(out), version=display_version, stem=stem, platform=PLATFORM,
+            str(godot), str(templates), str(out), version=display_version, engine_version=version, stem=stem, platform=PLATFORM,
             library_path=library, commit_epoch=(commit, epoch), allow_external_out=True,
             forbidden_prefixes=forbidden, allowed_output_entries=(work,), tool_versions=versions,
             base_env=env, sanitize_template_paths=True, macos_updates=True, macos_updates_helper=helper,
