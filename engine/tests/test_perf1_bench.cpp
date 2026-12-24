@@ -632,6 +632,9 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // started-game path also creates the four fixed tree stand-in objects (RW 0x62F397 / BFME2 0x646422), makes retail game-start script/music draws
 // (RW 0x605E03 / 0x609092 / 0x73173A), creates spell books before skirmishAI (RW 0x631392), and settles starting units (RW 0x629ECE / 0x62B0D1 /
 // 0x6EA1F2). Re-measured with OPENBFME_PERF1_REGEN=1 and verified bit-for-bit across 1, 2, 4, 6, and 20 threads in test_perf2_determinism.
+// pin: the rampage (AIRampageState, RW 0x74D6EA / BFME2 0x74BD1B, started by Lua ObjectEnterRampageState, RW 0x738A24): a MordorAttackTroll rampages in the
+// big battle (moves from frame 165) and a CaveTroll_Slaved in the skirmish (from frame 1779). Re-measured with OPENBFME_PERF1_REGEN=1; with
+// enterRampageState returning at once both old vectors pass, so nothing else moves. allied_blob_300 is unchanged.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,

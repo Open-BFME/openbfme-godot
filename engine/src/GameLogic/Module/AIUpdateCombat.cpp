@@ -153,6 +153,18 @@ void AIUpdateInterface::readCombatSettings(const ModuleData *data)
 		{
 			m_combat.burningDeathTime = duration();
 		}
+		else if (ieq(name, "RampageTime"))
+		{
+			m_combat.rampageTime = duration(); // RW 0xC0F530 + 0x38
+		}
+		else if (ieq(name, "TimeToEjectPassengersOnRampage"))
+		{
+			m_combat.timeToEjectPassengersOnRampage = duration(); // + 0x48
+		}
+		else if (ieq(name, "RampageRequiresAflame"))
+		{
+			m_combat.rampageRequiresAflame = ieq(tok[0], "Yes") || ieq(tok[0], "True") || tok[0] == "1"; // + 0x3C, parseBool RW 0x42E558 (as StandGround)
+		}
 		else if (ieq(name, "AutoAcquireEnemiesWhenIdle"))
 		{
 			unsigned flags = 0;

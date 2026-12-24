@@ -14,8 +14,8 @@
 //   * Object::runOffMapOrDie (RW 0x699282 / BFME2 0x698893): the kill credit; with this module the unit leaves its horde (the horde interface's slot 0x38, RW 0x87393E) and
 //     triggerFlee runs, true; without it the unit is killed, false.
 //   * xfer: slot 3, RW 0x9933FE: a version and BehaviorModule's. No member of its own.
-// NOT PORTED here: the callers other than DetachableRiderUpdate: the rampage state's (RW 0x7518C9: no such state yet, so nothing triggers a mumakil), and the
-// burning death's (RW 0x751CF4), which keeps its kill (AIBurningDeathState.cpp).
+// Called by DetachableRiderUpdate and by the end of a rampage (RW 0x7518C9, AIRampageState.cpp).
+// NOT PORTED here: the burning death's call (RW 0x751CF4), which keeps its kill (AIBurningDeathState.cpp).
 // DONOR: Open-BFME/BFME2-Rebuild RunOffMapBehavior.h, RunOffMapBehaviorModuleData.h (the names).
 
 #pragma once
