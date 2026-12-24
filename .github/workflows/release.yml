@@ -49,6 +49,14 @@ on:
         description: the Deck's one-time request id (32 hex)
         required: true
         type: string
+      macos_runner:
+        description: macOS runner (github free default, or blacksmith fallback when GitHub macOS is unavailable)
+        required: false
+        type: choice
+        default: github
+        options:
+          - github
+          - blacksmith
 
 permissions:
   contents: read
@@ -98,6 +106,7 @@ jobs:
       commit: ${{ inputs.commit }}
       version: ${{ inputs.tag }}
       request: ${{ inputs.request }}
+      macos_runner: ${{ inputs.macos_runner }}
     secrets:
       CRASH_CLIENT_KEY: ${{ secrets.CRASH_CLIENT_KEY }}
 
