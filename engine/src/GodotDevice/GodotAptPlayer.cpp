@@ -897,6 +897,8 @@ struct AptMenuPlayer::Impl
 	std::uint64_t renderedAptEpoch = 0;
 	std::uint64_t renderedWmEpoch = 0;
 	double carryMs = 0;
+	std::string frontMenu;
+	double entrySecondsLeft = 0.0;
 	std::uint64_t frames = 0, steps = 0, rebuilds = 0;
 	std::uint64_t stepUs = 0, listUs = 0, canvasUs = 0, submitUs = 0;
 	std::uint64_t textureLoads = 0;
@@ -1505,8 +1507,27 @@ void AptMenuPlayer::_process(double delta)
 	{
 		return;
 	}
+	double menuDelta = delta;
 	if (m->shell && m->shell->shell)
 	{
+		// Shorten the opening and return timelines of front-end menus only.
+		// Never scale gameplay, the loading screen, or the texture clocks.
+		auto &shell = *m->shell->shell;
+		const AptScreen *top = shell.inputTop();
+		const bool front = top && top->isMenu() && !dynamic_cast<const AptLoadScreen *>(top) && shell.findScreenByFilename("MainMenu.apt");
+		if (!front)
+		{
+			m->frontMenu.clear();
+			m->entrySecondsLeft = 0.0;
+		}
+		else if (m->frontMenu != top->filename())
+		{
+			m->frontMenu = top->filename();
+			m->entrySecondsLeft = 0.5;
+		}
+		const double extra = std::min(delta, m->entrySecondsLeft);
+		m->entrySecondsLeft -= extra;
+		menuDelta += extra;
 		// lane OPTS-3: the Options screen on top shows the OPENBFME button while the device offers the page
 		if (AptOptionsScreen *o = dynamic_cast<AptOptionsScreen *>(m->shell->shell->top()))
 		{
@@ -1514,7 +1535,7 @@ void AptMenuPlayer::_process(double delta)
 		}
 		m->shell->environment.openbfmeOptionsMenu = m->openbfmeAvailable; // lane OPTS-5: the next Options screen opens as the OpenBFME menu
 	}
-	tick(delta);
+	tick(menuDelta);
 	if (m->shell && m->shell->shell && m->godotMouse && !m->inputForwarded)
 	{
 		m->godotMouse->updateCursor(delta, "Arrow");
@@ -4171,6 +4192,7 @@ RID AptMenuPlayer::takeItem(RID parent, int drawIndex)
 		rs->canvas_item_clear(r);
 		rs->canvas_item_set_canvas_group_mode(r, RenderingServer::CANVAS_GROUP_MODE_DISABLED, 5.0f, false, 0.0f, false);
 		rs->canvas_item_set_clip(r, false);
+		rs->canvas_item_set_modulate(r, Color(1, 1, 1, 1));
 		rs->canvas_item_set_custom_rect(r, false, Rect2());
 		rs->canvas_item_set_material(r, RID());
 		rs->canvas_item_set_copy_to_backbuffer(r, false, Rect2());
@@ -4886,7 +4908,10 @@ void AptMenuPlayer::drawSegment(const AptCanvasList &list, size_t segment, const
 					auto g = gadgetOfPath.find(op.path);
 					if (g != gadgetOfPath.end())
 					{
-						m->gadgetAnchors[g->second] = newItem(parents.back());
+						const RID anchor = newItem(parents.back());
+						m->gadgetAnchors[g->second] = anchor;
+						// Native window children (including start markers and scrollbars) bypass the movie's mesh colours.
+						rs->canvas_item_set_modulate(anchor, Color(1, 1, 1, op.placeholderColor[3]));
 						current = RID();
 					}
 				}
@@ -5132,7 +5157,7 @@ void AptMenuPlayer::drawSegment(const AptCanvasList &list, size_t segment, const
 							}
 							RID item = newItem(parents.back());
 							current = RID();
-							addTextureUV(rs, item, Rect2(minx, miny, maxx - minx, maxy - miny), it->second, picture->uvLo, picture->uvHi, Color(1, 1, 1, 1));
+							addTextureUV(rs, item, Rect2(minx, miny, maxx - minx, maxy - miny), it->second, picture->uvLo, picture->uvHi, Color(1, 1, 1, op.placeholderColor[3]));
 						}
 						break;
 					}
@@ -5194,7 +5219,7 @@ void AptMenuPlayer::drawSegment(const AptCanvasList &list, size_t segment, const
 							}
 							rs->canvas_item_set_material(item, material->get_rid());
 						}
-						rs->canvas_item_add_texture_rect_region(item, Rect2(minx, miny, maxx - minx, maxy - miny), tex->get_rid(), src, Color(1, 1, 1, 1));
+						rs->canvas_item_add_texture_rect_region(item, Rect2(minx, miny, maxx - minx, maxy - miny), tex->get_rid(), src, Color(1, 1, 1, picture ? op.placeholderColor[3] : 1.0f));
 						break;
 					}
 				}

@@ -854,6 +854,12 @@ TEST_CASE("retail shell: the main-menu click on Skirmish pushes Skirmish.apt int
 	// clicking Skirmish again does not push a second one (ShowSkirmish.cpp: only when the singleton does not exist)
 	fx.wm->invokeCallback("AptMainMenu::Skirmish", "");
 	CHECK(fx.shell->screenCount() == 2);
+	fx.wm->setBackground(1);
+	fx.shell->pop();
+	fx.tick(2);
+	REQUIRE(fx.shell->screenCount() == 1);
+	CHECK(fx.shell->top()->filename() == "MainMenu.apt");
+	CHECK(fx.wm->backgroundMode() == 0);
 }
 
 // ============================================================================================================================

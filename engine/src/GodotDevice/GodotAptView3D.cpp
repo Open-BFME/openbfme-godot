@@ -343,7 +343,10 @@ void AptView3DViewers::pose(Slot &slot, double now)
 {
 	// Keep the existing incremental clock (including LOOP/PINGPONG boundaries) running while hidden.
 	// Only evaluating/uploading the model pose and updating its cameras depends on visibility.
-	slot.anim.progress(now, slot.frameRate);
+	// The front-end frame and rune backdrop fade in with the shorter menu
+	// transition. The mapper clock below still advances in real seconds.
+	const bool menuFade = slot.renderObject == "SFE_MenuFrame" || slot.renderObject == "SFE_MenuBkgrnd";
+	slot.anim.progress(now, menuFade ? 2.0f * slot.frameRate : slot.frameRate);
 	if (!ownerVisible() || !ObjectDB::get_instance(slot.blackId) || !ObjectDB::get_instance(slot.whiteId) ||
 		!ObjectDB::get_instance(slot.instId) || slot.instance < 0)
 	{

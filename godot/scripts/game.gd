@@ -3777,7 +3777,12 @@ func _score_continue() -> void:
 	var screens: PackedStringArray = _start_stack if _start_stack.size() > 0 else PackedStringArray(["MainMenu.apt"])
 	var levels: Array[int] = []
 	for screen in screens:
-		_shell.shell_push(screen) # over a screen that is shown the push waits for its closing transition (Shell::push, pending)
+		# Re-enter through the same opener as Solo Play. A bare push skips
+		# the rune background and the matching cleanup on return to Main Menu.
+		if screen == "Skirmish.apt" and _shell.shell_stack() == PackedStringArray(["MainMenu.apt"]):
+			_shell.shell_fscommand("AptMainMenu::Skirmish", "")
+		else:
+			_shell.shell_push(screen)
 		var ticks := 0
 		# lane QA2-FIX (QA-2 #5): the screen's movie must be in its level before the next push shuts the screen down: the window manager loads a pushed
 		# movie on its next update, and hideAptWindow on a window that is not loaded yet does nothing (WindowManager_hideAptWindow), so MainMenu's buttons
