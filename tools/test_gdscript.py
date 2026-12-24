@@ -158,7 +158,7 @@ DENYLIST = {
         p16_ui_legacy_shape spellbook_rightclick cah_camera_retail shellfb1_cursor shellfb1_spell_store_escape
     """) | {"object_corpus_sweep.gd"}, "manual: needs private RotWK/BFME2 assets and game/frame setup"),
     **dict.fromkeys(scripts("""
-        apt_canvas_pixel building_damage_fx building_render fx_render gamma_composite glow hud_image_mode_pixel
+        apt_canvas_pixel buff_glow_follow building_damage_fx building_render fx_render gamma_composite glow hud_image_mode_pixel
         menu_backdrop_resize object_shadow_building object_shadow_instances object_shadow_render online_branding
         pro_camera pro_camera_bokeh radial_background raised_overlay render_thread_effects render4 road_shader shader shader_warmup tangent_convention
     """), "manual: GPU/window/render readback required (some also need retail assets)"),
