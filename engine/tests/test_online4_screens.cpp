@@ -4415,7 +4415,7 @@ TEST_CASE("uberjoin1 retail: the server browser tags an Enhanced game; Join from
 	CHECK(join.client.profile() == SimulationProfile::Faithful);
 	CHECK(join.client.options().profileDigest == FakeModeWorld::digest(SimulationProfile::Faithful));
 	// a world that refuses the switch: a named box, still in the list, never a silent refusal
-	joinWorld.refuse = "the game mode cannot change inside a LAN game (leave it first)";
+	joinWorld.refuse = "the simulation profile cannot change inside a LAN game (leave it first)";
 	REQUIRE_MESSAGE(runUntil({ &host, &join }, [&] { return join.sh->gameRows().size() == 1 && join.sh->openPlayState() == 2; }), join.notes());
 	GadgetListBoxSetSelected(join.sh->gameList(), 0);
 	REQUIRE(join.clickWhenShown("Main.Controls.JoinGame"));

@@ -639,12 +639,12 @@ bool OnlineLobbyClient::setProfile(SimulationProfile profile, const std::string 
 {
 	if (inGame())
 	{
-		*why = "the game mode cannot change inside a room (leave it first)";
+		*why = "the performance mode cannot change inside a room (leave it first)";
 		return false;
 	}
 	if (!simulationProfileValid((std::int32_t)profile) || digest.size() != 32)
 	{
-		*why = "the game mode needs a known profile and its identity's digest";
+		*why = "the performance mode needs a known profile and its identity's digest";
 		return false;
 	}
 	m_options.profile = profile;

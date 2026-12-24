@@ -565,7 +565,7 @@ TEST_CASE("uberjoin1 retail: the LAN list tags an Uber game; Join from Normal as
 	CHECK(current == SimulationProfile::Faithful);
 	CHECK(joinLan->profile().simulationProfile() == SimulationProfile::Faithful);
 	// a refused switch: a named box, still in the list
-	refuse = "the game mode cannot change inside a LAN game (leave it first)";
+	refuse = "the simulation profile cannot change inside a LAN game (leave it first)";
 	REQUIRE(run([&] { return js->gameRows().size() == 1; }));
 	GadgetListBoxSetSelected(js->gamesList(), 0);
 	CHECK(join.wm->invokeCallback("AptLanLobby::OnJoinGameBttn", ""));

@@ -1910,6 +1910,11 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 	sm->options.load(sm->environment.optionsFile);
 	for (const std::string &key : sm->options.migrateLegacyKeys())
 	{
+		if (key == OptionPreferences::kLegacyLook)
+		{
+			UtilityFunctions::print("SHELL Options.ini: ", toGodot(key), " is gone: the picture follows the game mode (", toGodot(std::string(OptionPreferences::kMode)), ")");
+			continue;
+		}
 		const char *now = key == OptionPreferences::kLegacySoftParticles ? OptionPreferences::kSoftParticles : OptionPreferences::kMode;
 		UtilityFunctions::print("SHELL Options.ini: ", toGodot(key), " is now ", toGodot(std::string(now)), " (", toGodot(sm->options.get(now)), ")");
 	}
