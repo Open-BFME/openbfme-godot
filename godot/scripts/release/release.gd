@@ -933,7 +933,7 @@ func _marker_data() -> Dictionary:
 	if not path.is_empty() and FileAccess.file_exists(path):
 		var read: Dictionary = ClassDB.class_call_static("AptMenuPlayer", "read_options_file", path)
 		if read.get("ok", false):
-			uber = "uber" if GameOptions.value_of(read.get("values", {}), "OpenBFMEUberPerformance") == "yes" else "classic"
+			uber = "uber" if GameOptions.value_of(read.get("values", {}), "OpenBFMEMode") == "enhanced" else "classic"
 	return {"pid": OS.get_process_id(), "eligible": crash_reports_eligible(), "version": info.version(), "version_line": info.version_line(), "profile": info.engine_id(),
 		"simulation": uber, "context": _crash_context, "settings": _crash_settings}
 

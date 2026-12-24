@@ -356,6 +356,8 @@ func _case_manual_step() -> void:
 	_fx.step_once()
 	_fx.step_once()
 	_fx.advance(0.001) # paused and below a 30 Hz step: only a rebuild can show the two steps
+	for i in 2: # drawing on its own thread may still finish the frame before
+		await process_frame
 	await RenderingServer.frame_post_draw
 	if not shot.is_empty():
 		_check(root.get_texture().get_image().save_png(shot.get_basename() + "-advanced.png") == OK, "manual step: advanced screenshot saved")

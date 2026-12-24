@@ -7,7 +7,7 @@ extends SceneTree
 
 class RejectedWorld:
 	extends Node3D
-	var reason := "Replay profile: Uber. Current profile: Faithful."
+	var reason := "Replay mode: Enhanced. Current mode: Original."
 	var prepared := ""
 	func prepare_replay(path: String) -> Dictionary:
 		prepared = path
@@ -71,7 +71,7 @@ func _real_flow() -> String:
 	var dir := OS.get_user_data_dir().path_join("replay-refusal")
 	DirAccess.make_dir_recursive_absolute(dir)
 	var ini := dir.path_join("uber.ini")
-	FileAccess.open(ini, FileAccess.WRITE).store_string("OpenBFMEUberPerformance = yes\n")
+	FileAccess.open(ini, FileAccess.WRITE).store_string("OpenBFMEMode = enhanced\n")
 	var log_path := dir.path_join("game.log")
 	DirAccess.remove_absolute(log_path)
 	var pid := OS.create_process(OS.get_executable_path(), ["--headless", "--path", project, "--log-file", log_path, "--",
@@ -97,7 +97,7 @@ func _real_flow() -> String:
 		return "no refusal within 300 s (alive %s); log tail: %s" % [alive, text.right(1500)]
 	if text.contains("GAME FAIL") or not alive:
 		return "the game failed or quit after the refusal; log tail: " + text.right(1500)
-	if not text.contains("Replay profile: Faithful. Current profile: Uber."):
+	if not text.contains("Replay mode: Original. Current mode: Enhanced."):
 		return "the refusal does not name both profiles; log tail: " + text.right(1500)
 	if not text.contains("GAME replay menu: "):
 		return "the replay list was not opened for the refusal; log tail: " + text.right(1500)

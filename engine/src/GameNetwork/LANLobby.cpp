@@ -64,11 +64,13 @@ bool sendTo(UDP &s, const NetAddress &to, const std::vector<std::uint8_t> &b, st
 	}
 	if (b.size() <= LANLobby::kMaxWireDatagramBytes)
 	{
-		if (!s.sendTo(to, b.data(), b.size()))
+		std::string why;
+		if (!s.sendTo(to, b.data(), b.size(), &why))
 		{
 			if (error)
 			{
-				*error = "failed to send lobby datagram of " + std::to_string(b.size()) + " bytes to " + to.text();
+				*error = "failed to send lobby datagram of " + std::to_string(b.size()) + " bytes to " + to.text()
+					+ (why.empty() ? std::string() : ": " + why);
 			}
 			return false;
 		}
@@ -98,12 +100,13 @@ bool sendTo(UDP &s, const NetAddress &to, const std::vector<std::uint8_t> &b, st
 		w.u32((std::uint32_t)b.size());
 		w.bytes(std::vector<std::uint8_t>(b.begin() + (std::ptrdiff_t)offset, b.begin() + (std::ptrdiff_t)(offset + len)));
 		const std::vector<std::uint8_t> &d = w.data();
-		if (!s.sendTo(to, d.data(), d.size()))
+		std::string why;
+		if (!s.sendTo(to, d.data(), d.size(), &why))
 		{
 			if (error)
 			{
 				*error = "failed to send lobby fragment " + std::to_string(i + 1) + "/" + std::to_string(fragCount) + " (" +
-					std::to_string(d.size()) + " bytes) to " + to.text();
+					std::to_string(d.size()) + " bytes) to " + to.text() + (why.empty() ? std::string() : ": " + why);
 			}
 			return false;
 		}

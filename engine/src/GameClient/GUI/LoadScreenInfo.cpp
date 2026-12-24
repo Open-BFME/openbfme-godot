@@ -156,7 +156,7 @@ LoadScreenInfo makeLoadScreenInfo(const SkirmishGameInfo &game, const SkirmishSe
 	// lane UBER-1: the Uber performance mode is on the load screen too, so nobody is surprised the game is not the original's simulation
 	if (game.simulationProfile == SimulationProfile::Uber)
 	{
-		info.rulesSummary += (info.rulesSummary.empty() ? u"" : u"; ") + std::u16string(u"Uber performance mode");
+		info.rulesSummary += (info.rulesSummary.empty() ? u"" : u"; ") + std::u16string(u"Enhanced mode");
 	}
 	// lane CHEAT-1: a Cheat Mode game says so before it starts (and the in-game marker keeps saying it)
 	if (game.cheatModeOn())

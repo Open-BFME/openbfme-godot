@@ -66,6 +66,9 @@ class RetailFileSystem;
 
 struct PaletteRdQueue;
 
+class ShaderWarmup;
+struct ShaderWarmupModel;
+
 class W3DInstancer : public Node3D
 {
 	GDCLASS(W3DInstancer, Node3D)
@@ -127,6 +130,10 @@ public:
 	// lane BUILD-5 r3: every instance of this instancer is a translucent drawable (the placement ghost): set after setup() and BEFORE the first add_model, its
 	// opaque surfaces blend at the instance opacity (W3DShaderKey::AlphaOverride, ZH's translucent pass) instead of the dither
 	void set_alpha_override(bool enabled);
+	// GodotShaderWarmup.h: the shader of every surface the models have, in each form a match draws it in, added to `out`. Reads the model files only: no
+	// texture is loaded and no model is built. A model that does not load is skipped here; add_model reports it when it is used
+	void warm_shaders(const std::vector<ShaderWarmupModel> &models, ShaderWarmup &out);
+	std::vector<std::shared_ptr<const Ref<Shader>>> shader_owners() const { return Materials ? Materials->Shader_Owners() : std::vector<std::shared_ptr<const Ref<Shader>>>(); }
 	// lane CAH-2 (stop S-1408): a model whose house colour textures are recoloured for a colour set (RotWK's house colour options, HouseColor.h: kind
 	// 1 .. 3 and up to three ARGB colours; a Create-a-Hero is kind 3 with its record's three colours) texel by texel BEFORE filtering (RW 0x531C77), as
 	// retail builds the render object "#<model>#<options>" with its own recoloured textures (RW 0x54BDE0). Its instances take no team colour.

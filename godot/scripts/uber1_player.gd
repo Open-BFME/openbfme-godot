@@ -1,5 +1,5 @@
 ## Lane UBER-1: the Uber performance mode's game gate (docs/UBER.md), scripted: game.gd --auto --map=<an 8-player map> --uber1=<troops>
-## [--uber1-seconds=S] [--options-file=F with OpenBFMEUberPerformance = yes / no]. One count per run (a second battle would be made on top of the
+## [--uber1-seconds=S] [--options-file=F with OpenBFMEMode = enhanced / original]. One count per run (a second battle would be made on top of the
 ## first: run the game again for each count). In the real client (the logic on its worker, the
 ## replay recording and its per-frame hash, drawables, terrain, HUD): two armies of hordes made in the middle of the map, the local player's facing the
 ## opponent's, until GameWorld.get_census() counts at least that many living troops (horde members one by one); every horde ordered to attack the
