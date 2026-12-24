@@ -2,7 +2,7 @@
 //
 // ProfileChoice (lane UBERJOIN-1, docs/ONLINE.md "Performance mode in the lobby"): the player's simulation profile (Common/SimulationProfile.h) and the one a
 // lobby switched to for a single game. GodotDevice's GameWorld owns one; the lobby screens reach it through GameClient/GUI/ProfileSwitch.h.
-//   own      the player's setting (the OpenBFME option "Uber performance mode"); never written by a switch
+//   own      the player's setting (the option "Mode"); never written by a switch
 //   current  what the next game runs and what the LAN lobby announces; own, unless a lobby switched it
 //   switched a lobby's Yes / No box switched `current` for one game: it goes back to `own` when `restore` is allowed
 // A LAN room that is still held (LANAPI::currentGame(): the room is kept after a game, as retail does, so the players return to it) pins `current`: the

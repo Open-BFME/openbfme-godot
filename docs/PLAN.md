@@ -33,7 +33,7 @@ and replays carry its own engine/data/profile identity, not retail formats.
 | Replays | goal: play retail `.BfME2Replay` files | Enhanced-only OpenBFME replays |
 | Multiplayer | goal: join retail LAN games (gates below) | Enhanced players only (never mixed with Original) |
 | Mods | strict retail `-mod` semantics | compatible mods where feasible |
-| Rendering & visuals | modern high-FPS rendering, upscaling, and client-side visual upgrades (`Look: Enhanced`, future RT/GI) work here too because rendering never mutates simulation state | full modern rendering stack pushing maximum hardware ceilings |
+| Rendering & visuals | the original picture at modern frame rates; high-FPS rendering and upscaling work here because rendering never mutates simulation state | full modern rendering stack pushing maximum hardware ceilings |
 
 - **A profile has an immutable internal identifier.** It covers engine
   features, the numeric mode and the effective mounted data: archive hashes,

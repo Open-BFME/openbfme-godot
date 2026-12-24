@@ -24,10 +24,10 @@ const Wait := preload("res://scripts/opts6_wait.gd")
 ## the page lacks, or one it has that these lists do not name, fails by name. The Options rows are the keys of OpenBFMEOptionsPage (retail rows
 ## "Retail.<gadget>", the OpenBFME extras "OpenBFME<name>"); the menus' controls are the Apt buttons' clip names. OPTS6_SABOTAGE proves the checker fails
 ## closed (tests/opts6_test.gd): "inventory:<name>" drops a name from these lists, "page:<name>" hides it from the page's side.
-const REQUIRED_TABS := ["Display", "Graphics", "Audio", "Camera", "Interface", "Online", "Performance", "Controls"]
+const REQUIRED_TABS := ["Display", "Graphics", "Audio", "Camera", "Interface", "Online", "Mode", "Controls"]
 const REQUIRED_ROWS := {
 	"Display": ["OpenBFMEWidescreen", "Retail.Brightness", "max_fps", "preset", "render_scale", "resolution", "scaler", "show_fps", "vsync", "window_mode"],
-	"Graphics": ["OpenBFMEAnisotropic", "OpenBFMEAntiAliasing", "OpenBFMELook", "OpenBFMESoftParticles", "Retail.AdvancedOption0", "Retail.AdvancedOption1",
+	"Graphics": ["OpenBFMEAnisotropic", "OpenBFMEAntiAliasing", "OpenBFMESoftParticles", "Retail.AdvancedOption0", "Retail.AdvancedOption1",
 		"Retail.AdvancedOption2", "Retail.AdvancedOption3", "Retail.AdvancedOption4", "Retail.AdvancedOption5", "Retail.AdvancedOption6", "Retail.AdvancedOption7",
 		"Retail.AdvancedOption8", "Retail.Detail"],
 	"Audio": ["OpenBFMEAudioDevice", "OpenBFMEMasterVolume", "OpenBFMEMuteUnfocused", "Retail.AmbientVolume", "Retail.EAX3", "Retail.HighAudioQuality",
@@ -37,7 +37,7 @@ const REQUIRED_ROWS := {
 	"Interface": ["AlternateMouseSetup", "OpenBFMECrashReports", "OpenBFMEGameClock", "OpenBFMEHealthBars", "OpenBFMEMainMenuStyle", "OpenBFMEPingKey", "OpenBFMEPingWheel", "OpenBFMEUIScale", "Retail.HealthBars"],
 	"Online": ["OpenBFMEShareResults", "OpenBFMEShowPing", "Retail.OnlineIp", "Retail.OnlinePortNum", "Retail.RefreshNat", "Retail.SendDelay",
 		"Social.challenges", "Social.hidden", "Social.invites", "Social.presence", "Social.requests"], # ONLINEMENU-1: who may ask, invite, challenge, see you
-	"Performance": ["OpenBFMEUberPerformance"],
+	"Mode": ["OpenBFMEMode"],
 	"Controls": [],
 }
 const REQUIRED_BAR := ["accept", "cancel", "reset"]

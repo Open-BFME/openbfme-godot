@@ -438,7 +438,7 @@ void AptLanLobby::enterSetup(bool host)
 	if (game && game->info.simulationProfile == SimulationProfile::Uber)
 	{
 		// lane UBERJOIN-1: the room's mode, a line of this player's own chat (a Normal room says nothing)
-		const std::u16string line = u"This room uses Uber performance mode.";
+		const std::u16string line = u"This room uses Enhanced mode.";
 		addChatLine(line, 0xFFFFFFFFu);
 		m_chat.push_back(narrow(line));
 	}
@@ -610,7 +610,7 @@ void AptLanLobby::fillGamesList()
 		// off, under Status and Game Name; the first column the list takes is the Status one)
 		const int row = GadgetListBoxAddEntryText(m_gamesList, wide(status), c, -1, 0);
 		// lane CHEAT-1: a Cheat Mode game is tagged the same way, before anyone joins
-		GadgetListBoxAddEntryText(m_gamesList, (uber ? g.name + u"  - UBER" : g.name) + (g.info.cheatModeOn() ? u"  - CHEAT MODE" : u""), c, row, 1);
+		GadgetListBoxAddEntryText(m_gamesList, (uber ? g.name + u"  - ENHANCED" : g.name) + (g.info.cheatModeOn() ? u"  - CHEAT MODE" : u""), c, row, 1);
 		GadgetListBoxAddEntryText(m_gamesList, wide(map), c, row, 2);
 		GadgetListBoxAddEntryText(m_gamesList, wide(players), c, row, 3);
 		GadgetListBoxAddEntryText(m_gamesList, UnicodeString(), c, row, 4);
@@ -659,18 +659,18 @@ void AptLanLobby::requestJoinSelected()
 		m_boxes.push_back("mode-switch|" + narrow(body));
 		windows().note("lan-box", "mode-switch|" + narrow(body));
 		m_state = 1;
-		box().show(AptMessageBox::TYPE_YES_NO, u"Performance mode", body, [this, gameMode, host](int button) {
+		box().show(AptMessageBox::TYPE_YES_NO, u"Game mode", body, [this, gameMode, host](int button) {
 			if (button != 2) // No: stay in the list
 			{
 				return;
 			}
 			ProfileSwitch *ps = environment().profileSwitch;
-			std::string why = "this build cannot switch the performance mode";
+			std::string why = "this build cannot switch the game mode";
 			if (!ps || !ps->complete() || !ps->request(gameMode, &why))
 			{
-				const std::u16string text = u"The performance mode could not be switched: " + std::u16string(why.begin(), why.end());
+				const std::u16string text = u"The game mode could not be switched: " + std::u16string(why.begin(), why.end());
 				m_boxes.push_back("mode-switch-failed|" + narrow(text));
-				box().show(AptMessageBox::TYPE_OK, u"Performance mode", text);
+				box().show(AptMessageBox::TYPE_OK, u"Game mode", text);
 				return;
 			}
 			pruneLan();

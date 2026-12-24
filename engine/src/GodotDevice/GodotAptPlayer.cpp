@@ -1910,7 +1910,8 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 	sm->options.load(sm->environment.optionsFile);
 	for (const std::string &key : sm->options.migrateLegacyKeys())
 	{
-		UtilityFunctions::print("SHELL Options.ini: ", toGodot(key), " is now ", toGodot(std::string(OptionPreferences::kSoftParticles)), " (lane OPTS-2: OpenBFME keys carry the prefix)");
+		const char *now = key == OptionPreferences::kLegacySoftParticles ? OptionPreferences::kSoftParticles : OptionPreferences::kMode;
+		UtilityFunctions::print("SHELL Options.ini: ", toGodot(key), " is now ", toGodot(std::string(now)), " (", toGodot(sm->options.get(now)), ")");
 	}
 	sm->environment.options = &sm->options;
 	// lane CAMPSAVE-1: GlobalData::applyOptionPreferences (RW 0x641DED -> RW 0x6E5E16): TheGlobalData + 0xAF5 = Options.ini's BCU compared with "true" by
@@ -8056,6 +8057,7 @@ Dictionary AptMenuPlayer::read_options_file(const String &path)
 	else
 	{
 		r["ok"] = true;
+		prefs.migrateLegacyKeys(); // the entries as the shell reads them
 		for (const auto &kv : prefs.values())
 		{
 			values[toGodot(kv.first)] = toGodot(kv.second);

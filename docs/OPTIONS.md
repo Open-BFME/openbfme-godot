@@ -116,7 +116,7 @@ disables its Graphics list there; the online rows are enabled only when the onli
 | Brightness | Display | retail | Options.ini `Brightness` |
 | Graphics (Very Low .. Ultra High, Custom) | Graphics (left) | retail | `StaticGameLOD` |
 | Model, Animation, VFX, Shadows, Terrain, Water, Texture Quality, Shader, Decal Detail | Graphics (left) | retail (custom settings page) | `ModelLOD` .. `DecalLOD` (written for Custom, removed for a level) |
-| Anti-aliasing, Anisotropic, Look, Soft particles | Graphics (right) | OpenBFME | `OpenBFMEAntiAliasing`, `OpenBFMEAnisotropic`, `OpenBFMELook`, `OpenBFMESoftParticles` |
+| Anti-aliasing, Anisotropic, Soft particles | Graphics (right) | OpenBFME | `OpenBFMEAntiAliasing`, `OpenBFMEAnisotropic`, `OpenBFMESoftParticles` |
 | Master volume | Audio | OpenBFME | `OpenBFMEMasterVolume` |
 | Music, Sound FX, Voice, Ambient, Movie | Audio | retail | `MusicVolume`, `SFXVolume`, `VoiceVolume`, `AmbientVolume`, `MovieVolume` |
 | EAX3, High Audio Quality | Audio | retail (greyed: S-1913, S-2481) | `UseEAX3`, `AudioLOD` (kept) |
@@ -134,7 +134,7 @@ disables its Graphics list there; the online rows are enabled only when the onli
 | Player friend requests | Online | OpenBFME social privacy | `privacy.requests`: Anyone / Nobody |
 | Show my status | Online | OpenBFME social privacy | `privacy.presence`: Friends / Nobody |
 | Online visibility | Online | OpenBFME social presence | `hidden`: Visible / Appear offline |
-| Uber performance mode | Performance | OpenBFME (UBER-1) | `OpenBFMEUberPerformance` |
+| Game mode: Original / Enhanced | Mode | OpenBFME (UBER-1) | `OpenBFMEMode` |
 | Hot keys (read only) | Controls | retail data (CommandMap.ini), then OpenBFME's keys (OpenBFMEKeys.ini) | |
 
 The social rows require a signed-in identity on a lobby with social support. ACCEPT sends changed privacy/visibility
@@ -144,7 +144,7 @@ requests, Friends for status and Visible for visibility. CANCEL does not submit 
 Why there: the brightness is a property of the picture, so Display; the detail level and its custom settings are what the retail screen calls
 Graphics, with OpenBFME's renderer settings beside them in a second column (the tab has fourteen rows; two columns keep every row on screen);
 the volumes with the master volume; Scroll Speed with the camera rows (the original game's "Controls" frame held only it; our Controls tab is the
-hot key list); Show All Health Bars with the other health bar choice; the network settings on a tab of their own; Uber performance mode on its own
+hot key list); Show All Health Bars with the other health bar choice; the network settings on a tab of their own; the game mode on its own
 tab because it changes how the game itself runs (OPTS-2 had it on Graphics+). Interface scale moved from Graphics+ to Interface (it scales the
 HUD's decorations, not the 3D picture).
 
@@ -204,7 +204,7 @@ Lane OPTS-3 made it a page of Options.apt, built from the menu's own pieces
 Defaults are retail behaviour where there is a retail equivalent, except the Max zoom-out (the owner's 2.5x, lane
 ZOOM-1). New features such as the ping wheel, result sharing and ping display default on. Camera, graphics,
 audio and HUD settings stay outside simulation; the ping wheel sends pings and result sharing sends game summaries.
-Uber performance mode picks
+The game mode picks
 the simulation profile of the player's next games (refused, never mixed, with
 another profile). Tabs:
 
@@ -214,10 +214,10 @@ another profile). Tabs:
 | | Widescreen view: Original / Wider (UI-6, stop S-3702) | `OpenBFMEWidescreen` | original |
 | Graphics+ | Anti-aliasing: Off / FXAA / MSAA 2x / 4x / TAA | `OpenBFMEAntiAliasing` | off |
 | | Anisotropic filtering (models): Off .. 16x | `OpenBFMEAnisotropic` | 4x (what the renderer used) |
-| | Look: original / enhanced (AgX tone mapping, glow on overbright effects) | `OpenBFMELook` | original |
 | | Interface scale: 100 .. 200% (health bars, frame counter, clock) | `OpenBFMEUIScale` | 100 |
 | | Soft particle edges (UI-2 / FX-3) | `OpenBFMESoftParticles` | yes |
-| | Uber performance mode (UBER-1, `docs/UBER.md`): the next game and LAN lobby run the Uber simulation profile, which uses every CPU core and is not compatible with the original game (its help line says so); Uber players play and replay only with Uber players | `OpenBFMEUberPerformance` | no |
+| Mode | Game mode: Original / Enhanced, the only setting that separates the two. Enhanced (`docs/UBER.md`; `SimulationProfile::Uber` in the code) runs the next game and LAN lobby on every CPU core, is not compatible with the original game, and its players play and replay only with each other. It also has the Enhanced picture (AgX tone mapping, glow on overbright effects, weather); in a game the picture follows the mode that game runs | `OpenBFMEMode` | original |
+| | An older Options.ini: `OpenBFMEUberPerformance = yes` becomes `OpenBFMEMode = enhanced`; `OpenBFMELook` is dropped and never turns Enhanced on by itself | | |
 | Camera | Scroll speed | `ScrollFactor` (retail) | 50 |
 | | Edge scrolling: full screen only / always / off | `OpenBFMEEdgeScroll` | retail |
 | | Rotation speed 50 .. 200% | `OpenBFMERotateSpeed` | 100 |

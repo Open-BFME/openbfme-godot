@@ -470,7 +470,7 @@ struct HubPlayer
 	{
 		if (uber)
 		{
-			prefs.set(OptionPreferences::kUberPerformance, "yes");
+			prefs.set(OptionPreferences::kMode, OptionPreferences::kModeEnhanced);
 		}
 		ctx.client = &client;
 		hub.platform = &platform;
@@ -803,7 +803,7 @@ TEST_CASE("onlinehub1 retail: the TOURNAMENT page against the backend's own serv
 	REQUIRE(h.tournamentList());
 	std::vector<std::string> shown = listColumn(h.tournamentList(), 0);
 	std::sort(shown.begin(), shown.end());
-	CHECK(shown == std::vector<std::string>{ "Called Off (1v1, Normal)", "Spring Cup (1v1, Normal)", "Weekly 12 (1v1, Normal)" });
+	CHECK(shown == std::vector<std::string>{ "Called Off (1v1, Original)", "Spring Cup (1v1, Original)", "Weekly 12 (1v1, Original)" });
 	selectAndWait(host, "Weekly 12");
 	const auto &d = h.detailRows();
 	REQUIRE(d.size() == 5);
@@ -827,7 +827,7 @@ TEST_CASE("onlinehub1 retail: the TOURNAMENT page against the backend's own serv
 	REQUIRE(hostChoices.rfind("1v1|", 0) == 0);
 	REQUIRE(host.clickWhenShown("JoinGame"));
 	REQUIRE_MESSAGE(runUntil({ &host }, [&] { return host.platform.qmState() == PlatformApiClient::QmState::Searching; }), host.notes());
-	CHECK(h.status().rfind("Searching for a 1 vs 1 game (Normal mode) ...", 0) == 0);
+	CHECK(h.status().rfind("Searching for a 1 vs 1 game (Original mode) ...", 0) == 0);
 	REQUIRE(join.clickWhenShown("JoinGame"));
 	// matched: the host (the older ticket) creates the private room by the match's code, the joiner joins it, both check nothing (a Quick Match), ready, and
 	// the host starts
@@ -1229,7 +1229,7 @@ TEST_CASE("onlinehub1 retail: tournaments: both players check in from the room s
 		openTournamentPage(a);
 		selectAndWait(a, "Uber Cup");
 		a.hubPage().tournamentAction(tournamentRow(a, "Uber Cup"));
-		CHECK(boxText(a) == "This tournament is played in Uber performance mode. Turn it on in Options > Performance, then join your match.");
+		CHECK(boxText(a) == "This tournament is played in Enhanced mode. Choose it in Options > Mode, then join your match.");
 		CHECK(a.sh->boxesShown().back() == "tournament|mode uber");
 		CHECK(a.hubPage().roomPhase() == "none");
 		CHECK(plat->countPrefix("POST /v1/tournaments/") == 0);
@@ -1242,7 +1242,7 @@ TEST_CASE("onlinehub1 retail: tournaments: both players check in from the room s
 		REQUIRE(runUntil({ &u }, [&] { return tournamentRow(u, "Normal Cup") >= 0; })); // tolerance: a row index or a count; -1 / 1 is "not shown yet", the exact rows are asserted next
 		selectAndWait(u, "Normal Cup");
 		u.hubPage().tournamentAction(tournamentRow(u, "Normal Cup"));
-		CHECK(boxText(u) == "This tournament is played in Normal mode. Turn Uber performance mode off in Options > Performance, then join your match.");
+		CHECK(boxText(u) == "This tournament is played in Original mode. Choose it in Options > Mode, then join your match.");
 		CHECK(u.hubPage().roomPhase() == "none");
 		CHECK(u.platform.qmState() == PlatformApiClient::QmState::Idle);
 		CHECK(plat->countPrefix("POST /v1/tournaments/") == 0);
@@ -1413,14 +1413,14 @@ TEST_CASE("onlinehub1 retail: the STATS page: the cards and Your stats from the 
 	CHECK(level(0).empty());
 	CHECK(level(4).empty());
 	REQUIRE(runUntil({ &p }, [&] { return plat->count("GET /v1/stats/global?mode=uber&period=7d") == 1; }));
-	const std::vector<std::string> empty = { "ALL PLAYERS: Uber, Last 7 days||", "Games counted||0", "Picked|0|", "Wins|0|", "Most picked army||-", "Highest win rate||-",
+	const std::vector<std::string> empty = { "ALL PLAYERS: Enhanced, Last 7 days||", "Games counted||0", "Picked|0|", "Wins|0|", "Most picked army||-", "Highest win rate||-",
 		"Average game length||-", "Games against the computer||0" };
 	REQUIRE_MESSAGE(runUntil({ &p }, [&] { return st->rowLines() == empty; }), p.notes());
 	CHECK(level(0) == "No games");
 	// the service stops answering: the cards empty, the list says so
 	plat->post("/__test/fail", "{\"prefix\":\"/v1/stats\",\"status\":503,\"count\":1}");
 	st->setFilter(1, 2);
-	const std::vector<std::string> unavailable = { "ALL PLAYERS: Normal, All time||", "Online services unavailable: The online services refused the request (injected).||" };
+	const std::vector<std::string> unavailable = { "ALL PLAYERS: Original, All time||", "Online services unavailable: The online services refused the request (injected).||" };
 	REQUIRE_MESSAGE(runUntil({ &p }, [&] { return st->rowLines() == unavailable; }), p.notes());
 	CHECK(level(0).empty());
 	// back to the player's own: their numbers again

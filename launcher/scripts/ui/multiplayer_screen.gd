@@ -638,7 +638,7 @@ func _invite_card(invite: Dictionary, toast: bool) -> VBoxContainer:
 	if not incoming:
 		title = L10n.t("launcher.multiplayer_screen.challenge_sent" if invite.kind == "challenge" else "launcher.multiplayer_screen.invitation_sent", {"nick": str(invite.to.nick)})
 	if invite.get("mode") != null:
-		title += L10n.t("launcher.multiplayer_screen.invite_mode", {"mode": str(invite.mode)})
+		title += L10n.t("launcher.multiplayer_screen.invite_mode", {"mode": "Enhanced" if str(invite.mode) == "uber" else "Original"})
 	card.add_child(W.wrap(title))
 	if str(invite.get("note", "")) != "":
 		card.add_child(W.wrap(str(invite.note), "Muted"))

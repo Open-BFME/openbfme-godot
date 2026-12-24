@@ -13,6 +13,7 @@
 #include <godot_cpp/classes/decal.hpp>
 #include "GodotDevice/GodotShaderBudget.h"
 #include "Common/MD5.h"
+#include "GameClient/GUI/ProfileSwitch.h"
 #include "GameClient/ObjectShadow.h"
 #include "GameClient/InGameChat.h"
 
@@ -1133,8 +1134,8 @@ Dictionary GameWorld::prepare_new_game(const Dictionary &message)
 	if (in.game.simulationProfile != m_choice.current)
 	{
 		// lane UBER-1: the game's profile is the setup's (the player's option or the LAN host's); this world runs and records another: refused, never mixed
-		errors.push_back(toGodot(std::string("the game's simulation profile is ") + simulationProfileName(in.game.simulationProfile) + ", this player's is " +
-			simulationProfileName(m_choice.current) + " (the OpenBFME option Uber performance mode)"));
+		errors.push_back(toGodot(std::string("the game's mode is ") + performanceModeName(in.game.simulationProfile) + ", this player's is " +
+			performanceModeName(m_choice.current) + " (Options > Mode)"));
 		return result;
 	}
 	auto start = std::make_unique<NewGameStart>(RandomAlgorithm::ZH_CarryChain);
@@ -8059,9 +8060,9 @@ Dictionary GameWorld::prepare_replay(const String &path)
 	if (!mismatch.empty())
 	{
 		// lane DEVPORT-7: a replay of the other simulation profile names both profiles; then the build that made it (save routing)
-		const char *recorded = file->header.profile.simulationProfile() == SimulationProfile::Uber ? "Uber" : "Faithful";
-		const char *current = net_profile().simulationProfile() == SimulationProfile::Uber ? "Uber" : "Faithful";
-		const std::string profiles = std::string(recorded) != current ? std::string("Replay profile: ") + recorded + ". Current profile: " + current + ".\n" : std::string();
+		const char *recorded = performanceModeName(file->header.profile.simulationProfile());
+		const char *current = performanceModeName(net_profile().simulationProfile());
+		const std::string profiles = std::string(recorded) != current ? std::string("Replay mode: ") + recorded + ". Current mode: " + current + ".\n" : std::string();
 		errors.push_back(toGodot(profiles + mismatch));
 		return r;
 	}

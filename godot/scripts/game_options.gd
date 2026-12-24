@@ -35,7 +35,6 @@ const EXTRAS := {
 	"OpenBFMEMainMenuStyle": {"default": "rotwk", "choices": ["rotwk", "bfme2"]},
 	"OpenBFMEAntiAliasing": {"default": "off", "choices": ["off", "fxaa", "msaa2", "msaa4", "taa"]},
 	"OpenBFMEAnisotropic": {"default": "16x", "choices": ["off", "2x", "4x", "8x", "16x"]},
-	"OpenBFMELook": {"default": "original", "choices": ["original", "enhanced"]},
 	"OpenBFMESoftParticles": {"default": "yes", "choices": ["yes", "no"]},
 	"OpenBFMEChristmasMod": {"default": "no", "choices": ["yes", "no"]},
 	"OpenBFMEUIScale": {"default": "100", "choices": ["100", "125", "150", "200"]},
@@ -55,8 +54,9 @@ const EXTRAS := {
 	# the ping wheel (not retail: scripts/ping_wheel.gd): on by default, an addition with no retail behaviour to keep; the key it opens on
 	"OpenBFMEPingWheel": {"default": "yes", "choices": ["yes", "no"]},
 	"OpenBFMEPingKey": {"default": "g", "choices": ["g", "altg", "j", "mouse4", "mouse5"]},
-	# lane UBER-1: the Uber performance mode (docs/UBER.md): the next lobby and game run the Uber simulation profile; never compatible with the original game
-	"OpenBFMEUberPerformance": {"default": "no", "choices": ["yes", "no"]},
+	# the one game mode (docs/OPTIONS.md): "original" is compatible with the original game; "enhanced" (docs/UBER.md) plays only with Enhanced players and
+	# also has the Enhanced picture. The next lobby and game run it
+	"OpenBFMEMode": {"default": "original", "choices": ["original", "enhanced"]},
 	"OpenBFMEShareResults": {"default": "yes", "choices": ["yes", "no"]}, # lane ONLINEHUB-1: the platform's game results (docs/PLATFORM_API.md)
 	"OpenBFMECrashReports": {"default": "yes", "choices": ["yes", "no"]}, # lane CRASHACT-1: crash reports sent automatically (scripts/release/release.gd)
 	"OpenBFMEShowPing": {"default": "yes", "choices": ["yes", "no"]}, # lane ONLINEMENU-1: the online menus' corner shows the player's ping
@@ -274,8 +274,9 @@ func apply_global(values: Dictionary) -> PackedStringArray:
 	root.anisotropic_filtering_level = {"off": Viewport.ANISOTROPY_DISABLED, "2x": Viewport.ANISOTROPY_2X, "4x": Viewport.ANISOTROPY_4X,
 		"8x": Viewport.ANISOTROPY_8X, "16x": Viewport.ANISOTROPY_16X}[values.OpenBFMEAnisotropic]
 	done.append("anisotropic " + values.OpenBFMEAnisotropic)
-	apply_look(values.OpenBFMELook)
-	done.append("look " + values.OpenBFMELook)
+	var look := look_in_effect(values)
+	apply_look(look)
+	done.append("look " + look)
 	done.append("christmas " + values.OpenBFMEChristmasMod)
 	ProjectSettings.set_setting("openbfme/rendering/soft_particles", values.OpenBFMESoftParticles == "yes")
 	var master := AudioServer.get_bus_index("Master")
@@ -305,6 +306,13 @@ func apply_global(values: Dictionary) -> PackedStringArray:
 		if counter != null:
 			counter.add_theme_font_size_override("font_size", roundi(16 * values.OpenBFMEUIScale.to_int() / 100.0))
 	return done
+
+
+## The picture belongs to the game mode: in a game, the mode that game runs (a lobby can switch it for one game); in the menus, the player's setting
+func look_in_effect(values: Dictionary) -> String:
+	if _in_game and _world != null and _world.has_method("simulation_profile"):
+		return "enhanced" if _world.simulation_profile() == "uber" else "original"
+	return values.OpenBFMEMode
 
 
 ## "original": the renderer's look as it was (linear tone mapping, no glow); "enhanced": AgX tone mapping and glow on what is brighter than white (the
@@ -492,7 +500,9 @@ func game_ended() -> void:
 	_hud = null
 	_in_game = false
 	_clock_layer.visible = false
-	_apply_confine(current())
+	var values := current()
+	_apply_confine(values)
+	apply_look(look_in_effect(values))
 
 
 func _process(_delta: float) -> void:

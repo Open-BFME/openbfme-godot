@@ -707,7 +707,7 @@ public:
 	Dictionary recording_status() const;
 	Array list_replays(const String &directory) const;
 	ProfileIdentity net_profile() const;
-	// lane UBER-1: the simulation profile this player runs (the OpenBFME option "Uber performance mode", docs/UBER.md): "faithful" or "uber". It decides the
+	// lane UBER-1: the simulation profile this player runs (the option "Mode", docs/UBER.md): "faithful" or "uber". It decides the
 	// profile identity (LAN, replays) and every game this world starts must carry it (prepare_new_game refuses another). { ok, error }: refused while a
 	// LAN game (not the lobby list) is joined or hosted
 	Dictionary set_simulation_profile(const String &name);
@@ -716,7 +716,7 @@ public:
 	// a game. Diagnostics only: reads the logic between frames
 	Dictionary get_census() const;
 	String simulation_profile() const;
-	// lane UBERJOIN-1 (GameClient/GUI/ProfileSwitch.h): the lobby screens switch the profile for ONE game (a game list's Yes / No box: "Switch to Uber mode
+	// lane UBERJOIN-1 (GameClient/GUI/ProfileSwitch.h): the lobby screens switch the profile for ONE game (a game list's Yes / No box: "Switch to Enhanced mode
 	// and join?"). The player's own setting (set_simulation_profile, the option) is kept in m_choice.own and never written; restore_simulation_profile
 	// (bound: scripts/game.gd calls it when a game has ended, the screens when the room is left) puts it back. Refused inside a LAN game
 	bool switch_profile_for_game(SimulationProfile profile, std::string *why);

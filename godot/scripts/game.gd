@@ -2772,12 +2772,12 @@ func _alternate_mouse_setup() -> bool:
 	return str(v) != "yes"
 
 
-## lane UBER-1: the simulation profile of this player's games: Options.ini OpenBFMEUberPerformance = yes is the Uber performance mode (docs/UBER.md).
+## lane UBER-1: the simulation profile of this player's games: Options.ini OpenBFMEMode = enhanced is the Enhanced mode (docs/UBER.md).
 ## The world's profile decides the profile identity (the LAN lobby, the replays) and must match every game it starts; set before a lobby opens and
 ## before each game. False (and a printed reason) when the world refuses the change (inside a LAN game).
 func _sync_simulation_profile() -> bool:
-	var v = _shell.get_option("OpenBFMEUberPerformance") if _shell != null and _shell.has_method("get_option") else null
-	var name := "uber" if v != null and str(v).to_lower() == "yes" else "faithful"
+	var v = _shell.get_option("OpenBFMEMode") if _shell != null and _shell.has_method("get_option") else null
+	var name := "uber" if v != null and str(v) == "enhanced" else "faithful"
 	if _world == null or not _world.has_method("set_simulation_profile"):
 		return true
 	if _world.simulation_profile() == name:
@@ -2787,10 +2787,10 @@ func _sync_simulation_profile() -> bool:
 	return r.ok
 
 
-## lane UBERJOIN-1: a lobby's Yes / No box ("Switch to Uber mode and join?") switched the world's performance mode for one game (GameWorld::
+## lane UBERJOIN-1: a lobby's Yes / No box ("Switch to Enhanced mode and join?") switched the world's performance mode for one game (GameWorld::
 ## switch_profile_for_game; the player's setting in Options.ini is never written). It goes back to the setting when the game has ended (`game_over`) or
 ## when neither lobby screen is up and no network game is starting (the room was left, the shell closed)
-## lane UBERJOIN-1: "" or what lobby room the player is in ("an online room" / "a LAN room"): the Options screen locks the Uber performance row there
+## lane UBERJOIN-1: "" or what lobby room the player is in ("an online room" / "a LAN room"): the Options screen locks the mode row there
 func _lobby_room_name() -> String:
 	if _shell != null and _shell.has_method("online_status") and _shell.online_status().get("in_game", false):
 		return "an online room"
@@ -2860,7 +2860,7 @@ func _remove_weather_fx() -> void:
 	_weather_fx = null
 
 
-## lane WEATHERFX-1: a new game's Enhanced weather (it draws only under Options "Look: Enhanced", scripts/weather_fx.gd)
+## lane WEATHERFX-1: a new game's Enhanced weather (it draws only in Enhanced mode, scripts/weather_fx.gd)
 func _install_weather_fx() -> void:
 	_remove_weather_fx()
 	_weather_fx = load("res://scripts/weather_fx.gd").new()
@@ -4156,7 +4156,7 @@ func _on_online_started(start_json: String) -> void:
 
 func _net_open() -> void:
 	var r: Dictionary
-	# lane UBER-1: the player's simulation profile (Options.ini OpenBFMEUberPerformance) before the session opens, as the LAN lobby does: the host announces
+	# lane UBER-1: the player's simulation profile (Options.ini OpenBFMEMode) before the session opens, as the LAN lobby does: the host announces
 	# it and the joining side's identity must match it
 	_sync_simulation_profile()
 	if _net_host > 0:
