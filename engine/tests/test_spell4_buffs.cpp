@@ -400,6 +400,45 @@ void checkExpiry(BuffWorld &w, const std::set<ObjectID> &ids, unsigned expire, s
 }
 } // namespace
 
+TEST_CASE("SPELL-4 retail: the 22 buff templates' W3DBuffDraw: the model, its meshes and PreDraw (only the Leadership glows are drawn first)")
+{
+	if (!hudtest::haveWorld("spell4 buff templates"))
+	{
+		return;
+	}
+	hudtest::SharedWorld &s = hudtest::shared();
+	BuffWorld w(s, "FactionMen", "MenFortressCitadel", {});
+	struct Want
+	{
+		const char *thing, *model;
+		unsigned meshes;
+		bool preDraw;
+	};
+	std::vector<Want> all = { { "HealingBuff", "EXHealbuff", 1u, false }, { "HealingBuffBig", "EXHealbiggest", 1u, false }, { "CripplingStrikeBuff", "EXCripple", 3u, false },
+		{ "DominateBuff", "EXDominate", 3u, false }, { "DeBuff", "EXDebuff", 1u, false }, { "PositiveAtkBuff", "EXPosBuff", 1u, false },
+		{ "PoisonBuff", "EXPoisonBuff", 1u, false }, { "IceStunBuff", "EXIceStun", 2u, false } };
+	for (const char *leader : { "InfantryLvl1", "InfantryLvl2", "InfantryLvl3", "OrcLvl1", "OrcLvl2", "OrcLvl3", "CavalryLvl1", "CavalryLvl2", "CavalryLvl3", "TrollLvl1",
+			 "TrollLvl2", "TrollLvl3", "Cavalry", "Troll" })
+	{
+		all.push_back({ leader, "EXLeaderbuff", 1u, true });
+	}
+	REQUIRE(all.size() == 22u);
+	FXDummyObject unit;
+	for (const Want &want : all)
+	{
+		const std::string thing = want.preDraw ? std::string("LeadershipBuff") + want.thing : want.thing;
+		CAPTURE(thing);
+		++unit.id;
+		REQUIRE(w.fx.turnOnBuff(unit, 1, thing, 10));
+		auto it = w.fx.buffs().buffs().find(std::make_pair((ObjectID)unit.id, 1));
+		REQUIRE(it != w.fx.buffs().buffs().end());
+		CHECK(it->second.model == want.model);
+		CHECK(it->second.meshCount == want.meshes);
+		CHECK(it->second.preDraw == want.preDraw);
+	}
+	CHECK(w.fx.buffErrors().empty());
+}
+
 TEST_CASE("SPELL-4 retail: a unit that dies fades its buff out (RW 0x68D950, LiveFX::updateBuffOwners), a living one keeps its own")
 {
 	if (!hudtest::haveWorld("spell4 buff owner death"))

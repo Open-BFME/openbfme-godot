@@ -63,7 +63,8 @@ void ClientBuffs::release(std::map<std::pair<ObjectID, int>, Buff>::iterator it)
 	m_buffs.erase(it);
 }
 
-bool ClientBuffs::turnOn(ObjectID object, int type, const std::string &thing, const std::string &model, unsigned lifeFrames, unsigned logicFrame, unsigned meshCount)
+bool ClientBuffs::turnOn(ObjectID object, int type, const std::string &thing, const std::string &model, unsigned lifeFrames, unsigned logicFrame, unsigned meshCount,
+	bool preDraw)
 {
 	// BuffManager::TurnOnBuff (RW 0x764483): types 1 .. 8; MakeNormalBuff (RW 0x7641A2)
 	if (type >= MAX_TYPES || type < 1 || thing.empty() || model.empty())
@@ -91,6 +92,7 @@ bool ClientBuffs::turnOn(ObjectID object, int type, const std::string &thing, co
 		b.thing = thing;
 		b.model = model;
 		b.meshCount = meshCount;
+		b.preDraw = preDraw;
 		b.serial = ++m_serial;
 		it = m_buffs.emplace(key, b).first;
 	}

@@ -88,9 +88,21 @@ struct W3DShaderKey
 	// Vegetation.fx (RW 0x4E6753, 0x4E699E, 0x4E9BD5; DONOR BFME2 Rva000E6D94AllocateBuffers.cpp): W3DTreeBuffer and W3DShrubBuffer shade both sides of
 	// foliage with abs(N.L) for the three directional lights, add no specular and ignore the VertexMaterial colours (vegetation.fxo vs_1_1 blobs 6 / 7)
 	bool Vegetation = false;
+	// W3DBuffBuffer (W3D_Apply_Buff_Pass): 0 = not a buff model, else W3D_BUFF_PASS_*
+	int BuffPass = 0;
 
 	std::string Id() const;
 };
+
+// The glow model of a buff (GameClient/BuffDraw.h). Its W3DBuffDraw PreDraw picks the pass: drawn first with the depth test (Yes), or over everything (No)
+constexpr int W3D_BUFF_PASS_PREDRAW = 1;
+constexpr int W3D_BUFF_PASS_OVER = 2;
+
+// Turns a classic surface's key into W3DBuffBuffer's draw (RW 0x4D20C6, BFME2 0x4D28FA): blend ONE / ONE, no lighting, fog, alpha test, culling or depth
+// write; the depth test only with PreDraw (RW 0x4D20C6's ZENABLE = its PreDraw argument). The generated colour is the fill's (RW 0x4D1ACD): stage 0 =
+// texture 0 * (emissive * vertex colour * opacity), doubled for the primary gradient MODULATE2X (RW 0x4D28C2); stage 1 = texture 1 * current, doubled for the
+// detail colour SCALE2X (RW 0x4D2BBF). Both stages read the first coordinates. A mesh is moved by its pivot, not turned (RW 0x4D1D40). Any other key field is left alone
+void W3D_Apply_Buff_Pass(W3DShaderKey &key, int pass);
 
 // The packed instance team colour of INSTANCE_CUSTOM.z: 0 = none, else 1 + (r << 16 | g << 8 | b) with 8 bit sRGB channels (every value up
 // to 2^24 is exact in a float).

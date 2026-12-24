@@ -2652,7 +2652,7 @@ void GameWorld::syncBuffs(double dt)
 {
 	// lane SPELL-4 (GameClient/BuffDraw.h): TBuff::UpdateFade once per mesh of the model in a drawn frame (RotWK draws at 30 a second, S-456), the expiry on the logic frame; each
 	// buff is its W3DBuffDraw model at the drawable's position (RW 0x676711) and instance scale (+ 0x200), not turned (W3DBuffBufferFill: the vertices are
-	// scaled and offset only), faded through the instance opacity (S-4642)
+	// scaled and offset only), drawn as W3DBuffBuffer (W3D_Apply_Buff_Pass), faded through the instance opacity
 	W3DInstancer *dyn = instancerOf(m_dynamicId);
 	ClientBuffs &buffs = m_liveFX->buffs();
 	m_liveFX->updateBuffOwners(); // an object that died fades its buffs out (RW 0x68D950)
@@ -2678,12 +2678,15 @@ void GameWorld::syncBuffs(double dt)
 		auto inst = m_buffInstances.find(b.serial);
 		if (inst == m_buffInstances.end())
 		{
-			auto it = m_dynamicModels.find(b.model);
+			const int pass = b.preDraw ? W3D_BUFF_PASS_PREDRAW : W3D_BUFF_PASS_OVER;
+			const std::string key = b.model + "#buff" + std::to_string(pass); // an object with the same model keeps its own materials
+			auto it = m_dynamicModels.find(key);
 			int64_t mid = it == m_dynamicModels.end() ? -1 : it->second;
 			if (it == m_dynamicModels.end())
 			{
+				dyn->Set_Build_Buff_Pass(pass);
 				mid = dyn->add_model(toGodot(b.model)); // a model that does not build is in the instancer's report
-				m_dynamicModels[b.model] = mid;
+				m_dynamicModels[key] = mid;
 			}
 			const int64_t id = mid >= 0 ? dyn->add_instance(mid, toTransform(kIdentity, *d->getPosition(), d->getInstanceScale()), String(), 0.0, 1.0) : -1;
 			inst = m_buffInstances.emplace(b.serial, id).first;

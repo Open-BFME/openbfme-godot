@@ -200,6 +200,7 @@ private:
 	{
 		std::string name;       ///< W3DBuffDraw ModelName (empty: refused)
 		unsigned meshCount = 1; ///< its meshes (1 when the model does not load)
+		bool preDraw = false;   ///< W3DBuffDraw PreDraw
 	};
 	std::map<std::string, BuffModel> m_buffModels; // lane SPELL-4: template -> its model (looked up only)
 	Stats m_stats;

@@ -128,7 +128,23 @@ std::string W3DShaderKey::Id() const
 	if (OcclusionPass) id += "_occl" + std::to_string(OcclusionPass); // lane OCCLUDE-1
 	if (SelectionDecals) id += "_sel"; // lane SELWALL-1
 	if (Vegetation) id += "_veg";
+	if (BuffPass) id += "_buff" + std::to_string(BuffPass);
 	return id;
+}
+
+void W3D_Apply_Buff_Pass(W3DShaderKey &key, int pass)
+{
+	key.BuffPass = pass;
+	key.Blend = W3D_GODOT_BLEND_ADD;
+	key.DepthWrite = false;
+	key.DepthTestDisabled = pass != W3D_BUFF_PASS_PREDRAW;
+	key.CullDisabled = true;
+	key.AlphaTest = false;
+	key.Fog = W3DHardwareFog::FOG_DISABLE;
+	key.Uv2 = false;
+	key.ConvertedFx = false; // the pass sets its own fixed-function stages
+	key.HouseColor = false;
+	key.HouseColorBaked = false;
 }
 
 std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy samplers)
@@ -420,7 +436,8 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		}
 		else
 		{
-			line("\tp = w3d_point(base, b, VERTEX);");
+			// a buff's fill adds the translation of the mesh's transform only (RW 0x4D1D40 .. 0x4D1D68, 0x4D1F4C): the pivot's rotation is not applied
+			line(k.BuffPass ? "\tp = w3d_point(base, b, vec3(0.0)) + VERTEX;" : "\tp = w3d_point(base, b, VERTEX);");
 			line("\tn = w3d_dir(base, b, NORMAL);");
 			if (k.Tangents)
 			{
@@ -644,7 +661,18 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	}
 	if (k.Tex[1]) line("\tt1 = texture(w3d_tex1, uvs1);");
 	line("\tvec4 cur;");
-	if (k.Fx)
+	if (k.BuffPass)
+	{
+		// W3DBuffBuffer (RW 0x4D1ACD, 0x4D28C2, 0x4D2BBF). v_lit0 is half the emissive * vertex colour here (the material factory zeroes the other colours);
+		// a stage without a texture is disabled, and the ones after it with it. INFERENCE: a stage's result saturates before the next one reads it (D3D9)
+		line("\tcur = vec4(v_lit0.rgb * 2.0 * v_fade, 1.0);");
+		if (k.Tex[0])
+		{
+			line(std::string("\tcur.rgb = clamp(t0.rgb * cur.rgb") + (k.PriGradient == W3D_GRADIENT_MODULATE2X ? " * 2.0" : "") + ", 0.0, 1.0);");
+			if (k.Tex[1]) line(std::string("\tcur.rgb = clamp(t1.rgb * cur.rgb") + (k.DetailColor == W3D_DETAILCOLOR_SCALE2X ? " * 2.0" : "") + ", 0.0, 1.0);");
+		}
+	}
+	else if (k.Fx)
 	{
 		// normalmapped.fxo ps_2_0 (blob 6 of tools/render/d3d9_disasm.py): n = normalize(2 * normal texel - 1 with xy * BumpScale) in the
 		// frame x = -binormal, y = -tangent, z = normal; per light L (toward the light) and H = normalize(V + L) in that frame:
@@ -700,7 +728,11 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		line("\tvec4 diff = vec4(v_lit0.rgb + v_lit1, v_lit0.a);");
 		line(k.Texturing ? "\tcur = vec4(t0.rgb * diff.rgb * 2.0, t0.a * diff.a);" : "\tcur = vec4(diff.rgb * 2.0, diff.a);");
 	}
-	if (k.Tex[1] && k.Texturing && k.ConvertedFx && (k.DetailColor == W3D_DETAILCOLOR_DETAILBLEND || k.DetailColor == W3D_DETAILCOLOR_MODALPHAADDCOLOR))
+	if (k.BuffPass)
+	{
+		// both stages are above
+	}
+	else if (k.Tex[1] && k.Texturing && k.ConvertedFx && (k.DetailColor == W3D_DETAILCOLOR_DETAILBLEND || k.DetailColor == W3D_DETAILCOLOR_MODALPHAADDCOLOR))
 	{
 		// defaultw3d.fxo ps_2_0, NumTextures 2 (PS_Array[8] and [11] of tools/render/d3d9_disasm.py: blobs 195 and 198, MeshMatDescFXShaderConversion.cpp:416-433). The
 		// modes combine the texels with the LIGHT terms, before the final x2, not with the already doubled colour:
@@ -861,7 +893,7 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		}
 		break;
 	case W3D_GODOT_BLEND_MIX: line("\tALPHA = a * v_fade;"); break;
-	case W3D_GODOT_BLEND_ADD: case W3D_GODOT_BLEND_APPROX_ADD: line("\tALPHA = v_fade;"); break;
+	case W3D_GODOT_BLEND_ADD: case W3D_GODOT_BLEND_APPROX_ADD: line(k.BuffPass ? "\tALPHA = 1.0;" : "\tALPHA = v_fade;"); break; // a buff's fade is in its diffuse
 	case W3D_GODOT_BLEND_ADD_ALPHA: line("\tALPHA = a * v_fade;"); break;
 	case W3D_GODOT_BLEND_MUL: line("\tALBEDO = mix(vec3(1.0), clamp(cur.rgb, 0.0, 1.0), v_fade);"); break;
 	case W3D_GODOT_BLEND_PREMUL: line("\tALPHA = a * v_fade;"); break;

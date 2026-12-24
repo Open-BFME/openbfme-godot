@@ -1258,6 +1258,24 @@ int64_t W3DInstancer::add_model(const String &model_name)
 		BuildSuffix = savedSuffix;
 		return id;
 	}
+	if (PendingBuffPass)
+	{
+		const int pass = PendingBuffPass;
+		PendingBuffPass = 0;
+		const std::string savedSuffix = BuildSuffix;
+		BuildSuffix += "#buff" + std::to_string(pass);
+		if (Materials)
+		{
+			Materials->Set_Buff_Pass(pass);
+		}
+		const int64_t id = add_model(model_name);
+		if (Materials)
+		{
+			Materials->Set_Buff_Pass(0);
+		}
+		BuildSuffix = savedSuffix;
+		return id;
+	}
 	if (PendingSwaps.empty())
 	{
 		return build_model(model_name);

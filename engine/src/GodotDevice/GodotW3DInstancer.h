@@ -142,6 +142,9 @@ public:
 	// C++ only: the next add_model builds a W3DTreeDraw tree or shrub with Vegetation.fx lighting (W3DShaderKey::Vegetation); the model is cached under its
 	// own name ("#veg"). The add clears it
 	void Set_Build_Vegetation(bool on) { PendingVegetation = on; }
+	// C++ only: the next add_model builds a buff's glow model with W3DBuffBuffer's draw states (W3D_Apply_Buff_Pass; W3D_BUFF_PASS_*), its meshes under
+	// their own names ("#buff1" / "#buff2"). The add clears it
+	void Set_Build_Buff_Pass(int pass) { PendingBuffPass = pass; }
 	// "#tex&a=b&c=d" (lower case, in the state's order): the part of a model's cache name that its texture swaps make; empty without swaps
 	static std::string Texture_Swap_Suffix(const std::vector<TextureSwap> &swaps);
 	// RENDER-1 (stop S-390): the instance is lit by the map's infantry light set (KINDOF_INFANTRY drawables) instead of the objects set;
@@ -447,6 +450,7 @@ private:
 	std::vector<TextureSwap> PendingSwaps; // stop S-5015: Set_Build_Texture_Swaps, taken by the next add_model
 	bool PendingSelectionDecals = false; // lane SELWALL-1: Set_Build_Selection_Decals, taken by the next add_model
 	bool PendingVegetation = false; // Set_Build_Vegetation, taken by the next add_model
+	int PendingBuffPass = 0;        // Set_Build_Buff_Pass, taken by the next add_model
 	std::vector<std::unique_ptr<Model>> Models;
 	std::vector<Instance> Instances;
 	bool ShadowReceiving = false;

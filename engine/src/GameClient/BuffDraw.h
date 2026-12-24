@@ -31,8 +31,10 @@
 // - Object + 0x458 bit 0 going up (RW 0x68D950: effectively dead) turns types 1 .. 8 off, not immediate (RW 0x68DA09 .. 0x68DA16);
 // - the draw (RW 0x4D20C6) fills once per mesh of the buff model (RW 0x4D2F10, the loop closes at 0x4D2F9B), and each fill ends with the TBuff's
 //   UpdateFade (RW 0x4D2088): a model of three meshes (EXCripple, EXDominate) fades three steps a drawn frame.
-// Stop S-4642: the model is drawn through the live object instancer (its own materials, the opacity as the instance fade) instead of the W3DBuffBuffer's
-//   additive pass; all meshes of a model show the opacity of the drawn frame's last step; a paused game keeps the glow (RW 0x4D20F6 draws none).
+// - the look of a buff (RW 0x4D20C6 / 0x4D1ACD) is W3D_Apply_Buff_Pass (w3dshadergen.h): additive, unlit, unfogged, over everything without PreDraw.
+// Stop S-4642: the model is drawn through the live object instancer, so its place among the blended surfaces is Godot's (retail: after the static sort
+//   lists, before the translucent objects and the particles) and a mesh's offset is scaled with the drawable (retail scales the vertices only); all meshes of
+//   a model show the opacity of the drawn frame's last step; a paused game keeps the glow (RW 0x4D20F6 draws none).
 
 #pragma once
 
@@ -71,13 +73,15 @@ public:
 		float opacity = 0.0f;      ///< TBuff + 0x0C
 		bool suppressed = false;   ///< TBuff + 0x45: hidden by a buff of another type
 		unsigned meshCount = 1;    ///< the model's meshes: UpdateFade steps a drawn frame
+		bool preDraw = false;      ///< its W3DBuffDraw PreDraw: drawn first, with the depth test; else over everything (RW 0x4D20C6)
 		std::uint64_t serial = 0;  ///< a new TBuff gets a new serial (the device's instance follows it)
 		float shownOpacity() const { return suppressed ? 0.0f : opacity; }
 	};
 
 	// Drawable::TurnOnBuff / MakeNormalBuff. False when nothing was made (type outside 1 .. 8, no template / model, the model's 1000 TBuffs)
-	// `meshCount`: the meshes of the model
-	bool turnOn(ObjectID object, int type, const std::string &thing, const std::string &model, unsigned lifeFrames, unsigned logicFrame, unsigned meshCount = 1);
+	// `meshCount`: the meshes of the model; `preDraw`: its W3DBuffDraw PreDraw
+	bool turnOn(ObjectID object, int type, const std::string &thing, const std::string &model, unsigned lifeFrames, unsigned logicFrame, unsigned meshCount = 1,
+		bool preDraw = false);
 	// BuffManager::TurnOffBuff
 	void turnOff(ObjectID object, int type, bool immediate);
 	// the object is gone: its buffs go at once (its drawable and BuffManager are deleted)
