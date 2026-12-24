@@ -53,6 +53,7 @@
 #include <vector>
 
 class LiveGame;
+class WW3DAssetManager;
 class Object;
 
 class LiveFX : public FXEventSink, public FXPlaybackWorld, public DrawableFXHost
@@ -123,7 +124,9 @@ public:
 	const ClientBuffs &buffs() const { return m_buffs; }
 	void updateBuffOwners(); ///< the buffs of dead objects fade out (RW 0x68D950): before each buff step, while the logic is held
 	// the buff templates refused (BuffLogic::addBuff RW 0x707FFF: "No draw module specified for Buff!", "Buff <name> requires a W3DBuffDrawModule.")
+	// and the ones whose model does not load or has no mesh (S-4642)
 	const std::set<std::string> &buffErrors() const { return m_buffErrors; }
+	static unsigned buffMeshCount(WW3DAssetManager &assets, const std::string &model, std::string *error); ///< the meshes of a buff's model; 0 with `error`
 
 	struct Stats
 	{
@@ -199,7 +202,7 @@ private:
 	struct BuffModel
 	{
 		std::string name;       ///< W3DBuffDraw ModelName (empty: refused)
-		unsigned meshCount = 1; ///< its meshes (1 when the model does not load)
+		unsigned meshCount = 1; ///< its meshes
 	};
 	std::map<std::string, BuffModel> m_buffModels; // lane SPELL-4: template -> its model (looked up only)
 	Stats m_stats;
