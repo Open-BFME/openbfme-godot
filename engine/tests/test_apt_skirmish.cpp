@@ -1792,6 +1792,61 @@ int selectedValue(GameWindow *combo)
 }
 } // namespace
 
+TEST_CASE("retail skirmish resize: choosing a two-player map closes the bottom six player combos")
+{
+	OPENBFME_REQUIRE_RETAIL(mount);
+	LobbyFx fx(mount);
+	fx.tick(60);
+	REQUIRE(fx.screen->setup());
+	GameWindow *list = fx.screen->mapListWindow();
+	REQUIRE(list);
+	const auto &keys = fx.screen->mapListKeys();
+	auto choose = [&](int count) {
+		for (int row = 0; row < (int)keys.size(); ++row)
+		{
+			const auto *map = fx.screen->setup()->findMap(keys[row]);
+			if (map && map->numPlayers == count)
+			{
+				GadgetListBoxSetSelected(list, row);
+				return fx.screen->setup()->info().mapName == map->name;
+			}
+		}
+		return false;
+	};
+	REQUIRE(choose(8));
+	for (int i = 1; i < 8; ++i)
+	{
+		GameWindow *combo = fx.screen->slotGadget(i, "Player");
+		REQUIRE(combo);
+		GadgetComboBoxSetSelectedPos(combo, 5, false);
+		REQUIRE(fx.screen->setup()->info().slots[i].state == SLOT_BRUTAL_AI);
+	}
+	const SkirmishGameInfo before = fx.screen->setup()->info();
+	REQUIRE(choose(2));
+	const auto &info = fx.screen->setup()->info();
+	CHECK(info.slots[0] == before.slots[0]);
+	CHECK(info.slots[1] == before.slots[1]);
+	for (int i = 2; i < 8; ++i)
+	{
+		CHECK(info.slots[i].state == SLOT_CLOSED);
+		CHECK(selectedValue(fx.screen->slotGadget(i, "Player")) == SLOT_CLOSED);
+	}
+	CHECK(choose(8));
+	CHECK(info.slots[7].state == SLOT_CLOSED);
+}
+
+TEST_CASE("skirmish resize: network map changes leave slots to the host")
+{
+	FakeSetup src;
+	MapGameText text;
+	SkirmishGameSetup setup = makeSetup(src, text);
+	REQUIRE(setup.init(u"P", 9, "maps/dwarf/dwarf.map", nullptr));
+	setup.setNetwork(0);
+	REQUIRE(setup.setSlotState(3, SLOT_BRUTAL_AI, u""));
+	REQUIRE(setup.setMap("maps/alpha/alpha.map"));
+	CHECK(setup.info().slots[3].state == SLOT_BRUTAL_AI);
+}
+
 TEST_CASE("rules1 setup: the Rules tab model: the mode's defaults, the rows' texts, a rule change, AllowCustomHeroes off drops the heroes, Reset, Legendary Heroes")
 {
 	FakeSetup src;
