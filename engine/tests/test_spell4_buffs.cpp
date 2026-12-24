@@ -464,6 +464,16 @@ TEST_CASE("SPELL-4 retail: the 22 buff templates' W3DBuffDraw: the model, its me
 		CHECK(it->second.model == want.model);
 		CHECK(it->second.meshCount == want.meshes);
 		CHECK(it->second.preDraw == want.preDraw);
+		// plain meshes all: W3D_Apply_Buff_Pass's vertex path (pivot translation only) is the one that draws them
+		const RenderObjPrototype *proto = w.rig.game->assets().Create_Render_Obj(want.model, nullptr);
+		REQUIRE(proto);
+		for (const RenderSubObject &sub : proto->SubObjects)
+		{
+			if (sub.Mesh)
+			{
+				CHECK((sub.Mesh->Header.Attributes & W3D_MESH_FLAG_GEOMETRY_TYPE_MASK) == (unsigned)W3D_MESH_FLAG_GEOMETRY_TYPE_NORMAL);
+			}
+		}
 	}
 	CHECK(w.fx.buffErrors().empty());
 }

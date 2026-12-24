@@ -101,7 +101,8 @@ constexpr int W3D_BUFF_PASS_OVER = 2;
 // Turns a classic surface's key into W3DBuffBuffer's draw (RW 0x4D20C6, BFME2 0x4D28FA): blend ONE / ONE, no lighting, fog, alpha test, culling or depth
 // write; the depth test only with PreDraw (RW 0x4D20C6's ZENABLE = its PreDraw argument). The generated colour is the fill's (RW 0x4D1ACD): stage 0 =
 // texture 0 * (emissive * vertex colour * opacity), doubled for the primary gradient MODULATE2X (RW 0x4D28C2); stage 1 = texture 1 * current, doubled for the
-// detail colour SCALE2X (RW 0x4D2BBF). Both stages read the first coordinates. A mesh is moved by its pivot, not turned (RW 0x4D1D40). Any other key field is left alone
+// detail colour SCALE2X (RW 0x4D2BBF). Both stages read the first coordinates. A mesh is moved by its pivot, not turned (RW 0x4D1D40): a plain mesh, the only kind
+// the games' buff models have (test_spell4_buffs.cpp); a camera facing or skinned one keeps its usual vertex path (stop S-4642). Any other key field is left alone
 void W3D_Apply_Buff_Pass(W3DShaderKey &key, int pass);
 
 // The packed instance team colour of INSTANCE_CUSTOM.z: 0 = none, else 1 + (r << 16 | g << 8 | b) with 8 bit sRGB channels (every value up
