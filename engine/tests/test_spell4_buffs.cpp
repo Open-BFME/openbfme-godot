@@ -4,6 +4,7 @@
 // cases SKIP without ROTWK_INSTALL / BFME2_INSTALL.
 
 #include "HudTestUtil.h"
+#include "W3dSynth.h"
 
 #include "Common/Player.h"
 #include "Common/PlayerScience.h"
@@ -197,6 +198,34 @@ TEST_CASE("SPELL-4: a dead object's buffs fade out (RW 0x68D950), and the fade s
 	b.ownerDead(7); // called again while it fades: the fade goes on
 	b.update(100);
 	CHECK(b.buffs().at(std::make_pair((ObjectID)7, 2)).opacity == (1.0f - 0.083333336f) - 0.083333336f);
+}
+
+TEST_CASE("SPELL-4: a buff's model is counted by its meshes; one that does not load, or has no mesh, is named and not guessed (S-4642)")
+{
+	using namespace w3dsynth;
+	MemoryFileSource fs;
+	SynthMesh m;
+	m.Vertices = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 } };
+	m.Triangles = { 0, 1, 2 };
+	m.Container = "SBTWO";
+	std::vector<std::uint8_t> bytes;
+	for (const char *name : { "A", "B" })
+	{
+		m.Name = name;
+		append(bytes, meshChunk(m));
+	}
+	append(bytes, hlodChunk("SBTWO", "SBTWO", { { "SBTWO.A", 0 }, { "SBTWO.B", 0 } }));
+	fs.Add("art\\w3d\\sb\\sbtwo.w3d", bytes);
+	fs.Add("art\\w3d\\sb\\sbnone.w3d", hlodChunk("SBNONE", "SBNONE", {}));
+	WW3DAssetManager assets(fs);
+	std::string error;
+	CHECK(LiveFX::buffMeshCount(assets, "SBTWO", &error) == 2u);
+	CHECK(error.empty());
+	CHECK(LiveFX::buffMeshCount(assets, "SBNONE", &error) == 0u);
+	CHECK(error == "its model SBNONE has no mesh");
+	error.clear();
+	CHECK(LiveFX::buffMeshCount(assets, "SBGONE", &error) == 0u);
+	CHECK(error.rfind("its model SBGONE does not load: ", 0) == 0u);
 }
 
 namespace

@@ -224,6 +224,23 @@ std::vector<std::string> LiveFX::stops()
 	return out;
 }
 
+unsigned LiveFX::buffMeshCount(WW3DAssetManager &assets, const std::string &model, std::string *error)
+{
+	const RenderObjPrototype *proto = assets.Create_Render_Obj(model, error);
+	if (!proto)
+	{
+		*error = "its model " + model + " does not load: " + *error;
+		return 0;
+	}
+	// RW 0x4D2817: the draw's loop over the sub objects; one without a mesh is passed over (RW 0x4D2878)
+	const auto meshes = std::count_if(proto->SubObjects.begin(), proto->SubObjects.end(), [](const RenderSubObject &sub) { return sub.Mesh != nullptr; });
+	if (meshes == 0)
+	{
+		*error = "its model " + model + " has no mesh";
+	}
+	return (unsigned)meshes;
+}
+
 bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingTemplate, int lifeFrames)
 {
 	// BuffNugget (BFME2 decomp BuffNuggetFXNugget.cpp): TheThingFactory->findTemplate (none: no buff); Drawable::TurnOnBuff -> MakeNormalBuff ->
@@ -257,11 +274,15 @@ bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingT
 			{
 				m_buffErrors.insert("Buff " + thingTemplate + ": its W3DBuffDraw has no ModelName");
 			}
-			else if (const RenderObjPrototype *proto = m_game.assets().Create_Render_Obj(model.name, nullptr))
+			else
 			{
-				// RW 0x4D2817: the draw's loop over the sub objects; one without a mesh is passed over (RW 0x4D2878)
-				const auto meshes = std::count_if(proto->SubObjects.begin(), proto->SubObjects.end(), [](const RenderSubObject &sub) { return sub.Mesh != nullptr; });
-				model.meshCount = meshes > 0 ? (unsigned)meshes : 1u;
+				std::string error;
+				model.meshCount = buffMeshCount(m_game.assets(), model.name, &error);
+				if (model.meshCount == 0)
+				{
+					m_buffErrors.insert("Buff " + thingTemplate + ": " + error);
+					model.name.clear();
+				}
 			}
 		}
 		cached = m_buffModels.emplace(thingTemplate, model).first;
