@@ -40,6 +40,7 @@
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DStreakDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/HouseColor.h" // lane HCKEY-1: EntryView::staticKeyPalette
 #include "GameEngineDevice/W3DDevice/GameClient/W3DVegetationSway.h"
+#include "GodotDevice/GodotShaderWarmup.h"
 #include "GodotDevice/GodotW3DMaterial.h"
 #include "GodotDevice/GodotBlobShadows.h" // lane BLOBSHADOW-1: m_blobs
 #include "GameClient/DecalShadowFades.h" // lane DRAWDECAL-1: m_decalFades
@@ -56,6 +57,7 @@
 #include <godot_cpp/variant/transform3d.hpp>
 
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <set>
 #include <memory>
@@ -828,6 +830,13 @@ private:
 	// and the map, i.e. upgrades, rubble, damage variants) are built one per wave while the game runs. A wave never
 	// starts on a busy main frame; the next one waits longer after an expensive model.
 	void prewarm_wave_tick();
+	// GodotShaderWarmup.h: every shader the match's models, effects and projectiles can use is drawn once behind the loading screen
+	// (within a time limit; `loadStartMs`: when this load began). Returns the load report's "shader_warmup": count, left, collect_ms, ms
+	Dictionary warm_shaders(W3DInstancer &dyn, const std::function<void()> &drawFrame, double loadStartMs);
+	// the model shaders of every match of this session, built: the instancer that made them goes with its match
+	std::set<std::shared_ptr<const Ref<Shader>>> m_sessionShaders;
+	std::vector<ShaderWarmupModel> m_warmModels; // from prewarm_match_models, for warm_shaders
+	Ref<Shader> streakShader(bool additive);
 	struct PrewarmJob
 	{
 		std::string model; // lower-cased W3D name

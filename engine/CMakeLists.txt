@@ -639,6 +639,7 @@ add_library(openbfme SHARED
     src/GodotDevice/register_types.cpp
     src/GodotDevice/GodotRetailFileSystem.cpp
     src/GodotDevice/GodotRenderThread.cpp
+    src/GodotDevice/GodotShaderWarmup.cpp
     src/GodotDevice/GodotW3DModelBuilder.cpp
     src/GodotDevice/GodotW3DMaterial.cpp
     src/GodotDevice/GodotW3DInstancer.cpp
