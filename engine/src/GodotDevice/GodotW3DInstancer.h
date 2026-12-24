@@ -457,6 +457,9 @@ private:
 	int SeenMappingEpoch = 0;                       // lane MAPCAST-1: the epoch this instancer's shadow batches were packed for
 	bool casts_shadow(const Instance &inst) const { return inst.CastShadow || (inst.CastShadowMapped && RetailShadowMapping); }
 	std::vector<Ref<ShaderMaterial>> AllMaterials;
+	size_t PaletteBoundCount = 0;                // the first AllMaterials that have PaletteBoundTo as their palette (rebuild_layout)
+	Ref<Texture2D> PaletteBoundTo;
+	int64_t PaletteMaterialBinds = 0;
 	std::vector<W3DMapperBinding> Mappers;
 
 	// palette (lane PERF-3: the poses are written into PaletteImage's own buffer, PaletteWrite during an update; no separate copy is kept)

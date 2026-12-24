@@ -3,7 +3,11 @@
 extends Node3D
 
 const WeatherFX := preload("res://scripts/weather_fx.gd")
+const WeatherBox := preload("res://scripts/weather_box.gd")
 const SNOW_FLAKES := 3600
+const SNOW_WIND := Vector2(14.0, 7.0)
+const SNOW_GUST := 0.75
+const SNOW_OPACITY := 0.56
 const TARGET_SNOW_COVER := 0.78 # Crisp winter snow blanket while keeping paths & armies readable
 
 var detail := 1.0 # 0 = off, 0.5 = medium, 1.0 = full
@@ -17,6 +21,7 @@ var _noise_tex: ImageTexture
 var _terrain: ShaderMaterial
 var _original_atlas: Texture2D
 var _time := 0.0
+var _box := WeatherBox.new(560.0, 2200.0, 0.425, 560.0, 20.0)
 var _cover := 0.0
 var _snow_alpha := 0.0
 var _active := false
@@ -34,7 +39,7 @@ func setup(world: Node3D, camera: Camera3D, weather_fx: WeatherFX = null) -> voi
 	if _snow_node != null:
 		return
 	name = "ChristmasWeather"
-	_snow_node = _build_snow_particles(SNOW_FLAKES)
+	_snow_node = _build_snow_particles(int(SNOW_FLAKES * WeatherBox.CROWD))
 	var noise := FastNoiseLite.new()
 	noise.noise_type = FastNoiseLite.TYPE_VALUE_CUBIC
 	noise.seed = 1225
@@ -90,7 +95,7 @@ func _build_snow_particles(count: int) -> MultiMeshInstance3D:
 	mat.shader = load("res://shaders/weather_rain.gdshader")
 	mat.set_shader_parameter("snow", true)
 	mat.set_shader_parameter("fall_speed", 34.0)
-	mat.set_shader_parameter("opacity", 0.56)
+	mat.set_shader_parameter("opacity", SNOW_OPACITY)
 	node.material_override = mat
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.extra_cull_margin = 16384.0
@@ -111,7 +116,7 @@ func step(dt: float) -> void:
 	_snow_alpha = move_toward(_snow_alpha, 1.0, dt / 1.8)
 	_cover = move_toward(_cover, TARGET_SNOW_COVER, dt / 2.2)
 	_update_view()
-	_update_snow()
+	_update_snow(dt)
 	_update_terrain_cover()
 
 
@@ -196,7 +201,7 @@ func _update_view() -> void:
 	_ground = g
 
 
-func _update_snow() -> void:
+func _update_snow(dt: float) -> void:
 	var wfx_drawing_snow := is_instance_valid(_weather_fx) and _weather_fx.drawing_snow()
 	# Avoid double snowstorms when Enhanced WeatherFX is already drawing snowfall on a snowy map.
 	var show := detail > 0.0 and _snow_alpha > 0.01 and not wfx_drawing_snow
@@ -205,14 +210,18 @@ func _update_snow() -> void:
 		return
 	var mat := _snow_node.material_override as ShaderMaterial
 	var h := clampf(_camera.global_position.y - _ground, 140.0, 2000.0)
-	var span := clampf(h * 2.0, 560.0, 2200.0)
 	var top := minf(h * 0.85, 560.0)
+	_box.step(clampf(h * 2.0, 560.0, 2200.0), top, SNOW_WIND * (1.0 + 3.0 * SNOW_GUST * 0.375), dt)
+	var span := _box.span
+	mat.set_shader_parameter("ceiling", _ground + top)
 	mat.set_shader_parameter("box_min", Vector3(_look.x - span * 0.5, _ground - 20.0, _look.z - span * 0.5))
-	mat.set_shader_parameter("box_size", Vector3(span, top + 20.0, span))
-	mat.set_shader_parameter("wind", Vector2(14.0, 7.0))
-	mat.set_shader_parameter("gust", 0.75)
+	mat.set_shader_parameter("box_size", Vector3(span, _box.height + 20.0, span))
+	mat.set_shader_parameter("wind", SNOW_WIND)
+	mat.set_shader_parameter("drift", _box.drift)
+	mat.set_shader_parameter("opacity", SNOW_OPACITY * _box.fade)
+	mat.set_shader_parameter("gust", SNOW_GUST)
 	mat.set_shader_parameter("px_world", _px_world())
-	mat.set_shader_parameter("visible_fraction", _snow_alpha * detail)
+	mat.set_shader_parameter("visible_fraction", _snow_alpha * detail * _box.crowd)
 	mat.set_shader_parameter("light", Vector3(0.95, 0.97, 1.02))
 	mat.set_shader_parameter("flash", 0.0)
 	mat.set_shader_parameter("time", _time)
