@@ -241,6 +241,61 @@ unsigned LiveFX::buffMeshCount(WW3DAssetManager &assets, const std::string &mode
 	return (unsigned)meshes;
 }
 
+namespace
+{
+// a buff template's W3DBuffDraw; null with `error` set when BuffLogic::addBuff refuses the template
+const W3DBuffDrawModuleData *buffDrawOf(const ThingTemplate &t, const std::string &thingTemplate, std::string &error)
+{
+	const ThingTemplate::ModuleInfo &draws = t.drawModules();
+	const ThingTemplate::Nugget *first = draws.nuggets().empty() ? nullptr : &draws.nuggets().front();
+	const W3DBuffDrawModuleData *data = first ? dynamic_cast<const W3DBuffDrawModuleData *>(first->data.get()) : nullptr;
+	if (!first)
+	{
+		error = "No draw module specified for Buff! In Buff (" + thingTemplate + ")";
+	}
+	else if (!data)
+	{
+		error = "Buff " + thingTemplate + " requires a W3DBuffDrawModule.";
+	}
+	else if (data->m_modelName.empty())
+	{
+		error = "Buff " + thingTemplate + ": its W3DBuffDraw has no ModelName";
+		return nullptr;
+	}
+	return data;
+}
+} // namespace
+
+std::vector<std::pair<std::string, bool>> LiveFX::buffModels()
+{
+	std::set<std::string> templates;
+	const FXListStore &lists = m_playback.fxLists();
+	for (const std::string &name : lists.listNames())
+	{
+		const FXList *list = lists.findFXList(name);
+		for (size_t i = 0; list && i < list->nuggets().size(); ++i)
+		{
+			const BuffFXNugget *buff = dynamic_cast<const BuffFXNugget *>(list->nuggets()[i].get());
+			if (buff && !buff->m_isComplexBuff)
+			{
+				templates.insert({ buff->m_buffThingTemplate, buff->m_buffOrcTemplate, buff->m_buffInfantryTemplate, buff->m_buffCavalryTemplate,
+					buff->m_buffTrollTemplate, buff->m_buffMumakilTemplate, buff->m_buffShipTemplate, buff->m_buffMonsterTemplate });
+			}
+		}
+	}
+	std::set<std::pair<std::string, bool>> models;
+	for (const std::string &name : templates)
+	{
+		const ThingTemplate *t = m_game.logic().things().findTemplate(name);
+		std::string error;
+		if (const W3DBuffDrawModuleData *data = t ? buffDrawOf(*t, name, error) : nullptr)
+		{
+			models.insert({ data->m_modelName, data->m_preDraw });
+		}
+	}
+	return { models.begin(), models.end() };
+}
+
 bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingTemplate, int lifeFrames)
 {
 	// BuffNugget (BFME2 decomp BuffNuggetFXNugget.cpp): TheThingFactory->findTemplate (none: no buff); Drawable::TurnOnBuff -> MakeNormalBuff ->
@@ -255,34 +310,21 @@ bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingT
 		{
 			return true; // findTemplate answered null: retail makes no buff (nothing to note)
 		}
-		const ThingTemplate::ModuleInfo &draws = t->drawModules();
-		const ThingTemplate::Nugget *first = draws.nuggets().empty() ? nullptr : &draws.nuggets().front();
-		const W3DBuffDrawModuleData *data = first ? dynamic_cast<const W3DBuffDrawModuleData *>(first->data.get()) : nullptr;
-		if (!first)
+		std::string error;
+		const W3DBuffDrawModuleData *data = buffDrawOf(*t, thingTemplate, error);
+		if (!data)
 		{
-			m_buffErrors.insert("No draw module specified for Buff! In Buff (" + thingTemplate + ")");
-		}
-		else if (!data)
-		{
-			m_buffErrors.insert("Buff " + thingTemplate + " requires a W3DBuffDrawModule.");
+			m_buffErrors.insert(error);
 		}
 		else
 		{
 			model.name = data->m_modelName;
 			model.preDraw = data->m_preDraw;
-			if (model.name.empty())
+			model.meshCount = buffMeshCount(m_game.assets(), model.name, &error);
+			if (model.meshCount == 0)
 			{
-				m_buffErrors.insert("Buff " + thingTemplate + ": its W3DBuffDraw has no ModelName");
-			}
-			else
-			{
-				std::string error;
-				model.meshCount = buffMeshCount(m_game.assets(), model.name, &error);
-				if (model.meshCount == 0)
-				{
-					m_buffErrors.insert("Buff " + thingTemplate + ": " + error);
-					model.name.clear();
-				}
+				m_buffErrors.insert("Buff " + thingTemplate + ": " + error);
+				model.name.clear();
 			}
 		}
 		cached = m_buffModels.emplace(thingTemplate, model).first;

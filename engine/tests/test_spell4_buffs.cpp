@@ -476,6 +476,14 @@ TEST_CASE("SPELL-4 retail: the 22 buff templates' W3DBuffDraw: the model, its me
 		}
 	}
 	CHECK(w.fx.buffErrors().empty());
+	// the load's list (GameWorld::prewarm_match_models): each model an FXList can put on a unit, once, with its pass
+	const std::vector<std::pair<std::string, bool>> listed = w.fx.buffModels();
+	std::string names;
+	for (const auto &[model, preDraw] : listed)
+	{
+		names += model + (preDraw ? "+pre " : " ");
+	}
+	CHECK(names == "EXCripple EXDebuff EXDominate EXHealbiggest EXHealbuff EXIceStun EXLeaderbuff+pre EXPoisonBuff EXPosBuff ");
 }
 
 TEST_CASE("SPELL-4 retail: a unit that dies fades its buff out (RW 0x68D950, LiveFX::updateBuffOwners), a living one keeps its own")

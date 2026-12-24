@@ -93,7 +93,7 @@ func begin() -> void:
 		_fail(problem)
 		return
 	if mode not in ["normal", "uber"]:
-		_fail("the local performance mode is invalid")
+		_fail("the local game mode is invalid")
 		return
 	if not invite_id.is_empty():
 		if RegEx.create_from_string("^[0-9a-f]{16}$").search(invite_id) == null:
@@ -247,6 +247,9 @@ func _on_response(result: int, code: int, _headers: PackedStringArray, body: Pac
 		_step = "failed"
 		printerr("GAME ONLINE join refused for a different build: ", details.replace("\n", "; "))
 		build_refused.emit(words, details)
+		return
+	if code == 409 and data.get("error", "") == "mode":
+		_fail("this game runs the other game mode (Original or Enhanced): change Options > Mode to join it")
 		return
 	if code != 200:
 		_fail("%s (%s)" % [data.get("message", "HTTP %d" % code), data.get("error", "")])

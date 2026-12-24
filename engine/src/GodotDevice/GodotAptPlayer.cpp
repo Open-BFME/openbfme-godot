@@ -1171,6 +1171,9 @@ struct AptMenuPlayer::Impl
 			memcpy(data.ptrw(), bytes.data(), bytes.size());
 			Ref<FontFile> font;
 			font.instantiate();
+			// Mipmaps for the render thread, not for the picture (the texts are drawn without them): Godot uploads a glyph atlas without mipmaps from the
+			// very image it goes on drawing glyphs into, which crashes when drawing runs on its own thread; with mipmaps it uploads a copy
+			font->set_generate_mipmaps(true);
 			font->set_data(data);
 			font->get_ascent(16); // forces the face to load, which gives the family name
 			const std::string family = toNative(font->get_font_name());
@@ -1910,7 +1913,13 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 	sm->options.load(sm->environment.optionsFile);
 	for (const std::string &key : sm->options.migrateLegacyKeys())
 	{
-		UtilityFunctions::print("SHELL Options.ini: ", toGodot(key), " is now ", toGodot(std::string(OptionPreferences::kSoftParticles)), " (lane OPTS-2: OpenBFME keys carry the prefix)");
+		if (key == OptionPreferences::kLegacyLook)
+		{
+			UtilityFunctions::print("SHELL Options.ini: ", toGodot(key), " is gone: the picture follows the game mode (", toGodot(std::string(OptionPreferences::kMode)), ")");
+			continue;
+		}
+		const char *now = key == OptionPreferences::kLegacySoftParticles ? OptionPreferences::kSoftParticles : OptionPreferences::kMode;
+		UtilityFunctions::print("SHELL Options.ini: ", toGodot(key), " is now ", toGodot(std::string(now)), " (", toGodot(sm->options.get(now)), ")");
 	}
 	sm->environment.options = &sm->options;
 	// lane CAMPSAVE-1: GlobalData::applyOptionPreferences (RW 0x641DED -> RW 0x6E5E16): TheGlobalData + 0xAF5 = Options.ini's BCU compared with "true" by
@@ -8056,6 +8065,7 @@ Dictionary AptMenuPlayer::read_options_file(const String &path)
 	else
 	{
 		r["ok"] = true;
+		prefs.migrateLegacyKeys(); // the entries as the shell reads them
 		for (const auto &kv : prefs.values())
 		{
 			values[toGodot(kv.first)] = toGodot(kv.second);

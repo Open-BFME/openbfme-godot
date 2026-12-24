@@ -9,7 +9,9 @@
 
 #include "GodotDevice/GodotGameWorld.h"
 #include "GodotDevice/GodotPrewarmPolicy.h"
+#include "GodotDevice/GodotFXPlayer.h"
 #include "GodotDevice/GodotRetailFileSystem.h"
+#include "GodotDevice/GodotShaderWarmup.h"
 #include "GodotDevice/GodotTiming.h"
 #include "GodotDevice/GodotW3DInstancer.h"
 
@@ -20,15 +22,22 @@
 #include "Common/PlayerTemplate.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/CameraSettings.h"
+#include "GameClient/LiveFX.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameClient/MapUtil.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DTreeDraw.h"
+#include "Common/Thing/KindOfTokens.h"
 #include "GameLogic/Module/HordeContain.h"
+#include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
 #include "GameLogic/Module/TransportContain.h"
 #include "GameLogic/Object/Object.h"
 
 #include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/object.hpp>
+#include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_int64_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -37,6 +46,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <array>
+#include <map>
 #include <set>
 #include <string>
 #include <utility>
@@ -167,9 +178,22 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 	std::set<std::string> remainingSeen; // the other model-condition states, for the time waves
 	std::vector<PrewarmJob> remaining;   // in encounter order (the local player's graph first)
 	std::vector<std::pair<const ThingTemplate *, bool>> pending; // template, essential (a live object's states load now)
+	// for warm_shaders: every model above by name (and texture swaps), whatever pass builds it
+	std::map<std::string, ShaderWarmupModel> warm;
+	bool structure = false, wallTop = false; // the template being added
+	auto addWarm = [&](const std::string &model, const std::vector<TextureSwap> &swaps, bool placement) {
+		ShaderWarmupModel &w = warm[model + W3DInstancer::Texture_Swap_Suffix(swaps) + (structure ? "|s" : "")];
+		w.name = model;
+		w.swaps = swaps;
+		w.colored = m_houseColors;
+		w.occluder = structure;
+		w.placement = w.placement || placement;
+		w.selection = w.selection || wallTop;
+	};
 	auto addModel = [&](const std::string &name) {
 		if (!name.empty() && AsciiStringUtil::compareNoCase(name, "None") != 0)
 		{
+			addWarm(AsciiStringUtil::lowered(name), {}, false);
 			models.insert(AsciiStringUtil::lowered(name));
 		}
 	};
@@ -189,6 +213,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 		if (!name.empty() && AsciiStringUtil::compareNoCase(name, "None") != 0)
 		{
 			const std::string model = AsciiStringUtil::lowered(name);
+			addWarm(model, swaps, false);
 			auto push = [&](const HouseColorParams &color) {
 				const PrewarmJob job{ model, swaps, color };
 				if (remainingSeen.insert(prewarmJobKey(job.model, job.swaps, job.color)).second)
@@ -216,7 +241,27 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 		{
 			return;
 		}
-		addModel(toNative(get_template_model(toGodot(tt->getName()))));
+		{
+			// not through the logic (templateKindOf): it keeps a KindOf error of a template that the match may never use, which fails the load
+			std::array<std::uint32_t, 7> mask {};
+			std::string ignored; // the logic reports it at the template's first use
+			KindOfTokens::parseTemplate(*tt->getFinalOverride(), mask, ignored);
+			const auto kindOf = [&](const char *name) {
+				const int bit = KindOfTokens::indexOf(name);
+				return bit >= 0 && (mask[(size_t)bit / 32] >> (bit % 32) & 1u) != 0;
+			};
+			structure = kindOf("STRUCTURE");
+			wallTop = kindOf("WALK_ON_TOP_OF_WALL"); // selectionDecalReceiver
+		}
+		const std::string defaultModel = toNative(get_template_model(toGodot(tt->getName())));
+		addModel(defaultModel);
+		const auto addGhost = [&](const std::string &name) { // the looks a building has while it follows the cursor
+			if (structure && !name.empty() && AsciiStringUtil::compareNoCase(name, "None") != 0)
+			{
+				addWarm(AsciiStringUtil::lowered(name), {}, true);
+			}
+		};
+		addGhost(defaultModel);
 		// every other model-condition state of the same template (upgrades, rubble, damage, ...), queued for a later wave
 		for (const ThingTemplate::Nugget &n : tt->getFinalOverride()->drawModules().nuggets())
 		{
@@ -226,6 +271,10 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 				{
 					for (const std::string &name : state.modelNames)
 					{
+						if (!state.conditions.any())
+						{
+							addGhost(name);
+						}
 						if (essential || loadsEarly(state))
 						{
 							addModel(name); // a live object's states, or a building's destruction / construction look: load them now
@@ -241,12 +290,20 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 					}
 				}
 			}
+			else if (const W3DFloorDrawModuleData *floor = dynamic_cast<const W3DFloorDrawModuleData *>(n.data.get()))
+			{
+				if (!floor->m_modelName.empty())
+				{
+					addWarm(AsciiStringUtil::lowered(floor->m_modelName), {}, false); // the ground plate of a building
+				}
+			}
 		}
 		// a horde's default model is only its marker; the visible soldiers are its HordeContain payload members
 		for (const ThingTemplate::Nugget &n : tt->getFinalOverride()->behaviorModules().nuggets())
 		{
-			if (const HordeContainModuleData *horde = dynamic_cast<const HordeContainModuleData *>(n.data.get()))
+			if (const HordeContainBehaviorData *behavior = dynamic_cast<const HordeContainBehaviorData *>(n.data.get()))
 			{
+				const HordeContainModuleData *horde = &behavior->horde;
 				for (const InitialPayloadEntry &entry : horde->m_transport.m_initialPayload)
 				{
 					if (const ThingTemplate *member = m_world->things().findTemplate(entry.name))
@@ -395,6 +452,28 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 		timings["camera_error"] = error;
 		UtilityFunctions::push_warning("GAME model preload camera settings: ", error);
 	}
+	structure = wallTop = false;
+	if (m_liveFX)
+	{
+		// the glow models that powers put on units: drawn in the buff pass only (syncBuffs)
+		for (const auto &[name, preDraw] : m_liveFX->buffModels())
+		{
+			const int pass = preDraw ? W3D_BUFF_PASS_PREDRAW : W3D_BUFF_PASS_OVER;
+			ShaderWarmupModel &w = warm[AsciiStringUtil::lowered(name) + "|buff" + std::to_string(pass)];
+			w.name = AsciiStringUtil::lowered(name);
+			w.buffPass = pass;
+			buffModel(dyn, name, preDraw);
+		}
+	}
+	for (const char *name : { "palantir", "mpbeacon", "sfe_menuspells" })
+	{
+		addWarm(name, {}, false); // the interface's own 3D models: the globe, the beacon, the spell book's screen
+	}
+	m_warmModels.clear();
+	for (auto &w : warm)
+	{
+		m_warmModels.push_back(std::move(w.second));
+	}
 	for (const std::string &model : models)
 	{
 		if (m_dynamicModels.count(model))
@@ -459,6 +538,56 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 			" states found)");
 	}
 	timings["model_preload_ms"] = timing::elapsedMs(t0);
+}
+
+Dictionary GameWorld::warm_shaders(W3DInstancer &dyn, const std::function<void()> &drawFrame, double loadStartMs)
+{
+	const double t0 = nowMs();
+	Dictionary report;
+	report["ms"] = 0.0;
+	report["count"] = 0;
+	report["left"] = 0;
+	const DisplayServer *display = DisplayServer::get_singleton();
+	if (std::getenv("OPENBFME_NO_SHADER_WARMUP") != nullptr || !is_inside_tree() || (display && display->get_name() == String("headless")))
+	{
+		return report;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs || rs->get_current_rendering_method() == String("gl_compatibility"))
+	{
+		return report; // 15 s at every start of the game there, and nothing gained once its own shader cache is filled (docs/performance/2026-12-24-shader-warmup.md)
+	}
+	ShaderWarmup warmup; // the effects first: few shaders, and every battle shows them
+	if (m_fxPlayer)
+	{
+		m_fxPlayer->warm_shaders(warmup);
+	}
+	for (int additive = 0; additive < 2; ++additive)
+	{
+		Ref<ShaderMaterial> material;
+		material.instantiate();
+		material->set_shader(streakShader(additive == 1));
+		ShaderWarmup::Layout layout;
+		layout.color = layout.uv = true;
+		warmup.add(material, layout, ShaderWarmup::SINGLE, false);
+	}
+	dyn.warm_shaders(m_warmModels, warmup);
+	m_warmModels.clear();
+	const double collected = timing::elapsedMs(t0);
+	report["collect_ms"] = collected;
+	// A network game's other players hear nothing from this one until its load is over, and show the "waiting for players" screen after 20 s of that
+	// (DisconnectManager.h: NetworkDisconnectTime times four). Alone, the limit is what a player waits for on a slow
+	// computer. What is left then is built when it is first drawn; the driver keeps what was built, so the next load gets further.
+	const double budgetMs = m_netStarted ? std::min(8000.0, 12000.0 - (t0 - loadStartMs)) : 15000.0;
+	const int64_t drawn = warmup.draw(get_viewport(), drawFrame, budgetMs - collected);
+	report["left"] = warmup.size() - drawn;
+	for (const auto &owner : dyn.shader_owners())
+	{
+		m_sessionShaders.insert(owner);
+	}
+	report["count"] = warmup.size();
+	report["ms"] = timing::elapsedMs(t0);
+	return report;
 }
 
 void GameWorld::prewarm_wave_tick()

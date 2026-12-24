@@ -127,11 +127,15 @@ public:
 
 	// loadTextures = false builds the same shader and parameters with white placeholder textures (shader coverage probe).
 	W3DMaterialResult Create(const MeshRenderData &mesh, const MeshDrawSurface &surf, const MeshModelClass &source, bool hasUv2, bool loadTextures = true);
+	// the shader key alone, as Create with loadTextures = false decides it: no material, shader or texture is made (GodotShaderWarmup.h)
+	W3DShaderKey Surface_Key(const MeshRenderData &mesh, const MeshDrawSurface &surf, const MeshModelClass &source, bool hasUv2);
 
 	Ref<Shader> Get_Shader(const W3DShaderKey &key);
 	// RENDER-1: a texture by its W3D name through the same lookup and cache (W3DStreakDraw); invalid (and an error appended) when missing.
 	Ref<Texture2D> Get_Texture(const std::string &name, std::vector<std::string> &errors) { bool found = false; return Load_Texture(name, errors, found); }
 	size_t Shader_Count() const { return Shaders.size(); }
+	// what keeps this factory's shaders shared with other factories: a holder outlives the factory with them (GameWorld::warm_shaders)
+	const std::vector<std::shared_ptr<const Ref<Shader>>> &Shader_Owners() const { return ShaderOwners; }
 	const std::map<std::string, Ref<Shader>> &All_Shaders() const { return Shaders; }
 	size_t Texture_Count() const { return Textures.size(); }
 	const std::vector<std::string> &Texture_Errors() const { return TextureErrors; }
@@ -156,7 +160,9 @@ public:
 
 private:
 	Ref<Texture2D> Load_Texture(const std::string &name, std::vector<std::string> &errors, bool &found, bool quietWhenMissing = false, std::vector<std::string> *notes = nullptr);
-	static Ref<Texture2D> Placeholder_Texture(bool flatNormal);
+	Ref<Texture2D> Placeholder_Texture(bool flatNormal);
+	Ref<Texture2D> Placeholders[2];
+	bool KeyOnly = false; // Surface_Key
 	// W3DTextureCache: take another factory's texture for `key` into Textures (and its note into `notes`), or publish ours
 	void Import_Texture(const std::string &key, std::map<std::string, std::string> &notes);
 	void Export_Texture(const std::string &key, const std::map<std::string, std::string> &notes);

@@ -3,6 +3,7 @@
 #include "GodotDevice/GodotGammaComposite.h"
 #include "GodotDevice/GodotGlowEffect.h"
 #include "GodotDevice/GodotW3DInstancer.h"
+#include "GodotDevice/GodotShaderWarmup.h"
 
 #include <cstdio>
 
@@ -57,6 +58,12 @@ namespace godot
 
 namespace
 {
+// an image of its own for the renderer: a separate render thread reads it while the next poses are written into `image`
+Ref<Image> imageForRenderThread(const Ref<Image> &image)
+{
+	return Image::create_from_data(image->get_width(), image->get_height(), false, image->get_format(), image->get_data());
+}
+
 
 // S-029 (1) warm-up: the first milliseconds of a game keep opaque pivot fades at 1 instead of the W3D screen-door dither.
 std::atomic<uint64_t> g_fadeWarmupUntilMs{ 0 };
@@ -1794,6 +1801,9 @@ void W3DInstancer::bind_palette_gpu()
 		if (PaletteRD.is_null())
 		{
 			PaletteRD.instantiate();
+			// its RenderingServer texture is made here, once: the Create op (render thread) then replaces that texture's content. Left to the first user, the
+			// materials (this thread) and the op could each make one, and the materials kept the empty one: models with no pose, never drawn
+			PaletteRD->get_rid();
 		}
 		if (!PaletteQueue)
 		{
@@ -1812,7 +1822,7 @@ void W3DInstancer::bind_palette_gpu()
 	// Compatibility has no RenderingDevice. ImageTexture::update stays on this thread.
 	release_palette_rd();
 	PaletteRD.unref();
-	PaletteTexture = ImageTexture::create_from_image(PaletteImage);
+	PaletteTexture = ImageTexture::create_from_image(imageForRenderThread(PaletteImage));
 	PaletteFullUpload = true;
 }
 
@@ -1828,7 +1838,7 @@ void W3DInstancer::upload_palette()
 		PaletteRD.unref();
 		if (PaletteImage.is_valid())
 		{
-			PaletteTexture = ImageTexture::create_from_image(PaletteImage);
+			PaletteTexture = ImageTexture::create_from_image(imageForRenderThread(PaletteImage));
 		}
 		LayoutDirty = true;
 	}
@@ -1978,7 +1988,7 @@ void W3DInstancer::upload_palette()
 	if (PaletteTexture.is_valid())
 	{
 		// Compatibility has no partial texture update. The image still holds every pose; this copies all of it.
-		PaletteTexture->update(PaletteImage);
+		PaletteTexture->update(imageForRenderThread(PaletteImage));
 		PaletteUploadFull = true;
 		PaletteRowsUploaded = PaletteHeight;
 	}
@@ -3260,7 +3270,7 @@ void W3DInstancer::update_now()
 		PaletteRD.unref();
 		if (PaletteImage.is_valid())
 		{
-			PaletteTexture = ImageTexture::create_from_image(PaletteImage);
+			PaletteTexture = ImageTexture::create_from_image(imageForRenderThread(PaletteImage));
 		}
 		LayoutDirty = true;
 		rebuild_layout();
@@ -3731,6 +3741,77 @@ Dictionary W3DInstancer::get_stats() const
 	s["palette_material_binds"] = PaletteMaterialBinds; // cumulative w3d_palette bindings: one per material and palette texture
 	s["shadow_buffer_writes"] = ShadowBufferWrites; // cumulative ShadowMM->set_buffer uploads
 	return s;
+}
+
+void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, ShaderWarmup &out)
+{
+	if (!Assets || !Materials)
+	{
+		return;
+	}
+	std::set<std::string> meshes, added; // done already: "mesh|texture swaps|form", "shader key|vertex layout"
+	auto add = [&](const W3DShaderKey &key, const ShaderWarmup::Layout &layout, bool castsShadow) {
+		if (!added.insert(key.Id() + "|" + std::to_string(layout.id())).second) return;
+		Ref<ShaderMaterial> material;
+		material.instantiate();
+		material->set_shader(Materials->Get_Shader(key));
+		out.add(material, layout, ShaderWarmup::MULTI_CUSTOM, castsShadow);
+	};
+	for (const ShaderWarmupModel &model : models)
+	{
+		const RenderObjPrototype *proto = Assets->Create_Render_Obj(model.name, nullptr);
+		if (!proto) continue;
+		const std::string form = "|" + Texture_Swap_Suffix(model.swaps) + "|" + (model.colored ? "c" : "") + (model.occluder ? "o" : "") + (model.placement ? "p" : "") + (model.selection ? "s" : "") + (model.buffPass ? "b" + std::to_string(model.buffPass) : "");
+		Materials->Set_Texture_Swaps(model.swaps);
+		Materials->Set_Buff_Pass(model.buffPass);
+		for (const RenderSubObject &sub : proto->SubObjects)
+		{
+			if (sub.Type != RenderSubObject::SUB_MESH || !sub.Mesh || !meshes.insert(AsciiStringUtil::lowered(sub.Name) + form).second) continue;
+			MeshRenderData data;
+			if (!Build_Mesh_Render_Data(*sub.Mesh, data, nullptr)) continue;
+			for (const MeshDrawSurface &surf : data.Surfaces)
+			{
+				if (surf.Kind == MATERIAL_CLASSIC && surf.State.NeverDraws) continue;
+				const int uv0 = surf.StageUVStream[0], uv1 = surf.StageUVStream[1];
+				ShaderWarmup::Layout layout; // the arrays build_mesh gives the surface
+				layout.normal = true;
+				layout.uv = uv0 >= 0 || uv1 >= 0;
+				layout.uv2 = uv1 >= 0 && uv0 >= 0 && uv1 != uv0;
+				layout.color = surf.HasDCG;
+				layout.tangent = !data.Tangent.empty() && data.Camera == MESH_CAMERA_NONE;
+				layout.custom = !data.Skin ? 0 : (data.DualBone ? 3 : 1);
+				const W3DShaderKey plain = Materials->Surface_Key(data, surf, *sub.Mesh, layout.uv2);
+				const bool opaque = plain.Blend == W3D_GODOT_BLEND_OPAQUE;
+				for (const bool baked : { false, true })
+				{
+					W3DShaderKey key = plain;
+					if (baked && (!model.colored || !key.HouseColor)) continue;
+					key.HouseColorBaked = baked;
+					add(key, layout, opaque);
+					if (model.selection && opaque)
+					{
+						W3DShaderKey selected = key;
+						selected.SelectionDecals = true;
+						add(selected, layout, true);
+					}
+					if (model.placement)
+					{
+						W3DShaderKey ghost = key;
+						ghost.AlphaOverride = true;
+						add(ghost, layout, false);
+					}
+					if (opaque && key.DepthWrite && !key.DepthTestDisabled) // as ensure_occlusion_passes
+					{
+						W3DShaderKey pass = key;
+						pass.OcclusionPass = model.occluder ? W3D_OCCLUSION_PASS_MARK : W3D_OCCLUSION_PASS_COLOR;
+						add(pass, layout, false);
+					}
+				}
+			}
+		}
+	}
+	Materials->Set_Buff_Pass(0);
+	Materials->Set_Texture_Swaps({});
 }
 
 Dictionary W3DInstancer::probe_shaders(const Vector3 &origin)
