@@ -161,6 +161,8 @@ struct OnlineMovies
 	}
 };
 
+std::string roomNow(const OnlineLobbyClient &client);
+
 // A deterministic hand-off: the lobby client queues HTTP but never performs I/O; every answer here
 // is a literal or synthesized response, delivered with fixed logical time (never a socket or sleep).
 struct OnlineFx
@@ -282,6 +284,8 @@ struct OnlineFx
 				client.deliver(r.id, 200, "{\"v\":1,\"games\":[],\"left\":[]}", "");
 			else if (r.path == "/v1/health") client.deliver(r.id, 200, "{\"relays\":[]}", "");
 			else if (r.path == "/v1/motd") client.deliver(r.id, 200, "{\"v\":1,\"motd\":null}", "");
+			else if (r.method == "GET" && client.inGame() && r.path.rfind("/v1/games/0000000000000001?since=", 0) == 0) // the room's poll: nothing new
+				client.deliver(r.id, 200, "{\"v\":1,\"game\":" + roomNow(client) + "}", "");
 			else
 			{
 				FAIL_CHECK("unexpected synthetic HTTP request: " << r.method << " " << r.path);
@@ -337,12 +341,33 @@ std::string viewOn(const std::string &map, int seq)
 	out.replace(out.find(known), known.size(), map);
 	return out;
 }
-// the lobby's slot requests, "<slot><state> " each; every one is answered with an unchanged room. `expected`: how many are waited for, then none may follow
+void closeSlot(std::string &room, const std::string &slot)
+{
+	const std::string open = "{\"slot\":" + slot + ",\"state\":\"open\"";
+	const std::size_t at = room.find(open);
+	if (at != std::string::npos)
+	{
+		room.replace(at, open.size(), "{\"slot\":" + slot + ",\"state\":\"closed\"");
+	}
+}
+// the room as the client has it: its map and closed slots
+std::string roomNow(const OnlineLobbyClient &client)
+{
+	std::string room = viewOn(client.gameInfo().mapName, (int)client.viewSeq());
+	for (int i = 0; i < MAX_SLOTS; ++i)
+	{
+		if (client.gameInfo().slots[i].state == SLOT_CLOSED)
+		{
+			closeSlot(room, std::to_string(i));
+		}
+	}
+	return room;
+}
+// the lobby's slot requests, "<slot><state> " each; the lobby closes the slots it is asked to close. `expected`: how many are waited for, then none may follow
 std::string slotRequests(OnlineFx &f, int expected)
 {
-	const std::string map = f.client.gameInfo().mapName;
-	std::string out;
-	int seq = 10, idle = 0;
+	std::string out, room = roomNow(f.client);
+	int idle = 0;
 	for (int i = 0; i < 64 && idle < 4; ++i)
 	{
 		f.client.update(100);
@@ -352,7 +377,7 @@ std::string slotRequests(OnlineFx &f, int expected)
 		{
 			if (r.path != "/v1/games/0000000000000001/slot")
 			{
-				f.client.deliver(r.id, 200, "{\"v\":1,\"game\":" + viewOn(map, seq) + "}", "");
+				f.client.deliver(r.id, 200, "{\"v\":1,\"game\":" + room + "}", "");
 				continue;
 			}
 			const auto value = [&](const std::string &key) {
@@ -362,7 +387,11 @@ std::string slotRequests(OnlineFx &f, int expected)
 				return v;
 			};
 			out += value("slot") + value("state") + " ";
-			f.client.deliver(r.id, 200, "{\"v\":1,\"game\":" + viewOn(map, seq) + "}", "");
+			if (value("state") == "closed")
+			{
+				closeSlot(room, value("slot"));
+			}
+			f.client.deliver(r.id, 200, "{\"v\":1,\"game\":" + room + "}", "");
 		}
 	}
 	CHECK(std::count(out.begin(), out.end(), ' ') == expected);
@@ -648,6 +677,8 @@ TEST_CASE("coverage1: an online room's slots follow its map once the lobby has t
 	f.client.deliver(second.id, 200, "{\"v\":1,\"game\":" + viewOn("maps/wide/wide.map", 3) + "}", "");
 	f.tick();
 	CHECK(slotRequests(f, 4) == "4closed 5closed 6closed 7closed ");
+	CHECK(f.client.gameInfo().slots[3].state == SLOT_OPEN);
+	CHECK(f.client.gameInfo().slots[4].state == SLOT_CLOSED);
 
 	// the row that is selected already changes nothing
 	f.screen->chooseMap("maps/wide/wide.map");
