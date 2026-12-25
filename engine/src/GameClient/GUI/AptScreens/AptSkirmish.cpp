@@ -1326,16 +1326,20 @@ void AptSkirmish::initChatGadget(const std::string &name, GameWindow *window)
 
 void AptSkirmish::refreshChatPlayers()
 {
-	if (!m_chatPlayers || !m_setup || !m_setup->network())
+	std::vector<std::u16string> names;
+	const bool lobby = lobbyChatPlayers(names);
+	if (!m_chatPlayers || !m_setup || (!lobby && !m_setup->network()))
 	{
 		return;
 	}
-	std::vector<std::u16string> names;
 	std::vector<PlatformKind> kinds; // lane PLATFORMICON-1: each player's system, shown as an icon before the name
 	std::vector<UnicodeString> notes; // lane ONLINEMENU-1: the second column (the online room's ping)
 	std::vector<Color> noteColors;
 	bool anyNote = false;
-	for (int slot = 0; slot < MAX_SLOTS; ++slot)
+	kinds.resize(names.size(), PlatformKind::None);
+	notes.resize(names.size());
+	noteColors.resize(names.size(), 0xFFFFFFFFu);
+	for (int slot = 0; !lobby && slot < MAX_SLOTS; ++slot)
 	{
 		const SkirmishGameSlot &s = m_setup->info().slots[slot];
 		if (s.isHuman())
@@ -2382,10 +2386,11 @@ void AptSkirmish::updateMapPreview()
 		windows().setAptText("APT:SelectStartPoint", u16ToUtf8(fetchOrMissing(m_env.gameText, "APT:SelectStartPoint")));
 		return;
 	}
+	const SkirmishGameInfo *game = previewGame();
 	const MapCacheEntry *map = nullptr;
 	for (const MapCacheEntry &m : m_setup->source().maps())
 	{
-		if (m.name == m_setup->info().mapName)
+		if (game && m.name == game->mapName)
 		{
 			map = &m;
 			break;
@@ -2855,10 +2860,11 @@ void AptSkirmish::updateMapStartSpots()
 	{
 		return;
 	}
+	const SkirmishGameInfo *game = previewGame();
 	const MapCacheEntry *map = nullptr;
 	for (const MapCacheEntry &m : m_setup->source().maps())
 	{
-		if (m.name == m_setup->info().mapName)
+		if (game && m.name == game->mapName)
 		{
 			map = &m;
 			break;
@@ -2890,11 +2896,14 @@ void AptSkirmish::updateMapStartSpots()
 	}
 	for (int i = 0; i < MAX_SLOTS; ++i)
 	{
-		const SkirmishGameSlot &s = m_setup->info().slots[i];
+		const SkirmishGameSlot &s = game->slots[i];
 		const int pos = s.startPos;
 		if (pos >= map->numPlayers)
 		{
-			m_setup->setSlotStartPos(i, -1);
+			if (game == &m_setup->info()) // not a game of the lobby's list
+			{
+				m_setup->setSlotStartPos(i, -1);
+			}
 			continue;
 		}
 		if (pos < 0 || s.playerTemplate <= PLAYERTEMPLATE_OBSERVER || pos >= MAX_SLOTS || !buttons[pos])
