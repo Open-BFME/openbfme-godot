@@ -213,6 +213,7 @@ TEST_CASE("user maps: the map cache adds the folder's maps, keeps a cached block
 	const std::string cache = cacheBlock(UserMapCache::keyOf(folder + "/Ford/Ford.map"), (std::uint32_t)ford.size(), 7, "$Cached:Ford") +
 		cacheBlock(hillKey, 1, 7, "$Old:Hill") +
 		cacheBlock(UserMapCache::keyOf(folder + "/Gone/Gone.map"), 1, 7, "$Gone") + cacheBlock("e:/elsewhere/x/x.map", 1, 7, "$Elsewhere") +
+		cacheBlock("userdata/maps/../x/x.map", 1, 7, "$Out") +
 		cacheBlock(UserMapCache::keyOf(folder + "/NoName/NoName.map"), 1, 7, "");
 	writeFile(tmp.path / "MapCache.ini", bytesOf(cache));
 
@@ -243,10 +244,11 @@ TEST_CASE("user maps: the map cache adds the folder's maps, keeps a cached block
 	CHECK(report.folder == folder);
 	CHECK(report.cached == 1);
 	CHECK(report.rebuilt == 1);
-	REQUIRE(report.problems.size() == 3);
+	REQUIRE(report.problems.size() == 4);
 	CHECK(report.problems[0] == folder + "/Stray.map: not in a folder of its own name (ZH loadUserMaps lists only <name>\\<name>.map)");
 	CHECK(report.problems[1] == UserMapCache::cacheFile(folder) + ": e:/elsewhere/x/x.map is not in the user maps folder (not listed)");
-	CHECK(report.problems[2].rfind(folder + "/Broken/Broken.map: ", 0) == 0);
+	CHECK(report.problems[2] == UserMapCache::cacheFile(folder) + ": userdata/maps/../x/x.map is not in the user maps folder (not listed)");
+	CHECK(report.problems[3].rfind(folder + "/Broken/Broken.map: ", 0) == 0);
 
 	// a MapCache.ini that does not parse is named; every map is then read from its file
 	writeFile(tmp.path / "MapCache.ini", bytesOf("not a block\n"));
@@ -295,6 +297,11 @@ TEST_CASE("user maps: a user map is named by its portable path, never by its pla
 	CHECK(UserMapCache::portableKeyOf("D:\\Some Data\\Maps", "d:/some data/maps/My Map/My Map.map") == "userdata/maps/my map/my map.map");
 	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps/", "/data/leaf/Maps/Pack/Deep/Deep.map") == "userdata/maps/pack/deep/deep.map");
 	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", "UserData\\Maps\\My Map\\My Map.map") == "userdata/maps/my map/my map.map"); // already portable
+	for (const char *none : { "userdata/maps/", "userdata/maps/../x/x.map", "UserData\\Maps\\a\\..\\..\\x.map", "userdata/maps/./x.map", "userdata/maps/d:/x/x.map" })
+	{
+		CAPTURE(none);
+		CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", none).empty());
+	}
 	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", "/data/leaf/MapsAside/x/x.map").empty());
 	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", "/data/leaf/Maps/").empty());
 	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", "maps/a/a.map").empty());

@@ -61,7 +61,11 @@ std::string portableKeyOf(const std::string &folder, const std::string &path)
 	const std::string key = keyOf(path);
 	if (key.compare(0, portable.size(), portable) == 0)
 	{
-		return key;
+		// a MapCache.ini may say anything here: nothing below the folder, or a step out of it, names no user map (ArchiveFileSystem::findLocalFile)
+		const std::string rest = "/" + key.substr(portable.size()) + "/";
+		return rest == "//" || rest.find("/../") != std::string::npos || rest.find("/./") != std::string::npos || rest.find(':') != std::string::npos
+			? std::string()
+			: key;
 	}
 	std::string under = keyOf(folder);
 	while (!under.empty() && under.back() == '/')
