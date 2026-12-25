@@ -102,6 +102,8 @@ public:
 	// lane SPELL-4: the BuffNugget's buffs (GameClient/BuffDraw.h): the template's W3DBuffDraw model on the object's drawable
 	bool turnOnBuff(const FXObject &obj, int type, const std::string &thingTemplate, int lifeFrames) override;
 	bool turnOffBuff(const FXObject &obj, int type) override;
+	// every model the FXLists' BuffNuggets can show, once each, for the load; a template turnOnBuff would refuse is left out (it reports it at its use)
+	std::vector<std::string> buffModelNames();
 	// lane FX-4: the ViewShake calls the effects made (W3DView::shake RW 0x486D86 with the client stream's angle), for the view: the HUD takes them before its
 	// camera's client frame (TacticalCamera::shake). Bounded: without a view taking them, the oldest are dropped
 	struct ViewShake
@@ -199,6 +201,15 @@ private:
 	Stats m_stats;
 	std::map<DrawableID, Attached> m_attached;
 	std::map<std::pair<ObjectID, std::uint32_t>, FXParticleSystem::ParticleSystemID> m_transitionSystems; // lane FX-4: (object, slot) -> system; looked up only
+	// per drawable id: its entry of m_attached, how many of m_frameEvents it has, and updateAttachedSystems' finding that nothing of it can change now
+	struct AttachedSlot
+	{
+		Attached *attached = nullptr;
+		std::uint32_t frameEvents = 0;
+		bool quiet = false;
+	};
+	std::vector<AttachedSlot> m_attachedSlots;
+	unsigned long long m_attachedLive = 0; ///< the systems of all of m_attached
 	FrameEventMap m_frameEvents; // looked up only (and pruned), never ordered by pointer
 	W3DDrawFrame m_eventFrame;   // lane PERF-3: frameEvents' frame of the entry (its storage reused)
 	std::vector<const void *> m_states; // lane PERF-3: updateAttachedSystems' states of the drawable (its storage reused)

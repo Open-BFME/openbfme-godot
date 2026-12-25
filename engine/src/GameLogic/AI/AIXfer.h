@@ -11,6 +11,7 @@
 #include "Common/Xfer.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
+#include "GameLogic/ObjectTypes.h"
 
 #include <cstdint>
 #include <map>
@@ -284,7 +285,7 @@ inline void issued(std::uint32_t id, const char *what)
 	{
 		id = t_issuedIdLimit;
 	}
-	if (id != 0 && t_issuedIdLimit != 0 && id >= t_issuedIdLimit)
+	if (id != 0 && t_issuedIdLimit != 0 && id >= t_issuedIdLimit && !isTreeObjectID(id))
 	{
 		throw XferException(std::string(what) + " " + std::to_string(id) + " is an object id the game has not issued (the next is " +
 			std::to_string(t_issuedIdLimit) + ")");

@@ -421,7 +421,7 @@ bool NetPacket::readGameInfo(NetByteReader &r, SkirmishGameInfo &g, std::string 
 	{
 		SkirmishGameSlot &s = g.slots[i];
 		const std::int32_t state = i == 0 && !extended ? firstState : r.i32();
-		if (state < SLOT_OPEN || state > SLOT_PLAYER)
+		if (state < SLOT_OPEN || state >= SLOT_STATE_COUNT)
 		{
 			return failWith(error, "GameInfo slot state " + std::to_string(state));
 		}

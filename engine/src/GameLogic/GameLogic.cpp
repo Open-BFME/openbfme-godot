@@ -359,27 +359,52 @@ void GameLogic::unlinkObject(Object *obj)
 
 Object *GameLogic::findObjectByID(ObjectID id) const
 {
+	if (isTreeObjectID(id))
+	{
+		return m_treeObjects[(size_t)(id - kFirstTreeObjectID)];
+	}
 	return id < m_objectsById.size() ? m_objectsById[id] : nullptr;
 }
 
 void GameLogic::friend_addObjectToLookup(Object *obj)
 {
-	if (obj->getID() >= m_objectsById.size())
+	const ObjectID id = obj->getID();
+	if (isTreeObjectID(id))
 	{
-		m_objectsById.resize((size_t)obj->getID() + 1 + (m_objectsById.size() >> 1), nullptr);
+		Object *&slot = m_treeObjects[(size_t)(id - kFirstTreeObjectID)];
+		if (slot != nullptr && slot != obj)
+		{
+			throw std::logic_error("GameLogic: object id " + std::to_string(id) + " is already in use");
+		}
+		slot = obj;
+		return;
 	}
-	if (m_objectsById[obj->getID()] != nullptr && m_objectsById[obj->getID()] != obj)
+	if (id >= m_objectsById.size())
 	{
-		throw std::logic_error("GameLogic: object id " + std::to_string(obj->getID()) + " is already in use");
+		m_objectsById.resize((size_t)id + 1 + (m_objectsById.size() >> 1), nullptr);
 	}
-	m_objectsById[obj->getID()] = obj;
+	if (m_objectsById[id] != nullptr && m_objectsById[id] != obj)
+	{
+		throw std::logic_error("GameLogic: object id " + std::to_string(id) + " is already in use");
+	}
+	m_objectsById[id] = obj;
 }
 
 void GameLogic::friend_removeObjectFromLookup(Object *obj)
 {
-	if (obj->getID() < m_objectsById.size() && m_objectsById[obj->getID()] == obj)
+	const ObjectID id = obj->getID();
+	if (isTreeObjectID(id))
 	{
-		m_objectsById[obj->getID()] = nullptr;
+		Object *&slot = m_treeObjects[(size_t)(id - kFirstTreeObjectID)];
+		if (slot == obj)
+		{
+			slot = nullptr;
+		}
+		return;
+	}
+	if (id < m_objectsById.size() && m_objectsById[id] == obj)
+	{
+		m_objectsById[id] = nullptr;
 	}
 }
 
@@ -648,6 +673,7 @@ void GameLogic::update(int phase)
 		m_dot->update(); // RW 0x62E8C9 .. 0x62E8CF: GameLogic + 0x174, the DOTManager (lane DECOMP-1)
 		m_invisibility->update(); // RW 0x62E8D4 .. 0x62E8DA: GameLogic + 0x178, the last of that row, before the command list (lane STEALTH-1)
 		runRow(ROW_COMMAND_LIST);
+		m_skirmishAI->commanders().update(); // OpenBFME (Commander v2): their orders come after the players' commands
 		runRow(ROW_DRAWABLE_CALLBACK);
 	}
 	if (phase == 2)
@@ -1021,10 +1047,7 @@ void GameLogic::processDestroyList()
 		}
 		// the pathfinder's map removal (RW 0x6E85FB): not ported (PATH-1 hooks in through the object's modules)
 		unlinkObject(obj);
-		if (obj->getID() < m_objectsById.size())
-		{
-			m_objectsById[obj->getID()] = nullptr;
-		}
+		friend_removeObjectFromLookup(obj);
 		delete obj;
 		++m_destroyedTotal;
 	}
@@ -1108,6 +1131,7 @@ void GameLogic::reset()
 	m_weaponStatusPooledFrames = 0;
 	m_objectsToDestroy.clear();
 	m_objectsById.clear();
+	m_treeObjects.fill(nullptr);
 	m_templateInfo.clear();
 	m_crushInfo.clear();
 	m_crushById.clear();

@@ -168,8 +168,8 @@ TEST_CASE("mp2 retail: Load Replay shows SaveLoad.apt's replay page: the files i
 	}
 	// The host's profile refusal uses the same modal as a refused saved game, without leaving the replay list (DEVPORT-7); its Ok reveals Load, and
 	// the next row chosen and Load pressed through the real list and button load that file.
-	screen->loadRefused("old", "Replay profile: Uber. Current profile: Faithful.");
-	CHECK(screen->boxText() == u"Replay profile: Uber.\nCurrent profile: Faithful.");
+	screen->loadRefused("old", "Replay mode: Enhanced. Current mode: Original.");
+	CHECK(screen->boxText() == u"Replay mode: Enhanced.\nCurrent mode: Original.");
 	CHECK_FALSE(games->winGetEnabled());
 	fx.tick(20);
 	const int boxLevel = fx.wm->findAptMovieIndex("GuiFX.apt");

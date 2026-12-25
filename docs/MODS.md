@@ -168,6 +168,38 @@ names them.
   MODUI-1), and `tools/mod/test_modui1_shell_screens.py` walks the menus of each package that ships its own Apt movies (Skirmish with its
   lobby, Options, LAN, Online, Replays, Load, Create-a-Hero) and fails on any screen 2.01 shows but the mod's does not.
 
+## OpenBFME presentation mods
+
+Open **Mods → OpenBFME mods** in the launcher or **Options → Graphics → Christmas mode** in the game.
+Changes take effect after restarting the game. The launcher rereads the selection when you open Mods or return
+to the launcher. Scripts run with your permissions. Install only mods you trust.
+
+The game and launcher share `user://openbfme-mods/enabled.txt`, one ID per line. An empty file turns everything off.
+For one run, `--openbfme-mod=<id>` adds an ID and `--no-openbfme-mods` overrides every selection. The older
+`--godot-mod=<id>` spelling also takes IDs. A path cannot enable a mod.
+
+Place a mod under `user://openbfme-mods/<folder>/` with a manifest named `openbfme-mod.json`.
+Use a unique lowercase ID with letters, digits, underscores or hyphens, starting with a letter or digit.
+The ID in the manifest controls selection. Built-in IDs such as `christmas` are reserved.
+If two mods claim the same ID, neither loads. Symbolic links are refused.
+
+```json
+{
+  "format": "openbfme.mod 1",
+  "id": "winter_banners",
+  "scope": "presentation",
+  "editions": ["rotwk", "bfme2"],
+  "entry": "banners.gd",
+  "model_pack": true
+}
+```
+
+List each supported edition explicitly (`rotwk`, `bfme2` or `bfme1`). Use a relative path to a GDScript
+that extends Node and can start without arguments. The optional boolean `model_pack` adds
+`user://openbfme-mod-packs/<id>` at startup. Only the mod's own switch controls that folder and its contents.
+See [Middle-earth Christmas](../godot/openbfme-mods/christmas/README.md) for the launcher's download, local builds, edition checks,
+migration from the standalone pack and a mixed multiplayer test.
+
 ## Asset packs: drag-and-drop HD models and textures
 
 An asset pack is a folder of replacement art. Drop it into the `asset-packs` folder of OpenBFME's user data folder (one subfolder per pack),
@@ -184,8 +216,8 @@ button. `--asset-packs`, `--asset-pack-on=<name>` and `--asset-pack-off=<name>` 
   says why ("RELEASE asset packs: ... does not fit ..."), so the game's own model is drawn and the rest of the pack still loads. A pack
   file that is not a W3D file at all stops the start.
 - **Which file wins.** The base game, then `--mod-install`, then `-mod`, then the asset packs. A pack draws over a mod's file of the same
-  name too, and is checked against the mod's model. Packs load in folder-name order, then the `--asset-pack` ones, and the later pack
-  wins. One pack holding two files for the same asset is an error that names both.
+  name too, and is checked against the mod's model. Ordinary packs load in folder-name order, then presentation mods' packs in activation order,
+  then the `--asset-pack` ones. The later pack wins. One pack holding two files for the same asset is an error that names both.
 - **Online is permissive (lane SDK-1c, the owner's choice, 2026-10-27).** Every game uses your packs, LAN and online too, and other
   players may use different packs or none. Packs only change what is drawn: the simulation never reads them, so players with different
   packs stay in lockstep. There is no allowlist and no review: the only files left out are the ones that would break the game itself, a
