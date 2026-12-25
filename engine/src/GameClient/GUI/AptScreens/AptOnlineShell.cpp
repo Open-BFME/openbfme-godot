@@ -2559,7 +2559,7 @@ void AptOnlineShell::update()
 			m_state = 2;
 			break;
 		}
-		// the host's slot 0, every other slot open (as the LAN lobby's host start)
+		// the host's slot 0, the other slots as the map has starts (as the LAN lobby's host start)
 		SkirmishGameInfo info = model->info();
 		if (!m_ownMap.empty())
 		{
@@ -2570,10 +2570,9 @@ void AptOnlineShell::update()
 		info.slots[0].state = SLOT_PLAYER;
 		for (int s = 1; s < MAX_SLOTS; ++s)
 		{
-			info.slots[s] = SkirmishGameSlot();
-			// ONLINE16-FIX: the map's start count closes the rest; ONLINEMENU-1: a challenge room is the two players' own
-			info.slots[s].state = s >= info.mapStartCount || (!m_challengeTarget.empty() && s > 1) ? SLOT_CLOSED : SLOT_OPEN;
+			info.slots[s] = SkirmishGameSlot(); // closed
 		}
+		model->adjustSlotsForMap(info, m_challengeTarget.empty() ? MAX_SLOTS : 2); // ONLINEMENU-1: a challenge room is the two players' own
 		m_client->createGame(name, password, info, 0);
 		m_state = 5;
 		break;
@@ -2631,6 +2630,11 @@ WindowMsgHandledType AptOnlineShell::gadgetMessage(GameWindow *from, std::uint32
 bool AptOnlineShell::cheatModeOffered() const
 {
 	return !m_client || !m_client->privateRoom();
+}
+
+int AptOnlineShell::lobbyPlayerLimit() const
+{
+	return m_client && m_client->privateRoom() ? 2 : MAX_SLOTS;
 }
 
 void AptOnlineShell::lobbyChanged()

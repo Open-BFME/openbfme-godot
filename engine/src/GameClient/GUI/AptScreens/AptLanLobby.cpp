@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <iterator>
 #include <set>
 
 namespace
@@ -600,8 +601,9 @@ void AptLanLobby::fillGamesList()
 		{
 			map.resize(map.size() - 4);
 		}
-		// lane P16: the count is the game's own slots (the map's start count, capped at the record capacity)
-		const std::string players = std::to_string(occupied) + "/" + std::to_string(std::min(g.info.mapStartCount, MAX_SLOTS));
+		// GameInfo::getNumOpenOrOccupiedSlots (RW 0x801360, BFME2 0x7FF987): the slots that are not closed
+		const auto usable = std::count_if(std::begin(g.info.slots), std::end(g.info.slots), [](const SkirmishGameSlot &s) { return s.state == SLOT_OPEN || s.isOccupied(); });
+		const std::string players = std::to_string(occupied) + "/" + std::to_string(usable);
 		const std::string status = g.inProgress ? "in progress" : "";
 		const Color c = 0xFFFFFFFFu;
 		// lane UBERJOIN-1: the game's performance mode (carried by the announced GameInfo's simulation profile), tagged as the online list does
@@ -804,13 +806,18 @@ void AptLanLobby::update()
 	case 2:
 		if (m_lan && !m_lan->currentGame())
 		{
-			// RW 0x849160 .. 0x84919B: TheLAN->RequestGameCreate; the host's slot 0, every other slot open (ZH LanGameOptionsMenu's host start).
-			// lane P16: the map's slots only (a slot past the map's starts does not exist)
-			SkirmishGameInfo info = setupModel() ? setupModel()->info() : SkirmishGameInfo();
-			for (int s = 1; s < info.mapStartCount; ++s)
+			// RW 0x849160 .. 0x84919B: TheLAN->RequestGameCreate; the host's slot 0, the other slots as the map has starts (BFME2 decomp AptLanLobby.cpp:
+			// the new game's setMap, then adjustSlotsForMap)
+			const SkirmishGameSetup *model = setupModel();
+			SkirmishGameInfo info = model ? model->info() : SkirmishGameInfo();
+			info.slots[0].state = SLOT_PLAYER;
+			for (int s = 1; s < MAX_SLOTS; ++s)
 			{
-				info.slots[s] = SkirmishGameSlot();
-				info.slots[s].state = s < info.mapStartCount ? SLOT_OPEN : SLOT_CLOSED;
+				info.slots[s] = SkirmishGameSlot(); // closed
+			}
+			if (model)
+			{
+				model->adjustSlotsForMap(info);
 			}
 			m_lan->requestGameCreate(info);
 		}

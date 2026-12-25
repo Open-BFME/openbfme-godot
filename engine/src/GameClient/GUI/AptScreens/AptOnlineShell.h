@@ -194,6 +194,7 @@ protected:
 	void runInit() override; // lane ONLINEUX-1: the shell shown again after a screen covered it (Options)
 	WindowMsgHandledType gadgetMessage(GameWindow *from, std::uint32_t msg, WindowMsgData data1, WindowMsgData data2) override;
 	void lobbyChanged() override;
+	int lobbyPlayerLimit() const override; ///< ONLINEMENU-1: a challenge room is the two players' own
 	bool lobbyEditable(int slot) const override;
 	void onReadyPress(const std::string &argument) override;
 	// lane ONLINEMENU-1: the lobby carries each player's Create-a-Hero record (was locked: ONLINE-5, S-4076), so the Hero combo works as the LAN one does

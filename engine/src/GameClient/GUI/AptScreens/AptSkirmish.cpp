@@ -3203,6 +3203,10 @@ void AptSkirmish::onMapListSelected(int row)
 		windows().note("map-unknown", key);
 		return;
 	}
+	if (m_setup->network())
+	{
+		m_setup->adjustSlotsForMap(lobbyPlayerLimit()); // RW 0x847BC4 / 0x9AA3D3: the host's slots follow the map's starts
+	}
 	refreshAll();
 	updateMapPreview();
 	if (m_env.fileSystem && isBfme1Data(*m_env.fileSystem))

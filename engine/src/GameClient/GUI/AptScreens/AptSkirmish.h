@@ -200,6 +200,7 @@ protected:
 	AptSkirmish(WindowManager &windows, Shell &shell, ShellEnvironment &environment, const char *filename, const char *codePrefix, bool lan);
 	// after the local player changed a slot or the map through the gadgets (the LAN lobby sends it on)
 	virtual void lobbyChanged() {}
+	virtual int lobbyPlayerLimit() const { return MAX_SLOTS; } ///< a network host's map change opens slots up to this many players
 	// may the local player change the slot's combos (-1: the map); a slot it may not is shown disabled
 	virtual bool lobbyEditable(int slot) const
 	{
