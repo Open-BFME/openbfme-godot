@@ -17,7 +17,7 @@
 //
 // CLIENT presentation: the scripts read the logic (objects, model conditions, players) and Eva, keep their own flags / counters / timers and drive the
 // audio manager's music; they write no logic state, and their random draws come from the audio stream (retail runs them inside the logic script
-// engine, where SET_RANDOM_MSEC_TIMER draws GameLogicRandomValue: stop S-711). The music stack semantics of the MUSIC_SCRIPT_* actions (play / push
+// engine, where SET_RANDOM_MSEC_TIMER draws GameLogicRandomValue; ScriptEngine makes those draws for the logic: stop S-711). The music stack semantics of the MUSIC_SCRIPT_* actions (play / push
 // atop / pop, play N times then set a flag) are read from the action templates' UI strings, the audio manager's request types AR_PushMusic /
 // AR_PopMusic (RW 0x4A813E) are not decoded: stop S-710.
 

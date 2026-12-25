@@ -73,7 +73,7 @@ const char16_t *const kNoMotd = u"The lobby has no message of the day.";
 const char16_t *const kNoRelayTitle = u"Online";
 const char16_t *const kNoRelay = u"Online games can't start yet: no relay server is available.";
 const char16_t *const kRejoinTitle = u"Rejoin";
-const char16_t *const kModeTitle = u"Performance mode"; // lane UBERJOIN-1
+const char16_t *const kModeTitle = u"Game mode"; // lane UBERJOIN-1
 const char16_t *const kOnlineTitle = u"Online";          // lane ONLINEUX-1: the title of the screens' own messages (GUI:GSErrorTitle is empty in RotWK)
 constexpr size_t kWrap = 58;                              // lane ONLINEUX-1: the characters of a box line (the box's text field squeezes one long line)
 } // namespace
@@ -798,6 +798,10 @@ std::u16string AptOnlineShell::playerMessage(const std::string &request, const s
 		return u"You can't join this game: it was made with a different OpenBFME version or different game files. Both players need the same "
 			   u"OpenBFME version and unmodified RotWK 2.01 files.";
 	}
+	if (code == "mode")
+	{
+		return u"This game runs the other game mode (Original or Enhanced). Change it in Options > Mode, then join again.";
+	}
 	if (code == "password")
 	{
 		return text("GUI:JoinFailedBadPassword");
@@ -1514,7 +1518,7 @@ void AptOnlineShell::fillGamesList()
 		std::u16string label = g.state == "rejoin" ? g.name + u"  - REJOIN" : g.state == "watch" ? g.name + u"  - WATCH" : g.name;
 		if (g.mode == SimulationProfile::Uber)
 		{
-			label += u"  - UBER"; // lane UBERJOIN-1: the game's performance mode, in the style of the REJOIN / WATCH tags (a Normal game has no tag)
+			label += u"  - ENHANCED"; // lane UBERJOIN-1: the game's performance mode, in the style of the REJOIN / WATCH tags (an Original game has no tag)
 		}
 		if (g.cheatMode)
 		{
@@ -1735,7 +1739,7 @@ bool AptOnlineShell::modeAllows(SimulationProfile gameMode, std::function<void()
 		std::string why;
 		if (!switchMode(gameMode, &why))
 		{
-			const std::u16string text = u"The performance mode could not be switched: " + std::u16string(why.begin(), why.end());
+			const std::u16string text = u"The game mode could not be switched: " + std::u16string(why.begin(), why.end());
 			showBox(kModeTitle, text, "mode-switch-failed|" + narrow(text));
 			m_state = 1;
 			return;
@@ -1750,7 +1754,7 @@ bool AptOnlineShell::switchMode(SimulationProfile mode, std::string *why)
 	ProfileSwitch *ps = environment().profileSwitch;
 	if (!ps || !ps->complete())
 	{
-		*why = "this build cannot switch the performance mode";
+		*why = "this build cannot switch the game mode";
 		return false;
 	}
 	if (!ps->request(mode, why))
@@ -1911,7 +1915,7 @@ void AptOnlineShell::enterSetup(bool host)
 	syncModel();
 	if (m_client && m_client->gameMode() == SimulationProfile::Uber)
 	{
-		systemChat(u"This room uses Uber performance mode."); // lane UBERJOIN-1: the room's mode (a Normal room says nothing)
+		systemChat(u"This room uses Enhanced mode."); // lane UBERJOIN-1: the room's mode (an Original room says nothing)
 	}
 	if (host)
 	{

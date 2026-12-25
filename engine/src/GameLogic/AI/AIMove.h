@@ -112,8 +112,9 @@ public:
 	// ---- lane MODULES-3 ----
 	// the position of the repulsor `id` (false, `out` unchanged, when it is gone)
 	virtual bool repulsorPosition(PathfindObjectID id, Coord3D &out) { (void)id; (void)out; return false; }
-	// the safe path's radius (RW 0x668E94: vision range + AIData RepulsedDistance + Object + 0x1AC)
+	// the safe path's radius (RW 0x668E94: vision range + AIData RepulsedDistance + (int) Object + 0x1AC) and, after the search, RW 0x668FD1: + 0x1AC = 0
 	virtual float safePathRadius() { return 0.0f; }
+	virtual void safePathSearched() {}
 	// ---- lane AUDIO-3 ----
 	// AIInternalMoveToState's move sounds, fire-and-forget audio (nothing comes back into the logic): startMoveSound RW 0x748C0B at the end of a successful
 	// onEnter that moves more than 2.5 (RW 0x74E06F); stopMoveSound removes the kept loop (onEnter's start RW 0x74DAE4, onExit RW 0x748E06). Default: nothing

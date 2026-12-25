@@ -179,16 +179,21 @@ class PartitionManager;
 class PartitionHits
 {
 public:
-	PartitionHits(const PartitionManager &owner, std::vector<PartitionHit> &&hits)
+	using Pool = std::vector<std::vector<PartitionHit>>;
+	// `pool`: the buffer pool the hits go back to (lane UBER-U2A: the manager's, or a PartitionManager::ThreadQueries scope's)
+	PartitionHits(const PartitionManager &owner, Pool &pool, std::vector<PartitionHit> &&hits)
 		: m_owner(&owner)
+		, m_pool(&pool)
 		, m_hits(std::move(hits))
 	{
 	}
 	PartitionHits(PartitionHits &&other) noexcept
 		: m_owner(other.m_owner)
+		, m_pool(other.m_pool)
 		, m_hits(std::move(other.m_hits))
 	{
 		other.m_owner = nullptr;
+		other.m_pool = nullptr;
 	}
 	PartitionHits(const PartitionHits &) = delete;
 	PartitionHits &operator=(const PartitionHits &) = delete;
@@ -204,6 +209,7 @@ public:
 
 private:
 	const PartitionManager *m_owner;
+	Pool *m_pool;
 	std::vector<PartitionHit> m_hits;
 };
 
@@ -292,6 +298,32 @@ public:
 	// the object's GeometryInfo + 0x10 / + 0x14 / + 0x20: its template's, or (lane MODCOMPAT-MOD1) its own once it changed a shape flag (Object::geometryShapes)
 	const Geometry &geometryOf(const Object &obj) const;
 
+	// ---- lane UBER-U2A (issue #624, docs/UBER.md U2 "Snapshot queries": the partition manager's per-thread hit buffers; not retail, every profile) ----
+	// Queries asked from job pool chunks (JobSystem.h). A chunk that asks this manager opens a ThreadQueries scope on its thread first: the scope holds that
+	// thread's hit buffers and getClosestObject's search heap, so queries on several threads share no scratch, and the hits each returns are the ones the
+	// same query returns on the main thread (the walk, the distances and the sort are unchanged). The manager's caches (the entries' geometry, the template
+	// geometry map, the geometry of objects out of the partition) are filled on use: prepareParallelQueries fills every entry's before the parallel
+	// phase, and a query in a scope that would still have to fill one throws std::logic_error naming the object (a race refused, never run). The state
+	// queried must not change while scopes are open (the phase-start state), the filters must be safe to call from several threads, and the hits a
+	// scope's queries return must be destroyed before the scope. Without a scope a query uses the manager's own scratch, as before.
+	class ThreadQueries
+	{
+	public:
+		explicit ThreadQueries(const PartitionManager &manager);
+		~ThreadQueries();
+		ThreadQueries(const ThreadQueries &) = delete;
+		ThreadQueries &operator=(const ThreadQueries &) = delete;
+
+	private:
+		friend class PartitionManager;
+		const PartitionManager &m_manager;
+		ThreadQueries *m_outer; ///< the scope this thread had open before (another manager's, a test's nested one)
+		PartitionHits::Pool m_hitPool;
+		std::vector<SearchNode> m_searchHeap;
+	};
+	// serial, before the queries of a parallel phase: every entry's geometry is made current (what a query would fill on first use)
+	void prepareParallelQueries() const;
+
 	// lane PORT-37 (issue fork issue 122): RW 0xA3C4E0's per-entry test for one object the caller already holds — radius damage walks the object list itself (S-321) and
 	// needs the distance of table RW 0xDBDAF8 without a query. `radius` is squared under x87 PC24 like the query does (RW 0xA3C4E0), and only "greater" rejects
 	// (RW 0xA3A8AB: a NaN passes), so an object the query would not return is never accepted here and the other way round
@@ -312,9 +344,18 @@ private:
 	void insert(Entry &e);
 	void remove(Entry &e);
 	void clearTrees();
+	// lane UBER-U2A: the range walk's per-query choices (before, the manager's m_walkPreReject / m_walkPreFilter: one walk at a time per manager)
+	struct WalkOptions
+	{
+		bool preReject = true;               ///< off when the query rectangle is the whole grid (every candidate is near: the bound would only cost)
+		PartitionFilter *preFilter = nullptr; ///< lane UBER-3W: this range walk's beforeDistance filter (iterateObjectsInRange), else null
+	};
 	void walk(const Node *node, std::uint32_t childNodes, int x0, int y0, int x1, int y1, int nodeX, int nodeY, int size, const Coord3D *center,
-	          const PartitionRegion *region, double radiusSqr, DistanceCalculationType type, const PartitionFilterList &filters,
+	          const PartitionRegion *region, double radiusSqr, DistanceCalculationType type, const PartitionFilterList &filters, const WalkOptions &options,
 	          std::vector<PartitionHit> &out) const;
+	// lane UBER-U2A: the ThreadQueries scope this thread has open on this manager (null: the manager's own scratch)
+	ThreadQueries *threadScope() const;
+	PartitionHits::Pool &hitPool() const;
 	double distance(DistanceCalculationType type, const Coord3D &center, const Entry &e, float radiusSqr) const;
 	std::uint32_t layerMask(const PartitionFilterList &filters) const;
 	bool allowed(Object &obj, const PartitionFilterList &filters) const;
@@ -324,9 +365,9 @@ private:
 	const Geometry &entryGeometry(const Entry &e) const;
 	bool entryGeometryCurrent(const Entry &e) const; ///< entryGeometry would fill nothing (its own copy, or its template's, is current)
 	const Geometry &templateGeometryOf(const ThingTemplate *key) const;
-	std::vector<PartitionHit> takeBuffer() const;
+	std::vector<PartitionHit> takeBuffer(PartitionHits::Pool &pool) const;
 	friend class PartitionHits;
-	void recycle(std::vector<PartitionHit> &&hits) const;
+	void recycle(PartitionHits::Pool &pool, std::vector<PartitionHit> &&hits) const;
 
 	GameLogic &m_logic;
 	float m_loX = 0.0f, m_loY = 0.0f, m_hiX = 0.0f, m_hiY = 0.0f;
@@ -345,7 +386,7 @@ private:
 		Geometry g;
 	};
 	mutable std::unordered_map<ObjectID, OwnGeometry> m_ownGeometry; ///< lane MODCOMPAT-MOD1: geometryOf an object with own flags out of the partition (looked up only)
-	mutable std::vector<std::vector<PartitionHit>> m_hitPool;              ///< the buffers of finished queries (PartitionHits)
+	mutable PartitionHits::Pool m_hitPool;                                 ///< the buffers of finished queries (PartitionHits) on the main thread
 	mutable std::vector<SearchNode> m_searchHeap;                          ///< getClosestObject's heap storage, kept between calls (lane UBER-2A)
 	bool m_preReject = true;
 	// lane SAVE-4c: the state a load read, until its post-process builds it (PartitionManager.cpp)
@@ -370,8 +411,6 @@ private:
 		std::vector<SavedNode> nodes;    ///< the nodes holding or leading to entries, in index order
 	};
 	std::unique_ptr<PendingLoad> m_pendingLoad;
-	mutable bool m_walkPreReject = true; ///< this walk's: off when the query rectangle is the whole grid (every candidate is near: the bound would only cost)
-	mutable PartitionFilter *m_walkPreFilter = nullptr; ///< lane UBER-3W: this range walk's beforeDistance filter (iterateObjectsInRange), else null
 	int m_mineBit = -1;
 	std::vector<Entry *> m_dirtyScan;        ///< update()'s scratch: the dirty list in order
 	std::vector<std::uint8_t> m_dirtyMoved;  ///< and whether each entry moved (tested on the job pool)

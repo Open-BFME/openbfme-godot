@@ -1,0 +1,4 @@
+list(APPEND OPENBFME_CLIENT_SOURCES
+  src/GameClient/ModelConditionAudioLoopClientBehavior.cpp
+)
+openbfme_logic_module(ModelConditionAudioLoopClientBehavior GameClient/ModelConditionAudioLoopClientBehavior.h)

@@ -71,11 +71,16 @@ static func _regex_escape(s: String) -> String:
 
 
 ## The game folders the game will use or offer: {found: bool, rotwk, bfme2, source: "env" | "config" | "downloaded" | ""}. found only
-## when both folders exist. The first complete source wins, in the game's order (InstallLocator::configured reads the environment, then
-## the config; discover() offers the downloaded folders first).
+## when both folders exist. The first complete source wins, in the game's order (InstallLocator::configured reads each folder from the
+## environment, then from the config; discover() offers the downloaded folders first).
 static func game_folders(user_dir: String = GameOptions.game_user_dir()) -> Dictionary:
-	var sources := [["env", {"ROTWK_INSTALL": OS.get_environment("ROTWK_INSTALL"), "BFME2_INSTALL": OS.get_environment("BFME2_INSTALL")}],
-		["config", read_cfg(user_dir.path_join(CONFIG))], ["downloaded", read_cfg(user_dir.path_join(MARKER))]]
+	var chosen := read_cfg(user_dir.path_join(CONFIG))
+	var from := "config"
+	for key in ["ROTWK_INSTALL", "BFME2_INSTALL"]:
+		if OS.get_environment(key) != "":
+			chosen[key] = OS.get_environment(key)
+			from = "env"
+	var sources := [[from, chosen], ["downloaded", read_cfg(user_dir.path_join(MARKER))]]
 	for s in sources:
 		var d: Dictionary = s[1]
 		var r: String = d.get("ROTWK_INSTALL", "")

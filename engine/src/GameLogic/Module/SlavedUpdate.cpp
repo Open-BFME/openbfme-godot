@@ -32,7 +32,7 @@ const char *const kStop =
 	"[S-1426] SlavedUpdate (lane MOD-4): onEnslave / onSlaverDie (RW 0x8A510B / 0x8A51B9), DieOnMastersDeath, the team follow, AttackRange (RW 0x8A5319), "
 	"GuardMaxRange, GuardWanderRange and LeashRange (RW 0x8A5D00 / 0x8A567E) run; INFERENCE / not ported: the repair path (RW 0x8A5B75 / 0x8A58FA, no retail "
 	"object repairs), the scout path (the slaver's path end, AI + 0x140), AI command 15 as COMBAT-1's attack-move (its second argument RW 0x68B58C(0) + 0x34 "
-	"unread, S-328), onSlaverDamage's AI command 0x1D (ZH go prone), endRepair's AI vslot 0x238 and locomotor bits, the player's RW 0x79F486, the fade "
+	"unread, S-328), endRepair's AI vslot 0x238 and locomotor bits, the player's RW 0x79F486, the fade "
 	"and the drawable links (client)";
 
 const int kSlavedUpdateRate = LOGICFRAMES_PER_SECOND / 4; // RW 0xDE95FC (RW 0xBC6E11: [0xD9F608] / 4)
@@ -210,13 +210,12 @@ void SlavedUpdate::stopSlavedEffects()
 	getObject()->clearDisabled(3);                          // RW 0x692443(3): DISABLED_HELD
 }
 
-void SlavedUpdate::onSlaverDamage(const DamageInfo &)
+void SlavedUpdate::onSlaverDamage(const DamageInfo &info)
 {
-	// RW 0x8A52FB: the AI's command 0x1D with the damage info, CMD_FROM_AI (RW 0x771726; ZH aiGoProne): not ported
-	if (getObject()->getAIUpdateInterface())
+	// RW 0x8A52FB: the AI's command 0x1D with the damage info, CMD_FROM_AI (RW 0x771726 -> acceptCommand -> BFME2 0x00262F5E privateGoProne)
+	if (AIUpdateInterface *ai = getObject()->getAIUpdateInterface())
 	{
-		++stats().unported;
-		getObject()->logic().noteStop(kStop);
+		ai->aiGoProne(info, CMD_FROM_AI);
 	}
 }
 

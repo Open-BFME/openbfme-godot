@@ -309,6 +309,66 @@ TEST_CASE("skirmish setup: the combo contents (player types with four AI levels,
 	CHECK(bare.playerEntries(2)[0].text == u"MISSING: 'GUI:Open'");
 }
 
+// OpenBFME (Commander v2): one more computer player, only where the environment asks for it
+TEST_CASE("skirmish setup: the commander is one more player type with OPENBFME_COMMANDER, and nowhere else")
+{
+	struct Environment
+	{
+		static void set(const char *value)
+		{
+#ifdef _WIN32
+			_putenv_s("OPENBFME_COMMANDER", value);
+#else
+			*value ? setenv("OPENBFME_COMMANDER", value, 1) : unsetenv("OPENBFME_COMMANDER");
+#endif
+		}
+		~Environment() { set(""); }
+	} environment;
+	environment.set("");
+	FakeSetup src;
+	MapGameText text;
+	SkirmishGameSetup setup = makeSetup(src, text);
+	REQUIRE(setup.init(u"P", 1, std::string(), nullptr));
+	CHECK_FALSE(setup.commanderOffered());
+	CHECK(setup.playerEntries(2).size() == 6);
+	CHECK_FALSE(setup.setSlotState(1, SLOT_COMMANDER_AI, u"ignored"));
+	CHECK(setup.info().slots[1].state == SLOT_EASY_AI);
+
+	environment.set("1");
+	CHECK(setup.commanderOffered());
+	const auto offered = setup.playerEntries(2);
+	REQUIRE(offered.size() == 7);
+	CHECK(offered[6].text == u"Commander AI");
+	CHECK(offered[6].itemData == SLOT_COMMANDER_AI);
+	// a computer player like the others: it keeps the slot's choices, and the lobby counts it as an AI
+	REQUIRE(setup.setSlotTemplate(1, 3));
+	REQUIRE(setup.setSlotState(1, SLOT_COMMANDER_AI, u"ignored"));
+	const SkirmishGameSlot chosen = setup.info().slots[1];
+	CHECK(chosen.name == u"Commander AI");
+	CHECK(chosen.playerTemplate == 3);
+	CHECK(chosen.isAI());
+	CHECK(chosen.isCommander());
+	CHECK_FALSE(chosen.isRetailAI());
+	CHECK_FALSE(chosen.isHuman());
+	CHECK(setup.info().numPlayers() == 2);
+
+	// the kept game comes back with it, and only to a lobby that offers it
+	const SkirmishGameInfo kept = setup.info();
+	std::string error;
+	REQUIRE_MESSAGE(setup.restoreSaved(kept, std::string(), 2, &error), error);
+	CHECK(setup.info().slots[1] == chosen);
+	environment.set("");
+	CHECK_FALSE(setup.restoreSaved(kept, std::string(), 2, &error));
+	CHECK(error == "the kept game's slot 1 is a commander, which this lobby does not offer");
+
+	// a network game never has one
+	environment.set("1");
+	setup.setNetwork(0);
+	CHECK_FALSE(setup.commanderOffered());
+	CHECK(setup.playerEntries(2).size() == 6);
+	CHECK_FALSE(setup.setSlotState(1, SLOT_COMMANDER_AI, u"ignored"));
+}
+
 TEST_CASE("skirmish setup: the handlers (GameSlot::setState, colour and start position availability, map change)")
 {
 	FakeSetup src;
@@ -1165,13 +1225,13 @@ TEST_CASE("stops S-178 / S-179: the lobby reports its inferences, the profile ga
 	CHECK(fx.screen->setup()->info().slots[0].handicap == -25);
 	GadgetComboBoxSetSelectedPos(handicap, 0, false);
 	CHECK(fx.screen->setup()->info().slots[0].handicap == 0);
-	// lane RULES-1: the rule rows of mode 0 (RW 0x960A46 / 0x960A5D: 2 combos + OpenBFME's Legendary Heroes row, 3 check boxes + lane CHEAT-1's Cheat
+	// lane RULES-1: the rule rows of mode 0 (RW 0x960A46 / 0x960A5D: 2 combos + OpenBFME's Legendary Heroes and Command Point Scaling (#659) rows, 3 check boxes + lane CHEAT-1's Cheat
 	// Mode row); the clan tab answers 0
 	std::string value;
 	REQUIRE(fx.wm->getExtern("MpGameRules::NumCheckBoxes", value) == AptExternResult::Value);
 	CHECK(value == "4");
 	REQUIRE(fx.wm->getExtern("MpGameRules::NumComboBoxes", value) == AptExternResult::Value);
-	CHECK(value == "3");
+	CHECK(value == "4");
 	REQUIRE(fx.wm->getExtern("AptMpGameRules::ShowClans", value) == AptExternResult::Value);
 	CHECK(value == "0");
 	// SuppressStrategicPromo is a provider remembered for the screen only ([S-179]; lane WOTR-1: RW 0x9296A3 answers "1" / "0")
