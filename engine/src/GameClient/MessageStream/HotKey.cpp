@@ -66,10 +66,20 @@ const HotKeyTranslator::Entry *HotKeyTranslator::find(char32_t ch, bool &disable
 
 MessageDisposition HotKeyTranslator::translate(const ClientMessage &msg)
 {
-	if (msg.type() != CMSG_RAW_KEY_UP)
+	const bool down = msg.type() == CMSG_RAW_KEY_DOWN;
+	if (!down && msg.type() != CMSG_RAW_KEY_UP)
 	{
 		return MessageDisposition::Keep;
 	}
+	// A selection can rebuild the command bar between down and up. Consume the
+	// matching release even if another command now owns the same character.
+	const int scan = msg.arg(0).integer;
+	if (!down && scan == m_pressedScan)
+	{
+		resetHeld();
+		return MessageDisposition::Destroy;
+	}
+	if (down && (msg.arg(1).integer & KEY_STATE_AUTOREPEAT)) return MessageDisposition::Keep;
 	// RW 0x75B0E1: Shift alone or no modifier; Ctrl or Alt refuse the key
 	const int state = msg.arg(1).integer;
 	if ((state & KEY_STATE_CONTROL) || (state & KEY_STATE_ALT))
@@ -97,11 +107,13 @@ MessageDisposition HotKeyTranslator::translate(const ClientMessage &msg)
 	{
 		e = find(upper, disabled);
 	}
+	if (down && (!e || !e->onPress)) return MessageDisposition::Keep;
 	if (!e)
 	{
 		++m_outcomes[disabled ? "disabled" : "none"]; // RW 0x75A5BC: DisabledHotKeyPressed (not played)
 		return MessageDisposition::Keep;
 	}
+	if (down) m_pressedScan = scan;
 	if (e->run ? e->run() : (m_press && m_press(e->slot, e->inPalantir)))
 	{
 		++m_outcomes["enabled"]; // RW 0x75A544: EnabledHotKeyPressed (not played)

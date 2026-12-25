@@ -312,6 +312,7 @@ struct RetailObjectWorld::PendingReset
 	std::atomic<bool> stopping{ false };
 	std::atomic<int> progress{ 0 };
 	bool wasRegistered = false;
+	std::string error; ///< why the worker left no stores; read after the join
 	std::thread worker;
 	~PendingReset()
 	{
@@ -419,14 +420,13 @@ void RetailObjectWorld::startReset()
 					if (expected) job->progress = 10 + int(85 * std::min(done, expected) / expected);
 				});
 				RetailObjectWorld fresh(*fs);
-				std::string error;
-				if (!fresh.load(&error)) return;
+				if (!fresh.load(&job->error)) return;
 				fresh.unregisterContext();
 				job->stores = std::move(fresh.m_s);
 			}
-			catch (const std::exception &)
+			catch (const std::exception &e)
 			{
-				// The owner retries the normal load, including its error handling.
+				job->error = e.what();
 			}
 		});
 	}
@@ -444,9 +444,12 @@ RetailObjectWorld::State *RetailObjectWorld::finishReset()
 	m_reset->worker.join();
 	const bool restore = m_reset->wasRegistered;
 	m_s = std::move(m_reset->stores);
+	const std::string error = m_reset->error;
 	m_reset.reset();
 	if (!m_s)
 	{
+		// The owner loads again, with its own error handling. The first failure is kept for takeBackgroundResetError.
+		m_resetError = error.empty() ? "no reason given" : error;
 		reloadState();
 	}
 	else

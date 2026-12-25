@@ -128,7 +128,7 @@ public:
 	bool get_house_colors_enabled() const { return HouseColorEnabled; }
 	void set_instance_house_color(int64_t instance, const Color &color);
 	// lane BUILD-5 r3: every instance of this instancer is a translucent drawable (the placement ghost): set after setup() and BEFORE the first add_model, its
-	// opaque surfaces blend at the instance opacity (W3DShaderKey::AlphaOverride, ZH's translucent pass) instead of the dither
+	// opaque surfaces blend at the instance opacity (W3DShaderKey::AlphaOverride, ZH's translucent pass)
 	void set_alpha_override(bool enabled);
 	// GodotShaderWarmup.h: the shader of every surface the models have, in each form a match draws it in, added to `out`. Reads the model files only: no
 	// texture is loaded and no model is built. A model that does not load is skipped here; add_model reports it when it is used
@@ -307,7 +307,8 @@ private:
 		bool UsesFx = false;
 		std::set<int> SortPriorities;    // render priorities of the sorted blended surfaces
 		bool HasSorted = false;          // a surface with MeshDrawSurface::Sorted that blends: instances need back to front order
-		bool HasOpaque = false;          // an opaque surface: the pivot fade is drawn with a dither (S-029)
+		bool HasOpaque = false;
+		Ref<ArrayMesh> FadeMesh;         // lazy, shared by all fading copies of this mesh
 		std::vector<W3DShaderKey> Keys;  // lane OCCLUDE-1: the surfaces' keys, in Materials' order
 		std::vector<Ref<ShaderMaterial>> MarkPasses, ColorPasses; // lane OCCLUDE-1: by surface; null where none (yet, or a blended surface)
 		bool HasMark = false, HasColor = false;
@@ -327,7 +328,9 @@ private:
 		W3DSortBatch Batch;              // SMOOTH-1: the depths of the last write (sorted items), kept for the S-029 check of frames that skip this model
 		bool HasBatch = false;
 		bool PoseDirty = false;         // pivot visibility/fade changed, or sorted animated depth may have changed
-		int Dithered = 0;               // retained when this draw keeps its buffer
+		// One sortable item per visible translucent copy. Reuse these on subsequent frames.
+		std::vector<MultiMeshInstance3D *> FadeNodes;
+		int Fading = 0;
 		std::vector<int> Packed;        // lane GPUPERF-2: the instance ids of the buffer as last packed (Order without the culled ones)
 		AABB Box;                       // lane GPUPERF-2: the drawn instances' spheres in the instancer's space (the MultiMeshes' and the shadows' box)
 		bool Rigid = false;             // the mesh is rigid (INSTANCE_CUSTOM.w carries the pivot)
@@ -351,7 +354,6 @@ private:
 		bool PoseEvaluated = false;      // this update evaluated a pose: the baseline would consume every live instance's cached Pose
 		bool HasSorted = false;          // a camera/node change was also a whole-model rewrite trigger in the baseline
 		std::vector<int> QueriedPoseIds; // deduplicated poses evaluated by bone queries, retained until a baseline model rewrite trigger
-		int Dithered = 0;                // S-029 counts of the last write of this model
 		int SortedItems = 0;
 		float CullRadius = -1.0f;        // lane PERF-3: cull_radius, computed on first use
 	};
@@ -430,6 +432,7 @@ private:
 	// instance whose sphere meets them; pack_draw writes d's buffer from d.Order (minus the culled ones while culling) with the MultiMeshes' boxes
 	bool cull_frustum(std::vector<Plane> &planes, Transform3D &nodeXf) const;
 	void compute_in_view(const std::vector<Plane> &planes, const Transform3D &nodeXf);
+	void ensure_fade_mesh(MeshGpu &gpu);
 	void pack_draw(Model &m, DrawItem &d, bool updateShadow = true);
 	void cull_draws(); // frame_pre_draw
 	const HAnimClass *resolve_clip_cached(Model &m, const std::string &name);
@@ -544,7 +547,7 @@ private:
 	bool HouseColorsLoaded = false;
 	mutable std::atomic<int> InexactPoseInstances{ 0 }; // poses of the last update evaluated with an arm whose summation order is not retail's (S-028)
 	int InexactPoseTotal = 0;
-	int DitheredFadeInstances = 0;              // instances of opaque draw items drawn with the fade dither (S-029) in the last update
+	int BlendedFadeInstances = 0;
 	int SortedDrawItems = 0;
 	int InterleavedBatchPairs = 0;               // blended batch pairs whose depths interleave (S-029) in the last update
 	bool SortCameraSet = false;
@@ -568,17 +571,11 @@ private:
 	std::vector<int> PackScratch;
 	int PoseCulled = 0;                          // instances whose pose the last update left pending (outside the frustum)
 	bool PoseSharing = true;                     // lane PERF-HD: set_pose_sharing
-	bool FadeWarmupActive = false;               // S-029: the last write's warm-up state, to repack when it ends
 	int PoseShared = 0;                          // lane PERF-HD: instances drawn with another's pose in the last update
 	std::vector<size_t> ShareScratch;            // lane PERF-HD: per-frame scratch of the sharing candidates
 	std::vector<size_t> MemberScratch;           // lane PERF-HD: the instances drawn with another's pose this frame
 	// lane PERF-HD: the instance whose pose (and palette block) `inst` is drawn with
 	const Instance &pose_source(const Instance &inst) const { return inst.ShareLeader >= 0 ? Instances[(size_t)inst.ShareLeader] : inst; }
 };
-
-// S-029 (1) warm-up: the first milliseconds of a game keep opaque pivot fades at 1 instead of the W3D screen-door
-// dither (the dither's black pixels are conspicuous on snowy maps until the first frame settles). The duration is
-// counted on Godot's engine clock, the same clock `fade_warmup_active()` reads.
-void W3D_Set_Fade_Warmup(uint64_t durationMs);
 
 } // namespace godot
