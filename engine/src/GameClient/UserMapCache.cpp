@@ -55,7 +55,7 @@ bool contentCRC(ArchiveFileSystem &fs, const std::string &mapPath, const std::ve
 	{
 		std::error_code fileEc;
 		const std::string extension = keyOf(it->path().extension().u8string());
-		if (it->is_regular_file(fileEc) && (extension == ".ini" || extension == ".inc" || extension == ".lua" || extension == ".xml"))
+		if (it->is_regular_file(fileEc) && !PathIO::isMacOSMetadataFile(it->path()) && (extension == ".ini" || extension == ".inc" || extension == ".lua" || extension == ".xml"))
 		{
 			names.push_back(it->path().filename().u8string());
 		}

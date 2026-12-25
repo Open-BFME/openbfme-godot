@@ -146,6 +146,9 @@ TEST_CASE("user map games: a map's CRC counts the files of its folder that a gam
 	CHECK(alone == UserMapCache::fileCRC(map.data(), map.size()));
 	writeFile(dir / "My Map.tga", bytesOf("picture"));
 	writeFile(dir / "map.str", bytesOf("text"));
+	std::vector<std::uint8_t> appleDouble = { 0x00, 0x05, 0x16, 0x07, 0x00, 0x02, 0x00, 0x00 };
+	appleDouble.resize(64);
+	writeFile(dir / "._map.ini", appleDouble); // what macOS writes beside a file on a foreign disk; it is not the map's
 	CHECK(contentCRC(fs) == alone);
 	std::vector<std::uint32_t> seen{ alone };
 	auto changed = [&]() {
