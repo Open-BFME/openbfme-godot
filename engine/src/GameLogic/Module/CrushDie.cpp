@@ -8,9 +8,11 @@
 #include "GameLogic/Module/CrushDie.h"
 #include "GameLogic/SnapshotXfer.h"
 
+#include "Common/AsciiString.h"
 #include "Common/RandomValue.h"
 #include "Common/Thing/ModuleFactory.h"
 #include "GameLogic/Combat/CombatNames.h"
+#include "GameLogic/ContainParseHooks.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/GameLogic.h"
@@ -24,6 +26,31 @@
 
 namespace
 {
+// RW 0x73AA94 (parseAudioEventRTS): "NoSound" (any case) clears; otherwise TheAudio must know the event, else INIException 3 "Invalid Sound '%s'"
+// (RW 0xC2500C). Without an audio lookup installed the name cannot be resolved: an error, never a silent accept (PLAN rule 10).
+std::string audioEventName(const std::string &name)
+{
+	if (AsciiStringUtil::compareNoCase(name, "NoSound") == 0)
+	{
+		return std::string();
+	}
+	const ContainParseHooks &hooks = TheContainParseHooks();
+	if (!hooks.audioEventExists)
+	{
+		throw INIException(8, "audio event '%s' cannot be resolved: no TheAudio lookup is installed (acceptance stop S-083)", name.c_str());
+	}
+	if (!hooks.audioEventExists(name))
+	{
+		throw INIException(3, "Invalid Sound '%s'", name.c_str());
+	}
+	return name;
+}
+
+void parseCrushSound(INI *ini, void *, void *store, const void *) // RW 0x73B217
+{
+	*static_cast<std::string *>(store) = audioEventName(ini->getNextToken());
+}
+
 #define CD_OFF(m) (int)offsetof(CrushDieModuleData, m)
 const FieldParse kCrushDieParse[] = { // RW 0xC76BD8 + RW 0xC06B00
 	{ "DeathTypes", ParseDeathTypeFlags, nullptr, CD_OFF(m_dieMux.m_deathTypes) },
@@ -32,9 +59,9 @@ const FieldParse kCrushDieParse[] = { // RW 0xC76BD8 + RW 0xC06B00
 	{ "DamageAmountRequired", INI::parseReal, nullptr, CD_OFF(m_dieMux.m_damageAmountRequired) },
 	{ "MinKillerAngle", INI::parseAngleReal, nullptr, CD_OFF(m_dieMux.m_minKillerAngle) },
 	{ "MaxKillerAngle", INI::parseAngleReal, nullptr, CD_OFF(m_dieMux.m_maxKillerAngle) },
-	{ "TotalCrushSound", INI::parseAsciiString, nullptr, CD_OFF(m_crushSounds[CRUSH_TOTAL]) },
-	{ "BackEndCrushSound", INI::parseAsciiString, nullptr, CD_OFF(m_crushSounds[CRUSH_BACK_END]) },
-	{ "FrontEndCrushSound", INI::parseAsciiString, nullptr, CD_OFF(m_crushSounds[CRUSH_FRONT_END]) },
+	{ "TotalCrushSound", parseCrushSound, nullptr, CD_OFF(m_crushSounds[CRUSH_TOTAL]) },
+	{ "BackEndCrushSound", parseCrushSound, nullptr, CD_OFF(m_crushSounds[CRUSH_BACK_END]) },
+	{ "FrontEndCrushSound", parseCrushSound, nullptr, CD_OFF(m_crushSounds[CRUSH_FRONT_END]) },
 	{ "TotalCrushSoundPercent", INI::parseInt, nullptr, CD_OFF(m_crushSoundPercent[CRUSH_TOTAL]) },
 	{ "BackEndCrushSoundPercent", INI::parseInt, nullptr, CD_OFF(m_crushSoundPercent[CRUSH_BACK_END]) },
 	{ "FrontEndCrushSoundPercent", INI::parseInt, nullptr, CD_OFF(m_crushSoundPercent[CRUSH_FRONT_END]) },
@@ -54,7 +81,7 @@ int backCrushedBit()
 	return kBit;
 }
 
-// BFME2 0x0048619A (CrushDie.cpp): crushLocationCheck
+// RW 0x88944B (BFME2 0x88619A): crushLocationCheck
 CrushType crushLocationCheck(const Object *crusherObject, const Object *victimObject)
 {
 	if (!crusherObject || !victimObject)
@@ -127,7 +154,7 @@ void CrushDieModuleData::buildFieldParse(MultiIniFieldParse &p)
 
 void CrushDie::onDie(const DieModuleInterface::Event &event)
 {
-	// BFME2 0x00486327 (CrushDie.cpp, Tier A)
+	// RW 0x8895D8 (BFME2 0x886327)
 	Object *me = getObject();
 	if (!me || !m_data->m_dieMux.isDieApplicable(*me, event))
 	{

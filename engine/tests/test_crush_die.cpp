@@ -1,18 +1,23 @@
 // OpenBFME. GPL-3.0.
-// Unit tests for CrushDie (RotWK RW 0x65888F / 0xC06B00; BFME2 Tier-A 0x0048619A / 0x00486327).
+// Unit tests for CrushDie (RotWK RW 0x65888F / 0xC06B00; onDie RW 0x8895D8, location check RW 0x88944B).
 
 #include "doctest.h"
 
 #include "CombatTestUtil.h"
+#include "Common/RandomValue.h"
 #include "Common/StateHash.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
 #include "GameLogic/Combat/CombatNames.h"
+#include "GameLogic/ContainParseHooks.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/CrushDie.h"
 #include "GameLogic/Object/Object.h"
+
+#include <functional>
+#include <string>
 
 namespace
 {
@@ -44,6 +49,17 @@ Object HeavyCrusher
 End
 )";
 
+// the INI's audio lookup for the synthetic world (restored at the end)
+struct SoundTable
+{
+	std::function<bool(const std::string &)> saved = TheContainParseHooks().audioEventExists;
+	SoundTable()
+	{
+		TheContainParseHooks().audioEventExists = [](const std::string &n) { return n == "Sound_CrushTotal" || n == "Sound_CrushFront" || n == "Sound_CrushBack"; };
+	}
+	~SoundTable() { TheContainParseHooks().audioEventExists = saved; }
+};
+
 CrushDie *findCrushDie(Object &obj)
 {
 	for (const std::unique_ptr<BehaviorModule> &m : obj.modules())
@@ -59,6 +75,7 @@ CrushDie *findCrushDie(Object &obj)
 
 TEST_CASE("CrushDie: front, back, and total crush set model conditions, emit crush sound, and ignore non-crush damage")
 {
+	SoundTable sounds;
 	combattest::CombatWorld world("");
 	const std::string err = world.w.load(kCrushDieIni, INI_LOAD_OVERWRITE, "crush_die.ini");
 	REQUIRE_MESSAGE(err.empty(), err);
@@ -143,6 +160,7 @@ TEST_CASE("CrushDie: front, back, and total crush set model conditions, emit cru
 
 TEST_CASE("CrushDie: xfer and crc round-trip cleanly")
 {
+	SoundTable sounds;
 	combattest::CombatWorld world("");
 	const std::string err = world.w.load(kCrushDieIni, INI_LOAD_OVERWRITE, "crush_die.ini");
 	REQUIRE_MESSAGE(err.empty(), err);
@@ -165,4 +183,36 @@ TEST_CASE("CrushDie: xfer and crc round-trip cleanly")
 	StateHasher after;
 	mod->crc(after);
 	CHECK(after.value() == before.value());
+}
+
+TEST_CASE("CrushDie: the crush sounds are audio events (RW 0x73B217): NoSound clears and draws nothing, an unknown event fails the load")
+{
+	SoundTable sounds;
+	const auto objectWith = [](const std::string &sound) {
+		return "Object SoundCart\n  KindOf = PRELOAD SELECTABLE SCORE VEHICLE\n  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\n"
+			   "  Behavior = CrushDie ModuleTag_CrushDie\n    TotalCrushSound = " + sound + "\n  End\nEnd\n";
+	};
+	{
+		combattest::CombatWorld world("");
+		const std::string err = world.w.load(objectWith("nosound"), INI_LOAD_OVERWRITE, "crush_die.ini");
+		REQUIRE_MESSAGE(err.empty(), err);
+		Object *cart = world.unit("SoundCart", 'A', 100.0f, 100.0f);
+		Object *twin = world.unit("SoundCart", 'A', 200.0f, 100.0f);
+		REQUIRE(cart != nullptr);
+		REQUIRE(twin != nullptr);
+		world.logic->fxEvents().beginFrame();
+		DieModuleInterface::Event ev{};
+		ev.damageType = DAMAGE_CRUSH;
+		ev.deathType = DEATH_CRUSHED;
+		const GameLogicRandom::Seed before = world.logic->random().seedArray();
+		findCrushDie(*cart)->onDie(ev);
+		CHECK(world.logic->random().seedArray() == before); // RW 0x889639: no sound, no draw
+		CHECK(world.logic->fxEvents().frameEvents().empty());
+		CHECK(cart->testModelCondition(CombatNames::modelCondition("FRONTCRUSHED")) == true);
+	}
+	{
+		combattest::CombatWorld world("");
+		const std::string err = world.w.load(objectWith("Sound_Misspelled"), INI_LOAD_OVERWRITE, "crush_die.ini");
+		CHECK_MESSAGE(err.find("Invalid Sound 'Sound_Misspelled'") != std::string::npos, err);
+	}
 }
