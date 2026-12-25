@@ -104,7 +104,9 @@ bool contentCRC(ArchiveFileSystem &fs, const std::string &mapPath, const std::ve
 			// the files its #include lines name, as the game reads them; the archives' are counted by the profile identity, the ones beside the map here
 			TextFile text;
 			std::string ignored; // an #include that cannot be read stops the game's own parse at the same place
-			text.parseBytes(portableBase + key, bytes, [&](const std::string &path, std::vector<std::uint8_t> &includeBytes, std::string *includeError) {
+			std::string opened = portableBase + key;
+			std::replace(opened.begin(), opened.end(), '/', '\\'); // as RetailObjectWorld::applyMapIni names it: an #include is resolved from the last backslash
+			text.parseBytes(opened, bytes, [&](const std::string &path, std::vector<std::uint8_t> &includeBytes, std::string *includeError) {
 				if (!fs.readFile(path, includeBytes, includeError))
 				{
 					return false;
