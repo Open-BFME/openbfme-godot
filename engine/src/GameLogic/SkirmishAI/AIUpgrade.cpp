@@ -11,7 +11,6 @@
 #include "Common/Upgrade.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/AI/AICommandSink.h"
-#include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Construction.h"
 #include "GameLogic/ConstructionSite.h"
 #include "Common/PlayerList.h"
@@ -868,11 +867,6 @@ bool AIUpgrade::execute(GameLogic &logic, AISkirmishPlayer &ai, AIBuildRequest &
 {
 	(void)ai;
 	Object *obj = logic.findObjectByID(r.producer);
-	// RW 0x8F0E6C: a garrisoned object with an AI leaves its container first (AI command 0x1A from source 0)
-	if (obj && obj->testStatus((unsigned)CombatNames::statuses().insideGarrison) && obj->getAIUpdateInterface())
-	{
-		obj->getAIUpdateInterface()->aiExit(obj->getContainedBy(), CMD_FROM_PLAYER);
-	}
 	if (r.upgrade)
 	{
 		// RW 0x99F7EF: Object::doCommandButton(button, 1, 0) -> RW 0x696FD2 case 6 .. 8 (a disabled object does nothing, RW 0x9325B4; Object + 0xA0 bit 6 taken

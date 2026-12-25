@@ -120,7 +120,7 @@ the original are still missing.
 | Combat, hordes, heroes, spell book | ✅ Works | horde formations, cavalry charges, sieges, powers; details are still being matched to the original |
 | Team colours | 🟡 Partial | units and buildings show their player's colour, with minor parity details still open |
 | Building, economy, upgrades | ✅ Works | builders, walls, castles, resources, upgrades and experience |
-| Computer opponent | 🟡 Partial | builds a base, trains armies and heroes, uses its spell book and most of its powers, attacks and finishes games; defending and expanding still carry open inferences (`S-413`, `S-415`, `S-417`) |
+| Computer opponent | 🟡 Partial | builds a base, trains armies and heroes, uses its spell book and most of its powers, attacks and finishes games, defends its base with troops and towers, and adds farms, lumber mills and a second base; still missing: its walls, its Ring hero tactic, raids on tech buildings and Create-a-Hero heroes (`S-413`, `S-415`, `S-417`, `S-893`) |
 | In-game interface | ✅ Works | Palantir, command bar, RotWK's radar and pings, health bars and levels, control groups, camera bookmarks, hotkeys, right-click orders as in the original |
 | Main menu, options and shadows | 🟡 Partial | real menus with the original layout, credits, directional object shadow maps (Medium/High/UltraHigh), blob/decal shadows, graphics detail presets, and OpenBFME's own settings inside Options ([docs/OPTIONS.md](docs/OPTIONS.md), [docs/OBJECT_SHADOWS.md](docs/OBJECT_SHADOWS.md)) |
 | Sound and music | 🟡 Partial | voices, effects, music and the original stereo image; some sounds (damage sounds, scripted music, parts of the big-battle ambience) are missing |

@@ -76,6 +76,9 @@ is a RotWK module too (RW `0x7A76CF`). `IFarmTemplate` is in no BFME2 1.06 INI.
 | System | Variant | RotWK 2.01 | BFME2 1.06 | Checked by |
 |---|---|---|---|---|
 | skirmish AI | FarmKillSquad team priority (`SkirmishAIEditionRules.h`) | 500 (RW `0x9BB49D`) | 30 (`0x9AD00B`) | `tools/retail_oracle/test_edition_oracle.py` (both game.dat files) |
+| skirmish AI | StructureCreep (`AIBuildTactics.h`): where, from what money, what the porter does after | behind a DEFENSIVE target with a team, 1000, mans the tower (RW `0x9BA2EA`, `0x9BA3C2`, `0x9BABBF`) | where more than 15 of its units fight, 700, walks home (`0x9ABEA2`, `0x9AC011`, `0x9AC549`) | `test_ai_build_tactics.cpp` |
+| skirmish AI | FarmBuilder and LumberMillBuild | both (RW `0x9B53C6`, `0x9B9E06`) | neither: its game.dat holds neither name | `test_ai_build_tactics.cpp` |
+| skirmish AI | a request's producer in a garrisoned building | is ordered out before the request is executed (RW `0x8F1083`, `0x8F0E6C`) | no such step (`0x8ECCDE`) | `test_ai_build_tactics.cpp` |
 | projectiles | pre-landing scare relationship mask (`BezierProjectileBehaviorModuleData::preLandingRelationshipMask`) | 7, every object (RW `0x85F31A`) | 3 (enemies, neutral), or 7 with `PreLandingEmotionAffectsAllies` (`0x85C2B8 .. 0x85C2D4`) | `test_bfme2mode0.cpp`; the one BFME2 user, `MordorCatapultHumanHeadsProjectile`, says `No` |
 | client shell | absent GameData `ShellMapOn` | an error (RotWK's data sets it) | GlobalData's constructor default 1 (`0x6369FD`) | `test_bfme2mode0.cpp` |
 
