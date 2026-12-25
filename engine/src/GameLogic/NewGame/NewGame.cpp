@@ -107,10 +107,13 @@ bool NewGame::prepareNewGame(const NewGameMessage &in, const PlayerTemplateStore
 		{
 			return failWith(error, "the user map '" + info.mapName + "' is not the one this game was made with: its files changed");
 		}
-		// S-5160: the lobbies do not tell yet whether every player has the same user map
+		// several players: the lobby asked each of them for the map (LANAPI's MAP_AVAILABILITY), and the size and CRC above bind them all to the same files
 		if (std::count_if(std::begin(info.slots), std::end(info.slots), [](const SkirmishGameSlot &s) { return s.isHuman(); }) > 1)
 		{
-			return failWith(error, "a game of several players on the user map '" + info.mapName + "' is not ported (stop S-5160)");
+			if (std::any_of(std::begin(info.slots), std::end(info.slots), [](const SkirmishGameSlot &s) { return s.isHuman() && !s.hasMap; }))
+			{
+				return failWith(error, "not every player has the user map '" + info.mapName + "'");
+			}
 		}
 	}
 	if (!MapCache::validateStartPositions(*entry, error))

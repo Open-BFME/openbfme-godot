@@ -19,6 +19,7 @@
 #include "GameClient/GUI/ShellServices.h"
 #include "GameClient/GUI/Skirmish/SkirmishGameSetup.h"
 #include "GameNetwork/LANAPI.h"
+#include "GameNetwork/OnlineStart.h"
 #include "Libraries/Source/Apt/Apt.h"
 #include "Libraries/Source/Apt/AptCharacterInst.h"
 
@@ -499,6 +500,33 @@ void AptLanLobby::pumpLan()
 					}
 					refreshLobby();
 				}
+			}
+			break;
+		case LANAPI::Event::MapAvailability:
+			// issue #627: ZH LANAPI::RequestHasMap / OnHasMap: a player without the user map reads it in the setup's chat, and so does the host
+			if (SkirmishGameSetup *model = setupModel(); model && !e.flag && m_lan->currentGame())
+			{
+				const bool own = e.slot == m_lan->localSlot();
+				std::u16string line = text(own ? "GUI:LocalPlayerNoMap" : "GUI:PlayerNoMap");
+				const std::string key = m_lan->currentGame()->info.mapName;
+				const MapCacheEntry *map = model->findMap(key);
+				std::vector<std::u16string> names;
+				if (!own)
+				{
+					names.push_back(e.name);
+				}
+				std::u16string leaf; // ZH GameState::getMapLeafName: a map this player does not know has only its file's name
+				OnlineStart::utf8ToUtf16(key.substr(key.rfind('/') + 1), leaf);
+				names.push_back(map ? model->mapDisplayName(*map, true) : leaf);
+				for (const std::u16string &name : names)
+				{
+					if (const std::size_t at = line.find(u"%ls"); at != std::u16string::npos)
+					{
+						line.replace(at, 3, name);
+					}
+				}
+				addChatLine(line, 0xFFFFFFFFu);
+				m_chat.push_back(narrow(line));
 			}
 			break;
 		case LANAPI::Event::Kicked:

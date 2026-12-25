@@ -28,6 +28,7 @@
 //     (GameNetwork/DesyncDump.h, default the current directory); [--fixed-run-ahead] keep the lobby's run-ahead (no adaptation to the round trip)
 //     lane MP-2 (the LAN lobby, GameNetwork/LANAPI.h): --lan-host or --lan-join --name NAME [--lan-faction FactionName] [--lan-port-base N]
 //     [--lan-targets a.b.c.d,...] [--lan-pump-ms N]
+//     issue #627: --user-maps DIR: the user maps folder (none: no user maps); --map then also takes "userdata/maps/<name>/<name>.map"
 //     instead of --host / --join: joins the first game the LAN lobby lists (a game hosted from LanLobby.apt), asks for the faction, accepts (again after
 //     every options change) and plays the game the host starts
 //     lane MP-3 (NET-4, the network test harness, GameNetwork/NetImpairment.h): [--link [SLOT:]FAULTS] faults on the datagrams this peer sends (to every
@@ -129,6 +130,7 @@
 #include "GameClient/LiveGame.h"
 #include "GameClient/MapCreationHooks.h"
 #include "GameClient/MapObjectDrawables.h"
+#include "GameClient/UserMapCache.h"
 #include "GameEngineDevice/Win32Device/Common/Win32BIGFileSystem.h"
 #include "GameLogic/CreateAHeroSystem.h"
 #include "GameLogic/GameMessage.h"
@@ -241,6 +243,7 @@ struct Args
 	bool fixedRunAhead = false;
 	bool noEarlyOrders = false; ///< lane NETLAG-2: --no-early-orders
 	bool lanJoin = false, lanHost = false;
+	std::string userMaps; ///< issue #627: --user-maps DIR (ArchiveFileSystem::setLocalFolder)
 	int lanPumpMs = 5;
 	bool lanPumpGiven = false;
 	std::string lanFaction, lanTargets;
@@ -345,6 +348,7 @@ bool parseArgs(int argc, char **argv, Args &a, std::string &error)
 		else if (k == "--join" && next(a.join)) {}
 		else if (k == "--name" && next(a.name)) {}
 		else if (k == "--map" && next(a.map)) {}
+		else if (k == "--user-maps" && next(a.userMaps)) {}
 		else if (k == "--seed" && next(v)) a.seed = (std::uint32_t)std::strtoul(v.c_str(), nullptr, 10);
 		else if (k == "--slot" && next(v)) a.slots.push_back(v);
 		else if (k == "--frames" && next(v)) a.frames = std::atoi(v.c_str());
@@ -707,6 +711,7 @@ bool loadWorld(const Args &a, World &w, std::string &error)
 		g_readTracePath = a.readTrace;
 		w.fs->setReadTrace(&g_readTrace);
 	}
+	w.fs->setLocalFolder(a.userMaps); // issue #627: the archives' digests above do not count it
 	w.world = std::make_unique<RetailObjectWorld>(*w.fs);
 	if (!w.world->load(&error) || !MapObjectGameData::load(*w.fs, w.options, &error) || !MapObjectGameData::loadPlayerTemplates(*w.fs, w.options, &error)
 		|| !MapCreationHooks::load(*w.fs, w.options.creationScripts, &error) || !GameLogicSettingsLoader::load(*w.fs, w.settings, &error)
@@ -750,6 +755,14 @@ bool readCreateAHero(const std::string &path, const World &w, SkirmishGameSlot &
 bool buildGame(const Args &a, const World &w, NewGameMessage &m, std::string &error)
 {
 	m.game.mapName = a.map;
+	for (const MapCacheEntry &entry : w.maps)
+	{
+		if (entry.isUserMap && entry.name == a.map) // issue #627: a user map's files are bound by the setup (NewGame::prepareNewGame)
+		{
+			m.game.mapCRC = entry.fileCRC;
+			m.game.mapSize = entry.fileSize;
+		}
+	}
 	m.game.seed = a.seed;
 	m.game.simulationProfile = a.uber ? SimulationProfile::Uber : SimulationProfile::Faithful; // lane UBER-1
 	m.game.startingCash = a.startingCash;
@@ -843,6 +856,7 @@ bool configureLANOptions(const Args &a, const World &w, LANAPI::Options &lo, std
 	}
 	lo.playerTemplateCount = w.world->setupPlayerTemplates().getPlayerTemplateCount();
 	lo.colorCount = (int)w.settings.multiplayerColors.size();
+	lo.hasUserMap = [&w](const std::string &name, std::uint32_t crc, std::uint32_t size) { return UserMapCache::hasUserMap(w.maps, name, crc, size); };
 	lo.validateCreateAHero = [&w](const CreateAHeroHero &h, std::string *why) { return w.world->createAHeroSystem().validateHero(h, w.world->commands(), why); };
 	if (a.lanPortBase != -1 && (a.lanPortBase < 1 || a.lanPortBase > 65528))
 	{

@@ -178,7 +178,7 @@ TEST_CASE("user map games: a map's CRC counts the files of its folder that a gam
 	CHECK(error.rfind("cannot list the map's folder: ", 0) == 0);
 }
 
-TEST_CASE("user map games: a skirmish on a user map is prepared; one made with other files, or of several players, is refused by name")
+TEST_CASE("user map games: a skirmish on a user map is prepared; one made with other files, or with a player who does not have it, is refused by name")
 {
 	Store st;
 	GameLogicSettings settings;
@@ -233,11 +233,14 @@ TEST_CASE("user map games: a skirmish on a user map is prepared; one made with o
 
 	other = message;
 	other.game.slots[1].state = SLOT_PLAYER;
+	CHECK_MESSAGE(prepare(other, start, error), error); // a second player who has the map (the lobby's answer)
+	CHECK(start.mapsFolder == "userdata\\maps");
+	other.game.slots[1].hasMap = false;
 	CHECK_FALSE(prepare(other, start, error));
-	CHECK(error == "a game of several players on the user map 'userdata/maps/my map/my map.map' is not ported (stop S-5160)");
+	CHECK(error == "not every player has the user map 'userdata/maps/my map/my map.map'");
 }
 
-TEST_CASE("user map games: in a network lobby the other players count as not having a user map, so the host cannot start")
+TEST_CASE("user map games: the start check goes by each player's answer for the map, and names the player without it")
 {
 	OneMapSource source;
 	SkirmishFaction men;
@@ -263,9 +266,13 @@ TEST_CASE("user map games: in a network lobby the other players count as not hav
 		info.slots[1].state = SLOT_PLAYER;
 		info.slots[1].name = u"Guest";
 		info.slots[1].accepted = true;
-		info.slots[1].hasMap = true;
-		setup.replaceInfo(info);
-		CHECK(setup.checkStart().ok == !user);
+		for (bool has : { false, true })
+		{
+			CAPTURE(has);
+			info.slots[1].hasMap = has;
+			setup.replaceInfo(info);
+			CHECK(setup.checkStart().ok == has);
+		}
 	}
 }
 

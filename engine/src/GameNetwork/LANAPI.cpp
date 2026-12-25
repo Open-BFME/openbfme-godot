@@ -4,6 +4,7 @@
 
 #include "GameNetwork/LANAPI.h"
 
+#include "Common/ArchiveFileSystem.h"
 #include "GameNetwork/NetPacket.h"
 
 #include <algorithm>
@@ -55,6 +56,12 @@ enum : std::uint8_t
 	OPT_SLOT_CREATE_A_HERO = 3, ///< lane HERO-2: a player's Create-a-Hero for its own slot (u8 flag, then the record's .cah bytes)
 	OPT_SAVE_AVAILABILITY = 4   ///< WOTR2 milestone 8 (step 4): a player's answer to a resumed war: str save identity, u8 ok, str reason (LAN API 6)
 };
+
+// issue #627: a game on a map of the user maps folder (its portable name: GameState::realMapPathToPortableMapPath, RW 0x6DD947)
+bool isUserMapGame(const SkirmishGameInfo &info)
+{
+	return !info.warOfTheRing() && info.mapName.rfind(ArchiveFileSystem::kPortableLocalFolder, 0) == 0;
+}
 
 // UTF-16 to UTF-8 (the refusal lines name the players)
 std::string utf8Of(const std::u16string &in)
@@ -797,6 +804,8 @@ bool LANAPI::hostSetOptions(const SkirmishGameInfo &info)
 	// the human slots and their addresses stay the host's (a player joins or leaves through the join / leave messages)
 	SkirmishGameInfo next = info;
 	next.simulationProfile = m_profile.simulationProfile(); // lane UBER-1: the profile is the host's identity's, never a setup's
+	// issue #627: whether a player has the map is that player's answer; another user map waits for new answers, the official maps are in everybody's archives
+	const bool sameMap = next.mapName == m_current.info.mapName && next.mapCRC == m_current.info.mapCRC && next.mapSize == m_current.info.mapSize;
 	for (int s = 0; s < MAX_SLOTS; ++s)
 	{
 		if (m_current.info.slots[s].isHuman())
@@ -815,6 +824,7 @@ bool LANAPI::hostSetOptions(const SkirmishGameInfo &info)
 		{
 			next.slots[s].clearCreateAHero(); // only a human slot has one
 		}
+		next.slots[s].hasMap = s == 0 || !next.slots[s].isHuman() || !isUserMapGame(next) || (sameMap && m_current.info.slots[s].hasMap);
 	}
 	// lane RULES-1: with AllowCustomHeroes off the players' records go too (RW 0x842A85 drops every slot's hero choice); the authoritative setup has none
 	next.clearCreateAHeroesIfNotAllowed();
@@ -870,6 +880,17 @@ bool LANAPI::hostStartGame(std::string *reason)
 			if (reason)
 			{
 				*reason = "slot " + std::to_string(s) + " has not accepted";
+			}
+			return false;
+		}
+	}
+	for (int s = 1; s < MAX_SLOTS; ++s)
+	{
+		if (m_current.info.slots[s].isHuman() && !m_current.info.slots[s].hasMap)
+		{
+			if (reason)
+			{
+				*reason = utf8Of(m_current.info.slots[s].name) + " does not have the map " + m_current.info.mapName;
 			}
 			return false;
 		}
@@ -1008,9 +1029,71 @@ void LANAPI::leaveToLobby()
 
 void LANAPI::resetPlatforms()
 {
+	m_mapAnswers.fill(std::string()); // issue #627: another game
 	m_peerPlatform.fill(PlatformKind::None);
 	m_peerPlatformAddr.fill(NetAddress());
 	m_platformSentTo.fill(NetAddress());
+}
+
+// ---- issue #627: which player has the user map -------------------------------------------------------------------------------------
+void LANAPI::mapAvailabilityEvent(int slot, bool has)
+{
+	const SkirmishGameInfo &info = m_current.info;
+	const std::string answer = utf8Of(info.slots[(size_t)slot].name) + "\n" + info.mapName + "\n" + std::to_string(info.mapCRC) + "\n" + std::to_string(info.mapSize) +
+		(has ? "\nyes" : "\nno");
+	if (m_mapAnswers[(size_t)slot] == answer)
+	{
+		return; // the answers are repeated with the options
+	}
+	m_mapAnswers[(size_t)slot] = answer;
+	note("slot " + std::to_string(slot) + (has ? " has the user map " : " does not have the user map ") + info.mapName);
+	event(Event{ Event::MapAvailability, RET_OK, slot, has, info.slots[(size_t)slot].name });
+}
+
+// ZH LANAPI::RequestHasMap: the player's answer to the host. ZH names the map by the CRC of its portable name; this one by name, CRC and size, so that an
+// answer for the map (or the version of its files) chosen before is not taken for the current one
+void LANAPI::sendMapAvailability()
+{
+	const SkirmishGameInfo &info = m_current.info;
+	const bool has = m_options.hasUserMap && m_options.hasUserMap(info.mapName, info.mapCRC, info.mapSize);
+	std::vector<std::uint8_t> h = header(LANMessageType::MAP_AVAILABILITY);
+	NetByteWriter w;
+	w.str(info.mapName);
+	w.u32(info.mapCRC);
+	w.u32(info.mapSize);
+	w.u8(has ? 1 : 0);
+	std::vector<std::uint8_t> b = w.take();
+	h.insert(h.end(), b.begin(), b.end());
+	sendTo(m_current.lobby[0], h);
+	mapAvailabilityEvent(m_localSlot, has);
+}
+
+// ZH LANAPI::handleHasMap / OnHasMap: the host keeps the answer in the player's slot (GameSlot::setMapAvailability)
+bool LANAPI::handleMapAvailability(NetByteReader &r, const NetAddress &from)
+{
+	const std::string mapName = r.str();
+	const std::uint32_t mapCRC = r.u32();
+	const std::uint32_t mapSize = r.u32();
+	const bool has = r.flag();
+	if (r.failed() || !r.atEnd())
+	{
+		m_errors.push_back((r.badFlag() ? "a map availability with a flag that is not 0 / 1 from " : "a malformed map availability from ") + from.text());
+		return false;
+	}
+	const SkirmishGameInfo &info = m_current.info;
+	const int s = slotOf(from);
+	if (!amIHost() || s <= 0 || !info.slots[(size_t)s].isHuman() || !isUserMapGame(info) || mapName != info.mapName || mapCRC != info.mapCRC || mapSize != info.mapSize)
+	{
+		return true;
+	}
+	const bool changed = info.slots[(size_t)s].hasMap != has;
+	m_current.info.slots[(size_t)s].hasMap = has;
+	mapAvailabilityEvent(s, has);
+	if (changed)
+	{
+		broadcastOptions();
+	}
+	return true;
 }
 
 void LANAPI::sendPlatform(bool all)
@@ -1525,6 +1608,12 @@ void LANAPI::handleMessage(const NetAddress &from, const std::vector<std::uint8_
 		}
 		return;
 	}
+	case LANMessageType::MAP_AVAILABILITY:
+		if (handleMapAvailability(r, from))
+		{
+			heardInGame();
+		}
+		return;
 	case LANMessageType::PLATFORM_INFO:
 	{
 		// lane PLATFORMICON-1: one byte, PlatformKind 0 .. 3, from a human of our game. A message that is cut or has bytes after it, or a value outside
@@ -1746,6 +1835,8 @@ bool LANAPI::handleRequestJoin(NetByteReader &r, const std::u16string &sender, c
 	gs = SkirmishGameSlot();
 	gs.state = SLOT_PLAYER;
 	gs.name = sender;
+	gs.hasMap = !isUserMapGame(m_current.info); // issue #627: until the player answers
+	m_mapAnswers[(size_t)slot].clear();
 	m_current.lobby[(size_t)slot] = from;
 	m_current.game[(size_t)slot] = NetAddress{ from.ip, gamePort };
 	m_current.lastHeard[(size_t)slot] = now;
@@ -1841,6 +1932,10 @@ bool LANAPI::handleGameOptions(NetByteReader &r, const NetAddress &from, std::ui
 	if (g.info.resumed())
 	{
 		sendSaveAvailability(); // WOTR2 milestone 8 (step 4): answered with every copy of the options (the datagrams may be lost)
+	}
+	if (isUserMapGame(m_current.info))
+	{
+		sendMapAvailability(); // issue #627: likewise
 	}
 	return true;
 }

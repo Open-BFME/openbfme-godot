@@ -273,6 +273,11 @@ std::string cacheFile(const std::string &folder)
 	return folder + "\\MapCache.ini";
 }
 
+bool hasUserMap(const std::vector<MapCacheEntry> &maps, const std::string &name, std::uint32_t crc, std::uint32_t size)
+{
+	return std::any_of(maps.begin(), maps.end(), [&](const MapCacheEntry &m) { return m.isUserMap && m.name == name && m.fileCRC == crc && m.fileSize == size; });
+}
+
 void scan(ArchiveFileSystem &fs, const std::string &folder, std::vector<MapCacheEntry> cachedBlocks, std::vector<MapCacheEntry> &out, Report &report)
 {
 	out.clear();

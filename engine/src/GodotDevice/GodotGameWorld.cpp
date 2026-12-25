@@ -7919,6 +7919,8 @@ Dictionary GameWorld::lan_open(const Dictionary &options)
 	o.validateCreateAHero = [this](const CreateAHeroHero &h, std::string *why) { return m_world->createAHeroSystem().validateHero(h, m_world->commands(), why); };
 	// WOTR2 milestone 8: a War of the Ring's start positions are the scenario's regions
 	o.warRegionCount = [this](const std::string &scenario) { return warRegionCount(scenario); };
+	// issue #627: this player's answer for a user map
+	o.hasUserMap = [this](const std::string &name, std::uint32_t crc, std::uint32_t size) { return UserMapCache::hasUserMap(m_mapCache, name, crc, size); };
 	// WOTR2 milestone 8 (step 4): a resumed LAN war: the script's check of this player's copy (wotr.gd resume_check: the save by its identity, loaded,
 	// its state hash compared); none: every resumed war is answered "cannot look"
 	if (options.has("resume_check"))

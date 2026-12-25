@@ -79,6 +79,10 @@ std::string keyOf(const std::string &path);
 // the folder included.
 std::string portableKeyOf(const std::string &folder, const std::string &path);
 
+// Whether `maps` (the skirmish list's) has the user map of that name with the same files: size and contentCRC (ZH GameInfo::setMapCRC's look into the map
+// cache; the answer to the host of a network game, LANAPI::Options::hasUserMap).
+bool hasUserMap(const std::vector<MapCacheEntry> &maps, const std::string &name, std::uint32_t crc, std::uint32_t size);
+
 // The map files of a user maps folder on disk, <...>\<name>\<name>.map at any depth (ZH loadUserMaps), as "<folder>/<relative path>" in name order.
 // A ".map" file in any other spot goes to *misplaced. False + *error when the folder cannot be listed (a missing folder lists nothing).
 bool listMapFiles(const std::string &folder, std::vector<std::string> &maps, std::vector<std::string> *misplaced, std::string *error);

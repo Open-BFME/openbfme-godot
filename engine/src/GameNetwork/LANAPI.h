@@ -146,6 +146,9 @@ public:
 		// state hash (RotWK's joiners look their copy up by the MD5, RW 0x81869B), else why not (without the player's name: the host adds it). A lobby
 		// without it answers every resumed war "this game cannot look for saved wars"
 		std::function<std::string(const std::string &save, std::uint32_t stateHash)> resumeCheck;
+		// issue #627 (stop S-5160): whether this player has the user map of that name, CRC and size (ZH GameInfo::setMapCRC's look into the map cache). A
+		// lobby without it answers every user map with "no"
+		std::function<bool(const std::string &mapName, std::uint32_t mapCRC, std::uint32_t mapSize)> hasUserMap;
 	};
 	// what happened, for the screens (ZH LANAPI's On* callbacks)
 	struct Event
@@ -164,6 +167,7 @@ public:
 			Chat,         ///< (name, text, system)
 			GameOptions,  ///< the options changed
 			GameStart,    ///< the game starts: start() holds it
+			MapAvailability, ///< a player's answer for the user map (slot, name, flag): the host's for each player, a player's for its own slot
 			NameChange
 		} kind;
 		ReturnType ret = RET_OK;
@@ -335,6 +339,11 @@ private:
 	std::string m_checkedWhy;
 	void sendSaveAvailability();
 	bool handleSaveAvailability(NetByteReader &r, const NetAddress &from);
+	// issue #627: MAP_AVAILABILITY for a user map (RequestHasMap RW 0x84D059, handleHasMap RW 0x989F1C, OnHasMap RW 0x6495DE; BFME2 0x84A3BF, 0x981EA7, 0x6498FA; the bodies are ZH's)
+	void sendMapAvailability();
+	bool handleMapAvailability(NetByteReader &r, const NetAddress &from);
+	void mapAvailabilityEvent(int slot, bool has); ///< the event, once per player, map and answer
+	std::array<std::string, MAX_SLOTS> m_mapAnswers{}; ///< what each slot's last event said (the player, the map, the answer)
 	bool m_starting = false;
 	std::vector<Event> m_events;
 	std::vector<std::string> m_errors, m_log;
