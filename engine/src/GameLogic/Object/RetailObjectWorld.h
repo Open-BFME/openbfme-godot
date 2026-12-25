@@ -67,58 +67,58 @@ public:
 	// the load could not run at all (*error says why). Call once (reload() loads again).
 	bool load(std::string *error);
 	bool loaded() const { return m_loaded; }
-	const SubsystemLoadReport &report() const { return m_s->m_report; }
-	double loadSeconds() const { return m_s->m_seconds; }
+	const SubsystemLoadReport &report() const { return state()->m_report; }
+	double loadSeconds() const { return state()->m_seconds; }
 
 	ArchiveFileSystem &fileSystem() const { return m_fs; } // lane WOTR-2: the War of the Ring setup reads GameData's economy (EconomySettings::load)
-	ThingFactory &things() { return *m_s->m_things; }
-	const ThingFactory &things() const { return *m_s->m_things; } // lane WOTR-2
-	WeaponStores &weaponStores() { return m_s->m_weaponStores; } // WEAPON-1
+	ThingFactory &things() { return *state()->m_things; }
+	const ThingFactory &things() const { return *state()->m_things; } // lane WOTR-2
+	WeaponStores &weaponStores() { return state()->m_weaponStores; } // WEAPON-1
 	// lane GLOW-1: the GlowEffect block (environment.ini, and a map.ini's override while its map is the loaded one) - the device's glow pass reads active()
-	GlowEffectStore &glowEffect() { return m_s->m_glow; }
-	const GlowEffectStore &glowEffect() const { return m_s->m_glow; }
+	GlowEffectStore &glowEffect() { return state()->m_glow; }
+	const GlowEffectStore &glowEffect() const { return state()->m_glow; }
 	// SPELL-1: the Science, Rank and SpecialPower blocks are parsed for real into these stores
-	SpellStores &spellStores() { return *m_s->m_spellStores; }
-	const SpellStores &spellStores() const { return *m_s->m_spellStores; }
-	ModuleFactory &modules() { return *m_s->m_modules; }
-	NameKeyGenerator &nameKeys() { return m_s->m_keys; }
+	SpellStores &spellStores() { return *state()->m_spellStores; }
+	const SpellStores &spellStores() const { return *state()->m_spellStores; }
+	ModuleFactory &modules() { return *state()->m_modules; }
+	NameKeyGenerator &nameKeys() { return state()->m_keys; }
 	// LOGIC-1: the PlayerTemplate blocks (data\\ini\\playertemplate.ini) are parsed for real; the runtime classes of GameLogic/Module/LogicModules.h are bound
-	PlayerTemplateStore &playerTemplates() { return *m_s->m_playerTemplates; }
+	PlayerTemplateStore &playerTemplates() { return *state()->m_playerTemplates; }
 	// PROD-1: the control bar's CommandButton / CommandSet store (loaded after the objects, RW 0x71CE3A)
-	CommandStore &commands() { return m_s->m_commands; }
+	CommandStore &commands() { return state()->m_commands; }
 	// AI-1: SkirmishAIData / ArmyDefinition / AIBase / AIDozerAssignment (Default\\SkirmishAIData.ini) and PlayerAIType, parsed for real
-	SkirmishAIStore &skirmishAI() { return *m_s->m_skirmishAI; }
-	const SkirmishAIStore &skirmishAI() const { return *m_s->m_skirmishAI; }
+	SkirmishAIStore &skirmishAI() { return *state()->m_skirmishAI; }
+	const SkirmishAIStore &skirmishAI() const { return *state()->m_skirmishAI; }
 	// PROD-1: the GameData numbers of the build arithmetic and command points, and the Upgrade types (loaded by load(); a failure is in report().errors)
-	const ProductionSettings &productionSettings() const { return m_s->m_productionSettings; }
-	const UpgradeTypeTable &upgradeTypes() const { return m_s->m_upgradeTypes; }
+	const ProductionSettings &productionSettings() const { return state()->m_productionSettings; }
+	const UpgradeTypeTable &upgradeTypes() const { return state()->m_upgradeTypes; }
 	// UPGRADE-1: TheUpgradeCenter of this world (the Upgrade blocks of the subsystem load; installed as TheUpgradeCenter with the world's context)
-	UpgradeCenter &upgrades() { return m_s->m_upgrades; }
-	const UpgradeCenter &upgrades() const { return m_s->m_upgrades; }
+	UpgradeCenter &upgrades() { return state()->m_upgrades; }
+	const UpgradeCenter &upgrades() const { return state()->m_upgrades; }
 	// XP-1: TheExperienceLevelSystem (the ExperienceLevel / ExperienceScalarTable blocks) and TheAttributeModifierStore (the ModifierList blocks)
-	ExperienceLevelSystem &experienceLevels() { return m_s->m_experienceLevels; }
-	const ExperienceLevelSystem &experienceLevels() const { return m_s->m_experienceLevels; }
-	AttributeModifierStore &attributeModifiers() { return m_s->m_attributeModifiers; }
-	const AttributeModifierStore &attributeModifiers() const { return m_s->m_attributeModifiers; }
-	const StanceTemplateStore &stances() const { return m_s->m_stances; } // INTEG-1
-	const EmotionSystem &emotions() const { return m_s->m_emotions; }     // MODULES-2: TheEmotionSystem (the EmotionNugget blocks)
+	ExperienceLevelSystem &experienceLevels() { return state()->m_experienceLevels; }
+	const ExperienceLevelSystem &experienceLevels() const { return state()->m_experienceLevels; }
+	AttributeModifierStore &attributeModifiers() { return state()->m_attributeModifiers; }
+	const AttributeModifierStore &attributeModifiers() const { return state()->m_attributeModifiers; }
+	const StanceTemplateStore &stances() const { return state()->m_stances; } // INTEG-1
+	const EmotionSystem &emotions() const { return state()->m_emotions; }     // MODULES-2: TheEmotionSystem (the EmotionNugget blocks)
 	bool bfme1Data() const { return isBfme1Data(m_fs); } // community PR #36 (Common/BfmeGame.h)
-	const FormationAssistant &formations() const { return m_s->m_formations; }
-	const LinearCampaignManager &linearCampaigns() const { return m_s->m_linearCampaigns; } // CAMP-1: TheLinearCampaignManager (the LinearCampaign blocks)
-	const CreateAHeroSystem &createAHeroSystem() const { return m_s->m_createAHero; } // HERO-2: TheCreateAHeroSystem (Data\INI\CreateAHeroSystem.ini)
+	const FormationAssistant &formations() const { return state()->m_formations; }
+	const LinearCampaignManager &linearCampaigns() const { return state()->m_linearCampaigns; } // CAMP-1: TheLinearCampaignManager (the LinearCampaign blocks)
+	const CreateAHeroSystem &createAHeroSystem() const { return state()->m_createAHero; } // HERO-2: TheCreateAHeroSystem (Data\INI\CreateAHeroSystem.ini)
 	// lane CAMPUI-1: the MissionObjectiveList of the last applyMapIni's map.ini / solo.ini (MissionObjectiveTracker::parseList, RW 0x836497); `parsed` false
 	// when the map has none. The game's tracker takes it at the start (LiveGame)
-	const std::vector<MissionObjective> &mapObjectives() const { return m_s->m_mapObjectives; }
-	bool hasMapObjectives() const { return m_s->m_mapObjectivesParsed; }
+	const std::vector<MissionObjective> &mapObjectives() const { return state()->m_mapObjectives; }
+	bool hasMapObjectives() const { return state()->m_mapObjectivesParsed; }
 	// MOVE-1: the INI macro table the object templates were loaded with (a LocomotorSet block's Speed may be a macro: AIWorld parses those blocks at runtime)
-	const INIMacroTable &iniMacros() const { return m_s->m_env.macros; }
+	const INIMacroTable &iniMacros() const { return state()->m_env.macros; }
 	// WOTR-1: the War of the Ring stores (LivingWorldPlayerTemplate, LivingWorldBuilding, LivingWorldPlayerArmy, LivingWorldRegionCampaign,
 	// LivingWorldCampaign, LivingWorldMapInfo, LivingWorldAITemplate, LivingWorldRegionEffects), filled by the subsystem load
-	LivingWorld::LivingWorldStores &livingWorld() { return *m_s->m_livingWorld; }
-	const LivingWorld::LivingWorldStores &livingWorld() const { return *m_s->m_livingWorld; }
+	LivingWorld::LivingWorldStores &livingWorld() { return *state()->m_livingWorld; }
+	const LivingWorld::LivingWorldStores &livingWorld() const { return *state()->m_livingWorld; }
 	// lane WOTR-2: the stores of this load, shared: every game reloads the state (reload(), MAPRESET-1), and a War of the Ring campaign plays across
 	// many games (its battles), so the strategic game holds the stores it started with rather than a reference into a state a reload frees
-	std::shared_ptr<const LivingWorld::LivingWorldStores> livingWorldShared() const { return m_s->m_livingWorld; }
+	std::shared_ptr<const LivingWorld::LivingWorldStores> livingWorldShared() const { return state()->m_livingWorld; }
 
 	struct MapIniResult
 	{
@@ -152,6 +152,13 @@ public:
 	// endGame reloads the world the game changed. Two games at once need two worlds.
 	bool beginGame(std::string *error);
 	void endGame();
+	// Local score screens use independent setup copies. Opt in only for the
+	// next endGame, on the owner thread, with the archive mount kept fixed.
+	void resetAfterGameInBackground() { m_deferReset = m_gameLive; }
+	bool resetPending() const { return m_reset != nullptr; }
+	// Only the owner destroying both game and world may retire the world.
+	// The last claim still releases its overrides but no successor needs fresh stores.
+	void retire() { m_retired = true; }
 	bool gameLive() const { return m_gameLive; }
 	// Setup data: the PlayerTemplate store and the CreateAHeroSystem as the load made them, copies kept outside the reloaded state (refreshed in
 	// place by every reload, so the shell's screens may keep them across games). Game setup (NewGame::prepareNewGame, the lobbies' faction lists
@@ -159,16 +166,16 @@ public:
 	const PlayerTemplateStore &setupPlayerTemplates() const { return *m_setupTemplates; }
 	const CreateAHeroSystem &setupCreateAHeroSystem() const { return *m_setupCreateAHero; }
 	// lane MAPRESET-1 (tests): the INI environment the map.ini blocks are parsed with (applyMapIni's INI), and the FX stores the INI load filled
-	INIEnvironment &iniEnvironment() { return m_s->m_env; }
-	const ControlBarSchemeStore &schemes() const { return m_s->m_schemes; }
-	ControlBarSchemeStore &schemes() { return m_s->m_schemes; }
-	const FXListStore &fxLists() const { return *m_s->m_recorder.fxLists; }
+	INIEnvironment &iniEnvironment() { return state()->m_env; }
+	const ControlBarSchemeStore &schemes() const { return state()->m_schemes; }
+	ControlBarSchemeStore &schemes() { return state()->m_schemes; }
+	const FXListStore &fxLists() const { return *state()->m_recorder.fxLists; }
 	// PORT-330 (S-190): the FXList block's parse-time name checks, answered from this world's TheAudio / TheEva tables (FXListParseServices.cpp). The
 	// world's own load installs them on its FXList store; the client's FX player (FXPlayback, which parses the FX files again) takes them from here,
 	// as retail has one TheAudio and one TheEva for both loads. The services belong to the WORLD, not to the state reload() replaces, so a player
 	// that took this pointer keeps a valid one across a reload (they answer from the current state's tables).
 	FXListParseServices *fxListParseServices() const { return m_fxParseServices.get(); }
-	const FXParticleSystem::FXParticleSystemTemplateStore *fxParticleSystems() const { return m_s->m_recorder.fxParticleSystems.get(); }
+	const FXParticleSystem::FXParticleSystemTemplateStore *fxParticleSystems() const { return state()->m_recorder.fxParticleSystems.get(); }
 
 	std::vector<std::string> acceptanceStops() const;
 	// lane MODS-2: what the load skipped silently as retail does (AIBase layouts with no .bse file, unknown SubUpgradeTemplateNames), one line each
@@ -253,10 +260,19 @@ private:
 	void refreshSetup(); ///< lane MAPRESET-1: the setup copies from the (re)loaded state
 	ArchiveFileSystem &m_fs;
 	std::unique_ptr<State> m_s;
+	struct PendingReset;
+	std::unique_ptr<PendingReset> m_reset;
+	bool m_deferReset = false;
+	void startReset();
+	State *finishReset();
+	// A simulation worker can only start after beginGame on the owning
+	// thread has joined any pending reset. A live game never takes this path.
+	State *state() const { return m_s ? m_s.get() : const_cast<RetailObjectWorld *>(this)->finishReset(); }
 	NameKeyGenerator m_setupKeys; ///< the loaded names, for the setup PlayerTemplate store's lookups
 	std::unique_ptr<PlayerTemplateStore> m_setupTemplates;
 	std::unique_ptr<CreateAHeroSystem> m_setupCreateAHero;
 	bool m_loaded = false;
+	bool m_retired = false;
 	bool m_dirty = false;          ///< lane MAPRESET-1: a map or a game changed the state since its (re)load
 	bool m_gameLive = false;       ///< lane MAPRESET-1: beginGame .. endGame
 	bool m_gameMapApplied = false; ///< the live game's map.ini is applied

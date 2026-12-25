@@ -566,6 +566,9 @@ GameWorld::~GameWorld()
 	m_spellBar.reset();
 	m_cahCameraOffsetValid = false;
 	restoreClientPool(); // lane PERF-CLIENT: the client job pool has its full size again
+	// This node owns both objects. A normal restart or return to the lobby
+	// uses clear_scene instead and must still rebuild the base rules.
+	if (m_world) m_world->retire();
 	m_game.reset();
 	m_clientRuntime.reset();
 	m_treeTopple.reset(); // lane SPELL-3
@@ -681,14 +684,15 @@ Dictionary GameWorld::setup(const Ref<RetailFileSystem> &fs)
 		m_clientRuntime.reset();
 	m_treeTopple.reset(); // lane SPELL-3
 		reset_streaks(); // the streak texture factory references the previous archive file system
-		m_fs = fs;
 		if (m_fxPlayer)
 		{
 			// PORT-330 port fix: the FX player (kept across setups) holds the old world's FXList parse services; they go with that world, so
 			// the player and its playback must not keep the pointer when this setup fails before the FX block hands them the new world's
 			m_fxPlayer->setParseServices(nullptr);
 		}
+		// The old world's pending reset must join while its mount is still owned.
 		m_world.reset(new RetailObjectWorld(*fs->archive_fs()));
+		m_fs = fs;
 		m_options.reset(new MapObjectOptions());
 		std::string error;
 		const double t0 = nowMs();
@@ -1145,7 +1149,10 @@ Dictionary GameWorld::load_map(const String &map_name, const Dictionary &options
 
 Dictionary GameWorld::prepare_new_game(const Dictionary &message)
 {
-	const auto worldContext = m_world ? m_world->enterContext() : nullptr; // this world's stores and audio validator while it runs (several worlds may live)
+	// Resolution uses the independent setup templates. If the player pressed
+	// Play immediately after Continue, join in start_new_game after the load
+	// screen is visible, before creating or running the simulation.
+	const auto worldContext = m_world && !m_world->resetPending() ? m_world->enterContext() : nullptr;
 	Dictionary result;
 	Array errors;
 	result["ok"] = false;
@@ -7622,6 +7629,12 @@ Dictionary GameWorld::clear_game_data(bool show_score_screen, const Callable &re
 		out["score_screen"] = sd;
 		out["record"] = gameRecordBase(logic, slotPlayers); // lane ONLINEHUB-1
 		out["state_hash"] = (int64_t)logic.computeStateHash();
+		// Only local Skirmish has independent setup data and a stable mount.
+		// Decide before net_finish releases any network session state.
+		if (m_scoreScreen.type == 2 && !m_netStarted && !m_netSession && !m_warBattle && !m_replayPlayback)
+		{
+			m_world->resetAfterGameInBackground();
+		}
 	}
 	m_recordLocalSlot = -1; // lane ONLINEHUB-1: a game's start message records that game only (a replay's start does not set it)
 	// the teardown: the network session (the local player leaves first), the audio side, the effects, the HUD's game objects and the live game (its worker
