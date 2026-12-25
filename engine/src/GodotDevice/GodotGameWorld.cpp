@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0.
 // See GodotDevice/GodotGameWorld.h.
 
+#include "GodotDevice/GodotLoadProfile.h"
 #include "Common/ModEngineFeatures.h"
 #include "GodotDevice/GodotGammaComposite.h"
 #include "Common/PathIO.h"
@@ -1257,6 +1258,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 {
 	const auto worldContext = m_world ? m_world->enterContext() : nullptr; // this world's stores and audio validator while it runs (several worlds may live)
 	const double loadStartMs = nowMs();
+	LoadProfile profile;
 	Dictionary report;
 	Array errors, stops;
 	Dictionary timings;
@@ -1392,6 +1394,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		}
 		Node3D *terrain = terrainBuilder->build_map(m_fs, map_name, terrainOptions);
 		const Dictionary trep = terrainBuilder->get_report();
+		report["terrain_timings_ms"] = trep.get("timings_ms", Dictionary());
 		// the terrain builder's own report (the map viewer prints the same "texture not found: SkyEnv.tga": no such file in the archives, RENDER-1's): kept in the
 		// report under terrain_errors and not counted as a failure of the start unless no terrain was built
 		report["terrain_errors"] = trep.get("errors", Array());
@@ -1708,14 +1711,16 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		}
 		report["focus"] = focus;
 	}
-	timings["total"] = 0.0;
-	for (const Variant &k : timings.keys())
-	{
-		if (k != Variant("total"))
-		{
-			timings["total"] = timing::sumMs((double)timings["total"], (double)timings[k]);
-		}
-	}
+	timings["total"] = timing::elapsedMs(loadStartMs);
+	Dictionary resources;
+	resources["prototype_ms"] = profile.prototype;
+	resources["mesh_ms"] = profile.mesh;
+	resources["geometry_submit_ms"] = profile.geometry;
+	resources["material_ms"] = profile.material;
+	resources["shader_resource_ms"] = profile.shader;
+	resources["texture_read_decode_ms"] = profile.decode;
+	resources["texture_submit_ms"] = profile.texture;
+	report["resource_timings_ms"] = resources;
 	report["ok"] = errors.is_empty();
 	m_report = report;
 	emit(100);

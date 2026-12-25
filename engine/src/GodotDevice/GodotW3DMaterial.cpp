@@ -1,5 +1,6 @@
 // OpenBFME. GPL-3.0.
 
+#include "GodotDevice/GodotLoadProfile.h"
 #include "GodotDevice/GodotW3DMaterial.h"
 #include "GodotDevice/GodotShaderBudget.h"
 #include "Common/BfmeGame.h"
@@ -359,6 +360,7 @@ Ref<Shader> W3DMaterialFactory::Get_Shader(const W3DShaderKey &key)
 	{
 		return it->second;
 	}
+	LoadTimer shaderTime(&LoadProfile::shader);
 	const auto owner = sharedShader(id, key, samplers);
 	ShaderOwners.push_back(owner);
 	Shaders[id] = *owner;
@@ -553,6 +555,7 @@ Ref<Texture2D> W3DMaterialFactory::Load_Texture(const std::string &name, std::ve
 	}
 	std::vector<std::uint8_t> bytes;
 	std::string error;
+	LoadTimer decodeTime(&LoadProfile::decode);
 	if (!Fs.readFile(res.Path, bytes, &error))
 	{
 		errors.push_back("texture " + name + ": " + error);
@@ -593,7 +596,10 @@ Ref<Texture2D> W3DMaterialFactory::Load_Texture(const std::string &name, std::ve
 		image->generate_mipmaps();
 	}
 	Reduce_Image(image, reduction); // lane OPTS-2
+	decodeTime.finish();
+	LoadTimer textureTime(&LoadProfile::texture);
 	Ref<ImageTexture> tex = ImageTexture::create_from_image(image);
+	textureTime.finish();
 	Textures[cacheKey] = tex;
 	Export_Texture(cacheKey, PackedTextureNotes);
 	found = true;
@@ -621,6 +627,7 @@ Ref<Texture2D> W3DMaterialFactory::Recolored_House_Texture(const std::string &na
 	}
 	std::vector<std::uint8_t> bytes;
 	std::string error;
+	LoadTimer decodeTime(&LoadProfile::decode);
 	if (!Fs.readFile(res.Path, bytes, &error))
 	{
 		errors.push_back("texture " + name + ": " + error);
@@ -669,7 +676,10 @@ Ref<Texture2D> W3DMaterialFactory::Recolored_House_Texture(const std::string &na
 		}
 	}
 	Reduce_Image(image, reduction); // lane OPTS-2
+	decodeTime.finish();
+	LoadTimer textureTime(&LoadProfile::texture);
 	Ref<ImageTexture> tex = ImageTexture::create_from_image(image);
+	textureTime.finish();
 	Textures[cacheKey] = tex;
 	Export_Texture(cacheKey, PackedHouseTextureNotes);
 	return tex;

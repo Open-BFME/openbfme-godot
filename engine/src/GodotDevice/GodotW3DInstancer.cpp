@@ -1,5 +1,6 @@
 // OpenBFME. GPL-3.0.
 
+#include "GodotDevice/GodotLoadProfile.h"
 #include "GodotDevice/GodotGammaComposite.h"
 #include "GodotDevice/GodotGlowEffect.h"
 #include "GodotDevice/GodotW3DInstancer.h"
@@ -1019,6 +1020,7 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 	{
 		return cached->second;
 	}
+	LoadTimer meshTime(&LoadProfile::mesh);
 	std::shared_ptr<MeshGpu> gpu = std::make_shared<MeshGpu>();
 	std::string error;
 	if (!Build_Mesh_Render_Data(mesh, gpu->Data, &error))
@@ -1155,10 +1157,14 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 			indices.set((int64_t)t + 2, (int32_t)surf.Indices[t + 1]);
 		}
 		arrays[Mesh::ARRAY_INDEX] = indices;
+		LoadTimer geometryTime(&LoadProfile::geometry);
 		gpu->Mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays, Array(), Dictionary(), flags);
+		geometryTime.finish();
 		const int surfaceIndex = gpu->Mesh->get_surface_count() - 1;
 
+		LoadTimer materialTime(&LoadProfile::material);
 		W3DMaterialResult mat = Materials->Create(d, surf, mesh, hasUv2);
+		materialTime.finish();
 		gpu->Mesh->surface_set_material(surfaceIndex, mat.Material);
 		gpu->Materials.push_back(mat.Material);
 		gpu->Keys.push_back(mat.Key);
@@ -1296,7 +1302,9 @@ int64_t W3DInstancer::build_model(const String &model_name)
 	}
 	const std::string name = toNative(model_name);
 	std::string error;
+	LoadTimer prototypeTime(&LoadProfile::prototype);
 	const RenderObjPrototype *proto = Assets->Create_Render_Obj(name, &error);
+	prototypeTime.finish();
 	if (!proto)
 	{
 		Errors.push_back(error);
