@@ -35,6 +35,9 @@
 #include "Common/GameEdition.h"
 
 #include <chrono>
+#include <atomic>
+#include <thread>
+#include <system_error>
 #include <stdexcept>
 
 namespace
@@ -159,12 +162,12 @@ RetailObjectWorld::State::State(ArchiveFileSystem &fs)
 
 const AudioIniState &RetailObjectWorld::audio() const
 {
-	return *m_s->m_audio;
+	return *state()->m_audio;
 }
 
 bool RetailObjectWorld::audioEventExists(const std::string &name) const
 {
-	return !name.empty() && m_s->m_audio->infos.contains(name);
+	return !name.empty() && state()->m_audio->infos.contains(name);
 }
 
 namespace
@@ -241,6 +244,7 @@ GlobalOwnerChain<AudioExists> &weaponTemplateChain()
 
 void RetailObjectWorld::registerContext()
 {
+	if (!m_s) finishReset();
 	locomotorChain().install(this, &m_s->m_locomotors); // the Locomotor block has a real parser (HORDE-1) that needs the store
 	commandChain().install(this, &m_s->m_commands);     // PROD-1: CommandButton / CommandSet
 	schemeChain().install(this, &m_s->m_schemes);       // LOCAL-12: ControlBarScheme
@@ -264,6 +268,7 @@ void RetailObjectWorld::registerContext()
 
 void RetailObjectWorld::unregisterContext()
 {
+	if (!m_s) return; // already detached for a background reset
 	locomotorChain().remove(this);
 	commandChain().remove(this);
 	schemeChain().remove(this);
@@ -292,8 +297,23 @@ const RetailObjectWorld *RetailObjectWorld::currentContext()
 	return static_cast<const RetailObjectWorld *>(audioChain().current());
 }
 
+// No Godot or live-game objects cross this boundary. The owner unregisters
+// the old stores before handing them off. Synchronize publication with join.
+struct RetailObjectWorld::PendingReset
+{
+	std::unique_ptr<State> stores;
+	std::atomic<bool> stopping{ false };
+	bool wasRegistered = false;
+	std::thread worker;
+	~PendingReset()
+	{
+		stopping = true;
+		if (worker.joinable()) worker.join();
+	}
+};
+
 RetailObjectWorld::ContextScope::ContextScope(RetailObjectWorld &world)
-	: m_world(world), m_wasRegistered(audioChain().contains(&world)), m_previous(audioChain().current())
+	: m_world(world), m_wasRegistered(world.m_reset ? world.m_reset->wasRegistered : audioChain().contains(&world)), m_previous(audioChain().current())
 {
 	m_world.registerContext();
 }
@@ -351,7 +371,71 @@ void RetailObjectWorld::refreshSetup()
 
 RetailObjectWorld::~RetailObjectWorld()
 {
+	m_reset.reset(); // join before any references to the mount can expire
 	unregisterContext();
+}
+
+void RetailObjectWorld::startReset()
+{
+	m_reset = std::make_unique<PendingReset>();
+	m_reset->wasRegistered = audioChain().contains(this);
+	unregisterContext();
+	m_reset->stores = std::move(m_s);
+	try
+	{
+		m_reset->worker = std::thread([job = m_reset.get(), fs = &m_fs]() {
+			// Keep the one-state memory bound. The new world's parsing context
+			// is thread-local and its stores are never exposed mid-load.
+			job->stores.reset();
+			if (job->stopping) return;
+			try
+			{
+				RetailObjectWorld fresh(*fs);
+				std::string error;
+				if (!fresh.load(&error)) return;
+				fresh.unregisterContext();
+				job->stores = std::move(fresh.m_s);
+			}
+			catch (const std::exception &)
+			{
+				// The owner retries the normal load, including its error handling.
+			}
+		});
+	}
+	catch (const std::system_error &)
+	{
+		m_s = std::move(m_reset->stores);
+		m_reset.reset();
+		registerContext();
+		reloadState();
+	}
+}
+
+RetailObjectWorld::State *RetailObjectWorld::finishReset()
+{
+	m_reset->worker.join();
+	const bool restore = m_reset->wasRegistered;
+	m_s = std::move(m_reset->stores);
+	m_reset.reset();
+	if (!m_s)
+	{
+		reloadState();
+	}
+	else
+	{
+		// The FX player holds the original world's service address across
+		// matches. Replace the worker's temporary parser before first use.
+		installFxParseServices();
+		refreshSetup();
+		m_dirty = false;
+	}
+	if (restore)
+	{
+		const RetailObjectWorld *previous = currentContext();
+		registerContext();
+		if (previous && previous != this) const_cast<RetailObjectWorld *>(previous)->registerContext();
+	}
+	return m_s.get();
 }
 
 namespace
@@ -361,6 +445,7 @@ const char *const kGameLive = "RetailObjectWorld: a game of this world is still 
 
 void RetailObjectWorld::reload()
 {
+	if (m_reset) finishReset();
 	if (!m_loaded)
 	{
 		throw std::logic_error("RetailObjectWorld::reload: the world is not loaded");
@@ -398,6 +483,11 @@ void RetailObjectWorld::reloadState()
 
 bool RetailObjectWorld::beginGame(std::string *error)
 {
+	if (m_retired)
+	{
+		if (error) *error = "RetailObjectWorld: the world is shutting down";
+		return false;
+	}
 	if (m_gameLive)
 	{
 		if (error)
@@ -406,6 +496,7 @@ bool RetailObjectWorld::beginGame(std::string *error)
 		}
 		return false;
 	}
+	if (m_reset) finishReset();
 	m_gameLive = true;
 	m_gameMapApplied = false;
 	return true;
@@ -420,9 +511,12 @@ void RetailObjectWorld::endGame()
 	m_gameLive = false;
 	m_gameMapApplied = false;
 	m_s->m_commands.clearControlBarOverrides(); // the scripts' control bar overrides end with their game (GameLogic::reset RW 0x62D258), whichever world is selected
-	if (m_dirty)
+	const bool background = m_deferReset;
+	m_deferReset = false;
+	if (m_dirty && !m_retired)
 	{
-		reloadState(); // the next game, and its setup, start from a freshly loaded world
+		if (background) startReset();
+		else reloadState();
 	}
 }
 
@@ -605,13 +699,14 @@ bool RetailObjectWorld::load(std::string *error)
 std::vector<AerialPathfinder::NoFlyZone> RetailObjectWorld::takeNoFlyZones()
 {
 	std::vector<AerialPathfinder::NoFlyZone> zones;
-	zones.swap(m_s->m_noFlyZones);
+	zones.swap(state()->m_noFlyZones);
 	return zones;
 }
 
 RetailObjectWorld::MapIniResult RetailObjectWorld::applyMapIni(const std::string &mapDir, const std::vector<TriggerArea> *mapTriggers)
 {
 	MapIniResult result;
+	if (m_reset) finishReset();
 	if (!m_loaded)
 	{
 		throw std::logic_error("RetailObjectWorld::applyMapIni: the world is not loaded");
@@ -673,12 +768,12 @@ RetailObjectWorld::MapIniResult RetailObjectWorld::applyMapIni(const std::string
 
 std::vector<std::string> RetailObjectWorld::acceptanceStops() const
 {
-	std::vector<std::string> out = m_s->m_things->acceptanceStops();
-	for (const std::string &line : m_s->m_livingWorld->acceptanceStops())
+	std::vector<std::string> out = state()->m_things->acceptanceStops();
+	for (const std::string &line : state()->m_livingWorld->acceptanceStops())
 	{
 		out.push_back(line);
 	}
-	for (const std::string &u : m_s->m_playerTemplates->unverified())
+	for (const std::string &u : state()->m_playerTemplates->unverified())
 	{
 		out.push_back(u);
 	}
@@ -759,7 +854,7 @@ std::vector<std::string> RetailObjectWorld::acceptanceStops() const
 				  "Minas Tirith places the starting units at those maps' offsets and two peers whose sessions played different maps start with "
 				  "different data. A retail session that played such a map before differs from this engine's game; not compared with retail");
 	out.push_back("[S-116] map.ini / solo.ini: only the Object / ChildObject / ObjectReskin / CommandButton / CommandSet / ExperienceLevel / ModifierList blocks are applied (load type 2); every other block is consumed by a recording stub");
-	for (const std::string &l : m_s->m_experienceLevels.stopLines()) // XP-1
+	for (const std::string &l : state()->m_experienceLevels.stopLines()) // XP-1
 	{
 		out.push_back(l);
 	}
@@ -768,8 +863,8 @@ std::vector<std::string> RetailObjectWorld::acceptanceStops() const
 
 std::vector<std::string> RetailObjectWorld::loadNotes() const
 {
-	std::vector<std::string> out = m_s->m_upgrades.unknownSubUpgrades();
-	const std::vector<std::string> &bases = m_s->m_skirmishAI->missingLayouts();
+	std::vector<std::string> out = state()->m_upgrades.unknownSubUpgrades();
+	const std::vector<std::string> &bases = state()->m_skirmishAI->missingLayouts();
 	out.insert(out.end(), bases.begin(), bases.end());
 	return out;
 }
