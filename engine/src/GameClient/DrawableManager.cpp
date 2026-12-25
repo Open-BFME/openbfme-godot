@@ -13,6 +13,7 @@
 #include "GameClient/MapObjectRuntime.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/ScriptEngine/ScriptEngine.h"
 
 #include <algorithm>
 
@@ -207,6 +208,38 @@ void DrawableManager::destroyClientDrawable(DrawableID id)
 	m_events.push_back({ false, id });
 }
 
+void DrawableManager::setIndicatorColor(Drawable &d, std::uint32_t argb) const
+{
+	d.setHouseColor(argb);
+	d.showHouseColor(m_houseColorEnabled || d.isKindOfName("BASE_SITE") || d.isKindOfName("ALWAYS_SHOW_HOUSE_COLOR"));
+}
+
+void DrawableManager::enableHouseColor(bool on)
+{
+	if (m_houseColorEnabled == on)
+	{
+		return;
+	}
+	m_houseColorEnabled = on;
+	for (const std::unique_ptr<Drawable> &d : m_slots)
+	{
+		if (d && d->getObjectID() != INVALID_ID && (on || !d->isKindOfName("BASE_SITE")))
+		{
+			d->showHouseColor(on);
+		}
+	}
+}
+
+bool DrawableManager::applyScriptRequest(const ScriptClientRequest &request)
+{
+	if (request.action != "ENABLE_HOUSE_COLOR" || request.params.empty())
+	{
+		return false;
+	}
+	enableHouseColor(request.params[0].intValue != 0);
+	return true;
+}
+
 void DrawableManager::created(const ClientEvent &ev)
 {
 	const DrawableID id = (DrawableID)m_slots.size();
@@ -221,13 +254,13 @@ void DrawableManager::created(const ClientEvent &ev)
 	{
 		d->setModelConditionFlags(ev.flags);
 	}
-	if (ev.hasHouseColor)
-	{
-		d->setHouseColor(ev.houseColor);
-	}
 	d->setOrientation(ev.angle);
 	d->setPosition(&ev.position);
 	d->setKindOf(ev.kindOf);
+	if (ev.hasHouseColor)
+	{
+		setIndicatorColor(*d, ev.houseColor); // reads the KindOf bits
+	}
 	m_slots.push_back(std::move(d));
 	bindObject(ev.object, id);
 	++m_live;
@@ -391,6 +424,12 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 			break;
 		case ClientEvent::EVA_DAMAGED: // lane EVADAMAGE-1 (RW 0x67B4B7's Eva half)
 			EvaDamage::apply(ev, *this, m_evaDamage, m_evaTemplates);
+			break;
+		case ClientEvent::OWNER_COLOR: // BFME2 0x6742AC Drawable::changedTeam
+			if (Drawable *d = findByObject(ev.object))
+			{
+				setIndicatorColor(*d, ev.houseColor);
+			}
 			break;
 		case ClientEvent::DESELECT_LOCAL: // lane POSTERNPLOT-1 (RW 0x85834C)
 			if (m_deselectLocalHandler)

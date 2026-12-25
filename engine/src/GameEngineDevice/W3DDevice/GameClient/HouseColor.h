@@ -51,7 +51,8 @@ struct HouseColorParams
 TextureResolution Resolve_House_Texture(const std::string &name, const std::function<bool(const std::string &)> &exists, bool flatLayout);
 
 // Donor W3DModelDrawRva000B8FA1.cpp: player colour is kind 1. Custom hero
-// palettes take precedence; owner == 0 retains the existing no-colour sentinel.
+// palettes take precedence. An owner colour whose RGB is black is no colour
+// (BFME2 0x4B51FC: test colour, 0xFFFFFF).
 HouseColorParams Render_House_Color_Params(std::uint32_t owner, int customKind, const std::uint32_t *customColors);
 // Donor MeshClassRecolorPrototype.cpp, BFME2 0x54B8C0: the name after
 // the first dot (or the complete name) begins with HOUSECOLOR, case-insensitive.

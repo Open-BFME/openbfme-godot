@@ -2478,13 +2478,13 @@ TEST_CASE("capture flag presentation: authored capture events select one faction
 		events.flushModelConditions(*flag);
 		const auto cancelled = events.take(false);
 		drawables.applyEvents(cancelled);
-		CHECK(drawables.findByObject(flag->getID())->getHouseColor() == g.players.getNeutralPlayer()->getPlayerColor());
+		CHECK(drawables.findByObject(flag->getID())->getHouseColor() == g.players.getNeutralPlayer()->getIndicatorColor(false));
 		shown.clear();
 		for (const ClientEvent &event : cancelled)
 		{
 			if (event.object != flag->getID()) continue;
 			if (event.kind == ClientEvent::SHOW_SUB_OBJECT && event.visible) shown.push_back(event.name);
-			if (event.kind == ClientEvent::MODEL_FLUSH) CHECK(event.houseColor == g.players.getNeutralPlayer()->getPlayerColor());
+			if (event.kind == ClientEvent::MODEL_FLUSH) CHECK(event.houseColor == g.players.getNeutralPlayer()->getIndicatorColor(false));
 		}
 		CHECK(shown == std::vector<std::string>{ "FLAG_NEUTRAL" });
 		// Cancellation must already be visible while the AI sleeps through its lifetime.

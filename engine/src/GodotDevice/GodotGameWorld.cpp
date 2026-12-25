@@ -249,11 +249,6 @@ W3DInstancer *instancerOf(uint64_t id)
 	}
 	return Object::cast_to<W3DInstancer>(UtilityFunctions::instance_from_id(id));
 }
-
-Color houseColorOf(std::uint32_t argb)
-{
-	return Color(((argb >> 16) & 255) / 255.0f, ((argb >> 8) & 255) / 255.0f, (argb & 255) / 255.0f, 1.0f);
-}
 } // namespace
 
 void GameWorld::_bind_methods()
@@ -1830,7 +1825,7 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 			}
 			e.draw->poseView(f);
 			const bool shown = f.model && !e.moduleHidden && !fogHidden;
-			const auto palette = Render_House_Color_Params(d->getHouseColor(), d->customColorKind(), d->customColors());
+			const auto palette = Render_House_Color_Params(d->ownerColorFor(e), d->customColorKind(), d->customColors());
 			const bool keySame = !flagsChanged && ev.animKeyValid && ev.animKeyShown == shown && ev.animKeyHouse == m_houseColors && ev.animKeyName == f.modelName
 				&& ev.animKeySwaps == (const void *)f.textureSwaps && ev.animKeyKind == palette.kind && ev.animKeyGlow == f.glow
 				&& ev.animKeyColors[0] == (std::uint32_t)palette.colors[0] && ev.animKeyColors[1] == (std::uint32_t)palette.colors[1]
@@ -1860,7 +1855,7 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 		}
 		else if (!e.staticModel.empty() && !e.moduleHidden)
 		{
-			const std::uint32_t owner = d->getHouseColor();
+			const std::uint32_t owner = d->ownerColorFor(e);
 			const int customKind = d->customColorKind();
 			const std::uint32_t *custom = d->customColors();
 			if (!ev.staticKeyValid || ev.staticKeySource != e.staticModel || ev.staticKeyData != e.data || ev.staticKeyKind != (int)e.kind ||
@@ -2000,7 +1995,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 			// Donor W3DModelDrawRva000B8FA1.cpp (BFME2 0x4B8FA1): ordinary
 			// owners use kind 1; hero custom palettes keep precedence. Bake before
 			// filtering, using the existing RW 0x531C77 texture recolour routine.
-			const auto palette = Render_House_Color_Params(d->getHouseColor(), d->customColorKind(), d->customColors());
+			const auto palette = Render_House_Color_Params(d->ownerColorFor(e), d->customColorKind(), d->customColors());
 			ev.colorsRevision = d->customColorRevision();
 			// lane PERF-HD: the model key below (the lowered name, the house colour's "#..." suffix, the swap suffix) depends only on these inputs;
 			// while they hold the key is `ev.model` already, so the strings are not made and compared again (every animated troop, every frame)
@@ -2104,10 +2099,6 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 					if (mid >= 0)
 					{
 						ev.instance = dyn->add_instance(mid, entryXf, String(), 0.0, 1.0);
-						if (ev.instance >= 0 && m_houseColors && d->getHouseColor() != 0 && coloredModel.empty())
-						{
-							dyn->set_instance_house_color(ev.instance, houseColorOf(d->getHouseColor()));
-						}
 						if (ev.instance >= 0 && d->isKindOfName("INFANTRY"))
 						{
 							dyn->set_instance_infantry_light(ev.instance, true); // RENDER-1: the infantry light set (S-390)
@@ -2204,7 +2195,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 		{
 			ev.animKeyValid = false; // lane PERF-HD: this branch sets `model` itself
 			// lane HCKEY-1: the key and its palette / swaps are made again only when an input changed (not every frame)
-			const std::uint32_t owner = d->getHouseColor();
+			const std::uint32_t owner = d->ownerColorFor(e);
 			const int customKind = d->customColorKind();
 			const std::uint32_t *custom = d->customColors();
 			if (!ev.staticKeyValid || ev.staticKeySource != e.staticModel || ev.staticKeyData != e.data || ev.staticKeyKind != (int)e.kind ||

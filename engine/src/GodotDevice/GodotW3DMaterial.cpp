@@ -948,7 +948,13 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	Ref<Texture2D> hcTex;
 	if (HouseColors && surf.Kind == MATERIAL_CLASSIC && key.Tex[0])
 	{
-		if (const std::string *hc = HouseColors->Find(tex[0]))
+		const std::string *const hc = HouseColors->Find(tex[0]);
+		const std::string refusal = hc ? W3D_House_Color_Refusal(conv, key.ConvertedFx) : std::string(); // S-6022
+		if (!refusal.empty())
+		{
+			out.Notes.push_back(refusal);
+		}
+		else if (hc)
 		{
 			std::vector<std::string> hcErrors; // 313 housecolor.ini textures, 204 shipped as files: a missing one only means no tint
 			if (loadTextures && HouseParams.kind > 0)
@@ -967,8 +973,6 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 			out.Errors.insert(out.Errors.end(), hcErrors.begin(), hcErrors.end());
 			if (hcTex.is_valid())
 			{
-				const std::string houseStop = W3D_House_Color_Stop(conv, key.ConvertedFx); // S-6022
-				if (!houseStop.empty()) out.Notes.push_back(houseStop);
 				const std::string specStop = W3D_FixedFunction_House_Color_Stop(key.ConvertedFx, key.PriGradient != W3D_GRADIENT_DISABLE, key.SecGradient); // S-6023
 				if (!specStop.empty()) out.Notes.push_back(specStop);
 				key.HouseColor = true;

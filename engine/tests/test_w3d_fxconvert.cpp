@@ -196,19 +196,19 @@ TEST_CASE("fx conversion: the S-6020 note names a Grid mapper stage and the clas
 	CHECK(W3D_Fx_Conversion_Stop(d) == "");
 }
 
-TEST_CASE("fx conversion: the S-6022 note names a surface retail's fixed-function house colour branch skips")
+TEST_CASE("fx conversion: a surface retail's fixed-function house colour branch skips takes no team colour (S-6022)")
 {
 	// bfme2_mesh_material_pass.cpp RecolorHouseColor: the legacy branch needs Get_Pass_Count() == 1 and no stage 0 texture array; a converted surface takes the FX branch
 	W3dShaderStruct sh = opaqueShader();
 	W3DFxConversionSurface c = surfaceOf(sh);
-	CHECK(W3D_House_Color_Stop(c, false) == "");
+	CHECK(W3D_House_Color_Refusal(c, false) == "");
 	c.PassCount = 2;
-	CHECK(W3D_House_Color_Stop(c, false) ==
-		"[S-6022] retail gives no team colour to this surface: its fixed-function house colour branch needs a single pass (2 here) and no stage 0 texture array (none here); it is drawn with one");
-	CHECK(W3D_House_Color_Stop(c, true) == "");
+	CHECK(W3D_House_Color_Refusal(c, false) ==
+		"[S-6022] no team colour: retail's fixed-function house colour branch needs a single pass (2 here) and no stage 0 texture array (none here)");
+	CHECK(W3D_House_Color_Refusal(c, true) == "");
 	c.PassCount = 1;
 	c.Pass0TexturesDiffer = true;
-	CHECK(W3D_House_Color_Stop(c, false) ==
-		"[S-6022] retail gives no team colour to this surface: its fixed-function house colour branch needs a single pass (1 here) and no stage 0 texture array (this mesh has one); it is drawn with one");
-	CHECK(W3D_House_Color_Stop(c, true) == "");
+	CHECK(W3D_House_Color_Refusal(c, false) ==
+		"[S-6022] no team colour: retail's fixed-function house colour branch needs a single pass (1 here) and no stage 0 texture array (this mesh has one)");
+	CHECK(W3D_House_Color_Refusal(c, true) == "");
 }

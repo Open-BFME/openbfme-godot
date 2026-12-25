@@ -123,6 +123,7 @@ void Drawable::addEntry(DrawServices &services, const ThingTemplate::Nugget &nug
 	e.className = nugget.name;
 	e.tag = nugget.tag;
 	e.data = nugget.data.get();
+	e.takesOwnerColor = W3DModelDrawModuleData::takesOwnerColor(e.data);
 	// lane STEALTHLOOK-1 (RW 0x679AE8): +0x3AB, a draw module's ModuleData fails its +0x78 query (the model draws' AffectedByStealth)
 	m_cannotHideByStealth = m_cannotHideByStealth || !StealthLook::moduleDataAffectedByStealth(e.data);
 	const W3DDrawClassInfo *ci = W3DDrawModules::find(nugget.name);

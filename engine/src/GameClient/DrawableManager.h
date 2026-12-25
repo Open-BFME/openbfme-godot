@@ -31,6 +31,8 @@
 #include <utility>
 #include <vector>
 
+struct ScriptClientRequest;
+
 // SMOOTH-1 (S-810): the manager lives on the render side. It no longer implements ObjectClientHooks: the simulation's calls are recorded as ordered
 // ClientEvents (GameClient/ClientEvents.h) and applied here in sequence, exactly once (applyEvents); the poses come from a completed frame's snapshot
 // (syncTransforms). It never touches an Object.
@@ -56,6 +58,16 @@ public:
 	// Client modules require logic-owner resolution; this entry point reports them as unsupported instead of dropping them.
 	Drawable *createClientDrawable(const ThingTemplate &tt);
 	void destroyClientDrawable(DrawableID id);
+	// BFME2 Drawable::setIndicatorColor (0x6741DE, RW 0x674504): stores the colour, and shows it when house colours are on (GameLogic + 0x11C) or the
+	// object is a BASE_SITE / ALWAYS_SHOW_HOUSE_COLOR one
+	void setIndicatorColor(Drawable &d, std::uint32_t argb) const;
+	// The script action ENABLE_HOUSE_COLOR (BFME2 0x7BD2A6 -> 0x63D68E): no change, nothing; else every object's drawable shows or hides its owner's
+	// colour (switching off skips BASE_SITE objects), and later drawables follow. It is on when a game starts and when one is loaded: GameLogic::xfer
+	// (0x63B509) does not save it, and startNewGame sets it from GameData EnableHouseColor (0x641250), which is Yes in both games (S-119)
+	void enableHouseColor(bool on);
+	bool houseColorEnabled() const { return m_houseColorEnabled; }
+	// a script's presentation request the drawables answer (ENABLE_HOUSE_COLOR); false: not one of theirs
+	bool applyScriptRequest(const ScriptClientRequest &request);
 	size_t dependencyUpdates() const { return m_dependencyUpdates; } ///< lane COMBAT-4 (RW 0x4BF2D8)
 	size_t liveCount() const { return m_live; }
 	// ids are 1, 2, 3 ... in creation order; a destroyed id is never reused. Slot 0 is unused.
@@ -160,6 +172,7 @@ private:
 	double m_clientClockMs = 0.0;
 	unsigned m_clientFrame = 0; ///< LOCAL-25: the shared client frame counter the presentation physics steps by
 	std::vector<std::unique_ptr<Drawable>> m_slots; ///< index = drawable id
+	bool m_houseColorEnabled = true; ///< BFME2 GameLogic + 0x11C
 	size_t m_live = 0;
 	size_t m_created = 0, m_destroyed = 0;
 	std::vector<Event> m_events;
