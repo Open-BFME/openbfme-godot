@@ -136,6 +136,7 @@ TEST_CASE("FlingPassengerSpecialAbilityUpdate: parses fields, fires landing warh
 	PhysicsBehavior *toughPhys = PhysicsBehavior::find(*tough);
 	REQUIRE(toughPhys != nullptr);
 	CHECK(toughPhys->isStunned() == true);
+	CHECK(toughPhys->isFlying() == false); // RW 0x89875A never reads the velocity: it stands up where it left the contain
 
 	// Killed passenger: removed from contain, killed by warhead (50 - 120 <= 0), and gets DYING + SPLATTED model conditions.
 	const int dyingBit = Construction::modelConditionIndex("DYING");
@@ -175,4 +176,27 @@ TEST_CASE("FlingPassengerSpecialAbilityUpdate: v2 xfer round-trip and v1 legacy 
 	XferLoad legacyLoader(legacy.data());
 	CHECK_NOTHROW(fling->xfer(legacyLoader));
 	CHECK(legacyLoader.atEnd());
+}
+
+TEST_CASE("FlingPassengerSpecialAbilityUpdate: a landing warhead that is not a weapon is reported and the passenger still leaves the contain")
+{
+	FlingPassengerWorld world;
+	const std::string err = world.w.load("Object TestFlingBadWarhead\n  KindOf = MONSTER\n  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 1000\n  End\n"
+										 "  Behavior = TransportContain ModuleTag_Contain\n    Slots = 1\n  End\n"
+										 "  Behavior = FlingPassengerSpecialAbilityUpdate ModuleTag_Fling\n    SpecialPowerTemplate = SpecialAbilityFlingPassenger\n"
+										 "    FlingPassengerLandingWarhead = MisspelledWarhead\n  End\nEnd\n");
+	REQUIRE_MESSAGE(err.empty(), err);
+	Object *monster = world.unit("TestFlingBadWarhead", 'A', 100.0f, 100.0f);
+	Object *victim = world.unit("TestFlingVictimTough", 'A', 100.0f, 100.0f);
+	REQUIRE(monster != nullptr);
+	REQUIRE(victim != nullptr);
+	monster->getContain()->addToContain(victim);
+	REQUIRE(monster->getContain()->getContainCount() == 1u);
+	const size_t errors = world.logic->report().errors.size();
+	findFlingModule(*monster)->triggerForTest();
+	CHECK(monster->getContain()->getContainCount() == 0u);
+	CHECK(victim->getBodyModule()->getHealth() == 300.0f);
+	REQUIRE(world.logic->report().errors.size() == errors + 1u);
+	CHECK(world.logic->report().errors.back() ==
+		"FlingPassengerSpecialAbilityUpdate of TestFlingBadWarhead: the FlingPassengerLandingWarhead 'MisspelledWarhead' is not a weapon: nothing is fired");
 }

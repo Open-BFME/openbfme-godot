@@ -6,6 +6,7 @@
 #include "Common/AsciiString.h"
 #include "Common/INI.h"
 #include "Common/Thing/ModuleFactory.h"
+#include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Construction.h"
 #include "GameLogic/GameLogic.h"
@@ -86,11 +87,8 @@ void FlingPassengerSpecialAbilityUpdate::registerClass(ModuleFactory &modules)
 		});
 }
 
-// Donor fact (BFME2 0x00494FCC): delegates to SpecialAbilityUpdate::triggerAbilityEffect(), retrieves passenger
-// when contained count > 0, fires FlingPassengerLandingWarhead onto passenger via createAndFireTempWeaponAt
-// (BFME2 0x002CE964 / RW 0x6CF590), then sets DYING + SPLATTED if effectively dead else calls
-// PhysicsBehavior::standUp() (BFME2 0x003906BF / RW 0x792AFF).
-// Inference: guard null contain/list and remove the passenger from contain via removeFromContain(passenger).
+// RW 0x89875A (BFME2 0x894FCC): the warhead, the splat and the stand up all happen here, in one call; nothing is flung (see the header)
+// Inference: guard null contain/list.
 void FlingPassengerSpecialAbilityUpdate::triggerAbilityEffect()
 {
 	SpecialAbilityUpdate::triggerAbilityEffect();
@@ -115,13 +113,19 @@ void FlingPassengerSpecialAbilityUpdate::triggerAbilityEffect()
 	{
 		return;
 	}
-	contain->removeFromContain(passenger);
+	contain->removeFromContain(passenger); // RW 0x866367
 
-	if (!m_flingData->m_flingPassengerLandingWarhead.empty() && TheWeaponStore)
+	const std::string &warhead = m_flingData->m_flingPassengerLandingWarhead;
+	if (!warhead.empty())
 	{
-		if (const WeaponTemplate *wt = TheWeaponStore->findWeaponTemplate(m_flingData->m_flingPassengerLandingWarhead))
+		if (const WeaponTemplate *wt = TheWeaponStore ? TheWeaponStore->findWeaponTemplate(warhead) : nullptr)
 		{
 			ObjectWeapons::createAndFireTempWeaponAt(wt, object, *passenger);
+		}
+		else
+		{
+			object->logic().reportError("FlingPassengerSpecialAbilityUpdate of " + object->getTemplate()->getName() + ": the FlingPassengerLandingWarhead '" + warhead +
+				"' is not a weapon: nothing is fired");
 		}
 	}
 
