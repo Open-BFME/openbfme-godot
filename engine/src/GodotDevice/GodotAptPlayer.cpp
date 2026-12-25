@@ -3392,7 +3392,7 @@ Dictionary AptMenuPlayer::lobby_gadget_rect(const String &name)
 Dictionary AptMenuPlayer::strategic_setup(const Dictionary &request)
 {
 	// lane WOTR-2: the War of the Ring setup's map preview (AptSkirmish's LivingWorld gadget). request.kind: "state" (default), "hover" {region} (-1: none),
-	// "click" {region, right}. Answers {found, visible, rect {x, y, w, h} (viewport pixels), region_campaign, holders: [{region, slot, color}],
+	// "click" {region, right}. Answers {found, visible, rect {x, y, w, h} (viewport pixels), region_campaign, holders: [{region, slot, color}], free_starts [region],
 	// next_slot, next_color, hover, selectable [bool per region], taken (a click), territory (the description's text)}
 	Dictionary out;
 	out["found"] = false;
@@ -3469,6 +3469,12 @@ Dictionary AptMenuPlayer::strategic_setup(const Dictionary &request)
 		holders.push_back(d);
 	}
 	out["holders"] = holders;
+	Array freeStarts;
+	for (const int region : screen->freeStartRegions())
+	{
+		freeStarts.push_back(region);
+	}
+	out["free_starts"] = freeStarts;
 	const int next = screen->nextStartSlot();
 	out["next_slot"] = next;
 	out["next_color"] = colorOf(next);

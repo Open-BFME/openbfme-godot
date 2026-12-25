@@ -1600,6 +1600,31 @@ std::vector<std::pair<int, int>> AptSkirmish::regionHolders() const
 	return out;
 }
 
+std::vector<int> AptSkirmish::freeStartRegions() const
+{
+	// RW 0x9770CF's second loop (RW 0x977232, BFME2 0x97DD00 alike): of the regions no slot holds, each enabled one (+ 0x1C2) outside DisallowStartInRegions (RW 0x902035) gets
+	// HomeRegionHighlight in the effects' ShellStartPositionColor (+ 0x38, RW 0x7EF963), unless that list is empty (RW 0x901291): there every region is a start
+	std::vector<int> out;
+	const LivingWorldScenarioEntry *sc = m_strategic ? selectedScenarioEntry() : nullptr;
+	const LivingWorldSetupCampaign *c = strategicCampaign();
+	if (!m_setup || !sc || !c || sc->disallowStartInRegions.empty())
+	{
+		return out;
+	}
+	const std::vector<std::pair<int, int>> holders = regionHolders();
+	auto listed = [](const std::vector<std::string> &l, const std::string &name) { return std::find(l.begin(), l.end(), name) != l.end(); };
+	for (int region = 0; region < (int)c->regions.size(); ++region)
+	{
+		const std::string &name = c->regions[(size_t)region].name;
+		const bool held = std::any_of(holders.begin(), holders.end(), [region](const std::pair<int, int> &h) { return h.first == region; });
+		if (!held && !listed(sc->disableRegions, name) && !listed(sc->disallowStartInRegions, name))
+		{
+			out.push_back(region);
+		}
+	}
+	return out;
+}
+
 void AptSkirmish::setGameMapType(const std::string &type)
 {
 	m_gameMapType = type;

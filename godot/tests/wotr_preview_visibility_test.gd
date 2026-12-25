@@ -23,10 +23,13 @@ class FakeLivingWorld extends RefCounted:
 		lighting_calls += 1
 
 class FakeRegionFx extends Node3D:
+	var regions := {}
 	func update_gamma() -> void:
 		pass
 	func clear_regions() -> void:
-		pass
+		regions.clear()
+	func set_region(region: int, fill: Color, ring: Color, _edge: Color) -> void:
+		regions[region] = [fill, ring]
 
 func _check(ok: bool, message: String) -> void:
 	if not ok:
@@ -93,6 +96,7 @@ func _initialize() -> void:
 	_check(preview.view.visible, "reopening shows the retained preview")
 	_check(preview.vp.render_target_update_mode == SubViewport.UPDATE_ALWAYS, "reopening resumes rendering")
 	_check(living_world.lighting_calls == 3, "reopening restores map lighting again")
+	_check_region_colors(game, preview)
 	game._shell.state = {"found": false}
 	preview.tick()
 	_check(preview.vp.render_target_update_mode == SubViewport.UPDATE_DISABLED, "leaving the setup entirely stops rendering")
@@ -103,3 +107,32 @@ func _initialize() -> void:
 		quit()
 	else:
 		quit(1)
+
+
+## issue #761: a held region in its slot's LivingWorldColor (white for a random colour), the free start regions ringed in ShellStartPositionColor
+func _check_region_colors(game: Node, preview: Node) -> void:
+	var none := Color(0, 0, 0, 0)
+	var start := Color8(242, 242, 242)
+	var red := Color8(200, 10, 20)
+	var blue := Color8(10, 20, 200)
+	preview.shell_start_color = start
+	preview.data = {"colors": [{"living_world": 0xC80A14, "rgb": 1}, {"living_world": 0, "rgb": 0x0A14C8}]}
+	var st: Dictionary = game._shell.state
+	st.holders = [{"region": 1, "slot": 0, "color": 0}, {"region": 2, "slot": 1, "color": -1}]
+	st.free_starts = [3, 4]
+	preview.tick()
+	var regions: Dictionary = preview.region_fx.regions
+	_check(regions.get(1) == [red, red], "a held region takes its slot's LivingWorldColor")
+	_check(regions.get(2) == [Color.WHITE, Color.WHITE], "a random colour is white")
+	_check(regions.get(3) == [none, start] and regions.get(4) == [none, start], "the free start regions are ringed")
+	_check(regions.size() == 4, "no other region is marked")
+	st.holders = [{"region": 1, "slot": 0, "color": 1}, {"region": 2, "slot": 1, "color": -1}]
+	preview.tick()
+	_check(regions.get(1) == [blue, blue], "a changed colour reaches the map")
+	st.holders = [{"region": 1, "slot": 0, "color": 1}, {"region": 2, "slot": 1, "color": -1}, {"region": 3, "slot": 2, "color": 0}]
+	st.free_starts = [4]
+	preview.tick()
+	_check(regions.get(3) == [red, red], "a picked start region changes from the ring to its holder's colour")
+	st.free_starts = []
+	preview.tick()
+	_check(not regions.has(4), "a scenario without free start regions rings none")

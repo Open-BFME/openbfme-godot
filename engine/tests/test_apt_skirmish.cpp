@@ -2593,6 +2593,14 @@ TEST_CASE("retail strategic setup (WOTR-1): War of the Ring's Skirmish.apt shows
 	// clicks: a free region goes to the next slot without a start (RW 0x975C3A: the local player, then the host's AI)
 	const SkirmishGameInfo &gi = fx.screen->setup()->info();
 	CHECK(fx.screen->nextStartSlot() == 0);
+	// issue #761: the free start regions the preview rings (RW 0x977232): every enabled one outside DisallowStartInRegions; none without that list (RW 0x901291)
+	CHECK(fx.screen->freeStartRegions() == std::vector<int>{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 });
+	info.scenarios[1].disableRegions = { "Filler3" };
+	CHECK(fx.screen->freeStartRegions() == std::vector<int>{ 0, 1, 2, 4, 5, 6, 7, 8, 9, 10 });
+	info.scenarios[1].disableRegions.clear();
+	info.scenarios[1].disallowStartInRegions.clear();
+	CHECK(fx.screen->freeStartRegions().empty());
+	info.scenarios[1].disallowStartInRegions = { "Rohan" };
 	CHECK(fx.screen->clickRegion(9, true));
 	CHECK(gi.slots[0].startPos == 9);
 	CHECK(fx.screen->nextStartSlot() == 1);
@@ -2600,6 +2608,7 @@ TEST_CASE("retail strategic setup (WOTR-1): War of the Ring's Skirmish.apt shows
 	CHECK(gi.slots[1].startPos == 10);
 	CHECK(fx.screen->nextStartSlot() == -1);
 	CHECK(fx.screen->regionHolders() == std::vector<std::pair<int, int>>{ { 9, 0 }, { 10, 1 } });
+	CHECK(fx.screen->freeStartRegions() == std::vector<int>{ 0, 1, 2, 3, 4, 5, 6, 7, 8 }); // a held region is not free
 	// a right click frees a held region (RW 0x845830, 0x4009); a left click on a free region gives it out again
 	CHECK(fx.screen->clickRegion(10, false));
 	CHECK(gi.slots[1].startPos == -1);

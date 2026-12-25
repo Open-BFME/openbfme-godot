@@ -186,6 +186,9 @@ public:
 	bool clickRegion(int region, bool left);  // true when the click was taken
 	// the start regions the preview tints (RW 0x9770CF): region index -> the holder's slot; a slot's colour is its MultiplayerColor
 	std::vector<std::pair<int, int>> regionHolders() const;
+	// the start regions still free, which the preview rings in ShellStartPositionColor (RW 0x977232 .. 0x977292): only a scenario with DisallowStartInRegions
+	// marks them; empty otherwise
+	std::vector<int> freeStartRegions() const;
 	int nextStartSlot() const { return nextSelectableStartSlot(0); } // RW 0x975C3A(0): whose colour a free region under the mouse shows (RW 0x975E04)
 	int hoveredRegion() const { return m_hoverRegion; }
 	void showTerritoryDescription(int region); // RW 0x976C4D into StrategicTerritoryDescription
