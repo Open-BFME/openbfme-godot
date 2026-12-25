@@ -3,6 +3,9 @@
 
 #include "doctest.h"
 
+#include "GameLogic/Locomotor.h"
+#include "ObjectTestUtil.h"
+
 #include "CombatTestUtil.h"
 #include "LogicTestUtil.h"
 #include "GameClient/ClientEvents.h"
@@ -229,4 +232,95 @@ End
 	CHECK(sway->isSwaying() == false);
 
 	world.logic->setClientHooks(nullptr);
+}
+
+TEST_CASE("SwayClientUpdate: with a physics part the pose is interpolated x sway x physics (docs/MAINLOOP.md 6.5)")
+{
+	objtest::World w;
+	REQUIRE(w.load("Object TestSwayingVehicle\n  Geometry = BOX\n  GeometryMajorRadius = 15.0\n  GeometryMinorRadius = 8.0\n  GeometryHeight = 8.0\nEnd\n").empty());
+	const ThingTemplate *tt = w.get("TestSwayingVehicle");
+	REQUIRE(tt != nullptr);
+	ArchiveW3DFileSource source(w.fx.fsys);
+	WW3DAssetManager assets(source);
+	W3DLuaDrawScriptHost::Options hostOptions;
+	DrawServices services(assets, w.modules, hostOptions);
+	// a slope along both axes, so that the vehicle pitches and rolls
+	services.groundHeight = [](float x, float y, Coord3D *normal) -> float {
+		if (normal)
+		{
+			*normal = Coord3D{ -0.36f, -0.48f, 0.8f };
+		}
+		return 0.45f * x + 0.6f * y;
+	};
+	std::vector<std::string> problems;
+	Drawable d(services, tt, (DrawableID)2, (ObjectID)20, {}, problems);
+	REQUIRE(problems.empty());
+	LocomotorTemplate loco;
+	loco.m_appearance = LOCO_WHEELS_FOUR;
+	loco.m_hasSuspension = true;
+	loco.m_pitchStiffness = 0.2f;
+	loco.m_rollStiffness = 0.2f;
+	loco.m_pitchDamping = 0.1f;
+	loco.m_rollDamping = 0.1f;
+	loco.m_uniformAxialDamping = 0.8f;
+	loco.m_accelerationPitchLimit = 0.35f;
+	loco.m_maximumWheelExtension = -5.0f;
+	loco.m_bounceAmount = 0.1f;
+	loco.m_maxSpeed = 50.0f;
+	ObjectSnapshot snap;
+	snap.id = 20;
+	snap.tmpl = tt;
+	snap.position = Coord3D{ 50.0f, 50.0f, 52.5f };
+	snap.previousPos = Coord3D{ 45.0f, 50.0f, 50.25f };
+	snap.moveSpeed = 30.0f;
+	snap.locomotorTemplate = &loco;
+	Drawable::SyncPrep prep;
+	d.prepareSync(snap, 1, 0.0, false, prep);
+	d.commitSync(prep);
+	for (int i = 0; i < 5; ++i)
+	{
+		d.applyPhysicsXform(snap, prep.pose);
+	}
+	REQUIRE(d.hasPhysicsXform());
+	const PhysicsXformInfo info = d.lastPhysicsInfo();
+	REQUIRE(info.m_totalPitch != 0.0f); // tolerance: a precondition only, a zero angle would commute with the sway; the pose itself is compared exactly below
+	REQUIRE(info.m_totalRoll != 0.0f); // tolerance: a precondition only, a zero angle would commute with the sway; the pose itself is compared exactly below
+
+	// a quarter turn about X as the sway: exact, and it commutes with neither the pitch nor the yaw
+	Matrix3D &sway = d.swayMatrix();
+	sway.Row[1][1] = 0.0f;
+	sway.Row[1][2] = -1.0f;
+	sway.Row[2][1] = 1.0f;
+	sway.Row[2][2] = 0.0f;
+	d.setHasSwayXform(true); // no new physics step is needed for the pose to take the sway
+
+	Matrix3D expected; // the object faces +X: its interpolated basis is the identity, so interpolated x sway = sway
+	for (int r = 0; r < 3; ++r)
+	{
+		for (int c = 0; c < 3; ++c)
+		{
+			expected.Row[r][c] = sway.Row[r][c];
+		}
+	}
+	expected.Row[0][3] = d.getPosition()->x;
+	expected.Row[1][3] = d.getPosition()->y;
+	expected.Row[2][3] = d.getPosition()->z;
+	expected.Translate(Vector3(0.0f, 0.0f, info.m_totalZ));
+	expected.Rotate_Y(info.m_totalPitch);
+	expected.Rotate_X(-info.m_totalRoll);
+	expected.Rotate_Z(info.m_totalYaw);
+
+	float basis[9]{};
+	Coord3D position{};
+	d.getPresentationPose(basis, position);
+	for (int r = 0; r < 3; ++r)
+	{
+		for (int c = 0; c < 3; ++c)
+		{
+			CHECK(basis[r * 3 + c] == expected.Row[r][c]);
+		}
+	}
+	CHECK(position.x == expected.Row[0][3]);
+	CHECK(position.y == expected.Row[1][3]);
+	CHECK(position.z == expected.Row[2][3]);
 }

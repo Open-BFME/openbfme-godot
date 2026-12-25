@@ -715,71 +715,85 @@ void Drawable::applyPhysicsXform(const ObjectSnapshot &rec, const RenderInterpol
 	}
 	if (m_hasPhysicsXform)
 	{
-		const PhysicsXformInfo &info = m_lastPhysicsInfo;
-
-		Matrix3D mtx;
-		float baseBasis[9];
-		resolvePoseBasis(pose, baseBasis);
-		for (int r = 0; r < 3; ++r)
-		{
-			for (int c = 0; c < 3; ++c)
-			{
-				mtx.Row[r][c] = baseBasis[r * 3 + c];
-			}
-		}
-		mtx.Row[0][3] = pose.position.x;
-		mtx.Row[1][3] = pose.position.y;
-		mtx.Row[2][3] = pose.position.z;
-
-		// Retail RW 0x67BE90 (donor BFME2 0x0027BB65):
-		// Translate Z, Rotate Y (pitch), Rotate X (-roll), Rotate Z (yaw)
-		mtx.Translate(Vector3(0.0f, 0.0f, info.m_totalZ));
-		mtx.Rotate_Y(info.m_totalPitch);
-		mtx.Rotate_X(-info.m_totalRoll);
-		mtx.Rotate_Z(info.m_totalYaw);
-
-		for (int r = 0; r < 3; ++r)
-		{
-			for (int c = 0; c < 3; ++c)
-			{
-				m_presentationBasis[r * 3 + c] = mtx.Row[r][c];
-			}
-		}
-		m_presentationPosition.x = mtx.Row[0][3];
-		m_presentationPosition.y = mtx.Row[1][3];
-		m_presentationPosition.z = mtx.Row[2][3];
+		resolvePoseBasis(pose, m_physicsBaseBasis);
+		m_physicsBasePosition = pose.position;
+		composePhysicsPose();
 	}
 }
 
-void Drawable::getPresentationPose(float outBasis[9], Coord3D &outPos) const
+namespace
 {
-	float base[9];
-	if (m_hasPhysicsXform)
-	{
-		std::memcpy(base, m_presentationBasis, sizeof(m_presentationBasis));
-		outPos = m_presentationPosition;
-	}
-	else
-	{
-		std::memcpy(base, getBasis(), sizeof(float) * 9);
-		outPos = *getPosition();
-	}
-	if (!m_hasSwayXform)
-	{
-		std::memcpy(outBasis, base, sizeof(base));
-		return;
-	}
-	// Compose local sway rotation (Drawable::m_instance in retail) onto the world basis: out = base * m_swayMatrix.
+// rotation part of a x b (row major 3x3)
+void multiplyBasis(const float a[9], const Matrix3D &b, float out[9])
+{
 	for (int r = 0; r < 3; ++r)
 	{
 		for (int c = 0; c < 3; ++c)
 		{
-			outBasis[r * 3 + c] =
-				base[r * 3 + 0] * m_swayMatrix.Row[0][c] +
-				base[r * 3 + 1] * m_swayMatrix.Row[1][c] +
-				base[r * 3 + 2] * m_swayMatrix.Row[2][c];
+			out[r * 3 + c] = a[r * 3 + 0] * b.Row[0][c] + a[r * 3 + 1] * b.Row[1][c] + a[r * 3 + 2] * b.Row[2][c];
 		}
 	}
+}
+} // namespace
+
+void Drawable::composePhysicsPose()
+{
+	const PhysicsXformInfo &info = m_lastPhysicsInfo;
+	float base[9];
+	if (m_hasSwayXform)
+	{
+		multiplyBasis(m_physicsBaseBasis, m_swayMatrix, base);
+	}
+	else
+	{
+		std::memcpy(base, m_physicsBaseBasis, sizeof(base));
+	}
+	Matrix3D mtx;
+	for (int r = 0; r < 3; ++r)
+	{
+		for (int c = 0; c < 3; ++c)
+		{
+			mtx.Row[r][c] = base[r * 3 + c];
+		}
+	}
+	mtx.Row[0][3] = m_physicsBasePosition.x;
+	mtx.Row[1][3] = m_physicsBasePosition.y;
+	mtx.Row[2][3] = m_physicsBasePosition.z;
+
+	// Retail RW 0x67BE90 (donor BFME2 0x0027BB65):
+	// Translate Z, Rotate Y (pitch), Rotate X (-roll), Rotate Z (yaw)
+	mtx.Translate(Vector3(0.0f, 0.0f, info.m_totalZ));
+	mtx.Rotate_Y(info.m_totalPitch);
+	mtx.Rotate_X(-info.m_totalRoll);
+	mtx.Rotate_Z(info.m_totalYaw);
+
+	for (int r = 0; r < 3; ++r)
+	{
+		for (int c = 0; c < 3; ++c)
+		{
+			m_presentationBasis[r * 3 + c] = mtx.Row[r][c];
+		}
+	}
+	m_presentationPosition.x = mtx.Row[0][3];
+	m_presentationPosition.y = mtx.Row[1][3];
+	m_presentationPosition.z = mtx.Row[2][3];
+}
+
+void Drawable::getPresentationPose(float outBasis[9], Coord3D &outPos) const
+{
+	if (m_hasPhysicsXform)
+	{
+		std::memcpy(outBasis, m_presentationBasis, sizeof(m_presentationBasis)); // the sway is under the physics part (composePhysicsPose)
+		outPos = m_presentationPosition;
+		return;
+	}
+	outPos = *getPosition();
+	if (m_hasSwayXform)
+	{
+		multiplyBasis(getBasis(), m_swayMatrix, outBasis); // the interpolated pose x Drawable::m_instance
+		return;
+	}
+	std::memcpy(outBasis, getBasis(), sizeof(float) * 9);
 }
 
 Coord3D Drawable::getPresentationPosition() const

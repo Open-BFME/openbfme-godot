@@ -228,7 +228,15 @@ public:
 	Matrix3D &swayMatrix() { return m_swayMatrix; }
 	const Matrix3D &swayMatrix() const { return m_swayMatrix; }
 	bool hasSwayXform() const { return m_hasSwayXform; }
-	void setHasSwayXform(bool v) { m_hasSwayXform = v; }
+	// after each change of swayMatrix(): a pose with a physics part is composed again, the sway under it
+	void setHasSwayXform(bool v)
+	{
+		m_hasSwayXform = v;
+		if (m_hasPhysicsXform)
+		{
+			composePhysicsPose();
+		}
+	}
 
 	std::vector<DrawEntry> &entries() { return m_entries; }
 	const std::vector<DrawEntry> &entries() const { return m_entries; }
@@ -463,6 +471,9 @@ private:
 	unsigned m_physicsClientFrame = 0;  ///< retail's stamp at the locomotor info + 0xAC (RW 0x67BE04 / 0x67BE17)
 	PhysicsXformInfo m_lastPhysicsInfo;
 	float m_presentationBasis[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+	float m_physicsBaseBasis[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }; ///< the interpolated pose the physics part is applied to
+	Coord3D m_physicsBasePosition{ 0.0f, 0.0f, 0.0f };
+	void composePhysicsPose(); ///< interpolated x sway (Drawable::m_instance) x physics (docs/MAINLOOP.md 6.5) into the presentation pose
 	Coord3D m_presentationPosition;
 
 	struct PendingCapturePresentation
