@@ -7,7 +7,9 @@
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/ResourceGatheringManager.h"
+#include "Common/StateHash.h"
 #include "Common/Thing/ModuleFactory.h"
+#include "Common/Xfer.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
 
@@ -18,9 +20,9 @@ void SupplyWarehouseCreateModuleData::buildFieldParse(MultiIniFieldParse &)
 {
 }
 
+// RW 0x8BD063 (BFME2 0x8B8F22)
 void SupplyWarehouseCreate::onCreate()
 {
-	// BFME2 0x004B8F22 (SupplyWarehouseCreate.cpp)
 	Object *obj = getObject();
 	if (!obj)
 	{
@@ -38,13 +40,15 @@ void SupplyWarehouseCreate::onCreate()
 
 void SupplyWarehouseCreate::crc(StateHasher &hasher) const
 {
-	BehaviorModule::crc(hasher);
+	hasher.addBool(m_needToRunOnBuildComplete);
 }
 
+// RW 0x8BD56C: version 1, then the create module base (RW 0x8BCE8F: the flag)
 void SupplyWarehouseCreate::xfer(Xfer &x)
 {
 	SnapshotXfer::version(x, 1, 1);
 	xferBehaviorModule(x);
+	x.xferBool(&m_needToRunOnBuildComplete);
 }
 
 void SupplyWarehouseCreate::registerClass(ModuleFactory &factory)

@@ -1,5 +1,5 @@
 // OpenBFME. GPL-3.0.
-// Unit tests for SupplyWarehouseCreate (RotWK RW 0x65AC5D; BFME2 0x004B8F22).
+// Unit tests for SupplyWarehouseCreate (RotWK RW 0x65AC5D; onCreate RW 0x8BD063, BFME2 0x8B8F22).
 
 #include "doctest.h"
 
@@ -14,7 +14,8 @@
 #include "GameLogic/Module/SupplyWarehouseCreate.h"
 #include "GameLogic/Object/Object.h"
 
-#include <algorithm>
+#include <list>
+#include <vector>
 
 namespace
 {
@@ -59,32 +60,43 @@ TEST_CASE("SupplyWarehouseCreate: onCreate registers warehouse in every player's
 		Player *p = players.getNthPlayer(i);
 		REQUIRE(p != nullptr);
 		const auto &list = p->resourceGatheringManager().supplyWarehouses();
-		CHECK(std::find(list.begin(), list.end(), wid) != list.end());
+		CHECK(list == std::list<ObjectID>{ wid });
 	}
 }
 
-TEST_CASE("SupplyWarehouseCreate: xfer and crc round-trip cleanly")
+TEST_CASE("SupplyWarehouseCreate: the create module's flag is hashed and saved (RW 0x8BD56C)")
 {
 	combattest::CombatWorld world("");
 	const std::string err = world.w.load(kWarehouseIni, INI_LOAD_OVERWRITE, "supply_warehouse_create.ini");
 	REQUIRE_MESSAGE(err.empty(), err);
 
-	Object *warehouse = world.unit("TestSupplyWarehouse", 'N', 100.0f, 100.0f);
-	REQUIRE(warehouse != nullptr);
-	SupplyWarehouseCreate *mod = findWarehouseCreate(*warehouse);
-	REQUIRE(mod != nullptr);
+	const SupplyWarehouseCreate *created = [&] {
+		Object *warehouse = world.unit("TestSupplyWarehouse", 'N', 100.0f, 100.0f);
+		REQUIRE(warehouse != nullptr);
+		return findWarehouseCreate(*warehouse);
+	}();
+	REQUIRE(created != nullptr);
+	Object *owner = world.unit("TestSupplyWarehouse", 'N', 200.0f, 100.0f);
+	REQUIRE(owner != nullptr);
+	const auto hashOf = [](const SupplyWarehouseCreate &m) {
+		StateHasher h;
+		m.crc(h);
+		return h.value();
+	};
 
-	StateHasher before;
-	mod->crc(before);
+	// two modules built apart from the objects' own, so that neither has met onBuildComplete
+	const auto *moduleData = static_cast<const SupplyWarehouseCreateModuleData *>(created->getModuleData());
+	SupplyWarehouseCreate built(owner, moduleData), fresh(owner, moduleData);
+	const auto pending = hashOf(fresh);
+	CHECK(hashOf(built) == pending);
+	built.onBuildComplete(); // RW 0x6507E3
+	const auto complete = hashOf(built);
+	CHECK(complete != pending);
 
 	XferSave saved;
-	mod->xfer(saved);
-
+	built.xfer(saved);
 	XferLoad loader(saved.data());
-	CHECK_NOTHROW(mod->xfer(loader));
+	fresh.xfer(loader);
 	CHECK(loader.atEnd());
-
-	StateHasher after;
-	mod->crc(after);
-	CHECK(after.value() == before.value());
+	CHECK(hashOf(fresh) == complete);
 }
