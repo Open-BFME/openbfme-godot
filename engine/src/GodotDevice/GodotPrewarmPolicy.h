@@ -9,6 +9,19 @@
 
 namespace prewarm
 {
+// The previous frame's CPU cost cannot predict a cold W3D upload.
+// Spend a small allowance under the loading screen, then wait for a
+// settled local pause. A busy or network frame is never a work slot.
+inline bool mayWarmExtra(double elapsedMs, std::size_t count, bool network)
+{
+	return !network && elapsedMs < 200.0 && count < 8;
+}
+
+inline bool mayWarmPaused(bool paused, bool network, double lastCpuMs)
+{
+	return paused && !network && lastCpuMs <= 8.0;
+}
+
 inline std::size_t waveLimit(const char *value, std::size_t remaining, std::size_t fallback = 120)
 {
 	if (!value)

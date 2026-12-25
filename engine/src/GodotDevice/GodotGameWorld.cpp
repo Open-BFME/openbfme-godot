@@ -2544,12 +2544,12 @@ void GameWorld::advance(double delta)
 		m_lastMainCpuMs = m_mainCpuAtAdvance < 0.0 ? 0.0 : timing::spanMs(cpu, m_mainCpuAtAdvance);
 		m_mainCpuAtAdvance = cpu;
 	}
-	const auto worldContext = m_world ? m_world->enterContext() : nullptr; // this world's stores and audio validator while it runs (several worlds may live)
 	if (!m_game)
 	{
 		return;
 	}
-	prewarm_wave_tick(); // lane PERF-4: one spare-time model per wave; while paused it has no game frame to disturb
+	const auto worldContext = m_world ? m_world->enterContext() : nullptr;
+	prewarm_wave_tick(); // Only a settled local pause can run a speculative build.
 	if (m_paused)
 	{
 		// the simulation and the animations stand still; the streak ribbons still face the camera of this frame (the camera moves while paused)
