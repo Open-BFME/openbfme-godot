@@ -358,6 +358,7 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("build2_damage", "id", "amount"), &GameWorld::build2_damage);
 	ClassDB::bind_method(D_METHOD("build2_repair", "dozers", "target"), &GameWorld::build2_repair);
 	ClassDB::bind_method(D_METHOD("get_stats"), &GameWorld::get_stats);
+	ClassDB::bind_method(D_METHOD("rules_reset_progress"), &GameWorld::rules_reset_progress);
 	ClassDB::bind_method(D_METHOD("get_frame_timings"), &GameWorld::get_frame_timings);
 	ClassDB::bind_method(D_METHOD("set_parallel_views", "enabled"), &GameWorld::set_parallel_views); // lane PERF-CLIENT: the A/B switch (tests)
 	ClassDB::bind_method(D_METHOD("get_logic_wait_sites"), &GameWorld::get_logic_wait_sites);
@@ -808,6 +809,11 @@ Dictionary GameWorld::setup(const Ref<RetailFileSystem> &fs)
 	result["ok"] = errors.is_empty();
 	result["errors"] = errors;
 	return result;
+}
+
+int GameWorld::rules_reset_progress() const
+{
+	return m_world ? m_world->resetProgress() : 100;
 }
 
 void GameWorld::clear_scene(const Callable &restartFrame)
@@ -1326,6 +1332,8 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	lo.heroStatsMessage = [](const std::string &message) { UtilityFunctions::print(toGodot(message)); };
 	// Counts for later phases only exist after earlier ones finish. Reserve an estimated
 	// weight per phase, then advance by completed items. Keep retail milestones in the report.
+	// The local skirmish shell draws the actual camera and HUD before revealing them.
+	const bool warmView = !m_netStarted && !m_warBattle && optBool(options, "warm_match_view", false);
 	const bool weighted = progress.is_valid() && (bool)options.get("weighted_progress", false);
 	int lastPercent = -1;
 	auto present = [&](int percent, const char *stage, bool drawRequired = false) {
@@ -1337,13 +1345,13 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	};
 	if (progress.is_valid())
 	{
-		lo.progress = [progress, weighted, previous = -1](int percent) mutable {
+		lo.progress = [progress, weighted, warmView, previous = -1](int percent) mutable {
 			if (!weighted)
 			{
 				progress.call(percent);
 				return;
 			}
-			const int value = percent * 20 / 95;
+			const int value = percent * (warmView ? 13 : 20) / 95;
 			if (value > previous)
 			{
 				previous = value;
@@ -1427,7 +1435,13 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		}
 		// lane PERF-1 r2: every particle texture decoded during the load (280 retail textures, about 30-70 ms), not at its first use in a battle
 		const double tp = nowMs();
+		if (warmView && weighted)
+		{
+			present(14, "Loading effects");
+			profile.work = [&](size_t done, size_t total) { present(14 + int(4 * done / total), "Loading effects"); };
+		}
 		m_fxPlayer->preload_textures(0.0);
+		profile.work = {};
 		timings["fx_texture_preload_ms"] = timing::elapsedMs(tp);
 	}
 	auto emit = [&](int percent) {
@@ -1439,7 +1453,12 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	if (withTerrain)
 	{
 		// the client terrain of the map (heightmap, water, rivers, roads) under this node: retail's TerrainVisual load (RW progress 96)
-		if (weighted) present(21, "Building terrain");
+		if (warmView && weighted)
+		{
+			present(19, "Building terrain");
+			profile.work = [&](size_t done, size_t total) { present(19 + int(19 * done / total), "Building terrain"); };
+		}
+		else if (weighted) present(21, "Building terrain");
 		else emit(96);
 		t0 = nowMs();
 		Ref<MapTerrainBuilder> terrainBuilder;
@@ -1454,6 +1473,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 			terrainOptions["fog"] = true; // lane WEATHER-1: the map's hardware fog as retail draws it (the free camera's extra distance is w3d_fog_shift, PLAY-1); {"fog": false} turns it off
 		}
 		Node3D *terrain = terrainBuilder->build_map(m_fs, map_name, terrainOptions);
+		profile.work = {};
 		const Dictionary trep = terrainBuilder->get_report();
 		report["terrain_timings_ms"] = trep.get("timings_ms", Dictionary());
 		// the terrain builder's own report (the map viewer prints the same "texture not found: SkyEnv.tga": no such file in the archives, RENDER-1's): kept in the
@@ -1468,7 +1488,10 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		report["terrain"] = trep;
 		timings["terrain_ms"] = timing::elapsedMs(t0);
 	}
-	if (weighted) present(35, "Placing scenery");
+	const int sceneryStart = warmView ? 39 : 35;
+	const int modelStart = warmView ? 48 : 55;
+	const int unitStart = warmView ? 70 : 90;
+	if (weighted) present(sceneryStart, "Placing scenery");
 	else emit(97);
 	loadWeather(map_name, report); // lane WEATHER-1
 
@@ -1494,7 +1517,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 
 	t0 = nowMs();
 	LoadWork scenery;
-	if (weighted) scenery = [&](size_t done, size_t total) { present(35 + int(20 * done / total), "Placing scenery"); };
+	if (weighted) scenery = [&](size_t done, size_t total) { present(sceneryStart + int((modelStart - sceneryStart - 1) * done / total), "Placing scenery"); };
 	build_static_layer(m_fs, report, errors, stops, scenery);
 	W3DInstancer *dyn = memnew(W3DInstancer);
 	dyn->set_shadow_receiving(true);
@@ -1523,11 +1546,15 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	LoadWork models;
 	if (weighted)
 	{
-		present(55, "Loading models");
-		models = [&](size_t done, size_t total) { present(55 + int(35 * done / total), "Loading models"); };
+		present(modelStart, "Loading models");
+		models = [&](size_t done, size_t total) { present(modelStart + int((unitStart - modelStart - 1) * done / total), "Loading models"); };
 	}
-	prewarm_match_models(*dyn, timings, models);
-	present(90, "Preparing units");
+	prewarm_match_models(*dyn, timings, models, warmView);
+	present(unitStart, "Preparing units");
+	if (warmView && weighted)
+	{
+		profile.work = [&](size_t done, size_t total) { present(unitStart + int(26 * done / total), "Preparing units"); };
+	}
 	// S-029 (1): no pivot-fade dither for the first two seconds of a game (the black dither pixels are conspicuous on snowy maps).
 	// Start it after the synchronous prewarm: a slow load must not consume the first played frames' warm-up.
 	begin_fade_warmup();
@@ -1535,21 +1562,37 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	t0 = nowMs();
 	refresh_shroud(true);
 	refresh_views(0.0);
+	profile.work = {};
 	dyn->update_now();
 	timings["live_layer_ms"] = timing::elapsedMs(t0);
-	present(94, "Preparing shaders");
-	const Dictionary warmed = warm_shaders(*dyn, [&](size_t submitted, size_t total) {
-		if (progress.is_valid())
-		{
-			// Each shader batch must render, including batches at the same percentage.
-			if (weighted) present(94 + int(4 * submitted / total), "Preparing shaders", true);
-			else emit(97);
-		}
-		else
-		{
-			RenderingServer::get_singleton()->force_draw(true, 0.0);
-		}
-	}, loadStartMs);
+	if (!warmView) present(94, "Preparing shaders");
+	Dictionary warmed;
+	if (warmView)
+	{
+		// The first covered draw uses the actual visible materials and vertex layouts.
+		// Preserve shader owners across restarts without building speculative dummy draws.
+		for (const auto &owner : dyn->shader_owners()) m_sessionShaders.insert(owner);
+		m_warmModels.clear();
+		warmed["ms"] = 0.0;
+		warmed["count"] = 0;
+		warmed["left"] = 0;
+		warmed["opening_view"] = true;
+	}
+	else
+	{
+		warmed = warm_shaders(*dyn, [&](size_t submitted, size_t total) {
+			if (progress.is_valid())
+			{
+				// Each shader batch must render, including batches at the same percentage.
+				if (weighted) present(94 + int(4 * submitted / total), "Preparing shaders", true);
+				else emit(97);
+			}
+			else
+			{
+				RenderingServer::get_singleton()->force_draw(true, 0.0);
+			}
+		}, loadStartMs);
+	}
 	report["shader_warmup"] = warmed;
 	timings["shader_warmup_ms"] = warmed["ms"];
 	if (weighted) present(99, "Starting match");
@@ -2466,6 +2509,7 @@ void GameWorld::refresh_views(double deltaMs)
 			m_lastViewsSerial += m_views[id].valid ? 1 : 0;
 			refresh_view(id, dyn, presentedRaw, m_viewPose, animated);
 		}
+		if (deltaMs == 0.0) LoadProfile::completed(id, viewSlots - 1);
 	}
 	// lane OCCLUDE-1: each noted entry's render object in RTS3DScene::Visibility_Check's lists (RW 0x470D75 .. 0x470EC5), in drawable order after both
 	// passes (the budget admits in that order): translucent (the drawable's opacity below 1), an occluder, an occludee drawn in its controlling player's
@@ -7634,21 +7678,18 @@ Dictionary GameWorld::clear_game_data(bool show_score_screen, const Callable &re
 		out["score_screen"] = sd;
 		out["record"] = gameRecordBase(logic, slotPlayers); // lane ONLINEHUB-1
 		out["state_hash"] = (int64_t)logic.computeStateHash();
-		// Only local Skirmish has independent setup data and a stable mount.
-		// Decide before net_finish releases any network session state.
-		if (m_scoreScreen.type == 2 && !m_netStarted && !m_netSession && !m_warBattle && !m_replayPlayback)
-		{
-			m_world->resetAfterGameInBackground();
-		}
 	}
 	m_recordLocalSlot = -1; // lane ONLINEHUB-1: a game's start message records that game only (a replay's start does not set it)
 	// the teardown: the network session (the local player leaves first), the audio side, the effects, the HUD's game objects and the live game (its worker
 	// joined in ~LiveGame)
 	net_finish();
-	// Scores are complete before the old world's rules are rebuilt. Let the
-	// local results screen draw immediately and keep presenting during reset.
+	// A local restart and local results can both use detached presentation data.
+	// The shell pumps frames while the worker loads clean rules on the same mount.
+	const bool backgroundReset = restartFrame.is_valid() && (!show_score_screen || m_scoreScreen.type == 2)
+		&& !m_netStarted && !m_netSession && !m_warBattle && !m_replayPlayback;
 	if (show_score_screen && restartFrame.is_valid()) restartFrame.call();
-	clear_scene(restartFrame);
+	if (backgroundReset) m_world->resetAfterGameInBackground();
+	clear_scene(backgroundReset ? Callable() : restartFrame);
 	m_start.reset();
 	if (m_warBattle)
 	{

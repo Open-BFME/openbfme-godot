@@ -2309,6 +2309,16 @@ Dictionary InGameHudNode::attach(const Ref<RetailFileSystem> &fs, GameWorld *wor
 	}
 	d->hud->setSelectionDecalSettings(decalSettings); // lane UI-4
 	d->ready = errors.is_empty();
+	// RenderGlobe first appears partway through the HUD movie. Build both of
+	// its actual compositing layers behind the skirmish cover. Their normal
+	// visibility gate still controls the first visible frame and all later draws.
+	if (d->ready && (bool)options.get("warm_globe", false) && d->ensureGlobe())
+	{
+		d->globeAdd.inst->update_now();
+		d->globeMul.inst->update_now();
+		d->globeAdd.view->set_update_mode(SubViewport::UPDATE_ONCE);
+		d->globeMul.view->set_update_mode(SubViewport::UPDATE_ONCE);
+	}
 	MacOSTrackpad::uninstall(d->trackpadMonitor);
 	d->trackpadMonitor = d->ready ? MacOSTrackpad::install(get_instance_id(), get_window()->get_window_id()) : nullptr;
 	set_process(true);

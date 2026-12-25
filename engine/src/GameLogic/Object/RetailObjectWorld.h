@@ -155,6 +155,7 @@ public:
 	// Local score screens use independent setup copies. Opt in only for the
 	// next endGame, on the owner thread, with the archive mount kept fixed.
 	void resetAfterGameInBackground() { m_deferReset = m_gameLive; }
+	int resetProgress() const; // 0..99 during the worker, 100 when safe to join
 	bool resetPending() const { return m_reset != nullptr; }
 	// Only the owner destroying both game and world may retire the world.
 	// The last claim still releases its overrides but no successor needs fresh stores.
@@ -254,6 +255,7 @@ private:
 		std::shared_ptr<LivingWorld::LivingWorldStores> m_livingWorld; // WOTR-1 (shared: livingWorldShared)
 		GlowEffectStore m_glow;                     // GLOW-1: RW 0xDA28C0 / 0xDA28E4
 		SubsystemLoadReport m_report;
+		std::size_t m_baseFiles = 0;
 		double m_seconds = 0.0;
 		~State();
 	};

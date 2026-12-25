@@ -1,5 +1,6 @@
 // OpenBFME. GPL-3.0.
 #pragma once
+#include <functional>
 #include "GodotDevice/GodotTiming.h"
 
 namespace godot
@@ -10,6 +11,12 @@ struct LoadProfile
 {
 	inline static thread_local LoadProfile *active = nullptr;
 	LoadProfile *previous = active;
+	// Scoped to the current synchronous stage, never called from client jobs.
+	std::function<void(size_t, size_t)> work;
+	static void completed(size_t done, size_t total)
+	{
+		if (active && active->work && total) active->work(done, total);
+	}
 	double shader = 0;
 	double prototype = 0, mesh = 0, geometry = 0, material = 0, decode = 0, texture = 0;
 	LoadProfile() { active = this; }

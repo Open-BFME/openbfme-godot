@@ -1296,6 +1296,7 @@ void AptMenuPlayer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("shell_push", "filename"), &AptMenuPlayer::shell_push);
 	ClassDB::bind_method(D_METHOD("shell_pop"), &AptMenuPlayer::shell_pop);
 	ClassDB::bind_method(D_METHOD("shell_show_shell_map", "use"), &AptMenuPlayer::shell_show_shell_map); // lane FB7-1
+	ClassDB::bind_method(D_METHOD("match_ring", "active"), &AptMenuPlayer::match_ring);
 	ClassDB::bind_method(D_METHOD("shell_hide_background"), &AptMenuPlayer::shell_hide_background); // lane FB7-1
 	ClassDB::bind_method(D_METHOD("shell_screen_unavailable", "action"), &AptMenuPlayer::shell_screen_unavailable); // lane CAH-2
 	ClassDB::bind_method(D_METHOD("get_backdrop_state"), &AptMenuPlayer::get_backdrop_state); // lane CAMP-2
@@ -2139,6 +2140,11 @@ String AptMenuPlayer::shell_screen_unavailable(const String &action)
 	}
 	m->dirty = true;
 	return toGodot(menu->screenUnavailable(toNative(action)));
+}
+
+Ref<Texture2D> AptMenuPlayer::match_ring(bool active)
+{
+	return m->view3d.matchRing(active);
 }
 
 void AptMenuPlayer::shell_hide_background()
