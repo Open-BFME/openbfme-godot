@@ -403,6 +403,8 @@ TEST_CASE("save4b retail T4: a real 4-player skirmish's snapshot is written (SAV
 	// pin: #712 (the game start's random draws, object ids and unit placement as the original; measured on both sides of the merge, 7d7440de and b9102c9b)
 	// moves the 4-AI play: a FlingPassengerSpecialAbilityUpdate, GiveUpgradeUpdate, NotifyTargetsOfImminentProbableCrushingUpdate, PillageModule and RepairSpecialPower
 	// object; no HordeDispatchSpecialPower, PorcupineFormationBodyModule or SalvageCrateCollide object at frame 3000 (114)
+	// pin: #723 (GiveUpgradeUpdate searches only once its order is given, RW 0x8A006C / 0x8A00C2, not at creation; measured on the merge of #740 and #723, with and
+	// without #723's engine change) moves the 4-AI play: a PorcupineFormationBodyModule object again at frame 3000 (115)
 	CHECK(classes == std::set<std::string>{
 		"ActiveBody", "AISpecialPowerUpdate", "ArmorUpgrade", "ArrowStormUpdate", "AttributeModifierAuraUpdate", "AttributeModifierPoolUpdate",
 		"AttributeModifierUpgrade", "AudioLoopUpgrade", "AutoAbilityBehavior", "AutoDepositUpdate", "AutoPickUpUpdate", "BannerCarrierUpdate",
@@ -416,7 +418,7 @@ TEST_CASE("save4b retail T4: a real 4-player skirmish's snapshot is written (SAV
 		"HordeNotifyTargetsOfImminentProbableCrushingUpdate", "HorseHordeContain", "ImmortalBody", "InactiveBody", "InvisibilityUpdate", "KeepObjectDie",
 		"LargeGroupAudioUpdate", "LargeGroupBonusUpdate", "LevelUpUpgrade", "LifetimeUpdate", "ModelConditionUpgrade", "MonitorConditionUpdate", "NotifyTargetsOfImminentProbableCrushingUpdate",
 		"ObjectCreationUpgrade", "OCLSpecialPower", "PassiveAreaEffectBehavior", "PhysicsBehavior", "PickupStuffUpdate", "PillageModule", "PlayerHealSpecialPower",
-		"PlayerUpgradeSpecialPower", "ProductionSpeedBonus", "ProductionUpdate", "QueueProductionExitUpdate",
+		"PlayerUpgradeSpecialPower", "PorcupineFormationBodyModule", "ProductionSpeedBonus", "ProductionUpdate", "QueueProductionExitUpdate",
 		"RebuildHoleExposeDie", "RecoveryHelper", "RefundDie", "RepairSpecialPower", "ScavengerSpecialPower", "ShareExperienceBehavior",
 		"SiegeDeployHordeSpecialPower", "SlaughterHordeContain", "SlavedUpdate", "SlaveWatcherBehavior", "SlowDeathBehavior", "SMCHelper", "SpawnBehavior",
 		"SpawnPointProductionExitUpdate", "SpawnUnitBehavior", "SpecialAbilityUpdate", "SpecialPowerModule", "SpellRechargeModifierUpgrade",

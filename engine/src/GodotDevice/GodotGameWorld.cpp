@@ -1347,7 +1347,12 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	});
 	double t0 = nowMs();
 	std::string error;
-	if (!m_game->load(lo, &error))
+	const bool gameLoaded = m_game->load(lo, &error); // joins the background reset of the rules (RetailObjectWorld::beginGame)
+	if (const std::string failed = m_world->takeBackgroundResetError(); !failed.empty())
+	{
+		UtilityFunctions::push_warning(toGodot("GameWorld: the background reload of the rules failed, they were loaded again for this game: " + failed));
+	}
+	if (!gameLoaded)
 	{
 		m_netSession.reset(); // MP-1: the session points at the game
 	releaseLocalDrivers(); // lane MP-2: the recording / replay driver too

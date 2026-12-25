@@ -47,6 +47,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Common/Audio/AudioIni.h pulls GameLogic/ObjectFilter.h (another ModelConditionFlags than Common/ModelState.h): forward declared here.
@@ -156,6 +157,8 @@ public:
 	// next endGame, on the owner thread, with the archive mount kept fixed.
 	void resetAfterGameInBackground() { m_deferReset = m_gameLive; }
 	bool resetPending() const { return m_reset != nullptr; }
+	// Why the last background reset failed (the owner's thread loaded the rules again then), once; empty when none did
+	std::string takeBackgroundResetError() { return std::exchange(m_resetError, std::string()); }
 	// Only the owner destroying both game and world may retire the world.
 	// The last claim still releases its overrides but no successor needs fresh stores.
 	void retire() { m_retired = true; }
@@ -263,6 +266,7 @@ private:
 	struct PendingReset;
 	std::unique_ptr<PendingReset> m_reset;
 	bool m_deferReset = false;
+	std::string m_resetError; ///< takeBackgroundResetError
 	void startReset();
 	State *finishReset();
 	// A simulation worker can only start after beginGame on the owning

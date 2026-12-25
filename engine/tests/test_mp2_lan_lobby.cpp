@@ -360,7 +360,8 @@ TEST_CASE("mp2 retail: LanLobby.apt hosts and joins a LAN game: the list, Join, 
 	const std::string hostedMap = *host.wm->aptText("APT:CurrentMapName");
 	CHECK(!hostedMap.empty());
 	CHECK(hostedMap != openingMap);
-	CHECK(run([&] { return shownMap() == hostedMap; }, 10));
+	// the host's new map reaches the lobby with its next announcement (resendMs, 300 ms here): the wait is longer than that
+	CHECK(run([&] { return shownMap() == hostedMap; }));
 	GadgetListBoxSetSelected(js->gamesList(), -1);
 	CHECK(run([&] { return shownMap().empty(); }, 10));
 	GadgetListBoxSetSelected(js->gamesList(), 0);
