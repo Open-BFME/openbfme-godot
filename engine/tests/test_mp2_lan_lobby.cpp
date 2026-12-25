@@ -227,6 +227,25 @@ TEST_CASE("mp2 retail: LanLobby.apt hosts and joins a LAN game: the list, Join, 
 	REQUIRE(run([&] { return js->chatEntryWindow() && js->chatPlayersWindow() && hs->chatListWindow(); }));
 	CHECK_FALSE(js->chatEntryWindow()->winIsHidden());
 	REQUIRE(run([&] { return GadgetListBoxGetNumEntries(js->chatPlayersWindow()) == 2; }));
+	// a new name is in this player's own list at once: nothing comes back from the network for it
+	auto listed = [&](const std::u16string &name) {
+		for (int i = 0; i < GadgetListBoxGetNumEntries(js->chatPlayersWindow()); ++i)
+		{
+			if (GadgetListBoxGetText(js->chatPlayersWindow(), i, 0) == name)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	CHECK(listed(u"Joiner"));
+	REQUIRE(js->nameEntryWindow());
+	for (const char16_t *name : { u"Renamed", u"Joiner" })
+	{
+		GadgetTextEntrySetText(js->nameEntryWindow(), name);
+		js->nameEntryWindow()->manager().winSendSystemMsg(js->ownerWindow(), GEM_EDIT_DONE, reinterpret_cast<WindowMsgData>(js->nameEntryWindow()), 0);
+		CHECK(listed(name));
+	}
 	GadgetTextEntrySetText(js->chatEntryWindow(), u"lobby line");
 	CHECK(join.wm->invokeCallback("AptMpChat::Send", ""));
 	REQUIRE(run([&] { return !hs->chatLines().empty(); }));

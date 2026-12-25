@@ -1001,6 +1001,7 @@ WindowMsgHandledType AptLanLobby::gadgetMessage(GameWindow *from, std::uint32_t 
 		if (m_lan)
 		{
 			m_lan->requestSetName(GadgetTextEntryGetText(m_nameEntry));
+			refreshChatPlayers(); // the lobby's list has this player's own name too
 		}
 		return MSG_HANDLED;
 	}

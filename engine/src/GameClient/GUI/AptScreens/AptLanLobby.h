@@ -54,6 +54,11 @@ public:
 		pruneLan();
 		return m_gamesList;
 	}
+	GameWindow *nameEntryWindow()
+	{
+		pruneLan();
+		return m_nameEntry;
+	}
 	// the rows of the games list (tests): "name|players|map|status"
 	const std::vector<std::string> &gameRows() const { return m_gameRows; }
 	const GameSorter &sorter() const { return m_sorter; } // lane MENUWORK-1
