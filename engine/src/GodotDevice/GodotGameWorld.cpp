@@ -1140,6 +1140,10 @@ Dictionary GameWorld::prepare_new_game(const Dictionary &message)
 			performanceModeName(m_choice.current) + " (Options > Mode)"));
 		return result;
 	}
+	if (!m_netStarted) // a network game's setup is the host's
+	{
+		UserMapCache::stateMapFiles(m_mapCache, in.game);
+	}
 	auto start = std::make_unique<NewGameStart>(RandomAlgorithm::ZH_CarryChain);
 	if (!NewGame::prepareNewGame(in, m_world->setupPlayerTemplates(), *m_settings, m_mapCache, RandomAlgorithm::ZH_CarryChain, *start, &error))
 	{

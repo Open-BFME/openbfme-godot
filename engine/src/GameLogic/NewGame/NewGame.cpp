@@ -98,8 +98,12 @@ bool NewGame::prepareNewGame(const NewGameMessage &in, const PlayerTemplateStore
 	if (entry->isUserMap)
 	{
 		// A user map is not in the archives, so the profile identity does not count its files: a save, a replay or another player's game made with other
-		// files would run apart from this one. The setup carries the map's size and CRC (UserMapCache::contentCRC); 0 and 0 state none (a scripted start)
-		if ((info.mapCRC != 0 || info.mapSize != 0) && (info.mapCRC != entry->fileCRC || info.mapSize != entry->fileSize))
+		// files would run apart from this one. The setup carries the map's size and CRC (UserMapCache::contentCRC; RetailReplay turns a retail one into it)
+		if (info.mapCRC == 0 && info.mapSize == 0)
+		{
+			return failWith(error, "the game on the user map '" + info.mapName + "' does not state the map's size and CRC");
+		}
+		if (info.mapCRC != entry->fileCRC || info.mapSize != entry->fileSize)
 		{
 			return failWith(error, "the user map '" + info.mapName + "' is not the one this game was made with: its files changed");
 		}

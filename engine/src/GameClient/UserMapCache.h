@@ -39,6 +39,7 @@
 #pragma once
 
 #include "GameClient/MapCache.h"
+#include "GameNetwork/GameInfo.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -64,12 +65,18 @@ std::uint32_t fileCRC(const std::uint8_t *bytes, std::size_t size, std::uint32_t
 
 // The CRC a user map's block carries: fileCRC over the map file, then over each other file of its folder a game reads (.ini, .inc, .lua, .xml), in name
 // order. OpenBFME's own: ZH's covers the map file alone, but a changed map.ini changes the game as much, and no archive digest counts these files.
-std::uint32_t contentCRC(ArchiveFileSystem &fs, const std::string &mapPath, const std::vector<std::uint8_t> &mapBytes);
+// False + *error when the folder or one of those files cannot be read: a CRC without it would pass a map whose files differ.
+bool contentCRC(ArchiveFileSystem &fs, const std::string &mapPath, const std::vector<std::uint8_t> &mapBytes, std::uint32_t &out, std::string *error);
+
+// A game started here without a lobby (a script's, map size and CRC 0): on a user map its setup gets those of `maps`, so that its replay and save state
+// the files it was made with (NewGame refuses a setup without them).
+void stateMapFiles(const std::vector<MapCacheEntry> &maps, SkirmishGameInfo &info);
 
 // A map cache name: lower case, '\\' -> '/' (MapCacheEntry::name).
 std::string keyOf(const std::string &path);
 
-// The map cache name of a user map: `path` under `folder`, or already portable, as "userdata/maps/<rest>"; empty for any other path.
+// The map cache name of a user map: `path` under `folder`, or already portable, as "userdata/maps/<rest>"; empty for any other path, one that steps out of
+// the folder included.
 std::string portableKeyOf(const std::string &folder, const std::string &path);
 
 // The map files of a user maps folder on disk, <...>\<name>\<name>.map at any depth (ZH loadUserMaps), as "<folder>/<relative path>" in name order.

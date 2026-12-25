@@ -339,6 +339,37 @@ TEST_CASE("RetailReplay: buildNewGameMessage resolves normalized map path, rules
 	CHECK(msg.game.slots[2].state == SLOT_OPEN);
 	CHECK(msg.game.slots[3].state == SLOT_CLOSED);
 
+	// issue #627: a user map: MC is the CRC of the .map alone, which the setup turns into OpenBFME's over the files beside it; another .map is refused by name
+	{
+		std::string userOpts = kDefaultOptions;
+		const std::size_t mapAt = userOpts.find("maps/map test;");
+		REQUIRE(mapAt != std::string::npos);
+		userOpts.replace(mapAt, 14, "UserData/Maps/map test;");
+		std::vector<std::uint8_t> userData = buildHeader(userOpts, "0", 10, 0);
+		appendRawMsg(userData, 10, RetailReplayFile::kMsgClearGameData, 3, {});
+		RetailReplayFile userRf;
+		REQUIRE_MESSAGE(RetailReplayFile::parse(userData, userRf, &error), error);
+		MapCacheEntry user = entry;
+		user.name = "userdata/maps/map test/map test.map";
+		user.isUserMap = true;
+		user.fileSize = 1234;
+		user.fileCRC = 0x77u;
+		user.mapFileCRC = 0x384A860Du;
+		NewGameMessage own;
+		REQUIRE_MESSAGE(userRf.buildNewGameMessage({ user }, 10, 8, SimulationProfile::Faithful, own, &error), error);
+		CHECK(own.game.mapName == user.name);
+		CHECK(own.game.mapCRC == 0x77u);
+		CHECK(own.game.mapSize == 1234u);
+		const std::string changed = "the user map 'userdata/maps/map test/map test.map' is not the one this retail replay was made with: its .map changed";
+		user.mapFileCRC = 0x77u;
+		CHECK_FALSE(userRf.buildNewGameMessage({ user }, 10, 8, SimulationProfile::Faithful, own, &error));
+		CHECK(error == changed);
+		user.mapFileCRC = 0x384A860Du;
+		user.fileSize = 1235;
+		CHECK_FALSE(userRf.buildNewGameMessage({ user }, 10, 8, SimulationProfile::Faithful, own, &error));
+		CHECK(error == changed);
+	}
+
 	// Missing map must fail loudly
 	std::vector<MapCacheEntry> noMaps;
 	CHECK_FALSE(rf.buildNewGameMessage(noMaps, 10, 8, SimulationProfile::Faithful, msg, &error));

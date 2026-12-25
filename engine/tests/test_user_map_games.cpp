@@ -136,14 +136,20 @@ TEST_CASE("user map games: a map's CRC counts the files of its folder that a gam
 	Win32BIGFileSystem fs;
 	fs.setLocalFolder(tmp.path.u8string());
 	const std::string path = tmp.path.u8string() + "/My Map/My Map.map";
-	const std::uint32_t alone = UserMapCache::contentCRC(fs, path, map);
+	auto contentCRC = [&](ArchiveFileSystem &from) {
+		std::uint32_t crc = 0;
+		std::string error;
+		REQUIRE_MESSAGE(UserMapCache::contentCRC(from, path, map, crc, &error), error);
+		return crc;
+	};
+	const std::uint32_t alone = contentCRC(fs);
 	CHECK(alone == UserMapCache::fileCRC(map.data(), map.size()));
 	writeFile(dir / "My Map.tga", bytesOf("picture"));
 	writeFile(dir / "map.str", bytesOf("text"));
-	CHECK(UserMapCache::contentCRC(fs, path, map) == alone);
+	CHECK(contentCRC(fs) == alone);
 	std::vector<std::uint32_t> seen{ alone };
 	auto changed = [&]() {
-		const std::uint32_t crc = UserMapCache::contentCRC(fs, path, map);
+		const std::uint32_t crc = contentCRC(fs);
 		const bool fresh = std::find(seen.begin(), seen.end(), crc) == seen.end();
 		seen.push_back(crc);
 		return fresh;
@@ -160,6 +166,16 @@ TEST_CASE("user map games: a map's CRC counts the files of its folder that a gam
 	CHECK(changed());
 	writeFile(dir / "more.inc", bytesOf("b"));
 	CHECK(changed());
+
+	// a file that is there and cannot be read (this file system has no local folder) is an error with its name, not a CRC without it
+	Win32BIGFileSystem closed;
+	std::uint32_t crc = 7;
+	std::string error;
+	CHECK_FALSE(UserMapCache::contentCRC(closed, path, map, crc, &error));
+	CHECK(crc == 7u);
+	CHECK(error.rfind("map.ini beside the map cannot be read: ", 0) == 0);
+	CHECK_FALSE(UserMapCache::contentCRC(fs, tmp.path.u8string() + "/Gone/Gone.map", map, crc, &error));
+	CHECK(error.rfind("cannot list the map's folder: ", 0) == 0);
 }
 
 TEST_CASE("user map games: a skirmish on a user map is prepared; one made with other files, or of several players, is refused by name")
@@ -196,9 +212,24 @@ TEST_CASE("user map games: a skirmish on a user map is prepared; one made with o
 	other.game.mapSize = 101;
 	CHECK_FALSE(prepare(other, start, error));
 	CHECK(error == changed);
-	other.game.mapSize = 0; // a scripted start states neither
+	other.game.mapSize = 0; // a save or replay that states neither is refused, too
 	other.game.mapCRC = 0;
+	CHECK_FALSE(prepare(other, start, error));
+	CHECK(error == "the game on the user map 'userdata/maps/my map/my map.map' does not state the map's size and CRC");
+	UserMapCache::stateMapFiles({ userMap() }, other.game); // a script's start here takes them from the map cache
+	CHECK(other.game.mapCRC == 0x1234u);
+	CHECK(other.game.mapSize == 100u);
 	CHECK_MESSAGE(prepare(other, start, error), error);
+	other.game.mapCRC = 0x1235u; // a stated CRC stays
+	UserMapCache::stateMapFiles({ userMap() }, other.game);
+	CHECK(other.game.mapCRC == 0x1235u);
+	MapCacheEntry official = userMap();
+	official.isUserMap = false;
+	other.game.mapCRC = 0;
+	other.game.mapSize = 0;
+	UserMapCache::stateMapFiles({ official }, other.game); // the archives' digest counts an official map
+	CHECK(other.game.mapCRC == 0u);
+	CHECK(other.game.mapSize == 0u);
 
 	other = message;
 	other.game.slots[1].state = SLOT_PLAYER;
