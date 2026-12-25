@@ -1387,6 +1387,7 @@ bool LiveGame::loadSnapshot(const std::vector<std::uint8_t> &bytes, std::string 
 		m_recorder->loadedObject(*o);
 	}
 	m_lastBuilt.reset(); // the next snapshot is built from the loaded state alone (no history of the frames before)
+	m_drawables->dropWaitingTints();
 	m_presentTimeValid = false;
 	m_shroudChanged = true;
 	if (!undo.empty())

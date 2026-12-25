@@ -360,7 +360,8 @@ void createOnTeamAtWaypoint(ScriptEngine &engine, const std::string &name, const
 // is in Drawable's xfer (RW 0x67A544) nor read by the logic.
 void flashWhite(ScriptEngine &engine, const ScriptActionRec &a, ScriptClientRequest &r)
 {
-	if (!engine.getUnitNamed(param(a, 0).stringValue))
+	Object *unit = engine.getUnitNamed(param(a, 0).stringValue);
+	if (!unit)
 	{
 		return;
 	}
@@ -376,6 +377,10 @@ void flashWhite(ScriptEngine &engine, const ScriptActionRec &a, ScriptClientRequ
 	r.hasFlash = true;
 	r.flashCount = frames / kDrawableFramesPerFlash; // idiv: truncates toward zero
 	r.flashColor = 0x00FFFFFFu;                      // RGBColor(1, 1, 1).getAsInt() (RW 0x4049C3)
+	if (ObjectClientHooks *hooks = engine.logic().clientHooks())
+	{
+		hooks->flashDrawable(*unit, r.flashCount, r.flashColor); // the drawable event of this frame, in every game: no one need take the requests
+	}
 }
 
 } // namespace

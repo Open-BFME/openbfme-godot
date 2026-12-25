@@ -135,7 +135,7 @@ struct ScriptClientRequest
 	float focalMm = 0.0f;
 	/// NAMED_FLASH_WHITE (RW 0x7BC013): retail writes the named object's Drawable flash count (+ 0x168) and colour (+ 0x16C) from the logic frame;
 	/// hasFlash says it would (a unit of that name and seconds > 0). The count may be 0 or negative: retail stores it as is (a 0 ends a running
-	/// flash). The client draws it (DrawableManager::flashDrawable, lane TINT-1)
+	/// flash). The drawable takes it as a client event (ObjectClientHooks::flashDrawable, lane TINT-1)
 	bool hasFlash = false;
 	int flashCount = 0;
 	std::uint32_t flashColor = 0; ///< RGBColor::getAsInt (RW 0x4049C3): 0x00RRGGBB, no alpha

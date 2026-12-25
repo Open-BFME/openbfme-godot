@@ -248,10 +248,6 @@ Array GameWorld::take_script_requests()
 		// player, the speaking object), so the requests wait, in order, for a point the logic is held (here, or heldClientWork in the client window)
 		m_pendingScriptAudio.push_back(r);
 		m_pendingScriptRequests.push_back(r);
-		if (r.hasFlash)
-		{
-			m_game->drawables().flashDrawable((::ObjectID)r.objectId, r.flashCount, r.flashColor); // lane TINT-1: RW 0x7BC068
-		}
 	}
 	applyPendingScriptAudio();
 	return out;

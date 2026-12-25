@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <tuple>
 
 using namespace scripttest;
 
@@ -1527,8 +1528,16 @@ TEST_CASE("script2 CREATE_REINFORCEMENT_TEAM_AT_UNIT_POSITION early-outs (RW 0x7
 
 TEST_CASE("script2 NAMED_FLASH_WHITE (case 246, RW 0x7CC5E3 -> RW 0x7BC013): a client request with retail's flash count and white, no logic state")
 {
+	struct FlashHooks : ObjectClientHooks
+	{
+		std::vector<std::tuple<ObjectID, int, std::uint32_t>> calls;
+		void flashDrawable(Object &obj, int count, std::uint32_t color) override { calls.emplace_back(obj.getID(), count, color); }
+	};
 	Fixture f;
 	ScriptEngine &engine = f.g.engine();
+	FlashHooks hooks;
+	ObjectClientHooks *const hooksBefore = f.g.lw.logic->clientHooks();
+	f.g.lw.logic->setClientHooks(&hooks);
 	const std::uint32_t before = f.g.lw.logic->computeStateHash();
 	auto flash = [&](const char *unit, int seconds) {
 		engine.executeAction(act("NAMED_FLASH_WHITE", { sp(14, unit), ip(0, seconds) }));
@@ -1548,6 +1557,8 @@ TEST_CASE("script2 NAMED_FLASH_WHITE (case 246, RW 0x7CC5E3 -> RW 0x7BC013): a c
 		CHECK(r.hasFlash);
 		CHECK(r.flashCount == counts[i]);
 		CHECK(r.flashColor == 0x00FFFFFFu);
+		REQUIRE(hooks.calls.size() == i + 1);
+		CHECK(hooks.calls.back() == std::make_tuple(f.u->getID(), counts[i], 0x00FFFFFFu)); // the drawable is told in the same frame
 	}
 	// seconds <= 0 (RW 0x7BC03C, signed) and an unknown unit (RW 0x7BC027): retail writes nothing
 	CHECK_FALSE(flash("U", 0).hasFlash);
@@ -1555,6 +1566,7 @@ TEST_CASE("script2 NAMED_FLASH_WHITE (case 246, RW 0x7CC5E3 -> RW 0x7BC013): a c
 	const ScriptClientRequest none = flash("Nobody", 10);
 	CHECK_FALSE(none.hasFlash);
 	CHECK(none.objectId == 0);
+	CHECK(hooks.calls.size() == 6);
 	// the 32-bit imul wraps before the idiv, which truncates toward zero: 5 * 0x1999999A = 0x80000002 (negative), stored as is
 	CHECK(flash("U", 0x1999999A).flashCount == -143165576);
 	CHECK(flash("U", 0x33333334).flashCount == 0);         // 5 * s = 0x100000004 -> 4
@@ -1563,6 +1575,7 @@ TEST_CASE("script2 NAMED_FLASH_WHITE (case 246, RW 0x7CC5E3 -> RW 0x7BC013): a c
 	CHECK(engine.stats().unportedActions.count("NAMED_FLASH_WHITE") == 0);
 	CHECK(engine.stats().clientRequests.at("NAMED_FLASH_WHITE") == 12);
 	CHECK(f.g.lw.logic->computeStateHash() == before);
+	f.g.lw.logic->setClientHooks(hooksBefore);
 	bool stopNamed = false;
 	for (const std::string &line : ScriptEngine::stopLines())
 	{

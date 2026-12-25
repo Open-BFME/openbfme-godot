@@ -14,6 +14,7 @@ namespace
 {
 const float kFadeRateEpsilon = 0.001f; // RW 0xC10D24
 const unsigned kDrawableFramesPerFlash = 15; // [0xDE45D8] (RW 0xBC32A7)
+const unsigned kWaitingTintClientFrames = 30; // OpenBFME: longer than any presentation delay; an object that died before it was shown never takes its tint
 
 float length(const RGBColor &c)
 {
@@ -184,17 +185,31 @@ RGBColor Drawable::tintColor(unsigned logicFrame) const
 	return m_tint ? m_tint->envelope.color(logicFrame) : RGBColor{ 0.0f, 0.0f, 0.0f };
 }
 
-bool DrawableManager::requestTint(ObjectID object, const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency,
+void DrawableManager::requestTint(ObjectID object, const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency,
 	float amplitude)
 {
-	Drawable *d = findByObject(object);
-	if (!d)
+	if (Drawable *d = findByObject(object))
 	{
-		return false;
+		d->requestTint(color, attackFrames, decayFrames, sustainFrames, frequency, amplitude);
+		noteTinted(d->getID());
+		return;
 	}
-	d->requestTint(color, attackFrames, decayFrames, sustainFrames, frequency, amplitude);
-	noteTinted(d->getID());
-	return true;
+	m_waitingTints.push_back({ object, color, attackFrames, decayFrames, sustainFrames, frequency, amplitude, 0 });
+}
+
+void DrawableManager::takeWaitingTint(ObjectID object)
+{
+	for (size_t i = 0; i < m_waitingTints.size();)
+	{
+		if (m_waitingTints[i].object != object)
+		{
+			++i;
+			continue;
+		}
+		const WaitingTint w = m_waitingTints[i];
+		m_waitingTints.erase(m_waitingTints.begin() + (std::ptrdiff_t)i);
+		requestTint(w.object, w.color, w.attackFrames, w.decayFrames, w.sustainFrames, w.frequency, w.amplitude);
+	}
 }
 
 void DrawableManager::flashDrawable(ObjectID object, int count, std::uint32_t color)
@@ -216,6 +231,9 @@ void DrawableManager::noteTinted(DrawableID id)
 
 void DrawableManager::stepTints()
 {
+	m_waitingTints.erase(std::remove_if(m_waitingTints.begin(), m_waitingTints.end(), [](WaitingTint &w) {
+		return ++w.clientFrames > kWaitingTintClientFrames;
+	}), m_waitingTints.end());
 	m_tinted.erase(std::remove_if(m_tinted.begin(), m_tinted.end(), [&](DrawableID id) {
 		Drawable *d = find(id);
 		return !d || !d->stepTint(m_clientFrame);
