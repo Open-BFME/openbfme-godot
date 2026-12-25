@@ -309,7 +309,7 @@ TEST_CASE("TEAM_GUARD_OBJECT (RW 0x7C023F -> AI command 0x1F, privateGuardObject
 
 TEST_CASE("TEAM_GUARD_OBJECT save layout: the guarded object is AI snapshot version 10, after the v8 slot (uint32, LOCAL-187's engaged expiry frame, "
 		  "#522) and the v9 slot (bool, AIRampageState's script lock, #501), both written as 0; a fresh world loads the ward's id back, a combined "
-		  "writer's nonzero slots are read and discarded, and an older snapshot has no ward")
+		  "writer's nonzero v8 slot is read and discarded, its v9 slot sets the script lock, and an older snapshot has neither")
 {
 	// the AI's snapshot tail of a plain AIUpdateInterface: ... v7's retry tail, [v8 u32][v9 bool][v10 object id]
 	auto makeWorld = [](combattest::CombatWorld &w, Object *&guard, Object *&ward) {
@@ -368,12 +368,11 @@ TEST_CASE("TEAM_GUARD_OBJECT save layout: the guarded object is AI snapshot vers
 	StateHasher zeroSlots;
 	ai2->crc(zeroSlots);
 
-	// the combined writer (#522 + #501 + this) fills the slots: a nonzero expiry frame and a set lock; this reader skips them, the ward still lands,
-	// and the hash is the same (the slots are not this branch's state)
+	// a combined writer (#522 + this) fills the v8 slot: a nonzero expiry frame; this reader skips it, the ward still lands, and the hash is the same (the
+	// slot is not this branch's state)
 	std::vector<std::uint8_t> combined = bytes;
 	combined[tail + 0] = 0x34;
 	combined[tail + 1] = 0x12;
-	combined[tail + 4] = 1;
 	{
 		XferLoad load(combined);
 		ai2->xferAIState(load);
@@ -383,6 +382,21 @@ TEST_CASE("TEAM_GUARD_OBJECT save layout: the guarded object is AI snapshot vers
 	StateHasher filledSlots;
 	ai2->crc(filledSlots);
 	CHECK(filledSlots.value() == zeroSlots.value());
+	CHECK_FALSE(ai2->scriptLock());
+
+	// the v9 slot is a rampage's script lock (RW AI + 0x3C6): it lands beside the ward and is hashed
+	std::vector<std::uint8_t> locked = bytes;
+	locked[tail + 4] = 1;
+	{
+		XferLoad load(locked);
+		ai2->xferAIState(load);
+		REQUIRE(load.atEnd());
+	}
+	CHECK(ai2->guardObject() == ward->getID());
+	CHECK(ai2->scriptLock());
+	StateHasher lockedSlot;
+	ai2->crc(lockedSlot);
+	CHECK(lockedSlot.value() != zeroSlots.value());
 
 	// an older snapshot (version 2) has no ward: the load clears it
 	{
@@ -391,6 +405,7 @@ TEST_CASE("TEAM_GUARD_OBJECT save layout: the guarded object is AI snapshot vers
 		REQUIRE(load.atEnd());
 	}
 	CHECK(ai2->guardObject() == INVALID_ID);
+	CHECK_FALSE(ai2->scriptLock());
 }
 
 TEST_CASE("bfme2camp1 TEAM_SET_MODELCONDITION_FOR_DURATION (RW 0x7C649A): every member gets the timed bit (RW 0x68B581 -> RW 0x8E2C0F) for _ftol2(5 * "

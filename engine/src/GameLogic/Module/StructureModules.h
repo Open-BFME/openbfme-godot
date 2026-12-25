@@ -320,7 +320,7 @@ public:
 	DelayedDeathBody(Thing *thing, const DelayedDeathBodyModuleData *data) : RespawnBody(thing, data), m_delayed(data) {}
 	void internalChangeHealth(float delta) override;
 	// RW slot 0x26 (RW 0x8C57A1)
-	void setChecked(bool checked) { m_checked = checked; }
+	void setChecked(bool checked) override { m_checked = checked; }
 	bool checked() const { return m_checked; }
 	bool started() const { return m_started; }
 	void crc(StateHasher &hasher) const override;

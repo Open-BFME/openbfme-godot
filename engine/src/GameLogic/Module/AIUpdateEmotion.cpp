@@ -21,7 +21,7 @@ const char *const kStopEmotionAI =
 	"QUARREL 58 until replaced), the lock ends with AILockDuration (RW 0x663053), the stop leaves the state (RW 0x66309C); a temporary state that ends by itself calls the current state's slot 0x1C (RW 0x751D9A: the move states clear their "
 	"wait flag, RW 0x740C97); clearing one stops the tracker's AIState nugget (RW 0x751DA9 -> 0x8B4FA1, retail's double stop kept); the command gate RW 0x667174, asked "
 	"before any change (the group move, the attack-move's arming and continuation included), refuses dead objects, "
-	"PreventPlayerCommands / model condition 206, the script lock (+ 0x3C6, never set) and locked temporary states. INFERENCE / NOT PORTED: the gate's status check RW 0x664D7E "
+	"PreventPlayerCommands / model condition 206, the script lock (+ 0x3C6, set by a rampage) and locked temporary states. INFERENCE / NOT PORTED: the gate's status check RW 0x664D7E "
 	"(bits 2 and 0x100, commands 0x36 / 0x53 excepted) is not ported; the vision range's Object + 0x1B0 is the template's VisionRange (its writers are not read); "
 	"AI + 0x3C4 (the short cower of state 21) is never set; the acos of relAngle (RW 0x4B3D8D) is "
 	"SimMath::acosDet; state 21 is defined (20's success) "
@@ -108,7 +108,10 @@ bool AIUpdateInterface::allowedToRespondToCommand(CommandSourceType source, int 
 			return false;
 		}
 	}
-	// + 0x3C6 (the script lock) is never set in the port
+	if (m_scriptLock && source == CMD_FROM_SCRIPT)
+	{
+		return false; // RW 0x6671D5 .. 0x6671E1: the script lock (+ 0x3C6, AIRampageState) refuses a SCRIPT order
+	}
 	if (m_machine && m_machine->temporaryStateLocked())
 	{
 		return false;
