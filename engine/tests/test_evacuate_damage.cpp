@@ -10,6 +10,7 @@
 #include "Common/Xfer.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
+#include "GameLogic/AI/AIEmotionStates.h"
 #include "GameLogic/AI/AIGarrisonStates.h"
 #include "GameLogic/AI/AIStateMachine.h"
 #include "GameLogic/Module/AIUpdate.h"
@@ -241,18 +242,11 @@ TEST_CASE("EvacuateDamage: the tracked hits (RW 0x8BF09E): one damage type, the 
 	CHECK(m->hits().size() == 3u);
 }
 
-TEST_CASE("EvacuateDamage: at the threshold the list is cleared and the AI told to flee (RW 0x8BF076): nothing for a building, counted for an object that can move")
+TEST_CASE("EvacuateDamage: at the threshold the list is cleared and the AI told to flee (RW 0x8BF076): nothing for a building, state 20 for an object that can move")
 {
 	EvacWorld e;
 	Object *archer = e.unit("Archer", 'B', 500, 300);
-	auto flees = [](Object *o) {
-		unsigned n = 0;
-		for (const auto &kv : o->getAIUpdateInterface()->unportedCommands())
-		{
-			n += kv.first.find("aiFleeFromObject") == 0 ? kv.second : 0u;
-		}
-		return n;
-	};
+	auto flees = [](Object *o) { return o->getAIUpdateInterface()->currentStateId() == (unsigned)AI_PANIC; };
 	for (const char *name : { "Tower", "Runner" })
 	{
 		Object *o = e.unit(name, 'A', 300, 300);
@@ -261,10 +255,10 @@ TEST_CASE("EvacuateDamage: at the threshold the list is cleared and the AI told 
 		e.hit(o, archer, DAMAGE_SLASH, 150.0f);
 		e.hit(o, archer, DAMAGE_SLASH, 49.0f);
 		CHECK(m->hits().size() == 2u);
-		CHECK(flees(o) == 0u);
+		CHECK_FALSE(flees(o));
 		e.hit(o, archer, DAMAGE_SLASH, 1.0f);
 		CHECK(m->hits().empty());
-		CHECK(flees(o) == (std::string(name) == "Runner" ? 1u : 0u));
+		CHECK(flees(o) == (std::string(name) == "Runner"));
 		o->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
 		e.frames(2);
 	}

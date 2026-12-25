@@ -28,8 +28,13 @@ public:
 	static constexpr const char *kOpenBFMEPrefix = "OpenBFME";
 	static constexpr const char *kSoftParticles = "OpenBFMESoftParticles";
 	static constexpr const char *kLegacySoftParticles = "SoftParticles"; // lane UI-2's key
-	// lane UBER-1: "Uber performance mode (not compatible with the original game)": yes / no (default no), Common/SimulationProfile.h
-	static constexpr const char *kUberPerformance = "OpenBFMEUberPerformance";
+	// The one game mode setting: "original" (default: compatible with the original game) or "enhanced" (Common/SimulationProfile.h: Uber). It
+	// replaced two keys (migrateLegacyKeys): OpenBFMEUberPerformance (yes = enhanced) and OpenBFMELook, whose picture now belongs to the mode.
+	static constexpr const char *kMode = "OpenBFMEMode";
+	static constexpr const char *kModeOriginal = "original";
+	static constexpr const char *kModeEnhanced = "enhanced";
+	static constexpr const char *kLegacyUberPerformance = "OpenBFMEUberPerformance";
+	static constexpr const char *kLegacyLook = "OpenBFMELook";
 
 	// The file's text (ZH UserPreferences::load). Every entry replaces what was there.
 	void parse(const std::string &text);
@@ -65,14 +70,15 @@ public:
 	// RW 0x6E5F27: "%d%d" of Resolution (sscanf); false (the outputs untouched) when missing or not two numbers
 	bool getResolution(int *x, int *y) const;
 
-	// lane OPTS-2: an OpenBFME key written before the prefix rule takes its prefixed name (its value kept unless the new key is set); returns the keys
-	// renamed
+	// Entries of older builds become today's (a value already under the new key wins); returns the old keys taken out. SoftParticles takes its prefix
+	// (lane OPTS-2). OpenBFMEUberPerformance becomes OpenBFMEMode. OpenBFMELook is dropped: a player with Look: Enhanced alone stays in Original,
+	// because Enhanced changes whom they can play with and must be the player's own choice.
 	std::vector<std::string> migrateLegacyKeys();
 
 	bool softParticles() const { return getYesNo(kSoftParticles, true); }
 	void setSoftParticles(bool soft) { setYesNo(kSoftParticles, soft); }
-	// lane UBER-1: the simulation profile the player's next game runs (the option off or absent: Faithful)
-	SimulationProfile simulationProfile() const { return getYesNo(kUberPerformance, false) ? SimulationProfile::Uber : SimulationProfile::Faithful; }
+	// the simulation profile the player's next game runs (absent, or a value the key does not take: Original)
+	SimulationProfile simulationProfile() const { return get(kMode) == kModeEnhanced ? SimulationProfile::Uber : SimulationProfile::Faithful; }
 
 private:
 	std::map<std::string, std::string> m_values;

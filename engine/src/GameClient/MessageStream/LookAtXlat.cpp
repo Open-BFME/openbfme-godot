@@ -10,8 +10,8 @@
 namespace
 {
 constexpr float kRotatePerPixel = 0.004999999888241291f; // RW 0xC53B04
-// DirectInput codes and the key state bit the translator reads (ZH KeyDefs.h; the HUD's MetaEvent.h KeyCode and the shell's Gadget.h name the same values)
-constexpr int kKeyUp = 0xC8, kKeyDown = 0xD0, kKeyLeft = 0xCB, kKeyRight = 0xCD, kKeyStateUp = 0x0001;
+// the key state bit the translator reads (ZH KeyDefs.h); the keys are KeyBindings' (lane KEYBIND-1)
+constexpr int kKeyStateUp = 0x0001;
 constexpr int kEdge = 3;                                 // RW 0x83AF8D: the 3 pixel border
 constexpr float kKeyScroll = 100.0f;                     // RW 0xBD88D8
 } // namespace
@@ -90,16 +90,17 @@ MessageDisposition LookAtTranslator::translate(const ClientMessage &msg)
 			// RW 0x83B2FC
 			const int key = msg.arg(0).integer & 0xFF;
 			const bool pressed = !(msg.arg(1).integer & kKeyStateUp);
-			switch (key)
+			// lane KEYBIND-1 (issue #259): the keys are the player's bindings (KeyBindings.h); the defaults are retail's DIK codes above
+			switch (m_keys.heldActionForKey(key))
 			{
-				case kKeyUp: m_scrollKey[0] = pressed; break;
-				case kKeyDown: m_scrollKey[1] = pressed; break;
-				case kKeyLeft: m_scrollKey[2] = pressed; break;
-				case kKeyRight: m_scrollKey[3] = pressed; break;
-				case DIK_KP4: m_rotateLeft = pressed; break;
-				case DIK_KP6: m_rotateRight = pressed; break;
-				case DIK_KP8: m_zoomIn = pressed; break;
-				case DIK_KP2: m_zoomOut = pressed; break;
+				case KeyBindings::CameraScrollUp: m_scrollKey[0] = pressed; break;
+				case KeyBindings::CameraScrollDown: m_scrollKey[1] = pressed; break;
+				case KeyBindings::CameraScrollLeft: m_scrollKey[2] = pressed; break;
+				case KeyBindings::CameraScrollRight: m_scrollKey[3] = pressed; break;
+				case KeyBindings::CameraRotateLeft: m_rotateLeft = pressed; break;
+				case KeyBindings::CameraRotateRight: m_rotateRight = pressed; break;
+				case KeyBindings::CameraZoomIn: m_zoomIn = pressed; break;
+				case KeyBindings::CameraZoomOut: m_zoomOut = pressed; break;
 				default: break;
 			}
 			if (m_ctx.ui.isSelecting() || (m_scrolling && m_scrollType != SCROLL_KEY))
@@ -453,11 +454,12 @@ void LookAtTranslator::tick(unsigned nowMs)
 	{
 		if (m_scrolling)
 		{
-			static const int kScrollKeys[4] = { kKeyUp, kKeyDown, kKeyLeft, kKeyRight };
+			const int scrollKeys[4] = { key(KeyBindings::CameraScrollUp), key(KeyBindings::CameraScrollDown), key(KeyBindings::CameraScrollLeft),
+				key(KeyBindings::CameraScrollRight) };
 			bool any = false;
 			for (int i = 0; i < 4; ++i)
 			{
-				if (!m_isKeyDown(kScrollKeys[i]))
+				if (!m_isKeyDown(scrollKeys[i]))
 				{
 					m_scrollKey[i] = false;
 				}
@@ -468,19 +470,19 @@ void LookAtTranslator::tick(unsigned nowMs)
 				stopScrolling();
 			}
 		}
-		if (m_rotateLeft && !m_isKeyDown(DIK_KP4))
+		if (m_rotateLeft && !m_isKeyDown(key(KeyBindings::CameraRotateLeft)))
 		{
 			m_rotateLeft = false;
 		}
-		if (m_rotateRight && !m_isKeyDown(DIK_KP6))
+		if (m_rotateRight && !m_isKeyDown(key(KeyBindings::CameraRotateRight)))
 		{
 			m_rotateRight = false;
 		}
-		if (m_zoomIn && !m_isKeyDown(DIK_KP8))
+		if (m_zoomIn && !m_isKeyDown(key(KeyBindings::CameraZoomIn)))
 		{
 			m_zoomIn = false;
 		}
-		if (m_zoomOut && !m_isKeyDown(DIK_KP2))
+		if (m_zoomOut && !m_isKeyDown(key(KeyBindings::CameraZoomOut)))
 		{
 			m_zoomOut = false;
 		}

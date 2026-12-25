@@ -10,7 +10,8 @@
 //     |dx| or |dy| above Mouse + 0x12E8, Mouse.ini DragTolerance 15) from the anchor, so a plain right click scrolls nothing; the release disarms it and stops a type 1 scroll;
 //   * the pointer at the screen edge (3 pixels) starts a type 3 scroll when GlobalData Windowed is off and the player is not selecting; it stops when the pointer leaves
 //     the edge;
-//   * the arrow keys (DirectInput 0xC8 up, 0xD0 down, 0xCB left, 0xCD right) start a type 2 scroll; numpad 4 / 6 (0x4B / 0x4D) rotate, numpad 8 / 2 (0x48 / 0x50) zoom in / out;
+//   * the arrow keys (DirectInput 0xC8 up, 0xD0 down, 0xCB left, 0xCD right) start a type 2 scroll; numpad 4 / 6 (0x4B / 0x4D) rotate, numpad 8 / 2 (0x48 / 0x50) zoom in / out
+//     (lane KEYBIND-1, issue #259, not retail: these are the defaults of the player's OpenBFMEKeys.ini bindings, KeyBindings.h);
 //   * the middle button press starts a rotation (anchor, 0.005 radians per pixel of x movement while held); a release within 5 pixels and 5 client frames of the press is a
 //     click: resetCamera; the wheel zooms in (spin > 0) or out, one step per notch;
 //   * the tick (RW 0x83B471): type 1: offset = (current - anchor) * (HorizontalScrollSpeedFactor, VerticalScrollSpeedFactor) plus the same unit direction * factor * KeyboardScrollSpeedFactor^2;
@@ -33,6 +34,7 @@
 #pragma once
 
 #include "GameClient/HudContext.h"
+#include "GameClient/KeyBindings.h"
 #include "GameClient/MessageStream/MessageStream.h"
 #include "GameClient/TacticalCamera.h"
 
@@ -48,7 +50,7 @@ public:
 		SCROLL_KEY = 2,
 		SCROLL_SCREENEDGE = 3
 	};
-	// DirectInput codes the translator reads (RW 0x83B32B ..)
+	// DirectInput codes retail's translator reads (RW 0x83B32B ..): the defaults of the player's bindings (KeyBindings.h)
 	enum
 	{
 		DIK_KP8 = 0x48,
@@ -72,6 +74,14 @@ public:
 	// (RW 0x83BAF8 ..) drops a held scroll / rotate / zoom key the keyboard no longer has down, so a release the stream never carried (the keyboard's reset
 	// when the window loses the focus) cannot leave the camera moving. Unset: every key the translator holds counts as down
 	void setKeyboard(std::function<bool(int)> isKeyDown) { m_isKeyDown = std::move(isKeyDown); }
+	// lane KEYBIND-1 (issue #259; not retail): the keys of the key scroll, rotation and zoom are the player's bindings (OpenBFMEKeys.ini, KeyBindings.h);
+	// the defaults are retail's keys (the arrows, numpad 4 / 6 / 8 / 2). Held keys end, as a binding that changed may no longer be down
+	void setKeys(const KeyBindings &keys)
+	{
+		cancelHeld();
+		m_keys = keys;
+	}
+	const KeyBindings &keys() const { return m_keys; }
 	// lane OPTS-6: every held scroll, rotate and zoom ends (a modal menu opened over the game). Retail's own way to end a held scroll is the tick's
 	// RW 0x83B4A5 .. 0x83B4B5 (InGameUI + 0x810, the input flag, cleared: stopScrolling); the keys it held are let go with it
 	void cancelHeld();
@@ -119,6 +129,8 @@ private:
 	bool m_scrollKey[4] = { false, false, false, false }; // up, down, left, right (RW 0xDE8CB4 ..)
 	bool m_edgeScrollEnabled = true;
 	std::function<bool(int)> m_isKeyDown; // lane BACKLOG3
+	KeyBindings m_keys;                    // lane KEYBIND-1
+	int key(KeyBindings::Action a) const { return m_keys.binding(a).key; }
 	bool m_invertDrag = false;    // lane OPTS-2
 	float m_rotateScale = 1.0f;   // lane OPTS-2
 	// lane INPUT-1: the eight camera bookmarks (BFME2 decomp BfmeOwnVVD + 0x48, ViewLocation m_viewLocation[8])

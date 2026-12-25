@@ -89,27 +89,75 @@ PartitionHits::~PartitionHits()
 {
 	if (m_owner)
 	{
-		m_owner->recycle(std::move(m_hits));
+		m_owner->recycle(*m_pool, std::move(m_hits));
 	}
 }
 
-std::vector<PartitionHit> PartitionManager::takeBuffer() const
+std::vector<PartitionHit> PartitionManager::takeBuffer(PartitionHits::Pool &pool) const
 {
-	if (m_hitPool.empty())
+	if (pool.empty())
 	{
 		return {};
 	}
-	std::vector<PartitionHit> v = std::move(m_hitPool.back());
-	m_hitPool.pop_back();
+	std::vector<PartitionHit> v = std::move(pool.back());
+	pool.pop_back();
 	return v;
 }
 
-void PartitionManager::recycle(std::vector<PartitionHit> &&hits) const
+void PartitionManager::recycle(PartitionHits::Pool &pool, std::vector<PartitionHit> &&hits) const
 {
 	hits.clear();
-	if (m_hitPool.size() < 16 && hits.capacity() != 0)
+	if (pool.size() < 16 && hits.capacity() != 0)
 	{
-		m_hitPool.push_back(std::move(hits));
+		pool.push_back(std::move(hits));
+	}
+}
+
+// ---- lane UBER-U2A: queries from job pool chunks (PartitionManager.h) -------------------------------------------------------------------------------------
+
+namespace
+{
+thread_local PartitionManager::ThreadQueries *t_queries = nullptr; // the innermost scope this thread has open (any manager)
+} // namespace
+
+PartitionManager::ThreadQueries::ThreadQueries(const PartitionManager &manager)
+	: m_manager(manager)
+	, m_outer(t_queries)
+{
+	t_queries = this;
+}
+
+PartitionManager::ThreadQueries::~ThreadQueries()
+{
+	t_queries = m_outer;
+}
+
+PartitionManager::ThreadQueries *PartitionManager::threadScope() const
+{
+	for (ThreadQueries *q = t_queries; q; q = q->m_outer)
+	{
+		if (&q->m_manager == this)
+		{
+			return q;
+		}
+	}
+	return nullptr;
+}
+
+PartitionHits::Pool &PartitionManager::hitPool() const
+{
+	ThreadQueries *q = threadScope();
+	return q ? q->m_hitPool : m_hitPool;
+}
+
+void PartitionManager::prepareParallelQueries() const
+{
+	for (const Entry *e = m_entries; e; e = e->allNext)
+	{
+		if (e->object && !entryGeometryCurrent(*e))
+		{
+			entryGeometry(*e);
+		}
 	}
 }
 
@@ -172,6 +220,12 @@ bool PartitionManager::entryGeometryCurrent(const Entry &e) const
 const PartitionManager::Geometry &PartitionManager::entryGeometry(const Entry &e) const
 {
 	const bool current = entryGeometryCurrent(e);
+	if (!current && threadScope())
+	{
+		// lane UBER-U2A: the fill below writes the entry and the shared template map; on a chunk's thread that is a race with the other chunks
+		throw std::logic_error("partition: a query in a ThreadQueries scope needs object " + std::to_string(e.id) +
+		                       "'s geometry, which is not current: call prepareParallelQueries before the parallel phase, and change no geometry in it");
+	}
 	if (!e.object->geometryActive().empty())
 	{
 		// lane MODCOMPAT-MOD1: RW reads the object's own GeometryInfo (Object + 0xB8 / + 0xBC / + 0xC8); a change marks the entry dirty (RW 0x68B244 -> 0xA39570)
@@ -244,6 +298,17 @@ const PartitionManager::Geometry &PartitionManager::geometryOf(const Object &obj
 		{
 			return entryGeometry(*m_byId[id]);
 		}
+		if (threadScope())
+		{
+			// lane UBER-U2A: the cache below is a map shared by the threads; read only, and refused when it would have to be filled
+			const auto it = m_ownGeometry.find(id);
+			if (it == m_ownGeometry.end() || it->second.object != &obj || it->second.version != obj.geometryVersion())
+			{
+				throw std::logic_error("partition: a query in a ThreadQueries scope needs the geometry of object " + std::to_string(id) +
+				                       ", which is out of the partition and not cached: ask for it before the parallel phase");
+			}
+			return it->second.g;
+		}
 		OwnGeometry &o = m_ownGeometry[id]; // an object out of the partition (looked up only, never iterated)
 		if (o.object != &obj || o.version != obj.geometryVersion())
 		{
@@ -264,6 +329,12 @@ const PartitionManager::Geometry &PartitionManager::templateGeometryOf(const Thi
 	if (it != m_geometry.end())
 	{
 		return it->second;
+	}
+	if (threadScope())
+	{
+		// lane UBER-U2A: the map is shared by the threads (PartitionManager.h)
+		throw std::logic_error(std::string("partition: a query in a ThreadQueries scope needs the geometry of template ") +
+		                       (key ? key->getName().c_str() : "(none)") + ", which is not cached: ask for it before the parallel phase");
 	}
 	Geometry g;
 	if (key)
@@ -782,7 +853,7 @@ inline bool PartitionManager::surelyBeyond(DistanceCalculationType type, const C
 // RW 0xA3A860 (the recursion kept as written: the node's list, then the children 0, 1 (y low), 2, 3 (y high) that overlap the cell rectangle)
 void PartitionManager::walk(const Node *node, std::uint32_t childNodes, int x0, int y0, int x1, int y1, int nodeX, int nodeY, int size, const Coord3D *center,
                             const PartitionRegion *region, double radiusSqr, DistanceCalculationType type, const PartitionFilterList &filters,
-                            std::vector<PartitionHit> &out) const
+                            const WalkOptions &options, std::vector<PartitionHit> &out) const
 {
 	for (;;)
 	{
@@ -805,11 +876,11 @@ void PartitionManager::walk(const Node *node, std::uint32_t childNodes, int x0, 
 			}
 			else
 			{
-				if (m_walkPreFilter && !m_walkPreFilter->allow(*e->object))
+				if (options.preFilter && !options.preFilter->allow(*e->object))
 				{
 					continue; // lane UBER-3W: the chain's first filter refuses it (a pure one; asked before the distance's square root)
 				}
-				if (m_walkPreReject && surelyBeyond(type, *center, *e, radiusSqr))
+				if (options.preReject && surelyBeyond(type, *center, *e, radiusSqr))
 				{
 					continue; // the exact test below would reject it (performance)
 				}
@@ -839,11 +910,11 @@ void PartitionManager::walk(const Node *node, std::uint32_t childNodes, int x0, 
 		{
 			if (x0 < midX)
 			{
-				walk(first, childNodes >> 2, x0, y0, x1, y1, nodeX, nodeY, size, center, region, radiusSqr, type, filters, out);
+				walk(first, childNodes >> 2, x0, y0, x1, y1, nodeX, nodeY, size, center, region, radiusSqr, type, filters, options, out);
 			}
 			if (midX <= x1)
 			{
-				walk(first + childNodes, childNodes >> 2, x0, y0, x1, y1, midX, nodeY, size, center, region, radiusSqr, type, filters, out);
+				walk(first + childNodes, childNodes >> 2, x0, y0, x1, y1, midX, nodeY, size, center, region, radiusSqr, type, filters, options, out);
 			}
 		}
 		if (y1 < midY)
@@ -852,7 +923,7 @@ void PartitionManager::walk(const Node *node, std::uint32_t childNodes, int x0, 
 		}
 		if (x0 < midX)
 		{
-			walk(first + 2 * (size_t)childNodes, childNodes >> 2, x0, y0, x1, y1, nodeX, midY, size, center, region, radiusSqr, type, filters, out);
+			walk(first + 2 * (size_t)childNodes, childNodes >> 2, x0, y0, x1, y1, nodeX, midY, size, center, region, radiusSqr, type, filters, options, out);
 		}
 		if (x1 < midX)
 		{
@@ -879,20 +950,22 @@ PartitionHits PartitionManager::iterateObjectsInRange(const Coord3D &center, flo
 	const int y0 = (int)cellY(SimMath::pc24Sub(center.y, radius));
 	const int y1 = (int)cellY(SimMath::pc24Add(radius, center.y));
 	const float radiusSqr = SimMath::pc24Mul(radius, radius);
-	m_walkPreReject = m_preReject && !(x0 == 0 && y0 == 0 && x1 == kCells - 1 && y1 == kCells - 1);
-	m_walkPreFilter = (filters.begin() != filters.end() && (*filters.begin())->beforeDistance()) ? *filters.begin() : nullptr;
-	std::vector<PartitionHit> out = takeBuffer();
+	WalkOptions options;
+	options.preReject = m_preReject && !(x0 == 0 && y0 == 0 && x1 == kCells - 1 && y1 == kCells - 1);
+	options.preFilter = (filters.begin() != filters.end() && (*filters.begin())->beforeDistance()) ? *filters.begin() : nullptr;
+	PartitionHits::Pool &pool = hitPool();
+	std::vector<PartitionHit> out = takeBuffer(pool);
 	for (int i = 0; i < kLayerCount; ++i)
 	{
 		if ((layers & 1u) != 0)
 		{
-			walk(m_trees[(size_t)i].data(), (std::uint32_t)kNodes >> 2, x0, y0, x1, y1, 0, 0, kCells, &center, nullptr, (double)radiusSqr, type, filters, out);
+			walk(m_trees[(size_t)i].data(), (std::uint32_t)kNodes >> 2, x0, y0, x1, y1, 0, 0, kCells, &center, nullptr, (double)radiusSqr, type, filters,
+			     options, out);
 		}
 		layers >>= 1;
 	}
-	m_walkPreFilter = nullptr;
 	sortHits(out, order);
-	return PartitionHits(*this, std::move(out));
+	return PartitionHits(*this, pool, std::move(out));
 }
 
 PartitionHits PartitionManager::iterateObjectsInRegion(const PartitionRegion &region, PartitionFilterList filters, IterOrderType order) const
@@ -903,23 +976,27 @@ PartitionHits PartitionManager::iterateObjectsInRegion(const PartitionRegion &re
 	const int x1 = (int)cellX(region.hiX);
 	const int y0 = (int)cellY(region.loY);
 	const int y1 = (int)cellY(region.hiY);
-	std::vector<PartitionHit> out = takeBuffer();
+	PartitionHits::Pool &pool = hitPool();
+	std::vector<PartitionHit> out = takeBuffer(pool);
+	const WalkOptions options; // a region walk asks no pre-filter and no pre-reject (both are range tests)
 	for (int i = 0; i < kLayerCount; ++i)
 	{
 		if ((layers & 1u) != 0)
 		{
-			walk(m_trees[(size_t)i].data(), (std::uint32_t)kNodes >> 2, x0, y0, x1, y1, 0, 0, kCells, nullptr, &region, 0.0, FROM_CENTER_2D, filters, out);
+			walk(m_trees[(size_t)i].data(), (std::uint32_t)kNodes >> 2, x0, y0, x1, y1, 0, 0, kCells, nullptr, &region, 0.0, FROM_CENTER_2D, filters, options,
+			     out);
 		}
 		layers >>= 1;
 	}
 	sortHits(out, order);
-	return PartitionHits(*this, std::move(out));
+	return PartitionHits(*this, pool, std::move(out));
 }
 
 PartitionHits PartitionManager::iterateAllObjects(PartitionFilterList filters) const
 {
 	// RW 0xA3C6F0: the entry list from its head (+ 0x114); an entry's object (its vslot) that exists and passes the filter chain is appended
-	std::vector<PartitionHit> out = takeBuffer();
+	PartitionHits::Pool &pool = hitPool();
+	std::vector<PartitionHit> out = takeBuffer(pool);
 	for (const Entry *e = m_entries; e; e = e->allNext)
 	{
 		if (e->object && allowed(*e->object, filters))
@@ -927,7 +1004,7 @@ PartitionHits PartitionManager::iterateAllObjects(PartitionFilterList filters) c
 			out.push_back(PartitionHit{ e->object, 0.0f });
 		}
 	}
-	return PartitionHits(*this, std::move(out));
+	return PartitionHits(*this, pool, std::move(out));
 }
 
 // ---- RW 0xA3A6B0 / 0xA3A700: STLport sort of (object, distance) pairs ------------------------------------------------------------------------------------------
@@ -1279,8 +1356,11 @@ Object *PartitionManager::getClosestObject(const Coord3D &center, float maxDist,
 	std::uint32_t layers = layerMask(filters);
 	// lane UBER-2A (performance): the heap's storage is kept between calls (no allocation per scan); a nested query (a filter that scans) finds it taken and
 	// makes its own
+	// lane UBER-U2A: in a ThreadQueries scope, the scope's storage (PartitionManager.h)
+	ThreadQueries *scope = threadScope();
+	std::vector<SearchNode> &kept = scope ? scope->m_searchHeap : m_searchHeap;
 	std::vector<SearchNode> heap;
-	heap.swap(m_searchHeap);
+	heap.swap(kept);
 	heap.clear();
 	struct GiveBack
 	{
@@ -1293,7 +1373,7 @@ Object *PartitionManager::getClosestObject(const Coord3D &center, float maxDist,
 				keep.swap(heap);
 			}
 		}
-	} giveBack{ heap, m_searchHeap };
+	} giveBack{ heap, kept };
 	// RW 0xA3BE70: one root per walked layer, appended (all keys 0)
 	for (int i = 0; i < kLayerCount; ++i)
 	{

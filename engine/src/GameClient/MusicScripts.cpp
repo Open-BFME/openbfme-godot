@@ -764,9 +764,10 @@ std::vector<std::string> MusicScripts::acceptanceStops()
 		"stack (play replaces the bottom, push goes on top, pop restarts the track below from its beginning; RW's AR_PushMusic / AR_PopMusic requests, "
 		"RW 0x4A813E, not decoded), the fade flags (a fade-out stop, no fade-in), 'units' of the distance conditions (living non structures, 2D), the "
 		"home base (the first COMMANDCENTER of the player), the difficulty (normal)",
-		"[S-711] in-game music: retail runs the music map inside the logic script engine, where SET_RANDOM_MSEC_TIMER draws GameLogicRandomValue (ZH "
-		"ScriptEngine::setTimer); here the music runs on the client with the audio random stream, so the logic random sequence of a retail game that "
-		"evaluates the music scripts may contain draws this port does not make (which generator RotWK's music timer uses is not decoded); likewise "
+		"[S-711] in-game music: the music map's scripts run on the client with the audio random stream; the logic makes the draws retail's logic script "
+		"engine takes for them at the start (the first evaluation frames RW 0x605E03 and the start script's SET_RANDOM_MSEC_TIMER RW 0x609092), whatever that "
+		"script's conditions are; not made: the timer draw a map script's MUSIC_RESET_MUSIC_SCRIPTING_SYSTEM repeats (BFME2 0x7C0532; the action is not "
+		"ported); likewise "
 		"PLAYER_ACQUIRED_SCIENCE consumes the music's own copy of the acquired-science queue (RW 0x759646), where retail's music and map scripts "
 		"take from one queue (ScriptEngine + 0x1A3A8)",
 	};

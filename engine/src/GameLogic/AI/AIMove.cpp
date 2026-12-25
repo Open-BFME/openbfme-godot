@@ -514,7 +514,7 @@ void AIMover::doPathfind()
 	{
 		// lane MODULES-3: RW 0x668E94's + 0x3B5 branch (the run-away-panic state's safe path): the path is destroyed, the repulsors' positions (+ 0x18C, + 0x190; a
 		// repulsor that is gone is (-1000, -1000, 0), RW 0xBDD420, and the second defaults to the first), the radius = the unit's vision range (RW 0x68E43B) +
-		// AIData RepulsedDistance + (int) Object + 0x1AC (taken as 0: stop S-1027), then findSafePath (pathfinder vslot 0x14, RW 0x6FCE1A); the flag stays set
+		// AIData RepulsedDistance + (int) Object + 0x1AC (an animal's FleeDistance, zeroed after the search RW 0x668FD1), then findSafePath (pathfinder vslot 0x14, RW 0x6FCE1A); the flag stays set
 		destroyPath();
 		Coord3D r1{ -1000.0f, -1000.0f, 0.0f };
 		m_host.repulsorPosition(m_repulsors[0], r1);
@@ -523,6 +523,7 @@ void AIMover::doPathfind()
 		const float radius = m_host.safePathRadius();
 		PathfindObject &obj = m_host.pathfindObject();
 		m_path = m_pf.findSafePath(&obj, m_host.locomotorInfo(), r1, r2, radius);
+		m_host.safePathSearched();
 		m_pf.setIgnoreObstacleID(PATHFIND_INVALID_ID);
 		return;
 	}

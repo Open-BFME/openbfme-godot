@@ -22,9 +22,10 @@ const char *const kStopEmotionAI =
 	"wait flag, RW 0x740C97); clearing one stops the tracker's AIState nugget (RW 0x751DA9 -> 0x8B4FA1, retail's double stop kept); the command gate RW 0x667174, asked "
 	"before any change (the group move, the attack-move's arming and continuation included), refuses dead objects, "
 	"PreventPlayerCommands / model condition 206, the script lock (+ 0x3C6, never set) and locked temporary states. INFERENCE / NOT PORTED: the gate's status check RW 0x664D7E "
-	"(bits 2 and 0x100, commands 0x36 / 0x53 excepted) is not ported; the vision range's Object + 0x1B0 is the template's VisionRange (its writers are not read); the "
-	"safe path radius' Object + 0x1AC is 0 (its writer is not identified); AI + 0x3C4 (the short cower of state 21) is never set; the acos of relAngle (RW 0x4B3D8D) is "
-	"SimMath::acosDet; state 21 is defined (20's success) but no RotWK caller of state 20 as a normal state is known; a move resumed after a panic tests its arrival against the "
+	"(bits 2 and 0x100, commands 0x36 / 0x53 excepted) is not ported; the vision range's Object + 0x1B0 is the template's VisionRange (its writers are not read); "
+	"AI + 0x3C4 (the short cower of state 21) is never set; the acos of relAngle (RW 0x4B3D8D) is "
+	"SimMath::acosDet; state 21 is defined (20's success) "
+	"and state 20 runs as a normal state for aiFleeFromObject (RW 0x66491A); a move resumed after a panic tests its arrival against the "
 	"panic's safe path, which is still the AI's path (RW 0x748E46), and ends there";
 
 HordeContainInterface *hordeOf(Object &obj)
@@ -177,6 +178,6 @@ bool AIUpdateInterface::repulsorPosition(PathfindObjectID id, Coord3D &out)
 
 float AIUpdateInterface::safePathRadius()
 {
-	// RW 0x668F87 .. 0x668FAE: fld visionRange; fadd dword AIData + 0x60; fiadd (int)Object + 0x1AC (0, S-1027); fstp dword
+	// RW 0x668F87 .. 0x668FAE: fld visionRange; fadd dword AIData + 0x60; fiadd (int)Object + 0x1AC (0 but for an animal: AmbientAIUpdate::safePathRadius); fstp dword
 	return SimMath::pc24Add(objectVisionRange(), getObject()->logic().settings().repulsedDistance);
 }

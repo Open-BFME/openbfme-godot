@@ -186,11 +186,14 @@ func load_save(path: String) -> String:
 		game._tear_down_game("load")
 	else:
 		game._start_stack = PackedStringArray(["MainMenu.apt"]) # the score screen's Continue goes back to the main menu
+	var kept_mode: String = game._world.simulation_profile()
+	game._sync_simulation_profile() # a loaded game goes on in the player's game mode (Options > Mode), also as the first game after the start
 	var error: String = await _load_prepared(game._world.prepare_save_load(path), name)
 	if error.is_empty():
 		game._world.drop_kept_game()
 		return ""
 	if kept:
+		game._world.set_simulation_profile(kept_mode) # the kept game goes on in the mode it ran; the next new game follows the setting again
 		var back: String = await _load_prepared(game._world.prepare_kept_load(), name)
 		if back.is_empty():
 			restored_after_refusal = {"name": name, "error": error, "frame": game._world.get_frame(), "hash": game._world.get_state_hash()}
@@ -261,6 +264,7 @@ func _load_wotr_battle(path: String, name: String) -> String:
 	var error: String = game._wotr.begin_battle_from_save(save)
 	var ready := {}
 	if error.is_empty():
+		game._sync_simulation_profile()
 		error = await _load_prepared(game._world.prepare_save_load(path), name)
 		ready = last_load # the battle's game when the load was ready (its frame and hash: the saved ones)
 	last_load = {"state": "wotr_battle" if error.is_empty() else "failed", "error": error, "strategic_hash": int(game._wotr.lw.get_state_hash()) if error.is_empty() else 0,

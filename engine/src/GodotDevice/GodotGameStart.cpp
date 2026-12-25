@@ -412,7 +412,7 @@ bool newGameFromDictionary(const Dictionary &d, NewGameMessage &out, std::string
 			}
 		}
 		const int state = (int)(int64_t)sd["state"];
-		if (state < SLOT_OPEN || state > SLOT_PLAYER)
+		if (state < SLOT_OPEN || state >= SLOT_STATE_COUNT)
 		{
 			return fail("slot " + std::to_string(i) + " state " + std::to_string(state));
 		}

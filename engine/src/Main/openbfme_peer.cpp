@@ -774,7 +774,7 @@ bool buildGame(const Args &a, const World &w, NewGameMessage &m, std::string &er
 		}
 		SkirmishGameSlot &s = m.game.slots[i];
 		static const std::map<std::string, SlotState> kinds = { { "human", SLOT_PLAYER }, { "easy", SLOT_EASY_AI }, { "medium", SLOT_MED_AI },
-			{ "hard", SLOT_HARD_AI }, { "brutal", SLOT_BRUTAL_AI } };
+			{ "hard", SLOT_HARD_AI }, { "brutal", SLOT_BRUTAL_AI }, { "commander", SLOT_COMMANDER_AI } };
 		const auto k = kinds.find(f[0]);
 		if (k == kinds.end())
 		{
