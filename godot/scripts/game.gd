@@ -2170,10 +2170,12 @@ func _open_match_cards(resolved: Dictionary, restarting: bool) -> bool:
 			_shell.tick(0.033) # load the movie before the next push hides it
 			load_screen_game["restart_preview"] = true
 		else:
-			printerr("Restart preview: could not restore Skirmish.apt")
+			_fail("Restart preview: could not restore Skirmish.apt")
+			return false
 	var cards: Dictionary = _shell.set_load_screen_from_game(load_screen_game)
 	if cards.has("preview_error"):
-		printerr("Restart preview: ", cards.preview_error)
+		_fail("Restart preview: " + str(cards.preview_error))
+		return false
 	if cards.has("error"):
 		_fail("load screen: " + cards.error)
 		return false
