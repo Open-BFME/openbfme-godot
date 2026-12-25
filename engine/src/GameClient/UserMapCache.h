@@ -20,6 +20,11 @@
 //     stored), isOfficial no, numPlayers (WaypointMap::update: Player_1_Start, Player_2_Start, .. up to the first missing, at least 1),
 //     isMultiplayer (numPlayers >= 2), the start and InitialCameraPosition waypoints, extentMin 0 and extentMax the playable cells * MAP_XY_FACTOR
 //     (getExtent), and the name: the map's own label (WorldInfo "mapName", fetched from its map.str) or, without one, the file's name.
+// A MAP'S NAME (issue #627): a user map is named by its portable path, "userdata/maps/<name>/<name>.map", never by its path on this disk. The name goes
+// into the game's setup, which the LAN and online lobbies send to every player, and the disk path holds the account's name. RETAIL sends the portable
+// path too: GameState::realMapPathToPortableMapPath (RW 0x6DD947, BFME2 0x6DC833: a path under getUserMapDir becomes "UserData\Maps\" + the map's
+// folder and file, lower case), called by GameInfoToAsciiString (RW 0x8023C1). DIFFERENCES: the port converts once, where the list is built, so no
+// sender can forget it; a map in a deeper folder keeps its whole path below the folder (retail keeps the last folder only and could not open it).
 // INFERENCE (RotWK not checked, no game files here):
 //   * the block's displayName: RotWK's MapCache.ini keeps a label in displayName ("$Map:..."; ZH writes nameLookupTag instead), so a map with a
 //     WorldInfo mapName gets "$" + that label, which SkirmishGameSetup::mapBaseDisplayName looks up in the map's map.str; without one it gets the
@@ -59,6 +64,9 @@ std::uint32_t fileCRC(const std::uint8_t *bytes, std::size_t size, std::uint32_t
 // A map cache name: lower case, '\\' -> '/' (MapCacheEntry::name).
 std::string keyOf(const std::string &path);
 
+// The map cache name of a user map: `path` under `folder`, or already portable, as "userdata/maps/<rest>"; empty for any other path.
+std::string portableKeyOf(const std::string &folder, const std::string &path);
+
 // The map files of a user maps folder on disk, <...>\<name>\<name>.map at any depth (ZH loadUserMaps), as "<folder>/<relative path>" in name order.
 // A ".map" file in any other spot goes to *misplaced. False + *error when the folder cannot be listed (a missing folder lists nothing).
 bool listMapFiles(const std::string &folder, std::vector<std::string> &maps, std::vector<std::string> *misplaced, std::string *error);
@@ -70,8 +78,9 @@ bool entryFromMap(const std::string &key, const std::vector<std::uint8_t> &bytes
 std::string cacheFile(const std::string &folder);
 
 // ZH loadUserMaps over the folder: `cachedBlocks` are the blocks of its MapCache.ini already entered (RW 0x93B9F0). Each map file is read through
-// `fs` (its local folder, ArchiveFileSystem::setLocalFolder, is the user maps folder). `out` gets the blocks of the maps found, kept or rebuilt, then
-// the cached blocks outside the folder (ZH clearUnseenMaps keeps them); every block is marked isUserMap.
+// `fs` (its local folder, ArchiveFileSystem::setLocalFolder, is the user maps folder). `out` gets the blocks of the maps found, kept or rebuilt, each under
+// its portable name and marked isUserMap. A cached block outside the folder is a problem and not listed: ZH clearUnseenMaps keeps it, but its map cannot
+// be read here and its name is a disk path.
 void scan(ArchiveFileSystem &fs, const std::string &folder, std::vector<MapCacheEntry> cachedBlocks, std::vector<MapCacheEntry> &out, Report &report);
 
 } // namespace UserMapCache

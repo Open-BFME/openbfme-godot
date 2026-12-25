@@ -55,6 +55,23 @@ std::string keyOf(const std::string &path)
 	return out;
 }
 
+std::string portableKeyOf(const std::string &folder, const std::string &path)
+{
+	const std::string portable = ArchiveFileSystem::kPortableLocalFolder;
+	const std::string key = keyOf(path);
+	if (key.compare(0, portable.size(), portable) == 0)
+	{
+		return key;
+	}
+	std::string under = keyOf(folder);
+	while (!under.empty() && under.back() == '/')
+	{
+		under.pop_back();
+	}
+	under += '/';
+	return key.size() > under.size() && key.compare(0, under.size(), under) == 0 ? portable + key.substr(under.size()) : std::string();
+}
+
 bool listMapFiles(const std::string &folder, std::vector<std::string> &maps, std::vector<std::string> *misplaced, std::string *error)
 {
 	maps.clear();
@@ -204,29 +221,37 @@ void scan(ArchiveFileSystem &fs, const std::string &folder, std::vector<MapCache
 	{
 		report.problems.push_back(path + ": not in a folder of its own name (ZH loadUserMaps lists only <name>\\<name>.map)");
 	}
-	const std::string folderKey = keyOf(folder) + "/";
-	std::vector<bool> seen(cachedBlocks.size(), false);
+	// the folder's MapCache.ini may name its maps by their disk path (ZH writeCacheINI) or by the portable one
+	std::vector<MapCacheEntry> blocks;
+	for (MapCacheEntry &block : cachedBlocks)
+	{
+		const std::string key = portableKeyOf(folder, block.name);
+		if (key.empty())
+		{
+			report.problems.push_back(cacheFile(folder) + ": " + block.name + " is not in the user maps folder (not listed)");
+			continue;
+		}
+		block.name = key;
+		block.rawName = key;
+		blocks.push_back(std::move(block));
+	}
 	for (const std::string &path : files)
 	{
-		const std::string key = keyOf(path);
+		const std::string key = portableKeyOf(folder, path);
 		std::vector<std::uint8_t> bytes;
 		if (!fs.readFile(path, bytes, &error))
 		{
 			report.problems.push_back(path + ": " + error);
 			continue;
 		}
-		auto cached = std::find_if(cachedBlocks.begin(), cachedBlocks.end(), [&](const MapCacheEntry &e) { return e.name == key; });
-		if (cached != cachedBlocks.end())
+		// ZH addMap: the cached block stands when the size matches and its CRC is not 0
+		auto cached = std::find_if(blocks.begin(), blocks.end(), [&](const MapCacheEntry &e) { return e.name == key; });
+		if (cached != blocks.end() && cached->fileSize == (std::uint32_t)bytes.size() && cached->fileCRC != 0)
 		{
-			seen[(std::size_t)(cached - cachedBlocks.begin())] = true;
-			// ZH addMap: the cached block stands when the size matches and its CRC is not 0
-			if (cached->fileSize == (std::uint32_t)bytes.size() && cached->fileCRC != 0)
-			{
-				out.push_back(*cached);
-				out.back().isUserMap = true;
-				++report.cached;
-				continue;
-			}
+			out.push_back(*cached);
+			out.back().isUserMap = true;
+			++report.cached;
+			continue;
 		}
 		MapCacheEntry entry;
 		if (!entryFromMap(key, bytes, entry, &error))
@@ -238,15 +263,7 @@ void scan(ArchiveFileSystem &fs, const std::string &folder, std::vector<MapCache
 		out.push_back(std::move(entry));
 		++report.rebuilt;
 	}
-	// ZH clearUnseenMaps: a cached block under the folder whose file is gone is dropped; one outside the folder stays
-	for (std::size_t i = 0; i < cachedBlocks.size(); ++i)
-	{
-		if (!seen[i] && cachedBlocks[i].name.compare(0, folderKey.size(), folderKey) != 0)
-		{
-			out.push_back(std::move(cachedBlocks[i]));
-			out.back().isUserMap = true;
-		}
-	}
+	// ZH clearUnseenMaps: a cached block whose file is gone is dropped (it is not in `out`)
 }
 
 } // namespace UserMapCache
