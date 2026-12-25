@@ -262,7 +262,7 @@ TEST_CASE("hud5 gates retail: Helm's Deep's main gate closes and opens by MSG_CL
 	CHECK_FALSE(g.shapeActive(*gate, "OpenLeft"));
 	CHECK(g.blocksCentre(*gate));
 	CHECK(gate->testModelCondition(doorClosing));
-	// the sounds the retail data names (stop S-1942: recorded, not played)
+	// the sounds the retail data names in the order they start
 	CHECK(b->soundRequests() == std::vector<std::string>{ "closing", "closed" });
 	// open again
 	g.send(MSG_OPEN_GATE, owner->getPlayerIndex(), gate->getID());
@@ -748,8 +748,7 @@ TEST_CASE("gatecollide1 gates retail: a unit whose path was made through the ope
 TEST_CASE("hud5 gates: the acceptance stops are reported")
 {
 	const std::vector<std::string> stops = GateModules::acceptanceStops();
-	REQUIRE(stops.size() == 3);
+	REQUIRE(stops.size() == 2);
 	CHECK(stops[0].rfind("[S-1940]", 0) == 0);
 	CHECK(stops[1].rfind("[S-1941]", 0) == 0);
-	CHECK(stops[2].rfind("[S-1942]", 0) == 0);
 }

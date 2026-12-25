@@ -9,6 +9,7 @@
 #include "GameLogic/SnapshotXfer.h"
 
 #include "Common/AsciiString.h"
+#include "Common/Audio/AudioRequests.h"
 #include "Common/Player.h"
 #include "Common/StateHash.h"
 #include "Common/Thing/ModuleFactory.h"
@@ -158,11 +159,13 @@ GateOpenAndCloseBehavior::GateOpenAndCloseBehavior(Thing *thing, const GateOpenA
 	}
 }
 
-// RW 0x8ED772 (the manager's gate list drops the module; RW 0x89BF87 in the destructor)
+// RW 0x8ED772 (the manager's gate list drops the module; RW 0x89BF87 in the destructor). Retail's destructor leaves the sound's handle; here the audio side
+// keeps it for the object, so it goes with the module
 GateOpenAndCloseBehavior::~GateOpenAndCloseBehavior()
 {
 	if (getObject())
 	{
+		stopLoopSound();
 		getObject()->logic().skirmishAI().unregisterGate(*this);
 	}
 }
@@ -301,6 +304,7 @@ void GateOpenAndCloseBehavior::setOpenCloseState(int state)
 			if (!m_data->m_soundOpeningLoop.name.empty())
 			{
 				m_sounds.push_back("opening");
+				startLoopSound(m_data->m_soundOpeningLoop.name); // RW 0x89C2E6
 			}
 			m_soundPlayed = false;
 			break;
@@ -308,6 +312,7 @@ void GateOpenAndCloseBehavior::setOpenCloseState(int state)
 			if (!m_data->m_soundClosingLoop.name.empty())
 			{
 				m_sounds.push_back("closing");
+				startLoopSound(m_data->m_soundClosingLoop.name); // RW 0x89C2AF
 			}
 			m_soundPlayed = false;
 			break;
@@ -325,15 +330,35 @@ void GateOpenAndCloseBehavior::setOpenCloseState(int state)
 // RW 0x89C1A4: the finished sound of the state (opening / open: the opened sound, closing / closed: the closed one); the loop's handle is removed first
 void GateOpenAndCloseBehavior::playFinishedSound()
 {
+	stopLoopSound(); // RW 0x89C1BD
 	if ((m_state == OPENING || m_state == OPEN) && !m_data->m_soundFinishedOpening.name.empty())
 	{
 		m_sounds.push_back("opened");
+		AudioApi::playSoundForObject(m_data->m_soundFinishedOpening.name, getObject()->getID()); // RW 0x89C214
 	}
 	else if ((m_state == CLOSING || m_state == CLOSED) && !m_data->m_soundFinishedClosing.name.empty())
 	{
 		m_sounds.push_back("closed");
+		AudioApi::playSoundForObject(m_data->m_soundFinishedClosing.name, getObject()->getID()); // RW 0x89C1DC
 	}
 	m_soundPlayed = true;
+}
+
+// RW 0x89C2B6 .. 0x89C31B: the event of the gate object (RW 0x6DB5B3) goes to TheAudio (vslot 0x64), its handle to + 0x44
+void GateOpenAndCloseBehavior::startLoopSound(const std::string &eventName)
+{
+	AudioApi::postHeldSound(AudioApi::HELD_GATE_LOOP, eventName, getObject()->getID(), getObject()->getID());
+	m_loopHeld = true;
+}
+
+// TheAudio's vslot 0x6C with the handle at + 0x44; retail calls it for the handle 1 of a gate that never moved too, which removes nothing
+void GateOpenAndCloseBehavior::stopLoopSound()
+{
+	if (m_loopHeld)
+	{
+		AudioApi::stopHeldSound(AudioApi::HELD_GATE_LOOP, getObject()->getID());
+		m_loopHeld = false;
+	}
 }
 
 // RW 0x89C759 (BFME2 0x898FAA, GateOpenAndCloseBehavior.cpp): see GateModules.h
@@ -495,6 +520,7 @@ UpdateSleepTime GateOpenAndCloseBehavior::update()
 			m_percent = 100.0f;
 		}
 		setGeometry(true, true, false);
+		stopLoopSound(); // RW 0x89CD3F .. 0x89CD4A
 		obj->logic().skirmishAI().unregisterGate(*this); // RW 0x89CD4D .. 0x89CD59 -> 0x8ED772
 		m_settled = false;
 		return UPDATE_SLEEP_NONE;
@@ -848,8 +874,6 @@ std::vector<std::string> GateModules::acceptanceStops()
 		"update and the AI notification RW 0x68BE59(9); the pathfinder's gate-flag keeping removal (RW 0x6E861E) runs since lane WALLFOOT-1 and "
 		"FakePathfindPortalBehaviour since lane WALL-2 (PortalModules.h)",
 		"[S-1941] GateProxyBehavior and the Proxy link of GateOpenAndCloseBehavior (onObjectCreated RW 0x89CB19, Orthanc) are ported (Local 33: retail fallback and proxy forwarding run)",
-		"[S-1942] the gate sounds (SoundOpeningGateLoop / SoundFinishedOpeningGate / SoundClosingGateLoop / SoundFinishedClosingGate, RW 0x89C261 / 0x89C1A4) are "
-		"recorded, not played: the logic has no object sound path",
 	};
 }
 

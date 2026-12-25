@@ -600,7 +600,7 @@ void postHeldSound(int slot, const std::string &n, std::uint32_t holderId, std::
 		mgr->removeAudioEvent(it->second);
 		held.erase(it);
 	}
-	static const char *const kTag[HELD_SOUND_SLOTS] = { "building loop", "move loop", "upgrade loop", "ability loop" };
+	static const char *const kTag[HELD_SOUND_SLOTS] = { "building loop", "move loop", "upgrade loop", "ability loop", "gate loop" };
 	AudioLog::Scope scope(kTag[slot]);
 	const AudioHandle h = mgr->playSoundForObject(n, objectId);
 	if (h >= AHSV_FirstHandle)
@@ -639,7 +639,7 @@ void resumeHeldSound(int slot, const std::string &n, std::uint32_t holderId, std
 	{
 		held.erase(it); // the kept handle outlived its sound: dropped, then the event is added below
 	}
-	static const char *const kTag[HELD_SOUND_SLOTS] = { "building loop", "move loop", "upgrade loop", "ability loop" };
+	static const char *const kTag[HELD_SOUND_SLOTS] = { "building loop", "move loop", "upgrade loop", "ability loop", "gate loop" };
 	AudioLog::Scope scope(kTag[slot]);
 	// the event carries the object's player (RW 0x853FD0 .. 0x853FF6), so a loop whose event filters by relationship plays to the right listeners
 	const AudioHandle h = mgr->playSoundForObject(n, objectId, player);
