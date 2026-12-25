@@ -308,6 +308,11 @@ struct RetailObjectWorld::PendingReset
 	std::unique_ptr<State> stores;
 	std::atomic<bool> stopping{ false };
 	bool wasRegistered = false;
+	bool wasCurrent = false;       ///< the world was the selected one when its reset started
+	const void *standIn = nullptr; ///< the world its unregistering left selected
+	// The world is selected again after the reset: it was before, and nobody has selected another one since
+	// (OpenBFME: several worlds can be loaded at once. RotWK has one set of stores, reset in place at the end of a game, GameLogic::reset RW 0x62D258)
+	bool resumesCurrent(const void *current) const { return wasCurrent && current == standIn; }
 	std::string error; ///< why the worker left no stores; read after the join
 	std::thread worker;
 	~PendingReset()
@@ -318,7 +323,8 @@ struct RetailObjectWorld::PendingReset
 };
 
 RetailObjectWorld::ContextScope::ContextScope(RetailObjectWorld &world)
-	: m_world(world), m_wasRegistered(world.m_reset ? world.m_reset->wasRegistered : audioChain().contains(&world)), m_previous(audioChain().current())
+	: m_world(world), m_wasRegistered(world.m_reset ? world.m_reset->wasRegistered : audioChain().contains(&world))
+	, m_previous(world.m_reset && world.m_reset->resumesCurrent(audioChain().current()) ? &world : audioChain().current())
 {
 	m_world.registerContext();
 }
@@ -384,7 +390,10 @@ void RetailObjectWorld::startReset()
 {
 	m_reset = std::make_unique<PendingReset>();
 	m_reset->wasRegistered = audioChain().contains(this);
+	const bool wasCurrent = audioChain().current() == this;
 	unregisterContext();
+	m_reset->standIn = audioChain().current();
+	m_reset->wasCurrent = wasCurrent;
 	m_reset->stores = std::move(m_s);
 	try
 	{
@@ -419,6 +428,7 @@ RetailObjectWorld::State *RetailObjectWorld::finishReset()
 {
 	m_reset->worker.join();
 	const bool restore = m_reset->wasRegistered;
+	const bool current = m_reset->resumesCurrent(audioChain().current());
 	m_s = std::move(m_reset->stores);
 	const std::string error = m_reset->error;
 	m_reset.reset();
@@ -440,7 +450,7 @@ RetailObjectWorld::State *RetailObjectWorld::finishReset()
 	{
 		const RetailObjectWorld *previous = currentContext();
 		registerContext();
-		if (previous && previous != this) const_cast<RetailObjectWorld *>(previous)->registerContext();
+		if (!current && previous && previous != this) const_cast<RetailObjectWorld *>(previous)->registerContext();
 	}
 	return m_s.get();
 }
