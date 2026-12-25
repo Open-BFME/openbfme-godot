@@ -4,12 +4,14 @@
 
 #include "GameNetwork/LANAPI.h"
 
+#include "Common/GameEdition.h"
 #include "GameNetwork/NetPacket.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <utility>
 
 namespace
@@ -1408,6 +1410,7 @@ void LANAPI::handleMessage(const NetAddress &from, const std::vector<std::uint8_
 	case LANMessageType::JOIN_DENY:
 	{
 		const int reason = r.u8();
+		const std::optional<GameEdition> theirs = gameEditionNamed(r.str()); // EDITION-1: "" from a host whose identity states none
 		if (!complete("join deny"))
 		{
 			return;
@@ -1423,7 +1426,14 @@ void LANAPI::handleMessage(const NetAddress &from, const std::vector<std::uint8_
 		}
 		m_pending = ACT_NONE;
 		note("join denied (" + std::to_string(reason) + ")");
-		event(Event{ Event::GameJoin, (ReturnType)reason });
+		Event e{ Event::GameJoin, (ReturnType)reason };
+		if (const std::optional<GameEdition> ours = m_profile.edition(); reason == RET_CRC_MISMATCH && ours && theirs && *ours != *theirs)
+		{
+			const std::string why = std::string("The host plays ") + gameEditionTitle(*theirs) + "; this game runs " + gameEditionTitle(*ours) + ".";
+			note("join denied: " + why);
+			e.text.assign(why.begin(), why.end());
+		}
+		event(e);
 		return;
 	}
 	case LANMessageType::REQUEST_GAME_LEAVE:
@@ -1703,6 +1713,10 @@ bool LANAPI::handleRequestJoin(NetByteReader &r, const std::u16string &sender, c
 	auto deny = [&](ReturnType why) {
 		std::vector<std::uint8_t> h = header(LANMessageType::JOIN_DENY);
 		h.push_back((std::uint8_t)why);
+		NetByteWriter w;
+		w.str(m_profile.edition() ? gameEditionName(*m_profile.edition()) : "");
+		const std::vector<std::uint8_t> b = w.take();
+		h.insert(h.end(), b.begin(), b.end());
 		sendTo(from, h);
 		note("denied a join from " + from.text() + " (" + std::to_string((int)why) + ")");
 	};

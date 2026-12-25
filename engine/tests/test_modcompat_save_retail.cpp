@@ -368,7 +368,7 @@ const EdainGame &edainGame(const fs::path &package)
 	REQUIRE(runPeer("--profile-text " + shellQuoted(profilePath) + game.mountArgs) == 0);
 	const ProfileIdentity profile = ProfileIdentity::fromText(readText(profilePath));
 	std::remove(profilePath.c_str());
-	REQUIRE(profile.version() == 3);
+	REQUIRE(profile.version() == 4);
 	std::unique_ptr<ModWorld> w = loadModWorld(installs);
 	starttest::Shared &s = w->shared;
 	auto context = s.world->enterContext();

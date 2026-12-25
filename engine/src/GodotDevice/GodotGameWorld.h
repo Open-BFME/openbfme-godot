@@ -966,6 +966,7 @@ private:
 	CampaignStart m_campaignStart, m_pendingCampaign;
 	// the identity a game of `profile` runs under (net_profile is the player's option's; a campaign mission always runs Faithful)
 	ProfileIdentity profileIdentityFor(SimulationProfile profile) const;
+	std::optional<GameEdition> profileEdition() const; // EDITION-1: the mounted data's edition (none without a file system)
 	std::string profileSimulationData() const; // lane PROFILE-2: the identity's simdata line ("error" when the mount's game data cannot be read)
 	void releaseLocalDrivers();
 	bool m_netLoaded = false, m_netScript = false;

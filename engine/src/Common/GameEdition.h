@@ -2,14 +2,15 @@
 //
 // Lane BFME2MODE-0 (owner 2026-10-29, AGENTS.md, docs/EDITIONS.md): the game editions. The engine is growing two editions with their own rules,
 // BFME2 1.06 (the base) and RotWK 2.01 (BFME2 plus its differences). Phase 0 adds only the developer switch that mounts BFME2 1.06's archives alone
-// for gameplay (OPENBFME_EDITION=bfme2; openbfme_peer --edition=bfme2) and the data test below. Every game still runs RotWK's rules: the switch
-// changes the mounted data (and so the data identity, which already covers every mounted archive), never a version or a wire format.
+// for gameplay (OPENBFME_EDITION=bfme2; openbfme_peer --edition=bfme2) and the data test below. Every game still runs RotWK's rules but for the
+// variants docs/EDITIONS.md lists. The profile identity states the edition (GameNetwork/ProfileIdentity.h, version 4): two editions never play together.
 //
 // Like BFME1 mode (Common/BfmeGame.h), the DATA decides the edition: code that must know asks isBfme2Data(fs), never an environment variable.
 #pragma once
 
 #include "Common/ArchiveFileSystem.h"
 
+#include <optional>
 #include <string>
 
 enum class GameEdition
@@ -29,6 +30,26 @@ inline bool isBfme2Data(const ArchiveFileSystem &fs)
 inline const char *gameEditionName(GameEdition e)
 {
 	return e == GameEdition::BFME2_106 ? "bfme2" : "rotwk";
+}
+
+// the edition a name states (the profile identity's "edition" line, a LAN join's refusal); any other name, or none, states no edition: an older
+// build's text says nothing about it, which is never read as RotWK (docs/EDITIONS.md, Phase 1)
+inline std::optional<GameEdition> gameEditionNamed(const std::string &name)
+{
+	for (const GameEdition e : { GameEdition::RotWK201, GameEdition::BFME2_106 })
+	{
+		if (name == gameEditionName(e))
+		{
+			return e;
+		}
+	}
+	return std::nullopt;
+}
+
+// the edition in the player's words
+inline const char *gameEditionTitle(GameEdition e)
+{
+	return e == GameEdition::BFME2_106 ? "BFME2 1.06" : "RotWK 2.01";
 }
 
 // the developer switch's value ("rotwk", "bfme2"; empty = rotwk); any other value is an error, never a quiet default (CLAUDE.md: no fallbacks)

@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0.
 // See GodotDevice/GodotGameWorld.h.
 
+#include "Common/GameEdition.h"
 #include "Common/ModEngineFeatures.h"
 #include "GodotDevice/GodotGammaComposite.h"
 #include "Common/PathIO.h"
@@ -5701,7 +5702,15 @@ ProfileIdentity GameWorld::profileIdentityFor(SimulationProfile profile) const
 	return ProfileIdentity::compute(m_fs.is_valid() ? m_fs->mountedArchives() : std::vector<MountedArchive>(), RandomAlgorithm::ZH_CarryChain,
 		ModEngineFeatures::identityFeatures(), profile, // lane MODS-3: the mod's engine features
 		m_fs.is_valid() ? m_fs->modIdentity() : std::vector<std::string>(), // lane MODS-1
-		profileSimulationData(), m_fs.is_valid() ? m_fs->packIdentity() : std::vector<std::string>()); // lane PROFILE-3: the packs, never counted
+		profileSimulationData(), m_fs.is_valid() ? m_fs->packIdentity() : std::vector<std::string>(), // lane PROFILE-3: the packs, never counted
+		profileEdition()); // EDITION-1
+}
+
+std::optional<GameEdition> GameWorld::profileEdition() const
+{
+	// the same data decide it as for the game's logic (LiveGame::load: GameLogic::setEdition), so the identity always names the rules that run
+	const ArchiveFileSystem *fs = m_fs.is_valid() ? m_fs->archive_fs() : nullptr;
+	return fs ? std::optional<GameEdition>(isBfme2Data(*fs) ? GameEdition::BFME2_106 : GameEdition::RotWK201) : std::nullopt;
 }
 
 std::string GameWorld::profileSimulationData() const
@@ -5873,7 +5882,7 @@ ProfileIdentity GameWorld::net_profile() const
 	// the profile identity of this peer: the mounted archives in mount order with their verified md5, the build, the RNG prepare_new_game uses
 	return ProfileIdentity::compute(m_fs.is_valid() ? m_fs->mountedArchives() : std::vector<MountedArchive>(), RandomAlgorithm::ZH_CarryChain,
 		ModEngineFeatures::identityFeatures(), m_choice.current, m_fs.is_valid() ? m_fs->modIdentity() : std::vector<std::string>(), // lane UBER-1: "profile uber" in the Uber mode; MODS-1: the mod
-		profileSimulationData(), m_fs.is_valid() ? m_fs->packIdentity() : std::vector<std::string>()); // lane PROFILE-2; PROFILE-3: the packs
+		profileSimulationData(), m_fs.is_valid() ? m_fs->packIdentity() : std::vector<std::string>(), profileEdition()); // lane PROFILE-2; PROFILE-3: the packs
 }
 
 Dictionary GameWorld::set_simulation_profile(const String &name)

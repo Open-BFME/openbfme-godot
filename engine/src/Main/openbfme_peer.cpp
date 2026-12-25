@@ -700,7 +700,7 @@ bool loadWorld(const Args &a, World &w, std::string &error)
 		std::fprintf(stderr, "openbfme_peer: %s\n", warning.c_str());
 	}
 	w.profile = ProfileIdentity::compute(mountedArchives, RandomAlgorithm::ZH_CarryChain, features, a.uber ? SimulationProfile::Uber : SimulationProfile::Faithful,
-		modLines, simData);
+		modLines, simData, {}, isBfme2Data(*w.fs) ? GameEdition::BFME2_106 : GameEdition::RotWK201); // EDITION-1: as LiveGame sets the logic's
 	if (!a.readTrace.empty())
 	{
 		// lane PROFILE-3: from here on (the digest's own reads above are not the game's): the object world, the map, the AI, every frame

@@ -24,6 +24,7 @@
 #include "GameClient/GUI/Gadgets.h"
 #include "GameClient/GUI/GameWindow.h"
 #include "GameClient/GUI/ProfileSwitch.h"
+#include "Common/GameEdition.h"
 #include "GameNetwork/LANAPI.h"
 
 #include <algorithm>
@@ -164,6 +165,62 @@ TEST_CASE("shellfb1: the LAN browser is not a host and retains preview controls 
 	REQUIRE(screen->mapListWindow());
 	CHECK(screen->mapListWindow()->winIsHidden());
 	CHECK(screen->mapInfoWindow() != nullptr);
+}
+
+TEST_CASE("edition1 retail: a join refused because the host plays the other game edition says so in the join box; another refusal keeps the game's text")
+{
+	OPENBFME_REQUIRE_START(s);
+	const std::string sim = "0123456789abcdef0123456789abcdef", otherSim = "ffffffffffffffffffffffffffffffff";
+	auto identity = [](const std::string &simData, GameEdition e) {
+		return ProfileIdentity::compute({}, RandomAlgorithm::ZH_CarryChain, {}, SimulationProfile::Faithful, {}, simData, {}, e);
+	};
+	const int templates = s->world->playerTemplates().getPlayerTemplateCount(), colors = (int)s->settings.multiplayerColors.size();
+	for (const bool otherEdition : { true, false })
+	{
+		CAPTURE(otherEdition);
+		std::unique_ptr<LANAPI> hostLan = testLan(identity(otherSim, otherEdition ? GameEdition::BFME2_106 : GameEdition::RotWK201), u"Host", templates, colors);
+		std::unique_ptr<LANAPI> joinLan = testLan(identity(sim, GameEdition::RotWK201), u"Joiner", templates, colors);
+		starttest::ShellFx host(*s, 23);
+		starttest::ShellFx join(*s, 24);
+		host.environment.lan = hostLan.get();
+		host.environment.services = &host.services;
+		join.environment.lan = joinLan.get();
+		join.environment.services = &join.services;
+		host.shell->push("LanLobby.apt");
+		join.shell->push("LanLobby.apt");
+		AptLanLobby *hs = dynamic_cast<AptLanLobby *>(host.shell->top());
+		AptLanLobby *js = dynamic_cast<AptLanLobby *>(join.shell->top());
+		REQUIRE(hs);
+		REQUIRE(js);
+		auto run = [&](const std::function<bool()> &done, int limit = 300) {
+			for (int i = 0; i < limit; ++i)
+			{
+				host.tick(1);
+				join.tick(1);
+				NetSleepMilliseconds(2);
+				if (done())
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+		REQUIRE(run([&] { return hs->state() == 1 && js->state() == 1; }));
+		CHECK(host.wm->invokeCallback("AptLanLobby::OnCreateGameBttn", ""));
+		REQUIRE(run([&] { return hs->state() == 4 && js->gameRows().size() == 1; }));
+		GadgetListBoxSetSelected(js->gamesList(), 0);
+		CHECK(join.wm->invokeCallback("AptLanLobby::OnJoinGameBttn", ""));
+		const auto denied = [&] {
+			const std::vector<std::string> &log = joinLan->log();
+			return std::any_of(log.begin(), log.end(), [](const std::string &l) { return l.find("join denied") != std::string::npos; });
+		};
+		REQUIRE(run(denied));
+		run([] { return false; }, 5); // the screen takes the event at its next update
+		CHECK(js->state() == 1);
+		CHECK_FALSE(joinLan->currentGame());
+		const std::vector<std::string> named{ "edition|The host plays BFME2 1.06; this game runs RotWK 2.01." };
+		CHECK(js->boxesShown() == (otherEdition ? named : std::vector<std::string>()));
+	}
 }
 
 TEST_CASE("mp2 retail: LanLobby.apt hosts and joins a LAN game: the list, Join, a player's own options through the host, chat, Kick and rejoin, Accept, "

@@ -29,7 +29,7 @@ rules are still RotWK's. Any other value of the switch is an error.
 
 Because the data identity already covers every mounted archive, a BFME2 game
 and a RotWK game can never join, replay or load each other's saves by mistake.
-Phase 1 adds the named edition line (identity, START, replay, saves).
+Since Phase 1's identity line (below) they are also refused by name.
 
 ### What Phase 0 proves
 
@@ -115,11 +115,17 @@ check, and no game file goes to a hosted runner.
 ### Phase 1, sized from the census
 
 1. **Plumbing** (small to medium):
-   - an edition line in the profile identity, START, the replay header and
-     saves, with named refusals on a mismatch, copied from SimulationProfile's
-     path and tests;
-   - one wire / version claim (coordinate with profile 3's bump; no "missing
-     line = RotWK" default);
+   - **done (EDITION-1):** the profile identity's version 4 has the line
+     `edition rotwk` / `edition bfme2`, the mounted data's edition, and the
+     digest counts it. The LAN JOIN and START, the replay header and the save
+     head carry the identity's text, so they state the edition too. A mismatch
+     is refused by the editions' names (`ProfileIdentity::difference`,
+     `ReplayFile::loadRefusal`, `SaveGameCompatibility`), before the archives or
+     the data are listed; the LAN lobby's join denial names the host's edition
+     (`LANAPI` protocol 10). An older text has no line: its edition is "not
+     stated", never RotWK, and it is compared in its own format. Tests:
+     `test_edition_identity.cpp`. The online lobby compares digests only, so its
+     refusal does not name the edition yet;
    - a player-visible choice in the launcher and skirmish setup;
    - BFME2 campaigns moved onto the BFME2 edition.
 2. **BFME2 field tables** (small): BFME2 1.06 data needs only one BFME2 row
