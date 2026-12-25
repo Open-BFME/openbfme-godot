@@ -417,10 +417,10 @@ std::vector<std::string> HudInput::acceptanceStops()
 				  "SCRIPT_TARGETABLE's type replacement and the KeepSelectableWhenDead exception are ported");
 	out.push_back("[S-3302] building placement ghost (PLAY-1, PLAY-3, BUILD-5): the ghost is drawables of the template (PlacementIcons: RW 0x69C5E6 / 0x6A2AE5) with "
 				  "BUILD_PLACEMENT_CURSOR, opacity 0.45, the builder's colour (RW 0x674504) and the draw module's own model, animation and BeginScript; a castle's layout "
-				  "pieces turned by the ghost's angle, its BASE_SITE slots judged one by one; the tint through the W3D lighting (ZH W3DScene's colorTint); the faction bib "
+				  "pieces turned by the ghost's angle, its BASE_SITE slots judged one by one; the tint through the W3D lighting (RW 0x46F75A .. 0x46F9E7); the faction bib "
 				  "(RW 0x49249D extents, TBRedBib / TBBib); W_Arrow while anchored (RW 0x48EAD8); the alpha blend (ZH dx8renderer's translucent pass, W3DShaderKey::AlphaOverride); "
 				  "not ported: the restricted-area code 8 (RW 0x707141), its shadow (SHADOW_VOLUME; translucent ghosts cast no shadow map, S-3304), RotWK's own "
-				  "tint lighting (the donor is ZH's), the bib quad's own buffer (ZH's W3DBibBuffer)");
+				  "bib buffer (ZH's W3DBibBuffer)");
 	out.push_back(FormationPlacement::stopLine());
 	out.push_back("[S-5902] crate context clicks move to the crate before the enemy attack test unless force-attack is held; this input adaptation is not verified against RotWK evaluateContextCommand RW 0x81E60B");
 	return out;

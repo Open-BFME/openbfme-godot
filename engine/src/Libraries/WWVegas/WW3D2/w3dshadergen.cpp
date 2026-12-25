@@ -296,7 +296,7 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	line("varying vec3 v_wnrm;");
 	line("varying vec3 v_wview;");
 	// One flat varying carries per-instance lighting and team colour (separate scalars exceed the location budget).
-	line("varying flat vec3 v_instance;"); // x infantry light, y fog fraction, z packed house colour
+	line("varying flat vec4 v_instance;"); // x infantry light, y fog fraction, z packed house colour, w packed tint (normal-mapped materials)
 	if (k.Fx)
 	{
 		// normalmapped.fxo vs_2_0 (blob 22) oT1..oT3 / oT4..oT6: per light the tangent-space light vector and the normalized
@@ -448,7 +448,18 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		line("\tBINORMAL = normalize(w3d_to_godot(bn));");
 	}
 	line(k.Uv2 ? "\tv_uv = vec4(UV, UV2);" : "\tv_uv = vec4(UV, UV);");
-	line("\tv_fade = INSTANCE_CUSTOM.y;");
+	// lane TINT-1: y = the fade + 2 * the tint's texel in the palette's first row (exact: at most 2047)
+	line("\tint tint_slot = int(INSTANCE_CUSTOM.y * 0.5);");
+	line("\tv_fade = INSTANCE_CUSTOM.y - 2.0 * float(tint_slot);");
+	line("\tvec3 tint = w3d_tint;");
+	line("\tif (tint_slot > 0) { tint += texelFetch(w3d_palette, ivec2(tint_slot, 0), 0).rgb; }");
+	line("\tv_instance.w = 0.0;");
+	if (k.Fx)
+	{
+		// lit per pixel: the tint rides in the free component as three 8 bit channels over -1 .. 1 (127 = 0), an exact integer in a float
+		line("\tvec3 tq = floor(clamp(tint, -1.0, 1.0) * 127.0 + 127.5);");
+		line("\tv_instance.w = tq.r * 65536.0 + tq.g * 256.0 + tq.b;");
+	}
 	if (k.HouseColor)
 	{
 		line("\tv_instance.z = INSTANCE_CUSTOM.z;");
@@ -516,7 +527,7 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		line("\t\tmat3 lc = inf ? w3d_lcol_inf : w3d_lcol_obj;");
 		line("\t\tmat3 ld = inf ? w3d_ldir_inf : w3d_ldir_obj;");
 		line("\t\tvec3 amb = inf ? w3d_amb_inf : w3d_amb_obj;");
-		line("\t\tlc[0] += w3d_tint; lc[1] += w3d_tint; lc[2] += w3d_tint; amb += w3d_tint;");
+		line("\t\tlc[0] += tint; lc[1] += tint; lc[2] += tint; amb += tint;"); // RW 0x46F75A .. 0x46F9E7: the drawable's tint on every light and the ambient
 		line("\t\tlc *= v_instance.y; amb *= v_instance.y;"); // lane VISUAL-2: the fogged light environment (RW 0x46DFBA: the lights' diffuse and ambient times the fraction)
 		line("\t\tvec3 dsum = vec3(0.0);");
 		line("\t\tvec3 ssum = vec3(0.0);");
@@ -666,7 +677,8 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		line("\tbool inf = mod(v_instance.x, 2.0) > 0.5;");
 		line("\tmat3 lc = inf ? w3d_lcol_inf : w3d_lcol_obj;");
 		line("\tvec3 amb = inf ? w3d_amb_inf : w3d_amb_obj;");
-		line("\tlc[0] += w3d_tint; lc[1] += w3d_tint; lc[2] += w3d_tint; amb += w3d_tint;");
+		line("\tvec3 tint = (vec3(floor(v_instance.w / 65536.0), floor(mod(v_instance.w, 65536.0) / 256.0), mod(v_instance.w, 256.0)) - 127.0) / 127.0;");
+		line("\tlc[0] += tint; lc[1] += tint; lc[2] += tint; amb += tint;"); // RW 0x46F75A .. 0x46F9E7
 		line("\tlc *= v_instance.y; amb *= v_instance.y;"); // lane VISUAL-2: the fogged light environment
 		line("\tvec3 base = t0.rgb * w3d_diffuse.rgb;");
 		line("\tvec3 col = t0.rgb * clamp(amb * w3d_ambient_mat * 0.5, 0.0, 1.0) * 2.0;");

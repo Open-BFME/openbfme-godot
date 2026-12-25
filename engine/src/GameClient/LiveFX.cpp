@@ -211,8 +211,8 @@ std::vector<std::string> LiveFX::stops()
 				  "the client (GameClient/ClientEffects.h, the device's terrain decals, the object shaders' four dynamic lights); INFERENCE: the light pulse adds a "
 				  "linear-attenuation point light to the object shading (the D3D light's exact attenuation scale was not decoded), at most four pulses reach the "
 				  "shader at once, and the camera shaker's random fudge uses a private fixed-seed generator (WWMath::Random_Float's state is not reproduced). Not "
-				  "presented: TintDrawable (RW 0x5E0108), AttachedModel (RW 0x5DFFA8), RayEffect (RW 0x5DF95D), CursorParticleSystem (RW 0x5E0441) and Laser "
-				  "(RW 0x5DFC2E) are noted as events (no retail FXList uses Laser, RayEffect or CursorParticleSystem; two use AttachedModel, seven TintDrawable); "
+				  "presented: AttachedModel (RW 0x5DFFA8), RayEffect (RW 0x5DF95D), CursorParticleSystem (RW 0x5E0441) and Laser "
+				  "(RW 0x5DFC2E) are noted as events (no retail FXList uses Laser, RayEffect or CursorParticleSystem; two use AttachedModel); "
 				  "EvaEvent plays through TheEva (RW 0x5DD9EE, AudioApi::reportEva) and is noted only when no Eva is installed; W3DLightDraw is still not drawn (S-113)");
 	// lane SPELL-4
 	out.push_back("[S-4642] BuffNugget buffs (GameClient/BuffDraw.h): BuffManager / BuffInstance / TBuff are ported (RW 0x671E56, 0x764483, 0x7641A2, 0x707FFF, "
@@ -332,6 +332,11 @@ bool LiveFX::turnOffBuff(const FXObject &obj, int type)
 {
 	m_buffs.turnOff(obj.objectId(), type, false); // RW 0x671EC6: not immediate (fades out)
 	return true;
+}
+
+bool LiveFX::tintDrawable(const FXObject &obj, const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency, float amplitude)
+{
+	return m_game.drawables().requestTint(obj.objectId(), color, attackFrames, decayFrames, sustainFrames, frequency, amplitude);
 }
 
 Object *LiveFX::object(ObjectID id) const

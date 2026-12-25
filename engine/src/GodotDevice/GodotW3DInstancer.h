@@ -210,6 +210,9 @@ public:
 	static bool get_retail_shadow_mapping() { return RetailShadowMapping; }
 	// lane PROJ-2: the drawable's opacity (RW Drawable +0xB0, the fade of DrawableFade): multiplies every pivot's fade of the instance; 0 draws nothing
 	void set_instance_opacity(int64_t instance, double opacity);
+	// lane TINT-1: the drawable's tint (GameClient/TintEnvelope.h), added to every light and the ambient of the instance; black: none
+	void set_instance_tint(int64_t instance, const Vector3 &tint);
+	Vector3 get_instance_tint(int64_t instance) const;
 	// A scene that needs no per-frame work (every instance static) turns the automatic update off and calls update_now() itself after
 	// changes. Default on. (Added by lane MAPOBJ-1.)
 	void set_auto_update(bool enabled);
@@ -384,6 +387,8 @@ private:
 		std::vector<std::uint8_t> HiddenSubs; // by sub object index; empty = none hidden (set_instance_hidden_subobjects)
 		bool Removed = false;                 // remove_instance: skipped by the pose and buffer passes
 		float Opacity = 1.0f;                 // set_instance_opacity (lane PROJ-2)
+		Vector3 Tint;                         // lane TINT-1: set_instance_tint
+		int TintSlot = 0;                     // lane TINT-1: its texel in the palette's first row (INSTANCE_CUSTOM.y += 2 * TintSlot), 0 = none
 		bool PoseStale = true;                // SMOOTH-1: the pose inputs changed since the last evaluation (clip-driven instances follow GlobalTime)
 		bool GpuPosed = false;                // #622: latest pose matrices live in GPU PaletteRD rather than CPU PaletteImage
 		bool CpuPoseValid = false;            // #622: CPU Pose.Transform holds the latest evaluated pose (false after GPU evaluation until queried)
@@ -490,7 +495,9 @@ private:
 		}
 	}
 	// lane SMOOTH-1: the palette is allocated per instance (removed instances' blocks are reused by size) instead of relaid out on every add
-	int PaletteUsed = 0;                         // texels up to the high-water mark
+	int PaletteUsed = W3D_TINT_SLOTS;            // texels up to the high-water mark; lane TINT-1: the first row is the tints'
+	std::atomic<bool> TintsDirty{ false };       // lane TINT-1: set_instance_tint (may run on several threads); the slots are given out in update_now
+	void assign_tint_slots();
 	std::map<int, std::vector<int>> PaletteFree; // static block size -> free offsets (a prop that starts animating returns its block here)
 	std::map<int, std::vector<int>> PaletteAnimFree; // animated block size -> free offsets
 	bool PaletteGrown = false;                   // the texture was recreated: set on every material, full upload

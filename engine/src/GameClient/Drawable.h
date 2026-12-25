@@ -32,6 +32,7 @@
 #include "GameClient/LogicSnapshot.h"
 #include "GameClient/RenderInterpolation.h"
 #include "GameClient/StealthLook.h"
+#include "GameClient/TintEnvelope.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawModules.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawServices.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DLightDraw.h"
@@ -395,6 +396,14 @@ public:
 	// RW +0x3AB: a draw module's data is not affected by stealth (the drawable cannot hide for look 5)
 	bool cannotHideByStealth() const { return m_cannotHideByStealth; }
 
+	// ---- lane TINT-1: the drawable's colour tint (GameClient/TintEnvelope.h; RW Drawable + 0x68, the request + 0x6C .. + 0x88) ----
+	// RW 0x671A73: an FXList's TintDrawable; the next client frame starts the envelope. The counts are client frames (30 per second)
+	void requestTint(const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency, float amplitude);
+	// RW 0x7BC068 (the scripts' NAMED_FLASH_WHITE): `count` flashes of the colour (0x00RRGGBB), one every 15 client frames; 0 or less ends a running series
+	void setFlash(int count, std::uint32_t color);
+	bool stepTint(unsigned clientFrame); ///< one client frame (RW 0x675D46 .. 0x675F79); false: at rest, nothing left to step
+	RGBColor tintColor(unsigned logicFrame) const; ///< RW 0x672F9A: what the scene adds to the lights and the ambient (RW 0x46F75A); black without a tint
+
 private:
 	void addEntry(DrawServices &services, const ThingTemplate::Nugget &nugget, std::vector<std::string> &problems);
 
@@ -422,6 +431,17 @@ private:
 	bool m_shadowsEnabled = true; ///< RW Drawable +0x114 bit 2 (TOP20 #24)
 	bool m_phantomLook = false;  ///< lane FBSIM-1: drawn as a dozer's phantom structure (0.4 opacity)
 	Fade m_fade; ///< lane PROJ-2
+	struct Tint
+	{
+		TintEnvelope envelope;
+		bool requested = false; ///< status bit 0x20
+		RGBColor color{ 0.0f, 0.0f, 0.0f };
+		unsigned attackFrames = 0, decayFrames = 0, sustainFrames = 0;
+		float frequency = 0.0f, amplitude = 0.0f;
+		int flashCount = 0;              ///< + 0x168
+		std::uint32_t flashColor = 0;    ///< + 0x16C
+	};
+	std::unique_ptr<Tint> m_tint; ///< lane TINT-1: null at rest
 	StealthLook::State m_stealth;            ///< lane STEALTHLOOK-1: RW Drawable +0xB4 .. +0xD4, +0x164, +0x358, +0x43E
 	bool m_cannotHideByStealth = false;      ///< lane STEALTHLOOK-1: RW +0x3AB, set at construction (GameClient/StealthLook.cpp)
 	ObjectID m_stealthParentId = INVALID_ID; ///< lane STEALTHLOOK-1: the imitated parent's object (ObjectSnapshot::stealthParent)

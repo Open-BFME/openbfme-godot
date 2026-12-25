@@ -1559,14 +1559,14 @@ TEST_CASE("script2 NAMED_FLASH_WHITE (case 246, RW 0x7CC5E3 -> RW 0x7BC013): a c
 	CHECK(flash("U", 0x1999999A).flashCount == -143165576);
 	CHECK(flash("U", 0x33333334).flashCount == 0);         // 5 * s = 0x100000004 -> 4
 	CHECK(flash("U", 0x7FFFFFFF).flashCount == 143165576); // 0x7FFFFFFB / 15
-	// a client request (S-1182 / S-7690), not an unported action; nothing in the logic's hash changed
+	// a client request (S-1182), not an unported action; nothing in the logic's hash changed
 	CHECK(engine.stats().unportedActions.count("NAMED_FLASH_WHITE") == 0);
 	CHECK(engine.stats().clientRequests.at("NAMED_FLASH_WHITE") == 12);
 	CHECK(f.g.lw.logic->computeStateHash() == before);
 	bool stopNamed = false;
 	for (const std::string &line : ScriptEngine::stopLines())
 	{
-		stopNamed = stopNamed || (line.rfind("[S-1182]", 0) == 0 && line.find("NAMED_FLASH_WHITE") != std::string::npos && line.find("[S-7690]") != std::string::npos);
+		stopNamed = stopNamed || (line.rfind("[S-1182]", 0) == 0 && line.find("NAMED_FLASH and TEAM_FLASH") != std::string::npos && line.find("[S-7690]") != std::string::npos);
 	}
 	CHECK(stopNamed);
 }

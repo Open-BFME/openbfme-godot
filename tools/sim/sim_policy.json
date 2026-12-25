@@ -217,6 +217,10 @@
    "reason": "lane OCCLUDE-1: the behind-building markers' choice of drawables and their colours (RW 0x470B83 / 0x470176): reads objects while the logic snapshot is built and the snapshot in the renderer, writes only the snapshot and draw state, never simulation state"
   },
   {
+   "glob": "src/GameClient/TintEnvelope.cpp",
+   "reason": "lane TINT-1: the colour tint of a drawable (FXList TintDrawable, RW 0x674818 / 0x6748B7): stepped by client frames, writes only draw state, never simulation state"
+  },
+  {
    "glob": "src/GameClient/StealthLook.cpp",
    "reason": "lane STEALTH-1: the stealth look of a drawable for the local player (hidden for an enemy, the friend's opacity pulse in client time, RW 0x6760F9): reads the logic snapshot, writes only draw opacity, never simulation state"
   },

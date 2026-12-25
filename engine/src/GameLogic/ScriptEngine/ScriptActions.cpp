@@ -110,7 +110,7 @@ const std::set<int> &clientActions()
 			// TheTacticalView vslot 0x1BC = W3DView::setGuardBandBias (RW 0x48B5FC: View + 0x78 / + 0x7C); client tactical view state only
 			"RESIZE_VIEW_GUARDBAND",
 			// case 246 (jump table RW 0x7CFC2F -> RW 0x7CC5E3): RGBColor (1, 1, 1) ([0xBD1908] = 1.0f) to RW 0x7BC013, NAMED_FLASH's function with a
-			// colour: the named unit's Drawable flash count / colour (Drawable + 0x168 / + 0x16C), drawn by the client's drawable update (S-7690);
+			// colour: the named unit's Drawable flash count / colour (Drawable + 0x168 / + 0x16C), drawn by the client's drawable update (lane TINT-1);
 			// no logic state, not saved, not hashed (flashWhite below)
 			"NAMED_FLASH_WHITE",
 		};
@@ -354,9 +354,9 @@ void createOnTeamAtWaypoint(ScriptEngine &engine, const std::string &name, const
 //   count = (LOGICFRAMES_PER_SECOND [0xD9F608] = 5) * seconds (32-bit imul) / DRAWABLE_FRAMES_PER_FLASH (idiv by [0xDE87DC], which the static
 //   initialiser RW 0xBC4C49 sets to [0xD9F60C] / 2 = 30 / 2 = 15), stored as is (0 or negative included) at Drawable + 0x168;
 //   the colour RGBColor::getAsInt (RW 0x4049C3: ftol(c * 255) per channel, (r << 16) | (g << 8) | b, no alpha) = 0x00FFFFFF at Drawable + 0x16C.
-// The client side (S-7690, not ported): the drawable update (RW 0x675D46 .. 0x675D82) while + 0x168 > 0, on every client frame (TheGameClient
+// The client side (lane TINT-1, GameClient/TintEnvelope.h): the drawable update (RW 0x675D46 .. 0x675D82) while + 0x168 > 0, on every client frame (TheGameClient
 // vslot 0x7C) that DRAWABLE_FRAMES_PER_FLASH ([0xDE45D8], 15, RW 0xBC32A7) divides, calls Drawable::colorFlash (RW 0x675749) with the colour
-// (RW 0x4049FB) and the arguments (4, 0, 0) (decay 4, attack 0, no sustain in ZH's order: INFERENCE), and decrements the count. Neither field
+// (RW 0x4049FB) and the arguments (4, 0, 0) (decay 4, attack 0, no sustain: RW 0x67577B .. 0x6757AA), and decrements the count. Neither field
 // is in Drawable's xfer (RW 0x67A544) nor read by the logic.
 void flashWhite(ScriptEngine &engine, const ScriptActionRec &a, ScriptClientRequest &r)
 {

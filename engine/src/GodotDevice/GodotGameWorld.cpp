@@ -336,6 +336,7 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("get_spellbook", "player"), &GameWorld::get_spellbook);
 	ClassDB::bind_method(D_METHOD("get_spell_power_effect", "player", "power"), &GameWorld::get_spell_power_effect); // lane SPELL-3
 	ClassDB::bind_method(D_METHOD("get_buff_state"), &GameWorld::get_buff_state); // lane SPELL-4
+	ClassDB::bind_method(D_METHOD("get_object_tint", "id"), &GameWorld::get_object_tint); // lane TINT-1
 	ClassDB::bind_method(D_METHOD("spell_store_open", "player"), &GameWorld::spell_store_open);
 	ClassDB::bind_method(D_METHOD("get_spell_store"), &GameWorld::get_spell_store);
 	ClassDB::bind_method(D_METHOD("spell_store_click", "index"), &GameWorld::spell_store_click);
@@ -1865,6 +1866,35 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 	return true;
 }
 
+// lane TINT-1 (tests): the tint of an object's drawable and the one its first model instance is drawn with
+Dictionary GameWorld::get_object_tint(int64_t object) const
+{
+	Dictionary out;
+	const Drawable *d = m_game ? m_game->drawables().findByObject((::ObjectID)object) : nullptr;
+	out["ok"] = d != nullptr;
+	if (!d)
+	{
+		return out;
+	}
+	const std::shared_ptr<const LogicSnapshot> presented = m_game->presentedSnapshot();
+	const RGBColor c = d->tintColor(presented ? (unsigned)presented->frame : 0u);
+	out["drawable"] = Vector3(c.red, c.green, c.blue);
+	out["instance"] = Vector3();
+	const W3DInstancer *dyn = instancerOf(m_dynamicId);
+	if (dyn && d->getID() < m_views.size())
+	{
+		for (const EntryView &ev : m_views[d->getID()].entries)
+		{
+			if (ev.instance >= 0)
+			{
+				out["instance"] = dyn->get_instance_tint(ev.instance);
+				break;
+			}
+		}
+	}
+	return out;
+}
+
 // lane PERF-CLIENT: one drawable's view (its instances, transforms, poses): refresh_views runs it on the client job pool for the drawables
 // view_is_local accepts, then in slot order on this thread for the others (f: the caller's pose request scratch)
 void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *presented, W3DDrawPoseView &f, size_t &animated)
@@ -1907,6 +1937,18 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	v.fogHidden = fogHidden;
 	v.fogLook = fogLook; // lane BLOBSHADOW-1
 	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogChanged;
+	// lane TINT-1: RW 0x46F75A: the drawable's tint shifts the lights of everything it draws
+	const RGBColor tintNow = d->tintColor(presented ? (unsigned)presented->frame : 0u);
+	const Vector3 tint(tintNow.red, tintNow.green, tintNow.blue);
+	auto applyTint = [&](EntryView &ev) {
+		if (ev.instance < 0 || (ev.tint == tint && (ev.tintInstance == ev.instance || tint == Vector3())))
+		{
+			return;
+		}
+		dyn->set_instance_tint(ev.instance, tint);
+		ev.tint = tint;
+		ev.tintInstance = ev.instance;
+	};
 	std::vector<DrawEntry> &entries = d->entries();
 	for (size_t k = 0; k < entries.size() && k < v.entries.size(); ++k)
 	{
@@ -1976,6 +2018,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				}
 				applyTires();
 				applyFogLook();
+				applyTint(ev);
 				v.occlusionCalls.push_back((std::uint32_t)k); // lane OCCLUDE-1: listed after the passes, in drawable order
 				continue;
 			}
@@ -2156,6 +2199,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				}
 				applyTires();
 				applyFogLook();
+				applyTint(ev);
 				// PROJ-2: the drawable's fade (a launched stone hidden for its InvisibleFrames, then faded in: GameClient/DrawableFade)
 				const float opacity = StealthLook::drawOpacity(d->drawOpacity(), d->stealth()); // lane STEALTHLOOK-1: the friend's invisibility pulse (+0xB4)
 				if (opacity != ev.opacity)
@@ -2275,6 +2319,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 			}
 			if (ev.instance >= 0) // lane STEALTH-1: a friend's invisible object pulses, a revealed one returns to full opacity (GameClient/StealthLook)
 			{
+				applyTint(ev);
 				const float opacity = d->stealthOpacity(); // lane STEALTHLOOK-1: the drawable's stepped stealth opacity (+0xB4)
 				if (opacity != ev.opacity)
 				{

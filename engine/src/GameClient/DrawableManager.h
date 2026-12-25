@@ -52,6 +52,9 @@ public:
 
 	Drawable *find(DrawableID id) const { return id >= 1 && id < m_slots.size() ? m_slots[id].get() : nullptr; }
 	Drawable *findByObject(ObjectID id) const;
+	// lane TINT-1: an FXList's TintDrawable on the object's drawable (GameClient/TintEnvelope.h); false: the object has no drawable
+	bool requestTint(ObjectID object, const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency, float amplitude);
+	void flashDrawable(ObjectID object, int count, std::uint32_t color); ///< lane TINT-1: Drawable::setFlash on the object's drawable (none: nothing, RW 0x7BC035)
 	// RW 0x71D18F: the ControlBar's DRAWABLE_ONLY marker has no simulation object (and is not saved).
 	// Client modules require logic-owner resolution; this entry point reports them as unsupported instead of dropping them.
 	Drawable *createClientDrawable(const ThingTemplate &tt);
@@ -156,6 +159,9 @@ private:
 	std::uint32_t m_nextSeq = 0;
 	size_t m_eventsApplied = 0;
 	void advanceClientFrame(double elapsedMs); ///< LOCAL-25: the 30 Hz client frame step (DrawablePhysics.cpp, client only)
+	void stepTints(); ///< lane TINT-1: one client frame of every tinted drawable (TintEnvelope.cpp)
+	std::vector<DrawableID> m_tinted;
+	void noteTinted(DrawableID id);
 	double m_clientClockMs = 0.0;
 	unsigned m_clientFrame = 0; ///< LOCAL-25: the shared client frame counter the presentation physics steps by
 	std::vector<std::unique_ptr<Drawable>> m_slots; ///< index = drawable id

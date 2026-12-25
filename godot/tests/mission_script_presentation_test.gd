@@ -29,6 +29,7 @@ func _run() -> void:
 	_assert_unexplored_shroud(game._world)
 	_assert_opening_reveal(game._world)
 	await _assert_spotlight(game)
+	await _assert_flash(game)
 	game.free()
 	_finish()
 
@@ -126,3 +127,34 @@ func _assert_spotlight(game: Node) -> void:
 		world.advance(0.2)
 		await process_frame
 	_check(_spotlight(world, marker.id).is_empty(), "Removing the scripted marker must remove its ground spotlight")
+
+## lane TINT-1: a script's NAMED_FLASH_WHITE lights the unit's drawable, and the tint reaches its instance in the W3D shaders
+func _assert_flash(game: Node) -> void:
+	var world: Node = game._world
+	_check(world.debug_script_action("CREATE_NAMED_ON_TEAM_AT_WAYPOINT", [
+		{"type":14, "string":"Test Flash"}, {"type":15, "string":"GondorFighter"},
+		{"type":3, "string":"PlyrCivilian/teamPlyrCivilian"}, {"type":7, "string":"WP - Spotlight Fighters"}]).ok)
+	world.advance(0.2)
+	for i in 3: await process_frame
+	var unit: Dictionary = world.debug_script_unit("Test Flash")
+	_check(unit.ok, str(unit))
+	if not unit.ok: return
+	var before: Dictionary = world.get_object_tint(unit.id)
+	_check(before.ok and before.drawable == Vector3.ZERO and before.instance == Vector3.ZERO, str(before))
+	# 3 seconds: 5 * 3 / 15 = one flash (RW 0x7BC03E)
+	_check(world.debug_script_action("NAMED_FLASH_WHITE", [{"type":14, "string":"Test Flash"}, {"type":0, "int":3}]).ok)
+	var lit := 0
+	var full := false
+	for i in 60:
+		world.advance(1.0 / 30.0)
+		await process_frame
+		var t: Dictionary = world.get_object_tint(unit.id)
+		if t.drawable != Vector3.ZERO:
+			lit += 1
+			full = full or t.drawable == Vector3.ONE
+			_check(t.instance == t.drawable, "The instance must carry the drawable's tint (%s)" % str(t))
+	_check(full, "The flash must reach white")
+	_check(lit == 5, "One flash is lit for five client frames, not %d" % lit)
+	var after: Dictionary = world.get_object_tint(unit.id)
+	_check(after.drawable == Vector3.ZERO and after.instance == Vector3.ZERO, str(after))
+	_check(world.debug_script_action("NAMED_KILL", [{"type":14, "string":"Test Flash"}]).ok)

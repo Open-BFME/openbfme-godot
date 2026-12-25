@@ -255,6 +255,7 @@ public:
 	// lane SPELL-4: the BuffNugget buffs shown now (GameClient/BuffDraw.h): { count, drawn (instance updates so far), errors, buffs: [ { object, type,
 	// thing, model, opacity, state, instance } ] }
 	Dictionary get_buff_state() const;
+	Dictionary get_object_tint(int64_t id) const; // lane TINT-1
 	// ---- lane SPELL-2: the spell book screens (GameClient/SpellBookUI.h) ----
 	// the store (RotWK AptSpellStore): open for `player`; { open, set, points, pending: [science], buttons: [ { index, science, cost, image, label,
 	// state: "purchased" | "pending" | "available" | "locked" } ] }; a click (OnBttnSpell), Reset, and the close that sends the pending purchases
@@ -767,6 +768,8 @@ private:
 		bool posed = false;
 		float offsetZ = 0.0f;           ///< RENDER-2: the construction offset the instance's transform carries (DrawEntry::constructionOffsetZ)
 		float opacity = 1.0f;           ///< PROJ-2: the drawable's fade the instance shows (Drawable::drawOpacity)
+		Vector3 tint;                   ///< lane TINT-1: the drawable's tint the instance shows (Drawable::tintColor)
+		int64_t tintInstance = -1;      ///< the instance it was handed to
 		unsigned tireChanges = 0xFFFFFFFFu; ///< lane COMBAT-4: DrawEntry::tireChanges the instance's bone spins show
 		int64_t tireInstance = -1;          ///< the instance they were handed to
 		bool fogLook = false;               ///< lane VISUAL-2: the instance is drawn with the fogged light (a last-seen object in the fog)
