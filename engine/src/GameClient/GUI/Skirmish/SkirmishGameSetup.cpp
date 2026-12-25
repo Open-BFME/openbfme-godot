@@ -243,6 +243,15 @@ bool SkirmishGameSetup::setMap(const std::string &mapName)
 		m_error = "the map cache has no map '" + mapName + "'";
 		return false;
 	}
+	// mapStartCount keeps at least eight UI rows. A local map change must
+	// instead use the actual number of starts, including on extended maps.
+	if (!m_network && !m_strategic && !m_info.mapName.empty() && m_info.mapName != md->name && md->numPlayers > 0)
+	{
+		for (int i = md->numPlayers; i < MAX_SLOTS; ++i)
+		{
+			m_info.slots[i] = SkirmishGameSlot();
+		}
+	}
 	m_info.mapName = md->name;
 	m_info.mapStartCount = md->numPlayers > LEGACY_MAX_SLOTS ? md->numPlayers : LEGACY_MAX_SLOTS;
 	m_info.mapCRC = md->fileCRC;

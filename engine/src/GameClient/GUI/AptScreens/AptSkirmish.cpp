@@ -2269,6 +2269,11 @@ void AptSkirmish::refreshSlot(int slot)
 	if (GameWindow *combo = m_slots[slot][(int)Leaf::PlayerTemplate])
 	{
 		selectByItemData(combo, s.playerTemplate);
+		// A closed slot shares Random's template value. Only override the label.
+		if (s.state == SLOT_CLOSED)
+		{
+			GadgetComboBoxSetText(combo, u"-");
+		}
 	}
 	if (GameWindow *combo = m_slots[slot][(int)Leaf::Team])
 	{
