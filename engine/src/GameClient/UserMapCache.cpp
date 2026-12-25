@@ -57,7 +57,7 @@ bool contentCRC(ArchiveFileSystem &fs, const std::string &mapPath, const std::ve
 	{
 		std::error_code fileEc;
 		const std::string extension = keyOf(it->path().extension().u8string());
-		if (it->is_regular_file(fileEc) && (extension == ".ini" || extension == ".inc" || extension == ".lua" || extension == ".xml"))
+		if (it->is_regular_file(fileEc) && !PathIO::isMacOSMetadataFile(it->path()) && (extension == ".ini" || extension == ".inc" || extension == ".lua" || extension == ".xml"))
 		{
 			names.push_back(it->path().filename().u8string());
 		}
@@ -177,6 +177,12 @@ std::string portableKeyOf(const std::string &folder, const std::string &path)
 	}
 	under += '/';
 	return key.compare(0, under.size(), under) == 0 ? below(under.size()) : std::string();
+}
+
+std::string keptMapKey(const std::string &folder, const std::string &kept)
+{
+	const std::string portable = folder.empty() ? std::string() : portableKeyOf(folder, kept);
+	return portable.empty() ? keyOf(kept) : portable;
 }
 
 bool listMapFiles(const std::string &folder, std::vector<std::string> &maps, std::vector<std::string> *misplaced, std::string *error)
