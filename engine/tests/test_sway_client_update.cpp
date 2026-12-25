@@ -346,7 +346,7 @@ TEST_CASE("SwayClientUpdate: the sway steps once per 30 Hz client frame, however
 	REQUIRE(sway != nullptr);
 	world.logic->scriptEngine().setSway(0.0f, 0.25f, 0.0f, 10, 0.0f); // no randomness
 	const std::shared_ptr<const LogicSnapshot> snap = LogicSnapshot::build(*world.logic, nullptr, false, 0);
-	REQUIRE(snap != nullptr);
+	REQUIRE(snap.get() != nullptr);
 
 	// the first picture takes the breeze and makes the first step
 	drawables.syncTransforms(*snap, 0.0, false);
