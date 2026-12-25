@@ -15,6 +15,7 @@
 #include "GameLogic/AI/AIGuard.h"
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/ExperienceLevels.h"
+#include "GameLogic/ExperienceWorld.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/AI/AIHunt.h"
 #include "GameLogic/AI/AIStateMachine.h"
@@ -479,6 +480,64 @@ TEST_CASE("UNIT_ / TEAM_SET_EXPERIENCE_POINTS (RW 0x7BD41D / 0x7C2955) and UNIT_
 	ScriptActions::execute(e, act("UNIT_SET_EXPERIENCE_POINTS", { sp(14, "Nobody"), ip(0, 5) }));
 	CHECK(x1->getExperience() == 100.0f);
 	CHECK(x1->getRank() == 3);
+	CHECK(e.stats().unportedActions.empty());
+}
+
+TEST_CASE("UNIT_GAIN_LEVEL / TEAM_GAIN_LEVEL (RW 0x7BDE10, 0x7C4324 -> RW 0x79D7AD): the next level of the unit or of every member, newest first, with the "
+		  "script's feedback flag; nothing at the top, and the base rank stays")
+{
+	struct LevelsScope
+	{
+		ExperienceLevelSystem levels;
+		ExperienceLevelSystem *saved = TheExperienceLevelSystem;
+		LevelsScope() { TheExperienceLevelSystem = &levels; }
+		~LevelsScope() { TheExperienceLevelSystem = saved; }
+	} xp;
+	combattest::CombatWorld w;
+	xp.levels.registerBlocks(w.w.fx.env.blocks);
+	const std::string error = w.w.load("ExperienceLevel XpSword1\n TargetNames = Swordsman\n RequiredExperience = 1\n Rank = 1\nEnd\n"
+									   "ExperienceLevel XpSword2\n TargetNames = Swordsman\n RequiredExperience = 50\n Rank = 2\nEnd\n"
+									   "ExperienceLevel XpSword3\n TargetNames = Swordsman\n RequiredExperience = 100\n Rank = 3\nEnd\n");
+	REQUIRE_MESSAGE(error.empty(), error);
+	startEngine(*w.logic);
+	ScriptEngine &e = w.logic->scriptEngine();
+	Object *a1 = w.unit("Swordsman", 'A', 300.0f, 300.0f);
+	Object *a2 = w.unit("Swordsman", 'A', 400.0f, 300.0f);
+	a1->setName("Hero");
+	w.frames(2);
+	ExperienceTracker *x1 = a1->getExperienceTracker();
+	ExperienceTracker *x2 = a2->getExperienceTracker();
+	REQUIRE(x1 != nullptr);
+	REQUIRE(x2 != nullptr);
+	REQUIRE(x1->getRank() == 1); // initObject: the first level above 0 (RW 0x693F1B, nextLevel takes RequiredExperience > the current)
+
+	const size_t queued = w.logic->experience().pendingGrants();
+
+	ScriptActions::execute(e, act("UNIT_GAIN_LEVEL", { sp(14, "Hero"), ip(8, 1) }));
+	CHECK(x1->getRank() == 2);
+	CHECK(x1->getExperience() == 50.0f); // applyLevel: the level's RequiredExperience (RW 0x79D77F)
+	CHECK(x1->getBaseRank() == 1);       // setBase 0 (RW 0x79D7D3)
+	CHECK(x2->getRank() == 1);
+
+	ScriptActions::execute(e, act("TEAM_GAIN_LEVEL", { sp(3, qual(w.teamA())), ip(8, 0) }));
+	CHECK(x1->getRank() == 3);
+	CHECK(x1->getBaseRank() == 1);
+	CHECK(x2->getRank() == 2);
+	const ExperienceWorld &grants = w.logic->experience();
+	REQUIRE(grants.pendingGrants() == queued + 3);
+	CHECK(grants.pendingObject(queued) == a1->getID());
+	CHECK(grants.pendingFeedback(queued));
+	CHECK(grants.pendingObject(queued + 1) == a2->getID()); // the newest member first (RW 0x7A0626)
+	CHECK_FALSE(grants.pendingFeedback(queued + 1));
+	CHECK(grants.pendingObject(queued + 2) == a1->getID());
+	CHECK_FALSE(grants.pendingFeedback(queued + 2));
+
+	ScriptActions::execute(e, act("UNIT_GAIN_LEVEL", { sp(14, "Hero"), ip(8, 1) })); // the top (RW 0x79D7D1)
+	ScriptActions::execute(e, act("UNIT_GAIN_LEVEL", { sp(14, "Nobody"), ip(8, 1) }));
+	ScriptActions::execute(e, act("TEAM_GAIN_LEVEL", { sp(3, "Bob/NoSuchTeam"), ip(8, 1) }));
+	CHECK(x1->getRank() == 3);
+	CHECK(x1->getExperience() == 100.0f);
+	CHECK(grants.pendingGrants() == queued + 3);
 	CHECK(e.stats().unportedActions.empty());
 }
 
