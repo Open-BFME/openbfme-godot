@@ -8,9 +8,12 @@
 #include "GameLogic/Module/InstantDeathBehavior.h"
 #include "GameLogic/SnapshotXfer.h"
 
+#include "Common/AsciiString.h"
 #include "Common/RandomValue.h"
 #include "Common/Thing/ModuleFactory.h"
+#include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
+#include "GameLogic/ContainParseHooks.h"
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
@@ -24,12 +27,52 @@
 
 namespace
 {
+// RW 0x73AA94 (parseAudioEventRTS): "NoSound" (any case) clears; otherwise TheAudio must know the event, else INIException 3 "Invalid Sound '%s'"
+// (RW 0xC2500C). Without an audio lookup installed the name cannot be resolved: an error, never a silent accept (PLAN rule 10).
+std::string audioEventName(const std::string &name)
+{
+	if (AsciiStringUtil::compareNoCase(name, "NoSound") == 0)
+	{
+		return std::string();
+	}
+	const ContainParseHooks &hooks = TheContainParseHooks();
+	if (!hooks.audioEventExists)
+	{
+		throw INIException(8, "audio event '%s' cannot be resolved: no TheAudio lookup is installed (acceptance stop S-083)", name.c_str());
+	}
+	if (!hooks.audioEventExists(name))
+	{
+		throw INIException(3, "Invalid Sound '%s'", name.c_str());
+	}
+	return name;
+}
+
 void parseStringListTokens(INI *ini, void *, void *store, const void *)
 {
 	auto *vec = static_cast<std::vector<std::string> *>(store);
 	for (const char *tok = ini->getNextTokenOrNull(); tok; tok = ini->getNextTokenOrNull())
 	{
 		vec->emplace_back(tok);
+	}
+}
+
+// RW 0x860324: every token through parseAudioEventRTS (RW 0x73AA94); "NoSound" pushes an empty entry, which still counts in the draw
+void parseSoundList(INI *ini, void *, void *store, const void *)
+{
+	auto *vec = static_cast<std::vector<std::string> *>(store);
+	for (const char *tok = ini->getNextTokenOrNull(); tok; tok = ini->getNextTokenOrNull())
+	{
+		vec->push_back(audioEventName(tok));
+	}
+}
+
+// RW 0x8601EB / 0x86022E push NULL for a name the store does not know, and onDie skips a NULL pick (RW 0x860071 / 0x8600A4). "None" is the
+// data's way to say so; any other unknown name is reported, never silent
+void reportUnknown(GameLogic &logic, const Object &obj, const char *kind, const std::string &name)
+{
+	if (AsciiStringUtil::compareNoCase(name, "None") != 0)
+	{
+		logic.reportError("InstantDeathBehavior of " + obj.getTemplate()->getName() + ": the " + kind + " '" + name + "' is not defined: nothing is made");
 	}
 }
 
@@ -44,7 +87,7 @@ const FieldParse kInstantDeathBehaviorParse[] = { // RW 0xC76BD8 + RW 0xC587A8
 	{ "FX", parseStringListTokens, nullptr, IDB_OFF(m_fx) },
 	{ "OCL", parseStringListTokens, nullptr, IDB_OFF(m_ocls) },
 	{ "Weapon", parseStringListTokens, nullptr, IDB_OFF(m_weapons) },
-	{ "Sound", parseStringListTokens, nullptr, IDB_OFF(m_sounds) },
+	{ "Sound", parseSoundList, nullptr, IDB_OFF(m_sounds) },
 	{ nullptr, nullptr, nullptr, 0 }
 };
 #undef IDB_OFF
@@ -57,7 +100,7 @@ void InstantDeathBehaviorModuleData::buildFieldParse(MultiIniFieldParse &p)
 
 void InstantDeathBehavior::onDie(const DieModuleInterface::Event &event)
 {
-	// BFME2 0x0045CF9B (InstantDeathBehavior.cpp, Tier A)
+	// RW 0x85FFC9 (BFME2 0x85CF9B)
 	Object *obj = getObject();
 	if (!obj || !m_data->m_dieMux.isDieApplicable(*obj, event))
 	{
@@ -89,6 +132,10 @@ void InstantDeathBehavior::onDie(const DieModuleInterface::Event &event)
 		{
 			ocl->create(logic, obj, *obj->getPosition());
 		}
+		else
+		{
+			reportUnknown(logic, *obj, "ObjectCreationList", m_data->m_ocls[static_cast<size_t>(pick)]);
+		}
 	}
 
 	if (!m_data->m_weapons.empty())
@@ -98,13 +145,21 @@ void InstantDeathBehavior::onDie(const DieModuleInterface::Event &event)
 		{
 			ObjectWeapons::createAndFireTempWeapon(wt, obj, *obj->getPosition());
 		}
+		else
+		{
+			reportUnknown(logic, *obj, "Weapon", m_data->m_weapons[static_cast<size_t>(pick)]);
+		}
 	}
 
 	if (!m_data->m_sounds.empty())
 	{
 		const int pick = logic.random().getValue(0, static_cast<int>(m_data->m_sounds.size()) - 1, kFile, 169);
-		FXEvent e = FXEventLog::objectEvent(FXEvent::OBJECT_SOUND, "InstantDeathBehavior Sound", logic.getFrame(), m_data->m_sounds[static_cast<size_t>(pick)], *obj);
-		logic.fxEvents().emit(e);
+		const std::string &sound = m_data->m_sounds[static_cast<size_t>(pick)];
+		if (!sound.empty()) // RW 0x8600F2: a cleared entry plays nothing
+		{
+			FXEvent e = FXEventLog::objectEvent(FXEvent::OBJECT_SOUND, "InstantDeathBehavior Sound", logic.getFrame(), sound, *obj);
+			logic.fxEvents().emit(e);
+		}
 	}
 
 	logic.destroyObject(obj);

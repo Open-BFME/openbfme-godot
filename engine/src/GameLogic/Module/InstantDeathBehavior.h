@@ -9,12 +9,14 @@
 //     type MODULETYPE_BEHAVIOR (0), mask 0x02 (DIE).
 //   * Field tables: DieModuleData / DieMux (RW 0xC76BD8, extra 8) + own table RW 0xC587A8:
 //       - FX     (RW 0x73B549)
-//       - OCL    (RW 0x8601EB)
-//       - Weapon (RW 0x86022E)
-//       - Sound  (RW 0x860324)
+//       - OCL    (RW 0x8601EB: a name the store does not know is pushed as NULL)
+//       - Weapon (RW 0x86022E: the same)
+//       - Sound  (RW 0x860324: parseAudioEventRTS RW 0x73AA94, "NoSound" clears, an unknown event is "Invalid Sound '%s'")
+//   * Die interface table RW 0xC58644: onDie RW 0x85FFC9, read in RotWK's own code: the donor's steps below, the same draws and lines
+//     (0x87, 0x91, 0x9B, 0xA9); a NULL pick is skipped after its draw.
 //
 // Donor facts (BFME2 1.06, Open-BFME/BFME2-Rebuild InstantDeathBehavior.cpp, Tier A):
-//   * onDie (BFME2 0x0045CF9B):
+//   * onDie (BFME2 0x85CF9B):
 //       1. if (!isDieApplicable(damageInfo)) return;
 //       2. if (ai) { if (ai->m_isAiDead) return; ai->markAsDead(); }
 //       3. if (!m_fx.empty()): pick = GetGameLogicRandomValue(0, n-1, ..., 135); FXList::doFXObj(fx, obj, 0).
@@ -53,7 +55,7 @@ public:
 		: BehaviorModule(thing, data), m_data(data) {}
 
 	DieModuleInterface *getDie() override { return this; }
-	void onDie(const DieModuleInterface::Event &event) override; // BFME2 0x0045CF9B
+	void onDie(const DieModuleInterface::Event &event) override; // RW 0x85FFC9 (BFME2 0x85CF9B)
 
 	static void registerClass(ModuleFactory &factory);
 

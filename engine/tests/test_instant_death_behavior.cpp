@@ -1,5 +1,5 @@
 // OpenBFME. GPL-3.0.
-// Unit tests for InstantDeathBehavior (RotWK RW 0x657ED2 / 0xC587A8; BFME2 Tier-A 0x0045CF9B).
+// Unit tests for InstantDeathBehavior (RotWK RW 0x657ED2 / 0xC587A8; onDie RW 0x85FFC9, BFME2 0x85CF9B).
 
 #include "doctest.h"
 
@@ -7,10 +7,15 @@
 #include "Common/StateHash.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
+#include "GameLogic/ContainParseHooks.h"
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/InstantDeathBehavior.h"
 #include "GameLogic/Object/Object.h"
+
+#include <functional>
+#include <string>
+#include <vector>
 
 namespace
 {
@@ -28,6 +33,17 @@ Object InstantVictim
 End
 )";
 
+// the INI's audio lookup for the synthetic world (restored at the end)
+struct SoundTable
+{
+	std::function<bool(const std::string &)> saved = TheContainParseHooks().audioEventExists;
+	SoundTable()
+	{
+		TheContainParseHooks().audioEventExists = [](const std::string &n) { return n == "Sound_TestInstantPop"; };
+	}
+	~SoundTable() { TheContainParseHooks().audioEventExists = saved; }
+};
+
 InstantDeathBehavior *findInstantDeath(Object &obj)
 {
 	for (const std::unique_ptr<BehaviorModule> &m : obj.modules())
@@ -43,6 +59,7 @@ InstantDeathBehavior *findInstantDeath(Object &obj)
 
 TEST_CASE("InstantDeathBehavior: emits FX and Sound, destroys object on matching death, and skips excluded DeathTypes")
 {
+	SoundTable sounds;
 	combattest::CombatWorld world("");
 	const std::string err = world.w.load(kInstantDeathIni, INI_LOAD_OVERWRITE, "instant_death.ini");
 	REQUIRE_MESSAGE(err.empty(), err);
@@ -88,6 +105,7 @@ TEST_CASE("InstantDeathBehavior: emits FX and Sound, destroys object on matching
 
 TEST_CASE("InstantDeathBehavior: xfer and crc round-trip cleanly")
 {
+	SoundTable sounds;
 	combattest::CombatWorld world("");
 	const std::string err = world.w.load(kInstantDeathIni, INI_LOAD_OVERWRITE, "instant_death.ini");
 	REQUIRE_MESSAGE(err.empty(), err);
@@ -110,4 +128,35 @@ TEST_CASE("InstantDeathBehavior: xfer and crc round-trip cleanly")
 	StateHasher after;
 	mod->crc(after);
 	CHECK(after.value() == before.value());
+}
+
+TEST_CASE("InstantDeathBehavior: an unknown list or weapon is reported and skipped, None is silent, NoSound plays nothing, an unknown sound fails the load")
+{
+	SoundTable sounds;
+	const auto objectWith = [](const std::string &fields) {
+		return "Object NamedVictim\n  KindOf = PRELOAD SELECTABLE SCORE INFANTRY\n  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\n"
+			   "  Behavior = InstantDeathBehavior ModuleTag_InstantDie\n" + fields + "  End\nEnd\n";
+	};
+	const auto errorsOf = [&](const std::string &fields) {
+		combattest::CombatWorld world("");
+		const std::string err = world.w.load(objectWith(fields), INI_LOAD_OVERWRITE, "instant_death.ini");
+		REQUIRE_MESSAGE(err.empty(), err);
+		Object *victim = world.unit("NamedVictim", 'A', 100.0f, 100.0f);
+		REQUIRE(victim != nullptr);
+		const size_t first = world.logic->report().errors.size();
+		world.logic->fxEvents().beginFrame();
+		victim->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
+		CHECK(victim->isDestroyed() == true);
+		CHECK(world.logic->fxEvents().frameEvents().empty());
+		const std::vector<std::string> all = world.logic->report().errors;
+		return std::vector<std::string>(all.begin() + (std::ptrdiff_t)first, all.end());
+	};
+	CHECK(errorsOf("    OCL = OCL_Misspelled\n    Weapon = MisspelledWeapon\n") ==
+		std::vector<std::string>{ "InstantDeathBehavior of NamedVictim: the ObjectCreationList 'OCL_Misspelled' is not defined: nothing is made",
+			"InstantDeathBehavior of NamedVictim: the Weapon 'MisspelledWeapon' is not defined: nothing is made" });
+	CHECK(errorsOf("    OCL = None\n    Weapon = NONE\n    Sound = NoSound\n") == std::vector<std::string>{});
+
+	combattest::CombatWorld world("");
+	const std::string err = world.w.load(objectWith("    Sound = Sound_Misspelled\n"), INI_LOAD_OVERWRITE, "instant_death.ini");
+	CHECK_MESSAGE(err.find("Invalid Sound 'Sound_Misspelled'") != std::string::npos, err);
 }
