@@ -74,6 +74,8 @@ protected:
 	void onKickPlayer(const std::string &argument) override;
 	void onChatSend(const std::u16string &text) override;
 	bool showChat() const override;
+	bool lobbyChatPlayers(std::vector<UnicodeString> &names) const override;
+	const SkirmishGameInfo *previewGame() const override;
 	// lane RULES-1: the host's rule notice is a system chat line every player gets (the owner's vslot 17 with 2, RW 0x8421E0 -> RW 0x847508); the CP
 	// warning uses the lobby's message box
 	void ruleNotice(const std::u16string &line) override;
@@ -89,6 +91,7 @@ private:
 	void requestJoinSelected();
 	void restoreMode(); // lane UBERJOIN-1
 	void refreshJoinButton();
+	void refreshSelectedGame();
 	void refreshReadyControls();
 	// lane UI-1
 	AptMessageBox &box();
@@ -107,6 +110,7 @@ private:
 	bool m_listDirty = true;
 	std::vector<std::string> m_gameRows;
 	std::vector<NetAddress> m_listedHosts; ///< the host of each row of the list
+	std::string m_previewShown;            ///< issue #762: the map and the taken start spots the map panel shows in the lobby
 	std::vector<size_t> m_listedGames;     ///< lane MENUWORK-1: the LAN game (TheLAN's index) of each row of the (sorted) list
 	int m_listFills = 0;
 	bool m_strategic = false;              ///< lane MENUWORK-1: the War of the Ring page is up (OnLoadScreen("LanStrategic"))

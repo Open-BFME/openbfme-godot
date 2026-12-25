@@ -247,6 +247,10 @@ protected:
 	// INFERENCE [S-4551]: retail's chat helper fills it with the chat's recipients (the room's players; its fill, RW 0x9BECCB's source, was not read)
 	// and sends a line only to the ones selected; here it lists who is in the room and every line goes to everyone
 	void refreshChatPlayers();
+	/// The names of the ChatPlayers list while this screen is in no game (issue #762: the LAN lobby's players); false: the setup's human slots
+	virtual bool lobbyChatPlayers(std::vector<UnicodeString> &) const { return false; }
+	/// The game the map panel shows (its map, the start spots' labels): the setup's own; null: none, the panel is empty
+	virtual const SkirmishGameInfo *previewGame() const { return m_setup ? &m_setup->info() : nullptr; }
 	// lane ONLINEMENU-1 (owner, 2026-10-20: "the player can just see their ping on the side"): a second column after a player's name in that list (the
 	// online room: the ping); "" none (the list keeps one column)
 	virtual UnicodeString chatPlayerNote(int slot, Color *color) const
@@ -255,7 +259,7 @@ protected:
 		(void)color;
 		return UnicodeString();
 	}
-	// lane UI-1: AptMpGameRules::ShowChat (RW 0x845AE2 id 0): the host interface's answer; the skirmish lobby has no chat
+	// lane UI-1: AptMpGameRules::ShowChat (RW 0x845AE2 query 3, the setup flag 0x80): the host interface's answer; the skirmish lobby has no chat
 	virtual bool showChat() const { return false; }
 	// lane RULES-1: the panel's ruleChanged (RW 0x8421E0) on the host posts "GUI:RuleChangeWarning" + the rule's name (kind 10 with a reset:
 	// "GUI:RuleResetWarning") through the owner's slot 17: the LAN lobby's system chat; the skirmish lobby has no chat (nothing)
@@ -270,6 +274,7 @@ protected:
 	ShellEnvironment &environment() { return m_env; }
 	// the model changed from outside (the network): every gadget follows it
 	void refreshLobby();
+	void updateMapPreview();
 	void setHostModeText(const std::string &text)
 	{
 		m_hostModeText = text;
@@ -319,7 +324,6 @@ private:
 	void updatePlatformBadge(int slot, GameWindow *nameWindow); // lane PLATFORMICON-1
 	bool m_platformNoted = false;
 	void refreshColors(int slot);
-	void updateMapPreview();
 	void updateCurrentMapWindow(const MapCacheEntry *map); // lane UI-2: RW 0x9772E6 / 0x976F59
 	std::string mapPreviewImage(const MapCacheEntry &map);  // lane UI-2: RW 0x702689
 	void onComboSelected(GameWindow *combo);
