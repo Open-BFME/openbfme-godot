@@ -97,7 +97,19 @@ func _run() -> int:
 	var m: Dictionary = _message()
 	m.seed = 9002
 	world.prepare_new_game(m)
-	world.start_new_game({})
+	var weighted: Array[int] = []
+	var stages: Array[String] = []
+	var report: Dictionary = world.start_new_game({"weighted_progress": true, "progress": func(value: int, stage: String) -> void:
+		weighted.append(value)
+		if stages.is_empty() or stages.back() != stage:
+			stages.append(stage)
+	})
+	_check(report.ok, "weighted load succeeded")
+	_check(stages == ["Preparing match", "Building terrain", "Placing scenery", "Loading models", "Preparing units", "Preparing shaders", "Starting match"], "weighted load stages")
+	_check(not weighted.is_empty() and weighted.front() == 0 and weighted.back() == 99, "completion belongs to the game handoff")
+	var ordered := weighted.duplicate()
+	ordered.sort()
+	_check(weighted == ordered, "weighted progress never moves backwards")
 	_check(world.get_state_hash() != hashes[0][0], "another seed gives another world")
 	# the whole flow of the game scene
 	world.queue_free()

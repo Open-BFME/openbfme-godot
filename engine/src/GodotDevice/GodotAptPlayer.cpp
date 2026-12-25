@@ -3302,6 +3302,14 @@ Dictionary AptMenuPlayer::set_load_screen_from_game(const Dictionary &resolved)
 		out["error"] = toGodot(next.error);
 		return out;
 	}
+	if ((bool)resolved.get("restart_preview", false))
+	{
+		auto *lobby = dynamic_cast<AptSkirmish *>(sm->shell->findScreenByFilename("Skirmish.apt"));
+		if (!lobby || !lobby->restoreRestartPreview(message.game, error))
+		{
+			out["preview_error"] = lobby ? toGodot(error) : String("missing Skirmish screen");
+		}
+	}
 	m->shell->loadScreen = std::move(next);
 	const LoadScreenInfo &info = m->shell->loadScreen;
 	Array cards;
@@ -4200,6 +4208,7 @@ void AptMenuPlayer::freeItemPool()
 
 void AptMenuPlayer::render(bool force)
 {
+	m->view3d.setLoading(m->shell && m->shell->shell && dynamic_cast<AptLoadScreen *>(m->shell->shell->top()));
 	m->view3d.syncVisibility(); // visibility can change without dirtying the retained canvas
 	if (!m_booted)
 	{
@@ -4396,6 +4405,9 @@ void AptMenuPlayer::render(bool force)
 	{
 		m->nativeHook->endCanvas();
 	}
+	// Synchronous restart and loading frames bypass _process. A retained canvas
+	// still needs its live View3D poses advanced before the buffer swap.
+	if (force && m->shell && !m->nativeHook) m->view3d.advance();
 	std::uint64_t t3 = time->get_ticks_usec();
 	m->listUs += t1 - t0;
 	m->canvasUs += t2 - t1;

@@ -4,6 +4,7 @@
 // loadDirectory. Citations are on each function.
 
 #include "Common/INI.h"
+#include "Common/IniLoadProgress.h"
 #include "Common/BfmeGame.h"
 #include "Common/GameEdition.h"
 #include "Common/JobSystem.h"
@@ -176,6 +177,7 @@ void INI::loadPrepared(const std::string &)
 	}
 	m_loadedFiles.push_back(m_filename);
 	unPrepFile();
+	IniLoadProgress::update();
 }
 
 void INI::load(const std::string &filename, INILoadType loadType)
