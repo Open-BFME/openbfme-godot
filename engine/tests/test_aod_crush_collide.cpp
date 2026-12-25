@@ -11,6 +11,7 @@
 #include "Common/StateHash.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
+#include "GameClient/FXList.h"
 #include "GameLogic/Construction.h"
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/GameLogic.h"
@@ -73,10 +74,19 @@ const char kAODCrushINI[] =
 	"  End\n"
 	"End\n";
 
+const char kCrushFX[] = "FXList FX_SmallCrush\nEnd\nFXList FX_MediumCrush\nEnd\nFXList FX_LargeCrush\nEnd\n";
+
 struct AODCrushWorld : combattest::CombatWorld
 {
+	FXListStore fxLists;
+	FXListStore *savedFx = TheFXListStore;
+	~AODCrushWorld() { TheFXListStore = savedFx; }
 	AODCrushWorld()
 	{
+		TheFXListStore = &fxLists;
+		w.fx.env.blocks.registerBlock("FXList", [](INI *ini) { ParseFXListDefinitionGlobal(ini); });
+		const std::string fxErr = w.load(kCrushFX);
+		REQUIRE_MESSAGE(fxErr.empty(), fxErr);
 		const std::string err = w.load(kAODCrushINI);
 		REQUIRE_MESSAGE(err.empty(), err);
 	}
@@ -220,4 +230,34 @@ TEST_CASE("AODCrushCollide: crc sensitivity, v2 xfer round-trip, and v1 legacy U
 	CHECK(crush->isCrushing() == false);
 	CHECK(crush->crushEndFrame() == 0u);
 	CHECK(crush->lastVictim() == INVALID_ID);
+}
+
+TEST_CASE("AODCrushCollide: an FXList name the store does not know fails the load (RW 0x73A302), None stores none")
+{
+	AODCrushWorld world;
+	const auto objectWith = [](const std::string &name, const std::string &fx) {
+		return "Object " + name + "\n  KindOf = INFANTRY\n  Behavior = AODCrushCollide ModuleTag_Crush\n    MediumFXList = " + fx + "\n  End\nEnd\n";
+	};
+	const std::string err = world.w.load(objectWith("TestBadFX", "FX_Misspelled"));
+	CHECK_MESSAGE(err.find("FX_Misspelled") != std::string::npos, err);
+	const std::string none = world.w.load(objectWith("TestNoFX", "NONE"));
+	CHECK_MESSAGE(none.empty(), none);
+}
+
+TEST_CASE("AODCrushCollide: the victim's DeadCollideSize is read from the template's final override (a map.ini)")
+{
+	AODCrushWorld world;
+	Object *crusher = world.unit("TestOathCrusher", 'A', 100.0f, 100.0f);
+	Object *infantry = world.unit("TestInfantryTarget", 'B', 110.0f, 100.0f);
+	REQUIRE(crusher != nullptr);
+	REQUIRE(infantry != nullptr);
+	AODCrushCollide *crush = findCrushModule(*crusher);
+	REQUIRE(crush != nullptr);
+	const std::string err = world.w.load("Object TestInfantryTarget\n  DeadCollideSize = MEDIUM\nEnd\n", INI_LOAD_CREATE_OVERRIDES);
+	REQUIRE_MESSAGE(err.empty(), err);
+	REQUIRE(infantry->getTemplate() != infantry->getTemplate()->getFinalOverride());
+	crush->onCollide(infantry, nullptr, nullptr);
+	REQUIRE(world.logic->fxEvents().frameEvents().size() == 1u);
+	REQUIRE(world.logic->fxEvents().frameEvents().back().fxList != nullptr);
+	CHECK(*world.logic->fxEvents().frameEvents().back().fxList == "FX_MediumCrush");
 }

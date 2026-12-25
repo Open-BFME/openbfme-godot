@@ -8,6 +8,7 @@
 #include "Common/StateHash.h"
 #include "Common/Thing/ModuleFactory.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "GameClient/FXList.h"
 #include "GameLogic/Construction.h"
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/GameLogic.h"
@@ -29,6 +30,24 @@
 
 namespace
 {
+// RW 0x73A302: "None" (any case) stores none; any other name must be an FXList of TheFXListStore
+void parseFX(INI *ini, void *, void *store, const void *)
+{
+	const std::string name = ini->getNextToken();
+	if (AsciiStringUtil::compareNoCase(name, "None") == 0)
+	{
+		static_cast<std::string *>(store)->clear();
+		return;
+	}
+	if (!TheFXListStore)
+	{
+		throw INIException(3, "TheFXListStore==NULL");
+	}
+	TheFXListStore->parseFXListRef(name);
+	*static_cast<std::string *>(store) = name;
+}
+
+// RW 0x73A368: an ObjectCreationList name; an unknown one stores NULL there, so it is kept by name and resolved at the crush
 void parseOptionalRefName(INI *ini, void *, void *store, const void *)
 {
 	const std::string name = ini->getNextToken();
@@ -63,7 +82,7 @@ int deadCollideSizeOf(const Object &obj)
 	{
 		return 0;
 	}
-	const FieldValue *v = tt->findField("DeadCollideSize");
+	const FieldValue *v = tt->getFinalOverride()->findField("DeadCollideSize"); // a map.ini may override the size
 	if (!v)
 	{
 		return 0;
@@ -105,11 +124,11 @@ void AODCrushCollideModuleData::buildFieldParse(MultiIniFieldParse &p)
 {
 	// RotWK table 0xc710a8 (engine/data/rotwk-201/field-tables.json) and BFME2 s_crushFields (O004BBEDD.cpp).
 	static const FieldParse dataFieldParse[] = {
-		{ "SmallFXList", parseOptionalRefName, nullptr, offsetof(AODCrushCollideModuleData, m_smallFXList) },
+		{ "SmallFXList", parseFX, nullptr, offsetof(AODCrushCollideModuleData, m_smallFXList) },
 		{ "SmallObjectCreationList", parseOptionalRefName, nullptr, offsetof(AODCrushCollideModuleData, m_smallObjectCreationList) },
-		{ "MediumFXList", parseOptionalRefName, nullptr, offsetof(AODCrushCollideModuleData, m_mediumFXList) },
+		{ "MediumFXList", parseFX, nullptr, offsetof(AODCrushCollideModuleData, m_mediumFXList) },
 		{ "MediumObjectCreationList", parseOptionalRefName, nullptr, offsetof(AODCrushCollideModuleData, m_mediumObjectCreationList) },
-		{ "LargeFXList", parseOptionalRefName, nullptr, offsetof(AODCrushCollideModuleData, m_largeFXList) },
+		{ "LargeFXList", parseFX, nullptr, offsetof(AODCrushCollideModuleData, m_largeFXList) },
 		{ "LargeObjectCreationList", parseOptionalRefName, nullptr, offsetof(AODCrushCollideModuleData, m_largeObjectCreationList) },
 		{ "Damage", INI::parseReal, nullptr, offsetof(AODCrushCollideModuleData, m_damage) },
 		{ "DamageType", INI::parseIndexList, TheDamageNames, offsetof(AODCrushCollideModuleData, m_damageType) },
@@ -259,11 +278,16 @@ void AODCrushCollide::onCollide(Object *other, const Coord3D *, const Coord3D *)
 	{
 		logic.fxEvents().emit(FXEventLog::objectEvent(FXEvent::OBJECT_FX, "AODCrushCollide", logic.getFrame(), *fxName, *other));
 	}
-	if (oclName && !oclName->empty() && TheObjectCreationListStore)
+	if (oclName && !oclName->empty())
 	{
-		if (const ObjectCreationList *ocl = TheObjectCreationListStore->findObjectCreationList(*oclName))
+		if (const ObjectCreationList *ocl = TheObjectCreationListStore ? TheObjectCreationListStore->findObjectCreationList(*oclName) : nullptr)
 		{
 			ocl->create(logic, other, *other->getPosition());
+		}
+		else
+		{
+			// RW 0x73A368 stores NULL for an unknown name and the create does nothing; reported, never silent
+			logic.reportError("AODCrushCollide of " + self->getTemplate()->getName() + ": the ObjectCreationList '" + *oclName + "' is not defined: nothing is made");
 		}
 	}
 }
