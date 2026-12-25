@@ -109,10 +109,10 @@ const std::set<int> &clientActions()
 			// LOCAL-94: case 331 (RW 0x7CE53A) -> RW 0x7BD6E9 (DONOR BFME2 0x003BCC08, ScriptActions::doResizeViewGuardband) ->
 			// TheTacticalView vslot 0x1BC = W3DView::setGuardBandBias (RW 0x48B5FC: View + 0x78 / + 0x7C); client tactical view state only
 			"RESIZE_VIEW_GUARDBAND",
-			// case 246 (jump table RW 0x7CFC2F -> RW 0x7CC5E3): RGBColor (1, 1, 1) ([0xBD1908] = 1.0f) to RW 0x7BC013, NAMED_FLASH's function with a
-			// colour: the named unit's Drawable flash count / colour (Drawable + 0x168 / + 0x16C), drawn by the client's drawable update (lane TINT-1);
-			// no logic state, not saved, not hashed (flashWhite below)
-			"NAMED_FLASH_WHITE",
+			// cases 246 / 247 (jump table RW 0x7CFC2F -> RW 0x7CC5E3 / 0x7CC640): RGBColor (1, 1, 1) ([0xBD1908] = 1.0f) to NAMED_FLASH's / TEAM_FLASH's function with a
+			// colour: the units' Drawable flash count / colour (Drawable + 0x168 / + 0x16C), drawn by the client's drawable update (lane TINT-1);
+			// no logic state, not saved, not hashed (flash below)
+			"NAMED_FLASH_WHITE", "TEAM_FLASH_WHITE",
 		};
 		std::set<int> out;
 		for (const char *n : names)
@@ -346,26 +346,40 @@ void createOnTeamAtWaypoint(ScriptEngine &engine, const std::string &name, const
 	}
 }
 
-// NAMED_FLASH_WHITE (case 246, RW 0x7CC5E3): RW 0x7BC013(name, seconds, &RGBColor(1, 1, 1)), the function NAMED_FLASH (case 80, RW 0x7CC5DD) calls
-// with no colour:
+// NAMED_FLASH (case 80, RW 0x7CC5DD) / NAMED_FLASH_WHITE (case 246, RW 0x7CC5E3): RW 0x7BC013(name, seconds, colour or none):
 //   the unit (RW 0x75A3D8: the parameter's object, else ScriptEngine::getUnitNamed RW 0x75A243); none: nothing (RW 0x7BC027);
 //   its drawable (Object::getDrawable RW 0x70E013, + 0x84); none: nothing (RW 0x7BC035): left to the client, which flashes the object's drawable;
 //   seconds <= 0: nothing (RW 0x7BC03C, signed);
 //   count = (LOGICFRAMES_PER_SECOND [0xD9F608] = 5) * seconds (32-bit imul) / DRAWABLE_FRAMES_PER_FLASH (idiv by [0xDE87DC], which the static
 //   initialiser RW 0xBC4C49 sets to [0xD9F60C] / 2 = 30 / 2 = 15), stored as is (0 or negative included) at Drawable + 0x168;
-//   the colour RGBColor::getAsInt (RW 0x4049C3: ftol(c * 255) per channel, (r << 16) | (g << 8) | b, no alpha) = 0x00FFFFFF at Drawable + 0x16C.
+//   the colour at Drawable + 0x16C: with a colour RGBColor::getAsInt (RW 0x4049C3: ftol(c * 255) per channel, (r << 16) | (g << 8) | b, no alpha), white
+//   0x00FFFFFF; without one the object's indicator colour (RW 0x68B6F5: the custom one + 0x324, of which the port sets none (S-2522), else the controlling
+//   player's + 0x2A0, else 0xFF000000).
+// TEAM_FLASH (case 81, RW 0x7CC5E0) / TEAM_FLASH_WHITE (case 247, RW 0x7CC640): RW 0x7C09E3(team, seconds, colour or none): the team (RW 0x759FDA), only when
+//   it has a unit (RW 0x7A0956(0)); every member, dead ones too, gets the same count and colour, WITHOUT the test for seconds > 0. A member without a
+//   drawable ends the walk (RW 0x7C0A3E); here every live object has one, so the client skips it.
 // The client side (lane TINT-1, GameClient/TintEnvelope.h): the drawable update (RW 0x675D46 .. 0x675D82) while + 0x168 > 0, on every client frame (TheGameClient
 // vslot 0x7C) that DRAWABLE_FRAMES_PER_FLASH ([0xDE45D8], 15, RW 0xBC32A7) divides, calls Drawable::colorFlash (RW 0x675749) with the colour
 // (RW 0x4049FB) and the arguments (4, 0, 0) (decay 4, attack 0, no sustain: RW 0x67577B .. 0x6757AA), and decrements the count. Neither field
 // is in Drawable's xfer (RW 0x67A544) nor read by the logic.
-void flashWhite(ScriptEngine &engine, const ScriptActionRec &a, ScriptClientRequest &r)
+void flash(ScriptEngine &engine, const ScriptActionRec &a, ScriptClientRequest &r)
 {
-	if (!engine.getUnitNamed(param(a, 0).stringValue))
-	{
-		return;
-	}
+	const bool team = r.action.rfind("TEAM_", 0) == 0;
+	const bool white = r.action.size() > 6 && r.action.compare(r.action.size() - 6, 6, "_WHITE") == 0;
 	const std::int32_t seconds = param(a, 1).intValue;
-	if (seconds <= 0)
+	std::vector<Object *> objects;
+	if (team)
+	{
+		if (Team *t = ScriptConditions::team(engine, param(a, 0).stringValue); t && ScriptConditions::teamHasAnyUnits(*t))
+		{
+			objects = ScriptConditions::members(*t);
+		}
+	}
+	else if (Object *o = engine.getUnitNamed(param(a, 0).stringValue); o && seconds > 0)
+	{
+		objects.push_back(o);
+	}
+	if (objects.empty())
 	{
 		return;
 	}
@@ -375,7 +389,13 @@ void flashWhite(ScriptEngine &engine, const ScriptActionRec &a, ScriptClientRequ
 	constexpr std::int32_t kDrawableFramesPerFlash = 30 / 2; // [0xDE87DC] = [0xD9F60C] / 2 (RW 0xBC4C49)
 	r.hasFlash = true;
 	r.flashCount = frames / kDrawableFramesPerFlash; // idiv: truncates toward zero
-	r.flashColor = 0x00FFFFFFu;                      // RGBColor(1, 1, 1).getAsInt() (RW 0x4049C3)
+	for (const Object *o : objects)
+	{
+		const Team *t = o->getTeam();
+		const Player *owner = t ? t->getControllingPlayer() : nullptr;
+		const std::uint32_t indicator = owner ? owner->getPlayerColor() : 0xFF000000u; // RW 0x68B6F5
+		r.flashes.push_back({ o->getID(), white ? 0x00FFFFFFu : indicator });
+	}
 }
 
 } // namespace
@@ -424,9 +444,9 @@ void ScriptActions::clientRequest(ScriptEngine &engine, const ScriptActionRec &a
 			}
 		}
 	}
-	if (r.action == "NAMED_FLASH_WHITE")
+	if (r.action == "NAMED_FLASH" || r.action == "NAMED_FLASH_WHITE" || r.action == "TEAM_FLASH" || r.action == "TEAM_FLASH_WHITE")
 	{
-		flashWhite(engine, a, r);
+		flash(engine, a, r);
 	}
 	engine.addClientRequest(std::move(r));
 }

@@ -740,7 +740,8 @@ TEST_CASE("script2 coverage: the share of the retail script uses (skirmish, camp
 	// UPGRADE_NEAREST_WALL (13 uses, RW 0x7C7E39) leaves 640 unported action uses.
 	// TEAM_LOAD_TRANSPORTS (7 uses, RW 0x7C8F1E) leaves 633 unported action uses.
 	// SET_BASE_CONSTRUCTION_SPEED (12 uses, RW 0x7CBE22) leaves 621 unported action uses.
-	CHECK(a.uncovered <= 621); // tolerance: the pins only shrink as cases are ported
+	// TEAM_FLASH_WHITE (2 uses, RW 0x7C09E3): measured, with everything ported in between, 181 unported action uses (0.6 %).
+	CHECK(a.uncovered <= 181); // tolerance: the pins only shrink as cases are ported
 	CHECK(c.uncovered <= 96);  // tolerance: as above
 }
 
@@ -1547,7 +1548,9 @@ TEST_CASE("script2 NAMED_FLASH_WHITE (case 246, RW 0x7CC5E3 -> RW 0x7BC013): a c
 		CHECK(r.objectId == f.u->getID());
 		CHECK(r.hasFlash);
 		CHECK(r.flashCount == counts[i]);
-		CHECK(r.flashColor == 0x00FFFFFFu);
+		REQUIRE(r.flashes.size() == 1);
+		CHECK(r.flashes[0].objectId == f.u->getID());
+		CHECK(r.flashes[0].color == 0x00FFFFFFu);
 	}
 	// seconds <= 0 (RW 0x7BC03C, signed) and an unknown unit (RW 0x7BC027): retail writes nothing
 	CHECK_FALSE(flash("U", 0).hasFlash);
@@ -1563,10 +1566,60 @@ TEST_CASE("script2 NAMED_FLASH_WHITE (case 246, RW 0x7CC5E3 -> RW 0x7BC013): a c
 	CHECK(engine.stats().unportedActions.count("NAMED_FLASH_WHITE") == 0);
 	CHECK(engine.stats().clientRequests.at("NAMED_FLASH_WHITE") == 12);
 	CHECK(f.g.lw.logic->computeStateHash() == before);
-	bool stopNamed = false;
-	for (const std::string &line : ScriptEngine::stopLines())
-	{
-		stopNamed = stopNamed || (line.rfind("[S-1182]", 0) == 0 && line.find("NAMED_FLASH and TEAM_FLASH") != std::string::npos && line.find("[S-7690]") != std::string::npos);
-	}
-	CHECK(stopNamed);
+}
+
+TEST_CASE("script2 NAMED_FLASH, TEAM_FLASH and TEAM_FLASH_WHITE (cases 80 / 81 / 247, RW 0x7BC013, 0x7C09E3): the indicator colour, every member of the team")
+{
+	Fixture f;
+	ScriptEngine &engine = f.g.engine();
+	Player *alice = f.g.lw.players.findPlayerWithName("Alice");
+	Player *bob = f.g.lw.players.findPlayerWithName("Bob");
+	REQUIRE(alice);
+	REQUIRE(bob);
+	alice->setPlayerColor(0xFF204060u);
+	bob->setPlayerColor(0xFF0000A0u);
+	Object *second = f.g.lw.make("Unit", f.g.lw.teamOf("Alice"));
+	REQUIRE(second);
+	const std::uint32_t before = f.g.lw.logic->computeStateHash();
+	auto flash = [&](const char *action, int type, const char *whom, int seconds) {
+		engine.executeAction(act(action, { sp(type, whom), ip(0, seconds) }));
+		std::vector<ScriptClientRequest> r = engine.takeClientRequests();
+		REQUIRE(r.size() == 1);
+		return r[0];
+	};
+	ScriptClientRequest r = flash("NAMED_FLASH", 14, "U", 10);
+	CHECK(r.hasFlash);
+	CHECK(r.flashCount == 3);
+	REQUIRE(r.flashes.size() == 1);
+	CHECK(r.flashes[0].objectId == f.u->getID());
+	CHECK(r.flashes[0].color == 0xFF204060u);
+	CHECK_FALSE(flash("NAMED_FLASH", 14, "U", 0).hasFlash);
+	CHECK_FALSE(flash("NAMED_FLASH", 14, "Nobody", 10).hasFlash);
+
+	const auto idsAre = [&](const ScriptClientRequest &q, std::uint32_t color) {
+		std::set<std::uint32_t> ids;
+		for (const ScriptClientRequest::Flash &one : q.flashes)
+		{
+			ids.insert(one.objectId);
+			CHECK(one.color == color);
+		}
+		CHECK(q.flashes.size() == 2);
+		CHECK(ids == std::set<std::uint32_t>{ (std::uint32_t)f.u->getID(), (std::uint32_t)second->getID() });
+	};
+	r = flash("TEAM_FLASH", 3, "Alice/teamAlice", 5);
+	CHECK(r.flashCount == 1);
+	idsAre(r, 0xFF204060u);
+	r = flash("TEAM_FLASH_WHITE", 3, "Alice/teamAlice", 10);
+	CHECK(r.flashCount == 3);
+	idsAre(r, 0x00FFFFFFu);
+	// unlike the named form there is no test for seconds > 0 (RW 0x7C0A40): the 0 is stored and ends a running flash
+	r = flash("TEAM_FLASH", 3, "Alice/teamAlice", 0);
+	CHECK(r.hasFlash);
+	CHECK(r.flashCount == 0);
+	idsAre(r, 0xFF204060u);
+	// a team without a unit (RW 0x7C0A16) and an unknown one (RW 0x7C0A0B): nothing
+	CHECK_FALSE(flash("TEAM_FLASH", 3, "Bob/teamBob", 5).hasFlash);
+	CHECK_FALSE(flash("TEAM_FLASH", 3, "Alice/teamNobody", 5).hasFlash);
+	CHECK(engine.stats().unportedActions.count("TEAM_FLASH_WHITE") == 0);
+	CHECK(f.g.lw.logic->computeStateHash() == before);
 }

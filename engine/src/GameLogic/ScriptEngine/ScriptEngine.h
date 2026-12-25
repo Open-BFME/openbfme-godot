@@ -133,12 +133,17 @@ struct ScriptClientRequest
 	std::uint32_t objectId = 0; ///< lane SCRIPT-2: the object of the first named-unit parameter (resolved when the logic ran the action; 0 none)
 	/// lane PORT-439: FOCAL_LENGTH_CAMERA's parameter 0, the focal length in millimetres (the action's first real); the client's view takes it
 	float focalMm = 0.0f;
-	/// NAMED_FLASH_WHITE (RW 0x7BC013): retail writes the named object's Drawable flash count (+ 0x168) and colour (+ 0x16C) from the logic frame;
-	/// hasFlash says it would (a unit of that name and seconds > 0). The count may be 0 or negative: retail stores it as is (a 0 ends a running
+	/// NAMED_FLASH / TEAM_FLASH and their _WHITE forms (RW 0x7BC013, 0x7C09E3): retail writes the objects' Drawable flash count (+ 0x168) and colour
+	/// (+ 0x16C) from the logic frame; hasFlash says it would, flashes lists the objects with their colours. The count may be 0 or negative: retail stores it as is (a 0 ends a running
 	/// flash). The client draws it (DrawableManager::flashDrawable, lane TINT-1)
 	bool hasFlash = false;
 	int flashCount = 0;
-	std::uint32_t flashColor = 0; ///< RGBColor::getAsInt (RW 0x4049C3): 0x00RRGGBB, no alpha
+	struct Flash
+	{
+		std::uint32_t objectId = 0;
+		std::uint32_t color = 0; ///< RGBColor::getAsInt (RW 0x4049C3, 0x00RRGGBB) or the object's indicator colour (RW 0x68B6F5, 0xFFRRGGBB)
+	};
+	std::vector<Flash> flashes;
 };
 
 class ScriptEngine
