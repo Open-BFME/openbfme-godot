@@ -55,8 +55,8 @@ float TerrainLogic::getGroundHeight(float x, float y, Coord3D *normal) const
 	float iyf = std::floor(ydiv);
 	float fx = xdiv - ixf;
 	float fy = ydiv - iyf;
-	int ix = (int)ixf + m_map->getBorderSize();
-	int iy = (int)iyf + m_map->getBorderSize();
+	int ix = SimMath::cvttss2si(ixf) + m_map->getBorderSize();
+	int iy = SimMath::cvttss2si(iyf) + m_map->getBorderSize();
 	int xExtent = m_map->getXExtent();
 
 	// Check for extent-3, not extent-1: smoothed triangle points go into the next row/column of data.

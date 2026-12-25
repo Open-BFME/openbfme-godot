@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/UserMapCache.cpp",
+  "reason": "issue #627 (S-5160): the user maps folder's maps listed in the skirmish and multiplayer map lists (ZH MapCache::loadUserMaps / addMap); client map list data, no simulation state"
+ }
+]

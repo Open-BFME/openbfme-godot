@@ -1,0 +1,252 @@
+// OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
+// See GameClient/UserMapCache.h (issue #627 part 1, stop S-5160).
+
+#include "GameClient/UserMapCache.h"
+
+#include "Common/ArchiveFileSystem.h"
+#include "Common/AsciiString.h"
+#include "Common/PathIO.h"
+#include "GameClient/MapUtil.h"
+#include "GameNetwork/GameInfo.h"
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <map>
+
+namespace
+{
+namespace stdfs = std::filesystem;
+
+constexpr float kMapXYFactor = 10.0f; // ZH MAP_XY_FACTOR, getExtent's cell size
+
+std::u16string asciiToU16(const std::string &s)
+{
+	return std::u16string(s.begin(), s.end());
+}
+
+bool isMapFile(const stdfs::path &path)
+{
+	return AsciiStringUtil::compareNoCase(path.extension().u8string(), ".map") == 0;
+}
+} // namespace
+
+namespace UserMapCache
+{
+
+std::uint32_t fileCRC(const std::uint8_t *bytes, std::size_t size, std::uint32_t crc)
+{
+	for (std::size_t i = 0; i < size; ++i)
+	{
+		const std::uint32_t hibit = crc >> 31; // ZH CRC::addCRC: the bit shifted out goes back in at the bottom
+		crc = (crc << 1) + bytes[i] + hibit;
+	}
+	return crc;
+}
+
+std::string keyOf(const std::string &path)
+{
+	std::string out = path;
+	for (char &c : out)
+	{
+		c = c == '\\' ? '/' : (char)std::tolower((unsigned char)c);
+	}
+	return out;
+}
+
+bool listMapFiles(const std::string &folder, std::vector<std::string> &maps, std::vector<std::string> *misplaced, std::string *error)
+{
+	maps.clear();
+	const stdfs::path root = PathIO::native(folder);
+	std::error_code ec;
+	if (!stdfs::is_directory(root, ec))
+	{
+		return true; // ZH createDirectory's empty folder: no user maps
+	}
+	std::string base = folder;
+	while (!base.empty() && (base.back() == '\\' || base.back() == '/'))
+	{
+		base.pop_back();
+	}
+	std::vector<std::string> found;
+	stdfs::recursive_directory_iterator it(root, stdfs::directory_options::skip_permission_denied, ec), last;
+	for (; !ec && it != last; it.increment(ec))
+	{
+		std::error_code fileEc;
+		if (!it->is_regular_file(fileEc) || !isMapFile(it->path()))
+		{
+			continue;
+		}
+		const std::string relative = it->path().lexically_relative(root).generic_u8string();
+		const std::string path = base + "/" + relative;
+		// ZH loadUserMaps: the path must end with <name>\<name>.map, the file's own name without ".map" being the folder's
+		const std::string stem = it->path().stem().u8string();
+		const std::string parent = it->path().parent_path() == root ? std::string() : it->path().parent_path().filename().u8string();
+		if (parent.empty() || AsciiStringUtil::compareNoCase(stem, parent) != 0)
+		{
+			if (misplaced)
+			{
+				misplaced->push_back(path);
+			}
+			continue;
+		}
+		found.push_back(path);
+	}
+	if (ec)
+	{
+		if (error)
+		{
+			*error = "cannot list the user maps folder " + folder + ": " + ec.message();
+		}
+		return false;
+	}
+	// the directory walk has no set order; the list is in name order so every machine reads the maps the same way
+	std::sort(found.begin(), found.end(), [](const std::string &a, const std::string &b) { return keyOf(a) < keyOf(b); });
+	if (misplaced)
+	{
+		std::sort(misplaced->begin(), misplaced->end(), [](const std::string &a, const std::string &b) { return keyOf(a) < keyOf(b); });
+	}
+	maps = std::move(found);
+	return true;
+}
+
+bool entryFromMap(const std::string &key, const std::vector<std::uint8_t> &bytes, MapCacheEntry &out, std::string *error)
+{
+	MapReadOptions options;
+	options.strict = false; // ZH loadMap registers three chunks and skips every other one
+	LoadedMap map;
+	if (!MapReader::load(bytes, key, options, map, error))
+	{
+		return false;
+	}
+	if (!map.hasHeightMap)
+	{
+		if (error)
+		{
+			*error = "no HeightMapData chunk (ZH loadMap reads the map's size from it)";
+		}
+		return false;
+	}
+	out = MapCacheEntry();
+	out.name = key;
+	out.rawName = key;
+	out.fileSize = (std::uint32_t)bytes.size();
+	out.fileCRC = fileCRC(bytes.data(), bytes.size());
+	out.isOfficial = false;
+
+	// ZH ParseObjectDataChunk: (*m_waypoints)[name] = location, so a later waypoint of the same name replaces the earlier one
+	std::map<std::string, Coord3D> waypoints;
+	for (const MapObject &object : map.chunks.objects)
+	{
+		if (object.isWaypoint())
+		{
+			waypoints[object.getWaypointName()] = object.m_location;
+		}
+	}
+	// ZH WaypointMap::update: InitialCameraPosition, then Player_1_Start .. up to the first one missing; at least one start spot
+	auto camera = waypoints.find("InitialCameraPosition");
+	if (camera != waypoints.end())
+	{
+		out.hasInitialCamera = true;
+		out.initialCamera = camera->second;
+	}
+	int starts = 0;
+	for (int i = 1; i <= MAX_SLOTS; ++i)
+	{
+		auto start = waypoints.find("Player_" + std::to_string(i) + "_Start");
+		if (start == waypoints.end())
+		{
+			break;
+		}
+		out.startPositions[i] = start->second;
+		++starts;
+	}
+	out.numPlayers = std::max(1, starts);
+	out.isMultiplayer = out.numPlayers >= 2;
+
+	// ZH getExtent: from the origin to the playable cells (the height map less its border on each side) times MAP_XY_FACTOR, z 0
+	const int border = map.heightMap.getBorderSize();
+	out.extentMax.x = (float)(map.heightMap.getXExtent() - 2 * border) * kMapXYFactor;
+	out.extentMax.y = (float)(map.heightMap.getYExtent() - 2 * border) * kMapXYFactor;
+
+	// ZH addMap: the WorldInfo "mapName" label, else the file's name (inference: RotWK keeps the label in displayName as "$" + label)
+	bool exists = false;
+	const std::string label = map.chunks.worldInfo.getAsciiString("mapName", &exists);
+	if (exists && !label.empty())
+	{
+		out.displayName = asciiToU16("$" + label);
+	}
+	else
+	{
+		const std::size_t slash = key.rfind('/');
+		out.displayName = asciiToU16(slash == std::string::npos ? key : key.substr(slash + 1));
+	}
+	return true;
+}
+
+std::string cacheFile(const std::string &folder)
+{
+	return folder + "\\MapCache.ini";
+}
+
+void scan(ArchiveFileSystem &fs, const std::string &folder, std::vector<MapCacheEntry> cachedBlocks, std::vector<MapCacheEntry> &out, Report &report)
+{
+	out.clear();
+	report.folder = folder;
+	std::vector<std::string> files, misplaced;
+	std::string error;
+	if (!listMapFiles(folder, files, &misplaced, &error))
+	{
+		report.problems.push_back(error);
+	}
+	for (const std::string &path : misplaced)
+	{
+		report.problems.push_back(path + ": not in a folder of its own name (ZH loadUserMaps lists only <name>\\<name>.map)");
+	}
+	const std::string folderKey = keyOf(folder) + "/";
+	std::vector<bool> seen(cachedBlocks.size(), false);
+	for (const std::string &path : files)
+	{
+		const std::string key = keyOf(path);
+		std::vector<std::uint8_t> bytes;
+		if (!fs.readFile(path, bytes, &error))
+		{
+			report.problems.push_back(path + ": " + error);
+			continue;
+		}
+		auto cached = std::find_if(cachedBlocks.begin(), cachedBlocks.end(), [&](const MapCacheEntry &e) { return e.name == key; });
+		if (cached != cachedBlocks.end())
+		{
+			seen[(std::size_t)(cached - cachedBlocks.begin())] = true;
+			// ZH addMap: the cached block stands when the size matches and its CRC is not 0
+			if (cached->fileSize == (std::uint32_t)bytes.size() && cached->fileCRC != 0)
+			{
+				out.push_back(*cached);
+				out.back().isUserMap = true;
+				++report.cached;
+				continue;
+			}
+		}
+		MapCacheEntry entry;
+		if (!entryFromMap(key, bytes, entry, &error))
+		{
+			report.problems.push_back(path + ": " + error);
+			continue;
+		}
+		entry.isUserMap = true;
+		out.push_back(std::move(entry));
+		++report.rebuilt;
+	}
+	// ZH clearUnseenMaps: a cached block under the folder whose file is gone is dropped; one outside the folder stays
+	for (std::size_t i = 0; i < cachedBlocks.size(); ++i)
+	{
+		if (!seen[i] && cachedBlocks[i].name.compare(0, folderKey.size(), folderKey) != 0)
+		{
+			out.push_back(std::move(cachedBlocks[i]));
+			out.back().isUserMap = true;
+		}
+	}
+}
+
+} // namespace UserMapCache
