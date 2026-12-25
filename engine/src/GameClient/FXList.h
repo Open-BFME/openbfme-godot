@@ -140,7 +140,7 @@ public:
 	// drawables
 	virtual bool boneWorldMatrix(const FXObject &obj, const std::string &boneName, Matrix3D &out) = 0; ///< RW 0x672b5b
 	virtual std::vector<FXBoneTransform> boneWorldTransforms(const FXObject &obj, const std::string &boneName, int startIndex, int maxBones) = 0; ///< RW 0x672aee
-	virtual void tintDrawable(const FXObject &obj, const RGBColor &color, unsigned preMs, unsigned postMs, unsigned sustainMs, float frequency, float amplitude) = 0;
+	virtual void tintDrawable(const FXObject &obj, const RGBColor &color, unsigned preFrames, unsigned postFrames, unsigned sustainFrames, float frequency, float amplitude) = 0;
 	virtual void attachModel(const FXObject &obj, const std::string &model, bool randomRotate, int expireFrames) = 0;
 	virtual void addBuff(const FXObject &obj, int buffType, const std::string *thingTemplate, int lifeFrames, const RGBColor &color, float extrusion) = 0;
 	virtual void removeBuff(const FXObject &obj, int buffType) = 0;
@@ -399,7 +399,7 @@ struct TintDrawableFXNugget : FXNugget // RW 0x168
 {
 	TintDrawableFXNugget() : FXNugget(FX_NUGGET_TINT_DRAWABLE) {}
 	RGBColor m_color{ 1.0f, 1.0f, 1.0f };
-	unsigned m_preColorTime = 2000, m_postColorTime = 2000, m_sustainedColorTime = 1000; ///< raw ms, no conversion
+	unsigned m_preColorTime = 2000, m_postColorTime = 2000, m_sustainedColorTime = 1000; ///< client frames: read as plain numbers (RW 0xBF3408: 0x42ECB2, not the duration parser 0x73A429) and handed on as they are (RW 0x5E0148)
 	float m_frequency = 1.0f, m_amplitude = 1.0f;
 	const FieldParse *fieldParse() const override;
 	void doFXPos(FXServices &, const Coord3D *, const Matrix3D *, float, const Coord3D *) const override {}
