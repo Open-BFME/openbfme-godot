@@ -368,4 +368,17 @@ TEST_CASE("user maps: the setup sent to the other players and the game record na
 	const std::string record = SkirmishGameInfoToString(setup.info(), 0);
 	CHECK(record.find("userdata\\maps\\ford\\ford.map;") != std::string::npos);
 	CHECK(UserMapCache::keyOf(record).find(leaf) == std::string::npos);
+
+	// a profile kept by a build before the portable names holds the disk path: the kept game still finds its map
+	std::string kept = tmp.folder() + "/Ford/Ford.map";
+	std::replace(kept.begin(), kept.end(), '/', '\\');
+	SkirmishGameInfo old = setup.info();
+	old.mapName = UserMapCache::keyOf(kept);
+	CHECK_FALSE(setup.restoreSaved(old, UserMapCache::keyOf(kept), 2, &error));
+	CHECK(UserMapCache::keptMapKey(tmp.folder(), kept) == "userdata/maps/ford/ford.map");
+	REQUIRE_MESSAGE(setup.restoreSaved(old, UserMapCache::keptMapKey(tmp.folder(), kept), 2, &error), error);
+	CHECK(setup.info().mapName == "userdata/maps/ford/ford.map");
+	CHECK(UserMapCache::keptMapKey(tmp.folder(), "userdata\\maps\\ford\\ford.map") == "userdata/maps/ford/ford.map");
+	CHECK(UserMapCache::keptMapKey(tmp.folder(), "maps\\Map A\\Map A.map") == "maps/map a/map a.map");
+	CHECK(UserMapCache::keptMapKey("", "maps\\a\\a.map") == "maps/a/a.map");
 }
