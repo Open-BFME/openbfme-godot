@@ -808,7 +808,11 @@ void AptLanLobby::update()
 		{
 			// RW 0x849160 .. 0x84919B: TheLAN->RequestGameCreate; the host's slot 0, the other slots as the map has starts (BFME2 decomp AptLanLobby.cpp:
 			// the new game's setMap, then adjustSlotsForMap)
-			const SkirmishGameSetup *model = setupModel();
+			SkirmishGameSetup *model = setupModel();
+			if (model && !model->findMap(model->info().mapName))
+			{
+				model->setMap(model->defaultMapName()); // the map of a game joined before, which this player does not have
+			}
 			SkirmishGameInfo info = model ? model->info() : SkirmishGameInfo();
 			info.slots[0].state = SLOT_PLAYER;
 			for (int s = 1; s < MAX_SLOTS; ++s)

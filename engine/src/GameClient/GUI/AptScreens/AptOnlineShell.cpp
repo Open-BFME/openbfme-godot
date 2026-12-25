@@ -1911,6 +1911,7 @@ void AptOnlineShell::enterSetup(bool host)
 	setHostModeText(host ? "1" : "0");
 	m_ready = false;
 	m_startSent = false;
+	m_fitMap.clear();
 	m_chat.clear();
 	syncModel();
 	if (m_client && m_client->gameMode() == SimulationProfile::Uber)
@@ -2219,6 +2220,7 @@ void AptOnlineShell::pumpClient()
 			if ((m_state == 6 || m_state == 12 || m_state == 7) && m_client->viewSeq() != m_syncedSeq)
 			{
 				syncModel();
+				fitSlotsToTakenMap();
 			}
 			break;
 		case OnlineLobbyClient::Event::Chat:
@@ -2565,7 +2567,12 @@ void AptOnlineShell::update()
 		SkirmishGameInfo info = model->info();
 		if (!m_ownMap.empty())
 		{
-			info.mapName = m_ownMap; // lane ONLINEUX-1: the player's own map, not the last game the browser showed
+			// lane ONLINEUX-1: the player's own map, not the last game the browser showed; with its own start count, a room joined before may have had another
+			info.mapName = m_ownMap;
+			if (model->setMap(m_ownMap))
+			{
+				info = model->info();
+			}
 			m_ownMap.clear();
 			m_selectedMap.clear();
 		}
@@ -2637,6 +2644,30 @@ bool AptOnlineShell::cheatModeOffered() const
 int AptOnlineShell::lobbyPlayerLimit() const
 {
 	return m_challengeRoom ? 2 : MAX_SLOTS;
+}
+
+void AptOnlineShell::fitSlotsToMap()
+{
+	// the lobby may refuse the map (a player or a computer beyond its starts), or still have an earlier one on its way: the slots wait for its answer
+	const SkirmishGameSetup *model = setupModel();
+	if (model && m_client && m_client->inGame() && m_client->amIHost() && model->info().mapName != m_client->gameInfo().mapName)
+	{
+		m_fitMap = model->info().mapName;
+	}
+}
+
+void AptOnlineShell::fitSlotsToTakenMap()
+{
+	SkirmishGameSetup *model = setupModel();
+	if (m_fitMap.empty() || !model || !m_client->inGame() || !m_client->amIHost() || m_client->gameInfo().mapName != m_fitMap)
+	{
+		return;
+	}
+	m_fitMap.clear();
+	model->replaceInfo(m_client->gameInfo());
+	model->adjustSlotsForMap(lobbyPlayerLimit());
+	refreshLobby();
+	lobbyChanged();
 }
 
 void AptOnlineShell::lobbyChanged()

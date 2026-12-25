@@ -123,7 +123,7 @@ public:
 	bool asking(const std::string &key);
 	void cancelAsk(const std::string &key);
 	bool createChallenge(const std::string &pid, const std::string &mode, const std::string &password);
-	int lobbyPlayerLimit() const override; ///< ONLINEMENU-1: a challenge room is the two players' own
+	int lobbyPlayerLimit() const; ///< the most slots a map opens in this player's room (ONLINEMENU-1: a challenge room is the two players' own)
 	// the rows of the game list (tests): "name|map|players|lock"
 	const std::vector<std::string> &gameRows() const { return m_gameRows; }
 	const std::vector<std::string> &gameIds() const { return m_rowIds; }
@@ -195,6 +195,7 @@ protected:
 	void runInit() override; // lane ONLINEUX-1: the shell shown again after a screen covered it (Options)
 	WindowMsgHandledType gadgetMessage(GameWindow *from, std::uint32_t msg, WindowMsgData data1, WindowMsgData data2) override;
 	void lobbyChanged() override;
+	void fitSlotsToMap() override;
 	bool lobbyEditable(int slot) const override;
 	void onReadyPress(const std::string &argument) override;
 	// lane ONLINEMENU-1: the lobby carries each player's Create-a-Hero record (was locked: ONLINE-5, S-4076), so the Hero combo works as the LAN one does
@@ -281,6 +282,7 @@ private:
 	void startPressed();
 	void systemChat(const std::u16string &line);
 	void syncModel();
+	void fitSlotsToTakenMap(); ///< after syncModel: the slots for m_fitMap, when it is the room's map now
 	bool startUsable(const std::string &kind, std::string *why) const; ///< Sol r1: the START OnlineStart would read (checked before it is handed on)
 	std::u16string mapTitle(const std::string &key);                  ///< BFME2 0x59F496: the map's display name in the game list
 
@@ -295,6 +297,7 @@ private:
 	std::unique_ptr<AptMessenger> m_messenger;
 	std::string m_challengeTarget, m_challengeMode, m_challengePassword;
 	bool m_challengeRoom = false; ///< this player's room was made for a challenge
+	std::string m_fitMap; ///< the map this host asked for last: its slots are fitted when the lobby has taken the map
 	bool m_socialJoined = false;
 	std::vector<std::string> m_boxes;
 	std::vector<std::string> m_startRefusals;

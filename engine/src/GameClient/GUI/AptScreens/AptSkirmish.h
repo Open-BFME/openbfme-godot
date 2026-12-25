@@ -128,6 +128,7 @@ public:
 	int slotHero(int slot) const { return slot >= 0 && slot < MAX_SLOTS ? m_slotHero[(size_t)slot] : -1; }
 	// The map cache keys in the order of the MapList rows (strategic mode: the scenario names).
 	const std::vector<std::string> &mapListKeys() const { return m_mapKeys; }
+	void chooseMap(const std::string &key); ///< the map list's selection, by the map's key
 	const std::vector<int> &mapListPlayers() const { return m_mapPlayers; } // lane MODUI-1: each row's player count, in row order
 	// lane OWNERFIX-3: the conquest state (RW 0x8460B5's + 0xF4) and the image of each MapList row, in row order
 	const std::vector<int> &mapListStates() const { return m_mapStates; }
@@ -200,7 +201,7 @@ protected:
 	AptSkirmish(WindowManager &windows, Shell &shell, ShellEnvironment &environment, const char *filename, const char *codePrefix, bool lan);
 	// after the local player changed a slot or the map through the gadgets (the LAN lobby sends it on)
 	virtual void lobbyChanged() {}
-	virtual int lobbyPlayerLimit() const { return MAX_SLOTS; } ///< a network host's map change opens slots up to this many players
+	virtual void fitSlotsToMap(); ///< a network host chose another map (before lobbyChanged): GameInfo::adjustSlotsForMap
 	// may the local player change the slot's combos (-1: the map); a slot it may not is shown disabled
 	virtual bool lobbyEditable(int slot) const
 	{

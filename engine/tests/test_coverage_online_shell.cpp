@@ -45,6 +45,14 @@ struct SyntheticSetup : SkirmishSetupSource
 		m.isMultiplayer = true;
 		m.numPlayers = 2;
 		levels.push_back(m);
+		m.name = "maps/wide/wide.map"; // after the other: the default map stays the first
+		m.displayName = u"Wide Valley";
+		m.numPlayers = 4;
+		levels.push_back(m);
+		m.name = "maps/wider/wider.map";
+		m.displayName = u"Wider Valley";
+		m.numPlayers = 6;
+		levels.push_back(m);
 	}
 	const std::vector<SkirmishFaction> &factions() const override { return sides; }
 	const std::vector<SkirmishColor> &colors() const override { return palette; }
@@ -322,6 +330,44 @@ std::string view(int own = 0, int seq = 1)
 	out << "]}";
 	return out.str();
 }
+std::string viewOn(const std::string &map, int seq)
+{
+	std::string out = view(0, seq);
+	const std::string known = "maps/known/known.map";
+	out.replace(out.find(known), known.size(), map);
+	return out;
+}
+// the lobby's slot requests, "<slot><state> " each; every one is answered with an unchanged room. `expected`: how many are waited for, then none may follow
+std::string slotRequests(OnlineFx &f, int expected)
+{
+	const std::string map = f.client.gameInfo().mapName;
+	std::string out;
+	int seq = 10, idle = 0;
+	for (int i = 0; i < 64 && idle < 4; ++i)
+	{
+		f.client.update(100);
+		const auto sent = f.client.takeRequests();
+		idle = sent.empty() ? idle + 1 : 0;
+		for (const auto &r : sent)
+		{
+			if (r.path != "/v1/games/0000000000000001/slot")
+			{
+				f.client.deliver(r.id, 200, "{\"v\":1,\"game\":" + viewOn(map, seq) + "}", "");
+				continue;
+			}
+			const auto value = [&](const std::string &key) {
+				const std::size_t at = r.body.find("\"" + key + "\":") + key.size() + 3;
+				std::string v = r.body.substr(at, r.body.find_first_of(",}", at) - at);
+				v.erase(std::remove(v.begin(), v.end(), '"'), v.end());
+				return v;
+			};
+			out += value("slot") + value("state") + " ";
+			f.client.deliver(r.id, 200, "{\"v\":1,\"game\":" + viewOn(map, seq) + "}", "");
+		}
+	}
+	CHECK(std::count(out.begin(), out.end(), ' ') == expected);
+	return out;
+}
 } // namespace
 
 TEST_CASE("coverage1: page lifecycle refuses an unavailable page repeatedly without changing resume state")
@@ -552,6 +598,10 @@ TEST_CASE("coverage1: a challenge room stays the two players' own when its host 
 	f.tick();
 	REQUIRE(f.screen->openPlayState() == 6);
 	CHECK(f.screen->lobbyPlayerLimit() == 2);
+	// another map with more starts: every slot but the two players' is closed
+	f.screen->chooseMap("maps/wide/wide.map");
+	f.answer("/v1/games/0000000000000001/setup", "{\"v\":1,\"game\":" + viewOn("maps/wide/wide.map", 2) + "}", "POST");
+	CHECK(slotRequests(f, 6) == "2closed 3closed 4closed 5closed 6closed 7closed ");
 
 	OnlineFx other;
 	other.signIn();
@@ -565,6 +615,43 @@ TEST_CASE("coverage1: a challenge room stays the two players' own when its host 
 	REQUIRE(other.screen->openPlayState() == 6);
 	REQUIRE(other.client.privateRoom());
 	CHECK(other.screen->lobbyPlayerLimit() == MAX_SLOTS);
+}
+
+TEST_CASE("coverage1: an online room's slots follow its map once the lobby has taken it, and stay as they are when it refuses the map")
+{
+	OnlineFx f;
+	f.signIn();
+	f.page("OnlineOpenPlay");
+	f.command("AptOnline::OnOpenCreateDialog");
+	f.command("AptOnline::CustomMatch::CreateGame");
+	f.tick();
+	f.answer("/v1/games", "{\"v\":1,\"game\":" + view() + "}", "POST"); // every slot open
+	REQUIRE(f.screen->openPlayState() == 6);
+	const std::string setup = "/v1/games/0000000000000001/setup";
+
+	// refused (the lobby: a player or a computer beyond the new map's starts): no slot of the room is touched
+	f.screen->chooseMap("maps/wide/wide.map");
+	f.answer(setup, R"({"v":1,"error":{"code":"capacity","message":"free it first"}})", "POST", 409);
+	CHECK(slotRequests(f, 0).empty());
+	CHECK(f.client.gameInfo().slots[7].state == SLOT_OPEN);
+
+	// two maps before the first answer: the slots are the second one's
+	f.screen->chooseMap("maps/wider/wider.map");
+	const auto first = f.next(setup, "POST");
+	REQUIRE(first.id);
+	f.screen->chooseMap("maps/wide/wide.map");
+	f.client.deliver(first.id, 200, "{\"v\":1,\"game\":" + viewOn("maps/wider/wider.map", 2) + "}", "");
+	f.tick();
+	const auto second = f.next(setup, "POST"); // no slot in between
+	REQUIRE(second.id);
+	CHECK(second.body.find("maps/wide/wide.map") != std::string::npos);
+	f.client.deliver(second.id, 200, "{\"v\":1,\"game\":" + viewOn("maps/wide/wide.map", 3) + "}", "");
+	f.tick();
+	CHECK(slotRequests(f, 4) == "4closed 5closed 6closed 7closed ");
+
+	// the row that is selected already changes nothing
+	f.screen->chooseMap("maps/wide/wide.map");
+	CHECK(slotRequests(f, 0).empty());
 }
 
 TEST_CASE("coverage1: watch and rejoin refuse malformed START and return to the list")
