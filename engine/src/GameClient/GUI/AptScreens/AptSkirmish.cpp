@@ -3197,11 +3197,22 @@ void AptSkirmish::onMapListSelected(int row)
 		windows().note("map-list-row-without-data", "row " + std::to_string(row));
 		return;
 	}
-	const std::string key = m_mapKeys[(std::size_t)row];
+	chooseMap(m_mapKeys[(std::size_t)row]);
+}
+
+void AptSkirmish::chooseMap(const std::string &key)
+{
+	const std::string before = m_setup->info().mapName;
 	if (!m_setup->setMap(key))
 	{
 		windows().note("map-unknown", key);
 		return;
+	}
+	// RW 0x847BC4 / 0x9AA3D3: the host's slots follow the map's starts. The list reports a row that was selected already too (a key at its end): the slots
+	// the host closed on this map stay closed then
+	if (m_setup->network() && m_setup->info().mapName != before)
+	{
+		fitSlotsToMap();
 	}
 	refreshAll();
 	updateMapPreview();
@@ -3210,6 +3221,11 @@ void AptSkirmish::onMapListSelected(int row)
 		keepGame(); // community PR #36, BFME1 data only: the chosen map is remembered at once (docs/BFME1.md)
 	}
 	lobbyChanged();
+}
+
+void AptSkirmish::fitSlotsToMap()
+{
+	m_setup->adjustSlotsForMap();
 }
 
 void AptSkirmish::applyScenarioLimits()

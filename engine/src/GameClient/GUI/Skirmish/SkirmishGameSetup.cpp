@@ -255,6 +255,41 @@ bool SkirmishGameSetup::setMap(const std::string &mapName)
 	return true;
 }
 
+void SkirmishGameSetup::adjustSlotsForMap(SkirmishGameInfo &info, int maxPlayers) const
+{
+	const MapCacheEntry *md = findMap(info.mapName);
+	if (!md)
+	{
+		return;
+	}
+	const int players = std::min(md->numPlayers, maxPlayers);
+	int used = 0, humans = 0;
+	for (const SkirmishGameSlot &s : info.slots)
+	{
+		used += s.isOccupied() ? 1 : 0;
+		humans += s.isHuman() ? 1 : 0;
+	}
+	for (SkirmishGameSlot &s : info.slots)
+	{
+		if (s.isOccupied())
+		{
+			continue;
+		}
+		bool open = players > used;
+		if (open && info.warOfTheRing())
+		{
+			open = humans < 2;
+			humans += open ? 1 : 0; // RW 0x801815: the humans are counted here, not the slots in use
+		}
+		else if (open)
+		{
+			++used;
+		}
+		s = SkirmishGameSlot(); // no name or answers in it: the players' copies of the options carry none for such a slot
+		s.state = open ? SLOT_OPEN : SLOT_CLOSED;
+	}
+}
+
 void SkirmishGameSetup::setPlayerName(const std::u16string &name)
 {
 	m_info.slots[0].name = name;
