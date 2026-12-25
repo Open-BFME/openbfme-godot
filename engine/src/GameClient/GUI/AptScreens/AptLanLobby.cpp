@@ -511,6 +511,7 @@ void AptLanLobby::pumpLan()
 			break;
 		case LANAPI::Event::PlayerList:
 		case LANAPI::Event::NameChange:
+			pruneDeadGadgets(); // the list goes with its tab, before this update
 			refreshChatPlayers();
 			break;
 		case LANAPI::Event::GameCreate:
@@ -1001,6 +1002,7 @@ WindowMsgHandledType AptLanLobby::gadgetMessage(GameWindow *from, std::uint32_t 
 		if (m_lan)
 		{
 			m_lan->requestSetName(GadgetTextEntryGetText(m_nameEntry));
+			pruneDeadGadgets();
 			refreshChatPlayers(); // the lobby's list has this player's own name too
 		}
 		return MSG_HANDLED;

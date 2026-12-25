@@ -1012,6 +1012,7 @@ void LANAPI::leaveToLobby()
 	resetPlatforms();
 	m_pending = ACT_NONE;
 	m_starting = false;
+	m_lastResend = 0; // announced at the next update: the lobby's players forgot this one while it was in the game, and take a chat line of a player they know only
 }
 
 void LANAPI::resetPlatforms()

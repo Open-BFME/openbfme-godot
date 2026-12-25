@@ -770,6 +770,15 @@ TEST_CASE("mp2 lan: chat outside a game reaches the lobby's players once, not a 
 	CHECK(chats(0) == hostLines + 1); // its own
 	CHECK(chats(1) == aliceLines + 1); // its own
 	CHECK(lan.last(2, LANAPI::Event::Chat)->text == u"still here");
+	// the host comes back after the lobby forgot it: it is announced at once, so its first line is taken
+	lan.run(45);
+	REQUIRE(alice.lobbyPlayers().size() == 1);
+	host.requestGameLeave();
+	lan.run(2);
+	CHECK(alice.lobbyPlayers().size() == 2);
+	host.requestChat(u"back again");
+	lan.run(2);
+	CHECK(lan.last(1, LANAPI::Event::Chat)->text == u"back again");
 	// a line of someone the lobby has not heard of
 	UDP stranger;
 	std::string error;

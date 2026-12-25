@@ -296,6 +296,20 @@ TEST_CASE("mp2 retail: LanLobby.apt hosts and joins a LAN game: the list, Join, 
 	}
 	controller.setControllerSections(false);
 
+	// the host takes another map than the one both screens began with
+	const std::string openingMap = *host.wm->aptText("APT:CurrentMapName"), openingKey = hs->setup()->info().mapName;
+	REQUIRE(hs->mapListWindow());
+	for (size_t row = 0; row < hs->mapListKeys().size(); ++row)
+	{
+		const MapCacheEntry *m = hs->setup()->findMap(hs->mapListKeys()[row]);
+		if (m && m->name != openingKey && m->numPlayers == hs->setup()->findMap(openingKey)->numPlayers)
+		{
+			GadgetListBoxSetSelected(hs->mapListWindow(), (int)row);
+			break;
+		}
+	}
+	REQUIRE(hs->setup()->info().mapName != openingKey);
+
 	// the joiner's list shows it (columns GameName, Players, Map, Ping, Status)
 	REQUIRE(run([&] { return js->gameRows().size() == 1; }));
 	CHECK(js->gameRows()[0].rfind("Host|1/8|", 0) == 0);
@@ -310,6 +324,7 @@ TEST_CASE("mp2 retail: LanLobby.apt hosts and joins a LAN game: the list, Join, 
 	// the selected game's map; with the selection gone, none (RW 0x8474D9)
 	const std::string hostedMap = *host.wm->aptText("APT:CurrentMapName");
 	CHECK(!hostedMap.empty());
+	CHECK(hostedMap != openingMap);
 	CHECK(run([&] { return shownMap() == hostedMap; }, 10));
 	GadgetListBoxSetSelected(js->gamesList(), -1);
 	CHECK(run([&] { return shownMap().empty(); }, 10));
