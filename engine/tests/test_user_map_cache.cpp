@@ -232,10 +232,12 @@ TEST_CASE("user maps: the map cache adds the folder's maps, keeps a cached block
 	REQUIRE(maps.size() == 3);
 	CHECK(maps[0].name == "maps/a/a.map");
 	CHECK_FALSE(maps[0].isUserMap);
-	CHECK(maps[1].name == fordKey); // the cached block stands
+	CHECK(maps[1].name == fordKey); // the cached block names it
 	CHECK(maps[1].displayName == u"$Cached:Ford");
 	CHECK(maps[1].fileCRC == UserMapCache::fileCRC(ford.data(), ford.size())); // OpenBFME: always the files' own (contentCRC)
 	CHECK(maps[1].isUserMap);
+	REQUIRE(maps[1].startPositions.size() == 2); // the block has none: the map file's
+	CHECK(maps[1].startPositions.at(2).x == 2.0f);
 	CHECK(maps[2].name == hillKey); // read again from its file
 	CHECK(maps[2].displayName == u"hill.map");
 	CHECK(maps[2].numPlayers == 3);
@@ -261,6 +263,106 @@ TEST_CASE("user maps: the map cache adds the folder's maps, keeps a cached block
 	CHECK(report.rebuilt == 2);
 	REQUIRE(report.problems.size() == 3);
 	CHECK(report.problems[0].rfind(UserMapCache::cacheFile(folder) + ": MapCache.ini line 1: ", 0) == 0);
+}
+
+TEST_CASE("user maps: a stale MapCache.ini block does not change what a game goes by: the start spots and players are the map file's")
+{
+	TempFolder tmp;
+	const maptest::Bytes hill = mapBytes({ { "Player_1_Start", { 1, 1, 0 } }, { "Player_2_Start", { 2, 2, 0 } }, { "Player_3_Start", { 3, 3, 0 } } }, "");
+	writeFile(tmp.path / "Hill" / "Hill.map", hill);
+	Win32BIGFileSystem fs;
+	fs.setLocalFolder(tmp.folder());
+	const std::string key = "userdata/maps/hill/hill.map";
+	std::vector<MapCacheEntry> own, other;
+	UserMapCache::Report report;
+	UserMapCache::scan(fs, tmp.folder(), {}, own, report);
+	REQUIRE(own.size() == 1);
+	MapCacheEntry stale;
+	stale.name = key;
+	stale.fileSize = (std::uint32_t)hill.size();
+	stale.fileCRC = 7;
+	stale.numPlayers = 2;
+	stale.isMultiplayer = false;
+	stale.startPositions[1] = { 9, 9, 0 };
+	stale.startPositions[2] = { 8, 8, 0 };
+	stale.displayName = u"Old hill";
+	report = UserMapCache::Report();
+	UserMapCache::scan(fs, tmp.folder(), { stale }, other, report);
+	REQUIRE(other.size() == 1);
+	CHECK(report.cached == 1);
+	CHECK(other[0].displayName == u"Old hill");
+	CHECK(other[0].fileCRC == own[0].fileCRC);
+	CHECK(other[0].numPlayers == 3);
+	CHECK(other[0].isMultiplayer);
+	REQUIRE(other[0].startPositions.size() == 3);
+	for (int i = 1; i <= 3; ++i)
+	{
+		CAPTURE(i);
+		CHECK(other[0].startPositions.at(i).x == own[0].startPositions.at(i).x);
+		CHECK(other[0].startPositions.at(i).y == own[0].startPositions.at(i).y);
+	}
+}
+
+TEST_CASE("user maps: a map whose files changed after the list was read is not the one the list names")
+{
+	TempFolder tmp;
+	writeFile(tmp.path / "Ford" / "Ford.map", mapBytes({ { "Player_1_Start", { 1, 1, 0 } }, { "Player_2_Start", { 2, 2, 0 } } }, ""));
+	writeFile(tmp.path / "Ford" / "map.ini", bytesOf("; one\n"));
+	Win32BIGFileSystem fs;
+	fs.setLocalFolder(tmp.folder());
+	std::vector<MapCacheEntry> maps;
+	UserMapCache::Report report;
+	UserMapCache::scan(fs, tmp.folder(), {}, maps, report);
+	REQUIRE(maps.size() == 1);
+	const std::string name = maps[0].name;
+	const std::uint32_t crc = maps[0].fileCRC, size = maps[0].fileSize;
+	std::string error;
+	CHECK(UserMapCache::hasUserMap(fs, maps, name, crc, size));
+	CHECK_MESSAGE(UserMapCache::sameFiles(fs, name, crc, size, &error), error);
+	CHECK_FALSE(UserMapCache::hasUserMap(fs, maps, name, crc + 1, size));
+	CHECK_FALSE(UserMapCache::sameFiles(fs, name, crc, size + 1, &error));
+	writeFile(tmp.path / "Ford" / "map.ini", bytesOf("; two\n"));
+	CHECK_FALSE(UserMapCache::hasUserMap(fs, maps, name, crc, size));
+	CHECK_FALSE(UserMapCache::sameFiles(fs, name, crc, size, &error));
+	CHECK(error == "the files of the user map '" + name + "' on this disk are not the ones this game was made with");
+	writeFile(tmp.path / "Ford" / "map.ini", bytesOf("; one\n"));
+	CHECK(UserMapCache::hasUserMap(fs, maps, name, crc, size));
+	stdfs::remove_all(tmp.path / "Ford");
+	CHECK_FALSE(UserMapCache::hasUserMap(fs, maps, name, crc, size));
+}
+
+// where the disk tells upper from lower case (Linux) two maps, or two files beside a map, may have one name for the game
+TEST_CASE("user maps: names that differ in case only are a problem, not a map whose files are a matter of chance")
+{
+	TempFolder tmp;
+	const maptest::Bytes first = mapBytes({ { "Player_1_Start", { 1, 1, 0 } }, { "Player_2_Start", { 2, 2, 0 } } }, "");
+	const maptest::Bytes second = mapBytes({ { "Player_1_Start", { 1, 1, 0 } } }, "");
+	writeFile(tmp.path / "Foo" / "Foo.map", first);
+	writeFile(tmp.path / "foo" / "foo.map", second);
+	writeFile(tmp.path / "Bar" / "Bar.map", first);
+	writeFile(tmp.path / "Bar" / "map.ini", bytesOf("a"));
+	writeFile(tmp.path / "Bar" / "Map.ini", bytesOf("b"));
+	int entries = 0;
+	for (const auto &e : stdfs::directory_iterator(tmp.path))
+	{
+		entries += e.is_directory() ? 1 : 0;
+	}
+	if (entries != 3)
+	{
+		MESSAGE("this disk does not tell upper from lower case");
+		return;
+	}
+	Win32BIGFileSystem fs;
+	fs.setLocalFolder(tmp.folder());
+	std::vector<MapCacheEntry> maps;
+	UserMapCache::Report report;
+	UserMapCache::scan(fs, tmp.folder(), {}, maps, report);
+	REQUIRE(maps.size() == 1);
+	CHECK(maps[0].name == "userdata/maps/foo/foo.map");
+	CHECK(maps[0].numPlayers == 1); // the file the name opens
+	REQUIRE(report.problems.size() == 2);
+	CHECK(report.problems[0].find("differ in case only") != std::string::npos);
+	CHECK(report.problems[1].find("differ in case only") != std::string::npos);
 }
 
 TEST_CASE("user maps: the skirmish and multiplayer list shows a multiplayer user map with the official ones, not a one-player one")

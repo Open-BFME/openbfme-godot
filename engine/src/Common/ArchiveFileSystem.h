@@ -139,6 +139,8 @@ public:
 	// S-5160). Retail's -mod precedence (RW 0xDEC490, lane MOD-1) asks the local files first; this step comes after the archives only.
 	void setLocalFolder(const std::string &folder);
 	const std::string &localFolder() const { return m_localFolder; }
+	// the file on disk for `filename` under the local folder ("" when there is none), whatever the archives hold
+	std::string findLocalFile(const std::string &filename) const;
 	// The portable name of the local folder: "UserData\\Maps\\" (retail's string, RW 0xC1A240, BFME2 0xC03EA8), as a map cache name spells it. A path
 	// under it is the local folder's file: GameState::portableMapPathToRealMapPath (RW 0x6DDB0B, BFME2 0x6DC9F7), which retail's callers apply first.
 	static constexpr const char *kPortableLocalFolder = "userdata/maps/";
@@ -188,9 +190,6 @@ protected:
 	ArchivedDirectoryInfo m_rootDirectory;
 
 private:
-	// the file on disk for `filename` under the local folder ("" when there is none)
-	std::string findLocalFile(const std::string &filename) const;
-
 	std::string m_localFolder;
 	bool m_preferLocalFiles = false; // RW 0xDEC490
 	std::set<std::string> *m_readTrace = nullptr; // lane PROFILE-3: setReadTrace

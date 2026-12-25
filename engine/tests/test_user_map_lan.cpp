@@ -191,10 +191,11 @@ std::string field(const std::string &report, const std::string &key)
 
 TEST_CASE("user map lan: every player answers for the host's user map; the start waits until all have the same files")
 {
-	Maps alices{ { { kUserMap, 0x1234u, 100u } } };
+	Maps hosts{ { { kUserMap, 0x1234u, 100u } } };
+	Maps alices = hosts;
 	Maps bobs{ { { kUserMap, 0x9999u, 100u } } }; // the same name, other files
 	Lobby lobby;
-	LANAPI &host = lobby.add(u"Host", nullptr);
+	LANAPI &host = lobby.add(u"Host", &hosts);
 	LANAPI &alice = lobby.add(u"Alice", &alices);
 	LANAPI &bob = lobby.add(u"Bob", &bobs);
 	host.requestGameCreate(gameOn(kUserMap, 0x1234u, 100u));
@@ -244,6 +245,58 @@ TEST_CASE("user map lan: every player answers for the host's user map; the start
 		CAPTURE(s);
 		CHECK(bob.start().game.game.slots[s].hasMap);
 	}
+	CHECK(host.errors().empty());
+	CHECK(alice.errors().empty());
+	CHECK(bob.errors().empty());
+}
+
+TEST_CASE("user map lan: files that changed after a player's yes, the host's or a guest's, start no game")
+{
+	Maps hosts{ { { kUserMap, 0x1234u, 100u } } };
+	Maps alices = hosts, bobs = hosts;
+	Lobby lobby;
+	LANAPI &host = lobby.add(u"Host", &hosts);
+	LANAPI &alice = lobby.add(u"Alice", &alices);
+	LANAPI &bob = lobby.add(u"Bob", &bobs);
+	host.requestGameCreate(gameOn(kUserMap, 0x1234u, 100u));
+	lobby.join(alice);
+	lobby.join(bob);
+	alice.requestAccept(true);
+	bob.requestAccept(true);
+	lobby.run(20);
+	REQUIRE(host.currentGame()->accepted[1]);
+	REQUIRE(host.currentGame()->accepted[2]);
+	REQUIRE(host.currentGame()->info.slots[1].hasMap);
+	REQUIRE(host.currentGame()->info.slots[2].hasMap);
+
+	// the host's own files
+	hosts.maps[0].crc = 1;
+	std::string reason;
+	CHECK_FALSE(host.hostStartGame(&reason));
+	CHECK(reason == std::string("this player's files of the map ") + kUserMap + " changed since the map was chosen");
+	hosts.maps[0].crc = 0x1234u;
+
+	// both guests' (a guest whose files still stand would start: its yes is not taken back)
+	alices.maps[0].crc = bobs.maps[0].crc = 1;
+	REQUIRE_MESSAGE(host.hostStartGame(&reason), reason); // the host goes by the yes it has
+	lobby.run(10);
+	CHECK_FALSE(host.started());
+	CHECK_FALSE(alice.started());
+	CHECK_FALSE(bob.started());
+	CHECK_FALSE(host.currentGame()->inProgress); // called off, not waiting for them
+	CHECK_FALSE(host.currentGame()->info.slots[1].hasMap);
+	CHECK_FALSE(host.currentGame()->info.slots[2].hasMap);
+	CHECK(lobby.answers(0) == std::vector<std::string>{ "1 Alice yes", "2 Bob yes", "1 Alice no", "2 Bob no" });
+	CHECK_FALSE(host.hostStartGame(&reason));
+	CHECK(reason == std::string("Alice does not have the map ") + kUserMap);
+
+	alices.maps[0].crc = bobs.maps[0].crc = 0x1234u;
+	lobby.run(40);
+	REQUIRE_MESSAGE(host.hostStartGame(&reason), reason);
+	lobby.run(30);
+	CHECK(host.started());
+	CHECK(alice.started());
+	CHECK(bob.started());
 	CHECK(host.errors().empty());
 	CHECK(alice.errors().empty());
 	CHECK(bob.errors().empty());
@@ -385,6 +438,18 @@ TEST_CASE("user map lan: the online lobby carries no answers, so its other playe
 }
 
 #ifdef OPENBFME_PEER_EXE
+TEST_CASE("user map lan: the headless peer's direct --host, which asks nobody for the map, refuses a user map")
+{
+	TempFolder tmp;
+	const std::string err = (tmp.path / "err").u8string();
+	const std::string command = std::string("\"") + OPENBFME_PEER_EXE + "\" --rotwk none --bfme2 none --host 36530 --map \"" + kUserMap +
+		"\" --slot human,FactionMen,0,0 --slot human,FactionMordor,1,1 --lobby-timeout 5 2> \"" + err + "\"";
+	CHECK(processtest::runCommand(command) != 0); // tolerance: any failure code of the process
+	const std::string said = readText(tmp.path / "err");
+	INFO(said);
+	CHECK(said.find("--host does not ask the players for a user map: host it with --lan-host") != std::string::npos);
+}
+
 TEST_CASE("user map lan retail: two processes, each with its own copy of the map, find each other in the LAN lobby and play in lockstep; with another "
 		  "map.ini the host does not start")
 {

@@ -884,6 +884,14 @@ bool LANAPI::hostStartGame(std::string *reason)
 			return false;
 		}
 	}
+	if (isUserMapGame(m_current.info) && !haveUserMap(m_current.info))
+	{
+		if (reason)
+		{
+			*reason = "this player's files of the map " + m_current.info.mapName + " changed since the map was chosen";
+		}
+		return false;
+	}
 	for (int s = 1; s < MAX_SLOTS; ++s)
 	{
 		if (m_current.info.slots[s].isHuman() && !m_current.info.slots[s].hasMap)
@@ -1052,10 +1060,14 @@ void LANAPI::mapAvailabilityEvent(int slot, bool has)
 
 // ZH LANAPI::RequestHasMap: the player's answer to the host. ZH names the map by the CRC of its portable name; this one by name, CRC and size, so that an
 // answer for the map (or the version of its files) chosen before is not taken for the current one
-void LANAPI::sendMapAvailability()
+bool LANAPI::haveUserMap(const SkirmishGameInfo &info) const
 {
-	const SkirmishGameInfo &info = m_current.info;
-	const bool has = m_options.hasUserMap && m_options.hasUserMap(info.mapName, info.mapCRC, info.mapSize);
+	return m_options.hasUserMap && m_options.hasUserMap(info.mapName, info.mapCRC, info.mapSize);
+}
+
+void LANAPI::sendMapAvailability(const SkirmishGameInfo &info)
+{
+	const bool has = haveUserMap(info);
 	std::vector<std::uint8_t> h = header(LANMessageType::MAP_AVAILABILITY);
 	NetByteWriter w;
 	w.str(info.mapName);
@@ -1089,6 +1101,13 @@ bool LANAPI::handleMapAvailability(NetByteReader &r, const NetAddress &from)
 	const bool changed = info.slots[(size_t)s].hasMap != has;
 	m_current.info.slots[(size_t)s].hasMap = has;
 	mapAvailabilityEvent(s, has);
+	if (!has && m_starting)
+	{
+		// the answer to GAME_START (handleGameStart): the map's files changed after the player's yes. Nobody starts
+		note("the start is called off: slot " + std::to_string(s) + " does not have the map any more");
+		m_starting = false;
+		m_current.inProgress = false;
+	}
 	if (changed)
 	{
 		broadcastOptions();
@@ -1935,7 +1954,7 @@ bool LANAPI::handleGameOptions(NetByteReader &r, const NetAddress &from, std::ui
 	}
 	if (isUserMapGame(m_current.info))
 	{
-		sendMapAvailability(); // issue #627: likewise
+		sendMapAvailability(m_current.info); // issue #627: likewise
 	}
 	return true;
 }
@@ -2042,6 +2061,13 @@ bool LANAPI::handleGameStart(NetByteReader &r, const NetAddress &from)
 	}
 	if (!m_inGame || m_host || !(from == m_current.lobby[0]) || slot != m_localSlot)
 	{
+		return true;
+	}
+	if (!m_started && isUserMapGame(s.game.game) && !haveUserMap(s.game.game))
+	{
+		// issue #627: the yes the host went by may be old (the files edited since, or a late datagram): no answer to the start, but a no for the map
+		note("the game start is refused: this player does not have the user map " + s.game.game.mapName + " with the host's files");
+		sendMapAvailability(s.game.game);
 		return true;
 	}
 	std::vector<std::uint8_t> ack = header(LANMessageType::GAME_START_ACK);

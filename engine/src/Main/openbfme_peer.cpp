@@ -529,6 +529,11 @@ bool parseArgs(int argc, char **argv, Args &a, std::string &error)
 		error = "a LANAPI host or join cannot be combined with --host, --join, or --online-start";
 		return false;
 	}
+	if (a.hostPort != -1 && a.map.rfind(ArchiveFileSystem::kPortableLocalFolder, 0) == 0)
+	{
+		error = "--host does not ask the players for a user map: host it with --lan-host"; // issue #627
+		return false;
+	}
 	if (a.lanPumpGiven && !a.lanHost && !a.lanJoin)
 	{
 		error = "--lan-pump-ms requires --lan-host or --lan-join";
@@ -856,7 +861,7 @@ bool configureLANOptions(const Args &a, const World &w, LANAPI::Options &lo, std
 	}
 	lo.playerTemplateCount = w.world->setupPlayerTemplates().getPlayerTemplateCount();
 	lo.colorCount = (int)w.settings.multiplayerColors.size();
-	lo.hasUserMap = [&w](const std::string &name, std::uint32_t crc, std::uint32_t size) { return UserMapCache::hasUserMap(w.maps, name, crc, size); };
+	lo.hasUserMap = [&w](const std::string &name, std::uint32_t crc, std::uint32_t size) { return UserMapCache::hasUserMap(*w.fs, w.maps, name, crc, size); };
 	lo.validateCreateAHero = [&w](const CreateAHeroHero &h, std::string *why) { return w.world->createAHeroSystem().validateHero(h, w.world->commands(), why); };
 	if (a.lanPortBase != -1 && (a.lanPortBase < 1 || a.lanPortBase > 65528))
 	{
@@ -2380,6 +2385,7 @@ static int peerMain(int argc, char **argv)
 		std::fflush(stdout);
 		lan->requestGameCreate(m.game);
 		std::vector<bool> optionsApplied((size_t)MAX_SLOTS, false);
+		std::vector<bool> withoutMap((size_t)MAX_SLOTS, false); // issue #627: who answered no for the user map (who has not answered yet is waited for)
 		bool startRequested = false;
 		while (!lan->started())
 		{
@@ -2387,8 +2393,16 @@ static int peerMain(int argc, char **argv)
 			lan->update(now);
 			for (const LANAPI::Event &e : lan->takeEvents())
 			{
-				if (e.kind == LANAPI::Event::PlayerJoin)
+				if (e.kind == LANAPI::Event::MapAvailability && e.slot >= 0 && e.slot < MAX_SLOTS)
 				{
+					withoutMap[(size_t)e.slot] = !e.flag;
+				}
+				else if (e.kind == LANAPI::Event::PlayerJoin)
+				{
+					if (e.slot >= 0 && e.slot < MAX_SLOTS)
+					{
+						withoutMap[(size_t)e.slot] = false;
+					}
 					const LANGame *current = lan->currentGame();
 					const std::string endpoint = current && e.slot >= 0 && e.slot < MAX_SLOTS ? current->lobby[(size_t)e.slot].text() : "unknown";
 					std::printf("LAN_PLAYER_JOIN slot=%d endpoint=%s\n", e.slot, endpoint.c_str());
@@ -2430,7 +2444,7 @@ static int peerMain(int argc, char **argv)
 					if (current->info.slots[s].isHuman())
 					{
 						++humans;
-						if (s > 0 && !current->accepted[(size_t)s])
+						if (s > 0 && (!current->accepted[(size_t)s] || (!current->info.slots[s].hasMap && !withoutMap[(size_t)s])))
 						{
 							accepted = false;
 						}

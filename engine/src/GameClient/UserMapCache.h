@@ -30,8 +30,9 @@
 //     WorldInfo mapName gets "$" + that label, which SkirmishGameSetup::mapBaseDisplayName looks up in the map's map.str; without one it gets the
 //     file's name, "<name>.map", as ZH shows it. The " (N)" ZH adds to the name is added by SkirmishGameSetup::mapDisplayName;
 //   * the CRC is ZH's CRC::computeCRC (crc = rotl32(crc, 1) + byte); RotWK's map CRC is not checked.
-// OpenBFME DIFFERENCES (stop S-5160): the folder is listed on disk here (getFileListInDirectory does not list the local folder yet); a block's CRC is contentCRC, also in a kept
-// block; the MapCache.ini is
+// OpenBFME DIFFERENCES (stop S-5160): the folder is listed on disk here (getFileListInDirectory does not list the local folder yet); a block's CRC is
+// contentCRC, also in a kept block; a kept block gives the map's names only: its start spots and size are read from the map file, since the random
+// start positions go by them and another player's MapCache.ini may say something else of the same file; the MapCache.ini is
 // read, never written (ZH's writeCacheINI); a rebuilt block has no techPosition / supplyPosition (ZH reads them from the objects' KindOf
 // TECH_BUILDING / SUPPLY_SOURCE_ON_PREVIEW, which needs the object templates) and no timestamps (ZH stores them but never compares them); a map
 // that cannot be read, or is in the wrong spot, is a named problem in the report instead of a debug crash or a thrown error.
@@ -55,8 +56,8 @@ namespace UserMapCache
 struct Report
 {
 	std::string folder;
-	int cached = 0;  // blocks of the user MapCache.ini kept for a map file of the same size (ZH addMap)
-	int rebuilt = 0; // blocks read from the map file
+	int cached = 0;  // maps named by a block of the user MapCache.ini for a map file of the same size (ZH addMap)
+	int rebuilt = 0; // maps without such a block
 	std::vector<std::string> problems;
 };
 
@@ -64,8 +65,10 @@ struct Report
 std::uint32_t fileCRC(const std::uint8_t *bytes, std::size_t size, std::uint32_t crc = 0);
 
 // The CRC a user map's block carries: fileCRC over the map file, then over each other file of its folder a game reads (.ini, .inc, .lua, .xml), in name
-// order. OpenBFME's own: ZH's covers the map file alone, but a changed map.ini changes the game as much, and no archive digest counts these files.
-// False + *error when the folder or one of those files cannot be read: a CRC without it would pass a map whose files differ.
+// order, then over each file of the user maps folder that those .ini files #include from anywhere else (TextFile, as the game expands them). OpenBFME's
+// own: ZH's covers the map file alone, but a changed map.ini changes the game as much, and no archive digest counts these files.
+// False + *error when the folder or one of those files cannot be read, or two of them differ in case only: a CRC without it would pass a map whose
+// files differ.
 bool contentCRC(ArchiveFileSystem &fs, const std::string &mapPath, const std::vector<std::uint8_t> &mapBytes, std::uint32_t &out, std::string *error);
 
 // A game started here without a lobby (a script's, map size and CRC 0): on a user map its setup gets those of `maps`, so that its replay and save state
@@ -79,9 +82,13 @@ std::string keyOf(const std::string &path);
 // the folder included.
 std::string portableKeyOf(const std::string &folder, const std::string &path);
 
-// Whether `maps` (the skirmish list's) has the user map of that name with the same files: size and contentCRC (ZH GameInfo::setMapCRC's look into the map
-// cache; the answer to the host of a network game, LANAPI::Options::hasUserMap).
-bool hasUserMap(const std::vector<MapCacheEntry> &maps, const std::string &name, std::uint32_t crc, std::uint32_t size);
+// Whether the user map `name` (portable) has the files of that size and contentCRC on disk now: the map list is read once, the files may change after it.
+// False + *error with the reason otherwise.
+bool sameFiles(ArchiveFileSystem &fs, const std::string &name, std::uint32_t crc, std::uint32_t size, std::string *error);
+
+// Whether `maps` (the skirmish list's) has the user map of that name with the same files, and they are still on disk (sameFiles): ZH
+// GameInfo::setMapCRC's look into the map cache; the answer to the host of a network game, LANAPI::Options::hasUserMap.
+bool hasUserMap(ArchiveFileSystem &fs, const std::vector<MapCacheEntry> &maps, const std::string &name, std::uint32_t crc, std::uint32_t size);
 
 // The map files of a user maps folder on disk, <...>\<name>\<name>.map at any depth (ZH loadUserMaps), as "<folder>/<relative path>" in name order.
 // A ".map" file in any other spot goes to *misplaced. False + *error when the folder cannot be listed (a missing folder lists nothing).

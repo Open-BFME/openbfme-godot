@@ -9,6 +9,7 @@
 #include "Common/PathIO.h"
 #include "GameClient/MapUtil.h"
 #include "GameNetwork/GameInfo.h"
+#include "Libraries/file/TextFile.h"
 
 #include <algorithm>
 #include <cctype>
@@ -48,7 +49,8 @@ std::uint32_t fileCRC(const std::uint8_t *bytes, std::size_t size, std::uint32_t
 bool contentCRC(ArchiveFileSystem &fs, const std::string &mapPath, const std::vector<std::uint8_t> &mapBytes, std::uint32_t &out, std::string *error)
 {
 	std::uint32_t crc = fileCRC(mapBytes.data(), mapBytes.size());
-	const stdfs::path folder = PathIO::native(mapPath).parent_path();
+	const std::string onDisk = fs.findLocalFile(mapPath); // the map may be named by its portable path
+	const stdfs::path folder = PathIO::native(onDisk.empty() ? mapPath : onDisk).parent_path();
 	std::vector<std::string> names;
 	std::error_code ec;
 	for (stdfs::directory_iterator it(folder, ec), last; !ec && it != last; it.increment(ec))
@@ -70,8 +72,20 @@ bool contentCRC(ArchiveFileSystem &fs, const std::string &mapPath, const std::ve
 	}
 	std::sort(names.begin(), names.end(), [](const std::string &a, const std::string &b) { return keyOf(a) < keyOf(b); });
 	const std::string base = mapPath.substr(0, mapPath.find_last_of("/\\") + 1);
-	for (const std::string &name : names)
+	const std::string portable = portableKeyOf(fs.localFolder(), mapPath); // the same on every machine
+	const std::string portableBase = portable.substr(0, portable.rfind('/') + 1);
+	std::map<std::string, std::vector<std::uint8_t>> included; // by portable name
+	for (std::size_t i = 0; i < names.size(); ++i)
 	{
+		const std::string &name = names[i];
+		if (i > 0 && keyOf(names[i - 1]) == keyOf(name))
+		{
+			if (error)
+			{
+				*error = names[i - 1] + " and " + name + " beside the map differ in case only";
+			}
+			return false;
+		}
 		std::vector<std::uint8_t> bytes;
 		std::string readError;
 		if (!fs.readFile(base + name, bytes, &readError))
@@ -84,6 +98,31 @@ bool contentCRC(ArchiveFileSystem &fs, const std::string &mapPath, const std::ve
 		}
 		const std::string key = keyOf(name);
 		crc = fileCRC((const std::uint8_t *)key.data(), key.size(), crc); // a renamed file counts too
+		crc = fileCRC(bytes.data(), bytes.size(), crc);
+		if (key.size() > 4 && key.compare(key.size() - 4, 4, ".ini") == 0 && !portableBase.empty())
+		{
+			// the files its #include lines name, as the game reads them; the archives' are counted by the profile identity, the ones beside the map here
+			TextFile text;
+			std::string ignored; // an #include that cannot be read stops the game's own parse at the same place
+			text.parseBytes(portableBase + key, bytes, [&](const std::string &path, std::vector<std::uint8_t> &includeBytes, std::string *includeError) {
+				if (!fs.readFile(path, includeBytes, includeError))
+				{
+					return false;
+				}
+				const std::string includeKey = keyOf(path);
+				const bool beside = includeKey.compare(0, portableBase.size(), portableBase) == 0 &&
+					std::any_of(names.begin(), names.end(), [&](const std::string &n) { return keyOf(n) == includeKey.substr(portableBase.size()); });
+				if (!beside && fs.getArchiveFilenameForFile(path).empty() && !fs.findLocalFile(path).empty())
+				{
+					included[includeKey] = includeBytes;
+				}
+				return true;
+			}, &ignored);
+		}
+	}
+	for (const auto &[key, bytes] : included)
+	{
+		crc = fileCRC((const std::uint8_t *)key.data(), key.size(), crc);
 		crc = fileCRC(bytes.data(), bytes.size(), crc);
 	}
 	out = crc;
@@ -273,9 +312,29 @@ std::string cacheFile(const std::string &folder)
 	return folder + "\\MapCache.ini";
 }
 
-bool hasUserMap(const std::vector<MapCacheEntry> &maps, const std::string &name, std::uint32_t crc, std::uint32_t size)
+bool sameFiles(ArchiveFileSystem &fs, const std::string &name, std::uint32_t crc, std::uint32_t size, std::string *error)
 {
-	return std::any_of(maps.begin(), maps.end(), [&](const MapCacheEntry &m) { return m.isUserMap && m.name == name && m.fileCRC == crc && m.fileSize == size; });
+	std::vector<std::uint8_t> bytes;
+	std::uint32_t now = 0;
+	if (!fs.readFile(name, bytes, error) || !contentCRC(fs, name, bytes, now, error))
+	{
+		return false;
+	}
+	if (now == crc && (std::uint32_t)bytes.size() == size)
+	{
+		return true;
+	}
+	if (error)
+	{
+		*error = "the files of the user map '" + name + "' on this disk are not the ones this game was made with";
+	}
+	return false;
+}
+
+bool hasUserMap(ArchiveFileSystem &fs, const std::vector<MapCacheEntry> &maps, const std::string &name, std::uint32_t crc, std::uint32_t size)
+{
+	return std::any_of(maps.begin(), maps.end(), [&](const MapCacheEntry &m) { return m.isUserMap && m.name == name && m.fileCRC == crc && m.fileSize == size; }) &&
+		sameFiles(fs, name, crc, size, nullptr);
 }
 
 void scan(ArchiveFileSystem &fs, const std::string &folder, std::vector<MapCacheEntry> cachedBlocks, std::vector<MapCacheEntry> &out, Report &report)
@@ -309,6 +368,12 @@ void scan(ArchiveFileSystem &fs, const std::string &folder, std::vector<MapCache
 	for (const std::string &path : files)
 	{
 		const std::string key = portableKeyOf(folder, path);
+		std::error_code ec;
+		if (const std::string opened = fs.findLocalFile(key); opened.empty() || !stdfs::equivalent(PathIO::native(opened), PathIO::native(path), ec))
+		{
+			report.problems.push_back(path + ": its name opens " + (opened.empty() ? std::string("no file") : opened) + " (names that differ in case only)");
+			continue;
+		}
 		std::vector<std::uint8_t> bytes;
 		if (!fs.readFile(path, bytes, &error))
 		{
@@ -322,17 +387,6 @@ void scan(ArchiveFileSystem &fs, const std::string &folder, std::vector<MapCache
 			continue;
 		}
 		const std::uint32_t mapFileCRC = fileCRC(bytes.data(), bytes.size());
-		// ZH addMap: the cached block stands when the size matches and its CRC is not 0
-		auto cached = std::find_if(blocks.begin(), blocks.end(), [&](const MapCacheEntry &e) { return e.name == key; });
-		if (cached != blocks.end() && cached->fileSize == (std::uint32_t)bytes.size() && cached->fileCRC != 0)
-		{
-			out.push_back(*cached);
-			out.back().isUserMap = true;
-			out.back().fileCRC = crc;
-			out.back().mapFileCRC = mapFileCRC;
-			++report.cached;
-			continue;
-		}
 		MapCacheEntry entry;
 		if (!entryFromMap(key, bytes, entry, &error))
 		{
@@ -342,8 +396,21 @@ void scan(ArchiveFileSystem &fs, const std::string &folder, std::vector<MapCache
 		entry.isUserMap = true;
 		entry.fileCRC = crc;
 		entry.mapFileCRC = mapFileCRC;
+		// ZH addMap: the cached block stands when the size matches and its CRC is not 0; here for what the lists show, not for what the game goes by
+		auto cached = std::find_if(blocks.begin(), blocks.end(), [&](const MapCacheEntry &e) { return e.name == key; });
+		if (cached != blocks.end() && cached->fileSize == entry.fileSize && cached->fileCRC != 0)
+		{
+			entry.displayName = cached->displayName;
+			entry.description = cached->description;
+			entry.techPositions = cached->techPositions;
+			entry.supplyPositions = cached->supplyPositions;
+			++report.cached;
+		}
+		else
+		{
+			++report.rebuilt;
+		}
 		out.push_back(std::move(entry));
-		++report.rebuilt;
 	}
 	// ZH clearUnseenMaps: a cached block whose file is gone is dropped (it is not in `out`)
 }
