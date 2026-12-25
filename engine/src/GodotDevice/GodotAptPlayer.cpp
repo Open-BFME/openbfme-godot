@@ -897,8 +897,6 @@ struct AptMenuPlayer::Impl
 	std::uint64_t renderedAptEpoch = 0;
 	std::uint64_t renderedWmEpoch = 0;
 	double carryMs = 0;
-	std::string frontMenu;
-	double entrySecondsLeft = 0.0;
 	std::uint64_t frames = 0, steps = 0, rebuilds = 0;
 	std::uint64_t stepUs = 0, listUs = 0, canvasUs = 0, submitUs = 0;
 	std::uint64_t textureLoads = 0;
@@ -1507,27 +1505,8 @@ void AptMenuPlayer::_process(double delta)
 	{
 		return;
 	}
-	double menuDelta = delta;
 	if (m->shell && m->shell->shell)
 	{
-		// Shorten the opening and return timelines of front-end menus only.
-		// Never scale gameplay, the loading screen, or the texture clocks.
-		auto &shell = *m->shell->shell;
-		const AptScreen *top = shell.inputTop();
-		const bool front = top && top->isMenu() && !dynamic_cast<const AptLoadScreen *>(top) && shell.findScreenByFilename("MainMenu.apt");
-		if (!front)
-		{
-			m->frontMenu.clear();
-			m->entrySecondsLeft = 0.0;
-		}
-		else if (m->frontMenu != top->filename())
-		{
-			m->frontMenu = top->filename();
-			m->entrySecondsLeft = 0.5;
-		}
-		const double extra = std::min(delta, m->entrySecondsLeft);
-		m->entrySecondsLeft -= extra;
-		menuDelta += extra;
 		// lane OPTS-3: the Options screen on top shows the OPENBFME button while the device offers the page
 		if (AptOptionsScreen *o = dynamic_cast<AptOptionsScreen *>(m->shell->shell->top()))
 		{
@@ -1535,7 +1514,7 @@ void AptMenuPlayer::_process(double delta)
 		}
 		m->shell->environment.openbfmeOptionsMenu = m->openbfmeAvailable; // lane OPTS-5: the next Options screen opens as the OpenBFME menu
 	}
-	tick(menuDelta);
+	tick(delta);
 	if (m->shell && m->shell->shell && m->godotMouse && !m->inputForwarded)
 	{
 		m->godotMouse->updateCursor(delta, "Arrow");
