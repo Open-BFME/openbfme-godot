@@ -1532,6 +1532,8 @@ namespace
 struct FlashHooks : ObjectClientHooks
 {
 	std::vector<std::tuple<ObjectID, int, std::uint32_t>> calls;
+	void objectCreated(Object &) override {}
+	void objectDestroyed(Object &) override {}
 	void flashDrawable(Object &obj, int count, std::uint32_t color) override { calls.emplace_back(obj.getID(), count, color); }
 };
 } // namespace
