@@ -1830,9 +1830,26 @@ TEST_CASE("retail skirmish resize: choosing a two-player map closes the bottom s
 	{
 		CHECK(info.slots[i].state == SLOT_CLOSED);
 		CHECK(selectedValue(fx.screen->slotGadget(i, "Player")) == SLOT_CLOSED);
+		CHECK(GadgetComboBoxGetText(fx.screen->slotGadget(i, "PlayerTemplate")) == u"-");
 	}
-	CHECK(choose(8));
+	REQUIRE(choose(8));
 	CHECK(info.slots[7].state == SLOT_CLOSED);
+	GameWindow *player = fx.screen->slotGadget(7, "Player");
+	GameWindow *faction = fx.screen->slotGadget(7, "PlayerTemplate");
+	REQUIRE(player);
+	REQUIRE(faction);
+	const auto entries = fx.screen->setup()->templateEntries();
+	REQUIRE(entries.size() == 8); // Random and seven playable factions
+	CHECK(GadgetComboBoxGetText(faction) == u"-");
+	GadgetComboBoxSetSelectedPos(player, 0, false); // Open
+	CHECK(GadgetComboBoxGetText(faction) == entries[0].text);
+	GadgetComboBoxSetSelectedPos(player, 5, false); // Brutal AI
+	CHECK(GadgetComboBoxGetText(faction) == entries[0].text);
+	GadgetComboBoxSetSelectedPos(faction, 1, false);
+	CHECK(GadgetComboBoxGetText(faction) == entries[1].text);
+	GadgetComboBoxSetSelectedPos(player, 1, false); // Closed
+	CHECK(GadgetComboBoxGetText(faction) == u"-");
+	CHECK(selectedValue(faction) == PLAYERTEMPLATE_RANDOM);
 }
 
 TEST_CASE("skirmish resize: network map changes leave slots to the host")
