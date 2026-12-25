@@ -88,7 +88,6 @@ struct Audio
 		cache = std::make_unique<AudioAssetCache>(&fx.fsys, 1u << 20);
 		device = std::make_unique<SimulatedAudioDevice>(cache.get());
 		mgr = std::make_unique<AudioManager>(ini, *cache, *device, RandomAlgorithm::ZH_CarryChain, 7);
-		mgr->playSoundForPlayer("LoopA", 0); // the first handle is 5, which removeAudioEvent takes for AHSV_StopTheMusicFade (S-240)
 		mgr->enableEventLog(true);
 	}
 	// the manager works off its queued plays and stops, then: the sound is audible

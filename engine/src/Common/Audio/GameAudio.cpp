@@ -95,7 +95,7 @@ std::vector<std::string> AudioManager::unverified()
 {
 	return {
 		"S-240: AudioManager request / limit / priority / interrupt / loop logic is ported from ZH MilesAudioManager.cpp with the RotWK differences read so far (PlayPercent at play time, looping events re-queued, "
-		"linear distance falloff, submix sliders); the RW routines for killLowestPriority / limits / stream pools and the first special handle value are not individually verified",
+		"linear distance falloff, submix sliders); the RW routines for killLowestPriority / limits / stream pools are not individually verified",
 		"S-241: AudioSettings constructor defaults of fields an INI omits are not read from the binary",
 		"S-242: the processing step is 33.33 ms off a caller clock; the exact rate retail calls the manager update at is not decoded",
 		"S-243: volume model: view state defaults, VolumeSliderMultiplier ducking ramp, owner dependent mute (RW 0x6DB221) are inferred from the INI documentation",
@@ -2003,13 +2003,10 @@ void AudioManager::stopAudioEvent(AudioHandle handle)
 	}
 }
 
+// RW 0x456F44 (BFME2 0x457787, the same code): nothing for a handle below 5, else the event and the members of its multisound. ZH's two special handles that
+// stop the music are not in it: the second has the value 5, which is the first sound's handle here
 void AudioManager::removeAudioEvent(AudioHandle handle)
 {
-	if (handle == AHSV_StopTheMusic || handle == AHSV_StopTheMusicFade)
-	{
-		stopMusic(handle == AHSV_StopTheMusicFade);
-		return;
-	}
 	if (handle < AHSV_FirstHandle)
 	{
 		return;

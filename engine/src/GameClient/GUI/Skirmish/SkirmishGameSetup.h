@@ -107,6 +107,12 @@ public:
 	bool setStartingCash(int cash);
 	// SkirmishMapSelectMenu OK: GameInfo::setMap + setMapCRC + setMapSize + the start positions reset.  False when the cache has no such map.
 	bool setMap(const std::string &mapName);
+	// GameInfo::adjustSlotsForMap (RW 0x80171A, BFME2 0x80052C), called when a LAN / online host makes its game or chooses another map (RW 0x847BC4,
+	// 0x9AA3D3): in slot order every slot nobody has is opened while the map has more starts than slots in use, and closed after that. A player or a
+	// computer in a slot stays, also one the new map has no start for. War of the Ring (+ 0x5C == 1): opened only up to two humans. A map the cache does not
+	// have changes nothing. `maxPlayers` (OpenBFME): an online challenge room is its two players' own
+	void adjustSlotsForMap(SkirmishGameInfo &info, int maxPlayers = MAX_SLOTS) const;
+	void adjustSlotsForMap(int maxPlayers = MAX_SLOTS) { adjustSlotsForMap(m_info, maxPlayers); }
 	// MpGameSetup+0x7C: strategic (War of the Ring) mode.  Filters the colours to AvailableInWotR; slots 6 and 7 are hidden by the screen.
 	// lane RULES-1: a change of mode resets the rules to the new mode's defaults (AptSkirmish::InitTheGame RW 0x9288D0 takes the mode's defaults)
 	void setStrategicMode(bool strategic);

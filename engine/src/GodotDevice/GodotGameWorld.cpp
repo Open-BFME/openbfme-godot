@@ -9,6 +9,7 @@
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include "GodotDevice/GodotGameWorld.h"
+#include "GodotDevice/GodotPlacementGhost.h"
 #include "GodotDevice/GodotW3DModelBuilder.h"
 #include <godot_cpp/classes/decal.hpp>
 #include "GodotDevice/GodotShaderBudget.h"
@@ -564,7 +565,11 @@ GameWorld::~GameWorld()
 	m_spellStore.reset(); // lane SPELL-2 (review r1): the spell book screens hold the game's player and templates: they go before it
 	m_spellBar.reset();
 	m_cahCameraOffsetValid = false;
+	m_placedSites.clear();
 	restoreClientPool(); // lane PERF-CLIENT: the client job pool has its full size again
+	// This node owns both objects. A normal restart or return to the lobby
+	// uses clear_scene instead and must still rebuild the base rules.
+	if (m_world) m_world->retire();
 	m_game.reset();
 	m_clientRuntime.reset();
 	m_treeTopple.reset(); // lane SPELL-3
@@ -675,19 +680,21 @@ Dictionary GameWorld::setup(const Ref<RetailFileSystem> &fs)
 		m_spellStore.reset(); // lane SPELL-2 (review r1): the spell book screens hold the game's player and templates: they go before it
 		m_spellBar.reset();
 		m_cahCameraOffsetValid = false;
+		m_placedSites.clear();
 		restoreClientPool(); // lane PERF-CLIENT: the client job pool has its full size again
 		m_game.reset();
 		m_clientRuntime.reset();
 	m_treeTopple.reset(); // lane SPELL-3
 		reset_streaks(); // the streak texture factory references the previous archive file system
-		m_fs = fs;
 		if (m_fxPlayer)
 		{
 			// PORT-330 port fix: the FX player (kept across setups) holds the old world's FXList parse services; they go with that world, so
 			// the player and its playback must not keep the pointer when this setup fails before the FX block hands them the new world's
 			m_fxPlayer->setParseServices(nullptr);
 		}
+		// The old world's pending reset must join while its mount is still owned.
 		m_world.reset(new RetailObjectWorld(*fs->archive_fs()));
+		m_fs = fs;
 		m_options.reset(new MapObjectOptions());
 		std::string error;
 		const double t0 = nowMs();
@@ -830,6 +837,7 @@ void GameWorld::clear_scene()
 	m_spellStore.reset(); // lane SPELL-2 (review r1): the spell book screens hold the game's player and templates: they go before it
 	m_spellBar.reset();
 	m_cahCameraOffsetValid = false;
+	m_placedSites.clear();
 	restoreClientPool(); // lane PERF-CLIENT: the client job pool has its full size again
 	m_game.reset(); // the objects (and through them the drawables) first
 	m_blobSpecs.clear(); // lane BLOBSHADOW-1 (review): keyed by template, module and state addresses, which the next map's data may reuse
@@ -1115,7 +1123,10 @@ Dictionary GameWorld::load_map(const String &map_name, const Dictionary &options
 
 Dictionary GameWorld::prepare_new_game(const Dictionary &message)
 {
-	const auto worldContext = m_world ? m_world->enterContext() : nullptr; // this world's stores and audio validator while it runs (several worlds may live)
+	// Resolution uses the independent setup templates. If the player pressed
+	// Play immediately after Continue, join in start_new_game after the load
+	// screen is visible, before creating or running the simulation.
+	const auto worldContext = m_world && !m_world->resetPending() ? m_world->enterContext() : nullptr;
 	Dictionary result;
 	Array errors;
 	result["ok"] = false;
@@ -1336,7 +1347,12 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	});
 	double t0 = nowMs();
 	std::string error;
-	if (!m_game->load(lo, &error))
+	const bool gameLoaded = m_game->load(lo, &error); // joins the background reset of the rules (RetailObjectWorld::beginGame)
+	if (const std::string failed = m_world->takeBackgroundResetError(); !failed.empty())
+	{
+		UtilityFunctions::push_warning(toGodot("GameWorld: the background reload of the rules failed, they were loaded again for this game: " + failed));
+	}
+	if (!gameLoaded)
 	{
 		m_netSession.reset(); // MP-1: the session points at the game
 	releaseLocalDrivers(); // lane MP-2: the recording / replay driver too
@@ -1344,6 +1360,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		m_spellStore.reset(); // lane SPELL-2 (review r1): the spell book screens hold the game's player and templates: they go before it
 		m_spellBar.reset();
 		m_cahCameraOffsetValid = false;
+		m_placedSites.clear();
 		restoreClientPool(); // lane PERF-CLIENT: the client job pool has its full size again
 		m_game.reset();
 		return fail(error);
@@ -1454,10 +1471,6 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	// loading screen covers the map; their meshes, textures and materials are then cached for the first spawn or first placement. Its own
 	// timing is outside static_layer_ms, so the load report's total does not count it twice.
 	prewarm_match_models(*dyn, timings);
-	// S-029 (1): no pivot-fade dither for the first two seconds of a game (the black dither pixels are conspicuous on snowy maps).
-	// Start it after the synchronous prewarm: a slow load must not consume the first played frames' warm-up.
-	begin_fade_warmup();
-
 	t0 = nowMs();
 	refresh_shroud(true);
 	refresh_views(0.0);
@@ -1796,7 +1809,7 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 	{
 		return false; // remove_view
 	}
-	const bool fogHidden = d->presentedLook(presented, m_shroudDrawn).hidden;
+	const bool fogHidden = d->isPlacementPhantom() || d->presentedLook(presented, m_shroudDrawn).hidden;
 	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogHidden != v.fogHidden;
 	const std::vector<DrawEntry> &entries = d->entries();
 	for (size_t k = 0; k < entries.size() && k < v.entries.size(); ++k)
@@ -1889,7 +1902,10 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	// VIS-1 / STEALTH-1 / GARRISON-1 / lane VISUAL-2: what the presented snapshot leaves undrawn and the fogged ghost's light (Drawable::presentedLook,
 	// shared with the attached particle systems, the buffs and the streaks)
 	const Drawable::PresentedLook look = d->presentedLook(presented, m_shroudDrawn);
-	const bool fogHidden = look.hidden;
+	// Keep the normal instances (including floor modules), shadow and decal
+	// passes off until the builder takes over. Preserve owner/shroud visibility.
+	v.siteVisible = d->isPlacementPhantom() && !look.hidden;
+	const bool fogHidden = d->isPlacementPhantom() || look.hidden;
 	const bool fogLook = look.fogLook;
 	const ObjectSnapshot *stealthRec = nullptr;
 	if (presented)
@@ -2387,12 +2403,25 @@ void GameWorld::refresh_views(double deltaMs)
 			refresh_view(id, dyn, presentedRaw, m_viewPose, animated);
 		}
 	}
+	// Only the main thread creates and retires placement nodes. A cancelled
+	// order or a builder reaching the site ends the preview on this frame.
+	for (auto it = m_placedSites.begin(); it != m_placedSites.end();)
+	{
+		if (it->first >= viewSlots || !m_views[it->first].siteVisible) it = m_placedSites.erase(it);
+		else ++it;
+	}
 	// lane OCCLUDE-1: each noted entry's render object in RTS3DScene::Visibility_Check's lists (RW 0x470D75 .. 0x470EC5), in drawable order after both
 	// passes (the budget admits in that order): translucent (the drawable's opacity below 1), an occluder, an occludee drawn in its controlling player's
 	// colour (slot = player index + 1) or plain
 	for (size_t id = 1; id < viewSlots; ++id)
 	{
 		DrawableView &v = m_views[id];
+		if (v.siteVisible)
+		{
+			auto &preview = m_placedSites[id];
+			if (!preview) preview = std::make_unique<PlacementGhostRenderer>(this, m_fs);
+			preview->syncSite(*m_game, *dm.find((DrawableID)id), deltaMs);
+		}
 		if (!v.valid || v.occlusionCalls.empty())
 		{
 			continue;
@@ -4530,7 +4559,9 @@ Dictionary GameWorld::get_render_pose(int64_t id) const
 	d["presented_shrouded"] = rec->shroudedForLocal;
 	const size_t view = (size_t)dr->getID();
 	d["view_valid"] = view < m_views.size() && m_views[view].valid;
-	d["view_hidden"] = view < m_views.size() && m_views[view].fogHidden;
+	d["view_hidden"] = view < m_views.size() && m_views[view].fogHidden && !m_views[view].siteVisible;
+	auto preview = m_placedSites.find(view);
+	if (preview != m_placedSites.end()) d["placement_preview"] = preview->second->state();
 	d["fully_obscured"] = dr->shroudLook().fullyObscured; // lane VISUAL-2: RW Drawable + 0x440 (the attached particle systems do not emit)
 	// lane VISUAL-2 r2: the model instances handed the fogged light (RW 0x46F48E) and the drawn ones (instance >= 0)
 	int64_t fogLit = 0, drawn = 0;
@@ -7587,6 +7618,12 @@ Dictionary GameWorld::clear_game_data(bool show_score_screen)
 		out["score_screen"] = sd;
 		out["record"] = gameRecordBase(logic, slotPlayers); // lane ONLINEHUB-1
 		out["state_hash"] = (int64_t)logic.computeStateHash();
+		// Only local Skirmish has independent setup data and a stable mount.
+		// Decide before net_finish releases any network session state.
+		if (m_scoreScreen.type == 2 && !m_netStarted && !m_netSession && !m_warBattle && !m_replayPlayback)
+		{
+			m_world->resetAfterGameInBackground();
+		}
 	}
 	m_recordLocalSlot = -1; // lane ONLINEHUB-1: a game's start message records that game only (a replay's start does not set it)
 	// the teardown: the network session (the local player leaves first), the audio side, the effects, the HUD's game objects and the live game (its worker
