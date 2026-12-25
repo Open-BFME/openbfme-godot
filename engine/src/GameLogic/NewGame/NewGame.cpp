@@ -3,6 +3,7 @@
 
 #include "GameLogic/NewGame/NewGame.h"
 
+#include "Common/ArchiveFileSystem.h"
 #include "Common/ExtendedPlayerColors.h"
 #include "Common/NumericState.h"
 #include "GameLogic/NewGame/SkirmishRandom.h"
@@ -10,6 +11,7 @@
 #include "GameLogic/NewGame/StartingBase.h"
 
 #include <algorithm>
+#include <iterator>
 #include <vector>
 
 namespace
@@ -24,7 +26,7 @@ bool failWith(std::string *error, const std::string &why)
 }
 } // namespace
 
-bool NewGame::mapNameOfKey(const std::string &key, std::string &out)
+bool NewGame::mapNameOfKey(const std::string &key, std::string &out, std::string *mapsFolder)
 {
 	const size_t lastSlash = key.rfind('/');
 	if (lastSlash == std::string::npos || key.size() < 5 || key.compare(key.size() - 4, 4, ".map") != 0)
@@ -33,7 +35,9 @@ bool NewGame::mapNameOfKey(const std::string &key, std::string &out)
 	}
 	const std::string stem = key.substr(lastSlash + 1, key.size() - 4 - (lastSlash + 1));
 	const size_t prevSlash = key.rfind('/', lastSlash - 1);
-	if (prevSlash == std::string::npos || prevSlash == lastSlash || key.compare(0, prevSlash + 1, "maps/") != 0)
+	const std::string userMaps = ArchiveFileSystem::kPortableLocalFolder;
+	if (prevSlash == std::string::npos || prevSlash == lastSlash ||
+		(key.compare(0, prevSlash + 1, "maps/") != 0 && key.compare(0, userMaps.size(), userMaps) != 0))
 	{
 		return false;
 	}
@@ -43,6 +47,11 @@ bool NewGame::mapNameOfKey(const std::string &key, std::string &out)
 		return false;
 	}
 	out = dir;
+	if (mapsFolder)
+	{
+		*mapsFolder = key.substr(0, prevSlash);
+		std::replace(mapsFolder->begin(), mapsFolder->end(), '/', '\\');
+	}
 	return true;
 }
 
@@ -82,9 +91,23 @@ bool NewGame::prepareNewGame(const NewGameMessage &in, const PlayerTemplateStore
 	{
 		return failWith(error, "the map '" + info.mapName + "' is not in the map cache");
 	}
-	if (!mapNameOfKey(info.mapName, start.mapName))
+	if (!mapNameOfKey(info.mapName, start.mapName, &start.mapsFolder))
 	{
 		return failWith(error, "the map cache key '" + info.mapName + "' is not maps/<name>/<name>.map");
+	}
+	if (entry->isUserMap)
+	{
+		// A user map is not in the archives, so the profile identity does not count its files: a save, a replay or another player's game made with other
+		// files would run apart from this one. The setup carries the map's size and CRC (UserMapCache::contentCRC); 0 and 0 state none (a scripted start)
+		if ((info.mapCRC != 0 || info.mapSize != 0) && (info.mapCRC != entry->fileCRC || info.mapSize != entry->fileSize))
+		{
+			return failWith(error, "the user map '" + info.mapName + "' is not the one this game was made with: its files changed");
+		}
+		// S-5160: the lobbies do not tell yet whether every player has the same user map
+		if (std::count_if(std::begin(info.slots), std::end(info.slots), [](const SkirmishGameSlot &s) { return s.isHuman(); }) > 1)
+		{
+			return failWith(error, "a game of several players on the user map '" + info.mapName + "' is not ported (stop S-5160)");
+		}
 	}
 	if (!MapCache::validateStartPositions(*entry, error))
 	{

@@ -30,7 +30,8 @@
 //     WorldInfo mapName gets "$" + that label, which SkirmishGameSetup::mapBaseDisplayName looks up in the map's map.str; without one it gets the
 //     file's name, "<name>.map", as ZH shows it. The " (N)" ZH adds to the name is added by SkirmishGameSetup::mapDisplayName;
 //   * the CRC is ZH's CRC::computeCRC (crc = rotl32(crc, 1) + byte); RotWK's map CRC is not checked.
-// OpenBFME DIFFERENCES (stop S-5160): the folder is listed on disk here (getFileListInDirectory does not list the local folder yet); the MapCache.ini is
+// OpenBFME DIFFERENCES (stop S-5160): the folder is listed on disk here (getFileListInDirectory does not list the local folder yet); a block's CRC is contentCRC, also in a kept
+// block; the MapCache.ini is
 // read, never written (ZH's writeCacheINI); a rebuilt block has no techPosition / supplyPosition (ZH reads them from the objects' KindOf
 // TECH_BUILDING / SUPPLY_SOURCE_ON_PREVIEW, which needs the object templates) and no timestamps (ZH stores them but never compares them); a map
 // that cannot be read, or is in the wrong spot, is a named problem in the report instead of a debug crash or a thrown error.
@@ -60,6 +61,10 @@ struct Report
 
 // ZH CRC::computeCRC (Common/crc.cpp): every byte, crc = (crc << 1) + byte + the bit shifted out.
 std::uint32_t fileCRC(const std::uint8_t *bytes, std::size_t size, std::uint32_t crc = 0);
+
+// The CRC a user map's block carries: fileCRC over the map file, then over each other file of its folder a game reads (.ini, .inc, .lua, .xml), in name
+// order. OpenBFME's own: ZH's covers the map file alone, but a changed map.ini changes the game as much, and no archive digest counts these files.
+std::uint32_t contentCRC(ArchiveFileSystem &fs, const std::string &mapPath, const std::vector<std::uint8_t> &mapBytes);
 
 // A map cache name: lower case, '\\' -> '/' (MapCacheEntry::name).
 std::string keyOf(const std::string &path);

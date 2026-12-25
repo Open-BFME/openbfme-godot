@@ -234,7 +234,7 @@ TEST_CASE("user maps: the map cache adds the folder's maps, keeps a cached block
 	CHECK_FALSE(maps[0].isUserMap);
 	CHECK(maps[1].name == fordKey); // the cached block stands
 	CHECK(maps[1].displayName == u"$Cached:Ford");
-	CHECK(maps[1].fileCRC == 7u);
+	CHECK(maps[1].fileCRC == UserMapCache::fileCRC(ford.data(), ford.size())); // OpenBFME: always the files' own (contentCRC)
 	CHECK(maps[1].isUserMap);
 	CHECK(maps[2].name == hillKey); // read again from its file
 	CHECK(maps[2].displayName == u"hill.map");

@@ -45,6 +45,37 @@ std::uint32_t fileCRC(const std::uint8_t *bytes, std::size_t size, std::uint32_t
 	return crc;
 }
 
+std::uint32_t contentCRC(ArchiveFileSystem &fs, const std::string &mapPath, const std::vector<std::uint8_t> &mapBytes)
+{
+	std::uint32_t crc = fileCRC(mapBytes.data(), mapBytes.size());
+	const stdfs::path folder = PathIO::native(mapPath).parent_path();
+	std::vector<std::string> names;
+	std::error_code ec;
+	for (stdfs::directory_iterator it(folder, ec), last; !ec && it != last; it.increment(ec))
+	{
+		std::error_code fileEc;
+		const std::string extension = keyOf(it->path().extension().u8string());
+		if (it->is_regular_file(fileEc) && (extension == ".ini" || extension == ".inc" || extension == ".lua" || extension == ".xml"))
+		{
+			names.push_back(it->path().filename().u8string());
+		}
+	}
+	std::sort(names.begin(), names.end(), [](const std::string &a, const std::string &b) { return keyOf(a) < keyOf(b); });
+	const std::string base = mapPath.substr(0, mapPath.find_last_of("/\\") + 1);
+	for (const std::string &name : names)
+	{
+		std::vector<std::uint8_t> bytes;
+		std::string error;
+		if (fs.readFile(base + name, bytes, &error))
+		{
+			const std::string key = keyOf(name);
+			crc = fileCRC((const std::uint8_t *)key.data(), key.size(), crc); // a renamed file counts too
+			crc = fileCRC(bytes.data(), bytes.size(), crc);
+		}
+	}
+	return crc;
+}
+
 std::string keyOf(const std::string &path)
 {
 	std::string out = path;
@@ -254,6 +285,7 @@ void scan(ArchiveFileSystem &fs, const std::string &folder, std::vector<MapCache
 		{
 			out.push_back(*cached);
 			out.back().isUserMap = true;
+			out.back().fileCRC = contentCRC(fs, path, bytes);
 			++report.cached;
 			continue;
 		}
@@ -264,6 +296,7 @@ void scan(ArchiveFileSystem &fs, const std::string &folder, std::vector<MapCache
 			continue;
 		}
 		entry.isUserMap = true;
+		entry.fileCRC = contentCRC(fs, path, bytes);
 		out.push_back(std::move(entry));
 		++report.rebuilt;
 	}

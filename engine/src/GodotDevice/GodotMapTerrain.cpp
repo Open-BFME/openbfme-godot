@@ -544,7 +544,11 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 	// lane MOD-5: a user map is <user maps folder>\<name>\<name>.map (RW 0x70254F), read from disk; any other map is the archives' maps\<name>
 	const bool userMap = optBool(options, "user_map", false);
 	std::string mapsFolder, error;
-	if (!rfs.mapsFolder(userMap, mapsFolder, &error))
+	if (options.has("maps_folder")) // a game's (GameWorld): "maps", or a user map's portable folder (issue #627)
+	{
+		mapsFolder = toNative(String(options["maps_folder"]));
+	}
+	else if (!rfs.mapsFolder(userMap, mapsFolder, &error))
 	{
 		return fail(error);
 	}

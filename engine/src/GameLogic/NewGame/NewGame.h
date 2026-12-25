@@ -26,6 +26,7 @@ struct NewGameStart
 	int localSlot = 0;           ///< GameInfo::getLocalSlotNum: the first human slot
 	bool observer = false;       ///< lane ONLINE-3: a spectator (no slot; localSlot -1): the ReplayObserver side is the local player, as in retail's replay mode
 	std::string mapName;         ///< LiveGame's map name ("map mp evendim") of the cache key
+	std::string mapsFolder = "maps"; ///< the folder the map's own folder is in: "maps", or for a user map "userdata\\maps" (issue #627, UserMapCache.h)
 	int mapPlayerCount = 0;      ///< validated cache count, checked against the loaded map before creating players
 	std::vector<std::string> notes;
 	explicit NewGameStart(RandomAlgorithm algorithm) : random(algorithm) {}
@@ -33,8 +34,9 @@ struct NewGameStart
 
 namespace NewGame
 {
-// The map name of a map cache key ("maps/map mp evendim/map mp evendim.map" -> "map mp evendim"); false when the key is not that shape.
-bool mapNameOfKey(const std::string &key, std::string &out);
+// The map name of a map cache key ("maps/map mp evendim/map mp evendim.map" -> "map mp evendim"); false when the key is not that shape. A user map's key,
+// "userdata/maps/<..>/<name>/<name>.map", is one too. *mapsFolder: the folder MapClassification::mapDirectory takes with the name.
+bool mapNameOfKey(const std::string &key, std::string &out, std::string *mapsFolder = nullptr);
 // Consumes `in`: false + *error when the mode is not a skirmish, the map is not in the cache, the game has no player, or the random choices cannot be resolved.
 bool prepareNewGame(const NewGameMessage &in, const PlayerTemplateStore &templates, const GameLogicSettings &settings, const std::vector<MapCacheEntry> &maps,
 	RandomAlgorithm algorithm, NewGameStart &out, std::string *error);

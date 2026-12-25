@@ -246,7 +246,7 @@ func _ready() -> void:
 		_obj_options["user_map"] = true
 	_build_stage()
 	if _user_map and _live:
-		_fail("--user-map: a game on a user map is not ported yet (stop S-5160); leave out --live")
+		_fail("--user-map: --live does not take a user map (stop S-5160); leave out --live")
 		return
 	if not ClassDB.class_exists("MapTerrainBuilder"):
 		_fail("openbfme extension is not loaded (or too old); " + Release.extension_hint())

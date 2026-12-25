@@ -380,6 +380,7 @@ public:
 	struct Report
 	{
 		std::string map;
+		std::string mapsFolder = "maps"; ///< NewGameStart::mapsFolder: where `map`'s folder is
 		size_t mapObjects = 0;                  ///< ObjectsList entries
 		size_t classifiedFull = 0, clientOnlyObjects = 0;
 		MapObjectLoopResult loop;

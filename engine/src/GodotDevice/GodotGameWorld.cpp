@@ -73,6 +73,7 @@
 #include "GameClient/LinearCampaign.h"
 #include "GameNetwork/OnlineLobbyClient.h"
 #include "GameClient/MapObjectRuntime.h"
+#include "GameClient/MapClassification.h"
 #include "GameClient/TreeTopple.h"
 #include "GameLogic/Map/TerrainTrees.h"
 #include "GameLogic/Module/NotifyCrushModules.h"
@@ -1390,6 +1391,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		{
 			terrainOptions["fog"] = true; // lane WEATHER-1: the map's hardware fog as retail draws it (the free camera's extra distance is w3d_fog_shift, PLAY-1); {"fog": false} turns it off
 		}
+		terrainOptions["maps_folder"] = toGodot(m_game->report().mapsFolder); // a user map's folder (issue #627)
 		Node3D *terrain = terrainBuilder->build_map(m_fs, map_name, terrainOptions);
 		const Dictionary trep = terrainBuilder->get_report();
 		// the terrain builder's own report (the map viewer prints the same "texture not found: SkyEnv.tga": no such file in the archives, RENDER-1's): kept in the
@@ -6932,7 +6934,7 @@ void GameWorld::loadWeather(const String &map_name, Dictionary &report)
 	Node3D *terrainRoot = Object::cast_to<Node3D>(find_child("Terrain", false, false));
 	std::unique_ptr<GodotWeather> w(new GodotWeather());
 	std::string error;
-	if (!w->load(this, *m_fs->archive_fs(), toNative(map_name), map.heightMap, map.chunks.hasGlobalLighting ? &map.chunks.lighting : nullptr,
+	if (!w->load(this, *m_fs->archive_fs(), MapClassification::mapDirectory(toNative(map_name), m_game->report().mapsFolder), map.heightMap, map.chunks.hasGlobalLighting ? &map.chunks.lighting : nullptr,
 			m_fxPlayer, terrainRoot, RandomAlgorithm::RotWK_GameDat_LCG,
 			[world = m_world.get()](const std::string &n) { return world && world->audioEventExists(n); }, &error))
 	{

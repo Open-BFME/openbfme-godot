@@ -389,7 +389,7 @@ bool InGameHud::boot(std::string *error)
 	{
 		// lane HUD-2: the map's <stem>_art.tga is the radar picture when the archives have it (W3DRadar::buildTerrainTexture RW 0x44F3AB)
 		std::string artError;
-		const std::string mapFile = MapClassification::mapPath(AsciiStringUtil::lowered(m_config.game.report().map));
+		const std::string mapFile = MapClassification::mapPath(AsciiStringUtil::lowered(m_config.game.report().map), m_config.game.report().mapsFolder);
 		if (!m_radar->loadArt(m_config.fs, mapFile, &artError))
 		{
 			m_errors.push_back(artError);

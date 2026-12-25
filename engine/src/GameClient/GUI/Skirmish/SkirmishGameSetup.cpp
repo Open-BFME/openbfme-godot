@@ -784,7 +784,9 @@ SkirmishGameSetup::StartCheck SkirmishGameSetup::checkStart(int flags, bool will
 		const bool observer = slot.playerTemplate == PLAYERTEMPLATE_OBSERVER; // RW 0x800A1B
 		if (slot.isHuman())
 		{
-			if (!slot.hasMap && !willTransfer)
+			// S-5160: the lobbies do not tell yet whether another player has the same user map, so they count as not having it (NewGame refuses the game)
+			const bool hasMap = slot.hasMap && !(md->isUserMap && m_network && i != m_localSlot);
+			if (!hasMap && !willTransfer)
 			{
 				std::u16string line = label("GUI:PlayerNoMap"); // "%ls does not have the map %ls." (kind 2)
 				const std::size_t a = line.find(u"%ls");
