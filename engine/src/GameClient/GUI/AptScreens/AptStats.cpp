@@ -83,7 +83,7 @@ constexpr int kFilterTop = 388;
 constexpr int kFilterHeight = 24;
 constexpr int kModeLeft = 80, kModeWidth = 200;
 constexpr int kPeriodLeft = 290, kPeriodWidth = 200;
-const char16_t *const kModeItems[3] = { u"All modes", u"Normal", u"Uber" };
+const char16_t *const kModeItems[3] = { u"All modes", u"Original", u"Enhanced" };
 const char *const kModeValues[3] = { "", "faithful", "uber" };
 const char16_t *const kPeriodItems[3] = { u"Last 7 days", u"Last 30 days", u"All time" };
 const char *const kPeriodValues[3] = { "7d", "30d", "all" };

@@ -61,7 +61,7 @@ SOURCE VERSIONS PLAINLY MARKED. Every altered file begins with the "ALTERED SOUR
   buckets, the collector's visiting (finalizer) order and table keys; `luaS_createudata` finds a repeated pointer / tag pair (and LUA_ANYTAG) by an equality scan of the records, so interning, GC and `next` order never depend on heap addresses; the string hash is computed in explicit
   `unsigned int` (32 bit wrapping) arithmetic, not `unsigned long` (64 bit on LP64, 32 bit on MSVC). Golden: `hash_s("ObjectGrantUpgrade") = 0x62A141AD`.
   `liolib.c`: the three standard handles are the constants (FILE*)1/2/3, not the host's `stdin` / `stdout` / `stderr` addresses.
-* `lauxlib.h` (new overlay copy): `luaL_check_int/long`, `luaL_opt_int/long` convert through `luaEA_ftol` (MSVC `_ftol`: the low 32 bits of the
+* `lauxlib.h` (new overlay copy) and `lapi.c` (`lua_getn`): `luaL_check_int/long`, `luaL_opt_int/long` and `lua_getn` convert through `luaEA_ftol` (MSVC `_ftol`: the low 32 bits of the
   truncated value, so 2^32 + 5 is 5 and an out of range value is 0, as on x86 MSVC; not the host's undefined double -> int cast).
 * `lbaselib.c`: `tonumber(s, base)` takes a fixed width unsigned 32 bit `strtoul` (`luaEA_strtoul`: sign accepted and negated modulo 2^32, overflow
   clamps to 0xFFFFFFFF as MSVCR71 does), then widens to the double: `tonumber('-1', 16)` is 4294967295 on every host.

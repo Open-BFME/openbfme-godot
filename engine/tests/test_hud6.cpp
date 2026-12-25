@@ -1421,6 +1421,10 @@ TEST_CASE("hud6 prerequisite ownership and construction retail")
 	REQUIRE(localPlayer);
 	Player *owner = h.rig.game->logic().players().getNthPlayer(1);
 	REQUIRE(owner);
+	// the rig's second side is a computer player without a skirmish AI, so Player::setPlayerType leaves it without unit building (+ 0x358 = 0,
+	// AIPlayer ctor RW 0x8F7FB5; #657) and Player::allowedToBuild (RW 0x6AC856) refuses every unit; this case is about the prerequisite's owner, so
+	// the owner may build units, as after PLAYER_ENABLE_UNIT_CONSTRUCTION
+	owner->setCanBuildUnits(true);
 	Object *localUnit = h.rig.make("Hud6S207OwnerUnit", 1800, 1200, localPlayer);
 	Object *ownerUnit = h.rig.make("Hud6S207OwnerUnit", 2000, 1200, owner);
 	REQUIRE(localUnit);

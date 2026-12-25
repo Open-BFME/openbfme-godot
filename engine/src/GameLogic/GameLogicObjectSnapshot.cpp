@@ -196,7 +196,7 @@ void GameLogic::xferObjects(Xfer &x)
 		{
 			throw XferException("the snapshot's object " + std::to_string(e.id) + " is of team " + std::to_string(e.team) + ", which this game lacks");
 		}
-		if (e.id == INVALID_ID || e.id >= m_nextObjectID || !saved.insert(e.id).second)
+		if (e.id == INVALID_ID || (e.id >= m_nextObjectID && !isTreeObjectID(e.id)) || !saved.insert(e.id).second)
 		{
 			throw XferException("the snapshot's object id " + std::to_string(e.id) + " is invalid, repeated or not below the next object id "
 				+ std::to_string(m_nextObjectID));

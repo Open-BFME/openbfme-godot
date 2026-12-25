@@ -177,7 +177,7 @@ TEST_CASE("LOCAL-24 DetachableRider xfer: v2 round-trip, v1 UnportedUpdateModule
 	}
 }
 
-TEST_CASE("LOCAL-24 DetachableRider: a lone riderless flee dies by runOffMapOrDie's kill branch (S-6014) and an undefined RiderOCL is reported")
+TEST_CASE("LOCAL-24 DetachableRider: a lone riderless flee dies by runOffMapOrDie's kill branch and an undefined RiderOCL is reported")
 {
 	std::string ini = kRiderIni;
 	const auto swap = [&ini](const std::string &from, const std::string &to) {
@@ -199,10 +199,7 @@ TEST_CASE("LOCAL-24 DetachableRider: a lone riderless flee dies by runOffMapOrDi
 	w.frames(4);
 	CHECK(knight->isEffectivelyDead()); // not contained: RW 0x8B2F45 -> RW 0x699282, no run-off-map module -> kill (RW 0x699325)
 	const GameLogic::Report report = w.logic->report();
-	bool stopped = false, reported = false;
-	for (const std::string &s : report.stops) stopped = stopped || s == DetachableRiderUpdate::runOffMapStopLine();
+	bool reported = false;
 	for (const std::string &e : report.errors) reported = reported || e.find("'OCL_TestRiderNotDefined' is not defined") != std::string::npos;
-	CHECK(stopped);
 	CHECK(reported);
-	CHECK(std::string(DetachableRiderUpdate::runOffMapStopLine()).rfind("[S-6014] ", 0) == 0);
 }

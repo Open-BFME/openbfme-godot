@@ -173,6 +173,58 @@ int dikOf(Key key)
 	return 0;
 }
 
+// lane KEYBIND-2: the Godot key whose scan code dikOf gives `dik` (KEY_NONE when none does): the key a binding names, for Input's physical key state.
+// KeyBindings::kKeyPause is the Pause key, which dikOf leaves out (the HUD's CommandMap has no record on it).
+Key godotKeyOfDik(int dik)
+{
+	if (dik == KeyBindings::kKeyPause)
+	{
+		return Key::KEY_PAUSE;
+	}
+	static const Key probes[] = { Key::KEY_F11, Key::KEY_F12, Key::KEY_ESCAPE, Key::KEY_BACKSPACE, Key::KEY_ENTER, Key::KEY_KP_ENTER, Key::KEY_KP_DIVIDE,
+		Key::KEY_KP_MULTIPLY, Key::KEY_KP_SUBTRACT, Key::KEY_KP_ADD, Key::KEY_KP_PERIOD, Key::KEY_SPACE, Key::KEY_TAB, Key::KEY_UP, Key::KEY_DOWN, Key::KEY_LEFT,
+		Key::KEY_RIGHT, Key::KEY_HOME, Key::KEY_END, Key::KEY_PAGEUP, Key::KEY_PAGEDOWN, Key::KEY_INSERT, Key::KEY_DELETE, Key::KEY_MINUS, Key::KEY_EQUAL,
+		Key::KEY_BRACKETLEFT, Key::KEY_BRACKETRIGHT, Key::KEY_SEMICOLON, Key::KEY_APOSTROPHE, Key::KEY_QUOTELEFT, Key::KEY_BACKSLASH, Key::KEY_COMMA,
+		Key::KEY_PERIOD, Key::KEY_SLASH };
+	auto tryKey = [dik](int k) { return dikOf((Key)k) == dik; };
+	for (int k = (int)Key::KEY_A; k <= (int)Key::KEY_Z; ++k)
+	{
+		if (tryKey(k))
+		{
+			return (Key)k;
+		}
+	}
+	for (int k = (int)Key::KEY_0; k <= (int)Key::KEY_9; ++k)
+	{
+		if (tryKey(k))
+		{
+			return (Key)k;
+		}
+	}
+	for (int k = (int)Key::KEY_F1; k <= (int)Key::KEY_F10; ++k)
+	{
+		if (tryKey(k))
+		{
+			return (Key)k;
+		}
+	}
+	for (int k = (int)Key::KEY_KP_0; k <= (int)Key::KEY_KP_9; ++k)
+	{
+		if (tryKey(k))
+		{
+			return (Key)k;
+		}
+	}
+	for (Key k : probes)
+	{
+		if (tryKey((int)k))
+		{
+			return k;
+		}
+	}
+	return Key::KEY_NONE;
+}
+
 } // namespace
 
 struct HudDevice : public AptNativeHook
@@ -1267,6 +1319,8 @@ void InGameHudNode::_bind_methods()
 	ClassDB::bind_method(D_METHOD("set_broadcast_clean", "on"), &InGameHudNode::set_broadcast_clean);
 	ClassDB::bind_method(D_METHOD("inject_mouse_wheel", "notches", "position"), &InGameHudNode::inject_mouse_wheel);
 	ClassDB::bind_method(D_METHOD("get_camera"), &InGameHudNode::get_camera);
+	ClassDB::bind_method(D_METHOD("key_action_down", "action"), &InGameHudNode::key_action_down); // lane KEYBIND-2
+	ClassDB::bind_method(D_METHOD("key_action_text", "action"), &InGameHudNode::key_action_text); // lane KEYBIND-2
 	ClassDB::bind_method(D_METHOD("set_edge_scroll", "on"), &InGameHudNode::set_edge_scroll);
 	ClassDB::bind_method(D_METHOD("set_free_camera", "on"), &InGameHudNode::set_free_camera);
 	ClassDB::bind_method(D_METHOD("set_view_options", "options"), &InGameHudNode::set_view_options); // lane OPTS-2
@@ -1347,7 +1401,11 @@ void HudDevice::drawRadiusCursor()
 		return;
 	}
 	const bool alphaStyle = (rc.style & 0x1420u) != 0;
-	const DecalTextures *dt = unlitDecalFor(rc.texture, alphaStyle ? rc.rgb : (rc.packed & 0xFFFFFFu));
+	const bool additiveStyle = !alphaStyle && (rc.style & 0x10840u) != 0;
+	// Key the cached decal texture on the hint RGB (valid/invalid) rather than rc.packed:
+	// additive styles bake the per-frame throbbing opacity into rc.packed, which would otherwise
+	// allocate/tint a new GPU ImageTexture and flush radius_cursor_texture on every throb frame.
+	const DecalTextures *dt = unlitDecalFor(rc.texture, (alphaStyle || additiveStyle) ? rc.rgb : 0u);
 	if (!dt)
 	{
 		radiusDecalError = "radius cursor " + rc.type + ": no texture " + rc.texture;
@@ -1362,7 +1420,8 @@ void HudDevice::drawRadiusCursor()
 	// opaque W3D shader references these globals, and re-writing them every frame
 	// (especially the sampler2D RID or a zero-then-set toggle) flushes global buffers.
 	const RID tex = dt->albedo->get_rid();
-	const Vector4 params(alphaStyle ? rc.opacity / 255.0f : 1.0f, alphaStyle ? 1.0f : 0.0f, 0.0f, 0.0f);
+	const float opacityScale = (alphaStyle || additiveStyle) ? (rc.opacity / 255.0f) : 0.0f;
+	const Vector4 params(opacityScale, alphaStyle ? 1.0f : 0.0f, 0.0f, 0.0f);
 	const Vector4 transform(rc.position.x, rc.position.y, rc.size, rc.angle);
 	if (!g.bound || tex != g.tex)
 	{
@@ -2128,6 +2187,23 @@ Dictionary InGameHudNode::attach(const Ref<RetailFileSystem> &fs, GameWorld *wor
 	cfg.endGameTimer = [world]() { return world->hud_end_game_timer(); };
 	d->hud = std::make_unique<InGameHud>(cfg);
 	d->hud->input().attachCamera(*d->cam);
+	{
+		// lane KEYBIND-1 (issue #259; not retail): the player's key bindings, OpenBFMEKeys.ini in the user data folder beside Options.ini
+		// (AptMenuPlayer::default_options_path), after the CommandMap they must not share a key with; options.key_bindings_path names another file
+		// ("" reads none: the defaults). Each refused line and each changed key is logged; the file never stops the game
+		const String path = options.has("key_bindings_path") ? String(options["key_bindings_path"])
+															  : OS::get_singleton()->get_user_data_dir() + "/" + KeyBindings::kFileName;
+		KeyBindings keys;
+		if (!path.is_empty())
+		{
+			keys.load(path.utf8().get_data(), &d->meta);
+		}
+		for (const std::string &m : keys.messages())
+		{
+			UtilityFunctions::print("GAME key bindings: ", toGodot(m));
+		}
+		d->hud->input().setKeyBindings(keys);
+	}
 	d->hud->setWindowSize((int)window.x, (int)window.y);
 	d->hud->input().commandTranslator().setUseAlternateMouse((bool)options.get("alternate_mouse", false));
 	// lane BUILD-5 r2: the ghost's step runs after the displayed camera (InGameHudNode::_process), drawn by the HUD's own renderer
@@ -3876,10 +3952,13 @@ void InGameHudNode::handleInput(const Ref<InputEvent> &event)
 		}
 		if (dik != 0 && !k->is_echo())
 		{
-			if (dik == ::KEY_Z && k->is_pressed() && (d->keyState & KEY_STATE_CONTROL) && !(d->keyState & ~KEY_STATE_CONTROL) && !d->meta.isBound(::KEY_Z, MOD_CTRL) && d->cam)
+			const KeyBindings::Binding &freeCam = d->hud->input().keyBindings().binding(KeyBindings::ToggleFreeCamera);
+			if (k->is_pressed() && d->hud->input().keyBindings().matches(KeyBindings::ToggleFreeCamera, dik, KeyBindings::modifiersOf(d->keyState)) &&
+				!d->meta.isBound(freeCam.key, freeCam.modState) && d->cam)
 			{
 				// lane INPUT-1: Ctrl+Z toggles the free camera (OpenBFME's presentation option, not retail; the owner's request). No RotWK CommandMap
-				// record takes Ctrl+Z (Z alone is TOGGLE_PLANNING_MODE); a CommandMap that binds it (a mod's) keeps it and the toggle is off
+				// record takes Ctrl+Z (Z alone is TOGGLE_PLANNING_MODE); a CommandMap that binds it (a mod's) keeps it and the toggle is off.
+				// lane KEYBIND-1: the key is the player's ToggleFreeCamera binding (default Ctrl+Z, KeyBindings.h)
 				d->cam->setFreeCamera(!d->cam->freeCamera());
 				++d->freeCameraToggles;
 			}
@@ -4158,6 +4237,41 @@ void InGameHudNode::set_free_camera(bool on)
 	{
 		d->cam->setFreeCamera(on);
 	}
+}
+
+bool InGameHudNode::key_action_down(const String &action) const
+{
+	const int a = KeyBindings::actionByName(action.utf8().get_data());
+	if (a < 0 || !d->hud)
+	{
+		UtilityFunctions::push_error("InGameHudNode.key_action_down: ", a < 0 ? "unknown action " + action : String("the HUD is not attached"));
+		return false;
+	}
+	const KeyBindings &keys = d->hud->input().keyBindings();
+	const KeyBindings::Binding &b = keys.binding((KeyBindings::Action)a);
+	const Key key = godotKeyOfDik(b.key);
+	Input *in = Input::get_singleton();
+	if (key == Key::KEY_NONE || !in->is_physical_key_pressed(key))
+	{
+		return false;
+	}
+	// the key is a position (a scan code: physical); the modifiers are either side's, as handleInput's key state reads them
+	int mods = MOD_NONE;
+	mods |= in->is_key_pressed(Key::KEY_CTRL) ? MOD_CTRL : 0;
+	mods |= in->is_key_pressed(Key::KEY_SHIFT) ? MOD_SHIFT : 0;
+	mods |= in->is_key_pressed(Key::KEY_ALT) ? MOD_ALT : 0;
+	return keys.fires((KeyBindings::Action)a, b.key, mods);
+}
+
+String InGameHudNode::key_action_text(const String &action) const
+{
+	const int a = KeyBindings::actionByName(action.utf8().get_data());
+	if (a < 0 || !d->hud)
+	{
+		UtilityFunctions::push_error("InGameHudNode.key_action_text: ", a < 0 ? "unknown action " + action : String("the HUD is not attached"));
+		return String();
+	}
+	return toGodot(KeyBindings::displayText(d->hud->input().keyBindings().binding((KeyBindings::Action)a)));
 }
 
 Dictionary InGameHudNode::get_camera() const

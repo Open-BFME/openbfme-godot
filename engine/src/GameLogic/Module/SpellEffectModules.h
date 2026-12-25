@@ -101,6 +101,7 @@ protected:
 	};
 	UpdateSleepTime nextSleep() const; ///< RW 0x88F0AA
 	ObjectWeapons &weaponHost();
+	void resetWeapons(); ///< the constructor's weapon state: a new record per nugget (RW 0x88F47E), no single weapon, nothing fired
 	const FireWeaponUpdateModuleData *m_data;
 	std::vector<Record> m_records;
 	std::unique_ptr<ObjectWeapons> m_ownHost; ///< the host of an object without a WeaponSet (S-924)

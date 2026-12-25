@@ -1169,22 +1169,22 @@ reconnect scenario `rejoin` (slots 0 and 1 on the lab VM, slot 2 on the Deck,
 killed at 60 s) passed: slot 2 rejoined at frame 251 after a 1.0 s catch-up,
 one final hash, and the replay of the lobby's log matched 9 CRC frames.
 
-## Performance mode in the lobby (UBERJOIN-1, S-4860)
+## Game mode in the lobby (UBERJOIN-1, S-4860)
 
-The simulation profile (Faithful = "Normal", or Uber; `docs/UBER.md`) is part of the profile identity, so players of different modes could never share a
+The simulation profile (Faithful = "Original" to the player, "normal" on the wire; Uber = "Enhanced", "uber" on the wire; `docs/UBER.md`) is part of the profile identity, so players of different modes could never share a
 room. The lobby now says so instead of refusing blindly:
 
 - **Room record.** `POST /v1/games` takes an optional `"mode": "normal" | "uber"` (absent = normal, an old client's room); the list (`publicGame`) and the
   game view carry it. Any other value is `bad_field` (create and join). `POST .../join` takes the same optional `mode`; a join in the other mode is
   `409 mode` ("this game uses uber performance mode and you are in normal mode"), checked before the profile digest.
-- **Lists.** The online list and the LAN list tag an Uber game ("  - UBER" after the name, like REJOIN / WATCH); a Normal game has no tag. The staging
-  room's chat starts with "This room uses Uber performance mode." for an Uber room.
-- **Join in the other mode.** The game's own Yes / No box asks ("This game uses Uber performance mode. Switch to Uber mode and join? (Your setting
-  changes back after the game.)", the reverse for Normal). Yes switches the world's profile for that game (`GameWorld::switch_profile_for_game`) and
+- **Lists.** The online list and the LAN list tag an Uber game ("  - ENHANCED" after the name, like REJOIN / WATCH); an Original game has no tag. The staging
+  room's chat starts with "This room uses Enhanced mode." for an Enhanced room.
+- **Join in the other mode.** The game's own Yes / No box asks ("This game uses Enhanced mode. Switch to Enhanced mode and join? (Your setting
+  changes back after the game.)", the reverse for Original). Yes switches the world's profile for that game (`GameWorld::switch_profile_for_game`) and
   joins; No stays in the list. The setting in Options.ini is never written: it is restored when the room is left, the join fails or is cancelled, or the
   game has ended (`restore_simulation_profile`; `scripts/game.gd`).
 - **LAN.** The announcement already carries the profile in its GameInfo (UBER-1); the list reads it from there.
-- **Inside a room** nobody changes mode: `OnlineLobbyClient::setProfile` refuses while in a room, the Options screen's Uber performance row is greyed
+- **Inside a room** nobody changes mode: `OnlineLobbyClient::setProfile` refuses while in a room, the Options screen's mode row is greyed
   there with the reason ("You are in an online room: ... Leave the room first."), and the identity still refuses a mismatch at START.
 - **Restore.** `GameNetwork/ProfileChoice.h` holds the player's setting and the one switched to for a game. The switch ends when the room is left, a join
   or rejoin / watch fails or is cancelled, the lobby is closed, or the game is over; a LAN room is kept after its game, so there the switch stands until
@@ -1672,7 +1672,7 @@ Read 2026-10-10.
 The online menu's TOURNAMENT and STATS buttons open RotWK's own `OnlineQuickMatch` and `Stats` movies, fed by the OpenBFME platform API
 (`docs/PLATFORM_API.md`: AWS, `https://api.openbfme.com/v1`, built in the private repository) instead of GameSpy:
 
-- **Quick Match** (TOURNAMENT page, left): Ladder = 1 vs 1 / 2 vs 2, Army (or random), Color; the mode follows Options' Uber performance mode.
+- **Quick Match** (TOURNAMENT page, left): Ladder = 1 vs 1 / 2 vs 2, Army (or random), Color; the mode follows Options' game mode.
   JOIN GAME searches; a match puts the players into a private lobby room by the match's room code (`POST /v1/rooms/<code>/join`, the lobby's
   smallest addition for it) on an official map for that many players, readies them and starts. Cancel, a 10-minute search, the platform
   unreachable or a room that does not start in 90 s are told in the game's box (S-4870 .. S-4872, S-4877).

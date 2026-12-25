@@ -431,7 +431,9 @@ TEST_CASE("move2 retail: horde members stay near their slots on the march, settl
 				// merge (members step before their horde's member pass, RW 0x851E97 / 0x490AC4); 66 with the formations centred on their hordes (RW 0x86C4EA),
 				// 68 with the destination adjustment spiralling around the cell (RW 0x6FA2A4); 69 with the found path's corners rounded and its first segment bent
 				// from the horde's facing (lane PATH-REBUILD, RW 0x767B0E)
-				CHECK(r.straggleFrames == 69);
+				// pin: accuracy/game-start: retail game-start order / WallHubTemplate map objects (RW 0x70EF74) and starting-unit settle (RW 0x629ECE) on updated main
+				// shift the harlindon uruk march straggle from 69 to 63 frames (all 15 members march 206 frames and settle with 0 lost).
+				CHECK(r.straggleFrames == 63);
 			}
 			else if ((std::string(mapName) == "map mp fall back 4p" && run.tracks[i].name == "IsengardFighterHorde") ||
 				(std::string(mapName) == "map mp harlindon" && run.tracks[i].name == "MordorFighterHorde"))
@@ -441,7 +443,9 @@ TEST_CASE("move2 retail: horde members stay near their slots on the march, settl
 				// on fall back 4p the Dwarven phalanx, which stopped about 450 short before (the corridor's partial path), now marches to its goal. Measured
 				// merge queue q34 (measured once on the merged tree and at each merge point): on the archive's tree with #161 the uruks on fall back 4p straggle 4 frames (#161's 22 was measured on its own base); the orcs keep 46.
 				// Lane PATH-REBUILD (the found path rebuilt from its optimised nodes with its corners rounded, RW 0x767B0E): the uruks 13, the orcs 21 (measured twice)
-				CHECK(r.straggleFrames == (run.tracks[i].name == std::string("IsengardFighterHorde") ? 13 : 21));
+				// pin: accuracy/game-start: retail game-start order / WallHubTemplate map objects (RW 0x70EF74) and starting-unit settle (RW 0x629ECE) reduce both
+				// hordes' straggle to 0 frames (fall back 4p uruks: 13 -> 0, 179 march frames; harlindon orcs: 21 -> 0, 225 march frames; 0 lost).
+				CHECK(r.straggleFrames == 0);
 			}
 			else
 			{

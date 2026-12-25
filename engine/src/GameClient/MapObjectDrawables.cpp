@@ -789,14 +789,32 @@ void MapObjectCreation::build(const LoadedMap &map, const std::string &mapName, 
 				resolved[o.m_objectName] = tmpl;
 			}
 		}
+		const char *genericTemplate = nullptr;
+		{
+			// The MapObject constructor (RW 0x70F1A3 -> 0x70EF74, BFME2 0x70D773): a GenericAIObjectType in the properties (key RW 0xDA2D8C) decides the template whatever the name
+			// is: 0 is WallHubTemplate, 1 ExpansionLocatorTemplate, any other value keeps the name's. Such an object (the computer player's wall and
+			// expansion markers) is then a full object like any other
+			bool generic = false;
+			const int type = o.m_properties.getInt("GenericAIObjectType", &generic);
+			if (generic && (type == 0 || type == 1))
+			{
+				genericTemplate = type == 0 ? "WallHubTemplate" : "ExpansionLocatorTemplate";
+				tmpl = things.findTemplate(genericTemplate);
+			}
+		}
 		if (!tmpl)
 		{
 			const Dict &p = o.m_properties;
 			bool ex = false;
 			MapObjectFate fate;
 			std::string why;
-			p.getInt("waypointID", &ex);
-			if (ex)
+			if (genericTemplate)
+			{
+				fate = MAPOBJ_GENERIC_AI;
+				why = std::string("missing GenericAIObjectType template '") + genericTemplate + "'";
+				rep.errors.push_back("object " + std::to_string(i) + " '" + o.m_objectName + "': " + why);
+			}
+			else if (p.getInt("waypointID", &ex), ex)
 			{
 				fate = MAPOBJ_WAYPOINT;
 				why = "waypointID";

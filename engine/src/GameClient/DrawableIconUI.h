@@ -118,4 +118,5 @@ private:
 	const TemplateBox &boxOf(const ThingTemplate &tt);
 	std::map<const ThingTemplate *, TemplateBox> m_boxes;
 	std::set<std::string> m_notes;
+	std::vector<std::uint8_t> m_candidates; ///< build: per drawable id (its storage reused)
 };

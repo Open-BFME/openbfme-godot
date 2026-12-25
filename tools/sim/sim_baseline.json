@@ -73,11 +73,7 @@
    "float-arithmetic | Pathfinder::footprintCells | ((g.majorRadius * 2.0f) + 4.0f)": 1,
    "float-arithmetic | Pathfinder::footprintCells | ((g.minorRadius * 2.0f) + 4.0f)": 1,
    "float-arithmetic | Pathfinder::footprintCells | (g.majorRadius * 2.0f)": 1,
-   "float-arithmetic | Pathfinder::footprintCells | (g.minorRadius * 2.0f)": 1,
-   "float-to-int | Pathfinder::checkDestination | (((g.majorRadius * 2.0f) + 4.0f) * 0.1f)": 1,
-   "float-to-int | Pathfinder::checkDestination | (((g.minorRadius * 2.0f) + 4.0f) * 0.1f)": 1,
-   "float-to-int | Pathfinder::footprintCells | (((g.majorRadius * 2.0f) + 4.0f) * 0.1f)": 1,
-   "float-to-int | Pathfinder::footprintCells | (((g.minorRadius * 2.0f) + 4.0f) * 0.1f)": 1
+   "float-arithmetic | Pathfinder::footprintCells | (g.minorRadius * 2.0f)": 1
   },
   "src/GameLogic/Map/TerrainLogic.cpp": {
    "float-arithmetic |  | (1.0f / )": 1,
@@ -157,8 +153,6 @@
    "float-arithmetic | pointInPolygon | (b.x - a.x)": 1,
    "float-arithmetic | pointInPolygon | (b.y - a.y)": 1,
    "float-arithmetic | pointInPolygon | (y - a.y)": 1,
-   "float-to-int | TerrainLogic::getGroundHeight | ixf": 1,
-   "float-to-int | TerrainLogic::getGroundHeight | iyf": 1,
    "math-call | TerrainLogic::getGroundHeight | floor(xdiv)": 1,
    "math-call | TerrainLogic::getGroundHeight | floor(ydiv)": 1,
    "math-call | TerrainLogic::getGroundHeight | sqrt((((cx * cx) + (cy * cy)) + (cz * cz)))": 1
@@ -167,9 +161,7 @@
    "float-arithmetic | TerrainPathfindSource::getMaximumPathfindExtent | (cast<float>(b.x) * )": 1,
    "float-arithmetic | TerrainPathfindSource::getMaximumPathfindExtent | (cast<float>(b.y) * )": 1,
    "float-arithmetic | planeCell | (x * 0.1f)": 1,
-   "float-arithmetic | planeCell | (y * 0.1f)": 1,
-   "float-to-int | planeCell | (x * 0.1f)": 1,
-   "float-to-int | planeCell | (y * 0.1f)": 1
+   "float-arithmetic | planeCell | (y * 0.1f)": 1
   },
   "src/GameLogic/Object/Contain/HordeContainCore.cpp": {
    "float-to-int | HordeContainCore::buildSlots | jitterX": 1,
