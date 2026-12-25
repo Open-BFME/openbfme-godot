@@ -6,7 +6,7 @@
 //   * Registered as ClientUpdate module "EvaAnnounceClientCreate" (type 2, mask 2048 / 0x800,
 //     create RW 0x6527F1, createData RW 0x652829, site RW 0x65BC64, vtable RW 0xC07A30).
 //   * Field table RW 0xC758E8:
-//     - AnnouncementEventEnemy (+0x08, RW 0x5DE588)
+//     - AnnouncementEventEnemy (+0x08, RW 0x5DE588: an Eva event name or "None"; an unknown name is INIException 3)
 //     - AnnouncementEventAlly (+0x0C, RW 0x5DE588)
 //     - AnnouncementEventOwner (+0x10, RW 0x5DE588)
 //     - DelayBeforeAnnouncementMS (+0x14, RW 0x73A429 parseDurationUnsignedInt)

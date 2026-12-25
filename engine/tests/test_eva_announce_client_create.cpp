@@ -10,6 +10,7 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/DrawableManager.h"
 #include "GameClient/EvaAnnounceClientCreate.h"
+#include "GameLogic/ContainParseHooks.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
@@ -60,6 +61,27 @@ struct RecordedEva
 	Coord3D position{};
 };
 
+// the INI's Eva lookup for the synthetic world (restored at the end)
+struct EvaTable
+{
+	std::function<int(const std::string &)> saved = TheContainParseHooks().evaEventIndex;
+	EvaTable()
+	{
+		TheContainParseHooks().evaEventIndex = [](const std::string &n) {
+			const std::vector<std::string> known = { "EvaOwnerCreated", "EvaAllyCreated", "EvaEnemyCreated", "EvaDelayedAlly", "EvaDelayedEnemy" };
+			for (size_t i = 0; i < known.size(); ++i)
+			{
+				if (known[i] == n)
+				{
+					return (int)i;
+				}
+			}
+			return -1;
+		};
+	}
+	~EvaTable() { TheContainParseHooks().evaEventIndex = saved; }
+};
+
 EvaAnnounceClientCreate *findEvaModule(Drawable &d)
 {
 	for (const std::unique_ptr<DrawableModule> &m : d.clientModules())
@@ -75,6 +97,7 @@ EvaAnnounceClientCreate *findEvaModule(Drawable &d)
 
 TEST_CASE("EvaAnnounceClientCreate: parses all 8 RotWK fields and dispatches Owner/Ally/Enemy events with position")
 {
+	EvaTable evaTable;
 	combattest::CombatWorld world("");
 	EvaAnnounceClientCreate::registerClass(world.w.modules);
 	REQUIRE(world.w.load(kEvaAnnounceIni, INI_LOAD_OVERWRITE, "eva_announce.ini").empty());
@@ -150,6 +173,7 @@ TEST_CASE("EvaAnnounceClientCreate: parses all 8 RotWK fields and dispatches Own
 
 TEST_CASE("EvaAnnounceClientCreate: honors DelayBeforeAnnouncementMS, OnlyIfVisible, None, and UseObjectsPosition=No")
 {
+	EvaTable evaTable;
 	combattest::CombatWorld world("");
 	EvaAnnounceClientCreate::registerClass(world.w.modules);
 	REQUIRE(world.w.load(kEvaAnnounceIni, INI_LOAD_OVERWRITE, "eva_announce.ini").empty());
@@ -218,4 +242,15 @@ TEST_CASE("EvaAnnounceClientCreate: honors DelayBeforeAnnouncementMS, OnlyIfVisi
 	CHECK(events[0].name == "EvaDelayedEnemy");
 	CHECK(events[0].hasPosition == false);
 	world.logic->setClientHooks(nullptr);
+}
+
+TEST_CASE("EvaAnnounceClientCreate: an Eva event name TheEva does not know fails the load (RW 0x5DE588)")
+{
+	EvaTable evaTable;
+	combattest::CombatWorld world("");
+	EvaAnnounceClientCreate::registerClass(world.w.modules);
+	const std::string err = world.w.load("Object TestEvaMisspelled\n  KindOf = STRUCTURE\n  ClientUpdate = EvaAnnounceClientCreate ModuleTag_EvaCreate\n"
+										 "    AnnouncementEventOwner = EvaOwnerCreatedd\n  End\nEnd\n",
+		INI_LOAD_OVERWRITE, "eva_announce.ini");
+	CHECK_MESSAGE(err.find("Expected a recognized Eva event name or 'None'; got 'EvaOwnerCreatedd'") != std::string::npos, err);
 }

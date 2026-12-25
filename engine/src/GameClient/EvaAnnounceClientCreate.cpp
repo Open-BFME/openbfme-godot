@@ -11,6 +11,7 @@
 #include "Common/INI.h"
 #include "Common/Player.h"
 #include "Common/Thing/ModuleFactory.h"
+#include "GameLogic/ContainParseHooks.h"
 #include "GameLogic/Object/Object.h"
 
 #include <cstddef>
@@ -19,10 +20,26 @@
 
 namespace
 {
+// RW 0x5DE588 -> 0x5DE0D8: "None" is no event, any other name must be one TheEva knows. The port keeps the name, not the index.
 void parseEvaEventName(INI *ini, void *, void *store, const void *)
 {
-	const std::string token = ini->getNextToken();
-	*static_cast<std::string *>(store) = AsciiStringUtil::compareNoCase(token, "None") == 0 ? std::string() : token;
+	const std::string name = ini->getNextToken();
+	std::string &out = *static_cast<std::string *>(store);
+	if (AsciiStringUtil::compareNoCase(name, "None") == 0)
+	{
+		out.clear();
+		return;
+	}
+	const ContainParseHooks &hooks = TheContainParseHooks();
+	if (!hooks.evaEventIndex)
+	{
+		throw INIException(8, "EVA event '%s' cannot be resolved: no TheEva lookup is installed (acceptance stop S-083)", name.c_str());
+	}
+	if (hooks.evaEventIndex(name) == -1)
+	{
+		throw INIException(3, "Expected a recognized Eva event name or 'None'; got '%s'", name.c_str()); // RW 0xBF2678
+	}
+	out = name;
 }
 
 #define EAC_OFF(m) (int)offsetof(EvaAnnounceClientCreateModuleData, m)
