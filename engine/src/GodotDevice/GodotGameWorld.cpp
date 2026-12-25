@@ -5708,9 +5708,9 @@ ProfileIdentity GameWorld::profileIdentityFor(SimulationProfile profile) const
 
 std::optional<GameEdition> GameWorld::profileEdition() const
 {
-	// the same data decide it as for the game's logic (LiveGame::load: GameLogic::setEdition), so the identity always names the rules that run
+	// the same data decide it as for the game's logic (LiveGame::load: GameLogic::setEdition); BFME1 data state none
 	const ArchiveFileSystem *fs = m_fs.is_valid() ? m_fs->archive_fs() : nullptr;
-	return fs ? std::optional<GameEdition>(isBfme2Data(*fs) ? GameEdition::BFME2_106 : GameEdition::RotWK201) : std::nullopt;
+	return fs ? statedEdition(*fs) : std::nullopt;
 }
 
 std::string GameWorld::profileSimulationData() const

@@ -1720,17 +1720,18 @@ bool LANAPI::handleRequestJoin(NetByteReader &r, const std::u16string &sender, c
 		sendTo(from, h);
 		note("denied a join from " + from.text() + " (" + std::to_string((int)why) + ")");
 	};
+	// before the repeated request below: a player who comes back to the slot's address with another build or edition is not the one in the slot
+	if (digest != m_profile.digest)
+	{
+		deny(RET_CRC_MISMATCH);
+		return true;
+	}
 	const int already = slotOf(from);
 	if (already > 0)
 	{
 		std::vector<std::uint8_t> h = header(LANMessageType::JOIN_ACCEPT); // a repeated request: the same answer
 		h.push_back((std::uint8_t)already);
 		sendTo(from, h);
-		return true;
-	}
-	if (digest != m_profile.digest)
-	{
-		deny(RET_CRC_MISMATCH);
 		return true;
 	}
 	if (m_current.inProgress)

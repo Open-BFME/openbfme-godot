@@ -183,6 +183,10 @@ TEST_CASE("bfme1 isolation: the data decides the game (SubsystemLegend.ini witho
 	initest::Fixture bfme2({ { "Data\\INI\\Default\\SubsystemLegend.ini", "; legend\r\n" }, { "Data\\INI\\AwardSystem.ini", "; awards\r\n" } });
 	CHECK_FALSE(isBfme1Data(bfme2.fsys));
 	CHECK_FALSE(bfme2.env.bfme1Data());
+	// EDITION-1: the profile identity states the edition of RotWK's and BFME2's data; BFME1's are neither
+	CHECK_FALSE(statedEdition(bfme1.fsys).has_value());
+	CHECK(statedEdition(rotwk.fsys) == GameEdition::RotWK201);
+	CHECK(statedEdition(bfme2.fsys) == GameEdition::BFME2_106);
 	INIEnvironment noFs;
 	CHECK_FALSE(noFs.bfme1Data());
 }

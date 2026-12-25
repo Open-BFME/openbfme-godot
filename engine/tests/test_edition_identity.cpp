@@ -293,6 +293,63 @@ TEST_CASE("edition1 lan: the host's join denial names its edition; a refusal wit
 	}
 }
 
+TEST_CASE("edition1 lan: a joined player's address that comes back with the other edition is refused, not answered as the player in the slot")
+{
+	LANAPI::Options o;
+	o.playerTemplateCount = 16;
+	o.colorCount = 10;
+	o.lobbyPortBase = 47240;
+	o.lobbyPorts = 8;
+	o.broadcast = false;
+	o.extraTargets = { 0x7F000001u };
+	o.resendMs = 300;
+	o.actionTimeoutMs = 2000;
+	LANAPI host(rotwk(), u"Host", o);
+	std::string error;
+	REQUIRE_MESSAGE(host.open(&error), error);
+	SkirmishGameInfo info;
+	info.slots[1].state = SLOT_OPEN;
+	info.slots[2].state = SLOT_OPEN;
+	host.requestGameCreate(info);
+	std::uint64_t clock = 1000;
+	// the program ends without a word (no leave) and starts again on the same port: the same edition gets its slot back, the other one is refused
+	auto joinAs = [&](const ProfileIdentity &profile) {
+		LANAPI join(profile, u"Joiner", o);
+		REQUIRE_MESSAGE(join.open(&error), error);
+		std::optional<LANAPI::Event> answer;
+		bool asked = false;
+		for (int i = 0; i < 400 && !answer; ++i)
+		{
+			clock += 5; // the slot stays taken all the while
+			host.update(clock);
+			host.takeEvents();
+			join.update(clock);
+			for (const LANAPI::Event &e : join.takeEvents())
+			{
+				if (e.kind == LANAPI::Event::GameJoin)
+				{
+					answer = e;
+				}
+			}
+			if (!asked && !join.games().empty())
+			{
+				asked = true;
+				join.requestGameJoin(0);
+			}
+			NetSleepMilliseconds(1);
+		}
+		REQUIRE(answer.has_value());
+		REQUIRE(host.currentGame());
+		CHECK(host.currentGame()->info.slots[1].isHuman()); // still taken by the first join
+		return *answer;
+	};
+	CHECK(joinAs(rotwk()).ret == LANAPI::RET_OK);
+	CHECK(joinAs(rotwk()).ret == LANAPI::RET_OK);
+	const LANAPI::Event refused = joinAs(bfme2());
+	CHECK(refused.ret == LANAPI::RET_CRC_MISMATCH);
+	CHECK(refused.text == u"The host plays RotWK 2.01; this game runs BFME2 1.06.");
+}
+
 TEST_CASE("edition1 replay: a recording of the other edition is refused by name; an older build's recording is compared in its format")
 {
 	ReplayFile rf;
@@ -316,7 +373,7 @@ TEST_CASE("edition1 replay: a recording of the other edition is refused by name;
 	CHECK(rf.loadRefusal(bfme2()) == RecordingBuild::openWith("v0.4.12", "2026-12-24"));
 }
 
-TEST_CASE("edition1 saves: a save of the other edition is refused by name before its build or data; an older build's save still loads")
+TEST_CASE("edition1 saves: a save of the other edition is refused by name before its build or data; a version 3 text is compared by its data")
 {
 	const std::string engine = ProfileIdentity::buildId();
 	SaveGameHeader save;

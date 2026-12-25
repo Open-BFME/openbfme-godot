@@ -116,8 +116,8 @@ check, and no game file goes to a hosted runner.
 
 1. **Plumbing** (small to medium):
    - **done (EDITION-1):** the profile identity's version 4 has the line
-     `edition rotwk` / `edition bfme2`, the mounted data's edition, and the
-     digest counts it. The LAN JOIN and START, the replay header and the save
+     `edition rotwk` / `edition bfme2`, the mounted data's edition (BFME1 data
+     state none), and the digest counts it. The LAN JOIN and START, the replay header and the save
      head carry the identity's text, so they state the edition too. A mismatch
      is refused by the editions' names (`ProfileIdentity::difference`,
      `ReplayFile::loadRefusal`, `SaveGameCompatibility`), before the archives or

@@ -9,6 +9,7 @@
 #pragma once
 
 #include "Common/ArchiveFileSystem.h"
+#include "Common/BfmeGame.h"
 
 #include <optional>
 #include <string>
@@ -25,6 +26,17 @@ inline bool isBfme2Data(const ArchiveFileSystem &fs)
 {
 	return fs.doesFileExist("Data\\INI\\Default\\SubsystemLegend.ini") && !fs.doesFileExist("Data\\INI\\Default\\SubsystemLegendExpansion1.ini") &&
 		fs.doesFileExist("Data\\INI\\AwardSystem.ini");
+}
+
+// the edition the profile identity states for the mounted data (ProfileIdentity::compute). BFME1's archives (S-5017) are neither edition, though they run
+// RotWK's rules: none is stated, so a BFME1 recording is never called one of RotWK 2.01
+inline std::optional<GameEdition> statedEdition(const ArchiveFileSystem &fs)
+{
+	if (isBfme1Data(fs))
+	{
+		return std::nullopt;
+	}
+	return isBfme2Data(fs) ? GameEdition::BFME2_106 : GameEdition::RotWK201;
 }
 
 inline const char *gameEditionName(GameEdition e)
