@@ -389,12 +389,16 @@ void flash(ScriptEngine &engine, const ScriptActionRec &a, ScriptClientRequest &
 	constexpr std::int32_t kDrawableFramesPerFlash = 30 / 2; // [0xDE87DC] = [0xD9F60C] / 2 (RW 0xBC4C49)
 	r.hasFlash = true;
 	r.flashCount = frames / kDrawableFramesPerFlash; // idiv: truncates toward zero
-	for (const Object *o : objects)
+	ObjectClientHooks *hooks = engine.logic().clientHooks();
+	for (Object *o : objects)
 	{
 		const Team *t = o->getTeam();
 		const Player *owner = t ? t->getControllingPlayer() : nullptr;
 		const std::uint32_t indicator = owner ? owner->getPlayerColor() : 0xFF000000u; // RW 0x68B6F5
-		r.flashes.push_back({ o->getID(), white ? 0x00FFFFFFu : indicator });
+		if (hooks)
+		{
+			hooks->flashDrawable(*o, r.flashCount, white ? 0x00FFFFFFu : indicator); // the drawable event of this frame, in every game: no one need take the requests
+		}
 	}
 }
 

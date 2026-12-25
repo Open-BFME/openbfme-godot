@@ -3,10 +3,12 @@
 // starts it (RW 0x5E0108). The expected values follow from the disassembly's steps, worked out by hand. The retail case SKIPs without ROTWK_INSTALL / BFME2_INSTALL.
 
 #include "HudTestUtil.h"
+#include "LogicTestUtil.h"
 #include "ObjectTestUtil.h"
 #include "W3dSynth.h"
 
 #include "Common/Player.h"
+#include "GameClient/ClientEvents.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/DrawableManager.h"
 #include "GameClient/FXPlayback.h"
@@ -96,7 +98,7 @@ TEST_CASE("tint1: a script's flash lights the drawable on every 15th client fram
 	W3DLuaDrawScriptHost::Options hostOpt;
 	DrawServices services(assets, w.modules, hostOpt);
 	std::vector<std::string> problems;
-	Drawable d(services, w.get("TintGate"), (DrawableID)1, (ObjectID)10, {}, problems);
+	Drawable d(services, w.get("TintGate"), (DrawableID)1, flashedId, {}, problems);
 	REQUIRE(problems.empty());
 	CHECK_FALSE(d.stepTint(15)); // no flash, nothing to step
 	d.setFlash(0, 0x00FFFFFFu);
@@ -128,6 +130,75 @@ TEST_CASE("tint1: a script's flash lights the drawable on every 15th client fram
 	redOver(76, 89);
 	CHECK_FALSE(d.stepTint(90));
 	CHECK(d.tintColor(0).red == 0.0f);
+}
+
+TEST_CASE("tint1: a unit made and lit in one logic frame is lit once its drawable is there: the flash follows the creation event, an effect's tint waits")
+{
+	logictest::LogicWorld w(RandomAlgorithm::ZH_CarryChain,
+		"Object TintGate\n  Geometry = BOX\n  GeometryMajorRadius = 20.0\n  GeometryMinorRadius = 10.0\n  GeometryHeight = 10.0\nEnd\n");
+	REQUIRE_MESSAGE(w.loadError.empty(), w.loadError);
+	w3dsynth::MemoryFileSource fs;
+	WW3DAssetManager assets(fs);
+	DrawableManager drawables(assets, *w.logic);
+	ClientEventRecorder events(*w.logic);
+	w.logic->setClientHooks(&events);
+	struct Unhook
+	{
+		GameLogic &logic;
+		~Unhook()
+		{
+			logic.reset();
+			logic.setClientHooks(nullptr);
+		}
+	} unhook{ *w.logic };
+	const auto make = [&]() {
+		Object *o = w.make("TintGate", w.teamOf("Alice"));
+		REQUIRE(o);
+		return o;
+	};
+	const auto redOf = [&](ObjectID id) {
+		const Drawable *d = drawables.findByObject(id);
+		REQUIRE(d);
+		return d->tintColor(0).red;
+	};
+	const double clientFrameMs = 1000.0 / 30.0;
+
+	Object *flashed = make(), *tinted = make();
+	const ObjectID flashedId = flashed->getID(), tintedId = tinted->getID();
+	events.flashDrawable(*flashed, 1, 0x00FFFFFFu);
+	drawables.requestTint(tintedId, kRed, 1, 1, 100, 0.0f, 0.0f); // the effects of the frame play first
+	CHECK(drawables.findByObject(tintedId) == nullptr);
+	drawables.advance(clientFrameMs);
+	drawables.applyEvents(events.take());
+	bool lit = false;
+	for (int i = 0; i < 15; ++i)
+	{
+		drawables.advance(clientFrameMs + 0.001);
+		lit = lit || redOf(flashedId) == 1.0f;
+		CHECK(redOf(tintedId) == 1.0f);
+	}
+	CHECK(lit);
+
+	const ObjectID late = make()->getID(), inTime = make()->getID();
+	std::vector<ClientEvent> creations = events.take();
+	// the tint of an object that never comes to the screen is dropped, and a loaded snapshot drops them all
+	drawables.requestTint(late, kRed, 1, 1, 100, 0.0f, 0.0f);
+	drawables.advance(clientFrameMs * 5);
+	drawables.requestTint(inTime, kRed, 1, 1, 100, 0.0f, 0.0f);
+	for (int i = 0; i < 28; ++i)
+	{
+		drawables.advance(clientFrameMs + 0.001);
+	}
+	drawables.applyEvents(creations);
+	drawables.advance(clientFrameMs + 0.001);
+	CHECK(redOf(late) == 0.0f);
+	CHECK(redOf(inTime) == 1.0f);
+	const ObjectID loaded = make()->getID();
+	drawables.requestTint(loaded, kRed, 1, 1, 100, 0.0f, 0.0f);
+	drawables.dropWaitingTints();
+	drawables.applyEvents(events.take());
+	drawables.advance(clientFrameMs + 0.001);
+	CHECK(redOf(loaded) == 0.0f);
 }
 
 TEST_CASE("tint1: the W3D shaders read the instance's tint and keep one flat varying")

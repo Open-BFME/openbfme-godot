@@ -336,7 +336,8 @@ bool LiveFX::turnOffBuff(const FXObject &obj, int type)
 
 bool LiveFX::tintDrawable(const FXObject &obj, const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency, float amplitude)
 {
-	return m_game.drawables().requestTint(obj.objectId(), color, attackFrames, decayFrames, sustainFrames, frequency, amplitude);
+	m_game.drawables().requestTint(obj.objectId(), color, attackFrames, decayFrames, sustainFrames, frequency, amplitude);
+	return true;
 }
 
 Object *LiveFX::object(ObjectID id) const

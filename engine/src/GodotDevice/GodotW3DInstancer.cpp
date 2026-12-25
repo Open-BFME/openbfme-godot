@@ -1618,6 +1618,10 @@ bool W3DInstancer::remove_instance(int64_t instance)
 	{
 		// lane SMOOTH-1: the instance leaves its model's list and its palette block is free for the next instance of the same size
 		inst.Removed = true;
+		if (inst.TintSlot != 0)
+		{
+			TintsDirty.store(true, std::memory_order_relaxed); // lane TINT-1: its texel is free for an instance that found none
+		}
 		Model &m = *Models[(size_t)inst.Model];
 		auto it = std::find(m.InstanceIds.begin(), m.InstanceIds.end(), (int)instance);
 		if (it != m.InstanceIds.end())
@@ -3045,7 +3049,8 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
 		o[4] = b.rows[1][0]; o[5] = b.rows[1][1]; o[6] = b.rows[1][2]; o[7] = inst.Xf.origin.y;
 		o[8] = b.rows[2][0]; o[9] = b.rows[2][1]; o[10] = b.rows[2][2]; o[11] = inst.Xf.origin.z;
 		o[12] = inst.InfantryLight ? -(float)(src.PaletteOffset + 1) : (float)src.PaletteOffset;
-		o[13] = fade + 2.0f * (float)inst.TintSlot; // lane TINT-1
+		// lane TINT-1. Beside a high slot the sum's float steps are 1/8192, which could lift a fade over the 1/64 an opaque surface is dropped below (S-029)
+		o[13] = (inst.TintSlot != 0 && fade < 0.015625f && d.Mesh->HasOpaque ? 0.0f : fade) + 2.0f * (float)inst.TintSlot;
 		o[14] = inst.HcPacked;
 		o[15] = (float)((d.Rigid ? (int)bone : 0) + 1024 * inst.Sway + (inst.Fogged ? 16384 : 0) // lane VISUAL-2: the sway type, the fogged light
 			+ (inst.OcclusionSlot << W3D_OCCLUSION_SLOT_SHIFT) + (inst.Occluder ? W3D_OCCLUSION_OCCLUDER_BIT : 0) // lane OCCLUDE-1

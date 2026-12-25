@@ -52,7 +52,7 @@ func _step(label: String, expected_draw_writes: int) -> void:
 		_check(int(stats.buffer_draw_writes) == expected_draw_writes, "%s: draw writes %s expected %d" % [label, stats.buffer_draw_writes, expected_draw_writes])
 	var draws: Array = []
 	for draw: Dictionary in _draws():
-		draws.append([draw.model, draw.subobject, Array(draw.order), draw.buffer.to_byte_array().hex_encode()])
+		draws.append([draw.model, draw.subobject, Array(draw.order), _from_first_pivot(draw.buffer).to_byte_array().hex_encode()])
 	var palettes: Array = []
 	for id in _inst.get_instance_count():
 		palettes.append(_inst.get_instance_palette(id).to_byte_array().hex_encode())
@@ -61,6 +61,23 @@ func _step(label: String, expected_draw_writes: int) -> void:
 		stats.sorted_draw_items, stats.interleaved_batch_pairs, stats.pose_evaluations])
 	_submissions.append([label, stats.buffer_writes, stats.buffer_draw_writes, stats.buffer_bytes])
 	print("STEP %s draws=%d poses=%d bytes=%d" % [label, stats.get("buffer_draw_writes", -1), stats.pose_evaluations, stats.get("buffer_bytes", -1)])
+
+
+## lane TINT-1: the palette's first row holds the instances' tints; a baseline from before it starts the pivots at texel 0
+func _reserved_texels() -> int:
+	return 1024 if _inst.has_method("set_instance_tint") else 0
+
+
+## the draw records with their palette bases counted from the first pivot, so both layouts compare (-(base + 1): an infantry-lit instance; 0: an unused tail)
+func _from_first_pivot(buffer: PackedFloat32Array) -> PackedFloat32Array:
+	var out := buffer.duplicate()
+	var reserved := float(_reserved_texels())
+	for k in range(12, out.size(), 16):
+		if out[k] >= reserved:
+			out[k] -= reserved
+		elif out[k] < -reserved:
+			out[k] += reserved
+	return out
 
 
 func _run() -> void:
@@ -270,7 +287,7 @@ func _opaque_population(fs: RefCounted) -> void:
 	for id in range(101, 115):
 		_check(_inst.add_instance(0, Transform3D.IDENTITY, "PB_MOVE", 0.0, 1.0) == id, "palette growth instance")
 	_step("army_palette_growth", 2)
-	_check(_inst.get_stats().palette_rows == 2, "palette image grows to two rows")
+	_check(_inst.get_stats().palette_rows == 2 + _reserved_texels() / 1024, "palette image grows by a row")
 	_check(_inst.get_instance_palette(0).to_byte_array() == retained_palette.to_byte_array(), "palette growth retains existing matrices")
 	_check(_draws()[0].buffer[12] == retained_base, "palette growth retains existing public base")
 	for id in 100:
