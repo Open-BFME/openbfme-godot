@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0. See GameClient/LiveFX.h.
 
 #include "GameClient/LiveFX.h"
+#include "Common/JobSystem.h"
 
 #include "Common/AsciiString.h"
 #include "Common/Audio/AudioEntryPoints.h"
@@ -1181,6 +1182,7 @@ void LiveFX::frameEvents(Drawable &d, size_t entryIndex, const DrawEntry &e, Fra
 		if (found)
 		{
 			pos = m_frameEvents.erase(pos);
+			--m_attachedSlots[d.getID()].frameEvents;
 		}
 		return;
 	}
@@ -1195,6 +1197,7 @@ void LiveFX::frameEvents(Drawable &d, size_t entryIndex, const DrawEntry &e, Fra
 	if (!found)
 	{
 		pos = m_frameEvents.emplace_hint(pos, key, FrameEventState());
+		++m_attachedSlots[d.getID()].frameEvents;
 	}
 	FrameEventState &st = pos->second;
 	if (st.animState == as && st.lastFrame == cur)
@@ -1263,22 +1266,27 @@ void LiveFX::frameEvents(Drawable &d, size_t entryIndex, const DrawEntry &e, Fra
 void LiveFX::updateAttachedSystems()
 {
 	DrawableManager &dm = m_game.drawables();
-	// drawables that are gone
-	for (auto it = m_attached.begin(); it != m_attached.end();)
+	const size_t slotCount = dm.slotCount();
+	if (m_attachedSlots.size() < slotCount)
 	{
-		if (!dm.find(it->first))
-		{
-			destroySystems(it->second);
-			it = m_attached.erase(it);
-		}
-		else
-		{
-			++it;
-		}
+		m_attachedSlots.resize(slotCount + slotCount / 2);
 	}
-	for (auto it = m_frameEvents.begin(); it != m_frameEvents.end();)
+	// drawables that are gone
+	for (size_t id = 1; id < m_attachedSlots.size(); ++id)
 	{
-		it = dm.find(it->first.first) ? std::next(it) : m_frameEvents.erase(it);
+		AttachedSlot &slot = m_attachedSlots[id];
+		if ((!slot.attached && slot.frameEvents == 0) || dm.find((DrawableID)id))
+		{
+			continue;
+		}
+		if (slot.attached)
+		{
+			m_attachedLive -= slot.attached->systems.size();
+			destroySystems(*slot.attached);
+			m_attached.erase((DrawableID)id);
+		}
+		m_frameEvents.erase(m_frameEvents.lower_bound({ (DrawableID)id, 0 }), m_frameEvents.lower_bound({ (DrawableID)id + 1, 0 }));
+		slot = AttachedSlot();
 	}
 	// lane FX-4: the transition systems that are gone (their object died, or they ran out)
 	for (auto it = m_transitionSystems.begin(); it != m_transitionSystems.end();)
@@ -1301,11 +1309,39 @@ void LiveFX::updateAttachedSystems()
 		}
 		m_playback.addProjectedShadow(*shadow);
 	}
+	// Most of a battle's drawables have nothing here: the same states as before, no system that follows a bone and no animation event. Which ones is found
+	// on the client job pool (only reads); the walk below passes over them.
+	constexpr size_t kParallelMinimum = 1024;
+	JobSystem::client().parallelFor(slotCount, slotCount < kParallelMinimum ? std::max<size_t>(slotCount, 1) : 128, [&](size_t, size_t begin, size_t end) {
+		for (size_t id = std::max<size_t>(begin, 1); id < end; ++id)
+		{
+			AttachedSlot &slot = m_attachedSlots[id];
+			const Drawable *d = slot.attached && slot.attached->records.empty() && slot.frameEvents == 0 ? dm.find((DrawableID)id) : nullptr;
+			slot.quiet = d != nullptr;
+			size_t n = 0;
+			for (size_t k = 0; slot.quiet && k < d->entries().size(); ++k)
+			{
+				const DrawEntry &e = d->entries()[k];
+				if (!e.draw)
+				{
+					continue;
+				}
+				const std::vector<const void *> &had = slot.attached->states;
+				const AnimationStateInfo *animation = e.draw->currentAnimationState();
+				slot.quiet = n + 2 <= had.size() && had[n] == e.draw->currentModelState() && had[n + 1] == animation && !(animation && !animation->fxEvents.empty());
+				n += 2;
+			}
+			slot.quiet = slot.quiet && n == slot.attached->states.size();
+		}
+	});
 	FrameEventMap::iterator events = m_frameEvents.begin();
 	auto attached = m_attached.begin();
 	for (DrawableID id = 1; id < (DrawableID)dm.slotCount(); ++id)
 	{
-		dm.prefetchAhead(id); // lane PERF-3
+		if (m_attachedSlots[id].quiet)
+		{
+			continue;
+		}
 		Drawable *d = dm.find(id);
 		if (!d)
 		{
@@ -1350,18 +1386,16 @@ void LiveFX::updateAttachedSystems()
 		if (it == m_attached.end() || it->first != id)
 		{
 			it = attached = m_attached.emplace_hint(attached, id, Attached());
+			m_attachedSlots[id].attached = &it->second; // (a node of the map: it stays put)
 		}
+		m_attachedLive -= it->second.systems.size();
 		destroySystems(it->second);
 		it->second.states = states;
 		createSystems(*d, it->second);
+		m_attachedLive += it->second.systems.size();
 		// the frame's pose right away, not one frame late: the dirty path of RW 0x4C6514 returns through RW 0x4C6D6D without the argument-1 walk; only
 		// the gated per-frame walk (RW 0x4C7795) follows the creation in that draw
 		followAnimatedBones(*d, it->second, 0);
 	}
-	unsigned long long live = 0;
-	for (const auto &kv : m_attached)
-	{
-		live += kv.second.systems.size();
-	}
-	m_stats.attachedLive = live;
+	m_stats.attachedLive = m_attachedLive;
 }

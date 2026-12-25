@@ -60,6 +60,7 @@ public:
 
 	// once per render frame, after the logic advanced: the ambient sounds follow the objects' states
 	void update();
+	void beginLogFrame(); ///< update()'s first part: the requests from here on belong to the logic frame now (a render frame that leaves update() to the next one)
 	// lane SCRIPT-2: the audio of a script's client request (S-1182), on the manager of this attachment: PLAY_SOUND_EFFECT (RW 0x7BE0EA: the event by
 	// name, 2D, for the local player), SPEECH_PLAY (RW 0x7BE2EC: the same, uninterruptable unless overlap is allowed), SOUND_PLAY_NAMED (RW 0x7BE239: at
 	// the object, its owner's), PLAY_SOUND_EFFECT_AT (at the waypoint), MUSIC_SET_TRACK / MUSIC_PLAY_TRACK_FINITE_TIMES (the music track); an unknown

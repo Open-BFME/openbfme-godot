@@ -90,6 +90,19 @@ std::uint32_t LiveGame::msUntilNextFrame() const
 	return ms > 0.0 ? (std::uint32_t)ms : 0u;
 }
 
+void LiveGame::takePublishedEventsLocked()
+{
+	if (m_heldEvents.empty())
+	{
+		m_heldEvents.swap(m_publishedEvents);
+	}
+	else
+	{
+		m_heldEvents.insert(m_heldEvents.end(), std::make_move_iterator(m_publishedEvents.begin()), std::make_move_iterator(m_publishedEvents.end()));
+	}
+	m_publishedEvents.clear();
+}
+
 void LiveGame::present(double seconds)
 {
 	// the render side (the caller's thread): take what was published, apply the events of the presented frames in order, pose from one snapshot
@@ -98,11 +111,7 @@ void LiveGame::present(double seconds)
 		const std::unique_lock<std::mutex> lock = lockPublication("present");
 		latest = m_published;
 		prev = m_publishedPrev;
-		for (ClientEvent &e : m_publishedEvents)
-		{
-			m_heldEvents.push_back(std::move(e));
-		}
-		m_publishedEvents.clear();
+		takePublishedEventsLocked();
 		// events the main thread caused between frames (createObject, a destroy) when the logic is idle: the recorder is not in use by anyone else
 		if (!m_threaded || m_windowOpen || (m_work.empty() && !m_running)) // RENDERWAIT-1: or held for the client window
 		{
@@ -221,8 +230,16 @@ void LiveGame::present(double seconds)
 	}
 	if (n > 0)
 	{
-		std::vector<ClientEvent> now(std::make_move_iterator(m_heldEvents.begin()), std::make_move_iterator(m_heldEvents.begin() + (std::ptrdiff_t)n));
-		m_heldEvents.erase(m_heldEvents.begin(), m_heldEvents.begin() + (std::ptrdiff_t)n);
+		std::vector<ClientEvent> now;
+		if (n == m_heldEvents.size())
+		{
+			now.swap(m_heldEvents); // all of them: a big battle's frame has thousands
+		}
+		else
+		{
+			now.assign(std::make_move_iterator(m_heldEvents.begin()), std::make_move_iterator(m_heldEvents.begin() + (std::ptrdiff_t)n));
+			m_heldEvents.erase(m_heldEvents.begin(), m_heldEvents.begin() + (std::ptrdiff_t)n);
+		}
 		consumeHeroStatistics(now, shown.get());
 		m_drawables->applyEvents(now);
 	}
@@ -478,11 +495,7 @@ void LiveGame::endWindowForPresent()
 	{
 		// the client events the render thread caused in the window (createObject, a destroy): the recorder is not in use by the held worker
 		const std::unique_lock<std::mutex> lock = lockPublication("endWindowForPresent");
-		for (ClientEvent &e : m_publishedEvents) // the frames' events first, as present() orders them
-		{
-			m_heldEvents.push_back(std::move(e));
-		}
-		m_publishedEvents.clear();
+		takePublishedEventsLocked(); // the frames' events first, as present() orders them
 		for (ClientEvent &e : m_recorder->take(false))
 		{
 			m_heldEvents.push_back(std::move(e));

@@ -277,6 +277,7 @@ public:
 	// RW 0x67B4B7's radar half for every listed object of the local player whose attack frame (Object::radarAttackFrame) changed since the last call; the
 	// logic must be idle
 	void noteAttacks(GameLogic &logic);
+	const std::vector<Object *> &objectsAttacked(const GameLogic &logic); ///< noteAttacks' objects: those with an attack frame (public for its test)
 	const RadarEventRecord &radarEvent(int i) const { return m_radarEvents[(size_t)i]; }
 	// table RW 0xBDAD30: the ping's movie symbol for an event type (nullptr: none)
 	static const char *pingName(int type);
@@ -322,6 +323,7 @@ private:
 	std::uint32_t m_noticeSeq = 0;     ///< lane BACKLOG3: the last GameLogic::RadarEventNotice applied
 	float m_evaMergeRadius = 0.0f;     ///< TheEva + 0x94 (S-1674)
 	std::map<ObjectID, UnsignedInt> m_attackSeen;
+	std::vector<Object *> m_attacked; ///< objectsAttacked' result (its storage reused)
 	mutable std::map<const ThingTemplate *, std::vector<ObjectGeometry::Shape>> m_wallShapes; ///< renderOverlay's cache (templates outlive the HUD's game) ///< the attack frame each object last reported (looked up only)
 	int m_picture[4] = { 0, 0, 0, 0 };
 	int m_eventCursor = -1;      ///< + 0x6C: -1 is the list's head (no event)

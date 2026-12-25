@@ -104,6 +104,11 @@ private:
 	friend class AnimationSoundModuleManager;
 	// RW 0x8CE75B; lane PERF-CLIENT: the manager's audio and microphone are asked once per manager update (the same for every module of it)
 	void update(AnimationSoundModuleManager &manager, AudioManager *audio, const Coord3D &mic);
+	// Whether update() would do nothing now: within the range, and no entry crossed. Writes only this module's name cache, so the manager asks many modules
+	// at once on the client job pool
+	bool nothingToPlay(const AudioManager *audio, const Coord3D &mic);
+	// The entries this drawable's tracks crossed with their last step, in track order
+	void crossedNow(const Drawable &d, std::vector<const AnimationSoundEntry *> &hits);
 	void computeRange(AudioManager *audio);     // RW 0x8CE4CC .. 0x8CE531
 
 	const AnimationSoundClientBehaviorModuleData *m_data;
@@ -154,6 +159,7 @@ public:
 		return out;
 	}
 	size_t moduleCount() const { return m_count; }
+	void setParallelMinimum(size_t modules) { m_parallelMinimum = modules; } // (tests) from how many dirty modules on update() asks them on the job pool
 	size_t dirtyCount() const;
 	size_t cleanCount() const;
 	bool isDirty(const AnimationSoundClientBehavior *m) const;
@@ -164,5 +170,8 @@ private:
 	AnimationSoundClientBehavior *m_cleanHead = nullptr, *m_cleanTail = nullptr; // + 0x14 / + 0x18
 	size_t m_count = 0;                                                          // + 0x1C
 	Coord3D m_storedMicrophone{ 3.4028234663852886e+38f, 3.4028234663852886e+38f, 3.4028234663852886e+38f }; // + 0x20 (RW 0xBD1910)
+	size_t m_parallelMinimum = 512;
+	std::vector<AnimationSoundClientBehavior *> m_walk; ///< update()'s modules, in list order
+	std::vector<std::uint8_t> m_quiet;                  ///< per m_walk: nothingToPlay
 	Stats m_stats;
 };

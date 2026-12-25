@@ -24,6 +24,7 @@ public:
 	// The drawable's decal is not seen this frame (its look hides it), or the draw `draw` it comes from is hidden: if it goes now, nothing fades out
 	void hide(std::uint32_t drawable);
 	void hide(std::uint32_t drawable, const void *draw);
+	bool has(std::uint32_t drawable) const { return m_views.count(drawable) != 0; } ///< a decal of the drawable was kept last frame (hide() matters only then)
 	// The drawable has `spec` from its draw `draw` this frame, seen or not: its fade starts with the first such frame (another object or another decal
 	// starts its own; the one before fades out). False when the fade has nothing to draw; else `opacity` is the decal's
 	bool keep(std::uint32_t drawable, ObjectID object, const void *draw, const DecalSpec &spec, unsigned &opacity);

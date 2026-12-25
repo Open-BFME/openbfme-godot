@@ -76,7 +76,7 @@ public:
 	void addObject(const Object &obj);    // RW 0x92CD78
 	void removeObject(const Object &obj); // RW 0x92C428
 	// INFERENCE (S-2521): the logic's objects of this frame, in id order: the new ones added, the gone ones removed
-	void trackObjects();
+	void trackObjects(bool reloaded = false);
 	struct Hero
 	{
 		ObjectID id = INVALID_ID;
@@ -137,7 +137,8 @@ private:
 	std::list<Hero> m_heroes;
 	std::list<Builder> m_builders;
 	int m_builderFlashFrames = 0;
-	std::vector<ObjectID> m_known; ///< the objects trackObjects has seen, ascending
+	ObjectID m_seenBelow = 0; ///< trackObjects has looked at every object with a smaller id
+	unsigned m_seenFrame = 0; ///< at this logic frame
 
 	bool m_attached = false;
 	int m_level = -1;

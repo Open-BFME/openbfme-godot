@@ -724,7 +724,9 @@ void InGameHud::update(double seconds)
 		if (frame != m_heroTrackFrame)
 		{
 			m_heroTrackFrame = frame;
-			m_heroSelect->trackObjects();
+			const unsigned loads = m_config.game.snapshotLoads();
+			m_heroSelect->trackObjects(loads != m_heroTrackLoads);
+			m_heroTrackLoads = loads;
 		}
 		m_heroSelect->update();
 		if (m_heroSelect->selectAllShown() != m_heroHotkeysSelectAll)

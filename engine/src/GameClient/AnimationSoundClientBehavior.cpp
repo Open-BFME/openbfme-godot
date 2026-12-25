@@ -14,6 +14,7 @@
 #include "Common/Audio/AudioEventRTS.h"
 #include "Common/Audio/GameAudio.h"
 #include "Common/INIException.h"
+#include "Common/JobSystem.h"
 #include "Common/Thing/ModuleFactory.h"
 #include "GameClient/Drawable.h"
 #include "GameLogic/ContainParseHooks.h"
@@ -354,11 +355,52 @@ void AnimationSoundClientBehavior::update(AnimationSoundModuleManager &manager, 
 		++manager.m_stats.cleaned;
 		return;
 	}
+	static thread_local std::vector<const AnimationSoundEntry *> hits;
+	crossedNow(*d, hits);
+	for (const AnimationSoundEntry *hit : hits)
+	{
+		const AudioHandle h = audio->playSoundForDrawable(hit->sound, (std::uint32_t)d->getID()); // RW 0x6DB62D: owner type 1, the drawable
+		if (h >= AHSV_FirstHandle)
+		{
+			++manager.m_stats.played;
+		}
+		else
+		{
+			++manager.m_stats.refused;
+		}
+	}
+}
+
+bool AnimationSoundClientBehavior::nothingToPlay(const AudioManager *audio, const Coord3D &mic)
+{
+	const Drawable *d = getDrawable();
+	if (!d)
+	{
+		return true;
+	}
+	if (audio != m_rangeFor)
+	{
+		return false; // update() computes the range first
+	}
+	const Coord3D &p = *d->getPosition();
+	const float dx = mic.x - p.x, dy = mic.y - p.y, dz = mic.z - p.z;
+	const float d2 = dz * dz + dy * dy + dx * dx;
+	if (!(d2 <= m_rangeSq))
+	{
+		return false; // update() looks at the object's position and may clean the module
+	}
+	static thread_local std::vector<const AnimationSoundEntry *> hits;
+	crossedNow(*d, hits);
+	return hits.empty();
+}
+
+void AnimationSoundClientBehavior::crossedNow(const Drawable &d, std::vector<const AnimationSoundEntry *> &hits)
+{
+	hits.clear();
 	const std::vector<AnimationSoundEntry> &entries = m_data->m_entries;
 	// lane PERF-HD: the draw's tracks are read in place (frame() copied the whole frame, its names and every track's strings, per audible drawable per
 	// render frame); a track whose windows are both empty crosses nothing, so its name is not looked at
-	static thread_local std::vector<const AnimationSoundEntry *> hits;
-	for (const DrawEntry &e : d->entries())
+	for (const DrawEntry &e : d.entries())
 	{
 		if (!e.draw)
 		{
@@ -381,20 +423,7 @@ void AnimationSoundClientBehavior::update(AnimationSoundModuleManager &manager, 
 			const std::string &anim = upperName(t.anim, t.anim->Get_Name());
 			for (const Window &win : w)
 			{
-				hits.clear();
-				entriesCrossed(entries, anim, win, d->getModelConditionFlags(), hits);
-				for (const AnimationSoundEntry *hit : hits)
-				{
-					const AudioHandle h = audio->playSoundForDrawable(hit->sound, (std::uint32_t)d->getID()); // RW 0x6DB62D: owner type 1, the drawable
-					if (h >= AHSV_FirstHandle)
-					{
-						++manager.m_stats.played;
-					}
-					else
-					{
-						++manager.m_stats.refused;
-					}
-				}
+				entriesCrossed(entries, anim, win, d.getModelConditionFlags(), hits);
 			}
 		}
 	}
@@ -612,12 +641,32 @@ void AnimationSoundModuleManager::update()
 	{
 		m_storedMicrophone = mic; // RW 0x83F3B8 .. 0x83F3D0
 	}
-	for (AnimationSoundClientBehavior *m = m_dirtyHead; m;)
+	// RW 0x83F3D8: the list as it is before the updates (a module only ever moves itself). In a big battle thousands of modules are asked here and almost
+	// none has a sound to play: those are found on the client job pool, and only the others are updated, in list order
+	m_walk.clear();
+	for (AnimationSoundClientBehavior *m = m_dirtyHead; m; m = m->m_next)
 	{
-		AnimationSoundClientBehavior *next = m->m_next; // RW 0x83F3D8: read before the update
-		++m_stats.moduleUpdates;
-		m->update(*this, a, mic);
-		m = next;
+		m_walk.push_back(m);
+	}
+	m_stats.moduleUpdates += m_walk.size();
+	constexpr size_t kGrain = 128;
+	const bool ask = m_walk.size() >= m_parallelMinimum;
+	if (ask)
+	{
+		m_quiet.assign(m_walk.size(), 0);
+		JobSystem::client().parallelFor(m_walk.size(), kGrain, [&](size_t, size_t begin, size_t end) {
+			for (size_t i = begin; i < end; ++i)
+			{
+				m_quiet[i] = m_walk[i]->nothingToPlay(a, mic) ? 1 : 0;
+			}
+		});
+	}
+	for (size_t i = 0; i < m_walk.size(); ++i)
+	{
+		if (!ask || !m_quiet[i])
+		{
+			m_walk[i]->update(*this, a, mic);
+		}
 	}
 }
 

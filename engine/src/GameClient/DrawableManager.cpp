@@ -390,7 +390,7 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 			}
 			break;
 		case ClientEvent::EVA_DAMAGED: // lane EVADAMAGE-1 (RW 0x67B4B7's Eva half)
-			EvaDamage::apply(ev, *this, m_evaDamage);
+			EvaDamage::apply(ev, *this, m_evaDamage, m_evaTemplates);
 			break;
 		case ClientEvent::DESELECT_LOCAL: // lane POSTERNPLOT-1 (RW 0x85834C)
 			if (m_deselectLocalHandler)

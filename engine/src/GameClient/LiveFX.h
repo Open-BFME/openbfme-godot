@@ -201,6 +201,15 @@ private:
 	Stats m_stats;
 	std::map<DrawableID, Attached> m_attached;
 	std::map<std::pair<ObjectID, std::uint32_t>, FXParticleSystem::ParticleSystemID> m_transitionSystems; // lane FX-4: (object, slot) -> system; looked up only
+	// per drawable id: its entry of m_attached, how many of m_frameEvents it has, and updateAttachedSystems' finding that nothing of it can change now
+	struct AttachedSlot
+	{
+		Attached *attached = nullptr;
+		std::uint32_t frameEvents = 0;
+		bool quiet = false;
+	};
+	std::vector<AttachedSlot> m_attachedSlots;
+	unsigned long long m_attachedLive = 0; ///< the systems of all of m_attached
 	FrameEventMap m_frameEvents; // looked up only (and pruned), never ordered by pointer
 	W3DDrawFrame m_eventFrame;   // lane PERF-3: frameEvents' frame of the entry (its storage reused)
 	std::vector<const void *> m_states; // lane PERF-3: updateAttachedSystems' states of the drawable (its storage reused)

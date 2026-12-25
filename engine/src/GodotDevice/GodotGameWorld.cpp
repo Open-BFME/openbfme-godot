@@ -2577,7 +2577,7 @@ void GameWorld::advance(double delta)
 	adaptClientPool(threaded); // lane PERF-CLIENT: between dispatches (the main thread's)
 	if (threaded)
 	{
-		heldClientWork();
+		heldClientWork(dt);
 	}
 	m_lastLogicFrames = m_netRejoining || spectatorCatchingUp || spectatorFailed ? 0 : m_game->advance(dt);
 	if (m_replayPlayback && m_replayPlayback->hasMismatch())
@@ -2587,7 +2587,7 @@ void GameWorld::advance(double delta)
 	updateEndGame(); // lane END-1: the end sequence reads the presented frame
 	if (!threaded)
 	{
-		heldClientWork();
+		heldClientWork(dt);
 	}
 	const double t1 = nowMs();
 	m_lastNewModels = m_lastNewStreakMaterials = 0;
@@ -2734,7 +2734,7 @@ void GameWorld::syncBuffs(double dt)
 	}
 }
 
-void GameWorld::heldClientWork()
+void GameWorld::heldClientWork(double dt)
 {
 	if (!m_game->logicHeld())
 	{
@@ -2742,7 +2742,20 @@ void GameWorld::heldClientWork()
 	}
 	LiveGameAudio::drainDeferredAudio(); // S-814 (also without the effect player)
 	applyPendingScriptAudio(); // RENDERWAIT-1 r2: the script requests' sounds taken in render frames the logic was not held in
-	if (m_audio)
+	// A big battle: the render frame that takes over a new logic frame applies all its events, so the sounds that follow the objects' states (thousands of
+	// objects looked at) wait for the next render frame. Never twice in a row, and only while the logic has nothing to run and gets nothing in this render
+	// frame, so that it is held in the next one too
+	const UnsignedInt audioFrame = m_game->logic().getFrame();
+	constexpr size_t kManyObjects = 2000;
+	const bool audioWaits = !m_audioWaited && audioFrame != m_audioFrameSeen && m_game->logicThread() && m_game->logic().getObjectCount() >= kManyObjects
+		&& m_game->logicIdle() && m_game->msUntilNextFrame() > timing::secondsToMs(dt) + 1.0;
+	m_audioFrameSeen = audioFrame;
+	m_audioWaited = audioWaits;
+	if (m_audio && audioWaits)
+	{
+		m_audio->beginLogFrame(); // the effects below play their sounds in the new logic frame
+	}
+	else if (m_audio)
 	{
 		m_audio->update(); // AUDIO-2: the object ambient sounds follow the frame's states (SMOOTH-1: it reads the live game)
 	}
@@ -3146,9 +3159,29 @@ void GameWorld::refresh_streaks(bool record)
 		}
 		DrawableManager &dm = m_game->drawables();
 		const std::shared_ptr<const LogicSnapshot> presented = m_game->presentedSnapshot(); // lane VISUAL-2 r2
-		for (size_t id = 1; id < dm.slotCount(); ++id)
+		// a big battle has thousands of drawables and a few streaks: the ones with a streak entry (or one not looked at yet) are found on the client job pool
+		const size_t slots = dm.slotCount();
+		m_streakVisit.assign(slots, 0);
+		JobSystem::client().parallelFor(slots, slots < 1024 ? std::max<size_t>(slots, 1) : 256, [&](size_t, size_t begin, size_t end) {
+			for (size_t id = std::max<size_t>(begin, 1); id < end; ++id)
+			{
+				const Drawable *d = dm.find((DrawableID)id);
+				if (!d)
+				{
+					continue;
+				}
+				const std::vector<DrawEntry> &entries = d->entries();
+				const DrawableView *view = id < m_views.size() && m_views[id].valid ? &m_views[id] : nullptr;
+				for (size_t k = 0; k < entries.size() && k < 256 && !m_streakVisit[id]; ++k)
+				{
+					const EntryView *ev = view && k < view->entries.size() ? &view->entries[k] : nullptr;
+					m_streakVisit[id] = !ev || !ev->streakKnown || ev->streakSource != entries[k].data || ev->streak ? 1 : 0;
+				}
+			}
+		});
+		for (size_t id = 1; id < slots; ++id)
 		{
-			const Drawable *d = dm.find((DrawableID)id);
+			const Drawable *d = m_streakVisit[id] ? dm.find((DrawableID)id) : nullptr;
 			if (!d)
 			{
 				continue;
