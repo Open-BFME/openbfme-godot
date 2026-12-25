@@ -638,6 +638,18 @@ const PLAYER_ARG_PREFIXES := ["--fps", "--dev-overlay", "--intro", "--no-intro",
 var _scripted_skirmish_ini := ""
 
 
+# Give the desktop back before Godot drains renderer resources. The engine
+# still closes normally, including saved preferences and replay finalization.
+func _leave_game_window() -> void:
+	if OS.get_name() == "Windows" and DisplayServer.get_name() != "headless" and not Engine.is_editor_hint():
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_inside_tree() and get_tree().auto_accept_quit:
+		_leave_game_window()
+
+
 func _exit_tree() -> void:
 	if _sun != null:
 		load("res://scripts/object_shadows.gd").disable()
@@ -1702,6 +1714,7 @@ func _on_shell_request(action: String, argument: String) -> void:
 		print("GAME TEST HOOK: --menu-walk-drop drops the request ", action)
 		return
 	if action == "ExitGame":
+		_leave_game_window()
 		get_tree().quit(0)
 	elif action == "ScoreScreenContinue":
 		_score_continue()
