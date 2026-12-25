@@ -297,6 +297,10 @@ const RetailObjectWorld *RetailObjectWorld::currentContext()
 	return static_cast<const RetailObjectWorld *>(audioChain().current());
 }
 
+// MAPRESET-1 (S-3808, test_mapreset1_retail.cpp): retail keeps player and
+// skirmish AI overrides across maps (empty resets at RW 0x63F3BF). OpenBFME
+// intentionally starts every game with fresh rules. Move that same reload
+// off the score screen's thread and join before live access to the stores.
 // No Godot or live-game objects cross this boundary. The owner unregisters
 // the old stores before handing them off. Synchronize publication with join.
 struct RetailObjectWorld::PendingReset
