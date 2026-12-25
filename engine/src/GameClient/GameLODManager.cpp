@@ -235,13 +235,15 @@ void GameLODManager::applyStaticLODLevel(int level, const OptionPreferences &pre
 
 std::string GameLODManager::unappliedEffects()
 {
-	return "[S-3402] the detail level drives the particle cap and priorities, texture reduction (models loaded afterwards), health bars and Godot object shadow maps; not "
-		   "drawn: retail stencil and decal shadows, heat effects, model / animation / terrain / water / shader detail, props, tank tracks, the decal style";
+	return "[S-3402] the detail level drives the particle cap and priorities, texture reduction (models loaded afterwards), health bars, Godot object shadow maps and, from "
+		   "the next game loaded, the terrain's technique (normal map, clouds, macro texture, light scale), the props, the classic materials' DefaultW3D.fx "
+		   "replacement and the object light scale; not drawn: retail stencil and decal shadows, heat effects, model / animation / water detail, "
+		   "distance-dependent terrain textures, the lower techniques of the FX materials, tank tracks, the decal style";
 }
 
 bool GameLODManager::advancedOptionDrawn(int index)
 {
-	return index == 2 || index == 3 || index == 6 || index == 8;
+	return index == 2 || index == 3 || index == 4 || index == 6 || index == 7 || index == 8;
 }
 
 int GameLODManager::init(const OptionPreferences &prefs, std::string *stop)
