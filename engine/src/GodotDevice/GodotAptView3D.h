@@ -53,7 +53,7 @@ public:
 	void beginBuild(const std::set<std::string> *paths = nullptr);
 	// The View3D placeholder `op` (nativeTag, symbolName "View3D") drawn into `item` over `rect` (window pixels). Creates the viewer on first use.
 	// `stretchWithStage`: Sol r1 (ONLINE-5, S-4555): the clip is on a shell menu screen (AptView3DOnMenuLevel): it stretches with the stage
-	void draw(RID item, const Rect2 &rect, const AptCanvasOp &op, bool stretchWithStage);
+	void draw(RID item, const Rect2 &rect, const AptCanvasOp &op, bool stretchWithStage, bool scoreScreen);
 	void endBuild();
 	// Both editions' presentation: retained membership survives owner hiding, but hidden scenes do no GPU or pose work.
 	void syncVisibility(bool forceHidden = false);
@@ -84,7 +84,7 @@ private:
 		float frameRate = 30.0f;
 		AptView3DAnimation anim;
 		std::string modeName, frameCommand;
-		bool keepAspect = true;
+		bool keepAspect = true, scoreFrame = false;
 		bool used = false, failed = false;
 		Ref<ShaderMaterial> material;
 		RID item;                              // the canvas item the last draw composited into, over `rect`

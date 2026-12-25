@@ -204,6 +204,14 @@ float AptView3DAnimation::compute(double nowMs, float frameRate, float *directio
 	return frame;
 }
 
+void AptView3DAnimation::limitStep(double nowMs, double maxStepMs)
+{
+	if (m_started)
+	{
+		m_lastSyncMs = std::max(m_lastSyncMs, nowMs - maxStepMs);
+	}
+}
+
 void AptView3DAnimation::progress(double nowMs, float frameRate)
 {
 	if (!m_started)

@@ -4919,7 +4919,8 @@ void AptMenuPlayer::drawSegment(const AptCanvasList &list, size_t segment, const
 							}
 						}
 					}
-					m->view3d.draw(item, Rect2(minx, miny, maxx - minx, maxy - miny), op, AptView3DOnMenuLevel(op.path, menuLevels));
+					const bool scoreScreen = m->shell && m->shell->shell && dynamic_cast<AptTimeLine *>(m->shell->shell->top());
+					m->view3d.draw(item, Rect2(minx, miny, maxx - minx, maxy - miny), op, AptView3DOnMenuLevel(op.path, menuLevels), scoreScreen);
 					break;
 				}
 				if (m->shell && op.nativeTag && m->shell->wm->renderCallback(op.symbolName))
