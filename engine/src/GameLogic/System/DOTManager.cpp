@@ -21,7 +21,7 @@ const char *DOTManager::stopLine()
 {
 	return "[S-1959] damage over time (DECOMP-1): DOTNugget's records run in TheGameLogic + 0x174's manager (RW 0x911407 slot 14, add RW 0x821073, the stronger test RW 0x8208D4, "
 		   "update RW 0x820EF0 in phase 1 after the weather); NOT ported: the notices to the drawable (RW 0x820A2B / 0x820A57 -> Drawable + 0x118 bit 2, "
-		   "client), which draw nothing in RotWK and only let a running tint fade early";
+		   "client), which draw nothing in RotWK and only let a running tint fade early when they change that bit";
 }
 
 // RW 0x8208D4 (stdcall current, incoming; x87 under PC24): fild of (end - now) as an unsigned value, times the record's amount (D + 0x20), each product kept in
