@@ -11,16 +11,18 @@
 //     ShrinkTime (+0x0C), GrowDelay (+0x10), GrowTime (+0x14) (all RW 0x73A429 parseDurationUnsignedInt),
 //     FinalVision (+0x18, RW 0x42ED00 parseReal), GridDecalTemplate (+0x28, RW 0x7327BC).
 //
+//   * Constructor RW 0x88E6D8, update RW 0x88E9B0, xfer RW 0x88EB76, read in the RotWK binary: the donor's steps below, unchanged.
+//
 // Donor facts (BFME2 1.06, Open-BFME/BFME2-Rebuild):
 //   * DynamicShroudClearingRangeUpdateModuleData.h (size 0x5C) & DynamicShroudClearingRangeUpdate.h (size 0x230).
 //   * DynamicShroudClearingRangeUpdate.cpp:
-//       - ctor (BFME2 0x0048B067): computes state countdown/deadlines from ShrinkDelay/ShrinkTime/GrowDelay/GrowTime
+//       - ctor (BFME2 0x88B067): computes state countdown/deadlines from ShrinkDelay/ShrinkTime/GrowDelay/GrowTime
 //         and reads native shroud clearing range when object has a controlling player (default 200.0f).
-//       - update (BFME2 0x0048B33F): transitions NOT_STARTED_YET -> GROWING -> SUSTAINING -> SHRINKING ->
+//       - update (BFME2 0x88B33F): transitions NOT_STARTED_YET -> GROWING -> SUSTAINING -> SHRINKING ->
 //         DONE_FOREVER -> SLEEPING, updates m_currentClearingRange via SimMath, and calls Object::setShroudClearingRange
 //         on the configured GrowInterval / ChangeInterval cadence.
-//       - xfer (BFME2 0x0048B505): UpdateModule::xfer + state fields.
-//   * Client-side 30-entry RadiusDecal grid rendering (BFME2 0x0048B20E / 0x0048B256) is presentation-only;
+//       - xfer (BFME2 0x88B505): UpdateModule::xfer + state fields.
+//   * Client-side 30-entry RadiusDecal grid rendering (BFME2 0x88B20E / 0x88B256) is presentation-only;
 //     GridDecalTemplate is parsed faithfully into module data while simulation updates the object's shroud range.
 #pragma once
 
@@ -33,17 +35,18 @@
 class ModuleFactory;
 class StateHasher;
 
+// RadiusDecalTemplate, defaults of its constructor RW 0x732888 (GameClient/RadiusCursor.h's, kept here because the simulation includes no client code)
 struct DynamicShroudGridDecalData
 {
 	std::string texture;
 	std::string texture2;
-	std::uint32_t style = 0;
+	std::uint32_t style = 0x20; // SHADOW_ALPHA_DECAL
 	float opacityMin = 1.0f;
 	float opacityMax = 1.0f;
 	float opacityThrobTime = 1000.0f;
 	float rotationsPerMinute = 0.0f;
 	std::uint32_t color = 0;
-	bool onlyVisibleToOwningPlayer = false;
+	bool onlyVisibleToOwningPlayer = true;
 	float maxRadius = 0.0f;
 	float minRadius = 0.0f;
 	unsigned maxSelectedUnits = 0;
@@ -78,12 +81,12 @@ public:
 		DSCRU_SLEEPING = 5,
 	};
 
-	OBFME_MODULE_XFER(DynamicShroudClearingRangeUpdate) // BFME2 0x0048B505
+	OBFME_MODULE_XFER(DynamicShroudClearingRangeUpdate) // BFME2 0x88B505
 	DynamicShroudClearingRangeUpdate(Thing *thing, const DynamicShroudClearingRangeUpdateModuleData *data);
 	~DynamicShroudClearingRangeUpdate() override = default;
 
 	void onObjectCreated() override;
-	UpdateSleepTime update() override; // BFME2 0x0048B33F
+	UpdateSleepTime update() override; // BFME2 0x88B33F
 	void crc(StateHasher &h) const override;
 
 	State state() const { return m_state; }

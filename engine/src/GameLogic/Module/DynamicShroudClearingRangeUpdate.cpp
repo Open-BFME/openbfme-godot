@@ -22,17 +22,25 @@
 
 namespace
 {
-// RW 0xDA37F8: shadow type bits for RadiusDecalTemplate::Style (matching GameClient/RadiusCursor.cpp)
+// RW 0xDA37F8: the 17 shadow type names of RadiusDecalTemplate::Style (the list GameClient/RadiusCursor.cpp reads too)
 const char *const kGridDecalShadowNames[] = {
 	"SHADOW_DECAL",
 	"SHADOW_VOLUME",
-	"SHADOW_PROJECTION",
+	"SHADOW_VOLUME_NEW",
 	"SHADOW_DYNAMIC_PROJECTION",
 	"SHADOW_DIRECTIONAL_PROJECTION",
 	"SHADOW_ALPHA_DECAL",
 	"SHADOW_ADDITIVE_DECAL",
+	"SHADOW_VOLUME_NON_SELF_1",
+	"SHADOW_VOLUME_NON_SELF_2",
+	"SHADOW_VOLUME_NON_SELF_3",
 	"SHADOW_ALPHA_DECAL_DYNAMIC",
 	"SHADOW_ADDITIVE_DECAL_DYNAMIC",
+	"SHADOW_MERGE_DECAL",
+	"SHADOW_DECAL_TERRAIN_CLAIM",
+	"SHADOW_VOLUME_OR_DECAL",
+	"SHADOW_VOLUME_NEW_OR_DECAL",
+	"SHADOW_SUBTRACT_DECAL_DYNAMIC",
 	nullptr,
 };
 
@@ -93,7 +101,7 @@ DynamicShroudClearingRangeUpdate::DynamicShroudClearingRangeUpdate(
 
 void DynamicShroudClearingRangeUpdate::initSchedule()
 {
-	// BFME2 0x0048B067 (DynamicShroudClearingRangeUpdate.cpp)
+	// RW 0x88E6D8 (BFME2 0x88B067)
 	m_changeIntervalCountdown = 0;
 	m_visionChangePerInterval = 0.0f;
 	m_stateCountDown = static_cast<int>(m_data->m_shrinkDelay + m_data->m_shrinkTime);
@@ -135,7 +143,7 @@ void DynamicShroudClearingRangeUpdate::onObjectCreated()
 
 UpdateSleepTime DynamicShroudClearingRangeUpdate::update()
 {
-	// BFME2 0x0048B33F (DynamicShroudClearingRangeUpdate.cpp)
+	// RW 0x88E9B0 (BFME2 0x88B33F)
 	if (m_state == DSCRU_SLEEPING)
 	{
 		return UPDATE_SLEEP_NONE;
@@ -241,7 +249,9 @@ void DynamicShroudClearingRangeUpdate::crc(StateHasher &h) const
 	h.addFloat(m_currentClearingRange);
 }
 
-// BFME2 0x0048B505: version 2 saves UpdateModule + DSCRU state fields; version 1 is legacy UnportedUpdateModule shell.
+// OpenBFME native snapshot. RW 0x88EB76 (BFME2 0x88B505) is version 1: UpdateModule, then + 0x24 .. + 0x4C (i32 x2, u32 x5, bool, real x3), without the
+// state (+ 0x20), which its update works out again from the countdown. The port's version 1 is what this module saved before it was ported (the unported
+// shell's call counter), so its own fields are version 2, and the state is saved so that a loaded game hashes as the saved one does.
 void DynamicShroudClearingRangeUpdate::xfer(Xfer &x)
 {
 	XferVersion v{ 1, 2 };

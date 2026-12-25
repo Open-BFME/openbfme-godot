@@ -171,3 +171,31 @@ TEST_CASE("DynamicShroudClearingRangeUpdate: xfer round-trips live state mid-tra
 	CHECK(mod->currentClearingRange() == 50.0f);
 	CHECK(mod->stateCountDown() == 4);
 }
+
+TEST_CASE("DynamicShroudClearingRangeUpdate: GridDecalTemplate takes RotWK's 17 shadow names and the RadiusDecalTemplate defaults")
+{
+	combattest::CombatWorld world("");
+	const auto decalOf = [&](const std::string &name, const std::string &fields) {
+		const std::string err = world.w.load("Object " + name + "\n  KindOf = STRUCTURE\n  Behavior = DynamicShroudClearingRangeUpdate ModuleTag_DSCRU\n    GridDecalTemplate\n" +
+			fields + "    End\n  End\nEnd\n");
+		REQUIRE_MESSAGE(err.empty(), err);
+		Object *obj = world.spawn(name.c_str(), 0, 50.0f, 50.0f);
+		REQUIRE(obj != nullptr);
+		DynamicShroudClearingRangeUpdate *mod = findDscru(*obj);
+		REQUIRE(mod != nullptr);
+		return static_cast<const DynamicShroudClearingRangeUpdateModuleData *>(mod->getModuleData())->m_gridDecalTemplate;
+	};
+	const DynamicShroudGridDecalData defaults = decalOf("TestDecalDefaults", "      Texture = SCCSpySat\n"); // RW 0x732888
+	CHECK(defaults.style == 0x20u);
+	CHECK(defaults.onlyVisibleToOwningPlayer == true);
+	CHECK(defaults.opacityThrobTime == 1000.0f);
+	// RW 0xDA37F8: the names' bits
+	CHECK(decalOf("TestDecalDynamic", "      Style = SHADOW_ALPHA_DECAL_DYNAMIC\n").style == 0x400u);
+	CHECK(decalOf("TestDecalAdditive", "      Style = SHADOW_ADDITIVE_DECAL_DYNAMIC\n").style == 0x800u);
+	CHECK(decalOf("TestDecalMerge", "      Style = SHADOW_VOLUME_NEW SHADOW_MERGE_DECAL\n").style == 0x1004u);
+	CHECK(decalOf("TestDecalLast", "      Style = SHADOW_SUBTRACT_DECAL_DYNAMIC\n").style == 0x10000u);
+	// a Zero Hour name RotWK does not have
+	const std::string err = world.w.load("Object TestDecalZH\n  KindOf = STRUCTURE\n  Behavior = DynamicShroudClearingRangeUpdate ModuleTag_DSCRU\n    GridDecalTemplate\n"
+										 "      Style = SHADOW_PROJECTION\n    End\n  End\nEnd\n");
+	CHECK_MESSAGE(!err.empty(), "SHADOW_PROJECTION is not a RotWK shadow name");
+}
