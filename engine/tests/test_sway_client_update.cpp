@@ -11,9 +11,11 @@
 #include "GameClient/ClientEvents.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/DrawableManager.h"
+#include "GameClient/LogicSnapshot.h"
 #include "GameClient/SwayClientUpdate.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawServices.h"
 #include "GameLogic/Module/StructureToppleUpdate.h"
+#include "GameLogic/ScriptEngine/ScriptEngine.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 #include "Libraries/WWVegas/WWMath/matrix3d.h"
 
@@ -323,4 +325,62 @@ TEST_CASE("SwayClientUpdate: with a physics part the pose is interpolated x sway
 	CHECK(position.x == expected.Row[0][3]);
 	CHECK(position.y == expected.Row[1][3]);
 	CHECK(position.z == expected.Row[2][3]);
+}
+
+TEST_CASE("SwayClientUpdate: the sway steps once per 30 Hz client frame, however often the picture is drawn")
+{
+	combattest::CombatWorld world("");
+	SwayClientUpdate::registerClass(world.w.modules);
+	REQUIRE(world.w.load(kSwayIni, INI_LOAD_OVERWRITE, "sway.ini").empty());
+	ArchiveW3DFileSource source(world.w.fx.fsys);
+	WW3DAssetManager assets(source);
+	DrawableManager drawables(assets, *world.logic);
+	ClientEventRecorder recorder(*world.logic);
+	world.logic->setClientHooks(&recorder);
+	Object *tree = world.unit("TestSwayTree", 'A', 100.0f, 100.0f);
+	REQUIRE(tree != nullptr);
+	drawables.applyEvents(recorder.take());
+	Drawable *draw = drawables.findByObject(tree->getID());
+	REQUIRE(draw != nullptr);
+	SwayClientUpdate *sway = findSway(*draw);
+	REQUIRE(sway != nullptr);
+	world.logic->scriptEngine().setSway(0.0f, 0.25f, 0.0f, 10, 0.0f); // no randomness
+	const std::shared_ptr<const LogicSnapshot> snap = LogicSnapshot::build(*world.logic, nullptr, false, 0);
+	REQUIRE(snap != nullptr);
+
+	// the first picture takes the breeze and makes the first step
+	drawables.syncTransforms(*snap, 0.0, false);
+	const float step = sway->curDelta();
+	CHECK(step == (1.0f / (30.0f * 10.0f)) * 6.28318530718f); // a period of 10 s at 30 steps a second
+	float expected = step;
+	CHECK(sway->curValue() == expected);
+
+	// pictures without time between them, and three of a 120 Hz display (25 ms, under a client frame), make none
+	drawables.advance(0.0);
+	drawables.syncTransforms(*snap, 0.0, false);
+	const float angle = sway->curAngle();
+	for (int i = 0; i < 3; ++i)
+	{
+		drawables.advance(1000.0 / 120.0);
+		drawables.syncTransforms(*snap, 0.0, false);
+	}
+	CHECK(sway->curValue() == expected);
+	CHECK(sway->curAngle() == angle);
+
+	// the fourth ends the client frame: one step; a further second at 120 Hz makes 30
+	drawables.advance(1000.0 / 120.0);
+	drawables.syncTransforms(*snap, 0.0, false);
+	expected += step;
+	CHECK(sway->curValue() == expected);
+	for (int i = 0; i < 120; ++i)
+	{
+		drawables.advance(1000.0 / 120.0);
+		drawables.syncTransforms(*snap, 0.0, false);
+	}
+	for (int i = 0; i < 30; ++i)
+	{
+		expected += step;
+	}
+	CHECK(sway->curValue() == expected);
+	world.logic->setClientHooks(nullptr);
 }

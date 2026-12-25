@@ -157,6 +157,8 @@ private:
 	std::uint32_t m_nextSeq = 0;
 	size_t m_eventsApplied = 0;
 	std::vector<DrawableID> m_swayDrawables; ///< Wave 2 (#642): drawables with active SwayClientUpdate modules
+	bool m_swayStepped = false;              ///< whether m_swayClientFrame is set
+	unsigned m_swayClientFrame = 0;          ///< the client frame of the last sway step (one step per client frame)
 	void advanceClientFrame(double elapsedMs); ///< LOCAL-25: the 30 Hz client frame step (DrawablePhysics.cpp, client only)
 	double m_clientClockMs = 0.0;
 	unsigned m_clientFrame = 0; ///< LOCAL-25: the shared client frame counter the presentation physics steps by
