@@ -30,11 +30,9 @@ only. Authors follow the same rules, which also appear in `AGENTS.md`,
    **Enhanced-only** gameplay or parallel-scaling changes do not need to match
    retail behaviour, but must be strictly gated behind the Enhanced simulation
    profile (leaving Original behaviour and hashes untouched), document their
-   intentional divergence, and still satisfy rule 4 (determinism) and rule 6
-   (exact tests). *(Note: until `services/cirdan/cirdan.py` and `.cirdan/config.json`
-   are updated in a follow-up PR, Círdan's deterministic `sources` check still
-   requires a source citation on `GameLogic/` / `GameNetwork/` code edits, so
-   Enhanced-only PRs should also name the retail system they diverge from.)*
+   intentional divergence (with an explicit `Enhanced-only: <reason>` comment
+   or commit/PR note alongside the profile guard), and still satisfy rule 4
+   (determinism) and rule 6 (exact tests).
 6. **Proof.** A logic, data, state or protocol fix needs a test that fails
    without the fix. A purely visual fix needs before and after captures
    attached to the pull request. Assertions state exact values; a bound needs

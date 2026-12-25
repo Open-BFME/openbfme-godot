@@ -62,12 +62,11 @@ TEST_CASE("factb inventory: Isengard and Mordor reach every structure, unit, her
 		{
 			classes.insert(kv.first);
 		}
-		const std::set<std::string> isengard = { "BaseUpgrade",
-			"FlingPassengerSpecialAbilityUpdate" }; // AnnounceBirthAndDeathBehavior is ported (Wave 2 #642); EvacuateDamage is ported (RW 0x8BF12E); lane MODCOMPAT-MOD1 ported GeometryUpgrade, SlaveWatcherBehavior and PickupStuffUpdate; lane FX-4 ported TransitionDamageFX; lane SIEGE-1 SiegeDeployHordeSpecialPower; lane LUMBER1: SupplyCenterCreate / SupplyCenterDockUpdate ported (S-1993)
-		const std::set<std::string> mordor = { "BaseUpgrade", // AnnounceBirthAndDeathBehavior is ported (Wave 2 #642); AimWeaponBehavior is ported (RW 0x85E30B)
+		const std::set<std::string> isengard = { "FlingPassengerSpecialAbilityUpdate" }; // AnnounceBirthAndDeathBehavior is ported (RW 0x888439); BaseUpgrade is ported (RW 0x64fb99); EvacuateDamage is ported (RW 0x8BF12E); lane MODCOMPAT-MOD1 ported GeometryUpgrade, SlaveWatcherBehavior and PickupStuffUpdate; lane FX-4 ported TransitionDamageFX; lane SIEGE-1 SiegeDeployHordeSpecialPower; lane LUMBER1: SupplyCenterCreate / SupplyCenterDockUpdate ported (S-1993)
+		const std::set<std::string> mordor = { // AnnounceBirthAndDeathBehavior is ported (RW 0x888439); BaseUpgrade is ported (RW 0x64fb99); AimWeaponBehavior is ported (RW 0x85E30B)
 			// EvacuateDamage is ported (RW 0x8BF12E); lane SUMMON-1 ported DoCommandUpgrade; lane MODCOMPAT-MOD1 ClickReactionBehavior; lane MODCOMPAT-MOD1 AudioLoopUpgrade
-			"FlingPassengerSpecialAbilityUpdate", "HordeTransportContainDamage", // lane MODCOMPAT-MOD1 ported GeometryUpgrade and GrabPassengerSpecialPower
-			"RunOffMapBehavior" }; // lane MODCOMPAT-MOD1 ported SlaveWatcherBehavior, PickupStuffUpdate, AutoPickUpUpdate and BoredUpdate; lane FX-4 ported TransitionDamageFX; lane SIEGE-1 SiegeDeployHordeSpecialPower; lane LUMBER1: SupplyCenterCreate / SupplyCenterDockUpdate ported (S-1993); lane PORT-55 ported SlaughterHordeContain (S-6010)
+			"FlingPassengerSpecialAbilityUpdate", "HordeTransportContainDamage" }; // RunOffMapBehavior is ported (RW 0x86540A); lane MODCOMPAT-MOD1 ported GeometryUpgrade and GrabPassengerSpecialPower
+			// lane MODCOMPAT-MOD1 ported SlaveWatcherBehavior, PickupStuffUpdate, AutoPickUpUpdate and BoredUpdate; lane FX-4 ported TransitionDamageFX; lane SIEGE-1 SiegeDeployHordeSpecialPower; lane LUMBER1: SupplyCenterCreate / SupplyCenterDockUpdate ported (S-1993); lane PORT-55 ported SlaughterHordeContain (S-6010)
 		CHECK(classes == (std::string(f) == "FactionIsengard" ? isengard : mordor));
 	}
 	if (const char *out = std::getenv("FACTB_INVENTORY_OUT"))

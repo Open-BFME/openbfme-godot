@@ -246,7 +246,10 @@ struct HitTracker
 			{
 				made[o->getID()] = { logic.getFrame(), o->getControllingPlayer(), o->getTemplate() };
 			}
-			top = std::max(top, o->getID());
+			if (!GameLogic::isTreeObjectID(o->getID()))
+			{
+				top = std::max(top, o->getID());
+			}
 		}
 		highest = top;
 		for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
@@ -593,7 +596,10 @@ struct EffectProbe
 		p.bounty = p.player ? p.player->getBountyPercent() : 0.0f;
 		for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
 		{
-			p.highest = std::max(p.highest, o->getID());
+			if (!GameLogic::isTreeObjectID(o->getID()))
+			{
+				p.highest = std::max(p.highest, o->getID());
+			}
 			Seen s;
 			s.owner = o->getControllingPlayer();
 			s.health = o->getBodyModule() ? o->getBodyModule()->getHealth() : 0.0f;
@@ -3056,7 +3062,8 @@ TEST_CASE("factb spell book: every Isengard spell book power cast through the HU
 	// lane TAINTAREA-1: Taint has an effect of its own now (TheTaintManager's ground and its area object's GenericBuff aura on the caster's units, asserted
 	// as the TaintLand aura's modifier): its line passes by that, not by the heuristic, and its pin goes. The Devastation scene misses the 500 heuristic
 	// again (1869 lost with the cast, 1935 without, measured on the lane's tree): a KNOWN line once more (S-921: no effect of its own is asserted)
-	r.check({ { "spell SpellBookIndustry", "S-1997" }, { "spell SpellBookFueltheFires", "S-1997" }, { "spell SpellBookDragonStrike", "S-1997" },
+	// #652 (Dragon Strike's map-edge OCLs and StrafeAreaUpdate, S-931 closed): the Dragon Strike line passes by its effect now, its S-1997 pin goes
+	r.check({ { "spell SpellBookIndustry", "S-1997" }, { "spell SpellBookFueltheFires", "S-1997" },
 		{ "spell SpellBookDevastation", "S-921|no effect of DevastateSpecialPower" } });
 }
 

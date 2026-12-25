@@ -170,6 +170,8 @@ std::vector<std::string> PlayerList::newGame(const SidesList &sides, std::uint32
 			p->setSkirmishDifficulty(difficulty);
 		}
 		p->setPlayerType(human ? PLAYER_HUMAN : PLAYER_COMPUTER, !human && skirmish);
+		const bool commander = d.getBool("playerIsCommander", &exists) && exists;
+		p->setCommander(commander);
 		p->setMultiplayerStartIndex(d.getInt("multiplayerStartIndex"));
 		p->setHandicap(d.getInt("playerHandicap")); // lane OWNERFIX-2: RW 0x6B09C2 .. 0x6B09DE (Dict::getInt, 0 when absent) -> Player + 0x29C
 		if (d.getBool("multiplayerIsLocal", &exists) && exists)
@@ -177,7 +179,7 @@ std::vector<std::string> PlayerList::newGame(const SidesList &sides, std::uint32
 			setLocalPlayer(p);
 			setLocal = true;
 		}
-		if (!setLocal && human)
+		if (!setLocal && human && !commander)
 		{
 			setLocalPlayer(p);
 			setLocal = true;

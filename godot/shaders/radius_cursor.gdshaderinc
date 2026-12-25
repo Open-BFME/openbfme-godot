@@ -7,7 +7,7 @@ global uniform vec4 radius_cursor_params; // opacity, alpha style (otherwise add
 
 vec4 radius_cursor_sample(vec2 world) {
 	float size = radius_cursor_transform.z;
-	if (size <= 0.0) {
+	if (size <= 0.0 || radius_cursor_params.x <= 0.0) {
 		return vec4(0.0);
 	}
 	vec2 d = world - radius_cursor_transform.xy;
@@ -24,5 +24,10 @@ vec4 radius_cursor_sample(vec2 world) {
 		return vec4(0.0);
 	}
 	vec4 texel = texture(radius_cursor_texture, uv);
-	return vec4(texel.rgb, texel.a * radius_cursor_params.x);
+	if (radius_cursor_params.y > 0.5) {
+		return vec4(texel.rgb, texel.a * radius_cursor_params.x);
+	}
+	// Additive styles scale the sRGB/gamma texel by opacity on the GPU (matching Shadow::setColor)
+	// so the bound texture stays constant across throb frames.
+	return vec4(texel.rgb * radius_cursor_params.x, texel.a);
 }

@@ -19,4 +19,4 @@ def test_a_running_game_that_cannot_be_kept_is_not_torn_down(tmp_path):
                        text=True, timeout=240, env=env)
     out = r.stdout + r.stderr
     assert "FLOW FAIL" not in out, out[-4000:]
-    assert out.count("FLOW ok") == 8 and "FLOW PASS" in out and r.returncode == 0, out[-4000:]
+    assert out.count("FLOW ok") == 10 and "FLOW PASS" in out and r.returncode == 0, out[-4000:]

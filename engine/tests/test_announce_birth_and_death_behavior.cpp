@@ -1,9 +1,11 @@
 // OpenBFME. GPL-3.0.
-// Unit tests for AnnounceBirthAndDeathBehavior (RotWK RW 0x64C4CA / 0x6587E7; BFME2 0x004851AD / 0x004851C7).
+// Unit tests for AnnounceBirthAndDeathBehavior (RW 0x888439 / 0x888453 -> RW 0x6A03A9). The HUD's half is in test_coverage_in_game_hud.cpp.
 
 #include "doctest.h"
 
 #include "CombatTestUtil.h"
+#include "Common/Audio/AudioEntryPoints.h"
+#include "Common/Player.h"
 #include "Common/StateHash.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
@@ -15,6 +17,8 @@
 #include "GameLogic/Object/Object.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -22,6 +26,14 @@ namespace
 const char *kAnnounceIni = R"(
 Object AnnouncedHero
   KindOf = PRELOAD SELECTABLE CAN_ATTACK SCORE HERO
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 300
+  End
+  Behavior = AnnounceBirthAndDeathBehavior ModuleTag_Announce
+  End
+End
+Object AnnouncedSoldier
+  KindOf = PRELOAD SELECTABLE CAN_ATTACK SCORE
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 300
   End
@@ -119,7 +131,23 @@ TEST_CASE("AnnounceBirthAndDeathBehavior: null clientHooks is safe, and v2/v1 xf
 	CHECK(hero->isEffectivelyDead() == true);
 }
 
-TEST_CASE("AnnounceBirthAndDeathBehavior: ClientEventRecorder records ANNOUNCE_BIRTH and ANNOUNCE_DEATH for DrawableManager")
+namespace
+{
+std::vector<ClientEvent> notices(ClientEventRecorder &recorder)
+{
+	std::vector<ClientEvent> out;
+	for (const ClientEvent &ev : recorder.take())
+	{
+		if (ev.kind == ClientEvent::HERO_NOTICE)
+		{
+			out.push_back(ev);
+		}
+	}
+	return out;
+}
+} // namespace
+
+TEST_CASE("AnnounceBirthAndDeathBehavior: a hero's notices carry the type and the controlling player; another kind has none (RW 0x6A03BD)")
 {
 	combattest::CombatWorld world("");
 	AnnounceBirthAndDeathBehavior::registerClass(world.w.modules);
@@ -128,45 +156,40 @@ TEST_CASE("AnnounceBirthAndDeathBehavior: ClientEventRecorder records ANNOUNCE_B
 	ClientEventRecorder recorder(*world.logic);
 	world.logic->setClientHooks(&recorder);
 
-	Object *hero = world.unit("AnnouncedHero", 'A', 150.0f, 225.0f);
+	Object *hero = world.unit("AnnouncedHero", 'B', 150.0f, 225.0f);
 	REQUIRE(hero != nullptr);
-	const ObjectID heroID = hero->getID();
-
-	const std::vector<ClientEvent> createEvents = recorder.take();
-	int birthCount = 0;
-	for (const ClientEvent &ev : createEvents)
-	{
-		if (ev.kind == ClientEvent::ANNOUNCE_BIRTH)
-		{
-			++birthCount;
-			CHECK(ev.object == heroID);
-			// onCreate runs inside newObject before world.unit sets the spawn coordinates
-			CHECK(ev.position.x == 0.0f);
-			CHECK(ev.position.y == 0.0f);
-		}
-	}
-	CHECK(birthCount == 1);
+	REQUIRE(hero->getControllingPlayer() != nullptr);
+	const int owner = hero->getControllingPlayer()->getPlayerIndex();
+	const std::vector<ClientEvent> birth = notices(recorder);
+	REQUIRE(birth.size() == 1u);
+	CHECK(birth[0].object == hero->getID());
+	CHECK(birth[0].name == "HeroInitialSpawn");
+	CHECK(birth[0].ownerIndex == owner);
 
 	hero->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
-	const std::vector<ClientEvent> deathEvents = recorder.take();
-	int deathCount = 0;
-	for (const ClientEvent &ev : deathEvents)
-	{
-		if (ev.kind == ClientEvent::ANNOUNCE_DEATH)
-		{
-			++deathCount;
-			CHECK(ev.object == heroID);
-			CHECK(ev.position.x == 150.0f);
-			CHECK(ev.position.y == 225.0f);
-		}
-	}
-	CHECK(deathCount == 1);
+	const std::vector<ClientEvent> death = notices(recorder);
+	REQUIRE(death.size() == 1u);
+	CHECK(death[0].object == hero->getID());
+	CHECK(death[0].name == "HeroDeath");
+	CHECK(death[0].ownerIndex == owner);
+
+	Object *soldier = world.unit("AnnouncedSoldier", 'B', 100.0f, 100.0f);
+	REQUIRE(soldier != nullptr);
+	soldier->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
+	CHECK(notices(recorder).empty());
 
 	ArchiveW3DFileSource source(world.w.fx.fsys);
 	WW3DAssetManager assets(source);
 	DrawableManager dm(assets, *world.logic);
-	dm.applyEvents(createEvents);
-	dm.applyEvents(deathEvents);
+	std::vector<std::pair<std::string, int>> got;
+	dm.setHeroNoticeHandler([&got](const std::string &type, int ownerIndex) { got.emplace_back(type, ownerIndex); });
+	const std::uint64_t sounds = AudioApi::callsWithoutAudio();
+	dm.applyEvents(birth);
+	dm.applyEvents(death);
+	REQUIRE(got.size() == 2u);
+	CHECK(got[0] == std::make_pair(std::string("HeroInitialSpawn"), owner));
+	CHECK(got[1] == std::make_pair(std::string("HeroDeath"), owner));
+	CHECK(AudioApi::callsWithoutAudio() == sounds); // a notice on the screen, not an Eva event
 
 	world.logic->setClientHooks(nullptr);
 }

@@ -21,6 +21,7 @@ bool reportEva(const std::string &eventName, const Coord3D *position);
 // Parsed EvaEventStore index (RW 0x5DD9EE); -1 is None. Uses the same audio-owner queue as named reports.
 bool reportEva(int eventIndex, const Coord3D *position);
 std::uint32_t playSoundForObject(const std::string &eventName, std::uint32_t objectId, int owningPlayerIndex = -1);
+std::uint32_t playMiscSoundForObject(const std::string &miscFieldName, std::uint32_t objectId, int owningPlayerIndex = -1);
 std::uint32_t playSoundForDrawable(const std::string &eventName, std::uint32_t drawableId, int owningPlayerIndex = -1);
 // lane SPELL-3: an event at a world position with the player it belongs to (SpecialPowerModule::aboutToDoSpecialPower RW 0x89713F: the
 // InitiateAtLocationSound, RW 0x6DA67E position, RW 0x66ECE1 player index, TheAudio slot 25)

@@ -12,7 +12,8 @@
 //   * the zone manager (blocks, zone classes, adjacency), both request rings (head, tail, ids), every unit's goal and position slots, the cell counter.
 // Not saved, rebuilt: the cell info pool's free list and the occupant node pool (only their counts are state: a load allocates the pool again and takes an
 // info for each cell that has one), the zone manager's equivalence tables (a cache), the search scratch (between frames the open heap and the closed list
-// are empty: a save during a search is refused; an info's cost and parent fields are written by a search before it reads them, INFERENCE S-4221;
+// are empty: a save during a search is refused; an info's total cost and parent fields are written by a search before it reads them, INFERENCE S-4221: its
+// cost so far is not, see leftoverCosts;
 // lane PATHPERF-1's hierarchical corridor index and search memo are a search's scratch too, and its unit index is made again from the records).
 
 #include "GameLogic/AI/AIPathfind.h"
@@ -20,6 +21,7 @@
 #include "Common/StateHash.h"
 #include "GameLogic/AI/AIXfer.h"
 
+#include <algorithm>
 #include <map>
 #include <set>
 
@@ -197,8 +199,15 @@ std::uint32_t Pathfinder::configHash() const
 
 void Pathfinder::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 3 }; // 2: the Uber profile's limits, the request rings' lengths and the burst latch (lane PATHPERF-4); 3: the walls, the raised
-	                       // walkways and the portals (lanes WALL-1 / WALL-2), the wide class words
+	// the costs former searches left in the cell records that stay (leftoverCosts below): collected first, the version says whether there are any
+	std::vector<LeftoverCost> leftovers;
+	if (!x.isLoading())
+	{
+		leftovers = leftoverCosts();
+	}
+	// 2: the Uber profile's limits, the request rings' lengths and the burst latch (lane PATHPERF-4); 3: the walls, the raised walkways and the portals
+	// (lanes WALL-1 / WALL-2), the wide class words; 4: the leftover costs, written only when a record holds one
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || !leftovers.empty() ? 4 : 3) };
 	x.xferVersion(v);
 	const int version = v.current;
 	const bool loading = x.isLoading();
@@ -438,6 +447,38 @@ void Pathfinder::xfer(Xfer &x)
 	{
 		xferWalls(x, walls);
 	}
+	if (version >= 4)
+	{
+		std::uint32_t count = (std::uint32_t)leftovers.size();
+		x.xferCount(&count, 7, sizeof(LeftoverCost)); // layer, cell, cost
+		if (loading)
+		{
+			leftovers.assign(count, LeftoverCost());
+		}
+		for (size_t i = 0; i < leftovers.size(); ++i)
+		{
+			LeftoverCost &c = leftovers[i];
+			x.xferUnsignedByte(&c.layer);
+			x.xferUnsignedInt(&c.cell);
+			x.xferUnsignedShort(&c.cost);
+			if (!loading)
+			{
+				continue;
+			}
+			// in the order leftoverCosts makes, each one a cost of a record this snapshot holds
+			const bool ordered = i == 0 || leftovers[i - 1].layer < c.layer || (leftovers[i - 1].layer == c.layer && leftovers[i - 1].cell < c.cell);
+			auto holds = [&c](const auto &records) {
+				const auto at = std::lower_bound(records.begin(), records.end(), c.cell, [](const auto &r, std::uint32_t cell) { return r.index < cell; });
+				return at != records.end() && at->index == c.cell;
+			};
+			const bool record = c.layer == 0 ? holds(infos) : c.layer < walls.raised.size() && holds(walls.raised[c.layer].infos);
+			if (c.cost == 0 || !ordered || !record)
+			{
+				throw XferException("pathfinder: the leftover cost " + std::to_string(c.cost) + " of cell " + std::to_string(c.cell) + " on layer " +
+					std::to_string(c.layer) + (c.cost == 0 ? " is none" : !ordered ? " is out of order" : " belongs to no cell info"));
+			}
+		}
+	}
 	if (!loading)
 	{
 		return;
@@ -624,6 +665,35 @@ void Pathfinder::xfer(Xfer &x)
 	m_uberBurst = uberBurst;
 	m_uberLimits = uberLimits;
 	applyWalls(walls, version >= 3); // its raised infos come from the pool after the ground's (the limit set above)
+	for (const LeftoverCost &c : leftovers)
+	{
+		(c.layer == 0 ? m_blockOfMapCells : m_raised[c.layer].cells)[c.cell].setCostSoFar(c.cost);
+	}
+}
+
+// OpenBFME-original (a snapshot's content, no retail counterpart). A cell keeps its record between searches while something reserves it (an obstacle, a
+// unit's position or goal), and with it the cost so far of the last search that crossed the cell. Two places read that cost before they write it: the
+// block search's start cell (findClosestHierarchicalPath sets the start's total cost and parent only, as retail) and the near cell of a raised link or a
+// portal (hierarchicalRaisedLinks, hierarchicalPortals). It decides whether the way over a wall or the way around it is the shorter one, so a loaded
+// game that starts from 0 orders another path than the game that went on. The state hash does not cover it: a peer reaches it by the same searches.
+std::vector<Pathfinder::LeftoverCost> Pathfinder::leftoverCosts() const
+{
+	std::vector<LeftoverCost> out;
+	auto collect = [&out](std::uint8_t layer, const std::vector<PathfindCell> &cells) {
+		for (size_t i = 0; i < cells.size(); ++i)
+		{
+			if (cells[i].hasInfo() && cells[i].getCostSoFar() != 0)
+			{
+				out.push_back(LeftoverCost{ layer, (std::uint32_t)i, (std::uint16_t)cells[i].getCostSoFar() });
+			}
+		}
+	};
+	collect(0, m_blockOfMapCells);
+	for (size_t l = 1; l < m_raised.size(); ++l)
+	{
+		collect((std::uint8_t)l, m_raised[l].cells);
+	}
+	return out;
 }
 
 void Path::xfer(Xfer &x)

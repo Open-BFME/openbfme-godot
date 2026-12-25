@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include "Common/ModelState.h"
 #include "Common/NameKeyGenerator.h"
 
 #include <cstdint>
@@ -203,6 +204,8 @@ public:
 	Drawable *getDrawable() const { return m_drawable; }
 	// lane AUDIO-4: the drawable's transform changed (ZH DrawModule::reactToTransformChange; RotWK's ClientBehavior slot 11, read as this)
 	virtual void reactToTransformChange(const Coord3D * /*oldPos*/, float /*oldAngle*/) {}
+	// the drawable's model conditions were flushed (RotWK's list at Drawable + 0x158, RW 0x67449C; the draw modules have their own path): `flags` the whole set
+	virtual void replaceModelConditionState(const ModelConditionFlags & /*flags*/) {}
 
 private:
 	Drawable *m_drawable;

@@ -198,13 +198,18 @@ TEST_CASE("script engine: delay evaluation, difficulty flags, the state hash fol
 	auto hardOnly = script("hard", { { cond("CONDITION_TRUE", {}) } }, { act("INCREMENT_COUNTER", { ip(0, 1), sp(4, "h") }) });
 	hardOnly->easy = hardOnly->normal = false;
 	g.lists[1].items.push_back(item(std::move(hardOnly)));
+	g.lw.logic->random().enableCallLog(true);
 	g.start();
+	// RW 0x605E03: the first evaluation frame is drawn when the game starts (0 .. 10; test_game_start_order.cpp has the draws' rules)
+	REQUIRE(g.lw.logic->random().callLog().size() == 1);
+	const int drawn = g.lw.logic->random().callLog()[0].result;
+	const int first = drawn < 1 ? 1 : drawn;
 	const std::uint32_t h0 = g.lw.logic->computeStateHash();
-	for (int i = 0; i < 6; ++i)
+	for (int i = 0; i < first + 5; ++i)
 	{
 		g.frame();
 	}
-	// frames 1 and 6
+	// the drawn frame and the one five later
 	CHECK(g.counter("Alice/d") == 2);
 	// Alice has no AI: the game's difficulty (RW 0x6AA61B -> ScriptEngine + 0x1A5C4; 1 normal unless set) skips the hard-only script
 	CHECK(g.counter("Alice/h") == -999);

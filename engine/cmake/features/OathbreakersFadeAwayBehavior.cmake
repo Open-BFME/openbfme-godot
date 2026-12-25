@@ -1,0 +1,4 @@
+list(APPEND OPENBFME_SIM_SOURCES
+  src/GameLogic/Module/OathbreakersFadeAwayBehavior.cpp
+)
+openbfme_logic_module(OathbreakersFadeAwayBehavior GameLogic/Module/OathbreakersFadeAwayBehavior.h)

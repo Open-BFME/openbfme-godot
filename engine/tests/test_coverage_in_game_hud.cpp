@@ -423,3 +423,29 @@ TEST_CASE("coverage1: HUD update builds decals once then reuses them until state
  CHECK(f.hud->selectionDecalsVersion() == 2);
  CHECK(f.hud->skippedUpdates() == 0);
 }
+
+TEST_CASE("AnnounceBirthAndDeathBehavior: the HUD of the hero's own player notes the notice it cannot show")
+{
+ HudFx f;
+ REQUIRE_MESSAGE(f.ready(), f.error);
+ REQUIRE_MESSAGE(f.boot(), f.error);
+ const Player *local = f.hud->input().context().localPlayer();
+ REQUIRE(local != nullptr);
+ const size_t before = f.hud->errors().size();
+ ClientEvent notice;
+ notice.kind = ClientEvent::HERO_NOTICE;
+ notice.name = "HeroInitialSpawn";
+ notice.ownerIndex = local->getPlayerIndex() + 1; // another player's hero (RW 0x6A03D6)
+ f.game.drawables().applyEvents({ notice });
+ notice.ownerIndex = -1; // nobody's
+ f.game.drawables().applyEvents({ notice });
+ CHECK(f.hud->errors().size() == before);
+
+ notice.ownerIndex = local->getPlayerIndex();
+ f.game.drawables().applyEvents({ notice, notice }); // noted once
+ notice.name = "HeroDeath";
+ f.game.drawables().applyEvents({ notice });
+ REQUIRE(f.hud->errors().size() == before + 2);
+ CHECK(f.hud->errors()[before] == "[S-7773] the notification box notice HeroInitialSpawn is not shown (RW 0x6A03A9)");
+ CHECK(f.hud->errors()[before + 1] == "[S-7773] the notification box notice HeroDeath is not shown (RW 0x6A03A9)");
+}

@@ -9,8 +9,12 @@
 //
 // DONOR FACTS (BFME2 1.06 decomp G00485125.cpp, O0048515D.cpp, InGameUI.cpp:1995-2010):
 //   * Inherits CreateModule + DieModuleInterface with no extra state fields.
-//   * onCreate (BFME2 0x004851AD): calls TheInGameUI->rva002A123F(getObject()) (HeroInitialSpawn).
-//   * onDie (BFME2 0x004851C7): calls TheInGameUI->rva002A1283(getObject()) (HeroDeath).
+//   * onCreate (RW 0x888439; BFME2 0x8851AD): TheInGameUI's HeroInitialSpawn notice (RW 0x6A1C9E; BFME2 0x6A123F).
+//   * onDie (RW 0x888453; BFME2 0x8851C7): its HeroDeath notice (RW 0x6A1CE2; BFME2 0x6A1283).
+//   * Both go to RW 0x6A03A9: nothing unless the template is of kind HERO and its controlling player is the local one; then the in-game notification box
+//     shows the type of that name (RW 0x621E3A) with InGameUI.ini's HeroInitialSpawn / HeroDeath NotificationMessage (a label the game text does not have:
+//     nothing) formatted with the hero's display name (RW 0x68FA0F), the object's button image as the icon (RW 0x73D0BA) and the message's Timeout.
+//     It is a notice on the screen, not an Eva event; it has no position. The port stops before the box: S-7773.
 //
 // INFERENCE:
 //   * Simulation notifies the client via ObjectClientHooks::announceBirth / announceDeath (never touching
@@ -41,9 +45,9 @@ public:
 	CreateModuleInterface *getCreate() override { return this; }
 	DieModuleInterface *getDie() override { return this; }
 
-	void onCreate() override;                        // BFME2 0x004851AD
+	void onCreate() override;                        // RW 0x888439
 	void onBuildComplete() override {}
-	void onDie(const DieModuleInterface::Event &event) override; // BFME2 0x004851C7
+	void onDie(const DieModuleInterface::Event &event) override; // RW 0x888453
 	void crc(StateHasher &h) const override;
 
 	static void registerClass(ModuleFactory &modules);

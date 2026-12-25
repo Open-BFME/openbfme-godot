@@ -652,10 +652,11 @@ TEST_CASE("aiexpand1 expansion in a game: the Medium Men computer kept above 300
 	// pin: #367 (LargeGroupAudioUpdate runs while its unit is disabled, one random draw each time, RW 0x8AF0D0) and
 	// #368 (ObjectCreationUpgrade enslaves what it creates, one random draw each, RW 0x8B86DB) move this AI game (measured on main after #583; each cause found by running this test at every merge since 716bff11): request 1964 -> 2196, in progress 1965 -> 2197,
 	// complete and second base 2708 -> 2939
-	CHECK(requestFrame == 2196);
-	CHECK(inProgressFrame == 2197);
-	CHECK(doneFrame == 2939);
-	CHECK(baseFrame == 2939);
+	// pin: #646 (AIAttackState::update's dead / fleeing victim delegation, RW 0x00751438, and the inner states' isGoalObjectDestroyed checks, RW 0x008DBDFF, S-583; found by running this test at every merge since f610a58b, unchanged through c293f593) moves this AI game: request 2196 -> 1894, in progress 2197 -> 1895, complete and second base 2939 -> 2638
+	CHECK(requestFrame == 1894);
+	CHECK(inProgressFrame == 1895);
+	CHECK(doneFrame == 2638);
+	CHECK(baseFrame == 2638);
 	MESSAGE("EXPANSION target on frame " << chosenFrame << " at (" << chosenAt.x << ", " << chosenAt.y << "); SimpleExpansion on frame " << tacticFrame
 		<< ", its request on " << requestFrame << " (last state " << lastState << ", in progress on " << inProgressFrame << ", complete on " << doneFrame
 		<< "), the second base on " << baseFrame << "; bases " << aiPtr->build.bases.size() << ", tactics started " << aiPtr->brain.tacticsStarted
