@@ -193,3 +193,38 @@ TEST_CASE("AnnounceBirthAndDeathBehavior: a hero's notices carry the type and th
 
 	world.logic->setClientHooks(nullptr);
 }
+
+TEST_CASE("AnnounceBirthAndDeathBehavior: a loaded snapshot makes its hero without a birth notice (RW 0x630BEC); a death after the load is told")
+{
+	combattest::CombatWorld world("");
+	AnnounceBirthAndDeathBehavior::registerClass(world.w.modules);
+	REQUIRE(world.w.load(kAnnounceIni, INI_LOAD_OVERWRITE, "announce.ini").empty());
+
+	ClientEventRecorder recorder(*world.logic);
+	world.logic->setClientHooks(&recorder);
+	Object *hero = world.unit("AnnouncedHero", 'A', 150.0f, 225.0f);
+	REQUIRE(hero != nullptr);
+	const ObjectID heroID = hero->getID();
+	REQUIRE(notices(recorder).size() == 1u);
+
+	std::vector<std::uint8_t> bytes;
+	std::string error;
+	REQUIRE_MESSAGE(world.logic->saveSnapshot(bytes, &error), error);
+	REQUIRE_MESSAGE(world.logic->loadSnapshot(bytes, &error), error);
+	CHECK_FALSE(world.logic->creatingSnapshotObjects());
+	CHECK(notices(recorder).empty());
+
+	Object *loaded = world.logic->findObjectByID(heroID);
+	REQUIRE(loaded != nullptr);
+	loaded->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
+	const std::vector<ClientEvent> death = notices(recorder);
+	REQUIRE(death.size() == 1u);
+	CHECK(death[0].name == "HeroDeath");
+
+	Object *second = world.unit("AnnouncedHero", 'A', 100.0f, 100.0f); // a hero made after the load is announced again
+	REQUIRE(second != nullptr);
+	const std::vector<ClientEvent> birth = notices(recorder);
+	REQUIRE(birth.size() == 1u);
+	CHECK(birth[0].name == "HeroInitialSpawn");
+	world.logic->setClientHooks(nullptr);
+}

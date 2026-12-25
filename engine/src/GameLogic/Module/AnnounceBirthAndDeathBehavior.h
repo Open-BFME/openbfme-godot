@@ -15,6 +15,8 @@
 //     shows the type of that name (RW 0x621E3A) with InGameUI.ini's HeroInitialSpawn / HeroDeath NotificationMessage (a label the game text does not have:
 //     nothing) formatted with the hero's display name (RW 0x68FA0F), the object's button image as the icon (RW 0x73D0BA) and the message's Timeout.
 //     It is a notice on the screen, not an Eva event; it has no position. The port stops before the box: S-7773.
+//   * A loaded save shows no birth notice: the load makes every object for the neutral player's default team (RW 0x630BEC: ThePlayerList + 0x18, + 0x30C;
+//     newObject RW 0x630CAA), so the local player test fails; the owner is restored by the object's own block afterwards.
 //
 // INFERENCE:
 //   * Simulation notifies the client via ObjectClientHooks::announceBirth / announceDeath (never touching

@@ -23,7 +23,8 @@ AnnounceBirthAndDeathBehavior::AnnounceBirthAndDeathBehavior(Thing *thing, const
 
 void AnnounceBirthAndDeathBehavior::onCreate()
 {
-	if (Object *obj = getObject()) // RW 0x888439
+	Object *obj = getObject(); // RW 0x888439
+	if (obj && !obj->logic().creatingSnapshotObjects()) // a loaded save's hero is the neutral player's here in retail (RW 0x630BEC): no notice
 	{
 		if (ObjectClientHooks *hooks = obj->logic().clientHooks())
 		{
