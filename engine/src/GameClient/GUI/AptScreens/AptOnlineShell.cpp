@@ -1926,6 +1926,7 @@ void AptOnlineShell::enterSetup(bool host)
 	{
 		callPage("ClosePassword");
 		callPage("GotoAndPlay", { "_join" });
+		m_challengeRoom = false; // someone else's room
 		m_state = 12;
 	}
 	m_popUp = false;
@@ -2188,7 +2189,8 @@ void AptOnlineShell::pumpClient()
 			{
 				m_state = 5;
 				enterSetup(true);
-				if (!m_challengeTarget.empty())
+				m_challengeRoom = !m_challengeTarget.empty(); // the target goes with the invitation, the room's limit stays
+				if (m_challengeRoom)
 				{
 					m_client->sendInvite(m_challengeTarget, "challenge", m_challengeMode);
 					m_challengeTarget.clear();
@@ -2634,7 +2636,7 @@ bool AptOnlineShell::cheatModeOffered() const
 
 int AptOnlineShell::lobbyPlayerLimit() const
 {
-	return m_client && m_client->privateRoom() ? 2 : MAX_SLOTS;
+	return m_challengeRoom ? 2 : MAX_SLOTS;
 }
 
 void AptOnlineShell::lobbyChanged()

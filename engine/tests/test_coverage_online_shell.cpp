@@ -529,6 +529,44 @@ TEST_CASE("coverage1: create dialog restores fields after malformed lobby answer
 	CHECK_FALSE(f.client.inGame());
 }
 
+TEST_CASE("coverage1: a challenge room stays the two players' own when its host chooses another map; another room has the map's slots, a room with a code too")
+{
+	OnlineFx f;
+	f.signIn();
+	f.page("OnlineOpenPlay");
+	f.next(""); // the pending lists are answered: the client is not busy
+	REQUIRE(f.screen->createChallenge("0123456789abcdef", "normal", "0123456789abcdef0123456789abcdef"));
+	for (int i = 0; i < 8 && f.screen->openPlayState() != 5; ++i)
+	{
+		f.tick();
+		if (f.screen->openPlayState() != 5)
+		{
+			f.next("");
+		}
+	}
+	REQUIRE(f.screen->openPlayState() == 5);
+	const auto create = f.next("/v1/games", "POST");
+	REQUIRE(create.id);
+	CHECK(create.body.find("0123456789abcdef0123456789abcdef") != std::string::npos);
+	f.client.deliver(create.id, 200, "{\"v\":1,\"game\":" + view() + "}", "");
+	f.tick();
+	REQUIRE(f.screen->openPlayState() == 6);
+	CHECK(f.screen->lobbyPlayerLimit() == 2);
+
+	OnlineFx other;
+	other.signIn();
+	other.page("OnlineOpenPlay");
+	other.command("AptOnline::OnOpenCreateDialog");
+	other.command("AptOnline::CustomMatch::CreateGame");
+	other.tick();
+	std::string coded = view();
+	coded.replace(coded.find("\"private\":false"), 15, "\"private\":true");
+	other.answer("/v1/games", "{\"v\":1,\"game\":" + coded + "}", "POST");
+	REQUIRE(other.screen->openPlayState() == 6);
+	REQUIRE(other.client.privateRoom());
+	CHECK(other.screen->lobbyPlayerLimit() == MAX_SLOTS);
+}
+
 TEST_CASE("coverage1: watch and rejoin refuse malformed START and return to the list")
 {
 	OnlineFx f;
