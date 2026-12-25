@@ -289,7 +289,12 @@ void AptView3DViewers::fillComposite(Slot &slot, bool drawn)
 	drawn = drawn && black;
 	RenderingServer *rs = RenderingServer::get_singleton();
 	rs->canvas_item_clear(slot.item);
-	rs->canvas_item_set_copy_to_backbuffer(slot.item, drawn, drawn ? slot.rect : Rect2());
+	// The screen sampler reads every pixel covered by the fractional clip. Truncating
+	// its origin and size separately can omit the final column/row (Powers globe).
+	// Expand only the copy, preserving the authored geometry and aspect ratio.
+	const Vector2 first = slot.rect.position.floor();
+	const Vector2 end = (slot.rect.position + slot.rect.size).ceil();
+	rs->canvas_item_set_copy_to_backbuffer(slot.item, drawn, drawn ? Rect2(first, end - first) : Rect2());
 	if (drawn)
 	{
 		rs->canvas_item_add_texture_rect(slot.item, slot.rect, black->get_texture()->get_rid());
