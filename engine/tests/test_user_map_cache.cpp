@@ -401,7 +401,8 @@ TEST_CASE("user maps: a user map is named by its portable path, never by its pla
 	CHECK(UserMapCache::portableKeyOf("D:\\Some Data\\Maps", "d:/some data/maps/My Map/My Map.map") == "userdata/maps/my map/my map.map");
 	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps/", "/data/leaf/Maps/Pack/Deep/Deep.map") == "userdata/maps/pack/deep/deep.map");
 	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", "UserData\\Maps\\My Map\\My Map.map") == "userdata/maps/my map/my map.map"); // already portable
-	for (const char *none : { "userdata/maps/", "userdata/maps/../x/x.map", "UserData\\Maps\\a\\..\\..\\x.map", "userdata/maps/./x.map", "userdata/maps/d:/x/x.map" })
+	for (const char *none : { "userdata/maps/", "userdata/maps/../x/x.map", "UserData\\Maps\\a\\..\\..\\x.map", "userdata/maps/./x.map", "userdata/maps/d:/x/x.map",
+			 "/data/leaf/Maps/../x/x.map", "\\data\\leaf\\maps\\a\\..\\..\\x.map", "/data/leaf/Maps/./x.map", "/data/leaf/Maps/d:/x/x.map" })
 	{
 		CAPTURE(none);
 		CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", none).empty());
@@ -414,6 +415,7 @@ TEST_CASE("user maps: a user map is named by its portable path, never by its pla
 	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", "/data/leaf/MapsAside/x/x.map").empty());
 	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", "/data/leaf/Maps/").empty());
 	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", "maps/a/a.map").empty());
+	CHECK(UserMapCache::portableKeyOf("", "/a/a.map").empty()); // no folder: no path lies in it
 }
 
 TEST_CASE("user maps: the portable name opens the folder's file and steps nowhere else")
