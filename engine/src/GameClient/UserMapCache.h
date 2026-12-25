@@ -67,6 +67,10 @@ std::string keyOf(const std::string &path);
 // The map cache name of a user map: `path` under `folder`, or already portable, as "userdata/maps/<rest>"; empty for any other path.
 std::string portableKeyOf(const std::string &folder, const std::string &path);
 
+// The map cache key of a map name a player's profile keeps ("Map", with '\\' separators). A build before the portable names wrote a user map's disk path
+// there: it becomes the portable name when it lies in `folder` (which may be empty: no user maps).
+std::string keptMapKey(const std::string &folder, const std::string &kept);
+
 // The map files of a user maps folder on disk, <...>\<name>\<name>.map at any depth (ZH loadUserMaps), as "<folder>/<relative path>" in name order.
 // A ".map" file in any other spot goes to *misplaced. False + *error when the folder cannot be listed (a missing folder lists nothing).
 bool listMapFiles(const std::string &folder, std::vector<std::string> &maps, std::vector<std::string> *misplaced, std::string *error);

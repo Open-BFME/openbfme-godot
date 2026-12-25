@@ -76,6 +76,12 @@ std::string portableKeyOf(const std::string &folder, const std::string &path)
 	return key.size() > under.size() && key.compare(0, under.size(), under) == 0 ? portable + key.substr(under.size()) : std::string();
 }
 
+std::string keptMapKey(const std::string &folder, const std::string &kept)
+{
+	const std::string portable = folder.empty() ? std::string() : portableKeyOf(folder, kept);
+	return portable.empty() ? keyOf(kept) : portable;
+}
+
 bool listMapFiles(const std::string &folder, std::vector<std::string> &maps, std::vector<std::string> *misplaced, std::string *error)
 {
 	maps.clear();
