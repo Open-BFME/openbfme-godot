@@ -327,6 +327,13 @@ void GateOpenAndCloseBehavior::setOpenCloseState(int state)
 	m_state = state;
 }
 
+// the player of an event of an object is the object's controlling player (RW 0x6DB566); the manager's player / allies / enemies filter asks for it
+static int owningPlayerIndex(const Object &gate)
+{
+	const Player *p = gate.getControllingPlayer();
+	return p ? p->getPlayerIndex() : -1;
+}
+
 // RW 0x89C1A4: the finished sound of the state (opening / open: the opened sound, closing / closed: the closed one); the loop's handle is removed first
 void GateOpenAndCloseBehavior::playFinishedSound()
 {
@@ -334,12 +341,12 @@ void GateOpenAndCloseBehavior::playFinishedSound()
 	if ((m_state == OPENING || m_state == OPEN) && !m_data->m_soundFinishedOpening.name.empty())
 	{
 		m_sounds.push_back("opened");
-		AudioApi::playSoundForObject(m_data->m_soundFinishedOpening.name, getObject()->getID()); // RW 0x89C214
+		AudioApi::playSoundForObject(m_data->m_soundFinishedOpening.name, getObject()->getID(), owningPlayerIndex(*getObject())); // RW 0x89C214
 	}
 	else if ((m_state == CLOSING || m_state == CLOSED) && !m_data->m_soundFinishedClosing.name.empty())
 	{
 		m_sounds.push_back("closed");
-		AudioApi::playSoundForObject(m_data->m_soundFinishedClosing.name, getObject()->getID()); // RW 0x89C1DC
+		AudioApi::playSoundForObject(m_data->m_soundFinishedClosing.name, getObject()->getID(), owningPlayerIndex(*getObject())); // RW 0x89C1DC
 	}
 	m_soundPlayed = true;
 }
@@ -347,7 +354,7 @@ void GateOpenAndCloseBehavior::playFinishedSound()
 // RW 0x89C2B6 .. 0x89C31B: the event of the gate object (RW 0x6DB5B3) goes to TheAudio (vslot 0x64), its handle to + 0x44
 void GateOpenAndCloseBehavior::startLoopSound(const std::string &eventName)
 {
-	AudioApi::postHeldSound(AudioApi::HELD_GATE_LOOP, eventName, getObject()->getID(), getObject()->getID());
+	AudioApi::postHeldSound(AudioApi::HELD_GATE_LOOP, eventName, getObject()->getID(), getObject()->getID(), owningPlayerIndex(*getObject()));
 	m_loopHeld = true;
 }
 

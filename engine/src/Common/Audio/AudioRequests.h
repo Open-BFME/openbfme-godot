@@ -58,7 +58,7 @@ enum HeldSoundSlot
 	HELD_GATE_LOOP = 4,
 	HELD_SOUND_SLOTS = 5
 };
-void postHeldSound(int slot, const std::string &eventName, std::uint32_t holderId, std::uint32_t objectId);
+void postHeldSound(int slot, const std::string &eventName, std::uint32_t holderId, std::uint32_t objectId, int owningPlayerIndex = -1);
 // lane PORT-93: RW 0x854008 .. 0x85405B (the trigger of every special ability): when the data's ActiveLoopSound (data + 0x34) is set and the manager says the
 // kept handle (module + 0x38) is not playing (RW 0xDE42FC vslot 0xD0), the event is added for the object (RW 0x6DB5B3) through the manager's vslot 0x64 and its
 // handle kept at + 0x38 (RW 0x854054). Already playing: nothing is added, so one active ability sounds once. Mirrors postHeldSound's holder bookkeeping.

@@ -104,7 +104,8 @@ struct GateSoundWorld
 	ContainParseHooks savedHooks = TheContainParseHooks();
 	double t = 0.0;
 
-	GateSoundWorld()
+	// `gateType`: the Type row of the four gate events
+	explicit GateSoundWorld(const std::string &gateType = "world everyone")
 	{
 		initest::FileList list;
 		for (const char *n : { "first", "openstart", "openend", "closestart", "closeend" })
@@ -114,7 +115,13 @@ struct GateSoundWorld
 		list.push_back({ "data\\ini\\none.txt", "x" });
 		fx.mount(list);
 		ini.registerBlocks(fx.env.blocks);
-		std::string err = initest::loadError(fx.env, "audio.ini", kAudio);
+		std::string audio = kAudio;
+		const std::string everyone = "Type = world everyone";
+		for (size_t gate = audio.find("AudioEvent TestGate"); gate != std::string::npos; gate = audio.find("AudioEvent TestGate", gate + 1))
+		{
+			audio.replace(audio.find(everyone, gate), everyone.size(), "Type = " + gateType);
+		}
+		std::string err = initest::loadError(fx.env, "audio.ini", audio);
 		REQUIRE_MESSAGE(err.empty(), err);
 		cache = std::make_unique<AudioAssetCache>(&fx.fsys, 64u * 1024u * 1024u);
 		device = std::make_unique<SimulatedAudioDevice>(cache.get());
@@ -290,4 +297,40 @@ TEST_CASE("S-1942 gate sounds: a gate without sound names moves without a sound"
 	f.settle(g);
 	CHECK(f.held(o) == 0);
 	CHECK(f.gateStarts() == 0);
+}
+
+// RW 0x6DB566: the event of an object belongs to the object's controlling player, whom the manager's filter (RW 0x4533A9) compares with the local player
+TEST_CASE("S-1942 gate sounds: an event for the player or the allies is heard by the gate's owner or an ally only")
+{
+	struct Listener
+	{
+		const char *type;
+		char side;
+		AudioRelationship toOwner;
+		size_t heard;
+	};
+	for (const Listener &l : { Listener{ "world player", 'A', AR_ALLIES, 1 }, Listener{ "world player", 'B', AR_ENEMIES, 0 }, Listener{ "world allies", 'B', AR_ALLIES, 1 },
+			 Listener{ "world allies", 'B', AR_ENEMIES, 0 }, Listener{ "world enemies", 'B', AR_ENEMIES, 1 } })
+	{
+		CAPTURE(l.type);
+		CAPTURE(l.side);
+		GateSoundWorld f(l.type);
+		const int local = f.world->playerOf(l.side)->getPlayerIndex(), owner = f.world->playerOf('A')->getPlayerIndex();
+		AudioWorldQueries q;
+		q.localPlayerIndex = [local] { return local; };
+		q.playerExists = [](int) { return true; };
+		q.relationship = [&l, owner](int of, int) { return of == owner ? l.toOwner : AR_NEUTRAL; };
+		f.mgr->setWorldQueries(q);
+		GateOpenAndCloseBehavior &g = f.gateOf(f.spawn("TestSoundGate"));
+		g.open();
+		f.settle(g);
+		f.hear();
+		g.close();
+		f.settle(g);
+		f.hear();
+		CHECK(f.starts("openstart") == l.heard);
+		CHECK(f.starts("openend") == l.heard);
+		CHECK(f.starts("closestart") == l.heard);
+		CHECK(f.starts("closeend") == l.heard);
+	}
 }
