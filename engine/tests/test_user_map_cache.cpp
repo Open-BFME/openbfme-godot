@@ -12,6 +12,7 @@
 #include "GameEngineDevice/Win32Device/Common/Win32BIGFileSystem.h"
 #include "GameNetwork/NetPacket.h"
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <filesystem>
