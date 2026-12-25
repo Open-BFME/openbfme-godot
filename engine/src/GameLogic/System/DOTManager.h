@@ -20,9 +20,11 @@
 //     now >= next the object's attemptDamage (RW 0x698E7D) gets the STORED record and next = interval + now; then an effectively dead object (+ 0x458 bit 0)
 //     drops the entry, else an end != 0 with now >= end drops it (and the drawable told). The drops run after the walk (RW 0x820EE0, erase by key).
 //   * The drawable notices (RW 0x820A2B on a replacement, RW 0x820A57 on a drop): a POISON (0x1A) record sets / clears bit 2 of Drawable + 0x118 (RW 0x671F62
-//     / 0x671F73), the poisoned look. A first record does NOT set it (only a replacement does: retail order).
+//     / 0x671F73), Zero Hour's TINT_STATUS_POISONED. A first record does NOT set it (only a replacement does: retail order). RotWK draws no poisoned look:
+//     the drawable's update (RW 0x675D8B) tests bits 0, 3, 4 and 5 only, and the general test (RW 0x66FF8F) has no caller. Any other change of the status
+//     just lets the tint envelope fade (RW 0x675F47: Drawable + 0x68, its state + 0x38 = 2), so a notice ends a tint that happens to run.
 // DONOR (Open-BFME-2, BFME2 1.06, matched): DOTManager::update 0x0043B73D and the add 0x0043B8C0 have the same structure (Object + 0x438 there).
-// NOT PORTED (stop S-1959, reported): the drawable notices (client), the record's save / load (no saved games here).
+// The records are saved and loaded (xfer, lane SAVE-4b). NOT PORTED (stop S-1959, reported): the drawable notices (client).
 
 #pragma once
 

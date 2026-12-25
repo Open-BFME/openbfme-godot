@@ -20,8 +20,8 @@ DOTManager::DOTManager(GameLogic &logic)
 const char *DOTManager::stopLine()
 {
 	return "[S-1959] damage over time (DECOMP-1): DOTNugget's records run in TheGameLogic + 0x174's manager (RW 0x911407 slot 14, add RW 0x821073, the stronger test RW 0x8208D4, "
-		   "update RW 0x820EF0 in phase 1 after the weather); NOT ported: the drawable's poisoned look (RW 0x820A2B / 0x820A57 -> Drawable + 0x118 bit 2, client) and the "
-		   "records' save / load (no saved games)";
+		   "update RW 0x820EF0 in phase 1 after the weather); NOT ported: the notices to the drawable (RW 0x820A2B / 0x820A57 -> Drawable + 0x118 bit 2, "
+		   "client), which draw nothing in RotWK and only let a running tint fade early";
 }
 
 // RW 0x8208D4 (stdcall current, incoming; x87 under PC24): fild of (end - now) as an unsigned value, times the record's amount (D + 0x20), each product kept in
@@ -45,7 +45,7 @@ void DOTManager::add(ObjectID victim, const Record &record)
 	}
 	if (stronger(it->second, record, m_logic.getFrame()))
 	{
-		it->second = record; // RW 0x82092E; RW 0x820A2B (the drawable's poisoned look) is the client's: S-1959
+		it->second = record; // RW 0x82092E; RW 0x820A2B (the notice to the drawable) is the client's: S-1959
 		++m_counters.replaced;
 	}
 	else
