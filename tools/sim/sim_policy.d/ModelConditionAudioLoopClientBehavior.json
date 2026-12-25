@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/ModelConditionAudioLoopClientBehavior.cpp",
+  "reason": "ClientBehavior module (DrawableModule) that plays and stops one sound on its drawable by the drawable's model conditions (#640); presentation only, never mutates simulation state or consumes simulation RNG"
+ }
+]

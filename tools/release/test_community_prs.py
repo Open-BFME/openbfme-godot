@@ -618,12 +618,12 @@ def test_the_real_workflow_passes_the_policy():
     ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: self-hosted\n    timeout-minutes: 5", "a self-hosted runner"),
     ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [ubuntu-24.04, gpu]\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
     ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: the-build-box\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-4vcpu-ubuntu-2404\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-2vcpu-windows-2025\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-12vcpu-macos-15\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-6vcpu-macos-15\n    timeout-minutes: 5", "outside approved macOS jobs"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", '"runs-on": blacksmith-6vcpu-macos-15\n    timeout-minutes: 5', "outside approved macOS jobs"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [blacksmith-6vcpu-macos-15]\n    timeout-minutes: 5", "outside approved macOS jobs"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-4vcpu-ubuntu-2404\n    timeout-minutes: 5", "outside approved jobs"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-2vcpu-windows-2025\n    timeout-minutes: 5", "outside approved jobs"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-12vcpu-macos-15\n    timeout-minutes: 5", "outside approved jobs"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-6vcpu-macos-15\n    timeout-minutes: 5", "outside approved jobs"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", '"runs-on": blacksmith-6vcpu-macos-15\n    timeout-minutes: 5', "outside approved jobs"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [blacksmith-6vcpu-macos-15]\n    timeout-minutes: 5", "outside approved jobs"),
 ])
 def test_each_workflow_rule_catches_its_mutation(old, new, why):
     assert old in PR_YML, old
@@ -655,7 +655,7 @@ def test_without_pyyaml_the_yaml_check_fails_instead_of_skipping(monkeypatch):
     assert probs == [".github/workflows/pr.yml: PyYAML is not installed, so the file cannot be checked to parse as YAML (pip install PyYAML)"]
 
 
-PAUSED_JOBS = set()   # jobs gated to manual workflow_dispatch so CI does not wait for them
+PAUSED_JOBS = {"macos"}   # jobs gated to manual workflow_dispatch so CI does not wait for them
 
 
 def test_the_ci_check_needs_every_other_job():
@@ -738,12 +738,28 @@ def test_ci_builds_have_verified_audio_before_configure_and_test():
 
 def test_ci_msvc_cache_migration_keeps_the_old_seed_and_push_only_writes():
     import yaml
-    job = yaml.safe_load(PR_YML)["jobs"]["msvc"]
-    restore, save = [s for s in job["steps"] if s.get("uses", "").startswith("actions/cache/")]
-    assert restore["with"]["key"] == save["with"]["key"] == "ccache-msvc-v3-${{ github.sha }}"
-    assert restore["with"]["restore-keys"].splitlines() == ["ccache-msvc-v3-", "ccache-msvc-v2-"]
-    assert save["if"] == ("github.event_name == 'push' && (steps.refresh.outputs.save == 'true' || "
-                          f"!startsWith(steps.{restore['id']}.outputs.cache-matched-key, 'ccache-msvc-v3-'))")
+    jobs = yaml.safe_load(PR_YML)["jobs"]
+    expected = {
+        "linux": ("ccache-linux-v3-", ["ccache-linux-v3-"], "github.event_name == 'push'"),
+        "windows": ("ccache-windows-v3-", ["ccache-windows-v3-"], "github.event_name == 'push'"),
+        "msvc": ("ccache-msvc-v4-", ["ccache-msvc-v4-", "ccache-msvc-v3-"], "github.event_name == 'push'"),
+        "macos": ("ccache-macos-v3-", ["ccache-macos-v3-"], "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"),
+    }
+    for name, (cur, restore_keys, trigger) in expected.items():
+        job = jobs[name]
+        assert job["env"]["CCACHE_COMPILERCHECK"] == "content", name
+        restore, save = [s for s in job["steps"] if s.get("uses", "").startswith("actions/cache/")]
+        assert restore["with"]["key"] == save["with"]["key"] == f"{cur}${{{{ github.sha }}}}"
+        assert restore["with"]["restore-keys"].splitlines() == restore_keys
+        assert save["if"] == (f"{trigger} && (steps.refresh.outputs.save == 'true' || "
+                              f"!startsWith(steps.{restore['id']}.outputs.cache-matched-key, '{cur}'))")
+    san_text = (REPO / ".github/workflows/sanitizers.yml").read_text()
+    assert public_workflows.workflow_problems(".github/workflows/sanitizers.yml", san_text) == []
+    san = yaml.safe_load(san_text)["jobs"]["sanitize"]
+    assert san["env"]["CCACHE_COMPILERCHECK"] == "content"
+    s_restore, s_save = [s for s in san["steps"] if s.get("uses", "").startswith("actions/cache/")]
+    assert s_restore["with"]["key"] == s_save["with"]["key"] == "ccache-${{ matrix.key }}-v3-${{ github.sha }}"
+    assert s_restore["with"]["restore-keys"].splitlines() == ["ccache-${{ matrix.key }}-v3-"]
 
 
 def test_the_ci_script_fails_on_every_non_success(tmp_path):
@@ -752,7 +768,7 @@ def test_the_ci_script_fails_on_every_non_success(tmp_path):
     body = script.split("<<'EOF'\n", 1)[1].rsplit("EOF", 1)[0]
     f = tmp_path / "ci.py"
     f.write_text(body)
-    names = ("changes", "cirdan-gate", "gate", "python-extra", "release", "fixtures", "linux", "windows", "windows-tests", "msvc", "macos")
+    names = ("changes", "cirdan-gate", "gate", "python-extra", "release", "fixtures", "linux", "windows", "windows-tests", "msvc")
     all_on = {"engine": "true", "windows": "true", "release": "true", "linux_py": "true"}
 
     def ci(results, event="push", outputs=all_on):
@@ -780,8 +796,9 @@ def test_the_ci_script_fails_on_every_non_success(tmp_path):
 
 
 def test_the_github_folder_holds_approved_files_only(repo):
+    actionlint_ok = (REPO / ".github/actionlint.yml").read_text()
     ok = {".github/workflows/pr.yml": PR_YML, ".github/pull_request_template.md": "x\n",
-          ".github/actionlint.yml": "self-hosted-runner:\n  labels:\n    - blacksmith-6vcpu-macos-15\n",
+          ".github/actionlint.yml": actionlint_ok,
           ".github/ISSUE_TEMPLATE/bug_report.yml": "name: Bug report\ndescription: File a bug\n",
           ".github/ISSUE_TEMPLATE/config.yml": "blank_issues_enabled: true\n",
           "README.md": "r\n"}
@@ -795,10 +812,10 @@ def test_the_github_folder_holds_approved_files_only(repo):
     probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/ISSUE_TEMPLATE/bad.yml": "name: [unclosed\n"}))
     assert len(probs) == 1 and probs[0].startswith(".github/ISSUE_TEMPLATE/bad.yml:") and "not valid YAML" in probs[0] and "issue template" in probs[0], probs
     for bad_al in (
-        "self-hosted-runner:\n  labels:\n    - blacksmith-6vcpu-macos-15\n    - '*'\n",
-        "self-hosted-runner:\n  labels:\n    - blacksmith-12vcpu-macos-15\n",
-        "self-hosted-runner:\n  labels:\n    - blacksmith-6vcpu-macos-15\npaths:\n  .github/workflows/pr.yml:\n    ignore:\n      - '.*'\n",
-        "self-hosted-runner:\n  labels:\n    - blacksmith-6vcpu-macos-15\nconfig-variables:\n  - FOO\n",
+        actionlint_ok + "    - '*'\n",
+        actionlint_ok + "    - blacksmith-12vcpu-macos-15\n",
+        actionlint_ok + "paths:\n  .github/workflows/pr.yml:\n    ignore:\n      - '.*'\n",
+        actionlint_ok + "config-variables:\n  - FOO\n",
     ):
         probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/actionlint.yml": bad_al}))
         assert len(probs) == 1 and probs[0].startswith(".github/actionlint.yml: must be exactly"), (bad_al, probs)

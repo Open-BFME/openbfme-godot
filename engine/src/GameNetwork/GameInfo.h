@@ -31,7 +31,9 @@ enum SlotState
 	SLOT_MED_AI,
 	SLOT_HARD_AI,
 	SLOT_BRUTAL_AI,
-	SLOT_PLAYER
+	SLOT_PLAYER,
+	SLOT_COMMANDER_AI, ///< OpenBFME (Commander v2): a computer player that plays by a human's rules (SkirmishAI/AICommander.h); no retail number
+	SLOT_STATE_COUNT
 };
 // BFME2 / RotWK have FOUR AI levels (ZH has three) and the human is state 6: RotWK MpGameSetup reads GUI:HardAI at 0x8419DB with item data 4 and
 // GUI:BrutalAI at 0x841A1B with item data 5 (BFME2 0x83F7EA / 0x83F82A); the human predicate 0x8009A7 compares the state with 6; occupied and AI predicates
@@ -132,7 +134,9 @@ struct SkirmishGameSlot
 	bool isHuman() const { return state == SLOT_PLAYER; }
 	// RW 0x90313E: GameSlot::disconnected. The live flag (+0x48 in retail) belongs to Network in this port, not the lobby record.
 	bool disconnected(bool networkDisconnected) const { return isHuman() && networkDisconnected; }
-	bool isAI() const { return state >= SLOT_EASY_AI && state <= SLOT_BRUTAL_AI; }
+	bool isCommander() const { return state == SLOT_COMMANDER_AI; }
+	bool isRetailAI() const { return state >= SLOT_EASY_AI && state <= SLOT_BRUTAL_AI; }
+	bool isAI() const { return isRetailAI() || isCommander(); }
 	bool isOccupied() const { return isHuman() || isAI(); }
 	bool operator==(const SkirmishGameSlot &o) const
 	{

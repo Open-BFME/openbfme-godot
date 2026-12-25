@@ -134,5 +134,11 @@
   },
   "launcher/scripts/net/crash_client.gd": {
     "*": "the game's crash client byte for byte (tools/release/test_crash_upload.py): log lines, protocol text and error codes, never shown to the player"
+  },
+  "launcher/scripts/core/christmas_patch.gd": {
+    "openbfme.christmas-patch 1\\n": "the first line of the patch file (tools/christmas_w3d/make_patch.py), never shown"
+  },
+  "launcher/scripts/presentation_mods.gd": {
+    "Node": "Godot base class name checked via ClassDB"
   }
 }

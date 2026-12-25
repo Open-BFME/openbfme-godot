@@ -328,7 +328,7 @@ func _ask_invite(invite: Dictionary) -> void:
 	var nick := str(invite.from.nick)
 	var challenge := str(invite.kind) == "challenge"
 	var title := "Challenge" if challenge else "Friend Game Invite" # RotWK's APT:BuddyInviteTitle
-	var text := ("%s challenges you to a 1v1 game (%s). Do you want to play?" % [nick, str(invite.get("mode", "normal")).capitalize()]) if challenge \
+	var text := ("%s challenges you to a 1v1 game (%s). Do you want to play?" % [nick, "Enhanced" if invite.get("mode") == "uber" else "Original"]) if challenge \
 		else "%s has invited you to play a Open Play game. Do you want to jump to their game?" % nick # RotWK's APT:BuddyInviteTextOpenPlay
 	var declined := "%s from %s declined." % ["Challenge" if challenge else "Invite", nick]
 	_ask(title, text, _accept_invite.bind(str(invite.id), nick), _act.bind({"action": "decline_invite", "id": invite.id}, declined), str(invite.id))

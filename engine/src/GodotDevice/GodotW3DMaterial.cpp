@@ -367,9 +367,14 @@ Ref<Shader> W3DMaterialFactory::Get_Shader(const W3DShaderKey &key)
 
 Ref<Texture2D> W3DMaterialFactory::Placeholder_Texture(bool flatNormal)
 {
-	Ref<Image> img = Image::create_empty(2, 2, false, Image::FORMAT_RGBA8);
-	img->fill(flatNormal ? Color(0.5f, 0.5f, 1.0f, 1.0f) : Color(1, 1, 1, 1));
-	return ImageTexture::create_from_image(img);
+	Ref<Texture2D> &placeholder = Placeholders[flatNormal ? 1 : 0];
+	if (placeholder.is_null())
+	{
+		Ref<Image> img = Image::create_empty(2, 2, false, Image::FORMAT_RGBA8);
+		img->fill(flatNormal ? Color(0.5f, 0.5f, 1.0f, 1.0f) : Color(1, 1, 1, 1));
+		placeholder = ImageTexture::create_from_image(img);
+	}
+	return placeholder;
 }
 
 namespace
@@ -693,6 +698,14 @@ private:
 };
 } // namespace
 
+W3DShaderKey W3DMaterialFactory::Surface_Key(const MeshRenderData &mesh, const MeshDrawSurface &surf, const MeshModelClass &source, bool hasUv2)
+{
+	KeyOnly = true;
+	const W3DShaderKey key = Create(mesh, surf, source, hasUv2, false).Key;
+	KeyOnly = false;
+	return key;
+}
+
 W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const MeshDrawSurface &surf, const MeshModelClass &source, bool hasUv2, bool loadTextures)
 {
 	W3DMaterialResult out;
@@ -946,7 +959,10 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 			}
 			else
 			{
-				hcTex = loadTextures ? Recolored_House_Texture(*hc, HouseColorParams(), hcErrors, out.Notes) : Placeholder_Texture(false);
+				const auto exists = [&](const std::string &p) { return Fs.doesFileExist(p); };
+				hcTex = loadTextures ? Recolored_House_Texture(*hc, HouseColorParams(), hcErrors, out.Notes)
+					: KeyOnly && !Resolve_House_Texture(*hc, exists, isBfme1Data(Fs)).Found ? Ref<Texture2D>() // as the drawn surface: not tinted
+					: Placeholder_Texture(false);
 			}
 			out.Errors.insert(out.Errors.end(), hcErrors.begin(), hcErrors.end());
 			if (hcTex.is_valid())
@@ -1006,10 +1022,15 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	 ambientMat=rgb;
 	 out.Notes.push_back("HOUSECOLOR ambient/diffuse recoloured from donor BFME2 0x54B8C0; RotWK material path unverified (S-119)");
 	}
-	Ref<ShaderMaterial> mat;
-	mat.instantiate();
 	key.AlphaOverride = AlphaOverride; // lane BUILD-5 r3
 	key.SelectionDecals = SelectionDecals && key.Blend == W3D_GODOT_BLEND_OPAQUE && !AlphaOverride; // lane SELWALL-1: the generator's opaque surfaces only
+	if (KeyOnly)
+	{
+		out.Key = key;
+		return out;
+	}
+	Ref<ShaderMaterial> mat;
+	mat.instantiate();
 	mat->set_shader(Get_Shader(key));
 	mat->set_shader_parameter("w3d_diffuse", Vector4(diffuse.r, diffuse.g, diffuse.b, diffuse.a));
 	mat->set_shader_parameter("w3d_ambient_mat", Vector3(ambientMat.r, ambientMat.g, ambientMat.b));

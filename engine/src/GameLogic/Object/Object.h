@@ -212,6 +212,21 @@ public:
 	void updateShroudNow();
 	bool hasShroudClearingRange() const { return m_hasShroudClearingRange; }
 	float shroudClearingRangeOverride() const { return m_shroudClearingRange; }
+
+	// Presentation-only tooltip string overrides set by TooltipUpgrade (BFME2 0x004B7A9D / 0x004B7ADB;
+	// stored on Drawable in retail, not hashed in simulation CRC).
+	void setTooltipOverrides(const std::string &displayName, const std::string &description)
+	{
+		m_tooltipDisplayNameOverride = displayName;
+		m_tooltipDescriptionOverride = description;
+	}
+	void clearTooltipOverrides()
+	{
+		m_tooltipDisplayNameOverride.clear();
+		m_tooltipDescriptionOverride.clear();
+	}
+	const std::string &tooltipDisplayNameOverride() const { return m_tooltipDisplayNameOverride; }
+	const std::string &tooltipDescriptionOverride() const { return m_tooltipDescriptionOverride; }
 	// RW 0x697EB6 Object::updatePendingDamage: the pending hits' delays count down one per frame, a hit whose delay went below 0 applies (list order)
 	void updatePendingDamage();
 	size_t pendingDamageCount() const;
@@ -700,6 +715,8 @@ private:
 	ObjectID m_soleHealingBenefactorID = INVALID_ID;  ///< RW + 0x3D4 (BUILD-2)
 	UnsignedInt m_soleHealingBenefactorExpiry = 0;    ///< RW + 0x3D8 (BUILD-2)
 	bool m_hasShroudClearingRange = false;            ///< lane DECOMP-1: RW + 0x1B4 was set (else it holds the template's ShroudClearingRange)
+	std::string m_tooltipDisplayNameOverride;         ///< TooltipUpgrade presentation override (BFME2 0x004B7A9D)
+	std::string m_tooltipDescriptionOverride;         ///< TooltipUpgrade presentation override (BFME2 0x004B7A9D)
 	float m_shroudClearingRange = 0.0f;               ///< RW + 0x1B4 once set
 	UnsignedInt m_radarAttackFrame = 0xFFFFFFFFu;     ///< lane RADAR-1 (radarAttackFrame)
 	ObjectClientHooks *m_client = nullptr; ///< SMOOTH-1: set by friend_bindToClient (no Drawable pointer in the simulation)

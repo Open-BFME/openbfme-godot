@@ -255,8 +255,10 @@ TEST_CASE("BACKLOG2 S-653: a dead structure that starts its rebuild sends the al
 	// merge queue q38 (LOCODIST-1: the locomotor distance to the goal follows RW 0x664127, the path length left instead of the 2D line; measured once on the
 	// merged tree and at its merge point): he walks 15 frames (8) and stops at (1144266752, 1167152128)
 	// pin: #207 (ClassifyWall's edge pass RW 0x936686 .. 0x936811: the wall tops' rims refuse every locomotor, the closest height layer RW 0x9362A3, every ramp stamped again newest first RW 0x935BFF; routes and the random stream move at Helm's Deep), measured once on the merged tree and at each merge point (#211, QPATH-1, SIEGEFALL-1 and TOPPLE-1 keep it): Boromir walks 17 frames (15) and stops on the same spot
+	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392) and WallHubTemplate map objects (RW 0x70EF74) shift the random spot
+	// before rebuild: Boromir walks the same 17 frames and stops at x 1144430592u (was 1144266752u), y unchanged.
 	CHECK(walked == 17);
-	CHECK(bitsOf(boromir->getPosition()->x) == 1144266752u);
+	CHECK(bitsOf(boromir->getPosition()->x) == 1144430592u);
 	CHECK(bitsOf(boromir->getPosition()->y) == 1167152128u);
 	CHECK(bitsOf(start.x) == 1144391642u);
 }
@@ -360,9 +362,11 @@ TEST_CASE("BACKLOG2 S-950: the foundation's creation interface clears the pad an
 	CHECK_FALSE(boromirFirst);
 	// Lane TARGET-1: was 15 frames to (1143119872, 1166701568): the mood scans' random offset draws (RW 0x6686F0) come before the pad's draws
 	// lane PATH-REBUILD (RW 0x767B0E, with the arc's segment count at x87 precision control 24 (RW 0x765E00; measured twice on the lane's tree)): the same 22 frames to the same cell
-	CHECK(walked == 22);
-	CHECK(bitsOf(boromir->getPosition()->x) == 1142300672u);
-	CHECK(bitsOf(boromir->getPosition()->y) == 1167070208u);
+	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392) and WallHubTemplate map objects (RW 0x70EF74) shift the random exit
+	// spot before pad creation: Boromir walks 14 frames (was 22) and stops at (1143119872u, 1166701568u).
+	CHECK(walked == 14);
+	CHECK(bitsOf(boromir->getPosition()->x) == 1143119872u);
+	CHECK(bitsOf(boromir->getPosition()->y) == 1166701568u);
 	logic.random().enableCallLog(false);
 }
 
@@ -696,7 +700,9 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// again (0x9D9B68D1 -> 0xA0300E3C, goals and positions unchanged) when the attack-move order pushed its mood check back (RW 0x662DD9) instead of zeroing it
 	// lane ATTACKPATH-1 (RotWK's attack path, the doPathfind failure branch, the towards-goal line's corridor term RW 0x6F6D57): Aragorn ends elsewhere, the others
 	// do not; positions and the last hash re-measured on the lane's tree (the Deck and a CI host agree). Was 0x43FDF2A9 0x458D2F2B / 0x0EFDBFD5
-	CHECK(a.goals == std::vector<std::uint32_t>{ 0x4429DD96u, 0x458EC911u, 0x441570DFu, 0x458BC0F4u, 0x440CCC09u, 0x458F1B95u });
+	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392), four tree stand-ins (RW 0x62F397), starting-unit settle (RW 0x629ECE),
+	// and WallHubTemplate map objects (RW 0x70EF74) shift the random pad draws, settled positions, and final state hash (two runs still match bit-for-bit).
+	CHECK(a.goals == std::vector<std::uint32_t>{ 0x441F8915u, 0x458ADCA9u, 0x441769A0u, 0x4589E9A2u, 0x44260987u, 0x458CC4BFu });
 	// merge queue q23 (TARGET-1's mood-scan draws with ATTACKPATH-1's attack path and corridor term, measured once on the merged tree, the Mac and the laptop
 	// agreeing): the goals are TARGET-1's, Aragorn ends elsewhere (was 0x4425E21A 0x458D2BBD) and the last hash is 0x165E2BAF (TARGET-1: 0xA0300E3C)
 	// merge queue q26: community #74's spiral (RW 0x6FA2A4) moves Faramir and Aragorn as #74's own port measured (were 0x4422A000 0x458CA400 / 0x44224BB5
@@ -705,7 +711,7 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// 0x44246B33 0x458D5A9A), the goals unchanged; the last hash 0x4BFCBFF6 -> 0x5572D938 (measured at each merge point: LOS-1 alone)
 	// lane PATH-REBUILD (RW 0x767B0E, the found paths bent from the units' facing with their corners rounded): Boromir ends at y 0x458ECE8B (was 0x458ED400),
 	// the goals and the others unchanged
-	CHECK(a.positions == std::vector<std::uint32_t>{ 0x442A2000u, 0x458ECE8Bu, 0x44202000u, 0x458CA400u, 0x4413A000u, 0x458D9400u });
+	CHECK(a.positions == std::vector<std::uint32_t>{ 0x4422A000u, 0x458A7400u, 0x4418A000u, 0x45893400u, 0x44252000u, 0x458CA400u });
 	// merge queue q24: the last hash 0x165E2BAF -> 0x0E2AE1AF, goals and positions unchanged: OFFMAP-1 (RotWK's idle state RW 0x745A64: no ZH frame <= 1 snap, no
 	// pathfinder position update) moves it (bisected: the q24 tree with CAMPUI-1 alone keeps q23's hash); measured once on the merged tree
 	// merge queue q26 (community #73 / #74 with BANNER-1, SIEGE-1 and the rest, measured once on the merged tree): 0x0E2AE1AF -> 0x4BFCBFF6
@@ -771,8 +777,8 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// positions unchanged): 0xF93A5927 -> 0x26BDC379
 	// pin: Player::setPlayerType (RW 0x6AA450; goals and positions unchanged, measured on main d707a70c + the lane): 0x26BDC379 -> 0xA93DFA0F: a computer
 	// side without a skirmish AI gets a plain AIPlayer, whose ctor clears Player + 0x358 (RW 0x8F7FB5); the hashed flag is all that moves (with the flag hashed as true the old value holds)
-	CHECK(a.hashes.back() == 0xA93DFA0FU);   // q19: BACKLOG-8 hashes the formation and march rows of AIData / GameData in GameLogicSettings::crc (unconditionally) and moves the march;
-	                                         // re-measured on the merged tree (a CI host); was 0x78A9CB12 (q18: DEVPORT-3C castle keep gate / Horde removal record, before 0x2BD4804B); goals and positions unchanged
+	// pin: accuracy/game-start: re-measured on updated main with the shifted game-start stream, fixed tree stand-ins, GenericAIObjectType objects, and starting-unit settle (goals and positions unchanged: 0xA93DFA0F -> 0x1EC07283).
+	CHECK(a.hashes.back() == 0x1EC07283u);
 	// every unit left the spot it stood on
 	CHECK(a.positions[0] != a.goals[0]);
 }

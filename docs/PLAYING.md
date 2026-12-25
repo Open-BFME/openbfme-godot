@@ -327,7 +327,7 @@ panels; the tabs are on the left: **Display** (also **Widescreen view**:
 Original is the original game's view, which shows less from top to bottom on
 screens wider than 4:3; Wider shows the 4:3 view from top to bottom and more
 to the sides), **Graphics** (the original detail rows, anti-aliasing,
-anisotropic filtering, original or enhanced look,
+anisotropic filtering,
 soft particle edges), **Camera** (scroll speed, edge scrolling,
 rotation speed, max zoom-out, the free camera, inverted drag scrolling, keeping
 the mouse in the window), **Interface** (when health bars show: **Always (all
@@ -335,7 +335,7 @@ players)** shows every unit's and building's bar, yours and the enemy's; the
 original health-bar and mouse options, a game clock, interface scale and main
 menu style), **Audio** (the original volume sliders, master volume, mute in
 the background, output device), **Online** (results sharing, ping and social
-privacy), **Performance** (Uber performance mode) and **Controls** (the game's
+privacy), **Mode** (Original or Enhanced) and **Controls** (the game's
 hot keys, read only). OpenBFME additions have their own defaults, including
 max zoom-out (2.5x), soft particles, the ping wheel and results sharing. Every
 change shows at once;
@@ -480,8 +480,7 @@ it later, from the same screens as the original.
 - **Not yet:** multiplayer saves, and loading the original game's own saves
   (they show in the list greyed out, with a note).
 - **Deleting.** Select a save and press Delete; you're asked first.
-- **Uber performance mode.** A game saved with the Uber performance mode on
-  loads with it off, and the reverse. A snapshot restores the saved state
+- **Original and Enhanced.** A game saved in one mode loads in the other. A snapshot restores the saved state
   directly; a log-only save replays under its saved mode. The game then goes
   on in your current mode.
 
@@ -682,7 +681,7 @@ the game straight from a terminal:
 The game signs you in under that name with your installation identity, joins,
 says you are ready and waits for the host to start. Everyone needs compatible
 engine, rules and mounted-data identities; mismatches are refused by name.
-Joining a Faithful/Uber room of the other mode through the menu asks to switch
+Joining a room of the other mode (Original or Enhanced) through the menu asks to switch
 for that game without changing the saved Options.ini setting.
 
 **Hosting a game** (for testers):

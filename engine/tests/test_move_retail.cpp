@@ -5,6 +5,7 @@
 #include "doctest.h"
 #include "GameLogic/Module/AmbientAIUpdate.h"
 #include "GameLogic/Module/PhysicsBehavior.h"
+#include "GameLogic/Module/RunOffMapBehavior.h"
 #include "GameLogic/Module/StructureModules.h"
 
 #include "Common/AsciiString.h"
@@ -440,6 +441,18 @@ TEST_CASE("move retail: every ground unit and horde template of the install, ord
 	size_t moved = 0, still = 0, unported = 0, hordes = 0, hordesChecked = 0, lifetimeLimited = 0, knocked = 0;
 	std::vector<std::string> knockedNames;
 	std::vector<std::string> lifetimeNames;
+	std::vector<std::string> fledNames; // issue #631: the units whose RunOffMapBehavior needs no trigger run off the map from their creation and take no order
+	const auto fleesAtOnce = [&s](const std::string &name) {
+		for (const ThingTemplate::Nugget &n : s.world->things().findTemplate(name)->getFinalOverride()->behaviorModules().nuggets())
+		{
+			const auto *d = dynamic_cast<const RunOffMapBehaviorModuleData *>(n.data.get());
+			if (d && !d->m_requiresSpecificTrigger)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
 	std::vector<std::string> unexplained, badHordes, ridersWithoutSlots;
 	for (size_t b = 0; b < units.size(); b += 42)
 	{
@@ -468,6 +481,10 @@ TEST_CASE("move retail: every ground unit and horde template of the install, ord
 				// COMBAT-2 ported LifetimeUpdate (RW 0x7A7F8B): the create-a-hero replacement objects die when their SCHEDULED lifetime runs out, in exactly that frame
 				++lifetimeLimited;
 				lifetimeNames.push_back(r.name);
+			}
+			else if (r.problem == "left the world during the sweep" && fleesAtOnce(r.name))
+			{
+				fledNames.push_back(r.name);
 			}
 			else if (r.knocked)
 			{
@@ -515,7 +532,7 @@ TEST_CASE("move retail: every ground unit and horde template of the install, ord
 	CHECK(ridersWithoutSlots[1].rfind("MordorHaradrimArcherHordeOnMumakil", 0) == 0);
 	// the pinned totals of this install: 710 templates; the ones that do not walk are still by data
 	CHECK(units.size() == 710);
-	CHECK(moved + still + unported + lifetimeLimited + knocked + unexplained.size() == units.size());
+	CHECK(moved + still + unported + lifetimeLimited + knocked + fledNames.size() + unexplained.size() == units.size());
 	{
 		std::string joined;
 		for (const std::string &n : knockedNames)
@@ -525,6 +542,8 @@ TEST_CASE("move retail: every ground unit and horde template of the install, ord
 		MESSAGE("knocked down by an enemy during the sweep (" << knocked << "):" << joined);
 		CHECK(knocked <= 3u); // a few at most: the sweep is a march, not a battle
 	}
+	std::sort(fledNames.begin(), fledNames.end());
+	CHECK(fledNames == std::vector<std::string>{ "GondorCavalryRiderless", "TheodenCavalryRiderless" });
 	{
 		std::sort(lifetimeNames.begin(), lifetimeNames.end());
 		std::string joined;

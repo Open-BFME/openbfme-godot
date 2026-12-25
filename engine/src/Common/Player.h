@@ -99,6 +99,10 @@ public:
 	// the skirmish AI level of the side (skirmishDifficulty: 0 easy .. 3 brutal), -1 for a side without one; the AI lane reads it
 	int getSkirmishDifficulty() const { return m_skirmishDifficulty; }
 	void setSkirmishDifficulty(int d) { m_skirmishDifficulty = d; }
+	// OpenBFME (Commander v2): the orders of this human player come from the logic (SkirmishAI/AICommander.h). Set once at the start like the handicap, so it is not in
+	// the snapshot; AICommanders hashes and saves its players
+	bool isCommander() const { return m_commander; }
+	void setCommander(bool on) { m_commander = on; }
 	// lane OWNERFIX-2: RW Player + 0x29C, the lobby handicap (0, -5 .. -95): Player::initFromDict (RW 0x6B09C2 .. 0x6B09DE) stores the side's playerHandicap
 	// (Dict::getInt: 0 when absent); Object::friend_initObject (RW 0x6940DB) reads it. Set once at the start, never changed: a save's start message sets it
 	// again before the snapshot loads, so it is not in the snapshot (xfer); hashed only when not 0 so a game without a handicap keeps its hash
@@ -326,6 +330,12 @@ public:
 	// upgrade, contributes its current value)
 	float getUpgradeCostChange(const std::string &upgradeName) const;
 
+	// BFME2 0x002AA0B8 .. 0x002AA0C6 (Player +0x6FC): SpellRechargeModifierUpgrade's active count
+	// (the discount value itself lives in PlayerScience::m_rechargeDiscount / RW Player +0x718).
+	int getSpellRechargeModifierCount() const { return m_spellRechargeModifierCount; }
+	void incSpellRechargeModifierCount() { ++m_spellRechargeModifierCount; }
+	void decSpellRechargeModifierCount() { if (m_spellRechargeModifierCount > 0) --m_spellRechargeModifierCount; }
+
 	// ---- lane SPELL-1: rank, skill points, science purchase points and sciences (RW Player + 8 .. + 0x30, + 0x310) ----------------------
 	PlayerScience &science() { return m_science; }
 	const PlayerScience &science() const { return m_science; }
@@ -406,6 +416,7 @@ private:
 	std::uint32_t m_nightColor = 0;
 	int m_skirmishDifficulty = -1;
 	int m_handicap = 0; // + 0x29C (lane OWNERFIX-2)
+	bool m_commander = false;
 	bool m_colorExplicit = false;
 	Money m_money;
 	ScoreKeeper m_score;
@@ -422,6 +433,7 @@ private:
 	PlayerHeroList m_heroes; // HERO-1 (RW + 0x758)
 	std::vector<CostModifier> m_costModifiers;
 	std::vector<UpgradeDiscount> m_upgradeDiscounts;
+	int m_spellRechargeModifierCount = 0; ///< BFME2 Player +0x6FC
 	PlayerEconomyHost *m_host = nullptr; ///< not state: set by the PlayerList
 	Team *m_defaultTeam = nullptr;
 	std::map<int, Relationship> m_playerRelations;

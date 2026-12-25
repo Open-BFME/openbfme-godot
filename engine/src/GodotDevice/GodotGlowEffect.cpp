@@ -2,6 +2,8 @@
 
 #include "GodotDevice/GodotGlowEffect.h"
 
+#include "GodotDevice/GodotRenderThread.h"
+
 #include "GameEngineDevice/W3DDevice/GameClient/W3DViewDrawPostPass.h"
 #include "GodotDevice/GodotGammaComposite.h"
 #include "GodotDevice/GodotPostEffects.h"
@@ -225,19 +227,9 @@ GlowPostEffect::GlowPostEffect()
 
 GlowPostEffect::~GlowPostEffect()
 {
-	RenderingServer *rs = RenderingServer::get_singleton();
-	RenderingDevice *rd = rs ? rs->get_rendering_device() : nullptr;
-	if (rd)
-	{
-		freeGpu(rd);
-		for (RID *r : { &m_shaderResample, &m_shaderBlur, &m_shaderComposite, &m_samplerNearest, &m_samplerLinear })
-		{
-			if (r->is_valid())
-			{
-				rd->free_rid(*r); // a shader also frees the pipeline made from it
-			}
-		}
-	}
+	RenderThread::waitForDrawnFrames();
+	// a shader also frees the pipeline made from it
+	RenderThread::freeRids({ m_texScene, m_texA, m_texB, m_bufferH, m_bufferV, m_shaderResample, m_shaderBlur, m_shaderComposite, m_samplerNearest, m_samplerLinear });
 }
 
 std::string GlowPostEffect::configure(const GlowEffect &effect)

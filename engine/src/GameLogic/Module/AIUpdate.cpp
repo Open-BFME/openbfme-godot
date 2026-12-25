@@ -2,6 +2,7 @@
 // See GameLogic/Module/AIUpdate.h for the sources and what is inference.
 
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/ProneUpdate.h"
 #include "GameLogic/AI/AIDock.h"
 #include "GameLogic/AI/AIHarvest.h"
 #include "GameLogic/Module/AmbientAIUpdate.h"
@@ -24,6 +25,7 @@
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/AI/AIEmotionStates.h"
 #include "GameLogic/AI/AIBurningDeathState.h"
+#include "GameLogic/AI/AIRunOffMapState.h"
 #include "GameLogic/Module/SiegeModules.h"
 #include "GameLogic/Module/SquishCollide.h"
 #include "GameLogic/AI/AIAttackMelee.h"
@@ -683,6 +685,8 @@ std::unique_ptr<AIStateMachine> AIUpdateInterface::makeStateMachine()
 	m->defineState(AI_PANIC_COWER, std::make_unique<AIPanicState>(*m, true), AI_IDLE, AI_IDLE);
 	m->defineState(AI_BACK_AWAY, std::make_unique<AIBackAwayState>(*m), AI_IDLE, AI_IDLE);
 	m->defineState(AI_QUARREL, std::make_unique<AIQuarrelState>(*m), AI_IDLE, AI_IDLE);
+	m->defineState(AI_MOVE_AND_DELETE, std::make_unique<AIRunOffMapState>(*m, false), AI_IDLE, AI_IDLE); // RW 0x753C1C
+	m->defineState(AI_MOVE_AND_DIE, std::make_unique<AIRunOffMapState>(*m, true), AI_IDLE, AI_IDLE);    // RW 0x754420
 	m->defineState(AI_BURNING_DEATH, std::make_unique<AIBurningDeathState>(*m), AI_IDLE, AI_IDLE); // TOP20 #21: RW 0x75393A (AIBurningDeathState.cpp)
 	m->defineState(AI_FACE_OBJECT_IDLE, std::make_unique<AIFaceObjectIdleState>(*m), AI_IDLE, AI_IDLE);
 	m->defineState(AI_FACE_POSITION, std::make_unique<AIFacePositionState>(*m), AI_IDLE, AI_IDLE); // lane SIEGE-1: RW 0x753755 state 0x25 (RW 0x7449D4 mode 0)
@@ -1050,6 +1054,25 @@ void AIUpdateInterface::aiMoveToPosition(const Coord3D &pos, CommandSourceType s
 	}
 	privateMoveToPosition(pos, source);
 	wakeUpNow();
+}
+
+void AIUpdateInterface::aiGoProne(const DamageInfo &damageInfo, CommandSourceType source)
+{
+	if (!acceptCommand(source, 0x1D))
+	{
+		return; // RW 0x667174 / 0x771726
+	}
+	if (Object *owner = getObject())
+	{
+		for (const std::unique_ptr<BehaviorModule> &mod : owner->modules())
+		{
+			if (auto *prone = dynamic_cast<ProneUpdate *>(mod.get()))
+			{
+				prone->goProne(damageInfo);
+				break;
+			}
+		}
+	}
 }
 
 void AIUpdateInterface::aiMoveToPositionEvenIfSleeping(const Coord3D &pos, CommandSourceType source)
@@ -1576,7 +1599,6 @@ void AIUpdateInterface::aiHordeExit(Object *container, CommandSourceType source)
 // RW 0x66491A (AI command 0x2E)
 void AIUpdateInterface::aiFleeFromObject(Object *from, CommandSourceType source)
 {
-	(void)from;
 	if (!acceptCommand(source, 0x2E))
 	{
 		return; // RW 0x667174: aiDoCommand's gate (lane MODULES-3) before the command
@@ -1585,7 +1607,11 @@ void AIUpdateInterface::aiFleeFromObject(Object *from, CommandSourceType source)
 	{
 		return;
 	}
-	aiUnported("aiFleeFromObject (AI command 0x2E: state 20, RW 0x66491A)", source);
+	m_machine->clear();                                         // machine vslot 0x14
+	setLastCommandSource(source);                               // AI + 0x48
+	m_machine->setGoalObject(from ? from->getID() : INVALID_ID); // vslot 0x38
+	m_machine->setState(AI_PANIC);                              // vslot 0x20(0x14)
+	wakeUpNow();
 }
 
 void AIUpdateInterface::aiUnported(const char *command, CommandSourceType)
@@ -1688,12 +1714,13 @@ Coord3D AIUpdateInterface::machineGoalPosition() const
 // ---------------------------------------------------------------------------------------------------------------------------------
 // locomotors (B1 AIUpdate.cpp:2326-2430)
 // ---------------------------------------------------------------------------------------------------------------------------------
+// RW 0x6624E5 / BFME2 0x662804: the flag, then slot 0x238 (chooseLocomotorSet, RW 0x6680B2 / BFME2 0x668B20) when the normal or the upgraded set is current.
+// The current set is not cleared first: an object without the wanted set keeps the one it has, and a set that is current already is not made again
 void AIUpdateInterface::setLocomotorUpgrade(bool on)
 {
 	m_upgradedLocomotors = on;
 	if (m_curLocomotorSet == LOCOMOTORSET_NORMAL || m_curLocomotorSet == LOCOMOTORSET_NORMAL_UPGRADED)
 	{
-		m_curLocomotorSet = -1;
 		chooseLocomotorSet(LOCOMOTORSET_NORMAL);
 	}
 }
@@ -2468,6 +2495,11 @@ void AIUpdateInterface::registerClasses(ModuleFactory &modules)
 		{
 			continue;
 		}
+		if (name == "AnimalAIUpdate")
+		{
+			AmbientAIUpdate::registerAnimal(modules);
+			continue;
+		}
 		const bool horde = name == "HordeAIUpdate";
 		modules.bindModuleProc(name, MODULETYPE_BEHAVIOR, [horde, name](Thing *thing, const ModuleData *data, const ModuleFactory::ModuleTemplate &info) -> std::unique_ptr<Module> {
 			// a logic without an AIWorld (the LOGIC-1 fixtures) has no pathfinder to move on: the class is then the explicit unported module of S-140, as before
@@ -2479,9 +2511,9 @@ void AIUpdateInterface::registerClasses(ModuleFactory &modules)
 			{
 				return std::make_unique<HordeAIUpdate>(thing, data);
 			}
-			if (name == "AnimalAIUpdate" || name == "WanderAIUpdate")
+			if (name == "WanderAIUpdate")
 			{
-				return std::make_unique<AmbientAIUpdate>(thing, data, name == "AnimalAIUpdate");
+				return std::make_unique<AmbientAIUpdate>(thing, data, false);
 			}
 			return std::make_unique<AIUpdateInterface>(thing, data);
 		});

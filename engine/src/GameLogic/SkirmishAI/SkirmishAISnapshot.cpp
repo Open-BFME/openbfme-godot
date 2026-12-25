@@ -518,10 +518,16 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 	armyBreaker = armyBreaker || !m_armyBreakerTimers.empty();
 	// a task list needs the enemy-cache fields too: version 7 always carries version 6's bytes
 	// version 9 (lane PORT-39) always carries version 8's list (an empty one when no AI took ARMY_BREAKER)
-	const int written = gatherers ? 9 : (armyBreaker ? 8 : (hasTasks ? 7 : (enemyCache ? 6 : 5)));
+	// version 10 (OpenBFME, Commander v2): the commanders, written only in a game that has one; always carries version 9's fields
+	const bool commanders = x.isLoading() || !m_commanders.empty();
+	const int written = commanders ? 10 : gatherers ? 9 : (armyBreaker ? 8 : (hasTasks ? 7 : (enemyCache ? 6 : 5)));
 	XferVersion v{ 3, (std::uint8_t)written };
 	x.xferVersion(v);
 	const bool loading = x.isLoading();
+	if (loading && (v.current >= 10) != !m_commanders.empty())
+	{
+		throw XferException(std::string("skirmish ai: the snapshot has ") + (v.current >= 10 ? "commanders" : "no commander") + ", this game " + (m_commanders.empty() ? "none" : "one"));
+	}
 	bool started = loading ? false : m_started;
 	x.xferBool(&started);
 	if (loading && started != hooksInstalled)
@@ -801,6 +807,10 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 		AIXfer::u64(x, *c);
 	}
 	AIXfer::ids(x, m_captureFlags);
+	if (v.current >= 10)
+	{
+		m_commanders.xfer(x);
+	}
 }
 
 // rule 4 (validate before linking): every player index and every reference between the loaded AIs (the info records, the groups' members, the enemies,
@@ -1178,11 +1188,13 @@ void SkirmishAIManager::xfer(Xfer &x)
 	}
 	SkirmishAIManager loaded(m_logic);
 	loaded.m_store = m_store;
+	loaded.m_commanders.prepareLoad(m_commanders);
 	loaded.xferState(x, m_worldHooks != 0);
 	AIXfer::blockReadToEnd(x, "skirmish ai"); // before the commit below (GameState's endBlock check comes after this xfer)
 	loaded.checkLoaded();
 	// valid: this manager takes the loaded state (its hooks, its store and its diagnostic sink stay)
 	m_started = loaded.m_started;
+	m_commanders.take(loaded.m_commanders);
 	m_attackedAtIds = loaded.m_attackedAtIds;
 	m_expansionHeuristicFrames = loaded.m_expansionHeuristicFrames;
 	m_assistTimers = std::move(loaded.m_assistTimers);

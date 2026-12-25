@@ -3,32 +3,46 @@
 #include "Common/ModelState.h"
 #include "Common/RandomValue.h"
 #include "Common/StateHash.h"
+#include "Common/Thing/ModuleFactory.h"
 #include "Common/Thing/RawModuleData.h"
+#include "GameLogic/AI/AIEmotionStates.h"
+#include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/AI/AIXfer.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
 #include <sstream>
 #include <cctype>
+#include <memory>
 #include <stdexcept>
 
 namespace
 {
 // TARGET: Coord3D::GetLengthEstimate, RW 0x4035AC: |the larger of x, y| + 0.25 * |the smaller|, then the same with that result and |z|
-// (0.25 is the float at RW 0xBD1904; every step is stored as a float32, the x87 runs at 24-bit precision).
+// (0.25 is the float at RW 0xBD1904; every step is stored as a float32, the x87 runs at 24-bit precision). RW 0x403720 is the first step alone.
+float absf(float a)
+{
+	return a < 0.0f ? SimMath::subf32(0.0f, a) : a;
+}
+
+float lengthEstimate2D(float x, float y)
+{
+	const float a = absf(x), b = absf(y);
+	return a > b ? SimMath::addf32(a, SimMath::mulf32(b, 0.25f)) : SimMath::addf32(b, SimMath::mulf32(a, 0.25f));
+}
+
 float lengthEstimate3D(float x, float y, float z)
 {
-	const auto absf = [](float a) { return a < 0.0f ? SimMath::subf32(0.0f, a) : a; };
-	const auto estimate = [](float a, float b) { return a > b ? SimMath::addf32(a, SimMath::mulf32(b, 0.25f)) : SimMath::addf32(b, SimMath::mulf32(a, 0.25f)); };
-	return estimate(estimate(absf(x), absf(y)), absf(z));
+	return lengthEstimate2D(lengthEstimate2D(x, y), z);
 }
 } // namespace
 
 const char *AmbientAIUpdate::stopLine()
 {
-	return "[S-5910] ambient wandering is ported from RotWK AnimalAIUpdate::update (RW 0x882058) and WanderAIUpdate::update (RW 0x8ACAFA): the idle gate, the RNG draws and their order, the SALT_LICK scan, the return-to-origin test (Coord3D::GetLengthEstimate, RW 0x4035AC), ConditionForEntry, and the enemy scan of every UpdateTimer frame with its not-an-ally, alive and KindOf filters. Emulated, not ported: the flee itself, aiFleeFromObject (RW 0x881FF3) becoming a step of FleeDistance away with LOCOMOTORSET_PANIC, and the re-issue suppression by AI state 19 or 20 (S-221). Not ported: the special-layer check (RW 0x881FCC, with the returning state) and WanderAIUpdate WildBeast acquisition, which reports this stop and issues no wander order; the ordinary pathfinder validates wander destinations.";
+	return "[S-5910] ambient wandering is ported from RotWK AnimalAIUpdate::update (RW 0x882058) and WanderAIUpdate::update (RW 0x8ACAFA): the idle gate, the RNG draws and their order, the SALT_LICK scan, the return-to-origin test (Coord3D::GetLengthEstimate, RW 0x4035AC), ConditionForEntry, and the enemy scan of every UpdateTimer frame with its not-an-ally, alive and KindOf filters. An animal flees with aiFleeFromObject (RW 0x881FF3, state 20), not again from the same enemy while it runs, its FleeDistance widening the safe path once; off the ground layer (RW 0x881FCC) it goes back to its origin first and takes no wander goal there. Not ported: state 19 and WanderAIUpdate WildBeast acquisition, which reports this stop and issues no wander order.";
 }
 
 AmbientAIUpdate::AmbientAIUpdate(Thing *thing, const ModuleData *data, bool animal)
@@ -107,6 +121,24 @@ UpdateSleepTime AmbientAIUpdate::update()
 	if (!m_processed) { m_origin = *obj.getPosition(); m_processed = true; }
 	GameLogic &logic = obj.logic();
 	Coord3D dest = *obj.getPosition();
+	if (m_animal)
+	{
+		// RW 0x882102 .. 0x882197: off the ground (a wall top, a ramp): back to the origin, asked again every frame until it stands on the ground
+		if (!onGroundLayer(dest))
+		{
+			aiIdle(CMD_FROM_AI);
+			aiMoveToPosition(m_origin, CMD_FROM_AI);
+			chooseLocomotorSet(LOCOMOTORSET_NORMAL);
+			m_returning = true;
+			return UPDATE_SLEEP_NONE;
+		}
+		// RW 0x88219C .. 0x88227E: then neither scan nor wander until the origin is nearer than 5 (RW 0x403720, the estimate over x and y; RW 0xBDAE58)
+		if (m_returning)
+		{
+			if (!(5.0f > lengthEstimate2D(SimMath::subf32(m_origin.x, dest.x), SimMath::subf32(m_origin.y, dest.y)))) return UPDATE_SLEEP_NONE;
+			m_returning = false;
+		}
+	}
 	// S-5910 / lane PORT-7: the enemy scan of RW AnimalAIUpdate::update, and it runs BEFORE the idle test (both skip
 	// branches of its gate land on RW 0x882508, the idle test, so a moving animal scans too). The gate is the logic frame
 	// counter divided by UpdateTimer: RW 0x882288 mov ecx,[data+0x78] / RW 0x88228B test ecx,ecx / RW 0x882292 jbe
@@ -139,27 +171,16 @@ UpdateSleepTime AmbientAIUpdate::update()
 		});
 		if (Object *enemy = logic.partition().getClosestObject(dest, (float)m_range, FROM_CENTER_2D, { &notAlly, &alive, &threatKind }))
 		{
-			// S-5910: the flee itself is emulated, not ported. Retail writes the module's FleeDistance into the object's own
-			// flee distance (RW 0x88249B cvtsi2ss [data+0x68] / RW 0x8824A0 movss [object+0x1AC]) and calls its own
-			// aiFleeFromObject (RW 0x8824BC call RW 0x881FF3, with the enemy from GameLogic::findObjectByID RW 0x8824B3 and
-			// command source 1 = CMD_FROM_SCRIPT at RW 0x8824AE), then remembers it (RW 0x8824C4, object + 0x49C). The port
-			// has no flee order and no panic state, so it steps FleeDistance away from the enemy with LOCOMOTORSET_PANIC and
-			// aiMoveToPosition(CMD_FROM_AI). The same enemy is not suppressed: retail skips the re-issue while the animal is
-			// in state 19 or 20 (RW 0x8823C8 / RW 0x8823D5 call RW 0x660AC1), states this port does not have (S-221).
-			const Coord3D *from = enemy->getPosition();
-			float dx = SimMath::subf32(dest.x, from->x), dy = SimMath::subf32(dest.y, from->y);
-			const float len = SimMath::length2d(dx, dy);
-			if (len > 0.0f) { dx = SimMath::divf32(dx, len); dy = SimMath::divf32(dy, len); }
-			else { dx = 1.0f; dy = 0.0f; } // the emulation's own guard: an enemy exactly below an animal flees east
-			dest.x = SimMath::addf32(dest.x, SimMath::mulf32(dx, (float)m_fleeDistance));
-			dest.y = SimMath::addf32(dest.y, SimMath::mulf32(dy, (float)m_fleeDistance));
-			dest.z = 0.0f;
-			chooseLocomotorSet(LOCOMOTORSET_PANIC);
-			aiMoveToPosition(dest, CMD_FROM_AI);
+			// RW 0x8823B7 .. 0x8823DD: the enemy it already runs from, while in state 20 (AI_PANIC) or 19: nothing new
+			if (enemy->getID() == m_fleeFrom && (currentStateId() == (unsigned)AI_PANIC || currentStateId() == 19u)) return UPDATE_SLEEP_NONE;
+			m_fleeExtra = (float)m_fleeDistance;       // RW 0x8824A0: Object + 0x1AC
+			aiFleeFromObject(enemy, CMD_FROM_SCRIPT);  // RW 0x8824BC
+			m_fleeFrom = enemy->getID();               // RW 0x8824C4
 			return UPDATE_SLEEP_NONE;
 		}
 	}
 	if (m_animal ? state != AI_IDLE : !isIdle()) return UPDATE_SLEEP_NONE;
+	m_fleeFrom = INVALID_ID; // RW 0x88254C
 	if (!m_animal && m_condition >= 0 && !obj.testModelCondition(m_condition)) return UPDATE_SLEEP_NONE; // RW 0x8ACAFA: bit test RW 0x46E918
 	if (!m_animal)
 	{
@@ -190,10 +211,33 @@ UpdateSleepTime AmbientAIUpdate::update()
 			dest.x = SimMath::pc24Add(SimMath::pc24Mul(SimMath::pc24Add(dir.x, SimMath::cosDet(angle)), distance), dest.x);
 			dest.y = SimMath::pc24Add(SimMath::pc24Mul(SimMath::pc24Add(dir.y, SimMath::sinDet(angle)), distance), dest.y);
 			dest.z = 0.0f;
+			if (!onGroundLayer(dest)) return UPDATE_SLEEP_NONE; // RW 0x8827D3 / 0x882A72: no order to a wall top or a ramp
 		}
 	}
 	aiMoveToPosition(dest, CMD_FROM_AI);
 	return UPDATE_SLEEP_NONE;
+}
+
+// RW 0x881FCC: TheTerrainLogic->getLayerForDestination(object, position) <= LAYER_GROUND
+bool AmbientAIUpdate::onGroundLayer(const Coord3D &at)
+{
+	return !world().mapReady() || world().pathfinder().getLayerAt(adapter(), at) <= LAYER_GROUND;
+}
+
+float AmbientAIUpdate::safePathRadius()
+{
+	return SimMath::pc24Add(AIUpdateInterface::safePathRadius(), (float)(int)m_fleeExtra); // RW 0x668F87 cvttss2si, 0x668FAB fiadd
+}
+
+void AmbientAIUpdate::registerAnimal(ModuleFactory &modules)
+{
+	modules.bindModuleProc("AnimalAIUpdate", MODULETYPE_BEHAVIOR, [](Thing *thing, const ModuleData *data, const ModuleFactory::ModuleTemplate &info) -> std::unique_ptr<Module> {
+		if (!thing->asObject() || !thing->asObject()->logic().aiWorld()) // as AIUpdateInterface::registerClasses: no pathfinder to move on
+		{
+			return makeUnportedModule(thing, data, info.name, info.type, info.interfaceMask);
+		}
+		return std::make_unique<AmbientAIUpdate>(thing, data, true);
+	});
 }
 
 void AmbientAIUpdate::crc(StateHasher &h) const
@@ -201,13 +245,31 @@ void AmbientAIUpdate::crc(StateHasher &h) const
 	AIUpdateInterface::crc(h);
 	h.addBool(m_processed);
 	h.addFloat(m_origin.x); h.addFloat(m_origin.y); h.addFloat(m_origin.z);
+	if (m_fleeFrom != INVALID_ID || m_fleeExtra != 0.0f || m_returning)
+	{
+		h.addU32((std::uint32_t)m_fleeFrom);
+		h.addFloat(m_fleeExtra);
+		h.addBool(m_returning);
+	}
 }
 void AmbientAIUpdate::xferAIStateBody(Xfer &x)
 {
 	AIUpdateInterface::xferAIStateBody(x);
-	XferVersion v{ 1, 1 }; x.xferVersion(v);
+	XferVersion v{ 1, 2 }; x.xferVersion(v); // 2: the flee (retail's own xfer has the enemy and the return, RW 0x881E3E)
 	x.xferBool(&m_processed);
 	AIXfer::coord(x, m_origin);
+	if (v.current >= 2)
+	{
+		x.xferObjectID(&m_fleeFrom);
+		x.xferReal(&m_fleeExtra);
+		x.xferBool(&m_returning);
+	}
+	else
+	{
+		m_fleeFrom = INVALID_ID;
+		m_fleeExtra = 0.0f;
+		m_returning = false;
+	}
 }
 
 void AmbientAIUpdate::xfer(Xfer &x)
