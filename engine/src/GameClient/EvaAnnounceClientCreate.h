@@ -18,7 +18,7 @@
 //   * Scheduled when the drawable is bound to its object, once (RW 0x8CDED6): frame = max(now + max(delay, 2), 7).
 //   * clientUpdate RW 0x8CDF07 does what the donor's does (below). "Relationship" is the local player's to the controlling player (RW 0x6ADC43 -> 0x6ACEAF).
 //   * Status bit 0x80 (RW 0x8CDF5B, Drawable + 0x114) is read by the first sighting announcement only (RW 0x678EC8): a drawable that has it does not
-//     report its template's EvaOnFirstSightingEventEnemy / NonEnemy (+ 0x5B4 / + 0x5B8). The port has no such announcement yet: stop S-7774.
+//     report its template's EvaOnFirstSightingEventEnemy / NonEnemy (+ 0x5B4 / + 0x5B8): GameClient/EvaSighting.h.
 //
 // DONOR FACTS (BFME2 1.06 decomp G004C999D.cpp, O004C9A06.cpp):
 //   * EvaAnnounceClientCreateModuleData defaults: events EVA_INVALID, delay 0, all 4 bools false.

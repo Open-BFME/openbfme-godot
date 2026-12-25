@@ -332,11 +332,17 @@ std::uint64_t callsWithoutEva()
 
 bool reportEva(const std::string &n, const Coord3D *position)
 {
+	return reportEva(n, position, nullptr);
+}
+bool reportEva(const std::string &n, const Coord3D *position, const Coord3D *where)
+{
 	// lane CAMP-1H: a report from the logic worker (AttachUpdate's cues, RW 0x8952BD / 0x895448) is queued for the audio owner like the other S-814
 	// requests (the Eva belongs to the manager's thread)
 	const bool hasPosition = position != nullptr;
 	const Coord3D at = hasPosition ? *position : Coord3D{ 0.0f, 0.0f, 0.0f };
-	switch (route(Binding::Manager, [n, hasPosition, at]() { reportEva(n, hasPosition ? &at : nullptr); }))
+	const bool hasWhere = where != nullptr;
+	const Coord3D whereAt = hasWhere ? *where : Coord3D{ 0.0f, 0.0f, 0.0f };
+	switch (route(Binding::Manager, [n, hasPosition, at, hasWhere, whereAt]() { reportEva(n, hasPosition ? &at : nullptr, hasWhere ? &whereAt : nullptr); }))
 	{
 	case Route::Run:
 		break;
@@ -359,7 +365,7 @@ bool reportEva(const std::string &n, const Coord3D *position)
 		return false;
 	}
 	// Eva runs on the audio manager's client clock (presentation time, never the logic clock)
-	return eva->reportEventByName(n, position, mgr->nowMs());
+	return eva->reportEventByName(n, position, mgr->nowMs(), where);
 }
 bool reportEva(int event, const Coord3D *position)
 {

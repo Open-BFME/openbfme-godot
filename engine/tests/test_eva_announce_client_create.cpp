@@ -179,16 +179,9 @@ TEST_CASE("EvaAnnounceClientCreate: parses all 8 RotWK fields and dispatches Own
 	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
 	CHECK(events.size() == 2u);
 
-	// the first sighting mark has no reader yet: noted once
-	int stopLines = 0;
-	for (const std::string &line : world.logic->report().stops)
-	{
-		if (line.rfind("[S-7774]", 0) == 0)
-		{
-			++stopLines;
-		}
-	}
-	CHECK(stopLines == 1);
+	// RW 0x8CDF5B: the first sighting announcement skips a marked drawable
+	CHECK(drawA->evaSighting().firstSighted == true);
+	CHECK(drawB->evaSighting().firstSighted == true);
 
 	// a later one without a delay waits 2 frames (RW 0x8CDEDF); its team's own relation to the local player does not count (RW 0x6ACEAF)
 	alice->setTeamRelationship(world.teamB(), ALLIES);

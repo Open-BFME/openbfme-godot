@@ -577,7 +577,10 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 			if (Drawable *d = m_slots[i].get())
 			{
 				const ObjectSnapshot *rec = snapshot.find(d->getObjectID());
-				d->setSyncedRecord(&snapshot, rec);
+				if (d->setSyncedRecord(&snapshot, rec))
+				{
+					m_anyUncovered.store(true, std::memory_order_relaxed);
+				}
 				if (rec)
 				{
 					d->startProjectileFade(*rec, snapshot);
@@ -605,7 +608,10 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 				continue;
 			}
 			const ObjectSnapshot *rec = snapshot.find(d->getObjectID());
-			d->setSyncedRecord(&snapshot, rec); // lane PERF-3: the render side's lookup of the same record
+			if (d->setSyncedRecord(&snapshot, rec)) // lane PERF-3: the render side's lookup of the same record
+			{
+				m_anyUncovered.store(true, std::memory_order_relaxed);
+			}
 			if (rec)
 			{
 				d->prepareSync(*rec, snapshot.frame, alpha, interpolate, prep);
@@ -650,6 +656,26 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 	m_animationSounds.update();
 }
 
+void DrawableManager::updateEvaSightings(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented, float voiceScanRange,
+	const EvaSighting::ReportFn &report)
+{
+	if (!m_anyUncovered.exchange(false, std::memory_order_relaxed))
+	{
+		return;
+	}
+	const EvaSighting::Context ctx{ logic, *this, localPlayer, presented, voiceScanRange,
+		report ? report : EvaSighting::ReportFn([](const std::string &event, const Coord3D &voice, const Coord3D &where) {
+			return AudioApi::reportEva(event, &voice, &where);
+		}) };
+	for (const std::unique_ptr<Drawable> &d : m_slots)
+	{
+		if (d && d->takeUncovered())
+		{
+			EvaSighting::onUncovered(ctx, *d);
+		}
+	}
+}
+
 void DrawableManager::updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented, bool shroudDrawn,
 	const std::function<void(const std::string &, const Coord3D *)> &reportEva)
 {
@@ -657,10 +683,11 @@ void DrawableManager::updateEvaAnnouncements(GameLogic &logic, const Player *loc
 	{
 		return;
 	}
+	const Coord3D *where = nullptr; // the object being announced (RW 0x8CDFAF: always the event's location)
 	const EvaAnnounceClientCreate::ReportEvaFn sink = reportEva
 		? reportEva
-		: EvaAnnounceClientCreate::ReportEvaFn([](const std::string &name, const Coord3D *pos) {
-			  AudioApi::reportEva(name, pos);
+		: EvaAnnounceClientCreate::ReportEvaFn([&where](const std::string &name, const Coord3D *pos) {
+			  AudioApi::reportEva(name, pos, where);
 		  });
 	const std::uint32_t frame = logic.getFrame();
 	for (auto it = m_pendingEvaAnnounces.begin(); it != m_pendingEvaAnnounces.end();)
@@ -677,6 +704,7 @@ void DrawableManager::updateEvaAnnouncements(GameLogic &logic, const Player *loc
 			it = m_pendingEvaAnnounces.erase(it);
 			continue;
 		}
+		where = obj->getPosition();
 		const bool hidden = d->clientHidden() || d->presentedLook(presented, shroudDrawn).hidden;
 		bool anyPending = false;
 		for (const std::unique_ptr<DrawableModule> &m : d->clientModules())
@@ -689,8 +717,7 @@ void DrawableManager::updateEvaAnnouncements(GameLogic &logic, const Player *loc
 			eva->clientUpdate(frame, *obj, *localPlayer, hidden, sink);
 			if (eva->markedFirstSighted())
 			{
-				logic.noteStop("[S-7774] EvaAnnounceClientCreate's CountAsFirstSightedAnnoucement marks the drawable (RW 0x8CDF5B); the first sighting "
-							   "announcement that skips a marked one (RW 0x678EC8, EvaOnFirstSightingEventEnemy / NonEnemy) is not ported");
+				d->evaSighting().firstSighted = true; // RW 0x8CDF5B: EvaSighting.h's first sighting skips it
 			}
 			if (eva->isPending())
 			{

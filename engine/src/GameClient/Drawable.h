@@ -29,6 +29,7 @@
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/ClientEvents.h"
 #include "GameClient/DrawableShroud.h"
+#include "GameClient/EvaSighting.h"
 #include "GameClient/LogicSnapshot.h"
 #include "GameClient/RenderInterpolation.h"
 #include "GameClient/StealthLook.h"
@@ -302,16 +303,33 @@ public:
 	const DrawableLocoInfo *locoInfo() const { return m_locoInfo.get(); }
 	// lane PERF-3: the record DrawableManager::syncTransforms found for this drawable in `snapshot` (null: none), so the render side asks the same snapshot
 	// again without a search. syncedRecord answers only for the snapshot (and frame) of the last sync; otherwise `found` is false
-	void setSyncedRecord(const LogicSnapshot *snapshot, const ObjectSnapshot *rec)
+	// Returns whether the shroud uncovered it (EvaSighting.h); it stays marked until takeUncovered
+	bool setSyncedRecord(const LogicSnapshot *snapshot, const ObjectSnapshot *rec)
 	{
 		m_syncSnapshot = snapshot;
 		m_syncFrame = snapshot ? snapshot->frame : 0;
 		m_syncRec = rec;
 		// lane VISUAL-2: RW 0x64849E's per-frame shroud look (GameClient/DrawableShroud.h) from the presented record
 		const ShroudView *view = snapshot ? snapshot->shroud.get() : nullptr;
-		m_shroudLook.update(rec ? rec->objectShroud : 0, rec && rec->effectivelyDead, m_syncFrame,
+		const bool dead = rec && rec->effectivelyDead;
+		if (dead && !m_presentedDead)
+		{
+			m_evaSighting.onDeath(); // RW 0x699077, at the presented death
+		}
+		m_presentedDead = dead;
+		const bool uncovered = m_shroudLook.update(rec ? rec->objectShroud : 0, dead, m_syncFrame,
 			view ? DrawableShroudLook::viewerKeyOf(view->localPlayer, view->visionPlayers) : 0);
+		m_uncovered = m_uncovered || (uncovered && rec);
+		return m_uncovered;
 	}
+	bool takeUncovered()
+	{
+		const bool uncovered = m_uncovered;
+		m_uncovered = false;
+		return uncovered;
+	}
+	EvaSightingMarks &evaSighting() { return m_evaSighting; }
+	const EvaSightingMarks &evaSighting() const { return m_evaSighting; }
 	// lane VISUAL-2: the shroud look of the last sync: fullyObscured is RW Drawable +0x440 (attached particle systems do not emit), hidden: not drawn
 	const DrawableShroudLook &shroudLook() const { return m_shroudLook; }
 	// lane EVADAMAGE-1: RW Drawable +0x388 (0 at creation), the logic frame until which a damage Eva event here is "near the first" (EvaDamage.h); RW 0x671DFD
@@ -438,6 +456,9 @@ private:
 	UnsignedInt m_syncFrame = 0;
 	const ObjectSnapshot *m_syncRec = nullptr;
 	DrawableShroudLook m_shroudLook; ///< lane VISUAL-2
+	EvaSightingMarks m_evaSighting;  ///< EvaSighting.h
+	bool m_uncovered = false;        ///< the shroud uncovered it since the last takeUncovered
+	bool m_presentedDead = false;
 	UnsignedInt m_evaDamageFarFrame = 0; ///< lane EVADAMAGE-1: RW + 0x388
 	bool m_zBasisCached = false;
 	bool m_reactionMuted = false; ///< lane PERF-HD: see setReactionMuted
