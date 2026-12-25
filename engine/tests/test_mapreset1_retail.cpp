@@ -580,6 +580,91 @@ TEST_CASE("mapreset1 retail: after every retail map's map.ini, a test map.ini of
 	}
 }
 
+TEST_CASE("mapreset1 retail: a score screen can use setup copies while the next world loads")
+{
+	OPENBFME_REQUIRE_START(s);
+	RetailObjectWorld &w = *s->world;
+	const auto fresh = fingerprint(w);
+	const auto *players = &w.setupPlayerTemplates();
+	const auto *heroes = &w.setupCreateAHeroSystem();
+	const auto *fx = w.fxListParseServices();
+	const auto nextMessage = message(*s, kUdun, 2);
+	{
+		Game game;
+		game.load(*s, message(*s, kHelmsDeep, 4));
+		REQUIRE(mordorOffsets(w)[0].y == -50.0f);
+		w.resetAfterGameInBackground();
+	}
+	CHECK_FALSE(w.gameLive());
+	REQUIRE(w.resetPending());
+	CHECK(&w.setupPlayerTemplates() == players);
+	CHECK(&w.setupCreateAHeroSystem() == heroes);
+	NewGameStart start(RandomAlgorithm::ZH_CarryChain);
+	std::string error;
+	REQUIRE_MESSAGE(NewGame::prepareNewGame(nextMessage, w.setupPlayerTemplates(), s->settings, mapCache(*s), RandomAlgorithm::ZH_CarryChain, start, &error), error);
+	CHECK(w.resetPending());
+	{
+		auto next = w.enterContext();
+		CHECK(w.isCurrentContext());
+		CHECK_FALSE(w.resetPending());
+		CHECK_FALSE(w.changedSinceLoad());
+		CHECK(mordorOffsets(w)[0].y == 240.0f);
+		CHECK(w.fxListParseServices() == fx);
+		REQUIRE_MESSAGE(firstDifferentLine(fingerprint(w), fresh) == "", "background reset matches a clean load");
+	}
+	CHECK(w.isCurrentContext());
+	{
+		Game game;
+		game.load(*s, message(*s, kUdun, 2));
+		CHECK(mordorOffsets(w)[0].y == 240.0f);
+	}
+	CHECK_FALSE(w.resetPending());
+	CHECK_FALSE(w.changedSinceLoad());
+}
+
+TEST_CASE("mapreset1 retail: closing during a score reset preserves the other world")
+{
+	OPENBFME_REQUIRE_START(s);
+	REQUIRE(s->world->isCurrentContext());
+	{
+		auto h = starttest::freshWorld();
+		REQUIRE(h);
+		REQUIRE_MESSAGE(h->world, h->error);
+		{
+			Game game;
+			game.load(*h, message(*h, kHelmsDeep, 4));
+			h->world->resetAfterGameInBackground();
+		}
+		REQUIRE(h->world->resetPending());
+		CHECK(s->world->isCurrentContext());
+		h->world->retire();
+	}
+	CHECK(s->world->isCurrentContext());
+	CHECK(mordorOffsets(*s->world)[0].y == 240.0f);
+}
+
+TEST_CASE("mapreset1 retail: retiring the owner releases the last game without rebuilding its rules")
+{
+	OPENBFME_REQUIRE_START(s);
+	auto h = starttest::freshWorld();
+	REQUIRE(h);
+	REQUIRE_MESSAGE(h->world, h->error);
+	RetailObjectWorld &w = *h->world;
+	auto context = w.enterContext();
+	{
+		Game game;
+		game.load(*h, message(*h, kHelmsDeep, 4));
+		REQUIRE(w.gameLive());
+		REQUIRE(w.changedSinceLoad());
+		w.retire();
+	}
+	CHECK_FALSE(w.gameLive());
+	CHECK(w.changedSinceLoad());
+	std::string error;
+	CHECK_FALSE(w.beginGame(&error));
+	CHECK(error == "RetailObjectWorld: the world is shutting down");
+}
+
 TEST_CASE("mapreset1 retail: while a game of a world is live, a second game (any map), another map.ini and a reload are refused by name")
 {
 	OPENBFME_REQUIRE_START(s);

@@ -150,6 +150,7 @@ private:
 	void bindObject(ObjectID object, DrawableID id); ///< id 0 unbinds
 	std::function<void(ObjectID)> m_heroAttackedHandler;
 	EvaDamage::Stats m_evaDamage; ///< lane EVADAMAGE-1
+	EvaDamage::TemplateCache m_evaTemplates;
 	std::function<void(const std::string &, int)> m_heroFlashHandler;
 	std::function<void(ObjectID, int)> m_deselectLocalHandler;
 	size_t m_dependencyUpdates = 0; ///< lane COMBAT-4: dependent drawables whose shared flags changed (RW 0x4BF2D8)

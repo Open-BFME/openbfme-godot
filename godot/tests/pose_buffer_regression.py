@@ -91,6 +91,37 @@ Array W3DInstancer::get_draw_buffers() const
 }
 
 '''
+    if 'FadeNodes' in header:
+        # Compare the same logical instance order with pre-split builds. Observe
+        # the prepared records and read back the actual GPU resources independently.
+        header = replace_once(header, 'bool BufferWritten = false;',
+                              'bool BufferWritten = false; PackedFloat32Array prepared, submitted;')
+        source = replace_once(source, 'd.Packed.clear();', '''d.Packed.clear();
+	d.prepared.resize(d.Buffer.size());
+	d.submitted.resize(d.Buffer.size());''')
+        source = replace_once(source, 'd.Packed.push_back(id);', '''fill(inst, d.prepared.ptrw() + d.Packed.size() * 16);
+		d.Packed.push_back(id);''')
+        source = replace_once(source, 'd.MM->set_visible_instance_count(count);', '''d.MM->set_visible_instance_count(count);
+	if (fading) d.BufferWritten = true;
+	const PackedFloat32Array solid = d.MM->get_buffer();
+	int a = 0, b = 0;
+	for (size_t n = 0; n < d.Packed.size(); ++n)
+	{
+		float *target = d.submitted.ptrw() + n * 16;
+		if (d.Mesh->HasOpaque && d.prepared[n * 16 + 13] < 1.0f)
+		{
+			const auto copy = d.FadeNodes[b++]->get_multimesh()->get_buffer();
+			std::memcpy(target, copy.ptr(), 16 * sizeof(float));
+		}
+		else std::memcpy(target, solid.ptr() + a++ * 16, 16 * sizeof(float));
+	}''')
+        getter = replace_once(getter, 'item["buffer"] = d.Buffer;', '''item["buffer"] = d.prepared;
+		int count = d.MM->get_visible_instance_count();
+		for (auto *node : d.FadeNodes) if (node->is_visible()) ++count;
+		Dictionary resource;
+		resource["buffer"] = d.submitted;
+		resource["visible_instance_count"] = count;
+		item["resource"] = resource;''')
     source = replace_once(source, 'Dictionary W3DInstancer::get_stats() const', getter + 'Dictionary W3DInstancer::get_stats() const')
     stats = '''
 	int64_t drawWrites = 0, bytes = 0;

@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0. See LiveGameAudio.h.
 
 #include "GameClient/LiveGameAudio.h"
+#include "Common/JobSystem.h"
 #include "Common/PathIO.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 
@@ -150,18 +151,31 @@ struct LiveGameAudio::LgaRuntime : public LargeGroupAudioSink
 			}
 		}
 	}
-	void add(const LargeGroupAudioMap &map, const std::vector<std::map<ObjectID, Member> *> &groups, const LargeGroupAudioEvent &e)
+	size_t memberCount() const
+	{
+		size_t n = 0;
+		for (const auto &kv : members)
+		{
+			n += kv.second.size();
+		}
+		return n;
+	}
+	struct Counts
+	{
+		std::uint64_t adds = 0, moves = 0, removes = 0;
+	};
+	void add(const LargeGroupAudioMap &map, const std::vector<std::map<ObjectID, Member> *> &groups, const LargeGroupAudioEvent &e, Counts &counts)
 	{
 		for (size_t s = 0; s < map.sounds.size(); ++s)
 		{
 			if (keyed(map.sounds[s], e.keys))
 			{
 				(*groups[s])[e.object] = Member{ e.x, e.y, e.weight };
-				++adds;
+				++counts.adds;
 			}
 		}
 	}
-	void move(const LargeGroupAudioMap &map, const std::vector<std::map<ObjectID, Member> *> &groups, const LargeGroupAudioEvent &e)
+	void move(const LargeGroupAudioMap &map, const std::vector<std::map<ObjectID, Member> *> &groups, const LargeGroupAudioEvent &e, Counts &counts)
 	{
 		for (size_t s = 0; s < map.sounds.size(); ++s)
 		{
@@ -169,67 +183,73 @@ struct LiveGameAudio::LgaRuntime : public LargeGroupAudioSink
 			if (it != groups[s]->end())
 			{
 				it->second = Member{ e.x, e.y, e.weight };
-				++moves;
+				++counts.moves;
 			}
 		}
 	}
-	void remove(const LargeGroupAudioMap &map, const std::vector<std::map<ObjectID, Member> *> &groups, const LargeGroupAudioEvent &e)
+	void remove(const LargeGroupAudioMap &map, const std::vector<std::map<ObjectID, Member> *> &groups, const LargeGroupAudioEvent &e, Counts &counts)
 	{
 		for (size_t s = 0; s < map.sounds.size(); ++s)
 		{
 			if (groups[s]->erase(e.object))
 			{
-				++removes;
+				++counts.removes;
 			}
 		}
 	}
-	void apply(const LargeGroupAudioStore &store)
+	// the queued calls, in order, on one map's groups (a map's members depend on no other map: largeGroupUpdate runs the maps side by side)
+	void applyTo(const LargeGroupAudioStore &store, size_t mi, Counts &counts)
 	{
-		bindGroups(store);
+		const LargeGroupAudioMap &map = store.maps()[mi];
+		const std::vector<std::map<ObjectID, Member> *> &groups = groupsOf[mi];
 		for (size_t i = 0; i < pending.size(); ++i)
 		{
 			const LargeGroupAudioEvent &e = pending[i];
 			const std::int32_t gate = pendingGate[i];
-			++events;
-			for (size_t mi = 0; mi < store.maps().size(); ++mi)
+			const bool nowQ = masks(map, e.conditions, e.status) && !(map.ignoreStealthedUnits && e.stealthed);
+			const bool oldQ = masks(map, e.storedConditions, e.storedStatus) && !(map.ignoreStealthedUnits && e.storedStealthed) && (std::int32_t)e.storedFrame > gate;
+			switch (e.kind)
 			{
-				const LargeGroupAudioMap &map = store.maps()[mi];
-				const std::vector<std::map<ObjectID, Member> *> &groups = groupsOf[mi];
-				const bool nowQ = masks(map, e.conditions, e.status) && !(map.ignoreStealthedUnits && e.stealthed);
-				const bool oldQ = masks(map, e.storedConditions, e.storedStatus) && !(map.ignoreStealthedUnits && e.storedStealthed) && (std::int32_t)e.storedFrame > gate;
-				switch (e.kind)
-				{
-					case LargeGroupAudioEvent::ADD:
-						if (nowQ)
+				case LargeGroupAudioEvent::ADD:
+					if (nowQ)
+					{
+						add(map, groups, e, counts);
+					}
+					break;
+				case LargeGroupAudioEvent::UPDATE:
+					if (nowQ && oldQ)
+					{
+						if (!(e.x == e.storedX && e.y == e.storedY))
 						{
-							add(map, groups, e);
+							move(map, groups, e, counts);
 						}
-						break;
-					case LargeGroupAudioEvent::UPDATE:
-						if (nowQ && oldQ)
-						{
-							if (!(e.x == e.storedX && e.y == e.storedY))
-							{
-								move(map, groups, e);
-							}
-						}
-						else if (nowQ)
-						{
-							add(map, groups, e);
-						}
-						else if (oldQ)
-						{
-							remove(map, groups, e);
-						}
-						break;
-					case LargeGroupAudioEvent::REMOVE:
-						if (oldQ)
-						{
-							remove(map, groups, e);
-						}
-						break;
-				}
+					}
+					else if (nowQ)
+					{
+						add(map, groups, e, counts);
+					}
+					else if (oldQ)
+					{
+						remove(map, groups, e, counts);
+					}
+					break;
+				case LargeGroupAudioEvent::REMOVE:
+					if (oldQ)
+					{
+						remove(map, groups, e, counts);
+					}
+					break;
 			}
+		}
+	}
+	void applied(const std::vector<Counts> &perMap) // every map has had the queued calls
+	{
+		events += pending.size();
+		for (const Counts &c : perMap)
+		{
+			adds += c.adds;
+			moves += c.moves;
+			removes += c.removes;
 		}
 		pending.clear();
 		pendingGate.clear();
@@ -579,46 +599,75 @@ void LiveGameAudio::largeGroupUpdate()
 	// StartThreshold and stops below StopThreshold; the sound sits at the cell's weighted centre and moves toward it at most MaximumAudioSpeed per logic
 	// frame. Ducking, hand-off between cells and the burning-cell key are not ported.
 	const LargeGroupAudioStore &store = m_audio.ini().largeGroupAudio;
-	m_lga->apply(store);
+	m_lga->bindGroups(store);
+	using Cells = std::map<std::pair<int, int>, std::pair<int, Coord3D>>; // cell -> weight, weighted position sum
+	const size_t mapCount = store.maps().size();
+	std::vector<LgaRuntime::Counts> counts(mapCount);
+	std::vector<std::vector<Cells>> cellsOf(mapCount); // per map and Sound block
+	// The members and their cells, one job per map: they read the queued calls and the drawables and write their own map's data. The sounds follow below.
+	const auto count = [&](size_t mi) {
+		m_lga->applyTo(store, mi, counts[mi]);
+		const LargeGroupAudioMap &map = store.maps()[mi];
+		cellsOf[mi].resize(map.sounds.size());
+		if (map.size <= 0.0f)
+		{
+			return;
+		}
+		for (size_t si = 0; si < map.sounds.size(); ++si)
+		{
+			if (map.sounds[si].sound.empty())
+			{
+				continue;
+			}
+			Cells &cells = cellsOf[mi][si];
+			for (const auto &mv : *m_lga->groupsOf[mi][si])
+			{
+				const LgaRuntime::Member &m = mv.second;
+				// the height of the sound: the member's drawable (the maps keep x, y only)
+				Coord3D at{ m.x, m.y, 0.0f };
+				Coord3D live;
+				if (objectPosition((std::uint32_t)mv.first, &live))
+				{
+					at.z = live.z;
+				}
+				const std::pair<int, int> cell((int)std::floor(m.x / map.size), (int)std::floor(m.y / map.size));
+				auto &c = cells[cell];
+				c.first += m.weight;
+				c.second.x += at.x * (float)m.weight;
+				c.second.y += at.y * (float)m.weight;
+				c.second.z += at.z * (float)m.weight;
+			}
+		}
+	};
+	if (m_lga->pending.size() + m_lga->memberCount() < 512)
+	{
+		for (size_t mi = 0; mi < mapCount; ++mi)
+		{
+			count(mi); // waking the pool would cost more
+		}
+	}
+	else
+	{
+		JobSystem::client().parallelFor(mapCount, 1, [&](size_t, size_t begin, size_t end) {
+			for (size_t mi = begin; mi < end; ++mi)
+			{
+				count(mi);
+			}
+		});
+	}
+	m_lga->applied(counts);
 	if (store.maps().empty())
 	{
 		return;
 	}
 	std::map<std::string, bool> live;
-	for (const LargeGroupAudioMap &map : store.maps())
+	for (size_t mi = 0; mi < mapCount; ++mi)
 	{
-		if (map.size <= 0.0f)
+		const LargeGroupAudioMap &map = store.maps()[mi];
+		for (size_t si = 0; si < map.sounds.size(); ++si)
 		{
-			continue;
-		}
-		for (const LargeGroupAudioSound &snd : map.sounds)
-		{
-			if (snd.sound.empty())
-			{
-				continue;
-			}
-			std::map<std::pair<int, int>, std::pair<int, Coord3D>> cells; // cell -> weight, weighted position sum
-			const auto group = m_lga->members.find({ map.name, snd.name });
-			if (group != m_lga->members.end())
-			{
-				for (const auto &mv : group->second)
-				{
-					const LgaRuntime::Member &m = mv.second;
-					// the height of the sound: the member's drawable (the maps keep x, y only)
-					Coord3D at{ m.x, m.y, 0.0f };
-					Coord3D live;
-					if (objectPosition((std::uint32_t)mv.first, &live))
-					{
-						at.z = live.z;
-					}
-					const std::pair<int, int> cell((int)std::floor(m.x / map.size), (int)std::floor(m.y / map.size));
-					auto &c = cells[cell];
-					c.first += m.weight;
-					c.second.x += at.x * (float)m.weight;
-					c.second.y += at.y * (float)m.weight;
-					c.second.z += at.z * (float)m.weight;
-				}
-			}
+			const LargeGroupAudioSound &snd = map.sounds[si];
+			const Cells &cells = cellsOf[mi][si]; // empty for a map without a size or a block without a sound
 			for (const auto &kv : cells)
 			{
 				const std::string key = map.name + "/" + snd.name + "/" + std::to_string(kv.first.first) + "," + std::to_string(kv.first.second);
@@ -850,16 +899,24 @@ bool LiveGameAudio::applyScriptRequest(const ScriptClientRequest &r)
 	return true;
 }
 
+void LiveGameAudio::beginLogFrame()
+{
+	if (audioAlive())
+	{
+		flushEventLog(); // AUDIO-3: the requests since the last update (their drawables and objects are looked up now)
+		m_audio.setLogFrame(m_game.logic().getFrame());
+	}
+}
+
 void LiveGameAudio::update()
 {
 	if (!audioAlive())
 	{
 		return; // see the destructor
 	}
-	flushEventLog(); // AUDIO-3: the requests since the last update (their drawables and objects are looked up now)
+	beginLogFrame();
 	m_stats.evaDamaged = m_game.drawables().evaDamageStats().picked; // lane EVADAMAGE-1
 	GameLogic &logic = m_game.logic();
-	m_audio.setLogFrame(logic.getFrame());
 	AudioApi::updateWeaponFireSounds(logic.getFrame()); // the looping fire sounds whose FireSoundLoopTime ran out
 	if (logic.getFrame() != m_lgaFrame)
 	{
@@ -929,7 +986,11 @@ void LiveGameAudio::update()
 		return;
 	}
 	m_ambientFrame = logic.getFrame();
+	// ids ascend, so an object below the last scan's next id was counted then; only the others need the set (the trees' stand-ins have high ids of their own)
+	const ObjectID countedBelow = m_ambientNextId == INVALID_ID || logic.getNextObjectID() < m_ambientNextId ? 0 : m_ambientNextId;
 	m_ambientNextId = logic.getNextObjectID();
+	const ThingTemplate *lastTemplate = nullptr;
+	std::uint8_t kinds = 0;
 	const unsigned pass = ++m_ambientPass; // lane PERF-HD: the objects seen in this pass are stamped on their Ambient (was a std::map per pass)
 	for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
 	{
@@ -938,13 +999,17 @@ void LiveGameAudio::update()
 		{
 			continue;
 		}
-		if (m_battleCounted.insert(o->getID()).second)
+		if (o->getID() >= countedBelow && m_battleCounted.insert(o->getID()).second)
 		{
 			m_stats.battleAmbientTemplates += soundField(*tt, "SoundAmbientBattle").empty() ? 0 : 1;
 		}
 		// lane PERF-HD: most objects (a battle's soldiers) have neither an Eva event nor an ambient sound in their template: the watch could report nothing
 		// for them and their wanted ambient is always none, so only a playing ambient of theirs (none in practice) is looked at
-		const std::uint8_t kinds = templateAudio(*tt);
+		if (tt != lastTemplate) // a horde's members follow each other
+		{
+			kinds = templateAudio(*tt);
+			lastTemplate = tt;
+		}
 		if (kinds & 2)
 		{
 			AudioLog::Scope logScope("eva body watch");
