@@ -216,7 +216,7 @@ void AptView3DViewers::beginBuild(const std::set<std::string> *paths)
 	}
 }
 
-void AptView3DViewers::draw(RID item, const Rect2 &rect, const AptCanvasOp &op, bool stretchWithStage)
+void AptView3DViewers::draw(RID item, const Rect2 &rect, const AptCanvasOp &op, bool stretchWithStage, bool scoreScreen)
 {
 	if (op.renderObject.empty() || rect.size.x < 1.0f || rect.size.y < 1.0f)
 	{
@@ -235,6 +235,7 @@ void AptView3DViewers::draw(RID item, const Rect2 &rect, const AptCanvasOp &op, 
 		return;
 	}
 	slot.used = true;
+	slot.scoreFrame = scoreScreen && op.renderObject == "SFE_MenuFrame";
 	// RW 0x8145DD: `_KeepAspectRatio` (true unless its text has an 'f') and `_AnimMode`
 	bool hasKeep = false;
 	const std::string keep = varOf(op, "_KeepAspectRatio", &hasKeep);
@@ -256,7 +257,14 @@ void AptView3DViewers::draw(RID item, const Rect2 &rect, const AptCanvasOp &op, 
 	if (hasFrame && frame != slot.frameCommand && slot.numFrames > 0)
 	{
 		slot.frameCommand = frame;
-		slot.anim.setAnimation(slot.numFrames, AptView3DFrameOf(frame), mode, now);
+		const int target = AptView3DFrameOf(frame);
+		// TimeLine opens on a populated panel. Start the ornament in the first
+		// visible part of its own fade, keeping the authored hold and exit.
+		if (slot.scoreFrame && mode == APT_VIEW3D_PLAY_TO_FRAME && slot.anim.frame() < target / 4)
+		{
+			slot.anim.setAnimation(slot.numFrames, target / 4, APT_VIEW3D_MANUAL, now);
+		}
+		slot.anim.setAnimation(slot.numFrames, target, mode, now);
 	}
 	// RW 0xB5470F: the viewport is the clip's rectangle. Lane ONLINE-5 [S-4555]: under an uneven stage stretch (a window that is not 4:3) a menu
 	// screen's model (stretchWithStage) is rendered with its clip's stage aspect and stretched with the movie (AptView3DImageSize), so the 3D menu frame
@@ -341,6 +349,10 @@ void AptView3DViewers::syncVisibility(bool forceHidden)
 
 void AptView3DViewers::pose(Slot &slot, double now)
 {
+	// World teardown and the first viewport render can consume the whole fade
+	// between two draws. Limit only the score ornament's opening step.
+	const bool opening = slot.scoreFrame && slot.anim.mode() == APT_VIEW3D_PLAY_TO_FRAME && slot.anim.frame() < slot.anim.target();
+	if (opening) slot.anim.limitStep(now, 1000.0 / 30.0);
 	// Keep the existing incremental clock (including LOOP/PINGPONG boundaries) running while hidden.
 	// Only evaluating/uploading the model pose and updating its cameras depends on visibility.
 	slot.anim.progress(now, slot.frameRate);
@@ -364,6 +376,13 @@ void AptView3DViewers::pose(Slot &slot, double now)
 		const Transform3D xf(basis, toGodot3(m.Row[0][3], m.Row[1][3], m.Row[2][3]));
 		slot.camBlack->set_transform(xf);
 		slot.camWhite->set_transform(xf);
+		if (opening)
+		{
+			// The first score swap can run before the
+			// scene tree normally flushes the newly created cameras.
+			slot.camBlack->force_update_transform();
+			slot.camWhite->force_update_transform();
+		}
 	}
 	GammaComposite::ensure(slot.camBlack);
 	GammaComposite::ensure(slot.camWhite);

@@ -1630,7 +1630,7 @@ func _process(delta: float) -> void:
 		if not _perf_log_path.is_empty():
 			_perf_log_frame()
 	elif _state == State.SCORE:
-		_score_tick()
+		_score_tick(delta)
 		if _campaign_win and _campaign_flow != null and _campaign_flow.score_pending:
 			_campaign_flow.auto_score_tick() # lane CAMPSAVE-1: --campaign-win presses the score screen's Continue
 
@@ -3724,7 +3724,7 @@ func _find_graph_instance(level: int) -> void:
 			return
 
 
-func _score_tick() -> void:
+func _score_tick(delta := 0.0) -> void:
 	if _graph_node == null:
 		return
 	var level: int = _shell.shell_top_level()
@@ -3733,7 +3733,8 @@ func _score_tick() -> void:
 	var g: Dictionary = _shell.get_timeline_graph("", _graph_path)
 	if not g.get("ok", false):
 		return
-	_graph_node.graph = g
+	var skip: Dictionary = _shell.instance_info(level, "Main.MainButtons.Skip")
+	_graph_node.update_graph(g, skip.get("visible", false), delta)
 	var info: Dictionary = _shell.instance_info(level, _graph_path) if not _graph_path.is_empty() else {}
 	# the graph is the timeline page's: on the statistics page (the Axis clip hidden) nothing is drawn
 	var shown := true
