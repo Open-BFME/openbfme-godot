@@ -12,7 +12,9 @@ available during loading. The match setup accounts for the first 20 points.
 Terrain begins at 21%, scenery at 35%, models at 55%, live units at 90%,
 shader preparation at 94% and final setup at 99%. Within scenery and models,
 each completed item advances its share of the phase. Local colour variants
-count as separate model jobs. Each shader batch gets a draw even if its
+count as separate model jobs. Within a stage, the screen combines rapid
+updates to avoid waiting for a buffer swap for every percentage point.
+Each stage change and each shader batch gets a draw even if its
 percentage repeats. These estimates describe work, not time remaining.
 A synchronous operation without callbacks holds the caption until it returns.
 
@@ -31,9 +33,9 @@ on both successful and failed loads.
 On a local match exit the engine copies the final results before resetting
 the world. Finish the score panel's opening fade before presenting the
 first graph so the bright rune backdrop stays behind the standings.
-While the rules reload, redraw the score timeline and show
-"Finishing match". Normal input resumes when cleanup completes. Continue
-uses the Solo Play opener for Skirmish, restoring the rune backdrop and the
+The first draw includes the axis labels. The regular frame loop resumes
+when the old game releases its resources.
+Continue uses the Solo Play opener for Skirmish, restoring the rune backdrop and the
 transition back to Main Menu.
 
 Earlier validation on macOS (before weighted progress): four existing loading-screen tests (83 assertions), a

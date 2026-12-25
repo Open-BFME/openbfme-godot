@@ -2208,6 +2208,7 @@ func _begin_game(message: Dictionary) -> void:
 	_shell.shell_fscommand("SetBackground", "fadein")
 	var started := Time.get_ticks_msec()
 	_load_log.clear()
+	_last_load_stage = ""
 	var world_was_visible: bool = _world.visible
 	_world.hide() # keep partially constructed terrain behind the loading screen
 	_on_match_progress(0, "Preparing match") # present the initial bar before synchronous loading
@@ -2440,10 +2441,19 @@ func _show_load_status(stage: String, restarting := false) -> void:
 	_load_status.present(stage, restarting)
 
 
-## Skirmish supplies a stage with its weighted percentage. Other loaders retain retail milestones.
+var _last_load_stage := ""
+var _last_load_draw_ms := 0
+
+
+## Preserve stage boundaries and all shader submissions. For fast item
+## batches a synchronous swap per percentage point can cost more than the work.
 func _on_match_progress(percent: int, stage: String) -> void:
+	if stage == _last_load_stage and stage != "Preparing shaders" and Time.get_ticks_msec() - _last_load_draw_ms < 50:
+		return
+	_last_load_stage = stage
 	_show_load_status(stage)
 	_on_load_progress(percent)
+	_last_load_draw_ms = Time.get_ticks_msec()
 
 
 func _on_load_progress(percent: int) -> void:
@@ -3732,14 +3742,13 @@ func _exit_to_score_screen() -> void:
 	while _shell.shell_stack().size() > 0:
 		_shell.shell_pop()
 		_shell.tick(0.033)
-	# The Skirmish score data is ready before the world reloads the base INIs.
-	# Present it while those files load, with input left to the normal event loop.
+	# Present the complete Skirmish results before releasing the old game.
+	# The rules for the next match can load while the player uses the panel.
 	var early_results: bool = _game_kind in ["skirmish", "restart"] and _start_stack.has("Skirmish.apt") and not (_wotr != null and _wotr.in_battle())
 	var redraw := Callable()
 	var was_visible: bool = _world.visible
 	if early_results:
 		_world.hide()
-		_score_last_draw_ms = -1
 		redraw = _draw_score_frame
 	var r: Dictionary = _world.clear_game_data(true, redraw)
 	if early_results:
@@ -3766,9 +3775,6 @@ func _exit_to_score_screen() -> void:
 		_install_graph_overlay()
 
 
-var _score_last_draw_ms := -1
-
-
 func _open_results() -> bool:
 	if not _shell.set_score_screen_from_world(_world):
 		_fail("the score screen has no data")
@@ -3780,25 +3786,16 @@ func _open_results() -> bool:
 
 
 func _draw_score_frame() -> void:
-	var now := Time.get_ticks_msec()
-	if _score_last_draw_ms < 0:
-		if not _open_results():
-			return
-		_install_graph_overlay()
-		# Exit leaves the rune backdrop fully visible. Run the score movie's
-		# short opening fade before the first swap so its panel is opaque when
-		# the graph and standings appear. These ticks do not wait or draw.
-		for i in 6:
-			_shell.tick(0.06)
-	elif now - _score_last_draw_ms < 50:
+	if _graph_node != null or not _open_results():
 		return
-	else:
-		_shell.tick(minf(0.06, (now - _score_last_draw_ms) / 1000.0))
-	_score_last_draw_ms = now
-	_shell.render(true)
+	_install_graph_overlay()
+	# Open the standings immediately. The 3D border fades in on its own clock.
+	for i in 6:
+		_shell.tick(0.06)
+	# Selecting the first graph populates the axis labels before the movie draws.
 	_score_tick()
+	_shell.render(true)
 	_graph_node.present_now()
-	_show_load_status("Finishing match")
 	RenderingServer.force_draw(true, 0.0)
 
 
