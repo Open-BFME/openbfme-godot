@@ -325,6 +325,7 @@ private:
 	std::unique_ptr<AptSpellStore> m_store;   // lane SPELL-2
 	std::unique_ptr<InGameHeroSelect> m_heroSelect; // lane UI-4: the Palantir's hero bar
 	unsigned m_heroTrackFrame = ~0u;               // lane UI-4: the logic frame the hero bar's object list was taken at
+	unsigned m_heroTrackLoads = 0;                 // LiveGame::snapshotLoads() then
 	bool m_heroHotkeysSelectAll = false;           // lane UI-4: the select-all key is registered
 	std::set<std::string> m_heroCommands;          // lane UI-4: the hero bar command prefixes registered
 	SelectionDecalSettings m_decalSettings;        // lane UI-4

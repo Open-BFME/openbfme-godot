@@ -1048,8 +1048,8 @@ bool Pathfinder::checkDestination(const PathfindObject *obj, int cellX, int cell
 	{
 		// the unit's rectangle, turned by its goal slot's heading (RW 0x6F1913 .. 0x6F1922: RW 0x68B425, then RW 0x6F0195)
 		const PathfindGeometry &g = obj->getGeometry();
-		int w = (int)((g.majorRadius * 2.0f + 4.0f) * 0.1f);
-		int h = (int)((g.minorRadius * 2.0f + 4.0f) * 0.1f);
+		int w = SimMath::cvttss2si((g.majorRadius * 2.0f + 4.0f) * 0.1f);
+		int h = SimMath::cvttss2si((g.minorRadius * 2.0f + 4.0f) * 0.1f);
 		int count = 0, slots = 0;
 		if (obj->hordeFill(count, slots))
 		{
@@ -1126,7 +1126,8 @@ void Pathfinder::footprintCells(const PathfindObject &obj, const ICoord2D &cell,
 	{
 		// RW 0x8E231B: the rectangle turned by the slot's angle (RW 0x8E1AEC), through RW 0x8E216E
 		const PathfindGeometry &g = obj.getGeometry();
-		const int width = (int)((g.majorRadius * 2.0f + 4.0f) * 0.1f), height = (int)((g.minorRadius * 2.0f + 4.0f) * 0.1f);
+		const int width = SimMath::cvttss2si((g.majorRadius * 2.0f + 4.0f) * 0.1f),
+			height = SimMath::cvttss2si((g.minorRadius * 2.0f + 4.0f) * 0.1f);
 		int count = 0, slots = 0;
 		if (obj.hordeFill(count, slots) && count != slots)
 		{
