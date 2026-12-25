@@ -751,6 +751,12 @@ private:
 	Dictionary campaignHudStart() const; ///< lane BFME2CAMP1: the HUD's start of a campaign mission or tutorial (the local player, the first camera)
 	std::unique_ptr<NewGameStart> m_start;           ///< the prepared new game (LiveGame::Options::start points into it)
 	std::vector<MapCacheEntry> m_mapCache;           ///< maps\\mapcache.ini and the user maps (issue #627), read by setup()
+	struct DecalSpecCache
+	{
+		bool resolved = false;
+		bool has = false;
+		BlobShadow::DecalSpec spec;
+	};
 	struct EntryView
 	{
 		int64_t instance = -1;
@@ -764,6 +770,9 @@ private:
 		const void *streakSource = nullptr;  ///< lane PERF-3: the entry's module data the streak cast below was made from
 		const W3DStreakDrawModuleData *streak = nullptr; ///< lane PERF-3: that data as a W3DStreakDraw's (refresh_streaks), null for other modules
 		bool streakKnown = false;
+		// update_decal_shadows: the entry's decal shadow (m_decalSpecs' row, or none) and the template, module data and model state it was looked up for
+		const DecalSpecCache *decalSpec = nullptr;
+		const void *decalTemplate = nullptr, *decalData = nullptr, *decalState = nullptr;
 		bool posed = false;
 		float offsetZ = 0.0f;           ///< RENDER-2: the construction offset the instance's transform carries (DrawEntry::constructionOffsetZ)
 		float opacity = 1.0f;           ///< PROJ-2: the drawable's fade the instance shows (Drawable::drawOpacity)
@@ -888,13 +897,9 @@ private:
 	BlobShadow::DecalFades m_decalFades;
 	double m_decalClockMs = 0.0;
 	std::vector<SelectionDecal> m_decalShadows;
-	struct DecalSpecCache
-	{
-		bool resolved = false;
-		bool has = false;
-		BlobShadow::DecalSpec spec;
-	};
 	std::map<std::tuple<const void *, const void *, const void *>, DecalSpecCache> m_decalSpecs;
+	const DecalSpecCache &decal_spec(const Drawable &d, const DrawEntry &e, EntryView *view); // looked up once per change of the entry's state
+	std::vector<std::uint8_t> m_decalVisit, m_streakVisit; // per drawable slot: the walk below has something to do for it
 	static inline bool s_shadowDecals = false;
 	static inline bool s_shadowVolumes = false;
 
@@ -1020,7 +1025,7 @@ private:
 	std::vector<FootprintView> m_footprintViews;
 	void clearFootprint(const Coord3D &pos, float angle, const std::vector<ObjectGeometry::Shape> &shapes, bool propsOnly);
 	size_t m_treeEventsSeen = 0;
-	void heldClientWork(); // lane RENDERWAIT-1: the render side's reads of the live logic, where it is held
+	void heldClientWork(double dt); // lane RENDERWAIT-1: the render side's reads of the live logic, where it is held
 	void updateTreeTopple(double dt);
 	std::unique_ptr<W3DVegetationSway> m_vegSway; ///< lane VISUAL-2: the W3DTreeDraw trees' sway (null: the map has none)
 	std::array<int64_t, 11> m_swayTypeCounts{}; ///< lane VISUAL-2: the trees given each sway type (0: TaintedTree)
@@ -1062,6 +1067,8 @@ private:
 	bool m_renderInterpolation = true; ///< SMOOTH-1: handed to every LiveGame this world makes
 	bool m_logicThreadDefault = true;  ///< SMOOTH-1: the logic worker of the next load (option logic_thread)
 	double m_fxPendingDt = 0.0; ///< SMOOTH-1: render time the effect player has not stepped yet (the worker was busy)
+	UnsignedInt m_audioFrameSeen = 0xFFFFFFFFu; ///< the logic frame heldClientWork last saw (a big battle's audio waits one render frame after a new one)
+	bool m_audioWaited = false;
 	unsigned long long m_shroudVersionShown = ~0ull; ///< SMOOTH-1: the shroud view version of the shroud texture
 	const void *m_shroudViewShown = nullptr;
 	size_t m_animatedDrawables = 0;

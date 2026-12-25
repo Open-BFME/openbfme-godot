@@ -1340,6 +1340,8 @@
   "launcher.updater.write_failed_disk": "writing failed (is the disk full?)",
   "launcher.url_handler.cannot_write": "cannot write {path}: {reason}",
   "launcher.url_handler.link_alone": "a link must come alone, as exactly --open-url <link> (got {count:d} arguments)",
+  "launcher.url_handler.lsregister_failed": "lsregister failed: {output}",
+  "launcher.url_handler.macos_not_bundle": "openbfme:// registration on macOS requires an .app bundle (got {path})",
   "launcher.url_handler.not_a_join_link": "not an openbfme://join/<16 lower-case hex digits> link",
   "launcher.url_handler.reg_failed": "reg {command} failed: {output}",
   "launcher.url_handler.unsupported_os": "openbfme:// links are not supported on {os}",

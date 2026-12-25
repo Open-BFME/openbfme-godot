@@ -364,40 +364,37 @@ void InGameHeroSelect::removeObject(const Object &obj)
 	}
 }
 
-void InGameHeroSelect::trackObjects()
+void InGameHeroSelect::trackObjects(bool reloaded)
 {
-	std::vector<const Object *> now;
-	for (const Object *o = m_ctx.logic.getFirstObject(); o; o = o->getNextObject())
+	// Object ids only grow and the logic appends new objects at the end of its list, so the objects not looked at yet are the list's tail from the last
+	// seen id on: a battle's thousands of soldiers are not walked again. A loaded game (`reloaded`, or a frame or an id that went back) brings its own
+	// objects: the whole list is read, and addObject passes over what is listed already.
+	const ObjectID next = m_ctx.logic.getNextObjectID();
+	const unsigned frame = m_ctx.logic.getFrame();
+	const bool follows = !reloaded && next >= m_seenBelow && frame >= m_seenFrame;
+	const ObjectID seen = follows ? m_seenBelow : 0;
+	m_seenBelow = next;
+	m_seenFrame = frame;
+	// gone: removed (the hero list keeps only live entries; the port's object is already gone, so the entry is dropped by id)
+	const auto gone = [&](ObjectID id) {
+		const Object *o = m_ctx.logic.findObjectByID(id);
+		return !o || o->isDestroyed();
+	};
+	m_heroes.remove_if([&](const Hero &h) { return gone(h.id); });
+	m_builders.remove_if([&](const Builder &b) { return gone(b.id); });
+	std::vector<const Object *> added;
+	for (const Object *o = m_ctx.logic.getLastObject(); o && o->getID() >= seen; o = o->getPrevObject())
 	{
 		if (!o->isDestroyed())
 		{
-			now.push_back(o);
+			added.push_back(o);
 		}
 	}
-	std::sort(now.begin(), now.end(), [](const Object *a, const Object *b) { return a->getID() < b->getID(); });
-	std::vector<ObjectID> ids;
-	ids.reserve(now.size());
-	for (const Object *o : now)
+	std::sort(added.begin(), added.end(), [](const Object *a, const Object *b) { return a->getID() < b->getID(); });
+	for (const Object *o : added)
 	{
-		ids.push_back(o->getID());
+		addObject(*o);
 	}
-	// gone: removed (the hero list keeps only live entries; the port's object is already gone, so the entry is dropped by id)
-	for (ObjectID id : m_known)
-	{
-		if (!std::binary_search(ids.begin(), ids.end(), id))
-		{
-			m_heroes.remove_if([id](const Hero &h) { return h.id == id; });
-			m_builders.remove_if([id](const Builder &b) { return b.id == id; });
-		}
-	}
-	for (const Object *o : now)
-	{
-		if (!std::binary_search(m_known.begin(), m_known.end(), o->getID()))
-		{
-			addObject(*o);
-		}
-	}
-	m_known.swap(ids);
 }
 
 // ---- the interface ------------------------------------------------------------------------------------------------------------------------------
