@@ -26,9 +26,14 @@ i7-14700K, Arc A770, Vulkan, no vsync, other programs running on the machine. "C
 - A new drawing path with its own shader adds that shader to `warm_shaders` with the vertex layout and instancing it is drawn with. A pipeline belongs to
   all three. `godot/tests/shader_warmup_test.gd` counts the pipelines a small battle waits for: 0; with `OPENBFME_NO_SHADER_WARMUP=1` it is 12.
 - Shadow pipelines are built for the shadow map's depth format, so the project starts with the 32-bit one that `object_shadows.gd` sets in every match.
-- The load stops the warm-up after 15 s. In a network game it stops after 8 s, or 12 s after the load began: the other players hear nothing from a
-  loading game and show the "waiting for players" screen after 20 s. `shader_warmup.left` in the load's report is what was left; it is built when
-  first drawn, and the next load gets further.
+- The opening set covers live objects, immediate build options, effects and the interface. Later variants enter a capped queue.
+  A local load takes up to eight additional jobs and stops starting jobs after 200 ms. Single uploads can exceed that allowance.
+  Remaining speculative builds only run during a settled local pause. An actual object can still request an uncached model during play.
+  Shader discovery checks a 1.5 s budget between W3D models. Discovery can create shaders itself, so a draw deadline alone cannot bound this work.
+- Local warm-up targets 3 s including collection and always allows the first effects batch. Network games retain the 8 s warm-up deadline
+  and the 12 s total load deadline for starting a batch. Individual driver calls can overrun these limits.
+- The report counts collected shaders still awaiting a draw in `shader_warmup.left`. The log separately counts models deferred during discovery.
+  First use can still stall when an asset or pipeline was deferred. The measurements above predate these changes.
 - `OPENBFME_NO_SHADER_WARMUP=1` turns it off, for comparisons.
 
 ## Known

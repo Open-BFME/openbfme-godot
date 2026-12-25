@@ -146,12 +146,16 @@ int64_t ShaderWarmup::draw(Viewport *viewport, const std::function<void()> &draw
 	size_t next = 0;
 	while (next < m_nodes.size() && timing::elapsedMs(start) < budgetMs)
 	{
+		const size_t first = next;
 		for (const size_t end = std::min(m_nodes.size(), next + kGroup); next < end; ++next)
 		{
 			m_root->add_child(m_nodes[next]);
 		}
 		drawFrame();
 		rs->force_sync(); // the render thread has built them when this returns
+		// Earlier batches already have pipelines. Do not redraw every warm-up
+		// triangle and shadow caster for every subsequent batch.
+		for (size_t i = first; i < next; ++i) m_nodes[i]->hide();
 	}
 	if (previous)
 	{
