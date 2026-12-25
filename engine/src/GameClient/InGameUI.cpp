@@ -199,16 +199,24 @@ void InGameUI::mirrorSelection(const std::vector<ObjectID> &ids)
 		markSelectionChanged();
 		const std::vector<ObjectID> was = std::move(m_selected);
 		m_selected = ids;
+		if (!m_selectionHandler)
+		{
+			return;
+		}
+		// an observed army can hold thousands: looked up in sorted copies, told in the selection's own order
+		std::vector<ObjectID> before = was, after = ids;
+		std::sort(before.begin(), before.end());
+		std::sort(after.begin(), after.end());
 		for (ObjectID id : was)
 		{
-			if (!isSelected(id))
+			if (!std::binary_search(after.begin(), after.end(), id))
 			{
 				notifySelection(id, false);
 			}
 		}
 		for (ObjectID id : ids)
 		{
-			if (std::find(was.begin(), was.end(), id) == was.end())
+			if (!std::binary_search(before.begin(), before.end(), id))
 			{
 				notifySelection(id, true);
 			}
