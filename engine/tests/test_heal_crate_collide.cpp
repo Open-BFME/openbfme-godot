@@ -1,9 +1,10 @@
 // OpenBFME. GPL-3.0.
-// Unit tests for HealCrateCollide (RotWK RW 0x65AF78; BFME2 0x004BC8B9).
+// Unit tests for HealCrateCollide (RotWK RW 0x65AF78; execute RW 0x8C0A02, BFME2 0x8BC8B9).
 
 #include "doctest.h"
 
 #include "CombatTestUtil.h"
+#include "Common/Audio/AudioEntryPoints.h"
 #include "Common/StateHash.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
@@ -74,7 +75,9 @@ TEST_CASE("HealCrateCollide: heals all player units on collision, leaves enemy u
 	REQUIRE(mod != nullptr);
 	CHECK(CrateCollide::isCrate(*crate) == true);
 
+	const std::uint64_t soundsBefore = AudioApi::callsWithoutAudio();
 	mod->onCollide(picker, picker->getPosition(), nullptr);
+	CHECK(AudioApi::callsWithoutAudio() == soundsBefore + 1u); // MiscAudio's CrateHeal (no audio is bound here: the request is counted)
 
 	CHECK(mod->everExecuted() == true);
 	CHECK(mod->executions() == 1u);

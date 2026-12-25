@@ -4,7 +4,10 @@
 #include "GameLogic/Module/HealCrateCollide.h"
 #include "GameLogic/SnapshotXfer.h"
 
+#include "Common/Audio/AudioRequests.h"
 #include "Common/Player.h"
+#include "Common/PlayerList.h"
+#include "Common/Team.h"
 #include "Common/Thing/ModuleFactory.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/MoneyEventModules.h"
@@ -12,25 +15,43 @@
 
 #include <memory>
 #include <stdexcept>
+#include <vector>
 
 namespace
 {
-constexpr float kHugeDamageAmount = 999999.0f; // ZH / BFME2 HUGE_DAMAGE_AMOUNT
+constexpr float kHugeDamageAmount = 999999.0f; // RW 0xC11DB4
+
+// Player::healAllObjects RW 0x6ABA9C -> TeamPrototype RW 0x7A18A7 -> Team RW 0x7A05FD -> Object::healCompletely RW 0x69067B: the player's team
+// prototypes, each one's teams from the list head (the newest), their members newest first. The next member is read after the heal, so an object the
+// heal itself makes (it joins at the head, behind the walk) is not healed.
+void healAllObjects(GameLogic &logic, const Player *player)
+{
+	for (const auto &proto : logic.players().teams().prototypes())
+	{
+		if (proto->getControllingPlayer() != player)
+		{
+			continue;
+		}
+		const std::vector<Team *> teams = proto->teams();
+		for (auto it = teams.rbegin(); it != teams.rend(); ++it)
+		{
+			for (Object *o = (*it)->getLastMember(); o; o = o->friend_teamPrev())
+			{
+				o->attemptHealing(kHugeDamageAmount, nullptr);
+			}
+		}
+	}
+}
 } // namespace
 
 bool HealCrateCollide::executeCrateBehavior(Object &other)
 {
-	// BFME2 0x004BC8B9 (HealCrateCollide.cpp): heal all objects belonging to other's controlling player.
-	if (Player *cratePlayer = other.getControllingPlayer())
+	// RW 0x8C0A02 (BFME2 0x8BC8B9)
+	if (const Player *cratePlayer = other.getControllingPlayer())
 	{
-		for (Object *obj = other.logic().getFirstObject(); obj; obj = obj->getNextObject())
-		{
-			if (!obj->isDestroyed() && obj->getControllingPlayer() == cratePlayer)
-			{
-				obj->attemptHealing(kHugeDamageAmount, nullptr);
-			}
-		}
+		healAllObjects(other.logic(), cratePlayer);
 	}
+	AudioApi::playMiscSoundAtPosition("CrateHeal", *other.getPosition()); // MiscAudio + 0x54, RW 0x6DA67E the position; no player is set
 	return true;
 }
 
