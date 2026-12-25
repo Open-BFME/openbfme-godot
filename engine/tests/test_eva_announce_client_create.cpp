@@ -148,6 +148,16 @@ TEST_CASE("EvaAnnounceClientCreate: parses all 8 RotWK fields and dispatches Own
 	Player *alice = world.playerOf('A');
 	REQUIRE(alice != nullptr);
 
+	// the announcement waits for frame 7 (RW 0x8CDEF9)
+	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+	while (world.logic->getFrame() < 6u)
+	{
+		world.logic->runLogicFrame();
+		drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+	}
+	REQUIRE(world.logic->getFrame() == 6u);
+	CHECK(events.empty());
+	world.logic->runLogicFrame();
 	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
 
 	REQUIRE(events.size() == 2u);
@@ -168,6 +178,31 @@ TEST_CASE("EvaAnnounceClientCreate: parses all 8 RotWK fields and dispatches Own
 	// Subsequent ticks do not re-fire.
 	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
 	CHECK(events.size() == 2u);
+
+	// the first sighting mark has no reader yet: noted once
+	int stopLines = 0;
+	for (const std::string &line : world.logic->report().stops)
+	{
+		if (line.rfind("[S-7774]", 0) == 0)
+		{
+			++stopLines;
+		}
+	}
+	CHECK(stopLines == 1);
+
+	// a later one without a delay waits 2 frames (RW 0x8CDEDF); its team's own relation to the local player does not count (RW 0x6ACEAF)
+	alice->setTeamRelationship(world.teamB(), ALLIES);
+	REQUIRE(alice->getRelationship(world.teamB()) == ALLIES);
+	REQUIRE(world.unit("TestEvaBeaconImmediate", 'B', 320.0f, 340.0f) != nullptr);
+	drawables.applyEvents(recorder.take());
+	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+	world.logic->runLogicFrame();
+	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+	CHECK(events.size() == 2u);
+	world.logic->runLogicFrame();
+	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+	REQUIRE(events.size() == 3u);
+	CHECK(events[2].name == "EvaEnemyCreated");
 	world.logic->setClientHooks(nullptr);
 }
 
@@ -184,6 +219,10 @@ TEST_CASE("EvaAnnounceClientCreate: honors DelayBeforeAnnouncementMS, OnlyIfVisi
 	ClientEventRecorder recorder(*world.logic);
 	world.logic->setClientHooks(&recorder);
 
+	while (world.logic->getFrame() < 7u) // past the first frame an announcement may be made in
+	{
+		world.logic->runLogicFrame();
+	}
 	// DelayBeforeAnnouncementMS = 600 -> ceil(600 * 0.005) = 3 logic frames.
 	Object *enemyVisible = world.unit("TestEvaDelayedVisibleOnly", 'B', 150.0f, 150.0f);
 	Object *enemyHidden = world.unit("TestEvaDelayedVisibleOnly", 'B', 180.0f, 180.0f);

@@ -687,6 +687,11 @@ void DrawableManager::updateEvaAnnouncements(GameLogic &logic, const Player *loc
 				continue;
 			}
 			eva->clientUpdate(frame, *obj, *localPlayer, hidden, sink);
+			if (eva->markedFirstSighted())
+			{
+				logic.noteStop("[S-7774] EvaAnnounceClientCreate's CountAsFirstSightedAnnoucement marks the drawable (RW 0x8CDF5B); the first sighting "
+							   "announcement that skips a marked one (RW 0x678EC8, EvaOnFirstSightingEventEnemy / NonEnemy) is not ported");
+			}
 			if (eva->isPending())
 			{
 				anyPending = true;

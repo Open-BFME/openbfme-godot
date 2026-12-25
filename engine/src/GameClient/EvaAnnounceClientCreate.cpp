@@ -15,6 +15,7 @@
 #include "GameLogic/Object/Object.h"
 
 #include <cstddef>
+#include <algorithm>
 #include <memory>
 #include <stdexcept>
 
@@ -97,7 +98,8 @@ bool EvaAnnounceClientCreate::clientUpdate(std::uint32_t logicFrame, const Objec
 	}
 	if (!m_scheduled)
 	{
-		m_announceFrame = logicFrame + m_data->m_delayBeforeAnnouncementFrames;
+		// RW 0x8CDEDC .. 0x8CDF03: at least 2 frames from now, and never before frame 7
+		m_announceFrame = std::max(logicFrame + std::max(m_data->m_delayBeforeAnnouncementFrames, 2u), 7u);
 		m_scheduled = true;
 	}
 	if (logicFrame < m_announceFrame)
@@ -124,7 +126,7 @@ bool EvaAnnounceClientCreate::clientUpdate(std::uint32_t logicFrame, const Objec
 	}
 	else
 	{
-		switch (localPlayer.getRelationship(owner.getTeam()))
+		switch (localPlayer.getRelationship(controller)) // RW 0x6ADC43 -> 0x6ACEAF: between the players; a team's own relations do not count
 		{
 		case ALLIES:
 			eventName = &m_data->m_announcementEventAlly;
