@@ -1,7 +1,7 @@
 // OpenBFME. GPL-3.0.
 // See GodotDevice/GodotGameWorld.h.
 //
-// Client-side model prewarm and the S-029 fade warm-up. This translation unit is
+// Client-side model prewarm. This translation unit is
 // excluded from the simulation audit (tools/sim/sim_policy.json): it builds W3D
 // models/textures/materials and keeps them in the draw cache, reads the logic's
 // templates and objects, and never writes simulation state. It uses wall-clock
@@ -109,12 +109,6 @@ W3DInstancer *instancerOf(uint64_t id)
 	return Object::cast_to<W3DInstancer>(UtilityFunctions::instance_from_id(id));
 }
 } // namespace
-
-// S-029 (1): no pivot-fade dither for the first two seconds of a game (the black dither pixels are conspicuous on snowy maps).
-void GameWorld::begin_fade_warmup()
-{
-	W3D_Set_Fade_Warmup(2000); // the instancer reads Godot's engine clock for both ends of the warm-up
-}
 
 void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 {

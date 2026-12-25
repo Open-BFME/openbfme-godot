@@ -43,6 +43,8 @@ func _step(label: String, expected_draw_writes: int) -> void:
 		if child is MultiMeshInstance3D:
 			resources.append(child.multimesh)
 	var cpu: Array = _draws()
+	if not cpu.is_empty() and cpu[0].has("resource"):
+		resources = cpu.map(func(d): return d.resource)
 	_check(resources.size() == cpu.size(), label + ": resource count")
 	for k in cpu.size():
 		_check(resources[k].buffer.to_byte_array() == cpu[k].buffer.to_byte_array(), label + ": MultiMesh resource buffer")
@@ -57,7 +59,7 @@ func _step(label: String, expected_draw_writes: int) -> void:
 	for id in _inst.get_instance_count():
 		palettes.append(_inst.get_instance_palette(id).to_byte_array().hex_encode())
 	# Compare exact full capacity buffers (including unused tails), counts, stable instance order, live palettes and cached reports.
-	_steps.append([label, draws, palettes, stats.visible_draw_instances, stats.dithered_fade_instances,
+	_steps.append([label, draws, palettes, stats.visible_draw_instances, stats.get("blended_fade_instances", stats.dithered_fade_instances),
 		stats.sorted_draw_items, stats.interleaved_batch_pairs, stats.pose_evaluations])
 	_submissions.append([label, stats.buffer_writes, stats.buffer_draw_writes, stats.buffer_bytes])
 	print("STEP %s draws=%d poses=%d bytes=%d" % [label, stats.get("buffer_draw_writes", -1), stats.pose_evaluations, stats.get("buffer_bytes", -1)])
@@ -129,9 +131,9 @@ func _run() -> void:
 	_pose(0, "PB_FADE", 1.0)
 	_step("pivot_fade_half", 1)
 	_check(_draws()[0].buffer[13] == 0.5, "fade reaches instance custom data")
-	_check(_inst.get_stats().dithered_fade_instances == 1, "fade report")
+	_check(_inst.get_stats().get("blended_fade_instances", _inst.get_stats().dithered_fade_instances) == 1, "fade report")
 	_step("fade_cached", 0)
-	_check(_inst.get_stats().dithered_fade_instances == 1, "skipped draw retains fade report")
+	_check(_inst.get_stats().get("blended_fade_instances", _inst.get_stats().dithered_fade_instances) == 1, "skipped draw retains fade report")
 	_pose(0, "PB_FADE", 2.0)
 	_step("pivot_fade_zero", 1)
 	_check(Array(_draws()[0].order) == [1, 2], "zero fade filters rigid draw")

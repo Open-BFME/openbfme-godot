@@ -819,8 +819,6 @@ private:
 	Array m_commandErrors;
 	void clear_scene();
 	void build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops);
-	// S-029 (1): no pivot-fade dither for the first two seconds of a game (GodotGameWorldPrewarm.cpp).
-	void begin_fade_warmup();
 	// Lane PERF-4 (owner report 2026-11-10): every player's units / buildings, their player-coloured variants and the map's neutral
 	// objects, plus GameData's move hint, are built during the load, so the first one of each does not pay the W3D / texture /
 	// material cost in the middle of a game. The models stay in `m_dynamicModels` with no instance (nothing is drawn). The placement

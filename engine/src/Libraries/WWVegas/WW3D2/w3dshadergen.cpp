@@ -124,6 +124,7 @@ std::string W3DShaderKey::Id() const
 	if (ConvertedFx) id += "_cfx1"; // retail's DefaultW3D.fx replacement of a classic material (w3dfxconvert.h)
 	if (SecGradient && HouseColor) id += "_sg" + std::to_string(SecGradient); // D3DRS_SPECULARENABLE: only the house colour combine reads it
 	if (Fog) id += "_fog" + std::to_string(Fog); // lane RENDER-4
+	if (OpaqueFade) id += "_fade";
 	if (AlphaOverride) id += "_ao"; // lane BUILD-5 r3
 	if (OcclusionPass) id += "_occl" + std::to_string(OcclusionPass); // lane OCCLUDE-1
 	if (SelectionDecals) id += "_sel"; // lane SELWALL-1
@@ -144,7 +145,7 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	std::string modes;
 	auto mode = [&](const char *m) { modes += modes.empty() ? "" : ", "; modes += m; };
 	// lane BUILD-5 r3: an opaque surface of a translucent drawable (AlphaOverride): ZH's theAlphaShader, SRC_ALPHA / ONE_MINUS_SRC_ALPHA with depth writes kept
-	const bool alphaOverride = k.AlphaOverride && k.Blend == W3D_GODOT_BLEND_OPAQUE;
+	const bool alphaOverride = (k.AlphaOverride || k.OpaqueFade) && k.Blend == W3D_GODOT_BLEND_OPAQUE;
 	switch ((W3DGodotBlend)k.Blend)
 	{
 	case W3D_GODOT_BLEND_OPAQUE:
@@ -163,7 +164,7 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	{
 		mode(k.DepthWrite ? "depth_draw_always" : "depth_draw_never");
 	}
-	else if (!k.DepthWrite)
+	else if (!alphaOverride && !k.DepthWrite)
 	{
 		mode("depth_draw_never");
 	}
@@ -778,20 +779,9 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	{
 		line(std::string("\tif (") + (k.AlphaTestLessEqual ? "a > w3d_alpha_ref" : "a < w3d_alpha_ref") + ") { discard; }");
 	}
-	if (k.Blend == W3D_GODOT_BLEND_OPAQUE && !alphaOverride)
-	{
-		// retail fades opaque meshes through the pivot fade; stay in the opaque pass with a dither (S-029). Lane FADEFLOOR-1: a fade below 1/64 draws
-		// nothing. Retail blends such a surface at that alpha, which moves no frame buffer channel by 4 / 255 or more; the dither instead drew that share
-		// of the pixels fully opaque, a fixed screen pattern of dark dots: the front-end background (Background.apt's View3D model SFE_MenuBkgrnd)
-		// stays in the render list during a game at the first frame of its fade (0.0127), so 1.3 % of the screen showed it
-		line("\tif (v_fade < 0.999) {");
-		line("\t\tfloat ign = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));");
-		line("\t\tif (v_fade < 0.015625 || v_fade <= ign) { discard; }");
-		line("\t}");
-	}
 	if (k.OcclusionPass)
 	{
-		// lane OCCLUDE-1: after the surface's own alpha test and dither, the pass's output
+		// lane OCCLUDE-1: after the surface's own alpha test, the pass's output
 		if (k.OcclusionPass == W3D_OCCLUSION_PASS_MARK)
 		{
 			line("\tALBEDO = vec3(0.0);");
@@ -855,7 +845,13 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	switch ((W3DGodotBlend)k.Blend)
 	{
 	case W3D_GODOT_BLEND_OPAQUE:
-		if (alphaOverride)
+		if (k.OpaqueFade)
+		{
+			// The cutout has already been tested. Fade the original opaque
+			// colour directly so it still matches the solid pass at 100%.
+			line("\tALPHA = v_fade;");
+		}
+		else if (alphaOverride)
 		{
 			line("\tALPHA = a * v_fade;"); // the material opacity times the texture alpha (DX8: Set_Opacity(override) on the vertex material)
 		}
@@ -864,7 +860,11 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	case W3D_GODOT_BLEND_ADD: case W3D_GODOT_BLEND_APPROX_ADD: line("\tALPHA = v_fade;"); break;
 	case W3D_GODOT_BLEND_ADD_ALPHA: line("\tALPHA = a * v_fade;"); break;
 	case W3D_GODOT_BLEND_MUL: line("\tALBEDO = mix(vec3(1.0), clamp(cur.rgb, 0.0, 1.0), v_fade);"); break;
-	case W3D_GODOT_BLEND_PREMUL: line("\tALPHA = a * v_fade;"); break;
+	case W3D_GODOT_BLEND_PREMUL:
+		// ONE, INV_SRC_ALPHA needs both the premultiplied colour and alpha scaled.
+		line("\tALBEDO *= v_fade;");
+		line("\tALPHA = a * v_fade;");
+		break;
 	case W3D_GODOT_BLEND_NONE: break;
 	}
 	if (shadowReceiver)

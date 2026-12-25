@@ -44,6 +44,9 @@ func _queue(pending: int, comparisons := -1) -> void:
 
 
 func _resources() -> Array:
+	var draws: Array = _inst.get_draw_buffers()
+	if not draws.is_empty() and draws[0].has("resource"):
+		return draws.map(func(d): return d.resource)
 	var resources: Array = []
 	for child in _inst.get_children():
 		if child is MultiMeshInstance3D:
@@ -65,7 +68,7 @@ func _snapshot(label: String) -> void:
 		palettes.append(_inst.get_instance_palette(id).to_byte_array().hex_encode())
 	var stats: Dictionary = _inst.get_stats()
 	_snapshots.append([label, states, palettes, stats.pose_evaluations, stats.pose_culled, stats.visible_draw_instances,
-		stats.dithered_fade_instances, stats.sorted_draw_items, stats.interleaved_batch_pairs])
+		stats.get("blended_fade_instances", stats.dithered_fade_instances), stats.sorted_draw_items, stats.interleaved_batch_pairs])
 	print("QUERY TRIGGER %s writes=%d pending=%d comparisons=%d" % [label, stats.buffer_draw_writes, stats.get("pending_query_poses", -1), stats.get("query_pose_comparisons", -1)])
 
 

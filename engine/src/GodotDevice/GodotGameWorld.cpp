@@ -1454,10 +1454,6 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	// loading screen covers the map; their meshes, textures and materials are then cached for the first spawn or first placement. Its own
 	// timing is outside static_layer_ms, so the load report's total does not count it twice.
 	prewarm_match_models(*dyn, timings);
-	// S-029 (1): no pivot-fade dither for the first two seconds of a game (the black dither pixels are conspicuous on snowy maps).
-	// Start it after the synchronous prewarm: a slow load must not consume the first played frames' warm-up.
-	begin_fade_warmup();
-
 	t0 = nowMs();
 	refresh_shroud(true);
 	refresh_views(0.0);

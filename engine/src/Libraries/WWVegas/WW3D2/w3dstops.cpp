@@ -148,16 +148,6 @@ W3DStopHit W3D_Pose_Order_Stop(size_t instances)
 	return h;
 }
 
-W3DStopHit W3D_Fade_Dither_Stop(size_t instances)
-{
-	W3DStopHit h;
-	h.Id = "S-029";
-	h.Count = instances;
-	h.Message = W3D_Stop_Message("S-029", std::to_string(instances) +
-		" instance(s) of opaque surfaces drawn with a screen-door dither for their pivot fade; retail's alpha-blended fade pass is not reproduced");
-	return h;
-}
-
 W3DStopHit W3D_Batch_Order_Stop(size_t pairs)
 {
 	W3DStopHit h;

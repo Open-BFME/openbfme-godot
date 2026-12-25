@@ -1121,10 +1121,30 @@ TEST_CASE("build5 r3 alpha override: an opaque surface of a translucent drawable
 	k0.Blend = W3D_GODOT_BLEND_OPAQUE;
 	k0.Texturing = true;
 	CHECK(k0.Id().find("_ao") == std::string::npos); // every existing id stays what it was
-	// the plain opaque surface dithers its fade in the opaque pass and converts to linear once
+	// No screen-coordinate threshold in the solid or transparent pass.
 	CHECK(plain.find("blend_mix") == std::string::npos);
-	// lane FADEFLOOR-1: below a fade of 1/64 nothing is drawn (retail's blend moves no channel by 4 / 255), above it the dither
-	CHECK(plain.find("if (v_fade < 0.015625 || v_fade <= ign) { discard; }") != std::string::npos);
+	CHECK(plain.find("FRAGCOORD") == std::string::npos);
+	W3DShaderKey fade = k0;
+	fade.OpaqueFade = true;
+	fade.AlphaTest = true;
+	const auto blended = Generate_W3D_Shader_Code(fade);
+	CHECK(fade.Id() != k0.Id());
+	CHECK(blended.find("blend_mix") != std::string::npos);
+	CHECK(blended.find("depth_draw_always") != std::string::npos);
+	CHECK(blended.find("a < w3d_alpha_ref") < blended.find("ALPHA = v_fade;")); // tolerance: only the order of the cutout and fade matters, not their byte offsets.
+	CHECK(blended.find("ALPHA = v_fade;") != std::string::npos);
+	CHECK(blended.find("FRAGCOORD") == std::string::npos);
+	CHECK(blended.find("ALBEDO = w3d_to_linear") == std::string::npos);
+	fade.DepthWrite = false;
+	const auto noWrite = Generate_W3D_Shader_Code(fade);
+	CHECK(noWrite.find("depth_draw_never") == noWrite.rfind("depth_draw_never"));
+	CHECK(noWrite.find("depth_draw_never") != std::string::npos);
+	W3DShaderKey premul = k0;
+	premul.Blend = W3D_GODOT_BLEND_PREMUL;
+	const auto pm = Generate_W3D_Shader_Code(premul);
+	CHECK(pm.find("blend_premul_alpha") != std::string::npos);
+	CHECK(pm.find("ALBEDO *= v_fade;") != std::string::npos);
+	CHECK(pm.find("ALPHA = a * v_fade;") != std::string::npos);
 	CHECK(plain.find("w3d_to_linear(clamp(cur.rgb") != std::string::npos);
 	// the translucent drawable's: SRC_ALPHA / ONE_MINUS_SRC_ALPHA with depth writes (theAlphaShader), alpha = alpha * the instance fade, no dither, gamma space
 	CHECK(ao.find("blend_mix") != std::string::npos);
