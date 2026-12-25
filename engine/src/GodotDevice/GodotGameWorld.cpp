@@ -9,6 +9,7 @@
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include "GodotDevice/GodotGameWorld.h"
+#include "GodotDevice/GodotPlacementGhost.h"
 #include "GodotDevice/GodotW3DModelBuilder.h"
 #include <godot_cpp/classes/decal.hpp>
 #include "GodotDevice/GodotShaderBudget.h"
@@ -564,6 +565,7 @@ GameWorld::~GameWorld()
 	m_spellStore.reset(); // lane SPELL-2 (review r1): the spell book screens hold the game's player and templates: they go before it
 	m_spellBar.reset();
 	m_cahCameraOffsetValid = false;
+	m_placedSites.clear();
 	restoreClientPool(); // lane PERF-CLIENT: the client job pool has its full size again
 	m_game.reset();
 	m_clientRuntime.reset();
@@ -675,6 +677,7 @@ Dictionary GameWorld::setup(const Ref<RetailFileSystem> &fs)
 		m_spellStore.reset(); // lane SPELL-2 (review r1): the spell book screens hold the game's player and templates: they go before it
 		m_spellBar.reset();
 		m_cahCameraOffsetValid = false;
+		m_placedSites.clear();
 		restoreClientPool(); // lane PERF-CLIENT: the client job pool has its full size again
 		m_game.reset();
 		m_clientRuntime.reset();
@@ -830,6 +833,7 @@ void GameWorld::clear_scene()
 	m_spellStore.reset(); // lane SPELL-2 (review r1): the spell book screens hold the game's player and templates: they go before it
 	m_spellBar.reset();
 	m_cahCameraOffsetValid = false;
+	m_placedSites.clear();
 	restoreClientPool(); // lane PERF-CLIENT: the client job pool has its full size again
 	m_game.reset(); // the objects (and through them the drawables) first
 	m_blobSpecs.clear(); // lane BLOBSHADOW-1 (review): keyed by template, module and state addresses, which the next map's data may reuse
@@ -1344,6 +1348,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		m_spellStore.reset(); // lane SPELL-2 (review r1): the spell book screens hold the game's player and templates: they go before it
 		m_spellBar.reset();
 		m_cahCameraOffsetValid = false;
+		m_placedSites.clear();
 		restoreClientPool(); // lane PERF-CLIENT: the client job pool has its full size again
 		m_game.reset();
 		return fail(error);
@@ -1792,7 +1797,7 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 	{
 		return false; // remove_view
 	}
-	const bool fogHidden = d->presentedLook(presented, m_shroudDrawn).hidden;
+	const bool fogHidden = d->isPlacementPhantom() || d->presentedLook(presented, m_shroudDrawn).hidden;
 	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogHidden != v.fogHidden;
 	const std::vector<DrawEntry> &entries = d->entries();
 	for (size_t k = 0; k < entries.size() && k < v.entries.size(); ++k)
@@ -1885,7 +1890,10 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	// VIS-1 / STEALTH-1 / GARRISON-1 / lane VISUAL-2: what the presented snapshot leaves undrawn and the fogged ghost's light (Drawable::presentedLook,
 	// shared with the attached particle systems, the buffs and the streaks)
 	const Drawable::PresentedLook look = d->presentedLook(presented, m_shroudDrawn);
-	const bool fogHidden = look.hidden;
+	// Keep the normal instances (including floor modules), shadow and decal
+	// passes off until the builder takes over. Preserve owner/shroud visibility.
+	v.siteVisible = d->isPlacementPhantom() && !look.hidden;
+	const bool fogHidden = d->isPlacementPhantom() || look.hidden;
 	const bool fogLook = look.fogLook;
 	const ObjectSnapshot *stealthRec = nullptr;
 	if (presented)
@@ -2383,12 +2391,25 @@ void GameWorld::refresh_views(double deltaMs)
 			refresh_view(id, dyn, presentedRaw, m_viewPose, animated);
 		}
 	}
+	// Only the main thread creates and retires placement nodes. A cancelled
+	// order or a builder reaching the site ends the preview on this frame.
+	for (auto it = m_placedSites.begin(); it != m_placedSites.end();)
+	{
+		if (it->first >= viewSlots || !m_views[it->first].siteVisible) it = m_placedSites.erase(it);
+		else ++it;
+	}
 	// lane OCCLUDE-1: each noted entry's render object in RTS3DScene::Visibility_Check's lists (RW 0x470D75 .. 0x470EC5), in drawable order after both
 	// passes (the budget admits in that order): translucent (the drawable's opacity below 1), an occluder, an occludee drawn in its controlling player's
 	// colour (slot = player index + 1) or plain
 	for (size_t id = 1; id < viewSlots; ++id)
 	{
 		DrawableView &v = m_views[id];
+		if (v.siteVisible)
+		{
+			auto &preview = m_placedSites[id];
+			if (!preview) preview = std::make_unique<PlacementGhostRenderer>(this, m_fs);
+			preview->syncSite(*m_game, *dm.find((DrawableID)id), deltaMs);
+		}
 		if (!v.valid || v.occlusionCalls.empty())
 		{
 			continue;
@@ -4493,7 +4514,9 @@ Dictionary GameWorld::get_render_pose(int64_t id) const
 	d["presented_shrouded"] = rec->shroudedForLocal;
 	const size_t view = (size_t)dr->getID();
 	d["view_valid"] = view < m_views.size() && m_views[view].valid;
-	d["view_hidden"] = view < m_views.size() && m_views[view].fogHidden;
+	d["view_hidden"] = view < m_views.size() && m_views[view].fogHidden && !m_views[view].siteVisible;
+	auto preview = m_placedSites.find(view);
+	if (preview != m_placedSites.end()) d["placement_preview"] = preview->second->state();
 	d["fully_obscured"] = dr->shroudLook().fullyObscured; // lane VISUAL-2: RW Drawable + 0x440 (the attached particle systems do not emit)
 	// lane VISUAL-2 r2: the model instances handed the fogged light (RW 0x46F48E) and the drawn ones (instance >= 0)
 	int64_t fogLit = 0, drawn = 0;

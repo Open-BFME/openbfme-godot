@@ -86,6 +86,10 @@ public:
 	// lane BUILD-5 r3: `judge` false on the device's busy-worker frames: the drawables are posed and animated only (no rebuild, no legality: those read the
 	// live logic); their draw modules' problems are forwarded to errors() every frame (DrawableManager::collect's rule for the game's drawables)
 	void update(const InGameUI &ui, double elapsedMs, unsigned ghostOptions, bool judge = true);
+	// A confirmed site is stationary. Build once, then advance without reading live logic.
+	void placeSite(const ThingTemplate &tt, const Coord3D &site, float angle);
+	void advanceIcons(double elapsedMs);
+	static constexpr float opacity = 0.45f; // RW 0xC12408
 	void clear();
 
 	const std::vector<Icon> &icons() const { return m_icons; }
@@ -111,6 +115,9 @@ public:
 
 private:
 	void rebuild(const InGameUI &ui);
+	void buildIcons(const ThingTemplate *tt, std::uint32_t color);
+	void poseIcons(const Coord3D &site, float angle);
+	bool m_placed = false;
 	void updateWall(const InGameUI &ui);
 	std::unique_ptr<Drawable> make(const ThingTemplate &tt, size_t slot);
 	void error(const std::string &e);

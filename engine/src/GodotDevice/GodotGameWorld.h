@@ -84,6 +84,7 @@ class FXPlayer;
 class GodotWeather; // lane WEATHER-1
 class RetailFileSystem;
 class W3DInstancer;
+class PlacementGhostRenderer;
 
 class GameWorld : public Node3D
 {
@@ -807,6 +808,7 @@ private:
 		unsigned seenChange = 0xFFFFFFFFu;
 		Transform3D lastXf;
 		bool haveXf = false;
+		bool siteVisible = false; ///< owner-visible pending construction, drawn by the placement renderer
 		bool fogHidden = false; ///< VIS-1: the local player cannot see the object (RW 0xB4E890 SHROUDED)
 		bool fogLook = false;   ///< lane BLOBSHADOW-1: drawn as fogged (a ghost of a structure seen before): retail draws its blob not (setFullyObscuredByShroud)
 		std::vector<EntryView> entries;
@@ -1024,6 +1026,7 @@ private:
 	std::array<int64_t, 11> m_swayTypeCounts{}; ///< lane VISUAL-2: the trees given each sway type (0: TaintedTree)
 	void updateTreeSway(double dt);
 	uint64_t m_staticId = 0, m_dynamicId = 0;
+	std::map<size_t, std::unique_ptr<PlacementGhostRenderer>> m_placedSites;
 	std::vector<DrawableView> m_views;       ///< index = drawable id
 	std::map<std::string, int64_t> m_dynamicModels, m_staticModels;
 	Dictionary m_report;

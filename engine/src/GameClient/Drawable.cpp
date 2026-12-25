@@ -2,6 +2,7 @@
 // See GameClient/Drawable.h for the sources and the stops.
 
 #include "GameClient/Drawable.h"
+#include "GameClient/PlacementIcons.h"
 
 #include "Common/Audio/AudioRequests.h"
 
@@ -610,11 +611,12 @@ void Drawable::prepareSync(const ObjectSnapshot &rec, UnsignedInt snapshotFrame,
 
 void Drawable::updatePhantomLook(const ObjectSnapshot &rec)
 {
-	// lane FBSIM-1: a dozer's phantom structure is drawn at 0.4 opacity (RW 0x88D3E5: Drawable + 0xB0 = RW 0xBE0DE4) until the placement sets 1.0 (RW 0x88D683, RW 0xBD1908)
+	// Retail uses 0.4 for the owner's pending site (RW 0x88D3E5). Keep the cursor's
+	// opacity here until the builder arrives and restores 1.0 (RW 0x88D683).
 	if (rec.phantomStructure != m_phantomLook)
 	{
 		m_phantomLook = rec.phantomStructure;
-		setDrawableOpacity(m_phantomLook ? 0.4f : 1.0f);
+		setDrawableOpacity(m_phantomLook ? PlacementIcons::opacity : 1.0f);
 	}
 }
 
