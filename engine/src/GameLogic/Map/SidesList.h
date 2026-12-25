@@ -59,7 +59,7 @@ struct SidesList
 {
 	int sidesVersion = 0;       // 5 or 6, 0 if the chunk is absent
 	bool hasLeadByte = false;   // v>=6
-	std::uint8_t leadByte = 0;  // UNKNOWN meaning (retail +0x668); 173 maps =1, 5 maps =0
+	std::uint8_t leadByte = 0;  // RW 0x62FBBA / 0x72FF33 (SidesList +0xF7C, default 1 at RW 0x72F7A5): 0 skips music scripts (RW 0x73173A); 173 maps =1, 5 maps =0
 	std::vector<SidesInfo> sides;
 
 	bool hasTeams = false;

@@ -211,6 +211,8 @@ def test_dry_run_is_deterministic_and_does_not_create_output(monkeypatch, capsys
     plan = json.loads(first_capture.out)
     assert plan["commit"] == package_macos.git(repo, "rev-parse", "HEAD")
     assert package_macos.validate_version(plan["version"]) == plan["version"]
+    assert f"-DOPENBFME_VERSION_OVERRIDE={plan['version']}" in plan["steps"][0]["argv"]
+    assert package_macos.DISPLAY_SUFFIX not in " ".join(plan["steps"][0]["argv"])
     assert plan["template_sha256"] == package_macos.preview.TEMPLATE_SHA256
     assert all(step["source_date_epoch"] == plan["commit_timestamp"] for step in plan["steps"][:3])
     assert [step["name"] for step in plan["steps"]] == [
@@ -238,13 +240,13 @@ def test_generic_readme_uses_safe_archive_stem():
 def test_arm64_build_arguments_include_reproducibility_inputs(tmp_path: Path):
     build = tmp_path / "build path"
     extension = tmp_path / "extension path"
-    args = package_macos.cmake_configure_args(build, extension, "v1.2.3-preview.1 Mac Unstable Preview (Apple Silicon)")
+    args = package_macos.cmake_configure_args(build, extension, "v1.2.3-preview.1")
     assert "-DCMAKE_BUILD_TYPE=Release" in args
     assert "-DOPENBFME_BUILD_TESTS=OFF" in args
     assert "-DOPENBFME_BUILD_GODOT=ON" in args
     assert "-DCMAKE_OSX_ARCHITECTURES=arm64" in args
     assert "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0" in args
-    assert "-DOPENBFME_VERSION_OVERRIDE=v1.2.3-preview.1 Mac Unstable Preview (Apple Silicon)" in args
+    assert "-DOPENBFME_VERSION_OVERRIDE=v1.2.3-preview.1" in args
     assert f"-DOPENBFME_GODOT_BIN={extension}" in args
     cmake = (HERE.parents[1] / "engine/CMakeLists.txt").read_text(encoding="utf-8")
     assert "-ffile-prefix-map=${OPENBFME_REPO_ROOT}/=" in cmake
@@ -329,6 +331,47 @@ def test_generic_audit_rejects_extras_wrong_architecture_and_embedded_paths(tmp_
         "macos-arm64", exact_prefix, "pkg", forbidden_prefixes=(prefix,),
     ))
     assert audit_package.developer_path_problem(b"literal /Users/") == ""
+
+
+def test_package_passes_clean_engine_version_for_provenance(monkeypatch, tmp_path: Path):
+    repo = git_repo(tmp_path / "repo")
+    godot = tmp_path / "Godot"
+    templates = tmp_path / "templates.tpz"
+    out = tmp_path / "out"
+    godot.write_text("stub")
+    templates.write_bytes(b"stub")
+    seen: dict[str, object] = {}
+
+    def fake_run_checked(argv, **_kwargs):
+        if argv and argv[0] == "cmake" and "-S" in argv:
+            seen["configure_argv"] = list(argv)
+            ext_arg = next(a for a in argv if a.startswith("-DOPENBFME_GODOT_BIN="))
+            ext_dir = Path(ext_arg.split("=", 1)[1])
+            ext_dir.mkdir(parents=True, exist_ok=True)
+            (ext_dir / package_macos.preview.ARM64_LIBRARY).write_bytes(b"dylib")
+        return ""
+
+    def fake_preview_package(*_args, **kwargs):
+        seen["version"] = kwargs.get("version")
+        seen["engine_version"] = kwargs.get("engine_version")
+
+    monkeypatch.setattr(package_macos, "REPO", repo)
+    monkeypatch.setattr(package_macos.sys, "platform", "darwin")
+    monkeypatch.setattr(package_macos, "validate_submodule", lambda _repo: SUBMODULE_COMMIT)
+    monkeypatch.setattr(package_macos, "validate_preview_sources", lambda _repo: None)
+    monkeypatch.setattr(package_macos, "hash_file", lambda _path: package_macos.preview.TEMPLATE_SHA256)
+    monkeypatch.setattr(package_macos, "run_checked", fake_run_checked)
+    monkeypatch.setattr(package_macos, "tool_version", lambda _args: "1.0")
+    monkeypatch.setattr(package_macos.preview, "package", fake_preview_package)
+
+    rc = package_macos.main([
+        "--version", "v0.4.13-nightly.261224100",
+        "--godot", str(godot), "--templates", str(templates), "--out", str(out),
+    ])
+    assert rc == 0
+    assert "-DOPENBFME_VERSION_OVERRIDE=v0.4.13-nightly.261224100" in seen["configure_argv"]
+    assert seen["engine_version"] == "v0.4.13-nightly.261224100"
+    assert seen["version"] == f"v0.4.13-nightly.261224100 {package_macos.DISPLAY_SUFFIX}"
 
 
 # ---- RELCAND-1 / RELGH-2: the Mac clone tests went with build_macos_release.sh (the Mac host is in no release's path) -------------------

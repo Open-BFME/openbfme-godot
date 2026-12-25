@@ -18,6 +18,7 @@
 #include "Common/INIException.h"
 #include "GameClient/GameLODManager.h"
 #include "GameClient/MessageStream/CommandMapList.h"
+#include "GameClient/KeyBindings.h"
 #include "GameClient/OptionPreferences.h"
 #include "GameClient/GlobalLanguage.h"
 #include "Common/INI.h"
@@ -1170,6 +1171,9 @@ struct AptMenuPlayer::Impl
 			memcpy(data.ptrw(), bytes.data(), bytes.size());
 			Ref<FontFile> font;
 			font.instantiate();
+			// Mipmaps for the render thread, not for the picture (the texts are drawn without them): Godot uploads a glyph atlas without mipmaps from the
+			// very image it goes on drawing glyphs into, which crashes when drawing runs on its own thread; with mipmaps it uploads a copy
+			font->set_generate_mipmaps(true);
 			font->set_data(data);
 			font->get_ascent(16); // forces the face to load, which gives the family name
 			const std::string family = toNative(font->get_font_name());
@@ -1909,7 +1913,13 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 	sm->options.load(sm->environment.optionsFile);
 	for (const std::string &key : sm->options.migrateLegacyKeys())
 	{
-		UtilityFunctions::print("SHELL Options.ini: ", toGodot(key), " is now ", toGodot(std::string(OptionPreferences::kSoftParticles)), " (lane OPTS-2: OpenBFME keys carry the prefix)");
+		if (key == OptionPreferences::kLegacyLook)
+		{
+			UtilityFunctions::print("SHELL Options.ini: ", toGodot(key), " is gone: the picture follows the game mode (", toGodot(std::string(OptionPreferences::kMode)), ")");
+			continue;
+		}
+		const char *now = key == OptionPreferences::kLegacySoftParticles ? OptionPreferences::kSoftParticles : OptionPreferences::kMode;
+		UtilityFunctions::print("SHELL Options.ini: ", toGodot(key), " is now ", toGodot(std::string(now)), " (", toGodot(sm->options.get(now)), ")");
 	}
 	sm->environment.options = &sm->options;
 	// lane CAMPSAVE-1: GlobalData::applyOptionPreferences (RW 0x641DED -> RW 0x6E5E16): TheGlobalData + 0xAF5 = Options.ini's BCU compared with "true" by
@@ -8055,6 +8065,7 @@ Dictionary AptMenuPlayer::read_options_file(const String &path)
 	else
 	{
 		r["ok"] = true;
+		prefs.migrateLegacyKeys(); // the entries as the shell reads them
 		for (const auto &kv : prefs.values())
 		{
 			values[toGodot(kv.first)] = toGodot(kv.second);
@@ -9997,6 +10008,36 @@ Dictionary AptMenuPlayer::get_command_map()
 	}
 	r["ok"] = true;
 	r["rows"] = rows;
+	// lane KEYBIND-3 (issue #259; not retail): OpenBFME's own keys as the game will use them, OpenBFMEKeys.ini in the user data folder (the HUD's
+	// default path, GodotInGameHud attach) read over the defaults against the same CommandMap; each refused line is one of key_messages
+	KeyBindings keys;
+	Array keyRows, keyMessages;
+	error.clear();
+	int refused = 0;
+	if (!KeyBindings::loadForGame(*m->shell->environment.fileSystem, toNative(OS::get_singleton()->get_user_data_dir() + "/" + KeyBindings::kFileName),
+			keys, &error))
+	{
+		keyMessages.push_back(toGodot(error));
+		++refused;
+	}
+	for (const KeyBindings::Row &k : keys.rows())
+	{
+		Dictionary d;
+		d["action"] = toGodot(k.action);
+		d["label"] = toGodot(k.label);
+		d["key"] = toGodot(k.key);
+		d["display"] = toGodot(k.display);
+		d["default"] = toGodot(k.defaultKey);
+		d["changed"] = k.changed;
+		keyRows.push_back(d);
+	}
+	for (const std::string &msg : keys.messages())
+	{
+		keyMessages.push_back(toGodot(msg));
+	}
+	r["keys"] = keyRows;
+	r["key_messages"] = keyMessages;
+	r["keys_refused"] = refused + keys.refusedCount();
 	return r;
 }
 

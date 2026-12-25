@@ -394,7 +394,7 @@ void AptOnlineHub::startSearch()
 		return;
 	}
 	m_qmState = 1;
-	m_status = "Searching for " + std::string(size == "2v2" ? "a 2 vs 2" : "a 1 vs 1") + " game (" + (mode == "uber" ? "Uber" : "Normal") + " mode) ...";
+	m_status = "Searching for " + std::string(size == "2v2" ? "a 2 vs 2" : "a 1 vs 1") + " game (" + (mode == "uber" ? "Enhanced" : "Original") + " mode) ...";
 	m_shell.windows().note("online-qm", "search: " + c + " mode " + mode);
 }
 
@@ -818,7 +818,7 @@ void AptOnlineHub::update()
 				const std::uint64_t seconds = (now() - p->qmSearchStartedMs()) / 1000;
 				char buf[96];
 				std::snprintf(buf, sizeof(buf), "Searching for a %s game (%s mode) ... %llu:%02llu", p->qmSize() == "2v2" ? "2 vs 2" : "1 vs 1",
-					p->qmMode() == "uber" ? "Uber" : "Normal", (unsigned long long)(seconds / 60), (unsigned long long)(seconds % 60));
+					p->qmMode() == "uber" ? "Enhanced" : "Original", (unsigned long long)(seconds / 60), (unsigned long long)(seconds % 60));
 				m_status = buf;
 			}
 		}
@@ -964,7 +964,7 @@ void AptOnlineHub::fillTournaments()
 	int row = 0;
 	for (const auto &t : p->tournaments())
 	{
-		const std::u16string mode = t.mode == "uber" ? u"Uber" : u"Normal";
+		const std::u16string mode = t.mode == "uber" ? u"Enhanced" : u"Original";
 		GadgetListBoxAddEntryText(m_list, u16(t.name) + u" (" + u16(t.size) + u", " + mode + u")", 0xFFFFFFFFu, row, 0);
 		GadgetListBoxAddEntryText(m_list, stateName(t.state), 0xFFFFFFFFu, row, 1);
 		GadgetListBoxAddEntryText(m_list, u16(std::to_string(t.registered) + "/" + std::to_string(t.maxPlayers)), 0xFFFFFFFFu, row, 2);
@@ -1107,8 +1107,8 @@ void AptOnlineHub::tournamentAction(int row)
 		const std::string mine = m_shell.environment().options && m_shell.environment().options->simulationProfile() == SimulationProfile::Uber ? "uber" : "faithful";
 		if (t.mode != mine)
 		{
-			const std::u16string text = t.mode == "uber" ? u"This tournament is played in Uber performance mode. Turn it on in Options > Performance, then join your match."
-														 : u"This tournament is played in Normal mode. Turn Uber performance mode off in Options > Performance, then join your match.";
+			const std::u16string text = t.mode == "uber" ? u"This tournament is played in Enhanced mode. Choose it in Options > Mode, then join your match."
+														 : u"This tournament is played in Original mode. Choose it in Options > Mode, then join your match.";
 			m_status.clear();
 			m_shell.showBox(title, text, "tournament|mode " + t.mode);
 			return;

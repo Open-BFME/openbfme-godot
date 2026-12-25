@@ -139,7 +139,10 @@ scheduling/ownership decision; it is never automatically promoted to execution.
 | `launcher/tests/macos_preview_test.gd` | `tools/release/test_launcher.py` | Portable checks run; native macOS-only phase is an explicit skip elsewhere. |
 | `launcher/tests/macplay_test.gd` | `tools/release/test_macplay.py` | Existing launcher fixture/arguments and platform prerequisites retained. |
 | `launcher/tests/mod_catalog_test.gd` | `tools/release/test_mods.py` | Existing launcher fixture/arguments and platform prerequisites retained. |
-| `launcher/tests/mods_window_test.gd` | `tools/release/test_mods.py` | Existing launcher fixture/arguments and platform prerequisites retained. |
+| `launcher/tests/mods_window_test.gd` | `tools/release/test_mods.py` | Offline Mods screen with a test catalogue. Reopening Mods and returning focus both refresh the shared presentation switches. |
+| `launcher/tests/christmas_patch_test.gd` | `tools/release/test_christmas_patch.py` | Builds the Christmas pack from a patch and invented game archives; changed game files, damaged patches, cancel, links and foreign folders leave the old pack alone. |
+| `launcher/tests/openbfme_mod_packs_test.gd` | `tools/release/test_mods.py` | Christmas card counts, missing and unmarked packs, legacy folder and shared selection. |
+| `launcher/tests/openbfme_mods_test.gd` | `tools/release/test_mods.py` | Presentation mod discovery, reserved and duplicate IDs, links, editions, script failures and launch arguments. |
 | `launcher/tests/oauth_integration_test.gd` | `tools/release/test_launcher.py` | Delegates to test_launcher_oauth.py; loopback provider/SQLite fixtures; loud skip without Node. |
 | `launcher/tests/oauth_test.gd` | `tools/release/test_launcher.py` | Existing launcher fixture/arguments and platform prerequisites retained. |
 | `launcher/tests/replay_association_test.gd` | `tools/release/test_replay_open.py` | Existing launcher fixture/arguments and platform prerequisites retained. |
@@ -283,6 +286,7 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/rejoin_watch_test.gd` | `tools/net/test_rejoin_watchdog.py` | Existing argument-aware fixture runner; its prerequisites still apply. |
 | `godot/tests/release_message_test.gd` | `tools/release/test_release_tools.py` | Existing argument-aware fixture runner; its prerequisites still apply. |
 | `godot/tests/render4_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
+| `godot/tests/render_thread_effects_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
 | `godot/tests/renderwait1_teardown_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/replay_args_test.gd` | `tools/release/test_replay_open.py` | Existing argument-aware fixture runner; its prerequisites still apply. |
 | `godot/tests/replay_refusal_test.gd` | Manual only; no generic pytest runner | Denied here: mixed stub checks and retail replay subprocess; not wholly asset-free. |
@@ -294,6 +298,7 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/saveui1_test.gd` | Existing CI Godot gate | Denied here: already scheduled by CI; use its existing asset/window setup. |
 | `godot/tests/selperf_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/shader_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
+| `godot/tests/shader_warmup_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
 | `godot/tests/shellfb1_cursor_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/shellfb1_spell_store_escape_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/shellfix1_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
@@ -318,6 +323,9 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/ui4_resize_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/update_handover_test.gd` | `tools/release/test_onezip.py` | Existing argument-aware fixture runner; its prerequisites still apply. |
 | `godot/tests/weatherfx_test.gd` | `tools/test_gdscript.py::test_game_script` | Allowlisted: the Enhanced weather's effects against a stub GameWorld and synthetic images (lane WEATHERFX-2: no weather outside a live game, the menus' Original / Enhanced check; lane INGAMEBG-1: the in-game panels' backdrop check); headless, 20 s timeout. |
+| `godot/tests/christmas_lockstep_test.gd` | Manual | Compare 3,000 RotWK frames in solo and mixed loopback games with a local pack and a plain client. See the [Christmas README](../godot/openbfme-mods/christmas/README.md). |
+| `godot/tests/christmas_mod_test.gd` | `tools/test_gdscript.py::test_game_script` | Menu exit and return, music ownership, prepared bell streams, weather detail, sleigh mesh, flyby and teardown. Also runs with a display and Dummy audio. |
+| `godot/tests/openbfme_mod_packs_test.gd` | `tools/test_gdscript.py::test_game_script` | Restart-only Options, CLI suppression, safe migration, inventory and edition checks, script activation and mod ID conflicts. |
 | `godot/tests/windows_crash_test.gd` | Manual only; no generic pytest runner | Denied here: destructive Windows debug crash/minidump probe; explicit opt-in required. |
 | `godot/tests/water_normal_test.gd` | Manual only; no generic pytest runner | GPU rendering; synthetic textures, no retail assets. |
 | `godot/tests/w3d_shader_reuse_test.gd` | `godot/tests/w3d_shader_reuse_test.py` | Dedicated scratch native extension; real material factories, resource identity, sampler/permutation isolation, independent uniforms and owner lifetimes. Headless; no retail assets or GPU required. |

@@ -159,8 +159,11 @@ public:
 	};
 	// Builds the runtime tree. `sides` in TheSidesList order (index i is ThePlayerList's player i). `triggers` and `cameras` are the map's
 	// (must outlive the engine). `warOfTheRing`: the game mode for the template masks.
+	// `musicLists`: the music script library's lists (AudioSettings MusicScriptLibraryName), which retail appends to the first side without a name
+	// (SidesList::addMusicScriptReference RW 0x73173A). The client's MusicScripts runs them; the logic makes the draws they take from the logic generator
+	// (firstEvaluationFrames, musicStartDraws), which every peer makes alike.
 	void newGame(const std::vector<SideScripts> &sides, const std::vector<TriggerArea> *triggers, const std::vector<NamedCamera> *cameras,
-		bool warOfTheRing);
+		bool warOfTheRing, const std::vector<const ScriptList *> &musicLists = {});
 	void setHost(ScriptEngineHost *host) { m_host = host; }
 	// ScriptEngine + 0x1A5C4, the scripts' difficulty (0 easy, 1 normal, 2 hard; the script difficulty filter RW 0x603878, an AIPlayer's difficulty RW 0x8F7FEB).
 	// lane CAMP-1H: reset (RW 0x609685) and prepareNewGame (RW 0x77948E -> RW 0x603517(1)) set it to 1 for every game, the campaign's included: the chosen
@@ -266,6 +269,7 @@ public:
 	GameLogic &logic() const { return m_logic; }
 	ScriptEngineHost *host() const { return m_host; }
 	bool warOfTheRing() const { return m_warOfTheRing; }
+	bool hasMusicScripts() const { return m_musicSide >= 0 && !m_musicLists.empty(); }
 	const TriggerArea *findTrigger(const std::string &name) const;
 	// the map's trigger list (null before newGame): Object::updateTriggerAreaFlags walks it in order (RW 0x69264D, the list at RW 0xDA21FC)
 	const std::vector<TriggerArea> *triggerAreas() const { return m_triggers; }
@@ -551,6 +555,11 @@ private:
 	ScriptEngineHost *m_host = nullptr;
 	bool m_loaded = false;
 	TeamFactory *m_createActionsTeams = nullptr; ///< lane TEAMEVENTS-1: the factory whose create-actions hook is this engine's (cleared by the destructor)
+	// RW 0x607630 (newMap) -> 0x605E03: every script of a side with DelayEvaluationSeconds > 0 is first evaluated on a random frame
+	void firstEvaluationFrames(const std::vector<const ScriptList *> &lists, RGroup *root, std::set<std::string> &named);
+	void musicStartDraws();
+	int m_musicSide = -1;                         ///< the side the music library belongs to (its first without a name), -1 none
+	std::vector<const ScriptList *> m_musicLists; ///< the music library's lists: its logic draws only (the client runs the scripts)
 	bool m_firstUpdate = true;
 	bool m_warOfTheRing = false;
 	int m_gameDifficulty = 1;

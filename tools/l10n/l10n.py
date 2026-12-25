@@ -38,9 +38,9 @@ PLURAL_CATEGORIES = {
     "zh": ("other",), "ko": ("other",),
 }
 
-# Who gets which ids: each consumer's generated catalog holds its own prefix plus common.*.
+# Who gets which ids: each consumer's generated catalog holds its own prefix plus common.*. Both UIs validate presentation mods.
 CONSUMERS = {
-    "launcher": (("launcher.", "common."), REPO / "launcher/scripts/l10n/catalog.gd"),
+    "launcher": (("launcher.", "common.", "game.mods."), REPO / "launcher/scripts/l10n/catalog.gd"),
     "game": (("game.", "common."), REPO / "godot/scripts/l10n/catalog.gd"),
     "engine": (("engine.", "common."), REPO / "engine/src/GameClient/OpenBFMETextCatalog.inc"),
 }

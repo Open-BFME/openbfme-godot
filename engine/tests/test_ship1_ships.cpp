@@ -433,7 +433,8 @@ TEST_CASE("ship1 retail: an Elven battle ship sails into range, its five archers
 	CHECK(shipHits == 20); // 250 / 12.5: the twentieth arrow sank the ship
 	CHECK(shipTaken == 250.0f);
 	// pin: #475 (ShipSlowDeathBehavior is ported: the ship pitches and rolls while it sinks, RW 0x861AA9; measured on main after #583; each cause found by running this test at every merge since 716bff11): 484 -> 486
-	CHECK(pitHits == 486); // measured on this tree: the archers turn to the pit after the sinking and shoot it for the rest of the 300 frames (lane TARGET-1: 487, was 489: the turn to the pit is RotWK's mood scan, on its own cadence; ATTACKPATH-1 alone 488; merge queue q23 with both and FLANK-1's in-flight hits: 484)
+	// pin: #646 (AIAttackState::update's dead / fleeing victim delegation, RW 0x00751438, and the inner states' isGoalObjectDestroyed checks, RW 0x008DBDFF, S-583; found by running this test at every merge since f610a58b, unchanged through c293f593): 486 -> 485
+	CHECK(pitHits == 485); // measured on this tree: the archers turn to the pit after the sinking and shoot it for the rest of the 300 frames (lane TARGET-1: 487, was 489: the turn to the pit is RotWK's mood scan, on its own cadence; ATTACKPATH-1 alone 488; merge queue q23 with both and FLANK-1's in-flight hits: 484)
 	CHECK(pitTaken == 1500.0f - hp(pitNow));
 	Object *shipNow = logic.findObjectByID(shipId);
 	CHECK((shipNow == nullptr || shipNow->isEffectivelyDead()));

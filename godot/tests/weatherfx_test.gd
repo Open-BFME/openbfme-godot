@@ -13,6 +13,7 @@
 extends SceneTree
 
 const WeatherFX := preload("res://scripts/weather_fx.gd")
+const WeatherBox := preload("res://scripts/weather_box.gd")
 const Readability := preload("res://scripts/weather_readability.gd")
 const ALLOWED := ["get_weather_fx_state", "get_weather_fx_ground", "set_weather_fx_sway"]
 
@@ -146,7 +147,57 @@ func _initialize() -> void:
 	_run_all.call_deferred() # the nodes must be inside the tree (the root enters it after _initialize)
 
 
+## the box falling snow and rain wrap in: a drop's place may never depend on the running time times a changing wind, or on a box size that
+## follows the camera frame by frame
+func _weather_box() -> void:
+	var box := WeatherBox.new(560.0, 2200.0, 0.425, 560.0, 20.0)
+	var late := 0.0
+	for i in 60000: # 1,000 s at 60 frames a second, the wind turning all the time
+		var before: Vector2 = box.drift
+		box.step(700.0, 297.0, Vector2(20.0, 10.0) * sin(i * 0.01), 1.0 / 60.0)
+		late = maxf(late, (box.drift - before).length() * 60.0)
+	check(late < 23.0, "box: after 1,000 s the wind still carries the drops at its own speed (%.1f units/s)" % late)
+	var size: float = box.span
+	check(size >= 700.0, "box: it covers the view (%.0f)" % size)
+	for i in 600:
+		box.step(700.0 + 60.0 * sin(i * 0.1), 297.0, Vector2.ZERO, 1.0 / 60.0)
+	check(box.span == size and box.fade == 1.0, "box: panning over hills keeps its size and shows the drops")
+	var visible_jump := false
+	var thin := 0.0
+	for i in 600:
+		var was: float = box.span
+		var fade: float = box.fade
+		var wide := 700.0 + 2.5 * i
+		var top := minf(wide * 0.425, 560.0)
+		box.step(wide, top, Vector2.ZERO, 1.0 / 60.0)
+		var made: float = box.crowd * WeatherBox.CROWD / (box.span * box.span * (box.height + 20.0))
+		thin = maxf(thin, absf(made * wide * wide * (top + 20.0) - 1.0) if box.fade == 1.0 else 0.0)
+		visible_jump = visible_jump or (box.span != was and fade > 0.2)
+	check(not visible_jump and box.span == 2200.0, "box: zooming out changes the size only while the drops are faded out")
+	check(thin < 0.01, "box: the snow is as dense at every zoom (off by %.3f)" % thin)
+	for i in 60:
+		box.step(2200.0, 560.0, Vector2.ZERO, 1.0 / 60.0)
+	check(box.fade == 1.0, "box: the drops come back")
+	# zooming all the way in and out again, with the sizes the three callers use: [box, lowest camera, width and height per camera height, highest]
+	for c in [[WeatherBox.new(560.0, 2200.0, 0.425, 560.0, 20.0), 140.0, 2.0, 0.85, 560.0, 20.0, 560.0, 2200.0],
+			[WeatherBox.new(600.0, 2400.0, 0.45, 600.0, 20.0), 150.0, 2.0, 0.9, 600.0, 20.0, 600.0, 2400.0],
+			[WeatherBox.new(700.0, 2600.0, 0.6 / 2.2, 450.0, 40.0), 150.0, 2.2, 0.6, 450.0, 40.0, 700.0, 2600.0]]:
+		var b: WeatherBox = c[0]
+		var worst := 0.0
+		for i in 6000:
+			var h: float = lerpf(c[1], 1300.0, 0.5 + 0.5 * cos(i * TAU / 3000.0))
+			var wide: float = clampf(h * c[2], c[6], c[7])
+			var top: float = minf(h * c[3], c[4])
+			b.step(wide, top, Vector2.ZERO, 1.0 / 60.0)
+			if b.fade == 1.0:
+				worst = maxf(worst, absf(b.crowd * WeatherBox.CROWD * wide * wide * (top + c[5]) / (b.span * b.span * (b.height + c[5])) - 1.0))
+		check(worst < 0.01, "box %d: as dense zoomed fully in as out (off by %.3f)" % [int(c[6]), worst])
+	var code: String = (load("res://shaders/weather_rain.gdshader") as Shader).code
+	check(not code.contains("t * w") and code.contains("drift"), "shader: no drop is placed by time * wind")
+
+
 func _run_all() -> void:
+	_weather_box()
 	await process_frame
 	# the Original look: nothing in any weather
 	for kind in ["snow", "rain", "darkness"]:
