@@ -23,7 +23,7 @@
 //     / 0x671F73), Zero Hour's TINT_STATUS_POISONED. A first record does NOT set it (only a replacement does: retail order). RotWK draws no poisoned look:
 //     the drawable's update (RW 0x675D8B) tests bits 0, 3, 4 and 5 only, and the general test (RW 0x66FF8F) has no caller. A change of any other
 //     bit just lets the tint envelope fade (RW 0x675F47: Drawable + 0x68, its state + 0x38 = 2), so a notice fades a tint that happens to run only when it
-//     changes bit 2: not the end of a record that was never replaced, nor a second replacement.
+//     changes bit 2. The notices are not the bit's only writer: PoisonedBehavior sets it on a POISON hit (RW 0x8862E0) and clears it on its stop (RW 0x886300).
 // DONOR (Open-BFME-2, BFME2 1.06, matched): DOTManager::update 0x0043B73D and the add 0x0043B8C0 have the same structure (Object + 0x438 there).
 // The records are saved and loaded (xfer, lane SAVE-4b). NOT PORTED (stop S-1959, reported): the drawable notices (client).
 
