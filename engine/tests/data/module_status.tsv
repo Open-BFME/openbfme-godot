@@ -284,7 +284,7 @@ HordeSiegeEngineContain	Behavior	ported
 
 HordeTransportContain	Behavior	ported
 
-HordeTransportContainDamage	Behavior	missing
+HordeTransportContainDamage	Behavior	ported
 
 HordeWorkerAIUpdate	Behavior	base-ai
 

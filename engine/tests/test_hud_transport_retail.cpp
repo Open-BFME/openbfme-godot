@@ -211,7 +211,9 @@ TEST_CASE("transport retail: the mumak's archers shoot an enemy horde from its b
 	}
 	std::printf("  info: the mumak died: %zu of %zu riders dead, %zu fling draws (5, 10)\n", dead, members.size(), draws);
 	CHECK(dead == members.size());
-	CHECK(draws == members.size()); // every member has a PhysicsBehavior
+	// the killing blow runs the Mumakil's damage modules first (RW 0x8C4351): HordeTransportContainDamage kills all but one, and the death throws the one left
+	CHECK(members.size() == 6u);
+	CHECK(draws == 1u); // it has a PhysicsBehavior
 }
 
 TEST_CASE("transport retail: the Dwarven battle wagon: an upgrade makes its passengers (UpgradeCreationTrigger RW 0x86B169), LOADED, and its death kills them")
