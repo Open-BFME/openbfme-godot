@@ -25,7 +25,10 @@ what comes back exactly as it checks a build of its own hosts, then seals and si
   unstage   deletes staging/<V>, with a lease on C (a ref someone moved is left and named);
   cancel    asks GitHub to cancel every recorded run that has not finished (a failed release: best effort, always exits 0);
   urls      prints the recorded runs (`<platform> <url>`, comma separated) for the summary.
-A failure exits 1 with an ACTIONS BUILD FAIL line; nothing is retried and there is no fallback (CLAUDE.md): autorelease.sh fails the release.
+A failure exits 1 with an ACTIONS BUILD FAIL line; build/verification failures never retry or fall back to the Mac host. One explicit
+exception: if a `macos` build dispatched on GitHub's free `macos-15` runner is cancelled by GitHub before acquiring any runner (capacity
+outage: job concluded `cancelled` with no runner_name and no steps), `collect` dispatches one fresh run on `blacksmith-6vcpu-macos-15`
+within the remaining timeout budget.
 """
 from __future__ import annotations
 
@@ -47,6 +50,7 @@ VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|nightly|preview)\.[0-
 SHA = re.compile(r"[0-9a-f]{40}")
 REPO_NAME = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")
 PLATFORMS = ("macos", "linux", "windows")
+MACOS_RUNNERS = ("github", "blacksmith")
 POLL = float(os.environ.get("OPENBFME_RELEASE_ACTIONS_POLL", "20"))   # seconds between reads of a run (tests: 0)
 FIND = int(os.environ.get("OPENBFME_RELEASE_ACTIONS_FIND", "30"))     # reads a not yet visible run is waited for (GitHub's lag)
 
@@ -177,27 +181,56 @@ def title(platform: str, version: str, request: str) -> str:
     return f"Release package {platform} {version} (request {request})"
 
 
-def dispatch(c: Ctx, platform: str, record: Path) -> int:
+def _dispatch_one(c: Ctx, platform: str, record: Path, *, macos_runner: str = "github", allow_replace: bool = False) -> dict:
+    if platform == "macos" and macos_runner not in MACOS_RUNNERS:
+        fail(f"macos_runner {macos_runner!r} is not one of {', '.join(MACOS_RUNNERS)}")
     rec = load_record(record)
-    if platform in rec:
+    if not allow_replace and platform in rec:
         fail(f"{platform} was already dispatched for this release ({rec[platform].get('url')})")
     if c.remote_value() != c.commit:
         fail(f"{c.ref} of {c.remote} is not the candidate {c.commit} (stage first)")
     request = secrets.token_hex(16)
+    entry = {"run_id": None, "request": request, "commit": c.commit, "version": c.version, "url": None}
+    if platform == "macos":
+        entry["macos_runner"] = macos_runner
     # recorded before the dispatch (Sol r1): a lost answer or a killed run still leaves the request, which `cancel` finds by its title
-    rec[platform] = {"run_id": None, "request": request, "commit": c.commit, "version": c.version, "url": None}
+    rec[platform] = entry
     write_record(record, rec)
-    out = c.json_api("--method", "POST", f"repos/{c.repo}/actions/workflows/{os.path.basename(WORKFLOW)}/dispatches",
-                     "-f", f"ref={c.branch}", "-f", f"inputs[platform]={platform}", "-f", f"inputs[commit]={c.commit}",
-                     "-f", f"inputs[version]={c.version}", "-f", f"inputs[request]={request}", "-F", "return_run_details=true")
+    args = ["--method", "POST", f"repos/{c.repo}/actions/workflows/{os.path.basename(WORKFLOW)}/dispatches",
+            "-f", f"ref={c.branch}", "-f", f"inputs[platform]={platform}", "-f", f"inputs[commit]={c.commit}",
+            "-f", f"inputs[version]={c.version}", "-f", f"inputs[request]={request}"]
+    if platform == "macos":
+        args += ["-f", f"inputs[macos_runner]={macos_runner}"]
+    args += ["-F", "return_run_details=true"]
+    out = c.json_api(*args)
     run_id = out.get("workflow_run_id") if isinstance(out, dict) else None
     if not isinstance(run_id, int) or run_id <= 0:
         fail("GitHub did not return the dispatched run's id (return_run_details)")
     url = out.get("html_url") or f"https://github.com/{c.repo}/actions/runs/{run_id}"
-    rec[platform] = {"run_id": run_id, "request": request, "commit": c.commit, "version": c.version, "url": url}
+    entry = {**entry, "run_id": run_id, "url": url}
+    rec[platform] = entry
     write_record(record, rec)
-    print(f"ACTIONS dispatched {platform} {c.version}: {url}")
+    suffix = f" (macos_runner={macos_runner})" if platform == "macos" else ""
+    print(f"ACTIONS dispatched {platform} {c.version}{suffix}: {url}")
+    return entry
+
+
+def dispatch(c: Ctx, platform: str, record: Path, macos_runner: str = "github") -> int:
+    _dispatch_one(c, platform, record, macos_runner=macos_runner)
     return 0
+
+
+def _macos_runner_unavailable(jobs: list[dict], want_job: str) -> bool:
+    """True only when GitHub cancelled the macOS job before acquiring any hosted runner and no other job ran."""
+    if not jobs or not all(isinstance(j, dict) for j in jobs):
+        return False
+    states = {j.get("name"): j.get("conclusion") for j in jobs}
+    if len(states) != len(jobs) or states.get(want_job) != "cancelled":
+        return False
+    if any(v != "skipped" for k, v in states.items() if k != want_job):
+        return False
+    mac = next((j for j in jobs if j.get("name") == want_job), None)
+    return mac is not None and not mac.get("runner_name") and not mac.get("steps")
 
 
 def cancel(c: Ctx, record: Path) -> int:
@@ -255,57 +288,66 @@ def collect(c: Ctx, platform: str, record: Path, out: Path, timeout: int) -> int
         fail(f"no dispatched {platform} run in {record}")
     if rec.get("commit") != c.commit or rec.get("version") != c.version:
         fail(f"the recorded {platform} run is for {rec.get('version')} at {rec.get('commit')}, not {c.version} at {c.commit}")
-    run_id, request, url = rec["run_id"], rec["request"], rec["url"]
-    if not isinstance(run_id, int):
-        fail(f"the {platform} dispatch was never answered with its run (see the dispatch's failure)")
     if not out.is_dir() or any(out.iterdir()):
         fail(f"{out} must be an empty folder")
     login = c.api("user", "--jq", ".login").strip()
     if not login:
         fail("cannot read the release account (gh api user)")
-    print(f"ACTIONS waiting for the {platform} build {url} (at most {timeout} s)")
     deadline = time.monotonic() + timeout
-    seen = 0
-    while True:
-        r = subprocess.run([c.gh, "api", f"repos/{c.repo}/actions/runs/{run_id}"], capture_output=True, text=True)
-        if r.returncode == 0:
-            try:
-                run = json.loads(r.stdout)
-            except ValueError:
-                fail(f"gh api for the run {run_id} did not answer JSON")
-            if run.get("status") == "completed":
-                break
-        elif seen >= FIND:
-            fail(f"the run {run_id} cannot be read: {r.stderr.strip()[-300:]}")
-        else:
-            seen += 1   # a just-dispatched run can take a moment to become readable
-        if time.monotonic() >= deadline:
-            subprocess.run([c.gh, "api", "--method", "POST", f"repos/{c.repo}/actions/runs/{run_id}/cancel"], capture_output=True)
-            fail(f"the {platform} build {url} did not finish within {timeout} s (cancelled): the release fails, nothing was published")
-        time.sleep(POLL)
-    want_title = title(platform, c.version, request)
-    checks = [
-        (run.get("id") == run_id, f"the run is {run.get('id')}, not the dispatched {run_id}"),
-        (run.get("event") == "workflow_dispatch", f"the run's event is {run.get('event')}"),
-        (run.get("path") == WORKFLOW, f"the run's workflow is {run.get('path')}, not {WORKFLOW}"),
-        (run.get("head_sha") == c.commit, f"the run built {run.get('head_sha')}, not the candidate {c.commit}"),
-        (run.get("head_branch") == c.branch, f"the run is on {run.get('head_branch')}, not {c.branch}"),
-        (((run.get("actor") or {}).get("login")) == login, f"the run's actor is not the release account {login}"),
-        (((run.get("triggering_actor") or {}).get("login")) == login, f"the run was triggered by someone else than {login}"),
-        (run.get("run_attempt") == 1, f"the run is attempt {run.get('run_attempt')} (a re-run), not the first"),
-        (run.get("display_title") == want_title, f"the run's title is {run.get('display_title')!r}, not {want_title!r}"),
-    ]
-    for ok, why in checks:
-        if not ok:
-            fail(f"the {platform} run {url} is refused: {why}")
-    if run.get("conclusion") != "success":
-        fail(f"the {platform} build {url} concluded {run.get('conclusion')}: the release fails, nothing was published")
-    jobs = c.json_api(f"repos/{c.repo}/actions/runs/{run_id}/jobs?per_page=100").get("jobs") or []
     want_job = job_name(platform)
-    states = {j.get("name"): j.get("conclusion") for j in jobs}
-    if len(states) != len(jobs) or states.get(want_job) != "success" or any(
-            v != "skipped" for k, v in states.items() if k != want_job):
-        fail(f"the {platform} run {url} jobs are {states}: only '{want_job}' may run and it must succeed")
+    while True:
+        run_id, request, url = rec["run_id"], rec["request"], rec["url"]
+        if not isinstance(run_id, int):
+            fail(f"the {platform} dispatch was never answered with its run (see the dispatch's failure)")
+        print(f"ACTIONS waiting for the {platform} build {url} (at most {timeout} s)")
+        seen = 0
+        while True:
+            r = subprocess.run([c.gh, "api", f"repos/{c.repo}/actions/runs/{run_id}"], capture_output=True, text=True)
+            if r.returncode == 0:
+                try:
+                    run = json.loads(r.stdout)
+                except ValueError:
+                    fail(f"gh api for the run {run_id} did not answer JSON")
+                if run.get("status") == "completed":
+                    break
+            elif seen >= FIND:
+                fail(f"the run {run_id} cannot be read: {r.stderr.strip()[-300:]}")
+            else:
+                seen += 1   # a just-dispatched run can take a moment to become readable
+            if time.monotonic() >= deadline:
+                subprocess.run([c.gh, "api", "--method", "POST", f"repos/{c.repo}/actions/runs/{run_id}/cancel"], capture_output=True)
+                fail(f"the {platform} build {url} did not finish within {timeout} s (cancelled): the release fails, nothing was published")
+            time.sleep(POLL)
+        want_title = title(platform, c.version, request)
+        checks = [
+            (run.get("id") == run_id, f"the run is {run.get('id')}, not the dispatched {run_id}"),
+            (run.get("event") == "workflow_dispatch", f"the run's event is {run.get('event')}"),
+            (run.get("path") == WORKFLOW, f"the run's workflow is {run.get('path')}, not {WORKFLOW}"),
+            (run.get("head_sha") == c.commit, f"the run built {run.get('head_sha')}, not the candidate {c.commit}"),
+            (run.get("head_branch") == c.branch, f"the run is on {run.get('head_branch')}, not {c.branch}"),
+            (((run.get("actor") or {}).get("login")) == login, f"the run's actor is not the release account {login}"),
+            (((run.get("triggering_actor") or {}).get("login")) == login, f"the run was triggered by someone else than {login}"),
+            (run.get("run_attempt") == 1, f"the run is attempt {run.get('run_attempt')} (a re-run), not the first"),
+            (run.get("display_title") == want_title, f"the run's title is {run.get('display_title')!r}, not {want_title!r}"),
+        ]
+        for ok, why in checks:
+            if not ok:
+                fail(f"the {platform} run {url} is refused: {why}")
+        if platform == "macos" and rec.get("macos_runner", "github") == "github" and run.get("conclusion") == "cancelled":
+            jobs = c.json_api(f"repos/{c.repo}/actions/runs/{run_id}/jobs?per_page=100").get("jobs") or []
+            if _macos_runner_unavailable(jobs, want_job):
+                print(f"ACTIONS macos: GitHub macos-15 runner unavailable on {url} (cancelled before acquiring a runner); "
+                      "retrying once on blacksmith-6vcpu-macos-15")
+                rec = _dispatch_one(c, platform, record, macos_runner="blacksmith", allow_replace=True)
+                continue
+        if run.get("conclusion") != "success":
+            fail(f"the {platform} build {url} concluded {run.get('conclusion')}: the release fails, nothing was published")
+        jobs = c.json_api(f"repos/{c.repo}/actions/runs/{run_id}/jobs?per_page=100").get("jobs") or []
+        states = {j.get("name"): j.get("conclusion") for j in jobs}
+        if len(states) != len(jobs) or states.get(want_job) != "success" or any(
+                v != "skipped" for k, v in states.items() if k != want_job):
+            fail(f"the {platform} run {url} jobs are {states}: only '{want_job}' may run and it must succeed")
+        break
     arts = c.json_api(f"repos/{c.repo}/actions/runs/{run_id}/artifacts?per_page=100")
     arts = arts.get("artifacts") if isinstance(arts, dict) else None
     name = f"{stem(platform, c.version)}-{request}"
@@ -354,6 +396,8 @@ def main(argv: list[str]) -> int:
         p.add_argument("--version", required=True)
         if name in ("dispatch", "collect"):
             p.add_argument("--platform", required=True, choices=PLATFORMS)
+        if name == "dispatch":
+            p.add_argument("--macos-runner", choices=MACOS_RUNNERS, default="github")
         if name in ("dispatch", "collect", "cancel", "urls"):
             p.add_argument("--record", required=True, type=Path)
         if name == "collect":
@@ -366,7 +410,7 @@ def main(argv: list[str]) -> int:
     if a.cmd == "unstage":
         return unstage(c)
     if a.cmd == "dispatch":
-        return dispatch(c, a.platform, a.record)
+        return dispatch(c, a.platform, a.record, macos_runner=a.macos_runner)
     if a.cmd == "cancel":
         return cancel(c, a.record)
     if a.cmd == "urls":

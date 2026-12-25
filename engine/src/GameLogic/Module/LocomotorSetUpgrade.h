@@ -36,6 +36,8 @@ public:
 	LocomotorSetUpgrade(Thing *thing, const LocomotorSetUpgradeModuleData *data)
 		: UpgradeModule(thing, data), m_data(data) {}
 	static void registerClass(ModuleFactory &factory);
+	// OpenBFME's own (no retail counterpart): after a whole load, runs the upgrade an object holds when its module came from the unported shell's block
+	void finishShellLoad();
 
 protected:
 	void upgradeImplementation() override; // BFME2 0x004B3F58
@@ -43,4 +45,5 @@ protected:
 
 private:
 	const LocomotorSetUpgradeModuleData *m_data;
+	bool m_loadedFromShell = false; ///< set by a version 1 load until finishShellLoad
 };

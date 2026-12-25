@@ -24,6 +24,7 @@ DrawableManager::DrawableManager(WW3DAssetManager &assets, GameLogic &logic)
 {
 	m_slots.resize(1); // slot 0 unused
 	m_services.animationSounds = &m_animationSounds; // lane AUDIO-4
+	m_services.audioLoops = &m_audioLoops;
 	// LOCAL-25: the presentation physics samples the logic's terrain
 	const GameLogic *logicPtr = &logic; // the drawables are made by the game that owns this logic and die with it
 	m_services.groundHeight = [logicPtr](float x, float y, Coord3D *normal) -> float {
@@ -400,7 +401,7 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 			}
 			break;
 		case ClientEvent::EVA_DAMAGED: // lane EVADAMAGE-1 (RW 0x67B4B7's Eva half)
-			EvaDamage::apply(ev, *this, m_evaDamage);
+			EvaDamage::apply(ev, *this, m_evaDamage, m_evaTemplates);
 			break;
 		case ClientEvent::DESELECT_LOCAL: // lane POSTERNPLOT-1 (RW 0x85834C)
 			if (m_deselectLocalHandler)

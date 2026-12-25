@@ -397,7 +397,7 @@ void ScriptEngine::xfer(Xfer &x)
 		{
 			x.xferUnsignedInt(&e.nameCrc);
 			x.xferObjectID(&e.source);
-			if (loading && e.source != INVALID_ID && e.source >= m_logic.getNextObjectID())
+			if (loading && e.source != INVALID_ID && e.source >= m_logic.getNextObjectID() && !GameLogic::isTreeObjectID(e.source))
 			{
 				throw XferException("script engine: a triggered special power names the object " + std::to_string(e.source) + ", which this game never made");
 			}
@@ -429,7 +429,7 @@ void ScriptEngine::xfer(Xfer &x)
 			{
 				continue;
 			}
-			if (id != INVALID_ID && id >= m_logic.getNextObjectID())
+			if (id != INVALID_ID && id >= m_logic.getNextObjectID() && !GameLogic::isTreeObjectID(id))
 			{
 				throw XferException("script engine: the reference '" + key.first + "/" + key.second + "' names the object " + std::to_string(id) +
 					", which this game never made");
@@ -468,7 +468,7 @@ void ScriptEngine::xfer(Xfer &x)
 			{
 				x.xferUnsignedInt(&e.nameCrc);
 				x.xferObjectID(&e.source);
-				if (loading && e.source != INVALID_ID && e.source >= m_logic.getNextObjectID())
+				if (loading && e.source != INVALID_ID && e.source >= m_logic.getNextObjectID() && !GameLogic::isTreeObjectID(e.source))
 				{
 					throw XferException("script engine: a completed upgrade names the object " + std::to_string(e.source) + ", which this game never made");
 				}

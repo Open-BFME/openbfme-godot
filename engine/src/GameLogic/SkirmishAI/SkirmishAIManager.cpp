@@ -42,6 +42,7 @@ int SkirmishAIManager::newGame(bool skirmishOrMultiplayer, bool loadingSave, con
 	{
 		return 0;
 	}
+	m_commanders.newGame();
 	if (!m_store || !m_store->dataBlockSeen())
 	{
 		m_errors.push_back("[S-410] skirmish ai: no SkirmishAIData was loaded (Default\\SkirmishAIData.ini): the computer players have no AI");
@@ -762,6 +763,7 @@ void SkirmishAIManager::reset()
 		m_logic.removeWorldHooks(m_worldHooks);
 		m_worldHooks = 0;
 	}
+	m_commanders.reset();
 	m_groups.clear();
 	m_infoPlayers.clear();
 	m_captureFlags.clear();
@@ -828,6 +830,11 @@ void SkirmishAIManager::crc(StateHasher &h) const
 			h.addI32(t.first);
 			h.addU32(t.second);
 		}
+	}
+	if (!m_commanders.empty())
+	{
+		h.addU32(0x434D4452u); // "CMDR"
+		m_commanders.crc(h);
 	}
 	// the data the AI decides from (SkirmishAIData, armies, bases and their layouts, dozers, PlayerAITypes): a peer with other data diverges here
 	h.addBool(m_store != nullptr);

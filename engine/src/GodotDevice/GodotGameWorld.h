@@ -40,6 +40,7 @@
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DStreakDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/HouseColor.h" // lane HCKEY-1: EntryView::staticKeyPalette
 #include "GameEngineDevice/W3DDevice/GameClient/W3DVegetationSway.h"
+#include "GodotDevice/GodotShaderWarmup.h"
 #include "GodotDevice/GodotW3DMaterial.h"
 #include "GodotDevice/GodotBlobShadows.h" // lane BLOBSHADOW-1: m_blobs
 #include "GameClient/DecalShadowFades.h" // lane DRAWDECAL-1: m_decalFades
@@ -56,6 +57,7 @@
 #include <godot_cpp/variant/transform3d.hpp>
 
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <set>
 #include <memory>
@@ -93,7 +95,8 @@ public:
 	~GameWorld() override;
 
 	// Loads the retail object world (the subsystem INI load with the real parsers, PlayerTemplates and the typed runtime modules: a few
-	// seconds), the GameData / AIData settings and the asset manager. Once per mounted file system. { ok, errors, seconds, templates, factions }
+	// seconds), the GameData / AIData settings and the asset manager. Once per mounted file system. { ok, errors, seconds, templates, factions,
+	// user_maps: { folder, cached, rebuilt, problems } (issue #627: the user maps added to the map cache) }
 	Dictionary setup(const Ref<RetailFileSystem> &fs);
 
 	// C++ access for the other device classes (the shell's lobby lists the logic's PlayerTemplate store and colour list): null / empty until setup() succeeded
@@ -706,7 +709,7 @@ public:
 	Dictionary recording_status() const;
 	Array list_replays(const String &directory) const;
 	ProfileIdentity net_profile() const;
-	// lane UBER-1: the simulation profile this player runs (the OpenBFME option "Uber performance mode", docs/UBER.md): "faithful" or "uber". It decides the
+	// lane UBER-1: the simulation profile this player runs (the option "Mode", docs/UBER.md): "faithful" or "uber". It decides the
 	// profile identity (LAN, replays) and every game this world starts must carry it (prepare_new_game refuses another). { ok, error }: refused while a
 	// LAN game (not the lobby list) is joined or hosted
 	Dictionary set_simulation_profile(const String &name);
@@ -715,7 +718,8 @@ public:
 	// a game. Diagnostics only: reads the logic between frames
 	Dictionary get_census() const;
 	String simulation_profile() const;
-	// lane UBERJOIN-1 (GameClient/GUI/ProfileSwitch.h): the lobby screens switch the profile for ONE game (a game list's Yes / No box: "Switch to Uber mode
+	String running_simulation_profile() const; // the profile the game being played runs (a mission: always faithful); without a game, simulation_profile()
+	// lane UBERJOIN-1 (GameClient/GUI/ProfileSwitch.h): the lobby screens switch the profile for ONE game (a game list's Yes / No box: "Switch to Enhanced mode
 	// and join?"). The player's own setting (set_simulation_profile, the option) is kept in m_choice.own and never written; restore_simulation_profile
 	// (bound: scripts/game.gd calls it when a game has ended, the screens when the room is left) puts it back. Refused inside a LAN game
 	bool switch_profile_for_game(SimulationProfile profile, std::string *why);
@@ -746,7 +750,13 @@ private:
 	Dictionary load_internal(const LiveGame::Options &lo, const String &map_name, const Dictionary &options, const Callable &progress, bool withTerrain);
 	Dictionary campaignHudStart() const; ///< lane BFME2CAMP1: the HUD's start of a campaign mission or tutorial (the local player, the first camera)
 	std::unique_ptr<NewGameStart> m_start;           ///< the prepared new game (LiveGame::Options::start points into it)
-	std::vector<MapCacheEntry> m_mapCache;           ///< maps\\mapcache.ini, read by setup()
+	std::vector<MapCacheEntry> m_mapCache;           ///< maps\\mapcache.ini and the user maps (issue #627), read by setup()
+	struct DecalSpecCache
+	{
+		bool resolved = false;
+		bool has = false;
+		BlobShadow::DecalSpec spec;
+	};
 	struct EntryView
 	{
 		int64_t instance = -1;
@@ -760,6 +770,9 @@ private:
 		const void *streakSource = nullptr;  ///< lane PERF-3: the entry's module data the streak cast below was made from
 		const W3DStreakDrawModuleData *streak = nullptr; ///< lane PERF-3: that data as a W3DStreakDraw's (refresh_streaks), null for other modules
 		bool streakKnown = false;
+		// update_decal_shadows: the entry's decal shadow (m_decalSpecs' row, or none) and the template, module data and model state it was looked up for
+		const DecalSpecCache *decalSpec = nullptr;
+		const void *decalTemplate = nullptr, *decalData = nullptr, *decalState = nullptr;
 		bool posed = false;
 		float offsetZ = 0.0f;           ///< RENDER-2: the construction offset the instance's transform carries (DrawEntry::constructionOffsetZ)
 		float opacity = 1.0f;           ///< PROJ-2: the drawable's fade the instance shows (Drawable::drawOpacity)
@@ -826,6 +839,13 @@ private:
 	// and the map, i.e. upgrades, rubble, damage variants) are built one per wave while the game runs. A wave never
 	// starts on a busy main frame; the next one waits longer after an expensive model.
 	void prewarm_wave_tick();
+	// GodotShaderWarmup.h: every shader the match's models, effects and projectiles can use is drawn once behind the loading screen
+	// (within a time limit; `loadStartMs`: when this load began). Returns the load report's "shader_warmup": count, left, collect_ms, ms
+	Dictionary warm_shaders(W3DInstancer &dyn, const std::function<void()> &drawFrame, double loadStartMs);
+	// the model shaders of every match of this session, built: the instancer that made them goes with its match
+	std::set<std::shared_ptr<const Ref<Shader>>> m_sessionShaders;
+	std::vector<ShaderWarmupModel> m_warmModels; // from prewarm_match_models, for warm_shaders
+	Ref<Shader> streakShader(bool additive);
 	struct PrewarmJob
 	{
 		std::string model; // lower-cased W3D name
@@ -877,13 +897,9 @@ private:
 	BlobShadow::DecalFades m_decalFades;
 	double m_decalClockMs = 0.0;
 	std::vector<SelectionDecal> m_decalShadows;
-	struct DecalSpecCache
-	{
-		bool resolved = false;
-		bool has = false;
-		BlobShadow::DecalSpec spec;
-	};
 	std::map<std::tuple<const void *, const void *, const void *>, DecalSpecCache> m_decalSpecs;
+	const DecalSpecCache &decal_spec(const Drawable &d, const DrawEntry &e, EntryView *view); // looked up once per change of the entry's state
+	std::vector<std::uint8_t> m_decalVisit, m_streakVisit; // per drawable slot: the walk below has something to do for it
 	static inline bool s_shadowDecals = false;
 	static inline bool s_shadowVolumes = false;
 
@@ -1009,7 +1025,7 @@ private:
 	std::vector<FootprintView> m_footprintViews;
 	void clearFootprint(const Coord3D &pos, float angle, const std::vector<ObjectGeometry::Shape> &shapes, bool propsOnly);
 	size_t m_treeEventsSeen = 0;
-	void heldClientWork(); // lane RENDERWAIT-1: the render side's reads of the live logic, where it is held
+	void heldClientWork(double dt); // lane RENDERWAIT-1: the render side's reads of the live logic, where it is held
 	void updateTreeTopple(double dt);
 	std::unique_ptr<W3DVegetationSway> m_vegSway; ///< lane VISUAL-2: the W3DTreeDraw trees' sway (null: the map has none)
 	std::array<int64_t, 11> m_swayTypeCounts{}; ///< lane VISUAL-2: the trees given each sway type (0: TaintedTree)
@@ -1051,6 +1067,8 @@ private:
 	bool m_renderInterpolation = true; ///< SMOOTH-1: handed to every LiveGame this world makes
 	bool m_logicThreadDefault = true;  ///< SMOOTH-1: the logic worker of the next load (option logic_thread)
 	double m_fxPendingDt = 0.0; ///< SMOOTH-1: render time the effect player has not stepped yet (the worker was busy)
+	UnsignedInt m_audioFrameSeen = 0xFFFFFFFFu; ///< the logic frame heldClientWork last saw (a big battle's audio waits one render frame after a new one)
+	bool m_audioWaited = false;
 	unsigned long long m_shroudVersionShown = ~0ull; ///< SMOOTH-1: the shroud view version of the shroud texture
 	const void *m_shroudViewShown = nullptr;
 	size_t m_animatedDrawables = 0;

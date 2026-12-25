@@ -22,6 +22,7 @@
 #include "Common/Thing/ModuleFactory.h"
 #include "Common/Thing/ThingFactory.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "Common/Xfer.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/GameLogicDispatch.h"
@@ -111,6 +112,41 @@ bool HordeContain::canToggleFormation() const
 	return true;
 }
 
+// the contain of `of`'s formation for `horde`, not installed yet; null when that template makes none
+HordeContain *HordeContain::makeFormation(Object &horde, const ThingTemplate &of)
+{
+	const ThingTemplate::Nugget *n = hordeContainNugget(of);
+	if (!n)
+	{
+		return nullptr;
+	}
+	std::unique_ptr<Module> made = horde.logic().modules().newModule(&horde, n->name, n->data.get(), MODULETYPE_BEHAVIOR);
+	HordeContain *fresh = dynamic_cast<HordeContain *>(made.get());
+	if (!fresh)
+	{
+		return nullptr;
+	}
+	made.release();
+	const ThingTemplate::Nugget *own = hordeContainNugget(*horde.getTemplate()->getFinalOverride());
+	fresh->m_formationOf = own && own->data.get() == n->data.get() ? nullptr : &of;
+	return fresh;
+}
+
+// OpenBFME-original (a snapshot's content; retail saves no formation template that is known): see swappedFormation
+void HordeContain::loadFormation(Object &horde, const ThingTemplate &of)
+{
+	HordeContain *old = dynamic_cast<HordeContain *>(horde.getContain());
+	HordeContain *fresh = old ? makeFormation(horde, of) : nullptr;
+	if (!fresh)
+	{
+		throw XferException("the snapshot's object " + std::to_string(horde.getID()) + " '" + horde.getTemplate()->getName() + "' is in the formation of '" + of.getName() +
+			"', which is none for it");
+	}
+	UpdateModule *oldUpdate = old->asUpdateModule();
+	const std::unique_ptr<BehaviorModule> gone = horde.friend_replaceModule(old, std::unique_ptr<BehaviorModule>(fresh));
+	horde.logic().friend_replaceUpdateModule(oldUpdate, fresh);
+}
+
 // RW 0x86C7F6 -> RW 0x875FB2
 HordeContain *HordeContain::toggleFormation()
 {
@@ -122,14 +158,12 @@ HordeContain *HordeContain::toggleFormation()
 	{
 		return nullptr;
 	}
-	std::unique_ptr<Module> made = logic.modules().newModule(horde, n->name, n->data.get(), MODULETYPE_BEHAVIOR);
-	HordeContain *fresh = dynamic_cast<HordeContain *>(made.get());
+	HordeContain *fresh = makeFormation(*horde, *alt->getFinalOverride());
 	if (!fresh)
 	{
 		logic.reportError("HordeContain formation swap: " + alt->getName() + "'s " + n->name + " did not make a HordeContain");
 		return nullptr;
 	}
-	made.release();
 	std::unique_ptr<BehaviorModule> freshOwned(fresh);
 	fresh->onObjectCreated(); // the slot table, as at the alternate object's creation (RW 0x877751)
 	fresh->m_payloadCreated = true;

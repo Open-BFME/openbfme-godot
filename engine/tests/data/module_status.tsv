@@ -6,7 +6,7 @@ AIUpdateInterface	Behavior	ported
 
 AODCrushCollide	Behavior	missing
 
-AODHordeContain	Behavior	missing
+AODHordeContain	Behavior	ported
 
 ActivateModuleSpecialPower	Behavior	ported
 
@@ -16,7 +16,7 @@ AimWeaponBehavior	Behavior	ported
 
 AllowBannerSpawnUpgrade	Behavior	ported
 
-AnimalAIUpdate	Behavior	base-ai
+AnimalAIUpdate	Behavior	ported
 
 AnimatedParticleSysBoneClientUpdate	ClientUpdate	missing
 
@@ -54,7 +54,7 @@ AutoPickUpUpdate	Behavior	ported
 
 BannerCarrierUpdate	Behavior	ported
 
-BaseUpgrade	Behavior	missing
+BaseUpgrade	Behavior	ported
 
 BattlePlanUpdate	Behavior	missing
 
@@ -142,7 +142,7 @@ DeflectSpecialPower	Behavior	ported
 
 DelayedDeathBody	Behavior	ported
 
-DelayedLuaEventUpdate	Behavior	missing
+DelayedLuaEventUpdate	Behavior	ported
 
 DelayedUpgrade	Behavior	missing
 
@@ -156,7 +156,7 @@ DeployStyleAIUpdate	Behavior	ported
 
 DestroyDie	Behavior	ported
 
-DestroyEnvironmentUpdate	Behavior	missing
+DestroyEnvironmentUpdate	Behavior	ported
 
 DetachableRiderBody	Behavior	ported
 
@@ -322,13 +322,13 @@ LocomotorSetUpgrade	Behavior	ported
 
 ManTheWallsSpecialPower	Behavior	ported
 
-MaxHealthUpgrade	Behavior	missing
+MaxHealthUpgrade	Behavior	ported
 
 MineshaftPortalBehaviour	Behavior	missing
 
 MissileUpdate	Behavior	missing
 
-ModelConditionAudioLoopClientBehavior	ClientBehavior	missing
+ModelConditionAudioLoopClientBehavior	ClientBehavior	ported
 
 ModelConditionSoundSelectorClientBehavior	ClientBehavior	ported
 
@@ -336,7 +336,7 @@ ModelConditionSpecialAbilityUpdate	Behavior	ported
 
 ModelConditionUpgrade	Behavior	ported
 
-MoneyCrateCollide	Behavior	missing
+MoneyCrateCollide	Behavior	ported
 
 MonitorConditionUpdate	Behavior	ported
 
@@ -350,11 +350,11 @@ OCLUpdate	Behavior	ported
 
 OathbreakerBody	Behavior	missing
 
-OathbreakersFadeAwayBehavior	Behavior	missing
+OathbreakersFadeAwayBehavior	Behavior	ported
 
 ObjectCreationUpgrade	Behavior	ported
 
-OilSpillUpdate	Behavior	missing
+OilSpillUpdate	Behavior	ported
 
 OneRingPenaltyUpdate	Behavior	missing
 
@@ -386,9 +386,9 @@ ProductionSpeedBonus	Behavior	ported
 
 ProductionUpdate	Behavior	ported
 
-ProjectileStreamUpdate	Behavior	missing
+ProjectileStreamUpdate	Behavior	ported
 
-ProneUpdate	Behavior	missing
+ProneUpdate	Behavior	ported
 
 PropagandaTowerBehavior	Behavior	missing
 
@@ -424,7 +424,7 @@ RepairDockUpdate	Behavior	missing
 
 RepairSpecialPower	Behavior	ported
 
-ReplaceObjectUpdate	Behavior	missing
+ReplaceObjectUpdate	Behavior	ported
 
 ReplaceSelfUpgrade	Behavior	ported
 
@@ -440,7 +440,7 @@ RousingSpeechUpdate	Behavior	ported
 
 RubbleRiseUpdate	Behavior	ported
 
-RunOffMapBehavior	Behavior	missing
+RunOffMapBehavior	Behavior	ported
 
 SalvageCrateCollide	Behavior	ported
 
@@ -452,7 +452,7 @@ ShareExperienceBehavior	Behavior	ported
 
 ShipSlowDeathBehavior	Behavior	ported
 
-ShroudCrateCollide	Behavior	missing
+ShroudCrateCollide	Behavior	ported
 
 SiegeAIUpdate	Behavior	ported
 
@@ -488,13 +488,13 @@ SpecialEnemySenseUpdate	Behavior	ported
 
 SpecialPowerCompletionDie	Behavior	missing
 
-SpecialPowerCreate	Behavior	missing
+SpecialPowerCreate	Behavior	ported
 
 SpecialPowerModule	Behavior	ported
 
 SpecialPowerTimerRefreshSpecialPower	Behavior	ported
 
-SpellRechargeModifierUpgrade	Behavior	missing
+SpellRechargeModifierUpgrade	Behavior	ported
 
 SplitHordeSpecialPower	Behavior	ported
 
@@ -510,7 +510,7 @@ StealthDetectorUpdate	Behavior	ported
 
 StealthUpdate	Behavior	ported
 
-StealthUpgrade	Behavior	missing
+StealthUpgrade	Behavior	ported
 
 StopSpecialPower	Behavior	ported
 
@@ -566,7 +566,7 @@ ToggleHiddenSpecialAbilityUpdate	Behavior	ported
 
 ToggleMountedSpecialAbilityUpdate	Behavior	ported
 
-TooltipUpgrade	Behavior	missing
+TooltipUpgrade	Behavior	ported
 
 ToppleUpdate	Behavior	ported
 
@@ -578,9 +578,9 @@ TransportContain	Behavior	ported
 
 TunnelContain	Behavior	ported
 
-UnitCrateCollide	Behavior	missing
+UnitCrateCollide	Behavior	ported
 
-UnleashSpecialPower	Behavior	missing
+UnleashSpecialPower	Behavior	ported
 
 UnpauseSpecialPowerUpgrade	Behavior	ported
 
