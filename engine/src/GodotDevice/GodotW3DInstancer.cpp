@@ -65,14 +65,6 @@ Ref<Image> imageForRenderThread(const Ref<Image> &image)
 }
 
 
-// S-029 (1) warm-up: the first milliseconds of a game keep opaque pivot fades at 1 instead of the W3D screen-door dither.
-std::atomic<uint64_t> g_fadeWarmupUntilMs{ 0 };
-bool fade_warmup_active()
-{
-	const uint64_t until = g_fadeWarmupUntilMs.load(std::memory_order_relaxed);
-	return until != 0 && Time::get_singleton() != nullptr && (uint64_t)Time::get_singleton()->get_ticks_msec() < until;
-}
-
 // lane PERF-HD: every MultiMesh's custom AABB, a box beyond any map. Without one Godot recomputes the AABB over every instance at each set_buffer,
 // and an animated model's buffers are rewritten every frame; one MultiMesh holds a model's instances across the whole battlefield, so its own
 // box culled nothing anyway
@@ -106,14 +98,6 @@ const char *kindName(RenderSubObject::Kind k)
 }
 
 } // namespace
-
-void W3D_Set_Fade_Warmup(uint64_t durationMs)
-{
-	// `fade_warmup_active()` compares against Godot's ticks, so the deadline must be built from the same clock (not
-	// timing::nowMs(), whose steady_clock epoch is the machine's boot time on most platforms).
-	const Time *time = Time::get_singleton();
-	g_fadeWarmupUntilMs.store(time ? (uint64_t)time->get_ticks_msec() + durationMs : 0, std::memory_order_relaxed);
-}
 
 // RenderingDevice texture calls are only valid on the render thread. The node thread copies texel bytes into a
 // PackedByteArray and appends work here; call_on_render_thread runs that work in order. The callable is a static
@@ -738,6 +722,7 @@ void W3DInstancer::set_model_glow(int64_t model, bool emissive_only)
 		}
 		const uint32_t layers = d.Node->get_layer_mask();
 		d.Node->set_layer_mask(glow ? (layers | GlowPass::kGlowLayer) : (layers & ~GlowPass::kGlowLayer));
+		for (auto *node : d.FadeNodes) node->set_layer_mask(d.Node->get_layer_mask());
 	}
 }
 
@@ -1097,7 +1082,6 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 			gpu->HasSorted = true;
 			gpu->SortPriorities.insert(std::clamp(surf.Pass - std::min(surf.SortLevel, 31) * 4, -128, 127)); // the render_priority the material gets
 		}
-		if (surf.Kind == MATERIAL_FX || (surf.Kind == MATERIAL_CLASSIC && surf.State.Blend == W3D_GODOT_BLEND_OPAQUE)) gpu->HasOpaque = true;
 		Array arrays;
 		arrays.resize(Mesh::ARRAY_MAX);
 		arrays[Mesh::ARRAY_VERTEX] = positions;
@@ -1162,6 +1146,7 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 		gpu->Mesh->surface_set_material(surfaceIndex, mat.Material);
 		gpu->Materials.push_back(mat.Material);
 		gpu->Keys.push_back(mat.Key);
+		if (mat.Key.Blend == W3D_GODOT_BLEND_OPAQUE && !mat.Key.AlphaOverride) gpu->HasOpaque = true;
 		for (const W3DMapperBinding &b : mat.Mappers) gpu->Mappers.push_back(b);
 		for (const std::string &n : mat.Notes) gpu->Notes.push_back(n);
 		for (const std::string &e : mat.Errors) gpu->Errors.push_back(e);
@@ -2629,17 +2614,6 @@ void W3DInstancer::write_palette(const Instance &inst)
 
 void W3DInstancer::write_buffers()
 {
-	// S-029: the warm-up override is written into the packed fade (1.0) without changing the pose's real PivotFade. When it
-	// starts or ends, every buffer must be packed again or a frozen pose keeps the old forced value for the rest of the game.
-	const bool fadeWarm = fade_warmup_active();
-	if (fadeWarm != FadeWarmupActive)
-	{
-		FadeWarmupActive = fadeWarm;
-		for (std::unique_ptr<Model> &m : Models)
-		{
-			m->BuffersDirty = true;
-		}
-	}
 	// Camera for depth sorting: the explicit one, else the viewport's current camera.
 	bool haveCamera = false;
 	::Vector3 camPos, camForward;
@@ -2670,7 +2644,7 @@ void W3DInstancer::write_buffers()
 	LastNodeXf = nodeXf;
 	HaveLastCamera = haveCamera;
 
-	int dithered = 0, sortedItems = 0, visible = 0, writes = 0;
+	int sortedItems = 0, visible = 0, writes = 0;
 	bool missedCamera = false;
 	bool sortRewritten = false;
 	// lane GPUPERF-2: the instances in view of the cameras of this moment (the draws written below leave the others out; cull_draws redoes it at
@@ -2714,13 +2688,11 @@ void W3DInstancer::write_buffers()
 			}
 		}
 		bool wrote = false;
-		m.Dithered = 0;
 		m.SortedItems = 0;
 		for (DrawItem &d : m.Draws)
 		{
 			if (!m.BuffersDirty && !d.PoseDirty && !(d.Mesh->HasSorted && cameraMoved))
 			{
-				m.Dithered += d.Dithered;
 				m.SortedItems += d.HasBatch ? 1 : 0;
 				visible += (int)d.Packed.size(); // lane GPUPERF-2: the drawn set may be smaller than Order (empty when every member is off screen)
 				continue;
@@ -2729,7 +2701,6 @@ void W3DInstancer::write_buffers()
 			// consumeQueries skips HasSorted draws, so include it here when a bone-queried pose is consumed by a sorted rewrite
 			const bool updateShadow = m.BuffersDirty || d.PoseDirty || (d.Mesh->HasSorted && consumeQueries) || (d.ShadowMM.is_valid() && !d.ShadowBoxValid);
 			d.PoseDirty = false;
-			d.Dithered = 0;
 			const int bone = d.Sub->BoneIndex;
 			const size_t drawIndex = (size_t)(&d - m.Draws.data());
 			std::vector<int> &ids = d.Order;
@@ -2801,19 +2772,8 @@ void W3DInstancer::write_buffers()
 					missedCamera = true;
 				}
 			}
-			for (int id : ids)
-			{
-				const Instance &inst = Instances[(size_t)id];
-				const Instance &src = pose_source(inst);
-				// S-029 counts the members, drawn or culled. The warm-up forces an opaque fade to 1 only for an opaque mesh with
-				// full instance opacity; a normal instance's partial fade is still dithered and stays in the count. The placement
-				// ghost's AlphaOverride is an alpha blend, not a dither, so it is excluded.
-				const bool forcedOpaque = d.Mesh->HasOpaque && fade_warmup_active() && !AlphaOverride && inst.Opacity >= 0.999f;
-				if (d.Mesh->HasOpaque && !AlphaOverride && !forcedOpaque && src.Pose.PivotFade[(size_t)bone] * inst.Opacity < 0.999f) ++d.Dithered;
-			}
 			pack_draw(m, d, updateShadow); // lane GPUPERF-2: the buffer, the MultiMeshes' boxes and the shadow batch
 			visible += (int)d.Packed.size();
-			m.Dithered += d.Dithered;
 		}
 		if (wrote) ++writes;
 		if (consumeQueries)
@@ -2823,7 +2783,6 @@ void W3DInstancer::write_buffers()
 		}
 		m.PoseEvaluated = false;
 		m.BuffersDirty = false;
-		dithered += m.Dithered;
 		sortedItems += m.SortedItems;
 	}
 	if (DrawCulling)
@@ -2834,7 +2793,6 @@ void W3DInstancer::write_buffers()
 				culled += (int)d.Order.size() - (int)d.Packed.size();
 		DrawCulled = culled;
 	}
-	DitheredFadeInstances = dithered;
 	SortedDrawItems = sortedItems;
 	VisibleInstances = visible;
 	BufferWrites = writes;
@@ -2850,7 +2808,6 @@ void W3DInstancer::write_buffers()
 		InterleavedBatchPairs = (int)W3D_Count_Interleaved_Batches(SortBatchScratch);
 	}
 	if (InterleavedBatchPairs > 0) warn_stop(W3D_Batch_Order_Stop((size_t)InterleavedBatchPairs));
-	if (dithered > 0) warn_stop(W3D_Fade_Dither_Stop((size_t)dithered));
 	if (missedCamera)
 	{
 		warn("blended draw items are drawn in insertion order: no sort camera (set_sort_camera) and no current Camera3D");
@@ -2955,11 +2912,41 @@ void W3DInstancer::compute_in_view(const std::vector<Plane> &planes, const Trans
 	++InViewEpoch;
 }
 
+// Godot selects the transparent pass per surface, not per MultiMesh entry.
+// Keep the solid mesh untouched (including its shadow and occlusion passes).
+// Only a mesh that actually fades needs this variant.
+void W3DInstancer::ensure_fade_mesh(MeshGpu &gpu)
+{
+	if (gpu.FadeMesh.is_valid()) return;
+	gpu.FadeMesh = gpu.Mesh->duplicate();
+	for (size_t i = 0; i < gpu.Keys.size(); ++i)
+	{
+		W3DShaderKey key = gpu.Keys[i];
+		if (key.Blend != W3D_GODOT_BLEND_OPAQUE || key.AlphaOverride) continue;
+		key.OpaqueFade = true;
+		key.SelectionDecals = false;
+		const Ref<ShaderMaterial> &base = gpu.Materials[i];
+		Ref<ShaderMaterial> fade = base->duplicate();
+		fade->set_next_pass(Ref<Material>());
+		fade->set_shader(Materials->Get_Shader(key));
+		fade->set_shader_parameter("w3d_palette", palette_sampler());
+		AllMaterials.push_back(fade);
+		gpu.FadeMesh->surface_set_material((int)i, fade);
+		// A texture mapper has a stateful clock. Evaluate it once and send
+		// the same matrix to both materials, even during a paused game.
+		for (W3DMapperBinding &binding : Mappers)
+		{
+			if (binding.Material == base) binding.FadeMaterial = fade;
+		}
+	}
+}
+
 void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
 {
 	const int bone = d.Sub->BoneIndex;
 	const bool culling = DrawCulling && InViewValid;
-	const float radius = culling ? cull_radius(m) : 0.0f;
+	const float radius = culling || d.Mesh->HasOpaque ? cull_radius(m) : 0.0f;
+	int fading = 0;
 	d.Packed.clear();
 	float *buf = nullptr;
 	int count = 0;
@@ -2968,10 +2955,7 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
 	// be built from instances the camera culling left out
 	auto fill = [&](const Instance &inst, float *o) {
 		const Instance &src = pose_source(inst); // lane PERF-HD
-		// S-029 (1): the first milliseconds keep opaque surfaces fully opaque instead of the screen-door fade dither.
-		// The placement ghost (AlphaOverride) and the phantom structure (opacity < 1) keep their intended translucency.
-		const bool fadeWarm = fade_warmup_active() && !AlphaOverride && inst.Opacity >= 0.999f;
-		const float fade = (d.Mesh->HasOpaque && fadeWarm) ? 1.0f : src.Pose.PivotFade[(size_t)bone] * inst.Opacity; // PROJ-2: the drawable's opacity
+		const float fade = src.Pose.PivotFade[(size_t)bone] * inst.Opacity;
 		const Basis &b = inst.Xf.basis;
 		o[0] = b.rows[0][0]; o[1] = b.rows[0][1]; o[2] = b.rows[0][2]; o[3] = inst.Xf.origin.x;
 		o[4] = b.rows[1][0]; o[5] = b.rows[1][1]; o[6] = b.rows[1][2]; o[7] = inst.Xf.origin.y;
@@ -2994,20 +2978,51 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
 		{
 			continue; // lane GPUPERF-2: outside every camera's frustum
 		}
-		if (!buf)
-		{
-			buf = d.Buffer.ptrw();
-		}
 		const Instance &inst = Instances[(size_t)id];
+		d.Packed.push_back(id);
+		if (d.Mesh->HasOpaque && pose_source(inst).Pose.PivotFade[(size_t)bone] * inst.Opacity < 1.0f)
+		{
+			// Give each fading copy its own bounds so Godot can order it
+			// against other transparent objects, including other models.
+			if (fading == (int)d.FadeNodes.size())
+			{
+				ensure_fade_mesh(*d.Mesh);
+				Ref<MultiMesh> mm;
+				mm.instantiate();
+				mm->set_transform_format(MultiMesh::TRANSFORM_3D);
+				mm->set_use_custom_data(true);
+				mm->set_mesh(d.Mesh->FadeMesh);
+				mm->set_instance_count(1);
+				auto *node = memnew(MultiMeshInstance3D);
+				node->set_multimesh(mm);
+				node->set_layer_mask(d.Node->get_layer_mask());
+				node->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+				node->set_sorting_use_aabb_center(true);
+				add_child(node);
+				d.FadeNodes.push_back(node);
+			}
+			auto *node = d.FadeNodes[(size_t)fading++];
+			const Ref<MultiMesh> mm = node->get_multimesh();
+			PackedFloat32Array data;
+			data.resize(16);
+			fill(inst, data.ptrw());
+			mm->set_custom_aabb(sphereBoxOf(inst));
+			mm->set_buffer(data);
+			node->show();
+			continue;
+		}
+		if (!buf) buf = d.Buffer.ptrw();
 		fill(inst, buf + (size_t)count * 16);
 		if (culling)
 		{
 			const AABB sphereBox = sphereBoxOf(inst);
 			box = count == 0 ? sphereBox : box.merge(sphereBox);
 		}
-		d.Packed.push_back(id);
 		++count;
 	}
+	for (int j = fading; j < d.Fading; ++j) d.FadeNodes[(size_t)j]->hide();
+	BlendedFadeInstances += fading - d.Fading;
+	d.Fading = fading;
 	if (count > 0)
 	{
 		d.MM->set_buffer(d.Buffer);
@@ -3037,7 +3052,8 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
 	for (int id : d.Order)
 	{
 		const Instance &inst = Instances[(size_t)id];
-		if (!casts_shadow(inst))
+		// A transparent copy must not write a solid silhouette to the shadow map.
+		if (!casts_shadow(inst) || (d.Mesh->HasOpaque && pose_source(inst).Pose.PivotFade[(size_t)bone] * inst.Opacity < 1.0f))
 		{
 			continue;
 		}
@@ -3127,7 +3143,7 @@ void W3DInstancer::cull_draws()
 					}
 				}
 				const bool needShadow = d.ShadowMM.is_valid() && !d.ShadowBoxValid;
-				if (PackScratch != d.Packed || d.MM->get_visible_instance_count() != (int)d.Packed.size() || needShadow)
+				if (PackScratch != d.Packed || d.MM->get_visible_instance_count() + d.Fading != (int)d.Packed.size() || needShadow)
 				{
 					pack_draw(*mp, d, needShadow);
 				}
@@ -3166,6 +3182,11 @@ void W3DInstancer::update_mappers()
 		}
 		b.Material->set_shader_parameter(MapperNames[stage].first, Vector4(m.M[0][0], m.M[0][1], m.M[0][2], m.M[0][3]));
 		b.Material->set_shader_parameter(MapperNames[stage].second, Vector4(m.M[1][0], m.M[1][1], m.M[1][2], m.M[1][3]));
+		if (b.FadeMaterial.is_valid())
+		{
+			b.FadeMaterial->set_shader_parameter(MapperNames[stage].first, Vector4(m.M[0][0], m.M[0][1], m.M[0][2], m.M[0][3]));
+			b.FadeMaterial->set_shader_parameter(MapperNames[stage].second, Vector4(m.M[1][0], m.M[1][1], m.M[1][2], m.M[1][3]));
+		}
 	}
 	MapperMs = msSince(t0);
 }
@@ -3714,7 +3735,8 @@ Dictionary W3DInstancer::get_stats() const
 	s["errors"] = (int64_t)Errors.size();
 	s["warnings"] = (int64_t)Warnings.size();
 	s["inexact_pose_instances"] = InexactPoseTotal;     // S-028 in the last update
-	s["dithered_fade_instances"] = DitheredFadeInstances; // S-029 in the last update
+	s["dithered_fade_instances"] = 0; // retained for existing diagnostics
+	s["blended_fade_instances"] = BlendedFadeInstances;
 	s["sorted_draw_items"] = SortedDrawItems;
 	s["interleaved_batch_pairs"] = InterleavedBatchPairs; // S-029 (second condition) in the last update
 	s["draw_culling"] = DrawCulling;         // lane GPUPERF-2: set_draw_culling, the slots the last compaction left out of the draw lists, its time
@@ -3774,6 +3796,13 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 						W3DShaderKey selected = key;
 						selected.SelectionDecals = true;
 						add(selected, layout, true);
+					}
+					if (opaque)
+					{
+						W3DShaderKey fading = key;
+						fading.OpaqueFade = true;
+						fading.SelectionDecals = false;
+						add(fading, layout, false);
 					}
 					if (model.placement)
 					{

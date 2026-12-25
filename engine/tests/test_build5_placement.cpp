@@ -555,6 +555,47 @@ TEST_CASE("build5 r2 pointer alignment: with the device's order (camera frame, t
 	r.button(HudInput::Button::Right, false, q2.x, q2.y);
 }
 
+static void checkPlacedPreview(const PlacementIcons &cursor, PlacementIcons &placed, const InGameUI &ui)
+{
+	REQUIRE_FALSE(cursor.icons().empty());
+	placed.placeSite(*cursor.icons()[0].tt, ui.placeLocation(), ui.placeAngle());
+	placed.advanceIcons(33.0);
+	CHECK(placed.errors().empty());
+	REQUIRE(placed.icons().size() == cursor.icons().size());
+	for (size_t i = 0; i < placed.icons().size(); ++i)
+	{
+		const auto &site = placed.icons()[i];
+		const auto &preview = cursor.icons()[i];
+		CHECK(site.tt == preview.tt);
+		CHECK(site.bib == PlacementIcons::BIB_NONE);
+		CHECK(site.tint == PlacementIcons::TINT_NONE);
+		CHECK(site.angle == preview.angle);
+		const Drawable &a = *site.drawable, &b = *preview.drawable;
+		CHECK(a.getID() != b.getID());
+		CHECK(a.getHouseColor() == b.getHouseColor());
+		CHECK(a.drawOpacity() == 0.45f);
+		CHECK(a.drawOpacity() == b.drawOpacity());
+		CHECK(a.getModelConditionFlags() == b.getModelConditionFlags());
+		CHECK(a.getPosition()->x == b.getPosition()->x);
+		CHECK(a.getPosition()->y == b.getPosition()->y);
+		CHECK(a.getPosition()->z == b.getPosition()->z);
+		REQUIRE(a.entries().size() == b.entries().size());
+		for (size_t k = 0; k < a.entries().size(); ++k)
+		{
+			const auto &entry = a.entries()[k], &expected = b.entries()[k];
+			CHECK(entry.kind == expected.kind);
+			CHECK(entry.moduleHidden == expected.moduleHidden);
+			if (entry.kind != W3D_DRAWKIND_MODEL || !entry.draw) continue;
+			REQUIRE(expected.draw);
+			W3DDrawPoseView actual, wanted;
+			entry.draw->poseView(actual);
+			expected.draw->poseView(wanted);
+			REQUIRE(actual.model == wanted.model);
+			if (actual.model) CHECK(*actual.hiddenSubObjects == *wanted.hiddenSubObjects);
+		}
+	}
+}
+
 TEST_CASE("build5 r2 ghost drawables: the builder's colour, opacity 0.45, BUILD_PLACEMENT_CURSOR and the draw script's hidden sub objects")
 {
 	if (!haveWorld("build5 ghost drawables"))
@@ -573,6 +614,8 @@ TEST_CASE("build5 r2 ghost drawables: the builder's colour, opacity 0.45, BUILD_
 	REQUIRE(icons.icons().size() == 1);
 	const PlacementIcons::Icon &ic = icons.icons()[0];
 	const Drawable &d = *ic.drawable;
+	PlacementIcons placed(r.game->drawables().services(), r.game->logic());
+	checkPlacedPreview(icons, placed, r.ui());
 	// RW 0x69C731: the builder's player colour (RW 0x674504)
 	const Player *owner = porter->getControllingPlayer();
 	CHECK(d.getHouseColor() == (r.game->logic().settings().night ? owner->getPlayerNightColor() : owner->getPlayerColor()));
@@ -701,6 +744,12 @@ TEST_CASE("build5 r2 fortress plots: a castle's ghost judges only its BASE_SITE 
 			REQUIRE_MESSAGE(icons.errors().empty(), icons.errors().front());
 			REQUIRE(icons.castle());
 			REQUIRE(icons.icons().size() > 1);
+			if (k == 0)
+			{
+				PlacementIcons placed(r.game->drawables().services(), r.game->logic());
+				placed.setCastleStore(&castles);
+				checkPlacedPreview(icons, placed, r.ui());
+			}
 			REQUIRE((r.ui().clientFrame() & 1) == 1u);
 			bool failed = false;
 			for (size_t i = 0; i < icons.icons().size(); ++i)
@@ -1121,10 +1170,30 @@ TEST_CASE("build5 r3 alpha override: an opaque surface of a translucent drawable
 	k0.Blend = W3D_GODOT_BLEND_OPAQUE;
 	k0.Texturing = true;
 	CHECK(k0.Id().find("_ao") == std::string::npos); // every existing id stays what it was
-	// the plain opaque surface dithers its fade in the opaque pass and converts to linear once
+	// No screen-coordinate threshold in the solid or transparent pass.
 	CHECK(plain.find("blend_mix") == std::string::npos);
-	// lane FADEFLOOR-1: below a fade of 1/64 nothing is drawn (retail's blend moves no channel by 4 / 255), above it the dither
-	CHECK(plain.find("if (v_fade < 0.015625 || v_fade <= ign) { discard; }") != std::string::npos);
+	CHECK(plain.find("FRAGCOORD") == std::string::npos);
+	W3DShaderKey fade = k0;
+	fade.OpaqueFade = true;
+	fade.AlphaTest = true;
+	const auto blended = Generate_W3D_Shader_Code(fade);
+	CHECK(fade.Id() != k0.Id());
+	CHECK(blended.find("blend_mix") != std::string::npos);
+	CHECK(blended.find("depth_draw_always") != std::string::npos);
+	CHECK(blended.find("a < w3d_alpha_ref") < blended.find("ALPHA = v_fade;")); // tolerance: only the order of the cutout and fade matters, not their byte offsets.
+	CHECK(blended.find("ALPHA = v_fade;") != std::string::npos);
+	CHECK(blended.find("FRAGCOORD") == std::string::npos);
+	CHECK(blended.find("ALBEDO = w3d_to_linear") == std::string::npos);
+	fade.DepthWrite = false;
+	const auto noWrite = Generate_W3D_Shader_Code(fade);
+	CHECK(noWrite.find("depth_draw_never") == noWrite.rfind("depth_draw_never"));
+	CHECK(noWrite.find("depth_draw_never") != std::string::npos);
+	W3DShaderKey premul = k0;
+	premul.Blend = W3D_GODOT_BLEND_PREMUL;
+	const auto pm = Generate_W3D_Shader_Code(premul);
+	CHECK(pm.find("blend_premul_alpha") != std::string::npos);
+	CHECK(pm.find("ALBEDO *= v_fade;") != std::string::npos);
+	CHECK(pm.find("ALPHA = a * v_fade;") != std::string::npos);
 	CHECK(plain.find("w3d_to_linear(clamp(cur.rgb") != std::string::npos);
 	// the translucent drawable's: SRC_ALPHA / ONE_MINUS_SRC_ALPHA with depth writes (theAlphaShader), alpha = alpha * the instance fade, no dither, gamma space
 	CHECK(ao.find("blend_mix") != std::string::npos);

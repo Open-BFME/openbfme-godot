@@ -58,6 +58,7 @@ using ::W3D_PALETTE_TEXELS_PER_PIVOT;
 struct W3DMapperBinding
 {
 	Ref<ShaderMaterial> Material;
+	Ref<ShaderMaterial> FadeMaterial; // shares the same animated UV transform
 	int Stage = 0;
 	std::shared_ptr<TextureMapperClass> Mapper;
 	std::string Source;               ///< name of the mesh the material was made for (diagnostics, get_mapper_state)
