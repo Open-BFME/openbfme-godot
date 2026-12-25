@@ -98,7 +98,7 @@ TEST_CASE("tint1: a script's flash lights the drawable on every 15th client fram
 	W3DLuaDrawScriptHost::Options hostOpt;
 	DrawServices services(assets, w.modules, hostOpt);
 	std::vector<std::string> problems;
-	Drawable d(services, w.get("TintGate"), (DrawableID)1, flashedId, {}, problems);
+	Drawable d(services, w.get("TintGate"), (DrawableID)1, (ObjectID)10, {}, problems);
 	REQUIRE(problems.empty());
 	CHECK_FALSE(d.stepTint(15)); // no flash, nothing to step
 	d.setFlash(0, 0x00FFFFFFu);
