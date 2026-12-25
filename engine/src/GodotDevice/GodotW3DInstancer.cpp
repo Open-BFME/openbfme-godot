@@ -65,6 +65,10 @@ Ref<Image> imageForRenderThread(const Ref<Image> &image)
 }
 
 
+// An opaque copy at this fade or above stays in the solid batch, with its shadow. Some clips hold a visible pivot at 1 - 2^-23 (MUHaradim_IDLC's arrow):
+// decoding noise, not a fade.
+constexpr float kSolidFade = 0.999f;
+
 // lane PERF-HD: every MultiMesh's custom AABB, a box beyond any map. Without one Godot recomputes the AABB over every instance at each set_buffer,
 // and an animated model's buffers are rewritten every frame; one MultiMesh holds a model's instances across the whole battlefield, so its own
 // box culled nothing anyway
@@ -2980,7 +2984,7 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
 		}
 		const Instance &inst = Instances[(size_t)id];
 		d.Packed.push_back(id);
-		if (d.Mesh->HasOpaque && pose_source(inst).Pose.PivotFade[(size_t)bone] * inst.Opacity < 1.0f)
+		if (d.Mesh->HasOpaque && pose_source(inst).Pose.PivotFade[(size_t)bone] * inst.Opacity < kSolidFade)
 		{
 			// Give each fading copy its own bounds so Godot can order it
 			// against other transparent objects, including other models.
@@ -3053,7 +3057,7 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
 	{
 		const Instance &inst = Instances[(size_t)id];
 		// A transparent copy must not write a solid silhouette to the shadow map.
-		if (!casts_shadow(inst) || (d.Mesh->HasOpaque && pose_source(inst).Pose.PivotFade[(size_t)bone] * inst.Opacity < 1.0f))
+		if (!casts_shadow(inst) || (d.Mesh->HasOpaque && pose_source(inst).Pose.PivotFade[(size_t)bone] * inst.Opacity < kSolidFade))
 		{
 			continue;
 		}
