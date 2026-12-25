@@ -16,8 +16,10 @@ uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 uniform bool snow = false;
 uniform vec3 box_min = vec3(0.0);   // Godot frame
 uniform vec3 box_size = vec3(1000.0, 400.0, 1000.0);
+uniform float ceiling = 100000.0;   // no drop is drawn above this height (Godot y): the box can be higher than the view wants
 uniform float fall_speed = 600.0;   // units / s
-uniform vec2 wind = vec2(0.0);      // Godot x / z units / s
+uniform vec2 wind = vec2(0.0);      // Godot x / z units / s: the slant and the gusts
+uniform vec2 drift = vec2(0.0);     // how far the wind has carried the drops so far (weather_box.gd adds it up)
 uniform float drop_length = 22.0;
 uniform float drop_width = 0.35;
 uniform float px_world = 0.001;     // the size of a pixel at distance 1 (2 tan(fov / 2) / viewport height)
@@ -52,21 +54,25 @@ void vertex() {
 	} else {
 		float speed = fall_speed * (0.8 + 0.4 * r2.x);
 		vec2 w = wind;
+		vec2 carried = drift;
 		vec3 p;
 		if (snow) {
-			// gusts: a slow wave over space and time pushes the flakes along the wind, plus each flake's own flutter
-			float g = sin(time * 0.35 + r.x * 6.0) * 0.5 + 0.5;
-			g = g * g * gust;
-			w = wind * (1.0 + g * 3.0) + vec2(sin(time * 1.3 + id), cos(time * 1.1 + id * 0.7)) * 6.0;
+			// gusts: a slow wave over space and time pushes the flakes along the wind, plus each flake's own flutter. These are the
+			// places those speeds lead to (their integrals), never a changing speed times the running time: that grows without end.
+			// speed: wind * 3 gust * (sin(a) / 2 + 1 / 2)^2, whose steady part (3/8) is in `drift`, and 6 * (sin, cos) of the flutter
+			float a = time * 0.35 + r.x * 6.0;
+			carried += wind * 3.0 * gust * (-cos(a) * 0.5 / 0.35 - sin(2.0 * a) * 0.125 / 0.7);
+			carried += vec2(-cos(time * 1.3 + id) / 1.3, sin(time * 1.1 + id * 0.7) / 1.1) * 6.0;
 		}
 		float t = time;
-		p.x = wrap_axis(r.x * 4096.0 + t * w.x, box_min.x, box_size.x);
-		p.z = wrap_axis(r.z * 4096.0 + t * w.y, box_min.z, box_size.z);
+		p.x = wrap_axis(r.x * 4096.0 + carried.x, box_min.x, box_size.x);
+		p.z = wrap_axis(r.z * 4096.0 + carried.y, box_min.z, box_size.z);
 		p.y = wrap_axis(r.y * 4096.0 - t * speed, box_min.y, box_size.y);
 		if (snow) {
 			p.x += sin(time * (0.7 + r2.y) + id) * 4.0;
 			p.z += cos(time * (0.6 + r2.x) + id * 1.3) * 4.0;
 		}
+		float under = clamp((ceiling - p.y) / 25.0, 0.0, 1.0); // eased in below the ceiling
 		vec3 to_cam = CAMERA_POSITION_WORLD - p;
 		float dist = length(to_cam);
 		vec3 view = to_cam / max(dist, 0.001);
@@ -76,7 +82,7 @@ void vertex() {
 			// flakes over the units, the owner 2026-10-29)
 			float size = mix(0.9, 1.8, r2.y);
 			float drawn = max(size, min_w * 1.4);
-			v_alpha = opacity * (size / drawn) * smoothstep(160.0, 320.0, dist);
+			v_alpha = opacity * (size / drawn) * smoothstep(160.0, 320.0, dist) * under;
 			vec3 side = normalize(cross(view, vec3(0.0, 1.0, 0.0)));
 			vec3 upv = cross(side, view);
 			VERTEX = p + side * (UV.x - 0.5) * drawn + upv * (UV.y - 0.5) * drawn;
@@ -87,8 +93,11 @@ void vertex() {
 			side = sl > 0.0001 ? side / sl : vec3(1.0, 0.0, 0.0);
 			float width = max(drop_width, min_w);
 			float len = drop_length * (0.7 + 0.6 * r2.y);
-			v_alpha = opacity * (drop_width / width) * smoothstep(40.0, 160.0, dist);
+			v_alpha = opacity * (drop_width / width) * smoothstep(40.0, 160.0, dist) * under;
 			VERTEX = p + side * (UV.x - 0.5) * width - axis * UV.y * len;
+		}
+		if (v_alpha <= 0.0) {
+			VERTEX = vec3(0.0); // nothing to see: no fill cost either
 		}
 	}
 }

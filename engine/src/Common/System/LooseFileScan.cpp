@@ -26,7 +26,7 @@ bool LooseFileScan::findLooseMaps(const std::string &installRoot, std::vector<Lo
 	stdfs::recursive_directory_iterator it(root, stdfs::directory_options::skip_permission_denied, ec), end;
 	for (; !ec && it != end; it.increment(ec))
 	{
-		if (!it->is_regular_file(ec))
+		if (!it->is_regular_file(ec) || PathIO::isMacOSMetadataFile(it->path()))
 		{
 			continue;
 		}

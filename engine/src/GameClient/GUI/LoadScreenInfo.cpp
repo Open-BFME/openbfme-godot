@@ -156,7 +156,7 @@ LoadScreenInfo makeLoadScreenInfo(const SkirmishGameInfo &game, const SkirmishSe
 	// lane UBER-1: the Uber performance mode is on the load screen too, so nobody is surprised the game is not the original's simulation
 	if (game.simulationProfile == SimulationProfile::Uber)
 	{
-		info.rulesSummary += (info.rulesSummary.empty() ? u"" : u"; ") + std::u16string(u"Uber performance mode");
+		info.rulesSummary += (info.rulesSummary.empty() ? u"" : u"; ") + std::u16string(u"Enhanced mode");
 	}
 	// lane CHEAT-1: a Cheat Mode game says so before it starts (and the in-game marker keeps saying it)
 	if (game.cheatModeOn())
@@ -259,7 +259,11 @@ std::string rankIconFor(const SkirmishGameSlot &slot, const std::u16string &army
 		}
 	}
 	int level = -1;
-	if (slot.isAI())
+	if (slot.isCommander())
+	{
+		level = 9; // OpenBFME (Commander v2): the brutal AI's, the highest a computer player has
+	}
+	else if (slot.isAI())
 	{
 		// RW 0x81CFAA: easy 1, medium 4, hard 6, brutal 9
 		static const int kAILevel[4] = { 1, 4, 6, 9 };

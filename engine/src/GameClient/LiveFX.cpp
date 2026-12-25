@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0. See GameClient/LiveFX.h.
 
 #include "GameClient/LiveFX.h"
+#include "Common/JobSystem.h"
 
 #include "Common/AsciiString.h"
 #include "Common/Audio/AudioEntryPoints.h"
@@ -223,6 +224,82 @@ std::vector<std::string> LiveFX::stops()
 	return out;
 }
 
+namespace
+{
+// a buff template's W3DBuffDraw ModelName; empty with `error` set when BuffLogic::addBuff refuses the template
+std::string buffModelOf(const ThingTemplate &t, const std::string &thingTemplate, std::string &error)
+{
+	const ThingTemplate::ModuleInfo &draws = t.drawModules();
+	const ThingTemplate::Nugget *first = draws.nuggets().empty() ? nullptr : &draws.nuggets().front();
+	const RawModuleData *raw = first ? dynamic_cast<const RawModuleData *>(first->data.get()) : nullptr;
+	if (!first)
+	{
+		error = "No draw module specified for Buff! In Buff (" + thingTemplate + ")";
+		return std::string();
+	}
+	if (first->name != "W3DBuffDraw" || !raw)
+	{
+		error = "Buff " + thingTemplate + " requires a W3DBuffDrawModule.";
+		return std::string();
+	}
+	std::string model;
+	for (const RawModuleData::Line &l : raw->lines())
+	{
+		std::string text = l.text.substr(0, l.text.find(';'));
+		const size_t eq = text.find('=');
+		if (eq == std::string::npos)
+		{
+			continue;
+		}
+		auto trim = [](std::string v) {
+			const size_t b = v.find_first_not_of(" \t\r");
+			const size_t e = v.find_last_not_of(" \t\r");
+			return b == std::string::npos ? std::string() : v.substr(b, e - b + 1);
+		};
+		if (AsciiStringUtil::compareNoCase(trim(text.substr(0, eq)), "ModelName") == 0)
+		{
+			model = trim(text.substr(eq + 1));
+		}
+	}
+	if (model.empty())
+	{
+		error = "Buff " + thingTemplate + ": its W3DBuffDraw has no ModelName";
+	}
+	return model;
+}
+} // namespace
+
+std::vector<std::string> LiveFX::buffModelNames()
+{
+	std::set<std::string> templates;
+	const FXListStore &lists = m_playback.fxLists();
+	for (const std::string &name : lists.listNames())
+	{
+		const FXList *list = lists.findFXList(name);
+		for (size_t i = 0; list && i < list->nuggets().size(); ++i)
+		{
+			const BuffFXNugget *buff = dynamic_cast<const BuffFXNugget *>(list->nuggets()[i].get());
+			if (buff && !buff->m_isComplexBuff)
+			{
+				templates.insert({ buff->m_buffThingTemplate, buff->m_buffOrcTemplate, buff->m_buffInfantryTemplate, buff->m_buffCavalryTemplate,
+					buff->m_buffTrollTemplate, buff->m_buffMumakilTemplate, buff->m_buffShipTemplate, buff->m_buffMonsterTemplate });
+			}
+		}
+	}
+	std::set<std::string> models;
+	for (const std::string &name : templates)
+	{
+		const ThingTemplate *t = m_game.logic().things().findTemplate(name);
+		std::string error;
+		const std::string model = t ? buffModelOf(*t, name, error) : std::string();
+		if (!model.empty())
+		{
+			models.insert(model);
+		}
+	}
+	return std::vector<std::string>(models.begin(), models.end());
+}
+
 bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingTemplate, int lifeFrames)
 {
 	// BuffNugget (BFME2 decomp BuffNuggetFXNugget.cpp): TheThingFactory->findTemplate (none: no buff); Drawable::TurnOnBuff -> MakeNormalBuff ->
@@ -231,47 +308,16 @@ bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingT
 	auto cached = m_buffModels.find(thingTemplate);
 	if (cached == m_buffModels.end())
 	{
-		std::string model;
 		const ThingTemplate *t = m_game.logic().things().findTemplate(thingTemplate);
 		if (!t)
 		{
 			return true; // findTemplate answered null: retail makes no buff (nothing to note)
 		}
-		const ThingTemplate::ModuleInfo &draws = t->drawModules();
-		const ThingTemplate::Nugget *first = draws.nuggets().empty() ? nullptr : &draws.nuggets().front();
-		const RawModuleData *raw = first ? dynamic_cast<const RawModuleData *>(first->data.get()) : nullptr;
-		if (!first)
+		std::string error;
+		const std::string model = buffModelOf(*t, thingTemplate, error);
+		if (!error.empty())
 		{
-			m_buffErrors.insert("No draw module specified for Buff! In Buff (" + thingTemplate + ")");
-		}
-		else if (first->name != "W3DBuffDraw" || !raw)
-		{
-			m_buffErrors.insert("Buff " + thingTemplate + " requires a W3DBuffDrawModule.");
-		}
-		else
-		{
-			for (const RawModuleData::Line &l : raw->lines())
-			{
-				std::string text = l.text.substr(0, l.text.find(';'));
-				const size_t eq = text.find('=');
-				if (eq == std::string::npos)
-				{
-					continue;
-				}
-				auto trim = [](std::string v) {
-					const size_t b = v.find_first_not_of(" \t\r");
-					const size_t e = v.find_last_not_of(" \t\r");
-					return b == std::string::npos ? std::string() : v.substr(b, e - b + 1);
-				};
-				if (AsciiStringUtil::compareNoCase(trim(text.substr(0, eq)), "ModelName") == 0)
-				{
-					model = trim(text.substr(eq + 1));
-				}
-			}
-			if (model.empty())
-			{
-				m_buffErrors.insert("Buff " + thingTemplate + ": its W3DBuffDraw has no ModelName");
-			}
+			m_buffErrors.insert(error);
 		}
 		cached = m_buffModels.emplace(thingTemplate, model).first;
 	}
@@ -1136,6 +1182,7 @@ void LiveFX::frameEvents(Drawable &d, size_t entryIndex, const DrawEntry &e, Fra
 		if (found)
 		{
 			pos = m_frameEvents.erase(pos);
+			--m_attachedSlots[d.getID()].frameEvents;
 		}
 		return;
 	}
@@ -1150,6 +1197,7 @@ void LiveFX::frameEvents(Drawable &d, size_t entryIndex, const DrawEntry &e, Fra
 	if (!found)
 	{
 		pos = m_frameEvents.emplace_hint(pos, key, FrameEventState());
+		++m_attachedSlots[d.getID()].frameEvents;
 	}
 	FrameEventState &st = pos->second;
 	if (st.animState == as && st.lastFrame == cur)
@@ -1218,22 +1266,27 @@ void LiveFX::frameEvents(Drawable &d, size_t entryIndex, const DrawEntry &e, Fra
 void LiveFX::updateAttachedSystems()
 {
 	DrawableManager &dm = m_game.drawables();
-	// drawables that are gone
-	for (auto it = m_attached.begin(); it != m_attached.end();)
+	const size_t slotCount = dm.slotCount();
+	if (m_attachedSlots.size() < slotCount)
 	{
-		if (!dm.find(it->first))
-		{
-			destroySystems(it->second);
-			it = m_attached.erase(it);
-		}
-		else
-		{
-			++it;
-		}
+		m_attachedSlots.resize(slotCount + slotCount / 2);
 	}
-	for (auto it = m_frameEvents.begin(); it != m_frameEvents.end();)
+	// drawables that are gone
+	for (size_t id = 1; id < m_attachedSlots.size(); ++id)
 	{
-		it = dm.find(it->first.first) ? std::next(it) : m_frameEvents.erase(it);
+		AttachedSlot &slot = m_attachedSlots[id];
+		if ((!slot.attached && slot.frameEvents == 0) || dm.find((DrawableID)id))
+		{
+			continue;
+		}
+		if (slot.attached)
+		{
+			m_attachedLive -= slot.attached->systems.size();
+			destroySystems(*slot.attached);
+			m_attached.erase((DrawableID)id);
+		}
+		m_frameEvents.erase(m_frameEvents.lower_bound({ (DrawableID)id, 0 }), m_frameEvents.lower_bound({ (DrawableID)id + 1, 0 }));
+		slot = AttachedSlot();
 	}
 	// lane FX-4: the transition systems that are gone (their object died, or they ran out)
 	for (auto it = m_transitionSystems.begin(); it != m_transitionSystems.end();)
@@ -1256,11 +1309,39 @@ void LiveFX::updateAttachedSystems()
 		}
 		m_playback.addProjectedShadow(*shadow);
 	}
+	// Most of a battle's drawables have nothing here: the same states as before, no system that follows a bone and no animation event. Which ones is found
+	// on the client job pool (only reads); the walk below passes over them.
+	constexpr size_t kParallelMinimum = 1024;
+	JobSystem::client().parallelFor(slotCount, slotCount < kParallelMinimum ? std::max<size_t>(slotCount, 1) : 128, [&](size_t, size_t begin, size_t end) {
+		for (size_t id = std::max<size_t>(begin, 1); id < end; ++id)
+		{
+			AttachedSlot &slot = m_attachedSlots[id];
+			const Drawable *d = slot.attached && slot.attached->records.empty() && slot.frameEvents == 0 ? dm.find((DrawableID)id) : nullptr;
+			slot.quiet = d != nullptr;
+			size_t n = 0;
+			for (size_t k = 0; slot.quiet && k < d->entries().size(); ++k)
+			{
+				const DrawEntry &e = d->entries()[k];
+				if (!e.draw)
+				{
+					continue;
+				}
+				const std::vector<const void *> &had = slot.attached->states;
+				const AnimationStateInfo *animation = e.draw->currentAnimationState();
+				slot.quiet = n + 2 <= had.size() && had[n] == e.draw->currentModelState() && had[n + 1] == animation && !(animation && !animation->fxEvents.empty());
+				n += 2;
+			}
+			slot.quiet = slot.quiet && n == slot.attached->states.size();
+		}
+	});
 	FrameEventMap::iterator events = m_frameEvents.begin();
 	auto attached = m_attached.begin();
 	for (DrawableID id = 1; id < (DrawableID)dm.slotCount(); ++id)
 	{
-		dm.prefetchAhead(id); // lane PERF-3
+		if (m_attachedSlots[id].quiet)
+		{
+			continue;
+		}
 		Drawable *d = dm.find(id);
 		if (!d)
 		{
@@ -1305,18 +1386,16 @@ void LiveFX::updateAttachedSystems()
 		if (it == m_attached.end() || it->first != id)
 		{
 			it = attached = m_attached.emplace_hint(attached, id, Attached());
+			m_attachedSlots[id].attached = &it->second; // (a node of the map: it stays put)
 		}
+		m_attachedLive -= it->second.systems.size();
 		destroySystems(it->second);
 		it->second.states = states;
 		createSystems(*d, it->second);
+		m_attachedLive += it->second.systems.size();
 		// the frame's pose right away, not one frame late: the dirty path of RW 0x4C6514 returns through RW 0x4C6D6D without the argument-1 walk; only
 		// the gated per-frame walk (RW 0x4C7795) follows the creation in that draw
 		followAnimatedBones(*d, it->second, 0);
 	}
-	unsigned long long live = 0;
-	for (const auto &kv : m_attached)
-	{
-		live += kv.second.systems.size();
-	}
-	m_stats.attachedLive = live;
+	m_stats.attachedLive = m_attachedLive;
 }

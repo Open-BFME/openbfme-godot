@@ -288,9 +288,15 @@ def actions(s: dict, method: str, path: str, fields: dict, expr: str | None) -> 
                 run.update(status="completed", conclusion="cancelled"); save(s)
             return 0
         if what == "/jobs":
-            jobs = [{"name": JOBS[p], "status": "completed",
-                     "conclusion": run["conclusion"] if p == run["_platform"] else ("success" if "actions-job-extra" in FAULTS else "skipped")}
-                    for p in JOBS]
+            jobs = []
+            for p in JOBS:
+                is_active = p == run["_platform"]
+                j = {"name": JOBS[p], "status": "completed",
+                     "conclusion": run["conclusion"] if is_active else ("success" if "actions-job-extra" in FAULTS else "skipped")}
+                if is_active:
+                    j["runner_name"] = run.get("_runner_name", "GitHub Actions 1")
+                    j["steps"] = run.get("_steps", [{"name": "Build"}])
+                jobs.append(j)
             out(jq({"total_count": len(jobs), "jobs": jobs}, expr)); return 0
         if what == "/artifacts":
             arts = [a for a in s.get("artifacts", {}).values() if a["workflow_run"]["id"] == run["id"]]
@@ -359,7 +365,15 @@ def dispatch_run(s: dict, repo: str, fields: dict, expr: str | None) -> int:
            "status": "in_progress", "conclusion": None, "_platform": platform, "_inputs": inputs,
            "html_url": f"https://github.com/{repo}/actions/runs/{rid}"}
     s.setdefault("runs", {})[str(rid)] = run
-    if "actions-hang" not in FAULTS:
+    macos_runner = inputs.get("macos_runner", "github")
+    unavail_github = platform == "macos" and macos_runner == "github" and "actions-macos-runner-unavailable" in FAULTS
+    unavail_both = platform == "macos" and "actions-macos-runner-unavailable-both" in FAULTS
+    cancelled_mid = platform == "macos" and "actions-macos-cancelled-mid-run" in FAULTS
+    if unavail_github or unavail_both:
+        run.update(status="completed", conclusion="cancelled", _runner_name="", _steps=[])
+    elif cancelled_mid:
+        run.update(status="completed", conclusion="cancelled", _runner_name="GitHub Actions 42", _steps=[{"name": "Build"}])
+    elif "actions-hang" not in FAULTS:
         with tempfile.TemporaryDirectory(prefix="gh-actions-") as tmp:
             src, outd = Path(tmp, "src"), Path(tmp, "out")
             subprocess.run(["git", "clone", "-q", "--no-checkout", REMOTE, str(src)], check=True, capture_output=True, env=ENV)

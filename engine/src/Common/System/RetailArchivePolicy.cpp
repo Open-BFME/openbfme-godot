@@ -485,6 +485,11 @@ std::map<std::string, std::uint64_t> languageKeysOfInstall(const std::string &in
 		std::error_code langError;
 		for (fs::directory_iterator f(it->path(), langError), fend; !langError && f != fend; f.increment(langError))
 		{
+			std::error_code entryError;
+			if (!f->is_regular_file(entryError) || PathIO::isMacOSMetadataFile(f->path()))
+			{
+				continue;
+			}
 			keys[normalizedKey("lang/" + f->path().filename().u8string())] = 0;
 		}
 	}
@@ -1001,7 +1006,7 @@ RetailMountReport MountRetailArchives(Win32BIGFileSystem &fileSystem, const std:
 		std::map<std::string, std::uint64_t> onDiskSizes; // lane CONTRIB-1: for the layout choice
 		for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
 		{
-			if (!it->is_regular_file())
+			if (!it->is_regular_file() || PathIO::isMacOSMetadataFile(it->path()))
 			{
 				continue;
 			}
@@ -1139,7 +1144,8 @@ RetailMountReport MountRetailArchives(Win32BIGFileSystem &fileSystem, const std:
 				if (cached == cache.entries.end() || (entry.pinned && cached->second != entry.md5))
 				{
 					hashOfKey[p.key] = hashes.size();
-					hashes.push_back(KeyHash{ disk, std::string(), std::string() });
+					// p.diskPath (found->second), not disk: lexically_normal() corrupts \\?\ long paths under libc++ (llvm-mingw).
+					hashes.push_back(KeyHash{ p.diskPath, std::string(), std::string() });
 				}
 			}
 			steps.push_back(Step{ std::string(), (int)pending.size() });

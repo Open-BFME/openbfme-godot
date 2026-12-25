@@ -138,7 +138,7 @@ func _run() -> int:
 	# lane UBERJOIN-1 (round 2): the real LAN lifecycle of a Normal player in an Uber game: join, play, Quit, score, Continue (two processes)
 	var uj_dir := OS.get_user_data_dir().path_join("uberjoin1-lan")
 	DirAccess.make_dir_recursive_absolute(uj_dir)
-	FileAccess.open(uj_dir.path_join("host.ini"), FileAccess.WRITE).store_string("OpenBFMEUberPerformance = yes\n")
+	FileAccess.open(uj_dir.path_join("host.ini"), FileAccess.WRITE).store_string("OpenBFMEMode = enhanced\n")
 	FileAccess.open(uj_dir.path_join("join.ini"), FileAccess.WRITE).store_string("")
 	var uj_port := 47300 + (Time.get_ticks_msec() % 500) * 2
 	var uj_common := ["--lan-players=2", "--lan-targets=127.0.0.1", "--lan-port-base=%d" % uj_port]

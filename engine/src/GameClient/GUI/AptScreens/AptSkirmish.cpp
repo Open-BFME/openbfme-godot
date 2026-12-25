@@ -235,7 +235,7 @@ AptSkirmish::AptSkirmish(WindowManager &windows, Shell &shell, ShellEnvironment 
 		m_setup = std::make_unique<SkirmishGameSetup>(*environment.skirmish, environment.gameText);
 		if (environment.options)
 		{
-			m_setup->setSimulationProfile(environment.options->simulationProfile()); // lane UBER-1: the OpenBFME option Uber performance mode
+			m_setup->setSimulationProfile(environment.options->simulationProfile()); // lane UBER-1: the option Mode
 		}
 		if (!m_setup->init(playerName(), environment.newGame->newGameSeed(), std::string(), &m_error))
 		{

@@ -28,6 +28,7 @@
 #include "GameLogic/EconomySettings.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/GameLogicDispatch.h"
+#include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/SpellCommands.h"
 #include "Common/SpecialPower.h"
 #include "GameLogic/HeroSystem.h"
@@ -198,6 +199,15 @@ struct Game
 		ai->newMap(*terrain);
 		// lane HERO-2: the partition's region is the terrain's extent (RW 0x62FCCD at a map's start): 400 cells of 10 (getClosestObject's range needs one)
 		logic->partition().setRegion(0.0f, 0.0f, 4000.0f, 4000.0f);
+		// a map's terrain logic with its playable boundary, flat at height 0 like the pathfinder's terrain: the map-edge CreateLocation cases of
+		// OCLSpecialPower (RW 0x8C7623, #652) need the active boundary every retail map has
+		heightMap = std::make_unique<WorldHeightMap>();
+		heightMap->m_width = heightMap->m_height = 400;
+		heightMap->m_dataSize = 400 * 400;
+		heightMap->m_data.assign((size_t)heightMap->m_dataSize, 0);
+		heightMap->m_boundaries.push_back(ICoord2D{ 400, 400 });
+		terrainLogic.init(*heightMap, mapChunks);
+		logic->setTerrain(&terrainLogic);
 		// lane HERO-2: the script engine of the live game (Scripts.lua / ScriptEvents.xml): the abilities that act through script events (Screech's BeScary)
 		scripting = std::make_unique<LiveScripting>(*logic, *sh.mount->fs, sh.world->nameKeys());
 		REQUIRE_MESSAGE(scripting->start("", &err), err);
@@ -211,10 +221,14 @@ struct Game
 		if (logic)
 		{
 			logic->reset(); // the objects (and their AI modules) go while the AIWorld exists
+			logic->setTerrain(nullptr);
 		}
 	}
 	AIWorldConfig aiConfig;
 	std::unique_ptr<pathtest::SyntheticTerrain> terrain;
+	std::unique_ptr<WorldHeightMap> heightMap;
+	MapChunks mapChunks;
+	TerrainLogic terrainLogic;
 	std::unique_ptr<AIWorld> ai;
 	std::unique_ptr<LiveScripting> scripting;
 	Object *make(const ThingTemplate *tt, Player *owner, float x, float y)
@@ -1510,10 +1524,10 @@ void checkAbilities(const std::string &faction)
 		for (const std::string &a : r.abilitiesOther)
 		{
 			// explained (S-863): a passive / fake button, a power another update class drives, the run's own conditions (no listed archer near Train Archers, the
-			// MOUNTED RequiredConditions of Wind Rider and Poisoned Stinger, no ally in Move Unseen's radius, the OCL of Part the Heavens), the level attack
+			// MOUNTED RequiredConditions of Wind Rider and Poisoned Stinger, no ally in Move Unseen's radius), the level attack
 			// (S-1223), ActivateModuleSpecialPower's dummy target power; the rest (Faramir's mount toggle in the faction run) are S-863's open entries
 			static const char *const kExplained[] = { "CaptureBuilding", "(no SpecialAbilityUpdate)", "FromFellBeast", "(passive button)", "(fake leadership button)",
-				"TrainArchers", "WindRider", "PoisonedStinger", "MoveUnseen", "PartTheHeavens", "LevelAttack", "ActivateeDummy",
+				"TrainArchers", "WindRider", "PoisonedStinger", "MoveUnseen", "LevelAttack", "ActivateeDummy",
 				"no CommandSet button" }; // a power the hero's CommandSet has no button for (the Dale captain's King's Favor): no player casts it
 			bool explained = false;
 			for (const char *e : kExplained)
