@@ -71,12 +71,14 @@ constexpr int kSearchSquads = 8;
 constexpr int kCrateWay = 1200;
 constexpr int kFlagWay = 2600;
 constexpr int kErrandDanger = 550;
+constexpr int kErrandDares = 800;            // per mille of its own worth: the enemies near it that a squad on an errand risks
 constexpr int kRaiders = 4;                  // squads
 constexpr int kRaidLasts = 60;               // seconds one squad may need for a farm
 constexpr std::uint32_t kRaidLate = 900;     // frames
 constexpr std::uint32_t kRaidSpoiled = 300;  // frames
 constexpr std::uint32_t kSeenLately = 900;   // frames
 constexpr int kDoubts = 16;                  // the part of the enemies nobody has seen that is given up in every turn that shows his base without them
+constexpr int kFarmGrows = 1500;            // per mille: what a farm of the highest level pays, against a new one
 constexpr int kFarmsFrom = 400;              // how far around its base an enemy has its farms
 constexpr int kFarmsTo = 1500;
 constexpr std::uint32_t kFarmRises = 900;    // frames after a look at some ground until a farm can stand there again
@@ -216,6 +218,14 @@ struct AIStrategist::View
 		return sum;
 	}
 	int dangerAt(int x, int y, int radius) const { return dangerOn(x, y, x, y, radius); }
+	// resources: what the loss of a building of ours costs
+	long long worthOf(const AIBattlefield::House &h) const
+	{
+		return priceOf(h.cost, h.farm, h.earning) * (h.counts ? plan.countWorth : h.farm ? plan.farmWorth : 1000) / 1000;
+	}
+	// and of theirs
+	long long worthOf(const AIBattlefield::Target &t) const { return priceOf(t.cost, t.farm, t.earning) * (t.counts ? plan.countWorth : t.farm ? plan.farmWorth : 1000) / 1000; }
+	long long priceOf(int cost, bool farm, int earning) const { return farm ? std::max<long long>(cost, (long long)cost * earning / 1000) : cost; }
 };
 
 struct AIStrategist::Site
@@ -326,18 +336,24 @@ int AIStrategist::farmsOf(const View &v) const
 long long AIStrategist::foesMade(const View &v)
 {
 	const long long earnings = std::max(m_earned, (long long)v.self.getScoreKeeper().moneyEarned() - v.refunded);
-	m_foeEarned += (earnings - m_earned) * (v.foeFarms + EconomyDirective::kOtherIncome * v.enemies) / (v.farms + EconomyDirective::kOtherIncome);
+	long long mine = 0; // thousandths of a new farm
+	for (const AIBattlefield::House &h : v.field.houses)
+	{
+		mine += h.farm && h.finished ? h.earning : 0;
+	}
+	// those of his that nobody saw have grown like ours; that a power is on them one has to see
+	const long long usual = v.farms > 0 ? std::clamp(mine / v.farms, 1000LL, (long long)kFarmGrows) : 1000;
+	long long his = v.foeFarms * usual;
+	for (const AIBattlefield::Target &t : v.field.targets)
+	{
+		his += t.farm ? t.earning - usual : 0;
+	}
+	const long long other = EconomyDirective::kOtherIncome * 1000LL;
+	m_foeEarned += (earnings - m_earned) * std::max(0LL, his + other * v.enemies) / (mine + other);
 	m_earned = earnings;
 	const long long ours = std::max(0LL, earnings - v.plan.guardFrom) * v.enemies, guard = (long long)v.plan.guardFrom * v.enemies, grown = (long long)kGrown * v.enemies;
 	const long long theirs = std::clamp(m_foeEarned - guard, 0LL, grown) * v.plan.foeShare / 1000 + std::max(0LL, m_foeEarned - guard - grown) * kGrownShare / 1000;
-	const long long paid = (theirs * v.plan.foeEarns + ours * v.plan.foeShare / 1000 * (1000 - std::min(1000, v.plan.foeEarns))) / 1000;
-	// as fast as his production buildings can: those that are known, and one more that he may have
-	const int lines = (int)std::count_if(v.field.targets.begin(), v.field.targets.end(), [](const AIBattlefield::Target &t) { return t.factory; }) + v.enemies;
-	const bool seen = std::any_of(m_starts.begin(), m_starts.end(), [](const Start &s) { return s.seen; });
-	const long long most = m_foeMade + (long long)v.plan.foeLines * lines * (v.now - m_counted) / kMinute;
-	m_foeMade = v.plan.foeLines > 0 && seen ? std::min(paid, std::max(m_foeMade, most)) : paid;
-	m_counted = v.now;
-	return m_foeMade;
+	return (theirs * v.plan.foeEarns + ours * v.plan.foeShare / 1000 * (1000 - std::min(1000, v.plan.foeEarns))) / 1000;
 }
 
 void AIStrategist::countEnemy(View &v)
@@ -460,8 +476,21 @@ void AIStrategist::enroll(View &v)
 	v.hostX = m_rallyX;
 	v.hostY = m_rallyY;
 	middleOf(v.host, v.hostX, v.hostY);
-	const bool resting = order.task == Task::Gather || order.task == Task::Defend;
 	v.hostHome = v.host.empty() || dist(v.hostX, v.hostY, m_rallyX, m_rallyY) <= kTogether + 200;
+	if (v.plan.swap > 0 && order.task != Task::Assault && !v.hostHome && AIForecast::worthOf(v.reserve) > 2 * AIForecast::worthOf(v.host)) // a beaten or a stuck squad is not what the army waits for
+	{
+		for (auto &[id, m] : m_members)
+		{
+			m.band = m.band == Band::Errand ? m.band : m.band == Band::Reserve ? Band::Host : Band::Reserve;
+		}
+		m_orders[(size_t)Band::Host] = Order{ Task::Gather, m_rallyX, m_rallyY, INVALID_ID, v.now };
+		m_badTurns = 0;
+		m_gain = 0;
+		fill();
+		middleOf(v.host, v.hostX, v.hostY);
+		v.hostHome = dist(v.hostX, v.hostY, m_rallyX, m_rallyY) <= kTogether + 200;
+	}
+	const bool resting = order.task == Task::Gather || order.task == Task::Defend;
 	bool moved = false;
 	for (auto &[id, m] : m_members)
 	{
@@ -558,6 +587,7 @@ void AIStrategist::findThreat(View &v) const
 	}
 }
 
+// where the army waits: straight ahead of the fortress
 void AIStrategist::chooseRally(View &v)
 {
 	if (!v.field.hasHome)
@@ -634,24 +664,31 @@ void AIStrategist::runErrands(View &v)
 			continue;
 		}
 		bool done = false;
+		const auto flag = std::find_if(v.field.flags.begin(), v.field.flags.end(), [&](const AIBattlefield::Flag &f) { return e.task == Task::Capture && f.id == e.target; });
+		const bool pays = flag != v.field.flags.end() && flag->income > 0;
 		if (e.task == Task::Fetch)
 		{
 			done = std::none_of(v.field.prizes.begin(), v.field.prizes.end(), [&](const AIBattlefield::Prize &p) { return p.id == e.target; });
 		}
 		else if (e.task == Task::Capture)
 		{
-			done = std::none_of(v.field.flags.begin(), v.field.flags.end(), [&](const AIBattlefield::Flag &f) { return f.id == e.target; });
+			done = flag == v.field.flags.end();
 		}
 		else
 		{
 			done = AIFair::isCellClear(v.logic, v.self, (float)e.x, (float)e.y) || dist(u.squad.x, u.squad.y, e.x, e.y) <= 150;
 		}
-		const bool late = v.now - e.since > kErrandLasts;
+		const bool late = v.now - e.since > (pays ? 2 : 1) * kErrandLasts; // the way to some is longer than that for slow squads
 		const bool spies = v.plan.doubt > 0 && e.task == Task::Scout && v.hasBase && dist(e.x, e.y, v.baseX, v.baseY) <= 150; // what he sees there is worth more than he is
-		const bool hunted = !spies && v.dangerAt(u.squad.x, u.squad.y, kErrandDanger) * 10 > u.worth * 8;
+		const bool hunted = !spies && v.dangerAt(u.squad.x, u.squad.y, kErrandDanger) * 1000LL > (long long)u.worth * (pays ? v.plan.flagDares : kErrandDares);
 		if (!done && !late && !hunted)
 		{
 			continue;
+		}
+		if (m_journal && !done)
+		{
+			m_journal(std::to_string(v.now) + " squad " + std::to_string(id) + ": gives up the " + nameOf(e.task) + " at " + at(e.x, e.y) + ", " + (late ? "late" : "enemies of " + std::to_string(v.dangerAt(u.squad.x, u.squad.y, kErrandDanger)))
+				+ ", " + std::to_string(dist(u.squad.x, u.squad.y, e.x, e.y)) + " to go");
 		}
 		if (!done && e.target != INVALID_ID)
 		{
@@ -676,7 +713,7 @@ void AIStrategist::giveErrands(View &v)
 	}
 	auto free = [&](ObjectID target) { return m_spoiled.count(target) == 0 && std::find(taken.begin(), taken.end(), target) == taken.end(); };
 	// the nearest squad that may leave: out of a fighting army nobody does, out of a marching one only for what lies beside the way
-	auto nearest = [&](int x, int y, int way, bool captures) -> const Own * {
+	auto nearest = [&](int x, int y, int way, bool captures, int dares = kErrandDares) -> const Own * {
 		const Own *best = nullptr;
 		int least = way + 1;
 		for (const Squads *band : { &v.reserve, &v.host })
@@ -690,7 +727,7 @@ void AIStrategist::giveErrands(View &v)
 				{
 					continue;
 				}
-				if (d < least && v.dangerAt(x, y, kErrandDanger) * 2 <= u->worth)
+				if (d < least && v.dangerAt(x, y, kErrandDanger) * 1600LL <= (long long)u->worth * dares) // to set out it wants more than to go on
 				{
 					least = d;
 					best = u;
@@ -711,7 +748,7 @@ void AIStrategist::giveErrands(View &v)
 	{
 		for (const AIBattlefield::Flag &f : v.field.flags)
 		{
-			if (const Own *u = running < kErrandSquads && (f.income > 0) == (pass == 0) && free(f.id) ? nearest(f.x, f.y, kFlagWay, true) : nullptr)
+			if (const Own *u = running < kErrandSquads && (f.income > 0) == (pass == 0) && free(f.id) ? nearest(f.x, f.y, kFlagWay, true, f.income > 0 ? v.plan.flagDares : kErrandDares) : nullptr)
 			{
 				send(v, u->squad.id, Task::Capture, f.x, f.y, f.id);
 				taken.push_back(f.id);
@@ -749,12 +786,12 @@ bool AIStrategist::raid(View &v, const Own &who)
 	long long most = 0;
 	for (const AIBattlefield::Target &t : v.field.targets)
 	{
-		if (!t.farm || t.armed || m_spoiled.count(t.id) != 0 || std::any_of(others.begin(), others.end(), [&](const Order *o) { return o->target == t.id; }))
+		if ((!t.farm && !t.hole) || t.armed || m_spoiled.count(t.id) != 0 || std::any_of(others.begin(), others.end(), [&](const Order *o) { return o->target == t.id; }))
 		{
 			continue;
 		}
 		const int work = v.forecast().razeSeconds({ &who.squad }, { &t.squad });
-		const long long rate = (long long)t.cost * 1000 / ((long long)dist(x, y, t.x, t.y) * kDetour / 1000 / pace + work + kPreparation);
+		const long long rate = v.priceOf(t.cost, t.farm, t.earning) * 1000 / ((long long)dist(x, y, t.x, t.y) * kDetour / 1000 / pace + work + kPreparation);
 		if (work <= kRaidLasts && rate > most && v.dangerOn(x, y, t.x, t.y, kErrandDanger) <= dares)
 		{
 			most = rate;
@@ -821,7 +858,7 @@ bool AIStrategist::stillRaids(View &v, const Own &who, const Order &errand)
 	{
 		m_spoiled[errand.target] = v.now + (late ? kSpoiled : kRaidSpoiled);
 	}
-	const bool finds = looks && v.now % kDecide == 0 && std::any_of(v.field.targets.begin(), v.field.targets.end(), [&](const AIBattlefield::Target &t) { return t.farm && m_spoiled.count(t.id) == 0; });
+	const bool finds = looks && v.now % kDecide == 0 && std::any_of(v.field.targets.begin(), v.field.targets.end(), [&](const AIBattlefield::Target &t) { return (t.farm || t.hole) && m_spoiled.count(t.id) == 0; });
 	return arrived || fallen || late || guarded || finds ? raid(v, who) : true;
 }
 
@@ -949,7 +986,6 @@ std::vector<AIStrategist::Site> AIStrategist::sitesOf(const View &v, const Squad
 		s.walk = (int)((long long)dist(v.hostX, v.hostY, s.doorX, s.doorY) * kDetour / 1000 / pace);
 		s.rough = s.worth * 1000 / (s.walk + 3 * kPreparation);
 	};
-	auto worthOf = [&](const AIBattlefield::Target &t) { return (long long)t.cost * (t.counts ? v.plan.countWorth : t.farm ? v.plan.farmWorth : 1000) / 1000; };
 	std::vector<const AIBattlefield::Target *> rest;
 	for (const AIBattlefield::Target &t : v.field.targets)
 	{
@@ -958,7 +994,7 @@ std::vector<AIStrategist::Site> AIStrategist::sitesOf(const View &v, const Squad
 			rest.push_back(&t);
 		}
 	}
-	std::stable_sort(rest.begin(), rest.end(), [&](const AIBattlefield::Target *a, const AIBattlefield::Target *b) { return worthOf(*a) > worthOf(*b); });
+	std::stable_sort(rest.begin(), rest.end(), [&](const AIBattlefield::Target *a, const AIBattlefield::Target *b) { return v.worthOf(*a) > v.worthOf(*b); });
 	std::vector<Site> sites;
 	while (!rest.empty())
 	{
@@ -975,7 +1011,7 @@ std::vector<AIStrategist::Site> AIStrategist::sitesOf(const View &v, const Squad
 				continue;
 			}
 			s.buildings.push_back(t);
-			s.worth += worthOf(*t);
+			s.worth += v.worthOf(*t);
 			s.base = s.base || t->counts;
 			const bool chosen = o.task == Task::Assault && t->id == o.target;
 			const int d = chosen ? -1 : dist(t->x, t->y, v.hostX, v.hostY); // the one it goes for stays the one
@@ -1094,7 +1130,7 @@ long long AIStrategist::atRisk(const View &v, const Attack &a) const
 		if (dist(h.x, h.y, a.x, a.y) <= kContact)
 		{
 			houses.push_back(&h.squad);
-			worth += (long long)h.cost * (h.counts ? v.plan.countWorth : h.farm ? v.plan.farmWorth : 1000) / 1000;
+			worth += v.worthOf(h);
 		}
 	}
 	const int seconds = std::max(1, v.forecast().razeSeconds(attackers, houses));
@@ -1161,11 +1197,12 @@ void AIStrategist::guardHome(View &v)
 	{
 		return;
 	}
+	const Order &host = m_orders[(size_t)Band::Host];
 	Squads free;
 	for (const auto &[id, m] : m_members)
 	{
 		const Own *u = v.find(id);
-		if (!u->siege && (m.band == Band::Reserve || (m.band == Band::Host && v.hostHome && (v.coreThreat > 0 || m_orders[(size_t)Band::Host].task != Task::Assault))))
+		if (!u->siege && (m.band == Band::Reserve || (m.band == Band::Host && v.hostHome && (v.coreThreat > 0 || host.task != Task::Assault))))
 		{
 			free.push_back(u);
 		}
@@ -1185,7 +1222,7 @@ void AIStrategist::guardHome(View &v)
 	const size_t whole = free.size();
 	// at home everybody can guard, and everybody could be on his way to something better
 	long long elsewhere = 0;
-	if (v.hostHome && m_orders[(size_t)Band::Host].task != Task::Assault)
+	if (v.hostHome && host.task != Task::Assault)
 	{
 		Squads everybody = v.host;
 		everybody.insert(everybody.end(), v.reserve.begin(), v.reserve.end());
@@ -1247,6 +1284,15 @@ void AIStrategist::guardHome(View &v)
 		{
 			go(a, q.who);
 		}
+		else if (m_journal)
+		{
+			m_journal(std::to_string(v.now) + " nobody meets " + std::to_string(a.worth) + " at " + at(a.x, a.y) + ": " + std::to_string(sent) + " of " + std::to_string(all) + (enough ? " would do" : " are not enough") + ", the first in "
+				+ std::to_string(free.empty() ? 0 : seconds(free.front())) + " s, " + std::to_string(places[i].first) + " a second there, " + std::to_string(elsewhere) + " elsewhere");
+		}
+	}
+	if (m_journal && whole == 0)
+	{
+		m_journal(std::to_string(v.now) + " nobody is free to meet " + std::to_string(v.threat));
 	}
 	// too few for any of them: all together where it costs him the most for what it costs us
 	if (free.size() == whole)
@@ -1271,6 +1317,9 @@ void AIStrategist::guardHome(View &v)
 		{
 			go(*best, Squads(free));
 		}
+	}
+	for (const Attack &a : v.attacks)
+	{
 	}
 	enroll(v);
 	judge();
@@ -1384,7 +1433,7 @@ bool AIStrategist::enoughAtHome(const View &v, Squads &few) const
 // back to those who are on their way to it, if together they are another army
 bool AIStrategist::joinColumn(View &v)
 {
-	if (v.plan.regroup <= 0 || v.hostHome || AIForecast::worthOf(v.column) * 2 < AIForecast::worthOf(v.host) || v.column.empty())
+	if (v.hostHome || AIForecast::worthOf(v.column) * 2 < AIForecast::worthOf(v.host) || v.column.empty())
 	{
 		return false;
 	}
@@ -1404,9 +1453,9 @@ void AIStrategist::commandHost(View &v)
 	const AIForecast ask = v.forecast();
 	const int toRally = dist(v.hostX, v.hostY, m_rallyX, m_rallyY);
 
-	// a fight that is being lost, or can be won again
-	bool lost = false, free = !v.contact;
-	if (v.contact && toRally > kHomeGuarded && (o.task != Task::Retire || v.plan.regroup > 0))
+	// a fight that is being lost
+	bool lost = false;
+	if (v.contact && toRally > kHomeGuarded && o.task != Task::Retire)
 	{
 		AIForecast::Question q;
 		q.who = v.host;
@@ -1417,24 +1466,12 @@ void AIStrategist::commandHost(View &v)
 		q.ourHouses = true;
 		q.foesWithin = kStraggler;
 		const AIForecast::Result r = ask.fight(q);
-		lost = o.task != Task::Retire && r.foeLeft > 300 && r.ownLeft < v.plan.retireLeft && r.ownLoss * 2 > r.foeLoss * 3;
-		free = r.won() && r.ownLeft >= v.plan.attackLeft;
+		lost = r.foeLeft > 300 && r.ownLeft < v.plan.retireLeft && r.ownLoss * 2 > r.foeLoss * 3;
 	}
 	m_badTurns = lost ? std::min(m_badTurns + 1, 100) : 0;
 	if (m_badTurns >= 2 || (o.task == Task::Retire && toRally > kArrived))
 	{
 		m_gain = 0;
-		if (joinColumn(v))
-		{
-			return;
-		}
-		const Goal again = v.plan.regroup > 0 && o.task == Task::Retire && free && v.threat == 0 && v.now % kDecide == 0 ? bestGoal(v, v.host) : Goal();
-		if (again.site)
-		{
-			m_gain = again.rate;
-			give(v, Band::Host, Task::Assault, again.site->doorX, again.site->doorY, again.site->door, "once more: " + again.why);
-			return;
-		}
 		give(v, Band::Host, Task::Retire, m_rallyX, m_rallyY, INVALID_ID, "the fight is lost");
 		return;
 	}
@@ -1489,6 +1526,34 @@ void AIStrategist::commandHost(View &v)
 	{
 		return;
 	}
+	const bool atWork = onIt && dist(v.hostX, v.hostY, o.x, o.y) <= kContact;
+	long long others = 0; // those it has to wait for before it goes anywhere
+	if (v.plan.mass > 0 && !v.contact && !(atWork && !fallen))
+	{
+		others = AIForecast::worthOf(v.reserve) + AIForecast::worthOf(v.column);
+		for (const auto &[id, m] : m_members)
+		{
+			others += m.band == Band::Errand && m.errand.task == Task::Defend ? v.find(id)->worth : 0;
+		}
+		const long long here = AIForecast::worthOf(v.host);
+		others = here * 1000 < (here + others) * v.plan.mass ? others : 0;
+	}
+	auto wait = [&]() {
+		m_gain = 0;
+		if (defence > 0)
+		{
+			defend();
+		}
+		else if (!joinColumn(v))
+		{
+			give(v, Band::Host, Task::Gather, m_rallyX, m_rallyY, INVALID_ID, "waits for " + std::to_string(others));
+		}
+	};
+	if (others > 0)
+	{
+		wait();
+		return;
+	}
 	const Goal goal = bestGoal(v, v.host);
 	const std::optional<Site> &best = goal.site;
 	const long long most = goal.pull;
@@ -1509,10 +1574,6 @@ void AIStrategist::commandHost(View &v)
 		return; // on second thoughts; a lost fight is seen above
 	}
 	m_gain = 0;
-	if (joinColumn(v))
-	{
-		return;
-	}
 	if (v.plan.revisit > 0 && v.lost && v.hasBase && v.threat == 0 && dist(v.hostX, v.hostY, v.baseX, v.baseY) <= kContact)
 	{
 		give(v, Band::Host, Task::Gather, v.baseX, v.baseY, INVALID_ID, "stays where he lived");
@@ -1533,7 +1594,10 @@ void AIStrategist::commandReserve(View &v)
 		give(v, Band::Reserve, Task::Gather, v.threat > 0 ? v.field.homeX : m_rallyX, v.threat > 0 ? v.field.homeY : m_rallyY, INVALID_ID, "");
 	}
 	const bool wanted = m_orders[(size_t)Band::Host].task == Task::Assault && !v.hostHome;
-	if (v.column.empty() && wanted && v.threat == 0 && AIForecast::worthOf(v.reserve) >= std::max(v.plan.columnWorth, AIForecast::worthOf(v.host) / 4))
+	auto breaks = [](const Squads &band) { return std::any_of(band.begin(), band.end(), [](const Own *u) { return u->siege; }); };
+	const int full = std::max(v.plan.columnWorth, AIForecast::worthOf(v.host) / 4);
+	const int least = v.plan.engineColumn > 0 && breaks(v.reserve) && !breaks(v.host) ? std::min(v.plan.engineColumn, full) : full;
+	if (v.column.empty() && wanted && v.threat == 0 && AIForecast::worthOf(v.reserve) >= least)
 	{
 		for (const Own *u : v.reserve)
 		{
@@ -1637,39 +1701,12 @@ void AIStrategist::tellEconomy(View &v)
 	const bool walls = std::any_of(v.field.targets.begin(), v.field.targets.end(), [](const AIBattlefield::Target &t) { return t.wall || t.gate; });
 	const int points = v.self.commandPoints().getUsage(), limit = std::max(1, v.self.commandPointLimit());
 	const bool strong = v.ownWorth >= 1600 || points * 100 >= limit * 55;
-	if (v.plan.siegeTime == 0 || v.now % kDecide == 0)
-	{
-		const int raze = v.plan.siegeTime > 0 ? razeOfBase(v) : 0;
-		m_economy.structureShareBoost = raze > 0 ? (raze <= v.plan.siegeTime ? -200 : strong ? std::min(400, 150 + (raze - v.plan.siegeTime) * 2) : 0)
-			: siege >= (walls ? 3 : 2)											 ? -200
-			: walls																 ? 250
-			: m_orders[(size_t)Band::Host].task == Task::Assault				 ? 220
-			: strong || v.now >= 1500											 ? 150
-																				 : 0;
-	}
-}
-
-// seconds in which everybody we have would raze the dearest base we know; 0: we know none
-int AIStrategist::razeOfBase(const View &v) const
-{
-	const AIBattlefield::Target *dearest = nullptr;
-	for (const AIBattlefield::Target &t : v.field.targets)
-	{
-		dearest = t.counts && !t.wall && !t.gate && (!dearest || t.cost > dearest->cost) ? &t : dearest;
-	}
-	AIForecast::Bodies who, buildings;
-	for (const Own &u : v.field.own)
-	{
-		who.push_back(&u.squad);
-	}
-	for (const AIBattlefield::Target &t : v.field.targets)
-	{
-		if (dearest && t.counts && !t.wall && !t.gate && dist(t.x, t.y, dearest->x, dearest->y) <= kSite)
-		{
-			buildings.push_back(&t.squad);
-		}
-	}
-	return who.empty() || buildings.empty() ? 0 : std::max(1, v.forecast().razeSeconds(who, buildings));
+	const bool sated = siege >= (walls ? 3 : 2);
+	m_economy.structureShareBoost = sated							  ? -200
+		: walls														  ? 250
+		: m_orders[(size_t)Band::Host].task == Task::Assault		  ? 220
+		: strong || v.now >= 1500									  ? 150
+																	  : 0;
 }
 
 void AIStrategist::tellSpells(View &v)
@@ -1891,8 +1928,6 @@ void AIStrategist::crc(StateHasher &h) const
 	h.addU64((std::uint64_t)m_foeLost);
 	h.addU64((std::uint64_t)m_earned);
 	h.addU64((std::uint64_t)m_foeEarned);
-	h.addU64((std::uint64_t)m_foeMade);
-	h.addU32(m_counted);
 	h.addI32(m_mostFarms);
 	h.addU32((std::uint32_t)m_spoiled.size());
 	for (const auto &[id, until] : m_spoiled)
@@ -1979,8 +2014,6 @@ void AIStrategist::xfer(Xfer &x)
 	resources(m_foeLost, "commander: strategist enemy's losses");
 	resources(m_earned, "commander: strategist earnings");
 	resources(m_foeEarned, "commander: strategist enemy's earnings");
-	resources(m_foeMade, "commander: strategist enemy's soldiers");
-	x.xferUnsignedInt(&m_counted);
 	number(m_mostFarms, 0, INT_MAX, "commander: strategist farms");
 	AIXfer::map(x, m_spoiled, 8, [&](ObjectID &id, std::uint32_t &until) {
 		AIXfer::objectId(x, id, "commander: strategist spoiled errand");

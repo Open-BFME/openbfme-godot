@@ -99,6 +99,7 @@ void fillCrushAndFlags(const GameLogic &logic, const ThingTemplate &tt, AICombat
 	sq.speed = sq.fighter.speed;
 	sq.isRanged = sq.range >= AICombatModel::kRangedMin;
 	sq.isStructure = sq.fighter.structure;
+	sq.room = logic.economy().templateKindOf(tt, "COMMANDCENTER") ? AICombatModel::kRoomAtFortress : AICombatModel::kRoomAtBuilding;
 	sq.isHero = logic.economy().templateKindOf(tt, "HERO");
 
 	int totalMen = 0;
@@ -312,7 +313,6 @@ AICombatModel::Squad AICombatModel::fromKnownEnemy(GameLogic &logic, const Playe
 	sq.y = SimMath::truncToInt32(rec.position.y);
 	if (!rec.tmpl) return sq;
 
-	UpgradeMaskType held{};
 	int stance = 1;
 	bool evil = false;
 	if (rec.owner >= 0 && rec.owner < logic.players().getPlayerCount())
@@ -320,22 +320,22 @@ AICombatModel::Squad AICombatModel::fromKnownEnemy(GameLogic &logic, const Playe
 		const Player *op = logic.players().getNthPlayer(rec.owner);
 		if (op && op->getPlayerTemplate()) evil = op->getPlayerTemplate()->m_evil;
 	}
-	// Strictly fog-safe: only read live visible upgrades/stance when the record is Visible this frame
+	// Strictly fog-safe: only read the live stance when the record is Visible this frame
 	if (rec.state == AIKnowledge::State::Visible)
 	{
 		if (const Object *obj = logic.findObjectByID(id))
 		{
 			if (!obj->isEffectivelyDead() && AIFair::knowledgeOf(logic, self, *obj) == AIFair::Knowledge::Visible)
 			{
-				held = obj->getUpgradeMask();
 				stance = stanceOfObject(*obj);
 			}
 		}
 	}
 
 	const int rank = std::max(1, rec.rank);
-	sq.fighter = AIArsenal::read(logic, *rec.tmpl, held, evil, rank);
+	sq.fighter = AIArsenal::read(logic, *rec.tmpl, rec.upgrades, evil, rank);
 	fillCrushAndFlags(logic, *rec.tmpl, sq);
+	sq.maxHp = rec.hitPoints > 0 ? rec.hitPoints : sq.maxHp;
 
 	const int pm = std::clamp(rec.permille > 0 ? rec.permille : 1000, 1, 1000);
 	sq.hp = std::max(1, (int)((long long)sq.maxHp * pm / 1000));
@@ -682,6 +682,19 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 	std::vector<long long> dmgToO(nO, 0);
 	std::vector<int> meleeOnE(nE, 0);
 	std::vector<int> meleeOnO(nO, 0);
+	std::vector<int> roomAtE(nE, 0);
+	std::vector<int> roomAtO(nO, 0);
+	// per mille of this squad that finds something to hit of the building
+	auto finds = [&eng](const Squad &who, const Squad &building, int &taken) -> long long {
+		const int needs = roomTaken(who);
+		if (!eng.crowds || !building.isStructure || needs == 0)
+		{
+			return 1000;
+		}
+		const int room = std::clamp(building.room - taken, 0, needs);
+		taken += needs;
+		return 1000LL * room / needs;
+	};
 
 	int step = 0;
 	for (; step < horizonSteps; ++step)
@@ -701,6 +714,8 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 		std::fill(dmgToO.begin(), dmgToO.end(), 0);
 		std::fill(meleeOnE.begin(), meleeOnE.end(), 0);
 		std::fill(meleeOnO.begin(), meleeOnO.end(), 0);
+		std::fill(roomAtE.begin(), roomAtE.end(), 0);
+		std::fill(roomAtO.begin(), roomAtO.end(), 0);
 
 		int rangedFocus = -1;
 
@@ -819,7 +834,7 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 			}
 
 			const long long baseDps = eng.dpsOwnToEnemy[i * nE + j];
-			const long long crowdPm = (!me.isRanged && meleeOnE[j] > 2 && eng.enemy[j].memberCount > 1) ? 700 : 1000;
+			const long long crowdPm = (!me.isRanged && meleeOnE[j] > 2 && eng.enemy[j].memberCount > 1) ? 700 : finds(me, eng.enemy[j], roomAtE[j]);
 			const long long holdFreezePm = (!me.isRanged && stIdx == 3 && me.holdGroundFreezesMelee) ? 450 : 1000;
 			const long long dmg = baseDps * myLive / 1000 * crowdPm / 1000 * holdFreezePm / 1000 * me.stanceDmgPm[(size_t)stIdx] / 1000 * eng.enemy[j].stanceTakenPm[(size_t)foeStIdx] / 1000;
 			dmgToE[j] += dmg;
@@ -891,7 +906,7 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 			}
 
 			const long long baseDps = eng.dpsEnemyToOwn[j * nO + i];
-			const long long crowdPm = (!foe.isRanged && meleeOnO[i] > 2 && eng.own[i].memberCount > 1) ? 700 : 1000;
+			const long long crowdPm = (!foe.isRanged && meleeOnO[i] > 2 && eng.own[i].memberCount > 1) ? 700 : finds(foe, eng.own[i], roomAtO[i]);
 			const long long dmg = baseDps * foeLive / 1000 * crowdPm / 1000 * foe.stanceDmgPm[(size_t)foeStIdx] / 1000 * eng.own[i].stanceTakenPm[(size_t)ownStIdx] / 1000;
 			dmgToO[i] += dmg;
 		}

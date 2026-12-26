@@ -10,7 +10,7 @@
 struct AIPlan
 {
 	// the economy
-	int firstFarms = 1;          ///< so many before the first production building, which then comes at once
+	int firstFarms = 0;          ///< so many before the first production building, which then comes at once
 	int buildAhead = 120;        ///< seconds that AIBuildOrder plays in its head
 	int buildFuture = 1500;      ///< thousandths of a minute after them whose income counts
 	int buildRisk = 10000;       ///< per mille: what enemies whom no soldier meets burn in a minute, for each resource they are worth
@@ -29,7 +29,7 @@ struct AIPlan
 	int reach = 2400;            ///< how far from home it builds
 	int danger = 500;            ///< no worker goes nearer to a known enemy
 	int workerFear = 250;        ///< an enemy this near sends a worker home
-	int payThere = 0;            ///< 1: a worker goes to the place first, and the building is paid when he is there; 0: it is paid when he sets out
+	int payThere = 1;            ///< 1: a worker goes to the place first, and the building is paid when he is there; 0: it is paid when he sets out
 	int gap = 50;                ///< the way left open around a production building
 	// the army
 	int variety = 1000;          ///< per mille: how much less another production building of the same kind is worth
@@ -55,6 +55,7 @@ struct AIPlan
 	int spellHarm = 700;         ///< against the enemy's buildings' work
 	int spellSight = 200;
 	int spellOther = 500;
+	int spellIndustry = 3000;       ///< a power that raises for good what the farms in its circle pay: it is cast where that is most, as soon as it can be; 0: spellEconomy, and cast on any farm
 	int healWorth = 500;         ///< resources of damage within its circle that a healing power is cast for
 	// the war
 	int foeMemory = 300;         ///< frames a squad that left sight still counts in full
@@ -63,12 +64,10 @@ struct AIPlan
 	int foeShare = 650;          ///< per mille of what we earned that an enemy is taken to have spent on soldiers
 	int foeEarns = 1000;            ///< per mille: how far his income is taken to follow the farms that he has or can have, instead of being ours
 	int foeMost = 8000;          ///< resources: more soldiers than that nobody has
-	int foeLines = 0;            ///< resources a minute that each production building of his turns into soldiers at most, once his base was seen; 0: no limit
 	int attackLeft = 350;        ///< per mille of the host that must be left of a fight it looks for
 	int fullEase = 700;          ///< per mille of attackLeft that is enough when no more soldiers fit into the command points
-	int nerve = 1000;            ///< per mille of the enemies nobody has seen that count while the host is on its way: only what it meets turns it round, not a guess that was there when it set out
-	int regroup = 0;             ///< 1: a beaten host falls back on the reinforcements that are on their way to it, if they are many, and goes on with them; 0: home
-	int patience = 0;            ///< per mille: what a fight at the heart of the base that will be lost has to cost the enemy of what it costs us; else everybody waits at the fortress for more. 0: they always fight
+	int nerve = 400;            ///< per mille of the enemies nobody has seen that count while the host is on its way: only what it meets turns it round, not a guess that was there when it set out
+	int patience = 1500;            ///< per mille: what a fight at the heart of the base that will be lost has to cost the enemy of what it costs us; else everybody waits at the fortress for more. 0: they always fight
 	int retireLeft = 250;        ///< per mille: a fight that leaves less is given up, unless it costs the enemy more
 	int lossWorth = 1200;        ///< per mille: our own soldiers against his
 	int parity = 2000;           ///< per mille of the army the enemy is taken to have: so many soldiers are needed when he can be here
@@ -77,6 +76,7 @@ struct AIPlan
 	int farmWorth = 1500;        ///< per mille of its price
 	int unknownWorth = 4000;     ///< resources: a start position nobody has looked at
 	int flagFuture = 4000;       ///< thousandths of a minute whose income a flag that pays is worth
+	int flagDares = 800;         ///< per mille of its own worth: the enemies and creeps near it that a squad on its way to such a flag risks
 	int lairWorth = 300;         ///< resources
 	int lairGuards = 500;        ///< resources: who is taken to live in one
 	int creepWorth = 1000;       ///< per mille of killWorth: those who live there, against soldiers of the enemy
@@ -85,13 +85,16 @@ struct AIPlan
 	int guardReach = 600;        ///< an enemy this near to a building of ours is a threat to it
 	int guardLeft = 600;         ///< per mille of the squads sent to meet some of them that must be left of the fight; more go until it is so
 	int guardMost = 500;         ///< per mille of the army: when that much is enough against those at home, the rest goes on
+	int crowd = 0;               ///< 1: a fight at buildings is thought through with the room there is around them; 0: as if everybody found some
+	int swap = 1;                ///< 1: when what waits at home is twice the host, it is the host, and those outside come home; 0: it waits for them
+	int mass = 600;              ///< per mille of all the soldiers (but raiders and scouts) that must be with the host before it goes for anything; the others are waited for
 	int fightShare = 2000;       ///< per mille of the enemies' worth: with so many against them the others go on razing
 	int homeWorth = 1000;        ///< per mille: what the enemy razes outside the base while the host could win something elsewhere
 	int workerWorth = 0;         ///< per mille of its price: one of his workers, for squads that raze or raid near it; 0: they are let alone
 	int doubt = 60;               ///< seconds since his base was in sight after which somebody has a look at it when the host finds nothing to win; 0: nobody does
 	int revisit = 30;             ///< seconds since the place where he lived was in sight after which the host goes there again while no building that keeps him in the game is known; 0: never
-	int siegeTime = 0;           ///< seconds in which the whole army should raze his base: siege engines are wanted until it can; 0: two or three of them are enough
-	int columnWorth = 900;       ///< resources: reinforcements go out together
+	int columnWorth = 1800;       ///< resources: reinforcements go out together
+	int engineColumn = 0;         ///< and fewer with an engine made to break buildings, while the army has none; 0: as many
 
 	static constexpr int kMost = 100000; ///< every number is 0 .. this
 	struct Field

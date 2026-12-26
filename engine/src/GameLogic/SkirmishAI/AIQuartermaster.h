@@ -30,6 +30,7 @@
 
 class AIActuator;
 class AIKnowledge;
+class AISpellbook;
 class GameLogic;
 class Player;
 class StateHasher;
@@ -49,6 +50,8 @@ public:
 	typedef std::function<void(const std::string &)> Journal;
 	void setJournal(Journal journal) { m_journal = std::move(journal); } ///< why it does what it does (tools only)
 	long long refunded() const { return m_refunded; } ///< the score counts prices that come back as earned
+	// whether the straight way from - place keeps clear of an enemy; `going`: the worker has set out already
+	static bool keepsClear(const Coord3D &from, const Coord3D &place, const Coord3D &enemy, int danger, bool going);
 
 private:
 	struct Disc
@@ -143,8 +146,8 @@ private:
 	bool offerToBuild(const Scene &s, int item, Purchase &out) const;
 	bool findSite(const Scene &s, const std::function<int(const Coord3D &, int)> &worth, float radius, int step, int gap, Purchase &p, Search &last) const;
 	bool findFactorySite(const Scene &s, Purchase &p);
-	bool isSafe(const Scene &s, const Coord3D &from, const Coord3D &place) const;
-	int incomeWith(const Scene &s, int extraGround, int extraFarms) const; ///< a minute
+	bool isSafe(const Scene &s, const Coord3D &from, const Coord3D &place, bool going = false) const; ///< `going`: he has set out
+	int incomeWith(const Scene &s, int extraGround, int extraFarms, std::vector<int> *each = nullptr) const; ///< a minute; `each`: of every building, with all that is on it
 	bool makesUnits(int item) const;
 	const std::string &nameOf(int item) const;
 	int unitsPerMinuteCost(int factoryItem, int *price = nullptr) const; ///< `price`: of a middling one

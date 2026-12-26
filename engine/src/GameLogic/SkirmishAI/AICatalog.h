@@ -13,6 +13,7 @@
 
 #include "Common/INIDataTypes.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -58,6 +59,10 @@ public:
 		std::vector<std::string> sets; ///< its command sets: its own first, then those its upgrades switch to
 		std::map<std::string, std::vector<std::string>> setUpgrades; ///< which upgrades switch to a set, any of them; its own set needs none
 		std::vector<Offer> makers;     ///< the buttons that make it
+		bool livesOnGround() const ///< a farm; a fortress is paid too, but claims ground that it earns nothing from
+		{
+			return std::any_of(income.begin(), income.end(), [](const Income &i) { return i.radius > 0.0f; });
+		}
 	};
 	struct Upgrade
 	{

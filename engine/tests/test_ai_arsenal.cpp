@@ -112,6 +112,47 @@ TEST_CASE("ai arsenal: a warhead that asks who its victim is meets an enemy of t
 	CHECK(harm("200% ALL EVIL", false) == 5000);
 }
 
+TEST_CASE("ai arsenal: a rock bursts on the walls of a wide building, where the data leaves less of its blow")
+{
+	const std::string warhead = "Weapon FadingWarhead\n  DamageNugget\n    Damage = 600\n    DamageTaperOff = 50\n    Radius = 50\n    DelayTime = 0\n    DamageType = SIEGE\n    DeathType = NORMAL\n  End\nEnd\n"
+		"Weapon RockWeapon\n  AttackRange = 200\n  DelayBetweenShots = 1000\n  ProjectileNugget\n    ProjectileTemplateName = Stone\n    WarheadTemplateName = FadingWarhead\n  End\nEnd\n"
+		"Weapon FistWeapon\n  AttackRange = 11.5\n  MeleeWeapon = Yes\n  DelayBetweenShots = 1000\n  DamageNugget\n    Damage = 600\n    DamageTaperOff = 50\n    Radius = 50\n    DelayTime = 0\n"
+		"    DamageType = SIEGE\n    DeathType = NORMAL\n  End\nEnd\n";
+	auto man = [](const std::string &name, const std::string &weapon) {
+		return "ChildObject " + name + " Swordsman\n  BuildCost = 100\n  WeaponSet\n    Conditions = None\n    Weapon = PRIMARY " + weapon + "\n  End\nEnd\n";
+	};
+	auto house = [](const std::string &name, int radius) {
+		const std::string r = std::to_string(radius);
+		return "Object " + name + "\n  KindOf = STRUCTURE IMMOBILE SELECTABLE\n  BuildCost = 500\n  Geometry = CYLINDER\n  GeometryMajorRadius = " + r + "\n  GeometryMinorRadius = " + r
+			+ "\n  GeometryHeight = 20\n  ArmorSet\n    Conditions = None\n    Armor = NoArmor\n  End\n  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 5000\n  End\nEnd\n";
+	};
+	combattest::CombatWorld w((kFighters + warhead + man("Thrower", "RockWeapon") + man("Boxer", "FistWeapon") + house("Hut", 40) + house("Hall", 100) + house("Keep", 200)).c_str());
+	auto blow = [&](const char *by, const char *at) { return AIArsenal::damagePerFrame(*w.logic, read(*w.logic, by), read(*w.logic, at)); };
+	CHECK(blow("Thrower", "Hut") == (600 - 550 * 14 / 50) * 1000 / 7);  // 35 % of the radius from the middle, a shot every 7 frames
+	CHECK(blow("Thrower", "Hall") == (600 - 550 * 35 / 50) * 1000 / 7);
+	CHECK(blow("Thrower", "Keep") == 50 * 1000 / 7);                    // never less than the data's rim
+	CHECK(blow("Boxer", "Keep") == 600 * 1000 / 7);                     // no projectile: the blow is as strong as its victim is near
+}
+
+TEST_CASE("ai arsenal: the weapon meant for a kind of victim is the one that counts against it")
+{
+	auto harm = [](const std::string &line) {
+		auto weapon = [](const std::string &name, int damage) {
+			return "Weapon " + name + "\n  AttackRange = 11.5\n  MeleeWeapon = Yes\n  DelayBetweenShots = 1000\n  DamageNugget\n    Damage = " + std::to_string(damage)
+				+ "\n    Radius = 0.0\n    DelayTime = 0\n    DamageType = SIEGE\n    DeathType = NORMAL\n  End\nEnd\n";
+		};
+		const std::string ini = kFighters + weapon("StrongWeapon", 140) + weapon("MeantWeapon", 70) + "ChildObject TwoHanded Swordsman\n  BuildCost = 100\n  WeaponSet\n    Conditions = None\n"
+			"    Weapon = PRIMARY StrongWeapon\n    Weapon = SECONDARY MeantWeapon\n" + line + "  End\nEnd\n";
+		combattest::CombatWorld w(ini.c_str());
+		return AIArsenal::damagePerFrame(*w.logic, read(*w.logic, "TwoHanded"), read(*w.logic, "PaidDummy"));
+	};
+	CHECK(harm("") == 20000);
+	CHECK(harm("    OnlyAgainst = SECONDARY INFANTRY\n") == 10000);
+	CHECK(harm("    OnlyAgainst = SECONDARY STRUCTURE\n") == 20000);
+	CHECK(harm("    PreferredAgainst = SECONDARY INFANTRY\n") == 10000);
+	CHECK(harm("    PreferredAgainst = SECONDARY INFANTRY\n    OnlyAgainst = PRIMARY INFANTRY\n") == 10000);
+}
+
 TEST_CASE("ai arsenal: the trade is even between equals, turns with the price, and is what the other side loses")
 {
 	combattest::CombatWorld w(kFighters);

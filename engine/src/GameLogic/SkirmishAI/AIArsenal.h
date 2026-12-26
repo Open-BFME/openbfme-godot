@@ -35,6 +35,7 @@ struct AIArsenalTuning
 	int meleeShare = 600;    ///< per mille of a horde's men who reach the enemy in a melee
 	int trampleFrames = 50;  ///< between two men a rider runs over
 	int freeShots = 600;     ///< per mille of the enemy's way through the range that counts as unanswered
+	int burstsAt = 350;      ///< per mille of a building's radius: how far from its middle a projectile bursts on its walls
 };
 
 class AIArsenal
@@ -45,7 +46,8 @@ public:
 	struct Hurt
 	{
 		const DamageNugget *nugget = nullptr;
-		int milli = 0; ///< a thousandth of a hit point, each blow
+		int milli = 0;      ///< a thousandth of a hit point, each blow
+		bool flies = false; ///< a projectile brings it
 	};
 	// what levels and upgrades add (AttributeModifier)
 	struct Bonus
@@ -63,7 +65,7 @@ public:
 		int minRange = 0; ///< MinimumAttackRange (0 if none)
 		int scatter = 0;  ///< ScatterRadius (0 if pinpoint)
 		bool melee = false, ground = true, structures = false, airborne = false;
-		KindOfMaskType onlyAgainst{};
+		KindOfMaskType onlyAgainst{}, preferred{};
 		bool choosy = false; ///< onlyAgainst counts
 	};
 	struct Man
@@ -71,6 +73,7 @@ public:
 		const ThingTemplate *tmpl = nullptr;
 		int count = 0;
 		int health = 0;
+		int radius = 0; ///< of a building
 		const ArmorTemplate *armor = nullptr;
 		Bonus bonus;
 		std::vector<Weapon> weapons;

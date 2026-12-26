@@ -32,6 +32,7 @@
 #include "GameLogic/AI/AIPathfindHost.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/AI/WeaponCommands.h"
+#include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/Combat/CombatState.h"
 #include "GameLogic/Economy.h"
 #include "GameLogic/EconomySettings.h"
@@ -46,8 +47,10 @@
 #include "GameLogic/SpellCommands.h"
 #include "GameLogic/System/ShroudManager.h"
 #include "GameLogic/WeaponSetToggle.h"
+#include "GameLogic/SimMath.h"
 #include "GameLogic/SkirmishAI/AIActuator.h"
 #include "GameLogic/SkirmishAI/AIArsenal.h"
+#include "GameLogic/SkirmishAI/AIBattlefield.h"
 #include "GameLogic/SkirmishAI/AICatalog.h"
 #include "GameLogic/SkirmishAI/AICombatModel.h"
 #include "GameLogic/SkirmishAI/AIKnowledge.h"
@@ -561,6 +564,21 @@ FightStats playFight(starttest::Shared &world, const std::vector<FactionRoster> 
 	return st;
 }
 
+// what stands on the foundation of a fortress; the catalogue knows only that
+const ThingTemplate *citadelOf(GameLogic &logic, const std::string &side)
+{
+	for (const auto &[faction, name] : { std::pair("FactionMen", "MenFortressCitadel"), std::pair("FactionElves", "ElvenCitadel"), std::pair("FactionDwarves", "DwarvenFortressCitadel"),
+		std::pair("FactionIsengard", "IsengardFortressCitadel"), std::pair("FactionMordor", "MordorFortressCitadel"), std::pair("FactionWild", "WildFortressCitadel"),
+		std::pair("FactionAngmar", "AngmarFortressCitadel") })
+	{
+		if (side == faction)
+		{
+			return logic.things().findTemplate(name);
+		}
+	}
+	return nullptr;
+}
+
 // what the squads of the strategist will find: name, faction index
 std::vector<std::pair<std::string, int>> razeTargets(starttest::Shared &s, const std::vector<FactionRoster> &rosters)
 {
@@ -571,24 +589,24 @@ std::vector<std::pair<std::string, int>> razeTargets(starttest::Shared &s, const
 		const PlayerTemplate *side = s.world->playerTemplates().findPlayerTemplate(rosters[r].name);
 		AICatalog catalog;
 		catalog.build(probe.logic, *side, {});
-		const AICatalog::Item *farm = nullptr, *factory = nullptr, *fortress = nullptr;
+		const AICatalog::Item *farm = nullptr, *factory = nullptr;
 		for (const AICatalog::Item &item : catalog.items())
 		{
-			if (!item.structure || item.cost <= 0)
+			if (!item.structure || item.cost <= 0 || item.cost >= 2000)
 			{
 				continue;
 			}
-			const AICatalog::Item *&kind = !item.income.empty() && item.claimRadius > 0.0f ? farm : item.cost >= 2000 ? fortress : factory;
+			const AICatalog::Item *&kind = !item.income.empty() && item.claimRadius > 0.0f ? farm : factory;
 			if ((&kind != &factory || item.factory) && (!kind || item.cost < kind->cost))
 			{
 				kind = &item;
 			}
 		}
-		for (const AICatalog::Item *item : { farm, factory, fortress })
+		for (const ThingTemplate *tt : { farm ? farm->tmpl : nullptr, factory ? factory->tmpl : nullptr, citadelOf(probe.logic, rosters[r].name) })
 		{
-			if (item)
+			if (tt)
 			{
-				out.emplace_back(item->tmpl->getName(), (int)r);
+				out.emplace_back(tt->getName(), (int)r);
 			}
 		}
 	}
@@ -612,7 +630,7 @@ void playRaze(starttest::Shared &world, const std::vector<FactionRoster> &roster
 	for (int i = 0; i < count; ++i)
 	{
 		Object *o = f.logic.newObject(tt, f.player(0)->getDefaultTeam(), ObjectStatusMaskType{});
-		Coord3D at{ 600.0f, 1000.0f + ((float)i - 0.5f * (float)(count - 1)) * 95.0f, 0.0f };
+		Coord3D at{ 600.0f - (float)(i / 6) * 90.0f, 1000.0f + ((float)(i % 6) - 0.5f * (float)(std::min(count, 6) - 1)) * 95.0f, 0.0f };
 		o->setPosition(&at);
 		testutil::completeHorde(o);
 		ids.push_back(o->getID());
@@ -641,6 +659,7 @@ void playRaze(starttest::Shared &world, const std::vector<FactionRoster> &roster
 		hurt += AIArsenal::weaponDamagePerFrame(f.logic, AICombatModel::fromOwnObject(f.logic, *f.player(0), *f.logic.findObjectByID(id)).fighter, target);
 	}
 	const ObjectID house = b->getID();
+	const int wide = SimMath::truncToInt32(CombatQueries::boundingCircleRadius(*b));
 	auto health = [&]() -> int {
 		const Object *o = f.logic.findObjectByID(house);
 		return o && !o->isEffectivelyDead() && o->getBodyModule() ? (int)o->getBodyModule()->getHealth() : 0;
@@ -662,8 +681,157 @@ void playRaze(starttest::Shared &world, const std::vector<FactionRoster> &roster
 			o && o->getAIUpdateInterface() && o->getAIUpdateInterface()->isIdle() ? "idle" : "busy");
 	}
 	const int spent = first < 0 ? 0 : frame - first;
-	std::printf("%s\t%s\t%d\t%d\t%s\t%d\t%lld\t%d\t%d\t%lld\n", rosters[(size_t)faction].name.c_str(), unit.name.c_str(), unit.cost, count, building.c_str(), full, hurt > 0 ? (long long)full * 1000 / hurt / 5 : -1LL,
+	std::printf("%s\t%s\t%d\t%d\t%s\t%d\t%d\t%lld\t%d\t%d\t%lld\n", rosters[(size_t)faction].name.c_str(), unit.name.c_str(), unit.cost, count, building.c_str(), wide, full, hurt > 0 ? (long long)full * 1000 / hurt / 5 : -1LL,
 		first / 5, left, spent > 0 ? (long long)full * spent / 5 / std::max(1, full - left) : -1LL);
+	std::fflush(stdout);
+}
+
+// An army against a fortress with armed buildings around it and no soldiers: what AIForecast promises (the same model, the same horizon) and what is left of the army.
+// The fortress of `owner` and `towers` of its cheapest armed buildings, 170 units from it on the side the army comes from.
+void playSiege(starttest::Shared &world, const std::vector<FactionRoster> &rosters, int faction, const UnitEntry &unit, int count, int owner, int towers, unsigned seed, int maxFrames)
+{
+	Field f(world, rosters[(size_t)faction].name, rosters[(size_t)owner].name, seed, 0);
+	const ThingTemplate *tt = f.logic.things().findTemplate(unit.name);
+	if (!f.error.empty() || !tt)
+	{
+		std::fprintf(stderr, "%s: not played: %s\n", unit.name.c_str(), f.error.c_str());
+		return;
+	}
+	AICatalog catalog;
+	catalog.build(f.logic, *world.world->playerTemplates().findPlayerTemplate(rosters[(size_t)owner].name), {});
+	const AICatalog::Item *tower = nullptr;
+	const ThingTemplate *fortress = citadelOf(f.logic, rosters[(size_t)owner].name);
+	for (const AICatalog::Item &item : catalog.items())
+	{
+		if (!item.structure || item.cost <= 0)
+		{
+			continue;
+		}
+		const AIArsenal::Fighter body = AIArsenal::read(f.logic, *item.tmpl, UpgradeMaskType{}, false);
+		const bool armed = std::any_of(body.men.begin(), body.men.end(), [](const AIArsenal::Man &m) {
+			return std::any_of(m.weapons.begin(), m.weapons.end(), [](const AIArsenal::Weapon &w) { return w.ground && !w.hurts.empty(); });
+		});
+		if (armed && !item.factory && item.income.empty() && (!tower || item.cost < tower->cost))
+		{
+			tower = &item;
+		}
+	}
+	if (!fortress || (towers > 0 && !tower))
+	{
+		std::fprintf(stderr, "%s: no fortress or no tower\n", rosters[(size_t)owner].name.c_str());
+		return;
+	}
+	std::vector<ObjectID> houses, ids;
+	auto put = [&](const ThingTemplate &bt, float x, float y) {
+		Object *b = f.logic.newObject(&bt, f.player(1)->getDefaultTeam(), ObjectStatusMaskType{});
+		Coord3D pos{ x, y, 0.0f };
+		b->setPosition(&pos);
+		f.ai->addObjectToPathfindMap(*b);
+		houses.push_back(b->getID());
+	};
+	put(*fortress, 1200.0f, 1000.0f);
+	for (int i = 0; i < towers; ++i)
+	{
+		put(*tower->tmpl, 1030.0f, 1000.0f + ((float)i - 0.5f * (float)(towers - 1)) * 170.0f);
+	}
+	for (int i = 0; i < count; ++i)
+	{
+		Object *o = f.logic.newObject(tt, f.player(0)->getDefaultTeam(), ObjectStatusMaskType{});
+		Coord3D at{ 500.0f - (float)(i / 6) * 90.0f, 1000.0f + ((float)(i % 6) - 0.5f * (float)(std::min(count, 6) - 1)) * 95.0f, 0.0f };
+		o->setPosition(&at);
+		testutil::completeHorde(o);
+		ids.push_back(o->getID());
+	}
+	PlayerCommands groups;
+	AICommands orders;
+	GameLogicDispatch dispatch(f.logic);
+	orders.registerHandlers(dispatch);
+	groups.registerHandlers(dispatch);
+	StancesBehavior::registerHandlers(dispatch);
+	HordeCommands::registerHandlers(dispatch);
+	AIKnowledge known;
+	const AIActuator::Sink sink = [&dispatch](const GameMessage &m) { dispatch.dispatch(m); };
+	AIActuator hand(f.logic, *f.player(0), known, sink);
+	auto step = [&] {
+		NumericState::normalizeFloatingPointEnvironment();
+		f.logic.runLogicFrame();
+		known.update(f.logic, *f.player(0));
+	};
+	step();
+	step();
+	auto stands = [&](ObjectID id) {
+		const Object *o = f.logic.findObjectByID(id);
+		return o && !o->isEffectivelyDead();
+	};
+	auto worth = [&]() {
+		long long sum = 0;
+		for (ObjectID id : ids)
+		{
+			sum += stands(id) ? AICombatModel::fromOwnObject(f.logic, *f.player(0), *f.logic.findObjectByID(id)).value : 0;
+		}
+		return sum;
+	};
+	std::vector<AICombatModel::Squad> own, foes;
+	for (ObjectID id : ids)
+	{
+		own.push_back(AICombatModel::fromOwnObject(f.logic, *f.player(0), *f.logic.findObjectByID(id)));
+	}
+	for (ObjectID id : houses)
+	{
+		foes.push_back(AICombatModel::fromTestObject(f.logic, *f.logic.findObjectByID(id)));
+	}
+	const long long before = worth();
+	AICombatModel::Engagement field = AICombatModel::prepare(f.logic, own, foes, 500, 1000);
+	AICombatModel::Aftermath after;
+	AICombatModel::estimate(field, 200, &after);
+	const long long wide = [&] { // without the limit of kRoomAtBuilding
+		long long sum = 0;
+		for (size_t i = 0; i < own.size(); ++i)
+		{
+			sum += own[i].value * after.ownHp[i] / std::max(1, own[i].hp);
+		}
+		return sum;
+	}();
+	field.crowds = true;
+	AICombatModel::estimate(field, 200, &after);
+	long long promised = 0;
+	int standing = 0;
+	for (size_t i = 0; i < own.size(); ++i)
+	{
+		promised += own[i].value * after.ownHp[i] / std::max(1, own[i].hp);
+	}
+	for (int hp : after.enemyHp)
+	{
+		standing += hp > 0 ? 1 : 0;
+	}
+	hand.setStance(ids, 2);
+	size_t next = 0;
+	int frame = 0;
+	const std::vector<ObjectID> order = [&] { // the towers first
+		std::vector<ObjectID> out(houses.begin() + 1, houses.end());
+		out.push_back(houses.front());
+		return out;
+	}();
+	for (; frame < maxFrames && next < order.size() && worth() > 0; ++frame)
+	{
+		if (!stands(order[next]))
+		{
+			++next;
+			continue;
+		}
+		if (frame % 25 == 0)
+		{
+			hand.attack(ids, order[next]);
+		}
+		step();
+	}
+	int left = 0;
+	for (ObjectID id : houses)
+	{
+		left += stands(id) ? 1 : 0;
+	}
+	std::printf("%s\t%d\t%lld\t%s\t%s\t%d\t%lld\t%lld\t%d\t%d\t%lld\t%d\t%d\n", unit.name.c_str(), count, before / 1000, fortress->getName().c_str(), towers > 0 ? tower->tmpl->getName().c_str() : "-", towers,
+		wide * 1000 / std::max(1LL, before), promised * 1000 / std::max(1LL, before), standing, after.steps, worth() * 1000 / std::max(1LL, before), left, frame / 5);
 	std::fflush(stdout);
 }
 
@@ -683,6 +851,7 @@ int main(int argc, char **argv)
 	bool mirror = false;
 	int duels = 0; // price
 	int razes = 0;
+	int sieges = 0; // squads
 	std::string onlyFaction, onlyUnit;
 
 	for (int i = 1; i < argc; ++i)
@@ -701,11 +870,12 @@ int main(int argc, char **argv)
 		else if (a == "--duels" && i + 1 < argc) duels = std::atoi(argv[++i]);
 		else if (a == "--only" && i + 1 < argc) onlyUnit = argv[++i];
 		else if (a == "--raze" && i + 1 < argc) razes = std::atoi(argv[++i]);
+		else if (a == "--siege" && i + 1 < argc) sieges = std::atoi(argv[++i]);
 		else if (a == "--faction" && i + 1 < argc) onlyFaction = argv[++i];
 	}
-	if (estimateN == 0 && benchN == 0 && duels == 0 && razes == 0 && !dumpUnits)
+	if (estimateN == 0 && benchN == 0 && duels == 0 && razes == 0 && sieges == 0 && !dumpUnits)
 	{
-		std::fprintf(stderr, "Usage: openbfme_combat_arena (--estimate N | --bench N | --duels COST | --raze COST) [--seed S] [--faction Name] [--max-frames F]\n");
+		std::fprintf(stderr, "Usage: openbfme_combat_arena (--estimate N | --bench N | --duels COST | --raze COST | --siege SQUADS) [--seed S] [--faction Name] [--max-frames F]\n");
 		return 1;
 	}
 
@@ -770,10 +940,33 @@ int main(int argc, char **argv)
 		return 0;
 	}
 
+	if (sieges > 0)
+	{
+		std::printf("unit\tsquads\tworth\tfortress\ttower\ttowers\tpromised with room for all\tpromised left\tpromised standing\tsteps\tleft\tstanding\tseconds\n");
+		int i = 0;
+		for (size_t r = 0; r < rosters.size(); ++r)
+		{
+			for (const UnitEntry &u : rosters[r].units)
+			{
+				for (size_t owner = 0; owner < rosters.size(); ++owner)
+				{
+					for (int towers : { 0, 3 })
+					{
+						if ((onlyFaction.empty() || rosters[r].name == onlyFaction) && i++ % stride == offset)
+						{
+							playSiege(*s, rosters, (int)r, u, sieges, (int)owner, towers, seedBase, maxFrames);
+						}
+					}
+				}
+			}
+		}
+		return 0;
+	}
+
 	if (razes > 0)
 	{
 		const std::vector<std::pair<std::string, int>> targets = razeTargets(*s, rosters);
-		std::printf("faction\tunit\tcost\tsquads\tbuilding\thit points\tpromised\tfirst hit after\thit points left\tseconds for all\n");
+		std::printf("faction\tunit\tcost\tsquads\tbuilding\tradius\thit points\tpromised\tfirst hit after\thit points left\tseconds for all\n");
 		int i = 0;
 		for (size_t r = 0; r < rosters.size(); ++r)
 		{
@@ -781,9 +974,10 @@ int main(int argc, char **argv)
 			{
 				for (const auto &[building, owner] : targets)
 				{
-					for (int count : { 1, 4 })
+					const bool mine = u.cost <= razes && i++ % stride == offset;
+					for (int count : { 1, 4, 12 })
 					{
-						if (u.cost <= razes && i++ % stride == offset)
+						if (mine)
 						{
 							playRaze(*s, rosters, (int)r, u, count, building, owner, seedBase, maxFrames);
 						}

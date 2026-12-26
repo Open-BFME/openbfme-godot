@@ -155,7 +155,6 @@ private:
 	void noteBands(const View &v) const;
 	bool enoughAtHome(const View &v, std::vector<const AIBattlefield::Own *> &few) const;
 	long long defenceRate(const View &v) const;
-	int razeOfBase(const View &v) const;
 	struct Attack;
 	long long atRisk(const View &v, const Attack &a) const; ///< resources
 	bool everythingFound(const View &v) const; ///< no building is known any more and every start position was seen
@@ -176,8 +175,6 @@ private:
 	long long m_foeEarned = 0;           ///< resources: what the enemies are taken to have earned
 	long long m_earned = 0;              ///< what we had when that was worked out
 	int m_mostFarms = 0;                 ///< of ours that ever stood at a time
-	long long m_foeMade = 0;             ///< resources of soldiers they are taken to have made
-	std::uint32_t m_counted = 0;         ///< the frame of that
 	long long m_foeLost = 0;             ///< resources of soldiers the enemies lost in our sight
 	std::map<ObjectID, std::uint32_t> m_spoiled; ///< an errand's target that nobody goes to before this frame
 	int m_badTurns = 0;                  ///< in a row that the host's fight looked lost

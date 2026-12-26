@@ -30,6 +30,8 @@ public:
 	static constexpr int kEstimateSteps = 100;   ///< 100-second full-fight horizon for winner estimation (early-exits on wipe)
 	static constexpr int kRangedMin = 150;       ///< world units: ranged vs melee boundary
 	static constexpr int kTrampleMinSpeed = 1400; ///< Fighter::speed (units / 100 frames) for sustained trample
+	// openbfme_combat_arena --raze, --siege: so many melee hordes hit one building at a time, whether four or twelve of them stand around it
+	static constexpr int kRoomAtBuilding = 2500, kRoomAtFortress = 4500; ///< thousandths of a horde
 
 	enum class Script : int
 	{
@@ -63,6 +65,7 @@ public:
 		bool isRanged = false;
 		bool isHero = false;
 		bool isStructure = false;
+		int room = kRoomAtBuilding;           ///< of a building
 		bool underFire = false;               ///< true when squad took damage recently (own-unit HP telemetry, 100% fog-safe)
 		bool holdGroundFreezesMelee = false;  ///< true iff StanceTemplate HoldGround sets MeleeBehavior=HOLD_GROUND (no member repositioning!)
 		int stance = 1;                       ///< 1=battle, 2=aggressive, 3=hold ground
@@ -71,6 +74,8 @@ public:
 		std::array<int, 4> stanceTakenPm = { 1000, 1000, 1250, 750 };
 		AIArsenal::Fighter fighter;
 	};
+
+	static int roomTaken(const Squad &s) { return s.isRanged ? 0 : s.memberCount > 1 ? 1000 : 350; } ///< at a building, thousandths of a horde: of single fighters, trolls and giants, there is room for three times as many
 
 	struct Assignment
 	{
@@ -85,6 +90,7 @@ public:
 		std::vector<Squad> enemy;
 		int retreatX = 0;
 		int retreatY = 0;
+		bool crowds = false; ///< only so many reach a building at a time (Squad::room)
 		// Pairwise full-strength weapon damage per 5-frame step (whole HP, excluding trample)
 		// Indexed as [i * enemy.size() + j] and [j * own.size() + i]
 		std::vector<long long> dpsOwnToEnemy;

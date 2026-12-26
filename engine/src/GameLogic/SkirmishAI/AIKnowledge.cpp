@@ -8,12 +8,14 @@
 #include "Common/Thing/ThingFactory.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/AI/AIXfer.h"
+#include "GameLogic/Economy.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+#include "GameLogic/SimMath.h"
 #include "GameLogic/SkirmishAI/AIFair.h"
 #include "GameLogic/SkirmishAI/ArmyValue.h"
 
@@ -118,7 +120,10 @@ void AIKnowledge::update(const GameLogic &logic, const Player &viewer)
 		r.men = strength.living;
 		r.permille = strength.permille();
 		r.milliValue = ArmyValue::milliValue(*o);
+		r.hitPoints = kind == Kind::Structure && o->getBodyModule() ? std::max(1, SimMath::truncToInt32(o->getBodyModule()->getMaxHealth())) : 0;
+		r.earning = kind == Kind::Structure ? std::clamp(SimMath::truncToInt32(SimMath::mulf32(logic.economy().productionMoneyProduct(*o), 1000.0f)), 0, kMostEarning) : 1000;
 		r.rank = experience ? experience->getRank() : 0;
+		r.upgrades = o->getUpgradeMask();
 		r.lastSeen = now;
 	}
 	for (auto it = m_records.begin(); it != m_records.end();)
@@ -170,7 +175,13 @@ void AIKnowledge::crc(StateHasher &h) const
 		h.addI32(r.men);
 		h.addI32(r.permille);
 		h.addU64((std::uint64_t)r.milliValue);
+		h.addI32(r.hitPoints);
+		h.addI32(r.earning);
 		h.addI32(r.rank);
+		for (unsigned i = 0; i < UpgradeMaskType::activeWords(); ++i)
+		{
+			h.addU32(r.upgrades.words[i]);
+		}
 		h.addU32(r.firstSeen);
 		h.addU32(r.lastSeen);
 	}
@@ -178,7 +189,7 @@ void AIKnowledge::crc(StateHasher &h) const
 
 void AIKnowledge::xfer(Xfer &x, const GameLogic &logic)
 {
-	AIXfer::map(x, m_records, 63, [&](ObjectID &id, Record &r) {
+	AIXfer::map(x, m_records, 75 + 4 * UpgradeMaskType::activeWords(), [&](ObjectID &id, Record &r) {
 		AIXfer::objectId(x, id, "commander: a known object");
 		std::string name = r.tmpl ? r.tmpl->getName() : std::string();
 		x.xferAsciiString(&name);
@@ -193,7 +204,10 @@ void AIKnowledge::xfer(Xfer &x, const GameLogic &logic)
 		std::int64_t value = r.milliValue;
 		x.xferInt64(&value);
 		r.milliValue = value;
+		x.xferInt(&r.hitPoints);
+		x.xferInt(&r.earning);
 		x.xferInt(&r.rank);
+		xferUpgradeMask(x, r.upgrades, "commander: a known object's upgrades");
 		x.xferUnsignedInt(&r.firstSeen);
 		x.xferUnsignedInt(&r.lastSeen);
 		x.xferBool(&r.placeEmpty);
@@ -211,6 +225,8 @@ void AIKnowledge::xfer(Xfer &x, const GameLogic &logic)
 			AIXfer::inRange(r.owner, -1, logic.players().getPlayerCount() - 1, "commander: a known object's owner");
 			AIXfer::inRange(r.men, 0, 0x7FFFFFFF, "commander: a known object's men");
 			AIXfer::inRange(r.permille, 0, 0x7FFFFFFF, "commander: a known object's strength");
+			AIXfer::inRange(r.hitPoints, 0, 0x7FFFFFFF, "commander: a known object's hit points");
+			AIXfer::inRange(r.earning, 0, kMostEarning, "commander: a known object's production");
 		}
 	});
 }

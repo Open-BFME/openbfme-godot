@@ -7,6 +7,9 @@
 //              whether its owner sold it, and whether it keeps its owner in the game (the data's VictoryConditionStructureObjectFilter)
 //   shots      frame, then for every unit (a horde is one): id, side, kind ("melee", "ranged", "siege", "hero", "worker"), x, y, worth, command points it holds
 //   names      the data's name of every unit, by id
+//   harm       side, minute, what hurt it (the data's name of the unit or the building), the damage type, the worth of the soldiers who fell to it, wounds as parts of a man
+//   income     side, minute, who was paid (the data's name of a building; "kill" for the bounty of a fighter), resources, payments, for farms the sum of their shares of
+//              the ground they need, thousandths
 //
 // Sides: 0 and 1 are the players, 2 is everybody else who is the first one's enemy (creeps and their lairs).
 
@@ -16,28 +19,53 @@
 #include "Common/Player.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/Economy.h"
+#include "GameLogic/Damage.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/ProductionUpdate.h"
+#include "GameLogic/Module/TerrainResourceBehavior.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SkirmishAI/AIBattlefield.h"
 #include "GameLogic/SkirmishAI/AICombatModel.h"
 #include "GameLogic/SkirmishAI/ArmyValue.h"
 
+#include <algorithm>
 #include <array>
 #include <map>
 #include <sstream>
 #include <string>
+#include <tuple>
 
 class MatchFilm
 {
 public:
-	MatchFilm(GameLogic &logic, const Player *a, const Player *b, int every) : m_logic(logic), m_players{ a, b }, m_every(every) {}
+	MatchFilm(GameLogic &logic, const Player *a, const Player *b, int every) : m_logic(logic), m_players{ a, b }, m_every(every)
+	{
+		if (m_every > 0)
+		{
+			m_logic.economy().setIncomeListener([this](const Economy::IncomeEvent &e) { notePaid(e); });
+		}
+	}
+	~MatchFilm()
+	{
+		if (m_every > 0)
+		{
+			m_logic.economy().setIncomeListener({});
+		}
+	}
+	MatchFilm(const MatchFilm &) = delete;
+	MatchFilm &operator=(const MatchFilm &) = delete;
 
 	void frame()
 	{
 		const std::uint32_t now = m_logic.getFrame();
-		if (m_every <= 0 || (int)now % m_every != 0)
+		if (m_every <= 0)
+		{
+			return;
+		}
+		watchHarm(now);
+		if ((int)now % m_every != 0)
 		{
 			return;
 		}
@@ -106,11 +134,94 @@ public:
 			out << comma << "\"" << id << "\":\"" << name << "\"";
 			comma = ",";
 		}
-		out << "}}";
+		out << "},\"harm\":[";
+		comma = "";
+		for (const auto &[key, worth] : m_harm)
+		{
+			const auto &[side, minute, source, type] = key;
+			out << comma << "[" << side << "," << minute << ",\"" << source << "\",\"" << type << "\"," << (long long)worth << "]";
+			comma = ",";
+		}
+		out << "],\"income\":[";
+		comma = "";
+		for (const auto &[key, paid] : m_income)
+		{
+			const auto &[side, minute, source] = key;
+			out << comma << "[" << side << "," << minute << ",\"" << source << "\"," << paid[0] << "," << paid[1] << "," << paid[2] << "]";
+			comma = ",";
+		}
+		out << "]}";
 		return out.str();
 	}
 
 private:
+	void notePaid(const Economy::IncomeEvent &e)
+	{
+		const Player *owner = m_logic.players().getNthPlayer(e.playerIndex);
+		const int side = owner == m_players[0] ? 0 : (owner == m_players[1] ? 1 : -1);
+		const Object *o = m_logic.findObjectByID(e.object);
+		if (side < 0 || !o)
+		{
+			return;
+		}
+		const TerrainResourceBehavior *farm = nullptr;
+		for (const auto &m : o->modules())
+		{
+			farm = farm ? farm : dynamic_cast<const TerrainResourceBehavior *>(m.get());
+		}
+		std::array<long long, 3> &paid = m_income[{ side, (int)(e.frame / 300), farm || is(*o->getTemplate(), "STRUCTURE") ? o->getTemplate()->getName() : "kill" }];
+		paid[0] += e.amount;
+		paid[1] += 1;
+		paid[2] += farm ? (long long)(farm->claimShare() * 1000.0f) : 0;
+	}
+
+	// every fighter's health against the frame before; the body knows who hit it last
+	void watchHarm(std::uint32_t now)
+	{
+		for (const Object *o = m_logic.getFirstObject(); o; o = o->getNextObject())
+		{
+			const Player *owner = o->getControllingPlayer();
+			const int side = owner && owner == m_players[0] ? 0 : (owner && owner == m_players[1] ? 1 : -1);
+			const ThingTemplate &tt = *o->getTemplate();
+			if (side < 0 || is(tt, "STRUCTURE") || is(tt, "HORDE") || is(tt, "PROJECTILE"))
+			{
+				continue;
+			}
+			const ActiveBody *body = dynamic_cast<const ActiveBody *>(o->getBodyModule());
+			if (!body || !(body->getMaxHealth() > 0.0f))
+			{
+				continue;
+			}
+			const auto [it, fresh] = m_health.try_emplace(o->getID(), body->getHealth());
+			const float lost = it->second - body->getHealth();
+			it->second = body->getHealth();
+			if (fresh || !(lost > 0.0f))
+			{
+				continue;
+			}
+			const Object *horde = o->getHordeObject(false);
+			const ThingTemplate &whole = horde ? *horde->getTemplate() : tt;
+			auto [man, unknown] = m_manWorth.try_emplace(&whole, 0.0);
+			if (unknown)
+			{
+				man->second = (double)BuildAssistant::buildCost(whole) / std::max(1, AICombatModel::fromTestObject(m_logic, horde ? *horde : *o).memberCount);
+			}
+			std::string source = "nobody";
+			if (const Object *who = m_logic.findObjectByID(body->lastDamager()))
+			{
+				const Object *with = who->getHordeObject(false);
+				source = m_hitters[who->getID()] = (with ? with : who)->getTemplate()->getName();
+			}
+			else if (const auto gone = m_hitters.find(body->lastDamager()); gone != m_hitters.end())
+			{
+				source = gone->second;
+			}
+			int type = -1;
+			const char *how = body->lastDamageRecordType(type) && type >= 0 && type < 28 ? TheDamageNames[type] : "?";
+			m_harm[{ side, (int)(now / 300), source, how }] += man->second * (double)lost / (double)body->getMaxHealth();
+		}
+	}
+
 	struct Building
 	{
 		int side = 0;
@@ -155,4 +266,9 @@ private:
 	std::map<ObjectID, Building> m_buildings;
 	std::map<ObjectID, std::string> m_names;
 	std::ostringstream m_shots;
+	std::map<ObjectID, float> m_health;
+	std::map<ObjectID, std::string> m_hitters;
+	std::map<const ThingTemplate *, double> m_manWorth;
+	std::map<std::tuple<int, int, std::string, std::string>, double> m_harm;
+	std::map<std::tuple<int, int, std::string>, std::array<long long, 3>> m_income;
 };

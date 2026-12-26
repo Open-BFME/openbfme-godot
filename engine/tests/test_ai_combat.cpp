@@ -168,6 +168,35 @@ TEST_CASE("ai combat model: estimate predicts Lanchester winner, trample vs pike
 	}
 }
 
+TEST_CASE("ai combat model: only so many swordsmen reach one building at a time, archers all do")
+{
+	combattest::CombatWorld w(kCombatUnits);
+	AICombatModel::Squad hut = makeSquad(*w.logic, *w.unit("PaidSword", 'B', 500, 500));
+	hut.isStructure = true;
+	hut.hp = hut.maxHp = 1000000;
+	auto lost = [&](const char *kind, int n, bool crowds) {
+		std::vector<AICombatModel::Squad> who((size_t)n, makeSquad(*w.logic, *w.unit(kind, 'A', 500, 480)));
+		for (AICombatModel::Squad &s : who)
+		{
+			s.memberCount = 10; // a horde
+			s.hp = s.maxHp = 1000000;
+		}
+		AICombatModel::Engagement eng = AICombatModel::prepare(*w.logic, who, { hut }, 200, 500);
+		eng.crowds = crowds;
+		AICombatModel::Aftermath after;
+		AICombatModel::estimate(eng, 20, &after);
+		return hut.hp - after.enemyHp.front();
+	};
+	CHECK(AICombatModel::roomTaken(hut) == 350);
+	CHECK(hut.room == 2500);
+	const int two = lost("PaidSword", 2, true);
+	CHECK(two > 0); // tolerance: whether they do anything at all
+	CHECK(two == lost("PaidSword", 2, false));
+	CHECK(lost("PaidSword", 8, true) == lost("PaidSword", 4, true)); // two and a half of them
+	CHECK(lost("PaidSword", 8, false) == 4 * two);
+	CHECK(lost("PaidArcher", 8, true) == lost("PaidArcher", 8, false));
+}
+
 TEST_CASE("ai portfolio search: deterministic, bounded budget, and selects cavalry trample over frontal brawl")
 {
 	combattest::CombatWorld w(kCombatUnits);

@@ -16,7 +16,6 @@ constexpr int kFar = 3000;            // of those farther away than this only AI
 constexpr int kReach = 200;           // an armed building shoots at an attacker of the place who comes this much nearer than the place itself
 constexpr int kMostRumours = 16;      // squads
 constexpr int kLeastMen = 50;         // per mille: a weaker squad is not worth a place in the model
-constexpr int kMeleeAtBuilding = 2500; // thousandths: hordes that find room around a building (openbfme_combat_arena --raze: four need 1.5 times as long as their numbers promise)
 constexpr int kBetweenBuildings = 6;  // seconds
 constexpr int kFramesPerSecond = 5;
 constexpr int kHorizon = 200;         // steps of the model: who comes from afar arrives, and the fight ends
@@ -231,9 +230,10 @@ AIForecast::Result AIForecast::fight(const Question &q) const
 	{
 		return r;
 	}
-	const AICombatModel::Engagement field = AICombatModel::prepare(m_logic, std::move(own), std::move(foes), x0, y0);
+	AICombatModel::Engagement field = AICombatModel::prepare(m_logic, std::move(own), std::move(foes), x0, y0);
+	field.crowds = m_plan.crowd > 0;
 	AICombatModel::Aftermath after;
-	AICombatModel::estimate(field, kHorizon, &after);
+	AICombatModel::estimate(field, m_plan.crowd > 0 ? 2 * kHorizon : kHorizon, &after);
 	for (size_t i = 0; i < squads; ++i)
 	{
 		ownAfter += left(field.own[i], after.ownHp[i]);
@@ -263,9 +263,16 @@ AIForecast::Bodies AIForecast::bodies(const Squads &who)
 
 int AIForecast::razeSeconds(const Bodies &who, const Bodies &buildings) const
 {
-	const int melee = (int)std::count_if(who.begin(), who.end(), [](const Squad *s) { return !s->isRanged; });
-	const int room = kMeleeAtBuilding * (int)buildings.size();
-	const int busy = melee * 1000 > room ? room / melee : 1000; // per mille of the melee squads that find something to hit
+	long long wanted = 0, room = 0;
+	for (const Squad *s : who)
+	{
+		wanted += AICombatModel::roomTaken(*s);
+	}
+	for (const Squad *b : buildings)
+	{
+		room += b->room;
+	}
+	const long long busy = wanted > room ? room * 1000 / wanted : 1000; // per mille of the melee squads that find something to hit
 	long long seconds = 0;
 	for (const Squad *b : buildings)
 	{

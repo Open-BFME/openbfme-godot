@@ -10,6 +10,7 @@
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/AttributeModifiers.h"
 #include "GameLogic/Economy.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AISpecialPowerInternal.h"
@@ -17,7 +18,9 @@
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/TerrainResourceBehavior.h"
+#include "GameLogic/Object/AttributeModifierPool.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/SkirmishAI/AICatalog.h"
 #include "GameLogic/SkirmishAI/AICombatModel.h"
@@ -35,6 +38,8 @@ using namespace AISpecialPowerDetail; // the names of the classes
 namespace
 {
 constexpr int kClusters = 4; // places a power is tried at
+constexpr int kSides = 3;    // circles that are tried to either side of the middle of two buildings
+constexpr int kEdge = 5;     // so much inside its reach a building has to be
 
 struct Spot
 {
@@ -65,6 +70,35 @@ Spot bestSpotInt(const std::vector<Spot> &spots, int radius)
 		}
 	}
 	return best;
+}
+
+// The place whose circle holds most. A circle that holds two or more can be moved until two of them are on its edge or it is as small as they allow: so between any
+// two, and beside the line through them, one is tried. The best first
+std::vector<Spot> bestCircles(const std::vector<Spot> &spots, int reach)
+{
+	std::vector<Spot> tried = spots;
+	for (size_t a = 0; a < spots.size(); ++a)
+	{
+		for (size_t b = a + 1; b < spots.size(); ++b)
+		{
+			const long long dx = spots[b].x - spots[a].x, dy = spots[b].y - spots[a].y, apart = AICombatModel::dist2d(spots[a].x, spots[a].y, spots[b].x, spots[b].y);
+			for (int side = -kSides; apart > 0 && apart <= 2LL * reach && side <= kSides; ++side)
+			{
+				const long long aside = (long long)reach * side / (kSides + 1);
+				tried.push_back(Spot{ (int)((spots[a].x + spots[b].x) / 2 - dy * aside / apart), (int)((spots[a].y + spots[b].y) / 2 + dx * aside / apart), 0 });
+			}
+		}
+	}
+	for (Spot &at : tried)
+	{
+		at.worth = 0;
+		for (const Spot &s : spots)
+		{
+			at.worth += AICombatModel::dist2d(s.x, s.y, at.x, at.y) <= reach ? s.worth : 0;
+		}
+	}
+	std::stable_sort(tried.begin(), tried.end(), [](const Spot &a, const Spot &b) { return a.worth > b.worth; });
+	return tried;
 }
 
 bool isPlayableFoe(const GameLogic &logic, const Player &self, int ownerIdx)
@@ -187,6 +221,15 @@ AISpellbook::AISpellbook(const GameLogic &logic, const Player &self, const AIPla
 			{
 				const auto *ai = dynamic_cast<const AISpecialPowerUpdateModuleData *>(n.data.get());
 				p.type = ai && ai->m_commandButtonName == spell.button->m_name ? ai->m_specialPowerAIType : p.type;
+				const auto *module = dynamic_cast<const SpecialPowerModuleData *>(n.data.get());
+				const bool helps = module && module->m_specialPowerTemplate == spell.power && module->m_attributeModifierAffects && !module->m_targetEnemy && module->m_antiCategory == 0;
+				const ModifierListTemplate *list = helps && TheAttributeModifierStore ? TheAttributeModifierStore->find(module->m_attributeModifier) : nullptr;
+				float production = 1.0f;
+				if (spell.needsPlace && list && list->m_duration == 0 && list->value(ATTRIBUTE_PRODUCTION, nullptr, production))
+				{
+					p.industry = Industry{ list->m_name, std::max(0, SimMath::truncToInt32(SimMath::mulf32(production, 1000.0f)) - 1000),
+						SimMath::truncToInt32(module->m_attributeModifierRange) - kEdge, module->m_attributeModifierAffects.get() };
+				}
 			}
 		}
 		m_powers.push_back(p);
@@ -199,13 +242,13 @@ AISpellbook::AISpellbook(const GameLogic &logic, const Player &self, const AIPla
 	}
 	for (const AIActuator::Science &s : m_sciences)
 	{
-		int type = -1;
+		const Power *power = nullptr;
 		for (const Power &p : m_powers)
 		{
 			const std::vector<ScienceType> &needed = p.spell.power->getRequiredSciences();
-			type = std::find(needed.begin(), needed.end(), s.science) != needed.end() ? p.type : type;
+			power = std::find(needed.begin(), needed.end(), s.science) != needed.end() ? &p : power;
 		}
-		int w = worthOf(type);
+		int w = worthOf(power);
 		// Buy our best opening Tier-1 (5 PP) combat buff / heal FIRST (when ownedCount == 0),
 		// then climb cleanly up the spellbook tree to game-ending Tier-3 (15 PP) and Tier-4 (25 PP) superweapons!
 		if (ownedCount >= 1)
@@ -217,9 +260,13 @@ AISpellbook::AISpellbook(const GameLogic &logic, const Player &self, const AIPla
 	}
 }
 
-int AISpellbook::worthOf(int type) const
+int AISpellbook::worthOf(const Power *power) const
 {
-	switch (type)
+	if (power && power->industry.more > 0 && m_plan.spellIndustry > 0)
+	{
+		return m_plan.spellIndustry;
+	}
+	switch (power ? power->type : -1)
 	{
 	case AISP_SPELLBOOK_HEAL:
 		return m_plan.spellHeal;
@@ -277,7 +324,16 @@ AISpellbook::Way AISpellbook::wayTo(ScienceType science, std::vector<ScienceType
 		{
 			way.cost += m_sciences[s].cost;
 		}
-		best = !best.possible || way.cost < best.cost ? way : best;
+		// of two that cost the same, the one whose steps are worth more
+		auto gains = [&](const Way &w) {
+			long long sum = 0;
+			for (size_t s : w.steps)
+			{
+				sum += (long long)m_worth[s] * m_sciences[s].cost;
+			}
+			return sum;
+		};
+		best = !best.possible || way.cost < best.cost || (way.cost == best.cost && gains(way) > gains(best)) ? way : best;
 	};
 	if (info->m_prereqSciences.empty())
 	{
@@ -341,7 +397,32 @@ int AISpellbook::nextToBuy() const
 	return next >= 0 && m_sciences[(size_t)next].available ? m_sciences[(size_t)next].slot : -1;
 }
 
-std::vector<std::string> AISpellbook::think(const AICatalog &catalog, const AIHoldings &have, const AIKnowledge *known, const AIStrategist::SpellTargets *targets)
+// On the farms where it brings most and is not at work yet, as soon as there is one: the sooner, the longer it pays, and the sooner it comes back
+void AISpellbook::castIndustry(const Power &p, const AIHoldings &have, const std::vector<int> &pays, std::vector<std::string> &did) const
+{
+	std::vector<Spot> spots;
+	for (size_t i = 0; i < have.buildings.size(); ++i)
+	{
+		const Object *o = have.buildings[i].obj;
+		const auto *pool = static_cast<const AttributeModifierPool *>(o->attributeModifierPoolModule());
+		const long long more = (long long)pays[i] * p.industry.more / 1000;
+		if (more > 0 && pool && !pool->hasList(p.industry.list) && ObjectFilterMatch::allows(o->logic(), *p.industry.who, *o, &m_self))
+		{
+			spots.push_back(Spot{ SimMath::truncToInt32(o->getPosition()->x), SimMath::truncToInt32(o->getPosition()->y), more });
+		}
+	}
+	const std::vector<Spot> places = bestCircles(spots, p.industry.reach);
+	for (size_t i = 0; i < places.size() && i < 2 * kClusters; ++i)
+	{
+		if (castAtOrNear(m_logic, m_act, p.spell.slot, places[i].x, places[i].y, 0, false) == AIActuator::Result::Sent)
+		{
+			did.push_back("cast " + p.spell.power->getName() + " for " + std::to_string(places[i].worth) + " more a minute: sent");
+			break;
+		}
+	}
+}
+
+std::vector<std::string> AISpellbook::think(const AICatalog &catalog, const AIHoldings &have, const std::vector<int> &pays, const AIKnowledge *known, const AIStrategist::SpellTargets *targets)
 {
 	std::vector<std::string> did;
 	if (!TheScienceStore)
@@ -433,6 +514,11 @@ std::vector<std::string> AISpellbook::think(const AICatalog &catalog, const AIHo
 	for (const Power &p : m_powers)
 	{
 		if (!p.spell.ready || !p.spell.power) continue;
+		if (p.industry.more > 0 && p.industry.reach > 0 && m_plan.spellIndustry > 0)
+		{
+			castIndustry(p, have, pays, did);
+			continue;
+		}
 		const int radius = std::max(120, SimMath::truncToInt32(p.spell.power->getRadiusCursorRadius()));
 
 		// Global / targetless spells (e.g. Darkness, Freezing Rain, Cloud Break, Call the Horde when targetless)
@@ -455,7 +541,7 @@ std::vector<std::string> AISpellbook::think(const AICatalog &catalog, const AIHo
 			std::vector<Spot> spots;
 			for (const AIHoldings::Building &b : have.buildings)
 			{
-				if (b.finished && SimMath::truncToInt32(catalog.items()[(size_t)b.item].claimRadius) > 0 && !catalog.items()[(size_t)b.item].income.empty() && b.obj->getPosition())
+				if (b.finished && catalog.items()[(size_t)b.item].livesOnGround() && b.obj->getPosition())
 				{
 					spots.push_back(Spot{ SimMath::truncToInt32(b.obj->getPosition()->x), SimMath::truncToInt32(b.obj->getPosition()->y), 1 });
 				}

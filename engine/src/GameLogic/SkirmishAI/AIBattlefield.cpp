@@ -23,6 +23,7 @@
 #include "GameLogic/Module/TerrainResourceBehavior.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectFilterMatch.h"
+#include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/SkirmishAI/AIKnowledge.h"
 
@@ -34,6 +35,7 @@ namespace
 constexpr int kMapBorder = 80;       // no order nearer to the edge of the map
 constexpr int kFlagToHouse = 180;    // a flag belongs to the building within this distance
 constexpr int kFoundation = 60;      // and a fortress to the foundation
+constexpr int kHoleWorth = 300;      // the cheapest building that comes back
 constexpr int kMinute = 300;         // frames
 constexpr int kCaptureTypes[2] = { 0x1A, 0x1D }; // SpecialPowerType: the capture powers
 
@@ -63,6 +65,12 @@ const Data *moduleOf(const ThingTemplate &tt)
 const CommandSet *buttonsOf(const std::string &name)
 {
 	return TheCommandStore && !name.empty() ? TheCommandStore->findCommandSet(name) : nullptr;
+}
+
+bool cannotBeAttacked(const Object *o)
+{
+	static const int status = ObjectTemplateInfoBuilder::objectStatusIndex("UNATTACKABLE");
+	return o && status >= 0 && o->testStatus((unsigned)status);
 }
 
 // Some factions' data give the price of a fortress to the foundation it stands on, and none to the fortress
@@ -166,7 +174,7 @@ bool AIBattlefield::isGate(const GameLogic &logic, const ThingTemplate &tt)
 
 bool AIBattlefield::isFortress(const GameLogic &logic, const ThingTemplate &tt)
 {
-	return is(logic, tt, "COMMANDCENTER") || is(logic, tt, "CASTLE_KEEP");
+	return is(logic, tt, "COMMANDCENTER"); // CASTLE_KEEP says nothing: the data gives it to farms and lumber mills too
 }
 
 bool AIBattlefield::isFixture(const ThingTemplate &tt)
@@ -250,6 +258,7 @@ void AIBattlefield::readOwn(GameLogic &logic, const Player &self)
 			h.factory = o->getProductionUpdate() != nullptr;
 			h.finished = !o->isUnderConstruction();
 			h.counts = countsForVictory(logic, tt);
+			h.earning = std::clamp(SimMath::truncToInt32(SimMath::mulf32(logic.economy().productionMoneyProduct(*o), 1000.0f)), 0, AIKnowledge::kMostEarning);
 			h.armed = h.finished && shoots(h.squad);
 			houses.push_back(std::move(h));
 			continue;
@@ -339,6 +348,11 @@ void AIBattlefield::readKnown(GameLogic &logic, const Player &self, const AIKnow
 				}
 				continue;
 			}
+			const bool hole = is(logic, tt, "REBUILD_HOLE");
+			if (hole && (!plays || (visible && cannotBeAttacked(logic.findObjectByID(id)))))
+			{
+				continue; // a lair gives its prize once; and while the building grows, that is what can be hit
+			}
 			if (!plays)
 			{
 				lairs.push_back(Lair{ id, x, y, AICombatModel::fromKnownEnemy(logic, self, id, r) });
@@ -358,8 +372,10 @@ void AIBattlefield::readKnown(GameLogic &logic, const Player &self, const AIKnow
 			t.id = id;
 			t.x = x;
 			t.y = y;
-			t.cost = std::max(kLeastWorth, (int)BuildAssistant::buildCost(tt));
+			t.hole = hole;
+			t.cost = std::max(hole ? kHoleWorth : kLeastWorth, (int)BuildAssistant::buildCost(tt));
 			t.permille = std::clamp(r.permille > 0 ? r.permille : 1000, 1, 1000);
+			t.earning = r.earning;
 			t.visible = visible;
 			t.farm = earns(tt);
 			t.factory = moduleOf<ProductionUpdateModuleData>(tt) != nullptr;

@@ -46,6 +46,7 @@ public:
 		bool finished = false;
 		bool fortress = false;
 		bool counts = false;   ///< see Target::counts
+		int earning = 1000;    ///< its PRODUCTION per mille: what its level and a power add to what a farm pays
 		AICombatModel::Squad squad;
 	};
 	struct Foe
@@ -63,11 +64,13 @@ public:
 		int x = 0, y = 0;
 		int cost = 0;
 		int permille = 1000;   ///< its health when last seen
+		int earning = 1000;    ///< its PRODUCTION per mille when last seen
 		bool visible = false;
 		bool farm = false, factory = false;
 		bool fortress = false;
 		bool gate = false;     ///< closed, as far as the player knows
 		bool wall = false;
+		bool hole = false;     ///< what a building left: it grows out of it again for nothing
 		bool counts = false;   ///< who has none of these left has lost the game (the data's own rule: a farm or a wall does not count)
 		bool armed = false;
 		AICombatModel::Squad squad;
