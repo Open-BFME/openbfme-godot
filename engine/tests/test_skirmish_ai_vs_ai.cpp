@@ -1056,6 +1056,7 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 			// pin: merge queue q76 (measured once on the merged tree and at each merge point; see above): a new table from the first window on; the game ends with Mordor's defeat at 7155
 			// pin: AIAttackState::update() dead/fleeing victim delegation (RW 0x00751438 / BFME2 0x0074F758, S-583) + AIMeleeReAcquireState outer goal sync: updated seed 2 progress table (still open at 9000)
 			// pin: #712 (measured on both sides of its merge; see above): a new table from the first window on; the game stays open at 9000
+			// pin: HordeTransportContainDamage (a hurt Mumakil loses its archers, RW 0x8BF2BF; measured with and without it): the same table up to the 8000 window; the game stays open at 9000
 			CHECK(run.progress ==
 		"frame 1000: [0 attacks 1 built 95u/8s destroyed 12u/2s] [1 attacks 1 built 40u/7s destroyed 13u/2s]\n"
 		"frame 2000: [0 attacks 3 built 170u/12s destroyed 59u/3s] [1 attacks 1 built 86u/8s destroyed 70u/4s]\n"
@@ -1065,7 +1066,7 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 		"frame 6000: [0 attacks 13 built 651u/21s destroyed 370u/4s] [1 attacks 8 built 441u/19s destroyed 592u/11s]\n"
 		"frame 7000: [0 attacks 17 built 786u/24s destroyed 428u/6s] [1 attacks 9 built 494u/22s destroyed 698u/13s]\n"
 		"frame 8000: [0 attacks 17 built 887u/24s destroyed 456u/6s] [1 attacks 11 built 523u/26s destroyed 821u/13s]\n"
-		"frame 9000: [0 attacks 21 built 968u/24s destroyed 567u/6s] [1 attacks 14 built 641u/26s destroyed 941u/15s]\n");
+		"frame 9000: [0 attacks 21 built 968u/24s destroyed 560u/6s] [1 attacks 14 built 638u/26s destroyed 960u/15s]\n");
 		}
 	}
 }
