@@ -76,6 +76,37 @@ TEST_CASE("draw: SortLevel 1 systems are drawn at once in reverse list order aft
 	CHECK(!batches[4].deferred);
 }
 
+TEST_CASE("draw: a SortLevel 1 ribbon is submitted late but still waits for the sorting renderer (RW 0xB5AA49); an additive alpha test and GPU particles draw at once")
+{
+	const std::string life = "    Lifetime = 50 50\n    Size = 2 2\n    BurstDelay = 100 100\n";
+	const std::string look = "  EmissionVelocity = OrthoEmissionVelocity\n  End\n  Color = DefaultColor\n    Color1 = R:255 G:255 B:255 0\n  End\n  Alpha = DefaultAlpha\n    Alpha1 = 1 1 0\n  End\n";
+	const std::string update = "  Update = DefaultUpdate\n  End\n";
+	const std::string point = "  EmissionVolume = PointEmissionVolume\n  End\n" + look;
+	const std::string line = "  EmissionVolume = LineEmissionVolume\n    StartPoint = X:0 Y:0 Z:0\n    EndPoint = X:30 Y:0 Z:0\n  End\n" + look + update;
+	const std::string streak = life + "    Type = STREAK\n    BurstCount = 4 4\n    SortLevel = 1\n";
+	Sim sim(withDraw("StreakA", streak, line, "  Draw = StreakDraw\n  End\n") + withDraw("StreakB", streak + "    Shader = ALPHA\n", line, "  Draw = StreakDraw\n  End\n") +
+		withDraw("StreakT", streak + "    Shader = ALPHA_TEST\n", line, "  Draw = StreakDraw\n  End\n") +
+		withDraw("Dust", life + "    BurstCount = 1 1\n    SortLevel = 1\n    Shader = ALPHA\n", point + update, kDefaultDraw) +
+		withDraw("Smoke", life + "    BurstCount = 1 1\n    Shader = ALPHA\n", point + update, kDefaultDraw) +
+		withDraw("Tested", life + "    BurstCount = 1 1\n    Shader = ADDITIVE_ALPHA_TEST\n", point + update, kDefaultDraw) +
+		withDraw("Gpu", life + "    Type = GPU_PARTICLE\n    BurstCount = 1 1\n", point, "  Draw = GpuDraw\n  End\n"));
+	for (const char *n : { "StreakA", "Dust", "Smoke", "StreakB", "StreakT", "Tested", "Gpu" })
+	{
+		sim.spawn(n);
+	}
+	sim.step();
+	DrawCamera cam;
+	cam.position = Coord3D{ 15.0f, -100.0f, 100.0f };
+	ParticleDrawBuilder builder(sim.env.rng);
+	std::vector<std::string> order;
+	for (const DrawBatch &b : builder.build(*sim.mgr, cam))
+	{
+		order.push_back(b.templateName);
+	}
+	// at once in list order, the deferred ones reversed, then the flush: the smoke, and the ribbons as they were submitted (reversed)
+	CHECK(order == std::vector<std::string>{ "Tested", "Gpu", "StreakT", "Dust", "Smoke", "StreakB", "StreakA" });
+}
+
 TEST_CASE("draw: invisible particles are skipped; the stops S-194 (smudge) and S-195 (drawable) are reported")
 {
 	const std::string sys = "    Lifetime = 50 50\n    Size = 1 1\n    BurstCount = 1 1\n    BurstDelay = 100 100\n";

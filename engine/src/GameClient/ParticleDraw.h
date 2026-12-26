@@ -95,7 +95,7 @@ struct DrawBatch
 	std::string texture;       ///< ParticleName as written in the INI
 	int shader = PARTICLE_SHADER_ADDITIVE;
 	int sortLevel = 0;
-	bool deferred = false;     ///< SortLevel == 1: drawn after everything else, unsorted
+	bool deferred = false;     ///< SortLevel == 1: drawn after the walk in reverse list order, unsorted (a ribbon is still sorted: BatchWaitsForSorting)
 	bool groundAligned = false;///< DefaultDraw Set_Billboard(!IsGroundAligned)
 	bool volume = false;       ///< VOLUME_PARTICLE (RenderVolumeParticle depth 6)
 	ParticleSystemID system = INVALID_PARTICLE_SYSTEM_ID;
@@ -117,7 +117,8 @@ public:
 	// stream: the number of draws per step must not depend on the render rate.
 	explicit ParticleDrawBuilder(W3DDrawRandom &render) : m_render(render) {}
 
-	// Batches in draw order: list-order systems, then the deferred SortLevel 1 systems in reverse list order.
+	// Batches in draw order: what retail draws at once in list order, the deferred SortLevel 1 systems in reverse list order, then the triangles of the
+	// sorting renderer
 	std::vector<DrawBatch> build(const ParticleSystemManager &manager, const DrawCamera &camera);
 
 	// Draw-side acceptance-stop lines (S-194 smudge, S-195 drawable particles).
@@ -176,6 +177,7 @@ const char *SpriteCompositeText();      ///< S-1440 (lane FX-3: the sprite compo
 struct BatchOrder
 {
 	static constexpr int kFirstPriority = 8; ///< above the model surfaces' (at most their pass, 0 .. 3), the water's and the roads' (1 .. 3)
+	static constexpr int kLastPriority = 125; ///< 126 and 127 are the ping's ring and icon (ping_board.gd): no smoke covers them
 	int priority;
 	float sortOffset;
 };
