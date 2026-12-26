@@ -634,6 +634,9 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // 0x6EA1F2). Re-measured with OPENBFME_PERF1_REGEN=1 and verified bit-for-bit across 1, 2, 4, 6, and 20 threads in test_perf2_determinism.
 // pin: #676 (a porter's GiveUpgradeUpdate starts no search at its creation, RW 0x89FB64 / the empty onObjectCreated RW 0x63F3BF): the module's hashed state moves
 // the skirmish from frame 0; the big battle and the allied blob are unchanged. Re-measured on main b9102c9b + the fix with OPENBFME_PERF1_REGEN=1.
+// pin: AttributeModifierPoolUpdate's update (RW 0x80585F / BFME2 0x803CA8): every pool is an update module in the scheduler's hashed vectors and hashes its wake
+// frame, from frame 0, and lists that run out end. With the update, the removal's side effects and the hashed fields switched off the
+// old vectors hold. Re-measured with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
@@ -698,6 +701,9 @@ TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after a
 // pin: the rotated rectangle (RW 0x8E216E / 0x6F0195, as above) moves the vector from frame 0. Re-measured with OPENBFME_PERF1_REGEN=1.
 // pin: accuracy/game-start: GenericAIObjectType = 0 resolves to WallHubTemplate (RW 0x70EF74 / BFME2 0x70D773; +16 objects on map mp fall back 4p,
 // shifting mapCentre() and object count from frame 0), moving allied_blob_300 from frame 0. Re-measured with OPENBFME_PERF1_REGEN=1.
+// pin: AttributeModifierPoolUpdate's update (RW 0x80585F / BFME2 0x803CA8): every pool is an update module in the scheduler's hashed vectors and hashes its wake
+// frame, from frame 0. With the update, the removal's side effects and the hashed fields switched off the
+// old vector holds. Re-measured with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the allied blob (300 frames) hashes as the build before the collision module caches did in every frame")
 {
 	const std::vector<std::uint32_t> blobRef = perf1::readHashes("allied_blob_300.hashes");
