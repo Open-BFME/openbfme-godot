@@ -966,13 +966,15 @@ void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &
 			swaps.emplace_back("*", p.textureName);
 		}
 		const bool isTree = p.kind == W3D_DRAWKIND_TREE; // RW 0x4E6753 / 0x4E699E / 0x4E9BD5: trees and shrubs draw with Vegetation.fx
-		const std::string key = AsciiStringUtil::lowered(p.modelName) + W3DInstancer::Texture_Swap_Suffix(swaps) + (isTree ? "#veg" : "");
+		const bool isFloor = p.kind == W3D_DRAWKIND_FLOOR; // the floor buffer's state (W3D_Apply_Floor_State)
+		const std::string key = AsciiStringUtil::lowered(p.modelName) + W3DInstancer::Texture_Swap_Suffix(swaps) + (isTree ? "#veg" : isFloor ? "#floor" : "");
 		auto it = m_staticModels.find(key);
 		int64_t model;
 		if (it == m_staticModels.end())
 		{
 			staticInst->Set_Build_Texture_Swaps(swaps);
 			staticInst->Set_Build_Vegetation(isTree);
+			staticInst->Set_Build_Floor(isFloor);
 			model = staticInst->add_model(toGodot(p.modelName));
 			m_staticModels[key] = model;
 		}
@@ -2219,7 +2221,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				ev.staticKeyPalette = Render_House_Color_Params(owner, customKind, custom);
 				ev.staticKeyColored = m_houseColors && ev.staticKeyPalette.kind > 0;
 				ev.staticKeySwaps = e.kind == W3D_DRAWKIND_FLOOR ? floorWeatherSwaps(e.data, m_streakWeather) : std::vector<TextureSwap>();
-				ev.staticKey = AsciiStringUtil::lowered(e.staticModel) + W3DInstancer::Texture_Swap_Suffix(ev.staticKeySwaps);
+				ev.staticKey = AsciiStringUtil::lowered(e.staticModel) + W3DInstancer::Texture_Swap_Suffix(ev.staticKeySwaps) + (e.kind == W3D_DRAWKIND_FLOOR ? "#floor" : "");
 				ev.staticGlow = staticGlowOf(e.data); // lane GLOW-1 (S-5231): a glowing module's model is a copy of its own, as on the animated path
 				if (ev.staticGlow != 0)
 				{
@@ -2259,6 +2261,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 					const double tm = nowMs();
 					dyn->Set_Build_Texture_Swaps(swaps);
 					dyn->Set_Build_Selection_Decals(selectionDecalReceiver(d)); // lane SELWALL-1
+					dyn->Set_Build_Floor(e.kind == W3D_DRAWKIND_FLOOR);
 					if(colored) {
 					 PackedInt64Array colors;for(auto color:palette.colors) colors.push_back((int64_t)color);
 					 mid=dyn->add_model_colored(toGodot(e.staticModel),palette.kind,colors);

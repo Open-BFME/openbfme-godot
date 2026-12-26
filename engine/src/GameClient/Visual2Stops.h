@@ -25,7 +25,9 @@ inline std::vector<std::string> visual2StopLines()
 		"tree's instance, advanced by the elapsed retail client frames (fractions included) instead of once per 30 Hz client frame; presentation correction: the final table interval blends back to entry 0 instead of snapping to zero; SwayClientUpdate "
 		"(RW 0x8CD675, the two cinematic objects that use it) is not ported (S-140)",
 		"[S-4974] structure floors: a W3DFloorDraw floor (the fortress's skirt) is lit by the objects' light set and is drawn warmer and brighter than the "
-		"terrain around it on every map captured (Evendim, Tournament Udun, Withered Heath, Harlindon); how retail lights a floor draw (its shader and light "
-		"environment) was not read, and no retail picture of a fortress floor was available to compare",
+		"terrain around it on every map captured (Evendim, Tournament Udun, Withered Heath, Harlindon); its blend, depth and clamp state are the floor "
+		"buffer's, but retail also lights it as the terrain does (W3DFloorBuffer, BFME2 0x4E4BD5: the terrain light set on a vertical normal, terrain.fxo "
+		"with cloud, macro texture and shroud), which is not ported, and draws the floors after the roads, which the port paints over them; a floor receives no "
+		"object shadows and no projected decals; no retail picture of a fortress floor was available to compare",
 	};
 }

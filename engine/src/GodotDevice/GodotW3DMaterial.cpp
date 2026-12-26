@@ -1032,6 +1032,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	 ambientMat=rgb;
 	 out.Notes.push_back("HOUSECOLOR ambient/diffuse recoloured from donor BFME2 0x54B8C0; RotWK material path unverified (S-119)");
 	}
+	if (Floor) W3D_Apply_Floor_State(key);
 	key.AlphaOverride = AlphaOverride; // lane BUILD-5 r3
 	key.SelectionDecals = SelectionDecals && key.Blend == W3D_GODOT_BLEND_OPAQUE && !AlphaOverride; // lane SELWALL-1: the generator's opaque surfaces only
 	if (KeyOnly)
@@ -1066,7 +1067,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	}
 	if (key.NormalMap) mat->set_shader_parameter("w3d_normal", normalTex);
 	if (key.HouseColor) mat->set_shader_parameter("w3d_hc_tex", hcTex);
-	const int priority = std::clamp(surf.Pass - std::min(surf.SortLevel, 31) * 4, -128, 127);
+	const int priority = Floor ? W3D_FLOOR_PRIORITY : std::clamp(surf.Pass - std::min(surf.SortLevel, 31) * 4, -128, 127);
 	mat->set_render_priority(priority);
 
 	for (int s = 0; s < 2; ++s)

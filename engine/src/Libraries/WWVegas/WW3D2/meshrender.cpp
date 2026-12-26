@@ -77,6 +77,17 @@ std::uint32_t MeshRenderData::TotalSurfaceTriangles() const
 	return n;
 }
 
+void Apply_Floor_Draw_Order(MeshRenderData &data)
+{
+	data.SortLevel = 0;
+	for (MeshDrawSurface &surf : data.Surfaces)
+	{
+		surf.State.NeverDraws = false;
+		surf.Sorted = false;
+		surf.SortLevel = 0;
+	}
+}
+
 bool Build_Mesh_Render_Data(const MeshModelClass &mesh, MeshRenderData &out, std::string *error)
 {
 	out = MeshRenderData();
