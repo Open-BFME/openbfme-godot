@@ -187,6 +187,13 @@ void ClientEventRecorder::flashHeroButton(const std::string &templateName, int f
 	e.flashFrames = frames;
 }
 
+void ClientEventRecorder::flashDrawable(Object &obj, int count, std::uint32_t color)
+{
+	ClientEvent &e = push(ClientEvent::DRAWABLE_FLASH, obj);
+	e.flashCount = count;
+	e.flashColor = color;
+}
+
 void ClientEventRecorder::replaceDrawable(Object &obj, const ThingTemplate *tmpl, bool hasColor, std::uint32_t color)
 {
 	if (!tmpl)

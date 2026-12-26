@@ -45,6 +45,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <atomic>
 #include <cmath>
@@ -661,6 +662,8 @@ void W3DInstancer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("set_instance_infantry_light", "instance", "infantry"), &W3DInstancer::set_instance_infantry_light);
 	ClassDB::bind_method(D_METHOD("set_model_glow", "model", "emissive_only"), &W3DInstancer::set_model_glow);
 	ClassDB::bind_method(D_METHOD("set_instance_opacity", "instance", "opacity"), &W3DInstancer::set_instance_opacity);
+	ClassDB::bind_method(D_METHOD("set_instance_tint", "instance", "tint"), &W3DInstancer::set_instance_tint);
+	ClassDB::bind_method(D_METHOD("get_instance_tint", "instance"), &W3DInstancer::get_instance_tint);
 	ClassDB::bind_method(D_METHOD("set_instance_occlusion", "instance", "occluder", "slot"), &W3DInstancer::set_instance_occlusion); // lane OCCLUDE-1
 	ClassDB::bind_method(D_METHOD("get_occlusion_pass_counts"), &W3DInstancer::get_occlusion_pass_counts);
 	ClassDB::bind_method(D_METHOD("get_auto_update"), &W3DInstancer::get_auto_update);
@@ -888,6 +891,71 @@ void W3DInstancer::set_instance_opacity(int64_t instance, double opacity)
 	Instances[(size_t)instance].Opacity = o;
 	note_pose_dirty();
 	mark_model(instance);
+}
+
+void W3DInstancer::set_instance_tint(int64_t instance, const Vector3 &tint)
+{
+	if (instance < 0 || instance >= (int64_t)Instances.size()) return;
+	Instance &inst = Instances[(size_t)instance];
+	if (inst.Tint == tint) return;
+	inst.Tint = tint;
+	TintsDirty.store(true, std::memory_order_relaxed);
+	note_pose_dirty();
+}
+
+Vector3 W3DInstancer::get_instance_tint(int64_t instance) const
+{
+	return instance >= 0 && instance < (int64_t)Instances.size() ? Instances[(size_t)instance].Tint : Vector3();
+}
+
+// lane TINT-1: equal colours share a texel (a whole host under one charge effect is one). Only a changed slot rewrites the instance's batches
+void W3DInstancer::assign_tint_slots()
+{
+	if (PaletteImage.is_null() || !TintsDirty.exchange(false, std::memory_order_relaxed))
+	{
+		return;
+	}
+	std::map<std::array<float, 3>, int> slots;
+	bool full = false;
+	float *texels = reinterpret_cast<float *>(PaletteImage->ptrw());
+	for (size_t i = 0; i < Instances.size(); ++i)
+	{
+		Instance &inst = Instances[i];
+		if (inst.Removed)
+		{
+			continue;
+		}
+		int slot = 0;
+		if (inst.Tint != Vector3())
+		{
+			const std::array<float, 3> key = { (float)inst.Tint.x, (float)inst.Tint.y, (float)inst.Tint.z };
+			auto it = slots.find(key);
+			if (it == slots.end() && (int)slots.size() + 1 < W3D_TINT_SLOTS)
+			{
+				it = slots.emplace(key, (int)slots.size() + 1).first;
+				float *t = texels + it->second * 4;
+				t[0] = key[0];
+				t[1] = key[1];
+				t[2] = key[2];
+				t[3] = 0.0f;
+			}
+			full = full || it == slots.end();
+			slot = it == slots.end() ? 0 : it->second;
+		}
+		if (slot != inst.TintSlot)
+		{
+			inst.TintSlot = slot;
+			mark_model((int64_t)i);
+		}
+	}
+	if (full)
+	{
+		warn("set_instance_tint: more than " + std::to_string(W3D_TINT_SLOTS - 1) + " different tints at once; the rest are drawn without");
+	}
+	if (!slots.empty())
+	{
+		note_palette_rows(0, W3D_TINT_SLOTS);
+	}
 }
 
 void W3DInstancer::set_auto_update(bool enabled)
@@ -1539,6 +1607,10 @@ bool W3DInstancer::remove_instance(int64_t instance)
 	{
 		// lane SMOOTH-1: the instance leaves its model's list and its palette block is free for the next instance of the same size
 		inst.Removed = true;
+		if (inst.TintSlot != 0)
+		{
+			TintsDirty.store(true, std::memory_order_relaxed); // lane TINT-1: its texel is free for an instance that found none
+		}
 		Model &m = *Models[(size_t)inst.Model];
 		auto it = std::find(m.InstanceIds.begin(), m.InstanceIds.end(), (int)instance);
 		if (it != m.InstanceIds.end())
@@ -2965,7 +3037,8 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
 		o[4] = b.rows[1][0]; o[5] = b.rows[1][1]; o[6] = b.rows[1][2]; o[7] = inst.Xf.origin.y;
 		o[8] = b.rows[2][0]; o[9] = b.rows[2][1]; o[10] = b.rows[2][2]; o[11] = inst.Xf.origin.z;
 		o[12] = inst.InfantryLight ? -(float)(src.PaletteOffset + 1) : (float)src.PaletteOffset;
-		o[13] = fade;
+		// lane TINT-1. Beside a high slot the sum's float steps are 1/8192, which could lift a fade over the 1/64 an opaque surface is dropped below (S-029)
+		o[13] = (inst.TintSlot != 0 && fade < 0.015625f && d.Mesh->HasOpaque ? 0.0f : fade) + 2.0f * (float)inst.TintSlot;
 		o[14] = inst.HcPacked;
 		o[15] = (float)((d.Rigid ? (int)bone : 0) + 1024 * inst.Sway + (inst.Fogged ? 16384 : 0) // lane VISUAL-2: the sway type, the fogged light
 			+ (inst.OcclusionSlot << W3D_OCCLUSION_SLOT_SHIFT) + (inst.Occluder ? W3D_OCCLUSION_OCCLUDER_BIT : 0) // lane OCCLUDE-1
@@ -3229,6 +3302,7 @@ void W3DInstancer::update_now()
 {
 	if (!Assets) return;
 	if (LayoutDirty) rebuild_layout();
+	assign_tint_slots();
 	if (SeenMappingEpoch != ShadowMappingEpoch)
 	{
 		// lane MAPCAST-1: retail's shadow mapping changed: every model packs its shadow batch again (kind-2 casters join or leave it)

@@ -15,6 +15,9 @@
 constexpr int W3D_PALETTE_WIDTH_LOG2 = 10;
 constexpr int W3D_PALETTE_WIDTH = 1 << W3D_PALETTE_WIDTH_LOG2;
 constexpr int W3D_PALETTE_TEXELS_PER_PIVOT = 3;
+// lane TINT-1: the palette's first row holds the colours of the tinted instances (GameClient/TintEnvelope.h) instead of pivots. INSTANCE_CUSTOM.y is the
+// instance's fade (0 .. 1) + 2 * its texel in that row; 0: no tint
+constexpr int W3D_TINT_SLOTS = W3D_PALETTE_WIDTH;
 
 // The compile-time shape of one material. Equal keys share one Shader.
 struct W3DShaderKey
