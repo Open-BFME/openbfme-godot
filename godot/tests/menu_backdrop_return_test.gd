@@ -1,4 +1,4 @@
-# OpenBFME. GPL-3.0. Run with retail RotWK data. Check the live View3D
+# OpenBFME. GPL-3.0. Run with RotWK and BFME2 data. Check the live View3D
 # across both the between-ticks gap and Background.apt's replacement clip.
 extends SceneTree
 
@@ -26,11 +26,26 @@ func _run() -> void:
 		return
 	var fs = ClassDB.instantiate("RetailFileSystem")
 	var world = ClassDB.instantiate("GameWorld")
-	var shell = ClassDB.instantiate("AptMenuPlayer")
 	root.add_child(world)
-	root.add_child(shell)
-	if not fs.mount_retail().ok or not world.setup(fs).ok or not shell.boot_shell(fs, world, {"skirmish_ini":"user://menu-return.ini"}).ok:
+	if not fs.mount_retail().ok or not world.setup(fs).ok:
 		quit(1)
+		return
+	for edition in ["RotWK", "BFME2"]:
+		await _exercise(fs, world, edition)
+	world.free()
+	print("MENU RETURN failures ", failures)
+	quit(0 if failures == 0 else 1)
+
+func _exercise(fs: RefCounted, world: Node, edition: String) -> void:
+	print("MENU RETURN ", edition)
+	var shell = ClassDB.instantiate("AptMenuPlayer")
+	root.add_child(shell)
+	var options := {"skirmish_ini":"user://menu-return-" + edition + ".ini"}
+	if edition == "BFME2":
+		options.presentation_fs = fs.create_bfme2_shell()
+	if not shell.boot_shell(fs, world, options).ok:
+		_check(false, edition + " boot shell")
+		shell.free()
 		return
 	_check(shell.shell_push("MainMenu.apt"), "open the main menu")
 	Engine.max_fps = 60
@@ -55,7 +70,16 @@ func _run() -> void:
 		shell.auto_process = true
 		await create_timer(0.8).timeout
 		_check(_pose(shell) == 1.0, screen + " finishes on the hidden pose, got " + str(_pose(shell)))
+	# A long gap after the pop must not hold the last opaque draw forever.
+	_check(shell.shell_fscommand("AptMainMenu::Skirmish", "false"), "reopen before skipping the hide")
+	await create_timer(2.3).timeout
+	shell.auto_process = false
+	_check(_pose(shell) == 50.0, "skipped hide starts with the opaque background")
+	shell.shell_pop()
+	for step in 90:
+		shell.tick(0.034)
+	shell.render(true)
+	shell.auto_process = true
+	await create_timer(0.8).timeout
+	_check(_pose(shell) in [-1.0, 1.0], "skipping the hide cannot leave the menu covered")
 	shell.free()
-	world.free()
-	print("MENU RETURN failures ", failures)
-	quit(0 if failures == 0 else 1)
