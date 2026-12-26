@@ -8,6 +8,7 @@
 #include "Common/StateHash.h"
 #include "Common/Upgrade.h"
 #include "Common/Xfer.h"
+#include "GameClient/FXList.h"
 #include "GameLogic/AttributeModifiers.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Damage.h"
@@ -24,6 +25,7 @@
 namespace
 {
 const char kLists[] =
+	"FXList FX_TestStoneEnds\nEnd\n"
 	"ModifierList TestStone\n"
 	"  Category = SPELL\n"
 	"  Duration = 2000\n"
@@ -67,12 +69,16 @@ const char kObjects2[] =
 
 struct ModWorld : movetest::MoveWorld
 {
+	FXListStore fx;
+	FXListStore *savedFx = TheFXListStore;
 	AttributeModifierStore modifiers;
 	AttributeModifierStore *saved = TheAttributeModifierStore;
 	Object *man = nullptr;
 	ObjectID id = INVALID_ID;
 	ModWorld()
 	{
+		TheFXListStore = &fx;
+		w.fx.env.blocks.registerBlock("FXList", [](INI *ini) { ParseFXListDefinitionGlobal(ini); });
 		modifiers.registerBlock(w.fx.env.blocks);
 		TheAttributeModifierStore = &modifiers;
 		std::string error = w.load(kObjects2);
@@ -85,7 +91,11 @@ struct ModWorld : movetest::MoveWorld
 		id = man->getID();
 		run(1);
 	}
-	~ModWorld() { TheAttributeModifierStore = saved; }
+	~ModWorld()
+	{
+		TheAttributeModifierStore = saved;
+		TheFXListStore = savedFx;
+	}
 	void run(int n)
 	{
 		for (int i = 0; i < n; ++i)
