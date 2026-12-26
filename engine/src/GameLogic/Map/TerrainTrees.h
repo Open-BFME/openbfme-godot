@@ -116,6 +116,8 @@ public:
 	// refused one is passed over
 	Record *findClosestTree(const Coord3D &where, float radius, bool ignoreToppled, int mode, const std::function<bool(const Record &)> &accept = nullptr);
 	const Record *findClosestTree(const Coord3D &where, float radius, bool ignoreToppled, int mode) const;
+	// RW 0x68089A -> 0x67F9B2: how many records findClosestTree's query (the buckets, the tests, radius + 7) passes
+	int countTrees(const Coord3D &where, float radius, bool ignoreToppled, int mode) const;
 	// RW 0x6849F8 with the source object (or none: `from` is the location)
 	void toppleTree(Record &tree, const Coord3D &from, const Object *source);
 	// RW 0x67D6E1: the supply boxes taken

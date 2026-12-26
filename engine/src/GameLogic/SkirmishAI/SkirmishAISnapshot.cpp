@@ -24,7 +24,9 @@
 #include "GameLogic/SkirmishAI/SkirmishAIData.h"
 #include "GameLogic/SnapshotXfer.h"
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <set>
 
@@ -101,6 +103,10 @@ void xferRequest(Xfer &x, AIBuildRequest &r, int version)
 	{
 		x.xferBool(&r.plain); // version 4 (lane AIEXPAND-1): SimpleExpansion's plain structure request
 	}
+	if (version >= 11)
+	{
+		x.xferBool(&r.picksDozer); // version 11: a build tactic's request keeps its own dozer
+	}
 	if (x.isLoading())
 	{
 		AIXfer::inRange(r.state, 0, 3, "skirmish ai: a build request's state"); // waiting, in progress, complete, failed
@@ -114,6 +120,10 @@ void xferRequest(Xfer &x, AIBuildRequest &r, int version)
 		if (r.plain && (r.upgrade || r.expansion || r.unit || r.farm))
 		{
 			throw XferException("skirmish ai: a plain structure request that is also another kind");
+		}
+		if (!r.picksDozer && !r.plain)
+		{
+			throw XferException("skirmish ai: a request with its own dozer that is not a plain structure request");
 		}
 	}
 }
@@ -289,6 +299,27 @@ void xferBuild(Xfer &x, AIBuildState &s, RequestTable &t, const SkirmishAIStore 
 	AIXfer::u64(x, s.fortressRebuilds);
 }
 
+// version 11: a build tactic's own fields (AIBuildTactics.h)
+void xferBuildTactic(Xfer &x, AITactic &tac, int version)
+{
+	AIBuildTactics::Kind kind;
+	if (version < 11 || !AIBuildTactics::ofTactic(tac, kind))
+	{
+		return;
+	}
+	AIBuildTacticState &s = tac.build;
+	x.xferObjectID(&s.dozer);
+	x.xferUnsignedInt(&s.deadline);
+	AIXfer::coord(x, s.site);
+	x.xferUnsignedInt(&s.zone);
+	x.xferInt(&s.nextName);
+	x.xferUnsignedInt(&s.nextScanFrame);
+	x.xferUnsignedInt(&s.nextMoveFrame);
+	x.xferBool(&s.done);
+	x.xferBool(&s.running);
+	x.xferBool(&s.garrisoning);
+}
+
 void xferBrain(Xfer &x, AIBrainState &b, RequestTable &table, int version)
 {
 	x.xferBool(&b.chooser);
@@ -409,11 +440,13 @@ void xferBrain(Xfer &x, AIBrainState &b, RequestTable &table, int version)
 		if (version >= 4)
 		{
 			xferRef(x, tac.request, table); // version 4 (lane AIEXPAND-1): SimpleExpansion's request (+ 0x58)
-			if (x.isLoading() && tac.request && tac.kindIndex != 8)
+			AIBuildTactics::Kind kind;
+			if (x.isLoading() && tac.request && tac.kindIndex != 8 && !AIBuildTactics::ofTactic(tac, kind))
 			{
-				throw XferException("skirmish ai: a tactic '" + tac.kind + "' with a build request (only SimpleExpansion has one)");
+				throw XferException("skirmish ai: a tactic '" + tac.kind + "' with a build request (only SimpleExpansion and the build tactics have one)");
 			}
 		}
+		xferBuildTactic(x, tac, version);
 	}
 	x.xferUnsignedInt(&b.nextTacticId);
 	AIXfer::map(x, b.tacticsByKind, 5, [&](std::string &k, int &v) {
@@ -437,6 +470,10 @@ void xferBrain(Xfer &x, AIBrainState &b, RequestTable &table, int version)
 		AIXfer::coord(x, a.position);
 		x.xferReal(&a.radius);
 		x.xferUnsignedInt(&a.frame);
+		if (version >= 11)
+		{
+			x.xferInt(&a.structures);
+		}
 		xferThreat(x, a.enemies);
 		xferThreat(x, a.others);
 	}
@@ -447,6 +484,21 @@ void xferBrain(Xfer &x, AIBrainState &b, RequestTable &table, int version)
 	{
 		AIXfer::u64(x, *c);
 	}
+	for (AIBuildPrototype &p : b.buildPrototypes)
+	{
+		if (version >= 11)
+		{
+			x.xferUnsignedInt(&p.nextRun);
+			AIXfer::coord(x, p.site);
+			x.xferUnsignedInt(&p.zone);
+		}
+	}
+}
+
+// version 11 is written only once a build tactic (AIBuildTactics.h) applied: a prototype, a tactic and a request of theirs cannot be there before
+bool usesBuildTactics(const AIBrainState &b)
+{
+	return std::any_of(std::begin(b.buildPrototypes), std::end(b.buildPrototypes), [](const AIBuildPrototype &p) { return p.used(); });
 }
 } // namespace
 
@@ -496,6 +548,7 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 	bool enemyCache = x.isLoading();
 	bool hasTasks = x.isLoading();
 	bool gatherers = x.isLoading();
+	bool buildTactics = x.isLoading();
 	for (const std::unique_ptr<AISkirmishGroup> &g : m_groups)
 	{
 		if (!g->tasks.empty())
@@ -512,6 +565,7 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 			{
 				gatherers = true;
 			}
+			buildTactics = buildTactics || usesBuildTactics(kv.second->brain);
 		}
 	}
 	// lane PORT-196: the ARMY_BREAKER list needs version 8 (a game whose AI never took ARMY_BREAKER keeps its older version and bytes)
@@ -519,14 +573,24 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 	// a task list needs the enemy-cache fields too: version 7 always carries version 6's bytes
 	// version 9 (lane PORT-39) always carries version 8's list (an empty one when no AI took ARMY_BREAKER)
 	// version 10 (OpenBFME, Commander v2): the commanders, written only in a game that has one; always carries version 9's fields
-	const bool commanders = x.isLoading() || !m_commanders.empty();
-	const int written = commanders ? 10 : gatherers ? 9 : (armyBreaker ? 8 : (hasTasks ? 7 : (enemyCache ? 6 : 5)));
+	// version 11: the build tactics (their fields, their prototypes, the requests' own dozer, the attack records' structures), written once one applied; it
+	// always carries version 9's fields and says itself whether commanders follow
+	bool commanders = x.isLoading() || !m_commanders.empty();
+	const int written = buildTactics ? 11 : commanders ? 10 : gatherers ? 9 : (armyBreaker ? 8 : (hasTasks ? 7 : (enemyCache ? 6 : 5)));
 	XferVersion v{ 3, (std::uint8_t)written };
 	x.xferVersion(v);
 	const bool loading = x.isLoading();
-	if (loading && (v.current >= 10) != !m_commanders.empty())
+	if (loading)
 	{
-		throw XferException(std::string("skirmish ai: the snapshot has ") + (v.current >= 10 ? "commanders" : "no commander") + ", this game " + (m_commanders.empty() ? "none" : "one"));
+		commanders = v.current == 10;
+	}
+	if (v.current >= 11)
+	{
+		x.xferBool(&commanders);
+	}
+	if (loading && commanders != !m_commanders.empty())
+	{
+		throw XferException(std::string("skirmish ai: the snapshot has ") + (commanders ? "commanders" : "no commander") + ", this game " + (m_commanders.empty() ? "none" : "one"));
 	}
 	bool started = loading ? false : m_started;
 	x.xferBool(&started);
@@ -807,7 +871,7 @@ void SkirmishAIManager::xferState(Xfer &x, bool hooksInstalled)
 		AIXfer::u64(x, *c);
 	}
 	AIXfer::ids(x, m_captureFlags);
-	if (v.current >= 10)
+	if (commanders)
 	{
 		m_commanders.xfer(x);
 	}
@@ -1148,6 +1212,17 @@ void SkirmishAIManager::checkLoaded() const
 				AIXfer::inRange(tac.step, 0, 0, what.c_str());
 				AIXfer::inRange(tac.step2, 0, 0, what.c_str());
 				break;
+			}
+			AIXfer::issued(tac.build.dozer, "skirmish ai: a build tactic's dozer");
+			AIBuildTactics::Kind build;
+			if (AIBuildTactics::ofTactic(tac, build))
+			{
+				const std::vector<std::string> *names = !ai.army ? nullptr : build == AIBuildTactics::LUMBER_MILL ? &ai.army->scavangedResourceBuildings : &ai.army->offensiveBuildings;
+				AIXfer::inRange(tac.build.nextName, -1, names ? (long long)names->size() - 1 : -1, "skirmish ai: a build tactic's next structure name");
+				if (tac.request && tac.request->picksDozer)
+				{
+					throw XferException("skirmish ai: a build tactic whose request does not keep its dozer");
+				}
 			}
 			// lane SAVE-4e (closed sets): a tactic's id is unique and below the next one (tac.id = nextTacticId++); its teams' KindOf bits are KindOf names'
 			if (tac.id >= ai.brain.nextTacticId || !tacticIds.insert(tac.id).second)

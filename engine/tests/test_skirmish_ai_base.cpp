@@ -439,6 +439,8 @@ struct FortressRun
 	bool taskReserve = false;
 	int freeDozersAtKill = -1;
 	int rushFrames = -1;
+	int firstFree = -1;    // the first frame, from the one before the phase turns, that ends with a dozer in the free list
+	int heldAtTurn = 0;    // the dozers the build tactics (S-893, AIBuildTactics.h) hold when the phase turns
 	bool defeated = false;
 };
 
@@ -522,6 +524,14 @@ FortressRun runFortressGame(starttest::Shared &s, const char *faction, bool kill
 			return;
 		}
 		out.defeated = p->isDefeated();
+		if (out.firstFree < 0 && frame >= out.rushFrames - 1 && !ai.build.freeDozers.empty())
+		{
+			out.firstFree = frame;
+		}
+		if (frame == out.rushFrames)
+		{
+			out.heldAtTurn = (int)std::count_if(ai.brain.tactics.begin(), ai.brain.tactics.end(), [](const AITactic &t) { return t.targetless && t.build.running; });
+		}
 		if (ai.build.phase == 0)
 		{
 			out.tasksInRush = ai.build.fortressRebuilds;
@@ -593,7 +603,11 @@ TEST_CASE("skirmish ai base: an AI past the Rush phase rebuilds its lost fortres
 		CHECK(lost.tasks == 1);                // one task: it is not made again while its fortress is being built
 		REQUIRE(lost.others.size() == 1);      // exactly one new StartingBuilding object
 		CHECK(lost.firstPhase == 1);
-		CHECK(lost.firstFrame == lost.rushFrames); // the frame the phase turns: the task is made, checked and executed by the free dozer in one update
+		// the task is made, checked and executed in one update: on the frame the phase turns when a dozer is free, else on the frame after one is again. Only the
+		// build tactics keep them all away (S-893: here Mordor's FarmBuilder and LumberMillBuild hold its two porters; RW 0x9A1CE6 takes back no other team's dozer)
+		CHECK(lost.firstFrame == lost.firstFree + 1);
+		CHECK((lost.firstFrame == lost.rushFrames) == (lost.heldAtTurn == 0));
+		CHECK(lost.heldAtTurn == (std::string(faction) == "FactionMordor" ? 2 : 0));
 		CHECK(lost.firstPosition.x == lost.basePosition.x); // a zero offset from the base position
 		CHECK(lost.firstPosition.y == lost.basePosition.y);
 		CHECK(lost.firstPhantom); // lane FBSIM-1: the dozer's site is RotWK's phantom until it arrives (RW 0x88D272)

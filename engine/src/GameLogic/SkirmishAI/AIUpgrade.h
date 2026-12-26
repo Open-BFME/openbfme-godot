@@ -63,7 +63,7 @@
 //     or object: 9; Player::allowedToBuild RW 0x6AC856, the button template's Buildable (RW 0x73BFE8: not No, Only_By_AI only for a computer player), a plot
 //     interface (RW 0x68C3C3) without an occupant (slot 3), Player::canBuild RW 0x6AC927, else 9; then 0 when Player::canAfford(template, 0) (RW 0x6AAA2E, with
 //     the reserve deposited around it for + 0x21), GetGameLogicRandomValue(600, 1000) (AIExpansionScience.cpp 0x5C, drawn only when affordable) <= the money
-//     read before, more than 3 economy and 7 army entries in the record; else 2. Before an execution RW 0x8F0E6C orders a garrisoned object (status
+//     read before, more than 3 economy and 7 army entries in the record; else 2. Before an execution RotWK's processor orders a garrisoned object (RW 0x8F0E6C, AIBaseBuilder; status
 //     INSIDE_GARRISON, with an AI) out of its container (RW 0x7716C1: AI command 0x1A, source 0). Execute (vslot 0x3C) of an upgrade RW 0x99F7EF:
 //     Object::doCommandButton(button, 1, 0) (RW 0x696FD2: upgrade commands 6 .. 8 queue the upgrade when legal), then whether the production queues it; of an
 //     expansion RW 0x9ED8C4: BuildAssistant slot 0x38 (RW 0x797796) builds the template on the plot at the request's position and angle; the structure's id
@@ -117,7 +117,7 @@ void onUnRegister(GameLogic &logic, AISkirmishPlayer &ai, Object &obj, unsigned 
 // RW 0x9A1696 / RW 0x9A0023 (called by AIBaseBuilder::update in RW 0x8F0EB4's order)
 void updateUnitUpgrader(GameLogic &logic, AISkirmishPlayer &ai, Player &player);
 void updateScienceBuilder(GameLogic &logic, AISkirmishPlayer &ai, Player &player);
-// the processor's calls for an upgrade or expansion request: check (vslot 0x40), execute (RW 0x8F0E6C then vslot 0x3C)
+// the processor's calls for an upgrade or expansion request: check (vslot 0x40), execute (vslot 0x3C)
 int check(GameLogic &logic, AISkirmishPlayer &ai, AIBuildRequest &r, Player &player);
 bool execute(GameLogic &logic, AISkirmishPlayer &ai, AIBuildRequest &r, Player &player);
 // RW 0x695338 (exposed for tests)
