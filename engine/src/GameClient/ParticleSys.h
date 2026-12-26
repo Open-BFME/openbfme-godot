@@ -21,11 +21,13 @@
 
 #pragma once
 
+#include "GameClient/ClientSaveState.h"
 #include "GameClient/FXList.h"
 #include "GameClient/FXParticleSystem.h"
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <memory>
 #include <string>
@@ -237,6 +239,9 @@ public:
 	void setInitialDelayFrames(int frames) { m_initialDelayLeft = (std::uint32_t)frames; }
 	void setUpdateWhilePaused(bool b) { m_updateWhilePaused = b; }
 	void setSizeCoeff(float k) { m_sizeCoeff = k; }
+	// RW 0x5F3C2D: whether a save keeps this system and its slaves; false for one whose owner makes it again (RW 0x4C6B35)
+	void setSaveable(bool saveable);
+	bool isSaveable() const { return m_isSaveable; }
 
 	// RW Particle::isInvisible 0x5f449f (the draw modules skip such particles too)
 	bool isParticleInvisible(const Particle &p) const;
@@ -251,7 +256,7 @@ public:
 
 private:
 	friend class ParticleSystemManager;
-	ParticleSystem(ParticleSystemManager &manager, const ParticleSystemTemplate *tmpl, ParticleSystemID id);
+	ParticleSystem(ParticleSystemManager &manager, const ParticleSystemTemplate *tmpl, ParticleSystemID id, bool createSlaves);
 
 	// RW 0x5fa2ce
 	bool update(int localPlayerIndex);
@@ -327,6 +332,7 @@ private:
 	bool m_isStopped = false;                         // +0x1a3
 	bool m_isDestroyed = false;                       // +0x1a4
 	bool m_isFirstPos = true;                         // +0x1a5
+	bool m_isSaveable = true;                         // +0x1a6
 	bool m_skipParentXfrm = false;                    // +0x1a8
 
 	// system-level module state: DefaultWind (RW 0x966c5d), per event module (RW 0x96baae / 0x96c1d6)
@@ -374,6 +380,12 @@ public:
 	void update(bool gameRunning = true, int localPlayerIndex = 0);
 	// RW 0x5f5b6c
 	void reset();
+	// what a save keeps of the systems (RW 0x5F88C6 / 0x5FA976, ClientSaveState.h): every saveable one that is not destroyed, in the manager's order, each with its id
+	// `objectThere`: a system attached to an object that is gone (its next update would destroy it) is left out, with its slaves
+	std::vector<std::pair<ParticleSystemID, ClientSaveState::System>> savedSystems(const std::function<bool(std::uint32_t)> &objectThere) const;
+	// a saved system again, without particles, under a new id; `slave`: the new id of its slave (INVALID without). INVALID + *why when its template is not there
+	// or has other Event modules
+	ParticleSystemID restoreSystem(const ClientSaveState::System &saved, ParticleSystemID slave, std::string *why);
 
 	std::uint32_t particleCount() const { return m_particleCount; }
 	size_t systemCount() const { return m_systems.size(); }

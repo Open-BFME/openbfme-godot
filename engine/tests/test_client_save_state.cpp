@@ -235,10 +235,10 @@ TEST_CASE("client save state: a value out of its range, a pair twice or out of o
 	}
 	std::vector<std::uint8_t> b = good;
 	b.push_back(0);
-	CHECK(refusalOf(b) == "1 bytes after its last buff");
+	CHECK(refusalOf(b) == "1 bytes after its end");
 	b = good;
-	b[0] = 2;
-	CHECK(refusalOf(b) == "its version 2 is not one this build reads (1)");
+	b[0] = 3;
+	CHECK(refusalOf(b) == "its version 3 is not one this build reads (1 to 2)");
 	b = good;
 	b[7] = 0xFF; // a count no part can hold: read to the end, nothing allocated for it
 	CHECK(refusalOf(b) == "it ends early");
@@ -300,7 +300,7 @@ TEST_CASE("client save state: the container's CLNT part is written only when the
 	CHECK(load.mode() == CommandLogLoad::Mode::Snapshot);
 	CHECK(text(load.clientState()) == text(one()));
 	SaveGameFile damaged = f;
-	damaged.client.back() = 0x7F; // the opacity's sign and exponent
+	damaged.client[damaged.client.size() - 5] = 0x7F; // the last buff's opacity (sign and exponent), before the number of particle systems
 	CHECK_FALSE(load.prepare(damaged, &error));
 	CHECK(error == "the save's client part is damaged: buff 0 has an opacity outside 0 to 1");
 	CHECK(load.clientState().empty());

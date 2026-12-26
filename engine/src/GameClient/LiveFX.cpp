@@ -355,6 +355,18 @@ ClientSaveState LiveFX::saveClientState() const
 			out.buffs.push_back(ClientBuffs::saved(kv.second));
 		}
 	}
+	std::map<FXParticleSystem::ParticleSystemID, std::uint32_t> slots; // system -> TransitionDamageFX's slot
+	for (const auto &kv : m_transitionSystems)
+	{
+		slots[kv.second] = kv.first.second;
+	}
+	for (auto &s : m_playback.particles().savedSystems([this](std::uint32_t id) { return object(id) != nullptr; }))
+	{
+		const auto slot = slots.find(s.first);
+		s.second.hasSlot = slot != slots.end() && s.second.object != INVALID_ID;
+		s.second.slot = s.second.hasSlot ? slot->second : 0;
+		out.systems.push_back(std::move(s.second));
+	}
 	return out;
 }
 
@@ -362,10 +374,10 @@ std::vector<std::string> LiveFX::loadClientState(const ClientSaveState &saved)
 {
 	std::vector<std::string> leftOut;
 	size_t more = 0;
-	const auto leaveOut = [&](const ClientSaveState::Buff &b, const char *why) {
+	const auto leaveOut = [&](const auto &b, const std::string &why, const char *what = "buff") {
 		if (leftOut.size() < kMaxLeftOutLines)
 		{
-			leftOut.push_back("the saved buff " + b.thing + " of object " + std::to_string((unsigned)b.object) + ": " + why);
+			leftOut.push_back(std::string("the saved ") + what + " " + b.thing + " of object " + std::to_string((unsigned)b.object) + ": " + why);
 		}
 		else
 		{
@@ -395,6 +407,27 @@ std::vector<std::string> LiveFX::loadClientState(const ClientSaveState &saved)
 		}
 	}
 	m_buffs.restoredAll();
+	std::vector<FXParticleSystem::ParticleSystemID> ids; // of saved.systems, by their number; INVALID: left out
+	for (const ClientSaveState::System &s : saved.systems)
+	{
+		const FXParticleSystem::ParticleSystemID slave = s.slave > 0 && s.slave <= ids.size() ? ids[s.slave - 1] : FXParticleSystem::INVALID_PARTICLE_SYSTEM_ID;
+		std::string why = "no such object";
+		FXParticleSystem::ParticleSystemID id = FXParticleSystem::INVALID_PARTICLE_SYSTEM_ID;
+		if (s.object == INVALID_ID || object(s.object))
+		{
+			id = m_playback.particles().restoreSystem(s, slave, &why);
+		}
+		ids.push_back(id);
+		if (id == FXParticleSystem::INVALID_PARTICLE_SYSTEM_ID)
+		{
+			m_playback.particles().destroyParticleSystemByID(slave); // it emits with its master only
+			leaveOut(s, why, "particle system");
+		}
+		else if (s.hasSlot)
+		{
+			m_transitionSystems[std::make_pair(s.object, s.slot)] = id;
+		}
+	}
 	if (more > 0)
 	{
 		leftOut.push_back("and " + std::to_string(more) + " more");
@@ -1135,6 +1168,7 @@ void LiveFX::createSystems(Drawable &d, Attached &a)
 				sys->setPosition(pos);
 				sys->rotateLocalTransformZ(rotation);
 				sys->attachToDrawable(d.getID());
+				sys->setSaveable(false); // RW 0x4C6B35: a loaded drawable makes its own
 				a.systems.push_back(id);
 				++m_stats.attachedCreated;
 				// retail's tracker node (RW 0x4C6BAD .. 0x4C6C39: the record copy RW 0x4B6CDD {bone +0, boneIndex +4, followBone +0x10} and the system's
