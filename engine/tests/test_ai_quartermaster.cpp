@@ -269,6 +269,26 @@ TEST_CASE("ai quartermaster retail: a thrall master calls a battalion, which sta
 	CHECK(standing("AngmarOrcWarriors") == 1);
 }
 
+TEST_CASE("ai quartermaster retail: behind those who fight hand to hand a battalion that shoots is called, when such battalions count as what they are")
+{
+	OPENBFME_REQUIRE_START(s);
+	for (const int counts : { 0, 1 })
+	{
+		INFO(counts);
+		commandertest::Game g(*s, "FactionAngmar");
+		AIPlan &plan = g.brain->quartermaster.plan;
+		plan.callShooters = counts;
+		plan.shootMore = 5000;
+		bool called = false;
+		g.brain->quartermaster.setJournal([&called](const std::string &line) { called = called || line.find("] call AngmarRhudaurSlingers ") != std::string::npos; });
+		for (int i = 0; i < 1500 && !called; ++i)
+		{
+			g.frames(1);
+		}
+		CHECK(called == (counts == 1));
+	}
+}
+
 TEST_CASE("ai quartermaster retail: money that soldiers cannot use goes into upgrades and heroes")
 {
 	OPENBFME_REQUIRE_START(s);

@@ -140,6 +140,8 @@ private:
 	};
 	std::vector<Summon> summonsOf(const ThingTemplate &tt) const;
 	int rateOfSummon(const AICatalog::Item &item, const Summon &summon);
+	static bool shoots(const AIArsenal::Fighter &fighter); ///< from behind the others: no engine
+	long long mixed(long long rate, bool shoots) const;    ///< both kinds side by side do more than either alone
 	int rateOf(int item);                              ///< a new one of this kind, its command points priced
 	int gainOf(const Own &u, const UpgradeMaskType &with); ///< thousandths of a rate x resource
 	UpgradeMaskType heldBy(const Object &obj) const;

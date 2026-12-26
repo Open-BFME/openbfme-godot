@@ -18,6 +18,9 @@ struct AIPlan
 	int farmFear = 1000;         ///< per mille: how much a farm that was burned in the last minutes takes from what the next one is taken to earn
 	int mostFarms = 30;          ///< no more than that
 	int turnover = 0;            ///< per mille: how much of the room that our fallen soldiers left in the last minutes is taken to come again, for what more production buildings are worth, which are then counted only if they have something to make; 0: only the room there is
+	int shooters = 450;          ///< per mille of the worth of those who fight hand to hand: with fewer who shoot than that these are worth more, with half as many again and more the others are
+	int shootMore = 1150;        ///< per mille: so much more
+	int callShooters = 0;        ///< 1: a battalion that a unit of ours can call counts as one that shoots when it does; 0: as the unit
 	int lineShare = 0;           ///< per mille of the income that the production buildings have to be able to use before another farm is built
 	int towers = 0;              ///< on the fortress, when the base is in danger; no run has shown that they pay
 	int guardFrom = 800;         ///< the first resources earned that nobody has soldiers from yet

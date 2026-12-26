@@ -37,6 +37,10 @@
 namespace
 {
 constexpr int kDeepest = 6;   // things behind things
+constexpr int kShoots = 180;  // world units: from so far a soldier shoots
+constexpr int kSomeSoldiers = 500;   // resources: fewer who fight hand to hand are no line for others
+constexpr int kLineWaits = 800;      // and with so many and nobody behind them
+constexpr int kFirstShooters = 1300; // per mille: what the first who shoot are worth
 constexpr int kHaste = 300;   // frames: a unit that has to be waited for that long is worth half of one that can be made now
 constexpr int kUseless = 4;   // a unit with less than this part of the best one's worth is not made, even if it is the only one there is room for
 constexpr int kPerPointInWar = 10; // and while none are, but soldiers fall
@@ -269,18 +273,7 @@ void AIArmyPlanner::coverFoes()
 	m_own.clear();
 	m_ownMeleeVal = 0;
 	m_ownRangedVal = 0;
-	auto isRangedSupport = [&](const AICatalog::Item &it, const AIArsenal::Fighter &f) {
-		if (it.hero || it.structure || f.range < 180) return false;
-		if (m_logic->economy().templateKindOf(*it.tmpl, "SIEGEENGINE")) return false;
-		for (const AIArsenal::Man &m : f.men)
-		{
-			for (const AIArsenal::Weapon &w : m.weapons)
-			{
-				if (w.ground && w.minRange > 0) return false;
-			}
-		}
-		return true;
-	};
+	auto isRangedSupport = [&](const AICatalog::Item &it, const AIArsenal::Fighter &f) { return !it.hero && !it.structure && !m_logic->economy().templateKindOf(*it.tmpl, "SIEGEENGINE") && shoots(f); };
 	for (const AIHoldings::Unit &u : m_have->units)
 	{
 		const int value = (int)(ArmyValue::milliValue(*u.obj) / 1000);
@@ -382,7 +375,26 @@ int AIArmyPlanner::rateOfSummon(const AICatalog::Item &item, const Summon &summo
 		sum += (long long)foe.weight * strength(it->second, foe) / std::max(1LL, foe.cover);
 	}
 	const int points = std::max(item.commandPoints, BuildAssistant::commandPoints(*summon.what));
-	return (int)std::min<long long>(sum * cost / std::max(1LL, cost + (long long)points * m_means.pointPrice / 1000), INT_MAX);
+	sum = sum * cost / std::max(1LL, cost + (long long)points * m_means.pointPrice / 1000);
+	return (int)std::min<long long>(m_plan->callShooters > 0 ? mixed(sum, shoots(it->second)) : sum, INT_MAX);
+}
+
+bool AIArmyPlanner::shoots(const AIArsenal::Fighter &fighter)
+{
+	return fighter.range >= kShoots && std::none_of(fighter.men.begin(), fighter.men.end(), [](const AIArsenal::Man &m) {
+		return std::any_of(m.weapons.begin(), m.weapons.end(), [](const AIArsenal::Weapon &w) { return w.ground && w.minRange > 0; });
+	});
+}
+
+// Combined arms: a duel knows nothing of the line that keeps the enemy off those who shoot, and the share of buildings among the foes is no work for them
+long long AIArmyPlanner::mixed(long long rate, bool shoots) const
+{
+	if (shoots && m_ownMeleeVal >= kSomeSoldiers && m_ownRangedVal * 1000 < m_ownMeleeVal * m_plan->shooters)
+	{
+		const int buildings = std::clamp(m_plan->structureShare + m_means.structureShareBoost, 0, 550);
+		return rate * (1000LL * 1000 / std::max(450, 1000 - buildings)) / 1000 * (m_ownRangedVal == 0 && m_ownMeleeVal >= kLineWaits ? std::max(kFirstShooters, m_plan->shootMore) : m_plan->shootMore) / 1000;
+	}
+	return !shoots && m_ownRangedVal >= kSomeSoldiers + 100 && m_ownRangedVal * 1000 > m_ownMeleeVal * (m_plan->shooters + 200) ? rate * 1250 / 1000 : rate;
 }
 
 std::vector<AIArmyPlanner::Call> AIArmyPlanner::calls()
@@ -445,7 +457,7 @@ int AIArmyPlanner::rateOf(int item)
 		return sum * totalCost / std::max(1LL, price);
 	};
 	long long bestSum = scoreFighter(baseF, 0, what.commandPoints);
-	for (const Summon &s : summonsOf(*what.tmpl))
+	for (const Summon &s : m_plan->callShooters > 0 ? std::vector<Summon>() : summonsOf(*what.tmpl))
 	{
 		bestSum = std::max<long long>(bestSum, rateOfSummon(what, s));
 	}
@@ -522,31 +534,13 @@ int AIArmyPlanner::rateOf(int item)
 	{
 		bestSum = std::max(bestSum, spawnSum / spawnOpts);
 	}
-	// Combined-arms synergy (100% data-driven): 1v1 AIArsenal::trade() ignores melee body-blocking & frontline screening,
-	// AND structureShare (15..55%) penalizes anti-unit backline archers for low building damage even when frontline melee/siege exists!
-	// When we already field a melee frontline (>= 500g) and lack ranged fire support (< 45% of melee), evaluate non-siege ranged support
-	// cleanly against combat units (removing the artificial structureShare tax) plus screening synergy; conversely, reward melee if ranged > 65%!
 	if (!what.hero && !what.structure && !m_logic->economy().templateKindOf(*what.tmpl, "SIEGEENGINE"))
 	{
-		bool isRanged = baseF.range >= 180;
-		for (const AIArsenal::Man &m : baseF.men)
-		{
-			for (const AIArsenal::Weapon &w : m.weapons)
-			{
-				if (w.ground && w.minRange > 0) isRanged = false;
-			}
-		}
-		if (isRanged && m_ownMeleeVal >= 500 && m_ownRangedVal * 100 < m_ownMeleeVal * 45)
-		{
-			const int effStructShare = std::clamp(m_plan->structureShare + m_means.structureShareBoost, 0, 550);
-			const long long normPm = 1000LL * 1000 / std::max(450, 1000 - effStructShare);
-			const long long screenPm = (m_ownRangedVal == 0 && m_ownMeleeVal >= 800) ? 1300LL : 1150LL;
-			bestSum = bestSum * normPm / 1000 * screenPm / 1000;
-		}
-		else if (!isRanged && m_ownRangedVal >= 600 && m_ownRangedVal * 100 > m_ownMeleeVal * 65)
-		{
-			bestSum = bestSum * 1250 / 1000;
-		}
+		bestSum = mixed(bestSum, shoots(baseF));
+	}
+	for (const Summon &s : m_plan->callShooters > 0 ? summonsOf(*what.tmpl) : std::vector<Summon>())
+	{
+		bestSum = std::max<long long>(bestSum, rateOfSummon(what, s));
 	}
 	const int out = (int)std::min<long long>(what.hero ? bestSum * m_plan->heroWorth / 1000 : bestSum, INT_MAX);
 	if (item >= 0 && (size_t)item < m_rateCache.size())
