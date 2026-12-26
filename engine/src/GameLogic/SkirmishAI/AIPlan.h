@@ -84,6 +84,7 @@ struct AIPlan
 	int raidShare = 350;         ///< per mille of the army that is out alone, a squad each, to burn farms
 	int raiders = 4;             ///< and no more squads than that
 	int raidDares = 1600;        ///< per mille of its own worth: the enemies beside its way that such a squad risks. The farm is worth more than the squad
+	int sellDoomed = 0;          ///< seconds: a farm that falls sooner than that, before anybody who wins the fight there can be at it, is sold while it still pays something back; 0: never
 	int guardReach = 600;        ///< an enemy this near to a building of ours is a threat to it
 	int guardLeft = 600;         ///< per mille of the squads sent to meet some of them that must be left of the fight; more go until it is so
 	int guardMost = 500;         ///< per mille of the army: when that much is enough against those at home, the rest goes on

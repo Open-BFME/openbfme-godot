@@ -182,6 +182,7 @@ const std::vector<AIPlan::Field> &AIPlan::fields()
 		{ "raidShare", &AIPlan::raidShare },
 		{ "raiders", &AIPlan::raiders },
 		{ "raidDares", &AIPlan::raidDares },
+		{ "sellDoomed", &AIPlan::sellDoomed },
 		{ "guardReach", &AIPlan::guardReach },
 		{ "guardLeft", &AIPlan::guardLeft },
 		{ "guardMost", &AIPlan::guardMost },

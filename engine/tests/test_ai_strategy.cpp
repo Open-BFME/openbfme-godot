@@ -256,6 +256,15 @@ const char kStratFlagIni[] =
 	"CommandSet StratTakerSet\n"
 	"  1 = Command_StratCapture\n"
 	"End\n"
+	"CommandButton Command_StratSell\n"
+	"  Command = SELL\n"
+	"End\n"
+	"CommandSet StratFarmSet\n"
+	"  6 = Command_StratSell\n"
+	"End\n"
+	"ChildObject StratSoldFarm StratFarm\n"
+	"  CommandSet = StratFarmSet\n"
+	"End\n"
 	"ChildObject StratTaker StratInfantry\n"
 	"  CommandSet = StratTakerSet\n"
 	"  Behavior = SpecialPowerModule ModuleTag_Capture\n"
@@ -612,6 +621,30 @@ TEST_CASE("ai strategy: enemies at two farms are met at both, and one place is g
 	w.turn(strategist, &tactician);
 	CHECK(guards(false) == 2);
 	CHECK(guards(true) == 0);
+}
+
+TEST_CASE("ai strategy: a farm that falls before anybody can help it is sold while it still pays something back")
+{
+	enum { Doomed, Never, Whole, Alone, TooSoon, Helped, Unsellable };
+	for (const int when : { Doomed, Never, Whole, Alone, TooSoon, Helped, Unsellable })
+	{
+		INFO(when);
+		StratFlagWorld w;
+		w.plan.sellDoomed = when == Never ? 0 : when == TooSoon ? 1 : 60;
+		w.unit("StratFortress", 'A', 400.0f, 400.0f);
+		Object *farm = w.unit(when == Unsellable ? "StratFarm" : "StratSoldFarm", 'A', 2500.0f, 400.0f);
+		if (when != Whole)
+		{
+			dynamic_cast<ActiveBody &>(*farm->getBodyModule()).internalChangeHealth(-30.0f);
+		}
+		w.squads(when == Alone ? 0 : 3, 'B', 2550.0f, 450.0f);
+		w.squads(when == Helped ? 9 : 1, 'A', when == Helped ? 2450.0f : 600.0f, 350.0f);
+		w.show(2500.0f, 400.0f, 400.0f);
+		w.toDecision();
+		AIStrategist strategist;
+		w.turn(strategist);
+		CHECK(std::count_if(w.sent.begin(), w.sent.end(), [](const GameMessage &m) { return m.getType() == MSG_SELL; }) == (when == Doomed ? 1 : 0));
+	}
 }
 
 TEST_CASE("ai strategy: a squad on its own burns a farm nobody guards, and leaves when the guards come")

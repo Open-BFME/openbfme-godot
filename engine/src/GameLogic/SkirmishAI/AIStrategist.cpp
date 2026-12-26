@@ -88,6 +88,7 @@ constexpr int kFarmsTo = 1500;
 constexpr std::uint32_t kFarmRises = 900;    // frames after a look at some ground until a farm can stand there again
 constexpr int kGrown = 10000;                // resources earned: who has so much builds little else than soldiers from then on
 constexpr int kGrownShare = 900;             // per mille
+constexpr int kAtFarm = 250;                 // besides their range: enemies this near to a farm of ours are those who raze it
 constexpr int kMostAttacks = 6;              // places at home that get squads of their own
 constexpr int kStaysFor = 10;                // seconds: a farm that falls so soon is not left for anybody
 constexpr std::uint32_t kMinute = 300;       // frames; a multiple of kTickPeriod
@@ -1896,6 +1897,61 @@ void AIStrategist::workGates(View &v)
 	}
 }
 
+// what is sold pays back a part of its price (GameData SellPercentage) times its health, and nobody gets the experience for it
+void AIStrategist::sellDoomed(const View &v) const
+{
+	if (v.plan.sellDoomed == 0)
+	{
+		return;
+	}
+	const AIForecast ask = v.forecast();
+	for (const AIBattlefield::House &h : v.field.houses)
+	{
+		if (!h.farm || !h.finished || h.squad.hp >= h.squad.maxHp)
+		{
+			continue;
+		}
+		AIForecast::Bodies razers;
+		for (const Foe &f : v.field.foes)
+		{
+			if (f.visible && dist(f.squad.x, f.squad.y, h.x, h.y) <= f.squad.range + kAtFarm)
+			{
+				razers.push_back(&f.squad);
+			}
+		}
+		const int falls = razers.empty() ? AIForecast::kNever : ask.razeSeconds(razers, { &h.squad });
+		if (falls > v.plan.sellDoomed)
+		{
+			continue;
+		}
+		AIForecast::Question q;
+		q.x = h.x;
+		q.y = h.y;
+		q.march = false;
+		q.rumours = 0;
+		q.ourHouses = true;
+		q.foesWithin = kSite + 1;
+		for (const Own &u : v.field.own)
+		{
+			if (std::max(0, dist(u.squad.x, u.squad.y, h.x, h.y) - u.squad.range) / AIForecast::slowest({ &u }) < falls)
+			{
+				q.who.push_back(&u);
+			}
+		}
+		if (!q.who.empty() && ask.fight(q).won())
+		{
+			continue;
+		}
+		const std::vector<AIActuator::Button> bar = v.act.buttons(h.id);
+		const bool sold = std::any_of(bar.begin(), bar.end(), [](const AIActuator::Button &b) { return b.button && b.button->m_command == GUI_COMMAND_SELL && b.state == ButtonState::Enabled; })
+			&& v.act.sell(h.id) == AIActuator::Result::Sent;
+		if (m_journal && sold)
+		{
+			m_journal(std::to_string(v.now) + " sells the farm at " + at(h.x, h.y) + ": " + std::to_string(h.squad.hp * 100LL / std::max(1, h.squad.maxHp)) + " % left, falls in " + std::to_string(falls) + " s");
+		}
+	}
+}
+
 // units that call men of their own with an upgrade button; free ones at once, others while there is money to spare. Those that turn into a battalion: AIArmyPlanner::calls
 void AIStrategist::callBattalions(View &v) const
 {
@@ -2009,6 +2065,7 @@ void AIStrategist::think(const GameLogic &logic, const Player &self, const AIBat
 	tellEconomy(v);
 	tellSpells(v);
 	workGates(v);
+	sellDoomed(v);
 	callBattalions(v);
 }
 

@@ -149,6 +149,7 @@ private:
 	void tellEconomy(View &v);
 	void tellSpells(View &v);
 	void workGates(View &v);
+	void sellDoomed(const View &v) const;
 	void callBattalions(View &v) const;
 
 	std::vector<Site> sitesOf(const View &v, const std::vector<const AIBattlefield::Own *> &who) const;
