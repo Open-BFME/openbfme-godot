@@ -717,6 +717,9 @@ func _scenario_buildperf() -> String:
 	if builder.is_empty():
 		return "no own unit offers a DOZER_CONSTRUCT button"
 	var worst_all := 0.0
+	# --buildperf-warm=1 checks first use on the rendered Skirmish path.
+	var check_warm := _selperf_arg("buildperf-warm", "0") == "1"
+	var initial_models := int(ghost_state().get("models_built", -1))
 	var ratio_budget := float(_selperf_arg("buildperf-ratio", "1.75"))
 	var palantir_budget := float(_selperf_arg("buildperf-palantir", "2.5"))
 	for b in buttons.slice(0, count):
@@ -751,6 +754,8 @@ func _scenario_buildperf() -> String:
 			if not (gs.has("instancers_made") and gs.has("models_built") and gs.has("bib_materials")):
 				fails.append("%s %s: the ghost renderer reports no instancer / model / bib material counters" % [b.template, pass_name])
 			elif pass_name == "first":
+				if check_warm and int(gs.models_built) != initial_models:
+					fails.append("%s: first placement built models after loading (%d -> %d)" % [b.template, initial_models, int(gs.models_built)])
 				made_first = {"instancers": int(gs.get("instancers_made", -1)), "models": int(gs.get("models_built", -1))}
 			elif int(gs.get("instancers_made", -1)) != made_first.instancers or int(gs.get("models_built", -1)) != made_first.models:
 				fails.append("%s again: the ghost made instancers / models again (%s -> %d / %d)" % [b.template, str(made_first), int(gs.get("instancers_made", -1)), int(gs.get("models_built", -1))])

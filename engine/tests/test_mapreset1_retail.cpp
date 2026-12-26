@@ -54,6 +54,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <thread>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -603,6 +604,19 @@ TEST_CASE("mapreset1 retail: a score screen can use setup copies while the next 
 	std::string error;
 	REQUIRE_MESSAGE(NewGame::prepareNewGame(nextMessage, w.setupPlayerTemplates(), s->settings, mapCache(*s), RandomAlgorithm::ZH_CarryChain, start, &error), error);
 	CHECK(w.resetPending());
+	int previous = 0;
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+	while (previous < 100)
+	{
+		REQUIRE(std::chrono::steady_clock::now() < deadline); // tolerance: the deadline only guards against a stuck worker on slower machines.
+		const int current = w.resetProgress();
+		REQUIRE(current >= previous); // tolerance: the worker can finish any number of files between polls. Progress must never go backwards.
+		REQUIRE(current <= 100); // tolerance: partial readings depend on scheduling. No reading may exceed completion.
+		previous = current;
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	CHECK(previous == 100);
+	CHECK(w.resetPending()); // polling completion does not publish stores
 	{
 		auto next = w.enterContext();
 		CHECK(w.isCurrentContext());

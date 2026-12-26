@@ -59,6 +59,11 @@ public:
 	void syncVisibility(bool forceHidden = false);
 	// Per render frame: the animation clocks, the poses and the cameras.
 	void advance();
+	// Freeze only the background texture clock while the players' load screen is visible.
+	void setLoading(bool loading);
+	// Lend the live front-end backdrop to the top canvas while the shell
+	// replaces the players' movie with the HUD. No readback or new scene.
+	Ref<Texture2D> matchRing(bool active);
 	const std::set<std::string> &errors() const { return m_errors; }
 	const std::set<std::string> &notes() const { return m_notes; }
 	std::size_t viewerCount() const { return m_slots.size(); }
@@ -86,6 +91,7 @@ private:
 		std::string modeName, frameCommand;
 		bool keepAspect = true, scoreFrame = false;
 		bool used = false, failed = false;
+		bool handoff = false;
 		Ref<ShaderMaterial> material;
 		RID item;                              // the canvas item the last draw composited into, over `rect`
 		Rect2 rect;
@@ -97,6 +103,8 @@ private:
 	void pose(Slot &slot, double nowMs);
 	void release(Slot &slot);
 
+	double m_ringFrozenAt = -1.0;
+	double m_ringPausedMs = 0.0;
 	Node *m_owner = nullptr;
 	Ref<RetailFileSystem> m_fs;
 	Ref<Shader> m_shader;

@@ -16,6 +16,8 @@
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/string.hpp>
 
+#include <atomic>
+#include <functional>
 #include <map>
 #include <string>
 
@@ -38,6 +40,11 @@ public:
 	//   resolve_objects: bool (default false)
 	//   user_map: bool (default false; lane MOD-5) the map is in the user maps folder (RetailFileSystem::get_user_map_folder), not the archives
 	Node3D *build_map(const Ref<RetailFileSystem> &fs, const String &map_name, const Dictionary &options);
+
+	// The scene owner can prepare independent scenery while native terrain arrays are built.
+	// Only the completed milestone is readable until the terrain task has joined.
+	using SceneryWork = std::function<void(const std::atomic<int> &)>;
+	Node3D *build_match_map(const Ref<RetailFileSystem> &fs, const String &map_name, const Dictionary &options, const SceneryWork &scenery);
 
 	// { map, errors: [..], stops: [..], assumptions: [..], timings_ms: {..}, map_info: {..}, atlas: {..},
 	//   mesh: {..}, water: {..}, rivers: {..}, roads: {..}, objects: {..}, camera: {..} }

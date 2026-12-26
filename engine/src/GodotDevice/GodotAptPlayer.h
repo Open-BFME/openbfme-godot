@@ -156,6 +156,7 @@ public:
 	Dictionary boot_shell(const Ref<RetailFileSystem> &fs, Object *world, const Dictionary &config);
 	std::shared_ptr<GodotMouse> godot_mouse() const;
 	void shell_show_shell_map(bool use); // lane FB7-1: Shell::showShellMap
+	Ref<Texture2D> match_ring(bool active);
 	void shell_hide_background();        // lane FB7-1: WindowManager hide of the front-end background (RW 0x622C88(0))
 	// lane CAH-2 (S-1914): the host has no screen for the main menu's request `action`: AptMainMenu::screenUnavailable (a message box tells the player,
 	// its Ok makes the main menu usable again). Returns the stop line ("" when the main menu is not up).

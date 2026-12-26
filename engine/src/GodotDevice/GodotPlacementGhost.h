@@ -31,6 +31,7 @@
 #include <vector>
 
 class CastleTemplateStore;
+class ThingTemplate;
 class GameTextSource;
 class MappedImageCollection;
 class InGameUI;
@@ -52,6 +53,8 @@ public:
 	void sync(LiveGame &game, const InGameUI &ui, double deltaSeconds, unsigned ghostOptions, bool judge = true);
 	// A confirmed order has no placement controls, legality tint or refusal bib.
 	void syncSite(LiveGame &game, const Drawable &site, double elapsedMs);
+	// Cache the local builder's cursor models without creating live drawables or issuing commands.
+	void warmPlacement(LiveGame &game, const ThingTemplate &tt);
 	void clear();
 	// the farm placement feedback's sources (community PR #37): the HUD's mapped images (InGameUI PlaceTerrainResourceClaimantDecal names one) and game text
 	void setFeedbackSources(const MappedImageCollection *images, const GameTextSource *text)
@@ -101,6 +104,9 @@ private:
 		int instances = 0;
 	};
 	void error(const std::string &e);
+	void ensureGame(LiveGame &game);
+	void ensureInstancer(IconView &view, size_t index);
+	int64_t modelFor(IconView &view, const std::string &name, const std::string &key);
 	void clearTransient(); // the formation preview, the resource decal and label
 	void parkViews(const std::string &templateName); // lane FOGFX-1: m_views hidden and kept under the template's name
 	static constexpr size_t kMaxParked = 48;         ///< lane FOGFX-1: more parked templates than this and the parked ones are freed
