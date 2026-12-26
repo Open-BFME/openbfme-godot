@@ -418,6 +418,8 @@ func _case_render_objects(fs: RefCounted) -> void:
 	_fx.clear()
 	_play(_define_model(Color(1, 0, 0), 1.0, 5, 12), Vector3.ZERO)
 	var shown: Array[bool] = []
+	var instancer: Node = _fx.find_child("ParticleObjects", true, false)
+	var instances := int(instancer.get_instance_count())
 	for i in 30:
 		await _settle()
 		var count := int(_fx.get_stats().render_objects)
@@ -427,6 +429,7 @@ func _case_render_objects(fs: RefCounted) -> void:
 		if shown.is_empty() or shown.back() != (count == 1):
 			shown.append(count == 1)
 	_check(shown.count(true) >= 2 and shown.count(false) >= 2, "render objects: a model comes and goes with each particle %s" % [shown])
+	_check(int(instancer.get_instance_count()) == instances, "render objects: the next particle takes the instance of the one before (%d, before %d)" % [int(instancer.get_instance_count()), instances])
 	# an asset pack blackens the model's texture: its models are the pack's after the switch, for particles that live on too
 	_fx.clear()
 	_play(_define_model(Color(1, 0, 0), 1.0), Vector3.ZERO)

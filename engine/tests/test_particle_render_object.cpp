@@ -172,7 +172,7 @@ TEST_CASE("render object particles: a turned system turns its objects, its parti
 	}
 }
 
-TEST_CASE("render object particles: SinkOnTerrainCollision puts an object on the ground at the system's own transform, SinkRate higher (RW 0x964D22, 0x964EED)")
+TEST_CASE("render object particles: SinkOnTerrainCollision gives an object below the ground the system's own transform, SinkRate higher (RW 0x964D22, 0x964EED)")
 {
 	ModelSim sim(drawable("Sinks", kOne, turned("ROTATE_Z"), "    SinkOnTerrainCollision = Yes\n    SinkRate = -0.25\n") + drawable("Stays", kOne, turned("ROTATION_OFF")));
 	const ParticleSystemID sinks = sim.spawn("Sinks");
