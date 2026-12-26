@@ -47,15 +47,18 @@ void postWeaponFireSound(const std::string &eventName, std::uint32_t objectId, s
 //                       key, AudioLoopUpgrade::soundKey: an object can carry several, e.g. IsengardFortressCitadel four)
 //   HELD_ABILITY_LOOP:  SpecialAbilityUpdate's ActiveLoopSound (data + 0x34; RW 0x854008 .. 0x85405B starts it at the trigger, module + 0x38; RW 0x85311B ..
 //                       0x853131 removes it in finishAbility; holder = the module's own key, one ability of one object)
+//   HELD_GATE_LOOP:     GateOpenAndCloseBehavior's SoundOpeningGateLoop / SoundClosingGateLoop (RW 0x89C261 adds, module + 0x44; RW 0x89C1BD / 0x89CD4A
+//                       remove; holder = the gate)
 enum HeldSoundSlot
 {
 	HELD_BUILDING_LOOP = 0,
 	HELD_MOVE_LOOP = 1,
 	HELD_UPGRADE_LOOP = 2,
 	HELD_ABILITY_LOOP = 3,
-	HELD_SOUND_SLOTS = 4
+	HELD_GATE_LOOP = 4,
+	HELD_SOUND_SLOTS = 5
 };
-void postHeldSound(int slot, const std::string &eventName, std::uint32_t holderId, std::uint32_t objectId);
+void postHeldSound(int slot, const std::string &eventName, std::uint32_t holderId, std::uint32_t objectId, int owningPlayerIndex = -1);
 // lane PORT-93: RW 0x854008 .. 0x85405B (the trigger of every special ability): when the data's ActiveLoopSound (data + 0x34) is set and the manager says the
 // kept handle (module + 0x38) is not playing (RW 0xDE42FC vslot 0xD0), the event is added for the object (RW 0x6DB5B3) through the manager's vslot 0x64 and its
 // handle kept at + 0x38 (RW 0x854054). Already playing: nothing is added, so one active ability sounds once. Mirrors postHeldSound's holder bookkeeping.
