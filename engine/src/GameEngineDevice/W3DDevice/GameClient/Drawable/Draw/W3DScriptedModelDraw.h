@@ -143,6 +143,9 @@ struct W3DScriptedModelDrawOptions
 	// The LOD number of a module with StaticModelLODMode (RW 0x4B24C4 = BFME2 0x4B2BA3 maps ModelLOD: 0 for High and UltraHigh, 1 for Medium, 2 for Low;
 	// lodNumberOf): appended to its animation names, and choosing its model (detailModelName).
 	int modelLodNumber = 0;
+	// a RANDOMSTART state that is idle-like starts at any frame, whatever a horde's LodOptions row says, unless AnimationDetail is VeryLow (BFME2 0x4BF5BA ..
+	// 0x4BF5E1: GameLODManager + 0x1788 > 0)
+	bool idleStartsAnywhere = true;
 	// lane FX-2: the client's effect player. enteringStateFX plays a state's EnteringStateFX on the drawable's object (RW 0x4BF222) and returns true when it
 	// played (then no S-095 line is raised for it); particleSysBonesPlayed says the client plays the states' ParticleSysBone systems (LiveFX). Unset: logged
 	// as S-095, as before.
@@ -446,6 +449,9 @@ public:
 	W3DHordeModelDraw(const W3DHordeModelDrawModuleData &data, int lodLevel, W3DDrawAssets &assets, W3DDrawRandom &random,
 		W3DDrawScriptHost *scripts = nullptr, const Options &options = Options());
 	int lodLevel() const { return m_lodLevel; }
+	// The LodOptions row of an AnimationDetail (GameLODManager + 0x1788: 0 VeryLow, 1 Low, 2 Medium, 3 High, 4 UltraHigh). DONOR Open-BFME/BFME2-Rebuild
+	// W3DHordeModelDraw.cpp GetLODIndex (BFME2 0x0007912D, tier B)
+	static int rowOf(int animationDetail) { return animationDetail <= 1 ? 0 : (animationDetail == 2 ? 1 : 2); }
 	// lane PERF-HD: the instancer may draw members of a group with one member's pose. BFME2's W3DHordeModelDrawManager::ProcessGroup
 	// (RVA 0x00079FBC) keeps a group's leader across client frames and copies its frame and previous frame into every member's tracks, so a
 	// shared pose is the members' own. The instancer regroups every frame and copies nothing back: borrowing a pose up to MaxAnimFrameDelta

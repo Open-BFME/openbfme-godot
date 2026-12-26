@@ -58,7 +58,7 @@ read only there), so it has no effect in 2.01.
 | Row | Key | Choices | Effect (RW 0x6019D1 -> Custom record -> RW 0x601C62) | OpenBFME |
 |---|---|---|---|---|
 | 0 | `ModelLOD` | Low .. UltraHigh | manager + 0x1774; GlobalData + 0x24 = ModelLOD <= 0 | applied from the next game: the models' `M` (Medium) and `L` (Low) files, and at Low the draw modules with a `MinLODRequired` and the full trees left out; the lowest models of horde members stop S-3402 |
-| 1 | `AnimationLOD` | VeryLow .. UltraHigh | + 0x1788 | stop S-3402 |
+| 1 | `AnimationLOD` | VeryLow .. UltraHigh | + 0x1788 | applied from the next game: the row of the hordes' `LodOptions` (Very Low and Low `LOW`, Medium `MEDIUM`, High and Ultra High `HIGH`), of which the animations are drawn; the number of models and textures stop S-3402 |
 | 2 | `EffectsLOD` | VeryLow .. UltraHigh | + 0x1778; MaxParticleCount (+ 0xAC8) and the two particle priorities (+ 0x17A0 / + 0x17A4) of that preset; UseHeatEffects = >= 2 (+ 0x25) | particle cap and priorities applied (FX player); at VeryLow / Low neither the map's colour grade nor the glow pass is drawn (W3DView draw, RW 0x48789F; stop S-5231); heat effects stop S-3402 (no smudge pass, S-194) |
 | 3 | `ShadowLOD` | Off .. UltraHigh | decals = 1..2, volumes = 2, shadow mapping = >= 3 (+ 0x60 / 61 / 62) | directional volume shadow maps: Medium and High a 2048 atlas, UltraHigh 4096 (each of the four cascades gets RotWK's MapSize, at least 2048 at UltraHigh); Off/Low disable maps; retail decals/stencil parity remains S-3402 |
 | 4 | `TerrainLOD` | Low .. High | normal map >= 2, distance textures and ShowProps >= 1 (+ 0x49 / 4A / 1C), tank tracks of preset Low / Medium / High | applied from the next game: terrain.fx's technique (normal map, clouds, macro texture), the map's light scale and the props; distance textures and tank tracks stop S-3402 |
@@ -67,11 +67,16 @@ read only there), so it has no effect in 2.01.
 | 7 | `ShaderLOD` | Low .. UltraHigh | [RW 0xD9B058]; ShaderMaterialReplacement >= 2 | applied from the next game: the classic materials' DefaultW3D.fx replacement and the object light scale (< 2, S-033); the FX materials' lower techniques stop S-3402 |
 | 8 | `DecalLOD` | Off .. High | + 0x9A5 = > 0, + 0x9A7 = < 2; Off forces every health bar (+ 0x9BE) | health bars applied; the decal style stop S-3402 |
 
-The rows marked only stop S-3402 (Animation and Water Detail) are
-greyed on the advanced page and take no click (the screen finds each row by the
-label it binds, APT:AdvancedOption<i>); their saved values and the presets still
-carry them. The usable rows act in part:
+The row marked only stop S-3402 (Water Detail) is greyed on the advanced page and
+takes no click (the screen finds each row by the label it binds,
+APT:AdvancedOption<i>); its saved value and the presets still carry it. The
+usable rows act in part:
 
+- **Animation Detail (AnimationLOD):** from the next game, for the members of
+  hordes. The `LOW` row plays one animation per action instead of up to four, and
+  the members start it together; `MEDIUM` spreads the start over half of the
+  animation, `HIGH` over all of it. Idle animations always start spread, except
+  at Very Low.
 - **Model Detail (ModelLOD):** from the next game. A draw module with
   `StaticModelLODMode = Yes` shows the file with `M` appended at Medium and with
   `L` at Low, or its own model when the game has no such file; High and Ultra

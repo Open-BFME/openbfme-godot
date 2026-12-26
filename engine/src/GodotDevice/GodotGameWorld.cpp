@@ -444,7 +444,7 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("set_effects_lod", "lod"), &GameWorld::set_effects_lod); // lane GLOW-1
 	ClassDB::bind_method(D_METHOD("get_glow_host"), &GameWorld::get_glow_host);
 	ClassDB::bind_static_method("GameWorld", D_METHOD("set_texture_reduction", "reduction"), &GameWorld::set_texture_reduction); // lane OPTS-2
-	ClassDB::bind_static_method("GameWorld", D_METHOD("set_detail_tiers", "use_terrain_normal_map", "terrain_lod", "shader_lod", "shader_material_replacement", "show_props", "model_lod"),
+	ClassDB::bind_static_method("GameWorld", D_METHOD("set_detail_tiers", "use_terrain_normal_map", "terrain_lod", "shader_lod", "shader_material_replacement", "show_props", "model_lod", "animation_detail"),
 		&GameWorld::set_detail_tiers);
 	ClassDB::bind_static_method("GameWorld", D_METHOD("get_detail_tiers"), &GameWorld::get_detail_tiers);
 	ClassDB::bind_static_method("GameWorld", D_METHOD("set_shadow_decals", "decals", "volumes"), &GameWorld::set_shadow_decals); // lane BLOBSHADOW-1
@@ -1319,6 +1319,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	m_audio.reset(); // AUDIO-2: the audio side reads the game
 	m_cahCameraOffsetValid = false;
 	m_options->staticLODLevel = m_detailTiers.modelLOD;
+	m_options->animationDetail = m_detailTiers.animationDetail;
 	m_game.reset(new LiveGame(*m_world, *m_fs->archive_fs(), *m_assets, *m_options));
 	// Pause and playback speed belong to this node and can survive a failed Watch or an abandoned game.
 	// Start the new game independently; replay and pause controls may override these after loading.
@@ -7000,7 +7001,7 @@ int64_t GameWorld::get_texture_reduction()
 }
 
 void GameWorld::set_detail_tiers(bool use_terrain_normal_map, int64_t terrain_lod, int64_t shader_lod, bool shader_material_replacement, bool show_props,
-	int64_t model_lod)
+	int64_t model_lod, int64_t animation_detail)
 {
 	s_detailTiers.lod.useTerrainNormalMap = use_terrain_normal_map;
 	s_detailTiers.lod.terrainLOD = (int)terrain_lod;
@@ -7008,6 +7009,7 @@ void GameWorld::set_detail_tiers(bool use_terrain_normal_map, int64_t terrain_lo
 	s_detailTiers.shaderMaterialReplacement = shader_material_replacement;
 	s_detailTiers.showProps = show_props;
 	s_detailTiers.modelLOD = (int)model_lod;
+	s_detailTiers.animationDetail = (int)animation_detail;
 }
 
 Dictionary GameWorld::detailTiersDictionary(const DetailTiers &tiers)
@@ -7019,6 +7021,7 @@ Dictionary GameWorld::detailTiersDictionary(const DetailTiers &tiers)
 	d["shader_material_replacement"] = tiers.shaderMaterialReplacement;
 	d["show_props"] = tiers.showProps;
 	d["model_lod"] = tiers.modelLOD;
+	d["animation_detail"] = tiers.animationDetail;
 	return d;
 }
 

@@ -1136,7 +1136,7 @@ TEST_CASE("opts2 options retail: the advanced rows the device cannot show are gr
 	std::string error;
 	REQUIRE_MESSAGE(fx.wm->invokeAS(options->level(), "ShowAdvancedSettings", {}, nullptr, &error), error);
 	fx.tick(150);
-	const std::set<int> want = { 1, 5 }; // ShadowLOD controls the Godot shadow-map substitute; ModelLOD, TerrainLOD and ShaderLOD GameWorld.set_detail_tiers
+	const std::set<int> want = { 5 }; // ShadowLOD controls the Godot shadow-map substitute; ModelLOD, AnimationLOD, TerrainLOD and ShaderLOD GameWorld.set_detail_tiers
 	CHECK(options->greyedRows() == want);
 	// a greyed row takes no click: its buttons are disabled; an EffectsLOD button still is enabled
 	int disabled = 0;
@@ -1160,7 +1160,7 @@ TEST_CASE("opts2 options retail: the advanced rows the device cannot show are gr
 			}
 		}
 	}
-	CHECK(disabled >= 6);
+	CHECK(disabled == 3 * (int)want.size()); // each greyed row's three buttons
 }
 
 // ---- lane OPTS-3: the OpenBFME page of Options.apt (not retail: GUI/AptScreens/OpenBFMEOptionsPage.h) ----------------------------------------------------

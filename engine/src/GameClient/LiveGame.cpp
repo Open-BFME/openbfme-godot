@@ -515,6 +515,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 	SpecialPowerModules::installScienceHooks(*m_logic);
 	m_drawables = std::make_unique<DrawableManager>(m_assets, *m_logic);
 	m_drawables->services().modelLOD = m_mapOptions.staticLODLevel;
+	m_drawables->services().animationDetail = m_mapOptions.animationDetail;
 	// SMOOTH-1: the logic talks to its client through ordered events (ClientEvents.h); the render side applies them (DrawableManager::applyEvents)
 	m_recorder = std::make_unique<ClientEventRecorder>(*m_logic);
 	m_logic->setClientHooks(m_recorder.get());

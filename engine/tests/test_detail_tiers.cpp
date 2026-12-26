@@ -118,7 +118,7 @@ TEST_CASE("detail tiers: Shader Detail scales the object lights below High and r
 	}
 }
 
-TEST_CASE("detail tiers: BFME1's levels, which have no model, terrain or shader rows, keep the full tier; RotWK's record defaults still apply to RotWK")
+TEST_CASE("detail tiers: BFME1's levels, which have no model, terrain or shader rows, keep the full tier and the full horde animations; RotWK's record defaults still apply to RotWK")
 {
 	const initest::FileList bfme1 = { { "Data\\INI\\Default\\SubsystemLegend.ini", "; BFME1's legend\r\n" } };
 	const initest::FileList rotwk = { { "Data\\INI\\Default\\SubsystemLegend.ini", "; the legend\r\n" },
@@ -128,9 +128,10 @@ TEST_CASE("detail tiers: BFME1's levels, which have no model, terrain or shader 
 	for (const std::string &options : { low, custom })
 	{
 		CAPTURE(options);
-		const StaticLODState s = appliedState(bfme1, "  UsePixelShaders = No\n  ShowProps = No\n", options);
+		const StaticLODState s = appliedState(bfme1, "  UsePixelShaders = No\n  ShowProps = No\n  AnimationDetail = Low\n", options);
 		CHECK(s.modelLOD == 3);
 		CHECK_FALSE(s.lowestModelLOD);
+		CHECK(s.animationDetail == 4);
 		CHECK(terrainModeOf(s) == 2);
 		CHECK(s.shaderLOD == 2);
 		CHECK(s.shaderMaterialReplacement);
@@ -147,9 +148,9 @@ TEST_CASE("detail tiers: BFME1's levels, which have no model, terrain or shader 
 	CHECK_FALSE(page.showProps);
 }
 
-TEST_CASE("detail tiers: the Options screen greys Animation and Water Detail only (S-3402)")
+TEST_CASE("detail tiers: the Options screen greys Water Detail only (S-3402)")
 {
-	const bool drawn[GameLODManager::kAdvancedOptionCount] = { true, false, true, true, true, false, true, true, true };
+	const bool drawn[GameLODManager::kAdvancedOptionCount] = { true, true, true, true, true, false, true, true, true };
 	for (int i = 0; i < GameLODManager::kAdvancedOptionCount; ++i)
 	{
 		CAPTURE(i);
@@ -161,6 +162,6 @@ TEST_CASE("detail tiers: the Options screen greys Animation and Water Detail onl
 	const std::size_t split = stop.find("not drawn:");
 	REQUIRE(split != std::string::npos);
 	CHECK(stop.substr(0, split).find("the terrain's technique") != std::string::npos);
-	CHECK(stop.substr(split).find("animation / water detail") != std::string::npos);
+	CHECK(stop.substr(split).find("water detail") != std::string::npos);
 	CHECK(stop.substr(split).find("the lower techniques of the FX materials") != std::string::npos); // what Shader Detail still leaves out
 }

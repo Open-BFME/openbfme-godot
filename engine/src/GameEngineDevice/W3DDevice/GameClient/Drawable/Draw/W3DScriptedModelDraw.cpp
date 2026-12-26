@@ -562,7 +562,8 @@ void W3DScriptedModelDraw::apply(const AnimationStateInfo *prevState, float frac
 	}
 	if (S->testFlag(W3D_ACF_RANDOMSTART))
 	{
-		startFrame = randomStartFrame(frames);
+		// BFME2 0x4BF5BA .. 0x4BF5FE: any frame for an idle-like state above VeryLow, else the draw's own (virtual 0x10C)
+		startFrame = m_options.idleStartsAnywhere && isIdleLike(*S) ? W3DScriptedModelDraw::randomStartFrame(frames) : randomStartFrame(frames);
 	}
 	else if (S->testFlag(W3D_ACF_START_FRAME_FIRST))
 	{

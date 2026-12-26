@@ -94,6 +94,8 @@ struct DrawServices
 	const unsigned *clientFrame = nullptr;
 	// ModelLOD of the static detail level (GameLODManager + 0x1774: 0 Low .. 3 UltraHigh) the game's drawables are made with (S-3402)
 	int modelLOD = 3;
+	// AnimationDetail of that level (+ 0x1788: 0 VeryLow .. 4 UltraHigh): the horde draws' LodOptions row and random start frames
+	int animationDetail = 4;
 };
 
 // One draw module of a drawable.

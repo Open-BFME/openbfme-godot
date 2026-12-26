@@ -157,6 +157,7 @@ void Drawable::addEntry(DrawServices &services, const ThingTemplate::Nugget &nug
 				o.scale = m_scale;
 				o.buildBones = false; // turrets, barrels and particle bones are not drawn (S-095 / S-097)
 				o.modelLodNumber = W3DScriptedModelDraw::lodNumberOf(services.modelLOD);
+				o.idleStartsAnywhere = services.animationDetail > 0;
 				// AUDIO-2: Lua CurDrawablePlaySound (RW 0x73529F) plays for this drawable through the installed audio manager
 				const DrawableID drawableId = m_id;
 				o.playSound = [drawableId](const std::string &name) { AudioApi::playSoundForDrawable(name, (std::uint32_t)drawableId); };
@@ -180,7 +181,7 @@ void Drawable::addEntry(DrawServices &services, const ThingTemplate::Nugget &nug
 				o.setModuleVisible = [this](const std::string &tag, bool visible) { scriptModuleVisible(tag, visible); };
 				if (const W3DHordeModelDrawModuleData *hd = dynamic_cast<const W3DHordeModelDrawModuleData *>(nugget.data.get()))
 				{
-					e.draw.reset(new W3DHordeModelDraw(*hd, 2, services.drawAssets, services.random, &services.host, o)); // LOD HIGH (S-114)
+					e.draw.reset(new W3DHordeModelDraw(*hd, W3DHordeModelDraw::rowOf(services.animationDetail), services.drawAssets, services.random, &services.host, o));
 				}
 				else
 				{

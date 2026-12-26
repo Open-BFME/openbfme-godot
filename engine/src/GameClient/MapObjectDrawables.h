@@ -187,6 +187,7 @@ struct MapObjectOptions
 	// Local 93: AIData low-LOD tree substitution (RW 0x62DCE4: +0xD8 UseLowLODTrees, +0xDC..+0xE4 LowLodTreeName*, +0xE8 LowLodTreeScale)
 	bool useLowLODTrees = false;                ///< AIData UseLowLODTrees (+0xD8, RW 0x62DD8B)
 	int staticLODLevel = 3;                     ///< GameLODManager +0x1774, ModelLOD (RW 0x62DD99: <= 0 activates substitution); LiveGame's draw modules too
+	int animationDetail = 4;                    ///< GameLODManager +0x1788, for LiveGame's horde draws
 	std::string lowLodTreeName;                 ///< AIData LowLodTreeName (+0xDC, RW 0x62DD05)
 	std::string lowLodTreeNameNoGrab;           ///< AIData LowLodTreeNameNoGrab (+0xE0, RW 0x62DD25)
 	std::string lowLodTreeNameNoHarvest;        ///< AIData LowLodTreeNameNoHarvest (+0xE4, RW 0x62DD4A)
