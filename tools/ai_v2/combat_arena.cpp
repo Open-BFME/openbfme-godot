@@ -11,6 +11,8 @@
 //       --only NAME                               only the pairs with this unit in them
 //   openbfme_combat_arena --raze COST             squads against buildings (each faction's farm, first production building and fortress): the seconds AIArsenal's numbers
 //                                                 promise, and those it takes
+//   openbfme_combat_arena --worth MONEY --fights N   what so much more money is worth in each kind of soldiers: N times a random army led by AITactician against a random enemy, and the same fight
+//                                                 again with that money in one kind of unit; one line per fight and kind: what more is killed and less is lost, in the engine and in the model
 //       --jobs J                                  run N fights across J worker threads (not used internally: single-threaded deterministic worker;
 //                                                 use --offset K --stride M or tools/ai_v2/gate_combat.py for multi-process parallelism)
 //
@@ -835,6 +837,87 @@ void playSiege(starttest::Shared &world, const std::vector<FactionRoster> &roste
 	std::fflush(stdout);
 }
 
+// `budget` in squads of what a barracks makes: no heroes, nothing dearer than 700, no artillery
+std::vector<SpawnSpec> sampleSoldiers(const std::vector<const UnitEntry *> &kinds, int budget, std::mt19937 &rng)
+{
+	std::vector<SpawnSpec> list;
+	while (budget > 0 && list.size() < 14)
+	{
+		const UnitEntry &u = *kinds[rng() % (unsigned)kinds.size()];
+		list.push_back({ u, false });
+		budget -= u.cost;
+	}
+	return list;
+}
+
+void playWorth(starttest::Shared &world, const std::vector<FactionRoster> &rosters, int money, int fights, const std::string &only, unsigned seedBase, int offset, int stride, int maxFrames)
+{
+	std::vector<std::vector<const UnitEntry *>> kinds(rosters.size());
+	std::map<std::string, AIArsenal::Fighter> bodies;
+	{
+		Field probe(world, "FactionMen", "FactionMordor", 1, 0);
+		for (size_t r = 0; r < rosters.size(); ++r)
+		{
+			const PlayerTemplate *side = world.world->playerTemplates().findPlayerTemplate(rosters[r].name);
+			for (const UnitEntry &u : rosters[r].units)
+			{
+				const AIArsenal::Fighter f = AIArsenal::read(probe.logic, *probe.logic.things().findTemplate(u.name), UpgradeMaskType{}, side && side->m_evil);
+				const bool artillery = std::any_of(f.men.begin(), f.men.end(), [](const AIArsenal::Man &m) { return std::any_of(m.weapons.begin(), m.weapons.end(), [](const AIArsenal::Weapon &w) { return w.ground && w.minRange > 0; }); });
+				if (u.cost <= 700 && !artillery && !probe.logic.economy().templateKindOf(*probe.logic.things().findTemplate(u.name), "SIEGEENGINE"))
+				{
+					kinds[r].push_back(&u);
+					bodies[u.name] = f;
+				}
+			}
+		}
+	}
+	std::printf("fight\tfaction\tenemy\tunit\tcost\tranged\tspent\tours\this\tengine\tmodel\tduels\tbase left\tbase enemy left\tleft\tenemy left\tmodel base left\tmodel base enemy left\tseconds\n");
+	auto gain = [](long long own0, long long own1, long long foe0, long long foe1) { return ((foe0 - foe1) - (own0 - own1)) / 1000; };
+	for (int i = offset; i < fights; i += stride)
+	{
+		const int fa = i % (int)rosters.size();
+		if (!only.empty() && rosters[(size_t)fa].name != only)
+		{
+			continue;
+		}
+		std::mt19937 rng(seedBase + (unsigned)i);
+		Scenario sc;
+		sc.factionIdx[0] = fa;
+		sc.factionIdx[1] = (int)(rng() % (unsigned)rosters.size());
+		const int budget = 1500 + 500 * (int)(rng() % 5u);
+		sc.army[0] = sampleSoldiers(kinds[(size_t)fa], budget, rng);
+		sc.army[1] = sampleSoldiers(kinds[(size_t)sc.factionIdx[1]], budget * (10 + (int)(rng() % 9u)) / 10, rng);
+		const FightStats base = playFight(world, rosters, sc, seedBase + (unsigned)i, 1, 0, maxFrames);
+		for (const UnitEntry *u : kinds[(size_t)fa])
+		{
+			Scenario more = sc;
+			int spent = 0;
+			while (spent + u->cost / 2 < money)
+			{
+				more.army[0].push_back({ *u, false });
+				spent += u->cost;
+			}
+			const FightStats f = playFight(world, rosters, more, seedBase + (unsigned)i, 1, 0, maxFrames);
+			const long long engine = gain(f.startMilli[0], f.endMilli[0], f.startMilli[1], f.endMilli[1]) - gain(base.startMilli[0], base.endMilli[0], base.startMilli[1], base.endMilli[1]);
+			const long long model = gain(f.predicted.ownStartMilli, f.predicted.ownEndMilli, f.predicted.enemyStartMilli, f.predicted.enemyEndMilli)
+				- gain(base.predicted.ownStartMilli, base.predicted.ownEndMilli, base.predicted.enemyStartMilli, base.predicted.enemyEndMilli);
+			long long duels = 0, worth = 0; // as AIArmyPlanner::strength has it
+			{
+				Field probe(world, "FactionMen", "FactionMordor", 1, 0);
+				for (const SpawnSpec &foe : sc.army[1])
+				{
+					duels += (long long)AICombatModel::isqrt64((long long)AIArsenal::trade(probe.logic, bodies.at(u->name), bodies.at(foe.unit.name)) * 1000) * foe.unit.cost;
+					worth += foe.unit.cost;
+				}
+			}
+			std::printf("%d\t%s\t%s\t%s\t%d\t%d\t%d\t%lld\t%lld\t%lld\t%lld\t%lld\t%lld\t%lld\t%lld\t%lld\t%d\t%d\t%d\n", i, rosters[(size_t)fa].name.c_str(), rosters[(size_t)sc.factionIdx[1]].name.c_str(), u->name.c_str(), u->cost, (int)u->ranged, spent,
+				base.startMilli[0] / 1000, base.startMilli[1] / 1000, engine * 1000 / spent, model * 1000 / spent, duels / std::max(1LL, worth),
+				base.endMilli[0] / 1000, base.endMilli[1] / 1000, f.endMilli[0] / 1000, f.endMilli[1] / 1000, base.predicted.ownSurvivedPermille, base.predicted.enemySurvivedPermille, f.frames / 5);
+			std::fflush(stdout);
+		}
+	}
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -852,6 +935,8 @@ int main(int argc, char **argv)
 	int duels = 0; // price
 	int razes = 0;
 	int sieges = 0; // squads
+	int worths = 0; // money
+	int fights = 70;
 	std::string onlyFaction, onlyUnit;
 
 	for (int i = 1; i < argc; ++i)
@@ -871,11 +956,13 @@ int main(int argc, char **argv)
 		else if (a == "--only" && i + 1 < argc) onlyUnit = argv[++i];
 		else if (a == "--raze" && i + 1 < argc) razes = std::atoi(argv[++i]);
 		else if (a == "--siege" && i + 1 < argc) sieges = std::atoi(argv[++i]);
+		else if (a == "--worth" && i + 1 < argc) worths = std::atoi(argv[++i]);
+		else if (a == "--fights" && i + 1 < argc) fights = std::atoi(argv[++i]);
 		else if (a == "--faction" && i + 1 < argc) onlyFaction = argv[++i];
 	}
-	if (estimateN == 0 && benchN == 0 && duels == 0 && razes == 0 && sieges == 0 && !dumpUnits)
+	if (estimateN == 0 && benchN == 0 && duels == 0 && razes == 0 && sieges == 0 && worths == 0 && !dumpUnits)
 	{
-		std::fprintf(stderr, "Usage: openbfme_combat_arena (--estimate N | --bench N | --duels COST | --raze COST | --siege SQUADS) [--seed S] [--faction Name] [--max-frames F]\n");
+		std::fprintf(stderr, "Usage: openbfme_combat_arena (--estimate N | --bench N | --duels COST | --raze COST | --siege SQUADS | --worth MONEY [--fights N]) [--seed S] [--faction Name] [--max-frames F]\n");
 		return 1;
 	}
 
@@ -937,6 +1024,12 @@ int main(int argc, char **argv)
 			dumpList(r.units, "U");
 			dumpList(r.heroes, "H");
 		}
+		return 0;
+	}
+
+	if (worths > 0)
+	{
+		playWorth(*s, rosters, worths, fights, onlyFaction, seedBase, offset, stride, maxFrames);
 		return 0;
 	}
 

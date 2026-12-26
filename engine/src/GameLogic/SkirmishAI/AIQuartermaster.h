@@ -124,6 +124,7 @@ private:
 
 	void refreshCatalog(const GameLogic &logic, const Player &self);
 	void countBurned(const Scene &s);
+	void countFallen(const Scene &s);
 	void lookAround(Scene &s, const AIKnowledge &known);
 	void checkSites(const Scene &s);
 	void scan(const GameLogic &logic, const Player &self);
@@ -152,7 +153,8 @@ private:
 	const std::string &nameOf(int item) const;
 	int unitsPerMinuteCost(int factoryItem, int *price = nullptr) const; ///< `price`: of a middling one
 	int farmsOwned() const; ///< with those that rise
-	int factoryCapacity() const; ///< a minute, of all that stand or rise
+	int factoryCapacity(bool all = false) const; ///< a minute, of all that stand or rise; false: and have something to make
+	bool isUsed(const AIHoldings::Building &b) const; ///< as of the army planner's last look
 	void note(const Scene &s, const std::string &text) const;
 	void noteWork(const Scene &s, const Purchase &unit, int idle, int money);
 
@@ -168,6 +170,18 @@ private:
 	long long m_refunded = 0;              ///< resources: prices of buildings that never rose
 	std::vector<ObjectID> m_farms;         ///< that stood at the last look
 	std::vector<std::uint32_t> m_burned;   ///< the frames in which some of them were gone, for a while
+	struct Mustered
+	{
+		ObjectID id = INVALID_ID;
+		int points = 0;
+	};
+	std::vector<Mustered> m_muster;        ///< the squads that lived at the last look, and their command points
+	struct Fallen
+	{
+		std::uint32_t frame = 0;
+		int points = 0;
+	};
+	std::vector<Fallen> m_fallen;          ///< those that were gone, for a while
 	AIBuildOrder::Step m_wish = AIBuildOrder::Step::Nothing; ///< what the last look wanted to buy next and could not pay
 	Journal m_journal;
 	std::string m_lastWants; ///< for the journal only

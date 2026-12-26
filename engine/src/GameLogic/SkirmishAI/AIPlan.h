@@ -17,6 +17,7 @@ struct AIPlan
 	int buildFight = 300;        ///< per mille: what a soldier is worth in a minute in which there is somebody to fight
 	int farmFear = 1000;         ///< per mille: how much a farm that was burned in the last minutes takes from what the next one is taken to earn
 	int mostFarms = 30;          ///< no more than that
+	int turnover = 0;            ///< per mille: how much of the room that our fallen soldiers left in the last minutes is taken to come again, for what more production buildings are worth, which are then counted only if they have something to make; 0: only the room there is
 	int lineShare = 0;           ///< per mille of the income that the production buildings have to be able to use before another farm is built
 	int towers = 2;              ///< on the fortress, when the base is in danger
 	int guardFrom = 800;         ///< the first resources earned that nobody has soldiers from yet
@@ -39,6 +40,7 @@ struct AIPlan
 	int heroNext = 550;          ///< per mille: a hero's worth when we have one already
 	int heroFade = 400;          ///< per mille: how much less for each one more
 	int heroWait = 0;            ///< frames until battle has made room for one command point of a hero when no farm will; 0: he is not waited for
+	int overflow = 0;            ///< per mille of what the production buildings can use in a minute: money beyond that goes into whatever makes the army better, and room is made for a hero; 0: only into what is worth more than soldiers
 	int fullFrom = 0;            ///< fewer free command points than that: no more soldiers fit, so money is saved even when the enemy presses
 	int coverBase = 1500;        ///< resources of an average army that are taken as there: how fast variety starts to matter
 	int priorWorth = 3000;       ///< resources of seen enemies that count as much as the guess about the unseen
@@ -86,9 +88,13 @@ struct AIPlan
 	int guardLeft = 600;         ///< per mille of the squads sent to meet some of them that must be left of the fight; more go until it is so
 	int guardMost = 500;         ///< per mille of the army: when that much is enough against those at home, the rest goes on
 	int crowd = 0;               ///< 1: a fight at buildings is thought through with the room there is around them; 0: as if everybody found some
+	int regret = 0;              ///< seconds: so long nobody goes back to a place where the fight was lost or given up, unless with many more; 0: at once
+	int steady = 0;              ///< 1: a defence outside the heart of the base goes on while it costs the enemy enough, and once given up it takes a clear win to begin it again; 0: every look decides anew
 	int swap = 1;                ///< 1: when what waits at home is twice the host, it is the host, and those outside come home; 0: it waits for them
 	int mass = 600;              ///< per mille of all the soldiers (but raiders and scouts) that must be with the host before it goes for anything; the others are waited for
 	int fightShare = 2000;       ///< per mille of the enemies' worth: with so many against them the others go on razing
+	int together = 0;            ///< 1: squads that beat a raid only side by side meet in front of it before they strike; 0: each goes for it by itself, or nobody does
+	int marginal = 0;            ///< 1: squads that are sent to a farm cost what the others gain less without them; 0: their share of what all could win elsewhere
 	int homeWorth = 1000;        ///< per mille: what the enemy razes outside the base while the host could win something elsewhere
 	int workerWorth = 0;         ///< per mille of its price: one of his workers, for squads that raze or raid near it; 0: they are let alone
 	int doubt = 60;               ///< seconds since his base was in sight after which somebody has a look at it when the host finds nothing to win; 0: nobody does

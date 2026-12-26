@@ -269,6 +269,28 @@ TEST_CASE("ai quartermaster retail: a thrall master calls a battalion, which sta
 	CHECK(standing("AngmarOrcWarriors") == 1);
 }
 
+TEST_CASE("ai quartermaster retail: money that soldiers cannot use goes into upgrades and heroes")
+{
+	OPENBFME_REQUIRE_START(s);
+	int better[2] = {}, left[2] = {};
+	for (const int overflow : { 0, 1000 })
+	{
+		commandertest::Game g(*s, "FactionMen");
+		g.brain->quartermaster.plan.overflow = overflow;
+		g.frames(1500);
+		g.player().getMoney()->deposit(20000);
+		int &bought = better[overflow > 0 ? 1 : 0];
+		g.brain->quartermaster.setJournal([&bought](const std::string &line) {
+			const bool upgrade = line.find("pgrade") != std::string::npos, hero = line.find("Boromir") != std::string::npos || line.find("Faramir") != std::string::npos || line.find("Gandalf") != std::string::npos;
+			bought += line.find("] buy ") != std::string::npos && line.rfind(": sent") != std::string::npos && (upgrade || hero) ? 1 : 0;
+		});
+		g.frames(900);
+		left[overflow > 0 ? 1 : 0] = (int)g.player().getMoney()->countMoney();
+	}
+	CHECK(better[1] > better[0]); // tolerance: how many there are to buy is the retail data's, that there are more is the rule
+	CHECK(left[1] < left[0]); // tolerance: as above, the prices are the data's
+}
+
 TEST_CASE("ai quartermaster retail: the plan is state, and its numbers have limits")
 {
 	OPENBFME_REQUIRE_START(s);

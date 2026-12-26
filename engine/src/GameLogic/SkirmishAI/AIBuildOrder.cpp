@@ -189,7 +189,7 @@ struct Game
 			const int now = t * kStep;
 			const Due &d = due[(size_t)t];
 			income += d.income;
-			room += d.points;
+			room += d.points + (int)((long long)b.falls * now / 60 - (long long)b.falls * std::max(0, now - kStep) / 60);
 			for (int i = 0; i < d.lines && lineCount < kMostLines; ++i)
 			{
 				lines[(size_t)lineCount++] = now;
@@ -234,7 +234,7 @@ struct Game
 		// what the minutes after it bring, as far as there are buildings to make soldiers and command points to have them
 		const long long toCome = money / 1000 + income * plan.buildFuture / 1000;
 		const long long made = b.squadSeconds > 0 ? (long long)lineCount * b.squad * 60 / b.squadSeconds * plan.buildFuture / 1000 : 0;
-		const long long useful = std::clamp(toCome, 0LL, std::min<long long>(made, std::max(0, room)));
+		const long long useful = std::clamp(toCome, 0LL, std::min<long long>(made, std::max(0, room) + (long long)b.falls * plan.buildFuture / 1000));
 		return soldiers + useful + (toCome - useful) * kLeftOver / 1000 - burned / 1000 * plan.buildRisk / 60000 + fought * plan.buildFight / 60000;
 	}
 };

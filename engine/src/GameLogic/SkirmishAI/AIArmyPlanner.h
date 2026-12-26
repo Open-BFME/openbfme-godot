@@ -66,6 +66,7 @@ public:
 		int pointsRising = 0;
 		int pointPrice = 0; ///< thousandths of a resource for one
 		bool growing = false; ///< more command points are on their way
+		bool rich = false;    ///< `saved` is money that soldiers cannot use: what it buys need not be worth more than they
 		bool allowExpensiveLater = true; ///< false early-game so Later doesn't hoard 1000g+ before core farms & army exist
 		int structureShareBoost = 0; ///< extra per-mille boost to structureShare from AIStrategist (siege push / walled enemy)
 	};
@@ -82,6 +83,7 @@ public:
 		std::string what; ///< the battalion (the journal)
 	};
 	std::vector<Call> calls(); ///< for each of them the battalion that is worth most now and can be paid with `Means::spare`
+	bool makes(ObjectID building) const; ///< something that is worth its money, as soon as there are command points for it
 	// the best rate of all the units that can be made now, whether or not a building is free
 	int unitRate() const { return m_unitRate; }
 	std::string ranking() const; ///< for the journal: the units that could be made in this look, the best first, and what he is taken to have
@@ -161,6 +163,7 @@ private:
 	Means m_means;
 	int m_unitRate = 0, m_reserved = 0;
 	std::vector<int> m_offered; ///< the units of this look's buttons
+	std::vector<std::pair<ObjectID, int>> m_makers; ///< per building the best rate of its buttons
 	bool m_full = false;
 	std::vector<Foe> m_foes;
 	std::vector<Own> m_own;

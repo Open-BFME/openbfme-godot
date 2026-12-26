@@ -39,6 +39,7 @@ namespace
 constexpr int kDeepest = 6;   // things behind things
 constexpr int kHaste = 300;   // frames: a unit that has to be waited for that long is worth half of one that can be made now
 constexpr int kUseless = 4;   // a unit with less than this part of the best one's worth is not made, even if it is the only one there is room for
+constexpr int kPerPointInWar = 10; // and while none are, but soldiers fall
 constexpr int kPerPoint = 5;  // frames until there is room for one more command point, while farms are being built
 
 int rootOf(long long square) // the largest r with r * r <= square
@@ -777,6 +778,7 @@ void AIArmyPlanner::chooseUnit()
 	std::vector<std::pair<Choice, bool>> all; // and whether its building has nothing else to do
 	int offered = 0;
 	m_offered.clear();
+	m_makers.clear();
 	// the engine charges command points when a unit stands: a button can be pressed for more than there are, but the unit is paid and then stands still in the queue
 	// until there is room, and everything behind it with it (ProductionUpdate::update)
 	const int points = m_means.freePoints + m_means.pointsRising - m_reserved;
@@ -806,6 +808,11 @@ void AIArmyPlanner::chooseUnit()
 			const int rate = rateOf(item);
 			offered = std::max(offered, rate);
 			m_offered.push_back(item);
+			if (m_makers.empty() || m_makers.back().first != b.obj->getID())
+			{
+				m_makers.emplace_back(b.obj->getID(), 0);
+			}
+			m_makers.back().second = std::max(m_makers.back().second, rate);
 			if (button.commandPointsShort || m_catalog->items()[(size_t)item].commandPoints > points)
 			{
 				continue;
@@ -850,6 +857,17 @@ void AIArmyPlanner::chooseUnit()
 			m_unit = c;
 		}
 	}
+}
+
+bool AIArmyPlanner::makes(ObjectID building) const
+{
+	int offered = 0, here = 0;
+	for (const auto &[id, rate] : m_makers)
+	{
+		offered = std::max(offered, rate);
+		here = id == building ? rate : here;
+	}
+	return here > 0 && here >= offered / kUseless;
 }
 
 std::string AIArmyPlanner::ranking() const
@@ -1117,7 +1135,7 @@ void AIArmyPlanner::chooseInvestment()
 				continue;
 			}
 			const bool fits = !button.commandPointsShort && m_catalog->items()[(size_t)item].commandPoints <= m_means.freePoints;
-			const int perPoint = m_means.growing ? kPerPoint : m_plan->heroWait;
+			const int perPoint = m_means.growing ? kPerPoint : m_means.rich ? kPerPointInWar : m_plan->heroWait;
 			if (!fits && perPoint == 0)
 			{
 				continue; // nothing will make room
@@ -1168,7 +1186,7 @@ void AIArmyPlanner::look(GameLogic &logic, const Player &self, const AIKnowledge
 	// the barracks leave room for the hero that is saved for, as soon as all the army's money together could pay him soon
 	const int points = m_investment.item >= 0 ? m_catalog->items()[(size_t)m_investment.item].commandPoints : 0;
 	const long long missing = std::max(0, m_investment.cost - m_means.saved - m_means.spare);
-	if (points > 0 && m_investment.rate > m_unitRate && missing * 300 <= (long long)m_means.income * plan.heroReserve)
+	if (points > 0 && (m_means.rich || m_investment.rate > m_unitRate) && missing * 300 <= (long long)m_means.income * plan.heroReserve)
 	{
 		const int rate = m_unitRate;
 		m_reserved = points;

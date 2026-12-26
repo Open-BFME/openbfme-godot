@@ -52,6 +52,7 @@ public:
 	{
 		Gather,  ///< stand at the place
 		Defend,  ///< meet the enemy at the place
+		Meet,    ///< each other at the place, in front of an enemy, without a fight if he lets them
 		Assault, ///< raze the target and what is around it
 		Retire,  ///< to the place, without a fight
 		Join,    ///< to the host
@@ -72,6 +73,7 @@ public:
 	{
 		Band band = Band::Reserve;
 		Order errand; ///< of a squad on an errand
+		bool guards() const { return band == Band::Errand && (errand.task == Task::Defend || errand.task == Task::Meet); }
 	};
 
 	// what the economy should know about the war
@@ -149,7 +151,10 @@ private:
 
 	std::vector<Site> sitesOf(const View &v, const std::vector<const AIBattlefield::Own *> &who) const;
 	bool holdsAtHome(const View &v, bool withHost) const;
+	bool staysToDefend(const View &v) const;
 	bool sellsDearly(const View &v) const;
+	bool failedAt(const View &v, const Site &s, const std::vector<const AIBattlefield::Own *> &who) const;
+	void noteFailure(const View &v, const Order &o, int worth); ///< `worth`: of the host that went there
 	struct Goal;
 	Goal bestGoal(const View &v, const std::vector<const AIBattlefield::Own *> &who) const;
 	void noteBands(const View &v) const;
@@ -179,6 +184,13 @@ private:
 	std::map<ObjectID, std::uint32_t> m_spoiled; ///< an errand's target that nobody goes to before this frame
 	int m_badTurns = 0;                  ///< in a row that the host's fight looked lost
 	int m_gain = 0;                      ///< thousandths of a resource in a second: what the host's assault was worth when it was last thought over
+	int m_setOut = 0;                    ///< resources: the most the host was worth since it went for its target; 0: it goes for none
+	std::uint32_t m_yielded = 0;         ///< the last frame the host gave up a defence
+	struct Failure
+	{
+		int x = 0, y = 0, worth = 0;
+		std::uint32_t until = 0;         ///< the frame it is forgotten
+	} m_failure;                         ///< where the host lost a fight or saw that it would
 	std::uint32_t m_gateFrame = 0;
 	EconomyDirective m_economy;
 	SpellTargets m_spells;

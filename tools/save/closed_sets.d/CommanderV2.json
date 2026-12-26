@@ -4,6 +4,7 @@
  "GameLogic/SkirmishAI/AIKnowledge.cpp::AIKnowledge::xfer::firstSeen#1": "open: a frame",
  "GameLogic/SkirmishAI/AIKnowledge.cpp::AIKnowledge::xfer::lastSeen#1": "open: a frame",
  "GameLogic/SkirmishAI/AIStrategist.cpp::AIStrategist::xfer::since#1": "open: a frame",
+ "GameLogic/SkirmishAI/AIStrategist.cpp::AIStrategist::xfer::m_yielded#1": "open: a frame",
  "GameLogic/SkirmishAI/AITactician.cpp::AITactician::xfer::frame#1": "open: a frame",
  "GameLogic/SkirmishAI/AITactician.cpp::AITactician::xfer::frame#2": "open: a frame",
  "GameLogic/SkirmishAI/AITactician.cpp::AITactician::xfer::stanceFrame#1": "open: a frame",
