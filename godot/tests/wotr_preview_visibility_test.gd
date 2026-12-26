@@ -7,6 +7,8 @@ var _failures: Array[String] = []
 
 class FakeShell extends RefCounted:
 	var state := {"found": false}
+	func shell_stack() -> Array:
+		return []
 	func strategic_setup(_request: Dictionary) -> Dictionary:
 		return state
 	func stage_to_window(point: Vector2) -> Vector2:
@@ -35,6 +37,9 @@ func _initialize() -> void:
 	var game := FakeGame.new()
 	var preview := Preview.new()
 	preview.init(game)
+	preview.prepare_setup()
+	preview.tick()
+	_check(preview.prepare_after_ms == -1 and preview.vp == null, "leaving the promo cancels preparation")
 	# Use an already-built synthetic preview: test the actual tick without loading a retail map.
 	preview.vp = SubViewport.new()
 	preview.vp.size = Vector2i(512, 384)
@@ -67,10 +72,15 @@ func _initialize() -> void:
 	_check(preview.vp.render_target_update_mode == SubViewport.UPDATE_DISABLED, "unopened setup does not render")
 	game._shell.state = {"found": true, "visible": true, "region_campaign": "fixture",
 		"rect": {"x": 0, "y": 0, "w": 512, "h": 384}, "holders": [], "next_slot": -1, "next_color": 0}
+	preview.map_ready = false
+	preview.tick()
+	_check(not preview.view.visible, "a skipped promo waits for the first map draw")
+	_check(preview.vp.render_target_update_mode == SubViewport.UPDATE_ONCE, "a skipped promo schedules one hidden draw")
+	preview._map_drawn()
 	preview.tick()
 	_check(preview.view.visible, "opening the setup shows the preview")
 	_check(preview.vp.render_target_update_mode == SubViewport.UPDATE_ALWAYS, "visible preview renders")
-	_check(living_world.lighting_calls == 1, "first reveal restores map lighting")
+	_check(living_world.lighting_calls == 2, "first reveal restores map lighting")
 	game._shell.state.visible = false
 	preview.tick()
 	_check(not preview.view.visible, "closing the setup hides its image")
@@ -82,7 +92,7 @@ func _initialize() -> void:
 	preview.tick()
 	_check(preview.view.visible, "reopening shows the retained preview")
 	_check(preview.vp.render_target_update_mode == SubViewport.UPDATE_ALWAYS, "reopening resumes rendering")
-	_check(living_world.lighting_calls == 2, "reopening restores map lighting again")
+	_check(living_world.lighting_calls == 3, "reopening restores map lighting again")
 	game._shell.state = {"found": false}
 	preview.tick()
 	_check(preview.vp.render_target_update_mode == SubViewport.UPDATE_DISABLED, "leaving the setup entirely stops rendering")

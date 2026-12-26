@@ -137,6 +137,7 @@ DENYLIST = {
     "mission_script_presentation_test.gd": "manual: mounted retail tutorials and GPU/rendered marker checks",
     "wotr_setup_dialog_test.gd": "manual: needs private RotWK/BFME2 assets and the built extension; checks retail setup dialog coverage and picks with a synthetic preview",
     "options_open_test.gd": "manual: needs a private BFME1 installation and/or private RotWK/BFME2 assets, the built GDExtension and audio setup; optional screenshots require a window/GPU",
+    "w3d_fade_test.gd": "manual: needs private RotWK/BFME2 assets and a rendered viewport for opacity and depth checks",
     "w3d_shader_reuse_test.gd": "manual: requires the isolated native test extension built by w3d_shader_reuse_test.py; no retail assets",
     "harlindon_creep_combat_test.gd": "manual: requires private retail assets and a live skirmish",
     "fortress_exit_test.gd": "manual: requires private retail assets and a live skirmish",
@@ -149,7 +150,7 @@ DENYLIST = {
     **dict.fromkeys(scripts("bfme1_hud bfme1_map_memory bfme1_plot bfme1_quit bfme1_castle_path bfme1_skirmish_ui bfme1_menu_backdrop bfme1"),
                     "manual: needs a private BFME1 installation"),
     **dict.fromkeys(scripts("""
-        audio_stress backlog3_focus bfme2camp1 buff_save buildperf cah_awards_display camp2 campsave1 floating_money_text
+        asset_pack_house_color audio_stress backlog3_focus bfme2camp1 buff_save buildperf cah_awards_display camp2 campsave1 floating_money_text
         apt_view3d_visibility hero_radius_cursor hudredraw hud_globe_visibility menustyle_native menustyle net_uber netlag1 occlude1 opts4 opts5
         macos_trackpad packed_model_texture particle_save pathperf1_render perf3_cull perfclient_views play3 player_house_color player_message_log
         pose_buffer pose_buffer_cull_query pose_buffer_query_trigger

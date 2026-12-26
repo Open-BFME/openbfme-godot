@@ -65,6 +65,15 @@ void SpellStores::install()
 	lightPointChain().install(this, m_lightPoints.get());
 }
 
+void SpellStores::install(std::uint64_t place)
+{
+	scienceChain().install(this, m_sciences.get(), place);
+	rankChain().install(this, m_ranks.get(), place);
+	specialPowerChain().install(this, m_specialPowers.get(), place);
+	oclChain().install(this, m_ocls.get(), place);
+	lightPointChain().install(this, m_lightPoints.get(), place);
+}
+
 void SpellStores::uninstall()
 {
 	scienceChain().remove(this);
