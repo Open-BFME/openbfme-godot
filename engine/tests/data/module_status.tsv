@@ -22,7 +22,7 @@ AnimatedParticleSysBoneClientUpdate	ClientUpdate	missing
 
 AnimationSoundClientBehavior	ClientBehavior	ported
 
-AnnounceBirthAndDeathBehavior	Behavior	missing
+AnnounceBirthAndDeathBehavior	Behavior	ported
 
 ArmorUpgrade	Behavior	ported
 
