@@ -136,8 +136,11 @@ private:
 	void chooseRally(View &v);
 	void runErrands(View &v);
 	void giveErrands(View &v);
+	void takeFlag(View &v);
 	void sendRaiders(View &v);
 	bool raid(View &v, const AIBattlefield::Own &who);
+	std::vector<const AIBattlefield::Own *> raidersAt(const View &v, ObjectID farm, const AIBattlefield::Own &who) const; ///< `who` and those near it who go for the same
+	long long raidPays(const View &v, const std::vector<const AIBattlefield::Own *> &who, const AIBattlefield::Target &farm, bool there) const; ///< resources; less than 0: it does not
 	bool stillRaids(View &v, const AIBattlefield::Own &who, const Order &errand);
 	void search(View &v);
 	void lookAtBase(View &v);

@@ -36,6 +36,8 @@ public:
 		Squads who;
 		int x = 0, y = 0;
 		bool march = true;   ///< they arrive together, in front of the place; false: from where each of them stands
+		int before = 700;    ///< world units: so far in front of it they are drawn up
+		int seconds = 0;     ///< only so much of the fight; 0: until it is over, or the model's horizon
 		int rumours = 1000;  ///< per mille of the enemies nobody has seen
 		bool ourHouses = false; ///< our armed buildings around the place help
 		int foesWithin = 0;  ///< only enemies this near to the place, 0: all, the farther the fewer

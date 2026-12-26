@@ -199,7 +199,7 @@ AIForecast::Result AIForecast::fight(const Question &q) const
 		for (Squad &s : own)
 		{
 			const int side = own.size() > 1 ? (int)(2LL * kFront * n / (long long)(own.size() - 1)) - kFront : 0;
-			const int back = std::min(way, kDeploy) + (s.isRanged ? 120 : 0);
+			const int back = std::min(way, q.before) + (s.isRanged ? 120 : 0);
 			turnTo(s, q.x + (int)((long long)(x0 - q.x) * back / way - (long long)(y0 - q.y) * side / way),
 				q.y + (int)((long long)(y0 - q.y) * back / way + (long long)(x0 - q.x) * side / way));
 			++n;
@@ -233,7 +233,8 @@ AIForecast::Result AIForecast::fight(const Question &q) const
 	AICombatModel::Engagement field = AICombatModel::prepare(m_logic, std::move(own), std::move(foes), x0, y0);
 	field.crowds = m_plan.crowd > 0;
 	AICombatModel::Aftermath after;
-	AICombatModel::estimate(field, m_plan.crowd > 0 ? 2 * kHorizon : kHorizon, &after);
+	const int horizon = m_plan.crowd > 0 ? 2 * kHorizon : kHorizon;
+	AICombatModel::estimate(field, q.seconds > 0 ? std::clamp(q.seconds * kFramesPerSecond / AICombatModel::kStepFrames, 1, horizon) : horizon, &after);
 	for (size_t i = 0; i < squads; ++i)
 	{
 		ownAfter += left(field.own[i], after.ownHp[i]);

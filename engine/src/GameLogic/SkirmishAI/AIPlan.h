@@ -79,10 +79,14 @@ struct AIPlan
 	int unknownWorth = 4000;     ///< resources: a start position nobody has looked at
 	int flagFuture = 4000;       ///< thousandths of a minute whose income a flag that pays is worth
 	int flagDares = 800;         ///< per mille of its own worth: the enemies and creeps near it that a squad on its way to such a flag risks
+	int grab = 0;                ///< 1: when the army is at the flag it went for, one of its squads takes it, whatever goes on at home; 0: only while no enemy is at a building of ours
 	int lairWorth = 300;         ///< resources
 	int lairGuards = 500;        ///< resources: who is taken to live in one
 	int creepWorth = 1000;       ///< per mille of killWorth: those who live there, against soldiers of the enemy
 	int raidShare = 350;         ///< per mille of the army that is out alone, a squad each, to burn farms
+	int raiders = 4;             ///< and no more squads than that
+	int raidParty = 1;           ///< squads that go for the same farm at most
+	int raidSum = 0;             ///< 1: a raid goes on while the farm is worth more than what the squads are taken to lose until it has fallen; 0: raidDares alone decides
 	int raidDares = 1600;        ///< per mille of its own worth: the enemies beside its way that such a squad risks. The farm is worth more than the squad
 	int guardReach = 600;        ///< an enemy this near to a building of ours is a threat to it
 	int guardLeft = 600;         ///< per mille of the squads sent to meet some of them that must be left of the fight; more go until it is so
