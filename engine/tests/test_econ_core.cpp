@@ -94,6 +94,18 @@ const char kObjects[] =
 	"    Percentage = -20%\n"
 	"  End\n"
 	"End\n"
+	"Object PooledSoldier\n"
+	"  KindOf = SELECTABLE INFANTRY\n"
+	"  CommandPoints = 6\n"
+	"  Behavior = AttributeModifierPoolUpdate ModuleTag_Pool\n"
+	"  End\n"
+	"End\n"
+	"Object PooledFortress\n"
+	"  KindOf = SELECTABLE STRUCTURE\n"
+	"  CommandPointBonus = 40\n"
+	"  Behavior = AttributeModifierPoolUpdate ModuleTag_Pool\n"
+	"  End\n"
+	"End\n"
 	"Object SoldierAlias\n"
 	"  KindOf = SELECTABLE INFANTRY\n"
 	"  EquivalentTo = Soldier\n"
@@ -316,6 +328,33 @@ TEST_CASE("command points: objects gain and lose them exactly once (RW 0x68E0C2 
 	half->setTeam(fx.teamOf("Alice"));
 	CHECK(alice->commandPoints().getUsage() == 0);
 	CHECK(bob->commandPoints().getUsage() == 6);
+}
+
+TEST_CASE("command points: an attribute modifier that is refused only takes out an object with a CommandPointBonus (RW 0x68F217: template + 0x62C)")
+{
+	Fx fx(kObjects);
+	Player *alice = fx.player("Alice");
+	Object *soldier = fx.make("PooledSoldier", fx.teamOf("Alice"));
+	Object *fortress = fx.make("PooledFortress", fx.teamOf("Alice"));
+	REQUIRE(alice->commandPoints().getUsage() == 6);
+	REQUIRE(alice->commandPoints().getBonus() == 40);
+	// no such list: the pool refuses it. The soldier's points stay used, however often it is tried (they fell by 6 each time, down to an army without a limit)
+	for (int i = 0; i < 3; ++i)
+	{
+		CHECK_FALSE(soldier->addAttributeModifier("NoSuchModifierList", -1));
+		CHECK(alice->commandPoints().getUsage() == 6);
+	}
+	soldier->removeAttributeModifier("NoSuchModifierList");
+	CHECK(alice->commandPoints().getUsage() == 6);
+	CHECK(alice->commandPoints().getBonus() == 40);
+	// the removal leaves a bonus object counted, a refused add does not (RW 0x68F23A jumps past the gain)
+	fortress->removeAttributeModifier("NoSuchModifierList");
+	CHECK(alice->commandPoints().getBonus() == 40);
+	CHECK_FALSE(fortress->addAttributeModifier("NoSuchModifierList", -1));
+	CHECK(alice->commandPoints().getBonus() == 0);
+	CHECK(alice->commandPoints().getUsage() == 6);
+	soldier->friend_onDie(DieModuleInterface::Event());
+	CHECK(alice->commandPoints().getUsage() == 0);
 }
 
 TEST_CASE("command points: canAfford is usage + cost <= limit, ARMY_OF_DEAD is always affordable, a free template needs no limit (RW 0x6A7F79)")
