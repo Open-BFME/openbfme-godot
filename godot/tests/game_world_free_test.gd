@@ -67,9 +67,11 @@ func _run() -> int:
 			world.advance(1.0 / 30.0)
 			await process_frame
 		_check(world.get_frame() > first, "logic thread %s: the game runs (frame %d to %d)" % [threaded, first, world.get_frame()]) # tolerance: how many of the 60 ran is the clock's business
-		for i in 3:
-			world.advance(1.0 / 30.0) # with the thread: frames it has not run yet
+		# several logic frames owed at once, and the node freed with no call in between that would wait for them (get_frame does): the thread is still at them
+		world.advance(1.0)
+		var timings: Dictionary = world.get_frame_timings()
 		world.free()
+		_check(timings.logic_thread == threaded and timings.logic_frames > 0, "logic thread %s: the last advance owed logic frames (%s)" % [threaded, timings.logic_frames]) # tolerance: how many is the clock's business
 		var found := reports.take()
 		_check(found.is_empty(), "logic thread %s: nothing plays on the effect player when it is freed with the world %s" % [threaded, found])
 	OS.remove_logger(reports)
