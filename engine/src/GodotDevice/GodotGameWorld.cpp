@@ -3,6 +3,7 @@
 
 #include "GodotDevice/GodotLoadProfile.h"
 #include "Common/ModEngineFeatures.h"
+#include "Common/IniLoadProgress.h"
 #include "GodotDevice/GodotGammaComposite.h"
 #include "Common/PathIO.h"
 #include <godot_cpp/classes/shader.hpp>
@@ -307,7 +308,7 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("get_end_game_state"), &GameWorld::get_end_game_state); // lane END-1
 	ClassDB::bind_method(D_METHOD("take_end_game_requests"), &GameWorld::take_end_game_requests);
 	ClassDB::bind_method(D_METHOD("set_asset_packs_used", "used"), &GameWorld::set_asset_packs_used); // lane SDK-1b
-	ClassDB::bind_method(D_METHOD("clear_game_data", "show_score_screen"), &GameWorld::clear_game_data);
+	ClassDB::bind_method(D_METHOD("clear_game_data", "show_score_screen", "restart_frame"), &GameWorld::clear_game_data, DEFVAL(Callable()));
 	ClassDB::bind_method(D_METHOD("get_quit_menu_context"), &GameWorld::get_quit_menu_context); // lane END-2
 	ClassDB::bind_method(D_METHOD("get_player_status_state"), &GameWorld::get_player_status_state); // lane HUD-5
 	ClassDB::bind_method(D_METHOD("self_destruct", "transfer"), &GameWorld::self_destruct);
@@ -358,6 +359,7 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("build2_damage", "id", "amount"), &GameWorld::build2_damage);
 	ClassDB::bind_method(D_METHOD("build2_repair", "dozers", "target"), &GameWorld::build2_repair);
 	ClassDB::bind_method(D_METHOD("get_stats"), &GameWorld::get_stats);
+	ClassDB::bind_method(D_METHOD("rules_reset_progress"), &GameWorld::rules_reset_progress);
 	ClassDB::bind_method(D_METHOD("get_frame_timings"), &GameWorld::get_frame_timings);
 	ClassDB::bind_method(D_METHOD("set_parallel_views", "enabled"), &GameWorld::set_parallel_views); // lane PERF-CLIENT: the A/B switch (tests)
 	ClassDB::bind_method(D_METHOD("get_logic_wait_sites"), &GameWorld::get_logic_wait_sites);
@@ -812,8 +814,24 @@ Dictionary GameWorld::setup(const Ref<RetailFileSystem> &fs)
 	return result;
 }
 
-void GameWorld::clear_scene()
+int GameWorld::rules_reset_progress() const
 {
+	return m_world ? m_world->resetProgress() : 100;
+}
+
+void GameWorld::clear_scene(const Callable &restartFrame)
+{
+	// A local restart or exit can repaint the shell between teardown phases. Keep all
+	// resource destruction on the main thread and never step the old simulation.
+	const bool restarting = restartFrame.is_valid();
+	double lastDraw = nowMs();
+	auto pump = [&]() {
+		if (restarting && nowMs() - lastDraw >= 33.0)
+		{
+			restartFrame.call();
+			lastDraw = nowMs();
+		}
+	};
 	m_endGame.reset(); // lane END-1: the end sequence of the game that goes
 	m_endGameRequests.clear();
 	m_endGameFrame = 0;
@@ -840,14 +858,29 @@ void GameWorld::clear_scene()
 	m_cahCameraOffsetValid = false;
 	m_placedSites.clear();
 	restoreClientPool(); // lane PERF-CLIENT: the client job pool has its full size again
-	m_game.reset(); // the objects (and through them the drawables) first
+	pump();
+	// The last world claim reloads the base rules if the map modified them.
+	if (restarting)
+	{
+		IniLoadProgress repaint(pump);
+		m_game.reset();
+	}
+	else
+	{
+		m_game.reset(); // the objects (and through them the drawables) first
+	}
+	pump();
 	m_blobSpecs.clear(); // lane BLOBSHADOW-1 (review): keyed by template, module and state addresses, which the next map's data may reuse
 	m_decalSpecs.clear(); // lane DRAWDECAL-1: the same keys
 	m_decalShadows.clear();
 	m_decalFades.clear();
 	m_clientRuntime.reset();
 	m_treeTopple.reset(); // lane SPELL-3
-	for (uint32_t id = 0; id < m_views.size(); ++id) remove_view(id);
+	for (uint32_t id = 0; id < m_views.size(); ++id)
+	{
+		remove_view(id);
+		if (id % 64 == 0) pump();
+	}
 	m_views.clear();
 	m_dynamicModels.clear();
 	m_staticModels.clear();
@@ -872,6 +905,7 @@ void GameWorld::clear_scene()
 		}
 		remove_child(c);
 		c->queue_free();
+		pump();
 	}
 }
 
@@ -911,7 +945,7 @@ static std::vector<TextureSwap> floorWeatherSwaps(const ModuleData *data, int we
 	return swaps;
 }
 
-void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops)
+void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops, const LoadWork &work)
 {
 	W3DInstancer *staticInst = memnew(W3DInstancer);
 	staticInst->set_shadow_receiving(true);
@@ -939,8 +973,10 @@ void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &
 	m_swayTypeCounts.fill(0);
 	m_treeEventsSeen = 0;
 	size_t instances = 0, missing = 0;
+	size_t processed = 0;
 	for (MapPlacedModel &p : m_clientRuntime->models())
 	{
+		if (work) work(processed++, m_clientRuntime->models().size());
 		if (p.missingModel)
 		{
 			++missing;
@@ -1298,9 +1334,34 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	LiveGame::Options lo = loIn;
 	lo.heroStatsProfile = m_heroStatsProfile;
 	lo.heroStatsMessage = [](const std::string &message) { UtilityFunctions::print(toGodot(message)); };
+	// Counts for later phases only exist after earlier ones finish. Reserve an estimated
+	// weight per phase, then advance by completed items. Keep retail milestones in the report.
+	// The local skirmish shell draws the actual camera and HUD before revealing them.
+	const bool warmView = !m_netStarted && !m_warBattle && optBool(options, "warm_match_view", false);
+	const bool weighted = progress.is_valid() && (bool)options.get("weighted_progress", false);
+	int lastPercent = -1;
+	auto present = [&](int percent, const char *stage, bool drawRequired = false) {
+		if (weighted && (percent > lastPercent || drawRequired))
+		{
+			lastPercent = percent;
+			progress.call(percent, String(stage));
+		}
+	};
 	if (progress.is_valid())
 	{
-		lo.progress = [&progress](int percent) { progress.call(percent); };
+		lo.progress = [progress, weighted, warmView, previous = -1](int percent) mutable {
+			if (!weighted)
+			{
+				progress.call(percent);
+				return;
+			}
+			const int value = percent * (warmView ? 13 : 20) / 95;
+			if (value > previous)
+			{
+				previous = value;
+				progress.call(value, String("Preparing match"));
+			}
+		};
 	}
 	m_netSession.reset(); // MP-1: the session points at the game
 	releaseLocalDrivers(); // lane MP-2: the recording / replay driver too
@@ -1384,7 +1445,13 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		}
 		// lane PERF-1 r2: every particle texture decoded during the load (280 retail textures, about 30-70 ms), not at its first use in a battle
 		const double tp = nowMs();
+		if (warmView && weighted)
+		{
+			present(14, "Loading effects");
+			profile.work = [&](size_t done, size_t total) { present(14 + int(4 * done / total), "Loading effects"); };
+		}
 		m_fxPlayer->preload_textures(0.0);
+		profile.work = {};
 		timings["fx_texture_preload_ms"] = timing::elapsedMs(tp);
 	}
 	auto emit = [&](int percent) {
@@ -1396,7 +1463,13 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	if (withTerrain)
 	{
 		// the client terrain of the map (heightmap, water, rivers, roads) under this node: retail's TerrainVisual load (RW progress 96)
-		emit(96);
+		if (warmView && weighted)
+		{
+			present(19, "Building terrain");
+			profile.work = [&](size_t done, size_t total) { present(19 + int(19 * done / total), "Building terrain"); };
+		}
+		else if (weighted) present(21, "Building terrain");
+		else emit(96);
 		t0 = nowMs();
 		Ref<MapTerrainBuilder> terrainBuilder;
 		terrainBuilder.instantiate();
@@ -1410,6 +1483,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 			terrainOptions["fog"] = true; // lane WEATHER-1: the map's hardware fog as retail draws it (the free camera's extra distance is w3d_fog_shift, PLAY-1); {"fog": false} turns it off
 		}
 		Node3D *terrain = terrainBuilder->build_map(m_fs, map_name, terrainOptions);
+		profile.work = {};
 		const Dictionary trep = terrainBuilder->get_report();
 		report["terrain_timings_ms"] = trep.get("timings_ms", Dictionary());
 		// the terrain builder's own report (the map viewer prints the same "texture not found: SkyEnv.tga": no such file in the archives, RENDER-1's): kept in the
@@ -1424,7 +1498,11 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		report["terrain"] = trep;
 		timings["terrain_ms"] = timing::elapsedMs(t0);
 	}
-	emit(97);
+	const int sceneryStart = warmView ? 39 : 35;
+	const int modelStart = warmView ? 48 : 55;
+	const int unitStart = warmView ? 70 : 90;
+	if (weighted) present(sceneryStart, "Placing scenery");
+	else emit(97);
 	loadWeather(map_name, report); // lane WEATHER-1
 
 	{
@@ -1448,7 +1526,9 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	}
 
 	t0 = nowMs();
-	build_static_layer(m_fs, report, errors, stops);
+	LoadWork scenery;
+	if (weighted) scenery = [&](size_t done, size_t total) { present(sceneryStart + int((modelStart - sceneryStart - 1) * done / total), "Placing scenery"); };
+	build_static_layer(m_fs, report, errors, stops, scenery);
 	W3DInstancer *dyn = memnew(W3DInstancer);
 	dyn->set_shadow_receiving(true);
 	dyn->set_name("LiveObjects");
@@ -1473,25 +1553,57 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	// lane PERF-4 (owner report 2026-11-10): build the local faction's unit / building / placement-flag / move-hint models now, while the
 	// loading screen covers the map; their meshes, textures and materials are then cached for the first spawn or first placement. Its own
 	// timing is outside static_layer_ms, so the load report's total does not count it twice.
-	prewarm_match_models(*dyn, timings);
+	LoadWork models;
+	if (weighted)
+	{
+		present(modelStart, "Loading models");
+		models = [&](size_t done, size_t total) { present(modelStart + int((unitStart - modelStart - 1) * done / total), "Loading models"); };
+	}
+	prewarm_match_models(*dyn, timings, models, warmView);
+	present(unitStart, "Preparing units");
+	if (warmView && weighted)
+	{
+		profile.work = [&](size_t done, size_t total) { present(unitStart + int(26 * done / total), "Preparing units"); };
+	}
+
 	t0 = nowMs();
 	refresh_shroud(true);
 	refresh_views(0.0);
+	profile.work = {};
 	dyn->update_now();
 	timings["live_layer_ms"] = timing::elapsedMs(t0);
-	const Dictionary warmed = warm_shaders(*dyn, [&]() {
-		if (progress.is_valid())
-		{
-			emit(97); // the loading screen draws a frame
-		}
-		else
-		{
-			RenderingServer::get_singleton()->force_draw(true, 0.0);
-		}
-	}, loadStartMs);
+	if (!warmView) present(94, "Preparing shaders");
+	Dictionary warmed;
+	if (warmView)
+	{
+		// The first covered draw uses the actual visible materials and vertex layouts.
+		// Preserve shader owners across restarts without building speculative dummy draws.
+		for (const auto &owner : dyn->shader_owners()) m_sessionShaders.insert(owner);
+		m_warmModels.clear();
+		warmed["ms"] = 0.0;
+		warmed["count"] = 0;
+		warmed["left"] = 0;
+		warmed["opening_view"] = true;
+	}
+	else
+	{
+		warmed = warm_shaders(*dyn, [&](size_t submitted, size_t total) {
+			if (progress.is_valid())
+			{
+				// Each shader batch must render, including batches at the same percentage.
+				if (weighted) present(94 + int(4 * submitted / total), "Preparing shaders", true);
+				else emit(97);
+			}
+			else
+			{
+				RenderingServer::get_singleton()->force_draw(true, 0.0);
+			}
+		}, loadStartMs);
+	}
 	report["shader_warmup"] = warmed;
 	timings["shader_warmup_ms"] = warmed["ms"];
-	emit(98);
+	if (weighted) present(99, "Starting match");
+	else emit(98);
 
 	// ---- the report ------------------------------------------------------------------------------------------------------
 	const LiveGame::Report r = m_game->report();
@@ -1736,7 +1848,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	report["resource_timings_ms"] = resources;
 	report["ok"] = errors.is_empty();
 	m_report = report;
-	emit(100);
+	if (!weighted) emit(100);
 	return report;
 }
 
@@ -2407,6 +2519,7 @@ void GameWorld::refresh_views(double deltaMs)
 			m_lastViewsSerial += m_views[id].valid ? 1 : 0;
 			refresh_view(id, dyn, presentedRaw, m_viewPose, animated);
 		}
+		if (deltaMs == 0.0) LoadProfile::completed(id, viewSlots - 1);
 	}
 	// Only the main thread creates and retires placement nodes. A cancelled
 	// order or a builder reaching the site ends the preview on this frame.
@@ -2510,12 +2623,12 @@ void GameWorld::advance(double delta)
 		m_lastMainCpuMs = m_mainCpuAtAdvance < 0.0 ? 0.0 : timing::spanMs(cpu, m_mainCpuAtAdvance);
 		m_mainCpuAtAdvance = cpu;
 	}
-	const auto worldContext = m_world ? m_world->enterContext() : nullptr; // this world's stores and audio validator while it runs (several worlds may live)
 	if (!m_game)
 	{
 		return;
 	}
-	prewarm_wave_tick(); // lane PERF-4: one spare-time model per wave; while paused it has no game frame to disturb
+	const auto worldContext = m_world ? m_world->enterContext() : nullptr;
+	prewarm_wave_tick(); // Only a settled local pause can run a speculative build.
 	if (m_paused)
 	{
 		// the simulation and the animations stand still; the streak ribbons still face the camera of this frame (the camera moves while paused)
@@ -7535,7 +7648,7 @@ Dictionary GameWorld::gameRecordBase(GameLogic &logic, const std::vector<int> &s
 	return r;
 }
 
-Dictionary GameWorld::clear_game_data(bool show_score_screen)
+Dictionary GameWorld::clear_game_data(bool show_score_screen, const Callable &restartFrame)
 {
 	const auto worldContext = m_world ? m_world->enterContext() : nullptr;
 	Dictionary out;
@@ -7623,18 +7736,18 @@ Dictionary GameWorld::clear_game_data(bool show_score_screen)
 		out["score_screen"] = sd;
 		out["record"] = gameRecordBase(logic, slotPlayers); // lane ONLINEHUB-1
 		out["state_hash"] = (int64_t)logic.computeStateHash();
-		// Only local Skirmish has independent setup data and a stable mount.
-		// Decide before net_finish releases any network session state.
-		if (m_scoreScreen.type == 2 && !m_netStarted && !m_netSession && !m_warBattle && !m_replayPlayback)
-		{
-			m_world->resetAfterGameInBackground();
-		}
 	}
 	m_recordLocalSlot = -1; // lane ONLINEHUB-1: a game's start message records that game only (a replay's start does not set it)
 	// the teardown: the network session (the local player leaves first), the audio side, the effects, the HUD's game objects and the live game (its worker
 	// joined in ~LiveGame)
 	net_finish();
-	clear_scene();
+	// A local restart and local results can both use detached presentation data.
+	// The shell pumps frames while the worker loads clean rules on the same mount.
+	const bool backgroundReset = restartFrame.is_valid() && (!show_score_screen || m_scoreScreen.type == 2)
+		&& !m_netStarted && !m_netSession && !m_warBattle && !m_replayPlayback;
+	if (show_score_screen && restartFrame.is_valid()) restartFrame.call();
+	if (backgroundReset) m_world->resetAfterGameInBackground();
+	clear_scene(backgroundReset ? Callable() : restartFrame);
 	m_start.reset();
 	if (m_warBattle)
 	{
