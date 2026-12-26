@@ -566,6 +566,10 @@ Dictionary GameWorld::warm_shaders(W3DInstancer &dyn, const std::function<void()
 		warmup.add(material, layout, ShaderWarmup::SINGLE, false);
 	}
 	dyn.warm_shaders(m_warmModels, warmup);
+	if (W3DInstancer *st = instancerOf(m_staticId))
+	{
+		st->warm_built_shaders(warmup);
+	}
 	m_warmModels.clear();
 	const double collected = timing::elapsedMs(t0);
 	report["collect_ms"] = collected;

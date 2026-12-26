@@ -200,9 +200,6 @@ void W3D_Ensure_Light_Globals()
 	rs->global_shader_parameter_add(StringName("w3d_fog_shift"), RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 0.0f);
 	// lane VISUAL-2: the fogged light fraction (RW 0x46DFD0: GameData FogAlpha / ClearAlpha), set by the map's game
 	rs->global_shader_parameter_add(StringName("w3d_fogged_frac"), RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 1.0f);
-	// the shroud over the map's client-only layer (W3D_Set_Object_Shroud), none until a game draws it
-	rs->global_shader_parameter_add(StringName("w3d_shroud_tex"), RenderingServer::GLOBAL_VAR_TYPE_SAMPLER2D, Variant());
-	rs->global_shader_parameter_add(StringName("w3d_shroud_rect"), RenderingServer::GLOBAL_VAR_TYPE_VEC4, Vector4());
 	// lane FEAT-BLDFX-1: the dynamic light pulses (TARGET RW 0x5DFAA3 / DONOR BFME2 0x4423C / 0x6DE3D), view-space position and range in w, colour in the _col vec4; all off
 	for (int i = 0; i < 4; ++i)
 	{
@@ -248,16 +245,6 @@ void W3D_Set_Fogged_Light_Frac(float frac)
 	if (RenderingServer *rs = RenderingServer::get_singleton())
 	{
 		rs->global_shader_parameter_set(StringName("w3d_fogged_frac"), frac);
-	}
-}
-
-void W3D_Set_Object_Shroud(const Ref<Texture2D> &texels, const Vector4 &rect)
-{
-	W3D_Ensure_Light_Globals();
-	if (RenderingServer *rs = RenderingServer::get_singleton())
-	{
-		rs->global_shader_parameter_set(StringName("w3d_shroud_tex"), texels);
-		rs->global_shader_parameter_set(StringName("w3d_shroud_rect"), rect);
 	}
 }
 

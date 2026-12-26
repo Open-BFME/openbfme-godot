@@ -91,8 +91,8 @@ struct W3DShaderKey
 	// Vegetation.fx (RW 0x4E6753, 0x4E699E, 0x4E9BD5; DONOR BFME2 Rva000E6D94AllocateBuffers.cpp): W3DTreeBuffer and W3DShrubBuffer shade both sides of
 	// foliage with abs(N.L) for the three directional lights, add no specular and ignore the VertexMaterial colours (vegetation.fxo vs_1_1 blobs 6 / 7)
 	bool Vegetation = false;
-	// The map's client-only layer (trees, shrubs, props) under the local player's shroud: the pixel's shroud texel (globals w3d_shroud_tex /
-	// w3d_shroud_rect, W3D_Set_Object_Shroud) times the fogged colour. Vegetation.fx multiplies colour and alpha itself (vegetation.fxo ps_2_0
+	// The map's client-only layer (trees, shrubs, props) under the local player's shroud: the pixel's shroud texel (w3d_shroud_tex /
+	// w3d_shroud_rect, W3DInstancer::set_object_shroud_texels) times the fogged colour. Vegetation.fx multiplies colour and alpha itself (vegetation.fxo ps_2_0
 	// `mul r0, r1, r0`, r1 = ShroudSampler); a prop gets the shroud material pass over its pixels (RW 0x4EE041). Set by W3DMaterialFactory::Set_Object_Shroud
 	bool ObjectShroud = false;
 

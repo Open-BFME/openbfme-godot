@@ -56,9 +56,10 @@ TEST_CASE("client layer shroud: foliage multiplies colour and alpha by the shrou
 	const std::string treeCode = Generate_W3D_Shader_Code(tree);
 	const std::string propCode = Generate_W3D_Shader_Code(prop);
 
-	// in the effect's order: the alpha before its test, the colour after the fog
+	// in the effect's order: the alpha before its test, the colour after the fog and saturated last; its shadow technique has no shroud
 	size_t at = 0;
-	for (const char *step : { "cur.a *= w3d_shroud.a;", "a < w3d_alpha_ref", "w3d_apply_fog(clamp(", "cur.rgb = clamp(cur.rgb, 0.0, 1.0) * w3d_shroud.r;",
+	for (const char *step : { "!IN_SHADOW_PASS", "cur.a *= w3d_shroud.a;", "cur.a < 95.5 / 255.0", "a < w3d_alpha_ref", "w3d_apply_fog(cur.rgb,",
+			 "cur.rgb = cur.rgb * w3d_shroud.r;",
 			 "ALBEDO = w3d_to_linear(clamp(cur.rgb" })
 	{
 		INFO(step);
@@ -69,6 +70,15 @@ TEST_CASE("client layer shroud: foliage multiplies colour and alpha by the shrou
 	CHECK(propCode.find("cur.a *= w3d_shroud.a;") == std::string::npos);
 	CHECK(propCode.find("cur.rgb = clamp(cur.rgb, 0.0, 1.0) * w3d_shroud.r;") != std::string::npos);
 	CHECK(propCode.find("if (w3d_shroud.a <= 0.0) { discard; }") != std::string::npos);
+
+	// a mesh without an alpha test of its own (PTree13) is still cut by the effect's
+	W3DShaderKey untested = tree;
+	untested.AlphaTest = false;
+	CHECK(Generate_W3D_Shader_Code(untested).find("if (w3d_shroud.a < 1.0 && cur.a < 95.5 / 255.0) { discard; }") != std::string::npos);
+
+	// two worlds have two shrouds: the texels belong to the material
+	CHECK(treeCode.find("global uniform sampler2D w3d_shroud_tex") == std::string::npos);
+	CHECK(treeCode.find("\nuniform sampler2D w3d_shroud_tex") != std::string::npos);
 
 	// the texel is read at the pixel's world point: no varying more (Intel's 29)
 	W3DShaderKey plain = tree;

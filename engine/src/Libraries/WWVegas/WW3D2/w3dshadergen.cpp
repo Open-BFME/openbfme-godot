@@ -261,8 +261,9 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	if (objectShroud)
 	{
 		// W3DShroud's texels (r: the level's nibble, a: the texel's alpha; ShroudTexel.h) over the SAGE rectangle xy .. xy + zw; z 0 = no shroud drawn
-		line("global uniform sampler2D w3d_shroud_tex : filter_linear, repeat_disable;");
-		line("global uniform vec4 w3d_shroud_rect;");
+		// uniforms of the material, not globals: each world has its own shroud
+		line("uniform sampler2D w3d_shroud_tex : filter_linear, repeat_disable, hint_default_white;");
+		line("uniform vec4 w3d_shroud_rect = vec4(0.0);");
 	}
 	if (!k.Skin && k.Camera == 0)
 	{
@@ -787,12 +788,17 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	{
 		// at the pixel's own ground point (Godot (x, y, z) = SAGE (x, z, -y)): the effects' per-vertex coordinate is linear in the world position
 		line("\tvec4 w3d_shroud = vec4(1.0);");
-		line("\tif (w3d_shroud_rect.z > 0.0) {");
+		line("\tif (w3d_shroud_rect.z > 0.0 && !IN_SHADOW_PASS) {"); // vegetation.fxo's _CreateShadowMap technique has no ShroudSampler
 		line("\t\tvec3 shroud_world = (INV_VIEW_MATRIX * vec4(v_vpos, 1.0)).xyz;");
 		line("\t\tw3d_shroud = textureLod(w3d_shroud_tex, (vec2(shroud_world.x, -shroud_world.z) - w3d_shroud_rect.xy) / w3d_shroud_rect.zw, 0.0);");
 		line("\t\tif (w3d_shroud.a <= 0.0) { discard; }"); // retail: alpha 0 fails the foliage's alpha test; a SHROUDED prop is not drawn (RW 0x4EE041)
+		if (k.Vegetation)
+		{
+			// the effect's output alpha, and its own alpha test (both Default techniques: GREATEREQUAL, reference 96) whatever the mesh's shader says
+			line("\t\tcur.a *= w3d_shroud.a;");
+			line("\t\tif (w3d_shroud.a < 1.0 && cur.a < 95.5 / 255.0) { discard; }");
+		}
 		line("\t}");
-		if (k.Vegetation) line("\tcur.a *= w3d_shroud.a;"); // before the alpha test, as the effect's output alpha
 	}
 	line("\tfloat a = cur.a;");
 	if (k.AlphaTest)
@@ -821,11 +827,14 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		// lane RENDER-4 (S-1651): the fog stage after the pixel shader (saturated output, D3D9), at the eye range of the fragment (the effects' vertex
 		// fog, RW normalmapped.fxo / simple.fxo: |eye - world position|, here per pixel)
 		// lane INGAMEBG-1: an instance of a scene without fog (the Apt View3D's own scene: SceneClass's FogEnabled false, RW 0x5424E0) skips it
-		line("	cur.rgb = v_instance.x > 1.5 ? clamp(cur.rgb, 0.0, 1.0) : w3d_apply_fog(clamp(cur.rgb, 0.0, 1.0), length(v_vpos));");
+		// vegetation.fxo has its fog in the pixel shader: nothing saturates before the shroud's multiplication
+		const std::string fogged = objectShroud && k.Vegetation ? "cur.rgb" : "clamp(cur.rgb, 0.0, 1.0)";
+		line("	cur.rgb = v_instance.x > 1.5 ? clamp(cur.rgb, 0.0, 1.0) : w3d_apply_fog(" + fogged + ", length(v_vpos));");
 	}
 	if (objectShroud)
 	{
-		line("\tcur.rgb = clamp(cur.rgb, 0.0, 1.0) * w3d_shroud.r;"); // after the fog: both the effect and the material pass
+		// after the fog: the effect multiplies its own output, the material pass what the frame buffer holds
+		line(k.Vegetation ? "\tcur.rgb = cur.rgb * w3d_shroud.r;" : "\tcur.rgb = clamp(cur.rgb, 0.0, 1.0) * w3d_shroud.r;");
 	}
 	// the D3D9 frame buffer saturates; the gamma space result is handed to Godot as linear (sRGB-encoded again on output)
 	// RENDER-3 (S-831): a blended surface draws in the transparent pass, which composites in retail's gamma space (GodotGammaComposite.h): it

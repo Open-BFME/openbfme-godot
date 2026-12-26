@@ -1106,13 +1106,17 @@ func _shroud_texels(fs: RefCounted, skirm: Dictionary) -> void:
 		break
 	var tex: Texture2D = mat.get_shader_parameter("shroud_tex") if mat != null else null
 	var img: Image = tex.get_image() if tex != null else null
-	_check(img != null and img.get_format() == Image.FORMAT_L8, "the terrain material has the shroud texture (L8)")
+	_check(img != null and img.get_format() == Image.FORMAT_LA8, "the terrain material has the shroud texture (LA8: the red and the alpha nibble)")
 	if img == null:
 		world.queue_free()
 		return
 	var seen := {}
-	for b in img.get_data():
-		seen[b] = true
+	var texels := img.get_data()
+	var alpha_ok := true
+	for i in range(0, texels.size(), 2):
+		seen[texels[i]] = true
+		alpha_ok = alpha_ok and texels[i + 1] == (0 if texels[i] == 0 else 255) # RW 0x47266B: levels 0, 127 and 255
+	_check(alpha_ok, "a texel's alpha is 0 in the shroud and full in the fog and in the clear")
 	var off_grid := []
 	for b in seen:
 		if b % 17 != 0:

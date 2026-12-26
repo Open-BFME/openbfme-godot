@@ -862,7 +862,6 @@ void GameWorld::clear_scene()
 	m_streaks.clear();
 	m_streakNode = nullptr; // freed with the other children below
 	m_streakMesh.unref();
-	W3D_Set_Object_Shroud(Ref<Texture2D>(), Vector4()); // the next scene's client-only layer has no shroud until its game draws one
 	m_streakDiag.beginScene(); // the failed keys and their messages together: the next load asks and reports again (review r2)
 	for (int64_t i = get_child_count() - 1; i >= 0; --i)
 	{
@@ -6665,9 +6664,15 @@ void GameWorld::refresh_shroud(bool force, double dtMs)
 	// RW 0x47266B: the texel is the level packed into an A4R4G4B4 pixel (ShroudTexel.h), so the byte is the red nibble times 17 (the border and every cell)
 	const ShroudTexel::Colour texelColour{ vs.shroudRed, vs.shroudGreen, vs.shroudBlue };
 	// and the alpha nibble beside it, which only the client-only layer reads (W3DShaderKey::ObjectShroud)
-	const auto putTexel = [&texelColour](uint8_t *to, uint8_t level) {
-		to[0] = ShroudTexel::redByte(level, texelColour);
-		to[1] = ShroudTexel::alphaByte(level, texelColour);
+	uint8_t texels[256][2];
+	for (int level = 0; level < 256; ++level)
+	{
+		texels[level][0] = ShroudTexel::redByte((uint8_t)level, texelColour);
+		texels[level][1] = ShroudTexel::alphaByte((uint8_t)level, texelColour);
+	}
+	const auto putTexel = [&texels](uint8_t *to, uint8_t level) {
+		to[0] = texels[level][0];
+		to[1] = texels[level][1];
 	};
 	PackedByteArray bytes;
 	bytes.resize((int64_t)tw * th * 2);
@@ -6696,15 +6701,19 @@ void GameWorld::refresh_shroud(bool force, double dtMs)
 	{
 		m_shroudTexture->update(img);
 	}
+	// lane ZOOM-1: texel 0 is the border, one cell before the grid's origin
+	const Vector2 origin(SimMath::subf32(sm.originX, sm.cellSize), SimMath::subf32(sm.originY, sm.cellSize));
+	const Vector2 extent(SimMath::mulf32(sm.cellSize, (float)tw), SimMath::mulf32(sm.cellSize, (float)th)); // the audited file's float rule (client values)
+	if (W3DInstancer *st = instancerOf(m_staticId)) // also without a terrain of this world's own (load_map's `terrain` option)
+	{
+		st->set_object_shroud_texels(m_shroudTexture, m_shroudDrawn ? Vector4(origin.x, origin.y, extent.x, extent.y) : Vector4());
+	}
 	Node *terrain = get_node_or_null(NodePath("Terrain"));
 	if (!terrain)
 	{
 		return;
 	}
 	// (lane ZOOM-1: "Terrain" is the map's root: the standing water, the rivers and the roads under it take the same parameters; their shaders use them)
-	// lane ZOOM-1: texel 0 is the border, one cell before the grid's origin
-	const Vector2 origin(SimMath::subf32(sm.originX, sm.cellSize), SimMath::subf32(sm.originY, sm.cellSize));
-	const Vector2 extent(SimMath::mulf32(sm.cellSize, (float)tw), SimMath::mulf32(sm.cellSize, (float)th)); // the audited file's float rule (client values)
 	// the colour is inside the texel's red channel (RW 0x47266B; the terrain effect reads only .r), so the shaders' multiplier stays white
 	const Color color(1.0f, 1.0f, 1.0f);
 	// lane VISUAL-2: the fogged light fraction, RW 0x46DFD0 / 0x46F533: (float) GlobalData + 0xBE9 (FogAlpha) / (float) + 0xBE8 (ClearAlpha); a ClearAlpha of 0
@@ -6724,7 +6733,6 @@ void GameWorld::refresh_shroud(bool force, double dtMs)
 	m_shroudParamExtent = extent;
 	m_shroudParamColor = color;
 	m_shroudParamEnabled = m_shroudDrawn;
-	W3D_Set_Object_Shroud(m_shroudTexture, m_shroudDrawn ? Vector4(origin.x, origin.y, extent.x, extent.y) : Vector4());
 	std::vector<Node *> stack{ terrain };
 	while (!stack.empty())
 	{
