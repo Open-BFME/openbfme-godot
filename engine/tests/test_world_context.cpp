@@ -86,6 +86,45 @@ TEST_CASE("GlobalOwnerChain: owners unlink wherever they sit; the slot only ever
 	CHECK(slot == &b);
 }
 
+TEST_CASE("GlobalOwnerChain: an owner goes back to its place, whatever became of the others")
+{
+	int base = 0, a = 1, b = 2, c = 3, d = 4;
+	int *slot = &base;
+	GlobalOwnerChain<int *> chain(slot);
+	chain.install(&a, &a, 1);
+	chain.install(&b, &b, 2);
+	chain.install(&c, &c, 3);
+	CHECK(slot == &c);
+	CHECK(chain.placeOf(&b) == 2);
+	CHECK(chain.placeOf(&d) == 0); // not registered
+	chain.install(&a, &a, 4); // selected for a while
+	CHECK(slot == &a);
+	chain.remove(&c);
+	chain.install(&a, &a, 1);
+	CHECK(slot == &b);
+	chain.install(&c, &c, 3); // removed and registered again: above B, below an owner registered since
+	CHECK(slot == &c);
+	chain.remove(&c);
+	chain.install(&d, &d, 5);
+	chain.install(&c, &c, 3);
+	CHECK(slot == &d);
+	chain.remove(&d);
+	CHECK(slot == &c);
+	chain.install(&d, &d); // without a place: the current one, as high as the one below it
+	CHECK(slot == &d);
+	CHECK(chain.placeOf(&d) == 3);
+	chain.select(&a); // selecting takes the place of the current one, above it
+	CHECK(slot == &a);
+	CHECK(chain.placeOf(&a) == 3);
+	chain.install(&b, &b, 2);
+	CHECK(slot == &a);
+	for (const int *owner : { &a, &b, &c, &d })
+	{
+		chain.remove(owner);
+	}
+	CHECK(slot == &base);
+}
+
 TEST_CASE("RetailObjectWorld: worlds A, B, C loaded and destroyed as A, C, B never leave a dead owner's callback or store selected")
 {
 	LocomotorStore *const locoBefore = TheLocomotorStore;
