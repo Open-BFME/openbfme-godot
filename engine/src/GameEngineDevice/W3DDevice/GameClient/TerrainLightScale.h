@@ -70,6 +70,22 @@ struct Scales
 // would index its table out of bounds).
 int terrainRenderingMode(const Lod &lod, std::string *error);
 
+// What the terrain.fx technique of a rendering mode draws besides the base texture and the baked vertex light. TARGET (terrain.fxo in the retail
+// Shaders.big, its three techniques read with tools/render/fxo_effect.py):
+//   * "Default" (2, one ps_2_0 pass): the normal atlas with its specular, the clouds and the macro texture.
+//   * "Default_M" (1, two passes): every ps_1_1 element is base * (v0 + 0.5 * LightningColor), so no normal map and no specular; CloudSampler *
+//     MacroSampler * ShroudSampler come in the same pixel shader or in the second pass.
+//   * "Default_L" (0, one pass): the ten ps_1_1 elements are base * v0 * TaintMaskSampler. No normal map, no clouds, no macro texture; the lightning
+//     stays (its vs_1_1 adds 0.5 * LightningColor to the vertex colour).
+// All three select their element by min(RenderingMode, 4), so the roads (RenderingMode 2) have one in each technique.
+struct TechniqueInputs
+{
+	bool normalMap = true;
+	bool cloudAndMacro = true;
+};
+TechniqueInputs techniqueInputs(int terrainMode);
+const char *techniqueName(int terrainMode); // "Default", "Default_M", "Default_L"
+
 // The scale as the map stores it: its three floats for chunk version >= 8, else 1.0 (RW 0x4ACA92 / 0x4ACAD1).
 void rawScale(const GlobalLightingData &lighting, float out[3]);
 

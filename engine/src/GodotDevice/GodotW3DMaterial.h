@@ -152,8 +152,8 @@ public:
 
 	// The static level's ShaderMaterialReplacement (gamelod.ini; RW 0xDD1E50, RW 0x516A30): on, every classic surface W3D_Fx_Conversion_Refusal accepts is
 	// lit as retail's DefaultW3D.fx replacement (W3DShaderKey::ConvertedFx); off, none is (the fixed-function stage ops). One setting for every factory,
-	// as retail's. Default on: the level the port draws (GameLODManager::kDetectedLevel, UltraHigh). INFERENCE / stop S-6021: the Options screen's
-	// ShaderLOD does not reach it yet.
+	// as retail's. Default on: the level the port draws (GameLODManager::kDetectedLevel, UltraHigh). GameWorld sets it from the
+	// Options menu's ShaderLOD when it loads a game (GameWorld::set_detail_tiers); it applies to the materials built afterwards.
 	static void Set_Shader_Material_Replacement(bool on);
 	static bool Get_Shader_Material_Replacement();
 
