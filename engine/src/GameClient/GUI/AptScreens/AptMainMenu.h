@@ -106,6 +106,7 @@ public:
 private:
 	void registerAll();
 	void showSkirmish();
+	void openSkirmishScreen(); // RW 0x9282E3, behind Skirmish and War of the Ring
 	void request(ShellAction action, const std::string &argument);
 
 	void update();
