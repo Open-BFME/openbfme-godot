@@ -35,6 +35,9 @@
 #include "Common/GameEdition.h"
 
 #include <chrono>
+#include <atomic>
+#include <thread>
+#include <system_error>
 #include <stdexcept>
 
 namespace
@@ -159,12 +162,12 @@ RetailObjectWorld::State::State(ArchiveFileSystem &fs)
 
 const AudioIniState &RetailObjectWorld::audio() const
 {
-	return *m_s->m_audio;
+	return *state()->m_audio;
 }
 
 bool RetailObjectWorld::audioEventExists(const std::string &name) const
 {
-	return !name.empty() && m_s->m_audio->infos.contains(name);
+	return !name.empty() && state()->m_audio->infos.contains(name);
 }
 
 namespace
@@ -243,35 +246,48 @@ GlobalOwnerChain<EvaIndex> &evaChain()
 	static thread_local ThreadOwnerChain<EvaIndex> chain(TheContainParseHooks().evaEventIndex);
 	return chain.get();
 }
+// The place of a world that is selected now on this thread: above all the others, whose places are lower. Never 0, the place of a world that is not registered
+std::uint64_t nextPlace()
+{
+	static thread_local std::uint64_t place = 0;
+	return ++place;
+}
 } // namespace
 
 void RetailObjectWorld::registerContext()
 {
-	locomotorChain().install(this, &m_s->m_locomotors); // the Locomotor block has a real parser (HORDE-1) that needs the store
-	commandChain().install(this, &m_s->m_commands);     // PROD-1: CommandButton / CommandSet
-	schemeChain().install(this, &m_s->m_schemes);       // LOCAL-12: ControlBarScheme
-	upgradeChain().install(this, &m_s->m_upgrades);     // UPGRADE-1: the Upgrade block and every upgrade mask field of the object modules
-	experienceChain().install(this, &m_s->m_experienceLevels);      // XP-1
-	attributeModifierChain().install(this, &m_s->m_attributeModifiers); // XP-1
-	stanceChain().install(this, &m_s->m_stances);                       // INTEG-1
-	emotionChain().install(this, &m_s->m_emotions);                     // MODULES-2
-	linearCampaignChain().install(this, &m_s->m_linearCampaigns);       // CAMP-1
-	createAHeroChain().install(this, &m_s->m_createAHero);              // HERO-2
-	fxListChain().install(this, m_s->m_recorder.fxLists.get());         // XP-1: the FXList blocks fill this world's store; LevelUpFx / ModifierList FX validate against it
+	registerContext(nextPlace());
+}
+
+void RetailObjectWorld::registerContext(std::uint64_t place)
+{
+	if (!m_s) finishReset();
+	locomotorChain().install(this, &m_s->m_locomotors, place); // the Locomotor block has a real parser (HORDE-1) that needs the store
+	commandChain().install(this, &m_s->m_commands, place);     // PROD-1: CommandButton / CommandSet
+	schemeChain().install(this, &m_s->m_schemes, place);       // LOCAL-12: ControlBarScheme
+	upgradeChain().install(this, &m_s->m_upgrades, place);     // UPGRADE-1: the Upgrade block and every upgrade mask field of the object modules
+	experienceChain().install(this, &m_s->m_experienceLevels, place);      // XP-1
+	attributeModifierChain().install(this, &m_s->m_attributeModifiers, place); // XP-1
+	stanceChain().install(this, &m_s->m_stances, place);                       // INTEG-1
+	emotionChain().install(this, &m_s->m_emotions, place);                     // MODULES-2
+	linearCampaignChain().install(this, &m_s->m_linearCampaigns, place);       // CAMP-1
+	createAHeroChain().install(this, &m_s->m_createAHero, place);              // HERO-2
+	fxListChain().install(this, m_s->m_recorder.fxLists.get(), place);         // XP-1: the FXList blocks fill this world's store; LevelUpFx / ModifierList FX validate against it
 	// AUDIO-1: object parsing (OpenContain / HordeContain sound fields) asks whether an audio event exists. No AudioManager exists at INI time,
 	// so the predicate is AudioApi::isValidEvent's own (a non-empty name present in the parsed event table), applied to THIS world's table.
-	audioChain().install(this, [this](const std::string &name) { return !name.empty() && m_s->m_audio->infos.contains(name); });
+	audioChain().install(this, [this](const std::string &name) { return !name.empty() && m_s->m_audio->infos.contains(name); }, place);
 	// #642: the Eva names of object modules (EvaAnnounceClientCreate RW 0x5DE588 -> 0x5DE0D8, S-083): this world's TheEva table, as the upgrades' names
-	evaChain().install(this, [this](const std::string &name) { return m_s->m_audio->eva.findIndex(name, false); });
-	m_s->m_weaponStores.install(); // WEAPON-1
-	m_s->m_spellStores->install(); // SPELL-1
+	evaChain().install(this, [this](const std::string &name) { return m_s->m_audio->eva.findIndex(name, false); }, place);
+	m_s->m_weaponStores.install(place); // WEAPON-1
+	m_s->m_spellStores->install(place); // SPELL-1
 	// GARRISON-2: TransportContain's GrabWeapon / ThrowOutPassengersLandingWarhead resolve through TheWeaponStore (RW 0x73AE79 -> 0x6CC5DF: an unknown name is a
-	// null pointer, no error); the store is the one install() just made current
-	weaponTemplateChain().install(this, [](const std::string &name) { return TheWeaponStore && TheWeaponStore->findWeaponTemplate(name) != nullptr; });
+	// null pointer, no error); the store is the current one, this world's while it is selected
+	weaponTemplateChain().install(this, [](const std::string &name) { return TheWeaponStore && TheWeaponStore->findWeaponTemplate(name) != nullptr; }, place);
 }
 
 void RetailObjectWorld::unregisterContext()
 {
+	if (!m_s) return; // already detached for a background reset
 	locomotorChain().remove(this);
 	commandChain().remove(this);
 	schemeChain().remove(this);
@@ -301,21 +317,52 @@ const RetailObjectWorld *RetailObjectWorld::currentContext()
 	return static_cast<const RetailObjectWorld *>(audioChain().current());
 }
 
+// MAPRESET-1 (S-3808, test_mapreset1_retail.cpp): retail keeps player and
+// skirmish AI overrides across maps (empty resets at RW 0x63F3BF). OpenBFME
+// intentionally starts every game with fresh rules. Move that same reload
+// off the score screen's thread and join before live access to the stores.
+// No Godot or live-game objects cross this boundary. The owner unregisters
+// the old stores before handing them off. Synchronize publication with join.
+struct RetailObjectWorld::PendingReset
+{
+	std::unique_ptr<State> stores;
+	std::atomic<bool> stopping{ false };
+	// The world's place among the loaded ones (GlobalOwnerChain.h). It has no stores to register until the reset is done, so the next world stands in for it;
+	// then it is registered at this place again. OpenBFME's own (S-3808): RotWK has one set of these stores and does not load it again after a game
+	// (GameLogic::reset drops TheGlobalData's overrides alone, RW 0x62D3F7)
+	std::uint64_t place = 0;
+	std::string error; ///< why the worker left no stores; read after the join
+	std::thread worker;
+	~PendingReset()
+	{
+		stopping = true;
+		if (worker.joinable()) worker.join();
+	}
+};
+
+std::uint64_t RetailObjectWorld::contextPlace() const
+{
+	return m_reset ? m_reset->place : audioChain().placeOf(this);
+}
+
+void RetailObjectWorld::setContextPlace(std::uint64_t place)
+{
+	if (m_reset) m_reset->place = place; // no stores to register now: finishReset does it
+	else if (place) registerContext(place);
+	else unregisterContext();
+}
+
 RetailObjectWorld::ContextScope::ContextScope(RetailObjectWorld &world)
-	: m_world(world), m_wasRegistered(audioChain().contains(&world)), m_previous(audioChain().current())
+	: m_world(world), m_place(world.contextPlace())
 {
 	m_world.registerContext();
 }
 
 RetailObjectWorld::ContextScope::~ContextScope()
 {
-	if (m_previous && m_previous != &m_world && audioChain().contains(m_previous))
+	if (m_world.contextPlace()) // a world whose reload failed inside the scope is on no chain and stays off them
 	{
-		const_cast<RetailObjectWorld *>(static_cast<const RetailObjectWorld *>(m_previous))->registerContext();
-	}
-	else if (!m_wasRegistered)
-	{
-		m_world.unregisterContext();
+		m_world.setContextPlace(m_place);
 	}
 }
 
@@ -360,7 +407,69 @@ void RetailObjectWorld::refreshSetup()
 
 RetailObjectWorld::~RetailObjectWorld()
 {
+	m_reset.reset(); // join before any references to the mount can expire
 	unregisterContext();
+}
+
+void RetailObjectWorld::startReset()
+{
+	const std::uint64_t before = contextPlace();
+	m_reset = std::make_unique<PendingReset>();
+	m_reset->place = before;
+	unregisterContext();
+	m_reset->stores = std::move(m_s);
+	try
+	{
+		m_reset->worker = std::thread([job = m_reset.get(), fs = &m_fs]() {
+			// Keep the one-state memory bound. The new world's parsing context
+			// is thread-local and its stores are never exposed mid-load.
+			job->stores.reset();
+			if (job->stopping) return;
+			try
+			{
+				RetailObjectWorld fresh(*fs);
+				if (!fresh.load(&job->error)) return;
+				fresh.unregisterContext();
+				job->stores = std::move(fresh.m_s);
+			}
+			catch (const std::exception &e)
+			{
+				job->error = e.what();
+			}
+		});
+	}
+	catch (const std::system_error &)
+	{
+		m_s = std::move(m_reset->stores);
+		m_reset.reset();
+		setContextPlace(before);
+		reloadState();
+	}
+}
+
+RetailObjectWorld::State *RetailObjectWorld::finishReset()
+{
+	m_reset->worker.join();
+	const std::uint64_t before = m_reset->place;
+	m_s = std::move(m_reset->stores);
+	const std::string error = m_reset->error;
+	m_reset.reset();
+	if (!m_s)
+	{
+		// The owner loads again, with its own error handling. The first failure is kept for takeBackgroundResetError.
+		m_resetError = error.empty() ? "no reason given" : error;
+		reloadState();
+	}
+	else
+	{
+		// The FX player holds the original world's service address across
+		// matches. Replace the worker's temporary parser before first use.
+		installFxParseServices();
+		refreshSetup();
+		m_dirty = false;
+	}
+	setContextPlace(before);
+	return m_s.get();
 }
 
 namespace
@@ -370,6 +479,7 @@ const char *const kGameLive = "RetailObjectWorld: a game of this world is still 
 
 void RetailObjectWorld::reload()
 {
+	if (m_reset) finishReset();
 	if (!m_loaded)
 	{
 		throw std::logic_error("RetailObjectWorld::reload: the world is not loaded");
@@ -383,8 +493,7 @@ void RetailObjectWorld::reload()
 
 void RetailObjectWorld::reloadState()
 {
-	const void *previous = audioChain().current();
-	const bool registered = audioChain().contains(this);
+	const std::uint64_t before = contextPlace();
 	unregisterContext();
 	m_s.reset(); // every store the INI load made goes (the old one first: no two states in memory)
 	m_s = std::make_unique<State>(m_fs);
@@ -394,19 +503,17 @@ void RetailObjectWorld::reloadState()
 	{
 		throw std::runtime_error("RetailObjectWorld::reload: " + error);
 	}
-	if (!registered)
-	{
-		unregisterContext();
-	}
-	else if (previous && previous != this && audioChain().contains(previous))
-	{
-		const_cast<RetailObjectWorld *>(static_cast<const RetailObjectWorld *>(previous))->registerContext(); // the order of the chains as before
-	}
+	setContextPlace(before); // the order of the chains as before
 	m_dirty = false;
 }
 
 bool RetailObjectWorld::beginGame(std::string *error)
 {
+	if (m_retired)
+	{
+		if (error) *error = "RetailObjectWorld: the world is shutting down";
+		return false;
+	}
 	if (m_gameLive)
 	{
 		if (error)
@@ -415,6 +522,7 @@ bool RetailObjectWorld::beginGame(std::string *error)
 		}
 		return false;
 	}
+	if (m_reset) finishReset();
 	m_gameLive = true;
 	m_gameMapApplied = false;
 	return true;
@@ -429,9 +537,12 @@ void RetailObjectWorld::endGame()
 	m_gameLive = false;
 	m_gameMapApplied = false;
 	m_s->m_commands.clearControlBarOverrides(); // the scripts' control bar overrides end with their game (GameLogic::reset RW 0x62D258), whichever world is selected
-	if (m_dirty)
+	const bool background = m_deferReset;
+	m_deferReset = false;
+	if (m_dirty && !m_retired)
 	{
-		reloadState(); // the next game, and its setup, start from a freshly loaded world
+		if (background) startReset();
+		else reloadState();
 	}
 }
 
@@ -614,13 +725,14 @@ bool RetailObjectWorld::load(std::string *error)
 std::vector<AerialPathfinder::NoFlyZone> RetailObjectWorld::takeNoFlyZones()
 {
 	std::vector<AerialPathfinder::NoFlyZone> zones;
-	zones.swap(m_s->m_noFlyZones);
+	zones.swap(state()->m_noFlyZones);
 	return zones;
 }
 
 RetailObjectWorld::MapIniResult RetailObjectWorld::applyMapIni(const std::string &mapDir, const std::vector<TriggerArea> *mapTriggers)
 {
 	MapIniResult result;
+	if (m_reset) finishReset();
 	if (!m_loaded)
 	{
 		throw std::logic_error("RetailObjectWorld::applyMapIni: the world is not loaded");
@@ -682,12 +794,12 @@ RetailObjectWorld::MapIniResult RetailObjectWorld::applyMapIni(const std::string
 
 std::vector<std::string> RetailObjectWorld::acceptanceStops() const
 {
-	std::vector<std::string> out = m_s->m_things->acceptanceStops();
-	for (const std::string &line : m_s->m_livingWorld->acceptanceStops())
+	std::vector<std::string> out = state()->m_things->acceptanceStops();
+	for (const std::string &line : state()->m_livingWorld->acceptanceStops())
 	{
 		out.push_back(line);
 	}
-	for (const std::string &u : m_s->m_playerTemplates->unverified())
+	for (const std::string &u : state()->m_playerTemplates->unverified())
 	{
 		out.push_back(u);
 	}
@@ -768,7 +880,7 @@ std::vector<std::string> RetailObjectWorld::acceptanceStops() const
 				  "Minas Tirith places the starting units at those maps' offsets and two peers whose sessions played different maps start with "
 				  "different data. A retail session that played such a map before differs from this engine's game; not compared with retail");
 	out.push_back("[S-116] map.ini / solo.ini: only the Object / ChildObject / ObjectReskin / CommandButton / CommandSet / ExperienceLevel / ModifierList blocks are applied (load type 2); every other block is consumed by a recording stub");
-	for (const std::string &l : m_s->m_experienceLevels.stopLines()) // XP-1
+	for (const std::string &l : state()->m_experienceLevels.stopLines()) // XP-1
 	{
 		out.push_back(l);
 	}
@@ -777,8 +889,8 @@ std::vector<std::string> RetailObjectWorld::acceptanceStops() const
 
 std::vector<std::string> RetailObjectWorld::loadNotes() const
 {
-	std::vector<std::string> out = m_s->m_upgrades.unknownSubUpgrades();
-	const std::vector<std::string> &bases = m_s->m_skirmishAI->missingLayouts();
+	std::vector<std::string> out = state()->m_upgrades.unknownSubUpgrades();
+	const std::vector<std::string> &bases = state()->m_skirmishAI->missingLayouts();
 	out.insert(out.end(), bases.begin(), bases.end());
 	return out;
 }

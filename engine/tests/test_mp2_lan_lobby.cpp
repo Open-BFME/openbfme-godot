@@ -158,12 +158,16 @@ TEST_CASE("shellfb1: the LAN browser is not a host and retains preview controls 
 	CHECK(hostMode() == "1");
 	REQUIRE(screen->mapListWindow());
 	CHECK_FALSE(screen->mapListWindow()->winIsHidden());
+	CHECK(*fx.wm->aptText("APT:CurrentMapName") != "");
 	REQUIRE(fx.wm->invokeCallback("AptLanLobby::OnCancelBttn", ""));
 	REQUIRE(run(1));
 	CHECK(hostMode() == "0");
 	REQUIRE(screen->mapListWindow());
 	CHECK(screen->mapListWindow()->winIsHidden());
 	CHECK(screen->mapInfoWindow() != nullptr);
+	// issue #762: the map of the game made before is not left in the lobby
+	REQUIRE(fx.wm->aptText("APT:CurrentMapName"));
+	CHECK(*fx.wm->aptText("APT:CurrentMapName") == "");
 }
 
 TEST_CASE("mp2 retail: LanLobby.apt hosts and joins a LAN game: the list, Join, a player's own options through the host, chat, Kick and rejoin, Accept, "
@@ -208,11 +212,84 @@ TEST_CASE("mp2 retail: LanLobby.apt hosts and joins a LAN game: the list, Join, 
 	};
 	// the movies are ready: StartLobby, state 1 (the game list)
 	REQUIRE(run([&] { return hs->state() == 1 && js->state() == 1; }));
+	// issue #762: the lobby has its Chat tab (RW 0x845AE2 query 3) with the players in it, and no game selected shows no map
+	std::string showChat;
+	CHECK(join.wm->getExtern("AptMpGameRules::ShowChat", showChat) == AptExternResult::Value);
+	CHECK(showChat == "1");
+	auto shownMap = [&] {
+		const std::string *t = join.wm->aptText("APT:CurrentMapName");
+		return t ? *t : std::string("(not set)");
+	};
+	REQUIRE(js->mapInfoWindow());
+	CHECK(shownMap() == "");
+	CHECK(GadgetListBoxGetNumEntries(js->mapInfoWindow()) == 0);
+	// the movie opens on that tab by itself, as in retail
+	REQUIRE(run([&] { return js->chatEntryWindow() && js->chatPlayersWindow() && hs->chatListWindow(); }));
+	CHECK_FALSE(js->chatEntryWindow()->winIsHidden());
+	REQUIRE(run([&] { return GadgetListBoxGetNumEntries(js->chatPlayersWindow()) == 2; }));
+	// a new name is in this player's own list at once: nothing comes back from the network for it
+	auto listed = [&](const std::u16string &name) {
+		for (int i = 0; i < GadgetListBoxGetNumEntries(js->chatPlayersWindow()); ++i)
+		{
+			if (GadgetListBoxGetText(js->chatPlayersWindow(), i, 0) == name)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	CHECK(listed(u"Joiner"));
+	REQUIRE(js->nameEntryWindow());
+	for (const char16_t *name : { u"Renamed", u"Joiner" })
+	{
+		GadgetTextEntrySetText(js->nameEntryWindow(), name);
+		js->nameEntryWindow()->manager().winSendSystemMsg(js->ownerWindow(), GEM_EDIT_DONE, reinterpret_cast<WindowMsgData>(js->nameEntryWindow()), 0);
+		CHECK(listed(name));
+	}
+	GadgetTextEntrySetText(js->chatEntryWindow(), u"lobby line");
+	CHECK(join.wm->invokeCallback("AptMpChat::Send", ""));
+	REQUIRE(run([&] { return !hs->chatLines().empty(); }));
+	CHECK(hs->chatLines().back() == "[Joiner] lobby line");
 	// Create Game (RW 0x847B85): the host's game; the setup movie is up (state 4)
 	CHECK(host.wm->invokeCallback("AptLanLobby::OnCreateGameBttn", ""));
 	REQUIRE(run([&] { return hs->state() == 4; }));
 	CHECK(hostLan->amIHost());
 	host.tick(60);
+	// issue #763: the new game has as many open slots as its map has starts (GameInfo::adjustSlotsForMap, RW 0x80171A), and another map changes them
+	const auto usable = [&] {
+		int n = 0;
+		for (const SkirmishGameSlot &slot : hostLan->currentGame()->info.slots)
+		{
+			n += slot.state != SLOT_CLOSED ? 1 : 0;
+		}
+		return n;
+	};
+	const std::string firstMap = hostLan->currentGame()->info.mapName;
+	REQUIRE(hs->setup()->findMap(firstMap));
+	CHECK(usable() == hs->setup()->findMap(firstMap)->numPlayers);
+	REQUIRE(hs->mapListWindow());
+	const auto chooseMap = [&](const std::function<bool(const MapCacheEntry &)> &wanted) {
+		const std::vector<std::string> keys = hs->mapListKeys();
+		for (size_t row = 0; row < keys.size(); ++row)
+		{
+			const MapCacheEntry *m = hs->setup()->findMap(keys[row]);
+			if (m && wanted(*m))
+			{
+				GadgetListBoxSetSelected(hs->mapListWindow(), (int)row);
+				return true;
+			}
+		}
+		return false;
+	};
+	for (const int players : { 2, 8, 2, 4 })
+	{
+		CAPTURE(players);
+		REQUIRE(chooseMap([&](const MapCacheEntry &m) { return m.numPlayers == players; }));
+		CHECK(usable() == players);
+		CHECK(hs->setup()->info().slots[1].state == SLOT_OPEN);
+	}
+	REQUIRE(chooseMap([&](const MapCacheEntry &m) { return m.name == firstMap; }));
+	host.tick(10);
 	MenuNavigator controller(*host.wm);
 	controller.setMenu(hs->level(), hs);
 	REQUIRE(controller.supportsControllerSections());
@@ -254,9 +331,23 @@ TEST_CASE("mp2 retail: LanLobby.apt hosts and joins a LAN game: the list, Join, 
 	}
 	controller.setControllerSections(false);
 
+	// the host takes another map than the one both screens began with
+	const std::string openingMap = *host.wm->aptText("APT:CurrentMapName"), openingKey = hs->setup()->info().mapName;
+	REQUIRE(hs->mapListWindow());
+	for (size_t row = 0; row < hs->mapListKeys().size(); ++row)
+	{
+		const MapCacheEntry *m = hs->setup()->findMap(hs->mapListKeys()[row]);
+		if (m && m->name != openingKey && m->numPlayers == hs->setup()->findMap(openingKey)->numPlayers)
+		{
+			GadgetListBoxSetSelected(hs->mapListWindow(), (int)row);
+			break;
+		}
+	}
+	REQUIRE(hs->setup()->info().mapName != openingKey);
+
 	// the joiner's list shows it (columns GameName, Players, Map, Ping, Status)
 	REQUIRE(run([&] { return js->gameRows().size() == 1; }));
-	CHECK(js->gameRows()[0].rfind("Host|1/8|", 0) == 0);
+	CHECK(js->gameRows()[0].rfind("Host|1/" + std::to_string(usable()) + "|", 0) == 0);
 	// Join of the selected row seats the joiner
 	REQUIRE(js->gamesList());
 	join.tick(40);
@@ -265,6 +356,16 @@ TEST_CASE("mp2 retail: LanLobby.apt hosts and joins a LAN game: the list, Join, 
 	int clickedRow = -1;
 	GadgetListBoxGetSelected(js->gamesList(), &clickedRow);
 	REQUIRE(clickedRow == 0);
+	// the selected game's map; with the selection gone, none (RW 0x8474D9)
+	const std::string hostedMap = *host.wm->aptText("APT:CurrentMapName");
+	CHECK(!hostedMap.empty());
+	CHECK(hostedMap != openingMap);
+	// the host's new map reaches the lobby with its next announcement (resendMs, 300 ms here): the wait is longer than that
+	CHECK(run([&] { return shownMap() == hostedMap; }));
+	GadgetListBoxSetSelected(js->gamesList(), -1);
+	CHECK(run([&] { return shownMap().empty(); }, 10));
+	GadgetListBoxSetSelected(js->gamesList(), 0);
+	CHECK(run([&] { return shownMap() == hostedMap; }, 10));
 	AptValue joinEnabled;
 	REQUIRE(join.wm->apt().level(js->level())->getMember("vJoinGameEnabled", joinEnabled));
 	CHECK(joinEnabled.toBoolean(7));
@@ -304,7 +405,7 @@ TEST_CASE("mp2 retail: LanLobby.apt hosts and joins a LAN game: the list, Join, 
 	GadgetTextEntrySetText(js->chatEntryWindow(), u"  hello host ");
 	CHECK(join.wm->invokeCallback("AptMpChat::Send", ""));
 	CHECK(GadgetTextEntryGetText(js->chatEntryWindow()).empty());
-	REQUIRE(run([&] { return !hs->chatLines().empty(); }));
+	REQUIRE(run([&] { return !hs->chatLines().empty() && hs->chatLines().back() != "[Joiner] lobby line"; }));
 	CHECK(hs->chatLines().back() == "[Joiner] hello host");
 	REQUIRE(hs->chatListWindow());
 	CHECK(GadgetListBoxGetText(hs->chatListWindow(), GadgetListBoxGetNumEntries(hs->chatListWindow()) - 1, 0) == u"[Joiner] hello host");
@@ -683,7 +784,7 @@ TEST_CASE("uberjoin1: sorted LAN list maps display rows to the advertised game f
 	};
 	REQUIRE(pump([&] { return screen->state() == 1 && screen->gamesList() != nullptr; }));
 
-	// Advertise NormalHost (2/8 players: host + 1 AI) first so joinLan->games()[0] is NormalHost.
+	// Advertise NormalHost (2/3 players: host + 1 AI, one open slot) first so joinLan->games()[0] is NormalHost.
 	SkirmishGameInfo normalInfo;
 	normalInfo.mapName = "maps/map mp adorn river/map mp adorn river.map";
 	normalInfo.mapStartCount = 8;
@@ -692,7 +793,7 @@ TEST_CASE("uberjoin1: sorted LAN list maps display rows to the advertised game f
 	hostNormal->requestGameCreate(normalInfo);
 	REQUIRE(pump([&] { return joinLan->games().size() == 1; }));
 
-	// Advertise UberHost (1/8 players) second so joinLan->games()[1] is UberHost.
+	// Advertise UberHost (1/2 players) second so joinLan->games()[1] is UberHost.
 	// Default Players sort (ascending) puts UberHost at display row 0 and NormalHost at display row 1.
 	SkirmishGameInfo uberInfo;
 	uberInfo.mapName = "maps/map mp adorn river/map mp adorn river.map";
@@ -703,8 +804,8 @@ TEST_CASE("uberjoin1: sorted LAN list maps display rows to the advertised game f
 
 	REQUIRE(joinLan->games()[0].name == u"NormalHost");
 	REQUIRE(joinLan->games()[1].name == u"UberHost");
-	REQUIRE(screen->gameRows()[0].find("UberHost|1/8|") == 0);
-	REQUIRE(screen->gameRows()[1].find("NormalHost|2/8|") == 0);
+	REQUIRE(screen->gameRows()[0].find("UberHost|1/2|") == 0);
+	REQUIRE(screen->gameRows()[1].find("NormalHost|2/3|") == 0);
 
 	// Selecting display row 0 (UberHost) must prompt for Uber mode switch and join UberHost.
 	GadgetListBoxSetSelected(screen->gamesList(), 0);

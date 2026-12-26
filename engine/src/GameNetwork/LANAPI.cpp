@@ -656,18 +656,26 @@ void LANAPI::requestAccept(bool accepted)
 
 void LANAPI::requestChat(const std::u16string &text, bool system)
 {
-	if (!m_inGame)
-	{
-		return;
-	}
 	std::vector<std::uint8_t> h = header(LANMessageType::CHAT);
 	NetByteWriter w;
 	w.wstr(text);
 	w.u8(system ? 1 : 0);
 	std::vector<std::uint8_t> b = w.take();
 	h.insert(h.end(), b.begin(), b.end());
-	sendToGame(h);
-	event(Event{ Event::Chat, RET_OK, m_localSlot, system, m_name, text });
+	if (m_inGame)
+	{
+		sendToGame(h);
+	}
+	else
+	{
+		// ZH RequestChat without a game: the lobby's players. Zero Hour broadcasts it; here each player heard gets one copy, as a broadcast comes once on
+		// every interface and a line has no number to know it again by
+		for (const LobbyPlayer &p : m_lobbyPlayers)
+		{
+			sendTo(p.address, h);
+		}
+	}
+	event(Event{ Event::Chat, RET_OK, m_inGame ? m_localSlot : -1, system, m_name, text });
 }
 
 void LANAPI::requestSlotOptions(int playerTemplate, int color, int team, int startPos, int handicap)
@@ -1004,6 +1012,7 @@ void LANAPI::leaveToLobby()
 	resetPlatforms();
 	m_pending = ACT_NONE;
 	m_starting = false;
+	m_lastResend = 0; // announced at the next update: the lobby's players forgot this one while it was in the game, and take a chat line of a player they know only
 }
 
 void LANAPI::resetPlatforms()
@@ -1496,6 +1505,10 @@ void LANAPI::handleMessage(const NetAddress &from, const std::vector<std::uint8_
 			{
 				note("system: " + utf8Of(text)); // WOTR2 milestone 8 (step 4): the host's refusals of a resumed war, in every player's log
 			}
+		}
+		else if (!m_inGame && std::any_of(m_lobbyPlayers.begin(), m_lobbyPlayers.end(), [&](const LobbyPlayer &p) { return p.nonce == nonce && p.address.port == from.port; }))
+		{
+			event(Event{ Event::Chat, RET_OK, -1, false, sender, text }); // ZH handleChat: in the lobby, a line of a player it knows; never a system line
 		}
 		return;
 	}

@@ -1911,6 +1911,7 @@ void AptOnlineShell::enterSetup(bool host)
 	setHostModeText(host ? "1" : "0");
 	m_ready = false;
 	m_startSent = false;
+	m_fitMap.clear();
 	m_chat.clear();
 	syncModel();
 	if (m_client && m_client->gameMode() == SimulationProfile::Uber)
@@ -1926,6 +1927,7 @@ void AptOnlineShell::enterSetup(bool host)
 	{
 		callPage("ClosePassword");
 		callPage("GotoAndPlay", { "_join" });
+		m_challengeRoom = false; // someone else's room
 		m_state = 12;
 	}
 	m_popUp = false;
@@ -2188,7 +2190,8 @@ void AptOnlineShell::pumpClient()
 			{
 				m_state = 5;
 				enterSetup(true);
-				if (!m_challengeTarget.empty())
+				m_challengeRoom = !m_challengeTarget.empty(); // the target goes with the invitation, the room's limit stays
+				if (m_challengeRoom)
 				{
 					m_client->sendInvite(m_challengeTarget, "challenge", m_challengeMode);
 					m_challengeTarget.clear();
@@ -2217,6 +2220,7 @@ void AptOnlineShell::pumpClient()
 			if ((m_state == 6 || m_state == 12 || m_state == 7) && m_client->viewSeq() != m_syncedSeq)
 			{
 				syncModel();
+				fitSlotsToTakenMap();
 			}
 			break;
 		case OnlineLobbyClient::Event::Chat:
@@ -2559,21 +2563,25 @@ void AptOnlineShell::update()
 			m_state = 2;
 			break;
 		}
-		// the host's slot 0, every other slot open (as the LAN lobby's host start)
+		// the host's slot 0, the other slots as the map has starts (as the LAN lobby's host start)
 		SkirmishGameInfo info = model->info();
 		if (!m_ownMap.empty())
 		{
-			info.mapName = m_ownMap; // lane ONLINEUX-1: the player's own map, not the last game the browser showed
+			// lane ONLINEUX-1: the player's own map, not the last game the browser showed; with its own start count, a room joined before may have had another
+			info.mapName = m_ownMap;
+			if (model->setMap(m_ownMap))
+			{
+				info = model->info();
+			}
 			m_ownMap.clear();
 			m_selectedMap.clear();
 		}
 		info.slots[0].state = SLOT_PLAYER;
 		for (int s = 1; s < MAX_SLOTS; ++s)
 		{
-			info.slots[s] = SkirmishGameSlot();
-			// ONLINE16-FIX: the map's start count closes the rest; ONLINEMENU-1: a challenge room is the two players' own
-			info.slots[s].state = s >= info.mapStartCount || (!m_challengeTarget.empty() && s > 1) ? SLOT_CLOSED : SLOT_OPEN;
+			info.slots[s] = SkirmishGameSlot(); // closed
 		}
+		model->adjustSlotsForMap(info, m_challengeTarget.empty() ? MAX_SLOTS : 2); // ONLINEMENU-1: a challenge room is the two players' own
 		m_client->createGame(name, password, info, 0);
 		m_state = 5;
 		break;
@@ -2631,6 +2639,35 @@ WindowMsgHandledType AptOnlineShell::gadgetMessage(GameWindow *from, std::uint32
 bool AptOnlineShell::cheatModeOffered() const
 {
 	return !m_client || !m_client->privateRoom();
+}
+
+int AptOnlineShell::lobbyPlayerLimit() const
+{
+	return m_challengeRoom ? 2 : MAX_SLOTS;
+}
+
+void AptOnlineShell::fitSlotsToMap()
+{
+	// the lobby may refuse the map (a player or a computer beyond its starts), or still have an earlier one on its way: the slots wait for its answer
+	const SkirmishGameSetup *model = setupModel();
+	if (model && m_client && m_client->inGame() && m_client->amIHost() && model->info().mapName != m_client->gameInfo().mapName)
+	{
+		m_fitMap = model->info().mapName;
+	}
+}
+
+void AptOnlineShell::fitSlotsToTakenMap()
+{
+	SkirmishGameSetup *model = setupModel();
+	if (m_fitMap.empty() || !model || !m_client->inGame() || !m_client->amIHost() || m_client->gameInfo().mapName != m_fitMap)
+	{
+		return;
+	}
+	m_fitMap.clear();
+	model->replaceInfo(m_client->gameInfo());
+	model->adjustSlotsForMap(lobbyPlayerLimit());
+	refreshLobby();
+	lobbyChanged();
 }
 
 void AptOnlineShell::lobbyChanged()

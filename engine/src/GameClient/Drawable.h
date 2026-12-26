@@ -76,6 +76,8 @@ struct DrawServices
 	{
 		random.seed(1); // a fixed client seed (the retail initial client seed is S-093)
 	}
+	// Pending sites and the cursor can run separate draw scripts at the same time.
+	DrawableID nextSiteIcon = 0x7FFEFFFFu; // below PlacementIcons' reserved cursor IDs, descending
 	WW3DAssetManager &assets;
 	ModuleFactory &modules;  ///< makes the ClientUpdate / ClientBehavior modules (every class registered; unported ones are explicit)
 	WW3DDrawAssets drawAssets;
@@ -377,6 +379,7 @@ public:
 	void setDrawableOpacity(float opacity) { m_fade.opacity = opacity; }
 	// lane FBSIM-1: the phantom structure's opacity (ObjectSnapshot::phantomStructure)
 	void updatePhantomLook(const ObjectSnapshot &rec);
+	bool isPlacementPhantom() const { return m_phantomLook; }
 
 	// ---- lane STEALTHLOOK-1: the drawable's stealth look (GameClient/StealthLook.h; RW 0x6760F9 setter and the per-client-frame step RW 0x673114) ----
 	// the snapshot's look drives the setter (retail's callers hand it (look, min, max, cycle) unconditionally); the object's HORDE parent
@@ -420,7 +423,7 @@ private:
 	bool m_hasLightDraw = false;      ///< lane LOCAL-28: an entry is a W3DLightDraw (syncLightHidden has work)
 	bool m_logicHiddenForLight = false; ///< lane LOCAL-28: the last synced record's drawableHidden (stepLightDraw keeps the light hidden by it)
 	bool m_shadowsEnabled = true; ///< RW Drawable +0x114 bit 2 (TOP20 #24)
-	bool m_phantomLook = false;  ///< lane FBSIM-1: drawn as a dozer's phantom structure (0.4 opacity)
+	bool m_phantomLook = false;  ///< lane FBSIM-1: pending dozer site, shown with its placement preview
 	Fade m_fade; ///< lane PROJ-2
 	StealthLook::State m_stealth;            ///< lane STEALTHLOOK-1: RW Drawable +0xB4 .. +0xD4, +0x164, +0x358, +0x43E
 	bool m_cannotHideByStealth = false;      ///< lane STEALTHLOOK-1: RW +0x3AB, set at construction (GameClient/StealthLook.cpp)

@@ -326,7 +326,7 @@ TEST_CASE("render2 construction: a Porter builds GondorBarracks - the waiting, r
 	REQUIRE(r.problems.empty());
 	REQUIRE(r.samples.size() > 10);
 	// lane FBSIM-1: waiting for the Porter the structure is RotWK's phantom (RW 0x88D272: only the PHANTOM_STRUCTURE condition, no construction state), drawn
-	// with the default state's model GBBarracks_SKN (at 0.4 opacity for its owner) and no build-up animation
+	// with the default state's model GBBarracks_SKN (the device displays the owner placement preview instead) and no build-up animation
 	const Sample &first = r.samples.front();
 	CHECK(AsciiStringUtil::compareNoCase(first.model, "GBBarracks_SKN") == 0);
 	CHECK(first.buildFrame == -1.0f);
