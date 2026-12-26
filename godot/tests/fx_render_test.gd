@@ -80,7 +80,7 @@ func _run() -> int:
 	await _case_soft_ground()
 	await _case_manual_step()
 	await _case_culling()
-	await _case_render_objects()
+	await _case_render_objects(fs)
 	return EXIT_PASS if _failures == 0 else EXIT_FAIL
 
 
@@ -398,7 +398,7 @@ func _case_culling() -> void:
 
 ## A DRAWABLE system draws one W3D model per particle (RenderObjectDraw): the particle's colour times its alpha replaces the emissive of retail's additive
 ## ExBalrogLight, a dead particle's model goes and the next particle takes it over with its own colour.
-func _case_render_objects() -> void:
+func _case_render_objects(fs: RefCounted) -> void:
 	_fx.clear()
 	await _settle()
 	_check(_lit() == Vector3i.ZERO, "render objects: nothing before %s" % _lit())
@@ -427,6 +427,25 @@ func _case_render_objects() -> void:
 		if shown.is_empty() or shown.back() != (count == 1):
 			shown.append(count == 1)
 	_check(shown.count(true) >= 2 and shown.count(false) >= 2, "render objects: a model comes and goes with each particle %s" % [shown])
+	# an asset pack blackens the model's texture: its models are the pack's after the switch, for particles that live on too
+	_fx.clear()
+	_play(_define_model(Color(1, 0, 0), 1.0), Vector3.ZERO)
+	await _settle()
+	var before := _lit()
+	var dir := ProjectSettings.globalize_path("user://fx-render-pack/Black")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var black := Image.create_empty(16, 16, false, Image.FORMAT_RGBA8)
+	black.fill(Color.BLACK)
+	black.save_png(dir.path_join("s3_lava.png"))
+	var packs: Dictionary = fs.set_asset_packs(PackedStringArray([dir]))
+	_fx.clear_texture_cache()
+	await _settle()
+	_check(packs.ok and before.x > 200 and _lit() == Vector3i.ZERO and int(_fx.get_stats().render_objects) == 1, "render objects: the asset pack's model %s, before %s %s" % [_lit(), before, packs.errors])
+	fs.set_asset_packs(PackedStringArray())
+	_fx.clear_texture_cache()
+	await _settle()
+	_check(_lit().x > 200, "render objects: the game's model again %s" % _lit())
+	DirAccess.remove_absolute(dir.path_join("s3_lava.png"))
 	# two born in the same step (the model's texture scrolls), one above the other: alpha 0.2 and 0.4
 	_fx.clear()
 	_play(_define_model(Color(1, 0, 0), 0.2), Vector3(0, 50, 0))

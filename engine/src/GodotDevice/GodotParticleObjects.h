@@ -34,7 +34,7 @@ public:
 	void setup(Node3D &parent, const Ref<RetailFileSystem> &fs);
 	// The models of every DRAWABLE template, built ahead of their first use, and their shaders
 	void warm(const FXParticleSystem::FXParticleSystemTemplateStore &templates, ShaderWarmup &out);
-	// `seconds`: the client time of the placements (a client frame is a 30th)
+	// `seconds`: the client time of the placements (RenderObjectClock)
 	void update(const std::vector<FXParticleSystem::RenderObjectPlacement> &placements, double seconds);
 	int64_t count() const { return (int64_t)m_live.size(); }
 

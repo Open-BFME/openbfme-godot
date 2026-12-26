@@ -62,6 +62,12 @@ TEST_CASE("render object particles: the model is ParticleName without its last f
 	CHECK(RenderObjectName("").empty());
 }
 
+TEST_CASE("render object particles: the animations' clock counts 33 milliseconds a client frame (RW 0x44B911)")
+{
+	CHECK(RenderObjectClock(0) == 0.0);
+	CHECK(RenderObjectClock(1000) == 33.0);
+}
+
 TEST_CASE("render object particles: a particle with a model lives under a W3D shader, one without dies as invisible (RW 0x5F44A2)")
 {
 	const std::string emissive = "    Shader = W3D_EMISSIVE\n    BurstCount = 1 1\n";
@@ -79,7 +85,7 @@ TEST_CASE("render object particles: a particle with a model lives under a W3D sh
 	CHECK(placed[0].model == "Rock");
 	CHECK(placed[0].shader == PARTICLE_SHADER_W3D_EMISSIVE);
 	REQUIRE(sim.particles(with)[0]->createFrame == 1u);
-	CHECK(placed[0].clipStart == sim.particles(with)[0]->createFrame / -30.0); // the clock at its creation plus this is the animation's frame 0
+	CHECK(placed[0].clipStart == sim.particles(with)[0]->createFrame * -0.033); // the clock at its creation plus this is the animation's frame 0
 }
 
 TEST_CASE("render object particles: no batch and no stop line of the batch builder")

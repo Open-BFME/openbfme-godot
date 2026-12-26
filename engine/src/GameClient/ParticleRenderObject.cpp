@@ -2,8 +2,11 @@
 
 #include "GameClient/ParticleRenderObject.h"
 
+#include "Libraries/WWVegas/WW3D2/part_emt.h"
+
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace FXParticleSystem
 {
@@ -39,7 +42,10 @@ void rotationRows(int rotation, float angle, const Particle &p, float out[3][3])
 	const float rows[3][3] = { { t * x * x + c, t * x * y + s * z, t * x * z - s * y },
 		{ t * x * y - s * z, t * y * y + c, t * y * z + s * x },
 		{ t * x * z + s * y, t * y * z - s * x, t * z * z + c } };
-	std::copy(&rows[0][0], &rows[0][0] + 9, &out[0][0]);
+	for (int i = 0; i < 3; ++i)
+	{
+		std::copy(std::begin(rows[i]), std::end(rows[i]), out[i]);
+	}
 }
 
 Matrix3D transformOf(const ParticleSystem &s, const Particle &p, bool sunk, float sinkRate)
@@ -85,6 +91,11 @@ std::string RenderObjectName(const std::string &particleName)
 	return particleName.size() > 4 ? particleName.substr(0, particleName.size() - 4) : std::string();
 }
 
+double RenderObjectClock(std::uint32_t clientFrame)
+{
+	return clientFrame * (W3DEmitterWorld::kFrameLengthMs / 1000.0);
+}
+
 std::vector<RenderObjectPlacement> PlaceRenderObjects(ParticleSystemManager &manager)
 {
 	std::vector<RenderObjectPlacement> out;
@@ -107,7 +118,7 @@ std::vector<RenderObjectPlacement> PlaceRenderObjects(ParticleSystemManager &man
 			RenderObjectPlacement o;
 			o.system = s.id();
 			o.particle = p.particleID;
-			o.clipStart = p.createFrame / -30.0;
+			o.clipStart = -RenderObjectClock(p.createFrame);
 			o.model = RenderObjectName(s.info().m_particleTypeName);
 			o.shader = s.shaderType();
 			const bool sunk = data.m_sinkOnTerrainCollision && p.pos.z < manager.environment().groundHeight(p.pos.x, p.pos.y); // RW 0x964D65

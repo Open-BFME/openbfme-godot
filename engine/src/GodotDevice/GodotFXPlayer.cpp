@@ -116,6 +116,7 @@ void FXPlayer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("define_ini", "name", "text"), &FXPlayer::define_ini);
 	ClassDB::bind_method(D_METHOD("play_w3d_emitter", "name", "position"), &FXPlayer::play_w3d_emitter);
 	ClassDB::bind_method(D_METHOD("clear"), &FXPlayer::clear);
+	ClassDB::bind_method(D_METHOD("clear_texture_cache"), &FXPlayer::clearTextureCache);
 	ClassDB::bind_method(D_METHOD("seed", "seed"), &FXPlayer::seed);
 	ClassDB::bind_method(D_METHOD("advance", "delta"), &FXPlayer::advance);
 	ClassDB::bind_method(D_METHOD("step_once"), &FXPlayer::step_once);
@@ -1191,7 +1192,7 @@ void FXPlayer::rebuild()
 	}
 	const auto t1 = std::chrono::steady_clock::now();
 	upload(batches);
-	m_objects.update(PlaceRenderObjects(m_playback->particles()), m_playback->clientFrame() / 30.0);
+	m_objects.update(PlaceRenderObjects(m_playback->particles()), RenderObjectClock(m_playback->clientFrame()));
 	m_uploadUs = usSince(t1);
 }
 
@@ -1672,6 +1673,10 @@ void FXPlayer::clearTextureCache()
 	m_preloadQueue.clear();
 	m_preloadNext = 0;
 	m_preloadQueued = false;
+	if (m_fs.is_valid())
+	{
+		m_objects.setup(*this, m_fs); // the models of the packs before
+	}
 }
 
 } // namespace godot
