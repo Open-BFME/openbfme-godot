@@ -976,35 +976,30 @@ void LiveFX::destroySystems(const ParticleBoneFollow::Record *first, const Parti
 // systems when another module of the drawable changes: Sharku's one-shot rings (BloodHuntEffects) do not start again with every animation of his body.
 void LiveFX::replaceSystems(Drawable &d, Attached &a, const std::vector<const void *> &states)
 {
-	std::vector<ParticleBoneFollow::Record> records;
 	const bool sameModules = a.states.size() == states.size();
-	const ParticleBoneFollow::Record *old = a.records.data(), *const end = old + a.records.size();
+	std::vector<bool> changed(d.entries().size(), false);
 	size_t at = 0;
-	for (size_t k = 0; k < d.entries().size(); ++k)
+	for (size_t k = 0; k < changed.size(); ++k)
 	{
-		if (!d.entries()[k].draw)
+		if (d.entries()[k].draw)
 		{
-			continue;
+			changed[k] = !sameModules || a.states[at] != states[at] || a.states[at + 1] != states[at + 1];
+			at += 2;
 		}
-		const ParticleBoneFollow::Record *const first = old;
-		while (old != end && old->entry <= k)
-		{
-			++old;
-		}
-		if (sameModules && a.states[at] == states[at] && a.states[at + 1] == states[at + 1])
-		{
-			records.insert(records.end(), first, old);
-		}
-		else
-		{
-			destroySystems(first, old);
-			createSystems(d, k, records);
-		}
-		at += 2;
 	}
-	destroySystems(old, end);
 	a.states = states;
-	a.records = std::move(records);
+	const auto gone = std::stable_partition(a.records.begin(), a.records.end(), [&](const ParticleBoneFollow::Record &r) { return !changed[r.entry]; });
+	destroySystems(a.records.data() + (gone - a.records.begin()), a.records.data() + a.records.size());
+	a.records.erase(gone, a.records.end());
+	followAnimatedBones(d, a, 1); // the modules that stayed take the clean end (RW 0x4C6D73) in this draw too
+	for (size_t k = 0; k < changed.size(); ++k)
+	{
+		if (changed[k])
+		{
+			createSystems(d, k, a.records);
+		}
+	}
+	std::stable_sort(a.records.begin(), a.records.end(), [](const ParticleBoneFollow::Record &x, const ParticleBoneFollow::Record &y) { return x.entry < y.entry; });
 }
 
 void LiveFX::createSystems(Drawable &d, size_t entryIndex, std::vector<ParticleBoneFollow::Record> &out)
@@ -1417,8 +1412,8 @@ void LiveFX::updateAttachedSystems()
 		m_attachedLive -= it->second.records.size();
 		replaceSystems(*d, it->second, states);
 		m_attachedLive += it->second.records.size();
-		// the frame's pose right away, not one frame late: the dirty path of RW 0x4C6514 returns through RW 0x4C6D6D without the argument-1 walk; only
-		// the gated per-frame walk (RW 0x4C7795) follows the creation in that draw
+		// the frame's pose right away, not one frame late: the dirty path of RW 0x4C6514 returns through RW 0x4C6D6D without the argument-1 walk (the
+		// modules that stayed had theirs in replaceSystems); only the gated per-frame walk (RW 0x4C7795) follows the creation in that draw
 		followAnimatedBones(*d, it->second, 0);
 	}
 	m_stats.attachedLive = m_attachedLive;

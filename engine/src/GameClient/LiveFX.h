@@ -157,7 +157,7 @@ private:
 	{
 		std::vector<const void *> states;                     ///< per draw entry: model state, animation state (compared, never ordered)
 		// retail's tracker lists (each draw module's +0x58, node +0xC -> the record RW 0x4B6CDD copies), one node per created system, in the order of
-		// the draw entries, walked once per client frame by ParticleBoneFollow::followFrame (RW 0x4B6D5F)
+		// the draw entries; ParticleBoneFollow::followFrame (RW 0x4B6D5F) walks them, see updateAttachedSystems for its two calls
 		std::vector<ParticleBoneFollow::Record> records;
 	};
 	Object *object(ObjectID id) const;
