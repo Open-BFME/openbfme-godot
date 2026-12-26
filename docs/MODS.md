@@ -65,7 +65,8 @@ objects.
   loaded is refused: move it into the mod folder.
 - The mod is fingerprinted when it is loaded: every archive and every loose file, by name, size and MD5. Editing a mod file while the game
   runs is an error; restart instead.
-- **What has to match to play together (profile 3, lane PROFILE-3).** Lobbies, replays and saves compare what the simulation reads: every
+- **What has to match to play together (profile 3, lane PROFILE-3; profile 4 adds the game edition).** Lobbies, replays and saves compare the
+  game edition (RotWK 2.01 or BFME2 1.06) and what the simulation reads: every
   file under `data\ini\`, `data\scripts\`, `bases\` (the AI's base layouts) and `libraries\` (the AI's script libraries), every
   file in a map's folder except its pictures and strings (the map, `map.ini`, `scripts.lua` ...), and every model under `art\w3d\`, as
   the game resolves them with the mod loaded. A test traces every file a retail game and a mod game read and fails on any file outside

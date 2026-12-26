@@ -32,6 +32,10 @@
 // a checker (presentationDifference), but never refuse a game: two mods, or a mod and no mod, play together when the files the simulation reads and the
 // sim scripts are the same. A version 3 text without its pack lines, header 2, is its exact version 2 text (inFormatOf): an older build's replay or
 // save is compared in its own format.
+// Version 4 (EDITION-1, docs/EDITIONS.md Phase 1): the line "edition rotwk" / "edition bfme2" after the profile line, the edition of the mounted data
+// (Common/GameEdition.h), counted by the digest. A version 4 text without it, header 3, is its exact version 3 text. An older text states no edition
+// (edition() is empty, never RotWK) and is still told apart by its data lines. Two identities that state different editions are refused by the
+// editions' names, not by a list of archives.
 // Peers compare it in the lobby (JOIN and START, GameNetwork/LANLobby.h) before anything is loaded, and a replay carries it (Common/Recorder.h); a
 // different identity is refused, naming the first differing lines.
 //
@@ -43,8 +47,11 @@
 #include "Common/RetailArchivePolicy.h"
 #include "Common/SimulationProfile.h"
 
+#include <optional>
 #include <string>
 #include <vector>
+
+enum class GameEdition; // Common/GameEdition.h
 
 struct ProfileIdentity
 {
@@ -57,15 +64,19 @@ struct ProfileIdentity
 	// `simData` (lane PROFILE-2): SimulationData::digest of the mounted file system; a product caller always passes it (version 3). Empty writes the
 	// version 1 text of the builds before PROFILE-2 (the unit tests that only exercise the other lines)
 	// `packLines` (lane PROFILE-3): AssetPacks::identityLines of the packs the game uses (written with simData only; never counted)
+	// `edition` (EDITION-1): the mounted data's (Common/GameEdition.h); a product caller always passes it (version 4, written with simData only). None
+	// writes the version 3 text of the builds before it
 	static ProfileIdentity compute(const std::vector<MountedArchive> &archives, RandomAlgorithm rng, const std::vector<std::string> &extraFeatures = {},
 		SimulationProfile profile = SimulationProfile::Faithful, const std::vector<std::string> &modLines = {}, const std::string &simData = {},
-		const std::vector<std::string> &packLines = {});
-	// lane PROFILE-2 / PROFILE-3: 2 or 3 when the text has a simdata line under "openbfme-profile 2" / "openbfme-profile 3", else 1
+		const std::vector<std::string> &packLines = {}, std::optional<GameEdition> edition = std::nullopt);
+	// lane PROFILE-2 / PROFILE-3: 2 or 3 when the text has a simdata line under "openbfme-profile 2" / "openbfme-profile 3"; 4 (EDITION-1) when it has a
+	// simdata line and a known edition under "openbfme-profile 4"; else 1
 	int version() const;
-	// lane PROFILE-2 / PROFILE-3: the lines the digest covers (version 3: all but the presentation lines; version 2: all but the archive lines;
+	// lane PROFILE-2 / PROFILE-3: the lines the digest covers (version 3 and 4: all but the presentation lines; version 2: all but the archive lines;
 	// version 1: the whole text)
 	std::string identityText() const;
-	// lane PROFILE-2 / PROFILE-3: `ours` in the format of `theirs` when theirs is older (an older build's replay or save): a version 3 identity as the
+	// lane PROFILE-2 / PROFILE-3: `ours` in the format of `theirs` when theirs is older (an older build's replay or save): a version 4 identity as the
+	// exact version 3 text (header 3, without the edition line), a version 3 one as the
 	// exact version 2 text (header 2, without the pack lines), a version 2 or 3 one as the exact version 1 text (header 1, without the pack and simdata
 	// lines); else `ours` unchanged
 	static ProfileIdentity inFormatOf(const ProfileIdentity &ours, const ProfileIdentity &theirs);
@@ -74,11 +85,15 @@ struct ProfileIdentity
 	std::vector<std::string> archiveLines() const;
 	// lane UBER-1: the simulation profile the text names ("profile uber" -> Uber; "profile enhanced" -> Faithful)
 	SimulationProfile simulationProfile() const;
+	// EDITION-1: the edition a version 4 text states; none for an older text
+	std::optional<GameEdition> edition() const;
+	// EDITION-1: both identities state an edition and it is not the same one
+	static bool otherEdition(const ProfileIdentity &ours, const ProfileIdentity &theirs);
 	static ProfileIdentity fromText(const std::string &text);
 	bool operator==(const ProfileIdentity &o) const { return digest == o.digest && identityText() == o.identityText(); }
 	bool operator!=(const ProfileIdentity &o) const { return !(*this == o); }
 	// "" when equal, else the first differing lines of the two identity texts ("ours: ... / theirs: ..."); a differing simdata line also names the
-	// archive lines that differ (lane PROFILE-2); with a version 3 side, a differing simdata or sdk sim line also names both sides' mods (PROFILE-3)
+	// archive lines that differ (lane PROFILE-2); two editions are named instead of any other line (EDITION-1); with a version 3 or 4 side, a differing simdata or sdk sim line also names both sides' mods (PROFILE-3)
 	static std::string difference(const ProfileIdentity &ours, const ProfileIdentity &theirs);
 	// lane PROFILE-3: "" when the lines that never refuse a game are the same, else what differs: "packs only ours: ...; only theirs: ...", the same for
 	// "mods" and "archives" (a checker's report: what the players had, not whether they could play)

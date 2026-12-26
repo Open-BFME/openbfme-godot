@@ -103,7 +103,9 @@ public:
 	// and leave vote name their save request (MSG_LW_OPENBFME_SAVE / MSG_LW_REQUEST_ENDGAME): a build without it is kept out of the lobby;
 	// 8: OpenBFME's opt-in Command Point Scaling flag;
 	// 9: MTU-safe LAN message fragmentation (LANMessageType::FRAGMENT, <= 1,200 bytes on the wire)
-	static constexpr std::uint8_t kProtocolVersion = 9;
+	// 10 (EDITION-1): JOIN_DENY names the host's game edition after the reason. OpenBFME's own field: Zero Hour's denial (LANAPI.h LANMessage
+	// GameNotJoined) holds the game's name, the two addresses and the reason, RET_CRC_MISMATCH for another exe or INI
+	static constexpr std::uint8_t kProtocolVersion = 10;
 	static constexpr size_t kMaxWireDatagramBytes = 1200; ///< MTU-safe UDP datagram budget (also below macOS's 9,216-byte maxdgram default)
 	enum ReturnType // ZH LANAPIInterface::ReturnType
 	{
@@ -169,7 +171,7 @@ public:
 		ReturnType ret = RET_OK;
 		int slot = -1;
 		bool flag = false;
-		std::u16string name, text;
+		std::u16string name, text; ///< GameJoin: `text` says why when the host's game edition is not ours (EDITION-1), else empty
 	};
 
 	LANAPI(const ProfileIdentity &profile, const std::u16string &name, const Options &options);

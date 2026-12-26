@@ -28,6 +28,7 @@
 
 #pragma once
 
+#include "Common/GameEdition.h"
 #include "Common/RandomValue.h"
 #include "Common/RecordingBuild.h"
 #include "Common/SimulationProfile.h"
@@ -109,6 +110,12 @@ struct ReplayFile
 	unsigned long long commandCount() const;
 	std::string loadRefusal(const ProfileIdentity &running) const
 	{
+		if (ProfileIdentity::otherEdition(running, header.profile))
+		{
+			// EDITION-1: no build of this edition plays it: the edition is named, not the build that made it
+			return std::string("This replay is of ") + gameEditionTitle(*header.profile.edition()) + "; the running game is " + gameEditionTitle(*running.edition())
+				+ ".";
+		}
 		return profileMismatch(running).empty() ? "" : RecordingBuild::openWith(header.buildVersion, header.buildDate);
 	}
 	// Relay replays and interrupted recordings may end on a record boundary without an end record (`complete` says it).

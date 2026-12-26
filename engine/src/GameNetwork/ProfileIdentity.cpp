@@ -4,6 +4,7 @@
 #include "GameNetwork/ProfileIdentity.h"
 
 #include "Common/ArchiveFileSystem.h"
+#include "Common/GameEdition.h"
 #include "Common/MD5.h"
 #include "Common/Sha256.h"
 
@@ -41,7 +42,7 @@ std::vector<std::string> lines(const std::string &t)
 	return out;
 }
 
-// lane PROFILE-3 (owner: permissive): the lines of a version 3 text that only say what a player has, never whether two players can play together:
+// lane PROFILE-3 (owner: permissive): the lines of a version 3 or 4 text that only say what a player has, never whether two players can play together:
 // the archive list (PROFILE-2), the mod's names and content hashes ("mods <n>", "mod folder / archive / install <name>", "modcontent ..."; its sim
 // scripts' "sdk sim" line and its engine features still count) and the asset packs ("pack <name> <files> <sha256>", SDK-1c). The simdata line
 // (the files the simulation reads, as mounted) is what tells two installs or two mods apart
@@ -98,11 +99,17 @@ const char *ProfileIdentity::gitProvenance()
 }
 
 ProfileIdentity ProfileIdentity::compute(const std::vector<MountedArchive> &archives, RandomAlgorithm rng, const std::vector<std::string> &extraFeatures,
-	SimulationProfile profile, const std::vector<std::string> &modLines, const std::string &simData, const std::vector<std::string> &packLines)
+	SimulationProfile profile, const std::vector<std::string> &modLines, const std::string &simData, const std::vector<std::string> &packLines,
+	std::optional<GameEdition> edition)
 {
 	std::ostringstream o;
-	o << "openbfme-profile " << (simData.empty() ? 1 : 3) << "\n"; // lane PROFILE-2 / PROFILE-3: a product caller writes version 3
+	const bool stated = !simData.empty() && edition.has_value(); // EDITION-1
+	o << "openbfme-profile " << (simData.empty() ? 1 : stated ? 4 : 3) << "\n"; // lane PROFILE-2 / PROFILE-3 / EDITION-1: a product caller writes version 4
 	o << (profile == SimulationProfile::Uber ? "profile uber\n" : "profile enhanced\n"); // lane UBER-1
+	if (stated)
+	{
+		o << "edition " << gameEditionName(*edition) << "\n"; // dropping it gives the exact version 3 text
+	}
 	o << "engine " << OPENBFME_ENGINE_ID << "\n";
 	std::vector<std::string> extra = extraFeatures;
 	std::sort(extra.begin(), extra.end());
@@ -161,19 +168,39 @@ SimulationProfile ProfileIdentity::simulationProfile() const
 
 int ProfileIdentity::version() const
 {
-	const int header = text.rfind("openbfme-profile 2\n", 0) == 0 ? 2 : text.rfind("openbfme-profile 3\n", 0) == 0 ? 3 : 1;
+	int header = 1;
+	for (const int v : { 2, 3, 4 })
+	{
+		header = text.rfind("openbfme-profile " + std::to_string(v) + "\n", 0) == 0 ? v : header;
+	}
 	if (header == 1)
 	{
 		return 1;
 	}
+	bool simdata = false, edition = false;
 	for (const std::string &l : lines(text))
 	{
-		if (l.rfind("simdata ", 0) == 0)
-		{
-			return header;
-		}
+		simdata = simdata || l.rfind("simdata ", 0) == 0;
+		edition = edition || (l.rfind("edition ", 0) == 0 && gameEditionNamed(l.substr(8)).has_value());
 	}
-	return 1;
+	// EDITION-1: a version 4 text that states no edition this build knows is not version 4: the whole text counts and no edition is assumed
+	return simdata && (header < 4 || edition) ? header : 1;
+}
+
+std::optional<GameEdition> ProfileIdentity::edition() const
+{
+	if (version() < 4)
+	{
+		return std::nullopt;
+	}
+	const std::vector<std::string> l = linesStarting(text, { "edition " });
+	return l.size() == 1 ? gameEditionNamed(l.front().substr(8)) : std::nullopt;
+}
+
+bool ProfileIdentity::otherEdition(const ProfileIdentity &ours, const ProfileIdentity &theirs)
+{
+	const std::optional<GameEdition> a = ours.edition(), b = theirs.edition();
+	return a && b && *a != *b;
 }
 
 std::string ProfileIdentity::identityText() const
@@ -201,12 +228,13 @@ ProfileIdentity ProfileIdentity::inFormatOf(const ProfileIdentity &ours, const P
 	{
 		return ours;
 	}
+	// EDITION-1: a version 4 text without its edition line, header 3, is the exact version 3 text;
 	// lane PROFILE-3: a version 3 text without its pack lines, header 2, is the exact version 2 text; lane PROFILE-2: a version 2 text without its
 	// simdata line, header 1, the exact version 1 text
 	std::string out;
 	for (const std::string &l : lines(ours.text))
 	{
-		if (l.rfind("pack ", 0) == 0 || (to == 1 && l.rfind("simdata ", 0) == 0))
+		if (l.rfind("edition ", 0) == 0 || (to < 3 && l.rfind("pack ", 0) == 0) || (to == 1 && l.rfind("simdata ", 0) == 0))
 		{
 			continue;
 		}
@@ -244,9 +272,24 @@ std::string ProfileIdentity::difference(const ProfileIdentity &ours, const Profi
 	{
 		return "";
 	}
+	const std::string digests = "profile " + ours.digest + " != " + theirs.digest;
+	if (otherEdition(ours, theirs))
+	{
+		// EDITION-1: the edition alone says why; the archives and the data of two editions always differ and would only bury it
+		return std::string("the game editions differ: ours: ") + gameEditionTitle(*ours.edition()) + " theirs: " + gameEditionTitle(*theirs.edition()) + "; "
+			+ digests;
+	}
 	// lane PROFILE-2: the identity lines (a version 2 text without its archive lines: those differ harmlessly when the simdata line is equal)
-	const std::vector<std::string> a = lines(ours.identityText()), b = lines(theirs.identityText());
-	std::string out = "profile " + ours.digest + " != " + theirs.digest;
+	std::vector<std::string> a = lines(ours.identityText()), b = lines(theirs.identityText());
+	std::string out = digests;
+	if (ours.edition().has_value() != theirs.edition().has_value())
+	{
+		// EDITION-1: one side is an older build's text; its lines line up again without the other's edition line
+		const auto said = [](const ProfileIdentity &p) { return p.edition() ? gameEditionTitle(*p.edition()) : "not stated"; };
+		out += std::string("; edition ours: ") + said(ours) + " theirs: " + said(theirs);
+		std::vector<std::string> &longer = ours.edition() ? a : b;
+		longer.erase(std::remove_if(longer.begin(), longer.end(), [](const std::string &l) { return l.rfind("edition ", 0) == 0; }), longer.end());
+	}
 	int shown = 0;
 	bool archives = false, simdata = false, sdk = false;
 	for (size_t i = 0; i < std::max(a.size(), b.size()); ++i)
@@ -277,7 +320,7 @@ std::string ProfileIdentity::difference(const ProfileIdentity &ours, const Profi
 		out += "; archives only ours: " + listOf(onlyOurs) + "; only theirs: " + listOf(onlyTheirs);
 		archives = true;
 	}
-	if ((simdata || sdk) && (ours.version() == 3 || theirs.version() == 3))
+	if ((simdata || sdk) && (ours.version() >= 3 || theirs.version() >= 3))
 	{
 		// lane PROFILE-3: the mod lines no longer count, so the refusal names each side's mod (the data or the sim scripts it changes differ)
 		const std::vector<std::string> ma = linesStarting(ours.text, { "mod ", "mods none" }), mb = linesStarting(theirs.text, { "mod ", "mods none" });
