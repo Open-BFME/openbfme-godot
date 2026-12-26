@@ -308,6 +308,7 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("take_end_game_requests"), &GameWorld::take_end_game_requests);
 	ClassDB::bind_method(D_METHOD("set_asset_packs_used", "used"), &GameWorld::set_asset_packs_used); // lane SDK-1b
 	ClassDB::bind_method(D_METHOD("clear_game_data", "show_score_screen"), &GameWorld::clear_game_data);
+	ClassDB::bind_method(D_METHOD("is_model_fog_enabled"), &GameWorld::is_model_fog_enabled);
 	ClassDB::bind_method(D_METHOD("get_quit_menu_context"), &GameWorld::get_quit_menu_context); // lane END-2
 	ClassDB::bind_method(D_METHOD("get_player_status_state"), &GameWorld::get_player_status_state); // lane HUD-5
 	ClassDB::bind_method(D_METHOD("self_destruct", "transfer"), &GameWorld::self_destruct);
@@ -862,6 +863,10 @@ void GameWorld::clear_scene()
 	m_streaks.clear();
 	m_streakNode = nullptr; // freed with the other children below
 	m_streakMesh.unref();
+	// the map's hardware fog goes with the map: the globals reach every W3D model, so the War of the Ring map drew in the last battle's fog colour
+	// (weather.ini sets no HardwareFogEnable: no fog without a map)
+	static const float noFogColor[3] = { 0.5f, 0.5f, 0.5f };
+	W3D_Apply_Fog(false, noFogColor, 0.0f, 1.0f);
 	m_streakDiag.beginScene(); // the failed keys and their messages together: the next load asks and reports again (review r2)
 	for (int64_t i = get_child_count() - 1; i >= 0; --i)
 	{
@@ -7533,6 +7538,11 @@ Dictionary GameWorld::gameRecordBase(GameLogic &logic, const std::vector<int> &s
 		r["cheat_mode"] = true; // lane CHEAT-1: kept, never counted nor reported (GameClient/GameRecords.h)
 	}
 	return r;
+}
+
+bool GameWorld::is_model_fog_enabled() const
+{
+	return W3D_Fog_Enabled();
 }
 
 Dictionary GameWorld::clear_game_data(bool show_score_screen)
