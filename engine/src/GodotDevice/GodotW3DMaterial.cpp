@@ -608,16 +608,22 @@ Ref<Texture2D> W3DMaterialFactory::Load_Texture(const std::string &name, std::ve
 
 Ref<Texture2D> W3DMaterialFactory::Recolored_House_Texture(const std::string &name, const HouseColorParams &params, std::vector<std::string> &errors, std::vector<std::string> &notes)
 {
-	TextureResolution res = Resolve_House_Texture(name, [&](const std::string &p) { return Fs.doesFileExist(p); }, isBfme1Data(Fs)); // community PR #36: the archives' layout
-	if (!res.Found)
+	// an asset pack's replacement first, as Load_Texture: a pack that lays its model's texture out anew needs its own team region
+	const AssetPackFile *packFile = Packs ? Packs->texture(name) : nullptr;
+	TextureResolution res;
+	if (!packFile)
 	{
-		return Ref<Texture2D>(); // as Load_Texture's quiet case: a missing house texture only means no tint
+		res = Resolve_House_Texture(name, [&](const std::string &p) { return Fs.doesFileExist(p); }, isBfme1Data(Fs)); // community PR #36: the archives' layout
+		if (!res.Found)
+		{
+			return Ref<Texture2D>(); // as Load_Texture's quiet case: a missing house texture only means no tint
+		}
 	}
 	char opt[96];
 	std::snprintf(opt, sizeof(opt), "%d&%d&%d&%d", params.kind, (int)params.colors[0], (int)params.colors[1], (int)params.colors[2]); // RW 0x535BCF's "%d&%d&%d&%d"
 	const int reduction = g_textureReduction; // lane OPTS-2
-	const std::string cacheKey = "#" + res.Path + "#" + opt + (reduction > 0 ? "#reduction" + std::to_string(reduction) : std::string());
-	Import_Texture(cacheKey, PackedHouseTextureNotes);
+	const std::string cacheKey = "#" + (packFile ? "pack:" + packFile->diskPath : res.Path) + "#" + opt + (reduction > 0 ? "#reduction" + std::to_string(reduction) : std::string());
+	if (!packFile) Import_Texture(cacheKey, PackedHouseTextureNotes); // W3DTextureCache: a pack's replacement stays per factory
 	auto it = Textures.find(cacheKey);
 	if (it != Textures.end())
 	{
@@ -625,36 +631,49 @@ Ref<Texture2D> W3DMaterialFactory::Recolored_House_Texture(const std::string &na
 		if (note != PackedHouseTextureNotes.end()) notes.push_back(note->second);
 		return it->second;
 	}
-	std::vector<std::uint8_t> bytes;
 	std::string error;
 	LoadTimer decodeTime(&LoadProfile::decode);
-	if (!Fs.readFile(res.Path, bytes, &error))
-	{
-		errors.push_back("texture " + name + ": " + error);
-		TextureErrors.push_back(errors.back());
-		return Ref<Texture2D>();
-	}
-	PackedByteArray buffer;
-	buffer.resize((int64_t)bytes.size());
-	if (!bytes.empty()) std::memcpy(buffer.ptrw(), bytes.data(), bytes.size());
 	Ref<Image> image;
-	image.instantiate();
-	Error err;
-	if (res.Path.size()>=4 && res.Path.substr(res.Path.size()-4)==".jpg") {
-	 AptArchiveFileSource source(Fs);bool paired=false;
-	 image=loadPackedTexture(source,res.Path.substr(0,res.Path.size()-4),&paired,&buffer);
-	 err=image.is_valid() ? OK : ERR_FILE_CORRUPT;
-	 if (paired) {
-	  const std::string note = "[S-1482] house texture " + res.Path + ": packed PNG colour multiplication and alpha replacement are inferred; the loader merge was not read";
-	  notes.push_back(note);
-	  PackedHouseTextureNotes[cacheKey] = note;
-	 }
-	} else err = decodeTexture(image, buffer, res.IsDDS);
-	if (err != OK || image.is_null() || image->is_empty())
+	if (packFile)
 	{
-		errors.push_back("could not decode texture " + res.Path);
-		TextureErrors.push_back(errors.back());
-		return Ref<Texture2D>();
+		image = Load_Asset_Pack_Image(Packs, name, error);
+		if (image.is_null())
+		{
+			errors.push_back("texture " + name + ": " + error);
+			TextureErrors.push_back(errors.back());
+			return Ref<Texture2D>();
+		}
+	}
+	else
+	{
+		std::vector<std::uint8_t> bytes;
+		if (!Fs.readFile(res.Path, bytes, &error))
+		{
+			errors.push_back("texture " + name + ": " + error);
+			TextureErrors.push_back(errors.back());
+			return Ref<Texture2D>();
+		}
+		PackedByteArray buffer;
+		buffer.resize((int64_t)bytes.size());
+		if (!bytes.empty()) std::memcpy(buffer.ptrw(), bytes.data(), bytes.size());
+		image.instantiate();
+		Error err;
+		if (res.Path.size()>=4 && res.Path.substr(res.Path.size()-4)==".jpg") {
+		 AptArchiveFileSource source(Fs);bool paired=false;
+		 image=loadPackedTexture(source,res.Path.substr(0,res.Path.size()-4),&paired,&buffer);
+		 err=image.is_valid() ? OK : ERR_FILE_CORRUPT;
+		 if (paired) {
+		  const std::string note = "[S-1482] house texture " + res.Path + ": packed PNG colour multiplication and alpha replacement are inferred; the loader merge was not read";
+		  notes.push_back(note);
+		  PackedHouseTextureNotes[cacheKey] = note;
+		 }
+		} else err = decodeTexture(image, buffer, res.IsDDS);
+		if (err != OK || image.is_null() || image->is_empty())
+		{
+			errors.push_back("could not decode texture " + res.Path);
+			TextureErrors.push_back(errors.back());
+			return Ref<Texture2D>();
+		}
 	}
 	// RW 0x531C77 recolours an A8R8G8B8 surface (0x15) texel by texel; any other format (a DXT DDS, a 24-bit TGA) is left as it is. Level 0 is recoloured,
 	// then the mipmaps are made from it (INFERENCE, S-1408: retail's loader filtered the mip chain before the recolour, RW 0x531BF9 -> 0x53193E; the
@@ -681,7 +700,7 @@ Ref<Texture2D> W3DMaterialFactory::Recolored_House_Texture(const std::string &na
 	Ref<ImageTexture> tex = ImageTexture::create_from_image(image);
 	textureTime.finish();
 	Textures[cacheKey] = tex;
-	Export_Texture(cacheKey, PackedHouseTextureNotes);
+	if (!packFile) Export_Texture(cacheKey, PackedHouseTextureNotes);
 	return tex;
 }
 
@@ -971,7 +990,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 			{
 				const auto exists = [&](const std::string &p) { return Fs.doesFileExist(p); };
 				hcTex = loadTextures ? Recolored_House_Texture(*hc, HouseColorParams(), hcErrors, out.Notes)
-					: KeyOnly && !Resolve_House_Texture(*hc, exists, isBfme1Data(Fs)).Found ? Ref<Texture2D>() // as the drawn surface: not tinted
+					: KeyOnly && !(Packs && Packs->texture(*hc)) && !Resolve_House_Texture(*hc, exists, isBfme1Data(Fs)).Found ? Ref<Texture2D>() // as the drawn surface: not tinted
 					: Placeholder_Texture(false);
 			}
 			out.Errors.insert(out.Errors.end(), hcErrors.begin(), hcErrors.end());
