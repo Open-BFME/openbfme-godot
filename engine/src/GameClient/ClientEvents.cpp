@@ -195,7 +195,10 @@ void ClientEventRecorder::replaceDrawable(Object &obj, const ThingTemplate *tmpl
 		return;
 	}
 	ClientEvent &e = push(ClientEvent::REPLACED, obj);
-	obj.friend_clearDrawableParts(); // the new drawable starts without the old one's requests
+	if (obj.drawableParts())
+	{
+		obj.friend_drawableParts() = DrawableParts(); // the new drawable starts without the old one's requests
+	}
 	e.tmpl = tmpl;
 	for (int bit = 0; bit < 19 * 32 && bit < e.flags.size(); ++bit)
 	{
@@ -252,6 +255,38 @@ void ClientEventRecorder::flushModelConditions(Object &obj)
 		return;
 	}
 	pushFlush(obj);
+}
+
+void ClientEventRecorder::loadedObjects()
+{
+	// S-5011: the load built its objects anew, and their construction may have asked for lasting parts; for an object whose block has the saved requests those
+	// are the state (a request undone in the saved game is not among them), so the construction's go. The queue's numbers stay without a gap
+	size_t kept = 0;
+	const std::uint32_t first = m_seq - (std::uint32_t)m_events.size();
+	for (size_t i = 0; i < m_events.size(); ++i)
+	{
+		const ClientEvent &e = m_events[i];
+		if (e.kind == ClientEvent::SHOW_MODULE || (e.kind == ClientEvent::SHOW_SUB_OBJECT && e.permanent) || e.kind == ClientEvent::UPGRADE_TEXTURE)
+		{
+			const Object *o = m_logic.findObjectByID(e.object);
+			if (o && o->drawableParts())
+			{
+				continue;
+			}
+		}
+		if (kept != i)
+		{
+			m_events[kept] = std::move(m_events[i]);
+		}
+		m_events[kept].seq = first + (std::uint32_t)kept;
+		++kept;
+	}
+	m_events.resize(kept);
+	m_seq = first + (std::uint32_t)kept;
+	for (Object *o = m_logic.getFirstObject(); o; o = o->getNextObject())
+	{
+		loadedObject(*o);
+	}
 }
 
 void ClientEventRecorder::loadedObject(Object &obj)

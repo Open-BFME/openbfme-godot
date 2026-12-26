@@ -8,6 +8,7 @@
 #include "StartTestUtil.h"
 
 #include "Common/PlayerTemplate.h"
+#include "Common/XferCRC.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
 #include "GameClient/ClientEvents.h"
@@ -124,7 +125,55 @@ TEST_CASE("S-5011: an object's lasting parts requests go through its snapshot to
 	// another drawable for the object starts without the old one's requests
 	hooks.showSubObject(*o, "TORCH", false, true);
 	hooks.replaceDrawable(*o, o->getTemplate(), false, 0);
-	CHECK(o->drawableParts() == nullptr);
+	REQUIRE(o->drawableParts() != nullptr);
+	CHECK(o->drawableParts()->empty());
+}
+
+TEST_CASE("S-5011: parts requests a loaded object's construction left in the queue do not outlive the saved ones; a crc leaves the requests out")
+{
+	HookedWorld w;
+	Object *o = w.keep();
+	Object *old = w.keep(); // its block has no requests, as in every older save
+	REQUIRE(o);
+	REQUIRE(old);
+	ClientEventRecorder &hooks = w.recorder;
+	auto crc = [&] {
+		XferCRC c;
+		o->xfer(c);
+		return c.getCRC();
+	};
+	const std::uint32_t before = crc();
+	const TextureSwap swap{ "a.tga", "b.tga" };
+	hooks.upgradeTexture(*o, swap, true);
+	hooks.upgradeTexture(*o, swap, false); // undone in the saved game: an empty list, which the block keeps
+	CHECK(crc() == before);
+	const std::vector<std::uint8_t> bytes = objectBytes(*o);
+	const std::vector<std::uint8_t> oldBytes = objectBytes(*old);
+	hooks.take();
+
+	// what the objects' construction asks during the load, before their blocks are read
+	hooks.upgradeTexture(*o, swap, true);
+	hooks.showSubObject(*o, "TORCH", false, true);
+	hooks.showSubObject(*o, "SMOKE", false, false);
+	hooks.showSubObject(*old, "TORCH", false, true);
+	XferLoad load(bytes);
+	o->xfer(load);
+	XferLoad oldLoad(oldBytes);
+	old->xfer(oldLoad);
+	hooks.loadedObjects();
+	std::vector<std::string> sent;
+	std::vector<ClientEvent> events = hooks.take();
+	for (size_t i = 0; i < events.size(); ++i)
+	{
+		CHECK(events[i].seq == events[0].seq + i); // no gap: the drawables' side counts
+		if (events[i].kind == ClientEvent::SHOW_SUB_OBJECT || events[i].kind == ClientEvent::UPGRADE_TEXTURE)
+		{
+			sent.push_back((events[i].object == o->getID() ? "new " : "old ") + (events[i].name.empty() ? events[i].textureSwap.first : events[i].name));
+		}
+	}
+	CHECK(sent == std::vector<std::string>{ "new SMOKE", "old TORCH" });
+	CHECK(objectBytes(*o) == bytes);
+	CHECK(events.back().seq + 1 == hooks.recorded());
 }
 
 namespace

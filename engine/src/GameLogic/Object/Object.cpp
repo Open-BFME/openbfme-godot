@@ -2908,11 +2908,12 @@ void Object::xfer(Xfer &x)
 	// + 0x468), written only once a refresh armed it (every other object keeps version 2's block)
 	// lane VISIONDEF-1: version 4 the vision ground reference (+ 0x1C4), written only once set (every other object keeps version 2's or 3's block)
 	// version 5 the formation a horde switched to (the template whose HordeContain it carries), written only while it is not its own template's
-	// version 6 the lasting parts requests of its drawable (S-5011), written only once there is one
+	// version 6 the lasting parts requests of its drawable (S-5011), written only once there was one (an empty list too: every request was undone); the
+	// client's, so a crc leaves them out
 	const bool threatArmed = m_scriptThreatDeadline != 0 || m_scriptThreat != 0.0f;
 	const HordeContain *horde = x.isLoading() ? nullptr : dynamic_cast<const HordeContain *>(getContain());
 	const ThingTemplate *formation = horde ? horde->swappedFormation() : nullptr;
-	const bool parts = m_drawableParts && !m_drawableParts->empty();
+	const bool parts = m_drawableParts && x.getXferMode() != XFER_CRC;
 	XferVersion version{ 1, (std::uint8_t)(x.isLoading() || parts ? 6 : formation ? 5 : m_visionGroundRef != 0.0f ? 4 : threatArmed ? 3 : 2) };
 	x.xferVersion(version);
 	// a load never reads its destination: the save-side values are built from the members only when saving (SAVES.md, rules for xfer authors)
