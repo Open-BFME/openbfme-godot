@@ -150,7 +150,7 @@ DENYLIST = {
     **dict.fromkeys(scripts("bfme1_hud bfme1_map_memory bfme1_plot bfme1_quit bfme1_castle_path bfme1_skirmish_ui bfme1_menu_backdrop bfme1"),
                     "manual: needs a private BFME1 installation"),
     **dict.fromkeys(scripts("""
-        audio_stress backlog3_focus bfme2camp1 buildperf cah_awards_display camp2 campsave1 floating_money_text
+        audio_stress backlog3_focus bfme2camp1 buildperf cah_awards_display camp2 campsave1 floating_money_text fx_batch_capacity
         apt_view3d_visibility hero_radius_cursor hudredraw hud_globe_visibility menustyle_native menustyle net_uber netlag1 occlude1 opts4 opts5
         macos_trackpad packed_model_texture pathperf1_render perf3_cull perfclient_views play3 player_house_color player_message_log
         pose_buffer pose_buffer_cull_query pose_buffer_query_trigger

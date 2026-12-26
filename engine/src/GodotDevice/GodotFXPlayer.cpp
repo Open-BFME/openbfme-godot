@@ -1196,6 +1196,32 @@ void FXPlayer::rebuild()
 static_assert(sizeof(FXParticleSystem::GpuDrawParams) == 53 * 4 && std::is_trivially_copyable<FXParticleSystem::GpuDrawParams>::value,
 	"GpuDrawParams changed: review the bytewise comparison in FXPlayer::upload");
 
+// Sprite and GPU particles change count almost every step. Reallocating a
+// MultiMesh each time discards its GPU buffers. Keep spare capacity, drawing
+// only the live prefix, and give it back when a burst has mostly died away.
+static PackedFloat32Array particleBuffer(MultiMesh &multi, int count)
+{
+	int capacity = multi.get_instance_count();
+	if (count > capacity || count < capacity / 4)
+	{
+		capacity = count > capacity ? std::max(count, capacity + capacity / 2) : count;
+		multi.set_instance_count(capacity);
+	}
+	if (multi.get_visible_instance_count() != count)
+	{
+		multi.set_visible_instance_count(count);
+	}
+	// Godot requires a full-capacity upload. Keep the unused tail stable for
+	// the byte comparison in setBufferIfChanged, even as the live count falls.
+	PackedFloat32Array buf;
+	buf.resize((int64_t)capacity * 20);
+	if (count < capacity)
+	{
+		std::memset(buf.ptrw() + (size_t)count * 20, 0, (size_t)(capacity - count) * 20 * sizeof(float));
+	}
+	return buf;
+}
+
 void FXPlayer::setBufferIfChanged(Batch &b, const PackedFloat32Array &buf)
 {
 	if (b.lastBuffer.size() == buf.size() && (buf.is_empty() || std::memcmp(b.lastBuffer.ptr(), buf.ptr(), (size_t)buf.size() * sizeof(float)) == 0))
@@ -1334,12 +1360,7 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 				});
 			}
 			const size_t count = all.size() * (size_t)layers;
-			if ((size_t)bp->multi->get_instance_count() != count)
-			{
-				bp->multi->set_instance_count((int)count);
-			}
-			PackedFloat32Array buf;
-			buf.resize((int64_t)(count * 20));
+			PackedFloat32Array buf = particleBuffer(*bp->multi.ptr(), (int)count);
 			float *w = buf.ptrw();
 			size_t n = 0;
 			for (int layer = 0; layer < layers; ++layer)
@@ -1462,12 +1483,7 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 			}
 			(void)mat;
 			const size_t count = d.gpu.size();
-			if ((size_t)bp->multi->get_instance_count() != count)
-			{
-				bp->multi->set_instance_count((int)count);
-			}
-			PackedFloat32Array buf;
-			buf.resize((int64_t)(count * 20));
+			PackedFloat32Array buf = particleBuffer(*bp->multi.ptr(), (int)count);
 			float *w = buf.ptrw();
 			for (size_t i = 0; i < count; ++i)
 			{
