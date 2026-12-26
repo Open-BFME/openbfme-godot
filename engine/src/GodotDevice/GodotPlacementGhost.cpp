@@ -290,9 +290,9 @@ void PlacementGhostRenderer::drawIcon(size_t i, PlacementIcons::Icon &icon, Icon
 				else
 				{
 					ev.instance = view.inst->add_instance(mid, xf, String(), 0.0, 1.0);
-					if (ev.instance >= 0 && d.getHouseColor() != 0)
+					if (ev.instance >= 0 && (d.ownerColorFor(e) & 0xFFFFFFu) != 0)
 					{
-						view.inst->set_instance_house_color(ev.instance, houseColorOf(d.getHouseColor())); // RW 0x674504 (slot 0 only)
+						view.inst->set_instance_house_color(ev.instance, houseColorOf(d.ownerColorFor(e))); // RW 0x674504 (slot 0 only)
 					}
 				}
 			}

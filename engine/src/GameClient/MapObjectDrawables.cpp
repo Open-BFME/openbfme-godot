@@ -4,6 +4,7 @@
 #include "GameClient/MapObjectDrawables.h"
 
 #include "Common/AsciiString.h"
+#include "Common/Player.h"
 #include "Common/Thing/KindOfTokens.h"
 #include "GameClient/MapHordeSpawn.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.h"
@@ -145,7 +146,7 @@ std::vector<std::string> MapObjectCreation::stopLines()
 		"[S-116] map.ini: only the Object / ChildObject / ObjectReskin blocks of a map.ini are applied (load type 2); its other blocks are recorded by the stub registry and not applied",
 		"[S-117] scorch decals (Scorch objects, 412 in the corpus) are terrain decals the terrain visual draws; lane FEAT-BLDFX-1 adds every one of them to the 500-entry scorch buffer at map load (BFME2 W3DTerrainVisualLoad.cpp:526; position, objectRadius, scorchType) and the client draws that buffer (the group's exact vertex shade and terrain grid remain: see docs/STOPS.md)",
 		"[S-118] horde members: the members of a horde object's InitialPayload stand on HordeContainCore's formation slots at the horde's position and angle (RW 0x877751 / 0x873F30 / 0x875847); that they are created with the horde in payload order and take the free slots one by one, that a member faces its horde's angle, and that banner carriers, leaders and the minimum horde size are ignored is inference; RandomOffset slot draws use a fixed-seed generator, not the map start's logic RNG",
-		"[S-119] house colour: the owner's colour is the SidesList playerColor, or when the map sets none the PreferredColor of its faction's PlayerTemplate (templates that define a StartingBuilding only: Civilian, Neutral and Observer have none; retail takes the lobby colour of the slot), and a model draws it as base = mix(base, base * team, house texture alpha) where housecolor.ini names a texture for the stage 0 texture (the HC_ textures are 64 x 64 images whose alpha marks the team region). The combine is a HYPOTHESIS: defaultw3d.fxo has HouseColorEnable / HouseColorTexture parameters (the engine sets the texture, RW 0x54C0D2) but none of its pixel shaders samples a house colour texture, so the real combine is not recoverable from the effect (S-022)",
+		"[S-119] house colour: the owner's colour is the SidesList playerColor, else the PreferredColor of the side's PlayerTemplate, else 0x404040 for a side without one, as BFME2 1.06 gives them (Player::init 0x6AF729, setColorsFromDict 0x6A9ACC), and only a draw module with OkToChangeModelColor takes it (0x4B51DA); RotWK's own code for these two rules was not read, and a map drawn outside a game knows no lobby colour (the combine is S-022's)",
 	};
 }
 
@@ -222,18 +223,17 @@ bool MapObjectGameData::scanText(const std::string &text, MapObjectOptions &out,
 bool MapObjectGameData::scanPlayerTemplates(const std::string &text, MapObjectOptions &out, std::string *error)
 {
 	std::string name;
-	bool inBlock = false, plays = false, haveColor = false;
+	bool inBlock = false;
 	std::uint32_t color = 0;
 	size_t templates = 0;
 	size_t pos = 0;
 	auto flush = [&]() {
-		if (inBlock && plays && haveColor)
+		if (inBlock)
 		{
 			out.factionColors[name] = color;
 		}
 		inBlock = false;
-		plays = false;
-		haveColor = false;
+		color = 0;
 	};
 	while (pos <= text.size())
 	{
@@ -284,17 +284,12 @@ bool MapObjectGameData::scanPlayerTemplates(const std::string &text, MapObjectOp
 		while (!key.empty() && std::isspace((unsigned char)key.back())) key.pop_back();
 		size_t v0 = val.find_first_not_of(" \t");
 		val = v0 == std::string::npos ? std::string() : val.substr(v0);
-		if (AsciiStringUtil::compareNoCase(key, "StartingBuilding") == 0)
-		{
-			plays = !val.empty() && AsciiStringUtil::compareNoCase(val, "None") != 0; // a faction that starts with a building is a real faction (not Civilian / Neutral / Observer)
-		}
-		else if (AsciiStringUtil::compareNoCase(key, "PreferredColor") == 0)
+		if (AsciiStringUtil::compareNoCase(key, "PreferredColor") == 0)
 		{
 			int r = 0, g = 0, bl = 0;
 			if (std::sscanf(val.c_str(), "R:%d G:%d B:%d", &r, &g, &bl) == 3)
 			{
 				color = ((std::uint32_t)(r & 255) << 16) | ((std::uint32_t)(g & 255) << 8) | (std::uint32_t)(bl & 255);
-				haveColor = true;
 			}
 		}
 	}
@@ -565,22 +560,26 @@ void collectSides(const LoadedMap &map, const MapObjectOptions &options, std::ve
 		p.faction = s.dict.getAsciiString("playerFaction");
 		if (exists)
 		{
-			p.hasColor = true;
 			p.colorRGB = (std::uint32_t)color & 0xFFFFFFu;
 			p.colorSource = MapSidePlayer::COLOR_MAP;
-			++rep.sidesWithMapColor;
 		}
 		else if (options.factionColors.count(p.faction))
 		{
-			p.hasColor = true;
 			p.colorRGB = options.factionColors.at(p.faction);
 			p.colorSource = MapSidePlayer::COLOR_FACTION;
-			++rep.sidesWithFactionColor;
 		}
 		else
 		{
-			++rep.sidesWithoutColor;
+			p.colorRGB = Player::kNoTemplateColor & 0xFFFFFFu;
+			p.colorSource = MapSidePlayer::COLOR_NO_TEMPLATE;
 		}
+		p.hasColor = p.colorRGB != 0;
+		if (!p.hasColor)
+		{
+			p.colorSource = MapSidePlayer::COLOR_NONE;
+		}
+		++(p.colorSource == MapSidePlayer::COLOR_MAP ? rep.sidesWithMapColor : p.colorSource == MapSidePlayer::COLOR_FACTION ? rep.sidesWithFactionColor
+			: p.colorSource == MapSidePlayer::COLOR_NO_TEMPLATE ? rep.sidesWithoutTemplate : rep.sidesWithoutColor);
 		sides.push_back(p);
 	}
 }

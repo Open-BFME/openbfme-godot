@@ -81,13 +81,11 @@ void ClientEventRecorder::objectCreated(Object &obj)
 	}
 	if (const Player *p = obj.getControllingPlayer())
 	{
-		if (p->hasTeamColor())
-		{
-			e.hasHouseColor = true;
-			// lane WEATHER-1: Drawable::friend_bindToObject (RW 0x674566) colours the drawable with Object::getNightIndicatorColor (RW 0x68B71F: the
-			// player's + 0x2A4) when TheGlobalData's time of day is NIGHT (+ 0x134 == 4), else getIndicatorColor (RW 0x68B6F5, + 0x2A0)
-			e.houseColor = settings.night ? p->getPlayerNightColor() : p->getPlayerColor();
-		}
+		// lane WEATHER-1: Drawable::friend_bindToObject (RW 0x674566) colours the drawable with Object::getNightIndicatorColor (RW 0x68B71F: the
+		// player's + 0x2A4) when TheGlobalData's time of day is NIGHT (+ 0x134 == 4), else getIndicatorColor (RW 0x68B6F5, + 0x2A0). It asks nothing
+		// about the player: a civilian or neutral owner tints too (BFME2 0x674240)
+		e.hasHouseColor = true;
+		e.houseColor = p->getIndicatorColor(settings.night);
 	}
 	// the client modules of the drawable, resolved here on the logic owner in the drawable's creation order (review r2: the render side must not
 	// intern into the logic's name keys or count in its factory; the key allocation order is the one the synchronous drawable constructor had)
@@ -174,6 +172,20 @@ void ClientEventRecorder::deselectLocal(Object &obj)
 	ClientEvent &e = push(ClientEvent::DESELECT_LOCAL, obj);
 	const Player *owner = obj.getControllingPlayer();
 	e.ownerIndex = owner ? owner->getPlayerIndex() : -1;
+}
+
+void ClientEventRecorder::ownerChanged(Object &obj)
+{
+	// a capture flag's colour belongs to its raising and lowering (pushFlush: RW 0x4BF1DE -> 0x4BF214, RW 0x853D31), which runs after the owner changed
+	static const int captureFlag = ObjectTemplateInfoBuilder::kindOfIndex("CAPTUREFLAG");
+	if (obj.clientHooks() != this || (captureFlag >= 0 && obj.isKindOf((unsigned)captureFlag)))
+	{
+		return;
+	}
+	const Player *owner = obj.getControllingPlayer();
+	ClientEvent &e = push(ClientEvent::OWNER_COLOR, obj);
+	e.hasHouseColor = true;
+	e.houseColor = owner ? owner->getIndicatorColor(m_logic.settings().night) : 0xFF000000u; // BFME2 0x68B04A / 0x68B074: no player, black (no tint)
 }
 
 void ClientEventRecorder::flashHeroButton(const std::string &templateName, int frames)
@@ -329,22 +341,23 @@ void ClientEventRecorder::pushFlush(Object &obj)
 		// capturer before ownership transfers. Cancel returns to the current owner.
 		const Object *capturer = m_logic.findObjectByID(obj.getCapturerID());
 		const Player *player = capturer ? capturer->getControllingPlayer() : obj.getControllingPlayer();
+		const bool night = m_logic.settings().night;
 		if (deferCapturePresentation)
 		{
 			e.deferredSubObjects = std::move(deferredSubObjects);
 			e.hasDeferredHouseColor = true;
-			e.deferredHouseColor = player ? player->getPlayerColor() : 0;
+			e.deferredHouseColor = player ? player->getIndicatorColor(night) : 0;
 			if (recaptureTransition)
 			{
 				const Player *owner = obj.getControllingPlayer();
 				e.hasHouseColor = true;
-				e.houseColor = owner ? owner->getPlayerColor() : 0;
+				e.houseColor = owner ? owner->getIndicatorColor(night) : 0;
 			}
 		}
 		else
 		{
 			e.hasHouseColor = true;
-			e.houseColor = player ? player->getPlayerColor() : 0;
+			e.houseColor = player ? player->getIndicatorColor(night) : 0;
 		}
 	}
 	e.scriptTarget = DrawableScriptTarget::capture(m_logic, obj); // lane FX-3: what the state scripts this flush starts ask about (RW 0x73667D / 0x734A75)

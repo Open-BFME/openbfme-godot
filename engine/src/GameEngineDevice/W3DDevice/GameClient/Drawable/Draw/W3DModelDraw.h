@@ -259,6 +259,12 @@ public:
 
 	static void buildFieldParse(MultiIniFieldParse &p);
 
+	// Whether a draw module takes its owner's colour. BFME2 0x670FAC hands the indicator colour to the ObjectDrawInterface of every draw module
+	// (vslot 42); W3DModelDraw::replaceIndicatorColor (0x4B51DA, the one function in all three model draw interface tables) returns at once unless the
+	// module data's OkToChangeModelColor (+ 0x68, default No) is set, and W3DFloorDraw / W3DPropDraw have no such interface (vslot 42 of 0xBCD4E0 /
+	// 0xBCD328 returns null). A Create-a-Hero's colour set does not ask (0x4B901D). RotWK: the same field; its function was not read (S-119)
+	static bool takesOwnerColor(const ModuleData *data);
+
 	// Parsed lists.
 	std::vector<ModelConditionInfo> m_conditionStates;
 	std::vector<AnimationStateInfo> m_animationStates;

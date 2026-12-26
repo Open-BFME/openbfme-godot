@@ -680,7 +680,7 @@ TEST_CASE("mapobj creation: every stop line is registered in docs/STOPS.md and c
 	CHECK(MapObjectCreation::stopLines().size() == 10);
 }
 
-TEST_CASE("mapobj creation: side colours come from playerColor, else from the PreferredColor of a faction PlayerTemplate (S-119)")
+TEST_CASE("mapobj creation: side colours come from playerColor, else from the PreferredColor of the side's PlayerTemplate, else 0x404040 (S-119)")
 {
 	MapObjectOptions o;
 	std::string err;
@@ -688,7 +688,9 @@ TEST_CASE("mapobj creation: side colours come from playerColor, else from the Pr
 		"PlayerTemplate FactionCivilian\n  Side = Civilian\n  PlayableSide = No\n  PreferredColor = R:64 G:64 B:64\nEnd\n"
 		"PlayerTemplate FactionMen ; the good men\n  PlayableSide      = No\n  StartingBuilding = MenFortress\n  PreferredColor\t  = R:43 G:150 B:179\nEnd\n"
 		"PlayerTemplate FactionNoColor\n  StartingBuilding = X\nEnd\n", o, &err));
-	CHECK(o.factionColors.size() == 1); // civilians have no StartingBuilding, and a template without a colour has none
+	CHECK(o.factionColors.size() == 3); // every template, whether or not it can be played (BFME2 0x6AF729)
+	CHECK(o.factionColors["FactionCivilian"] == 0x404040u);
+	CHECK(o.factionColors["FactionNoColor"] == 0u); // names none: black, which tints nothing
 	REQUIRE(o.factionColors.count("FactionMen") == 1);
 	CHECK(o.factionColors["FactionMen"] == ((43u << 16) | (150u << 8) | 179u));
 	CHECK_FALSE(MapObjectGameData::scanPlayerTemplates("Nothing here\n", o, &err));
@@ -697,7 +699,7 @@ TEST_CASE("mapobj creation: side colours come from playerColor, else from the Pr
 	REQUIRE(w.load(kObjects).empty());
 	Scene s;
 	s.options = o;
-	SidesInfo mapColor, factionOnly, civilian, none;
+	SidesInfo mapColor, factionOnly, civilian, none, noColor;
 	mapColor.dict.setAsciiString("playerName", "P1");
 	mapColor.dict.setAsciiString("playerFaction", "FactionMen");
 	mapColor.dict.setInt("playerColor", 0xFFFF0000); // the alpha byte is not part of the colour
@@ -706,19 +708,28 @@ TEST_CASE("mapobj creation: side colours come from playerColor, else from the Pr
 	civilian.dict.setAsciiString("playerName", "Civ");
 	civilian.dict.setAsciiString("playerFaction", "FactionCivilian");
 	none.dict.setAsciiString("playerName", "P4");
-	s.map.sides.sides = { mapColor, factionOnly, civilian, none };
+	noColor.dict.setAsciiString("playerName", "P5");
+	noColor.dict.setAsciiString("playerFaction", "FactionNoColor");
+	s.map.sides.sides = { mapColor, factionOnly, civilian, none, noColor };
 	s.map.chunks.objects = { object("Building1", 1, 1) };
 	s.run(w);
-	REQUIRE(s.out.sides.size() == 4);
+	REQUIRE(s.out.sides.size() == 5);
 	CHECK(s.out.sides[0].colorSource == MapSidePlayer::COLOR_MAP);
 	CHECK(s.out.sides[0].colorRGB == 0xFF0000u);
 	CHECK(s.out.sides[1].colorSource == MapSidePlayer::COLOR_FACTION);
 	CHECK(s.out.sides[1].colorRGB == o.factionColors["FactionMen"]);
-	CHECK_FALSE(s.out.sides[2].hasColor);
-	CHECK_FALSE(s.out.sides[3].hasColor);
+	CHECK(s.out.sides[2].hasColor);
+	CHECK(s.out.sides[2].colorSource == MapSidePlayer::COLOR_FACTION);
+	CHECK(s.out.sides[2].colorRGB == 0x404040u);
+	CHECK(s.out.sides[3].hasColor);
+	CHECK(s.out.sides[3].colorSource == MapSidePlayer::COLOR_NO_TEMPLATE);
+	CHECK(s.out.sides[3].colorRGB == 0x404040u);
+	CHECK_FALSE(s.out.sides[4].hasColor);
+	CHECK(s.out.sides[4].colorSource == MapSidePlayer::COLOR_NONE);
 	CHECK(s.out.report.sidesWithMapColor == 1);
-	CHECK(s.out.report.sidesWithFactionColor == 1);
-	CHECK(s.out.report.sidesWithoutColor == 2);
+	CHECK(s.out.report.sidesWithFactionColor == 2);
+	CHECK(s.out.report.sidesWithoutTemplate == 1);
+	CHECK(s.out.report.sidesWithoutColor == 1);
 }
 
 // ---- S-110: the OnCreated Lua handlers (scriptevents.xml, scripts.lua) --------------------------------------------------------

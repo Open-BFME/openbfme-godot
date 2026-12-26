@@ -876,6 +876,12 @@ void ModelConditionInfo::addPublicBone(const std::string &lowerBoneName)
 // it "<DefaultEmptyIdleAnimationState>" and pushes it onto the animation state list before any INI state is parsed. An explicit
 // IdleAnimationState is inserted in FRONT of it (RW 0x4C8840), so it is only reached by RW 0x4B4443's empty-condition pass when the
 // module has no IdleAnimationState: the idle fallback of retail.
+bool W3DModelDrawModuleData::takesOwnerColor(const ModuleData *data)
+{
+	const W3DModelDrawModuleData *model = dynamic_cast<const W3DModelDrawModuleData *>(data);
+	return model && model->m_okToChangeModelColor;
+}
+
 W3DModelDrawModuleData::W3DModelDrawModuleData()
 {
 	AnimationStateInfo empty;

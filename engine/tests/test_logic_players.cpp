@@ -202,7 +202,7 @@ TEST_CASE("players: the skirmish setup makes the neutral player first, teams, co
 	CHECK(at->getControllingPlayer() == alice);
 	CHECK(pl.teams().findTeam("teamAlice") == at);
 	CHECK(pl.getNeutralPlayer()->getDefaultTeam()->getName() == "team");
-	// the team colour tints models only for a faction that can be played (a StartingBuilding) or a colour the map / lobby chose (S-119)
+	// a colour of its own: a faction that can be played (a StartingBuilding) or a colour the map / lobby chose (the radar's blips)
 	CHECK(alice->hasTeamColor());
 	CHECK_FALSE(pl.getNeutralPlayer()->hasTeamColor());
 	// relationships: different team numbers = enemies, self allies, the neutral player neutral

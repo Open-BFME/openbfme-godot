@@ -703,7 +703,7 @@ void StealthUpdate::swapDisguise()
 			if (client) // RW 0x776F5C .. 0x776FA6: the object's own drawable back in its own colour (RW 0x68B71F / 0x68B6F5)
 			{
 				const Player *own = obj->getControllingPlayer();
-				client->replaceDrawable(*obj, obj->getTemplate(), own && own->hasTeamColor(), own ? own->getPlayerColor() : 0u);
+				client->replaceDrawable(*obj, obj->getTemplate(), own != nullptr, own ? own->getIndicatorColor(obj->logic().settings().night) : 0u);
 			}
 			playFX(m_data->m_disguiseRevealFX); // RW 0x776FFA: DisguiseRevealFX (data + 0x3C) at the object's position (RW 0x494615)
 			m_disguised = false;
@@ -714,7 +714,7 @@ void StealthUpdate::swapDisguise()
 		if (client) // RW 0x777073 .. 0x7770C0: the disguise template's drawable in the disguise player's colour (Player + 0x2A0 / + 0x2A4)
 		{
 			const Player *as = obj->logic().players().getNthPlayer(m_disguisePlayer);
-			client->replaceDrawable(*obj, m_disguiseTemplate, as && as->hasTeamColor(), as ? as->getPlayerColor() : 0u);
+			client->replaceDrawable(*obj, m_disguiseTemplate, as != nullptr, as ? as->getIndicatorColor(obj->logic().settings().night) : 0u);
 		}
 		playFX(m_data->m_disguiseFX); // RW 0x777103: DisguiseFX (data + 0x40)
 		m_disguised = true;
@@ -1057,7 +1057,7 @@ UpdateSleepTime StealthUpdate::update()
 			if (ObjectClientHooks *client = obj->clientHooks())
 			{
 				const Player *as = obj->logic().players().getNthPlayer(m_disguisePlayer);
-				client->replaceDrawable(*obj, m_disguiseTemplate, as && as->hasTeamColor(), as ? as->getPlayerColor() : 0u);
+				client->replaceDrawable(*obj, m_disguiseTemplate, as != nullptr, as ? as->getIndicatorColor(obj->logic().settings().night) : 0u);
 			}
 		}
 	}

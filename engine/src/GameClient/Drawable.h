@@ -103,6 +103,7 @@ struct DrawEntry
 	const ModuleData *data = nullptr;
 	std::string staticModel;          ///< tree / prop / floor kinds: the model the module shows ("" when none)
 	std::string notDrawnReason;       ///< why a non-model entry draws nothing
+	bool takesOwnerColor = false;     ///< W3DModelDrawModuleData::takesOwnerColor (the module's OkToChangeModelColor)
 	std::unique_ptr<W3DScriptedModelDraw> draw; ///< MODEL kind
 	std::unique_ptr<W3DLightDraw> lightDraw;    ///< lane LOCAL-28: the W3DLightDraw runtime of a NOT_DRAWN entry whose data is a W3DLightDrawModuleData (lights are not a model)
 	bool animated = false;            ///< advance() would change the draw (W3DScriptedModelDraw::needsAdvance, set at creation and on every flag change, never lowered by an advance: the pose after a blend's promotion is still pushed): advance() each render frame
@@ -207,11 +208,24 @@ public:
 
 	float getInstanceScale() const { return m_scale; }
 	void setInstanceScale(float scale) { m_scale = scale; }
-	// 0xAARRGGBB of the owner's colour, 0 when the owner has none
+	// 0xAARRGGBB of the owner's colour (BFME2 Drawable + 0x454), 0 when the drawable has none
 	std::uint32_t getHouseColor() const { return m_houseColor; }
-	void setHouseColor(std::uint32_t argb) { m_houseColor = argb; }
+	void setHouseColor(std::uint32_t argb)
+	{
+		m_customRevision += m_houseColor != argb ? 1u : 0u; // a drawable that stands still is redrawn in the new colour
+		m_houseColor = argb;
+	}
+	// BFME2 Drawable + 0x3AA (0x670FAC): off hands the draw modules no colour; the colour itself stays (DrawableManager::enableHouseColor)
+	bool houseColorShown() const { return m_houseColorShown; }
+	void showHouseColor(bool on)
+	{
+		m_customRevision += m_houseColorShown != on ? 1u : 0u;
+		m_houseColorShown = on;
+	}
+	// the owner's colour as the draw module `e` recolours its model with it: 0 for a module that takes none
+	std::uint32_t ownerColorFor(const DrawEntry &e) const { return m_houseColorShown && e.takesOwnerColor ? m_houseColor : 0u; }
 	// lane CAH-2 (RW 0x6727B0): the house colour set the draw modules recolour with (kind 0 none, 1 .. 3 colours, HouseColor.h); the revision moves on
-	// every set so the device layer re-applies it
+	// every set, and when the owner's colour or its display changes, so the device layer re-applies it
 	void setCustomColors(int kind, const std::uint32_t colors[3])
 	{
 		m_customKind = kind;
@@ -408,6 +422,7 @@ private:
 	ModelConditionFlags m_flags;
 	float m_scale = 1.0f;
 	std::uint32_t m_houseColor = 0;
+	bool m_houseColorShown = true;
 	int m_customKind = 0;                              // lane CAH-2
 	std::uint32_t m_customColors[3] = { 0u, 0u, 0u };
 	std::uint32_t m_customRevision = 0;
