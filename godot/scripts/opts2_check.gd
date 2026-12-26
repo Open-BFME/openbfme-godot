@@ -239,6 +239,19 @@ func run_game(p_game: Node, p_shots: String) -> int:
 		str(stats))
 	check("the level %s is in effect in the game (texture reduction %d)" % [detail.level_name, detail.texture_reduction],
 		ClassDB.class_call_static("GameWorld", "get_texture_reduction") == int(detail.texture_reduction), "")
+	# TerrainLOD, ShaderLOD and ModelLOD (S-3402): the tiers of the level are the loaded game's, and its terrain draws with their technique
+	var tiers := {"use_terrain_normal_map": detail.use_terrain_normal_map, "terrain_lod": detail.terrain_lod, "shader_lod": detail.shader_lod,
+		"shader_material_replacement": detail.shader_material_replacement, "show_props": detail.show_props, "model_lod": detail.model_lod}
+	check("the game loaded with the level's terrain, shader and model detail", game._report.get("detail_tiers", {}) == tiers, "%s, want %s" % [game._report.get("detail_tiers"), tiers])
+	var ground: String = options.TERRAIN_SHADER if detail.use_terrain_normal_map else options.TERRAIN_LOW_SHADER
+	var ground_shaders := {}
+	for mesh in game._world.find_children("Chunk_*", "MeshInstance3D", true, false):
+		ground_shaders[mesh.mesh.surface_get_material(0).shader.resource_path] = true
+	check("the terrain draws with %s" % ground.get_file(), ground_shaders.keys() == [ground], str(ground_shaders.keys()))
+	var client: Dictionary = game._report.get("client_only", {})
+	var props := int(client.get("props", -1)) # the map's own number (a map without props has none to leave out)
+	check("the map's %d props are %s" % [props, "drawn" if detail.show_props else "left out"],
+		props >= 0 and int(client.get("hidden_props", -1)) == (0 if detail.show_props else props), str(client))
 	check("Brightness %s draws the gamma pass (gamma %.2f)" % [str(shell.get_option("Brightness")), float(detail.display_gamma)],
 		options._gamma_layer.visible == (float(detail.display_gamma) != 1.0), "visible %s" % options._gamma_layer.visible)
 	var icons: Dictionary = hud.get_icon_ui() if hud.has_method("get_icon_ui") else {}

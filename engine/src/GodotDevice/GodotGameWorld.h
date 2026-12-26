@@ -39,6 +39,7 @@
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DScriptedModelDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DStreakDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/HouseColor.h" // lane HCKEY-1: EntryView::staticKeyPalette
+#include "GameEngineDevice/W3DDevice/GameClient/TerrainLightScale.h" // DetailTiers
 #include "GameEngineDevice/W3DDevice/GameClient/W3DVegetationSway.h"
 #include "GodotDevice/GodotShaderWarmup.h"
 #include "GodotDevice/GodotW3DMaterial.h"
@@ -85,6 +86,15 @@ class GodotWeather; // lane WEATHER-1
 class RetailFileSystem;
 class W3DInstancer;
 class PlacementGhostRenderer;
+
+// what GameWorld::set_detail_tiers takes (outside the class: a static member of it needs the default initializers)
+struct DetailTiers
+{
+	TerrainLightScale::Lod lod; // the High tier until the detail level is applied
+	bool shaderMaterialReplacement = true;
+	bool showProps = true;
+	int modelLOD = 3;
+};
 
 class GameWorld : public Node3D
 {
@@ -577,6 +587,15 @@ public:
 	// lane OPTS-2: the texture reduction of the static detail level for the W3D textures loaded from now on (W3DMaterialFactory::Set_Texture_Reduction)
 	static void set_texture_reduction(int64_t reduction);
 	static int64_t get_texture_reduction();
+	// The static detail level's TerrainLOD and ShaderLOD (stop S-3402; GameLODManager::state, from game_options.gd) for the games loaded from now on, as
+	// the detail rows are greyed in a game: `use_terrain_normal_map` (GlobalData + 0x49), `terrain_lod` (manager + 0x1780) and `shader_lod` ([RW 0xD9B058])
+	// name the terrain technique and the map's light scale (TerrainLightScale.h); `shader_material_replacement` (RW 0xDD1E50) the classic materials'
+	// conversion to DefaultW3D.fx; `show_props` (GlobalData + 0x1C) the W3DPropDraw models; `model_lod` (manager + 0x1774)
+	// the models' M / L files, the draw modules and the trees of the lowest detail. Presentation only: the objects of the map stay the same.
+	static void set_detail_tiers(bool use_terrain_normal_map, int64_t terrain_lod, int64_t shader_lod, bool shader_material_replacement, bool show_props,
+		int64_t model_lod);
+	// what set_detail_tiers set, under its argument names; the loaded game's own are in its report ("detail_tiers")
+	static Dictionary get_detail_tiers();
 	// lane BLOBSHADOW-1: the static detail level's UseShadowDecals / UseShadowVolumes (GlobalData + 0x61 / + 0x60; ShadowLOD Low and Medium draw the
 	// SHADOW_DECAL blobs, Medium the volumes; both off while shadow mapping is on, RW 0x601D5B), from object_shadows.gd
 	static void set_shadow_decals(bool decals, bool volumes);
@@ -902,6 +921,13 @@ private:
 	std::vector<std::uint8_t> m_decalVisit, m_streakVisit; // per drawable slot: the walk below has something to do for it
 	static inline bool s_shadowDecals = false;
 	static inline bool s_shadowVolumes = false;
+	static Dictionary detailTiersDictionary(const DetailTiers &tiers);
+	// DONOR (BFME2-Rebuild W3DPropBuffer.cpp, tier B) and TARGET (BFME2 1.06 0x000EEBF7: `cmp byte [GlobalData + 0x1C], 0; je` to the end): the prop buffer's
+	// addProp takes no prop while ShowProps is off. W3DPropDraw::reactToTransformChange (0x000CEF9F) and W3DTerrainVisual::addProp (0x0009257A) both go through
+	// it, so the live and the client-only props are left out. INFERENCE: RotWK's addProp reads the same flag (only its writer, RW 0x601C62, was read).
+	bool propHidden(int drawKind) const;
+	static inline DetailTiers s_detailTiers;
+	DetailTiers m_detailTiers; // the loaded game's: s_detailTiers as its load began
 
 	Ref<RetailFileSystem> m_fs;
 	std::unique_ptr<RetailObjectWorld> m_world;

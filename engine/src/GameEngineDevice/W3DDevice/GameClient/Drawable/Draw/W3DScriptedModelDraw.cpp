@@ -179,6 +179,16 @@ void W3DScriptedModelDraw::setModelConditionFlags(const ModelConditionFlags &fla
 	}
 }
 
+std::string W3DScriptedModelDraw::detailModelName(W3DDrawAssets &assets, const W3DModelDrawModuleData &data, const std::string &name, int modelLodNumber)
+{
+	if (!data.m_staticModelLODMode || name.empty() || (modelLodNumber != 1 && modelLodNumber != 2))
+	{
+		return name;
+	}
+	const std::string lower = name + (modelLodNumber == 1 ? "M" : "L");
+	return assets.model(lower, nullptr) ? lower : name;
+}
+
 // ZH W3DModelDraw::setModelState (W3DModelDraw.cpp:2911-3181), the render object part (the RotWK virtual is RW 0x4C451D, not
 // transcribed: S-090): recreate the render object when the model or the turret bones differ, validate the bones either way.
 void W3DScriptedModelDraw::applyModelState(const ModelConditionInfo *state)
@@ -187,9 +197,13 @@ void W3DScriptedModelDraw::applyModelState(const ModelConditionInfo *state)
 	{
 		return; // ZH: "if the requested state is the current state ... just punt"
 	}
-	const std::string newName = AsciiStringUtil::lowered(state->modelName());
+	const std::string &plainName = state->modelName();
+	const std::string detailName = detailModelName(m_assets, m_data, plainName, m_options.modelLodNumber);
+	const std::string &drawnName = detailName == plainName ? plainName : *m_detailNames.insert(detailName).first;
+	const std::string newName = AsciiStringUtil::lowered(drawnName);
 	const bool recreate = m_curModelInfo == nullptr || newName != m_modelName || turretNamesDiffer(state, m_curModelInfo);
 	m_curModelInfo = state;
+	m_drawnModelName = &drawnName;
 	if (!state->particleSysBones.empty() || !state->fxEvents.empty())
 	{
 		stop("S-095", "model state " + ModelCondition::describe(state->conditions) + " has ParticleSysBone / FXEvent entries, which are stored but not played");
@@ -202,10 +216,10 @@ void W3DScriptedModelDraw::applyModelState(const ModelConditionInfo *state)
 		if (!newName.empty())
 		{
 			std::string err;
-			m_model = m_assets.model(state->modelName(), &err);
+			m_model = m_assets.model(drawnName, &err);
 			if (!m_model)
 			{
-				error("model " + state->modelName() + " is not available: " + err);
+				error("model " + drawnName + " is not available: " + err);
 			}
 		}
 		// hidden sub objects: a new render object starts with its meshes' own HIDDEN flags; RetainSubObjects keeps what scripts hid
@@ -668,7 +682,7 @@ const HAnimClass *W3DScriptedModelDraw::resolveAnimation(const W3DAnimationInfo 
 	lookup.names = info.animationNames;
 	// RW 0x4BEA54-0x4BEA86: StaticModelLODMode (+0x135) and SwitchModelLODMode (+0x134) number the names
 	lookup.numbered = m_data.m_staticModelLODMode || m_data.m_switchModelLODMode;
-	lookup.number = m_options.animationLodNumber;
+	lookup.number = m_data.m_staticModelLODMode ? m_options.modelLodNumber : 0;
 	return m_assets.animation(lookup, resolved, err);
 }
 
@@ -711,7 +725,7 @@ const HAnimClass *W3DScriptedModelDraw::repairMissingMovementAnimation(const Ani
 				if (name.find('.') == std::string::npos) lookup.names.push_back(name);
 			}
 			lookup.numbered = m_data.m_staticModelLODMode || m_data.m_switchModelLODMode;
-			lookup.number = m_options.animationLodNumber;
+			lookup.number = m_data.m_staticModelLODMode ? m_options.modelLodNumber : 0;
 			if (!lookup.names.empty()) animation = m_assets.animation(lookup, resolved, &error);
 			qualification = "; qualified bare name with displayed hierarchy " + m_model->HierarchyName;
 		}
@@ -1215,7 +1229,7 @@ void W3DScriptedModelDraw::frame(W3DDrawFrame &f) const
 {
 	if (m_curModelInfo)
 	{
-		f.modelName = m_curModelInfo->modelName();
+		f.modelName = *m_drawnModelName;
 	}
 	else
 	{
@@ -1278,7 +1292,7 @@ void W3DScriptedModelDraw::poseView(W3DDrawPoseView &v) const
 {
 	static const std::string none;
 	static const std::set<int> noHidden;
-	v.modelName = m_curModelInfo ? &m_curModelInfo->modelName() : &none;
+	v.modelName = m_curModelInfo ? m_drawnModelName : &none;
 	v.model = m_model;
 	int n = 0;
 	for (int i = 0; i < 3; ++i)

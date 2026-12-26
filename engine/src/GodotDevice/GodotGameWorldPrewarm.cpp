@@ -26,6 +26,7 @@
 #include "GameClient/ControlBarCommands.h"
 #include "GameClient/MapUtil.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DScriptedModelDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DTreeDraw.h"
 #include "Common/Thing/KindOfTokens.h"
 #include "GameLogic/Module/HordeContain.h"
@@ -230,6 +231,11 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 			}
 		}
 	};
+	// the file a drawable of this game asks for: at a lower Model Detail not the state's own model (S-3402)
+	DrawServices &services = m_game->drawables().services();
+	const auto detailModel = [&services](const W3DModelDrawModuleData &draw, const std::string &name) {
+		return W3DScriptedModelDraw::detailModelName(services.drawAssets, draw, name, W3DScriptedModelDraw::lodNumberOf(services.modelLOD));
+	};
 	std::function<void(const ThingTemplate *, bool)> addTemplate = [&](const ThingTemplate *tt, bool essential) {
 		if (!tt || !seenTemplates.insert(tt->getName()).second)
 		{
@@ -247,7 +253,22 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 			structure = kindOf("STRUCTURE");
 			wallTop = kindOf("WALK_ON_TOP_OF_WALL"); // selectionDecalReceiver
 		}
-		const std::string defaultModel = toNative(get_template_model(toGodot(tt->getName())));
+		const std::string plainDefault = toNative(get_template_model(toGodot(tt->getName())));
+		std::string defaultModel = plainDefault;
+		for (const ThingTemplate::Nugget &n : tt->getFinalOverride()->drawModules().nuggets())
+		{
+			// the first model draw module with a default state, as get_template_model
+			if (const W3DModelDrawModuleData *draw = dynamic_cast<const W3DModelDrawModuleData *>(n.data.get());
+				draw && draw->m_defaultState >= 0 && (size_t)draw->m_defaultState < draw->m_conditionStates.size())
+			{
+				const std::vector<std::string> &names = draw->m_conditionStates[(size_t)draw->m_defaultState].modelNames;
+				if (std::find(names.begin(), names.end(), plainDefault) != names.end())
+				{
+					defaultModel = detailModel(*draw, plainDefault);
+					break;
+				}
+			}
+		}
 		addModel(defaultModel);
 		const auto addGhost = [&](const std::string &name) { // the looks a building has while it follows the cursor
 			if (structure && !name.empty() && AsciiStringUtil::compareNoCase(name, "None") != 0)
@@ -263,8 +284,9 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 			{
 				for (const ModelConditionInfo &state : draw->m_conditionStates)
 				{
-					for (const std::string &name : state.modelNames)
+					for (const std::string &plainName : state.modelNames)
 					{
+						const std::string name = detailModel(*draw, plainName);
 						if (!state.conditions.any())
 						{
 							addGhost(name);
