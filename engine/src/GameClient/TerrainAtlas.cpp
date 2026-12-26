@@ -131,7 +131,7 @@ int TerrainAtlas::packTiles(WorldHeightMap &map, const std::vector<bool> &tilePr
 	// median pure-2.01 map has 832 source tiles and the largest 1804 (spec 1.7.2). The rows therefore grow
 	// downward, up to the 8192-px texture limit (113 rows). The retail BFME2 layout is UNKNOWN (stop S-030).
 	const int maxRows = TERRAIN_ATLAS_MAX_HEIGHT / (TILE_PIXEL_EXTENT + TERRAIN_TILE_OFFSET);
-	static bool availableGrid[TERRAIN_ATLAS_MAX_HEIGHT / (TILE_PIXEL_EXTENT + TERRAIN_TILE_OFFSET) + 1][64];
+	bool availableGrid[TERRAIN_ATLAS_MAX_HEIGHT / (TILE_PIXEL_EXTENT + TERRAIN_TILE_OFFSET) + 1][64];
 	for (int row = 0; row < maxRows; row++)
 	{
 		for (int column = 0; column < tilesPerRow; column++)

@@ -945,13 +945,9 @@ static std::vector<TextureSwap> floorWeatherSwaps(const ModuleData *data, int we
 	return swaps;
 }
 
-void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops, const LoadWork &work)
+void GameWorld::build_static_layer(W3DInstancer *staticInst, const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops, const LoadWork &work)
 {
-	W3DInstancer *staticInst = memnew(W3DInstancer);
 	staticInst->set_shadow_receiving(true);
-	staticInst->set_name("StaticObjects");
-	add_child(staticInst);
-	m_staticId = staticInst->get_instance_id();
 	const Dictionary s = staticInst->setup(fs);
 	if (!(bool)s["ok"])
 	{
@@ -1063,7 +1059,6 @@ void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &
 			}
 		}
 	}
-	staticInst->update_now();
 	Dictionary d;
 	d["instances"] = (int64_t)instances;
 	d["models"] = (int64_t)m_staticModels.size();
@@ -1460,13 +1455,19 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 			progress.call(percent);
 		}
 	};
+	// Keep the scenery off-tree until Terrain, weather and GlowPass are in their
+	// normal places. In particular, a failed terrain load must not leak a node.
+	auto discard = [](W3DInstancer *node) { memdelete(node); };
+	std::unique_ptr<W3DInstancer, decltype(discard)> staged(nullptr, discard);
+	double sceneryMs = 0;
+	int sceneryProgress = 0;
 	if (withTerrain)
 	{
 		// the client terrain of the map (heightmap, water, rivers, roads) under this node: retail's TerrainVisual load (RW progress 96)
 		if (warmView && weighted)
 		{
 			present(19, "Building terrain");
-			profile.work = [&](size_t done, size_t total) { present(19 + int(19 * done / total), "Building terrain"); };
+			profile.work = [&](size_t done, size_t total) { present(19 + int(19 * done / total) + sceneryProgress, "Building terrain"); };
 		}
 		else if (weighted) present(21, "Building terrain");
 		else emit(96);
@@ -1482,7 +1483,23 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		{
 			terrainOptions["fog"] = true; // lane WEATHER-1: the map's hardware fog as retail draws it (the free camera's extra distance is w3d_fog_shift, PLAY-1); {"fog": false} turns it off
 		}
-		Node3D *terrain = terrainBuilder->build_map(m_fs, map_name, terrainOptions);
+		MapTerrainBuilder::SceneryWork prepareScenery;
+		if (warmView && optBool(options, "parallel_loading", true) && JobSystem::client().threadCount() > 1)
+		{
+			prepareScenery = [&](const std::atomic<int> &step) {
+				const double start = nowMs();
+				staged.reset(memnew(W3DInstancer));
+				auto advance = [&](size_t done, size_t total) {
+					sceneryProgress = int(8 * done / total);
+					const int terrainStep = step.load(std::memory_order_relaxed);
+					present(19 + terrainStep + sceneryProgress, "Building terrain and scenery");
+				};
+				build_static_layer(staged.get(), m_fs, report, errors, stops, advance);
+				sceneryProgress = 8;
+				sceneryMs = timing::elapsedMs(start);
+			};
+		}
+		Node3D *terrain = terrainBuilder->build_match_map(m_fs, map_name, terrainOptions, prepareScenery);
 		profile.work = {};
 		const Dictionary trep = terrainBuilder->get_report();
 		report["terrain_timings_ms"] = trep.get("timings_ms", Dictionary());
@@ -1496,12 +1513,13 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		terrain->set_name("Terrain");
 		add_child(terrain);
 		report["terrain"] = trep;
-		timings["terrain_ms"] = timing::elapsedMs(t0);
+		// The scenery preparation interval is nested in the builder's wall time.
+		timings["terrain_ms"] = timing::spanMs(timing::elapsedMs(t0), sceneryMs);
 	}
 	const int sceneryStart = warmView ? 39 : 35;
 	const int modelStart = warmView ? 48 : 55;
 	const int unitStart = warmView ? 70 : 90;
-	if (weighted) present(sceneryStart, "Placing scenery");
+	if (weighted) present(sceneryStart + sceneryProgress, staged ? "Finishing terrain" : "Placing scenery");
 	else emit(97);
 	loadWeather(map_name, report); // lane WEATHER-1
 
@@ -1526,9 +1544,18 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	}
 
 	t0 = nowMs();
-	LoadWork scenery;
-	if (weighted) scenery = [&](size_t done, size_t total) { present(sceneryStart + int((modelStart - sceneryStart - 1) * done / total), "Placing scenery"); };
-	build_static_layer(m_fs, report, errors, stops, scenery);
+	const bool sceneryPrepared = bool(staged);
+	W3DInstancer *staticInst = sceneryPrepared ? staged.release() : memnew(W3DInstancer);
+	staticInst->set_name("StaticObjects");
+	add_child(staticInst);
+	m_staticId = staticInst->get_instance_id();
+	if (!sceneryPrepared)
+	{
+		LoadWork scenery;
+		if (weighted) scenery = [&](size_t done, size_t total) { present(sceneryStart + int((modelStart - sceneryStart - 1) * done / total), "Placing scenery"); };
+		build_static_layer(staticInst, m_fs, report, errors, stops, scenery);
+	}
+	staticInst->update_now();
 	W3DInstancer *dyn = memnew(W3DInstancer);
 	dyn->set_shadow_receiving(true);
 	dyn->set_name("LiveObjects");
@@ -1549,7 +1576,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	dyn->set_playing(false); // time only enters through set_instance_pose
 	dyn->set_pose_culling(m_perf3Client); // PiP supplies an additional frustum when a second camera sees the live objects.
 	dyn->set_draw_culling(m_drawCulling); // lane GPUPERF-2: the same frusta decide what is drawn
-	timings["static_layer_ms"] = timing::elapsedMs(t0);
+	timings["static_layer_ms"] = timing::sumMs(sceneryMs, timing::elapsedMs(t0));
 	// lane PERF-4 (owner report 2026-11-10): build the local faction's unit / building / placement-flag / move-hint models now, while the
 	// loading screen covers the map; their meshes, textures and materials are then cached for the first spawn or first placement. Its own
 	// timing is outside static_layer_ms, so the load report's total does not count it twice.
