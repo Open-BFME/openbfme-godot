@@ -93,6 +93,35 @@ const char *kBuildUp =
 	"End\n";
 } // namespace
 
+TEST_CASE("render2 construction: a manual animation fades its own module at the current build frame")
+{
+	// An 11-frame animation. Only this draw fades in, between frames 5 and 10.
+	std::string body(kBuildUp);
+	body.insert(body.find("AnimationMode"), "FadeBeginFrame = 5\n    FadeEndFrame = 10\n    FadingIn = Yes\n    ");
+	Site piece(body), building(kBuildUp);
+	for (Site *site : { &piece, &building })
+	{
+		site->flags("ACTIVELY_BEING_CONSTRUCTED PARTIALLY_CONSTRUCTED");
+		REQUIRE(site->draw->frame().motion0 != nullptr);
+	}
+	// A pose can be submitted before advance(), or immediately after changing a manual frame.
+	CHECK(piece.draw->frame().hidden);
+	for (const auto &sample : { std::pair<float, float>{ 0.0f, 0.0f }, { 50.0f, 0.0f }, { 75.0f, 0.5f }, { 100.0f, 1.0f } })
+	{
+		piece.draw->updateConstructionFrame(sample.first, true, 0.0f, 0.0f);
+		building.draw->updateConstructionFrame(sample.first, true, 0.0f, 0.0f);
+		CHECK(piece.draw->frame().opacity == sample.second);
+		CHECK(piece.draw->frame().hidden == (sample.second == 0.0f));
+		CHECK(building.draw->frame().opacity == 1.0f);
+	}
+	piece.draw->updateConstructionFrame(0.0f, true, 0.0f, 0.0f);
+	piece.draw->advance(33.0);
+	CHECK(piece.draw->frame().hidden);
+	piece.flags("AWAITING_CONSTRUCTION");
+	CHECK(piece.draw->frame().opacity == 1.0f);
+	CHECK_FALSE(piece.draw->frame().hidden);
+}
+
 TEST_CASE("render2 construction: the build-up frame is percent * 0.01 * (frames - 1), never running back, only while ACTIVELY_BEING_CONSTRUCTED (RW 0x4B51B5)")
 {
 	Site s(kBuildUp);
