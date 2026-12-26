@@ -1716,6 +1716,8 @@ func _on_shell_request(action: String, argument: String) -> void:
 	if action == "ExitGame":
 		_leave_game_window()
 		get_tree().quit(0)
+	elif action == "WarOfTheRing":
+		_wotr_preview.prepare_setup()
 	elif action == "ScoreScreenContinue":
 		_score_continue()
 	elif action == "LoadReplay":

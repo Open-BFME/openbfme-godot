@@ -9,6 +9,8 @@ var game: Node
 var lw: RefCounted           # LivingWorldGame (the static map data)
 var data := {}
 var built_campaign := ""
+var prepare_after_ms := -1
+var map_ready := true
 var regions: Array = []
 var fills := {}              # region index -> MeshInstance3D (LMR_Fill: the pick bodies)
 var region_fx: Node3D        # wotr_region_fx.gd
@@ -35,15 +37,29 @@ func init(game_node: Node) -> void:
 	add_child(view)
 
 
+# The promo and campaign selector share a single terrain model. Give the
+# promo time to open before submitting the terrain to its own hidden viewport.
+func prepare_setup() -> void:
+	if vp == null:
+		prepare_after_ms = Time.get_ticks_msec() + 550
+
+
 ## game.gd's frame: show the preview while the strategic setup's LivingWorld gadget is on screen
 func tick() -> void:
 	var st: Dictionary = game._shell.strategic_setup({"kind": "state"})
+	if prepare_after_ms >= 0:
+		if st.get("visible", false) or not game._shell.shell_stack().has("Skirmish.apt"):
+			prepare_after_ms = -1
+		elif Time.get_ticks_msec() >= prepare_after_ms:
+			prepare_after_ms = -1
+			if vp == null and _prepare_map():
+				lw.apply_map_lighting()
 	if not st.get("found", false) or not st.get("visible", false):
 		if view.visible:
 			_set_preview_visible(false)
 			_set_hover(-1)
 		return
-	if st.region_campaign != built_campaign:
+	if region_fx == null or st.region_campaign != built_campaign:
 		if not _build(str(st.region_campaign)):
 			return
 	var r: Dictionary = st.rect
@@ -58,6 +74,11 @@ func tick() -> void:
 		_frame_camera()
 	if not view.visible:
 		lw.apply_map_lighting() # LivingWorldMapInfo's lights as the W3D shaders' light set (a battle's map set its own)
+	# Avoid showing an uninitialised viewport when the intro was skipped.
+	if not map_ready:
+		if vp.render_target_update_mode == SubViewport.UPDATE_DISABLED:
+			vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		return
 	_set_preview_visible(true)
 	region_fx.update_gamma()
 	_apply_colors(st)
@@ -75,20 +96,18 @@ func _set_preview_visible(shown: bool) -> void:
 		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if shown else SubViewport.UPDATE_DISABLED
 
 
-func _build(campaign_name: String) -> bool:
+func _map_drawn() -> void:
+	map_ready = true
+
+
+func _prepare_map() -> bool:
 	if lw == null:
 		lw = ClassDB.instantiate("LivingWorldGame")
 		data = lw.setup(game._world)
 		if not data.get("ok", false):
 			push_error("WotR preview: " + str(data.get("error", "")))
+			lw = null
 			return false
-	regions = []
-	for rc in data.region_campaigns:
-		if rc.name == campaign_name:
-			regions = rc.regions
-	if vp != null:
-		vp.queue_free()
-	fills.clear()
 	vp = SubViewport.new()
 	vp.own_world_3d = false
 	vp.world_3d = World3D.new() # the preview's own scene and physics space (the strategic map's world stays apart)
@@ -124,12 +143,6 @@ func _build(campaign_name: String) -> bool:
 					or (not text_layer.is_empty() and sub.get_slice(".", 1) == text_layer):
 				hidden.append(str(so.name))
 		instancer.set_instance_hidden_subobjects(inst, hidden)
-	var fx: Dictionary = data.region_effects[0] if data.region_effects.size() > 0 else {}
-	region_fx = preload("res://scripts/wotr_region_fx.gd").new()
-	vp.add_child(region_fx)
-	region_fx.build(game._fs, regions, fx)
-	shell_start_color = fx.get("shell_start_color", Color(0.95, 0.95, 0.95))
-	_bind_fills(region_fx.fill_meshes())
 	cam = Camera3D.new()
 	cam.fov = 45
 	cam.near = 5.0
@@ -138,6 +151,32 @@ func _build(campaign_name: String) -> bool:
 	cam.current = true
 	_frame_camera()
 	view.texture = vp.get_texture()
+	map_ready = false
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	RenderingServer.frame_post_draw.connect(_map_drawn, CONNECT_ONE_SHOT)
+	return true
+
+
+func _build(campaign_name: String) -> bool:
+	if vp == null and not _prepare_map():
+		return false
+	# Only the region overlays and hit shapes depend on the campaign.
+	if region_fx != null:
+		vp.remove_child(region_fx)
+		region_fx.queue_free()
+	fills.clear()
+	map_bounds = AABB()
+	regions = []
+	for rc in data.region_campaigns:
+		if rc.name == campaign_name:
+			regions = rc.regions
+	var fx: Dictionary = data.region_effects[0] if data.region_effects.size() > 0 else {}
+	region_fx = preload("res://scripts/wotr_region_fx.gd").new()
+	vp.add_child(region_fx)
+	region_fx.build(game._fs, regions, fx)
+	shell_start_color = fx.get("shell_start_color", Color(0.95, 0.95, 0.95))
+	_bind_fills(region_fx.fill_meshes())
+	_frame_camera()
 	built_campaign = campaign_name
 	applied_key = ""
 	return true
