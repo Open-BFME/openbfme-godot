@@ -7,10 +7,15 @@
 
 #include "GameLogic/Object/RetailObjectWorld.h"
 
+#include <atomic>
+#include <chrono>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -266,4 +271,86 @@ TEST_CASE("RetailObjectWorld: scopes that end in another order than they began p
 	CHECK(c->world->isCurrentContext());
 	c.reset();
 	CHECK(b.world->isCurrentContext());
+}
+
+namespace
+{
+// one rules file that cannot be read while `broken` is set, as on a failing disk: the only kind of error a load does not collect in its report
+class FailingArchive : public ArchiveFile
+{
+public:
+	struct Switch
+	{
+		std::atomic<bool> broken{ false };
+		std::atomic<int> failures{ 0 };
+	};
+	explicit FailingArchive(std::shared_ptr<Switch> s) : m_switch(std::move(s))
+	{
+		ArchivedFileInfo info;
+		info.m_filename = "soundeffects.ini";
+		addFile("data\\ini", &info);
+	}
+	bool readFile(const std::string &, std::vector<std::uint8_t> &out, std::string *) override
+	{
+		if (m_switch->broken)
+		{
+			++m_switch->failures;
+			throw std::runtime_error("the disk failed");
+		}
+		out.clear();
+		return true;
+	}
+	std::string getName() const override { return "failing.big"; }
+	std::string getPath() const override { return "failing.big"; }
+
+private:
+	std::shared_ptr<Switch> m_switch;
+};
+
+std::shared_ptr<FailingArchive::Switch> mountFailingArchive(World &w)
+{
+	auto s = std::make_shared<FailingArchive::Switch>();
+	w.fx.fsys.mountArchive(std::make_unique<FailingArchive>(s), "failing.big", true);
+	return s;
+}
+} // namespace
+
+TEST_CASE("RetailObjectWorld: a world whose reload fails inside its scope stays off the thread's stores")
+{
+	World other("OnlyOther"), played("OnlyPlayed");
+	const auto disk = mountFailingArchive(played);
+	disk->broken = true;
+	{
+		auto scope = played.world->enterContext();
+		CHECK(played.world->isCurrentContext());
+		CHECK_THROWS_AS(played.world->reload(), std::runtime_error);
+		CHECK(other.world->isCurrentContext());
+	}
+	CHECK(disk->failures == 1);
+	CHECK(other.world->isCurrentContext());
+}
+
+TEST_CASE("RetailObjectWorld background reset: after a failed load by the worker the owner loads the world again, in its place, and the reason is told once")
+{
+	World other("OnlyOther"), played("OnlyPlayed");
+	const auto disk = mountFailingArchive(played);
+	std::string error;
+	REQUIRE_MESSAGE(played.world->beginGame(&error), error);
+	played.world->applyMapIni("maps\\m");
+	disk->broken = true;
+	played.world->resetAfterGameInBackground();
+	played.world->endGame();
+	const auto start = std::chrono::steady_clock::now();
+	while (disk->failures == 0 && std::chrono::steady_clock::now() - start < std::chrono::seconds(60))
+	{
+		std::this_thread::yield();
+	}
+	REQUIRE(disk->failures == 1); // the worker met it
+	disk->broken = false;
+	CHECK(played.world->takeBackgroundResetError().empty());
+	(void)played.world->things();
+	CHECK_FALSE(played.world->resetPending());
+	CHECK(played.world->isCurrentContext());
+	CHECK(played.world->takeBackgroundResetError().find("the disk failed") != std::string::npos);
+	CHECK(played.world->takeBackgroundResetError().empty());
 }

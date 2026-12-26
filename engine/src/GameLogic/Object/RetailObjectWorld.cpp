@@ -273,7 +273,7 @@ void RetailObjectWorld::registerContext(std::uint64_t place)
 	m_s->m_weaponStores.install(place); // WEAPON-1
 	m_s->m_spellStores->install(place); // SPELL-1
 	// GARRISON-2: TransportContain's GrabWeapon / ThrowOutPassengersLandingWarhead resolve through TheWeaponStore (RW 0x73AE79 -> 0x6CC5DF: an unknown name is a
-	// null pointer, no error); the store is the one install() just made current
+	// null pointer, no error); the store is the current one, this world's while it is selected
 	weaponTemplateChain().install(this, [](const std::string &name) { return TheWeaponStore && TheWeaponStore->findWeaponTemplate(name) != nullptr; }, place);
 }
 
@@ -351,7 +351,10 @@ RetailObjectWorld::ContextScope::ContextScope(RetailObjectWorld &world)
 
 RetailObjectWorld::ContextScope::~ContextScope()
 {
-	m_world.setContextPlace(m_place);
+	if (m_world.contextPlace()) // a world whose reload failed inside the scope is on no chain and stays off them
+	{
+		m_world.setContextPlace(m_place);
+	}
 }
 
 RetailObjectWorld::RetailObjectWorld(ArchiveFileSystem &fs)

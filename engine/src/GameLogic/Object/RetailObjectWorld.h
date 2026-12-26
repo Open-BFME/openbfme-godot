@@ -201,7 +201,7 @@ public:
 	// Selects this world's context for a scope and, on exit (normal or exception), puts it back in its place among the loaded worlds, so the context
 	// that was live before is selected again, if that world still lives (a world loaded inside the scope stays selected). Runtime code that reads the
 	// process-wide stores (stepping the logic, queueing production, creating objects) holds one while several worlds exist; with one world it changes
-	// nothing. The world outlives the scope.
+	// nothing. The world outlives the scope, and scopes of one world end in the reverse order of their beginning.
 	class ContextScope
 	{
 	public:

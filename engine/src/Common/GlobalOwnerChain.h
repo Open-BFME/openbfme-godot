@@ -5,7 +5,7 @@
 // (each owner copies the predecessor into a member and writes it back on destruction) restores a dead owner's value when the owners die
 // in any order other than the reverse of their creation.
 //
-// Here the registered owners are a list. The slot holds the value of the TOP live owner (the last one installed or selected), or the
+// Here the registered owners are a list. The slot holds the value of the TOP live owner (the one selected last of those left), or the
 // baseline (the slot's value before the first owner registered) when there is none. Removing an owner unlinks it wherever it sits: a
 // buried owner leaves the slot alone, the top owner hands the slot to the next live one. Nothing ever refers to a removed owner again.
 // Every owner has a place, a number, and the list is kept by rising place. An owner that is selected for a while, or removed and registered again, goes
@@ -95,7 +95,7 @@ public:
 	}
 
 	bool contains(const void *owner) const { return find(owner) != m_entries.end(); }
-	// The owner's place; 0 when it is not registered
+	// The owner's place; 0 when it is not registered (or was installed without one on an empty chain)
 	std::uint64_t placeOf(const void *owner) const
 	{
 		const auto it = find(owner);
