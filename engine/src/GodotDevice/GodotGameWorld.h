@@ -184,6 +184,7 @@ public:
 	// GameLogic::clearGameData (RW 0x7792BC): keeps the score screen's data (when `show_score_screen`) and tears the game down (the worker stopped, the
 	// network session, audio, effects and objects released); a new game may start afterwards. { ok, score_screen: { type, frames, entries: [...] } }
 	Dictionary clear_game_data(bool show_score_screen);
+	bool is_model_fog_enabled() const; // the hardware fog of a map (HardwareFogEnable) on the W3D models: clear_scene switches it off
 	// lane END-2, the quit menu: what QuitMenu.apt asks of the game ({in_game, mode, kind, replay, local_defeated, allied_victory}), and the surrender /
 	// exit message (MSG_SELF_DESTRUCT with `transfer`, the local player's, on the lockstep command path)
 	Dictionary get_quit_menu_context();

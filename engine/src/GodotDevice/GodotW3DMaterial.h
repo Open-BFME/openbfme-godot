@@ -193,6 +193,7 @@ void W3D_Apply_Object_Lighting(const W3DObjectLighting &lighting);
 // lane RENDER-4 (S-1651): the map's hardware fog (Weather HardwareFogEnable / Color / Start / End) for the W3D models and the CPU particles (the
 // globals w3d_fog / w3d_fog_color, W3DHardwareFog.h); colour 0..1 in retail's gamma space
 void W3D_Apply_Fog(bool enabled, const float color[3], float start, float end);
+bool W3D_Fog_Enabled(); // the enable last applied (Godot cannot read a global shader parameter back)
 // lane PLAY-1: the free camera moves every fog range out by `shift` world units (the global w3d_fog_shift; 0 = retail)
 // lane VISUAL-2: the vegetation SwayOffsets 1 .. 10 (W3D axes) the rigid W3D shaders read (w3dshadergen.cpp)
 void W3D_Set_Sway_Offsets(const float offsets[10][3]);

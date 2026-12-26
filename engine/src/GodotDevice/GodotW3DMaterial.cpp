@@ -282,8 +282,16 @@ void W3D_Set_Sway_Offsets(const float offsets[10][3])
 	}
 }
 
+static bool s_fogEnabled = false;
+
+bool W3D_Fog_Enabled()
+{
+	return s_fogEnabled;
+}
+
 void W3D_Apply_Fog(bool enabled, const float color[3], float start, float end)
 {
+	s_fogEnabled = enabled;
 	W3D_Ensure_Light_Globals();
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!rs)
