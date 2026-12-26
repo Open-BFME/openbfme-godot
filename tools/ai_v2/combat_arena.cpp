@@ -850,7 +850,7 @@ std::vector<SpawnSpec> sampleSoldiers(const std::vector<const UnitEntry *> &kind
 	return list;
 }
 
-void playWorth(starttest::Shared &world, const std::vector<FactionRoster> &rosters, int money, int fights, const std::string &only, unsigned seedBase, int offset, int stride, int maxFrames)
+void playWorth(starttest::Shared &world, const std::vector<FactionRoster> &rosters, int money, int fights, const std::string &only, unsigned seedBase, int offset, int stride, int maxFrames, int led)
 {
 	std::vector<std::vector<const UnitEntry *>> kinds(rosters.size());
 	std::map<std::string, AIArsenal::Fighter> bodies;
@@ -871,7 +871,27 @@ void playWorth(starttest::Shared &world, const std::vector<FactionRoster> &roste
 			}
 		}
 	}
-	std::printf("fight\tfaction\tenemy\tunit\tcost\tranged\tspent\tours\this\tengine\tmodel\tduels\tbase left\tbase enemy left\tleft\tenemy left\tmodel base left\tmodel base enemy left\tseconds\n");
+	std::map<std::pair<std::string, std::string>, long long> trades;
+	{ // every kind against every other: harm in a frame, thousandths of a hit point
+		Field probe(world, "FactionMen", "FactionMordor", 1, 0);
+		for (const auto &[name, a] : bodies)
+		{
+			for (const auto &[other, b] : bodies)
+			{
+				trades[{ name, other }] = AICombatModel::isqrt64((long long)AIArsenal::trade(probe.logic, a, b) * 1000);
+				std::fprintf(stderr, "HARM\t%s\t%s\t%lld\t%lld\t%d\t%d\t%d\t%d\n", name.c_str(), other.c_str(), (long long)AIArsenal::damagePerFrame(probe.logic, a, b), (long long)AIArsenal::weaponDamagePerFrame(probe.logic, a, b), a.health(), a.cost, a.range, a.speed);
+			}
+		}
+	}
+	std::printf("fight\tfaction\tenemy\tunit\tcost\tranged\tspent\tours\this\tengine\tmodel\tduels\tbase left\tbase enemy left\tleft\tenemy left\tmodel base left\tmodel base enemy left\tseconds\tarmy\tenemies\n");
+	auto listOf = [](const std::vector<SpawnSpec> &army) {
+		std::string text;
+		for (const SpawnSpec &s : army)
+		{
+			text += (text.empty() ? "" : ",") + s.unit.name;
+		}
+		return text;
+	};
 	auto gain = [](long long own0, long long own1, long long foe0, long long foe1) { return ((foe0 - foe1) - (own0 - own1)) / 1000; };
 	for (int i = offset; i < fights; i += stride)
 	{
@@ -887,7 +907,7 @@ void playWorth(starttest::Shared &world, const std::vector<FactionRoster> &roste
 		const int budget = 1500 + 500 * (int)(rng() % 5u);
 		sc.army[0] = sampleSoldiers(kinds[(size_t)fa], budget, rng);
 		sc.army[1] = sampleSoldiers(kinds[(size_t)sc.factionIdx[1]], budget * (10 + (int)(rng() % 9u)) / 10, rng);
-		const FightStats base = playFight(world, rosters, sc, seedBase + (unsigned)i, 1, 0, maxFrames);
+		const FightStats base = playFight(world, rosters, sc, seedBase + (unsigned)i, led, 0, maxFrames);
 		for (const UnitEntry *u : kinds[(size_t)fa])
 		{
 			Scenario more = sc;
@@ -897,22 +917,19 @@ void playWorth(starttest::Shared &world, const std::vector<FactionRoster> &roste
 				more.army[0].push_back({ *u, false });
 				spent += u->cost;
 			}
-			const FightStats f = playFight(world, rosters, more, seedBase + (unsigned)i, 1, 0, maxFrames);
+			const FightStats f = playFight(world, rosters, more, seedBase + (unsigned)i, led, 0, maxFrames);
 			const long long engine = gain(f.startMilli[0], f.endMilli[0], f.startMilli[1], f.endMilli[1]) - gain(base.startMilli[0], base.endMilli[0], base.startMilli[1], base.endMilli[1]);
 			const long long model = gain(f.predicted.ownStartMilli, f.predicted.ownEndMilli, f.predicted.enemyStartMilli, f.predicted.enemyEndMilli)
 				- gain(base.predicted.ownStartMilli, base.predicted.ownEndMilli, base.predicted.enemyStartMilli, base.predicted.enemyEndMilli);
 			long long duels = 0, worth = 0; // as AIArmyPlanner::strength has it
+			for (const SpawnSpec &foe : sc.army[1])
 			{
-				Field probe(world, "FactionMen", "FactionMordor", 1, 0);
-				for (const SpawnSpec &foe : sc.army[1])
-				{
-					duels += (long long)AICombatModel::isqrt64((long long)AIArsenal::trade(probe.logic, bodies.at(u->name), bodies.at(foe.unit.name)) * 1000) * foe.unit.cost;
-					worth += foe.unit.cost;
-				}
+				duels += trades.at({ u->name, foe.unit.name }) * foe.unit.cost;
+				worth += foe.unit.cost;
 			}
-			std::printf("%d\t%s\t%s\t%s\t%d\t%d\t%d\t%lld\t%lld\t%lld\t%lld\t%lld\t%lld\t%lld\t%lld\t%lld\t%d\t%d\t%d\n", i, rosters[(size_t)fa].name.c_str(), rosters[(size_t)sc.factionIdx[1]].name.c_str(), u->name.c_str(), u->cost, (int)u->ranged, spent,
+			std::printf("%d\t%s\t%s\t%s\t%d\t%d\t%d\t%lld\t%lld\t%lld\t%lld\t%lld\t%lld\t%lld\t%lld\t%lld\t%d\t%d\t%d\t%s\t%s\n", i, rosters[(size_t)fa].name.c_str(), rosters[(size_t)sc.factionIdx[1]].name.c_str(), u->name.c_str(), u->cost, (int)u->ranged, spent,
 				base.startMilli[0] / 1000, base.startMilli[1] / 1000, engine * 1000 / spent, model * 1000 / spent, duels / std::max(1LL, worth),
-				base.endMilli[0] / 1000, base.endMilli[1] / 1000, f.endMilli[0] / 1000, f.endMilli[1] / 1000, base.predicted.ownSurvivedPermille, base.predicted.enemySurvivedPermille, f.frames / 5);
+				base.endMilli[0] / 1000, base.endMilli[1] / 1000, f.endMilli[0] / 1000, f.endMilli[1] / 1000, base.predicted.ownSurvivedPermille, base.predicted.enemySurvivedPermille, f.frames / 5, listOf(sc.army[0]).c_str(), listOf(sc.army[1]).c_str());
 			std::fflush(stdout);
 		}
 	}
@@ -1029,7 +1046,7 @@ int main(int argc, char **argv)
 
 	if (worths > 0)
 	{
-		playWorth(*s, rosters, worths, fights, onlyFaction, seedBase, offset, stride, maxFrames);
+		playWorth(*s, rosters, worths, fights, onlyFaction, seedBase, offset, stride, maxFrames, mirror ? 0 : 1);
 		return 0;
 	}
 

@@ -203,6 +203,8 @@ const std::vector<AIPlan::Field> &AIPlan::fields()
 		{ "swap", &AIPlan::swap },
 		{ "mass", &AIPlan::mass },
 		{ "fightShare", &AIPlan::fightShare },
+		{ "kept", &AIPlan::kept },
+		{ "tempo", &AIPlan::tempo },
 		{ "together", &AIPlan::together },
 		{ "marginal", &AIPlan::marginal },
 		{ "homeWorth", &AIPlan::homeWorth },
@@ -999,6 +1001,19 @@ bool AIQuartermaster::spend(Scene &s)
 		: next.step == AIBuildOrder::Step::Worker ? worker
 		: next.step == AIBuildOrder::Step::Army ? unit
 		: Purchase();
+	// soldiers are wanted, and every production building is busy or there is no room for more: what the next squads do not need buys one or the other
+	if (plan.kept > 0 && next.step == AIBuildOrder::Step::Army && unit.kind == Purchase::Kind::None)
+	{
+		const bool room = s.freePoints >= plan.fullFrom;
+		for (const Purchase *more : { room ? &factory : &farm, room ? &farm : &factory, &worker }) // the last when nobody is free to build
+		{
+			if (more->kind != Purchase::Kind::None && more->ready && money >= more->cost + plan.kept && (more != &worker || m_have.coming[(size_t)worker.item] == 0))
+			{
+				now = *more;
+				break;
+			}
+		}
+	}
 	// what is worth more than soldiers is saved for while there are soldiers enough and nothing else is needed first
 	// but more than the production buildings can use in a minute helps nobody by lying around
 	const bool rich = money >= factoryCapacity() + now.cost + kSpare;

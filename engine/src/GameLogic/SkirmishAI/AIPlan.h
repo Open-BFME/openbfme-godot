@@ -19,7 +19,7 @@ struct AIPlan
 	int mostFarms = 30;          ///< no more than that
 	int turnover = 0;            ///< per mille: how much of the room that our fallen soldiers left in the last minutes is taken to come again, for what more production buildings are worth, which are then counted only if they have something to make; 0: only the room there is
 	int lineShare = 0;           ///< per mille of the income that the production buildings have to be able to use before another farm is built
-	int towers = 2;              ///< on the fortress, when the base is in danger
+	int towers = 0;              ///< on the fortress, when the base is in danger; no run has shown that they pay
 	int guardFrom = 800;         ///< the first resources earned that nobody has soldiers from yet
 	int armyShare = 600;         ///< per mille of the income that the army is taken to get
 	int laterShare = 400;        ///< per mille of the army's part that is saved for upgrades, heroes and better buildings while they are worth more than units
@@ -93,6 +93,8 @@ struct AIPlan
 	int swap = 1;                ///< 1: when what waits at home is twice the host, it is the host, and those outside come home; 0: it waits for them
 	int mass = 600;              ///< per mille of all the soldiers (but raiders and scouts) that must be with the host before it goes for anything; the others are waited for
 	int fightShare = 2000;       ///< per mille of the enemies' worth: with so many against them the others go on razing
+	int kept = 0;                ///< resources for the next squads: when soldiers are wanted and no building is free to make them, what is above this buys another building, a farm or a worker; 0: it all waits
+	int tempo = 0;               ///< 1: soldiers who are cheap for what they do but keep their building busy for long are worth only what it can make of them; 0: money alone counts
 	int together = 0;            ///< 1: squads that beat a raid only side by side meet in front of it before they strike; 0: each goes for it by itself, or nobody does
 	int marginal = 0;            ///< 1: squads that are sent to a farm cost what the others gain less without them; 0: their share of what all could win elsewhere
 	int homeWorth = 1000;        ///< per mille: what the enemy razes outside the base while the host could win something elsewhere

@@ -842,6 +842,11 @@ void AIArmyPlanner::chooseUnit()
 	// Keep Units focused on affordable core combat units (<= max(cheapest, minute)) so 600-1000g units NEVER stall Barracks production;
 	// expensive siege breakers (Trebuchet, Ent, Catapult, Mountain Giant) go cleanly into m_dear / Later where they save in parallel!
 	const int unitCostCap = std::max(cheapest, m_means.minute);
+	// what each production building has to spend in a minute, and the part of it that it can spend on this unit (per mille)
+	const long long flow = std::max(1LL, ((long long)m_means.minute + m_means.spare) / std::max<long long>(1, (long long)m_makers.size()));
+	auto spends = [&](const Choice &c) {
+		return m_plan->tempo == 0 ? 1000 : std::min(1000LL, (long long)c.cost * 60 / std::max(1, m_catalog->items()[(size_t)c.item].seconds) * 1000 / flow);
+	};
 	for (const auto &[c, free] : all)
 	{
 		if (c.cost > unitCostCap)
@@ -850,7 +855,7 @@ void AIArmyPlanner::chooseUnit()
 			continue;
 		}
 		m_unitRate = std::max(m_unitRate, c.rate);
-		const int now = (int)((long long)c.rate * kHaste / (kHaste + unitWait(std::max(0, c.cost - money))));
+		const int now = (int)((long long)c.rate * spends(c) / 1000 * kHaste / (kHaste + unitWait(std::max(0, c.cost - money))));
 		if (free && now > bestNow)
 		{
 			bestNow = now;

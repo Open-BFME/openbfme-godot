@@ -435,3 +435,60 @@ TEST_CASE("ai quartermaster: a way that is safe when a worker sets out does not 
 		CHECK(AIQuartermaster::keepsClear(from, place, foe, 500, true) == goes);
 	}
 }
+
+// what the goblins buy in 600 frames with 2000 resources more than they had, with one number of the plan at 0 and at `value`, when they take the enemies to be `parity` as strong as they know
+static void withMoney(starttest::Shared &s, int AIPlan::*number, int value, int parity, std::vector<std::string> (&bought)[2])
+{
+	for (const int on : { 0, 1 })
+	{
+		commandertest::Game g(s, "FactionWild");
+		g.frames(900);
+		g.brain->quartermaster.plan.*number = on * value;
+		g.brain->quartermaster.plan.parity = parity;
+		g.player().getMoney()->deposit(2000);
+		g.brain->quartermaster.setJournal([&, on](const std::string &line) {
+			const size_t what = line.find("] buy ") != std::string::npos ? line.find("] buy ") + 6 : line.find("] build ") != std::string::npos ? line.find("] build ") + 8 : std::string::npos;
+			if (what != std::string::npos && line.rfind(": sent") != std::string::npos)
+			{
+				bought[on].push_back(line.substr(what, line.find(' ', what) - what));
+			}
+		});
+		g.frames(600);
+	}
+}
+
+TEST_CASE("ai quartermaster retail: with more money than the caves can spend on cheap goblins they make dearer ones")
+{
+	OPENBFME_REQUIRE_START(s);
+	std::vector<std::string> bought[2];
+	withMoney(*s, &AIPlan::tempo, 1, AIPlan().parity, bought);
+	int cheap[2] = {};
+	for (const int on : { 0, 1 })
+	{
+		std::string all;
+		for (const std::string &what : bought[on])
+		{
+			cheap[on] += what == "GoblinFighterHorde" ? 1 : 0;
+			all += " " + what;
+		}
+	}
+	CHECK(cheap[1] < cheap[0]); // tolerance: how many fit into the time is the retail data's, that there are fewer is the rule
+}
+
+TEST_CASE("ai quartermaster retail: money that waits for a free cave builds another one, or pays who can")
+{
+	OPENBFME_REQUIRE_START(s);
+	std::vector<std::string> bought[2];
+	withMoney(*s, &AIPlan::kept, 100, AIPlan::kMost, bought);
+	int caves[2] = {}; // and the workers who build them
+	for (const int on : { 0, 1 })
+	{
+		std::string all;
+		for (const std::string &what : bought[on])
+		{
+			caves[on] += what == "GoblinCave" || what == "GoblinFissure" || what == "WildSpiderPit" || what == "WildPorter" ? 1 : 0;
+			all += " " + what;
+		}
+	}
+	CHECK(caves[1] > caves[0]); // tolerance: how many workers there are is the game's, that there are more caves is the rule
+}
