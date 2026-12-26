@@ -61,6 +61,9 @@ func _world(fs: RefCounted, parallel: bool) -> Node:
 	if not rep.ok:
 		print("  load_map failed ", rep.errors.slice(0, 5))
 		return null
+	# This opening fits in the initial allocation. Leave room for spawns before
+	# the larger battle below exercises normal growth in both update modes.
+	_check(_instances(w).get_stats().palette_rows == 16, "live pose palette reserved before the battle")
 	w.set_logic_thread(false)
 	w.set_auto_advance(false)
 	w.set_perf3_client(false) # pose culling and horde pose sharing off: every instance's palette row is its own pose, written by each update_now

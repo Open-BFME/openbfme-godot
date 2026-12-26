@@ -1703,6 +1703,16 @@ void W3DInstancer::adopt_animated_palette(Instance &inst)
 	}
 }
 
+void W3DInstancer::reserve_live_palette()
+{
+	// Growing the pose texture replaces its sampler on every material, including
+	// preloaded models. Leave room for the first spawns before binding it once.
+	// Only the live layer pays this initial allocation (16 RGBAF rows = 256 KiB).
+	// Larger armies still use the normal growth path.
+	constexpr int initialRows = 16;
+	if (PaletteHeight < initialRows) grow_palette(initialRows * W3D_PALETTE_WIDTH);
+}
+
 void W3DInstancer::grow_palette(int texels)
 {
 	const int capacity = std::max(texels, (PaletteHeight * W3D_PALETTE_WIDTH * 3) / 2);
