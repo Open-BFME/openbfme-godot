@@ -1891,7 +1891,7 @@ void InGameHud::presentBeacons()
 		}
 	}
 	// Wave 2 (#642): EvaAnnounceClientCreate announcements for newly created drawables
-	m_config.game.drawables().updateEvaAnnouncements(logic, local, m_config.game.presentedSnapshot().get(), true);
+	m_config.game.drawables().updateEvaAnnouncements(logic, local, m_config.game.presentedSnapshot().get());
 	// EvaSighting.h: what the shroud uncovered
 	const Eva *eva = AudioApi::currentEva();
 	m_config.game.drawables().updateEvaSightings(logic, local, m_config.game.presentedSnapshot().get(), eva ? eva->enemySightedVoiceScanRange() : 0.0f);
