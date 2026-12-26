@@ -1004,6 +1004,34 @@ TEST_CASE("main menu: War of the Ring opens over the front-end background as Ski
 	}
 }
 
+TEST_CASE("main menu: no front-end background when the Skirmish screen could not be made (RW 0x928315)")
+{
+	for (const char *command : { "AptMainMenu::Skirmish", "AptMainMenu::WarOfTheRing" })
+	{
+		CAPTURE(std::string(command));
+		ShellFx fx;
+		fx.addMovie("MainMenu", {});
+		fx.addMovie("Background", {});
+		fx.addMovie("Skirmish", {});
+		LivingWorldShellInfo livingWorld;
+		fx.environment.livingWorld = &livingWorld;
+		registerAptScreenFactories(fx.factories);
+		fx.wm->init();
+		REQUIRE(fx.wm->loadBackground());
+		fx.shell->push("MainMenu.apt");
+		fx.tick();
+		int filled = 0;
+		while (fx.wm->loadAptWindow("Apt\\", "Fill" + std::to_string(filled) + ".apt", false, 0, -1) != -1)
+		{
+			++filled; // until every window slot is taken
+		}
+		REQUIRE(fx.wm->backgroundMode() == 0);
+		REQUIRE(fx.wm->invokeCallback(command, ""));
+		REQUIRE(fx.shell->findScreenByFilename("Skirmish.apt") == nullptr);
+		CHECK(fx.wm->backgroundMode() == 0);
+	}
+}
+
 TEST_CASE("stops S-175: handlers with no decompiled body report 'unported-command'; every main-menu action is still a request the engine can see")
 {
 	ShellFx fx;
