@@ -862,6 +862,7 @@ void GameWorld::clear_scene()
 	m_streaks.clear();
 	m_streakNode = nullptr; // freed with the other children below
 	m_streakMesh.unref();
+	W3D_Set_Object_Shroud(Ref<Texture2D>(), Vector4()); // the next scene's client-only layer has no shroud until its game draws one
 	m_streakDiag.beginScene(); // the failed keys and their messages together: the next load asks and reports again (review r2)
 	for (int64_t i = get_child_count() - 1; i >= 0; --i)
 	{
@@ -928,6 +929,7 @@ void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &
 		}
 	}
 	staticInst->set_house_colors_enabled(false); // client-only trees and props have no owner
+	staticInst->Set_Object_Shroud(true); // vegetation.fxo's ShroudSampler; RW 0x4EE041 (the prop buffer's shroud pass)
 	staticInst->set_auto_update(false);
 	staticInst->set_draw_culling(m_drawCulling); // lane GPUPERF-2: the trees and props off screen leave the draw
 	m_clientRuntime.reset(new MapObjectRuntime(*m_assets));
@@ -6662,21 +6664,28 @@ void GameWorld::refresh_shroud(bool force, double dtMs)
 	const int tw = nx + 2, th = ny + 2;
 	// RW 0x47266B: the texel is the level packed into an A4R4G4B4 pixel (ShroudTexel.h), so the byte is the red nibble times 17 (the border and every cell)
 	const ShroudTexel::Colour texelColour{ vs.shroudRed, vs.shroudGreen, vs.shroudBlue };
-	const auto texelOf = [&texelColour](uint8_t level) { return ShroudTexel::redByte(level, texelColour); };
+	// and the alpha nibble beside it, which only the client-only layer reads (W3DShaderKey::ObjectShroud)
+	const auto putTexel = [&texelColour](uint8_t *to, uint8_t level) {
+		to[0] = ShroudTexel::redByte(level, texelColour);
+		to[1] = ShroudTexel::alphaByte(level, texelColour);
+	};
 	PackedByteArray bytes;
-	bytes.resize((int64_t)tw * th);
+	bytes.resize((int64_t)tw * th * 2);
 	uint8_t *w = bytes.ptrw();
-	std::memset(w, texelOf(border), (size_t)tw * (size_t)th);
+	for (int64_t i = 0; i < (int64_t)tw * th; ++i)
+	{
+		putTexel(w + i * 2, border);
+	}
 	const uint8_t *cur = m_shroudFade.currentLevels().data();
 	for (int y = 0; y < ny; ++y)
 	{
-		uint8_t *row = w + (size_t)(y + 1) * (size_t)tw + 1;
+		uint8_t *row = w + ((size_t)(y + 1) * (size_t)tw + 1) * 2;
 		for (int x = 0; x < nx; ++x)
 		{
-			row[x] = texelOf(cur[(size_t)y * (size_t)nx + (size_t)x]);
+			putTexel(row + (size_t)x * 2, cur[(size_t)y * (size_t)nx + (size_t)x]);
 		}
 	}
-	Ref<Image> img = Image::create_from_data(tw, th, false, Image::FORMAT_L8, bytes);
+	Ref<Image> img = Image::create_from_data(tw, th, false, Image::FORMAT_LA8, bytes);
 	bool newTexture = false;
 	if (m_shroudTexture.is_null() || m_shroudTexture->get_width() != tw || m_shroudTexture->get_height() != th)
 	{
@@ -6715,6 +6724,7 @@ void GameWorld::refresh_shroud(bool force, double dtMs)
 	m_shroudParamExtent = extent;
 	m_shroudParamColor = color;
 	m_shroudParamEnabled = m_shroudDrawn;
+	W3D_Set_Object_Shroud(m_shroudTexture, m_shroudDrawn ? Vector4(origin.x, origin.y, extent.x, extent.y) : Vector4());
 	std::vector<Node *> stack{ terrain };
 	while (!stack.empty())
 	{

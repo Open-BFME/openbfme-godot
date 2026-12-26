@@ -149,6 +149,14 @@ public:
 	// C++ only: the next add_model builds a W3DTreeDraw tree or shrub with Vegetation.fx lighting (W3DShaderKey::Vegetation); the model is cached under its
 	// own name ("#veg"). The add clears it
 	void Set_Build_Vegetation(bool on) { PendingVegetation = on; }
+	// C++ only: every model added after setup lies under the local player's shroud (W3DShaderKey::ObjectShroud); before the first add_model
+	void Set_Object_Shroud(bool on)
+	{
+		if (Materials)
+		{
+			Materials->Set_Object_Shroud(on);
+		}
+	}
 	// "#tex&a=b&c=d" (lower case, in the state's order): the part of a model's cache name that its texture swaps make; empty without swaps
 	static std::string Texture_Swap_Suffix(const std::vector<TextureSwap> &swaps);
 	// RENDER-1 (stop S-390): the instance is lit by the map's infantry light set (KINDOF_INFANTRY drawables) instead of the objects set;
