@@ -1067,6 +1067,16 @@ bool RetailReplayFile::buildNewGameMessage(const std::vector<MapCacheEntry> &map
 	msg.game.mapName = matched->name;
 	msg.game.mapCRC = header.options.mapCrc;
 	msg.game.mapSize = (std::uint32_t)header.options.mapSize;
+	if (matched->isUserMap)
+	{
+		// issue #627: retail's MC is the map cache's CRC of the .map alone (ZH MapCache::addMap, calcCRC), OpenBFME's setup counts the files beside it too
+		// (UserMapCache::contentCRC): checked here against the .map, then stated as OpenBFME's. The replay says nothing of a map.ini, so none is checked
+		if (msg.game.mapCRC != matched->mapFileCRC || msg.game.mapSize != matched->fileSize)
+		{
+			return failWith(error, "the user map '" + matched->name + "' is not the one this retail replay was made with: its .map changed");
+		}
+		msg.game.mapCRC = matched->fileCRC;
+	}
 	msg.game.mapMask = (int)header.options.mapContentsMask;
 	msg.game.seed = (std::uint32_t)header.options.seed;
 	msg.game.rules = header.options.gameRules;

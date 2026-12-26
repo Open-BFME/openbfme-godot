@@ -140,7 +140,9 @@ bool LiveGame::load(const Options &options, std::string *error)
 	};
 	const std::string mapNameUsed = options.start ? options.start->mapName : options.mapName;
 	progress(1); // updateLoadProgress(1): the start of startNewGame (RW 0x62F9D9)
+	const std::string mapsFolder = options.start ? options.start->mapsFolder : "maps"; // a user map's: UserMapCache.h
 	m_report.map = mapNameUsed;
+	m_report.mapsFolder = mapsFolder;
 	const std::string lowerName = AsciiStringUtil::lowered(mapNameUsed);
 	// lane MAPRESET-1 (S-3808): one live game per world; the world it ends with is loaded again (RetailObjectWorld::endGame)
 	if (!m_worldClaim.world)
@@ -152,7 +154,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 		m_worldClaim.world = &m_world;
 	}
 	std::vector<std::uint8_t> bytes;
-	if (!m_fs.readFile(MapClassification::mapPath(lowerName), bytes, error))
+	if (!m_fs.readFile(MapClassification::mapPath(lowerName, mapsFolder), bytes, error))
 	{
 		return false;
 	}
@@ -164,7 +166,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 	}
 	// lane STEALTHFLY1: the map's own AIData (map.ini / solo.ini, RW 0x627224 / 0x627290), e.g. MinFlightHeight and LowLodTreeName
 	std::vector<std::string> mapAiErrors;
-	GameLogicSettingsLoader::applyMapAIData(m_fs, MapClassification::mapDirectory(lowerName), settings, mapAiErrors);
+	GameLogicSettingsLoader::applyMapAIData(m_fs, MapClassification::mapDirectory(lowerName, mapsFolder), settings, mapAiErrors);
 
 	MapObjectOptions effectiveMapOptions = m_mapOptions;
 	effectiveMapOptions.useLowLODTrees = settings.useLowLODTrees;
@@ -175,7 +177,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 
 	// the shared pipeline (GameClient/MapClassification, the static map path's too): map -> terrain -> map.ini -> classification -> client-only split
 	MapClassification::Result cr;
-	const bool classified = MapClassification::run(bytes, lowerName, lowerName, m_world, effectiveMapOptions, m_map, m_terrain, m_classified, &m_clientOnly, cr, error);
+	const bool classified = MapClassification::run(bytes, lowerName, lowerName, m_world, effectiveMapOptions, m_map, m_terrain, m_classified, &m_clientOnly, cr, error, mapsFolder);
 	if (!classified)
 	{
 		return false;
@@ -532,7 +534,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 	m_ai->setWallMeshes(m_wallMeshes.get());
 	// the script engine and the ONE creation path (LuaScriptEngine::sendObjectCreated through GameLogic::setObjectCreatedProc, world hooks)
 	m_scripting = std::make_unique<LiveScripting>(*m_logic, m_fs, m_world.nameKeys());
-	if (!m_scripting->start(MapClassification::mapDirectory(lowerName), error))
+	if (!m_scripting->start(MapClassification::mapDirectory(lowerName, mapsFolder), error))
 	{
 		return false;
 	}
