@@ -25,7 +25,9 @@
 #include "GameClient/ControlBar.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameClient/HudContext.h"
+#include "GameClient/MessageStream/HotKey.h"
 #include "GameClient/MessageStream/MessageStream.h"
+#include "GameClient/MessageStream/MetaEvent.h"
 #include "GameLogic/GameLogicDispatch.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 
@@ -172,4 +174,46 @@ TEST_CASE("PORT-426 MaxSimultaneousOfType keeps a Shift press at one unit (RW 0x
 	CHECK_FALSE(m.arg(3).boolean);                   // RW 0x940BCF: [tmpl+0x5F0] != 0 clears `multiple`
 	CHECK(r.pu()->getProductionCount() == 1);
 	CHECK(r.alice()->getMoney()->countMoney() == 900);
+}
+
+// S-7176: RW 0x75B068 acts on MSG_RAW_KEY_UP only; the keyboard's auto-repeats of a held key are MSG_RAW_KEY_DOWN
+TEST_CASE("PORT-426 a held hotkey presses its button once, when the key goes up")
+{
+	Rig r;
+	r.cash(10000);
+	r.bar.update();
+	const ControlBarButton *b = r.buildButton();
+	REQUIRE(b != nullptr);
+	HotKeyTranslator hotkeys(r.ctx);
+	HotKeyTranslator::Entry entry;
+	entry.key = U'b';
+	entry.slot = b->slot;
+	entry.inPalantir = true;
+	entry.availability = HotKeyTranslator::Availability::Enabled;
+	hotkeys.setEntries({ entry });
+	unsigned presses = 0;
+	hotkeys.setPress([&](int slot, bool inPalantir) {
+		++presses;
+		return r.bar.pressButton(slot, inPalantir, false);
+	});
+	auto key = [&](ClientMessageType type, int state) {
+		ClientMessage m(type);
+		m.appendInteger(KEY_B);
+		m.appendInteger(state);
+		return hotkeys.translate(m);
+	};
+	key(CMSG_RAW_KEY_DOWN, KEY_STATE_DOWN);
+	for (int i = 0; i < 20; ++i)
+	{
+		CHECK(key(CMSG_RAW_KEY_DOWN, KEY_STATE_DOWN | KEY_STATE_AUTOREPEAT) == MessageDisposition::Keep);
+	}
+	CHECK(presses == 0);
+	CHECK(key(CMSG_RAW_KEY_UP, KEY_STATE_UP) == MessageDisposition::Destroy);
+	CHECK(presses == 1);
+	size_t queued = 0;
+	for (const ClientMessage &m : r.stream.propagate())
+	{
+		queued += m.type() == MSG_QUEUE_UNIT_CREATE ? 1u : 0u;
+	}
+	CHECK(queued == 1);
 }
