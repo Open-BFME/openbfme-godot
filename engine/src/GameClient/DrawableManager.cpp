@@ -11,6 +11,7 @@
 #include "Common/Player.h"
 #include "Common/Team.h"
 #include "GameClient/MapObjectRuntime.h"
+#include "GameClient/SwayClientUpdate.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Object/Object.h"
 
@@ -234,6 +235,14 @@ void DrawableManager::created(const ClientEvent &ev)
 	++m_created;
 	m_events.push_back({ true, id });
 	m_slots[id]->friend_boundToObject();
+	for (const std::unique_ptr<DrawableModule> &m : m_slots[id]->clientModules())
+	{
+		if (auto *sway = dynamic_cast<SwayClientUpdate *>(m.get()); sway && sway->isSwaying())
+		{
+			m_swayDrawables.push_back(id);
+			break;
+		}
+	}
 }
 
 void DrawableManager::destroyed(const ClientEvent &ev)
@@ -396,6 +405,18 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 			if (m_deselectLocalHandler)
 			{
 				m_deselectLocalHandler(ev.object, ev.ownerIndex);
+			}
+			break;
+		case ClientEvent::STOP_SWAY: // RW 0x8ABB78 .. 0x8ABBC4 (StructureToppleUpdate)
+			if (Drawable *d = findByObject(ev.object))
+			{
+				for (const std::unique_ptr<DrawableModule> &mod : d->clientModules())
+				{
+					if (auto *sway = dynamic_cast<SwayClientUpdate *>(mod.get()))
+					{
+						sway->stopSway();
+					}
+				}
 			}
 			break;
 		}
@@ -637,6 +658,59 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 	}
 	// lane AUDIO-4: TheAnimationSoundModuleManager's client update (RW 0x83F321), after the animations advanced and the drawables moved
 	m_animationSounds.update();
+	// Wave 2 (#642): SwayClientUpdate (BFME2 0x004C923B) driven from the snapshot's breeze and client random stream. Its step is one of the 30 a second
+	// that m_curDelta is worked out for, so it is made once per client frame, as the physics step is; a picture between two keeps the last sway
+	if (!m_swayDrawables.empty() && (!m_swayStepped || m_swayClientFrame != m_clientFrame))
+	{
+		m_swayStepped = true;
+		m_swayClientFrame = m_clientFrame;
+		ScriptEngine::BreezeInfo breeze;
+		breeze.direction = snapshot.breeze.direction;
+		breeze.directionX = snapshot.breeze.directionX;
+		breeze.directionY = snapshot.breeze.directionY;
+		breeze.intensity = snapshot.breeze.intensity;
+		breeze.lean = snapshot.breeze.lean;
+		breeze.randomness = snapshot.breeze.randomness;
+		breeze.breezePeriod = (std::int16_t)snapshot.breeze.breezePeriod;
+		breeze.breezeVersion = snapshot.breeze.breezeVersion;
+		for (auto it = m_swayDrawables.begin(); it != m_swayDrawables.end();)
+		{
+			Drawable *d = (*it < m_slots.size()) ? m_slots[*it].get() : nullptr;
+			if (!d)
+			{
+				it = m_swayDrawables.erase(it);
+				continue;
+			}
+			const ObjectSnapshot *rec = snapshot.find(d->getObjectID());
+			const bool visible = !d->clientHidden() && !d->presentedLook(&snapshot, false).hidden;
+			const bool stopOnDeadOrBurned = rec && (rec->effectivelyDead || rec->burned);
+			bool anySwaying = false;
+			for (const std::unique_ptr<DrawableModule> &m : d->clientModules())
+			{
+				auto *sway = dynamic_cast<SwayClientUpdate *>(m.get());
+				if (!sway || !sway->isSwaying())
+				{
+					continue;
+				}
+				if (sway->clientUpdate(breeze, d->getOrientation(), visible, stopOnDeadOrBurned, d->swayMatrix(), m_services.random))
+				{
+					d->setHasSwayXform(true);
+				}
+				if (sway->isSwaying())
+				{
+					anySwaying = true;
+				}
+			}
+			if (!anySwaying)
+			{
+				it = m_swayDrawables.erase(it);
+			}
+			else
+			{
+				++it;
+			}
+		}
+	}
 }
 
 void DrawableManager::applyPlacement(Object &obj, const MapObjectDrawable &placement)

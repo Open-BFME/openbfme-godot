@@ -71,6 +71,7 @@ struct ClientEvent
 		MODEL_CONDITIONS, ///< lane SAVE-4e: flags, the object's whole set stored (Drawable::replaceModelConditionFlags RW 0x679512 takes a whole set)
 		EVA_DAMAGED,      ///< lane EVADAMAGE-1 (RW 0x67B4B7's Eva half): position (the object's, + 0x38), eva (the logic's part of the choice)
 		DESELECT_LOCAL,   ///< lane POSTERNPLOT-1 (RW 0x85834C): ownerIndex = the object's controlling player at the call (-1: none)
+		STOP_SWAY,        ///< RW 0x8ABB78 .. 0x8ABBC4 (StructureToppleUpdate::applyTopplingForce): stops SwayClientUpdate on the drawable
 	};
 	std::string heroUniqueID;
 	std::vector<std::string> heroStatistics;
@@ -151,6 +152,7 @@ public:
 	void evaDamaged(Object &obj, const EvaDamageNotice &notice) override; // lane EVADAMAGE-1
 	void flashHeroButton(const std::string &templateName, int frames) override;
 	void deselectLocal(Object &obj) override; // lane POSTERNPLOT-1 (RW 0x85834C)
+	void stopSway(Object &obj) override;      // RW 0x8ABB78 .. 0x8ABBC4 (StructureToppleUpdate)
 	// MapObjectLoop's afterCreate for a map object (DrawableManager::applyPlacement): the client part of the placement
 	void placement(Object &obj, const MapObjectDrawable &placement);
 	// lane SAVE-4e: a snapshot load set the object's model conditions without the hooks (Object::xfer): its whole set goes to the drawable

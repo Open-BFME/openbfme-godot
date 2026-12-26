@@ -226,6 +226,19 @@ public:
 	std::uint32_t customColorRevision() const { return m_customRevision; }
 	bool drawsInMirror() const { return m_drawsInMirror; }
 	void setDrawsInMirror(bool v) { m_drawsInMirror = v; }
+	// Wave 2 (#642): local sway rotation matrix driven by SwayClientUpdate (BFME2 0x004C923B)
+	Matrix3D &swayMatrix() { return m_swayMatrix; }
+	const Matrix3D &swayMatrix() const { return m_swayMatrix; }
+	bool hasSwayXform() const { return m_hasSwayXform; }
+	// after each change of swayMatrix(): a pose with a physics part is composed again, the sway under it
+	void setHasSwayXform(bool v)
+	{
+		m_hasSwayXform = v;
+		if (m_hasPhysicsXform)
+		{
+			composePhysicsPose();
+		}
+	}
 
 	std::vector<DrawEntry> &entries() { return m_entries; }
 	const std::vector<DrawEntry> &entries() const { return m_entries; }
@@ -413,6 +426,8 @@ private:
 	std::uint32_t m_customRevision = 0;
 	unsigned m_changeCount = 0;
 	bool m_drawsInMirror = false;
+	bool m_hasSwayXform = false;
+	Matrix3D m_swayMatrix;
 	unsigned m_constructionLogicFrame = ~0u; ///< RENDER-2: the logic frame the cached construction percents were refreshed in
 	float m_geometryHeight = -1.0f;          ///< RENDER-2: RW 0xAD1920 of the template's shapes (computed on first use)
 	std::vector<DrawEntry> m_entries;
@@ -459,6 +474,9 @@ private:
 	unsigned m_physicsClientFrame = 0;  ///< retail's stamp at the locomotor info + 0xAC (RW 0x67BE04 / 0x67BE17)
 	PhysicsXformInfo m_lastPhysicsInfo;
 	float m_presentationBasis[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+	float m_physicsBaseBasis[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }; ///< the interpolated pose the physics part is applied to
+	Coord3D m_physicsBasePosition{ 0.0f, 0.0f, 0.0f };
+	void composePhysicsPose(); ///< interpolated x sway (Drawable::m_instance) x physics (docs/MAINLOOP.md 6.5) into the presentation pose
 	Coord3D m_presentationPosition;
 
 	struct PendingCapturePresentation

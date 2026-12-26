@@ -542,7 +542,7 @@ SupplyWarehouseCripplingBehavior	Behavior	missing
 
 SupplyWarehouseDockUpdate	Behavior	missing
 
-SwayClientUpdate	ClientUpdate	missing
+SwayClientUpdate	ClientUpdate	ported
 
 SymbioticStructuresBody	Behavior	ported
 
