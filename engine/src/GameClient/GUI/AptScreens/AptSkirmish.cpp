@@ -299,17 +299,29 @@ void AptSkirmish::registerAll()
 void AptSkirmish::registerProfileCommands()
 {
 	// the commands below prune first (see pruneDeadGadgets)
-	// lane WOTR-1: SuppressStrategicPromo is a provider (RW 0x929745 registers it through RW 0x92B0C7, the handler RW 0x9296A3): the get answers the
-	// preference "SuppressStrategicPromo" (RW 0x6E63A0) as "1" / "0", the set writes the preference and saves the file (RW 0x7B274C).  The movie reads it
-	// before it shows the new-features page and writes the page's "don't show again" box on Continue.  The preference file is not wired: the value lives
-	// for this screen only [S-179]
+	// RW 0x9296A3: Continue stores the movie's boolean text in Options.ini
+	// (RW 0x7B274C). The getter compares with "true" ignoring case
+	// (RW 0x6E63A0 -> 0x6E5E72) and returns "1" or "0" to the movie.
 	registerProvider("AptSkirmish::SuppressStrategicPromo", [this](const std::string &, std::string &value, bool setting) {
-		if (setting)
+		constexpr const char *key = "SuppressStrategicPromo";
+		if (!setting)
 		{
-			m_suppressStrategicPromo = value == "1" || value == "true";
+			const bool suppressed = m_env.options ? AsciiStringUtil::compareNoCase(m_env.options->get(key), "true") == 0 : m_suppressStrategicPromo;
+			value = suppressed ? "1" : "0";
 			return true;
 		}
-		value = m_suppressStrategicPromo ? "1" : "0";
+		m_suppressStrategicPromo = value == "1" || AsciiStringUtil::compareNoCase(value, "true") == 0;
+		if (!m_env.options)
+		{
+			windows().note("options-save-failed", "SuppressStrategicPromo: no options store");
+			return true;
+		}
+		m_env.options->set(key, m_suppressStrategicPromo ? "true" : "false");
+		std::string error;
+		if (m_env.optionsFile.empty() || !m_env.options->save(m_env.optionsFile, &error))
+		{
+			windows().note("options-save-failed", m_env.optionsFile.empty() ? std::string("Options.ini: no file name") : error);
+		}
 		return true;
 	});
 	// lane MENU-1: RW 0x9280FD (state 8; the update makes it 9) and RW 0x9281C0 (8 or 9 -> 7). The profile page itself is Skirmish.apt's: its
