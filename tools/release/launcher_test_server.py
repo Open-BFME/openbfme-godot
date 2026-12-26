@@ -27,6 +27,7 @@ class ReleaseServer:
         self.stats_delay = 0.0                 # MACPLAY-1: seconds the stats answer waits (a lobby that has not answered yet)
         self.requests: list[tuple[str, dict]] = []
         self.pause_once: dict[str, threading.Event] = {}
+        self.api_hold: tuple[threading.Event, threading.Event] | None = None   # LAUNCHRESTART-1: hold_api_once
         self.stopped = False
         self._stop = threading.Event()
         srv = self
@@ -96,6 +97,10 @@ class ReleaseServer:
                 self.wfile.write(body)
 
             def _api(self):
+                hold, srv.api_hold = srv.api_hold, None
+                if hold is not None:
+                    hold[0].set()
+                    hold[1].wait(120)
                 if srv.rate_limited:
                     body = b'{"message": "API rate limit exceeded"}'
                     self.send_response(403)
@@ -135,6 +140,12 @@ class ReleaseServer:
         self.httpd.shutdown()
         self.httpd.server_close()
         self.thread.join()
+
+    def hold_api_once(self, go: threading.Event) -> threading.Event:
+        """the next request for the release list is answered when `go` is set; the returned event says that it has arrived"""
+        arrived = threading.Event()
+        self.api_hold = (arrived, go)
+        return arrived
 
     def publish(self, tag: str, files: dict[str, bytes], prerelease: bool | None = None, notes: str = "") -> None:
         assets = []

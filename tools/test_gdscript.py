@@ -72,6 +72,7 @@ LAUNCHER_OWNERS = {
     "openbfme_mod_packs_test.gd": "tools/release/test_mods.py",
     "replay_association_test.gd": "tools/release/test_replay_open.py",
     "replay_open_test.gd": "tools/release/test_replay_open.py",
+    "self_restart_test.gd": "tools/release/test_launcher_restart.py",
     "update_fault_test.gd": "tools/release/test_launcher_updates.py",
     "update_status_test.gd": "tools/release/test_launcher.py",
     "verifyfiles_test.gd": "tools/test_verifyfiles.py",
