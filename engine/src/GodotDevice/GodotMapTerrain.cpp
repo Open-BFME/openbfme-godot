@@ -687,12 +687,37 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 	const float effectColorScale = lighting ? W3DObjectLightingUtil::effectColorScale(*lighting) : 1.0f;
 	const bool overbright = effectColorScale > 1.0f;
 
-	// stop S-033: the map's terrain light scale (GlobalLighting v8) applies at the low terrain tiers only (TerrainLightScale.h). The viewer / tests
-	// may name the tier ("use_terrain_normal_map", "terrain_lod", "shader_lod"); the default is the High tier this renderer draws (scale 1).
+	// stop S-033: the map's terrain light scale (GlobalLighting v8) applies at the low terrain tiers only (TerrainLightScale.h). A game names
+	// its detail level's tier ("use_terrain_normal_map", "terrain_lod", "shader_lod": GameWorld::set_detail_tiers), as the viewer and tests may; the
+	// default is the High tier (scale 1).
 	TerrainLightScale::Lod lod;
 	lod.useTerrainNormalMap = optBool(options, "use_terrain_normal_map", lod.useTerrainNormalMap);
 	lod.terrainLOD = optInt(options, "terrain_lod", lod.terrainLOD);
 	lod.shaderLOD = optInt(options, "shader_lod", lod.shaderLOD);
+	// the level's WaterLOD ("water_lod"; stop S-3402): the standing water's grid, material file and technique, and the rivers it leaves out
+	const int waterLOD = optInt(options, "water_lod", WaterGeometry::kUltraHighWaterLOD);
+	if (waterLOD < 0 || waterLOD > WaterGeometry::kUltraHighWaterLOD)
+	{
+		memdelete(root);
+		return fail("water_lod " + std::to_string(waterLOD) + " is not a water detail level (0 .. 3)");
+	}
+	// the technique of terrain.fx the tier draws with, also for a map without lighting (stop S-3402)
+	std::string tierError;
+	const int terrainMode = TerrainLightScale::terrainRenderingMode(lod, &tierError);
+	if (terrainMode < 0)
+	{
+		memdelete(root);
+		return fail(tierError);
+	}
+	const TerrainLightScale::TechniqueInputs technique = TerrainLightScale::techniqueInputs(terrainMode);
+	{
+		Dictionary t;
+		t["name"] = TerrainLightScale::techniqueName(terrainMode);
+		t["rendering_mode"] = terrainMode;
+		t["normal_map"] = technique.normalMap;
+		t["cloud_and_macro"] = technique.cloudAndMacro;
+		m_report["terrain_technique"] = t;
+	}
 	TerrainLightScale::Scales lightScales;
 	if (lighting)
 	{
@@ -780,8 +805,9 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 		}
 	}
 	auto applyMapLighting = [&](const Ref<ShaderMaterial> &m) {
-		if (cloudTex.is_valid()) m->set_shader_parameter("cloud_tex", cloudTex);
-		if (macroTex.is_valid()) m->set_shader_parameter("macro_tex", macroTex);
+		// terrain.fxo's Default_L samples neither: the shader's white default leaves the ground as it is
+		if (technique.cloudAndMacro && cloudTex.is_valid()) m->set_shader_parameter("cloud_tex", cloudTex);
+		if (technique.cloudAndMacro && macroTex.is_valid()) m->set_shader_parameter("macro_tex", macroTex);
 		if (tod)
 		{
 			const GlobalLight &sun = tod->terrain[0];
@@ -921,11 +947,12 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 			return fail(error);
 		}
 		Ref<ImageTexture> recordsTex = makeRecordsTexture(records);
-		Ref<Shader> terrainShader = loadShader("res://shaders/terrain.gdshader", errors);
+		const std::string terrainShaderPath = technique.normalMap ? "res://shaders/terrain.gdshader" : "res://shaders/terrain_low.gdshader";
+		Ref<Shader> terrainShader = loadShader(terrainShaderPath.c_str(), errors);
 		if (terrainShader.is_null())
 		{
 			memdelete(root);
-			return fail("terrain shader is missing (res://shaders/terrain.gdshader)");
+			return fail("terrain shader is missing (" + terrainShaderPath + ")");
 		}
 
 		// lane RENDER-4 (S-1651): the same hardware fog on the W3D models and the CPU particles (W3DHardwareFog.h)
@@ -1042,18 +1069,24 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 				// An area the grid cannot fill is reported, never drawn some other way.
 				WaterGeometry::StandingGrid grid;
 				if (!WaterGeometry::buildStandingGrid(a, map.chunks.standingWaveAreas,
-					[&](float x,float y) { return terrain.getGroundHeight(x,y); }, grid)) {
+					[&](float x,float y) { return terrain.getGroundHeight(x,y); }, grid, waterLOD)) {
 					errors.push_back(toGodot("water grid has no cells: " + a.name)); ++failed; continue;
 				}
 				const std::vector<std::uint32_t> &tri = grid.indices;
 				WaterGeometry::StandingMaterial params;
 				bool authored = false;
+				std::string materialFile;
 				if (!a.fxShader.empty())
 				{
 					std::string stem = a.fxShader;
 					if (stem.size() > 4 && AsciiStringUtil::compareNoCase(stem.substr(stem.size() - 4), ".w3d") == 0) stem.resize(stem.size() - 4);
+					for (const std::string &name : WaterGeometry::materialFileNames(stem, waterLOD))
+					{
+						materialFile = name;
+						if (waterSource.Exists(W3D_Asset_Path(name, waterSource.FlatAssetLayout()))) break; // the last is the authored one, whose absence is reported
+					}
 					std::string error;
-					const W3DFileContents *fx = waterAssets.Load_File(W3D_Asset_Path(stem, waterSource.FlatAssetLayout()), &error);
+					const W3DFileContents *fx = waterAssets.Load_File(W3D_Asset_Path(materialFile, waterSource.FlatAssetLayout()), &error);
 					if (!fx) errors.push_back(toGodot("water material " + a.fxShader + ": " + error));
 					else for (const auto &mesh : fx->Meshes)
 						for (const auto &material : mesh.ShaderMaterials)
@@ -1065,8 +1098,9 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 							}
 				}
 				if (!authored) materialStops.push_back(toGodot("[S-035] " + a.name + ": no WaterShader.FX material; effect defaults with map textures are an inferred legacy-water approximation"));
-				std::string technique;
+				std::string technique, authoredTechnique;
 				int pcaMode = 0;
+				bool lowTechnique = false;
 				WaterGeometry::PcaBasis pcaBasis;
 				std::string pcaPath;
 				if (authored)
@@ -1079,10 +1113,16 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 						if (!rfs.readBytes("shaders\\compiled\\watershader.fxo", bytes, &error) || !WaterGeometry::readEffectTechniques(bytes, waterTechniques, &error)) errors.push_back(toGodot("water techniques: " + error));
 					}
 					if (params.technique >= waterTechniques.size()) errors.push_back(toGodot("water material " + a.fxShader + ": technique index outside compiled effect"));
-					else technique = waterTechniques[params.technique];
-					if (technique == "PCA" || technique == "PCA_U")
+					else
 					{
-						pcaMode = technique == "PCA_U" ? 2 : 1;
+						authoredTechnique = waterTechniques[params.technique];
+						technique = WaterGeometry::techniqueForLOD(waterTechniques, authoredTechnique, waterLOD);
+						if (technique.empty()) errors.push_back(toGodot("water material " + a.fxShader + ": the effect has no technique for " + authoredTechnique));
+					}
+					lowTechnique = technique == "PCA_L" || technique == "BumpSpecular_L" || technique == "DefaultTechnique_L";
+					if (technique == "PCA" || technique == "PCA_U" || technique == "PCA_M")
+					{
+						pcaMode = technique == "PCA_U" ? 2 : technique == "PCA_M" ? 3 : 1;
 						if (params.pcaTexture[0].size() < 3 || AsciiStringUtil::compareNoCase(params.pcaTexture[0], "None") == 0)
 							errors.push_back(toGodot("water material " + a.fxShader + ": PCA technique lacks WaterPCATexture1"));
 						else
@@ -1092,10 +1132,9 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 							std::string error;
 							if (!rfs.readBytes(pcaPath, bytes, &error) || !WaterGeometry::readPcaBasis(std::string(bytes.begin(), bytes.end()), pcaBasis, &error)) errors.push_back(toGodot(pcaPath + ": " + error));
 						}
-						materialStops.push_back(toGodot("[S-035] " + a.name + ": PCA normals and shoreline Gerstner geometry follow authored data; Godot clock, high-detail grid selection, planar reflections and shadow-map filtering remain unverified"));
+						materialStops.push_back(toGodot("[S-035] " + a.name + ": PCA normals and shoreline Gerstner geometry follow authored data; Godot clock, planar reflections and shadow-map filtering remain unverified"));
 					}
-					else if (technique.compare(0, 3, "PCA") == 0) materialStops.push_back(toGodot("[S-035] " + a.name + ": unsupported PCA LOD technique " + technique + "; using reported bump approximation"));
-					else if (!technique.empty() && technique != "BumpSpecular_M") materialStops.push_back(toGodot("[S-035] " + a.name + ": technique " + technique + " uses the BumpSpecular_M approximation; its reflection/pass differences remain unported"));
+					else if (!technique.empty() && !lowTechnique && technique != "BumpSpecular_M") materialStops.push_back(toGodot("[S-035] " + a.name + ": technique " + technique + " uses the BumpSpecular_M approximation; its reflection/pass differences remain unported"));
 				}
 				Ref<ShaderMaterial> m;
 				if (sh.is_valid())
@@ -1110,6 +1149,13 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 					if (!bumpName.empty()) { auto tex = loadTexture(rfs, bumpName, texErrors); if (tex.is_valid()) m->set_shader_parameter("bump_tex", tex); }
 					if (!envName.empty()) { auto tex = loadTexture(rfs, envName, texErrors); if (tex.is_valid()) m->set_shader_parameter("sky_tex", tex); }
 					if (!params.waveTexture.empty()) { auto tex = loadTexture(rfs, params.waveTexture, texErrors); if (tex.is_valid()) m->set_shader_parameter("wave_tex", tex); }
+					m->set_shader_parameter("low_technique", lowTechnique);
+					if (lowTechnique)
+					{
+						// watershader.fxo: BUMPENVMAT00 / 11 of the three _L techniques; DefaultTechnique_L's vertex shader also scales the bump coordinates
+						m->set_shader_parameter("low_bump_env", technique == "BumpSpecular_L" ? 0.0f : 0.05f);
+						m->set_shader_parameter("low_bump_uv_scale", technique == "DefaultTechnique_L" ? params.bumpScale : 1.0f);
+					}
 					if (pcaMode && !pcaBasis.frames.empty())
 					{
 						PackedByteArray coefficients;
@@ -1170,6 +1216,8 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 				materialInfo["authored"] = authored;
 				materialInfo["technique_index"] = (int64_t)params.technique;
 				materialInfo["technique"] = toGodot(technique);
+				materialInfo["authored_technique"] = toGodot(authoredTechnique);
+				materialInfo["file"] = toGodot(materialFile);
 				materialInfo["pca_enabled"] = pcaMode != 0 && !pcaBasis.frames.empty();
 				materialInfo["pca_basis"] = toGodot(pcaPath);
 				materialInfo["pca_frames"] = (int64_t)pcaBasis.frames.size();
@@ -1248,6 +1296,7 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 		w["deep_water_alpha"] = map.chunks.environment.deepWaterAlpha;
 		w["materials"] = waterMaterials;
 		w["material_stops"] = materialStops;
+		w["water_lod"] = waterLOD;
 		w["areas"] = areas;
 		w["triangles"] = tris;
 		w["grid_failed"] = failed;
@@ -1260,7 +1309,7 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 	// ---- 4. rivers -----------------------------------------------------------------------------------
 	{
 		Dictionary rv;
-		int64_t rendered = 0, tris = 0;
+		int64_t rendered = 0, tris = 0, belowMinimum = 0;
 		if (wantRivers && !map.chunks.riverAreas.empty())
 		{
 			Ref<Shader> sh = loadShader("res://shaders/river.gdshader", errors);
@@ -1296,6 +1345,11 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 			root->add_child(riverRoot);
 			for (const RiverArea &r : map.chunks.riverAreas)
 			{
+				if (WaterGeometry::minimumWaterLOD(r) > waterLOD)
+				{
+					++belowMinimum; // BFME2 0x500A33
+					continue;
+				}
 				WaterGeometry::RiverStrip strip;
 				if (!waterSetRead || !WaterGeometry::buildRiverStrip(r, strip) || sh.is_null())
 				{
@@ -1368,6 +1422,7 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 			rv["additive"] = additiveRendered;
 		}
 		rv["rendered"] = rendered;
+		rv["below_minimum_water_lod"] = belowMinimum;
 		rv["triangles"] = tris;
 		rv["areas_in_map"] = (int64_t)map.chunks.riverAreas.size();
 		m_report["rivers"] = rv;
@@ -1465,9 +1520,14 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 					if (t.is_valid()) m->set_shader_parameter("road_tex", t);
 					// RoadType::loadTexture: the _nrm companion when it exists (Render_Obj_Exists), else the fallback texel. Only "not found" is the
 					// optional case; a companion that exists but cannot be decoded is an error.
+					// GlobalData + 0x49 (UseTerrainNormalMap) is the flag that loads the companions (S-036): without it every road takes the fallback.
 					const std::string nrmName = RoadShading::normalTextureName(g.second.front()->texture);
 					Array nrmErrors;
-					Ref<Texture2D> nrmTex = loadTexture(rfs, nrmName, nrmErrors);
+					Ref<Texture2D> nrmTex;
+					if (technique.normalMap)
+					{
+						nrmTex = loadTexture(rfs, nrmName, nrmErrors);
+					}
 					if (nrmTex.is_valid())
 					{
 						++withNormalMap;
@@ -1501,7 +1561,9 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 				roadRoot->add_child(mi);
 			}
 		}
-		rd["shading"] = "terrain.fxo Default, RenderingMode 2: PSDefault_Array element " + String::num_int64(RoadShading::pixelShaderElement(RoadShading::RENDERING_MODE, 0, false));
+		rd["shading"] = technique.normalMap
+			? "terrain.fxo Default, RenderingMode 2: PSDefault_Array element " + String::num_int64(RoadShading::pixelShaderElement(RoadShading::RENDERING_MODE, 0, false))
+			: String("terrain.fxo ") + TerrainLightScale::techniqueName(terrainMode) + ", RenderingMode 2: the fallback normal" + (technique.cloudAndMacro ? "" : ", no clouds, no macro texture");
 		rd["normal_maps"] = withNormalMap;
 		rd["fallback_normals"] = withFallbackNormal;
 		rd["normal_map_names"] = normalMapNames;

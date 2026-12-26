@@ -93,7 +93,7 @@ bool isTerrainShader(const Ref<ShaderMaterial> &m)
 		return false;
 	}
 	const String path = m->get_shader()->get_path();
-	return path.ends_with("terrain.gdshader");
+	return path.ends_with("/terrain.gdshader") || path.ends_with("/terrain_low.gdshader");
 }
 } // namespace
 
@@ -146,7 +146,7 @@ void GodotWeather::collectTerrainMaterials(Node *node)
 	}
 }
 
-// The terrain materials (terrain.gdshader) under `root`, with the vertex lighting inputs of the map's time of day (HeightMapMesh::vertexLight,
+// The terrain materials (terrain.gdshader, terrain_low.gdshader) under `root`, with the vertex lighting inputs of the map's time of day (HeightMapMesh::vertexLight,
 // VERTEX_COLOR_AMBIENT_PLUS_ACCENT_LIGHTS: terrain[0] ambient + lights 1, 2). A viewer builds the terrain beside the world, so the search may run later
 // from the scene's root (advance)
 void GodotWeather::findTerrain(Node *root)
@@ -165,7 +165,8 @@ void GodotWeather::findTerrain(Node *root)
 			const GlobalLight &L = tod.terrain[i];
 			const String k = i == 1 ? "weather_light1" : "weather_light2";
 			t.mat->set_shader_parameter(k + String("_to"), Vector3(-L.lightPos[0], -L.lightPos[1], -L.lightPos[2]));
-			t.mat->set_shader_parameter(k + String("_diffuse"), Vector3(L.diffuse[0], L.diffuse[1], L.diffuse[2]));
+			const float *s = m_lightScales.terrain; // RW 0x4690C1, as the baked vertex colour
+			t.mat->set_shader_parameter(k + String("_diffuse"), Vector3(s[0] * L.diffuse[0], s[1] * L.diffuse[1], s[2] * L.diffuse[2]));
 		}
 	}
 	for (float &v : m_lastLight)
@@ -175,10 +176,16 @@ void GodotWeather::findTerrain(Node *root)
 }
 
 bool GodotWeather::load(Node3D *parent, ArchiveFileSystem &fs, const std::string &mapDir, const WorldHeightMap &hm, const GlobalLightingData *lighting,
-	FXPlayer *fx, Node3D *terrainRoot, RandomAlgorithm randomAlgorithm, WeatherSettingStore::SoundValidator validSound, std::string *error)
+	FXPlayer *fx, Node3D *terrainRoot, RandomAlgorithm randomAlgorithm, WeatherSettingStore::SoundValidator validSound, const TerrainLightScale::Lod &lod,
+	std::string *error)
 {
 	shutdown();
 	m_errors.clear();
+	m_lightScales = TerrainLightScale::Scales();
+	if (lighting && !TerrainLightScale::resolve(*lighting, lod, m_lightScales, error))
+	{
+		return false;
+	}
 	m_fx = fx;
 	m_heightMap = &hm;
 	m_random = std::make_unique<W3DClientRandom>(randomAlgorithm);
@@ -208,7 +215,7 @@ bool GodotWeather::load(Node3D *parent, ArchiveFileSystem &fs, const std::string
 	{
 		m_lighting = *lighting;
 		std::string lightError;
-		m_objectLightingOk = W3DObjectLightingUtil::fromMap(m_lighting, m_objectLighting, &lightError);
+		m_objectLightingOk = W3DObjectLightingUtil::fromMap(m_lighting, m_objectLighting, &lightError, m_lightScales.objects);
 		if (!m_objectLightingOk)
 		{
 			m_errors.push_back(lightError);

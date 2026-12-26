@@ -445,6 +445,9 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("set_effects_lod", "lod"), &GameWorld::set_effects_lod); // lane GLOW-1
 	ClassDB::bind_method(D_METHOD("get_glow_host"), &GameWorld::get_glow_host);
 	ClassDB::bind_static_method("GameWorld", D_METHOD("set_texture_reduction", "reduction"), &GameWorld::set_texture_reduction); // lane OPTS-2
+	ClassDB::bind_static_method("GameWorld", D_METHOD("set_detail_tiers", "use_terrain_normal_map", "terrain_lod", "shader_lod", "shader_material_replacement", "show_props", "model_lod", "animation_detail", "water_lod"),
+		&GameWorld::set_detail_tiers);
+	ClassDB::bind_static_method("GameWorld", D_METHOD("get_detail_tiers"), &GameWorld::get_detail_tiers);
 	ClassDB::bind_static_method("GameWorld", D_METHOD("set_shadow_decals", "decals", "volumes"), &GameWorld::set_shadow_decals); // lane BLOBSHADOW-1
 	ClassDB::bind_method(D_METHOD("get_blob_report"), &GameWorld::get_blob_report);
 	ClassDB::bind_method(D_METHOD("get_decal_shadows"), &GameWorld::get_decal_shadows); // lane DRAWDECAL-1
@@ -938,9 +941,15 @@ void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &
 	m_vegSway.reset(); // lane VISUAL-2
 	m_swayTypeCounts.fill(0);
 	m_treeEventsSeen = 0;
-	size_t instances = 0, missing = 0;
+	size_t instances = 0, missing = 0, props = 0, hiddenProps = 0;
 	for (MapPlacedModel &p : m_clientRuntime->models())
 	{
+		props += p.kind == W3D_DRAWKIND_PROP ? 1 : 0;
+		if (propHidden(p.kind))
+		{
+			++hiddenProps; // not drawn; the map object, its fate and the client's random numbers are those of every other level
+			continue;
+		}
 		if (p.missingModel)
 		{
 			++missing;
@@ -1032,6 +1041,8 @@ void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &
 	d["instances"] = (int64_t)instances;
 	d["models"] = (int64_t)m_staticModels.size();
 	d["missing"] = (int64_t)missing;
+	d["props"] = (int64_t)props; // the map's W3DPropDraw models, at every level
+	d["hidden_props"] = (int64_t)hiddenProps;
 	d["runtime_errors"] = toArray(m_clientRuntime->report().errors);
 	report["client_only"] = d;
 	for (const std::string &e : m_clientRuntime->report().errors)
@@ -1273,6 +1284,9 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	Dictionary report;
 	Array errors, stops;
 	Dictionary timings;
+	m_detailTiers = s_detailTiers;
+	W3DMaterialFactory::Set_Shader_Material_Replacement(m_detailTiers.shaderMaterialReplacement); // before the first model of the game is built
+	report["detail_tiers"] = detailTiersDictionary(m_detailTiers);
 	report["errors"] = errors;
 	report["stops"] = stops;
 	report["timings_ms"] = timings;
@@ -1306,6 +1320,8 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	releaseLocalDrivers(); // lane MP-2: the recording / replay driver too
 	m_audio.reset(); // AUDIO-2: the audio side reads the game
 	m_cahCameraOffsetValid = false;
+	m_options->staticLODLevel = m_detailTiers.modelLOD;
+	m_options->animationDetail = m_detailTiers.animationDetail;
 	m_game.reset(new LiveGame(*m_world, *m_fs->archive_fs(), *m_assets, *m_options));
 	// Pause and playback speed belong to this node and can survive a failed Watch or an abandoned game.
 	// Start the new game independently; replay and pause controls may override these after loading.
@@ -1400,7 +1416,15 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		t0 = nowMs();
 		Ref<MapTerrainBuilder> terrainBuilder;
 		terrainBuilder.instantiate();
-		Dictionary terrainOptions = options.get("terrain_options", Dictionary());
+		Dictionary terrainOptions = Dictionary(options.get("terrain_options", Dictionary())).duplicate(); // the caller's own dictionary stays as it is
+		// the detail level's terrain tier and water detail, unless the caller names one
+		for (const char *key : { "use_terrain_normal_map", "terrain_lod", "shader_lod", "water_lod" })
+		{
+			if (!terrainOptions.has(key))
+			{
+				terrainOptions[key] = detailTiersDictionary(m_detailTiers)[key];
+			}
+		}
 		if (!terrainOptions.has("markers"))
 		{
 			terrainOptions["markers"] = false; // the objects are live objects, not markers
@@ -1664,11 +1688,15 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		lit["diffuse"] = Color(L.diffuse[0], L.diffuse[1], L.diffuse[2]);
 		lit["direction"] = Vector3(L.lightPos[0], L.lightPos[2], -L.lightPos[1]);
 		// RENDER-1: the W3D shaders light every model from the light environment of the retail effects (W3DObjectLighting)
+		// stop S-033: below shader LOD 2 the map's light scale reaches the object lights (RTS3DScene::updateFixedLightEnvironments, RW 0x46E009)
 		W3DObjectLighting env;
 		std::string lightError;
-		if (W3DObjectLightingUtil::fromMap(gl, env, &lightError))
+		TerrainLightScale::Scales lightScales;
+		if (TerrainLightScale::resolve(gl, m_detailTiers.lod, lightScales, &lightError) && W3DObjectLightingUtil::fromMap(gl, env, &lightError, lightScales.objects))
 		{
 			W3D_Apply_Object_Lighting(env);
+			lit["object_light_scale_applied"] = Vector3(lightScales.objects[0], lightScales.objects[1], lightScales.objects[2]);
+			lit["effect_object_light0"] = Vector3(env.objects.color[0][0], env.objects.color[0][1], env.objects.color[0][2]); // the set just applied
 			lit["effect_color_scale"] = env.colorScale;
 			lit["effect_lights"] = (int64_t)env.objects.count;
 			lit["effect_infantry_lights"] = (int64_t)env.infantry.count;
@@ -1856,7 +1884,7 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 				}
 			}
 		}
-		else if (!e.staticModel.empty() && (e.conditionHidden || e.moduleHidden || fogHidden))
+		else if (!e.staticModel.empty() && (e.conditionHidden || e.moduleHidden || fogHidden || propHidden(e.kind)))
 		{
 			if (ev.instance >= 0)
 			{
@@ -2191,11 +2219,12 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				ev.posed = true;
 			}
 		}
-		else if (!e.staticModel.empty() && (e.conditionHidden || e.moduleHidden || fogHidden))
+		else if (!e.staticModel.empty() && (e.conditionHidden || e.moduleHidden || fogHidden || propHidden(e.kind)))
 		{
 			// RENDER-2: a floor draw whose HideIfModelConditions hold (the foundation floor while the structure is built): not drawn until they clear;
 			// lane STEALTH-1: nor while the object is hidden for the local player (fogged, or an enemy's invisible object: the stealth gates have floor draws);
-			// lane BUILD-4: nor while a script hid the module (a wall segment's BeginScript hides its ModuleTag_DrawFloor while it is built)
+			// lane BUILD-4: nor while a script hid the module (a wall segment's BeginScript hides its ModuleTag_DrawFloor while it is built);
+			// nor a prop while the detail level's ShowProps is off (propHidden)
 			if (ev.instance >= 0)
 			{
 				dyn->remove_instance(ev.instance);
@@ -6976,6 +7005,43 @@ int64_t GameWorld::get_texture_reduction()
 	return W3DMaterialFactory::Get_Texture_Reduction();
 }
 
+void GameWorld::set_detail_tiers(bool use_terrain_normal_map, int64_t terrain_lod, int64_t shader_lod, bool shader_material_replacement, bool show_props,
+	int64_t model_lod, int64_t animation_detail, int64_t water_lod)
+{
+	s_detailTiers.lod.useTerrainNormalMap = use_terrain_normal_map;
+	s_detailTiers.lod.terrainLOD = (int)terrain_lod;
+	s_detailTiers.lod.shaderLOD = (int)shader_lod;
+	s_detailTiers.shaderMaterialReplacement = shader_material_replacement;
+	s_detailTiers.showProps = show_props;
+	s_detailTiers.modelLOD = (int)model_lod;
+	s_detailTiers.animationDetail = (int)animation_detail;
+	s_detailTiers.waterLOD = (int)water_lod;
+}
+
+Dictionary GameWorld::detailTiersDictionary(const DetailTiers &tiers)
+{
+	Dictionary d;
+	d["use_terrain_normal_map"] = tiers.lod.useTerrainNormalMap;
+	d["terrain_lod"] = tiers.lod.terrainLOD;
+	d["shader_lod"] = tiers.lod.shaderLOD;
+	d["shader_material_replacement"] = tiers.shaderMaterialReplacement;
+	d["show_props"] = tiers.showProps;
+	d["model_lod"] = tiers.modelLOD;
+	d["animation_detail"] = tiers.animationDetail;
+	d["water_lod"] = tiers.waterLOD;
+	return d;
+}
+
+Dictionary GameWorld::get_detail_tiers()
+{
+	return detailTiersDictionary(s_detailTiers);
+}
+
+bool GameWorld::propHidden(int drawKind) const
+{
+	return drawKind == W3D_DRAWKIND_PROP && !m_detailTiers.showProps;
+}
+
 Node3D *GameWorld::get_fx_player() const
 {
 	return m_fxPlayer;
@@ -7003,7 +7069,7 @@ void GameWorld::loadWeather(const String &map_name, Dictionary &report)
 	std::string error;
 	if (!w->load(this, *m_fs->archive_fs(), toNative(map_name), map.heightMap, map.chunks.hasGlobalLighting ? &map.chunks.lighting : nullptr,
 			m_fxPlayer, terrainRoot, RandomAlgorithm::RotWK_GameDat_LCG,
-			[world = m_world.get()](const std::string &n) { return world && world->audioEventExists(n); }, &error))
+			[world = m_world.get()](const std::string &n) { return world && world->audioEventExists(n); }, m_detailTiers.lod, &error))
 	{
 		report["weather_errors"] = Array::make(toGodot("weather: " + error));
 		return;

@@ -140,9 +140,12 @@ struct W3DScriptedModelDrawOptions
 	std::function<float()> objectSpeed;
 	// AUDIO-2: Lua CurDrawablePlaySound (RW 0x73529F: an AudioEventRTS for the current drawable added through TheAudio); unset: logged only
 	std::function<void(const std::string &)> playSound;
-	// The LOD number appended to animation names when the module has StaticModelLODMode / SwitchModelLODMode (RW 0x4B24C4 maps the
-	// static game LOD to 0 for high detail, 1 and 2 for lower ones).
-	int animationLodNumber = 0;
+	// The LOD number of a module with StaticModelLODMode (RW 0x4B24C4 = BFME2 0x4B2BA3 maps ModelLOD: 0 for High and UltraHigh, 1 for Medium, 2 for Low;
+	// lodNumberOf): appended to its animation names, and choosing its model (detailModelName).
+	int modelLodNumber = 0;
+	// a RANDOMSTART state that is idle-like starts at any frame, whatever a horde's LodOptions row says, unless AnimationDetail is VeryLow (BFME2 0x4BF5BA ..
+	// 0x4BF5E1: GameLODManager + 0x1788 > 0)
+	bool idleStartsAnywhere = true;
 	// lane FX-2: the client's effect player. enteringStateFX plays a state's EnteringStateFX on the drawable's object (RW 0x4BF222) and returns true when it
 	// played (then no S-095 line is raised for it); particleSysBonesPlayed says the client plays the states' ParticleSysBone systems (LiveFX). Unset: logged
 	// as S-095, as before.
@@ -158,6 +161,14 @@ class W3DScriptedModelDraw : public W3DDrawScriptApi
 {
 public:
 	typedef W3DScriptedModelDrawOptions Options;
+	// Options::modelLodNumber of a ModelLOD (GameLODManager + 0x1774: 0 Low, 1 Medium, 2 High, 3 UltraHigh). TARGET RW 0x4B24C4 (caveat S-001), DONOR
+	// Open-BFME/BFME2-Rebuild W3DScriptedModelDraw.cpp getModelLODLevel (BFME2 0x4B2BA3, tier B); its forced lowest detail of a drawable (status 0x20)
+	// is not ported (S-3402)
+	static int lodNumberOf(int modelLOD) { return modelLOD == 0 ? 2 : (modelLOD == 1 ? 1 : 0); }
+	// The model a module of `data` shows for a state's `name` at a LOD number (StaticModelLODMode, + 0x135): `name` with "M" appended at 1 and "L" at 2,
+	// `name` itself when no archive holds that file. DONOR Open-BFME/Open-BFME-1 Rva007739F0ModelVariant.cpp (BFME1 0x761D20 the letters, 0x7739F0 the
+	// missing file). SwitchModelLODMode picks by distance in retail (BFME2 0x4B3D39); not ported: `name` (S-3402)
+	static std::string detailModelName(W3DDrawAssets &assets, const W3DModelDrawModuleData &data, const std::string &name, int modelLodNumber);
 
 	// Throws std::runtime_error when no model condition state matches the empty flag set ("all draw modules must have an IDLE
 	// state", the W3DModelDraw constructor), or when the data is empty.
@@ -389,6 +400,10 @@ private:
 
 	const RenderObjPrototype *m_model = nullptr;
 	std::string m_modelName; // lower case, the render object identity
+	// the name the device layer loads: the state's own string, or its lower-detail file's in m_detailNames. The device layer compares the address to see a
+	// model change (GodotGameWorld animKeyName), so each name keeps one
+	const std::string *m_drawnModelName = nullptr;
+	std::set<std::string> m_detailNames;
 	int m_renderObjectsCreated = 0;
 	W3DModelBones m_bones;
 	std::set<int> m_hiddenSubObjects;
@@ -434,6 +449,9 @@ public:
 	W3DHordeModelDraw(const W3DHordeModelDrawModuleData &data, int lodLevel, W3DDrawAssets &assets, W3DDrawRandom &random,
 		W3DDrawScriptHost *scripts = nullptr, const Options &options = Options());
 	int lodLevel() const { return m_lodLevel; }
+	// The LodOptions row of an AnimationDetail (GameLODManager + 0x1788: 0 VeryLow, 1 Low, 2 Medium, 3 High, 4 UltraHigh). DONOR Open-BFME/BFME2-Rebuild
+	// W3DHordeModelDraw.cpp GetLODIndex (BFME2 0x0007912D, tier B)
+	static int rowOf(int animationDetail) { return animationDetail <= 1 ? 0 : (animationDetail == 2 ? 1 : 2); }
 	// lane PERF-HD: the instancer may draw members of a group with one member's pose. BFME2's W3DHordeModelDrawManager::ProcessGroup
 	// (RVA 0x00079FBC) keeps a group's leader across client frames and copies its frame and previous frame into every member's tracks, so a
 	// shared pose is the members' own. The instancer regroups every frame and copies nothing back: borrowing a pose up to MaxAnimFrameDelta

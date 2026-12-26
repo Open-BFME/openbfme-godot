@@ -72,6 +72,8 @@ func _check_light_scale(builder, fs) -> void:
 	var colors: Array = _sun_colors(high)
 	_check(colors.size() == rep.mesh.chunks, "High tier: every terrain material carries the sun colour")
 	_check(colors.all(func(c): return c == sun), "High tier: the sun is not scaled")
+	_check(rep.terrain_technique == {"name": "Default", "rendering_mode": 2, "normal_map": true, "cloud_and_macro": true}, "High tier: terrain.fx Default")
+	_check_technique(high, "res://shaders/terrain.gdshader", true, "High tier", rep.mesh.chunks)
 	high.free()
 	var low = builder.build_map(fs, "map wor mirkwood", {"markers":false,"water":false,"roads":false,
 			"use_terrain_normal_map":false, "terrain_lod":0, "shader_lod":0})
@@ -86,7 +88,31 @@ func _check_light_scale(builder, fs) -> void:
 	_check(colors.size() == rep.mesh.chunks, "lowest tier: every terrain material carries the sun colour")
 	_check(colors.all(func(c): return c == expected), "lowest tier: the sun is scaled by the map's light scale")
 	_check(expected != sun, "lowest tier: the scaled sun differs from the unscaled one")
+	_check(rep.terrain_technique == {"name": "Default_L", "rendering_mode": 0, "normal_map": false, "cloud_and_macro": false}, "lowest tier: terrain.fx Default_L")
+	_check_technique(low, "res://shaders/terrain_low.gdshader", false, "lowest tier", rep.mesh.chunks)
 	low.free()
+	var medium = builder.build_map(fs, "map wor mirkwood", {"markers":false,"water":false,"roads":false,
+			"use_terrain_normal_map":false, "terrain_lod":1, "shader_lod":1})
+	if not _check(medium != null, "wor mirkwood middle tier terrain builds"):
+		return
+	rep = builder.get_report()
+	_check(rep.terrain_technique == {"name": "Default_M", "rendering_mode": 1, "normal_map": false, "cloud_and_macro": true}, "middle tier: terrain.fx Default_M")
+	_check_technique(medium, "res://shaders/terrain_low.gdshader", true, "middle tier", rep.mesh.chunks)
+	_check(_sun_colors(medium).all(func(c): return c == sun), "middle tier: the sun is not scaled")
+	medium.free()
+
+## Every terrain material of `map` draws with `path`, and takes the map's cloud and macro textures only where the technique samples them
+func _check_technique(map, path: String, clouds: bool, tier: String, chunks: int) -> void:
+	var count := 0
+	for mesh in map.find_children("*", "MeshInstance3D", true, false):
+		for surface in mesh.mesh.get_surface_count():
+			var mat = mesh.mesh.surface_get_material(surface)
+			if mat is ShaderMaterial and mat.shader.resource_path.get_file().begins_with("terrain"):
+				count += 1
+				_check(mat.shader.resource_path == path, "%s: the terrain draws with %s" % [tier, path])
+				_check((mat.get_shader_parameter("cloud_tex") != null) == clouds, "%s: cloud texture" % tier)
+				_check((mat.get_shader_parameter("macro_tex") != null) == clouds, "%s: macro texture" % tier)
+	_check(count == chunks, "%s: every terrain chunk was looked at" % tier)
 
 ## The report and the consumer together (review of PR #147): MapObjectBuilder's `lighting.object_light_scale_applied` is the factor that scaled the
 ## light set it handed to W3D_Apply_Object_Lighting (which sets the global shader parameter w3d_lcol_obj the W3D shaders read; Godot cannot read

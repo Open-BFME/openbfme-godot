@@ -17,6 +17,8 @@
 ##     manager's + 0x17A0 / + 0x17A4, read by ParticleSystem::createParticle RW 0x5FA2CE);
 ##   effects_lod -> GameWorld.set_effects_lod (EffectsLOD VeryLow / Low draw neither the map's colour grade nor the GlowEffect pass, RW 0x48789F; lane GLOW-1);
 ##   texture_reduction -> GameWorld.set_texture_reduction (W3D textures lose mip levels; models loaded afterwards: the next game);
+##   use_terrain_normal_map, terrain_lod, shader_lod, shader_material_replacement, show_props, model_lod, animation_detail, water_lod -> GameWorld.set_detail_tiers (the next game: the
+##     terrain's technique and light scale, the props, the classic materials' DefaultW3D.fx replacement, the object light scale, the models' detail files, the variety of the hordes' animations, the water);
 ##   all_health_bars -> the HUD's decorations (DecalLOD Off forces them, RW 0x601CD3).
 ## Brightness: RW 0x641E8B's gamma drawn as DX8Wrapper::Set_Gamma's ramp (DONOR ZH: out = pow(i / 256, 1 / gamma)) by a full-window pass over everything;
 ## INFERENCE: retail's W3DDisplay skips the ramp in a window (it would change the desktop's); this pass is the window's own, so it applies in every mode.
@@ -82,6 +84,7 @@ var _gamma_rect: ColorRect
 var _clock_layer: CanvasLayer
 var _clock: Label
 var _world: Node
+var _ground_low := false                  # the loaded game's ground was built with terrain_low.gdshader (its level draws no terrain normal map)
 var _hud: Node
 var _focus_muted := false
 var _in_game := false
@@ -381,26 +384,33 @@ const TERRAIN_SHADER := "res://shaders/terrain.gdshader"
 const TERRAIN_LOW_SHADER := "res://shaders/terrain_low.gdshader"
 
 
-func _apply_terrain_shader() -> void:
+## the loaded game's terrain material, shared by every chunk; null without one
+func _terrain_material() -> ShaderMaterial:
 	if _world == null or not is_instance_valid(_world):
-		return
+		return null
 	var terrain: Node = _world.get_node_or_null("Terrain/Terrain")
 	if terrain == null:
 		terrain = _world.find_child("Terrain", true, false)
 	if terrain == null:
-		return
+		return null
 	var inner: Node = terrain.get_node_or_null("Terrain")
 	if inner != null:
 		terrain = inner
-	var want: String = TERRAIN_LOW_SHADER if _preset_detail_overrides() else TERRAIN_SHADER
 	for child in terrain.get_children():
 		if child is MeshInstance3D and child.mesh != null and child.mesh.get_surface_count() > 0:
-			var mat := child.mesh.surface_get_material(0) as ShaderMaterial
-			if mat == null or mat.shader == null or mat.shader.resource_path == want:
-				return
-			mat.shader = load(want)
-			print("GAME OPTIONS terrain shader %s" % ("low: no normal map" if want == TERRAIN_LOW_SHADER else "full"))
-			return
+			return child.mesh.surface_get_material(0) as ShaderMaterial
+	return null
+
+
+## Terrain Detail holds from the next game: a ground GameWorld built without the normal map (_ground_low) has no clouds or scaled lights to go with
+## the full shader, so neither leaving the Low preset nor a new level brings it in; the preset takes the normal map off a full ground and gives it back
+func _apply_terrain_shader() -> void:
+	var mat := _terrain_material()
+	var want: String = TERRAIN_LOW_SHADER if _ground_low or _preset_detail_overrides() else TERRAIN_SHADER
+	if mat == null or mat.shader == null or mat.shader.resource_path == want:
+		return
+	mat.shader = load(want)
+	print("GAME OPTIONS terrain shader %s" % ("low: no normal map" if want == TERRAIN_LOW_SHADER else "full"))
 
 
 ## the static detail level's effects that need no game (the texture reduction for what loads next) and, in a game, the FX player's particle limits
@@ -425,6 +435,11 @@ func apply_detail() -> Dictionary:
 			_preset_detail_logged = line
 			print("GAME OPTIONS ", line)
 	ClassDB.class_call_static("GameWorld", "set_texture_reduction", reduction)
+	# TerrainLOD, ShaderLOD, ModelLOD, AnimationLOD and WaterLOD (S-3402): the terrain technique, the props, the classic materials' replacement, the light scale, the model files, the horde animations and the water
+	# of the next game loaded
+	ClassDB.class_call_static("GameWorld", "set_detail_tiers", bool(_detail.use_terrain_normal_map), int(_detail.terrain_lod), int(_detail.shader_lod),
+		bool(_detail.shader_material_replacement), bool(_detail.show_props), int(_detail.model_lod),
+		int(_detail.animation_detail), int(_detail.water_lod))
 	_apply_terrain_shader()
 	if game != null and game.has_method("set_shadow_lod"):
 		game.set_shadow_lod(_detail.shadow_lod)
@@ -485,9 +500,16 @@ func _apply_confine(values: Dictionary) -> void:
 		Input.mouse_mode = want
 
 
+## the loaded game's world, before any setting touches it: _ground_low is what GameWorld built its ground with
+func _take_world(world: Node) -> void:
+	_world = world
+	var mat := _terrain_material()
+	_ground_low = mat != null and mat.shader != null and mat.shader.resource_path == TERRAIN_LOW_SHADER
+
+
 ## a game started: its world and HUD take the settings in effect
 func game_started(world: Node, hud: Node) -> void:
-	_world = world
+	_take_world(world)
 	_hud = hud
 	_in_game = true
 	_last_clock = -1
