@@ -14,6 +14,7 @@
 
 #include "GameLogic/LivingWorld/LivingWorldData.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -75,13 +76,53 @@ struct LivingWorldScenarioEntry
 	std::string regionCampaign;                       // Scenario + 0x18
 	std::vector<std::string> disallowStartInRegions;  // + 0x28 (RW 0x9019BF: a region in it cannot be picked)
 	std::vector<std::string> disableRegions;          // + 0x1C
-	std::vector<LivingWorld::StartingRestriction> startingRestrictions; // + 0xA8 (RW 0x901FA7: a picked region stands for its restriction's group)
+	std::vector<LivingWorld::OwnershipSet> ownershipSets; // + 0xA8 (RW 0x9A7AF1 -> 0x901F81; RW 0x901FA7: a start region stands for its set)
+	std::vector<LivingWorld::StartingRestriction> startingRestrictions; // + 0xB4 (RW 0x9A7DD4 -> 0x901F94)
 	struct VictoryTypeText
 	{
 		std::string gameTypeLabel;   // LivingWorldVictoryType + 0x08 DisplayGameType
 		std::string objectivesLabel; // + 0x04 DisplayObjectives
 	};
 	std::vector<VictoryTypeText> victoryTypes; // the campaign's + 0x24 list (RW 0x932BF7)
+};
+
+// The regions a start region stands for in the setup (region indices)
+struct LivingWorldStartRealm
+{
+	std::vector<int> regions; // RW 0x901FA7 (BFME2 0x8FD699): all of the scenario's first OwnershipSet that lists the start region; without one, that region
+	int home = -1;            // RW 0x9011CF -> 0x9A76EA (BFME2 0x8FC9CE): the set's StartRegion; the start region itself without a set or a known StartRegion
+
+	static LivingWorldStartRealm of(const LivingWorldScenarioEntry &scenario, const LivingWorldSetupCampaign &campaign, int region)
+	{
+		LivingWorldStartRealm out;
+		if (region < 0 || region >= (int)campaign.regions.size())
+		{
+			return out;
+		}
+		out.regions = { region };
+		out.home = region;
+		const std::string &name = campaign.regions[(size_t)region].name;
+		for (const LivingWorld::OwnershipSet &set : scenario.ownershipSets)
+		{
+			if (std::find(set.regions.begin(), set.regions.end(), name) == set.regions.end())
+			{
+				continue;
+			}
+			out.regions.clear();
+			for (const std::string &member : set.regions)
+			{
+				const int idx = campaign.regionIndex(member);
+				if (idx >= 0)
+				{
+					out.regions.push_back(idx);
+				}
+			}
+			const int home = campaign.regionIndex(set.startRegion);
+			out.home = home >= 0 ? home : region;
+			break;
+		}
+		return out;
+	}
 };
 
 struct LivingWorldShellInfo
@@ -120,6 +161,7 @@ struct LivingWorldShellInfo
 			e.regionCampaign = c->scenario->regionCampaign;
 			e.disallowStartInRegions = c->scenario->disallowStartInRegions;
 			e.disableRegions = c->scenario->disableRegions;
+			e.ownershipSets = c->scenario->ownershipSets;
 			e.startingRestrictions = c->scenario->startingRestrictions;
 			for (const LivingWorld::VictoryType &v : c->victoryTypes)
 			{

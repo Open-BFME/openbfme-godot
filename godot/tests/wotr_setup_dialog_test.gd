@@ -136,7 +136,7 @@ func exercise(fs: RefCounted, world: Node, edition: String) -> void:
 	check(preview.view.visible, edition + " closing dialog restores preview")
 	check(preview.vp.render_target_update_mode == SubViewport.UPDATE_ALWAYS, edition + " restored preview resumes drawing")
 	check(shell.strategic_setup({"kind": "click", "region": region}).taken, edition + " freeform pick accepted after dialog closes")
-	check(shell.strategic_setup({}).holders == [{"region": region, "slot": 0, "color": -1}], edition + " chosen region assigned to local player")
+	check(shell.strategic_setup({}).holders == [{"region": region, "slot": 0, "color": -1, "home": true}], edition + " chosen region assigned to local player")
 	preview.free()
 	game.free()
 	shell.free()

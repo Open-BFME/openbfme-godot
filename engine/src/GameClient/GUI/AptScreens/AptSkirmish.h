@@ -184,14 +184,23 @@ public:
 	bool regionSelectable(int region) const;  // RW 0x975D3F / 0x97572C: an enabled region outside DisallowStartInRegions, not a historical scenario
 	void hoverRegion(int region);             // RW 0x976D64 (-1: the mouse left every region)
 	bool clickRegion(int region, bool left);  // true when the click was taken
-	// the start regions the preview tints (RW 0x9770CF): region index -> the holder's slot; a slot's colour is its MultiplayerColor
-	std::vector<std::pair<int, int>> regionHolders() const;
+	// the regions the preview fills in a slot's MultiplayerColor (RW 0x9770CF): the slot's start region with the whole OwnershipSet it lies in. `home`: ringed
+	// as well (the set's StartRegion and the start region itself). A region named twice belongs to the later entry
+	struct HeldRegion
+	{
+		int region = -1, slot = -1;
+		bool home = false;
+		bool operator==(const HeldRegion &o) const { return region == o.region && slot == o.slot && home == o.home; }
+	};
+	std::vector<HeldRegion> regionHolders() const;
 	// the start regions still free, which the preview rings in ShellStartPositionColor (RW 0x977232 .. 0x977292): only a scenario with DisallowStartInRegions
 	// marks them; empty otherwise
 	std::vector<int> freeStartRegions() const;
 	int nextStartSlot() const { return nextSelectableStartSlot(0); } // RW 0x975C3A(0): whose colour a free region under the mouse shows (RW 0x975E04)
 	int hoveredRegion() const { return m_hoverRegion; }
+	std::vector<int> hoveredRegions() const; // the regions lit under the mouse (RW 0x976C4D -> 0x7EFFFD): the OwnershipSet of a selectable region
 	void showTerritoryDescription(int region); // RW 0x976C4D into StrategicTerritoryDescription
+	LivingWorldStartRealm startRealm(int region) const; // of the chosen scenario; empty outside the strategic setup
 
 protected:
 	void applyScenarioLimits(); // lane WOTR-2: the chosen scenario's limits, factions and historical starts for the start check (single player and LAN)
