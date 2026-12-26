@@ -792,6 +792,7 @@ void DrawableManager::advanceClientFrame(double elapsedMs)
 		m_clientClockMs -= kClientTickMs;
 		++clientTicks;
 		++m_clientFrame;
+		stepTints(); // lane TINT-1
 	}
 	if (clientTicks >= 8 || m_clientClockMs < 0.0)
 	{

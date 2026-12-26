@@ -820,6 +820,11 @@ bool ScriptConditions::teamCentreAllMembers(const Team &t, Coord3D &out)
 	return true;
 }
 
+bool ScriptConditions::teamHasAnyUnits(const Team &t)
+{
+	return ::teamHasAnyUnits(t);
+}
+
 std::vector<Object *> ScriptConditions::members(const Team &t)
 {
 	std::vector<Object *> out;
