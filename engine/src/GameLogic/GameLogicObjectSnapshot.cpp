@@ -514,12 +514,18 @@ void GameLogic::xferScheduler(Xfer &x)
 			modules[p].push_back(u);
 		}
 	}
+	std::vector<UpdateModule *> joining; // modules an older save could not schedule (UpdateModule::joinsScheduleOfOldSave), in object order
 	for (Object *o = m_objectHead; o; o = o->getNextObject())
 	{
 		for (const std::unique_ptr<BehaviorModule> &m : o->modules())
 		{
 			if (UpdateModule *u = m->asUpdateModule(); u && !placed.count(u))
 			{
+				if (u->joinsScheduleOfOldSave())
+				{
+					joining.push_back(u);
+					continue;
+				}
 				throw XferException("the snapshot does not schedule module '" + m->getModuleTagName() + "' of object " + std::to_string(o->getID()));
 			}
 		}
@@ -548,6 +554,14 @@ void GameLogic::xferScheduler(Xfer &x)
 			u->friend_setIndexInLogic((int)vec.size(), p < PHASE_COUNT ? p : -1);
 			vec.push_back(u);
 		}
+	}
+	for (UpdateModule *u : joining)
+	{
+		const bool asleep = u->friend_getNextCallFrame() >= (UnsignedInt)UPDATE_SLEEP_FOREVER;
+		const int p = asleep ? (int)PHASE_COUNT : (int)u->getUpdatePhase();
+		std::vector<UpdateModule *> &vec = asleep ? m_sleeping : m_updates[p];
+		u->friend_setIndexInLogic((int)vec.size(), asleep ? -1 : p);
+		vec.push_back(u);
 	}
 	m_objectsToDestroy = destroyList;
 }
