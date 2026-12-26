@@ -80,6 +80,10 @@ public:
 	// Mounts nothing itself: takes the mounted archives of a RetailFileSystem. { ok, errors }
 	Dictionary setup(const Ref<RetailFileSystem> &fs);
 
+	// Warm one ordinary model mesh on the main thread. Start at zero and
+	// pass the returned subobject index back until zero (ready) or -1 (error).
+	int64_t prepare_model_mesh(const String &model_name, int64_t index);
+
 	// Builds the model (meshes, materials, MultiMeshes). Returns the model id, or -1; the report says why either way.
 	int64_t add_model(const String &model_name);
 	Dictionary get_model_report(int64_t model) const;

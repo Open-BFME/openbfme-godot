@@ -612,6 +612,7 @@ W3DInstancer::~W3DInstancer()
 void W3DInstancer::_bind_methods()
 {
 	ClassDB::bind_method(D_METHOD("setup", "fs"), &W3DInstancer::setup);
+	ClassDB::bind_method(D_METHOD("prepare_model_mesh", "model_name", "index"), &W3DInstancer::prepare_model_mesh);
 	ClassDB::bind_method(D_METHOD("add_model", "model_name"), &W3DInstancer::add_model);
 	ClassDB::bind_method(D_METHOD("get_model_report", "model"), &W3DInstancer::get_model_report);
 	ClassDB::bind_method(D_METHOD("add_instance", "model", "transform", "clip", "start_time", "speed"), &W3DInstancer::add_instance, DEFVAL(String()), DEFVAL(0.0), DEFVAL(1.0));
@@ -1220,6 +1221,44 @@ std::string W3DInstancer::Texture_Swap_Suffix(const std::vector<TextureSwap> &sw
 		for (const auto &excluded : swap.excludedSubObjects) suffix += "!" + AsciiStringUtil::lowered(excluded);
 	}
 	return suffix;
+}
+
+int64_t W3DInstancer::prepare_model_mesh(const String &model_name, int64_t index)
+{
+	if (!Assets || index < 0)
+	{
+		Errors.push_back("prepare_model_mesh needs setup and a non-negative index");
+		return -1;
+	}
+	std::string error;
+	const auto *proto = Assets->Create_Render_Obj(toNative(model_name), &error);
+	if (!proto)
+	{
+		Errors.push_back(error);
+		return -1;
+	}
+	// The prototype and mesh cache belong to this instancer. Keep the shared
+	// texture cache on the main thread and leave node creation to add_model.
+	const auto count = static_cast<int64_t>(proto->SubObjects.size());
+	while (index < count)
+	{
+		const auto &sub = proto->SubObjects[index++];
+		if (sub.Type == RenderSubObject::SUB_MESH && !sub.Mesh->Is_Hidden())
+		{
+			// As in add_model, one bad mesh does not invalidate its siblings.
+			// build_mesh caches the failed entry too, so report its errors here.
+			const auto firstError = Errors.size();
+			if (!build_mesh(*sub.Mesh, Errors))
+			{
+				for (size_t i = firstError; i < Errors.size(); ++i)
+				{
+					UtilityFunctions::push_error("W3DInstancer: ", model_name, ": ", toGodot(Errors[i]));
+				}
+			}
+			break;
+		}
+	}
+	return index < count ? index : 0;
 }
 
 int64_t W3DInstancer::add_model(const String &model_name)

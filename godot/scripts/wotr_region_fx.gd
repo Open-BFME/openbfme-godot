@@ -57,11 +57,12 @@ var gamma_out := true
 var _shaders := {}
 
 
-func build(fs: Object, regions: Array, effects: Dictionary) -> void:
+# Campaigns build all layers. The setup preview yields between individual models.
+func build(fs: Object, regions: Array, effects: Dictionary, layers: Array = MODELS.keys()) -> void:
 	if effects.has("border_color"):
 		border_color = effects.border_color
 	var builder: RefCounted = ClassDB.instantiate("W3DModelBuilder")
-	for kind in MODELS.keys():
+	for kind in layers:
 		meshes[kind] = {}
 		textures[kind] = {}
 		var model: Node3D = builder.build_model(fs, MODELS[kind])
@@ -86,6 +87,8 @@ func build(fs: Object, regions: Array, effects: Dictionary) -> void:
 			var src: Material = mesh.get_active_material(0)
 			if src is BaseMaterial3D and (src as BaseMaterial3D).albedo_texture != null:
 				textures[kind][i] = (src as BaseMaterial3D).albedo_texture
+	if not layers.has("border"):
+		return
 	# the borders are always shown (BordersEffect)
 	for i in meshes.get("border", {}).keys():
 		_show("border", i, border_color)
