@@ -20,6 +20,7 @@
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/PlayerTemplate.h"
+#include "Common/SpecialPower.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/CameraSettings.h"
 #include "GameClient/LiveFX.h"
@@ -30,6 +31,8 @@
 #include "Common/Thing/KindOfTokens.h"
 #include "GameLogic/Module/HordeContain.h"
 #include "GameLogic/Module/SpawnBehavior.h"
+#include "GameLogic/Module/SpecialPowerModules.h"
+#include "GameLogic/ObjectCreationList.h"
 #include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
 #include "GameLogic/Module/TransportContain.h"
 #include "GameLogic/Object/Object.h"
@@ -209,9 +212,13 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	// A recursive command-set walk reaches whole factions, including late-game
 	// upgrades. Identify the opening roster before walking it, so a template
 	// reached via another player's build list cannot lose its live priority.
-	auto visitBuilds = [&](const ThingTemplate *tt, const auto &visit) {
+	auto visitBuilds = [&](const ThingTemplate *tt, const auto &visit, const ::Object *live = nullptr) {
 		std::string commandSet;
-		if (const FieldValue *v = tt->findField("CommandSet"))
+		if (live)
+		{
+			commandSet = live->getCommandSetName();
+		}
+		else if (const FieldValue *v = tt->findField("CommandSet"))
 		{
 			if (const std::string *name = std::get_if<std::string>(v))
 			{
@@ -228,10 +235,46 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 					{
 						if (const ThingTemplate *built = button->getThingTemplate())
 						{
-							visit(built);
+							visit(built, button->m_command);
 						}
 					}
 				}
+			}
+		}
+	};
+	// First construction orders can arrive together for several AI players.
+	// Use only the actual owner's palette for each starting builder's choices.
+	std::map<std::string, PrewarmJob> buildings;
+	auto ownerColor = [&](const ::Player *owner) {
+		HouseColorParams color;
+		if (m_houseColors && owner && owner->hasTeamColor())
+		{
+			const auto argb = m_game->logic().settings().night ? owner->getPlayerNightColor() : owner->getPlayerColor();
+			color = Render_House_Color_Params(argb, 0, nullptr);
+		}
+		return color;
+	};
+	auto addBuilding = [&](const ThingTemplate &building, const HouseColorParams &color) {
+		for (const auto &n : building.getFinalOverride()->drawModules().nuggets())
+		{
+			const auto *draw = dynamic_cast<const W3DModelDrawModuleData *>(n.data.get());
+			if (!draw) continue;
+			auto addState = [&](const ModelConditionInfo *state) {
+				if (!state) return;
+				for (const auto &name : state->modelNames)
+				{
+					if (name.empty() || AsciiStringUtil::compareNoCase(name, "None") == 0) continue;
+					const auto model = AsciiStringUtil::lowered(name);
+					buildings.emplace(prewarmJobKey(model, state->textures, color), PrewarmJob{ model, state->textures, color });
+				}
+			};
+			ModelConditionFlags flags;
+			addState(draw->findBestInfo(flags));
+			static const int buildingBit = ModelCondition::indexOf("ACTIVELY_BEING_CONSTRUCTED");
+			if (buildingBit >= 0)
+			{
+				flags.set((size_t)buildingBit, true);
+				addState(draw->findBestInfo(flags));
 			}
 		}
 	};
@@ -252,13 +295,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 				if (!spawn || !spawn->isSpawnerActive()) continue;
 				const auto &data = *spawn->data();
 				if (data.m_spawnNumber <= 0 || (data.m_activationMask.any() && !spawn->isAlreadyUpgraded())) continue;
-				const ::Player *owner = o->getControllingPlayer();
-				HouseColorParams color;
-				if (m_houseColors && owner && owner->hasTeamColor())
-				{
-					const auto argb = m_game->logic().settings().night ? owner->getPlayerNightColor() : owner->getPlayerColor();
-					color = Render_House_Color_Params(argb, 0, nullptr);
-				}
+				const auto color = ownerColor(o->getControllingPlayer());
 				const size_t count = std::min((size_t)data.m_spawnNumber, data.m_spawnTemplateNames.size());
 				for (size_t i = 0; i < count; ++i)
 				{
@@ -269,13 +306,46 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 				}
 			}
 		}
-		if (warmView && tt && localPlayer && o->getControllingPlayer() == localPlayer)
+		if (warmView && tt && o->getControllingPlayer())
 		{
-			visitBuilds(tt, [&](const ThingTemplate *built) { localBuild.insert(built); });
+			const auto *owner = o->getControllingPlayer();
+			// Early summons can arrive on the same frame as construction. Read
+			// the spell book's initial choices without activating any power or
+			// rolling the creation list. Only prepare the direct spawn models.
+			if (TheObjectCreationListStore && o->isKindOfName("SPELL_BOOK"))
+			{
+				const auto &science = owner->science();
+				for (const auto &module : o->modules())
+				{
+					const auto *power = dynamic_cast<const OCLSpecialPower *>(module.get());
+					if (!power || !power->getSpecialPowerTemplate()) continue;
+					const auto &required = power->getSpecialPowerTemplate()->getRequiredSciences();
+					if (required.empty() || !std::all_of(required.begin(), required.end(), [&](ScienceType st) {
+						return science.hasScience(st) || science.isCapableOfPurchasingScience(st);
+					})) continue;
+					const auto *list = TheObjectCreationListStore->findObjectCreationList(power->data()->m_ocl);
+					if (!list) continue;
+					const auto color = ownerColor(owner);
+					for (const auto &entry : list->nuggets())
+					{
+						if (entry.kind != OCLNugget::CREATE_OBJECT) continue;
+						for (const auto &name : entry.objectNames)
+						{
+							const auto model = AsciiStringUtil::lowered(toNative(get_template_model(toGodot(name))));
+							if (model.empty() || model == "none") continue;
+							spawns.emplace(prewarmJobKey(model, {}, color), PrewarmJob{ model, {}, color });
+						}
+					}
+				}
+			}
+			visitBuilds(tt, [&](const ThingTemplate *built, int command) {
+				if (owner == localPlayer) localBuild.insert(built);
+				if (command == GUI_COMMAND_DOZER_CONSTRUCT) addBuilding(*built, ownerColor(owner));
+			}, o);
 		}
 		if (tt && starting.insert(tt).second)
 		{
-			visitBuilds(tt, [&](const ThingTemplate *built) { firstBuild.insert(built); });
+			visitBuilds(tt, [&](const ThingTemplate *built, int) { firstBuild.insert(built); });
 		}
 	}
 	std::set<std::string> seenTemplates;
@@ -442,9 +512,9 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 				}
 			}
 		}
-		// The placement cursor is NOT added here: PlacementGhostRenderer owns a separate per-icon W3DInstancer and does not read
+		// The HUD warms cursor models separately: PlacementGhostRenderer owns a separate per-icon W3DInstancer and does not read
 		// m_dynamicModels, so a copy built in this instancer would never be reused by the ghost.
-		visitBuilds(tt, [&](const ThingTemplate *built) { pending.push_back({ built, false }); });
+		visitBuilds(tt, [&](const ThingTemplate *built, int) { pending.push_back({ built, false }); });
 	};
 	// The match's live objects seed the graph: every player's starting fortress / units (local and enemies) and the map's
 	// neutral creatures and lairs. Their CommandSets then give every buildable unit / building of those factions; the model
@@ -573,7 +643,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	timings["opening_models"] = (int64_t)models.size();
 	timings["shader_models"] = (int64_t)m_warmModels.size();
 	const bool coloredOnly = warmView && localColor.kind > 0;
-	const size_t total = spawns.size() + models.size() * (localColor.kind > 0 && !coloredOnly ? 2u : 1u);
+	const size_t total = spawns.size() + buildings.size() + models.size() * (localColor.kind > 0 && !coloredOnly ? 2u : 1u);
 	size_t processed = 0;
 	if (!coloredOnly)
 	{
@@ -618,6 +688,19 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 			}
 		}
 	}
+	const double buildingStart = nowMs();
+	int buildingModels = 0;
+	for (const auto &entry : buildings)
+	{
+		if (work) work(processed++, total);
+		const auto &job = entry.second;
+		if (!m_dynamicModels.count(entry.first) && warmVariant(dyn, job.model, job.swaps, job.color, m_dynamicModels))
+		{
+			++buildingModels;
+		}
+	}
+	timings["builder_models"] = buildingModels;
+	timings["builder_models_ms"] = timing::elapsedMs(buildingStart);
 	const double spawnStart = nowMs();
 	int spawnModels = 0;
 	for (const auto &entry : spawns)

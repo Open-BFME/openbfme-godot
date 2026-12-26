@@ -15,6 +15,8 @@
 #include <cmath>
 
 #include "Common/AsciiString.h"
+#include "Common/ModelState.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/DrawableManager.h"
@@ -226,6 +228,102 @@ W3DInstancer *PlacementGhostRenderer::newInstancer(const char *name)
 	return inst;
 }
 
+void PlacementGhostRenderer::ensureGame(LiveGame &game)
+{
+	if (&game != m_game || !m_icons)
+	{
+		clear();
+		m_game = &game;
+		m_icons.reset(new PlacementIcons(game.drawables().services(), game.logic()));
+		m_icons->setCastleStore(m_castles.get());
+		// lane FOGFX-1: the two bib materials made with the game (its first idle frame), not on the first placement: Godot builds a material's shader
+		// when a node first takes it, so a hidden node takes each once (measured: 12 ms of the main thread otherwise)
+		for (const char *tex : { "TBBib.tga", "TBRedBib.tga" })
+		{
+			const Ref<Texture2D> t = texture(tex);
+			if (t.is_valid())
+			{
+				MeshInstance3D *warm = memnew(MeshInstance3D);
+				warm->set_visible(false);
+				m_parent->add_child(warm);
+				warm->set_material_override(bibMaterial(tex, t));
+				warm->queue_free();
+			}
+		}
+	}
+}
+
+void PlacementGhostRenderer::ensureInstancer(IconView &view, size_t i)
+{
+	if (!view.inst)
+	{
+		view.inst = newInstancer(i == 0 ? "PlacementGhost" : "PlacementGhostPiece");
+		view.inst->set_alpha_override(true); // the drawables' 0.45: ZH's translucent pass (W3DShaderKey::AlphaOverride)
+		view.instId = view.inst->get_instance_id();
+	}
+}
+
+int64_t PlacementGhostRenderer::modelFor(IconView &view, const std::string &name, const std::string &key)
+{
+	auto it = view.models.find(key);
+	if (it != view.models.end()) return it->second;
+	const int64_t id = view.inst->add_model(toGodotString(name));
+	++m_modelsBuilt;
+	if (id >= 0) view.models.emplace(key, id);
+	return id;
+}
+
+void PlacementGhostRenderer::warmPlacement(LiveGame &game, const ThingTemplate &tt)
+{
+	ensureGame(game);
+	if (m_parked.size() >= kMaxParked || m_parked.count(tt.getName())) return;
+	// Match PlacementIcons::make. Only resolve data here. Live scripts, colours, transforms
+	// and the legality tint still run when the player actually starts placement.
+	ModelConditionFlags flags;
+	const int bit = ModelCondition::indexOf("BUILD_PLACEMENT_CURSOR");
+	if (bit < 0)
+	{
+		error("BUILD_PLACEMENT_CURSOR is missing while preparing placement models");
+		return;
+	}
+	flags.set((size_t)bit, true);
+	auto warmSlot = [&](const ThingTemplate &piece, size_t slot) {
+		for (const auto &n : piece.getFinalOverride()->drawModules().nuggets())
+		{
+			const auto *draw = dynamic_cast<const W3DModelDrawModuleData *>(n.data.get());
+			if (!draw) continue;
+			const ModelConditionInfo *info = draw->findBestInfo(flags);
+			if (!info) continue;
+			for (const auto &name : info->modelNames)
+			{
+				if (name.empty() || AsciiStringUtil::compareNoCase(name, "None") == 0) continue;
+				auto &views = m_parked[tt.getName()];
+				if (views.size() <= slot) views.resize(slot + 1);
+				IconView &view = views[slot];
+				ensureInstancer(view, slot);
+				view.inst->hide();
+				if (modelFor(view, name, AsciiStringUtil::lowered(name)) < 0)
+				{
+					error(piece.getName() + ": cannot prepare placement model " + name + ": " + String(Variant(view.inst->get_errors())).utf8().get_data());
+				}
+			}
+		}
+	};
+	warmSlot(tt, 0);
+	// Castle previews have a separate instancer per layout piece. Match the
+	// order in PlacementIcons::buildIcons, including the base in slot zero.
+	if (!m_castles) return;
+	const Player *local = game.players().getLocalPlayer();
+	auto find = [&](const std::string &name) { return game.logic().things().findTemplate(name); };
+	const auto layout = PlacementGhost::castleLookOf(tt, local ? local->getSide() : std::string(), *m_castles, find);
+	if (!layout.error.empty()) error(tt.getName() + ": castle layout: " + layout.error);
+	size_t slot = 1;
+	for (const auto &piece : layout.pieces)
+	{
+		if (const auto *part = find(piece.templateName)) warmSlot(*part, slot++);
+	}
+}
+
 void PlacementGhostRenderer::drawIcon(size_t i, PlacementIcons::Icon &icon, IconView &view)
 {
 	const uint64_t tIcon = Time::get_singleton()->get_ticks_usec();
@@ -242,12 +340,7 @@ void PlacementGhostRenderer::drawIcon(size_t i, PlacementIcons::Icon &icon, Icon
 		view.tt = icon.tt;
 	}
 	Drawable &d = *icon.drawable;
-	if (!view.inst)
-	{
-		view.inst = newInstancer(i == 0 ? "PlacementGhost" : "PlacementGhostPiece");
-		view.inst->set_alpha_override(true); // the drawables' 0.45: ZH's translucent pass (W3DShaderKey::AlphaOverride)
-		view.instId = view.inst->get_instance_id();
-	}
+	ensureInstancer(view, i);
 	std::vector<DrawEntry> &entries = d.entries();
 	view.entries.resize(entries.size());
 	const Transform3D xf = toTransform(d.getBasis(), *d.getPosition(), d.getInstanceScale());
@@ -279,10 +372,7 @@ void PlacementGhostRenderer::drawIcon(size_t i, PlacementIcons::Icon &icon, Icon
 			ev.hidden.clear();
 			if (!model.empty())
 			{
-				auto it = view.models.find(model);
-				int64_t mid = it == view.models.end() ? view.inst->add_model(toGodotString(*f.modelName)) : it->second;
-				m_modelsBuilt += it == view.models.end() ? 1 : 0;
-				view.models[model] = mid;
+				const int64_t mid = modelFor(view, *f.modelName, model);
 				if (mid < 0)
 				{
 					error(icon.tt->getName() + ": the model " + *f.modelName + " does not build: " + String(Variant(view.inst->get_errors())).utf8().get_data());
@@ -621,27 +711,7 @@ void PlacementGhostRenderer::sync(LiveGame &game, const InGameUI &ui, double del
 		m_shown = false; // lane PLACEDECAL-1: no shadow of another game's ghost
 		return;          // the drawables are made on an idle frame
 	}
-	if (&game != m_game || !m_icons)
-	{
-		clear();
-		m_game = &game;
-		m_icons.reset(new PlacementIcons(game.drawables().services(), game.logic()));
-		m_icons->setCastleStore(m_castles.get());
-		// lane FOGFX-1: the two bib materials made with the game (its first idle frame), not on the first placement: Godot builds a material's shader
-		// when a node first takes it, so a hidden node takes each once (measured: 12 ms of the main thread otherwise)
-		for (const char *tex : { "TBBib.tga", "TBRedBib.tga" })
-		{
-			const Ref<Texture2D> t = texture(tex);
-			if (t.is_valid())
-			{
-				MeshInstance3D *warm = memnew(MeshInstance3D);
-				warm->set_visible(false);
-				m_parent->add_child(warm);
-				warm->set_material_override(bibMaterial(tex, t));
-				warm->queue_free();
-			}
-		}
-	}
+	ensureGame(game);
 	const std::string before = m_icons->templateName();
 	const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
 	m_icons->update(ui, deltaSeconds * 1000.0, ghostOptions, judge);

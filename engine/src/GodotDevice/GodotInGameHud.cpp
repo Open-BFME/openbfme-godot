@@ -24,9 +24,13 @@
 
 #include "Common/INI.h"
 #include "Common/Player.h"
+#include "Common/Thing/ThingTemplate.h"
+#include "GameClient/ControlBarCommands.h"
 #include "GameClient/AptCanvas.h"
 #include "GameClient/GUI/Image.h"
 #include "GameClient/GUI/ShellServices.h"
+#include "Libraries/Source/Apt/AptButtonInst.h"
+#include "Libraries/Source/Apt/AptInput.h"
 #include "Libraries/Source/Apt/AptLoad.h"
 #include "GameClient/Radar.h"
 #include "GameClient/CursorFile.h"
@@ -269,6 +273,8 @@ struct HudDevice : public AptNativeHook
 	int screenshotNumber = 0;
 	String lastScreenshot;
 	bool ready = false;
+	bool warmPlacement = false;
+	std::string pressedBuildButton;
 	bool modal = false;      ///< lane OPTS-6: a menu is the input's top over the game (InGameHud::setModal)
 	unsigned modalEntries = 0; ///< lane OPTS-6: the menus that took the input over the game (get_state keys.modal_entries)
 	unsigned heldButtons = 0; ///< lane OPTS-6: the mouse buttons the world saw go down (bit 1 left, 2 right, 3 middle), released when a menu opens
@@ -2309,6 +2315,33 @@ Dictionary InGameHudNode::attach(const Ref<RetailFileSystem> &fs, GameWorld *wor
 	}
 	d->hud->setSelectionDecalSettings(decalSettings); // lane UI-4
 	d->ready = errors.is_empty();
+	d->warmPlacement = d->ready && (bool)options.get("warm_placement", false);
+	d->pressedBuildButton.clear();
+	if (d->warmPlacement)
+	{
+		const uint64_t start = Time::get_singleton()->get_ticks_usec();
+		const auto context = world->hud_world()->enterContext();
+		std::set<std::string> visited;
+		for (const ::Object *o = game.logic().getFirstObject(); o; o = o->getNextObject())
+		{
+			if (o->getControllingPlayer() != local) continue;
+			const auto name = o->getCommandSetName();
+			if (name.empty() || !visited.insert(name).second) continue;
+			const auto *commands = world->hud_world()->commands().findCommandSet(name);
+			if (!commands) continue;
+			for (int i = 0; i < CommandSet::slotCapacity(); ++i)
+			{
+				const auto *button = commands->getCommandButton(i);
+				if (!button || button->m_command != GUI_COMMAND_DOZER_CONSTRUCT) continue;
+				if (const auto *building = button->getThingTemplate()) d->ghost->warmPlacement(game, *building);
+				for (const auto &icon : button->m_buttonImageName)
+				{
+					if (const auto *image = d->images.findImageByName(icon)) d->textureFor(image->filename);
+				}
+			}
+		}
+		result["placement_warm_ms"] = (Time::get_singleton()->get_ticks_usec() - start) * 0.001;
+	}
 	// RenderGlobe first appears partway through the HUD movie. Build both of
 	// its actual compositing layers behind the skirmish cover. Their normal
 	// visibility gate still controls the first visible frame and all later draws.
@@ -3707,7 +3740,47 @@ void InGameHudNode::inject_mouse_button(int button, bool down, const Vector2 &p,
 	{
 		d->heldButtons = down ? (d->heldButtons | (1u << button)) : (d->heldButtons & ~(1u << button)); // lane OPTS-6
 	}
+	// The movie normally consumes clicks at its own frame rate. A placement
+	// preview can miss two render frames just waiting for that step. Drain the
+	// normal input queue on a matching build click without stepping the movie.
+	const bool track = d->warmPlacement && !d->modal && button == 1 && (down || !d->pressedBuildButton.empty()) && d->hud->palantir() && get_viewport();
+	AptInput *input = track ? &d->hud->windows().apt().input() : nullptr;
+	const auto posted = input ? input->posted() : 0;
 	d->hud->mouseButton(b, down, (int)p.x, (int)p.y, d->keyState, (int)Time::get_singleton()->get_ticks_msec(), double_click);
+	if (!input || input->posted() == posted)
+	{
+		d->pressedBuildButton.clear();
+		return;
+	}
+	AptStageMapping mapping;
+	const auto size = get_viewport()->get_visible_rect().get_size();
+	mapping.windowW = size.x;
+	mapping.windowH = size.y;
+	float x, y;
+	mapping.windowToStage((float)(int)p.x, (float)(int)p.y, x, y);
+	auto *hit = input->hitTestButtons(x, y);
+	const auto path = hit ? hit->targetPath() : std::string();
+	const bool matching = !down && !path.empty() && d->pressedBuildButton == path;
+	d->pressedBuildButton.clear();
+	if (!down && !matching) return;
+	bool arc = false;
+	int slot = -1;
+	if (!hit || !d->hud->palantir()->contentSlotAt(path, arc, slot)) return;
+	const auto &bar = d->hud->controlBar();
+	for (const auto &entry : arc ? bar.palantirButtons() : bar.sideButtons())
+	{
+		if (entry.slot != slot || !entry.button || entry.button->m_command != GUI_COMMAND_DOZER_CONSTRUCT) continue;
+		if (down)
+		{
+			d->pressedBuildButton = path;
+		}
+		else
+		{
+			const auto context = d->world->hud_world()->enterContext();
+			input->processQueued();
+		}
+		break;
+	}
 }
 
 void InGameHudNode::syncModal()
@@ -3724,6 +3797,7 @@ void InGameHudNode::syncModal()
 	}
 	if (modal)
 	{
+		d->pressedBuildButton.clear();
 		for (int button = 1; button <= 3; ++button)
 		{
 			if (d->heldButtons & (1u << button))
@@ -3796,6 +3870,7 @@ void InGameHudNode::_notification(int what)
 		d->trackpadMonitor = MacOSTrackpad::install(get_instance_id(), get_window()->get_window_id());
 	if ((what == NOTIFICATION_WM_WINDOW_FOCUS_OUT || what == NOTIFICATION_APPLICATION_FOCUS_OUT) && d && d->ready && d->hud)
 	{
+		d->pressedBuildButton.clear();
 		std::vector<Ref<InputEvent>> kept;
 		for (const Ref<InputEvent> &e : d->pendingInput)
 		{
