@@ -124,6 +124,14 @@ InGameHud::InGameHud(Config config)
 	};
 	m_bar = std::make_unique<ControlBar>(m_input->context());
 	m_radar = std::make_unique<Radar>(m_input->context());
+	m_input->ui().setSelectionHandler([this](ObjectID id, bool selected) {
+		// a deselect also comes from inside LiveGame::present (the deselect-local handler), where logic() waits for the worker: only when there is something to end
+		if (!selected && !m_config.game.drawables().resourceClaimUsers().shows(id))
+		{
+			return;
+		}
+		TerrainResourceClientBehavior::selectionChanged(m_config.game.drawables(), m_config.game.logic().findObjectByID(id), m_input->context().localPlayer(), selected);
+	});
 	m_input->commandTranslator().setRadar(m_radar.get()); // lane HUD-4: Space (VIEW_LAST_RADAR_EVENT)
 	// lane INPUT-1: a hotkey presses its command button as a click on it would (ControlBar::processCommandUI through pressButton)
 	// PORT-426: the hotkey's Shift is the same Keyboard::isShift (RW 0x940BB3) the button's own press reads.
@@ -179,6 +187,9 @@ float InGameHud::cameraScrollDistance() const
 
 InGameHud::~InGameHud()
 {
+	TerrainResourceClaimUsers &claimUsers = m_config.game.drawables().resourceClaimUsers();
+	claimUsers.setHandler(nullptr);
+	claimUsers.releaseWhere([](ObjectID) { return true; }); // the drawables outlive the HUD and its selection
 	if (m_config.game.scriptLocalView() == this)
 	{
 		m_config.game.setScriptLocalView(nullptr); // lane BFME2CAMP1
@@ -318,6 +329,15 @@ bool InGameHud::boot(std::string *error)
 	m_heroSelect = std::make_unique<InGameHeroSelect>(m_input->context(), builderCycleTimeoutMs);
 	m_config.game.drawables().setHeroAttackedHandler([this](ObjectID id) { m_heroSelect->onHeroAttacked(id); });
 	m_config.game.drawables().setHeroFlashHandler([this](const std::string &name, int frames) { m_heroSelect->flashHeroButton(name, frames); });
+	m_config.game.drawables().resourceClaimUsers().setHandler([this](bool shown) {
+		if (!shown)
+		{
+			m_resourceFeedback.clearSelection();
+			return;
+		}
+		const Player *local = m_input->context().localPlayer();
+		m_resourceFeedback.collectSelection(m_config.game.logic(), local ? local->getPlayerIndex() : -1);
+	});
 	// lane POSTERNPLOT-1, RW 0x85834C .. 0x858389: the local player's object leaves the selection (the message, then TheInGameUI's deselectDrawable)
 	m_config.game.drawables().setDeselectLocalHandler([this](ObjectID id, int ownerIndex) {
 		HudContext &ctx = m_input->context();
@@ -1024,18 +1044,17 @@ void InGameHud::updateFloatingText(const TacticalView &view, bool shroudDrawn)
 void InGameHud::updateResourceFeedback()
 {
 	// lane OWNERFIX-2 (GameClient/TerrainResourceFeedback.h): the placement feedback while a building waits for its site (InGameUI::handleBuildPlacements),
-	// the claim decals while a selected object of the local player lists a TerrainResourceClientBehavior (INFERENCE S-5030: the users follow the selection)
+	// the claim outlines and decals while a TerrainResourceClientBehavior shows its feedback (GameClient/TerrainResourceClientBehavior.h)
 	GameLogic &logic = m_config.game.logic();
 	const Player *local = m_config.game.players().getLocalPlayer();
 	const int me = local ? local->getPlayerIndex() : -1;
 	const InGameUI &ui = m_input->ui();
-	int users = 0;
-	for (ObjectID id : ui.selected())
-	{
+	TerrainResourceClaimUsers &users = m_config.game.drawables().resourceClaimUsers();
+	users.releaseWhere([&logic](ObjectID id) {
 		const Object *o = logic.findObjectByID(id);
-		users += o && local && o->getControllingPlayer() == local && TerrainResourceFeedback::hasClientBehavior(*o->getTemplate()) ? 1 : 0;
-	}
-	m_resourceFeedback.updateSelection(logic, me, users);
+		return !o || HudObjects::isEffectivelyDead(*o);
+	});
+	m_resourceFeedback.updateSelection(logic, me, users.count());
 	const ThingTemplate *pending = ui.isPlacing() && ui.placeHasGhost() ? logic.things().findTemplate(ui.placeBuildTemplate()) : nullptr;
 	const std::u16string format = pending ? fetchOrMissing(m_config.gameText, "GUI:TerrainResourcePercentageClaimable") : std::u16string();
 	m_resourceFeedback.updatePlacement(logic, me, pending, ui.placeLocation(), format, m_pointerX, m_pointerY);

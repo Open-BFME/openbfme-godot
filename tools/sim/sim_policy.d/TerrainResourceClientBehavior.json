@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/TerrainResourceClientBehavior.cpp",
+  "reason": "ClientBehavior module (DrawableModule) that counts the selected resource buildings whose claim outlines the HUD shows (#642); presentation only, never mutates simulation state or consumes simulation RNG"
+ }
+]

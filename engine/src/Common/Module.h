@@ -206,6 +206,9 @@ public:
 	virtual void reactToTransformChange(const Coord3D * /*oldPos*/, float /*oldAngle*/) {}
 	// the drawable's model conditions were flushed (RotWK's list at Drawable + 0x158, RW 0x67449C; the draw modules have their own path): `flags` the whole set
 	virtual void replaceModelConditionState(const ModelConditionFlags & /*flags*/) {}
+	// RotWK ClientBehavior vslots 17 / 18 (RW 0x672ED1 / 0x672F0D): the local player selected the drawable / it left the selection or its object died
+	virtual void createSelectionFeedback() {}
+	virtual void removeSelectionFeedback() {}
 
 private:
 	Drawable *m_drawable;
