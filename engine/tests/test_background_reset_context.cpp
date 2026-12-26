@@ -213,3 +213,57 @@ TEST_CASE("RetailObjectWorld: scopes of worlds a thread has not registered leave
 	CHECK(clean);
 	CHECK(b.world->isCurrentContext()); // the owner's thread is untouched
 }
+
+TEST_CASE("RetailObjectWorld background reset: another world's scope leaves the order of the worlds alone")
+{
+	World scoped("OnlyScoped");
+	auto standIn = std::make_unique<World>("OnlyStandIn");
+	World earlier("OnlyEarlier");
+	auto selected = std::make_unique<World>("OnlySelected");
+	earlier.playAndResetInBackground();
+	selected->playAndResetInBackground();
+	REQUIRE(standIn->world->isCurrentContext()); // the two selected last are being reset
+	{
+		auto scope = scoped.world->enterContext();
+		CHECK(scoped.world->isCurrentContext());
+	}
+	CHECK(standIn->world->isCurrentContext());
+	selected.reset(); // the one selected before it is next, not the one that stands in
+	(void)earlier.world->things();
+	CHECK(earlier.world->isCurrentContext());
+	standIn.reset();
+	CHECK(earlier.world->isCurrentContext());
+}
+
+TEST_CASE("RetailObjectWorld: a scope does not select a world loaded at the address of the one selected before it")
+{
+	World scoped("OnlyScoped"), first("OnlyFirst"), second("OnlySecond");
+	std::optional<RetailObjectWorld> slot; // both worlds live in it, one after the other
+	std::string error;
+	slot.emplace(first.fx.fsys);
+	REQUIRE_MESSAGE(slot->load(&error), error);
+	std::unique_ptr<World> last;
+	{
+		auto scope = scoped.world->enterContext();
+		slot.reset();
+		slot.emplace(second.fx.fsys);
+		REQUIRE_MESSAGE(slot->load(&error), error);
+		last = std::make_unique<World>("OnlyLast");
+	}
+	CHECK(last->world->isCurrentContext()); // loaded last, inside the scope: load() leaves it selected
+}
+
+TEST_CASE("RetailObjectWorld: scopes that end in another order than they began put every world back in its place")
+{
+	World a("OnlyA"), b("OnlyB");
+	auto c = std::make_unique<World>("OnlyC");
+	auto scopeA = a.world->enterContext();
+	auto scopeB = b.world->enterContext();
+	CHECK(b.world->isCurrentContext());
+	scopeA.reset();
+	CHECK(b.world->isCurrentContext());
+	scopeB.reset();
+	CHECK(c->world->isCurrentContext());
+	c.reset();
+	CHECK(b.world->isCurrentContext());
+}
