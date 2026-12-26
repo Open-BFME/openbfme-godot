@@ -213,7 +213,7 @@ const std::string &ModifierListTemplate::getFX(int categoryCount) const
 		{
 			i = 0;
 		}
-		if (i > 2) // INFERENCE (S-633): a category count above 3 takes the third entry; the 2 sits in the reused argument slot (RW 0x804E5D .. 0x804E70)
+		if (i > 2) // a category count above 3 takes the third entry: the 2 sits in the reused argument slot (RW 0x804E5D .. 0x804E70)
 		{
 			i = 2;
 		}
@@ -232,7 +232,7 @@ const std::string &ModifierListTemplate::getEndFX(int categoryCount) const
 		{
 			i = 0;
 		}
-		if (i > 2) // INFERENCE (S-633): a category count above 3 takes the third entry; the 2 sits in the reused argument slot (RW 0x804E5D .. 0x804E70)
+		if (i > 2) // a category count above 3 takes the third entry: the 2 sits in the reused argument slot (RW 0x804E5D .. 0x804E70)
 		{
 			i = 2;
 		}

@@ -176,6 +176,9 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // (RW 0x62F397 / BFME2 0x646422), makes retail script/music game-start draws (RW 0x605E03 / 0x609092 / 0x73173A), creates spell books before skirmishAI
 // (RW 0x631392), and settles starting units (RW 0x629ECE / 0x62B0D1 / 0x6EA1F2). This moves battle3000_40 from frame 0; 1, 4, and 16 logic threads
 // still match bit-for-bit. Re-measured with OPENBFME_UBER1_REGEN=1.
+// pin: AttributeModifierPoolUpdate's update (RW 0x80585F / BFME2 0x803CA8): every pool is an update module in the scheduler's hashed vectors and hashes its wake
+// frame, from frame 0. With the update, the removal's side effects and the hashed fields switched off the
+// old vector holds. Re-measured with OPENBFME_UBER1_REGEN=1.
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {

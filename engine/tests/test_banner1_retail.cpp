@@ -474,8 +474,8 @@ TEST_CASE("banner1 retail: a horde garrisoned in the Gondor tower expansion is r
 	CHECK(otherAllow->isAlreadyUpgraded());
 }
 
-// review r1 follow-up: RW 0x804F02 hands down the pool's entries with their remaining time; an entry already past its expiry (kept by the port, whose expiry
-// removal is not ported, S-633) is not handed down, a live one is with what is left of it
+// review r1 follow-up: RW 0x804F02 hands down the pool's entries with their remaining time; an entry past its expiry (gone at the
+// pool's update, RW 0x80585F) is not handed down, a live one is with what is left of it
 TEST_CASE("banner1 retail: the attribute modifier hand-down skips expired entries and hands down live ones (RW 0x804F02)")
 {
 	OPENBFME_REQUIRE_START(s);

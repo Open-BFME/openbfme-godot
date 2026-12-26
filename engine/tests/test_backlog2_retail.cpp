@@ -779,7 +779,9 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// pin: Player::setPlayerType (RW 0x6AA450; goals and positions unchanged, measured on main d707a70c + the lane): 0x26BDC379 -> 0xA93DFA0F: a computer
 	// side without a skirmish AI gets a plain AIPlayer, whose ctor clears Player + 0x358 (RW 0x8F7FB5); the hashed flag is all that moves (with the flag hashed as true the old value holds)
 	// pin: accuracy/game-start: re-measured on updated main with the shifted game-start stream, fixed tree stand-ins, GenericAIObjectType objects, and starting-unit settle (goals and positions unchanged: 0xA93DFA0F -> 0x1EC07283).
-	CHECK(a.hashes.back() == 0x1EC07283u);
+	// pin: AttributeModifierPoolUpdate's update (RW 0x80585F / BFME2 0x803CA8): every pool is an update module, so the scheduler's vectors and the pool hash its wake frame (goals and positions
+	// unchanged, and with the pools taken out of both the old value holds): 0x1EC07283 -> 0xBF186E3B
+	CHECK(a.hashes.back() == 0xBF186E3Bu);
 	// every unit left the spot it stood on
 	CHECK(a.positions[0] != a.goals[0]);
 }
