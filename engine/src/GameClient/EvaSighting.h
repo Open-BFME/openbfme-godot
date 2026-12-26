@@ -13,7 +13,8 @@
 //     this event in sight (RW 0x6ABABD with RW 0x672D90). When it died since it was announced (+ 0x446), EvaEnemyObjectSightedAfterRespawnEvent (+ 0x5B0)
 //     replaces the event if it is set. A report TheEva takes marks the group: the slave, the slaver and every slave of the slaver (RW 0x6709A2).
 //   * + 0x445 / + 0x446: Object::onDie (RW 0x699077 -> 0x67561E) turns "announced" into "announced before a death"; SlavedUpdate::onEnslave copies both from
-//     the slaver's drawable to the slave's when the slave uses it as control (RW 0x6713A8).
+//     the slaver's drawable to the slave's when the slave uses it as control (RW 0x6713A8). A slave's death changes its own drawable only (RW 0x67561E has
+//     that one caller), so the replacement of a dead slave whose group was announced says nothing.
 //   * The castle's event (RW 0x678DEC .. 0x678EC5): a STRUCTURE with a CastleMemberBehavior whose castle has EvaEnemyCastleSightedEvent (+ 0x4C); reported when the
 //     castle's drawable is not marked (+ 0x114 bit 0x40), then every part of the castle is marked (RW 0x7999E2 with RW 0x6709EA), reported or not.
 //   * The first sighting (RW 0x678EC8, RW 0x678EF7): once per drawable (+ 0x114 bit 0x80), alive. EvaAnnounceClientCreate's CountAsFirstSightedAnnoucement sets
@@ -24,7 +25,7 @@
 //
 // INFERENCE / NOT PORTED (stop S-7774): the marks are not saved, so a loaded game may announce again (retail's drawable is saved); a slave reads its slaver's mark
 // when it is uncovered, not when it is enslaved; the closest own object is searched in the player's teams, not in the partition (equal distances: the first
-// one met); the shroud of another point of view (an observer's switch) uncovers nothing;
+// one met); of several objects uncovered at once the first in the order of the drawable slots speaks; the shroud of another point of view (an observer's switch) uncovers nothing;
 // the sites that cover a new object's drawable because its producer is in the fog (RW 0x862C13, RW 0x87036A, RW 0x8A27CF) and RW 0x462BAE / 0x462BEF are not
 // ported: the object's own shroud status decides.
 #pragma once

@@ -322,6 +322,7 @@ public:
 		m_uncovered = m_uncovered || (uncovered && rec);
 		return m_uncovered;
 	}
+	bool uncoveredPending() const { return m_uncovered; } ///< uncovered, but its takeUncovered has not come yet
 	bool takeUncovered()
 	{
 		const bool uncovered = m_uncovered;

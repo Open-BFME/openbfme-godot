@@ -16,6 +16,7 @@
 #include "GameClient/EvaSighting.h"
 #include "GameClient/LiveGame.h"
 #include "GameClient/LogicSnapshot.h"
+#include "GameLogic/Damage.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/CastleModules.h"
 #include "GameLogic/Module/ProductionExitModules.h"
@@ -196,6 +197,26 @@ TEST_CASE("EvaSighting: nobody near, an ally's object, an IGNORED_IN_GUI object 
 	CHECK(f.said.empty()); // RW 0x679E24: a drawable starts uncovered
 }
 
+TEST_CASE("EvaSighting: of two enemies with the same event uncovered at once the first is announced, a third one later is not (RW 0x678F54, RW 0x672D90)")
+{
+	SightWorld f;
+	f.show(f.unit("SightScout", 'A', 400.0f, 500.0f));
+	Object *one = f.unit("SightOrc", 'B', 450.0f, 500.0f);
+	Object *two = f.unit("SightOrc", 'B', 470.0f, 500.0f);
+	Object *three = f.unit("SightOrc", 'B', 490.0f, 500.0f);
+	f.present();
+	REQUIRE(f.said.empty());
+	f.show(one);
+	f.show(two);
+	f.present();
+	REQUIRE(f.said.size() == 1u);
+	CHECK(f.said[0].event == "OrcSighted");
+	CHECK(f.said[0].where.x == 450.0f);
+	f.show(three);
+	f.present();
+	CHECK(f.said.size() == 1u);
+}
+
 TEST_CASE("EvaSighting: the first sighting event is said once per object, by the relationship (RW 0x678EC8, RW 0x678EF7)")
 {
 	SightWorld f;
@@ -258,6 +279,14 @@ TEST_CASE("EvaSighting: the slaves of a lair are announced once as a group; afte
 	f.show(first);
 	f.present();
 	CHECK(f.said.size() == 2u);
+	// a slave's death changes its own marks only (RW 0x699077 -> 0x67561E): the slaver's, which a replacement copies (RW 0x6713A8), stay announced
+	second->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
+	REQUIRE(second->isEffectivelyDead());
+	f.present();
+	CHECK(f.marks(second).announced == false);
+	CHECK(f.marks(second).announcedBefore == true);
+	CHECK(f.marks(lair).announced == true);
+	CHECK(f.marks(lair).announcedBefore == false);
 	// a death turns "announced" into "announced before"
 	EvaSightingMarks m;
 	m.onDeath();

@@ -108,13 +108,14 @@ bool report(const EvaSighting::Context &ctx, const std::string &event, const Obj
 	return speaker && ctx.report(event, *speaker->getPosition(), *sighted.getPosition());
 }
 
-// RW 0x672D90 over the player's objects: is another one with this event in sight?
+// RW 0x672D90 over the player's objects: is another one with this event in sight? RotWK uncovers one drawable after the other (RW 0x678F54 sets the byte and
+// announces), so one whose turn has not come (uncoveredPending) still counts as covered: of several uncovered at once the first is announced
 bool anotherInSight(const EvaSighting::Context &ctx, const Drawable &self, const Player &owner, const std::string &event, int ignoredInGui)
 {
 	bool found = false;
 	forEachObjectOf(ctx.logic, owner, [&](Object &o) {
 		const Drawable *d = ctx.drawables.findByObject(o.getID());
-		if (!d || d == &self || d->shroudLook().fullyObscured || !d->getTemplate() || o.isEffectivelyDead() || isKind(o, ignoredInGui) ||
+		if (!d || d == &self || d->shroudLook().fullyObscured || d->uncoveredPending() || !d->getTemplate() || o.isEffectivelyDead() || isKind(o, ignoredInGui) ||
 			AsciiStringUtil::compareNoCase(EvaDamage::templateEvent(*d->getTemplate(), "EvaEnemyObjectSightedEvent"), event) != 0 ||
 			!EvaDamage::isVisibleTo(ctx.logic, o, ctx.local, true))
 		{
