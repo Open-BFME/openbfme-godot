@@ -34,6 +34,7 @@ const char kObjects[] =
 	TORNADO_OBJECT("TestTornado", "      RotationsPerMinute = 0.5\n      SpiralAcceleration = 8.0\n")
 	TORNADO_OBJECT("TestOpenTornado", "      RotationsPerMinute = 0.5\n      SpiralAcceleration = 8.0\n      OnlyVisibleToOwningPlayer = No\n")
 	TORNADO_OBJECT("TestStillTornado", "      OpacityThrobTime = 400\n")
+	TORNADO_OBJECT("TestAdditiveTornado", "      Style = SHADOW_ADDITIVE_DECAL\n      RotationsPerMinute = 0.5\n      SpiralAcceleration = 8.0\n")
 	"Object TestPlain\n  KindOf = INFANTRY\n  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\nEnd\n";
 
 struct TornadoWorld : combattest::CombatWorld
@@ -131,6 +132,23 @@ TEST_CASE("W3DTornadoDraw: the rings start by MaxRadius, shrink, turn and fade i
 	t.update(17u, true);
 	CHECK(t.rings()[0].size == 312.0f); // 0 - 8 + 320
 	CHECK(t.rings()[0].opacity == 0);
+}
+
+TEST_CASE("W3DTornadoDraw: a ring's decal carries its opacity apart from its colour, for an additive style too")
+{
+	TornadoWorld f;
+	for (const char *name : { "TestTornado", "TestAdditiveTornado" })
+	{
+		CAPTURE(name);
+		W3DTornadoDraw t(f.data(name), 0u);
+		t.update(1u, true);
+		std::vector<SelectionDecal> out;
+		t.append(5u, 6u, Coord3D{ 1.0f, 2.0f, 3.0f }, out);
+		REQUIRE(out.size() == 3u);
+		CHECK(out[0].color == 0x99999999u);
+		CHECK(out[2].terrainOnly == true);
+	}
+	CHECK(f.data("TestAdditiveTornado").m_decalTemplate.style == 0x40u);
 }
 
 TEST_CASE("W3DTornadoDraw: without a spiral the rings keep their size and colour and throb (RW 0x732B41)")

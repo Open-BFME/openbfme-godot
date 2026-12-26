@@ -18,7 +18,7 @@
 
 namespace
 {
-constexpr float kTerrainOnlyRadius = 110.0f; // RW 0xC241BC
+constexpr float kTerrainOnlyRadius = 110.0f; // RW 0xC241BC, BFME2 0xC0DB68 (createRadiusDecal BFME2 0x731459 is RW 0x732DE7's code)
 
 #define TORNADO_OFF(m) (int)offsetof(W3DTornadoDrawModuleData, m)
 const FieldParse kFields[] = { // RW 0xBE4130
@@ -130,7 +130,7 @@ void W3DTornadoDraw::append(ObjectID object, unsigned drawable, const Coord3D &p
 		d.texture = t.texture;
 		d.texture2 = t.texture2;
 		d.style = t.style;
-		d.color = RadiusCursor::packedColor(t.style, r.rgb, r.opacity);
+		d.color = ((std::uint32_t)r.opacity << 24) | r.rgb; // the grid takes the opacity apart from the colour for every style, additive too
 		d.terrainOnly = r.terrainOnly;
 		out.push_back(std::move(d));
 	}
@@ -149,7 +149,7 @@ void BuildTornadoDecals(DrawableManager &drawables, const GameLogic &logic, cons
 		for (DrawEntry &e : d.entries())
 		{
 			const auto *data = dynamic_cast<const W3DTornadoDrawModuleData *>(e.data);
-			if (!data || (data->m_decalTemplate.onlyVisibleToOwningPlayer && owner != view)) // RW 0x732E2D
+			if (!data || (data->m_decalTemplate.onlyVisibleToOwningPlayer && owner != view)) // RW 0x732E2D, BFME2 0x73149F
 			{
 				continue;
 			}
