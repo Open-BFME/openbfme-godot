@@ -7,6 +7,7 @@
 #include "doctest.h"
 #include "HudTestUtil.h"
 
+#include "Common/AsciiString.h"
 #include "Common/PlayerList.h"
 #include "Common/Team.h"
 #include "GameClient/DrawableLaunchBones.h"
@@ -27,6 +28,7 @@
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/RetailObjectWorld.h"
+#include "GameLogic/ProductionSettings.h"
 #include "Libraries/WWVegas/WW3D2/hanim.h"
 #include "Libraries/WWVegas/WW3D2/htree.h"
 
@@ -734,4 +736,47 @@ TEST_CASE("render2 retail: client frames do not change the launches - the same v
 	}
 	CHECK(bare.bonesFound > 0);
 	CHECK(bare.bonesFound == drawn.bonesFound);
+}
+
+TEST_CASE("render2 retail: a destroyed wall hub draws its collapse model until it leaves the world (Object::onDie sets DYING, RW 0x699027)")
+{
+	if (!hudtest::haveWorld("render2 retail wall hub collapse"))
+	{
+		return;
+	}
+	SharedWorld &s = shared();
+	LaunchArena a(s, false);
+	std::string err;
+	REQUIRE_MESSAGE(ProductionSettings::load(*s.mount->fs, a.logic.productionSettings(), &err), err);
+	Object *hub = a.place("MenWallHubSmall", 0, 500.0f, 500.0f);
+	REQUIRE(hub->getAIUpdateInterface() == nullptr);
+	hub->friend_onBuildComplete();
+	a.logic.runLogicFrame();
+	const ObjectID id = hub->getID();
+	const auto modelOf = [&a](const Object &o) -> std::string {
+		const Drawable *d = a.drawableOf(o);
+		REQUIRE(d != nullptr);
+		for (const DrawEntry &e : d->entries())
+		{
+			if (const W3DModelDrawModuleData *data = dynamic_cast<const W3DModelDrawModuleData *>(e.data))
+			{
+				const ModelConditionInfo *state = data->findBestInfo(d->getModelConditionFlags());
+				REQUIRE(state != nullptr);
+				return state->modelName();
+			}
+		}
+		return "no model draw";
+	};
+	const std::string standing = modelOf(*hub);
+	CHECK_MESSAGE((AsciiStringUtil::compareNoCase(standing, "GBWallRmprtN") == 0), standing);
+	hub->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
+	a.logic.runLogicFrame();
+	REQUIRE(a.logic.findObjectByID(id) != nullptr);
+	const std::string falling = modelOf(*a.logic.findObjectByID(id));
+	CHECK_MESSAGE((AsciiStringUtil::compareNoCase(falling, "GBWallRmprtN_D3") == 0), falling); // RUBBLE, which comes later in the list, has the model None
+	for (int i = 0; i < 30; ++i)
+	{
+		a.logic.runLogicFrame();
+	}
+	CHECK(a.logic.findObjectByID(id) == nullptr); // DestructionDelay 5000 ms = 25 frames
 }

@@ -1310,6 +1310,13 @@ void Object::friend_onDie(const DieModuleInterface::Event &event)
 			}
 		}
 	}
+	// RW 0x699027 .. 0x699039 (BFME2 0x698642 the same): every dead object gets the model condition DYING, with an AI or without. A structure without an AI (a
+	// wall hub, a postern gate) draws its collapse by it until it leaves the world
+	static const int kDying = CombatNames::modelCondition("DYING");
+	if (!testModelCondition(kDying))
+	{
+		setModelConditionState(kDying, true);
+	}
 	// COMBAT-1: the dead leave the pathfinder (their cell is free for the living; a corpse does not block a march) and their AI stops
 	if (m_ai)
 	{
