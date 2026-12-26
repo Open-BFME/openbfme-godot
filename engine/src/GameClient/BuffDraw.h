@@ -39,6 +39,7 @@
 #pragma once
 
 #include "Common/INIDataTypes.h"
+#include "GameClient/ClientSaveState.h"
 #include "GameLogic/ObjectTypes.h"
 
 #include <cstdint>
@@ -93,6 +94,12 @@ public:
 	void update(unsigned logicFrame);
 	// `seconds` of render time: update() once per 1/30 s (RotWK draws at 30 frames a second, S-456), at most 8 at once (a stall is not caught up)
 	void advance(double seconds, unsigned logicFrame);
+	// what a save keeps of a buff, and a loaded save's buff (BuffInstance::xfer RW 0x76455D, TBuff::xfer RW 0x4D18E9) as it was, a fade where it was; false past the model's 1000 TBuffs or for a
+	// type turned on already. After the last one restoredAll: the suppression, which is not saved, and a refresh at the next update
+	static ClientSaveState::Buff saved(const Buff &buff);
+	bool restore(const ClientSaveState::Buff &saved, const std::string &model, unsigned meshCount, bool preDraw);
+	void restoredAll();
+	void clear(); ///< every buff goes at once
 	const std::map<std::pair<ObjectID, int>, Buff> &buffs() const { return m_buffs; }
 	size_t count() const { return m_buffs.size(); }
 
@@ -108,5 +115,6 @@ private:
 	unsigned m_refreshFrame = 0; ///< the logic frame of the last refresh
 	void refresh(unsigned logicFrame);
 	void refreshSuppression(ObjectID object);
+	void refreshAllSuppression();
 	void release(std::map<std::pair<ObjectID, int>, Buff>::iterator it);
 };

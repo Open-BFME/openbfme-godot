@@ -150,10 +150,15 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, size_t size)
 		auto seed = saveSeed();
 		seed.log = bytes;
 		seed.snapshot = bytes;
-		if (SaveGameFile::parse(seed.encode(), parsed, &error))
+		auto client = saveSeed(); // the client's part behind a log that reads
+		client.client = bytes;
+		for (const SaveGameFile &file : { seed, client })
 		{
-			CommandLogLoad load;
-			load.prepare(parsed, &error);
+			if (SaveGameFile::parse(file.encode(), parsed, &error))
+			{
+				CommandLogLoad load;
+				load.prepare(parsed, &error);
+			}
 		}
 	}
 	return 0;

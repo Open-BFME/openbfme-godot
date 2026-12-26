@@ -166,6 +166,10 @@ bool GameWorld::buildSave(const Dictionary &options, SaveGameFile &f, UnsignedIn
 	{
 		return false;
 	}
+	if (withSnapshot && m_liveFX)
+	{
+		f.client = m_liveFX->saveClientState().encode(); // the drawables' buffs: never in the snapshot, which is logic state only (ClientSaveState.h)
+	}
 	return true;
 }
 
@@ -954,6 +958,16 @@ Dictionary GameWorld::save_load_step(int64_t budget_ms)
 				m_recordPath = m_saveRecordPath;
 				m_localDriver = std::make_unique<LockstepDriver>(nullptr, m_localWriter.get());
 				RegisterLogicCRCHandler(m_game->dispatch());
+				if (m_liveFX && m_saveLoad->mode() == CommandLogLoad::Mode::Snapshot)
+				{
+					// the loaded game stands (its objects, their drawables, its frame) and has run no frame
+					Array leftOut;
+					for (const std::string &line : m_liveFX->loadClientState(m_saveLoad->clientState()))
+					{
+						leftOut.push_back(g(line));
+					}
+					r["client_left_out"] = leftOut;
+				}
 				m_game->setFrameDriver(m_localDriver.get());
 			}
 		}

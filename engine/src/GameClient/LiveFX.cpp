@@ -297,9 +297,8 @@ std::vector<std::pair<std::string, bool>> LiveFX::buffModels()
 	return { models.begin(), models.end() };
 }
 
-bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingTemplate, int lifeFrames)
+const LiveFX::BuffModel *LiveFX::buffModelOf(const std::string &thingTemplate)
 {
-	// BuffNugget (BFME2 decomp BuffNuggetFXNugget.cpp): TheThingFactory->findTemplate (none: no buff); Drawable::TurnOnBuff -> MakeNormalBuff ->
 	// BuffLogic::addBuff (RW 0x707FFF): the template's first draw module data must be a W3DBuffDraw's, its ModelName the model (W3DBuffDrawModuleData,
 	// W3DBuffDraw.h)
 	auto cached = m_buffModels.find(thingTemplate);
@@ -309,7 +308,7 @@ bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingT
 		const ThingTemplate *t = m_game.logic().things().findTemplate(thingTemplate);
 		if (!t)
 		{
-			return true; // findTemplate answered null: retail makes no buff (nothing to note)
+			return nullptr;
 		}
 		std::string error;
 		const W3DBuffDrawModuleData *data = buffDrawOf(*t, thingTemplate, error);
@@ -330,13 +329,62 @@ bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingT
 		}
 		cached = m_buffModels.emplace(thingTemplate, model).first;
 	}
-	if (cached->second.name.empty())
+	return &cached->second;
+}
+
+bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingTemplate, int lifeFrames)
+{
+	// BuffNugget (BFME2 decomp BuffNuggetFXNugget.cpp): TheThingFactory->findTemplate (none: no buff, nothing to note); Drawable::TurnOnBuff -> MakeNormalBuff ->
+	// BuffLogic::addBuff; a model refused there is in buffErrors
+	const BuffModel *model = buffModelOf(thingTemplate);
+	if (model && !model->name.empty())
 	{
-		return true; // refused above (the error is in buffErrors)
+		m_buffs.turnOn(obj.objectId(), type, thingTemplate, model->name, lifeFrames < 0 ? 0u : (unsigned)lifeFrames, m_game.logic().getFrame(), model->meshCount,
+			model->preDraw);
 	}
-	m_buffs.turnOn(obj.objectId(), type, thingTemplate, cached->second.name, lifeFrames < 0 ? 0u : (unsigned)lifeFrames, m_game.logic().getFrame(),
-		cached->second.meshCount, cached->second.preDraw);
 	return true;
+}
+
+ClientSaveState LiveFX::saveClientState() const
+{
+	ClientSaveState out;
+	for (const auto &kv : m_buffs.buffs())
+	{
+		if (object(kv.second.object)) // else gone in the frames just run: its drawable and BuffManager go with it at the next client frame
+		{
+			out.buffs.push_back(ClientBuffs::saved(kv.second));
+		}
+	}
+	return out;
+}
+
+std::vector<std::string> LiveFX::loadClientState(const ClientSaveState &saved)
+{
+	std::vector<std::string> leftOut;
+	m_buffs.clear();
+	for (const ClientSaveState::Buff &b : saved.buffs)
+	{
+		const std::string name = "the saved buff " + b.thing + " of object " + std::to_string((unsigned)b.object) + ": ";
+		const BuffModel *model = buffModelOf(b.thing);
+		if (!object(b.object))
+		{
+			leftOut.push_back(name + "no such object");
+		}
+		else if (!model)
+		{
+			leftOut.push_back(name + "no such template");
+		}
+		else if (model->name.empty())
+		{
+			leftOut.push_back(name + "its template has no usable model");
+		}
+		else if (!m_buffs.restore(b, model->name, model->meshCount, model->preDraw))
+		{
+			leftOut.push_back(name + "its model has 1000 buffs already");
+		}
+	}
+	m_buffs.restoredAll();
+	return leftOut;
 }
 
 void LiveFX::updateBuffOwners()

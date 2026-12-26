@@ -181,12 +181,67 @@ void ClientBuffs::refresh(unsigned logicFrame)
 		}
 		it = next;
 	}
+	refreshAllSuppression();
+}
+
+void ClientBuffs::refreshAllSuppression()
+{
 	for (auto it = m_buffs.begin(); it != m_buffs.end();)
 	{
 		const ObjectID object = it->first.first;
 		refreshSuppression(object);
 		it = m_buffs.lower_bound(std::make_pair(object, (int)MAX_TYPES)); // the next object
 	}
+}
+
+ClientSaveState::Buff ClientBuffs::saved(const Buff &buff)
+{
+	ClientSaveState::Buff s;
+	s.object = buff.object;
+	s.type = buff.type;
+	s.thing = buff.thing;
+	s.active = buff.active;
+	s.expireFrame = buff.expireFrame;
+	s.state = buff.state;
+	s.opacity = buff.opacity;
+	return s;
+}
+
+bool ClientBuffs::restore(const ClientSaveState::Buff &saved, const std::string &model, unsigned meshCount, bool preDraw)
+{
+	const auto key = std::make_pair(saved.object, saved.type);
+	size_t &n = m_perModel[modelKey(model)];
+	if (n >= MAX_PER_MODEL || m_buffs.count(key))
+	{
+		return false;
+	}
+	++n;
+	Buff b;
+	b.object = saved.object;
+	b.type = saved.type;
+	b.thing = saved.thing;
+	b.model = model;
+	b.active = saved.active;
+	b.expireFrame = saved.expireFrame;
+	b.state = saved.state;
+	b.opacity = saved.opacity;
+	b.meshCount = meshCount;
+	b.preDraw = preDraw;
+	b.serial = ++m_serial;
+	m_buffs.emplace(key, b);
+	return true;
+}
+
+void ClientBuffs::restoredAll()
+{
+	m_refreshed = false;
+	refreshAllSuppression();
+}
+
+void ClientBuffs::clear()
+{
+	m_buffs.clear();
+	m_perModel.clear(); // m_serial goes on: a buff made after this is never taken for one before it
 }
 
 void ClientBuffs::update(unsigned logicFrame)

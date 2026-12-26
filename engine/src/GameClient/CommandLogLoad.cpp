@@ -119,9 +119,10 @@ std::vector<std::string> CommandLogLoad::stopLines()
 		"in memory and loads it back when the chosen save is refused (OpenBFME's: retail returns to the shell). The command log stays the replay so far "
 		"and the cross-check of the verify mode (off by default). A snapshot the game refuses fails the save, named (no log-only fallback)");
 	lines.push_back("[S-5011] saves: after a snapshot load the client gets each object's whole model condition set and a flush (INFERENCE: retail's loaded "
-		"drawables are made from the loaded objects, ZH GameClient::xfer); not given back: the drawables' module / sub object visibility requests of "
-		"upgrades and scripts, Create-a-Hero colours set after the object's creation, a disguised object's look, effects, sounds and animations in "
-		"flight, the client's own state (camera, selection, the control bar)");
+		"drawables are made from the loaded objects, ZH GameClient::xfer) and the buffs of the BuffNugget (the save's CLNT part, ClientSaveState.h; a "
+		"buff whose effect was still queued when the game was saved is not in it); not given back: the drawables' module / sub object visibility requests "
+		"of upgrades and scripts, Create-a-Hero colours set after the object's creation, a disguised object's look, particle systems, sounds and "
+		"animations in flight, the client's own state (camera, selection, the control bar)");
 	lines.push_back("[S-5012] saves: loading a save shows retail's picture screen with a film still (GameLogic::getLoadScreen RW 0x626A87 with a save loading: "
 		"StillImage_Film01 .. 21, the ring, GUI:Loading) for a campaign mission and a skirmish (INFERENCE: GameLogic + 0x114 is 0 when no lobby ran, so a "
 		"skirmish gets the picture screen too); the AudioSettings' LoadScreenMusic retail passes there is not played; an earlier alpha's log-only save "
@@ -158,6 +159,8 @@ bool CommandLogLoad::prepare(const SaveGameFile &save, std::string *error)
 	m_failure.clear();
 	std::string why;
 	m_snapshot.clear();
+	m_clientState = ClientSaveState();
+	ClientSaveState clientState;
 	m_mode = Mode::CatchUp;
 	m_elapsedMs = 0.0;
 	m_snapshotMs = 0.0;
@@ -182,6 +185,10 @@ bool CommandLogLoad::prepare(const SaveGameFile &save, std::string *error)
 	{
 		fail(nullptr, "the save's command log was recorded by another profile than its header names: "
 			+ ProfileIdentity::difference(save.header.profile, m_log.header.profile));
+	}
+	else if (!ClientSaveState::parse(save.client, clientState, &why))
+	{
+		fail(nullptr, "the save's client part is damaged: " + why);
 	}
 	else
 	{
@@ -210,6 +217,10 @@ bool CommandLogLoad::prepare(const SaveGameFile &save, std::string *error)
 	m_logBytes = save.log;
 	m_snapshot = save.snapshot; // lane SAVE-4e: the container checked its digest and size (SaveGameFile)
 	m_mode = !m_snapshot.empty() && !m_verifyLog ? Mode::Snapshot : Mode::CatchUp;
+	if (m_mode == Mode::Snapshot)
+	{
+		m_clientState = std::move(clientState);
+	}
 	return true;
 }
 

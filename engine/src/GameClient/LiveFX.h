@@ -125,6 +125,10 @@ public:
 	}
 	ClientBuffs &buffs() { return m_buffs; }
 	const ClientBuffs &buffs() const { return m_buffs; }
+	// what a save keeps of the client (ClientSaveState.h), of the objects that are there; and a loaded save's given back once its game stands: what the client
+	// showed before goes. Returns what was left out and why (an object or a template that is not there, a refused model)
+	ClientSaveState saveClientState() const;
+	std::vector<std::string> loadClientState(const ClientSaveState &saved);
 	void updateBuffOwners(); ///< the buffs of dead objects fade out (RW 0x68D950): before each buff step, while the logic is held
 	// the buff templates refused (BuffLogic::addBuff RW 0x707FFF: "No draw module specified for Buff!", "Buff <name> requires a W3DBuffDrawModule.")
 	// and the ones whose model does not load or has no mesh (S-4642)
@@ -209,6 +213,7 @@ private:
 		bool preDraw = false;   ///< W3DBuffDraw PreDraw
 	};
 	std::map<std::string, BuffModel> m_buffModels; // lane SPELL-4: template -> its model (looked up only)
+	const BuffModel *buffModelOf(const std::string &thingTemplate); // null: no such template; an empty name: refused (buffErrors)
 	Stats m_stats;
 	std::map<DrawableID, Attached> m_attached;
 	std::map<std::pair<ObjectID, std::uint32_t>, FXParticleSystem::ParticleSystemID> m_transitionSystems; // lane FX-4: (object, slot) -> system; looked up only
