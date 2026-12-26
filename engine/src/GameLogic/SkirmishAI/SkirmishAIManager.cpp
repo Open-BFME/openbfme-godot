@@ -20,6 +20,7 @@
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Module/AIUpdate.h"                 // lane PORT-39: the supply truck interface (RW 0x8F8862 -> vslot 0x17C)
 #include "GameLogic/Module/SupplyTruckAIUpdate.h"      // lane PORT-39: SupplyTruckAIInterface::getPreferredDockID (RW 0x8F8882)
+#include "GameLogic/SkirmishAI/CommanderBrain.h"
 #include "GameLogic/SkirmishAI/SkirmishAIData.h"
 
 namespace
@@ -43,6 +44,10 @@ int SkirmishAIManager::newGame(bool skirmishOrMultiplayer, bool loadingSave, con
 		return 0;
 	}
 	m_commanders.newGame();
+	for (const AICommanders::Commander &c : m_commanders.all())
+	{
+		m_commanders.setBrain(c.player, std::make_unique<CommanderBrain>());
+	}
 	if (!m_store || !m_store->dataBlockSeen())
 	{
 		m_errors.push_back("[S-410] skirmish ai: no SkirmishAIData was loaded (Default\\SkirmishAIData.ini): the computer players have no AI");

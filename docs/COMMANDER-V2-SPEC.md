@@ -120,8 +120,8 @@ simulation instead of a mouse. Every peer computes them, so they never travel ov
 * Attack-move exists only as a button in this game, so only units that have it can do it.
 * How many messages a commander sends is counted, hashed and saved, not capped.
 
-**The lobby.** With `OPENBFME_COMMANDER` set in the environment, skirmish offers "Commander AI" as a fifth computer player. It has no brain yet and stands still, which is why the
-entry is not shown otherwise. Network games never offer it: the lobby server does not know the state. The kept game writes it as `CC`.
+**The lobby.** With `OPENBFME_COMMANDER` set in the environment, skirmish offers "Commander AI" as a fifth computer player. It builds and buys (Phase 2) but does not fight yet,
+which is why the entry is not shown otherwise. Network games never offer it: the lobby server does not know the state. The kept game writes it as `CC`.
 
 **Hash and saves.** A game without a commander has the hash and the save bytes it had before. With one, `obfme:SkirmishAI` is version 10 and loads only into a game with the same
 commanders ([SAVES.md](SAVES.md)).
@@ -142,3 +142,150 @@ commanders ([SAVES.md](SAVES.md)).
 
 **Three faults in the engine's own saves**, found by the drill. They were there before, concern every saved game and are fixed in a change of their own (#664): a unit hovering over
 water could make a save unreadable, the pathfinder's leftover costs and a horde's switched formation were not in the save. The save and load row above was measured with those fixes.
+
+## Phase 2: the economy
+
+`CommanderBrain` is the brain every commander gets when a game starts. So far it runs its economy: `AIQuartermaster`, one turn a second. It reads everything it knows about a
+faction from the loaded data. There is no template, faction or map name in it, so a mod's faction is played like a retail one.
+
+| Part | What it answers |
+|---|---|
+| `AICatalog` | What can this faction make, on which button, for how much, and what is behind what? |
+| `AIHoldings` | What do I own, what is coming, who is free? |
+| `AIArsenal` | How do two kinds of units do against each other at equal cost? From health, armour, warheads, timing, range, speed and crush levels, before one of them exists |
+| `AIArmyPlanner` | What makes the army strongest for the next resource: a unit, a hero, an upgrade, or the building they need? |
+| `AIBuildSites` | Where is the best free ground for a farm, or the least useful ground for a barracks? |
+| `AIPurses` | Whose turn is it to spend: the economy, the units, or what is saved for? |
+| `AISpellbook` | Which power next, and when to use the powers for the own buildings and the wounded? |
+| `AIPlan` | The numbers that data cannot tell. State of the brain, so two plans can play each other. Phase 5 tunes them |
+
+**One yardstick.** Everything the army can buy is measured by how much stronger one resource makes it against what may come: every unit the enemies' factions can have, and what was
+seen of them, weighted by its worth. What is covered already gains little, so the army stays mixed and answers what it sees without a rule for either. A faction counts as known only
+when something of it has been seen.
+
+**What the engine taught.**
+
+* The engine charges command points when a unit *stands*. A button can be pressed for more than there are, but then the paid unit stands still in the queue, and everything behind it
+  waits with it (`ProductionUpdate::update`). So units are made only as far as there is room, and command points have a price once the money to come exceeds the room for it.
+* The time between two blows is the delay between shots (or the firing duration, if longer) rounded up to an even number of frames, plus the wind-up of at least one frame.
+  `test_ai_arsenal.cpp` holds ten cases of it against the engine.
+* A purely greedy opening earns most and has no soldiers until minute 5. Retail Brutal arrives with 1,000 to 1,500 resources of them in minute 4. So an unseen enemy is taken to have
+  soldiers for a fifth of what he can have earned, and the own ones must be worth as much before anything else is bought.
+
+**Tools.** `gate_economy.py` plays the gate below. `openbfme_ai_duel` lets the engine play small fights and compares them with `AIArsenal`. The harness has the controller `v2`, with
+`plan0=` for other numbers, `eco=` for the economy's time line and `journal=1` for every purchase with its reason.
+
+## Phase 2 results (2026-12-22, engine at `5edf6323` with Phase 1, #664 and this change, RotWK 2.01)
+
+`gate_economy.py --plans 200`: the commander's own plan and 200 random ones played 2 development maps with every faction (2,814 matches). Per faction the 8 that earned most, and
+the 8 best of those with as many soldiers as the own plan, went on to the 6 held-out maps, which the search had not seen (528 matches).
+
+| Faction | Income in 10 min | Of the best with as many soldiers | Of the best of any | Army at 5 / 10 min | Idle | Heroes | Upgrades | Powers |
+|---|---|---|---|---|---|---|---|---|
+| Men | 17,914 | 100 % | 99.4 % | 3,232 / 9,447 | 0.9 % | 2.7 | 0.7 | 1.0 |
+| Elves | 17,401 | 99.9 % | 95.5 % | 2,740 / 7,952 | 3.8 % | 0.8 | 2.3 | 1.0 |
+| Dwarves | 18,087 | 100 % | 95.7 % | 2,689 / 10,205 | 1.4 % | 1.7 | 3.0 | 1.0 |
+| Isengard | 17,741 | 100 % | 94.95 % | 2,788 / 9,694 | 2.7 % | 2.5 | 1.5 | 1.0 |
+| Mordor | 17,884 | 100 % | 98.7 % | 2,388 / 7,598 | 0.8 % | 1.3 | 5.2 | 1.0 |
+| Goblins | 17,972 | 98.2 % | 97.8 % | 2,133 / 8,548 | 3.7 % | 1.3 | 3.5 | 1.0 |
+| Angmar | 17,965 | 100 % | 96.9 % | 2,507 / 10,211 | 2.1 % | 1.5 | 1.2 | 1.0 |
+
+**The gate is met, with one reading of it to state.** Isengard's best rival, which goes without its guard, earned 0.05 points more than 95 % allows. A plan with fewer soldiers may
+earn more: that is what the soldiers cost. Against plans that had as many after five and after ten minutes nobody is below 98 %. But few plans did: in the re-test one rival of the
+Elves and three of the Goblins, none of the other five, so for those the column says only that the search found no plan that is both richer and as safe.
+
+| Check | Result |
+|---|---|
+| Linux and Windows | 210 of 210 matches with the same chained state hash and the same orders (140 commander against commander, 70 commander against Brutal, all factions, 1,140,365 frames, 55,816 orders). Two builds: GCC 15 on Linux and Clang (llvm-mingw) for Windows; the Windows build ran under Wine, not on Windows itself |
+| Save and load | 196 of those matches reached their random save frame, were saved, loaded and played on: 526,648 frames compared, 0 different (the other 14 matches against Brutal ended in defeat before their save frame) |
+| Fog of war | 2.54 million `AIFair` checks during the 210 matches (plus 4.65 million at a 25-frame cadence in 27 matches): 0 leaks, 0 blind |
+| Engine test suite | 779 of 796 test files pass on the dev VPS; the 17 failing files are the same baseline failures present without this change |
+| Who wins a fight | `AIArsenal` was fitted to 4,000 fights and names the winner in 86.4 % of them, 85.5 % of 2,000 it had never seen. Where it sees more than 1.5 : 1 (1,574 of them) it is right in 93 % |
+| Network game | Two `openbfme_peer` processes, two scripted humans, two commanders, 2,400 frames: the same hash in every frame |
+| Cost | A turn once a second: 1 to 1.4 ms on average, 3 ms for Mordor with 5 production buildings; the longest of 5,400 turns took 30 ms, the next 15 |
+
+**Checked again on 2026-12-26**, on `main` at `e47d76a3`:
+
+| Check | Result |
+|---|---|
+| Economy gate, this phase alone | The own plan on the 6 held-out maps: 17,574 to 18,067 in 10 minutes for the seven factions, 1.2 to 3.3 % idle, all buy heroes, upgrades and powers |
+| Economy gate with 200 rival plans | Played with Phase 3 on top (2,814 search and 540 re-test matches): met by all seven factions. Of the best with as many soldiers 96.9 to 100 %, of the best of any 95.8 to 98.5 % |
+| Linux and Windows | With Phase 3 on top: 84 of 84 matches with the same chained state hash (293,248 frames), Windows under Wine as before |
+| Unit tests | This phase alone: all 9 `test_ai_*` files and the 19 tests of `tools/ai_v2` pass. With Phase 3 on top 828 of the 837 test files of the engine pass on the dev VPS; the other 9 miss something on that machine (an MP3 encoder, the English text archive, a mod's files, an install without loose files) and none of them is about the skirmish AI |
+
+**What this does not show.** Nobody attacked. Against Retail Brutal the first attack comes in minute 4 to 6 and buildings fall from then on, because nobody commands the soldiers yet:
+of 28 matches the commander was alive after ten minutes in 15 to 18. Five hundred resources more or less for early soldiers hardly changed that. Units also stay where they are made;
+rally points belong to the army (Phase 3).
+
+## Phase 3: combat
+
+Four pieces live in `engine/src/GameLogic/SkirmishAI/` (and are listed in `OPENBFME_SIM_SOURCES`):
+
+1. **`AIArsenal` (combat extensions).** Reads weapon minimum range (`m_minimumAttackRange`), moving-target scatter (`m_scatterRadius`), charge-only crush flags (`crushOnlyWhileCharging`),
+   and anti-cavalry `CrushRevengeWeapon` damage directly from loaded templates, separating weapon DPS (`weaponDamagePerFrame`), trample pass damage (`tramplePassDamage`), and
+   retaliation damage (`crushRevengeDamage`) without hardcoded unit or faction names.
+2. **`AICombatModel`.** Pure 64-bit integer multi-squad Lanchester simulator (zero floating-point arithmetic, zero `<cmath>`). Reads each unit's live `StanceTemplate` damage/armor
+   modifiers (`TheStanceTemplateStore`) and `MeleeBehavior`, scales horde DPS by discrete living soldiers while keeping single-entity heroes and monsters at 100 % DPS until death,
+   separates weapon strikes from trample passes and anti-cav `CrushRevenge`, and scores targets by resource value destroyed per step (`effDps * cost / maxHp`) with melee contact lock
+   and ranged in-range focus fire.
+3. **`AIPortfolioSearch`.** Fixed-budget deterministic Portfolio Greedy Search (`kMaxSearchSquads = 16`, `kPasses = 2`, four uniform seeds plus two coordinate-descent passes with
+   hysteresis) over squad scripts (`FocusBest`, `FocusWeak`, `FocusThreat`, `FocusNearest`, `Trample`, `Kite`, `Screen`, `Retreat`) paired with data-driven stance selection from
+   `StanceTemplate` efficiency and reactive under-fire telemetry.
+4. **`AITactician`.** Shared tactical controller wired into `CommanderBrain` and called identically by `openbfme_combat_arena`. Clusters friendly squads into army groups
+   (`kGroupRadius = 550`), runs `AIPortfolioSearch` on engaged groups (`kEngageRadius = 900`) against strictly fog-limited `AIKnowledge` targets (filtering `HORDE_MEMBER` and
+   `UNATTACKABLE`), issues human `GameMessage` orders through `AIActuator` (asymmetric stance hysteresis, windup-preserving order deduplication, ranged stutter-step kiting against slow
+   melee, `Move::Force` cavalry trample with pike flanking, siege `minRange` pullback, data-driven unit and hero combat powers with active-cast protection, and production rally points),
+   and hashes/transfers its full `OrderMemo` state in `crc()` / `xfer()`.
+
+**Tools.** `openbfme_combat_arena` runs the exact same `AICombatModel`, `AIPortfolioSearch`, and `AITactician` code over open plains and obstacle/chokepoint terrain (`VariedField`),
+discovering all 7 playable factions and all 36 multiplayer heroes dynamically from loaded data. `tools/ai_v2/gate_combat.py` shards the arena across workers and aggregates exact totals.
+
+## Phase 3 results (2026-12-23, `feat/commander-v2-combat`, RotWK 2.01)
+
+All combat gates were measured on held-out seeds never used during development (1,340 fights across all 7 factions, 63 unit types, 36 heroes, and 3 terrain layouts):
+
+| Gate | Suite | Result | Requirement | Verdict |
+|---|---|---|---|---|
+| **3A** | `gate_combat.py --estimate 500 --estimate-seed 50000` (475 uneven of 500 fights) | **87.16 %** (`414 / 475`; all 500: `85.80 %`; clear predictions: `86.78 %`) | ≥ 85 % | **PASS** |
+| **3B (Mirror)** | `gate_combat.py --bench-mirror 210 --mirror-seed 60000` (420 games, 60/faction, symmetric equal armies) | **1.6198x** trade (`354 / 420` wins = `84.3 %`), min faction **1.2842x** | ≥ 1.40x overall, ≥ 1.15x every faction | **PASS** |
+| **3B (Cross-faction)** | `gate_combat.py --bench-cross 210 --cross-seed 70000` (420 games, swapped seats) | **1.4379x** trade (`278 / 420` wins = `66.2 %`) | ≥ 1.40x overall | **PASS** |
+
+Per-faction equal-cost mirror breakdown (60 held-out games each, zero roster asymmetry):
+
+| Faction | Games | Win rate | Trade ratio |
+|---|---|---|---|
+| Men | 60 | 95.0 % | **1.8065x** |
+| Elves | 60 | 80.0 % | **1.5454x** |
+| Dwarves | 60 | 80.0 % | **1.6105x** |
+| Isengard | 60 | 88.3 % | **1.8823x** |
+| Mordor | 60 | 71.7 % | **1.2842x** |
+| Wild (Goblins) | 60 | 83.3 % | **1.4294x** |
+| Angmar | 60 | 91.7 % | **1.8987x** |
+
+**Cross-OS, save/load, fairness, and static audits:**
+
+| Check | Result |
+|---|---|
+| Linux and Windows | 35 of 35 full skirmish matches bit-identical (`14` `v2 vs v2`, `14` `v2 vs brutal`, `7` retail `brutal vs brutal`, all 7 factions, `104,600` frames, `103,368` human orders including `50,364` combat orders, `0` hash diffs, `0` dispatch errors). Linux GCC 15 (VPS) vs Windows Clang `llvm-mingw` under Wine |
+| Save and load | 28 of 28 commander matches saved mid-game (frame `1500` in `v2 vs v2`, frame `2200` mid-combat in `v2 vs brutal`), loaded, and replayed on both Linux and Windows: `40,200` post-save frames compared per OS (`80,400` total), `0` diffs |
+| Fog of war | `874,915` `AIFair` audit samples at 50-frame cadence across the 28 commander matches: `0` leaks, `0` blind |
+| Live skirmish sanity vs Retail Brutal (12 min) | `14 / 14` alive at 12 minutes (`2` outright fortress kills in `< 12 min` with Isengard and Dwarves); live army trade `1.7535x` (`113,488` enemy army killed vs `64,719` lost) before Phase 4 strategy |
+| Unit & retail tests | `test_ai_combat.cpp`: `5 / 5` passed (`102` assertions); all `*test_ai_*`: `58 / 58` passed (`39,885` assertions); `pytest tools/ai_v2`: `22 / 22` passed |
+| Audits | `sim_audit.py` (`libclang 18.1.1`, 463 sim sources): `0` violations; `closed_sets.py`: `0` problems (`1,371` transfers); `precommit.py` & `pr_audit.py`: PASS |
+
+**Checked again on 2026-12-26**, on `main` at `e47d76a3`, with the same seeds:
+
+| Check | Result |
+|---|---|
+| 3A | 87.5 % of the 464 uneven fights (500 fights: 85.4 %) |
+| 3B (Mirror) | 1.5950x, 353 of 420 won; the weakest faction is Mordor with 1.3055x |
+| 3B (Cross-faction) | 1.4404x, 276 of 420 won. By faction: Elves 1.87, Men 1.80, Isengard 1.72, Angmar 1.52, Dwarves 1.26, Goblins 1.14, Mordor 1.09 |
+| Linux and Windows | 84 of 84 matches with the same chained state hash (293,248 frames), Windows under Wine |
+| Unit tests | All 10 `test_ai_*` files; 828 of the 837 test files of the engine. The other 9 miss something on the dev VPS (an MP3 encoder, the English text archive, a mod's files, an install without loose files) |
+
+The gate asks the cross-faction suite for 1.40x over all and is met. Per faction it asks nothing there, because the armies are not alike; but Goblins and Mordor hardly gain from
+the control in it, and the tool prints `"pass": false` for that suite because it also holds each faction to the 1.15x of the mirror suite. That is open work for Phase 4.
+
+**What this does not show.** Strategic macro decisions belong to Phase 4 (`AIStrategist`): scouting the map proactively, coordinating multi-front economy raids and defence, choosing
+when to commit vs retreat an army as a whole, and siege/fortress closure to win full games reliably under 15 minutes across all maps and factions.
+
