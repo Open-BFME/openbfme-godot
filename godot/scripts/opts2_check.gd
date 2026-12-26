@@ -239,10 +239,11 @@ func run_game(p_game: Node, p_shots: String) -> int:
 		str(stats))
 	check("the level %s is in effect in the game (texture reduction %d)" % [detail.level_name, detail.texture_reduction],
 		ClassDB.class_call_static("GameWorld", "get_texture_reduction") == int(detail.texture_reduction), "")
-	# TerrainLOD, ShaderLOD, ModelLOD and AnimationLOD (S-3402): the tiers of the level are the loaded game's, and its terrain draws with their technique
+	# TerrainLOD, ShaderLOD, ModelLOD, AnimationLOD and WaterLOD (S-3402): the tiers of the level are the loaded game's, and its terrain draws with their technique
 	var tiers := {"use_terrain_normal_map": detail.use_terrain_normal_map, "terrain_lod": detail.terrain_lod, "shader_lod": detail.shader_lod,
-		"shader_material_replacement": detail.shader_material_replacement, "show_props": detail.show_props, "model_lod": detail.model_lod, "animation_detail": detail.animation_detail}
-	check("the game loaded with the level's terrain, shader, model and animation detail", game._report.get("detail_tiers", {}) == tiers, "%s, want %s" % [game._report.get("detail_tiers"), tiers])
+		"shader_material_replacement": detail.shader_material_replacement, "show_props": detail.show_props, "model_lod": detail.model_lod, "animation_detail": detail.animation_detail,
+		"water_lod": detail.water_lod}
+	check("the game loaded with the level's terrain, shader, model, animation and water detail", game._report.get("detail_tiers", {}) == tiers, "%s, want %s" % [game._report.get("detail_tiers"), tiers])
 	var ground: String = options.TERRAIN_SHADER if detail.use_terrain_normal_map else options.TERRAIN_LOW_SHADER
 	var ground_shaders := {}
 	for mesh in game._world.find_children("Chunk_*", "MeshInstance3D", true, false):

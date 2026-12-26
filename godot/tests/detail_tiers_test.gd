@@ -1,4 +1,4 @@
-## Asset-free headless checks: Options' Terrain, Shader, Model and Animation Detail reach the renderer (stop S-3402). scripts/game_options.gd hands the static
+## Asset-free headless checks: Options' Terrain, Shader, Model, Animation and Water Detail reach the renderer (stop S-3402). scripts/game_options.gd hands the static
 ## detail level's tiers to GameWorld.set_detail_tiers for the next game, and a loaded game keeps the terrain technique its ground was built with.
 ##   godot --headless --path godot --script res://tests/detail_tiers_test.gd
 extends SceneTree
@@ -44,10 +44,10 @@ func _tiers() -> Dictionary:
 	return ClassDB.class_call_static("GameWorld", "get_detail_tiers")
 
 
-func _level(normal_map: bool, terrain: int, shader: int, replacement: bool, props: bool, model: int, animation: int) -> Dictionary:
+func _level(normal_map: bool, terrain: int, shader: int, replacement: bool, props: bool, model: int, animation: int, water: int) -> Dictionary:
 	return {"ok": true, "texture_reduction": 0, "max_particle_count": 3000, "min_particle_priority": 1, "min_particle_skip_priority": 1, "shadow_lod": 4,
 		"effects_lod": 4, "use_terrain_normal_map": normal_map, "terrain_lod": terrain, "shader_lod": shader, "shader_material_replacement": replacement,
-		"show_props": props, "model_lod": model, "animation_detail": animation}
+		"show_props": props, "model_lod": model, "animation_detail": animation, "water_lod": water}
 
 
 ## GameWorld's own nodes: "Terrain" (the map root) / "Terrain" (the chunks), one material on every chunk
@@ -82,7 +82,7 @@ func _run() -> void:
 	for g in [[&"w3d_shadow", RenderingServer.GLOBAL_VAR_TYPE_VEC4, Vector4(1, 1, 1, 0)], [&"w3d_fog_shift", RenderingServer.GLOBAL_VAR_TYPE_FLOAT, 0.0]]:
 		RenderingServer.global_shader_parameter_add(g[0], g[1], g[2])
 
-	_check(_tiers() == {"use_terrain_normal_map": true, "terrain_lod": 2, "shader_lod": 2, "shader_material_replacement": true, "show_props": true, "model_lod": 3, "animation_detail": 4},
+	_check(_tiers() == {"use_terrain_normal_map": true, "terrain_lod": 2, "shader_lod": 2, "shader_material_replacement": true, "show_props": true, "model_lod": 3, "animation_detail": 4, "water_lod": 3},
 		"until a detail level is applied GameWorld draws the High tier")
 
 	var shell := FakeShell.new()
@@ -91,14 +91,14 @@ func _run() -> void:
 	options.shell = shell
 	options.game = game
 
-	shell.detail = _level(false, 0, 0, false, false, 0, 0)
+	shell.detail = _level(false, 0, 0, false, false, 0, 0, 0)
 	options.apply_detail()
-	_check(_tiers() == {"use_terrain_normal_map": false, "terrain_lod": 0, "shader_lod": 0, "shader_material_replacement": false, "show_props": false, "model_lod": 0, "animation_detail": 0},
-		"Terrain, Shader, Model Detail Low and Animation Detail Very Low reach GameWorld")
-	shell.detail = _level(false, 1, 1, false, true, 1, 2)
+	_check(_tiers() == {"use_terrain_normal_map": false, "terrain_lod": 0, "shader_lod": 0, "shader_material_replacement": false, "show_props": false, "model_lod": 0, "animation_detail": 0, "water_lod": 0},
+		"Terrain, Shader, Model and Water Detail Low and Animation Detail Very Low reach GameWorld")
+	shell.detail = _level(false, 1, 1, false, true, 1, 2, 1)
 	options.apply_detail()
-	_check(_tiers() == {"use_terrain_normal_map": false, "terrain_lod": 1, "shader_lod": 1, "shader_material_replacement": false, "show_props": true, "model_lod": 1, "animation_detail": 2},
-		"Terrain, Shader, Model and Animation Detail Medium reach GameWorld")
+	_check(_tiers() == {"use_terrain_normal_map": false, "terrain_lod": 1, "shader_lod": 1, "shader_material_replacement": false, "show_props": true, "model_lod": 1, "animation_detail": 2, "water_lod": 1},
+		"Terrain, Shader, Model, Animation and Water Detail Medium reach GameWorld")
 
 	# a game loaded at Medium: applying the options again (every edit does) leaves the ground without its normal map, and so does a higher level: the
 	# ground has no clouds or scaled lights to go with the full shader until the next game is loaded
@@ -106,16 +106,16 @@ func _run() -> void:
 	options._take_world(low)
 	options.apply_detail()
 	_check(_ground(low) == GameOptions.TERRAIN_LOW_SHADER, "a game loaded without the terrain normal map keeps the low terrain shader")
-	shell.detail = _level(true, 2, 3, true, true, 2, 4)
+	shell.detail = _level(true, 2, 3, true, true, 2, 4, 2)
 	options.apply_detail()
-	_check(_tiers() == {"use_terrain_normal_map": true, "terrain_lod": 2, "shader_lod": 3, "shader_material_replacement": true, "show_props": true, "model_lod": 2, "animation_detail": 4},
-		"Terrain Detail High, Shader Detail Ultra High, Model Detail High and Animation Detail Ultra High reach GameWorld")
+	_check(_tiers() == {"use_terrain_normal_map": true, "terrain_lod": 2, "shader_lod": 3, "shader_material_replacement": true, "show_props": true, "model_lod": 2, "animation_detail": 4, "water_lod": 2},
+		"Terrain Detail High, Shader Detail Ultra High, Model and Water Detail High and Animation Detail Ultra High reach GameWorld")
 	_check(_ground(low) == GameOptions.TERRAIN_LOW_SHADER, "a higher level chosen in that game leaves its ground until the next one")
 
 	# a game loaded at High: a lower level waits for the next game too; the Low graphics preset takes the normal map off at once and gives it back
 	var full := _world(GameOptions.TERRAIN_SHADER)
 	options._take_world(full)
-	shell.detail = _level(false, 0, 0, false, false, 0, 0)
+	shell.detail = _level(false, 0, 0, false, false, 0, 0, 0)
 	options.apply_detail()
 	_check(_ground(full) == GameOptions.TERRAIN_SHADER, "a lower level chosen in a game loaded at High leaves its ground until the next one")
 	shell.options = {}

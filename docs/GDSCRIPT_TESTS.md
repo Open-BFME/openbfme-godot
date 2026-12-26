@@ -240,7 +240,7 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/object_corpus_sweep.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets and game/frame setup. |
 | `godot/tests/object_shadow_building_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
 | `godot/tests/object_shadow_instances_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
-| `godot/tests/detail_tiers_test.gd` | `tools/test_gdscript.py::test_game_script` | Allowlisted: Options' Terrain, Shader, Model and Animation Detail reach GameWorld and the terrain shader; synthetic detail levels and shell/game stubs; headless, 20 s timeout. |
+| `godot/tests/detail_tiers_test.gd` | `tools/test_gdscript.py::test_game_script` | Allowlisted: Options' Terrain, Shader, Model, Animation and Water Detail reach GameWorld and the terrain shader; synthetic detail levels and shell/game stubs; headless, 20 s timeout. |
 | `godot/tests/object_shadow_margin_test.gd` | `tools/test_gdscript.py::test_game_script` | Allowlisted: W3DInstancer shadow pose margin and object_shadows.gd LOD wiring without retail assets; headless, 20 s timeout. |
 | `godot/tests/object_shadow_render_test.gd` | Manual only; no generic pytest runner | Denied here: GPU/window/render readback required (some also need retail assets). |
 | `godot/tests/occlude1_test.gd` | Manual only; no generic pytest runner | Denied here: needs private RotWK/BFME2 assets (a retail model in W3DInstancer); `godot --headless --path godot --script res://tests/occlude1_test.gd`. |
@@ -333,6 +333,7 @@ runner is claimed. All paths below are relative to the repository root.
 | `godot/tests/w3d_shader_reuse_test.gd` | `godot/tests/w3d_shader_reuse_test.py` | Dedicated scratch native extension; real material factories, resource identity, sampler/permutation isolation, independent uniforms and owner lifetimes. Headless; no retail assets or GPU required. |
 | `godot/tests/draw_cull_test.gd` | Manual only; no generic pytest runner | GPU rendering and a frame_pre_draw; retail soldier models. |
 | `godot/tests/standing_water_test.gd` | Manual only; no generic pytest runner | Private retail assets and GPU water rendering. |
+| `godot/tests/water_detail_test.gd` | Manual only; no generic pytest runner | Private retail assets: the grid, material file and technique of every Water Detail level. |
 | `godot/tests/ini_error_in_extension_test.gd` | Manual only; no generic pytest runner | Private retail assets; a synthetic mod object INI over a retail map. |
 | `godot/tests/map_water_ini_error_test.gd` | Manual only; no generic pytest runner | Private retail assets; a synthetic mod `water.ini` over a retail map. |
 | `godot/tests/macos_trackpad_test.gd` | Manual retail | Pan, pinch, rotation adapter, HUD/input guards and simulation hash; windowed macOS also checks native monitor installation. See `docs/MACOS_TRACKPAD.md`. |

@@ -153,7 +153,8 @@ public:
 	// lane OPTS-2 (S-3402): whether the device draws anything of advanced option `index` (RW 0xDA2228's order): ModelLOD (the model files, draw modules
 	// and trees, from the next game), AnimationLOD (the hordes' LodOptions row, from the next game), EffectsLOD (the particle cap and priorities), ShadowLOD (the object shadow maps), TerrainLOD (the terrain technique and the props, from the next game), TextureQualityLOD (the
 	// texture reduction, from the next load), ShaderLOD (the classic materials' replacement and the object light scale, from the next game) and
-	// DecalLOD (the health bars Off forces) do, each in part (docs/OPTIONS.md); WaterLOD does not yet, and the Options screen greys its row
+	// DecalLOD (the health bars Off forces) do, and WaterLOD (the water's grid, material and technique and the rivers, from the next game), each in part
+	// (docs/OPTIONS.md); the Options screen greys a row this refuses
 	static bool advancedOptionDrawn(int index);
 	// the level the port takes for the hardware detection it does not run (S-2481): the top preset (the picture the renderer drew before OPTS-2)
 	static constexpr int kDetectedLevel = 4;

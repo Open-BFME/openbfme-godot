@@ -444,7 +444,7 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("set_effects_lod", "lod"), &GameWorld::set_effects_lod); // lane GLOW-1
 	ClassDB::bind_method(D_METHOD("get_glow_host"), &GameWorld::get_glow_host);
 	ClassDB::bind_static_method("GameWorld", D_METHOD("set_texture_reduction", "reduction"), &GameWorld::set_texture_reduction); // lane OPTS-2
-	ClassDB::bind_static_method("GameWorld", D_METHOD("set_detail_tiers", "use_terrain_normal_map", "terrain_lod", "shader_lod", "shader_material_replacement", "show_props", "model_lod", "animation_detail"),
+	ClassDB::bind_static_method("GameWorld", D_METHOD("set_detail_tiers", "use_terrain_normal_map", "terrain_lod", "shader_lod", "shader_material_replacement", "show_props", "model_lod", "animation_detail", "water_lod"),
 		&GameWorld::set_detail_tiers);
 	ClassDB::bind_static_method("GameWorld", D_METHOD("get_detail_tiers"), &GameWorld::get_detail_tiers);
 	ClassDB::bind_static_method("GameWorld", D_METHOD("set_shadow_decals", "decals", "volumes"), &GameWorld::set_shadow_decals); // lane BLOBSHADOW-1
@@ -1415,8 +1415,8 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		Ref<MapTerrainBuilder> terrainBuilder;
 		terrainBuilder.instantiate();
 		Dictionary terrainOptions = Dictionary(options.get("terrain_options", Dictionary())).duplicate(); // the caller's own dictionary stays as it is
-		// the detail level's terrain tier, unless the caller names one
-		for (const char *key : { "use_terrain_normal_map", "terrain_lod", "shader_lod" })
+		// the detail level's terrain tier and water detail, unless the caller names one
+		for (const char *key : { "use_terrain_normal_map", "terrain_lod", "shader_lod", "water_lod" })
 		{
 			if (!terrainOptions.has(key))
 			{
@@ -7001,7 +7001,7 @@ int64_t GameWorld::get_texture_reduction()
 }
 
 void GameWorld::set_detail_tiers(bool use_terrain_normal_map, int64_t terrain_lod, int64_t shader_lod, bool shader_material_replacement, bool show_props,
-	int64_t model_lod, int64_t animation_detail)
+	int64_t model_lod, int64_t animation_detail, int64_t water_lod)
 {
 	s_detailTiers.lod.useTerrainNormalMap = use_terrain_normal_map;
 	s_detailTiers.lod.terrainLOD = (int)terrain_lod;
@@ -7010,6 +7010,7 @@ void GameWorld::set_detail_tiers(bool use_terrain_normal_map, int64_t terrain_lo
 	s_detailTiers.showProps = show_props;
 	s_detailTiers.modelLOD = (int)model_lod;
 	s_detailTiers.animationDetail = (int)animation_detail;
+	s_detailTiers.waterLOD = (int)water_lod;
 }
 
 Dictionary GameWorld::detailTiersDictionary(const DetailTiers &tiers)
@@ -7022,6 +7023,7 @@ Dictionary GameWorld::detailTiersDictionary(const DetailTiers &tiers)
 	d["show_props"] = tiers.showProps;
 	d["model_lod"] = tiers.modelLOD;
 	d["animation_detail"] = tiers.animationDetail;
+	d["water_lod"] = tiers.waterLOD;
 	return d;
 }
 

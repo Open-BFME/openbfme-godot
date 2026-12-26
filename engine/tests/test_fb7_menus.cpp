@@ -1118,7 +1118,7 @@ TEST_CASE("opts2 options retail: without a display mode change the Resolution li
 // lane OPTS-2 (S-3402, coordinator review): the advanced page greys the rows of the options the device does not draw (the text field showing
 // "$AdvancedOption<i>" finds the row); EffectsLOD, TextureQualityLOD and DecalLOD stay usable; the movie / EAX / audio quality controls are disabled
 // Lane OPTS-4: the Movie slider is live (the MOVIE submix slider, S-4510) and no longer disabled
-TEST_CASE("opts2 options retail: the advanced rows the device cannot show are greyed; EAX3 and High Audio Quality are disabled")
+TEST_CASE("opts2 options retail: every advanced row is usable; EAX3 and High Audio Quality are disabled")
 {
 	OPENBFME_REQUIRE_RETAIL(mount);
 	ShellFx fx(mount, "StaticGameLOD = High\n");
@@ -1136,9 +1136,8 @@ TEST_CASE("opts2 options retail: the advanced rows the device cannot show are gr
 	std::string error;
 	REQUIRE_MESSAGE(fx.wm->invokeAS(options->level(), "ShowAdvancedSettings", {}, nullptr, &error), error);
 	fx.tick(150);
-	const std::set<int> want = { 5 }; // ShadowLOD controls the Godot shadow-map substitute; ModelLOD, AnimationLOD, TerrainLOD and ShaderLOD GameWorld.set_detail_tiers
-	CHECK(options->greyedRows() == want);
-	// a greyed row takes no click: its buttons are disabled; an EffectsLOD button still is enabled
+	CHECK(options->greyedRows().empty()); // ShadowLOD controls the Godot shadow-map substitute; the model, animation, terrain, water and shader rows GameWorld.set_detail_tiers
+	// no row is greyed, so none of their buttons is disabled
 	int disabled = 0;
 	std::vector<AptCharacterInst *> stack{ fx.wm->apt().level(options->level()) };
 	while (!stack.empty())
@@ -1160,7 +1159,7 @@ TEST_CASE("opts2 options retail: the advanced rows the device cannot show are gr
 			}
 		}
 	}
-	CHECK(disabled == 3 * (int)want.size()); // each greyed row's three buttons
+	CHECK(disabled == 0);
 }
 
 // ---- lane OPTS-3: the OpenBFME page of Options.apt (not retail: GUI/AptScreens/OpenBFMEOptionsPage.h) ----------------------------------------------------

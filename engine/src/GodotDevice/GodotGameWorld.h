@@ -95,6 +95,7 @@ struct DetailTiers
 	bool showProps = true;
 	int modelLOD = 3;
 	int animationDetail = 4;
+	int waterLOD = 3;
 };
 
 class GameWorld : public Node3D
@@ -595,7 +596,7 @@ public:
 	// the models' M / L files, the draw modules and the trees of the lowest detail; `animation_detail` (manager + 0x1788)
 	// the hordes' LodOptions row and random start frames. Presentation only: the objects of the map stay the same.
 	static void set_detail_tiers(bool use_terrain_normal_map, int64_t terrain_lod, int64_t shader_lod, bool shader_material_replacement, bool show_props,
-		int64_t model_lod, int64_t animation_detail);
+		int64_t model_lod, int64_t animation_detail, int64_t water_lod);
 	// what set_detail_tiers set, under its argument names; the loaded game's own are in its report ("detail_tiers")
 	static Dictionary get_detail_tiers();
 	// lane BLOBSHADOW-1: the static detail level's UseShadowDecals / UseShadowVolumes (GlobalData + 0x61 / + 0x60; ShadowLOD Low and Medium draw the
