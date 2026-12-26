@@ -25,6 +25,19 @@ int terrainRenderingMode(const Lod &lod, std::string *error)
 	return lod.useTerrainNormalMap ? 2 : std::min(lod.terrainLOD, 1);
 }
 
+TechniqueInputs techniqueInputs(int terrainMode)
+{
+	TechniqueInputs in;
+	in.normalMap = terrainMode >= 2;
+	in.cloudAndMacro = terrainMode >= 1;
+	return in;
+}
+
+const char *techniqueName(int terrainMode)
+{
+	return terrainMode >= 2 ? "Default" : (terrainMode == 1 ? "Default_M" : "Default_L");
+}
+
 void rawScale(const GlobalLightingData &lighting, float out[3])
 {
 	for (int c = 0; c < 3; ++c)
@@ -68,10 +81,12 @@ std::vector<std::string> stopLines()
 		"(FlatHeightMap vtable slot 147 = the terrain.fx technique level) are target facts; applied here to the per-pixel sun, the terrain vertex "
 		"lights and the roads (rendering mode 0 only), and to the object light sets (shader LOD below 2). Not applied because not drawn: the "
 		"scorch marks (always scaled in retail), the tank tracks, the per-instance prop / tree vertex light (RW 0x4E44FB, its role is inferred), "
-		"the per-object light of renderOneObject and the tree light environment of Flush (RW 0x46F89E, 0x46FB58, 0x471429). The map renderers draw "
-		"the High tier (normal-mapped terrain, shader LOD 2 or above), where the scale is 1: only the viewer options use_terrain_normal_map / "
-		"terrain_lod / shader_lod of MapTerrainBuilder (terrain, roads) and MapObjectBuilder (object lights) select a lower tier, GameWorld lights "
-		"its objects at the High tier, and MapTerrainBuilder reports the object factor as object_light_scale_retail without applying it",
+		"the per-object light of renderOneObject and the tree light environment of Flush (RW 0x46F89E, 0x46FB58, 0x471429). A game takes the tier of "
+		"the static detail level (GameWorld.set_detail_tiers: TerrainLOD and ShaderLOD of the Options menu, from the next game loaded); the viewers' "
+		"map builders draw the High tier, where the scale is 1, unless their options use_terrain_normal_map / terrain_lod / shader_lod name another, "
+		"and MapTerrainBuilder reports the object factor as object_light_scale_retail without applying it. That the roads take the terrain's "
+		"technique level is inferred (terrain.fxo has their element in all three techniques; the road pass's selection was not read), and the "
+		"shroud and the hardware fog are drawn at every level (Default_L samples no shroud; how retail darkens it there was not read)",
 	};
 }
 

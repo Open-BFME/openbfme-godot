@@ -150,9 +150,10 @@ public:
 	int init(const OptionPreferences &prefs, std::string *stop = nullptr);
 	// lane OPTS-2 (stop S-3402): what the device does not draw of the level yet, one "[S-3402] ..." line
 	static std::string unappliedEffects();
-	// lane OPTS-2 (S-3402): whether the device draws anything of advanced option `index` (RW 0xDA2228's order): EffectsLOD (the particle cap and
-	// priorities), TextureQualityLOD (the texture reduction, from the next load) and DecalLOD (the health bars Off forces) do; the other six do not yet,
-	// and the Options screen greys their rows
+	// lane OPTS-2 (S-3402): whether the device draws anything of advanced option `index` (RW 0xDA2228's order): ModelLOD (the model files, draw modules
+	// and trees, from the next game), AnimationLOD (the hordes' LodOptions row, from the next game), EffectsLOD (the particle cap and priorities), ShadowLOD (the object shadow maps), TerrainLOD (the terrain technique and the props, from the next game), TextureQualityLOD (the
+	// texture reduction, from the next load), ShaderLOD (the classic materials' replacement and the object light scale, from the next game) and
+	// DecalLOD (the health bars Off forces) do, each in part (docs/OPTIONS.md); WaterLOD does not yet, and the Options screen greys its row
 	static bool advancedOptionDrawn(int index);
 	// the level the port takes for the hardware detection it does not run (S-2481): the top preset (the picture the renderer drew before OPTS-2)
 	static constexpr int kDetectedLevel = 4;
@@ -162,6 +163,7 @@ private:
 	std::array<StaticGameLODInfo, kLevelCount> m_levels{};
 	std::array<bool, kLevelCount> m_defined{};
 	StaticLODState m_state;
+	bool m_bfme1 = false; // the records come from BFME1's GameLOD.ini (S-3402)
 	// + 0x17AA: the memory test of init (RAM / 256 MB >= PROFILE_ERROR_LIMIT); INFERENCE: passed (any machine that runs the port has the memory)
 	bool m_memPassed = true;
 };
