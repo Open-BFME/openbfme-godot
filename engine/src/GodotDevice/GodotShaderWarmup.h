@@ -28,6 +28,7 @@ struct ShaderWarmupModel // a model whose shaders the match can need (W3DInstanc
 	bool occluder = false;  ///< a building: units behind it show through (set_instance_occlusion); else the model can be such a unit
 	bool placement = false; ///< also drawn as the placement cursor's ghost (set_alpha_override)
 	bool selection = false; ///< a wall top or bridge: drawn with the selection decals (Set_Build_Selection_Decals)
+	bool floor = false;     ///< a W3DFloorDraw's ground plate (Set_Build_Floor)
 };
 
 class Node3D;

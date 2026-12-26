@@ -118,6 +118,13 @@ constexpr int W3D_OCCLUSION_STENCIL_DONE = 1;
 // the marks before the colours
 constexpr int W3D_OCCLUSION_PRIORITY_MARK = -128;
 constexpr int W3D_OCCLUSION_PRIORITY_COLOR = -127;
+// the floors (W3D_Apply_Floor_State): drawn with the terrain (RW 0x4E2F6C), so before every blended mesh (SortLevel 31 gets -124)
+constexpr int W3D_FLOOR_PRIORITY = -125;
+
+// A W3DFloorDraw's ground plate: W3DFloorBuffer (RW 0x4E53D3; BFME2 0x4E5AAD) keeps only the mesh's vertices and its texture and draws them with the
+// terrain effect (terrain.fxo technique Default, rendering mode 3, RW 0x4E5639, the same in BFME2 0x4E5D13), so the blend, depth and alpha test of the mesh's own shader have no say: SRCALPHA / INVSRCALPHA by the
+// texture's alpha, no depth writes, no alpha test, stage 0 clamped, fogged toward the fog colour. The light stays the objects' (stop S-4974)
+void W3D_Apply_Floor_State(W3DShaderKey &key);
 
 enum class W3DSamplerPolicy { Anisotropic, Metal16 };
 
