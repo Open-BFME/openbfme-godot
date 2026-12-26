@@ -189,6 +189,7 @@ public:
 	// lane UI-4: the selection markers of this frame (SelectionDecals.h); the device gives GameData's settings and draws them
 	void setSelectionDecalSettings(const SelectionDecalSettings &s) { m_decalSettings = s; }
 	const std::vector<SelectionDecal> &selectionDecals() const { return m_selectionDecals; }
+	const std::vector<SelectionDecal> &tornadoDecals() const { return m_tornadoDecals; } ///< W3DTornadoDraw.h
 	unsigned long long selectionDecalsVersion() const { return m_decalVersion; } ///< lane SELPERF-1: changes whenever the list or a decal in it changes
 	const SelectionDecalSettings &selectionDecalSettings() const { return m_decalSettings; }
 	// lane UI-4: the Palantir's hero bar (InGameHeroSelect.h)
@@ -330,6 +331,7 @@ private:
 	std::set<std::string> m_heroCommands;          // lane UI-4: the hero bar command prefixes registered
 	SelectionDecalSettings m_decalSettings;        // lane UI-4
 	std::vector<SelectionDecal> m_selectionDecals; // lane UI-4
+	std::vector<SelectionDecal> m_tornadoDecals;
 	UpdateParts m_updateParts;                     // lane SELPERF-1
 	// lane SELPERF-1: what m_selectionDecals was built for (rebuilt when any changes, else refreshed)
 	unsigned m_decalLogicFrame = ~0u;

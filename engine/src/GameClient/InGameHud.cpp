@@ -783,6 +783,12 @@ void InGameHud::update(double seconds)
 		markRaisedSelectionDecals();
 		++m_decalVersion;
 	}
+	{
+		const int observed = m_config.game.observedPlayer();
+		const Player *viewPlayer = observed >= 0 ? m_config.game.players().getNthPlayer(observed) : m_config.game.players().getLocalPlayer();
+		BuildTornadoDecals(m_config.game.drawables(), m_config.game.logic(), viewPlayer, m_clientFrames, m_decalSettings.drawIconUI, m_tornadoDecals);
+		MarkRaisedSelectionDecals(m_tornadoDecals, m_config.game.logic());
+	}
 	m_decalClientFrame = m_clientFrames;
 	part(m_updateParts.decals);
 	updateRadarEvents();

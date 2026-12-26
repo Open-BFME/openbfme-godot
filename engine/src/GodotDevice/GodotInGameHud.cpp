@@ -1630,6 +1630,9 @@ void HudDevice::drawSelectionDecals()
 		const std::vector<SelectionDecal> &live = world->decal_shadows();
 		selExtras.insert(selExtras.end(), live.begin(), live.end());
 	}
+	// the rings under tornadoes (W3DTornadoDraw.h): list + 8 too; INFERENCE: always under the claims and the selection's, whatever was made last
+	const size_t liveEnd = selExtras.size();
+	selExtras.insert(selExtras.end(), hud->tornadoDecals().begin(), hud->tornadoDecals().end());
 	const size_t shadows = selExtras.size();
 	const TerrainResourceDecalCounts appended = resources.appendDecals(resourceUi.claimDecal, resourceUi.placeDecal, selExtras);
 	// what the other decals are (the grid is built again when it changes: the ghost moves, a claim comes or goes, the mask changes)
@@ -1708,6 +1711,10 @@ void HudDevice::drawSelectionDecals()
 		for (size_t i = 0; extras && i < selList.size(); ++i)
 		{
 			const bool in = built && i < selGrid.drawn.size() && selGrid.drawn[i] != 0;
+			if (i >= liveEnd && i < shadows)
+			{
+				continue; // a tornado's ring
+			}
 			if (i < shadows)
 			{
 				(i < ghostShadows ? shadowCount : liveShadowCount) += in ? 1u : 0u;
