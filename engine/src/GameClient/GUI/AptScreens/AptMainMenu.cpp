@@ -713,6 +713,7 @@ void AptMainMenu::showWarOfTheRing()
 	if (!shell().findScreenByFilename("Skirmish.apt"))
 	{
 		shell().push("Skirmish.apt", false);
+		windows().setBackground(1); // the same opener as Skirmish (RW 0x9282E3): the front-end background (RW 0x928324 .. 0x928326)
 	}
 }
 
