@@ -820,6 +820,26 @@ int factionIndex(const IniSkirmishSetupSource &src, const std::string &templateN
 }
 } // namespace
 
+TEST_CASE("retail restart: the loading preview restores the match's numbered map spots")
+{
+	OPENBFME_REQUIRE_RETAIL(mount);
+	LobbyFx fx(mount);
+	fx.text.set("NUMBER:1", "1");
+	fx.text.set("NUMBER:2", "2");
+	fx.tick(60);
+	REQUIRE(fx.screen->setup());
+	SkirmishGameInfo match = fx.screen->setup()->info();
+	match.slots[0].startPos = 1;
+	match.slots[1].startPos = 0;
+	std::string error;
+	REQUIRE_MESSAGE(fx.screen->restoreRestartPreview(match, error), error);
+	const auto &spots = fx.screen->mapStartSpotWindows();
+	REQUIRE(spots.size() == 8);
+	CHECK(spots[0]->winGetText() == u"2");
+	CHECK(spots[1]->winGetText() == u"1");
+	CHECK(fx.wm->renderPicture("AptMapPreview::Picture") != nullptr);
+}
+
 TEST_CASE("retail lobby: the gadgets are populated from the INI factions, colours and the map cache")
 {
 	OPENBFME_REQUIRE_RETAIL(mount);

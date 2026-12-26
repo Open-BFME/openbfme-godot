@@ -2,6 +2,7 @@
 // ThingFactory and the object field adapters. See ThingFactory.h for the RotWK addresses.
 
 #include "Common/Thing/ThingFactory.h"
+#include "Common/IniLoadProgress.h"
 
 #include "GameLogic/ThingCombatSets.h"
 
@@ -92,7 +93,20 @@ ThingFactory::ThingFactory(NameKeyGenerator &keys, ModuleFactory &modules, const
 	buildTables(bfme1);
 }
 
-ThingFactory::~ThingFactory() = default;
+ThingFactory::~ThingFactory()
+{
+	// Restart discards thousands of parsed templates before the first INI
+	// can load. Give the loading overlay a chance to repaint between batches.
+	if (IniLoadProgress::active())
+	{
+		unsigned count = 0;
+		for (auto &entry : m_arena)
+		{
+			entry.reset();
+			if (++count % 32 == 0) IniLoadProgress::update();
+		}
+	}
+}
 
 // lane EDAINMAPS-3: a process-wide counter, so two factories (or one destroyed and another made at its address) never share a generation
 void ThingFactory::bumpNameGeneration()

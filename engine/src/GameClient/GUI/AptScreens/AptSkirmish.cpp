@@ -671,8 +671,22 @@ std::string AptSkirmish::extensionHeroes() const
 	return out;
 }
 
+bool AptSkirmish::restoreRestartPreview(const SkirmishGameInfo &game, std::string &error)
+{
+	m_restartPreview = true;
+	if (!m_setup)
+	{
+		error = "restart preview has no skirmish setup";
+		return false;
+	}
+	if (!m_setup->restoreSaved(game, game.mapName, game.seed, &error)) return false;
+	updateMapPreview();
+	return true;
+}
+
 void AptSkirmish::keepGame()
 {
+	if (m_restartPreview) return;
 	// RW 0x821EBD (through RW 0x927FEF / 0x929440): the map ("Map", RW 0x821E55), the game (GameInfoToAsciiString(game, true), RW 0x821D55) and the hero
 	// indexes, under the current profile, then the write
 	if (m_lan || !m_setup || m_profiles->current().empty())

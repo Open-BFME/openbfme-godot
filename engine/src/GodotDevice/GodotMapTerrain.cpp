@@ -1,9 +1,11 @@
 // OpenBFME. GPL-3.0.
 // See GodotDevice/GodotMapTerrain.h.
 
+#include "GodotDevice/GodotLoadProfile.h"
 #include "Common/BfmeGame.h"
 #include "GodotDevice/GodotGammaComposite.h"
 #include "GodotDevice/GodotMapTerrain.h"
+#include "GodotDevice/GodotTiming.h"
 #include "GodotDevice/GodotShaderBudget.h"
 
 #include "Common/ArchiveFileSystem.h"
@@ -59,9 +61,11 @@
 #include <godot_cpp/variant/vector3.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <future>
 #include <set>
 
 namespace godot
@@ -506,6 +510,11 @@ Node3D *MapTerrainBuilder::build_test_patch(const Dictionary &spec)
 
 Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const String &map_name, const Dictionary &options)
 {
+	return build_match_map(fsRef, map_name, options, {});
+}
+
+Node3D *MapTerrainBuilder::build_match_map(const Ref<RetailFileSystem> &fsRef, const String &map_name, const Dictionary &options, const SceneryWork &scenery)
+{
 	m_report = Dictionary();
 	Array errors, assumptions, stops;
 	Dictionary timings;
@@ -572,6 +581,7 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 		}
 	}
 	timings["load_map"] = nowMs() - t0;
+	LoadProfile::completed(1, 19);
 	for (const std::string &id : map.stops)
 	{
 		stops.push_back(toGodot(id));
@@ -811,21 +821,88 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 	// ---- 2. the terrain: atlas, mesh, materials ----------------------------------------------------
 	if (wantTerrain)
 	{
-		double t1 = nowMs();
-		TerrainTypeIndex types;
-		if (!TerrainTypes::load(*arch, types, &error))
-		{
-			memdelete(root);
-			return fail(error);
-		}
+		HeightMapMeshOptions mo;
+		mo.uv.cliffUnit = cliffAtlas ? CLIFF_UV_ATLAS_2048 : CLIFF_UV_BFME2_HYPOTHESIS_256PX_WRAP;
+		mo.colorMode = vertexAll ? VERTEX_COLOR_ALL_GLOBAL_LIGHTS : VERTEX_COLOR_AMBIENT_PLUS_ACCENT_LIGHTS;
+		std::copy(lightScales.terrain, lightScales.terrain + 3, mo.lightScale); // RW 0x4690C1
+		std::vector<TerrainChunk> chunks;
+		TerrainMeshStats mstats;
 		TerrainAtlasImages images;
 		TerrainAtlasReport arep;
-		if (!TerrainAtlas::build(const_cast<WorldHeightMap &>(hm), *arch, types, images, arep, &error))
+		TerrainComposite::Stats cstats;
+		std::vector<TerrainComposite::Chunk> composite;
+		TerrainComposite::Records records;
+		std::atomic<int> step{ 1 };
+		double atlasMs = 0, meshMs = 0, compositeMs = 0, started = 0, finished = 0;
+		// The terrain builder owns this parsed map. The atlas writes its tile locations,
+		// then the mesh reads them. Only the serial path may invoke a progress callback here.
+		auto prepare = [&]() {
+			started = timing::nowMs();
+			TerrainTypeIndex types;
+			if (!TerrainTypes::load(*arch, types, &error) ||
+				!TerrainAtlas::build(map.heightMap, *arch, types, images, arep, &error))
+			{
+				return false;
+			}
+			const double meshStart = timing::nowMs();
+			atlasMs = meshStart - started;
+			step.store(3, std::memory_order_relaxed);
+			if (!scenery) LoadProfile::completed(3, 19);
+			if (!HeightMapMesh::build(hm, lighting, mo, chunks, mstats, &error))
+			{
+				return false;
+			}
+			const double compositeStart = timing::nowMs();
+			meshMs = compositeStart - meshStart;
+			step.store(6, std::memory_order_relaxed);
+			if (!scenery) LoadProfile::completed(6, 19);
+			if (!TerrainComposite::build(chunks, composite, records, cstats, &error))
+			{
+				return false;
+			}
+			finished = timing::nowMs();
+			compositeMs = finished - compositeStart;
+			step.store(8, std::memory_order_relaxed);
+			return true;
+		};
+		Ref<Shader> terrainShader;
+		auto requestShader = [&]() {
+			const double start = nowMs();
+			terrainShader = loadShader("res://shaders/terrain.gdshader", errors);
+			timings["terrain_shader"] = nowMs() - start;
+		};
+		bool prepared;
+		if (scenery)
+		{
+			// One bounded task. Deferred execution also works under thread pressure.
+			auto task = std::async(std::launch::async | std::launch::deferred, prepare);
+			// Submit the shader early so the render thread can work on it before
+			// the material needs its uniforms. All Godot calls stay on the owner.
+			requestShader();
+			const double ownerStart = timing::nowMs();
+			scenery(step);
+			const double joinStart = timing::nowMs();
+			while (task.wait_for(std::chrono::milliseconds(32)) == std::future_status::timeout)
+			{
+				LoadProfile::completed(step.load(std::memory_order_relaxed), 19);
+			}
+			prepared = task.get();
+			timings["terrain_wait_ms"] = timing::elapsedMs(joinStart);
+			timings["scenery_overlap_ms"] = std::max(0.0, std::min(joinStart, finished) - std::max(started, ownerStart));
+		}
+		else
+		{
+			prepared = prepare();
+		}
+		if (!prepared)
 		{
 			memdelete(root);
 			return fail(error);
 		}
-		timings["atlas"] = nowMs() - t1;
+		timings["atlas"] = atlasMs;
+		timings["mesh_arrays"] = meshMs;
+		timings["composite"] = compositeMs;
+		LoadProfile::completed(8, 19);
 		auto strArray = [](const std::vector<std::string> &v) {
 			Array a;
 			for (const std::string &s : v)
@@ -881,19 +958,6 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 			errors.push_back(toGodot("terrain texture undersized: " + s));
 		}
 
-		double t2 = nowMs();
-		HeightMapMeshOptions mo;
-		mo.uv.cliffUnit = cliffAtlas ? CLIFF_UV_ATLAS_2048 : CLIFF_UV_BFME2_HYPOTHESIS_256PX_WRAP;
-		mo.colorMode = vertexAll ? VERTEX_COLOR_ALL_GLOBAL_LIGHTS : VERTEX_COLOR_AMBIENT_PLUS_ACCENT_LIGHTS;
-		std::copy(lightScales.terrain, lightScales.terrain + 3, mo.lightScale); // RW 0x4690C1
-		std::vector<TerrainChunk> chunks;
-		TerrainMeshStats mstats;
-		if (!HeightMapMesh::build(hm, lighting, mo, chunks, mstats, &error))
-		{
-			memdelete(root);
-			return fail(error);
-		}
-		timings["mesh_arrays"] = nowMs() - t2;
 		for (const std::string &a : mstats.assumptions)
 		{
 			assumptions.push_back(toGodot(a));
@@ -911,17 +975,13 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 		};
 		Ref<ImageTexture> baseTex = makeTexture(images.base, images.width, images.height);
 		Ref<ImageTexture> normalTex = makeTexture(images.normal, images.width, images.height);
-		// the layers are composited per pixel in one opaque pass (TerrainComposite.h): a single shader, a single material
-		TerrainComposite::Stats cstats;
-		std::vector<TerrainComposite::Chunk> composite;
-		TerrainComposite::Records records;
-		if (!TerrainComposite::build(chunks, composite, records, cstats, &error))
-		{
-			memdelete(root);
-			return fail(error);
-		}
+		timings["atlas_textures"] = nowMs() - t3;
+		LoadProfile::completed(10, 19);
+		const double recordsStart = nowMs();
 		Ref<ImageTexture> recordsTex = makeRecordsTexture(records);
-		Ref<Shader> terrainShader = loadShader("res://shaders/terrain.gdshader", errors);
+		timings["record_texture"] = nowMs() - recordsStart;
+		if (!scenery) requestShader();
+		const double materialStart = nowMs();
 		if (terrainShader.is_null())
 		{
 			memdelete(root);
@@ -947,6 +1007,8 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 		Ref<ShaderMaterial> terrainMat = makeMat(terrainShader, TERRAIN_RENDER_PRIORITY);
 		terrainMat->set_shader_parameter("records", recordsTex);
 
+		timings["terrain_material"] = nowMs() - materialStart;
+		const double chunksStart = nowMs();
 		Node3D *terrainRoot = memnew(Node3D);
 		terrainRoot->set_name("Terrain");
 		root->add_child(terrainRoot);
@@ -966,8 +1028,11 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 			// are drawn on the terrain, not on the units: W3DProjectedShadowManager)
 			mi->set_layer_mask(1u | (1u << 19));
 			terrainRoot->add_child(mi);
+			LoadProfile::completed(11 * chunks.size() + 6 * (ci + 1), 19 * chunks.size());
 		}
+		timings["chunk_nodes"] = nowMs() - chunksStart;
 		timings["godot_nodes"] = nowMs() - t3;
+		LoadProfile::completed(17, 19);
 
 		Dictionary ms;
 		ms["cells"] = (int64_t)mstats.cells;

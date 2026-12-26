@@ -1,5 +1,6 @@
 // OpenBFME. GPL-3.0. See GodotFXPlayer.h.
 
+#include "GodotDevice/GodotLoadProfile.h"
 #include "GodotDevice/GodotGammaComposite.h"
 #include "GodotDevice/GodotFXPlayer.h"
 #include "GodotDevice/GodotShaderWarmup.h"
@@ -849,6 +850,7 @@ int64_t FXPlayer::preload_textures(double budget_ms)
 		Preloaded p;
 		p.texture = decodeTexture(name, p.missing);
 		m_preloaded.emplace(name, std::move(p));
+		LoadProfile::completed(m_preloadNext, m_preloadQueue.size());
 	}
 	return (int64_t)(m_preloadQueue.size() - m_preloadNext);
 }

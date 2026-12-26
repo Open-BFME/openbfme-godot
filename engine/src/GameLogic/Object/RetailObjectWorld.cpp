@@ -34,6 +34,9 @@
 #include "Common/BfmeGame.h"
 #include "Common/GameEdition.h"
 
+#include "Common/IniLoadProgress.h"
+
+#include <algorithm>
 #include <chrono>
 #include <atomic>
 #include <thread>
@@ -318,6 +321,7 @@ struct RetailObjectWorld::PendingReset
 {
 	std::unique_ptr<State> stores;
 	std::atomic<bool> stopping{ false };
+	std::atomic<int> progress{ 0 };
 	// The world's place among the loaded ones (GlobalOwnerChain.h). It has no stores to register until the reset is done, so the next world stands in for it;
 	// then it is registered at this place again. OpenBFME's own (S-3808): RotWK has one set of these stores and does not load it again after a game
 	// (GameLogic::reset drops TheGlobalData's overrides alone, RW 0x62D3F7)
@@ -402,6 +406,12 @@ RetailObjectWorld::~RetailObjectWorld()
 	unregisterContext();
 }
 
+int RetailObjectWorld::resetProgress() const
+{
+	// Only the owner inspects m_reset. finishReset still joins before reading stores.
+	return m_reset ? m_reset->progress.load() : 100;
+}
+
 void RetailObjectWorld::startReset()
 {
 	const std::uint64_t before = contextPlace();
@@ -414,10 +424,24 @@ void RetailObjectWorld::startReset()
 		m_reset->worker = std::thread([job = m_reset.get(), fs = &m_fs]() {
 			// Keep the one-state memory bound. The new world's parsing context
 			// is thread-local and its stores are never exposed mid-load.
+			struct Completion
+			{
+				PendingReset *job;
+				~Completion() { job->progress = 100; }
+			} completion{ job };
+			const std::size_t expected = job->stores->m_baseFiles;
 			job->stores.reset();
 			if (job->stopping) return;
 			try
 			{
+				// Destruction has finished. Leave the last part for the stores'
+				// post-load work. Only publish a number, never touch the shell.
+				job->progress = 10;
+				const auto first = IniLoadProgress::completedFiles();
+				IniLoadProgress files([&]() {
+					const auto done = IniLoadProgress::completedFiles() - first;
+					if (expected) job->progress = 10 + int(85 * std::min(done, expected) / expected);
+				});
 				RetailObjectWorld fresh(*fs);
 				if (!fresh.load(&job->error)) return;
 				fresh.unregisterContext();
@@ -539,6 +563,7 @@ void RetailObjectWorld::endGame()
 
 bool RetailObjectWorld::loadState(std::string *error)
 {
+	const auto filesBefore = IniLoadProgress::completedFiles();
 	m_s->m_commands.setThingFactory(m_s->m_things.get());
 	registerContext(); // selected for the whole load; kept when it succeeds, rolled back when it fails (an error return or an exception)
 	bool ok = false;
@@ -690,6 +715,7 @@ bool RetailObjectWorld::loadState(std::string *error)
 	m_s->m_upgrades.resolveTemplates(*m_s->m_things);
 	m_s->m_upgradeTypes.assign(m_s->m_upgrades);
 	refreshSetup(); // lane MAPRESET-1: game setup's copies
+	m_s->m_baseFiles = IniLoadProgress::completedFiles() - filesBefore;
 	m_s->m_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 	ok = true;
 	return true;
