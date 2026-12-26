@@ -17,14 +17,22 @@
 // - BuffInstance::TurnOff (decomp GlowMaterial.cpp): immediate releases the TBuff; else an active sub type 1 instance puts its TBuff into state 2
 //   (fade out) and goes inactive;
 // - TBuff (constructor RW 0x4D12FA): state 0 (fade in), opacity 0, visible = the drawable's + 0x441, position = the drawable's interpolated
-//   position (RW 0x676711), scale = the drawable's instance scale (+ 0x200); W3DBuffBuffer::addBuff refuses a 1001st TBuff of a type;
-// - TBuff::UpdateFade (RW 0x4D1417, decomp TBuff.cpp), once per drawn frame after the TBuff is filled: state 0 adds 1/12 (0.083333336) up to
+//   position (RW 0x676711), scale = the drawable's instance scale (+ 0x200); W3DBuffBuffer::addBuff refuses a 1001st TBuff of a model (RW 0x4D33F5);
+// - TBuff::UpdateFade (RW 0x4D1417, decomp TBuff.cpp), once per fill, that is once per mesh of the model in a drawn frame: state 0 adds 1/12 (0.083333336) up to
 //   1 (then state 1), state 2 subtracts 1/12 down to 0 (then state 3); the fill (RW 0x4D1ACD, decomp W3DBuffBuffer.cpp) draws the buff model's
 //   meshes at the TBuff's position + the mesh's translation, the vertices times the scale, the colour emissive * vertex colour * opacity.
-// INFERENCE (stop S-4642): the expiry test (an active instance turned off when the logic frame reaches its expiry) and the TBuff's position following
-//   the drawable every frame are taken from the fields the code keeps (+ 0x14, the drawable pointer), the updater was not read; a TBuff in state 3 is
-//   released then; the model is drawn through the live object instancer (its own materials, the opacity as the instance fade) instead of the
-//   W3DBuffBuffer's additive pass; the camera-facing ALIGNED meshes are not turned to the target.
+// - the refresh: BuffManager::Update (RW 0x7644EC, every client frame from RW 0x64594B) copies the drawable's position into each TBuff (RW 0x764374) and,
+//   on the first client frame of a logic frame only, refreshes every instance (RW 0x764442) and then the suppression (RW 0x7643F9). An instance turns off
+//   when logic frame > its expiry frame (RW 0x76445B: cmp, jbe keeps it), and a TBuff in state 3 is released;
+// - the suppression (RW 0x7643F9, also after each successful TurnOnBuff, RW 0x7644E2; not after a turn-off): the masks of table RW 0xDA5280 (a bit per type)
+//   of the instances that hold a TBuff, are active and were not suppressed by the refresh before (RW 0x76431D) are joined, and each TBuff's + 0x45 is set
+//   from its type's bit. A set + 0x45 skips the TBuff's vertices (RW 0x4D1CEC); its fade goes on (RW 0x4D2086). Only two masks are not 0: LeaderShip (2)
+//   hides Buff (6), Debuff (7) hides LeaderShip and Buff;
+// - Object + 0x458 bit 0 going up (RW 0x68D950: effectively dead) turns types 1 .. 8 off, not immediate (RW 0x68DA09 .. 0x68DA16);
+// - the draw (RW 0x4D20C6) fills once per mesh of the buff model (RW 0x4D2F10, the loop closes at 0x4D2F9B), and each fill ends with the TBuff's
+//   UpdateFade (RW 0x4D2088): a model of three meshes (EXCripple, EXDominate) fades three steps a drawn frame.
+// Stop S-4642: the model is drawn through the live object instancer (its own materials, the opacity as the instance fade) instead of the W3DBuffBuffer's
+//   additive pass; all meshes of a model show the opacity of the drawn frame's last step; a paused game keeps the glow (RW 0x4D20F6 draws none).
 
 #pragma once
 
@@ -42,7 +50,7 @@ public:
 	enum
 	{
 		MAX_TYPES = 9,          ///< BuffManager's instances (types 1 .. 8 are used)
-		MAX_PER_TEMPLATE = 1000 ///< W3DBuffBuffer::addBuff: a type's set holds below 1000
+		MAX_PER_MODEL = 1000    ///< W3DBuffBuffer::addBuff: a model's set takes a new TBuff below 1000
 	};
 	enum FadeState
 	{
@@ -61,16 +69,23 @@ public:
 		unsigned expireFrame = 0;  ///< BuffInstance + 0x14: the logic frame it is turned off at
 		int state = FADE_IN;       ///< TBuff + 0x08
 		float opacity = 0.0f;      ///< TBuff + 0x0C
+		bool suppressed = false;   ///< TBuff + 0x45: hidden by a buff of another type
+		unsigned meshCount = 1;    ///< the model's meshes: UpdateFade steps a drawn frame
 		std::uint64_t serial = 0;  ///< a new TBuff gets a new serial (the device's instance follows it)
+		float shownOpacity() const { return suppressed ? 0.0f : opacity; }
 	};
 
-	// Drawable::TurnOnBuff / MakeNormalBuff. False when nothing was made (type outside 1 .. 8, no template / model, the template's 1000 TBuffs)
-	bool turnOn(ObjectID object, int type, const std::string &thing, const std::string &model, unsigned lifeFrames, unsigned logicFrame);
+	// Drawable::TurnOnBuff / MakeNormalBuff. False when nothing was made (type outside 1 .. 8, no template / model, the model's 1000 TBuffs)
+	// `meshCount`: the meshes of the model
+	bool turnOn(ObjectID object, int type, const std::string &thing, const std::string &model, unsigned lifeFrames, unsigned logicFrame, unsigned meshCount = 1);
 	// BuffManager::TurnOffBuff
 	void turnOff(ObjectID object, int type, bool immediate);
 	// the object is gone: its buffs go at once (its drawable and BuffManager are deleted)
 	void removeObject(ObjectID object);
-	// once per drawn (client) frame: the expiry (S-4642), then UpdateFade of every TBuff; the TBuffs that reached state 3 are released
+	// Object::setEffectivelyDead(true) (RW 0x68D950): the object's buffs fade out. Retail does it once, at the change; the client calls this at every step for a
+	// dead object, so a buff put on a corpse goes too (the queued effects do not tell which came first in a logic frame, the buff or the death)
+	void ownerDead(ObjectID object);
+	// once per drawn (client) frame: on the first one of a logic frame the refresh (expiry, release, suppression), then UpdateFade of every TBuff
 	void update(unsigned logicFrame);
 	// `seconds` of render time: update() once per 1/30 s (RotWK draws at 30 frames a second, S-456), at most 8 at once (a stall is not caught up)
 	void advance(double seconds, unsigned logicFrame);
@@ -82,8 +97,12 @@ public:
 
 private:
 	std::map<std::pair<ObjectID, int>, Buff> m_buffs; ///< by (object, type): BuffManager's instance array
-	std::map<std::string, size_t> m_perTemplate;     ///< the TBuffs of each template (W3DBuffBuffer's per-type set)
+	std::map<std::string, size_t> m_perModel;         ///< the TBuffs of each model, lower case (W3DBuffBuffer's sets)
 	std::uint64_t m_serial = 0;
 	double m_clock = 0.0; ///< render time not yet stepped
+	bool m_refreshed = false;    ///< a refresh ran (m_refreshFrame is valid)
+	unsigned m_refreshFrame = 0; ///< the logic frame of the last refresh
+	void refresh(unsigned logicFrame);
+	void refreshSuppression(ObjectID object);
 	void release(std::map<std::pair<ObjectID, int>, Buff>::iterator it);
 };
