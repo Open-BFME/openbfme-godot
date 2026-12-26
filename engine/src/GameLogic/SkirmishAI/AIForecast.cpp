@@ -231,10 +231,8 @@ AIForecast::Result AIForecast::fight(const Question &q) const
 		return r;
 	}
 	AICombatModel::Engagement field = AICombatModel::prepare(m_logic, std::move(own), std::move(foes), x0, y0);
-	field.crowds = m_plan.crowd > 0;
 	AICombatModel::Aftermath after;
-	const int horizon = m_plan.crowd > 0 ? 2 * kHorizon : kHorizon;
-	AICombatModel::estimate(field, q.seconds > 0 ? std::clamp(q.seconds * kFramesPerSecond / AICombatModel::kStepFrames, 1, horizon) : horizon, &after);
+	AICombatModel::estimate(field, q.seconds > 0 ? std::clamp(q.seconds * kFramesPerSecond / AICombatModel::kStepFrames, 1, kHorizon) : kHorizon, &after);
 	for (size_t i = 0; i < squads; ++i)
 	{
 		ownAfter += left(field.own[i], after.ownHp[i]);

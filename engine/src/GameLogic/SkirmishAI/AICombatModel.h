@@ -90,7 +90,6 @@ public:
 		std::vector<Squad> enemy;
 		int retreatX = 0;
 		int retreatY = 0;
-		bool crowds = false; ///< only so many reach a building at a time (Squad::room)
 		// Pairwise full-strength weapon damage per 5-frame step (whole HP, excluding trample)
 		// Indexed as [i * enemy.size() + j] and [j * own.size() + i]
 		std::vector<long long> dpsOwnToEnemy;

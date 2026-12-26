@@ -27,7 +27,6 @@ import time
 from run_eval import ENGINE, FRAMES_PER_MINUTE, Worker, parse_pool, run_jobs, split_maps
 
 RANGES = {
-    "firstFarms": (0, 3),
     "buildAhead": (60, 200),
     "buildFuture": (1000, 6000),
     "buildRisk": (0, 40000),
@@ -35,7 +34,6 @@ RANGES = {
     "parity": (0, 3000),
     "farmFear": (0, 3000),
     "mostFarms": (8, 40),
-    "lineShare": (0, 1200),
     "workers": (2, 6),
     "guardFrom": (0, 1500),
     "armyShare": (200, 850),
@@ -47,8 +45,6 @@ RANGES = {
     "heroReserve": (0, 400),
     "heroNext": (300, 1300),
     "heroFade": (0, 800),
-    "heroWait": (0, 30),
-    "fullFrom": (0, 250),
 }
 INCOME, IDLE = 95.0, 5.0
 

@@ -54,7 +54,6 @@ constexpr int kNerve = 700;           // per mille of a danger: an enemy nearer 
 constexpr int kFarmPays = 2800;       // frames in which a rich farm far away is compared with a poor one nearby
 constexpr int kCommonGround = 900;    // per mille of a farm's ground that is free, before a place was looked for
 constexpr std::uint32_t kBurnedLately = 900; // frames
-constexpr std::uint32_t kFallenLately = 600; // frames
 constexpr int kFarmsAhead = 8;        // that AIBuildOrder may think of
 constexpr int kOnTheWay = 6;          // seconds until a worker is where he builds
 constexpr int kUsualFarms = 4;        // everybody has so many after two minutes
@@ -123,19 +122,15 @@ const TerrainResourceBehavior *farmOf(const Object &obj)
 const std::vector<AIPlan::Field> &AIPlan::fields()
 {
 	static const std::vector<Field> all = {
-		{ "firstFarms", &AIPlan::firstFarms },
 		{ "buildAhead", &AIPlan::buildAhead },
 		{ "buildFuture", &AIPlan::buildFuture },
 		{ "buildRisk", &AIPlan::buildRisk },
 		{ "buildFight", &AIPlan::buildFight },
 		{ "farmFear", &AIPlan::farmFear },
 		{ "mostFarms", &AIPlan::mostFarms },
-		{ "turnover", &AIPlan::turnover },
 		{ "shooters", &AIPlan::shooters },
 		{ "shootMore", &AIPlan::shootMore },
 		{ "callShooters", &AIPlan::callShooters },
-		{ "lineShare", &AIPlan::lineShare },
-		{ "towers", &AIPlan::towers },
 		{ "guardFrom", &AIPlan::guardFrom },
 		{ "armyShare", &AIPlan::armyShare },
 		{ "laterShare", &AIPlan::laterShare },
@@ -154,9 +149,6 @@ const std::vector<AIPlan::Field> &AIPlan::fields()
 		{ "heroWorth", &AIPlan::heroWorth },
 		{ "heroNext", &AIPlan::heroNext },
 		{ "heroFade", &AIPlan::heroFade },
-		{ "heroWait", &AIPlan::heroWait },
-		{ "overflow", &AIPlan::overflow },
-		{ "fullFrom", &AIPlan::fullFrom },
 		{ "coverBase", &AIPlan::coverBase },
 		{ "priorWorth", &AIPlan::priorWorth },
 		{ "structureShare", &AIPlan::structureShare },
@@ -189,8 +181,6 @@ const std::vector<AIPlan::Field> &AIPlan::fields()
 		{ "parity", &AIPlan::parity },
 		{ "raidShare", &AIPlan::raidShare },
 		{ "raiders", &AIPlan::raiders },
-		{ "raidParty", &AIPlan::raidParty },
-		{ "raidSum", &AIPlan::raidSum },
 		{ "raidDares", &AIPlan::raidDares },
 		{ "guardReach", &AIPlan::guardReach },
 		{ "guardLeft", &AIPlan::guardLeft },
@@ -203,27 +193,16 @@ const std::vector<AIPlan::Field> &AIPlan::fields()
 		{ "lairWorth", &AIPlan::lairWorth },
 		{ "lairGuards", &AIPlan::lairGuards },
 		{ "creepWorth", &AIPlan::creepWorth },
-		{ "crowd", &AIPlan::crowd },
-		{ "regret", &AIPlan::regret },
-		{ "steady", &AIPlan::steady },
 		{ "finish", &AIPlan::finish },
 		{ "razeFast", &AIPlan::razeFast },
 		{ "flagParty", &AIPlan::flagParty },
-		{ "grab", &AIPlan::grab },
 		{ "swap", &AIPlan::swap },
 		{ "mass", &AIPlan::mass },
 		{ "fightShare", &AIPlan::fightShare },
 		{ "razeHold", &AIPlan::razeHold },
 		{ "razeCrew", &AIPlan::razeCrew },
-		{ "fightHold", &AIPlan::fightHold },
-		{ "kept", &AIPlan::kept },
-		{ "tempo", &AIPlan::tempo },
-		{ "together", &AIPlan::together },
-		{ "marginal", &AIPlan::marginal },
 		{ "homeWorth", &AIPlan::homeWorth },
 		{ "columnWorth", &AIPlan::columnWorth },
-		{ "engineColumn", &AIPlan::engineColumn },
-		{ "workerWorth", &AIPlan::workerWorth },
 		{ "doubt", &AIPlan::doubt },
 		{ "revisit", &AIPlan::revisit },
 	};
@@ -250,7 +229,6 @@ void AIQuartermaster::think(const GameLogic &logic, const Player &self, const AI
 	AISpellbook book(logic, self, plan, act);
 	checkSites(s);
 	countBurned(s);
-	countFallen(s);
 	lookAround(s, known);
 	saveWorkers(s);
 	followTrips(s);
@@ -269,25 +247,6 @@ void AIQuartermaster::think(const GameLogic &logic, const Player &self, const AI
 	{
 		note(s, deed);
 	}
-}
-
-// soldiers fall in every fight, and others get their command points
-void AIQuartermaster::countFallen(const Scene &s)
-{
-	std::vector<Mustered> standing;
-	for (const AIHoldings::Unit &u : m_have.units)
-	{
-		standing.push_back(Mustered{ u.obj->getID(), m_catalog.items()[(size_t)u.item].commandPoints });
-	}
-	for (const Mustered &m : m_muster)
-	{
-		if (m.points > 0 && std::none_of(standing.begin(), standing.end(), [&](const Mustered &now) { return now.id == m.id; }))
-		{
-			m_fallen.push_back(Fallen{ s.now, m.points });
-		}
-	}
-	m_muster = std::move(standing);
-	m_fallen.erase(std::remove_if(m_fallen.begin(), m_fallen.end(), [&](const Fallen &f) { return s.now - f.frame > kFallenLately; }), m_fallen.end());
 }
 
 // who burns farms comes back for the next one
@@ -758,20 +717,14 @@ int AIQuartermaster::pointPrice(const Scene &s) const
 	return (int)std::clamp(each * plan.commandPointWorth / 1000, 0LL, 1000000LL);
 }
 
-int AIQuartermaster::factoryCapacity(bool all) const
+int AIQuartermaster::factoryCapacity() const
 {
 	int capacity = 0;
 	for (const AIHoldings::Building &b : m_have.buildings)
 	{
-		capacity += makesUnits(b.item) && (all || isUsed(b)) ? unitsPerMinuteCost(b.item) : 0;
+		capacity += makesUnits(b.item) ? unitsPerMinuteCost(b.item) : 0;
 	}
 	return capacity;
-}
-
-// so is one that rises, and one whose soldiers only wait for command points
-bool AIQuartermaster::isUsed(const AIHoldings::Building &b) const
-{
-	return plan.turnover == 0 || !b.finished || m_army.makes(b.obj->getID());
 }
 
 int AIQuartermaster::farmsOwned() const
@@ -797,12 +750,6 @@ AIBuildOrder::Books AIQuartermaster::books(const Scene &s, const Purchase &farm,
 	}
 	b.soldiers = (int)std::min(s.soldiers, 1000000LL);
 	b.room = roomOf(std::max(0, s.freePoints));
-	long long fallen = 0;
-	for (const Fallen &f : m_fallen)
-	{
-		fallen += f.points;
-	}
-	b.falls = roomOf((int)std::min(fallen * kMinute / (int)kFallenLately * plan.turnover / kPerMille, 1000000LL));
 	if (farm.kind != Purchase::Kind::None)
 	{
 		const int points = m_catalog.items()[(size_t)farm.item].commandPointBonus;
@@ -834,7 +781,7 @@ AIBuildOrder::Books AIQuartermaster::books(const Scene &s, const Purchase &farm,
 	};
 	for (const AIHoldings::Building &h : m_have.buildings)
 	{
-		if (makesUnits(h.item) && isUsed(h))
+		if (makesUnits(h.item))
 		{
 			line(h.item);
 		}
@@ -851,7 +798,7 @@ AIBuildOrder::Books AIQuartermaster::books(const Scene &s, const Purchase &farm,
 		const AICatalog::Item &item = m_catalog.items()[(size_t)h.item];
 		if (h.finished)
 		{
-			const ProductionUpdateInterface *queue = makesUnits(h.item) && isUsed(h) ? h.obj->getProductionUpdate() : nullptr;
+			const ProductionUpdateInterface *queue = makesUnits(h.item) ? h.obj->getProductionUpdate() : nullptr;
 			const ProductionEntry *now = queue ? queue->firstProduction() : nullptr;
 			if (queue)
 			{
@@ -965,10 +912,6 @@ bool AIQuartermaster::spend(Scene &s)
 	means.saved = (int)m_purses.holds(Later);
 	means.minute = means.income - means.saving;
 	means.spare = (int)m_purses.holds(Units);
-	// more than the production buildings can use
-	const int over = plan.overflow > 0 && !emergency ? (int)std::max(0LL, money - (long long)factoryCapacity(true) * plan.overflow / kPerMille - kSpare) : 0;
-	means.rich = over > 0;
-	means.saved = std::max(means.saved, over);
 	means.freePoints = s.freePoints;
 	means.pointsRising = s.pointsRising;
 	means.pointPrice = pointPrice(s);
@@ -985,7 +928,6 @@ bool AIQuartermaster::spend(Scene &s)
 		if (r == AIActuator::Result::Sent)
 		{
 			m_purses.pay(Units, c.cost);
-			m_muster.erase(std::remove_if(m_muster.begin(), m_muster.end(), [&](const Mustered &m) { return m.id == c.who; }), m_muster.end()); // he does not fall
 			return true;
 		}
 	}
@@ -1000,13 +942,7 @@ bool AIQuartermaster::spend(Scene &s)
 		&& std::none_of(m_trips.begin(), m_trips.end(), [&](const Trip &t) { return m_catalog.find(t.what) >= 0 && makesUnits(m_catalog.find(t.what)); }))
 	{
 		// the first soldiers take flags and burn farms, which the build order does not see: measured, not computed
-		next.step = farms < plan.firstFarms && farm.kind != Purchase::Kind::None ? AIBuildOrder::Step::Farm
-			: factory.kind != Purchase::Kind::None								 ? AIBuildOrder::Step::Factory
-																				 : next.step;
-	}
-	else if (next.step == AIBuildOrder::Step::Farm && farms >= kUsualFarms && factory.kind != Purchase::Kind::None && factoryCapacity() < (long long)s.income * plan.lineShare / kPerMille)
-	{
-		next.step = AIBuildOrder::Step::Factory;
+		next.step = factory.kind != Purchase::Kind::None ? AIBuildOrder::Step::Factory : next.step;
 	}
 	m_wish = next.step;
 	Purchase now = next.step == AIBuildOrder::Step::Farm ? farm
@@ -1014,42 +950,23 @@ bool AIQuartermaster::spend(Scene &s)
 		: next.step == AIBuildOrder::Step::Worker ? worker
 		: next.step == AIBuildOrder::Step::Army ? unit
 		: Purchase();
-	// soldiers are wanted, and every production building is busy or there is no room for more: what the next squads do not need buys one or the other
-	if (plan.kept > 0 && next.step == AIBuildOrder::Step::Army && unit.kind == Purchase::Kind::None)
-	{
-		const bool room = s.freePoints >= plan.fullFrom;
-		for (const Purchase *more : { room ? &factory : &farm, room ? &farm : &factory, &worker }) // the last when nobody is free to build
-		{
-			if (more->kind != Purchase::Kind::None && more->ready && money >= more->cost + plan.kept && (more != &worker || m_have.coming[(size_t)worker.item] == 0))
-			{
-				now = *more;
-				break;
-			}
-		}
-	}
 	// what is worth more than soldiers is saved for while there are soldiers enough and nothing else is needed first
 	// but more than the production buildings can use in a minute helps nobody by lying around
 	const bool rich = money >= factoryCapacity() + now.cost + kSpare;
-	const bool full = s.freePoints < plan.fullFrom, pressed = next.pressed && !full; // no soldier less for what is saved while no more of them fit
+	const bool full = s.freePoints < 0, pressed = next.pressed && !full; // no soldier less for what is saved while there are more than fit
 	const bool enough = rich || (full && !emergency) || (!pressed && !emergency && (next.step == AIBuildOrder::Step::Army || next.step == AIBuildOrder::Step::Nothing));
 	Purchase better;
 	int later = 0;
-	if ((enough || means.rich) && m_army.investment().kind != AIArmyPlanner::Choice::Kind::None && (means.rich || m_army.investment().rate > m_army.unitRate()))
+	if (enough && m_army.investment().kind != AIArmyPlanner::Choice::Kind::None && m_army.investment().rate > m_army.unitRate())
 	{
 		better = wantInvestment(s);
-		if (better.kind != Purchase::Kind::None && better.ready && better.cost <= over)
-		{
-			return carryOut(s, better, Later);
-		}
 		const bool all = !underAttack && (s.soldiers >= 2400 || s.freePoints < 100) && !(better.cost > 1200 && idle > 0) && m_army.reserves();
 		later = better.kind == Purchase::Kind::None ? 0 : all ? 1000 : plan.laterShare;
 		now = all && better.kind != Purchase::Kind::None ? Purchase() : now;
 	}
-	const Purchase tower = emergency && workers > 0 ? wantFortressDefense(s, farms, s.soldiers) : Purchase();
-	const bool shoots = tower.kind != Purchase::Kind::None && tower.cost <= money;
 	std::array<Purchase, AIPurses::COUNT> wants;
 	wants[Units] = now;
-	wants[Later] = shoots ? tower : better;
+	wants[Later] = better;
 	AIPurses::Room prices{};
 	for (size_t p = 0; p < prices.size(); ++p)
 	{
@@ -1061,7 +978,7 @@ bool AIQuartermaster::spend(Scene &s)
 	for (AIPurses::Purse p : { Later, Units })
 	{
 		const Purchase &w = wants[p];
-		const bool all = p == Later ? shoots || (s.freePoints < 75 && money >= 1200) : pressed || emergency;
+		const bool all = p == Later ? s.freePoints < 75 && money >= 1200 : pressed || emergency;
 		// what comes in while the worker walks there need not be there yet
 		const Object *walks = w.kind == Purchase::Kind::Build && w.ready && plan.payThere > 0 ? s.logic.findObjectByID(w.seller) : nullptr;
 		const int early = walks ? (int)((long long)s.income * (std::max(0, distance(*walks->getPosition(), w.place) - kThere) / kWalk) / kMinute) : 0;
@@ -1414,74 +1331,6 @@ AIQuartermaster::Purchase AIQuartermaster::wantFactory(const Scene &s)
 	return best;
 }
 
-AIQuartermaster::Purchase AIQuartermaster::wantFortressDefense(const Scene &s, int farms, long long soldiers) const
-{
-	Purchase best;
-	if (!s.directive || !s.directive->emergencyDefense || !m_have.hasHome || farms < 3 || soldiers < 300)
-	{
-		return best;
-	}
-	const int maxTowers = std::min(plan.towers, s.now >= 2400 && farms >= 5 ? 2 : 1);
-	if (maxTowers <= 0)
-	{
-		return best;
-	}
-	const Economy &eco = s.logic.economy();
-	int ownedTowers = 0;
-	for (const AIHoldings::Building &b : m_have.buildings)
-	{
-		if (!b.obj || !b.obj->getPosition()) continue;
-		const AICatalog::Item &it = m_catalog.items()[(size_t)b.item];
-		if (!it.structure || it.wall || !it.income.empty() || makesUnits(b.item)) continue;
-		if (eco.templateKindOf(*it.tmpl, "EXPANSION_PAD") || eco.templateKindOf(*it.tmpl, "COMMANDCENTER")
-			|| eco.templateKindOf(*it.tmpl, "CASTLE_KEEP") || eco.templateKindOf(*it.tmpl, "BASE_FOUNDATION"))
-		{
-			continue;
-		}
-		if (eco.templateKindOf(*it.tmpl, "CAN_ATTACK") && distance(*b.obj->getPosition(), m_have.home) <= 450)
-		{
-			++ownedTowers;
-		}
-	}
-	if (ownedTowers >= maxTowers)
-	{
-		return best;
-	}
-	static const int kUnselectable = ObjectTemplateInfoBuilder::objectStatusIndex("UNSELECTABLE");
-	int bestPadScore = INT_MIN;
-	for (const AIHoldings::Building &b : m_have.buildings)
-	{
-		if (!b.finished || !b.obj || !b.obj->getPosition()) continue;
-		const ThingTemplate *pt = b.obj->getTemplate();
-		if (!pt || !eco.templateKindOf(*pt, "EXPANSION_PAD")) continue;
-		if (kUnselectable >= 0 && b.obj->testStatus((unsigned)kUnselectable)) continue;
-		for (const AIActuator::Button &btn : s.act.buttons(b.obj->getID()))
-		{
-			if (!btn.button || btn.button->m_command != GUI_COMMAND_FOUNDATION_CONSTRUCT) continue;
-			if (btn.state != ButtonState::Enabled && btn.state != ButtonState::CantAfford) continue;
-			const ThingTemplate *what = btn.button->getThingTemplate();
-			if (!what || !eco.templateKindOf(*what, "STRUCTURE") || !eco.templateKindOf(*what, "CAN_ATTACK")) continue;
-			if (eco.templateKindOf(*what, "WALL_HUB") || eco.templateKindOf(*what, "WALL_SEGMENT") || eco.templateKindOf(*what, "DEFENSIVE_WALL")) continue;
-			const int cost = BuildAssistant::calcCostToBuild(*what, &s.self, b.obj, -1);
-			if (cost <= 0 || cost > 650) continue;
-			const int dFoe = s.hasFoe ? distance(*b.obj->getPosition(), s.foe) : 0;
-			const int score = 10000 - dFoe - cost * 2;
-			if (score > bestPadScore)
-			{
-				bestPadScore = score;
-				best.kind = Purchase::Kind::Press;
-				best.item = m_catalog.find(*what);
-				best.seller = b.obj->getID();
-				best.slot = btn.slot;
-				best.cost = cost;
-				best.ready = true;
-				best.goal = what->getName();
-			}
-		}
-	}
-	return best;
-}
-
 bool AIQuartermaster::findFactorySite(const Scene &s, Purchase &p)
 {
 	const float radius = m_catalog.items()[(size_t)p.item].claimRadius;
@@ -1598,18 +1447,6 @@ void AIQuartermaster::crc(StateHasher &h) const
 	{
 		h.addU32(frame);
 	}
-	h.addU32((std::uint32_t)m_muster.size());
-	for (const Mustered &m : m_muster)
-	{
-		h.addU32((std::uint32_t)m.id);
-		h.addI32(m.points);
-	}
-	h.addU32((std::uint32_t)m_fallen.size());
-	for (const Fallen &f : m_fallen)
-	{
-		h.addU32(f.frame);
-		h.addI32(f.points);
-	}
 	h.addU64((std::uint64_t)m_refunded);
 	m_purses.crc(h);
 }
@@ -1676,24 +1513,6 @@ void AIQuartermaster::xfer(Xfer &x)
 	for (std::uint32_t &frame : m_burned)
 	{
 		x.xferUnsignedInt(&frame);
-	}
-	auto pointsOf = [&x](int &points) {
-		std::int32_t v = points;
-		x.xferInt(&v);
-		AIXfer::inRange(v, 0, AIPlan::kMost, "commander: the command points of a squad");
-		points = v;
-	};
-	x.xferVectorSize(m_muster, 8);
-	for (Mustered &m : m_muster)
-	{
-		x.xferObjectID(&m.id);
-		pointsOf(m.points);
-	}
-	x.xferVectorSize(m_fallen, 8);
-	for (Fallen &f : m_fallen)
-	{
-		x.xferUnsignedInt(&f.frame);
-		pointsOf(f.points);
 	}
 	std::int64_t refunded = m_refunded;
 	x.xferInt64(&refunded);

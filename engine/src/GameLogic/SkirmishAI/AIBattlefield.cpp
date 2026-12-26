@@ -387,18 +387,6 @@ void AIBattlefield::readKnown(GameLogic &logic, const Player &self, const AIKnow
 			targets.push_back(std::move(t));
 			continue;
 		}
-		if (plays && visible && is(logic, tt, "DOZER"))
-		{
-			Target t;
-			t.id = id;
-			t.x = x;
-			t.y = y;
-			t.cost = std::max(kLeastWorth, (int)BuildAssistant::buildCost(tt));
-			t.visible = true;
-			t.squad = AICombatModel::fromKnownEnemy(logic, self, id, r);
-			workers.push_back(std::move(t));
-			continue;
-		}
 		if (!hostile || is(logic, tt, "HORDE_MEMBER") || is(logic, tt, "UNATTACKABLE") || is(logic, tt, "DOZER") || (!plays && !visible))
 		{
 			continue;

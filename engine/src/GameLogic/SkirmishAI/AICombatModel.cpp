@@ -682,19 +682,6 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 	std::vector<long long> dmgToO(nO, 0);
 	std::vector<int> meleeOnE(nE, 0);
 	std::vector<int> meleeOnO(nO, 0);
-	std::vector<int> roomAtE(nE, 0);
-	std::vector<int> roomAtO(nO, 0);
-	// per mille of this squad that finds something to hit of the building
-	auto finds = [&eng](const Squad &who, const Squad &building, int &taken) -> long long {
-		const int needs = roomTaken(who);
-		if (!eng.crowds || !building.isStructure || needs == 0)
-		{
-			return 1000;
-		}
-		const int room = std::clamp(building.room - taken, 0, needs);
-		taken += needs;
-		return 1000LL * room / needs;
-	};
 
 	int step = 0;
 	for (; step < horizonSteps; ++step)
@@ -714,8 +701,6 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 		std::fill(dmgToO.begin(), dmgToO.end(), 0);
 		std::fill(meleeOnE.begin(), meleeOnE.end(), 0);
 		std::fill(meleeOnO.begin(), meleeOnO.end(), 0);
-		std::fill(roomAtE.begin(), roomAtE.end(), 0);
-		std::fill(roomAtO.begin(), roomAtO.end(), 0);
 
 		int rangedFocus = -1;
 
@@ -834,7 +819,7 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 			}
 
 			const long long baseDps = eng.dpsOwnToEnemy[i * nE + j];
-			const long long crowdPm = (!me.isRanged && meleeOnE[j] > 2 && eng.enemy[j].memberCount > 1) ? 700 : finds(me, eng.enemy[j], roomAtE[j]);
+			const long long crowdPm = (!me.isRanged && meleeOnE[j] > 2 && eng.enemy[j].memberCount > 1) ? 700 : 1000;
 			const long long holdFreezePm = (!me.isRanged && stIdx == 3 && me.holdGroundFreezesMelee) ? 450 : 1000;
 			const long long dmg = baseDps * myLive / 1000 * crowdPm / 1000 * holdFreezePm / 1000 * me.stanceDmgPm[(size_t)stIdx] / 1000 * eng.enemy[j].stanceTakenPm[(size_t)foeStIdx] / 1000;
 			dmgToE[j] += dmg;
@@ -906,7 +891,7 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 			}
 
 			const long long baseDps = eng.dpsEnemyToOwn[j * nO + i];
-			const long long crowdPm = (!foe.isRanged && meleeOnO[i] > 2 && eng.own[i].memberCount > 1) ? 700 : finds(foe, eng.own[i], roomAtO[i]);
+			const long long crowdPm = (!foe.isRanged && meleeOnO[i] > 2 && eng.own[i].memberCount > 1) ? 700 : 1000;
 			const long long dmg = baseDps * foeLive / 1000 * crowdPm / 1000 * foe.stanceDmgPm[(size_t)foeStIdx] / 1000 * eng.own[i].stanceTakenPm[(size_t)ownStIdx] / 1000;
 			dmgToO[i] += dmg;
 		}

@@ -104,7 +104,6 @@ public:
 	std::vector<Foe> foes;       ///< of the other players
 	std::vector<Foe> creeps;     ///< of nobody's side, in sight only
 	std::vector<Target> targets; ///< walls and gates included
-	std::vector<Target> workers; ///< of the enemies, in sight only
 	std::vector<Lair> lairs;
 	std::vector<Flag> flags;
 	std::vector<Prize> prizes;

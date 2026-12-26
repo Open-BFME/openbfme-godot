@@ -122,12 +122,6 @@ const char kStratIni[] =
 	"    InitialHealth = 600\n"
 	"  End\n"
 	"End\n"
-	"ChildObject StratThin StratInfantry\n" // falls in a moment: who comes later comes too late
-	"  Body = ActiveBody ModuleTag_Body\n"
-	"    MaxHealth = 60\n"
-	"    InitialHealth = 60\n"
-	"  End\n"
-	"End\n"
 	"ChildObject StratRam StratInfantry\n"
 	"  KindOf = SIEGEENGINE SELECTABLE CAN_ATTACK SCORE\n"
 	"  BuildCost = 400\n"
@@ -620,57 +614,6 @@ TEST_CASE("ai strategy: enemies at two farms are met at both, and one place is g
 	CHECK(guards(true) == 0);
 }
 
-TEST_CASE("ai strategy: squads that would lose one after the other gather in front of the enemy, and strike together")
-{
-	for (const int together : { 0, 1 })
-	{
-		INFO(together);
-		StratFogWorld w;
-		w.unit("StratFortress", 'A', 1300.0f, 800.0f);
-		w.unit("StratFarm", 'A', 3000.0f, 400.0f);
-		std::vector<Object *> ours;
-		for (const float x : { 2200.0f, 1800.0f, 1400.0f, 1000.0f, 600.0f, 200.0f })
-		{
-			ours.push_back(w.unit("StratThin", 'A', x, 400.0f));
-		}
-		w.plan.raidShare = 0;
-		w.plan.together = together;
-		w.plan.guardLeft = 700;
-		for (const float y : { 350.0f, 400.0f, 450.0f })
-		{
-			w.unit("StratThin", 'B', 3050.0f, y);
-		}
-		w.show(3000.0f, 400.0f, 600.0f);
-		w.toDecision();
-		AIStrategist strategist;
-		w.turn(strategist);
-		auto count = [&](Task task) {
-			int n = 0;
-			for (const auto &[id, m] : strategist.members())
-			{
-				n += m.band == Band::Errand && m.errand.task == task ? 1 : 0;
-			}
-			return n;
-		};
-		CHECK(count(Task::Defend) == (together == 1 ? 0 : 6));
-		CHECK(count(Task::Meet) == (together == 1 ? 6 : 0));
-		if (together == 0)
-		{
-			continue;
-		}
-		const AIStrategist::Order meeting = strategist.members().at(ours.front()->getID()).errand;
-		for (size_t i = 0; i < ours.size(); ++i)
-		{
-			const Coord3D there{ (float)meeting.x, (float)meeting.y - 60.0f + 40.0f * (float)i, 0.0f };
-			ours[i]->setPosition(&there);
-		}
-		w.toDecision();
-		w.turn(strategist);
-		CHECK(count(Task::Meet) == 0);
-		CHECK(count(Task::Defend) == 6);
-	}
-}
-
 TEST_CASE("ai strategy: a squad on its own burns a farm nobody guards, and leaves when the guards come")
 {
 	StratFogWorld w;
@@ -725,77 +668,6 @@ TEST_CASE("ai strategy: a squad on its own burns a farm nobody guards, and leave
 	w.toDecision();
 	w.turn(strategist, &tactician);
 	CHECK(std::any_of(strategist.members().begin(), strategist.members().end(), [](const auto &m) { return m.second.band == Band::Errand && m.second.errand.task == Task::Retire; }));
-}
-
-TEST_CASE("ai strategy: a raid goes on while the farm is worth more than what the squads lose until it has fallen")
-{
-	for (const int sum : { 0, 1 })
-	{
-		for (const bool many : { false, true })
-		{
-			INFO(sum << many);
-			StratFogWorld w;
-			w.unit("StratFortress", 'A', 400.0f, 400.0f);
-			w.unit("StratFarm", 'A', 600.0f, 300.0f);
-			w.squads(4, 'A', 500.0f, 500.0f);
-			w.unit("StratFortress", 'B', 3500.0f, 3500.0f);
-			const Object *farm = w.unit("StratFarm", 'B', 2000.0f, 2600.0f);
-			// too much for one squad by their price; but the first two fall in a moment
-			auto guards = [&] {
-				w.unit("StratThin", 'B', 2150.0f, 2600.0f);
-				w.unit("StratThin", 'B', 2150.0f, 2650.0f);
-				w.squads(many ? 6 : 0, 'B', 2150.0f, 2700.0f);
-			};
-			w.show(2000.0f, 2600.0f, 600.0f);
-			w.plan.raidSum = sum;
-			AIStrategist strategist;
-			auto raider = [&] {
-				return std::find_if(strategist.members().begin(), strategist.members().end(),
-					[&](const auto &m) { return m.second.band == Band::Errand && m.second.errand.task == Task::Raid && m.second.errand.target == farm->getID(); });
-			};
-			w.toDecision();
-			w.turn(strategist);
-			REQUIRE(raider() != strategist.members().end());
-			const Coord3D there{ 1950.0f, 2600.0f, 0.0f };
-			w.logic->findObjectByID(raider()->first)->setPosition(&there);
-			guards();
-			w.toDecision();
-			w.turn(strategist);
-			CHECK((raider() != strategist.members().end()) == (sum == 1 && !many));
-
-			AIStrategist another; // they were there before anybody set out
-			w.turn(another);
-			CHECK(std::any_of(another.members().begin(), another.members().end(), [&](const auto &m) { return m.second.errand.target == farm->getID(); }) == (sum == 1 && !many));
-		}
-	}
-}
-
-TEST_CASE("ai strategy: two squads go for the same farm when the plan has it so")
-{
-	for (const int party : { 1, 2 })
-	{
-		StratFogWorld w;
-		w.unit("StratFortress", 'A', 400.0f, 400.0f);
-		w.unit("StratFarm", 'A', 600.0f, 300.0f);
-		w.squads(4, 'A', 500.0f, 500.0f);
-		w.unit("StratFortress", 'B', 3500.0f, 3500.0f);
-		const Object *farm = w.unit("StratFarm", 'B', 2000.0f, 2600.0f);
-		w.show(2000.0f, 2600.0f, 300.0f);
-		w.plan.raidShare = 1000;
-		w.plan.raiders = 3;
-		w.plan.raidParty = party;
-		w.toDecision();
-		AIStrategist strategist;
-		w.turn(strategist);
-		int there = 0, all = 0;
-		for (const auto &[id, m] : strategist.members())
-		{
-			all += m.band == Band::Errand && m.errand.task == Task::Raid ? 1 : 0;
-			there += m.errand.target == farm->getID() ? 1 : 0;
-		}
-		CHECK(there == party);
-		CHECK(all == 3);
-	}
 }
 
 TEST_CASE("ai strategy: a farm that a power makes pay more is the one to burn")
@@ -986,35 +858,6 @@ TEST_CASE("ai strategy: less than the greater part of the army does not set out 
 	}
 }
 
-TEST_CASE("ai strategy: an engine does not wait for a whole column while the army at the enemy's base has none")
-{
-	for (const int column : { 0, 600 })
-	{
-		INFO(column);
-		StratFogWorld w;
-		w.plan.raidShare = 0;
-		w.plan.columnWorth = 100000;
-		w.plan.engineColumn = column;
-		w.unit("StratFortress", 'A', 400.0f, 400.0f);
-		w.squads(8, 'A', 2900.0f, 2900.0f);
-		w.unit("StratBarracks", 'B', 3200.0f, 3200.0f);
-		w.show(3300.0f, 3300.0f, 500.0f);
-		w.toDecision();
-		AIStrategist strategist;
-		w.turn(strategist);
-		REQUIRE(strategist.order(Band::Host).task == Task::Assault);
-		const ObjectID guard = w.unit("StratInfantry", 'A', 500.0f, 500.0f)->getID();
-		w.toDecision();
-		w.turn(strategist);
-		CHECK(strategist.members().at(guard).band == Band::Reserve);
-		w.unit("StratRam", 'A', 600.0f, 400.0f);
-		w.toDecision();
-		w.turn(strategist);
-		const Band then = column > 0 ? Band::Column : Band::Reserve;
-		CHECK(strategist.members().at(guard).band == then);
-	}
-}
-
 TEST_CASE("ai strategy: a raider stamps out the hole before the building grows out of it")
 {
 	StratFogWorld w;
@@ -1120,50 +963,6 @@ TEST_CASE("ai strategy: as many squads go for a flag that pays as win the fight 
 		w.frames(6);
 		w.turn(strategist, &tactician);
 		CHECK(takers() == 1);
-	}
-}
-
-TEST_CASE("ai strategy: the army at the flag it went for takes it, though an enemy is at a farm at home")
-{
-	for (const int grab : { 0, 1 })
-	{
-		INFO(grab);
-		StratFlagWorld w;
-		w.plan.grab = grab;
-		w.plan.homeWorth = 0; // nobody turns back
-		w.unit("StratFortress", 'A', 400.0f, 400.0f);
-		w.unit("StratFarm", 'A', 400.0f, 1600.0f);
-		for (const float y : { 300.0f, 350.0f, 400.0f })
-		{
-			w.unit("StratTaker", 'A', 500.0f, y);
-		}
-		w.plan.raidShare = 0;
-		w.plan.guardMost = 0;
-		Object *flag = w.unit("StratFlag", 'B', 2500.0f, 400.0f);
-		w.unit("StratOutpost", 'B', 2550.0f, 450.0f);
-		w.show(2500.0f, 400.0f, 300.0f);
-		AIStrategist strategist;
-		AITactician tactician;
-		auto takers = [&] {
-			return std::count_if(strategist.members().begin(), strategist.members().end(), [&](const auto &m) {
-				return m.second.band == Band::Errand && m.second.errand.task == Task::Capture && m.second.errand.target == flag->getID();
-			});
-		};
-		w.unit("StratInfantry", 'B', 450.0f, 1650.0f);
-		w.toDecision();
-		w.turn(strategist, &tactician);
-		CHECK(takers() == 0);
-		for (const auto &u : AIBattlefield(*w.logic, *w.playerOf('A'), w.known).own)
-		{
-			const Coord3D there{ 2300.0f, 300.0f + 40.0f * (float)(u.squad.id % 5), 0.0f };
-			w.logic->findObjectByID(u.squad.id)->setPosition(&there);
-		}
-		for (int i = 0; i < 3; ++i)
-		{
-			w.toDecision();
-			w.turn(strategist, &tactician);
-		}
-		CHECK(takers() == grab);
 	}
 }
 
@@ -1313,38 +1112,6 @@ TEST_CASE("ai tactician: as many squads with swords as find room go for one buil
 	}
 }
 
-TEST_CASE("ai tactician: those who have no building to raze are called to the fight first")
-{
-	for (const int hold : { 0, 300 })
-	{
-		INFO(hold);
-		StratFogWorld w;
-		w.plan.fightHold = hold;
-		w.plan.raidShare = 0;
-		w.unit("StratFortress", 'A', 400.0f, 400.0f);
-		w.squads(5, 'A', 2000.0f, 1850.0f);
-		Object *farm = w.unit("StratFarm", 'B', 2050.0f, 2000.0f);
-		w.show(2050.0f, 2000.0f, 500.0f);
-		w.toDecision();
-		AIStrategist strategist;
-		AITactician tactician;
-		w.turn(strategist, &tactician);
-		const std::set<ObjectID> razers(w.attacked[farm->getID()].begin(), w.attacked[farm->getID()].end());
-		REQUIRE(razers.size() == 3);
-		const Coord3D *at = w.logic->findObjectByID(*razers.begin())->getPosition();
-		w.squads(1, 'B', at->x, at->y + 60.0f);
-		w.frames(3);
-		w.attacked.clear();
-		w.turn(strategist, &tactician);
-		int called = 0;
-		for (const auto &[target, who] : w.attacked)
-		{
-			called += (int)std::count_if(who.begin(), who.end(), [&](ObjectID id) { return target != farm->getID() && razers.count(id) > 0; });
-		}
-		CHECK((called == 0) == (hold == 300));
-	}
-}
-
 TEST_CASE("ai strategy: with many times his soldiers the army pays more for the buildings that keep him in the game")
 {
 	for (const int finish : { 0, 2000 })
@@ -1404,84 +1171,6 @@ TEST_CASE("ai strategy: nobody marches into a fight that is lost")
 	AIStrategist strategist;
 	w.turn(strategist);
 	CHECK(strategist.order(Band::Host).task == Task::Gather);
-}
-
-TEST_CASE("ai strategy: where the army has lost a fight it does not go again at once, unless with many more")
-{
-	enum { AtOnce, Later, WithMore };
-	for (const int when : { AtOnce, Later, WithMore })
-	{
-		INFO(when);
-		StratFogWorld w;
-		w.unit("StratFortress", 'A', 400.0f, 400.0f);
-		w.squads(6, 'A', 2000.0f, 1700.0f);
-		w.unit("StratFarm", 'B', 2000.0f, 2000.0f);
-		w.show(2000.0f, 2000.0f, 600.0f);
-		w.plan.raidShare = 0;
-		w.plan.regret = when == AtOnce ? 0 : 60;
-		w.toDecision();
-		AIStrategist strategist;
-		w.turn(strategist);
-		REQUIRE(strategist.order(Band::Host).task == Task::Assault);
-		w.squads(12, 'B', 2000.0f, 1900.0f);
-		w.toDecision();
-		w.turn(strategist);
-		w.toDecision();
-		w.turn(strategist);
-		REQUIRE(strategist.order(Band::Host).task == Task::Retire);
-
-		// they are home, and nobody is left at the farm
-		int moved = 0;
-		for (Object *o = w.logic->getFirstObject(); o; o = o->getNextObject())
-		{
-			if (o->getTemplate()->getName() == "StratInfantry" && o->getControllingPlayer() == w.playerOf('A'))
-			{
-				const Coord3D home{ 600.0f + 30.0f * (float)moved++, 600.0f, 0.0f };
-				o->setPosition(&home);
-			}
-			else if (o->getTemplate()->getName() == "StratInfantry")
-			{
-				o->kill(DAMAGE_UNRESISTABLE, 0);
-			}
-		}
-		if (when == WithMore)
-		{
-			w.squads(2, 'A', 600.0f, 650.0f);
-		}
-		w.toDecision();
-		w.turn(strategist);
-		w.toDecision();
-		w.turn(strategist);
-		CHECK((strategist.order(Band::Host).task == Task::Assault) == (when != Later));
-		w.frames(300);
-		w.toDecision();
-		w.turn(strategist);
-		CHECK(strategist.order(Band::Host).task == Task::Assault);
-	}
-}
-
-TEST_CASE("ai strategy: a defence that costs the enemy enough goes on, and one that was given up needs a clear win")
-{
-	for (const int steady : { 0, 1 })
-	{
-		INFO(steady);
-		StratFogWorld w;
-		w.unit("StratFortress", 'A', 400.0f, 400.0f);
-		w.unit("StratFarm", 'A', 2700.0f, 400.0f);
-		w.squads(10, 'A', 2500.0f, 400.0f);
-		w.plan.raidShare = 0;
-		w.plan.steady = steady;
-		w.squads(4, 'B', 2750.0f, 450.0f);
-		w.show(2700.0f, 400.0f, 600.0f);
-		w.toDecision();
-		AIStrategist strategist;
-		w.turn(strategist);
-		CHECK(strategist.order(Band::Host).task == Task::Defend);
-		w.squads(7, 'B', 2750.0f, 550.0f);
-		w.toDecision();
-		w.turn(strategist);
-		CHECK((strategist.order(Band::Host).task == Task::Defend) == (steady == 1));
-	}
 }
 
 TEST_CASE("ai strategy: a save carries the bands, the orders and the memory, and refuses what no game can have written")

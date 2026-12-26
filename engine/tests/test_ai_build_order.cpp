@@ -106,19 +106,6 @@ TEST_CASE("ai build order: another barracks when one cannot spend what comes in"
 	CHECK(AIBuildOrder::best(b, plan()).step == Step::Factory);
 }
 
-TEST_CASE("ai build order: with an army that fights, another barracks is worth it though the command points are full")
-{
-	Books b = withBarracks();
-	b.income = 3000;
-	b.money = 3000;
-	b.room = 700;
-	b.farm.price = 0; // no place left
-	b.lines = { 20 };
-	CHECK(AIBuildOrder::best(b, plan()).step != Step::Factory);
-	b.falls = 2000; // and the soldiers' places are free again
-	CHECK(AIBuildOrder::best(b, plan()).step == Step::Factory);
-}
-
 TEST_CASE("ai build order: what cannot be had is not chosen")
 {
 	Books b = opening();

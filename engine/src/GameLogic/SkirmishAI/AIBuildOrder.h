@@ -46,7 +46,6 @@ struct Books
 	int income = 0; ///< a minute, of what stands
 	int soldiers = 0;
 	int room = 0; ///< more soldiers (resources) that the command points hold
-	int falls = 0; ///< a minute: soldiers (resources) whose room others get
 	Building farm, factory, worker;
 	std::vector<int> gains;  ///< a minute: the first farm more, the second ...; the last holds for all after it
 	std::vector<Rising> rising;
