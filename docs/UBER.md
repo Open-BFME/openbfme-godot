@@ -707,6 +707,53 @@ later one computes.
   compute-then-apply shape, pure reads on the pool and a serial commit in
   list order, is the one the other phases will take.
 
+### Enhanced rule: every unit of an order gets a place of its own
+
+- Uber only, a wanted rule change. Retail's destination adjustment
+  (RW 0x6FE456) tries `MaxCellsAdjustDestination` = 400 cells around the
+  clicked point. That holds about three warships of 20 x 6 cells; the rest
+  of the group stops on the clicked point, on top of each other
+  (RW 0x94DF97). Faithful keeps that.
+- Uber tries up to 10,000 cells (50 each way) when other units, not the
+  terrain, are what makes the point unsuitable. An order to a point the
+  terrain refuses keeps retail's search.
+- A ship, siege engine or other LARGE_RECTANGLE_PATHFIND unit of a player's
+  move order looks for its place, reserves it and stops at one heading (one
+  of the 12 a reservation has), so its hull lies where it was reserved. A
+  horde looks for and reserves its place that way too, but is not turned.
+- Code: `AIPathfindSpread.cpp`, `AIGroup::planningMoveToPosition`; tests:
+  `test_enhanced_own_destination.cpp`.
+
+### Units go around each other (AVOID)
+
+In Original a unit passes through every unit that is not an enemy (`RW 0x66E2CB`). In Enhanced it goes around them:
+
+- **Places.** A group's units of one kind trade the places of a move order until their ways do not cross (`AIGroupSpread.cpp`).
+- **Looking ahead.** A moving unit looks along its path for units that stand or come the other way and puts a detour into the path that its own footprint fits
+  through, a little cheaper on its right, so two units that meet head on both give way (`AIPathfindAvoid.cpp`). It follows units that go its way and waits a
+  second for one that crosses.
+- **No step into another unit.** A step or turn that would put more of the footprint on another unit is undone (`AIMoveAvoid.cpp`). The unit then tries a step
+  along its heading; a long hull waits 2 s first, then goes back and forward by turns, gathering and losing way smoothly,
+  which makes room to turn.
+- **Turning ships.** A ship that has to turn may lie in other ships with half of its hull until it is clear of them again, so ships do not all wait for each
+  other's room to turn.
+- **No sliding hulls.** A long hull (a ship, a siege engine, not a horde) that does not turn goes where its bow points. In Original it follows its path whatever its heading. One
+  that left its path comes back to it at its own speed.
+- **Mumakil.** A mumak (`PATH_THROUGH_INFANTRY`, `CrusherLevel` above 3) and the soldiers and riders of its own side walk through each other as in Original, or it
+  could not be steered in its own army. Soldiers that stand in its way stay where they are; in Original the whole horde walks aside (`RW 0x6F503B`). It goes around everything larger: other mumakil, trolls, siege engines.
+- **Hordes.** A horde walks through other hordes; its members do not walk through anyone (`AIUpdateMemberAvoid.cpp`). A member steps around every model of its own
+  side and of neutrals that stands between it and its slot. One that fell behind squeezes past more closely.
+- **Giving up.** After 2 s a held unit whose place lies close by stops where it is when a parked unit is in the way (not a builder or a gatherer); elsewhere it asks the unit in the way to
+  step aside (`RW 0x66DA5F`). A long hull takes a place further away the longer it is held, up to three times its radius, and one that only steps aside stops as soon as
+  it is held and asks no other. After 15 s it goes through the others until it is clear of them, so a narrow place never stays jammed. So does a horde member that fell
+  behind and was held up for 15 s. A long hull counts the time since it last came closer to its goal,
+  so going back and forth is not getting on: it goes through after 15 s and stops where it is after 30 s, so a fleet always comes to rest. These and the mumakil are the only cases in which models still pass through each other on purpose.
+
+It does not apply to enemies (they block or are crushed as in Original), to a unit attacking its target, to units entering or leaving a container or a building (a recruit keeps to the door's line), to what a unit carries (the archers
+on a mumak), or to
+horde members in a melee, which move as in Original. The footprint is counted in map cells of 10 units, so units side by side may still overlap by part of a
+cell. Moves in a crowd take longer than in Original.
+
 ### U2: parallel queries and paths, GPU animation (next)
 
 - **Snapshot queries.** Before each module phase, the queries a module will

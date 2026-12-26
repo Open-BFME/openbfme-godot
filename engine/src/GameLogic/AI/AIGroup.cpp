@@ -471,6 +471,11 @@ void AIGroup::planningMoveToPosition(const Coord3D &pos, bool attackMove, Comman
 		return;
 	}
 	world->noteStop(planningStopLine());
+	if (world->mapReady() && world->pathfinder().uberLimits())
+	{
+		moveToPlacesOfTheirOwn(pos, attackMove, source); // Enhanced (AIGroupSpread.cpp)
+		return;
+	}
 	for (Object *o : m_members)
 	{
 		if (o->isDestroyed())

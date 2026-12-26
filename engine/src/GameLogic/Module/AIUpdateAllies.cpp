@@ -241,6 +241,25 @@ void AIUpdateInterface::clearAlliesFromPath(Path &path)
 	}
 }
 
+bool AIUpdateInterface::isSteppingAside() const
+{
+	return m_machine && (m_machine->temporaryStateId() == AI_MOVE_OUT_OF_THE_WAY || m_machine->currentStateId() == AI_MOVE_OUT_OF_THE_WAY);
+}
+
+void AIUpdateInterface::askToStepAside(PathfindObjectID id)
+{
+	// Enhanced only (AIMoveAvoid.cpp): RW 0x6F503B's request to one unit, the one in the way
+	Object *other = m_world ? m_world->logic().findObjectByID((ObjectID)id) : nullptr;
+	AIUpdateInterface *oa = other ? other->getAIUpdateInterface() : nullptr;
+	const AllyBits &b = bits();
+	if (!oa || oa->isMoving() || !canBeCleared(*oa) || kind(*other, b.moveForNoone) || other->testStatus((unsigned)b.leavingFactory) ||
+		adapter().getRelationship(m_world->adapterFor(*other)) != PATHFIND_ALLIES)
+	{
+		return;
+	}
+	oa->aiMoveAwayFromUnit(getObject(), *getObject()->getPosition(), CMD_FROM_AI);
+}
+
 // ---- moveAllies (RW 0x6F503B) ----------------------------------------------------------------------------------------------------
 bool AIWorld::moveAllies(AIUpdateInterface &mover, Path &path, bool force)
 {
@@ -306,6 +325,10 @@ bool AIWorld::moveAllies(AIUpdateInterface &mover, Path &path, bool force)
 						if (self.getRelationship(adapterFor(*other)) != PATHFIND_ALLIES)
 						{
 							continue;
+						}
+						if (m_logic.uber() && (AIMover::stepsOver(self, adapterFor(*other)) || AIMover::stepsOver(adapterFor(*other), self)))
+						{
+							continue; // Enhanced only (docs/UBER.md, AVOID): a mumak walks over its own soldiers, neither makes room for the other
 						}
 						if (kind(obj, b.horde) && (kind(*other, b.horde) || other->getContainedBy() != nullptr))
 						{
