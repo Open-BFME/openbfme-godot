@@ -87,8 +87,9 @@ public:
 	// render side: animations by elapsed render milliseconds, then the interpolated poses (alpha in [0, 1))
 	void advance(double elapsedMs);
 	void syncTransforms(const LogicSnapshot &snapshot, double alpha, bool interpolate);
-	// Wave 2 (#642): drives pending EvaAnnounceClientCreate ClientUpdate modules (BFME2 0x004C9A82).
-	void updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented = nullptr, bool shroudDrawn = true,
+	// Wave 2 (#642): drives pending EvaAnnounceClientCreate ClientUpdate modules (BFME2 0x004C9A82). `presented`: the snapshot the device draws; what its shroud
+	// hides counts as hidden only while that shroud is displayed (ShroudView::displayed)
+	void updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented,
 		const std::function<void(const std::string &, const Coord3D *)> &reportEva = {});
 
 	struct Report

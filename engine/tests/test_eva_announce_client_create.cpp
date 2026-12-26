@@ -10,11 +10,13 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/DrawableManager.h"
 #include "GameClient/EvaAnnounceClientCreate.h"
+#include "GameClient/LogicSnapshot.h"
 #include "GameLogic/ContainParseHooks.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -149,16 +151,16 @@ TEST_CASE("EvaAnnounceClientCreate: parses all 8 RotWK fields and dispatches Own
 	REQUIRE(alice != nullptr);
 
 	// the announcement waits for frame 7 (RW 0x8CDEF9)
-	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, sink);
 	while (world.logic->getFrame() < 6u)
 	{
 		world.logic->runLogicFrame();
-		drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+		drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, sink);
 	}
 	REQUIRE(world.logic->getFrame() == 6u);
 	CHECK(events.empty());
 	world.logic->runLogicFrame();
-	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, sink);
 
 	REQUIRE(events.size() == 2u);
 	CHECK(events[0].name == "EvaOwnerCreated");
@@ -176,7 +178,7 @@ TEST_CASE("EvaAnnounceClientCreate: parses all 8 RotWK fields and dispatches Own
 	CHECK(modB->hasFired() == true);
 
 	// Subsequent ticks do not re-fire.
-	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, sink);
 	CHECK(events.size() == 2u);
 
 	// the first sighting mark has no reader yet: noted once
@@ -195,12 +197,12 @@ TEST_CASE("EvaAnnounceClientCreate: parses all 8 RotWK fields and dispatches Own
 	REQUIRE(alice->getRelationship(world.teamB()) == ALLIES);
 	REQUIRE(world.unit("TestEvaBeaconImmediate", 'B', 320.0f, 340.0f) != nullptr);
 	drawables.applyEvents(recorder.take());
-	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, sink);
 	world.logic->runLogicFrame();
-	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, sink);
 	CHECK(events.size() == 2u);
 	world.logic->runLogicFrame();
-	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, sink);
 	REQUIRE(events.size() == 3u);
 	CHECK(events[2].name == "EvaEnemyCreated");
 	world.logic->setClientHooks(nullptr);
@@ -263,24 +265,68 @@ TEST_CASE("EvaAnnounceClientCreate: honors DelayBeforeAnnouncementMS, OnlyIfVisi
 	REQUIRE(alice != nullptr);
 
 	// First tick schedules announcement at startFrame + 3.
-	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, sink);
 	CHECK(events.empty());
 
 	world.logic->runLogicFrame();
-	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, sink);
 	CHECK(events.empty());
 
 	world.logic->runLogicFrame();
-	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, sink);
 	CHECK(events.empty());
 
 	// Frame +3: enemyVisible fires with nullptr position; enemyHidden suppressed by OnlyIfVisible; ownerNone is "None".
 	world.logic->runLogicFrame();
-	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, false, sink);
+	drawables.updateEvaAnnouncements(*world.logic, alice, nullptr, sink);
 	REQUIRE(events.size() == 1u);
 	CHECK(events[0].name == "EvaDelayedEnemy");
 	CHECK(events[0].hasPosition == false);
 	world.logic->setClientHooks(nullptr);
+}
+
+TEST_CASE("EvaAnnounceClientCreate: OnlyIfVisible follows the displayed shroud: an object it hides is not announced, and is when no shroud is drawn")
+{
+	for (const bool displayed : { true, false })
+	{
+		CAPTURE(displayed);
+		EvaTable evaTable;
+		combattest::CombatWorld world("");
+		EvaAnnounceClientCreate::registerClass(world.w.modules);
+		REQUIRE(world.w.load(kEvaAnnounceIni, INI_LOAD_OVERWRITE, "eva_announce.ini").empty());
+		ArchiveW3DFileSource source(world.w.fx.fsys);
+		WW3DAssetManager assets(source);
+		DrawableManager drawables(assets, *world.logic);
+		ClientEventRecorder recorder(*world.logic);
+		world.logic->setClientHooks(&recorder);
+		while (world.logic->getFrame() < 7u)
+		{
+			world.logic->runLogicFrame();
+		}
+		Object *enemy = world.unit("TestEvaDelayedVisibleOnly", 'B', 150.0f, 150.0f);
+		REQUIRE(enemy != nullptr);
+		drawables.applyEvents(recorder.take());
+
+		auto shroud = std::make_shared<ShroudView>();
+		shroud->displayed = displayed;
+		LogicSnapshot presented;
+		presented.shroud = shroud;
+		presented.objects.resize(1);
+		presented.objects[0].id = enemy->getID();
+		presented.objects[0].shroudedForLocal = true;
+		presented.idToIndex.assign((size_t)enemy->getID() + 1, -1);
+		presented.idToIndex[(size_t)enemy->getID()] = 0;
+		REQUIRE(presented.find(enemy->getID()) == &presented.objects[0]);
+
+		std::vector<std::string> events;
+		for (int i = 0; i < 4; ++i) // DelayBeforeAnnouncementMS: 3 frames after the first update
+		{
+			drawables.updateEvaAnnouncements(*world.logic, world.playerOf('A'), &presented, [&](const std::string &name, const Coord3D *) { events.push_back(name); });
+			world.logic->runLogicFrame();
+		}
+		CHECK(events == (displayed ? std::vector<std::string>{} : std::vector<std::string>{ "EvaDelayedEnemy" }));
+		world.logic->setClientHooks(nullptr);
+	}
 }
 
 TEST_CASE("EvaAnnounceClientCreate: an Eva event name TheEva does not know fails the load (RW 0x5DE588)")

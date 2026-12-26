@@ -650,7 +650,7 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 	m_animationSounds.update();
 }
 
-void DrawableManager::updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented, bool shroudDrawn,
+void DrawableManager::updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented,
 	const std::function<void(const std::string &, const Coord3D *)> &reportEva)
 {
 	if (m_pendingEvaAnnounces.empty() || !localPlayer)
@@ -662,6 +662,7 @@ void DrawableManager::updateEvaAnnouncements(GameLogic &logic, const Player *loc
 		: EvaAnnounceClientCreate::ReportEvaFn([](const std::string &name, const Coord3D *pos) {
 			  AudioApi::reportEva(name, pos);
 		  });
+	const bool shroudDrawn = presented && presented->shroud && presented->shroud->displayed;
 	const std::uint32_t frame = logic.getFrame();
 	for (auto it = m_pendingEvaAnnounces.begin(); it != m_pendingEvaAnnounces.end();)
 	{
