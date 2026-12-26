@@ -522,6 +522,7 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/Module/LogicModules.cpp
     src/GameLogic/Module/FadeAndDieOrnamentUpdate.cpp
     src/GameLogic/Object/Contain/HordeContainRuntime.cpp
+    src/GameLogic/Object/DrawableParts.cpp
     src/GameLogic/GameLogicSettings.cpp
     src/GameLogic/MapObjectLoop.cpp
     src/GameClient/Drawable.cpp

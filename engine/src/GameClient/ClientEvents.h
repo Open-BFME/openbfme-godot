@@ -156,6 +156,7 @@ public:
 	// lane SAVE-4e: a snapshot load set the object's model conditions without the hooks (Object::xfer): its whole set goes to the drawable
 	// (MODEL_CONDITIONS), then a flush (MODEL_FLUSH), so the drawable shows the loaded state. Not a retail path (retail's load makes the drawables
 	// from the loaded objects, ZH GameClient::xfer): INFERENCE that the stored set + flush gives the same draw state
+	void loadedObjects(); ///< every object of the loaded world, after the parts requests their construction left in the queue are dropped (S-5011)
 	void loadedObject(Object &obj);
 
 	// the events since the last take, in order (called by the simulation owner when it publishes a frame). Lane ANIM-1: with `endOfFrame` the objects whose
