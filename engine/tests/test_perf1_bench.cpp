@@ -634,6 +634,9 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // 0x6EA1F2). Re-measured with OPENBFME_PERF1_REGEN=1 and verified bit-for-bit across 1, 2, 4, 6, and 20 threads in test_perf2_determinism.
 // pin: #676 (a porter's GiveUpgradeUpdate starts no search at its creation, RW 0x89FB64 / the empty onObjectCreated RW 0x63F3BF): the module's hashed state moves
 // the skirmish from frame 0; the big battle and the allied blob are unchanged. Re-measured on main b9102c9b + the fix with OPENBFME_PERF1_REGEN=1.
+// pin: SpellRechargeModifierUpgrade as RotWK (RW 0x8BA05E): the map's neutral SignalFire is captured three times (frames 625, 713 and 798 of the game) and each
+// player who loses it keeps the first Percentage (-25%) in the hashed recharge discount, where the port gave 0. skirmish4_6000 moves from frame 623; with that one
+// rule off the old vector still passes. The big battle is unchanged. Re-measured on main 9baaaf0b + the change with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
