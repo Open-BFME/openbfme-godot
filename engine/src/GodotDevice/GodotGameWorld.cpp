@@ -74,6 +74,7 @@
 #include "GameClient/LinearCampaign.h"
 #include "GameNetwork/OnlineLobbyClient.h"
 #include "GameClient/MapObjectRuntime.h"
+#include "GameClient/MapClassification.h"
 #include "GameClient/TreeTopple.h"
 #include "GameLogic/Map/TerrainTrees.h"
 #include "GameLogic/Module/NotifyCrushModules.h"
@@ -1150,6 +1151,10 @@ Dictionary GameWorld::prepare_new_game(const Dictionary &message)
 			performanceModeName(m_choice.current) + " (Options > Mode)"));
 		return result;
 	}
+	if (!m_netStarted) // a network game's setup is the host's
+	{
+		UserMapCache::stateMapFiles(m_mapCache, in.game);
+	}
 	auto start = std::make_unique<NewGameStart>(RandomAlgorithm::ZH_CarryChain);
 	if (!NewGame::prepareNewGame(in, m_world->setupPlayerTemplates(), *m_settings, m_mapCache, RandomAlgorithm::ZH_CarryChain, *start, &error))
 	{
@@ -1407,6 +1412,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		{
 			terrainOptions["fog"] = true; // lane WEATHER-1: the map's hardware fog as retail draws it (the free camera's extra distance is w3d_fog_shift, PLAY-1); {"fog": false} turns it off
 		}
+		terrainOptions["maps_folder"] = toGodot(m_game->report().mapsFolder); // a user map's folder (issue #627)
 		Node3D *terrain = terrainBuilder->build_map(m_fs, map_name, terrainOptions);
 		const Dictionary trep = terrainBuilder->get_report();
 		// the terrain builder's own report (the map viewer prints the same "texture not found: SkyEnv.tga": no such file in the archives, RENDER-1's): kept in the
@@ -6996,7 +7002,7 @@ void GameWorld::loadWeather(const String &map_name, Dictionary &report)
 	Node3D *terrainRoot = Object::cast_to<Node3D>(find_child("Terrain", false, false));
 	std::unique_ptr<GodotWeather> w(new GodotWeather());
 	std::string error;
-	if (!w->load(this, *m_fs->archive_fs(), toNative(map_name), map.heightMap, map.chunks.hasGlobalLighting ? &map.chunks.lighting : nullptr,
+	if (!w->load(this, *m_fs->archive_fs(), MapClassification::mapDirectory(toNative(map_name), m_game->report().mapsFolder), map.heightMap, map.chunks.hasGlobalLighting ? &map.chunks.lighting : nullptr,
 			m_fxPlayer, terrainRoot, RandomAlgorithm::RotWK_GameDat_LCG,
 			[world = m_world.get()](const std::string &n) { return world && world->audioEventExists(n); }, &error))
 	{
@@ -7983,6 +7989,10 @@ Dictionary GameWorld::lan_open(const Dictionary &options)
 	o.validateCreateAHero = [this](const CreateAHeroHero &h, std::string *why) { return m_world->createAHeroSystem().validateHero(h, m_world->commands(), why); };
 	// WOTR2 milestone 8: a War of the Ring's start positions are the scenario's regions
 	o.warRegionCount = [this](const std::string &scenario) { return warRegionCount(scenario); };
+	// issue #627: this player's answer for a user map
+	o.hasUserMap = [this](const std::string &name, std::uint32_t crc, std::uint32_t size) {
+		return m_fs.is_valid() && UserMapCache::hasUserMap(*m_fs->archive_fs(), m_mapCache, name, crc, size);
+	};
 	// WOTR2 milestone 8 (step 4): a resumed LAN war: the script's check of this player's copy (wotr.gd resume_check: the save by its identity, loaded,
 	// its state hash compared); none: every resumed war is answered "cannot look"
 	if (options.has("resume_check"))

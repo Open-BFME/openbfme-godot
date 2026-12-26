@@ -3,6 +3,7 @@
 
 #include "GameNetwork/OnlineLobbyClient.h"
 
+#include "Common/ArchiveFileSystem.h"
 #include "Common/MiniJson.h"
 #include "Common/Sha256.h"
 #include "GameNetwork/OnlineStart.h"
@@ -1343,6 +1344,9 @@ bool OnlineLobbyClient::readGameView(const JsonValue &g, std::string *error, boo
 			return fail(at + "\"ready\" / \"you\" must be true or false");
 		}
 		gs.accepted = ready->boolean;
+		// S-5160: the online lobby does not carry the players' answers for a user map, so everyone but the host counts as not having it (the start check
+		// and NewGame refuse the game)
+		gs.hasMap = i == (int)hostSlot || gs.state != SLOT_PLAYER || info.mapName.rfind(ArchiveFileSystem::kPortableLocalFolder, 0) != 0;
 		views[(size_t)i] = SlotView{ state, ready->boolean, you->boolean };
 		if (const JsonValue *check = js.get("resumeCheck"); check && check->type != JsonValue::NUL)
 		{

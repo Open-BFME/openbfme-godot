@@ -44,6 +44,7 @@ struct MapCacheEntry
 	std::vector<Coord3D> techPositions;   // lane MODS-2: techPosition = X:.. Y:.. Z:.. (retail writer format; Edain's mapcache.ini)
 	std::vector<Coord3D> supplyPositions; // supplyPosition = X:.. Y:.. Z:..
 	std::map<int, Coord3D> startPositions; // Player_N_Start, keyed by N (1-based)
+	std::uint32_t mapFileCRC = 0; // a user map's: the CRC of its .map alone, which a retail setup states (fileCRC is UserMapCache::contentCRC)
 	bool isUserMap = false; // issue #627 (S-5160): the block is the user maps folder's (UserMapCache::scan), not maps\\mapcache.ini's
 };
 

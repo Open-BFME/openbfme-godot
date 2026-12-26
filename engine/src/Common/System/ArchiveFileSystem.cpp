@@ -271,8 +271,13 @@ std::string ArchiveFileSystem::findLocalFile(const std::string &filename) const
 	{
 		return std::string();
 	}
-	const std::string folder = comparablePath(m_localFolder) + "/";
-	if (filename.size() <= folder.size() || comparablePath(filename).compare(0, folder.size(), folder) != 0)
+	const std::string compared = comparablePath(filename);
+	std::string folder = kPortableLocalFolder; // the portable name first, else the folder's own path
+	if (compared.compare(0, folder.size(), folder) != 0)
+	{
+		folder = comparablePath(m_localFolder) + "/";
+	}
+	if (compared.size() <= folder.size() || compared.compare(0, folder.size(), folder) != 0)
 	{
 		return std::string();
 	}

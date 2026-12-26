@@ -36,6 +36,7 @@
 #include "Common/GameCommon.h"
 #include "Common/NumericState.h"
 #include "GameClient/MapClassification.h"
+#include "GameClient/UserMapCache.h"
 #include "Common/Audio/AudioIni.h"
 #include "GameClient/MapScriptSetup.h"
 #include "GameLogic/NewGame/SkirmishSides.h"
@@ -140,7 +141,9 @@ bool LiveGame::load(const Options &options, std::string *error)
 	};
 	const std::string mapNameUsed = options.start ? options.start->mapName : options.mapName;
 	progress(1); // updateLoadProgress(1): the start of startNewGame (RW 0x62F9D9)
+	const std::string mapsFolder = options.start ? options.start->mapsFolder : "maps"; // a user map's: UserMapCache.h
 	m_report.map = mapNameUsed;
+	m_report.mapsFolder = mapsFolder;
 	const std::string lowerName = AsciiStringUtil::lowered(mapNameUsed);
 	// lane MAPRESET-1 (S-3808): one live game per world; the world it ends with is loaded again (RetailObjectWorld::endGame)
 	if (!m_worldClaim.world)
@@ -151,8 +154,18 @@ bool LiveGame::load(const Options &options, std::string *error)
 		}
 		m_worldClaim.world = &m_world;
 	}
+	// issue #627 (S-5160): a user map's files are read from disk here and in the steps below. The setup states the files the game was made with; they are
+	// compared before the first read and after the last, so that a file edited since the map list was read, or during the load, starts no other game
+	auto userMapFilesStand = [&]() {
+		const SkirmishGameInfo *game = options.start ? &options.start->message.game : nullptr;
+		return !game || game->mapName.rfind(ArchiveFileSystem::kPortableLocalFolder, 0) != 0 || UserMapCache::sameFiles(m_fs, game->mapName, game->mapCRC, game->mapSize, error);
+	};
+	if (!userMapFilesStand())
+	{
+		return false;
+	}
 	std::vector<std::uint8_t> bytes;
-	if (!m_fs.readFile(MapClassification::mapPath(lowerName), bytes, error))
+	if (!m_fs.readFile(MapClassification::mapPath(lowerName, mapsFolder), bytes, error))
 	{
 		return false;
 	}
@@ -164,7 +177,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 	}
 	// lane STEALTHFLY1: the map's own AIData (map.ini / solo.ini, RW 0x627224 / 0x627290), e.g. MinFlightHeight and LowLodTreeName
 	std::vector<std::string> mapAiErrors;
-	GameLogicSettingsLoader::applyMapAIData(m_fs, MapClassification::mapDirectory(lowerName), settings, mapAiErrors);
+	GameLogicSettingsLoader::applyMapAIData(m_fs, MapClassification::mapDirectory(lowerName, mapsFolder), settings, mapAiErrors);
 
 	MapObjectOptions effectiveMapOptions = m_mapOptions;
 	effectiveMapOptions.useLowLODTrees = settings.useLowLODTrees;
@@ -175,7 +188,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 
 	// the shared pipeline (GameClient/MapClassification, the static map path's too): map -> terrain -> map.ini -> classification -> client-only split
 	MapClassification::Result cr;
-	const bool classified = MapClassification::run(bytes, lowerName, lowerName, m_world, effectiveMapOptions, m_map, m_terrain, m_classified, &m_clientOnly, cr, error);
+	const bool classified = MapClassification::run(bytes, lowerName, lowerName, m_world, effectiveMapOptions, m_map, m_terrain, m_classified, &m_clientOnly, cr, error, mapsFolder);
 	if (!classified)
 	{
 		return false;
@@ -532,7 +545,7 @@ bool LiveGame::load(const Options &options, std::string *error)
 	m_ai->setWallMeshes(m_wallMeshes.get());
 	// the script engine and the ONE creation path (LuaScriptEngine::sendObjectCreated through GameLogic::setObjectCreatedProc, world hooks)
 	m_scripting = std::make_unique<LiveScripting>(*m_logic, m_fs, m_world.nameKeys());
-	if (!m_scripting->start(MapClassification::mapDirectory(lowerName), error))
+	if (!m_scripting->start(MapClassification::mapDirectory(lowerName, mapsFolder), error))
 	{
 		return false;
 	}
@@ -816,6 +829,10 @@ bool LiveGame::load(const Options &options, std::string *error)
 		std::vector<ClientEvent> events;
 		events.swap(m_publishedEvents);
 		m_drawables->applyEvents(events);
+	}
+	if (!userMapFilesStand())
+	{
+		return false;
 	}
 	m_loaded = true;
 	if (options.logicThread && !options.sixTickPacing)

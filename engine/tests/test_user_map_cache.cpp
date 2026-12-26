@@ -8,8 +8,11 @@
 #include "GameClient/GUI/Skirmish/IniSkirmishSetupSource.h"
 #include "GameClient/GUI/Skirmish/SkirmishGameSetup.h"
 #include "GameClient/UserMapCache.h"
+#include "GameClient/GUI/Skirmish/SkirmishGameRecord.h"
 #include "GameEngineDevice/Win32Device/Common/Win32BIGFileSystem.h"
+#include "GameNetwork/NetPacket.h"
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <filesystem>
@@ -204,11 +207,14 @@ TEST_CASE("user maps: the map cache adds the folder's maps, keeps a cached block
 	writeFile(tmp.path / "Hill" / "Hill.map", hill);
 	writeFile(tmp.path / "Broken" / "Broken.map", bytesOf("not a map"));
 	writeFile(tmp.path / "Stray.map", bytesOf("x"));
-	const std::string fordKey = UserMapCache::keyOf(folder + "/Ford/Ford.map");
-	const std::string hillKey = UserMapCache::keyOf(folder + "/Hill/Hill.map");
-	// Ford's cached block matches its size; Hill's does not; Gone's map is not in the folder; Elsewhere is outside it; NoName has no display name
-	const std::string cache = cacheBlock(fordKey, (std::uint32_t)ford.size(), 7, "$Cached:Ford") + cacheBlock(hillKey, 1, 7, "$Old:Hill") +
+	const std::string fordKey = "userdata/maps/ford/ford.map";
+	const std::string hillKey = "userdata/maps/hill/hill.map";
+	// Ford's cached block (named by its disk path, as ZH writes it) matches its size; Hill's (named by the portable path) does not; Gone's map is not in
+	// the folder; Elsewhere is outside it; NoName has no display name
+	const std::string cache = cacheBlock(UserMapCache::keyOf(folder + "/Ford/Ford.map"), (std::uint32_t)ford.size(), 7, "$Cached:Ford") +
+		cacheBlock(hillKey, 1, 7, "$Old:Hill") +
 		cacheBlock(UserMapCache::keyOf(folder + "/Gone/Gone.map"), 1, 7, "$Gone") + cacheBlock("e:/elsewhere/x/x.map", 1, 7, "$Elsewhere") +
+		cacheBlock("userdata/maps/../x/x.map", 1, 7, "$Out") + cacheBlock(UserMapCache::keyOf(folder + "/../y/y.map"), 1, 7, "$OutByDiskPath") +
 		cacheBlock(UserMapCache::keyOf(folder + "/NoName/NoName.map"), 1, 7, "");
 	writeFile(tmp.path / "MapCache.ini", bytesOf(cache));
 
@@ -224,26 +230,29 @@ TEST_CASE("user maps: the map cache adds the folder's maps, keeps a cached block
 	fs.setLocalFolder(folder);
 	UserMapCache::Report report;
 	REQUIRE_MESSAGE(IniSkirmishSetupSource::loadMapCache(fs, maps, &error, &report), error);
-	REQUIRE(maps.size() == 4);
+	REQUIRE(maps.size() == 3);
 	CHECK(maps[0].name == "maps/a/a.map");
 	CHECK_FALSE(maps[0].isUserMap);
-	CHECK(maps[1].name == fordKey); // the cached block stands
+	CHECK(maps[1].name == fordKey); // the cached block names it
 	CHECK(maps[1].displayName == u"$Cached:Ford");
-	CHECK(maps[1].fileCRC == 7u);
+	CHECK(maps[1].fileCRC == UserMapCache::fileCRC(ford.data(), ford.size())); // OpenBFME: always the files' own (contentCRC)
 	CHECK(maps[1].isUserMap);
+	REQUIRE(maps[1].startPositions.size() == 2); // the block has none: the map file's
+	CHECK(maps[1].startPositions.at(2).x == 2.0f);
 	CHECK(maps[2].name == hillKey); // read again from its file
 	CHECK(maps[2].displayName == u"hill.map");
 	CHECK(maps[2].numPlayers == 3);
 	CHECK(maps[2].fileCRC == UserMapCache::fileCRC(hill.data(), hill.size()));
 	CHECK(maps[2].isUserMap);
-	CHECK(maps[3].name == "e:/elsewhere/x/x.map"); // ZH clearUnseenMaps clears only names under the folder
-	CHECK(maps[3].isUserMap);
 	CHECK(report.folder == folder);
 	CHECK(report.cached == 1);
 	CHECK(report.rebuilt == 1);
-	REQUIRE(report.problems.size() == 2);
+	REQUIRE(report.problems.size() == 5);
 	CHECK(report.problems[0] == folder + "/Stray.map: not in a folder of its own name (ZH loadUserMaps lists only <name>\\<name>.map)");
-	CHECK(report.problems[1].rfind(folder + "/Broken/Broken.map: ", 0) == 0);
+	CHECK(report.problems[1] == UserMapCache::cacheFile(folder) + ": e:/elsewhere/x/x.map is not in the user maps folder (not listed)");
+	CHECK(report.problems[2] == UserMapCache::cacheFile(folder) + ": userdata/maps/../x/x.map is not in the user maps folder (not listed)");
+	CHECK(report.problems[3] == UserMapCache::cacheFile(folder) + ": " + UserMapCache::keyOf(folder + "/../y/y.map") + " is not in the user maps folder (not listed)");
+	CHECK(report.problems[4].rfind(folder + "/Broken/Broken.map: ", 0) == 0);
 
 	// a MapCache.ini that does not parse is named; every map is then read from its file
 	writeFile(tmp.path / "MapCache.ini", bytesOf("not a block\n"));
@@ -255,6 +264,106 @@ TEST_CASE("user maps: the map cache adds the folder's maps, keeps a cached block
 	CHECK(report.rebuilt == 2);
 	REQUIRE(report.problems.size() == 3);
 	CHECK(report.problems[0].rfind(UserMapCache::cacheFile(folder) + ": MapCache.ini line 1: ", 0) == 0);
+}
+
+TEST_CASE("user maps: a stale MapCache.ini block does not change what a game goes by: the start spots and players are the map file's")
+{
+	TempFolder tmp;
+	const maptest::Bytes hill = mapBytes({ { "Player_1_Start", { 1, 1, 0 } }, { "Player_2_Start", { 2, 2, 0 } }, { "Player_3_Start", { 3, 3, 0 } } }, "");
+	writeFile(tmp.path / "Hill" / "Hill.map", hill);
+	Win32BIGFileSystem fs;
+	fs.setLocalFolder(tmp.folder());
+	const std::string key = "userdata/maps/hill/hill.map";
+	std::vector<MapCacheEntry> own, other;
+	UserMapCache::Report report;
+	UserMapCache::scan(fs, tmp.folder(), {}, own, report);
+	REQUIRE(own.size() == 1);
+	MapCacheEntry stale;
+	stale.name = key;
+	stale.fileSize = (std::uint32_t)hill.size();
+	stale.fileCRC = 7;
+	stale.numPlayers = 2;
+	stale.isMultiplayer = false;
+	stale.startPositions[1] = { 9, 9, 0 };
+	stale.startPositions[2] = { 8, 8, 0 };
+	stale.displayName = u"Old hill";
+	report = UserMapCache::Report();
+	UserMapCache::scan(fs, tmp.folder(), { stale }, other, report);
+	REQUIRE(other.size() == 1);
+	CHECK(report.cached == 1);
+	CHECK(other[0].displayName == u"Old hill");
+	CHECK(other[0].fileCRC == own[0].fileCRC);
+	CHECK(other[0].numPlayers == 3);
+	CHECK(other[0].isMultiplayer);
+	REQUIRE(other[0].startPositions.size() == 3);
+	for (int i = 1; i <= 3; ++i)
+	{
+		CAPTURE(i);
+		CHECK(other[0].startPositions.at(i).x == own[0].startPositions.at(i).x);
+		CHECK(other[0].startPositions.at(i).y == own[0].startPositions.at(i).y);
+	}
+}
+
+TEST_CASE("user maps: a map whose files changed after the list was read is not the one the list names")
+{
+	TempFolder tmp;
+	writeFile(tmp.path / "Ford" / "Ford.map", mapBytes({ { "Player_1_Start", { 1, 1, 0 } }, { "Player_2_Start", { 2, 2, 0 } } }, ""));
+	writeFile(tmp.path / "Ford" / "map.ini", bytesOf("; one\n"));
+	Win32BIGFileSystem fs;
+	fs.setLocalFolder(tmp.folder());
+	std::vector<MapCacheEntry> maps;
+	UserMapCache::Report report;
+	UserMapCache::scan(fs, tmp.folder(), {}, maps, report);
+	REQUIRE(maps.size() == 1);
+	const std::string name = maps[0].name;
+	const std::uint32_t crc = maps[0].fileCRC, size = maps[0].fileSize;
+	std::string error;
+	CHECK(UserMapCache::hasUserMap(fs, maps, name, crc, size));
+	CHECK_MESSAGE(UserMapCache::sameFiles(fs, name, crc, size, &error), error);
+	CHECK_FALSE(UserMapCache::hasUserMap(fs, maps, name, crc + 1, size));
+	CHECK_FALSE(UserMapCache::sameFiles(fs, name, crc, size + 1, &error));
+	writeFile(tmp.path / "Ford" / "map.ini", bytesOf("; two\n"));
+	CHECK_FALSE(UserMapCache::hasUserMap(fs, maps, name, crc, size));
+	CHECK_FALSE(UserMapCache::sameFiles(fs, name, crc, size, &error));
+	CHECK(error == "the files of the user map '" + name + "' on this disk are not the ones this game was made with");
+	writeFile(tmp.path / "Ford" / "map.ini", bytesOf("; one\n"));
+	CHECK(UserMapCache::hasUserMap(fs, maps, name, crc, size));
+	stdfs::remove_all(tmp.path / "Ford");
+	CHECK_FALSE(UserMapCache::hasUserMap(fs, maps, name, crc, size));
+}
+
+// where the disk tells upper from lower case (Linux) two maps, or two files beside a map, may have one name for the game
+TEST_CASE("user maps: names that differ in case only are a problem, not a map whose files are a matter of chance")
+{
+	TempFolder tmp;
+	const maptest::Bytes first = mapBytes({ { "Player_1_Start", { 1, 1, 0 } }, { "Player_2_Start", { 2, 2, 0 } } }, "");
+	const maptest::Bytes second = mapBytes({ { "Player_1_Start", { 1, 1, 0 } } }, "");
+	writeFile(tmp.path / "Foo" / "Foo.map", first);
+	writeFile(tmp.path / "foo" / "foo.map", second);
+	writeFile(tmp.path / "Bar" / "Bar.map", first);
+	writeFile(tmp.path / "Bar" / "map.ini", bytesOf("a"));
+	writeFile(tmp.path / "Bar" / "Map.ini", bytesOf("b"));
+	int entries = 0;
+	for (const auto &e : stdfs::directory_iterator(tmp.path))
+	{
+		entries += e.is_directory() ? 1 : 0;
+	}
+	if (entries != 3)
+	{
+		MESSAGE("this disk does not tell upper from lower case");
+		return;
+	}
+	Win32BIGFileSystem fs;
+	fs.setLocalFolder(tmp.folder());
+	std::vector<MapCacheEntry> maps;
+	UserMapCache::Report report;
+	UserMapCache::scan(fs, tmp.folder(), {}, maps, report);
+	REQUIRE(maps.size() == 1);
+	CHECK(maps[0].name == "userdata/maps/foo/foo.map");
+	CHECK(maps[0].numPlayers == 1); // the file the name opens
+	REQUIRE(report.problems.size() == 2);
+	CHECK(report.problems[0].find("differ in case only") != std::string::npos);
+	CHECK(report.problems[1].find("differ in case only") != std::string::npos);
 }
 
 TEST_CASE("user maps: the skirmish and multiplayer list shows a multiplayer user map with the official ones, not a one-player one")
@@ -278,10 +387,103 @@ TEST_CASE("user maps: the skirmish and multiplayer list shows a multiplayer user
 		return m;
 	};
 	source.map.push_back(entry("maps/a/a.map", u"Alpha", 2, false));
-	source.map.push_back(entry("d:/data/maps/ford/ford.map", u"ford.map", 2, true));
-	source.map.push_back(entry("d:/data/maps/solo/solo.map", u"solo.map", 1, true));
+	source.map.push_back(entry("userdata/maps/ford/ford.map", u"ford.map", 2, true));
+	source.map.push_back(entry("userdata/maps/solo/solo.map", u"solo.map", 1, true));
 	source.map.push_back(entry("d:/data/other/x/x.map", u"x.map", 2, false)); // neither official nor the user folder's
 	SkirmishGameSetup setup(source, nullptr);
 	CHECK(setup.listedMaps() == std::vector<int>{ 0, 1 });
 	CHECK(setup.mapDisplayName(source.map[1], true) == u"ford.map (2)");
+}
+
+// RW 0x6DD947 (BFME2 0x6DC833) GameState::realMapPathToPortableMapPath: what a game's setup names a user map by
+TEST_CASE("user maps: a user map is named by its portable path, never by its place on this disk")
+{
+	CHECK(UserMapCache::portableKeyOf("D:\\Some Data\\Maps", "d:/some data/maps/My Map/My Map.map") == "userdata/maps/my map/my map.map");
+	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps/", "/data/leaf/Maps/Pack/Deep/Deep.map") == "userdata/maps/pack/deep/deep.map");
+	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", "UserData\\Maps\\My Map\\My Map.map") == "userdata/maps/my map/my map.map"); // already portable
+	for (const char *none : { "userdata/maps/", "userdata/maps/../x/x.map", "UserData\\Maps\\a\\..\\..\\x.map", "userdata/maps/./x.map", "userdata/maps/d:/x/x.map",
+			 "/data/leaf/Maps/../x/x.map", "\\data\\leaf\\maps\\a\\..\\..\\x.map", "/data/leaf/Maps/./x.map", "/data/leaf/Maps/d:/x/x.map" })
+	{
+		CAPTURE(none);
+		CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", none).empty());
+	}
+	for (const char *none : { "/data/leaf/Maps/../x/x.map", "/data/leaf/Maps/./x/x.map", "/data/leaf/Maps/d:/x/x.map" })
+	{
+		CAPTURE(none);
+		CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", none).empty());
+	}
+	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", "/data/leaf/MapsAside/x/x.map").empty());
+	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", "/data/leaf/Maps/").empty());
+	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", "maps/a/a.map").empty());
+	CHECK(UserMapCache::portableKeyOf("", "/a/a.map").empty()); // no folder: no path lies in it
+}
+
+TEST_CASE("user maps: the portable name opens the folder's file and steps nowhere else")
+{
+	TempFolder tmp;
+	writeFile(tmp.path / "Maps" / "My Map" / "My Map.map", bytesOf("map"));
+	writeFile(tmp.path / "Maps" / "My Map" / "map.str", bytesOf("text"));
+	writeFile(tmp.path / "Options.ini", bytesOf("options"));
+	Win32BIGFileSystem fs;
+	CHECK_FALSE(fs.doesFileExist("userdata/maps/my map/my map.map")); // no local folder: nothing is read from disk
+	fs.setLocalFolder((tmp.path / "Maps").u8string());
+	std::vector<std::uint8_t> out;
+	std::string error;
+	REQUIRE_MESSAGE(fs.readFile("userdata/maps/my map/my map.map", out, &error), error);
+	CHECK(out == bytesOf("map"));
+	REQUIRE_MESSAGE(fs.readFile("UserData\\Maps\\My Map\\map.str", out, &error), error);
+	CHECK(out == bytesOf("text"));
+	CHECK_FALSE(fs.doesFileExist("userdata/maps/"));
+	CHECK_FALSE(fs.doesFileExist("userdata/maps/my map"));
+	CHECK_FALSE(fs.doesFileExist("userdata/maps/../options.ini"));
+	CHECK_FALSE(fs.doesFileExist("userdata/options.ini"));
+	CHECK_FALSE(fs.doesFileExist("maps/my map/my map.map"));
+}
+
+TEST_CASE("user maps: the setup sent to the other players and the game record name the map without the player's folder")
+{
+	TempFolder tmp;
+	writeFile(tmp.path / "Ford" / "Ford.map", mapBytes({ { "Player_1_Start", { 1, 1, 0 } }, { "Player_2_Start", { 2, 2, 0 } } }, ""));
+	Win32BIGFileSystem fs;
+	fs.setDerivedFile("maps\\mapcache.ini", bytesOf("MapCache maps_5Ca_5Ca_2Emap\n  isOfficial = no\n  isMultiplayer = yes\n  numPlayers = 2\n  displayName = A_00\nEND\n"), "test");
+	fs.setLocalFolder(tmp.folder());
+	ListSource source;
+	SkirmishFaction men;
+	men.templateName = "FactionMen";
+	men.side = "Men";
+	men.playableSide = true;
+	source.fac.push_back(men);
+	SkirmishColor blue;
+	blue.name = "ColorBlue";
+	source.col.push_back(blue);
+	std::string error;
+	UserMapCache::Report report;
+	REQUIRE_MESSAGE(IniSkirmishSetupSource::loadMapCache(fs, source.map, &error, &report), error);
+	REQUIRE(source.map.size() == 2);
+	SkirmishGameSetup setup(source, nullptr);
+	REQUIRE(setup.listedMaps() == std::vector<int>{ 0, 1 });
+	REQUIRE_MESSAGE(setup.init(u"Player", 1, source.map[1].name, &error), error);
+
+	const std::string leaf = UserMapCache::keyOf(tmp.path.filename().u8string()); // the folder's own name stands for the account's
+	NetByteWriter w;
+	NetPacket::writeGameInfo(w, setup.info(), true, true);
+	const std::string sent = UserMapCache::keyOf(std::string(w.data().begin(), w.data().end()));
+	CHECK(sent.find("userdata/maps/ford/ford.map") != std::string::npos);
+	CHECK(sent.find(leaf) == std::string::npos);
+	const std::string record = SkirmishGameInfoToString(setup.info(), 0);
+	CHECK(record.find("userdata\\maps\\ford\\ford.map;") != std::string::npos);
+	CHECK(UserMapCache::keyOf(record).find(leaf) == std::string::npos);
+
+	// a profile kept by a build before the portable names holds the disk path: the kept game still finds its map
+	std::string kept = tmp.folder() + "/Ford/Ford.map";
+	std::replace(kept.begin(), kept.end(), '/', '\\');
+	SkirmishGameInfo old = setup.info();
+	old.mapName = UserMapCache::keyOf(kept);
+	CHECK_FALSE(setup.restoreSaved(old, UserMapCache::keyOf(kept), 2, &error));
+	CHECK(UserMapCache::keptMapKey(tmp.folder(), kept) == "userdata/maps/ford/ford.map");
+	REQUIRE_MESSAGE(setup.restoreSaved(old, UserMapCache::keptMapKey(tmp.folder(), kept), 2, &error), error);
+	CHECK(setup.info().mapName == "userdata/maps/ford/ford.map");
+	CHECK(UserMapCache::keptMapKey(tmp.folder(), "userdata\\maps\\ford\\ford.map") == "userdata/maps/ford/ford.map");
+	CHECK(UserMapCache::keptMapKey(tmp.folder(), "maps\\Map A\\Map A.map") == "maps/map a/map a.map");
+	CHECK(UserMapCache::keptMapKey("", "maps\\a\\a.map") == "maps/a/a.map");
 }
