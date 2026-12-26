@@ -34,6 +34,7 @@ class GameLogic;
 class Object;
 class Player;
 class SpecialPowerTemplate;
+class ThingTemplate;
 
 class AIActuator
 {
@@ -115,6 +116,8 @@ public:
 	// a left click on the button with `units` selected (its owner first), then on the target if the button waits for one. Unit production, heroes, upgrades, building
 	// with a worker or on a plot, walls, castles, gates, stances, weapon switches, formations, abilities with and without a target
 	Result press(const Units &units, int slot, const Target &target = Target::none());
+	// whether the ghost of the building behind this button is green at the place: what a human sees before the click
+	bool siteIsLegal(ObjectID builder, const ThingTemplate &what, const Target &target) const;
 	Result cancelQueued(ObjectID producer, int slot, bool all = false); ///< the right click on a production or upgrade button
 	Result autoAbility(ObjectID unit, int slot);                        ///< the right click on an ability button: cast by itself, or not
 
