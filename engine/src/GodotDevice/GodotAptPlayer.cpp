@@ -836,7 +836,7 @@ struct AptMenuPlayer::Impl
 	std::map<int, int64_t> levelCommands;
 	// Background.apt replaces the front-end View3D's parent clip on the way back.
 	std::string frontEndPath;
-	std::uint64_t frontEndFrame = 0;
+	bool awaitingHideClip = false;
 	std::vector<std::string> backgroundPaths; // the front-end background's visible commands (paths, alpha), for the reports
 	// lane CAMP-2: the BinkMovie components on screen (the clip's path -> its movie stream), started when first drawn, advanced on the render clock
 	struct MovieSlot
@@ -1811,6 +1811,7 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 	m->levelCommands.clear();
 	m->backgroundPaths.clear();
 	m->frontEndPath.clear();
+	m->awaitingHideClip = false;
 	m->drawnBackdrop.clear();
 	m->fs = fs;
 	m->presentationFs = presentationFs;
@@ -4345,21 +4346,23 @@ void AptMenuPlayer::render(bool force)
 		if (m->shell->wm->backgroundMode() == 1 && current != ops.end())
 		{
 			m->frontEndPath = current->path;
-			m->frontEndFrame = m->A()->frameCount();
+			m->awaitingHideClip = true;
 		}
-		else if (m->shell->shell && dynamic_cast<AptMainMenu *>(m->shell->shell->top()) && !m->presentationFs->is_bfme1())
+		else if (!m->frontEndPath.empty() && m->shell->shell && dynamic_cast<AptMainMenu *>(m->shell->shell->top()) && !m->presentationFs->is_bfme1())
 		{
 			if (current != ops.end())
 			{
 				current->path = m->frontEndPath;
+				m->awaitingHideClip = false;
 			}
-			else if (m->drawnValid && m->A()->frameCount() <= m->frontEndFrame + 1)
+			else if (m->awaitingHideClip)
 			{
-				// runInit can remove the old clip between movie steps. Keep it
-				// underneath the new menu until the next step places its replacement.
+				// The movie can step several times between draws. Keep the last
+				// viewer until the hide clip is actually drawn, irrespective of
+				// the APT clock. Never restore it once the hide clip has ended.
 				const auto &old = m->drawnList.ops;
 				auto previous = std::find_if(old.begin(), old.end(), backdrop);
-				if (previous != old.end())
+				if (m->drawnValid && previous != old.end())
 				{
 					auto next = std::find_if(ops.begin(), ops.end(), [backgroundLevel](const AptCanvasOp &op) { return op.level > backgroundLevel; });
 					ops.insert(next, *previous);
@@ -4373,7 +4376,13 @@ void AptMenuPlayer::render(bool force)
 		else
 		{
 			m->frontEndPath.clear();
+			m->awaitingHideClip = false;
 		}
+	}
+	else if (backgroundLevel < 0)
+	{
+		m->frontEndPath.clear();
+		m->awaitingHideClip = false;
 	}
 	std::uint64_t t2 = time->get_ticks_usec();
 	const bool haveGadgets = buildGadgets(m->gadgets);

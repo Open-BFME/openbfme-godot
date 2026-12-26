@@ -40,6 +40,10 @@ func _run() -> void:
 		await create_timer(2.3).timeout
 		shell.auto_process = false
 		_check(_pose(shell) == 50.0, screen + " background reached its hold")
+		if screen == "Options":
+			# Leave several movie steps between the last render and the pop.
+			# tolerance: the number of steps depends on the movie clock's remainder.
+			_check(shell.tick(0.034) + shell.tick(0.034) + shell.tick(0.034) > 1, "advance multiple APT steps without rendering")
 		shell.shell_pop()
 		shell.render(true)
 		_check(_pose(shell) == 50.0, screen + " keeps the viewer between movie steps, got " + str(_pose(shell)))
