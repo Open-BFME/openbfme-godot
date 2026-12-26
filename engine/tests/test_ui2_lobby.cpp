@@ -98,6 +98,28 @@ TEST_CASE("ui2 retail: the LAN setup page shows the map's picture (W3DDrawMapPre
 		}
 	}
 	REQUIRE(ready);
+	// issue #762: the lobby opens on its Chat tab and the setup page keeps the tab: the map's one is pressed (its own DoButtonCallBack)
+	REQUIRE(run([&] {
+		std::function<AptCharacterInst *(AptCharacterInst *)> find = [&](AptCharacterInst *c) -> AptCharacterInst * {
+			AptSpriteInst *sprite = c ? c->asSprite() : nullptr;
+			for (AptCharacterInst *child : sprite ? sprite->children() : std::vector<AptCharacterInst *>())
+			{
+				if (child && child->instName() == "MapTab" && c->instName() == "TabButtons")
+				{
+					return child;
+				}
+				if (AptCharacterInst *found = find(child))
+				{
+					return found;
+				}
+			}
+			return nullptr;
+		};
+		AptCharacterInst *tab = find(host.wm->apt().level(screen->level()));
+		std::string error;
+		return tab && host.wm->apt().invoke(tab, "DoButtonCallBack", {}, nullptr, &error);
+	}));
+	REQUIRE(run([&] { return !screen->currentMapWindow()->winIsHidden(); }));
 	// the colour boxes: the drop-down button at the right edge, as high as the box (RW 0x725688). The host's own row can be between refreshes here
 	// (MP-2's lobby rebuilds it), so every box that exists is checked and at least seven must
 	int boxes = 0;

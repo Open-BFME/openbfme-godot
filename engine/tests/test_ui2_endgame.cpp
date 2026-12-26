@@ -222,6 +222,22 @@ TEST_CASE("ui2 View3D animation: the mode names (RW 0xDC3BC0), PLAY_TO_FRAME sto
 	CHECK(a.frame() == doctest::Approx(31.0f));
 	a.progress(5100.0, 30.0f);
 	CHECK(a.frame() == doctest::Approx(90.0f)); // held at the target
+	// A slow first draw must not consume the score ornament's whole entrance.
+	AptView3DAnimation frame;
+	frame.setAnimation(51, 7, APT_VIEW3D_MANUAL, 0.0);
+	frame.setAnimation(51, 30, APT_VIEW3D_PLAY_TO_FRAME, 0.0);
+	frame.limitStep(1500.0, 1000.0 / 30.0);
+	frame.progress(1500.0, 60.0f);
+	CHECK(frame.frame() == 9.0f);
+	frame.limitStep(1510.0, 1000.0 / 30.0);
+	frame.progress(1510.0, 60.0f);
+	CHECK(frame.frame() == 9.6f);
+	for (int i = 1; i <= 12; ++i)
+	{
+		frame.limitStep(1510.0 + i * 40.0, 1000.0 / 30.0);
+		frame.progress(1510.0 + i * 40.0, 60.0f);
+	}
+	CHECK(frame.frame() == 30.0f);
 	// ONCE stops at the last frame; LOOP wraps by (frames - 1)
 	AptView3DAnimation once;
 	once.setAnimation(10, 0, APT_VIEW3D_ONCE, 0.0);

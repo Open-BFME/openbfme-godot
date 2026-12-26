@@ -4171,6 +4171,7 @@ RID AptMenuPlayer::takeItem(RID parent, int drawIndex)
 		rs->canvas_item_clear(r);
 		rs->canvas_item_set_canvas_group_mode(r, RenderingServer::CANVAS_GROUP_MODE_DISABLED, 5.0f, false, 0.0f, false);
 		rs->canvas_item_set_clip(r, false);
+		rs->canvas_item_set_modulate(r, Color(1, 1, 1, 1));
 		rs->canvas_item_set_custom_rect(r, false, Rect2());
 		rs->canvas_item_set_material(r, RID());
 		rs->canvas_item_set_copy_to_backbuffer(r, false, Rect2());
@@ -4886,7 +4887,10 @@ void AptMenuPlayer::drawSegment(const AptCanvasList &list, size_t segment, const
 					auto g = gadgetOfPath.find(op.path);
 					if (g != gadgetOfPath.end())
 					{
-						m->gadgetAnchors[g->second] = newItem(parents.back());
+						const RID anchor = newItem(parents.back());
+						m->gadgetAnchors[g->second] = anchor;
+						// Native window children (including start markers and scrollbars) bypass the movie's mesh colours.
+						rs->canvas_item_set_modulate(anchor, Color(1, 1, 1, op.placeholderColor[3]));
 						current = RID();
 					}
 				}
@@ -4919,7 +4923,8 @@ void AptMenuPlayer::drawSegment(const AptCanvasList &list, size_t segment, const
 							}
 						}
 					}
-					m->view3d.draw(item, Rect2(minx, miny, maxx - minx, maxy - miny), op, AptView3DOnMenuLevel(op.path, menuLevels));
+					const bool scoreScreen = m->shell && m->shell->shell && dynamic_cast<AptTimeLine *>(m->shell->shell->top());
+					m->view3d.draw(item, Rect2(minx, miny, maxx - minx, maxy - miny), op, AptView3DOnMenuLevel(op.path, menuLevels), scoreScreen);
 					break;
 				}
 				if (m->shell && op.nativeTag && m->shell->wm->renderCallback(op.symbolName))
@@ -5132,7 +5137,7 @@ void AptMenuPlayer::drawSegment(const AptCanvasList &list, size_t segment, const
 							}
 							RID item = newItem(parents.back());
 							current = RID();
-							addTextureUV(rs, item, Rect2(minx, miny, maxx - minx, maxy - miny), it->second, picture->uvLo, picture->uvHi, Color(1, 1, 1, 1));
+							addTextureUV(rs, item, Rect2(minx, miny, maxx - minx, maxy - miny), it->second, picture->uvLo, picture->uvHi, Color(1, 1, 1, op.placeholderColor[3]));
 						}
 						break;
 					}
@@ -5194,7 +5199,7 @@ void AptMenuPlayer::drawSegment(const AptCanvasList &list, size_t segment, const
 							}
 							rs->canvas_item_set_material(item, material->get_rid());
 						}
-						rs->canvas_item_add_texture_rect_region(item, Rect2(minx, miny, maxx - minx, maxy - miny), tex->get_rid(), src, Color(1, 1, 1, 1));
+						rs->canvas_item_add_texture_rect_region(item, Rect2(minx, miny, maxx - minx, maxy - miny), tex->get_rid(), src, Color(1, 1, 1, picture ? op.placeholderColor[3] : 1.0f));
 						break;
 					}
 				}
@@ -5580,6 +5585,19 @@ void AptMenuPlayer::drawGadgets(const GadgetDrawList &commands)
 					break; // reported through gadgetErrors
 				}
 				const Vector2 a = toWindow((float)c.x0, (float)c.y0), b = toWindow((float)c.x1, (float)c.y1);
+				// Checkbox sprites share an atlas with opaque controls immediately above and below.
+				// Keep bilinear samples inside the first and last texel centres at fractional scales.
+				// Only the image coordinates change. The gadget's layout and hit rectangle stay intact.
+				if (c.drawer && c.x1 - c.x0 == c.y1 - c.y0 && sm.layer->gadgets().winIsAlive(c.drawer) &&
+					BitTest(const_cast<GameWindow *>(c.drawer)->winGetStyle(), GWS_CHECK_BOX))
+				{
+					const float dx = std::clamp(img->uvHi[0] - img->uvLo[0], -1.0f / texture->get_width(), 1.0f / texture->get_width()) * 0.5f;
+					const float dy = std::clamp(img->uvHi[1] - img->uvLo[1], -1.0f / texture->get_height(), 1.0f / texture->get_height()) * 0.5f;
+					const float lo[] = { img->uvLo[0] + dx, img->uvLo[1] + dy };
+					const float hi[] = { img->uvHi[0] - dx, img->uvHi[1] - dy };
+					addTextureUV(rs, item(), Rect2(a, b - a), texture, lo, hi, colour(c.color));
+					break;
+				}
 				addTextureUV(rs, item(), Rect2(a, b - a), texture, img->uvLo, img->uvHi, colour(c.color));
 				break;
 			}

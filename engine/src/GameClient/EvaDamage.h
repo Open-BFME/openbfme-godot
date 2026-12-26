@@ -13,10 +13,12 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 struct ClientEvent;
 class DrawableManager;
+class ThingTemplate;
 
 namespace EvaDamage
 {
@@ -30,8 +32,16 @@ struct Stats
 	std::string lastEvent;           ///< the last event name reported to TheEva ("" none)
 };
 
+// a template's Eva damage rows (EvaDamageNotice.h templateEvent / timeoutFrames), read by name once: a big battle asks for them for every hit
+struct TemplateRows
+{
+	std::string ambushed, byFire, shrouded, damaged, far;
+	UnsignedInt timeoutFrames = 0;
+};
+using TemplateCache = std::unordered_map<const ThingTemplate *, TemplateRows>; ///< of one game's templates
+
 // RW 0x67B596 .. 0x67B776 for one EVA_DAMAGED event
-void apply(const ClientEvent &ev, DrawableManager &drawables, Stats &stats);
+void apply(const ClientEvent &ev, DrawableManager &drawables, Stats &stats, TemplateCache &templates);
 
 // the stop of the port's inferences (S-7090), for the live audio report (GameWorld.get_audio_report().stops)
 std::vector<std::string> acceptanceStops();

@@ -854,6 +854,12 @@ TEST_CASE("retail shell: the main-menu click on Skirmish pushes Skirmish.apt int
 	// clicking Skirmish again does not push a second one (ShowSkirmish.cpp: only when the singleton does not exist)
 	fx.wm->invokeCallback("AptMainMenu::Skirmish", "");
 	CHECK(fx.shell->screenCount() == 2);
+	fx.wm->setBackground(1);
+	fx.shell->pop();
+	fx.tick(2);
+	REQUIRE(fx.shell->screenCount() == 1);
+	CHECK(fx.shell->top()->filename() == "MainMenu.apt");
+	CHECK(fx.wm->backgroundMode() == 0);
 }
 
 // ============================================================================================================================
@@ -923,7 +929,7 @@ TEST_CASE("menustyle: BFME2 campaign commands preserve alignment and difficulty 
 	}
 }
 
-TEST_CASE("bfme1 main menu: returning hides the submenu background without changing BFME2 or RotWK")
+TEST_CASE("main menu: returning clears the front-end background on every visit")
 {
 	for (const std::string style : { "bfme1", "bfme2", "rotwk", "no-filesystem" })
 	{
@@ -960,7 +966,7 @@ TEST_CASE("bfme1 main menu: returning hides the submenu background without chang
 			fx.tick();
 			REQUIRE(fx.shell->top() != nullptr);
 			CHECK(fx.shell->top()->filename() == "MainMenu.apt");
-			CHECK(fx.wm->backgroundMode() == (style == "bfme1" ? 0 : 1));
+			CHECK(fx.wm->backgroundMode() == 0);
 		}
 	}
 }

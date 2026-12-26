@@ -84,6 +84,7 @@ class FXPlayer;
 class GodotWeather; // lane WEATHER-1
 class RetailFileSystem;
 class W3DInstancer;
+class PlacementGhostRenderer;
 
 class GameWorld : public Node3D
 {
@@ -751,6 +752,12 @@ private:
 	Dictionary campaignHudStart() const; ///< lane BFME2CAMP1: the HUD's start of a campaign mission or tutorial (the local player, the first camera)
 	std::unique_ptr<NewGameStart> m_start;           ///< the prepared new game (LiveGame::Options::start points into it)
 	std::vector<MapCacheEntry> m_mapCache;           ///< maps\\mapcache.ini and the user maps (issue #627), read by setup()
+	struct DecalSpecCache
+	{
+		bool resolved = false;
+		bool has = false;
+		BlobShadow::DecalSpec spec;
+	};
 	struct EntryView
 	{
 		int64_t instance = -1;
@@ -764,6 +771,9 @@ private:
 		const void *streakSource = nullptr;  ///< lane PERF-3: the entry's module data the streak cast below was made from
 		const W3DStreakDrawModuleData *streak = nullptr; ///< lane PERF-3: that data as a W3DStreakDraw's (refresh_streaks), null for other modules
 		bool streakKnown = false;
+		// update_decal_shadows: the entry's decal shadow (m_decalSpecs' row, or none) and the template, module data and model state it was looked up for
+		const DecalSpecCache *decalSpec = nullptr;
+		const void *decalTemplate = nullptr, *decalData = nullptr, *decalState = nullptr;
 		bool posed = false;
 		float offsetZ = 0.0f;           ///< RENDER-2: the construction offset the instance's transform carries (DrawEntry::constructionOffsetZ)
 		float opacity = 1.0f;           ///< PROJ-2: the drawable's fade the instance shows (Drawable::drawOpacity)
@@ -807,6 +817,7 @@ private:
 		unsigned seenChange = 0xFFFFFFFFu;
 		Transform3D lastXf;
 		bool haveXf = false;
+		bool siteVisible = false; ///< owner-visible pending construction, drawn by the placement renderer
 		bool fogHidden = false; ///< VIS-1: the local player cannot see the object (RW 0xB4E890 SHROUDED)
 		bool fogLook = false;   ///< lane BLOBSHADOW-1: drawn as fogged (a ghost of a structure seen before): retail draws its blob not (setFullyObscuredByShroud)
 		std::vector<EntryView> entries;
@@ -819,8 +830,6 @@ private:
 	Array m_commandErrors;
 	void clear_scene();
 	void build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops);
-	// S-029 (1): no pivot-fade dither for the first two seconds of a game (GodotGameWorldPrewarm.cpp).
-	void begin_fade_warmup();
 	// Lane PERF-4 (owner report 2026-11-10): every player's units / buildings, their player-coloured variants and the map's neutral
 	// objects, plus GameData's move hint, are built during the load, so the first one of each does not pay the W3D / texture /
 	// material cost in the middle of a game. The models stay in `m_dynamicModels` with no instance (nothing is drawn). The placement
@@ -888,13 +897,9 @@ private:
 	BlobShadow::DecalFades m_decalFades;
 	double m_decalClockMs = 0.0;
 	std::vector<SelectionDecal> m_decalShadows;
-	struct DecalSpecCache
-	{
-		bool resolved = false;
-		bool has = false;
-		BlobShadow::DecalSpec spec;
-	};
 	std::map<std::tuple<const void *, const void *, const void *>, DecalSpecCache> m_decalSpecs;
+	const DecalSpecCache &decal_spec(const Drawable &d, const DrawEntry &e, EntryView *view); // looked up once per change of the entry's state
+	std::vector<std::uint8_t> m_decalVisit, m_streakVisit; // per drawable slot: the walk below has something to do for it
 	static inline bool s_shadowDecals = false;
 	static inline bool s_shadowVolumes = false;
 
@@ -1021,12 +1026,13 @@ private:
 	std::vector<FootprintView> m_footprintViews;
 	void clearFootprint(const Coord3D &pos, float angle, const std::vector<ObjectGeometry::Shape> &shapes, bool propsOnly);
 	size_t m_treeEventsSeen = 0;
-	void heldClientWork(); // lane RENDERWAIT-1: the render side's reads of the live logic, where it is held
+	void heldClientWork(double dt); // lane RENDERWAIT-1: the render side's reads of the live logic, where it is held
 	void updateTreeTopple(double dt);
 	std::unique_ptr<W3DVegetationSway> m_vegSway; ///< lane VISUAL-2: the W3DTreeDraw trees' sway (null: the map has none)
 	std::array<int64_t, 11> m_swayTypeCounts{}; ///< lane VISUAL-2: the trees given each sway type (0: TaintedTree)
 	void updateTreeSway(double dt);
 	uint64_t m_staticId = 0, m_dynamicId = 0;
+	std::map<size_t, std::unique_ptr<PlacementGhostRenderer>> m_placedSites;
 	std::vector<DrawableView> m_views;       ///< index = drawable id
 	std::map<std::string, int64_t> m_dynamicModels, m_staticModels;
 	Dictionary m_report;
@@ -1063,6 +1069,8 @@ private:
 	bool m_renderInterpolation = true; ///< SMOOTH-1: handed to every LiveGame this world makes
 	bool m_logicThreadDefault = true;  ///< SMOOTH-1: the logic worker of the next load (option logic_thread)
 	double m_fxPendingDt = 0.0; ///< SMOOTH-1: render time the effect player has not stepped yet (the worker was busy)
+	UnsignedInt m_audioFrameSeen = 0xFFFFFFFFu; ///< the logic frame heldClientWork last saw (a big battle's audio waits one render frame after a new one)
+	bool m_audioWaited = false;
 	unsigned long long m_shroudVersionShown = ~0ull; ///< SMOOTH-1: the shroud view version of the shroud texture
 	const void *m_shroudViewShown = nullptr;
 	size_t m_animatedDrawables = 0;

@@ -693,7 +693,10 @@ TEST_CASE("SPELLAUDIT-1 retail: Army of the Dead's six hordes each fill with 16 
 	auto ctx = shared->world->enterContext();
 	OneCast c(*shared, 0, "SpellBookArmyoftheDead", 60);
 	CHECK(c.made("RohanOathbreakerHordeSmall").size() == 6u);
-	CHECK(c.made("RohanOathbreaker").size() == 96u); // OATHBREAKER_SMALL_HORDE_SIZE 16 x 6
+	// RohanOathbreaker's BuildVariations: every member is made as one of the three (ThingFactory::newObject, RW 0x6D168B), none under the plain name
+	const size_t members = c.made("RohanOathbreaker1").size() + c.made("RohanOathbreaker2").size() + c.made("RohanOathbreaker3").size();
+	CHECK(members == 96u); // OATHBREAKER_SMALL_HORDE_SIZE 16 x 6
+	CHECK(c.made("RohanOathbreaker").empty());
 }
 
 TEST_CASE("SPELLAUDIT-1 retail: Dragon Strike makes one SpellBookDragonStrikeDragon from the map edge (OCL_SpellBookDragonStrike, S-931 closed)")

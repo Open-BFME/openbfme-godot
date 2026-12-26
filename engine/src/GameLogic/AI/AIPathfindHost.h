@@ -286,6 +286,9 @@ public:
 	// lane WALL-1: the wall top and ramp surfaces of a wall piece (the draw module's WallBoundsMesh / RampMesh1 / RampMesh2 at the object's transform), null
 	// for every other object (RW 0x936B7D -> Pathfinder::ClassifyWall, BFME2 0x92F63F, asks the object's drawable)
 	virtual const PathfindWallGeometry *getWallGeometry() const { return nullptr; }
+	// #670: the drawable null test RW 0x936CBB .. 0x936CC0 (BFME2 0x930350 .. 0x930355): whether getWallGeometry's null means "the model has none of the meshes" (true)
+	// or "nothing can be asked" (false: a logic without wall meshes)
+	virtual bool hasWallDrawable() const { return false; }
 	// lane WALL-2: RW 0x6822E2 .. 0x682307 (Waypoint::isValidUnitType without AllowNonSkirmishAIUnits): the controlling player is a skirmish AI player (RW
 	// 0x6AAC66) that TheSkirmishAIManager runs (RW 0x6A950B)
 	virtual bool isSkirmishAIControlled() const { return false; }

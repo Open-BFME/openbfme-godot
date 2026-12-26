@@ -3,23 +3,54 @@ extends Control
 var shell: Node2D
 var graph := {}
 var rect := Rect2()
+
+const SWEEP_SECONDS := 2.0
+var reveal := 1.0
+var _auto_playing := false
+
+func update_graph(data: Dictionary, auto_playing: bool, delta: float) -> void:
+	# The movie switches modes itself. Skip ends playback and enables manual
+	# review. A natural transition to the last graph also hides Skip.
+	if data.get("mode") != graph.get("mode"):
+		var finale: bool = _auto_playing and reveal >= 1.0 and graph.get("mode") in ["Resources", "Territories"] and data.get("mode") == "FinalScore"
+		reveal = 0.0 if auto_playing or finale else 1.0
+	elif _auto_playing and not auto_playing:
+		reveal = 1.0
+	else:
+		reveal = minf(1.0, reveal + delta / SWEEP_SECONDS)
+	_auto_playing = auto_playing
+	graph = data
+
+# Clip by match time, even when one player's samples stop before the others.
+# Interpolate the leading segment so sparse samples don't make the tip jump.
+func visible_points(points: PackedVector2Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var stride := maxi(1, points.size() / 600)
+	var previous := Vector2.ZERO
+	# Always include the final sample, even if it falls between strides.
+	for index in range(0, points.size() + stride - 1, stride):
+		var point := points[mini(index, points.size() - 1)]
+		var past_tip := reveal < 1.0 and point.x > reveal
+		if past_tip:
+			if out.is_empty() or previous.x >= reveal:
+				break
+			point = previous.lerp(point, inverse_lerp(previous.x, point.x, reveal))
+		out.append(rect.position + Vector2(point.x * rect.size.x, (1.0 - clampf(point.y, 0.0, 1.0)) * rect.size.y))
+		if past_tip:
+			break
+		previous = point
+	return out
+
 func _draw() -> void:
 	if graph.is_empty() or rect.size.x <= 0.0:
 		return
 	var lines: Array = graph.get("lines", [])
 	for l in lines:
+		var out := visible_points(l.points)
+		var c := Color.hex(((int(l.color) & 0xFFFFFF) << 8) | 0xFF)
 		for pass_i in 2:
-			var c := Color.hex(((int(l.color) & 0xFFFFFF) << 8) | 0xFF)
-			var pts: PackedVector2Array = l.points
-			if pts.size() < 2:
-				continue
-			var out := PackedVector2Array()
-			var stride := maxi(1, pts.size() / 600)
-			for i in range(0, pts.size(), stride):
-				var p: Vector2 = pts[i]
-				out.append(rect.position + Vector2(p.x * rect.size.x, (1.0 - clampf(p.y, 0.0, 1.0)) * rect.size.y))
-			var last: Vector2 = pts[pts.size() - 1]
-			out.append(rect.position + Vector2(last.x * rect.size.x, (1.0 - clampf(last.y, 0.0, 1.0)) * rect.size.y))
+			if out.size() < 2:
+				break
 			# RW 0x924DD1 twice: width 3 with alpha, then width 1 opaque
 			if pass_i == 0:
 				draw_polyline(out, Color(c, 0.35), 3.0, true)
@@ -47,7 +78,7 @@ func marker_commands(lines: Array = []) -> Array:
 	return commands
 
 func _append_marker(commands: Array, name: String, point: Vector2) -> void:
-	if shell == null: return
+	if shell == null or (reveal < 1.0 and point.x > reveal): return
 	if not _images.has(name):
 		_images[name] = shell.shell_mapped_image(name)
 		if not _images[name].get("ok", false):
