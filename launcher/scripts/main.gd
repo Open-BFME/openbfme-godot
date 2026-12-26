@@ -5,7 +5,8 @@
 ## or the one progress bar (MB, MB/s, time left, Pause / Cancel), Check for updates and PLAY. At start (and every hour while it stays
 ## open) it checks for updates and, with "Update automatically" on (the default), installs a newer game build of the channel in the
 ## background (verified, see scripts/core/updater.gd) and stages a newer launcher; Play keeps starting the installed version meanwhile
-## and the new one from the next Play on. Offline or on an API error it says why the update was skipped and Play starts the newest
+## and the new one from the next Play on. A staged launcher replaces this one by itself: the window closes and opens again once it is not in
+## use (scripts/core/self_restart.gd). Offline or on an API error it says why the update was skipped and Play starts the newest
 ## verified installed version. The window shows no home folder or user name (scripts/ui/paths.gd).
 ##
 ## Command line (after `--`; with any of these the launcher runs without a window and exits, for tests and scripted use):
@@ -62,6 +63,7 @@
 ##   exactly that (the screenshots at 1280x720 and 1280x800 on any display).
 ## Test options (honoured only by a development run or a test package, BuildInfo.tests_allowed):
 ##   --api-base=http://127.0.0.1:<port>   the API origin (a local test server); --trust-key=<64 hex>[,<64 hex>...]   the release key(s) of a development run; --trust-nightly-key=<64 hex>[,<64 hex>...]   (lane RELGH-2) nightly-only keys;
+##   --ui-restart   (with --screenshot) the window closes and opens again for a staged launcher first, as it does without --screenshot;
 ##   --repo=<owner>/<name>   the repository; --launcher-dir=<folder>   the launcher's own folder in a development run (the combined
 ##   package's game beside it, the staged launcher update); --launcher-version=<version>   its version there; --aio-base=http://127.0.0.1:<port>   the AIO service's stand-in (both of its hosts);
 ##   --aio-pins=<file>   made-up pinned tables (JSON) for that stand-in; --aio-stop-after=<folder>/<file>:<pause|cancel>   a stop right
@@ -82,6 +84,7 @@ const AppIcon := preload("res://scripts/ui/app_icon.gd") # lane OWNERFIX-3
 const Updater := preload("res://scripts/core/updater.gd")
 const MacOSUpdate := preload("res://scripts/core/macos_update.gd")
 const SelfUpdate := preload("res://scripts/core/self_update.gd")
+const SelfRestart := preload("res://scripts/core/self_restart.gd")
 const Semver := preload("res://scripts/core/semver.gd")
 const Log := preload("res://scripts/core/launcher_log.gd")
 const GlibcCheck := preload("res://scripts/core/glibc_check.gd")
@@ -133,7 +136,7 @@ const UrlHandler := preload("res://scripts/core/url_handler.gd")
 const DesktopEntry := preload("res://scripts/core/desktop_entry.gd") # lane OWNERFIX-3
 # the test options (honoured only by a development run or a test package); ONLINE-2 r2: also the only arguments allowed before --open-url there
 const TEST_OPTIONS := ["--api-base=", "--trust-key=", "--trust-nightly-key=", "--repo=", "--test-kill-at=", "--aio-base=", "--aio-pins=", "--aio-stop-after=", "--ui-demo=",
-	"--ui-stop=", "--ui-then=", "--launcher-dir=", "--launcher-version=", "--test-macos-kill-at=", "--ui-play=", "--mod-stop-after=", "--language="]
+	"--ui-stop=", "--ui-then=", "--ui-restart", "--launcher-dir=", "--launcher-version=", "--test-macos-kill-at=", "--ui-play=", "--mod-stop-after=", "--language="]
 const RECHECK_SECONDS := 3600.0  # lane UI-5: while the launcher stays open, it looks for updates again every hour
 
 var info: RefCounted
@@ -215,6 +218,7 @@ var _pause: Button
 var _cancel: Button
 var _play: Button
 var _message: MessagePanel
+var _restart: SelfRestart     # LAUNCHRESTART-1: closes this window for a staged launcher and opens the new one (null: a screenshot, a demo)
 
 
 func _ready() -> void:
@@ -353,6 +357,10 @@ func _ready() -> void:
 		get_tree().quit(0 if result.ok else 1)
 		return
 	var start := SelfUpdate.on_start(updater, args, GameStart.request_of(args) == "" or SelfUpdate._arg(args, "--apply-update=") != "")
+	var why_not: String = await SelfRestart.helper_started(updater, start, false) if start.exit and start.has("helper") else ""
+	if why_not != "":
+		SelfRestart.not_started(updater, start, why_not)
+		start = {"exit": false, "message": L10n.t("launcher.self_restart.stays", {"version": start.tag})}
 	if start.exit:
 		get_tree().quit(0)
 		return
@@ -391,7 +399,7 @@ func _ready() -> void:
 		_instance = InstanceLock.new(OS.get_user_data_dir(), info.version)
 		# lane ONEZIP-1: a background update a directly started game asked for holds the lock: it is asked to stop (its download resumes
 		# here) and this launcher takes over
-		if not _instance.acquire() and not GameStart.take_over(_instance):
+		if not _instance.acquire() and not GameStart.take_over(_instance) and not await _lock_after_swap(args):
 			# Sol r4: "already open" only when the port's holder answered as a launcher; another program on the port is said as such
 			var why := L10n.t("launcher.main.already_open", {"launcher": _instance.other_launcher}) \
 				if _instance.other_launcher != "" else L10n.t("launcher.main.cannot_start_port", {"error": _instance.error})
@@ -406,6 +414,7 @@ func _ready() -> void:
 		return
 	_problem = problem
 	_build_ui()
+	_init_restart(args)
 	_init_social()
 	_crash_start()
 	if start.message != "":
@@ -440,6 +449,55 @@ func _ready() -> void:
 	for a in args:
 		if a.begins_with("--screenshot="):
 			_screenshot(a.substr(13))
+
+
+## LAUNCHRESTART-1: the screen and the place of the window that closed itself for an update; and this window's own restart. Not for a
+## --screenshot start, which saves its picture and quits, unless the test asks for it (--ui-restart: it then waits for the restart)
+func _init_restart(args: PackedStringArray) -> void:
+	var kept := SelfRestart.take_view(updater)
+	if _screens.has(kept.get("screen", "")):
+		_show_screen(kept.screen)
+	if not kept.is_empty() and DisplayServer.get_name() != "headless":
+		SelfRestart.restore_window(get_window(), kept)
+	SelfRestart.note_start(updater, args)
+	if _demo != "" or (Array(args).any(func(a): return a.begins_with("--screenshot=")) and not (info.tests_allowed() and "--ui-restart" in args)):
+		return
+	_restart = SelfRestart.new(updater, _restart_waits_for, func() -> Dictionary:
+		var v := SelfRestart.window_view(get_window())
+		v["screen"] = _screen
+		return v)
+	_restart.status.connect(_set_status)
+	add_child(_restart)
+
+
+## LAUNCHRESTART-1: a start that follows a swap waits a little for the launcher lock: the window it replaces may still be closing
+func _lock_after_swap(args: PackedStringArray) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while SelfUpdate.follows_swap(args) and Time.get_ticks_msec() - t0 < 15000:
+		await get_tree().create_timer(0.1).timeout
+		if _instance.acquire():
+			return true
+	return false
+
+
+## why this window must not close now, "" when it may (a word for the log)
+func _restart_waits_for() -> String:
+	if _busy() or _thread != null:
+		return "job"
+	if _paused != "":
+		return "paused"
+	# a tooltip is a window too, and stays for as long as the mouse rests
+	if _message.visible or _verify_panel.visible or get_window().get_embedded_subwindows().any(func(w: Window) -> bool: return w.theme_type_variation != &"TooltipPanel"):
+		return "dialog"
+	if _multiplayer != null and _multiplayer.find_children("*", "LineEdit", true, false).any(func(e: LineEdit) -> bool: return e.text != ""):
+		return "typing"
+	if _quit_when_done:
+		return "game"
+	if _social != null and (_social.is_signed_in() or _social.busy) or _multiplayer != null and _multiplayer.oauth_in_progress():
+		return "signed-in"
+	if DisplayServer.get_name() != "headless" and not get_window().has_focus():
+		return SelfRestart.NOT_IN_FRONT
+	return ""
 
 
 ## lane CRASHACT-1 (scripts/core/launcher_crash.gd): the last launcher's crash reported (queued, or offered when automatic reports are off), this
@@ -539,7 +597,9 @@ func _screenshot(path: String) -> void:
 func _settle() -> void:
 	var start := Time.get_ticks_msec()
 	var frames := 0
-	while (_busy() or frames < 10) and Time.get_ticks_msec() - start < 120000:
+	# a job that has just ended is only looked at in its deferred _finish, which joins its thread
+	var restarting := func() -> bool: return _restart != null and (_thread != null or _restart.running or (_restart.is_processing() and _restart_waits_for() == ""))
+	while (_busy() or frames < 10 or restarting.call()) and Time.get_ticks_msec() - start < 120000:
 		await get_tree().process_frame
 		frames += 1
 	for i in 10:
@@ -1859,6 +1919,8 @@ func _busy() -> bool:
 ## Play waits only for a job that changes the version it starts (a reinstall of it) or downloads the games; a background update of a
 ## newer version does not stop it (that version is used from the next Play on)
 func _play_blocked() -> bool:
+	if _restart != null and _restart.running:
+		return true  # LAUNCHRESTART-1: the new launcher's window would open over the game
 	# MACFIX-1 (issue #46): the running job first; the update lock's state is a process start (the bundle swap helper)
 	# lane MODS-3: also while a mod downloads (its folder is half old, half new until the download is checked)
 	if _busy() and (_job_kind in ["aio", "mod", "christmas", "verify-files", "repair-files"] or (_job_target != "" and _job_target == _pv)):
@@ -1897,7 +1959,7 @@ func _set_buttons() -> void:
 
 
 func _start_job(job: Callable, kind: String, target := "") -> void:
-	if _busy():
+	if _busy() or (_restart != null and _restart.running):
 		return
 	if _thread != null:
 		_thread.wait_to_finish()
@@ -1933,6 +1995,7 @@ func _finish(text: String, err := "", state := "", tag := "", operation := Playe
 	if state != "":
 		_set_update_state("failed" if err != "" else state, tag)
 	_set_status(text, operation if err != "" else -1)
+	var asked := _job_kind != "check"  # the Update button, not a check on its own
 	_job_kind = ""
 	_job_target = ""
 	_show_progress(_paused != "")
@@ -1955,6 +2018,9 @@ func _finish(text: String, err := "", state := "", tag := "", operation := Playe
 		elif _quit_when_done:
 			Log.line("LAUNCHER the background update finished while the game runs: the launcher closes (%s)" % text)
 			get_tree().quit(0)
+			return
+	if _restart != null and (asked or updater.auto_update()):
+		_restart.look()
 
 
 ## the hourly check while the launcher stays open (installs in the background when updating by itself is on)
@@ -2625,11 +2691,12 @@ func _no_game() -> void:
 		if not chan.is_empty():
 			_set_status(L10n.t("launcher.main.no_game_downloading", {"tag": chan[0].tag}))
 			_start_job(_job_install.bind(chan[0], false), "install", chan[0].tag)
-			_message.show_error(L10n.t("launcher.main.downloading_game_title"), L10n.t("launcher.main.downloading_tag_now", {"reason": why, "tag": chan[0].tag}), _about())
+			_message.show_error(L10n.t("launcher.main.downloading_game_title"), L10n.t("launcher.main.downloading_tag_now", {"reason": why, "tag": chan[0].tag}), _about(),
+				PlayerMessages.Operation.GUIDANCE)
 			return
 	elif _busy() and _job_kind in ["check", "install"]:
 		why = L10n.t("launcher.main.downloading_now", {"reason": why})
-	_show_error(L10n.t("launcher.main.no_game_title"), why)
+	_show_error(L10n.t("launcher.main.no_game_title"), why, PlayerMessages.Operation.GUIDANCE)
 
 
 func _init_social() -> void:

@@ -260,7 +260,7 @@ def test_exported_launcher_closing_while_the_lobby_has_not_answered_does_not_cra
 ])
 def test_bundled_package_that_is_not_the_signed_one_is_refused_by_name(mac, tmp_path: Path, home: Path, damage: str, why: str):
     """no payload inventory, a changed signed file, a file added inside an app (its code seal) or an inventory signed by another key:
-    Play does not start the game and the window says why (the status line, and the dialog)"""
+    Play does not start the game and a dialog says so"""
     server = ReleaseServer()
     try:
         root = _package_folder(tmp_path / "Open BFME", mac, seal=damage != "unsealed")
@@ -274,7 +274,8 @@ def test_bundled_package_that_is_not_the_signed_one_is_refused_by_name(mac, tmp_
         assert played == "", played
         assert "LAUNCHER ui test: PLAY pressed" in log and why in log, log
         dialog = [line for line in log.splitlines() if "LAUNCHER ui dialog: " in line][-1]
-        assert why in dialog, dialog
+        # what was found is in the log and in Copy details; the dialog of a game that did not start keeps to plain words
+        assert why in dialog or "The game did not start: " in dialog and "Copy details" in dialog, dialog
     finally:
         server.stop()
 
@@ -865,7 +866,7 @@ def test_icloud_metadata_on_the_unpacked_package_is_no_change_and_play_starts_it
 def test_a_real_change_under_icloud_metadata_is_still_refused_by_name(mac, tmp_path: Path, home: Path, change: str, why: str):
     """issue #47's fix keeps tamper detection: with the same metadata, a file added inside an app, an AppleDouble file inside an app
     (not ignored there: the seal refuses it), a changed sealed file or a changed signed file outside the apps is refused, Play starts
-    nothing, and the dialog names what was found"""
+    nothing, and the log names what was found"""
     server = ReleaseServer()
     try:
         root = _unzip_like_finder(_release_zip(tmp_path, mac), tmp_path / "Desktop")
@@ -883,7 +884,8 @@ def test_a_real_change_under_icloud_metadata_is_still_refused_by_name(mac, tmp_p
         assert played == "", played
         assert "LAUNCHER ui test: PLAY pressed" in log and why in log, log
         dialog = [line for line in log.splitlines() if "LAUNCHER ui dialog: " in line][-1]
-        assert why in dialog, dialog
+        # what was found is in the log and in Copy details; the dialog of a game that did not start keeps to plain words
+        assert why in dialog or "The game did not start: " in dialog and "Copy details" in dialog, dialog
     finally:
         server.stop()
 

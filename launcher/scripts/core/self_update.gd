@@ -9,16 +9,19 @@
 ##   1. the running launcher (old) sees <dir>/update/ staged: it checks every staged file against the cached signed manifest of that
 ##      version (a mismatch removes update/), writes the journal (state "begin", the old executable's SHA-256 and the new one's FROM THE
 ##      SIGNED MANIFEST),
-##      starts the staged executable as the HELPER (<dir>/update/<exe> -- --apply-update=<dir>) and exits at once;
-##   2. the helper waits for the old process to end, then: <exe> -> <exe>.old (a verified copy), update/<exe> -> <exe>.new (a verified
-##      copy), and <exe>.new renamed over <exe> in one atomic rename (Linux rename(2); Windows MoveFileEx with MOVEFILE_REPLACE_EXISTING,
+##      starts the staged executable as the HELPER (<dir>/update/<exe> -- --apply-update=<dir>) and exits once that says it runs;
+##   2. the helper waits for the old process to end (_old_runs; on Windows _replace_when_free, just before the rename), then:
+##      <exe> -> <exe>.old (a verified copy), update/<exe> -> <exe>.new (a verified copy), and <exe>.new renamed over <exe> in one
+##      atomic rename (Linux rename(2); Windows MoveFileEx with MOVEFILE_REPLACE_EXISTING,
 ##      through `cmd /c move /y`, because Godot's DirAccess.rename removes the target first); journal "placed";
 ##   3. the helper starts the new <exe> with --after-update; the new launcher sets the journal to "confirmed" as the first thing it does;
 ##      the helper polls for that from its main loop (a windowed launcher must keep handling messages: under Wine a new Godot process
 ##      did not get past its start otherwise, so on Windows the swap happens only at a start with a window) and exits;
 ##   4. not confirmed within START_TIMEOUT_MS (or the new process ended first): the helper stops it (its own child, by pid), puts
 ##      <exe>.old back over <exe> with the same atomic rename, journal "rolled-back", records the version as rejected (never staged
-##      again automatically) and starts the previous launcher;
+##      again automatically) and starts the previous launcher. When the launcher cannot be replaced at all (a full disk, a read-only
+##      folder), the helper starts the untouched previous launcher with --update-waits: the player is never left without a window, and
+##      that start does not try the swap again (LAUNCHRESTART-1);
 ##   5. the next start after "confirmed" removes <exe>.old, update/ and the journal (the previous launcher is kept until the new one
 ##      has started once).
 ## Recovery at a start, by journal state and the SHA-256 of the executable at the name: "begin" with the new executable in place (the
@@ -31,14 +34,45 @@ const Log := preload("res://scripts/core/launcher_log.gd")
 const Updater := preload("res://scripts/core/updater.gd")
 const Semver := preload("res://scripts/core/semver.gd")
 const L10n := preload("res://scripts/l10n/l10n.gd")
+const UpdateHelper := preload("res://scripts/core/update_helper.gd")
 
 const START_TIMEOUT_MS := 60000
 const MAX_ATTEMPTS := 3
+const OLD_ENDS_MS := 30000  # how long the helper waits for the launcher that started it to end
 const DOCS := ["README.txt", "LICENSE", "NOTICE", "VERSION"]
+const UPDATE_WAITS := UpdateHelper.UPDATE_WAITS
+# what the launcher itself adds to a start (a Mac's: MacOSUpdate): a launcher started by it does not hand them on
+const SWAP_ARGS := ["--apply-update=", "--after-update=", "--old-pid=", UPDATE_WAITS, "--apply-macos-update=", "--macos-old-pid=",
+	"--macos-force-rollback", "--macos-update-confirm="]
 
 
 static func journal_path() -> String:
 	return OS.get_user_data_dir().path_join("launcher-update.json")
+
+
+## LAUNCHRESTART-1: this window goes on after all: its helper, which waits for this process to end, is stopped before it has replaced
+## anything (a Mac's journal still says "staged" then, and the lock of a process that has ended is free)
+static func call_back(pid: int) -> void:
+	OS.kill(pid)
+	_end_journal()
+
+
+## whether this start follows a swap: the window it replaces may still be closing (main.gd waits for the launcher lock then)
+static func follows_swap(user_args: PackedStringArray) -> bool:
+	return ["--after-update=", UPDATE_WAITS, "--macos-update-confirm="].any(func(p): return _arg(user_args, p) != "")
+
+
+## whether another start has put the launcher `tag` in place already, while this window was open: the next start runs it
+static func replaced_by(tag: String) -> bool:
+	var j := _read_journal()
+	return j.get("tag", "") == tag and j.get("state", "") in ["placed", "confirmed"]
+
+
+## the version of the launcher staged beside this one, "" when there is none
+static func staged_version(updater: RefCounted) -> String:
+	if updater.launcher_dir == "":
+		return ""
+	return FileAccess.get_file_as_string(updater.launcher_dir.path_join("update").path_join("VERSION.launcher")).strip_edges()
 
 
 static func _read_journal() -> Dictionary:
@@ -106,6 +140,30 @@ static func _replace_atomically(from: String, to: String) -> bool:
 	return DirAccess.rename_absolute(from, to) == OK
 
 
+## Windows does not replace an executable that runs, and the window that started this helper may still be closing: the rename waits until
+## `to` can be opened for writing (its folder can be written: `from` was just made there)
+static func _replace_when_free(from: String, to: String) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while OS.get_name() == "Windows" and Time.get_ticks_msec() - t0 < OLD_ENDS_MS:
+		var w := FileAccess.open(to, FileAccess.READ_WRITE)
+		if w != null:
+			w.close()
+			break
+		OS.delay_msec(50)
+	return _replace_atomically(from, to)
+
+
+## Linux: whether process `pid`, which is not a child of this one, still runs (OS.is_process_running only knows this process's own
+## children). One that has ended and was not collected yet (state Z) has closed everything. Windows has no such list: _replace_when_free
+static func _old_runs(pid: int) -> bool:
+	var f := FileAccess.open("/proc/%d/stat" % pid, FileAccess.READ)
+	if f == null:
+		return false
+	var after_name := f.get_buffer(4096).get_string_from_utf8()  # "<pid> (<name>) <state> ..."; a /proc file reports no length
+	after_name = after_name.substr(after_name.rfind(")") + 1).strip_edges()
+	return after_name != "" and not after_name.left(1) in ["Z", "X"]
+
+
 static func _reject(updater: RefCounted, tag: String) -> void:
 	var rejected: Array = updater.get_state("launcher", "rejected_launcher", [], true)
 	if not tag in rejected:
@@ -120,10 +178,10 @@ static func _arg(user_args: PackedStringArray, prefix: String) -> String:
 	return ""
 
 
-static func _forwarded(user_args: PackedStringArray) -> PackedStringArray:
+static func forwarded(user_args: PackedStringArray) -> PackedStringArray:
 	var out := PackedStringArray()
 	for a in user_args:
-		if not a.begins_with("--apply-update=") and not a.begins_with("--after-update=") and not a.begins_with("--old-pid="):
+		if not SWAP_ARGS.any(func(p): return a.begins_with(p)):
 			out.append(a)
 	return out
 
@@ -132,12 +190,13 @@ static func _start(exe: String, extra: Array, user_args: PackedStringArray) -> i
 	var args := PackedStringArray(["--headless"] if DisplayServer.get_name() == "headless" else [])
 	args.append("--")
 	args.append_array(extra)
-	args.append_array(_forwarded(user_args))
+	args.append_array(forwarded(user_args))
 	return OS.create_process(exe, args)
 
 
 ## Called first at every start of a packaged launcher (and of the helper). Returns {exit, message}: exit true when this process must
-## quit now; with `swap` the caller polls poll(swap) from its main loop, quits on "confirmed" and calls roll_back on a failure.
+## quit now (`helper`: the process id of the helper it started for the version `tag`: SelfRestart.helper_started); with `swap` the caller polls poll(swap) from its main loop, quits on
+## "confirmed" and calls roll_back on a failure.
 ## `begin_swap` false (lane ONEZIP-1: a game started directly waits for this launcher's answer, scripts/core/game_start.gd): an
 ## interrupted update is completed or undone as always, but a staged update is not begun now; that run begins it once the game has
 ## its answer.
@@ -158,6 +217,10 @@ static func on_start(updater: RefCounted, user_args: PackedStringArray, begin_sw
 	var exe := dir.path_join(updater.launcher_files()[0])
 	var j := _read_journal()
 	var message := ""
+	var waits := _arg(user_args, UPDATE_WAITS)
+	if waits != "":
+		begin_swap = false
+		message = L10n.t("launcher.self_update.waits", {"version": waits})
 	if not j.is_empty():
 		var mine := sha256_of(exe)
 		var state: String = j.state
@@ -180,8 +243,11 @@ static func on_start(updater: RefCounted, user_args: PackedStringArray, begin_sw
 			updater.write_launcher_proof(dir, j.tag)   # again, in case the confirmed launcher ended before it was written
 			for f in [exe + ".old", exe + ".new", exe + ".old.tmp", exe + ".new.tmp"]:
 				DirAccess.remove_absolute(f)
-			updater.remove_tree(dir.path_join("update"))
-			if not DirAccess.dir_exists_absolute(dir.path_join("update")):
+			# LAUNCHRESTART-1: a still newer launcher staged since then (a window open for a day) stays: it is applied below
+			var newer: bool = staged_version(updater) not in ["", j.tag]
+			if not newer:
+				updater.remove_tree(dir.path_join("update"))
+			if newer or not DirAccess.dir_exists_absolute(dir.path_join("update")):
 				_end_journal()
 				Log.line("LAUNCHER removed the previous launcher (%s)" % j.from)
 		elif state == "begin" and mine == j.old_sha256:
@@ -203,7 +269,7 @@ static func on_start(updater: RefCounted, user_args: PackedStringArray, begin_sw
 			Log.line("LAUNCHER the update journal names other launchers than this one: ended")
 			_end_journal()
 	var staged := dir.path_join("update")
-	var tag := FileAccess.get_file_as_string(staged.path_join("VERSION.launcher")).strip_edges()
+	var tag := staged_version(updater)
 	if tag == "" or not begin_swap:
 		return {"exit": false, "message": message}
 	if tag in updater.state.get_value("launcher", "rejected_launcher", []):
@@ -226,15 +292,16 @@ static func on_start(updater: RefCounted, user_args: PackedStringArray, begin_sw
 	if not j.is_empty() and j.tag == tag:
 		attempts = int(j.get("attempts", 1)) + 1
 	_write_journal({"state": "begin", "tag": tag, "from": info.version, "old_sha256": sha256_of(exe), "new_sha256": signed.new_sha256,
-		"attempts": attempts})
+		"attempts": attempts, "knows_waits": true})
 	Updater.test_point("swap-journal")
+	UpdateHelper.clear()
 	var pid := _start(helper, ["--apply-update=" + dir, "--old-pid=%d" % OS.get_process_id()], user_args)
 	if pid <= 0:
 		Log.line("LAUNCHER the launcher update %s could not be started; staying on %s" % [tag, info.version])
 		return {"exit": false, "message": message}
 	Log.line("LAUNCHER started the update to %s (pid %d); this launcher (%s) exits" % [tag, pid, info.version])
 	Updater.test_point("swap-helper-started")
-	return {"exit": true, "message": ""}
+	return {"exit": true, "message": "", "helper": pid, "tag": tag}
 
 
 ## the helper: the staged new launcher, run from <dir>/update/, replaces <dir>/<exe>
@@ -246,29 +313,30 @@ static func _helper(updater: RefCounted, dir: String, user_args: PackedStringArr
 	if own.get_base_dir().simplify_path() != dir.path_join("update").simplify_path() or j.is_empty() or j.state != "begin":
 		Log.line("LAUNCHER --apply-update ignored: not the staged launcher of an update in progress")
 		return {"exit": true, "message": ""}
+	UpdateHelper.say_it_runs()
 	var old_pid := _arg(user_args, "--old-pid=").to_int()
 	var t0 := Time.get_ticks_msec()
-	while old_pid > 0 and OS.is_process_running(old_pid) and Time.get_ticks_msec() - t0 < 30000:
+	while old_pid > 0 and _old_runs(old_pid) and Time.get_ticks_msec() - t0 < OLD_ENDS_MS:
 		OS.delay_msec(50)
 	Updater.test_point("helper-start")
 	if sha256_of(own) != j.new_sha256:
 		Log.line("LAUNCHER the staged launcher changed after it was verified: the update is abandoned")
 		_reject(updater, j.tag)
 		_end_journal()
-		return {"exit": true, "message": ""}
+		return _give_back(exe, j, user_args)
 	var current := sha256_of(exe)
 	if current == j.old_sha256:
 		if not _copy_verified(exe, exe + ".old", j.old_sha256):
 			Log.line("LAUNCHER the previous launcher could not be backed up (is the folder full or read-only?): the update waits")
-			return {"exit": true, "message": ""}
+			return _give_back(exe, j, user_args)
 		Updater.test_point("helper-backup")
 		if not _copy_verified(own, exe + ".new", j.new_sha256):
 			Log.line("LAUNCHER the new launcher could not be copied next to the old one: the update waits")
-			return {"exit": true, "message": ""}
+			return _give_back(exe, j, user_args)
 		Updater.test_point("helper-copied")
-		if not _replace_atomically(exe + ".new", exe) or sha256_of(exe) != j.new_sha256:
+		if not _replace_when_free(exe + ".new", exe) or sha256_of(exe) != j.new_sha256:
 			Log.line("LAUNCHER the launcher could not be replaced (is it running?): the update waits")
-			return {"exit": true, "message": ""}
+			return _give_back(exe, j, user_args)
 		Updater.test_point("helper-replaced")
 	elif current != j.new_sha256:
 		Log.line("LAUNCHER the launcher at %s is neither the previous nor the new one: the update is abandoned" % exe)
@@ -288,6 +356,19 @@ static func _helper(updater: RefCounted, dir: String, user_args: PackedStringArr
 	if pid <= 0:
 		return roll_back(updater, swap, L10n.t("launcher.self_update.cannot_start", {"tag": j.tag}))
 	return {"exit": false, "message": "", "swap": swap}
+
+
+## LAUNCHRESTART-1: nothing was replaced: the previous launcher is started again (only when it is that launcher, byte for byte), and says
+## that the update waits. The helper used to end without a word here, and the player had no launcher window until the next try.
+## A launcher from before this lane does not know UPDATE_WAITS and would begin the same swap again at once: for it the update is no
+## longer staged (it fetches it again later). Where even that cannot be written, MAX_ATTEMPTS ends the repeats.
+static func _give_back(exe: String, j: Dictionary, user_args: PackedStringArray) -> Dictionary:
+	if sha256_of(exe) == j.old_sha256:
+		if not j.get("knows_waits", false) and DirAccess.remove_absolute(OS.get_executable_path().get_base_dir().path_join("VERSION.launcher")) == OK:
+			_end_journal()
+		var pid := _start(exe, [UPDATE_WAITS + str(j.tag)], user_args)
+		Log.line("LAUNCHER started the previous launcher (%s) again (pid %d)" % [j.from, pid])
+	return {"exit": true, "message": ""}
 
 
 ## One look at a started new launcher (polled from the helper's main loop). "confirmed", "waiting", or "failed: <why>".
@@ -312,7 +393,7 @@ static func roll_back(updater: RefCounted, swap: Dictionary, problem: String) ->
 	j.state = "rolling-back"
 	_write_journal(j)
 	if FileAccess.file_exists(exe + ".old") and sha256_of(exe + ".old") == j.old_sha256 \
-			and _copy_verified(exe + ".old", exe + ".new", j.old_sha256) and _replace_atomically(exe + ".new", exe):
+			and _copy_verified(exe + ".old", exe + ".new", j.old_sha256) and _replace_when_free(exe + ".new", exe):
 		j.state = "rolled-back"
 		_write_journal(j)
 		_reject(updater, swap.tag)

@@ -113,7 +113,16 @@ by the package builder.
 
 An update downloads and verifies one complete ZIP, stages both apps beside the
 installed package, and atomically exchanges the package root. It restarts the
-launcher; the signed receipt is then revalidated before Play. The transaction
+launcher; the signed receipt is then revalidated before Play. An open launcher
+closes and opens again for this by itself once it is not in use and no game of
+the package runs. The helper that makes the exchange is the new launcher. It
+first checks both packages, then says that it runs, and only then does the old
+launcher end. A new launcher that ends without that word counts as a refused
+attempt: the staged package is removed and the old launcher stays open. After
+three attempts that version is not tried again by itself. The same holds when
+the new launcher trusts neither folder as the previous package: it could open no
+launcher, so it says nothing. A staged package that waits is applied before a
+newer release is fetched. The transaction
 is deferred while a game executable under that root is running. User game
 files and settings remain outside the exchanged package. Directly launching
 `OpenBFME.app` does not perform the launcher's update handover.
@@ -580,7 +589,8 @@ build the apps.
 For sidecar selection, absent/present behavior, and release publishing, follow
 the single authoritative procedure in “Signed Mac updates and release
 publication” above. A valid `macos-arm64` entry stages the whole
-game-and-launcher package; restart the launcher to apply it.
+game-and-launcher package; the launcher applies it when it restarts itself or
+is started again.
 
 An initially unpacked generic package needs a valid signed payload inventory
 for launcher Play. The package builder does not generate that seal. After a

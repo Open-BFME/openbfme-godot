@@ -82,7 +82,9 @@ Where it stores files
     cache\                the last release list and the checked manifests
     launcher.log          what the launcher did (attach it to a bug report; your home folder is written as ~)
 OpenBFME itself keeps its settings and logs in its own folder (see the README_TESTERS.txt of an installed version).
-Updates of the launcher itself are placed next to it (in update) and replace it at the next start; the previous
+The launcher also updates itself: once a newer one is downloaded (into the folder update, next to it), its window closes and
+opens again with the new version. It waits until you are not using it: no download, no open message, not
+signed in to Multiplayer, and nothing pressed for a few seconds. Otherwise the new one is used the next time you start it. The previous
 launcher is kept as OpenBFMELauncher.exe.old (Windows) or OpenBFMELauncher.x86_64.old (Linux) until the new one has started once. If the launcher ever does not
 start after an update, rename that .old file back to the launcher's name. Keep the launcher in a folder you can
 write to.
