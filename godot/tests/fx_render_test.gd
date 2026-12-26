@@ -414,6 +414,19 @@ func _case_render_objects() -> void:
 	await _settle()
 	var green := _lit()
 	_check(green.x == 0 and green.y > 200 and green.z == 0, "render objects: the next particle has its own colour %s" % green)
+	# one particle after the other, a gap between them: the model goes with the first, and the next one shows it again
+	_fx.clear()
+	_play(_define_model(Color(1, 0, 0), 1.0, 5, 12), Vector3.ZERO)
+	var shown: Array[bool] = []
+	for i in 30:
+		await _settle()
+		var count := int(_fx.get_stats().render_objects)
+		var drawn := _lit()
+		if count > 1 or (drawn.x > 200) != (count == 1) or drawn.y > 0 or drawn.z > 0:
+			_check(false, "render objects: step %d draws its %d models %s" % [i, count, drawn])
+		if shown.is_empty() or shown.back() != (count == 1):
+			shown.append(count == 1)
+	_check(shown.count(true) >= 2 and shown.count(false) >= 2, "render objects: a model comes and goes with each particle %s" % [shown])
 	# two born in the same step (the model's texture scrolls), one above the other: alpha 0.2 and 0.4
 	_fx.clear()
 	_play(_define_model(Color(1, 0, 0), 0.2), Vector3(0, 50, 0))
@@ -427,11 +440,11 @@ func _case_render_objects() -> void:
 	_fx.clear()
 
 
-func _define_model(color: Color, alpha: float) -> String:
+func _define_model(color: Color, alpha: float, life := 900, delay := 1000) -> String:
 	_defined += 1
 	var name := "RT%d" % _defined
-	var text := "FXParticleSystem %s\n  System\n    Priority = ALWAYS_RENDER\n    Type = DRAWABLE\n    Shader = W3D_EMISSIVE\n    ParticleName = ExBalrogLight.w3d\n    Lifetime = 900 900\n" % name
-	text += "    BurstCount = 1 1\n    BurstDelay = 1000 1000\n  End\n  EmissionVolume = PointEmissionVolume\n  End\n  EmissionVelocity = OrthoEmissionVelocity\n  End\n"
+	var text := "FXParticleSystem %s\n  System\n    Priority = ALWAYS_RENDER\n    Type = DRAWABLE\n    Shader = W3D_EMISSIVE\n    ParticleName = ExBalrogLight.w3d\n    Lifetime = %d %d\n" % [name, life, life]
+	text += "    BurstCount = 1 1\n    BurstDelay = %d %d\n  End\n  EmissionVolume = PointEmissionVolume\n  End\n  EmissionVelocity = OrthoEmissionVelocity\n  End\n" % [delay, delay]
 	text += "  Color = DefaultColor\n    Color1 = R:%d G:%d B:%d 0\n  End\n" % [roundi(color.r * 255.0), roundi(color.g * 255.0), roundi(color.b * 255.0)]
 	text += "  Alpha = DefaultAlpha\n    Alpha1 = %s %s 0\n  End\n  Draw = RenderObjectDraw\n  End\nEnd\n" % [alpha, alpha]
 	var errors: Array = _fx.define_ini(name + ".ini", text)

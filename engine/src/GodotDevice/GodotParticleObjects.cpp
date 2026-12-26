@@ -13,7 +13,6 @@ namespace godot
 {
 namespace
 {
-constexpr double kClientFrame = 1.0 / 30.0;
 
 // SAGE (x, y, z) is Godot (x, z, -y), for the world and for the model alike
 Transform3D toGodotSpace(const Matrix3D &m)
@@ -117,17 +116,16 @@ void ParticleObjects::update(const std::vector<RenderObjectPlacement> &placement
 		{
 			live.model = &modelOf(p.model);
 			const String clip = String::utf8(live.model->clip.c_str(), (int64_t)live.model->clip.size());
-			const double start = p.createFrame * kClientFrame;
 			if (live.model->waiting.empty())
 			{
-				live.instance = live.model->id < 0 ? -1 : m_instancer->add_instance(live.model->id, transform, clip, start, 1.0);
+				live.instance = live.model->id < 0 ? -1 : m_instancer->add_instance(live.model->id, transform, clip, p.clipStart, 1.0);
 				m_instancer->set_instance_shadow_caster(live.instance, ObjectShadow::CASTER_MAPPING); // retail's shadow map draws the whole scene (ObjectShadow.h)
 			}
 			else
 			{
 				live.instance = live.model->waiting.back();
 				live.model->waiting.pop_back();
-				m_instancer->set_instance_clip(live.instance, clip, start, 1.0);
+				m_instancer->set_instance_clip(live.instance, clip, p.clipStart, 1.0);
 				m_instancer->set_instance_opacity(live.instance, 1.0);
 			}
 		}
@@ -144,6 +142,7 @@ void ParticleObjects::update(const std::vector<RenderObjectPlacement> &placement
 		if (it->second.instance >= 0)
 		{
 			m_instancer->set_instance_opacity(it->second.instance, 0.0); // not drawn
+			m_instancer->set_instance_clip(it->second.instance, String(), 0.0, 1.0); // nor posed
 			it->second.model->waiting.push_back(it->second.instance);
 		}
 		it = m_live.erase(it);

@@ -19,7 +19,7 @@ struct RenderObjectPlacement
 {
 	ParticleSystemID system = INVALID_PARTICLE_SYSTEM_ID;
 	std::uint32_t particle = 0;    ///< Particle::particleID, unique within the system
-	std::uint32_t createFrame = 0; ///< the client frame of its creation: its animation starts there
+	double clipStart = 0.0;        ///< seconds to add to the client clock: the model's animation loops from its frame 0 at the creation (RW 0x5FBD49)
 	std::string model;
 	int shader = 0;                ///< PARTICLE_SHADER_*: W3D_DIFFUSE, W3D_ALPHA and W3D_EMISSIVE replace a material value, the others none
 	Matrix3D transform;            ///< SAGE world space

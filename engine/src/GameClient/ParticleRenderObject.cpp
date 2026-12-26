@@ -62,7 +62,7 @@ Matrix3D transformOf(const ParticleSystem &s, const Particle &p, bool sunk, floa
 			for (int k = 0; k < 3; ++k)
 			{
 				// RW 0x964F27: an untransformed system takes the turn alone
-				m.Row[i][k] = s.isIdentity() ? r[i][k] : l.Row[i][0] * r[0][k] + l.Row[i][1] * r[1][k] + l.Row[i][2] * r[2][k];
+				m.Row[i][k] = s.isLocalIdentity() ? r[i][k] : l.Row[i][0] * r[0][k] + l.Row[i][1] * r[1][k] + l.Row[i][2] * r[2][k];
 			}
 		}
 	}
@@ -107,10 +107,10 @@ std::vector<RenderObjectPlacement> PlaceRenderObjects(ParticleSystemManager &man
 			RenderObjectPlacement o;
 			o.system = s.id();
 			o.particle = p.particleID;
-			o.createFrame = p.createFrame;
+			o.clipStart = p.createFrame / -30.0;
 			o.model = RenderObjectName(s.info().m_particleTypeName);
 			o.shader = s.shaderType();
-			const bool sunk = data.m_sinkOnTerrainCollision && p.pos.z <= manager.environment().groundHeight(p.pos.x, p.pos.y); // RW 0x964D22
+			const bool sunk = data.m_sinkOnTerrainCollision && p.pos.z < manager.environment().groundHeight(p.pos.x, p.pos.y); // RW 0x964D65
 			o.transform = transformOf(s, p, sunk, data.m_sinkRate);
 			o.alpha = p.alpha.present ? p.alpha.alpha : 0.0f;
 			for (int k = 0; k < 3; ++k)

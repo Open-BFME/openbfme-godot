@@ -78,7 +78,8 @@ TEST_CASE("render object particles: a particle with a model lives under a W3D sh
 	CHECK(placed[0].system == with);
 	CHECK(placed[0].model == "Rock");
 	CHECK(placed[0].shader == PARTICLE_SHADER_W3D_EMISSIVE);
-	CHECK(placed[0].createFrame == sim.particles(with)[0]->createFrame);
+	REQUIRE(sim.particles(with)[0]->createFrame == 1u);
+	CHECK(placed[0].clipStart == sim.particles(with)[0]->createFrame / -30.0); // the clock at its creation plus this is the animation's frame 0
 }
 
 TEST_CASE("render object particles: no batch and no stop line of the batch builder")
@@ -135,7 +136,7 @@ TEST_CASE("render object particles: the turn about X, Y, Z and the velocity, the
 
 TEST_CASE("render object particles: a turned system turns its objects, its particle's own turn first (RW 0x964F27)")
 {
-	ModelSim sim(drawable("Plain", kOne, "") + drawable("Turned", kOne, turned("ROTATE_Z")));
+	ModelSim sim(drawable("Plain", kOne, "") + drawable("Turned", kOne, turned("ROTATE_X")));
 	// a quarter turn about z, at (10, 20, 30)
 	Matrix3D quarter;
 	const float rows[3][4] = { { 0, -1, 0, 10 }, { 1, 0, 0, 20 }, { 0, 0, 1, 30 } };
@@ -155,7 +156,7 @@ TEST_CASE("render object particles: a turned system turns its objects, its parti
 	REQUIRE(placed.size() == 2u);
 	checkBasis(placed[0].transform, { { 0, -1, 0 }, { 1, 0, 0 }, { 0, 0, 1 } });
 	const float c = std::cos(kTurn), s = std::sin(kTurn);
-	checkBasis(placed[1].transform, { { 2 * s, -3 * c, 0 }, { 2 * c, 3 * s, 0 }, { 0, 0, 4 } });
+	checkBasis(placed[1].transform, { { 0, -3 * c, -4 * s }, { 2, 0, 0 }, { 0, -3 * s, 4 * c } }); // about x, then the quarter about z
 	for (const RenderObjectPlacement &p : placed)
 	{
 		const Particle &particle = *sim.particles(p.system).at(0);
@@ -176,7 +177,10 @@ TEST_CASE("render object particles: SinkOnTerrainCollision puts an object on the
 	REQUIRE(placed.size() == 2u);
 	CHECK(placed[0].transform.Row[2][2] == 4.0f); // above the ground: as any other
 	CHECK(placed[0].transform.Row[2][3] == 0.0f);
-	sim.env.ground = 0.0f; // at the ground counts
+	sim.env.ground = 0.0f; // at the ground does not count
+	placed = PlaceRenderObjects(*sim.mgr);
+	CHECK(placed[0].transform.Row[2][2] == 4.0f);
+	sim.env.ground = 0.5f;
 	placed = PlaceRenderObjects(*sim.mgr);
 	CHECK(placed[0].system == sinks);
 	checkBasis(placed[0].transform, { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } });
@@ -249,6 +253,7 @@ TEST_CASE("render object particles retail: every DRAWABLE system of the data pla
 	REQUIRE(fx.loadRetailData().empty());
 	fx.seedClientRandom(2026);
 	size_t systems = 0;
+	size_t silent = 0;
 	std::set<std::string> models, placedModels;
 	for (const std::string &name : fx.particleTemplates().templateNames())
 	{
@@ -262,15 +267,17 @@ TEST_CASE("render object particles retail: every DRAWABLE system of the data pla
 		std::string model = RenderObjectName(t->info().m_particleTypeName);
 		std::transform(model.begin(), model.end(), model.begin(), [](unsigned char c) { return (char)std::tolower(c); });
 		models.insert(model);
+		fx.particles().reset();
+		bool placed = false;
 		REQUIRE(fx.playParticleSystem(name, Coord3D{ 100.0f, 200.0f, 50.0f }) != INVALID_PARTICLE_SYSTEM_ID);
-		for (int i = 0; i < 120 && !placedModels.count(model); ++i)
+		for (int i = 0; i < 150 && !placed; ++i)
 		{
 			fx.step();
 			for (const RenderObjectPlacement &p : PlaceRenderObjects(fx.particles()))
 			{
-				std::string got = p.model;
-				std::transform(got.begin(), got.end(), got.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-				placedModels.insert(got);
+				placed = true;
+				CHECK(p.model == RenderObjectName(t->info().m_particleTypeName));
+				placedModels.insert(model);
 				for (int r = 0; r < 3; ++r)
 				{
 					for (int k = 0; k < 4; ++k)
@@ -280,8 +287,13 @@ TEST_CASE("render object particles retail: every DRAWABLE system of the data pla
 				}
 			}
 		}
+		if (!placed)
+		{
+			++silent;
+		}
 	}
 	CHECK(systems == 135u);
+	CHECK(silent == 23u); // 22 name one of the 15 models below, one makes no particle
 	CHECK(models.size() == 58u);
 	// 15 models are in no archive; HobbitSummonKegs (exkeg) has no BurstCount and makes no particle
 	CHECK(placedModels.size() == 42u);

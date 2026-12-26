@@ -208,6 +208,7 @@ public:
 	std::uint32_t particleCount() const { return m_particleCount; }
 	const Matrix3D &transform() const { return m_transform; }
 	const Matrix3D &localTransform() const { return m_localTransform; }
+	bool isLocalIdentity() const { return m_isLocalIdentity; }
 	const Coord3D &position() const { return m_pos; }
 	std::uint32_t startFrame() const { return m_startFrame; }
 	std::uint32_t systemLifetimeLeft() const { return m_systemLifetimeLeft; }

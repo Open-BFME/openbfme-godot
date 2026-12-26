@@ -99,7 +99,8 @@ struct W3DShaderKey
 };
 
 // INSTANCE_CUSTOM.z of a ParticleMaterial surface: 0 the material as authored; 0.25 .. 0.75 the opacity 0 .. 1 (RW 0x50E244); 1 + the packed 8 bit colour
-// (W3D_Pack_House_Color, exact in a float) the diffuse (RW 0x50E413), the same negated the emissive (RW 0x50E040). The effect saturates each value
+// (W3D_Pack_House_Color, exact in a float) the diffuse (RW 0x50E413), the same negated the emissive (RW 0x50E040). The effect saturates each value.
+// Retail sets the floats; the 8 bit steps of the colour are the port's, as fine as the display's
 enum class W3DParticleMaterial { Authored, Diffuse, Opacity, Emissive };
 float W3D_Pack_Particle_Material(W3DParticleMaterial what, float r, float g, float b, float opacity);
 
