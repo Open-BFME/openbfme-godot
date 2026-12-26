@@ -80,6 +80,7 @@ LAUNCHER_OWNERS = {
 # Fixtures, opt-in rendered walks, and the LAN child launched by start_test.gd.
 SUPPORT = {
     "caster_live_walk.gd": "godot/scripts/game.gd",
+    "child_output.gd": "godot/tests/opts2_test.gd",
     **dict.fromkeys(("caster_transport_walk.gd", "caster_director_walk.gd", "caster_overlay_walk.gd",
                     "caster_pip_walk.gd"),
                    "godot/scripts/game_replay.gd"),
@@ -102,6 +103,7 @@ def scripts(names: str) -> set[str]:
 # frame-delay assumptions. Each must finish within 20 s on a 6-core/6-GiB host.
 ALLOWLIST = {
     "app_icon_test.gd": "bundled application icon resources",
+    "child_output_test.gd": "a child process's line ends on every system; synthetic lines and Godot's own --version",
     "bfme1_launch_args_test.gd": "command-line parsing only; no game is started",
     "cah_camera_test.gd": "camera geometry against synthetic bounds",
     "menustyle_settings_test.gd": "temporary Options.ini and shell/game spies",
