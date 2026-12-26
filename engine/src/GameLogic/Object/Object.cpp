@@ -2024,6 +2024,23 @@ void Object::resetUpgrades()
 	}
 }
 
+UpgradeMaskType Object::heldUpgradeMask() const
+{
+	const Player *player = getControllingPlayer(); // RW 0x68B678
+	if (!player)
+	{
+		return UpgradeMaskType{};
+	}
+	UpgradeMaskType mask = player->getCompletedUpgradeMask();
+	mask.orWith(m_upgradeMask);
+	const CastleMemberBehavior *castleMember = dynamic_cast<const CastleMemberBehavior *>(findModule("CastleMemberBehavior"));
+	if (const Object *keep = castleMember && castleMember->keepId() != INVALID_ID ? logic().findObjectByID(castleMember->keepId()) : nullptr)
+	{
+		mask.orWith(keep->getUpgradeMask());
+	}
+	return mask;
+}
+
 void Object::updateUpgradeModules()
 {
 	const Player *player = getControllingPlayer(); // RW 0x68B678

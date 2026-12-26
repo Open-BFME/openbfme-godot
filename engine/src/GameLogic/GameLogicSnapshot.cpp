@@ -22,7 +22,7 @@
 #include "Common/Xfer.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/AI/AIWorld.h"
-#include "GameLogic/Module/LocomotorSetUpgrade.h"
+#include "GameLogic/Module/UpgradeModule.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
@@ -128,7 +128,7 @@ void GameLogic::registerSnapshotBlocks()
 			{
 				for (const std::unique_ptr<BehaviorModule> &m : o->modules())
 				{
-					if (LocomotorSetUpgrade *upgrade = dynamic_cast<LocomotorSetUpgrade *>(m.get()))
+					if (UpgradeModule *upgrade = dynamic_cast<UpgradeModule *>(m.get()))
 					{
 						upgrade->finishShellLoad(); // a save made before the class was ported
 					}
