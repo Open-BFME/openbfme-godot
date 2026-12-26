@@ -87,6 +87,10 @@ carry them. The usable rows act in part:
   as DefaultW3D.fx surfaces, below as fixed-function ones (S-6021); below High
   the map's light scale applies to the objects' lights (S-033). Both from the
   next game. The FX materials keep their High technique at every level.
+- **BFME1:** its `StaticGameLOD` levels have no terrain technique or shader row
+  (it has `UsePixelShaders`, `UseLightMap` and its own `ShowProps`, read and not
+  drawn: S-3402), so Terrain and Shader Detail stay at their full tier there and
+  the props are always drawn.
 - **Texture Quality:** the texture reduction applies to the models loaded
   after the change, so it shows from the next game (or map) loaded; retail
   reloads the textures at once.

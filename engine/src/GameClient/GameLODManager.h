@@ -164,6 +164,7 @@ private:
 	std::array<StaticGameLODInfo, kLevelCount> m_levels{};
 	std::array<bool, kLevelCount> m_defined{};
 	StaticLODState m_state;
+	bool m_bfme1 = false; // the records come from BFME1's GameLOD.ini (S-3402)
 	// + 0x17AA: the memory test of init (RAM / 256 MB >= PROFILE_ERROR_LIMIT); INFERENCE: passed (any machine that runs the port has the memory)
 	bool m_memPassed = true;
 };

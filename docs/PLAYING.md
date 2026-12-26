@@ -791,9 +791,9 @@ recorded stop in [STOPS.md](STOPS.md); the ID is given for reference.
   a game controller (D-pad/left stick, A/B and shoulder buttons), but a
   controller cannot give orders during a game.
 - The graphics detail settings set the particle limit, texture quality,
-  shadows and health bars, but the model, animation, terrain, water and
-  shader detail rows are greyed out (S-3402). A texture quality change shows
-  from the next game.
+  terrain, shader detail, shadows and health bars, but the model, animation
+  and water detail rows are greyed out (S-3402). A texture quality, terrain
+  or shader detail change shows from the next game.
 - Replays can be watched from *Load Replay*, with caster playback controls
   (pause, speed and seeking), but a replay cannot be saved under a name
   (S-1125). The score screen's graphs are simplified (S-1063).

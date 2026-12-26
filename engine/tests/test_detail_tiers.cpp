@@ -6,6 +6,8 @@
 
 #include "doctest.h"
 
+#include "IniTestUtil.h"
+
 #include "GameClient/GameLODManager.h"
 #include "GameClient/MapChunks.h"
 #include "GameClient/OptionPreferences.h"
@@ -36,6 +38,20 @@ int terrainModeOf(const StaticLODState &s)
 	const int mode = TerrainLightScale::terrainRenderingMode(lod, &error);
 	CHECK_MESSAGE(error.empty(), error);
 	return mode;
+}
+
+// a GameLOD.ini with one Low level, read as the data of the game `legend` says is mounted, and that level (or Custom) applied
+StaticLODState appliedState(const initest::FileList &legend, const std::string &rows, const std::string &options)
+{
+	initest::Fixture fixture(legend);
+	GameLODManager lod;
+	lod.registerBlocks(fixture.env.blocks);
+	const std::string error = initest::loadError(fixture.env, "Data\\INI\\GameLOD.ini", "StaticGameLOD = Low\n" + rows + "End\n");
+	REQUIRE_MESSAGE(error.empty(), error);
+	OptionPreferences prefs;
+	prefs.parse(options);
+	lod.init(prefs);
+	return lod.state();
 }
 } // namespace
 
@@ -100,6 +116,32 @@ TEST_CASE("detail tiers: Shader Detail scales the object lights below High and r
 		CHECK(scales.objects[0] == row.objectScale);
 		CHECK(scales.terrain[0] == 1.0f); // Shader Detail alone leaves the terrain
 	}
+}
+
+TEST_CASE("detail tiers: BFME1's levels, which have no terrain or shader rows, keep the full tier; RotWK's record defaults still apply to RotWK")
+{
+	const initest::FileList bfme1 = { { "Data\\INI\\Default\\SubsystemLegend.ini", "; BFME1's legend\r\n" } };
+	const initest::FileList rotwk = { { "Data\\INI\\Default\\SubsystemLegend.ini", "; the legend\r\n" },
+		{ "Data\\INI\\Default\\SubsystemLegendExpansion1.ini", "; RotWK's legend\r\n" } };
+	const std::string low = "StaticGameLOD = Low\n";
+	const std::string custom = "StaticGameLOD = Custom\n"; // without the advanced page's keys, which BFME1's Options.ini never has
+	for (const std::string &options : { low, custom })
+	{
+		CAPTURE(options);
+		const StaticLODState s = appliedState(bfme1, "  UsePixelShaders = No\n  ShowProps = No\n", options);
+		CHECK(terrainModeOf(s) == 2);
+		CHECK(s.shaderLOD == 2);
+		CHECK(s.shaderMaterialReplacement);
+		CHECK(s.showProps);
+	}
+	const StaticLODState preset = appliedState(rotwk, "  ShowProps = No\n", low);
+	CHECK(preset.shaderLOD == 0);
+	CHECK_FALSE(preset.shaderMaterialReplacement);
+	CHECK_FALSE(preset.showProps);
+	const StaticLODState page = appliedState(rotwk, "", custom);
+	CHECK(terrainModeOf(page) == 0);
+	CHECK_FALSE(page.shaderMaterialReplacement);
+	CHECK_FALSE(page.showProps);
 }
 
 TEST_CASE("detail tiers: the Options screen greys Model, Animation and Water Detail only (S-3402)")
