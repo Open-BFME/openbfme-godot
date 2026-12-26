@@ -34,6 +34,7 @@ const char kObjects[] =
 	TORNADO_OBJECT("TestTornado", "      RotationsPerMinute = 0.5\n      SpiralAcceleration = 8.0\n")
 	TORNADO_OBJECT("TestOpenTornado", "      RotationsPerMinute = 0.5\n      SpiralAcceleration = 8.0\n      OnlyVisibleToOwningPlayer = No\n")
 	TORNADO_OBJECT("TestStillTornado", "      OpacityThrobTime = 400\n")
+	TORNADO_OBJECT("TestTurningTornado", "      RotationsPerMinute = 0.5\n")
 	TORNADO_OBJECT("TestAdditiveTornado", "      Style = SHADOW_ADDITIVE_DECAL\n      RotationsPerMinute = 0.5\n      SpiralAcceleration = 8.0\n")
 	"Object TestPlain\n  KindOf = INFANTRY\n  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\nEnd\n";
 
@@ -165,6 +166,11 @@ TEST_CASE("W3DTornadoDraw: without a spiral the rings keep their size and colour
 	CHECK(t.rings()[0].opacity == 0);
 	t.update(15u, false);
 	CHECK(t.rings()[0].opacity == 0);
+	// one degree a client frame for RotationsPerMinute 0.5 (RW 0x732B4F)
+	W3DTornadoDraw turning(f.data("TestTurningTornado"), 0u);
+	turning.update(10u, true);
+	CHECK(turning.rings()[0].size == 80.0f);
+	CHECK(turning.rings()[0].angle == 10.0f * ((1.0f / 30.0f) * 0.0174532924f * 0.5f * 60.0f));
 }
 
 TEST_CASE("W3DTornadoDraw: the owner alone sees the rings, everybody with OnlyVisibleToOwningPlayer = No; they follow and leave with the drawable (RW 0x732E2D)")

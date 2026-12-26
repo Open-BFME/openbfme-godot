@@ -86,7 +86,7 @@ void W3DTornadoDraw::update(unsigned clientFrame, bool drawIconUI)
 			r.opacity = opacity;
 			if (t.rotationsPerMinute != 0.0f)
 			{
-				r.angle = (float)clientFrame * (t.rotationsPerMinute * 6.28318548f / 60.0f / 30.0f); // as the selection's decals turn
+				r.angle = (float)clientFrame * ((1.0f / 30.0f) * 0.0174532924f * t.rotationsPerMinute * 60.0f); // RW 0x732B4F, as RadiusCursor::update
 			}
 		}
 		return;
@@ -149,6 +149,7 @@ void BuildTornadoDecals(DrawableManager &drawables, const GameLogic &logic, cons
 		for (DrawEntry &e : d.entries())
 		{
 			const auto *data = dynamic_cast<const W3DTornadoDrawModuleData *>(e.data);
+			// a script's module hide (DrawEntry::moduleHidden) does not reach the rings: vslots 16 and 18 are empty for this class (RW 0x9F3A3C)
 			if (!data || (data->m_decalTemplate.onlyVisibleToOwningPlayer && owner != view)) // RW 0x732E2D, BFME2 0x73149F
 			{
 				continue;
