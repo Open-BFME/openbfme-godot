@@ -240,11 +240,35 @@ GlobalOwnerChain<AudioExists> &weaponTemplateChain()
 	static thread_local ThreadOwnerChain<AudioExists> chain(TheContainParseHooks().weaponTemplateExists);
 	return chain.get();
 }
+// The worlds in the order they were selected (the last one is the selected one). A world whose background reset is pending has no stores and is on none of
+// the chains above, where the next one stands in for it, but it keeps its place here. OpenBFME's own (S-3808): RotWK has one set of these stores and does not
+// load it again after a game (GameLogic::reset drops TheGlobalData's overrides alone, RW 0x62D3F7)
+GlobalOwnerChain<bool> &selectionChain()
+{
+	static thread_local bool slot = false; // unused: only the order counts
+	static thread_local ThreadOwnerChain<bool> chain(slot);
+	return chain.get();
+}
 } // namespace
+
+RetailObjectWorld::Selection RetailObjectWorld::Selection::now()
+{
+	return { selectionChain().current(), audioChain().current() };
+}
+
+void RetailObjectWorld::Selection::restore() const
+{
+	const auto world = [](const void *w) { return const_cast<RetailObjectWorld *>(static_cast<const RetailObjectWorld *>(w)); };
+	if (stores && stores != selected && audioChain().contains(stores)) world(stores)->registerContext();
+	if (!selected || !selectionChain().contains(selected)) return;
+	if (world(selected)->m_s) world(selected)->registerContext();
+	else selectionChain().select(selected); // its reset goes on: it has no stores to select yet
+}
 
 void RetailObjectWorld::registerContext()
 {
 	if (!m_s) finishReset();
+	selectionChain().install(this, true);
 	locomotorChain().install(this, &m_s->m_locomotors); // the Locomotor block has a real parser (HORDE-1) that needs the store
 	commandChain().install(this, &m_s->m_commands);     // PROD-1: CommandButton / CommandSet
 	schemeChain().install(this, &m_s->m_schemes);       // LOCAL-12: ControlBarScheme
@@ -268,7 +292,12 @@ void RetailObjectWorld::registerContext()
 
 void RetailObjectWorld::unregisterContext()
 {
-	if (!m_s) return; // already detached for a background reset
+	selectionChain().remove(this);
+	if (m_s) unregisterStores(); // else already detached for a background reset
+}
+
+void RetailObjectWorld::unregisterStores()
+{
 	locomotorChain().remove(this);
 	commandChain().remove(this);
 	schemeChain().remove(this);
@@ -307,12 +336,6 @@ struct RetailObjectWorld::PendingReset
 {
 	std::unique_ptr<State> stores;
 	std::atomic<bool> stopping{ false };
-	bool wasRegistered = false;
-	bool wasCurrent = false;       ///< the world was the selected one when its reset started
-	const void *standIn = nullptr; ///< the world its unregistering left selected
-	// The world is selected again after the reset: it was before, and nobody has selected another one since
-	// (OpenBFME: several worlds can be loaded at once. RotWK has one set of stores, reset in place at the end of a game, GameLogic::reset RW 0x62D258)
-	bool resumesCurrent(const void *current) const { return wasCurrent && current == standIn; }
 	std::string error; ///< why the worker left no stores; read after the join
 	std::thread worker;
 	~PendingReset()
@@ -323,21 +346,20 @@ struct RetailObjectWorld::PendingReset
 };
 
 RetailObjectWorld::ContextScope::ContextScope(RetailObjectWorld &world)
-	: m_world(world), m_wasRegistered(world.m_reset ? world.m_reset->wasRegistered : audioChain().contains(&world))
-	, m_previous(world.m_reset && world.m_reset->resumesCurrent(audioChain().current()) ? &world : audioChain().current())
+	: m_world(world), m_wasRegistered(selectionChain().contains(&world)), m_previous(Selection::now())
 {
 	m_world.registerContext();
 }
 
 RetailObjectWorld::ContextScope::~ContextScope()
 {
-	if (m_previous && m_previous != &m_world && audioChain().contains(m_previous))
-	{
-		const_cast<RetailObjectWorld *>(static_cast<const RetailObjectWorld *>(m_previous))->registerContext();
-	}
-	else if (!m_wasRegistered)
+	if (!m_wasRegistered)
 	{
 		m_world.unregisterContext();
+	}
+	if (m_previous.selected != &m_world)
+	{
+		m_previous.restore();
 	}
 }
 
@@ -389,11 +411,7 @@ RetailObjectWorld::~RetailObjectWorld()
 void RetailObjectWorld::startReset()
 {
 	m_reset = std::make_unique<PendingReset>();
-	m_reset->wasRegistered = audioChain().contains(this);
-	const bool wasCurrent = audioChain().current() == this;
-	unregisterContext();
-	m_reset->standIn = audioChain().current();
-	m_reset->wasCurrent = wasCurrent;
+	unregisterStores(); // the world keeps its place in the selection order
 	m_reset->stores = std::move(m_s);
 	try
 	{
@@ -419,7 +437,6 @@ void RetailObjectWorld::startReset()
 	{
 		m_s = std::move(m_reset->stores);
 		m_reset.reset();
-		registerContext();
 		reloadState();
 	}
 }
@@ -427,8 +444,6 @@ void RetailObjectWorld::startReset()
 RetailObjectWorld::State *RetailObjectWorld::finishReset()
 {
 	m_reset->worker.join();
-	const bool restore = m_reset->wasRegistered;
-	const bool current = m_reset->resumesCurrent(audioChain().current());
 	m_s = std::move(m_reset->stores);
 	const std::string error = m_reset->error;
 	m_reset.reset();
@@ -437,20 +452,18 @@ RetailObjectWorld::State *RetailObjectWorld::finishReset()
 		// The owner loads again, with its own error handling. The first failure is kept for takeBackgroundResetError.
 		m_resetError = error.empty() ? "no reason given" : error;
 		reloadState();
+		return m_s.get();
 	}
-	else
+	// The FX player holds the original world's service address across
+	// matches. Replace the worker's temporary parser before first use.
+	installFxParseServices();
+	refreshSetup();
+	m_dirty = false;
+	if (selectionChain().contains(this))
 	{
-		// The FX player holds the original world's service address across
-		// matches. Replace the worker's temporary parser before first use.
-		installFxParseServices();
-		refreshSetup();
-		m_dirty = false;
-	}
-	if (restore)
-	{
-		const RetailObjectWorld *previous = currentContext();
+		const Selection before = Selection::now();
 		registerContext();
-		if (!current && previous && previous != this) const_cast<RetailObjectWorld *>(previous)->registerContext();
+		if (before.selected != this) before.restore();
 	}
 	return m_s.get();
 }
@@ -476,8 +489,8 @@ void RetailObjectWorld::reload()
 
 void RetailObjectWorld::reloadState()
 {
-	const void *previous = audioChain().current();
-	const bool registered = audioChain().contains(this);
+	const Selection before = Selection::now();
+	const bool registered = selectionChain().contains(this);
 	unregisterContext();
 	m_s.reset(); // every store the INI load made goes (the old one first: no two states in memory)
 	m_s = std::make_unique<State>(m_fs);
@@ -491,9 +504,9 @@ void RetailObjectWorld::reloadState()
 	{
 		unregisterContext();
 	}
-	else if (previous && previous != this && audioChain().contains(previous))
+	else if (before.selected != this)
 	{
-		const_cast<RetailObjectWorld *>(static_cast<const RetailObjectWorld *>(previous))->registerContext(); // the order of the chains as before
+		before.restore(); // the selection as before
 	}
 	m_dirty = false;
 }

@@ -194,11 +194,24 @@ public:
 	// (Common/GlobalOwnerChain.h), so any number of worlds can live and die in any order. load() leaves this world's context selected;
 	// applyMapIni() selects it for the duration of the parse and then selects the context that was live before.
 	bool isCurrentContext() const;
-	static const RetailObjectWorld *currentContext(); ///< the world whose context is selected, nullptr when none
+	// the world whose context is selected, nullptr when none; while the selected world's background reset is pending, the one whose stores stand in for it
+	static const RetailObjectWorld *currentContext();
 
+private:
+	// The selected world and the one whose stores are current. They differ only while the selected world's background reset is pending: its stores are gone
+	// then and the next world's stand in.
+	struct Selection
+	{
+		const void *selected = nullptr;
+		const void *stores = nullptr;
+		static Selection now();
+		void restore() const; ///< makes both what they were, as far as they still live
+	};
+
+public:
 	// Selects this world's context for a scope and, on exit (normal or exception), selects the context that was live before it, if that world still
-	// lives. Runtime code that reads the process-wide stores (stepping the logic, queueing production, creating objects) holds one while several
-	// worlds exist; with one world it changes nothing.
+	// lives (also when its background reset was pending at the start). Runtime code that reads the process-wide stores (stepping the logic, queueing
+	// production, creating objects) holds one while several worlds exist; with one world it changes nothing.
 	class ContextScope
 	{
 	public:
@@ -210,13 +223,14 @@ public:
 	private:
 		RetailObjectWorld &m_world;
 		bool m_wasRegistered;
-		const void *m_previous;
+		Selection m_previous;
 	};
 	std::unique_ptr<ContextScope> enterContext() { return std::unique_ptr<ContextScope>(new ContextScope(*this)); }
 
 private:
 	void registerContext(); ///< register (or move to the top of every chain) this world's context
 	void unregisterContext();
+	void unregisterStores(); ///< unregisterContext, but the world keeps its place in the selection order (startReset)
 	bool loadState(std::string *error); ///< the startup INI load into m_s (registers the context; kept on success)
 	void reloadState();                 ///< reload() without its checks (applyMapIni for a game being loaded, endGame)
 

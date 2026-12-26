@@ -8,7 +8,9 @@
 #include "GameLogic/Object/RetailObjectWorld.h"
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <thread>
 
 namespace
 {
@@ -78,4 +80,136 @@ TEST_CASE("RetailObjectWorld background reset: a world that was not selected, or
 		CHECK(again.world->isCurrentContext());
 	}
 	CHECK(later.world->isCurrentContext());
+}
+
+TEST_CASE("RetailObjectWorld background reset: the selected world is selected again although the world that stood in for it is gone")
+{
+	World oldest("OnlyOldest");
+	auto standIn = std::make_unique<World>("OnlyStandIn");
+	World played("OnlyPlayed");
+	played.playAndResetInBackground();
+	REQUIRE(standIn->world->isCurrentContext());
+	standIn.reset();
+	CHECK(oldest.world->isCurrentContext());
+	(void)played.world->things();
+	CHECK(played.world->isCurrentContext());
+}
+
+TEST_CASE("RetailObjectWorld background reset: a world loaded at the address of the one that stood in keeps its selection")
+{
+	World first("OnlyFirst"), second("OnlySecond");
+	std::optional<RetailObjectWorld> slot; // both worlds live in it, one after the other
+	std::string error;
+	slot.emplace(first.fx.fsys);
+	REQUIRE_MESSAGE(slot->load(&error), error);
+	World played("OnlyPlayed");
+	played.playAndResetInBackground();
+	REQUIRE(slot->isCurrentContext());
+	slot.reset();
+	slot.emplace(second.fx.fsys);
+	REQUIRE_MESSAGE(slot->load(&error), error);
+	(void)played.world->things();
+	CHECK(slot->isCurrentContext());
+}
+
+TEST_CASE("RetailObjectWorld background reset: a first use inside another world's scope leaves that scope its world")
+{
+	World other("OnlyOther"), played("OnlyPlayed");
+	played.playAndResetInBackground();
+	{
+		auto scope = other.world->enterContext();
+		CHECK(played.world->resetPending()); // the scope is the other world's: nothing waits for this one
+		(void)played.world->things();
+		CHECK_FALSE(played.world->resetPending());
+		CHECK(other.world->isCurrentContext());
+	}
+	CHECK(played.world->isCurrentContext());
+}
+
+TEST_CASE("RetailObjectWorld background reset: another world's scope does not wait for the reset")
+{
+	World other("OnlyOther"), played("OnlyPlayed");
+	played.playAndResetInBackground();
+	{
+		auto scope = other.world->enterContext();
+		CHECK(other.world->isCurrentContext());
+	}
+	CHECK(played.world->resetPending());
+	CHECK(other.world->isCurrentContext());
+	(void)played.world->things();
+	CHECK(played.world->isCurrentContext());
+}
+
+TEST_CASE("RetailObjectWorld background reset: a game that ends inside its world's scope leaves the world selected before the scope")
+{
+	World played("OnlyPlayed"), other("OnlyOther");
+	{
+		auto scope = played.world->enterContext();
+		played.playAndResetInBackground();
+	}
+	CHECK(other.world->isCurrentContext());
+	(void)played.world->things();
+	CHECK(other.world->isCurrentContext());
+}
+
+TEST_CASE("RetailObjectWorld background reset: of two worlds that are reset the last selected one is selected again, whichever is done first")
+{
+	for (const bool lastFirst : { false, true })
+	{
+		CAPTURE(lastFirst);
+		World first("OnlyFirst"), last("OnlyLast");
+		first.playAndResetInBackground();
+		last.playAndResetInBackground();
+		(void)(lastFirst ? last : first).world->things();
+		(void)(lastFirst ? first : last).world->things();
+		CHECK(last.world->isCurrentContext());
+	}
+}
+
+TEST_CASE("RetailObjectWorld background reset: a world destroyed during its reset leaves the other one selected")
+{
+	World other("OnlyOther");
+	auto played = std::make_unique<World>("OnlyPlayed");
+	played->playAndResetInBackground();
+	{
+		auto scope = other.world->enterContext();
+		played.reset();
+	}
+	CHECK(other.world->isCurrentContext());
+}
+
+TEST_CASE("RetailObjectWorld background reset: a world destroyed during its reset, inside a third world's scope, leaves the one that stood in selected")
+{
+	World third("OnlyThird"), standIn("OnlyStandIn");
+	auto played = std::make_unique<World>("OnlyPlayed");
+	played->playAndResetInBackground();
+	REQUIRE(standIn.world->isCurrentContext());
+	{
+		auto scope = third.world->enterContext();
+		CHECK(third.world->isCurrentContext());
+		played.reset();
+	}
+	CHECK(standIn.world->isCurrentContext());
+}
+
+TEST_CASE("RetailObjectWorld: scopes of worlds a thread has not registered leave nothing behind on that thread")
+{
+	World a("OnlyA"), b("OnlyB");
+	bool inner = false, outer = false, clean = false;
+	std::thread worker([&] {
+		{
+			auto scopeA = a.world->enterContext();
+			{
+				auto scopeB = b.world->enterContext();
+				inner = b.world->isCurrentContext();
+			}
+			outer = a.world->isCurrentContext();
+		}
+		clean = RetailObjectWorld::currentContext() == nullptr;
+	});
+	worker.join();
+	CHECK(inner);
+	CHECK(outer);
+	CHECK(clean);
+	CHECK(b.world->isCurrentContext()); // the owner's thread is untouched
 }
