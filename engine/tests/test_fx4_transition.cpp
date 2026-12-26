@@ -384,7 +384,7 @@ TEST_CASE("fx4 bones: RandomBone draws the logic random among the drawable's bon
 	w.combat().setLaunchOffsets(nullptr);
 }
 
-TEST_CASE("fx4 save: the last damage record's type round-trips in ActiveBody's xfer (version 4); version 1, 2 and 3 load with defaults")
+TEST_CASE("fx4 save: the last damage record's type round-trips in ActiveBody's xfer (version 5); version 1, 2 and 3 load with defaults")
 {
 	FxWorld w;
 	Object *a = w.unit("TdfxProbe", 'B', 400, 300);
@@ -405,7 +405,7 @@ TEST_CASE("fx4 save: the last damage record's type round-trips in ActiveBody's x
 	XferSave saved;
 	ba->xfer(saved);
 	REQUIRE_FALSE(saved.data().empty());
-	CHECK(saved.data()[0] == 4); // version 4: BLDGDEBRIS-1 side stage/values + Local 30 noEffect byte
+	CHECK(saved.data()[0] == 5); // version 4: BLDGDEBRIS-1 side stage/values + Local 30 noEffect byte; 5: the last heal frame
 	XferLoad load(saved.data());
 	bb->xfer(load);
 	REQUIRE(load.atEnd());
@@ -421,7 +421,7 @@ TEST_CASE("fx4 save: the last damage record's type round-trips in ActiveBody's x
 	// version 3 (before Local 30): without the trailing noEffect byte (loads cleanly with default false)
 	std::vector<std::uint8_t> v3 = saved.data();
 	v3[0] = 3;
-	v3.pop_back();
+	v3.resize(v3.size() - 5); // the noEffect byte and version 5's last heal frame
 	XferLoad oldV3(v3);
 	bc->xfer(oldV3);
 	REQUIRE(oldV3.atEnd());

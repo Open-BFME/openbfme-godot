@@ -7,6 +7,7 @@
 
 #include "GameLogic/Module/HeroModules.h"
 #include "GameLogic/SnapshotXfer.h"
+#include "GameLogic/Object/AttributeModifierPool.h"
 #include "GameLogic/Object/PartitionManager.h"
 
 #include "Common/AsciiString.h"
@@ -997,7 +998,12 @@ void AttributeModifierAuraUpdate::affect(Object &o, const Pulse &pulse)
 	}
 	if (pulse.antiExpire != 0)
 	{
-		++m_anti; // RW 0x89F2A1: pool.disableCategory(AntiCategory, expiry) (RW 0x804FCC, XP-1's S-633)
+		// RW 0x89F2A4 .. 0x89F2BD (BFME2 0x89BB33): before the BonusName; without a pool only the FX plays
+		if (AttributeModifierPool *pool = dynamic_cast<AttributeModifierPool *>(o.findModule("AttributeModifierPoolUpdate")))
+		{
+			pool->disableCategories(d->m_antiCategory, pulse.antiExpire);
+			++m_anti;
+		}
 		emitFX(logic, "AttributeModifierAuraUpdate AntiFX", d->m_antiFX, o);
 	}
 	if (!d->m_bonusName.empty())
@@ -1144,9 +1150,10 @@ void AutoHealBehavior::healOne(Object &target, bool fx)
 		return;
 	}
 	GameLogic &logic = target.logic();
-	if (m_data->m_nonStackable && target.getBodyModule())
+	const BodyModuleInterface *body = target.getBodyModule();
+	if (m_data->m_nonStackable && body && body->lastHealFrame() + m_data->m_healingDelay > logic.getFrame())
 	{
-		logic.noteStop("[S-858] AutoHealBehavior NonStackable: the body's last heal frame (body vslot 0x48) is not ported; the heal stacks");
+		return; // RW 0x855777 .. 0x8557A2 (BFME2 0x8526DC .. 0x852707): healed within HealingDelay, whoever healed it (`ja`, unsigned)
 	}
 	const float heal = (float)amount();
 	if (m_data->m_radius == 0)
