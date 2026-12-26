@@ -1234,7 +1234,7 @@ TEST_CASE("stops S-178 / S-179: the lobby reports its inferences, the profile ga
 	CHECK(value == "4");
 	REQUIRE(fx.wm->getExtern("AptMpGameRules::ShowClans", value) == AptExternResult::Value);
 	CHECK(value == "0");
-	// SuppressStrategicPromo is a provider remembered for the screen only ([S-179]; lane WOTR-1: RW 0x9296A3 answers "1" / "0")
+	// SuppressStrategicPromo defaults to showing the page without an options store (RW 0x9296A3)
 	REQUIRE(fx.wm->getExtern("AptSkirmish::SuppressStrategicPromo", value) == AptExternResult::Value);
 	CHECK(value == "0");
 	// the manager sets `_global.InGame` (nothing in the movies writes it)
@@ -2446,6 +2446,41 @@ TEST_CASE("ownerfix3 retail lobby: a won skirmish against a Hard AI marks its ma
 	after << again.rdbuf();
 	CHECK(after.str() == before);
 	CHECK(score.honorsRecorded);
+}
+
+TEST_CASE("retail strategic setup: the promo checkbox survives a fresh lobby and options reload")
+{
+	OPENBFME_REQUIRE_RETAIL(mount);
+	const auto path = std::filesystem::temp_directory_path() / ("openbfme-strategic-promo-" + std::to_string(std::random_device{}()) + ".ini");
+	struct Cleanup
+	{
+		std::filesystem::path file;
+		~Cleanup() { std::filesystem::remove(file); }
+	} cleanup{ path };
+	const char *provider = "AptSkirmish::SuppressStrategicPromo";
+	OptionPreferences options;
+	options.set("OtherSetting", "kept");
+	{
+		LobbyFx fx(mount);
+		fx.environment.options = &options;
+		fx.environment.optionsFile = path.string();
+		REQUIRE(fx.wm->setExtern(provider, "true"));
+		CHECK(options.get("SuppressStrategicPromo") == "true");
+	}
+	OptionPreferences loaded;
+	REQUIRE(loaded.load(path.string()));
+	CHECK(loaded.get("OtherSetting") == "kept");
+	LobbyFx next(mount);
+	next.environment.options = &loaded;
+	next.environment.optionsFile = path.string();
+	std::string value;
+	REQUIRE(next.wm->getExtern(provider, value) == AptExternResult::Value);
+	CHECK(value == "1");
+	REQUIRE(next.wm->setExtern(provider, "false"));
+	REQUIRE(options.load(path.string()));
+	CHECK(options.get("SuppressStrategicPromo") == "false");
+	REQUIRE(next.wm->getExtern(provider, value) == AptExternResult::Value);
+	CHECK(value == "0");
 }
 
 TEST_CASE("retail strategic setup (WOTR-1): War of the Ring's Skirmish.apt shows the new-features page, Continue shows the setup, the scenario combo lists the scenarios and StartGame posts the chosen one")
