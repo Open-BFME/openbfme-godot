@@ -50,6 +50,8 @@ public:
 	// one rendered frame: PlacementIcons::update, then the instancers, tints, bibs and the arrow
 	// `judge` false on a frame the logic worker runs (InGameUI's pose only: PlacementIcons::update)
 	void sync(LiveGame &game, const InGameUI &ui, double deltaSeconds, unsigned ghostOptions, bool judge = true);
+	// A confirmed order has no placement controls, legality tint or refusal bib.
+	void syncSite(LiveGame &game, const Drawable &site, double elapsedMs);
 	void clear();
 	// the farm placement feedback's sources (community PR #37): the HUD's mapped images (InGameUI PlaceTerrainResourceClaimantDecal names one) and game text
 	void setFeedbackSources(const MappedImageCollection *images, const GameTextSource *text)

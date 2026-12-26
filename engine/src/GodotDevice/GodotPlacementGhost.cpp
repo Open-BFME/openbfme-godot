@@ -136,6 +136,9 @@ void PlacementGhostRenderer::clear()
 	clearTransient();
 	for (IconView &v : m_views)
 	{
+		// queue_free runs at frame end. Hide a retired preview before its
+		// foundation is submitted, even if a draw is forced in between.
+		if (Node3D *node = Object::cast_to<Node3D>(ObjectDB::get_instance(v.instId))) node->hide();
 		freeNode(v.instId);
 		freeNode(v.bibId);
 	}
@@ -592,6 +595,23 @@ void PlacementGhostRenderer::updateArrow(const InGameUI &ui)
 	}
 	m_arrow->update_now();
 	m_arrowShown = m_arrowInstance >= 0;
+}
+
+void PlacementGhostRenderer::syncSite(LiveGame &game, const Drawable &site, double elapsedMs)
+{
+	if (!m_icons)
+	{
+		m_icons = std::make_unique<PlacementIcons>(game.drawables().services(), game.logic());
+		m_icons->setCastleStore(m_castles.get());
+		m_icons->placeSite(*site.getTemplate(), *site.getPosition(), site.getOrientation());
+		m_views.resize(m_icons->icons().size());
+	}
+	m_icons->advanceIcons(elapsedMs);
+	for (const std::string &e : m_icons->errors()) error(e);
+	for (size_t i = 0; i < m_views.size(); ++i)
+	{
+		drawIcon(i, m_icons->icons()[i], m_views[i]);
+	}
 }
 
 void PlacementGhostRenderer::sync(LiveGame &game, const InGameUI &ui, double deltaSeconds, unsigned ghostOptions, bool judge)

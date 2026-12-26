@@ -126,8 +126,16 @@ TEST_CASE("spawn unit retail: the Army of the Dead's egg has no Command_Construc
 	CHECK(m->oncePressPending());
 	a.frames(2);
 	CHECK_FALSE(m->oncePressPending()); // the press is made without a button (RW 0x8BCAF7)
-	a.frames(100);
-	CHECK(queue->getProductionCount() == 0);
+	// the egg hatches: LifetimeUpdate (10000 ms, 50 frames) kills it and its SlowDeathBehavior removes it, the queue with it
+	const ObjectID id = egg->getID();
+	while (a.logic.findObjectByID(id) && a.logic.getFrame() < 107u)
+	{
+		CHECK(queue->getProductionCount() == 0);
+		a.frames(1);
+	}
+	CHECK(a.logic.getFrame() == 51u);
+	CHECK(a.count("GondorArmyofTheDeadEgg") == 0);
+	a.frames(56);
 	CHECK(a.count("RohanOathbreakerHorde") == 0);
 }
 

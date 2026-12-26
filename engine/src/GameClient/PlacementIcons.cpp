@@ -36,7 +36,6 @@
 
 namespace
 {
-constexpr float kPlacementOpacity = 0.45f;          // RW 0xC12408
 constexpr DrawableID kFirstGhostId = 0x7FFF0000u;  // the ghost's drawables are no DrawableManager slots; ids apart from them (the scripts' frame state keys on them)
 
 float placementViewAngle(const ThingTemplate &tt)
@@ -80,6 +79,7 @@ void PlacementIcons::clear()
 	m_source = INVALID_ID;
 	m_castle = false;
 	m_wall = false;
+	m_placed = false;
 	m_resourceRadius = m_resourceShare = 0;
 }
 
@@ -100,12 +100,12 @@ std::unique_ptr<Drawable> PlacementIcons::make(const ThingTemplate &tt, size_t s
 	// RW 0x6CFE8C (ThingFactory::newDrawable): the draw modules of the template; then opacity 0.45 and BUILD_PLACEMENT_CURSOR (RW 0x69C714 / 0x69C724)
 	std::vector<std::string> problems;
 	const std::vector<ClientEvent::ClientModule> noClientModules;
-	std::unique_ptr<Drawable> d(new Drawable(m_services, tt.getFinalOverride(), (DrawableID)(kFirstGhostId + (DrawableID)slot), INVALID_ID, noClientModules, problems));
+	std::unique_ptr<Drawable> d(new Drawable(m_services, tt.getFinalOverride(), m_placed ? m_services.nextSiteIcon-- : kFirstGhostId + (DrawableID)slot, INVALID_ID, noClientModules, problems));
 	for (const std::string &p : problems)
 	{
 		error(tt.getName() + ": " + p);
 	}
-	d->setDrawableOpacity(kPlacementOpacity);
+	d->setDrawableOpacity(opacity);
 	ModelConditionFlags flags;
 	const int bit = ModelCondition::indexOf("BUILD_PLACEMENT_CURSOR");
 	if (bit < 0)
@@ -137,12 +137,27 @@ void PlacementIcons::rebuild(const InGameUI &ui)
 	{
 		return; // the span planner supplies every icon, including the snapped end cap
 	}
+	buildIcons(tt, indicatorColor(m_logic, m_source));
+}
+
+void PlacementIcons::placeSite(const ThingTemplate &tt, const Coord3D &site, float angle)
+{
+	clear();
+	m_placed = true;
+	m_template = tt.getName();
+	const Player *owner = m_logic.players().getLocalPlayer();
+	buildIcons(&tt, owner ? (m_logic.settings().night ? owner->getPlayerNightColor() : owner->getPlayerColor()) : 0);
+	poseIcons(site, angle);
+}
+
+void PlacementIcons::buildIcons(const ThingTemplate *tt, std::uint32_t color)
+{
 	Icon main;
 	main.tt = tt->getFinalOverride();
 	main.drawable = make(*tt, m_icons.size());
 	main.angle = placementViewAngle(*main.tt); // RW 0x69C6FC
 	main.drawable->setOrientation(main.angle);
-	main.drawable->setHouseColor(indicatorColor(m_logic, m_source)); // RW 0x674504
+	main.drawable->setHouseColor(color); // RW 0x674504
 	m_icons.push_back(std::move(main));
 	// a castle: the local faction's layout (RW 0x6A3484 .. 0x6A3760)
 	const Player *local = m_logic.players().getLocalPlayer();
@@ -314,6 +329,36 @@ void PlacementIcons::collectProblems()
 	}
 }
 
+void PlacementIcons::poseIcons(const Coord3D &site, float angle)
+{
+	Icon &main = m_icons[0];
+	main.angle = angle;
+	main.drawable->setPosition(&site);
+	main.drawable->setOrientation(angle);
+	// the castle's entries (RW 0x6A359E .. 0x6A36FB): x' = x cos - y sin, y' = x sin + y cos about the site, z on the ground, turned by the ghost's angle
+	const double c = std::cos((double)angle), s = std::sin((double)angle);
+	for (size_t i = 1; i < m_icons.size(); ++i)
+	{
+		Icon &icon = m_icons[i];
+		Coord3D at;
+		at.x = (float)((double)site.x + (double)icon.offX * c - (double)icon.offY * s);
+		at.y = (float)((double)site.y + (double)icon.offX * s + (double)icon.offY * c);
+		at.z = m_logic.getGroundHeight(at.x, at.y);
+		icon.angle = angle;
+		icon.drawable->setPosition(&at);
+		icon.drawable->setOrientation(angle);
+	}
+}
+
+void PlacementIcons::advanceIcons(double elapsedMs)
+{
+	for (Icon &icon : m_icons)
+	{
+		icon.drawable->advanceAnimation(elapsedMs);
+	}
+	collectProblems();
+}
+
 void PlacementIcons::update(const InGameUI &ui, double elapsedMs, unsigned ghostOptions, bool judge)
 {
 	if (!ui.isPlacing())
@@ -357,10 +402,8 @@ void PlacementIcons::update(const InGameUI &ui, double elapsedMs, unsigned ghost
 	// slot 0 at the ghost's site and angle (RW 0x6A3847 / 0x6A385B)
 	const Coord3D site = ui.placeLocation();
 	const float angle = ui.placeAngle();
+	poseIcons(site, angle);
 	Icon &main = m_icons[0];
-	main.angle = angle;
-	main.drawable->setPosition(&site);
-	main.drawable->setOrientation(angle);
 	// BFME2 PlaceTerrainResourceClaimantFeedback (0x4E6295 / 0x4E6455, Open-BFME-2 Rva004E65CFLeaf.cpp): the share a claim at the ghost would get, for
 	// the local player (ThePlayerList + 0x10, its index; 0 without one), with the template's TerrainResourceBehavior Radius and HighPriority
 	// (RW 0x75B561, TerrainResourceManager::previewShare: read only). Never read the resource grid while the logic worker is running.
@@ -383,24 +426,7 @@ void PlacementIcons::update(const InGameUI &ui, double elapsedMs, unsigned ghost
 		}
 	}
 
-	// the castle's entries (RW 0x6A359E .. 0x6A36FB): x' = x cos - y sin, y' = x sin + y cos about the site, z on the ground, turned by the ghost's angle
-	const double c = std::cos((double)angle), s = std::sin((double)angle);
-	for (size_t i = 1; i < m_icons.size(); ++i)
-	{
-		Icon &icon = m_icons[i];
-		Coord3D at;
-		at.x = (float)((double)site.x + (double)icon.offX * c - (double)icon.offY * s);
-		at.y = (float)((double)site.y + (double)icon.offX * s + (double)icon.offY * c);
-		at.z = m_logic.getGroundHeight(at.x, at.y);
-		icon.angle = angle;
-		icon.drawable->setPosition(&at);
-		icon.drawable->setOrientation(angle);
-	}
-	for (Icon &icon : m_icons)
-	{
-		icon.drawable->advanceAnimation(elapsedMs);
-	}
-	collectProblems();
+	advanceIcons(elapsedMs);
 	// RW 0x6A3939: the judgement on odd client frames (and only while the logic is idle: the device's busy frames keep the last answers)
 	if (!judge || !(ui.clientFrame() & 1))
 	{

@@ -84,9 +84,15 @@ AptMainMenu::~AptMainMenu()
 void AptMainMenu::runInit()
 {
 	AptScreen::runInit();
+	// The same front-end background is shared by LAN, Options and Skirmish.
+	// Back on MainMenu, let its movie finish the exit over the shell map.
 	if (m_env && m_env->fileSystem && isBfme1Data(*m_env->fileSystem))
 	{
 		windows().hideBackground(true);
+	}
+	else if (windows().backgroundMode() == 1)
+	{
+		windows().hideBackground(false);
 	}
 }
 

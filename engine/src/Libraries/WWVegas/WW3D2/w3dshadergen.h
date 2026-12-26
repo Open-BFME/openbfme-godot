@@ -70,11 +70,14 @@ struct W3DShaderKey
 	// RTS3DScene::flushTranslucentObjects (W3DScene.cpp:1606-1626): the translucent drawables render after the scene with their shader's blend switched to
 	// SRC_ALPHA / ONE_MINUS_SRC_ALPHA (depth writes kept, theAlphaShader), the material's opacity set to the override and the alpha test reference scaled by it;
 	// an additive surface keeps its blend with its diffuse scaled. Here an opaque surface becomes blend_mix with ALPHA = alpha * the instance fade (v_fade
-	// carries the opacity), no dither; the other blends already scale by v_fade. Only instancers that ask for it (W3DInstancer::set_alpha_override) use it
+	// carries the opacity), the other blends already scale by v_fade. Only instancers that ask for it (W3DInstancer::set_alpha_override) use it
 	bool AlphaOverride = false;
+	// Normally opaque pixels keep their coverage (including authored cutouts)
+	// while the drawable or skeleton fades. The texture alpha is not opacity.
+	bool OpaqueFade = false;
 	// lane OCCLUDE-1: one of the behind-building marker passes chained after an opaque surface (W3DInstancer::set_instance_occlusion; RotWK
 	// RTS3DScene::flushOccludedObjectsIntoStencil RW 0x470176, GameClient/RTS3DSceneOcclusion.h). The vertex code is the surface's own; an instance whose
-	// INSTANCE_CUSTOM.w occlusion bits (W3D_OCCLUSION_*) do not ask for the pass collapses to a point. Both passes keep the surface's alpha test and dither.
+	// INSTANCE_CUSTOM.w occlusion bits (W3D_OCCLUSION_*) do not ask for the pass collapses to a point. Both passes keep the surface's alpha test.
 	//  * W3D_OCCLUSION_PASS_MARK: an occluder's pixels in front (depth test as usual) write W3D_OCCLUSION_STENCIL_MARK into the stencil, nothing visible;
 	//  * W3D_OCCLUSION_PASS_COLOR: an occludee's pixels BEHIND what is drawn (depth_test_inverted) where the stencil holds the mark get the player's colour
 	//    (global w3d_occl_colors[slot], gamma space, blended SRC_ALPHA / ONE_MINUS_SRC_ALPHA as retail's quad) once: the pixel's stencil becomes
