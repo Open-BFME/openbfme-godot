@@ -175,10 +175,29 @@ void UpgradeMux::xferMux(Xfer &x)
 	x.xferBool(&m_upgradeExecuted);
 }
 
+void UpgradeModule::loadedFromShell()
+{
+	setUpgradeExecuted(false);
+	m_loadedFromShell = true;
+}
+
+void UpgradeModule::finishShellLoad()
+{
+	if (m_loadedFromShell)
+	{
+		m_loadedFromShell = false;
+		attemptUpgrade(getObject()->heldUpgradeMask());
+	}
+}
+
 // retail's layout (UpgradeModule::xfer RW 0x8D284A, tier A, (1, 1)): the version, BehaviorModule::xfer, the mux
 void UpgradeModule::xfer(Xfer &x)
 {
 	SnapshotXfer::version(x, 1, 1);
 	xferBehaviorModule(x);
 	xferMux(x);
+	if (x.isLoading())
+	{
+		m_loadedFromShell = false;
+	}
 }

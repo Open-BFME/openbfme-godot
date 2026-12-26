@@ -69,7 +69,7 @@ void TooltipUpgrade::processUpgradeRemoval()
 
 // Version 2 is the ported layout (UpgradeModule::xfer + m_ownsOverride so save/load restores the exact
 // single active override regardless of module-list order).
-// Version 1 is the pre-port UnportedBehaviorModule shell (BehaviorModule block only, loaded un-executed).
+// Version 1 is the pre-port UnportedBehaviorModule shell (BehaviorModule block only): loaded un-executed, then finishShellLoad runs a held upgrade.
 void TooltipUpgrade::xfer(Xfer &x)
 {
 	XferVersion v{ 1, 2 };
@@ -78,7 +78,7 @@ void TooltipUpgrade::xfer(Xfer &x)
 	{
 		xferBehaviorModule(x);
 		m_ownsOverride = false;
-		setUpgradeExecuted(false);
+		loadedFromShell();
 		return;
 	}
 	UpgradeModule::xfer(x);

@@ -104,4 +104,14 @@ public:
 	UpgradeModule(Thing *thing, const UpgradeModuleData *data);
 	UpgradeMux *getUpgrade() override { return this; }
 	void crc(StateHasher &hasher) const override;
+	// OpenBFME: a save made while the class was unported holds no executed flag. Its xfer calls loadedFromShell; once every block has loaded
+	// (GameLogic::registerSnapshotBlocks, obfme:AIWorld) finishShellLoad runs the upgrade the object holds (the mask of RW 0x6936FE). Only such
+	// a module is asked
+	void finishShellLoad();
+
+protected:
+	void loadedFromShell(); ///< not executed until finishShellLoad
+
+private:
+	bool m_loadedFromShell = false;
 };

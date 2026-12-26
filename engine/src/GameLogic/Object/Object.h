@@ -439,6 +439,8 @@ public:
 	// RW 0x6936FE: the controlling player's completed upgrades | the object's | its castle keep's (a CastleMemberBehavior's keepId); attemptUpgrade on every mux that did not
 	// execute, then postUpgradeCheck on every mux
 	void updateUpgradeModules();
+	// the mask of RW 0x6936FE by itself: the player's completed upgrades | the object's | its castle keep's (RW 0x69378C); empty without a controlling player
+	UpgradeMaskType heldUpgradeMask() const;
 	const UpgradeMaskType &getUpgradeMask() const { return m_upgradeMask; }
 	// lane HERO-1: RW 0x68CC6C on Object + 0x28C: the bits of `m` join the mask (no upgrade module runs; a revived hero's upgrades, RW 0x78158C)
 	void friend_orUpgradeMask(const UpgradeMaskType &m) { m_upgradeMask.orWith(m); }
