@@ -90,6 +90,8 @@ public:
 	}
 	// RW body vslot 0x44; a body without a damage frame answers -1 (RW 0x8C511E).
 	virtual UnsignedInt lastDamageFrame() const { return 0xFFFFFFFFu; }
+	// RW body vslot 0x48 (BFME2 0x44): the frame of the last healing; -1 when never (InactiveBody RW 0x48DACD)
+	virtual UnsignedInt lastHealFrame() const { return 0xFFFFFFFFu; }
 	// lane BACKLOG-1: RW vt[0x74], the body's GrabObject template name (ActiveBody RW 0x8C281E: the data's + 0x2C; InactiveBody RW 0x8C1B14: the empty string
 	// RW 0xBD0C3F). OpenContain's CHUNK_VENDOR / ROCK_VENDOR entry test reads it (RW 0x8660FC)
 	virtual std::string getGrabObjectName() const { return std::string(); }

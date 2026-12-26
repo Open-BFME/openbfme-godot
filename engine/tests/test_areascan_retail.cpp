@@ -122,13 +122,6 @@ TEST_CASE("area scans retail: the Gondor statue gives GenericHeroLeadership to a
 	const float gained = body->getHealth() - before;
 	MESSAGE("well: max " << maxHealth << " healed " << gained << " in " << heal->heals() << " pulse(s)");
 	CHECK(gained == doctest::Approx(maxHealth * 0.02f / 5.0f * 15.0f * (float)heal->heals()).epsilon(0.001));
-	// the NonStackable rule is noted (S-1023)
-	bool noted = false;
-	for (const std::string &l : g.logic.report().stops)
-	{
-		noted = noted || l.find("[S-1023] PassiveAreaEffectBehavior: NonStackable") == 0;
-	}
-	CHECK(noted);
 }
 
 TEST_CASE("hit reaction retail: an Arnor captain that loses health while idle shows HIT_REACTION and the level of the loss for its LifeTimer, then clears")

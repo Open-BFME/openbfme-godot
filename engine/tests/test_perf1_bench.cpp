@@ -634,6 +634,9 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // 0x6EA1F2). Re-measured with OPENBFME_PERF1_REGEN=1 and verified bit-for-bit across 1, 2, 4, 6, and 20 threads in test_perf2_determinism.
 // pin: #676 (a porter's GiveUpgradeUpdate starts no search at its creation, RW 0x89FB64 / the empty onObjectCreated RW 0x63F3BF): the module's hashed state moves
 // the skirmish from frame 0; the big battle and the allied blob are unchanged. Re-measured on main b9102c9b + the fix with OPENBFME_PERF1_REGEN=1.
+// pin: the anti-categories of the auras (RW 0x89F2BD -> 0x804FCC) and the body's hashed last heal frame (RW 0x8C30BA): the skirmish's first healing adds the hashed
+// frame at 1124, and from 1341 the neutral Crebain's aura (LEADERSHIP BUFF) disables categories in the pools of the units near it. With the auras' disable off and
+// the frame not hashed the old vector still passes, NonStackable and the statues on. The big battle is unchanged. Re-measured on main 9baaaf0b + the change.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,

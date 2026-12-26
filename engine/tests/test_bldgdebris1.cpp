@@ -344,7 +344,7 @@ TEST_CASE("BLDGDEBRIS-1 save: ActiveBody xfer version 3 keeps the side stage, va
 	XferSave saved;
 	ba->xfer(saved);
 	REQUIRE_FALSE(saved.data().empty());
-	CHECK(saved.data()[0] == 4);
+	CHECK(saved.data()[0] == 5);
 	ActiveBody *bb = bodyOf(bObj);
 	XferLoad load(saved.data());
 	bb->xfer(load);
@@ -355,10 +355,10 @@ TEST_CASE("BLDGDEBRIS-1 save: ActiveBody xfer version 3 keeps the side stage, va
 	XferSave again;
 	bb->xfer(again);
 	CHECK(again.data() == saved.data());
-	// version 2: the same without the trailing v3 stage (4) + four value / flag pairs (4 x 5) and v4 no-effect flag (1)
+	// version 2: the same without the trailing v3 stage (4) + four value / flag pairs (4 x 5) v4's no-effect flag (1) and v5's last heal frame (4)
 	std::vector<std::uint8_t> v2 = saved.data();
 	v2[0] = 2;
-	v2.resize(v2.size() - 25);
+	v2.resize(v2.size() - 29);
 	ActiveBody *bc = bodyOf(cObj);
 	XferLoad old(v2);
 	bc->xfer(old);

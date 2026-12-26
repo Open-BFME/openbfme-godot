@@ -16,6 +16,7 @@
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/ActiveBody.h"
+#include "GameLogic/Object/AttributeModifierPool.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectFilterMatch.h"
@@ -33,8 +34,7 @@ const char *const kLargeGroupFile = "LargeGroupBonusUpdate.cpp"; // RW 0xC63A68 
 const char *const kStop =
 	"[S-1023] area scans: LargeGroupBonusUpdate (RW 0x8938D9) and PassiveAreaEffectBehavior (RW 0x887DF7) run on ThePartitionManager; not ported: "
 	"LargeGroupBonusUpdate's FlagSubObjectNames (client sub objects) and the horde's second member list (horde slot 0x180 also counts the ids at HordeContain + "
-	"0x54 / + 0x150, S-486); PassiveAreaEffectBehavior's NonStackable (the body's last heal frame, body slot 0x48, as S-858: the heal stacks) and the AntiCategories "
-	"disable (RW 0x804FCC, S-633): both noted when met; the construction test is the object's UNDER_CONSTRUCTION status (RW 0x68C3E6 asks the first module answering "
+	"0x54 / + 0x150, S-486); the construction test is the object's UNDER_CONSTRUCTION status (RW 0x68C3E6 asks the first module answering "
 	"behavior slot 0x80 first)";
 
 #define LG_OFF(field) (int)offsetof(LargeGroupBonusUpdateModuleData, field)
@@ -411,13 +411,8 @@ void PassiveAreaEffectBehavior::affect(Object &target)
 		const float maxHealth = b->getMaxHealth();
 		if (health != maxHealth) // RW 0x887C10: fucompi, equal skips
 		{
-			bool blocked = false;
-			if (d->m_nonStackable)
-			{
-				// RW 0x887C2C: the body's last heal frame (slot 0x48) + PingDelay > now blocks (S-1023: not ported, the heal stacks)
-				logic.noteStop("[S-1023] PassiveAreaEffectBehavior: NonStackable needs the body's last heal frame (body slot 0x48): the heal stacks");
-			}
-			if (!blocked)
+			// RW 0x887C1A .. 0x887C34 (BFME2 0x88498E): a NonStackable heal waits PingDelay frames after the body's last healing, whoever gave it (`ja`, unsigned)
+			if (!d->m_nonStackable || b->lastHealFrame() + d->m_pingDelay <= now)
 			{
 				// RW 0x887C39: MaxHealth * (percent / 5) * PingDelay (x87: fild 5, fdivr, fmulp, fild PingDelay, fmulp)
 				double amount = SimMath::pc24MulW((double)maxHealth, SimMath::pc24DivW((double)d->m_healPercentPerSecond, 5.0));
@@ -437,12 +432,9 @@ void PassiveAreaEffectBehavior::affect(Object &target)
 		target.addAttributeModifier(name, -1);
 		++m_modifiers;
 	}
-	if (target.findModule("AttributeModifierPoolUpdate"))
+	if (AttributeModifierPool *pool = dynamic_cast<AttributeModifierPool *>(target.findModule("AttributeModifierPoolUpdate")))
 	{
-		if (d->m_antiCategories != 0)
-		{
-			logic.noteStop("[S-1023] PassiveAreaEffectBehavior: the AntiCategories disable of the target's pool (RW 0x804FCC, S-633) is not run");
-		}
+		pool->disableCategories(d->m_antiCategories, now + d->m_pingDelay); // RW 0x887CD5 (BFME2 0x884A49)
 		emitFX(logic, "PassiveAreaEffectBehavior AntiFX", d->m_antiFX, target);
 	}
 }
