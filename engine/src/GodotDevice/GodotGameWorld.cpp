@@ -1976,6 +1976,16 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				ev.fogLook = fogLook;
 				ev.fogLookInstance = ev.instance;
 			};
+			// Per-module animation fades multiply the drawable's fade and
+			// stealth pulse. Reuse the instance even at zero opacity.
+			auto applyOpacity = [&]() {
+				const float opacity = e.draw->animationOpacity() * StealthLook::drawOpacity(d->drawOpacity(), d->stealth());
+				if (opacity != ev.opacity)
+				{
+					dyn->set_instance_opacity(ev.instance, opacity);
+					ev.opacity = opacity;
+				}
+			};
 			const bool animatedNow = e.animated && m_animations;
 			animated += animatedNow ? 1 : 0;
 			// lane CAH-2: a new colour set (Drawable::setCustomColors, RW 0x6727B0) chooses another model below
@@ -1988,12 +1998,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				}
 				if (ev.instance >= 0) // lane STEALTH-1: the pulse moves without a pose change, and a revealed object returns to its own opacity
 				{
-					const float pulse = StealthLook::drawOpacity(d->drawOpacity(), d->stealth()); // lane STEALTHLOOK-1: the drawable's stepped stealth opacity (+0xB4)
-					if (pulse != ev.opacity)
-					{
-						dyn->set_instance_opacity(ev.instance, pulse);
-						ev.opacity = pulse;
-					}
+					applyOpacity();
 				}
 				applyTires();
 				applyFogLook();
@@ -2177,13 +2182,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				}
 				applyTires();
 				applyFogLook();
-				// PROJ-2: the drawable's fade (a launched stone hidden for its InvisibleFrames, then faded in: GameClient/DrawableFade)
-				const float opacity = StealthLook::drawOpacity(d->drawOpacity(), d->stealth()); // lane STEALTHLOOK-1: the friend's invisibility pulse (+0xB4)
-				if (opacity != ev.opacity)
-				{
-					dyn->set_instance_opacity(ev.instance, opacity);
-					ev.opacity = opacity;
-				}
+				applyOpacity();
 				v.occlusionCalls.push_back((std::uint32_t)k); // lane OCCLUDE-1: listed after the passes, in drawable order
 			}
 			else
