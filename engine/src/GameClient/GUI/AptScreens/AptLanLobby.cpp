@@ -575,14 +575,19 @@ void AptLanLobby::pumpLan()
 			break;
 		}
 		case LANAPI::Event::GameStart:
+			// The shell keeps GuiFX.apt alive for tooltips. Releasing the lobby's wrapper alone
+			// leaves the countdown clip and its dimmer over the load screen and the match.
+			if (m_startShown && m_box)
+			{
+				m_box->hide(true);
+			}
+			m_startShown = false;
+			m_box.reset();
 			// every player has the start: the host's shell starts the network game (GameWorld takes TheLAN's start and game socket)
 			if (environment().services)
 			{
 				environment().services->request(ShellRequest{ ShellAction::LanGameStart, std::string() });
 			}
-			// lane UI-1: the starting box goes with the lobby; its GuiFX.apt (level 11) is released for the game's own (EndGame's GuiFX, S-1060)
-			m_startShown = false;
-			m_box.reset();
 			break;
 		default:
 			break;
