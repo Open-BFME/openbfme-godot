@@ -35,11 +35,11 @@ files.
   A disc install patched with EA's official patch
   (`LotrBfMe2EP1-131073-english.exe`, which updates `INI.big` and `Maps.big`
   in place; the All In One package ships them unpatched with
-  `_patch201ini.big` and `_patch201maps.big` next to them) is recognised, but
-  **not accepted yet**: its `Data1.big` (fonts, scripts, built-in heroes) is a
-  different build from the All In One one, and OpenBFME has not pinned it
-  (S-4701). The game says which entry it does not know; the message asks you
-  to report it. With a source checkout and Python 3, Windows users can run
+  `_patch201ini.big` and `_patch201maps.big` next to them) is accepted too.
+  The discs' `Data1.big` (fonts, scripts, built-in heroes) holds other builds
+  of its three fonts than the All In One one; OpenBFME knows both. If the game
+  still names an entry of your unmodified `Data1.big` that it does not know,
+  please report it. With a source checkout and Python 3, Windows users can run
   `py -3 tools\release\big_entries.py "games\RotWK\Data1.big"` from the
   checkout root (Linux: `python3 tools/release/big_entries.py games/RotWK/Data1.big`);
   replace the relative game folder with yours. This lists the entries to post.
