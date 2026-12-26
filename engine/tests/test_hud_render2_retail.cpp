@@ -758,11 +758,10 @@ TEST_CASE("render2 retail: a destroyed wall hub draws its collapse model until i
 		REQUIRE(d != nullptr);
 		for (const DrawEntry &e : d->entries())
 		{
-			if (const W3DModelDrawModuleData *data = dynamic_cast<const W3DModelDrawModuleData *>(e.data))
+			if (e.draw)
 			{
-				const ModelConditionInfo *state = data->findBestInfo(d->getModelConditionFlags());
-				REQUIRE(state != nullptr);
-				return state->modelName();
+				REQUIRE(e.draw->currentModelState() != nullptr);
+				return e.draw->currentModelState()->modelName(); // what the draw module shows, not what the flags would pick
 			}
 		}
 		return "no model draw";
@@ -772,11 +771,13 @@ TEST_CASE("render2 retail: a destroyed wall hub draws its collapse model until i
 	hub->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
 	a.logic.runLogicFrame();
 	REQUIRE(a.logic.findObjectByID(id) != nullptr);
-	const std::string falling = modelOf(*a.logic.findObjectByID(id));
-	CHECK_MESSAGE((AsciiStringUtil::compareNoCase(falling, "GBWallRmprtN_D3") == 0), falling); // RUBBLE, which comes later in the list, has the model None
-	for (int i = 0; i < 30; ++i)
+	int frames = 0;
+	for (; frames < 30 && a.logic.findObjectByID(id); ++frames)
 	{
+		const std::string falling = modelOf(*a.logic.findObjectByID(id));
+		CHECK_MESSAGE((AsciiStringUtil::compareNoCase(falling, "GBWallRmprtN_D3") == 0), "frame " << frames << ": " << falling); // RUBBLE, later in the list, has the model None
 		a.logic.runLogicFrame();
 	}
-	CHECK(a.logic.findObjectByID(id) == nullptr); // DestructionDelay 5000 ms = 25 frames
+	CHECK(frames == 24); // DestructionDelay 5000 ms = 25 frames with the one before the loop
+	CHECK(a.logic.findObjectByID(id) == nullptr);
 }
