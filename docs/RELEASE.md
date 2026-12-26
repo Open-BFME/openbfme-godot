@@ -287,16 +287,16 @@ The repository is a build-time setting (`package.sh --repo`, default `Open-BFME/
    SHA-256, attempts) records the transaction:
    0. An open window does not wait for the player to start it again (`launcher/scripts/core/self_restart.gd`).
       Once a launcher is staged and the window is not in use, it runs step 1 itself, closes, and the new
-      launcher opens with the same screen, place and size. Windows and Linux only: a Mac's update still
-      waits for the next start.
+      launcher opens with the same screen, place and size. A Mac does the same with its own swap ("Signed
+      Mac updates and release publication" in `docs/MACOS.md`).
       - Not in use means: no job, no paused download, no open dialog, no text typed on Multiplayer, no game
         started from it, nobody signed in (a session lives in memory only), the window in front, and no
-        input for 3 seconds.
+        input for 3 seconds. On a Mac no game of the package may run either, because it is replaced too.
       - A window restarts itself once per version (`state.cfg`, `launcher/self_restart`), so a swap that
         cannot work never loops. The next ordinary start tries again as below.
       - It closes only after the helper has written its process id to `launcher-update.helper`. A helper
-        that ends or stays silent for 15 s is stopped, and the window stays open. An ordinary start (step 1)
-        waits for that file too: when the helper ends without it, the old launcher just opens.
+        that ends or stays silent for 15 s (a Mac's: 60 s) is stopped, and the window stays open. An ordinary
+        start (step 1) waits for that file too: when the helper ends without it, the old launcher just opens.
       - The helper replaces nothing while the old process runs (Linux: `/proc/<pid>`; Windows: until the old
         executable can be written), and the new launcher waits up to 15 s for the launcher lock.
    1. At the next start the old launcher first re-verifies the cached manifest of the staged version

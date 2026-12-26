@@ -5,6 +5,8 @@ extends SceneTree
 const MainScene := preload("res://scenes/main.tscn")
 const SelfRestart := preload("res://scripts/core/self_restart.gd")
 const SelfUpdate := preload("res://scripts/core/self_update.gd")
+const UpdateHelper := preload("res://scripts/core/update_helper.gd")
+const MacOSUpdate := preload("res://scripts/core/macos_update.gd")
 
 
 class Counted extends SelfRestart:
@@ -108,14 +110,18 @@ func _reasons(main: Control) -> void:
 class WithHelper extends SelfRestart:
 	var pid := 0
 	var says_so := true
+	var refused := []
+
+	func _refused(_start: Dictionary, why: String) -> void:
+		refused.append(why)
 
 	func _begin() -> Dictionary:
 		pid = OS.create_process("ping", ["-n", "60", "127.0.0.1"]) if OS.get_name() == "Windows" else OS.create_process("sleep", ["60"])
-		var mark := FileAccess.open(SelfUpdate._helper_mark(), FileAccess.WRITE)
+		var mark := FileAccess.open(UpdateHelper.mark_path(), FileAccess.WRITE)
 		mark.store_string(str(pid if says_so else 0))
 		mark.close()
 		SelfUpdate._write_journal({"state": "begin", "tag": "v9.9.9", "attempts": 1})
-		return {"exit": true, "message": "", "helper": pid}
+		return {"exit": true, "message": "", "helper": pid, "tag": "v9.9.9"}
 
 
 func _called_back(updater: RefCounted) -> void:
@@ -134,8 +140,41 @@ func _called_back(updater: RefCounted) -> void:
 	_check(r.running and OS.is_process_running(r.pid), "the helper waits for the window to end")
 	r.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 	_check(not OS.is_process_running(r.pid) and SelfUpdate._read_journal().is_empty(), "a window the player closes stays closed")
+	while r.running:   # its last frames still find the stopped helper
+		await process_frame
+	_check(r.refused.is_empty(), "a helper stopped with the window is no launcher that cannot start")
 	r.free()
 	updater.set_state("launcher", "self_restart", "")
+
+
+## a Mac's staged package waits for its window to end, and the hourly check comes first: no error, whether it finds the same release or a
+## newer one (the staged one goes first). The rules are checked here on every platform; the exchange is tools/release/test_macos_restart.py's.
+func _staged_twice(updater: RefCounted) -> void:
+	var folder := OS.get_user_data_dir().path_join("restart-test-mac")
+	var files := {"VERSION": {"size": 1, "sha256": "0".repeat(64)}}
+	var journal := {"schema": MacOSUpdate.JOURNAL_SCHEMA, "state": "staged", "root": folder, "candidate": folder.get_base_dir().path_join(".openbfme-update-t"),
+		"version": "v9.9.9", "old_version": "v9.9.8", "old_files": files, "new_files": files, "manifest": "", "signature": "0".repeat(128),
+		"asset_sha256": "0".repeat(64), "helper": MacOSUpdate._helper_swap("t"), "helper_launcher": MacOSUpdate._helper_launcher("t"), "txid": "t",
+		"apply_pid": 0, "attempts": 0, "user_pick": false}
+	var old_dir: String = updater.launcher_dir
+	updater.launcher_dir = folder
+	var mac := MacOSUpdate.new(updater)
+	for state in ["staged", "deferred", "failed", "retiring-confirmed"]:
+		journal.state = state
+		var f := FileAccess.open(MacOSUpdate.journal_path(), FileAccess.WRITE)
+		f.store_string(JSON.stringify(journal))
+		f.close()
+		_check(MacOSUpdate._read_transaction().ok, "the test's journal is a valid one: " + MacOSUpdate._read_transaction().error)
+		var waits: bool = state in ["staged", "deferred"]
+		for tag in ["v9.9.9", "v9.9.10"]:
+			var again: Dictionary = mac._install({"tag": tag}, false, "u")
+			_check(again.ok == waits and again.version == ("v9.9.9" if waits else ""), "a check finds %s while v9.9.9 is %s: %s" % [tag, state, again])
+			var own: Dictionary = mac.stage_self_update({"tag": tag})
+			_check(own.ok == (state != "failed" or tag == "v9.9.9") and (own.staged == "v9.9.9") == (waits or state == "failed" and own.ok),
+				"and asks for the launcher of %s while v9.9.9 is %s: %s" % [tag, state, own])
+		_check(not mac._install({"tag": "v9.9.7"}, true, "u").ok, "another version the player picks is not said to be staged")
+	DirAccess.remove_absolute(MacOSUpdate.journal_path())
+	updater.launcher_dir = old_dir
 
 
 func _timing(main: Control) -> void:
@@ -164,7 +203,15 @@ func _timing(main: Control) -> void:
 	SelfUpdate._write_journal({"state": "confirmed", "tag": "v9.9.9"})
 	_check(SelfRestart.pending(updater) == "", "nor one that another start has put in place already")
 	SelfUpdate._end_journal()
+	_staged_twice(updater)
 	await _called_back(updater)
+	# the launcher of an older release the player picked may not know what to say: it goes on by itself, unless it ends at once
+	var silent := OS.create_process("ping", ["-n", "60", "127.0.0.1"]) if OS.get_name() == "Windows" else OS.create_process("sleep", ["60"])
+	var t0 := Time.get_ticks_msec()
+	_check(await SelfRestart.helper_started(updater, {"helper": silent, "tag": "v9.9.7"}, false) == "" and
+		Time.get_ticks_msec() - t0 < SelfRestart.OLDER_MS + 2000, "an older release's launcher that runs is given time, not a word")
+	OS.kill(silent)
+	_check(await SelfRestart.helper_started(updater, {"helper": silent, "tag": "v9.9.7"}, false) == SelfRestart.ENDED, "one that ended did not start")
 	why[0] = "job"
 	r.look()
 	await _wait(SelfRestart.IDLE_MS + 500)
@@ -190,7 +237,8 @@ func _timing(main: Control) -> void:
 	var kept := SelfRestart.take_view(updater)
 	_check(kept.get("screen") == "mods" and kept.get("size") == Vector2i(1280, 720), "the view comes back as it was kept")
 	_check(SelfRestart.take_view(updater).is_empty(), "an ordinary start later has none")
-	_check(Array(SelfUpdate.forwarded(PackedStringArray(["--after-update=v1.0.0", SelfUpdate.UPDATE_WAITS + "v1.0.1", "--offline"]))) == ["--offline"],
+	_check(Array(SelfUpdate.forwarded(PackedStringArray(["--after-update=v1.0.0", SelfUpdate.UPDATE_WAITS + "v1.0.1", "--offline",
+		"--macos-update-confirm=/x/macos-update.json"]))) == ["--offline"],
 		"the new launcher does not inherit the marks of an earlier swap")
 	updater.launcher_dir = old_dir
 	updater.info.version = version

@@ -34,29 +34,24 @@ const Log := preload("res://scripts/core/launcher_log.gd")
 const Updater := preload("res://scripts/core/updater.gd")
 const Semver := preload("res://scripts/core/semver.gd")
 const L10n := preload("res://scripts/l10n/l10n.gd")
+const UpdateHelper := preload("res://scripts/core/update_helper.gd")
 
 const START_TIMEOUT_MS := 60000
 const MAX_ATTEMPTS := 3
 const OLD_ENDS_MS := 30000  # how long the helper waits for the launcher that started it to end
 const DOCS := ["README.txt", "LICENSE", "NOTICE", "VERSION"]
-const UPDATE_WAITS := "--update-waits="  # LAUNCHRESTART-1: the helper could not replace this launcher; <version> waits for the next start
+const UPDATE_WAITS := UpdateHelper.UPDATE_WAITS
+# what the launcher itself adds to a start (a Mac's: MacOSUpdate): a launcher started by it does not hand them on
+const SWAP_ARGS := ["--apply-update=", "--after-update=", "--old-pid=", UPDATE_WAITS, "--apply-macos-update=", "--macos-old-pid=",
+	"--macos-force-rollback", "--macos-update-confirm="]
 
 
 static func journal_path() -> String:
 	return OS.get_user_data_dir().path_join("launcher-update.json")
 
 
-## LAUNCHRESTART-1: the helper's sign of life, a file with its process id, written before anything else. The launcher that started it
-## ends only then (SelfRestart.helper_started). A file of its own: the journal is replaced while it is written, and only the helper writes it by then.
-static func _helper_mark() -> String:
-	return OS.get_user_data_dir().path_join("launcher-update.helper")
-
-
-static func helper_runs(pid: int) -> bool:
-	return FileAccess.file_exists(_helper_mark()) and FileAccess.get_file_as_string(_helper_mark()).to_int() == pid
-
-
-## this window goes on after all: its helper, which waits for this process to end, is stopped before it has replaced anything
+## LAUNCHRESTART-1: this window goes on after all: its helper, which waits for this process to end, is stopped before it has replaced
+## anything (a Mac's journal still says "staged" then, and the lock of a process that has ended is free)
 static func call_back(pid: int) -> void:
 	OS.kill(pid)
 	_end_journal()
@@ -64,7 +59,7 @@ static func call_back(pid: int) -> void:
 
 ## whether this start follows a swap: the window it replaces may still be closing (main.gd waits for the launcher lock then)
 static func follows_swap(user_args: PackedStringArray) -> bool:
-	return _arg(user_args, "--after-update=") != "" or _arg(user_args, UPDATE_WAITS) != ""
+	return ["--after-update=", UPDATE_WAITS, "--macos-update-confirm="].any(func(p): return _arg(user_args, p) != "")
 
 
 ## whether another start has put the launcher `tag` in place already, while this window was open: the next start runs it
@@ -186,8 +181,7 @@ static func _arg(user_args: PackedStringArray, prefix: String) -> String:
 static func forwarded(user_args: PackedStringArray) -> PackedStringArray:
 	var out := PackedStringArray()
 	for a in user_args:
-		if not a.begins_with("--apply-update=") and not a.begins_with("--after-update=") and not a.begins_with("--old-pid=") \
-				and not a.begins_with(UPDATE_WAITS):
+		if not SWAP_ARGS.any(func(p): return a.begins_with(p)):
 			out.append(a)
 	return out
 
@@ -201,7 +195,7 @@ static func _start(exe: String, extra: Array, user_args: PackedStringArray) -> i
 
 
 ## Called first at every start of a packaged launcher (and of the helper). Returns {exit, message}: exit true when this process must
-## quit now (`helper`: the process id of the helper it started); with `swap` the caller polls poll(swap) from its main loop, quits on
+## quit now (`helper`: the process id of the helper it started for the version `tag`: SelfRestart.helper_started); with `swap` the caller polls poll(swap) from its main loop, quits on
 ## "confirmed" and calls roll_back on a failure.
 ## `begin_swap` false (lane ONEZIP-1: a game started directly waits for this launcher's answer, scripts/core/game_start.gd): an
 ## interrupted update is completed or undone as always, but a staged update is not begun now; that run begins it once the game has
@@ -300,14 +294,14 @@ static func on_start(updater: RefCounted, user_args: PackedStringArray, begin_sw
 	_write_journal({"state": "begin", "tag": tag, "from": info.version, "old_sha256": sha256_of(exe), "new_sha256": signed.new_sha256,
 		"attempts": attempts, "knows_waits": true})
 	Updater.test_point("swap-journal")
-	DirAccess.remove_absolute(_helper_mark())
+	UpdateHelper.clear()
 	var pid := _start(helper, ["--apply-update=" + dir, "--old-pid=%d" % OS.get_process_id()], user_args)
 	if pid <= 0:
 		Log.line("LAUNCHER the launcher update %s could not be started; staying on %s" % [tag, info.version])
 		return {"exit": false, "message": message}
 	Log.line("LAUNCHER started the update to %s (pid %d); this launcher (%s) exits" % [tag, pid, info.version])
 	Updater.test_point("swap-helper-started")
-	return {"exit": true, "message": "", "helper": pid}
+	return {"exit": true, "message": "", "helper": pid, "tag": tag}
 
 
 ## the helper: the staged new launcher, run from <dir>/update/, replaces <dir>/<exe>
@@ -319,10 +313,7 @@ static func _helper(updater: RefCounted, dir: String, user_args: PackedStringArr
 	if own.get_base_dir().simplify_path() != dir.path_join("update").simplify_path() or j.is_empty() or j.state != "begin":
 		Log.line("LAUNCHER --apply-update ignored: not the staged launcher of an update in progress")
 		return {"exit": true, "message": ""}
-	var mark := FileAccess.open(_helper_mark(), FileAccess.WRITE)
-	if mark != null:
-		mark.store_string(str(OS.get_process_id()))
-		mark.close()
+	UpdateHelper.say_it_runs()
 	var old_pid := _arg(user_args, "--old-pid=").to_int()
 	var t0 := Time.get_ticks_msec()
 	while old_pid > 0 and _old_runs(old_pid) and Time.get_ticks_msec() - t0 < OLD_ENDS_MS:

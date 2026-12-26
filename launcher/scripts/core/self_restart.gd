@@ -1,12 +1,13 @@
 ## Lane LAUNCHRESTART-1: the last step of an update of the launcher itself. A newer launcher is staged beside this one while the window is
 ## open (Updater.stage_self_update) and used to wait there until the player closed the launcher and started it again. Now the window
-## closes and opens again by itself, through the same journaled swap a start runs (SelfUpdate.on_start). Not on a Mac: its package swap
-## (macos_update.gd) starts a helper that cannot say yet whether it runs, so a Mac's update waits for the next start as before.
+## closes and opens again by itself, through the same journaled swap a start runs (SelfUpdate.on_start; on a Mac, whose package holds the
+## game too, MacOSUpdate.on_start).
 ##
 ## The rules, in this order:
 ##   * never in the player's way: `busy` says why the window has to stay (a download, an open dialog, typed text, a sign-in, which is kept
 ##     in memory only, a window that is not in front: a window opening by itself would take the keyboard from another program), and nothing
-##     may have been pressed or moved for IDLE_MS. Until then the update waits; closing and starting the launcher applies it as before;
+##     may have been pressed or moved for IDLE_MS; on a Mac no game of the package may run, it is replaced too. Until then the update waits;
+##     closing and starting the launcher applies it as before;
 ##   * once per version (state.cfg launcher/self_restart): a swap that does not work (a read-only folder) opens the previous
 ##     launcher again, which must not close itself for the same version over and over. Its next ordinary start tries again;
 ##   * a launcher closes only when the helper runs (helper_started; an ordinary start asks too): a newer launcher that cannot start would
@@ -18,11 +19,17 @@ extends Node
 
 const Log := preload("res://scripts/core/launcher_log.gd")
 const SelfUpdate := preload("res://scripts/core/self_update.gd")
+const MacOSUpdate := preload("res://scripts/core/macos_update.gd")
+const UpdateHelper := preload("res://scripts/core/update_helper.gd")
 const Semver := preload("res://scripts/core/semver.gd")
 const L10n := preload("res://scripts/l10n/l10n.gd")
 
 const IDLE_MS := 3000
 const HELPER_MS := 15000
+const OLDER_MS := 10000
+const ENDED := "ended"
+const SILENT := "silent"
+const MAC_HELPER_MS := 60000  # a Mac's helper checks every file and both code seals of two packages first
 const NOT_IN_FRONT := "not-in-front"
 
 signal status(text: String)
@@ -50,11 +57,9 @@ func _ready() -> void:
 ## the version of the newer launcher staged beside this one; "" when there is none, when a window already closed itself for it once, or
 ## when it only waits to be cleared away: a start leaves update/ of the version it runs (or has put in place) for the next start
 static func pending(for_updater: RefCounted) -> String:
-	var info: RefCounted = for_updater.info
-	if info.platform() == "macos-universal":
-		return ""
-	var tag := SelfUpdate.staged_version(for_updater)
-	if not Semver.is_valid(tag) or not Semver.is_valid(info.version) or Semver.compare(tag, info.version) <= 0:
+	var version: String = for_updater.release_version()
+	var tag: String = MacOSUpdate.staged_version(for_updater) if for_updater.macos_updates_enabled() else SelfUpdate.staged_version(for_updater)
+	if not Semver.is_valid(tag) or not Semver.is_valid(version) or Semver.compare(tag, version) <= 0:
 		return ""
 	if tag == str(for_updater.get_state("launcher", "self_restart", "", true)) or tag in for_updater.get_state("launcher", "rejected_launcher", [], true):
 		return ""
@@ -92,13 +97,16 @@ func _process(_delta: float) -> void:
 		set_process(false)
 		return
 	var why: String = busy.call()
+	var quiet := Time.get_ticks_msec() - _quiet_since >= IDLE_MS
+	if why == "" and quiet and updater.macos_updates_enabled() and MacOSUpdate.package_in_use(updater):
+		why = "game"  # asked once per IDLE_MS: the question is a process start
 	if why != "":
 		_quiet_since = Time.get_ticks_msec()
 		if why != _waiting:
 			Log.line("LAUNCHER the update of the launcher to %s waits: %s" % [_tag, why])
 		_waiting = why
 		return
-	if Time.get_ticks_msec() - _quiet_since >= IDLE_MS:
+	if quiet:
 		_restart()
 
 
@@ -112,7 +120,10 @@ func _restart() -> void:
 	updater.set_state("launcher", "reopen", view.call())
 	var start := _begin()
 	_helper = start.get("helper", 0)
-	var started: bool = _helper > 0 and await helper_started(get_tree(), _helper, _tag, true)
+	var why_not: String = await helper_started(updater, start, true) if _helper > 0 else ""
+	var started := _helper > 0 and why_not == ""  # 0 again: the player closed the window meanwhile, and the helper with it
+	if _helper > 0 and not started:
+		_refused(start, why_not)
 	var why: String = busy.call() if started else ""
 	if started and why in ["", NOT_IN_FRONT]:  # a starting program may already have been put in front
 		Log.line("LAUNCHER this window closes; the launcher %s opens in its place" % _tag)
@@ -127,29 +138,44 @@ func _restart() -> void:
 		updater.set_state("launcher", "self_restart", "")
 		look()
 	else:
-		status.emit(L10n.t("launcher.self_restart.stays", {"version": _tag}))
+		status.emit(start.message if _helper == 0 and start.message != "" else L10n.t("launcher.self_restart.stays", {"version": _tag}))
 	_helper = 0
+
+
+func _refused(start: Dictionary, why: String) -> void:
+	not_started(updater, start, why)
 
 
 func _begin() -> Dictionary:
 	return SelfUpdate.on_start(updater, SelfUpdate.forwarded(OS.get_cmdline_user_args()))
 
 
-## waits, with the main loop alive, until the helper `pid` has said that it runs (SelfUpdate.helper_runs). False when it ended without a
-## word: it could not start, and nothing was touched (it waits for this process to end first). `strict`: one that says nothing for
-## HELPER_MS is stopped and counts as not started; an ordinary start lets it go on, as it always did.
-static func helper_started(tree: SceneTree, pid: int, tag: String, strict: bool) -> bool:
+## waits, with the main loop alive, until the helper of `start` (SelfUpdate.on_start) has said that it runs (UpdateHelper): "" then. Why
+## not (not_started) when it ended without a word: it could not start, and nothing was touched (it waits for this process to end first).
+## `strict`: one that says nothing for HELPER_MS is stopped and counts as not started; an ordinary start lets it go on, as it always did.
+static func helper_started(for_updater: RefCounted, start: Dictionary, strict: bool) -> String:
+	var tree: SceneTree = Engine.get_main_loop()
+	var pid: int = start.helper
+	var version: String = for_updater.release_version()
+	var limit := MAC_HELPER_MS if for_updater.macos_updates_enabled() else HELPER_MS
+	if Semver.is_valid(start.tag) and Semver.is_valid(version) and Semver.compare(start.tag, version) < 0:
+		limit = OLDER_MS  # an older release the player picked (a Mac's): its launcher may not know this word, and gives up after 30 s
 	var t0 := Time.get_ticks_msec()
-	while OS.is_process_running(pid) and not SelfUpdate.helper_runs(pid) and Time.get_ticks_msec() - t0 < HELPER_MS:
+	while OS.is_process_running(pid) and not UpdateHelper.runs(pid) and Time.get_ticks_msec() - t0 < limit:
 		await tree.create_timer(0.05).timeout
 	var alive := OS.is_process_running(pid)
-	if SelfUpdate.helper_runs(pid) or (alive and not strict):
-		return true
-	Log.line("LAUNCHER the launcher %s did not start as the update helper (%s): this one stays open" % [tag,
-		"no word from it in %d s" % (HELPER_MS / 1000) if alive else "it ended"])
+	if UpdateHelper.runs(pid) or (alive and not strict):
+		return ""
 	if alive:
 		OS.kill(pid)
-	return false
+		return SILENT
+	return ENDED
+
+
+static func not_started(for_updater: RefCounted, start: Dictionary, why: String) -> void:
+	Log.line("LAUNCHER the launcher %s did not start as the update helper (%s): this one stays open" % [start.tag, why])
+	if why == ENDED and for_updater.macos_updates_enabled():
+		MacOSUpdate.helper_did_not_start(for_updater)
 
 
 # ---- the new window -----------------------------------------------------------------------------------------------------------------------

@@ -202,6 +202,7 @@ static func line(text: String) -> void:
 		if data.size() > MAX_LOG_BYTES - HEAD_BYTES:
 			data = (OVERSIZED + "\n").to_utf8_buffer()
 		if (_file.get_length() + data.size() <= MAX_LOG_BYTES or _compact(data.size())):
+			_file.seek_end()  # another process (an update's helper, the new launcher) may have written since
 			_file.store_buffer(data)
 			_file.flush()
 			if _file.get_error() != OK:

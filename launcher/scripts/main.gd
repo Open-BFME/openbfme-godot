@@ -357,8 +357,10 @@ func _ready() -> void:
 		get_tree().quit(0 if result.ok else 1)
 		return
 	var start := SelfUpdate.on_start(updater, args, GameStart.request_of(args) == "" or SelfUpdate._arg(args, "--apply-update=") != "")
-	if start.exit and start.has("helper") and not await SelfRestart.helper_started(get_tree(), start.helper, SelfUpdate.staged_version(updater), false):
-		start = {"exit": false, "message": L10n.t("launcher.self_restart.stays", {"version": SelfUpdate.staged_version(updater)})}
+	var why_not: String = await SelfRestart.helper_started(updater, start, false) if start.exit and start.has("helper") else ""
+	if why_not != "":
+		SelfRestart.not_started(updater, start, why_not)
+		start = {"exit": false, "message": L10n.t("launcher.self_restart.stays", {"version": start.tag})}
 	if start.exit:
 		get_tree().quit(0)
 		return
@@ -2689,11 +2691,12 @@ func _no_game() -> void:
 		if not chan.is_empty():
 			_set_status(L10n.t("launcher.main.no_game_downloading", {"tag": chan[0].tag}))
 			_start_job(_job_install.bind(chan[0], false), "install", chan[0].tag)
-			_message.show_error(L10n.t("launcher.main.downloading_game_title"), L10n.t("launcher.main.downloading_tag_now", {"reason": why, "tag": chan[0].tag}), _about())
+			_message.show_error(L10n.t("launcher.main.downloading_game_title"), L10n.t("launcher.main.downloading_tag_now", {"reason": why, "tag": chan[0].tag}), _about(),
+				PlayerMessages.Operation.GUIDANCE)
 			return
 	elif _busy() and _job_kind in ["check", "install"]:
 		why = L10n.t("launcher.main.downloading_now", {"reason": why})
-	_show_error(L10n.t("launcher.main.no_game_title"), why)
+	_show_error(L10n.t("launcher.main.no_game_title"), why, PlayerMessages.Operation.GUIDANCE)
 
 
 func _init_social() -> void:
