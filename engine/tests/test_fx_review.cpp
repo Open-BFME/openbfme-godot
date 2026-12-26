@@ -28,7 +28,7 @@ TEST_CASE("review: batch order is strictly monotone for every batch count, inclu
 			const BatchOrder o = OrderForBatch(rank, count);
 			const bool later = o.priority > prev.priority || (o.priority == prev.priority && o.sortOffset > prev.sortOffset);
 			REQUIRE_MESSAGE(later, "rank " << rank << " of " << count << " is not after rank " << rank - 1);
-			REQUIRE(o.priority >= -128);
+			REQUIRE(o.priority > 3); // tolerance: the blended surfaces of the models, the water and the roads have at most 3; retail draws the particles after them (RW 0x4716EE)
 			REQUIRE(o.priority <= 127);
 			prev = o;
 		}

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace FXParticleSystem
 {
@@ -115,19 +116,29 @@ const char *FogOmissionText()
 
 BatchOrder OrderForBatch(size_t rank, size_t count)
 {
-	const size_t levels = 120; // material priorities -128 .. -9
+	// RTS3DScene::Flush draws the meshes, then the static sort lists (RW 0x47166A), the translucent objects (RW 0x4716BB) and only then the particles
+	// (RW 0x4716EE, SortingRenderer::Flush RW 0x4716F4): every batch comes after the surfaces of the models, the terrain, the water and the roads
+	const int first = BatchOrder::kFirstPriority;
+	const size_t levels = 128 - first;
 	BatchOrder o;
 	if (count <= levels)
 	{
-		o.priority = (int)rank - 128;
+		o.priority = (int)rank + first;
 		o.sortOffset = 0.0f;
 		return o;
 	}
 	// more batches than distinct priorities: the priority buckets stay monotone and the rank breaks ties inside a bucket through the transparent
 	// sort offset (the camera distance of the batch is tiny against the 1e5 step)
-	o.priority = (int)((rank * levels) / count) - 128;
+	o.priority = (int)((rank * levels) / count) + first;
 	o.sortOffset = (float)rank * 100000.0f;
 	return o;
+}
+
+// PointGroup's test (RW 0x577D5E .. 0x577D79, the quads' RW 0x5798E9 .. 0x5798FD): a destination blend (ShaderClass bits 0xE0), no alpha test (0xC0000)
+// and sorting enabled (0xD9B035, cleared for the SortLevel 1 systems at RW 0x44CC05) hand the triangles to the sorting renderer. GpuDraw draws at once.
+bool BatchWaitsForSorting(const DrawBatch &b)
+{
+	return !b.deferred && b.kind != DrawBatch::GPU && b.shader != PARTICLE_SHADER_NONE && b.shader != PARTICLE_SHADER_ALPHA_TEST && b.shader != PARTICLE_SHADER_ADDITIVE_ALPHA_TEST;
 }
 
 bool SpriteBatchDepthSorted(int shader, bool deferred)
@@ -528,7 +539,7 @@ std::vector<DrawBatch> ParticleDrawBuilder::build(const ParticleSystemManager &m
 	// lane PERF-2: three passes. 1: the systems in list order on this thread: the skipped kinds and their notes, the batch headers, and the draws that
 	// sample the render stream (GpuDraw's alpha keys, LightningDraw's re-rolls and its per-system state) built here, so the stream is drawn in list order
 	// as before. 2: the sprite / quad / butterfly / streak geometry (a function of the system's particles and the camera; each job writes only its own
-	// batch) on the client job pool. 3: the batches in list order: the empty ones dropped, the ribbon note, the deferred ones last, as before.
+	// batch) on the client job pool. 3: the batches in list order: the empty ones dropped, the ribbon note, then retail's draw order.
 	struct Slot
 	{
 		const ParticleSystem *system;
@@ -668,7 +679,7 @@ std::vector<DrawBatch> ParticleDrawBuilder::build(const ParticleSystemManager &m
 			}
 		}
 	});
-	std::vector<DrawBatch> normal, deferred;
+	std::vector<DrawBatch> normal, deferred, sorted;
 	for (const Event &ev : events)
 	{
 		if (ev.code)
@@ -690,14 +701,13 @@ std::vector<DrawBatch> ParticleDrawBuilder::build(const ParticleSystemManager &m
 		{
 			note("S-1440", SpriteCompositeText()); // lane FX-3
 		}
-		(b.deferred ? deferred : normal).push_back(std::move(b));
+		(b.deferred ? deferred : BatchWaitsForSorting(b) ? sorted : normal).push_back(std::move(b));
 	}
-	// the deferred (SortLevel 1) systems draw last, in reverse list order (RW 0x44cc8c)
+	// doParticles draws what does not go to the sorting renderer at once, then the deferred (SortLevel 1) systems in reverse list order (RW 0x44cc8c) with
+	// sorting off, so at once too. The sorted triangles follow in the flush after doParticles (RW 0x4716F4): the dust of SortLevel 1 lies under the smoke
 	std::reverse(deferred.begin(), deferred.end());
-	for (DrawBatch &d : deferred)
-	{
-		normal.push_back(std::move(d));
-	}
+	std::move(deferred.begin(), deferred.end(), std::back_inserter(normal));
+	std::move(sorted.begin(), sorted.end(), std::back_inserter(normal));
 	return normal;
 }
 

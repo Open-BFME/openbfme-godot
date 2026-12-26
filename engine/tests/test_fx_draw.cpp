@@ -50,28 +50,30 @@ TEST_CASE("draw: a DefaultDraw sprite carries size, quantised colour, alpha and 
 	CHECK(ParticleDrawBuilder::angleByte(6.2831855f) == 254); // 255 / (2 pi) * 2 pi = 254.99 truncates to 254
 }
 
-TEST_CASE("draw: SortLevel 1 systems are deferred and drawn last in reverse list order (RW 0x44c84a, 0x44cc8c)")
+TEST_CASE("draw: SortLevel 1 systems are drawn at once in reverse list order after the walk (RW 0x44c84a, 0x44cc8c), under the triangles of the sorting renderer (RW 0x4716F4)")
 {
 	const std::string common = "    Lifetime = 50 50\n    Size = 1 1\n    BurstCount = 1 1\n    BurstDelay = 100 100\n";
 	const std::string mods = std::string(kPointOrtho) + "  Color = DefaultColor\n    Color1 = R:255 G:255 B:255 0\n  End\n  Alpha = DefaultAlpha\n    Alpha1 = 1 1 0\n  End\n"
 		"  Update = DefaultUpdate\n  End\n";
-	Sim sim(withDraw("A", common + "    SortLevel = 1\n", mods, kDefaultDraw) + withDraw("B", common, mods, kDefaultDraw) + withDraw("C", common + "    SortLevel = 1\n", mods, kDefaultDraw) +
+	Sim sim(withDraw("T", common + "    Shader = ALPHA_TEST\n", mods, kDefaultDraw) + withDraw("A", common + "    SortLevel = 1\n", mods, kDefaultDraw) + withDraw("B", common, mods, kDefaultDraw) + withDraw("C", common + "    SortLevel = 1\n", mods, kDefaultDraw) +
 		withDraw("D", common + "    SortLevel = 2\n", mods, kDefaultDraw));
-	for (const char *n : { "A", "B", "C", "D" })
+	for (const char *n : { "A", "B", "C", "D", "T" })
 	{
 		sim.spawn(n);
 	}
 	sim.step();
 	ParticleDrawBuilder builder(sim.env.rng);
 	const std::vector<DrawBatch> batches = builder.build(*sim.mgr, DrawCamera());
-	REQUIRE(batches.size() == 4u);
-	// list order A B C D; level 1 (A, C) is deferred and reversed; level 2 is never deferred (RW tests 0 < level < 2)
-	CHECK(batches[0].templateName == "B");
-	CHECK(batches[1].templateName == "D");
-	CHECK(batches[2].templateName == "C");
-	CHECK(batches[3].templateName == "A");
-	CHECK(batches[2].deferred);
-	CHECK(!batches[1].deferred);
+	REQUIRE(batches.size() == 5u);
+	// list order A B C D T; the alpha test (T) draws at once; level 1 (A, C) follows reversed; the blended B and D wait for the flush of the sorting
+	// renderer; level 2 is never deferred (RW tests 0 < level < 2)
+	CHECK(batches[0].templateName == "T");
+	CHECK(batches[1].templateName == "C");
+	CHECK(batches[2].templateName == "A");
+	CHECK(batches[3].templateName == "B");
+	CHECK(batches[4].templateName == "D");
+	CHECK(batches[1].deferred);
+	CHECK(!batches[4].deferred);
 }
 
 TEST_CASE("draw: invisible particles are skipped; the stops S-194 (smudge) and S-195 (drawable) are reported")

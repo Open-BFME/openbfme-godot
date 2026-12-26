@@ -6,7 +6,7 @@
 // TARGET FACTS (RotWK game.dat, stop S-001 caveat; notes fx-draw.md, fx-draw-gpu.md): doParticles RW 0x44c84a walks the systems in
 // list order and calls each system's Draw module (RW vtable +0x10); DefaultDraw 0x961dfc, StreakDraw 0x9624b9, QuadDraw 0x963481,
 // ButterflyDraw 0x963da0, LightningDraw 0x962a31, RenderObjectDraw 0x964c00, GpuDraw 0x9658ba. Systems with SortLevel == 1 are
-// deferred and drawn last in REVERSE list order; every other level draws in list order. Each CPU module gathers at most 0x200
+// deferred: drawn after the walk in REVERSE list order, under the sorted triangles, which the sorting renderer flushes last. Each CPU module gathers at most 0x200
 // visible particles per system, skips Particle::isInvisible, and takes size from the Update module (0 without one), colour from the
 // Color module (black without one) and alpha from the Alpha module (0 without one). Vertex colour is a clamped, truncated 8-bit
 // RGBA. TERRAIN_PARTICLE systems (Type 6) are drawn by the terrain pass, which this lane does not own; SMUDGE systems need the screen
@@ -175,6 +175,7 @@ const char *SpriteCompositeText();      ///< S-1440 (lane FX-3: the sprite compo
 // The result is strictly monotone in (priority, sortOffset) for every count, including counts above the number of material priorities.
 struct BatchOrder
 {
+	static constexpr int kFirstPriority = 8; ///< above the model surfaces' (at most their pass, 0 .. 3), the water's and the roads' (1 .. 3)
 	int priority;
 	float sortOffset;
 };
