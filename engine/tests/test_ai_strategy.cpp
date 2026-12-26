@@ -80,6 +80,9 @@ const char kStratIni[] =
 	"    InitialHealth = 300\n"
 	"  End\n"
 	"End\n"
+	"ChildObject StratRichFarm StratFarm\n"
+	"  BuildCost = 1200\n"
+	"End\n"
 	"Object StratHole\n" // what a fallen building of the Goblins leaves; the building that fell says how many hit points it has
 	"  KindOf = STRUCTURE SELECTABLE REBUILD_HOLE NOT_AUTOACQUIRABLE\n"
 	"  BuildCost = 100\n"
@@ -1187,6 +1190,95 @@ TEST_CASE("ai tactician: with enough against the enemies who are there, the othe
 		}
 		CHECK(w.attacked.count(farm->getID()) == 0);			  // who razes has his order
 		CHECK(fight.size() == (share == 2000 ? 2 : 3)); // twice its worth
+	}
+}
+
+TEST_CASE("ai tactician: a squad stays with the building it razes, and nobody takes its place there")
+{
+	for (const int hold : { 1400, 6000 })
+	{
+		INFO(hold);
+		StratFogWorld w;
+		w.plan.razeHold = hold;
+		w.plan.raidShare = 0;
+		w.unit("StratFortress", 'A', 400.0f, 400.0f);
+		Object *late = w.unit("StratInfantry", 'A', 1900.0f, 700.0f); // the first to be asked
+		w.squads(3, 'A', 2000.0f, 1850.0f);
+		Object *farm = w.unit("StratFarm", 'B', 2050.0f, 2000.0f);
+		w.show(2050.0f, 2000.0f, 900.0f);
+		w.toDecision();
+		AIStrategist strategist;
+		AITactician tactician;
+		w.turn(strategist, &tactician);
+		REQUIRE(strategist.order(Band::Host).target == farm->getID());
+		REQUIRE(w.attacked[farm->getID()].size() == 3);
+		REQUIRE(w.attacked[farm->getID()].count(late->getID()) == 0);
+		const Coord3D there{ 2000.0f, 1900.0f, 0.0f };
+		late->setPosition(&there);
+		Object *second = w.unit("StratFarm", 'B', 2050.0f, 2300.0f);
+		w.frames(3);
+		w.attacked.clear();
+		w.turn(strategist, &tactician);
+		CHECK(w.attacked[farm->getID()].count(late->getID()) == (hold == 1400 ? 1u : 0u));
+		CHECK(w.attacked[second->getID()].size() == 1); // the one without a place
+		CHECK(w.attacked[second->getID()].count(late->getID()) == (hold == 1400 ? 0u : 1u));
+		Object *better = w.unit("StratRichFarm", 'B', 2050.0f, 1700.0f);
+		w.frames(3);
+		w.attacked.clear();
+		w.turn(strategist, &tactician);
+		CHECK(w.attacked[better->getID()].empty() == (hold == 6000));
+	}
+}
+
+TEST_CASE("ai tactician: as many squads with swords as find room go for one building")
+{
+	for (const int crew : { 2, 3 })
+	{
+		INFO(crew);
+		StratFogWorld w;
+		w.plan.razeCrew = crew;
+		w.plan.raidShare = 0;
+		w.unit("StratFortress", 'A', 400.0f, 400.0f);
+		w.squads(5, 'A', 2000.0f, 1850.0f);
+		Object *farm = w.unit("StratFarm", 'B', 2050.0f, 2000.0f);
+		w.show(2050.0f, 2000.0f, 500.0f);
+		w.toDecision();
+		AIStrategist strategist;
+		AITactician tactician;
+		w.turn(strategist, &tactician);
+		CHECK((int)w.attacked[farm->getID()].size() == crew);
+	}
+}
+
+TEST_CASE("ai tactician: those who have no building to raze are called to the fight first")
+{
+	for (const int hold : { 0, 300 })
+	{
+		INFO(hold);
+		StratFogWorld w;
+		w.plan.fightHold = hold;
+		w.plan.raidShare = 0;
+		w.unit("StratFortress", 'A', 400.0f, 400.0f);
+		w.squads(5, 'A', 2000.0f, 1850.0f);
+		Object *farm = w.unit("StratFarm", 'B', 2050.0f, 2000.0f);
+		w.show(2050.0f, 2000.0f, 500.0f);
+		w.toDecision();
+		AIStrategist strategist;
+		AITactician tactician;
+		w.turn(strategist, &tactician);
+		const std::set<ObjectID> razers(w.attacked[farm->getID()].begin(), w.attacked[farm->getID()].end());
+		REQUIRE(razers.size() == 3);
+		const Coord3D *at = w.logic->findObjectByID(*razers.begin())->getPosition();
+		w.squads(1, 'B', at->x, at->y + 60.0f);
+		w.frames(3);
+		w.attacked.clear();
+		w.turn(strategist, &tactician);
+		int called = 0;
+		for (const auto &[target, who] : w.attacked)
+		{
+			called += (int)std::count_if(who.begin(), who.end(), [&](ObjectID id) { return target != farm->getID() && razers.count(id) > 0; });
+		}
+		CHECK((called == 0) == (hold == 300));
 	}
 }
 

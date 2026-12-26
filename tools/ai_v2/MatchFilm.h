@@ -6,7 +6,8 @@
 //   buildings  id, side, kind ("fortress", "factory", "farm", "tower", "wall", "other"), name, x, y, worth, first frame, last frame (-1: still stood at the end),
 //              whether its owner sold it, and whether it keeps its owner in the game (the data's VictoryConditionStructureObjectFilter)
 //   shots      frame, then for every unit (a horde is one): id, side, kind ("melee", "ranged", "siege", "hero", "worker"), x, y, worth, command points it holds;
-//              then the blows at buildings since the last shot: who (0: nobody known), the building, hit points; then the buildings whose health changed: id, now, whole
+//              then the blows at buildings since the last shot: who (0: nobody known), the building, hit points; then the buildings whose health changed: id, now, whole;
+//              then what every unit of the players is about: id, the state of its AI, the object it is sent to (0: none), and how many of its men attack, walk and stand
 //   names      the data's name of every unit, by id
 //   harm       side, minute, what hurt it (the data's name of the unit or the building), the damage type, the worth of the soldiers who fell to it, wounds as parts of a man
 //   income     side, minute, who was paid (the data's name of a building; "kill" for the bounty of a fighter), resources, payments, for farms the sum of their shares of
@@ -22,7 +23,9 @@
 #include "GameLogic/Economy.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/AI/AIStateMachine.h"
 #include "GameLogic/Module/ActiveBody.h"
+#include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Module/TerrainResourceBehavior.h"
 #include "GameLogic/Object/Object.h"
@@ -74,6 +77,7 @@ public:
 		static const int sold = ObjectTemplateInfoBuilder::objectStatusIndex("SOLD");
 		++m_stamp;
 		std::map<ObjectID, int> points; // the members of a horde hold them, not the horde
+		std::map<ObjectID, std::array<int, 3>> hands; // men who attack, walk, stand
 		for (const Object *o = m_logic.getFirstObject(); o; o = o->getNextObject())
 		{
 			if (o->isCountedInCommandPoints())
@@ -81,8 +85,13 @@ public:
 				const Object *horde = o->getHordeObject(false);
 				points[horde ? horde->getID() : o->getID()] += m_logic.economy().commandPointUsageOf(*o);
 			}
+			if (const AIUpdateInterface *ai = is(*o->getTemplate(), "STRUCTURE") || is(*o->getTemplate(), "HORDE") ? nullptr : o->getAIUpdateInterface())
+			{
+				const Object *horde = o->getHordeObject(false);
+				++hands[(horde ? horde : o)->getID()][ai->isAttacking() && !ai->isMoving() ? 0 : ai->isMoving() ? 1 : 2];
+			}
 		}
-		std::ostringstream shot;
+		std::ostringstream shot, about;
 		for (const Object *o = m_logic.getFirstObject(); o; o = o->getNextObject())
 		{
 			const Player *owner = o->getControllingPlayer();
@@ -112,6 +121,13 @@ public:
 			}
 			m_names.try_emplace(o->getID(), tt.getName());
 			shot << (shot.tellp() > 0 ? "," : "") << "[" << o->getID() << "," << side << ",\"" << (worker ? "worker" : unitKind(*o)) << "\"," << x << "," << y << "," << ArmyValue::milliValue(*o) / 1000 << "," << points[o->getID()] << "]";
+			const AIUpdateInterface *ai = o->getAIUpdateInterface();
+			if (side < 2 && ai)
+			{
+				const AIStateMachine *machine = ai->stateMachineOrNull();
+				const std::array<int, 3> &men = hands[o->getID()];
+				about << (about.tellp() > 0 ? "," : "") << "[" << o->getID() << "," << ai->aiStateType() << "," << (machine ? machine->goalObjectID() : INVALID_ID) << "," << men[0] << "," << men[1] << "," << men[2] << "]";
+			}
 		}
 		m_shots << (m_shots.tellp() > 0 ? "," : "") << "[" << now << ",[" << shot.str() << "],[";
 		const char *comma = "";
@@ -132,7 +148,7 @@ public:
 				comma = ",";
 			}
 		}
-		m_shots << "]]";
+		m_shots << "],[" << about.str() << "]]";
 		m_blows.clear();
 		m_changed.clear();
 	}

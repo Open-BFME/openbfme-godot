@@ -99,6 +99,9 @@ struct AIPlan
 	int swap = 1;                ///< 1: when what waits at home is twice the host, it is the host, and those outside come home; 0: it waits for them
 	int mass = 600;              ///< per mille of all the soldiers (but raiders and scouts) that must be with the host before it goes for anything; the others are waited for
 	int fightShare = 2000;       ///< per mille of the enemies' worth: with so many against them the others go on razing
+	int razeHold = 1400;         ///< per mille: the building a squad razes against the others it could go for; with more than 1400 nobody takes its place there either
+	int razeCrew = 3;            ///< squads with swords at one building; the others look for another
+	int fightHold = 0;           ///< world units: so much nearer to the enemies than the others are they who raze before they are called to the fight
 	int kept = 0;                ///< resources for the next squads: when soldiers are wanted and no building is free to make them, what is above this buys another building, a farm or a worker; 0: it all waits
 	int tempo = 0;               ///< 1: soldiers who are cheap for what they do but keep their building busy for long are worth only what it can make of them; 0: money alone counts
 	int together = 0;            ///< 1: squads that beat a raid only side by side meet in front of it before they strike; 0: each goes for it by itself, or nobody does

@@ -28,7 +28,7 @@ constexpr int kLeash = 1500;               // from the place that is defended
 constexpr int kGuardLeash = 750;           // from the place of an attack that some squads were sent to meet: the next one is for others
 constexpr int kRazeReach = 1000;
 constexpr int kWorkerReach = 450;          // a worker is hunted this far
-constexpr int kMeleeAtBuilding = 3;
+constexpr int kHoldsPlace = 1400;          // a razeHold above this keeps the place at a building as well
 constexpr int kGateWay = 160;              // a closed gate this near to the straight way is in the way
 constexpr int kArrived = 300;              // around the place of an order,
 constexpr std::uint32_t kHornSounds = 15;  // frames from the last look at the upgrade in the queue until the battalion stands
@@ -358,7 +358,9 @@ void AITactician::leadGroup(Turn &t, Band band, const AIStrategist::Order &order
 			{
 				least = std::min(least, dist(u->squad.x, u->squad.y, f.x, f.y));
 			}
-			return least;
+			const auto memo = m_memos.find(u->squad.id);
+			const bool razes = memo != m_memos.end() && memo->second.actionKind == 1 && std::any_of(t.field.targets.begin(), t.field.targets.end(), [&](const Target &b) { return b.id == memo->second.target; });
+			return razes ? least + t.plan.fightHold : least;
 		};
 		auto hasBuilding = [&](const Unit *u) {
 			return order.task == Task::Assault && std::any_of(t.field.targets.begin(), t.field.targets.end(), [&](const Target &b) {
@@ -454,7 +456,15 @@ void AITactician::raze(Turn &t, const Units &units, bool foesNear)
 		}
 	}
 	auto worthOf = [](const Target &b) { return (long long)b.cost * (b.counts ? 2000 : b.farm ? 1500 : 1000) / 1000 * (b.armed ? 1300 : 1000) / 1000; };
-	for (const Unit *u : units)
+	Units asked = units;
+	if (t.plan.razeHold > kHoldsPlace) // who has a building is asked first
+	{
+		std::stable_partition(asked.begin(), asked.end(), [&](const Unit *u) {
+			const OrderMemo &memo = m_memos[u->squad.id];
+			return memo.actionKind == 1 && std::any_of(buildings.begin(), buildings.end(), [&](const Target *b) { return b->id == memo.target; });
+		});
+	}
+	for (const Unit *u : asked)
 	{
 		OrderMemo &memo = m_memos[u->squad.id];
 		const Target *best = nullptr;
@@ -464,7 +474,7 @@ void AITactician::raze(Turn &t, const Units &units, bool foesNear)
 			const Target &b = *buildings[i];
 			const bool worker = i >= houses && i < workers; // one squad is enough for him
 			const int d = dist(u->squad.x, u->squad.y, b.x, b.y);
-			if (worker ? d > kWorkerReach || (melee[b.id] > 0 && m_memos[u->squad.id].target != b.id) : d > kRazeReach || (!u->squad.isRanged && melee[b.id] >= kMeleeAtBuilding))
+			if (worker ? d > kWorkerReach || (melee[b.id] > 0 && m_memos[u->squad.id].target != b.id) : d > kRazeReach || (!u->squad.isRanged && melee[b.id] >= t.plan.razeCrew))
 			{
 				continue;
 			}
@@ -474,9 +484,9 @@ void AITactician::raze(Turn &t, const Units &units, bool foesNear)
 				continue;
 			}
 			const long long walk = (long long)std::max(0, d - u->squad.range) * 100 / std::max(1, u->squad.speed); // frames
-			const long long work = (long long)b.squad.hp * 1000 / (hurt * (long long)std::min<size_t>(units.size(), kMeleeAtBuilding));
+			const long long work = (long long)b.squad.hp * 1000 / (hurt * std::clamp<long long>(t.plan.razeCrew, 1, (long long)units.size()));
 			long long score = (worker ? (long long)b.cost * t.plan.workerWorth / 1000 : worthOf(b)) * 100000 / (walk + work + 25);
-			score = score * (b.id == memo.target ? 1400 : 1000) / 1000 * (b.id == order.target ? 1500 : 1000) / 1000;
+			score = score * (b.id == memo.target ? t.plan.razeHold : 1000) / 1000 * (b.id == order.target ? 1500 : 1000) / 1000;
 			if (score > most)
 			{
 				most = score;
