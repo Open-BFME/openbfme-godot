@@ -1037,7 +1037,8 @@ and T3 (Linux and Windows bytes equal) cover it.
   game its log records is started; `LiveGame::loadSnapshot` loads the snapshot over it, checks the frame and the header's state hash, and is ready
   at once: no frame of the log runs. **Transactional:** the started game's own snapshot is kept first; a refused block, frame or hash puts it back
   (checked by its state hash) and the load fails named ("the save's snapshot is refused: ..."); a game that cannot be put back is closed (no frame
-  runs any more) and the host discards it, never a half-loaded game. The client is told every object's model conditions (S-5011).
+  runs any more) and the host discards it, never a half-loaded game. The client is told every object's model
+  conditions and the lasting parts requests of its drawable (`GameLogic/Object/DrawableParts.h`, `Object::xfer` version 6; S-5011).
 - **Verify mode** (`CommandLogLoad::setVerifyLog`, `openbfme_peer --verify-log`; off by default): the save is caught up from its log as an old save
   is, and at F the caught-up game's snapshot must equal the save's byte for byte (T2 across the two load paths).
 - **Log-only saves** catch up as before (case 2), provided the engine compatibility id and data/rules identity still match. A snapshot does not

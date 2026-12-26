@@ -12,6 +12,7 @@
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/MapObjectDrawables.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
+#include "GameLogic/Object/DrawableParts.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 
@@ -194,6 +195,7 @@ void ClientEventRecorder::replaceDrawable(Object &obj, const ThingTemplate *tmpl
 		return;
 	}
 	ClientEvent &e = push(ClientEvent::REPLACED, obj);
+	obj.friend_clearDrawableParts(); // the new drawable starts without the old one's requests
 	e.tmpl = tmpl;
 	for (int bit = 0; bit < 19 * 32 && bit < e.flags.size(); ++bit)
 	{
@@ -267,7 +269,24 @@ void ClientEventRecorder::loadedObject(Object &obj)
 		}
 	}
 	undirty(obj.getID()); // the flush below covers the changes recorded before (the O(1) dirty marks, lane BIGBATTLE-1)
+	const DrawableParts parts = obj.drawableParts() ? *obj.drawableParts() : DrawableParts();
 	pushFlush(obj);
+	// S-5011: the lasting parts requests after the flush, so they win over what the entered states' scripts ask, as when they were made in the game
+	for (const DrawableParts::Part &p : parts.parts)
+	{
+		if (p.module)
+		{
+			showModule(obj, p.name, p.visible, true);
+		}
+		else
+		{
+			showSubObject(obj, p.name, p.visible, true);
+		}
+	}
+	for (const TextureSwap &swap : parts.textures)
+	{
+		upgradeTexture(obj, swap, true);
+	}
 }
 
 void ClientEventRecorder::pushFlush(Object &obj)
@@ -376,6 +395,7 @@ bool ClientEventRecorder::showModule(Object &obj, const std::string &tag, bool v
 	e.name = tag;
 	e.visible = visible;
 	e.permanent = permanent;
+	obj.friend_drawableParts().show(true, tag, visible); // S-5011: for the snapshot
 	return true;
 }
 
@@ -385,6 +405,10 @@ void ClientEventRecorder::showSubObject(Object &obj, const std::string &name, bo
 	e.name = name;
 	e.visible = visible;
 	e.permanent = permanent;
+	if (permanent)
+	{
+		obj.friend_drawableParts().show(false, name, visible); // S-5011: for the snapshot
+	}
 }
 
 void ClientEventRecorder::placement(Object &obj, const MapObjectDrawable &placement)
@@ -458,4 +482,5 @@ void ClientEventRecorder::upgradeTexture(Object &obj, const TextureSwap &swap, b
 	auto &event = push(ClientEvent::UPGRADE_TEXTURE, obj);
 	event.textureSwap = swap;
 	event.on = enabled;
+	obj.friend_drawableParts().upgradeTexture(swap, enabled); // S-5011: for the snapshot
 }

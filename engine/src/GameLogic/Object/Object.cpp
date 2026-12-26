@@ -15,6 +15,7 @@
 #include "GameLogic/Module/CastleModules.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/SpecialAbilityModules.h"
+#include "GameLogic/Object/DrawableParts.h"
 #include "GameLogic/Object/EvaDamageNotice.h"
 #include "GameLogic/Object/ObjectGeometry.h"
 #include "GameLogic/Module/CollideModule.h"
@@ -2880,6 +2881,20 @@ void Object::setScriptStatus(std::uint8_t bits, bool set)
 	}
 }
 
+DrawableParts &Object::friend_drawableParts()
+{
+	if (!m_drawableParts)
+	{
+		m_drawableParts = std::make_unique<DrawableParts>();
+	}
+	return *m_drawableParts;
+}
+
+void Object::friend_clearDrawableParts()
+{
+	m_drawableParts.reset();
+}
+
 // ---- lane SAVE-4b: the object's snapshot (see Object.h) ---------------------------------------------------------------------------------------------------
 // OpenBFME native layout (S-4190): RotWK's Object::xfer (RW 0x697F28, (1, 29)) transfers RotWK's object (its drawable id, the formation, the living-world
 // army, ...); this Object is the port's subset, so its own fields follow its crc's order with the state the crc leaves out (the geometry version, the radar
@@ -2893,10 +2908,12 @@ void Object::xfer(Xfer &x)
 	// + 0x468), written only once a refresh armed it (every other object keeps version 2's block)
 	// lane VISIONDEF-1: version 4 the vision ground reference (+ 0x1C4), written only once set (every other object keeps version 2's or 3's block)
 	// version 5 the formation a horde switched to (the template whose HordeContain it carries), written only while it is not its own template's
+	// version 6 the lasting parts requests of its drawable (S-5011), written only once there is one
 	const bool threatArmed = m_scriptThreatDeadline != 0 || m_scriptThreat != 0.0f;
 	const HordeContain *horde = x.isLoading() ? nullptr : dynamic_cast<const HordeContain *>(getContain());
 	const ThingTemplate *formation = horde ? horde->swappedFormation() : nullptr;
-	XferVersion version{ 1, (std::uint8_t)(x.isLoading() || formation ? 5 : m_visionGroundRef != 0.0f ? 4 : threatArmed ? 3 : 2) };
+	const bool parts = m_drawableParts && !m_drawableParts->empty();
+	XferVersion version{ 1, (std::uint8_t)(x.isLoading() || parts ? 6 : formation ? 5 : m_visionGroundRef != 0.0f ? 4 : threatArmed ? 3 : 2) };
 	x.xferVersion(version);
 	// a load never reads its destination: the save-side values are built from the members only when saving (SAVES.md, rules for xfer authors)
 	const bool saving = !x.isLoading();
@@ -3026,6 +3043,14 @@ void Object::xfer(Xfer &x)
 		{
 			HordeContain::loadFormation(*this, *formation); // before the modules below: their tags and blocks are the switched formation's
 		}
+	}
+	if (x.isLoading())
+	{
+		friend_clearDrawableParts(); // an older block saved none
+	}
+	if (version.current >= 6)
+	{
+		friend_drawableParts().xfer(x);
 	}
 	x.xferBool(&m_scriptSelectable);
 	x.xferBool(&m_masked); // lane MODCOMPAT-MOD1: RW + 0x459 bit 1
