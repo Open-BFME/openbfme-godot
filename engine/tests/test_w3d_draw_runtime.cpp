@@ -1157,11 +1157,12 @@ TEST_CASE("client random: the range arithmetic is unsigned and wraps, no signed 
 	CHECK((f == f)); // not NaN... (inf * 0 would be NaN; the draw is non-zero here)
 }
 
-TEST_CASE("draw runtime: stops S-094 (parse), S-095 (stored fields), S-096 (camera fade) and S-097 (bones from the bind pose) are reported")
+TEST_CASE("draw runtime: stops S-094 (parse), S-095 (stored fields), S-096 (birth fade) and S-097 (bones from the bind pose) are reported")
 {
 	const std::string text =
 		"AlphaCameraFadeOuterRadius = 200\n"
 		"AlphaCameraFadeInnerRadius = 100\n"
+		"BirthFadeTime = 500\n"
 		"DefaultModelConditionState\n  Model = ABUNIT_SKN\n  Skeleton = ABUNIT_SKL\n  WeaponLaunchBone = PRIMARY ARROW\n  WeaponFireFXBone = PRIMARY FIREBONE\n"
 		"  ParticleSysBone = HIP Smoke\nEnd\n"
 		"IdleAnimationState\n  EnteringStateFX = FX_Idle\n  ShareAnimation = Yes\n  FXEvent = Frame:3 Name: FX_A\n  LuaEvent = Frame: 5 Data: doIt OnStateEnter\n  Animation\n    AnimationName = ABUNIT_IDLA ABUNIT_EXTRA\n  End\nEnd\n"

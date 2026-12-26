@@ -36,6 +36,7 @@
 #include "GameNetwork/LANLobby.h"
 #include "GameNetwork/NetGameSession.h"
 #include "GameNetwork/ProfileChoice.h"
+#include "GameClient/CameraDistanceFade.h" // S-096: EntryView::cameraFade
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DScriptedModelDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DStreakDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/HouseColor.h" // lane HCKEY-1: EntryView::staticKeyPalette
@@ -777,6 +778,8 @@ private:
 		bool posed = false;
 		float offsetZ = 0.0f;           ///< RENDER-2: the construction offset the instance's transform carries (DrawEntry::constructionOffsetZ)
 		float opacity = 1.0f;           ///< PROJ-2: the drawable's fade the instance shows (Drawable::drawOpacity)
+		const void *cameraFadeSource = nullptr; ///< S-096: the module data cameraFade was read from
+		CameraDistanceFade::Settings cameraFade;
 		unsigned tireChanges = 0xFFFFFFFFu; ///< lane COMBAT-4: DrawEntry::tireChanges the instance's bone spins show
 		int64_t tireInstance = -1;          ///< the instance they were handed to
 		bool fogLook = false;               ///< lane VISUAL-2: the instance is drawn with the fogged light (a last-seen object in the fog)
@@ -856,9 +859,12 @@ private:
 	size_t m_prewarmCursor = 0;
 	double m_prewarmNextMs = 0.0;
 	int64_t m_prewarmBuilt = 0, m_prewarmFailed = 0;
-	void refresh_views(double deltaMs);
+	void refresh_views(double deltaMs, bool paused = false); ///< paused: the streaks record no points
 	// lane PERF-CLIENT: refresh_views' parts (one drawable's view; whether it may run on the job pool; the prefetch of the drawables ahead)
 	void refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *presented, W3DDrawPoseView &f, size_t &animated);
+	godot::Camera3D *update_view_eye(); ///< S-096: m_viewEye from the current camera; null: none
+	float camera_opacity(const Drawable &d, const DrawEntry &e, EntryView &ev) const; ///< S-096: the model's fade by the camera's distance
+	bool camera_fades_changed(); ///< S-096: the camera moved so that a model's fade is another one (while paused)
 	bool view_is_local(size_t id, const W3DInstancer &dyn, const LogicSnapshot *presented, W3DDrawPoseView &f) const;
 	void prefetch_view(size_t id, size_t viewSlots) const;
 	std::vector<std::uint8_t> m_viewSerial; ///< per slot: refreshed by the serial pass (view_is_local said no)
@@ -1100,6 +1106,8 @@ private:
 	// lane FX-2
 	FXPlayer *m_fxPlayer = nullptr;            ///< child node, kept by clear_scene
 	ObjectID m_glowHost;                       ///< lane GLOW-1: the loaded game's glow pass host (a child, freed by clear_scene)
+	bool m_haveViewEye = false;                ///< S-096: refresh_views' camera, its position on the map
+	float m_viewEye[2] = { 0.0f, 0.0f };
 	int64_t m_effectsLod = 4;                  ///< lane GLOW-1: GameLODManager::kDetectedLevel until the options say otherwise
 	std::unique_ptr<LiveFX> m_liveFX;          ///< destroyed before m_game (it is the logic's FX sink and the drawables' FX host)
 	std::unique_ptr<GodotWeather> m_weather;   ///< lane WEATHER-1: the map's weather (snow / rain, darkness, lightning, its sound); destroyed before m_game
