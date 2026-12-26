@@ -39,7 +39,7 @@ func _initialize() -> void:
 	preview.init(game)
 	preview.prepare_setup()
 	preview.tick()
-	_check(preview.prepare_after_ms == -1 and preview.vp == null, "leaving the promo cancels preparation")
+	_check(not preview.requested and preview.vp == null, "leaving the promo cancels preparation")
 	# Use an already-built synthetic preview: test the actual tick without loading a retail map.
 	preview.vp = SubViewport.new()
 	preview.vp.size = Vector2i(512, 384)
@@ -72,6 +72,19 @@ func _initialize() -> void:
 	_check(preview.vp.render_target_update_mode == SubViewport.UPDATE_DISABLED, "unopened setup does not render")
 	game._shell.state = {"found": true, "visible": true, "region_campaign": "fixture",
 		"rect": {"x": 0, "y": 0, "w": 512, "h": 384}, "holders": [], "next_slot": -1, "next_color": 0}
+	# A skipped intro can expose the gadget before all mesh and collision
+	# slices finish. Leaving pauses that work without publishing a partial view.
+	preview.preparing = true
+	preview.tick()
+	_check(preview.is_processing() and not preview.view.visible, "visible gadget resumes work but waits for pick bodies")
+	game._shell.state.visible = false
+	preview.tick()
+	_check(not preview.is_processing() and not preview.view.visible, "leaving mid-build pauses the preview")
+	game._shell.state.visible = true
+	preview.tick()
+	_check(preview.is_processing() and not preview.view.visible, "reopening resumes the existing build")
+	preview.preparing = false
+	preview.set_process(false)
 	preview.map_ready = false
 	preview.tick()
 	_check(not preview.view.visible, "a skipped promo waits for the first map draw")
