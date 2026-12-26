@@ -80,3 +80,31 @@ That final run recorded 27.43 ms as the longest interval in the first
 13 seconds, 5.19 seconds in the native load report, 1.59 seconds of that
 on the 155 construction models, and a separate 0.51 seconds in HUD warm-up.
 The 33 ms goal is not guaranteed under contention.
+
+## First use of local spell models
+
+In a rendered local Skirmish the warm-up reads the cast bar, including later
+tiers. It prepares direct models and one level of death lists for invisible
+summon objects. Other players retain the affordability filter. No creation
+list is executed. No power points or simulation state are changed.
+
+Local verification used the Windows Vulkan build with the presentation
+changes from #819, #820 and #823. The RotWK Mordor test bought the tree
+using the existing 200-point test grant. Cast on dry land near the same
+shore in fresh matches. Each cast produced its object and went on cooldown.
+The model trace before the change recorded first-use creation of the arrow,
+summon and meteor models. After the change none were created during the
+cast windows. No other factions or BFME2 were tested for this follow-up.
+
+| Power | Longest frame during cast before | After |
+| --- | ---: | ---: |
+| Arrow Volley | 246 ms | 54 ms |
+| Balrog | 276 ms | 64 ms |
+| Rain of Fire | 270 ms | 32 ms |
+
+These are single samples with variable machine load. The spawn model pass
+grew from four models in 210 ms to ten in 758 ms. A destroyed lair's
+treasure appeared during the baseline Rain of Fire window and before the
+second window, so the last row also includes that timing difference. The
+treasure model still took 154 ms. The existing render thread finalization
+error occurred on test exit in both runs.

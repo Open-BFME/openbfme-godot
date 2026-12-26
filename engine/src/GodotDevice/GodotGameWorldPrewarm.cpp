@@ -29,6 +29,7 @@
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DTreeDraw.h"
 #include "Common/Thing/KindOfTokens.h"
+#include "GameLogic/Module/CombatModules.h"
 #include "GameLogic/Module/HordeContain.h"
 #include "GameLogic/Module/SpawnBehavior.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
@@ -97,6 +98,33 @@ std::string staticColoredKey(const std::string &model, const std::vector<Texture
 std::string prewarmJobKey(const std::string &model, const std::vector<TextureSwap> &swaps, const HouseColorParams &color)
 {
 	return color.kind > 0 ? staticColoredKey(model, swaps, color) : model + W3DInstancer::Texture_Swap_Suffix(swaps);
+}
+
+// InGameSpellBookModel reads the current cast bar. A book can inherit
+// modules for powers that this faction never offers.
+bool offersPower(const CommandSet *bar, const SpecialPowerTemplate *power)
+{
+	if (!bar || !TheSpecialPowerStore) return false;
+	for (int i = 0; i < CommandSet::MAX_BUTTONS; ++i)
+	{
+		const auto *button = bar->getCommandButton(i);
+		if (button && !button->m_specialPowerName.empty()
+			&& TheSpecialPowerStore->findSpecialPowerTemplate(button->m_specialPowerName) == power) return true;
+	}
+	return false;
+}
+
+// Inspect names without rolling the list or instantiating any objects.
+template <typename Visit>
+void visitCreatedObjects(const std::string &listName, const Visit &visit)
+{
+	const auto *list = TheObjectCreationListStore->findObjectCreationList(listName);
+	if (!list) return;
+	for (const auto &entry : list->nuggets())
+	{
+		if (entry.kind != OCLNugget::CREATE_OBJECT) continue;
+		for (const auto &name : entry.objectNames) visit(name);
+	}
 }
 
 double nowMs()
@@ -309,33 +337,60 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 		if (warmView && tt && o->getControllingPlayer())
 		{
 			const auto *owner = o->getControllingPlayer();
-			// Early summons can arrive on the same frame as construction. Read
-			// the spell book's initial choices without activating any power or
-			// rolling the creation list. Only prepare the direct spawn models.
+			// Read the local cast bar as InGameSpellBookModel does. Inherited
+			// spell books can contain modules that this faction never offers.
+			// Keep other players limited to the affordable opening choices.
 			if (TheObjectCreationListStore && o->isKindOfName("SPELL_BOOK"))
 			{
 				const auto &science = owner->science();
+				const auto color = ownerColor(owner);
+				const CommandSet *bar = owner == localPlayer ? m_world->commands().findCommandSet(o->getCommandSetName()) : nullptr;
+				auto prepare = [&](const std::string &name) -> const ThingTemplate * {
+					const auto *thing = m_world->things().findTemplate(name);
+					if (!thing) return nullptr;
+					// The W3D parser requires the first state to be either the
+					// explicit default or NONE. Summons can use either form.
+					for (const auto &n : thing->getFinalOverride()->drawModules().nuggets())
+					{
+						const auto *draw = dynamic_cast<const W3DModelDrawModuleData *>(n.data.get());
+						if (!draw || draw->m_conditionStates.empty()) continue;
+						const auto &state = draw->m_conditionStates.front();
+						if (state.conditions.any()) continue;
+						for (const auto &modelName : state.modelNames)
+						{
+							const auto model = AsciiStringUtil::lowered(modelName);
+							if (model.empty() || model == "none") continue;
+							spawns.emplace(prewarmJobKey(model, {}, color), PrewarmJob{ model, {}, color });
+							return nullptr;
+						}
+					}
+					return thing;
+				};
 				for (const auto &module : o->modules())
 				{
 					const auto *power = dynamic_cast<const OCLSpecialPower *>(module.get());
 					if (!power || !power->getSpecialPowerTemplate()) continue;
-					const auto &required = power->getSpecialPowerTemplate()->getRequiredSciences();
-					if (required.empty() || !std::all_of(required.begin(), required.end(), [&](ScienceType st) {
+					const auto *special = power->getSpecialPowerTemplate();
+					const auto &required = special->getRequiredSciences();
+					const bool localCast = offersPower(bar, special);
+					if (!localCast && (required.empty() || !std::all_of(required.begin(), required.end(), [&](ScienceType st) {
 						return science.hasScience(st) || science.isCapableOfPurchasingScience(st);
-					})) continue;
-					const auto *list = TheObjectCreationListStore->findObjectCreationList(power->data()->m_ocl);
-					if (!list) continue;
-					const auto color = ownerColor(owner);
-					for (const auto &entry : list->nuggets())
-					{
-						if (entry.kind != OCLNugget::CREATE_OBJECT) continue;
-						for (const auto &name : entry.objectNames)
+					}))) continue;
+					visitCreatedObjects(power->data()->m_ocl, [&](const std::string &name) {
+						const auto *thing = prepare(name);
+						if (!thing || !localCast) return;
+						// A summon can begin with an invisible timed object. Follow
+						// only its immediate death lists, never roll or execute them.
+						for (const auto &n : thing->getFinalOverride()->behaviorModules().nuggets())
 						{
-							const auto model = AsciiStringUtil::lowered(toNative(get_template_model(toGodot(name))));
-							if (model.empty() || model == "none") continue;
-							spawns.emplace(prewarmJobKey(model, {}, color), PrewarmJob{ model, {}, color });
+							const auto *death = dynamic_cast<const SlowDeathBehaviorModuleData *>(n.data.get());
+							if (!death) continue;
+							for (const auto &phase : death->m_ocl)
+							{
+								for (const auto &next : phase) visitCreatedObjects(next, prepare);
+							}
 						}
-					}
+					});
 				}
 			}
 			visitBuilds(tt, [&](const ThingTemplate *built, int command) {
