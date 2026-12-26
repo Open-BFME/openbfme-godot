@@ -68,7 +68,7 @@ const char kObjects[] =
 	"    PingDelay = 2000\n"
 	"    ModifierName = TestStatueBonus\n"
 	"    AntiCategories = BUFF\n"
-	"    AllowFilter = ANY\n"
+	"    AllowFilter = ANY +INFANTRY\n"
 	"  End\n"
 	"End\n"
 	"Object Well\n"
@@ -108,6 +108,9 @@ struct AuraWorld : ProdWorld
 	AttributeModifierStore *saved = TheAttributeModifierStore;
 	AuraWorld()
 	{
+		logic->settings().bodyThresholdsLoaded = true;
+		logic->settings().unitDamagedThreshold = 0.7f;
+		logic->settings().unitReallyDamagedThreshold = 0.35f;
 		modifiers.registerBlock(w.fx.env.blocks);
 		TheAttributeModifierStore = &modifiers;
 		load(kLists);
@@ -159,6 +162,7 @@ struct AuraWorld : ProdWorld
 TEST_CASE("aura cancel: an enemy aura's AntiCategory switches off the leadership of the units in its range for its bonus's Duration, not their spells (RW 0x89F2BD)")
 {
 	AuraWorld f;
+	f.frames(1); // at frame 0 every category still counts as disabled (`frame <= 0`, RW 0x804D6F)
 	Object *near = f.at("Soldier", "Alice", 100.0f);
 	Object *far = f.at("Soldier", "Alice", 900.0f);
 	Object *spelled = f.at("Soldier", "Alice", 120.0f);
@@ -172,15 +176,14 @@ TEST_CASE("aura cancel: an enemy aura's AntiCategory switches off the leadership
 	UnsignedInt pulse = 0;
 	for (int i = 0; i < 5 && !pulse; ++i)
 	{
-		const UnsignedInt before = f.logic->getFrame();
 		f.frames(1);
-		pulse = aura->pulses() == 1 ? before : 0;
+		pulse = aura->pulses() == 1 ? f.logic->getFrame() : 0;
 	}
 	REQUIRE(aura->pulses() == 1);
 	CHECK(aura->categoryDisables() == 2);
 	const int leadership = AuraWorld::category("LEADERSHIP"), buff = AuraWorld::category("BUFF"), spell = AuraWorld::category("SPELL");
 	const unsigned until = AuraWorld::pool(near).categoryDisabledUntil(leadership);
-	CHECK((until == pulse + 5u || until == pulse + 6u)); // Duration 1000 ms = 5 frames after the pulse's frame
+	CHECK(until == pulse + 5u); // Duration 1000 ms = 5 frames after the pulse's frame
 	CHECK(AuraWorld::pool(near).categoryDisabledUntil(buff) == until);
 	CHECK(AuraWorld::pool(near).categoryDisabledUntil(spell) == 0u);
 	CHECK(AuraWorld::pool(near).hasList("TestLeadership")); // the entry stays, its effect is off
@@ -200,6 +203,7 @@ TEST_CASE("aura cancel: an enemy aura's AntiCategory switches off the leadership
 TEST_CASE("aura cancel: a statue switches off its AntiCategories until PingDelay after the pulse; its own leadership bonus stands (RW 0x887CD5)")
 {
 	AuraWorld f;
+	f.frames(1);
 	Object *man = f.at("Soldier", "Alice", 100.0f);
 	Object *statue = f.at("Statue", "Alice", 0.0f);
 	PassiveAreaEffectBehavior *p = dynamic_cast<PassiveAreaEffectBehavior *>(statue->findModule("PassiveAreaEffectBehavior"));
@@ -210,7 +214,7 @@ TEST_CASE("aura cancel: a statue switches off its AntiCategories until PingDelay
 	}
 	REQUIRE(p->modifiersApplied() == 1);
 	const unsigned until = AuraWorld::pool(man).categoryDisabledUntil(AuraWorld::category("BUFF"));
-	CHECK((until == f.logic->getFrame() + 10u || until == f.logic->getFrame() + 9u)); // 2000 ms = 10 frames from the pulse's frame
+	CHECK(until == f.logic->getFrame() + 10u); // 2000 ms = 10 frames from the pulse's frame
 	CHECK(AuraWorld::pool(man).categoryDisabledUntil(AuraWorld::category("LEADERSHIP")) == 0u);
 	CHECK(AuraWorld::damage(man) == 1.1f);
 }
