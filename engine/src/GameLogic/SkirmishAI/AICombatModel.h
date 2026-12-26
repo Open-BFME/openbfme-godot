@@ -113,6 +113,15 @@ public:
 		bool ownWins = false;
 	};
 
+	// what a simulated fight left of every squad (hit points, 0 dead)
+	struct Aftermath
+	{
+		std::vector<int> ownHp;
+		std::vector<int> enemyHp;
+		int steps = 0;      ///< after which it was over, or the horizon
+		int foesDown = 0;   ///< the steps until no enemy but buildings was left; `steps` when some lived on
+	};
+
 	// Build a Squad from one of our own live objects
 	static Squad fromOwnObject(GameLogic &logic, const Player &self, const Object &obj);
 	// Build a Squad strictly from an AIKnowledge record (fog-of-war safe; reads upgrades only when Visible)
@@ -124,10 +133,10 @@ public:
 	static Engagement prepare(GameLogic &logic, std::vector<Squad> own, std::vector<Squad> enemy, int retreatX, int retreatY, const AIArsenal::Tuning &tuning = {});
 
 	// Simulate an engagement under the given per-squad assignments for `own` (enemies run FocusNearest in battle stance)
-	static Outcome simulate(const Engagement &eng, const std::vector<Assignment> &ownAssign, int horizonSteps = kHorizonSteps);
+	static Outcome simulate(const Engagement &eng, const std::vector<Assignment> &ownAssign, int horizonSteps = kHorizonSteps, Aftermath *after = nullptr);
 
 	// Fast baseline estimate (both sides run FocusNearest in their current stances) — used for fight-winner prediction
-	static Outcome estimate(const Engagement &eng, int horizonSteps = kEstimateSteps);
+	static Outcome estimate(const Engagement &eng, int horizonSteps = kEstimateSteps, Aftermath *after = nullptr);
 
 	// Pick the concrete enemy index (0..enemy.size()-1, or -1 if none) that `script` selects for own squad `i` right now.
 	// Optional `assignedMelee` discourages >2 melee hordes piling onto one enemy horde; `rangedFocusIdx` rewards ranged focus fire;
@@ -139,4 +148,5 @@ public:
 	// Pure integer Euclidean distance (exact floor of sqrt(dx^2 + dy^2))
 	static int isqrt64(long long v);
 	static int dist2d(int x0, int y0, int x1, int y1);
+	static int fromWay(int px, int py, int ax, int ay, int bx, int by); ///< how far (px, py) is from the straight way a - b
 };

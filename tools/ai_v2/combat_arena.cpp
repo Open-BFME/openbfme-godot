@@ -6,6 +6,11 @@
 //   openbfme_combat_arena --estimate N --seed S   Gate 3A: winner prediction accuracy of AICombatModel on N uneven multi-squad held-out fights
 //   openbfme_combat_arena --bench N --seed S      Gate 3B: N paired swapped-seat equal-cost fights across all 7 factions (AITactician vs attack-move)
 //       --faction FactionName                     restrict --bench to one faction (default: round-robin across all 7)
+//   openbfme_combat_arena --duels COST            one squad against one, all pairs of units up to that price: what the model expects of the first, what is left of it when
+//                                                 both attack-move, and what is left when AITactician leads it (per mille; one line per pair)
+//       --only NAME                               only the pairs with this unit in them
+//   openbfme_combat_arena --raze COST             squads against buildings (each faction's farm, first production building and fortress): the seconds AIArsenal's numbers
+//                                                 promise, and those it takes
 //       --jobs J                                  run N fights across J worker threads (not used internally: single-threaded deterministic worker;
 //                                                 use --offset K --stride M or tools/ai_v2/gate_combat.py for multi-process parallelism)
 //
@@ -556,6 +561,112 @@ FightStats playFight(starttest::Shared &world, const std::vector<FactionRoster> 
 	return st;
 }
 
+// what the squads of the strategist will find: name, faction index
+std::vector<std::pair<std::string, int>> razeTargets(starttest::Shared &s, const std::vector<FactionRoster> &rosters)
+{
+	Field probe(s, "FactionMen", "FactionMordor", 1, 0);
+	std::vector<std::pair<std::string, int>> out;
+	for (size_t r = 0; r < rosters.size(); ++r)
+	{
+		const PlayerTemplate *side = s.world->playerTemplates().findPlayerTemplate(rosters[r].name);
+		AICatalog catalog;
+		catalog.build(probe.logic, *side, {});
+		const AICatalog::Item *farm = nullptr, *factory = nullptr, *fortress = nullptr;
+		for (const AICatalog::Item &item : catalog.items())
+		{
+			if (!item.structure || item.cost <= 0)
+			{
+				continue;
+			}
+			const AICatalog::Item *&kind = !item.income.empty() && item.claimRadius > 0.0f ? farm : item.cost >= 2000 ? fortress : factory;
+			if ((&kind != &factory || item.factory) && (!kind || item.cost < kind->cost))
+			{
+				kind = &item;
+			}
+		}
+		for (const AICatalog::Item *item : { farm, factory, fortress })
+		{
+			if (item)
+			{
+				out.emplace_back(item->tmpl->getName(), (int)r);
+			}
+		}
+	}
+	return out;
+}
+
+void playRaze(starttest::Shared &world, const std::vector<FactionRoster> &rosters, int faction, const UnitEntry &unit, int count, const std::string &building, int owner, unsigned seed, int maxFrames)
+{
+	Field f(world, rosters[(size_t)faction].name, rosters[(size_t)owner].name, seed, 0);
+	const ThingTemplate *tt = f.logic.things().findTemplate(unit.name), *bt = f.logic.things().findTemplate(building);
+	if (!f.error.empty() || !tt || !bt)
+	{
+		std::fprintf(stderr, "%s against %s: not played: %s\n", unit.name.c_str(), building.c_str(), f.error.c_str());
+		return;
+	}
+	Object *b = f.logic.newObject(bt, f.player(1)->getDefaultTeam(), ObjectStatusMaskType{});
+	Coord3D pos{ 1000.0f, 1000.0f, 0.0f };
+	b->setPosition(&pos);
+	f.ai->addObjectToPathfindMap(*b); // nobody walks through it
+	std::vector<ObjectID> ids;
+	for (int i = 0; i < count; ++i)
+	{
+		Object *o = f.logic.newObject(tt, f.player(0)->getDefaultTeam(), ObjectStatusMaskType{});
+		Coord3D at{ 600.0f, 1000.0f + ((float)i - 0.5f * (float)(count - 1)) * 95.0f, 0.0f };
+		o->setPosition(&at);
+		testutil::completeHorde(o);
+		ids.push_back(o->getID());
+	}
+	PlayerCommands groups;
+	AICommands orders;
+	GameLogicDispatch dispatch(f.logic);
+	orders.registerHandlers(dispatch);
+	groups.registerHandlers(dispatch);
+	StancesBehavior::registerHandlers(dispatch);
+	HordeCommands::registerHandlers(dispatch);
+	AIKnowledge known;
+	const AIActuator::Sink sink = [&dispatch](const GameMessage &m) { dispatch.dispatch(m); };
+	AIActuator hand(f.logic, *f.player(0), known, sink);
+	auto step = [&] {
+		NumericState::normalizeFloatingPointEnvironment();
+		f.logic.runLogicFrame();
+		known.update(f.logic, *f.player(0));
+	};
+	step();
+	step();
+	const AIArsenal::Fighter target = AIArsenal::read(f.logic, *bt, UpgradeMaskType{}, false);
+	long long hurt = 0; // thousandths in a frame
+	for (ObjectID id : ids)
+	{
+		hurt += AIArsenal::weaponDamagePerFrame(f.logic, AICombatModel::fromOwnObject(f.logic, *f.player(0), *f.logic.findObjectByID(id)).fighter, target);
+	}
+	const ObjectID house = b->getID();
+	auto health = [&]() -> int {
+		const Object *o = f.logic.findObjectByID(house);
+		return o && !o->isEffectivelyDead() && o->getBodyModule() ? (int)o->getBodyModule()->getHealth() : 0;
+	};
+	const int full = health();
+	hand.setStance(ids, 2);
+	const AIActuator::Result order = hand.attack(ids, house);
+	int first = -1, frame = 0, left = full;
+	for (; frame < maxFrames && left > 0; ++frame)
+	{
+		step();
+		left = health();
+		first = first < 0 && left < full ? frame : first;
+	}
+	if (first < 0)
+	{
+		const Object *o = f.logic.findObjectByID(ids.front());
+		std::fprintf(stderr, "%s against %s: never hurt; the order: %s; now at %d,%d, %s\n", unit.name.c_str(), building.c_str(), AIActuator::name(order), o ? (int)o->getPosition()->x : 0, o ? (int)o->getPosition()->y : 0,
+			o && o->getAIUpdateInterface() && o->getAIUpdateInterface()->isIdle() ? "idle" : "busy");
+	}
+	const int spent = first < 0 ? 0 : frame - first;
+	std::printf("%s\t%s\t%d\t%d\t%s\t%d\t%lld\t%d\t%d\t%lld\n", rosters[(size_t)faction].name.c_str(), unit.name.c_str(), unit.cost, count, building.c_str(), full, hurt > 0 ? (long long)full * 1000 / hurt / 5 : -1LL,
+		first / 5, left, spent > 0 ? (long long)full * spent / 5 / std::max(1, full - left) : -1LL);
+	std::fflush(stdout);
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -570,7 +681,9 @@ int main(int argc, char **argv)
 	bool dumpUnits = false;
 	bool trace = false;
 	bool mirror = false;
-	std::string onlyFaction;
+	int duels = 0; // price
+	int razes = 0;
+	std::string onlyFaction, onlyUnit;
 
 	for (int i = 1; i < argc; ++i)
 	{
@@ -585,11 +698,14 @@ int main(int argc, char **argv)
 		else if (a == "--dump") dumpUnits = true;
 		else if (a == "--trace") trace = true;
 		else if (a == "--mirror") mirror = true;
+		else if (a == "--duels" && i + 1 < argc) duels = std::atoi(argv[++i]);
+		else if (a == "--only" && i + 1 < argc) onlyUnit = argv[++i];
+		else if (a == "--raze" && i + 1 < argc) razes = std::atoi(argv[++i]);
 		else if (a == "--faction" && i + 1 < argc) onlyFaction = argv[++i];
 	}
-	if (estimateN == 0 && benchN == 0 && !dumpUnits)
+	if (estimateN == 0 && benchN == 0 && duels == 0 && razes == 0 && !dumpUnits)
 	{
-		std::fprintf(stderr, "Usage: openbfme_combat_arena (--estimate N | --bench N) [--seed S] [--faction Name] [--max-frames F]\n");
+		std::fprintf(stderr, "Usage: openbfme_combat_arena (--estimate N | --bench N | --duels COST | --raze COST) [--seed S] [--faction Name] [--max-frames F]\n");
 		return 1;
 	}
 
@@ -650,6 +766,66 @@ int main(int argc, char **argv)
 			};
 			dumpList(r.units, "U");
 			dumpList(r.heroes, "H");
+		}
+		return 0;
+	}
+
+	if (razes > 0)
+	{
+		const std::vector<std::pair<std::string, int>> targets = razeTargets(*s, rosters);
+		std::printf("faction\tunit\tcost\tsquads\tbuilding\thit points\tpromised\tfirst hit after\thit points left\tseconds for all\n");
+		int i = 0;
+		for (size_t r = 0; r < rosters.size(); ++r)
+		{
+			for (const UnitEntry &u : rosters[r].units)
+			{
+				for (const auto &[building, owner] : targets)
+				{
+					for (int count : { 1, 4 })
+					{
+						if (u.cost <= razes && i++ % stride == offset)
+						{
+							playRaze(*s, rosters, (int)r, u, count, building, owner, seedBase, maxFrames);
+						}
+					}
+				}
+			}
+		}
+		return 0;
+	}
+
+	if (duels > 0)
+	{
+		std::vector<std::pair<int, const UnitEntry *>> all;
+		for (size_t r = 0; r < rosters.size(); ++r)
+		{
+			for (const UnitEntry &u : rosters[r].units)
+			{
+				if (u.cost <= duels)
+				{
+					all.emplace_back((int)r, &u);
+				}
+			}
+		}
+		std::printf("faction\tunit\tcost\tenemy faction\tenemy\tenemy cost\tpredicted\tpredicted enemy\tleft\tenemy left\tseconds\tled left\tled enemy left\n");
+		for (int i = offset; i < (int)(all.size() * all.size()); i += stride)
+		{
+			const auto &[fa, a] = all[(size_t)i / all.size()];
+			const auto &[fb, b] = all[(size_t)i % all.size()];
+			if (!onlyUnit.empty() && a->name != onlyUnit && b->name != onlyUnit)
+			{
+				continue;
+			}
+			Scenario sc;
+			sc.factionIdx[0] = fa;
+			sc.factionIdx[1] = fb;
+			sc.army[0] = { { *a, false } };
+			sc.army[1] = { { *b, false } };
+			const FightStats plain = playFight(*s, rosters, sc, seedBase + (unsigned)i, 0, 0, maxFrames), led = playFight(*s, rosters, sc, seedBase + (unsigned)i, 1, 0, maxFrames);
+			auto left = [](const FightStats &f, int side) { return (int)(f.endMilli[side] * 1000 / std::max(1LL, f.startMilli[side])); };
+			std::printf("%s\t%s\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", rosters[(size_t)fa].name.c_str(), a->name.c_str(), a->cost, rosters[(size_t)fb].name.c_str(), b->name.c_str(), b->cost,
+				plain.predicted.ownSurvivedPermille, plain.predicted.enemySurvivedPermille, left(plain, 0), left(plain, 1), plain.frames / 5, left(led, 0), left(led, 1));
+			std::fflush(stdout);
 		}
 		return 0;
 	}

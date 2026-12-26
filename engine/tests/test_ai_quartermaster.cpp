@@ -37,6 +37,10 @@ Tally tallyOf(commandertest::Game &g)
 		t.factories += b.finished && item.factory && item.commandPointBonus == 0 ? 1 : 0;
 	}
 	t.workers = (int)have.workers.size();
+	for (size_t i = 0; i < catalog.items().size(); ++i)
+	{
+		t.workers += catalog.items()[i].worker ? have.coming[i] : 0;
+	}
 	t.fighters = (int)have.units.size();
 	return t;
 }
@@ -58,7 +62,7 @@ void sixMinutesOf(const char *faction)
 	INFO(std::string(faction));
 	CHECK(t.farms >= 6); // tolerance: exact count depends on map ground and creeps; checks economy is built
 	CHECK(t.factories >= 1); // tolerance: exact count depends on map ground and creeps; checks production is built
-	CHECK(t.workers >= 1); // tolerance: creeps may just have killed a worker; checks workers stay active
+	CHECK(t.workers >= 1); // tolerance: creeps kill some, and lost ones are replaced (one in the queue counts); without any the economy is over
 	CHECK(t.fighters >= 2); // tolerance: exact count depends on faction cost and creeps; checks army is built
 	CHECK(g.player().science().sciences().size() == 2); // the faction's own, and what the points of the start buy
 	CHECK(g.player().getScoreKeeper().moneyEarned() > 5000);       // tolerance: the fortress alone earns 1500 in this time

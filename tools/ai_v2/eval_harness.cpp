@@ -13,6 +13,7 @@
 //       audit=N       every N frames AIFair is compared with what the client draws for each player (0: off)
 //       save=N        the game is saved at frame N; when it is over, a new one loads the save and plays the rest again: the hashes of every frame must agree (0: off)
 //       eco=N         what each side did with its economy, sampled every N frames (EconomyLog.h; 0: off)
+//       film=N        where everything of both players stood, every N frames (MatchFilm.h; 0: off)
 //       plan0=TEXT plan1=TEXT   other numbers for the plan of a v2 commander, "name:value,name:value" (AIPlan)
 //       journal=1     what the v2 commanders bought and why, line by line
 //
@@ -30,6 +31,7 @@
 #include "../../engine/tests/StartTestUtil.h"
 #include "CommanderDrill.h"
 #include "EconomyLog.h"
+#include "MatchFilm.h"
 
 #include "Common/NumericState.h"
 #include "Common/Player.h"
@@ -118,7 +120,7 @@ struct Job
 {
 	std::string id, map, faction[2], controller[2], plan[2];
 	std::uint32_t seed = 0;
-	int frames = 0, cash = 1000, hashEvery = 25, auditEvery = 0, saveAt = 0, economyEvery = 0;
+	int frames = 0, cash = 1000, hashEvery = 25, auditEvery = 0, saveAt = 0, economyEvery = 0, filmEvery = 0;
 	bool journal = false;
 };
 
@@ -152,6 +154,7 @@ bool parseJob(const std::string &line, Job &job, std::string &error)
 		else if (key == "audit") { ok = wholeNumber(value, 0, 1000000, n); job.auditEvery = (int)n; }
 		else if (key == "save") { ok = wholeNumber(value, 0, 1000000, n); job.saveAt = (int)n; }
 		else if (key == "eco") { ok = wholeNumber(value, 0, 1000000, n); job.economyEvery = (int)n; }
+		else if (key == "film") { ok = wholeNumber(value, 0, 1000000, n); job.filmEvery = (int)n; }
 		else if (key == "plan0") job.plan[0] = value;
 		else if (key == "plan1") job.plan[1] = value;
 		else if (key == "journal") { ok = wholeNumber(value, 0, 1, n); job.journal = n != 0; }
@@ -541,6 +544,7 @@ public:
 				if (job.journal)
 				{
 					brain->quartermaster.setJournal([this, i](const std::string &line) { journal[i].push_back(line); });
+					brain->strategist.setJournal([this, i](const std::string &line) { journal[i].push_back(line); });
 				}
 				commanders.setBrain(players[i]->getPlayerIndex(), std::move(brain));
 			}
@@ -614,6 +618,7 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 	LossLedger losses(logic, players[0], players[1]);
 	FairAudit audit;
 	EconomyLog economy[2] = { EconomyLog(logic, *players[0], job.economyEvery), EconomyLog(logic, *players[1], job.economyEvery) };
+	MatchFilm film(logic, players[0], players[1], job.filmEvery);
 	losses.scan();
 	std::uint32_t chain = 2166136261u;
 	auto chainHash = [&chain, &logic] {
@@ -646,6 +651,7 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 			economy[0].frame();
 			economy[1].frame();
 		}
+		film.frame();
 		if (job.hashEvery > 0 && frames % job.hashEvery == 0)
 		{
 			chainHash();
@@ -685,6 +691,10 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 	if (job.economyEvery > 0)
 	{
 		out << ",\"economy\":[" << economy[0].json() << "," << economy[1].json() << "]";
+	}
+	if (job.filmEvery > 0)
+	{
+		out << ",\"film\":" << film.json();
 	}
 	if (!logic.skirmishAI().commanders().empty())
 	{

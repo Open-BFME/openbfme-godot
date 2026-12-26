@@ -2,14 +2,9 @@
 //
 // AIQuartermaster (Commander v2, phase 2; OpenBFME, not a port): what the commander buys, where it builds, and in which order.
 //
-// All that comes in is divided among three purses, and each buys from its own:
-//
-//   economy  farms and workers, as long as a farm still earns clearly more than its price within the plan's horizon, or its command points are needed
-//   units    units, and production buildings as many as this purse's income can keep busy. One that stands is never kept waiting for money that is there
-//   later    what has to be saved for: upgrades, heroes, better buildings and what is behind them
-//
-// At first everything goes into farms, but for a guard: an enemy whom nobody has seen may have made soldiers of a part of what he earned, so the own soldiers are worth that
-// much of the own earnings before anything else is bought. Command points have a price when the money to come is more than the free ones can hold.
+// Every second AIBuildOrder plays the next minutes in its head and says what comes first: a farm, a production building, a worker or soldiers. That is bought, or saved
+// for. While there are soldiers enough, a part of the army's money is saved for what is worth more than another unit: upgrades, heroes, better buildings and what is
+// behind them (AIArmyPlanner). Command points have a price when the money to come is more than the free ones can hold.
 //
 // AIPurses keeps the money: nothing lies idle while anybody can use it. What a thing costs, earns, needs and is worth is read from the loaded data (AICatalog); the plan
 // holds the few numbers that data cannot tell.
@@ -21,10 +16,12 @@
 #include "Common/INIDataTypes.h"
 #include "GameLogic/ObjectTypes.h"
 #include "GameLogic/SkirmishAI/AIArmyPlanner.h"
+#include "GameLogic/SkirmishAI/AIBuildOrder.h"
 #include "GameLogic/SkirmishAI/AICatalog.h"
 #include "GameLogic/SkirmishAI/AIHoldings.h"
 #include "GameLogic/SkirmishAI/AIPlan.h"
 #include "GameLogic/SkirmishAI/AIPurses.h"
+#include "GameLogic/SkirmishAI/AIStrategist.h"
 
 #include <cstdint>
 #include <functional>
@@ -43,7 +40,8 @@ class AIQuartermaster
 public:
 	AIPlan plan;
 
-	void think(const GameLogic &logic, const Player &self, const AIKnowledge &known, AIActuator &act);
+	void think(const GameLogic &logic, const Player &self, const AIKnowledge &known, AIActuator &act,
+		const AIStrategist::EconomyDirective *directive = nullptr, const AIStrategist::SpellTargets *spellTargets = nullptr);
 
 	void crc(StateHasher &h) const;
 	void xfer(Xfer &x);
@@ -63,14 +61,16 @@ private:
 		const Player &self;
 		const AIKnowledge &known;
 		AIActuator &act;
+		const AIStrategist::EconomyDirective *directive = nullptr;
 		std::uint32_t now = 0;
 		int income = 0;     ///< a minute, with what is being built
 		int freePoints = 0; ///< command points, what is in the queues taken off
 		int pointsRising = 0; ///< those of the buildings that rise
-		int unitIncome = 0; ///< of it, what goes to units and their buildings
+		long long soldiers = 0; ///< resources, those in the queues included
 		bool hasFoe = false;
 		Coord3D foe{};      ///< the nearest start position of somebody else
 		std::vector<Disc> dangers;   ///< where a worker would meet an enemy, as far as the player knows
+		std::vector<Disc> shunned;   ///< spots where building recently failed (checked at destination only, never blocking routes!)
 		std::vector<Disc> buildings; ///< the ground its own buildings stand on
 	};
 	struct Purchase
@@ -89,6 +89,7 @@ private:
 		int slot = -1;
 		Coord3D place{};
 		float angle = 0.0f;
+		int ground = 0; ///< per mille of the ground it needs that is free there
 	};
 	struct Search ///< the last look for a place, good for a while: the map is large
 	{
@@ -96,6 +97,7 @@ private:
 		std::uint32_t frame = 0;
 		bool found = false;
 		Coord3D place{};
+		int ground = 0;
 	};
 	struct Site
 	{
@@ -111,13 +113,13 @@ private:
 	void checkSites(const Scene &s);
 	void finishRising(const Scene &s);
 	bool spend(Scene &s);
+	AIBuildOrder::Books books(const Scene &s, const Purchase &farm, const Purchase &factory, const Purchase &worker, const Purchase &unit) const;
 	int pointPrice(const Scene &s) const;
 	bool carryOut(Scene &s, const Purchase &p, AIPurses::Purse from);
-	Purchase wantForEconomy(const Scene &s);
-	Purchase wantForUnits(const Scene &s);
 	Purchase wantWorker(const Scene &s);
 	Purchase wantFarm(const Scene &s);
 	Purchase wantFactory(const Scene &s);
+	Purchase wantFortressDefense(const Scene &s, int farms, long long soldiers) const;
 	Purchase wantUnit() const;
 	Purchase wantInvestment(const Scene &s);
 	// a worker's offer to build `item`: a free worker if there is one, else `ready` is false
@@ -128,7 +130,8 @@ private:
 	int incomeWith(const Scene &s, int extraGround, int extraFarms) const; ///< a minute
 	bool makesUnits(int item) const;
 	const std::string &nameOf(int item) const;
-	int unitsPerMinuteCost(int factoryItem) const;
+	int unitsPerMinuteCost(int factoryItem, int *price = nullptr) const; ///< `price`: of a middling one
+	int farmsOwned() const; ///< with those that rise
 	int factoryCapacity() const; ///< a minute, of all that stand or rise
 	void note(const Scene &s, const std::string &text) const;
 
@@ -140,7 +143,7 @@ private:
 	std::vector<Site> m_sites;
 	Search m_farmSearch, m_factorySearch;
 	AIPurses m_purses;
-	int m_handsShort = 0; ///< looks in a row at which a building could be paid but nobody was free to build it
+	AIBuildOrder::Step m_wish = AIBuildOrder::Step::Nothing; ///< what the last look wanted to buy next and could not pay
 	Journal m_journal;
 	std::string m_lastWants; ///< for the journal only
 };

@@ -10,9 +10,11 @@
 #include "Common/Thing/ThingTemplate.h"
 #include "Common/Upgrade.h"
 #include "GameClient/ControlBarCommands.h"
+#include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Economy.h"
 #include "GameLogic/ExperienceLevels.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Locomotor.h"
 #include "GameLogic/Module/AutoDepositUpdate.h"
 #include "GameLogic/Module/ObjectCreationUpgrade.h"
 #include "GameLogic/Module/ReplaceSelfUpgrade.h"
@@ -49,6 +51,38 @@ bool sellsUpgrade(int command)
 {
 	return command == GUI_COMMAND_OBJECT_UPGRADE || command == GUI_COMMAND_PLAYER_UPGRADE || command == GUI_COMMAND_CASTLE_UPGRADE;
 }
+
+bool isWaterOnlyTemplate(const GameLogic &logic, const ThingTemplate &tt)
+{
+	if (logic.economy().templateKindOf(tt, "SHIP"))
+	{
+		return true;
+	}
+	if (AIWorld *ai = const_cast<GameLogic &>(logic).aiWorld())
+	{
+		const LocomotorSetTemplate &sets = ai->movementInfo(tt).locomotorSets;
+		if (!sets.slots().empty())
+		{
+			unsigned allSurfaces = 0;
+			bool anyLoco = false;
+			for (const auto &[cond, slot] : sets.slots())
+			{
+				for (const LocomotorTemplate *lt : slot.locomotors)
+				{
+					if (!lt) continue;
+					anyLoco = true;
+					allSurfaces |= lt->m_surfaces;
+				}
+			}
+			if (anyLoco && (allSurfaces & (LOCOMOTORSURFACE_WATER | LOCOMOTORSURFACE_DEEP_WATER)) != 0
+				&& (allSurfaces & (LOCOMOTORSURFACE_GROUND | LOCOMOTORSURFACE_AIR)) == 0)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
 } // namespace
 
 int AICatalog::find(const ThingTemplate &tt) const
@@ -83,6 +117,7 @@ void AICatalog::build(const GameLogic &logic, const PlayerTemplate &faction, con
 		item.hero = economy.templateKindOf(*tt, "HERO");
 		item.horde = economy.templateKindOf(*tt, "HORDE");
 		item.wall = economy.templateKindOf(*tt, "WALL_HUB") || economy.templateKindOf(*tt, "WALL_SEGMENT") || economy.templateKindOf(*tt, "WALL_UPGRADE");
+		item.waterOnly = !item.structure && isWaterOnlyTemplate(logic, *tt);
 		item.cost = (int)BuildAssistant::buildCost(*tt);
 		item.seconds = SimMath::truncToInt32(BuildAssistant::buildTime(*tt));
 		item.commandPoints = BuildAssistant::commandPoints(*tt);
@@ -175,7 +210,7 @@ void AICatalog::build(const GameLogic &logic, const PlayerTemplate &faction, con
 					{
 						m_items[(size_t)made].makers.push_back(offer);
 						Item &maker = m_items[(size_t)at];
-						maker.factory = maker.factory || (maker.structure && b->m_command == GUI_COMMAND_UNIT_BUILD && !m_items[(size_t)made].worker);
+						maker.factory = maker.factory || (maker.structure && b->m_command == GUI_COMMAND_UNIT_BUILD && !m_items[(size_t)made].worker && !m_items[(size_t)made].waterOnly);
 					}
 				}
 				else if (b->m_command == GUI_COMMAND_REVIVE)

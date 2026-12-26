@@ -2,22 +2,33 @@
 
 #include "GameLogic/SkirmishAI/AISpellbook.h"
 
+#include "Common/BuildAssistant.h"
 #include "Common/Player.h"
+#include "Common/PlayerList.h"
+#include "Common/PlayerTemplate.h"
 #include "Common/SpecialPower.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/ControlBarCommands.h"
+#include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/Economy.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AISpecialPowerInternal.h"
 #include "GameLogic/Module/AISpecialPowerUpdate.h"
+#include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
+#include "GameLogic/Module/TerrainResourceBehavior.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/SkirmishAI/AICatalog.h"
+#include "GameLogic/SkirmishAI/AICombatModel.h"
+#include "GameLogic/SkirmishAI/AIFair.h"
 #include "GameLogic/SkirmishAI/AIHoldings.h"
+#include "GameLogic/SkirmishAI/AIKnowledge.h"
 #include "GameLogic/SkirmishAI/AIPlan.h"
 #include "GameLogic/SkirmishAI/ArmyValue.h"
 
 #include <algorithm>
+#include <array>
 
 using namespace AISpecialPowerDetail; // the names of the classes
 
@@ -25,27 +36,121 @@ namespace
 {
 struct Spot
 {
-	Coord3D place{};
+	int x = 0;
+	int y = 0;
 	long long worth = 0;
 };
 
-// the one of the spots with the most worth around it
-Spot bestSpot(const std::vector<Spot> &spots, float radius)
+// Pure-integer best cluster center within `radius` (zero float arithmetic for sim_audit)
+Spot bestSpotInt(const std::vector<Spot> &spots, int radius)
 {
 	Spot best;
+	const int r = std::max(80, radius);
 	for (const Spot &at : spots)
 	{
+		if (at.worth <= 0) continue;
 		long long worth = 0;
 		for (const Spot &s : spots)
 		{
-			worth += SimMath::length2d(SimMath::subf32(s.place.x, at.place.x), SimMath::subf32(s.place.y, at.place.y)) <= radius ? s.worth : 0;
+			if (AICombatModel::dist2d(s.x, s.y, at.x, at.y) <= r)
+			{
+				worth += s.worth;
+			}
 		}
 		if (worth > best.worth)
 		{
-			best = Spot{ at.place, worth };
+			best = Spot{ at.x, at.y, worth };
 		}
 	}
 	return best;
+}
+
+bool isPlayableFoe(const GameLogic &logic, const Player &self, int ownerIdx)
+{
+	if (ownerIdx < 0 || ownerIdx >= logic.players().getPlayerCount()) return false;
+	const Player *p = logic.players().getNthPlayer(ownerIdx);
+	return p && p->getPlayerTemplate() && p->getPlayerTemplate()->m_playableSide && self.getRelationship(p->getDefaultTeam()) == ENEMIES;
+}
+
+bool isCreepFoe(const GameLogic &logic, const Player &self, int ownerIdx)
+{
+	if (ownerIdx < 0 || ownerIdx >= logic.players().getPlayerCount()) return false;
+	const Player *p = logic.players().getNthPlayer(ownerIdx);
+	return p && (!p->getPlayerTemplate() || !p->getPlayerTemplate()->m_playableSide) && self.getRelationship(p->getDefaultTeam()) == ENEMIES;
+}
+
+bool hasIncomeModule(const ThingTemplate &tt)
+{
+	for (const ThingTemplate::Nugget &n : tt.getFinalOverride()->behaviorModules().nuggets())
+	{
+		if (const auto *tr = dynamic_cast<const TerrainResourceBehaviorModuleData *>(n.data.get()))
+		{
+			if (tr->m_maxIncome > 0) return true;
+		}
+	}
+	return false;
+}
+
+bool isFactoryTemplate(const ThingTemplate &tt)
+{
+	for (const ThingTemplate::Nugget &n : tt.getFinalOverride()->behaviorModules().nuggets())
+	{
+		if (dynamic_cast<const ProductionUpdateModuleData *>(n.data.get()))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// Cast a place-targeted spell, clamping inside the map's pathfind extent (shrunk by cursor radius) and retrying cardinal/diagonal offsets if BadPlace
+AIActuator::Result castAtOrNear(const GameLogic &logic, AIActuator &act, int slot, int x, int y, int radius, bool tryOffsets)
+{
+	int loX = 0, loY = 0, hiX = 0, hiY = 0;
+	bool hasBounds = false;
+	if (const AIWorld *ai = logic.aiWorld())
+	{
+		if (const PathfindTerrain *pt = ai->pathfinder().terrainView())
+		{
+			float fLoX = 0.0f, fLoY = 0.0f, fHiX = 0.0f, fHiY = 0.0f;
+			pt->getMaximumPathfindExtent(fLoX, fLoY, fHiX, fHiY);
+			const int pad = std::max(32, radius + 16);
+			loX = SimMath::truncToInt32(fLoX) + pad;
+			loY = SimMath::truncToInt32(fLoY) + pad;
+			hiX = SimMath::truncToInt32(fHiX) - pad;
+			hiY = SimMath::truncToInt32(fHiY) - pad;
+			hasBounds = (hiX > loX && hiY > loY);
+		}
+	}
+	auto clampPt = [&](int &px, int &py) {
+		if (hasBounds)
+		{
+			px = std::clamp(px, loX, hiX);
+			py = std::clamp(py, loY, hiY);
+		}
+	};
+	int cx = x, cy = y;
+	clampPt(cx, cy);
+	AIActuator::Result r = act.castSpell(slot, AIActuator::Target::at((float)cx, (float)cy, 0.0f));
+	if (r == AIActuator::Result::Sent || !tryOffsets)
+	{
+		return r;
+	}
+	static constexpr std::array<std::pair<int, int>, 16> kOffsets = {
+		{ { 140, 0 }, { -140, 0 }, { 0, 140 }, { 0, -140 }, { 240, 0 }, { -240, 0 }, { 0, 240 }, { 0, -240 },
+		  { 200, 200 }, { -200, 200 }, { 200, -200 }, { -200, -200 }, { 340, 0 }, { -340, 0 }, { 0, 340 }, { 0, -340 } }
+	};
+	for (const auto &[ox, oy] : kOffsets)
+	{
+		int tx = x + ox, ty = y + oy;
+		clampPt(tx, ty);
+		r = act.castSpell(slot, AIActuator::Target::at((float)tx, (float)ty, 0.0f));
+		if (r == AIActuator::Result::Sent)
+		{
+			return r;
+		}
+	}
+	return r;
 }
 } // namespace
 
@@ -55,14 +160,22 @@ AISpellbook::AISpellbook(const GameLogic &logic, const Player &self, const AIPla
 	for (const AIActuator::Spell &spell : act.spells())
 	{
 		Power p{ spell, -1 };
-		for (const ThingTemplate::Nugget &n : book->getTemplate()->getFinalOverride()->behaviorModules().nuggets())
+		if (book && book->getTemplate())
 		{
-			const auto *ai = dynamic_cast<const AISpecialPowerUpdateModuleData *>(n.data.get());
-			p.type = ai && ai->m_commandButtonName == spell.button->m_name ? ai->m_specialPowerAIType : p.type;
+			for (const ThingTemplate::Nugget &n : book->getTemplate()->getFinalOverride()->behaviorModules().nuggets())
+			{
+				const auto *ai = dynamic_cast<const AISpecialPowerUpdateModuleData *>(n.data.get());
+				p.type = ai && ai->m_commandButtonName == spell.button->m_name ? ai->m_specialPowerAIType : p.type;
+			}
 		}
 		m_powers.push_back(p);
 	}
 	m_sciences = act.sciences();
+	int ownedCount = 0;
+	for (const AIActuator::Science &s : m_sciences)
+	{
+		if (s.owned) ++ownedCount;
+	}
 	for (const AIActuator::Science &s : m_sciences)
 	{
 		int type = -1;
@@ -71,7 +184,15 @@ AISpellbook::AISpellbook(const GameLogic &logic, const Player &self, const AIPla
 			const std::vector<ScienceType> &needed = p.spell.power->getRequiredSciences();
 			type = std::find(needed.begin(), needed.end(), s.science) != needed.end() ? p.type : type;
 		}
-		m_worth.push_back(worthOf(type));
+		int w = worthOf(type);
+		// Buy our best opening Tier-1 (5 PP) combat buff / heal FIRST (when ownedCount == 0),
+		// then climb cleanly up the spellbook tree to game-ending Tier-3 (15 PP) and Tier-4 (25 PP) superweapons!
+		if (ownedCount >= 1)
+		{
+			if (s.cost >= 20) w = (int)((long long)w * 1750 / 1000);
+			else if (s.cost >= 15) w = (int)((long long)w * 1350 / 1000);
+		}
+		m_worth.push_back(w);
 	}
 }
 
@@ -95,9 +216,11 @@ int AISpellbook::worthOf(int type) const
 	case AISP_SPELLBOOK_ALWAYS_FIRE:
 		return m_plan.spellSky;
 	case AISP_SPELLBOOK_BUFFTERRAIN:
+	case AISP_SPELLBOOK_ENSHROUDINGMIST:
 		return m_plan.spellGround;
 	case AISP_SPELLBOOK_BUFFECONOMYBUILDING:
 	case AISP_SPELLBOOK_TREE_KILLER:
+	case AISP_SPELLBOOK_CAPTURE_CREEP:
 		return m_plan.spellEconomy;
 	case AISP_SPELLBOOK_DEBUFFECONOMYBUILDING:
 	case AISP_SPELLBOOK_DEBUFFPRODUCTIONBUILDING:
@@ -197,7 +320,7 @@ int AISpellbook::nextToBuy() const
 	return next >= 0 && m_sciences[(size_t)next].available ? m_sciences[(size_t)next].slot : -1;
 }
 
-std::vector<std::string> AISpellbook::think(const AICatalog &catalog, const AIHoldings &have)
+std::vector<std::string> AISpellbook::think(const AICatalog &catalog, const AIHoldings &have, const AIKnowledge *known, const AIStrategist::SpellTargets *targets)
 {
 	std::vector<std::string> did;
 	if (!TheScienceStore)
@@ -209,48 +332,343 @@ std::vector<std::string> AISpellbook::think(const AICatalog &catalog, const AIHo
 		const auto s = std::find_if(m_sciences.begin(), m_sciences.end(), [&](const AIActuator::Science &x) { return x.slot == slot; });
 		did.push_back("science " + TheScienceStore->getInternalNameForScience(s->science) + " at " + std::to_string(s->cost) + ": " + AIActuator::name(m_act.buyScience(slot)));
 	}
-	for (const Power &p : m_powers)
+
+	// Precompute strictly fog-fair battlefield spots once for all ready spells
+	std::vector<Spot> visibleEnemyUnits;
+	std::vector<Spot> enemyStructures;
+	std::vector<Spot> enemyWalls;
+	std::vector<Spot> enemyEcoBuildings;
+	std::vector<Spot> enemyProdBuildings;
+	std::vector<Spot> creepLairs;
+	if (known)
 	{
-		if (!p.spell.ready || !p.spell.needsPlace)
+		const Economy &eco = m_logic.economy();
+		for (const auto &[id, r] : known->records())
 		{
-			continue;
-		}
-		std::vector<Spot> spots;
-		long long enough = 0;
-		if (p.type == AISP_SPELLBOOK_BUFFECONOMYBUILDING)
-		{
-			enough = 3;
-			for (const AIHoldings::Building &b : have.buildings)
+			if (!r.tmpl) continue;
+			const int rx = SimMath::truncToInt32(r.position.x);
+			const int ry = SimMath::truncToInt32(r.position.y);
+			if ((r.kind == AIKnowledge::Kind::Unit || r.kind == AIKnowledge::Kind::Hero) && r.state == AIKnowledge::State::Visible && isPlayableFoe(m_logic, m_self, r.owner))
 			{
-				if (b.finished && catalog.items()[(size_t)b.item].claimRadius > 0.0f && !catalog.items()[(size_t)b.item].income.empty())
+				if (!eco.templateKindOf(*r.tmpl, "HORDE_MEMBER") && !eco.templateKindOf(*r.tmpl, "UNATTACKABLE"))
 				{
-					spots.push_back(Spot{ *b.obj->getPosition(), 1 });
+					visibleEnemyUnits.push_back(Spot{ rx, ry, std::max(100LL, r.milliValue / 1000) });
 				}
 			}
-			enough = std::min<long long>(enough, std::max<long long>(1, (long long)spots.size()));
-		}
-		else if (p.type == AISP_SPELLBOOK_HEAL)
-		{
-			enough = m_plan.healWorth;
-			for (const AIHoldings::Unit &u : have.units)
+			else if (r.kind == AIKnowledge::Kind::Structure)
 			{
-				const ArmyValue::Strength s = ArmyValue::strengthOf(*u.obj);
-				spots.push_back(Spot{ *u.obj->getPosition(), (long long)catalog.items()[(size_t)u.item].cost * (s.living * 1000 - s.healthPermille) / std::max(1, s.full * 1000) });
+				if (isPlayableFoe(m_logic, m_self, r.owner))
+				{
+					if (eco.templateKindOf(*r.tmpl, "EXPANSION_PAD") || eco.templateKindOf(*r.tmpl, "BASE_FOUNDATION") || eco.templateKindOf(*r.tmpl, "UNATTACKABLE")) continue;
+					const long long cost = std::max(100LL, (long long)BuildAssistant::buildCost(*r.tmpl));
+					const bool wall = eco.templateKindOf(*r.tmpl, "WALL_GATE") || eco.templateKindOf(*r.tmpl, "BLOCKING_GATE")
+						|| eco.templateKindOf(*r.tmpl, "WALL_SEGMENT") || eco.templateKindOf(*r.tmpl, "DEFENSIVE_WALL");
+					if (wall)
+					{
+						enemyWalls.push_back(Spot{ rx, ry, cost + 600 });
+					}
+					else if (!eco.templateKindOf(*r.tmpl, "IGNORE_FOR_VICTORY"))
+					{
+						enemyStructures.push_back(Spot{ rx, ry, cost });
+						if (hasIncomeModule(*r.tmpl)) enemyEcoBuildings.push_back(Spot{ rx, ry, cost });
+						if (isFactoryTemplate(*r.tmpl)) enemyProdBuildings.push_back(Spot{ rx, ry, cost });
+					}
+				}
+				else if (isCreepFoe(m_logic, m_self, r.owner))
+				{
+					creepLairs.push_back(Spot{ rx, ry, 1000 });
+				}
 			}
 		}
-		else if (p.type == AISP_SPELLBOOK_REBUILD)
+	}
+
+	// Own engaged combat units (within 650 units of a Visible playable enemy!) for battle buffs & terrain buffs
+	std::vector<Spot> engagedOwnUnits;
+	long long totalOwnEngaged = 0;
+	long long totalOwnArmy = 0;
+	for (const AIHoldings::Unit &u : have.units)
+	{
+		if (!u.obj || !u.obj->getPosition()) continue;
+		const long long val = std::max(0LL, ArmyValue::milliValue(*u.obj) / 1000);
+		totalOwnArmy += val;
+		const int ux = SimMath::truncToInt32(u.obj->getPosition()->x);
+		const int uy = SimMath::truncToInt32(u.obj->getPosition()->y);
+		bool nearEnemy = false;
+		for (const Spot &e : visibleEnemyUnits)
 		{
-			enough = m_plan.healWorth;
+			if (AICombatModel::dist2d(ux, uy, e.x, e.y) <= 650)
+			{
+				nearEnemy = true;
+				break;
+			}
+		}
+		if (nearEnemy && val > 0)
+		{
+			engagedOwnUnits.push_back(Spot{ ux, uy, val });
+			totalOwnEngaged += val;
+		}
+	}
+
+	for (const Power &p : m_powers)
+	{
+		if (!p.spell.ready || !p.spell.power) continue;
+		const int radius = std::max(120, SimMath::truncToInt32(p.spell.power->getRadiusCursorRadius()));
+
+		// Global / targetless spells (e.g. Darkness, Freezing Rain, Cloud Break, Call the Horde when targetless)
+		if (!p.spell.needsPlace)
+		{
+			const bool bigFight = totalOwnEngaged >= 600 || (targets && targets->pushing && totalOwnArmy >= 1400);
+			if (p.type == AISP_SPELLBOOK_ALWAYS_FIRE || p.type == AISP_SPELLBOOK_CALLTHEHORDE || p.type == -1)
+			{
+				if (bigFight || (p.type == AISP_SPELLBOOK_CALLTHEHORDE && totalOwnArmy >= 400))
+				{
+					did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(m_act.castSpell(p.spell.slot, AIActuator::Target::none())));
+				}
+			}
+			continue;
+		}
+
+		// Place-targeted spells
+		if (p.type == AISP_SPELLBOOK_BUFFECONOMYBUILDING)
+		{
+			std::vector<Spot> spots;
 			for (const AIHoldings::Building &b : have.buildings)
 			{
-				const ArmyValue::Strength s = ArmyValue::strengthOf(*b.obj);
-				spots.push_back(Spot{ *b.obj->getPosition(), b.finished ? (long long)catalog.items()[(size_t)b.item].cost * (1000 - s.permille()) / 1000 : 0 });
+				if (b.finished && SimMath::truncToInt32(catalog.items()[(size_t)b.item].claimRadius) > 0 && !catalog.items()[(size_t)b.item].income.empty() && b.obj->getPosition())
+				{
+					spots.push_back(Spot{ SimMath::truncToInt32(b.obj->getPosition()->x), SimMath::truncToInt32(b.obj->getPosition()->y), 1 });
+				}
 			}
+			// Farms must be placed >= claimRadius (250-300) apart, so even 1-2 farms in cursor radius is worth casting DwarvenRiches / Industry immediately!
+			const Spot at = bestSpotInt(spots, radius);
+			if (at.worth >= 1)
+			{
+				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, at.x, at.y, radius, true)));
+			}
+			continue;
 		}
-		const Spot at = bestSpot(spots, p.spell.power->getRadiusCursorRadius());
-		if (at.worth > 0 && at.worth >= enough)
+		if (p.type == AISP_SPELLBOOK_HEAL)
 		{
-			did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(m_act.castSpell(p.spell.slot, AIActuator::Target::at(at.place.x, at.place.y, 0.0f))));
+			std::vector<Spot> spots;
+			for (const AIHoldings::Unit &u : have.units)
+			{
+				if (!u.obj || !u.obj->getPosition()) continue;
+				const ArmyValue::Strength s = ArmyValue::strengthOf(*u.obj);
+				// SpellBookHeal heals BOTH missing HP and fallen horde members!
+				const long long dmg = (long long)catalog.items()[(size_t)u.item].cost * std::max(0, s.full * 1000 - s.healthPermille) / std::max(1, s.full * 1000);
+				if (dmg > 0) spots.push_back(Spot{ SimMath::truncToInt32(u.obj->getPosition()->x), SimMath::truncToInt32(u.obj->getPosition()->y), dmg });
+			}
+			const Spot at = bestSpotInt(spots, std::max(180, radius));
+			const int minHeal = !engagedOwnUnits.empty() ? std::min(m_plan.healWorth, 260) : m_plan.healWorth;
+			if (at.worth >= minHeal)
+			{
+				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, at.x, at.y, radius, false)));
+			}
+			continue;
+		}
+		if (p.type == AISP_SPELLBOOK_REBUILD)
+		{
+			std::vector<Spot> spots;
+			for (const AIHoldings::Building &b : have.buildings)
+			{
+				if (!b.finished || !b.obj || !b.obj->getPosition()) continue;
+				const ArmyValue::Strength s = ArmyValue::strengthOf(*b.obj);
+				const long long dmg = (long long)catalog.items()[(size_t)b.item].cost * (1000 - s.permille()) / 1000;
+				if (dmg > 0) spots.push_back(Spot{ SimMath::truncToInt32(b.obj->getPosition()->x), SimMath::truncToInt32(b.obj->getPosition()->y), dmg });
+			}
+			const Spot at = bestSpotInt(spots, radius);
+			if (at.worth >= m_plan.healWorth)
+			{
+				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, at.x, at.y, radius, false)));
+			}
+			continue;
+		}
+		if (p.type == AISP_SPELLBOOK_ASSIST_BATTLE_BUFF || p.type == AISP_SPELLBOOK_BUFFTERRAIN || p.type == AISP_SPELLBOOK_ENSHROUDINGMIST)
+		{
+			const Spot at = bestSpotInt(engagedOwnUnits, std::max(180, radius));
+			const long long minVal = m_logic.getFrame() < 1800 ? 300 : 450;
+			if (at.worth >= minVal)
+			{
+				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, at.x, at.y, radius, true)));
+			}
+			continue;
+		}
+		if (p.type == AISP_SPELLBOOK_ASSIST_BATTLE_DEBUFF)
+		{
+			const Spot at = bestSpotInt(visibleEnemyUnits, radius);
+			if (at.worth >= 550)
+			{
+				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, at.x, at.y, radius, false)));
+			}
+			continue;
+		}
+		if (p.type == AISP_SPELLBOOK_ARMY_BREAKER)
+		{
+			bool isTier4 = false;
+			for (ScienceType req : p.spell.power->getRequiredSciences())
+			{
+				for (const AIActuator::Science &sc : m_sciences)
+				{
+					if (sc.science == req && sc.cost >= 20) { isTier4 = true; break; }
+				}
+			}
+			// Summons & heavy strikes: cast onto visible enemy army clusters or directly onto enemy Fortress/base!
+			// Never waste a 25-PP Tier-4 superweapon on a 700g probe when we can drop it on the enemy Fortress or main army!
+			const Spot armyAt = bestSpotInt(visibleEnemyUnits, std::max(220, radius));
+			const long long minArmy = isTier4 ? 1500 : 700;
+			if (isTier4 && !enemyStructures.empty())
+			{
+				const Spot baseAt = bestSpotInt(enemyStructures, std::max(260, radius));
+				if (baseAt.worth >= 2500 && armyAt.worth < 2200)
+				{
+					AIActuator::Result r = castAtOrNear(m_logic, m_act, p.spell.slot, baseAt.x, baseAt.y, radius, true);
+					if (r == AIActuator::Result::Sent)
+					{
+						did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(r));
+						continue;
+					}
+				}
+			}
+			if (armyAt.worth >= minArmy)
+			{
+				AIActuator::Result r = castAtOrNear(m_logic, m_act, p.spell.slot, armyAt.x, armyAt.y, radius, true);
+				if (r != AIActuator::Result::Sent && !engagedOwnUnits.empty())
+				{
+					const Spot ownAt = bestSpotInt(engagedOwnUnits, std::max(220, radius));
+					r = castAtOrNear(m_logic, m_act, p.spell.slot, ownAt.x, ownAt.y, radius, true);
+				}
+				if (r != AIActuator::Result::Sent && targets && targets->hasRally)
+				{
+					r = castAtOrNear(m_logic, m_act, p.spell.slot, targets->rallyX, targets->rallyY, radius, true);
+				}
+				if (r == AIActuator::Result::Sent) did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(r));
+			}
+			else if (!enemyStructures.empty() && (isTier4 || (targets && targets->pushing)))
+			{
+				const Spot baseAt = bestSpotInt(enemyStructures, std::max(250, radius));
+				if (baseAt.worth >= 1500)
+				{
+					AIActuator::Result r = castAtOrNear(m_logic, m_act, p.spell.slot, baseAt.x, baseAt.y, radius, true);
+					if (r != AIActuator::Result::Sent && targets && targets->hasRally)
+					{
+						r = castAtOrNear(m_logic, m_act, p.spell.slot, targets->rallyX, targets->rallyY, radius, true);
+					}
+					if (r == AIActuator::Result::Sent) did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(r));
+				}
+			}
+			continue;
+		}
+		if (p.type == AISP_SPELLBOOK_STRUCTURE_BREAKER || p.type == AISP_SPELLBOOK_STRUCTURE_BREAKER_PREF_WALLS || p.type == AISP_SPELLBOOK_STRUCTURE_BASEKILL)
+		{
+			std::vector<Spot> pool = enemyStructures;
+			if (p.type == AISP_SPELLBOOK_STRUCTURE_BREAKER_PREF_WALLS)
+			{
+				pool.insert(pool.end(), enemyWalls.begin(), enemyWalls.end());
+			}
+			const Spot at = bestSpotInt(pool, std::max(240, radius));
+			if (at.worth >= 1000)
+			{
+				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, at.x, at.y, radius, true)));
+			}
+			else if (!visibleEnemyUnits.empty())
+			{
+				// Never sit on a ready 15-25 PP superweapon (Sunflare/Earthquake/Avalanche/Barrage) while a huge enemy army kills our base!
+				const Spot armyAt = bestSpotInt(visibleEnemyUnits, std::max(240, radius));
+				if (armyAt.worth >= 1500)
+				{
+					did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, armyAt.x, armyAt.y, radius, true)));
+				}
+			}
+			continue;
+		}
+		if (p.type == AISP_SPELLBOOK_DEBUFFECONOMYBUILDING)
+		{
+			const Spot at = bestSpotInt(!enemyEcoBuildings.empty() ? enemyEcoBuildings : enemyStructures, radius);
+			if (at.worth >= 300 && AIFair::isCellClear(m_logic, m_self, (float)at.x, (float)at.y))
+			{
+				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, at.x, at.y, radius, true)));
+			}
+			continue;
+		}
+		if (p.type == AISP_SPELLBOOK_DEBUFFPRODUCTIONBUILDING)
+		{
+			const Spot at = bestSpotInt(!enemyProdBuildings.empty() ? enemyProdBuildings : enemyStructures, radius);
+			if (at.worth >= 300 && AIFair::isCellClear(m_logic, m_self, (float)at.x, (float)at.y))
+			{
+				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, at.x, at.y, radius, true)));
+			}
+			continue;
+		}
+		if (p.type == AISP_SPELLBOOK_SHROUD_REVEAL)
+		{
+			if (targets && targets->hasScoutSpot)
+			{
+				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, targets->scoutX, targets->scoutY, radius, false)));
+			}
+			continue;
+		}
+		if (p.type == AISP_SPELLBOOK_CAPTURE_CREEP)
+		{
+			if (!creepLairs.empty())
+			{
+				const int hx = have.hasHome ? SimMath::truncToInt32(have.home.x) : 0;
+				const int hy = have.hasHome ? SimMath::truncToInt32(have.home.y) : 0;
+				std::vector<Spot> sorted = creepLairs;
+				std::sort(sorted.begin(), sorted.end(), [&](const Spot &a, const Spot &b) {
+					return AICombatModel::dist2d(hx, hy, a.x, a.y) < AICombatModel::dist2d(hx, hy, b.x, b.y);
+				});
+				for (const Spot &cl : sorted)
+				{
+					const AIActuator::Result r = castAtOrNear(m_logic, m_act, p.spell.slot, cl.x, cl.y, radius, true);
+					if (r == AIActuator::Result::Sent)
+					{
+						did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(r));
+						break;
+					}
+				}
+			}
+			continue;
+		}
+		if (p.type == AISP_SPELLBOOK_TREE_KILLER)
+		{
+			// Devastation: hit enemy economy if seen, else near own home/outer base to harvest trees for cash
+			if (!enemyEcoBuildings.empty())
+			{
+				const Spot at = bestSpotInt(enemyEcoBuildings, radius);
+				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, at.x, at.y, radius, true)));
+			}
+			else if (have.hasHome)
+			{
+				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, SimMath::truncToInt32(have.home.x), SimMath::truncToInt32(have.home.y), radius, true)));
+			}
+			continue;
+		}
+		if (p.type == AISP_SPELLBOOK_ALWAYS_FIRE)
+		{
+			if (totalOwnEngaged >= 600 || (targets && targets->pushing && totalOwnArmy >= 1400))
+			{
+				const int tx = !engagedOwnUnits.empty() ? engagedOwnUnits.front().x : (targets && targets->hasEnemyBase ? targets->enemyBaseX : SimMath::truncToInt32(have.home.x));
+				const int ty = !engagedOwnUnits.empty() ? engagedOwnUnits.front().y : (targets && targets->hasEnemyBase ? targets->enemyBaseY : SimMath::truncToInt32(have.home.y));
+				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, tx, ty, radius, false)));
+			}
+			continue;
+		}
+		if (p.type == AISP_SPELLBOOK_CITADEL || p.type == AISP_SPELLBOOK_CALLTHEHORDE)
+		{
+			if (targets && targets->hasRally && totalOwnArmy >= 600)
+			{
+				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, targets->rallyX, targets->rallyY, radius, true)));
+			}
+			continue;
+		}
+		// Unclassified mod spell with place target: cast on engaged battle cluster if available
+		if (p.type == -1 && !visibleEnemyUnits.empty())
+		{
+			const Spot at = bestSpotInt(visibleEnemyUnits, radius);
+			if (at.worth >= 800)
+			{
+				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, at.x, at.y, radius, true)));
+			}
 		}
 	}
 	return did;

@@ -18,6 +18,7 @@
 #include "GameLogic/Module/TerrainResourceBehavior.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectFilterMatch.h"
+#include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/SkirmishAI/AIActuator.h"
 #include "GameLogic/SkirmishAI/AIBuildSites.h"
@@ -33,16 +34,24 @@
 namespace
 {
 constexpr int kEvery = 5;             // frames between two looks at the books: one second
+constexpr std::uint32_t kFirstLook = 2;
 constexpr int kMinute = 300;          // frames
 constexpr int kPurchasesPerLook = 6;
 constexpr std::uint32_t kStillThere = 1500;  // frames an enemy who left sight is taken to be where he was
-constexpr std::uint32_t kSiteShunned = 1500; // frames nobody builds where a building did not come to stand
+constexpr std::uint32_t kSiteShunned = 450;  // frames nobody builds where a building did not come to stand (90 s)
+constexpr int kLate = 150;            // frames a worker may lose on the way to a site
 constexpr int kWalk = 10;             // world units a worker walks in a frame, roughly: only the order of the sites depends on it
 constexpr size_t kSitesTried = 200;
 constexpr std::uint32_t kSearchHolds = 25; // frames until a place is looked for again
 constexpr int kFirstMinutes = 3;      // in which a new production building has to be worth its price
+constexpr int kFarmPays = 2800;       // frames in which a rich farm far away is compared with a poor one nearby
+constexpr int kCommonGround = 900;    // per mille of a farm's ground that is free, before a place was looked for
+constexpr int kFarmsAhead = 8;        // that AIBuildOrder may think of
+constexpr int kOnTheWay = 6;          // seconds until a worker is where he builds
+constexpr int kUsualFarms = 4;        // everybody has so many after two minutes
+constexpr unsigned kManyLines = 1500; // resources at hand for which one more production building may be under construction at a time
+constexpr int kSpare = 500;           // resources beyond a minute's need
 constexpr int kFewPoints = 50;        // command points: with fewer free ones they do not become dearer still
-constexpr int kSoon = 20;             // seconds: what a purse is expected to have by then is as good as there
 
 int distance(const Coord3D &a, const Coord3D &b)
 {
@@ -90,6 +99,11 @@ int groundRadius(const Object &obj)
 	return most;
 }
 
+bool isFarm(const AICatalog::Item &item)
+{
+	return item.structure && item.claimRadius > 0.0f && !item.income.empty();
+}
+
 const TerrainResourceBehavior *farmOf(const Object &obj)
 {
 	return dynamic_cast<const TerrainResourceBehavior *>(obj.findModule("TerrainResourceBehavior"));
@@ -99,23 +113,22 @@ const TerrainResourceBehavior *farmOf(const Object &obj)
 const std::vector<AIPlan::Field> &AIPlan::fields()
 {
 	static const std::vector<Field> all = {
-		{ "openingFarms", &AIPlan::openingFarms },
-		{ "guardShare", &AIPlan::guardShare },
+		{ "firstFarms", &AIPlan::firstFarms },
+		{ "buildAhead", &AIPlan::buildAhead },
+		{ "buildFuture", &AIPlan::buildFuture },
+		{ "buildRisk", &AIPlan::buildRisk },
+		{ "buildFight", &AIPlan::buildFight },
 		{ "guardFrom", &AIPlan::guardFrom },
-		{ "guardHaste", &AIPlan::guardHaste },
 		{ "armyShare", &AIPlan::armyShare },
 		{ "laterShare", &AIPlan::laterShare },
-		{ "farmHorizon", &AIPlan::farmHorizon },
-		{ "farmGain", &AIPlan::farmGain },
 		{ "pointHorizon", &AIPlan::pointHorizon },
 		{ "commandPointWorth", &AIPlan::commandPointWorth },
 		{ "workers", &AIPlan::workers },
-		{ "patience", &AIPlan::patience },
 		{ "caution", &AIPlan::caution },
 		{ "reach", &AIPlan::reach },
 		{ "danger", &AIPlan::danger },
 		{ "gap", &AIPlan::gap },
-		{ "factoryLoad", &AIPlan::factoryLoad },
+		{ "variety", &AIPlan::variety },
 		{ "armyHorizon", &AIPlan::armyHorizon },
 		{ "heroReserve", &AIPlan::heroReserve },
 		{ "heroWorth", &AIPlan::heroWorth },
@@ -134,17 +147,42 @@ const std::vector<AIPlan::Field> &AIPlan::fields()
 		{ "spellSight", &AIPlan::spellSight },
 		{ "spellOther", &AIPlan::spellOther },
 		{ "healWorth", &AIPlan::healWorth },
+		{ "foeMemory", &AIPlan::foeMemory },
+		{ "foeFade", &AIPlan::foeFade },
+		{ "foeFar", &AIPlan::foeFar },
+		{ "foeShare", &AIPlan::foeShare },
+		{ "foeMost", &AIPlan::foeMost },
+		{ "attackLeft", &AIPlan::attackLeft },
+		{ "fullEase", &AIPlan::fullEase },
+		{ "retireLeft", &AIPlan::retireLeft },
+		{ "lossWorth", &AIPlan::lossWorth },
+		{ "killWorth", &AIPlan::killWorth },
+		{ "parity", &AIPlan::parity },
+		{ "raidShare", &AIPlan::raidShare },
+		{ "raidDares", &AIPlan::raidDares },
+		{ "guardReach", &AIPlan::guardReach },
+		{ "guardLeft", &AIPlan::guardLeft },
+		{ "guardMost", &AIPlan::guardMost },
+		{ "countWorth", &AIPlan::countWorth },
+		{ "farmWorth", &AIPlan::farmWorth },
+		{ "unknownWorth", &AIPlan::unknownWorth },
+		{ "flagFuture", &AIPlan::flagFuture },
+		{ "lairWorth", &AIPlan::lairWorth },
+		{ "lairGuards", &AIPlan::lairGuards },
+		{ "columnWorth", &AIPlan::columnWorth },
 	};
 	return all;
 }
 
 // ---- the turn --------------------------------------------------------------------------------------------------------------------------------
 
-void AIQuartermaster::think(const GameLogic &logic, const Player &self, const AIKnowledge &known, AIActuator &act)
+void AIQuartermaster::think(const GameLogic &logic, const Player &self, const AIKnowledge &known, AIActuator &act,
+	const AIStrategist::EconomyDirective *directive, const AIStrategist::SpellTargets *spellTargets)
 {
-	Scene s{ logic, self, known, act };
+	Scene s{ logic, self, known, act, directive };
 	s.now = logic.getFrame();
-	if ((s.now + (std::uint32_t)self.getPlayerIndex()) % kEvery != 0)
+	// in the first frame nothing has lifted the fog yet: every place looks free, and the worker who finds a rock there gives the building up
+	if (s.now < kFirstLook || (s.now + (std::uint32_t)self.getPlayerIndex()) % kEvery != 0)
 	{
 		return;
 	}
@@ -160,7 +198,7 @@ void AIQuartermaster::think(const GameLogic &logic, const Player &self, const AI
 	{
 		m_have.scan(logic, self, m_catalog);
 	}
-	for (const std::string &deed : AISpellbook(logic, self, plan, act).think(m_catalog, m_have))
+	for (const std::string &deed : AISpellbook(logic, self, plan, act).think(m_catalog, m_have, &known, spellTargets))
 	{
 		note(s, deed);
 	}
@@ -192,7 +230,10 @@ void AIQuartermaster::lookAround(Scene &s, const AIKnowledge &known)
 	for (const auto &[id, r] : known.records())
 	{
 		const Player *owner = s.logic.players().getNthPlayer(r.owner);
-		const bool there = r.state != AIKnowledge::State::Lost || (!r.placeEmpty && s.now - r.lastSeen < kStillThere);
+		// Moving units leave quickly: only shun a Lost unit's last spot for 30 s (150 frames), not 5 minutes (1500 frames),
+		// so a passing scout never marks 4,000+ farm sites "dangerous"! Keep full memory for static structures.
+		const std::uint32_t expiry = r.kind == AIKnowledge::Kind::Structure ? kStillThere : 150u;
+		const bool there = r.state != AIKnowledge::State::Lost || (!r.placeEmpty && s.now - r.lastSeen < expiry);
 		if (there && r.kind != AIKnowledge::Kind::Pickup && owner && s.self.getRelationship(owner) == ENEMIES)
 		{
 			s.dangers.push_back(Disc{ r.position, plan.danger });
@@ -202,7 +243,7 @@ void AIQuartermaster::lookAround(Scene &s, const AIKnowledge &known)
 	{
 		if (site.what.empty())
 		{
-			s.dangers.push_back(Disc{ site.place, site.shunned });
+			s.shunned.push_back(Disc{ site.place, site.shunned });
 		}
 	}
 	for (const AIHoldings::Building &b : m_have.buildings)
@@ -228,7 +269,7 @@ void AIQuartermaster::refreshCatalog(const GameLogic &logic, const Player &self)
 	}
 }
 
-// an order to build is only an order: the worker may die on the way, or find the place taken
+// an order to build is only an order: the worker may die on the way, find the place taken, or get stuck behind cliffs/walls
 void AIQuartermaster::checkSites(const Scene &s)
 {
 	for (Site &site : m_sites)
@@ -237,14 +278,25 @@ void AIQuartermaster::checkSites(const Scene &s)
 		{
 			continue;
 		}
-		const bool stands = std::any_of(m_have.buildings.begin(), m_have.buildings.end(), [&](const AIHoldings::Building &b) { return nameOf(b.item) == site.what && distance(*b.obj->getPosition(), site.place) < 60; });
-		if (!stands)
+		const auto it = std::find_if(m_have.buildings.begin(), m_have.buildings.end(), [&](const AIHoldings::Building &b) { return nameOf(b.item) == site.what && distance(*b.obj->getPosition(), site.place) < 60; });
+		if (it == m_have.buildings.end())
 		{
 			const bool died = !std::any_of(m_have.workers.begin(), m_have.workers.end(), [&](const AIHoldings::Worker &w) { return w.obj->getID() == site.worker; });
 			site.what.clear();
 			site.frame = s.now;
 			site.shunned = died ? plan.danger : 100;
 			note(s, "nothing came to stand at " + at(site.place) + (died ? ", the worker died" : ""));
+		}
+		else if (it->planned && (int)(s.now - site.frame) >= kLate + distance(site.place, m_have.home) * 3 / (2 * kWalk))
+		{
+			// the worker should have been there long ago: he is stuck behind a cliff or a wall. The price comes back, he is free again, and nobody goes there for a while
+			s.act.cancelConstruction(it->obj->getID());
+			if (site.worker != INVALID_ID) s.act.stop({ site.worker });
+			site.what.clear();
+			site.frame = s.now;
+			site.shunned = 180;
+			m_farmSearch = m_factorySearch = Search();
+			note(s, "cancelled unreachable site at " + at(site.place));
 		}
 	}
 	auto done = [&](const Site &site) {
@@ -257,12 +309,23 @@ void AIQuartermaster::checkSites(const Scene &s)
 	m_sites.erase(std::remove_if(m_sites.begin(), m_sites.end(), done), m_sites.end());
 }
 
-// a rising building whose worker is gone
+// a rising building whose worker is gone, or a damaged core/production building when extra workers are free and safe
 void AIQuartermaster::finishRising(const Scene &s)
 {
+	const Economy &eco = s.logic.economy();
+	auto isWallScenery = [&](const AICatalog::Item &item) {
+		return item.wall || eco.templateKindOf(*item.tmpl, "DEFENSIVE_WALL") || eco.templateKindOf(*item.tmpl, "WALL_SEGMENT")
+			|| eco.templateKindOf(*item.tmpl, "WALL_HUB") || eco.templateKindOf(*item.tmpl, "WALL_GATE") || eco.templateKindOf(*item.tmpl, "WALL_UPGRADE");
+	};
 	for (const AIHoldings::Building &b : m_have.buildings)
 	{
 		if (b.finished || b.planned || std::any_of(m_have.workers.begin(), m_have.workers.end(), [&](const AIHoldings::Worker &w) { return w.builds == b.obj->getID(); }))
+		{
+			continue;
+		}
+		const AICatalog::Item &item = m_catalog.items()[(size_t)b.item];
+		// Never trap Porters on pre-placed/unreachable castle walls (e.g. Carn Dum / WoR fortresses)!
+		if (isWallScenery(item))
 		{
 			continue;
 		}
@@ -278,6 +341,35 @@ void AIQuartermaster::finishRising(const Scene &s)
 		{
 			nearest->free = false;
 			nearest->builds = b.obj->getID();
+		}
+	}
+	// Repair damaged Fortress or production buildings only when at least 2 workers are free (never blocking new construction!)
+	int freeWorkers = 0;
+	for (const AIHoldings::Worker &w : m_have.workers) freeWorkers += w.free ? 1 : 0;
+	for (const AIHoldings::Building &b : m_have.buildings)
+	{
+		if (freeWorkers < 2) break;
+		if (!b.finished || b.planned || !b.obj || !b.obj->getPosition()) continue;
+		const AICatalog::Item &item = m_catalog.items()[(size_t)b.item];
+		if (isWallScenery(item) || (item.cost < 2000 && !makesUnits(b.item))) continue;
+		const ArmyValue::Strength st = ArmyValue::strengthOf(*b.obj);
+		if (st.permille() >= 850) continue;
+		if (std::any_of(m_have.workers.begin(), m_have.workers.end(), [&](const AIHoldings::Worker &w) { return w.builds == b.obj->getID(); })) continue;
+		AIHoldings::Worker *nearest = nullptr;
+		for (AIHoldings::Worker &w : m_have.workers)
+		{
+			if (!w.free || !w.obj || !w.obj->getPosition()) continue;
+			if (!isSafe(s, *w.obj->getPosition(), *b.obj->getPosition())) continue;
+			if (!nearest || distance(*w.obj->getPosition(), *b.obj->getPosition()) < distance(*nearest->obj->getPosition(), *b.obj->getPosition()))
+			{
+				nearest = &w;
+			}
+		}
+		if (nearest && s.act.work({ nearest->obj->getID() }, b.obj->getID()) == AIActuator::Result::Sent)
+		{
+			nearest->free = false;
+			nearest->builds = b.obj->getID();
+			--freeWorkers;
 		}
 	}
 }
@@ -350,21 +442,28 @@ bool AIQuartermaster::makesUnits(int item) const
 	return m_catalog.items()[(size_t)item].factory && m_catalog.items()[(size_t)item].commandPointBonus == 0;
 }
 
-// what the units of a production building cost in a minute of work: its cheapest way to stay busy
-int AIQuartermaster::unitsPerMinuteCost(int factoryItem) const
+// what the units of a production building cost in a minute of work: average of its basic fighting units
+int AIQuartermaster::unitsPerMinuteCost(int factoryItem, int *price) const
 {
-	int most = 0;
+	long long sum = 0, prices = 0;
+	int count = 0;
 	for (const AICatalog::Item &unit : m_catalog.items())
 	{
 		for (const AICatalog::Offer &o : unit.makers)
 		{
 			if (o.at == factoryItem && o.button->m_command == GUI_COMMAND_UNIT_BUILD && o.button->m_neededUpgrade.empty() && !unit.worker && unit.seconds > 0)
 			{
-				most = std::max(most, unit.cost * 60 / unit.seconds);
+				sum += (long long)unit.cost * 60 / unit.seconds;
+				prices += unit.cost;
+				++count;
 			}
 		}
 	}
-	return most;
+	if (price)
+	{
+		*price = count > 0 ? (int)(prices / count) : 0;
+	}
+	return count > 0 ? (int)(sum / count) : 0;
 }
 
 // ---- what to buy -----------------------------------------------------------------------------------------------------------------------------
@@ -387,16 +486,136 @@ int AIQuartermaster::factoryCapacity() const
 	return capacity;
 }
 
+int AIQuartermaster::farmsOwned() const
+{
+	int farms = 0;
+	for (size_t i = 0; i < m_catalog.items().size(); ++i)
+	{
+		farms += isFarm(m_catalog.items()[i]) ? m_have.owned[i] + m_have.coming[i] : 0;
+	}
+	return farms;
+}
+
+// what AIBuildOrder has to know to play the next minutes in its head
+AIBuildOrder::Books AIQuartermaster::books(const Scene &s, const Purchase &farm, const Purchase &factory, const Purchase &worker, const Purchase &unit) const
+{
+	auto secondsOf = [&](const Purchase &p) { return m_catalog.items()[(size_t)p.item].seconds; };
+	auto roomOf = [&](int points) { return (int)std::min((long long)points * m_catalog.pointCost() / 1000, 1000000LL); };
+	AIBuildOrder::Books b;
+	b.money = (int)std::min<long long>(s.self.getMoney()->countMoney(), 1000000);
+	b.soldiers = (int)std::min(s.soldiers, 1000000LL);
+	b.room = roomOf(std::max(0, s.freePoints));
+	if (farm.kind != Purchase::Kind::None)
+	{
+		const int points = m_catalog.items()[(size_t)farm.item].commandPointBonus;
+		b.farm = AIBuildOrder::Building{ farm.cost, secondsOf(farm) + kOnTheWay, roomOf(std::min(points, std::max(0, s.self.commandPoints().getCap() - s.self.commandPointLimit()))) };
+		for (int i = 1, before = s.income; i <= kFarmsAhead; ++i)
+		{
+			const int with = incomeWith(s, farm.ground, i);
+			b.gains.push_back(with - before);
+			before = with;
+		}
+	}
+	if (factory.kind != Purchase::Kind::None)
+	{
+		b.factory = AIBuildOrder::Building{ factory.cost, secondsOf(factory) + kOnTheWay, 0 };
+	}
+	if (worker.kind != Purchase::Kind::None)
+	{
+		b.worker = AIBuildOrder::Building{ worker.cost, secondsOf(worker), 0 };
+	}
+	// a middling squad: of the buildings there are, else of the one that would be built
+	int count = 0, perMinute = 0, cost = 0;
+	auto line = [&](int item) {
+		int price = 0;
+		const int spends = unitsPerMinuteCost(item, &price);
+		count += spends > 0 ? 1 : 0;
+		perMinute += spends;
+		cost += price;
+	};
+	for (const AIHoldings::Building &h : m_have.buildings)
+	{
+		if (makesUnits(h.item))
+		{
+			line(h.item);
+		}
+	}
+	if (count == 0 && factory.kind != Purchase::Kind::None)
+	{
+		line(factory.item);
+	}
+	b.squad = count > 0 ? std::max(1, unit.kind != Purchase::Kind::None ? unit.cost : cost / count) : 0;
+	b.squadSeconds = count > 0 ? std::max(1, b.squad * 60 / std::max(1, perMinute / count)) : 0;
+	b.income = s.income;
+	for (const AIHoldings::Building &h : m_have.buildings)
+	{
+		const AICatalog::Item &item = m_catalog.items()[(size_t)h.item];
+		if (h.finished)
+		{
+			const ProductionUpdateInterface *queue = makesUnits(h.item) ? h.obj->getProductionUpdate() : nullptr;
+			const ProductionEntry *now = queue ? queue->firstProduction() : nullptr;
+			if (queue)
+			{
+				const int left = now ? std::clamp(100 - SimMath::truncToInt32(now->percentComplete), 0, 100) : 0;
+				b.lines.push_back(b.squadSeconds * left / 100);
+			}
+			continue;
+		}
+		if (item.wall)
+		{
+			continue;
+		}
+		const int done = h.planned ? 0 : std::clamp(SimMath::truncToInt32(h.obj->getConstructionPercent()), 0, 100);
+		const int gain = isFarm(item) && !b.gains.empty() ? b.gains.front() : 0; // `income` has it already
+		b.income -= gain;
+		b.rising.push_back(AIBuildOrder::Rising{ item.seconds * (100 - done) / 100 + (h.planned ? kOnTheWay : 0), gain, roomOf(item.commandPointBonus), makesUnits(h.item) });
+	}
+	b.income = std::max(0, b.income);
+	for (const AIHoldings::Worker &w : m_have.workers)
+	{
+		int seconds = w.free ? 0 : kOnTheWay * 2; // what repairs take is not known
+		for (const AIHoldings::Building &h : m_have.buildings)
+		{
+			if (!w.free && !h.finished && w.builds != INVALID_ID && h.obj->getID() == w.builds)
+			{
+				const int done = std::clamp(SimMath::truncToInt32(h.obj->getConstructionPercent()), 0, 100);
+				seconds = std::max(AIBuildOrder::kStep, m_catalog.items()[(size_t)h.item].seconds * (100 - done) / 100 + (h.planned ? kOnTheWay : 0));
+			}
+		}
+		b.hands.push_back(seconds);
+	}
+	int queued = 0;
+	for (size_t i = 0; i < m_catalog.items().size(); ++i)
+	{
+		queued += m_catalog.items()[i].structure || m_catalog.items()[i].worker ? 0 : m_have.coming[i];
+	}
+	for (size_t i = (size_t)queued; s.directive && i < s.directive->prizes.size() && s.directive->prizes[i] > 0; ++i)
+	{
+		b.prizes.push_back(s.directive->prizes[i]);
+	}
+	// what the enemies can have here by then: those that are known or guessed, by their way, and what they will make meanwhile. A squad that is paid stands only later
+	const AIStrategist::EconomyDirective none{}, &war = s.directive ? *s.directive : none;
+	const int usual = b.gains.empty() ? s.income : incomeWith(s, farm.ground, std::max(0, kUsualFarms - farmsOwned())); // an enemy who has just begun will have farms as well
+	const long long gain = (long long)usual * plan.foeShare / 1000 * war.enemies;
+	for (int second = b.squadSeconds; second <= b.squadSeconds + std::min(plan.buildAhead, AIBuildOrder::kMostSteps * AIBuildOrder::kStep); second += AIBuildOrder::kStep)
+	{
+		const int wave = std::min(second / war.kWaveSeconds, war.kWaves - 1);
+		const long long there = war.foes[(size_t)wave] + gain * std::max(0, second - war.foeWay) / 60;
+		b.foes.push_back((int)std::min(std::min<long long>(there, std::max<long long>(war.foes[(size_t)wave], (long long)plan.foeMost * war.enemies)) * plan.parity / 1000, 1000000LL));
+	}
+	return b;
+}
+
 bool AIQuartermaster::spend(Scene &s)
 {
 	s.income = incomeWith(s, 0, 0);
 	s.freePoints = s.self.commandPointLimit() - s.self.commandPoints().getUsage();
 	s.pointsRising = 0;
-	int farms = 0, farmsRising = 0;
-	long long soldiers = 0; // resources
+	s.soldiers = 0;
+	int farmsRising = 0, workers = 0, idle = 0;
 	for (const AIHoldings::Unit &u : m_have.units)
 	{
-		soldiers += ArmyValue::milliValue(*u.obj) / 1000;
+		s.soldiers += ArmyValue::milliValue(*u.obj) / 1000;
 	}
 	for (size_t i = 0; i < m_catalog.items().size(); ++i)
 	{
@@ -404,72 +623,104 @@ bool AIQuartermaster::spend(Scene &s)
 		if (!item.structure)
 		{
 			s.freePoints -= item.commandPoints * m_have.coming[i];
-			soldiers += item.worker ? 0 : (long long)item.cost * m_have.coming[i];
+			s.soldiers += item.worker ? 0 : (long long)item.cost * m_have.coming[i];
+			workers += item.worker ? m_have.owned[i] + m_have.coming[i] : 0;
 		}
-		else if (item.claimRadius > 0.0f && !item.income.empty())
-		{
-			farms += m_have.owned[i] + m_have.coming[i];
-			farmsRising += m_have.coming[i];
-		}
+		farmsRising += isFarm(item) ? m_have.coming[i] : 0;
 		s.pointsRising += item.commandPointBonus * m_have.coming[i];
 	}
-	s.pointsRising = std::min(s.pointsRising, std::max(0, s.self.commandPoints().getCap() - s.self.commandPointLimit()));
-	const int money = (int)s.self.getMoney()->countMoney();
-	constexpr AIPurses::Purse Economy = AIPurses::Economy, Units = AIPurses::Units, Later = AIPurses::Later;
-	std::array<Purchase, AIPurses::COUNT> wants;
-	wants[Economy] = wantForEconomy(s);
-	const bool noFarm = wants[Economy].kind == Purchase::Kind::None, opening = farms < plan.openingFarms && !noFarm;
-	const long long earned = s.self.getScoreKeeper().moneyEarned();
-	const bool exposed = soldiers * 1000 < std::max(0LL, earned - plan.guardFrom) * plan.guardShare;
-	AIPurses::Shares shares{ 1000, 0, 0 };
-	if (!opening || exposed)
+	for (const AIHoldings::Building &b : m_have.buildings)
 	{
-		const int army = noFarm ? 1000 : opening ? plan.guardHaste : plan.armyShare;
-		AIArmyPlanner::Means means;
-		means.income = s.income * army / 1000;
-		means.saving = exposed ? 0 : means.income * plan.laterShare / 1000;
-		means.saved = (int)m_purses.holds(Later);
-		means.minute = means.income - means.saving;
-		means.spare = (int)m_purses.holds(Units);
-		means.freePoints = s.freePoints;
-		means.pointsRising = s.pointsRising;
-		means.pointPrice = pointPrice(s);
-		means.growing = s.self.commandPointLimit() < s.self.commandPoints().getCap() && (!noFarm || farmsRising > 0);
-		m_army.look(m_have.buildings.front().obj->logic(), s.self, s.known, m_catalog, m_have, s.act, plan, means);
-		const bool saves = !exposed && m_army.investment().kind != AIArmyPlanner::Choice::Kind::None && m_army.investment().rate > m_army.unitRate();
-		const int later = !saves ? 0 : m_army.reserves() ? army : army * plan.laterShare / 1000;
-		shares = { noFarm ? 0 : 1000 - army, army - later, later };
-		s.unitIncome = opening ? s.income * plan.guardShare / 1000 : means.income - means.income * plan.laterShare / 1000; // the buildings have to be fed while it saves, too
-		wants[Later] = exposed ? Purchase() : wantInvestment(s);
-		wants[Units] = saves && m_army.reserves() ? Purchase() : wantForUnits(s);
+		const ProductionUpdateInterface *queue = b.finished && makesUnits(b.item) ? b.obj->getProductionUpdate() : nullptr;
+		idle += queue && !queue->firstProduction() ? 1 : 0;
 	}
+	s.pointsRising = std::min(s.pointsRising, std::max(0, s.self.commandPoints().getCap() - s.self.commandPointLimit()));
+	const int money = (int)s.self.getMoney()->countMoney(), farms = farmsOwned();
+	const bool emergency = s.directive && s.directive->emergencyDefense, underAttack = s.directive && s.directive->underAttack;
+	constexpr AIPurses::Purse Units = AIPurses::Units, Later = AIPurses::Later;
+
+	AIArmyPlanner::Means means;
+	means.income = s.income * plan.armyShare / 1000;
+	means.saving = means.income * plan.laterShare / 1000;
+	means.saved = (int)m_purses.holds(Later);
+	means.minute = means.income - means.saving;
+	means.spare = (int)m_purses.holds(Units);
+	means.freePoints = s.freePoints;
+	means.pointsRising = s.pointsRising;
+	means.pointPrice = pointPrice(s);
+	means.growing = s.self.commandPointLimit() < s.self.commandPoints().getCap() && farmsRising > 0;
+	means.allowExpensiveLater = s.soldiers >= 1600 && farms >= 5;
+	means.structureShareBoost = s.directive ? s.directive->structureShareBoost : 0;
+	m_army.look(m_have.buildings.front().obj->logic(), s.self, s.known, m_catalog, m_have, s.act, plan, means);
+
+	const Purchase farm = wantFarm(s), factory = wantFactory(s), worker = workers < plan.workers ? wantWorker(s) : Purchase(), unit = wantUnit();
+	AIBuildOrder::Choice next = AIBuildOrder::best(books(s, farm, factory, worker, unit), plan, m_wish);
+	if (workers == 0 && worker.ready)
+	{
+		next.step = AIBuildOrder::Step::Worker; // without hands there is no future at all
+	}
+	else if (std::none_of(m_have.buildings.begin(), m_have.buildings.end(), [&](const AIHoldings::Building &b) { return makesUnits(b.item); }))
+	{
+		// the first soldiers take flags and burn farms, which the build order does not see: measured, not computed
+		next.step = farms < plan.firstFarms && farm.kind != Purchase::Kind::None ? AIBuildOrder::Step::Farm
+			: factory.kind != Purchase::Kind::None								 ? AIBuildOrder::Step::Factory
+																				 : next.step;
+	}
+	m_wish = next.step;
+	Purchase now = next.step == AIBuildOrder::Step::Farm ? farm
+		: next.step == AIBuildOrder::Step::Factory ? factory
+		: next.step == AIBuildOrder::Step::Worker ? worker
+		: next.step == AIBuildOrder::Step::Army ? unit
+		: Purchase();
+	// what is worth more than soldiers is saved for while there are soldiers enough and nothing else is needed first
+	// but more than the production buildings can use in a minute helps nobody by lying around
+	const bool rich = money >= factoryCapacity() + now.cost + kSpare;
+	const bool enough = rich || (!next.pressed && !emergency && (next.step == AIBuildOrder::Step::Army || next.step == AIBuildOrder::Step::Nothing));
+	Purchase better;
+	int later = 0;
+	if (enough && m_army.investment().kind != AIArmyPlanner::Choice::Kind::None && m_army.investment().rate > m_army.unitRate())
+	{
+		better = wantInvestment(s);
+		const bool all = !underAttack && (s.soldiers >= 2400 || s.freePoints < 100) && !(better.cost > 1200 && idle > 0) && m_army.reserves();
+		later = better.kind == Purchase::Kind::None ? 0 : all ? 1000 : plan.laterShare;
+		now = all && better.kind != Purchase::Kind::None ? Purchase() : now;
+	}
+	const Purchase tower = emergency && workers > 0 ? wantFortressDefense(s, farms, s.soldiers) : Purchase();
+	const bool shoots = tower.kind != Purchase::Kind::None && tower.cost <= money;
+	std::array<Purchase, AIPurses::COUNT> wants;
+	wants[Units] = now;
+	wants[Later] = shoots ? tower : better;
 	AIPurses::Room prices{};
 	for (size_t p = 0; p < prices.size(); ++p)
 	{
 		prices[p] = wants[p].kind != Purchase::Kind::None ? wants[p].cost : 0;
 	}
 	AIPurses::Room room = prices;
-	room[Later] = room[Later] > 0 ? std::max(room[Later], m_purses.holds(Later)) : 0;             // savings stay when the plans change
-	m_purses.settle(money, shares, prices, room);
-	for (AIPurses::Purse p : { Units, Economy, Later })
+	room[Later] = room[Later] > 0 ? std::max(room[Later], m_purses.holds(Later)) : 0; // savings stay when the plans change
+	m_purses.settle(money, AIPurses::Shares{ 0, 1000 - later, later }, prices, room);
+	for (AIPurses::Purse p : { Later, Units })
 	{
-		// a building with nothing to do takes any money there is: how many buildings there are decides what goes to units, not who saves faster
-		const long long most = p == Units && wants[p].kind == Purchase::Kind::Press ? money : m_purses.canSpend(p);
-		if (wants[p].kind != Purchase::Kind::None && wants[p].ready && wants[p].cost <= most)
+		const Purchase &w = wants[p];
+		const bool all = p == Later ? shoots || (s.freePoints < 75 && money >= 1200) : next.pressed || emergency;
+		if (w.kind != Purchase::Kind::None && w.ready && w.cost <= (all ? (long long)money : m_purses.canSpend(p)))
 		{
-			return carryOut(s, wants[p], p);
+			m_wish = p == Units ? AIBuildOrder::Step::Nothing : m_wish;
+			return carryOut(s, w, p);
 		}
 	}
-	const bool noHands = std::any_of(wants.begin(), wants.end(), [&](const Purchase &p) { return p.kind == Purchase::Kind::Build && !p.ready && p.cost <= money; });
-	const bool hiring = wants[Economy].kind == Purchase::Kind::Press;
-	m_handsShort = noHands ? std::min(m_handsShort + 1, AIPlan::kMost) : (hiring ? m_handsShort : 0);
+	// what waits for a worker or for command points, not for money, does not hold up the soldiers that can be paid besides it
+	if (now.kind != Purchase::Kind::None && !now.ready && unit.kind != Purchase::Kind::None && unit.ready && (long long)now.cost + unit.cost <= money)
+	{
+		return carryOut(s, unit, Units);
+	}
 	if (m_journal)
 	{
-		std::string text = "waits:";
-		for (AIPurses::Purse p : { Economy, Units, Later })
+		static const char *const names[] = { "nothing", "soldiers", "a farm", "a production building", "a worker" };
+		std::string text = std::string("next: ") + names[(size_t)next.step] + (next.pressed ? ", pressed" : "") + "; course: farms +" + std::to_string(next.farms) + ", production +" + std::to_string(next.factories) + "; waits:";
+		for (AIPurses::Purse p : { Units, Later })
 		{
 			const Purchase &w = wants[p];
-			text += (p == Economy ? " " : ", ") + (w.kind == Purchase::Kind::None ? std::string("nothing") : w.goal + " at " + std::to_string(w.cost) + (w.ready ? "" : " (not yet)"));
+			text += (p == Units ? " " : ", ") + (w.kind == Purchase::Kind::None ? std::string("nothing") : w.goal + " at " + std::to_string(w.cost) + (w.ready ? "" : " (not yet)"));
 		}
 		if (text != m_lastWants)
 		{
@@ -501,34 +752,12 @@ bool AIQuartermaster::carryOut(Scene &s, const Purchase &p, AIPurses::Purse from
 		m_sites.push_back(Site{ p.place, s.now, nameOf(p.item), p.seller, 0 });
 	}
 	m_purses.pay(from, p.cost);
-	m_handsShort = from == AIPurses::Economy ? 0 : m_handsShort;
 	return true;
-}
-
-AIQuartermaster::Purchase AIQuartermaster::wantForEconomy(const Scene &s)
-{
-	const Purchase worker = wantWorker(s);
-	return worker.ready ? worker : wantFarm(s);
-}
-
-AIQuartermaster::Purchase AIQuartermaster::wantForUnits(const Scene &s)
-{
-	const Purchase unit = wantUnit();
-	return unit.kind != Purchase::Kind::None ? unit : wantFactory(s);
 }
 
 AIQuartermaster::Purchase AIQuartermaster::wantWorker(const Scene &s)
 {
 	Purchase p;
-	int workers = 0;
-	for (size_t i = 0; i < m_catalog.items().size(); ++i)
-	{
-		workers += m_catalog.items()[i].worker ? m_have.owned[i] + m_have.coming[i] : 0;
-	}
-	if (workers >= plan.workers && m_handsShort < plan.patience)
-	{
-		return p;
-	}
 	for (const AIHoldings::Building &b : m_have.buildings)
 	{
 		if (!b.finished)
@@ -569,12 +798,21 @@ bool AIQuartermaster::offerToBuild(const Scene &s, int item, Purchase &out) cons
 			free = w.free;
 		}
 	}
+	const AICatalog::Item &what = m_catalog.items()[(size_t)item];
+	const int worker = builder ? m_catalog.find(*builder->getTemplate()) : -1;
 	if (!builder)
 	{
-		return false;
+		// nobody can build now, but what a worker would build tells what he is worth
+		if (std::none_of(what.makers.begin(), what.makers.end(), [&](const AICatalog::Offer &o) { return m_catalog.items()[(size_t)o.at].worker && o.button->m_command == GUI_COMMAND_DOZER_CONSTRUCT; }))
+		{
+			return false;
+		}
+		out.kind = Purchase::Kind::Build;
+		out.item = item;
+		out.cost = BuildAssistant::calcCostToBuild(*what.tmpl, &s.self, nullptr, -1);
+		out.ready = false;
+		return true;
 	}
-	const AICatalog::Item &what = m_catalog.items()[(size_t)item];
-	const int worker = m_catalog.find(*builder->getTemplate());
 	for (const AICatalog::Offer &o : what.makers)
 	{
 		if (o.at != worker || o.button->m_command != GUI_COMMAND_DOZER_CONSTRUCT)
@@ -606,6 +844,10 @@ bool AIQuartermaster::offerToBuild(const Scene &s, int item, Purchase &out) cons
 
 bool AIQuartermaster::isSafe(const Scene &s, const Coord3D &from, const Coord3D &place) const
 {
+	if (std::any_of(s.shunned.begin(), s.shunned.end(), [&](const Disc &sh) { return distance(sh.centre, place) < sh.radius; }))
+	{
+		return false;
+	}
 	return std::none_of(s.dangers.begin(), s.dangers.end(), [&](const Disc &d) {
 		// who is in a danger already gets out of it on any way
 		return (distance(d.centre, from) < d.radius ? distance(d.centre, place) : distanceToWay(d.centre, from, place)) < d.radius;
@@ -621,9 +863,10 @@ bool AIQuartermaster::findSite(const Scene &s, const std::function<int(const Coo
 		&& (!last.found || (isSafe(s, from, last.place) && s.act.siteIsLegal(p.seller, what, AIActuator::Target::at(last.place.x, last.place.y, p.angle)))))
 	{
 		p.place = last.place;
+		p.ground = last.ground;
 		return last.found;
 	}
-	last = Search{ nameOf(p.item), s.now, false, {} };
+	last = Search{ nameOf(p.item), s.now, false, {}, 0 };
 	const AIBuildSites map(s.logic, s.self, m_have.home, plan.reach);
 	const std::vector<AIBuildSites::Site> sites = map.best(radius, step, SIZE_MAX, [&](const Coord3D &place, int ground) {
 		int value = worth(place, ground);
@@ -635,6 +878,7 @@ bool AIQuartermaster::findSite(const Scene &s, const std::function<int(const Coo
 		return value;
 	});
 	size_t tried = 0, built = 0, dangerous = 0;
+	std::vector<Coord3D> failedSpots;
 	for (const AIBuildSites::Site &site : sites)
 	{
 		if (std::any_of(s.buildings.begin(), s.buildings.end(), [&](const Disc &d) { return distance(site.place, d.centre) < d.radius + gap; }))
@@ -647,6 +891,11 @@ bool AIQuartermaster::findSite(const Scene &s, const std::function<int(const Coo
 			++dangerous;
 			continue;
 		}
+		// Spread site checks across the map: skip points clustered within 80 units of a known illegal slope/forest spot!
+		if (std::any_of(failedSpots.begin(), failedSpots.end(), [&](const Coord3D &bad) { return distance(site.place, bad) < 80; }))
+		{
+			continue;
+		}
 		if (++tried > kSitesTried)
 		{
 			break;
@@ -655,8 +904,10 @@ bool AIQuartermaster::findSite(const Scene &s, const std::function<int(const Coo
 		{
 			last.found = true;
 			p.place = last.place = site.place;
+			p.ground = last.ground = site.ground;
 			return true;
 		}
+		failedSpots.push_back(site.place);
 	}
 	if (m_journal)
 	{
@@ -667,29 +918,19 @@ bool AIQuartermaster::findSite(const Scene &s, const std::function<int(const Coo
 
 AIQuartermaster::Purchase AIQuartermaster::wantFarm(const Scene &s)
 {
-	Purchase best;
 	for (size_t i = 0; i < m_catalog.items().size(); ++i)
 	{
 		const AICatalog::Item &item = m_catalog.items()[i];
 		Purchase p;
-		if (!item.structure || item.income.empty() || !(item.claimRadius > 0.0f) || !offerToBuild(s, (int)i, p))
+		if (!isFarm(item) || !offerToBuild(s, (int)i, p))
 		{
 			continue;
-		}
-		// what it earns within the horizon, the way and the work taken off
-		const int wanted = p.cost * plan.farmGain / 1000;
-		const int points = std::min(item.commandPointBonus, std::max(0, s.self.commandPoints().getCap() - s.self.commandPointLimit()));
-		const int helps = (int)((long long)points * pointPrice(s) / 1000);
-		const int working = plan.farmHorizon - item.seconds * 5;
-		auto earns = [&](int ground, int far) { return (incomeWith(s, ground, 1) - s.income) * std::max(0, working - far / kWalk) / kMinute; };
-		if (earns(1000, 0) + helps < wanted)
-		{
-			continue; // not even on the best ground
 		}
 		p.goal = item.tmpl->getName();
 		if (!p.ready)
 		{
-			return p; // the money for it is kept; the place is looked for when a worker is free
+			p.ground = m_farmSearch.found && m_farmSearch.what == p.goal ? m_farmSearch.ground : kCommonGround;
+			return p; // the place is looked for when a worker is free
 		}
 		std::vector<int> income(41);
 		for (int g = 0; g <= 40; ++g)
@@ -697,35 +938,26 @@ AIQuartermaster::Purchase AIQuartermaster::wantFarm(const Scene &s)
 			income[(size_t)g] = incomeWith(s, g * 25, 1) - s.income;
 		}
 		const Coord3D from = *s.logic.findObjectByID(p.seller)->getPosition();
-		auto worth = [&](const Coord3D &place, int ground) {
-			const int earned = income[(size_t)(ground / 25)] * std::max(0, working - distance(place, from) / kWalk) / kMinute;
-			return earned + helps >= wanted ? earned + helps : 0;
-		};
+		const int working = kFarmPays - item.seconds * 5;
+		auto worth = [&](const Coord3D &place, int ground) { return income[(size_t)(ground / 25)] * std::max(0, working - distance(place, from) / kWalk) / kMinute; };
 		if (findSite(s, worth, item.claimRadius, 40, 0, p, m_farmSearch))
 		{
 			return p;
 		}
 	}
-	return best;
+	return Purchase();
 }
 
 AIQuartermaster::Purchase AIQuartermaster::wantFactory(const Scene &s)
 {
 	Purchase best;
-	const int capacity = factoryCapacity(), toSpend = s.unitIncome;
-	int standing = 0, rising = 0, idle = 0;
+	const int toSpend = s.income * plan.armyShare / 1000 - factoryCapacity();
+	int standing = 0, rising = 0;
 	for (const AIHoldings::Building &b : m_have.buildings)
 	{
-		if (!makesUnits(b.item))
-		{
-			continue;
-		}
-		++(b.finished ? standing : rising);
-		const ProductionUpdateInterface *queue = b.obj->getProductionUpdate();
-		idle += b.finished && queue && !queue->firstProduction() ? 1 : 0;
+		(b.finished ? standing : rising) += makesUnits(b.item) ? 1 : 0;
 	}
-	const bool full = m_purses.holds(AIPurses::Units) >= capacity * kSoon / 60 + 300; // more comes in than the buildings can spend
-	if (rising > 0 || (standing > 0 && idle > 0))
+	if (rising > 1 + s.self.getMoney()->countMoney() / kManyLines)
 	{
 		return best;
 	}
@@ -735,14 +967,27 @@ AIQuartermaster::Purchase AIQuartermaster::wantFactory(const Scene &s)
 		const AICatalog::Item &item = m_catalog.items()[i];
 		Purchase p;
 		const int busy = item.structure && item.factory ? unitsPerMinuteCost((int)i) : 0;
-		const bool fed = (long long)toSpend * 1000 >= (long long)(capacity + busy) * plan.factoryLoad;
-		if (busy == 0 || (standing > 0 && !full && !fed) || !offerToBuild(s, (int)i, p))
+		if (busy == 0 || !offerToBuild(s, (int)i, p))
 		{
 			continue;
 		}
-		// what it makes of the money of its first minutes, its own price taken off
-		const long long makes = std::max(50, std::min(busy, std::max(300, toSpend - capacity)) * kFirstMinutes - p.cost);
-		const long long worth = m_army.factoryRate((int)i) * makes / (3 + m_have.owned[i]);
+		// Prefer diverse factory types without picking an expensive siege-only factory (cheapest unit >= 500) as our 1st/2nd early building!
+		int cheapestUnit = INT_MAX;
+		for (const AICatalog::Item &unit : m_catalog.items())
+		{
+			for (const AICatalog::Offer &o : unit.makers)
+			{
+				if (o.at == (int)i && o.button->m_command == GUI_COMMAND_UNIT_BUILD && o.button->m_neededUpgrade.empty() && !unit.worker && !unit.waterOnly)
+				{
+					cheapestUnit = std::min(cheapestUnit, unit.cost);
+				}
+			}
+		}
+		const long long makes = std::max(50, std::min(busy, std::max(300, toSpend)) * kFirstMinutes - p.cost);
+		const int copies = m_have.owned[i] + m_have.coming[i];
+		const long long earlySiegePenalty = (standing < 2 && s.now < 1200 && cheapestUnit >= 500) ? 250LL : 1000LL;
+		const long long costBonus = standing == 0 ? (1000LL * 400 / std::max(300, p.cost)) : 1000LL;
+		const long long worth = m_army.factoryRate((int)i) * makes * 1000 / (1000 + (long long)plan.variety * copies) * costBonus / 1000 * earlySiegePenalty / 1000;
 		if (worth > bestWorth)
 		{
 			bestWorth = worth;
@@ -755,6 +1000,74 @@ AIQuartermaster::Purchase AIQuartermaster::wantFactory(const Scene &s)
 		if (best.ready && !findFactorySite(s, best))
 		{
 			return Purchase();
+		}
+	}
+	return best;
+}
+
+AIQuartermaster::Purchase AIQuartermaster::wantFortressDefense(const Scene &s, int farms, long long soldiers) const
+{
+	Purchase best;
+	if (!s.directive || !s.directive->emergencyDefense || !m_have.hasHome || farms < 4 || soldiers < 300)
+	{
+		return best;
+	}
+	const int maxTowers = s.now >= 2400 && farms >= 6 ? 2 : 1;
+	if (maxTowers <= 0)
+	{
+		return best;
+	}
+	const Economy &eco = s.logic.economy();
+	int ownedTowers = 0;
+	for (const AIHoldings::Building &b : m_have.buildings)
+	{
+		if (!b.obj || !b.obj->getPosition()) continue;
+		const AICatalog::Item &it = m_catalog.items()[(size_t)b.item];
+		if (!it.structure || it.wall || !it.income.empty() || makesUnits(b.item)) continue;
+		if (eco.templateKindOf(*it.tmpl, "EXPANSION_PAD") || eco.templateKindOf(*it.tmpl, "COMMANDCENTER")
+			|| eco.templateKindOf(*it.tmpl, "CASTLE_KEEP") || eco.templateKindOf(*it.tmpl, "BASE_FOUNDATION"))
+		{
+			continue;
+		}
+		if (eco.templateKindOf(*it.tmpl, "CAN_ATTACK") && distance(*b.obj->getPosition(), m_have.home) <= 450)
+		{
+			++ownedTowers;
+		}
+	}
+	if (ownedTowers >= maxTowers)
+	{
+		return best;
+	}
+	static const int kUnselectable = ObjectTemplateInfoBuilder::objectStatusIndex("UNSELECTABLE");
+	int bestPadScore = INT_MIN;
+	for (const AIHoldings::Building &b : m_have.buildings)
+	{
+		if (!b.finished || !b.obj || !b.obj->getPosition()) continue;
+		const ThingTemplate *pt = b.obj->getTemplate();
+		if (!pt || !eco.templateKindOf(*pt, "EXPANSION_PAD")) continue;
+		if (kUnselectable >= 0 && b.obj->testStatus((unsigned)kUnselectable)) continue;
+		for (const AIActuator::Button &btn : s.act.buttons(b.obj->getID()))
+		{
+			if (!btn.button || btn.button->m_command != GUI_COMMAND_FOUNDATION_CONSTRUCT) continue;
+			if (btn.state != ButtonState::Enabled && btn.state != ButtonState::CantAfford) continue;
+			const ThingTemplate *what = btn.button->getThingTemplate();
+			if (!what || !eco.templateKindOf(*what, "STRUCTURE") || !eco.templateKindOf(*what, "CAN_ATTACK")) continue;
+			if (eco.templateKindOf(*what, "WALL_HUB") || eco.templateKindOf(*what, "WALL_SEGMENT") || eco.templateKindOf(*what, "DEFENSIVE_WALL")) continue;
+			const int cost = BuildAssistant::calcCostToBuild(*what, &s.self, b.obj, -1);
+			if (cost <= 0 || cost > 650) continue;
+			const int dFoe = s.hasFoe ? distance(*b.obj->getPosition(), s.foe) : 0;
+			const int score = 10000 - dFoe - cost * 2;
+			if (score > bestPadScore)
+			{
+				bestPadScore = score;
+				best.kind = Purchase::Kind::Press;
+				best.item = m_catalog.find(*what);
+				best.seller = b.obj->getID();
+				best.slot = btn.slot;
+				best.cost = cost;
+				best.ready = true;
+				best.goal = what->getName();
+			}
 		}
 	}
 	return best;
@@ -851,8 +1164,9 @@ void AIQuartermaster::crc(StateHasher &h) const
 		h.addBool(last->found);
 		h.addFloat(last->place.x);
 		h.addFloat(last->place.y);
+		h.addI32(last->ground);
 	}
-	h.addI32(m_handsShort);
+	h.addU32((std::uint32_t)m_wish);
 	m_purses.crc(h);
 }
 
@@ -886,11 +1200,12 @@ void AIQuartermaster::xfer(Xfer &x)
 		x.xferBool(&last->found);
 		x.xferReal(&last->place.x);
 		x.xferReal(&last->place.y);
+		std::int32_t ground = last->ground;
+		x.xferInt(&ground);
+		AIXfer::inRange(ground, 0, 1000, "commander: the ground of a building place");
+		last->ground = ground;
 	}
-	std::int32_t handsShort = m_handsShort;
-	x.xferInt(&handsShort);
-	AIXfer::inRange(handsShort, 0, AIPlan::kMost, "commander: how long hands have been short");
-	m_handsShort = handsShort;
+	AIXfer::enumIn(x, m_wish, 0, (int)AIBuildOrder::Step::Worker, "commander: what is bought next");
 	m_purses.xfer(x);
 	m_catalogReady = false;
 }

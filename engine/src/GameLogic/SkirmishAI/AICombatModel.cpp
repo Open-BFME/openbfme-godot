@@ -240,6 +240,13 @@ int AICombatModel::dist2d(int x0, int y0, int x1, int y1)
 	return isqrt64(dx * dx + dy * dy);
 }
 
+int AICombatModel::fromWay(int px, int py, int ax, int ay, int bx, int by)
+{
+	const long long dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy;
+	const long long along = length > 0 ? std::clamp(((px - ax) * dx + (py - ay) * dy) * 1000 / length, 0LL, 1000LL) : 0;
+	return dist2d(px, py, (int)(ax + dx * along / 1000), (int)(ay + dy * along / 1000));
+}
+
 AICombatModel::Squad AICombatModel::fromOwnObject(GameLogic &logic, const Player &self, const Object &obj)
 {
 	Squad sq;
@@ -646,11 +653,12 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 	return bestIdx;
 }
 
-AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std::vector<Assignment> &ownAssign, int horizonSteps)
+AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std::vector<Assignment> &ownAssign, int horizonSteps, Aftermath *after)
 {
 	Outcome out;
 	const size_t nO = eng.own.size();
 	const size_t nE = eng.enemy.size();
+	if (after) *after = Aftermath{};
 	if (nO == 0 && nE == 0) return out;
 
 	std::vector<int> oHp(nO), oX(nO), oY(nO), oTrampleCd(nO, 0), oRevengeCd(nO, 0), oLastTgt(nO, -1);
@@ -675,12 +683,19 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 	std::vector<int> meleeOnE(nE, 0);
 	std::vector<int> meleeOnO(nO, 0);
 
-	for (int step = 0; step < horizonSteps; ++step)
+	int step = 0;
+	for (; step < horizonSteps; ++step)
 	{
 		bool anyO = false, anyE = false;
 		for (size_t i = 0; i < nO; ++i) anyO = anyO || oHp[i] > 0;
 		for (size_t j = 0; j < nE; ++j) anyE = anyE || eHp[j] > 0;
 		if (!anyO || !anyE) break;
+		if (after)
+		{
+			bool mobile = false;
+			for (size_t j = 0; j < nE; ++j) mobile = mobile || (eHp[j] > 0 && !eng.enemy[j].isStructure);
+			after->foesDown += mobile ? 1 : 0;
+		}
 
 		std::fill(dmgToE.begin(), dmgToE.end(), 0);
 		std::fill(dmgToO.begin(), dmgToO.end(), 0);
@@ -906,15 +921,21 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 	out.ratioPermille = (int)std::clamp((enemyLost + 50000) * 1000 / std::max(50000LL, ownLost + 50000), 50LL, 20000LL);
 
 	out.score = (enemyLost - ownLost) / 100 + (long long)(out.ownSurvivedPermille - out.enemySurvivedPermille) * 100;
+	if (after)
+	{
+		after->ownHp = std::move(oHp);
+		after->enemyHp = std::move(eHp);
+		after->steps = step;
+	}
 	return out;
 }
 
-AICombatModel::Outcome AICombatModel::estimate(const Engagement &eng, int horizonSteps)
+AICombatModel::Outcome AICombatModel::estimate(const Engagement &eng, int horizonSteps, Aftermath *after)
 {
 	std::vector<Assignment> base(eng.own.size());
 	for (size_t i = 0; i < eng.own.size(); ++i)
 	{
 		base[i] = Assignment{ Script::FocusNearest, eng.own[i].stance };
 	}
-	return simulate(eng, base, horizonSteps);
+	return simulate(eng, base, horizonSteps, after);
 }

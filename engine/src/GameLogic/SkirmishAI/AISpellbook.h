@@ -1,12 +1,10 @@
 // OpenBFME. GPL-3.0.
 //
-// AISpellbook (Commander v2; OpenBFME, not a port): which powers the commander buys with its spell points, and the powers it uses at home.
+// AISpellbook (Commander v2; OpenBFME, not a port): which powers the commander buys with its spell points, and casting every spell class
+// strictly fog-fair using own objects, AIKnowledge (Visible units / Visible or Remembered buildings), and AIStrategist::SpellTargets.
 //
-// A power is known by its class, which the data gives (AISpecialPowerUpdate's SpecialPowerAIType on the spell book object): it heals, it strikes, it breaks buildings.
-// The plan holds what a point spent on each class is worth. A science is judged with everything that has to be bought before it: the way to it with the best worth per
-// point is taken, and of that way the best that can be bought next.
-//
-// Used here: the powers for the own buildings and the wounded. The powers of a battle belong to who leads the battle.
+// A power is known by its class, which the data gives (AISpecialPowerUpdate's SpecialPowerAIType on the spell book object): it heals, it buffs,
+// it strikes armies, it breaks buildings, it summons, it reveals shroud, it changes weather. The plan holds what a point spent on each class is worth.
 //
 // No simulation state.
 
@@ -14,12 +12,14 @@
 
 #include "Common/Science.h"
 #include "GameLogic/SkirmishAI/AIActuator.h"
+#include "GameLogic/SkirmishAI/AIStrategist.h"
 
 #include <string>
 #include <vector>
 
 class AIHoldings;
 class AICatalog;
+class AIKnowledge;
 class GameLogic;
 class Player;
 struct AIPlan;
@@ -30,7 +30,7 @@ public:
 	AISpellbook(const GameLogic &logic, const Player &self, const AIPlan &plan, AIActuator &act);
 
 	// buys and casts what is due; what it did, for the journal
-	std::vector<std::string> think(const AICatalog &catalog, const AIHoldings &have);
+	std::vector<std::string> think(const AICatalog &catalog, const AIHoldings &have, const AIKnowledge *known = nullptr, const AIStrategist::SpellTargets *targets = nullptr);
 
 private:
 	struct Way

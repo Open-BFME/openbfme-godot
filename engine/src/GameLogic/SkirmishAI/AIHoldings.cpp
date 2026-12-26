@@ -46,6 +46,10 @@ void AIHoldings::scan(const GameLogic &logic, const Player &self, const AICatalo
 			continue;
 		}
 		const AICatalog::Item &item = catalog.items()[(size_t)at];
+		if (item.worker && !o->isKindOfName("SELECTABLE"))
+		{
+			continue; // the hidden builder of a fortress expansion: he stays there for good and takes no orders
+		}
 		const bool finished = !planned && !o->isUnderConstruction();
 		++(finished ? owned : coming)[(size_t)at];
 		if (item.worker)

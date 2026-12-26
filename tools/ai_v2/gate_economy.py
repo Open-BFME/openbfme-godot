@@ -27,20 +27,19 @@ import time
 from run_eval import ENGINE, FRAMES_PER_MINUTE, Worker, parse_pool, run_jobs, split_maps
 
 RANGES = {
-    "openingFarms": (4, 16),
-    "guardShare": (0, 400),
+    "firstFarms": (0, 3),
+    "buildAhead": (60, 200),
+    "buildFuture": (1000, 6000),
+    "buildRisk": (0, 40000),
+    "buildFight": (0, 1000),
+    "parity": (0, 3000),
+    "workers": (2, 6),
     "guardFrom": (0, 1500),
-    "guardHaste": (300, 1000),
     "armyShare": (200, 850),
     "laterShare": (0, 700),
-    "farmHorizon": (1200, 4500),
-    "farmGain": (700, 2500),
     "pointHorizon": (0, 3000),
     "commandPointWorth": (0, 3000),
-    "workers": (2, 4),
-    "patience": (3, 30),
     "caution": (0, 600),
-    "factoryLoad": (600, 1600),
     "armyHorizon": (300, 3000),
     "heroReserve": (0, 400),
 }

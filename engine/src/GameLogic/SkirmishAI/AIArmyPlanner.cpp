@@ -6,13 +6,24 @@
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/PlayerTemplate.h"
+#include "Common/ScoreKeeper.h"
+#include "Common/SpecialPower.h"
 #include "Common/Thing/ThingFactory.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "Common/Upgrade.h"
 #include "GameClient/ControlBarCommands.h"
+#include "GameLogic/CommandAvailability.h"
+#include "GameLogic/Economy.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/ObjectCreationUpgrade.h"
 #include "GameLogic/Module/ProductionUpdate.h"
+#include "GameLogic/Module/ReplaceSelfUpgrade.h"
+#include "GameLogic/Module/SpawnBehavior.h"
+#include "GameLogic/Module/SpecialAbilityModules.h"
+#include "GameLogic/Module/UpgradeModuleClasses.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/ObjectCreationList.h"
 #include "GameLogic/SkirmishAI/AIActuator.h"
 #include "GameLogic/SkirmishAI/AIHoldings.h"
 #include "GameLogic/SkirmishAI/AIKnowledge.h"
@@ -50,7 +61,7 @@ bool pressable(ButtonState s)
 
 bool fights(const AICatalog::Item &item)
 {
-	return !item.structure && !item.worker && item.cost > 0 && item.commandPoints > 0;
+	return !item.structure && !item.worker && !item.waterOnly && item.cost > 0 && item.commandPoints > 0;
 }
 
 bool isQueued(const Object &obj, const UpgradeTemplate &u)
@@ -118,6 +129,28 @@ UpgradeMaskType AIArmyPlanner::heldBy(const Object &obj) const
 
 // ---- what may come -------------------------------------------------------------------------------------------------------------------------------
 
+int AIArmyPlanner::needOf(const AICatalog &catalog, const AICatalog::Item &item) const
+{
+	auto cheapest = [&](const std::vector<std::string> &names) {
+		int least = INT_MAX;
+		for (const std::string &name : names)
+		{
+			const auto u = catalog.upgrades().find(name);
+			least = u != catalog.upgrades().end() && u->second.tmpl ? std::min(least, u->second.tmpl->calcCostToBuild(m_self, nullptr)) : least;
+		}
+		return least == INT_MAX ? 0 : least; // what cannot be bought is earned
+	};
+	int least = INT_MAX;
+	for (const AICatalog::Offer &o : item.makers)
+	{
+		const AICatalog::Item &maker = catalog.items()[(size_t)o.at];
+		const auto set = maker.setUpgrades.find(o.set);
+		const int building = maker.structure && !maker.makers.empty() ? maker.cost : 0; // a side starts with the others
+		least = std::min(least, building + (set != maker.setUpgrades.end() ? cheapest(set->second) : 0) + cheapest(o.button->m_neededUpgrade));
+	}
+	return item.cost + (least == INT_MAX ? 0 : least);
+}
+
 void AIArmyPlanner::weighFoes(const AIKnowledge &known)
 {
 	const PlayerTemplateStore &store = m_logic->players().templates();
@@ -134,7 +167,7 @@ void AIArmyPlanner::weighFoes(const AIKnowledge &known)
 				const bool building = item.structure && item.cost > 0 && item.factory;
 				if (building || (fights(item) && !item.makers.empty()))
 				{
-					m_factions.back().things.push_back(item.tmpl->getName());
+					m_factions.back().things.push_back({ item.tmpl->getName(), needOf(catalog, item) });
 				}
 			}
 		}
@@ -179,39 +212,53 @@ void AIArmyPlanner::weighFoes(const AIKnowledge &known)
 			possible.assign(possible.size(), true);
 		}
 	}
-	std::vector<std::pair<std::string, bool>> prior; // (template, evil)
+	struct Guess
+	{
+		std::string name;
+		bool evil;
+		long long weight;
+	};
+	std::vector<Guess> prior;
+	// what he can have paid by now: early on that is what his first building makes
+	const long long paid = ((long long)m_logic->settings().defaultStartingCash + m_self->getScoreKeeper().moneyEarned()) * m_plan->foeShare / 1000;
 	for (size_t f = 0; f < m_factions.size(); ++f)
 	{
-		for (const std::string &name : m_factions[f].things)
+		for (const Faction::Thing &thing : m_factions[f].things)
 		{
-			if (possible[f] && std::none_of(prior.begin(), prior.end(), [&](const auto &p) { return p.first == name; }))
+			if (possible[f] && std::none_of(prior.begin(), prior.end(), [&](const Guess &g) { return g.name == thing.name; }))
 			{
-				prior.emplace_back(name, m_factions[f].evil);
+				prior.push_back(Guess{ thing.name, m_factions[f].evil, 1 + std::max(0LL, paid - thing.need) });
 			}
 		}
 	}
 	m_foes.clear();
-	int units = 0, buildings = 0;
-	for (const auto &[name, evil] : prior)
+	long long units = 0; // the weights of all
+	int buildings = 0;
+	std::vector<long long> weights;
+	for (const Guess &g : prior)
 	{
-		const ThingTemplate *tt = m_logic->things().findTemplate(name);
+		const ThingTemplate *tt = m_logic->things().findTemplate(g.name);
 		if (tt)
 		{
-			m_foes.push_back(Foe{ &fighter(*tt, UpgradeMaskType{}, evil), 0, 0 });
-			++(m_foes.back().fighter->structure ? buildings : units);
+			m_foes.push_back(Foe{ &fighter(*tt, UpgradeMaskType{}, g.evil), 0, 0 });
+			weights.push_back(g.weight);
+			buildings += m_foes.back().fighter->structure ? 1 : 0;
+			units += m_foes.back().fighter->structure ? 0 : g.weight;
 		}
 	}
 	const long long total = std::max(1LL, m_plan->priorWorth + seenValue);
-	for (Foe &foe : m_foes)
+	const int effStructShare = std::clamp(m_plan->structureShare + m_means.structureShareBoost, 0, 550);
+	for (size_t i = 0; i < m_foes.size(); ++i)
 	{
-		foe.weight = foe.fighter->structure ? m_plan->structureShare * 1000 / std::max(1, buildings) : (int)((long long)(1000 - m_plan->structureShare) * 1000 * m_plan->priorWorth / total / std::max(1, units));
+		const long long guessed = (long long)(1000 - effStructShare) * 1000 * m_plan->priorWorth / total;
+		m_foes[i].weight = m_foes[i].fighter->structure ? effStructShare * 1000 / std::max(1, buildings) : (int)(guessed * weights[i] / std::max(1LL, units));
 	}
 	for (const auto &[what, worth] : seen)
 	{
 		const ThingTemplate *tt = m_logic->things().findTemplate(std::get<0>(what));
 		if (tt && worth > 0)
 		{
-			m_foes.push_back(Foe{ &fighter(*tt, UpgradeMaskType{}, std::get<1>(what), std::get<2>(what)), (int)((long long)(1000 - m_plan->structureShare) * 1000 * worth / total), 0 });
+			m_foes.push_back(Foe{ &fighter(*tt, UpgradeMaskType{}, std::get<1>(what), std::get<2>(what)), (int)((long long)(1000 - effStructShare) * 1000 * worth / total), 0 });
 		}
 	}
 }
@@ -219,12 +266,44 @@ void AIArmyPlanner::weighFoes(const AIKnowledge &known)
 void AIArmyPlanner::coverFoes()
 {
 	m_own.clear();
+	m_ownMeleeVal = 0;
+	m_ownRangedVal = 0;
+	auto isRangedSupport = [&](const AICatalog::Item &it, const AIArsenal::Fighter &f) {
+		if (it.hero || it.structure || f.range < 180) return false;
+		if (m_logic->economy().templateKindOf(*it.tmpl, "SIEGEENGINE")) return false;
+		for (const AIArsenal::Man &m : f.men)
+		{
+			for (const AIArsenal::Weapon &w : m.weapons)
+			{
+				if (w.ground && w.minRange > 0) return false;
+			}
+		}
+		return true;
+	};
 	for (const AIHoldings::Unit &u : m_have->units)
 	{
 		const int value = (int)(ArmyValue::milliValue(*u.obj) / 1000);
 		if (value > 0)
 		{
 			m_own.push_back(Own{ u.obj, u.item, value });
+			const AICatalog::Item &it = m_catalog->items()[(size_t)u.item];
+			if (!it.hero && !it.structure)
+			{
+				const AIArsenal::Fighter &f = fighter(*it.tmpl, heldBy(*u.obj), m_evil);
+				if (isRangedSupport(it, f)) m_ownRangedVal += value;
+				else if (!m_logic->economy().templateKindOf(*it.tmpl, "SIEGEENGINE")) m_ownMeleeVal += value;
+			}
+		}
+	}
+	for (size_t i = 0; i < m_have->coming.size(); ++i)
+	{
+		const AICatalog::Item &it = m_catalog->items()[i];
+		if (m_have->coming[i] > 0 && fights(it) && !it.hero)
+		{
+			const long long val = (long long)m_have->coming[i] * it.cost;
+			const AIArsenal::Fighter &f = fighter(*it.tmpl, m_self->getCompletedUpgradeMask(), m_evil);
+			if (isRangedSupport(it, f)) m_ownRangedVal += val;
+			else if (!m_logic->economy().templateKindOf(*it.tmpl, "SIEGEENGINE")) m_ownMeleeVal += val;
 		}
 	}
 	for (Foe &foe : m_foes)
@@ -250,16 +329,129 @@ void AIArmyPlanner::coverFoes()
 
 int AIArmyPlanner::rateOf(int item)
 {
-	const AICatalog::Item &what = m_catalog->items()[(size_t)item];
-	const AIArsenal::Fighter &f = fighter(*what.tmpl, m_self->getCompletedUpgradeMask(), m_evil);
-	long long sum = 0;
-	for (const Foe &foe : m_foes)
+	if (item >= 0 && (size_t)item < m_rateCache.size() && m_rateCache[(size_t)item] >= 0)
 	{
-		sum += (long long)foe.weight * strength(f, foe) / std::max(1LL, foe.cover);
+		return m_rateCache[(size_t)item];
 	}
-	const long long price = what.cost + (long long)what.commandPoints * m_means.pointPrice / 1000;
-	sum = sum * what.cost / std::max(1LL, price);
-	return (int)std::min<long long>(what.hero ? sum * m_plan->heroWorth / 1000 : sum, INT_MAX);
+	const AICatalog::Item &what = m_catalog->items()[(size_t)item];
+	const AIArsenal::Fighter &baseF = fighter(*what.tmpl, m_self->getCompletedUpgradeMask(), m_evil);
+	auto scoreFighter = [&](const AIArsenal::Fighter &f, int extraCost, int effCp) -> long long {
+		long long sum = 0;
+		for (const Foe &foe : m_foes)
+		{
+			sum += (long long)foe.weight * strength(f, foe) / std::max(1LL, foe.cover);
+		}
+		const long long totalCost = std::max(1, what.cost + extraCost);
+		const long long price = totalCost + (long long)effCp * m_means.pointPrice / 1000;
+		return sum * totalCost / std::max(1LL, price);
+	};
+	long long bestSum = scoreFighter(baseF, 0, what.commandPoints);
+	// Data-driven rating for battalion-spawning units (e.g. AngmarThrallMaster via DoCommandUpgrade -> SummonReplacementSpecialAbilityUpdate,
+	// or any mod unit carrying ObjectCreationUpgrade / OCL / ReplaceSelfUpgrade / SpawnBehavior modules!).
+	// Average over affordable summons (extraCost <= 150) using cached m_fighters / m_strengths so a single costly specialty summon never causes spam or CPU overhead!
+	long long spawnSum = 0;
+	int spawnOpts = 0;
+	auto evalSpawn = [&](const std::string &spawnName, const std::vector<std::string> &trigs, int spawnCount) {
+		if (spawnName.empty() || trigs.empty()) return;
+		const ThingTemplate *spTmpl = m_logic->things().findTemplate(spawnName);
+		if (!spTmpl) return;
+		int extraCost = INT_MAX;
+		for (const std::string &tn : trigs)
+		{
+			const auto uit = m_catalog->upgrades().find(tn);
+			if (uit != m_catalog->upgrades().end() && uit->second.tmpl && !uit->second.ofPlayer)
+			{
+				extraCost = std::min(extraCost, uit->second.tmpl->calcCostToBuild(m_self, nullptr));
+			}
+			else if (const UpgradeTemplate *ut = TheUpgradeCenter ? TheUpgradeCenter->findUpgrade(tn) : nullptr)
+			{
+				if (ut->getUpgradeType() != UPGRADE_TYPE_PLAYER)
+				{
+					extraCost = std::min(extraCost, ut->calcCostToBuild(m_self, nullptr));
+				}
+			}
+		}
+		if (extraCost > 150) return;
+		const int totalCost = std::max(1, what.cost + extraCost);
+		const int effCp = std::max(what.commandPoints, BuildAssistant::commandPoints(*spTmpl));
+		const UpgradeMaskType held = m_self->getCompletedUpgradeMask();
+		const Key cacheKey{ spTmpl->getFinalOverride()->getName() + "#S" + std::to_string(totalCost) + "x" + std::to_string(spawnCount), held.words, 1, m_evil };
+		auto fit = m_fighters.find(cacheKey);
+		if (fit == m_fighters.end())
+		{
+			AIArsenal::Fighter sf = AIArsenal::read(*m_logic, *spTmpl, held, m_evil, 1);
+			sf.cost = totalCost;
+			if (spawnCount > 1 && sf.men.size() == 1 && sf.men[0].count == 1)
+			{
+				sf.men[0].count = spawnCount;
+			}
+			fit = m_fighters.emplace(cacheKey, std::move(sf)).first;
+		}
+		if (fit->second.health() <= 0) return;
+		spawnSum += scoreFighter(fit->second, extraCost, effCp);
+		++spawnOpts;
+	};
+	for (const ThingTemplate::Nugget &n : what.tmpl->getFinalOverride()->behaviorModules().nuggets())
+	{
+		if (const auto *ocu = dynamic_cast<const ObjectCreationUpgradeModuleData *>(n.data.get()))
+		{
+			if (!ocu->m_thingToSpawn.empty()) evalSpawn(ocu->m_thingToSpawn, ocu->m_triggeredBy, 1);
+			if (!ocu->m_upgradeObject.empty() && TheObjectCreationListStore)
+			{
+				if (const ObjectCreationList *ocl = TheObjectCreationListStore->findObjectCreationList(ocu->m_upgradeObject))
+				{
+					for (const OCLNugget &on : ocl->nuggets())
+					{
+						if (!on.objectNames.empty()) evalSpawn(on.objectNames.front(), ocu->m_triggeredBy, std::max(1, on.count));
+					}
+				}
+			}
+		}
+		else if (const auto *rsu = dynamic_cast<const ReplaceSelfUpgradeModuleData *>(n.data.get()))
+		{
+			if (!rsu->m_pieces.empty()) evalSpawn(rsu->m_pieces.front(), rsu->m_triggeredBy, 1);
+		}
+		else if (const auto *sb = dynamic_cast<const SpawnBehaviorModuleData *>(n.data.get()))
+		{
+			if (!sb->m_spawnTemplateNames.empty()) evalSpawn(sb->m_spawnTemplateNames.front(), sb->m_triggeredBy, std::max(1, sb->m_spawnNumber));
+		}
+	}
+	if (spawnOpts > 0)
+	{
+		bestSum = std::max(bestSum, spawnSum / spawnOpts);
+	}
+	// Combined-arms synergy (100% data-driven): 1v1 AIArsenal::trade() ignores melee body-blocking & frontline screening,
+	// AND structureShare (15..55%) penalizes anti-unit backline archers for low building damage even when frontline melee/siege exists!
+	// When we already field a melee frontline (>= 500g) and lack ranged fire support (< 45% of melee), evaluate non-siege ranged support
+	// cleanly against combat units (removing the artificial structureShare tax) plus screening synergy; conversely, reward melee if ranged > 65%!
+	if (!what.hero && !what.structure && !m_logic->economy().templateKindOf(*what.tmpl, "SIEGEENGINE"))
+	{
+		bool isRanged = baseF.range >= 180;
+		for (const AIArsenal::Man &m : baseF.men)
+		{
+			for (const AIArsenal::Weapon &w : m.weapons)
+			{
+				if (w.ground && w.minRange > 0) isRanged = false;
+			}
+		}
+		if (isRanged && m_ownMeleeVal >= 500 && m_ownRangedVal * 100 < m_ownMeleeVal * 45)
+		{
+			const int effStructShare = std::clamp(m_plan->structureShare + m_means.structureShareBoost, 0, 550);
+			const long long normPm = 1000LL * 1000 / std::max(450, 1000 - effStructShare);
+			const long long screenPm = (m_ownRangedVal == 0 && m_ownMeleeVal >= 800) ? 1300LL : 1150LL;
+			bestSum = bestSum * normPm / 1000 * screenPm / 1000;
+		}
+		else if (!isRanged && m_ownRangedVal >= 600 && m_ownRangedVal * 100 > m_ownMeleeVal * 65)
+		{
+			bestSum = bestSum * 1250 / 1000;
+		}
+	}
+	const int out = (int)std::min<long long>(what.hero ? bestSum * m_plan->heroWorth / 1000 : bestSum, INT_MAX);
+	if (item >= 0 && (size_t)item < m_rateCache.size())
+	{
+		m_rateCache[(size_t)item] = out;
+	}
+	return out;
 }
 
 int AIArmyPlanner::gainOf(const Own &u, const UpgradeMaskType &with)
@@ -486,6 +678,7 @@ void AIArmyPlanner::chooseUnit()
 	// the engine charges command points when a unit stands: a button can be pressed for more than there are, but the unit is paid and then stands still in the queue
 	// until there is room, and everything behind it with it (ProductionUpdate::update)
 	const int points = m_means.freePoints + m_means.pointsRising - m_reserved;
+	const bool capSiege = m_means.structureShareBoost < 0;
 	for (const AIHoldings::Building &b : m_have->buildings)
 	{
 		const ProductionUpdateInterface *queue = b.finished && m_catalog->items()[(size_t)b.item].factory ? b.obj->getProductionUpdate() : nullptr;
@@ -500,6 +693,11 @@ void AIArmyPlanner::chooseUnit()
 			const ThingTemplate *what = button.button->m_command == GUI_COMMAND_UNIT_BUILD ? button.button->getThingTemplate() : nullptr;
 			const int item = what ? m_catalog->find(*what) : -1;
 			if (item < 0 || !fights(m_catalog->items()[(size_t)item]) || !pressable(button.state))
+			{
+				continue;
+			}
+			// Hard-cap redundant siege engines when AIStrategist signals we already field enough (stops 14-Ballista / 15-Catapult spam!)
+			if (capSiege && m_logic->economy().templateKindOf(*what, "SIEGEENGINE"))
 			{
 				continue;
 			}
@@ -531,9 +729,12 @@ void AIArmyPlanner::chooseUnit()
 	m_unitRate = 0;
 	const int money = (int)std::min<long long>(m_self->getMoney()->countMoney(), INT_MAX);
 	int bestNow = 0;
+	// Keep Units focused on affordable core combat units (<= max(cheapest, minute)) so 600-1000g units NEVER stall Barracks production;
+	// expensive siege breakers (Trebuchet, Ent, Catapult, Mountain Giant) go cleanly into m_dear / Later where they save in parallel!
+	const int unitCostCap = std::max(cheapest, m_means.minute);
 	for (const auto &[c, free] : all)
 	{
-		if (c.cost > std::max(cheapest, m_means.minute))
+		if (c.cost > unitCostCap)
 		{
 			m_dear = c.rate > m_dear.rate ? c : m_dear;
 			continue;
@@ -560,6 +761,10 @@ int AIArmyPlanner::wait(int cost) const
 
 void AIArmyPlanner::consider(Choice c, long long total, int delay)
 {
+	if (!m_means.allowExpensiveLater && c.cost > 750)
+	{
+		return;
+	}
 	const int horizon = std::max(1, m_plan->armyHorizon);
 	c.rate = (int)((long long)c.rate * horizon / (horizon + std::max(delay, wait((int)std::min<long long>(total, INT_MAX)))));
 	if (c.kind != Choice::Kind::None && c.rate > 0)
@@ -597,7 +802,25 @@ void AIArmyPlanner::chooseInvestment()
 	{
 		armyWorth += u.value;
 	}
-	const long long later = 1000 + std::min(2000LL, budget * 1000 / armyWorth); // per mille: today's units and those to come
+	// Upgrades cost 0 Command Points and scale multiplicatively; correct gently for sqrt(trade) compression (~1.35x) so weapon/armor tech
+	// beats endless extra hero hoarding without making cheap utility upgrades starve Armories/Forges!
+	const long long later = 1000 + std::min(2500LL, budget * 1150 / armyWorth); // per mille: today's units and those to come
+	int ownHeroes = 0;
+	for (size_t i = 0; i < m_catalog->items().size(); ++i)
+	{
+		if (m_catalog->items()[i].hero) ownHeroes += m_have->owned[i] + m_have->coming[i];
+	}
+
+	struct SharedTech
+	{
+		Choice next;
+		long long bestAmortGains = 0;
+		long long sumGains = 0;
+		long long bestAmortPrices = 0;
+		long long bestExtraCost = 0;
+		int count = 0;
+	};
+	std::map<std::tuple<int, int, const UpgradeTemplate *>, SharedTech> sharedTech;
 
 	for (const auto &[name, u] : m_catalog->upgrades())
 	{
@@ -649,7 +872,10 @@ void AIArmyPlanner::chooseInvestment()
 					direct.kind = Choice::Kind::Press;
 					direct.upgrade = u.tmpl;
 					direct.cost = price;
-					direct.rate = (int)std::min<long long>((long long)gain * 1000 / price, INT_MAX);
+					// Never let an upgrade costing MORE than the fragile squad itself (e.g. 300g Torches on a 150g horde)
+					// perpetually drain Later ahead of an Armory / Forge unlocking army-wide Forged Blades & Heavy Armor!
+					const long long unitFitPm = own.value < price ? (1000LL * std::max(1, own.value) / price) : 1000LL;
+					direct.rate = (int)std::min<long long>((long long)gain * 1350 / price * unitFitPm / 1000, INT_MAX);
 					direct.goal = name + " on " + m_catalog->items()[(size_t)own.item].tmpl->getName();
 				}
 			}
@@ -670,9 +896,40 @@ void AIArmyPlanner::chooseInvestment()
 		if (chain.possible && !chain.waiting && chain.cost > 0)
 		{
 			Choice c = chain.next;
-			c.rate = (int)std::min<long long>(gains * later / std::max(1LL, prices * later / 1000 + chain.cost), INT_MAX);
+			c.rate = (int)std::min<long long>(gains * 1350 / 1000 * later / std::max(1LL, prices * later / 1000 + chain.cost), INT_MAX);
 			c.goal = name;
 			consider(c, chain.cost);
+
+			// Bundle shared prerequisite buildings/level-ups (e.g. Armory / Forge / Treasure Trove unlocking Forged Blades + Heavy Armor + Arrows!)
+			// Amortize the shared building cost across the N upgrades it unlocks, rather than diluting the best upgrade with weak secondary ones.
+			if (chain.next.kind == Choice::Kind::Build || (chain.next.kind == Choice::Kind::Press && chain.next.upgrade != nullptr && chain.cost > chain.next.cost))
+			{
+				const auto key = std::make_tuple((int)chain.next.kind, chain.next.item, chain.next.upgrade);
+				SharedTech &st = sharedTech[key];
+				const long long extra = std::max(0, chain.cost - chain.next.cost);
+				const long long scoreCur = gains * 1000 / std::max(1LL, prices * later / 1000 + extra + chain.next.cost / 2);
+				const long long scoreBest = st.count > 0 ? (st.bestAmortGains * 1000 / std::max(1LL, st.bestAmortPrices * later / 1000 + st.bestExtraCost + chain.next.cost / 2)) : -1;
+				if (st.count == 0 || scoreCur > scoreBest)
+				{
+					st.next = chain.next;
+					st.next.goal = name;
+					st.bestAmortGains = gains;
+					st.bestAmortPrices = prices;
+					st.bestExtraCost = extra;
+				}
+				st.sumGains += gains;
+				++st.count;
+			}
+		}
+	}
+	for (const auto &[key, st] : sharedTech)
+	{
+		if (st.count >= 2 && st.bestAmortGains > 0)
+		{
+			Choice c = st.next;
+			const long long amortCost = st.next.cost / st.count + st.bestExtraCost;
+			c.rate = (int)std::min<long long>(st.bestAmortGains * 1650 / 1000 * later / std::max(1LL, st.bestAmortPrices * later / 1000 + amortCost), INT_MAX);
+			consider(c, st.next.cost);
 		}
 	}
 
@@ -735,6 +992,15 @@ void AIArmyPlanner::chooseInvestment()
 			}
 			unsigned cost = 0;
 			m_self->heroes().availabilityAt(*m_logic, *m_self, button.hero, b.obj, &cost);
+			// Avoid early-game hoarding for 1500-3000g luxury heroes before we field a real core army (armyWorth includes +1000 base),
+			// and taper additional heroes once we already have one so weapon/armor tech gets funded first!
+			if (cost > 1200 && armyWorth < 3400)
+			{
+				continue;
+			}
+			// Do not let a discounted hero revive price double a dead hero's priority into an infinite revive loop that starves Armory/Forge tech!
+			const unsigned effHeroCost = std::max<unsigned>(cost, (unsigned)std::max(1, m_catalog->items()[(size_t)item].cost));
+			const long long heroScale = ownHeroes == 0 ? (cost > 1400 ? 750LL : 1000LL) : (550LL * 1000 / (1000 + 400LL * ownHeroes));
 			Choice c;
 			c.kind = Choice::Kind::Press;
 			c.item = item;
@@ -742,7 +1008,7 @@ void AIArmyPlanner::chooseInvestment()
 			c.slot = button.slot;
 			c.cost = (int)cost;
 			c.ready = fits;
-			c.rate = (int)std::min<long long>((long long)rateOf(item) * m_catalog->items()[(size_t)item].cost / std::max(1u, cost), INT_MAX);
+			c.rate = (int)std::min<long long>((long long)rateOf(item) * m_catalog->items()[(size_t)item].cost / effHeroCost * heroScale / 1000, INT_MAX);
 			c.goal = hero->getName();
 			consider(c, c.cost, fits ? 0 : std::max(0, m_catalog->items()[(size_t)item].commandPoints - m_means.freePoints) * kPerPoint);
 		}
@@ -760,6 +1026,7 @@ void AIArmyPlanner::look(GameLogic &logic, const Player &self, const AIKnowledge
 	m_act = &act;
 	m_plan = &plan;
 	m_means = means;
+	m_rateCache.assign(catalog.items().size(), -1);
 	weighFoes(known);
 	coverFoes();
 	m_reserved = 0;

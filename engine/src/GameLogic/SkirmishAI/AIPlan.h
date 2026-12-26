@@ -1,6 +1,6 @@
 // OpenBFME. GPL-3.0.
 //
-// AIPlan (Commander v2; OpenBFME, not a port): the numbers of the commander's economy that are tuned, not computed. Everything else it knows about a faction comes from
+// AIPlan (Commander v2; OpenBFME, not a port): the numbers of the commander that are tuned, not computed. Everything else it knows about a faction comes from
 // the loaded data. State of the brain: hashed and saved with it, so two commanders with different plans can play each other.
 
 #pragma once
@@ -10,24 +10,23 @@
 struct AIPlan
 {
 	// the economy
-	int openingFarms = 8;        ///< before the army gets more than its guard
-	int guardShare = 200;        ///< per mille of all it earned: soldiers worth that much come before everything else. An enemy nobody has seen may have as many
+	int firstFarms = 1;          ///< so many before the first production building, which then comes at once
+	int buildAhead = 120;        ///< seconds that AIBuildOrder plays in its head
+	int buildFuture = 1500;      ///< thousandths of a minute after them whose income counts
+	int buildRisk = 10000;       ///< per mille: what enemies whom no soldier meets burn in a minute, for each resource they are worth
+	int buildFight = 300;        ///< per mille: what a soldier is worth in a minute in which there is somebody to fight
 	int guardFrom = 800;         ///< the first resources earned that nobody has soldiers from yet
-	int guardHaste = 600;        ///< per mille of the income that goes to units while the guard is not complete
-	int armyShare = 600;         ///< per mille of the income after the opening
+	int armyShare = 600;         ///< per mille of the income that the army is taken to get
 	int laterShare = 400;        ///< per mille of the army's part that is saved for upgrades, heroes and better buildings while they are worth more than units
-	int farmHorizon = 2800;      ///< frames in which a farm must have paid off
-	int farmGain = 1500;         ///< per mille of its price that it must earn in them
 	int pointHorizon = 1700;     ///< frames of army money that the free command points should last for; when they do not, they have a price
 	int commandPointWorth = 1200; ///< per mille of that price
-	int workers = 3;
-	int patience = 20;           ///< seconds a building that could be paid waits for a free worker before another is hired
-	int caution = 120;           ///< per mille of a site's worth that is lost halfway to the enemy
-	int reach = 2000;            ///< how far from home it builds
+	int workers = 5;             ///< no more than that
+	int caution = 280;           ///< per mille of a site's worth that is lost halfway to the enemy
+	int reach = 2400;            ///< how far from home it builds
 	int danger = 250;            ///< no worker goes nearer to a known enemy
 	int gap = 50;                ///< the way left open around a production building
 	// the army
-	int factoryLoad = 1100;      ///< per mille: the part of its production buildings' capacity that the army's income may fill before another is built
+	int variety = 1000;          ///< per mille: how much less another production building of the same kind is worth
 	int armyHorizon = 1800;      ///< frames of army money that a purchase for later is weighed over
 	int heroReserve = 200;       ///< frames before a hero can be paid the barracks begin to leave him room
 	int heroWorth = 1300;        ///< per mille: a hero's abilities, levels and return from death, which the fight model does not see
@@ -47,6 +46,30 @@ struct AIPlan
 	int spellSight = 200;
 	int spellOther = 500;
 	int healWorth = 500;         ///< resources of damage within its circle that a healing power is cast for
+	// the war
+	int foeMemory = 300;         ///< frames a squad that left sight still counts in full
+	int foeFade = 2700;          ///< and those after which it does not count any more
+	int foeFar = 500;            ///< per mille of the enemies across the map who come to a fight
+	int foeShare = 650;          ///< per mille of what we earned that an enemy is taken to have spent on soldiers
+	int foeMost = 8000;          ///< resources: more soldiers than that nobody has
+	int attackLeft = 500;        ///< per mille of the host that must be left of a fight it looks for
+	int fullEase = 700;          ///< per mille of attackLeft that is enough when no more soldiers fit into the command points
+	int retireLeft = 250;        ///< per mille: a fight that leaves less is given up, unless it costs the enemy more
+	int lossWorth = 1200;        ///< per mille: our own soldiers against his
+	int parity = 2000;           ///< per mille of the army the enemy is taken to have: so many soldiers are needed when he can be here
+	int killWorth = 400;         ///< per mille: soldiers against buildings, when places to attack are compared
+	int countWorth = 2000;       ///< per mille of its price: a building that keeps the enemy in the game
+	int farmWorth = 1500;        ///< per mille of its price
+	int unknownWorth = 4000;     ///< resources: a start position nobody has looked at
+	int flagFuture = 4000;       ///< thousandths of a minute whose income a flag that pays is worth
+	int lairWorth = 300;         ///< resources
+	int lairGuards = 500;        ///< resources: who is taken to live in one
+	int raidShare = 350;         ///< per mille of the army that is out alone, a squad each, to burn farms
+	int raidDares = 1600;        ///< per mille of its own worth: the enemies beside its way that such a squad risks. The farm is worth more than the squad
+	int guardReach = 600;        ///< an enemy this near to a building of ours is a threat to it
+	int guardLeft = 600;         ///< per mille of the squads sent to meet some of them that must be left of the fight; more go until it is so
+	int guardMost = 500;         ///< per mille of the army: when that much is enough against those at home, the rest goes on
+	int columnWorth = 900;       ///< resources: reinforcements go out together
 
 	static constexpr int kMost = 100000; ///< every number is 0 .. this
 	struct Field

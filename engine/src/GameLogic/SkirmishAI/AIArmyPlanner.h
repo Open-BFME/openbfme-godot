@@ -66,6 +66,8 @@ public:
 		int pointsRising = 0;
 		int pointPrice = 0; ///< thousandths of a resource for one
 		bool growing = false; ///< more command points are on their way
+		bool allowExpensiveLater = true; ///< false early-game so Later doesn't hoard 1000g+ before core farms & army exist
+		int structureShareBoost = 0; ///< extra per-mille boost to structureShare from AIStrategist (siege push / walled enemy)
 	};
 	// the state of things for this look; everything below answers from it
 	void look(GameLogic &logic, const Player &self, const AIKnowledge &known, const AICatalog &catalog, const AIHoldings &have, AIActuator &act, const AIPlan &plan, const Means &means);
@@ -106,12 +108,18 @@ private:
 	{
 		std::string name;
 		bool evil = false;
-		std::vector<std::string> things; ///< its fighting units and production buildings
+		struct Thing
+		{
+			std::string name;
+			int need = 0; ///< resources until the first one stands: its own price, its building's and what has to be bought before
+		};
+		std::vector<Thing> things; ///< its fighting units and production buildings
 	};
 
 	const AIArsenal::Fighter &fighter(const ThingTemplate &tt, const UpgradeMaskType &held, bool evil, int rank = 1);
 	int strength(const AIArsenal::Fighter &own, const Foe &foe); ///< per mille: what one resource of it is worth against the foe
 	void weighFoes(const AIKnowledge &known);
+	int needOf(const AICatalog &catalog, const AICatalog::Item &item) const;
 	void coverFoes();
 	int rateOf(int item);                              ///< a new one of this kind, its command points priced
 	int gainOf(const Own &u, const UpgradeMaskType &with); ///< thousandths of a rate x resource
@@ -138,6 +146,9 @@ private:
 	bool m_full = false;
 	std::vector<Foe> m_foes;
 	std::vector<Own> m_own;
+	long long m_ownMeleeVal = 0;  ///< Owned + queued non-hero frontline melee value (combined-arms synergy)
+	long long m_ownRangedVal = 0; ///< Owned + queued non-hero, non-artillery ranged value (combined-arms synergy)
+	std::vector<int> m_rateCache; ///< per-look rateOf() cache (cleared each look)
 	struct Option
 	{
 		Choice what;

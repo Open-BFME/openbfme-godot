@@ -48,7 +48,7 @@ public:
 	struct Item
 	{
 		const ThingTemplate *tmpl = nullptr;
-		bool structure = false, worker = false, hero = false, horde = false, wall = false;
+		bool structure = false, worker = false, hero = false, horde = false, wall = false, waterOnly = false;
 		bool factory = false;       ///< a building that makes units which can fight
 		int cost = 0;               ///< without the player's discounts
 		int seconds = 0;

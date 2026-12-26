@@ -669,6 +669,111 @@ void AITactician::updateRallyPoints(const GameLogic &logic, const Player &self, 
 	}
 }
 
+// a squad that lost strength since the last look is under fire, and for three seconds after
+bool AITactician::feelsFire(const Object &unit, std::uint32_t now)
+{
+	const int curPm = std::clamp(ArmyValue::strengthOf(unit).permille(), 0, 1000);
+	OrderMemo &memo = m_memos[unit.getID()];
+	if (memo.actionKind != 0 && curPm < memo.lastHpPm)
+	{
+		memo.lastHitFrame = now;
+	}
+	memo.lastHpPm = curPm;
+	return memo.lastHitFrame > 0 && now <= memo.lastHitFrame + 15;
+}
+
+// one group against the enemies around it: the search picks every squad's script, the squads carry them out
+void AITactician::fightOut(const GameLogic &logic, const AIKnowledge &known, const std::vector<const Object *> &objs, std::vector<AICombatModel::Squad> squads,
+	std::vector<AICombatModel::Squad> enemies, int retreatX, int retreatY, AIActuator &act, std::uint32_t now)
+{
+	const AICombatModel::Engagement eng = AICombatModel::prepare(const_cast<GameLogic &>(logic), std::move(squads), std::move(enemies), retreatX, retreatY);
+	const AIPortfolioSearch::Plan plan = AIPortfolioSearch::search(eng);
+
+	// Prepare live coordinate/HP vectors + ranged focus / melee congestion trackers for target selection
+	std::vector<int> oHp(eng.own.size()), oX(eng.own.size()), oY(eng.own.size());
+	std::vector<int> eHp(eng.enemy.size()), eX(eng.enemy.size()), eY(eng.enemy.size());
+	for (size_t i = 0; i < eng.own.size(); ++i) { oHp[i] = eng.own[i].hp; oX[i] = eng.own[i].x; oY[i] = eng.own[i].y; }
+	for (size_t j = 0; j < eng.enemy.size(); ++j) { eHp[j] = eng.enemy[j].hp; eX[j] = eng.enemy[j].x; eY[j] = eng.enemy[j].y; }
+
+	// Compute unified primary ranged focus target: strongly prefer enemies ALREADY within weapon range of our ranged squads!
+	int rangedFocusIdx = -1;
+	{
+		long long bestFocusSc = LLONG_MIN;
+		for (int pass = 0; pass < 2 && rangedFocusIdx < 0; ++pass)
+		{
+			const int pad = pass == 0 ? 30 : 220;
+			for (size_t j = 0; j < eng.enemy.size(); ++j)
+			{
+				if (eHp[j] <= 0) continue;
+				long long totalRangedDps = 0;
+				int inReach = 0;
+				for (size_t i = 0; i < eng.own.size(); ++i)
+				{
+					if (!eng.own[i].isRanged) continue;
+					const int d = AICombatModel::dist2d(oX[i], oY[i], eX[j], eY[j]);
+					if (eng.own[i].minRange > 0 && d < eng.own[i].minRange) continue;
+					const long long dps = eng.dpsOwnToEnemy[i * eng.enemy.size() + j];
+					if (d <= eng.own[i].range + pad)
+					{
+						totalRangedDps += dps;
+						++inReach;
+					}
+				}
+				if (inReach == 0 || totalRangedDps <= 0) continue;
+				// Value-rate Lanchester priority: exact gold/sec destroyed, with strong finish bonus on single-entity heroes/monsters
+				// and mild finish bonus on hordes (never pulling archers onto 1-model cheap stragglers!)
+				const long long fullCost = std::max(50LL, (long long)eng.enemy[j].fighter.cost);
+				const long long maxHp = std::max(1LL, (long long)eng.enemy[j].maxHp);
+				const long long valRate = std::max(1LL, totalRangedDps * fullCost * 100 / maxHp);
+				long long finishPm = 1000;
+				if (eng.enemy[j].memberCount <= 1)
+				{
+					finishPm = std::clamp(maxHp * 1000 / std::max(1, eHp[j]), 1000LL, 3000LL);
+				}
+				else
+				{
+					finishPm = 1000 + 350LL * (maxHp - eHp[j]) / maxHp;
+					if (eHp[j] * 6 < maxHp && eng.enemy[j].value < 100000LL) finishPm = 550;
+				}
+				const long long sc = valRate * finishPm / 1000;
+				if (sc > bestFocusSc)
+				{
+					bestFocusSc = sc;
+					rangedFocusIdx = (int)j;
+				}
+			}
+		}
+	}
+
+	std::vector<int> assignedMelee(eng.enemy.size(), 0);
+	for (size_t i = 0; i < eng.own.size(); ++i)
+	{
+		const Object &unit = *objs[i];
+		const AICombatModel::Assignment &a = plan.assignments[i];
+		OrderMemo &memo = m_memos[unit.getID()];
+		int prevTgtIdx = -1;
+		if (memo.target != INVALID_ID)
+		{
+			for (size_t j = 0; j < eng.enemy.size(); ++j)
+			{
+				if (eng.enemy[j].id == memo.target)
+				{
+					prevTgtIdx = (int)j;
+					break;
+				}
+			}
+		}
+		const int tgtIdx = a.script == AICombatModel::Script::Retreat
+			? -1
+			: AICombatModel::pickTarget(eng, i, a.script, oHp, eHp, oX, oY, eX, eY, &assignedMelee, rangedFocusIdx, prevTgtIdx);
+		if (tgtIdx >= 0 && (size_t)tgtIdx < eng.enemy.size() && !eng.own[i].isRanged)
+		{
+			++assignedMelee[(size_t)tgtIdx];
+		}
+		executeSquad(logic, known, unit, eng, i, a, tgtIdx, act, memo, now);
+	}
+}
+
 void AITactician::think(const GameLogic &logic, const Player &self, const AIKnowledge &known, AIActuator &act, bool marchWhenClear)
 {
 	const std::uint32_t now = logic.getFrame();
@@ -753,14 +858,7 @@ void AITactician::think(const GameLogic &logic, const Player &self, const AIKnow
 	for (const Object *o : ownObjs)
 	{
 		AICombatModel::Squad sq = AICombatModel::fromOwnObject(mutLogic, self, *o);
-		const int curPm = std::clamp(ArmyValue::strengthOf(*o).permille(), 0, 1000);
-		OrderMemo &memo = m_memos[o->getID()];
-		if (memo.actionKind != 0 && curPm < memo.lastHpPm)
-		{
-			memo.lastHitFrame = now;
-		}
-		memo.lastHpPm = curPm;
-		sq.underFire = (memo.lastHitFrame > 0 && now <= memo.lastHitFrame + 15);
+		sq.underFire = feelsFire(*o, now);
 		ownSquads.push_back(std::move(sq));
 	}
 
@@ -850,92 +948,10 @@ void AITactician::think(const GameLogic &logic, const Player &self, const AIKnow
 				clampMapCoord(logic, gRetX, gRetY);
 			}
 
-			const AICombatModel::Engagement eng = AICombatModel::prepare(mutLogic, std::move(groupSquads), std::move(localEnemies), gRetX, gRetY);
-			const AIPortfolioSearch::Plan plan = AIPortfolioSearch::search(eng);
-
-			// Prepare live coordinate/HP vectors + ranged focus / melee congestion trackers for target selection
-			std::vector<int> oHp(eng.own.size()), oX(eng.own.size()), oY(eng.own.size());
-			std::vector<int> eHp(eng.enemy.size()), eX(eng.enemy.size()), eY(eng.enemy.size());
-			for (size_t i = 0; i < eng.own.size(); ++i) { oHp[i] = eng.own[i].hp; oX[i] = eng.own[i].x; oY[i] = eng.own[i].y; }
-			for (size_t j = 0; j < eng.enemy.size(); ++j) { eHp[j] = eng.enemy[j].hp; eX[j] = eng.enemy[j].x; eY[j] = eng.enemy[j].y; }
-
-			// Compute unified primary ranged focus target: strongly prefer enemies ALREADY within weapon range of our ranged squads!
-			int rangedFocusIdx = -1;
-			{
-				long long bestFocusSc = LLONG_MIN;
-				for (int pass = 0; pass < 2 && rangedFocusIdx < 0; ++pass)
-				{
-					const int pad = pass == 0 ? 30 : 220;
-					for (size_t j = 0; j < eng.enemy.size(); ++j)
-					{
-						if (eHp[j] <= 0) continue;
-						long long totalRangedDps = 0;
-						int inReach = 0;
-						for (size_t i = 0; i < eng.own.size(); ++i)
-						{
-							if (!eng.own[i].isRanged) continue;
-							const int d = AICombatModel::dist2d(oX[i], oY[i], eX[j], eY[j]);
-							if (eng.own[i].minRange > 0 && d < eng.own[i].minRange) continue;
-							const long long dps = eng.dpsOwnToEnemy[i * eng.enemy.size() + j];
-							if (d <= eng.own[i].range + pad)
-							{
-								totalRangedDps += dps;
-								++inReach;
-							}
-						}
-						if (inReach == 0 || totalRangedDps <= 0) continue;
-						// Value-rate Lanchester priority: exact gold/sec destroyed, with strong finish bonus on single-entity heroes/monsters
-						// and mild finish bonus on hordes (never pulling archers onto 1-model cheap stragglers!)
-						const long long fullCost = std::max(50LL, (long long)eng.enemy[j].fighter.cost);
-						const long long maxHp = std::max(1LL, (long long)eng.enemy[j].maxHp);
-						const long long valRate = std::max(1LL, totalRangedDps * fullCost * 100 / maxHp);
-						long long finishPm = 1000;
-						if (eng.enemy[j].memberCount <= 1)
-						{
-							finishPm = std::clamp(maxHp * 1000 / std::max(1, eHp[j]), 1000LL, 3000LL);
-						}
-						else
-						{
-							finishPm = 1000 + 350LL * (maxHp - eHp[j]) / maxHp;
-							if (eHp[j] * 6 < maxHp && eng.enemy[j].value < 100000LL) finishPm = 550;
-						}
-						const long long sc = valRate * finishPm / 1000;
-						if (sc > bestFocusSc)
-						{
-							bestFocusSc = sc;
-							rangedFocusIdx = (int)j;
-						}
-					}
-				}
-			}
-
-			std::vector<int> assignedMelee(eng.enemy.size(), 0);
-			for (size_t i = 0; i < eng.own.size(); ++i)
-			{
-				const Object &unit = *ownObjs[members[i]];
-				const AICombatModel::Assignment &a = plan.assignments[i];
-				OrderMemo &memo = m_memos[unit.getID()];
-				int prevTgtIdx = -1;
-				if (memo.target != INVALID_ID)
-				{
-					for (size_t j = 0; j < eng.enemy.size(); ++j)
-					{
-						if (eng.enemy[j].id == memo.target)
-						{
-							prevTgtIdx = (int)j;
-							break;
-						}
-					}
-				}
-				const int tgtIdx = a.script == AICombatModel::Script::Retreat
-					? -1
-					: AICombatModel::pickTarget(eng, i, a.script, oHp, eHp, oX, oY, eX, eY, &assignedMelee, rangedFocusIdx, prevTgtIdx);
-				if (tgtIdx >= 0 && (size_t)tgtIdx < eng.enemy.size() && !eng.own[i].isRanged)
-				{
-					++assignedMelee[(size_t)tgtIdx];
-				}
-				executeSquad(logic, known, unit, eng, i, a, tgtIdx, act, memo, now);
-			}
+			std::vector<const Object *> groupObjs;
+			groupObjs.reserve(members.size());
+			for (size_t idx : members) groupObjs.push_back(ownObjs[idx]);
+			fightOut(logic, known, groupObjs, std::move(groupSquads), std::move(localEnemies), gRetX, gRetY, act, now);
 		}
 		else if (marchWhenClear && !allEnemies.empty())
 		{
@@ -1035,7 +1051,7 @@ void AITactician::xfer(Xfer &x)
 			x.xferInt(&stance);
 			AIXfer::inRange(stance, 1, 3, "commander: tactician stance");
 			x.xferInt(&actionKind);
-			AIXfer::inRange(actionKind, 0, 5, "commander: tactician actionKind");
+			AIXfer::inRange(actionKind, 0, 6, "commander: tactician actionKind");
 			x.xferObjectID(&m.target);
 			x.xferInt(&dstX);
 			AIXfer::inRange(dstX, -kCoordBound, kCoordBound, "commander: tactician dstX");
@@ -1071,7 +1087,7 @@ void AITactician::xfer(Xfer &x)
 			x.xferInt(&stance);
 			AIXfer::inRange(stance, 1, 3, "commander: tactician stance");
 			x.xferInt(&actionKind);
-			AIXfer::inRange(actionKind, 0, 5, "commander: tactician actionKind");
+			AIXfer::inRange(actionKind, 0, 6, "commander: tactician actionKind");
 			x.xferObjectID(&m.target);
 			x.xferInt(&dstX);
 			AIXfer::inRange(dstX, -kCoordBound, kCoordBound, "commander: tactician dstX");

@@ -63,9 +63,13 @@ def make_pairs(count, factions, maps, seed):
     return [{"pair": i, "f": next(matchups), "map": next(places), "seed": streams[2].getrandbits(31)} for i in range(count)]
 
 
-def job_of(pair, game, a, b, frames, cash, hash_every, audit):
+def job_of(pair, game, a, b, frames, cash, hash_every, audit, plans=("", ""), extra=None):
+    """`plans`: other plan numbers of A and of B; `extra`: more keys of the harness's job line."""
     controllers = (a, b) if game == 0 else (b, a)
+    seats = plans if game == 0 else plans[::-1]
     return {
+        **(extra or {}),
+        **{f"plan{seat}": plan for seat, plan in enumerate(seats) if plan},
         "id": f"{pair['pair']}.{game}",
         "map": pair["map"],
         "seed": pair["seed"],
@@ -87,6 +91,7 @@ class Worker:
     """One harness process, restarted after a crash or a timeout."""
 
     retry_seconds = 4.0
+    most_mib = 1700  # a fresh one needs 1,200; long matches leave their heap larger than the next one needs
 
     def __init__(self, pool, command, env, log):
         self.pool, self.command, self.env, self.log = pool, command, env, log
@@ -134,8 +139,8 @@ class Worker:
             self.process.stdin.write(("\t".join(f"{k}={v}" for k, v in job.items()) + "\n").encode())
             self.process.stdin.flush()
             result = self._read(timeout)
-            if result["status"] == "engine_error":
-                self.stop()  # the harness ends itself after one
+            if result["status"] == "engine_error" or result.get("rssMiB", 0) > self.most_mib:
+                self.stop()  # after an error the harness ends itself
         except TimeoutError:
             self.stop()
             result = {"id": job["id"], "status": "timeout" if status == "crashed" else status}
@@ -311,6 +316,9 @@ def main():
     ap.add_argument("--hash", type=int, default=25)
     ap.add_argument("--audit", type=int, default=0, help="check AIFair against the client's picture every N frames")
     ap.add_argument("--verify", type=int, default=0, help="replay N matches and compare the chained state hash")
+    ap.add_argument("--plan-a", default="", help="other numbers for A's plan, name:value,name:value (AIPlan)")
+    ap.add_argument("--plan-b", default="", help="the same for B")
+    ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="another key of the harness's jobs, e.g. film=50 or journal=1; repeatable")
     ap.add_argument("--timeout", type=float, default=3600, help="wall-clock seconds a match may take")
     ap.add_argument("--harness", type=pathlib.Path, default=ENGINE / "build" / "openbfme_eval_harness")
     ap.add_argument("--pool", action="append", help="NAME=COUNT[:COMMAND], repeatable; default local=8")
@@ -327,7 +335,8 @@ def main():
         ap.error(f"not in the loaded data: {', '.join(unknown)}")
     pairs = make_pairs(args.pairs, factions, maps, args.seed)
     frames = round(args.minutes * FRAMES_PER_MINUTE)
-    jobs = [job_of(p, g, args.a, args.b, frames, args.cash, args.hash, args.audit) for p in pairs for g in (0, 1)]
+    extra = dict(item.split("=", 1) for item in args.set)
+    jobs = [job_of(p, g, args.a, args.b, frames, args.cash, args.hash, args.audit, (args.plan_a, args.plan_b), extra) for p in pairs for g in (0, 1)]
 
     args.out.mkdir(parents=True)
     (args.out / "setup.json").write_text(json.dumps({**{k: str(v) for k, v in vars(args).items()}, "mapsUsed": maps, "factionsUsed": factions}, indent=1))
