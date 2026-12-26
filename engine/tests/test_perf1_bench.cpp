@@ -634,6 +634,10 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // 0x6EA1F2). Re-measured with OPENBFME_PERF1_REGEN=1 and verified bit-for-bit across 1, 2, 4, 6, and 20 threads in test_perf2_determinism.
 // pin: #676 (a porter's GiveUpgradeUpdate starts no search at its creation, RW 0x89FB64 / the empty onObjectCreated RW 0x63F3BF): the module's hashed state moves
 // the skirmish from frame 0; the big battle and the allied blob are unchanged. Re-measured on main b9102c9b + the fix with OPENBFME_PERF1_REGEN=1.
+// pin: Object::onDie sets DYING on every dead object (RW 0x699027, BFME2 0x698642), not only on one with an AI: the skirmish moves from vector frame 534 (logic
+// frame 536), where the first TaintTreeSeed, an object without an AI, dies. The old vector comes back whenever no such dead object is left, until a SignalFire
+// is destroyed (logic frame 2354) and stays as a ruin. The big battle and the allied blob do not move. Re-measured with
+// OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
