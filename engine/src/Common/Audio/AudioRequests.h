@@ -18,6 +18,8 @@ namespace AudioApi
 // lane CAMP-1H: an Eva event by name at a position (or none) for TheEva (RW 0x5DD9EE); from the logic worker it is queued for the audio owner (S-814).
 // false: unknown / no Eva / dropped (the logic never reads it). Also declared in AudioEntryPoints.h
 bool reportEva(const std::string &eventName, const Coord3D *position);
+// `position`: where the voice comes from; `where`: where it happened, the jump-to location (RW 0x5DD9EE's third argument)
+bool reportEva(const std::string &eventName, const Coord3D *position, const Coord3D *where);
 // Parsed EvaEventStore index (RW 0x5DD9EE); -1 is None. Uses the same audio-owner queue as named reports.
 bool reportEva(int eventIndex, const Coord3D *position);
 std::uint32_t playSoundForObject(const std::string &eventName, std::uint32_t objectId, int owningPlayerIndex = -1);

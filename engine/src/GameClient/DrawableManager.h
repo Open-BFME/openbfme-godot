@@ -22,6 +22,7 @@
 #include "GameClient/MapObjectDrawables.h"
 #include "GameLogic/GameLogic.h"
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <set>
@@ -87,6 +88,14 @@ public:
 	// render side: animations by elapsed render milliseconds, then the interpolated poses (alpha in [0, 1))
 	void advance(double elapsedMs);
 	void syncTransforms(const LogicSnapshot &snapshot, double alpha, bool interpolate);
+	// Wave 2 (#642): drives pending EvaAnnounceClientCreate ClientUpdate modules (BFME2 0x004C9A82). `presented`: the snapshot the device draws; what its shroud
+	// hides counts as hidden only while that shroud is displayed (ShroudView::displayed)
+	void updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented,
+		const std::function<void(const std::string &, const Coord3D *)> &reportEva = {});
+
+	// EvaSighting.h: the drawables the shroud uncovered since the last call, on the HUD's pass (the logic worker is idle). Without `report` TheEva hears them
+	void updateEvaSightings(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented, float voiceScanRange,
+		const EvaSighting::ReportFn &report = {});
 
 	struct Report
 	{
@@ -156,6 +165,8 @@ private:
 	size_t m_dependencyUpdates = 0; ///< lane COMBAT-4: dependent drawables whose shared flags changed (RW 0x4BF2D8)
 	std::uint32_t m_nextSeq = 0;
 	size_t m_eventsApplied = 0;
+	std::atomic<bool> m_anyUncovered{ false }; ///< a drawable waits for updateEvaSightings (set by the sync's chunks)
+	std::vector<DrawableID> m_pendingEvaAnnounces; ///< Wave 2 (#642): drawables with pending EvaAnnounceClientCreate modules
 	void advanceClientFrame(double elapsedMs); ///< LOCAL-25: the 30 Hz client frame step (DrawablePhysics.cpp, client only)
 	double m_clientClockMs = 0.0;
 	unsigned m_clientFrame = 0; ///< LOCAL-25: the shared client frame counter the presentation physics steps by

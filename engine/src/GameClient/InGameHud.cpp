@@ -2,6 +2,7 @@
 // See InGameHud.h.
 
 #include "Common/BfmeGame.h"
+#include "GameClient/Eva.h"
 #include "GameClient/InGameHud.h"
 #include "GameClient/MouseoverTooltip.h"
 #include "GameClient/BeaconClientUpdate.h"
@@ -1889,6 +1890,11 @@ void InGameHud::presentBeacons()
 		}
 		}
 	}
+	// Wave 2 (#642): EvaAnnounceClientCreate announcements for newly created drawables
+	m_config.game.drawables().updateEvaAnnouncements(logic, local, m_config.game.presentedSnapshot().get());
+	// EvaSighting.h: what the shroud uncovered
+	const Eva *eva = AudioApi::currentEva();
+	m_config.game.drawables().updateEvaSightings(logic, local, m_config.game.presentedSnapshot().get(), eva ? eva->enemySightedVoiceScanRange() : 0.0f);
 	// BeaconClientUpdate (RW 0x8CDCE9) once per logic frame: a shown beacon's minimap pulse, a hidden one stays hidden (the drawable may come later)
 	const std::uint32_t frame = logic.getFrame();
 	if (frame == m_beaconPulseFrame || m_beaconObjects.empty())

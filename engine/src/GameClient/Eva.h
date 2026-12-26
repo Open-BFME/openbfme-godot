@@ -44,8 +44,10 @@ public:
 
 	// The event `index` (EvaEventStore) / `name` happened. false: the event is unknown, Eva is disabled or the event was dropped on the spot (an identical
 	// event inside its TimeBetweenEventsMS).
-	bool reportEvent(int index, const Coord3D *position, double nowMs);
-	bool reportEventByName(const std::string &name, const Coord3D *position, double nowMs);
+	// `position`: where the voice comes from; `where`: where it happened, the jump-to location (RW 0x5DC455; none: `position`)
+	bool reportEvent(int index, const Coord3D *position, double nowMs, const Coord3D *where = nullptr);
+	bool reportEventByName(const std::string &name, const Coord3D *position, double nowMs, const Coord3D *where = nullptr);
+	float enemySightedVoiceScanRange() const { return m_ini.eva.miscEvaData().enemySightedMaxVoicePositionScanRange; } // TheEva + 0x80
 	void update(double nowMs);
 	void reset();
 

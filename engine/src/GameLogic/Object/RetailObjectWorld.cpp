@@ -240,6 +240,12 @@ GlobalOwnerChain<AudioExists> &weaponTemplateChain()
 	static thread_local ThreadOwnerChain<AudioExists> chain(TheContainParseHooks().weaponTemplateExists);
 	return chain.get();
 }
+using EvaIndex = std::function<int(const std::string &)>;
+GlobalOwnerChain<EvaIndex> &evaChain()
+{
+	static thread_local ThreadOwnerChain<EvaIndex> chain(TheContainParseHooks().evaEventIndex);
+	return chain.get();
+}
 // The place of a world that is selected now on this thread: above all the others, whose places are lower. Never 0, the place of a world that is not registered
 std::uint64_t nextPlace()
 {
@@ -270,6 +276,8 @@ void RetailObjectWorld::registerContext(std::uint64_t place)
 	// AUDIO-1: object parsing (OpenContain / HordeContain sound fields) asks whether an audio event exists. No AudioManager exists at INI time,
 	// so the predicate is AudioApi::isValidEvent's own (a non-empty name present in the parsed event table), applied to THIS world's table.
 	audioChain().install(this, [this](const std::string &name) { return !name.empty() && m_s->m_audio->infos.contains(name); }, place);
+	// #642: the Eva names of object modules (EvaAnnounceClientCreate RW 0x5DE588 -> 0x5DE0D8, S-083): this world's TheEva table, as the upgrades' names
+	evaChain().install(this, [this](const std::string &name) { return m_s->m_audio->eva.findIndex(name, false); }, place);
 	m_s->m_weaponStores.install(place); // WEAPON-1
 	m_s->m_spellStores->install(place); // SPELL-1
 	// GARRISON-2: TransportContain's GrabWeapon / ThrowOutPassengersLandingWarhead resolve through TheWeaponStore (RW 0x73AE79 -> 0x6CC5DF: an unknown name is a
@@ -292,6 +300,7 @@ void RetailObjectWorld::unregisterContext()
 	createAHeroChain().remove(this);
 	fxListChain().remove(this);
 	audioChain().remove(this);
+	evaChain().remove(this);
 	weaponTemplateChain().remove(this);
 	m_s->m_weaponStores.uninstall();
 	m_s->m_spellStores->uninstall();

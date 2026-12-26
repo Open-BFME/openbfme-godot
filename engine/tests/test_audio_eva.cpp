@@ -211,6 +211,10 @@ TEST_CASE("eva: jump-to locations merge by distance, expire, and cycle; disablin
 	CHECK(got.x == 130.0f);
 	r.run(61000.0); // MaxMillisecondsToKeepJumpToEvents = 60000
 	CHECK_FALSE(r.eva->nextJumpToLocation(r.t, &got));
+	// a report that names where it happened (RW 0x5DC455): the jump goes there, not to the voice's place
+	r.eva->reportEventByName("Slow", &a, r.t, &c);
+	REQUIRE(r.eva->nextJumpToLocation(r.t, &got));
+	CHECK(got.x == 900.0f);
 	r.eva->setEnabled(false);
 	CHECK_FALSE(r.eva->reportEventByName("BuildingLost", nullptr, r.t));
 }

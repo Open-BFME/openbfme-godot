@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/EvaSighting.cpp",
+  "reason": "the local player's sighting announcements (RW 0x678C69) when the shroud uncovers a drawable; presentation/audio only, never mutates simulation state"
+ }
+]

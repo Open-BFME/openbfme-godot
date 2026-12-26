@@ -1163,6 +1163,13 @@ void CastleBehavior::forEachMember(bool kill)
 			logic.destroyObject(o); // RW 0x797F49
 		}
 	};
+	forEachPart(apply);
+}
+
+void CastleBehavior::forEachPart(const std::function<void(Object *)> &apply)
+{
+	Object *castle = getObject();
+	GameLogic &logic = castle->logic();
 	apply(castle);
 	apply(occupantOf(*castle)); // RW 0x7999F8: the +0x20 interface's slot 0x18
 	for (const std::vector<ObjectID> *list : { &m_defenseFoundations, &m_foundations, &m_crew, &m_members })
