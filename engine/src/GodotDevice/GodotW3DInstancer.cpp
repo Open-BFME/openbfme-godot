@@ -1245,9 +1245,15 @@ int64_t W3DInstancer::prepare_model_mesh(const String &model_name, int64_t index
 		const auto &sub = proto->SubObjects[index++];
 		if (sub.Type == RenderSubObject::SUB_MESH && !sub.Mesh->Is_Hidden())
 		{
+			// As in add_model, one bad mesh does not invalidate its siblings.
+			// build_mesh caches the failed entry too, so report its errors here.
+			const auto firstError = Errors.size();
 			if (!build_mesh(*sub.Mesh, Errors))
 			{
-				return -1;
+				for (size_t i = firstError; i < Errors.size(); ++i)
+				{
+					UtilityFunctions::push_error("W3DInstancer: ", model_name, ": ", toGodot(Errors[i]));
+				}
 			}
 			break;
 		}

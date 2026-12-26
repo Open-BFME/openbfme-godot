@@ -15,7 +15,15 @@ class FakeShell extends RefCounted:
 		return point
 
 class FakeGame extends Node:
+	enum State { MENU, PLAYING }
+	var _state := State.MENU
 	var _shell := FakeShell.new()
+
+class FailedPreview extends Preview:
+	var attempts := 0
+	func _prepare_map() -> bool:
+		attempts += 1
+		return false
 
 class FakeLivingWorld extends RefCounted:
 	var lighting_calls := 0
@@ -35,6 +43,18 @@ func _check(ok: bool, message: String) -> void:
 
 func _initialize() -> void:
 	var game := FakeGame.new()
+	var failed := FailedPreview.new()
+	failed.init(game)
+	game._shell.state = {"found": true, "visible": true, "region_campaign": "fixture"}
+	failed.tick()
+	failed.tick()
+	_check(failed.attempts == 1, "a failed map does not retry each tick")
+	_check(not failed.is_processing() and not failed.view.visible, "a failed map stops preparation")
+	failed.prepare_setup()
+	failed.tick()
+	_check(failed.attempts == 2, "a new visit can retry a failed map once")
+	failed.free()
+	game._shell.state = {"found": false}
 	var preview := Preview.new()
 	preview.init(game)
 	preview.prepare_setup()
@@ -83,6 +103,17 @@ func _initialize() -> void:
 	game._shell.state.visible = true
 	preview.tick()
 	_check(preview.is_processing() and not preview.view.visible, "reopening resumes the existing build")
+	# game.gd stops ticking a hidden preview when a battle starts. Exercise
+	# _process directly without an intervening tick from the menu.
+	var slices := [0]
+	preview.prepare_frame.connect(func(): slices[0] += 1)
+	game._state = FakeGame.State.PLAYING
+	preview._process(0.016)
+	_check(slices[0] == 0, "a hidden preview cannot advance outside the menu")
+	game._state = FakeGame.State.MENU
+	preview.tick()
+	preview._process(0.016)
+	_check(slices[0] == 1, "the menu can resume preparation after a battle")
 	preview.preparing = false
 	preview.set_process(false)
 	preview.map_ready = false

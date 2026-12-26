@@ -5,6 +5,8 @@ const Preview := preload("res://scripts/wotr_preview.gd")
 var failures := 0
 
 class GameStub extends Node:
+	enum State { MENU }
+	var _state := State.MENU
 	var _shell: Node
 
 class LightingStub extends RefCounted:

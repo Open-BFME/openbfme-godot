@@ -15,6 +15,7 @@ const PREVIEW_BUDGET_US := 6000
 signal prepare_frame
 var requested := false
 var preparing := false
+var map_failed := false
 var map_ready := true
 var regions: Array = []
 var fills := {}              # region index -> MeshInstance3D (LMR_Fill: the pick bodies)
@@ -44,10 +45,15 @@ func init(game_node: Node) -> void:
 
 
 func prepare_setup() -> void:
+	map_failed = false # Retry a failed map only on a new War of the Ring request.
 	requested = true
 
 
 func _process(_delta: float) -> void:
+	# A battle can start while the preview is hidden and no longer ticked.
+	if game._state != game.State.MENU:
+		set_process(false)
+		return
 	prepare_frame.emit()
 
 
@@ -57,7 +63,11 @@ func _prepare(campaign: String) -> void:
 	preparing = true
 	set_process(true)
 	if vp == null and not await _prepare_map():
+		map_failed = true
 		requested = false
+		if vp != null:
+			vp.queue_free()
+			vp = null
 	elif not campaign.is_empty():
 		await _build(campaign)
 	preparing = false
@@ -66,6 +76,12 @@ func _prepare(campaign: String) -> void:
 
 ## game.gd's frame: show the preview while the strategic setup's LivingWorld gadget is on screen
 func tick() -> void:
+	if map_failed or game._state != game.State.MENU:
+		if view.visible:
+			_set_preview_visible(false)
+			_set_hover(-1)
+		set_process(false)
+		return
 	var st: Dictionary = game._shell.strategic_setup({"kind": "state"})
 	var shown := bool(st.get("found", false)) and bool(st.get("visible", false))
 	if requested and not game._shell.shell_stack().has("Skirmish.apt"):
@@ -152,7 +168,10 @@ func _prepare_map() -> bool:
 	var mi: Dictionary = data.map_info
 	var instancer: Node3D = ClassDB.instantiate("W3DInstancer")
 	vp.add_child(instancer)
-	instancer.setup(game._fs)
+	var setup: Dictionary = instancer.setup(game._fs)
+	if not setup.ok:
+		push_error("WotR preview: " + str(setup.errors))
+		return false
 	var index := 0
 	var deadline := Time.get_ticks_usec() + PREVIEW_BUDGET_US
 	while true:
@@ -164,26 +183,28 @@ func _prepare_map() -> bool:
 			deadline = Time.get_ticks_usec() + PREVIEW_BUDGET_US
 	if index < 0:
 		push_error("WotR preview: " + str(instancer.get_errors()))
-		vp.queue_free()
-		vp = null
 		return false
 	await prepare_frame
 	var model: int = instancer.add_model(mi.map_object)
-	if model >= 0:
-		var rep: Dictionary = instancer.get_model_report(model)
-		var inst: int = instancer.add_instance(model, Transform3D.IDENTITY)
-		var hidden := PackedStringArray()
-		var cloud_border := str(mi.get("cloud_border_sub_object", "")).to_upper()
-		var text_layer := str(mi.get("text_layer_sub_object", "")).to_upper()
-		for so in rep.sub_objects:
-			var sub := str(so.name).to_upper()
-			# as the strategic map (wotr.gd _build_map, S-1335): the IMPASSABLE overlays and the border cloud are hidden; the preview also leaves out
-			# TextLayerSubObject ("text plane": the names and the territory lines), which retail's setup preview does not show (the owner's RotWK 2.01
-			# screenshot) [presentation; the preview mode's own rule was not read]
-			if sub.contains("IMPASSABLE") or sub.ends_with(".PLANE03") or (not cloud_border.is_empty() and sub.get_slice(".", 1) == cloud_border) \
-					or (not text_layer.is_empty() and sub.get_slice(".", 1) == text_layer):
-				hidden.append(str(so.name))
-		instancer.set_instance_hidden_subobjects(inst, hidden)
+	if model < 0:
+		return false # add_model reports the failed model.
+	var rep: Dictionary = instancer.get_model_report(model)
+	var inst: int = instancer.add_instance(model, Transform3D.IDENTITY)
+	if inst < 0:
+		push_error("WotR preview: " + str(instancer.get_errors()))
+		return false
+	var hidden := PackedStringArray()
+	var cloud_border := str(mi.get("cloud_border_sub_object", "")).to_upper()
+	var text_layer := str(mi.get("text_layer_sub_object", "")).to_upper()
+	for so in rep.sub_objects:
+		var sub := str(so.name).to_upper()
+		# as the strategic map (wotr.gd _build_map, S-1335): the IMPASSABLE overlays and the border cloud are hidden; the preview also leaves out
+		# TextLayerSubObject ("text plane": the names and the territory lines), which retail's setup preview does not show (the owner's RotWK 2.01
+		# screenshot) [presentation; the preview mode's own rule was not read]
+		if sub.contains("IMPASSABLE") or sub.ends_with(".PLANE03") or (not cloud_border.is_empty() and sub.get_slice(".", 1) == cloud_border) \
+				or (not text_layer.is_empty() and sub.get_slice(".", 1) == text_layer):
+			hidden.append(str(so.name))
+	instancer.set_instance_hidden_subobjects(inst, hidden)
 	cam = Camera3D.new()
 	cam.fov = 45
 	cam.near = 5.0
