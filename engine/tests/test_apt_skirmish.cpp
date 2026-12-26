@@ -2593,13 +2593,44 @@ TEST_CASE("retail strategic setup (WOTR-1): War of the Ring's Skirmish.apt shows
 	// clicks: a free region goes to the next slot without a start (RW 0x975C3A: the local player, then the host's AI)
 	const SkirmishGameInfo &gi = fx.screen->setup()->info();
 	CHECK(fx.screen->nextStartSlot() == 0);
+	// issue #761: the free start regions the preview rings (RW 0x977232): every enabled one outside DisallowStartInRegions; none without that list (RW 0x901291)
+	CHECK(fx.screen->freeStartRegions() == std::vector<int>{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 });
+	info.scenarios[1].disableRegions = { "Filler3" };
+	CHECK(fx.screen->freeStartRegions() == std::vector<int>{ 0, 1, 2, 4, 5, 6, 7, 8, 9, 10 });
+	info.scenarios[1].disableRegions.clear();
+	info.scenarios[1].disallowStartInRegions.clear();
+	CHECK(fx.screen->freeStartRegions().empty());
+	info.scenarios[1].disallowStartInRegions = { "Rohan" };
 	CHECK(fx.screen->clickRegion(9, true));
 	CHECK(gi.slots[0].startPos == 9);
 	CHECK(fx.screen->nextStartSlot() == 1);
 	CHECK(fx.screen->clickRegion(10, true));
 	CHECK(gi.slots[1].startPos == 10);
 	CHECK(fx.screen->nextStartSlot() == -1);
-	CHECK(fx.screen->regionHolders() == std::vector<std::pair<int, int>>{ { 9, 0 }, { 10, 1 } });
+	using Held = std::vector<AptSkirmish::HeldRegion>;
+	CHECK(fx.screen->regionHolders() == Held{ { 9, 0, true }, { 10, 1, true } });
+	CHECK(fx.screen->freeStartRegions() == std::vector<int>{ 0, 1, 2, 3, 4, 5, 6, 7, 8 }); // a held region is not free
+	// a start region holds its whole OwnershipSet (RW 0x901FA7): the set's StartRegion and the start region ringed, the rest filled (RW 0x9770CF), none of it free
+	LivingWorld::OwnershipSet eriadorRealm;
+	eriadorRealm.regions = { "Filler2", "Rivendell", "Filler0" };
+	eriadorRealm.startRegion = "Filler0";
+	LivingWorld::OwnershipSet mordorRealm;
+	mordorRealm.regions = { "Mordor", "Filler5" };
+	info.scenarios[1].ownershipSets = { eriadorRealm, mordorRealm };
+	CHECK(fx.screen->regionHolders() == Held{ { 0, 0, true }, { 2, 0, false }, { 9, 0, true }, { 10, 1, true }, { 5, 1, false } });
+	CHECK(fx.screen->freeStartRegions() == std::vector<int>{ 1, 3, 4, 6, 7, 8 });
+	// the mouse over any region of a set lights the set (RW 0x7EFFFD) and shows the text of the one a slot holds (RW 0x976D64); a refused region lights none
+	fx.screen->hoverRegion(2);
+	CHECK(fx.screen->hoveredRegions() == std::vector<int>{ 2, 9, 0 });
+	CHECK(GadgetListBoxGetText(fx.screen->territoryDescriptionWindow(), 0).rfind(u"Rivendell\n", 0) == 0);
+	fx.screen->hoverRegion(4);
+	CHECK(fx.screen->hoveredRegions() == std::vector<int>{ 4 });
+	info.scenarios[1].disableRegions = { "Filler4" };
+	CHECK(fx.screen->hoveredRegions().empty()); // the mouse rests, the region stops being a start
+	info.scenarios[1].disableRegions.clear();
+	fx.screen->hoverRegion(11);
+	CHECK(fx.screen->hoveredRegions().empty());
+	info.scenarios[1].ownershipSets.clear();
 	// a right click frees a held region (RW 0x845830, 0x4009); a left click on a free region gives it out again
 	CHECK(fx.screen->clickRegion(10, false));
 	CHECK(gi.slots[1].startPos == -1);

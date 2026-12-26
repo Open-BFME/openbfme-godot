@@ -17,6 +17,7 @@
 #include "Common/PlayerHeroList.h"
 #include "Common/PlayerScience.h"
 #include "GameClient/GUI/Skirmish/IniSkirmishSetupSource.h"
+#include "GameClient/GUI/Skirmish/LivingWorldShellInfo.h"
 #include "GameClient/EndGame.h"
 #include "GameClient/LiveGame.h"
 #include "GameEngineDevice/Win32Device/Common/Win32BIGFileSystem.h"
@@ -412,6 +413,56 @@ TEST_CASE("wotr1 data: retail's refusals (unknown nugget, unknown player type, r
 		CHECK(std::string(e.what()).find("[S-1321]") != std::string::npos);
 	}
 	checkThrowsStartingWith(s, "LivingWorldBuilding W\n BuildingNugget StrengthenArmy T\n  Bonus = 1 Armor:90%\n  Bonus = 1 Weapon:90%\n End\nEnd\n", "Duplicate MinCount entries of 1");
+}
+
+TEST_CASE("wotr1 setup: a start region stands for its OwnershipSet, not for a StartingRestriction (RW 0x901FA7, RW 0x9011CF)")
+{
+	LivingWorldStores s;
+	parseText(s, R"(
+LivingWorldRegionCampaign Realms
+	Region A
+		MapName = "MAP A"
+	End
+	Region B
+		MapName = "MAP B"
+	End
+	Region C
+		MapName = "MAP C"
+	End
+	Region D
+		MapName = "MAP D"
+	End
+End
+LivingWorldCampaign RealmScenario
+	Scenario
+		RegionCampaign = Realms
+		OwnershipSet
+			Regions = C A
+			StartRegion = A
+		End
+		OwnershipSet
+			Regions = D
+		End
+		StartingRestriction
+			Regions = B C
+		End
+	End
+End
+)");
+	const LivingWorldShellInfo info = LivingWorldShellInfo::fromStores(s);
+	REQUIRE(info.scenarios.size() == 1);
+	REQUIRE(info.regionCampaigns.size() == 1);
+	auto realm = [&](int region) { return LivingWorldStartRealm::of(info.scenarios[0], info.regionCampaigns[0], region); };
+	CHECK(realm(2).regions == std::vector<int>{ 2, 0 }); // C: its set in the set's order, whose StartRegion is A
+	CHECK(realm(2).home == 0);
+	CHECK(realm(0).regions == std::vector<int>{ 2, 0 });
+	CHECK(realm(0).home == 0);
+	CHECK(realm(1).regions == std::vector<int>{ 1 }); // B: only a StartingRestriction names it
+	CHECK(realm(1).home == 1);
+	CHECK(realm(3).regions == std::vector<int>{ 3 }); // D: a set without a StartRegion
+	CHECK(realm(3).home == 3);
+	CHECK(realm(4).regions.empty());
+	CHECK(realm(-1).home == -1);
 }
 
 TEST_CASE("wotr1 logic: start places capitals, armies and the treasury")
