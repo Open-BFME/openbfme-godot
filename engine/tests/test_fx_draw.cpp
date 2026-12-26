@@ -2,7 +2,7 @@
 //
 // Expectations are derived by hand from the INI text and the draw rules of the lane notes (fx-draw.md, fx-draw-gpu.md): doParticles order
 // (RW 0x44c84a: SortLevel 1 deferred, reverse list order), the DefaultDraw arrays (RW 0x961dfc: size / colour / alpha / angle byte), the
-// vertex colour quantisation (RW 0x57d640), ribbons (RW 0x9624b9), quads (RW 0x963481) and the stops S-194 / S-195.
+// vertex colour quantisation (RW 0x57d640), ribbons (RW 0x9624b9), quads (RW 0x963481) and the stop S-194.
 
 #include "FxTestUtil.h"
 
@@ -74,7 +74,7 @@ TEST_CASE("draw: SortLevel 1 systems are deferred and drawn last in reverse list
 	CHECK(!batches[1].deferred);
 }
 
-TEST_CASE("draw: invisible particles are skipped; the stops S-194 (smudge) and S-195 (drawable) are reported")
+TEST_CASE("draw: invisible particles are skipped; the stop S-194 (smudge) is reported")
 {
 	const std::string sys = "    Lifetime = 50 50\n    Size = 1 1\n    BurstCount = 1 1\n    BurstDelay = 100 100\n";
 	Sim sim(withDraw("Smudge", sys + "    Type = SMUDGE\n", std::string(kPointOrtho), kDefaultDraw) +
@@ -87,9 +87,8 @@ TEST_CASE("draw: invisible particles are skipped; the stops S-194 (smudge) and S
 	const std::vector<DrawBatch> batches = builder.build(*sim.mgr, DrawCamera());
 	CHECK(batches.empty()); // the smudge and the render-object system draw nothing here
 	const std::vector<std::string> u = builder.unverified();
-	REQUIRE(u.size() == 2u);
+	REQUIRE(u.size() == 1u);
 	CHECK(u[0].compare(0, 5, "S-194") == 0);
-	CHECK(u[1].compare(0, 5, "S-195") == 0);
 }
 
 TEST_CASE("draw: GPU particles carry the spawn record and the GpuDraw parameters (RW 0x7b1141, 0x5f61b1)")

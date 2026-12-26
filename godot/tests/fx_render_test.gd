@@ -80,6 +80,7 @@ func _run() -> int:
 	await _case_soft_ground()
 	await _case_manual_step()
 	await _case_culling()
+	await _case_render_objects(fs)
 	return EXIT_PASS if _failures == 0 else EXIT_FAIL
 
 
@@ -393,3 +394,106 @@ func _case_culling() -> void:
 	_fx.advance(0.001)
 	_check(int(_fx.get_stats().rebuilds_skipped) == s0 + 1, "a camera move rebuilds them")
 	_camera.position.x -= 1.0
+
+
+## A DRAWABLE system draws one W3D model per particle (RenderObjectDraw): the particle's colour times its alpha replaces the emissive of retail's additive
+## ExBalrogLight, a dead particle's model goes and the next particle takes it over with its own colour.
+func _case_render_objects(fs: RefCounted) -> void:
+	_fx.clear()
+	await _settle()
+	_check(_lit() == Vector3i.ZERO, "render objects: nothing before %s" % _lit())
+	_play(_define_model(Color(1, 0, 0), 1.0), Vector3.ZERO)
+	await _settle()
+	var red := _lit()
+	_check(int(_fx.get_stats().render_objects) == 1, "render objects: one model for one particle (%d)" % int(_fx.get_stats().render_objects))
+	_check(red.x > 200 and red.y == 0 and red.z == 0, "render objects: the model is lit in the particle's red only %s" % red)
+	_fx.clear()
+	await _settle()
+	_check(int(_fx.get_stats().render_objects) == 0 and _lit() == Vector3i.ZERO, "render objects: the model goes with its particle %s" % _lit())
+	_play(_define_model(Color(0, 1, 0), 1.0), Vector3.ZERO)
+	await _settle()
+	var green := _lit()
+	_check(green.x == 0 and green.y > 200 and green.z == 0, "render objects: the next particle has its own colour %s" % green)
+	# one particle after the other, a gap between them: the model goes with the first, and the next one shows it again
+	_fx.clear()
+	_play(_define_model(Color(1, 0, 0), 1.0, 5, 12), Vector3.ZERO)
+	var shown: Array[bool] = []
+	var instancer: Node = _fx.find_child("ParticleObjects", true, false)
+	var instances := int(instancer.get_instance_count())
+	for i in 30:
+		await _settle()
+		var count := int(_fx.get_stats().render_objects)
+		var drawn := _lit()
+		if count > 1 or (drawn.x > 200) != (count == 1) or drawn.y > 0 or drawn.z > 0:
+			_check(false, "render objects: step %d draws its %d models %s" % [i, count, drawn])
+		if shown.is_empty() or shown.back() != (count == 1):
+			shown.append(count == 1)
+	_check(shown.count(true) >= 2 and shown.count(false) >= 2, "render objects: a model comes and goes with each particle %s" % [shown])
+	_check(int(instancer.get_instance_count()) == instances, "render objects: the next particle takes the instance of the one before (%d, before %d)" % [int(instancer.get_instance_count()), instances])
+	# an asset pack blackens the model's texture: its models are the pack's after the switch, for particles that live on too
+	_fx.clear()
+	_play(_define_model(Color(1, 0, 0), 1.0), Vector3.ZERO)
+	await _settle()
+	var before := _lit()
+	var dir := ProjectSettings.globalize_path("user://fx-render-pack/Black")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var black := Image.create_empty(16, 16, false, Image.FORMAT_RGBA8)
+	black.fill(Color.BLACK)
+	black.save_png(dir.path_join("s3_lava.png"))
+	var packs: Dictionary = fs.set_asset_packs(PackedStringArray([dir]))
+	_fx.clear_texture_cache()
+	await _settle()
+	_check(packs.ok and before.x > 200 and _lit() == Vector3i.ZERO and int(_fx.get_stats().render_objects) == 1, "render objects: the asset pack's model %s, before %s %s" % [_lit(), before, packs.errors])
+	fs.set_asset_packs(PackedStringArray())
+	_fx.clear_texture_cache()
+	await _settle()
+	_check(_lit().x > 200, "render objects: the game's model again %s" % _lit())
+	DirAccess.remove_absolute(dir.path_join("s3_lava.png"))
+	# two born in the same step (the model's texture scrolls), one above the other: alpha 0.2 and 0.4
+	_fx.clear()
+	_play(_define_model(Color(1, 0, 0), 0.2), Vector3(0, 50, 0))
+	_play(_define_model(Color(1, 0, 0), 0.4), Vector3(0, -50, 0))
+	await _settle()
+	var bytes := _middle()
+	var upper := _red(bytes.slice(0, bytes.size() / 2))
+	var lower := _red(bytes.slice(bytes.size() / 2))
+	# tolerance: 51 and 102 of 255 through 8 bit pixels
+	_check(upper > 0 and absf(float(lower) / upper - 2.0) <= 0.1, "render objects: twice the alpha gives twice the light (%d and %d)" % [upper, lower])
+	_fx.clear()
+
+
+func _define_model(color: Color, alpha: float, life := 900, delay := 1000) -> String:
+	_defined += 1
+	var name := "RT%d" % _defined
+	var text := "FXParticleSystem %s\n  System\n    Priority = ALWAYS_RENDER\n    Type = DRAWABLE\n    Shader = W3D_EMISSIVE\n    ParticleName = ExBalrogLight.w3d\n    Lifetime = %d %d\n" % [name, life, life]
+	text += "    BurstCount = 1 1\n    BurstDelay = %d %d\n  End\n  EmissionVolume = PointEmissionVolume\n  End\n  EmissionVelocity = OrthoEmissionVelocity\n  End\n" % [delay, delay]
+	text += "  Color = DefaultColor\n    Color1 = R:%d G:%d B:%d 0\n  End\n" % [roundi(color.r * 255.0), roundi(color.g * 255.0), roundi(color.b * 255.0)]
+	text += "  Alpha = DefaultAlpha\n    Alpha1 = %s %s 0\n  End\n  Draw = RenderObjectDraw\n  End\nEnd\n" % [alpha, alpha]
+	var errors: Array = _fx.define_ini(name + ".ini", text)
+	_check(errors.is_empty(), "render objects: define %s" % [errors])
+	return name
+
+
+## The RGB bytes of the middle of the window (the version line is at its top)
+func _middle() -> PackedByteArray:
+	var img: Image = root.get_texture().get_image()
+	img.convert(Image.FORMAT_RGB8)
+	return img.get_region(Rect2i(img.get_size() / 4, img.get_size() / 2)).get_data()
+
+
+## How many pixels there have some red, green and blue
+func _lit() -> Vector3i:
+	var bytes := _middle()
+	var lit := Vector3i.ZERO
+	for i in range(0, bytes.size(), 3):
+		for k in 3:
+			if bytes[i + k] > 8:
+				lit[k] += 1
+	return lit
+
+
+func _red(bytes: PackedByteArray) -> int:
+	var sum := 0
+	for i in range(0, bytes.size(), 3):
+		sum += bytes[i]
+	return sum

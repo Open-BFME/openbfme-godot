@@ -110,6 +110,20 @@ void W3D_SimpleFx_Uv_Matrix(const float transform[4], float timeSeconds, float r
 	row1[3] = 0.0f;
 }
 
+float W3D_Pack_Particle_Material(W3DParticleMaterial what, float r, float g, float b, float opacity)
+{
+	auto unit = [](float v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; }; // a NaN gives 0
+	auto byte = [&](float v) { return (int)(unit(v) * 255.0f + 0.5f); };
+	switch (what)
+	{
+	case W3DParticleMaterial::Diffuse: return W3D_Pack_House_Color(byte(r), byte(g), byte(b));
+	case W3DParticleMaterial::Emissive: return -W3D_Pack_House_Color(byte(r), byte(g), byte(b));
+	case W3DParticleMaterial::Opacity: return 0.25f + 0.5f * unit(opacity);
+	case W3DParticleMaterial::Authored: break;
+	}
+	return 0.0f;
+}
+
 std::string W3DShaderKey::Id() const
 {
 	char buf[256];
@@ -129,6 +143,7 @@ std::string W3DShaderKey::Id() const
 	if (OcclusionPass) id += "_occl" + std::to_string(OcclusionPass); // lane OCCLUDE-1
 	if (SelectionDecals) id += "_sel"; // lane SELWALL-1
 	if (Vegetation) id += "_veg";
+	if (ParticleMaterial) id += "_prt";
 	return id;
 }
 
@@ -551,7 +566,20 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		}
 		else
 		{
-			line("\t\tv_lit0 = clamp(vec4((dsum * w3d_diffuse.rgb + amb * w3d_ambient_mat + w3d_emissive) * vc.rgb * 0.5, vc.a * w3d_diffuse.a), 0.0, 1.0);");
+			std::string diffuse = "w3d_diffuse", emissive = "w3d_emissive";
+			if (k.ParticleMaterial)
+			{
+				diffuse = "pd";
+				emissive = "pe";
+				line("\t\tvec4 pd = w3d_diffuse; vec3 pe = w3d_emissive;");
+				line("\t\tfloat pz = INSTANCE_CUSTOM.z;");
+				line("\t\tif (abs(pz) > 0.875) {");
+				line("\t\t\tfloat pv = abs(pz) - 1.0;");
+				line("\t\t\tvec3 pc = vec3(floor(pv / 65536.0), floor(mod(pv, 65536.0) / 256.0), mod(pv, 256.0)) / 255.0;");
+				line("\t\t\tif (pz > 0.0) { pd.rgb = pc; } else { pe = pc; }");
+				line("\t\t} else if (pz > 0.0) { pd.a = (pz - 0.25) * 2.0; }");
+			}
+			line("\t\tv_lit0 = clamp(vec4((dsum * " + diffuse + ".rgb + amb * w3d_ambient_mat + " + emissive + ") * vc.rgb * 0.5, vc.a * " + diffuse + ".a), 0.0, 1.0);");
 			line("\t\tv_lit1 = clamp(ssum * w3d_spec_color * 0.5, 0.0, 1.0);");
 		}
 		line("\t}");
