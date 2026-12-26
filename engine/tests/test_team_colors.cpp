@@ -205,7 +205,7 @@ TEST_CASE("team colours: the script action ENABLE_HOUSE_COLOR hides and shows th
 	ScriptClientRequest r;
 	r.action = "ENABLE_HOUSE_COLOR";
 	r.params = { ip(8, 0) };
-	CHECK(w.drawables->applyScriptRequest(r));
+	CHECK(w.drawables->applyHouseColorRequest(r));
 	CHECK_FALSE(w.drawables->houseColorEnabled());
 	CHECK_FALSE(tower.houseColorShown());
 	CHECK(tower.ownerColorFor(tower.entries()[0]) == 0u);
@@ -225,13 +225,13 @@ TEST_CASE("team colours: the script action ENABLE_HOUSE_COLOR hides and shows th
 	CHECK_FALSE(lateTower.houseColorShown());
 
 	r.params = { ip(8, 1) };
-	CHECK(w.drawables->applyScriptRequest(r));
+	CHECK(w.drawables->applyHouseColorRequest(r));
 	CHECK(tower.ownerColorFor(tower.entries()[0]) == 0xFF112233u);
 	CHECK(lateTower.ownerColorFor(lateTower.entries()[0]) == 0xFF112233u);
 	CHECK(always.houseColorShown());
 
 	r.action = "SHOW_WEATHER";
-	CHECK_FALSE(w.drawables->applyScriptRequest(r));
+	CHECK_FALSE(w.drawables->applyHouseColorRequest(r));
 }
 
 namespace

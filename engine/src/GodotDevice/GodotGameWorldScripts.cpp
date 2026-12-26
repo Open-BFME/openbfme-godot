@@ -244,7 +244,7 @@ Array GameWorld::take_script_requests()
 		d["z"] = r.position.z;
 		d["object"] = (int64_t)r.objectId;
 		out.push_back(d);
-		m_game->drawables().applyScriptRequest(r); // ENABLE_HOUSE_COLOR
+		m_game->drawables().applyHouseColorRequest(r); // ENABLE_HOUSE_COLOR: client drawables only, no read of the live game
 		// lane SCRIPT-2: the script's sounds, speech and music (S-1182). RENDERWAIT-1 r2 (Sol r1 #2): the audio side reads the live game (the local
 		// player, the speaking object), so the requests wait, in order, for a point the logic is held (here, or heldClientWork in the client window)
 		m_pendingScriptAudio.push_back(r);

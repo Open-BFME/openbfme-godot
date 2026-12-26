@@ -230,7 +230,7 @@ void DrawableManager::enableHouseColor(bool on)
 	}
 }
 
-bool DrawableManager::applyScriptRequest(const ScriptClientRequest &request)
+bool DrawableManager::applyHouseColorRequest(const ScriptClientRequest &request)
 {
 	if (request.action != "ENABLE_HOUSE_COLOR" || request.params.empty())
 	{

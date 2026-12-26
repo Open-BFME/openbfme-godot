@@ -67,7 +67,7 @@ public:
 	void enableHouseColor(bool on);
 	bool houseColorEnabled() const { return m_houseColorEnabled; }
 	// a script's presentation request the drawables answer (ENABLE_HOUSE_COLOR); false: not one of theirs
-	bool applyScriptRequest(const ScriptClientRequest &request);
+	bool applyHouseColorRequest(const ScriptClientRequest &request);
 	size_t dependencyUpdates() const { return m_dependencyUpdates; } ///< lane COMBAT-4 (RW 0x4BF2D8)
 	size_t liveCount() const { return m_live; }
 	// ids are 1, 2, 3 ... in creation order; a destroyed id is never reused. Slot 0 is unused.
