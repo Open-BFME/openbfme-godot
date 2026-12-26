@@ -137,6 +137,9 @@ private:
 	void runErrands(View &v);
 	void giveErrands(View &v);
 	void takeFlag(View &v);
+	void sendParties(View &v, int &running);
+	std::vector<const AIBattlefield::Own *> partyTo(const View &v, ObjectID flag) const; ///< all who go for it
+	int partyLeft(const View &v, const std::vector<const AIBattlefield::Own *> &who, int x, int y, bool march) const;
 	void sendRaiders(View &v);
 	bool raid(View &v, const AIBattlefield::Own &who);
 	std::vector<const AIBattlefield::Own *> raidersAt(const View &v, ObjectID farm, const AIBattlefield::Own &who) const; ///< `who` and those near it who go for the same

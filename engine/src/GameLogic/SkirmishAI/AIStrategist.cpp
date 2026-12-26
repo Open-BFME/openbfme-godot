@@ -43,6 +43,8 @@ constexpr std::uint32_t kErrandLasts = 450;  // frames
 constexpr std::uint32_t kSpoiled = 1500;     // frames
 constexpr std::uint32_t kFlagSpoiled = 150;  // frames nobody goes alone to a flag where an enemy was
 constexpr int kCapture = 25;                 // seconds until a flag is ours
+constexpr int kPartyWins = 600;               // per mille of those who go for a flag that must be left of the fight there,
+constexpr int kPartyLost = 300;               // and of those who are at it already
 constexpr int kPoorFlag = 300;               // resources: one that pays nothing
 constexpr std::uint32_t kGateRests = 20;     // frames
 constexpr int kSite = 450;                   // buildings this near to the dearest of them make one site
@@ -693,14 +695,21 @@ void AIStrategist::runErrands(View &v)
 		}
 		const bool late = v.now - e.since > (pays ? 2 : 1) * kErrandLasts; // the way to some is longer than that for slow squads
 		const bool spies = v.plan.doubt > 0 && e.task == Task::Scout && v.hasBase && dist(e.x, e.y, v.baseX, v.baseY) <= 150; // what he sees there is worth more than he is
-		const bool hunted = !spies && v.dangerAt(u.squad.x, u.squad.y, kErrandDanger) * 1000LL > (long long)u.worth * (pays ? v.plan.flagDares : kErrandDares);
+		const int danger = v.dangerAt(u.squad.x, u.squad.y, kErrandDanger);
+		bool hunted = !spies && danger * 1000LL > (long long)u.worth * (pays ? v.plan.flagDares : kErrandDares);
+		if (hunted && pays && v.plan.flagParty > 1)
+		{
+			Squads near = partyTo(v, e.target);
+			near.erase(std::remove_if(near.begin(), near.end(), [&](const Own *o) { return dist(o->squad.x, o->squad.y, u.squad.x, u.squad.y) > kTogether; }), near.end());
+			hunted = partyLeft(v, near, u.squad.x, u.squad.y, false) < kPartyLost;
+		}
 		if (!done && !late && !hunted)
 		{
 			continue;
 		}
 		if (m_journal && !done)
 		{
-			m_journal(std::to_string(v.now) + " squad " + std::to_string(id) + ": gives up the " + nameOf(e.task) + " at " + at(e.x, e.y) + ", " + (late ? "late" : "enemies of " + std::to_string(v.dangerAt(u.squad.x, u.squad.y, kErrandDanger)))
+			m_journal(std::to_string(v.now) + " squad " + std::to_string(id) + ": gives up the " + nameOf(e.task) + " at " + at(e.x, e.y) + ", " + (late ? "late" : "enemies of " + std::to_string(danger))
 				+ ", " + std::to_string(dist(u.squad.x, u.squad.y, e.x, e.y)) + " to go");
 		}
 		if (!done && e.target != INVALID_ID)
@@ -721,7 +730,8 @@ void AIStrategist::giveErrands(View &v)
 	std::vector<ObjectID> taken;
 	for (const auto &[id, m] : m_members)
 	{
-		running += m.band == Band::Errand && m.errand.task != Task::Raid && m.errand.task != Task::Retire && !m.guards() ? 1 : 0;
+		const bool counts = m.band == Band::Errand && m.errand.task != Task::Raid && m.errand.task != Task::Retire && !m.guards();
+		running += counts && (m.errand.task != Task::Capture || std::find(taken.begin(), taken.end(), m.errand.target) == taken.end()) ? 1 : 0; // those who go together are one
 		taken.push_back(m.band == Band::Errand ? m.errand.target : (ObjectID)INVALID_ID);
 	}
 	auto free = [&](ObjectID target) { return m_spoiled.count(target) == 0 && std::find(taken.begin(), taken.end(), target) == taken.end(); };
@@ -757,7 +767,11 @@ void AIStrategist::giveErrands(View &v)
 			++running;
 		}
 	}
-	for (int pass = 0; pass < 2; ++pass) // those that pay first
+	if (v.plan.flagParty > 1)
+	{
+		sendParties(v, running);
+	}
+	for (int pass = v.plan.flagParty > 1 ? 1 : 0; pass < 2; ++pass) // those that pay first
 	{
 		for (const AIBattlefield::Flag &f : v.field.flags)
 		{
@@ -778,6 +792,75 @@ void AIStrategist::giveErrands(View &v)
 		{
 			send(v, u->squad.id, Task::Scout, v.baseX, v.baseY, INVALID_ID);
 		}
+	}
+}
+
+Squads AIStrategist::partyTo(const View &v, ObjectID flag) const
+{
+	Squads all;
+	for (const auto &[id, m] : m_members)
+	{
+		if (m.band == Band::Errand && m.errand.task == Task::Capture && m.errand.target == flag)
+		{
+			all.push_back(v.find(id));
+		}
+	}
+	return all;
+}
+
+// per mille of them after a fight with the enemies and the creeps who are known to be there
+int AIStrategist::partyLeft(const View &v, const Squads &who, int x, int y, bool march) const
+{
+	AIForecast::Question q;
+	q.who = who;
+	q.x = x;
+	q.y = y;
+	q.march = march;
+	q.before = kErrandDanger / 2;
+	q.rumours = 0;
+	q.foesWithin = kErrandDanger;
+	return v.forecast().fight(q).ownLeft;
+}
+
+// to every flag that pays the nearest squads, until they win the fight there and one of them can raise it; those on their way get help when it takes more
+void AIStrategist::sendParties(View &v, int &running)
+{
+	for (const AIBattlefield::Flag &f : v.field.flags)
+	{
+		Squads party = partyTo(v, f.id);
+		if (f.income <= 0 || m_spoiled.count(f.id) > 0 || (party.empty() && running >= kErrandSquads))
+		{
+			continue;
+		}
+		const size_t before = party.size();
+		auto enough = [&] {
+			return party.size() >= (f.hostile ? 2u : 1u) && std::any_of(party.begin(), party.end(), [](const Own *u) { return u->captures; }) && partyLeft(v, party, f.x, f.y, true) >= kPartyWins;
+		};
+		std::vector<std::pair<int, const Own *>> able; // the way, and who
+		for (const Squads *band : { &v.reserve, &v.host })
+		{
+			const bool host = band == &v.host;
+			for (const Own *u : *band)
+			{
+				const int d = dist(u->squad.x, u->squad.y, f.x, f.y);
+				if (d <= kFlagWay && !u->siege && m_members[u->squad.id].band != Band::Errand && !(host && (v.contact || (!v.hostHome && d > kFlagWay / 3))))
+				{
+					able.emplace_back(d, u);
+				}
+			}
+		}
+		std::stable_sort(able.begin(), able.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+		bool wins = before > 0 && enough();
+		for (size_t i = 0; !wins && i < able.size() && (int)party.size() < v.plan.flagParty; ++i)
+		{
+			party.push_back(able[i].second);
+			wins = enough();
+		}
+		for (size_t i = before; wins && i < party.size(); ++i)
+		{
+			send(v, party[i]->squad.id, Task::Capture, f.x, f.y, f.id);
+		}
+		running += wins && before == 0 ? 1 : 0;
 	}
 }
 

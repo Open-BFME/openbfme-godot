@@ -105,6 +105,7 @@ private:
 	void leadBand(Turn &t, AIStrategist::Band band, const AIStrategist::Order &order, const Units &units);
 	void leadGroup(Turn &t, AIStrategist::Band band, const AIStrategist::Order &order, const Units &units);
 	void runErrand(Turn &t, const Unit &unit, const AIStrategist::Order &order);
+	void leadParty(Turn &t, const AIStrategist::Order &order, const Units &units);
 	void raze(Turn &t, const Units &units, bool foesNear);
 	void march(Turn &t, const Units &units, int x, int y, bool flee);
 	bool mayTakeOrders(const Unit &unit);

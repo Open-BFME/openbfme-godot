@@ -23,6 +23,7 @@
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/SlavedUpdate.h"
+#include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/PlayerCommands.h"
@@ -263,6 +264,9 @@ const char kStratFlagIni[] =
 	"End\n"
 	"ChildObject StratTaker StratInfantry\n"
 	"  CommandSet = StratTakerSet\n"
+	"  Behavior = SpecialPowerModule ModuleTag_Capture\n"
+	"    SpecialPowerTemplate = StratCapture\n"
+	"  End\n"
 	"End\n"
 	"Object StratFlag\n"
 	"  KindOf = STRUCTURE SELECTABLE IMMOBILE CAPTURABLE CAPTUREFLAG UNATTACKABLE\n"
@@ -297,6 +301,7 @@ struct StratFlagWorld : StratMapWorld
 		w.fx.env.blocks.registerBlock("CommandButton", [](INI *ini) { CommandStore::parseCommandButtonDefinitionGlobal(ini); });
 		w.fx.env.blocks.registerBlock("CommandSet", [](INI *ini) { CommandStore::parseCommandSetDefinitionGlobal(ini); });
 		w.fx.env.blocks.registerBlock("SpecialPower", [](INI *ini) { SpecialPowerStore::parseSpecialPowerDefinitionGlobal(ini); });
+		SpecialPowerModules::registerAll(w.modules);
 		const std::string err = w.load(kStratFlagIni, INI_LOAD_OVERWRITE, "flags.ini");
 		REQUIRE_MESSAGE(err.empty(), err);
 	}
@@ -1057,6 +1062,64 @@ TEST_CASE("ai strategy: a squad on its way to a flag that pays does not run from
 		w.frames(6);
 		w.turn(strategist);
 		CHECK(goes() == (dares == 800 ? 0 : 1));
+	}
+}
+
+TEST_CASE("ai strategy: as many squads go for a flag that pays as win the fight there, and one of them raises it when the others are enough")
+{
+	for (const int most : { 1, 5 })
+	{
+		INFO(most);
+		StratFlagWorld w;
+		w.plan.flagParty = most;
+		w.plan.raidShare = 0;
+		w.unit("StratFortress", 'A', 400.0f, 400.0f);
+		for (int i = 0; i < 5; ++i)
+		{
+			w.unit("StratTaker", 'A', 500.0f, 300.0f + 50.0f * (float)i);
+		}
+		Object *flag = w.unit("StratFlag", 'B', 1800.0f, 400.0f);
+		w.unit("StratOutpost", 'B', 1850.0f, 450.0f);
+		Object *guard = w.unit("StratInfantry", 'B', 1800.0f, 520.0f);
+		w.squads(6, 'B', 3000.0f, 3000.0f); // the army stays at home for them
+		w.show(3000.0f, 3000.0f, 500.0f);
+		w.show(1800.0f, 400.0f, 500.0f);
+		w.toDecision();
+		AIStrategist strategist;
+		AITactician tactician;
+		w.turn(strategist, &tactician);
+		std::vector<ObjectID> party;
+		for (const auto &[id, m] : strategist.members())
+		{
+			if (m.band == Band::Errand && m.errand.task == Task::Capture && m.errand.target == flag->getID())
+			{
+				party.push_back(id);
+			}
+		}
+		REQUIRE(party.size() == (most == 1 ? 0u : 2u)); // the first who win it
+		if (most == 1)
+		{
+			continue;
+		}
+		auto takers = [&] {
+			return std::count_if(party.begin(), party.end(), [&](ObjectID id) { return tactician.memos().at(id).actionKind == 6 && tactician.memos().at(id).target == flag->getID(); });
+		};
+		for (size_t i = 0; i < party.size(); ++i)
+		{
+			const Coord3D there{ 1700.0f, 380.0f + 40.0f * (float)i, 0.0f };
+			w.logic->findObjectByID(party[i])->setPosition(&there);
+		}
+		w.attacked.clear();
+		w.frames(6);
+		w.turn(strategist, &tactician);
+		CHECK(w.attacked[guard->getID()].size() == 2);
+		CHECK(takers() == 0);
+		w.logic->destroyObject(guard);
+		w.frames(6);
+		w.turn(strategist, &tactician);
+		w.frames(6);
+		w.turn(strategist, &tactician);
+		CHECK(takers() == 1);
 	}
 }
 

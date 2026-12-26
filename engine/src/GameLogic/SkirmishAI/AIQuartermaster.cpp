@@ -205,6 +205,7 @@ const std::vector<AIPlan::Field> &AIPlan::fields()
 		{ "steady", &AIPlan::steady },
 		{ "finish", &AIPlan::finish },
 		{ "razeFast", &AIPlan::razeFast },
+		{ "flagParty", &AIPlan::flagParty },
 		{ "grab", &AIPlan::grab },
 		{ "swap", &AIPlan::swap },
 		{ "mass", &AIPlan::mass },

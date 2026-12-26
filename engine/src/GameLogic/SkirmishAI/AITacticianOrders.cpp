@@ -113,6 +113,7 @@ void AITactician::carryOut(const GameLogic &logic, const Player &self, const AIK
 		bands[(size_t)member->second.band].push_back(&all.back());
 	}
 	std::map<std::pair<int, int>, Units> guards; // who meets the same attack
+	std::map<ObjectID, Units> parties;           // who goes for the same flag
 	for (const Unit *u : bands[(size_t)Band::Errand])
 	{
 		const AIStrategist::Order &errand = orders.members().at(u->squad.id).errand;
@@ -120,10 +121,18 @@ void AITactician::carryOut(const GameLogic &logic, const Player &self, const AIK
 		{
 			guards[{ errand.x, errand.y }].push_back(u);
 		}
+		else if (errand.task == Task::Capture && plan.flagParty > 1)
+		{
+			parties[errand.target].push_back(u);
+		}
 		else
 		{
 			runErrand(t, *u, errand);
 		}
+	}
+	for (const auto &[flag, units] : parties)
+	{
+		leadParty(t, orders.members().at(units.front()->squad.id).errand, units);
 	}
 	for (const auto &[place, units] : guards)
 	{
@@ -203,6 +212,42 @@ void AITactician::runErrand(Turn &t, const Unit &unit, const AIStrategist::Order
 		memo.dstY = order.y;
 		memo.frame = t.now;
 	}
+}
+
+// one of them raises the flag as soon as the others are enough for the enemies there
+void AITactician::leadParty(Turn &t, const AIStrategist::Order &order, const Units &units)
+{
+	const Unit *taker = units.size() == 1 ? units.front() : nullptr;
+	int least = INT_MAX, others = 0;
+	long long foes = 0;
+	for (const Unit *u : units)
+	{
+		const int d = dist(u->squad.x, u->squad.y, order.x, order.y);
+		if (units.size() > 1 && u->own->captures && d < least)
+		{
+			least = d;
+			taker = u;
+		}
+		others += u->own->worth;
+	}
+	for (const std::vector<AIBattlefield::Foe> *side : { &t.field.foes, &t.field.creeps })
+	{
+		for (const AIBattlefield::Foe &f : *side)
+		{
+			foes += (f.visible || (!f.placeEmpty && f.age <= kStillThere)) && dist(f.squad.x, f.squad.y, order.x, order.y) <= kReachOfCreeps ? f.worth : 0;
+		}
+	}
+	if (units.size() > 1 && taker && foes > 0 && (others - taker->own->worth) * 1000LL < foes * t.plan.fightShare)
+	{
+		taker = nullptr;
+	}
+	if (taker)
+	{
+		runErrand(t, *taker, order);
+	}
+	Units rest;
+	std::copy_if(units.begin(), units.end(), std::back_inserter(rest), [&](const Unit *u) { return u != taker; });
+	leadBand(t, Band::Errand, AIStrategist::Order{ Task::Defend, order.x, order.y, INVALID_ID, order.since }, rest);
 }
 
 void AITactician::leadBand(Turn &t, Band band, const AIStrategist::Order &order, const Units &units)

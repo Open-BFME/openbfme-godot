@@ -81,6 +81,7 @@ struct AIPlan
 	int unknownWorth = 4000;     ///< resources: a start position nobody has looked at
 	int flagFuture = 4000;       ///< thousandths of a minute whose income a flag that pays is worth
 	int flagDares = 800;         ///< per mille of its own worth: the enemies and creeps near it that a squad on its way to such a flag risks
+	int flagParty = 1;           ///< squads that go for the same flag that pays at most: as many as win the fight with those who are known to be there; 1: one goes when hardly anybody is
 	int grab = 0;                ///< 1: when the army is at the flag it went for, one of its squads takes it, whatever goes on at home; 0: only while no enemy is at a building of ours
 	int lairWorth = 300;         ///< resources
 	int lairGuards = 500;        ///< resources: who is taken to live in one
