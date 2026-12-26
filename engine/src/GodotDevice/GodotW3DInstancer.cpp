@@ -1254,6 +1254,24 @@ int64_t W3DInstancer::add_model(const String &model_name)
 		BuildSuffix = savedSuffix;
 		return id;
 	}
+	if (PendingBuffPass)
+	{
+		const int pass = PendingBuffPass;
+		PendingBuffPass = 0;
+		const std::string savedSuffix = BuildSuffix;
+		BuildSuffix += "#buff" + std::to_string(pass);
+		if (Materials)
+		{
+			Materials->Set_Buff_Pass(pass);
+		}
+		const int64_t id = add_model(model_name);
+		if (Materials)
+		{
+			Materials->Set_Buff_Pass(0);
+		}
+		BuildSuffix = savedSuffix;
+		return id;
+	}
 	if (PendingSwaps.empty())
 	{
 		return build_model(model_name);
@@ -1526,6 +1544,11 @@ void W3DInstancer::set_instance_transform(int64_t instance, const Transform3D &t
 		note_pose_dirty();
 		mark_model(instance);
 	}
+}
+
+Transform3D W3DInstancer::get_instance_transform_native(int64_t instance) const
+{
+	return instance >= 0 && instance < (int64_t)Instances.size() ? Instances[(size_t)instance].Xf : Transform3D();
 }
 
 bool W3DInstancer::remove_instance(int64_t instance)
@@ -3769,8 +3792,9 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 	{
 		const RenderObjPrototype *proto = Assets->Create_Render_Obj(model.name, nullptr);
 		if (!proto) continue;
-		const std::string form = "|" + Texture_Swap_Suffix(model.swaps) + "|" + (model.colored ? "c" : "") + (model.occluder ? "o" : "") + (model.placement ? "p" : "") + (model.selection ? "s" : "");
+		const std::string form = "|" + Texture_Swap_Suffix(model.swaps) + "|" + (model.colored ? "c" : "") + (model.occluder ? "o" : "") + (model.placement ? "p" : "") + (model.selection ? "s" : "") + (model.buffPass ? "b" + std::to_string(model.buffPass) : "");
 		Materials->Set_Texture_Swaps(model.swaps);
+		Materials->Set_Buff_Pass(model.buffPass);
 		for (const RenderSubObject &sub : proto->SubObjects)
 		{
 			if (sub.Type != RenderSubObject::SUB_MESH || !sub.Mesh || !meshes.insert(AsciiStringUtil::lowered(sub.Name) + form).second) continue;
@@ -3824,6 +3848,7 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 			}
 		}
 	}
+	Materials->Set_Buff_Pass(0);
 	Materials->Set_Texture_Swaps({});
 }
 

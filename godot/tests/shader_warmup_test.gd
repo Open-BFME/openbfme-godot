@@ -1,6 +1,7 @@
 ## The first time something is drawn must not stop the picture (engine/src/GodotDevice/GodotShaderWarmup.h): a skirmish of two Men players is loaded on
-## the real client, then a battle's things appear for the first time: infantry and cavalry hordes and a building shot down to REALLYDAMAGED
-## with its fires. Godot must build no pipeline for them while the frame waits. Needs a GPU/window and the retail files:
+## the real client, then a battle's things appear for the first time: infantry and cavalry hordes, a hero whose leadership puts its
+## glow on them, and a building shot down to REALLYDAMAGED with its fires. Godot must build no pipeline for them while the frame waits. Needs a
+## GPU/window and the retail files:
 ##
 ##   ROTWK_INSTALL=... BFME2_INSTALL=... godot --path godot --script res://tests/shader_warmup_test.gd
 ##
@@ -8,6 +9,7 @@
 extends SceneTree
 
 const HORDES := ["GondorFighterHorde", "GondorArcherHorde", "GondorKnightHorde"]
+const LEADER := "GondorFaramir" # Upgrade_FaramirLeadership with the ranks: FX_GenericLeadership
 const BUILDING := "GondorBarracks"
 
 var _failures := 0
@@ -92,8 +94,13 @@ func _run() -> void:
 	await _settle(90) # the map itself
 	var before := _pipelines()
 	var worst := 0.0
+	var glows := 0
+	var drawn_before := int(_world.get_buff_state().drawn)
 	for i in HORDES.size():
 		_check(_world.create_object(HORDES[i], 3, local.x - 200.0 + 200.0 * i, local.y - 250.0, 0.0) > 0, "%s is on the map" % HORDES[i])
+	var leader: int = _world.create_object(LEADER, 3, local.x, local.y - 200.0, 0.0)
+	_check(leader > 0, "%s is on the map" % LEADER)
+	_world.debug_set_object_rank(leader, 10)
 	var building: int = _world.create_object(BUILDING, 3, local.x + 350.0, local.y, 0.0)
 	await _settle(30)
 	var health := float(_world.get_object(building).get("max_health", 0.0))
@@ -102,8 +109,12 @@ func _run() -> void:
 		_world.debug_damage_object(building, health * 0.05, 0)
 		var t := Time.get_ticks_usec()
 		await _settle(8)
+		glows = maxi(glows, int(_world.get_buff_state().get("count", 0)))
 		worst = maxf(worst, (Time.get_ticks_usec() - t) / 8000.0)
 	_check(int(_world.get_object(building).get("damage_state", 0)) == 2, "the building is REALLYDAMAGED")
+	_check(glows > 0, "the leadership glow is on the units (%d)" % glows)
+	var drawn := int(_world.get_buff_state().drawn) - drawn_before
+	_check(drawn > 0, "and it is drawn, not only counted (%d)" % drawn)
 	var built := _pipelines() - before
 	print("SHADERWARMUP battle: %d pipelines built while drawing, slowest 8 frames %.1f ms each" % [built, worst])
 	_check(built == 0, "nothing in the battle waited for a pipeline (%d did)" % built)

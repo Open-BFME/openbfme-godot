@@ -4,6 +4,7 @@
 
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawModules.h"
 
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DBuffDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDrawVariants.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DStreakDraw.h"
@@ -69,6 +70,7 @@ void W3DDrawModules::registerTypedDrawModuleData(ModuleFactory &modules)
 	modules.bindTypedData<W3DSupplyDrawModuleData>("W3DSupplyDraw", MODULETYPE_DRAW);
 	modules.bindTypedData<W3DStreakDrawModuleData>("W3DStreakDraw", MODULETYPE_DRAW); // RENDER-1: RW 0x46473E / 0xBE39F8
 	modules.bindTypedData<W3DLightDrawModuleData>("W3DLightDraw", MODULETYPE_DRAW); // LOCAL-28, both editions: RW 0x464626 / 0x00BDBB08, BFME2 0x464E2F / 0x00BCD918
+	modules.bindTypedData<W3DBuffDrawModuleData>("W3DBuffDraw", MODULETYPE_DRAW); // both editions: RW 0xBE318C, BFME2 0xBCD2F4
 }
 
 std::vector<std::string> W3DDrawModules::notDrawnClasses()
@@ -82,6 +84,11 @@ std::vector<std::string> W3DDrawModules::notDrawnClasses()
 			{
 				// lane LOCAL-28: no model, its light lives in the game's dynamic light pool (Drawable::addEntry builds the W3DLightDraw runtime)
 				out.push_back("W3DLightDraw: no model, the light is drawn by the dynamic light pool (S-687)");
+				continue;
+			}
+			if (std::string(c.name) == "W3DBuffDraw")
+			{
+				out.push_back("W3DBuffDraw: no draw module of its own, its model is drawn as a buff (GameClient/BuffDraw.h, S-4642)");
 				continue;
 			}
 			out.push_back(std::string(c.name) + ": effect draw, not drawn (S-113)");

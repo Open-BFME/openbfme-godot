@@ -594,7 +594,7 @@ VeterancyCrateCollide	Behavior	ported
 
 W3DBoatWakeModelDraw	Draw	missing
 
-W3DBuffDraw	Draw	missing
+W3DBuffDraw	Draw	parsed-only
 
 W3DDebrisDraw	Draw	missing
 

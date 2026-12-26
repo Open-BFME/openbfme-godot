@@ -27,6 +27,7 @@ struct ShaderWarmupModel // a model whose shaders the match can need (W3DInstanc
 	bool colored = false;   ///< also drawn in a player's colour (add_model_colored)
 	bool occluder = false;  ///< a building: units behind it show through (set_instance_occlusion); else the model can be such a unit
 	bool placement = false; ///< also drawn as the placement cursor's ghost (set_alpha_override)
+	int buffPass = 0;       ///< a buff's glow model: drawn in this pass only (Set_Build_Buff_Pass)
 	bool selection = false; ///< a wall top or bridge: drawn with the selection decals (Set_Build_Selection_Decals)
 };
 

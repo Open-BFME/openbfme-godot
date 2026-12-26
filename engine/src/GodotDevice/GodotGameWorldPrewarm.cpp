@@ -449,14 +449,14 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 	structure = wallTop = false;
 	if (m_liveFX)
 	{
-		// the glow models that powers put on units (syncBuffs keys them by the name as written)
-		for (const std::string &name : m_liveFX->buffModelNames())
+		// the glow models that powers put on units: drawn in the buff pass only (syncBuffs)
+		for (const auto &[name, preDraw] : m_liveFX->buffModels())
 		{
-			addWarm(AsciiStringUtil::lowered(name), {}, false);
-			if (!m_dynamicModels.count(name))
-			{
-				m_dynamicModels[name] = dyn.add_model(toGodot(name)); // -1: as syncBuffs, the instancer's report names why
-			}
+			const int pass = preDraw ? W3D_BUFF_PASS_PREDRAW : W3D_BUFF_PASS_OVER;
+			ShaderWarmupModel &w = warm[AsciiStringUtil::lowered(name) + "|buff" + std::to_string(pass)];
+			w.name = AsciiStringUtil::lowered(name);
+			w.buffPass = pass;
+			buffModel(dyn, name, preDraw);
 		}
 	}
 	for (const char *name : { "palantir", "mpbeacon", "sfe_menuspells" })
