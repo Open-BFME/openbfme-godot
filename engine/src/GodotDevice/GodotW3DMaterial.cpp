@@ -320,14 +320,19 @@ void W3D_Apply_Viewer_Lighting()
 namespace
 {
 // Both editions' presentation: separate instancers use the same generated shader
-// for the same permutation, while materials, textures and palette uniforms remain
+// for identical programs, while materials, textures and palette uniforms remain
 // factory-local. Weak entries avoid retaining shaders from destroyed previews or
 // keeping Godot resources alive after RenderingServer shutdown. The shared_ptr
 // acquisition also keeps the resource alive without a raw ObjectID/refcount race.
-std::shared_ptr<const Ref<Shader>> sharedShader(const std::string &id, const W3DShaderKey &key, W3DSamplerPolicy samplers)
+std::shared_ptr<const Ref<Shader>> sharedShader(const std::string &name, const W3DShaderKey &key, W3DSamplerPolicy samplers)
 {
 	static std::mutex mutex;
-	static std::map<std::string, std::weak_ptr<const Ref<Shader>>> entries;
+	// Some key fields are irrelevant to a given program (e.g. the comparison
+	// direction with alpha testing off). Keep the per-factory permutation index,
+	// but compile identical source only once within each sampler policy.
+	using Program = std::pair<W3DSamplerPolicy, std::string>;
+	static std::map<Program, std::weak_ptr<const Ref<Shader>>> entries;
+	const Program id{samplers, Generate_W3D_Shader_Code(key, samplers)};
 	std::lock_guard<std::mutex> lock(mutex);
 	const auto found = entries.find(id);
 	if (found != entries.end())
@@ -344,7 +349,7 @@ std::shared_ptr<const Ref<Shader>> sharedShader(const std::string &id, const W3D
 	W3D_Ensure_Light_Globals(); // globals must exist before the first shader compiles
 	Ref<Shader> shader;
 	shader.instantiate();
-	SetShaderCode(shader.ptr(), toGodot(Generate_W3D_Shader_Code(key, samplers)), String("W3D material ") + String(id.c_str()));
+	SetShaderCode(shader.ptr(), toGodot(id.second), String("W3D material ") + String(name.c_str()));
 	auto owner = std::make_shared<const Ref<Shader>>(shader);
 	entries[id] = owner;
 	return owner;

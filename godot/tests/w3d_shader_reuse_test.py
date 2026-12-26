@@ -75,6 +75,7 @@ def extract_link_command(command):
 def validate_baseline(output):
     expected = {
         'same permutation across factories shares resource',
+        'distinct keys generating identical source share a shader',
         'Metal policy shares only its own domain',
         '128 permutation and sampler requests share across factories',
     }
@@ -100,7 +101,8 @@ def test_extract_link_command():
 
 
 def test_validate_baseline():
-    failures = ['same permutation across factories shares resource', 'Metal policy shares only its own domain',
+    failures = ['same permutation across factories shares resource',
+                'distinct keys generating identical source share a shader', 'Metal policy shares only its own domain',
                 '128 permutation and sampler requests share across factories']
     output = '\n'.join('SHADER REUSE FAIL ' + name for name in failures) + '\nSHADER REUSE FAIL\n'
     validate_baseline(output)
