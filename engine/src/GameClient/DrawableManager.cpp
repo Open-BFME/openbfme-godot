@@ -234,6 +234,14 @@ void DrawableManager::created(const ClientEvent &ev)
 	++m_created;
 	m_events.push_back({ true, id });
 	m_slots[id]->friend_boundToObject();
+	for (const DrawEntry &e : m_slots[id]->entries())
+	{
+		if (dynamic_cast<const W3DTornadoDrawModuleData *>(e.data))
+		{
+			m_tornadoes.push_back(id);
+			break;
+		}
+	}
 }
 
 void DrawableManager::destroyed(const ClientEvent &ev)

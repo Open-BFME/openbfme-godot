@@ -58,6 +58,21 @@ public:
 	void destroyClientDrawable(DrawableID id);
 	size_t dependencyUpdates() const { return m_dependencyUpdates; } ///< lane COMBAT-4 (RW 0x4BF2D8)
 	size_t liveCount() const { return m_live; }
+	// every live drawable with a W3DTornadoDraw module, in creation order
+	template <class Fn>
+	void forEachTornado(Fn fn)
+	{
+		size_t kept = 0;
+		for (const DrawableID id : m_tornadoes)
+		{
+			if (Drawable *d = find(id))
+			{
+				m_tornadoes[kept++] = id;
+				fn(*d);
+			}
+		}
+		m_tornadoes.resize(kept);
+	}
 	// ids are 1, 2, 3 ... in creation order; a destroyed id is never reused. Slot 0 is unused.
 	size_t slotCount() const { return m_slots.size(); }
 	// lane FX-2: the client effect player the draw modules call (null uninstalls)
@@ -159,6 +174,7 @@ private:
 	void advanceClientFrame(double elapsedMs); ///< LOCAL-25: the 30 Hz client frame step (DrawablePhysics.cpp, client only)
 	double m_clientClockMs = 0.0;
 	unsigned m_clientFrame = 0; ///< LOCAL-25: the shared client frame counter the presentation physics steps by
+	std::vector<DrawableID> m_tornadoes; ///< forEachTornado: a dead one leaves at the next walk
 	std::vector<std::unique_ptr<Drawable>> m_slots; ///< index = drawable id
 	size_t m_live = 0;
 	size_t m_created = 0, m_destroyed = 0;

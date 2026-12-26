@@ -45,6 +45,7 @@
 #include <string>
 
 class ArchiveFileSystem;
+class INI;
 
 // RadiusDecalTemplate (RW 0x732888 defaults, RW 0xC24278 fields)
 struct RadiusDecalTemplate
@@ -60,6 +61,9 @@ struct RadiusDecalTemplate
 	unsigned maxSelectedUnits = 0;     // + 0x28
 	float rotationsPerMinute = 0.0f;   // + 0x2C
 	float spiralAcceleration = 0.0f;   // + 0x30
+
+	// RW 0x7327BC: a nested template block up to its End, with the 13-row table RW 0xC24278 (a module data's DecalTemplate)
+	static void parse(INI *ini, void *instance, void *store, const void *userData);
 };
 
 // lane OWNERFIX-2: InGameUI.ini's resource claim fields (rows RW 0xC12860 .. 0xC12890): TerrainResourceClaimDecal (RW 0x69C374: parseAsciiString, handed to

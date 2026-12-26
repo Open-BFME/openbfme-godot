@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DTornadoDraw.cpp",
+  "reason": "Client-only ground decals under a tornado's drawable (W3DTornadoDraw, RW 0x4D102E): reads the presented position and the owner, never mutates simulation state or consumes simulation RNG"
+ }
+]
