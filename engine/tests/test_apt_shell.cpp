@@ -929,7 +929,7 @@ TEST_CASE("menustyle: BFME2 campaign commands preserve alignment and difficulty 
 	}
 }
 
-TEST_CASE("bfme1 main menu: returning hides the submenu background without changing BFME2 or RotWK")
+TEST_CASE("main menu: returning clears the front-end background on every visit")
 {
 	for (const std::string style : { "bfme1", "bfme2", "rotwk", "no-filesystem" })
 	{
@@ -966,7 +966,7 @@ TEST_CASE("bfme1 main menu: returning hides the submenu background without chang
 			fx.tick();
 			REQUIRE(fx.shell->top() != nullptr);
 			CHECK(fx.shell->top()->filename() == "MainMenu.apt");
-			CHECK(fx.wm->backgroundMode() == (style == "bfme1" ? 0 : 1));
+			CHECK(fx.wm->backgroundMode() == 0);
 		}
 	}
 }

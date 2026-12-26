@@ -84,11 +84,15 @@ AptMainMenu::~AptMainMenu()
 void AptMainMenu::runInit()
 {
 	AptScreen::runInit();
-	// The lobby's rune layer covers the main-menu artwork even after Rules closes.
-	if (m_returningFromSkirmish || (m_env && m_env->fileSystem && isBfme1Data(*m_env->fileSystem)))
+	// The same front-end background is shared by LAN, Options and Skirmish.
+	// Back on MainMenu, let its movie finish the exit over the shell map.
+	if (m_env && m_env->fileSystem && isBfme1Data(*m_env->fileSystem))
 	{
 		windows().hideBackground(true);
-		m_returningFromSkirmish = false;
+	}
+	else if (windows().backgroundMode() == 1)
+	{
+		windows().hideBackground(false);
 	}
 }
 
@@ -675,7 +679,6 @@ void AptMainMenu::showSkirmish()
 	// ShowSkirmish.cpp (0x00579440): push Skirmish.apt unless its singleton already exists
 	if (!shell().findScreenByFilename("Skirmish.apt"))
 	{
-		m_returningFromSkirmish = true;
 		shell().push("Skirmish.apt", false);
 		windows().setBackground(1); // lane FB7-1: RotWK's opener shows the front-end background (RW 0x928324 .. 0x928326)
 	}
