@@ -43,7 +43,7 @@
 //          default; the initial client seed; the horde draw level global at RW 0xDE3B84+0x1788.
 //   S-095  FXEvent / ParticleSysBone playback, EnteringStateFX (logged), the distance sync for objects whose speed comes from a
 //          container (RW 0x693A1A), the weapon timing source (a callback in the options).
-//   S-096  the camera distance fade (AlphaCameraFade*), BirthFadeTime and StaticSortLevelWhileFading are not applied; the per
+//   S-096  BirthFadeTime and StaticSortLevelWhileFading are not applied (the camera distance fade is the client's, GameClient/CameraDistanceFade.h); the per
 //          animation FadeBeginFrame/FadeEndFrame opacity is.
 //   S-097  the pose that supplies the pristine bone positions (see W3DModelDrawBones.h).
 //   S-098  how hidden sub objects carry over when the render object is recreated (RetainSubObjects), and the sub object name match.
@@ -98,7 +98,7 @@ struct W3DDrawFrame
 	float frame1 = 0.0f;
 	float blendPercentage = 0.0f;
 	bool blending = false;
-	float opacity = 1.0f;                     ///< from FadeBeginFrame / FadeEndFrame (S-096: no camera fade)
+	float opacity = 1.0f;                     ///< from FadeBeginFrame / FadeEndFrame (the camera distance fade is the client's: GameClient/CameraDistanceFade.h)
 	bool hidden = false;                      ///< FadeBegin/End ramp reached 0
 	std::vector<std::string> hiddenSubObjects; ///< names hidden by scripts (and the sub objects under them), proto order
 };
