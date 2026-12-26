@@ -1033,6 +1033,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	 out.Notes.push_back("HOUSECOLOR ambient/diffuse recoloured from donor BFME2 0x54B8C0; RotWK material path unverified (S-119)");
 	}
 	key.AlphaOverride = AlphaOverride; // lane BUILD-5 r3
+	key.ObjectShroud = ObjectShroud;
 	key.SelectionDecals = SelectionDecals && key.Blend == W3D_GODOT_BLEND_OPAQUE && !AlphaOverride; // lane SELWALL-1: the generator's opaque surfaces only
 	if (KeyOnly)
 	{

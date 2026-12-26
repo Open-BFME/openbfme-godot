@@ -52,4 +52,10 @@ inline std::uint8_t redByte(std::uint8_t level, const Colour &c)
 {
 	return (std::uint8_t)(redNibble(pixel(level, c)) * 17);
 }
+
+// the same expansion of the texel's alpha nibble: 0 for a shrouded cell, 255 from level 50 on. vegetation.fxo multiplies its output alpha by it
+inline std::uint8_t alphaByte(std::uint8_t level, const Colour &c)
+{
+	return (std::uint8_t)((pixel(level, c) >> 12) * 17);
+}
 } // namespace ShroudTexel

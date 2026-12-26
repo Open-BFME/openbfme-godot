@@ -120,6 +120,8 @@ public:
 	// Vegetation.fx (W3DTreeBuffer / W3DShrubBuffer): the surfaces this factory builds belong to a tree or shrub model: lit on both sides with abs(N.L), no
 	// specular, the VertexMaterial colours ignored (W3DShaderKey::Vegetation); off by default
 	void Set_Vegetation(bool on) { Vegetation = on; }
+	// The surfaces this factory builds lie under the local player's shroud (W3DShaderKey::ObjectShroud: the map's client-only layer); off by default
+	void Set_Object_Shroud(bool on) { ObjectShroud = on; }
 	// RW 0x531C77 applied to the texture `name` (its A8R8G8B8 texels; another format stays as it is, as retail's switch leaves it), then mipmaps; cached
 	// by "#<path>#<kind>&<c0>&<c1>&<c2>" (retail names the new texture "#<texture>#<options>", RW 0x54BDE0). Invalid when the texture is missing.
 	Ref<Texture2D> Recolored_House_Texture(const std::string &name, const HouseColorParams &params, std::vector<std::string> &errors, std::vector<std::string> &notes);
@@ -175,6 +177,7 @@ private:
 	bool AlphaOverride = false;
 	bool SelectionDecals = false; // lane SELWALL-1
 	bool Vegetation = false;
+	bool ObjectShroud = false;
 	// Shared entries live while a requesting factory owns them; the process lookup
 	// holds weak pointers and cannot keep GPU resources alive at shutdown.
 	std::vector<std::shared_ptr<const Ref<Shader>>> ShaderOwners;
