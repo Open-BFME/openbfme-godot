@@ -296,7 +296,7 @@ InactiveBody	Behavior	ported
 
 InheritUpgradeCreate	Behavior	ported
 
-InstantDeathBehavior	Behavior	missing
+InstantDeathBehavior	Behavior	ported
 
 InvisibilitySpecialPower	Behavior	ported
 
