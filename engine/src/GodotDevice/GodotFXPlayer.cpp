@@ -103,7 +103,13 @@ FXPlayer::FXPlayer()
 	ProjectSettings *ps = ProjectSettings::get_singleton();
 	m_soft = !(ps && ps->has_setting("openbfme/rendering/soft_particles")) || (bool)ps->get_setting("openbfme/rendering/soft_particles");
 }
-FXPlayer::~FXPlayer() {}
+FXPlayer::~FXPlayer()
+{
+	if (m_playback && m_playback->world())
+	{
+		ERR_PRINT("FXPlayer: freed while a game still plays on it");
+	}
+}
 
 void FXPlayer::_bind_methods()
 {

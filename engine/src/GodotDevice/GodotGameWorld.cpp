@@ -556,13 +556,8 @@ GameWorld::GameWorld()
 
 GameWorld::~GameWorld()
 {
+	releaseGameClients(); // already done for a node that was freed (NOTIFICATION_PREDELETE)
 	// the game before the world and the assets it points into
-	m_netSession.reset(); // MP-1: the session points at the game
-	releaseLocalDrivers(); // lane MP-2: the recording / replay driver too
-	m_audio.reset(); // AUDIO-2: the audio side reads the game
-	// the game before the world and the assets it points into; the effect player before the game
-	m_weather.reset(); // lane WEATHER-1: before the effect player and the game
-	m_liveFX.reset();
 	m_spellStore.reset(); // lane SPELL-2 (review r1): the spell book screens hold the game's player and templates: they go before it
 	m_spellBar.reset();
 	m_cahCameraOffsetValid = false;
@@ -576,8 +571,27 @@ GameWorld::~GameWorld()
 	m_treeTopple.reset(); // lane SPELL-3
 }
 
+// what points at the running game and at child nodes. The children are freed before the destructor runs, so it goes at NOTIFICATION_PREDELETE
+void GameWorld::releaseGameClients()
+{
+	m_netSession.reset(); // MP-1: the session points at the game
+	releaseLocalDrivers(); // lane MP-2: the recording / replay driver too
+	if (m_game)
+	{
+		m_game->drainFrames(); // the logic thread sends its effects and sounds to the ones below: it has nothing left to run when they go
+	}
+	m_audio.reset(); // AUDIO-2: the audio side reads the game
+	m_weather.reset(); // lane WEATHER-1: the weather (its sound, its terrain uniforms) before the effect player and the game
+	m_liveFX.reset(); // lane FX-2: the effect player (a child node) leaves the logic and the drawables before they go
+}
+
 void GameWorld::_notification(int what)
 {
+	if (what == NOTIFICATION_PREDELETE)
+	{
+		releaseGameClients();
+		return;
+	}
 	// lane RENDERWAIT-1: the client window of each render frame opens before any node's process (SceneTree process_frame) and ends when this frame's logic
 	// frames are queued (LiveGame::advance), at the latest before the frame is drawn (RenderingServer frame_pre_draw)
 	if (what == NOTIFICATION_ENTER_TREE)
@@ -675,9 +689,7 @@ Dictionary GameWorld::setup(const Ref<RetailFileSystem> &fs)
 	}
 	else if (!m_world || m_fs != fs)
 	{
-		m_netSession.reset(); // MP-1: the session points at the game
-	releaseLocalDrivers(); // lane MP-2: the recording / replay driver too
-		m_audio.reset(); // AUDIO-2: the audio side reads the game
+		releaseGameClients();
 		m_spellStore.reset(); // lane SPELL-2 (review r1): the spell book screens hold the game's player and templates: they go before it
 		m_spellBar.reset();
 		m_cahCameraOffsetValid = false;
@@ -762,8 +774,6 @@ Dictionary GameWorld::setup(const Ref<RetailFileSystem> &fs)
 			m_source = fs->renderW3DSource(); // lane SDK-0: the drawables' (render) assets, asset packs in front; LiveGame's launch bones read m_fs
 			m_assets.reset(new WW3DAssetManager(*m_source));
 			// lane FX-2: the effect player of the live games (FXParticleSystem.ini / FXList.ini through FX-1's FXPlayer), a child kept across loads
-			m_weather.reset(); // lane WEATHER-1
-			m_liveFX.reset();
 			if (!m_fxPlayer)
 			{
 				m_fxPlayer = memnew(FXPlayer);
@@ -826,11 +836,7 @@ void GameWorld::clear_scene()
 	m_fxPendingDt = 0.0;
 	m_netHash = 0;
 	m_netHashFrame = 0;
-	m_netSession.reset(); // MP-1: the session points at the game
-	releaseLocalDrivers(); // lane MP-2: the recording / replay driver too
-	m_audio.reset(); // AUDIO-2: the audio side reads the game
-	m_weather.reset(); // lane WEATHER-1: the weather (its sound, its terrain uniforms) before the effect player and the game
-	m_liveFX.reset(); // lane FX-2: the effect player leaves the logic and the drawables before they go
+	releaseGameClients();
 	if (m_fxPlayer)
 	{
 		m_fxPlayer->clear();
