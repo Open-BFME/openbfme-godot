@@ -1,0 +1,4 @@
+list(APPEND OPENBFME_SIM_SOURCES
+  src/GameLogic/Module/DynamicShroudClearingRangeUpdate.cpp
+)
+openbfme_logic_module(DynamicShroudClearingRangeUpdate GameLogic/Module/DynamicShroudClearingRangeUpdate.h)
