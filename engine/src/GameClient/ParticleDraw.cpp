@@ -599,8 +599,7 @@ std::vector<DrawBatch> ParticleDrawBuilder::build(const ParticleSystemManager &m
 			parallel.push_back(slots.size());
 			break;
 		case MODULE_RENDER_OBJECT_DRAW:
-			deferNote("S-195", "DRAWABLE particle systems (RenderObjectDraw) move one W3D render object per particle; the render-object bridge is not part of the batch builder");
-			return;
+			return; // no batch: one W3D render object per particle (ParticleRenderObject.h)
 		default:
 			return;
 		}

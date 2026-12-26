@@ -223,6 +223,7 @@ Dictionary FXPlayer::setupFrom(const Ref<RetailFileSystem> &fs, const INIMacroTa
 	m_renderRandom->seed(1);
 	m_builder = std::make_unique<ParticleDrawBuilder>(*m_renderRandom);
 	m_quad = makeQuadMesh();
+	m_objects.setup(*this, fs);
 	// lane GPUPERF-3 review: a second setup replaces the playback (and the builder) but the uploaded batches belong to the old one; the render nodes and
 	// the cache flags stay, so invalidate them: the next advance rebuilds from the new playback instead of keeping the old effects
 	m_built = false;
@@ -1034,6 +1035,7 @@ void FXPlayer::warm_shaders(ShaderWarmup &out)
 	}
 	add(decalShaderFor(false), ShaderWarmup::SINGLE, true, true, false);
 	add(decalShaderFor(true), ShaderWarmup::SINGLE, true, true, false);
+	m_objects.warm(store, out);
 }
 
 FXPlayer::Batch &FXPlayer::batchSlot(size_t index, const std::string &key, int kind)
@@ -1189,6 +1191,7 @@ void FXPlayer::rebuild()
 	}
 	const auto t1 = std::chrono::steady_clock::now();
 	upload(batches);
+	m_objects.update(PlaceRenderObjects(m_playback->particles()), m_playback->clientFrame() / 30.0);
 	m_uploadUs = usSince(t1);
 }
 
@@ -1594,6 +1597,7 @@ Dictionary FXPlayer::get_stats() const
 	d["sprites"] = (int64_t)m_sprites;
 	d["gpu_instances"] = (int64_t)m_gpu;
 	d["mesh_vertices"] = (int64_t)m_vertices;
+	d["render_objects"] = m_objects.count(); // the DRAWABLE particles' models
 	d["step_us"] = m_stepUs;
 	d["build_us"] = m_buildUs;
 	d["upload_us"] = m_uploadUs;

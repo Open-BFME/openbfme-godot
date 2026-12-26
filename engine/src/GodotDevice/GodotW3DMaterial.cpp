@@ -915,6 +915,8 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 		specColor = Color(0, 0, 0, 1);
 	}
 
+	key.ParticleMaterial = ParticleMaterial && surf.Kind == MATERIAL_CLASSIC;
+
 	// stop S-5015: the ModelConditionState's `Texture = A B` pairs of the model being built (the SNOW state's KBHall.tga -> KBHall_snow.tga of 159 faction
 	// buildings): every texture this surface names A is loaded as B, before the house colour lookup reads it. INFERENCE: retail's swap routine was not read
 	for (std::string *name : { &tex[0], &tex[1], &normalMapName })

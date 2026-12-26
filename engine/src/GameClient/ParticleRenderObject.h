@@ -1,0 +1,36 @@
+// OpenBFME. GPL-3.0.
+//
+// RenderObjectDraw: a DRAWABLE particle system (Type = DRAWABLE, Draw = RenderObjectDraw; 135 in retail: light shafts, rocks, bricks, ice) has one W3D render
+// object per particle and moves it. What it places, without a graphics API; the device (GodotParticleObjects) draws the models.
+
+#pragma once
+
+#include "GameClient/ParticleSys.h"
+#include "Libraries/WWVegas/WWMath/matrix3d.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace FXParticleSystem
+{
+
+struct RenderObjectPlacement
+{
+	ParticleSystemID system = INVALID_PARTICLE_SYSTEM_ID;
+	std::uint32_t particle = 0;    ///< Particle::particleID, unique within the system
+	std::uint32_t createFrame = 0; ///< the client frame of its creation: its animation starts there
+	std::string model;
+	int shader = 0;                ///< PARTICLE_SHADER_*: W3D_DIFFUSE, W3D_ALPHA and W3D_EMISSIVE replace a material value, the others none
+	Matrix3D transform;            ///< SAGE world space
+	float color[3] = {};           ///< the particle's colour times its alpha
+	float alpha = 0.0f;
+};
+
+// The render object a ParticleName names: the constructor of a particle (RW 0x5FBBC4) cuts the last four characters (".w3d") off
+std::string RenderObjectName(const std::string &particleName);
+
+// RW 0x964C00 (RotWK), 0x962DDB (BFME2): the DRAWABLE systems' particles, in list order
+std::vector<RenderObjectPlacement> PlaceRenderObjects(ParticleSystemManager &manager);
+
+} // namespace FXParticleSystem

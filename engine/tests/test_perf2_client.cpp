@@ -116,12 +116,11 @@ TEST_CASE("perf2 client: the particle batches of 60 systems (sprites, quads, str
 			CHECK(builder.unverified() == wantNotes);
 		}
 	}
-	// each stop noted once, in the list order of the first system that hit it: Sys1 (sprites: S-1440, lane FX-3), Sys3 (streak: S-199), Sys4 (smudge: S-194),
-	// Sys5 (render object: S-195)
-	REQUIRE(wantNotes.size() == 4u);
+	// each stop noted once, in the list order of the first system that hit it: Sys1 (sprites: S-1440, lane FX-3), Sys3 (streak: S-199), Sys4 (smudge: S-194);
+	// Sys5 (render objects) has no batch and no note
+	REQUIRE(wantNotes.size() == 3u);
 	CHECK(wantNotes[0].compare(0, 6, "S-1440") == 0);
 	CHECK(wantNotes[1].compare(0, 5, "S-199") == 0);
 	CHECK(wantNotes[2].compare(0, 5, "S-194") == 0);
-	CHECK(wantNotes[3].compare(0, 5, "S-195") == 0);
 	JobSystem::client().setThreadCount(before);
 }

@@ -13,6 +13,7 @@
 
 #include "GameClient/FXPlayback.h"
 #include "GameClient/ParticleDraw.h"
+#include "GodotDevice/GodotParticleObjects.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/mesh_instance3d.hpp>
@@ -210,6 +211,7 @@ private:
 	std::map<std::string, Ref<Texture2D>> m_textures;
 	std::map<std::string, Ref<Shader>> m_shaders;
 	std::vector<Batch> m_batches;
+	ParticleObjects m_objects; ///< the DRAWABLE systems' models
 	std::vector<std::string> m_missing;
 	std::vector<std::string> m_emitterStops;
 	bool m_sortedBatchSeen = false;

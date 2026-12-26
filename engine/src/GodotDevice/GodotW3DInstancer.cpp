@@ -891,6 +891,25 @@ void W3DInstancer::set_instance_opacity(int64_t instance, double opacity)
 	mark_model(instance);
 }
 
+void W3DInstancer::set_instance_particle_material(int64_t instance, float packed)
+{
+	if (instance < 0 || instance >= (int64_t)Instances.size() || Instances[(size_t)instance].HcPacked == packed) return;
+	Instances[(size_t)instance].HcPacked = packed;
+	note_pose_dirty();
+	mark_model(instance);
+}
+
+bool W3DInstancer::has_model(const std::string &name)
+{
+	return Assets && Assets->Create_Render_Obj(name, nullptr) != nullptr;
+}
+
+bool W3DInstancer::has_clip(const std::string &clip)
+{
+	std::string error;
+	return Assets && Assets->Get_HAnim(clip, &error) != nullptr;
+}
+
 void W3DInstancer::set_auto_update(bool enabled)
 {
 	AutoUpdate = enabled;
@@ -3809,6 +3828,7 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 						selected.SelectionDecals = true;
 						add(selected, layout, true);
 					}
+					if (model.plain) continue;
 					if (opaque)
 					{
 						W3DShaderKey fading = key;

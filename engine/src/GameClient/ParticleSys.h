@@ -85,6 +85,7 @@ public:
 	// Event modules fire an FXList by name at a position (RW FXList::doFXPos static wrapper 0x494615)
 	virtual void playFXList(const std::string &fxListName, const Coord3D &pos, const Matrix3D *mtx) = 0;
 	virtual bool hasFXList(const std::string &fxListName) = 0;           ///< RW 0x5e20a2 found a list (an event whose list is unknown never fires)
+	virtual bool hasRenderObject(const std::string &modelName) { (void)modelName; return false; } ///< Create_Render_Obj (RW 0x535C5A) makes a DRAWABLE particle's model
 };
 
 // ZH ParticleInfo as RW's generateParticleInfo fills it (RW 0x40-byte struct, vtable 0xbf76e0).
@@ -183,6 +184,7 @@ struct Particle
 	int sysPrev = -1, sysNext = -1;  ///< per-system list (RW +0x64 / +0x68), oldest first
 	int globPrev = -1, globNext = -1;///< per-priority global list (RW +0x6c / +0x70)
 	bool inUse = false;
+	bool hasRenderObject = false;    ///< a DRAWABLE particle whose model exists (RW +0x8c is set)
 	float random = 0.0f;             ///< GPU particles: GetGameClientRandomValueReal(0, 15) stamped at creation (RW 0x7b10b4)
 	float gpuBirth = 0.0f;           ///< GPU particles: the sync time in float frames at creation (RW 0x7b1141)
 	float gpuExpiry = 0.0f;          ///< GPU particles: birth + life; the entry is dropped once expiry < now
@@ -205,6 +207,7 @@ public:
 	bool isStopped() const { return m_isStopped; }
 	std::uint32_t particleCount() const { return m_particleCount; }
 	const Matrix3D &transform() const { return m_transform; }
+	const Matrix3D &localTransform() const { return m_localTransform; }
 	const Coord3D &position() const { return m_pos; }
 	std::uint32_t startFrame() const { return m_startFrame; }
 	std::uint32_t systemLifetimeLeft() const { return m_systemLifetimeLeft; }

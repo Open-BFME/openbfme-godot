@@ -10,8 +10,8 @@
 // visible particles per system, skips Particle::isInvisible, and takes size from the Update module (0 without one), colour from the
 // Color module (black without one) and alpha from the Alpha module (0 without one). Vertex colour is a clamped, truncated 8-bit
 // RGBA. TERRAIN_PARTICLE systems (Type 6) are drawn by the terrain pass, which this lane does not own; SMUDGE systems need the screen
-// space distortion pass (stop S-194); DRAWABLE (RenderObjectDraw) systems move W3D render objects (stop S-195 until the
-// instancer integration lands). IsEmitAboveGroundOnly / UseMaximumHeight / IsParticleUpTowardsEmitter never reach a draw module.
+// space distortion pass (stop S-194); DRAWABLE (RenderObjectDraw) systems move W3D render objects instead (ParticleRenderObject.h).
+// IsEmitAboveGroundOnly / UseMaximumHeight / IsParticleUpTowardsEmitter never reach a draw module.
 //
 // All positions are SAGE world space (x east, y north, z up), as the simulator keeps them; the Godot layer converts to (x, z, -y).
 
@@ -120,7 +120,7 @@ public:
 	// Batches in draw order: list-order systems, then the deferred SortLevel 1 systems in reverse list order.
 	std::vector<DrawBatch> build(const ParticleSystemManager &manager, const DrawCamera &camera);
 
-	// Draw-side acceptance-stop lines (S-194 smudge, S-195 drawable particles).
+	// Draw-side acceptance-stop lines (S-194 smudge, S-195 terrain particles).
 	std::vector<std::string> unverified() const { return m_unverified; }
 
 	// lane GPUPERF-3 (presentation only): `test(lo, hi)` says whether a SAGE-space box can be seen (any camera that draws the batches). With a test
