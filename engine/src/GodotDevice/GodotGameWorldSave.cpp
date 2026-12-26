@@ -21,6 +21,7 @@
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
 
@@ -168,7 +169,12 @@ bool GameWorld::buildSave(const Dictionary &options, SaveGameFile &f, UnsignedIn
 	}
 	if (withSnapshot && m_liveFX)
 	{
-		f.client = m_liveFX->saveClientState().encode(); // the drawables' buffs: never in the snapshot, which is logic state only (ClientSaveState.h)
+		std::string notSaved;
+		f.client = m_liveFX->saveClientState(&notSaved).encode(); // the drawables' buffs: never in the snapshot, which is logic state only (ClientSaveState.h)
+		if (!notSaved.empty())
+		{
+			UtilityFunctions::printerr(g("SAVE: " + notSaved));
+		}
 	}
 	return true;
 }

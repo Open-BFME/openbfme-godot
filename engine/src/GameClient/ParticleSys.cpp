@@ -1912,18 +1912,24 @@ std::vector<std::pair<ParticleSystemID, ClientSaveState::System>> ParticleSystem
 	return out;
 }
 
-ParticleSystemID ParticleSystemManager::restoreSystem(const ClientSaveState::System &saved, ParticleSystemID slave, std::string *why)
+std::string ParticleSystemManager::whyNotRestored(const ClientSaveState::System &saved) const
 {
 	const ParticleSystemTemplate *t = m_templates.findTemplate(saved.thing);
-	if (!t || t->events().size() != saved.events.size())
+	if (!t)
 	{
-		if (why)
-		{
-			*why = !t ? "no such template" : "its template has " + std::to_string(t->events().size()) + " events, not " + std::to_string(saved.events.size());
-		}
+		return "no such template";
+	}
+	return t->events().size() == saved.events.size() ? std::string()
+		: "its template has " + std::to_string(t->events().size()) + " events, not " + std::to_string(saved.events.size());
+}
+
+ParticleSystemID ParticleSystemManager::restoreSystem(const ClientSaveState::System &saved, ParticleSystemID slave)
+{
+	if (!whyNotRestored(saved).empty())
+	{
 		return INVALID_PARTICLE_SYSTEM_ID;
 	}
-	const ParticleSystemID id = createParticleSystem(t, false);
+	const ParticleSystemID id = createParticleSystem(m_templates.findTemplate(saved.thing), false);
 	ParticleSystem &s = *findParticleSystemByID(id);
 	s.m_attachedObjectID = saved.object;
 	s.m_attachedBone = saved.bone;

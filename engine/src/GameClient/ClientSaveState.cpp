@@ -33,6 +33,20 @@ bool take(NetByteReader &r, std::array<float, N> &values)
 	}
 	return finite;
 }
+
+// a place far outside any map: its cell in the shroud grid would not fit an int (ShroudView::statusAt)
+template <size_t N>
+bool tooFar(const std::array<float, N> &values)
+{
+	for (float v : values)
+	{
+		if (std::fabs(v) > ClientSaveState::kMaxPlace)
+		{
+			return true;
+		}
+	}
+	return false;
+}
 } // namespace
 
 std::vector<std::uint8_t> ClientSaveState::encode() const
@@ -158,6 +172,7 @@ bool ClientSaveState::parse(const std::vector<std::uint8_t> &bytes, ClientSaveSt
 	}
 	const std::uint32_t systemCount = version >= 2 && !r.failed() ? r.u32() : 0; // version 1: the buffs only
 	std::set<std::uint32_t> slaves;
+	std::vector<int> depths; // of each system's slave chain
 	std::set<std::pair<ObjectID, std::uint32_t>> slots;
 	for (std::uint32_t i = 0; i < systemCount && !r.failed(); ++i)
 	{
@@ -212,6 +227,15 @@ bool ClientSaveState::parse(const std::vector<std::uint8_t> &bytes, ClientSaveSt
 		if (!finite)
 		{
 			return refuse(name + "has a value that is not a finite number");
+		}
+		if (tooFar(s.local) || tooFar(s.transform) || tooFar(s.pos) || tooFar(s.lastPos) || tooFar(s.target))
+		{
+			return refuse(name + "is more than 1e7 away");
+		}
+		depths.push_back(s.slave > 0 ? depths[s.slave - 1] + 1 : 1);
+		if (depths.back() > kMaxChain)
+		{
+			return refuse(name + "has a chain of more than " + std::to_string(kMaxChain) + " slaves");
 		}
 		if (s.hasSlot && (s.object == INVALID_ID || !slots.insert(std::make_pair(s.object, s.slot)).second))
 		{

@@ -383,9 +383,10 @@ public:
 	// what a save keeps of the systems (RW 0x5F88C6 / 0x5FA976, ClientSaveState.h): every saveable one that is not destroyed, in the manager's order, each with its id
 	// `objectThere`: a system attached to an object that is gone (its next update would destroy it) is left out, with its slaves
 	std::vector<std::pair<ParticleSystemID, ClientSaveState::System>> savedSystems(const std::function<bool(std::uint32_t)> &objectThere) const;
-	// a saved system again, without particles, under a new id; `slave`: the new id of its slave (INVALID without). INVALID + *why when its template is not there
-	// or has other Event modules
-	ParticleSystemID restoreSystem(const ClientSaveState::System &saved, ParticleSystemID slave, std::string *why);
+	// a saved system again, without particles, under a new id; `slave`: the new id of its slave (INVALID without). INVALID when whyNotRestored names a reason:
+	// its template is not there or has other Event modules
+	ParticleSystemID restoreSystem(const ClientSaveState::System &saved, ParticleSystemID slave);
+	std::string whyNotRestored(const ClientSaveState::System &saved) const; ///< empty: it can come back
 
 	std::uint32_t particleCount() const { return m_particleCount; }
 	size_t systemCount() const { return m_systems.size(); }

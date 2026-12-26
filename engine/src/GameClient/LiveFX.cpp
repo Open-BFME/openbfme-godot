@@ -345,8 +345,9 @@ bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingT
 	return true;
 }
 
-ClientSaveState LiveFX::saveClientState() const
+ClientSaveState LiveFX::saveClientState(std::string *notSaved)
 {
+	flushPending(); // the effects of the frames just run: a repair among them ends a fire the save would keep for good, its damage state being in the snapshot
 	ClientSaveState out;
 	for (const auto &kv : m_buffs.buffs())
 	{
@@ -367,6 +368,17 @@ ClientSaveState LiveFX::saveClientState() const
 		s.second.slot = s.second.hasSlot ? slot->second : 0;
 		out.systems.push_back(std::move(s.second));
 	}
+	// a value the reader refuses (a mod's wind whose start and end are the same angle: 0 / 0) would make a save nobody can load: it goes without the systems
+	ClientSaveState again;
+	std::string why;
+	if (!ClientSaveState::parse(out.encode(), again, &why))
+	{
+		out.systems.clear();
+		if (notSaved)
+		{
+			*notSaved = "the particle systems are not saved: " + why;
+		}
+	}
 	return out;
 }
 
@@ -384,7 +396,9 @@ std::vector<std::string> LiveFX::loadClientState(const ClientSaveState &saved)
 			++more;
 		}
 	};
-	flushPending(); // what the loaded game's drawables queued when they were made plays now: a buff it turns on must not replace a saved one at the first frame
+	// what the loaded game's drawables queued when they were made (EnteringStateFX) had played before the save: what is left of it is in the save. Not so for a
+	// state the last logic frame before the save set and no drawn frame had shown yet: its effect is lost (S-5011)
+	discardPending();
 	m_buffs.clear();
 	for (const ClientSaveState::Buff &b : saved.buffs)
 	{
@@ -407,25 +421,37 @@ std::vector<std::string> LiveFX::loadClientState(const ClientSaveState &saved)
 		}
 	}
 	m_buffs.restoredAll();
-	std::vector<FXParticleSystem::ParticleSystemID> ids; // of saved.systems, by their number; INVALID: left out
-	for (const ClientSaveState::System &s : saved.systems)
+	// which systems come back, before one is made: a slave emits with its master only, so it goes with one that is left out (masters are after their slaves)
+	std::vector<bool> there(saved.systems.size(), true);
+	for (size_t i = saved.systems.size(); i-- > 0;)
 	{
-		const FXParticleSystem::ParticleSystemID slave = s.slave > 0 && s.slave <= ids.size() ? ids[s.slave - 1] : FXParticleSystem::INVALID_PARTICLE_SYSTEM_ID;
-		std::string why = "no such object";
-		FXParticleSystem::ParticleSystemID id = FXParticleSystem::INVALID_PARTICLE_SYSTEM_ID;
-		if (s.object == INVALID_ID || object(s.object))
+		const ClientSaveState::System &s = saved.systems[i];
+		if (there[i])
 		{
-			id = m_playback.particles().restoreSystem(s, slave, &why);
+			const std::string why = s.object != INVALID_ID && !object(s.object) ? "no such object" : m_playback.particles().whyNotRestored(s);
+			if (!why.empty())
+			{
+				there[i] = false;
+				leaveOut(s, why, "particle system");
+			}
 		}
-		ids.push_back(id);
-		if (id == FXParticleSystem::INVALID_PARTICLE_SYSTEM_ID)
+		if (!there[i] && s.slave > 0 && s.slave <= i)
 		{
-			m_playback.particles().destroyParticleSystemByID(slave); // it emits with its master only
-			leaveOut(s, why, "particle system");
+			there[s.slave - 1] = false;
 		}
-		else if (s.hasSlot)
+	}
+	std::vector<FXParticleSystem::ParticleSystemID> ids(saved.systems.size(), FXParticleSystem::INVALID_PARTICLE_SYSTEM_ID);
+	for (size_t i = 0; i < saved.systems.size(); ++i)
+	{
+		const ClientSaveState::System &s = saved.systems[i];
+		if (!there[i])
 		{
-			m_transitionSystems[std::make_pair(s.object, s.slot)] = id;
+			continue;
+		}
+		ids[i] = m_playback.particles().restoreSystem(s, s.slave > 0 && s.slave <= i ? ids[s.slave - 1] : FXParticleSystem::INVALID_PARTICLE_SYSTEM_ID);
+		if (s.hasSlot)
+		{
+			m_transitionSystems[std::make_pair(s.object, s.slot)] = ids[i];
 		}
 	}
 	if (more > 0)

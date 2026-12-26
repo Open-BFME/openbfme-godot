@@ -125,11 +125,12 @@ public:
 	}
 	ClientBuffs &buffs() { return m_buffs; }
 	const ClientBuffs &buffs() const { return m_buffs; }
-	// what a save keeps of the client (ClientSaveState.h), of the objects that are there; and a loaded save's given back once its game stands: what the client
-	// showed before goes, and the effects the loaded drawables queued are played first. Returns what was left out and why (an object or a template that is not
-	// there, a refused model), at most kMaxLeftOutLines lines and the number of the others
+	// what a save keeps of the client (ClientSaveState.h), of the objects that are there, once the queued effects are played (at an idle point); *notSaved: why
+	// the particle systems are not in it (a value no reader takes). And a loaded save's given back once its game stands: what the client showed before and the
+	// effects the loaded drawables queued go. Returns what was left out and why (an object or a template that is not there, a refused model), at most
+	// kMaxLeftOutLines lines and the number of the others
 	static constexpr size_t kMaxLeftOutLines = 20;
-	ClientSaveState saveClientState() const;
+	ClientSaveState saveClientState(std::string *notSaved = nullptr);
 	std::vector<std::string> loadClientState(const ClientSaveState &saved);
 	void updateBuffOwners(); ///< the buffs of dead objects fade out (RW 0x68D950): before each buff step, while the logic is held
 	// the buff templates refused (BuffLogic::addBuff RW 0x707FFF: "No draw module specified for Buff!", "Buff <name> requires a W3DBuffDrawModule.")

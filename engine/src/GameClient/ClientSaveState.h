@@ -1,8 +1,9 @@
 // OpenBFME. GPL-3.0.
 //
 // ClientSaveState: the client's part of a save (SaveGameFile's CLNT part): what the client shows that the logic does not know: the buffs of the
-// BuffNugget (GameClient/BuffDraw.h) and the particle systems the effects made (GameClient/ParticleSys.h). It is a part of its own and not a block of the snapshot, because the fade follows the drawn frames: the snapshot holds
-// logic state only and must be byte for byte the one its log replays to (CommandLogLoad's verify mode).
+// BuffNugget (GameClient/BuffDraw.h) and the particle systems the effects made (GameClient/ParticleSys.h). It is a part of its own and not a block of the
+// snapshot, because the fade follows the drawn frames: the snapshot holds logic state only and must be byte for byte the one its log replays to
+// (CommandLogLoad's verify mode).
 //
 // TARGET FACTS (RotWK game.dat, caveat S-001; BFME2 1.06 has the same layout): Drawable::xfer (RW 0x67A544, version 11), from version 2 on, writes a flag for its
 // BuffManager (+ 0x450) and the manager, not in the CRC run. BuffManager::xfer (RW 0x76438C, version 1) writes nine BuffInstances; BuffInstance::xfer (RW
@@ -41,6 +42,8 @@
 struct ClientSaveState
 {
 	static constexpr std::uint32_t kVersion = 2;
+	static constexpr float kMaxPlace = 1.0e7f; ///< a system's places and target
+	static constexpr int kMaxChain = 64;       ///< a system and its slaves: what ParticleSystem::destroy walks
 	struct Buff
 	{
 		ObjectID object = INVALID_ID;

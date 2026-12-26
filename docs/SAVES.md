@@ -1029,8 +1029,10 @@ and T3 (Linux and Windows bytes equal) cover it.
 
 - **The file:** container version 3 adds a fifth part, `CLNT`, after `LWLD`: what the client shows and the logic does not know
   (`GameClient/ClientSaveState.h`): the buffs of the BuffNugget (leadership and spell glows) and, from the part's version 2 on, the particle systems the
-  effects made. A save without any is written as version 2, byte for byte as before; versions 1 and 2 still load, without them. The part needs a snapshot; a damaged one refuses the save before the running
-  game is left (`CommandLogLoad::prepare`).
+  effects made. A save without any is written as version 2, byte for byte as before; versions 1 and 2 still load, without them.
+  The part needs a snapshot; a damaged one refuses the save before the running game is left (`CommandLogLoad::prepare`).
+- **Saving:** the effects of the frames just run are played first, so a repair among them ends its fire and does not leave it in the save for good. A value
+  the reader refuses (a mod's wind with 0 / 0) keeps the particle systems out of the save, named in the log, never a save that does not load.
 - **Why not a snapshot block:** retail keeps the buffs in its drawables (Drawable::xfer RW 0x67A544). The fade follows the drawn frames, and
   the snapshot must equal the one its log replays to, byte for byte (the verify mode), so client state stays out of it and out of the hash.
 - **Particle systems:** as in retail (FXParticleSystemManager::xfer RW 0x5F88C6) the systems are kept, their particles are not: a fire or a cloud starts

@@ -64,9 +64,9 @@ std::vector<ParticleSystemID> restoreAll(ParticleSystemManager &m, const ClientS
 	std::vector<ParticleSystemID> ids;
 	for (const ClientSaveState::System &system : s.systems)
 	{
-		std::string why;
-		ids.push_back(m.restoreSystem(system, system.slave ? ids[system.slave - 1] : 0, &why));
+		const std::string why = m.whyNotRestored(system);
 		REQUIRE_MESSAGE(why.empty(), why);
+		ids.push_back(m.restoreSystem(system, system.slave ? ids[system.slave - 1] : 0));
 	}
 	return ids;
 }
@@ -173,13 +173,12 @@ TEST_CASE("client save particles: a destroyed system, one its owner makes again,
 	CHECK(sim.mgr->savedSystems([](std::uint32_t) { return false; }).size() == 1u);
 
 	ClientSaveState::System odd = saved[0].second;
-	std::string why;
 	odd.thing = "NoSuch";
-	CHECK(sim.mgr->restoreSystem(odd, 0, &why) == 0u);
-	CHECK(why == "no such template");
+	CHECK(sim.mgr->restoreSystem(odd, 0) == 0u);
+	CHECK(sim.mgr->whyNotRestored(odd) == "no such template");
 	odd.thing = "Master";
-	CHECK(sim.mgr->restoreSystem(odd, 0, &why) == 0u);
-	CHECK(why == "its template has 1 events, not 0");
+	CHECK(sim.mgr->restoreSystem(odd, 0) == 0u);
+	CHECK(sim.mgr->whyNotRestored(odd) == "its template has 1 events, not 0");
 }
 
 TEST_CASE("client save particles: a slave that is not one before or is another's, a value that is no number, a slot without an object or taken twice are refused; "
@@ -210,6 +209,26 @@ TEST_CASE("client save particles: a slave that is not one before or is another's
 		*values[field] = bad;
 		CHECK(refusal(s) == "particle system 2 has a value that is not a finite number");
 	}
+	for (int field = 0; field < 5; ++field)
+	{
+		CAPTURE(field);
+		s = good;
+		ClientSaveState::System &x = s.systems[2];
+		float *const values[] = { &x.local[11], &x.transform[3], &x.pos[1], &x.lastPos[2], &x.target[0] };
+		*values[field] = -1.0e30f;
+		CHECK(refusal(s) == "particle system 2 is more than 1e7 away");
+		*values[field] = -1.0e7f;
+		CHECK(reread(s).systems.size() == 4u);
+	}
+	s.systems.assign(64, good.systems[0]);
+	for (std::uint32_t i = 0; i < 64; ++i)
+	{
+		s.systems[i].slave = i;
+	}
+	CHECK(reread(s).systems.size() == 64u);
+	s.systems.push_back(good.systems[0]);
+	s.systems.back().slave = 64;
+	CHECK(refusal(s) == "particle system 64 has a chain of more than 64 slaves");
 	s = good;
 	s.systems[1].hasSlot = true;
 	s.systems[1].slot = 4;
@@ -258,9 +277,9 @@ TEST_CASE("client save particles retail: LiveFX gives a building's damage smoke 
 	e.position = Coord3D{ 1.0f, 2.0f, 30.0f };
 	e.slot = 5;
 	fx.onFXEvent(e);
-	fx.flushPending();
-	playback.step();
-	const ClientSaveState saved = reread(fx.saveClientState());
+	REQUIRE(fx.pendingEvents() == 1u);
+	const ClientSaveState saved = reread(fx.saveClientState()); // it plays what was queued
+	CHECK(fx.pendingEvents() == 0u);
 	REQUIRE(saved.systems.size() == 3u); // two slaves, one the other's, before their master
 	CHECK(saved.systems[1].slave == 1u);
 	CHECK_FALSE(saved.systems[1].hasSlot);
@@ -275,20 +294,32 @@ TEST_CASE("client save particles retail: LiveFX gives a building's damage smoke 
 	REQUIRE(again.loadRetailData().empty());
 	LiveFX other(*rig.game, again);
 	other.discardPending();
+	other.onFXEvent(e); // what the loaded drawables queued had played before the save
 	CHECK(other.loadClientState(saved).empty());
+	CHECK(other.pendingEvents() == 0u);
+	CHECK(again.particles().systemCount() == 3u);
 	CHECK(other.saveClientState().encode() == saved.encode());
 	e.kind = FXEvent::DESTROY_PARTICLE_SYSTEM;
 	other.onFXEvent(e);
-	other.flushPending();
+	CHECK(other.saveClientState().empty()); // a repair in the frames just run: its fire is not in the save
 	CHECK(other.stats().transitionSystemsDestroyed == 1ull);
-	CHECK(other.saveClientState().empty());
+	again.step();
+	CHECK(again.particles().systemCount() == 0u);
 
 	ClientSaveState odd = saved;
 	odd.systems[2].object = 900000;
 	CHECK(other.loadClientState(odd) == std::vector<std::string>{ "the saved particle system " + smoke + " of object 900000: no such object" });
-	CHECK(other.saveClientState().empty()); // the slaves went with it
+	CHECK(again.particles().systemCount() == 0u); // its slaves are not made at all: a due event of one would still play
 	odd = saved;
 	odd.systems[2].thing = "NoSuchSystem";
 	CHECK(other.loadClientState(odd)
 		== std::vector<std::string>{ "the saved particle system NoSuchSystem of object " + std::to_string((unsigned)o->getID()) + ": no such template" });
+
+	// a value no reader takes: the save goes without the particle systems, named, and still loads
+	odd = saved;
+	odd.systems[2].wind[0] = std::numeric_limits<float>::quiet_NaN();
+	CHECK(other.loadClientState(odd).empty());
+	std::string notSaved;
+	CHECK(other.saveClientState(&notSaved).empty());
+	CHECK(notSaved == "the particle systems are not saved: particle system 2 has a value that is not a finite number");
 }
