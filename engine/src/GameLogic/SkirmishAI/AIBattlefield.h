@@ -114,6 +114,7 @@ public:
 	static bool isWall(const GameLogic &logic, const ThingTemplate &tt);
 	static bool isGate(const GameLogic &logic, const ThingTemplate &tt);
 	static bool earns(const ThingTemplate &tt);
+	static bool isFixture(const ThingTemplate &tt); ///< a part of a building though it has a body of its own: the engine on a fortress. It goes nowhere and falls with it
 	// GameData VictoryConditionStructureObjectFilter
 	static bool countsForVictory(const GameLogic &logic, const ThingTemplate &tt);
 

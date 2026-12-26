@@ -142,7 +142,7 @@ struct StratFogWorld : combattest::CombatWorld
 		strategist.think(*logic, a, field, plan, act);
 		if (tactician)
 		{
-			tactician->carryOut(*logic, a, known, field, strategist, act);
+			tactician->carryOut(*logic, a, known, field, strategist, plan, act);
 		}
 	}
 	std::uint32_t hashOf(const AIStrategist &s) const
@@ -321,6 +321,36 @@ TEST_CASE("ai strategy: an army at the enemy's base sends a few squads home, not
 		host += m.band == Band::Host ? 1 : 0;
 	}
 	CHECK(host == 6); // three against two would lose too many
+}
+
+TEST_CASE("ai strategy: a farm far from the base is weighed against what the army can win elsewhere, the base is not")
+{
+	enum { FarmForNothing, FarmForAll, Base };
+	for (const int at : { FarmForNothing, FarmForAll, Base })
+	{
+		INFO(at);
+		StratFogWorld w;
+		w.unit("StratFortress", 'A', 400.0f, 400.0f);
+		w.unit("StratFarm", 'A', at == Base ? 700.0f : 1700.0f, 400.0f);
+		w.squads(12, 'A', 500.0f, 500.0f);
+		w.plan.raidShare = 0;
+		w.plan.homeWorth = at == FarmForAll ? AIPlan::kMost : 0;
+		w.squads(6, 'B', at == Base ? 750.0f : 1700.0f, 450.0f); // nearly everybody has to go to beat them
+		w.show(at == Base ? 700.0f : 1700.0f, 400.0f, 400.0f);
+		w.unit("StratFortress", 'B', 1800.0f, 2600.0f); // nobody guards it
+		w.show(1800.0f, 2600.0f, 400.0f);
+		w.toDecision();
+		AIStrategist strategist;
+		w.turn(strategist);
+		int guards = 0;
+		for (const auto &[id, m] : strategist.members())
+		{
+			guards += m.band == Band::Errand && m.errand.task == Task::Defend ? 1 : 0;
+		}
+		CHECK(strategist.economy().underAttack);
+		CHECK((strategist.order(Band::Host).task == Task::Assault) == (at == FarmForNothing));
+		CHECK((guards == 0) == (at == FarmForNothing));
+	}
 }
 
 TEST_CASE("ai strategy: enemies at two farms are met at both, and one place is given up when there are too many")

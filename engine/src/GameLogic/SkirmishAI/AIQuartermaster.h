@@ -9,7 +9,7 @@
 // AIPurses keeps the money: nothing lies idle while anybody can use it. What a thing costs, earns, needs and is worth is read from the loaded data (AICatalog); the plan
 // holds the few numbers that data cannot tell.
 //
-// Simulation state: the plan, the roots of the catalog, the purses, the sites it builds on, those that failed and the last looks for one. Hashed and saved with the brain.
+// Simulation state: the plan, the roots of the catalog, the purses, the sites it builds on, those that failed, the last looks for one, its farms and when some burned. Hashed and saved with the brain.
 
 #pragma once
 
@@ -72,6 +72,7 @@ private:
 		std::vector<Disc> dangers;   ///< where a worker would meet an enemy, as far as the player knows
 		std::vector<Disc> shunned;   ///< spots where building recently failed (checked at destination only, never blocking routes!)
 		std::vector<Disc> buildings; ///< the ground its own buildings stand on
+		std::vector<ObjectID> hunted; ///< workers who run home
 	};
 	struct Purchase
 	{
@@ -109,8 +110,10 @@ private:
 	};
 
 	void refreshCatalog(const GameLogic &logic, const Player &self);
+	void countBurned(const Scene &s);
 	void lookAround(Scene &s, const AIKnowledge &known);
 	void checkSites(const Scene &s);
+	void saveWorkers(Scene &s);
 	void finishRising(const Scene &s);
 	bool spend(Scene &s);
 	AIBuildOrder::Books books(const Scene &s, const Purchase &farm, const Purchase &factory, const Purchase &worker, const Purchase &unit) const;
@@ -134,6 +137,7 @@ private:
 	int farmsOwned() const; ///< with those that rise
 	int factoryCapacity() const; ///< a minute, of all that stand or rise
 	void note(const Scene &s, const std::string &text) const;
+	void noteWork(const Scene &s, const Purchase &unit, int idle, int money);
 
 	AICatalog m_catalog;
 	AIArmyPlanner m_army;
@@ -143,7 +147,14 @@ private:
 	std::vector<Site> m_sites;
 	Search m_farmSearch, m_factorySearch;
 	AIPurses m_purses;
+	std::vector<ObjectID> m_farms;         ///< that stood at the last look
+	std::vector<std::uint32_t> m_burned;   ///< the frames in which some of them were gone, for a while
 	AIBuildOrder::Step m_wish = AIBuildOrder::Step::Nothing; ///< what the last look wanted to buy next and could not pay
 	Journal m_journal;
 	std::string m_lastWants; ///< for the journal only
+	struct Work ///< for the journal only: looks of this minute x production buildings, and those of them that stood idle by the reason
+	{
+		std::uint32_t minute = 0;
+		int lines = 0, nothing = 0, notReady = 0, poor = 0, saving = 0;
+	} m_work;
 };

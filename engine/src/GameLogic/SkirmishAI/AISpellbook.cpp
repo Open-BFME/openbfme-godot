@@ -34,6 +34,8 @@ using namespace AISpecialPowerDetail; // the names of the classes
 
 namespace
 {
+constexpr int kClusters = 4; // places a power is tried at
+
 struct Spot
 {
 	int x = 0;
@@ -151,6 +153,25 @@ AIActuator::Result castAtOrNear(const GameLogic &logic, AIActuator &act, int slo
 		}
 	}
 	return r;
+}
+
+// on the best cluster that takes it: most powers need a place that is seen now, and the pool has remembered buildings as well
+AIActuator::Result castOnBest(const GameLogic &logic, AIActuator &act, int slot, std::vector<Spot> pool, int reach, int radius, long long least)
+{
+	for (int tries = 0; tries < kClusters; ++tries)
+	{
+		const Spot at = bestSpotInt(pool, reach);
+		if (at.worth < least)
+		{
+			break;
+		}
+		if (castAtOrNear(logic, act, slot, at.x, at.y, radius, true) == AIActuator::Result::Sent)
+		{
+			return AIActuator::Result::Sent;
+		}
+		pool.erase(std::remove_if(pool.begin(), pool.end(), [&](const Spot &s) { return AICombatModel::dist2d(s.x, s.y, at.x, at.y) <= std::max(80, reach); }), pool.end());
+	}
+	return AIActuator::Result::BadPlace;
 }
 } // namespace
 
@@ -565,37 +586,31 @@ std::vector<std::string> AISpellbook::think(const AICatalog &catalog, const AIHo
 			{
 				pool.insert(pool.end(), enemyWalls.begin(), enemyWalls.end());
 			}
-			const Spot at = bestSpotInt(pool, std::max(240, radius));
-			if (at.worth >= 1000)
+			// buildings first, else a large army: such a power is not kept while the base burns
+			if (castOnBest(m_logic, m_act, p.spell.slot, pool, std::max(240, radius), radius, 1000) == AIActuator::Result::Sent
+				|| castOnBest(m_logic, m_act, p.spell.slot, visibleEnemyUnits, std::max(240, radius), radius, 1500) == AIActuator::Result::Sent)
 			{
-				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, at.x, at.y, radius, true)));
-			}
-			else if (!visibleEnemyUnits.empty())
-			{
-				// Never sit on a ready 15-25 PP superweapon (Sunflare/Earthquake/Avalanche/Barrage) while a huge enemy army kills our base!
-				const Spot armyAt = bestSpotInt(visibleEnemyUnits, std::max(240, radius));
-				if (armyAt.worth >= 1500)
-				{
-					did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, armyAt.x, armyAt.y, radius, true)));
-				}
+				did.push_back("cast " + p.spell.power->getName() + ": sent");
 			}
 			continue;
 		}
 		if (p.type == AISP_SPELLBOOK_DEBUFFECONOMYBUILDING)
 		{
-			const Spot at = bestSpotInt(!enemyEcoBuildings.empty() ? enemyEcoBuildings : enemyStructures, radius);
-			if (at.worth >= 300 && AIFair::isCellClear(m_logic, m_self, (float)at.x, (float)at.y))
+			std::vector<Spot> seen = !enemyEcoBuildings.empty() ? enemyEcoBuildings : enemyStructures;
+			seen.erase(std::remove_if(seen.begin(), seen.end(), [&](const Spot &s) { return !AIFair::isCellClear(m_logic, m_self, (float)s.x, (float)s.y); }), seen.end());
+			if (castOnBest(m_logic, m_act, p.spell.slot, seen, radius, radius, 300) == AIActuator::Result::Sent)
 			{
-				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, at.x, at.y, radius, true)));
+				did.push_back("cast " + p.spell.power->getName() + ": sent");
 			}
 			continue;
 		}
 		if (p.type == AISP_SPELLBOOK_DEBUFFPRODUCTIONBUILDING)
 		{
-			const Spot at = bestSpotInt(!enemyProdBuildings.empty() ? enemyProdBuildings : enemyStructures, radius);
-			if (at.worth >= 300 && AIFair::isCellClear(m_logic, m_self, (float)at.x, (float)at.y))
+			std::vector<Spot> seen = !enemyProdBuildings.empty() ? enemyProdBuildings : enemyStructures;
+			seen.erase(std::remove_if(seen.begin(), seen.end(), [&](const Spot &s) { return !AIFair::isCellClear(m_logic, m_self, (float)s.x, (float)s.y); }), seen.end());
+			if (castOnBest(m_logic, m_act, p.spell.slot, seen, radius, radius, 300) == AIActuator::Result::Sent)
 			{
-				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, at.x, at.y, radius, true)));
+				did.push_back("cast " + p.spell.power->getName() + ": sent");
 			}
 			continue;
 		}
@@ -614,7 +629,7 @@ std::vector<std::string> AISpellbook::think(const AICatalog &catalog, const AIHo
 				const int hx = have.hasHome ? SimMath::truncToInt32(have.home.x) : 0;
 				const int hy = have.hasHome ? SimMath::truncToInt32(have.home.y) : 0;
 				std::vector<Spot> sorted = creepLairs;
-				std::sort(sorted.begin(), sorted.end(), [&](const Spot &a, const Spot &b) {
+				std::stable_sort(sorted.begin(), sorted.end(), [&](const Spot &a, const Spot &b) {
 					return AICombatModel::dist2d(hx, hy, a.x, a.y) < AICombatModel::dist2d(hx, hy, b.x, b.y);
 				});
 				for (const Spot &cl : sorted)

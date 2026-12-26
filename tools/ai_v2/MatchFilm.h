@@ -5,7 +5,10 @@
 //
 //   buildings  id, side, kind ("fortress", "factory", "farm", "tower", "wall", "other"), name, x, y, worth, first frame, last frame (-1: still stood at the end),
 //              whether its owner sold it, and whether it keeps its owner in the game (the data's VictoryConditionStructureObjectFilter)
-//   shots      frame, then for every unit (a horde is one): id, side, kind ("melee", "ranged", "siege", "hero", "worker"), x, y, worth
+//   shots      frame, then for every unit (a horde is one): id, side, kind ("melee", "ranged", "siege", "hero", "worker"), x, y, worth, command points it holds
+//   names      the data's name of every unit, by id
+//
+// Sides: 0 and 1 are the players, 2 is everybody else who is the first one's enemy (creeps and their lairs).
 
 #pragma once
 
@@ -40,11 +43,20 @@ public:
 		}
 		static const int sold = ObjectTemplateInfoBuilder::objectStatusIndex("SOLD");
 		++m_stamp;
+		std::map<ObjectID, int> points; // the members of a horde hold them, not the horde
+		for (const Object *o = m_logic.getFirstObject(); o; o = o->getNextObject())
+		{
+			if (o->isCountedInCommandPoints())
+			{
+				const Object *horde = o->getHordeObject(false);
+				points[horde ? horde->getID() : o->getID()] += m_logic.economy().commandPointUsageOf(*o);
+			}
+		}
 		std::ostringstream shot;
 		for (const Object *o = m_logic.getFirstObject(); o; o = o->getNextObject())
 		{
 			const Player *owner = o->getControllingPlayer();
-			const int side = owner == m_players[0] ? 0 : (owner == m_players[1] ? 1 : -1);
+			const int side = owner == m_players[0] ? 0 : (owner == m_players[1] ? 1 : (owner && m_players[0] && m_players[0]->getRelationship(owner->getDefaultTeam()) == ENEMIES ? 2 : -1));
 			if (side < 0 || o->isEffectivelyDead() || !o->getPosition())
 			{
 				continue;
@@ -68,7 +80,8 @@ public:
 			{
 				continue;
 			}
-			shot << (shot.tellp() > 0 ? "," : "") << "[" << o->getID() << "," << side << ",\"" << (worker ? "worker" : unitKind(*o)) << "\"," << x << "," << y << "," << ArmyValue::milliValue(*o) / 1000 << "]";
+			m_names.try_emplace(o->getID(), tt.getName());
+			shot << (shot.tellp() > 0 ? "," : "") << "[" << o->getID() << "," << side << ",\"" << (worker ? "worker" : unitKind(*o)) << "\"," << x << "," << y << "," << ArmyValue::milliValue(*o) / 1000 << "," << points[o->getID()] << "]";
 		}
 		m_shots << (m_shots.tellp() > 0 ? "," : "") << "[" << now << ",[" << shot.str() << "]]";
 	}
@@ -86,7 +99,14 @@ public:
 				<< (b.stamp == m_stamp ? -1 : (long long)b.last) << "," << (b.sold ? 1 : 0) << "," << (b.counts ? 1 : 0) << "]";
 			comma = ",";
 		}
-		out << "],\"shots\":[" << m_shots.str() << "]}";
+		out << "],\"shots\":[" << m_shots.str() << "],\"names\":{";
+		comma = "";
+		for (const auto &[id, name] : m_names)
+		{
+			out << comma << "\"" << id << "\":\"" << name << "\"";
+			comma = ",";
+		}
+		out << "}}";
 		return out.str();
 	}
 
@@ -133,5 +153,6 @@ private:
 	int m_every;
 	unsigned m_stamp = 0;
 	std::map<ObjectID, Building> m_buildings;
+	std::map<ObjectID, std::string> m_names;
 	std::ostringstream m_shots;
 };

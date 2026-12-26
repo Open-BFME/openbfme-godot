@@ -33,6 +33,9 @@ RANGES = {
     "buildRisk": (0, 40000),
     "buildFight": (0, 1000),
     "parity": (0, 3000),
+    "farmFear": (0, 3000),
+    "mostFarms": (8, 40),
+    "lineShare": (0, 1200),
     "workers": (2, 6),
     "guardFrom": (0, 1500),
     "armyShare": (200, 850),
@@ -42,6 +45,10 @@ RANGES = {
     "caution": (0, 600),
     "armyHorizon": (300, 3000),
     "heroReserve": (0, 400),
+    "heroNext": (300, 1300),
+    "heroFade": (0, 800),
+    "heroWait": (0, 30),
+    "fullFrom": (0, 250),
 }
 INCOME, IDLE = 95.0, 5.0
 

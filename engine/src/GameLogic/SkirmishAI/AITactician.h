@@ -34,6 +34,7 @@
 
 class AIActuator;
 class AIKnowledge;
+struct AIPlan;
 class GameLogic;
 class Object;
 class Player;
@@ -66,7 +67,7 @@ public:
 
 	// The full game: carries out the strategist's orders (phase 4, AITacticianOrders.cpp). A band that marches gets ONE order for all its squads, so that they walk at the
 	// slowest one's pace (AIGroup::cohereMoveSpeed) and arrive together; squads at the enemy fight as in the arena; those the fight does not need raze.
-	void carryOut(const GameLogic &logic, const Player &self, const AIKnowledge &known, const AIBattlefield &field, const AIStrategist &orders, AIActuator &act);
+	void carryOut(const GameLogic &logic, const Player &self, const AIKnowledge &known, const AIBattlefield &field, const AIStrategist &orders, const AIPlan &plan, AIActuator &act);
 
 	// Without orders: every group against whom it meets (arena fights and tests)
 	void think(const GameLogic &logic, const Player &self, const AIKnowledge &known, AIActuator &act, bool marchWhenClear = true);

@@ -15,6 +15,10 @@ struct AIPlan
 	int buildFuture = 1500;      ///< thousandths of a minute after them whose income counts
 	int buildRisk = 10000;       ///< per mille: what enemies whom no soldier meets burn in a minute, for each resource they are worth
 	int buildFight = 300;        ///< per mille: what a soldier is worth in a minute in which there is somebody to fight
+	int farmFear = 1000;         ///< per mille: how much a farm that was burned in the last minutes takes from what the next one is taken to earn
+	int mostFarms = 30;          ///< no more than that
+	int lineShare = 0;           ///< per mille of the income that the production buildings have to be able to use before another farm is built
+	int towers = 2;              ///< on the fortress, when the base is in danger
 	int guardFrom = 800;         ///< the first resources earned that nobody has soldiers from yet
 	int armyShare = 600;         ///< per mille of the income that the army is taken to get
 	int laterShare = 400;        ///< per mille of the army's part that is saved for upgrades, heroes and better buildings while they are worth more than units
@@ -24,12 +28,17 @@ struct AIPlan
 	int caution = 280;           ///< per mille of a site's worth that is lost halfway to the enemy
 	int reach = 2400;            ///< how far from home it builds
 	int danger = 250;            ///< no worker goes nearer to a known enemy
+	int workerFear = 450;        ///< an enemy this near sends a worker home
 	int gap = 50;                ///< the way left open around a production building
 	// the army
 	int variety = 1000;          ///< per mille: how much less another production building of the same kind is worth
 	int armyHorizon = 1800;      ///< frames of army money that a purchase for later is weighed over
 	int heroReserve = 200;       ///< frames before a hero can be paid the barracks begin to leave him room
 	int heroWorth = 1300;        ///< per mille: a hero's abilities, levels and return from death, which the fight model does not see
+	int heroNext = 550;          ///< per mille: a hero's worth when we have one already
+	int heroFade = 400;          ///< per mille: how much less for each one more
+	int heroWait = 0;            ///< frames until battle has made room for one command point of a hero when no farm will; 0: he is not waited for
+	int fullFrom = 0;            ///< fewer free command points than that: no more soldiers fit, so money is saved even when the enemy presses
 	int coverBase = 1500;        ///< resources of an average army that are taken as there: how fast variety starts to matter
 	int priorWorth = 3000;       ///< resources of seen enemies that count as much as the guess about the unseen
 	int structureShare = 150;    ///< per mille of the army's worth that is measured against buildings
@@ -69,6 +78,9 @@ struct AIPlan
 	int guardReach = 600;        ///< an enemy this near to a building of ours is a threat to it
 	int guardLeft = 600;         ///< per mille of the squads sent to meet some of them that must be left of the fight; more go until it is so
 	int guardMost = 500;         ///< per mille of the army: when that much is enough against those at home, the rest goes on
+	int fightShare = 2000;       ///< per mille of the enemies' worth: with so many against them the others go on razing
+	int homeWorth = 1000;        ///< per mille: what the enemy razes outside the base while the host could win something elsewhere
+	int siegeTime = 0;           ///< seconds in which the whole army should raze his base: siege engines are wanted until it can; 0: two or three of them are enough
 	int columnWorth = 900;       ///< resources: reinforcements go out together
 
 	static constexpr int kMost = 100000; ///< every number is 0 .. this

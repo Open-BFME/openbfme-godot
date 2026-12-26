@@ -9,6 +9,7 @@
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/SkirmishAI/AIActuator.h"
 #include "GameLogic/SkirmishAI/AIKnowledge.h"
+#include "GameLogic/SkirmishAI/AIPlan.h"
 
 #include <algorithm>
 #include <array>
@@ -22,7 +23,6 @@ constexpr int kReachOfColumn = 500;        // reinforcements have somewhere to b
 constexpr int kReachOfCreeps = 420;
 constexpr int kLeash = 1500;               // from the place that is defended
 constexpr int kGuardLeash = 750;           // from the place of an attack that some squads were sent to meet: the next one is for others
-constexpr int kEnough = 2000;              // per mille of the enemies' worth: more squads than that a fight does not need
 constexpr int kRazeReach = 1000;
 constexpr int kMeleeAtBuilding = 3;
 constexpr int kGateWay = 160;              // a closed gate this near to the straight way is in the way
@@ -59,6 +59,7 @@ struct AITactician::Turn
 	const AIKnowledge &known;
 	const AIBattlefield &field;
 	const AIStrategist &orders;
+	const AIPlan &plan;
 	AIActuator &act;
 	std::uint32_t now;
 };
@@ -72,9 +73,9 @@ bool AITactician::mayTakeOrders(const Unit &unit) const
 	return !(working >= 0 && o.testStatus((unsigned)working)) && !(deaf >= 0 && o.testStatus((unsigned)deaf)) && !(ai && ai->isBusy());
 }
 
-void AITactician::carryOut(const GameLogic &logic, const Player &self, const AIKnowledge &known, const AIBattlefield &field, const AIStrategist &orders, AIActuator &act)
+void AITactician::carryOut(const GameLogic &logic, const Player &self, const AIKnowledge &known, const AIBattlefield &field, const AIStrategist &orders, const AIPlan &plan, AIActuator &act)
 {
-	Turn t{ logic, known, field, orders, act, logic.getFrame() };
+	Turn t{ logic, known, field, orders, plan, act, logic.getFrame() };
 	if (t.now % kTickPeriod != 0)
 	{
 		return;
@@ -329,7 +330,7 @@ void AITactician::leadGroup(Turn &t, Band band, const AIStrategist::Order &order
 		int sent = 0;
 		for (const Unit *u : order2)
 		{
-			const bool spared = hasBuilding(u) && (u->own->siege || (long long)sent * 1000 >= (long long)worth * kEnough);
+			const bool spared = hasBuilding(u) && (u->own->siege || (long long)sent * 1000 >= (long long)worth * t.plan.fightShare);
 			(spared ? rest : fighters).push_back(u);
 			sent += spared ? 0 : u->own->worth;
 		}

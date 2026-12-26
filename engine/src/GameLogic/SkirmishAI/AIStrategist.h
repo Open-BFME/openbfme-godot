@@ -141,9 +141,13 @@ private:
 	void workGates(View &v);
 	void callBattalions(View &v) const;
 
-	std::vector<Site> sitesOf(const View &v) const;
+	std::vector<Site> sitesOf(const View &v, const std::vector<const AIBattlefield::Own *> &who) const;
 	bool holdsAtHome(const View &v, bool withHost) const;
-	bool hostTurnsBack(const View &v) const;
+	struct Goal;
+	Goal bestGoal(const View &v, const std::vector<const AIBattlefield::Own *> &who) const;
+	bool enoughAtHome(const View &v, std::vector<const AIBattlefield::Own *> &few) const;
+	long long defenceRate(const View &v) const;
+	int razeOfBase(const View &v) const;
 	struct Attack;
 	long long atRisk(const View &v, const Attack &a) const; ///< resources
 	bool everythingFound(const View &v) const; ///< no building is known any more and every start position was seen

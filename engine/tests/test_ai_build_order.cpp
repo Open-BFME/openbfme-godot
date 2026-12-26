@@ -85,6 +85,17 @@ TEST_CASE("ai build order: without a barracks an attack that comes calls for one
 	CHECK(AIBuildOrder::best(b, plan()).step == Step::Factory);
 }
 
+TEST_CASE("ai build order: without a worker one is hired, and no second one while he is on his way")
+{
+	Books b = withBarracks();
+	b.money = 500;
+	b.room = 0; // only farms make room for soldiers
+	b.hands = {};
+	CHECK(AIBuildOrder::best(b, plan()).step == Step::Worker);
+	b.hands = { 10 };
+	CHECK(AIBuildOrder::best(b, plan()).step == Step::Farm);
+}
+
 TEST_CASE("ai build order: another barracks when one cannot spend what comes in")
 {
 	Books b = withBarracks();

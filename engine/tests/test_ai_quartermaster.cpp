@@ -27,9 +27,14 @@ Tally tallyOf(commandertest::Game &g)
 {
 	Tally t;
 	AICatalog catalog;
-	catalog.build(g.logic(), *g.player().getPlayerTemplate(), {});
 	AIHoldings have;
-	have.scan(g.logic(), g.player(), catalog);
+	std::vector<std::string> roots;
+	do
+	{
+		roots.insert(roots.end(), have.unknown.begin(), have.unknown.end()); // a fortress whose citadel makes the workers
+		catalog.build(g.logic(), *g.player().getPlayerTemplate(), roots);
+		have.scan(g.logic(), g.player(), catalog);
+	} while (!have.unknown.empty());
 	for (const AIHoldings::Building &b : have.buildings)
 	{
 		const AICatalog::Item &item = catalog.items()[(size_t)b.item];

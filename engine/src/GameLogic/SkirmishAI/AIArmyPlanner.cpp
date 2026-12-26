@@ -986,7 +986,8 @@ void AIArmyPlanner::chooseInvestment()
 				continue;
 			}
 			const bool fits = !button.commandPointsShort && m_catalog->items()[(size_t)item].commandPoints <= m_means.freePoints;
-			if (!fits && !m_means.growing)
+			const int perPoint = m_means.growing ? kPerPoint : m_plan->heroWait;
+			if (!fits && perPoint == 0)
 			{
 				continue; // nothing will make room
 			}
@@ -1000,7 +1001,7 @@ void AIArmyPlanner::chooseInvestment()
 			}
 			// Do not let a discounted hero revive price double a dead hero's priority into an infinite revive loop that starves Armory/Forge tech!
 			const unsigned effHeroCost = std::max<unsigned>(cost, (unsigned)std::max(1, m_catalog->items()[(size_t)item].cost));
-			const long long heroScale = ownHeroes == 0 ? (cost > 1400 ? 750LL : 1000LL) : (550LL * 1000 / (1000 + 400LL * ownHeroes));
+			const long long heroScale = ownHeroes == 0 ? (cost > 1400 ? 750LL : 1000LL) : ((long long)m_plan->heroNext * 1000 / (1000 + (long long)m_plan->heroFade * ownHeroes));
 			Choice c;
 			c.kind = Choice::Kind::Press;
 			c.item = item;
@@ -1010,7 +1011,7 @@ void AIArmyPlanner::chooseInvestment()
 			c.ready = fits;
 			c.rate = (int)std::min<long long>((long long)rateOf(item) * m_catalog->items()[(size_t)item].cost / effHeroCost * heroScale / 1000, INT_MAX);
 			c.goal = hero->getName();
-			consider(c, c.cost, fits ? 0 : std::max(0, m_catalog->items()[(size_t)item].commandPoints - m_means.freePoints) * kPerPoint);
+			consider(c, c.cost, fits ? 0 : std::max(0, m_catalog->items()[(size_t)item].commandPoints - m_means.freePoints) * perPoint);
 		}
 	}
 	decide();

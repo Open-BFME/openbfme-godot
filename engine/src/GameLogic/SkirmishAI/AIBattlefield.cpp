@@ -19,6 +19,7 @@
 #include "GameLogic/Module/AutoDepositUpdate.h"
 #include "GameLogic/Module/GateModules.h"
 #include "GameLogic/Module/ProductionUpdate.h"
+#include "GameLogic/Module/SlavedUpdate.h"
 #include "GameLogic/Module/TerrainResourceBehavior.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectFilterMatch.h"
@@ -147,6 +148,12 @@ bool AIBattlefield::isGate(const GameLogic &logic, const ThingTemplate &tt)
 	return is(logic, tt, "WALL_GATE") || is(logic, tt, "BLOCKING_GATE");
 }
 
+bool AIBattlefield::isFixture(const ThingTemplate &tt)
+{
+	const auto *slave = moduleOf<SlavedUpdateModuleData>(tt);
+	return slave && slave->m_dieOnMastersDeath && slave->m_leashRange <= 0 && slave->m_guardMaxRange <= 0;
+}
+
 bool AIBattlefield::earns(const ThingTemplate &tt)
 {
 	const auto *ground = moduleOf<TerrainResourceBehaviorModuleData>(tt);
@@ -237,6 +244,20 @@ void AIBattlefield::readOwn(GameLogic &logic, const Player &self)
 		{
 			continue;
 		}
+		if (isFixture(tt))
+		{
+			House h;
+			h.id = o->getID();
+			h.squad = AICombatModel::fromOwnObject(logic, self, *o);
+			h.squad.isStructure = true;
+			h.x = h.squad.x;
+			h.y = h.squad.y;
+			h.cost = kLeastWorth;
+			h.finished = true;
+			h.armed = shoots(h.squad);
+			houses.push_back(std::move(h));
+			continue;
+		}
 		Own u;
 		u.obj = o;
 		u.squad = AICombatModel::fromOwnObject(logic, self, *o);
@@ -317,6 +338,20 @@ void AIBattlefield::readKnown(GameLogic &logic, const Player &self, const AIKnow
 		}
 		if (!hostile || is(logic, tt, "HORDE_MEMBER") || is(logic, tt, "UNATTACKABLE") || is(logic, tt, "DOZER") || (!plays && !visible))
 		{
+			continue;
+		}
+		if (plays && isFixture(tt))
+		{
+			Target t;
+			t.id = id;
+			t.x = x;
+			t.y = y;
+			t.cost = kLeastWorth; // it goes with its building, and that is worth more
+			t.visible = visible;
+			t.squad = AICombatModel::fromKnownEnemy(logic, self, id, r);
+			t.squad.isStructure = true;
+			t.armed = shoots(t.squad);
+			targets.push_back(std::move(t));
 			continue;
 		}
 		Foe f;
