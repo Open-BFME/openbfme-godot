@@ -214,7 +214,7 @@ FireWeaponWhenDeadBehavior	Behavior	ported
 
 FlammableUpdate	Behavior	ported
 
-FlingPassengerSpecialAbilityUpdate	Behavior	missing
+FlingPassengerSpecialAbilityUpdate	Behavior	ported
 
 FloatUpdate	Behavior	missing
 
