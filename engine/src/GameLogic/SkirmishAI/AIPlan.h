@@ -73,6 +73,8 @@ struct AIPlan
 	int retireLeft = 250;        ///< per mille: a fight that leaves less is given up, unless it costs the enemy more
 	int lossWorth = 1200;        ///< per mille: our own soldiers against his
 	int parity = 2000;           ///< per mille of the army the enemy is taken to have: so many soldiers are needed when he can be here
+	int finish = 0;              ///< per mille of the soldiers the enemy is taken to have: with so many the army goes for the buildings that keep him in the game before anything else, and takes greater losses for them; 0: never
+	int razeFast = 0;            ///< seconds: engines are bought until the whole army razes those buildings in that time; 0: two or three engines are enough
 	int killWorth = 400;         ///< per mille: soldiers against buildings, when places to attack are compared
 	int countWorth = 2000;       ///< per mille of its price: a building that keeps the enemy in the game
 	int farmWorth = 1500;        ///< per mille of its price

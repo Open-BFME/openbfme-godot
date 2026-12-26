@@ -1190,6 +1190,53 @@ TEST_CASE("ai tactician: with enough against the enemies who are there, the othe
 	}
 }
 
+TEST_CASE("ai strategy: with many times his soldiers the army pays more for the buildings that keep him in the game")
+{
+	for (const int finish : { 0, 2000 })
+	{
+		for (const int guns : { 3, 6 })
+		{
+			INFO(finish << " " << guns);
+			StratFogWorld w;
+			w.plan.finish = finish;
+			w.plan.raidShare = 0;
+			w.unit("StratFortress", 'A', 400.0f, 400.0f);
+			w.squads(8, 'A', 500.0f, 500.0f);
+			w.unit("StratFortress", 'B', 3000.0f, 3000.0f);
+			for (int i = 0; i < guns; ++i)
+			{
+				Object *b = w.unit("StratBarracks", 'B', 2800.0f + 60.0f * (float)i, 2850.0f);
+				b->giveUpgrade("Upgrade_Barracks2");
+			}
+			w.show(3000.0f, 3000.0f, 500.0f);
+			w.toDecision();
+			AIStrategist strategist;
+			w.turn(strategist);
+			CHECK((strategist.order(Band::Host).task == Task::Assault) == (finish == 2000 && guns == 3));
+		}
+	}
+}
+
+TEST_CASE("ai strategy: engines are bought until the army razes his base fast enough, or until there are two")
+{
+	for (const int fast : { 0, 60, 200 })
+	{
+		INFO(fast);
+		StratFogWorld w;
+		w.plan.razeFast = fast;
+		w.unit("StratFortress", 'A', 400.0f, 400.0f);
+		w.squads(2, 'A', 500.0f, 500.0f);
+		w.unit("StratRam", 'A', 700.0f, 500.0f);
+		w.unit("StratRam", 'A', 700.0f, 560.0f);
+		w.unit("StratBarracks", 'B', 3000.0f, 3000.0f); // takes them more than a minute
+		w.show(3000.0f, 3000.0f, 300.0f);
+		w.toDecision();
+		AIStrategist strategist;
+		w.turn(strategist);
+		CHECK((strategist.economy().structureShareBoost == -200) == (fast != 60));
+	}
+}
+
 TEST_CASE("ai strategy: nobody marches into a fight that is lost")
 {
 	StratFogWorld w;

@@ -5,7 +5,8 @@
 //
 //   buildings  id, side, kind ("fortress", "factory", "farm", "tower", "wall", "other"), name, x, y, worth, first frame, last frame (-1: still stood at the end),
 //              whether its owner sold it, and whether it keeps its owner in the game (the data's VictoryConditionStructureObjectFilter)
-//   shots      frame, then for every unit (a horde is one): id, side, kind ("melee", "ranged", "siege", "hero", "worker"), x, y, worth, command points it holds
+//   shots      frame, then for every unit (a horde is one): id, side, kind ("melee", "ranged", "siege", "hero", "worker"), x, y, worth, command points it holds;
+//              then the blows at buildings since the last shot: who (0: nobody known), the building, hit points; then the buildings whose health changed: id, now, whole
 //   names      the data's name of every unit, by id
 //   harm       side, minute, what hurt it (the data's name of the unit or the building), the damage type, the worth of the soldiers who fell to it, wounds as parts of a man
 //   income     side, minute, who was paid (the data's name of a building; "kill" for the bounty of a fighter), resources, payments, for farms the sum of their shares of
@@ -33,6 +34,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -111,7 +113,28 @@ public:
 			m_names.try_emplace(o->getID(), tt.getName());
 			shot << (shot.tellp() > 0 ? "," : "") << "[" << o->getID() << "," << side << ",\"" << (worker ? "worker" : unitKind(*o)) << "\"," << x << "," << y << "," << ArmyValue::milliValue(*o) / 1000 << "," << points[o->getID()] << "]";
 		}
-		m_shots << (m_shots.tellp() > 0 ? "," : "") << "[" << now << ",[" << shot.str() << "]]";
+		m_shots << (m_shots.tellp() > 0 ? "," : "") << "[" << now << ",[" << shot.str() << "],[";
+		const char *comma = "";
+		for (const auto &[who, lost] : m_blows)
+		{
+			m_shots << comma << "[" << who.first << "," << who.second << "," << (int)lost << "]";
+			comma = ",";
+		}
+		m_shots << "],[";
+		comma = "";
+		for (ObjectID id : m_changed)
+		{
+			const Object *o = m_logic.findObjectByID(id);
+			const ActiveBody *body = o ? dynamic_cast<const ActiveBody *>(o->getBodyModule()) : nullptr;
+			if (body)
+			{
+				m_shots << comma << "[" << id << "," << (int)body->getHealth() << "," << (int)body->getMaxHealth() << "]";
+				comma = ",";
+			}
+		}
+		m_shots << "]]";
+		m_blows.clear();
+		m_changed.clear();
 	}
 
 	std::string json() const
@@ -183,7 +206,7 @@ private:
 			const Player *owner = o->getControllingPlayer();
 			const int side = owner && owner == m_players[0] ? 0 : (owner && owner == m_players[1] ? 1 : -1);
 			const ThingTemplate &tt = *o->getTemplate();
-			if (side < 0 || is(tt, "STRUCTURE") || is(tt, "HORDE") || is(tt, "PROJECTILE"))
+			if (side < 0 || is(tt, "HORDE") || is(tt, "PROJECTILE"))
 			{
 				continue;
 			}
@@ -195,6 +218,20 @@ private:
 			const auto [it, fresh] = m_health.try_emplace(o->getID(), body->getHealth());
 			const float lost = it->second - body->getHealth();
 			it->second = body->getHealth();
+			if (is(tt, "STRUCTURE"))
+			{
+				if (!fresh && lost != 0.0f)
+				{
+					m_changed.insert(o->getID());
+				}
+				if (!fresh && lost > 0.0f)
+				{
+					const Object *who = m_logic.findObjectByID(body->lastDamager());
+					const Object *with = who ? who->getHordeObject(false) : nullptr;
+					m_blows[{ with ? with->getID() : who ? who->getID() : INVALID_ID, o->getID() }] += (double)lost;
+				}
+				continue;
+			}
 			if (fresh || !(lost > 0.0f))
 			{
 				continue;
@@ -268,6 +305,8 @@ private:
 	std::ostringstream m_shots;
 	std::map<ObjectID, float> m_health;
 	std::map<ObjectID, std::string> m_hitters;
+	std::map<std::pair<ObjectID, ObjectID>, double> m_blows; ///< since the last shot
+	std::set<ObjectID> m_changed;
 	std::map<const ThingTemplate *, double> m_manWorth;
 	std::map<std::tuple<int, int, std::string, std::string>, double> m_harm;
 	std::map<std::tuple<int, int, std::string>, std::array<long long, 3>> m_income;

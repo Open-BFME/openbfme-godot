@@ -47,6 +47,9 @@ constexpr int kPoorFlag = 300;               // resources: one that pays nothing
 constexpr std::uint32_t kGateRests = 20;     // frames
 constexpr int kSite = 450;                   // buildings this near to the dearest of them make one site
 constexpr size_t kSitesWeighed = 6;          // the sites that get a forecast
+constexpr int kFewLeft = 750;                // resources: an army is not taken for less when it is to be finished
+constexpr int kFinishWorth = 3000;           // per mille: what a building that keeps him in the game is worth then
+constexpr int kFinishLeft = 300;             // per mille of AIPlan::attackLeft that is enough for it
 constexpr int kStickiness = 2000;            // per mille: the site the host goes for against the others
 constexpr int kBolder = 1250;                // per mille of those who failed at a place: so many go there again at once
 constexpr int kYields = 100;                 // frames after a defence was given up in which it takes a clear win to begin it again
@@ -187,6 +190,7 @@ struct AIStrategist::View
 	int foeFarms = 0;    ///< all the enemies' together, as far as one can tell
 	AIForecast::Unseen unseen;
 	bool lost = false;    ///< no building that keeps an enemy in the game is known
+	bool finishing = false; ///< see AIPlan::finish
 	bool hasBase = false; ///< where the enemy lives, as far as is known or to be expected
 	int baseX = 0, baseY = 0;
 
@@ -435,6 +439,7 @@ void AIStrategist::countEnemy(View &v)
 		m_foeLost += v.unseen.worth / (v.plan.doubt > 0 ? kDoubts / 4 : kDoubts);
 		v.unseen.worth /= 2;
 	}
+	v.finishing = v.plan.finish > 0 && !v.lost && v.ownWorth * 1000LL >= (long long)std::max(kFewLeft, v.knownWorth + v.unseen.worth) * v.plan.finish;
 	v.unseen.x = v.hasBase ? v.baseX : (v.field.minX + v.field.maxX) / 2;
 	v.unseen.y = v.hasBase ? v.baseY : (v.field.minY + v.field.maxY) / 2;
 }
@@ -1565,10 +1570,13 @@ AIStrategist::Goal AIStrategist::bestGoal(const View &v, const Squads &who) cons
 		}
 		const int raze = s.unknown ? kUnknownRaze : s.flag ? kCapture : std::max(1, ask.razeSeconds(AIForecast::bodies(who), buildings) * 1000 / std::max(300, r.ownLeft));
 		const int razed = std::min(raze, kLongest);
+		const bool ends = v.finishing && s.base;
+		const long long worth = s.worth * (ends ? kFinishWorth : 1000) / 1000;
+		const int least = need * (ends ? kFinishLeft : 1000) / 1000;
 		// his army is met once, wherever it is: next to what falls it counts little, or a farm that is quick to raze would always come before a base
 		const long long trade = (r.foeLoss * (s.lair ? v.plan.creepWorth : 1000) / 1000 - r.ownLoss * v.plan.lossWorth / 1000) * v.plan.killWorth / 1000;
-		const long long rate = (s.worth * razed / raze + trade) * 1000 / (s.walk + r.seconds + razed + kPreparation);
-		const bool possible = r.foeLeft <= 150 && r.ownLeft >= (s.current ? std::min(need, v.plan.retireLeft) : need) && rate > 0; // what was begun is brought to an end
+		const long long rate = (worth * razed / raze + trade) * 1000 / (s.walk + r.seconds + razed + kPreparation);
+		const bool possible = r.foeLeft <= 150 && r.ownLeft >= (s.current ? std::min(least, v.plan.retireLeft) : least) && rate > 0; // what was begun is brought to an end
 		const long long pull = s.current ? rate * kStickiness / 1000 : rate;
 		const std::string promise = !m_journal ? std::string() : std::string(s.lair ? "lair, " : s.flag ? "flag, " : s.again ? "old base, " : s.unknown ? "unseen, " : "") + std::to_string(s.worth) + " to raze in " + std::to_string(raze)
 			+ " s, " + std::to_string(r.met) + " to meet, " + std::to_string(r.ownLeft) + " left, " + std::to_string(rate) + " a second";
@@ -1941,8 +1949,30 @@ void AIStrategist::tellEconomy(View &v)
 	const bool walls = std::any_of(v.field.targets.begin(), v.field.targets.end(), [](const AIBattlefield::Target &t) { return t.wall || t.gate; });
 	const int points = v.self.commandPoints().getUsage(), limit = std::max(1, v.self.commandPointLimit());
 	const bool strong = v.ownWorth >= 1600 || points * 100 >= limit * 55;
-	const bool sated = siege >= (walls ? 3 : 2);
+	// how long the whole army needs for what keeps him in the game; while nothing of it is known, for as much as we have
+	AIForecast::Bodies houses, army;
+	for (const AIBattlefield::Target &t : v.field.targets)
+	{
+		if (v.plan.razeFast > 0 && t.counts)
+		{
+			houses.push_back(&t.squad);
+		}
+	}
+	for (const AIBattlefield::House &h : v.field.houses)
+	{
+		if (v.plan.razeFast > 0 && v.lost && h.counts)
+		{
+			houses.push_back(&h.squad);
+		}
+	}
+	for (const Own &u : v.field.own)
+	{
+		army.push_back(&u.squad);
+	}
+	const bool fast = v.plan.razeFast > 0 && !army.empty() && v.forecast().razeSeconds(army, houses) <= v.plan.razeFast;
+	const bool sated = v.plan.razeFast > 0 ? fast : siege >= (walls ? 3 : 2);
 	m_economy.structureShareBoost = sated							  ? -200
+		: v.finishing && v.plan.razeFast > 0						  ? 400
 		: walls														  ? 250
 		: m_orders[(size_t)Band::Host].task == Task::Assault		  ? 220
 		: strong || v.now >= 1500									  ? 150
