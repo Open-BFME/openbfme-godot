@@ -434,8 +434,12 @@ void PlacementGhostRenderer::applyTint(IconView &view, const Color &tint)
 	{
 		if (GeometryInstance3D *g = Object::cast_to<GeometryInstance3D>(nodes[n]))
 		{
-			if (Variant(g->get_instance_shader_parameter("w3d_tint")) != Variant(t))
+			// the node remembers what it was given: reading the parameter back asks the RenderingServer, which waits for the render thread, once a node and
+			// frame while a building is being placed
+			static const StringName applied("placement_tint");
+			if (!g->has_meta(applied) || Vector3(g->get_meta(applied)) != t)
 			{
+				g->set_meta(applied, t);
 				g->set_instance_shader_parameter("w3d_tint", t);
 			}
 		}
