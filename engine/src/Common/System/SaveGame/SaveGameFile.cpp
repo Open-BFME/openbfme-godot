@@ -484,6 +484,11 @@ bool SaveGameFile::load(const std::string &path, SaveGameFile &out, std::string 
 
 bool SaveGameFile::write(const std::string &path, std::string *error) const
 {
+	if (client.size() > kMaxClientBytes) // parse refuses it: never replace a good save with it
+	{
+		return failWith(error, "cannot write the save " + path + ": its client part has " + std::to_string(client.size()) + " bytes (at most "
+			+ std::to_string(kMaxClientBytes) + ")");
+	}
 	const std::vector<std::uint8_t> bytes = encode();
 	const std::filesystem::path target = PathIO::native(path);
 	const std::filesystem::path temp = PathIO::native(path + ".tmp");

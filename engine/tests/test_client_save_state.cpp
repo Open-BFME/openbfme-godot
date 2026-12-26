@@ -15,6 +15,7 @@
 #include "GameNetwork/NetPacket.h"
 
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <string>
 #include <vector>
@@ -282,6 +283,17 @@ TEST_CASE("client save state: the container's CLNT part is written only when the
 	logOnly.snapshot.clear();
 	CHECK(parseError(logOnly.encode()) == "the save carries the client's state of a game without its snapshot");
 
+	// a client part the reader would refuse is not written, and the save that is there stays
+	const std::string path = (std::filesystem::temp_directory_path() / "openbfme_client_part.obfmesave").string();
+	REQUIRE_MESSAGE(f.write(path, &error), error);
+	SaveGameFile tooLarge = f;
+	tooLarge.client.assign((size_t)SaveGameFile::kMaxClientBytes + 1, 0);
+	CHECK_FALSE(tooLarge.write(path, &error));
+	CHECK(error == "cannot write the save " + path + ": its client part has 16777217 bytes (at most 16777216)");
+	REQUIRE_MESSAGE(SaveGameFile::load(path, back, &error), error);
+	CHECK(back.client == f.client);
+	std::filesystem::remove(path);
+
 	// CommandLogLoad::prepare, before the running game is left
 	CommandLogLoad load;
 	REQUIRE_MESSAGE(load.prepare(f, &error), error);
@@ -357,4 +369,33 @@ TEST_CASE("client save state retail: LiveFX keeps the buffs of the objects that 
 	odd.buffs[0].thing = "GondorFighter";
 	CHECK(fx.loadClientState(odd) == std::vector<std::string>{ "the saved buff GondorFighter of object " + std::to_string((unsigned)ids[0]) + ": its template has no usable model" });
 	CHECK(fx.buffErrors().size() == 1u);
+
+	// what the loaded game's drawables queued before the first frame does not replace a saved buff: a heal of the unit whose HealingBuff fades out
+	odd.buffs.assign(1, saved.buffs.back());
+	REQUIRE(odd.buffs[0].thing == "HealingBuff");
+	odd.buffs[0].active = false;
+	odd.buffs[0].state = ClientBuffs::FADE_OUT;
+	odd.buffs[0].opacity = 0.5f;
+	const Object *healed = rig.logic().findObjectByID(ids[1]);
+	const std::string heal = "FX_DefaultUnitHealBuff";
+	fx.discardPending();
+	fx.onFXEvent(FXEventLog::objectEvent(FXEvent::OBJECT_FX, "test", rig.logic().getFrame(), heal, *healed));
+	REQUIRE(fx.pendingEvents() == 1u);
+	CHECK(fx.loadClientState(odd).empty());
+	fx.flushPending();
+	CHECK(text(fx.saveClientState()) == text(odd));
+	fx.onFXEvent(FXEventLog::objectEvent(FXEvent::OBJECT_FX, "test", rig.logic().getFrame(), heal, *healed)); // one of the played game does
+	fx.flushPending();
+	CHECK(fx.buffs().buffs().at({ ids[1], odd.buffs[0].type }).active);
+
+	// a save with more missing objects than anyone reads: the first are named, the rest counted
+	odd.buffs.clear();
+	for (ObjectID id = 900000; id < 900000 + 5000; ++id)
+	{
+		odd.buffs.push_back(one(id, 1).buffs[0]);
+	}
+	const std::vector<std::string> many = fx.loadClientState(odd);
+	REQUIRE(many.size() == LiveFX::kMaxLeftOutLines + 1);
+	CHECK(many[0] == "the saved buff Heal of object 900000: no such object");
+	CHECK(many.back() == "and 4980 more");
 }

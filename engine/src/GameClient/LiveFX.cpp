@@ -361,29 +361,44 @@ ClientSaveState LiveFX::saveClientState() const
 std::vector<std::string> LiveFX::loadClientState(const ClientSaveState &saved)
 {
 	std::vector<std::string> leftOut;
+	size_t more = 0;
+	const auto leaveOut = [&](const ClientSaveState::Buff &b, const char *why) {
+		if (leftOut.size() < kMaxLeftOutLines)
+		{
+			leftOut.push_back("the saved buff " + b.thing + " of object " + std::to_string((unsigned)b.object) + ": " + why);
+		}
+		else
+		{
+			++more;
+		}
+	};
+	flushPending(); // what the loaded game's drawables queued when they were made plays now: a buff it turns on must not replace a saved one at the first frame
 	m_buffs.clear();
 	for (const ClientSaveState::Buff &b : saved.buffs)
 	{
-		const std::string name = "the saved buff " + b.thing + " of object " + std::to_string((unsigned)b.object) + ": ";
-		const BuffModel *model = buffModelOf(b.thing);
+		const BuffModel *model = object(b.object) ? buffModelOf(b.thing) : nullptr;
 		if (!object(b.object))
 		{
-			leftOut.push_back(name + "no such object");
+			leaveOut(b, "no such object");
 		}
 		else if (!model)
 		{
-			leftOut.push_back(name + "no such template");
+			leaveOut(b, "no such template");
 		}
 		else if (model->name.empty())
 		{
-			leftOut.push_back(name + "its template has no usable model");
+			leaveOut(b, "its template has no usable model");
 		}
 		else if (!m_buffs.restore(b, model->name, model->meshCount, model->preDraw))
 		{
-			leftOut.push_back(name + "its model has 1000 buffs already");
+			leaveOut(b, "its model has 1000 buffs already");
 		}
 	}
 	m_buffs.restoredAll();
+	if (more > 0)
+	{
+		leftOut.push_back("and " + std::to_string(more) + " more");
+	}
 	return leftOut;
 }
 

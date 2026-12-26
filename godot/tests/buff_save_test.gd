@@ -96,6 +96,8 @@ func _run() -> void:
 	var differing := 0
 	for i in 60:
 		world.advance(1.0 / 30.0)
+		if i == 0:
+			_check(_fades_go_on(before, _buffs(world)), "the first frame takes every fade on from where it was saved")
 		differing += 0 if _names(_buffs(world)) == _names(later[i]) else 1
 	_check(differing == 0, "the loaded game shows the unsaved game's buffs for 60 drawn frames (%d differ)" % differing)
 
@@ -105,6 +107,26 @@ func _run() -> void:
 	DirAccess.remove_absolute(plain)
 	DirAccess.remove_absolute(record)
 	_finish(world)
+
+
+## each fade in is past its saved opacity by at most the three steps a buff model's meshes make, none starts again or is suddenly full
+func _fades_go_on(was: PackedStringArray, now: PackedStringArray) -> bool:
+	var saved := {}
+	for b in was:
+		var p := b.split(" ")
+		saved["%s %s %s" % [p[0], p[1], p[2]]] = float(p[4])
+	var seen := 0
+	for b in now:
+		var p := b.split(" ")
+		var key := "%s %s %s" % [p[0], p[1], p[2]]
+		if p[3] != "0" or not saved.has(key):
+			continue
+		seen += 1
+		var step := float(p[4]) - float(saved[key])
+		if step <= 0.0 or step > 3.0 / 12.0 + 0.0001:
+			print("fade of %s: %s after %s" % [key, p[4], saved[key]])
+			return false
+	return seen > 0
 
 
 func _names(buffs: PackedStringArray) -> PackedStringArray:
