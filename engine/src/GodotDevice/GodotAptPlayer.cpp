@@ -834,6 +834,9 @@ struct AptMenuPlayer::Impl
 	// the visible commands of each level in the last list built (level_drawn; the front-end background's level is Background.apt)
 	std::string drawnBackdrop;
 	std::map<int, int64_t> levelCommands;
+	// Background.apt replaces the front-end View3D's parent clip on the way back.
+	std::string frontEndPath;
+	std::uint64_t frontEndFrame = 0;
 	std::vector<std::string> backgroundPaths; // the front-end background's visible commands (paths, alpha), for the reports
 	// lane CAMP-2: the BinkMovie components on screen (the clip's path -> its movie stream), started when first drawn, advanced on the render clock
 	struct MovieSlot
@@ -1807,6 +1810,7 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 	m->drawnTexts.clear();
 	m->levelCommands.clear();
 	m->backgroundPaths.clear();
+	m->frontEndPath.clear();
 	m->drawnBackdrop.clear();
 	m->fs = fs;
 	m->presentationFs = presentationFs;
@@ -4329,6 +4333,48 @@ void AptMenuPlayer::render(bool force)
 		in.textBadges = &wm->textBadges(); // lane PLATFORMICON-1: a field with an icon at its left leaves it room
 	}
 	BuildAptCanvas(rl, in, m->list);
+	// Keep the same live viewer across Background.apt's show and hide clips.
+	// A new path would start PLAY_TO_FRAME at zero, already invisible.
+	if (backgroundLevel >= 0 && (m->shell->wm->backgroundMode() == 1 || !m->frontEndPath.empty()))
+	{
+		const auto backdrop = [backgroundLevel](const AptCanvasOp &op) {
+			return op.level == backgroundLevel && op.renderObject == "SFE_MenuBkgrnd";
+		};
+		auto &ops = m->list.ops;
+		auto current = std::find_if(ops.begin(), ops.end(), backdrop);
+		if (m->shell->wm->backgroundMode() == 1 && current != ops.end())
+		{
+			m->frontEndPath = current->path;
+			m->frontEndFrame = m->A()->frameCount();
+		}
+		else if (m->shell->shell && dynamic_cast<AptMainMenu *>(m->shell->shell->top()) && !m->presentationFs->is_bfme1())
+		{
+			if (current != ops.end())
+			{
+				current->path = m->frontEndPath;
+			}
+			else if (m->drawnValid && m->A()->frameCount() <= m->frontEndFrame + 1)
+			{
+				// runInit can remove the old clip between movie steps. Keep it
+				// underneath the new menu until the next step places its replacement.
+				const auto &old = m->drawnList.ops;
+				auto previous = std::find_if(old.begin(), old.end(), backdrop);
+				if (previous != old.end())
+				{
+					auto next = std::find_if(ops.begin(), ops.end(), [backgroundLevel](const AptCanvasOp &op) { return op.level > backgroundLevel; });
+					ops.insert(next, *previous);
+				}
+			}
+			else
+			{
+				m->frontEndPath.clear();
+			}
+		}
+		else
+		{
+			m->frontEndPath.clear();
+		}
+	}
 	std::uint64_t t2 = time->get_ticks_usec();
 	const bool haveGadgets = buildGadgets(m->gadgets);
 	if (haveGadgets && m->shell && m->shell->wm)

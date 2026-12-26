@@ -264,6 +264,13 @@ void AptView3DViewers::draw(RID item, const Rect2 &rect, const AptCanvasOp &op, 
 		{
 			slot.anim.setAnimation(slot.numFrames, target / 4, APT_VIEW3D_MANUAL, now);
 		}
+		// The menu backdrop reaches full opacity at frame 15, then holds
+		// through frame 50 (w3d_fade_test.gd). Reverse only the visible fade.
+		constexpr int opaqueFrame = 15;
+		if (op.renderObject == "SFE_MenuBkgrnd" && mode == APT_VIEW3D_PLAY_TO_FRAME && target < opaqueFrame && slot.anim.frame() > opaqueFrame)
+		{
+			slot.anim.setAnimation(slot.numFrames, opaqueFrame, APT_VIEW3D_MANUAL, now);
+		}
 		slot.anim.setAnimation(slot.numFrames, target, mode, now);
 	}
 	// RW 0xB5470F: the viewport is the clip's rectangle. Lane ONLINE-5 [S-4555]: under an uneven stage stretch (a window that is not 4:3) a menu

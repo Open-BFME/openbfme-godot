@@ -1,0 +1,57 @@
+# OpenBFME. GPL-3.0. Run with retail RotWK data. Check the live View3D
+# across both the between-ticks gap and Background.apt's replacement clip.
+extends SceneTree
+
+var failures := 0
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _check(ok: bool, message: String) -> void:
+	if not ok:
+		failures += 1
+		printerr("FAIL ", message)
+
+func _pose(shell: Node) -> float:
+	var state: Dictionary = shell.get_backdrop_state()
+	for path in state.model_animation_frames:
+		if str(path).ends_with("|SFE_MenuBkgrnd"):
+			return state.model_animation_frames[path]
+	return -1.0
+
+func _run() -> void:
+	if OS.get_environment("ROTWK_INSTALL").is_empty() or OS.get_environment("BFME2_INSTALL").is_empty():
+		print("SKIP requires retail RotWK and BFME2")
+		quit(77)
+		return
+	var fs = ClassDB.instantiate("RetailFileSystem")
+	var world = ClassDB.instantiate("GameWorld")
+	var shell = ClassDB.instantiate("AptMenuPlayer")
+	root.add_child(world)
+	root.add_child(shell)
+	if not fs.mount_retail().ok or not world.setup(fs).ok or not shell.boot_shell(fs, world, {"skirmish_ini":"user://menu-return.ini"}).ok:
+		quit(1)
+		return
+	_check(shell.shell_push("MainMenu.apt"), "open the main menu")
+	Engine.max_fps = 60
+	await create_timer(2.0).timeout
+	for screen in ["Skirmish", "Options", "Skirmish"]:
+		_check(shell.shell_fscommand("AptMainMenu::" + screen, "false"), screen + " opens")
+		await create_timer(2.3).timeout
+		shell.auto_process = false
+		_check(_pose(shell) == 50.0, screen + " background reached its hold")
+		shell.shell_pop()
+		shell.render(true)
+		_check(_pose(shell) == 50.0, screen + " keeps the viewer between movie steps, got " + str(_pose(shell)))
+		shell.tick(0.034)
+		shell.render(true)
+		var start := _pose(shell)
+		# tolerance: a live clock can advance between setAnimation and sampling the first pose.
+		_check(start > 1.0 and start <= 15.0, screen + " starts inside the authored fade, got " + str(start))
+		shell.auto_process = true
+		await create_timer(0.8).timeout
+		_check(_pose(shell) == 1.0, screen + " finishes on the hidden pose, got " + str(_pose(shell)))
+	shell.free()
+	world.free()
+	print("MENU RETURN failures ", failures)
+	quit(0 if failures == 0 else 1)
