@@ -23,10 +23,15 @@
 //       - upgradeImplementation (BFME2 0x004B5F9F): incSpellRechargeModifierCount(), index = clamp(count - 1, 0, size - 1), setSpellRechargeModifier(percentage[index]).
 //       - upgradeRemovalImplementation (BFME2 0x004B5E46): when isAlreadyUpgraded(), decSpellRechargeModifierCount(), updates modifier from percentage[clamp(count - 1, 0, size - 1)].
 //       - onCapture (BFME2 0x004B5EC4): donor transfers count/modifier unconditionally and sets upgradeExecuted(true).
-//   * Inference (not verified against RotWK game.dat): onCapture guards on isAlreadyUpgraded() (matching
-//     CostModifierUpgrade::onCapture RW 0x8B9C4D) so capturing an un-upgraded module does not steal a count
-//     from oldOwner or grant newOwner a phantom bonus; applyForCount clears rechargeDiscount to 0.0f when
-//     count <= 0 or Percentage is empty.
+//
+// Read in RotWK game.dat (constructor RW 0x8B9F57; the same as the donor's):
+//   * upgradeImplementation RW 0x8BA139, onBuildComplete RW 0x8B9FB6, processUpgradeRemoval RW 0x8B9FE0 (an executed upgrade only; onDelete RW 0x8B9B3C
+//     jumps to it), onCapture RW 0x8BA05E.
+//   * Each sets the discount (Player + 0x718, RW 0x6AAAEE) to Percentage[min(max(count - 1, 0), size - 1)], count = Player + 0x71C (++ RW 0x6AAAE0,
+//     -- RW 0x6AAAE7, no lower bound). So a player who loses the last such building keeps the first Percentage.
+//   * onCapture does not ask whether the upgrade is executed (CostModifierUpgrade's RW 0x8B9C4D does): the old owner's count always goes down, the new
+//     owner's up, and the upgrade is executed afterwards.
+//   * An empty Percentage list: RotWK reads before the list. OpenBFME reports it and gives no discount (no retail object: SignalFire lists two).
 #pragma once
 
 #include "GameLogic/Module/UpgradeModule.h"
@@ -56,19 +61,19 @@ public:
 	CreateModuleInterface *getCreate() override { return this; }
 	void onCreate() override {}
 	void onDelete() override { processUpgradeRemoval(); }
-	void onBuildComplete() override;                         // BFME2 0x004B5DDC
-	void onCapture(Player *oldOwner, Player *newOwner) override; // BFME2 0x004B5EC4
+	void onBuildComplete() override;                         // RW 0x8B9FB6
+	void onCapture(Player *oldOwner, Player *newOwner) override; // RW 0x8BA05E
 	void crc(StateHasher &h) const override;
 
 	const SpellRechargeModifierUpgradeModuleData *moduleData() const { return m_data; }
 	static void registerClass(ModuleFactory &factory);
 
 protected:
-	void upgradeImplementation() override; // BFME2 0x004B5F9F
-	void processUpgradeRemoval() override; // BFME2 0x004B5E46
+	void upgradeImplementation() override; // RW 0x8BA139
+	void processUpgradeRemoval() override; // RW 0x8B9FE0
 
 private:
-	void applyForCount(Player &player) const;
+	void applyForCount(Player &player) const; ///< RW 0x8BA156 .. 0x8BA1A2
 	const SpellRechargeModifierUpgradeModuleData *m_data;
 	bool m_built = true; ///< BFME2 +0x20 (m_unk0x20)
 };

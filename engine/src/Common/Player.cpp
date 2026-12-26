@@ -1009,7 +1009,6 @@ void Player::xfer(Xfer &x, TeamFactory &teams)
 	if (v.current >= 6)
 	{
 		x.xferInt(&m_spellRechargeModifierCount);
-		SnapshotXfer::checkRange(m_spellRechargeModifierCount, 0, 0x7FFFFFFF, "player '" + m_name + "': spellRechargeModifierCount");
 	}
 	else if (x.isLoading())
 	{

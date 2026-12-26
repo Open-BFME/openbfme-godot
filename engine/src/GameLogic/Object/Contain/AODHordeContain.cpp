@@ -16,6 +16,12 @@
 #include <cstdint>
 #include <stdexcept>
 
+namespace
+{
+const char kStop[] = "[S-7775] AODHordeContain: the Army of the Dead's members stand on HordeContain's formation slots; its own wave and scatter offsets (BFME2 "
+					 "0x0047A77E, 0x0047AC8F, 0x0047B690: the fields FrequencyScale .. ScatterRandomness, and the height over a large unit) are not ported";
+} // namespace
+
 void AODHordeContainModuleData::buildFieldParse(MultiIniFieldParse &p, unsigned baseOffset)
 {
 	// RotWK table 0xc5ce50 (engine/data/rotwk-201/field-tables.json) and BFME2 s_aODHordeContainModuleDataFieldParse.
@@ -73,6 +79,7 @@ bool AODHordeContain::addToContain(Object *obj)
 	{
 		return false;
 	}
+	getObject()->logic().noteStop(kStop);
 	const ContainedItemsList *items = getContainedItemsList();
 	const bool alreadyContained = items && std::find(items->begin(), items->end(), obj) != items->end();
 	if (!alreadyContained)
@@ -130,14 +137,15 @@ void AODHordeContain::crc(StateHasher &h) const
 	h.addFloat(m_largeUnitBlend);
 }
 
-// OpenBFME native snapshot (version 2).
+// OpenBFME native snapshot (version 3).
 // Version 1 is the pre-port UnportedUpdateModule shell (AODHordeContain has interface mask 95 / 0x5F which
 // includes MODULEINTERFACE_UPDATE): xferUpdateModule + uint32 m_calls.
 // Version 2 follows donor BFME2 0x0047B2FB: HordeContain::xfer, tracked large unit ID, blend factor, timeout
 // frame, refreshTrackedLargeUnit() on load if valid, then cached position.
+// Version 3 adds the cached radius and height, which the hash covers and a unit that is gone cannot give back; a load looks nothing up.
 void AODHordeContain::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 2 };
+	XferVersion v{ 1, 3 };
 	x.xferVersion(v);
 	if (v.current < 2)
 	{
@@ -159,9 +167,14 @@ void AODHordeContain::xfer(Xfer &x)
 	x.xferObjectID(&m_trackedLargeUnit);
 	x.xferReal(&m_largeUnitBlend);
 	x.xferUnsignedInt(&m_largeUnitTimeoutFrame);
-	if (x.isLoading() && m_trackedLargeUnit != INVALID_ID)
+	if (x.isLoading() && v.current < 3 && m_trackedLargeUnit != INVALID_ID)
 	{
 		refreshTrackedLargeUnit();
 	}
 	SnapshotXfer::coord3D(x, m_largeUnitPos);
+	if (v.current >= 3)
+	{
+		x.xferReal(&m_largeUnitRadius);
+		x.xferReal(&m_largeUnitHeight);
+	}
 }

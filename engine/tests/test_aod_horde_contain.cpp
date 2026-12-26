@@ -281,7 +281,7 @@ TEST_CASE("AODHordeContain: AISpecialPowerUpdate decideAssistBattle (RW 0xA0260A
 	world.logic->skirmishAI().reset();
 }
 
-TEST_CASE("AODHordeContain: refreshTrackedLargeUnit, crc sensitivity, v2 xfer round-trip, and v1 legacy load")
+TEST_CASE("AODHordeContain: refreshTrackedLargeUnit, crc sensitivity, xfer round-trip, and v1 legacy load")
 {
 	AODHordeWorld world;
 	Object *horde = world.unit("TestOathbreakerHorde", 'A', 100.0f, 100.0f);
@@ -308,7 +308,7 @@ TEST_CASE("AODHordeContain: refreshTrackedLargeUnit, crc sensitivity, v2 xfer ro
 	aod->crc(hAfter);
 	CHECK(hBefore.value() != hAfter.value());
 
-	// Version 2 save / load round-trip.
+	// Save / load round-trip.
 	XferSave saver;
 	aod->xfer(saver);
 
@@ -332,6 +332,29 @@ TEST_CASE("AODHordeContain: refreshTrackedLargeUnit, crc sensitivity, v2 xfer ro
 	world.logic->runLogicFrame();
 	aod->refreshTrackedLargeUnit();
 	CHECK(aod->trackedLargeUnit() == INVALID_ID);
+	CHECK(aod->largeUnitRadius() == 17.0f); // the last values stay (BFME2 0x0047B2AA) ...
+	CHECK(aod->largeUnitHeight() == 42.0f);
+	StateHasher hGone;
+	aod->crc(hGone);
+	XferSave gone;
+	aod->xfer(gone);
+	aod->setTrackedLargeUnit(INVALID_ID, 0u, 0.0f);
+	XferLoad goneLoader(gone.data());
+	aod->xfer(goneLoader);
+	CHECK(goneLoader.atEnd());
+	StateHasher hLoaded;
+	aod->crc(hLoaded);
+	CHECK(hLoaded.value() == hGone.value()); // ... and a save keeps them
+
+	// S-7775 is named once, when the members joined
+	int stops = 0;
+	for (const std::string &line : world.logic->report().stops)
+	{
+		stops += line == "[S-7775] AODHordeContain: the Army of the Dead's members stand on HordeContain's formation slots; its own wave and scatter offsets (BFME2 "
+						 "0x0047A77E, 0x0047AC8F, 0x0047B690: the fields FrequencyScale .. ScatterRandomness, and the height over a large unit) are not ported"
+			? 1 : 0;
+	}
+	CHECK(stops == 1);
 
 	// Version 1 pre-port UnportedUpdateModule shell load compatibility.
 	XferSave legacy;
