@@ -4921,6 +4921,11 @@ TEST_CASE("onlineux1 retail: the server browser: the Lobby Room drop-down lists 
 	OnlinePlayer a(*s, lobby.port, 89, u""), b(*s, lobby.port, 90, u""), viewer(*s, lobby.port, 91, u"");
 	const std::vector<OnlinePlayer *> all{ &a, &b, &viewer };
 	signInAndOpenPlay(viewer, u"Viewer");
+	auto hasPreview = [&]() {
+		const std::string *title = viewer.fx.wm->aptText("APT:MapTitle");
+		return title && *title != " " && !title->empty();
+	};
+	CHECK_FALSE(hasPreview()); // empty browser: the saved host map is private to setup
 	GameWindow *lobbies = viewer.sh->lobbiesWindow();
 	REQUIRE(lobbies);
 	CHECK(GadgetComboBoxGetText(lobbies) == u"OpenBFME");
@@ -4965,8 +4970,13 @@ TEST_CASE("onlineux1 retail: the server browser: the Lobby Room drop-down lists 
 			row = viewer.sh->gameRows()[r].rfind(name, 0) == 0 ? (int)r : row;
 		}
 		REQUIRE_FALSE(row == -1); // the game is listed
+		if (i == 0)
+		{
+			CHECK_FALSE(hasPreview()); // a listing alone is not a selection
+		}
 		starttest::wheelAndClickRow(viewer.fx, viewer.sh->gameList(), row); // the player's click on the row
 		REQUIRE_MESSAGE(runUntil(all, [&] { return viewer.sh->setup()->info().mapName == maps[i]; }), viewer.sh->setup()->info().mapName);
+		CHECK(hasPreview());
 	}
 	// the player's own game is on the player's own map
 	REQUIRE(viewer.clickWhenShown("Controls.CreateGame"));

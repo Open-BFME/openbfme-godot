@@ -44,6 +44,7 @@
 #include "GameLogic/UpgradeTypes.h"
 #include "GameLogic/WeaponStores.h"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -195,11 +196,13 @@ public:
 	// (Common/GlobalOwnerChain.h), so any number of worlds can live and die in any order. load() leaves this world's context selected;
 	// applyMapIni() selects it for the duration of the parse and then selects the context that was live before.
 	bool isCurrentContext() const;
-	static const RetailObjectWorld *currentContext(); ///< the world whose context is selected, nullptr when none
+	// the world whose context is selected, nullptr when none (while the selected world is reset in the background: the next one, which stands in for it)
+	static const RetailObjectWorld *currentContext();
 
-	// Selects this world's context for a scope and, on exit (normal or exception), selects the context that was live before it, if that world still
-	// lives. Runtime code that reads the process-wide stores (stepping the logic, queueing production, creating objects) holds one while several
-	// worlds exist; with one world it changes nothing.
+	// Selects this world's context for a scope and, on exit (normal or exception), puts it back in its place among the loaded worlds, so the context
+	// that was live before is selected again, if that world still lives (a world loaded inside the scope stays selected). Runtime code that reads the
+	// process-wide stores (stepping the logic, queueing production, creating objects) holds one while several worlds exist; with one world it changes
+	// nothing. The world outlives the scope, and scopes of one world end in the reverse order of their beginning.
 	class ContextScope
 	{
 	public:
@@ -210,14 +213,16 @@ public:
 
 	private:
 		RetailObjectWorld &m_world;
-		bool m_wasRegistered;
-		const void *m_previous;
+		std::uint64_t m_place; ///< the world's place before the scope
 	};
 	std::unique_ptr<ContextScope> enterContext() { return std::unique_ptr<ContextScope>(new ContextScope(*this)); }
 
 private:
 	void registerContext(); ///< register (or move to the top of every chain) this world's context
+	void registerContext(std::uint64_t place); ///< register (or move to that place of every chain, Common/GlobalOwnerChain.h) this world's context
 	void unregisterContext();
+	std::uint64_t contextPlace() const; ///< this world's place in the chains, or the one it takes when its pending reset is done; 0 when not registered
+	void setContextPlace(std::uint64_t place);
 	bool loadState(std::string *error); ///< the startup INI load into m_s (registers the context; kept on success)
 	void reloadState();                 ///< reload() without its checks (applyMapIni for a game being loaded, endGame)
 

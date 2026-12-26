@@ -13,6 +13,8 @@ class ShellStub:
 		stack.resize(stack.size() - 1)
 	func tick(_delta: float) -> void:
 		pass
+	func shell_fscommand(command: String, _argument: String) -> bool:
+		return command == "AptMainMenu::Skirmish" and shell_push("Skirmish.apt")
 	func shell_push(screen: String) -> bool:
 		stack.append(screen)
 		return true

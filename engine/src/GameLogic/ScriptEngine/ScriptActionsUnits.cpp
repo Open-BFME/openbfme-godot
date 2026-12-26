@@ -47,6 +47,9 @@
 //     (RW 0x8D3349: Object + 0x348); Object::prependToTeamMemberList (RW 0x68AD89) links each new member at the head, so the newest member comes first
 //     (here: Team::getLastMember, then friend_teamPrev). The order matters: every level a member reaches is queued for the delayed grant (RW 0x8215C2),
 //     and that queue is saved and hashed in order.
+//   * UNIT_GAIN_LEVEL (unit, feedback; 523) RW 0x7CF486 -> RW 0x7BDE10: the unit (RW 0x75A3D8); its tracker's gainLevel(the boolean != 0) (RW 0x79D7AD):
+//     the next level of its list, nothing at the top. TEAM_GAIN_LEVEL (524) RW 0x7CF4AB -> RW 0x7C4324: every member (RW 0x7A0626's order, the newest
+//     first) the same (callback RW 0x688E38). No base rank and no gained level flag is reset, unlike the two GIVE_EXPERIENCE_LEVEL forms.
 //   * TEAM_UPGRADE (team, upgrade) RW 0x7C2BB6 -> RW 0x7A03E8: every member: no contain -> giveUpgrade (RW 0x69388B); else the contain's vslot 0xB8.
 //   * COUNTER_MATH_COUNTER RW 0x7C33E5 / COUNTER_MATH_VALUE RW 0x7C3465: counter (get or create) = counter op (the other counter found, else 0 / the
 //     value), op 0 +, 1 -, 2 *, 3 / (anything else: unchanged).
@@ -1066,6 +1069,30 @@ bool ScriptActions::executeUnitAction(ScriptEngine &engine, const ScriptActionRe
 				{
 					t->resetBaseToRank(); // RW 0x79D764
 				}
+			}
+		}
+		return true;
+	}
+	if (name == "UNIT_GAIN_LEVEL" || name == "TEAM_GAIN_LEVEL")
+	{
+		const bool feedback = param(a, 1).intValue != 0;
+		std::vector<Object *> objs; // the unit, or the team's members in RW 0x7A0626's order (the newest first, see the header)
+		if (name[0] != 'T')
+		{
+			objs = unitOrTeam(engine, param(a, 0).stringValue, false);
+		}
+		else if (Team *t = ScriptConditions::team(engine, param(a, 0).stringValue))
+		{
+			for (Object *o = t->getLastMember(); o; o = o->friend_teamPrev())
+			{
+				objs.push_back(o);
+			}
+		}
+		for (Object *o : objs)
+		{
+			if (ExperienceTracker *t = o->getExperienceTracker())
+			{
+				t->gainLevel(feedback); // RW 0x7BDE2D / 0x688E4B
 			}
 		}
 		return true;
