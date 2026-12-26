@@ -4171,6 +4171,7 @@ RID AptMenuPlayer::takeItem(RID parent, int drawIndex)
 		rs->canvas_item_clear(r);
 		rs->canvas_item_set_canvas_group_mode(r, RenderingServer::CANVAS_GROUP_MODE_DISABLED, 5.0f, false, 0.0f, false);
 		rs->canvas_item_set_clip(r, false);
+		rs->canvas_item_set_modulate(r, Color(1, 1, 1, 1));
 		rs->canvas_item_set_custom_rect(r, false, Rect2());
 		rs->canvas_item_set_material(r, RID());
 		rs->canvas_item_set_copy_to_backbuffer(r, false, Rect2());
@@ -4886,7 +4887,10 @@ void AptMenuPlayer::drawSegment(const AptCanvasList &list, size_t segment, const
 					auto g = gadgetOfPath.find(op.path);
 					if (g != gadgetOfPath.end())
 					{
-						m->gadgetAnchors[g->second] = newItem(parents.back());
+						const RID anchor = newItem(parents.back());
+						m->gadgetAnchors[g->second] = anchor;
+						// Native window children (including start markers and scrollbars) bypass the movie's mesh colours.
+						rs->canvas_item_set_modulate(anchor, Color(1, 1, 1, op.placeholderColor[3]));
 						current = RID();
 					}
 				}
@@ -5133,7 +5137,7 @@ void AptMenuPlayer::drawSegment(const AptCanvasList &list, size_t segment, const
 							}
 							RID item = newItem(parents.back());
 							current = RID();
-							addTextureUV(rs, item, Rect2(minx, miny, maxx - minx, maxy - miny), it->second, picture->uvLo, picture->uvHi, Color(1, 1, 1, 1));
+							addTextureUV(rs, item, Rect2(minx, miny, maxx - minx, maxy - miny), it->second, picture->uvLo, picture->uvHi, Color(1, 1, 1, op.placeholderColor[3]));
 						}
 						break;
 					}
@@ -5195,7 +5199,7 @@ void AptMenuPlayer::drawSegment(const AptCanvasList &list, size_t segment, const
 							}
 							rs->canvas_item_set_material(item, material->get_rid());
 						}
-						rs->canvas_item_add_texture_rect_region(item, Rect2(minx, miny, maxx - minx, maxy - miny), tex->get_rid(), src, Color(1, 1, 1, 1));
+						rs->canvas_item_add_texture_rect_region(item, Rect2(minx, miny, maxx - minx, maxy - miny), tex->get_rid(), src, Color(1, 1, 1, picture ? op.placeholderColor[3] : 1.0f));
 						break;
 					}
 				}
