@@ -31,7 +31,7 @@ func _run() -> int:
 	var args := ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--", "--res=1280x720", "--no-intro", "--no-update-check", "--auto",
 		"--faction=FactionMen", "--seed=42", "--spell3=hudredraw", "--hudredraw-budget=0.6"]
 	var code := OS.execute(OS.get_executable_path(), args, output, true)
-	var text: String = "".join(output)
+	var text: String = preload("res://tests/child_output.gd").text(output)
 	var ok := false
 	for line in text.split("\n"):
 		if line.begins_with("SPELL3") or line.begins_with("GAME FAIL"):

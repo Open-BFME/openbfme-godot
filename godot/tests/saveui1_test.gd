@@ -151,7 +151,7 @@ func _game_run(args: Array, what: String) -> void:
 	opt.close()
 	var full: Array = ["--headless", "--path", project, "--"] + args + ["--save-ui-test", "--save-dir=" + dir, "--options-file=" + options, "--no-intro"]
 	var code := OS.execute(OS.get_executable_path(), PackedStringArray(full), output, true)
-	var text: String = "".join(output)
+	var text: String = preload("res://tests/child_output.gd").text(output)
 	for line in text.split("\n"):
 		if line.begins_with("SAVEUI") or line.contains("SCRIPT ERROR") or line.contains("Parse Error"):
 			print("    ", line.left(400))

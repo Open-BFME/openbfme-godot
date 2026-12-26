@@ -52,6 +52,7 @@ SUBSET = [
     "tools/release/test_actions_build.py",
     "tools/release/test_aio.py",
     "tools/release/test_autorelease.py",
+    "tools/release/test_autorelease_gitmodules.py",
     "tools/release/test_big_entries.py",
     "tools/release/test_community_prs.py",
     "tools/release/test_public_push_guard.py",
