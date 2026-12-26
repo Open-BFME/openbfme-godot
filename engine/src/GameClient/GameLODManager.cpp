@@ -234,8 +234,10 @@ void GameLODManager::applyStaticLODLevel(int level, const OptionPreferences &pre
 	s.minParticleSkipPriority = info.minParticleSkipPriority;
 	if (m_bfme1)
 	{
-		// [S-3402]: BFME1's StaticGameLOD has no terrain technique or shader row (kBfme1StaticGameLODFields: UsePixelShaders, UseLightMap), so the record's
+		// [S-3402]: BFME1's StaticGameLOD has no model, terrain technique or shader row (kBfme1StaticGameLODFields: UsePixelShaders, UseLightMap), so the record's
 		// RotWK defaults and, for Custom, the missing keys of RotWK's advanced page say nothing about BFME1: its games keep the full tier
+		s.modelLOD = 3;
+		s.lowestModelLOD = false;
 		s.useTerrainNormalMap = true;
 		s.terrainLOD = 2;
 		s.shaderLOD = 2;
@@ -248,14 +250,15 @@ std::string GameLODManager::unappliedEffects()
 {
 	return "[S-3402] the detail level drives the particle cap and priorities, texture reduction (models loaded afterwards), health bars, Godot object shadow maps and, from "
 		   "the next game loaded, the terrain's technique (normal map, clouds, macro texture, light scale), the props, the classic materials' DefaultW3D.fx "
-		   "replacement and the object light scale; not drawn: retail stencil and decal shadows, heat effects, model / animation / water detail, "
+		   "replacement, the object light scale and Model Detail's model files, draw modules and trees; not drawn: retail stencil and decal shadows, heat effects, "
+		   "animation / water detail, the lowest models of horde members, "
 		   "distance-dependent terrain textures, the lower techniques of the FX materials, tank tracks, the decal style; BFME1's levels change neither the "
-		   "terrain, the materials nor the props (its own rows UsePixelShaders, UseLightMap and ShowProps are read, not drawn)";
+		   "models, the terrain, the materials nor the props (its own rows UsePixelShaders, UseLightMap and ShowProps are read, not drawn)";
 }
 
 bool GameLODManager::advancedOptionDrawn(int index)
 {
-	return index == 2 || index == 3 || index == 4 || index == 6 || index == 7 || index == 8;
+	return index == 0 || index == 2 || index == 3 || index == 4 || index == 6 || index == 7 || index == 8;
 }
 
 int GameLODManager::init(const OptionPreferences &prefs, std::string *stop)

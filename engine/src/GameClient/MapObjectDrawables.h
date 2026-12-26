@@ -147,6 +147,7 @@ struct MapObjectDrawable
 	size_t objectIndex = 0;          ///< index in LoadedMap::chunks.objects
 	MapObjectFate fate = MAPOBJ_OBJECT;
 	const MapTemplateInfo *info = nullptr;
+	const MapTemplateInfo *placedInfo = nullptr; ///< the placed tree's own template when `info` is its low-detail stand-in (S-3402), else null
 	Coord3D position;                ///< SAGE world position, z = ground height + the object's z
 	float angle = 0.0f;              ///< normalizeAngle(raw angle)
 	bool alignToTerrain = false;
@@ -185,7 +186,7 @@ struct MapObjectOptions
 	bool useTrees = true;                       ///< the trees-off switch of the loop is off (S-114)
 	// Local 93: AIData low-LOD tree substitution (RW 0x62DCE4: +0xD8 UseLowLODTrees, +0xDC..+0xE4 LowLodTreeName*, +0xE8 LowLodTreeScale)
 	bool useLowLODTrees = false;                ///< AIData UseLowLODTrees (+0xD8, RW 0x62DD8B)
-	int staticLODLevel = 1;                     ///< GameLODManager +0x1774 (RW 0x62DD99: <= 0 activates substitution)
+	int staticLODLevel = 3;                     ///< GameLODManager +0x1774, ModelLOD (RW 0x62DD99: <= 0 activates substitution); LiveGame's draw modules too
 	std::string lowLodTreeName;                 ///< AIData LowLodTreeName (+0xDC, RW 0x62DD05)
 	std::string lowLodTreeNameNoGrab;           ///< AIData LowLodTreeNameNoGrab (+0xE0, RW 0x62DD25)
 	std::string lowLodTreeNameNoHarvest;        ///< AIData LowLodTreeNameNoHarvest (+0xE4, RW 0x62DD4A)

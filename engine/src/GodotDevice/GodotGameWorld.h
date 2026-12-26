@@ -93,6 +93,7 @@ struct DetailTiers
 	TerrainLightScale::Lod lod; // the High tier until the detail level is applied
 	bool shaderMaterialReplacement = true;
 	bool showProps = true;
+	int modelLOD = 3;
 };
 
 class GameWorld : public Node3D
@@ -589,8 +590,10 @@ public:
 	// The static detail level's TerrainLOD and ShaderLOD (stop S-3402; GameLODManager::state, from game_options.gd) for the games loaded from now on, as
 	// the detail rows are greyed in a game: `use_terrain_normal_map` (GlobalData + 0x49), `terrain_lod` (manager + 0x1780) and `shader_lod` ([RW 0xD9B058])
 	// name the terrain technique and the map's light scale (TerrainLightScale.h); `shader_material_replacement` (RW 0xDD1E50) the classic materials'
-	// conversion to DefaultW3D.fx; `show_props` (GlobalData + 0x1C) the W3DPropDraw models. Presentation only: the objects of the map stay the same.
-	static void set_detail_tiers(bool use_terrain_normal_map, int64_t terrain_lod, int64_t shader_lod, bool shader_material_replacement, bool show_props);
+	// conversion to DefaultW3D.fx; `show_props` (GlobalData + 0x1C) the W3DPropDraw models; `model_lod` (manager + 0x1774)
+	// the models' M / L files, the draw modules and the trees of the lowest detail. Presentation only: the objects of the map stay the same.
+	static void set_detail_tiers(bool use_terrain_normal_map, int64_t terrain_lod, int64_t shader_lod, bool shader_material_replacement, bool show_props,
+		int64_t model_lod);
 	// what set_detail_tiers set, under its argument names; the loaded game's own are in its report ("detail_tiers")
 	static Dictionary get_detail_tiers();
 	// lane BLOBSHADOW-1: the static detail level's UseShadowDecals / UseShadowVolumes (GlobalData + 0x61 / + 0x60; ShadowLOD Low and Medium draw the
