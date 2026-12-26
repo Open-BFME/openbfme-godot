@@ -9,9 +9,11 @@
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+#include "GameLogic/SkirmishAI/AIBattlefield.h"
 #include "GameLogic/SkirmishAI/AICatalog.h"
 
 #include <algorithm>
+#include <utility>
 
 void AIHoldings::scan(const GameLogic &logic, const Player &self, const AICatalog &catalog)
 {
@@ -22,7 +24,7 @@ void AIHoldings::scan(const GameLogic &logic, const Player &self, const AICatalo
 	owned.assign(catalog.items().size(), 0);
 	coming.assign(catalog.items().size(), 0);
 	hasHome = false;
-	int dearest = -1;
+	std::pair<bool, int> dearest(false, -1);
 	static const int phantom = ObjectTemplateInfoBuilder::objectStatusIndex("PHANTOM_STRUCTURE");
 	for (const Object *o = logic.getFirstObject(); o; o = o->getNextObject())
 	{
@@ -61,9 +63,10 @@ void AIHoldings::scan(const GameLogic &logic, const Player &self, const AICatalo
 		else if (item.structure)
 		{
 			buildings.push_back(Building{ o, at, finished, planned });
-			if (finished && item.cost > dearest)
+			// a fortress is home whatever it costs: in some factions' data its foundation has the price
+			if (const std::pair<bool, int> rank(AIBattlefield::isFortress(logic, *o->getTemplate()), item.cost); finished && rank > dearest)
 			{
-				dearest = item.cost;
+				dearest = rank;
 				hasHome = true;
 				home = *o->getPosition();
 			}

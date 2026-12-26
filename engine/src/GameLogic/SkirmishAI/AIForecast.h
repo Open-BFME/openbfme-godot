@@ -36,7 +36,7 @@ public:
 		Squads who;
 		int x = 0, y = 0;
 		bool march = true;   ///< they arrive together, in front of the place; false: from where each of them stands
-		bool rumours = true; ///< with the enemies nobody has seen
+		int rumours = 1000;  ///< per mille of the enemies nobody has seen
 		bool ourHouses = false; ///< our armed buildings around the place help
 		int foesWithin = 0;  ///< only enemies this near to the place, 0: all, the farther the fewer
 		int guards = 0;      ///< resources: soldiers nobody has seen at the place itself, unless some are in sight there

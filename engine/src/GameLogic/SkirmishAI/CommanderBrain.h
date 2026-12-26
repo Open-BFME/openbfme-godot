@@ -25,7 +25,7 @@ public:
 			return;
 		}
 		const AIBattlefield field(logic, self, known);
-		strategist.think(logic, self, field, quartermaster.plan, act);
+		strategist.think(logic, self, field, quartermaster.plan, act, quartermaster.refunded());
 		quartermaster.think(logic, self, known, act, &strategist.economy(), &strategist.spells());
 		tactician.carryOut(logic, self, known, field, strategist, quartermaster.plan, act);
 	}

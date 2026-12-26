@@ -48,6 +48,7 @@ public:
 
 	typedef std::function<void(const std::string &)> Journal;
 	void setJournal(Journal journal) { m_journal = std::move(journal); } ///< why it does what it does (tools only)
+	long long refunded() const { return m_refunded; } ///< the score counts prices that come back as earned
 
 private:
 	struct Disc
@@ -108,11 +109,24 @@ private:
 		ObjectID worker = INVALID_ID; ///< who was sent
 		int shunned = 0; ///< how far around: more where the worker died
 	};
+	struct Trip ///< a worker on his way to a place where he will build: nothing is ordered and nothing paid until he is there
+	{
+		ObjectID worker = INVALID_ID;
+		std::string what; ///< the building's template
+		int slot = 0, cost = 0;
+		Coord3D place{};
+		float angle = 0.0f;
+		std::uint32_t frame = 0; ///< in which he set out
+	};
 
 	void refreshCatalog(const GameLogic &logic, const Player &self);
 	void countBurned(const Scene &s);
 	void lookAround(Scene &s, const AIKnowledge &known);
 	void checkSites(const Scene &s);
+	void scan(const GameLogic &logic, const Player &self);
+	void followTrips(Scene &s);
+	int wayOf(const Trip &t) const; ///< frames
+	int keptForTrips(const Scene &s) const; ///< resources: what the trips need of today's money
 	void saveWorkers(Scene &s);
 	void finishRising(const Scene &s);
 	bool spend(Scene &s);
@@ -145,8 +159,10 @@ private:
 	AIHoldings m_have;           ///< not state: scanned before every use
 	std::vector<std::string> m_roots;
 	std::vector<Site> m_sites;
+	std::vector<Trip> m_trips;
 	Search m_farmSearch, m_factorySearch;
 	AIPurses m_purses;
+	long long m_refunded = 0;              ///< resources: prices of buildings that never rose
 	std::vector<ObjectID> m_farms;         ///< that stood at the last look
 	std::vector<std::uint32_t> m_burned;   ///< the frames in which some of them were gone, for a while
 	AIBuildOrder::Step m_wish = AIBuildOrder::Step::Nothing; ///< what the last look wanted to buy next and could not pay

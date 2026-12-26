@@ -44,6 +44,7 @@ public:
 		bool farm = false, factory = false;
 		bool armed = false;    ///< it shoots
 		bool finished = false;
+		bool fortress = false;
 		bool counts = false;   ///< see Target::counts
 		AICombatModel::Squad squad;
 	};
@@ -100,11 +101,12 @@ public:
 	std::vector<Foe> foes;       ///< of the other players
 	std::vector<Foe> creeps;     ///< of nobody's side, in sight only
 	std::vector<Target> targets; ///< walls and gates included
+	std::vector<Target> workers; ///< of the enemies, in sight only
 	std::vector<Lair> lairs;
 	std::vector<Flag> flags;
 	std::vector<Prize> prizes;
 	bool hasHome = false;
-	int homeX = 0, homeY = 0;    ///< the dearest building
+	int homeX = 0, homeY = 0;    ///< the fortress; without one the dearest building that keeps us in the game
 	int minX = 0, minY = 0, maxX = 0, maxY = 0; ///< where an order may point to
 
 	void clamp(int &x, int &y) const;
@@ -114,6 +116,7 @@ public:
 	static bool isWall(const GameLogic &logic, const ThingTemplate &tt);
 	static bool isGate(const GameLogic &logic, const ThingTemplate &tt);
 	static bool earns(const ThingTemplate &tt);
+	static bool isFortress(const GameLogic &logic, const ThingTemplate &tt);
 	static bool isFixture(const ThingTemplate &tt); ///< a part of a building though it has a body of its own: the engine on a fortress. It goes nowhere and falls with it
 	// GameData VictoryConditionStructureObjectFilter
 	static bool countsForVictory(const GameLogic &logic, const ThingTemplate &tt);

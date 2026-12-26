@@ -119,9 +119,9 @@ std::vector<Squad> AIForecast::met(const Question &q) const
 	{
 		imagine(q.guards * 1000LL, q.x, q.y, out);
 	}
-	if (q.rumours)
+	if (q.rumours > 0)
 	{
-		imagine((long long)m_unseen.worth * comes(AICombatModel::dist2d(m_unseen.x, m_unseen.y, q.x, q.y), m_plan.foeFar), m_unseen.x, m_unseen.y, out);
+		imagine((long long)m_unseen.worth * q.rumours / 1000 * comes(AICombatModel::dist2d(m_unseen.x, m_unseen.y, q.x, q.y), m_plan.foeFar), m_unseen.x, m_unseen.y, out);
 	}
 	for (const AIBattlefield::House &h : m_field.houses)
 	{

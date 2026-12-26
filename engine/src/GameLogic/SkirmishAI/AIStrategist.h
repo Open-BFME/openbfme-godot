@@ -84,6 +84,8 @@ public:
 		int foeWay = 0;                 ///< seconds from their base to ours
 		std::array<int, 3> prizes{};    ///< a minute: flags that pay and that the next squads could take
 		int enemies = 0;                ///< players
+		int foeFarms = 0;               ///< all of theirs together, as far as one can tell
+		static constexpr int kOtherIncome = 3; ///< farms: what a fortress and its soldiers earn besides
 		int structureShareBoost = 0;   ///< per mille on AIPlan::structureShare
 	};
 	// where the powers of the spell book are of use
@@ -96,7 +98,7 @@ public:
 		bool pushing = false;
 	};
 
-	void think(const GameLogic &logic, const Player &self, const AIBattlefield &field, const AIPlan &plan, AIActuator &act);
+	void think(const GameLogic &logic, const Player &self, const AIBattlefield &field, const AIPlan &plan, AIActuator &act, long long refunded = 0); ///< `refunded`: resources the score counts as earned that were only a price that came back
 
 	const std::map<ObjectID, Member> &members() const { return m_members; }
 	const Order &order(Band band) const { return m_orders[(size_t)band]; }
@@ -123,6 +125,8 @@ private:
 	void begin(const GameLogic &logic, const Player &self, const AIBattlefield &field);
 	void look(View &v);
 	void countEnemy(View &v);
+	int farmsOf(const View &v) const;
+	long long foesMade(const View &v);
 	void callRoll(View &v);
 	void enroll(View &v);
 	void findThreat(View &v) const;
@@ -134,6 +138,8 @@ private:
 	bool raid(View &v, const AIBattlefield::Own &who);
 	bool stillRaids(View &v, const AIBattlefield::Own &who, const Order &errand);
 	void search(View &v);
+	void lookAtBase(View &v);
+	bool joinColumn(View &v);
 	void commandHost(View &v);
 	void commandReserve(View &v);
 	void tellEconomy(View &v);
@@ -143,8 +149,10 @@ private:
 
 	std::vector<Site> sitesOf(const View &v, const std::vector<const AIBattlefield::Own *> &who) const;
 	bool holdsAtHome(const View &v, bool withHost) const;
+	bool sellsDearly(const View &v) const;
 	struct Goal;
 	Goal bestGoal(const View &v, const std::vector<const AIBattlefield::Own *> &who) const;
+	void noteBands(const View &v) const;
 	bool enoughAtHome(const View &v, std::vector<const AIBattlefield::Own *> &few) const;
 	long long defenceRate(const View &v) const;
 	int razeOfBase(const View &v) const;
@@ -154,6 +162,7 @@ private:
 	void give(View &v, Band band, Task task, int x, int y, ObjectID target, const std::string &why);
 	void send(View &v, ObjectID squad, Task task, int x, int y, ObjectID target);
 	int cellOf(const AIBattlefield &field, int x, int y) const;
+	bool isOpen(const View &v, const Start &s) const;
 
 	// ---- state ----
 	std::map<ObjectID, Member> m_members;
@@ -164,6 +173,11 @@ private:
 	int m_columns = 0;                   ///< of the grid below
 	std::vector<std::uint32_t> m_looked; ///< per cell of the map: the last frame it was in sight, 0 never
 	std::map<ObjectID, int> m_foeWorth;  ///< the enemies' squads that may still live, as last seen
+	long long m_foeEarned = 0;           ///< resources: what the enemies are taken to have earned
+	long long m_earned = 0;              ///< what we had when that was worked out
+	int m_mostFarms = 0;                 ///< of ours that ever stood at a time
+	long long m_foeMade = 0;             ///< resources of soldiers they are taken to have made
+	std::uint32_t m_counted = 0;         ///< the frame of that
 	long long m_foeLost = 0;             ///< resources of soldiers the enemies lost in our sight
 	std::map<ObjectID, std::uint32_t> m_spoiled; ///< an errand's target that nobody goes to before this frame
 	int m_badTurns = 0;                  ///< in a row that the host's fight looked lost

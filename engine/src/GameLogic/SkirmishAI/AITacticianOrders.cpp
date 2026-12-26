@@ -4,8 +4,10 @@
 
 #include "Common/Player.h"
 #include "GameLogic/Combat/CombatNames.h"
+#include "GameLogic/Economy.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/SkirmishAI/AIActuator.h"
 #include "GameLogic/SkirmishAI/AIKnowledge.h"
@@ -14,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <climits>
+#include <iterator>
 
 namespace
 {
@@ -24,9 +27,11 @@ constexpr int kReachOfCreeps = 420;
 constexpr int kLeash = 1500;               // from the place that is defended
 constexpr int kGuardLeash = 750;           // from the place of an attack that some squads were sent to meet: the next one is for others
 constexpr int kRazeReach = 1000;
+constexpr int kWorkerReach = 450;          // a worker is hunted this far
 constexpr int kMeleeAtBuilding = 3;
 constexpr int kGateWay = 160;              // a closed gate this near to the straight way is in the way
 constexpr int kArrived = 300;              // around the place of an order,
+constexpr std::uint32_t kHornSounds = 15;  // frames from the last look at the upgrade in the queue until the battalion stands
 constexpr int kElbowRoom = 20;             // and this much more for every squad of the group
 constexpr int kSamePlace = 150;
 constexpr int kStepBack = 700;             // the wounded step back this far towards home
@@ -64,9 +69,21 @@ struct AITactician::Turn
 	std::uint32_t now;
 };
 
-// whoever works a special ability is left alone: an order would break it off
-bool AITactician::mayTakeOrders(const Unit &unit) const
+// whoever works a special ability is left alone: an order would break it off. So is a single man with an upgrade on its way: the horn that calls his battalion sounds only
+// once, and it is lost when he walks in the frame in which he should begin
+bool AITactician::mayTakeOrders(const Unit &unit)
 {
+	const std::uint32_t now = unit.own->obj->logic().getFrame();
+	const ProductionUpdateInterface *queue = unit.own->obj->getProductionUpdate();
+	std::uint32_t &called = m_memos[unit.squad.id].abilityFrame;
+	if (queue && !unit.own->obj->logic().economy().templateKindOf(*unit.own->obj->getTemplate(), "HORDE"))
+	{
+		called = queue->firstProduction() ? now : called;
+		if (called > 0 && now < called + kHornSounds)
+		{
+			return false;
+		}
+	}
 	static const int working = CombatNames::status("SPECIAL_ABILITY_PACKING_UNPACKING_OR_USING"), deaf = CombatNames::status("IGNORE_AI_COMMAND");
 	const Object &o = *unit.own->obj;
 	const AIUpdateInterface *ai = o.getAIUpdateInterface();
@@ -131,6 +148,24 @@ void AITactician::runErrand(Turn &t, const Unit &unit, const AIStrategist::Order
 		return;
 	}
 	const int way = dist(unit.squad.x, unit.squad.y, order.x, order.y);
+	const Target *worker = nullptr;
+	for (const Target &w : t.field.workers)
+	{
+		const int d = dist(unit.squad.x, unit.squad.y, w.x, w.y);
+		worker = order.task == Task::Raid && t.plan.workerWorth > 0 && d <= kWorkerReach && (!worker || d < dist(unit.squad.x, unit.squad.y, worker->x, worker->y)) ? &w : worker;
+	}
+	if (worker)
+	{
+		if ((memo.actionKind != 1 || memo.target != worker->id || (idle && t.now >= memo.frame + kMarchRests)) && t.act.attack({ unit.squad.id }, worker->id) == AIActuator::Result::Sent)
+		{
+			memo.actionKind = 1;
+			memo.target = worker->id;
+			memo.dstX = worker->x;
+			memo.dstY = worker->y;
+			memo.frame = t.now;
+		}
+		return;
+	}
 	if (order.task == Task::Raid && way <= kRazeReach && std::any_of(t.field.targets.begin(), t.field.targets.end(), [&](const Target &b) { return b.id == order.target && b.visible; }))
 	{
 		if ((memo.actionKind != 1 || memo.target != order.target || (idle && t.now >= memo.frame + kMarchRests)) && t.act.attack({ unit.squad.id }, order.target) == AIActuator::Result::Sent)
@@ -264,8 +299,14 @@ void AITactician::leadBand(Turn &t, Band band, const AIStrategist::Order &order,
 	leadGroup(t, band, main, groups.front());
 }
 
-void AITactician::leadGroup(Turn &t, Band band, const AIStrategist::Order &order, const Units &units)
+void AITactician::leadGroup(Turn &t, Band band, const AIStrategist::Order &order, const Units &all)
 {
+	Units units;
+	std::copy_if(all.begin(), all.end(), std::back_inserter(units), [&](const Unit *u) { return mayTakeOrders(*u); });
+	if (units.empty())
+	{
+		return;
+	}
 	const bool holds = order.task == Task::Gather || order.task == Task::Defend;
 	int toPlace = INT_MAX, own = 0;
 	for (const Unit *u : units)
@@ -282,6 +323,7 @@ void AITactician::leadGroup(Turn &t, Band band, const AIStrategist::Order &order
 		}
 		return least;
 	};
+	const int leash = band != Band::Errand ? kLeash : kGuardLeash;
 	std::vector<AICombatModel::Squad> foes;
 	int worth = 0;
 	for (const AIBattlefield::Foe &f : t.field.foes)
@@ -291,7 +333,7 @@ void AITactician::leadGroup(Turn &t, Band band, const AIStrategist::Order &order
 			continue;
 		}
 		const int d = nearestUnit(f.squad.x, f.squad.y);
-		if (d <= reach && (!holds || d <= kReachOfCreeps || dist(f.squad.x, f.squad.y, order.x, order.y) <= (band == Band::Errand ? kGuardLeash : kLeash)))
+		if (d <= reach && (!holds || d <= kReachOfCreeps || dist(f.squad.x, f.squad.y, order.x, order.y) <= leash))
 		{
 			foes.push_back(f.squad);
 			worth += f.worth;
@@ -389,6 +431,15 @@ void AITactician::raze(Turn &t, const Units &units, bool foesNear)
 			buildings.push_back(&b);
 		}
 	}
+	const size_t houses = buildings.size();
+	for (const Target &w : t.field.workers)
+	{
+		if (t.plan.workerWorth > 0)
+		{
+			buildings.push_back(&w);
+		}
+	}
+	const size_t workers = buildings.size();
 	Target nest; // the lair the host was sent to
 	for (const AIBattlefield::Lair &l : t.field.lairs)
 	{
@@ -408,11 +459,12 @@ void AITactician::raze(Turn &t, const Units &units, bool foesNear)
 		OrderMemo &memo = m_memos[u->squad.id];
 		const Target *best = nullptr;
 		long long most = 0;
-		for (const Target *building : buildings)
+		for (size_t i = 0; i < buildings.size(); ++i)
 		{
-			const Target &b = *building;
+			const Target &b = *buildings[i];
+			const bool worker = i >= houses && i < workers; // one squad is enough for him
 			const int d = dist(u->squad.x, u->squad.y, b.x, b.y);
-			if (d > kRazeReach || (!u->squad.isRanged && melee[b.id] >= kMeleeAtBuilding))
+			if (worker ? d > kWorkerReach || (melee[b.id] > 0 && m_memos[u->squad.id].target != b.id) : d > kRazeReach || (!u->squad.isRanged && melee[b.id] >= kMeleeAtBuilding))
 			{
 				continue;
 			}
@@ -423,7 +475,7 @@ void AITactician::raze(Turn &t, const Units &units, bool foesNear)
 			}
 			const long long walk = (long long)std::max(0, d - u->squad.range) * 100 / std::max(1, u->squad.speed); // frames
 			const long long work = (long long)b.squad.hp * 1000 / (hurt * (long long)std::min<size_t>(units.size(), kMeleeAtBuilding));
-			long long score = worthOf(b) * 100000 / (walk + work + 25);
+			long long score = (worker ? (long long)b.cost * t.plan.workerWorth / 1000 : worthOf(b)) * 100000 / (walk + work + 25);
 			score = score * (b.id == memo.target ? 1400 : 1000) / 1000 * (b.id == order.target ? 1500 : 1000) / 1000;
 			if (score > most)
 			{
@@ -444,7 +496,8 @@ void AITactician::raze(Turn &t, const Units &units, bool foesNear)
 			idleHands.push_back(u);
 			continue;
 		}
-		melee[best->id] += u->squad.isRanged ? 0 : 1;
+		const bool hunted = std::any_of(t.field.workers.begin(), t.field.workers.end(), [&](const Target &w) { return &w == best; });
+		melee[best->id] += u->squad.isRanged && !hunted ? 0 : 1;
 		if (!mayTakeOrders(*u) || (memo.actionKind == 1 && memo.target == best->id && !(isIdle(*u->own->obj) && t.now >= memo.frame + kMarchRests)))
 		{
 			continue;

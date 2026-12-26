@@ -25,14 +25,15 @@
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/SkirmishAI/AIKnowledge.h"
-#include "GameLogic/SkirmishAI/ArmyValue.h"
 
 #include <algorithm>
+#include <tuple>
 
 namespace
 {
 constexpr int kMapBorder = 80;       // no order nearer to the edge of the map
 constexpr int kFlagToHouse = 180;    // a flag belongs to the building within this distance
+constexpr int kFoundation = 60;      // and a fortress to the foundation
 constexpr int kMinute = 300;         // frames
 constexpr int kCaptureTypes[2] = { 0x1A, 0x1D }; // SpecialPowerType: the capture powers
 
@@ -62,6 +63,21 @@ const Data *moduleOf(const ThingTemplate &tt)
 const CommandSet *buttonsOf(const std::string &name)
 {
 	return TheCommandStore && !name.empty() ? TheCommandStore->findCommandSet(name) : nullptr;
+}
+
+// Some factions' data give the price of a fortress to the foundation it stands on, and none to the fortress
+struct Foundation
+{
+	int x, y, cost;
+};
+
+int withFoundation(const std::vector<Foundation> &foundations, int x, int y, int cost)
+{
+	for (const Foundation &f : foundations)
+	{
+		cost = AICombatModel::dist2d(x, y, f.x, f.y) <= kFoundation ? std::max(cost, f.cost) : cost;
+	}
+	return cost;
 }
 
 bool offersCapture(const Object &obj)
@@ -148,6 +164,11 @@ bool AIBattlefield::isGate(const GameLogic &logic, const ThingTemplate &tt)
 	return is(logic, tt, "WALL_GATE") || is(logic, tt, "BLOCKING_GATE");
 }
 
+bool AIBattlefield::isFortress(const GameLogic &logic, const ThingTemplate &tt)
+{
+	return is(logic, tt, "COMMANDCENTER") || is(logic, tt, "CASTLE_KEEP");
+}
+
 bool AIBattlefield::isFixture(const ThingTemplate &tt)
 {
 	const auto *slave = moduleOf<SlavedUpdateModuleData>(tt);
@@ -203,7 +224,7 @@ void AIBattlefield::readBounds(const GameLogic &logic)
 
 void AIBattlefield::readOwn(GameLogic &logic, const Player &self)
 {
-	long long dearest = -1;
+	std::vector<Foundation> foundations;
 	for (const Object *o = logic.getFirstObject(); o; o = o->getNextObject())
 	{
 		if (o->isEffectivelyDead() || o->getControllingPlayer() != &self || !o->getPosition() || !o->getTemplate())
@@ -215,6 +236,7 @@ void AIBattlefield::readOwn(GameLogic &logic, const Player &self)
 		{
 			if (is(logic, tt, "EXPANSION_PAD") || is(logic, tt, "BASE_FOUNDATION"))
 			{
+				foundations.push_back(Foundation{ SimMath::truncToInt32(o->getPosition()->x), SimMath::truncToInt32(o->getPosition()->y), (int)BuildAssistant::buildCost(tt) });
 				continue;
 			}
 			House h;
@@ -224,18 +246,12 @@ void AIBattlefield::readOwn(GameLogic &logic, const Player &self)
 			h.y = h.squad.y;
 			h.cost = (int)BuildAssistant::buildCost(tt);
 			h.farm = earns(tt);
+			h.fortress = isFortress(logic, tt);
 			h.factory = o->getProductionUpdate() != nullptr;
 			h.finished = !o->isUnderConstruction();
 			h.counts = countsForVictory(logic, tt);
 			h.armed = h.finished && shoots(h.squad);
-			houses.push_back(h);
-			if (const long long worth = ArmyValue::milliValue(*o); worth > dearest)
-			{
-				dearest = worth;
-				hasHome = true;
-				homeX = h.x;
-				homeY = h.y;
-			}
+			houses.push_back(std::move(h));
 			continue;
 		}
 		const bool fights = is(logic, tt, "HORDE") || is(logic, tt, "HERO") || is(logic, tt, "CAN_ATTACK");
@@ -268,11 +284,26 @@ void AIBattlefield::readOwn(GameLogic &logic, const Player &self)
 	}
 	std::sort(own.begin(), own.end(), [](const Own &a, const Own &b) { return a.squad.id < b.squad.id; });
 	std::sort(houses.begin(), houses.end(), [](const House &a, const House &b) { return a.id < b.id; });
+	// home is the fortress; when there is none, the dearest of the buildings that keep us in the game: a captured inn at the enemy's door is no home
+	const House *home = nullptr;
+	auto rank = [](const House &h) { return std::make_tuple(h.finished && h.fortress, h.finished && h.counts, h.finished, h.cost); };
+	for (House &h : houses)
+	{
+		h.cost = h.fortress ? withFoundation(foundations, h.x, h.y, h.cost) : h.cost;
+		home = !home || rank(h) > rank(*home) ? &h : home;
+	}
+	if (home)
+	{
+		hasHome = true;
+		homeX = home->x;
+		homeY = home->y;
+	}
 }
 
 void AIBattlefield::readKnown(GameLogic &logic, const Player &self, const AIKnowledge &known)
 {
 	const std::uint32_t now = logic.getFrame();
+	std::vector<Foundation> foundations;
 	for (const auto &[id, r] : known.records())
 	{
 		if (!r.tmpl)
@@ -302,6 +333,10 @@ void AIBattlefield::readKnown(GameLogic &logic, const Player &self, const AIKnow
 			}
 			if (!hostile || is(logic, tt, "UNATTACKABLE") || is(logic, tt, "EXPANSION_PAD") || is(logic, tt, "BASE_FOUNDATION"))
 			{
+				if (hostile && is(logic, tt, "BASE_FOUNDATION"))
+				{
+					foundations.push_back(Foundation{ x, y, (int)BuildAssistant::buildCost(tt) });
+				}
 				continue;
 			}
 			if (!plays)
@@ -328,12 +363,24 @@ void AIBattlefield::readKnown(GameLogic &logic, const Player &self, const AIKnow
 			t.visible = visible;
 			t.farm = earns(tt);
 			t.factory = moduleOf<ProductionUpdateModuleData>(tt) != nullptr;
-			t.fortress = is(logic, tt, "COMMANDCENTER") || is(logic, tt, "CASTLE_KEEP");
+			t.fortress = isFortress(logic, tt);
 			t.wall = isWall(logic, tt);
 			t.counts = countsForVictory(logic, tt);
 			t.squad = AICombatModel::fromKnownEnemy(logic, self, id, r);
 			t.armed = !r.underConstruction && shoots(t.squad);
 			targets.push_back(std::move(t));
+			continue;
+		}
+		if (plays && visible && is(logic, tt, "DOZER"))
+		{
+			Target t;
+			t.id = id;
+			t.x = x;
+			t.y = y;
+			t.cost = std::max(kLeastWorth, (int)BuildAssistant::buildCost(tt));
+			t.visible = true;
+			t.squad = AICombatModel::fromKnownEnemy(logic, self, id, r);
+			workers.push_back(std::move(t));
 			continue;
 		}
 		if (!hostile || is(logic, tt, "HORDE_MEMBER") || is(logic, tt, "UNATTACKABLE") || is(logic, tt, "DOZER") || (!plays && !visible))
@@ -362,6 +409,10 @@ void AIBattlefield::readKnown(GameLogic &logic, const Player &self, const AIKnow
 		f.age = visible ? 0 : now - std::min(now, r.lastSeen);
 		f.placeEmpty = r.placeEmpty;
 		(plays ? foes : creeps).push_back(std::move(f));
+	}
+	for (Target &t : targets)
+	{
+		t.cost = t.fortress ? withFoundation(foundations, t.x, t.y, t.cost) : t.cost;
 	}
 	for (Flag &flag : flags) // a flag has no income of its own: the building beside it has
 	{

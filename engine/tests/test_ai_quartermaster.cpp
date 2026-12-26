@@ -98,6 +98,67 @@ TEST_CASE("ai quartermaster retail: six minutes of Mordor") { sixMinutesOf("Fact
 TEST_CASE("ai quartermaster retail: six minutes of the Goblins") { sixMinutesOf("FactionWild"); }
 TEST_CASE("ai quartermaster retail: six minutes of Angmar") { sixMinutesOf("FactionAngmar"); }
 
+TEST_CASE("ai quartermaster retail: the worker goes first, and the building is paid when he is there")
+{
+	OPENBFME_REQUIRE_START(s);
+	commandertest::Game g(*s, "FactionMen");
+	g.brain->quartermaster.plan.payThere = 1;
+	std::vector<std::string> journal;
+	g.brain->quartermaster.setJournal([&journal](const std::string &line) { journal.push_back(line); });
+	auto lineWith = [&](const std::string &what) { return std::find_if(journal.begin(), journal.end(), [&](const std::string &l) { return l.find(what) != std::string::npos; }); };
+	auto spent = [&] { return g.player().getScoreKeeper().moneySpent(); };
+	auto until = [&](const std::string &what) {
+		for (int i = 0; i < 600 && lineWith(what) == journal.end(); ++i)
+		{
+			g.frames(1);
+		}
+		REQUIRE_MESSAGE(lineWith(what) != journal.end(), what);
+	};
+	until("] go for GondorFarm to ");
+	CHECK(lineWith("] build GondorFarm ") == journal.end());
+	const auto before = spent();
+	std::vector<std::uint8_t> saved;
+	std::string error;
+	REQUIRE_MESSAGE(g.logic().saveSnapshot(saved, &error), error); // on his way
+	journal.clear();
+	until("] build GondorFarm ");
+	g.frames(5);
+	CHECK(spent() - before == 300);
+	const std::uint32_t frame = g.logic().getFrame(), hash = g.logic().computeStateHash();
+	g.load(saved);
+	g.frames((int)(frame - g.logic().getFrame()));
+	CHECK(g.logic().computeStateHash() == hash);
+}
+
+TEST_CASE("ai quartermaster retail: a thrall master calls a battalion, which stands in his place")
+{
+	OPENBFME_REQUIRE_START(s);
+	commandertest::Game g(*s, "FactionAngmar");
+	std::vector<std::string> journal;
+	g.brain->quartermaster.setJournal([&journal](const std::string &line) { journal.push_back(line); });
+	auto standing = [&](const std::string &name) {
+		int n = 0;
+		for (const Object *o = g.logic().getFirstObject(); o; o = o->getNextObject())
+		{
+			n += o->getControllingPlayer() == &g.player() && !o->isEffectivelyDead() && o->getTemplate()->getName() == name ? 1 : 0;
+		}
+		return n;
+	};
+	auto called = [&] {
+		return std::find_if(journal.begin(), journal.end(), [](const std::string &l) { return l.find("] call AngmarOrcWarriors at 0: sent") != std::string::npos; }) != journal.end();
+	};
+	for (int i = 0; i < 600 && !called(); ++i)
+	{
+		g.frames(1);
+	}
+	REQUIRE(called());
+	CHECK(standing("AngmarThrallMaster") == 1);
+	CHECK(standing("AngmarOrcWarriors") == 0);
+	g.frames(50);
+	CHECK(standing("AngmarThrallMaster") == 0);
+	CHECK(standing("AngmarOrcWarriors") == 1);
+}
+
 TEST_CASE("ai quartermaster retail: the plan is state, and its numbers have limits")
 {
 	OPENBFME_REQUIRE_START(s);

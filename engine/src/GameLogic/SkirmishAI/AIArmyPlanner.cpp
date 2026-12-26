@@ -327,6 +327,104 @@ void AIArmyPlanner::coverFoes()
 
 // ---- rates -----------------------------------------------------------------------------------------------------------------------------------------
 
+// the Thrall Master's kind: the upgrade presses the button of a power (DoCommandUpgrade), and the power puts a battalion in the unit's place
+std::vector<AIArmyPlanner::Summon> AIArmyPlanner::summonsOf(const ThingTemplate &tt) const
+{
+	std::vector<Summon> summons;
+	const auto &modules = tt.getFinalOverride()->behaviorModules().nuggets();
+	for (const ThingTemplate::Nugget &n : modules)
+	{
+		const auto *does = dynamic_cast<const DoCommandUpgradeModuleData *>(n.data.get());
+		const CommandButton *button = does && TheCommandStore && !does->m_getUpgradeCommandButtonName.empty() ? TheCommandStore->findCommandButton(does->m_getUpgradeCommandButtonName) : nullptr;
+		const SpecialPowerTemplate *called = button ? CommandAvailability::specialPowerOf(*button) : nullptr;
+		for (const ThingTemplate::Nugget &m : modules)
+		{
+			const auto *power = called ? dynamic_cast<const SummonReplacementSpecialAbilityUpdateModuleData *>(m.data.get()) : nullptr;
+			if (!power || power->m_specialPowerTemplate != called)
+			{
+				continue;
+			}
+			Summon s;
+			s.what = m_logic->things().findTemplate(power->m_mountedTemplate);
+			s.cost = INT_MAX;
+			for (const std::string &name : does->m_triggeredBy)
+			{
+				if (const UpgradeTemplate *u = Player::resolveUpgrade(name, false))
+				{
+					s.upgrades.push_back(name);
+					s.cost = std::min(s.cost, u->calcCostToBuild(m_self, nullptr));
+				}
+			}
+			if (s.what && !s.upgrades.empty())
+			{
+				summons.push_back(std::move(s));
+			}
+		}
+	}
+	return summons;
+}
+
+// the unit's price is the battalion's, with what the call costs
+int AIArmyPlanner::rateOfSummon(const AICatalog::Item &item, const Summon &summon)
+{
+	const int cost = std::max(1, item.cost + summon.cost);
+	const Key key{ summon.what->getFinalOverride()->getName() + " for " + std::to_string(cost), m_self->getCompletedUpgradeMask().words, 1, m_evil };
+	auto it = m_fighters.find(key);
+	if (it == m_fighters.end())
+	{
+		it = m_fighters.emplace(key, AIArsenal::read(*m_logic, *summon.what, m_self->getCompletedUpgradeMask(), m_evil)).first;
+		it->second.cost = cost;
+	}
+	long long sum = 0;
+	for (const Foe &foe : m_foes)
+	{
+		sum += (long long)foe.weight * strength(it->second, foe) / std::max(1LL, foe.cover);
+	}
+	const int points = std::max(item.commandPoints, BuildAssistant::commandPoints(*summon.what));
+	return (int)std::min<long long>(sum * cost / std::max(1LL, cost + (long long)points * m_means.pointPrice / 1000), INT_MAX);
+}
+
+std::vector<AIArmyPlanner::Call> AIArmyPlanner::calls()
+{
+	std::vector<Call> out;
+	int money = m_means.spare;
+	for (const AIHoldings::Unit &u : m_have->units)
+	{
+		const ProductionUpdateInterface *queue = u.obj->getProductionUpdate();
+		const std::vector<Summon> summons = queue && queue->firstProduction() ? std::vector<Summon>() : summonsOf(*u.obj->getTemplate());
+		if (summons.empty())
+		{
+			continue;
+		}
+		const AICatalog::Item &item = m_catalog->items()[(size_t)u.item];
+		Call best;
+		long long most = 0;
+		for (const AIActuator::Button &b : m_act->buttons(u.obj->getID()))
+		{
+			for (const Summon &s : summons)
+			{
+				if (b.state != ButtonState::Enabled || b.button->m_command != GUI_COMMAND_OBJECT_UPGRADE || s.cost > money || std::find(s.upgrades.begin(), s.upgrades.end(), b.button->m_upgradeName) == s.upgrades.end())
+				{
+					continue;
+				}
+				// the unit is paid already: what the battalion is worth, less what other soldiers would be worth for the price of the call
+				const long long gain = (long long)rateOfSummon(item, s) * (item.cost + s.cost) - (long long)m_unitRate * s.cost;
+				if (best.slot < 0 || gain > most)
+				{
+					most = gain;
+					best = Call{ u.obj->getID(), b.slot, s.cost, s.what->getName() };
+				}
+			}
+		}
+		if (best.slot >= 0)
+		{
+			money -= best.cost;
+			out.push_back(best);
+		}
+	}
+	return out;
+}
+
 int AIArmyPlanner::rateOf(int item)
 {
 	if (item >= 0 && (size_t)item < m_rateCache.size() && m_rateCache[(size_t)item] >= 0)
@@ -346,8 +444,11 @@ int AIArmyPlanner::rateOf(int item)
 		return sum * totalCost / std::max(1LL, price);
 	};
 	long long bestSum = scoreFighter(baseF, 0, what.commandPoints);
-	// Data-driven rating for battalion-spawning units (e.g. AngmarThrallMaster via DoCommandUpgrade -> SummonReplacementSpecialAbilityUpdate,
-	// or any mod unit carrying ObjectCreationUpgrade / OCL / ReplaceSelfUpgrade / SpawnBehavior modules!).
+	for (const Summon &s : summonsOf(*what.tmpl))
+	{
+		bestSum = std::max<long long>(bestSum, rateOfSummon(what, s));
+	}
+	// Data-driven rating for battalion-spawning units (any unit carrying ObjectCreationUpgrade / OCL / ReplaceSelfUpgrade / SpawnBehavior modules).
 	// Average over affordable summons (extraCost <= 150) using cached m_fighters / m_strengths so a single costly specialty summon never causes spam or CPU overhead!
 	long long spawnSum = 0;
 	int spawnOpts = 0;
@@ -675,6 +776,7 @@ void AIArmyPlanner::chooseUnit()
 {
 	std::vector<std::pair<Choice, bool>> all; // and whether its building has nothing else to do
 	int offered = 0;
+	m_offered.clear();
 	// the engine charges command points when a unit stands: a button can be pressed for more than there are, but the unit is paid and then stands still in the queue
 	// until there is room, and everything behind it with it (ProductionUpdate::update)
 	const int points = m_means.freePoints + m_means.pointsRising - m_reserved;
@@ -703,6 +805,7 @@ void AIArmyPlanner::chooseUnit()
 			}
 			const int rate = rateOf(item);
 			offered = std::max(offered, rate);
+			m_offered.push_back(item);
 			if (button.commandPointsShort || m_catalog->items()[(size_t)item].commandPoints > points)
 			{
 				continue;
@@ -747,6 +850,34 @@ void AIArmyPlanner::chooseUnit()
 			m_unit = c;
 		}
 	}
+}
+
+std::string AIArmyPlanner::ranking() const
+{
+	std::vector<std::pair<int, std::string>> units, foes;
+	for (int item : m_offered)
+	{
+		const AICatalog::Item &what = m_catalog->items()[(size_t)item];
+		const std::pair<int, std::string> entry{ m_rateCache[(size_t)item], what.tmpl->getName() + " " + std::to_string(what.cost) + "/" + std::to_string(what.commandPoints) };
+		if (std::find(units.begin(), units.end(), entry) == units.end())
+		{
+			units.push_back(entry);
+		}
+	}
+	for (const Foe &f : m_foes)
+	{
+		foes.emplace_back(f.weight, f.fighter->structure ? "a building" : "a unit of " + std::to_string(f.fighter->cost) + " covered " + std::to_string(f.cover));
+	}
+	std::string text;
+	for (auto *list : { &units, &foes })
+	{
+		std::stable_sort(list->begin(), list->end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+		for (size_t i = 0; i < std::min<size_t>(list->size(), 5); ++i)
+		{
+			text += (i > 0 ? ", " : text.empty() ? "" : " | against ") + (*list)[i].second + ": " + std::to_string((*list)[i].first);
+		}
+	}
+	return text;
 }
 
 int AIArmyPlanner::unitWait(int cost) const

@@ -74,8 +74,17 @@ public:
 
 	// the best unit for a production building with nothing to do
 	const Choice &unit() const { return m_unit; }
+	struct Call ///< a unit of ours that turns into a battalion at the press of a button
+	{
+		ObjectID who = INVALID_ID;
+		int slot = -1;
+		int cost = 0;
+		std::string what; ///< the battalion (the journal)
+	};
+	std::vector<Call> calls(); ///< for each of them the battalion that is worth most now and can be paid with `Means::spare`
 	// the best rate of all the units that can be made now, whether or not a building is free
 	int unitRate() const { return m_unitRate; }
+	std::string ranking() const; ///< for the journal: the units that could be made in this look, the best first, and what he is taken to have
 	// the best thing to save for
 	const Choice &investment() const { return m_investment; }
 	// no more units for now: the best thing to save for needs the last command points and can be paid soon
@@ -121,6 +130,14 @@ private:
 	void weighFoes(const AIKnowledge &known);
 	int needOf(const AICatalog &catalog, const AICatalog::Item &item) const;
 	void coverFoes();
+	struct Summon ///< a battalion that a unit turns into
+	{
+		const ThingTemplate *what = nullptr;
+		std::vector<std::string> upgrades; ///< any of them calls it
+		int cost = 0;                      ///< of the cheapest
+	};
+	std::vector<Summon> summonsOf(const ThingTemplate &tt) const;
+	int rateOfSummon(const AICatalog::Item &item, const Summon &summon);
 	int rateOf(int item);                              ///< a new one of this kind, its command points priced
 	int gainOf(const Own &u, const UpgradeMaskType &with); ///< thousandths of a rate x resource
 	UpgradeMaskType heldBy(const Object &obj) const;
@@ -143,6 +160,7 @@ private:
 	const AIPlan *m_plan = nullptr;
 	Means m_means;
 	int m_unitRate = 0, m_reserved = 0;
+	std::vector<int> m_offered; ///< the units of this look's buttons
 	bool m_full = false;
 	std::vector<Foe> m_foes;
 	std::vector<Own> m_own;

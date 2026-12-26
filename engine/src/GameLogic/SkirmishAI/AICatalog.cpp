@@ -87,7 +87,12 @@ bool isWaterOnlyTemplate(const GameLogic &logic, const ThingTemplate &tt)
 
 int AICatalog::find(const ThingTemplate &tt) const
 {
-	const auto it = m_byName.find(tt.getFinalOverride()->getName());
+	return find(tt.getFinalOverride()->getName());
+}
+
+int AICatalog::find(const std::string &name) const
+{
+	const auto it = m_byName.find(name);
 	return it == m_byName.end() ? -1 : it->second;
 }
 

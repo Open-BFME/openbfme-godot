@@ -107,7 +107,7 @@ private:
 	void runErrand(Turn &t, const Unit &unit, const AIStrategist::Order &order);
 	void raze(Turn &t, const Units &units, bool foesNear);
 	void march(Turn &t, const Units &units, int x, int y, bool flee);
-	bool mayTakeOrders(const Unit &unit) const;
+	bool mayTakeOrders(const Unit &unit);
 
 	void updateRallyPoints(const GameLogic &logic, const Player &self, AIActuator &act, int rallyX, int rallyY, std::uint32_t now);
 

@@ -9,6 +9,7 @@
 #include "HordeCompleteTestUtil.h"
 #include "StartTestUtil.h"
 
+#include "Common/MapObject.h"
 #include "Common/Player.h"
 #include "Common/PlayerTemplate.h"
 #include "Common/StateHash.h"
@@ -16,6 +17,7 @@
 #include "Common/XferSave.h"
 #include "GameLogic/AI/AICommands.h"
 #include "GameLogic/GameLogicDispatch.h"
+#include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/PlayerCommands.h"
 #include "GameLogic/SkirmishAI/AIActuator.h"
@@ -43,6 +45,17 @@ const char kStratIni[] =
 	"    MaxHealth = 7500\n"
 	"    InitialHealth = 7500\n"
 	"  End\n"
+	"End\n"
+	"Object StratFoundation\n" // in some factions' data it has the price, and the fortress on it has none
+	"  KindOf = STRUCTURE SELECTABLE BASE_FOUNDATION\n"
+	"  BuildCost = 5000\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 100\n"
+	"    InitialHealth = 100\n"
+	"  End\n"
+	"End\n"
+	"ChildObject StratFreeFortress StratFortress\n"
+	"  BuildCost = 0\n"
 	"End\n"
 	"Object StratFarm\n"
 	"  KindOf = STRUCTURE SELECTABLE\n"
@@ -153,6 +166,33 @@ struct StratFogWorld : combattest::CombatWorld
 	}
 };
 
+// a flat map on which the enemy's start position is known
+struct StratMapWorld : StratFogWorld
+{
+	WorldHeightMap heights;
+	MapChunks chunks;
+	TerrainLogic ground;
+	StratMapWorld(float x, float y)
+	{
+		heights.m_width = heights.m_height = 400;
+		heights.m_dataSize = heights.m_width * heights.m_height;
+		heights.m_data.assign((size_t)heights.m_dataSize, 0);
+		heights.m_boundaries.push_back(ICoord2D{ 400, 400 });
+		MapObject start;
+		start.m_isWaypoint = true;
+		start.m_location = Coord3D{ x, y, 0.0f };
+		start.m_properties.setInt("waypointID", 1);
+		start.m_properties.setAsciiString("waypointName", "Player_2_Start");
+		chunks.objects.push_back(start);
+		ground.init(heights, chunks);
+		logic->setTerrain(&ground);
+	}
+	~StratMapWorld()
+	{
+		logic->setTerrain(nullptr);
+	}
+};
+
 using Band = AIStrategist::Band;
 using Task = AIStrategist::Task;
 } // namespace
@@ -185,6 +225,30 @@ TEST_CASE("ai battlefield: farms earn and houses shoot by their data, the fog hi
 	CHECK(field.targets[0].farm);
 }
 
+TEST_CASE("ai battlefield: the fortress is home and worth its foundation, whatever its own price")
+{
+	StratFogWorld w;
+	w.unit("StratFarm", 'A', 2000.0f, 1500.0f); // dearer than the fortress itself, and far away
+	w.unit("StratFoundation", 'A', 400.0f, 400.0f);
+	w.unit("StratFreeFortress", 'A', 400.0f, 400.0f);
+	w.unit("StratFoundation", 'B', 3000.0f, 3000.0f);
+	Object *his = w.unit("StratFreeFortress", 'B', 3000.0f, 3000.0f);
+	w.show(3000.0f, 3000.0f, 300.0f);
+	w.frames(6);
+	w.known.update(*w.logic, *w.playerOf('A'));
+	const AIBattlefield field(*w.logic, *w.playerOf('A'), w.known);
+	CHECK(field.hasHome);
+	CHECK(field.homeX == 400);
+	CHECK(field.homeY == 400);
+	REQUIRE(field.houses.size() == 2); // the foundation is none
+	const auto fortress = std::find_if(field.houses.begin(), field.houses.end(), [](const AIBattlefield::House &h) { return h.fortress; });
+	REQUIRE(fortress != field.houses.end());
+	CHECK(fortress->cost == 5000);
+	REQUIRE(field.targets.size() == 1);
+	CHECK(field.targets[0].id == his->getID());
+	CHECK(field.targets[0].cost == 5000);
+}
+
 TEST_CASE("ai forecast: numbers decide, old sightings weigh less, and who is far away comes in part")
 {
 	StratFogWorld w;
@@ -215,7 +279,7 @@ TEST_CASE("ai forecast: numbers decide, old sightings weigh less, and who is far
 	// soldiers nobody has seen get bodies
 	const AIForecast rumour(*w.logic, field, w.plan, AIForecast::Unseen{ 1400, 1500, 1500 });
 	CHECK(rumour.fight(q).met == 2100);
-	q.rumours = false;
+	q.rumours = 0;
 	CHECK(rumour.fight(q).met == 700);
 
 	AIBattlefield::Foe lost = field.foes.front();
@@ -447,6 +511,69 @@ TEST_CASE("ai strategy: a squad on its own burns a farm nobody guards, and leave
 	w.toDecision();
 	w.turn(strategist, &tactician);
 	CHECK(std::any_of(strategist.members().begin(), strategist.members().end(), [](const auto &m) { return m.second.band == Band::Errand && m.second.errand.task == Task::Retire; }));
+}
+
+TEST_CASE("ai strategy: when nothing of the enemy is known any more, the army goes where he lived, stays there, and comes back when nobody has looked for a while")
+{
+	for (const bool returns : { false, true })
+	{
+		INFO(returns);
+		StratMapWorld w(3300.0f, 3300.0f);
+		w.plan.raidShare = 0;
+		w.plan.revisit = returns ? 30 : 0;
+		w.unit("StratFortress", 'A', 400.0f, 400.0f);
+		w.squads(10, 'A', 3200.0f, 3250.0f); // they have razed it all
+		w.toDecision();
+		AIStrategist strategist;
+		w.turn(strategist);
+		const AIStrategist::Order &host = strategist.order(Band::Host);
+		CHECK(host.task == Task::Gather);
+		CHECK((host.x == 3300) == returns);
+
+		// new squads at home; at the old base nobody is left who sees what he builds
+		std::vector<ObjectID> old;
+		for (const auto &[id, m] : strategist.members())
+		{
+			old.push_back(id);
+		}
+		for (const ObjectID id : old)
+		{
+			w.logic->destroyObject(w.logic->findObjectByID(id));
+		}
+		w.squads(10, 'A', 500.0f, 500.0f);
+		w.toDecision();
+		w.turn(strategist);
+		CHECK(host.task == Task::Gather);
+		for (int i = 0; i < 6; ++i)
+		{
+			w.toDecision();
+			w.turn(strategist);
+		}
+		CHECK((host.task == Task::Assault) == returns);
+		CHECK((host.x == 3300) == returns);
+	}
+}
+
+TEST_CASE("ai strategy: the enemy is taken to have the farms that are known, and on ground nobody has seen as many as we have")
+{
+	StratMapWorld w(3300.0f, 3300.0f);
+	w.unit("StratFortress", 'A', 400.0f, 400.0f);
+	for (int i = 0; i < 4; ++i)
+	{
+		w.unit("StratFarm", 'A', 700.0f + (float)i * 100.0f, 300.0f);
+	}
+	w.squads(3, 'A', 500.0f, 500.0f);
+	w.toDecision();
+	AIStrategist strategist;
+	w.turn(strategist);
+	CHECK(strategist.economy().foeFarms == 4);
+
+	// all of his side is in sight, and there is one
+	w.unit("StratFarm", 'B', 3000.0f, 3000.0f);
+	w.show(3000.0f, 3000.0f, 4000.0f);
+	w.toDecision();
+	w.turn(strategist);
+	CHECK(strategist.economy().foeFarms == 1);
 }
 
 TEST_CASE("ai strategy: nobody marches into a fight that is lost")
