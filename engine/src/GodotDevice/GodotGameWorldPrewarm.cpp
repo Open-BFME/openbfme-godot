@@ -569,6 +569,10 @@ Dictionary GameWorld::warm_shaders(W3DInstancer &dyn, const std::function<void()
 	if (W3DInstancer *st = instancerOf(m_staticId))
 	{
 		st->warm_built_shaders(warmup);
+		for (const auto &owner : st->shader_owners()) // the static layer goes with the game: the next one finds its shaders built
+		{
+			m_sessionShaders.insert(owner);
+		}
 	}
 	m_warmModels.clear();
 	const double collected = timing::elapsedMs(t0);

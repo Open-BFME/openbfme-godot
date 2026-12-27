@@ -3853,6 +3853,10 @@ void W3DInstancer::warm_built_shaders(ShaderWarmup &out)
 	std::set<std::string> added; // "shader key|vertex layout"
 	for (const auto &built : MeshCache)
 	{
+		if (!built.second)
+		{
+			continue; // a mesh that could not be built (build_mesh keeps the failure, the model reports it)
+		}
 		const MeshGpu &gpu = *built.second;
 		for (size_t i = 0; i < gpu.Keys.size(); ++i)
 		{

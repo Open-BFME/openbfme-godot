@@ -8,7 +8,8 @@
 // 127) with ShroudColor 255 255 255 (1.0f each) is red 0x7F -> nibble 7, which Direct3D reads back as 7/15 = 0.467, not 127/255 = 0.498.
 // The terrain effect reads only the red channel (terrain.fxo ps_2_0 `mul r0.xyz, r0.x, r1`; ps_1_1 `dp3 t0.xyz, c4, t3` with c4 = (1,0,0)), through
 // ShroudSampler (MinFilter / MagFilter / MipFilter LINEAR, address CLAMP): the shroud multiplies the fogged terrain colour by that red value.
-// The port keeps the texture one byte a texel (the red channel); the shaders multiply by it directly.
+// The port keeps two bytes a texel (LA8): the red channel, by which the shaders multiply directly, and the alpha nibble, which only the client's own
+// objects read (W3DShaderKey::ObjectShroud).
 #include "GameLogic/SimMath.h"
 
 #include <cstdint>
