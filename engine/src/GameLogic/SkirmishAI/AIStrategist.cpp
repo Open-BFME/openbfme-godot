@@ -685,7 +685,7 @@ void AIStrategist::runErrands(View &v)
 		{
 			done = AIFair::isCellClear(v.logic, v.self, (float)e.x, (float)e.y) || dist(u.squad.x, u.squad.y, e.x, e.y) <= 150;
 		}
-		const bool late = v.now - e.since > (pays ? 2 : 1) * kErrandLasts; // the way to some is longer than that for slow squads
+		const bool late = v.now - e.since > kErrandLasts * (std::uint32_t)(pays ? std::max(2, 2 * v.plan.flagWay / kFlagWay) : 1); // the way to some is longer than that for slow squads
 		const bool spies = v.plan.doubt > 0 && e.task == Task::Scout && v.hasBase && dist(e.x, e.y, v.baseX, v.baseY) <= 150; // what he sees there is worth more than he is
 		const int danger = v.dangerAt(u.squad.x, u.squad.y, kErrandDanger);
 		bool hunted = !spies && danger * 1000LL > (long long)u.worth * (pays ? v.plan.flagDares : kErrandDares);
@@ -767,7 +767,7 @@ void AIStrategist::giveErrands(View &v)
 	{
 		for (const AIBattlefield::Flag &f : v.field.flags)
 		{
-			if (const Own *u = running < kErrandSquads && (f.income > 0) == (pass == 0) && free(f.id) ? nearest(f.x, f.y, kFlagWay, true, f.income > 0 ? v.plan.flagDares : kErrandDares) : nullptr)
+			if (const Own *u = running < kErrandSquads && (f.income > 0) == (pass == 0) && free(f.id) ? nearest(f.x, f.y, f.income > 0 ? v.plan.flagWay : kFlagWay, true, f.income > 0 ? v.plan.flagDares : kErrandDares) : nullptr)
 			{
 				send(v, u->squad.id, Task::Capture, f.x, f.y, f.id);
 				taken.push_back(f.id);
@@ -835,7 +835,7 @@ void AIStrategist::sendParties(View &v, int &running)
 			for (const Own *u : *band)
 			{
 				const int d = dist(u->squad.x, u->squad.y, f.x, f.y);
-				if (d <= kFlagWay && !u->siege && m_members[u->squad.id].band != Band::Errand && !(host && (v.contact || (!v.hostHome && d > kFlagWay / 3))))
+				if (d <= v.plan.flagWay && !u->siege && m_members[u->squad.id].band != Band::Errand && !(host && (v.contact || (!v.hostHome && d > v.plan.flagWay / 3))))
 				{
 					able.emplace_back(d, u);
 				}

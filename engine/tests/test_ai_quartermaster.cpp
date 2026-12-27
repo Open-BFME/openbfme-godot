@@ -289,6 +289,46 @@ TEST_CASE("ai quartermaster retail: behind those who fight hand to hand a battal
 	}
 }
 
+TEST_CASE("ai quartermaster retail: farms, walls, flags and workers hurt nobody, soldiers and the buildings they come from do")
+{
+	OPENBFME_REQUIRE_START(s);
+	commandertest::Game g(*s, "FactionMen");
+	auto harmless = [&](const char *name) {
+		const ThingTemplate *tt = g.logic().things().findTemplate(name);
+		REQUIRE_MESSAGE(tt != nullptr, name);
+		return AIQuartermaster::hurtsNobody(g.logic(), *tt);
+	};
+	for (const char *name : { "GondorFarm", "WildMineShaft", "ElvenMallornTree", "Outpost", "CaptureFlag", "MenPorter" })
+	{
+		CHECK_MESSAGE(harmless(name), name);
+	}
+	for (const char *name : { "GondorBarracks", "GondorFighterHorde", "MenFortressCitadel", "GondorTrebuchet" })
+	{
+		CHECK_MESSAGE(!harmless(name), name);
+	}
+}
+
+TEST_CASE("ai quartermaster retail: where no more farms can earn, one is built for its command points")
+{
+	OPENBFME_REQUIRE_START(s);
+	int farms[2] = {};
+	for (const int room : { 0, 1 })
+	{
+		commandertest::Game g(*s, "FactionMen");
+		AIPlan &plan = g.brain->quartermaster.plan;
+		plan.roomFarms = room;
+		plan.reach = 500; // soon there is no free ground left
+		g.frames(600);
+		g.player().getMoney()->deposit(10000);
+		g.frames(1500);
+		for (const Object *o = g.logic().getFirstObject(); o; o = o->getNextObject())
+		{
+			farms[room] += o->getControllingPlayer() == &g.player() && o->getTemplate()->getName() == "GondorFarm" ? 1 : 0;
+		}
+	}
+	CHECK(farms[1] > farms[0]); // tolerance: how many fit is the map's, that there are more is the rule
+}
+
 TEST_CASE("ai quartermaster retail: the plan is state, and its numbers have limits")
 {
 	OPENBFME_REQUIRE_START(s);

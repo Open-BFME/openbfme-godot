@@ -18,7 +18,7 @@ struct AIPlan
 	int mostFarms = 30;          ///< no more than that
 	int shooters = 450;          ///< per mille of the worth of those who fight hand to hand: with fewer who shoot than that these are worth more, with half as many again and more the others are
 	int shootMore = 1150;        ///< per mille: so much more
-	int callShooters = 0;        ///< 1: a battalion that a unit of ours can call counts as one that shoots when it does; 0: as the unit
+	int callShooters = 1;        ///< 1: a battalion that a unit of ours can call counts as one that shoots when it does; 0: as the unit
 	int guardFrom = 800;         ///< the first resources earned that nobody has soldiers from yet
 	int armyShare = 600;         ///< per mille of the income that the army is taken to get
 	int laterShare = 400;        ///< per mille of the army's part that is saved for upgrades, heroes and better buildings while they are worth more than units
@@ -28,6 +28,8 @@ struct AIPlan
 	int caution = 280;           ///< per mille of a site's worth that is lost halfway to the enemy
 	int reach = 2400;            ///< how far from home it builds
 	int danger = 500;            ///< no worker goes nearer to a known enemy
+	int harmless = 0;            ///< 1: his farms, walls, flags and workers keep nobody away; 0: they do, like everything of his
+	int roomFarms = 0;           ///< 1: while there can be more command points a farm is also built where it earns nothing; 0: only where it does
 	int workerFear = 250;        ///< an enemy this near sends a worker home
 	int payThere = 1;            ///< 1: a worker goes to the place first, and the building is paid when he is there; 0: it is paid when he sets out
 	int gap = 50;                ///< the way left open around a production building
@@ -78,6 +80,7 @@ struct AIPlan
 	int flagFuture = 4000;       ///< thousandths of a minute whose income a flag that pays is worth
 	int flagDares = 800;         ///< per mille of its own worth: the enemies and creeps near it that a squad on its way to such a flag risks
 	int flagParty = 1;           ///< squads that go for the same flag that pays at most: as many as win the fight with those who are known to be there; 1: one goes when hardly anybody is
+	int flagWay = 2600;          ///< world units: squads go no farther than that for a flag that pays; only the whole army does
 	int lairWorth = 300;         ///< resources
 	int lairGuards = 500;        ///< resources: who is taken to live in one
 	int creepWorth = 1000;       ///< per mille of killWorth: those who live there, against soldiers of the enemy

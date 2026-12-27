@@ -140,6 +140,8 @@ const std::vector<AIPlan::Field> &AIPlan::fields()
 		{ "caution", &AIPlan::caution },
 		{ "reach", &AIPlan::reach },
 		{ "danger", &AIPlan::danger },
+		{ "harmless", &AIPlan::harmless },
+		{ "roomFarms", &AIPlan::roomFarms },
 		{ "workerFear", &AIPlan::workerFear },
 		{ "payThere", &AIPlan::payThere },
 		{ "gap", &AIPlan::gap },
@@ -197,6 +199,7 @@ const std::vector<AIPlan::Field> &AIPlan::fields()
 		{ "finish", &AIPlan::finish },
 		{ "razeFast", &AIPlan::razeFast },
 		{ "flagParty", &AIPlan::flagParty },
+		{ "flagWay", &AIPlan::flagWay },
 		{ "swap", &AIPlan::swap },
 		{ "mass", &AIPlan::mass },
 		{ "fightShare", &AIPlan::fightShare },
@@ -272,6 +275,13 @@ void AIQuartermaster::countBurned(const Scene &s)
 	m_burned.erase(std::remove_if(m_burned.begin(), m_burned.end(), [&](std::uint32_t frame) { return s.now - frame > kBurnedLately; }), m_burned.end());
 }
 
+bool AIQuartermaster::hurtsNobody(const GameLogic &logic, const ThingTemplate &tt)
+{
+	const Economy &eco = logic.economy();
+	return eco.templateKindOf(tt, "DOZER") || (eco.templateKindOf(tt, "STRUCTURE")
+		&& (AIBattlefield::earns(tt) || AIBattlefield::isWall(logic, tt) || AIBattlefield::isGate(logic, tt) || eco.templateKindOf(tt, "CAPTURABLE") || eco.templateKindOf(tt, "LINKED_TO_FLAG")));
+}
+
 void AIQuartermaster::lookAround(Scene &s, const AIKnowledge &known)
 {
 	const TerrainLogic *map = s.logic.terrain();
@@ -302,7 +312,7 @@ void AIQuartermaster::lookAround(Scene &s, const AIKnowledge &known)
 		// so a passing scout never marks 4,000+ farm sites "dangerous"! Keep full memory for static structures.
 		const std::uint32_t expiry = r.kind == AIKnowledge::Kind::Structure ? kStillThere : 150u;
 		const bool there = r.state != AIKnowledge::State::Lost || (!r.placeEmpty && s.now - r.lastSeen < expiry);
-		if (there && r.kind != AIKnowledge::Kind::Pickup && owner && s.self.getRelationship(owner) == ENEMIES)
+		if (there && r.kind != AIKnowledge::Kind::Pickup && owner && s.self.getRelationship(owner) == ENEMIES && !(plan.harmless > 0 && r.tmpl && hurtsNobody(s.logic, *r.tmpl)))
 		{
 			s.dangers.push_back(Disc{ r.position, plan.danger });
 		}
@@ -1263,8 +1273,9 @@ AIQuartermaster::Purchase AIQuartermaster::wantFarm(const Scene &s)
 		}
 		const Coord3D from = *s.logic.findObjectByID(p.seller)->getPosition();
 		const int working = kFarmPays - item.seconds * 5;
+		const int least = plan.roomFarms > 0 && item.commandPointBonus > 0 && s.self.commandPointLimit() < s.self.commandPoints().getCap() ? 1 : INT_MIN; // any income is better than that
 		auto worth = [&](const Coord3D &place, int ground) {
-			return (int)((long long)income[(size_t)(ground / 25)] * std::max(0, working - distance(place, from) / kWalk) / kMinute);
+			return (int)((long long)std::max(least, income[(size_t)(ground / 25)]) * std::max(0, working - distance(place, from) / kWalk) / kMinute);
 		};
 		if (findSite(s, worth, item.claimRadius, 40, 0, p, m_farmSearch))
 		{

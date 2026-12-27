@@ -999,6 +999,32 @@ TEST_CASE("ai strategy: as many squads go for a flag that pays as win the fight 
 	}
 }
 
+TEST_CASE("ai strategy: squads go as far for a flag that pays as the plan has it")
+{
+	for (const int way : { 2600, 5000 })
+	{
+		INFO(way);
+		StratFlagWorld w;
+		w.plan.flagParty = 5;
+		w.plan.flagWay = way;
+		w.plan.raidShare = 0;
+		w.unit("StratFortress", 'A', 300.0f, 400.0f);
+		for (int i = 0; i < 4; ++i)
+		{
+			w.unit("StratTaker", 'A', 300.0f, 200.0f + 50.0f * (float)i);
+		}
+		Object *flag = w.unit("StratFlag", 'B', 3100.0f, 400.0f);
+		w.unit("StratOutpost", 'B', 3150.0f, 450.0f);
+		w.squads(6, 'B', 3000.0f, 3000.0f); // the army stays at home for them
+		w.show(3000.0f, 3000.0f, 500.0f);
+		w.show(3100.0f, 400.0f, 500.0f);
+		w.toDecision();
+		AIStrategist strategist;
+		w.turn(strategist);
+		CHECK(std::count_if(strategist.members().begin(), strategist.members().end(), [&](const auto &m) { return m.second.errand.task == Task::Capture && m.second.errand.target == flag->getID(); }) == (way == 5000 ? 2 : 0));
+	}
+}
+
 TEST_CASE("ai strategy: when the army finds nothing to win, one squad looks at the enemy's base, and nobody does without the doubt")
 {
 	for (const int doubt : { 0, 60 })
