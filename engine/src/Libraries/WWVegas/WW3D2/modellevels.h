@@ -1,0 +1,57 @@
+// OpenBFME. GPL-3.0.
+// The lighter versions of a horde member's model, drawn by its size on the screen (docs/stops/S-7777.md).
+//
+// The games ship many unit models three times: X, XM and XL (GUMAArms_SKN, GUMAArms_SKNM, GUMAArms_SKNL), each with fewer triangles. Retail picks
+// one of them for the whole game from the Model Detail setting. This file holds the rule of OpenBFME's renderer, which picks per instance and per
+// frame: the most detailed version whose average triangle still covers a pixel. Triangles smaller than a pixel cost the graphics card as much as
+// large ones and cannot be seen. The rule needs no model name, size or distance.
+//
+// Presentation only: the simulation has its own asset manager and never asks for a level.
+
+#pragma once
+
+#include "Libraries/WWVegas/WW3D2/htree.h"
+#include "Libraries/WWVegas/WW3D2/meshrender.h"
+#include "Libraries/WWVegas/WW3D2/w3dstops.h"
+
+#include <string>
+#include <vector>
+
+constexpr int W3D_MODEL_LEVELS = 3;                                      // the full model, M and L
+constexpr const char *W3D_MODEL_LEVEL_LETTERS[W3D_MODEL_LEVELS] = { "", "m", "l" }; // appended to the model's name
+
+// The surface of a mesh in the bind pose, in square model units. A rigid mesh hangs on `bone`; a skin brings its own bones.
+double W3D_Mesh_Surface_Area(const MeshRenderData &mesh, const HTreePose &bind, int bone);
+
+// What pairing compares of one mesh of a version
+struct ModelLevelMesh
+{
+	std::string Name; // without the container: "MANATARMS" of "GUMAARMS_SKN.MANATARMS"
+	int Bone = 0;
+	bool Skin = false;
+};
+
+// Which mesh of a lighter version stands for which mesh of the full one: out[i] is the index in `lighter` for `full[i]`. The same name on the same
+// bone, and then one last pair whose names differ (the far soldier's body is MANATARMS_03). False + why when the two do not hold the same parts:
+// drawing half of each would lose a part or draw it twice.
+bool W3D_Pair_Level_Meshes(const std::vector<ModelLevelMesh> &full, const std::vector<ModelLevelMesh> &lighter, std::vector<int> &out, std::string &why);
+
+// S-7777, reported once per instancer when a model gets its first lighter version
+W3DStopHit W3D_Model_Levels_Stop();
+
+// The versions a model can be drawn with, the most detailed first
+class ModelLevels
+{
+public:
+	// False when the version has no surface or is no lighter than the one before it (the games ship some M files that equal the full model)
+	bool Add(std::size_t triangles, double area);
+	int Count() const { return Levels; }
+	double PixelsPerUnit(int level) const; // the smallest scale at which the version's average triangle covers a pixel
+	// The first version whose average triangle covers at least one pixel at `pixelsPerUnit`, else the last one
+	int Choose(double pixelsPerUnit) const;
+
+private:
+	int Levels = 0;
+	std::size_t Triangles[W3D_MODEL_LEVELS] = {};
+	double PixelsPerUnit2[W3D_MODEL_LEVELS] = {}; // at this square scale and above, the average triangle covers a pixel
+};

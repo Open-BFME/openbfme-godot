@@ -156,6 +156,22 @@ void ArchiveFileSystem::mountArchive(std::unique_ptr<ArchiveFile> archiveFile, c
 {
 	loadIntoDirectoryTree(archiveFile.get(), archiveFilename, overwrite);
 	m_archiveFileMap[archiveFilename] = std::move(archiveFile);
+	if (overwrite)
+	{
+		m_overArchives.insert(archiveFilename);
+	}
+}
+
+std::string ArchiveFileSystem::originOf(const std::string &filename) const
+{
+	if (derived(filename) || (m_preferLocalFiles && m_modLoose.find(filename)))
+	{
+		return "mod-folder";
+	}
+	const std::string archive = getArchiveFilenameForFile(filename);
+	const std::size_t slash = archive.find_last_of("\\/");
+	const std::string folder = slash == std::string::npos ? std::string(".") : archive.substr(0, slash);
+	return archive.empty() ? std::string() : (m_overArchives.count(archive) ? "mod:" : "") + folder;
 }
 
 // OpenBFME (S-012, docs/STOPS.md): runtime report, not a print. One line per archive whose identity
