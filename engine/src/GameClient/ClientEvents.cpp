@@ -176,6 +176,11 @@ void ClientEventRecorder::deselectLocal(Object &obj)
 	e.ownerIndex = owner ? owner->getPlayerIndex() : -1;
 }
 
+void ClientEventRecorder::deselectDrawable(Object &obj)
+{
+	push(ClientEvent::DESELECT, obj);
+}
+
 void ClientEventRecorder::flashHeroButton(const std::string &templateName, int frames)
 {
 	m_events.emplace_back();

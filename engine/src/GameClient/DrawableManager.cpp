@@ -398,6 +398,12 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 				m_deselectLocalHandler(ev.object, ev.ownerIndex);
 			}
 			break;
+		case ClientEvent::DESELECT: // RW 0x6257D3
+			if (m_deselectHandler)
+			{
+				m_deselectHandler(ev.object);
+			}
+			break;
 		}
 	}
 }

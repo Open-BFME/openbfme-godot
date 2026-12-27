@@ -198,6 +198,7 @@ InGameHud::~InGameHud()
 	m_config.game.drawables().setHeroAttackedHandler(nullptr);
 	m_config.game.drawables().setHeroFlashHandler(nullptr);
 	m_config.game.drawables().setDeselectLocalHandler(nullptr);
+	m_config.game.drawables().setDeselectHandler(nullptr);
 	m_heroSelect.reset();
 	// the screen before the window manager it registered on
 	m_ownedPalantir.reset();
@@ -329,6 +330,8 @@ bool InGameHud::boot(std::string *error)
 		ctx.stream.append(MSG_REMOVE_FROM_SELECTED_GROUP).appendObjectID(id);
 		ctx.ui.deselectObject(id);
 	});
+	// GameLogic::deselectObject's client half (RW 0x6257D3 .. 0x6257E8: TheInGameUI's deselectDrawable); the logic's selection has already lost the object
+	m_config.game.drawables().setDeselectHandler([this](ObjectID id) { m_input->context().ui.deselectObject(id); });
 	m_palantirRef->setHeroSelectHandler([this](const std::string &clipPath, bool loaded) {
 		if (!loaded)
 		{
