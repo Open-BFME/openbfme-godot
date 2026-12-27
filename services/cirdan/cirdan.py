@@ -37,6 +37,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 MARKER = "<!-- cirdan -->"
@@ -691,87 +692,99 @@ class OpenCodeClient:
         return parse_opencode_ndjson(stdout)
 
     def _run_bounded(self, cmd, *, cwd, env, input_text):
+        """Run cmd and return (exit code, stdout). The time limit also holds when a helper process that
+        cmd started in its own session keeps stdout open; clean-up can add a few seconds to it."""
+        env = dict(env, **{RUN_ID_VAR: uuid.uuid4().hex})
         try:
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                     cwd=cwd, env=env, start_new_session=True)
         except OSError as exc:
             raise OperationalError(f"opencode_exec_failed:{type(exc).__name__}") from exc
 
-        def _kill_group():
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
-
         def _feed_stdin():
             try:
-                if proc.stdin:
-                    proc.stdin.write(input_text.encode("utf-8"))
+                proc.stdin.write(input_text.encode("utf-8"))
             except OSError:
                 pass
             finally:
-                if proc.stdin:
-                    try:
-                        proc.stdin.close()
-                    except OSError:
-                        pass
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
 
         feeder = threading.Thread(target=_feed_stdin, daemon=True)
         feeder.start()
 
-        chunks = []
-        total = 0
-        limit = self.max_response_chars + 1
-        overflow = False
-        timed_out = False
-        timer_fired = threading.Event()
+        chunks, limit = [], self.max_response_chars + 1
+        size, overflow = 0, False
+        ended = threading.Event()
 
-        def _on_timeout():
-            timer_fired.set()
-            _kill_group()
+        def _read_stdout():
+            nonlocal size, overflow
+            try:
+                while not overflow:
+                    chunk = os.read(proc.stdout.fileno(), 65536)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    size += len(chunk)
+                    overflow = size >= limit
+            except OSError:
+                pass
+            finally:
+                ended.set()
 
-        timer = threading.Timer(self.timeout, _on_timeout)
-        timer.daemon = True
-        timer.start()
+        reader = threading.Thread(target=_read_stdout, daemon=True)
+        reader.start()
+
+        deadline = time.monotonic() + self.timeout
+        timed_out, size_at_exit = False, None
         try:
-            while proc.stdout is not None:
-                chunk = proc.stdout.read(min(65536, limit - total))
-                if not chunk:
+            while not ended.wait(0.25):
+                if time.monotonic() >= deadline:
+                    timed_out = True
                     break
-                chunks.append(chunk)
-                total += len(chunk)
-                if total >= limit:
-                    overflow = True
-                    _kill_group()
-                    break
-            rc = proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            _kill_group()
-            proc.wait()
-            timed_out = True
-            rc = -1
-        finally:
-            timer.cancel()
-            if proc.poll() is None:
-                _kill_group()
+                if proc.poll() is not None:
+                    if size == size_at_exit:
+                        break  # the answer is complete; only a leftover helper still holds stdout
+                    size_at_exit = size
+            if not (timed_out or overflow):
                 try:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
-                    pass
-            if proc.stdout:
+                    timed_out = True
+        finally:
+            if proc.poll() is None or not ended.is_set():  # it, or a helper it left behind, still runs
                 try:
-                    proc.stdout.close()
-                except OSError:
-                    pass
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (AttributeError, OSError):  # Windows has no process groups to kill
+                    proc.kill()
+                proc.wait()
+            _kill_leftover_helpers(env[RUN_ID_VAR])
             feeder.join(timeout=2)
-        if timer_fired.is_set() or timed_out:
+            reader.join(timeout=2)
+            if not reader.is_alive():
+                proc.stdout.close()
+        if timed_out:
             raise OperationalError("opencode_exec_failed:TimeoutExpired")
         if overflow:
             raise OperationalError("opencode response exceeds size limit")
-        return rc, b"".join(chunks).decode("utf-8", "replace")
+        return proc.returncode, b"".join(chunks).decode("utf-8", "replace")
+
+
+RUN_ID_VAR = "CIRDAN_RUN_ID"
+
+
+def _kill_leftover_helpers(run_id):
+    """Kill processes of one run that left its process group. They are found by the random run id they
+    inherited, so one started with an empty environment is missed. Only Linux has /proc to scan."""
+    marker = f"{RUN_ID_VAR}={run_id}".encode("ascii")
+    for entry in Path("/proc").glob("[0-9]*"):
+        try:
+            if marker in (entry / "environ").read_bytes().split(b"\0"):
+                os.kill(int(entry.name), signal.SIGKILL)
+        except OSError:
+            continue  # it ended meanwhile, or belongs to another user
 
 
 def _check_applies(check, files):
@@ -1281,6 +1294,19 @@ def build_in_progress_check_run_payload(head_sha, name="Cirdan review"):
         "output": {
             "title": "Cirdan review: RUNNING",
             "summary": f"⏳ Reviewing commit `{short}`...",
+        },
+    }
+
+
+def build_queued_check_run_payload(head_sha, name="Cirdan review"):
+    short = _escape_code_cell((head_sha or "")[:10])
+    return {
+        "name": name,
+        "head_sha": head_sha,
+        "status": "queued",
+        "output": {
+            "title": "Cirdan review: QUEUED",
+            "summary": f"⏳ Commit `{short}` waits until another review has finished.",
         },
     }
 

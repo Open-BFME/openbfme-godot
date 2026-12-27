@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -397,6 +398,48 @@ class LlmTests(unittest.TestCase):
         client = cirdan.OpenCodeClient(binary=sys.executable, api_key="", timeout=10, max_response_chars=128)
         with self.assertRaisesRegex(cirdan.OperationalError, "size limit"):
             client._run_bounded([sys.executable, "-c", "print('A' * 100000)"], cwd=".", env=os.environ.copy(), input_text="")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "finds leftover helpers through /proc")
+    def test_opencode_helper_that_keeps_stdout_open_cannot_block_the_review(self):
+        # The agent starts a helper in its own session; the helper inherits stdout and outlives it.
+        agent = ("import subprocess, sys, time\n"
+                 "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)\n"
+                 "print(p.pid, flush=True)\n"
+                 "time.sleep(float(sys.argv[1]))\n")
+        client = cirdan.OpenCodeClient(binary=sys.executable, api_key="", timeout=3)
+
+        def ends(pid):
+            for _ in range(200):
+                try:
+                    if Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                        return True
+                except OSError:
+                    return True
+                time.sleep(0.01)
+            return False
+
+        started = time.monotonic()
+        rc, out = client._run_bounded([sys.executable, "-c", agent, "0"], cwd=".", env=os.environ.copy(), input_text="")
+        self.assertEqual(rc, 0)
+        self.assertTrue(ends(int(out)))
+        # The same without /proc (macOS) for a helper that stayed in the process group.
+        grouped = agent.replace(", start_new_session=True", "")
+        scan, cirdan._kill_leftover_helpers = cirdan._kill_leftover_helpers, lambda run_id: None
+        try:
+            rc, out = client._run_bounded([sys.executable, "-c", grouped, "0"], cwd=".", env=os.environ.copy(), input_text="")
+        finally:
+            cirdan._kill_leftover_helpers = scan
+        self.assertEqual(rc, 0)
+        self.assertTrue(ends(int(out)))
+        with self.assertRaisesRegex(cirdan.OperationalError, "TimeoutExpired"):
+            client._run_bounded([sys.executable, "-c", agent, "60"], cwd=".", env=os.environ.copy(), input_text="")
+        self.assertLess(time.monotonic() - started, 20)
+
+    def test_opencode_output_is_complete_and_exit_code_kept(self):
+        client = cirdan.OpenCodeClient(binary=sys.executable, api_key="", timeout=30)
+        code = "import sys; sys.stdout.write(sys.stdin.read() * 3); sys.exit(4)"
+        rc, out = client._run_bounded([sys.executable, "-c", code], cwd=".", env=os.environ.copy(), input_text="x" * 300_000)
+        self.assertEqual((rc, len(out)), (4, 900_000))
 
     def test_llm_json_extraction_tolerates_prose_with_braces_and_classifies_errors(self):
         prose = 'Checked {foo} and `bar`.\n```json\n{"findings": []}\n```\n'

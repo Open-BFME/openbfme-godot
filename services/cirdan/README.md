@@ -37,9 +37,10 @@ pass, verdict/payloads, webhook verification, local CLI), `serve.py`
 | `CIRDAN_LLM_BACKEND` | `openai` (default) or `opencode` (read-only `opencode run` agent) |
 | `CIRDAN_OPENCODE_BIN` | Path to `opencode` binary when `CIRDAN_LLM_BACKEND=opencode` (default `opencode`) |
 | `CIRDAN_REPO_CACHE` | Optional bare-mirror cache directory for disposable hook-free PR snapshots under OpenCode |
+| `CIRDAN_MAX_PARALLEL` | How many reviews run at once (default `2`); the others show QUEUED until it is their turn |
 | `CIRDAN_MODEL` / `CIRDAN_MODEL_<CHECK>` | Default / per-check model override |
 | `CIRDAN_ALLOWED_REPOS` | Comma-separated `owner/repo` allowlist; empty = any installation repo |
-| `CIRDAN_DB` | sqlite state path (deliveries, per-PR heads and budgets; default `services/cirdan/.state/cirdan.db`, gitignored) |
+| `CIRDAN_DB` | sqlite state path (deliveries, per-PR heads and budgets, unfinished check runs; default `services/cirdan/.state/cirdan.db`, gitignored) |
 | `CIRDAN_POLICY_ROOT` | Trusted checkout holding `.cirdan/` policy (default `.`) |
 | `CIRDAN_HOST` / `CIRDAN_PORT` | Listen address (default `127.0.0.1:8000`; put HTTPS in front) |
 
@@ -72,6 +73,10 @@ Triggers: `pull_request` opened/reopened/synchronize/ready-for-review, and
 the `/cirdan review` command in a PR comment. Reviews are bound to the exact
 head SHA fetched; already-posted findings (verified by bot authorship) are
 not re-posted.
+
+Reviews live in the server's memory. A review that a crash or restart cuts off
+is closed as INCOMPLETE on the next start; comment `/cirdan review` to run it
+again.
 
 ## Local CLI
 
