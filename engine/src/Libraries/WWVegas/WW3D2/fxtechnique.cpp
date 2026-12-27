@@ -43,3 +43,9 @@ int W3D_NormalMapped_Technique(int index, int shaderLOD, std::string *error)
 	}
 	return W3D_FX_TECHNIQUE_HIGH;
 }
+
+bool FX_GpuParticle_Low(int shaderLOD)
+{
+	static const std::vector<std::string> techniques = { "Default", "Default_L", "_CreateShadowMap" }; // gpuparticle.fxo's, in file order
+	return FX_Technique_For_LOD(techniques, "Default", shaderLOD) == "Default_L";
+}

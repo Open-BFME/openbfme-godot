@@ -64,7 +64,7 @@ read only there), so it has no effect in 2.01.
 | 4 | `TerrainLOD` | Low .. High | normal map >= 2, distance textures and ShowProps >= 1 (+ 0x49 / 4A / 1C), tank tracks of preset Low / Medium / High | applied from the next game: terrain.fx's technique (normal map, clouds, macro texture), the map's light scale and the props; distance textures and tank tracks stop S-3402 |
 | 5 | `WaterLOD` | Low .. UltraHigh | + 0x1784; + 0x5E = >= 2; soft water edge >= 1 (+ 0x84) | applied from the next game: the standing water's grid, material file and WaterShader.fx technique, and the rivers with a minimum level; reflections and the soft edge stop S-3402 |
 | 6 | `TextureQualityLOD` | Low .. High | TextureReductionFactor 2 / 1 / 0 (RW 0x517540) | applied: W3D textures lose mip levels (models loaded afterwards; retail reloads at once: S-3402) |
-| 7 | `ShaderLOD` | Low .. UltraHigh | [RW 0xD9B058]; ShaderMaterialReplacement >= 2 | applied from the next game: the classic materials' DefaultW3D.fx replacement and the object light scale (< 2, S-033), and the FX materials' technique of normalmapped.fxo; the GPU particles' lower technique stop S-3402 |
+| 7 | `ShaderLOD` | Low .. UltraHigh | [RW 0xD9B058]; ShaderMaterialReplacement >= 2 | applied from the next game: the classic materials' DefaultW3D.fx replacement and the object light scale (< 2, S-033), the FX materials' technique of normalmapped.fxo and the GPU particles' of gpuparticle.fxo |
 | 8 | `DecalLOD` | Off .. High | + 0x9A5 = > 0, + 0x9A7 = < 2; Off forces every health bar (+ 0x9BE) | health bars applied; the decal style stop S-3402 |
 
 Every row acts, each in part:
@@ -111,8 +111,10 @@ Every row acts, each in part:
   level: High and Ultra High `Default`, per pixel; Medium `Default_M`, one light
   per pixel with the normal map and the rest per vertex; Low `Default_L`, per
   vertex, without normal map and highlight. A model whose file asks for a lower
-  technique keeps it at every level, as in retail (S-023). All from the next
-  game. The GPU particles keep their High technique (S-3402).
+  technique keeps it at every level, as in retail (S-023). The GPU particles
+  (most fires, embers and sparkles) are drawn with gpuparticle.fxo's `Default`
+  from High up and `Default_L` below: simpler flight, growth and turning, one
+  frame at a time instead of a blend, no fog. All from the next game (S-3402).
 - **BFME1:** its `StaticGameLOD` levels have no model, terrain technique or shader row
   (it has `UsePixelShaders`, `UseLightMap` and its own `ShowProps`, read and not
   drawn: S-3402), and what reads an animation or water level there is not traced.

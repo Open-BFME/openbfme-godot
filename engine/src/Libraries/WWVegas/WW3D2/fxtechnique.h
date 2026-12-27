@@ -30,3 +30,7 @@ enum W3DFxTechnique
 // techniques, the same list in BFME2 and RotWK (tools/render/test_fx_technique_binary_facts.py). So a surface authored as Default_L or Default_M keeps
 // that technique at every level. An index that names no lighting technique sets *error and is drawn as High.
 int W3D_NormalMapped_Technique(int index, int shaderLOD, std::string *error);
+
+// Whether the GPU particles are drawn with gpuparticle.fxo's Default_L at ShaderLOD `shaderLOD`, else Default. The game loads the effect as "Default"
+// (BFME2 0x5F481A); it has no Default_M, so Medium draws Default_L too.
+bool FX_GpuParticle_Low(int shaderLOD);

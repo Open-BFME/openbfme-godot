@@ -10,6 +10,7 @@
 #include "GameClient/FXLightCull.h"
 #include "GameClient/ParticleTexture.h"
 #include "Libraries/WWVegas/WW3D2/fxshadergen.h"
+#include "Libraries/WWVegas/WW3D2/fxtechnique.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/engine.hpp>
@@ -133,6 +134,8 @@ void FXPlayer::_bind_methods()
 	// lane FX-3 round 2: soft particles (default: the project setting openbfme/rendering/soft_particles, on when absent); false = retail's hard depth cut
 	ClassDB::bind_method(D_METHOD("set_soft_particles", "enabled"), &FXPlayer::set_soft_particles);
 	ClassDB::bind_method(D_METHOD("get_soft_particles"), &FXPlayer::get_soft_particles);
+	ClassDB::bind_method(D_METHOD("set_shader_lod", "lod"), &FXPlayer::set_shader_lod);
+	ClassDB::bind_method(D_METHOD("get_shader_lod"), &FXPlayer::get_shader_lod);
 	ClassDB::bind_method(D_METHOD("set_batch_summary", "enabled"), &FXPlayer::set_batch_summary); // lane RENDER-4
 	ClassDB::bind_method(D_METHOD("set_extra_pose_frustum", "planes"), &FXPlayer::set_extra_pose_frustum); // lane GPUPERF-3 (caster_pip.gd calls it)
 	ClassDB::bind_method(D_METHOD("set_frustum_culling", "enabled"), &FXPlayer::set_frustum_culling);
@@ -148,10 +151,25 @@ void FXPlayer::set_soft_particles(bool enabled)
 		return;
 	}
 	m_soft = enabled;
+	rebuildSlots();
+}
+
+void FXPlayer::set_shader_lod(int64_t lod)
+{
+	const bool changed = FX_GpuParticle_Low((int)lod) != FX_GpuParticle_Low(m_shaderLOD);
+	m_shaderLOD = (int)lod;
+	if (changed)
+	{
+		rebuildSlots();
+	}
+}
+
+void FXPlayer::rebuildSlots()
+{
 	m_buildDirty = true;
 	for (Batch &b : m_batches)
 	{
-		b.key.clear(); // every slot rebuilds its node and material with the other shader at the next upload
+		b.key.clear();
 	}
 }
 
@@ -952,7 +970,8 @@ Ref<Shader> FXPlayer::spriteShaderFor(int shader, bool ground)
 
 Ref<Shader> FXPlayer::gpuShaderFor(int shader)
 {
-	return shaderFor("gpu|" + std::to_string(shader) + (m_soft ? "|soft" : ""), FXShaderGen::GpuShader(shader, m_soft));
+	const bool low = FX_GpuParticle_Low(m_shaderLOD);
+	return shaderFor("gpu|" + std::to_string(shader) + (low ? "|low" : "") + (m_soft ? "|soft" : ""), FXShaderGen::GpuShader(shader, m_soft, low));
 }
 
 Ref<Shader> FXPlayer::meshShaderFor(int shader)

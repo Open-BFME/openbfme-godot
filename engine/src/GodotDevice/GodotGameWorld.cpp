@@ -1285,6 +1285,10 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	m_detailTiers = s_detailTiers;
 	W3DMaterialFactory::Set_Shader_Material_Replacement(m_detailTiers.shaderMaterialReplacement); // before the first model of the game is built
 	W3DMaterialFactory::Set_Shader_LOD(m_detailTiers.lod.shaderLOD);
+	if (m_fxPlayer)
+	{
+		m_fxPlayer->set_shader_lod(m_detailTiers.lod.shaderLOD);
+	}
 	report["detail_tiers"] = detailTiersDictionary(m_detailTiers);
 	report["errors"] = errors;
 	report["stops"] = stops;
