@@ -319,6 +319,16 @@ void AIThreatFinder::scan(GameLogic &logic, const Coord3D &position, float radiu
 	}
 }
 
+int AIThreatFinder::strongestCategory(const ThreatRecord &r)
+{
+	int best = 0;
+	for (int c = 1; r.v[0] != 0.0f && c < kSlots - 1; ++c)
+	{
+		best = r.v[1 + c] > r.v[1 + best] ? c : best;
+	}
+	return best;
+}
+
 float AIThreatFinder::threatTotal(GameLogic &logic, const Coord3D &position, float radius, bool noStructures, const Player &owner, int mode)
 {
 	ThreatRecord records[kRecords];
