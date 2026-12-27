@@ -235,6 +235,8 @@ int enemyOfGroup(const AISkirmishPlayer &ai);
 // RW 0x6AA5F5 -> 0x8F47EB: the AIPlayer's enemy player (Player + 0x2FC vslot 0x30). The answer is cached for 25 logic frames; when the cache is due the
 // port runs the acquire (RW 0x8F457D). Null when the AI has no enemy
 const Player *enemyPlayer(GameLogic &logic, AISkirmishPlayer &ai);
+// RW 0x68B36F: the object's goal object while its AI's current state is active; null without one
+const Object *activeGoalOf(GameLogic &logic, const Object &o);
 // AIPlayer + 0x90's update (RW 0x9A3366): recruiting and hand-over of the tactic teams
 void updateTeamBuilder(GameLogic &logic, AISkirmishPlayer &ai);
 // the brain's update (RW 0x6C74C2); `first` is the group's first AI (the target chooser's owner)

@@ -56,7 +56,7 @@
 //     frame at or past the next frame (or -1): next = frame + LOGICFRAMES_PER_SECOND * ((7 - phase) * 5 - (5 when the AI difficulty RW 0x6AA61B is above 1)),
 //     then the first structure of the player info record that is a DOZER_FACTORY makes it 0 when GetGameLogicRandomValue(1, 5) (money + reserve, RW 0x99E766,
 //     above 2000; AIUpgradeHeuristicFortress.cpp 0x4F) or GetGameLogicRandomValue(1, 10) (0x58) is 1. SUMMON_ANTICAVALRY / ANTIARCHER / ANTISPECIAL /
-//     ANTIINFANTRY (4 .. 7, RW 0x9ECF7F / 0x9ECC0D / 0x9EC8A1 / 0x9EC539) are not ported (stop S-1876).
+//     ANTIINFANTRY (4 .. 7, RW 0x9ECF7F / 0x9ECC0D / 0x9EC8A1 / 0x9EC539): AIUpgradeHeuristicSummon.h.
 //   * the requests in the AI's processor (RW 0x8F0F7E): neither needs a producer (vslots 0x2C / 0x10 answer false, RW 0x5188EB); an upgrade's vslot 0x14 does
 //     nothing (RW 0x63F3BF), an expansion's is the base's (RW 0x961D28). Check (vslot 0x40) of an upgrade RW 0x99F88B: money (Player + 0x94) below the cost: 2;
 //     no object, production or button: 9; production entries (vslot 0x44): 4; else the legality RW 0x695338. Check of an expansion RW 0x9ED764: no template
