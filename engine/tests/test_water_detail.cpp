@@ -8,6 +8,7 @@
 #include "GameClient/GameLODManager.h"
 #include "GameClient/OptionPreferences.h"
 #include "GameClient/WaterGeometry.h"
+#include "Libraries/WWVegas/WW3D2/fxtechnique.h"
 
 #include <string>
 #include <vector>
@@ -24,7 +25,7 @@ Names techniquesByLevel(const std::string &authored, const Names &techniques = k
 	Names out;
 	for (int level = 0; level < 4; ++level)
 	{
-		out.push_back(WaterGeometry::techniqueForLOD(techniques, authored, level));
+		out.push_back(FX_Technique_For_LOD(techniques, authored, level));
 	}
 	return out;
 }

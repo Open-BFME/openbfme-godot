@@ -25,6 +25,7 @@
 #include "GameLogic/Object/ObjectNameIndex.h"
 #include "GodotDevice/GodotRetailFileSystem.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
+#include "Libraries/WWVegas/WW3D2/fxtechnique.h"
 #include "GameEngineDevice/W3DDevice/GameClient/W3DHardwareFog.h"
 #include "GameEngineDevice/W3DDevice/GameClient/W3DLookupTablePostEffect.h"
 #include "GodotDevice/GodotPostEffects.h"
@@ -1116,7 +1117,7 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 					else
 					{
 						authoredTechnique = waterTechniques[params.technique];
-						technique = WaterGeometry::techniqueForLOD(waterTechniques, authoredTechnique, waterLOD);
+						technique = FX_Technique_For_LOD(waterTechniques, authoredTechnique, waterLOD);
 						if (technique.empty()) errors.push_back(toGodot("water material " + a.fxShader + ": the effect has no technique for " + authoredTechnique));
 					}
 					lowTechnique = technique == "PCA_L" || technique == "BumpSpecular_L" || technique == "DefaultTechnique_L";

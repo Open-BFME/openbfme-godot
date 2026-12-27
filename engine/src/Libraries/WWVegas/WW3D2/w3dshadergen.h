@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Libraries/WWVegas/WW3D2/fxtechnique.h"
 #include "Libraries/WWVegas/WW3D2/mapper.h"
 #include "Libraries/WWVegas/WW3D2/meshrender.h"
 #include "Libraries/WWVegas/WW3D2/shader.h"
@@ -36,6 +37,8 @@ struct W3DShaderKey
 	int DetailAlpha = 0;
 	bool HasDCG = false;
 	bool Fx = false;
+	// normalmapped.fxo's technique (W3DFxTechnique) for an Fx surface, from the material's own technique and the static level's ShaderLOD
+	int FxTechnique = W3D_FX_TECHNIQUE_HIGH;
 	// RENDER-2: an FX material of simple.fx (simple.fxo, Shaders.big; tools/render/d3d9_disasm.py blobs 0 / 1): unlit, colour = Texture_0 * saturate(ColorEmissive),
 	// alpha = Texture_0.a; the UV transform is the stage 0 matrix (W3D_SimpleFx_Uv_Matrix). Fx stays false (no normalmapped.fxo lighting).
 	bool SimpleFx = false;

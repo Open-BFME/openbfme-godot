@@ -164,5 +164,6 @@ TEST_CASE("detail tiers: the Options screen greys no advanced row (S-3402)")
 	CHECK(stop.substr(0, split).find("the terrain's technique") != std::string::npos);
 	CHECK(stop.substr(0, split).find("Water Detail's grid") != std::string::npos);
 	CHECK(stop.substr(split).find("the water's reflections and soft edge") != std::string::npos);
-	CHECK(stop.substr(split).find("the lower techniques of the FX materials") != std::string::npos); // what Shader Detail still leaves out
+	CHECK(stop.substr(0, split).find("the technique of the FX materials") != std::string::npos);
+	CHECK(stop.substr(split).find("the lower technique of the GPU particles") != std::string::npos); // what Shader Detail still leaves out
 }

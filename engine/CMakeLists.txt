@@ -419,6 +419,7 @@ add_library(openbfme_core STATIC
     src/Libraries/WWVegas/WW3D2/w3dshadergen.cpp
     src/Libraries/WWVegas/WW3D2/fxshadergen.cpp
     src/Libraries/WWVegas/WW3D2/w3dfxconvert.cpp
+    src/Libraries/WWVegas/WW3D2/fxtechnique.cpp
     src/Libraries/WWVegas/WW3D2/textureloader.cpp
     src/GameEngineDevice/W3DDevice/GameClient/HouseColor.cpp
     src/Libraries/WWVegas/WW3D2/shader.cpp

@@ -312,32 +312,6 @@ std::vector<std::string> WaterGeometry::materialFileNames(const std::string &ste
 	return names;
 }
 
-std::string WaterGeometry::techniqueForLOD(const std::vector<std::string> &techniques, const std::string &authored, int lod)
-{
-	static const char *const suffixes[] = { "_L", "_M", "", "_U" };
-	std::string stem = authored;
-	int own = lod == 3 ? 3 : 2;
-	for (int level : { 0, 1, 3 })
-	{
-		if (authored.size() >= 2 && authored.compare(authored.size() - 2, 2, suffixes[level]) == 0)
-		{
-			own = level;
-			stem.resize(stem.size() - 2);
-			break;
-		}
-	}
-	const int start = std::min(lod, own);
-	auto technique = [&](int level) {
-		const std::string name = stem + suffixes[level];
-		return std::find(techniques.begin(), techniques.end(), name) != techniques.end() ? name : std::string();
-	};
-	for (int level = start; level >= 0; --level)
-		if (const std::string name = technique(level); !name.empty()) return name;
-	for (int level = start + 1; level <= 3; ++level)
-		if (const std::string name = technique(level); !name.empty()) return name;
-	return std::string();
-}
-
 int WaterGeometry::minimumWaterLOD(const RiverArea &river)
 {
 	static const char *const names[] = { "Low", "Medium", "High", "UltraHigh" }; // BFME2 0xDB9650

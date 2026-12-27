@@ -395,6 +395,17 @@ int W3DMaterialFactory::Get_Texture_Reduction()
 namespace
 {
 bool g_shaderMaterialReplacement = true; // see Set_Shader_Material_Replacement
+int g_shaderLOD = 2; // see Set_Shader_LOD
+}
+
+void W3DMaterialFactory::Set_Shader_LOD(int lod)
+{
+	g_shaderLOD = lod;
+}
+
+int W3DMaterialFactory::Get_Shader_LOD()
+{
+	return g_shaderLOD;
 }
 
 void W3DMaterialFactory::Set_Shader_Material_Replacement(bool on)
@@ -871,6 +882,12 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 		specColor = Color(0.8f, 0.8f, 0.8f, 1.0f);
 		shininess = 50.0f;
 		key.Fx = true;
+		if (AsciiStringUtil::lowered(fx.TypeName) == "normalmapped.fx")
+		{
+			std::string error;
+			key.FxTechnique = W3D_NormalMapped_Technique(fx.Technique, g_shaderLOD, &error);
+			if (!error.empty()) out.Errors.push_back(mesh.Name + ": " + fx.TypeName + " " + error);
+		}
 		key.Texturing = true;
 		key.PriGradient = W3D_GRADIENT_MODULATE;
 		key.Blend = W3D_GODOT_BLEND_OPAQUE;
@@ -936,7 +953,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 			key.NoLod[s] = (info[s].Attributes & 0x04) != 0;  // W3DTEXTURE_NO_LOD
 		}
 	}
-	if (!normalMapName.empty())
+	if (!normalMapName.empty() && key.FxTechnique != W3D_FX_TECHNIQUE_LOW) // Default_L has no normal map
 	{
 		bool f;
 		normalTex = loadTextures ? Load_Texture(normalMapName, out.Errors, f, false, &out.Notes) : Placeholder_Texture(true);

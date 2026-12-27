@@ -157,6 +157,12 @@ public:
 	static void Set_Shader_Material_Replacement(bool on);
 	static bool Get_Shader_Material_Replacement();
 
+	// The static level's ShaderLOD (0 Low .. 3 UltraHigh; RW 0xD9B058, BFME2 0xDB5FA0): the technique the normalmapped.fx materials built afterwards are
+	// lit with (W3D_NormalMapped_Technique). One setting for every factory, as retail's; default High, retail's own start value. GameWorld sets it with
+	// Set_Shader_Material_Replacement; retail also gives the live meshes their new technique (BFME2 0x517120), here they keep theirs (stop S-3402).
+	static void Set_Shader_LOD(int lod);
+	static int Get_Shader_LOD();
+
 private:
 	Ref<Texture2D> Load_Texture(const std::string &name, std::vector<std::string> &errors, bool &found, bool quietWhenMissing = false, std::vector<std::string> *notes = nullptr);
 	Ref<Texture2D> Placeholder_Texture(bool flatNormal);

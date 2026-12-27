@@ -252,9 +252,9 @@ std::string GameLODManager::unappliedEffects()
 {
 	return "[S-3402] the detail level drives the particle cap and priorities, texture reduction (models loaded afterwards), health bars, Godot object shadow maps and, from "
 		   "the next game loaded, the terrain's technique (normal map, clouds, macro texture, light scale), the props, the classic materials' DefaultW3D.fx "
-		   "replacement, the object light scale and Model Detail's model files, draw modules and trees, Animation Detail's variety in the hordes and Water Detail's grid, material and technique of the standing water and the rivers it leaves out; not drawn: retail stencil and decal shadows, heat effects, "
+		   "replacement, the technique of the FX materials, the object light scale and Model Detail's model files, draw modules and trees, Animation Detail's variety in the hordes and Water Detail's grid, material and technique of the standing water and the rivers it leaves out; not drawn: retail stencil and decal shadows, heat effects, "
 		   "the water's reflections and soft edge, the lowest models of horde members, their number of models and textures, "
-		   "distance-dependent terrain textures, the lower techniques of the FX materials, tank tracks, the decal style; BFME1's levels change neither the "
+		   "distance-dependent terrain textures, the lower technique of the GPU particles, tank tracks, the decal style; BFME1's levels change neither the "
 		   "models, the animations, the terrain, the water, the materials nor the props (its own rows AnimationDetail, UsePixelShaders, UseLightMap and ShowProps are read, not drawn)";
 }
 
