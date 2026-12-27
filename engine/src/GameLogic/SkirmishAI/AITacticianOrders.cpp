@@ -466,6 +466,13 @@ void AITactician::leadGroup(Turn &t, Band band, const AIStrategist::Order &order
 				sx += u->squad.x;
 				sy += u->squad.y;
 			}
+			for (const AIBattlefield::Own &f : t.field.friends)
+			{
+				if (std::any_of(foes.begin(), foes.end(), [&](const AICombatModel::Squad &e) { return dist(e.x, e.y, f.squad.x, f.squad.y) <= kEngageRadius; }))
+				{
+					squads.push_back(f.squad);
+				}
+			}
 			// the wounded step back towards home, or away from the enemy when home is here
 			int bx = (int)(sx / (long long)fighters.size()), by = (int)(sy / (long long)fighters.size());
 			int tx = t.field.hasHome ? t.field.homeX : t.orders.rallyX(), ty = t.field.hasHome ? t.field.homeY : t.orders.rallyY();

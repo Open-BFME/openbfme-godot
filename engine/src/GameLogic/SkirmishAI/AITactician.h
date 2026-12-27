@@ -90,6 +90,7 @@ private:
 	bool tryUnitAbility(const GameLogic &logic, const Player &self, const AIKnowledge &known, const Object &unit, const AICombatModel::Engagement &eng, size_t ownIdx, int targetIdx, AIActuator &act, OrderMemo &memo);
 	void executeSquad(const GameLogic &logic, const AIKnowledge &known, const Object &unit, const AICombatModel::Engagement &eng, size_t ownIdx, const AICombatModel::Assignment &assign, int targetIdx,
 		AIActuator &act, OrderMemo &memo, std::uint32_t now);
+	// `squads`: those of `objs`, and behind them the allies' in the same fight, whom nobody here gives an order
 	void fightOut(const GameLogic &logic, const AIKnowledge &known, const std::vector<const Object *> &objs, std::vector<AICombatModel::Squad> squads,
 		std::vector<AICombatModel::Squad> enemies, int retreatX, int retreatY, AIActuator &act, std::uint32_t now);
 	bool feelsFire(const Object &unit, std::uint32_t now);

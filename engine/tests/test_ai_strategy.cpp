@@ -36,6 +36,7 @@
 #include "GameLogic/SkirmishAI/AIStrategist.h"
 #include "GameLogic/SkirmishAI/AITactician.h"
 #include "GameLogic/System/ShroudManager.h"
+#include "GameLogic/TributeCommands.h"
 
 #include <algorithm>
 #include <climits>
@@ -113,6 +114,12 @@ const char kStratIni[] =
 	"  Body = ActiveBody ModuleTag_Body\n"
 	"    MaxHealth = 3000\n"
 	"    InitialHealth = 3000\n"
+	"  End\n"
+	"End\n"
+	"ChildObject StratKeep StratBarracks\n" // no squad breaks it within a match
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 1000000\n"
+	"    InitialHealth = 1000000\n"
 	"  End\n"
 	"End\n"
 	"ChildObject StratInfantry Swordsman\n"
@@ -243,6 +250,38 @@ struct StratMapWorld : StratFogWorld
 	~StratMapWorld()
 	{
 		logic->setTerrain(nullptr);
+	}
+};
+
+// Alice and three others: who has her team's number is her ally
+struct StratWarWorld : StratFogWorld
+{
+	explicit StratWarWorld(const std::vector<int> &teams)
+	{
+		static const char *const names[] = { "Bob", "Carol", "Dora" };
+		SkirmishSetup setup;
+		setup.players.push_back({ "Alice", "FactionA", false, 0, 0, 0 });
+		for (size_t i = 0; i < teams.size(); ++i)
+		{
+			setup.players.push_back({ names[i], "FactionB", false, teams[i], 0, (int)i + 1 });
+		}
+		setup.defaultStartingCash = 2000;
+		players.setupSkirmish(setup);
+		logic->economy().initAllCommandPoints();
+		shroud.revealMapForPlayer(playerOf('A')->getPlayerIndex());
+	}
+	Object *of(const std::string &player, const std::string &name, float x, float y) { return spawn(name, x, y, 0.0f, teamOf(player)); }
+	void squadsOf(const std::string &player, int n, float x, float y)
+	{
+		for (int i = 0; i < n; ++i)
+		{
+			of(player, "StratInfantry", x + (float)(i % 5) * 30.0f, y + (float)(i / 5) * 30.0f);
+		}
+	}
+	AIBattlefield look()
+	{
+		known.update(*logic, *playerOf('A'));
+		return AIBattlefield(*logic, *playerOf('A'), known);
 	}
 };
 
@@ -456,7 +495,7 @@ TEST_CASE("ai forecast: numbers decide, old sightings weigh less, and who is far
 	w.frames(6);
 	w.known.update(*w.logic, *w.playerOf('A'));
 	const AIBattlefield field(*w.logic, *w.playerOf('A'), w.known);
-	const AIForecast ask(*w.logic, field, w.plan, AIForecast::Unseen{});
+	const AIForecast ask(*w.logic, field, w.plan, {});
 	AIForecast::Question q;
 	q.x = q.y = 1500;
 	for (const AIBattlefield::Own &u : field.own)
@@ -475,7 +514,7 @@ TEST_CASE("ai forecast: numbers decide, old sightings weigh less, and who is far
 	CHECK(!one.won());
 
 	// soldiers nobody has seen get bodies
-	const AIForecast rumour(*w.logic, field, w.plan, AIForecast::Unseen{ 1400, 1500, 1500 });
+	const AIForecast rumour(*w.logic, field, w.plan, { AIForecast::Unseen{ 1400, 1500, 1500 } });
 	CHECK(rumour.fight(q).met == 2100);
 	q.rumours = 0;
 	CHECK(rumour.fight(q).met == 700);
@@ -1339,6 +1378,142 @@ TEST_CASE("ai strategy: an army that finishes the enemy stays under his towers w
 			w.turn(strategist);
 		}
 		CHECK((strategist.order(Band::Host).task == Task::Retire) == (what != Stays));
+	}
+}
+
+TEST_CASE("ai strategy: of two enemies the army goes for the one it beats, and a player who is out of the game has nothing left")
+{
+	StratWarWorld w({ 1, 1 });
+	w.plan.raidShare = 0;
+	w.plan.foeHelps = 0;
+	w.plan.finish = 0;
+	w.unit("StratFortress", 'A', 400.0f, 400.0f);
+	w.squads(8, 'A', 500.0f, 500.0f);
+	const ObjectID strong = w.of("Bob", "StratFortress", 1800.0f, 400.0f)->getID(), weak = w.of("Carol", "StratFortress", 400.0f, 3000.0f)->getID();
+	w.squadsOf("Bob", 9, 1700.0f, 400.0f);
+	w.squadsOf("Carol", 1, 400.0f, 2900.0f);
+	w.show(1800.0f, 400.0f, 400.0f);
+	w.show(400.0f, 3000.0f, 400.0f);
+	w.toDecision();
+	AIStrategist strategist;
+	w.turn(strategist);
+	CHECK(strategist.economy().enemies == 2);
+	CHECK(strategist.order(Band::Host).task == Task::Assault);
+	CHECK(strategist.order(Band::Host).target == weak);
+
+	// together they would be too many, wherever the army went
+	w.plan.foeHelps = 2000;
+	AIStrategist careful;
+	w.turn(careful);
+	CHECK(careful.order(Band::Host).task == Task::Gather);
+
+	auto stands = [](const AIBattlefield &field, ObjectID id) { return std::any_of(field.targets.begin(), field.targets.end(), [&](const AIBattlefield::Target &t) { return t.id == id; }); };
+	CHECK(stands(w.look(), strong));
+	w.players.findPlayerWithName("Bob")->setDefeated(true);
+	const AIBattlefield after = w.look();
+	CHECK_FALSE(stands(after, strong));
+	CHECK(stands(after, weak));
+	CHECK(after.foes.size() == 1);
+	w.toDecision();
+	w.turn(strategist);
+	CHECK(strategist.economy().enemies == 1);
+}
+
+TEST_CASE("ai strategy: an army goes to an ally whose farm is attacked, and his soldiers count in a fight")
+{
+	for (const bool worthIt : { true, false })
+	{
+		INFO(worthIt);
+		StratWarWorld w({ 0, 1 });
+		w.plan.raidShare = 0;
+		w.plan.mateWorth = worthIt ? 1000 : 0;
+		w.plan.killWorth = 0;
+		w.unit("StratFortress", 'A', 400.0f, 400.0f);
+		w.squads(6, 'A', 500.0f, 500.0f);
+		w.of("Bob", "StratFortress", 3000.0f, 400.0f);
+		w.of("Bob", "StratFarm", 2400.0f, 400.0f);
+		w.squadsOf("Carol", 2, 2350.0f, 450.0f);
+		w.squadsOf("Bob", 3, 2800.0f, 500.0f);
+		w.show(2400.0f, 400.0f, 500.0f);
+		w.toDecision();
+		const AIBattlefield field = w.look();
+		REQUIRE(field.mates.size() == 1);
+		CHECK(field.mates.front().homeX == 3000);
+		CHECK(field.friends.size() == 3);
+		CHECK(field.mateHouses.size() == 2);
+		CHECK(field.own.size() == 6);
+		CHECK(field.houses.size() == 1);
+		AIStrategist strategist;
+		std::string journal;
+		strategist.setJournal([&journal](const std::string &line) { journal += "\n" + line; });
+		w.turn(strategist);
+		INFO(journal);
+		CHECK((strategist.order(Band::Host).task == Task::Assault) == worthIt);
+		CHECK_FALSE(strategist.economy().underAttack);
+
+		// one squad beside three of his
+		AIForecast::Question q;
+		q.who = { &field.own.front() };
+		q.x = 2400;
+		q.y = 400;
+		const AIForecast::Result together = AIForecast(*w.logic, field, w.plan, {}).fight(q);
+		CHECK(together.won());
+		w.plan.friendCounts = 0;
+		const AIForecast::Result alone = AIForecast(*w.logic, field, w.plan, {}).fight(q);
+		CHECK_FALSE(alone.won());
+	}
+}
+
+TEST_CASE("ai strategy: who has all the soldiers he may have gives what is over to the ally with the fewest")
+{
+	StratWarWorld w({ 0, 0, 1 });
+	TributeCommands::registerHandlers(w.dispatch);
+	w.unit("StratFortress", 'A', 400.0f, 400.0f);
+	w.squadsOf("Bob", 2, 900.0f, 400.0f);
+	w.squadsOf("Carol", 1, 900.0f, 900.0f);
+	w.logic->economy().settings().numMinutesBeforePlayersCanTransferMoney = 0;
+	auto cashOf = [&](const char *name) { return (int)w.players.findPlayerWithName(name)->getMoney()->countMoney(); };
+	w.playerOf('A')->commandPoints().setFromScript(0, 0); // no soldier more than that
+	w.toDecision();
+	AIStrategist strategist;
+	w.turn(strategist);
+	CHECK(cashOf("Alice") == 1500); // the plan has no such number yet
+	w.plan.tribute = 900;
+	w.toDecision();
+	w.turn(strategist);
+	CHECK(cashOf("Alice") == 900);
+	CHECK(cashOf("Bob") == 2000);
+	CHECK(cashOf("Carol") == 2600);
+	w.toDecision();
+	w.turn(strategist);
+	CHECK(cashOf("Alice") == 900);
+}
+
+TEST_CASE("ai strategy: a farm beside a building that holds is at risk all the same")
+{
+	for (const int risk : { 0, 1 })
+	{
+		INFO(risk);
+		StratFogWorld w;
+		w.plan.risk = risk;
+		w.plan.raidShare = 0;
+		w.plan.killWorth = 0;
+		w.unit("StratFortress", 'A', 400.0f, 400.0f);
+		w.unit("StratRichFarm", 'A', 1500.0f, 400.0f);
+		w.unit("StratKeep", 'A', 1500.0f, 600.0f);
+		w.squads(6, 'A', 700.0f, 700.0f);
+		Object *farm = w.unit("StratRichFarm", 'B', 1500.0f, 2700.0f);
+		w.squads(1, 'B', 1450.0f, 500.0f);
+		w.show(1500.0f, 500.0f, 400.0f);
+		w.show(1500.0f, 2700.0f, 300.0f);
+		w.toDecision();
+		AIStrategist strategist;
+		std::string journal;
+		strategist.setJournal([&journal](const std::string &line) { journal += "\n" + line; });
+		w.turn(strategist);
+		INFO(journal);
+		CHECK(std::any_of(strategist.members().begin(), strategist.members().end(), [](const auto &m) { return m.second.guards(); }) == (risk == 1));
+		CHECK(strategist.order(Band::Host).target == farm->getID());
 	}
 }
 

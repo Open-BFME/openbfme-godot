@@ -31,6 +31,8 @@
 #include "GameLogic/SkirmishAI/AIKnowledge.h"
 
 #include <algorithm>
+#include <iterator>
+#include <map>
 #include <tuple>
 
 namespace
@@ -206,7 +208,7 @@ AIBattlefield::AIBattlefield(const GameLogic &logic, const Player &self, const A
 {
 	GameLogic &reads = const_cast<GameLogic &>(logic); // the data's caches are filled on the way; no state of the game changes
 	readBounds(logic);
-	readOwn(reads, self);
+	readSide(reads, self);
 	readKnown(reads, self, known);
 }
 
@@ -233,20 +235,34 @@ void AIBattlefield::readBounds(const GameLogic &logic)
 	maxY = SimMath::truncToInt32(y1) - kMapBorder;
 }
 
-void AIBattlefield::readOwn(GameLogic &logic, const Player &self)
+void AIBattlefield::readSide(GameLogic &logic, const Player &self)
 {
 	std::vector<Foundation> foundations;
+	std::map<const Player *, std::vector<House>> theirs; // the allies' buildings
+	for (int i = 0; i < logic.players().getPlayerCount(); ++i)
+	{
+		const Player *p = logic.players().getNthPlayer(i);
+		if (p && p != &self && !p->isDefeated() && p->getPlayerTemplate() && p->getPlayerTemplate()->m_playableSide && self.getRelationship(p) == ALLIES)
+		{
+			mates.emplace_back().player = i;
+			theirs[p];
+		}
+	}
 	for (const Object *o = logic.getFirstObject(); o; o = o->getNextObject())
 	{
 		if (o->isEffectivelyDead() || !o->getPosition() || !o->getTemplate())
 		{
 			continue;
 		}
-		if (o->getControllingPlayer() != &self)
+		const Player *owner = o->getControllingPlayer();
+		const auto mate = owner && owner != &self ? theirs.find(owner) : theirs.end();
+		if (owner != &self && mate == theirs.end())
 		{
 			readBlasts(logic, self, *o);
 			continue;
 		}
+		const bool mine = owner == &self;
+		std::vector<House> &to = mine ? houses : mate->second;
 		const ThingTemplate &tt = *o->getTemplate();
 		if (is(logic, tt, "STRUCTURE"))
 		{
@@ -257,7 +273,7 @@ void AIBattlefield::readOwn(GameLogic &logic, const Player &self)
 			}
 			House h;
 			h.id = o->getID();
-			h.squad = AICombatModel::fromOwnObject(logic, self, *o);
+			h.squad = AICombatModel::fromOwnObject(logic, *owner, *o);
 			h.x = h.squad.x;
 			h.y = h.squad.y;
 			h.cost = (int)BuildAssistant::buildCost(tt);
@@ -268,7 +284,7 @@ void AIBattlefield::readOwn(GameLogic &logic, const Player &self)
 			h.counts = countsForVictory(logic, tt);
 			h.earning = std::clamp(SimMath::truncToInt32(SimMath::mulf32(logic.economy().productionMoneyProduct(*o), 1000.0f)), 0, AIKnowledge::kMostEarning);
 			h.armed = h.finished && shoots(h.squad);
-			houses.push_back(std::move(h));
+			to.push_back(std::move(h));
 			continue;
 		}
 		const bool fights = is(logic, tt, "HORDE") || is(logic, tt, "HERO") || is(logic, tt, "CAN_ATTACK");
@@ -281,39 +297,49 @@ void AIBattlefield::readOwn(GameLogic &logic, const Player &self)
 		{
 			House h;
 			h.id = o->getID();
-			h.squad = AICombatModel::fromOwnObject(logic, self, *o);
+			h.squad = AICombatModel::fromOwnObject(logic, *owner, *o);
 			h.squad.isStructure = true;
 			h.x = h.squad.x;
 			h.y = h.squad.y;
 			h.cost = kLeastWorth;
 			h.finished = true;
 			h.armed = shoots(h.squad);
-			houses.push_back(std::move(h));
+			to.push_back(std::move(h));
 			continue;
 		}
 		Own u;
 		u.obj = o;
-		u.squad = AICombatModel::fromOwnObject(logic, self, *o);
+		u.squad = AICombatModel::fromOwnObject(logic, *owner, *o);
 		u.worth = resources(u.squad.value);
 		u.siege = is(logic, tt, "SIEGEENGINE") || u.squad.minRange > 0;
-		u.captures = !u.siege && !u.squad.isHero && offersCapture(*o);
-		own.push_back(std::move(u));
+		u.captures = mine && !u.siege && !u.squad.isHero && offersCapture(*o);
+		(mine ? own : friends).push_back(std::move(u));
 	}
 	std::sort(own.begin(), own.end(), [](const Own &a, const Own &b) { return a.squad.id < b.squad.id; });
-	std::sort(houses.begin(), houses.end(), [](const House &a, const House &b) { return a.id < b.id; });
+	std::sort(friends.begin(), friends.end(), [](const Own &a, const Own &b) { return a.squad.id < b.squad.id; });
 	// home is the fortress; when there is none, the dearest of the buildings that keep us in the game: a captured inn at the enemy's door is no home
-	const House *home = nullptr;
-	auto rank = [](const House &h) { return std::make_tuple(h.finished && h.fortress, h.finished && h.counts, h.finished, h.cost); };
-	for (House &h : houses)
+	auto settle = [&](std::vector<House> &all, bool &has, int &x, int &y) {
+		std::sort(all.begin(), all.end(), [](const House &a, const House &b) { return a.id < b.id; });
+		const House *home = nullptr;
+		auto rank = [](const House &h) { return std::make_tuple(h.finished && h.fortress, h.finished && h.counts, h.finished, h.cost); };
+		for (House &h : all)
+		{
+			h.cost = h.fortress ? withFoundation(foundations, h.x, h.y, h.cost) : h.cost;
+			home = !home || rank(h) > rank(*home) ? &h : home;
+		}
+		if (home)
+		{
+			has = true;
+			x = home->x;
+			y = home->y;
+		}
+	};
+	settle(houses, hasHome, homeX, homeY);
+	for (Mate &m : mates)
 	{
-		h.cost = h.fortress ? withFoundation(foundations, h.x, h.y, h.cost) : h.cost;
-		home = !home || rank(h) > rank(*home) ? &h : home;
-	}
-	if (home)
-	{
-		hasHome = true;
-		homeX = home->x;
-		homeY = home->y;
+		std::vector<House> &his = theirs[logic.players().getNthPlayer(m.player)];
+		settle(his, m.hasHome, m.homeX, m.homeY);
+		std::move(his.begin(), his.end(), std::back_inserter(mateHouses));
 	}
 }
 
@@ -357,6 +383,10 @@ void AIBattlefield::readKnown(GameLogic &logic, const Player &self, const AIKnow
 		}
 		const Player *owner = r.owner >= 0 && r.owner < logic.players().getPlayerCount() ? logic.players().getNthPlayer(r.owner) : nullptr;
 		const bool hostile = owner && self.getRelationship(owner->getDefaultTeam()) == ENEMIES;
+		if (hostile && owner->isDefeated())
+		{
+			continue; // the game tells everybody, and all he had fell with him
+		}
 		const bool plays = hostile && owner->getPlayerTemplate() && owner->getPlayerTemplate()->m_playableSide;
 		if (r.kind == AIKnowledge::Kind::Structure)
 		{
@@ -398,6 +428,7 @@ void AIBattlefield::readKnown(GameLogic &logic, const Player &self, const AIKnow
 				}
 			}
 			t.id = id;
+			t.owner = r.owner;
 			t.x = x;
 			t.y = y;
 			t.hole = hole;
@@ -423,6 +454,7 @@ void AIBattlefield::readKnown(GameLogic &logic, const Player &self, const AIKnow
 		{
 			Target t;
 			t.id = id;
+			t.owner = r.owner;
 			t.x = x;
 			t.y = y;
 			t.cost = kLeastWorth; // it goes with its building, and that is worth more
@@ -435,6 +467,7 @@ void AIBattlefield::readKnown(GameLogic &logic, const Player &self, const AIKnow
 		}
 		Foe f;
 		f.id = id;
+		f.owner = r.owner;
 		f.squad = AICombatModel::fromKnownEnemy(logic, self, id, r);
 		f.worth = resources(f.squad.value);
 		f.visible = visible;

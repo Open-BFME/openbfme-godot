@@ -47,11 +47,11 @@ int comes(int distance, int farShare)
 }
 } // namespace
 
-AIForecast::AIForecast(const GameLogic &logic, const AIBattlefield &field, const AIPlan &plan, const Unseen &unseen)
+AIForecast::AIForecast(const GameLogic &logic, const AIBattlefield &field, const AIPlan &plan, std::vector<Unseen> unseen)
 	: m_logic(const_cast<GameLogic &>(logic)) // the data's caches are filled on the way; no state of the game changes
 	, m_field(field)
 	, m_plan(plan)
-	, m_unseen(unseen)
+	, m_unseen(std::move(unseen))
 {
 }
 
@@ -89,13 +89,14 @@ int AIForecast::slowest(const Squads &who)
 std::vector<Squad> AIForecast::met(const Question &q) const
 {
 	std::vector<Squad> out;
+	auto farOf = [&](int owner) { return q.owner >= 0 && owner >= 0 && owner != q.owner ? m_plan.foeFar * m_plan.foeHelps / 1000 : m_plan.foeFar; };
 	auto add = [&](const AIBattlefield::Foe &f) {
 		const int d = AICombatModel::dist2d(f.squad.x, f.squad.y, q.x, q.y);
 		if (q.foesWithin > 0 && d > q.foesWithin)
 		{
 			return;
 		}
-		const int share = weightOf(f, m_plan) * (q.foesWithin > 0 ? 1000 : comes(d, m_plan.foeFar)) / 1000;
+		const int share = weightOf(f, m_plan) * (q.foesWithin > 0 ? 1000 : comes(d, farOf(f.owner))) / 1000;
 		if (share < kLeastMen)
 		{
 			return;
@@ -116,11 +117,14 @@ std::vector<Squad> AIForecast::met(const Question &q) const
 	}
 	if (q.guards > 0 && std::none_of(m_field.creeps.begin(), m_field.creeps.end(), [&](const AIBattlefield::Foe &f) { return AICombatModel::dist2d(f.squad.x, f.squad.y, q.x, q.y) <= kDeploy; }))
 	{
-		imagine(q.guards * 1000LL, q.x, q.y, out);
+		imagine(q.guards * 1000LL, q.x, q.y, -1, out);
 	}
-	if (q.rumours > 0)
+	for (const Unseen &u : m_unseen)
 	{
-		imagine((long long)m_unseen.worth * q.rumours / 1000 * comes(AICombatModel::dist2d(m_unseen.x, m_unseen.y, q.x, q.y), m_plan.foeFar), m_unseen.x, m_unseen.y, out);
+		if (q.rumours > 0)
+		{
+			imagine((long long)u.worth * q.rumours / 1000 * comes(AICombatModel::dist2d(u.x, u.y, q.x, q.y), farOf(u.owner)), u.x, u.y, u.owner, out);
+		}
 	}
 	for (const AIBattlefield::House &h : m_field.houses)
 	{
@@ -141,16 +145,20 @@ std::vector<Squad> AIForecast::met(const Question &q) const
 }
 
 // bodies for soldiers nobody has seen: the kinds he has shown, or ours
-void AIForecast::imagine(long long rest, int x, int y, std::vector<Squad> &out) const
+void AIForecast::imagine(long long rest, int x, int y, int owner, std::vector<Squad> &out) const
 {
 	std::vector<const Squad *> kinds;
 	for (const AIBattlefield::Foe &f : m_field.foes)
 	{
-		kinds.push_back(&f.squad);
+		if (owner < 0 || f.owner == owner)
+		{
+			kinds.push_back(&f.squad);
+		}
 	}
+	const bool shown = !kinds.empty();
 	for (const AIBattlefield::Own &u : m_field.own)
 	{
-		if (m_field.foes.empty())
+		if (!shown)
 		{
 			kinds.push_back(&u.squad);
 		}
@@ -214,6 +222,21 @@ AIForecast::Result AIForecast::fight(const Question &q) const
 			{
 				own.push_back(h.squad);
 			}
+		}
+		for (const AIBattlefield::House &h : m_field.mateHouses)
+		{
+			if (h.armed && AICombatModel::dist2d(h.x, h.y, q.x, q.y) <= h.squad.range + kReach)
+			{
+				own.push_back(h.squad);
+			}
+		}
+	}
+	for (const AIBattlefield::Own &u : m_field.friends)
+	{
+		if (AICombatModel::dist2d(u.squad.x, u.squad.y, q.x, q.y) <= kNear)
+		{
+			own.push_back(u.squad);
+			weaken(own.back(), m_plan.friendCounts);
 		}
 	}
 	std::vector<Squad> foes = met(q);

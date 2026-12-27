@@ -7,6 +7,7 @@
 //   foes     the enemies' squads: in sight, or lost from sight and remembered with their age. How long a lost one still counts is for the reader to say
 //   targets  the enemies' buildings that stand as far as the player knows
 //   lairs, flags, prizes   what the map itself offers: creep lairs, buildings a squad can capture, crates
+//   mates, friends, mateHouses   the allies, their squads and their buildings: allies share their sight, so all of it is known
 //
 // Everything about others comes from AIKnowledge, so the fog of war holds. What a thing is good for is read from its template: no name of a unit, faction or map here.
 // No simulation state: it is made anew for every turn, in object id order.
@@ -52,6 +53,7 @@ public:
 	struct Foe
 	{
 		ObjectID id = INVALID_ID;
+		int owner = -1;        ///< player index
 		AICombatModel::Squad squad;
 		int worth = 0;         ///< resources, at least kLeastWorth
 		bool visible = false;
@@ -61,6 +63,7 @@ public:
 	struct Target
 	{
 		ObjectID id = INVALID_ID;
+		int owner = -1;        ///< player index
 		int x = 0, y = 0;
 		int cost = 0;
 		int permille = 1000;   ///< its health when last seen
@@ -89,6 +92,12 @@ public:
 		int income = 0;        ///< a minute: what it pays its owner, or the building beside it does
 		bool hostile = false;  ///< an enemy holds it
 	};
+	struct Mate
+	{
+		int player = -1; ///< player index
+		bool hasHome = false;
+		int homeX = 0, homeY = 0; ///< as our own
+	};
 	struct Prize
 	{
 		ObjectID id = INVALID_ID;
@@ -115,6 +124,9 @@ public:
 	std::vector<Flag> flags;
 	std::vector<Prize> prizes;
 	std::vector<Blast> blasts;
+	std::vector<Mate> mates; ///< in the order of their player indices
+	std::vector<Own> friends;
+	std::vector<House> mateHouses;
 	bool hasHome = false;
 	int homeX = 0, homeY = 0;    ///< the fortress; without one the dearest building that keeps us in the game
 	int minX = 0, minY = 0, maxX = 0, maxY = 0; ///< where an order may point to
@@ -132,7 +144,7 @@ public:
 	static bool countsForVictory(const GameLogic &logic, const ThingTemplate &tt);
 
 private:
-	void readOwn(GameLogic &logic, const Player &self);
+	void readSide(GameLogic &logic, const Player &self);
 	void readBlasts(const GameLogic &logic, const Player &self, const Object &o);
 	void readKnown(GameLogic &logic, const Player &self, const AIKnowledge &known);
 	void readBounds(const GameLogic &logic);

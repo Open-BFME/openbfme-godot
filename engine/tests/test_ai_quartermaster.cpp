@@ -310,6 +310,34 @@ TEST_CASE("ai quartermaster retail: where no more farms can earn, one is built f
 	CHECK(farms[1] > farms[0]); // tolerance: how many fit is the map's, that there are more is the rule
 }
 
+TEST_CASE("ai quartermaster retail: every faction builds towers at its fortress against more soldiers than it has, and none without the plan for it")
+{
+	OPENBFME_REQUIRE_START(s);
+	auto towersOf = [&](const char *faction, int fortify) {
+		commandertest::Game g(*s, faction);
+		g.brain->quartermaster.plan.fortify = fortify;
+		g.brain->quartermaster.plan.fortifyFrom = 0;
+		g.player().getMoney()->deposit(3000);
+		int refused = 0;
+		g.brain->quartermaster.setJournal([&](const std::string &line) { refused += line.find("] buy ") != std::string::npos && line.find(": sent") == std::string::npos ? 1 : 0; });
+		g.frames(2700); // farms and the first soldiers come before towers
+		CHECK(refused == 0);
+		int towers = 0;
+		for (const Object *o = g.logic().getFirstObject(); o; o = o->getNextObject())
+		{
+			const bool mine = o->getControllingPlayer() == &g.player() && !o->isEffectivelyDead();
+			towers += mine && g.logic().economy().templateKindOf(*o->getTemplate(), "FS_BASE_DEFENSE") && g.logic().economy().templateKindOf(*o->getTemplate(), "NEED_BASE_FOUNDATION") ? 1 : 0;
+		}
+		return towers;
+	};
+	for (const char *faction : { "FactionMen", "FactionElves", "FactionDwarves", "FactionIsengard", "FactionMordor", "FactionWild", "FactionAngmar" })
+	{
+		INFO(std::string(faction));
+		CHECK(towersOf(faction, 100000) >= 1); // tolerance: how many it can pay depends on the faction; checks that it builds them
+	}
+	CHECK(towersOf("FactionMen", 0) == 0);
+}
+
 TEST_CASE("ai quartermaster retail: the plan is state, and its numbers have limits")
 {
 	OPENBFME_REQUIRE_START(s);

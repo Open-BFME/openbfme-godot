@@ -141,6 +141,9 @@ private:
 	Purchase wantFactory(const Scene &s);
 	Purchase wantUnit() const;
 	Purchase wantInvestment(const Scene &s);
+	bool isTower(int item) const;
+	bool needsTowers(const Scene &s) const;
+	Purchase wantTower(const Scene &s);
 	// a worker's offer to build `item`: a free worker if there is one, else `ready` is false
 	bool offerToBuild(const Scene &s, int item, Purchase &out) const;
 	bool findSite(const Scene &s, const std::function<int(const Coord3D &, int)> &worth, float radius, int step, int gap, Purchase &p, Search &last) const;

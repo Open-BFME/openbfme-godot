@@ -89,6 +89,9 @@ public:
 	const Choice &investment() const { return m_investment; }
 	// no more units for now: the best thing to save for needs the last command points and can be paid soon
 	bool reserves() const { return m_full; }
+	// what one resource of a tower is worth against all that the enemies may have, per mille, less when it has to be waited for: its own weapon, or the men who stand on it.
+	// 0: it has neither
+	int towerRate(int item);
 	// what the best unit of a new building of this kind would be worth (rate), one that has to be waited for less; 0: it makes none at once
 	int factoryRate(int item) const;
 
@@ -127,6 +130,7 @@ private:
 
 	const AIArsenal::Fighter &fighter(const ThingTemplate &tt, const UpgradeMaskType &held, bool evil, int rank = 1);
 	int strength(const AIArsenal::Fighter &own, const Foe &foe); ///< per mille: what one resource of it is worth against the foe
+	int measure(const AIArsenal::Fighter &own, const Foe &foe) const; ///< the same, worked out anew
 	void weighFoes(const AIKnowledge &known);
 	int needOf(const AICatalog &catalog, const AICatalog::Item &item) const;
 	void coverFoes();

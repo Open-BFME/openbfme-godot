@@ -59,6 +59,7 @@ constexpr int kOnTheWay = 6;          // seconds until a worker is where he buil
 constexpr int kUsualFarms = 4;        // everybody has so many after two minutes
 constexpr unsigned kManyLines = 1500; // resources at hand for which one more production building may be under construction at a time
 constexpr int kSpare = 500;           // resources beyond a minute's need
+constexpr int kOnPlace = 40;            // what stands this near to a place of the fortress stands on it
 constexpr long long kPerMille = 1000;
 constexpr int kFewPoints = 50;        // command points: with fewer free ones they do not become dearer still
 
@@ -136,6 +137,8 @@ const std::vector<AIPlan::Field> &AIPlan::fields()
 		{ "laterShare", &AIPlan::laterShare },
 		{ "pointHorizon", &AIPlan::pointHorizon },
 		{ "commandPointWorth", &AIPlan::commandPointWorth },
+		{ "fortify", &AIPlan::fortify },
+		{ "fortifyFrom", &AIPlan::fortifyFrom },
 		{ "workers", &AIPlan::workers },
 		{ "caution", &AIPlan::caution },
 		{ "reach", &AIPlan::reach },
@@ -169,6 +172,10 @@ const std::vector<AIPlan::Field> &AIPlan::fields()
 		{ "foeMemory", &AIPlan::foeMemory },
 		{ "foeFade", &AIPlan::foeFade },
 		{ "foeFar", &AIPlan::foeFar },
+		{ "foeHelps", &AIPlan::foeHelps },
+		{ "friendCounts", &AIPlan::friendCounts },
+		{ "mateWorth", &AIPlan::mateWorth },
+		{ "tribute", &AIPlan::tribute },
 		{ "foeShare", &AIPlan::foeShare },
 		{ "foeEarns", &AIPlan::foeEarns },
 		{ "foeMost", &AIPlan::foeMost },
@@ -208,6 +215,7 @@ const std::vector<AIPlan::Field> &AIPlan::fields()
 		{ "fightShare", &AIPlan::fightShare },
 		{ "razeHold", &AIPlan::razeHold },
 		{ "razeCrew", &AIPlan::razeCrew },
+		{ "risk", &AIPlan::risk },
 		{ "homeWorth", &AIPlan::homeWorth },
 		{ "columnWorth", &AIPlan::columnWorth },
 		{ "doubt", &AIPlan::doubt },
@@ -971,6 +979,11 @@ bool AIQuartermaster::spend(Scene &s)
 		later = better.kind == Purchase::Kind::None ? 0 : all ? 1000 : plan.laterShare;
 		now = all && better.kind != Purchase::Kind::None ? Purchase() : now;
 	}
+	if (const Purchase tower = needsTowers(s) ? wantTower(s) : Purchase(); tower.kind != Purchase::Kind::None)
+	{
+		better = tower;
+		later = std::max(later, full && !emergency ? 1000 : plan.laterShare);
+	}
 	std::array<Purchase, AIPurses::COUNT> wants;
 	wants[Units] = now;
 	wants[Later] = better;
@@ -1390,6 +1403,79 @@ AIQuartermaster::Purchase AIQuartermaster::wantInvestment(const Scene &s)
 		p.slot = c.slot;
 	}
 	return p;
+}
+
+// a building that stands on a place of the fortress and shoots
+bool AIQuartermaster::isTower(int item) const
+{
+	if (item < 0)
+	{
+		return false;
+	}
+	const AICatalog::Item &what = m_catalog.items()[(size_t)item];
+	return what.structure && !what.wall && !what.factory
+		&& std::any_of(what.makers.begin(), what.makers.end(), [](const AICatalog::Offer &o) { return o.button->m_command == GUI_COMMAND_FOUNDATION_CONSTRUCT; });
+}
+
+// the enemies have more soldiers than we and our towers can stand against
+bool AIQuartermaster::needsTowers(const Scene &s) const
+{
+	if (plan.fortify <= 0 || !s.directive || s.soldiers < plan.fortifyFrom)
+	{
+		return false;
+	}
+	long long ours = s.soldiers;
+	for (size_t i = 0; i < m_catalog.items().size(); ++i)
+	{
+		ours += isTower((int)i) ? (long long)m_catalog.items()[i].cost * (m_have.owned[i] + m_have.coming[i]) : 0;
+	}
+	return (long long)s.directive->foes.back() * plan.fortify / 1000 > ours;
+}
+
+// The tower that is worth most against what the enemies have, on a free place of the fortress. It takes no worker and no command points
+AIQuartermaster::Purchase AIQuartermaster::wantTower(const Scene &s)
+{
+	Purchase best;
+	int most = 0;
+	for (const AIHoldings::Building &pad : m_have.buildings)
+	{
+		const Coord3D &place = *pad.obj->getPosition();
+		if (!pad.finished || std::any_of(m_have.buildings.begin(), m_have.buildings.end(), [&](const AIHoldings::Building &b) { return isTower(b.item) && distance(*b.obj->getPosition(), place) <= kOnPlace; }))
+		{
+			continue;
+		}
+		std::vector<AIActuator::Button> buttons;
+		for (size_t i = 0; i < m_catalog.items().size(); ++i)
+		{
+			const AICatalog::Item &what = m_catalog.items()[i];
+			for (const AICatalog::Offer &o : what.makers)
+			{
+				if (o.at != pad.item || o.button->m_command != GUI_COMMAND_FOUNDATION_CONSTRUCT || !isTower((int)i))
+				{
+					continue;
+				}
+				const int rate = m_army.towerRate((int)i);
+				if (rate <= most)
+				{
+					continue;
+				}
+				buttons = buttons.empty() ? s.act.buttons(pad.obj->getID()) : buttons;
+				if (std::none_of(buttons.begin(), buttons.end(), [&](const AIActuator::Button &b) { return b.slot == o.slot && (b.state == ButtonState::Enabled || b.state == ButtonState::CantAfford); }))
+				{
+					continue;
+				}
+				most = rate;
+				best.kind = Purchase::Kind::Press;
+				best.item = (int)i;
+				best.cost = BuildAssistant::calcCostToBuild(*what.tmpl, &s.self, pad.obj, -1);
+				best.ready = true;
+				best.goal = what.tmpl->getName();
+				best.seller = pad.obj->getID();
+				best.slot = o.slot;
+			}
+		}
+	}
+	return best;
 }
 
 void AIQuartermaster::note(const Scene &s, const std::string &text) const

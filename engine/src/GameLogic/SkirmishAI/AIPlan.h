@@ -24,6 +24,8 @@ struct AIPlan
 	int laterShare = 400;        ///< per mille of the army's part that is saved for upgrades, heroes and better buildings while they are worth more than units
 	int pointHorizon = 1700;     ///< frames of army money that the free command points should last for; when they do not, they have a price
 	int commandPointWorth = 1200; ///< per mille of that price
+	int fortify = 0;             ///< per mille of the soldiers the enemies are taken to have: while ours and the towers at the fortress are fewer, towers are built there; 0: never
+	int fortifyFrom = 1200;      ///< resources of soldiers we have before the first of them
 	int workers = 5;             ///< no more than that
 	int caution = 280;           ///< per mille of a site's worth that is lost halfway to the enemy
 	int reach = 2400;            ///< how far from home it builds
@@ -60,6 +62,10 @@ struct AIPlan
 	int foeMemory = 300;         ///< frames a squad that left sight still counts in full
 	int foeFade = 2700;          ///< and those after which it does not count any more
 	int foeFar = 500;            ///< per mille of the enemies across the map who come to a fight
+	int foeHelps = 1000;         ///< per mille of that: the soldiers of one enemy who come when another is attacked
+	int friendCounts = 700;      ///< per mille: the squads of an ally beside ours in a fight. Nobody knows whether he stays
+	int mateWorth = 800;         ///< per mille: what the enemy razes at an ally's, against the same at home
+	int tribute = 0;             ///< resources: what we have more than that goes to an ally while no more soldiers fit into our command points; 0: nothing does
 	int foeShare = 650;          ///< per mille of what we earned that an enemy is taken to have spent on soldiers
 	int foeEarns = 1000;            ///< per mille: how far his income is taken to follow the farms that he has or can have, instead of being ours
 	int foeMost = 8000;          ///< resources: more soldiers than that nobody has
@@ -99,6 +105,7 @@ struct AIPlan
 	int fightShare = 2000;       ///< per mille of the enemies' worth: with so many against them the others go on razing
 	int razeHold = 4000;         ///< per mille: the building a squad razes against the others it could go for; with more than 1400 nobody takes its place there either
 	int razeCrew = 3;            ///< squads with swords at one building; the others look for another
+	int risk = 0;                ///< 1: what enemies at our buildings raze is reckoned building by building; 0: all that is near together, and nothing when the fortress among it holds
 	int homeWorth = 1000;        ///< per mille: what the enemy razes outside the base while the host could win something elsewhere
 	int doubt = 60;               ///< seconds since his base was in sight after which somebody has a look at it when the host finds nothing to win; 0: nobody does
 	int revisit = 30;             ///< seconds since the place where he lived was in sight after which the host goes there again while no building that keeps him in the game is known; 0: never

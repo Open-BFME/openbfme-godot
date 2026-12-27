@@ -746,7 +746,7 @@ void AITactician::fightOut(const GameLogic &logic, const AIKnowledge &known, con
 	}
 
 	std::vector<int> assignedMelee(eng.enemy.size(), 0);
-	for (size_t i = 0; i < eng.own.size(); ++i)
+	for (size_t i = 0; i < objs.size(); ++i)
 	{
 		const Object &unit = *objs[i];
 		const AICombatModel::Assignment &a = plan.assignments[i];

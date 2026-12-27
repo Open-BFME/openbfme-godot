@@ -111,6 +111,11 @@ int AIArmyPlanner::strength(const AIArsenal::Fighter &own, const Foe &foe)
 	{
 		return it->second;
 	}
+	return m_strengths.emplace(key, measure(own, foe)).first->second;
+}
+
+int AIArmyPlanner::measure(const AIArsenal::Fighter &own, const Foe &foe) const
+{
 	int s = 0;
 	const long long harm = AIArsenal::damagePerFrame(*m_logic, own, *foe.fighter);
 	if (foe.fighter->structure) // what it razes in a minute, in the building's worth, for one resource
@@ -121,7 +126,7 @@ int AIArmyPlanner::strength(const AIArsenal::Fighter &own, const Foe &foe)
 	{
 		s = rootOf((long long)AIArsenal::trade(*m_logic, own, *foe.fighter) * 1000);
 	}
-	return m_strengths.emplace(key, s).first->second;
+	return s;
 }
 
 UpgradeMaskType AIArmyPlanner::heldBy(const Object &obj) const
@@ -563,6 +568,33 @@ int AIArmyPlanner::gainOf(const Own &u, const UpgradeMaskType &with)
 		sum += (long long)foe.weight * (strength(after, foe) - strength(before, foe)) / std::max(1LL, foe.cover);
 	}
 	return (int)std::clamp<long long>(sum * u.value / 1000, INT_MIN, INT_MAX);
+}
+
+int AIArmyPlanner::towerRate(int item)
+{
+	const AICatalog::Item &what = m_catalog->items()[(size_t)item];
+	auto against = [&](const AIArsenal::Fighter &f, bool known) {
+		long long sum = 0;
+		for (const Foe &foe : m_foes)
+		{
+			sum += foe.fighter->structure ? 0 : (long long)foe.weight * (known ? strength(f, foe) : measure(f, foe));
+		}
+		return sum / 1000;
+	};
+	const UpgradeMaskType held = m_self->getCompletedUpgradeMask();
+	long long best = against(fighter(*what.tmpl, held, m_evil), true);
+	for (const ThingTemplate::Nugget &n : what.tmpl->getFinalOverride()->behaviorModules().nuggets())
+	{
+		const auto *spawns = dynamic_cast<const SpawnBehaviorModuleData *>(n.data.get());
+		const ThingTemplate *man = spawns && !spawns->m_spawnTemplateNames.empty() ? m_logic->things().findTemplate(spawns->m_spawnTemplateNames.front()) : nullptr;
+		if (man && spawns->m_spawnNumber > 0)
+		{
+			AIArsenal::Fighter guard = fighter(*man, held, m_evil);
+			guard.cost = std::max(1, what.cost / spawns->m_spawnNumber); // the tower is all they cost
+			best = std::max(best, against(guard, false));
+		}
+	}
+	return (int)std::min<long long>(best * kHaste / (kHaste + wait(what.cost)), INT_MAX);
 }
 
 int AIArmyPlanner::factoryRate(int building) const

@@ -5,10 +5,11 @@
 //   bands    Every squad belongs to one: the RESERVE at home, the HOST (the army), a COLUMN on its way from the one to the other, or it is on an ERRAND of its own. It
 //            keeps its band until the band's work is done, so nobody walks to and fro between two plans.
 //   enemy    What was seen of his army counts on after it left sight, with a weight that fades over minutes. What nobody has seen is guessed: a player who earns like
-//            us and has lost only what we saw die has the rest somewhere.
+//            us and has lost only what we saw die has the rest somewhere. Of several enemies each has his own base, farms, army and losses.
 //   attack   A site (an enemy's buildings that stand together, an unknown start position, a lair) is attacked when AIForecast says that the host beats what would be met
 //            there and that enough of it is left. Of those sites the one with the most gained in a second is taken: buildings razed and men killed against men lost, the
 //            way there included. A building that keeps the enemy in the game (the data's victory rule) is worth more than its price.
+//   allies   Their squads count in every fight they are near to, so the army goes where they fight; their base is worth a way too. What we cannot use they get.
 //   home     An attack on the own base is for the reserve and the towers when they can stop it. Whether the host turns back is a sum too: what the enemy would raze
 //            against what the host would gain in that time.
 //
@@ -117,6 +118,7 @@ public:
 
 private:
 	struct View; ///< what one turn reads and works out
+	struct Rival;
 	struct Site;
 	struct Start
 	{
@@ -127,11 +129,14 @@ private:
 	void begin(const GameLogic &logic, const Player &self, const AIBattlefield &field);
 	void look(View &v);
 	void countEnemy(View &v);
-	int farmsOf(const View &v) const;
-	long long foesMade(const View &v);
+	void findBases(View &v) const;
+	void guessFarms(View &v) const;
+	void guessSoldiers(View &v);
 	void callRoll(View &v);
 	void enroll(View &v);
 	void findThreat(View &v) const;
+	void findTroubles(View &v) const;
+	void shareMoney(View &v);
 	void guardHome(View &v);
 	void chooseRally(View &v);
 	void runErrands(View &v);
@@ -164,7 +169,8 @@ private:
 	bool enoughAtHome(const View &v, std::vector<const AIBattlefield::Own *> &few) const;
 	long long defenceRate(const View &v) const;
 	struct Attack;
-	long long atRisk(const View &v, const Attack &a) const; ///< resources
+	long long atRisk(const View &v, const Attack &a, const std::vector<AIBattlefield::House> &all) const; ///< resources
+	static std::vector<Attack> gathered(std::vector<std::pair<const AIBattlefield::Foe *, bool>> there);
 	bool everythingFound(const View &v) const; ///< no building is known any more and every start position was seen
 	void give(View &v, Band band, Task task, int x, int y, ObjectID target, const std::string &why);
 	void send(View &v, ObjectID squad, Task task, int x, int y, ObjectID target);
@@ -179,11 +185,20 @@ private:
 	std::vector<Start> m_starts;
 	int m_columns = 0;                   ///< of the grid below
 	std::vector<std::uint32_t> m_looked; ///< per cell of the map: the last frame it was in sight, 0 never
-	std::map<ObjectID, int> m_foeWorth;  ///< the enemies' squads that may still live, as last seen
-	long long m_foeEarned = 0;           ///< resources: what the enemies are taken to have earned
-	long long m_earned = 0;              ///< what we had when that was worked out
+	struct Seen
+	{
+		int owner = -1; ///< player index
+		int worth = 0;  ///< resources
+	};
+	std::map<ObjectID, Seen> m_foeWorth; ///< the enemies' squads that may still live, as last seen
+	struct Account ///< of one enemy, resources
+	{
+		long long earned = 0; ///< what he is taken to have earned
+		long long lost = 0;   ///< the soldiers he lost in our sight
+	};
+	std::map<int, Account> m_accounts;   ///< by player index
+	long long m_earned = 0;              ///< what we had when they were worked out
 	int m_mostFarms = 0;                 ///< of ours that ever stood at a time
-	long long m_foeLost = 0;             ///< resources of soldiers the enemies lost in our sight
 	std::map<ObjectID, std::uint32_t> m_spoiled; ///< an errand's target that nobody goes to before this frame
 	int m_badTurns = 0;                  ///< in a row that the host's fight looked lost
 	int m_gain = 0;                      ///< thousandths of a resource in a second: what the host's assault was worth when it was last thought over
