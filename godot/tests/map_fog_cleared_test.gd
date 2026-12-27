@@ -23,6 +23,13 @@ func _run() -> void:
 		ok = _check(world.is_model_fog_enabled(), "the map's fog is on") and ok
 		ok = _check(world.clear_game_data(false).ok, "the game is cleared") and ok
 		ok = _check(not world.is_model_fog_enabled(), "no fog after the game") and ok
+		# the map viewer's order: the terrain first, then the game over it (no "terrain" option)
+		var terrain: Node3D = ClassDB.instantiate("MapTerrainBuilder").build_map(fs, "map mp fall back 4p", {"markers": false})
+		ok = _check(terrain != null and world.is_model_fog_enabled(), "the terrain builder turns the fog on") and ok
+		loaded = world.load_map("map mp fall back 4p", {"slots": [{"player": "Player_1", "faction": "FactionMen", "human": true, "team": 0, "start_index": 0}], "seed": 4711, "logic_thread": false})
+		ok = _check(loaded.ok and world.is_model_fog_enabled(), "a load keeps the fog of the terrain built before it") and ok
+		if terrain != null:
+			terrain.free()
 	world.free()
 	print("MAP FOG ", "PASS" if ok else "FAILED")
 	quit(0 if ok else 1)

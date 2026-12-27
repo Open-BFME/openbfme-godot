@@ -863,10 +863,6 @@ void GameWorld::clear_scene()
 	m_streaks.clear();
 	m_streakNode = nullptr; // freed with the other children below
 	m_streakMesh.unref();
-	// the map's hardware fog goes with the map: the globals reach every W3D model, so the War of the Ring map drew in the last battle's fog colour
-	// (weather.ini sets no HardwareFogEnable: no fog without a map)
-	static const float noFogColor[3] = { 0.5f, 0.5f, 0.5f };
-	W3D_Apply_Fog(false, noFogColor, 0.0f, 1.0f);
 	m_streakDiag.beginScene(); // the failed keys and their messages together: the next load asks and reports again (review r2)
 	for (int64_t i = get_child_count() - 1; i >= 0; --i)
 	{
@@ -7645,6 +7641,10 @@ Dictionary GameWorld::clear_game_data(bool show_score_screen)
 	// joined in ~LiveGame)
 	net_finish();
 	clear_scene();
+	// the map's hardware fog goes with the map: the globals reach every W3D model, so the War of the Ring map drew in the last battle's fog colour
+	// (weather.ini sets no HardwareFogEnable: no fog without a map). Not in clear_scene: a load starts with that, after the map viewer built its terrain
+	static const float noFogColor[3] = { 0.5f, 0.5f, 0.5f };
+	W3D_Apply_Fog(false, noFogColor, 0.0f, 1.0f);
 	m_start.reset();
 	if (m_warBattle)
 	{
