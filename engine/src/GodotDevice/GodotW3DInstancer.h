@@ -462,7 +462,7 @@ private:
 		}
 	};
 	LevelCamera level_camera() const;
-	static std::string material_difference(const MeshGpu &a, const MeshGpu &b);
+	static std::string material_difference(const MeshGpu &full, const MeshGpu &lighter);
 	void build_levels(Model &m, Dictionary &report, PackedStringArray &notes, std::vector<W3DStopHit> &stops);
 	std::vector<std::string> level_names(const std::string &name) const; // the M and L files that may stand in for `name`; empty for a model without
 	LevelBatch &level_batch(DrawItem &d, int level); // d.Lighter[level - 1], its node made and its capacity the draw item's

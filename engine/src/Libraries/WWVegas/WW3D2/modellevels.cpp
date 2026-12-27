@@ -7,9 +7,20 @@
 
 #include <cmath>
 
-double W3D_Mesh_Surface_Area(const MeshRenderData &mesh, const HTreePose &bind, int bone)
+bool W3D_Mesh_Surface_Area(const MeshRenderData &mesh, const HTreePose &bind, int bone, double &area)
 {
-	double area = 0.0;
+	auto inside = [&](int b) { return b >= 0 && b < bind.Num_Pivots(); };
+	if (!mesh.Skin && !inside(bone))
+	{
+		return false;
+	}
+	for (std::size_t v = 0; mesh.Skin && v < mesh.Bone0.size(); ++v)
+	{
+		if (!inside(mesh.Bone0[v]) || (mesh.Weight1[v] != 0.0f && !inside(mesh.Bone1[v])))
+		{
+			return false;
+		}
+	}
 	for (const MeshDrawSurface &surface : mesh.Surfaces)
 	{
 		for (std::size_t i = 0; i + 2 < surface.Indices.size(); i += 3)
@@ -23,7 +34,7 @@ double W3D_Mesh_Surface_Area(const MeshRenderData &mesh, const HTreePose &bind, 
 			area += 0.5 * std::sqrt(x * x + y * y + z * z);
 		}
 	}
-	return area;
+	return true;
 }
 
 bool W3D_Pair_Level_Meshes(const std::vector<ModelLevelMesh> &full, const std::vector<ModelLevelMesh> &lighter, std::vector<int> &out, std::string &why)
@@ -70,6 +81,23 @@ bool W3D_Pair_Level_Meshes(const std::vector<ModelLevelMesh> &full, const std::v
 		return false;
 	}
 	return true;
+}
+
+std::string W3D_Pair_Level_Surfaces(std::size_t full, std::size_t lighter, const std::function<std::string(std::size_t, std::size_t)> &difference)
+{
+	std::vector<bool> taken(lighter, false);
+	for (std::size_t i = 0; i < full && full == lighter; ++i)
+	{
+		std::string why = "surface";
+		for (std::size_t k = 0; k < lighter && !why.empty(); ++k)
+		{
+			if (taken[k]) continue;
+			why = difference(i, k);
+			taken[k] = why.empty();
+		}
+		if (!why.empty()) return why;
+	}
+	return full == lighter ? std::string() : "number of surfaces";
 }
 
 W3DStopHit W3D_Model_Levels_Stop()

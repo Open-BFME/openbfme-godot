@@ -112,10 +112,49 @@ TEST_CASE("model levels: stop S-7777 names what differs from retail")
 TEST_CASE("model levels: the surface is measured in the bind pose")
 {
 	const HTreePose bind = twoBones();
-	CHECK(W3D_Mesh_Surface_Area(triangle(false), bind, 0) == 6.0);
-	CHECK(W3D_Mesh_Surface_Area(triangle(false), bind, 1) == 6.0); // moved, not stretched
+	auto area = [&](const MeshRenderData &mesh, int bone) {
+		double out = 1.0; // it adds to what is there
+		REQUIRE(W3D_Mesh_Surface_Area(mesh, bind, bone, out));
+		return out - 1.0;
+	};
+	CHECK(area(triangle(false), 0) == 6.0);
+	CHECK(area(triangle(false), 1) == 6.0); // moved, not stretched
 	// the third corner hangs on the second bone: (3, 0, 0) and (0, 4, 10) span half of |(0, -30, 12)|
-	CHECK(W3D_Mesh_Surface_Area(triangle(true), bind, 0) == 0.5 * std::sqrt(30.0 * 30.0 + 12.0 * 12.0));
+	CHECK(area(triangle(true), 0) == (1.0 + 0.5 * std::sqrt(30.0 * 30.0 + 12.0 * 12.0)) - 1.0);
+}
+
+TEST_CASE("model levels: a mesh with a bone outside the skeleton is refused, not measured")
+{
+	const HTreePose bind = twoBones();
+	double area = 5.0;
+	CHECK_FALSE(W3D_Mesh_Surface_Area(triangle(false), bind, 2, area));
+	CHECK_FALSE(W3D_Mesh_Surface_Area(triangle(false), bind, -1, area));
+	MeshRenderData skin = triangle(true);
+	skin.Bone0[2] = 2; // a file made for a larger skeleton
+	CHECK_FALSE(W3D_Mesh_Surface_Area(skin, bind, 0, area));
+	skin = triangle(true);
+	skin.Bone1[0] = 9; // the second bone of a vertex counts only with a weight
+	CHECK(W3D_Mesh_Surface_Area(skin, bind, 0, area));
+	area = 5.0;
+	skin.Weight0[0] = 0.5f;
+	skin.Weight1[0] = 0.5f;
+	CHECK_FALSE(W3D_Mesh_Surface_Area(skin, bind, 0, area));
+	CHECK(area == 5.0); // as it was
+}
+
+TEST_CASE("model levels: each surface needs a surface of its own with the same material")
+{
+	auto compare = [](const std::vector<std::string> &full, const std::vector<std::string> &lighter) {
+		return W3D_Pair_Level_Surfaces(full.size(), lighter.size(), [&](std::size_t i, std::size_t k) { return full[i] == lighter[k] ? std::string() : std::string("texture"); });
+	};
+	CHECK(compare({}, {}) == "");
+	CHECK(compare({ "steel", "cloth" }, { "cloth", "steel" }) == ""); // in any order
+	CHECK(compare({ "steel", "steel", "cloth" }, { "steel", "cloth", "steel" }) == "");
+	CHECK(compare({ "steel", "cloth" }, { "steel", "wood" }) == "texture");
+	CHECK(compare({ "steel", "steel" }, { "steel" }) == "number of surfaces"); // one lost
+	CHECK(compare({ "steel" }, { "steel", "steel" }) == "number of surfaces"); // one more
+	CHECK(compare({ "steel", "steel", "cloth" }, { "steel", "cloth", "cloth" }) == "texture"); // as many, but one steel surface became cloth
+	CHECK(compare({ "steel", "cloth", "cloth" }, { "steel", "steel", "cloth" }) == "texture");
 }
 
 TEST_CASE("model levels: the parts of two versions pair one to one")

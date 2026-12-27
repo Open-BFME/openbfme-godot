@@ -1510,25 +1510,13 @@ std::vector<std::string> W3DInstancer::level_names(const std::string &name) cons
 	return out;
 }
 
-// "" when both meshes are drawn with the same materials, in any order. Some of the games' lighter files are not: RotWK repainted the orc warrior
-// (MUOrcWar_SKN) and left its M and L files with the old colours, and the shield of GUMAArms_SKNL has another shader. That would show at the switch.
-std::string W3DInstancer::material_difference(const MeshGpu &a, const MeshGpu &b)
+// "" when both meshes are drawn with the same materials. Some of the games' lighter files are not: RotWK repainted the orc warrior (MUOrcWar_SKN) and left
+// its M and L files with the old colours, and the shield of GUMAArms_SKNL has another shader. That would show at the switch.
+std::string W3DInstancer::material_difference(const MeshGpu &full, const MeshGpu &lighter)
 {
-	auto missing = [](const MeshGpu &from, const MeshGpu &in) {
-		std::string why;
-		for (std::size_t i = 0; i < from.Materials.size(); ++i)
-		{
-			why = "material";
-			for (std::size_t k = 0; k < in.Materials.size() && !why.empty(); ++k)
-			{
-				why = W3D_Material_Difference(from.Keys[i], from.Materials[i], in.Keys[k], in.Materials[k]);
-			}
-			if (!why.empty()) break;
-		}
-		return why;
-	};
-	const std::string why = missing(b, a);
-	return why.empty() ? missing(a, b) : why;
+	return W3D_Pair_Level_Surfaces(full.Materials.size(), lighter.Materials.size(), [&](std::size_t i, std::size_t k) {
+		return W3D_Material_Difference(full.Keys[i], full.Materials[i], lighter.Keys[k], lighter.Materials[k]);
+	});
 }
 
 void W3DInstancer::build_levels(Model &m, Dictionary &report, PackedStringArray &notes, std::vector<W3DStopHit> &stops)
@@ -1547,13 +1535,14 @@ void W3DInstancer::build_levels(Model &m, Dictionary &report, PackedStringArray 
 	std::vector<ModelLevelMesh> fullParts;
 	std::size_t triangles = 0;
 	double area = 0.0;
+	bool bones = true; // every bone the meshes name is in the skeleton
 	for (DrawItem &d : m.Draws)
 	{
 		if (d.Mesh->HasSorted) continue;
 		full.push_back(&d);
 		fullParts.push_back({ partName(d.Sub->Name), d.Sub->BoneIndex, d.Mesh->Data.Skin });
 		triangles += d.Mesh->Data.TotalSurfaceTriangles();
-		area += W3D_Mesh_Surface_Area(d.Mesh->Data, bind, d.Sub->BoneIndex);
+		bones = W3D_Mesh_Surface_Area(d.Mesh->Data, bind, d.Sub->BoneIndex, area) && bones;
 	}
 	Array levels;
 	auto line = [&](const std::string &name, std::size_t count, const std::string &why) {
@@ -1572,8 +1561,8 @@ void W3DInstancer::build_levels(Model &m, Dictionary &report, PackedStringArray 
 		}
 		levels.push_back(e);
 	};
-	const bool any = m.Levels.Add(triangles, area);
-	line(AsciiStringUtil::lowered(m.Name), triangles, any ? "" : "the full model has no solid surface");
+	const bool any = bones && m.Levels.Add(triangles, area);
+	line(AsciiStringUtil::lowered(m.Name), triangles, any ? "" : bones ? "the full model has no solid surface" : "the full model names a bone that is not in its skeleton");
 	for (const std::string &name : names)
 	{
 		if (!any) break;
@@ -1609,7 +1598,11 @@ void W3DInstancer::build_levels(Model &m, Dictionary &report, PackedStringArray 
 			if (gpu->HasSorted) continue;
 			parts.push_back({ partName(sub.Name), sub.BoneIndex, gpu->Data.Skin });
 			triangles += gpu->Data.TotalSurfaceTriangles();
-			area += W3D_Mesh_Surface_Area(gpu->Data, bind, sub.BoneIndex);
+			if (!W3D_Mesh_Surface_Area(gpu->Data, bind, sub.BoneIndex, area))
+			{
+				why = sub.Name + " names a bone that is not in the skeleton";
+				break;
+			}
 			meshes.push_back(std::move(gpu));
 		}
 		std::vector<int> pairs;

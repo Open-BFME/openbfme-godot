@@ -14,14 +14,16 @@
 #include "Libraries/WWVegas/WW3D2/meshrender.h"
 #include "Libraries/WWVegas/WW3D2/w3dstops.h"
 
+#include <functional>
 #include <string>
 #include <vector>
 
 constexpr int W3D_MODEL_LEVELS = 3;                                      // the full model, M and L
 constexpr const char *W3D_MODEL_LEVEL_LETTERS[W3D_MODEL_LEVELS] = { "", "m", "l" }; // appended to the model's name
 
-// The surface of a mesh in the bind pose, in square model units. A rigid mesh hangs on `bone`; a skin brings its own bones.
-double W3D_Mesh_Surface_Area(const MeshRenderData &mesh, const HTreePose &bind, int bone);
+// Adds the surface of a mesh in the bind pose to `area`, in square model units. A rigid mesh hangs on `bone`; a skin brings its own bones. False, and
+// `area` as it was, when one of them is not in the skeleton: a mod's file may name one, and nothing before this rejects it.
+bool W3D_Mesh_Surface_Area(const MeshRenderData &mesh, const HTreePose &bind, int bone, double &area);
 
 // What pairing compares of one mesh of a version
 struct ModelLevelMesh
@@ -35,6 +37,10 @@ struct ModelLevelMesh
 // bone, and then one last pair whose names differ (the far soldier's body is MANATARMS_03). False + why when the two do not hold the same parts:
 // drawing half of each would lose a part or draw it twice.
 bool W3D_Pair_Level_Meshes(const std::vector<ModelLevelMesh> &full, const std::vector<ModelLevelMesh> &lighter, std::vector<int> &out, std::string &why);
+
+// Whether two meshes are drawn with the same materials, each surface of one with a surface of its own of the other, in any order. `difference(i, k)` is
+// "" for equal materials, else what sets them apart. Returns "" or what differs; equal surfaces are counted, so a lost one is noticed.
+std::string W3D_Pair_Level_Surfaces(std::size_t full, std::size_t lighter, const std::function<std::string(std::size_t, std::size_t)> &difference);
 
 // S-7777, reported once per instancer when a model gets its first lighter version
 W3DStopHit W3D_Model_Levels_Stop();
