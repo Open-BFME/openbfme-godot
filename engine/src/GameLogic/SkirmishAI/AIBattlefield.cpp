@@ -20,11 +20,14 @@
 #include "GameLogic/Module/GateModules.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Module/SlavedUpdate.h"
+#include "GameLogic/Module/SpellEffectModules.h"
 #include "GameLogic/Module/TerrainResourceBehavior.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/SkirmishAI/AIArsenal.h"
+#include "GameLogic/SkirmishAI/AIFair.h"
 #include "GameLogic/SkirmishAI/AIKnowledge.h"
 
 #include <algorithm>
@@ -235,8 +238,13 @@ void AIBattlefield::readOwn(GameLogic &logic, const Player &self)
 	std::vector<Foundation> foundations;
 	for (const Object *o = logic.getFirstObject(); o; o = o->getNextObject())
 	{
-		if (o->isEffectivelyDead() || o->getControllingPlayer() != &self || !o->getPosition() || !o->getTemplate())
+		if (o->isEffectivelyDead() || !o->getPosition() || !o->getTemplate())
 		{
+			continue;
+		}
+		if (o->getControllingPlayer() != &self)
+		{
+			readBlasts(logic, self, *o);
 			continue;
 		}
 		const ThingTemplate &tt = *o->getTemplate();
@@ -306,6 +314,26 @@ void AIBattlefield::readOwn(GameLogic &logic, const Player &self)
 		hasHome = true;
 		homeX = home->x;
 		homeY = home->y;
+	}
+}
+
+// an arrow volley shows itself at once and comes down as long after that every time: who sees it knows where and when
+void AIBattlefield::readBlasts(const GameLogic &logic, const Player &self, const Object &o)
+{
+	const Player *owner = o.getControllingPlayer();
+	if (!owner || !is(logic, *o.getTemplate(), "UNATTACKABLE") || self.getRelationship(owner) != ENEMIES || !AIFair::isCellClear(logic, self, o.getPosition()->x, o.getPosition()->y))
+	{
+		return;
+	}
+	if (const FireWeaponUpdate *fires = dynamic_cast<const FireWeaponUpdate *>(o.findModule("FireWeaponUpdate")))
+	{
+		for (const FireWeaponUpdate::Coming &shot : fires->comingShots())
+		{
+			if (const int radius = AIArsenal::blastRadius(*shot.weapon))
+			{
+				blasts.push_back(Blast{ SimMath::truncToInt32(o.getPosition()->x), SimMath::truncToInt32(o.getPosition()->y), radius, (int)(shot.after - logic.getFrame()) + 1 });
+			}
+		}
 	}
 }
 

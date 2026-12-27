@@ -783,18 +783,8 @@ void playSiege(starttest::Shared &world, const std::vector<FactionRoster> &roste
 		foes.push_back(AICombatModel::fromTestObject(f.logic, *f.logic.findObjectByID(id)));
 	}
 	const long long before = worth();
-	AICombatModel::Engagement field = AICombatModel::prepare(f.logic, own, foes, 500, 1000);
+	const AICombatModel::Engagement field = AICombatModel::prepare(f.logic, own, foes, 500, 1000);
 	AICombatModel::Aftermath after;
-	AICombatModel::estimate(field, 200, &after);
-	const long long wide = [&] { // without the limit of kRoomAtBuilding
-		long long sum = 0;
-		for (size_t i = 0; i < own.size(); ++i)
-		{
-			sum += own[i].value * after.ownHp[i] / std::max(1, own[i].hp);
-		}
-		return sum;
-	}();
-	field.crowds = true;
 	AICombatModel::estimate(field, 200, &after);
 	long long promised = 0;
 	int standing = 0;
@@ -832,8 +822,8 @@ void playSiege(starttest::Shared &world, const std::vector<FactionRoster> &roste
 	{
 		left += stands(id) ? 1 : 0;
 	}
-	std::printf("%s\t%d\t%lld\t%s\t%s\t%d\t%lld\t%lld\t%d\t%d\t%lld\t%d\t%d\n", unit.name.c_str(), count, before / 1000, fortress->getName().c_str(), towers > 0 ? tower->tmpl->getName().c_str() : "-", towers,
-		wide * 1000 / std::max(1LL, before), promised * 1000 / std::max(1LL, before), standing, after.steps, worth() * 1000 / std::max(1LL, before), left, frame / 5);
+	std::printf("%s\t%d\t%lld\t%s\t%s\t%d\t%lld\t%d\t%d\t%lld\t%d\t%d\n", unit.name.c_str(), count, before / 1000, fortress->getName().c_str(), towers > 0 ? tower->tmpl->getName().c_str() : "-", towers,
+		promised * 1000 / std::max(1LL, before), standing, after.steps, worth() * 1000 / std::max(1LL, before), left, frame / 5);
 	std::fflush(stdout);
 }
 
@@ -1052,7 +1042,7 @@ int main(int argc, char **argv)
 
 	if (sieges > 0)
 	{
-		std::printf("unit\tsquads\tworth\tfortress\ttower\ttowers\tpromised with room for all\tpromised left\tpromised standing\tsteps\tleft\tstanding\tseconds\n");
+		std::printf("unit\tsquads\tworth\tfortress\ttower\ttowers\tpromised left\tpromised standing\tsteps\tleft\tstanding\tseconds\n");
 		int i = 0;
 		for (size_t r = 0; r < rosters.size(); ++r)
 		{
@@ -1148,6 +1138,19 @@ int main(int argc, char **argv)
 			const FightStats r = playFight(*s, rosters, sc, seed, 0, 0, maxFrames);
 			const int survA = (int)(r.endMilli[0] * 1000 / std::max(1LL, r.startMilli[0]));
 			const int survB = (int)(r.endMilli[1] * 1000 / std::max(1LL, r.startMilli[1]));
+			if (verbose)
+			{
+				std::string lists[2]; // one line a fight: what was left of both sides, what the model promised, and who fought
+				for (int side = 0; side < 2; ++side)
+				{
+					for (const auto &sp : sc.army[side])
+					{
+						lists[side] += (lists[side].empty() ? "" : ",") + sp.unit.name + (sp.upgraded ? "+" : "");
+					}
+				}
+				std::fprintf(stderr, "FIGHT\t%u\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%s\t%s\n", seed, rosters[(size_t)sc.factionIdx[0]].name.c_str(), rosters[(size_t)sc.factionIdx[1]].name.c_str(), survA, survB,
+					r.predicted.ownSurvivedPermille, r.predicted.enemySurvivedPermille, r.frames, lists[0].c_str(), lists[1].c_str());
+			}
 			if (survA == survB) continue; // exact tie
 			const bool actualAWins = survA > survB;
 			const bool predAWins = r.predicted.ownWins;

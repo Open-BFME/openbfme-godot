@@ -258,6 +258,20 @@ void FireWeaponUpdate::setWeapon(const WeaponTemplate *tmpl)
 	weaponHost().loadExtraWeapon(*m_weapon); // RW 0x6CEE0F
 }
 
+std::vector<FireWeaponUpdate::Coming> FireWeaponUpdate::comingShots() const
+{
+	std::vector<Coming> coming;
+	const std::uint32_t now = getObject()->logic().getFrame();
+	for (const Record &r : m_records)
+	{
+		if (r.oneShot && r.fireFrame != 0xFFFFFFFFu && r.fireFrame >= now)
+		{
+			coming.push_back(Coming{ r.weapon->getTemplate(), r.fireFrame });
+		}
+	}
+	return coming;
+}
+
 UpdateSleepTime FireWeaponUpdate::nextSleep() const
 {
 	std::uint32_t next = 0xFFFFFFFFu;

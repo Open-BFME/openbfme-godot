@@ -278,7 +278,7 @@ int AIForecast::razeSeconds(const Bodies &who, const Bodies &buildings) const
 		long long hurt = 0; // thousandths of a hit point in a frame
 		for (const Squad *s : who)
 		{
-			hurt += AIArsenal::weaponDamagePerFrame(m_logic, s->fighter, b->fighter) * (s->isRanged ? 1000 : busy) / 1000;
+			hurt += AIArsenal::weaponDamagePerFrame(m_logic, s->fighter, b->fighter) * (s->isRanged ? 1000 : busy) / 1000 * (AIArsenal::Tuning::byCount ? AICombatModel::strikesPm(*s, s->hp) : 1000) / 1000;
 		}
 		seconds += hurt > 0 ? std::min<long long>(kNever, (long long)b->hp * 1000 / (hurt * kFramesPerSecond) + kBetweenBuildings) : kNever;
 	}

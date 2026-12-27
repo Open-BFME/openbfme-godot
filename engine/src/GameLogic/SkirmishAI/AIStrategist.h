@@ -59,6 +59,7 @@ public:
 		Capture, ///< take a flag
 		Scout,   ///< have a look at the place
 		Raid,    ///< alone: raze the target, or look for one at the place
+		Huddle,  ///< back to the place without a fight, and there against those who come
 		COUNT
 	};
 	struct Order
@@ -139,6 +140,8 @@ private:
 	std::vector<const AIBattlefield::Own *> partyTo(const View &v, ObjectID flag) const; ///< all who go for it
 	int partyLeft(const View &v, const std::vector<const AIBattlefield::Own *> &who, int x, int y, bool march) const;
 	void sendRaiders(View &v);
+	struct RaidWay;
+	RaidWay raidWay(View &v, const AIBattlefield::Own &who, const AIBattlefield::Target &farm) const;
 	bool raid(View &v, const AIBattlefield::Own &who);
 	bool stillRaids(View &v, const AIBattlefield::Own &who, const Order &errand);
 	void search(View &v);
@@ -149,12 +152,12 @@ private:
 	void tellEconomy(View &v);
 	void tellSpells(View &v);
 	void workGates(View &v);
-	void sellDoomed(const View &v) const;
 	void callBattalions(View &v) const;
 
 	std::vector<Site> sitesOf(const View &v, const std::vector<const AIBattlefield::Own *> &who) const;
-	bool holdsAtHome(const View &v, bool withHost) const;
+	bool holdsAtHome(const View &v, bool withHost, int left = 0) const; ///< `left`: per mille of them that must be left
 	bool sellsDearly(const View &v) const;
+	bool razesMore(const View &v) const;
 	struct Goal;
 	Goal bestGoal(const View &v, const std::vector<const AIBattlefield::Own *> &who) const;
 	void noteBands(const View &v) const;

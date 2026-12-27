@@ -1,6 +1,6 @@
 // OpenBFME. GPL-3.0.
 //
-// MatchFilm (Commander v2, phase 4): where everything of both players stood, every `every` frames, and which building stood from when to when. film.py draws it. It sees
+// MatchFilm (Commander v2, phase 4): where everything of the players stood, every `every` frames, and which building stood from when to when. film.py draws it. It sees
 // through the fog of war and only reads the game: it is for whoever looks at a match, never for a player in it.
 //
 //   buildings  id, side, kind ("fortress", "factory", "farm", "tower", "wall", "other"), name, x, y, worth, first frame, last frame (-1: still stood at the end),
@@ -13,7 +13,7 @@
 //   income     side, minute, who was paid (the data's name of a building; "kill" for the bounty of a fighter), resources, payments, for farms the sum of their shares of
 //              the ground they need, thousandths
 //
-// Sides: 0 and 1 are the players, 2 is everybody else who is the first one's enemy (creeps and their lairs).
+// Sides: 0 and up are the players in the order of their seats; the number after the last one is everybody else who is the first one's enemy (creeps and their lairs).
 
 #pragma once
 
@@ -41,11 +41,13 @@
 #include <sstream>
 #include <string>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 class MatchFilm
 {
 public:
-	MatchFilm(GameLogic &logic, const Player *a, const Player *b, int every) : m_logic(logic), m_players{ a, b }, m_every(every)
+	MatchFilm(GameLogic &logic, std::vector<const Player *> players, int every) : m_logic(logic), m_players(std::move(players)), m_every(every)
 	{
 		if (m_every > 0)
 		{
@@ -95,7 +97,7 @@ public:
 		for (const Object *o = m_logic.getFirstObject(); o; o = o->getNextObject())
 		{
 			const Player *owner = o->getControllingPlayer();
-			const int side = owner == m_players[0] ? 0 : (owner == m_players[1] ? 1 : (owner && m_players[0] && m_players[0]->getRelationship(owner->getDefaultTeam()) == ENEMIES ? 2 : -1));
+			const int player = sideOf(owner), side = player < 0 && owner && m_players[0]->getRelationship(owner->getDefaultTeam()) == ENEMIES ? (int)m_players.size() : player;
 			if (side < 0 || o->isEffectivelyDead() || !o->getPosition())
 			{
 				continue;
@@ -122,7 +124,7 @@ public:
 			m_names.try_emplace(o->getID(), tt.getName());
 			shot << (shot.tellp() > 0 ? "," : "") << "[" << o->getID() << "," << side << ",\"" << (worker ? "worker" : unitKind(*o)) << "\"," << x << "," << y << "," << ArmyValue::milliValue(*o) / 1000 << "," << points[o->getID()] << "]";
 			const AIUpdateInterface *ai = o->getAIUpdateInterface();
-			if (side < 2 && ai)
+			if (player >= 0 && ai)
 			{
 				const AIStateMachine *machine = ai->stateMachineOrNull();
 				const std::array<int, 3> &men = hands[o->getID()];
@@ -194,10 +196,17 @@ public:
 	}
 
 private:
+	// the seat of a player; -1: he is none of them
+	int sideOf(const Player *owner) const
+	{
+		const auto it = std::find(m_players.begin(), m_players.end(), owner);
+		return owner && it != m_players.end() ? (int)(it - m_players.begin()) : -1;
+	}
+
 	void notePaid(const Economy::IncomeEvent &e)
 	{
 		const Player *owner = m_logic.players().getNthPlayer(e.playerIndex);
-		const int side = owner == m_players[0] ? 0 : (owner == m_players[1] ? 1 : -1);
+		const int side = sideOf(owner);
 		const Object *o = m_logic.findObjectByID(e.object);
 		if (side < 0 || !o)
 		{
@@ -220,7 +229,7 @@ private:
 		for (const Object *o = m_logic.getFirstObject(); o; o = o->getNextObject())
 		{
 			const Player *owner = o->getControllingPlayer();
-			const int side = owner && owner == m_players[0] ? 0 : (owner && owner == m_players[1] ? 1 : -1);
+			const int side = sideOf(owner);
 			const ThingTemplate &tt = *o->getTemplate();
 			if (side < 0 || is(tt, "HORDE") || is(tt, "PROJECTILE"))
 			{
@@ -313,7 +322,7 @@ private:
 	}
 
 	GameLogic &m_logic;
-	std::array<const Player *, 2> m_players;
+	std::vector<const Player *> m_players;
 	int m_every;
 	unsigned m_stamp = 0;
 	std::map<ObjectID, Building> m_buildings;

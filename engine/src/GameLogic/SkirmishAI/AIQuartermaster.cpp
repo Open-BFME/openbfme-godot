@@ -140,7 +140,6 @@ const std::vector<AIPlan::Field> &AIPlan::fields()
 		{ "caution", &AIPlan::caution },
 		{ "reach", &AIPlan::reach },
 		{ "danger", &AIPlan::danger },
-		{ "harmless", &AIPlan::harmless },
 		{ "roomFarms", &AIPlan::roomFarms },
 		{ "workerFear", &AIPlan::workerFear },
 		{ "payThere", &AIPlan::payThere },
@@ -181,10 +180,13 @@ const std::vector<AIPlan::Field> &AIPlan::fields()
 		{ "lossWorth", &AIPlan::lossWorth },
 		{ "killWorth", &AIPlan::killWorth },
 		{ "parity", &AIPlan::parity },
+		{ "dodge", &AIPlan::dodge },
 		{ "raidShare", &AIPlan::raidShare },
 		{ "raiders", &AIPlan::raiders },
 		{ "raidDares", &AIPlan::raidDares },
-		{ "sellDoomed", &AIPlan::sellDoomed },
+		{ "raidRound", &AIPlan::raidRound },
+		{ "front", &AIPlan::front },
+		{ "huddle", &AIPlan::huddle },
 		{ "guardReach", &AIPlan::guardReach },
 		{ "guardLeft", &AIPlan::guardLeft },
 		{ "guardMost", &AIPlan::guardMost },
@@ -197,7 +199,8 @@ const std::vector<AIPlan::Field> &AIPlan::fields()
 		{ "lairGuards", &AIPlan::lairGuards },
 		{ "creepWorth", &AIPlan::creepWorth },
 		{ "finish", &AIPlan::finish },
-		{ "razeFast", &AIPlan::razeFast },
+		{ "press", &AIPlan::press },
+		{ "engines", &AIPlan::engines },
 		{ "flagParty", &AIPlan::flagParty },
 		{ "flagWay", &AIPlan::flagWay },
 		{ "swap", &AIPlan::swap },
@@ -275,13 +278,6 @@ void AIQuartermaster::countBurned(const Scene &s)
 	m_burned.erase(std::remove_if(m_burned.begin(), m_burned.end(), [&](std::uint32_t frame) { return s.now - frame > kBurnedLately; }), m_burned.end());
 }
 
-bool AIQuartermaster::hurtsNobody(const GameLogic &logic, const ThingTemplate &tt)
-{
-	const Economy &eco = logic.economy();
-	return eco.templateKindOf(tt, "DOZER") || (eco.templateKindOf(tt, "STRUCTURE")
-		&& (AIBattlefield::earns(tt) || AIBattlefield::isWall(logic, tt) || AIBattlefield::isGate(logic, tt) || eco.templateKindOf(tt, "CAPTURABLE") || eco.templateKindOf(tt, "LINKED_TO_FLAG")));
-}
-
 void AIQuartermaster::lookAround(Scene &s, const AIKnowledge &known)
 {
 	const TerrainLogic *map = s.logic.terrain();
@@ -312,7 +308,7 @@ void AIQuartermaster::lookAround(Scene &s, const AIKnowledge &known)
 		// so a passing scout never marks 4,000+ farm sites "dangerous"! Keep full memory for static structures.
 		const std::uint32_t expiry = r.kind == AIKnowledge::Kind::Structure ? kStillThere : 150u;
 		const bool there = r.state != AIKnowledge::State::Lost || (!r.placeEmpty && s.now - r.lastSeen < expiry);
-		if (there && r.kind != AIKnowledge::Kind::Pickup && owner && s.self.getRelationship(owner) == ENEMIES && !(plan.harmless > 0 && r.tmpl && hurtsNobody(s.logic, *r.tmpl)))
+		if (there && r.kind != AIKnowledge::Kind::Pickup && owner && s.self.getRelationship(owner) == ENEMIES)
 		{
 			s.dangers.push_back(Disc{ r.position, plan.danger });
 		}

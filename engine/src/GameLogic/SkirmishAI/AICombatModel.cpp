@@ -147,15 +147,6 @@ void fillCrushAndFlags(const GameLogic &logic, const ThingTemplate &tt, AICombat
 	fillStanceModifiers(tt, sq.fighter, sq);
 }
 
-// Live DPS fraction in per mille: single-entity heroes/monsters deal 100% DPS until dead; hordes scale by discrete living soldiers!
-int liveDpsPm(int hp, int maxHp, int memberCount)
-{
-	if (hp <= 0) return 0;
-	if (memberCount <= 1) return 1000;
-	const int liveMen = std::clamp((int)(((long long)hp * memberCount + maxHp - 1) / std::max(1, maxHp)), 1, memberCount);
-	return liveMen * 1000 / memberCount;
-}
-
 int stepMoveDist(int speed)
 {
 	return std::max(0, speed * AICombatModel::kStepFrames / 100);
@@ -371,6 +362,15 @@ AICombatModel::Squad AICombatModel::fromTestObject(GameLogic &logic, const Objec
 	return sq;
 }
 
+int AICombatModel::strikesPm(const Squad &s, int hp)
+{
+	if (hp <= 0) return 0;
+	if (s.memberCount <= 1) return 1000;
+	const int liveMen = std::clamp((int)(((long long)hp * s.memberCount + s.maxHp - 1) / std::max(1, s.maxHp)), 1, s.memberCount);
+	const int live = liveMen * 1000 / s.memberCount;
+	return s.isRanged || !AIArsenal::Tuning::byCount ? live : live * AIArsenal::reaching(liveMen) / AIArsenal::reaching(s.memberCount);
+}
+
 AICombatModel::Engagement AICombatModel::prepare(GameLogic &logic, std::vector<Squad> own, std::vector<Squad> enemy, int retreatX, int retreatY, const AIArsenal::Tuning &tuning)
 {
 	Engagement eng;
@@ -552,7 +552,7 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 				if (ownHp[a] <= 0) continue;
 				threat += eng.dpsEnemyToOwn[j * nO + a];
 			}
-			const long long liveThreat = threat * liveDpsPm(enemyHp[j], eng.enemy[j].maxHp, eng.enemy[j].memberCount) / 1000;
+			const long long liveThreat = threat * AICombatModel::strikesPm(eng.enemy[j], enemyHp[j]) / 1000;
 			sc = (effDps > 0 && !insideMinRange ? (liveThreat * 100 / (10 + walkSteps * (me.isRanged ? 3 : 6)) + effDps) / revengePen : -1000000) - d / 10;
 			break;
 		}
@@ -758,8 +758,8 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 
 			const int d = dist2d(oX[i], oY[i], eX[j], eY[j]);
 			const int foeStIdx = std::clamp(eng.enemy[j].stance, 1, 3);
-			const int myLive = liveDpsPm(oHp[i], me.maxHp, me.memberCount);
-			const int foeLive = liveDpsPm(eHp[j], eng.enemy[j].maxHp, eng.enemy[j].memberCount);
+			const int myLive = AICombatModel::strikesPm(me, oHp[i]);
+			const int foeLive = AICombatModel::strikesPm(eng.enemy[j], eHp[j]);
 
 			if (me.minRange > 0 && d < me.minRange)
 			{
@@ -867,8 +867,8 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 				if (dist2d(eX[j], eY[j], oX[i], oY[i]) > std::max(30, foe.range)) continue;
 			}
 			const int ownStIdx = std::clamp(i < ownAssign.size() ? ownAssign[i].stance : eng.own[i].stance, 1, 3);
-			const int foeLive = liveDpsPm(eHp[j], foe.maxHp, foe.memberCount);
-			const int myLive = liveDpsPm(oHp[i], eng.own[i].maxHp, eng.own[i].memberCount);
+			const int foeLive = AICombatModel::strikesPm(foe, eHp[j]);
+			const int myLive = AICombatModel::strikesPm(eng.own[i], oHp[i]);
 
 			if (foe.canTrample && dist2d(eX[j], eY[j], oX[i], oY[i]) <= 65)
 			{

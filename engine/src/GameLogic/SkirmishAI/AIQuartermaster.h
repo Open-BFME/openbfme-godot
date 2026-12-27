@@ -50,7 +50,6 @@ public:
 	typedef std::function<void(const std::string &)> Journal;
 	void setJournal(Journal journal) { m_journal = std::move(journal); } ///< why it does what it does (tools only)
 	long long refunded() const { return m_refunded; } ///< the score counts prices that come back as earned
-	static bool hurtsNobody(const GameLogic &logic, const ThingTemplate &tt); ///< a farm, a wall, a flag, a worker
 	// whether the straight way from - place keeps clear of an enemy; `going`: the worker has set out already
 	static bool keepsClear(const Coord3D &from, const Coord3D &place, const Coord3D &enemy, int danger, bool going);
 

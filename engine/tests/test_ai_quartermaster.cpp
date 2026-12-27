@@ -289,25 +289,6 @@ TEST_CASE("ai quartermaster retail: behind those who fight hand to hand a battal
 	}
 }
 
-TEST_CASE("ai quartermaster retail: farms, walls, flags and workers hurt nobody, soldiers and the buildings they come from do")
-{
-	OPENBFME_REQUIRE_START(s);
-	commandertest::Game g(*s, "FactionMen");
-	auto harmless = [&](const char *name) {
-		const ThingTemplate *tt = g.logic().things().findTemplate(name);
-		REQUIRE_MESSAGE(tt != nullptr, name);
-		return AIQuartermaster::hurtsNobody(g.logic(), *tt);
-	};
-	for (const char *name : { "GondorFarm", "WildMineShaft", "ElvenMallornTree", "Outpost", "CaptureFlag", "MenPorter" })
-	{
-		CHECK_MESSAGE(harmless(name), name);
-	}
-	for (const char *name : { "GondorBarracks", "GondorFighterHorde", "MenFortressCitadel", "GondorTrebuchet" })
-	{
-		CHECK_MESSAGE(!harmless(name), name);
-	}
-}
-
 TEST_CASE("ai quartermaster retail: where no more farms can earn, one is built for its command points")
 {
 	OPENBFME_REQUIRE_START(s);

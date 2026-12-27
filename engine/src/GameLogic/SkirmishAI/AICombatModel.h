@@ -127,6 +127,10 @@ public:
 		int foesDown = 0;   ///< the steps until no enemy but buildings was left; `steps` when some lived on
 	};
 
+	// Per mille of its full strength that a squad with so many hit points left strikes with: a single hero or monster all of it until it is dead, a horde what its living
+	// men do. The fewer they are, the more of them find an enemy (AIArsenal::reaching)
+	static int strikesPm(const Squad &s, int hp);
+
 	// Build a Squad from one of our own live objects
 	static Squad fromOwnObject(GameLogic &logic, const Player &self, const Object &obj);
 	// Build a Squad strictly from an AIKnowledge record (fog-of-war safe; reads upgrades only when Visible)

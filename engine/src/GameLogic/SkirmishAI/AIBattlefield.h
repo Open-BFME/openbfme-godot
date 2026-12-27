@@ -95,6 +95,13 @@ public:
 		int x = 0, y = 0;
 	};
 
+	struct Blast ///< a spell that an enemy cast in sight and that has not come down yet
+	{
+		int x = 0, y = 0;
+		int radius = 0;
+		int frames = 0; ///< until it comes down
+	};
+
 	static constexpr int kLeastWorth = 100; ///< a summon costs nothing and still fights
 
 	AIBattlefield(const GameLogic &logic, const Player &self, const AIKnowledge &known);
@@ -107,6 +114,7 @@ public:
 	std::vector<Lair> lairs;
 	std::vector<Flag> flags;
 	std::vector<Prize> prizes;
+	std::vector<Blast> blasts;
 	bool hasHome = false;
 	int homeX = 0, homeY = 0;    ///< the fortress; without one the dearest building that keeps us in the game
 	int minX = 0, minY = 0, maxX = 0, maxY = 0; ///< where an order may point to
@@ -125,6 +133,7 @@ public:
 
 private:
 	void readOwn(GameLogic &logic, const Player &self);
+	void readBlasts(const GameLogic &logic, const Player &self, const Object &o);
 	void readKnown(GameLogic &logic, const Player &self, const AIKnowledge &known);
 	void readBounds(const GameLogic &logic);
 };

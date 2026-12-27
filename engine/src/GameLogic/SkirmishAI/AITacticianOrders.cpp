@@ -26,6 +26,8 @@ constexpr int kReachOfColumn = 500;        // reinforcements have somewhere to b
 constexpr int kReachOfCreeps = 420;
 constexpr int kLeash = 1500;               // from the place that is defended
 constexpr int kGuardLeash = 750;           // from the place of an attack that some squads were sent to meet: the next one is for others
+constexpr int kHuddled = 500;              // who is farther than this from the place where all wait goes there first
+constexpr int kHuddleLeash = 650;          // and an enemy who is nearer to it than this is met
 constexpr int kRazeReach = 1000;
 constexpr int kHoldsPlace = 1400;          // a razeHold above this keeps the place at a building as well
 constexpr int kGateWay = 160;              // a closed gate this near to the straight way is in the way
@@ -40,6 +42,8 @@ constexpr int kBehind = 2500;              // who is farther behind than this is
 constexpr int kDrawUpFrom = 1000;          // between these distances from the target a band closes its ranks
 constexpr int kDrawUpTo = 1900;
 constexpr int kRanks = 450;                // the radius of closed ranks
+constexpr int kSquadRadius = 60;           // so far from its middle a squad still has men
+constexpr int kBesideBlast = 60;           // who stands no farther than this from the circle of a spell stays out of it
 
 using Task = AIStrategist::Task;
 using Band = AIStrategist::Band;
@@ -109,6 +113,10 @@ void AITactician::carryOut(const GameLogic &logic, const Player &self, const AIK
 		}
 		all.push_back(Unit{ &own, own.squad });
 		all.back().squad.underFire = feelsFire(*own.obj, t.now);
+		if (plan.dodge > 0 && dodges(t, all.back()))
+		{
+			continue;
+		}
 		bands[(size_t)member->second.band].push_back(&all.back());
 	}
 	std::map<std::pair<int, int>, Units> guards; // who meets the same attack
@@ -147,6 +155,42 @@ void AITactician::carryOut(const GameLogic &logic, const Player &self, const AIK
 	}
 }
 
+// who stands where a spell comes down leaves its circle by the shortest way, if he can be out in time, and takes no other order until it has come down
+bool AITactician::dodges(Turn &t, const Unit &unit)
+{
+	for (const AIBattlefield::Blast &b : t.field.blasts)
+	{
+		const int safe = b.radius + kSquadRadius, d = dist(unit.squad.x, unit.squad.y, b.x, b.y);
+		if (d >= safe + kBesideBlast || (long long)(safe - d) * 100 > (long long)unit.squad.speed * b.frames || !mayTakeOrders(unit))
+		{
+			continue;
+		}
+		if (d >= safe)
+		{
+			return true;
+		}
+		const int dx = d > 0 ? unit.squad.x - b.x : 1, dy = d > 0 ? unit.squad.y - b.y : 0, out = safe + kBesideBlast / 2;
+		int x = b.x + dx * out / std::max(1, d), y = b.y + dy * out / std::max(1, d);
+		t.field.clamp(x, y);
+		OrderMemo &memo = m_memos[unit.squad.id];
+		if (memo.actionKind == 5 && dist(memo.dstX, memo.dstY, x, y) <= kBesideBlast)
+		{
+			return true;
+		}
+		if (t.act.move({ unit.squad.id }, (float)x, (float)y, AIActuator::Move::Normal) == AIActuator::Result::Sent)
+		{
+			memo.script = 0;
+			memo.actionKind = 5;
+			memo.target = INVALID_ID;
+			memo.dstX = x;
+			memo.dstY = y;
+			memo.frame = t.now;
+			return true;
+		}
+	}
+	return false;
+}
+
 void AITactician::runErrand(Turn &t, const Unit &unit, const AIStrategist::Order &order)
 {
 	OrderMemo &memo = m_memos[unit.squad.id];
@@ -156,7 +200,7 @@ void AITactician::runErrand(Turn &t, const Unit &unit, const AIStrategist::Order
 		return;
 	}
 	const int way = dist(unit.squad.x, unit.squad.y, order.x, order.y);
-	if (order.task == Task::Raid && way <= kRazeReach && std::any_of(t.field.targets.begin(), t.field.targets.end(), [&](const Target &b) { return b.id == order.target && b.visible; }))
+	if (order.task == Task::Raid && way <= kRazeReach && std::any_of(t.field.targets.begin(), t.field.targets.end(), [&](const Target &b) { return b.id == order.target && b.visible && dist(b.x, b.y, order.x, order.y) <= kRazeReach; }))
 	{
 		if ((memo.actionKind != 1 || memo.target != order.target || (idle && t.now >= memo.frame + kMarchRests)) && t.act.attack({ unit.squad.id }, order.target) == AIActuator::Result::Sent)
 		{
@@ -329,11 +373,18 @@ void AITactician::leadGroup(Turn &t, Band band, const AIStrategist::Order &order
 {
 	Units units;
 	std::copy_if(all.begin(), all.end(), std::back_inserter(units), [&](const Unit *u) { return mayTakeOrders(*u); });
+	const bool huddles = order.task == Task::Huddle;
+	if (huddles)
+	{
+		const auto out = std::stable_partition(units.begin(), units.end(), [&](const Unit *u) { return dist(u->squad.x, u->squad.y, order.x, order.y) <= kHuddled; });
+		march(t, Units(out, units.end()), order.x, order.y, true);
+		units.erase(out, units.end());
+	}
 	if (units.empty())
 	{
 		return;
 	}
-	const bool holds = order.task == Task::Gather || order.task == Task::Defend;
+	const bool holds = huddles || order.task == Task::Gather || order.task == Task::Defend;
 	int toPlace = INT_MAX, own = 0;
 	for (const Unit *u : units)
 	{
@@ -349,7 +400,7 @@ void AITactician::leadGroup(Turn &t, Band band, const AIStrategist::Order &order
 		}
 		return least;
 	};
-	const int leash = band != Band::Errand ? kLeash : kGuardLeash;
+	const int leash = huddles ? kHuddleLeash : band != Band::Errand ? kLeash : kGuardLeash;
 	std::vector<AICombatModel::Squad> foes;
 	int worth = 0;
 	for (const AIBattlefield::Foe &f : t.field.foes)
@@ -359,7 +410,7 @@ void AITactician::leadGroup(Turn &t, Band band, const AIStrategist::Order &order
 			continue;
 		}
 		const int d = nearestUnit(f.squad.x, f.squad.y);
-		if (d <= reach && (!holds || d <= kReachOfCreeps || dist(f.squad.x, f.squad.y, order.x, order.y) <= leash))
+		if (d <= reach && (!holds || (d <= kReachOfCreeps && !huddles) || dist(f.squad.x, f.squad.y, order.x, order.y) <= leash))
 		{
 			foes.push_back(f.squad);
 			worth += f.worth;
@@ -492,7 +543,7 @@ void AITactician::raze(Turn &t, const Units &units, bool foesNear)
 			{
 				continue;
 			}
-			const long long hurt = AIArsenal::weaponDamagePerFrame(const_cast<GameLogic &>(t.logic), u->squad.fighter, b.squad.fighter); // thousandths
+			const long long hurt = AIArsenal::weaponDamagePerFrame(const_cast<GameLogic &>(t.logic), u->squad.fighter, b.squad.fighter) * (AIArsenal::Tuning::byCount ? AICombatModel::strikesPm(u->squad, u->squad.hp) : 1000) / 1000; // thousandths
 			if (hurt <= 0)
 			{
 				continue;

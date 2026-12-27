@@ -172,9 +172,10 @@ AIActuator::Result castAtOrNear(const GameLogic &logic, AIActuator &act, int slo
 	{
 		return r;
 	}
-	static constexpr std::array<std::pair<int, int>, 16> kOffsets = {
+	static constexpr std::array<std::pair<int, int>, 24> kOffsets = {
 		{ { 140, 0 }, { -140, 0 }, { 0, 140 }, { 0, -140 }, { 240, 0 }, { -240, 0 }, { 0, 240 }, { 0, -240 },
-		  { 200, 200 }, { -200, 200 }, { 200, -200 }, { -200, -200 }, { 340, 0 }, { -340, 0 }, { 0, 340 }, { 0, -340 } }
+		  { 200, 200 }, { -200, 200 }, { 200, -200 }, { -200, -200 }, { 340, 0 }, { -340, 0 }, { 0, 340 }, { 0, -340 },
+		  { 360, 360 }, { -360, 360 }, { 360, -360 }, { -360, -360 }, { 600, 0 }, { -600, 0 }, { 0, 600 }, { 0, -600 } }
 	};
 	for (const auto &[ox, oy] : kOffsets)
 	{
@@ -513,7 +514,10 @@ std::vector<std::string> AISpellbook::think(const AICatalog &catalog, const AIHo
 
 	for (const Power &p : m_powers)
 	{
-		if (!p.spell.ready || !p.spell.power) continue;
+		if (!p.spell.ready || !p.spell.power || p.spell.button->hasOption(COMMAND_OPTION_NONPRESSABLE)) // that one works by itself from the day it is bought, and is always ready
+		{
+			continue;
+		}
 		if (p.industry.more > 0 && p.industry.reach > 0 && m_plan.spellIndustry > 0)
 		{
 			castIndustry(p, have, pays, did);
@@ -605,7 +609,9 @@ std::vector<std::string> AISpellbook::think(const AICatalog &catalog, const AIHo
 			const Spot at = bestSpotInt(visibleEnemyUnits, radius);
 			if (at.worth >= 550)
 			{
-				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, at.x, at.y, radius, false)));
+				// who is summoned cannot stand on a building, and comes beside it; volleys and curses fall where the enemies are or not at all
+				const bool summons = (p.spell.power->getFinalOverride()->getFlags() & SPF_NO_FORBIDDEN_OBJECTS) != 0;
+				did.push_back("cast " + p.spell.power->getName() + ": " + AIActuator::name(castAtOrNear(m_logic, m_act, p.spell.slot, at.x, at.y, radius, summons)));
 			}
 			continue;
 		}

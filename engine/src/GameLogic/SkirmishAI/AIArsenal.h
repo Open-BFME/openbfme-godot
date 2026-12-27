@@ -32,7 +32,8 @@ class WeaponTemplate;
 struct AIArsenalTuning
 {
 	int menApart = 32;       ///< world units between two men a blast can hit
-	int meleeShare = 600;    ///< per mille of a horde's men who reach the enemy in a melee
+	int meleeShare = 600;    ///< per mille of a horde's men who reach the enemy in a melee; see AIArsenal::reaching
+	static inline bool byCount = false; ///< EXPERIMENT (AIPlan::front): that share by the number of men
 	int trampleFrames = 50;  ///< between two men a rider runs over
 	int freeShots = 600;     ///< per mille of the enemy's way through the range that counts as unanswered
 	int burstsAt = 350;      ///< per mille of a building's radius: how far from its middle a projectile bursts on its walls
@@ -42,6 +43,10 @@ class AIArsenal
 {
 public:
 	typedef AIArsenalTuning Tuning;
+
+	// per mille of so many men who fight hand to hand at a time: nearly all of a few, less than half of a full horde. Measured in 110 matches, 4,500 squads in a
+	// melee: 3 men 870, 7 men 700, 11 men 540, 15 men 470, 20 men 350, whether they fight a squad or raze a building
+	static int reaching(int men, const Tuning &tuning = {}) { return men <= 1 ? 1000 : Tuning::byCount ? 24000 / (21 + 2 * men) : tuning.meleeShare; }
 
 	struct Hurt
 	{
@@ -105,6 +110,7 @@ public:
 	static long long tramplePassDamage(GameLogic &logic, const Fighter &a, const Fighter &b, const Tuning &tuning = {});
 	// crush-revenge damage (whole HP) inflicted by `victim` onto `crusher` when `crusher` collides frontally with `victim`
 	static long long crushRevengeDamage(GameLogic &logic, const Fighter &victim, const Fighter &crusher, const Tuning &tuning = {});
+	static int blastRadius(const WeaponTemplate &weapon); ///< the widest circle in which it hurts; 0: it hurts nobody
 	// how `a` does against `b` when equal money meets: 1000 even, more is better, kLeast .. kMost
 	static int trade(GameLogic &logic, const Fighter &a, const Fighter &b, const Tuning &tuning = {});
 	static constexpr int kLeast = 50, kMost = 20000;

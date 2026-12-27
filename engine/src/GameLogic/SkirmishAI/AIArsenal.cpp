@@ -142,10 +142,18 @@ AIArsenal::Weapon readWeapon(const WeaponTemplate &w, const UpgradeMaskType &hel
 	return out;
 }
 
-void addBonus(const std::string &name, AIArsenal::Bonus &to)
+typedef std::vector<const ModifierListTemplate *> Lists;
+
+// `has`: the lists it already has. Each is there once, however many levels name it, and one that replaces its category gives way to one that lasts as long (AttributeModifierPool::add)
+void addBonus(const std::string &name, Lists &has, AIArsenal::Bonus &to)
 {
 	const ModifierListTemplate *list = TheAttributeModifierStore ? TheAttributeModifierStore->find(name) : nullptr;
-	for (size_t i = 0; list && i < list->m_modifiers.size(); ++i)
+	if (!list || std::any_of(has.begin(), has.end(), [&](const ModifierListTemplate *l) { return l == list || (list->m_replaceInCategoryIfLongest && l->m_category == list->m_category); }))
+	{
+		return;
+	}
+	has.push_back(list);
+	for (size_t i = 0; i < list->m_modifiers.size(); ++i)
 	{
 		const ModifierListTemplate::Modifier &m = list->m_modifiers[i];
 		switch (m.type)
@@ -184,13 +192,14 @@ void addBonus(const std::string &name, AIArsenal::Bonus &to)
 AIArsenal::Bonus bonusOf(const ThingTemplate &tt, const UpgradeMaskType &held, int rank)
 {
 	AIArsenal::Bonus bonus;
+	Lists has;
 	const auto *levels = TheExperienceLevelSystem ? TheExperienceLevelSystem->levelsFor(tt.getName()) : nullptr;
 	for (size_t i = 0; levels && i < levels->size(); ++i)
 	{
 		const ExperienceLevelTemplate &level = *(*levels)[i];
 		for (size_t k = 0; !level.m_singlePlayerOnly && level.m_rank <= rank && k < level.m_attributeModifiers.size(); ++k)
 		{
-			addBonus(level.m_attributeModifiers[k], bonus);
+			addBonus(level.m_attributeModifiers[k], has, bonus);
 		}
 	}
 	for (const ThingTemplate::Nugget &n : tt.behaviorModules().nuggets())
@@ -198,7 +207,7 @@ AIArsenal::Bonus bonusOf(const ThingTemplate &tt, const UpgradeMaskType &held, i
 		const auto *upgrade = dynamic_cast<const AttributeModifierUpgradeModuleData *>(n.data.get());
 		if (upgrade && switchedOn(*upgrade, held))
 		{
-			addBonus(upgrade->m_attributeModifier, bonus);
+			addBonus(upgrade->m_attributeModifier, has, bonus);
 		}
 	}
 	return bonus;
@@ -316,6 +325,7 @@ long long hitFor(GameLogic &logic, const std::vector<AIArsenal::Hurt> &hurts, co
 {
 	long long sum = 0;
 	const int apart = std::max(1, tuning.menApart), away = victim.radius * tuning.burstsAt / 1000;
+	const int mostArmor = thousandths(logic.settings().attributeModifierArmorMaxBonus); // AdjustDamage's step 7
 	for (const AIArsenal::Hurt &h : hurts)
 	{
 		const DamageNugget &d = *h.nugget;
@@ -338,7 +348,7 @@ long long hitFor(GameLogic &logic, const std::vector<AIArsenal::Hurt> &hurts, co
 			armor = d.m_damageType == DAMAGE_UNRESISTABLE ? thousandths(victim.armor->m_damageScalar)
 			                                              : (long long)thousandths(victim.armor->getCoefficient(d.m_damageType)) * thousandths(victim.armor->m_damageScalar) / 1000;
 		}
-		armor = armor * std::max(0, 1000 - victim.bonus.armor[(size_t)d.m_damageType]) / 1000;
+		armor = armor * std::max(0, 1000 - std::min(mostArmor, victim.bonus.armor[(size_t)d.m_damageType])) / 1000;
 		const long long radius = SimMath::truncToInt32(std::min(d.m_radius, 1000.0f));
 		const long long arc = std::clamp(thousandths(SimMath::divf32(d.m_damageArc, 3.14159274f)), 0, 1000);
 		const long long hit = std::clamp(1000 + 3142 * radius * radius / (apart * apart) * arc / 1000, 1000LL, 1000LL * std::max(1, enemies)); // thousandths of a man
@@ -376,7 +386,7 @@ long long weaponHarm(GameLogic &logic, const AIArsenal::Man &by, const AIArsenal
 		{
 			each = each * std::clamp(40000LL / (40 + w.scatter), 250LL, 1000LL) / 1000;
 		}
-		each = w.melee && by.count > 1 ? each * tuning.meleeShare / 1000 : each;
+		each = w.melee && by.count > 1 ? each * AIArsenal::reaching(by.count, tuning) / 1000 : each;
 		const int likes = anyOf(kinds, w.preferred) ? 2 : w.choosy ? 1 : 0;
 		best = likes > liked ? each : likes == liked ? std::max(best, each) : best;
 		liked = std::max(liked, likes);
@@ -542,6 +552,18 @@ long long AIArsenal::damagePerFrame(GameLogic &logic, const Fighter &a, const Fi
 		}
 	}
 	return sum;
+}
+
+int AIArsenal::blastRadius(const WeaponTemplate &weapon)
+{
+	std::vector<Hurt> hurts;
+	addHurts(weapon, {}, 100, 0, hurts);
+	int widest = 0;
+	for (const Hurt &h : hurts)
+	{
+		widest = std::max(widest, SimMath::truncToInt32(std::clamp(h.nugget->m_radius, 0.0f, 1000.0f)));
+	}
+	return widest;
 }
 
 int AIArsenal::trade(GameLogic &logic, const Fighter &a, const Fighter &b, const Tuning &tuning)

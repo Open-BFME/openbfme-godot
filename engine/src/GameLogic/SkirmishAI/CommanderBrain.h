@@ -19,6 +19,7 @@ public:
 	std::unique_ptr<AICommanderBrain> fresh() const override { return std::make_unique<CommanderBrain>(); }
 	void think(const GameLogic &logic, const Player &self, const AIKnowledge &known, AIActuator &act) override
 	{
+		AIArsenalTuning::byCount = quartermaster.plan.front > 0; // EXPERIMENT
 		if (logic.getFrame() % AITactician::kTickPeriod != 0)
 		{
 			quartermaster.think(logic, self, known, act, &strategist.economy(), &strategist.spells());

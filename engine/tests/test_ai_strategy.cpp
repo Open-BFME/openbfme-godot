@@ -24,6 +24,7 @@
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/SlavedUpdate.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
+#include "GameLogic/Module/SpellEffectModules.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/PlayerCommands.h"
@@ -37,6 +38,7 @@
 #include "GameLogic/System/ShroudManager.h"
 
 #include <algorithm>
+#include <climits>
 #include <map>
 #include <set>
 #include <string>
@@ -256,15 +258,6 @@ const char kStratFlagIni[] =
 	"CommandSet StratTakerSet\n"
 	"  1 = Command_StratCapture\n"
 	"End\n"
-	"CommandButton Command_StratSell\n"
-	"  Command = SELL\n"
-	"End\n"
-	"CommandSet StratFarmSet\n"
-	"  6 = Command_StratSell\n"
-	"End\n"
-	"ChildObject StratSoldFarm StratFarm\n"
-	"  CommandSet = StratFarmSet\n"
-	"End\n"
 	"ChildObject StratTaker StratInfantry\n"
 	"  CommandSet = StratTakerSet\n"
 	"  Behavior = SpecialPowerModule ModuleTag_Capture\n"
@@ -313,6 +306,45 @@ struct StratFlagWorld : StratMapWorld
 		logic->reset();
 		TheCommandStore = savedCommands;
 		TheSpecialPowerStore = savedPowers;
+	}
+};
+
+// a spell that shows itself at once and comes down later, as the arrow volley does
+const char kStratVolleyWeapon[] =
+	"Weapon StratVolleyWeapon\n"
+	"  RadiusDamageAffects = ENEMIES NEUTRALS\n"
+	"  DamageNugget\n"
+	"    Damage = 800\n"
+	"    Radius = 100\n"
+	"    DamageType = PIERCE\n"
+	"    DeathType = NORMAL\n"
+	"  End\n"
+	"End\n";
+const char kStratVolley[] =
+	"Object StratVolley\n"
+	"  KindOf = NO_COLLIDE IMMOBILE UNATTACKABLE\n"
+	"  Body = ImmortalBody ModuleTag_Body\n"
+	"    MaxHealth = 1\n"
+	"    InitialHealth = 1\n"
+	"  End\n"
+	"  Behavior = FireWeaponUpdate ModuleTag_Falls\n"
+	"    FireWeaponNugget\n"
+	"      WeaponName = StratVolleyWeapon\n"
+	"      FireDelay = 4700\n"
+	"      OneShot = Yes\n"
+	"    End\n"
+	"  End\n"
+	"End\n";
+
+struct StratVolleyWorld : StratFogWorld
+{
+	StratVolleyWorld()
+	{
+		SpellEffectModules::registerAll(w.modules);
+		std::string err = w.load(kStratVolleyWeapon, INI_LOAD_OVERWRITE, "volleyweapon.ini");
+		REQUIRE_MESSAGE(err.empty(), err);
+		err = w.load(kStratVolley, INI_LOAD_OVERWRITE, "volley.ini");
+		REQUIRE_MESSAGE(err.empty(), err);
 	}
 };
 
@@ -623,30 +655,6 @@ TEST_CASE("ai strategy: enemies at two farms are met at both, and one place is g
 	CHECK(guards(true) == 0);
 }
 
-TEST_CASE("ai strategy: a farm that falls before anybody can help it is sold while it still pays something back")
-{
-	enum { Doomed, Never, Whole, Alone, TooSoon, Helped, Unsellable };
-	for (const int when : { Doomed, Never, Whole, Alone, TooSoon, Helped, Unsellable })
-	{
-		INFO(when);
-		StratFlagWorld w;
-		w.plan.sellDoomed = when == Never ? 0 : when == TooSoon ? 1 : 60;
-		w.unit("StratFortress", 'A', 400.0f, 400.0f);
-		Object *farm = w.unit(when == Unsellable ? "StratFarm" : "StratSoldFarm", 'A', 2500.0f, 400.0f);
-		if (when != Whole)
-		{
-			dynamic_cast<ActiveBody &>(*farm->getBodyModule()).internalChangeHealth(-30.0f);
-		}
-		w.squads(when == Alone ? 0 : 3, 'B', 2550.0f, 450.0f);
-		w.squads(when == Helped ? 9 : 1, 'A', when == Helped ? 2450.0f : 600.0f, 350.0f);
-		w.show(2500.0f, 400.0f, 400.0f);
-		w.toDecision();
-		AIStrategist strategist;
-		w.turn(strategist);
-		CHECK(std::count_if(w.sent.begin(), w.sent.end(), [](const GameMessage &m) { return m.getType() == MSG_SELL; }) == (when == Doomed ? 1 : 0));
-	}
-}
-
 TEST_CASE("ai strategy: a squad on its own burns a farm nobody guards, and leaves when the guards come")
 {
 	StratFogWorld w;
@@ -701,6 +709,104 @@ TEST_CASE("ai strategy: a squad on its own burns a farm nobody guards, and leave
 	w.toDecision();
 	w.turn(strategist, &tactician);
 	CHECK(std::any_of(strategist.members().begin(), strategist.members().end(), [](const auto &m) { return m.second.band == Band::Errand && m.second.errand.task == Task::Retire; }));
+}
+
+TEST_CASE("ai strategy: a squad goes round his base to the farm behind it")
+{
+	for (const int round : { 0, 1 })
+	{
+		INFO(round);
+		StratFogWorld w;
+		w.plan.raidRound = round;
+		w.unit("StratFortress", 'A', 400.0f, 400.0f);
+		w.unit("StratFarm", 'A', 600.0f, 300.0f);
+		w.squads(4, 'A', 500.0f, 500.0f);
+		w.unit("StratFortress", 'B', 2000.0f, 2000.0f);
+		w.squads(6, 'B', 2000.0f, 1900.0f);
+		const Object *behind = w.unit("StratFarm", 'B', 2900.0f, 2900.0f);
+		w.show(2000.0f, 2000.0f, 300.0f);
+		w.show(2900.0f, 2900.0f, 300.0f);
+		w.toDecision();
+		AIStrategist strategist;
+		AITactician tactician;
+		w.turn(strategist, &tactician);
+		auto raider = [&] {
+			return std::find_if(strategist.members().begin(), strategist.members().end(), [&](const auto &m) {
+				return m.second.band == Band::Errand && m.second.errand.task == Task::Raid && m.second.errand.target == behind->getID();
+			});
+		};
+		REQUIRE((raider() != strategist.members().end()) == (round == 1));
+		if (round == 0)
+		{
+			continue;
+		}
+		const ObjectID squad = raider()->first;
+		const auto next = [&] { return ICoord2D{ raider()->second.errand.x, raider()->second.errand.y }; };
+		CHECK(AICombatModel::dist2d(next().x, next().y, 2000, 2000) == 1400); // beside his base
+		int nearest = INT_MAX;
+		for (int i = 0; i < 600 && w.sent.back().getType() != MSG_DO_ATTACK_OBJECT; ++i)
+		{
+			w.frames(3);
+			w.turn(strategist, &tactician);
+			REQUIRE(raider() != strategist.members().end());
+			const Coord3D *at = w.logic->findObjectByID(squad)->getPosition();
+			nearest = std::min(nearest, AICombatModel::dist2d((int)at->x, (int)at->y, 2000, 1900));
+		}
+		CHECK(w.sent.back().getType() == MSG_DO_ATTACK_OBJECT);
+		CHECK(next().x == 2900);
+		CHECK(next().y == 2900);
+		const bool wide = nearest > 550;
+		CHECK(wide);
+	}
+}
+
+TEST_CASE("ai strategy: who is too weak for the enemies at a farm goes back to the fortress without a fight, and comes out together")
+{
+	for (const int huddle : { 0, 1 })
+	{
+		INFO(huddle);
+		StratFogWorld w;
+		w.plan.huddle = huddle;
+		w.unit("StratFortress", 'A', 400.0f, 400.0f);
+		w.unit("StratFarm", 'A', 1700.0f, 400.0f);
+		w.squads(2, 'A', 1300.0f, 400.0f);
+		w.squads(8, 'B', 1800.0f, 400.0f);
+		w.show(1600.0f, 400.0f, 600.0f);
+		w.toDecision();
+		AIStrategist strategist;
+		AITactician tactician;
+		w.turn(strategist, &tactician);
+		CHECK(strategist.order(Band::Host).task == (huddle ? Task::Huddle : Task::Gather));
+		CHECK(w.attacked.empty() == (huddle == 1));
+		if (huddle == 0)
+		{
+			continue;
+		}
+		auto farthest = [&] {
+			int most = 0;
+			for (const auto &[id, m] : strategist.members())
+			{
+				const Coord3D *at = w.logic->findObjectByID(id)->getPosition();
+				most = std::max(most, AICombatModel::dist2d((int)at->x, (int)at->y, 400, 400));
+			}
+			return most;
+		};
+		const auto home = [&] { return farthest() <= 500; };
+		for (int i = 0; i < 300 && !home(); ++i)
+		{
+			w.frames(3);
+			w.turn(strategist, &tactician);
+		}
+		CHECK(home());
+		CHECK(w.attacked.empty());
+		CHECK(strategist.order(Band::Host).task == Task::Huddle);
+
+		// with those who have come since it is enough
+		w.squads(16, 'A', 450.0f, 500.0f);
+		w.toDecision();
+		w.turn(strategist, &tactician);
+		CHECK(std::any_of(strategist.members().begin(), strategist.members().end(), [](const auto &m) { return m.second.guards(); }));
+	}
 }
 
 TEST_CASE("ai strategy: a farm that a power makes pay more is the one to burn")
@@ -918,6 +1024,7 @@ TEST_CASE("ai strategy: a squad on its way to a flag that pays does not run from
 		INFO(dares);
 		StratFlagWorld w;
 		w.plan.flagDares = dares;
+		w.plan.flagParty = 1; // alone
 		w.unit("StratFortress", 'A', 400.0f, 400.0f);
 		w.unit("StratTaker", 'A', 700.0f, 400.0f);
 		Object *flag = w.unit("StratFlag", 'B', 1800.0f, 400.0f);
@@ -1198,23 +1305,93 @@ TEST_CASE("ai strategy: with many times his soldiers the army pays more for the 
 	}
 }
 
-TEST_CASE("ai strategy: engines are bought until the army razes his base fast enough, or until there are two")
+TEST_CASE("ai strategy: an army that finishes the enemy stays under his towers while more falls of his base than of it")
 {
-	for (const int fast : { 0, 60, 200 })
+	enum { GoesHome, Stays, NotWorthIt };
+	for (const int what : { GoesHome, Stays, NotWorthIt })
 	{
-		INFO(fast);
+		INFO(what);
 		StratFogWorld w;
-		w.plan.razeFast = fast;
+		w.plan.press = what == GoesHome ? 0 : 1;
+		w.plan.countWorth = what == NotWorthIt ? 2000 : 20000;
+		w.plan.raidShare = 0;
+		w.unit("StratFortress", 'A', 400.0f, 400.0f);
+		w.squads(10, 'A', 2850.0f, 2850.0f);
+		w.unit("StratFortress", 'B', 3000.0f, 3000.0f);
+		std::vector<Object *> towers;
+		for (int i = 0; i < 14; ++i)
+		{
+			towers.push_back(w.unit("StratBarracks", 'B', 2700.0f + 50.0f * (float)i, 3150.0f));
+		}
+		w.show(3000.0f, 3000.0f, 600.0f);
+		w.toDecision();
+		AIStrategist strategist;
+		w.turn(strategist);
+		REQUIRE(strategist.order(Band::Host).task == Task::Assault);
+		for (Object *tower : towers)
+		{
+			tower->giveUpgrade("Upgrade_Barracks2");
+		}
+		w.squads(2, 'B', 3000.0f, 3400.0f);
+		for (int i = 0; i < 2; ++i)
+		{
+			w.toDecision();
+			w.turn(strategist);
+		}
+		CHECK((strategist.order(Band::Host).task == Task::Retire) == (what != Stays));
+	}
+}
+
+TEST_CASE("ai strategy: two engines are enough, or one for so many resources of soldiers")
+{
+	for (const int each : { 0, 1000000, 1 })
+	{
+		INFO(each);
+		StratFogWorld w;
+		w.plan.engines = each;
 		w.unit("StratFortress", 'A', 400.0f, 400.0f);
 		w.squads(2, 'A', 500.0f, 500.0f);
 		w.unit("StratRam", 'A', 700.0f, 500.0f);
 		w.unit("StratRam", 'A', 700.0f, 560.0f);
-		w.unit("StratBarracks", 'B', 3000.0f, 3000.0f); // takes them more than a minute
-		w.show(3000.0f, 3000.0f, 300.0f);
 		w.toDecision();
 		AIStrategist strategist;
 		w.turn(strategist);
-		CHECK((strategist.economy().structureShareBoost == -200) == (fast != 60));
+		CHECK((strategist.economy().structureShareBoost == -200) == (each != 1));
+	}
+}
+
+TEST_CASE("ai strategy: who sees a volley coming goes out of its circle, if he can be out in time")
+{
+	enum { Seen, Off, Hidden, Ours, Late };
+	for (const int when : { Seen, Off, Hidden, Ours, Late })
+	{
+		INFO(when);
+		StratVolleyWorld w;
+		w.plan.dodge = when == Off ? 0 : 1;
+		w.unit("StratFortress", 'A', 400.0f, 400.0f);
+		Object *under = w.unit("StratInfantry", 'A', 1000.0f, 1000.0f);
+		Object *far = w.unit("StratInfantry", 'A', 1000.0f, 1400.0f);
+		w.toDecision();
+		w.frames(6); // 24 to the next decision: the volley comes down right after it
+		const float x = when == Hidden ? 2500.0f : 1080.0f; // there nobody of ours sees it
+		w.unit("StratVolley", when == Ours ? 'A' : 'B', x, 1000.0f);
+		if (when != Late)
+		{
+			w.frames(6); // the strategist's next turn
+		}
+		else
+		{
+			w.toDecision();
+		}
+		AIStrategist strategist;
+		AITactician tactician;
+		w.turn(strategist, &tactician);
+		CHECK(AIBattlefield(*w.logic, *w.playerOf('A'), w.known).blasts.size() == (when == Hidden || when == Ours ? 0 : 1));
+		const auto memo = tactician.memos().find(under->getID());
+		const bool out = memo != tactician.memos().end() && memo->second.dstX == 1080 - 190 && memo->second.dstY == 1000;
+		CHECK(out == (when == Seen));
+		const auto other = tactician.memos().find(far->getID());
+		CHECK(!(other != tactician.memos().end() && other->second.dstX == 1080 - 190));
 	}
 }
 

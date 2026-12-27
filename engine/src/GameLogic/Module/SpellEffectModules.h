@@ -83,6 +83,13 @@ public:
 	~FireWeaponUpdate() override;
 	UpdateSleepTime update() override; ///< RW 0x88F554
 	unsigned long long shots() const { return m_shots; }
+	// OpenBFME (the commander reads it, SkirmishAI/AIBattlefield.h; no state): the shots that come once and are still to come, and the frame after which each does
+	struct Coming
+	{
+		const WeaponTemplate *weapon;
+		std::uint32_t after;
+	};
+	std::vector<Coming> comingShots() const;
 	unsigned long long unfiredUpdates() const { return m_unfired; } ///< updates of a logic without TheAI (noted as S-924)
 	// lane NUGGET-1: RW 0x88F041 (DamageFieldNugget RW 0x90F72A): the module's single weapon (+ 0x20), a new Weapon of slot 0 (RW 0x68B150) owned by the object and
 	// loaded at once (RW 0x6CEE0F), replacing the previous one; a null template does nothing. While it is set the update fires only it (RW 0x88F554: READY_TO_FIRE,
