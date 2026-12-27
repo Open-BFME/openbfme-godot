@@ -365,6 +365,23 @@ class ParallelReviewTests(unittest.TestCase):
         finally:
             store.close()
 
+    def test_restart_closes_the_other_reviews_when_the_database_fails_for_one(self):
+        store, client = serve.DeliveryStore(), TrackingClient()
+        try:
+            for run_id in (1, 2):
+                client.states[run_id] = "in_progress"
+                store.track_check(run_id, "Open-BFME/openbfme-godot", 7, "abc123")
+            untrack = store.untrack_check
+            with mock.patch.object(store, "untrack_check", side_effect=[sqlite3.OperationalError("disk full"), None]):
+                serve.close_interrupted_checks(client, store, store.tracked_checks())
+            self.assertEqual(client.states, {1: "completed", 2: "completed"})
+            untrack(2)
+            serve.close_interrupted_checks(client, store, store.tracked_checks())
+            self.assertEqual(client.titles, ["Cirdan review: INCOMPLETE"] * 2)  # not closed a second time
+            self.assertEqual(store.tracked_checks(), [])
+        finally:
+            store.close()
+
     def test_check_run_is_completed_after_a_short_github_failure_or_stays_recorded(self):
         store = serve.DeliveryStore()
         try:

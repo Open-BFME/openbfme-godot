@@ -703,10 +703,10 @@ def close_interrupted_checks(client, store, checks):
                            "summary": f"The review of commit `{sha[:10]}` was interrupted by a restart of the review "
                                       "server. Comment `/cirdan review` to run it again."},
             })
-        except Exception as exc:  # stays tracked: the next start tries again
+            store.untrack_check(check_run_id)
+        except Exception as exc:  # stays tracked: the next start looks at it again
             print(json.dumps({"outcome": f"interrupted_check_not_closed:{type(exc).__name__}"}), file=sys.stderr)
             continue
-        store.untrack_check(check_run_id)
         print(json.dumps({"outcome": "interrupted_check_closed"}), file=sys.stderr)
 
 
