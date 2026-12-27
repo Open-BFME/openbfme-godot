@@ -3,13 +3,17 @@
 // MapCache::loadUserMaps / addMap). Generated maps in temporary folders, never game files.
 
 #include "doctest.h"
+#include "IniTestUtil.h"
 #include "MapTestUtil.h"
 
 #include "GameClient/GUI/Skirmish/IniSkirmishSetupSource.h"
 #include "GameClient/GUI/Skirmish/SkirmishGameSetup.h"
+#include "GameClient/GUI/Skirmish/WorldSkirmishSetupSource.h"
 #include "GameClient/UserMapCache.h"
 #include "GameClient/GUI/Skirmish/SkirmishGameRecord.h"
 #include "GameEngineDevice/Win32Device/Common/Win32BIGFileSystem.h"
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/Object/RetailObjectWorld.h"
 #include "GameNetwork/NetPacket.h"
 
 #include <algorithm>
@@ -384,4 +388,29 @@ TEST_CASE("user maps: the setup sent to the other players and the game record na
 	CHECK(UserMapCache::keptMapKey(tmp.folder(), "userdata\\maps\\ford\\ford.map") == "userdata/maps/ford/ford.map");
 	CHECK(UserMapCache::keptMapKey(tmp.folder(), "maps\\Map A\\Map A.map") == "maps/map a/map a.map");
 	CHECK(UserMapCache::keptMapKey("", "maps\\a\\a.map") == "maps/a/a.map");
+}
+
+TEST_CASE("user maps: the game's setup source names the folder its user maps were read from")
+{
+	TempFolder tmp;
+	writeFile(tmp.path / "Ford" / "Ford.map", mapBytes({ { "Player_1_Start", { 1, 1, 0 } }, { "Player_2_Start", { 2, 2, 0 } } }, ""));
+	Win32BIGFileSystem fs;
+	fs.setDerivedFile("maps\\mapcache.ini", bytesOf("MapCache maps_5Ca_5Ca_2Emap\n  isOfficial = no\n  isMultiplayer = yes\n  numPlayers = 2\n  displayName = A_00\nEND\n"), "test");
+	fs.setLocalFolder(tmp.folder());
+	std::string error;
+	initest::Fixture files; // the logic's data: no templates are needed here
+	files.mount({ { "Data\\INI\\Default\\SoundEffects.ini", "AudioEvent DefaultSoundEffect\n Volume = 100\n Type = ui everyone\n Type = +DEFAULT\nEnd\n" },
+		{ "Data\\INI\\Default\\SubsystemLegendExpansion1.ini", "LoadSubsystem TheThingFactory\n InitFile = Data\\INI\\SyntheticObjects.ini\nEnd\n" },
+		{ "Data\\INI\\SyntheticObjects.ini", "" } });
+	RetailObjectWorld world(files.fsys);
+	REQUIRE_MESSAGE(world.load(&error), error);
+	GameLogicSettings settings;
+	settings.multiplayerColors.emplace_back();
+	settings.multiplayerColors.back().name = "ColorBlue";
+	WorldSkirmishSetupSource source;
+	CHECK(source.userMapFolder().empty());
+	REQUIRE_MESSAGE(source.load(world, settings, fs, &error), error);
+	REQUIRE(source.maps().size() == 2);
+	CHECK(source.userMapFolder() == tmp.folder());
+	CHECK(UserMapCache::keptMapKey(source.userMapFolder(), tmp.folder() + "/Ford/Ford.map") == source.maps()[1].name);
 }
