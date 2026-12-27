@@ -172,16 +172,21 @@ const char *SortApproximationText();    ///< S-198 (sorting)
 const char *FogOmissionText();          ///< S-198 (fog)
 const char *SpriteCompositeText();      ///< S-1440 (lane FX-3: the sprite composite is derived, not compared with a retail capture)
 
-// Where a merged batch sits in the compositing order: `rank` is its position in the builder's draw order, `count` the number of merged batches.
-// The result is strictly monotone in (priority, sortOffset) for every count, including counts above the number of material priorities.
+// Where a merged batch sits in the compositing order: `rank` is its position in the builder's draw order, `count` the number of merged batches, `atOnce`
+// how many of them (the first ones) come before the first that waits for the sorting renderer (BatchWaitsForSorting). The falling snow and rain lie
+// between the two groups. The result is strictly monotone in (priority, sortOffset) for every count, including counts above the number of priorities.
 struct BatchOrder
 {
 	static constexpr int kFirstPriority = 8; ///< above the model surfaces' (at most their pass, 0 .. 3), the water's and the roads' (1 .. 3)
+	static constexpr int kWeatherPriority = 48; ///< the weather's own material: over what is drawn at once, under the flush of the sorting renderer
 	static constexpr int kLastPriority = 125; ///< 126 and 127 are the ping's ring and icon (ping_board.gd): no smoke covers them
 	int priority;
 	float sortOffset;
 };
-BatchOrder OrderForBatch(size_t rank, size_t count);
+BatchOrder OrderForBatch(size_t rank, size_t count, size_t atOnce);
+
+// Whether the batch's triangles go to the sorting renderer, drawn after everything else (PointGroup's test, the .cpp).
+bool BatchWaitsForSorting(const DrawBatch &b);
 
 // Whether a merged sprite batch may be reordered back to front: only non-deferred ALPHA batches. Deferred (SortLevel 1) systems bypass the sorting
 // renderer in retail (RW 0x44cbed) and keep their list order.

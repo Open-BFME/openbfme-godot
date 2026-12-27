@@ -1287,10 +1287,15 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 			haveCam = true;
 		}
 	}
+	size_t atOnce = 0; // the batches before the first that waits for the sorting renderer: the falling snow lies over them
+	while (atOnce < merged.size() && !BatchWaitsForSorting(*merged[atOnce].parts.front()))
+	{
+		++atOnce;
+	}
 	size_t slot = 0;
 	for (const Merged &m : merged)
 	{
-		const BatchOrder order = OrderForBatch(slot, merged.size());
+		const BatchOrder order = OrderForBatch(slot, merged.size(), atOnce);
 		Batch &slotRef = batchSlot(slot++, m.key, m.kind);
 		Batch *bp = &slotRef;
 		const Ref<Texture2D> tex = loadTexture(m.texture);

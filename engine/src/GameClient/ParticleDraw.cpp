@@ -114,14 +114,20 @@ const char *FogOmissionText()
 		   "blends are drawn without fog";
 }
 
-BatchOrder OrderForBatch(size_t rank, size_t count)
+BatchOrder OrderForBatch(size_t rank, size_t count, size_t atOnce)
 {
 	// RTS3DScene::Flush draws the meshes, then the static sort lists (RW 0x47166A), the translucent objects (RW 0x4716BB) and only then the particles
 	// (RW 0x4716EE, SortingRenderer::Flush RW 0x4716F4): every batch comes after the surfaces of the models, the terrain, the water and the roads. Not told
 	// apart (stop S-198): the drawables faded by the camera, which retail draws after the particles (render object + 0xBC, RW 0x470A0B), and the meshes its
-	// sorting renderer takes (RW 0x5470EC). The priorities above are the port's own ping (ping_board.gd), which nothing may cover
-	const int first = BatchOrder::kFirstPriority;
-	const size_t levels = (size_t)(BatchOrder::kLastPriority - first + 1);
+	// sorting renderer takes (RW 0x5470EC). The priorities above are the port's own ping (ping_board.gd), which nothing may cover.
+	// doParticles ends with the snow (TheSnowManager RW 0xDE3B54, its render RW 0x494117 called at RW 0x44CD18, after the deferred SortLevel 1 systems):
+	// over what was drawn at once, under what the sorting renderer flushes
+	const bool waits = rank >= atOnce;
+	const int first = waits ? BatchOrder::kWeatherPriority + 1 : BatchOrder::kFirstPriority;
+	const int last = waits ? BatchOrder::kLastPriority : BatchOrder::kWeatherPriority - 1;
+	const size_t levels = (size_t)(last - first + 1);
+	rank = waits ? rank - atOnce : rank; // the place within its group
+	count = waits ? count - atOnce : atOnce;
 	BatchOrder o;
 	if (count <= levels)
 	{

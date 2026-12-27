@@ -23,20 +23,51 @@ TEST_CASE("review: batch order is strictly monotone for every batch count, inclu
 {
 	for (size_t count : { (size_t)1, (size_t)2, (size_t)118, (size_t)119, (size_t)120, (size_t)255, (size_t)256, (size_t)257, (size_t)1000, (size_t)5000 })
 	{
-		BatchOrder prev = OrderForBatch(0, count);
+		BatchOrder prev = OrderForBatch(0, count, count);
 		CHECK(prev.priority == 8); // over the blended surfaces of the models, the water and the roads (at most 3); retail draws the particles after them (RW 0x4716EE)
 		for (size_t rank = 1; rank < count; ++rank)
 		{
-			const BatchOrder o = OrderForBatch(rank, count);
+			const BatchOrder o = OrderForBatch(rank, count, count);
 			const bool later = o.priority > prev.priority || (o.priority == prev.priority && o.sortOffset > prev.sortOffset);
 			REQUIRE_MESSAGE(later, "rank " << rank << " of " << count << " is not after rank " << rank - 1);
 			prev = o;
 		}
-		CHECK(prev.priority == 7 + (int)std::min(count, (size_t)118)); // 126 and 127 stay free for the ping
+		CHECK(prev.priority == 7 + (int)std::min(count, (size_t)40)); // the weather's priority stays free
 	}
-	// up to 118 batches every rank has its own priority (no saturation): rank 117 differs from rank 116 and no offset is needed
-	CHECK(OrderForBatch(116, 118).priority + 1 == OrderForBatch(117, 118).priority);
-	CHECK(OrderForBatch(117, 118).sortOffset == 0.0f);
+	// up to 40 batches every rank has its own priority (no saturation): rank 39 differs from rank 38 and no offset is needed
+	CHECK(OrderForBatch(38, 40, 40).priority + 1 == OrderForBatch(39, 40, 40).priority);
+	CHECK(OrderForBatch(39, 40, 40).sortOffset == 0.0f);
+}
+
+TEST_CASE("review: the falling snow lies over the batches drawn at once and under those of the sorting renderer (RW 0x44CD18)")
+{
+	for (size_t atOnce : { (size_t)0, (size_t)1, (size_t)40, (size_t)41, (size_t)300 })
+	{
+		for (size_t waiting : { (size_t)0, (size_t)1, (size_t)77, (size_t)78, (size_t)300 })
+		{
+			const size_t count = atOnce + waiting;
+			BatchOrder prev{ 7, 0.0f };
+			for (size_t rank = 0; rank < count; ++rank)
+			{
+				const BatchOrder o = OrderForBatch(rank, count, atOnce);
+				const bool later = o.priority > prev.priority || (o.priority == prev.priority && o.sortOffset > prev.sortOffset);
+				REQUIRE_MESSAGE(later, "rank " << rank << " of " << count << " is not after rank " << (int)rank - 1);
+				const bool drawnAtOnce = rank < atOnce;
+				const bool under = o.priority < BatchOrder::kWeatherPriority;
+				REQUIRE(under == drawnAtOnce);
+				REQUIRE(o.priority != BatchOrder::kWeatherPriority);
+				prev = o;
+			}
+			// the last one: 47 at most under the snow (48), 125 at most over it (126 and 127 stay free for the ping)
+			CHECK(prev.priority == (waiting ? 48 + (int)std::min(waiting, (size_t)77) : 7 + (int)std::min(atOnce, (size_t)40)));
+		}
+	}
+	DrawBatch b;
+	b.kind = DrawBatch::SPRITES;
+	b.shader = PARTICLE_SHADER_ALPHA;
+	CHECK(BatchWaitsForSorting(b));
+	b.deferred = true; // SortLevel 1: the construction dust
+	CHECK_FALSE(BatchWaitsForSorting(b));
 }
 
 TEST_CASE("review: only non-deferred ALPHA sprite batches are reordered back to front (deferred systems bypass the sorting renderer, RW 0x44cbed)")
