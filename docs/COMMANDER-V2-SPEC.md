@@ -267,3 +267,37 @@ Per-faction equal-cost mirror breakdown (60 held-out games each, zero roster asy
 **What this does not show.** Strategic macro decisions belong to Phase 4 (`AIStrategist`): scouting the map proactively, coordinating multi-front economy raids and defence, choosing
 when to commit vs retreat an army as a whole, and siege/fortress closure to win full games reliably under 15 minutes across all maps and factions.
 
+
+## Phase 4: strategy
+
+`AIStrategist` says where the squads go and why, `AITactician` how they fight there, `AIQuartermaster` what is bought meanwhile. All three read one picture of the war.
+
+| Part | What it answers |
+|---|---|
+| `AIBattlefield` | What is there? Own squads and buildings, the enemies' squads (in sight, or remembered with their age) and buildings, lairs, flags and crates, all from `AIKnowledge` |
+| `AIForecast` | What would come of it if these squads went there: who is met, who comes late, who wins, how long the razing takes? The fight is `AICombatModel` |
+| `AIStrategist` | Which squads are the army, which one stays, helps, raids, scouts or takes a flag, and which of the known places is attacked? |
+| `AIBuildOrder` | What does the money of the next two minutes go to first: a farm, a production building, a worker or soldiers? |
+
+**One question for every plan.** A place is worth what the army razes and kills there in a second, the way included, less what it loses. Defence is the same sum: what the enemy
+would raze against what the army gains elsewhere in that time. A building that keeps the enemy in the game is worth more than its price; which ones do is read from the data's
+victory rule (`VictoryConditionStructureObjectFilter`: neither farms nor walls count).
+
+**Who nobody has seen.** A squad that left sight counts on with a weight that fades. What was never seen is guessed: the enemy earns what his farms can earn, has spent a part of it
+on soldiers, and has lost those we saw die. The guess says when to stay at home. It does not turn round an army that is on its way: only what it meets does.
+
+**The build order.** `AIBuildOrder` plays the next minutes in its head for hundreds of courses (so many farms and production buildings more, in which order, with how many soldiers
+against those the enemy can have here by then) and buys the first thing of the best one. Command points are money there: a farm brings room for soldiers as well as income.
+
+**What the engine taught.**
+
+* An attack-move order for many squads makes all of them walk as slowly as the slowest. An order for each scatters them. So an army gathers, and is given orders again when it is apart.
+* Some units call a battalion with a command button of their own (Angmar's thrall masters). They are worth what they call, not what they cost.
+* A farm that burns pays nothing back. Sold in time it pays half of its price for the health it has left.
+* An outpost that belongs to a flag pays 300 to 360 a minute, more than a farm on the best ground (250), and gives command points as well. It need not be razed: it changes hands
+  with the flag.
+* A squad that razes a building hits it only when it has room beside it. Squads that change their target lose more time than the better target gains.
+
+**Tools.** `run_eval.py --set film=15` records where everybody stood, what was hit and what was earned; `film.py` draws it. Numbers of the plan are compared in factorial runs: each of
+them is 0 or 1 in half of the pairs, so one run of 384 matches answers for all of them at once, each to about 0.016 of a match. A number is kept when a second run on fresh worlds
+says the same. Twenty numbers that no run could show to help were removed again, with their code.
