@@ -168,6 +168,8 @@ public:
 	const std::vector<Member> &members() const { return m_members; }
 	// The index memberIndex holds for an id, or -1 when the map has no entry (no insertion).
 	int slotOf(ObjectId id) const;
+	// RW 0x86C4BE: the leader, the banner carrier or a member of the given template flag (MACHINE)
+	bool isSpecial(ObjectId id, bool templateFlag) const;
 	// RW 0x86DEAF (lane MOVE-3): the member's slot index from the member map (H + 0x17C), 0 when the member is not in it
 	int slotIndexOrZero(ObjectId id) const { const int s = slotOf(id); return s < 0 ? 0 : s; }
 	bool dirty() const { return m_dirty; }
@@ -188,7 +190,6 @@ public:
 
 private:
 	const RankInfo *findRank(int rank) const;
-	bool isSpecial(ObjectId id, bool templateFlag) const;
 
 	const HordeContainModuleData &m_data;
 	GameLogicRandom &m_rng;

@@ -129,6 +129,43 @@ TEST_CASE("banner morph: the horde's own carrier holds the banner slot (RW 0x870
 	CHECK(slots == std::set<int>{ 0, 1, 2 });
 }
 
+TEST_CASE("banner morph: a reform hands out the soldiers' slots only, the carrier keeps the banner's (RW 0x877ED7 -> 0x86C4BE)")
+{
+	CombatWorld w(morphObjects("    MorphCondition = UnitType:Swordsman ModelState:\"USER_2\"\n").c_str());
+	Object *h = w.unit("BannerHorde", 'A', 300, 300);
+	Object *carrier = freshCarrier(w, h);
+	const HordeContainCore &core = hc(h)->core();
+	const int banner = core.bannerSlot(0);
+	HordeContainCore::Placement owner;
+	owner.position = *h->getPosition();
+	owner.angle = h->getOrientation();
+	owner.computeTrig();
+	// everybody on his slot but one swordsman, who stands beside the carrier: of all slots the banner's is the nearest to him
+	Object *displaced = nullptr;
+	for (Object *m : w.membersOf(h))
+	{
+		const int slot = core.slotOf(m->getID());
+		Coord3D at = core.getSlotWorldPosByIndex(slot, owner);
+		if (slot == 0)
+		{
+			displaced = m;
+			at = core.getSlotWorldPosByIndex(banner, owner);
+			at.x -= 3.0f;
+		}
+		m->setPosition(&at);
+	}
+	REQUIRE(displaced != nullptr);
+	hc(h)->endReform();
+	CHECK(core.slotOf(carrier->getID()) == banner);
+	CHECK(core.slotOf(displaced->getID()) == 0);
+	std::set<int> slots;
+	for (const Object *m : w.membersOf(h))
+	{
+		slots.insert(core.slotOf(m->getID()));
+	}
+	CHECK(slots == std::set<int>{ 0, 1, 2, banner });
+}
+
 TEST_CASE("banner morph: a formation that makes its own carrier in the swap plays no BannerMorphFX either (RW 0x87613E, before the adoption RW 0x876B07)")
 {
 	std::string objects = morphObjects("    MorphCondition = UnitType:Swordsman ModelState:\"USER_2\"\n");

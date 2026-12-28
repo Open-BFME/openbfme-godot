@@ -637,6 +637,9 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // pin: banner carriers take their MorphCondition look and locomotor set as they join the horde (RW 0x86BF96 -> 0x89A5C5), not in their first update, and
 // the horde's own carrier takes the banner slot (RW 0x870409): the big battle moves from frame 144, the skirmish from frame 639, the allied blob is
 // unchanged. Re-measured on main a10eb1d2e + the fix with OPENBFME_PERF1_REGEN=1; the same main with other fixes and without this one keeps the old vectors.
+// pin: a reform leaves the leader, the banner carrier and a MACHINE member on their slots (RW 0x877ED7 -> 0x86C4BE): the skirmish moves from frame 1487,
+// the big battle and the allied blob are unchanged. Re-measured on main add7b6c61 + the fix with OPENBFME_PERF1_REGEN=1. The vector also holds #830 (a planned or
+// captured building in the computer player's record): with the carriers' join it moves this game from frame 2412, without it main's vector holds.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
