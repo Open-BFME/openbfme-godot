@@ -38,7 +38,8 @@ func run_replay_menu_test(game: Node) -> void:
 		var root_name := str(command.get("root_name", ""))
 		if command.kind == "text" and command.text == name and (root_name.ends_with("GameList") or root_name.ends_with("AutoSaveList")):
 			var rect: Rect2 = command.rect
-			var point: Vector2 = game._shell.window_to_stage(rect.position + Vector2(3, 3))
+			# inside the row in stage units: a headless window is 64 x 64 pixels, three of them are more than a row
+			var point: Vector2 = game._shell.window_to_stage(rect.position) + Vector2(3, 3)
 			game._mouse_event(point, false, false)
 			await game._step(2)
 			game._mouse_event(point, true, true)

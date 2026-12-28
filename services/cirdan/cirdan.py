@@ -631,7 +631,8 @@ def parse_opencode_ndjson(raw_stdout):
 
 
 # Per check. At 240 s, 77 of 291 reviews from 2026-12-20 to 2026-12-27 ended INCOMPLETE, 73 of them after more than 200 s.
-AGENT_TIMEOUT_SECONDS = 480
+# 480 s from 2026-12-28, then 600 s to leave the larger PRs more room.
+AGENT_TIMEOUT_SECONDS = 600
 
 
 class OpenCodeClient:

@@ -544,6 +544,10 @@ public:
 	// lane GPUPERF-2: the draw culling of the live and the static objects' instancers (W3DInstancer::set_draw_culling) on / off (default on)
 	void set_draw_culling(bool enabled);
 	bool get_draw_culling() const { return m_drawCulling; }
+	// Horde members are drawn with the lighter versions of their model where its triangles are smaller than a pixel (W3DInstancer::Set_Level_Models, stop
+	// S-7777); default on, taken by the next load. Drawing only: nothing of the simulation reads it
+	void set_model_levels(bool enabled) { m_modelLevels = enabled; }
+	bool get_model_levels() const { return m_modelLevels; }
 	// SMOOTH-1 (S-810): the logic worker thread on / off (the single-thread fallback for debugging); also the default of the next load (option logic_thread)
 	void set_logic_thread(bool enabled);
 	bool get_logic_thread() const;
@@ -1065,6 +1069,8 @@ private:
 	bool m_houseColors = true;
 	bool m_perf3Client = true; // lane PERF-3: set_perf3_client
 	bool m_drawCulling = true; // lane GPUPERF-2: set_draw_culling
+	bool m_modelLevels = true; // set_model_levels
+	std::set<std::string> levelModels() const; // the models of horde draws with StaticModelLODMode, lower case
 	bool m_textureAnimation = true;
 	double m_timeScale = 1.0;
 	double m_textureClock = 0.0;
