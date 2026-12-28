@@ -1229,7 +1229,8 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 {
 	m_sprites = m_gpu = m_vertices = 0;
 	m_batchCount = batches.size();
-	// Compositing order. The builder's batch order is the draw order (list order, then the deferred SortLevel 1 systems in reverse); alpha and additive
+	// Compositing order. The builder's batch order is the draw order (what retail draws at once, the deferred
+	// SortLevel 1 systems in reverse, then the sorting renderer's; all above the models' blended surfaces, OrderForBatch); alpha and additive
 	// blends do not commute, so only CONSECUTIVE compatible sprite batches are merged into one MultiMesh (a smoke / fire / smoke sequence stays three
 	// nodes). The deferred flag is part of the key and the deferred batches keep their particle order.
 	struct Merged
@@ -1286,10 +1287,15 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 			haveCam = true;
 		}
 	}
+	size_t atOnce = 0; // the batches before the first that waits for the sorting renderer: the falling snow lies over them
+	while (atOnce < merged.size() && !BatchWaitsForSorting(*merged[atOnce].parts.front()))
+	{
+		++atOnce;
+	}
 	size_t slot = 0;
 	for (const Merged &m : merged)
 	{
-		const BatchOrder order = OrderForBatch(slot, merged.size());
+		const BatchOrder order = OrderForBatch(slot, merged.size(), atOnce);
 		Batch &slotRef = batchSlot(slot++, m.key, m.kind);
 		Batch *bp = &slotRef;
 		const Ref<Texture2D> tex = loadTexture(m.texture);

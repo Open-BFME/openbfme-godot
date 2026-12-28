@@ -284,7 +284,7 @@ TEST_CASE("fx3 retail: the construction dust (BuildingContructDust) draws as ret
 	CHECK(b.kind == FXParticleSystem::DrawBatch::SPRITES);
 	CHECK(b.texture == "EXsnowcloud02.tga");
 	CHECK(b.shader == FXParticleSystem::PARTICLE_SHADER_ALPHA);
-	CHECK(b.deferred);           // SortLevel 1 (RW 0x44C84A: drawn last, reverse list order, sorting renderer off)
+	CHECK(b.deferred);           // SortLevel 1 (RW 0x44C84A: drawn after the walk, reverse list order, sorting renderer off)
 	CHECK_FALSE(b.groundAligned); // billboards: Set_Billboard(!IsGroundAligned), edge = size (PointGroup corners +-0.5, RW 0x57DAB0)
 	// BurstCount 1 every step (no BurstDelay), Lifetime 75 steps; alpha keys 0 @0, 0.15 .. 0.35 @15, 0 @75 (the first is the never-born particle's 0, invisible)
 	CHECK(b.sprites.size() >= 70u);

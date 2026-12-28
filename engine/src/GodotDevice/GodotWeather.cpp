@@ -5,6 +5,7 @@
 #include "GodotDevice/GodotShaderBudget.h"
 
 #include "Common/Audio/AudioEntryPoints.h"
+#include "GameClient/ParticleDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawServices.h"
 #include "GodotDevice/GodotFXPlayer.h"
 #include "GodotDevice/GodotW3DMaterial.h"
@@ -227,6 +228,7 @@ bool GodotWeather::load(Node3D *parent, ArchiveFileSystem &fs, const std::string
 	SetShaderCode(shader.ptr(), kSnowShader, "Snow");
 	m_snowMat.instantiate();
 	m_snowMat->set_shader(shader);
+	m_snowMat->set_render_priority(FXParticleSystem::BatchOrder::kWeatherPriority); // over the particles drawn at once, under the sorted ones (RW 0x44CD18)
 	// the 64 x 64 starting heights (updateIniSettings ran at init; a map override is in the final setting the store gave init)
 	PackedByteArray hb;
 	hb.resize(64 * 64 * 4);
