@@ -687,12 +687,30 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 	const float effectColorScale = lighting ? W3DObjectLightingUtil::effectColorScale(*lighting) : 1.0f;
 	const bool overbright = effectColorScale > 1.0f;
 
-	// stop S-033: the map's terrain light scale (GlobalLighting v8) applies at the low terrain tiers only (TerrainLightScale.h). The viewer / tests
-	// may name the tier ("use_terrain_normal_map", "terrain_lod", "shader_lod"); the default is the High tier this renderer draws (scale 1).
+	// stop S-033: the map's terrain light scale (GlobalLighting v8) applies at the low terrain tiers only (TerrainLightScale.h). A game names
+	// its detail level's tier ("use_terrain_normal_map", "terrain_lod", "shader_lod": GameWorld::set_detail_tiers), as the viewer and tests may; the
+	// default is the High tier (scale 1).
 	TerrainLightScale::Lod lod;
 	lod.useTerrainNormalMap = optBool(options, "use_terrain_normal_map", lod.useTerrainNormalMap);
 	lod.terrainLOD = optInt(options, "terrain_lod", lod.terrainLOD);
 	lod.shaderLOD = optInt(options, "shader_lod", lod.shaderLOD);
+	// the technique of terrain.fx the tier draws with, also for a map without lighting (stop S-3402)
+	std::string tierError;
+	const int terrainMode = TerrainLightScale::terrainRenderingMode(lod, &tierError);
+	if (terrainMode < 0)
+	{
+		memdelete(root);
+		return fail(tierError);
+	}
+	const TerrainLightScale::TechniqueInputs technique = TerrainLightScale::techniqueInputs(terrainMode);
+	{
+		Dictionary t;
+		t["name"] = TerrainLightScale::techniqueName(terrainMode);
+		t["rendering_mode"] = terrainMode;
+		t["normal_map"] = technique.normalMap;
+		t["cloud_and_macro"] = technique.cloudAndMacro;
+		m_report["terrain_technique"] = t;
+	}
 	TerrainLightScale::Scales lightScales;
 	if (lighting)
 	{
@@ -780,8 +798,9 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 		}
 	}
 	auto applyMapLighting = [&](const Ref<ShaderMaterial> &m) {
-		if (cloudTex.is_valid()) m->set_shader_parameter("cloud_tex", cloudTex);
-		if (macroTex.is_valid()) m->set_shader_parameter("macro_tex", macroTex);
+		// terrain.fxo's Default_L samples neither: the shader's white default leaves the ground as it is
+		if (technique.cloudAndMacro && cloudTex.is_valid()) m->set_shader_parameter("cloud_tex", cloudTex);
+		if (technique.cloudAndMacro && macroTex.is_valid()) m->set_shader_parameter("macro_tex", macroTex);
 		if (tod)
 		{
 			const GlobalLight &sun = tod->terrain[0];
@@ -921,11 +940,12 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 			return fail(error);
 		}
 		Ref<ImageTexture> recordsTex = makeRecordsTexture(records);
-		Ref<Shader> terrainShader = loadShader("res://shaders/terrain.gdshader", errors);
+		const std::string terrainShaderPath = technique.normalMap ? "res://shaders/terrain.gdshader" : "res://shaders/terrain_low.gdshader";
+		Ref<Shader> terrainShader = loadShader(terrainShaderPath.c_str(), errors);
 		if (terrainShader.is_null())
 		{
 			memdelete(root);
-			return fail("terrain shader is missing (res://shaders/terrain.gdshader)");
+			return fail("terrain shader is missing (" + terrainShaderPath + ")");
 		}
 
 		// lane RENDER-4 (S-1651): the same hardware fog on the W3D models and the CPU particles (W3DHardwareFog.h)
@@ -1465,9 +1485,14 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 					if (t.is_valid()) m->set_shader_parameter("road_tex", t);
 					// RoadType::loadTexture: the _nrm companion when it exists (Render_Obj_Exists), else the fallback texel. Only "not found" is the
 					// optional case; a companion that exists but cannot be decoded is an error.
+					// GlobalData + 0x49 (UseTerrainNormalMap) is the flag that loads the companions (S-036): without it every road takes the fallback.
 					const std::string nrmName = RoadShading::normalTextureName(g.second.front()->texture);
 					Array nrmErrors;
-					Ref<Texture2D> nrmTex = loadTexture(rfs, nrmName, nrmErrors);
+					Ref<Texture2D> nrmTex;
+					if (technique.normalMap)
+					{
+						nrmTex = loadTexture(rfs, nrmName, nrmErrors);
+					}
 					if (nrmTex.is_valid())
 					{
 						++withNormalMap;
@@ -1501,7 +1526,9 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 				roadRoot->add_child(mi);
 			}
 		}
-		rd["shading"] = "terrain.fxo Default, RenderingMode 2: PSDefault_Array element " + String::num_int64(RoadShading::pixelShaderElement(RoadShading::RENDERING_MODE, 0, false));
+		rd["shading"] = technique.normalMap
+			? "terrain.fxo Default, RenderingMode 2: PSDefault_Array element " + String::num_int64(RoadShading::pixelShaderElement(RoadShading::RENDERING_MODE, 0, false))
+			: String("terrain.fxo ") + TerrainLightScale::techniqueName(terrainMode) + ", RenderingMode 2: the fallback normal" + (technique.cloudAndMacro ? "" : ", no clouds, no macro texture");
 		rd["normal_maps"] = withNormalMap;
 		rd["fallback_normals"] = withFallbackNormal;
 		rd["normal_map_names"] = normalMapNames;

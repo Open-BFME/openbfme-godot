@@ -37,6 +37,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 MARKER = "<!-- cirdan -->"
@@ -629,10 +630,15 @@ def parse_opencode_ndjson(raw_stdout):
     return last_text
 
 
+# Per check. At 240 s, 77 of 291 reviews from 2026-12-20 to 2026-12-27 ended INCOMPLETE, 73 of them after more than 200 s.
+AGENT_TIMEOUT_SECONDS = 480
+
+
 class OpenCodeClient:
     """Read-only OpenCode CLI client. Runs in an isolated temp HOME with default-deny permissions."""
 
-    def __init__(self, binary=None, api_key=None, cwd=None, timeout=240, max_response_chars=20_000_000, runner=None):
+    def __init__(self, binary=None, api_key=None, cwd=None, timeout=AGENT_TIMEOUT_SECONDS, max_response_chars=20_000_000,
+                 runner=None):
         self.binary = binary or os.environ.get("CIRDAN_OPENCODE_BIN") or "opencode"
         self.api_key = api_key if api_key is not None else (
             os.environ.get("CIRDAN_LLM_API_KEY") or os.environ.get("OPENCODE_API_KEY") or ""
@@ -691,87 +697,59 @@ class OpenCodeClient:
         return parse_opencode_ndjson(stdout)
 
     def _run_bounded(self, cmd, *, cwd, env, input_text):
-        try:
-            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                    cwd=cwd, env=env, start_new_session=True)
-        except OSError as exc:
-            raise OperationalError(f"opencode_exec_failed:{type(exc).__name__}") from exc
-
-        def _kill_group():
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
+        """Run cmd and return (exit code, stdout), or raise after self.timeout seconds. Input and output are
+        files, not pipes: once cmd has ended its output is complete, and a helper process that outlives it
+        has nothing to block."""
+        env = dict(env, **{RUN_ID_VAR: uuid.uuid4().hex})
+        with tempfile.TemporaryDirectory(prefix="cirdan-io-", ignore_cleanup_errors=True) as tmp:
+            stdin, stdout = Path(tmp) / "stdin", Path(tmp) / "stdout"
+            stdin.write_bytes(input_text.encode("utf-8"))
+            with open(stdin, "rb") as source, open(stdout, "wb") as sink:
                 try:
-                    proc.kill()
-                except OSError:
-                    pass
-
-        def _feed_stdin():
+                    proc = subprocess.Popen(cmd, stdin=source, stdout=sink, stderr=subprocess.DEVNULL,
+                                            cwd=cwd, env=env, start_new_session=True)
+                except OSError as exc:
+                    raise OperationalError(f"opencode_exec_failed:{type(exc).__name__}") from exc
+            deadline = time.monotonic() + self.timeout
+            timed_out = overflow = False
             try:
-                if proc.stdin:
-                    proc.stdin.write(input_text.encode("utf-8"))
-            except OSError:
-                pass
-            finally:
-                if proc.stdin:
+                while not (timed_out or overflow):
                     try:
-                        proc.stdin.close()
-                    except OSError:
-                        pass
-
-        feeder = threading.Thread(target=_feed_stdin, daemon=True)
-        feeder.start()
-
-        chunks = []
-        total = 0
-        limit = self.max_response_chars + 1
-        overflow = False
-        timed_out = False
-        timer_fired = threading.Event()
-
-        def _on_timeout():
-            timer_fired.set()
-            _kill_group()
-
-        timer = threading.Timer(self.timeout, _on_timeout)
-        timer.daemon = True
-        timer.start()
-        try:
-            while proc.stdout is not None:
-                chunk = proc.stdout.read(min(65536, limit - total))
-                if not chunk:
-                    break
-                chunks.append(chunk)
-                total += len(chunk)
-                if total >= limit:
-                    overflow = True
-                    _kill_group()
-                    break
-            rc = proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            _kill_group()
-            proc.wait()
-            timed_out = True
-            rc = -1
-        finally:
-            timer.cancel()
-            if proc.poll() is None:
-                _kill_group()
+                        proc.wait(timeout=0.25)
+                        break
+                    except subprocess.TimeoutExpired:
+                        timed_out = time.monotonic() >= deadline
+                        overflow = stdout.stat().st_size > self.max_response_chars
+            finally:
                 try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    pass
-            if proc.stdout:
-                try:
-                    proc.stdout.close()
-                except OSError:
-                    pass
-            feeder.join(timeout=2)
-        if timer_fired.is_set() or timed_out:
+                    os.killpg(proc.pid, signal.SIGKILL)  # also a helper that stayed in the group
+                except (AttributeError, OSError):  # Windows has no process groups; or all of it has ended
+                    proc.kill()
+                proc.wait()
+                _kill_leftover_helpers(env[RUN_ID_VAR])
+            with open(stdout, "rb") as answer:
+                data = answer.read(self.max_response_chars + 1)
+        if timed_out:
             raise OperationalError("opencode_exec_failed:TimeoutExpired")
-        if overflow:
+        if overflow or len(data) > self.max_response_chars:
             raise OperationalError("opencode response exceeds size limit")
-        return rc, b"".join(chunks).decode("utf-8", "replace")
+        return proc.returncode, data.decode("utf-8", "replace")
+
+
+RUN_ID_VAR = "CIRDAN_RUN_ID"
+
+
+def _kill_leftover_helpers(run_id):
+    """Tidy up processes of one run that left its process group, so that they do not pile up. They are found
+    by the random run id they inherited: one started with an empty environment is missed, and only Linux
+    has /proc to scan. The review does not depend on it."""
+    marker = f"{RUN_ID_VAR}={run_id}".encode("ascii")
+    for entry in Path("/proc").glob("[0-9]*"):
+        try:
+            if marker in (entry / "environ").read_bytes().split(b"\0"):
+                os.kill(int(entry.name), signal.SIGKILL)
+        except OSError:
+            continue  # it ended meanwhile, or belongs to another user
 
 
 def _check_applies(check, files):
@@ -1281,6 +1259,19 @@ def build_in_progress_check_run_payload(head_sha, name="Cirdan review"):
         "output": {
             "title": "Cirdan review: RUNNING",
             "summary": f"⏳ Reviewing commit `{short}`...",
+        },
+    }
+
+
+def build_queued_check_run_payload(head_sha, name="Cirdan review"):
+    short = _escape_code_cell((head_sha or "")[:10])
+    return {
+        "name": name,
+        "head_sha": head_sha,
+        "status": "queued",
+        "output": {
+            "title": "Cirdan review: QUEUED",
+            "summary": f"⏳ Commit `{short}` waits until another review has finished.",
         },
     }
 

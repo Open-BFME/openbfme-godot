@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 
 class WeaponStore;
@@ -28,6 +29,7 @@ public:
 	// removable registrations (Common/GlobalOwnerChain.h): uninstall() / destruction unlinks this owner wherever it sits in the chain,
 	// handing the globals to the previous live owner (or the stores in place before the first owner) only when this one was current.
 	void install();
+	void install(std::uint64_t place); ///< at a place in the order of the owners (GlobalOwnerChain::install)
 	void uninstall();
 	bool isInstalled() const;
 	static const void *currentOwner(); ///< the owner whose stores are current (a WeaponStores *), nullptr when none

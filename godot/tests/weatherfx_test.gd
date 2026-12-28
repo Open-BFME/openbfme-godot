@@ -238,6 +238,8 @@ func _run_all() -> void:
 	var rain := run("rain", true)
 	check(is_equal_approx(env.tonemap_agx_contrast, WeatherFX.AGX_CONTRAST), "rain: no snow grade")
 	check(not rain[0].report().drawn.snow and g(rain[0], "wfx_snow") == 0.0, "rain: no flakes or snow cover")
+	for node in [rain[0]._rain_node, rain[0]._snow_node, rain[0]._mist_node, rain[0]._bolt]:
+		check(node.material_override.render_priority == WeatherFX.RENDER_PRIORITY, "%s lies over the particles drawn at once" % node.name)
 	var full: float = (rain[0]._rain_node.material_override as ShaderMaterial).get_shader_parameter("visible_fraction")
 	done(rain)
 	# Medium: half the drops, no mist

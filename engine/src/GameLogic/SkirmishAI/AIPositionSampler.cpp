@@ -127,6 +127,22 @@ void AIPositionSampler::remove(ObjectID id, const Position &position)
 		return; // RW 0x8E46A5 only calls when its own erase found the object
 	}
 	m_members.erase(it);
+	rebuild(position);
+}
+
+void AIPositionSampler::removeAll(ObjectID id, const Position &position)
+{
+	auto it = std::remove(m_members.begin(), m_members.end(), id);
+	if (it == m_members.end())
+	{
+		return;
+	}
+	m_members.erase(it, m_members.end());
+	rebuild(position);
+}
+
+void AIPositionSampler::rebuild(const Position &position)
+{
 	m_groups.clear();
 	for (ObjectID member : m_members)
 	{
