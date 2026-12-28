@@ -18,6 +18,18 @@ func _check(ok: bool, what: String) -> void:
 		print("FAIL ", what)
 
 
+## lane TINT-1: the palette's first row holds the instances' tints; the bases count from the first pivot, so a baseline without that row compares (pose_buffer_test.gd)
+func _from_first_pivot(buffer: PackedFloat32Array) -> PackedFloat32Array:
+	var out := buffer.duplicate()
+	var reserved := 1024.0 if ClassDB.class_has_method("W3DInstancer", "set_instance_tint") else 0.0
+	for k in range(12, out.size(), 16):
+		if out[k] >= reserved:
+			out[k] -= reserved
+		elif out[k] < -reserved:
+			out[k] += reserved
+	return out
+
+
 func _record(inst: Node3D, label: String) -> void:
 	var cpu: Array = inst.get_draw_buffers()
 	var resources: Array = []
@@ -29,7 +41,7 @@ func _record(inst: Node3D, label: String) -> void:
 	for k in cpu.size():
 		_check(resources[k].buffer.to_byte_array() == cpu[k].buffer.to_byte_array(), label + ": resource bytes")
 		_check(resources[k].visible_instance_count == cpu[k].order.size(), label + ": resource visible count")
-		draws.append([Array(cpu[k].order), cpu[k].buffer.to_byte_array().hex_encode(), resources[k].visible_instance_count])
+		draws.append([Array(cpu[k].order), _from_first_pivot(cpu[k].buffer).to_byte_array().hex_encode(), resources[k].visible_instance_count])
 	_snapshots.append([label, draws, inst.get_instance_palette(0).to_byte_array().hex_encode(), inst.get_instance_palette(1).to_byte_array().hex_encode()])
 	print("CULL QUERY ", label, " orders=", Array(cpu[0].order), ",", Array(cpu[1].order), " culled=", inst.get_stats().pose_culled)
 
