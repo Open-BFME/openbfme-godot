@@ -629,10 +629,15 @@ def parse_opencode_ndjson(raw_stdout):
     return last_text
 
 
+# Per check. At 240 s, 77 of 291 reviews from 2026-12-20 to 2026-12-27 ended INCOMPLETE, 73 of them after more than 200 s.
+AGENT_TIMEOUT_SECONDS = 480
+
+
 class OpenCodeClient:
     """Read-only OpenCode CLI client. Runs in an isolated temp HOME with default-deny permissions."""
 
-    def __init__(self, binary=None, api_key=None, cwd=None, timeout=240, max_response_chars=20_000_000, runner=None):
+    def __init__(self, binary=None, api_key=None, cwd=None, timeout=AGENT_TIMEOUT_SECONDS, max_response_chars=20_000_000,
+                 runner=None):
         self.binary = binary or os.environ.get("CIRDAN_OPENCODE_BIN") or "opencode"
         self.api_key = api_key if api_key is not None else (
             os.environ.get("CIRDAN_LLM_API_KEY") or os.environ.get("OPENCODE_API_KEY") or ""
