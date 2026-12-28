@@ -135,7 +135,7 @@ public:
 	// the buff templates refused (BuffLogic::addBuff RW 0x707FFF: "No draw module specified for Buff!", "Buff <name> requires a W3DBuffDrawModule.")
 	// and the ones whose model does not load or has no mesh (S-4642)
 	const std::set<std::string> &buffErrors() const { return m_buffErrors; }
-	static unsigned buffMeshCount(WW3DAssetManager &assets, const std::string &model, std::string *error); ///< the meshes of a buff's model; 0 with `error`
+	static unsigned buffMeshCount(WW3DAssetManager &assets, const std::string &model, std::string &error); ///< the meshes of a buff's model; 0 with `error`
 
 	struct Stats
 	{
