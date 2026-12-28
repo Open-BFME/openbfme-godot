@@ -76,7 +76,7 @@ TEST_CASE("banner morph: a new carrier has its MorphCondition look, FX and locom
 	CHECK_FALSE(has(*carrier, "USER_1"));
 	CHECK_FALSE(has(*carrier, "USER_3"));
 	CHECK(carrier->getAIUpdateInterface()->curLocomotorSet() == LOCOMOTORSET_MOUNTED);
-	CHECK(morphFX(w) == 1u);
+	REQUIRE(morphFX(w) == 1u);
 	const FXEvent &fx = w.logic->fxEvents().frameEvents().back();
 	CHECK(*fx.fxList == "FX_TestMorph");
 	CHECK(fx.primary == carrier->getID());
