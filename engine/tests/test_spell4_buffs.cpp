@@ -220,12 +220,12 @@ TEST_CASE("SPELL-4: a buff's model is counted by its meshes; one that does not l
 	fs.Add("art\\w3d\\sb\\sbnone.w3d", hlodChunk("SBNONE", "SBNONE", {}));
 	WW3DAssetManager assets(fs);
 	std::string error;
-	CHECK(LiveFX::buffMeshCount(assets, "SBTWO", &error) == 2u);
+	CHECK(LiveFX::buffMeshCount(assets, "SBTWO", error) == 2u);
 	CHECK(error.empty());
-	CHECK(LiveFX::buffMeshCount(assets, "SBNONE", &error) == 0u);
+	CHECK(LiveFX::buffMeshCount(assets, "SBNONE", error) == 0u);
 	CHECK(error == "its model SBNONE has no mesh");
 	error.clear();
-	CHECK(LiveFX::buffMeshCount(assets, "SBGONE", &error) == 0u);
+	CHECK(LiveFX::buffMeshCount(assets, "SBGONE", error) == 0u);
 	CHECK(error.rfind("its model SBGONE does not load: ", 0) == 0u);
 }
 
