@@ -94,6 +94,10 @@ struct W3DTextureCache
 	std::size_t SweepAt = 256; // Export_Texture drops the dead entries when Entries reaches this size
 };
 
+// What sets two surfaces' materials apart in the picture, "" when nothing does: the shader without its vertex layout, the textures and the colours.
+// The materials must come from one factory, whose texture cache makes equal textures the same object.
+std::string W3D_Material_Difference(const W3DShaderKey &a, const Ref<ShaderMaterial> &materialA, const W3DShaderKey &b, const Ref<ShaderMaterial> &materialB);
+
 // Builds materials and caches shaders and textures. Textures are read through the mounted archives.
 class W3DMaterialFactory
 {

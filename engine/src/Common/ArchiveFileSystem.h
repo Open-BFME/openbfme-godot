@@ -139,6 +139,9 @@ public:
 	// S-5160). Retail's -mod precedence (RW 0xDEC490, lane MOD-1) asks the local files first; this step comes after the archives only.
 	void setLocalFolder(const std::string &folder);
 	const std::string &localFolder() const { return m_localFolder; }
+	// The portable name of the local folder: "UserData\\Maps\\" (retail's string, RW 0xC1A240, BFME2 0xC03EA8), as a map cache name spells it. A path
+	// under it is the local folder's file: GameState::portableMapPathToRealMapPath (RW 0x6DDB0B, BFME2 0x6DC9F7), which retail's callers apply first.
+	static constexpr const char *kPortableLocalFolder = "userdata/maps/";
 
 	// OpenBFME, lane PROFILE-3 (the simdata coverage check): every path asked of this file system from now on goes into *trace as
 	// "read <path>", "exists <path>" or "list <directory><pattern>" (lower case, '\\' separators); nullptr stops it. A test hook: the
@@ -172,6 +175,11 @@ public:
 	// Lane MODS-1 resolver: every source holding `filename`, the winner first ("mod-folder:<virtual path>", then the
 	// archives: the owner the tree resolves first, then every other mounted archive that has the entry, by archive name).
 	std::vector<std::string> sourcesOf(const std::string &filename) const;
+	// Who supplies `filename`: the folder of the archive that wins it, with "mod:" in front when that archive was mounted over the others (-mod);
+	// "mod-folder" for the mod folder's loose files; "" when no archive holds it. Two files with one origin belong together: a mod that replaces only
+	// one of them does not (the renderer's lighter model versions). BFME1's folder is mounted without a check of what lies in it
+	// (RetailFileSystem::mount_bfme1_path), so a mod's archive may lie next to the game's: there every archive is a supplier of its own.
+	std::string originOf(const std::string &filename) const;
 
 	// OpenBFME mount report for ACCEPTANCE STOP S-012: one "S-012: ..." line per mounted archive
 	// whose identity the platform cannot enforce (ArchiveFile::isIdentityEnforced() == false).
@@ -182,6 +190,7 @@ protected:
 	virtual void loadIntoDirectoryTree(const ArchiveFile *archiveFile, const std::string &archiveFilename, bool overwrite = false);
 
 	ArchiveFileMap m_archiveFileMap;
+	std::set<std::string> m_overArchives; // mounted with overwrite (-mod), see originOf
 	ArchivedDirectoryInfo m_rootDirectory;
 
 private:

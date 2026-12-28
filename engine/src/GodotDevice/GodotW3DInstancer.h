@@ -23,6 +23,7 @@
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 #include "Libraries/WWVegas/WW3D2/htree.h"
 #include "Libraries/WWVegas/WW3D2/meshrender.h"
+#include "Libraries/WWVegas/WW3D2/modellevels.h"
 #include "GameEngineDevice/W3DDevice/GameClient/HouseColor.h"
 #include "Libraries/WWVegas/WW3D2/w3dstops.h"
 #include "Libraries/WWVegas/WW3D2/w3dsort.h"
@@ -253,6 +254,12 @@ public:
 	// instances drawn is the order written (back to front for sorted items). Off by default; GameWorld turns it on for the live and the static objects.
 	void set_draw_culling(bool enabled);
 	bool get_draw_culling() const { return DrawCulling; }
+	// The models (lower case) that may be drawn with their lighter versions (modellevels.h, stop S-7777): the ones of horde members. Set before add_model;
+	// empty by default. add_model then builds the M and L files too, when they hold the same parts and come from the same supplier as the full model.
+	// While draw culling is on, an instance is drawn with the version whose triangles fit its size on the screen, and its shadow with the version that
+	// fits the shadow map.
+	void Set_Level_Models(std::set<std::string> models) { LevelModels = std::move(models); }
+	void set_level_models(const PackedStringArray &models);
 	// lane PERF-3 (tests): the palette texels of one instance as the last update wrote them (3 RGBA texels per pivot), empty for an unknown instance
 	PackedFloat32Array get_instance_palette(int64_t instance) const;
 	bool get_pose_culling() const { return PoseCulling; }
@@ -322,6 +329,14 @@ private:
 		std::vector<Ref<ShaderMaterial>> MarkPasses, ColorPasses; // lane OCCLUDE-1: by surface; null where none (yet, or a blended surface)
 		bool HasMark = false, HasColor = false;
 	};
+	// One lighter version's mesh of a draw item, with the instances drawn with it this frame. Node and MM are made at its first use
+	struct LevelBatch
+	{
+		std::shared_ptr<MeshGpu> Mesh;
+		MultiMeshInstance3D *Node = nullptr;
+		Ref<MultiMesh> MM;
+		PackedFloat32Array Buffer;
+	};
 	struct DrawItem
 	{
 		const RenderSubObject *Sub = nullptr;
@@ -330,6 +345,8 @@ private:
 		MultiMeshInstance3D *Node = nullptr;
 		Ref<MultiMesh> MM;
 		PackedFloat32Array Buffer;
+		LevelBatch Lighter[W3D_MODEL_LEVELS - 1]; // by level - 1; empty for a blended mesh, which must stay one sorted batch
+		std::shared_ptr<MeshGpu> ShadowMesh;      // the version the shadow maps draw; null: Mesh
 		Ref<MultiMesh> ShadowMM;
 		PackedFloat32Array ShadowBuffer;
 		int Allocated = 0;
@@ -340,8 +357,8 @@ private:
 		// One sortable item per visible translucent copy. Reuse these on subsequent frames.
 		std::vector<MultiMeshInstance3D *> FadeNodes;
 		int Fading = 0;
+		std::vector<std::uint8_t> PackedLevels; // the InView value of each instance in Packed
 		std::vector<int> Packed;        // lane GPUPERF-2: the instance ids of the buffer as last packed (Order without the culled ones)
-		AABB Box;                       // lane GPUPERF-2: the drawn instances' spheres in the instancer's space (the MultiMeshes' and the shadows' box)
 		bool Rigid = false;             // the mesh is rigid (INSTANCE_CUSTOM.w carries the pivot)
 		uint64_t PackedEpoch = 0;       // lane GPUPERF-2: the InView computation the buffer was packed with (0: none)
 		bool ShadowBoxValid = false;    // ShadowMM already has its culled custom_aabb for the current DrawCulling state
@@ -365,6 +382,7 @@ private:
 		std::vector<int> QueriedPoseIds; // deduplicated poses evaluated by bone queries, retained until a baseline model rewrite trigger
 		int SortedItems = 0;
 		float CullRadius = -1.0f;        // lane PERF-3: cull_radius, computed on first use
+		ModelLevels Levels;              // the versions it can be drawn with; empty: the full model only
 	};
 	struct Instance
 	{
@@ -441,6 +459,23 @@ private:
 	// instance whose sphere meets them; pack_draw writes d's buffer from d.Order (minus the culled ones while culling) with the MultiMeshes' boxes
 	bool cull_frustum(std::vector<Plane> &planes, Transform3D &nodeXf) const;
 	void compute_in_view(const std::vector<Plane> &planes, const Transform3D &nodeXf);
+	// the viewport camera as the choice of a model's version needs it: how many pixels a unit covers at a depth along Forward
+	struct LevelCamera
+	{
+		Vector3 Origin, Forward;
+		double PixelsPerUnit = 0.0; // at depth 1, or at any depth for an orthogonal camera
+		bool Orthogonal = false;
+		bool operator==(const LevelCamera &o) const
+		{
+			return Origin == o.Origin && Forward == o.Forward && PixelsPerUnit == o.PixelsPerUnit && Orthogonal == o.Orthogonal;
+		}
+	};
+	LevelCamera level_camera() const;
+	static std::string material_difference(const MeshGpu &full, const MeshGpu &lighter);
+	void build_levels(Model &m, Dictionary &report, PackedStringArray &notes, std::vector<W3DStopHit> &stops);
+	std::vector<std::string> level_names(const std::string &name) const; // the M and L files that may stand in for `name`; empty for a model without
+	LevelBatch &level_batch(DrawItem &d, int level); // d.Lighter[level - 1], its node made and its capacity the draw item's
+	int drawn_solid(const DrawItem &d) const;        // the instances in d's MultiMeshes, every version
 	void ensure_fade_mesh(MeshGpu &gpu);
 	void pack_draw(Model &m, DrawItem &d, bool updateShadow = true);
 	void cull_draws(); // frame_pre_draw
@@ -571,7 +606,9 @@ private:
 	std::vector<Plane> ExtraPoseFrustum;
 	bool DrawCulling = false;                    // lane GPUPERF-2: set_draw_culling
 	bool PreDrawConnected = false;
-	std::vector<std::uint8_t> InView;            // by instance id: the sphere meets a camera's frustum (valid while InViewValid)
+	std::vector<std::uint8_t> InView;            // by instance id: 0 outside every camera's frustum, else 1 + the version to draw (valid while InViewValid)
+	std::set<std::string> LevelModels;           // Set_Level_Models
+	LevelCamera CullCamera;                      // the camera InView's versions were chosen for
 	bool InViewValid = false;
 	std::vector<Plane> CullPlanes;               // the planes and node transform InView was computed for
 	Transform3D CullNodeXf;
@@ -580,6 +617,7 @@ private:
 	int64_t ShadowBufferWrites = 0;              // cumulative ShadowMM->set_buffer calls across write_buffers and cull_draws
 	double CullMs = 0.0;
 	std::vector<int> PackScratch;
+	std::vector<std::uint8_t> PackLevelScratch;
 	int PoseCulled = 0;                          // instances whose pose the last update left pending (outside the frustum)
 	bool PoseSharing = true;                     // lane PERF-HD: set_pose_sharing
 	int PoseShared = 0;                          // lane PERF-HD: instances drawn with another's pose in the last update
