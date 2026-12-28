@@ -2,8 +2,12 @@
 import importlib.util
 import json
 import os
+import sqlite3
 import sys
+import threading
+import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import serve  # noqa: E402
@@ -222,6 +226,324 @@ class ProcessTests(unittest.TestCase):
             self.assertNotIn("engine/thirdparty/luau.cpp", diff)
 
 
+class UnchangedSinceTests(unittest.TestCase):
+    """A check with skip_unchanged is skipped only while the model would be given exactly what the check last passed."""
+
+    PATH = "engine/src/Common/INI.cpp"
+    FINDING = '{"findings": [{"rule": "editions", "severity": "high", "path": "engine/src/Common/INI.cpp", "line": 11, "message": "BFME1 stops here"}]}'
+
+    def setUp(self):
+        self.store = serve.DeliveryStore()
+        self.addCleanup(self.store.close)
+        self.body = ""
+        self.edition = {"id": "edition-impact", "model": "edition", "trigger": "engine_src", "scope": ["engine/src/**"], "prompt": "check",
+                        "allowed_rules": ["editions"], "skip_unchanged": True}
+        self.config = {"max_findings": 20, "max_diff_chars": 120000, "rules": [], "checks": [
+            {"id": "correctness", "model": "correctness", "trigger": "always", "prompt": "check"}, self.edition]}
+
+    def diff(self, line=10, added="int x = 1;", blob="aaaaaaa..bbbbbbb"):
+        return (f"diff --git a/{self.PATH} b/{self.PATH}\nindex {blob} 100644\n--- a/{self.PATH}\n+++ b/{self.PATH}\n"
+                f"@@ -{line},1 +{line},2 @@ void load()\n ctx\n+{added}\n")
+
+    def review(self, sha, diff, answer="All clear", change_client=None):
+        """-> (what the edition check's model was given or None, the check run's output). `answer` is that model's."""
+        asked = {}
+
+        class LLM:
+            def chat(self, messages, model):
+                check = "correctness" if model == "correctness" else "edition"
+                asked[check] = messages[-1]["content"]
+                if check == "correctness":
+                    return "All clear"
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+        client = FakeClient()
+        client.get_pr_diff = lambda *a: diff
+        client.get_pr = lambda o, r, n, i: {"number": n, "head": {"sha": sha}, "body": self.body, "base": {"repo": {"full_name": f"{o}/{r}"}}}
+        if change_client:
+            change_client(client)
+        payload = pr_payload()
+        payload["pull_request"]["head"]["sha"] = sha
+        serve.process_event("pull_request", payload, client, self.config, ".", LLM(), "cirdan[bot]", store=self.store)
+        self.assertIn("correctness", asked)  # a check without skip_unchanged always runs
+        return asked.get("edition"), client.check_runs[-1]["output"]
+
+    def test_only_the_edition_check_is_skipped_when_unchanged(self):
+        config = cirdan.load_config(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+        self.assertEqual([c["id"] for c in config["checks"] if c.get("skip_unchanged")], ["edition-impact"])
+        self.edition["skip_unchanged"] = "yes"
+        with self.assertRaises(cirdan.OperationalError):
+            cirdan.validate_config(self.config)
+
+    def test_a_merge_that_leaves_the_diff_alone_is_not_read_again(self):
+        self.assertIsNotNone(self.review("a1", self.diff())[0])
+        for sha in ("a2", "a3"):
+            asked, output = self.review(sha, self.diff())
+            self.assertIsNone(asked)
+            self.assertEqual(output["title"], "Cirdan review: PASS")
+            self.assertIn("unchanged since it last passed", output["summary"])
+        self.assertEqual(self.store.get_spent("Open-BFME/openbfme-godot", 42), {"correctness": 3, "edition-impact": 1})
+
+    def test_an_unchanged_diff_passes_without_attempts_left(self):
+        self.edition["max_calls_per_pr"] = 1
+        self.review("a1", self.diff())
+        self.assertEqual(self.review("a2", self.diff())[1]["title"], "Cirdan review: PASS")
+        self.assertEqual(self.review("a3", self.diff(added="int x = 2;"))[1]["title"], "Cirdan review: INCOMPLETE")
+
+    def test_anything_else_is_read_with_the_whole_diff(self):
+        other = self.diff().replace("INI.cpp", "Other.cpp")
+        self.review("a0", self.diff() + other)
+        diffs = {"another text": self.diff(added="int x = 2;"), "the same change elsewhere in the file": self.diff(line=50),
+                 "another blob": self.diff(blob="ccccccc..ddddddd"), "another function": self.diff().replace("load()", "save()"),
+                 "another context": self.diff().replace(" ctx", " if (bfme1)")}
+        for number, (name, diff) in enumerate(diffs.items()):
+            with self.subTest(name):
+                asked, _ = self.review(f"b{number}", diff + other)
+                self.assertIn(diff.split("@@")[2], asked)
+                self.assertIn("Other.cpp", asked)
+        self.assertIsNotNone(self.review("c0", diff)[0])  # a file taken back
+        self.assertIsNone(self.review("c1", diff)[0])
+        self.edition["prompt"] = "check harder"
+        self.assertIsNotNone(self.review("c2", diff)[0])
+        self.body = "BFME1 is left out"
+        self.assertIsNotNone(self.review("c3", diff)[0])
+        with mock.patch.dict(os.environ, {"CIRDAN_MODEL_EDITION_IMPACT": "edition"}):
+            self.edition["model"] = "newer"
+            self.assertIsNone(self.review("c4", diff)[0])  # the model that is asked counts, not the one the config names
+        self.assertIsNotNone(self.review("c5", diff)[0])
+
+    def test_what_did_not_pass_is_read_again(self):
+        for number, answer in enumerate((self.FINDING, RuntimeError("model down"), "not json")):
+            with self.subTest(answer=answer):
+                self.assertNotIn("PASS", self.review(f"a{number}", self.diff(), answer)[1]["title"])
+                asked, output = self.review(f"b{number}", self.diff(), self.FINDING)
+                self.assertIn("int x = 1;", asked)
+                self.assertIn("FAIL", output["title"])
+        self.edition["max_comments"] = 0  # a finding that is cut off is one too
+        self.review("c1", self.diff(), self.FINDING)
+        self.assertIsNotNone(self.review("c2", self.diff())[0])
+
+    def test_a_diff_that_does_not_fit_is_never_unchanged(self):
+        self.config["max_diff_chars"] = 1500
+        big = self.diff(added="int y = 0; // " + "y" * 2000).replace("INI.cpp", "Big.cpp")
+        self.assertIsNotNone(self.review("a1", self.diff())[0])
+        for sha in ("a2", "a3"):  # the part that fits is what passed at a1
+            asked, output = self.review(sha, self.diff() + big)
+            self.assertIsNotNone(asked)
+            self.assertEqual(output["title"], "Cirdan review: INCOMPLETE")
+
+    def test_a_second_review_of_the_same_commit_undoes_the_pass_however_it_ends(self):
+        def superseded(client):
+            heads = iter(("a1", "a1", "a2"))
+            first = client.get_pr
+            client.get_pr = lambda *a: {**first(*a), "head": {"sha": next(heads, "a2")}}
+
+        def refused(client):
+            client.create_review = mock.Mock(side_effect=serve.GitHubError(403))
+
+        for name, change, error in (("it ends", None, None), ("superseded", superseded, None), ("GitHub refuses it", refused, serve.GitHubError)):
+            with self.subTest(name):
+                self.assertIsNotNone(self.review("a1", self.diff())[0])
+                if error:
+                    with self.assertRaises(error):
+                        self.review("a1", self.diff(), self.FINDING, change)
+                else:
+                    asked, output = self.review("a1", self.diff(), self.FINDING, change)
+                    self.assertIsNotNone(asked)
+                    self.assertNotIn("PASS", output["title"])
+                self.assertIsNotNone(self.review("a2", self.diff())[0])
+                self.store.passed_requests("Open-BFME/openbfme-godot", 42, "a2")  # the next case starts without a pass
+
+
+class TrackingClient(FakeClient):
+    """GitHub with check runs that can be updated; the diff call shows how many reviews are active."""
+
+    def __init__(self, hold=None):
+        super().__init__()
+        self.lock = threading.Lock()
+        self.states = {}
+        self.titles = []
+        self.active = self.most_active = 0
+        self.hold = hold
+
+    def create_check_run(self, owner, repo, installation_id, payload):
+        with self.lock:
+            run_id = len(self.states) + 1
+            self.states[run_id] = payload["status"]
+            return {"id": run_id}
+
+    def update_check_run(self, owner, repo, check_run_id, installation_id, payload):
+        with self.lock:
+            self.states[check_run_id] = payload["status"]
+            self.titles.append(payload["output"]["title"])
+
+    def get_check_run(self, owner, repo, check_run_id, installation_id):
+        return {"id": check_run_id, "status": self.states[check_run_id]}
+
+    def get_pr_diff(self, owner, repo, number, installation_id):
+        with self.lock:
+            self.active += 1
+            self.most_active = max(self.most_active, self.active)
+        try:
+            if self.hold is not None:
+                self.hold.wait(20)
+        finally:
+            with self.lock:
+                self.active -= 1
+        return DIFF
+
+
+class ParallelReviewTests(unittest.TestCase):
+    config = ProcessTests.config
+
+    def run_review(self, client, number, slots, store=None):
+        payload = pr_payload()
+        payload["pull_request"]["number"] = number
+        return serve.process_event("pull_request", payload, client, self.config(), ".", None, "cirdan[bot]",
+                                   store=store, review_slots=slots)
+
+    def test_a_burst_runs_two_at_a_time_and_every_review_finishes(self):
+        go = threading.Event()
+        client, slots, outcomes = TrackingClient(go), threading.BoundedSemaphore(2), []
+        threads = [threading.Thread(target=lambda n=n: outcomes.append(self.run_review(client, n, slots))) for n in range(901, 909)]
+        for t in threads:
+            t.start()
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and (client.titles.count("Cirdan review: QUEUED") < 6 or client.active < 2):
+            time.sleep(0.01)
+        self.assertEqual(client.titles.count("Cirdan review: QUEUED"), 6)
+        self.assertEqual(client.active, 2)
+        go.set()
+        for t in threads:
+            t.join(20)
+        self.assertEqual(outcomes, ["reviewed"] * 8)
+        self.assertEqual(client.most_active, 2)
+        self.assertEqual(set(client.states.values()), {"completed"})
+
+    def test_a_failing_review_gives_its_slot_back(self):
+        client, slots = TrackingClient(), threading.BoundedSemaphore(1)
+        client.get_pr_diff = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("network"))
+        with self.assertRaises(RuntimeError):
+            self.run_review(client, 911, slots)
+        self.assertTrue(slots.acquire(blocking=False))
+        self.assertEqual(client.states, {1: "completed"})
+
+    def test_new_commit_while_queued_is_not_reviewed_at_the_old_one(self):
+        client, slots, outcomes = TrackingClient(), threading.BoundedSemaphore(1), []
+        slots.acquire()
+        t = threading.Thread(target=lambda: outcomes.append(self.run_review(client, 912, slots)))
+        t.start()
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and not client.titles:
+            time.sleep(0.01)
+        client.moved = True
+        slots.release()
+        t.join(20)
+        self.assertEqual(outcomes, ["superseded_head"])
+        self.assertEqual(client.titles, ["Cirdan review: QUEUED", "Cirdan review: SUPERSEDED"])
+        self.assertEqual(client.most_active, 0)
+        self.assertTrue(slots.acquire(blocking=False))
+
+    def test_no_free_slot_for_too_long_ends_the_review(self):
+        client, slots = TrackingClient(), threading.BoundedSemaphore(1)
+        slots.acquire()
+        with mock.patch.object(serve, "SLOT_WAIT_SECONDS", 0.05):
+            self.assertEqual(self.run_review(client, 915, slots), "error:no_review_slot")
+        self.assertEqual(client.titles, ["Cirdan review: QUEUED", "Cirdan review: INCOMPLETE"])
+        slots.release()  # a BoundedSemaphore raises here if the review had released a slot it never had
+
+    def test_queued_review_reads_the_pull_request_again(self):
+        client, slots, bodies = TrackingClient(), threading.BoundedSemaphore(1), []
+        get_pr = client.get_pr
+        client.get_pr = lambda *a: dict(get_pr(*a), body="new text" if client.titles else "old text")
+        slots.acquire()
+        build = cirdan.build_context
+        with mock.patch.object(cirdan, "build_context", lambda root, body, *a: bodies.append(body) or build(root, body, *a)):
+            t = threading.Thread(target=lambda: self.run_review(client, 916, slots))
+            t.start()
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline and not client.titles:
+                time.sleep(0.01)
+            slots.release()
+            t.join(20)
+        self.assertEqual(bodies, ["new text"])
+
+    def test_restart_closes_the_reviews_it_cut_off(self):
+        store = serve.DeliveryStore()
+        try:
+            client, seen = TrackingClient(), []
+            client.get_pr_diff = lambda *a, **k: seen.extend(store.tracked_checks()) or DIFF
+            self.assertEqual(self.run_review(client, 913, None, store=store), "reviewed")
+            row = (1, "Open-BFME/openbfme-godot", 7, "abc123")
+            self.assertEqual(seen, [row])  # recorded while it ran
+            self.assertEqual(store.tracked_checks(), [])
+
+            store.track_check(row[0], *row[1:])  # the verdict landed, but its row stayed
+            serve.close_interrupted_checks(client, store, store.tracked_checks())
+            self.assertNotIn("Cirdan review: INCOMPLETE", client.titles)
+            self.assertEqual(store.tracked_checks(), [])
+
+            store.track_check(row[0], *row[1:])
+            client.states[1] = "in_progress"  # as a crash leaves it
+            with mock.patch.object(client, "update_check_run", side_effect=RuntimeError("GitHub is down")):
+                serve.close_interrupted_checks(client, store, store.tracked_checks())
+            self.assertEqual(store.tracked_checks(), [row])  # kept for the next start
+            serve.close_interrupted_checks(client, store, store.tracked_checks())
+            self.assertEqual((client.states[1], client.titles[-1]), ("completed", "Cirdan review: INCOMPLETE"))
+            self.assertEqual(store.tracked_checks(), [])
+        finally:
+            store.close()
+
+    def test_restart_closes_the_other_reviews_when_the_database_fails_for_one(self):
+        store, client = serve.DeliveryStore(), TrackingClient()
+        try:
+            for run_id in (1, 2):
+                client.states[run_id] = "in_progress"
+                store.track_check(run_id, "Open-BFME/openbfme-godot", 7, "abc123")
+            untrack = store.untrack_check
+            with mock.patch.object(store, "untrack_check", side_effect=[sqlite3.OperationalError("disk full"), None]):
+                serve.close_interrupted_checks(client, store, store.tracked_checks())
+            self.assertEqual(client.states, {1: "completed", 2: "completed"})
+            untrack(2)
+            serve.close_interrupted_checks(client, store, store.tracked_checks())
+            self.assertEqual(client.titles, ["Cirdan review: INCOMPLETE"] * 2)  # not closed a second time
+            self.assertEqual(store.tracked_checks(), [])
+        finally:
+            store.close()
+
+    def test_check_run_is_completed_after_a_short_github_failure_or_stays_recorded(self):
+        store = serve.DeliveryStore()
+        try:
+            client = TrackingClient()
+            update, fails = client.update_check_run, [1, 1]
+            client.update_check_run = lambda *a: update(*a) if not fails else fails.pop() and (_ for _ in ()).throw(RuntimeError("502"))
+            with mock.patch.object(serve, "FINALIZE_PAUSES", (0, 0, 0)):
+                self.assertEqual(self.run_review(client, 917, None, store=store), "reviewed")
+                self.assertEqual((client.states, store.tracked_checks()), ({1: "completed"}, []))
+                fails[:] = [1] * 9
+                self.assertEqual(self.run_review(client, 918, None, store=store), "reviewed")
+            self.assertEqual(client.states, {1: "completed", 2: "in_progress", 3: "completed"})
+            self.assertEqual([r[0] for r in store.tracked_checks()], [2])  # the next start closes it
+        finally:
+            store.close()
+
+    def test_database_error_does_not_leave_a_check_run_open_or_lose_the_review(self):
+        for name, outcome in (("track_check", None), ("untrack_check", "reviewed")):
+            store, client = serve.DeliveryStore(), TrackingClient()
+            try:
+                with mock.patch.object(store, name, side_effect=sqlite3.OperationalError("disk full")):
+                    if outcome is None:
+                        with self.assertRaises(sqlite3.OperationalError):
+                            self.run_review(client, 919, None, store=store)
+                    else:
+                        self.assertEqual(self.run_review(client, 919, None, store=store), outcome)
+                self.assertEqual(client.states, {1: "completed"})
+            finally:
+                store.close()
+
+
 class DeliveryStoreTests(unittest.TestCase):
     def test_replay_refused(self):
         store = serve.DeliveryStore()
@@ -240,8 +562,12 @@ class DeliveryStoreTests(unittest.TestCase):
             self.assertEqual(store.claim("d2", now=1000), "new")
             store.fail("d2")
             self.assertEqual(store.claim("d2", now=1001), "retry")
-            store.set_last_sha("o/r", 5, "abc")
-            self.assertEqual(store.get_last_sha("o/r", 5), "abc")
+            store.set_passed_request("o/r", 5, "edition-impact", "abc", "r1")
+            store.set_passed_request("o/r", 5, "edition-impact", "def", "r2")
+            self.assertEqual(store.passed_requests("o/r", 5, "abc"), {"edition-impact": "r2"})
+            self.assertEqual(store.passed_requests("o/r", 6, "def"), {})
+            self.assertEqual(store.passed_requests("o/r", 5, "def"), {})
+            self.assertEqual(store.passed_requests("o/r", 5, "abc"), {})
             store.add_spent("o/r", 5, {"edition-impact": 2})
             self.assertEqual(store.get_spent("o/r", 5), {"edition-impact": 2})
         finally:

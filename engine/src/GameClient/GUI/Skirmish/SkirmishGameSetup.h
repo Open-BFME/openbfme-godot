@@ -104,6 +104,7 @@ public:
 	bool setSlotCreateAHero(int slot, const CreateAHeroHero *hero, std::string *error);
 	// handleStartPositionSelection: refused when another slot has the position.
 	bool setSlotStartPos(int slot, int position);
+	void resetStartSpots(); ///< GameInfo::resetStartSpots (vslot + 0x3C; BFME2 RVA 0x3FF39E): no slot has a start position
 	bool setStartingCash(int cash);
 	// SkirmishMapSelectMenu OK: GameInfo::setMap + setMapCRC + setMapSize + the start positions reset.  False when the cache has no such map.
 	bool setMap(const std::string &mapName);

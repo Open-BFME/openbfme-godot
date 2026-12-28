@@ -676,10 +676,19 @@ void AptMainMenu::request(ShellAction action, const std::string &argument)
 
 void AptMainMenu::showSkirmish()
 {
-	// ShowSkirmish.cpp (0x00579440): push Skirmish.apt unless its singleton already exists
-	if (!shell().findScreenByFilename("Skirmish.apt"))
+	openSkirmishScreen();
+}
+
+void AptMainMenu::openSkirmishScreen()
+{
+	// ShowSkirmish.cpp (0x00579440), RW 0x9282E3: push Skirmish.apt unless its singleton already exists
+	if (shell().findScreenByFilename("Skirmish.apt"))
 	{
-		shell().push("Skirmish.apt", false);
+		return;
+	}
+	shell().push("Skirmish.apt", false);
+	if (shell().findScreenByFilename("Skirmish.apt")) // RW 0x928315: only when the push made the screen
+	{
 		windows().setBackground(1); // lane FB7-1: RotWK's opener shows the front-end background (RW 0x928324 .. 0x928326)
 	}
 }
@@ -710,10 +719,7 @@ void AptMainMenu::showWarOfTheRing()
 		return;
 	}
 	m_environment->livingWorld->strategicRequested = true;
-	if (!shell().findScreenByFilename("Skirmish.apt"))
-	{
-		shell().push("Skirmish.apt", false);
-	}
+	openSkirmishScreen();
 }
 
 void AptMainMenu::registerAll()

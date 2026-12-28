@@ -71,6 +71,7 @@ struct ClientEvent
 		MODEL_CONDITIONS, ///< lane SAVE-4e: flags, the object's whole set stored (Drawable::replaceModelConditionFlags RW 0x679512 takes a whole set)
 		EVA_DAMAGED,      ///< lane EVADAMAGE-1 (RW 0x67B4B7's Eva half): position (the object's, + 0x38), eva (the logic's part of the choice)
 		DESELECT_LOCAL,   ///< lane POSTERNPLOT-1 (RW 0x85834C): ownerIndex = the object's controlling player at the call (-1: none)
+		HERO_NOTICE,      ///< RW 0x6A03A9: name = the notification type (HeroInitialSpawn, HeroDeath), ownerIndex = the controlling player at the call (-1: none)
 		DESELECT,         ///< RW 0x6257D3 .. 0x6257E8 (GameLogic::deselectObject's client half): the object's drawable leaves the selection
 	};
 	std::string heroUniqueID;
@@ -152,6 +153,9 @@ public:
 	void evaDamaged(Object &obj, const EvaDamageNotice &notice) override; // lane EVADAMAGE-1
 	void flashHeroButton(const std::string &templateName, int frames) override;
 	void deselectLocal(Object &obj) override; // lane POSTERNPLOT-1 (RW 0x85834C)
+	void announceBirth(Object &obj) override;
+	void announceDeath(Object &obj) override;
+	void heroNotice(Object &obj, const char *type); ///< RW 0x6A03A9
 	void deselectDrawable(Object &obj) override; // RW 0x6257D3
 	// MapObjectLoop's afterCreate for a map object (DrawableManager::applyPlacement): the client part of the placement
 	void placement(Object &obj, const MapObjectDrawable &placement);
