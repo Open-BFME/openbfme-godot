@@ -221,6 +221,12 @@ TEST_CASE("DynamicShroudClearingRangeUpdate: without a shroud manager the plain 
 		world.logic->runLogicFrame();
 	}
 	REQUIRE(mod->state() == DynamicShroudClearingRangeUpdate::DSCRU_SLEEPING);
+	noted = 0;
+	for (const auto &hit : world.logic->notedStopHits())
+	{
+		noted += hit.first.rfind("[S-7779]", 0) == 0 ? (int)hit.second : 0;
+	}
+	CHECK(noted == 1); // once a module, at its first update
 	const UnsignedInt next = mod->friend_getNextCallFrame();
 	world.logic->runLogicFrame();
 	CHECK(mod->friend_getNextCallFrame() == next + 1u);

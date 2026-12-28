@@ -154,7 +154,8 @@ UpdateSleepTime DynamicShroudClearingRangeUpdate::update()
 
 	if (!m_decalsCreated)
 	{
-		// Grid decals (BFME2 0x0048B20E) are client-only presentation; mark created to keep state/xfer parity.
+		// RW 0x88E9F2 makes the 30 grid decals here (RW 0x88E87F, BFME2 0x88B20E); only the flag is state
+		me->logic().noteStop("[S-7779] DynamicShroudClearingRangeUpdate: the GridDecalTemplate decals (30 RadiusDecals, RW 0x88E87F / 0x88E8C7) are not drawn");
 		m_decalsCreated = true;
 	}
 
