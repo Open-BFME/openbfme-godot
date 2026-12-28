@@ -626,6 +626,14 @@ bool SkirmishGameSetup::setSlotCreateAHero(int slot, const CreateAHeroHero *hero
 	return m_info.slots[slot].setCreateAHero(*hero, error);
 }
 
+void SkirmishGameSetup::resetStartSpots()
+{
+	for (SkirmishGameSlot &s : m_info.slots)
+	{
+		s.startPos = -1;
+	}
+}
+
 bool SkirmishGameSetup::setSlotStartPos(int slot, int position)
 {
 	const MapCacheEntry *map = findMap(m_info.mapName);

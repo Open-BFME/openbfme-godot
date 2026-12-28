@@ -25,7 +25,7 @@
   "game.mods.unwritable": "cannot write {path}",
   "game.mods.wrong_pack": "The installed Christmas models are for another game. This one needs the {edition} models.",
   "game.options.christmas": "Christmas mode",
-  "game.options.christmas_help": "Enjoy festive models, snow, carols and sleigh rides. This setting is shared with the launcher and takes effect after restarting the game.",
+  "game.options.christmas_help": "Enjoy festive models, snow and sleigh rides. This setting is shared with the launcher and takes effect after restarting the game.",
   "game.wotr.map_missing.text": "The battle map for {region} is not in this installation, so the battle was auto-resolved.",
   "game.wotr.map_missing.title": "Battle map missing",
   "game.wotr.rts_demoted.text": "The battle in {region} has too many armies for its map to be fought in real time yet, so it was auto-resolved.",
@@ -1008,7 +1008,7 @@
     "one": "{count:d} player online",
     "other": "{count:d} players online"
   },
-  "launcher.openbfme_mods.builtin_christmas_desc": "Festive units, buildings and trees, falling snow, a winter menu, carols and sleigh flybys. Other players can play without this mod.",
+  "launcher.openbfme_mods.builtin_christmas_desc": "Festive units, buildings and trees, falling snow and sleigh flybys. Other players can play without this mod.",
   "launcher.openbfme_mods.builtin_christmas_name": "Middle-earth Christmas",
   "launcher.paths.cannot_remove": "cannot remove {path} ({error})",
   "launcher.paths.fm_failed": "the file manager did not open ({error})",
