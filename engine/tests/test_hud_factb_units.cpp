@@ -3457,8 +3457,9 @@ void fortressOf(const std::string &faction, Results &res)
 namespace
 {
 // lane FACT-C: every health drop any of `victims` takes in one frame over `frames` frames (the toughened victims do not heal in the window); a drop that
-// kills is left out (clipped to the health left)
-std::vector<float> hitSizes(factb::HudGame &g, const std::vector<ObjectID> &victims, int frames)
+// kills is left out (clipped to the health left). With `by`, only the drops whose body names that object as its last damager (ActiveBody's last damage
+// record, RW + 0xAC)
+std::vector<float> hitSizes(factb::HudGame &g, const std::vector<ObjectID> &victims, int frames, ObjectID by = INVALID_ID)
 {
 	std::map<ObjectID, float> last;
 	std::vector<float> out;
@@ -3471,7 +3472,11 @@ std::vector<float> hitSizes(factb::HudGame &g, const std::vector<ObjectID> &vict
 			auto it = last.find(id);
 			if (v && h > 0.0f && !v->isEffectivelyDead() && it != last.end() && it->second - h > 0.001f) // a killing hit is clipped to the health left: not a hit size
 			{
-				out.push_back(it->second - h);
+				const ActiveBody *body = by != INVALID_ID ? dynamic_cast<const ActiveBody *>(v->getBodyModule()) : nullptr;
+				if (by == INVALID_ID || (body && body->lastDamager() == by))
+				{
+					out.push_back(it->second - h);
+				}
 			}
 			last[id] = h;
 		}
@@ -3682,17 +3687,20 @@ void upgradeEffectsOf(const std::string &faction, Results &res)
 						if (weapon)
 						{
 							// one attacker: a horde keeps one member that carries the upgrade (the others leave), so each frame's drop on the hero is one
-							// member's hit (its nuggets), never k members landing together
+							// member's hit (its nuggets), never k members landing together. The horde makes a new banner carrier during the window, and that one
+							// joins at the horde's rank (RW 0x87645E .. 0x876476). The scene levels the horde object alone (in play the members lead and the horde
+							// follows, RW 0x873A02), so the carrier is at rank 5 beside a member at rank 1, and its plain sword (15 + 4 * 5) hits as hard as a
+							// goblin's forged blade (35): only the kept member's hits count
+							ObjectID keptId = INVALID_ID;
 							if (u && u->getContain() && u->isKindOfName("HORDE"))
 							{
 								std::vector<Object *> leave;
-								bool kept = false;
 								for (ObjectID id : withMembersIds(u))
 								{
 									Object *x = g.logic().findObjectByID(id);
-									if (x && !kept && (x->hasUpgrade(ut) || x->affectedByUpgrade(ut)))
+									if (x && keptId == INVALID_ID && (x->hasUpgrade(ut) || x->affectedByUpgrade(ut)))
 									{
-										kept = true;
+										keptId = id;
 										continue;
 									}
 									if (x)
@@ -3715,7 +3723,7 @@ void upgradeEffectsOf(const std::string &faction, Results &res)
 							else
 							{
 								g.clickAt({ v->getPosition()->x, v->getPosition()->y, v->getPosition()->z + 15.0f });
-								out.drops = hitSizes(g, { vid }, 250);
+								out.drops = hitSizes(g, { vid }, 250, keptId);
 							}
 						}
 						else
