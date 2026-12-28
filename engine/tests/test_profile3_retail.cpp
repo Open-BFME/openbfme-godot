@@ -1,10 +1,12 @@
 // OpenBFME unit tests. GPL-3.0.
 // lane PROFILE-3: the simdata coverage check. Under profile 3 a mod's names and content hashes no longer count (ProfileIdentity.h), so the simdata line
 // is the only thing that tells two mods' game data apart: every file the game asks the mounted files for has to be one the digest covers
-// (SimulationData::covers) or one whose reason not to count is written here. A retail game and a mod game (the SDK sample, a sim script) run in two
+// (SimulationData::covers) or one whose reason not to count is written here. A retail game and a mod game (a -mod folder the test writes) run in two
 // headless peers each; the host's --read-trace lists every path asked for after the profile identity was computed: the object world's load, the
 // map, the AI, every frame.
 
+#include "BigTestUtil.h"
+#include "ProcessTestUtil.h"
 #include "RetailTestMount.h"
 #include "Common/MiniJson.h"
 #include "GameNetwork/ProfileIdentity.h"
@@ -17,14 +19,11 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
-
-#ifndef _WIN32
-#include <sys/wait.h>
-#endif
 
 namespace fs = std::filesystem;
 
@@ -35,16 +34,6 @@ std::string readText(const std::string &path)
 {
 	std::ifstream in(path, std::ios::binary);
 	return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-}
-
-int runCommand(const std::string &cmd)
-{
-#ifdef _WIN32
-	return std::system(("\"" + cmd + "\"").c_str());
-#else
-	const int rc = std::system(cmd.c_str());
-	return WIFEXITED(rc) ? WEXITSTATUS(rc) : -1;
-#endif
 }
 
 std::string peerBase()
@@ -58,11 +47,44 @@ int port()
 	return 23000 + (int)((t / 1000) % 16000);
 }
 
-fs::path sample()
+// the mod game's -mod folder: one new object in a loose file and one in the folder's archive (the two places a mod's files come from), removed with
+// its parent folder. The folder's own name is fixed: it is in the mod's identity lines, the key of the peers' simdata cache
+struct ModFolder
 {
-	// engine/tests/data -> the repository
-	return fs::u8path(retailtest::dataDir()).parent_path().parent_path().parent_path() / "tools" / "sdk" / "samples" / "income-banner";
-}
+	fs::path parent, mod;
+	ModFolder()
+	{
+		std::mt19937_64 rng((unsigned long long)std::chrono::steady_clock::now().time_since_epoch().count());
+		parent = fs::temp_directory_path() / ("openbfme-profile3-" + std::to_string(rng()));
+		mod = parent / "Profile3TestMod";
+		fs::create_directories(mod);
+	}
+	// apart from the constructor: a failed REQUIRE in there would leave the folder behind
+	void fill() const
+	{
+		const std::vector<std::uint8_t> big = bigtest::makeBig("BIGF",
+			{ { "data\\ini\\object\\profile3\\profile3_archive.ini", "Object PROFILE3_ArchiveObject\n  KindOf = INERT\nEnd\n" } });
+		write(mod / "data" / "ini" / "object" / "profile3" / "profile3_loose.ini", "Object PROFILE3_LooseObject\n  KindOf = INERT\nEnd\n");
+		write(mod / "Profile3Test.big", std::string(big.begin(), big.end()));
+	}
+	~ModFolder()
+	{
+		std::error_code ec;
+		fs::remove_all(parent, ec);
+	}
+	ModFolder(const ModFolder &) = delete;
+	ModFolder &operator=(const ModFolder &) = delete;
+
+private:
+	static void write(const fs::path &p, const std::string &bytes)
+	{
+		fs::create_directories(p.parent_path());
+		std::ofstream out(p, std::ios::binary);
+		out.write(bytes.data(), (std::streamsize)bytes.size());
+		out.close();
+		REQUIRE_MESSAGE(out.good(), "cannot write " << p.u8string());
+	}
+};
 
 // a host (traced) and a joiner, `frames` frames; the host's trace lines, or empty with a MESSAGE when a peer failed
 std::vector<std::string> tracedGame(const std::string &tag, int frames, const std::string &extra)
@@ -77,9 +99,9 @@ std::vector<std::string> tracedGame(const std::string &tag, int frames, const st
 	const std::string join = peerBase() + common + " --join 127.0.0.1:" + std::to_string(p) + " --name Joiner --report " + base + "_j.txt 2> " + base
 		+ "_je.txt";
 	int hostRc = -1;
-	std::thread th([&] { hostRc = runCommand(host); });
+	std::thread th([&] { hostRc = processtest::runCommand(host); });
 	std::this_thread::sleep_for(std::chrono::milliseconds(300));
-	const int joinRc = runCommand(join);
+	const int joinRc = processtest::runCommand(join);
 	th.join();
 	std::vector<std::string> lines;
 	std::istringstream in(readText(base + "_trace.txt"));
@@ -162,14 +184,20 @@ TEST_CASE("profile3 retail: every file a retail game and a mod game ask the moun
 		retailtest::printSkip("profile3 retail (the simdata coverage check)");
 		return;
 	}
-	REQUIRE(fs::exists(sample() / "openbfme" / "sdk" / "mod.json"));
-	for (const auto &game : { std::make_pair(std::string("retail"), std::string()),
-			 std::make_pair(std::string("mod"), " --mod \"" + sample().u8string() + "\"") })
+	const ModFolder folder;
+	folder.fill();
+	for (const bool mod : { false, true })
 	{
-		const std::vector<std::string> trace = tracedGame(game.first, 900, game.second);
-		REQUIRE_MESSAGE(!trace.empty(), game.first);
-		checkTrace(game.first, trace);
+		const std::string name = mod ? "mod" : "retail";
+		CAPTURE(name);
+		// string(), not u8string(): on Windows the command goes through the code page (the temp folder is below the account's name)
+		const std::vector<std::string> trace = tracedGame(name, 900, mod ? " --mod \"" + folder.mod.string() + "\"" : std::string());
+		REQUIRE_MESSAGE(!trace.empty(), name);
+		checkTrace(name, trace);
 		CHECK(traced(trace, "read bases\\fortress_mordor\\fortress_mordor.bse")); // the starting fortress unpacked
+		// the mod game is one: it read the mod's loose file and the one in its archive, and the retail game neither
+		CHECK(traced(trace, "read data\\ini\\object\\profile3\\profile3_loose.ini") == mod);
+		CHECK(traced(trace, "read data\\ini\\object\\profile3\\profile3_archive.ini") == mod);
 	}
 }
 

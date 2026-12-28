@@ -2268,12 +2268,8 @@ def link_problems(git_dir: str | None, entries) -> list[str]:
     gm = [oid for mode, kind, oid, path in entries if path == ".gitmodules" and kind == "blob"]
     declared: dict[str, dict] = {}
     if gm:
-        raw = subprocess.run(["git"] + (["-C", git_dir] if git_dir else []) + ["cat-file", "blob", gm[0]], capture_output=True,
-                             check=True).stdout
-        with tempfile.NamedTemporaryFile() as f:
-            f.write(raw)
-            f.flush()
-            r = subprocess.run(["git", "config", "--file", f.name, "--null", "--list"], capture_output=True)
+        # from the object itself, no temporary file: Windows refuses git a file that Python still holds open
+        r = subprocess.run(["git"] + (["-C", git_dir] if git_dir else []) + ["config", "--blob", gm[0], "--null", "--list"], capture_output=True)
         if r.returncode:
             probs.append(".gitmodules cannot be read")
         for item in r.stdout.decode("utf-8", "replace").split("\0"):

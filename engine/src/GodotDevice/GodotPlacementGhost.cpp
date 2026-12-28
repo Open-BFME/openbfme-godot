@@ -136,6 +136,9 @@ void PlacementGhostRenderer::clear()
 	clearTransient();
 	for (IconView &v : m_views)
 	{
+		// queue_free runs at frame end. Hide a retired preview before its
+		// foundation is submitted, even if a draw is forced in between.
+		if (Node3D *node = Object::cast_to<Node3D>(ObjectDB::get_instance(v.instId))) node->hide();
 		freeNode(v.instId);
 		freeNode(v.bibId);
 	}
@@ -327,7 +330,7 @@ void PlacementGhostRenderer::drawIcon(size_t i, PlacementIcons::Icon &icon, Icon
 				ev.hidden = std::move(names);
 			}
 		}
-		view.inst->set_instance_opacity(ev.instance, d.drawOpacity()); // 0.45 (RW 0xC12408)
+		view.inst->set_instance_opacity(ev.instance, d.drawOpacity() * e.draw->animationOpacity()); // 0.45 (RW 0xC12408)
 	}
 	view.instances = instances;
 	const uint64_t tu = Time::get_singleton()->get_ticks_usec();
@@ -431,8 +434,12 @@ void PlacementGhostRenderer::applyTint(IconView &view, const Color &tint)
 	{
 		if (GeometryInstance3D *g = Object::cast_to<GeometryInstance3D>(nodes[n]))
 		{
-			if (Variant(g->get_instance_shader_parameter("w3d_tint")) != Variant(t))
+			// the node remembers what it was given: reading the parameter back asks the RenderingServer, which waits for the render thread, once a node and
+			// frame while a building is being placed
+			static const StringName applied("placement_tint");
+			if (!g->has_meta(applied) || Vector3(g->get_meta(applied)) != t)
 			{
+				g->set_meta(applied, t);
 				g->set_instance_shader_parameter("w3d_tint", t);
 			}
 		}
@@ -592,6 +599,23 @@ void PlacementGhostRenderer::updateArrow(const InGameUI &ui)
 	}
 	m_arrow->update_now();
 	m_arrowShown = m_arrowInstance >= 0;
+}
+
+void PlacementGhostRenderer::syncSite(LiveGame &game, const Drawable &site, double elapsedMs)
+{
+	if (!m_icons)
+	{
+		m_icons = std::make_unique<PlacementIcons>(game.drawables().services(), game.logic());
+		m_icons->setCastleStore(m_castles.get());
+		m_icons->placeSite(*site.getTemplate(), *site.getPosition(), site.getOrientation());
+		m_views.resize(m_icons->icons().size());
+	}
+	m_icons->advanceIcons(elapsedMs);
+	for (const std::string &e : m_icons->errors()) error(e);
+	for (size_t i = 0; i < m_views.size(); ++i)
+	{
+		drawIcon(i, m_icons->icons()[i], m_views[i]);
+	}
 }
 
 void PlacementGhostRenderer::sync(LiveGame &game, const InGameUI &ui, double deltaSeconds, unsigned ghostOptions, bool judge)

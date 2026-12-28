@@ -239,6 +239,12 @@ unsigned AIStatCollector::unRegisterObject(const Object &obj)
 	return listeners;
 }
 
+void AIStatCollector::objectDestroyed(GameLogic &logic, ObjectID id)
+{
+	m_pendingPositions.erase(std::remove(m_pendingPositions.begin(), m_pendingPositions.end(), id), m_pendingPositions.end());
+	m_positions.removeAll(id, [&logic](ObjectID key) { return positionOf(logic, key); });
+}
+
 void AIStatCollector::update(GameLogic &logic)
 {
 	// the deferred sampler registrations (header inference): every object created since the last update has been placed by now

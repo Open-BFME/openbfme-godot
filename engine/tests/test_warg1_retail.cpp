@@ -271,9 +271,11 @@ TEST_CASE("warg1 retail: Rohirrim trained at a level 2 stable and sent with a pl
 	// crushes 14 -> 17, shots 28 -> 34, knockbacks 14 -> 17
 	// pin: lane VISIONDEF-1 (measured on the lane's tree): the horde walks 60 toward the victims first (it must see them for the order), so it charges from
 	// x 1015 (955): crushes 17 -> 16, shots 34 -> 32, knockbacks 17 -> 16. The warg riders' numbers hold
+	// pin: #712 (the game start's random draws, object ids and unit placement as the original; measured on both sides of the merge, 7d7440de and b9102c9b):
+	// crushes 16 -> 17, shots 32 -> 34, knockbacks 16 -> 17. The warg riders' numbers hold
 	CHECK(t.victimsStart == 20);
-	CHECK(t.crushes == 16);
-	CHECK(t.shots == 32);
-	CHECK(t.knockbacks == 16);
+	CHECK(t.crushes == 17);
+	CHECK(t.shots == 34);
+	CHECK(t.knockbacks == 17);
 	CHECK(t.victimsEnd == 0);
 }

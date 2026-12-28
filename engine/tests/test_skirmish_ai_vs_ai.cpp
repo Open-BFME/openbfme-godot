@@ -982,7 +982,10 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 	// pin: the rotated rectangle (a turned LARGE_RECTANGLE_PATHFIND unit reserves and checks its turned rectangle, RW 0x8E216E / 0x6F0195)
 	// moves the AIs' hordes: seed 2 stays open at 9000 with a new table, seed 7 ends with Mordor's defeat (start position 1) at 7537 (3936), seed 1234 with
 	// Mordor's defeat (start position 0) at 6429 (8527). Engine pins, not retail values.
-	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, -1, -1 }, Game{ "FactionMen", "FactionMordor", 7u, 1, 7537 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 6429 } })
+	// pin: #712 (the original's game start: the script and music draws before frame 1, the stand-in trees, the starting units' cells; measured on both sides
+	// of its merge) moves the AIs' play: seed 2 stays open at 9000 with a new table, seed 7 is open at 9000 (Mordor's defeat at 7537 before; both sides
+	// attack, build and destroy in every window, and run on it ends with the Men's defeat at 16771), seed 1234 ends with Mordor's defeat (start position 0) at 7223 (6429). Engine pins, not retail values.
+	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, -1, -1 }, Game{ "FactionMen", "FactionMordor", 7u, -1, -1 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 7223 } })
 	{
 		INFO(g.a << " vs " << g.b << " seed " << g.seed);
 		VersusRun run;
@@ -1052,16 +1055,17 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 			// pin: merge queue q66 (measured once on the merged tree and at each merge point; see above): a new table from the first window on; the game ends with Mordor's defeat at 4431
 			// pin: merge queue q76 (measured once on the merged tree and at each merge point; see above): a new table from the first window on; the game ends with Mordor's defeat at 7155
 			// pin: AIAttackState::update() dead/fleeing victim delegation (RW 0x00751438 / BFME2 0x0074F758, S-583) + AIMeleeReAcquireState outer goal sync: updated seed 2 progress table (still open at 9000)
+			// pin: #712 (measured on both sides of its merge; see above): a new table from the first window on; the game stays open at 9000
 			CHECK(run.progress ==
-		"frame 1000: [0 attacks 0 built 71u/8s destroyed 23u/2s] [1 attacks 1 built 91u/8s destroyed 18u/1s]\n"
-		"frame 2000: [0 attacks 4 built 232u/10s destroyed 175u/3s] [1 attacks 3 built 197u/9s destroyed 81u/2s]\n"
-		"frame 3000: [0 attacks 6 built 359u/13s destroyed 222u/3s] [1 attacks 5 built 288u/13s destroyed 270u/3s]\n"
-		"frame 4000: [0 attacks 8 built 578u/15s destroyed 324u/3s] [1 attacks 7 built 390u/16s destroyed 472u/4s]\n"
-		"frame 5000: [0 attacks 10 built 764u/19s destroyed 419u/5s] [1 attacks 9 built 486u/16s destroyed 676u/6s]\n"
-		"frame 6000: [0 attacks 14 built 904u/22s destroyed 515u/10s] [1 attacks 9 built 540u/20s destroyed 769u/8s]\n"
-		"frame 7000: [0 attacks 16 built 941u/26s destroyed 571u/11s] [1 attacks 10 built 582u/21s destroyed 914u/10s]\n"
-		"frame 8000: [0 attacks 17 built 1036u/28s destroyed 635u/11s] [1 attacks 11 built 644u/21s destroyed 962u/10s]\n"
-		"frame 9000: [0 attacks 18 built 1117u/30s destroyed 712u/16s] [1 attacks 13 built 691u/23s destroyed 1063u/10s]\n");
+		"frame 1000: [0 attacks 1 built 95u/8s destroyed 12u/2s] [1 attacks 1 built 40u/7s destroyed 13u/2s]\n"
+		"frame 2000: [0 attacks 3 built 170u/12s destroyed 59u/3s] [1 attacks 1 built 86u/8s destroyed 70u/4s]\n"
+		"frame 3000: [0 attacks 7 built 292u/14s destroyed 124u/4s] [1 attacks 3 built 181u/11s destroyed 182u/6s]\n"
+		"frame 4000: [0 attacks 9 built 392u/17s destroyed 180u/4s] [1 attacks 5 built 264u/14s destroyed 243u/8s]\n"
+		"frame 5000: [0 attacks 11 built 501u/20s destroyed 283u/4s] [1 attacks 6 built 321u/16s destroyed 383u/8s]\n"
+		"frame 6000: [0 attacks 13 built 651u/21s destroyed 370u/4s] [1 attacks 8 built 441u/19s destroyed 592u/11s]\n"
+		"frame 7000: [0 attacks 17 built 786u/24s destroyed 428u/6s] [1 attacks 9 built 494u/22s destroyed 698u/13s]\n"
+		"frame 8000: [0 attacks 17 built 887u/24s destroyed 456u/6s] [1 attacks 11 built 523u/26s destroyed 821u/13s]\n"
+		"frame 9000: [0 attacks 21 built 968u/24s destroyed 567u/6s] [1 attacks 14 built 641u/26s destroyed 941u/15s]\n");
 		}
 	}
 }
@@ -1136,6 +1140,8 @@ TEST_CASE("skirmish ai targetless: the generator's FarmKillSquad draw at creatio
 	// lane PATH-REBUILD (the found paths rebuilt from their optimised nodes, RW 0x767B0E, shift the shared random stream before frame 10): with seed 1240 the
 	// frame-10 pick draws 1 again (the FarmKillSquad first); seeds 1240 .. 1255 measured on the lane's tree: 1241, 1242, 1247, 1248, 1253 and 1254 draw 0
 	// there, so the game moves to seed 1241 (the test's draws below hold)
+	// pin: #712 (the original's draws before frame 1 shift the shared random stream; measured on both sides of its merge): with seed 1241 the frame-10 pick
+	// draws 1 (the FarmKillSquad first); of the seeds 1240 .. 1255, 1242, 1245 .. 1247, 1249, 1251, 1252 and 1254 draw 0 there, so the game moves to seed 1242
 	OPENBFME_REQUIRE_START(s);
 	static std::vector<MapCacheEntry> cache;
 	std::string error;
@@ -1144,7 +1150,7 @@ TEST_CASE("skirmish ai targetless: the generator's FarmKillSquad draw at creatio
 		REQUIRE_MESSAGE(IniSkirmishSetupSource::loadMapCache(*s->mount->fs, cache, &error), error);
 	}
 	NewGameStart start(RandomAlgorithm::ZH_CarryChain);
-	REQUIRE_MESSAGE(NewGame::prepareNewGame(versusMessage(*s, "FactionMen", -1, "FactionMordor", 1, 1241u), s->world->playerTemplates(), s->settings, cache,
+	REQUIRE_MESSAGE(NewGame::prepareNewGame(versusMessage(*s, "FactionMen", -1, "FactionMordor", 1, 1242u), s->world->playerTemplates(), s->settings, cache,
 						RandomAlgorithm::ZH_CarryChain, start, &error),
 		error);
 	ArchiveW3DFileSource source(*s->mount->fs);
