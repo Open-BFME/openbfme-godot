@@ -89,7 +89,6 @@ public:
 	DynamicShroudClearingRangeUpdate(Thing *thing, const DynamicShroudClearingRangeUpdateModuleData *data);
 	~DynamicShroudClearingRangeUpdate() override = default;
 
-	void onObjectCreated() override;
 	UpdateSleepTime update() override; // BFME2 0x88B33F
 	void crc(StateHasher &h) const override;
 

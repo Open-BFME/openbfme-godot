@@ -212,9 +212,9 @@ TEST_CASE("DynamicShroudClearingRangeUpdate: without a shroud manager the plain 
 	int noted = 0;
 	for (const auto &hit : world.logic->notedStopHits())
 	{
-		noted += hit.first.rfind("[S-7778]", 0) == 0 ? 1 : 0;
+		noted += hit.first.rfind("[S-7778]", 0) == 0 ? (int)hit.second : 0;
 	}
-	CHECK(noted == 1);
+	CHECK(noted == 1); // read once, by the constructor (RW 0x88E7A5)
 
 	for (int i = 0; i < 20; ++i)
 	{

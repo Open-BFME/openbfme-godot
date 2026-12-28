@@ -101,7 +101,7 @@ DynamicShroudClearingRangeUpdate::DynamicShroudClearingRangeUpdate(
 
 void DynamicShroudClearingRangeUpdate::initSchedule()
 {
-	// RW 0x88E6D8 (BFME2 0x88B067)
+	// RW 0x88E6D8 (BFME2 0x88B067): the constructor reads the range, once (RW 0x88E7A5); the object has its team by then
 	m_changeIntervalCountdown = 0;
 	m_visionChangePerInterval = 0.0f;
 	m_stateCountDown = static_cast<int>(m_data->m_shrinkDelay + m_data->m_shrinkTime);
@@ -133,12 +133,6 @@ void DynamicShroudClearingRangeUpdate::initSchedule()
 			? obj->shroudClearingRangeOverride()
 			: ShroudManager::templateVision(*static_cast<const ThingTemplate *>(obj->getTemplate())->getFinalOverride()).shroudClearingRange;
 	}
-}
-
-void DynamicShroudClearingRangeUpdate::onObjectCreated()
-{
-	// Re-run once controlling player and shroud record are attached so m_nativeClearingRange matches live vision.
-	initSchedule();
 }
 
 UpdateSleepTime DynamicShroudClearingRangeUpdate::update()
