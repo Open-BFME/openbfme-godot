@@ -221,20 +221,24 @@ func _bind_fills(fill_meshes: Dictionary) -> void:
 
 func _color(ci: int) -> Color:
 	var colors: Array = data.get("colors", [])
+	if ci == -1:
+		return Color.WHITE # a random colour: MultiplayerSettings' own definition (RW 0x78385B, + 0x84), white in every colour (RW 0x783136)
 	if ci < 0 or ci >= colors.size():
-		return shell_start_color # a random colour: LivingWorldRegionEffects' ShellStartPositionColor ("start positions when shown in the shell")
+		return Color(0.5, 0.5, 0.5) # no definition: RW 0x975E04's default
 	var rgb: int = int(colors[ci].living_world)
 	if rgb == 0:
 		rgb = int(colors[ci].rgb)
 	return Color8((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255)
 
 
-## a held start region: FilledOwnershipEffect and HomeRegionHighlight in the holder's colour (RW 0x9770CF, the colour from RW 0x975E04); a free selectable
-## region under the mouse: the fill in the next slot's colour (region + 0x160 == -1: RW 0x975C3A's slot)
+## the regions a slot starts with: FilledOwnershipEffect in its colour, HomeRegionHighlight too for the home region (RW 0x9770CF, the colour from RW
+## 0x975E04); the free regions under the mouse (RW 0x7EFFFD): the fill in the next slot's colour (region + 0x160 == -1: RW 0x975C3A's slot)
 var applied_key := ""
 
 func _apply_colors(st: Dictionary) -> void:
-	var key := JSON.stringify([st.holders, hover, st.next_slot, st.next_color])
+	var free_starts: Array = st.get("free_starts", [])
+	var hover_regions: Array = st.get("hover_regions", [])
+	var key := JSON.stringify([st.holders, free_starts, hover_regions, st.next_slot, st.next_color])
 	if key == applied_key:
 		return
 	applied_key = key
@@ -244,11 +248,14 @@ func _apply_colors(st: Dictionary) -> void:
 	for h in st.holders:
 		held[int(h.region)] = true
 		var c := _color(int(h.color))
-		region_fx.set_region(int(h.region), c, c, none) # RegionSelectionEffect (LMR_Edge) has LoadInShell = No
-	if hover >= 0 and not held.has(hover) and int(st.next_slot) >= 0:
-		var sel: Array = st.get("selectable", [])
-		if hover < sel.size() and sel[hover]:
-			region_fx.set_region(hover, _color(int(st.next_color)), none, none)
+		region_fx.set_region(int(h.region), c, c if h.home else none, none) # RegionSelectionEffect (LMR_Edge) has LoadInShell = No
+	# issue #761: the start regions nobody holds yet are ringed in ShellStartPositionColor (RW 0x977292), the one under the mouse too
+	for r in free_starts:
+		region_fx.set_region(int(r), none, shell_start_color, none)
+	if int(st.next_slot) >= 0:
+		for r in hover_regions:
+			if not held.has(int(r)):
+				region_fx.set_region(int(r), _color(int(st.next_color)), shell_start_color if free_starts.has(r) else none, none)
 
 
 func pick(local: Vector2) -> int:
