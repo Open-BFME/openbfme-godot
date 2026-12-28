@@ -167,6 +167,7 @@ DENYLIST = {
     "replay_refusal_test.gd": "manual: mixed stub checks and retail replay subprocess; not wholly asset-free",
     "windows_crash_test.gd": "manual: destructive Windows debug crash/minidump probe; explicit opt-in required",
     "edainfactions1_test.gd": "manual: needs the Edain 4.8.5.3 install (OPENBFME_EDAIN_INSTALL); without it the script only parses",
+    "gpu_particle_fog_test.gd": "manual: GPU readback of a GPU particle in the map's fog; needs the retail files",
     "unit_upgrade_visuals_test.gd": "manual: GPU readback of real unit upgrade materials; needs the retail files",
 }
 ENGINE_ERRORS = re.compile(r"(?m)^\s*(?:SCRIPT ERROR|ERROR):")

@@ -107,10 +107,10 @@ const char *SpriteCompositeText()
 
 const char *FogOmissionText()
 {
-	// lane RENDER-4: the fog itself is applied since S-1651 (GodotFXPlayer, W3DHardwareFog); the remainder is the GPU particles' non-alpha blends
+	// lane RENDER-4: the fog itself is applied since S-1651 (GodotFXPlayer, W3DHardwareFog); what stays inferred of it is named there
 	return "the CPU particles fog as RW 0x9620b7 -> ShaderClass::Enable_Fog (0x537ce0) does (additive toward black, alpha and opaque toward the fog colour, "
-		   "multiply toward white; lane RENDER-4, S-1651); GPU particles fog only with the alpha blend (gpuparticle.fxo ps_2_0 blob 7), the other GPU "
-		   "blends are drawn without fog";
+		   "multiply toward white; lane RENDER-4, S-1651); additive GPU particles toward black (gpuparticle.fxo ps_2_0 blob 8), the other GPU particles "
+		   "toward the fog colour (blob 7); not compared with a retail frame capture";
 }
 
 BatchOrder OrderForBatch(size_t rank, size_t count)
