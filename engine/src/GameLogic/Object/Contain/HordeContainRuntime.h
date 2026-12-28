@@ -524,7 +524,7 @@ private:
 	bool m_garrisoned = false;
 	ExitStats m_exitStats; // lane GARRISON-3 (counters, not state)
 	bool m_joiningNonSlot = false; // lane COMBINE-1: RW 0x876394's add is running (its memberIndex entry is set first: not a rejoin for the counters; not state)
-	bool m_quietMorph = false; // RW H + 0x2B4: a joining carrier plays no BannerMorphFX (set around the formation swap's hand-over, RW 0x87613E; not state)
+	bool m_quietMorph = false; // RW H + 0x2B4: a joining carrier plays no BannerMorphFX (set from the formation swap's adoption to its end, RW 0x87613E; not state)
 	AttackStats m_attackStats; // lane ARCHER-1 (counters, not state)
 	std::shared_ptr<MeleeBehaviorModuleData> m_stanceMeleeBehavior; // lane INTEG-1: the stance's MeleeBehavior given through slot 0x260 (null: the module data's)
 	bool bannerMemberSlot(const Object &member, Coord3D &pos) const;

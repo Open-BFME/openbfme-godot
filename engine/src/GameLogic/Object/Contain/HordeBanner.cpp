@@ -507,6 +507,14 @@ void HordeContain::bannerCheck(bool force)
 	{
 		return;
 	}
+	if (!m_core->built())
+	{
+		m_core->buildSlots(true); // RW 0x8764B9
+	}
+	if (bannerCarrierPositionSlot(horde, nullptr) == -1)
+	{
+		return; // RW 0x876420: without a BannerCarrierPosition record the join refuses. Retail leaves the new object beside the horde; here none is made
+	}
 	Object *carrier = horde->logic().newObject(tt, horde->getTeam(), ObjectStatusMaskType{});
 	if (!carrier)
 	{
@@ -514,12 +522,9 @@ void HordeContain::bannerCheck(bool force)
 	}
 	carrier->setPosition(horde->getPosition());
 	carrier->setOrientation(horde->getOrientation());
-	m_bannerCarrier = carrier->getID();
-	addToContain(carrier);
-	// RW 0x870409: retail joins the new carrier through slot 0x74 with the horde as `member` (RW 0x876406), so it has its look before its first update
-	const ThingTemplate *unitType = nullptr;
-	bannerCarrierPositionSlot(horde, &unitType);
-	morphBannerCarrier(*carrier, unitType);
+	// RW 0x870409: slot 0x74(carrier, horde, 1) -> RW 0x876406: the same join as any carrier's, with its slot, look, modifiers and rank. The acceptance test before
+	// it (RW 0x86C81E) could refuse only for TEMPORARILY_DEFECTED, whose hand-over to the new carrier (RW 0x6930C9) is not ported (S-587)
+	joinAsBannerCarrier(*carrier, horde, true);
 	if (BannerCarrierUpdate *b = dynamic_cast<BannerCarrierUpdate *>(carrier->findModule("BannerCarrierUpdate")))
 	{
 		m_bannerCountdown = b->data().m_meleeFreeBannerReSpawnTime;

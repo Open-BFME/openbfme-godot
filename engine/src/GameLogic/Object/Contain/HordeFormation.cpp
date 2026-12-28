@@ -212,6 +212,9 @@ HordeContain *HordeContain::toggleFormation()
 			}
 		}
 	}
+	// RW 0x876129 .. 0x87613E: H + 0x2B4 is 1 from before the adoption (slot 0x78 -> RW 0x876B07: bannerCheck) to the end of the swap (RW 0x8762BF), so neither a
+	// carrier the new contain makes nor the old one handed over plays BannerMorphFX
+	fresh->m_quietMorph = true;
 	fresh->bannerCheck(false);
 	if (bannerObj)
 	{
@@ -230,15 +233,14 @@ HordeContain *HordeContain::toggleFormation()
 		}
 		if (fresh->m_bannerCarrier == 0 && first)
 		{
-			fresh->m_quietMorph = true; // RW 0x876129 .. 0x87613E: H + 0x2B4 is 1 for the hand-over
 			fresh->combine(bannerObj, first, true);
-			fresh->m_quietMorph = false;
 		}
 		else
 		{
 			logic.destroyObject(bannerObj);
 		}
 	}
+	fresh->m_quietMorph = false;
 	// RW 0x875FB2 does not read the old H + 0x264: a leader is in the contain list (slot 0x44) and joins the new contain like every member (RW 0x876A08, slot
 	// 0x2C: a slot of its own template's rank); the new contain's H + 0x264 stays empty (lane COMBINE-1)
 	fresh->m_dirty = true;

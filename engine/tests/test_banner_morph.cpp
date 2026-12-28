@@ -8,6 +8,9 @@
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/Locomotor.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Object/Contain/HordeContainCore.h"
+
+#include <set>
 
 using namespace combattest;
 using namespace horde2test;
@@ -80,9 +83,10 @@ TEST_CASE("banner morph: a new carrier has its MorphCondition look, FX and locom
 	const FXEvent &fx = w.logic->fxEvents().frameEvents().back();
 	CHECK(*fx.fxList == "FX_TestMorph");
 	CHECK(fx.primary == carrier->getID());
-	// the update (RW 0x89ACE4) does not morph again
+	// the update (RW 0x89ACE4) does not morph again: a condition taken away stays away
+	carrier->setModelConditionState(CombatNames::modelCondition("USER_2"), false);
 	w.frames(25);
-	CHECK(has(*carrier, "USER_2"));
+	CHECK_FALSE(has(*carrier, "USER_2"));
 	CHECK(morphFX(w) == 1u);
 }
 
@@ -94,6 +98,57 @@ TEST_CASE("banner morph: without a line for the unit type the carrier takes USER
 	CHECK(has(*carrier, "USER_1"));
 	CHECK_FALSE(has(*carrier, "USER_3"));
 	CHECK(carrier->getAIUpdateInterface()->curLocomotorSet() == LOCOMOTORSET_NORMAL);
+	CHECK(morphFX(w) == 1u);
+}
+
+TEST_CASE("banner morph: the horde's own carrier holds the banner slot (RW 0x870409 -> 0x876394); its death frees no member's slot")
+{
+	CombatWorld w(morphObjects("    MorphCondition = UnitType:Swordsman ModelState:\"USER_2\"\n").c_str());
+	Object *h = w.unit("BannerHorde", 'A', 300, 300);
+	Object *carrier = freshCarrier(w, h);
+	const HordeContainCore &core = hc(h)->core();
+	CHECK(core.bannerCarrierId() == carrier->getID());
+	CHECK(core.slotOf(carrier->getID()) == core.bannerSlot(0));
+	REQUIRE(core.freeList().empty());
+	std::set<int> slots;
+	for (const Object *m : w.membersOf(h))
+	{
+		slots.insert(core.slotOf(m->getID()));
+	}
+	CHECK(slots == std::set<int>{ 0, 1, 2, core.bannerSlot(0) });
+	carrier->kill(DAMAGE_UNRESISTABLE, 0);
+	w.frames(2);
+	REQUIRE(hc(h)->bannerCarrier() == INVALID_ID);
+	CHECK(core.bannerCarrierId() == INVALID_ID);
+	CHECK(core.freeList().empty()); // RW 0x86C4BE: the three swordsmen still stand on 0, 1 and 2
+	slots.clear();
+	for (const Object *m : w.membersOf(h))
+	{
+		slots.insert(core.slotOf(m->getID()));
+	}
+	CHECK(slots == std::set<int>{ 0, 1, 2 });
+}
+
+TEST_CASE("banner morph: a formation that makes its own carrier in the swap plays no BannerMorphFX either (RW 0x87613E, before the adoption RW 0x876B07)")
+{
+	std::string objects = morphObjects("    MorphCondition = UnitType:Swordsman ModelState:\"USER_2\"\n");
+	const size_t at = objects.find("Object BannerHorde\n");
+	REQUIRE(at != std::string::npos);
+	std::string other = objects.substr(at);
+	swap(objects, "    BannerCarrierMinLevel = 0\n", "    BannerCarrierMinLevel = 0\n    AlternateFormation = BannerHordeB\n    ThisFormationIsTheMainFormation = Yes\n");
+	swap(other, "Object BannerHorde\n", "Object BannerHordeB\n");
+	swap(other, "    BannerCarrierMinLevel = 0\n", "    BannerCarrierMinLevel = 0\n    AlternateFormation = BannerHorde\n    ThisFormationIsTheMainFormation = No\n");
+	CombatWorld w((objects + other).c_str());
+	Object *h = w.unit("BannerHorde", 'A', 300, 300);
+	const ObjectID old = freshCarrier(w, h)->getID();
+	REQUIRE(morphFX(w) == 1u);
+	w.frames(30); // past the 4 seconds without a shot that bannerCheck asks for (RW 0x871A43)
+	REQUIRE(hc(h)->bannerCarrier() == old);
+	REQUIRE(hc(h)->toggleFormation() != nullptr);
+	const Object *fresh = w.byId(hc(h)->bannerCarrier());
+	REQUIRE(fresh != nullptr);
+	CHECK(fresh->getID() != old);
+	CHECK(has(*fresh, "USER_2"));
 	CHECK(morphFX(w) == 1u);
 }
 
