@@ -54,6 +54,8 @@ public:
 	void add(ObjectID id, float padding, const Position &position);
 	// RW 0x8E4475
 	void remove(ObjectID id, const Position &position);
+	// every registration of an object that left the game: `position` is not asked for it again
+	void removeAll(ObjectID id, const Position &position);
 	// RW 0x8E42C8
 	void insert(ObjectID id, const Position &position);
 	// RW 0x682F3D (the tree index's copy): destroy every group and drop the registrations
@@ -72,6 +74,7 @@ public:
 
 private:
 	void append(Group &group, ObjectID id, const Position &position);
+	void rebuild(const Position &position);
 
 	float m_padding = 0.0f;          ///< + 0x1C
 	std::vector<ObjectID> m_members; ///< + 0x04

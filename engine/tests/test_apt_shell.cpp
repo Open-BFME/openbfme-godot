@@ -17,6 +17,7 @@
 #include "GameClient/GUI/Shell/Shell.h"
 #include "GameClient/GUI/ShellEnvironment.h"
 #include "GameClient/GUI/ShellServices.h"
+#include "GameClient/GUI/Skirmish/LivingWorldShellInfo.h"
 #include "GameClient/GUI/WindowManager.h"
 
 #include <algorithm>
@@ -968,6 +969,66 @@ TEST_CASE("main menu: returning clears the front-end background on every visit")
 			CHECK(fx.shell->top()->filename() == "MainMenu.apt");
 			CHECK(fx.wm->backgroundMode() == 0);
 		}
+	}
+}
+
+TEST_CASE("main menu: War of the Ring opens over the front-end background as Skirmish does")
+{
+	for (const char *command : { "AptMainMenu::Skirmish", "AptMainMenu::WarOfTheRing" })
+	{
+		CAPTURE(std::string(command));
+		ShellFx fx;
+		fx.addMovie("MainMenu", {});
+		fx.addMovie("Background", {});
+		fx.addMovie("Skirmish", {});
+		LivingWorldShellInfo livingWorld;
+		fx.environment.livingWorld = &livingWorld;
+		registerAptScreenFactories(fx.factories);
+		fx.wm->init();
+		REQUIRE(fx.wm->loadBackground());
+		fx.shell->push("MainMenu.apt");
+		fx.tick();
+		for (int visit = 0; visit < 2; ++visit)
+		{
+			CAPTURE(visit);
+			REQUIRE(fx.wm->backgroundMode() == 0);
+			REQUIRE(fx.wm->invokeCallback(command, ""));
+			REQUIRE(fx.shell->screenCount() == 2);
+			CHECK(fx.shell->top()->filename() == "Skirmish.apt");
+			CHECK(fx.wm->backgroundMode() == 1);
+			CHECK(livingWorld.strategicRequested == (std::string(command) == "AptMainMenu::WarOfTheRing"));
+			fx.shell->pop();
+			fx.tick();
+			REQUIRE(fx.shell->screenCount() == 1);
+		}
+	}
+}
+
+TEST_CASE("main menu: no front-end background when the Skirmish screen could not be made (RW 0x928315)")
+{
+	for (const char *command : { "AptMainMenu::Skirmish", "AptMainMenu::WarOfTheRing" })
+	{
+		CAPTURE(std::string(command));
+		ShellFx fx;
+		fx.addMovie("MainMenu", {});
+		fx.addMovie("Background", {});
+		fx.addMovie("Skirmish", {});
+		LivingWorldShellInfo livingWorld;
+		fx.environment.livingWorld = &livingWorld;
+		registerAptScreenFactories(fx.factories);
+		fx.wm->init();
+		REQUIRE(fx.wm->loadBackground());
+		fx.shell->push("MainMenu.apt");
+		fx.tick();
+		int filled = 0;
+		while (fx.wm->loadAptWindow("Apt\\", "Fill" + std::to_string(filled) + ".apt", false, 0, -1) != -1)
+		{
+			++filled; // until every window slot is taken
+		}
+		REQUIRE(fx.wm->backgroundMode() == 0);
+		REQUIRE(fx.wm->invokeCallback(command, ""));
+		REQUIRE(fx.shell->findScreenByFilename("Skirmish.apt") == nullptr);
+		CHECK(fx.wm->backgroundMode() == 0);
 	}
 }
 
