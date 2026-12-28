@@ -463,6 +463,15 @@ End
 	CHECK(realm(3).home == 3);
 	CHECK(realm(4).regions.empty());
 	CHECK(realm(-1).home == -1);
+	// names the region campaign does not have: passed over (RW 0x9A7793), the start region stands for an unknown StartRegion (RW 0x9A770A), and both are told
+	CHECK(LivingWorldStartRealm::unknownNames(info.scenarios[0], info.regionCampaigns[0]).empty());
+	LivingWorldScenarioEntry odd = info.scenarios[0];
+	odd.ownershipSets[0].regions = { "C", "Nowhere", "A" };
+	odd.ownershipSets[0].startRegion = "Gone";
+	const LivingWorldStartRealm partial = LivingWorldStartRealm::of(odd, info.regionCampaigns[0], 2);
+	CHECK(partial.regions == std::vector<int>{ 2, 0 });
+	CHECK(partial.home == 2);
+	CHECK(LivingWorldStartRealm::unknownNames(odd, info.regionCampaigns[0]) == std::vector<std::string>{ "Nowhere", "StartRegion Gone" });
 }
 
 TEST_CASE("wotr1 logic: start places capitals, armies and the treasury")

@@ -91,6 +91,27 @@ struct LivingWorldStartRealm
 {
 	std::vector<int> regions; // RW 0x901FA7 (BFME2 0x8FD699): all of the scenario's first OwnershipSet that lists the start region; without one, that region
 	int home = -1;            // RW 0x9011CF -> 0x9A76EA (BFME2 0x8FC9CE): the set's StartRegion; the start region itself without a set or a known StartRegion
+	// Retail looks every name up in the region campaign (RW 0x610278), passes over a member it does not find (RW 0x9A7793) and takes the start region for an
+	// unknown StartRegion (RW 0x9A770A); so does of(). The names it does not find, for the setup's note:
+	static std::vector<std::string> unknownNames(const LivingWorldScenarioEntry &scenario, const LivingWorldSetupCampaign &campaign)
+	{
+		std::vector<std::string> out;
+		for (const LivingWorld::OwnershipSet &set : scenario.ownershipSets)
+		{
+			for (const std::string &member : set.regions)
+			{
+				if (campaign.regionIndex(member) < 0)
+				{
+					out.push_back(member);
+				}
+			}
+			if (!set.startRegion.empty() && campaign.regionIndex(set.startRegion) < 0)
+			{
+				out.push_back("StartRegion " + set.startRegion);
+			}
+		}
+		return out;
+	}
 
 	static LivingWorldStartRealm of(const LivingWorldScenarioEntry &scenario, const LivingWorldSetupCampaign &campaign, int region)
 	{

@@ -2519,6 +2519,9 @@ TEST_CASE("retail strategic setup (WOTR-1): War of the Ring's Skirmish.apt shows
 	fx.text.set("RULE:VictoryType", "Victory Type");
 	fx.text.set("LWScenario:WOTRGameType001", "Capital Assault");
 	fx.text.set("LWScenario:WOTRObjectives001", "Take every capital");
+	LivingWorld::OwnershipSet nowhere; // a set of a region the campaign does not have: told by name
+	nowhere.regions = { "Nowhere" };
+	info.scenarios[1].ownershipSets = { nowhere };
 	fx.environment.livingWorld = &info;
 	fx.shell->push("Skirmish.apt");
 	fx.screen = dynamic_cast<AptSkirmish *>(fx.shell->top());
@@ -2547,6 +2550,8 @@ TEST_CASE("retail strategic setup (WOTR-1): War of the Ring's Skirmish.apt shows
 	GameWindow *combo = fx.screen->scenarioCombo();
 	REQUIRE(combo);
 	CHECK(GadgetComboBoxGetLength(combo) == 2);
+	CHECK(fx.wm->noteCount("ownership-set-region") == 1);
+	info.scenarios[1].ownershipSets.clear();
 	CHECK(fx.screen->selectedScenario() == "WOTRScenario044");
 	GadgetComboBoxSetSelectedPos(combo, 1, false);
 	CHECK(fx.screen->selectedScenario() == "WOTRScenario001");

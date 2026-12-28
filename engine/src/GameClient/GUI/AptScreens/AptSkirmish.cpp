@@ -1909,6 +1909,13 @@ void AptSkirmish::populateScenarioCombo()
 		const LivingWorldScenarioEntry &e = m_livingWorld->scenarios[i];
 		const int row = GadgetComboBoxAddEntry(m_scenarioCombo, fetchOrMissing(m_env.gameText, e.displayLabel), 0xFFFFFFFFu);
 		GadgetComboBoxSetItemData(m_scenarioCombo, row, itemData((int)i));
+		if (const LivingWorldSetupCampaign *campaign = m_livingWorld->findCampaign(e.regionCampaign))
+		{
+			for (const std::string &name : LivingWorldStartRealm::unknownNames(e, *campaign))
+			{
+				windows().note("ownership-set-region", e.name + ": an OwnershipSet names the unknown region '" + name + "': the setup leaves it out, the war does not start");
+			}
+		}
 		if (e.name == m_scenario)
 		{
 			selected = row;
