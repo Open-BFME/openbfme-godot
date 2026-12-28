@@ -22,7 +22,7 @@ AnimatedParticleSysBoneClientUpdate	ClientUpdate	missing
 
 AnimationSoundClientBehavior	ClientBehavior	ported
 
-AnnounceBirthAndDeathBehavior	Behavior	missing
+AnnounceBirthAndDeathBehavior	Behavior	ported
 
 ArmorUpgrade	Behavior	ported
 
@@ -254,7 +254,7 @@ GrantUpgradeCreate	Behavior	ported
 
 HealContain	Behavior	missing
 
-HealCrateCollide	Behavior	missing
+HealCrateCollide	Behavior	ported
 
 HeightDieUpdate	Behavior	missing
 
@@ -536,7 +536,7 @@ SupplyCenterProductionExitUpdate	Behavior	ported
 
 SupplyTruckAIUpdate	Behavior	base-ai
 
-SupplyWarehouseCreate	Behavior	missing
+SupplyWarehouseCreate	Behavior	ported
 
 SupplyWarehouseCripplingBehavior	Behavior	missing
 

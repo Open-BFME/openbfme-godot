@@ -14,7 +14,7 @@ extends RefCounted
 const FILL := "AptHSliderOnBar"
 const THUMB := "AptHSliderOnBarEnd"
 ## the open Graphics list's texts, in draw order: the combo box's own (the level in effect) and the six levels (GUI:UltraHigh .. GUI:VeryLow, GUI:Custom)
-const GRAPHICS_LIST := ["High", "Ultra High", "High", "Medium", "Low", "Very Low", "Custom"]
+const GRAPHICS_LIST := ["GUI:High", "GUI:UltraHigh", "GUI:High", "GUI:Medium", "GUI:Low", "GUI:VeryLow", "GUI:Custom"]
 
 var game: Node
 var shell: Node
@@ -232,7 +232,8 @@ func retail_list_check() -> void:
 		return
 	await click_stage(Vector2(detail.end.x - 12, detail.get_center().y))
 	var texts := lone_texts("Options.apt's Graphics list")
-	check("Options.apt's Graphics list opens with its six levels", texts.map(func(t): return t.text) == GRAPHICS_LIST, str(texts.map(func(t): return t.text)))
+	var words := GRAPHICS_LIST.map(func(label): return shell.fetch_text(label))
+	check("Options.apt's Graphics list opens with its six levels", words.all(func(w): return w.found) and texts.map(func(t): return t.text) == words.map(func(w): return w.text), str(texts.map(func(t): return t.text)))
 	await shot("opts4-1-options-graphics-list")
 	await click_stage(Vector2(detail.position.x - 60, detail.position.y - 40))
 	check("a click beside it closes the list", lone_texts("closed").is_empty(), "")
@@ -264,9 +265,9 @@ func page_check() -> void:
 			if not lone_texts("closed").is_empty():
 				await click_stage(Vector2(30, 200)) # beside every gadget
 			check("%s / %s: its list closes without a choice" % [tab, key], lone_texts("closed").is_empty() and int(page().rows[key].value) == int(row.value), "")
-	# lane OPTS-5: Display 6, Graphics 8 (the level, the four custom settings OpenBFME draws, ShadowLOD's included, anti-aliasing, anisotropic,
-	# without the look since it belongs to the mode: 7), Mode 1, Audio 1, Camera 4, Interface 4 (the ping key), Online 1 (Social.hidden); the Online tab's address list is greyed from the main menu
-	check("every drop-down of the menu (24 on its tabs) was opened", opened == 24, str(opened))
+	# lane OPTS-5: Display 7, Graphics 9 (the level, the six custom settings OpenBFME draws, Terrain and Shader Detail included, anti-aliasing,
+	# anisotropic; the look belongs to the mode), Mode 1, Audio 1, Camera 4, Interface 4 (the ping key); the Online tab's lists are greyed from the main menu
+	check("every drop-down of the menu (26 on its tabs) was opened", opened == 26, str(opened))
 	# the owner's case: a list open over the row below (Anisotropic over Soft particles); an entry, at a point inside the row below, is chosen
 	await click_tab("Graphics")
 	var rows: Dictionary = page().get("rows", {})

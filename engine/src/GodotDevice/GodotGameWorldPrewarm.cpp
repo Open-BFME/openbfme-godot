@@ -110,6 +110,37 @@ W3DInstancer *instancerOf(uint64_t id)
 }
 } // namespace
 
+// The models worth drawing in lighter versions: a horde's members come by the hundred, and StaticModelLODMode is the data's word that a draw module's
+// models have M and L files. A hero, a monster or a building stays the full model at every size.
+std::set<std::string> GameWorld::levelModels() const
+{
+	std::set<std::string> names;
+	if (!m_world)
+	{
+		return names;
+	}
+	const auto worldContext = m_world->enterContext();
+	for (const ThingTemplate *tt : m_world->things().templates())
+	{
+		for (const ThingTemplate::Nugget &n : tt->getFinalOverride()->drawModules().nuggets())
+		{
+			const W3DHordeModelDrawModuleData *draw = dynamic_cast<const W3DHordeModelDrawModuleData *>(n.data.get());
+			if (!draw || !draw->m_staticModelLODMode)
+			{
+				continue;
+			}
+			for (const ModelConditionInfo &state : draw->m_conditionStates)
+			{
+				for (const std::string &name : state.modelNames)
+				{
+					names.insert(AsciiStringUtil::lowered(name));
+				}
+			}
+		}
+	}
+	return names;
+}
+
 void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 {
 	// Lane PERF-4 (owner report 2026-11-10: the first Uruk / the first build flag stutters). The models are built exactly as the live
@@ -567,6 +598,14 @@ Dictionary GameWorld::warm_shaders(W3DInstancer &dyn, const std::function<void()
 		warmup.add(material, layout, ShaderWarmup::SINGLE, false);
 	}
 	dyn.warm_shaders(m_warmModels, warmup);
+	if (W3DInstancer *st = instancerOf(m_staticId))
+	{
+		st->warm_built_shaders(warmup);
+		for (const auto &owner : st->shader_owners()) // the static layer goes with the game: the next one finds its shaders built
+		{
+			m_sessionShaders.insert(owner);
+		}
+	}
 	m_warmModels.clear();
 	const double collected = timing::elapsedMs(t0);
 	report["collect_ms"] = collected;
