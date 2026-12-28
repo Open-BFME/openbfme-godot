@@ -8,6 +8,7 @@
 
 #include "GameClient/FXPlayback.h"
 #include "GameClient/LiveFX.h"
+#include "GameClient/LogicSnapshot.h"
 #include "GameLogic/Object/Object.h"
 
 #include <limits>
@@ -252,6 +253,28 @@ TEST_CASE("client save particles: a slave that is not one before or is another's
 	std::string error;
 	REQUIRE_MESSAGE(ClientSaveState::parse({ 1, 0, 0, 0, 0, 0, 0, 0 }, out, &error), error);
 	CHECK(out.empty());
+}
+
+TEST_CASE("client save particles: a place far outside the map, as a loaded system's transform can make one, is a shrouded cell")
+{
+	ShroudView v;
+	v.localPlayer = 0;
+	v.countX = 3;
+	v.countY = 2;
+	v.cellSize = 10.0f;
+	v.originX = -10.0f;
+	v.status.assign(6, (std::uint8_t)CELLSHROUD_CLEAR);
+	CHECK(v.statusAt(-10.0f, 0.0f) == CELLSHROUD_CLEAR);
+	CHECK(v.statusAt(19.9f, 19.9f) == CELLSHROUD_CLEAR);
+	const float distant = 1.0e21f, inf = std::numeric_limits<float>::infinity();
+	for (float x : { -10.1f, 20.0f, 1.0e10f, distant, -distant, inf, -inf, std::numeric_limits<float>::quiet_NaN() })
+	{
+		CAPTURE(x);
+		CHECK(v.statusAt(x, 5.0f) == CELLSHROUD_SHROUDED);
+	}
+	CHECK(v.statusAt(5.0f, -0.1f) == CELLSHROUD_SHROUDED);
+	CHECK(v.statusAt(5.0f, 20.0f) == CELLSHROUD_SHROUDED);
+	CHECK(v.statusAt(5.0f, distant) == CELLSHROUD_SHROUDED);
 }
 
 TEST_CASE("client save particles retail: LiveFX gives a building's damage smoke back in its slot, where its repair still ends it, and leaves out by name what has no "

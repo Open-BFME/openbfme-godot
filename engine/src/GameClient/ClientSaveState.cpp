@@ -34,7 +34,7 @@ bool take(NetByteReader &r, std::array<float, N> &values)
 	return finite;
 }
 
-// a place far outside any map: its cell in the shroud grid would not fit an int (ShroudView::statusAt)
+// a place far outside any map: no game saves one
 template <size_t N>
 bool tooFar(const std::array<float, N> &values)
 {
