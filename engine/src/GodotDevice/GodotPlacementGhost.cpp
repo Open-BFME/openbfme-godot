@@ -330,7 +330,7 @@ void PlacementGhostRenderer::drawIcon(size_t i, PlacementIcons::Icon &icon, Icon
 				ev.hidden = std::move(names);
 			}
 		}
-		view.inst->set_instance_opacity(ev.instance, d.drawOpacity()); // 0.45 (RW 0xC12408)
+		view.inst->set_instance_opacity(ev.instance, d.drawOpacity() * e.draw->animationOpacity()); // 0.45 (RW 0xC12408)
 	}
 	view.instances = instances;
 	const uint64_t tu = Time::get_singleton()->get_ticks_usec();
