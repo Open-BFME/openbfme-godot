@@ -1066,6 +1066,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	}
 	if (Floor) W3D_Apply_Floor_State(key);
 	key.AlphaOverride = AlphaOverride; // lane BUILD-5 r3
+	key.ObjectShroud = ObjectShroud;
 	key.SelectionDecals = SelectionDecals && key.Blend == W3D_GODOT_BLEND_OPAQUE && !AlphaOverride; // lane SELWALL-1: the generator's opaque surfaces only
 	if (KeyOnly)
 	{

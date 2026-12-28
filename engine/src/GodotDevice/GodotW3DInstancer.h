@@ -134,6 +134,8 @@ public:
 	// GodotShaderWarmup.h: the shader of every surface the models have, in each form a match draws it in, added to `out`. Reads the model files only: no
 	// texture is loaded and no model is built. A model that does not load is skipped here; add_model reports it when it is used
 	void warm_shaders(const std::vector<ShaderWarmupModel> &models, ShaderWarmup &out);
+	// the same for the models this instancer has built already (the map's client-only layer: whatever a match shows of it is placed by the load)
+	void warm_built_shaders(ShaderWarmup &out);
 	std::vector<std::shared_ptr<const Ref<Shader>>> shader_owners() const { return Materials ? Materials->Shader_Owners() : std::vector<std::shared_ptr<const Ref<Shader>>>(); }
 	// lane CAH-2 (stop S-1408): a model whose house colour textures are recoloured for a colour set (RotWK's house colour options, HouseColor.h: kind
 	// 1 .. 3 and up to three ARGB colours; a Create-a-Hero is kind 3 with its record's three colours) texel by texel BEFORE filtering (RW 0x531C77), as
@@ -150,6 +152,16 @@ public:
 	// C++ only: the next add_model builds a W3DTreeDraw tree or shrub with Vegetation.fx lighting (W3DShaderKey::Vegetation); the model is cached under its
 	// own name ("#veg"). The add clears it
 	void Set_Build_Vegetation(bool on) { PendingVegetation = on; }
+	// Every model added after setup lies under the local player's shroud (W3DShaderKey::ObjectShroud); before the first add_model. The shroud itself:
+	// W3DShroud's texels (r: the red nibble, a: the alpha nibble) over the SAGE rectangle (x, y, width, height); a width of 0 draws the models without it
+	void set_object_shroud_texels(const Ref<Texture2D> &texels, const Vector4 &rect);
+	void Set_Object_Shroud(bool on)
+	{
+		if (Materials)
+		{
+			Materials->Set_Object_Shroud(on);
+		}
+	}
 	// C++ only: the next add_model / add_model_colored builds a W3DFloorDraw floor with the floor buffer's state (W3D_Apply_Floor_State); the model is cached
 	// under its own name ("#floor"). The add clears it
 	void Set_Build_Floor(bool on) { PendingFloor = on; }
@@ -507,6 +519,8 @@ private:
 	int SeenMappingEpoch = 0;                       // lane MAPCAST-1: the epoch this instancer's shadow batches were packed for
 	bool casts_shadow(const Instance &inst) const { return inst.CastShadow || (inst.CastShadowMapped && RetailShadowMapping); }
 	std::vector<Ref<ShaderMaterial>> AllMaterials;
+	Ref<Texture2D> ObjectShroudTexels; // set_object_shroud_texels
+	Vector4 ObjectShroudRect;
 	size_t PaletteBoundCount = 0;                // the first AllMaterials that have PaletteBoundTo as their palette (rebuild_layout)
 	Ref<Texture2D> PaletteBoundTo;
 	int64_t PaletteMaterialBinds = 0;
