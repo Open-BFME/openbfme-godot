@@ -877,6 +877,9 @@ void AptLanLobby::update()
 			}
 			SkirmishGameInfo info = model ? model->info() : SkirmishGameInfo();
 			info.slots[0].state = SLOT_PLAYER;
+			info.slots[0].startPos = -1; // a new game (BFME2 decomp AptLanLobby.cpp, 0x8467AC): no start of the game before
+			info.resumeSave.clear(); // nor its saved war
+			info.resumeHash = 0;
 			for (int s = 1; s < MAX_SLOTS; ++s)
 			{
 				info.slots[s] = SkirmishGameSlot(); // closed

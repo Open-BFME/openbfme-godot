@@ -18,8 +18,10 @@
 //     - 1, a start below -1, a team outside -1 .. 3, + 0x20 outside -100 .. 0, + 0x40 outside 0 .. 256, a slot letter it does not know, and sets the game
 //     only when all of it held.
 // lane OWNERFIX-2: + 0x20 is the slot's handicap (SkirmishGameSlot::handicap), written and read back.
-// INFERENCE / NOT PORTED (stop S-3701): SkirmishGameInfo has no + 0x88 (GSID), scenario (SI), + 0x40, address or port: they are written
-// as 0 (SI -1) and read only to be checked; the hero byte (GameSlot::encodeHero, RW 0x800A25; decodeHero RW 0x801289) is written 0 (no hero): the lobby keeps a slot's
+// SI is the scenario's index among every LivingWorldCampaign, those without a Scenario too (RW 0x7B9605; a new lobby takes the first of RW 0x7B9D80's list,
+// RW 0x928AEF): LivingWorldScenarioEntry::campaignIndex, -1 outside the War of the Ring.
+// INFERENCE / NOT PORTED (stop S-3701): SkirmishGameInfo has no + 0x88 (GSID), + 0x40, address or port: they are written
+// as 0 and read only to be checked; the hero byte (GameSlot::encodeHero, RW 0x800A25; decodeHero RW 0x801289) is written 0 (no hero): the lobby keeps a slot's
 // Create-a-Hero and the Legendary Heroes factor in OpenBFME keys of their own (AptSkirmish::keepGame); the map path is written as the map cache's name with '\\' (retail's portable map path, RW 0x80204C, was not read); the
 // player template count is the store's.
 
@@ -30,8 +32,8 @@
 #include <string>
 
 // The lobby's game as RotWK's GameInfoToAsciiString writes it (with the slots' names: retail's preferences pass true). `gameMode`: GT (0 skirmish,
-// 1 War of the Ring).
-std::string SkirmishGameInfoToString(const SkirmishGameInfo &info, int gameMode);
+// 1 War of the Ring); `scenarioIndex`: SI.
+std::string SkirmishGameInfoToString(const SkirmishGameInfo &info, int gameMode, int scenarioIndex = -1);
 
 // What ParseAsciiStringToGameInfo checks a record against
 struct SkirmishGameRecordLimits
@@ -40,9 +42,10 @@ struct SkirmishGameRecordLimits
 	int numTemplates = 0; ///< ThePlayerTemplateStore->getPlayerTemplateCount()
 };
 
-// RotWK's parse of a record into `out` (only when the whole record held; `out` is untouched otherwise). `gameMode` receives GT. A computer slot's name is
+// RotWK's parse of a record into `out` (only when the whole record held; `out` is untouched otherwise). `gameMode` receives GT, `scenarioIndex` SI. A computer slot's name is
 // left empty (retail's setState with the empty string; the lobby gives it its state's text).
-bool ParseSkirmishGameInfo(const std::string &text, const SkirmishGameRecordLimits &limits, SkirmishGameInfo &out, int *gameMode, std::string *error);
+bool ParseSkirmishGameInfo(const std::string &text, const SkirmishGameRecordLimits &limits, SkirmishGameInfo &out, int *gameMode, std::string *error,
+	int *scenarioIndex = nullptr);
 
 // RW 0x821D55: the "HeroIndexes" value, ":" and each slot's hero index (+ 0x5C) as "%d:" (no hero kept: S-3701, -1 each)
 std::string SkirmishHeroIndexesString();

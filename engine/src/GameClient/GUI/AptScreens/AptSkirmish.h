@@ -181,7 +181,8 @@ public:
 		return m_scenarioDescription;
 	}
 	const LivingWorldSetupCampaign *strategicCampaign() const;
-	bool regionSelectable(int region) const;  // RW 0x975D3F / 0x97572C: an enabled region outside DisallowStartInRegions, not a historical scenario
+	bool startRegionValid(int region) const;  // RW 0x975D3F / 0x97572C: an enabled region outside DisallowStartInRegions
+	bool regionSelectable(int region) const;  // the same, and not a historical scenario (RW 0x975942)
 	void hoverRegion(int region);             // RW 0x976D64 (-1: the mouse left every region)
 	bool clickRegion(int region, bool left);  // true when the click was taken
 	// the regions the preview fills in a slot's MultiplayerColor (RW 0x9770CF): the slot's start region with the whole OwnershipSet it lies in. `home`: ringed
@@ -388,6 +389,7 @@ private:
 	void setGameMapType(const std::string &type);
 	// lane UI-6: RW 0x9288D0 at 0x9289AD: the profile's kept game of `mode` (0 skirmish, 1 War of the Ring) instead of the defaults
 	void restoreGame(int mode);
+	void restoreScenario(int campaignIndex); // the kept game's War of the Ring scenario (SI), with its start regions
 	// lane UI-6 review: InitTheGame again for the profile now current (a new, changed or surviving profile): the defaults, then its kept game
 	void reloadGameForProfile();
 	// OpenBFME's own profile keys beside RotWK's record: the Legendary Heroes factor and the slots' Create-a-Hero choices (by unique id)
