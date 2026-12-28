@@ -7,6 +7,7 @@
 #include "Common/PathIO.h"
 #include "Common/ArchiveFile.h"
 #include "Common/AsciiString.h"
+#include "Common/BfmeGame.h"
 
 #include <algorithm>
 #include <cctype>
@@ -156,6 +157,27 @@ void ArchiveFileSystem::mountArchive(std::unique_ptr<ArchiveFile> archiveFile, c
 {
 	loadIntoDirectoryTree(archiveFile.get(), archiveFilename, overwrite);
 	m_archiveFileMap[archiveFilename] = std::move(archiveFile);
+	if (overwrite)
+	{
+		m_overArchives.insert(archiveFilename);
+	}
+}
+
+std::string ArchiveFileSystem::originOf(const std::string &filename) const
+{
+	if (derived(filename) || (m_preferLocalFiles && m_modLoose.find(filename)))
+	{
+		return "mod-folder";
+	}
+	const std::string archive = getArchiveFilenameForFile(filename);
+	const bool over = m_overArchives.count(archive) != 0;
+	if (archive.empty() || (!over && isBfme1Data(*this)))
+	{
+		return archive;
+	}
+	const std::size_t slash = archive.find_last_of("\\/");
+	const std::string folder = slash == std::string::npos ? std::string(".") : archive.substr(0, slash);
+	return (over ? "mod:" : "") + folder;
 }
 
 // OpenBFME (S-012, docs/STOPS.md): runtime report, not a print. One line per archive whose identity
