@@ -13,6 +13,7 @@
 #include "GameLogic/FXEvents.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/PhysicsBehavior.h"
+#include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectCreationList.h"
 #include "GameLogic/ObjectFilterMatch.h"
@@ -73,50 +74,21 @@ int firingAConditionBit()
 	return bit;
 }
 
-// RotWK ThingTemplate DeadCollideSize (field-tables.json): SMALL = 0, MEDIUM = 1, LARGE = 2.
-// Inference: defaults to 0 (SMALL) when DeadCollideSize is absent on the template.
+// The victim's DeadCollideSize (RW ThingTemplate + 0x605: SMALL = 0, MEDIUM = 1, LARGE = 2). A template without the row is SMALL: the constructor's value
+// (RW 0x73FFAF). The INI load refuses any other name (RW 0x42E976), so a value of another kind here is an error of the port, never a size.
 int deadCollideSizeOf(const Object &obj)
 {
-	const ThingTemplate *tt = obj.getTemplate();
-	if (!tt)
-	{
-		return 0;
-	}
-	const FieldValue *v = tt->getFinalOverride()->findField("DeadCollideSize"); // a map.ini may override the size
+	const FieldValue *v = obj.getTemplate()->getFinalOverride()->findField("DeadCollideSize"); // a map.ini may override the size
 	if (!v)
 	{
 		return 0;
 	}
-	if (const long long *i = std::get_if<long long>(v))
+	const long long *i = std::get_if<long long>(v);
+	if (!i)
 	{
-		return (int)*i;
+		throw std::logic_error("AODCrushCollide: DeadCollideSize of " + obj.getTemplate()->getName() + " is not a parsed SMALL / MEDIUM / LARGE");
 	}
-	if (const std::string *s = std::get_if<std::string>(v))
-	{
-		if (AsciiStringUtil::compareNoCase(*s, "MEDIUM") == 0)
-		{
-			return 1;
-		}
-		if (AsciiStringUtil::compareNoCase(*s, "LARGE") == 0)
-		{
-			return 2;
-		}
-	}
-	if (const RawTokens *raw = std::get_if<RawTokens>(v))
-	{
-		if (!raw->tokens.empty())
-		{
-			if (AsciiStringUtil::compareNoCase(raw->tokens[0], "MEDIUM") == 0)
-			{
-				return 1;
-			}
-			if (AsciiStringUtil::compareNoCase(raw->tokens[0], "LARGE") == 0)
-			{
-				return 2;
-			}
-		}
-	}
-	return 0;
+	return (int)*i;
 }
 } // namespace
 
@@ -169,7 +141,7 @@ void AODCrushCollide::registerClass(ModuleFactory &modules)
 		});
 }
 
-// Donor fact (BFME2 0x004BC0B8): guards on null/stunned/dead/OATH_FULLFILLED/allied/no-physics; sets FIRING_A
+// RW 0x8C0201 (BFME2 0x8BC0B8, the same instructions): guards on null/stunned/dead/OATH_FULLFILLED/allied/no-physics; sets FIRING_A
 // for 2 seconds; applies SpecialDamage (+ SelfDamage) when SpecialObject matches, else Damage; triggers
 // Small/Medium/Large FXList and OCL according to other's DeadCollideSize.
 void AODCrushCollide::onCollide(Object *other, const Coord3D *, const Coord3D *)
@@ -205,6 +177,17 @@ void AODCrushCollide::onCollide(Object *other, const Coord3D *, const Coord3D *)
 	if (other->getRelationship(*self) == ALLIES)
 	{
 		return;
+	}
+	// RW 0x8C0279 .. 0x8C029C: the horde of a member hears of the collision (slot 0x130), before the tests of the victim's life and physics
+	if (Object *container = self->getContainedBy())
+	{
+		if (ContainModuleInterface *contain = container->getContain())
+		{
+			if (HordeContainInterface *horde = contain->getHordeContainInterface())
+			{
+				horde->memberCollided(*self, *other);
+			}
+		}
 	}
 	if (other->isEffectivelyDead())
 	{

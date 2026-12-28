@@ -11,6 +11,9 @@
 //     SpecialDamage, SpecialDamageType, SpecialDeathType, SelfDamage, SelfDamageType, SelfDeathType,
 //     SpecialObject.
 //   * DeadCollideSize on ThingTemplate (field-tables.json line 17012): index list SMALL (0), MEDIUM (1), LARGE (2).
+//     A template without the row is SMALL (the ThingTemplate constructor, RW 0x73FFAF).
+//   * onCollide RW 0x8C0201 has the same instructions as the donor's below; its horde call (slot 0x130) is HordeContainInterface::memberCollided, which
+//     HordeContain ignores (RW 0x8F8014) and AODHordeContain takes (RW 0x87E894).
 //   * Model conditions: 0xD7 (215) = OATH_FULLFILLED, 41 (1*32 + 9) = FIRING_A.
 //
 // DONOR FACTS (Open-BFME/BFME2-Rebuild: include/GameLogic/Module/AODCrushCollide{,ModuleData}.h,
@@ -31,9 +34,6 @@
 //     and m_crushing (Bool).
 //
 // UNPORTED / INFERENCE:
-//   * HordeContainInterface::hordeSlot76 (BFME2 0x004BC0B8) is a no-op in base HordeContain and its
-//     AODHordeContain large-unit tracking override is not yet decompiled in BFME2-Rebuild; omitted here.
-//   * INFERENCE: DeadCollideSize absent on a template defaults to 0 (SMALL).
 //   * INFERENCE: native save version 2 stores UpdateModule + m_crushEndFrame + m_lastVictim + m_crushing;
 //     version 1 loads pre-port saves that stored an UnportedUpdateModule shell (xferUpdateModule + legacy
 //     uint32 call count).

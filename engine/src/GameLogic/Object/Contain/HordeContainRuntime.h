@@ -140,6 +140,7 @@ public:
 	virtual void returnToFormation(bool regroup) = 0;
 	// ---- lane MODULES-3: the emotion slots (GameLogic/Object/Contain/HordeEmotion.cpp) ----
 	typedef std::array<std::uint32_t, 19> ConditionFlags; ///< model condition bits (Object::ModelConditionBits)
+	virtual void memberCollided(Object &member, Object &other) { (void)member; (void)other; } ///< slot 0x130 (RW 0x8F8014: nothing), from AODCrushCollide
 	virtual void setMembersBusy() = 0;                    ///< slot 0x13C (RW 0x876D4E)
 	virtual void recordBackUp(Object *scarer) = 0;        ///< slot 0x19C (RW 0x878905)
 	virtual void setCowering(bool on) = 0;                ///< slot 0x1A0 (RW 0x872B10)

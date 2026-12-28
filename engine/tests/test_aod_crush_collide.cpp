@@ -19,6 +19,7 @@
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Module/UnportedModule.h"
+#include "GameLogic/Object/Contain/AODHordeContain.h"
 #include "GameLogic/Object/Object.h"
 
 #include <string>
@@ -260,4 +261,69 @@ TEST_CASE("AODCrushCollide: the victim's DeadCollideSize is read from the templa
 	REQUIRE(world.logic->fxEvents().frameEvents().size() == 1u);
 	REQUIRE(world.logic->fxEvents().frameEvents().back().fxList != nullptr);
 	CHECK(*world.logic->fxEvents().frameEvents().back().fxList == "FX_MediumCrush");
+}
+
+TEST_CASE("AODCrushCollide: a member's collision with a LARGE enemy reaches its Army of the Dead horde (slot 0x130, RW 0x87E894), others do not")
+{
+	AODCrushWorld world;
+	const std::string err = world.w.load(
+		"Object TestOathCrusherHorde\n"
+		"  KindOf = HORDE MELEE_HORDE CAN_ATTACK SELECTABLE\n"
+		"  Body = ImmortalBody ModuleTag_Body\n"
+		"    MaxHealth = 1\n"
+		"  End\n"
+		"  Behavior = AODHordeContain ModuleTag_HordeContain\n"
+		"    Slots = 2\n"
+		"    InitialPayload = TestOathCrusher 2\n"
+		"    RankInfo = RankNumber:1 UnitType:TestOathCrusher Position:X:10 Y:0 Position:X:-10 Y:0\n"
+		"  End\n"
+		"End\n"
+		"Object TestPlainTarget\n" // no DeadCollideSize: SMALL (RW 0x73FFAF)
+		"  KindOf = INFANTRY SELECTABLE CAN_ATTACK\n"
+		"  Body = ActiveBody ModuleTag_Body\n"
+		"    MaxHealth = 300\n"
+		"  End\n"
+		"  Behavior = PhysicsBehavior ModuleTag_Phys\n"
+		"  End\n"
+		"End\n");
+	REQUIRE_MESSAGE(err.empty(), err);
+	Object *horde = world.unit("TestOathCrusherHorde", 'A', 100.0f, 100.0f);
+	Object *plain = world.unit("TestPlainTarget", 'B', 300.0f, 100.0f);
+	Object *monster = world.unit("TestMonsterTarget", 'B', 340.0f, 100.0f);
+	Object *friendly = world.unit("TestMonsterTarget", 'A', 380.0f, 100.0f);
+	REQUIRE(horde != nullptr);
+	auto *aod = dynamic_cast<AODHordeContain *>(horde->getContain());
+	REQUIRE(aod != nullptr);
+	REQUIRE(aod->getContainCount() == 2u);
+	Object *member = aod->getContainedItemsList()->front();
+	AODCrushCollide *crush = findCrushModule(*member);
+	REQUIRE(crush != nullptr);
+	for (int i = 0; i < 3; ++i)
+	{
+		world.logic->runLogicFrame();
+	}
+
+	crush->onCollide(friendly, nullptr, nullptr);
+	CHECK(aod->trackedLargeUnit() == INVALID_ID);
+	crush->onCollide(plain, nullptr, nullptr);
+	CHECK(aod->trackedLargeUnit() == INVALID_ID);
+	REQUIRE(!world.logic->fxEvents().frameEvents().empty());
+	CHECK(*world.logic->fxEvents().frameEvents().back().fxList == "FX_SmallCrush");
+
+	const UnsignedInt first = world.logic->getFrame();
+	crush->onCollide(monster, nullptr, nullptr);
+	CHECK(aod->trackedLargeUnit() == monster->getID());
+	CHECK(aod->largeUnitTimeoutFrame() == first);
+	CHECK(aod->largeUnitPos().x == monster->getPosition()->x);
+	CHECK(aod->largeUnitRadius() == 17.0f);
+	world.logic->runLogicFrame();
+	crush->onCollide(monster, nullptr, nullptr); // the tracked one again keeps its frame
+	CHECK(aod->largeUnitTimeoutFrame() == first);
+}
+
+TEST_CASE("AODCrushCollide: a DeadCollideSize that is no size fails the load (RW 0x42E976)")
+{
+	AODCrushWorld world;
+	const std::string err = world.w.load("Object TestBadSize\n  KindOf = INFANTRY\n  DeadCollideSize = HUGE\nEnd\n");
+	CHECK_MESSAGE(err.find("DeadCollideSize") != std::string::npos, err);
 }
