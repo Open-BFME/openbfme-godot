@@ -25,6 +25,9 @@
 //       - xfer (BFME2 0x88B505): UpdateModule::xfer + state fields.
 //   * Client-side 30-entry RadiusDecal grid rendering (BFME2 0x88B20E / 0x88B256) is presentation-only;
 //     GridDecalTemplate is parsed faithfully into module data while simulation updates the object's shroud range.
+//
+// BFME1 data (S-5017): Open-BFME/Open-BFME-1 has the same eight module rows (table BFME1 0xCBDF48), RadiusDecalTemplate's rows without SpiralAcceleration
+// (RadiusDecal.cpp) and the first 13 of the 17 shadow names (TheShadowNames, EnumNameTables.cpp): all of them are read by the tables here, no BFME1 rows needed.
 #pragma once
 
 #include "Common/INI.h"
