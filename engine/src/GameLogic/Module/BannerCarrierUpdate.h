@@ -20,10 +20,11 @@
 //   * lane BANNER-1 (owner, nightly 2026-10-22: "banner carriers don't auto replace units if they are lvl 2"): HORDE-2 asked the carrier's own weapons and a stand-in
 //     combat test (a member IS_ATTACKING, or damaged within MeleeFreeUnitSpawnTime), skipped the emotion and garrison gates and the spawn's hand-downs: the
 //     replacement arrived at level one, without UnitSpawnFX.
-// INFERENCE / NOT PORTED (stop S-587): MorphCondition / ExpLevelDraw keep their raw tokens (the grammars RW 0x89A90F / 0x89AA69 are not read; drawing only); since #321
-// the carrier's update sets the ModelState of the MorphCondition line naming its horde's payload. Retail runs its morph step (RW 0x89A5C5, BFME2 0x00496E05: an
-// 81-entry clear mask, the shroud refresh, BannerMorphFX and the line's locomotor set) when the carrier joins the horde (HordeContain RW 0x876481 -> 0x876406 ->
-// 0x86BF96); the port's step clears only the states the lines name and skips the FX and the locomotor; the model
+//   * the morph RW 0x89A5C5 (BFME2 0x00496E05) runs when the carrier joins a horde (HordeContain RW 0x876481 -> 0x876406 -> 0x86BF96; a horde's own new carrier joins
+//     the same way, RW 0x870204 -> slot 0x74), never in the update: the 81 conditions of the table RW 0xC65D88 are cleared and the ModelState of the
+//     MorphCondition line (RW 0x89A90F: UnitType: [Locomotor:] ModelState:) naming the BannerCarrierPosition record's UnitType is set, USER_1 without such a line;
+//     then the shroud refresh, BannerMorphFX and the line's locomotor set.
+// INFERENCE / NOT PORTED (stop S-587): MorphCondition / ExpLevelDraw keep their raw tokens (the grammar RW 0x89AA69 is not read; drawing only); the model
 // condition / status gates are read by number from the binary's registries; the FX are the client's.
 
 #pragma once
@@ -65,6 +66,8 @@ public:
 	// lane BANNER-1: the update interface vtable RW 0xC65ED4 slot 1 is RW 0x855830: the carrier also runs while DISABLED_HELD (3), e.g. inside a garrison
 	DisabledMaskType getDisabledTypesToProcess() const override { return (DisabledMaskType)(1u << 3); }
 	const BannerCarrierUpdateModuleData &data() const { return *m_data; }
+	// RW 0x89A5C5: the carrier takes the look, the BannerMorphFX (with `playFX`) and the locomotor set for a horde of `unitType` (a template name)
+	void morph(const std::string &unitType, bool playFX);
 	unsigned long long membersSpawned() const { return m_spawned; }
 	void crc(StateHasher &hasher) const override;
 	static const char *stopLine();
@@ -74,6 +77,5 @@ public:
 private:
 	bool spawnMember(); // RW 0x89A392
 	const BannerCarrierUpdateModuleData *m_data;
-	std::string m_lastMorphPayload; // the payload type whose MorphCondition model was applied (reported in play)
 	unsigned long long m_spawned = 0;
 };

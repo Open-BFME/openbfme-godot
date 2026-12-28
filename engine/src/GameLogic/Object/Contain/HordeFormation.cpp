@@ -230,7 +230,9 @@ HordeContain *HordeContain::toggleFormation()
 		}
 		if (fresh->m_bannerCarrier == 0 && first)
 		{
+			fresh->m_quietMorph = true; // RW 0x876129 .. 0x87613E: H + 0x2B4 is 1 for the hand-over
 			fresh->combine(bannerObj, first, true);
+			fresh->m_quietMorph = false;
 		}
 		else
 		{

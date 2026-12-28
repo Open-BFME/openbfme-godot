@@ -25,8 +25,8 @@
 //     whose UnitType template is the member's, else the first; no record -> -1: nothing); RW 0x876394(other, &H + 0x26C, its slot); the carrier's morph RW 0x86BF96
 //     (its BannerCarrierUpdate RW 0x89A5C5(UnitType template, b)); unless flag the horde object's ExperienceTracker gainExpForLevel(1, true, false) (RW 0x79DA0A);
 //     then the carrier's gainLevels(horde rank - carrier rank, false) (RW 0x79D7E5).
-// NOT PORTED (stop S-6005, noted at each join): H + 0x121, the drawable's selectable toggle (client), the melee behaviour's vslot 8, the immediate morph (the port's
-// BannerCarrierUpdate sets the MorphCondition model in its update, S-587). The ComboHorde / machine merge RW 0x8765B4 is not ported (stop S-6006, counted).
+// NOT PORTED (stop S-6005, noted at each join): H + 0x121, the drawable's selectable toggle (client), the melee behaviour's vslot 8.
+// The ComboHorde / machine merge RW 0x8765B4 is not ported (stop S-6006, counted).
 
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 
@@ -34,6 +34,7 @@
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/BannerCarrierUpdate.h"
 #include "GameLogic/Module/HordeContain.h"
 #include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
 #include "GameLogic/Object/Contain/HordeContainCore.h"
@@ -44,8 +45,7 @@ namespace
 {
 const char *const kJoinStop =
 	"[S-6005] HordeContain::combine (RW 0x876481 -> 0x876394 / 0x876406): the leader / banner carrier joins; NOT ported: the byte H + 0x121 (not identified), the "
-	"drawable's selectable toggle around the add (RW 0x8763B3 / 0x8763CF, client), the melee behaviour's vslot 8 (H + 0x2C8, slot + 1), the carrier's immediate "
-	"morph (RW 0x86BF96 -> 0x89A5C5 with H + 0x2B4: BannerMorphFX, the locomotor set; the BannerCarrierUpdate applies the MorphCondition model in its update, S-587)";
+	"drawable's selectable toggle around the add (RW 0x8763B3 / 0x8763CF, client), the melee behaviour's vslot 8 (H + 0x2C8, slot + 1)";
 const char *const kMergeStop =
 	"[S-6006] HordeContain::combine (RW 0x876481): the ComboHorde / machine merge (RW 0x87658B -> 0x8765B4: a horde, a contained object or the MachineType "
 	"machine joins and an object is made) is not ported: nothing happens";
@@ -226,6 +226,16 @@ void HordeContain::joinNonSlotMember(Object &other, bool asLeader, int slot)
 	m_dirty = true; // INFERENCE: the member pass walks the new member to its slot (onContaining's placement is skipped for a held slot)
 }
 
+// RW 0x86BF96: the carrier's BannerCarrierUpdate (RW 0x86BF43) morphs for the BannerCarrierPosition record's UnitType, with its FX unless H + 0x2B4 is set
+void HordeContain::morphBannerCarrier(Object &carrier, const ThingTemplate *unitType)
+{
+	BannerCarrierUpdate *update = dynamic_cast<BannerCarrierUpdate *>(carrier.findModule("BannerCarrierUpdate"));
+	if (update && unitType)
+	{
+		update->morph(unitType->getName(), !m_quietMorph);
+	}
+}
+
 // RW 0x876406
 void HordeContain::joinAsBannerCarrier(Object &other, Object *member, bool flag)
 {
@@ -236,7 +246,7 @@ void HordeContain::joinAsBannerCarrier(Object &other, Object *member, bool flag)
 		return; // RW 0x876420
 	}
 	joinNonSlotMember(other, false, slot); // RW 0x876431
-	(void)unitType;                        // RW 0x87643F: the morph RW 0x86BF96(other, unitType, H + 0x2B4 == 0): S-6005
+	morphBannerCarrier(other, unitType);   // RW 0x87643F
 	Object *self = getObject();
 	if (!flag)
 	{
