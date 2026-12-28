@@ -174,7 +174,8 @@ public:
 	std::vector<std::string> sourcesOf(const std::string &filename) const;
 	// Who supplies `filename`: the folder of the archive that wins it, with "mod:" in front when that archive was mounted over the others (-mod);
 	// "mod-folder" for the mod folder's loose files; "" when no archive holds it. Two files with one origin belong together: a mod that replaces only
-	// one of them does not (the renderer's lighter model versions).
+	// one of them does not (the renderer's lighter model versions). BFME1's folder is mounted without a check of what lies in it
+	// (RetailFileSystem::mount_bfme1_path), so a mod's archive may lie next to the game's: there every archive is a supplier of its own.
 	std::string originOf(const std::string &filename) const;
 
 	// OpenBFME mount report for ACCEPTANCE STOP S-012: one "S-012: ..." line per mounted archive

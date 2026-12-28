@@ -208,6 +208,16 @@ TEST_CASE("model levels: files are known by who supplies them")
 	CHECK(source.Origin(near) == "mod:" + game);
 	CHECK(source.Origin(far) == game);
 
+	// BFME1's folder is not checked against the game's own files: an archive next to the game's may be a mod's, so only files of one archive belong together
+	mount("game", "ini.big", { { "Data\\INI\\Default\\SubsystemLegend.ini", "; legend" } }, false);
+	CHECK(source.Origin(far) == (root / "game" / "w3d.big").u8string());
+	CHECK(source.Origin(far) == source.Origin(other));
+	CHECK(source.Origin("art\\w3d\\zz\\zzorc_sknl.w3d") == (root / "game" / "patch.big").u8string());
+	CHECK(source.Origin(near) == "mod:" + game);
+	CHECK(source.Origin("art\\w3d\\zz\\none.w3d").empty());
+	mount("game", "expansion.big", { { "Data\\INI\\Default\\SubsystemLegendExpansion1.ini", "; legend" } }, false); // RotWK's data again
+	CHECK(source.Origin(far) == game);
+
 	// an asset pack with the full model of one unit and all of another's
 	for (const char *file : { "zzorc_skn.w3d", "zzorc_sknl.w3d", "zzman_skn.w3d" })
 	{
