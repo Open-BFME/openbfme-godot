@@ -176,6 +176,30 @@ void ClientEventRecorder::deselectLocal(Object &obj)
 	e.ownerIndex = owner ? owner->getPlayerIndex() : -1;
 }
 
+// RW 0x6A03A9 (from RW 0x6A1C9E / 0x6A1CE2): only a template of kind HERO (its KindOf + 0x108, bit 90) is announced. Retail tests the local player at the
+// call; the event keeps the controlling player of that moment for the client's test
+void ClientEventRecorder::heroNotice(Object &obj, const char *type)
+{
+	if (!obj.isKindOfName("HERO"))
+	{
+		return;
+	}
+	ClientEvent &e = push(ClientEvent::HERO_NOTICE, obj);
+	e.name = type;
+	const Player *owner = obj.getControllingPlayer();
+	e.ownerIndex = owner ? owner->getPlayerIndex() : -1;
+}
+
+void ClientEventRecorder::announceBirth(Object &obj)
+{
+	heroNotice(obj, "HeroInitialSpawn");
+}
+
+void ClientEventRecorder::announceDeath(Object &obj)
+{
+	heroNotice(obj, "HeroDeath");
+}
+
 void ClientEventRecorder::flashHeroButton(const std::string &templateName, int frames)
 {
 	m_events.emplace_back();

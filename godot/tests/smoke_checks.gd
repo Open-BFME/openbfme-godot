@@ -303,7 +303,7 @@ func _instancer_runtime_stops(fs: RefCounted) -> void:
 	inst.set_sort_camera(Transform3D(Basis.IDENTITY, Vector3.ZERO)) # looks down -Z; depth = -z
 	inst.set_playing(false)
 
-	# S-029 fade dither
+	# Partial pivot visibility switches only the affected copies to alpha blending.
 	var ship: int = inst.add_model("AUBOMSHIP_A")
 	_check(ship >= 0, "built AUBOMSHIP_A %s" % [inst.get_errors()])
 	var ship_clip := "AUBOMSHIP_A.AUBOMSHIP_A"
@@ -312,16 +312,12 @@ func _instancer_runtime_stops(fs: RefCounted) -> void:
 	var ship_instance: int = inst.add_instance(ship, Transform3D.IDENTITY, ship_clip, 0.0, 1.0)
 	inst.set_global_time(28.0 / float(info.frame_rate))
 	inst.update_now()
-	var dithered: int = inst.get_stats().dithered_fade_instances
-	_check(dithered == 3, "frame 28: pivot 1 fades to 0.50 and its three opaque draw items are dithered (%d)" % dithered)
-	var saw_fade := false
-	for w in inst.get_warnings():
-		if String(w).begins_with("[S-029] ") and String(w).contains("opaque surfaces drawn with a screen-door dither"):
-			saw_fade = true
-	_check(saw_fade, "the S-029 fade dither warning is in get_warnings() %s" % [inst.get_warnings()])
+	var blended: int = inst.get_stats().blended_fade_instances
+	_check(blended == 3, "frame 28: pivot 1 fades to 0.50 on three draw items (%d)" % blended)
+	_check(inst.get_stats().dithered_fade_instances == 0, "no screen-door fades")
 	inst.set_instance_clip(ship_instance, "", 0.0, 1.0)
 	inst.update_now()
-	_check(inst.get_stats().dithered_fade_instances == 0, "bind pose again: the counter returns to 0")
+	_check(inst.get_stats().blended_fade_instances == 0, "bind pose again: the counter returns to 0")
 
 	# S-028 raw animation
 	var tower: int = inst.add_model("DBFTOWER_D3")
@@ -1110,13 +1106,17 @@ func _shroud_texels(fs: RefCounted, skirm: Dictionary) -> void:
 		break
 	var tex: Texture2D = mat.get_shader_parameter("shroud_tex") if mat != null else null
 	var img: Image = tex.get_image() if tex != null else null
-	_check(img != null and img.get_format() == Image.FORMAT_L8, "the terrain material has the shroud texture (L8)")
+	_check(img != null and img.get_format() == Image.FORMAT_LA8, "the terrain material has the shroud texture (LA8: the red and the alpha nibble)")
 	if img == null:
 		world.queue_free()
 		return
 	var seen := {}
-	for b in img.get_data():
-		seen[b] = true
+	var texels := img.get_data()
+	var alpha_ok := true
+	for i in range(0, texels.size(), 2):
+		seen[texels[i]] = true
+		alpha_ok = alpha_ok and texels[i + 1] == (0 if texels[i] == 0 else 255) # RW 0x47266B: levels 0, 127 and 255
+	_check(alpha_ok, "a texel's alpha is 0 in the shroud and full in the fog and in the clear")
 	var off_grid := []
 	for b in seen:
 		if b % 17 != 0:

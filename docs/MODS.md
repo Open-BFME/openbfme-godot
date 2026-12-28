@@ -69,9 +69,8 @@ objects.
   file under `data\ini\`, `data\scripts\`, `bases\` (the AI's base layouts) and `libraries\` (the AI's script libraries), every
   file in a map's folder except its pictures and strings (the map, `map.ini`, `scripts.lua` ...), and every model under `art\w3d\`, as
   the game resolves them with the mod loaded. A test traces every file a retail game and a mod game read and fails on any file outside
-  that list. On top of that they compare the mod's sim scripts (`sdk sim`, below) and its engine
-  features. The mod's name, its folder and its other files (textures, sounds, music, videos, strings, the menus' and HUD's art: Apt
-  files) don't count. Command buttons and command sets are in `data\ini\` and do count.
+  that list. On top of that they compare the mod's engine features. The mod's name, its folder and its other files (textures, sounds,
+  music, videos, strings, the menus' and HUD's art: Apt files) don't count. Command buttons and command sets are in `data\ini\` and do count.
   - Two players with differently named copies of the same mod play together.
   - A player with a mod that changes only textures, sounds, music, videos, strings or the menus' and HUD's art plays with a player without it.
   - A mod that changes a model (`art\w3d\*.w3d`) has to match, even if it only changes how the model looks: the simulation reads models
@@ -210,11 +209,20 @@ button. `--asset-packs`, `--asset-pack-on=<name>` and `--asset-pack-off=<name>` 
 - A file named after a game texture replaces it: `gumaarms.dds`, `gumaarms.tga`, `gumaarms.png` or `gumaarms.jpg` all replace the texture
   `GUMaArms`, wherever the file sits in the pack and whatever its case. Higher resolutions are fine. Packs replace the textures of models,
   particles, building bibs and shadow decals, roads, rivers, water and the sky.
+- The team-colour masks can be replaced too: `hc_gumanatarms04.png` replaces the `HouseTexture` that `housecolor.ini` names for a texture. A
+  pack that lays out a unit's texture anew needs its own. Alpha says where the team colour goes, red how bright it is there. Save it as
+  a 32-bit PNG or TGA: a compressed DDS is not recoloured.
 - A file named after a game model file replaces it: `gumaarms_skn.w3d`. A replacement model has to keep the original's skeleton: the same
   bones in the same order with the same parents, the same models (HLODs) on the same skeleton, and the same animations. When the game
   starts it checks each pack model against the file it replaces. A model that does not fit is left out, and the start log names it and
   says why ("RELEASE asset packs: ... does not fit ..."), so the game's own model is drawn and the rest of the pack still loads. A pack
   file that is not a W3D file at all stops the start.
+- **Lighter versions for large battles.** The games ship many soldiers three times: `gumaarms_skn.w3d`, a lighter `gumaarms_sknm.w3d` and the
+  lightest `gumaarms_sknl.w3d`. A pack that brings a more detailed soldier should bring all three. Members of a horde whose draw module says
+  `StaticModelLODMode = Yes` are drawn with the version that fits their size on the screen: the most detailed one whose average triangle
+  still covers a pixel. Their shadow uses the version that fits the shadow map. All three need the same parts on the same bones (one part
+  may have another name) with the same materials, and the lighter ones must come from the same pack. If the pack has the full model only, it is
+  drawn at every size, because the game's own lighter files would show another soldier.
 - **Which file wins.** The base game, then `--mod-install`, then `-mod`, then the asset packs. A pack draws over a mod's file of the same
   name too, and is checked against the mod's model. Ordinary packs load in folder-name order, then presentation mods' packs in activation order,
   then the `--asset-pack` ones. The later pack wins. One pack holding two files for the same asset is an error that names both.

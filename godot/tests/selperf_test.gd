@@ -35,7 +35,7 @@ func _run() -> int:
 	var args := ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--", "--auto", "--play1=selperf", "--seed=42", "--selperf-phases=idle,pan,march",
 		"--selperf-counts=1,150", "--selperf-reps=5", "--selperf-deadline=600", "--selperf-budget=0.15"]
 	var code := OS.execute(OS.get_executable_path(), args, output, true)
-	var text: String = "".join(output)
+	var text: String = preload("res://tests/child_output.gd").text(output)
 	var ok := false
 	for line in text.split("\n"):
 		if line.begins_with("SELPERF") or line.begins_with("PLAY1") or line.begins_with("GAME FAIL"):

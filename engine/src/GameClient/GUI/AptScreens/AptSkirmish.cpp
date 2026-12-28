@@ -9,6 +9,7 @@
 #include "GameClient/GUI/Skirmish/SkirmishGameRecord.h"
 #include "GameClient/GUI/Skirmish/RealTimeStats.h"
 #include "GameClient/GUI/Skirmish/SkirmishPreferences.h"
+#include "GameClient/UserMapCache.h"
 
 #include "GameClient/GUI/AptMessageBox.h"
 #include "GameClient/OptionPreferences.h"
@@ -299,17 +300,29 @@ void AptSkirmish::registerAll()
 void AptSkirmish::registerProfileCommands()
 {
 	// the commands below prune first (see pruneDeadGadgets)
-	// lane WOTR-1: SuppressStrategicPromo is a provider (RW 0x929745 registers it through RW 0x92B0C7, the handler RW 0x9296A3): the get answers the
-	// preference "SuppressStrategicPromo" (RW 0x6E63A0) as "1" / "0", the set writes the preference and saves the file (RW 0x7B274C).  The movie reads it
-	// before it shows the new-features page and writes the page's "don't show again" box on Continue.  The preference file is not wired: the value lives
-	// for this screen only [S-179]
+	// RW 0x9296A3: Continue stores the movie's boolean text in Options.ini
+	// (RW 0x7B274C). The getter compares with "true" ignoring case
+	// (RW 0x6E63A0 -> 0x6E5E72) and returns "1" or "0" to the movie.
 	registerProvider("AptSkirmish::SuppressStrategicPromo", [this](const std::string &, std::string &value, bool setting) {
-		if (setting)
+		constexpr const char *key = "SuppressStrategicPromo";
+		if (!setting)
 		{
-			m_suppressStrategicPromo = value == "1" || value == "true";
+			const bool suppressed = m_env.options ? AsciiStringUtil::compareNoCase(m_env.options->get(key), "true") == 0 : m_suppressStrategicPromo;
+			value = suppressed ? "1" : "0";
 			return true;
 		}
-		value = m_suppressStrategicPromo ? "1" : "0";
+		m_suppressStrategicPromo = value == "1" || AsciiStringUtil::compareNoCase(value, "true") == 0;
+		if (!m_env.options)
+		{
+			windows().note("options-save-failed", "SuppressStrategicPromo: no options store");
+			return true;
+		}
+		m_env.options->set(key, m_suppressStrategicPromo ? "true" : "false");
+		std::string error;
+		if (m_env.optionsFile.empty() || !m_env.options->save(m_env.optionsFile, &error))
+		{
+			windows().note("options-save-failed", m_env.optionsFile.empty() ? std::string("Options.ini: no file name") : error);
+		}
 		return true;
 	});
 	// lane MENU-1: RW 0x9280FD (state 8; the update makes it 9) and RW 0x9281C0 (8 or 9 -> 7). The profile page itself is Skirmish.apt's: its
@@ -538,11 +551,7 @@ void AptSkirmish::restoreGame(int mode)
 	{
 		return;
 	}
-	std::string map = m_profiles->profileValue(mode, "Map");
-	for (char &c : map)
-	{
-		c = c == '\\' ? '/' : (c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c);
-	}
+	const std::string map = UserMapCache::keptMapKey(m_env.fileSystem ? m_env.fileSystem->localFolder() : std::string(), m_profiles->profileValue(mode, "Map"));
 	// community PR #36, BFME1 data only (docs/BFME1.md): the preferred map is kept even when the rest of the saved lobby cannot be reused
 	if (!map.empty() && m_env.fileSystem && isBfme1Data(*m_env.fileSystem))
 	{
@@ -1326,16 +1335,20 @@ void AptSkirmish::initChatGadget(const std::string &name, GameWindow *window)
 
 void AptSkirmish::refreshChatPlayers()
 {
-	if (!m_chatPlayers || !m_setup || !m_setup->network())
+	std::vector<std::u16string> names;
+	const bool lobby = lobbyChatPlayers(names);
+	if (!m_chatPlayers || !m_setup || (!lobby && !m_setup->network()))
 	{
 		return;
 	}
-	std::vector<std::u16string> names;
 	std::vector<PlatformKind> kinds; // lane PLATFORMICON-1: each player's system, shown as an icon before the name
 	std::vector<UnicodeString> notes; // lane ONLINEMENU-1: the second column (the online room's ping)
 	std::vector<Color> noteColors;
 	bool anyNote = false;
-	for (int slot = 0; slot < MAX_SLOTS; ++slot)
+	kinds.resize(names.size(), PlatformKind::None);
+	notes.resize(names.size());
+	noteColors.resize(names.size(), 0xFFFFFFFFu);
+	for (int slot = 0; !lobby && slot < MAX_SLOTS; ++slot)
 	{
 		const SkirmishGameSlot &s = m_setup->info().slots[slot];
 		if (s.isHuman())
@@ -1483,8 +1496,8 @@ bool AptSkirmish::regionSelectable(int region) const
 
 void AptSkirmish::hoverRegion(int region)
 {
-	// RW 0x976D64: a selectable region under the mouse (no hover in a historical scenario): the region of its StartingRestriction group that a slot
-	// holds stands for the group (RW 0x976B0C / 0x901FA7, RW 0x9758A4), and its text fills the territory description (RW 0x976C4D)
+	// RW 0x976D64: a selectable region under the mouse (no hover in a historical scenario): the region of its OwnershipSet that a slot holds stands for the
+	// set (RW 0x976B0C / 0x901FA7, RW 0x9758A4), and its text fills the territory description (RW 0x976C4D)
 	if (region == m_hoverRegion)
 	{
 		return;
@@ -1494,31 +1507,30 @@ void AptSkirmish::hoverRegion(int region)
 	{
 		return; // the description keeps what it showed (retail changes it only for a selectable region)
 	}
-	const LivingWorldScenarioEntry *sc = selectedScenarioEntry();
-	const LivingWorldSetupCampaign *c = strategicCampaign();
-	auto representative = [&]() {
-		for (const LivingWorld::StartingRestriction &r : sc->startingRestrictions)
+	for (const int member : startRealm(region).regions)
+	{
+		for (int slot = 0; m_setup && slot < MAX_SLOTS; ++slot)
 		{
-			if (std::find(r.regions.begin(), r.regions.end(), c->regions[(size_t)region].name) == r.regions.end())
+			if (m_setup->info().slots[slot].startPos == member)
 			{
-				continue;
+				showTerritoryDescription(member);
+				return;
 			}
-			for (const std::string &other : r.regions)
-			{
-				const int idx = c->regionIndex(other);
-				for (int slot = 0; idx >= 0 && slot < MAX_SLOTS; ++slot)
-				{
-					if (m_setup && m_setup->info().slots[slot].startPos == idx)
-					{
-						return idx;
-					}
-				}
-			}
-			break;
 		}
-		return region;
-	};
-	showTerritoryDescription(representative());
+	}
+	showTerritoryDescription(region);
+}
+
+LivingWorldStartRealm AptSkirmish::startRealm(int region) const
+{
+	const LivingWorldScenarioEntry *sc = m_strategic ? selectedScenarioEntry() : nullptr;
+	const LivingWorldSetupCampaign *campaign = strategicCampaign();
+	return sc && campaign ? LivingWorldStartRealm::of(*sc, *campaign, region) : LivingWorldStartRealm();
+}
+
+std::vector<int> AptSkirmish::hoveredRegions() const
+{
+	return regionSelectable(m_hoverRegion) ? startRealm(m_hoverRegion).regions : std::vector<int>();
 }
 
 void AptSkirmish::showTerritoryDescription(int region)
@@ -1558,13 +1570,14 @@ bool AptSkirmish::clickRegion(int region, bool left)
 	return taken;
 }
 
-std::vector<std::pair<int, int>> AptSkirmish::regionHolders() const
+std::vector<AptSkirmish::HeldRegion> AptSkirmish::regionHolders() const
 {
-	// RW 0x9770CF: every slot with a start position colours its region (RW 0x60E8DB(startPos)) and the regions of its StartingRestriction group
-	std::vector<std::pair<int, int>> out;
-	const LivingWorldScenarioEntry *sc = m_strategic ? selectedScenarioEntry() : nullptr;
+	// RW 0x9770CF (BFME2 0x97DB97 alike), slot by slot: the StartRegion of the OwnershipSet around the slot's start region (RW 0x60E8DB(startPos), RW 0x9011CF)
+	// takes the slot's fill (RW 0x7F10B0) and ring (RW 0x7EF99D); the set's other regions take the fill, which drops a ring (RW 0x7F01F4), and the start
+	// region is ringed again after each of them (RW 0x97720D)
+	std::vector<HeldRegion> out;
 	const LivingWorldSetupCampaign *c = strategicCampaign();
-	if (!m_setup || !sc || !c)
+	if (!m_setup || !c)
 	{
 		return out;
 	}
@@ -1575,22 +1588,39 @@ std::vector<std::pair<int, int>> AptSkirmish::regionHolders() const
 		{
 			continue;
 		}
-		out.push_back({ pos, slot });
-		for (const LivingWorld::StartingRestriction &r : sc->startingRestrictions)
+		const LivingWorldStartRealm realm = startRealm(pos);
+		out.push_back({ realm.home, slot, true });
+		for (const int region : realm.regions)
 		{
-			if (std::find(r.regions.begin(), r.regions.end(), c->regions[(size_t)pos].name) == r.regions.end())
+			if (region != realm.home)
 			{
-				continue;
+				out.push_back({ region, slot, region == pos });
 			}
-			for (const std::string &other : r.regions)
-			{
-				const int idx = c->regionIndex(other);
-				if (idx >= 0 && idx != pos)
-				{
-					out.push_back({ idx, slot });
-				}
-			}
-			break;
+		}
+	}
+	return out;
+}
+
+std::vector<int> AptSkirmish::freeStartRegions() const
+{
+	// RW 0x9770CF's second loop (RW 0x977232, BFME2 0x97DD00 alike): of the regions no slot holds, each enabled one (+ 0x1C2) outside DisallowStartInRegions (RW 0x902035) gets
+	// HomeRegionHighlight in the effects' ShellStartPositionColor (+ 0x38, RW 0x7EF963), unless that list is empty (RW 0x901291): there every region is a start
+	std::vector<int> out;
+	const LivingWorldScenarioEntry *sc = m_strategic ? selectedScenarioEntry() : nullptr;
+	const LivingWorldSetupCampaign *c = strategicCampaign();
+	if (!m_setup || !sc || !c || sc->disallowStartInRegions.empty())
+	{
+		return out;
+	}
+	const std::vector<HeldRegion> holders = regionHolders();
+	auto listed = [](const std::vector<std::string> &l, const std::string &name) { return std::find(l.begin(), l.end(), name) != l.end(); };
+	for (int region = 0; region < (int)c->regions.size(); ++region)
+	{
+		const std::string &name = c->regions[(size_t)region].name;
+		const bool held = std::any_of(holders.begin(), holders.end(), [region](const HeldRegion &h) { return h.region == region; });
+		if (!held && !listed(sc->disableRegions, name) && !listed(sc->disallowStartInRegions, name))
+		{
+			out.push_back(region);
 		}
 	}
 	return out;
@@ -1888,6 +1918,13 @@ void AptSkirmish::populateScenarioCombo()
 		const LivingWorldScenarioEntry &e = m_livingWorld->scenarios[i];
 		const int row = GadgetComboBoxAddEntry(m_scenarioCombo, fetchOrMissing(m_env.gameText, e.displayLabel), 0xFFFFFFFFu);
 		GadgetComboBoxSetItemData(m_scenarioCombo, row, itemData((int)i));
+		if (const LivingWorldSetupCampaign *campaign = m_livingWorld->findCampaign(e.regionCampaign))
+		{
+			for (const std::string &name : LivingWorldStartRealm::unknownNames(e, *campaign))
+			{
+				windows().note("ownership-set-region", e.name + ": an OwnershipSet names the unknown region '" + name + "': the setup leaves it out, the war does not start");
+			}
+		}
 		if (e.name == m_scenario)
 		{
 			selected = row;
@@ -1896,6 +1933,21 @@ void AptSkirmish::populateScenarioCombo()
 	GadgetComboBoxSetSelectedPos(m_scenarioCombo, selected);
 	m_refreshing = false;
 	updateMapPreview();
+}
+
+bool AptSkirmish::scenarioChosen()
+{
+	if (m_setup->info().resumed())
+	{
+		return false; // RW 0x8405BC (GameInfo + 0x8C): a resumed war takes no other scenario and keeps its start regions
+	}
+	// RW 0x840593 (BFME2 0x83E1CC alike): the host's choice in StrategicScenarioType clears every slot's start (GameInfo::resetStartSpots, RW 0x8405DC)
+	// before the game takes the scenario: a start region counts within one scenario only
+	if (lobbyEditable(-1))
+	{
+		m_setup->resetStartSpots();
+	}
+	return true;
 }
 
 bool AptSkirmish::selectScenario(const std::string &name, bool notify)
@@ -1908,6 +1960,10 @@ bool AptSkirmish::selectScenario(const std::string &name, bool notify)
 	{
 		if (m_livingWorld->scenarios[i].name == name)
 		{
+			if (notify && m_setup && !scenarioChosen())
+			{
+				return false;
+			}
 			m_scenario = name;
 			if (m_setup)
 			{
@@ -2265,6 +2321,11 @@ void AptSkirmish::refreshSlot(int slot)
 	if (GameWindow *combo = m_slots[slot][(int)Leaf::PlayerTemplate])
 	{
 		selectByItemData(combo, s.playerTemplate);
+		// A closed slot shares Random's template value. Only override the label.
+		if (s.state == SLOT_CLOSED)
+		{
+			GadgetComboBoxSetText(combo, u"-");
+		}
 	}
 	if (GameWindow *combo = m_slots[slot][(int)Leaf::Team])
 	{
@@ -2382,10 +2443,11 @@ void AptSkirmish::updateMapPreview()
 		windows().setAptText("APT:SelectStartPoint", u16ToUtf8(fetchOrMissing(m_env.gameText, "APT:SelectStartPoint")));
 		return;
 	}
+	const SkirmishGameInfo *game = previewGame();
 	const MapCacheEntry *map = nullptr;
 	for (const MapCacheEntry &m : m_setup->source().maps())
 	{
-		if (m.name == m_setup->info().mapName)
+		if (game && m.name == game->mapName)
 		{
 			map = &m;
 			break;
@@ -2855,10 +2917,11 @@ void AptSkirmish::updateMapStartSpots()
 	{
 		return;
 	}
+	const SkirmishGameInfo *game = previewGame();
 	const MapCacheEntry *map = nullptr;
 	for (const MapCacheEntry &m : m_setup->source().maps())
 	{
-		if (m.name == m_setup->info().mapName)
+		if (game && m.name == game->mapName)
 		{
 			map = &m;
 			break;
@@ -2890,11 +2953,14 @@ void AptSkirmish::updateMapStartSpots()
 	}
 	for (int i = 0; i < MAX_SLOTS; ++i)
 	{
-		const SkirmishGameSlot &s = m_setup->info().slots[i];
+		const SkirmishGameSlot &s = game->slots[i];
 		const int pos = s.startPos;
 		if (pos >= map->numPlayers)
 		{
-			m_setup->setSlotStartPos(i, -1);
+			if (game == &m_setup->info()) // not a game of the lobby's list
+			{
+				m_setup->setSlotStartPos(i, -1);
+			}
 			continue;
 		}
 		if (pos < 0 || s.playerTemplate <= PLAYERTEMPLATE_OBSERVER || pos >= MAX_SLOTS || !buttons[pos])
@@ -2961,11 +3027,13 @@ void AptSkirmish::onComboSelected(GameWindow *combo)
 		const int index = selected >= 0 ? (int)(std::intptr_t)GadgetComboBoxGetItemData(combo, selected) : -1;
 		if (index >= 0 && index < (int)m_livingWorld->scenarios.size())
 		{
-			m_scenario = m_livingWorld->scenarios[(size_t)index].name;
-			if (m_setup)
+			if (!scenarioChosen())
 			{
-				m_setup->setWarScenario(m_scenario); // WOTR2 milestone 8: SI (+ 0x58)
+				selectScenario(m_scenario, false); // the combo shows the resumed war's scenario again
+				return;
 			}
+			m_scenario = m_livingWorld->scenarios[(size_t)index].name;
+			m_setup->setWarScenario(m_scenario); // WOTR2 milestone 8: SI (+ 0x58)
 			updateMapPreview();
 			lobbyChanged();
 		}
@@ -3197,11 +3265,22 @@ void AptSkirmish::onMapListSelected(int row)
 		windows().note("map-list-row-without-data", "row " + std::to_string(row));
 		return;
 	}
-	const std::string key = m_mapKeys[(std::size_t)row];
+	chooseMap(m_mapKeys[(std::size_t)row]);
+}
+
+void AptSkirmish::chooseMap(const std::string &key)
+{
+	const std::string before = m_setup->info().mapName;
 	if (!m_setup->setMap(key))
 	{
 		windows().note("map-unknown", key);
 		return;
+	}
+	// RW 0x847BC4 / 0x9AA3D3: the host's slots follow the map's starts. The list reports a row that was selected already too (a key at its end): the slots
+	// the host closed on this map stay closed then
+	if (m_setup->network() && m_setup->info().mapName != before)
+	{
+		fitSlotsToMap();
 	}
 	refreshAll();
 	updateMapPreview();
@@ -3210,6 +3289,11 @@ void AptSkirmish::onMapListSelected(int row)
 		keepGame(); // community PR #36, BFME1 data only: the chosen map is remembered at once (docs/BFME1.md)
 	}
 	lobbyChanged();
+}
+
+void AptSkirmish::fitSlotsToMap()
+{
+	m_setup->adjustSlotsForMap();
 }
 
 void AptSkirmish::applyScenarioLimits()
