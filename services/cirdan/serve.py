@@ -45,6 +45,11 @@ import cirdan  # noqa: E402
 
 MAX_BODY = 5 * 1024 * 1024
 API_BASE = "https://api.github.com"
+# Each review runs its own agent on its own copy of the PR's files. From 2026-12-20 to 2026-12-27 all
+# reviews finished while one or two ran at once; of those that ran five or more at once, 45 of 50 were lost.
+DEFAULT_MAX_PARALLEL = 2
+SLOT_WAIT_SECONDS = 3600  # longer than any real queue: the reviews ahead must be stuck
+FINALIZE_PAUSES = (0, 2, 5)  # seconds before each try to complete a check run
 
 
 class GitHubError(RuntimeError):
@@ -57,15 +62,17 @@ class GitHubError(RuntimeError):
 # ---------------------------------------------------------------- delivery store
 
 class DeliveryStore:
-    """Persisted webhook state (sqlite, stdlib): delivery lifecycle, last
-    reviewed head per PR, and per-PR LLM call spend for budgets."""
+    """Persisted webhook state (sqlite, stdlib): delivery lifecycle, what each
+    PR's checks last passed, and per-PR LLM call spend for budgets."""
 
     def __init__(self, db_path=":memory:"):
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.execute("CREATE TABLE IF NOT EXISTS deliveries (id TEXT PRIMARY KEY, state TEXT NOT NULL, seen_at INTEGER NOT NULL)")
-        self._conn.execute("CREATE TABLE IF NOT EXISTS pr_heads (repo TEXT NOT NULL, number INTEGER NOT NULL, sha TEXT NOT NULL, PRIMARY KEY (repo, number))")
+        self._conn.execute("DROP TABLE IF EXISTS pr_heads")  # until 2026-12-28: the last head, also of a review that did not finish
+        self._conn.execute("CREATE TABLE IF NOT EXISTS pr_passes (repo TEXT NOT NULL, number INTEGER NOT NULL, check_id TEXT NOT NULL, sha TEXT NOT NULL, request TEXT NOT NULL, PRIMARY KEY (repo, number, check_id))")
         self._conn.execute("CREATE TABLE IF NOT EXISTS pr_budgets (repo TEXT NOT NULL, number INTEGER NOT NULL, check_id TEXT NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY (repo, number, check_id))")
+        self._conn.execute("CREATE TABLE IF NOT EXISTS open_checks (check_run_id INTEGER PRIMARY KEY, repo TEXT NOT NULL, installation_id INTEGER NOT NULL, sha TEXT NOT NULL)")
         self._conn.commit()
 
     def close(self):
@@ -112,17 +119,23 @@ class DeliveryStore:
                                (int(time.time()) - 7 * 86400,))
             self._conn.commit()
 
-    def get_last_sha(self, repo_full_name, number):
-        with self._lock:
-            row = self._conn.execute("SELECT sha FROM pr_heads WHERE repo = ? AND number = ?",
-                                     (repo_full_name, number)).fetchone()
-            return row[0] if row else None
+    def passed_requests(self, repo_full_name, number, sha):
+        """-> {check: the request (cirdan.llm_findings) it last passed}, for a review of `sha` that starts now.
 
-    def set_last_sha(self, repo_full_name, number, sha):
+        A pass at `sha` itself is forgotten first: a second review of the same commit reads everything again, and what
+        it finds must not be undone by the older pass, however that review ends.
+        """
         with self._lock:
-            self._conn.execute("INSERT INTO pr_heads (repo, number, sha) VALUES (?, ?, ?) "
-                               "ON CONFLICT(repo, number) DO UPDATE SET sha = excluded.sha",
-                               (repo_full_name, number, sha))
+            self._conn.execute("DELETE FROM pr_passes WHERE repo = ? AND number = ? AND sha = ?", (repo_full_name, number, sha))
+            self._conn.commit()
+            return dict(self._conn.execute("SELECT check_id, request FROM pr_passes WHERE repo = ? AND number = ?",
+                                           (repo_full_name, number)).fetchall())
+
+    def set_passed_request(self, repo_full_name, number, check_id, sha, request):
+        with self._lock:
+            self._conn.execute("INSERT INTO pr_passes (repo, number, check_id, sha, request) VALUES (?, ?, ?, ?, ?) "
+                               "ON CONFLICT(repo, number, check_id) DO UPDATE SET sha = excluded.sha, request = excluded.request",
+                               (repo_full_name, number, check_id, sha, request))
             self._conn.commit()
 
     def get_spent(self, repo_full_name, number):
@@ -139,6 +152,23 @@ class DeliveryStore:
                                        "ON CONFLICT(repo, number, check_id) DO UPDATE SET calls = calls + excluded.calls",
                                        (repo_full_name, number, check_id, calls))
             self._conn.commit()
+
+    def track_check(self, check_run_id, repo_full_name, installation_id, sha):
+        """Remember a check run that GitHub shows as unfinished, so that a restart can close it."""
+        with self._lock:
+            self._conn.execute("INSERT OR REPLACE INTO open_checks (check_run_id, repo, installation_id, sha) VALUES (?, ?, ?, ?)",
+                               (check_run_id, repo_full_name, installation_id, sha))
+            self._conn.commit()
+
+    def untrack_check(self, check_run_id):
+        with self._lock:
+            self._conn.execute("DELETE FROM open_checks WHERE check_run_id = ?", (check_run_id,))
+            self._conn.commit()
+
+    def tracked_checks(self):
+        with self._lock:
+            return self._conn.execute("SELECT check_run_id, repo, installation_id, sha FROM open_checks "
+                                      "ORDER BY check_run_id").fetchall()
 
 
 # ---------------------------------------------------------------- GitHub App auth
@@ -238,10 +268,6 @@ class GitHubClient:
         return self.request("GET", f"/repos/{owner}/{repo}/pulls/{number}", installation_id,
                             accept="application/vnd.github.diff", raw=True)
 
-    def get_compare_diff(self, owner, repo, base, head, installation_id):
-        return self.request("GET", f"/repos/{owner}/{repo}/compare/{base}...{head}", installation_id,
-                            accept="application/vnd.github.diff", raw=True)
-
     def list_commits(self, owner, repo, number, installation_id):
         commits = []
         for page in (1, 2):
@@ -290,6 +316,9 @@ class GitHubClient:
 
     def update_check_run(self, owner, repo, check_run_id, installation_id, payload):
         return self.request("PATCH", f"/repos/{owner}/{repo}/check-runs/{check_run_id}", installation_id, body=payload)
+
+    def get_check_run(self, owner, repo, check_run_id, installation_id):
+        return self.request("GET", f"/repos/{owner}/{repo}/check-runs/{check_run_id}", installation_id)
 
     def add_comment_reaction(self, owner, repo, comment_id, installation_id, content):
         return self.request("POST", f"/repos/{owner}/{repo}/issues/comments/{comment_id}/reactions",
@@ -591,7 +620,7 @@ def _fetch_local_pr_diff(repo_cache_dir, repo_full, pr_number, base_ref, base_sh
 
 
 def process_event(event_name, payload, client, config, policy_root, llm_client, bot_login,
-                  allowed_repos=None, store=None, repo_cache_dir=None, auto_merge=False):
+                  allowed_repos=None, store=None, repo_cache_dir=None, auto_merge=False, review_slots=None):
     """Returns an outcome code string. Never raises for expected GitHub failures."""
     installation_id = (payload.get("installation") or {}).get("id")
     if installation_id is None:
@@ -635,20 +664,53 @@ def process_event(event_name, payload, client, config, policy_root, llm_client, 
     with _pr_lock((owner, repo, number)):
         return _process_locked(event_name, payload, client, config, policy_root, llm_client, bot_login, store,
                                owner, repo, number, installation_id, target,
-                               repo_cache_dir=repo_cache_dir, auto_merge=auto_merge)
+                               repo_cache_dir=repo_cache_dir, auto_merge=auto_merge, review_slots=review_slots)
 
 
 def _finalize_check_run(client, owner, repo, check_run_id, installation_id, payload):
+    """Returns whether the check run `check_run_id` itself was completed."""
     if check_run_id and hasattr(client, "update_check_run"):
-        try:
-            client.update_check_run(owner, repo, check_run_id, installation_id, payload)
-            return
-        except Exception:
-            pass  # fall back to creating a fresh completed check run so the gate never hangs
+        for pause in FINALIZE_PAUSES:
+            time.sleep(pause)
+            try:
+                client.update_check_run(owner, repo, check_run_id, installation_id, payload)
+                return True
+            except Exception:
+                pass  # after the last try: create a fresh completed check run so the gate never hangs
     try:
         client.create_check_run(owner, repo, installation_id, payload)
     except Exception:
         pass  # summary/review already landed; a missing check run is not fatal
+    return False
+
+
+def _superseded_payload(sha):
+    return {"name": "Cirdan review", "head_sha": sha, "status": "completed", "conclusion": "neutral",
+            "output": {"title": "Cirdan review: SUPERSEDED",
+                       "summary": f"Commit `{sha[:10]}` was superseded before review finished."}}
+
+
+def close_interrupted_checks(client, store, checks):
+    """Reviews live in this process, so a crash or restart loses them. Say so on GitHub, where they
+    would otherwise show RUNNING for ever. `checks` are the store's tracked_checks() from before this
+    process accepted its first webhook."""
+    for check_run_id, repo_full, installation_id, sha in checks:
+        owner, repo = split_repo(repo_full)
+        try:
+            if client.get_check_run(owner, repo, check_run_id, installation_id).get("status") == "completed":
+                store.untrack_check(check_run_id)  # its verdict did land; keep it
+                continue
+            client.update_check_run(owner, repo, check_run_id, installation_id, {
+                "name": "Cirdan review", "head_sha": sha, "status": "completed", "conclusion": "neutral",
+                "output": {"title": "Cirdan review: INCOMPLETE",
+                           "summary": f"The review of commit `{sha[:10]}` was interrupted by a restart of the review "
+                                      "server. Comment `/cirdan review` to run it again."},
+            })
+            store.untrack_check(check_run_id)
+        except Exception as exc:  # stays tracked: the next start looks at it again
+            print(json.dumps({"outcome": f"interrupted_check_not_closed:{type(exc).__name__}"}), file=sys.stderr)
+            continue
+        print(json.dumps({"outcome": "interrupted_check_closed"}), file=sys.stderr)
 
 
 def _react_safely(client, owner, repo, comment_id, installation_id, content):
@@ -661,7 +723,8 @@ def _react_safely(client, owner, repo, comment_id, installation_id, content):
 
 
 def _process_locked(event_name, payload, client, config, policy_root, llm_client, bot_login, store,
-                    owner, repo, number, installation_id, target, repo_cache_dir=None, auto_merge=False):
+                    owner, repo, number, installation_id, target, repo_cache_dir=None, auto_merge=False,
+                    review_slots=None):
     repo_full = f"{owner}/{repo}"
     reviewed_sha, target = _current_head_sha(client, owner, repo, number, installation_id)
     if not reviewed_sha:
@@ -680,7 +743,39 @@ def _process_locked(event_name, payload, client, config, policy_root, llm_client
             check_run_id = None
 
     finalized = False
+
+    def finish_check(payload):
+        nonlocal finalized
+        finalized = True
+        if _finalize_check_run(client, owner, repo, check_run_id, installation_id, payload) and store is not None:
+            try:
+                store.untrack_check(check_run_id)
+            except sqlite3.Error as exc:  # the next start sees that it is completed and drops the row
+                print(json.dumps({"outcome": f"check_not_untracked:{type(exc).__name__}"}), file=sys.stderr)
+
+    def show_progress(payload):
+        if check_run_id:
+            try:
+                client.update_check_run(owner, repo, check_run_id, installation_id, payload)
+            except Exception:
+                pass  # only the label is out of date; the review goes on
+
+    slot_held = False
     try:
+        if check_run_id and store is not None:
+            store.track_check(check_run_id, repo_full, installation_id, reviewed_sha)
+        if review_slots is not None:
+            slot_held = review_slots.acquire(blocking=False)
+            if not slot_held:
+                show_progress(cirdan.build_queued_check_run_payload(reviewed_sha))
+                slot_held = review_slots.acquire(timeout=SLOT_WAIT_SECONDS)
+                if not slot_held:
+                    return "error:no_review_slot"
+                now_sha, target = _current_head_sha(client, owner, repo, number, installation_id)
+                if now_sha != reviewed_sha:
+                    finish_check(_superseded_payload(reviewed_sha))
+                    return "superseded_head"
+                show_progress(cirdan.build_in_progress_check_run_payload(reviewed_sha))
         max_input_chars = int(config.get("max_input_chars", cirdan.MAX_INPUT_CHARS))
         diff_text = None
         diff_reason = None
@@ -718,9 +813,7 @@ def _process_locked(event_name, payload, client, config, policy_root, llm_client
             result["summary"] = cirdan.render_summary(result)
             existing = client.list_comments(owner, repo, number, installation_id)
             _upsert_summary(client, owner, repo, number, installation_id, result["summary"], existing, bot_login)
-            _finalize_check_run(client, owner, repo, check_run_id, installation_id,
-                                cirdan.build_check_run_payload(result, reviewed_sha))
-            finalized = True
+            finish_check(cirdan.build_check_run_payload(result, reviewed_sha))
             _react_safely(client, owner, repo, trigger_comment_id, installation_id, "confused")
             return "reviewed_diff_unavailable"
 
@@ -745,23 +838,12 @@ def _process_locked(event_name, payload, client, config, policy_root, llm_client
                                for c in client.list_commits(owner, repo, number, installation_id)]
         except Exception:
             commit_messages = []
-        incremental_text = diff_text
-        last_sha = store.get_last_sha(repo_full, number) if store else None
-        if last_sha and last_sha != reviewed_sha:
-            try:
-                incremental_text = client.get_compare_diff(owner, repo, last_sha, reviewed_sha, installation_id)
-            except Exception:
-                incremental_text = None
         spent_before = store.get_spent(repo_full, number) if store else {}
-        context = cirdan.build_context(policy_root, target.get("body") or "", commit_messages, head_files,
-                                       incremental_text if incremental_text is not None else diff_text)
+        context = cirdan.build_context(policy_root, target.get("body") or "", commit_messages, head_files)
         context["head_sha"] = reviewed_sha
         context["head_files_incomplete"] = head_files_incomplete
         context["spent_calls"] = dict(spent_before)
-        if incremental_text is None:
-            # Force incremental checks to report missing input rather than silently
-            # reviewing the full diff under an incremental contract.
-            context.pop("incremental_diff_text", None)
+        context["passed_requests"] = store.passed_requests(repo_full, number, reviewed_sha) if store else {}
         if repo_cache_dir and hasattr(llm_client, "chat_in_dir"):
             token = client.tokens.token_for(installation_id) if getattr(client, "tokens", None) else ""
             with prepare_review_tree(repo_cache_dir, repo_full, number, reviewed_sha, token=token) as tree_dir:
@@ -778,12 +860,7 @@ def _process_locked(event_name, payload, client, config, policy_root, llm_client
             if store is not None:
                 spent_after = context.get("spent_calls") or {}
                 store.add_spent(repo_full, number, {k: v - spent_before.get(k, 0) for k, v in spent_after.items()})
-            _finalize_check_run(client, owner, repo, check_run_id, installation_id, {
-                "name": "Cirdan review", "head_sha": reviewed_sha, "status": "completed", "conclusion": "neutral",
-                "output": {"title": "Cirdan review: SUPERSEDED",
-                           "summary": f"Commit `{reviewed_sha[:10]}` was superseded before review finished."},
-            })
-            finalized = True
+            finish_check(_superseded_payload(reviewed_sha))
             return "superseded_head"
         if fresh_target:
             target = fresh_target
@@ -802,9 +879,7 @@ def _process_locked(event_name, payload, client, config, policy_root, llm_client
             if isinstance(created, dict) and created.get("id"):
                 existing = list(existing) + [{"author": bot_login, "id": created["id"], "kind": "issues", "body": result["summary"]}]
 
-        _finalize_check_run(client, owner, repo, check_run_id, installation_id,
-                            cirdan.build_check_run_payload(result, reviewed_sha))
-        finalized = True
+        finish_check(cirdan.build_check_run_payload(result, reviewed_sha))
 
         # Arm auto-merge ONLY after summary and completed check run have landed, and only on open trusted non-draft PRs.
         if (auto_merge and result.get("status") == "complete" and not result.get("findings")
@@ -836,11 +911,15 @@ def _process_locked(event_name, payload, client, config, policy_root, llm_client
             spent_after = context.get("spent_calls") or {}
             delta = {k: v - spent_before.get(k, 0) for k, v in spent_after.items()}
             store.add_spent(repo_full, number, delta)
-            store.set_last_sha(repo_full, number, reviewed_sha)
+            for entry in result.get("coverage") or []:
+                if entry.get("passed_request"):
+                    store.set_passed_request(repo_full, number, entry["check"], reviewed_sha, entry["passed_request"])
         return "reviewed" if posted_review else "reviewed_no_fresh_comments"
     finally:
+        if slot_held:
+            review_slots.release()
         if check_run_id and not finalized:
-            _finalize_check_run(client, owner, repo, check_run_id, installation_id, {
+            finish_check({
                 "name": "Cirdan review", "head_sha": reviewed_sha, "status": "completed", "conclusion": "neutral",
                 "output": {"title": "Cirdan review: INCOMPLETE",
                            "summary": f"Review of commit `{reviewed_sha[:10]}` ended early due to a service error."},
@@ -925,7 +1004,8 @@ def make_handler(deps):
                     outcome = process_event(event_name, payload, deps["client"], deps["config"], deps["policy_root"],
                                             deps["llm_client"], deps["bot_login"], deps["allowed_repos"],
                                             store=deps["store"], repo_cache_dir=deps.get("repo_cache_dir"),
-                                            auto_merge=bool(deps.get("auto_merge")))
+                                            auto_merge=bool(deps.get("auto_merge")),
+                                            review_slots=deps.get("review_slots"))
                     if delivery:
                         deps["store"].fail(delivery) if outcome.startswith("error") else deps["store"].complete(delivery)
                     print(json.dumps({"delivery": delivery, "outcome": outcome}), file=sys.stderr)
@@ -952,6 +1032,10 @@ def main(argv=None):
     if not secret or not app_id or not key_path:
         print("cirdan-serve: CIRDAN_WEBHOOK_SECRET, CIRDAN_APP_ID and CIRDAN_APP_PRIVATE_KEY_PATH are required", file=sys.stderr)
         return 3
+    max_parallel = os.environ.get("CIRDAN_MAX_PARALLEL", str(DEFAULT_MAX_PARALLEL))
+    if not re.fullmatch(r"[1-9][0-9]?", max_parallel):
+        print("cirdan-serve: CIRDAN_MAX_PARALLEL must be a whole number from 1 to 99", file=sys.stderr)
+        return 3
     pem = Path(key_path).read_text(encoding="utf-8")
     bot_login = os.environ.get("CIRDAN_APP_SLUG", "cirdan") + "[bot]"
     provider = AppTokenProvider(app_id, pem)
@@ -970,8 +1054,11 @@ def main(argv=None):
             "client": client, "config": cirdan.load_config(args.policy_root), "policy_root": args.policy_root,
             "llm_client": llm, "bot_login": bot_login, "allowed_repos": allowed,
             "repo_cache_dir": os.environ.get("CIRDAN_REPO_CACHE") or None,
-            "auto_merge": os.environ.get("CIRDAN_AUTO_MERGE", "") == "1"}
+            "auto_merge": os.environ.get("CIRDAN_AUTO_MERGE", "") == "1",
+            "review_slots": threading.BoundedSemaphore(int(max_parallel))}
+    interrupted = deps["store"].tracked_checks()  # read before the first webhook can add its own
     server = ThreadingHTTPServer((args.host, args.port), make_handler(deps))
+    threading.Thread(target=close_interrupted_checks, args=(client, deps["store"], interrupted), daemon=True).start()
     print(f"cirdan-serve: listening on {args.host}:{args.port}", file=sys.stderr)
     server.serve_forever()
     return 0

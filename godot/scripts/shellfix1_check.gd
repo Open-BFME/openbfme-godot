@@ -14,6 +14,7 @@ const Options := preload("res://scripts/game_options.gd")
 const STYLE_SOURCE := {"rotwk": "rotwk-201", "bfme2": "bfme2-106"}
 
 var game: Node
+var _first_update := 0 # the frame after the last ACCEPT's release by which the shell had updated (a movie step)
 var shell: Node
 var failures := 0
 var _checks := 0
@@ -141,6 +142,11 @@ func _accept(where: String, on_top: Callable, pressable: Callable) -> int:
 	return frames
 
 
+## the screen came back on the next shell update: by the frame after the one that saw the update (a frame can be shorter than the shell's own update)
+func _next_update(frames: int) -> bool:
+	return _first_update > 0 and frames > 0 and frames <= _first_update + 1
+
+
 func _wait_frames(cond: Callable) -> int:
 	var t0 := Time.get_ticks_usec()
 	var frames := 0
@@ -164,15 +170,19 @@ func _accept_until(where: String, back: Callable, what: String) -> int:
 	game._mouse_event(p, true, true)
 	await game._step(2)
 	var t0 := Time.get_ticks_usec()
+	var steps0 := int(shell.get_stats().steps)
 	game._mouse_event(p, false, true)
 	var frames := 0
+	_first_update = 0
 	while frames < 600 and Time.get_ticks_usec() - t0 < 10000000:
 		await game.get_tree().process_frame
 		frames += 1
+		if _first_update == 0 and int(shell.get_stats().steps) > steps0:
+			_first_update = frames
 		if back.call():
 			break
 	var ms := (Time.get_ticks_usec() - t0) / 1000.0
-	print("SHELLFIX1 TIMING %s: ACCEPT -> %s in %d frames, %.1f ms (window %s)" % [where, what, frames, ms, game.get_tree().root.size])
+	print("SHELLFIX1 TIMING %s: ACCEPT -> %s in %d frames, the shell's first update by frame %d, %.1f ms (window %s)" % [where, what, frames, _first_update, ms, game.get_tree().root.size])
 	return frames if back.call() else -1
 
 
@@ -231,7 +241,7 @@ func run(owner: Node) -> void:
 	await _check_sources("Options from the main menu (%s)" % style, style)
 	await _shot(style + "-options-from-main-menu")
 	var frames := await _accept("main menu (%s)" % style, func() -> bool: return _top() == "MainMenu.apt" and not game._display_screen.is_open(), _main_interactive)
-	check(frames == 2, "main menu (%s): ACCEPT is back on the main menu on the next shell update (2 frames): %d" % [style, frames])
+	check(_next_update(frames), "main menu (%s): ACCEPT is back on the main menu on the next shell update (%d frames, the update by frame %d)" % [style, frames, _first_update])
 	await game._step(30)
 	await _check_sources("the main menu after ACCEPT (%s)" % style, style)
 	if OS.get_environment("OPENBFME_LOBBY").is_empty():
@@ -289,7 +299,7 @@ func _online(style: String) -> void:
 	failures += ms.failures
 	var frames := await _accept("online home (%s)" % style, func() -> bool: return _top() == "OnlineShell.apt" and not game._display_screen.is_open() and \
 		shell.online_status().get("page", "") == "OnlineHome", _online_interactive)
-	check(frames == 2, "online home (%s): ACCEPT is back on the online home on the next shell update (2 frames): %d" % [style, frames])
+	check(_next_update(frames), "online home (%s): ACCEPT is back on the online home on the next shell update (%d frames, the update by frame %d)" % [style, frames, _first_update])
 	check(shell.online_status().get("signed_in", false), "online (%s): still signed in after ACCEPT" % style)
 	check(AptMenuPlayer.read_options_file(game._options_path()).get("values", {}).get(Options.MENU_STYLE_KEY, "") == other, "online (%s): Options.ini holds %s" % [style, other])
 	await game._step(30)
@@ -330,7 +340,7 @@ func run_game(owner: Node) -> int:
 		await _shot(style + "-options-in-game")
 		var frames := await _accept("in a game (%s)" % style, func() -> bool: return _top() != "Options.apt" and not game._display_screen.is_open() and \
 			shell.quit_menu({"kind": "state"}).get("open", false), _quit_interactive)
-		check(frames == 2, "in a game (%s): ACCEPT is back on the quit menu on the next shell update (2 frames): %d" % [style, frames])
+		check(_next_update(frames), "in a game (%s): ACCEPT is back on the quit menu on the next shell update (%d frames, the update by frame %d)" % [style, frames, _first_update])
 	check(_checks > 1, "the check ran its steps")
 	print("SHELLFIX1 RESULT: %d failed" % failures)
 	return failures

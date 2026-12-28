@@ -9,6 +9,8 @@ var game: Node
 var lw: RefCounted           # LivingWorldGame (the static map data)
 var data := {}
 var built_campaign := ""
+var prepare_after_ms := -1
+var map_ready := true
 var regions: Array = []
 var fills := {}              # region index -> MeshInstance3D (LMR_Fill: the pick bodies)
 var region_fx: Node3D        # wotr_region_fx.gd
@@ -35,15 +37,29 @@ func init(game_node: Node) -> void:
 	add_child(view)
 
 
+# The promo and campaign selector share a single terrain model. Give the
+# promo time to open before submitting the terrain to its own hidden viewport.
+func prepare_setup() -> void:
+	if vp == null:
+		prepare_after_ms = Time.get_ticks_msec() + 550
+
+
 ## game.gd's frame: show the preview while the strategic setup's LivingWorld gadget is on screen
 func tick() -> void:
 	var st: Dictionary = game._shell.strategic_setup({"kind": "state"})
+	if prepare_after_ms >= 0:
+		if st.get("visible", false) or not game._shell.shell_stack().has("Skirmish.apt"):
+			prepare_after_ms = -1
+		elif Time.get_ticks_msec() >= prepare_after_ms:
+			prepare_after_ms = -1
+			if vp == null and _prepare_map():
+				lw.apply_map_lighting()
 	if not st.get("found", false) or not st.get("visible", false):
 		if view.visible:
 			_set_preview_visible(false)
 			_set_hover(-1)
 		return
-	if st.region_campaign != built_campaign:
+	if region_fx == null or st.region_campaign != built_campaign:
 		if not _build(str(st.region_campaign)):
 			return
 	var r: Dictionary = st.rect
@@ -58,6 +74,11 @@ func tick() -> void:
 		_frame_camera()
 	if not view.visible:
 		lw.apply_map_lighting() # LivingWorldMapInfo's lights as the W3D shaders' light set (a battle's map set its own)
+	# Avoid showing an uninitialised viewport when the intro was skipped.
+	if not map_ready:
+		if vp.render_target_update_mode == SubViewport.UPDATE_DISABLED:
+			vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		return
 	_set_preview_visible(true)
 	region_fx.update_gamma()
 	_apply_colors(st)
@@ -75,20 +96,18 @@ func _set_preview_visible(shown: bool) -> void:
 		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if shown else SubViewport.UPDATE_DISABLED
 
 
-func _build(campaign_name: String) -> bool:
+func _map_drawn() -> void:
+	map_ready = true
+
+
+func _prepare_map() -> bool:
 	if lw == null:
 		lw = ClassDB.instantiate("LivingWorldGame")
 		data = lw.setup(game._world)
 		if not data.get("ok", false):
 			push_error("WotR preview: " + str(data.get("error", "")))
+			lw = null
 			return false
-	regions = []
-	for rc in data.region_campaigns:
-		if rc.name == campaign_name:
-			regions = rc.regions
-	if vp != null:
-		vp.queue_free()
-	fills.clear()
 	vp = SubViewport.new()
 	vp.own_world_3d = false
 	vp.world_3d = World3D.new() # the preview's own scene and physics space (the strategic map's world stays apart)
@@ -124,12 +143,6 @@ func _build(campaign_name: String) -> bool:
 					or (not text_layer.is_empty() and sub.get_slice(".", 1) == text_layer):
 				hidden.append(str(so.name))
 		instancer.set_instance_hidden_subobjects(inst, hidden)
-	var fx: Dictionary = data.region_effects[0] if data.region_effects.size() > 0 else {}
-	region_fx = preload("res://scripts/wotr_region_fx.gd").new()
-	vp.add_child(region_fx)
-	region_fx.build(game._fs, regions, fx)
-	shell_start_color = fx.get("shell_start_color", Color(0.95, 0.95, 0.95))
-	_bind_fills(region_fx.fill_meshes())
 	cam = Camera3D.new()
 	cam.fov = 45
 	cam.near = 5.0
@@ -138,6 +151,32 @@ func _build(campaign_name: String) -> bool:
 	cam.current = true
 	_frame_camera()
 	view.texture = vp.get_texture()
+	map_ready = false
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	RenderingServer.frame_post_draw.connect(_map_drawn, CONNECT_ONE_SHOT)
+	return true
+
+
+func _build(campaign_name: String) -> bool:
+	if vp == null and not _prepare_map():
+		return false
+	# Only the region overlays and hit shapes depend on the campaign.
+	if region_fx != null:
+		vp.remove_child(region_fx)
+		region_fx.queue_free()
+	fills.clear()
+	map_bounds = AABB()
+	regions = []
+	for rc in data.region_campaigns:
+		if rc.name == campaign_name:
+			regions = rc.regions
+	var fx: Dictionary = data.region_effects[0] if data.region_effects.size() > 0 else {}
+	region_fx = preload("res://scripts/wotr_region_fx.gd").new()
+	vp.add_child(region_fx)
+	region_fx.build(game._fs, regions, fx)
+	shell_start_color = fx.get("shell_start_color", Color(0.95, 0.95, 0.95))
+	_bind_fills(region_fx.fill_meshes())
+	_frame_camera()
 	built_campaign = campaign_name
 	applied_key = ""
 	return true
@@ -182,20 +221,24 @@ func _bind_fills(fill_meshes: Dictionary) -> void:
 
 func _color(ci: int) -> Color:
 	var colors: Array = data.get("colors", [])
+	if ci == -1:
+		return Color.WHITE # a random colour: MultiplayerSettings' own definition (RW 0x78385B, + 0x84), white in every colour (RW 0x783136)
 	if ci < 0 or ci >= colors.size():
-		return shell_start_color # a random colour: LivingWorldRegionEffects' ShellStartPositionColor ("start positions when shown in the shell")
+		return Color(0.5, 0.5, 0.5) # no definition: RW 0x975E04's default
 	var rgb: int = int(colors[ci].living_world)
 	if rgb == 0:
 		rgb = int(colors[ci].rgb)
 	return Color8((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255)
 
 
-## a held start region: FilledOwnershipEffect and HomeRegionHighlight in the holder's colour (RW 0x9770CF, the colour from RW 0x975E04); a free selectable
-## region under the mouse: the fill in the next slot's colour (region + 0x160 == -1: RW 0x975C3A's slot)
+## the regions a slot starts with: FilledOwnershipEffect in its colour, HomeRegionHighlight too for the home region (RW 0x9770CF, the colour from RW
+## 0x975E04); the free regions under the mouse (RW 0x7EFFFD): the fill in the next slot's colour (region + 0x160 == -1: RW 0x975C3A's slot)
 var applied_key := ""
 
 func _apply_colors(st: Dictionary) -> void:
-	var key := JSON.stringify([st.holders, hover, st.next_slot, st.next_color])
+	var free_starts: Array = st.get("free_starts", [])
+	var hover_regions: Array = st.get("hover_regions", [])
+	var key := JSON.stringify([st.holders, free_starts, hover_regions, st.next_slot, st.next_color])
 	if key == applied_key:
 		return
 	applied_key = key
@@ -205,11 +248,14 @@ func _apply_colors(st: Dictionary) -> void:
 	for h in st.holders:
 		held[int(h.region)] = true
 		var c := _color(int(h.color))
-		region_fx.set_region(int(h.region), c, c, none) # RegionSelectionEffect (LMR_Edge) has LoadInShell = No
-	if hover >= 0 and not held.has(hover) and int(st.next_slot) >= 0:
-		var sel: Array = st.get("selectable", [])
-		if hover < sel.size() and sel[hover]:
-			region_fx.set_region(hover, _color(int(st.next_color)), none, none)
+		region_fx.set_region(int(h.region), c, c if h.home else none, none) # RegionSelectionEffect (LMR_Edge) has LoadInShell = No
+	# issue #761: the start regions nobody holds yet are ringed in ShellStartPositionColor (RW 0x977292), the one under the mouse too
+	for r in free_starts:
+		region_fx.set_region(int(r), none, shell_start_color, none)
+	if int(st.next_slot) >= 0:
+		for r in hover_regions:
+			if not held.has(int(r)):
+				region_fx.set_region(int(r), _color(int(st.next_color)), shell_start_color if free_starts.has(r) else none, none)
 
 
 func pick(local: Vector2) -> int:

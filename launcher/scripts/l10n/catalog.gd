@@ -1047,7 +1047,7 @@ const TEXT := {
 		"launcher.online_count.not_a_count": "{field} is not a count",
 		"launcher.online_count.not_version_1": "not a version 1 answer",
 		"launcher.online_count.players_online": {"one": "{count:d} player online", "other": "{count:d} players online"},
-		"launcher.openbfme_mods.builtin_christmas_desc": "Festive units, buildings and trees, falling snow, a winter menu, carols and sleigh flybys. Other players can play without this mod.",
+		"launcher.openbfme_mods.builtin_christmas_desc": "Festive units, buildings and trees, falling snow and sleigh flybys. Other players can play without this mod.",
 		"launcher.openbfme_mods.builtin_christmas_name": "Middle-earth Christmas",
 		"launcher.paths.cannot_remove": "cannot remove {path} ({error})",
 		"launcher.paths.fm_failed": "the file manager did not open ({error})",

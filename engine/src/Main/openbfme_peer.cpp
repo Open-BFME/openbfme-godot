@@ -536,7 +536,9 @@ bool parseArgs(int argc, char **argv, Args &a, std::string &error)
 		exclusiveModes += !a.retailReplay.empty() ? 1 : 0;
 		exclusiveModes += a.solo ? 1 : 0;
 		exclusiveModes += !a.relayLog.empty() ? 1 : 0;
-		exclusiveModes += (a.hostPort != -1 || !a.join.empty() || a.lanHost || a.lanJoin || !a.onlineStart.empty()) ? 1 : 0;
+		// --online-start is a network game of its own, but with --relay-log it is that log's START file (runRelayLog requires it)
+		const bool onlineGame = !a.onlineStart.empty() && a.relayLog.empty();
+		exclusiveModes += (a.hostPort != -1 || !a.join.empty() || a.lanHost || a.lanJoin || onlineGame) ? 1 : 0;
 		if (exclusiveModes > 1)
 		{
 			error = "--replay, --retail-replay, --solo, --relay-log, and network game modes are mutually exclusive";

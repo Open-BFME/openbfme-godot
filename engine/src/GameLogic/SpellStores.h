@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 
 class NameKeyGenerator;
@@ -28,6 +29,7 @@ public:
 	~SpellStores();
 
 	void install();
+	void install(std::uint64_t place); ///< at a place in the order of the owners (GlobalOwnerChain::install)
 	void uninstall();
 	bool isInstalled() const;
 	static const void *currentOwner(); ///< the owner whose stores are current (a SpellStores *), nullptr when none
