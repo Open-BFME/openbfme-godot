@@ -445,6 +445,27 @@ End
 	CHECK_FALSE(s.startRegionValid("Open", 3));
 	CHECK_FALSE(s.startRegionValid("NoScenario", 0));
 	CHECK_FALSE(s.startRegionValid("Unknown", 0));
+
+	// a LAN host's question (the game's and openbfme_peer's): the scenario's regions, else the map's positions
+	std::vector<MapCacheEntry> maps(2);
+	maps[0].name = "maps/small/small.map";
+	maps[0].numPlayers = 2;
+	maps[1].name = "maps/large/large.map";
+	maps[1].numPlayers = 4;
+	SkirmishGameInfo info;
+	info.mapName = "maps/small/small.map";
+	CHECK(NewGame::startPositionOffered(info, maps, s, 0));
+	CHECK(NewGame::startPositionOffered(info, maps, s, 1));
+	CHECK_FALSE(NewGame::startPositionOffered(info, maps, s, 2)); // asked for on the larger map before
+	CHECK_FALSE(NewGame::startPositionOffered(info, maps, s, -1));
+	info.mapName = "maps/large/large.map";
+	CHECK(NewGame::startPositionOffered(info, maps, s, 3));
+	info.mapName = "maps/none/none.map";
+	CHECK_FALSE(NewGame::startPositionOffered(info, maps, s, 0)); // not in the cache: prepareNewGame refuses the game
+	info.gameMode = 1;
+	info.scenario = "Narrow";
+	CHECK(NewGame::startPositionOffered(info, maps, s, 0));
+	CHECK_FALSE(NewGame::startPositionOffered(info, maps, s, 1));
 }
 
 TEST_CASE("wotr1 data: retail's refusals (unknown nugget, unknown player type, redefinition) and the unported-field stop")

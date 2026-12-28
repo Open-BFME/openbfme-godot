@@ -1115,10 +1115,11 @@ TEST_CASE("mp2 lan: the host refuses a start position its game does not offer an
 	run(20);
 	REQUIRE(slot().startPos == 1);
 	// open play: the map has four starts
-	size_t errors = host.errors().size();
+	auto refusals = [&] { return std::count_if(host.log().begin(), host.log().end(), [](const std::string &l) { return l.find("does not offer") != std::string::npos; }); };
+	const size_t errors = host.errors().size();
 	join.requestSlotOptions(4, K, K, 6);
 	run(20);
-	CHECK(host.errors().size() == errors + 1);
+	CHECK(refusals() == 1);
 	CHECK(slot().playerTemplate == 4);
 	CHECK(slot().color == 2);
 	CHECK(slot().startPos == 1);
@@ -1134,10 +1135,9 @@ TEST_CASE("mp2 lan: the host refuses a start position its game does not offer an
 	war.scenario = "Second";
 	war.slots[1].startPos = -1;
 	REQUIRE(host.hostSetOptions(war));
-	errors = host.errors().size();
 	join.requestSlotOptions(5, K, K, 12);
 	run(20);
-	CHECK(host.errors().size() == errors + 1);
+	CHECK(refusals() == 2);
 	CHECK(slot().playerTemplate == 5);
 	CHECK(slot().startPos == -1);
 	CHECK(join.currentGame()->info.slots[1].startPos == -1);
@@ -1148,7 +1148,8 @@ TEST_CASE("mp2 lan: the host refuses a start position its game does not offer an
 	join.requestSlotOptions(K, K, K, -1);
 	run(20);
 	CHECK(slot().startPos == -1);
-	CHECK(host.errors().size() == errors + 1);
+	CHECK(refusals() == 2);
+	CHECK(host.errors().size() == errors); // a headless host leaves the lobby at an error
 }
 
 TEST_CASE("mp2 lan (review): every field of a slot request is kKeep, -1 or within its range, else the host refuses the request with an error and keeps "

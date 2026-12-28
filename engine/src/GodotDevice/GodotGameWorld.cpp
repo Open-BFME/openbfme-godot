@@ -4894,18 +4894,7 @@ int GameWorld::warRegionCount(const std::string &scenario) const
 
 bool GameWorld::startPositionValid(const SkirmishGameInfo &info, int position) const
 {
-	if (info.warOfTheRing())
-	{
-		return m_world && m_world->livingWorld().startRegionValid(info.scenario, position);
-	}
-	for (const MapCacheEntry &m : m_mapCache)
-	{
-		if (m.name == info.mapName)
-		{
-			return position >= 0 && position < m.numPlayers;
-		}
-	}
-	return true;
+	return m_world && NewGame::startPositionOffered(info, m_mapCache, m_world->livingWorld(), position);
 }
 
 String GameWorld::net_profile_digest() const
@@ -8080,7 +8069,6 @@ Dictionary GameWorld::lan_open(const Dictionary &options)
 	o.validateCreateAHero = [this](const CreateAHeroHero &h, std::string *why) { return m_world->createAHeroSystem().validateHero(h, m_world->commands(), why); };
 	// WOTR2 milestone 8: a War of the Ring's start positions are the scenario's regions
 	o.warRegionCount = [this](const std::string &scenario) { return warRegionCount(scenario); };
-	o.startPositionValid = [this](const SkirmishGameInfo &info, int position) { return startPositionValid(info, position); };
 	// WOTR2 milestone 8 (step 4): a resumed LAN war: the script's check of this player's copy (wotr.gd resume_check: the save by its identity, loaded,
 	// its state hash compared); none: every resumed war is answered "cannot look"
 	if (options.has("resume_check"))
@@ -8091,6 +8079,7 @@ Dictionary GameWorld::lan_open(const Dictionary &options)
 			return v.get_type() == Variant::STRING ? std::string(String(v).utf8().get_data()) : std::string("the save check gave no answer");
 		};
 	}
+	o.startPositionValid = [this](const SkirmishGameInfo &info, int position) { return startPositionValid(info, position); };
 	const Array targets = options.get("targets", Array());
 	for (int64_t i = 0; i < targets.size(); ++i)
 	{

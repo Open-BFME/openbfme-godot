@@ -846,6 +846,7 @@ bool configureLANOptions(const Args &a, const World &w, LANAPI::Options &lo, std
 	lo.playerTemplateCount = w.world->setupPlayerTemplates().getPlayerTemplateCount();
 	lo.colorCount = (int)w.settings.multiplayerColors.size();
 	lo.validateCreateAHero = [&w](const CreateAHeroHero &h, std::string *why) { return w.world->createAHeroSystem().validateHero(h, w.world->commands(), why); };
+	lo.startPositionValid = [&w](const SkirmishGameInfo &info, int position) { return NewGame::startPositionOffered(info, w.maps, w.world->livingWorld(), position); };
 	if (a.lanPortBase != -1 && (a.lanPortBase < 1 || a.lanPortBase > 65528))
 	{
 		error = "--lan-port-base must be between 1 and 65528";

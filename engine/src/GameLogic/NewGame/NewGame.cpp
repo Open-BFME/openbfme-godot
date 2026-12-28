@@ -5,6 +5,7 @@
 
 #include "Common/ExtendedPlayerColors.h"
 #include "Common/NumericState.h"
+#include "GameLogic/LivingWorld/LivingWorldData.h"
 #include "GameLogic/NewGame/SkirmishRandom.h"
 #include "GameLogic/NewGame/SkirmishSides.h"
 #include "GameLogic/NewGame/StartingBase.h"
@@ -44,6 +45,16 @@ bool NewGame::mapNameOfKey(const std::string &key, std::string &out)
 	}
 	out = dir;
 	return true;
+}
+
+bool NewGame::startPositionOffered(const SkirmishGameInfo &info, const std::vector<MapCacheEntry> &maps, const LivingWorld::LivingWorldStores &war, int position)
+{
+	if (info.warOfTheRing())
+	{
+		return war.startRegionValid(info.scenario, position);
+	}
+	const auto map = std::find_if(maps.begin(), maps.end(), [&info](const MapCacheEntry &m) { return m.name == info.mapName; });
+	return map != maps.end() && position >= 0 && position < map->numPlayers;
 }
 
 bool NewGame::prepareNewGame(const NewGameMessage &in, const PlayerTemplateStore &templates, const GameLogicSettings &settings, const std::vector<MapCacheEntry> &maps,

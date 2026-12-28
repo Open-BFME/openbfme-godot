@@ -1941,7 +1941,8 @@ bool LANAPI::handleSlotRequest(NetByteReader &r, const NetAddress &from)
 	const bool startRefused = startPos >= 0 && m_options.startPositionValid && !m_options.startPositionValid(info, startPos);
 	if (startRefused)
 	{
-		m_errors.push_back("a slot request from " + from.text() + " with the start position " + std::to_string(startPos) + ", which this game does not offer: kept the slot's");
+		// no error: the request and the host's choice only crossed (openbfme_peer leaves the lobby at the first error)
+		note("a slot request from " + from.text() + " with the start position " + std::to_string(startPos) + ", which this game does not offer: kept the slot's");
 	}
 	applySlotRequest(info, s, playerTemplate, color, team, startRefused ? kKeep : startPos, handicap);
 	hostSetOptions(info);
