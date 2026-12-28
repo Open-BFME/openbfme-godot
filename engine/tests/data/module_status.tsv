@@ -536,7 +536,7 @@ SupplyCenterProductionExitUpdate	Behavior	ported
 
 SupplyTruckAIUpdate	Behavior	base-ai
 
-SupplyWarehouseCreate	Behavior	missing
+SupplyWarehouseCreate	Behavior	ported
 
 SupplyWarehouseCripplingBehavior	Behavior	missing
 
