@@ -152,6 +152,21 @@ TEST_CASE("W3DTornadoDraw: a ring's decal carries its opacity apart from its col
 	CHECK(f.data("TestAdditiveTornado").m_decalTemplate.style == 0x40u);
 }
 
+TEST_CASE("W3DTornadoDraw: on a wall top the wide rings stay on the terrain, without a height test (RW 0x50C792), the others lie on the wall alone")
+{
+	TornadoWorld f;
+	W3DTornadoDraw t(f.data("TestTornado"), 0u);
+	t.update(1u, true);
+	std::vector<SelectionDecal> out;
+	t.append(5u, 6u, Coord3D{ 1.0f, 2.0f, 60.0f }, out);
+	REQUIRE(out.size() == 3u);
+	MarkRaisedSelectionDecals(out, [](float, float) { return 0.0f; });
+	CHECK(out[0].terrainOnly == false);
+	CHECK(out[0].raised == true);
+	CHECK(out[2].terrainOnly == true);
+	CHECK(out[2].raised == false);
+}
+
 TEST_CASE("W3DTornadoDraw: without a spiral the rings keep their size and colour and throb (RW 0x732B41)")
 {
 	TornadoWorld f;

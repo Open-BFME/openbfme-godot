@@ -119,7 +119,7 @@ struct SelectionDecal
 constexpr float kSelectionDecalMaxHeight = 20.0f;
 
 // lane SELWALL-1: each decal's `raised` from `floorHeight(x, y)` (the terrain part's floor at the decal's place): raised when position.z - floor is not below
-// kSelectionDecalMaxHeight. `groundedHeight` (may be empty) first answers the height of a decal whose object stands on its layer for the decal rather than at its
+// kSelectionDecalMaxHeight; never for a terrain-only decal. `groundedHeight` (may be empty) first answers the height of a decal whose object stands on its layer for the decal rather than at its
 // drawable (RW 0x68DB35: an AIRBORNE_TARGET object's visual position takes the height of the layer below it, so a flying unit's decal lies on the ground or the
 // wall top under it): true with `z` set. True when any decal's flag or height changed
 bool MarkRaisedSelectionDecals(std::vector<SelectionDecal> &list, const std::function<float(float, float)> &floorHeight,
