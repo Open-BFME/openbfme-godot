@@ -21,6 +21,7 @@
 #include "StartShellFx.h"
 
 #include "GameClient/GUI/AptScreens/AptLanLobby.h"
+#include "GameClient/GUI/AptScreens/AptSimpleScreens.h"
 #include "GameClient/GUI/Gadgets.h"
 #include "GameClient/GUI/GameWindow.h"
 #include "GameClient/GUI/ProfileSwitch.h"
@@ -184,6 +185,8 @@ TEST_CASE("mp2 retail: LanLobby.apt hosts and joins a LAN game: the list, Join, 
 	std::unique_ptr<LANAPI> joinLan = testLan(profile, u"Joiner", s->world->playerTemplates().getPlayerTemplateCount(), (int)s->settings.multiplayerColors.size());
 	starttest::ShellFx host(*s, 11);
 	starttest::ShellFx join(*s, 12);
+	// The game keeps GuiFX loaded for tooltips even after the lobby releases its message box.
+	AptGuiFXScreen guiFX(*host.wm, *host.shell);
 	host.environment.lan = hostLan.get();
 	host.environment.services = &host.services;
 	join.environment.lan = joinLan.get();
@@ -473,6 +476,18 @@ TEST_CASE("mp2 retail: LanLobby.apt hosts and joins a LAN game: the list, Join, 
 	REQUIRE(run([&] { return hostLan->currentGame()->accepted[1]; }));
 	REQUIRE(run([&] { return hs->readyIcon(1) == "_disabledChecked" && js->readyIcon(1) == "_enabledChecked"; }));
 	CHECK(!enabled(js->slotGadget(1, "PlayerTemplate"))); // RW 0x843F6E: a joiner who accepted cannot change its row
+	auto *message = host.at(guiFX.level(), "MessageBox");
+	REQUIRE(message);
+	const std::string messagePath = message->targetPath() + ".";
+	auto drawsMessage = [&]() {
+		AptRenderList draw;
+		host.wm->apt().buildRenderList(draw);
+		return std::any_of(draw.commands.begin(), draw.commands.end(), [&](const AptRenderCommand &cmd) {
+			return cmd.path.rfind(messagePath, 0) == 0 && cmd.kind == AptRenderCommand::Kind::Shape
+				&& cmd.geometry && !cmd.fills.empty() && cmd.color.mul[3] > 0;
+		});
+	};
+	CHECK_FALSE(drawsMessage());
 	CHECK(host.wm->invokeCallback("AptLanLobby::OnStartGameBttn", ""));
 	// lane UI-1: the start counts down first (RW 0x843840 / 0x84392C: six seconds of LAN:GameStartTimer lines to every player, then five seconds of the
 	// QM:STARTINGGAME box)
@@ -480,8 +495,13 @@ TEST_CASE("mp2 retail: LanLobby.apt hosts and joins a LAN game: the list, Join, 
 	REQUIRE(run([&] { return hs->startingBoxShown(); }, 20000));
 	REQUIRE(hs->messageBox() != nullptr);
 	CHECK(hs->messageBox()->type() == AptMessageBox::TYPE_NON_INTERACTIVE);
+	REQUIRE(run(drawsMessage, 60));
 	CHECK(js->chatLines().size() >= 5); // the five countdown lines reached the joiner
 	REQUIRE(run([&] { return hasRequest(host.services, ShellAction::LanGameStart) && hasRequest(join.services, ShellAction::LanGameStart); }, 20000));
+	CHECK_FALSE(hs->startingBoxShown());
+	CHECK(hs->messageBox() == nullptr);
+	REQUIRE(host.at(guiFX.level(), "MessageBox"));
+	CHECK_FALSE(drawsMessage());
 	CHECK(hostLan->started());
 	CHECK(joinLan->started());
 	CHECK(joinLan->start().game.game == hostLan->start().game.game);

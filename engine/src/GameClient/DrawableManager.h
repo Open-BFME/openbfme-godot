@@ -49,10 +49,17 @@ public:
 	void setHeroFlashHandler(std::function<void(const std::string &, int)> handler) { m_heroFlashHandler = std::move(handler); }
 	// lane POSTERNPLOT-1: DESELECT_LOCAL (object id, the owner's player index at the call)
 	void setDeselectLocalHandler(std::function<void(ObjectID, int)> handler) { m_deselectLocalHandler = std::move(handler); }
+	// AnnounceBirthAndDeathBehavior: HERO_NOTICE (the notification type, the owner's player index at the call)
+	void setHeroNoticeHandler(std::function<void(const std::string &, int)> handler) { m_heroNoticeHandler = std::move(handler); }
 	size_t eventsApplied() const { return m_eventsApplied; }
 
 	Drawable *find(DrawableID id) const { return id >= 1 && id < m_slots.size() ? m_slots[id].get() : nullptr; }
 	Drawable *findByObject(ObjectID id) const;
+	// lane TINT-1: an FXList's TintDrawable on the object's drawable (GameClient/TintEnvelope.h). The effects of a logic frame play before that frame is
+	// presented, so an object made in it has no drawable yet: its tint waits for the drawable (a second of client frames at most)
+	void requestTint(ObjectID object, const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency, float amplitude);
+	void dropWaitingTints() { m_waitingTints.clear(); } ///< a loaded snapshot: the ids name other objects
+	void flashDrawable(ObjectID object, int count, std::uint32_t color); ///< lane TINT-1: Drawable::setFlash on the object's drawable (none: nothing, RW 0x7BC035)
 	// RW 0x71D18F: the ControlBar's DRAWABLE_ONLY marker has no simulation object (and is not saved).
 	// Client modules require logic-owner resolution; this entry point reports them as unsupported instead of dropping them.
 	Drawable *createClientDrawable(const ThingTemplate &tt);
@@ -162,12 +169,26 @@ private:
 	EvaDamage::TemplateCache m_evaTemplates;
 	std::function<void(const std::string &, int)> m_heroFlashHandler;
 	std::function<void(ObjectID, int)> m_deselectLocalHandler;
+	std::function<void(const std::string &, int)> m_heroNoticeHandler;
 	size_t m_dependencyUpdates = 0; ///< lane COMBAT-4: dependent drawables whose shared flags changed (RW 0x4BF2D8)
 	std::uint32_t m_nextSeq = 0;
 	size_t m_eventsApplied = 0;
 	std::atomic<bool> m_anyUncovered{ false }; ///< a drawable waits for updateEvaSightings (set by the sync's chunks)
 	std::vector<DrawableID> m_pendingEvaAnnounces; ///< Wave 2 (#642): drawables with pending EvaAnnounceClientCreate modules
 	void advanceClientFrame(double elapsedMs); ///< LOCAL-25: the 30 Hz client frame step (DrawablePhysics.cpp, client only)
+	void stepTints(); ///< lane TINT-1: one client frame of every tinted drawable (TintEnvelope.cpp)
+	std::vector<DrawableID> m_tinted;
+	void noteTinted(DrawableID id);
+	struct WaitingTint
+	{
+		ObjectID object = INVALID_ID;
+		RGBColor color{ 0.0f, 0.0f, 0.0f };
+		unsigned attackFrames = 0, decayFrames = 0, sustainFrames = 0;
+		float frequency = 0.0f, amplitude = 0.0f;
+		unsigned clientFrames = 0; ///< waited so far
+	};
+	std::vector<WaitingTint> m_waitingTints;
+	void takeWaitingTint(ObjectID object);
 	double m_clientClockMs = 0.0;
 	unsigned m_clientFrame = 0; ///< LOCAL-25: the shared client frame counter the presentation physics steps by
 	std::vector<std::unique_ptr<Drawable>> m_slots; ///< index = drawable id

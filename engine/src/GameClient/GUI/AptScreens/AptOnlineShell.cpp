@@ -1184,6 +1184,17 @@ void AptOnlineShell::registerOpenPlay(const std::string &page)
 	}
 }
 
+const SkirmishGameInfo *AptOnlineShell::previewGame() const
+{
+	// The setup retains the local host's map even when nobody has advertised
+	// a room. Only show it in setup or for a valid browser selection.
+	if ((m_state == 1 || m_state == 2 || m_state == 3) && m_selectedMap.empty())
+	{
+		return nullptr;
+	}
+	return AptSkirmish::previewGame();
+}
+
 // lane ONLINEUX-1: the server browser's MAP / RULES panel is MpGameSetup's, read only outside a room (lobbyEditable). It showed the player's own last
 // map whatever game was selected, and its map list took clicks that changed nothing: the panel follows the game selected in the list instead (its map
 // chosen in the panel's model, the panel redrawn: the preview, the description, the list's highlight), as retail's custom match page shows the
@@ -1199,34 +1210,43 @@ void AptOnlineShell::showSelectedGameMap()
 	}
 	int selected = -1;
 	GadgetListBoxGetSelected(m_gameList, &selected);
-	if (selected < 0 || selected >= (int)m_rowIds.size())
-	{
-		return;
-	}
 	std::string map;
-	for (const std::vector<OnlineLobbyClient::Listing> *list : { &m_client->mine(), &m_client->games() })
+	if (selected >= 0 && selected < (int)m_rowIds.size())
 	{
-		for (const OnlineLobbyClient::Listing &g : *list)
+		const auto &id = m_rowIds[(size_t)selected];
+		for (const auto *list : { &m_client->mine(), &m_client->games() })
 		{
-			map = g.id == m_rowIds[(size_t)selected] ? g.map : map;
+			for (const auto &entry : *list)
+			{
+				if (entry.id == id)
+				{
+					map = entry.map;
+				}
+			}
 		}
 	}
 	if (map.empty() || !model->findMap(map))
 	{
-		return; // a map the player does not have (the list shows its file name): nothing to show
+		m_selectedMap.clear();
+		updateMapPreview();
+		return;
 	}
-	if (m_selectedMap.empty())
+	if (map == m_selectedMap && map == model->info().mapName)
 	{
-		m_ownMap = model->info().mapName; // the player's own, for a game they create
+		return; // An unchanged lobby announcement keeps the preview and its scroll position.
 	}
+	if (m_ownMap.empty())
+	{
+		m_ownMap = model->info().mapName;
+	}
+	m_selectedMap = map;
 	if (model->info().mapName != map)
 	{
 		SkirmishGameInfo info = model->info();
 		info.mapName = map;
 		model->replaceInfo(info);
-		refreshLobby();
 	}
-	m_selectedMap = map;
+	refreshLobby();
 }
 
 // lane ONLINEUX-1: the home page's ticker. Retail's rows (RW 0x9C8694, BFME2 0x5B9378 byte-matched): APT:TickerField_<i> = the game text of the i-th
@@ -1557,6 +1577,10 @@ void AptOnlineShell::fillGamesList()
 		{
 			GadgetListBoxSetSelected(m_gameList, row);
 		}
+	}
+	if (!keep.empty())
+	{
+		showSelectedGameMap(); // The listing may have changed maps or disappeared.
 	}
 }
 
@@ -2524,8 +2548,10 @@ void AptOnlineShell::update()
 		break;
 	case 1:
 		// RW 0x9AFA99: the page's OnStartLobby, state 2 (the list)
-		callPage("OnStartLobby");
 		m_state = 2;
+		m_selectedMap.clear();
+		callPage("OnStartLobby");
+		updateMapPreview();
 		m_listDirty = true;
 		break;
 	case 2:

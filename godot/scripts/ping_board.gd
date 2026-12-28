@@ -178,7 +178,7 @@ func _add_marker(kind: int, xy: Vector2) -> void:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.no_depth_test = true
-	mat.render_priority = 1
+	mat.render_priority = 126 # over the particles (ParticleDraw.h BatchOrder::kLastPriority 125)
 	mat.albedo_color = KINDS[kind].color
 	ring.material_override = mat
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -187,7 +187,7 @@ func _add_marker(kind: int, xy: Vector2) -> void:
 	icon.texture = _icons[kind].get_texture()
 	icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	icon.no_depth_test = true
-	icon.render_priority = 2
+	icon.render_priority = 127
 	icon.pixel_size = 0.2
 	icon.position.y = 34.0
 	icon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

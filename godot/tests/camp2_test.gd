@@ -40,7 +40,7 @@ func _check(ok: bool, what: String) -> void:
 func _game(args: Array, expect_exit := 0) -> String:
 	var output: Array = []
 	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--"] + args, output, true)
-	var text: String = "".join(output)
+	var text: String = preload("res://tests/child_output.gd").text(output)
 	if expect_exit >= 0:
 		_check(code == expect_exit, "%s: game.tscn exits %d (got %d)" % [" ".join(args), expect_exit, code])
 	var lines: PackedStringArray = []
