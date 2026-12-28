@@ -140,6 +140,7 @@ void BuildTornadoDecals(DrawableManager &drawables, const GameLogic &logic, cons
 {
 	out.clear();
 	drawables.forEachTornado([&](Drawable &d) {
+		// no test of the drawable's look: retail leaves the rings of a hidden, stealthed or fogged tornado on the ground (RW 0x50DD2D; see the header)
 		const Object *obj = logic.findObjectByID(d.getObjectID());
 		const Player *owner = obj ? obj->getControllingPlayer() : nullptr;
 		if (!owner)

@@ -12,12 +12,15 @@
 //     SpiralAcceleration and MaxRadius above 0 (RW 0x732A97 .. 0x732B3F): size -= SpiralAcceleration, below 0 it grows by 2 * MaxRadius, above that it is cut;
 //     fade = (1 - size / (2 * MaxRadius))^2; angle = normalizeAngle(angle + fade * RotationsPerMinute) (radians a draw, RW 0x644FD0); the opacity and each
 //     colour channel are (int)(fade * 255), whatever the template's Color and opacities say. Otherwise the opacity throbs and the angle follows the client frame.
+//   * A hidden, stealthed or fogged drawable keeps its rings on the ground. Drawable::draw (RW 0x67C4D8 .. 0x67C4F1) only skips vslot 11, so they stop stepping;
+//     the class's fully-obscured hook (vslot 35, called by RW 0x678F54) is empty (RW 0x9F3A3C), its transform hook (vslot 38, RW 0x4D1000, called by
+//     RW 0x67460B without a test) still moves them, and the shadow manager draws a decal made without a render object (RW 0x50BA57) unasked (RW 0x50DD2D).
 //   * xfer (RW 0x4D0F87) saves no ring: a load clears them (RW 0x73290B) until the drawable is bound again.
 // BFME2 1.06 is the same code, compared instruction by instruction (constructor BFME2 0x4D181D, bind 0x4D19F9 -> 0x4D18F8, draw 0x4D17BA, RadiusDecal::update
 // 0x730F98, data 0x4D16B4, table 0xBCE150).
 //
 // NOT PORTED / INFERENCE (stop S-7776): the tornado's drawable is also tinted 1.5 white over 30 frames (RW 0x4D1241 .. 0x4D1281 -> RW 0x671A73). The rings step
-// once per client frame (30 a second, S-456), with the selection's markers, also while the camera does not see the tornado (retail steps them in the draw). The
+// once per client frame (30 a second, S-456), with the selection's markers, also while the tornado is not drawn: out of the camera, hidden or fogged (retail steps them in the draw). The
 // player whose view it is (an observer's too) is asked at every step, retail asks for the local player once, when it makes them.
 #pragma once
 
