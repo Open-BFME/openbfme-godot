@@ -282,8 +282,16 @@ void W3D_Set_Sway_Offsets(const float offsets[10][3])
 	}
 }
 
+static bool s_fogEnabled = false;
+
+bool W3D_Fog_Enabled()
+{
+	return s_fogEnabled;
+}
+
 void W3D_Apply_Fog(bool enabled, const float color[3], float start, float end)
 {
+	s_fogEnabled = enabled;
 	W3D_Ensure_Light_Globals();
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!rs)
@@ -320,14 +328,19 @@ void W3D_Apply_Viewer_Lighting()
 namespace
 {
 // Both editions' presentation: separate instancers use the same generated shader
-// for the same permutation, while materials, textures and palette uniforms remain
+// for identical programs, while materials, textures and palette uniforms remain
 // factory-local. Weak entries avoid retaining shaders from destroyed previews or
 // keeping Godot resources alive after RenderingServer shutdown. The shared_ptr
 // acquisition also keeps the resource alive without a raw ObjectID/refcount race.
-std::shared_ptr<const Ref<Shader>> sharedShader(const std::string &id, const W3DShaderKey &key, W3DSamplerPolicy samplers)
+std::shared_ptr<const Ref<Shader>> sharedShader(const std::string &name, const W3DShaderKey &key, W3DSamplerPolicy samplers)
 {
 	static std::mutex mutex;
-	static std::map<std::string, std::weak_ptr<const Ref<Shader>>> entries;
+	// Some key fields are irrelevant to a given program (e.g. the comparison
+	// direction with alpha testing off). Keep the per-factory permutation index,
+	// but compile identical source only once within each sampler policy.
+	using Program = std::pair<W3DSamplerPolicy, std::string>;
+	static std::map<Program, std::weak_ptr<const Ref<Shader>>> entries;
+	const Program id{samplers, Generate_W3D_Shader_Code(key, samplers)};
 	std::lock_guard<std::mutex> lock(mutex);
 	const auto found = entries.find(id);
 	if (found != entries.end())
@@ -344,7 +357,7 @@ std::shared_ptr<const Ref<Shader>> sharedShader(const std::string &id, const W3D
 	W3D_Ensure_Light_Globals(); // globals must exist before the first shader compiles
 	Ref<Shader> shader;
 	shader.instantiate();
-	SetShaderCode(shader.ptr(), toGodot(Generate_W3D_Shader_Code(key, samplers)), String("W3D material ") + String(id.c_str()));
+	SetShaderCode(shader.ptr(), toGodot(id.second), String("W3D material ") + String(name.c_str()));
 	auto owner = std::make_shared<const Ref<Shader>>(shader);
 	entries[id] = owner;
 	return owner;
@@ -608,16 +621,22 @@ Ref<Texture2D> W3DMaterialFactory::Load_Texture(const std::string &name, std::ve
 
 Ref<Texture2D> W3DMaterialFactory::Recolored_House_Texture(const std::string &name, const HouseColorParams &params, std::vector<std::string> &errors, std::vector<std::string> &notes)
 {
-	TextureResolution res = Resolve_House_Texture(name, [&](const std::string &p) { return Fs.doesFileExist(p); }, isBfme1Data(Fs)); // community PR #36: the archives' layout
-	if (!res.Found)
+	// an asset pack's replacement first, as Load_Texture: a pack that lays its model's texture out anew needs its own team region
+	const AssetPackFile *packFile = Packs ? Packs->texture(name) : nullptr;
+	TextureResolution res;
+	if (!packFile)
 	{
-		return Ref<Texture2D>(); // as Load_Texture's quiet case: a missing house texture only means no tint
+		res = Resolve_House_Texture(name, [&](const std::string &p) { return Fs.doesFileExist(p); }, isBfme1Data(Fs)); // community PR #36: the archives' layout
+		if (!res.Found)
+		{
+			return Ref<Texture2D>(); // as Load_Texture's quiet case: a missing house texture only means no tint
+		}
 	}
 	char opt[96];
 	std::snprintf(opt, sizeof(opt), "%d&%d&%d&%d", params.kind, (int)params.colors[0], (int)params.colors[1], (int)params.colors[2]); // RW 0x535BCF's "%d&%d&%d&%d"
 	const int reduction = g_textureReduction; // lane OPTS-2
-	const std::string cacheKey = "#" + res.Path + "#" + opt + (reduction > 0 ? "#reduction" + std::to_string(reduction) : std::string());
-	Import_Texture(cacheKey, PackedHouseTextureNotes);
+	const std::string cacheKey = "#" + (packFile ? "pack:" + packFile->diskPath : res.Path) + "#" + opt + (reduction > 0 ? "#reduction" + std::to_string(reduction) : std::string());
+	if (!packFile) Import_Texture(cacheKey, PackedHouseTextureNotes); // W3DTextureCache: a pack's replacement stays per factory
 	auto it = Textures.find(cacheKey);
 	if (it != Textures.end())
 	{
@@ -625,36 +644,49 @@ Ref<Texture2D> W3DMaterialFactory::Recolored_House_Texture(const std::string &na
 		if (note != PackedHouseTextureNotes.end()) notes.push_back(note->second);
 		return it->second;
 	}
-	std::vector<std::uint8_t> bytes;
 	std::string error;
 	LoadTimer decodeTime(&LoadProfile::decode);
-	if (!Fs.readFile(res.Path, bytes, &error))
-	{
-		errors.push_back("texture " + name + ": " + error);
-		TextureErrors.push_back(errors.back());
-		return Ref<Texture2D>();
-	}
-	PackedByteArray buffer;
-	buffer.resize((int64_t)bytes.size());
-	if (!bytes.empty()) std::memcpy(buffer.ptrw(), bytes.data(), bytes.size());
 	Ref<Image> image;
-	image.instantiate();
-	Error err;
-	if (res.Path.size()>=4 && res.Path.substr(res.Path.size()-4)==".jpg") {
-	 AptArchiveFileSource source(Fs);bool paired=false;
-	 image=loadPackedTexture(source,res.Path.substr(0,res.Path.size()-4),&paired,&buffer);
-	 err=image.is_valid() ? OK : ERR_FILE_CORRUPT;
-	 if (paired) {
-	  const std::string note = "[S-1482] house texture " + res.Path + ": packed PNG colour multiplication and alpha replacement are inferred; the loader merge was not read";
-	  notes.push_back(note);
-	  PackedHouseTextureNotes[cacheKey] = note;
-	 }
-	} else err = decodeTexture(image, buffer, res.IsDDS);
-	if (err != OK || image.is_null() || image->is_empty())
+	if (packFile)
 	{
-		errors.push_back("could not decode texture " + res.Path);
-		TextureErrors.push_back(errors.back());
-		return Ref<Texture2D>();
+		image = Load_Asset_Pack_Image(Packs, name, error);
+		if (image.is_null())
+		{
+			errors.push_back("texture " + name + ": " + error);
+			TextureErrors.push_back(errors.back());
+			return Ref<Texture2D>();
+		}
+	}
+	else
+	{
+		std::vector<std::uint8_t> bytes;
+		if (!Fs.readFile(res.Path, bytes, &error))
+		{
+			errors.push_back("texture " + name + ": " + error);
+			TextureErrors.push_back(errors.back());
+			return Ref<Texture2D>();
+		}
+		PackedByteArray buffer;
+		buffer.resize((int64_t)bytes.size());
+		if (!bytes.empty()) std::memcpy(buffer.ptrw(), bytes.data(), bytes.size());
+		image.instantiate();
+		Error err;
+		if (res.Path.size()>=4 && res.Path.substr(res.Path.size()-4)==".jpg") {
+		 AptArchiveFileSource source(Fs);bool paired=false;
+		 image=loadPackedTexture(source,res.Path.substr(0,res.Path.size()-4),&paired,&buffer);
+		 err=image.is_valid() ? OK : ERR_FILE_CORRUPT;
+		 if (paired) {
+		  const std::string note = "[S-1482] house texture " + res.Path + ": packed PNG colour multiplication and alpha replacement are inferred; the loader merge was not read";
+		  notes.push_back(note);
+		  PackedHouseTextureNotes[cacheKey] = note;
+		 }
+		} else err = decodeTexture(image, buffer, res.IsDDS);
+		if (err != OK || image.is_null() || image->is_empty())
+		{
+			errors.push_back("could not decode texture " + res.Path);
+			TextureErrors.push_back(errors.back());
+			return Ref<Texture2D>();
+		}
 	}
 	// RW 0x531C77 recolours an A8R8G8B8 surface (0x15) texel by texel; any other format (a DXT DDS, a 24-bit TGA) is left as it is. Level 0 is recoloured,
 	// then the mipmaps are made from it (INFERENCE, S-1408: retail's loader filtered the mip chain before the recolour, RW 0x531BF9 -> 0x53193E; the
@@ -681,7 +713,7 @@ Ref<Texture2D> W3DMaterialFactory::Recolored_House_Texture(const std::string &na
 	Ref<ImageTexture> tex = ImageTexture::create_from_image(image);
 	textureTime.finish();
 	Textures[cacheKey] = tex;
-	Export_Texture(cacheKey, PackedHouseTextureNotes);
+	if (!packFile) Export_Texture(cacheKey, PackedHouseTextureNotes);
 	return tex;
 }
 
@@ -973,7 +1005,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 			{
 				const auto exists = [&](const std::string &p) { return Fs.doesFileExist(p); };
 				hcTex = loadTextures ? Recolored_House_Texture(*hc, HouseColorParams(), hcErrors, out.Notes)
-					: KeyOnly && !Resolve_House_Texture(*hc, exists, isBfme1Data(Fs)).Found ? Ref<Texture2D>() // as the drawn surface: not tinted
+					: KeyOnly && !(Packs && Packs->texture(*hc)) && !Resolve_House_Texture(*hc, exists, isBfme1Data(Fs)).Found ? Ref<Texture2D>() // as the drawn surface: not tinted
 					: Placeholder_Texture(false);
 			}
 			out.Errors.insert(out.Errors.end(), hcErrors.begin(), hcErrors.end());
@@ -1034,6 +1066,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	 ambientMat=rgb;
 	 out.Notes.push_back("HOUSECOLOR ambient/diffuse recoloured from donor BFME2 0x54B8C0; RotWK material path unverified (S-119)");
 	}
+	if (Floor) W3D_Apply_Floor_State(key);
 	key.AlphaOverride = AlphaOverride; // lane BUILD-5 r3
 	key.SelectionDecals = SelectionDecals && key.Blend == W3D_GODOT_BLEND_OPAQUE && !AlphaOverride; // lane SELWALL-1: the generator's opaque surfaces only
 	if (KeyOnly)
@@ -1068,7 +1101,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	}
 	if (key.NormalMap) mat->set_shader_parameter("w3d_normal", normalTex);
 	if (key.HouseColor) mat->set_shader_parameter("w3d_hc_tex", hcTex);
-	const int priority = std::clamp(surf.Pass - std::min(surf.SortLevel, 31) * 4, -128, 127);
+	const int priority = Floor ? W3D_FLOOR_PRIORITY : std::clamp(surf.Pass - std::min(surf.SortLevel, 31) * 4, -128, 127);
 	mat->set_render_priority(priority);
 
 	for (int s = 0; s < 2; ++s)
