@@ -618,6 +618,7 @@ void W3DInstancer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("add_instance", "model", "transform", "clip", "start_time", "speed"), &W3DInstancer::add_instance, DEFVAL(String()), DEFVAL(0.0), DEFVAL(1.0));
 	ClassDB::bind_method(D_METHOD("set_instance_cast_shadow", "instance", "enabled"), &W3DInstancer::set_instance_cast_shadow);
 	ClassDB::bind_method(D_METHOD("set_shadow_receiving", "enabled"), &W3DInstancer::set_shadow_receiving);
+	ClassDB::bind_method(D_METHOD("set_object_shroud_texels", "texels", "rect"), &W3DInstancer::set_object_shroud_texels);
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("set_shadow_maps_enabled", "enabled"), &W3DInstancer::set_shadow_maps_enabled);
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("set_shadow_pose_margin", "margin"), &W3DInstancer::set_shadow_pose_margin);
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("get_shadow_pose_margin"), &W3DInstancer::get_shadow_pose_margin);
@@ -1185,7 +1186,15 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 	// vertices are in bone space for rigid meshes and skins: the pose decides where they land, so no useful bounds here
 	gpu->Mesh->set_custom_aabb(AABB(Vector3(-400, -400, -400), Vector3(800, 800, 800)));
 	MeshCache[key] = gpu;
-	for (const Ref<ShaderMaterial> &m : gpu->Materials) AllMaterials.push_back(m);
+	for (const Ref<ShaderMaterial> &m : gpu->Materials)
+	{
+		AllMaterials.push_back(m);
+		if (ObjectShroudTexels.is_valid())
+		{
+			m->set_shader_parameter("w3d_shroud_tex", ObjectShroudTexels);
+			m->set_shader_parameter("w3d_shroud_rect", ObjectShroudRect);
+		}
+	}
 	for (const W3DMapperBinding &b : gpu->Mappers) Mappers.push_back(b);
 	LayoutDirty = true;
 	return gpu;
@@ -4178,6 +4187,59 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 	Materials->Set_Buff_Pass(0);
 	Materials->Set_Texture_Swaps({});
 	Materials->Set_Floor(false);
+}
+
+void W3DInstancer::warm_built_shaders(ShaderWarmup &out)
+{
+	if (!Materials)
+	{
+		return;
+	}
+	std::set<std::string> added; // "shader key|vertex layout"
+	for (const auto &built : MeshCache)
+	{
+		if (!built.second)
+		{
+			continue; // a mesh that could not be built (build_mesh keeps the failure, the model reports it)
+		}
+		const MeshGpu &gpu = *built.second;
+		for (size_t i = 0; i < gpu.Keys.size(); ++i)
+		{
+			const uint64_t format = (uint64_t)gpu.Mesh->surface_get_format((int32_t)i);
+			ShaderWarmup::Layout layout;
+			layout.normal = (format & Mesh::ARRAY_FORMAT_NORMAL) != 0;
+			layout.tangent = (format & Mesh::ARRAY_FORMAT_TANGENT) != 0;
+			layout.color = (format & Mesh::ARRAY_FORMAT_COLOR) != 0;
+			layout.uv = (format & Mesh::ARRAY_FORMAT_TEX_UV) != 0;
+			layout.uv2 = (format & Mesh::ARRAY_FORMAT_TEX_UV2) != 0;
+			layout.custom = (format & Mesh::ARRAY_FORMAT_CUSTOM1) != 0 ? 3 : (format & Mesh::ARRAY_FORMAT_CUSTOM0) != 0 ? 1 : 0;
+			const W3DShaderKey &key = gpu.Keys[i];
+			if (!added.insert(key.Id() + "|" + std::to_string(layout.id())).second)
+			{
+				continue;
+			}
+			Ref<ShaderMaterial> material;
+			material.instantiate();
+			material->set_shader(Materials->Get_Shader(key));
+			out.add(material, layout, ShaderWarmup::MULTI_CUSTOM, key.Blend == W3D_GODOT_BLEND_OPAQUE);
+		}
+	}
+}
+
+void W3DInstancer::set_object_shroud_texels(const Ref<Texture2D> &texels, const Vector4 &rect)
+{
+	// the texture is updated in place: the materials are visited only when it is another one or the map's rectangle changes
+	if (texels == ObjectShroudTexels && rect == ObjectShroudRect)
+	{
+		return;
+	}
+	ObjectShroudTexels = texels;
+	ObjectShroudRect = rect;
+	for (const Ref<ShaderMaterial> &m : AllMaterials)
+	{
+		m->set_shader_parameter("w3d_shroud_tex", texels);
+		m->set_shader_parameter("w3d_shroud_rect", rect);
+	}
 }
 
 Dictionary W3DInstancer::probe_shaders(const Vector3 &origin)

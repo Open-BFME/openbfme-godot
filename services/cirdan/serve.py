@@ -62,14 +62,15 @@ class GitHubError(RuntimeError):
 # ---------------------------------------------------------------- delivery store
 
 class DeliveryStore:
-    """Persisted webhook state (sqlite, stdlib): delivery lifecycle, last
-    reviewed head per PR, and per-PR LLM call spend for budgets."""
+    """Persisted webhook state (sqlite, stdlib): delivery lifecycle, what each
+    PR's checks last passed, and per-PR LLM call spend for budgets."""
 
     def __init__(self, db_path=":memory:"):
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.execute("CREATE TABLE IF NOT EXISTS deliveries (id TEXT PRIMARY KEY, state TEXT NOT NULL, seen_at INTEGER NOT NULL)")
-        self._conn.execute("CREATE TABLE IF NOT EXISTS pr_heads (repo TEXT NOT NULL, number INTEGER NOT NULL, sha TEXT NOT NULL, PRIMARY KEY (repo, number))")
+        self._conn.execute("DROP TABLE IF EXISTS pr_heads")  # until 2026-12-28: the last head, also of a review that did not finish
+        self._conn.execute("CREATE TABLE IF NOT EXISTS pr_passes (repo TEXT NOT NULL, number INTEGER NOT NULL, check_id TEXT NOT NULL, sha TEXT NOT NULL, request TEXT NOT NULL, PRIMARY KEY (repo, number, check_id))")
         self._conn.execute("CREATE TABLE IF NOT EXISTS pr_budgets (repo TEXT NOT NULL, number INTEGER NOT NULL, check_id TEXT NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY (repo, number, check_id))")
         self._conn.execute("CREATE TABLE IF NOT EXISTS open_checks (check_run_id INTEGER PRIMARY KEY, repo TEXT NOT NULL, installation_id INTEGER NOT NULL, sha TEXT NOT NULL)")
         self._conn.commit()
@@ -118,17 +119,23 @@ class DeliveryStore:
                                (int(time.time()) - 7 * 86400,))
             self._conn.commit()
 
-    def get_last_sha(self, repo_full_name, number):
-        with self._lock:
-            row = self._conn.execute("SELECT sha FROM pr_heads WHERE repo = ? AND number = ?",
-                                     (repo_full_name, number)).fetchone()
-            return row[0] if row else None
+    def passed_requests(self, repo_full_name, number, sha):
+        """-> {check: the request (cirdan.llm_findings) it last passed}, for a review of `sha` that starts now.
 
-    def set_last_sha(self, repo_full_name, number, sha):
+        A pass at `sha` itself is forgotten first: a second review of the same commit reads everything again, and what
+        it finds must not be undone by the older pass, however that review ends.
+        """
         with self._lock:
-            self._conn.execute("INSERT INTO pr_heads (repo, number, sha) VALUES (?, ?, ?) "
-                               "ON CONFLICT(repo, number) DO UPDATE SET sha = excluded.sha",
-                               (repo_full_name, number, sha))
+            self._conn.execute("DELETE FROM pr_passes WHERE repo = ? AND number = ? AND sha = ?", (repo_full_name, number, sha))
+            self._conn.commit()
+            return dict(self._conn.execute("SELECT check_id, request FROM pr_passes WHERE repo = ? AND number = ?",
+                                           (repo_full_name, number)).fetchall())
+
+    def set_passed_request(self, repo_full_name, number, check_id, sha, request):
+        with self._lock:
+            self._conn.execute("INSERT INTO pr_passes (repo, number, check_id, sha, request) VALUES (?, ?, ?, ?, ?) "
+                               "ON CONFLICT(repo, number, check_id) DO UPDATE SET sha = excluded.sha, request = excluded.request",
+                               (repo_full_name, number, check_id, sha, request))
             self._conn.commit()
 
     def get_spent(self, repo_full_name, number):
@@ -259,10 +266,6 @@ class GitHubClient:
 
     def get_pr_diff(self, owner, repo, number, installation_id):
         return self.request("GET", f"/repos/{owner}/{repo}/pulls/{number}", installation_id,
-                            accept="application/vnd.github.diff", raw=True)
-
-    def get_compare_diff(self, owner, repo, base, head, installation_id):
-        return self.request("GET", f"/repos/{owner}/{repo}/compare/{base}...{head}", installation_id,
                             accept="application/vnd.github.diff", raw=True)
 
     def list_commits(self, owner, repo, number, installation_id):
@@ -835,23 +838,12 @@ def _process_locked(event_name, payload, client, config, policy_root, llm_client
                                for c in client.list_commits(owner, repo, number, installation_id)]
         except Exception:
             commit_messages = []
-        incremental_text = diff_text
-        last_sha = store.get_last_sha(repo_full, number) if store else None
-        if last_sha and last_sha != reviewed_sha:
-            try:
-                incremental_text = client.get_compare_diff(owner, repo, last_sha, reviewed_sha, installation_id)
-            except Exception:
-                incremental_text = None
         spent_before = store.get_spent(repo_full, number) if store else {}
-        context = cirdan.build_context(policy_root, target.get("body") or "", commit_messages, head_files,
-                                       incremental_text if incremental_text is not None else diff_text)
+        context = cirdan.build_context(policy_root, target.get("body") or "", commit_messages, head_files)
         context["head_sha"] = reviewed_sha
         context["head_files_incomplete"] = head_files_incomplete
         context["spent_calls"] = dict(spent_before)
-        if incremental_text is None:
-            # Force incremental checks to report missing input rather than silently
-            # reviewing the full diff under an incremental contract.
-            context.pop("incremental_diff_text", None)
+        context["passed_requests"] = store.passed_requests(repo_full, number, reviewed_sha) if store else {}
         if repo_cache_dir and hasattr(llm_client, "chat_in_dir"):
             token = client.tokens.token_for(installation_id) if getattr(client, "tokens", None) else ""
             with prepare_review_tree(repo_cache_dir, repo_full, number, reviewed_sha, token=token) as tree_dir:
@@ -919,7 +911,9 @@ def _process_locked(event_name, payload, client, config, policy_root, llm_client
             spent_after = context.get("spent_calls") or {}
             delta = {k: v - spent_before.get(k, 0) for k, v in spent_after.items()}
             store.add_spent(repo_full, number, delta)
-            store.set_last_sha(repo_full, number, reviewed_sha)
+            for entry in result.get("coverage") or []:
+                if entry.get("passed_request"):
+                    store.set_passed_request(repo_full, number, entry["check"], reviewed_sha, entry["passed_request"])
         return "reviewed" if posted_review else "reviewed_no_fresh_comments"
     finally:
         if slot_held:
