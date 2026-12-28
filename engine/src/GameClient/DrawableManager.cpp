@@ -235,6 +235,7 @@ void DrawableManager::created(const ClientEvent &ev)
 	++m_created;
 	m_events.push_back({ true, id });
 	m_slots[id]->friend_boundToObject();
+	takeWaitingTint(ev.object); // lane TINT-1
 	for (const std::unique_ptr<DrawableModule> &m : m_slots[id]->clientModules())
 	{
 		if (auto *sway = dynamic_cast<SwayClientUpdate *>(m.get()); sway && sway->isSwaying())
@@ -397,6 +398,9 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 			{
 				m_heroFlashHandler(ev.name, ev.flashFrames);
 			}
+			break;
+		case ClientEvent::DRAWABLE_FLASH: // lane TINT-1 (RW 0x7BC068)
+			flashDrawable(ev.object, ev.flashCount, ev.flashColor);
 			break;
 		case ClientEvent::EVA_DAMAGED: // lane EVADAMAGE-1 (RW 0x67B4B7's Eva half)
 			EvaDamage::apply(ev, *this, m_evaDamage, m_evaTemplates);
