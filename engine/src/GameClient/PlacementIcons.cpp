@@ -92,7 +92,7 @@ std::uint32_t PlacementIcons::indicatorColor(const GameLogic &logic, ObjectID bu
 	{
 		return 0;
 	}
-	return logic.settings().night ? p->getPlayerNightColor() : p->getPlayerColor();
+	return p->getIndicatorColor(logic.settings().night);
 }
 
 std::unique_ptr<Drawable> PlacementIcons::make(const ThingTemplate &tt, size_t slot)
@@ -146,7 +146,7 @@ void PlacementIcons::placeSite(const ThingTemplate &tt, const Coord3D &site, flo
 	m_placed = true;
 	m_template = tt.getName();
 	const Player *owner = m_logic.players().getLocalPlayer();
-	buildIcons(&tt, owner ? (m_logic.settings().night ? owner->getPlayerNightColor() : owner->getPlayerColor()) : 0);
+	buildIcons(&tt, owner ? owner->getIndicatorColor(m_logic.settings().night) : 0);
 	poseIcons(site, angle);
 }
 

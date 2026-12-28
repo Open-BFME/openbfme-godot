@@ -38,9 +38,10 @@ std::string W3D_Fx_Conversion_Refusal(const W3DFxConversionSurface &surface);
 // stage. Empty otherwise.
 std::string W3D_Fx_Conversion_Stop(const W3DFxConversionSurface &surface);
 
-// The stop line ("[S-6022] ...") of a surface retail would not give a team colour: MeshClass::RecolorHouseColor's fixed-function branch (bfme2_mesh_material_pass.cpp,
-// RW 0x54BDE0) needs a single pass and no stage 0 texture array, and a surface retail converted (`converted`) takes the FX branch instead. Empty when the surface qualifies.
-std::string W3D_House_Color_Stop(const W3DFxConversionSurface &surface, bool converted);
+// Why a surface gets no team colour ("[S-6022] ..."), empty when it does: MeshClass::RecolorHouseColor's fixed-function branch asks for a single pass
+// (BFME2 0x54CB2E .. 0x54CB61: the material description's pass count is 1), no stage 0 texture array (+ 0xCC is null) and a single stage 0 texture;
+// RW 0x54C4B0 .. 0x54C4EF has the same shape but was not matched byte by byte (S-6022). A surface retail converted (`converted`) takes the FX branch.
+std::string W3D_House_Color_Refusal(const W3DFxConversionSurface &surface, bool converted);
 
 // SecondaryTextureBlendMode of the conversion's DetailColor mapping (MeshMatDescFXShaderConversion.cpp:416-433): Scale 0, Scale2X 1, DetailBlend 2,
 // ModAlphaAddColor 3, HouseColor (13, which also sets HouseColorEnable) 3; -1 for every other function (refused) and for Disable (NumTextures drops to 1).

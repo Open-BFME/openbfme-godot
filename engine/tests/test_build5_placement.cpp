@@ -618,7 +618,7 @@ TEST_CASE("build5 r2 ghost drawables: the builder's colour, opacity 0.45, BUILD_
 	checkPlacedPreview(icons, placed, r.ui());
 	// RW 0x69C731: the builder's player colour (RW 0x674504)
 	const Player *owner = porter->getControllingPlayer();
-	CHECK(d.getHouseColor() == (r.game->logic().settings().night ? owner->getPlayerNightColor() : owner->getPlayerColor()));
+	CHECK(d.getHouseColor() == owner->getIndicatorColor(r.game->logic().settings().night));
 	CHECK(d.getHouseColor() != 0u);
 	CHECK(d.drawOpacity() == doctest::Approx(0.45f)); // RW 0xC12408
 	const int bit = ModelCondition::indexOf("BUILD_PLACEMENT_CURSOR");

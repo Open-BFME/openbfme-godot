@@ -1,4 +1,5 @@
-## Player colours must use baked variants for both units and buildings.
+## Player colours must use baked variants for both units and buildings, follow a change of owner and the script action ENABLE_HOUSE_COLOR,
+## and leave a building whose INI says OkToChangeModelColor = No alone (S-119).
 extends SceneTree
 ## GDScript assert() only logs a SCRIPT ERROR and the run carries on, so a failed one still ended in PASS / exit 0. Every check goes through
 ## _check: a failure is recorded and printed as FAIL, and _finish quits 1 when any failed.
@@ -19,6 +20,24 @@ func _finish(pass_message: String) -> void:
 	printerr(_failures.size(), " check(s) failed")
 	quit(1)
 
+## The model the object's first draw module shows: "<model>#1&<colour>..." in a player's colour, "<model>" without one.
+func _shown(world, id: int) -> String:
+	var info: Dictionary=world.get_object(id)
+	return "" if info.shown_models.is_empty() else String(info.shown_models[0])
+
+## How many objects show a model in a player's colour.
+func _coloured(world) -> int:
+	var n := 0
+	for id in world.get_object_ids():
+		if _shown(world,id).contains("#1&"): n+=1
+	return n
+
+## Three logic frames with their scripts' presentation requests, which campaign_cine.gd takes in a game.
+func _step(world) -> void:
+	for i in 3:
+		world.advance(0.2)
+		world.take_script_requests()
+
 func _initialize() -> void: call_deferred("_run")
 func _run() -> void:
 	if OS.get_environment("ROTWK_INSTALL").is_empty() or OS.get_environment("BFME2_INSTALL").is_empty():
@@ -38,12 +57,15 @@ func _run() -> void:
 	for i in 2: slots[i]={"state":6,"name":"Colour%d"%i,"accepted":true,"color":i,"start_pos":i,"player_template":3,"team":i}
 	_check(world.prepare_new_game({"mode":"skirmish","difficulty":1,"rank_points":0,"map":"maps/map mp evendim/map mp evendim.map",
 		"map_crc":0,"map_size":0,"map_mask":0,"seed":4242,"starting_cash":10000,"slots":slots}).ok)
-	if not _check(world.start_new_game({"logic_thread":false,"wall_rebalance":false}).ok):
+	if not _check(world.start_new_game({"logic_thread":false,"wall_rebalance":false,"test_hooks":true}).ok):
 		_finish("")
 		return
 	world.set_shroud_drawn(false)
+	var looks: Array=[]
+	var owned: Array=[]
 	for template in ["GondorFighter","GondorBarracks"]:
 		var variants: Array=[]
+		var ids: Array=[]
 		for player in [3,4]:
 			var id: int=world.create_object(template,player,1800+player*300,1800,0)
 			_check(id>0,"Object creation failed") # tolerance: allocated object IDs must be positive.
@@ -53,7 +75,39 @@ func _run() -> void:
 			var model: String=info.shown_models[0]
 			_check(model.contains("#1&"),str(info))
 			variants.append(model)
+			ids.append(id)
 		_check(variants[0]!=variants[1],str(variants))
+		looks.append(variants)
+		owned.append(ids)
+	# The neutral inn keeps its own colours, whoever holds it.
+	var inn: int=world.create_object("Inn",3,1800,2400,0)
+	_check(inn>0,"Object creation failed") # tolerance: allocated object IDs must be positive.
+	_step(world)
+	var inn_look: String=_shown(world,inn)
+	_check(not inn_look.contains("#"),inn_look)
+	# A script hides the owners' colours, then shows them again.
+	_check(world.debug_script_action("ENABLE_HOUSE_COLOR",[{"type":8,"int":0}]).ok)
+	_step(world)
+	for ids in owned:
+		for id in ids: _check(not _shown(world,id).contains("#"),_shown(world,id))
+	_check(world.debug_script_action("ENABLE_HOUSE_COLOR",[{"type":8,"int":1}]).ok)
+	_step(world)
+	for i in owned.size():
+		for k in 2: _check(_shown(world,owned[i][k])==looks[i][k],_shown(world,owned[i][k]))
+	# The second player takes everything the first one has: its colour comes with it, on objects that stand still too.
+	var from: String=world.get_object(owned[1][0]).owner
+	var to: String=world.get_object(owned[1][1]).owner
+	_check(world.debug_script_action("PLAYER_TRANSFER_OWNERSHIP_PLAYER",[{"type":11,"string":from},{"type":11,"string":to}]).ok)
+	_step(world)
+	_check(world.get_object(owned[1][0]).owner==to,str(world.get_object(owned[1][0])))
+	_check(_shown(world,owned[1][0])==looks[1][1],_shown(world,owned[1][0]))
+	# Nearly every campaign mission hides the colours in its setup scripts: none shows until a script asks for them.
+	_check(world.load_map("map good rivendell",{"campaign":true,"seed":4711,"logic_thread":false,"test_hooks":true}).ok)
+	_step(world)
+	_check(_coloured(world)==0,"a mission object shows a team colour")
+	_check(world.debug_script_action("ENABLE_HOUSE_COLOR",[{"type":8,"int":1}]).ok)
+	_step(world)
+	_check(_coloured(world)>0,"no mission object can show a team colour") # tolerance: the mission's units decide how many.
 	# Read back a real unit's baked house texture: a pure-green primary colour
 	# must leave no red/blue texels and retain nonzero shaded green texels.
 	var renderer=ClassDB.instantiate("W3DInstancer")

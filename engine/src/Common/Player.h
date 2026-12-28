@@ -96,6 +96,16 @@ public:
 	// 0xAARRGGBB: the colour at night (playerNightColor of the side, RGBNightColor of the lobby colour; ZH Player::m_nightColor, RW +0x2A4); 0 when the side sets none
 	std::uint32_t getPlayerNightColor() const { return m_nightColor; }
 	void setPlayerNightColor(std::uint32_t argb) { m_nightColor = argb; }
+	// The colour the player's objects are tinted with (presentation only: m_color / m_nightColor are hashed and keep their values). BFME2 Player::init
+	// (0x6AF729) gives every player with a PlayerTemplate the template's PreferredColor by day and by night, whatever the faction, and a player without
+	// one (the neutral player) the constant 0xFF404040 (0x6AFB8A, stored at 0x6AFBA2 / 0x6AFBA8); setColorsFromDict (0x6A9ACC) stores the side's
+	// playerColor in both, then playerNightColor in the night one. `night`: GlobalData's time of day is NIGHT (RW 0x674566: RW 0x68B71F / RW 0x68B6F5)
+	static constexpr std::uint32_t kNoTemplateColor = 0xFF404040u;
+	std::uint32_t getIndicatorColor(bool night) const
+	{
+		const std::uint32_t day = m_color != 0 ? m_color : kNoTemplateColor;
+		return night && m_nightColor != 0 ? m_nightColor : day;
+	}
 	// the skirmish AI level of the side (skirmishDifficulty: 0 easy .. 3 brutal), -1 for a side without one; the AI lane reads it
 	int getSkirmishDifficulty() const { return m_skirmishDifficulty; }
 	void setSkirmishDifficulty(int d) { m_skirmishDifficulty = d; }
@@ -113,8 +123,8 @@ public:
 	// PORT-198: RW 0x6AA688 Player::onUnitCreated(factory, unit), called by SpawnBehavior::createSpawn (RW 0x862BC5) and by the builder
 	// (RW 0x62B147). Defined in Common/Player.cpp; forwards the pair to the player's skirmish AI as RW 0x6C77C9 -> RW 0x8F06FF(..., 0).
 	void onUnitCreated(Object *factory, Object *unit);
-	// the colour tints the player's models: the map or the lobby chose it, or the faction is one that can be played (a template with a
-	// StartingBuilding; Civilian, Neutral and Observer have no team colour). MAPOBJ-1's rule for side colours (stop S-119).
+	// a player with a colour of its own: the map or the lobby chose it, or the faction is one that can be played (a template with a StartingBuilding, not
+	// Civilian, Neutral or Observer). The radar's blips and the viewers' focus use it; the tint of the models does not (getIndicatorColor)
 	bool hasTeamColor() const { return m_colorExplicit || (m_template && m_template->hasStartingBuilding()); }
 
 	Money *getMoney() { return &m_money; }

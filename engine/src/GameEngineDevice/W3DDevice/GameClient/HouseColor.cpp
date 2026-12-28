@@ -158,7 +158,7 @@ HouseColorParams Render_House_Color_Params(std::uint32_t owner, int customKind, 
  if (customKind > 0) {
   params.kind=customKind;
   for(int i=0;i<3;++i) params.colors[i]=customColors[i];
- } else if(owner!=0) {params.kind=1;params.colors[0]=owner;}
+ } else if((owner&0xffffffu)!=0) {params.kind=1;params.colors[0]=owner;}
  return params;
 }
 

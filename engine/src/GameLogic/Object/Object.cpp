@@ -782,6 +782,7 @@ void Object::joinTeam(Team *team)
 	// lane DECOMP-3: RW 0x697C9A .. 0x697CBC: between two teams whose controlling players differ (RW 0x79FD6F) the skirmish AI manager's object events run
 	// around the + 0x31C store, the removal RW 0x6A99CB with the old owner and the add RW 0x6A9D9C with the new one
 	const bool ownerEvent = m_team && team && m_team->getControllingPlayer() != team->getControllingPlayer();
+	const Player *const oldOwner = getControllingPlayer();
 	if (m_team)
 	{
 		m_team->friend_removeMember(this);
@@ -800,6 +801,10 @@ void Object::joinTeam(Team *team)
 		m_team->friend_addMember(this);
 		applyTeamAttitude(); // RW 0x697D1A
 		applyTeamAttackPriority(); // lane BFME2CAMP1: RW 0x697D32 .. 0x697D8B
+	}
+	if (m_client && oldOwner != getControllingPlayer())
+	{
+		m_client->ownerChanged(*this); // BFME2 0x6974FC .. 0x697506: the drawable takes the new owner's colour
 	}
 }
 

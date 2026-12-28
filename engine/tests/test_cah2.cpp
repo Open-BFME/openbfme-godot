@@ -189,7 +189,7 @@ TEST_CASE("cah2 house colour: the recolour runs on the texels before filtering (
 	CHECK(baked != doctest::Approx((double)shaderFirst));
 }
 
-TEST_CASE("house colour: player palette selection preserves custom heroes and black")
+TEST_CASE("house colour: player palette selection preserves custom heroes; a black owner is no colour (BFME2 0x4B51FC)")
 {
  const std::uint32_t custom[3]={0xff112233u,0xff445566u,0xff778899u};
  const auto owner=Render_House_Color_Params(0xffe04020u,0,nullptr);
@@ -198,7 +198,9 @@ TEST_CASE("house colour: player palette selection preserves custom heroes and bl
  const auto hero=Render_House_Color_Params(0xffe04020u,3,custom);
  CHECK(hero.kind==3);
  for(int i=0;i<3;++i) CHECK(hero.colors[i]==custom[i]);
- CHECK(Render_House_Color_Params(0xff000000u,0,nullptr).kind==1);
+ CHECK(Render_House_Color_Params(0xff000000u,0,nullptr).kind==0);
+ CHECK(Render_House_Color_Params(0xff000000u,3,custom).kind==3);
+ CHECK(Render_House_Color_Params(0xff000001u,0,nullptr).kind==1);
  CHECK(Render_House_Color_Params(0,0,nullptr).kind==0);
 }
 

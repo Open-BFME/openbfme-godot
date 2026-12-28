@@ -134,9 +134,9 @@ struct MapTemplateInfo
 struct MapSidePlayer
 {
 	std::string name;           ///< playerName ("" = the neutral side)
-	bool hasColor = false;
-	std::uint32_t colorRGB = 0; ///< the side's colour 0xRRGGBB: playerColor when the map sets one, else its faction's PreferredColor
-	enum ColorSource { COLOR_NONE = 0, COLOR_MAP = 1, COLOR_FACTION = 2 } colorSource = COLOR_NONE;
+	bool hasColor = false;      ///< the colour is not black (retail: a black indicator colour tints nothing, BFME2 0x4B51FC)
+	std::uint32_t colorRGB = 0; ///< the side's colour 0xRRGGBB: playerColor when the map sets one, else its faction's PreferredColor, else Player::kNoTemplateColor
+	enum ColorSource { COLOR_NONE = 0, COLOR_MAP = 1, COLOR_FACTION = 2, COLOR_NO_TEMPLATE = 3 } colorSource = COLOR_NONE;
 	bool isHuman = false;
 	std::string faction;
 };
@@ -192,10 +192,9 @@ struct MapObjectOptions
 	float lowLodTreeScale = 0.55f;              ///< AIData LowLodTreeScale (+0xE8, RW 0x62E426)
 	bool forceModelsToFollowTimeOfDay = false;  ///< GameData ForceModelsToFollowTimeOfDay (RW 0xBFFAC0)
 	bool forceModelsToFollowWeather = false;    ///< GameData ForceModelsToFollowWeather (RW 0xBFFAD0)
-	// PlayerTemplate name -> PreferredColor (0xRRGGBB) of the templates that define a StartingBuilding (the real factions; Civilian, Neutral
-	// and Observer have none and no team colour): a side whose map dict sets no
-	// playerColor takes its faction's colour (S-119: INFERENCE; retail takes the lobby colour of the slot). Filled by
-	// MapObjectGameData::loadPlayerTemplates.
+	// PlayerTemplate name -> PreferredColor (0xRRGGBB, 0 when the template names none) of every template: a side whose map dict sets no playerColor
+	// takes its faction's colour, whatever the faction (BFME2 Player::init 0x6AF729; Civilian, Neutral and Observer are 64 64 64), and a side
+	// without a known faction Player::kNoTemplateColor (S-119). Filled by MapObjectGameData::loadPlayerTemplates.
 	std::map<std::string, std::uint32_t> factionColors;
 	// scriptevents.xml / scripts.lua, for the OnCreated hooks the loop reports but does not run (S-110). Filled by MapCreationHooks::load;
 	// `loaded` false = not scanned, which the report says (creationHooksScanned) instead of assuming there are none.
@@ -208,7 +207,7 @@ namespace MapObjectGameData
 // false + *error when the file is missing or a key is absent (never a silent default).
 bool load(ArchiveFileSystem &fs, MapObjectOptions &out, std::string *error);
 bool scanText(const std::string &gameDataIni, MapObjectOptions &out, std::string *error);
-// Name-level scan of data\\ini\\playertemplate.ini: "PlayerTemplate <Name>" blocks with StartingBuilding and PreferredColor = R:n G:n B:n.
+// Name-level scan of data\\ini\\playertemplate.ini: "PlayerTemplate <Name>" blocks with PreferredColor = R:n G:n B:n.
 bool loadPlayerTemplates(ArchiveFileSystem &fs, MapObjectOptions &out, std::string *error);
 bool scanPlayerTemplates(const std::string &playerTemplateIni, MapObjectOptions &out, std::string *error);
 } // namespace MapObjectGameData
@@ -230,7 +229,7 @@ struct MapObjectReport
 	size_t withPrototypeScale = 0;
 	size_t nightFlagged = 0, snowFlagged = 0;
 	size_t hordes = 0, hordeSlots = 0, hordePayload = 0, hordeMembers = 0, hordeUnplaced = 0, hordeRandomOffset = 0; ///< horde objects and their members (S-118)
-	size_t sidesWithMapColor = 0, sidesWithFactionColor = 0, sidesWithoutColor = 0; ///< SidesList sides by where their colour comes from
+	size_t sidesWithMapColor = 0, sidesWithFactionColor = 0, sidesWithoutTemplate = 0, sidesWithoutColor = 0; ///< SidesList sides by where their colour comes from
 	size_t unownedSides = 0;                                      ///< owners that name no side (fall back to the neutral side)
 	std::map<std::string, size_t> ownerProblems;
 	// objects carrying property keys whose effect on the initial state is not ported (S-110): key -> objects

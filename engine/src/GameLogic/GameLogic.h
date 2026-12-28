@@ -184,6 +184,9 @@ public:
 	// player, the client appends MSG_REMOVE_FROM_SELECTED_GROUP (0x3ED) with its id and deselects its drawable (TheInGameUI vslot 0x10C). Appended at the
 	// end of the interface (see setDrawableOpacity)
 	virtual void deselectLocal(Object &obj) { (void)obj; }
+	// The object's controlling player changed: retail's team change ends with Drawable::changedTeam (BFME2 0x697506 -> 0x6742AC), which colours the drawable
+	// with the new owner's indicator colour. Appended at the end of the interface (see setDrawableOpacity)
+	virtual void ownerChanged(Object &obj) { (void)obj; }
 };
 
 class StateHasher;

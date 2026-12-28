@@ -503,7 +503,7 @@ void InGameHud::updateRallyPoint()
 	}
 	marker->setPosition(loc);
 	marker->setOrientation(m_downwindAngle);
-	marker->setHouseColor(m_config.game.logic().settings().night ? local->getPlayerNightColor() : local->getPlayerColor());
+	drawables.setIndicatorColor(*marker, local->getIndicatorColor(m_config.game.logic().settings().night));
 }
 
 void InGameHud::flashPalantirButton(int slot, int seconds)

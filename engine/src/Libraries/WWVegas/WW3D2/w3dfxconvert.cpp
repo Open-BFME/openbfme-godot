@@ -31,14 +31,14 @@ std::string W3D_Fx_Conversion_Stop(const W3DFxConversionSurface &s)
 	return std::string();
 }
 
-std::string W3D_House_Color_Stop(const W3DFxConversionSurface &s, bool converted)
+std::string W3D_House_Color_Refusal(const W3DFxConversionSurface &s, bool converted)
 {
 	if (converted || (s.PassCount == 1 && !s.Pass0TexturesDiffer))
 	{
 		return std::string();
 	}
-	return std::string("[S-6022] retail gives no team colour to this surface: its fixed-function house colour branch needs a single pass (") + std::to_string(s.PassCount) +
-		" here) and no stage 0 texture array (" + (s.Pass0TexturesDiffer ? "this mesh has one" : "none here") + "); it is drawn with one";
+	return std::string("[S-6022] no team colour: retail's fixed-function house colour branch needs a single pass (") + std::to_string(s.PassCount) +
+		" here) and no stage 0 texture array (" + (s.Pass0TexturesDiffer ? "this mesh has one" : "none here") + ")";
 }
 
 std::string W3D_Fx_Conversion_Refusal(const W3DFxConversionSurface &s)

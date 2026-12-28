@@ -2971,7 +2971,7 @@ void SpecialDisguiseUpdate::applyLook(bool ownLook)
 	if (ObjectClientHooks *client = obj->clientHooks())
 	{
 		const Player *own = obj->getControllingPlayer();
-		client->replaceDrawable(*obj, ownLook ? obj->getTemplate() : disguise, own && own->hasTeamColor(), own ? own->getPlayerColor() : 0u);
+		client->replaceDrawable(*obj, ownLook ? obj->getTemplate() : disguise, own != nullptr, own ? own->getIndicatorColor(obj->logic().settings().night) : 0u);
 	}
 }
 

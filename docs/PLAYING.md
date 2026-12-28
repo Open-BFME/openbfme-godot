@@ -768,8 +768,6 @@ recorded stop in [STOPS.md](STOPS.md); the ID is given for reference.
   each other's games or play each other's replays.
 
 **Looks or sounds different**
-- Team colours on units and buildings use the original's blend, but which
-  colour a map without one gets is an educated guess (S-119).
 - The computer opponent builds, attacks and finishes games, and uses its
   heroes, spell book and powers, but it does not yet defend its base the way
   the original does, it expands to a second base with only some factions, and

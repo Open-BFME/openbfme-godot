@@ -153,9 +153,10 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 			}
 			colors.push_back(p);
 		};
+		const bool night = m_game->logic().settings().night;
 		if (const ::Player *local = m_game->players().getLocalPlayer())
 		{
-			localColor = Render_House_Color_Params(local->getPlayerColor(), 0, nullptr);
+			localColor = Render_House_Color_Params(local->getIndicatorColor(night), 0, nullptr);
 			addColor(localColor);
 		}
 		for (int i = 0; i < m_game->players().getPlayerCount(); ++i)
@@ -163,23 +164,25 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 			const ::Player *player = m_game->players().getNthPlayer(i);
 			if (player && !player->isObserver())
 			{
-				addColor(Render_House_Color_Params(player->getPlayerColor(), 0, nullptr));
+				addColor(Render_House_Color_Params(player->getIndicatorColor(night), 0, nullptr));
 			}
 		}
 	}
 	std::set<std::string> seenTemplates;
 	std::set<std::string> models; // lower-cased W3D names, the m_dynamicModels key
+	std::set<std::string> ownerModels; // those of them a draw module that takes its owner's colour shows (W3DModelDrawModuleData::takesOwnerColor)
 	std::set<std::string> remainingSeen; // the other model-condition states, for the time waves
 	std::vector<PrewarmJob> remaining;   // in encounter order (the local player's graph first)
 	std::vector<std::pair<const ThingTemplate *, bool>> pending; // template, essential (a live object's states load now)
 	// for warm_shaders: every model above by name (and texture swaps), whatever pass builds it
 	std::map<std::string, ShaderWarmupModel> warm;
 	bool structure = false, wallTop = false; // the template being added
+	bool ownerColor = false;                 // the draw module being added takes its owner's colour
 	auto addWarm = [&](const std::string &model, const std::vector<TextureSwap> &swaps, bool placement) {
 		ShaderWarmupModel &w = warm[model + W3DInstancer::Texture_Swap_Suffix(swaps) + (structure ? "|s" : "")];
 		w.name = model;
 		w.swaps = swaps;
-		w.colored = m_houseColors;
+		w.colored = w.colored || (m_houseColors && ownerColor);
 		w.occluder = structure;
 		w.placement = w.placement || placement;
 		w.selection = w.selection || wallTop;
@@ -189,6 +192,10 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 		{
 			addWarm(AsciiStringUtil::lowered(name), {}, false);
 			models.insert(AsciiStringUtil::lowered(name));
+			if (ownerColor)
+			{
+				ownerModels.insert(AsciiStringUtil::lowered(name));
+			}
 		}
 	};
 	auto loadsEarly = [](const ModelConditionInfo &state) {
@@ -215,11 +222,15 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 					remaining.push_back(job);
 				}
 			};
-			if (localColor.kind > 0)
+			if (localColor.kind > 0 && ownerColor)
 			{
 				push(localColor); // the local player's units / buildings first
 			}
 			push(HouseColorParams{}); // unowned / no-colour users keep the plain model
+			if (!ownerColor)
+			{
+				return; // no owner colours this module's model
+			}
 			for (const HouseColorParams &color : colors)
 			{
 				if (color.kind != localColor.kind || color.colors[0] != localColor.colors[0] || color.colors[1] != localColor.colors[1] ||
@@ -247,6 +258,8 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 			structure = kindOf("STRUCTURE");
 			wallTop = kindOf("WALK_ON_TOP_OF_WALL"); // selectionDecalReceiver
 		}
+		const auto &draws = tt->getFinalOverride()->drawModules().nuggets();
+		ownerColor = std::any_of(draws.begin(), draws.end(), [](const ThingTemplate::Nugget &n) { return W3DModelDrawModuleData::takesOwnerColor(n.data.get()); });
 		const std::string defaultModel = toNative(get_template_model(toGodot(tt->getName())));
 		addModel(defaultModel);
 		const auto addGhost = [&](const std::string &name) { // the looks a building has while it follows the cursor
@@ -257,8 +270,9 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 		};
 		addGhost(defaultModel);
 		// every other model-condition state of the same template (upgrades, rubble, damage, ...), queued for a later wave
-		for (const ThingTemplate::Nugget &n : tt->getFinalOverride()->drawModules().nuggets())
+		for (const ThingTemplate::Nugget &n : draws)
 		{
+			ownerColor = W3DModelDrawModuleData::takesOwnerColor(n.data.get());
 			if (const W3DModelDrawModuleData *draw = dynamic_cast<const W3DModelDrawModuleData *>(n.data.get()))
 			{
 				for (const ModelConditionInfo &state : draw->m_conditionStates)
@@ -423,7 +437,8 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 	// The initial models above were built plain; every player colour also needs its live key for the first spawn / first state.
 	// The local colour is built in the load pass below; the other players' colours are queued, and the wave loop does not cap
 	// coloured jobs below.
-	for (const std::string &model : models)
+	ownerColor = false; // the camera's, the effects' and the interface's models below belong to nobody
+	for (const std::string &model : ownerModels)
 	{
 		for (const HouseColorParams &color : colors)
 		{
@@ -490,7 +505,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 		{
 			palette.push_back((int64_t)localColor.colors[i]);
 		}
-		for (const std::string &model : models)
+		for (const std::string &model : ownerModels)
 		{
 			const std::string animated = animatedColoredKey(model, {}, localColor);
 			const std::string stationary = staticColoredKey(model, {}, localColor);

@@ -379,7 +379,7 @@ Node3D *MapObjectBuilder::build_objects(const Ref<RetailFileSystem> &fsRef, cons
 			// RW 0x4E8C1B / RW 0x4EC9B5: W3DShrubBuffer / W3DTreeBuffer keys tree types by (ModelName, TextureName) and applies TextureName
 			swaps.emplace_back("*", p.textureName);
 		}
-		const bool playerColored = houseColors && d.sideIndex >= 0 && m_drawables->sides[(size_t)d.sideIndex].hasColor;
+		const bool playerColored = houseColors && d.sideIndex >= 0 && m_drawables->sides[(size_t)d.sideIndex].hasColor && W3DModelDrawModuleData::takesOwnerColor(d.draws[p.module].data);
 		const std::uint32_t playerColor = playerColored ? m_drawables->sides[(size_t)d.sideIndex].colorRGB : 0;
 		const bool isTree = p.kind == W3D_DRAWKIND_TREE; // RW 0x4E6753 / 0x4E699E / 0x4E9BD5: trees and shrubs draw with Vegetation.fx
 		const std::string key = AsciiStringUtil::lowered(modelName)
@@ -620,7 +620,7 @@ Node3D *MapObjectBuilder::build_objects(const Ref<RetailFileSystem> &fsRef, cons
 				{
 					const MapSidePlayer &sp = m_drawables->sides[(size_t)kv.first];
 					e["color"] = sp.hasColor ? (int64_t)sp.colorRGB : (int64_t)-1;
-					e["source"] = sp.colorSource == MapSidePlayer::COLOR_MAP ? "map" : sp.colorSource == MapSidePlayer::COLOR_FACTION ? "faction" : "none";
+					e["source"] = sp.colorSource == MapSidePlayer::COLOR_MAP ? "map" : sp.colorSource == MapSidePlayer::COLOR_FACTION ? "faction" : sp.colorSource == MapSidePlayer::COLOR_NO_TEMPLATE ? "no_template" : "none";
 					e["faction"] = toGodot(sp.faction);
 					owners[toGodot(sp.name.empty() ? std::string("<neutral>") : sp.name)] = e;
 				}
@@ -633,6 +633,7 @@ Node3D *MapObjectBuilder::build_objects(const Ref<RetailFileSystem> &fsRef, cons
 		}
 		od["sides_with_map_color"] = (int64_t)orep.sidesWithMapColor;
 		od["sides_with_faction_color"] = (int64_t)orep.sidesWithFactionColor;
+		od["sides_without_template"] = (int64_t)orep.sidesWithoutTemplate;
 		od["sides_without_color"] = (int64_t)orep.sidesWithoutColor;
 		od["night_flagged"] = (int64_t)orep.nightFlagged;
 		od["snow_flagged"] = (int64_t)orep.snowFlagged;

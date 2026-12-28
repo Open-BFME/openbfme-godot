@@ -118,7 +118,7 @@ the original are still missing.
 | Finding and checking your game files | ✅ Works | 2.01 / 1.06 installs in any language (the languages the All In One service lists are checked by MD5; others load with an in-game warning and a *Copy details* button so you can send them to us); the launcher's download picks the text and voice language |
 | Skirmish, all 7 factions | ✅ Works | Men, Elves, Dwarves, Isengard, Mordor, Goblins and Angmar |
 | Combat, hordes, heroes, spell book | ✅ Works | horde formations, cavalry charges, sieges, powers; details are still being matched to the original |
-| Team colours | 🟡 Partial | units and buildings show their player's colour, with minor parity details still open |
+| Team colours | ✅ Works | units and buildings show their player's colour and take the new owner's when they change sides; most campaign missions hide the colours, as in the original |
 | Building, economy, upgrades | ✅ Works | builders, walls, castles, resources, upgrades and experience |
 | Computer opponent | 🟡 Partial | builds a base, trains armies and heroes, uses its spell book and most of its powers, attacks and finishes games; defending and expanding still carry open inferences (`S-413`, `S-415`, `S-417`) |
 | In-game interface | ✅ Works | Palantir, command bar, RotWK's radar and pings, health bars and levels, control groups, camera bookmarks, hotkeys, right-click orders as in the original |
