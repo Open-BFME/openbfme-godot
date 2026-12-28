@@ -1956,6 +1956,71 @@ Dictionary GameWorld::get_object_tint(int64_t object) const
 	return out;
 }
 
+// S-096: the current camera's position on the map (Godot x = x, z = -y), for camera_opacity
+Camera3D *GameWorld::update_view_eye()
+{
+	Viewport *vp = get_viewport();
+	Camera3D *cam = vp ? vp->get_camera_3d() : nullptr;
+	m_haveViewEye = cam != nullptr;
+	if (cam)
+	{
+		const Vector3 eye = cam->get_global_position();
+		m_viewEye[0] = (float)eye.x;
+		m_viewEye[1] = (float)-eye.z;
+	}
+	return cam;
+}
+
+// S-096: RW 0x4B52C8, the model's fade by the camera's distance. INFERENCE: it multiplies the drawable's own opacity, as the scene's alpha override
+// (RW 0x47091B) does with the material opacity the fade sets; no retail template combines the two
+float GameWorld::camera_opacity(const Drawable &d, const DrawEntry &e, EntryView &ev) const
+{
+	if (ev.cameraFadeSource != e.data)
+	{
+		const auto *data = dynamic_cast<const W3DModelDrawModuleData *>(e.data);
+		ev.cameraFade = data ? CameraDistanceFade::Settings{ data->m_alphaCameraFadeOuterRadius, data->m_alphaCameraFadeInnerRadius, data->m_alphaCameraAtInnerRadius } : CameraDistanceFade::Settings();
+		ev.cameraFadeSource = e.data;
+	}
+	if (!m_haveViewEye || !ev.cameraFade.active())
+	{
+		return 1.0f;
+	}
+	const Coord3D &at = *d.getPosition(); // RW 0x676711: the interpolated position, without the suspension's offset
+	const float dx = m_viewEye[0] - at.x, dy = m_viewEye[1] - at.y;
+	return CameraDistanceFade::opacityAt(ev.cameraFade, dx * dx + dy * dy, (int)m_effectsLod);
+}
+
+// the opacity a model is drawn with: its own animation's fade, the drawable's fade and stealth pulse, the camera distance fade
+float GameWorld::model_opacity(const Drawable &d, const DrawEntry &e, EntryView &ev) const
+{
+	return e.draw->animationOpacity() * StealthLook::drawOpacity(d.drawOpacity(), d.stealth()) * camera_opacity(d, e, ev);
+}
+
+// S-096: whether the current camera gives a model another fade than it is drawn with
+bool GameWorld::camera_fades_changed()
+{
+	update_view_eye();
+	const DrawableManager &dm = m_game->drawables();
+	for (size_t id = 1; id < m_views.size(); ++id)
+	{
+		DrawableView &v = m_views[id];
+		const Drawable *d = nullptr;
+		for (size_t k = 0; v.valid && k < v.entries.size(); ++k)
+		{
+			EntryView &ev = v.entries[k];
+			if (!ev.cameraFade.active() || ev.instance < 0 || (!d && !(d = dm.find((DrawableID)id))) || k >= d->entries().size())
+			{
+				continue;
+			}
+			if (d->entries()[k].draw && model_opacity(*d, d->entries()[k], ev) != ev.opacity)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 // lane PERF-CLIENT: one drawable's view (its instances, transforms, poses): refresh_views runs it on the client job pool for the drawables
 // view_is_local accepts, then in slot order on this thread for the others (f: the caller's pose request scratch)
 void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *presented, W3DDrawPoseView &f, size_t &animated)
@@ -2061,10 +2126,10 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				ev.fogLook = fogLook;
 				ev.fogLookInstance = ev.instance;
 			};
-			// Per-module animation fades multiply the drawable's fade and
-			// stealth pulse. Reuse the instance even at zero opacity.
+			// Per-module animation fades multiply the drawable's fade,
+			// stealth pulse and camera distance fade. Reuse the instance even at zero opacity.
 			auto applyOpacity = [&]() {
-				const float opacity = e.draw->animationOpacity() * StealthLook::drawOpacity(d->drawOpacity(), d->stealth());
+				const float opacity = model_opacity(*d, e, ev);
 				if (opacity != ev.opacity)
 				{
 					dyn->set_instance_opacity(ev.instance, opacity);
@@ -2399,7 +2464,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	v.seenChange = d->getChangeCount();
 }
 
-void GameWorld::refresh_views(double deltaMs)
+void GameWorld::refresh_views(double deltaMs, bool paused)
 {
 	// lane STEALTHLOOK-1: the stealth pulse steps per client frame inside DrawableManager::advance (RW 0x673114), no clock needed here
 	W3DInstancer *dyn = instancerOf(m_dynamicId);
@@ -2439,8 +2504,7 @@ void GameWorld::refresh_views(double deltaMs)
 	std::uint32_t occlusionTable[W3D_OCCLUSION_SLOTS] = {};
 	std::vector<Plane> occlusionFrustum;
 	{
-		Viewport *vp = get_viewport();
-		Camera3D *cam = vp ? vp->get_camera_3d() : nullptr;
+		Camera3D *cam = update_view_eye();
 		if (cam)
 		{
 			const TypedArray<Plane> planes = cam->get_frustum();
@@ -2528,7 +2592,8 @@ void GameWorld::refresh_views(double deltaMs)
 			{
 				continue;
 			}
-			const RTS3DSceneOcclusion::Role role = dyn->instance_outside(ev.instance, occlusionFrustum) ? RTS3DSceneOcclusion::ROLE_NONE
+			// RW 0x470C71: nor does a hidden one (a camera fade or a drawable's fade at 0)
+			const RTS3DSceneOcclusion::Role role = ev.opacity <= 0.0f || dyn->instance_outside(ev.instance, occlusionFrustum) ? RTS3DSceneOcclusion::ROLE_NONE
 				: occlusionBudget.admit(v.occlusionEligible, ev.opacity < 1.0f);
 			int code = 0;
 			if (role == RTS3DSceneOcclusion::ROLE_OCCLUDER)
@@ -2588,7 +2653,7 @@ void GameWorld::refresh_views(double deltaMs)
 	update_decal_shadows(deltaMs); // lane DRAWDECAL-1: their alpha / additive decal shadows, for the HUD
 	placeBuffs(); // lane SPELL-4: their buffs' glows
 	const double ts = nowMs();
-	refresh_streaks(true);
+	refresh_streaks(!paused);
 	m_lastStreakMs = timing::elapsedMs(ts);
 }
 
@@ -2635,6 +2700,10 @@ void GameWorld::advance(double delta)
 			}
 		}
 		refresh_streaks(false);
+		if (camera_fades_changed()) // S-096: the camera moves while paused; a model's fade also decides its part in the occlusion lists
+		{
+			refresh_views(0.0, true);
+		}
 		update_blob_shadows(); // lane BLOBSHADOW-1 (review): the blob layer covers the camera's ground footprint, and the camera moves while paused
 		update_decal_shadows(0.0); // lane DRAWDECAL-1 (review): turning the shadows off in the paused game's options applies at once; the fades' clock stands
 		refresh_shroud(false, timing::secondsToMs(delta)); // lane FOGFX-1: a pending fade goes on while paused (retail's is wall clock)
