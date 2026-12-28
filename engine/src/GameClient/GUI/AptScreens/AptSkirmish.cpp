@@ -1919,14 +1919,19 @@ void AptSkirmish::populateScenarioCombo()
 	updateMapPreview();
 }
 
-void AptSkirmish::scenarioChosen()
+bool AptSkirmish::scenarioChosen()
 {
+	if (m_setup->info().resumed())
+	{
+		return false; // RW 0x8405BC (GameInfo + 0x8C): a resumed war takes no other scenario and keeps its start regions
+	}
 	// RW 0x840593 (BFME2 0x83E1CC alike): the host's choice in StrategicScenarioType clears every slot's start (GameInfo::resetStartSpots, RW 0x8405DC)
 	// before the game takes the scenario: a start region counts within one scenario only
 	if (lobbyEditable(-1))
 	{
 		m_setup->resetStartSpots();
 	}
+	return true;
 }
 
 bool AptSkirmish::selectScenario(const std::string &name, bool notify)
@@ -1939,13 +1944,13 @@ bool AptSkirmish::selectScenario(const std::string &name, bool notify)
 	{
 		if (m_livingWorld->scenarios[i].name == name)
 		{
+			if (notify && m_setup && !scenarioChosen())
+			{
+				return false;
+			}
 			m_scenario = name;
 			if (m_setup)
 			{
-				if (notify)
-				{
-					scenarioChosen();
-				}
 				m_setup->setWarScenario(name); // WOTR2 milestone 8: SI (+ 0x58)
 			}
 			if (m_scenarioCombo)
@@ -3006,12 +3011,13 @@ void AptSkirmish::onComboSelected(GameWindow *combo)
 		const int index = selected >= 0 ? (int)(std::intptr_t)GadgetComboBoxGetItemData(combo, selected) : -1;
 		if (index >= 0 && index < (int)m_livingWorld->scenarios.size())
 		{
-			m_scenario = m_livingWorld->scenarios[(size_t)index].name;
-			if (m_setup)
+			if (!scenarioChosen())
 			{
-				scenarioChosen();
-				m_setup->setWarScenario(m_scenario); // WOTR2 milestone 8: SI (+ 0x58)
+				selectScenario(m_scenario, false); // the combo shows the resumed war's scenario again
+				return;
 			}
+			m_scenario = m_livingWorld->scenarios[(size_t)index].name;
+			m_setup->setWarScenario(m_scenario); // WOTR2 milestone 8: SI (+ 0x58)
 			updateMapPreview();
 			lobbyChanged();
 		}

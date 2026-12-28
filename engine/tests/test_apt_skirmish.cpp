@@ -2660,6 +2660,21 @@ TEST_CASE("retail strategic setup (WOTR-1): War of the Ring's Skirmish.apt shows
 	REQUIRE(fx.screen->selectScenario("WOTRScenario001", false));
 	CHECK(gi.slots[0].startPos == 9);
 	CHECK(gi.slots[1].startPos == 10);
+	// a resumed war takes no other scenario and keeps its start regions (RW 0x8405BC: GameInfo + 0x8C)
+	const SkirmishGameInfo newWar = gi;
+	SkirmishGameInfo resumed = gi;
+	resumed.resumeSave = "0123456789abcdef0123456789abcdef";
+	const_cast<SkirmishGameSetup *>(fx.screen->setup())->replaceInfo(resumed);
+	GadgetComboBoxSetSelectedPos(combo, 0, false);
+	int row = -1;
+	GadgetComboBoxGetSelectedPos(combo, &row);
+	CHECK(row == 1); // the combo shows the war's own scenario again
+	CHECK_FALSE(fx.screen->selectScenario("WOTRScenario044"));
+	CHECK(fx.screen->selectedScenario() == "WOTRScenario001");
+	CHECK(gi.scenario == "WOTRScenario001");
+	CHECK(gi.slots[0].startPos == 9);
+	CHECK(gi.slots[1].startPos == 10);
+	const_cast<SkirmishGameSetup *>(fx.screen->setup())->replaceInfo(newWar);
 	// StartGame: two players fit the scenario, both placed; the message names it and carries the region indices
 	clickButton(fx, *start);
 	fx.tick(30);
