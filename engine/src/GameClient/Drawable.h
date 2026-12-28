@@ -444,7 +444,7 @@ private:
 		int flashCount = 0;              ///< + 0x168
 		std::uint32_t flashColor = 0;    ///< + 0x16C
 	};
-	std::unique_ptr<Tint> m_tint; ///< lane TINT-1: null at rest
+	std::unique_ptr<Tint> m_tint; ///< lane TINT-1: null until the first request or flash, then kept (RW + 0x68)
 	StealthLook::State m_stealth;            ///< lane STEALTHLOOK-1: RW Drawable +0xB4 .. +0xD4, +0x164, +0x358, +0x43E
 	bool m_cannotHideByStealth = false;      ///< lane STEALTHLOOK-1: RW +0x3AB, set at construction (GameClient/StealthLook.cpp)
 	ObjectID m_stealthParentId = INVALID_ID; ///< lane STEALTHLOOK-1: the imitated parent's object (ObjectSnapshot::stealthParent)
