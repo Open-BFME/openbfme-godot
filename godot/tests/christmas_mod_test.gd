@@ -117,8 +117,8 @@ func _run() -> void:
 		host._process(0.1)
 	var report: Dictionary = host.report().mods.christmas
 	check(report.active and report.sleigh_active, "automatic sleigh flyby")
-	check(host.find_children("*", "AudioStreamPlayer", true, false).is_empty() and
-		host.find_children("*", "AudioStreamPlayer3D", true, false).is_empty(), "the mod plays no sound of its own")
+	check(host.find_children("*", "", true, false).filter(func(n: Node) -> bool: return n.get_class().begins_with("AudioStream")).is_empty(),
+		"the mod plays no sound of its own")
 	host.set_detail(0.0)
 	host._process(0.1)
 	check(not host.report().mods.christmas.weather.snow_visible, "lowest weather detail has no snowfall")
