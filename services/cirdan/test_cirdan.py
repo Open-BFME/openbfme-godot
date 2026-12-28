@@ -5,10 +5,14 @@ python3 -m unittest services/cirdan/test_cirdan.py  (pytest runs them too)
 
 import json
 import os
+import signal
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cirdan  # noqa: E402
@@ -397,6 +401,60 @@ class LlmTests(unittest.TestCase):
         client = cirdan.OpenCodeClient(binary=sys.executable, api_key="", timeout=10, max_response_chars=128)
         with self.assertRaisesRegex(cirdan.OperationalError, "size limit"):
             client._run_bounded([sys.executable, "-c", "print('A' * 100000)"], cwd=".", env=os.environ.copy(), input_text="")
+
+    def run_agent_with_helper(self, agent_seconds, timeout, helper="import time; time.sleep(60)", **popen):
+        """The agent starts a helper that inherits its output, prints the helper's pid and goes on for agent_seconds."""
+        agent = ("import subprocess, sys, time\n"
+                 f"p = subprocess.Popen([sys.executable, '-c', {helper!r}], **{popen!r})\n"
+                 f"print(p.pid, flush=True)\ntime.sleep({agent_seconds})\nprint('answer')\n")
+        client = cirdan.OpenCodeClient(binary=sys.executable, api_key="", timeout=timeout)
+        return client._run_bounded([sys.executable, "-c", agent], cwd=".", env=os.environ.copy(), input_text="")
+
+    def ends(self, pid):
+        for _ in range(200):
+            try:
+                if Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                    return True
+            except OSError:
+                return True
+            time.sleep(0.01)
+        return False
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "looks at processes through /proc")
+    def test_opencode_helpers_are_killed_with_the_run(self):
+        rc, out = self.run_agent_with_helper(0, 30, start_new_session=True)
+        self.assertEqual((rc, out.split()[1]), (0, "answer"))
+        self.assertTrue(self.ends(int(out.split()[0])))
+        with mock.patch.object(cirdan, "_kill_leftover_helpers"):  # as on macOS: the process group must do
+            rc, out = self.run_agent_with_helper(0, 30)
+        self.assertEqual(rc, 0)
+        self.assertTrue(self.ends(int(out.split()[0])))
+        started = time.monotonic()
+        with self.assertRaisesRegex(cirdan.OperationalError, "TimeoutExpired"):
+            self.run_agent_with_helper(60, 1, start_new_session=True)
+        self.assertLess(time.monotonic() - started, 20)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "looks at processes through /proc")
+    def test_opencode_helper_that_cannot_be_found_does_not_block_the_review(self):
+        # Its own session and an empty environment: nothing finds it, and it keeps writing to the output.
+        helper = "import time\nwhile True: print('noise', flush=True); time.sleep(0.01)"
+        threads, started = threading.active_count(), time.monotonic()
+        rc, out = self.run_agent_with_helper(0.5, 30, helper=helper, start_new_session=True, env={})
+        pid = int(out.split()[0])
+        try:
+            self.assertLess(time.monotonic() - started, 20)
+            self.assertEqual(rc, 0)
+            self.assertIn("answer", out.split())
+            self.assertFalse(self.ends(pid))
+            self.assertEqual(threading.active_count(), threads)
+        finally:
+            os.kill(pid, signal.SIGKILL)
+
+    def test_opencode_output_is_complete_and_exit_code_kept(self):
+        client = cirdan.OpenCodeClient(binary=sys.executable, api_key="", timeout=30)
+        code = "import sys; sys.stdout.write(sys.stdin.read() * 3); sys.exit(4)"
+        rc, out = client._run_bounded([sys.executable, "-c", code], cwd=".", env=os.environ.copy(), input_text="x" * 300_000)
+        self.assertEqual((rc, len(out)), (4, 900_000))
 
     def test_llm_json_extraction_tolerates_prose_with_braces_and_classifies_errors(self):
         prose = 'Checked {foo} and `bar`.\n```json\n{"findings": []}\n```\n'

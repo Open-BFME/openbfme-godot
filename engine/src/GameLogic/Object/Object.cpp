@@ -2024,6 +2024,23 @@ void Object::resetUpgrades()
 	}
 }
 
+UpgradeMaskType Object::heldUpgradeMask() const
+{
+	const Player *player = getControllingPlayer(); // RW 0x68B678
+	if (!player)
+	{
+		return UpgradeMaskType{};
+	}
+	UpgradeMaskType mask = player->getCompletedUpgradeMask();
+	mask.orWith(m_upgradeMask);
+	const CastleMemberBehavior *castleMember = dynamic_cast<const CastleMemberBehavior *>(findModule("CastleMemberBehavior"));
+	if (const Object *keep = castleMember && castleMember->keepId() != INVALID_ID ? logic().findObjectByID(castleMember->keepId()) : nullptr)
+	{
+		mask.orWith(keep->getUpgradeMask());
+	}
+	return mask;
+}
+
 void Object::updateUpgradeModules()
 {
 	const Player *player = getControllingPlayer(); // RW 0x68B678
@@ -2550,10 +2567,11 @@ bool Object::addAttributeModifier(const std::string &listName, int duration)
 	{
 		return false;
 	}
-	// RW 0x68F207 .. 0x68F243: an owned object with CommandPoints (template + 0x62C) > 0 leaves its player's command point count for the add and rejoins it
-	// only when the add succeeded (a failed add leaves it out, like RW)
+	// RW 0x68F207 .. 0x68F243: an owned object with CommandPointBonus (template + 0x62C, INI table 0xDA47D8; CommandPoints is + 0x628) > 0 leaves its player's
+	// command point count for the add, for its bonus may change (COMMAND_POINT_BONUS), and rejoins it only when the add succeeded (a failed add leaves it
+	// out, like RW). An object that only uses points is not touched. BFME2 0x68EB00 reads the same field (+ 0x61C)
 	Player *player = getControllingPlayer();
-	const bool counted = player && Economy::templateInt(*static_cast<const ThingTemplate *>(getTemplate()), "CommandPoints") > 0;
+	const bool counted = player && Economy::templateInt(*static_cast<const ThingTemplate *>(getTemplate()), "CommandPointBonus") > 0;
 	if (counted)
 	{
 		m_logic.economy().objectLost(*player, *this);
@@ -2588,9 +2606,9 @@ void Object::removeAttributeModifier(const std::string &listName)
 	{
 		return;
 	}
-	// RW 0x68F2AE .. 0x68F2E5: an owned object with CommandPoints > 0 leaves its player's command point count around the removal (as the add)
+	// RW 0x68F2AE .. 0x68F2E5: an owned object with CommandPointBonus > 0 leaves its player's command point count around the removal (as the add)
 	Player *player = getControllingPlayer();
-	const bool counted = player && Economy::templateInt(*static_cast<const ThingTemplate *>(getTemplate()), "CommandPoints") > 0;
+	const bool counted = player && Economy::templateInt(*static_cast<const ThingTemplate *>(getTemplate()), "CommandPointBonus") > 0;
 	if (counted)
 	{
 		m_logic.economy().objectLost(*player, *this);
