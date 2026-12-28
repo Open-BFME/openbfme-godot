@@ -6,6 +6,7 @@
 #include "doctest.h"
 
 #include "Common/ShaderVaryings.h"
+#include "GameEngineDevice/W3DDevice/GameClient/W3DHardwareFog.h"
 #include "Libraries/WWVegas/WW3D2/w3dshadergen.h"
 
 #include <algorithm>
@@ -59,6 +60,31 @@ TEST_CASE("shader text: the view-space mappers keep the model-view normal")
 	const std::string code = Generate_W3D_Shader_Code(envKey(false, W3D_TEXGEN_CAMERA_REFLECTION));
 	CHECK(has(code, "v_vnrm = normalize((MODELVIEW_NORMAL_MATRIX * NORMAL));"));
 	CHECK(has(code, "reflect(normalize(v_vpos), normalize(v_vnrm))"));
+}
+
+TEST_CASE("shader text: a W3DFloorDraw floor draws with the floor buffer's state whatever its mesh shader says (RW 0x4E5639, terrain.fxo rendering mode 3)")
+{
+	// kbmill_bib's own shader: opaque, depth writes, repeating texture; the second key adds an alpha test, as 11 of the retail floors have
+	W3DShaderKey opaque;
+	opaque.Texturing = true;
+	opaque.Tex[0] = true;
+	W3DShaderKey tested = opaque;
+	tested.AlphaTest = true;
+	tested.AlphaTestLessEqual = true;
+	tested.DepthTestDisabled = true;
+	const std::string before = Generate_W3D_Shader_Code(opaque);
+	CHECK_FALSE(has(before, "blend_mix"));
+	CHECK_FALSE(has(before, "depth_draw_never"));
+	W3D_Apply_Floor_State(opaque);
+	W3D_Apply_Floor_State(tested);
+	const std::string code = Generate_W3D_Shader_Code(opaque);
+	CHECK(has(code, "blend_mix"));        // SRCALPHA / INVSRCALPHA
+	CHECK(has(code, "depth_draw_never")); // ZWRITEENABLE 0
+	CHECK_FALSE(has(code, "depth_test_disabled")); // ZFUNC LESSEQUAL
+	CHECK_FALSE(has(code, "discard;"));
+	CHECK((opaque.ClampU[0] && opaque.ClampV[0]));
+	CHECK(opaque.Fog == (int)W3DHardwareFog::FOG_ENABLE);
+	CHECK(tested.Id() == opaque.Id()); // nothing of the mesh's blend, depth and alpha test state is left
 }
 
 TEST_CASE("shader text: W3D sampler permutations share configurations and Metal never addresses slot 16 or 17")

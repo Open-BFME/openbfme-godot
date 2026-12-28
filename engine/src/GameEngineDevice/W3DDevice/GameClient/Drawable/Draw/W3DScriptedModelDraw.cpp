@@ -1172,33 +1172,25 @@ void W3DScriptedModelDraw::advance(double elapsedMsD)
 		}
 	}
 
-	// RW 0x4B5497: the opacity ramp of FadeBeginFrame / FadeEndFrame / FadingIn (it needs a begin frame above 0)
-	if (const W3DAnimationInfo *playing = m_tracks[0].anim ? playbackAnimationInfo() : nullptr)
-	{
-		const W3DAnimationInfo &info = *playing;
-		if (info.fadeBeginFrame > 0.0f && info.fadeEndFrame > info.fadeBeginFrame)
-		{
-			const float frame = m_tracks[0].frame;
-			const float end = info.fadeEndFrame > (float)m_tracks[0].anim->Get_Num_Frames() ? (float)m_tracks[0].anim->Get_Num_Frames() : info.fadeEndFrame;
-			float opacity;
-			if (frame < info.fadeBeginFrame)
-			{
-				opacity = info.fadingIn ? 0.0f : 1.0f;
-			}
-			else if (frame > end)
-			{
-				opacity = info.fadingIn ? 1.0f : 0.0f;
-			}
-			else
-			{
-				const float ratio = (frame - info.fadeBeginFrame) / (end - info.fadeBeginFrame);
-				opacity = info.fadingIn ? ratio : 1.0f - ratio;
-			}
-			m_opacity = opacity;
-			m_hiddenByFade = !(opacity > 0.0f);
-		}
-	}
 	syncSpeedToMovement();
+}
+
+float W3DScriptedModelDraw::animationOpacity() const
+{
+	// RW 0x4B5497: evaluate the ramp at the displayed frame. A MANUAL
+	// construction track can move independently of advance() (RW 0x4B51B5).
+	const auto *info = m_tracks[0].anim ? playbackAnimationInfo() : nullptr;
+	if (!info || info->fadeBeginFrame <= 0.0f || info->fadeEndFrame <= info->fadeBeginFrame)
+	{
+		return 1.0f;
+	}
+	const float frame = m_tracks[0].frame;
+	const float begin = info->fadeBeginFrame;
+	const float end = std::min(info->fadeEndFrame, (float)m_tracks[0].anim->Get_Num_Frames());
+	if (frame <= begin) return info->fadingIn ? 0.0f : 1.0f;
+	if (frame >= end) return info->fadingIn ? 1.0f : 0.0f;
+	const float ratio = (frame - begin) / (end - begin);
+	return info->fadingIn ? ratio : 1.0f - ratio;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1263,8 +1255,8 @@ void W3DScriptedModelDraw::frame(W3DDrawFrame &f) const
 		f.frame1 = m_tracks[1].frame;
 		f.blendPercentage = 1.0f - m_blendCountdown / m_blendInitial;
 	}
-	f.opacity = m_opacity;
-	f.hidden = m_hiddenByFade;
+	f.opacity = animationOpacity();
+	f.hidden = !(f.opacity > 0.0f);
 	if (m_model)
 	{
 		for (int i : m_hiddenSubObjects)

@@ -29,7 +29,7 @@ func _run() -> int:
 	var args := ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--", "--auto", "--play1=buildperf", "--seed=42", "--res=1280x720",
 		"--faction=FactionMen", "--buildperf-count=4"]
 	var code := OS.execute(OS.get_executable_path(), args, output, true)
-	var text: String = "".join(output)
+	var text: String = preload("res://tests/child_output.gd").text(output)
 	var ok := false
 	for line in text.split("\n"):
 		if (line.begins_with("BUILDPERF") and not line.begins_with("BUILDPERF frame")) or line.begins_with("PLAY1") or line.begins_with("GAME FAIL"):
