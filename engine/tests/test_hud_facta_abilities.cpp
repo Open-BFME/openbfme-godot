@@ -190,6 +190,8 @@ void runObject(FactRig &r, const std::string &faction, const std::string &name, 
 			outpost = r.make("Outpost", Coord3D{ at.x + 300.0f, at.y - 160.0f, 0.0f }, neutral);
 			flag = r.make("CaptureFlag", Coord3D{ at.x + 180.0f, at.y - 160.0f, 0.0f }, neutral);
 		}
+		// the ids outlive the objects: an ability may kill its target or spend its caster, and the logic then frees them
+		const ObjectID oid = o->getID(), eid = enemy->getID(), aid = ally->getID(), fid = flag ? flag->getID() : INVALID_ID, pid = outpost ? outpost->getID() : INVALID_ID;
 		// the effect is the ability's alone: nobody fights on his own, and the object and the ally carry a wound a heal can close
 		for (Object *x : { o, enemy, ally })
 		{
@@ -421,17 +423,17 @@ void runObject(FactRig &r, const std::string &faction, const std::string &name, 
 			{
 				r.frames(1);
 				watch.sample(r.logic(), r.local(), fx);
-				if (b->m_command == GUI_COMMAND_FIRE_WEAPON && b->hasOption(COMMAND_OPTION_NEED_TARGET_POS) && r.logic().findObjectByID(o->getID()))
+				if (b->m_command == GUI_COMMAND_FIRE_WEAPON && b->hasOption(COMMAND_OPTION_NEED_TARGET_POS) && r.logic().findObjectByID(oid))
 				{
 					const Weapon *w = o->getWeapons() ? o->getWeapons()->weaponInSlot(b->m_weaponSlot) : nullptr;
 					firedSlot = firedSlot || (w && w->lastFireFrame() != lastFireBefore);
 					recharging = firedSlot;
 					continue;
 				}
-				recharging = spm && r.logic().findObjectByID(o->getID()) && spm->getPercentReady() < 1.0f;
+				recharging = spm && r.logic().findObjectByID(oid) && spm->getPercentReady() < 1.0f;
 				if (b->m_command == GUI_COMMAND_FIRE_WEAPON && b->hasOption(COMMAND_OPTION_NEED_TARGET_ENEMY_OBJECT))
 				{
-					recharging = r.logic().findObjectByID(enemy->getID()) == nullptr || groupHealth(*enemy) < enemyHealthBefore; // the shot hit the target
+					recharging = r.logic().findObjectByID(eid) == nullptr || groupHealth(*enemy) < enemyHealthBefore; // the shot hit the target
 					continue;
 				}
 				if (b->m_command != GUI_COMMAND_SPECIAL_POWER)
@@ -475,18 +477,18 @@ void runObject(FactRig &r, const std::string &faction, const std::string &name, 
 			}
 			else
 			{
-				const ControlBarButton *now = r.logic().findObjectByID(o->getID()) ? r.find(b->m_name) : nullptr;
+				const ControlBarButton *now = r.logic().findObjectByID(oid) ? r.find(b->m_name) : nullptr;
 				bool changed = !now || now->state != was || recharging;
 				// a power without a reload (SPECIAL_GENERAL_TARGETLESS toggles: the Demolisher's deploy) never shows a recharge: the logic casting it is the effect
 				if (!changed && spt && spt->getReloadTime() == 0 && r.rig.game->spellCommands().casts() > castsBefore)
 				{
 					changed = true;
 				}
-				if (b->m_command == GUI_COMMAND_TOGGLE_WEAPONSET && r.logic().findObjectByID(o->getID()))
+				if (b->m_command == GUI_COMMAND_TOGGLE_WEAPONSET && r.logic().findObjectByID(oid))
 				{
 					changed = o->getWeaponSetFlags()[0] != weaponFlagsBefore; // the toggle flips the object's weapon set flag (RW 0x77B529)
 				}
-				if (b->m_command == GUI_COMMAND_TOGGLE_NO_AUTO_ACQUIRE && r.logic().findObjectByID(o->getID()))
+				if (b->m_command == GUI_COMMAND_TOGGLE_NO_AUTO_ACQUIRE && r.logic().findObjectByID(oid))
 				{
 					changed = o->testStatus((unsigned)noAuto) != noAutoBefore; // the hold-fire toggle (RW 0x77B6C4)
 				}
@@ -506,7 +508,7 @@ void runObject(FactRig &r, const std::string &faction, const std::string &name, 
 				}
 				// lane SIEGE-1 (S-1984 / S-4945): the deploy toggle (ToggleDeploySpecialAbilityUpdate) asks the DeployStyleAIUpdate to deploy: the
 				// Demolisher unpacks (UNPACKING) and stands DEPLOYED
-				if (b->m_name == "Command_SpecialAbilityDwarvenDemolisherDeploy" && r.logic().findObjectByID(o->getID()))
+				if (b->m_name == "Command_SpecialAbilityDwarvenDemolisherDeploy" && r.logic().findObjectByID(oid))
 				{
 					static const int kUnpacking = CombatNames::modelCondition("UNPACKING"), kDeployed = CombatNames::modelCondition("DEPLOYED");
 					changed = changed || o->testModelCondition(kUnpacking) || o->testModelCondition(kDeployed);
@@ -519,11 +521,10 @@ void runObject(FactRig &r, const std::string &faction, const std::string &name, 
 				{
 					out.problems.push_back(tag + ": pressed, the button stays " + stateName((int)was) + " (the power did not run; module " + moduleName + ", casts +"
 						+ std::to_string(r.rig.game->spellCommands().casts() - castsBefore) + ", refused +" + std::to_string(r.rig.game->spellCommands().refused() - refusedBefore)
-						+ ", percent ready " + std::to_string(spm && r.logic().findObjectByID(o->getID()) ? spm->getPercentReady() : -1.0f) + ")");
+						+ ", percent ready " + std::to_string(spm && r.logic().findObjectByID(oid) ? spm->getPercentReady() : -1.0f) + ")");
 				}
 			}
 		}
-		const ObjectID oid = o->getID(), eid = enemy->getID(), aid = ally->getID(), fid = flag ? flag->getID() : INVALID_ID, pid = outpost ? outpost->getID() : INVALID_ID;
 		for (ObjectID id : { oid, eid, aid, fid, pid })
 		{
 			if (Object *x = id != INVALID_ID ? r.logic().findObjectByID(id) : nullptr)

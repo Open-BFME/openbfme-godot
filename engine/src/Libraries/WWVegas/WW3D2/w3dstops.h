@@ -53,9 +53,6 @@ W3DStopHit W3D_Pose_Cull_Stop();
 // The cull radius of a model, in model units: 1.5 * (the farthest pivot of the bind pose + the largest mesh extent) + 30.
 float W3D_Pose_Cull_Radius(float farthestPivot, float largestMeshExtent);
 
-// S-029: an opaque surface whose pivot fade is below 1 is drawn with a screen-door dither instead of retail's alpha-blended pass.
-W3DStopHit W3D_Fade_Dither_Stop(size_t instances);
-
 // S-029 (second condition): blended draw batches whose instances interleave in depth are drawn batch by batch, not back to front.
 // `pairs` is the number of batch pairs affected this frame.
 W3DStopHit W3D_Batch_Order_Stop(size_t pairs);
