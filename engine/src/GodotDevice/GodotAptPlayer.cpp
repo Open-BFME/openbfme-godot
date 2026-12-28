@@ -3392,8 +3392,8 @@ Dictionary AptMenuPlayer::lobby_gadget_rect(const String &name)
 Dictionary AptMenuPlayer::strategic_setup(const Dictionary &request)
 {
 	// lane WOTR-2: the War of the Ring setup's map preview (AptSkirmish's LivingWorld gadget). request.kind: "state" (default), "hover" {region} (-1: none),
-	// "click" {region, right}. Answers {found, visible, rect {x, y, w, h} (viewport pixels), region_campaign, holders: [{region, slot, color}],
-	// next_slot, next_color, hover, selectable [bool per region], taken (a click), territory (the description's text)}
+	// "click" {region, right}. Answers {found, visible, rect {x, y, w, h} (viewport pixels), region_campaign, holders: [{region, slot, color, home}], free_starts [region],
+	// next_slot, next_color, hover, hover_regions [region], selectable [bool per region], taken (a click), territory (the description's text)}
 	Dictionary out;
 	out["found"] = false;
 	if (!m->shell || !m->shell->shell)
@@ -3463,16 +3463,29 @@ Dictionary AptMenuPlayer::strategic_setup(const Dictionary &request)
 	for (const auto &h : screen->regionHolders())
 	{
 		Dictionary d;
-		d["region"] = h.first;
-		d["slot"] = h.second;
-		d["color"] = colorOf(h.second);
+		d["region"] = h.region;
+		d["slot"] = h.slot;
+		d["color"] = colorOf(h.slot);
+		d["home"] = h.home;
 		holders.push_back(d);
 	}
 	out["holders"] = holders;
+	Array freeStarts;
+	for (const int region : screen->freeStartRegions())
+	{
+		freeStarts.push_back(region);
+	}
+	out["free_starts"] = freeStarts;
 	const int next = screen->nextStartSlot();
 	out["next_slot"] = next;
 	out["next_color"] = colorOf(next);
 	out["hover"] = screen->hoveredRegion();
+	Array hoverRegions;
+	for (const int region : screen->hoveredRegions())
+	{
+		hoverRegions.push_back(region);
+	}
+	out["hover_regions"] = hoverRegions;
 	Array selectable;
 	for (int r = 0; c && r < (int)c->regions.size(); ++r)
 	{

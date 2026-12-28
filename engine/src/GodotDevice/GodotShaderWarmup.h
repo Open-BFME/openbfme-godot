@@ -29,6 +29,7 @@ struct ShaderWarmupModel // a model whose shaders the match can need (W3DInstanc
 	bool placement = false; ///< also drawn as the placement cursor's ghost (set_alpha_override)
 	int buffPass = 0;       ///< a buff's glow model: drawn in this pass only (Set_Build_Buff_Pass)
 	bool selection = false; ///< a wall top or bridge: drawn with the selection decals (Set_Build_Selection_Decals)
+	bool floor = false;     ///< a W3DFloorDraw's ground plate (Set_Build_Floor)
 };
 
 class Node3D;

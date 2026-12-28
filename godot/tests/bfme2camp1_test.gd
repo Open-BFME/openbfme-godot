@@ -36,7 +36,7 @@ func _game(args: Array) -> String:
 	var output: Array = []
 	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--",
 		"--options-file=" + _options] + args, output, true)
-	var text: String = "".join(output)
+	var text: String = preload("res://tests/child_output.gd").text(output)
 	_check(code == 0, "%s: game.tscn exits 0 (got %d)" % [" ".join(args), code])
 	for line in text.split("\n"):
 		if line.begins_with("GAME clicked") or line.begins_with("CAMPAIGN") or line.begins_with("GAME FAIL") or line.contains("SHELL PICTURES in game") \

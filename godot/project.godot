@@ -34,6 +34,8 @@ window/size/viewport_height=720
 ; as object_shadows.gd sets it in every match: shaders warmed up before that (GodotShaderWarmup.h) are built for this format
 lights_and_shadows/directional_shadow/16_bits=false
 textures/vram_compression/import_etc2_astc=true
+; each drawn W3D mesh part holds 16 values of this table (w3d_tint, w3d_receive_shadows): room for 16384. The default 65536 holds 4096, an eight player game needs 5000
+limits/global_shader_variables/buffer_size=262144
 ; drawing runs on a thread of its own; macOS stays on one thread until it is tried there. --render-thread safe turns it off
 driver/threads/thread_model=2
 driver/threads/thread_model.macos=1

@@ -127,6 +127,10 @@ struct MeshRenderData
 // the triangle / vertex count, a stage texture without texture coordinates, or a mapper whose arguments are rejected.
 bool Build_Mesh_Render_Data(const MeshModelClass &mesh, MeshRenderData &out, std::string *error);
 
+// A W3DFloorDraw's mesh: the floor buffer (RW 0x4E53D3) draws it in its own place, so the mesh shader's depth function NEVER, its sort flag and the
+// mesh's sort level do not count. The shader state itself: W3D_Apply_Floor_State
+void Apply_Floor_Draw_Order(MeshRenderData &data);
+
 // The TANGENT.w of a Godot mesh vertex whose BINORMAL (Godot: cross(NORMAL, TANGENT.xyz) * TANGENT.w, measured on Godot 4.7.2 in
 // godot/tests/tangent_convention_test.gd, vertex and fragment stage, with and without ARRAY_FLAG_COMPRESS_ATTRIBUTES) is the file's
 // bitangent. Retail reads the file's tangent and bitangent raw into the vertex buffer (FXShaderGeometry.cpp:557-558, Rva0016AFD0Finish.cpp:74-80,

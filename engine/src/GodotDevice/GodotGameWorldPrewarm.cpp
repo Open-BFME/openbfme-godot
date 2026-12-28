@@ -175,14 +175,15 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 	// for warm_shaders: every model above by name (and texture swaps), whatever pass builds it
 	std::map<std::string, ShaderWarmupModel> warm;
 	bool structure = false, wallTop = false; // the template being added
-	auto addWarm = [&](const std::string &model, const std::vector<TextureSwap> &swaps, bool placement) {
-		ShaderWarmupModel &w = warm[model + W3DInstancer::Texture_Swap_Suffix(swaps) + (structure ? "|s" : "")];
+	auto addWarm = [&](const std::string &model, const std::vector<TextureSwap> &swaps, bool placement, bool floor = false) {
+		ShaderWarmupModel &w = warm[model + W3DInstancer::Texture_Swap_Suffix(swaps) + (structure ? "|s" : "") + (floor ? "|floor" : "")];
 		w.name = model;
 		w.swaps = swaps;
 		w.colored = m_houseColors;
 		w.occluder = structure;
 		w.placement = w.placement || placement;
 		w.selection = w.selection || wallTop;
+		w.floor = floor;
 	};
 	auto addModel = [&](const std::string &name) {
 		if (!name.empty() && AsciiStringUtil::compareNoCase(name, "None") != 0)
@@ -288,7 +289,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings)
 			{
 				if (!floor->m_modelName.empty())
 				{
-					addWarm(AsciiStringUtil::lowered(floor->m_modelName), {}, false); // the ground plate of a building
+					addWarm(AsciiStringUtil::lowered(floor->m_modelName), {}, false, true); // the ground plate of a building
 				}
 			}
 		}
