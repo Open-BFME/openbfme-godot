@@ -121,7 +121,8 @@ std::vector<std::string> CommandLogLoad::stopLines()
 	lines.push_back("[S-5011] saves: after a snapshot load the client gets each object's whole model condition set and a flush (INFERENCE: retail's loaded "
 		"drawables are made from the loaded objects, ZH GameClient::xfer), then the lasting parts requests of upgrades and scripts kept with the object "
 		"(module and permanent sub object visibility, upgrade textures; Object::xfer version 6); not given back: a script's plain sub object requests, "
-		"Create-a-Hero colours set after the object's creation, a disguised object's look, effects, sounds and animations in "
+		"Create-a-Hero colours set after the object's creation, a disguised object's look, what a state script asked for good in a state the object has left "
+		"since, effects, sounds and animations in "
 		"flight, the client's own state (camera, selection, the control bar)");
 	lines.push_back("[S-5012] saves: loading a save shows retail's picture screen with a film still (GameLogic::getLoadScreen RW 0x626A87 with a save loading: "
 		"StillImage_Film01 .. 21, the ring, GUI:Loading) for a campaign mission and a skirmish (INFERENCE: GameLogic + 0x114 is 0 when no lobby ran, so a "

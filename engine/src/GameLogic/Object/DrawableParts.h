@@ -25,11 +25,12 @@ struct DrawableParts
 		bool visible = false;
 		std::string name;
 	};
+	static constexpr size_t kMaxRequests = 512; ///< of each list (OpenBFME; a model has far fewer parts): replaying a list costs its square
 	std::vector<Part> parts;           ///< in the order of their first request
 	std::vector<TextureSwap> textures; ///< W3DScriptedModelDraw::upgradeTexture's list
 
 	bool empty() const { return parts.empty() && textures.empty(); }
 	void show(bool module, const std::string &name, bool visible);
 	void upgradeTexture(const TextureSwap &swap, bool enabled);
-	void xfer(Xfer &x);
+	void xfer(Xfer &x); ///< a load refuses (XferException) a longer list and a part or texture named twice, which no save holds
 };

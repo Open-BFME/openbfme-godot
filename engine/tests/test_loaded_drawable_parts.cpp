@@ -176,6 +176,48 @@ TEST_CASE("S-5011: parts requests a loaded object's construction left in the que
 	CHECK(events.back().seq + 1 == hooks.recorded());
 }
 
+TEST_CASE("S-5011: a snapshot whose object asks for a part or a texture twice, or for more than any game does, is refused by name")
+{
+	const auto refusal = [](const DrawableParts &saved) -> std::string {
+		XferSave s;
+		DrawableParts copy = saved;
+		copy.xfer(s);
+		const std::vector<std::uint8_t> bytes = s.data();
+		XferLoad load(bytes);
+		DrawableParts loaded;
+		try
+		{
+			loaded.xfer(load);
+		}
+		catch (const XferException &e)
+		{
+			return e.what();
+		}
+		return "";
+	};
+	DrawableParts p;
+	p.parts = { { false, true, "TORCH" }, { true, true, "TORCH" }, { true, false, "torch" } }; // a sub object and two modules: three parts
+	p.textures = { TextureSwap{ "a.tga", "b.tga" }, TextureSwap{ "c.tga", "b.tga" } };
+	CHECK(refusal(p) == "");
+	DrawableParts twice = p;
+	twice.parts.push_back({ false, false, "torch" });
+	CHECK(refusal(twice).find("twice for the part 'torch'") != std::string::npos);
+	twice = p;
+	twice.textures.push_back(TextureSwap{ "A.TGA", "d.tga" });
+	CHECK(refusal(twice).find("twice for the texture 'A.TGA'") != std::string::npos);
+
+	// the longest list a game keeps loads; it never grows into one that does not
+	DrawableParts full;
+	for (size_t i = 0; i < DrawableParts::kMaxRequests + 1; ++i)
+	{
+		full.show(false, "P" + std::to_string(i), false);
+		full.upgradeTexture(TextureSwap{ "t" + std::to_string(i), "u" }, true);
+	}
+	CHECK(full.parts.size() == DrawableParts::kMaxRequests);
+	CHECK(full.textures.size() == DrawableParts::kMaxRequests);
+	CHECK(refusal(full) == "");
+}
+
 namespace
 {
 struct Game
