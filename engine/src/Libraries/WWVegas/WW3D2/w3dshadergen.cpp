@@ -110,6 +110,18 @@ void W3D_SimpleFx_Uv_Matrix(const float transform[4], float timeSeconds, float r
 	row1[3] = 0.0f;
 }
 
+void W3D_Apply_Floor_State(W3DShaderKey &key)
+{
+	key.Blend = W3D_GODOT_BLEND_MIX;
+	key.DepthWrite = false;
+	key.DepthTestDisabled = false;
+	key.AlphaTest = false;
+	key.AlphaTestLessEqual = false;
+	key.ClampU[0] = true;
+	key.ClampV[0] = true;
+	key.Fog = W3DHardwareFog::FOG_ENABLE;
+}
+
 std::string W3DShaderKey::Id() const
 {
 	char buf[256];

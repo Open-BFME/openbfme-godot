@@ -161,6 +161,9 @@ public:
 			Materials->Set_Object_Shroud(on);
 		}
 	}
+	// C++ only: the next add_model / add_model_colored builds a W3DFloorDraw floor with the floor buffer's state (W3D_Apply_Floor_State); the model is cached
+	// under its own name ("#floor"). The add clears it
+	void Set_Build_Floor(bool on) { PendingFloor = on; }
 	// "#tex&a=b&c=d" (lower case, in the state's order): the part of a model's cache name that its texture swaps make; empty without swaps
 	static std::string Texture_Swap_Suffix(const std::vector<TextureSwap> &swaps);
 	// RENDER-1 (stop S-390): the instance is lit by the map's infantry light set (KINDOF_INFANTRY drawables) instead of the objects set;
@@ -248,6 +251,7 @@ public:
 	// lane PERF-3 (presentation only): instances whose bounds lie outside the current camera's frustum are not posed; their pose stays pending and is
 	// evaluated in the first update that sees them (and by the bone queries below). Godot draws a MultiMesh whole, so a culled instance is drawn with its
 	// last pose, off screen. Off by default; additional views must supply their frustum or leave culling disabled.
+	void reserve_live_palette(); // C++ only: reserve the live world before adding its first instances
 	void set_pose_culling(bool enabled) { PoseCulling = enabled; }
 	// An additional presentation camera's six world-space planes; empty removes it. Poses visible in either camera stay current.
 	bool set_extra_pose_frustum(const TypedArray<Plane> &planes);
@@ -469,6 +473,7 @@ private:
 	std::vector<TextureSwap> PendingSwaps; // stop S-5015: Set_Build_Texture_Swaps, taken by the next add_model
 	bool PendingSelectionDecals = false; // lane SELWALL-1: Set_Build_Selection_Decals, taken by the next add_model
 	bool PendingVegetation = false; // Set_Build_Vegetation, taken by the next add_model
+	bool PendingFloor = false; // Set_Build_Floor, taken by the next add_model
 	std::vector<std::unique_ptr<Model>> Models;
 	std::vector<Instance> Instances;
 	bool ShadowReceiving = false;

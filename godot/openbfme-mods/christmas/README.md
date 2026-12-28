@@ -1,6 +1,6 @@
 # Middle-earth Christmas
 
-One local switch controls the winter menu and carols, falling snow, snow-covered ground, sleigh flybys and festive models. There are no new commands, units or powers. The manifest declares RotWK and the experimental BFME II edition. BFME I is excluded.
+One local switch controls falling snow in the menu and in matches, snow-covered ground, sleigh flybys and festive models. There are no new commands, units or powers. The manifest declares RotWK and the experimental BFME II edition. BFME I is excluded.
 
 ## Get the models
 
@@ -58,7 +58,7 @@ and never appears as a second switch. Move an unmarked migrated pack aside and b
 - Both controls share the `christmas` line in `user://openbfme-mods/enabled.txt`. An empty file means off. Only installations without this file can inherit an old `OpenBFMEChristmasMod = yes` in `Options.ini`.
 - For one run, use `godot --path godot -- --christmas` or `--openbfme-mod=christmas`. These add to the saved choices. `--no-openbfme-mods` suppresses all presentation mods for the run.
 
-Without a model folder, you can try the menu, music, weather and sleigh on their own. The game tells you how to get the models.
+Without a model folder, you can try the snow and the sleigh on their own. The game tells you how to get the models.
 If a folder exists, the game checks the edition, completion flag, file names and sizes before loading Christmas.
 Download the models again, or rebuild them, when a pack is incomplete, outdated or for the wrong edition. The game names incompatible model skeletons at startup.
 
@@ -70,7 +70,7 @@ Picking tests the drawn model. A larger hat or tree can change which object a cl
 
 ## Verification
 
-Run `godot --headless --path godot --script res://tests/christmas_mod_test.gd` and `res://tests/openbfme_mod_packs_test.gd` with the same command for the host and file-backed tests. The exported mod needs only its five scripts, manifest and sleigh. The Blender generators and original model inputs for the local builder live in `tools/christmas_w3d/art`. The sleigh keeps its embedded textures and loads directly from the GLB.
+Run `godot --headless --path godot --script res://tests/christmas_mod_test.gd` and `res://tests/openbfme_mod_packs_test.gd` with the same command for the host and file-backed tests. The exported mod needs only its four scripts, manifest and sleigh. The Blender generators and original model inputs for the local builder live in `tools/christmas_w3d/art`. The sleigh keeps its embedded textures and loads directly from the GLB.
 
 The manual RotWK test starts the actual game with a seed, records frames 1 through 3000 and fails on missing frames or a mismatched pack. The solo scenario issues fixed attack orders to archers, infantry and Rohirrim. Use separate clean data directories, one with the locally built pack. The following Bash commands use the existing per-frame hash option without the automatic ping-wheel driver.
 

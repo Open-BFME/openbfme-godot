@@ -209,6 +209,9 @@ button. `--asset-packs`, `--asset-pack-on=<name>` and `--asset-pack-off=<name>` 
 - A file named after a game texture replaces it: `gumaarms.dds`, `gumaarms.tga`, `gumaarms.png` or `gumaarms.jpg` all replace the texture
   `GUMaArms`, wherever the file sits in the pack and whatever its case. Higher resolutions are fine. Packs replace the textures of models,
   particles, building bibs and shadow decals, roads, rivers, water and the sky.
+- The team-colour masks can be replaced too: `hc_gumanatarms04.png` replaces the `HouseTexture` that `housecolor.ini` names for a texture. A
+  pack that lays out a unit's texture anew needs its own. Alpha says where the team colour goes, red how bright it is there. Save it as
+  a 32-bit PNG or TGA: a compressed DDS is not recoloured.
 - A file named after a game model file replaces it: `gumaarms_skn.w3d`. A replacement model has to keep the original's skeleton: the same
   bones in the same order with the same parents, the same models (HLODs) on the same skeleton, and the same animations. When the game
   starts it checks each pack model against the file it replaces. A model that does not fit is left out, and the start log names it and
