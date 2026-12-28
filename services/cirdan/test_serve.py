@@ -226,6 +226,137 @@ class ProcessTests(unittest.TestCase):
             self.assertNotIn("engine/thirdparty/luau.cpp", diff)
 
 
+class UnchangedSinceTests(unittest.TestCase):
+    """A check with skip_unchanged is skipped only while the model would be given exactly what the check last passed."""
+
+    PATH = "engine/src/Common/INI.cpp"
+    FINDING = '{"findings": [{"rule": "editions", "severity": "high", "path": "engine/src/Common/INI.cpp", "line": 11, "message": "BFME1 stops here"}]}'
+
+    def setUp(self):
+        self.store = serve.DeliveryStore()
+        self.addCleanup(self.store.close)
+        self.body = ""
+        self.edition = {"id": "edition-impact", "model": "edition", "trigger": "engine_src", "scope": ["engine/src/**"], "prompt": "check",
+                        "allowed_rules": ["editions"], "skip_unchanged": True}
+        self.config = {"max_findings": 20, "max_diff_chars": 120000, "rules": [], "checks": [
+            {"id": "correctness", "model": "correctness", "trigger": "always", "prompt": "check"}, self.edition]}
+
+    def diff(self, line=10, added="int x = 1;", blob="aaaaaaa..bbbbbbb"):
+        return (f"diff --git a/{self.PATH} b/{self.PATH}\nindex {blob} 100644\n--- a/{self.PATH}\n+++ b/{self.PATH}\n"
+                f"@@ -{line},1 +{line},2 @@ void load()\n ctx\n+{added}\n")
+
+    def review(self, sha, diff, answer="All clear", change_client=None):
+        """-> (what the edition check's model was given or None, the check run's output). `answer` is that model's."""
+        asked = {}
+
+        class LLM:
+            def chat(self, messages, model):
+                check = "correctness" if model == "correctness" else "edition"
+                asked[check] = messages[-1]["content"]
+                if check == "correctness":
+                    return "All clear"
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+        client = FakeClient()
+        client.get_pr_diff = lambda *a: diff
+        client.get_pr = lambda o, r, n, i: {"number": n, "head": {"sha": sha}, "body": self.body, "base": {"repo": {"full_name": f"{o}/{r}"}}}
+        if change_client:
+            change_client(client)
+        payload = pr_payload()
+        payload["pull_request"]["head"]["sha"] = sha
+        serve.process_event("pull_request", payload, client, self.config, ".", LLM(), "cirdan[bot]", store=self.store)
+        self.assertIn("correctness", asked)  # a check without skip_unchanged always runs
+        return asked.get("edition"), client.check_runs[-1]["output"]
+
+    def test_only_the_edition_check_is_skipped_when_unchanged(self):
+        config = cirdan.load_config(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+        self.assertEqual([c["id"] for c in config["checks"] if c.get("skip_unchanged")], ["edition-impact"])
+        self.edition["skip_unchanged"] = "yes"
+        with self.assertRaises(cirdan.OperationalError):
+            cirdan.validate_config(self.config)
+
+    def test_a_merge_that_leaves_the_diff_alone_is_not_read_again(self):
+        self.assertIsNotNone(self.review("a1", self.diff())[0])
+        for sha in ("a2", "a3"):
+            asked, output = self.review(sha, self.diff())
+            self.assertIsNone(asked)
+            self.assertEqual(output["title"], "Cirdan review: PASS")
+            self.assertIn("unchanged since it last passed", output["summary"])
+        self.assertEqual(self.store.get_spent("Open-BFME/openbfme-godot", 42), {"correctness": 3, "edition-impact": 1})
+
+    def test_an_unchanged_diff_passes_without_attempts_left(self):
+        self.edition["max_calls_per_pr"] = 1
+        self.review("a1", self.diff())
+        self.assertEqual(self.review("a2", self.diff())[1]["title"], "Cirdan review: PASS")
+        self.assertEqual(self.review("a3", self.diff(added="int x = 2;"))[1]["title"], "Cirdan review: INCOMPLETE")
+
+    def test_anything_else_is_read_with_the_whole_diff(self):
+        other = self.diff().replace("INI.cpp", "Other.cpp")
+        self.review("a0", self.diff() + other)
+        diffs = {"another text": self.diff(added="int x = 2;"), "the same change elsewhere in the file": self.diff(line=50),
+                 "another blob": self.diff(blob="ccccccc..ddddddd"), "another function": self.diff().replace("load()", "save()"),
+                 "another context": self.diff().replace(" ctx", " if (bfme1)")}
+        for number, (name, diff) in enumerate(diffs.items()):
+            with self.subTest(name):
+                asked, _ = self.review(f"b{number}", diff + other)
+                self.assertIn(diff.split("@@")[2], asked)
+                self.assertIn("Other.cpp", asked)
+        self.assertIsNotNone(self.review("c0", diff)[0])  # a file taken back
+        self.assertIsNone(self.review("c1", diff)[0])
+        self.edition["prompt"] = "check harder"
+        self.assertIsNotNone(self.review("c2", diff)[0])
+        self.body = "BFME1 is left out"
+        self.assertIsNotNone(self.review("c3", diff)[0])
+        with mock.patch.dict(os.environ, {"CIRDAN_MODEL_EDITION_IMPACT": "edition"}):
+            self.edition["model"] = "newer"
+            self.assertIsNone(self.review("c4", diff)[0])  # the model that is asked counts, not the one the config names
+        self.assertIsNotNone(self.review("c5", diff)[0])
+
+    def test_what_did_not_pass_is_read_again(self):
+        for number, answer in enumerate((self.FINDING, RuntimeError("model down"), "not json")):
+            with self.subTest(answer=answer):
+                self.assertNotIn("PASS", self.review(f"a{number}", self.diff(), answer)[1]["title"])
+                asked, output = self.review(f"b{number}", self.diff(), self.FINDING)
+                self.assertIn("int x = 1;", asked)
+                self.assertIn("FAIL", output["title"])
+        self.edition["max_comments"] = 0  # a finding that is cut off is one too
+        self.review("c1", self.diff(), self.FINDING)
+        self.assertIsNotNone(self.review("c2", self.diff())[0])
+
+    def test_a_diff_that_does_not_fit_is_never_unchanged(self):
+        self.config["max_diff_chars"] = 1500
+        big = self.diff(added="int y = 0; // " + "y" * 2000).replace("INI.cpp", "Big.cpp")
+        self.assertIsNotNone(self.review("a1", self.diff())[0])
+        for sha in ("a2", "a3"):  # the part that fits is what passed at a1
+            asked, output = self.review(sha, self.diff() + big)
+            self.assertIsNotNone(asked)
+            self.assertEqual(output["title"], "Cirdan review: INCOMPLETE")
+
+    def test_a_second_review_of_the_same_commit_undoes_the_pass_however_it_ends(self):
+        def superseded(client):
+            heads = iter(("a1", "a1", "a2"))
+            first = client.get_pr
+            client.get_pr = lambda *a: {**first(*a), "head": {"sha": next(heads, "a2")}}
+
+        def refused(client):
+            client.create_review = mock.Mock(side_effect=serve.GitHubError(403))
+
+        for name, change, error in (("it ends", None, None), ("superseded", superseded, None), ("GitHub refuses it", refused, serve.GitHubError)):
+            with self.subTest(name):
+                self.assertIsNotNone(self.review("a1", self.diff())[0])
+                if error:
+                    with self.assertRaises(error):
+                        self.review("a1", self.diff(), self.FINDING, change)
+                else:
+                    asked, output = self.review("a1", self.diff(), self.FINDING, change)
+                    self.assertIsNotNone(asked)
+                    self.assertNotIn("PASS", output["title"])
+                self.assertIsNotNone(self.review("a2", self.diff())[0])
+                self.store.passed_requests("Open-BFME/openbfme-godot", 42, "a2")  # the next case starts without a pass
+
+
 class TrackingClient(FakeClient):
     """GitHub with check runs that can be updated; the diff call shows how many reviews are active."""
 
@@ -431,8 +562,12 @@ class DeliveryStoreTests(unittest.TestCase):
             self.assertEqual(store.claim("d2", now=1000), "new")
             store.fail("d2")
             self.assertEqual(store.claim("d2", now=1001), "retry")
-            store.set_last_sha("o/r", 5, "abc")
-            self.assertEqual(store.get_last_sha("o/r", 5), "abc")
+            store.set_passed_request("o/r", 5, "edition-impact", "abc", "r1")
+            store.set_passed_request("o/r", 5, "edition-impact", "def", "r2")
+            self.assertEqual(store.passed_requests("o/r", 5, "abc"), {"edition-impact": "r2"})
+            self.assertEqual(store.passed_requests("o/r", 6, "def"), {})
+            self.assertEqual(store.passed_requests("o/r", 5, "def"), {})
+            self.assertEqual(store.passed_requests("o/r", 5, "abc"), {})
             store.add_spent("o/r", 5, {"edition-impact": 2})
             self.assertEqual(store.get_spent("o/r", 5), {"edition-impact": 2})
         finally:
