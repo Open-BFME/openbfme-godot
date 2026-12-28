@@ -78,6 +78,9 @@ public:
 	bool isSelected(ObjectID id) const;
 	void selectObject(ObjectID id);
 	void deselectObject(ObjectID id);
+	// the same from a client event: `frame` is the event's logic frame. The events are applied while the logic worker may run a frame, so this one never reads
+	// the logic
+	void deselectObject(ObjectID id, unsigned frame);
 	// ZH deselectAllDrawables(postMessage): the message is MSG_DESTROY_SELECTED_GROUP
 	void deselectAll(bool postMessage = true);
 	void mirrorSelection(const std::vector<ObjectID> &ids); ///< presentation only, no command emitted

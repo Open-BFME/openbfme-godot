@@ -7,7 +7,10 @@
 #include "FactATestUtil.h"
 
 #include "GameClient/ClientEvents.h"
+#include "GameClient/DrawableManager.h"
+#include "GameClient/InGameUI.h"
 #include "GameLogic/Module/StructureModules.h"
+#include "Libraries/WWVegas/WW3D2/assetmgr.h"
 
 #include <algorithm>
 #include <string>
@@ -120,6 +123,62 @@ TEST_CASE("deselect dying: the client event DESELECT names the object")
 	REQUIRE(events.size() == 1);
 	CHECK(events[0].kind == ClientEvent::DESELECT);
 	CHECK(events[0].object == o->getID());
+}
+
+TEST_CASE("deselect dying: the client's selection change carries the event's frame, not the frame the logic has reached meanwhile")
+{
+	CombatWorld w;
+	ClientEventRecorder rec(*w.logic);
+	Object *o = w.unit("Swordsman", 'A', 300, 300);
+	Object *second = w.unit("Swordsman", 'A', 340, 300);
+	const ObjectID id = o->getID(), secondId = second->getID();
+	(void)rec.take(false);
+	InGameUI ui;
+	ui.setLogic(w.logic.get());
+	ui.selectObject(id);
+	ui.selectObject(secondId);
+	w.logic->runLogicFrame();
+	const UnsignedInt died = w.logic->getFrame();
+	REQUIRE(died == ui.getFrameSelectionChanged() + 1);
+	rec.deselectDrawable(*o);
+	rec.deselectLocal(*second);
+	std::vector<ClientEvent> events = rec.take(false);
+	REQUIRE(events.size() == 2);
+	for (std::size_t i = 0; i < events.size(); ++i)
+	{
+		events[i].seq = (decltype(events[i].seq))i; // the manager below is new: it expects the first number
+	}
+	// the logic worker may be frames ahead when the render thread applies the events
+	w.logic->runLogicFrame();
+	w.logic->runLogicFrame();
+	REQUIRE(w.logic->getFrame() == died + 2);
+
+	ArchiveW3DFileSource source(w.w.fx.fsys);
+	WW3DAssetManager assets(source);
+	DrawableManager dm(assets, *w.logic);
+	std::vector<UnsignedInt> frames;
+	dm.setDeselectHandler([&](ObjectID object, UnsignedInt frame) {
+		frames.push_back(frame);
+		ui.deselectObject(object, frame);
+	});
+	dm.setDeselectLocalHandler([&](ObjectID object, int, UnsignedInt frame) {
+		frames.push_back(frame);
+		ui.deselectObject(object, frame);
+	});
+	dm.applyEvents(events);
+	CHECK(frames == std::vector<UnsignedInt>{ died, died });
+	CHECK(ui.selected().empty());
+	CHECK(ui.getFrameSelectionChanged() == died);
+
+	// a selection made after the event's frame stays the last change; an object that was not selected changes nothing
+	ui.selectObject(id);
+	const unsigned later = ui.getFrameSelectionChanged();
+	REQUIRE(later == died + 2);
+	ui.deselectObject(id, died);
+	CHECK(ui.selected().empty());
+	CHECK(ui.getFrameSelectionChanged() == later);
+	ui.deselectObject(id, later + 5);
+	CHECK(ui.getFrameSelectionChanged() == later);
 }
 
 TEST_CASE("deselect dying retail: a selected barracks that begins to collapse leaves the HUD's selection and its buttons go, while it still stands")

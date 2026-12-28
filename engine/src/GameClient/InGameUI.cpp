@@ -96,6 +96,15 @@ void InGameUI::deselectObject(ObjectID id)
 	m_selected.erase(std::remove(m_selected.begin(), m_selected.end(), id), m_selected.end());
 }
 
+void InGameUI::deselectObject(ObjectID id, unsigned frame)
+{
+	if (isSelected(id))
+	{
+		m_frameSelectionChanged = std::max(m_frameSelectionChanged, frame); // a change made after the event's frame stays the last one
+	}
+	m_selected.erase(std::remove(m_selected.begin(), m_selected.end(), id), m_selected.end());
+}
+
 void InGameUI::markSelectionChanged()
 {
 	if (m_logic)

@@ -320,7 +320,7 @@ bool InGameHud::boot(std::string *error)
 	m_config.game.drawables().setHeroAttackedHandler([this](ObjectID id) { m_heroSelect->onHeroAttacked(id); });
 	m_config.game.drawables().setHeroFlashHandler([this](const std::string &name, int frames) { m_heroSelect->flashHeroButton(name, frames); });
 	// lane POSTERNPLOT-1, RW 0x85834C .. 0x858389: the local player's object leaves the selection (the message, then TheInGameUI's deselectDrawable)
-	m_config.game.drawables().setDeselectLocalHandler([this](ObjectID id, int ownerIndex) {
+	m_config.game.drawables().setDeselectLocalHandler([this](ObjectID id, int ownerIndex, UnsignedInt frame) {
 		HudContext &ctx = m_input->context();
 		const Player *local = ctx.localPlayer();
 		if (!local || ownerIndex < 0 || local->getPlayerIndex() != ownerIndex)
@@ -328,10 +328,10 @@ bool InGameHud::boot(std::string *error)
 			return;
 		}
 		ctx.stream.append(MSG_REMOVE_FROM_SELECTED_GROUP).appendObjectID(id);
-		ctx.ui.deselectObject(id);
+		ctx.ui.deselectObject(id, frame);
 	});
 	// GameLogic::deselectObject's client half (RW 0x6257D3 .. 0x6257E8: TheInGameUI's deselectDrawable); the logic's selection has already lost the object
-	m_config.game.drawables().setDeselectHandler([this](ObjectID id) { m_input->context().ui.deselectObject(id); });
+	m_config.game.drawables().setDeselectHandler([this](ObjectID id, UnsignedInt frame) { m_input->context().ui.deselectObject(id, frame); });
 	m_palantirRef->setHeroSelectHandler([this](const std::string &clipPath, bool loaded) {
 		if (!loaded)
 		{
