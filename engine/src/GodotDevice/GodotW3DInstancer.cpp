@@ -1018,6 +1018,7 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 		MeshCache[key] = nullptr;
 		return nullptr;
 	}
+	if (Materials && Materials->Is_Floor()) Apply_Floor_Draw_Order(gpu->Data);
 	const MeshRenderData &d = gpu->Data;
 	const int64_t nv = (int64_t)d.NumVertices;
 	gpu->Mesh.instantiate();
@@ -1256,6 +1257,24 @@ int64_t W3DInstancer::add_model(const String &model_name)
 		if (Materials)
 		{
 			Materials->Set_Vegetation(false);
+		}
+		BuildSuffix = savedSuffix;
+		return id;
+	}
+	if (PendingFloor)
+	{
+		// the floor's meshes under their own name (after a colour set's suffix, before the texture swaps'), their factory flag on
+		PendingFloor = false;
+		const std::string savedSuffix = BuildSuffix;
+		BuildSuffix += "#floor";
+		if (Materials)
+		{
+			Materials->Set_Floor(true);
+		}
+		const int64_t id = add_model(model_name);
+		if (Materials)
+		{
+			Materials->Set_Floor(false);
 		}
 		BuildSuffix = savedSuffix;
 		return id;
@@ -3777,13 +3796,15 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 	{
 		const RenderObjPrototype *proto = Assets->Create_Render_Obj(model.name, nullptr);
 		if (!proto) continue;
-		const std::string form = "|" + Texture_Swap_Suffix(model.swaps) + "|" + (model.colored ? "c" : "") + (model.occluder ? "o" : "") + (model.placement ? "p" : "") + (model.selection ? "s" : "");
+		const std::string form = "|" + Texture_Swap_Suffix(model.swaps) + "|" + (model.colored ? "c" : "") + (model.occluder ? "o" : "") + (model.placement ? "p" : "") + (model.selection ? "s" : "") + (model.floor ? "f" : "");
 		Materials->Set_Texture_Swaps(model.swaps);
+		Materials->Set_Floor(model.floor);
 		for (const RenderSubObject &sub : proto->SubObjects)
 		{
 			if (sub.Type != RenderSubObject::SUB_MESH || !sub.Mesh || !meshes.insert(AsciiStringUtil::lowered(sub.Name) + form).second) continue;
 			MeshRenderData data;
 			if (!Build_Mesh_Render_Data(*sub.Mesh, data, nullptr)) continue;
+			if (model.floor) Apply_Floor_Draw_Order(data);
 			for (const MeshDrawSurface &surf : data.Surfaces)
 			{
 				if (surf.Kind == MATERIAL_CLASSIC && surf.State.NeverDraws) continue;
@@ -3833,6 +3854,7 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 		}
 	}
 	Materials->Set_Texture_Swaps({});
+	Materials->Set_Floor(false);
 }
 
 Dictionary W3DInstancer::probe_shaders(const Vector3 &origin)
