@@ -123,6 +123,14 @@ void Drawable::addEntry(DrawServices &services, const ThingTemplate::Nugget &nug
 	e.className = nugget.name;
 	e.tag = nugget.tag;
 	e.data = nugget.data.get();
+	// RW 0x679FD7: at the lowest ModelLOD (GlobalData + 0x24) a module whose MinLODRequired is above it is not made; the entry stays, so the tags do
+	if (const W3DModelDrawModuleData *md = dynamic_cast<const W3DModelDrawModuleData *>(e.data); md && services.modelLOD <= 0 && md->m_minLODRequired > services.modelLOD)
+	{
+		e.kind = W3D_DRAWKIND_NOT_DRAWN;
+		e.notDrawnReason = "MinLODRequired is above the detail level's ModelLOD";
+		m_entries.push_back(std::move(e));
+		return;
+	}
 	// lane STEALTHLOOK-1 (RW 0x679AE8): +0x3AB, a draw module's ModuleData fails its +0x78 query (the model draws' AffectedByStealth)
 	m_cannotHideByStealth = m_cannotHideByStealth || !StealthLook::moduleDataAffectedByStealth(e.data);
 	const W3DDrawClassInfo *ci = W3DDrawModules::find(nugget.name);
@@ -148,6 +156,8 @@ void Drawable::addEntry(DrawServices &services, const ThingTemplate::Nugget &nug
 				W3DScriptedModelDraw::Options o;
 				o.scale = m_scale;
 				o.buildBones = false; // turrets, barrels and particle bones are not drawn (S-095 / S-097)
+				o.modelLodNumber = W3DScriptedModelDraw::lodNumberOf(services.modelLOD);
+				o.idleStartsAnywhere = services.animationDetail > 0;
 				// AUDIO-2: Lua CurDrawablePlaySound (RW 0x73529F) plays for this drawable through the installed audio manager
 				const DrawableID drawableId = m_id;
 				o.playSound = [drawableId](const std::string &name) { AudioApi::playSoundForDrawable(name, (std::uint32_t)drawableId); };
@@ -171,7 +181,7 @@ void Drawable::addEntry(DrawServices &services, const ThingTemplate::Nugget &nug
 				o.setModuleVisible = [this](const std::string &tag, bool visible) { scriptModuleVisible(tag, visible); };
 				if (const W3DHordeModelDrawModuleData *hd = dynamic_cast<const W3DHordeModelDrawModuleData *>(nugget.data.get()))
 				{
-					e.draw.reset(new W3DHordeModelDraw(*hd, 2, services.drawAssets, services.random, &services.host, o)); // LOD HIGH (S-114)
+					e.draw.reset(new W3DHordeModelDraw(*hd, W3DHordeModelDraw::rowOf(services.animationDetail), services.drawAssets, services.random, &services.host, o));
 				}
 				else
 				{

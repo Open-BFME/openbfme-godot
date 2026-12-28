@@ -7,7 +7,7 @@
 // house colour and a RENDER transform that follows the object.
 //
 // TARGET FACTS (RotWK game.dat, caveat S-001): the Drawable constructor RW 0x679FD7 makes the draw modules in template list order, each
-// skipped only when the GameLOD module gate is on and its minimum LOD is above the static LOD (S-114: every module is created here); the
+// skipped only when the GameLOD module gate is on and its minimum LOD is above the static LOD (DrawServices::modelLOD); the
 // instance scale starts as the template's Scale; the Object binds the drawable (RW 0x628882 sendObjectCreated -> Object::friend_bindToDrawable,
 // which calls onDrawableBoundToObject on every module). DONOR (ZH Object::friend_bindToDrawable, Object.cpp:2975-3010): with GameData
 // ForceModelsToFollowTimeOfDay / ForceModelsToFollowWeather a new drawable gets NIGHT / SNOW when the map's time of day / weather is.
@@ -92,6 +92,10 @@ struct DrawServices
 	// LOCAL-25: TheGameClient's frame (30 a second, RW vslot 0x7C of 0xDE4388), the gate of the presentation physics step (RW 0x67BDF6 .. 0x67BE17).
 	// Null (a test without the manager): every call steps
 	const unsigned *clientFrame = nullptr;
+	// ModelLOD of the static detail level (GameLODManager + 0x1774: 0 Low .. 3 UltraHigh) the game's drawables are made with (S-3402)
+	int modelLOD = 3;
+	// AnimationDetail of that level (+ 0x1788: 0 VeryLow .. 4 UltraHigh): the horde draws' LodOptions row and random start frames
+	int animationDetail = 4;
 };
 
 // One draw module of a drawable.

@@ -1365,7 +1365,7 @@ TEST_CASE("water acceptance: remaining shader and geometry approximations stay e
 {
 	const auto *stop = MapStops::find("S-035");
 	REQUIRE(stop != nullptr);
-	CHECK(std::string(stop->gap) == "Standing water preserves authored FX techniques, PCA/PCA_U normals and shoreline Gerstner displacement alongside the bump/specular path; every area is drawn on the RW 0x482A16 grid (cell centres inside the polygon by crossing parity, RW 0x70E911), with no polygon triangulation; TIME, LOD selection (including the 40-unit grid of a low game LOD), scene-light binding and terrain depth are inferred; reflections, shadow filtering, other PCA LODs, river outline cross-section start and minimum water LOD, depth-colour LUT and legacy shoreline texture tracks remain unported");
+	CHECK(std::string(stop->gap) == "Standing water preserves authored FX techniques, PCA/PCA_U normals and shoreline Gerstner displacement alongside the bump/specular path; every area is drawn on the RW 0x482A16 grid (cell centres inside the polygon by crossing parity, RW 0x70E911), with no polygon triangulation; TIME, scene-light binding and terrain depth are inferred; reflections, shadow filtering, river outline cross-section start, depth-colour LUT and legacy shoreline texture tracks remain unported");
 }
 
 namespace

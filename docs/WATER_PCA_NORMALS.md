@@ -32,6 +32,11 @@ and constant RGBA textures (0.125,0.25,0.375,0.5), (0.625,0.75,0.875,1), and
 | PCA | (-.75,-.5,-.25,0) | (.25,.5,.75,1) | (.96875,.46875,.6875) | (1.875,-.125,1.75) |
 | PCA_U | (-1,-.625,-.125,.25) | (0,.375,.875,1.25) | (1.09375,.3125,.75) | (2.375,-.75,2) |
 
+PCA_M (blob 10) takes one sample of each texture minus 0.5 and the frame's rows
+times 1.6; its normal `1.6 (mean + A.. + B.. - 0.5) + 0.4 N` is not normalized.
+With the fixture A = (-.375,-.25,-.125,0) and B = (.125,.25,.375,.5) give
+R = (.734375,.421875,.46875) and the normal (.375,-.125,.35).
+
 The expected final normals are (0.73018858,-0.04867924,0.68150934) and
 (0.69705699,-0.22012326,0.64949536); the latter includes the 0.0625 noise blend.
 Unused coefficient rows contain large sentinel values to catch accidental

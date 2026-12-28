@@ -1,7 +1,8 @@
 // OpenBFME. GPL-3.0.
 //
-// Retail watershader.fxo: bump/specular blobs 8/9 and the PCA/PCA_U normal
-// reconstruction from pixel blobs 0/3. Coefficient layout/interpolation comes
+// Retail watershader.fxo: bump/specular blobs 8/9, the PCA/PCA_U normal
+// reconstruction from pixel blobs 0/3, PCA_M's from 10/11 and the one ps_1_1
+// program of the _L techniques. Coefficient layout/interpolation comes
 // from the matched BFME2 water loader/samplers (WaterGeometry.cpp).
 // S-035: omitted reflections/shadows, Godot
 // TIME and bilinear terrain depth prevent full target technique parity.
@@ -35,7 +36,11 @@ uniform float output_gamma = 2.2;
 
 // PCA coefficient tracks: mean then X/Y/Z for basis groups 0..2. Explicit
 // texel fetch and successor interpolation match the BFME2 CPU samplers.
-uniform int pca_mode = 0;
+uniform int pca_mode = 0; // 1 PCA, 2 PCA_U, 3 PCA_M
+// PCA_L, BumpSpecular_L and DefaultTechnique_L: the environment map moved by the raw bump texel, a tenth of the waves, no light
+uniform bool low_technique = false;
+uniform float low_bump_env = 0.05;
+uniform float low_bump_uv_scale = 1.0;
 uniform bool wave_geometry_enabled = false;
 uniform float wave_time_scale = 1.0;
 uniform vec4 gerstner0 = vec4(1.0,0.1,0.1,0.5);
@@ -104,12 +109,13 @@ void vertex() {
 			gerstner(gerstner0,direction,point,fract(point.x)*0.0005,steepness,offset,v_wave_normal);
 			gerstner(gerstner1,normalize(direction+turn),point,fract(point.y)*0.0003,steepness,offset,v_wave_normal);
 			gerstner(gerstner2,normalize(direction-turn),point,fract(point.z)*0.0003,steepness,offset,v_wave_normal);
-			if(pca_mode==2) offset.xy *= 0.75;
+			if(pca_mode>=2) offset.xy *= 0.75;
 			v_wave_normal=normalize(v_wave_normal);
 		}
 		v_depth=point.z+offset.z-CUSTOM0.z;
 		float crest=pow(max((offset.z-0.2)/3.8,0.0),2.0);
 		float edge=1.0;
+		if(pca_mode==3) edge=0.75;
 		if(pca_mode==2 && CUSTOM0.w>0.0) edge=distance_to_shore<=CUSTOM0.w*0.5 ? 0.75 : (CUSTOM0.w-distance_to_shore)/(CUSTOM0.w*0.5);
 		v_froth += crest*((100.0-v_depth)/100.0)*edge + max((15.0-v_depth)/30.0,0.0);
 		world += vec3(offset.x,offset.z,-offset.y);
@@ -153,7 +159,24 @@ void fragment() {
 	vec3 eye_g = normalize(CAMERA_POSITION_WORLD - v_world_position);
 	vec3 eye = vec3(eye_g.x, -eye_g.z, eye_g.y);
 	vec3 half_vector = normalize(eye + light_direction);
-	if (pca_mode != 0) {
+	if (low_technique) {
+		n = vec3(0.0, 0.0, 1.0);
+		vec2 bump = texture(bump_tex, b0 * low_bump_uv_scale).rg;
+		col = texture(sky_tex, base * env_uv_scale + low_bump_env * bump).rgb * material_diffuse.rgb * dimming + 0.1 * texture(wave_tex, w0).rgb;
+	} else if (pca_mode == 3) {
+		// PCA_M: one sample of each basis texture, no unit normal and no highlight. The coefficients are the frame's times 1.6 and the mean takes
+		// the textures' half bias (BFME2 0x48103A, 0x4812E1).
+		vec2 uv0 = vec2(dot(base, d0), dot(base, vec2(-d0.y, d0.x))) * pca_uv_scale.x;
+		vec4 bases03 = texture(pca_tex0, uv0) - vec4(0.5);
+		vec4 bases47 = texture(pca_tex1, uv0) - vec4(0.5);
+		vec3 reconstructed = pca_coefficient(0).xyz - vec3(0.5)
+			+ vec3(dot(pca_coefficient(1), bases03), dot(pca_coefficient(2), bases03), dot(pca_coefficient(3), bases03))
+			+ vec3(dot(pca_coefficient(4), bases47), dot(pca_coefficient(5), bases47), dot(pca_coefficient(6), bases47));
+		n = reconstructed * 1.6 + v_wave_normal * 0.4;
+		vec3 env = texture(sky_tex, base * env_uv_scale + reflection_perturbation * n.xy).rgb;
+		col = env * material_diffuse.rgb * (2.0 * dimming) * light_color * clamp(dot(n, light_direction), 0.0, 1.0)
+			+ v_froth * texture(pca_froth_tex, v_world * pca_wave_uv_scale.x).rgb * texture(pca_froth_tex, v_world * pca_wave_uv_scale.y).rgb;
+	} else if (pca_mode != 0) {
 		// Retail PCA / PCA_U pixel blobs 0 / 3, with interpolated geometric normal.
 		// c0..c6 consume only two basis groups; texture 3 augments both in PCA_U.
 		// See docs/WATER_PCA_NORMALS.md and tests/water_normal_test.gd.

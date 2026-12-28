@@ -234,8 +234,12 @@ void GameLODManager::applyStaticLODLevel(int level, const OptionPreferences &pre
 	s.minParticleSkipPriority = info.minParticleSkipPriority;
 	if (m_bfme1)
 	{
-		// [S-3402]: BFME1's StaticGameLOD has no terrain technique or shader row (kBfme1StaticGameLODFields: UsePixelShaders, UseLightMap), so the record's
+		// [S-3402]: BFME1's StaticGameLOD has no model, terrain technique or shader row (kBfme1StaticGameLODFields: UsePixelShaders, UseLightMap), so the record's
 		// RotWK defaults and, for Custom, the missing keys of RotWK's advanced page say nothing about BFME1: its games keep the full tier
+		s.modelLOD = 3;
+		s.lowestModelLOD = false;
+		s.animationDetail = 4; // BFME1 has the row; what reads it there is not traced
+		s.waterLOD = 3; // BFME1's reader is not traced
 		s.useTerrainNormalMap = true;
 		s.terrainLOD = 2;
 		s.shaderLOD = 2;
@@ -248,14 +252,15 @@ std::string GameLODManager::unappliedEffects()
 {
 	return "[S-3402] the detail level drives the particle cap and priorities, texture reduction (models loaded afterwards), health bars, Godot object shadow maps and, from "
 		   "the next game loaded, the terrain's technique (normal map, clouds, macro texture, light scale), the props, the classic materials' DefaultW3D.fx "
-		   "replacement and the object light scale; not drawn: retail stencil and decal shadows, heat effects, model / animation / water detail, "
-		   "distance-dependent terrain textures, the lower techniques of the FX materials, tank tracks, the decal style; BFME1's levels change neither the "
-		   "terrain, the materials nor the props (its own rows UsePixelShaders, UseLightMap and ShowProps are read, not drawn)";
+		   "replacement, the technique of the FX materials, the object light scale and Model Detail's model files, draw modules and trees, Animation Detail's variety in the hordes and Water Detail's grid, material and technique of the standing water and the rivers it leaves out; not drawn: retail stencil and decal shadows, heat effects, "
+		   "the water's reflections and soft edge, the lowest models of horde members, their number of models and textures, "
+		   "distance-dependent terrain textures, the lower technique of the GPU particles, tank tracks, the decal style; BFME1's levels change neither the "
+		   "models, the animations, the terrain, the water, the materials nor the props (its own rows AnimationDetail, UsePixelShaders, UseLightMap and ShowProps are read, not drawn)";
 }
 
 bool GameLODManager::advancedOptionDrawn(int index)
 {
-	return index == 2 || index == 3 || index == 4 || index == 6 || index == 7 || index == 8;
+	return index >= 0 && index < kAdvancedOptionCount;
 }
 
 int GameLODManager::init(const OptionPreferences &prefs, std::string *stop)
