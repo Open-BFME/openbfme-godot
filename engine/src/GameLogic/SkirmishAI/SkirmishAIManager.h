@@ -154,7 +154,8 @@ public:
 	void objectLeftWorld(Object &obj);
 	// RW 0x6A9D9C / RW 0x6A99CB themselves, also called by Object's team change (RW 0x697C09: the controlling player changes), the capture (RW 0x854712 /
 	// 0x85474D), CommandSetUpgrade (RW 0x8B7C8E / 0x8B7C9A) and the AIPlayer's Upgrade_RingHero check (RW 0x8F0E34 / 0x8F0E41). The object's + 0x4D0 byte they
-	// test first is DozerAIUpdate's phantom structure flag (makePhantomStructureInert RW 0x88D0D8 / NotInert RW 0x88D123), which the port never sets
+	// test first is DozerAIUpdate's phantom structure flag (makePhantomStructureInert RW 0x88D0D8 / NotInert RW 0x88D123): a planned building that waits out
+	// of the world for its dozer has no event, whatever happens to it (its owner may change); its placement registers it through objectEnteredWorld
 	void objectAdded(Object &obj);
 	void objectRemoved(Object &obj);
 	// lane DECOMP-3: the player info record of a player (manager + 0xA3C, RW 0x6A9999); null without one
@@ -281,6 +282,7 @@ private:
 	void updateTasks(AISkirmishGroup &g);
 	void updateAI(AISkirmishPlayer &ai, AISkirmishGroup &g);
 	AISkirmishPlayer *eventAI(const Object &obj);
+	void addObject(Object &obj); ///< RW 0x6A9D9C after its test of the phantom structure flag
 	// lane AI5: the AI of a player whatever its state (the record's listeners keep listening after a shutdown); null without one
 	AISkirmishPlayer *listenerAI(int playerIndex);
 

@@ -13,9 +13,11 @@
 #include "Common/XferSave.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/TooltipUpgrade.h"
+#include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Object/Object.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -133,4 +135,46 @@ TEST_CASE("TooltipUpgrade: single override, donor removal semantics, and v1/v2 x
 	mods[0]->xfer(v1Loader);
 	CHECK(v1Loader.atEnd() == true);
 	CHECK(mods[0]->isAlreadyUpgraded() == false);
+}
+
+TEST_CASE("TooltipUpgrade: a whole game saved with the unported shell loads with the held upgrade's tooltip, and without it unapplied")
+{
+	for (bool held : { true, false })
+	{
+		CAPTURE(held);
+		TooltipUpgradeWorld world;
+		Object *hub = world.spawn("TestWallHub", 40.0f, 40.0f);
+		REQUIRE(hub != nullptr);
+		const ObjectID id = hub->getID();
+		// the game as it was before the port: shells in the modules' places, the upgrade granted to no effect
+		for (TooltipUpgrade *ported : tooltipUpgradesOf(*hub))
+		{
+			hub->friend_replaceModule(ported, std::make_unique<UnportedBehaviorModule>(hub, ported->getModuleData(), MODULEINTERFACE_UPGRADE));
+		}
+		REQUIRE(tooltipUpgradesOf(*hub).empty());
+		if (held)
+		{
+			hub->giveUpgrade(TheUpgradeCenter->findUpgrade("Upgrade_Trebuchet"));
+		}
+		REQUIRE(TooltipUpgrade::displayNameOf(*hub) == "");
+		std::vector<std::uint8_t> saved;
+		std::string error;
+		REQUIRE_MESSAGE(world.logic->saveSnapshot(saved, &error), error);
+
+		// the second round is a save of the loaded game: the port's own layout, which changes nothing more
+		for (int round = 0; round < 2; ++round)
+		{
+			CAPTURE(round);
+			REQUIRE_MESSAGE(world.logic->loadSnapshot(saved, &error), error);
+			hub = world.logic->findObjectByID(id); // the load makes the objects again
+			REQUIRE(hub != nullptr);
+			const std::vector<TooltipUpgrade *> mods = tooltipUpgradesOf(*hub);
+			REQUIRE(mods.size() == 2);
+			CHECK(mods[0]->isAlreadyUpgraded() == held);
+			CHECK(mods[1]->isAlreadyUpgraded() == false);
+			CHECK(TooltipUpgrade::displayNameOf(*hub) == (held ? "OBJECT:TrebuchetWallHub" : ""));
+			CHECK(TooltipUpgrade::descriptionOf(*hub) == (held ? "CONTROLBAR:TrebuchetWallHubDesc" : ""));
+			REQUIRE_MESSAGE(world.logic->saveSnapshot(saved, &error), error);
+		}
+	}
 }
