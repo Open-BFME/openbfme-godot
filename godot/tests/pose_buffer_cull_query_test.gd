@@ -30,12 +30,20 @@ func _from_first_pivot(buffer: PackedFloat32Array) -> PackedFloat32Array:
 	return out
 
 
-func _record(inst: Node3D, label: String) -> void:
-	var cpu: Array = inst.get_draw_buffers()
-	var resources: Array = []
+## what each draw item submitted: one MultiMesh, or the runner's readback of it and the item's fading copies (pose_buffer_test.gd)
+func _resources(inst: Node3D, cpu: Array) -> Array:
+	if not cpu.is_empty() and cpu[0].has("resource"):
+		return cpu.map(func(d): return d.resource)
+	var out: Array = []
 	for child in inst.get_children():
 		if child is MultiMeshInstance3D:
-			resources.append(child.multimesh)
+			out.append(child.multimesh)
+	return out
+
+
+func _record(inst: Node3D, label: String) -> void:
+	var cpu: Array = inst.get_draw_buffers()
+	var resources := _resources(inst, cpu)
 	_check(resources.size() == cpu.size(), label + ": resource count")
 	var draws: Array = []
 	for k in cpu.size():
@@ -92,10 +100,7 @@ func _run() -> void:
 		_record(inst, mode + ":returned")
 		_check(inst.get_stats().pose_evaluations == 1, "A evaluated on return")
 		_check(Array(inst.get_draw_buffers()[draw].order) == [0, 1], mode + ": previously cached pose restores membership")
-		var resources: Array = []
-		for child in inst.get_children():
-			if child is MultiMeshInstance3D:
-				resources.append(child.multimesh)
+		var resources := _resources(inst, inst.get_draw_buffers())
 		_check(resources[draw].visible_instance_count == 2, mode + ": returned resource draws both instances")
 		_check(inst.get_errors().is_empty(), "no engine errors")
 		inst.free()
