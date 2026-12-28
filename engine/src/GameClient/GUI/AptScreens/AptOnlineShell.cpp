@@ -2699,6 +2699,8 @@ void AptOnlineShell::fitSlotsToTakenMap()
 void AptOnlineShell::lobbyChanged()
 {
 	// the gadgets changed the model: the differences go to the lobby (the host's setup and the slots that are not players', a player's own slot)
+	const bool startsReset = m_startsReset;
+	m_startsReset = false;
 	SkirmishGameSetup *model = setupModel();
 	if (!m_client || !model || !m_client->inGame())
 	{
@@ -2706,12 +2708,12 @@ void AptOnlineShell::lobbyChanged()
 	}
 	const SkirmishGameInfo &now = model->info();
 	const SkirmishGameInfo &was = m_client->gameInfo();
-	if (m_client->amIHost() && (now.mapName != was.mapName || now.gameMode != was.gameMode || now.scenario != was.scenario ||
+	if (m_client->amIHost() && (startsReset || now.mapName != was.mapName || now.gameMode != was.gameMode || now.scenario != was.scenario ||
 								   now.resumeSave != was.resumeSave || now.resumeHash != was.resumeHash || now.startingCash != was.startingCash ||
 								   now.superweaponRestriction != was.superweaponRestriction || now.legendaryHeroes != was.legendaryHeroes ||
 								   now.scaleCommandPoints != was.scaleCommandPoints || now.rules != was.rules || now.cheatModeOn() != was.cheatModeOn()))
 	{
-		m_client->setSetup(now);
+		m_client->setSetup(now, startsReset);
 	}
 	for (int i = 0; i < MAX_SLOTS; ++i)
 	{
