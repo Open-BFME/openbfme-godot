@@ -141,6 +141,7 @@ std::string W3DShaderKey::Id() const
 	if (OcclusionPass) id += "_occl" + std::to_string(OcclusionPass); // lane OCCLUDE-1
 	if (SelectionDecals) id += "_sel"; // lane SELWALL-1
 	if (Vegetation) id += "_veg";
+	if (Fx && FxTechnique != W3D_FX_TECHNIQUE_HIGH) id += FxTechnique == W3D_FX_TECHNIQUE_LOW ? "_fxl" : "_fxm";
 	return id;
 }
 
@@ -310,7 +311,20 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	line("varying vec3 v_wview;");
 	// One flat varying carries per-instance lighting and team colour (separate scalars exceed the location budget).
 	line("varying flat vec3 v_instance;"); // x infantry light, y fog fraction, z packed house colour
-	if (k.Fx)
+	const bool fxLow = k.Fx && k.FxTechnique == W3D_FX_TECHNIQUE_LOW;
+	const bool fxMedium = k.Fx && k.FxTechnique == W3D_FX_TECHNIQUE_MEDIUM;
+	if (fxLow || fxMedium)
+	{
+		// normalmapped.fxo's lower techniques: the light the vertex shader sums up (Default_L oD0, Default_M oT4), and for Default_M the tangent-space
+		// light vector of light 1 (oT2) and half vector of light 0 (oT3), interpolated and not renormalized
+		line("varying vec3 v_fxlit;");
+		if (fxMedium)
+		{
+			line("varying vec3 v_lt1;");
+			line("varying vec3 v_ht0;");
+		}
+	}
+	else if (k.Fx)
 	{
 		// normalmapped.fxo vs_2_0 (blob 22) oT1..oT3 / oT4..oT6: per light the tangent-space light vector and the normalized
 		// tangent-space half vector, interpolated and used by the pixel shader WITHOUT renormalization. The six vec3s would take
@@ -471,7 +485,34 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	line("\tv_wnrm = normalize(MODEL_NORMAL_MATRIX * NORMAL);");
 	line("\tv_wview = mat3(INV_VIEW_MATRIX) * normalize(v_vpos);");
 	line("\tvec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;");
-	if (k.Fx)
+	// Default_L (vs_1_1 blobs 30 / 31) and Default_M (vs_2_0 blobs 26 / 27) of normalmapped.fxo: (sum(Light.Color * max(N.L, 0)) + point light) *
+	// DiffuseColor + AmbientLight * AmbientColor; Default_L sums the three lights and halves and saturates the result (a colour register), Default_M sums
+	// lights 0 and 2 and hands the result over as a texture coordinate. No vertex colour is read
+	auto fxVertexLight = [&]() {
+		line("\t\tbool inf = mod(v_instance.x, 2.0) > 0.5;");
+		line("\t\tmat3 lc = inf ? w3d_lcol_inf : w3d_lcol_obj;");
+		line("\t\tmat3 ld = inf ? w3d_ldir_inf : w3d_ldir_obj;");
+		line("\t\tvec3 amb = inf ? w3d_amb_inf : w3d_amb_obj;");
+		line("\t\tlc[0] += w3d_tint; lc[1] += w3d_tint; lc[2] += w3d_tint; amb += w3d_tint;");
+		line("\t\tlc *= v_instance.y; amb *= v_instance.y;"); // lane VISUAL-2: the fogged light environment
+		line("\t\tvec3 dsum = lc[0] * max(dot(wn, ld[0]), 0.0) + lc[2] * max(dot(wn, ld[2]), 0.0);");
+		if (fxLow) line("\t\tdsum += lc[1] * max(dot(wn, ld[1]), 0.0);");
+		for (int i = 0; i < 4; ++i) // the dynamic light pool in the place of the effect's PointLight, as in the other techniques
+		{
+			const std::string pulse = "w3d_pulse" + std::to_string(i);
+			line("\t\tdsum += w3d_dynamic_light(" + pulse + ", " + pulse + "_col, v_vpos, v_vnrm);");
+		}
+		line(fxMedium ? "\t\tv_fxlit = dsum * w3d_diffuse.rgb + amb * w3d_ambient_mat;"
+			: "\t\tv_fxlit = clamp((dsum * w3d_diffuse.rgb + amb * w3d_ambient_mat) * 0.5, 0.0, 1.0);");
+	};
+	if (fxLow)
+	{
+		line("\t{");
+		line("\t\tvec3 wn = normalize(mat3(MODEL_MATRIX) * NORMAL);");
+		fxVertexLight();
+		line("\t}");
+	}
+	else if (k.Fx)
 	{
 		// blob 22: world normal / binormal / tangent (World * vector, normalized), frame x = -binormal, y = -tangent, z = normal;
 		// L_t = (L.-B, L.-T, L.N); H_t = normalize(((V + L).-B, (V + L).-T, (V + L).N)) with V = normalize(eye - position)
@@ -490,28 +531,37 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 			line("\t\tvec3 fy = cross(wn, fx);");
 		}
 		line("\t\tvec3 vv = normalize(CAMERA_POSITION_WORLD - wpos);");
-		line("\t\tmat3 ld = mod(v_instance.x, 2.0) > 0.5 ? w3d_ldir_inf : w3d_ldir_obj;");
-		for (int i = 0; i < 3; ++i)
+		if (fxMedium)
 		{
-			const std::string si = std::to_string(i);
-			if (i == 1)
+			fxVertexLight();
+			line("\t\tv_lt1 = vec3(dot(ld[1], fx), dot(ld[1], fy), dot(ld[1], wn));");
+			line("\t\tv_ht0 = normalize(vec3(dot(vv + ld[0], fx), dot(vv + ld[0], fy), dot(vv + ld[0], wn)));");
+		}
+		else
+		{
+			line("\t\tmat3 ld = mod(v_instance.x, 2.0) > 0.5 ? w3d_ldir_inf : w3d_ldir_obj;");
+			for (int i = 0; i < 3; ++i)
 			{
-				// v_lt1 is not contiguous in its two packs: write the components (same values as the vec3 assignment)
-				line("\t\tv_light0.w = dot(ld[1], fx); v_light1.xy = vec2(dot(ld[1], fy), dot(ld[1], wn));");
-			}
-			else
-			{
-				line("\t\tv_lt" + si + " = vec3(dot(ld[" + si + "], fx), dot(ld[" + si + "], fy), dot(ld[" + si + "], wn));");
-			}
-			if (i == 0)
-			{
-				// v_ht0 is not contiguous either (v_light1.zw + v_light2.x)
-				line("\t\tvec3 ht = normalize(vec3(dot(vv + ld[0], fx), dot(vv + ld[0], fy), dot(vv + ld[0], wn)));");
-				line("\t\tv_light1.zw = ht.xy; v_light2.x = ht.z;");
-			}
-			else
-			{
-				line("\t\tv_ht" + si + " = normalize(vec3(dot(vv + ld[" + si + "], fx), dot(vv + ld[" + si + "], fy), dot(vv + ld[" + si + "], wn)));");
+				const std::string si = std::to_string(i);
+				if (i == 1)
+				{
+					// v_lt1 is not contiguous in its two packs: write the components (same values as the vec3 assignment)
+					line("\t\tv_light0.w = dot(ld[1], fx); v_light1.xy = vec2(dot(ld[1], fy), dot(ld[1], wn));");
+				}
+				else
+				{
+					line("\t\tv_lt" + si + " = vec3(dot(ld[" + si + "], fx), dot(ld[" + si + "], fy), dot(ld[" + si + "], wn));");
+				}
+				if (i == 0)
+				{
+					// v_ht0 is not contiguous either (v_light1.zw + v_light2.x)
+					line("\t\tvec3 ht = normalize(vec3(dot(vv + ld[0], fx), dot(vv + ld[0], fy), dot(vv + ld[0], wn)));");
+					line("\t\tv_light1.zw = ht.xy; v_light2.x = ht.z;");
+				}
+				else
+				{
+					line("\t\tv_ht" + si + " = normalize(vec3(dot(vv + ld[" + si + "], fx), dot(vv + ld[" + si + "], fy), dot(vv + ld[" + si + "], wn)));");
+				}
 			}
 		}
 		line("\t}");
@@ -657,13 +707,8 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	}
 	if (k.Tex[1]) line("\tt1 = texture(w3d_tex1, uvs1);");
 	line("\tvec4 cur;");
-	if (k.Fx)
-	{
-		// normalmapped.fxo ps_2_0 (blob 6 of tools/render/d3d9_disasm.py): n = normalize(2 * normal texel - 1 with xy * BumpScale) in the
-		// frame x = -binormal, y = -tangent, z = normal; per light L (toward the light) and H = normalize(V + L) in that frame:
-		// colour = tex * oD0 * 2 + sum(Light.Color * (tex * DiffuseColor * [N.L > 0] N.L + SpecularColor * pow(N.H, SpecularExponent) * [N.H > 0][N.L > 0]))
-		// with oD0.rgb = saturate(AmbientLight * AmbientColor * 0.5) (the preshader's c5 and the vertex shader's 0.5), alpha = tex.a
-		// (oD0.a = OpacityOverride * 0.5, doubled). The cloud texture factor is not applied (S-390).
+	// normalmapped.fxo's normal texel: n = normalize(2 * texel - 1 with xy * BumpScale)
+	auto fxNormal = [&]() {
 		if (k.NormalMap)
 		{
 			line("\tvec3 nt = texture(w3d_normal, uvs0).rgb * 2.0 - 1.0;");
@@ -674,6 +719,34 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		{
 			line("\tvec3 nt = vec3(0.0, 0.0, 1.0);");
 		}
+	};
+	if (fxLow)
+	{
+		// normalmapped.fxo Default_L (ps_1_1 blob 28): colour = tex * oD0 * 2, alpha = tex.a (oD0.a = OpacityOverride)
+		line("\tcur = vec4(t0.rgb * v_fxlit * 2.0, t0.a);");
+	}
+	else if (fxMedium)
+	{
+		// normalmapped.fxo Default_M (ps_2_0 blob 24): colour = tex * oT4 + tex * Light1.Color * DiffuseColor * [N.L1 > 0] N.L1
+		// + Light0.Color * SpecularColor * pow(N.H0, SpecularExponent) * [N.H0 > 0][N.L1 > 0], alpha = tex.a. The effect does mix the two lights:
+		// the highlight is light 0's (the constant c7 and oT3), hidden where light 1 (oT2) does not reach
+		fxNormal();
+		line("\tmat3 lc = mod(v_instance.x, 2.0) > 0.5 ? w3d_lcol_inf : w3d_lcol_obj;");
+		line("\tlc[0] += w3d_tint; lc[1] += w3d_tint;");
+		line("\tlc *= v_instance.y;"); // lane VISUAL-2: the fogged light environment
+		line("\tfloat ndl = dot(nt, v_lt1);");
+		line("\tfloat ndh = dot(nt, v_ht0);");
+		line("\tfloat sp = (ndh > 0.0 && ndl > 0.0) ? pow(ndh, w3d_shininess) : 0.0;");
+		line("\tcur = vec4(t0.rgb * (v_fxlit + lc[1] * w3d_diffuse.rgb * max(ndl, 0.0)) + lc[0] * w3d_spec_color * sp, t0.a);");
+	}
+	else if (k.Fx)
+	{
+		// normalmapped.fxo ps_2_0 (blob 6 of tools/render/d3d9_disasm.py): n = normalize(2 * normal texel - 1 with xy * BumpScale) in the
+		// frame x = -binormal, y = -tangent, z = normal; per light L (toward the light) and H = normalize(V + L) in that frame:
+		// colour = tex * oD0 * 2 + sum(Light.Color * (tex * DiffuseColor * [N.L > 0] N.L + SpecularColor * pow(N.H, SpecularExponent) * [N.H > 0][N.L > 0]))
+		// with oD0.rgb = saturate(AmbientLight * AmbientColor * 0.5) (the preshader's c5 and the vertex shader's 0.5), alpha = tex.a
+		// (oD0.a = OpacityOverride * 0.5, doubled). The cloud texture factor is not applied (S-390).
+		fxNormal();
 		line("\tvec3 lts[3] = vec3[3](v_lt0, v_lt1, v_lt2);");
 		line("\tvec3 hts[3] = vec3[3](v_ht0, v_ht1, v_ht2);");
 		line("\tbool inf = mod(v_instance.x, 2.0) > 0.5;");

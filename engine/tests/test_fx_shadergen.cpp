@@ -92,7 +92,7 @@ TEST_CASE("fx shader budget: every sprite, mesh and GPU particle variant fits an
 		{
 			const std::string key = "gpu " + std::to_string(shader) + " 0 " + std::to_string(soft);
 			CAPTURE(key);
-			const std::string code = FXShaderGen::GpuShader(shader, soft != 0);
+			const std::string code = FXShaderGen::GpuShader(shader, soft != 0, false);
 			const auto hash = Sha256::hash(code.data(), code.size());
 			const auto it = golden.find(key);
 			REQUIRE(it != golden.end());

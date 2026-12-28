@@ -95,6 +95,10 @@ public:
 	// lane FX-3 round 2: soft particles (fade by the depth distance to the opaque scene; presentation beyond retail). false: retail's exact look
 	void set_soft_particles(bool enabled);
 	bool get_soft_particles() const { return m_soft; }
+	// The static level's ShaderLOD (0 Low .. 3 UltraHigh), which picks gpuparticle.fxo's technique (FX_GpuParticle_Low). GameWorld sets the loaded game's;
+	// a player of its own (viewer, test) draws at High
+	void set_shader_lod(int64_t lod);
+	int64_t get_shader_lod() const { return m_shaderLOD; }
 	bool is_paused() const { return m_paused; }
 	void set_max_particles(int64_t count);
 	// lane OPTS-2: the static detail level's particle limits (GameLODManager's state: GlobalData + 0xAC8 MaxParticleCount, the manager's + 0x17A0
@@ -173,6 +177,8 @@ private:
 	bool m_summaryEnabled = false; ///< lane RENDER-4
 	Array m_summary;
 	bool m_soft = true; ///< lane FX-3 round 2 (set from the project setting in the constructor)
+	int m_shaderLOD = 2;
+	void rebuildSlots(); // the shaders changed: every slot makes its node and material again at the next upload
 	Ref<Shader> shaderFor(const std::string &key, const std::string &code);
 	Ref<Shader> spriteShaderFor(int shader, bool ground);
 	Ref<Shader> gpuShaderFor(int shader);

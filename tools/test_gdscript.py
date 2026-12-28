@@ -106,7 +106,7 @@ ALLOWLIST = {
     "child_output_test.gd": "a child process's line ends on every system; synthetic lines and Godot's own --version",
     "bfme1_launch_args_test.gd": "command-line parsing only; no game is started",
     "cah_camera_test.gd": "camera geometry against synthetic bounds",
-    "detail_tiers_test.gd": "Options' Terrain and Shader Detail reach GameWorld and the terrain shader; synthetic detail levels and shell/game stubs",
+    "detail_tiers_test.gd": "Options' Terrain, Shader, Model, Animation and Water Detail reach GameWorld and the terrain shader; synthetic detail levels and shell/game stubs",
     "menustyle_settings_test.gd": "temporary Options.ini and shell/game spies",
     "net_score_continue_test.gd": "score transitions against shell/audio stubs",
     "object_shadow_margin_test.gd": "W3DInstancer shadow pose margin and object_shadows.gd LOD wiring without retail assets",
@@ -147,6 +147,7 @@ DENYLIST = {
     "water_normal_test.gd": "manual: requires GPU rendering for fixed-input water normals",
     "draw_cull_test.gd": "manual: requires GPU rendering and a frame_pre_draw for the draw-cull compaction",
     "standing_water_test.gd": "manual: requires private retail assets and GPU water rendering",
+    "water_detail_test.gd": "manual: requires private retail assets",
     "ini_error_in_extension_test.gd": "manual: requires private retail assets (a synthetic mod INI over a retail map)",
     "map_fog_cleared_test.gd": "manual: requires private retail assets (the fog of a retail map)",
     "map_water_ini_error_test.gd": "manual: requires private retail assets (a synthetic mod water.ini over a retail map)",
@@ -171,7 +172,9 @@ DENYLIST = {
     "replay_refusal_test.gd": "manual: mixed stub checks and retail replay subprocess; not wholly asset-free",
     "windows_crash_test.gd": "manual: destructive Windows debug crash/minidump probe; explicit opt-in required",
     "edainfactions1_test.gd": "manual: needs the Edain 4.8.5.3 install (OPENBFME_EDAIN_INSTALL); without it the script only parses",
+    "gpu_particle_detail_test.gd": "manual: a loaded game's GPU particles per Shader Detail; needs the retail files",
     "unit_upgrade_visuals_test.gd": "manual: GPU readback of real unit upgrade materials; needs the retail files",
+    "fx_material_detail_test.gd": "manual: a loaded game's building materials per Shader Detail; needs the retail files",
 }
 ENGINE_ERRORS = re.compile(r"(?m)^\s*(?:SCRIPT ERROR|ERROR):")
 

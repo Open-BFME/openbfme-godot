@@ -223,7 +223,11 @@ std::string meshShader(int shader, bool soft)
 // bytecode). Inputs per instance: MODEL_MATRIX origin = particle position (SAGE space, the node sits at the identity), COLOR = (life, seed, 0, 0),
 // INSTANCE_CUSTOM = (vel.xyz, birth frame). The blend comes from the preshader of Draw.ShaderType: 1 ADDITIVE ONE/ONE, 3 ALPHA
 // SRCALPHA/INVSRCALPHA, anything else DESTCOLOR/ZERO; depth test LEQUAL, no depth write, no alpha test.
-std::string gpuShader(int shaderType, bool soft)
+//
+// `low`: technique `Default_L` (vs_1_1 blob 11, ps_1_1 blob 10), the same render states and simpler formulas: the velocity is not damped and gravity
+// counts in full (age * (v + drift + age * gravity)), the size grows by its rate alone, the turn rates are the minimum of their range times the
+// particle's seed, the frames start at the first one and do not blend into each other, the colour keys take no random scale, and there is no fog.
+std::string gpuShader(int shaderType, bool soft, bool low)
 {
 	const char *blend = shaderType == PARTICLE_SHADER_ADDITIVE ? "blend_add" : (shaderType == PARTICLE_SHADER_ALPHA ? "blend_mix" : "blend_mul");
 	std::string s = "shader_type spatial;\nrender_mode unshaded, cull_disabled, skip_vertex_transform, fog_disabled, shadows_disabled, depth_draw_never, ";
@@ -256,10 +260,12 @@ const vec2 CORNER_UV[4] = vec2[4](vec2(0.0, 1.0), vec2(1.0, 1.0), vec2(1.0, 0.0)
 
 varying vec4 vcol;
 varying vec2 uv0;
-varying vec2 uv1;
-varying float lerp_t;
 )GLSL";
-	const bool fogged = shaderType == PARTICLE_SHADER_ALPHA;
+	if (!low)
+	{
+		s += "varying vec2 uv1;\nvarying float lerp_t;\n";
+	}
+	const bool fogged = shaderType == PARTICLE_SHADER_ALPHA && !low;
 	if (fogged)
 	{
 		// lane RENDER-4 (S-1651): gpuparticle.fxo's alpha pixel shader (ps_2_0 blob 7) fogs: rgb = lerp(Fog colour, tex * colour, saturate(fog)), the factor
@@ -295,7 +301,22 @@ void vertex() {
 	float n = age / life;
 	float dead = (life < age) ? 1.0 : 0.0;
 	int corner = int(floor(UV2.x * (1.0 - dead) + 0.5));
+)GLSL";
+	s += low ? R"GLSL(
+	float zrot0 = rndk(seed, 1.375) * (z_rot.y - z_rot.x) + z_rot.x;
+	float thz = wrap_angle((seed - 8.0) * z_rot_rate.x * age * 0.1 + zrot0);
+	float xyrot0 = rndk(seed, 6.1875) * (xy_rot.y - xy_rot.x) + xy_rot.x;
+	float thxy = wrap_angle((seed - 5.0) * xy_rot_rate.x * age * 0.1 + xyrot0);
 
+	vec3 d = age * (vel + drift + age * gravity);
+	float cxy = cos(thxy);
+	float sxy = sin(thxy);
+	vec3 p = p0 + vec3(cxy * d.x + sxy * d.y, cxy * d.y - sxy * d.x, d.z);
+
+	float size0 = rndk(seed, 2.0625) * (size_u.y - size_u.x) + size_u.x;
+	float sr0 = rndk(seed, 7.5625) * (size_rate.y - size_rate.x) + size_rate.x;
+	float size = age * sr0 + size0;
+)GLSL" : R"GLSL(
 	float zrot0 = rndk(seed, 1.375) * (z_rot.y - z_rot.x) + z_rot.x;
 	float zdamp = rndk(seed, 2.75) * (z_rot_damp.y - z_rot_damp.x) + z_rot_damp.x;
 	float rate_rnd = rndk(seed, 10.3125);
@@ -318,7 +339,8 @@ void vertex() {
 	float srd = rnd_k48 * (size_rate_damp.y - size_rate_damp.x) + size_rate_damp.x;
 	float sr0 = rndk(seed, 7.5625) * (size_rate.y - size_rate.x) + size_rate.x;
 	float size = (age * sr0) * (n * srd) + size0;
-
+)GLSL";
+	s += R"GLSL(
 	vec2 cr = CORNER[corner];
 	float cz = cos(thz);
 	float sz = sin(thz);
@@ -344,7 +366,16 @@ void vertex() {
 	float fpr = tex_layout.x;
 	float inv_fpr = 1.0 / fpr;
 	float fpr_m1 = fpr - 1.0;
-	float multi = (tf > 1.0) ? 1.0 : 0.0;
+)GLSL";
+	s += low ? R"GLSL(	float g_cur = fract(floor(age * speed_mult) * inv_tf) * tf_m1;
+	uv0 = frame_uv(g_cur, fpr, inv_fpr, fpr_m1, corner);
+
+	// colour keys over the age (TimeKeys in frames)
+	vec4 k0 = color_keys[0];
+	vec4 k1 = color_keys[1];
+	vec4 k2 = color_keys[2];
+	vec4 k3 = color_keys[3];
+)GLSL" : R"GLSL(	float multi = (tf > 1.0) ? 1.0 : 0.0;
 	float f = floor(rnd_k48 * tf) + floor(age * speed_mult);
 	float g_cur = fract(f * inv_tf) * tf_m1;
 	float g_next = fract((f + 1.0) * inv_tf) * tf_m1;
@@ -360,7 +391,8 @@ void vertex() {
 	vec4 k3 = color_keys[3];
 	vec4 k1 = vec4(clamp(color_keys[1].rgb + scalar, 0.0, 1.0), clamp(color_keys[1].a, 0.0, 1.0));
 	vec4 k2 = vec4(clamp(color_keys[2].rgb + scalar, 0.0, 1.0), clamp(color_keys[2].a, 0.0, 1.0));
-	float t0 = time_keys.x;
+)GLSL";
+	s += R"GLSL(	float t0 = time_keys.x;
 	float t1 = time_keys.y;
 	float t2 = time_keys.z;
 	float t3 = time_keys.w;
@@ -374,7 +406,13 @@ void vertex() {
 	col = (age <= t2) ? seg2 : col;
 	col = (age <= t1) ? seg1 : col;
 	col = (age <= t0) ? k0 : col;
-	vcol = col;
+)GLSL";
+	s += low ? R"GLSL(	vcol = clamp(col, 0.0, 1.0); // oD0 saturates
+}
+
+void fragment() {
+	vec4 c = texture(tex, uv0) * vcol;
+)GLSL" : R"GLSL(	vcol = col;
 }
 
 void fragment() {
@@ -417,6 +455,6 @@ void fragment() {
 
 std::string SpriteShader(int shader, bool ground, bool soft) { return spriteShader(shader, ground, soft); }
 std::string MeshShader(int shader, bool soft) { return meshShader(shader, soft); }
-std::string GpuShader(int shaderType, bool soft) { return gpuShader(shaderType, soft); }
+std::string GpuShader(int shaderType, bool soft, bool low) { return gpuShader(shaderType, soft, low); }
 
 } // namespace FXShaderGen

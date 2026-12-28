@@ -18,7 +18,7 @@ std::string SpriteShader(int shader, bool ground, bool soft);
 // QuadDraw / ButterflyDraw / Streak / Lightning meshes (vertices generated on the CPU).
 std::string MeshShader(int shader, bool soft);
 
-// GpuDraw (gpuparticle.fxo technique Default); `shaderType` is the draw's ShaderType word.
-std::string GpuShader(int shaderType, bool soft);
+// GpuDraw (gpuparticle.fxo technique Default, or Default_L with `low`: FX_GpuParticle_Low, fxtechnique.h); `shaderType` is the draw's ShaderType word.
+std::string GpuShader(int shaderType, bool soft, bool low);
 
 } // namespace FXShaderGen
