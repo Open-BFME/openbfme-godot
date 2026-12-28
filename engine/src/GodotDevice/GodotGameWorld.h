@@ -544,7 +544,7 @@ public:
 	// lane GPUPERF-2: the draw culling of the live and the static objects' instancers (W3DInstancer::set_draw_culling) on / off (default on)
 	void set_draw_culling(bool enabled);
 	bool get_draw_culling() const { return m_drawCulling; }
-	// Horde members are drawn with the lighter versions of their model where its triangles are smaller than a pixel (W3DInstancer::Set_Level_Models, stop
+	// Horde members are drawn with the lighter versions of their model where its triangles are smaller than 4 pixels (W3DInstancer::Set_Level_Models, stop
 	// S-7777); default on, taken by the next load. Drawing only: nothing of the simulation reads it
 	void set_model_levels(bool enabled) { m_modelLevels = enabled; }
 	bool get_model_levels() const { return m_modelLevels; }

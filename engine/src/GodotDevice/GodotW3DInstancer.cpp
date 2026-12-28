@@ -1571,7 +1571,7 @@ void W3DInstancer::build_levels(Model &m, Dictionary &report, PackedStringArray 
 		e["used"] = why.empty();
 		if (why.empty())
 		{
-			e["pixels_per_unit"] = m.Levels.PixelsPerUnit(m.Levels.Count() - 1);
+			e["pixels_per_unit"] = m.Levels.PixelsPerUnit(m.Levels.Count() - 1, W3D_MODEL_LEVEL_PIXELS);
 		}
 		else
 		{
@@ -1644,7 +1644,7 @@ void W3DInstancer::build_levels(Model &m, Dictionary &report, PackedStringArray 
 		}
 		line(name, triangles, why);
 	}
-	if (const int level = m.Levels.Choose(kShadowTexelsPerUnit))
+	if (const int level = m.Levels.Choose(kShadowTexelsPerUnit, W3D_MODEL_LEVEL_TEXELS))
 	{
 		for (DrawItem *d : full) d->ShadowMesh = d->Lighter[level - 1].Mesh;
 	}
@@ -1653,7 +1653,7 @@ void W3DInstancer::build_levels(Model &m, Dictionary &report, PackedStringArray 
 		warn_stop(W3D_Model_Levels_Stop());
 	}
 	report["levels"] = levels;
-	report["shadow_level"] = m.Levels.Choose(kShadowTexelsPerUnit);
+	report["shadow_level"] = m.Levels.Choose(kShadowTexelsPerUnit, W3D_MODEL_LEVEL_TEXELS);
 }
 
 W3DInstancer::LevelBatch &W3DInstancer::level_batch(DrawItem &d, int level)
@@ -3194,7 +3194,7 @@ void W3DInstancer::compute_in_view(const std::vector<Plane> &planes, const Trans
 				if (mp->Levels.Count() > 1 && camera.PixelsPerUnit > 0.0)
 				{
 					const double depth = camera.Orthogonal ? 1.0 : std::max(1.0, (double)(centre - camera.Origin).dot(camera.Forward));
-					level = mp->Levels.Choose(camera.PixelsPerUnit * scale / depth);
+					level = mp->Levels.Choose(camera.PixelsPerUnit * scale / depth, W3D_MODEL_LEVEL_PIXELS);
 				}
 				InView[(size_t)id] = (std::uint8_t)(1 + level);
 			}
