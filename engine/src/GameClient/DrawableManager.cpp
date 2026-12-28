@@ -404,6 +404,12 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 				m_deselectHandler(ev.object, ev.frame);
 			}
 			break;
+		case ClientEvent::HERO_NOTICE: // AnnounceBirthAndDeathBehavior (RW 0x6A03A9)
+			if (m_heroNoticeHandler)
+			{
+				m_heroNoticeHandler(ev.name, ev.ownerIndex);
+			}
+			break;
 		}
 	}
 }

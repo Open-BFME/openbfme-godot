@@ -341,7 +341,10 @@ func _run_single_player() -> bool:
 	var entries: Array = game.solo_play_entries()
 	entries.sort()
 	var expected := ["BonusCampaign." + ("bttn" if unlocked else "bttnDisabled"), "Expansion1Campaign.bttn", "LoadGame.bttn", "Skirmish.bttn", "WarOfTheRing.bttn"]
-	return _check(entries == expected, "the Solo Play list's entries %s are retail's %s (Options.ini BCU %s)" % [entries, expected, unlocked])
+	if game.BFME2_CAMPAIGNS:
+		expected.append_array(["EvilCampaign.bttn", "GoodCampaign.bttn"]) # lane BFME2CAMP1: the BFME2 campaigns are entries of the same list
+		expected.sort()
+	return _check(entries == expected, "the Solo Play list's entries %s are retail's and the BFME2 campaigns' %s (Options.ini BCU %s)" % [entries, expected, unlocked])
 
 
 func _run_eight() -> bool:

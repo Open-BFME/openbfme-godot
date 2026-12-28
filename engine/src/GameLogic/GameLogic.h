@@ -162,6 +162,9 @@ public:
 	// RW 0x69560B: profile statistics are recorded before the normal kill-score gates.
 	virtual void createAHeroKill(Object &, Object &) {}
 	virtual void heroAttacked(Object &obj) { (void)obj; }
+	// AnnounceBirthAndDeathBehavior (RW 0x888439 / 0x888453): the InGameUI's hero notices HeroInitialSpawn and HeroDeath (RW 0x6A1C9E / 0x6A1CE2)
+	virtual void announceBirth(Object &obj) { (void)obj; }
+	virtual void announceDeath(Object &obj) { (void)obj; }
 	virtual void deselectDrawable(Object &obj) { (void)obj; }
 	// lane EVADAMAGE-1, RW 0x67B4B7's Eva half: a qualifying hit (ShouldPlayUnderAttackEva) on a local object, with the logic's part of the choice
 	// (GameLogic/Object/EvaDamageNotice.h); the client picks the event, keeps the drawable's far frame and reports it to TheEva
@@ -1078,6 +1081,9 @@ public:
 	// while an Objects load runs: the saved object table (an id outside it names no object of the snapshot, even when the creations made one) and the
 	// staged links; both null otherwise
 	const std::set<ObjectID> *snapshotObjectTable() const { return m_snapshotTable; }
+	// true while loadSnapshot makes the saved objects again. Retail makes them for the neutral player (RW 0x630BEC .. 0x630C02, the team RW 0x630CAA hands
+	// to newObject) and restores the owner afterwards; the port makes them with their saved team, so an onCreate that tests its owner asks this
+	bool creatingSnapshotObjects() const { return m_creatingSnapshotObjects; }
 	bool stagingSnapshotLinks() const { return m_snapshotLinks != nullptr; }
 	void stageSnapshotLink(SnapshotLink link) { m_snapshotLinks->push_back(std::move(link)); }
 	// the acceptance stops of SAVE-4b's blocks (S-4190 .. S-4193), reported with the snapshot's (CommandLogLoad::stopLines)
@@ -1223,6 +1229,7 @@ private:
 	std::function<bool(const BehaviorModule &)> m_snapshotOmit; // lane SAVE-4b (tests)
 	const std::set<ObjectID> *m_snapshotTable = nullptr;    // lane SAVE-4b: see snapshotObjectTable
 	std::vector<SnapshotLink> *m_snapshotLinks = nullptr;   // lane SAVE-4b: see stagingSnapshotLinks
+	bool m_creatingSnapshotObjects = false;                 // see creatingSnapshotObjects
 	void installSnapshotLinks(std::vector<SnapshotLink> &links); // lane SAVE-4b: validate both sides of every staged link, then install them
 	void validateTunnelNetworks(const std::vector<std::unique_ptr<TunnelTracker>> &networks); // lane SAVE-4b (obfme:TunnelTracker)
 	void deleteObjectForLoad(Object *obj); // lane SAVE-4b: the object goes without its death (GameLogic::reset's per-object step)
