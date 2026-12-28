@@ -1192,7 +1192,7 @@ func _fx_player(fs: RefCounted) -> void:
 	var unverified: PackedStringArray = fx.get_unverified()
 	var joined := "\n".join(unverified)
 	_check(joined.contains("S-093") and joined.contains("S-190"), "the S-093 and S-190 stop lines are reported")
-	# lane RENDER-4: the fog is applied (S-1651); the S-198 line keeps the GPU particles' unfogged blends
+	# lane RENDER-4: the fog is applied (S-1651); the S-198 line names the rule of the CPU and the GPU particles
 	_check(joined.contains("S-198: the CPU particles fog as RW 0x9620b7"), "the S-198 fog line is reported")
 	fx.free()
 

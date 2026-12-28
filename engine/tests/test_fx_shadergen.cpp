@@ -1,6 +1,7 @@
 // OpenBFME unit tests: every particle and FX shader FXPlayer can build (Libraries/WWVegas/WW3D2/fxshadergen.h)
 // fits Intel's 29 varying locations, and its text is byte-identical to the pre-move builders in GodotFXPlayer.cpp
-// (engine/tests/data/fxshadergen_v1.txt holds SHA-256 + length recorded from that implementation).
+// (engine/tests/data/fxshadergen_v1.txt holds SHA-256 + length recorded from that implementation), except for the GPU particles that are not ALPHA:
+// theirs were recorded again when they took the map's fog (S-198, test_gpu_particle_fog.cpp).
 
 #include "doctest.h"
 
@@ -100,7 +101,7 @@ TEST_CASE("fx shader budget: every sprite, mesh and GPU particle variant fits an
 			CHECK(code.size() == it->second.second);
 			const ShaderVaryings::Result count = ShaderVaryings::Count(code, key, [](const std::string &, std::string &) { return false; });
 			REQUIRE(count.ok);
-			CHECK(count.used == 15 + 4 + (shader == FXParticleSystem::PARTICLE_SHADER_ALPHA ? 1 : 0) + (soft ? 1 : 0)); // vcol, uv0, uv1, lerp_t (+ fog_range, soft_dist)
+			CHECK(count.used == 15 + 5 + (soft ? 1 : 0)); // vcol, uv0, uv1, lerp_t, fog_range (+ soft_dist)
 			if (count.used > worst)
 			{
 				worst = count.used;

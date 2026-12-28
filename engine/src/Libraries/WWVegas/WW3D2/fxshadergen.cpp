@@ -223,6 +223,16 @@ std::string meshShader(int shader, bool soft)
 // bytecode). Inputs per instance: MODEL_MATRIX origin = particle position (SAGE space, the node sits at the identity), COLOR = (life, seed, 0, 0),
 // INSTANCE_CUSTOM = (vel.xyz, birth frame). The blend comes from the preshader of Draw.ShaderType: 1 ADDITIVE ONE/ONE, 3 ALPHA
 // SRCALPHA/INVSRCALPHA, anything else DESTCOLOR/ZERO; depth test LEQUAL, no depth write, no alpha test.
+//
+// The map's hardware fog comes from the preshader that indexes PS_Array (S-198): with the fog on, 1 + (ShaderType is 1 or 2). Element 1 (ps_2_0 blob 7)
+// is lerp(Fog colour, tex * colour, saturate(fog)), element 2 (blob 8) is tex * colour * saturate(fog), toward black; element 0 (blob 6) draws without
+// fog. The factor is the vertex shader's, of the eye range (vs_2_0 blob 12, Fog[2] / Fog[3]).
+W3DHardwareFog::FogMode gpuFogModeFor(int shaderType)
+{
+	return shaderType == PARTICLE_SHADER_ADDITIVE || shaderType == PARTICLE_SHADER_ADDITIVE_ALPHA_TEST ? W3DHardwareFog::FOG_SCALE_FRAGMENT
+																									   : W3DHardwareFog::FOG_ENABLE;
+}
+
 std::string gpuShader(int shaderType, bool soft)
 {
 	const char *blend = shaderType == PARTICLE_SHADER_ADDITIVE ? "blend_add" : (shaderType == PARTICLE_SHADER_ALPHA ? "blend_mix" : "blend_mul");
@@ -259,13 +269,7 @@ varying vec2 uv0;
 varying vec2 uv1;
 varying float lerp_t;
 )GLSL";
-	const bool fogged = shaderType == PARTICLE_SHADER_ALPHA;
-	if (fogged)
-	{
-		// lane RENDER-4 (S-1651): gpuparticle.fxo's alpha pixel shader (ps_2_0 blob 7) fogs: rgb = lerp(Fog colour, tex * colour, saturate(fog)), the factor
-		// from the vertex shader's eye range (vs_2_0 blob 12, Fog[2] / Fog[3]); the other GPU blends are drawn without fog (S-1651)
-		s += W3DHardwareFog::GlslFor(W3DHardwareFog::FOG_ENABLE) + "varying float fog_range;\n";
-	}
+	s += W3DHardwareFog::GlslFor(gpuFogModeFor(shaderType)) + "varying float fog_range;\n";
 	if (soft)
 	{
 		s += softUniforms();
@@ -327,11 +331,8 @@ void vertex() {
 	vec3 up = INV_VIEW_MATRIX[1].xyz;
 	vec3 pg = vec3(p.x, p.z, -p.y) + size * (q.x * right + q.y * up);   // SAGE (x, y, z) -> Godot (x, z, -y)
 	VERTEX = (VIEW_MATRIX * vec4(pg, 1.0)).xyz;
+	fog_range = length(VERTEX);
 )GLSL";
-	if (fogged)
-	{
-		s += "\tfog_range = length(VERTEX);\n";
-	}
 	if (soft)
 	{
 		s += softDistance("size");
@@ -379,11 +380,8 @@ void vertex() {
 
 void fragment() {
 	vec4 c = mix(texture(tex, uv0), texture(tex, uv1), lerp_t) * vcol;
+	c.rgb = w3d_apply_fog(c.rgb, fog_range);
 )GLSL";
-	if (fogged)
-	{
-		s += "\tc.rgb = w3d_apply_fog(c.rgb, fog_range);\n";
-	}
 	if (soft)
 	{
 		// the preshader's three blends: ALPHA scales alpha, ADDITIVE the colour, the DESTCOLOR / ZERO rest moves toward white
