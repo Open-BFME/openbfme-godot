@@ -634,6 +634,9 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // 0x6EA1F2). Re-measured with OPENBFME_PERF1_REGEN=1 and verified bit-for-bit across 1, 2, 4, 6, and 20 threads in test_perf2_determinism.
 // pin: #676 (a porter's GiveUpgradeUpdate starts no search at its creation, RW 0x89FB64 / the empty onObjectCreated RW 0x63F3BF): the module's hashed state moves
 // the skirmish from frame 0; the big battle and the allied blob are unchanged. Re-measured on main b9102c9b + the fix with OPENBFME_PERF1_REGEN=1.
+// pin: banner carriers take their MorphCondition look and locomotor set as they join the horde (RW 0x86BF96 -> 0x89A5C5), not in their first update, and
+// the horde's own carrier takes the banner slot (RW 0x870409): the big battle moves from frame 144, the skirmish from frame 639, the allied blob is
+// unchanged. Re-measured on main a10eb1d2e + the fix with OPENBFME_PERF1_REGEN=1; the same main with other fixes and without this one keeps the old vectors.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
