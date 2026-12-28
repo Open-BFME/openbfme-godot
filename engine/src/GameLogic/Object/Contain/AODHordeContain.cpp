@@ -6,8 +6,8 @@
 #include "Common/INI.h"
 #include "Common/StateHash.h"
 #include "Common/Thing/ModuleFactory.h"
-#include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/AODCrushCollide.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/ObjectGeometry.h"
@@ -16,7 +16,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <stdexcept>
-#include <variant>
 
 void AODHordeContainModuleData::buildFieldParse(MultiIniFieldParse &p, unsigned baseOffset)
 {
@@ -95,9 +94,7 @@ void AODHordeContain::memberCollided(Object &, Object &other)
 	{
 		return;
 	}
-	const FieldValue *size = other.getTemplate()->getFinalOverride()->findField("DeadCollideSize");
-	const long long *value = size ? std::get_if<long long>(size) : nullptr; // without the row: SMALL (RW 0x73FFAF)
-	if (!value || *value != 2 || other.getID() == m_trackedLargeUnit)
+	if (AODCrushCollide::deadCollideSizeOf(other) != 2 || other.getID() == m_trackedLargeUnit)
 	{
 		return;
 	}

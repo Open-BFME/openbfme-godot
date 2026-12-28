@@ -73,10 +73,11 @@ int firingAConditionBit()
 	static const int bit = Construction::modelConditionIndex("FIRING_A");
 	return bit;
 }
+} // namespace
 
 // The victim's DeadCollideSize (RW ThingTemplate + 0x605: SMALL = 0, MEDIUM = 1, LARGE = 2). A template without the row is SMALL: the constructor's value
 // (RW 0x73FFAF). The INI load refuses any other name (RW 0x42E976), so a value of another kind here is an error of the port, never a size.
-int deadCollideSizeOf(const Object &obj)
+int AODCrushCollide::deadCollideSizeOf(const Object &obj)
 {
 	const FieldValue *v = obj.getTemplate()->getFinalOverride()->findField("DeadCollideSize"); // a map.ini may override the size
 	if (!v)
@@ -90,7 +91,6 @@ int deadCollideSizeOf(const Object &obj)
 	}
 	return (int)*i;
 }
-} // namespace
 
 void AODCrushCollideModuleData::buildFieldParse(MultiIniFieldParse &p)
 {

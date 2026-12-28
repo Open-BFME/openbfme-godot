@@ -82,6 +82,7 @@ public:
 	~AODCrushCollide() override = default;
 
 	static void registerClass(ModuleFactory &modules);
+	static int deadCollideSizeOf(const Object &obj); ///< template + 0x605: 0 SMALL, 1 MEDIUM, 2 LARGE; AODHordeContain asks it too
 
 	CollideModuleInterface *getCollide() override { return this; }
 	void onCollide(Object *other, const Coord3D *loc, const Coord3D *normal) override;
