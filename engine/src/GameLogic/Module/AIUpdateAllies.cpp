@@ -47,7 +47,7 @@ namespace
 const char *const kStopAllies =
 	"[S-785] allied clearing: moveAllies (RW 0x6F503B), the move-away handler (RW 0x66DA5F), getMoveAwayFromPath (RW 0x6FB231) and AI_MOVE_OUT_OF_THE_WAY (26) are ported; "
 	"the AI vslots 0x1B0 / 0x1B8 / 0x1BC are true / isIdle / isAttack (subclass overrides not ported); lane BACKLOG-1: the repeated-requester collision timer "
-	"(AI + 0x178), RW 0x5E39CE and RW 0x741675 with RotWK's temporary state RW 0x74168E, state 26's exit RW 0x74949C (the path destroyed); INFERENCE: state 26's update is the port's own (RW: the internal move's), RW 0x67C81E is ZH's LineInRegion, command 0x34 is a direct call";
+	"(AI + 0x178), RW 0x5E39CE and RW 0x741675 with RotWK's temporary state RW 0x74168E, state 26's exit RW 0x74949C (the path destroyed); state 26 reserves its path's end (RW 0x74E328, 0x748F12); INFERENCE: state 26's update is the port's own (RW: the internal move's), RW 0x67C81E is ZH's LineInRegion, command 0x34 is a direct call";
 
 int kindIndex(const char *name)
 {
@@ -110,6 +110,13 @@ public:
 		if (mv.path() == nullptr)
 		{
 			return STATE_FAILURE;
+		}
+		// RW 0x74E328 turns the destination adjustment on (+ 0x48) and takes the path's last node as the move's goal; the internal move then reserves it
+		// (onEnter RW 0x74DD15; the update puts the last node and its layer there, RW 0x748F12). The search only ends on a cell no other unit has reserved, so
+		// the adjustment itself (RW 0x6FE456) has nothing to move. Without the reservation the next unit asked to step aside ended on the same spot
+		if (const PathNode *end = mv.path()->getLastNode())
+		{
+			ai().world().pathfinder().updateGoal(ai().adapter(), end->getPosition(), end->getLayer());
 		}
 		mv.setGoalOnPath();
 		mv.setDesiredSpeed(AI_FAST_SPEED);

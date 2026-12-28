@@ -19,6 +19,7 @@
 #include "GameLogic/Damage.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AISpecialPowerUpdate.h"
+#include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Object/ExperienceTracker.h"
@@ -647,7 +648,9 @@ TEST_CASE("SUMMONLOC-1: end to end: a Hard computer's Dain summons his Royal Gua
 	// merge queue q29 (measured once on the merged tree and at each merge point): 23; community #113 moves it 22 -> 23 (its FlagCaptureSquad's draws, RW 0x9BC1A0,
 	// shift the shared random stream) and FBSIM-1 on that tree keeps 23
 	// merge queue q33 (measured at each merge point): #133's straight production exits move the scene's units and the shared random stream: 23 -> 22
-	CHECK(frame == 22);
+	// pin: a unit that steps aside reserves its new place (state 26, RW 0x74E328 / 0x748F12): the scene's units stand elsewhere and the shared random
+	// stream moves: 22 -> 27
+	CHECK(frame == 27);
 	CHECK(AISpecialPowerUpdate::stats().executedByType[11] == 1);
 }
 
@@ -687,7 +690,8 @@ TEST_CASE("AIPOW-1: end to end: a Hard computer's wounded Aragorn uses Athelas o
 	// on which the roll passes, as PATHPERF-1's corridor did; measured on the lane's tree): 23
 	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392) and WallHubTemplate map objects (RW 0x70EF74) move the random
 	// roll in AISpecialPowerUpdate back to frame 26 (was 23; previously 26 in merge queue q28).
-	CHECK(frame == 26);
+	// pin: a unit that steps aside reserves its new place (state 26, RW 0x74E328 / 0x748F12): the roll passes at 22 (26 -> 22)
+	CHECK(frame == 22);
 	CHECK(AISpecialPowerUpdate::stats().executedByType[10] == 1);
 	a.advance(10); // Athelas's heal lands a few frames after the cast
 	CHECK(AISpecialPowerUpdate::healthRatio(*mine) > wounded);    // healed
@@ -1176,7 +1180,8 @@ TEST_CASE("RAI-POW end to end: a Hard computer's Angmar Necromancer runs Soul Fr
 	// move the random stream) the roll passes at 23 from #226's merge point on
 	// pin: #646 (AIAttackState::update's dead / fleeing victim delegation, RW 0x00751438, and the inner states' isGoalObjectDestroyed checks, RW 0x008DBDFF, S-583; found by running this test at every merge since f610a58b, unchanged through c293f593) moves the random stream: the roll passes at 24 (23)
 	// pin: accuracy/game-start: under the retail game-start RNG stream (RW 0x605E03 / 0x609092 / 0x73173A) with the hordes placed inside cell 2 at (180, 0) and (190, 0), the roll passes at 23 (24 -> 23)
-	CHECK(frame == 23);
+	// pin: a unit that steps aside reserves its new place (state 26, RW 0x74E328 / 0x748F12): the roll passes at 26 (23 -> 26)
+	CHECK(frame == 26);
 	CHECK(AISpecialPowerUpdate::stats().executedByType[44] == 1);
 	REQUIRE(necro->getTeam());
 	const std::vector<Team::SpecialPowerRecord> &records = necro->getTeam()->specialPowerRecords();
@@ -1804,7 +1809,7 @@ TEST_CASE("RAI-POW-2: CITADEL (RW 0x9E6CCB) draws its point along the AI base ->
 	OPENBFME_REQUIRE_START(s);
 	Arena a;
 	std::string err;
-	REQUIRE_MESSAGE(a.start(*s, "FactionMen", 5501, &err), err);
+	REQUIRE_MESSAGE(a.start(*s, "FactionMen", 5502, &err), err);
 	REQUIRE(a.logic->shroud());
 	for (int i = 0; i < a.logic->players().getPlayerCount(); ++i)
 	{
@@ -1832,9 +1837,11 @@ TEST_CASE("RAI-POW-2: CITADEL (RW 0x9E6CCB) draws its point along the AI base ->
 	CHECK(cit->data()->m_commandButtonName == "Command_SpellBookCitadel");
 	readySpellPower(*book, *cit, a.logic->getFrame());
 	// the body: the target is the enemy record's first DOZER_FACTORY (the human's citadel); the two draws are RW 0x6D332C at "AISpellBookCitadel.cpp"
-	// lines 0x49 / 0x51, (0, 1) and (-1, 1), and the point is base + (target - base) * t1 with the perpendicular (t2 * dy, -t2 * dx) offset. For seed 5501
+	// lines 0x49 / 0x51, (0, 1) and (-1, 1), and the point is base + (target - base) * t1 with the perpendicular (t2 * dy, -t2 * dx) offset. For seed 5502
 	// the ported building-power placement test (type 0x67, RW 0x82E2DE / BFME2 0x81D94A) and generic location checks refuse both the point and the 15 .. 150
 	// random walk, so the decision answers no
+	// pin: a unit that steps aside reserves its new place (state 26, RW 0x74E328 / 0x748F12) moves the shared random stream: seed 5501's point is now accepted. This test
+	// needs a point that is refused and a walk that is refused too; 5502 is the first seed after 5501 with both, and the walk's ten steps are checked below
 	const Coord3D &base = ai->build.startPosition; // RW 0x8F0284 -> RW 0x90CD45
 	const Coord3D &goal = *citadel->getPosition();
 	const float dx = SimMath::subf32(goal.x, base.x), dy = SimMath::subf32(goal.y, base.y), dz = SimMath::subf32(goal.z, base.z);
@@ -1866,9 +1873,24 @@ TEST_CASE("RAI-POW-2: CITADEL (RW 0x9E6CCB) draws its point along the AI base ->
 	CHECK(cit->proposedLocationForTest().x == expected.x);
 	CHECK(cit->proposedLocationForTest().y == expected.y);
 	CHECK(cit->proposedLocationForTest().z == expected.z);
-	CHECK(ActionManager::canDoSpecialPowerAtLocation(*book, *cit->decision()->button, expected) == false); // ported 0x67 refuses seed 5501's point
+	CHECK(ActionManager::canDoSpecialPowerAtLocation(*book, *cit->decision()->button, expected) == false); // ported 0x67 refuses seed 5502's point
 	CHECK(yes == false);
-	CHECK(log.size() == 4); // the point's two draws, then RW 0xA01C9C's random walk's two: the walk tried and was refused too
+	REQUIRE(log.size() == 4); // the point's two draws, then RW 0xA01C9C's random walk's two: the walk tried and was refused too
+	// the walk itself: its two draws (lines 0x96 / 0x97) and each of its ten steps, 15 .. 150 from the point, refused by the same test
+	CHECK(log[2].file == "AISPecialPowerTargetAoE.cpp");
+	CHECK(log[2].line == 0x96);
+	CHECK(log[3].file == "AISPecialPowerTargetAoE.cpp");
+	CHECK(log[3].line == 0x97);
+	Coord3D dir{ log[2].rresult, log[3].rresult, 0.0f };
+	ObjectKnockback::normalize(dir);
+	for (int step = 1; step <= 10; ++step)
+	{
+		INFO("walk step " << step);
+		const float d = 15.0f * (float)step;
+		const Coord3D at{ SimMath::addf32(expected.x, SimMath::mulf32(dir.x, d)), SimMath::addf32(expected.y, SimMath::mulf32(dir.y, d)),
+			              SimMath::addf32(expected.z, SimMath::mulf32(dir.z, d)) };
+		CHECK(ActionManager::canDoSpecialPowerAtLocation(*book, *cit->decision()->button, at) == false);
+	}
 	// a human's spell book never decides (RW 0x6A950B: no skirmish AI for his player)
 	Player *humanPlayer = a.logic->players().getNthPlayer(a.human->getPlayerIndex());
 	REQUIRE(humanPlayer);
