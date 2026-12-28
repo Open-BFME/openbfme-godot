@@ -1919,6 +1919,16 @@ void AptSkirmish::populateScenarioCombo()
 	updateMapPreview();
 }
 
+void AptSkirmish::scenarioChosen()
+{
+	// RW 0x840593 (BFME2 0x83E1CC alike): the host's choice in StrategicScenarioType clears every slot's start (GameInfo::resetStartSpots, RW 0x8405DC)
+	// before the game takes the scenario: a start region counts within one scenario only
+	if (lobbyEditable(-1))
+	{
+		m_setup->resetStartSpots();
+	}
+}
+
 bool AptSkirmish::selectScenario(const std::string &name, bool notify)
 {
 	if (!m_livingWorld)
@@ -1932,6 +1942,10 @@ bool AptSkirmish::selectScenario(const std::string &name, bool notify)
 			m_scenario = name;
 			if (m_setup)
 			{
+				if (notify)
+				{
+					scenarioChosen();
+				}
 				m_setup->setWarScenario(name); // WOTR2 milestone 8: SI (+ 0x58)
 			}
 			if (m_scenarioCombo)
@@ -2995,6 +3009,7 @@ void AptSkirmish::onComboSelected(GameWindow *combo)
 			m_scenario = m_livingWorld->scenarios[(size_t)index].name;
 			if (m_setup)
 			{
+				scenarioChosen();
 				m_setup->setWarScenario(m_scenario); // WOTR2 milestone 8: SI (+ 0x58)
 			}
 			updateMapPreview();

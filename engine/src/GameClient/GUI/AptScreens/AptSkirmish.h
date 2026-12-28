@@ -364,6 +364,7 @@ private:
 	bool onStartSpotSelected(GameWindow *button, bool left);
 	// RW 0x845830's start position branch for a position index (a map spot, or a War of the Ring region index: lane WOTR-2)
 	bool startPositionClicked(int position, bool left);
+	void scenarioChosen(); ///< before the setup takes the scenario the local player chose: the host's choice clears the start regions
 	int nextSelectableStartSlot(int from) const; // RW 0x975C3A
 	// lane FB7-1: updateMapStartSpots (RW 0x7052BE with onLoadScreen 0, run by the screen update when a start position changed, RW 0x846BB9)
 	void updateMapStartSpots();

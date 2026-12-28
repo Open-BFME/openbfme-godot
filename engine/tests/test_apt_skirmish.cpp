@@ -2636,6 +2636,30 @@ TEST_CASE("retail strategic setup (WOTR-1): War of the Ring's Skirmish.apt shows
 	CHECK(gi.slots[1].startPos == -1);
 	CHECK(fx.screen->clickRegion(10, true));
 	CHECK(gi.slots[1].startPos == 10);
+	// another scenario: the start regions picked in the old one are gone (RW 0x840593: GameInfo::resetStartSpots before the scenario is taken), also a
+	// region the new scenario refuses, which no click could free
+	info.scenarios[0].regionCampaign = "DefaultCampaign";
+	GadgetComboBoxSetSelectedPos(combo, 0, false);
+	REQUIRE(fx.screen->selectedScenario() == "WOTRScenario044");
+	CHECK(gi.slots[0].startPos == -1);
+	CHECK(gi.slots[1].startPos == -1);
+	CHECK(fx.screen->regionHolders().empty());
+	CHECK(fx.screen->clickRegion(9, true));
+	CHECK(fx.screen->clickRegion(10, true));
+	REQUIRE(gi.slots[1].startPos == 10);
+	info.scenarios[1].disallowStartInRegions = { "Rohan", "Mordor" };
+	REQUIRE(fx.screen->selectScenario("WOTRScenario001"));
+	CHECK(gi.slots[0].startPos == -1);
+	CHECK(gi.slots[1].startPos == -1);
+	CHECK(fx.screen->regionHolders().empty());
+	CHECK(fx.screen->freeStartRegions() == std::vector<int>{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 });
+	info.scenarios[1].disallowStartInRegions = { "Rohan" };
+	CHECK(fx.screen->clickRegion(9, true));
+	CHECK(fx.screen->clickRegion(10, true));
+	// a scenario taken over from the game (a joiner's lobby) leaves the slots' starts alone
+	REQUIRE(fx.screen->selectScenario("WOTRScenario001", false));
+	CHECK(gi.slots[0].startPos == 9);
+	CHECK(gi.slots[1].startPos == 10);
 	// StartGame: two players fit the scenario, both placed; the message names it and carries the region indices
 	clickButton(fx, *start);
 	fx.tick(30);
