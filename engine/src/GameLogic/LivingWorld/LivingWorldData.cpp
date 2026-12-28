@@ -1255,6 +1255,28 @@ const Campaign *LivingWorldStores::findCampaign(const std::string &name) const
 	return nullptr;
 }
 
+bool LivingWorldStores::startRegionValid(const std::string &scenario, int region) const
+{
+	const Campaign *c = findCampaign(scenario);
+	const RegionCampaign *rc = c && c->scenario ? findRegionCampaign(c->scenario->regionCampaign) : nullptr;
+	if (!rc || region < 0 || region >= (int)rc->regions.size())
+	{
+		return false;
+	}
+	const std::string &name = rc->regions[(size_t)region].name;
+	for (const std::vector<std::string> *refused : { &c->scenario->disableRegions, &c->scenario->disallowStartInRegions })
+	{
+		for (const std::string &other : *refused)
+		{
+			if (equalsNoCase(other, name))
+			{
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
 std::vector<const Campaign *> LivingWorldStores::scenarios() const
 {
 	std::vector<const Campaign *> out;

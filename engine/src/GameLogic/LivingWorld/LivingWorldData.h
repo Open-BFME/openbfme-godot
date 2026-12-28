@@ -465,6 +465,9 @@ public:
 	const IconTemplate *findIcon(IconTemplate::Kind kind, const std::string &name) const;
 	// The scenarios (campaigns with a Scenario block) in definition order: the setup screen's list (RiskCampaign.ini's #include order)
 	std::vector<const Campaign *> scenarios() const;
+	// RW 0x975D3F in the War of the Ring mode: may a player start in `region` (an index of the scenario's region campaign)? The region exists, DisableRegions
+	// has not turned it off (+ 0x1C2) and it is not in DisallowStartInRegions (RW 0x97572C -> RW 0x902035)
+	bool startRegionValid(const std::string &scenario, int region) const;
 
 	// parse entry points (public for tests)
 	void parsePlayerTemplate(INI *ini);

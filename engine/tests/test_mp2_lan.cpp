@@ -1079,6 +1079,78 @@ TEST_CASE("mp2 lan (review): a flag byte other than 0 / 1 is an error in every m
 	CHECK(error.find("not 0 / 1") != std::string::npos);
 }
 
+TEST_CASE("mp2 lan: the host refuses a start position its game does not offer and keeps the request's other fields (RW 0x64A31E, RW 0x975D3F)")
+{
+	LANAPI::Options o;
+	o.lobbyPortBase = (std::uint16_t)(testPortBase() + 24);
+	o.lobbyPorts = 8;
+	o.broadcast = false;
+	o.extraTargets = { 0x7F000001u };
+	o.playerTemplateCount = 12;
+	o.colorCount = 10;
+	o.warRegionCount = [](const std::string &) { return 40; };
+	o.startPositionValid = [](const SkirmishGameInfo &info, int position) { return info.warOfTheRing() ? info.scenario == "First" || position == 30 : position < 4; };
+	const ProfileIdentity profile = profileFor("");
+	std::string error;
+	LANAPI host(profile, u"Host", o), join(profile, u"Joiner", o);
+	REQUIRE_MESSAGE(host.open(&error), error);
+	REQUIRE_MESSAGE(join.open(&error), error);
+	std::uint64_t clock = 1000;
+	auto run = [&](int ticks) {
+		for (int i = 0; i < ticks; ++i)
+		{
+			clock += 20;
+			host.update(clock);
+			join.update(clock);
+			NetSleepMilliseconds(1);
+		}
+	};
+	host.requestGameCreate(hostedGame());
+	join.requestGameJoinDirect({ 0x7F000001u, host.lobbyPort() });
+	run(40);
+	REQUIRE(join.currentGame());
+	auto slot = [&]() -> const SkirmishGameSlot & { return host.currentGame()->info.slots[1]; };
+	const int K = LANAPI::kKeep;
+	join.requestSlotOptions(3, 2, K, 1);
+	run(20);
+	REQUIRE(slot().startPos == 1);
+	// open play: the map has four starts
+	size_t errors = host.errors().size();
+	join.requestSlotOptions(4, K, K, 6);
+	run(20);
+	CHECK(host.errors().size() == errors + 1);
+	CHECK(slot().playerTemplate == 4);
+	CHECK(slot().color == 2);
+	CHECK(slot().startPos == 1);
+	// a War of the Ring: the region belongs to the scenario before
+	SkirmishGameInfo war = host.currentGame()->info;
+	war.gameMode = 1;
+	war.scenario = "First";
+	REQUIRE(host.hostSetOptions(war));
+	join.requestSlotOptions(K, K, K, 12);
+	run(20);
+	REQUIRE(slot().startPos == 12);
+	war = host.currentGame()->info;
+	war.scenario = "Second";
+	war.slots[1].startPos = -1;
+	REQUIRE(host.hostSetOptions(war));
+	errors = host.errors().size();
+	join.requestSlotOptions(5, K, K, 12);
+	run(20);
+	CHECK(host.errors().size() == errors + 1);
+	CHECK(slot().playerTemplate == 5);
+	CHECK(slot().startPos == -1);
+	CHECK(join.currentGame()->info.slots[1].startPos == -1);
+	// a region of the new scenario, and none (random), are taken
+	join.requestSlotOptions(K, K, K, 30);
+	run(20);
+	CHECK(slot().startPos == 30);
+	join.requestSlotOptions(K, K, K, -1);
+	run(20);
+	CHECK(slot().startPos == -1);
+	CHECK(host.errors().size() == errors + 1);
+}
+
 TEST_CASE("mp2 lan (review): every field of a slot request is kKeep, -1 or within its range, else the host refuses the request with an error and keeps "
 		  "the slot; full game options with a field out of range are refused by the player")
 {

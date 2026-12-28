@@ -1937,7 +1937,13 @@ bool LANAPI::handleSlotRequest(NetByteReader &r, const NetAddress &from)
 		return true;
 	}
 	SkirmishGameInfo info = m_current.info;
-	applySlotRequest(info, s, playerTemplate, color, team, startPos, handicap);
+	// RW 0x64A31E: asked from a screen that still showed another scenario or map, the position may be none of this game's
+	const bool startRefused = startPos >= 0 && m_options.startPositionValid && !m_options.startPositionValid(info, startPos);
+	if (startRefused)
+	{
+		m_errors.push_back("a slot request from " + from.text() + " with the start position " + std::to_string(startPos) + ", which this game does not offer: kept the slot's");
+	}
+	applySlotRequest(info, s, playerTemplate, color, team, startRefused ? kKeep : startPos, handicap);
 	hostSetOptions(info);
 	return true;
 }

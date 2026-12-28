@@ -394,6 +394,45 @@ void checkThrowsStartingWith(LivingWorldStores &s, const std::string &text, cons
 	}
 }
 
+TEST_CASE("wotr1 data: a start region exists, is enabled and is not in DisallowStartInRegions (RW 0x975D3F)")
+{
+	LivingWorldStores s;
+	parseText(s, R"(
+LivingWorldRegionCampaign StartWorld
+	Region Shire
+	End
+	Region Bree
+	End
+	Region Moria
+	End
+End
+LivingWorldCampaign Open
+	Scenario
+		RegionCampaign = StartWorld
+	End
+End
+LivingWorldCampaign Narrow
+	Scenario
+		RegionCampaign = StartWorld
+		DisableRegions = MORIA
+		DisallowStartInRegions = Bree
+	End
+End
+LivingWorldCampaign NoScenario
+End
+)");
+	for (int region = 0; region < 3; ++region)
+	{
+		CAPTURE(region);
+		CHECK(s.startRegionValid("Open", region));
+		CHECK(s.startRegionValid("Narrow", region) == (region == 0));
+	}
+	CHECK_FALSE(s.startRegionValid("Open", -1));
+	CHECK_FALSE(s.startRegionValid("Open", 3));
+	CHECK_FALSE(s.startRegionValid("NoScenario", 0));
+	CHECK_FALSE(s.startRegionValid("Unknown", 0));
+}
+
 TEST_CASE("wotr1 data: retail's refusals (unknown nugget, unknown player type, redefinition) and the unported-field stop")
 {
 	LivingWorldStores s;

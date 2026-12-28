@@ -4892,6 +4892,22 @@ int GameWorld::warRegionCount(const std::string &scenario) const
 	return rc ? (int)rc->regions.size() : -1;
 }
 
+bool GameWorld::startPositionValid(const SkirmishGameInfo &info, int position) const
+{
+	if (info.warOfTheRing())
+	{
+		return m_world && m_world->livingWorld().startRegionValid(info.scenario, position);
+	}
+	for (const MapCacheEntry &m : m_mapCache)
+	{
+		if (m.name == info.mapName)
+		{
+			return position >= 0 && position < m.numPlayers;
+		}
+	}
+	return true;
+}
+
 String GameWorld::net_profile_digest() const
 {
 	return toGodot(net_profile().digest); // lane ONLINE-2: what the lobby compares between players
@@ -8064,6 +8080,7 @@ Dictionary GameWorld::lan_open(const Dictionary &options)
 	o.validateCreateAHero = [this](const CreateAHeroHero &h, std::string *why) { return m_world->createAHeroSystem().validateHero(h, m_world->commands(), why); };
 	// WOTR2 milestone 8: a War of the Ring's start positions are the scenario's regions
 	o.warRegionCount = [this](const std::string &scenario) { return warRegionCount(scenario); };
+	o.startPositionValid = [this](const SkirmishGameInfo &info, int position) { return startPositionValid(info, position); };
 	// WOTR2 milestone 8 (step 4): a resumed LAN war: the script's check of this player's copy (wotr.gd resume_check: the save by its identity, loaded,
 	// its state hash compared); none: every resumed war is answered "cannot look"
 	if (options.has("resume_check"))

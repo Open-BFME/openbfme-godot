@@ -721,6 +721,8 @@ public:
 	bool onlineLimits(int &factions, int &colors) const;
 	// WOTR2 milestone 8: the regions of a War of the Ring scenario's region campaign (a LAN war's start positions), -1 when the stores have no such scenario
 	int warRegionCount(const std::string &scenario) const;
+	// RW 0x975D3F: a start position the game offers: a region the scenario starts players in, else one of the map's (a map not in the cache: not refused here)
+	bool startPositionValid(const SkirmishGameInfo &info, int position) const;
 	Dictionary prepare_replay(const String &path);
 	Dictionary start_replay(const Dictionary &options);
 	Dictionary replay_status() const;
