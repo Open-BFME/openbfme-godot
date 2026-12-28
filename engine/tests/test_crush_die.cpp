@@ -216,3 +216,43 @@ TEST_CASE("CrushDie: the crush sounds are audio events (RW 0x73B217): NoSound cl
 		CHECK_MESSAGE(err.find("Invalid Sound 'Sound_Misspelled'") != std::string::npos, err);
 	}
 }
+
+TEST_CASE("CrushDie: the crush points lie at half the victim's bounding circle (RW 0x889486), 0.005 for a victim without a shape (RW 0xAD2874)")
+{
+	SoundTable sounds;
+	combattest::CombatWorld world("");
+	const std::string err = world.w.load(std::string(kCrushDieIni) +
+		"Object WideCart\n  KindOf = VEHICLE\n  Geometry = BOX\n  GeometryMajorRadius = 10.0\n  GeometryMinorRadius = 30.0\n  GeometryHeight = 15.0\n"
+		"  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\n  Behavior = CrushDie ModuleTag_CrushDie\n  End\nEnd\n"
+		"Object ShapelessCart\n  KindOf = VEHICLE\n"
+		"  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\n  Behavior = CrushDie ModuleTag_CrushDie\n  End\nEnd\n",
+		INI_LOAD_OVERWRITE, "crush_die.ini");
+	REQUIRE_MESSAGE(err.empty(), err);
+	const int kFront = CombatNames::modelCondition("FRONTCRUSHED"), kBack = CombatNames::modelCondition("BACKCRUSHED");
+	struct Case
+	{
+		const char *cart;
+		float ahead;
+		bool back; ///< crushed as a whole, not only in front
+	};
+	float y = 100.0f;
+	// WideCart: circle sqrt(10^2 + 30^2) = 31.6, its front point 15.8 ahead: nearer than the centre from 7.9 on (from 2.5 with the major radius)
+	for (const Case &c : { Case{ "WideCart", 6.0f, true }, Case{ "WideCart", 9.0f, false }, Case{ "ShapelessCart", 0.25f, false } })
+	{
+		CAPTURE(c.cart);
+		CAPTURE(c.ahead);
+		Object *cart = world.unit(c.cart, 'A', 200.0f, y);
+		Object *crusher = world.unit("HeavyCrusher", 'B', 200.0f + c.ahead, y);
+		y += 100.0f;
+		REQUIRE(cart != nullptr);
+		REQUIRE(crusher != nullptr);
+		cart->setOrientation(0.0f);
+		DieModuleInterface::Event ev{};
+		ev.sourceId = crusher->getID();
+		ev.damageType = DAMAGE_CRUSH;
+		ev.deathType = DEATH_CRUSHED;
+		findCrushDie(*cart)->onDie(ev);
+		CHECK(cart->testModelCondition(kFront) == true);
+		CHECK(cart->testModelCondition(kBack) == c.back);
+	}
+}

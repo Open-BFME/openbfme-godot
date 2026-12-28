@@ -12,6 +12,7 @@
 #include "Common/RandomValue.h"
 #include "Common/Thing/ModuleFactory.h"
 #include "GameLogic/Combat/CombatNames.h"
+#include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/ContainParseHooks.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/FXEvents.h"
@@ -98,9 +99,9 @@ CrushType crushLocationCheck(const Object *crusherObject, const Object *victimOb
 	const Coord3D *pos = crusherObject->getPosition();
 	const Coord3D *otherPos = victimObject->getPosition();
 
-	const auto &shapes = victimObject->geometryShapes();
-	const float majorRadius = shapes.empty() ? 1.0f : shapes[0].majorRadius;
-	const float offsetDist = SimMath::mulf32(majorRadius, 0.5f);
+	// RW 0x889486: Object + 0xB8, the bounding circle of all the victim's shapes (RW 0xAD2860); a GeometryInfo without a shape has 0.01 (RW 0xAD2874)
+	const float circle = victimObject->geometryShapes().empty() ? 0.01f : CombatQueries::boundingCircleRadius(*victimObject);
+	const float offsetDist = SimMath::mulf32(circle, 0.5f);
 	const float offsetX = SimMath::mulf32(dirX, offsetDist);
 	const float offsetY = SimMath::mulf32(dirY, offsetDist);
 
