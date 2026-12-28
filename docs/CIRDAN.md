@@ -42,7 +42,13 @@ that needs slop to pass is hard-stopped and recorded instead of forced.
 | Deterministic rules | `engine/src/**`, `engine/tests/**`, `**` | `editions`, `golden-pins`, `determinism`, `sources`, `proof`, `game-files` (`REVIEW.md` rules 1–6 and 8) |
 | `correctness` (LLM) | `engine/src/**`, `engine/tests/**`, `godot/**`, `launcher/**`, `services/**`, `tools/**`, `.github/**`, `.cirdan/**` | Real bugs and `REVIEW.md` rules 1–5 and 8 on the full diff (`max_calls_per_pr: 10`) |
 | `golden-pins` (LLM) | `engine/tests/**`, `engine/src/GameLogic/**`, `engine/src/GameNetwork/**` (triggered when `.hashes` change) | Verifies golden pin updates match the gameplay change (`max_comments: 1`, `max_calls_per_pr: 3`) |
-| `edition-impact` (LLM) | `engine/src/**` (incremental diff from last reviewed head) | Cross-edition impact across BFME1, BFME2, and RotWK (`max_calls_per_pr: 6`) |
+| `edition-impact` (LLM) | `engine/src/**` (`skip_unchanged`, see below) | Cross-edition impact across BFME1, BFME2, and RotWK (`max_calls_per_pr: 6`) |
+
+Every check reads the pull request's own diff, never what its author merged in from the target branch. A check
+with `skip_unchanged` does not ask the model again while its prompt, the pull request's description and its part
+of the diff are byte for byte what it last passed: merging `main` costs an attempt only when `main` changed the
+same files. A check that failed, was cut off or had findings has not passed and reads everything again, and so
+does a second `/cirdan review` of the same commit.
 
 ## Security model
 
