@@ -1068,6 +1068,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	}
 	if (Floor) W3D_Apply_Floor_State(key);
 	key.AlphaOverride = AlphaOverride; // lane BUILD-5 r3
+	key.ObjectShroud = ObjectShroud;
 	key.SelectionDecals = SelectionDecals && key.Blend == W3D_GODOT_BLEND_OPAQUE && !AlphaOverride; // lane SELWALL-1: the generator's opaque surfaces only
 	if (KeyOnly)
 	{
@@ -1125,6 +1126,31 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	out.Material = mat;
 	out.Key = key;
 	return out;
+}
+
+std::string W3D_Material_Difference(const W3DShaderKey &a, const Ref<ShaderMaterial> &materialA, const W3DShaderKey &b, const Ref<ShaderMaterial> &materialB)
+{
+	auto code = [](W3DShaderKey key) {
+		key.Dual = false; // one or two bones per vertex
+		key.Tangents = key.Tangents && key.NormalMap;
+		return Generate_W3D_Shader_Code(key);
+	};
+	if (code(a) != code(b)) return "shader";
+	auto differs = [&](const char *name) { return materialA->get_shader_parameter(name) != materialB->get_shader_parameter(name); };
+	for (const char *name : { "w3d_tex0", "w3d_tex1", "w3d_normal", "w3d_hc_tex" })
+	{
+		if (differs(name)) return "texture";
+	}
+	for (const char *name : { "w3d_diffuse", "w3d_ambient_mat", "w3d_emissive", "w3d_spec_color" })
+	{
+		if (differs(name)) return "colour";
+	}
+	if (Vector3(materialA->get_shader_parameter("w3d_spec_color")) != Vector3() && differs("w3d_shininess")) return "shine"; // without a specular colour it is not seen
+	for (const char *name : { "w3d_alpha_ref", "w3d_bump", "w3d_m0r0", "w3d_m0r1", "w3d_m1r0", "w3d_m1r1" })
+	{
+		if (differs(name)) return name;
+	}
+	return std::string();
 }
 
 } // namespace godot

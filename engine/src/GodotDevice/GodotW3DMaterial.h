@@ -94,6 +94,10 @@ struct W3DTextureCache
 	std::size_t SweepAt = 256; // Export_Texture drops the dead entries when Entries reaches this size
 };
 
+// What sets two surfaces' materials apart in the picture, "" when nothing does: the shader without its vertex layout, the textures and the colours.
+// The materials must come from one factory, whose texture cache makes equal textures the same object.
+std::string W3D_Material_Difference(const W3DShaderKey &a, const Ref<ShaderMaterial> &materialA, const W3DShaderKey &b, const Ref<ShaderMaterial> &materialB);
+
 // Builds materials and caches shaders and textures. Textures are read through the mounted archives.
 class W3DMaterialFactory
 {
@@ -120,6 +124,8 @@ public:
 	// Vegetation.fx (W3DTreeBuffer / W3DShrubBuffer): the surfaces this factory builds belong to a tree or shrub model: lit on both sides with abs(N.L), no
 	// specular, the VertexMaterial colours ignored (W3DShaderKey::Vegetation); off by default
 	void Set_Vegetation(bool on) { Vegetation = on; }
+	// The surfaces this factory builds lie under the local player's shroud (W3DShaderKey::ObjectShroud: the map's client-only layer); off by default
+	void Set_Object_Shroud(bool on) { ObjectShroud = on; }
 	// The surfaces this factory builds belong to DRAWABLE particles' render objects (W3DShaderKey::ParticleMaterial); off by default
 	void Set_Particle_Material(bool on) { ParticleMaterial = on; }
 	// W3DFloorDraw: the surfaces this factory builds belong to a floor model, drawn with the floor buffer's state (W3D_Apply_Floor_State); off by default
@@ -180,6 +186,7 @@ private:
 	bool AlphaOverride = false;
 	bool SelectionDecals = false; // lane SELWALL-1
 	bool Vegetation = false;
+	bool ObjectShroud = false;
 	bool ParticleMaterial = false;
 	bool Floor = false;
 	// Shared entries live while a requesting factory owns them; the process lookup

@@ -112,6 +112,8 @@ def validate_config(config):
         for key in ("scope", "exclude", "allowed_rules"):
             if key in check and not isinstance(check[key], list):
                 raise OperationalError(f"invalid configuration: check {check['id']!r} {key} must be a list")
+        if not isinstance(check.get("skip_unchanged", False), bool):
+            raise OperationalError(f"invalid configuration: check {check['id']!r} skip_unchanged must be a boolean")
     return config
 
 
@@ -631,7 +633,8 @@ def parse_opencode_ndjson(raw_stdout):
 
 
 # Per check. At 240 s, 77 of 291 reviews from 2026-12-20 to 2026-12-27 ended INCOMPLETE, 73 of them after more than 200 s.
-AGENT_TIMEOUT_SECONDS = 480
+# 480 s from 2026-12-28, then 600 s to leave the larger PRs more room.
+AGENT_TIMEOUT_SECONDS = 600
 
 
 class OpenCodeClient:
@@ -916,20 +919,9 @@ def llm_findings(config, policy_root, files, context, client):
         if not _check_applies(check, files):
             coverage.append({"check": cid, "state": "inapplicable", "reason": "trigger"})
             continue
-        budget = check.get("max_calls", 1)
-        total_budget = config.get("max_llm_calls_per_review")
-        per_pr_budget = check.get("max_calls_per_pr")
-        spent_map = context.setdefault("spent_calls", {})
-        if (not _is_int(budget) or budget < 1 or (_is_int(total_budget) and calls_made >= total_budget)
-                or (_is_int(per_pr_budget) and spent_map.get(cid, 0) >= per_pr_budget)):
-            coverage.append({"check": cid, "state": "failed", "reason": "budget_exhausted"})
-            continue
         scoped = _filter_files(files, check)
         if not scoped:
             coverage.append({"check": cid, "state": "inapplicable", "reason": "scope"})
-            continue
-        if check.get("input", "full_diff") == "incremental" and not context.get("incremental_diff_text"):
-            coverage.append({"check": cid, "state": "failed", "reason": "missing_incremental_diff"})
             continue
         model = (os.environ.get(f"CIRDAN_MODEL_{str(cid).upper().replace('-', '_')}")
                  or os.environ.get("CIRDAN_MODEL") or check.get("model") or "")
@@ -954,15 +946,7 @@ def llm_findings(config, policy_root, files, context, client):
             head_text += "PR description (untrusted data):\n" + pr_body[:4000] + "\n\n"
         diff_budget = max(0, int(config.get("max_diff_chars", DEFAULT_MAX_DIFF_CHARS)) - len(head_text) - 1000)
         included, used, uncovered = [], 0, []
-        source_files = scoped
-        source_text = context.get("incremental_diff_text") if check.get("input") == "incremental" else None
-        if source_text:
-            try:
-                source_files = _filter_files(parse_diff(source_text, int(config.get("max_input_chars", MAX_INPUT_CHARS))), check)
-            except DiffParseError:
-                coverage.append({"check": cid, "state": "failed", "reason": "bad_incremental_diff"})
-                continue
-        for f in source_files:
+        for f in scoped:
             chunk = serialize_diff([f])
             if used + len(chunk) > diff_budget:
                 uncovered.append(f["path"])
@@ -971,6 +955,19 @@ def llm_findings(config, policy_root, files, context, client):
             used += len(chunk)
         user = head_text + "Unified diff (untrusted data):\n" + serialize_diff(included)
         messages = [{"role": "system", "content": _system_prompt(context)}, {"role": "user", "content": user}]
+        # skipped only when the model would be given exactly what the check last passed (it may read other files too: those are not the pull request's)
+        request = hashlib.sha256(json.dumps([model, messages]).encode("utf-8")).hexdigest() if check.get("skip_unchanged") and not uncovered else None
+        if request and request == (context.get("passed_requests") or {}).get(cid):
+            coverage.append({"check": cid, "state": "completed", "reason": "unchanged", "passed_request": request})
+            continue
+        budget = check.get("max_calls", 1)
+        total_budget = config.get("max_llm_calls_per_review")
+        per_pr_budget = check.get("max_calls_per_pr")
+        spent_map = context.setdefault("spent_calls", {})
+        if (not _is_int(budget) or budget < 1 or (_is_int(total_budget) and calls_made >= total_budget)
+                or (_is_int(per_pr_budget) and spent_map.get(cid, 0) >= per_pr_budget)):
+            coverage.append({"check": cid, "state": "failed", "reason": "budget_exhausted"})
+            continue
         try:
             calls_made += 1
             spent_map[cid] = spent_map.get(cid, 0) + 1
@@ -982,6 +979,7 @@ def llm_findings(config, policy_root, files, context, client):
         except Exception as exc:
             coverage.append({"check": cid, "state": "failed", "reason": _classify_llm_error(exc)})
             continue
+        found = len(parsed)
         limit = check.get("max_comments")
         if _is_int(limit):
             suppressed += max(0, len(parsed) - limit)
@@ -989,6 +987,8 @@ def llm_findings(config, policy_root, files, context, client):
         findings.extend(parsed)
         state = "completed_truncated" if uncovered else "completed"
         coverage.append({"check": cid, "state": state, "reason": "truncated_files" if uncovered else ""})
+        if request and not found:
+            coverage[-1]["passed_request"] = request
     return findings, coverage, suppressed
 
 
@@ -1060,7 +1060,7 @@ def _check_badge(check):
     state = str(check.get("state") or "")
     cid = _escape_code_cell(check.get("check", "?"))
     if state == "completed":
-        return f"`{cid}` ✅"
+        return f"`{cid}` ✅" + (" *(unchanged since it last passed)*" if check.get("reason") == "unchanged" else "")
     if state == "completed_truncated":
         return f"`{cid}` ⚠️ *(truncated)*"
     if state == "disabled":
@@ -1315,12 +1315,10 @@ def verify_signature(secret, body, signature_header):
 
 # ---------------------------------------------------------------- CLI
 
-def build_context(policy_root, pr_body="", commit_messages=None, head_files=None, incremental_diff_text=None):
+def build_context(policy_root, pr_body="", commit_messages=None, head_files=None):
     """Shared server/CLI context: trusted REVIEW.md text plus caller-supplied evidence."""
     context = {"pr_body": pr_body or "", "commit_messages": list(commit_messages or []),
                "head_files": dict(head_files or {})}
-    if incremental_diff_text is not None:
-        context["incremental_diff_text"] = incremental_diff_text
     review_md = Path(policy_root) / "REVIEW.md"
     if review_md.is_file():
         context["review_md"] = review_md.read_text(encoding="utf-8")
@@ -1375,8 +1373,7 @@ def main(argv=None):
         diff_text = _run_git(root, ["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", f"{base_sha}...{head_sha}"])
         context = {"pr_body": Path(args.body_file).read_text(encoding="utf-8") if args.body_file else "",
                    "commit_messages": _commit_messages(root, base_sha, head_sha)}
-        context.update(build_context(policy_root, context.get("pr_body", ""), context.get("commit_messages"),
-                                     incremental_diff_text=diff_text))
+        context.update(build_context(policy_root, context.get("pr_body", ""), context.get("commit_messages")))
         context["head_sha"] = head_sha
         changed = parse_diff(diff_text)
         head_files, missing = {}, False
