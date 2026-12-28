@@ -122,7 +122,7 @@ disables its Graphics list there; the online rows are enabled only when the onli
 | EAX3, High Audio Quality | Audio | retail (greyed: S-1913, S-2481) | `UseEAX3`, `AudioLOD` (kept) |
 | Mute in the background, Output device | Audio | OpenBFME | `OpenBFMEMuteUnfocused`, `OpenBFMEAudioDevice` |
 | Scroll Speed | Camera | retail | `ScrollFactor` |
-| Edge scrolling, Rotation speed, Max zoom-out, Free camera, Invert drag scrolling, Keep the mouse in the window | Camera | OpenBFME | `OpenBFME*` |
+| Edge scrolling, Rotation speed, Max zoom-out, Free camera, Invert drag scrolling, Battle lines, Keep the mouse in the window | Camera | OpenBFME | `OpenBFME*` |
 | Show All Health Bars | Interface | retail | `AllHealthBars` |
 | Health bars, Show the game clock, Interface scale | Interface | OpenBFME | `OpenBFMEHealthBars`, `OpenBFMEGameClock`, `OpenBFMEUIScale` |
 | Alternate mouse setup | Interface | retail key, OpenBFME row (RotWK 2.01's screen has no box for it) | `AlternateMouseSetup` |
@@ -224,6 +224,7 @@ another profile). Tabs:
 | | Max zoom-out: Original (1x), 1.5x, 2x, 2.5x, 3x retail's highest camera (ZOOM-1, stop S-3501) | `OpenBFMEMaxZoomOut` | 2.5 |
 | | Free camera: up to the map's size (Ctrl+Z in a game) | `OpenBFMEFreeCamera` | no |
 | | Invert drag scrolling | `OpenBFMEInvertDragScroll` | no |
+| | Battle lines (Enhanced, experimental; `docs/BATTLE-LINES.md`) | `OpenBFMEBattleLines` | no |
 | | Keep the mouse inside the window (in a game) | `OpenBFMEConfineMouse` | no |
 | Interface | Health bars: selected (retail) / selected and damaged / always (all players: every unit and building, infantry and cavalry included) | `OpenBFMEHealthBars` | retail |
 | | Health bars on infantry and cavalry too | `AllHealthBars` (retail) | no |

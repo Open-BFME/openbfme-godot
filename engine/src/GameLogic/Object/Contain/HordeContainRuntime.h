@@ -440,6 +440,9 @@ public:
 	// 1000% reaches the pikemen this way.
 	void applyFormationModifiers();
 	void removeFormationModifiers();
+	// Enhanced, not retail (HordeFiles.cpp, docs/BATTLE-LINES.md): the battalion stands `files` men wide until its next battle line or formation swap
+	bool canStandInFiles() const;
+	void standInFiles(int files);
 	// the stop line S-589
 	static const char *formationStopLine();
 	// ---- lane HORDE-2: the banner carrier (HordeBanner.cpp; RW 0x8719E4 / 0x870204) ----

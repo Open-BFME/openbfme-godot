@@ -2,6 +2,8 @@
 // See GameLogic/AI/AICommands.h.
 
 #include "GameLogic/AI/AICommands.h"
+#include "GameLogic/AI/BattleLine.h"
+#include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/RetailObjectWorld.h"
 #include "GameLogic/SimMath.h"
 
@@ -286,6 +288,10 @@ bool AICommands::formationMove(GameLogic &logic, const GameMessage &m)
 	// An assistant set explicitly (setFormationAssistant: the unit tests' synthetic worlds) wins over the registered world's, so a retail
 	// world left registered by another test cannot replace it; the game sets none and uses the world's FormationAssistant.ini
 	const auto &assistant = m_formations ? *m_formations : world->formations();
+	if (m.getArgumentCount() > 4)
+	{
+		return battleLineMove(logic, m, assistant);
+	}
 	auto slots = assistant.layout(logic, ids, type->integer, dest->location);
 	if (slots.empty())
 	{
@@ -321,6 +327,43 @@ bool AICommands::formationMove(GameLogic &logic, const GameMessage &m)
 	{
 		group.cohereMoveSpeed(false);
 	}
+	++m_stats.formationMoves;
+	return true;
+}
+
+// Enhanced-only: battle lines (docs/BATTLE-LINES.md). MSG_DO_MOVETO_FORMATION with the width of the front the player drew as a fifth argument; the third is a BattleLine::Shape. The
+// original game sends four arguments, and a game that is not Enhanced refuses the fifth. formationMove checked the first four.
+bool AICommands::battleLineMove(GameLogic &logic, const GameMessage &m, const FormationAssistant &data)
+{
+	const GameMessageArgument *width = arg(m, 4, ARGUMENTDATATYPE_REAL);
+	if (!logic.uber() || m.getArgumentCount() != 5 || !width || !BattleLine::validWidth(width->real) || !BattleLine::validShape(m.getArgument(2)->integer))
+	{
+		++m_stats.rejected;
+		return false;
+	}
+	const std::vector<ObjectID> ids = selection(logic, m.getPlayerIndex());
+	const float angle = m.getArgument(1)->real;
+	const std::vector<BattleLine::Place> places = BattleLine::arrange(logic, data, ids, m.getArgument(0)->location, angle, width->real, m.getArgument(2)->integer);
+	if (places.empty())
+	{
+		++m_stats.rejected;
+		return false;
+	}
+	std::vector<AIGroup::FormationSlotGoal> goals;
+	goals.reserve(places.size());
+	for (const BattleLine::Place &p : places)
+	{
+		if (p.files > 0)
+		{
+			dynamic_cast<HordeContain &>(*logic.findObjectByID(p.object)->getContain()).standInFiles(p.files);
+		}
+		goals.push_back(AIGroup::FormationSlotGoal{ p.object, p.position, p.files > 0 });
+	}
+	// the battalions reserve their places first, the others find theirs around them
+	std::stable_partition(goals.begin(), goals.end(), [](const AIGroup::FormationSlotGoal &g) { return g.exact; });
+	AIGroup group(logic, ids);
+	group.groupMoveToFormationSlots(goals, CMD_FROM_PLAYER, angle, m.getArgument(3)->boolean);
+	group.cohereMoveSpeed(false);
 	++m_stats.formationMoves;
 	return true;
 }
