@@ -11,7 +11,8 @@
 //     ShrinkTime (+0x0C), GrowDelay (+0x10), GrowTime (+0x14) (all RW 0x73A429 parseDurationUnsignedInt),
 //     FinalVision (+0x18, RW 0x42ED00 parseReal), GridDecalTemplate (+0x28, RW 0x7327BC).
 //
-//   * Constructor RW 0x88E6D8, update RW 0x88E9B0, xfer RW 0x88EB76, read in the RotWK binary: the donor's steps below, unchanged.
+//   * Constructor RW 0x88E6D8, update RW 0x88E9B0, xfer RW 0x88EB76, read in the RotWK binary: the donor's steps below, unchanged (constructor and
+//     update compared instruction by instruction with BFME2 0x88B067 / 0x88B33F).
 //
 // Donor facts (BFME2 1.06, Open-BFME/BFME2-Rebuild):
 //   * DynamicShroudClearingRangeUpdateModuleData.h (size 0x5C) & DynamicShroudClearingRangeUpdate.h (size 0x230).

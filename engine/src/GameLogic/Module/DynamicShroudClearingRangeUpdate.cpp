@@ -125,13 +125,13 @@ void DynamicShroudClearingRangeUpdate::initSchedule()
 	{
 		m_nativeClearingRange = sm->visionRange(*obj);
 	}
-	else if (obj->hasShroudClearingRange())
+	else
 	{
-		m_nativeClearingRange = obj->shroudClearingRangeOverride();
-	}
-	else if (const auto *tt = static_cast<const ThingTemplate *>(obj->getTemplate()))
-	{
-		m_nativeClearingRange = ShroudManager::templateVision(*tt->getFinalOverride()).shroudClearingRange;
+		// OpenBFME: RW 0x68E4E2 (the object's range with its modifiers and its height) runs in the ShroudManager; without one the plain range stands in
+		obj->logic().noteStop("[S-7778] DynamicShroudClearingRangeUpdate: no shroud manager: the native range is the object's or its template's plain ShroudClearingRange (RW 0x68E4E2 adds the modifiers and the height)");
+		m_nativeClearingRange = obj->hasShroudClearingRange()
+			? obj->shroudClearingRangeOverride()
+			: ShroudManager::templateVision(*static_cast<const ThingTemplate *>(obj->getTemplate())->getFinalOverride()).shroudClearingRange;
 	}
 }
 
@@ -146,7 +146,7 @@ UpdateSleepTime DynamicShroudClearingRangeUpdate::update()
 	// RW 0x88E9B0 (BFME2 0x88B33F)
 	if (m_state == DSCRU_SLEEPING)
 	{
-		return UPDATE_SLEEP_NONE;
+		return UPDATE_SLEEP_NONE; // RW 0x88EB70: 1 frame in every state, this one too (it never returns the forever sleep)
 	}
 
 	Object *me = getObject();

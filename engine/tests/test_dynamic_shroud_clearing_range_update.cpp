@@ -199,3 +199,29 @@ TEST_CASE("DynamicShroudClearingRangeUpdate: GridDecalTemplate takes RotWK's 17 
 										 "      Style = SHADOW_PROJECTION\n    End\n  End\nEnd\n");
 	CHECK_MESSAGE(!err.empty(), "SHADOW_PROJECTION is not a RotWK shadow name");
 }
+
+TEST_CASE("DynamicShroudClearingRangeUpdate: without a shroud manager the plain template range is used and reported (S-7778); a finished module still wakes every frame (RW 0x88EB70)")
+{
+	DynamicShroudWorld world;
+	REQUIRE(world.logic->shroud() == nullptr);
+	Object *obj = world.spawn("TestDynamicReveal", 0, 50.0f, 50.0f);
+	REQUIRE(obj != nullptr);
+	DynamicShroudClearingRangeUpdate *mod = findDscru(*obj);
+	REQUIRE(mod != nullptr);
+	CHECK(mod->nativeClearingRange() == 100.0f);
+	int noted = 0;
+	for (const auto &hit : world.logic->notedStopHits())
+	{
+		noted += hit.first.rfind("[S-7778]", 0) == 0 ? 1 : 0;
+	}
+	CHECK(noted == 1);
+
+	for (int i = 0; i < 20; ++i)
+	{
+		world.logic->runLogicFrame();
+	}
+	REQUIRE(mod->state() == DynamicShroudClearingRangeUpdate::DSCRU_SLEEPING);
+	const UnsignedInt next = mod->friend_getNextCallFrame();
+	world.logic->runLogicFrame();
+	CHECK(mod->friend_getNextCallFrame() == next + 1u);
+}
