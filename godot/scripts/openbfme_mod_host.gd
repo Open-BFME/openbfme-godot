@@ -131,13 +131,6 @@ func enter_menu(context: Dictionary) -> void:
 			m.on_menu_enter(context)
 
 
-func plays_menu_music() -> bool:
-	for m in active_mods.values():
-		if m.has_method("plays_menu_music") and m.plays_menu_music():
-			return true
-	return false
-
-
 func exit_menu() -> void:
 	if not _in_menu:
 		return

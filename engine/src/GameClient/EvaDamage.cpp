@@ -11,18 +11,35 @@
 
 namespace
 {
+const EvaDamage::TemplateRows &rowsOf(const ThingTemplate &tt, EvaDamage::TemplateCache &templates)
+{
+	const auto it = templates.find(&tt);
+	if (it != templates.end())
+	{
+		return it->second;
+	}
+	EvaDamage::TemplateRows r;
+	r.ambushed = EvaDamage::templateEvent(tt, "EvaEventAmbushed");                       // + 0x5A8
+	r.byFire = EvaDamage::templateEvent(tt, "EvaEventDamagedByFireOwner");               // + 0x598
+	r.shrouded = EvaDamage::templateEvent(tt, "EvaEventDamagedFromShroudedSourceOwner"); // + 0x594
+	r.damaged = EvaDamage::templateEvent(tt, "EvaEventDamagedOwner");                    // + 0x590
+	r.far = EvaDamage::templateEvent(tt, "EvaEventSecondDamageFarFromFirstOwner");       // + 0x59C
+	r.timeoutFrames = EvaDamage::timeoutFrames(tt);
+	return templates.emplace(&tt, std::move(r)).first->second;
+}
+
 // RW 0x671DFD (Drawable_extendEvaDamageFarFrame): with a template, + 0x388 = max(+ 0x388, frame + EvaEventSecondDamageFarFromFirstTimeoutMS)
-void raiseFarFrame(Drawable *d, UnsignedInt frame, EvaDamage::Stats &stats)
+void raiseFarFrame(Drawable *d, UnsignedInt frame, EvaDamage::Stats &stats, EvaDamage::TemplateCache &templates)
 {
 	if (d && d->getTemplate())
 	{
-		d->raiseEvaDamageFarFrame(frame + EvaDamage::timeoutFrames(*d->getTemplate()));
+		d->raiseEvaDamageFarFrame(frame + rowsOf(*d->getTemplate(), templates).timeoutFrames);
 		++stats.farFramesRaised;
 	}
 }
 } // namespace
 
-void EvaDamage::apply(const ClientEvent &ev, DrawableManager &drawables, Stats &stats)
+void EvaDamage::apply(const ClientEvent &ev, DrawableManager &drawables, Stats &stats, TemplateCache &templates)
 {
 	++stats.notices;
 	Drawable *self = drawables.findByObject(ev.object);
@@ -32,11 +49,8 @@ void EvaDamage::apply(const ClientEvent &ev, DrawableManager &drawables, Stats &
 		return;
 	}
 	const EvaDamageNotice &n = ev.eva;
-	const std::string ambushed = templateEvent(*tt, "EvaEventAmbushed");                         // + 0x5A8
-	const std::string byFire = templateEvent(*tt, "EvaEventDamagedByFireOwner");                 // + 0x598
-	const std::string shrouded = templateEvent(*tt, "EvaEventDamagedFromShroudedSourceOwner");   // + 0x594
-	const std::string damaged = templateEvent(*tt, "EvaEventDamagedOwner");                      // + 0x590
-	const std::string far = templateEvent(*tt, "EvaEventSecondDamageFarFromFirstOwner");          // + 0x59C
+	const TemplateRows &rows = rowsOf(*tt, templates); // (a node of the map: it stays put)
+	const std::string &ambushed = rows.ambushed, &byFire = rows.byFire, &shrouded = rows.shrouded, &damaged = rows.damaged, &far = rows.far;
 	// RW 0x67B596 .. 0x67B635: the event and its second
 	std::string event, second;
 	std::uint64_t *row = &stats.damaged;
@@ -82,12 +96,12 @@ void EvaDamage::apply(const ClientEvent &ev, DrawableManager &drawables, Stats &
 	// RW 0x67B6AB .. 0x67B776: the victim alone (no scan range or no DamagedOwner), else every scanned object's drawable (RW 0x70E013)
 	if (!n.scanned)
 	{
-		raiseFarFrame(self, ev.frame, stats);
+		raiseFarFrame(self, ev.frame, stats, templates);
 		return;
 	}
 	for (const ObjectID id : n.scan)
 	{
-		raiseFarFrame(drawables.findByObject(id), ev.frame, stats);
+		raiseFarFrame(drawables.findByObject(id), ev.frame, stats, templates);
 	}
 }
 

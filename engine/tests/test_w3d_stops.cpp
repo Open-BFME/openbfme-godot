@@ -270,7 +270,7 @@ TEST_CASE("stops: animated mappers raise S-027 (shared phase); a RANDOM mapper a
 	CHECK(countId(surfaceStops(env), "S-027") == 0);
 }
 
-TEST_CASE("stops: S-024, S-028 and S-029 messages carry their id, counts and the names involved")
+TEST_CASE("stops: S-024 and S-028 messages carry their id, counts and the names involved")
 {
 	const W3DStopHit clip = W3D_Bare_Clip_Stop("IDLE", "GUHM_SKL", "GUHM_SKL.IDLE");
 	CHECK(clip.Id == "S-024");
@@ -282,11 +282,6 @@ TEST_CASE("stops: S-024, S-028 and S-029 messages carry their id, counts and the
 	CHECK(pose.Id == "S-028");
 	CHECK(pose.Count == 7);
 	CHECK(startsWith(pose.Message, "[S-028] 7 pose(s)"));
-
-	const W3DStopHit dither = W3D_Fade_Dither_Stop(3);
-	CHECK(dither.Id == "S-029");
-	CHECK(dither.Count == 3);
-	CHECK(startsWith(dither.Message, "[S-029] 3 instance(s)"));
 }
 
 TEST_CASE("sorting: back to front by depth, farthest first, equal depths keep their insertion order")

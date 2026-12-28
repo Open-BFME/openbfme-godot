@@ -24,7 +24,8 @@ that needs slop to pass is hard-stopped and recorded instead of forced.
   check run (`conclusion: neutral`; Círdan never submits a GitHub PR approval).
 - **Manual re-run:** Maintainers and repository collaborators (`OWNER`, `MEMBER`,
   `COLLABORATOR`) can comment `/cirdan review` on a PR to re-run it on the current head.
-- **CI gate (`Cirdan review gate`):** `.github/workflows/pr.yml` runs `gate` (commit gate, workflow lint, public tree audit, and gate Python tests) in parallel with `Cirdan review gate`, which polls `Cirdan review` before starting heavy C++ builds. A `FAIL` verdict fails `Cirdan review gate` (and the aggregate `CI` check) until resolved; `PASS`, `INCOMPLETE`, or a 240s poll timeout allow the remaining CI jobs to proceed.
+- **CI gate (`Cirdan review gate`):** `.github/workflows/pr.yml` runs `gate` (commit gate, workflow lint, public tree audit, and gate Python tests) in parallel with `Cirdan review gate`, which polls `Cirdan review` before starting heavy C++ builds. A `FAIL` verdict fails `Cirdan review gate` (and the aggregate `CI` check) until resolved; `PASS`, `INCOMPLETE`, or a 240s poll timeout allow the remaining CI jobs to proceed. A review that waits for its turn (`QUEUED`) can take longer than that, so read its verdict before merging by hand.
+- **Load:** the server runs two reviews at once (`CIRDAN_MAX_PARALLEL`); the others wait. A review cut off by a restart is closed as `INCOMPLETE`; comment `/cirdan review` to run it again.
 - **Auto-merge policy:** When `CIRDAN_AUTO_MERGE` is enabled on the server, Círdan enables
   GitHub auto-merge (or merges immediately if the PR is already clean) **only** on open,
   non-draft PRs authored by trusted repository members (`OWNER`, `MEMBER`, `COLLABORATOR`)

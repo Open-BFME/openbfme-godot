@@ -516,6 +516,11 @@ bool ObjectPathfindAdapter::isMobile() const
 	return GarrisonRules::isMobile(*m_object); // RW 0x936B7D: RW 0x690E97 at 0x936C3E
 }
 
+bool ObjectPathfindAdapter::hasWallDrawable() const
+{
+	return m_world.wallMeshes() != nullptr; // RW 0x936CBB .. 0x936CC0
+}
+
 const PathfindWallGeometry *ObjectPathfindAdapter::getWallGeometry() const
 {
 	PathfindWallMeshSource *source = m_world.wallMeshes();

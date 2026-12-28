@@ -39,6 +39,7 @@
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DScriptedModelDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DStreakDraw.h"
 #include "GameEngineDevice/W3DDevice/GameClient/HouseColor.h" // lane HCKEY-1: EntryView::staticKeyPalette
+#include "GameEngineDevice/W3DDevice/GameClient/TerrainLightScale.h" // DetailTiers
 #include "GameEngineDevice/W3DDevice/GameClient/W3DVegetationSway.h"
 #include "GodotDevice/GodotShaderWarmup.h"
 #include "GodotDevice/GodotW3DMaterial.h"
@@ -84,6 +85,15 @@ class FXPlayer;
 class GodotWeather; // lane WEATHER-1
 class RetailFileSystem;
 class W3DInstancer;
+class PlacementGhostRenderer;
+
+// what GameWorld::set_detail_tiers takes (outside the class: a static member of it needs the default initializers)
+struct DetailTiers
+{
+	TerrainLightScale::Lod lod; // the High tier until the detail level is applied
+	bool shaderMaterialReplacement = true;
+	bool showProps = true;
+};
 
 class GameWorld : public Node3D
 {
@@ -183,6 +193,7 @@ public:
 	// GameLogic::clearGameData (RW 0x7792BC): keeps the score screen's data (when `show_score_screen`) and tears the game down (the worker stopped, the
 	// network session, audio, effects and objects released); a new game may start afterwards. { ok, score_screen: { type, frames, entries: [...] } }
 	Dictionary clear_game_data(bool show_score_screen);
+	bool is_model_fog_enabled() const; // the hardware fog of a map (HardwareFogEnable) on the W3D models: clear_game_data switches it off
 	// lane END-2, the quit menu: what QuitMenu.apt asks of the game ({in_game, mode, kind, replay, local_defeated, allied_victory}), and the surrender /
 	// exit message (MSG_SELF_DESTRUCT with `transfer`, the local player's, on the lockstep command path)
 	Dictionary get_quit_menu_context();
@@ -577,6 +588,13 @@ public:
 	// lane OPTS-2: the texture reduction of the static detail level for the W3D textures loaded from now on (W3DMaterialFactory::Set_Texture_Reduction)
 	static void set_texture_reduction(int64_t reduction);
 	static int64_t get_texture_reduction();
+	// The static detail level's TerrainLOD and ShaderLOD (stop S-3402; GameLODManager::state, from game_options.gd) for the games loaded from now on, as
+	// the detail rows are greyed in a game: `use_terrain_normal_map` (GlobalData + 0x49), `terrain_lod` (manager + 0x1780) and `shader_lod` ([RW 0xD9B058])
+	// name the terrain technique and the map's light scale (TerrainLightScale.h); `shader_material_replacement` (RW 0xDD1E50) the classic materials'
+	// conversion to DefaultW3D.fx; `show_props` (GlobalData + 0x1C) the W3DPropDraw models. Presentation only: the objects of the map stay the same.
+	static void set_detail_tiers(bool use_terrain_normal_map, int64_t terrain_lod, int64_t shader_lod, bool shader_material_replacement, bool show_props);
+	// what set_detail_tiers set, under its argument names; the loaded game's own are in its report ("detail_tiers")
+	static Dictionary get_detail_tiers();
 	// lane BLOBSHADOW-1: the static detail level's UseShadowDecals / UseShadowVolumes (GlobalData + 0x61 / + 0x60; ShadowLOD Low and Medium draw the
 	// SHADOW_DECAL blobs, Medium the volumes; both off while shadow mapping is on, RW 0x601D5B), from object_shadows.gd
 	static void set_shadow_decals(bool decals, bool volumes);
@@ -752,6 +770,12 @@ private:
 	Dictionary campaignHudStart() const; ///< lane BFME2CAMP1: the HUD's start of a campaign mission or tutorial (the local player, the first camera)
 	std::unique_ptr<NewGameStart> m_start;           ///< the prepared new game (LiveGame::Options::start points into it)
 	std::vector<MapCacheEntry> m_mapCache;           ///< maps\\mapcache.ini and the user maps (issue #627), read by setup()
+	struct DecalSpecCache
+	{
+		bool resolved = false;
+		bool has = false;
+		BlobShadow::DecalSpec spec;
+	};
 	struct EntryView
 	{
 		int64_t instance = -1;
@@ -765,6 +789,9 @@ private:
 		const void *streakSource = nullptr;  ///< lane PERF-3: the entry's module data the streak cast below was made from
 		const W3DStreakDrawModuleData *streak = nullptr; ///< lane PERF-3: that data as a W3DStreakDraw's (refresh_streaks), null for other modules
 		bool streakKnown = false;
+		// update_decal_shadows: the entry's decal shadow (m_decalSpecs' row, or none) and the template, module data and model state it was looked up for
+		const DecalSpecCache *decalSpec = nullptr;
+		const void *decalTemplate = nullptr, *decalData = nullptr, *decalState = nullptr;
 		bool posed = false;
 		float offsetZ = 0.0f;           ///< RENDER-2: the construction offset the instance's transform carries (DrawEntry::constructionOffsetZ)
 		float opacity = 1.0f;           ///< PROJ-2: the drawable's fade the instance shows (Drawable::drawOpacity)
@@ -810,6 +837,7 @@ private:
 		unsigned seenChange = 0xFFFFFFFFu;
 		Transform3D lastXf;
 		bool haveXf = false;
+		bool siteVisible = false; ///< owner-visible pending construction, drawn by the placement renderer
 		bool fogHidden = false; ///< VIS-1: the local player cannot see the object (RW 0xB4E890 SHROUDED)
 		bool fogLook = false;   ///< lane BLOBSHADOW-1: drawn as fogged (a ghost of a structure seen before): retail draws its blob not (setFullyObscuredByShroud)
 		std::vector<EntryView> entries;
@@ -822,8 +850,6 @@ private:
 	Array m_commandErrors;
 	void clear_scene();
 	void build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops);
-	// S-029 (1): no pivot-fade dither for the first two seconds of a game (GodotGameWorldPrewarm.cpp).
-	void begin_fade_warmup();
 	// Lane PERF-4 (owner report 2026-11-10): every player's units / buildings, their player-coloured variants and the map's neutral
 	// objects, plus GameData's move hint, are built during the load, so the first one of each does not pay the W3D / texture /
 	// material cost in the middle of a game. The models stay in `m_dynamicModels` with no instance (nothing is drawn). The placement
@@ -891,15 +917,18 @@ private:
 	BlobShadow::DecalFades m_decalFades;
 	double m_decalClockMs = 0.0;
 	std::vector<SelectionDecal> m_decalShadows;
-	struct DecalSpecCache
-	{
-		bool resolved = false;
-		bool has = false;
-		BlobShadow::DecalSpec spec;
-	};
 	std::map<std::tuple<const void *, const void *, const void *>, DecalSpecCache> m_decalSpecs;
+	const DecalSpecCache &decal_spec(const Drawable &d, const DrawEntry &e, EntryView *view); // looked up once per change of the entry's state
+	std::vector<std::uint8_t> m_decalVisit, m_streakVisit; // per drawable slot: the walk below has something to do for it
 	static inline bool s_shadowDecals = false;
 	static inline bool s_shadowVolumes = false;
+	static Dictionary detailTiersDictionary(const DetailTiers &tiers);
+	// DONOR (BFME2-Rebuild W3DPropBuffer.cpp, tier B) and TARGET (BFME2 1.06 0x000EEBF7: `cmp byte [GlobalData + 0x1C], 0; je` to the end): the prop buffer's
+	// addProp takes no prop while ShowProps is off. W3DPropDraw::reactToTransformChange (0x000CEF9F) and W3DTerrainVisual::addProp (0x0009257A) both go through
+	// it, so the live and the client-only props are left out. INFERENCE: RotWK's addProp reads the same flag (only its writer, RW 0x601C62, was read).
+	bool propHidden(int drawKind) const;
+	static inline DetailTiers s_detailTiers;
+	DetailTiers m_detailTiers; // the loaded game's: s_detailTiers as its load began
 
 	Ref<RetailFileSystem> m_fs;
 	std::unique_ptr<RetailObjectWorld> m_world;
@@ -1023,12 +1052,13 @@ private:
 	std::vector<FootprintView> m_footprintViews;
 	void clearFootprint(const Coord3D &pos, float angle, const std::vector<ObjectGeometry::Shape> &shapes, bool propsOnly);
 	size_t m_treeEventsSeen = 0;
-	void heldClientWork(); // lane RENDERWAIT-1: the render side's reads of the live logic, where it is held
+	void heldClientWork(double dt); // lane RENDERWAIT-1: the render side's reads of the live logic, where it is held
 	void updateTreeTopple(double dt);
 	std::unique_ptr<W3DVegetationSway> m_vegSway; ///< lane VISUAL-2: the W3DTreeDraw trees' sway (null: the map has none)
 	std::array<int64_t, 11> m_swayTypeCounts{}; ///< lane VISUAL-2: the trees given each sway type (0: TaintedTree)
 	void updateTreeSway(double dt);
 	uint64_t m_staticId = 0, m_dynamicId = 0;
+	std::map<size_t, std::unique_ptr<PlacementGhostRenderer>> m_placedSites;
 	std::vector<DrawableView> m_views;       ///< index = drawable id
 	std::map<std::string, int64_t> m_dynamicModels, m_staticModels;
 	Dictionary m_report;
@@ -1065,6 +1095,8 @@ private:
 	bool m_renderInterpolation = true; ///< SMOOTH-1: handed to every LiveGame this world makes
 	bool m_logicThreadDefault = true;  ///< SMOOTH-1: the logic worker of the next load (option logic_thread)
 	double m_fxPendingDt = 0.0; ///< SMOOTH-1: render time the effect player has not stepped yet (the worker was busy)
+	UnsignedInt m_audioFrameSeen = 0xFFFFFFFFu; ///< the logic frame heldClientWork last saw (a big battle's audio waits one render frame after a new one)
+	bool m_audioWaited = false;
 	unsigned long long m_shroudVersionShown = ~0ull; ///< SMOOTH-1: the shroud view version of the shroud texture
 	const void *m_shroudViewShown = nullptr;
 	size_t m_animatedDrawables = 0;
@@ -1096,6 +1128,7 @@ private:
 	FXPlayer *m_fxPlayer = nullptr;            ///< child node, kept by clear_scene
 	ObjectID m_glowHost;                       ///< lane GLOW-1: the loaded game's glow pass host (a child, freed by clear_scene)
 	int64_t m_effectsLod = 4;                  ///< lane GLOW-1: GameLODManager::kDetectedLevel until the options say otherwise
+	void releaseGameClients();
 	std::unique_ptr<LiveFX> m_liveFX;          ///< destroyed before m_game (it is the logic's FX sink and the drawables' FX host)
 	std::unique_ptr<GodotWeather> m_weather;   ///< lane WEATHER-1: the map's weather (snow / rain, darkness, lightning, its sound); destroyed before m_game
 	// lane SPELL-4: the BuffNugget buffs (GameClient/BuffDraw.h) as instances of the live objects' instancer, by TBuff serial
