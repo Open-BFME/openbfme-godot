@@ -103,6 +103,8 @@ public:
 	// lane SPELL-4: the BuffNugget's buffs (GameClient/BuffDraw.h): the template's W3DBuffDraw model on the object's drawable
 	bool turnOnBuff(const FXObject &obj, int type, const std::string &thingTemplate, int lifeFrames) override;
 	bool turnOffBuff(const FXObject &obj, int type) override;
+	bool tintDrawable(const FXObject &obj, const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency,
+		float amplitude) override; ///< lane TINT-1
 	// every model the FXLists' BuffNuggets can show with its W3DBuffDraw PreDraw, once each, for the load; a template without a usable
 	// W3DBuffDraw is left out (turnOnBuff reports it at its use). Whether the model loads is not looked at here: the instancer reports that
 	std::vector<std::pair<std::string, bool>> buffModels();
