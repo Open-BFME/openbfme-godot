@@ -1441,6 +1441,8 @@ func _scenario_selperf() -> String:
 	# the whole block inside the map: the ground beyond its edge is shrouded, and a selected object in the shroud is dropped every 30 client frames
 	# (HudInput::update, RW 0x6A2449)
 	var census: Dictionary = world.get_census()
+	if not census.has("extent_x") or not census.has("extent_y"):
+		return "the map's extent is not known (get_census: %s)" % JSON.stringify(census)
 	var half := Vector2(SELPERF_COLUMNS - 1, SELPERF_ROWS - 1) * SELPERF_SPACING * 0.5 + Vector2(30, 30)
 	_selperf_centre = (spot + Vector2(0, 420)).clamp(half, Vector2(float(census.extent_x), float(census.extent_y)) - half)
 	var at := _selperf_arg("selperf-at", "")
