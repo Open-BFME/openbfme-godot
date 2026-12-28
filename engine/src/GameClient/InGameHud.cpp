@@ -198,6 +198,7 @@ InGameHud::~InGameHud()
 	m_config.game.drawables().setHeroAttackedHandler(nullptr);
 	m_config.game.drawables().setHeroFlashHandler(nullptr);
 	m_config.game.drawables().setDeselectLocalHandler(nullptr);
+	m_config.game.drawables().setHeroNoticeHandler(nullptr);
 	m_heroSelect.reset();
 	// the screen before the window manager it registered on
 	m_ownedPalantir.reset();
@@ -328,6 +329,19 @@ bool InGameHud::boot(std::string *error)
 		}
 		ctx.stream.append(MSG_REMOVE_FROM_SELECTED_GROUP).appendObjectID(id);
 		ctx.ui.deselectObject(id);
+	});
+	// RW 0x6A03A9 .. 0x6A03DD: a ring hero's birth or death is told to its own player only. The notice itself (RW 0x6A03E3 .. 0x6A04CD) is the stop S-7773
+	m_config.game.drawables().setHeroNoticeHandler([this](const std::string &type, int ownerIndex) {
+		const Player *local = m_input->context().localPlayer();
+		if (!local || ownerIndex < 0 || local->getPlayerIndex() != ownerIndex)
+		{
+			return;
+		}
+		const std::string text = "[S-7773] the notification box notice " + type + " is not shown (RW 0x6A03A9)";
+		if (std::find(m_errors.begin(), m_errors.end(), text) == m_errors.end())
+		{
+			m_errors.push_back(text);
+		}
 	});
 	m_palantirRef->setHeroSelectHandler([this](const std::string &clipPath, bool loaded) {
 		if (!loaded)
