@@ -1487,8 +1487,8 @@ bool AptSkirmish::regionSelectable(int region) const
 
 void AptSkirmish::hoverRegion(int region)
 {
-	// RW 0x976D64: a selectable region under the mouse (no hover in a historical scenario): the region of its StartingRestriction group that a slot
-	// holds stands for the group (RW 0x976B0C / 0x901FA7, RW 0x9758A4), and its text fills the territory description (RW 0x976C4D)
+	// RW 0x976D64: a selectable region under the mouse (no hover in a historical scenario): the region of its OwnershipSet that a slot holds stands for the
+	// set (RW 0x976B0C / 0x901FA7, RW 0x9758A4), and its text fills the territory description (RW 0x976C4D)
 	if (region == m_hoverRegion)
 	{
 		return;
@@ -1498,31 +1498,30 @@ void AptSkirmish::hoverRegion(int region)
 	{
 		return; // the description keeps what it showed (retail changes it only for a selectable region)
 	}
-	const LivingWorldScenarioEntry *sc = selectedScenarioEntry();
-	const LivingWorldSetupCampaign *c = strategicCampaign();
-	auto representative = [&]() {
-		for (const LivingWorld::StartingRestriction &r : sc->startingRestrictions)
+	for (const int member : startRealm(region).regions)
+	{
+		for (int slot = 0; m_setup && slot < MAX_SLOTS; ++slot)
 		{
-			if (std::find(r.regions.begin(), r.regions.end(), c->regions[(size_t)region].name) == r.regions.end())
+			if (m_setup->info().slots[slot].startPos == member)
 			{
-				continue;
+				showTerritoryDescription(member);
+				return;
 			}
-			for (const std::string &other : r.regions)
-			{
-				const int idx = c->regionIndex(other);
-				for (int slot = 0; idx >= 0 && slot < MAX_SLOTS; ++slot)
-				{
-					if (m_setup && m_setup->info().slots[slot].startPos == idx)
-					{
-						return idx;
-					}
-				}
-			}
-			break;
 		}
-		return region;
-	};
-	showTerritoryDescription(representative());
+	}
+	showTerritoryDescription(region);
+}
+
+LivingWorldStartRealm AptSkirmish::startRealm(int region) const
+{
+	const LivingWorldScenarioEntry *sc = m_strategic ? selectedScenarioEntry() : nullptr;
+	const LivingWorldSetupCampaign *campaign = strategicCampaign();
+	return sc && campaign ? LivingWorldStartRealm::of(*sc, *campaign, region) : LivingWorldStartRealm();
+}
+
+std::vector<int> AptSkirmish::hoveredRegions() const
+{
+	return regionSelectable(m_hoverRegion) ? startRealm(m_hoverRegion).regions : std::vector<int>();
 }
 
 void AptSkirmish::showTerritoryDescription(int region)
@@ -1562,13 +1561,14 @@ bool AptSkirmish::clickRegion(int region, bool left)
 	return taken;
 }
 
-std::vector<std::pair<int, int>> AptSkirmish::regionHolders() const
+std::vector<AptSkirmish::HeldRegion> AptSkirmish::regionHolders() const
 {
-	// RW 0x9770CF: every slot with a start position colours its region (RW 0x60E8DB(startPos)) and the regions of its StartingRestriction group
-	std::vector<std::pair<int, int>> out;
-	const LivingWorldScenarioEntry *sc = m_strategic ? selectedScenarioEntry() : nullptr;
+	// RW 0x9770CF (BFME2 0x97DB97 alike), slot by slot: the StartRegion of the OwnershipSet around the slot's start region (RW 0x60E8DB(startPos), RW 0x9011CF)
+	// takes the slot's fill (RW 0x7F10B0) and ring (RW 0x7EF99D); the set's other regions take the fill, which drops a ring (RW 0x7F01F4), and the start
+	// region is ringed again after each of them (RW 0x97720D)
+	std::vector<HeldRegion> out;
 	const LivingWorldSetupCampaign *c = strategicCampaign();
-	if (!m_setup || !sc || !c)
+	if (!m_setup || !c)
 	{
 		return out;
 	}
@@ -1579,22 +1579,39 @@ std::vector<std::pair<int, int>> AptSkirmish::regionHolders() const
 		{
 			continue;
 		}
-		out.push_back({ pos, slot });
-		for (const LivingWorld::StartingRestriction &r : sc->startingRestrictions)
+		const LivingWorldStartRealm realm = startRealm(pos);
+		out.push_back({ realm.home, slot, true });
+		for (const int region : realm.regions)
 		{
-			if (std::find(r.regions.begin(), r.regions.end(), c->regions[(size_t)pos].name) == r.regions.end())
+			if (region != realm.home)
 			{
-				continue;
+				out.push_back({ region, slot, region == pos });
 			}
-			for (const std::string &other : r.regions)
-			{
-				const int idx = c->regionIndex(other);
-				if (idx >= 0 && idx != pos)
-				{
-					out.push_back({ idx, slot });
-				}
-			}
-			break;
+		}
+	}
+	return out;
+}
+
+std::vector<int> AptSkirmish::freeStartRegions() const
+{
+	// RW 0x9770CF's second loop (RW 0x977232, BFME2 0x97DD00 alike): of the regions no slot holds, each enabled one (+ 0x1C2) outside DisallowStartInRegions (RW 0x902035) gets
+	// HomeRegionHighlight in the effects' ShellStartPositionColor (+ 0x38, RW 0x7EF963), unless that list is empty (RW 0x901291): there every region is a start
+	std::vector<int> out;
+	const LivingWorldScenarioEntry *sc = m_strategic ? selectedScenarioEntry() : nullptr;
+	const LivingWorldSetupCampaign *c = strategicCampaign();
+	if (!m_setup || !sc || !c || sc->disallowStartInRegions.empty())
+	{
+		return out;
+	}
+	const std::vector<HeldRegion> holders = regionHolders();
+	auto listed = [](const std::vector<std::string> &l, const std::string &name) { return std::find(l.begin(), l.end(), name) != l.end(); };
+	for (int region = 0; region < (int)c->regions.size(); ++region)
+	{
+		const std::string &name = c->regions[(size_t)region].name;
+		const bool held = std::any_of(holders.begin(), holders.end(), [region](const HeldRegion &h) { return h.region == region; });
+		if (!held && !listed(sc->disableRegions, name) && !listed(sc->disallowStartInRegions, name))
+		{
+			out.push_back(region);
 		}
 	}
 	return out;
@@ -1892,6 +1909,13 @@ void AptSkirmish::populateScenarioCombo()
 		const LivingWorldScenarioEntry &e = m_livingWorld->scenarios[i];
 		const int row = GadgetComboBoxAddEntry(m_scenarioCombo, fetchOrMissing(m_env.gameText, e.displayLabel), 0xFFFFFFFFu);
 		GadgetComboBoxSetItemData(m_scenarioCombo, row, itemData((int)i));
+		if (const LivingWorldSetupCampaign *campaign = m_livingWorld->findCampaign(e.regionCampaign))
+		{
+			for (const std::string &name : LivingWorldStartRealm::unknownNames(e, *campaign))
+			{
+				windows().note("ownership-set-region", e.name + ": an OwnershipSet names the unknown region '" + name + "': the setup leaves it out, the war does not start");
+			}
+		}
 		if (e.name == m_scenario)
 		{
 			selected = row;
@@ -1900,6 +1924,21 @@ void AptSkirmish::populateScenarioCombo()
 	GadgetComboBoxSetSelectedPos(m_scenarioCombo, selected);
 	m_refreshing = false;
 	updateMapPreview();
+}
+
+bool AptSkirmish::scenarioChosen()
+{
+	if (m_setup->info().resumed())
+	{
+		return false; // RW 0x8405BC (GameInfo + 0x8C): a resumed war takes no other scenario and keeps its start regions
+	}
+	// RW 0x840593 (BFME2 0x83E1CC alike): the host's choice in StrategicScenarioType clears every slot's start (GameInfo::resetStartSpots, RW 0x8405DC)
+	// before the game takes the scenario: a start region counts within one scenario only
+	if (lobbyEditable(-1))
+	{
+		m_setup->resetStartSpots();
+	}
+	return true;
 }
 
 bool AptSkirmish::selectScenario(const std::string &name, bool notify)
@@ -1912,6 +1951,10 @@ bool AptSkirmish::selectScenario(const std::string &name, bool notify)
 	{
 		if (m_livingWorld->scenarios[i].name == name)
 		{
+			if (notify && m_setup && !scenarioChosen())
+			{
+				return false;
+			}
 			m_scenario = name;
 			if (m_setup)
 			{
@@ -2975,11 +3018,13 @@ void AptSkirmish::onComboSelected(GameWindow *combo)
 		const int index = selected >= 0 ? (int)(std::intptr_t)GadgetComboBoxGetItemData(combo, selected) : -1;
 		if (index >= 0 && index < (int)m_livingWorld->scenarios.size())
 		{
-			m_scenario = m_livingWorld->scenarios[(size_t)index].name;
-			if (m_setup)
+			if (!scenarioChosen())
 			{
-				m_setup->setWarScenario(m_scenario); // WOTR2 milestone 8: SI (+ 0x58)
+				selectScenario(m_scenario, false); // the combo shows the resumed war's scenario again
+				return;
 			}
+			m_scenario = m_livingWorld->scenarios[(size_t)index].name;
+			m_setup->setWarScenario(m_scenario); // WOTR2 milestone 8: SI (+ 0x58)
 			updateMapPreview();
 			lobbyChanged();
 		}
