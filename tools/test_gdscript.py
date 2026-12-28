@@ -146,6 +146,8 @@ DENYLIST = {
     "fortress_exit_test.gd": "manual: requires private retail assets and a live skirmish",
     "water_normal_test.gd": "manual: requires GPU rendering for fixed-input water normals",
     "draw_cull_test.gd": "manual: requires GPU rendering and a frame_pre_draw for the draw-cull compaction",
+    "model_levels_battle_test.gd": "manual: needs private RotWK/BFME2 assets and GPU rendering; two worlds fight the same battle, with and without lighter model versions",
+    "model_levels_test.gd": "manual: needs private RotWK/BFME2 assets, GPU rendering and a frame_pre_draw for the choice of a model's version",
     "standing_water_test.gd": "manual: requires private retail assets and GPU water rendering",
     "ini_error_in_extension_test.gd": "manual: requires private retail assets (a synthetic mod INI over a retail map)",
     "map_fog_cleared_test.gd": "manual: requires private retail assets (the fog of a retail map)",

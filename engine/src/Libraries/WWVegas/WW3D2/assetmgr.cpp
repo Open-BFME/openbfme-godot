@@ -247,6 +247,11 @@ bool ArchiveW3DFileSource::Read(const std::string &path, std::vector<std::uint8_
 	return Fs.readFile(path, out, error);
 }
 
+std::string ArchiveW3DFileSource::Origin(const std::string &path) const
+{
+	return Fs.originOf(path);
+}
+
 namespace
 {
 std::atomic<W3DPrototypeEvictFn> g_evictObserver{ nullptr };
