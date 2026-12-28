@@ -53,6 +53,10 @@ W3DTornadoDraw::W3DTornadoDraw(const W3DTornadoDrawModuleData &data, std::uint32
 	: m_data(data)
 {
 	const RadiusDecalTemplate &t = data.m_decalTemplate;
+	if (t.texture.empty())
+	{
+		return; // RW 0x732E0E: no decal without a Texture
+	}
 	for (unsigned i = 0; i < data.m_decalCount; ++i)
 	{
 		const float radius = (float)i * t.maxRadius / (float)data.m_decalCount; // RW 0x4D11B1
@@ -74,6 +78,7 @@ void W3DTornadoDraw::update(unsigned clientFrame, bool drawIconUI)
 	{
 		return;
 	}
+	unsigned steps = m_updated && clientFrame > m_lastFrame ? clientFrame - m_lastFrame : 1u;
 	m_updated = true;
 	m_lastFrame = clientFrame;
 	const RadiusDecalTemplate &t = m_data.m_decalTemplate;
@@ -91,23 +96,27 @@ void W3DTornadoDraw::update(unsigned clientFrame, bool drawIconUI)
 		}
 		return;
 	}
-	for (Ring &r : m_rings)
+	// the client clock counts render time, so a slow picture passes several client frames at once: a step for each
+	for (; steps > 0; --steps)
 	{
-		float size = r.size - t.spiralAcceleration;
-		if (size < 0.0f)
+		for (Ring &r : m_rings)
 		{
-			size += limit;
+			float size = r.size - t.spiralAcceleration;
+			if (size < 0.0f)
+			{
+				size += limit;
+			}
+			else if (size > limit)
+			{
+				size = limit;
+			}
+			r.size = size;
+			const float inner = 1.0f - size / limit;
+			const float fade = inner * inner;
+			r.angle = normalizeAngle(fade * t.rotationsPerMinute + r.angle);
+			r.opacity = (int)(fade * 255.0f);
+			r.rgb = (std::uint32_t)r.opacity * 0x10101u; // RW 0x732B2A
 		}
-		else if (size > limit)
-		{
-			size = limit;
-		}
-		r.size = size;
-		const float inner = 1.0f - size / limit;
-		const float fade = inner * inner;
-		r.angle = normalizeAngle(fade * t.rotationsPerMinute + r.angle);
-		r.opacity = (int)(fade * 255.0f);
-		r.rgb = (std::uint32_t)r.opacity * 0x10101u; // RW 0x732B2A
 	}
 }
 

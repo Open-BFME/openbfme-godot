@@ -152,6 +152,39 @@ TEST_CASE("W3DTornadoDraw: a ring's decal carries its opacity apart from its col
 	CHECK(f.data("TestAdditiveTornado").m_decalTemplate.style == 0x40u);
 }
 
+TEST_CASE("W3DTornadoDraw: client frames passed between two pictures are all stepped")
+{
+	TornadoWorld f;
+	W3DTornadoDraw each(f.data("TestTornado"), 0u), late(f.data("TestTornado"), 0u);
+	each.update(100u, true);
+	late.update(100u, true); // the first picture is one step, whatever the clock says
+	CHECK(late.rings()[0].size == 72.0f);
+	for (unsigned frame = 101; frame <= 115; ++frame)
+	{
+		each.update(frame, true);
+	}
+	late.update(115u, true);
+	REQUIRE(late.rings().size() == 3u);
+	for (size_t i = 0; i < 3u; ++i)
+	{
+		CAPTURE(i);
+		CHECK(late.rings()[i].size == each.rings()[i].size);
+		CHECK(late.rings()[i].angle == each.rings()[i].angle);
+		CHECK(late.rings()[i].opacity == each.rings()[i].opacity);
+	}
+	CHECK(late.rings()[1].size == 32.0f); // 160 - 16 * 8
+}
+
+TEST_CASE("W3DTornadoDraw: a decal template without a Texture makes no ring (RW 0x732E0E)")
+{
+	W3DTornadoDrawModuleData d;
+	d.m_decalCount = 4u;
+	d.m_decalTemplate.maxRadius = 160.0f;
+	CHECK(W3DTornadoDraw(d, 0u).rings().empty());
+	d.m_decalTemplate.texture = "TestWhirlwind";
+	CHECK(W3DTornadoDraw(d, 0u).rings().size() == 3u);
+}
+
 TEST_CASE("W3DTornadoDraw: on a wall top the wide rings stay on the terrain, without a height test (RW 0x50C792), the others lie on the wall alone")
 {
 	TornadoWorld f;
