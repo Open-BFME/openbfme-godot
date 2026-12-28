@@ -4,7 +4,7 @@
 // InGameUI (ZH Include/GameClient/InGameUI.h, Source/GameClient/InGameUI.cpp; B1 InGameUI*.cpp), lane HUD-1: the in-game interface state the input translators and the
 // control bar share. It is CLIENT state. The one thing it mirrors from the simulation is the local player's selection (ZH keeps "drawable selected"
 // flags and a list with push_front; here the ids of the selected objects, the NEWEST first: the first one drives the control bar); the simulation's selection is Player::selection(),
-// changed only by the selection messages the translators append (MSG_CREATE_SELECTED_GROUP ...), never from here.
+// changed by the selection messages the translators append (MSG_CREATE_SELECTED_GROUP ...) and by GameLogic::deselectObject (a dying object), never from here.
 //
 // What is not ported (stop S-283): the radius cursor decals, the military subtitles, superweapon timers, the popup messages, the
 // beacon / replay controls, the "can selected objects do X" queries beyond what the translators call and
