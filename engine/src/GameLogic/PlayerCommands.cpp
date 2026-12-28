@@ -144,7 +144,9 @@ bool addTeam(GameLogic &logic, const GameMessage &m, int n)
 	{
 		if (live(logic, id))
 		{
-			// RW 0x6AD6F3: the selection takes the id itself (a structure as well), then RW 0x6AD70E; retail's list may name an object twice
+			// TARGET FACT: RW 0x6AD6F3 puts the id itself on the selection (a structure as well; RW 0x8DB030 appends without a look at the list), then
+			// RW 0x6AD70E selects the object: a member that was selected before is on retail's list twice. DIVERGENCE, not ported: the port's list names an
+			// object once, here and in GameLogic::selectObject
 			if (std::find(sel.begin(), sel.end(), id) == sel.end())
 			{
 				sel.push_back(id);
