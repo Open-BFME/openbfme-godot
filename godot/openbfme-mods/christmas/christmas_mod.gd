@@ -5,7 +5,6 @@ extends Node3D
 
 const AssetLoader := preload("res://openbfme-mods/christmas/christmas_asset_loader.gd")
 const HolidayWeather := preload("res://openbfme-mods/christmas/christmas_weather.gd")
-const HolidayAudio := preload("res://openbfme-mods/christmas/christmas_audio.gd")
 const MenuTheme := preload("res://openbfme-mods/christmas/christmas_menu_theme.gd")
 
 const MANIFEST_PATH := "res://openbfme-mods/christmas/openbfme-mod.json"
@@ -20,7 +19,6 @@ var manifest_path := MANIFEST_PATH
 var _camera: Camera3D
 var _loader: AssetLoader
 var _weather: HolidayWeather
-var _audio: HolidayAudio
 var _menu_overlay: CanvasLayer
 var _sleigh_node: Node3D
 var _trail_node: MultiMeshInstance3D
@@ -46,10 +44,9 @@ var _sleigh_arc_height := 250.0
 func on_mod_loaded(manifest: Dictionary) -> void:
 	manifest_path = manifest.get("manifest_path", MANIFEST_PATH)
 	_rng.seed = 0x12252026
-	_ensure_audio(null)
 
 
-func on_menu_enter(ctx: Dictionary) -> void:
+func on_menu_enter(_ctx: Dictionary) -> void:
 	_in_menu = true
 	if _menu_overlay == null:
 		_menu_overlay = MenuTheme.new()
@@ -57,12 +54,6 @@ func on_menu_enter(ctx: Dictionary) -> void:
 	_menu_overlay.snow = detail > 0.0
 	_menu_overlay.visible = true
 	_menu_overlay.set_process(true)
-	_ensure_audio(ctx.get("audio"))
-	_audio.start_menu_carols()
-
-
-func plays_menu_music() -> bool:
-	return _audio != null and _audio.menu_music_playing
 
 
 func on_menu_exit() -> void:
@@ -70,8 +61,6 @@ func on_menu_exit() -> void:
 	if _menu_overlay != null:
 		_menu_overlay.visible = false
 		_menu_overlay.set_process(false)
-	if _audio != null:
-		_audio.stop_menu_carols()
 
 
 func on_match_start(ctx: Dictionary) -> void:
@@ -85,8 +74,6 @@ func on_match_start(ctx: Dictionary) -> void:
 		_weather = HolidayWeather.new()
 		add_child(_weather)
 	_weather.setup(ctx.world, _camera, ctx.get("weather_fx"))
-	_ensure_audio(ctx.get("audio"))
-	_audio.play_welcome_chime()
 
 
 func on_match_tick(dt: float, _ctx: Dictionary) -> void:
@@ -111,15 +98,7 @@ func on_match_end() -> void:
 		_trail_node.multimesh.visible_instance_count = 0
 	if _weather != null:
 		_weather.deactivate()
-	if _audio != null:
-		_audio.stop_all()
 	_camera = null
-
-
-func on_mod_unloaded() -> void:
-	# Nodes are owned by the mod. The host frees this entire subtree.
-	if _audio != null:
-		_audio.stop_all()
 
 
 func report() -> Dictionary:
@@ -127,7 +106,6 @@ func report() -> Dictionary:
 		"active": _active,
 		"in_menu": _in_menu,
 		"menu_visible": _menu_overlay != null and _menu_overlay.visible,
-		"carols": plays_menu_music(),
 		"frames": _frames,
 		"sleigh_active": _sleigh_active,
 		"assets_loaded": _assets_loaded,
@@ -152,8 +130,6 @@ func trigger_sleigh_flyby() -> void:
 	_trail_points.clear()
 	if _sleigh_node != null:
 		_sleigh_node.visible = true
-	if _audio != null:
-		_audio.play_sleigh_flyby_bells()
 
 
 # ---- Internal setup ------------------------------------------------------------------------------------
@@ -211,13 +187,6 @@ func _ensure_sleigh_trail() -> void:
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mmi)
 	_trail_node = mmi
-
-
-func _ensure_audio(game_audio: Node) -> void:
-	if _audio == null:
-		_audio = HolidayAudio.new()
-		add_child(_audio)
-	_audio.game_audio = game_audio
 
 
 func _update_sleigh(dt: float) -> void:

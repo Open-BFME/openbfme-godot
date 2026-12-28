@@ -14,15 +14,15 @@ def test_christmas_resources():
     folder = root / "openbfme-mods/christmas"
     entries = [(f.relative_to(root).as_posix(), f.read_bytes()) for f in sorted(folder.rglob("*"))
                if f.suffix in (".gd", ".glb", ".json", ".tscn", ".png")]
-    assert len(entries) == 7
+    assert len(entries) == 6
     assert 'importer="keep"' in (folder / "santa_sleigh.glb.import").read_text()
     assert audit_package.pck_release_problems("game", pck(entries)) == []
-    assert len(audit_package.pck_release_problems("launcher", pck(entries), audit_package.LAUNCHER_PCK_RULES)) == 7
+    assert len(audit_package.pck_release_problems("launcher", pck(entries), audit_package.LAUNCHER_PCK_RULES)) == 6
     name, model = entries[-1]
     assert name == "openbfme-mods/christmas/santa_sleigh.glb"
     assert audit_package.pck_release_problems("game", pck([(name, model + b"x")])) == [
         f"game:{name}: not the hash-pinned Christmas model"]
-    for extra in ["snowman.glb", "christmas_showcase.gd", "extra.png", "../christmas_mod.gd"]:
+    for extra in ["snowman.glb", "christmas_showcase.gd", "christmas_audio.gd", "extra.png", "../christmas_mod.gd"]:
         path = "openbfme-mods/christmas/" + extra
         assert audit_package.pck_release_problems("game", pck([(path, b"unapproved")]))
 

@@ -22,7 +22,6 @@ class StubShell extends Node2D:
 
 class StubAudio extends Node:
 	var stock := false
-	var sound := 0.25
 
 	func play_shell_music(_fade: bool) -> void:
 		stock = true
@@ -32,12 +31,6 @@ class StubAudio extends Node:
 
 	func stop_music(_fade: bool) -> void:
 		stock = false
-
-	func get_volume(_channel: String) -> float:
-		return sound
-
-	func is_music_playing() -> bool:
-		return stock
 
 
 var checks := 0
@@ -93,28 +86,24 @@ func _run() -> void:
 	game._audio = audio
 	host.enter_menu(menu)
 	game._shell_leave_for_game()
-	check(not host.report().mods.christmas.in_menu and not host.plays_menu_music(), "no overlay or carols during loading")
+	check(not host.report().mods.christmas.in_menu, "no overlay during loading")
 	game._shell_back_from_game()
-	check(host.report().mods.christmas.in_menu and not (audio.stock and host.plays_menu_music()), "shell return chooses one track")
+	check(host.report().mods.christmas.in_menu and audio.stock, "the menu keeps the game's own music")
 	game._on_shell_service("load_music", "load", "")
-	check(not host.report().mods.christmas.in_menu and audio.stock and not host.plays_menu_music(), "load cue leaves the menu first")
+	check(not host.report().mods.christmas.in_menu and audio.stock, "load cue leaves the menu first")
 	game._shell_back_from_game()
 	game.free()
 	var entry: Node = host.active_mods.christmas
 	var overlay := entry.get_node_or_null("ChristmasMenuTheme")
-	var player := entry.get_node_or_null("ChristmasAudio")
 	check(host.report().mods.christmas.menu_visible and overlay != null, "visible menu layer")
-	check(player != null and player.game_audio == audio, "menu audio context")
-	check(host.plays_menu_music() == (DisplayServer.get_name() != "headless"), "menu music ownership follows the audio player")
-	check(player._chime_stream != null and player._flyby_stream != null, "bell streams prepared before match")
-	var bells = player._flyby_stream
-	var chime = player._chime_stream
-	var match_audio := StubAudio.new()
-	root.add_child(match_audio)
-	match_ctx.audio = match_audio
+	overlay.snow = false
+	overlay._process(0.1)
+	check(not overlay.get_node("MenuWinterCanvas").visible, "no snow in the menu at the lowest detail")
+	overlay.snow = true
+	overlay._process(0.1)
+	check(overlay.get_node("MenuWinterCanvas").visible, "snow in the menu")
 	host.start_match(match_ctx)
-	check(player != null and player.game_audio == match_audio, "match uses the new audio context")
-	check(not host.report().mods.christmas.menu_visible and not host.plays_menu_music(), "no menu or carols in match")
+	check(not host.report().mods.christmas.menu_visible, "no menu snow in match")
 	check(host.report().mods.christmas.assets_loaded, "sleigh mesh loaded through the host")
 	check(host.is_processing(), "host ticks in match")
 	# Count the automatic ticks between process_frame signals, then advance
@@ -128,10 +117,8 @@ func _run() -> void:
 		host._process(0.1)
 	var report: Dictionary = host.report().mods.christmas
 	check(report.active and report.sleigh_active, "automatic sleigh flyby")
-	match_audio.sound = 0.7
-	player.play_sleigh_flyby_bells()
-	player.play_welcome_chime()
-	check(bells == player._flyby_stream and chime == player._chime_stream, "sound slider reuses both streams")
+	check(host.find_children("*", "AudioStreamPlayer", true, false).is_empty() and
+		host.find_children("*", "AudioStreamPlayer3D", true, false).is_empty(), "the mod plays no sound of its own")
 	host.set_detail(0.0)
 	host._process(0.1)
 	check(not host.report().mods.christmas.weather.snow_visible, "lowest weather detail has no snowfall")
@@ -151,18 +138,14 @@ func _run() -> void:
 	check(entry.get_node("ChristmasWeather").get_child_count() == 1, "second match reuses particles")
 	check(host.report().mods.christmas.frames == 1, "second match resets render timer")
 	check(host.init_cli([], dir).is_empty(), "disable during match")
-	check(not is_instance_valid(overlay) and not is_instance_valid(player), "no menu or audio orphan")
+	check(not is_instance_valid(overlay), "no menu orphan")
 	check(WeatherFX.external_snow_cover == 0.0 and not host.is_processing(), "disable clears snow and ticks")
 	host.end_match()
 	host.enter_menu(menu)
 	check(host.init_cli(["--christmas"], dir) == only and host.report().mods.christmas.menu_visible, "live menu enable")
 	host.init_cli([], dir)
 	check(host.get_child_count() == 0, "live menu disable")
-	for node in [host, world, camera, audio, match_audio, shell]:
+	for node in [host, world, camera, audio, shell]:
 		node.free()
-	if DisplayServer.get_name() != "headless":
-		# The mixer releases stopped playbacks asynchronously after the last
-		# player leaves the tree. Give it time before shutting down Godot.
-		await create_timer(0.4).timeout
 	print("CHRISTMAS MOD TEST: %d checks, %d failed" % [checks, failures])
 	quit(0 if failures == 0 else 1)

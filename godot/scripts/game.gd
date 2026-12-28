@@ -1930,8 +1930,7 @@ func _apply_pending_menu_style() -> void:
 	if not _shell.shell_push("MainMenu.apt"):
 		_fail("shell style switch refused MainMenu.apt")
 		return
-	if not _godot_mods.plays_menu_music():
-		_audio.play_shell_music(false)
+	_audio.play_shell_music(false)
 	_switching_menu_style = false
 	print("GAME main menu style: ", _menu_style)
 
@@ -2132,7 +2131,7 @@ func _on_shell_screen(filename: String) -> void:
 	if filename == "Palantir.apt" and _control_bar_hidden:
 		_shell.set_level_visible(_palantir_level(), false)
 		print("GAME control bar hidden on the HUD movie's arrival")
-	if _state == State.MENU and filename != "MainMenu.apt" and not _godot_mods.plays_menu_music():
+	if _state == State.MENU and filename != "MainMenu.apt":
 		_audio.play_submenu_music()
 
 
@@ -2287,8 +2286,7 @@ func _dev_text_on_screen() -> Array:
 ## showShellMap(1)); the front-end background comes back with the main menu's own FadeInBackground (SetBackground fadein, RW 0x815507)
 func _enter_shell_music() -> void:
 	_godot_mods.enter_menu({"host": self, "audio": _audio, "shell": _shell})
-	if not _godot_mods.plays_menu_music():
-		_audio.play_shell_music(false)
+	_audio.play_shell_music(false)
 
 
 func _shell_back_from_game() -> void:
