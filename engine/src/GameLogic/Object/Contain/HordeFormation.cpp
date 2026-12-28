@@ -194,6 +194,13 @@ HordeContain *HordeContain::toggleFormation()
 	// RW 0x876A08: the members join the new contain (they walk to their slots)
 	const bool main = fresh->m_data->horde.m_thisFormationIsTheMainFormation;
 	Object *bannerObj = banner ? logic.findObjectByID(banner) : nullptr;
+	if (bannerObj && bannerObj->isDestroyed())
+	{
+		// Only with BannerCarrierDestroyHordeOnDeath: the id outlives the carrier (RW 0x871957), which stays findable until the destroy list deletes it. Retail
+		// hands it over all the same; Object::onDestroy (RW 0x6902FA), which takes an object out of its container, has run already, so the new contain would keep a
+		// freed object. Here it is gone at once, as it is one frame later
+		bannerObj = nullptr;
+	}
 	for (Object *m : members)
 	{
 		if (m == bannerObj)

@@ -523,7 +523,8 @@ void HordeContain::bannerCheck(bool force)
 	carrier->setPosition(horde->getPosition());
 	carrier->setOrientation(horde->getOrientation());
 	// RW 0x870409: slot 0x74(carrier, horde, 1) -> RW 0x876406: the same join as any carrier's, with its slot, look, modifiers and rank. The acceptance test before
-	// it (RW 0x86C81E) could refuse only for TEMPORARILY_DEFECTED, whose hand-over to the new carrier (RW 0x6930C9) is not ported (S-587)
+	// it (RW 0x86C81E) could refuse only for TEMPORARILY_DEFECTED, whose hand-over to the new carrier (RW 0x6930C9) is not ported (S-587), and for a BuildVariations pick that
+	// BannerCarriersAllowed does not name (no carrier of RotWK 2.01 or BFME2 1.06 has BuildVariations)
 	joinAsBannerCarrier(*carrier, horde, true);
 	if (BannerCarrierUpdate *b = dynamic_cast<BannerCarrierUpdate *>(carrier->findModule("BannerCarrierUpdate")))
 	{

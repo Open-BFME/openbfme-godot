@@ -189,6 +189,44 @@ TEST_CASE("banner morph: a formation that makes its own carrier in the swap play
 	CHECK(morphFX(w) == 1u);
 }
 
+TEST_CASE("banner morph: a carrier destroyed in the frame of the formation swap is not handed over (BannerCarrierDestroyHordeOnDeath keeps its id, RW 0x871957)")
+{
+	std::string objects = morphObjects("    MorphCondition = UnitType:Swordsman ModelState:\"USER_2\"\n");
+	const size_t at = objects.find("Object BannerHorde\n");
+	REQUIRE(at != std::string::npos);
+	std::string other = objects.substr(at);
+	const std::string destroy = "    BannerCarrierDestroyHordeOnDeath = Yes\n    BannerCarrierHordeDeathType = +NORMAL\n";
+	swap(objects, "    BannerCarrierMinLevel = 0\n", "    BannerCarrierMinLevel = 0\n    AlternateFormation = BannerHordeB\n    ThisFormationIsTheMainFormation = Yes\n" + destroy);
+	swap(other, "Object BannerHorde\n", "Object BannerHordeB\n");
+	// MinLevel 5: the new formation makes no carrier of its own, so it would take the old one
+	swap(other, "    BannerCarrierMinLevel = 0\n", "    BannerCarrierMinLevel = 5\n    AlternateFormation = BannerHorde\n    ThisFormationIsTheMainFormation = No\n" + destroy);
+	// a member without a body outlives the carrier (RW 0x87198A) and keeps the horde
+	other += "Object BannerGhost\n  KindOf = INFANTRY\n  Geometry = CYLINDER\n  GeometryMajorRadius = 8\n  GeometryMinorRadius = 8\n  GeometryHeight = 20\nEnd\n";
+	CombatWorld w((objects + other).c_str());
+	Object *h = w.unit("BannerHorde", 'A', 300, 300);
+	Object *carrier = freshCarrier(w, h);
+	const ObjectID id = carrier->getID();
+	Object *ghost = w.unit("BannerGhost", 'A', 300, 300);
+	REQUIRE(hc(h)->addToContain(ghost));
+	w.logic->destroyObject(carrier);
+	REQUIRE(w.byId(id) == carrier); // on the destroy list, not deleted yet
+	REQUIRE(hc(h)->bannerCarrier() == id);
+	REQUIRE_FALSE(h->isDestroyed());
+	REQUIRE(hc(h)->toggleFormation() != nullptr);
+	CHECK(hc(h)->bannerCarrier() == INVALID_ID);
+	// before any frame runs: a destroyed member in the list would be freed memory after it
+	bool listed = false;
+	for (const Object *m : *hc(h)->getContainedItemsList())
+	{
+		listed = listed || m == carrier;
+	}
+	REQUIRE_FALSE(listed);
+	w.frames(2);
+	CHECK(w.byId(id) == nullptr);
+	REQUIRE(w.byId(h->getID()) == h);
+	CHECK(ghost->getContainedBy() == h);
+}
+
 TEST_CASE("banner morph: a carrier that joins another horde loses its old look; the formation swap hands it over without the FX (H + 0x2B4)")
 {
 	std::string objects = morphObjects("    MorphCondition = UnitType:Swordsman ModelState:\"USER_2 PASSENGER_VARIATION_3\"\n");
