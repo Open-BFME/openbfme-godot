@@ -683,7 +683,7 @@ TEST_CASE("synthetic HUD: click replaces selection, Shift adds and toggles")
 TEST_CASE("synthetic HUD: a porter hidden in construction loses its selection and pending placement")
 {
 	synthetichud::Rig r;
-	REQUIRE(r.w.load("Object TestPorter\n KindOf = SELECTABLE DOZER\n CommandSet = TestPorterSet\nEnd\n") == "");
+	REQUIRE(r.w.load("Object TestPorter\n KindOf = SELECTABLE DOZER\n Behavior = AIUpdateInterface ModuleTag_AI\n End\n CommandSet = TestPorterSet\nEnd\n") == "");
 	Object *porter = r.place("TestPorter", 100, 100);
 	r.click(100, 100);
 	r.selected({ porter->getID() });
@@ -722,7 +722,7 @@ TEST_CASE("synthetic HUD: a porter hidden in construction loses its selection an
 TEST_CASE("synthetic HUD: hiding one porter preserves other selections and an unselectable castle")
 {
 	synthetichud::Rig r;
-	REQUIRE(r.w.load("Object TestPorter\n KindOf = SELECTABLE DOZER\nEnd\n"
+	REQUIRE(r.w.load("Object TestPorter\n KindOf = SELECTABLE DOZER\n Behavior = AIUpdateInterface ModuleTag_AI\n End\nEnd\n"
 		"Object TestCastle\n KindOf = SELECTABLE STRUCTURE CASTLE_CENTER\nEnd\n") == "");
 	Object *porter = r.place("TestPorter", 100, 100);
 	Object *other = r.place("TestFighter", 200, 100);
@@ -743,7 +743,7 @@ TEST_CASE("synthetic HUD: hiding one porter preserves other selections and an un
 TEST_CASE("synthetic HUD: a queued stop cannot reach a porter that just entered construction")
 {
 	synthetichud::Rig r;
-	REQUIRE(r.w.load("Object TestPorter\n KindOf = SELECTABLE DOZER\nEnd\n") == "");
+	REQUIRE(r.w.load("Object TestPorter\n KindOf = SELECTABLE DOZER\n Behavior = AIUpdateInterface ModuleTag_AI\n End\nEnd\n") == "");
 	Object *porter = r.place("TestPorter", 100, 100);
 	std::vector<ObjectID> remaining;
 	SUBCASE("porter alone") {}

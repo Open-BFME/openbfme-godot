@@ -112,7 +112,7 @@ TEST_CASE("BACKLOG2 S-951: a CastleToUnpackForFaction count that is not an unsig
 TEST_CASE("BACKLOG2 S-951: the limit column prices the unpack at 99999999 while the player has fewer free command points than it, and at the cost from exactly that many (RW 0x799660 .. 0x799679)")
 {
 	ProdWorld f;
-	f.load("Object CLimitFlag\n  KindOf = IMMOBILE BASE_FOUNDATION\n  Behavior = CastleBehavior ModuleTag_castle\n"
+	f.load("Object CLimitFlag\n  KindOf = SELECTABLE IMMOBILE BASE_FOUNDATION\n  Behavior = CastleBehavior ModuleTag_castle\n"
 		   "    CastleToUnpackForFaction = Alpha Base_Alpha 300 7\n  End\nEnd\n");
 	REQUIRE(f.alice()->getSide() == "Alpha");
 	Object *flag = f.make("CLimitFlag", f.teamOf("Alice"));

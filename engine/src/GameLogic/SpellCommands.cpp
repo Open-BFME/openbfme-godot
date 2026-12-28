@@ -9,6 +9,7 @@
 #include "Common/SpecialPower.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/ActionManager.h"
+#include "GameLogic/AI/AICommands.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/AIUpdate.h"
@@ -184,13 +185,9 @@ bool SpellCommands::doSpecialPower(GameLogic &logic, const GameMessage &msg, int
 			return true;
 		}
 		fromSelection = true;
-		for (ObjectID oid : issuer->selection())
+		for (ObjectID oid : AICommands::selection(logic, msg.getPlayerIndex())) // RW 0x756E5C filter 3 (INFERENCE: the controlled objects)
 		{
-			Object *o = logic.findObjectByID(oid);
-			if (o && o->getControllingPlayer() == issuer) // RW 0x756E5C filter 3 (INFERENCE: the controlled objects)
-			{
-				group.push_back(o);
-			}
+			group.push_back(logic.findObjectByID(oid));
 		}
 	}
 	// lane HEROCAST-1: the command source each case passes to its groupDo* (RW 0x77A4C4 / 0x77A4F2 / 0x77B8D2: 2 for MSG_DO_SPECIAL_POWER and the spell book;

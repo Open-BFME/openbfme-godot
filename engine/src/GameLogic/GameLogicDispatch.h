@@ -23,7 +23,8 @@
 //     RW 0x6F5BB0 (lane QPATH-1: Pathfinder::quickDoesPathExist) from the building with a temporary HumanLocomotor (LargeShipLocomotor for template + 0x11F
 //     bit 4) set, then RW 0x6EA88A, else the refusal message.
 //   * the player's selection is changed by MSG_CREATE_SELECTED_GROUP (args: byte createNewGroup, object ids), MSG_REMOVE_FROM_SELECTED_GROUP (object ids, RW 0x77A147)
-//     and MSG_DESTROY_SELECTED_GROUP; it lives in Player::selection() (hashed) and nowhere else; the other selection
+//     and MSG_DESTROY_SELECTED_GROUP; each object goes through GameLogic::selectObject (RW 0x625685), which leaves out one that is not selectable (a dying
+//     one, a structure) unless it is the first of a new group; the selection lives in Player::selection() (hashed) and nowhere else; the other selection
 //     messages (teams, area selection, formation) are not ported (S-208).
 // Every message type the dispatcher does not execute is COUNTED by type and reported (stop S-208), never dropped silently.
 //

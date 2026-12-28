@@ -51,6 +51,7 @@
 
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/Module/AreaScanModules.h"
+#include "GameLogic/Module/ClickReactionBehavior.h"
 #include "GameLogic/Module/EmotionModules.h"
 #include "GameLogic/Module/HitReactionBehavior.h"
 #include "GameLogic/System/EmotionSystem.h"
@@ -1203,6 +1204,34 @@ void GameLogic::dispatchScriptEvent(int slot, Object &self, const LuaEventArgs &
 		return;
 	}
 	++m_scriptEventsWithoutDispatch;
+}
+
+// RW 0x625685 GameLogic::selectObject(obj, createNewSelection, playerMask, affectClient): the logic's half. RW 0x625694 .. 0x6256A2: an object that RW 0x6937C0
+// does not call selectable (a dying one, an UNSELECTABLE one, a structure) is left out, unless it starts a new selection
+void GameLogic::selectObject(Object &obj, bool createNewSelection, Player &player)
+{
+	if (!createNewSelection && !ClickReactionBehavior::selectableForClick(obj))
+	{
+		return;
+	}
+	std::vector<ObjectID> &sel = player.selection();
+	if (createNewSelection)
+	{
+		sel.clear(); // RW 0x6256EB: Player::setCurrentlySelectedAIGroup (RW 0x6AD78F)
+	}
+	// RW 0x6256DD: AIGroup::add (RW 0x770917) takes an object with an AI, a STRUCTURE, an ALWAYS_SELECTABLE one or a SPELL_BOOK, no other
+	const bool groupable = obj.getAIUpdateInterface() || obj.isKindOfName("STRUCTURE") || obj.isKindOfName("ALWAYS_SELECTABLE") || obj.isKindOfName("SPELL_BOOK");
+	if (groupable && std::find(sel.begin(), sel.end(), obj.getID()) == sel.end())
+	{
+		sel.push_back(obj.getID());
+	}
+	if (obj.getControllingPlayer() == &player) // RW 0x625725 .. 0x62573D: the object's click interface (RW 0x68C409), slot 1
+	{
+		if (ClickReactionBehavior *click = ClickReactionBehavior::find(obj))
+		{
+			click->onClick();
+		}
+	}
 }
 
 // lane NUGGET-1: RW 0x735F53 for an event found by name (see GameLogic.h)

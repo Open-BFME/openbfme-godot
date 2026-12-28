@@ -7,8 +7,8 @@
 #include "Common/PlayerList.h"
 #include "Common/Thing/ThingFactory.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "GameLogic/AI/AICommands.h"
 #include "GameLogic/GameLogic.h"
-#include "GameLogic/Module/ClickReactionBehavior.h"
 #include "GameLogic/Module/ExitInterface.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Object/Object.h"
@@ -97,23 +97,11 @@ std::vector<ObjectID> GameLogicDispatch::selection(int playerIndex) const
 	return out;
 }
 
-// RW 0x779A21: the first object of the player's selection after RW 0x76ED16 removed the objects the player does not control
+// RW 0x779A21: the first object of the player's group (AICommands::selection)
 Object *GameLogicDispatch::firstSelected(int playerIndex)
 {
-	Player *player = m_logic.players().getNthPlayer(playerIndex);
-	if (!player)
-	{
-		return nullptr;
-	}
-	for (ObjectID id : selection(playerIndex))
-	{
-		Object *o = m_logic.findObjectByID(id);
-		if (o && o->getControllingPlayer() == player)
-		{
-			return o;
-		}
-	}
-	return nullptr;
+	const std::vector<ObjectID> group = AICommands::selection(m_logic, playerIndex);
+	return group.empty() ? nullptr : m_logic.findObjectByID(group.front());
 }
 
 void GameLogicDispatch::createSelectedGroup(const GameMessage &m)
@@ -130,34 +118,20 @@ void GameLogicDispatch::createSelectedGroup(const GameMessage &m)
 		error(m, "no such player");
 		return;
 	}
-	std::vector<ObjectID> &sel = player->selection();
 	if (flag->boolean)
 	{
-		sel.clear();
+		player->selection().clear(); // RW 0x77A09D: also when no named object is left
 	}
 	bool first = true; // RW 0x77A0A6: [ebp + 0xF], cleared after the first object found
 	for (size_t i = 1; i < m.getArgumentCount(); ++i)
 	{
 		const GameMessageArgument *a = m.getArgument(i);
-		if (a->type == ARGUMENTDATATYPE_OBJECTID && std::find(sel.begin(), sel.end(), a->objectID) == sel.end())
-		{
-			sel.push_back(a->objectID);
-		}
-		// lane MODCOMPAT-MOD1: RW 0x77A0C1 .. 0x77A0FF: each object found goes to selectObject (RW 0x625685) with force = createNewGroup and the first
-		// object; there an object RW 0x6937C0 calls selectable (or a forced one) that the sending player controls (RW 0x68B678) is told through its click
-		// interface (RW 0x68C409, slot 1: ClickReactionBehavior::onClick)
+		// RW 0x77A0C1 .. 0x77A0FF: each object found goes to selectObject (RW 0x625685); only the first one of a new group starts the selection
 		Object *obj = a->type == ARGUMENTDATATYPE_OBJECTID ? m_logic.findObjectByID(a->objectID) : nullptr;
 		if (obj)
 		{
-			const bool force = flag->boolean && first;
+			m_logic.selectObject(*obj, flag->boolean && first, *player);
 			first = false;
-			if ((ClickReactionBehavior::selectableForClick(*obj) || force) && obj->getControllingPlayer() == player)
-			{
-				if (ClickReactionBehavior *click = ClickReactionBehavior::find(*obj))
-				{
-					click->onClick();
-				}
-			}
 		}
 	}
 }

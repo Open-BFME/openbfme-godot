@@ -6,6 +6,7 @@
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/Upgrade.h"
+#include "GameLogic/AI/AICommands.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/GameLogicDispatch.h"
 #include "GameLogic/GameMessage.h"
@@ -18,22 +19,13 @@ namespace
 {
 const char *const kLane = "UPGRADE-1";
 
-// RW 0x6AAB85: the player's selection as a group (objects the player does not control, and destroyed ones, are not in it)
+// RW 0x6AAB85: the player's selection as a group (AICommands::selection)
 std::vector<Object *> group(GameLogic &logic, int playerIndex)
 {
 	std::vector<Object *> out;
-	Player *player = logic.players().getNthPlayer(playerIndex);
-	if (!player)
+	for (ObjectID id : AICommands::selection(logic, playerIndex))
 	{
-		return out;
-	}
-	for (ObjectID id : player->selection())
-	{
-		Object *o = logic.findObjectByID(id);
-		if (o && !o->isDestroyed() && o->getControllingPlayer() == player)
-		{
-			out.push_back(o);
-		}
+		out.push_back(logic.findObjectByID(id));
 	}
 	return out;
 }
