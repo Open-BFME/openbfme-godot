@@ -2269,14 +2269,16 @@ func _report_shell_pictures(where: String) -> void:
 		get_tree().quit(0)
 
 
-## lane CAMP-2: the visible Labels with text that are not the game's own text (the nodes that show game text carry the meta "game_text"): developer
-## overlays, which must never show in the real game (--fps / --net-overlay / --dev-overlay put them there on purpose)
+## lane CAMP-2: the visible Labels with text that are not the game's own text (a node that shows game text, or has only such nodes below it, carries the
+## meta "game_text"): developer overlays, which must never show in the real game (--fps / --net-overlay / --dev-overlay put them there on purpose)
 func _dev_text_on_screen() -> Array:
 	var out: Array = []
 	var stack: Array = [get_tree().root]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
-		if (n is Label or n is RichTextLabel) and n.is_visible_in_tree() and not String(n.text).strip_edges().is_empty() and not n.has_meta("game_text"):
+		if n.has_meta("game_text"):
+			continue # the node and all below it (the replay viewer's display)
+		if (n is Label or n is RichTextLabel) and n.is_visible_in_tree() and not String(n.text).strip_edges().is_empty():
 			out.append("%s: %s" % [n.get_path(), String(n.text).strip_edges().left(60)])
 		stack.append_array(n.get_children())
 	return out
@@ -2484,6 +2486,7 @@ func _enter_game(rep: Dictionary) -> void:
 	_online_spectate = bool(_world.caster_transport_status().get("live", false))
 	if _game_kind == "replay" or _online_spectate:
 		_caster = load("res://scripts/caster_hud.gd").new()
+		_caster.set_meta("game_text", true) # a viewer's display, not developer text (_dev_text_on_screen)
 		add_child(_caster)
 		_caster.configure(_world, _shell, _hud, _camera)
 		_caster.seek_requested.connect(_caster_seek, CONNECT_DEFERRED)

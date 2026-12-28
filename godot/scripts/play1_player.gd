@@ -1139,6 +1139,10 @@ func _scenario_selection() -> String:
 # ---- lane SELPERF-1: the frame time of a large selection ----------------------------------------------------------------------------------------------
 
 const SELPERF_COUNTS := [1, 10, 50, 150]
+const SELPERF_COLUMNS := 25 # the block of 150 hordes, SELPERF_SPACING apart
+const SELPERF_ROWS := 6
+const SELPERF_SPACING := 55.0
+const SELPERF_BAND := "1575" # --selperf-band: how far the march goes either side of the block's place
 const SELPERF_HORDES := ["GondorFighterHorde", "RohanPeasantHorde", "MordorOrcFighterHorde", "AngmarRhudaurAxeThrowerHorde", "IsengardUrukHaiHorde"]
 const SELPERF_PHASES := ["idle", "pan", "march", "waypoints"]
 
@@ -1160,11 +1164,11 @@ func _selperf_arg(name: String, default: String) -> String:
 	return default
 
 
-## the army's middle (three hordes of the block: the camera follows it while it marches)
+## the army's middle (the four corners of the block: the camera follows it while it marches)
 func _selperf_army() -> Vector2:
 	var sum := Vector2()
 	var k := 0
-	for i in [0, _selperf_ids.size() / 2, _selperf_ids.size() - 1]:
+	for i in [0, SELPERF_COLUMNS - 1, _selperf_ids.size() - SELPERF_COLUMNS, _selperf_ids.size() - 1]:
 		var o: Dictionary = world.get_object(_selperf_ids[i])
 		if not o.is_empty():
 			sum += Vector2(float(o.get("x", 0.0)), float(o.get("y", 0.0)))
@@ -1191,8 +1195,8 @@ func _selperf_order(waypoints: bool) -> String:
 	await game._step(1)
 	Input.parse_input_event(_key_event(KEY_Q, false, false))
 	await game._step(2)
-	# the targets: the far end of the march's leg along the map's x, --selperf-band=1300 either side of the block's place (Evendim: the open grass strip along the
-	# northern edge, the citadel to the south; a target just ahead of an 825-wide army stops its front row and jams the rest), empty ground (no horde
+	# the targets: the far end of the march's leg along the map's x, --selperf-band=1575 either side of the block's place (Evendim: the open grass strip along the
+	# northern edge, the citadel to the south; a target just ahead of a 1375-wide army stops its front row and jams the rest), empty ground (no horde
 	# within 70: a right click on an own unit selects it); the army turns round when its leading edge is within 350 of the end. Some ground takes no
 	# order (an obstacle, impassable ground: no move message): the next candidate is tried
 	var mid := _selperf_middle()
@@ -1200,10 +1204,10 @@ func _selperf_order(waypoints: bool) -> String:
 	for id in _selperf_ids:
 		var o: Dictionary = world.get_object(id)
 		lead = maxf(lead, _selperf_dir * float(o.get("x", 0.0)))
-	if _selperf_dir * _selperf_centre.x + float(_selperf_arg("selperf-band", "1300")) - lead < 350.0:
+	if _selperf_dir * _selperf_centre.x + float(_selperf_arg("selperf-band", SELPERF_BAND)) - lead < 350.0:
 		_selperf_dir = -_selperf_dir
 	var cands: Array = []
-	var band := float(_selperf_arg("selperf-band", "1300"))
+	var band := float(_selperf_arg("selperf-band", SELPERF_BAND))
 	for reach in [band, band - 200.0, band - 400.0]:
 		for dy in [0.0, -120.0, 120.0, -240.0]:
 			cands.append([Vector2(_selperf_centre.x + _selperf_dir * reach, _selperf_centre.y + dy), _selperf_dir])
@@ -1434,7 +1438,11 @@ func _scenario_selperf() -> String:
 		if not o.structure:
 			spot = Vector2(o.x, o.y)
 			break
-	_selperf_centre = spot + Vector2(0, 420)
+	# the whole block inside the map: the ground beyond its edge is shrouded, and a selected object in the shroud is dropped every 30 client frames
+	# (HudInput::update, RW 0x6A2449)
+	var census: Dictionary = world.get_census()
+	var half := Vector2(SELPERF_COLUMNS - 1, SELPERF_ROWS - 1) * SELPERF_SPACING * 0.5 + Vector2(30, 30)
+	_selperf_centre = (spot + Vector2(0, 420)).clamp(half, Vector2(float(census.extent_x), float(census.extent_y)) - half)
 	var at := _selperf_arg("selperf-at", "")
 	if at != "":
 		_selperf_centre = Vector2(float(at.split(",")[0]), float(at.split(",")[1]))
@@ -1448,9 +1456,9 @@ func _scenario_selperf() -> String:
 	for c in _selperf_arg("selperf-counts", ",".join(SELPERF_COUNTS.map(func(x): return str(x)))).split(","):
 		counts.append(int(c))
 	_selperf_ids = PackedInt64Array()
-	for r in 10:
-		for c in 15:
-			var h := _create_first(SELPERF_HORDES, _selperf_centre + Vector2((c - 7) * 55.0, (r - 4.5) * 55.0))
+	for r in SELPERF_ROWS:
+		for c in SELPERF_COLUMNS:
+			var h := _create_first(SELPERF_HORDES, _selperf_centre + Vector2(c - (SELPERF_COLUMNS - 1) * 0.5, r - (SELPERF_ROWS - 1) * 0.5) * SELPERF_SPACING)
 			if not h.is_empty():
 				_selperf_ids.append(h.id)
 	if _selperf_ids.size() < SELPERF_COUNTS.back():
