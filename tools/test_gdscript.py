@@ -146,6 +146,8 @@ DENYLIST = {
     "fortress_exit_test.gd": "manual: requires private retail assets and a live skirmish",
     "water_normal_test.gd": "manual: requires GPU rendering for fixed-input water normals",
     "draw_cull_test.gd": "manual: requires GPU rendering and a frame_pre_draw for the draw-cull compaction",
+    "model_levels_battle_test.gd": "manual: needs private RotWK/BFME2 assets and GPU rendering; two worlds fight the same battle, with and without lighter model versions",
+    "model_levels_test.gd": "manual: needs private RotWK/BFME2 assets, GPU rendering and a frame_pre_draw for the choice of a model's version",
     "standing_water_test.gd": "manual: requires private retail assets and GPU water rendering",
     "ini_error_in_extension_test.gd": "manual: requires private retail assets (a synthetic mod INI over a retail map)",
     "map_fog_cleared_test.gd": "manual: requires private retail assets (the fog of a retail map)",
@@ -163,7 +165,7 @@ DENYLIST = {
         p16_ui_legacy_shape spellbook_rightclick cah_camera_retail shellfb1_cursor shellfb1_spell_store_escape
     """) | {"object_corpus_sweep.gd"}, "manual: needs private RotWK/BFME2 assets and game/frame setup"),
     **dict.fromkeys(scripts("""
-        apt_canvas_pixel building_damage_fx building_render camera_distance_fade fx_render gamma_composite glow hud_image_mode_pixel
+        apt_canvas_pixel building_damage_fx building_render camera_distance_fade client_layer_shroud fx_render gamma_composite glow hud_image_mode_pixel instance_tint
         menu_backdrop_resize object_shadow_building object_shadow_instances object_shadow_render online_branding
         pro_camera pro_camera_bokeh radial_background raised_overlay render_thread_effects render4 road_shader shader shader_warmup tangent_convention
     """), "manual: GPU/window/render readback required (some also need retail assets)"),

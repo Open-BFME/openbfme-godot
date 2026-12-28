@@ -267,6 +267,7 @@ public:
 	// lane SPELL-4: the BuffNugget buffs shown now (GameClient/BuffDraw.h): { count, drawn (instance updates so far), errors, buffs: [ { object, type,
 	// thing, model, opacity, state, instance } ] }
 	Dictionary get_buff_state() const;
+	Dictionary get_object_tint(int64_t id) const; // lane TINT-1
 	// ---- lane SPELL-2: the spell book screens (GameClient/SpellBookUI.h) ----
 	// the store (RotWK AptSpellStore): open for `player`; { open, set, points, pending: [science], buttons: [ { index, science, cost, image, label,
 	// state: "purchased" | "pending" | "available" | "locked" } ] }; a click (OnBttnSpell), Reset, and the close that sends the pending purchases
@@ -545,6 +546,10 @@ public:
 	// lane GPUPERF-2: the draw culling of the live and the static objects' instancers (W3DInstancer::set_draw_culling) on / off (default on)
 	void set_draw_culling(bool enabled);
 	bool get_draw_culling() const { return m_drawCulling; }
+	// Horde members are drawn with the lighter versions of their model where its triangles are smaller than a pixel (W3DInstancer::Set_Level_Models, stop
+	// S-7777); default on, taken by the next load. Drawing only: nothing of the simulation reads it
+	void set_model_levels(bool enabled) { m_modelLevels = enabled; }
+	bool get_model_levels() const { return m_modelLevels; }
 	// SMOOTH-1 (S-810): the logic worker thread on / off (the single-thread fallback for debugging); also the default of the next load (option logic_thread)
 	void set_logic_thread(bool enabled);
 	bool get_logic_thread() const;
@@ -795,6 +800,8 @@ private:
 		bool posed = false;
 		float offsetZ = 0.0f;           ///< RENDER-2: the construction offset the instance's transform carries (DrawEntry::constructionOffsetZ)
 		float opacity = 1.0f;           ///< PROJ-2: the drawable's fade the instance shows (Drawable::drawOpacity)
+		Vector3 tint;                   ///< lane TINT-1: the drawable's tint the instance shows (Drawable::tintColor)
+		int64_t tintInstance = -1;      ///< the instance it was handed to
 		const void *cameraFadeSource = nullptr; ///< S-096: the module data cameraFade was read from
 		CameraDistanceFade::Settings cameraFade;
 		unsigned tireChanges = 0xFFFFFFFFu; ///< lane COMBAT-4: DrawEntry::tireChanges the instance's bone spins show
@@ -1072,6 +1079,8 @@ private:
 	bool m_houseColors = true;
 	bool m_perf3Client = true; // lane PERF-3: set_perf3_client
 	bool m_drawCulling = true; // lane GPUPERF-2: set_draw_culling
+	bool m_modelLevels = true; // set_model_levels
+	std::set<std::string> levelModels() const; // the models of horde draws with StaticModelLODMode, lower case
 	bool m_textureAnimation = true;
 	double m_timeScale = 1.0;
 	double m_textureClock = 0.0;

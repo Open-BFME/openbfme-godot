@@ -40,7 +40,7 @@ pass, verdict/payloads, webhook verification, local CLI), `serve.py`
 | `CIRDAN_MAX_PARALLEL` | How many reviews run at once (default `2`); the others show QUEUED until it is their turn |
 | `CIRDAN_MODEL` / `CIRDAN_MODEL_<CHECK>` | Default / per-check model override |
 | `CIRDAN_ALLOWED_REPOS` | Comma-separated `owner/repo` allowlist; empty = any installation repo |
-| `CIRDAN_DB` | sqlite state path (deliveries, per-PR heads and budgets, unfinished check runs; default `services/cirdan/.state/cirdan.db`, gitignored) |
+| `CIRDAN_DB` | sqlite state path (deliveries, what each PR's checks last passed, per-PR budgets, unfinished check runs; default `services/cirdan/.state/cirdan.db`, gitignored) |
 | `CIRDAN_POLICY_ROOT` | Trusted checkout holding `.cirdan/` policy (default `.`) |
 | `CIRDAN_HOST` / `CIRDAN_PORT` | Listen address (default `127.0.0.1:8000`; put HTTPS in front) |
 

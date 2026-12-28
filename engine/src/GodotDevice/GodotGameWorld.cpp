@@ -339,6 +339,7 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("get_spellbook", "player"), &GameWorld::get_spellbook);
 	ClassDB::bind_method(D_METHOD("get_spell_power_effect", "player", "power"), &GameWorld::get_spell_power_effect); // lane SPELL-3
 	ClassDB::bind_method(D_METHOD("get_buff_state"), &GameWorld::get_buff_state); // lane SPELL-4
+	ClassDB::bind_method(D_METHOD("get_object_tint", "id"), &GameWorld::get_object_tint); // lane TINT-1
 	ClassDB::bind_method(D_METHOD("spell_store_open", "player"), &GameWorld::spell_store_open);
 	ClassDB::bind_method(D_METHOD("get_spell_store"), &GameWorld::get_spell_store);
 	ClassDB::bind_method(D_METHOD("spell_store_click", "index"), &GameWorld::spell_store_click);
@@ -370,6 +371,8 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("set_render_interpolation", "enabled"), &GameWorld::set_render_interpolation);
 	ClassDB::bind_method(D_METHOD("set_perf3_client", "enabled"), &GameWorld::set_perf3_client); // lane PERF-3
 	ClassDB::bind_method(D_METHOD("set_draw_culling", "enabled"), &GameWorld::set_draw_culling); // lane GPUPERF-2
+	ClassDB::bind_method(D_METHOD("set_model_levels", "enabled"), &GameWorld::set_model_levels);
+	ClassDB::bind_method(D_METHOD("get_model_levels"), &GameWorld::get_model_levels);
 	ClassDB::bind_method(D_METHOD("get_draw_culling"), &GameWorld::get_draw_culling);
 	ClassDB::bind_method(D_METHOD("get_perf3_client"), &GameWorld::get_perf3_client);
 	ClassDB::bind_method(D_METHOD("set_logic_thread", "enabled"), &GameWorld::set_logic_thread);
@@ -938,6 +941,7 @@ void GameWorld::build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &
 		}
 	}
 	staticInst->set_house_colors_enabled(false); // client-only trees and props have no owner
+	staticInst->Set_Object_Shroud(true); // vegetation.fxo's ShroudSampler; RW 0x4EE041 (the prop buffer's shroud pass)
 	staticInst->set_auto_update(false);
 	staticInst->set_draw_culling(m_drawCulling); // lane GPUPERF-2: the trees and props off screen leave the draw
 	m_clientRuntime.reset(new MapObjectRuntime(*m_assets));
@@ -1501,6 +1505,10 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 	dyn->set_playing(false); // time only enters through set_instance_pose
 	dyn->set_pose_culling(m_perf3Client); // PiP supplies an additional frustum when a second camera sees the live objects.
 	dyn->set_draw_culling(m_drawCulling); // lane GPUPERF-2: the same frusta decide what is drawn
+	if (m_modelLevels)
+	{
+		dyn->Set_Level_Models(levelModels()); // before the first model is built (the preload below)
+	}
 	timings["static_layer_ms"] = timing::elapsedMs(t0);
 	// lane PERF-4 (owner report 2026-11-10): build the local faction's unit / building / placement-flag / move-hint models now, while the
 	// loading screen covers the map; their meshes, textures and materials are then cached for the first spawn or first placement. Its own
@@ -1919,6 +1927,35 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 	return true;
 }
 
+// lane TINT-1 (tests): the tint of an object's drawable and the one its first model instance is drawn with
+Dictionary GameWorld::get_object_tint(int64_t object) const
+{
+	Dictionary out;
+	const Drawable *d = m_game ? m_game->drawables().findByObject((::ObjectID)object) : nullptr;
+	out["ok"] = d != nullptr;
+	if (!d)
+	{
+		return out;
+	}
+	const std::shared_ptr<const LogicSnapshot> presented = m_game->presentedSnapshot();
+	const RGBColor c = d->tintColor(presented ? (unsigned)presented->frame : 0u);
+	out["drawable"] = Vector3(c.red, c.green, c.blue);
+	out["instance"] = Vector3();
+	const W3DInstancer *dyn = instancerOf(m_dynamicId);
+	if (dyn && d->getID() < m_views.size())
+	{
+		for (const EntryView &ev : m_views[d->getID()].entries)
+		{
+			if (ev.instance >= 0)
+			{
+				out["instance"] = dyn->get_instance_tint(ev.instance);
+				break;
+			}
+		}
+	}
+	return out;
+}
+
 // S-096: the current camera's position on the map (Godot x = x, z = -y), for camera_opacity
 Camera3D *GameWorld::update_view_eye()
 {
@@ -2029,6 +2066,18 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	v.fogHidden = fogHidden;
 	v.fogLook = fogLook; // lane BLOBSHADOW-1
 	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogChanged;
+	// lane TINT-1: RW 0x46F75A: the drawable's tint shifts the lights of everything it draws
+	const RGBColor tintNow = d->tintColor(presented ? (unsigned)presented->frame : 0u);
+	const Vector3 tint(tintNow.red, tintNow.green, tintNow.blue);
+	auto applyTint = [&](EntryView &ev) {
+		if (ev.instance < 0 || (ev.tint == tint && (ev.tintInstance == ev.instance || tint == Vector3())))
+		{
+			return;
+		}
+		dyn->set_instance_tint(ev.instance, tint);
+		ev.tint = tint;
+		ev.tintInstance = ev.instance;
+	};
 	std::vector<DrawEntry> &entries = d->entries();
 	for (size_t k = 0; k < entries.size() && k < v.entries.size(); ++k)
 	{
@@ -2103,6 +2152,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				}
 				applyTires();
 				applyFogLook();
+				applyTint(ev);
 				v.occlusionCalls.push_back((std::uint32_t)k); // lane OCCLUDE-1: listed after the passes, in drawable order
 				continue;
 			}
@@ -2283,6 +2333,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				}
 				applyTires();
 				applyFogLook();
+				applyTint(ev);
 				applyOpacity();
 				v.occlusionCalls.push_back((std::uint32_t)k); // lane OCCLUDE-1: listed after the passes, in drawable order
 			}
@@ -2398,6 +2449,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 			}
 			if (ev.instance >= 0) // lane STEALTH-1: a friend's invisible object pulses, a revealed one returns to full opacity (GameClient/StealthLook)
 			{
+				applyTint(ev);
 				const float opacity = d->stealthOpacity(); // lane STEALTHLOOK-1: the drawable's stepped stealth opacity (+0xB4)
 				if (opacity != ev.opacity)
 				{
@@ -6768,21 +6820,34 @@ void GameWorld::refresh_shroud(bool force, double dtMs)
 	const int tw = nx + 2, th = ny + 2;
 	// RW 0x47266B: the texel is the level packed into an A4R4G4B4 pixel (ShroudTexel.h), so the byte is the red nibble times 17 (the border and every cell)
 	const ShroudTexel::Colour texelColour{ vs.shroudRed, vs.shroudGreen, vs.shroudBlue };
-	const auto texelOf = [&texelColour](uint8_t level) { return ShroudTexel::redByte(level, texelColour); };
+	// and the alpha nibble beside it, which only the client-only layer reads (W3DShaderKey::ObjectShroud)
+	uint8_t texels[256][2];
+	for (int level = 0; level < 256; ++level)
+	{
+		texels[level][0] = ShroudTexel::redByte((uint8_t)level, texelColour);
+		texels[level][1] = ShroudTexel::alphaByte((uint8_t)level, texelColour);
+	}
+	const auto putTexel = [&texels](uint8_t *to, uint8_t level) {
+		to[0] = texels[level][0];
+		to[1] = texels[level][1];
+	};
 	PackedByteArray bytes;
-	bytes.resize((int64_t)tw * th);
+	bytes.resize((int64_t)tw * th * 2);
 	uint8_t *w = bytes.ptrw();
-	std::memset(w, texelOf(border), (size_t)tw * (size_t)th);
+	for (int64_t i = 0; i < (int64_t)tw * th; ++i)
+	{
+		putTexel(w + i * 2, border);
+	}
 	const uint8_t *cur = m_shroudFade.currentLevels().data();
 	for (int y = 0; y < ny; ++y)
 	{
-		uint8_t *row = w + (size_t)(y + 1) * (size_t)tw + 1;
+		uint8_t *row = w + ((size_t)(y + 1) * (size_t)tw + 1) * 2;
 		for (int x = 0; x < nx; ++x)
 		{
-			row[x] = texelOf(cur[(size_t)y * (size_t)nx + (size_t)x]);
+			putTexel(row + (size_t)x * 2, cur[(size_t)y * (size_t)nx + (size_t)x]);
 		}
 	}
-	Ref<Image> img = Image::create_from_data(tw, th, false, Image::FORMAT_L8, bytes);
+	Ref<Image> img = Image::create_from_data(tw, th, false, Image::FORMAT_LA8, bytes);
 	bool newTexture = false;
 	if (m_shroudTexture.is_null() || m_shroudTexture->get_width() != tw || m_shroudTexture->get_height() != th)
 	{
@@ -6793,15 +6858,19 @@ void GameWorld::refresh_shroud(bool force, double dtMs)
 	{
 		m_shroudTexture->update(img);
 	}
+	// lane ZOOM-1: texel 0 is the border, one cell before the grid's origin
+	const Vector2 origin(SimMath::subf32(sm.originX, sm.cellSize), SimMath::subf32(sm.originY, sm.cellSize));
+	const Vector2 extent(SimMath::mulf32(sm.cellSize, (float)tw), SimMath::mulf32(sm.cellSize, (float)th)); // the audited file's float rule (client values)
+	if (W3DInstancer *st = instancerOf(m_staticId)) // also without a terrain of this world's own (load_map's `terrain` option)
+	{
+		st->set_object_shroud_texels(m_shroudTexture, m_shroudDrawn ? Vector4(origin.x, origin.y, extent.x, extent.y) : Vector4());
+	}
 	Node *terrain = get_node_or_null(NodePath("Terrain"));
 	if (!terrain)
 	{
 		return;
 	}
 	// (lane ZOOM-1: "Terrain" is the map's root: the standing water, the rivers and the roads under it take the same parameters; their shaders use them)
-	// lane ZOOM-1: texel 0 is the border, one cell before the grid's origin
-	const Vector2 origin(SimMath::subf32(sm.originX, sm.cellSize), SimMath::subf32(sm.originY, sm.cellSize));
-	const Vector2 extent(SimMath::mulf32(sm.cellSize, (float)tw), SimMath::mulf32(sm.cellSize, (float)th)); // the audited file's float rule (client values)
 	// the colour is inside the texel's red channel (RW 0x47266B; the terrain effect reads only .r), so the shaders' multiplier stays white
 	const Color color(1.0f, 1.0f, 1.0f);
 	// lane VISUAL-2: the fogged light fraction, RW 0x46DFD0 / 0x46F533: (float) GlobalData + 0xBE9 (FogAlpha) / (float) + 0xBE8 (ClearAlpha); a ClearAlpha of 0
