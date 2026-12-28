@@ -344,3 +344,122 @@ TEST_CASE("fx3 retail: the construction dust (BuildingContructDust) draws as ret
 	CHECK(border <= 3);
 	CHECK(centre >= 200);
 }
+
+TEST_CASE("fx3 retail: a draw module's particle systems start again with its own states only (RW 0x4C6514): Sharku's one-shot rings, not with every animation of his body")
+{
+	if (!hudtest::haveWorld("fx3 retail systems per draw module"))
+	{
+		return;
+	}
+	hudtest::SharedWorld &s = hudtest::shared();
+	hudtest::Rig rig(s);
+	FXPlayback playback(*s.mount->fs, RandomAlgorithm::RotWK_GameDat_LCG);
+	CHECK(playback.loadRetailData().empty());
+	LiveFX fx(*rig.game, playback);
+	const auto context = s.world->enterContext();
+	std::string err;
+	Object *sharku = rig.game->createObject("IsengardSharku", rig.index(), Coord3D{ 1500.0f, 1500.0f, 0.0f }, 0.0f, &err);
+	REQUIRE_MESSAGE(sharku != nullptr, err);
+	const ObjectID id = sharku->getID();
+	std::set<FXParticleSystem::ParticleSystemID> rings; // every SpellWarChant system of his there was
+	std::set<const AnimationStateInfo *> body;          // every animation state of the drawable's first draw module
+	size_t live = 0;
+	auto frame = [&]() {
+		rig.game->advance(0.2);
+		fx.flushPending();
+		fx.updateAttachedSystems();
+		const Drawable *d = rig.game->drawables().findByObject(id);
+		REQUIRE(d != nullptr);
+		live = 0;
+		playback.particles().forEachSystem([&](const FXParticleSystem::ParticleSystem &sys) {
+			if (sys.getTemplate().getName() == "SpellWarChant" && sys.attachedDrawableID() == d->getID())
+			{
+				rings.insert(sys.id());
+				++live;
+			}
+		});
+		for (int k = 0; k < 6; ++k)
+		{
+			playback.step();
+		}
+		body.insert(d->entries().at(0).draw->currentAnimationState());
+	};
+	frame();
+	CHECK(rings.empty());
+	// ModelConditionUpgrade ModuleTag_LeadershipFX sets it for good; BloodHuntEffects has a state for it (ParticleSysBone = None SpellWarChant)
+	sharku->setModelConditionState(ModelCondition::indexOf("USER_1"), true);
+	frame();
+	REQUIRE(rings.size() == 1u);
+	body.clear();
+	for (int i = 0; i < 20; ++i)
+	{
+		sharku->setModelConditionState(ModelCondition::indexOf("MOVING"), i % 4 < 2);
+		frame();
+		if (i == 0)
+		{
+			const FXParticleSystem::ParticleSystem *ring = playback.particles().findParticleSystemByID(*rings.begin());
+			REQUIRE(ring != nullptr);
+			CHECK_FALSE(ring->isDestroyed()); // the body's change does not cut the rings short either
+		}
+	}
+	CHECK(body.size() > 1u); // tolerance: that his body changed its animation is the point, not how often
+	CHECK(rings.size() == 1u);
+	CHECK(live == 0u); // SystemLifetime 20, Lifetime 40 client frames
+	// the module's own state again: a new system
+	sharku->setModelConditionState(ModelCondition::indexOf("USER_1"), false);
+	frame();
+	sharku->setModelConditionState(ModelCondition::indexOf("USER_1"), true);
+	frame();
+	CHECK(rings.size() == 2u);
+}
+
+TEST_CASE("fx3 retail: a draw module whose states stayed keeps following its bones in the frame another module of the drawable changes (RW 0x4C6D73)")
+{
+	if (!hudtest::haveWorld("fx3 retail bones of the modules that stayed"))
+	{
+		return;
+	}
+	hudtest::SharedWorld &s = hudtest::shared();
+	hudtest::Rig rig(s);
+	FXPlayback playback(*s.mount->fs, RandomAlgorithm::RotWK_GameDat_LCG);
+	CHECK(playback.loadRetailData().empty());
+	LiveFX fx(*rig.game, playback);
+	const auto context = s.world->enterContext();
+	std::string err;
+	// its systems have FollowBone, without ParticlesAttachedToAnimatedBones: only the end-of-draw walk (argument 1) moves them
+	Object *ship = rig.game->createObject("EvilShoreBombardShip", rig.index(), Coord3D{ 1500.0f, 1500.0f, 0.0f }, 0.0f, &err);
+	REQUIRE_MESSAGE(ship != nullptr, err);
+	const ObjectID id = ship->getID();
+	auto states = [&]() {
+		std::vector<const void *> out;
+		for (const DrawEntry &e : rig.game->drawables().findByObject(id)->entries())
+		{
+			if (e.draw)
+			{
+				out.push_back(e.draw->currentModelState());
+				out.push_back(e.draw->currentAnimationState());
+			}
+		}
+		return out;
+	};
+	auto followed = [&]() {
+		rig.game->advance(0.2);
+		fx.flushPending();
+		const auto before = fx.stats().bonesFollowed;
+		fx.updateAttachedSystems();
+		return fx.stats().bonesFollowed - before;
+	};
+	ship->setModelConditionState(ModelCondition::indexOf("MOVING"), true);
+	followed();
+	followed();
+	const std::vector<const void *> clean = states();
+	const auto all = followed();
+	REQUIRE(states() == clean);
+	REQUIRE(all == 1u); // the one system with FollowBone
+	ship->setModelConditionState(ModelCondition::indexOf("DAMAGED"), true);
+	const auto inTheChange = followed();
+	const std::vector<const void *> damaged = states();
+	REQUIRE(damaged.size() == clean.size());
+	CHECK(damaged != clean); // one module took its DAMAGED state, the one with the followed systems did not
+	CHECK(inTheChange == all);
+}

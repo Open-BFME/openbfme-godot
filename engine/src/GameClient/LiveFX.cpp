@@ -960,101 +960,121 @@ bool LiveFX::playEnteringStateFX(DrawableID id, const std::string &name)
 	return true;
 }
 
-void LiveFX::destroySystems(Attached &a)
+void LiveFX::destroySystems(const ParticleBoneFollow::Record *first, const ParticleBoneFollow::Record *last)
 {
-	for (FXParticleSystem::ParticleSystemID id : a.systems)
+	for (; first != last; ++first)
 	{
-		if (FXParticleSystem::ParticleSystem *s = m_playback.particles().findParticleSystemByID(id))
+		if (FXParticleSystem::ParticleSystem *s = m_playback.particles().findParticleSystemByID(first->system))
 		{
 			s->destroy(); // ZH stopClientParticleSystems: the system stops emitting, its particles live out
 			++m_stats.attachedDestroyed;
 		}
 	}
-	a.systems.clear();
-	a.records.clear(); // the tracker nodes leave with the systems they name
 }
 
-void LiveFX::createSystems(Drawable &d, Attached &a)
+// RW 0x4C6514 is a draw module's own: its change flag (+0x48), its states (+0x14, +0x18) and its systems (+0x64). A module whose states stayed keeps its
+// systems when another module of the drawable changes: Sharku's one-shot rings (BloodHuntEffects) do not start again with every animation of his body.
+void LiveFX::replaceSystems(Drawable &d, Attached &a, const std::vector<const void *> &states)
+{
+	const bool sameModules = a.states.size() == states.size();
+	std::vector<bool> changed(d.entries().size(), false);
+	size_t at = 0;
+	for (size_t k = 0; k < changed.size(); ++k)
+	{
+		if (d.entries()[k].draw)
+		{
+			changed[k] = !sameModules || a.states[at] != states[at] || a.states[at + 1] != states[at + 1];
+			at += 2;
+		}
+	}
+	a.states = states;
+	const auto gone = std::stable_partition(a.records.begin(), a.records.end(), [&](const ParticleBoneFollow::Record &r) { return !changed[r.entry]; });
+	destroySystems(a.records.data() + (gone - a.records.begin()), a.records.data() + a.records.size());
+	a.records.erase(gone, a.records.end());
+	followAnimatedBones(d, a, 1); // the modules that stayed take the clean end (RW 0x4C6D73) in this draw too
+	for (size_t k = 0; k < changed.size(); ++k)
+	{
+		if (changed[k])
+		{
+			createSystems(d, k, a.records);
+		}
+	}
+	std::stable_sort(a.records.begin(), a.records.end(), [](const ParticleBoneFollow::Record &x, const ParticleBoneFollow::Record &y) { return x.entry < y.entry; });
+}
+
+void LiveFX::createSystems(Drawable &d, size_t entryIndex, std::vector<ParticleBoneFollow::Record> &out)
 {
 	const float scale = d.getInstanceScale();
-	for (size_t entryIndex = 0; entryIndex < d.entries().size(); ++entryIndex)
+	const DrawEntry &e = d.entries()[entryIndex];
+	const W3DDrawFrame f = e.draw->frame();
+	// RW 0x4C6733 takes the module data ([ebx + 4]) and reads its +0x12A (ParticleBonesCheckDrawable) per record; the record stores it (the per-frame
+	// walk's branch, RW 0x4B6DE2)
+	const W3DModelDrawModuleData *data = e.data ? dynamic_cast<const W3DModelDrawModuleData *>(e.data) : nullptr;
+	const bool checkDrawable = data && data->m_particleBonesCheckDrawable;
+	for (const std::vector<ParticleSysBoneInfo> *list : { f.modelState ? &f.modelState->particleSysBones : nullptr, f.animationState ? &f.animationState->particleSysBones : nullptr })
 	{
-		const DrawEntry &e = d.entries()[entryIndex];
-		if (!e.draw)
+		if (!list)
 		{
 			continue;
 		}
-		const W3DDrawFrame f = e.draw->frame();
-		// RW 0x4C6733 takes the module data ([ebx + 4]) and reads its +0x12A (ParticleBonesCheckDrawable) per record; the record stores it (the per-frame
-		// walk's branch, RW 0x4B6DE2)
-		const W3DModelDrawModuleData *data = e.data ? dynamic_cast<const W3DModelDrawModuleData *>(e.data) : nullptr;
-		const bool checkDrawable = data && data->m_particleBonesCheckDrawable;
-		for (const std::vector<ParticleSysBoneInfo> *list : { f.modelState ? &f.modelState->particleSysBones : nullptr, f.animationState ? &f.animationState->particleSysBones : nullptr })
+		for (const ParticleSysBoneInfo &info : *list)
 		{
-			if (!list)
+			if (info.onlyIfOnWater)
+			{
+				continue; // S-682: no water query
+			}
+			// RW 0x73AECB (the ParticleSysBone parser's template field): the name is looked up in TheFXParticleSystemManager alone (findTemplate
+			// RW 0x5F889B); "None" (any case, RW 0xBD3BF8) and an unknown name store NULL, and RW 0x4C6514 skips a NULL template (0x4C6603) without a
+			// word. Retail never loads Data\INI\ParticleSystem.ini (lane FX-3, see LiveFX.h), so a name defined only there plays nothing in retail
+			// either; the name is listed for the report, not played
+			if (AsciiStringUtil::compareNoCase(info.systemName, "None") == 0)
 			{
 				continue;
 			}
-			for (const ParticleSysBoneInfo &info : *list)
+			const FXParticleSystem::ParticleSystemTemplate *t = m_playback.particleTemplates().findTemplate(info.systemName);
+			if (!t)
 			{
-				if (info.onlyIfOnWater)
-				{
-					continue; // S-682: no water query
-				}
-				// RW 0x73AECB (the ParticleSysBone parser's template field): the name is looked up in TheFXParticleSystemManager alone (findTemplate
-				// RW 0x5F889B); "None" (any case, RW 0xBD3BF8) and an unknown name store NULL, and RW 0x4C6514 skips a NULL template (0x4C6603) without a
-				// word. Retail never loads Data\INI\ParticleSystem.ini (lane FX-3, see LiveFX.h), so a name defined only there plays nothing in retail
-				// either; the name is listed for the report, not played
-				if (AsciiStringUtil::compareNoCase(info.systemName, "None") == 0)
-				{
-					continue;
-				}
-				const FXParticleSystem::ParticleSystemTemplate *t = m_playback.particleTemplates().findTemplate(info.systemName);
-				if (!t)
-				{
-					m_stats.unresolvedParticleSystems.insert(info.systemName);
-					continue;
-				}
-				const FXParticleSystem::ParticleSystemID id = m_playback.particles().createParticleSystem(t, true);
-				FXParticleSystem::ParticleSystem *sys = m_playback.particles().findParticleSystemByID(id);
-				if (!sys)
-				{
-					continue; // refused (cap / LOD)
-				}
-				// RW 0x4C671A .. 0x4C6728: the render object's slot +0xC8 (Get_Bone_Index) gives the bone index the record stores at +4, and 0 means
-				// "no such bone" (the by-index follow skips such a record, RW 0x4B6E57)
-				const int boneIndex = f.model && f.model->Tree && !info.boneName.empty() ? f.model->Tree->Get_Bone_Index(info.boneName) : 0;
-				Coord3D pos{ 0.0f, 0.0f, 0.0f };
-				float rotation = 0.0f;
-				Matrix3D bone;
-				// RW 0x4C6514: a bone index of 0 (no such bone; IBUrukPit_A's CONSTDUSTBONE01, a retail data defect) leaves the position at (0, 0, 0)
-				// and the rotation at 0 (0x4C6644 .. 0x4C665B), and the system is still created and attached: it plays at the drawable's origin
-				if (modelBone(f.model, info.boneName, scale, bone, false))
-				{
-					const Vector3 v = bone.Get_Translation();
-					pos = Coord3D{ v.X, v.Y, v.Z };
-					rotation = std::atan2(bone.Row[1][0], bone.Row[0][0]); // Matrix3D::Get_Z_Rotation
-				}
-				else if (!info.boneName.empty() && info.boneName != kNoneBone)
-				{
-					++m_stats.boneMisses;
-				}
-				sys->setPosition(pos);
-				sys->rotateLocalTransformZ(rotation);
-				sys->attachToDrawable(d.getID());
-				a.systems.push_back(id);
-				++m_stats.attachedCreated;
-				// retail's tracker node (RW 0x4C6BAD .. 0x4C6C39: the record copy RW 0x4B6CDD {bone +0, boneIndex +4, followBone +0x10} and the system's
-				// id, pushed to the draw module's list at +0x64). The per-frame walk (ParticleBoneFollow::followFrame, RW 0x4B6D5F) reads it
-				ParticleBoneFollow::Record record;
-				record.system = id;
-				record.entry = entryIndex;
-				record.boneName = info.boneName;
-				record.boneIndex = boneIndex;
-				record.followBone = info.followBone;
-				record.checkDrawable = checkDrawable;
-				a.records.push_back(record);
+				m_stats.unresolvedParticleSystems.insert(info.systemName);
+				continue;
 			}
+			const FXParticleSystem::ParticleSystemID id = m_playback.particles().createParticleSystem(t, true);
+			FXParticleSystem::ParticleSystem *sys = m_playback.particles().findParticleSystemByID(id);
+			if (!sys)
+			{
+				continue; // refused (cap / LOD)
+			}
+			// RW 0x4C671A .. 0x4C6728: the render object's slot +0xC8 (Get_Bone_Index) gives the bone index the record stores at +4, and 0 means
+			// "no such bone" (the by-index follow skips such a record, RW 0x4B6E57)
+			const int boneIndex = f.model && f.model->Tree && !info.boneName.empty() ? f.model->Tree->Get_Bone_Index(info.boneName) : 0;
+			Coord3D pos{ 0.0f, 0.0f, 0.0f };
+			float rotation = 0.0f;
+			Matrix3D bone;
+			// RW 0x4C6514: a bone index of 0 (no such bone; IBUrukPit_A's CONSTDUSTBONE01, a retail data defect) leaves the position at (0, 0, 0)
+			// and the rotation at 0 (0x4C6644 .. 0x4C665B), and the system is still created and attached: it plays at the drawable's origin
+			if (modelBone(f.model, info.boneName, scale, bone, false))
+			{
+				const Vector3 v = bone.Get_Translation();
+				pos = Coord3D{ v.X, v.Y, v.Z };
+				rotation = std::atan2(bone.Row[1][0], bone.Row[0][0]); // Matrix3D::Get_Z_Rotation
+			}
+			else if (!info.boneName.empty() && info.boneName != kNoneBone)
+			{
+				++m_stats.boneMisses;
+			}
+			sys->setPosition(pos);
+			sys->rotateLocalTransformZ(rotation);
+			sys->attachToDrawable(d.getID());
+			++m_stats.attachedCreated;
+			// retail's tracker node (RW 0x4C6BAD .. 0x4C6C39: the record copy RW 0x4B6CDD {bone +0, boneIndex +4, followBone +0x10} and the system's
+			// id, pushed to the draw module's list at +0x64). The per-frame walk (ParticleBoneFollow::followFrame, RW 0x4B6D5F) reads it
+			ParticleBoneFollow::Record record;
+			record.system = id;
+			record.entry = entryIndex;
+			record.boneName = info.boneName;
+			record.boneIndex = boneIndex;
+			record.followBone = info.followBone;
+			record.checkDrawable = checkDrawable;
+			out.push_back(record);
 		}
 	}
 }
@@ -1281,8 +1301,9 @@ void LiveFX::updateAttachedSystems()
 		}
 		if (slot.attached)
 		{
-			m_attachedLive -= slot.attached->systems.size();
-			destroySystems(*slot.attached);
+			const std::vector<ParticleBoneFollow::Record> &records = slot.attached->records;
+			m_attachedLive -= records.size();
+			destroySystems(records.data(), records.data() + records.size());
 			m_attached.erase((DrawableID)id);
 		}
 		m_frameEvents.erase(m_frameEvents.lower_bound({ (DrawableID)id, 0 }), m_frameEvents.lower_bound({ (DrawableID)id + 1, 0 }));
@@ -1388,13 +1409,11 @@ void LiveFX::updateAttachedSystems()
 			it = attached = m_attached.emplace_hint(attached, id, Attached());
 			m_attachedSlots[id].attached = &it->second; // (a node of the map: it stays put)
 		}
-		m_attachedLive -= it->second.systems.size();
-		destroySystems(it->second);
-		it->second.states = states;
-		createSystems(*d, it->second);
-		m_attachedLive += it->second.systems.size();
-		// the frame's pose right away, not one frame late: the dirty path of RW 0x4C6514 returns through RW 0x4C6D6D without the argument-1 walk; only
-		// the gated per-frame walk (RW 0x4C7795) follows the creation in that draw
+		m_attachedLive -= it->second.records.size();
+		replaceSystems(*d, it->second, states);
+		m_attachedLive += it->second.records.size();
+		// the frame's pose right away, not one frame late: the dirty path of RW 0x4C6514 returns through RW 0x4C6D6D without the argument-1 walk (the
+		// modules that stayed had theirs in replaceSystems); only the gated per-frame walk (RW 0x4C7795) follows the creation in that draw
 		followAnimatedBones(*d, it->second, 0);
 	}
 	m_stats.attachedLive = m_attachedLive;
