@@ -940,17 +940,16 @@ std::vector<std::string> SkirmishAIManager::stopLines()
 		"AIBasePenetrationTroopsTactic, SimpleSiege, SiegeGates) with the pick's draw, the SimpleAttack body, the team builder and (lane AI-2) the started "
 		"tactic's idle counters, position and idle end (RW 0x8F28DD / 0x8F135E / 0x8F27AD / 0x8F175A / 0x9B4DE7) and (r5) the bodies of FormationAttack, "
 		"FlankAttack, PincerAttack, FeintAttack and AIBasePenetrationTroopsTactic with their draws (FlankAttack RW 0x9B4642 / 0x9B4720, PincerAttack RW 0x9B4067, "
-		"FeintAttack RW 0x9B398D / 0x9B3A5A / 0x9B3AE4) are ported; lane BACKLOG6: AIGroup's stealth delay draw RW 0x774CEB is ported for the groups the formation "
-		"manager does not take (S-895); not ported: the siege bodies, the end's merge into a nearby AI team with its draw RW 0x8F1F08 (the units are released), "
-		"the tech-building OPPORTUNITY heuristic (only the One Ring OPPORTUNITY heuristic is "
-		"ported), the targetless tactics other than FarmKillSquad and FlagCaptureSquad, RW 0x90CCCB, the AI team objects; "
+		"FeintAttack RW 0x9B398D / 0x9B3A5A / 0x9B3AE4) and (lane RAI-SIEGE) SimpleSiege and SiegeGates are ported; lane BACKLOG6: AIGroup's stealth delay draw "
+		"RW 0x774CEB is ported for the groups the formation manager does not take (S-895); not ported: the tech-building OPPORTUNITY heuristic RW 0x97CE90 (only "
+		"the One Ring one is), three of the eleven targetless tactics (S-893), the AI team objects; "
 		"lane RAI-DEF ported the DEFENSIVE heuristic (RW 0x97D74F, the player info record's position sampler groups) and the DEFENSIVE tactic (RW 0x90C436, "
 		"SimpleDefense RW 0x9B4F8F / 0x9B4EF0 / 0x9B4EB7, the recruit order RW 0x9A2CA5); "
 		"lane AIEXPAND-1 ported the EXPANSION heuristic (RW 0x97D035 / 0x97D191: the nearest free Player_N_Start as a position target; its frame "
 		"counter is per game, retail's runs on across a process's games) and the EXPANSION tactic (RW 0x90C50C, SimpleExpansion RW 0x9B5190 / 0x9B52BD: "
 		"a MenFortress request at the target, then a second base, RW 0x9B5020); "
 		"lane AI-3 ported the threat finder (S-1300), the targets' threat, the retreat (RW 0x8F2784 / 0x8F243A), the failed end's threat move (RW 0x6C644C), "
-		"each team's AIGroup step (RW 0x8F144C -> 0x774F2B, S-1301), a defeated AI's brain (RW 0x6C79A1), the end's merge (RW 0x8F1D88), RW 0x6C7344 and the "
+		"each team's AIGroup step (RW 0x8F144C -> 0x774F2B, S-1301), a defeated AI's brain (RW 0x6C79A1), the end's merge (RW 0x8F1D88, its draw RW 0x8F1F08), RW 0x6C7344 and the "
 		"best target's threat gate (RW 0x90B2A0, S-1302)",
 		"[S-419] skirmish ai economy builder (+ 0xC0, RW 0x8EEF8F): farms on the map's FarmTemplate sites (RW 0x8EEC71), the farm decision (RW 0x8EE765), the "
 		"difficulty gate (RW 0x99327C), the farm priority growth (RW 0x99F313) and the unit request's effective priority (RW 0x9EDA17) are ported; inference: the "
@@ -974,9 +973,8 @@ std::vector<std::string> SkirmishAIManager::stopLines()
 		"the members below their share of the command point limit with a free factory (RW 0x9A0BC0 / 0x9A0B26, one logic random draw), priority 500 in Rush "
 		"else DefaultUnitPriority, and the unit request's check / queue through PROD-1 (RW 0x9EDBC6 / 0x9EDB44) and (lane DECOMP-2) the heroes "
 		"(HeroBuildOrder: RW 0x9A03A1 / 0x9A0993 / 0x9A05DB, the hero factories RW 0x9A08E8, the hero list index of the check / queue) are ported; not "
-		"ported: the HeroBuildOrder's CreateAHero entry of a slot with a Create-a-Hero, the money reserve (+ 0x21, cost >= 1000; a hero's "
-		"money test RW 0x99E766 reads the player's money alone; S-413), the living world part (RW 0x9A0426), RotWK's second unit check RW 0x9ED764 (a "
-		"GetGameLogicRandomValue(600, 1000) money floor; its request class is not identified); lane BACKLOG6: the effective priority RW 0x9EDA17 (S-419) "
+		"ported: the HeroBuildOrder's CreateAHero entry of a slot with a Create-a-Hero, the living world part (RW 0x9A0426); the money reserve is S-413's, "
+		"RW 0x9ED764 the expansion request's check (S-1876); lane BACKLOG6: the effective priority RW 0x9EDA17 (S-419) "
 		"agrees with the BFME2 byte-matched source, RotWK's row offset + 0xC4",
 		"[S-416] skirmish ai unit builder inference: (lane SAVE-4c r5: a structure enters the factory map in its object event, RW 0x8F06BF -> 0x9A0838, and "
 		"leaves it in its leave event, RW 0x8F0C69 -> 0x9A051D, both ported) a unit request is complete when its factory no longer holds its queue entry (RW: the production event), the phase blend of RW 0x82FCAB is computed in double "
@@ -986,10 +984,11 @@ std::vector<std::string> SkirmishAIManager::stopLines()
 		"(canMakeUnit, legality options 0x85, DozerAIUpdate::construct) are ported; lane AI-2: the dozer manager (RW 0x9A23A4 / 0x9A221E / 0x9A19E0: dozers queued "
 		"at the DOZER_FACTORY structures), the object events (RW 0x8F069A / 0x8F0C47 / 0x8F0BBC / 0x8F0660 / 0x8F06FF) and the rebuild of a lost structure "
 		"(RW 0x90D16A); lane BACKLOG6: the fortress rebuild task (AIBase + 0x28, RW 0x9BC882 / 0x9BCA33: past the Rush phase, with a free dozer and no "
-		"DOZER_FACTORY within 350 of the base, the player template's StartingBuilding is requested at the base with FortressRebuildPriority); not ported: the "
+		"DOZER_FACTORY within 350 of the base, the player template's StartingBuilding is requested at the base with FortressRebuildPriority); lane AI5: the "
 		"money reserve (RotWK only: the saver RW 0x8F0502 moves PercentToSave / (3 - difficulty) of the money into the player info record every 2 seconds up to "
 		"max(unit builder + 0x48, difficulty * 5000) once the AI has more than 2 economy structures; a request with + 0x21 is checked with the reserve added "
-		"(RW 0x9ED82A) and draws its shortfall at the execution, RW 0x96190B / 0x9ED951 / 0x9A1AA2 -> 0x99E79A), expansions (bases after the first); "
+		"(RW 0x9ED82A) and draws its shortfall at the execution, RW 0x96190B / 0x9ED951 / 0x9A1AA2 -> 0x99E79A); the second base is SimpleExpansion's (S-417); "
+		"not ported: WallTactic's reading of the reserve (RW 0x9B6F70, S-893); "
 		"INFERENCE: the game slot's player template (RW 0x90CE35) is the player's own",
 		"[S-414] skirmish ai base builder inference: RW 0x97DAFC (TheFireLogicSystem's burning cells within 150 of the site -> 9) never objects: the terrain fire "
 		"system is not ported (S-191); the CRT acos / sin / cos of the angle and the rotation are SimMath's deterministic versions (S-167)",
@@ -1017,7 +1016,10 @@ std::vector<std::string> SkirmishAIManager::stopLines()
 		"the horde's turn is kept from carrying the members (the port's contain would place them); G2 measured, not solved: GondorFighterHorde engages 20 % of "
 		"its members on average against MordorFighterHorde (test_move2_slot_distance's MOVE2 MELEE report)",
 		"[S-893] skirmish ai targetless tactics (lane AI-2 r3): the 11 prototypes, FarmKillSquad's constructor draw, the per-frame pick RW 0x90C5E2 and FarmKillSquad's "
-		"applicability, setup, cleanup and update flow are ported, as is FlagCaptureSquad (RW 0x9BC39F / 0x9BC1A0 / 0x9BBFDC / 0x9BC3F4); the other 9 prototypes' applicability and bodies are not; FarmKillSquad's farm and production "
+		"applicability, setup, cleanup and update flow are ported, as are FlagCaptureSquad (RW 0x9BC39F / 0x9BC1A0 / 0x9BBFDC / 0x9BC3F4), AIStartWoTRBattleTactic, ReturnTheRing, AIRoamingDefenseTactic (lane RAI-TL-2), "
+		"StructureCreep in each edition's form (RW 0x9BA3C2 / 0x9BABBF, BFME2 0x9AC011 / 0x9AC549) and RotWK's FarmBuilder (RW 0x9B53C6 / 0x9B5C53) and LumberMillBuild "
+		"(RW 0x9B9E06 / 0x9BA005); not ported (taken as not applying, counted): AIRingHeroTactic RW 0x9BAF6C, AIWoTRForfeitTactic RW 0x9B71B7, WallTactic RW 0x9B6F70; "
+		"BFME2 1.06's game.dat does not hold the name FlagCaptureSquad, which the port offers in both editions; FarmKillSquad's farm and production "
 		"target choice (RW 0x9BBA51 / 0x9BB5E4 and their draws, lane RAI-TL) is ported",
 		"[S-894] produced member of a destroyed horde (lane AI-2 r4): a member the queue exit hands to a horde that is already destroyed is destroyed with it "
 		"(HordeContain::acceptCreatedMember); RW's acceptance slot for a destroyed horde is not read",
@@ -1029,7 +1031,7 @@ std::vector<std::string> SkirmishAIManager::stopLines()
 		"ported; not ported (a group they do not refuse is taken as accepted, an inference): the manager's other refusals (the ground path's terrain tests, "
 		"the nearby enemy test, Pathfinder::FindGroundPath), its formation (createFormation RW 0x94FCBA, moveFormationToPos "
 		"RW 0x77348C), the formation type branch (TheFormationAssistant RW 0x83320B / 0x8345F4 / 0x831CB0 / 0x834CA4, FormationAttack's layout), the "
-		"click-to-gather tighten move (GameData GroupMoveClickToGatherAreaFactor, RW 0x771C3D), the amphibious branch (RW 0x68F3F2), the siege bodies and the "
+		"click-to-gather tighten move (GameData GroupMoveClickToGatherAreaFactor, RW 0x771C3D), the amphibious branch (RW 0x68F3F2) and the "
 		"end's merge's formation move (lane AI-3 ported the merge RW 0x8F1D88 with its draw AITactic.cpp 0x3FC; a candidate whose tactic has no target, "
 		"RW 0x8F14C1, is skipped and counted)",
 		"[S-1300] skirmish ai threat finder inference (lane AI-3): RW 0x7EE057 / 0x7EE166 / 0x68F0EC, the ThreatBreakdown categories (an object without one counts "

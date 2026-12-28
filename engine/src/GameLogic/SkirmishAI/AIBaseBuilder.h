@@ -114,6 +114,7 @@ struct AIBuildRequest
 	// (RW 0x9B51E9): its site is `offset` as RW 0x97D986 stored it (vslot 0x34 = RW 0x97DA4E) at its own `angle` (vslot 0x44 = RW 0x48DA54); its check
 	// RW 0x97DC99 has no enemy count; its start is RW 0x9618BA (no start count); its vslot 0x1C is RW 0x993D2E (the state only)
 	bool plain = false;
+	bool picksDozer = true; ///< + 0x28 (1 from the ctors): the processor gives the request a free dozer; 0: it keeps the one in `producer` (AIBuildTactics.h)
 
 	bool finished() const { return state == 2 || state == 3; } // RW 0x8EDA5E
 	float bestPriority() const;                                 // RW 0x961BB9: max(effective, base)
@@ -244,6 +245,10 @@ void addBase(GameLogic &logic, AISkirmishPlayer &ai, const Coord3D &pos, const s
 void startPlainRequest(AIBuildState &s, const std::shared_ptr<AIBuildRequest> &req);
 // RW 0x9618E3 -> RW 0x8F0602: the request leaves the pending and the in-progress queues
 void leaveQueues(AIBuildState &s, const AIBuildRequest *req);
+// the dozer manager's free list: RW 0x9A1D31 (the nearest free dozer without a task to `pos`), RW 0x9A1BC0(dozer, 0) and RW 0x9A1CE6
+ObjectID pickFreeDozer(GameLogic &logic, const AIBuildState &s, const Coord3D &pos);
+void takeFreeDozer(AISkirmishPlayer &ai, const Object &dozer);
+void returnFreeDozer(AISkirmishPlayer &ai, const Object &dozer, const Player &player);
 // RW 0x90D3C7's angle (exposed for tests)
 float baseAngle(const Coord3D &pos, float extentX, float extentY);
 // RW 0x9BCA8E's filter (the random pick is done by init); exposed for tests

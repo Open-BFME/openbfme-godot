@@ -653,10 +653,13 @@ TEST_CASE("aiexpand1 expansion in a game: the Medium Men computer kept above 300
 	// #368 (ObjectCreationUpgrade enslaves what it creates, one random draw each, RW 0x8B86DB) move this AI game (measured on main after #583; each cause found by running this test at every merge since 716bff11): request 1964 -> 2196, in progress 1965 -> 2197,
 	// complete and second base 2708 -> 2939
 	// pin: #646 (AIAttackState::update's dead / fleeing victim delegation, RW 0x00751438, and the inner states' isGoalObjectDestroyed checks, RW 0x008DBDFF, S-583; found by running this test at every merge since f610a58b, unchanged through c293f593) moves this AI game: request 2196 -> 1894, in progress 2197 -> 1895, complete and second base 2939 -> 2638
-	CHECK(requestFrame == 1894);
-	CHECK(inProgressFrame == 1895);
-	CHECK(doneFrame == 2638);
-	CHECK(baseFrame == 2638);
+	// pin: the build tactics (S-893, AIBuildTactics.h; measured against main e47d76a3, a trace of both games compared): FarmBuilder's farms (RW 0x9B53C6) raise the
+	// Men's command points, so they hold 10 to 16 hordes, not 6 to 8, and two FormationAttacks take them all: the SimpleExpansion of frame 1519 gets no recruit, as
+	// before, and the next one starts at 2495 (1891). Request 1894 -> 2498, in progress 1895 -> 2499, complete and second base 2638 -> 3242
+	CHECK(requestFrame == 2498);
+	CHECK(inProgressFrame == 2499);
+	CHECK(doneFrame == 3242);
+	CHECK(baseFrame == 3242);
 	MESSAGE("EXPANSION target on frame " << chosenFrame << " at (" << chosenAt.x << ", " << chosenAt.y << "); SimpleExpansion on frame " << tacticFrame
 		<< ", its request on " << requestFrame << " (last state " << lastState << ", in progress on " << inProgressFrame << ", complete on " << doneFrame
 		<< "), the second base on " << baseFrame << "; bases " << aiPtr->build.bases.size() << ", tactics started " << aiPtr->brain.tacticsStarted

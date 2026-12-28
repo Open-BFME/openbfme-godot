@@ -1,0 +1,7 @@
+{
+ "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::xferBuildTactic::zone#1": "open: an attacked-at record's running id (compared with the records' ids, never an index; no record has it: the tactic is done)",
+ "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::xferBuildTactic::nextName#1": "checked by SkirmishAIManager::checkLoaded in GameLogic/SkirmishAI/SkirmishAISnapshot.cpp: -1 or an index of the army's structure names",
+ "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::xferBrain::structures#1": "open: a count (the structures StructureCreep finished at an attacked place, compared with 2)",
+ "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::xferBrain::nextRun#1": "open: a frame (-1: at once)",
+ "GameLogic/SkirmishAI/SkirmishAISnapshot.cpp::xferBrain::zone#1": "open: an attacked-at record's running id (compared with the records' ids, never an index)"
+}

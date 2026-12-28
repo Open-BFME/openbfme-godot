@@ -770,10 +770,10 @@ recorded stop in [STOPS.md](STOPS.md); the ID is given for reference.
 **Looks or sounds different**
 - Team colours on units and buildings use the original's blend, but which
   colour a map without one gets is an educated guess (S-119).
-- The computer opponent builds, attacks and finishes games, and uses its
-  heroes, spell book and powers, but it does not yet defend its base the way
-  the original does, it expands to a second base with only some factions, and
-  it skips some powers (S-417, S-1421).
+- The computer opponent builds, attacks, defends and finishes games, and uses
+  its heroes, spell book and powers, but it builds no walls, it expands to a
+  second base with only some factions, and it skips some powers (S-417, S-893,
+  S-1421).
 - Units, buildings and trees cast shadows, but they are not yet drawn exactly
   like the original's, and a building's placement preview casts no model
   shadow (S-3304). Placement previews can draw authored decal shadows,

@@ -1230,6 +1230,9 @@ constexpr bool kTargetlessAlways[] = { false, false, false, false, false, true, 
 constexpr int kTargetlessCount = 11;
 constexpr int TL_FLAG_CAPTURE = 0;
 constexpr int TL_FARM_KILL = 1;
+constexpr int TL_STRUCTURE_CREEP = 3;
+constexpr int TL_LUMBER_MILL = 4;
+constexpr int TL_FARM_BUILDER = 10;
 constexpr int TL_RETURN_THE_RING = 5; // ReturnTheRing (RW 0x90C0EE's 6th prototype)
 constexpr int TL_WOTR_BATTLE_START = 6; // AIStartWoTRBattleTactic (RW 0x90C0EE's 7th prototype)
 constexpr int TL_ROAMING_DEFENSE = 7; // AIRoamingDefenseTactic (RW 0x90C0EE's 8th prototype)
@@ -1255,6 +1258,13 @@ int namedCounter(AIBrainState &b, const char *name)
 		return 0;
 	}
 	return it->second;
+}
+
+// the build tactics (AIBuildTactics.h) by prototype index
+bool buildKind(int index, AIBuildTactics::Kind &kind)
+{
+	kind = index == TL_STRUCTURE_CREEP ? AIBuildTactics::STRUCTURE_CREEP : index == TL_LUMBER_MILL ? AIBuildTactics::LUMBER_MILL : AIBuildTactics::FARM_BUILDER;
+	return index == TL_STRUCTURE_CREEP || index == TL_LUMBER_MILL || index == TL_FARM_BUILDER;
 }
 
 int enemyOfGroup(const AISkirmishPlayer &ai)
@@ -1442,16 +1452,25 @@ bool targetlessApplies(GameLogic &logic, AISkirmishPlayer &ai, int index)
 		}
 		return running == 0 && logic.getFrame() >= (unsigned)next;
 	}
-	// The other 6 prototypes' applicability remains unported (S-893): AIRingHeroTactic RW 0x9BAF6C, StructureCreep RW 0x9BA3C2,
-	// LumberMillBuild RW 0x9B9E06, AIWoTRForfeitTactic RW 0x9B71B7, WallTactic RW 0x9B6F70,
-	// FarmBuilder RW 0x9B53C6) are not ported: taken as "does not apply" and counted (S-893)
+	AIBuildTactics::Kind build;
+	if (buildKind(index, build))
+	{
+		return AIBuildTactics::applies(logic, ai, build); // false for a prototype this edition does not have
+	}
+	// The other 3 prototypes' applicability is not ported (S-893): AIRingHeroTactic RW 0x9BAF6C, AIWoTRForfeitTactic RW 0x9B71B7, WallTactic RW 0x9B6F70.
+	// They are taken as "does not apply" and counted
 	++b.targetlessUnported;
 	return false;
 }
 
 // vslot 2 of the prototype, called by the end RW 0x8F2006 unless its third argument is set
-void targetlessCleanup(GameLogic &logic, AISkirmishPlayer &ai, const AITactic &tac)
+void targetlessCleanup(GameLogic &logic, AISkirmishPlayer &ai, AITactic &tac)
 {
+	AIBuildTactics::Kind build;
+	if (AIBuildTactics::ofTactic(tac, build))
+	{
+		AIBuildTactics::cleanup(logic, ai, build, tac);
+	}
 	if (tac.kindIndex == kTargetlessBase + TL_FLAG_CAPTURE)
 	{
 		// RW 0x9BBFDC; startup RW 0xBC9D10 / 0xBC9D1E: 20..90 seconds, draw at
@@ -1873,6 +1892,7 @@ int tacticTeamCount(const AITactic &tac)
 	{
 		// ReturnTheRing has a dynamic count: RW 0x5F2DC6 reads +0x58, set at RW 0x9B8878.
 		if (tac.kindIndex == kTargetlessBase + TL_RETURN_THE_RING) return (int)tac.teams.size();
+		if (tac.build.running) return 1; // a build tactic's + 0x5C: 0 until its launch made the team
 		return tac.kindIndex == kTargetlessBase + TL_FARM_KILL || tac.kindIndex == kTargetlessBase + TL_FLAG_CAPTURE ? 1 : 0;
 	}
 	return teamCountOf((OffensiveKind)tac.kindIndex);
@@ -3344,6 +3364,21 @@ bool checkRetreat(GameLogic &logic, AISkirmishPlayer &ai, AIBrainState &b, AITac
 	return true;
 }
 
+// vslot 0x1C of a build tactic
+void updateBuildTactic(GameLogic &logic, AISkirmishPlayer &ai, AIBrainState &b, AITactic &tac, AIBrainState &owner, AIBuildTactics::Kind kind)
+{
+	const AIBuildTactics::Outcome outcome = AIBuildTactics::update(logic, ai, kind, tac);
+	if (outcome == AIBuildTactics::Outcome::RUNNING)
+	{
+		return;
+	}
+	endAnyTactic(logic, ai, b, tac, owner, outcome != AIBuildTactics::Outcome::FAILED);
+	if (outcome == AIBuildTactics::Outcome::SUCCEEDED_MOVE_AWAY)
+	{
+		AIBuildTactics::moveDozerAway(logic, ai, tac);
+	}
+}
+
 // RW 0x8F28DD (the tactic's update) + RW 0x8F11DA (ready / launch / the started update)
 void updateTactic(GameLogic &logic, AISkirmishPlayer &ai, AIBrainState &b, AITactic &tac, AIBrainState &owner)
 {
@@ -3400,6 +3435,7 @@ void updateTactic(GameLogic &logic, AISkirmishPlayer &ai, AIBrainState &b, AITac
 			else if (tac.kindIndex == kTargetlessBase + TL_FARM_KILL) { updateFarmKill(logic, ai, b, tac, owner); }
 			else if (tac.kindIndex == kTargetlessBase + TL_RETURN_THE_RING) { updateReturnTheRing(logic, ai, b, tac, owner); }
 			else if (tac.kindIndex == kTargetlessBase + TL_ROAMING_DEFENSE) { updateRoamingDefense(logic, ai, b, tac, owner); }
+			else if (AIBuildTactics::Kind build; AIBuildTactics::ofTactic(tac, build)) { updateBuildTactic(logic, ai, b, tac, owner, build); }
 			return;
 		}
 		updateOffensive(logic, ai, b, tac, owner, t); // vslot 0x1C (lane AI-2 r5: every offensive body)
@@ -3425,6 +3461,10 @@ void updateTactic(GameLogic &logic, AISkirmishPlayer &ai, AIBrainState &b, AITac
 		else if (tac.kindIndex == kTargetlessBase + TL_ROAMING_DEFENSE)
 		{
 			tac.step = 1; // RW 0x9B7EBD: + 0x58 roaming, + 0x10 running
+		}
+		else if (AIBuildTactics::Kind build; AIBuildTactics::ofTactic(tac, build) && !AIBuildTactics::launch(logic, ai, build, tac))
+		{
+			endAnyTactic(logic, ai, b, tac, owner, false);
 		}
 		return; // FarmKillSquad / FlagCaptureSquad vslot 0x18 is RW 0x63F3BF (nothing)
 	}
@@ -3503,6 +3543,10 @@ void pickTargetless(GameLogic &logic, AISkirmishPlayer &ai)
 		if (index == TL_FARM_KILL)
 		{
 			(void)logic.random().getValue(1, 100, kFarmKillFile, 0x39);
+		}
+		if (AIBuildTactics::Kind build; AIBuildTactics::ofTactic(tac, build))
+		{
+			AIBuildTactics::clonePrototype(b, build, tac);
 		}
 		startTargetless(logic, ai, tac);
 		++b.tacticsByKind[tac.kind];
@@ -4127,6 +4171,13 @@ void AITacticalAI::updateBrain(GameLogic &logic, AISkirmishPlayer &ai, AISkirmis
 	}
 	// RW 0x90CB85: RW 0x90BA94 (ended tactics leave), RW 0x90B8C7 (each tactic: the offensive list + 0x10, the defensive + 0x28, the expansion
 	// + 0x40 (lane AIEXPAND-1), the targetless + 0x58), RW 0x90C5E2 (the targetless pick, lane AI-2 r3)
+	for (const AITactic &t : b.tactics)
+	{
+		if (AIBuildTactics::Kind build; t.ended && t.request && AIBuildTactics::ofTactic(t, build))
+		{
+			AIBaseBuilder::leaveQueues(ai.build, t.request.get()); // the destructors RW 0x9BACC1 / 0x9BA0A2 / 0x9B54B6 (RW 0x9618E3)
+		}
+	}
 	b.tactics.erase(std::remove_if(b.tactics.begin(), b.tactics.end(), [](const AITactic &t) { return t.ended; }), b.tactics.end());
 	for (int list : kTacticLists)
 	{
@@ -4175,6 +4226,31 @@ void AITacticalAI::updateBrain(GameLogic &logic, AISkirmishPlayer &ai, AISkirmis
 	// RW 0x6C7506: the brain update tail-jumps to RW 0x90CCCB, the FlagCaptureSquad prototype refresh (RW 0x90CC23 adds one prototype per capture flag of the
 	// player's list, then each prototype's slot 0 RW 0x9BC5D6 runs). The port's FlagCaptureSquad is one prototype over the live capture registry (S-893), so
 	// there is no per-flag prototype list to refresh; S-417's old "generator teardown" reading of 0x90CCCB is corrected there.
+}
+
+bool AITacticalAI::inTacticTeam(const AIBrainState &b, ObjectID id)
+{
+	return inAnyTeamOf(b, id);
+}
+
+int AITacticalAI::namedCounter(AIBrainState &b, const char *name)
+{
+	return ::namedCounter(b, name);
+}
+
+Object *AITacticalAI::firstDozerFactory(GameLogic &logic, int playerIndex)
+{
+	return findEnemyFortress(logic, playerIndex);
+}
+
+void AITacticalAI::normalize(Coord3D &v)
+{
+	normalize3(v);
+}
+
+bool AIBuildTactics::ofTactic(const AITactic &tac, Kind &kind)
+{
+	return tac.targetless && buildKind(tac.kindIndex - kTargetlessBase, kind);
 }
 
 void AITacticalAI::updateIdleArmy(GameLogic &logic, AISkirmishPlayer &ai)
@@ -4290,6 +4366,10 @@ void AITacticalAI::crc(const AIBrainState &b, StateHasher &h)
 				AIBaseBuilder::crcRequest(*tac.request, h);
 			}
 		}
+		if (AIBuildTactics::Kind build; AIBuildTactics::ofTactic(tac, build))
+		{
+			AIBuildTactics::crcTactic(tac, h);
+		}
 		h.addU32((std::uint32_t)tac.teams.size());
 		for (const AITacticTeam &team : tac.teams)
 		{
@@ -4366,6 +4446,10 @@ void AITacticalAI::crc(const AIBrainState &b, StateHasher &h)
 		h.addFloat(e.position.z);
 		h.addFloat(e.radius);
 		h.addU32(e.frame);
+		if (e.structures != 0)
+		{
+			h.addI32(e.structures);
+		}
 		for (const AIThreatFinder::ThreatRecord *r : { &e.enemies, &e.others })
 		{
 			for (float f : r->v)
@@ -4390,4 +4474,5 @@ void AITacticalAI::crc(const AIBrainState &b, StateHasher &h)
 		h.addBool(tac.targetless);
 		h.addU32(tac.squadTarget);
 	}
+	AIBuildTactics::crcPrototypes(b, h);
 }

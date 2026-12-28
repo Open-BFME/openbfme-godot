@@ -11,7 +11,9 @@
 #include "Common/Thing/KindOfTokens.h"
 #include "Common/Thing/ThingFactory.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "GameLogic/AI/AICommandSink.h"
 #include "GameLogic/BuildPlacement.h"
+#include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/RebuildHoleModules.h"
 #include "GameLogic/Map/TerrainLogic.h"
@@ -24,6 +26,7 @@
 #include "GameLogic/SkirmishAI/AITacticalAI.h"
 #include "GameLogic/SkirmishAI/AIUpgrade.h"
 #include "GameLogic/SkirmishAI/SkirmishAIData.h"
+#include "GameLogic/SkirmishAI/SkirmishAIEditionRules.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 #include "Libraries/WWVegas/WWMath/quat.h"
 
@@ -1227,10 +1230,11 @@ bool isKind(const Object &o, int kind)
 	return kind >= 0 && o.isKindOf((unsigned)kind);
 }
 
-// RW 0x9A1CE6: a dozer of the manager's player (object + 0x31C == the player's + 0x30C) joins the free list once
+// RW 0x9A1CE6: a dozer in the player's default team (object + 0x31C == the player's + 0x30C) joins the free list once: one that a tactic's team holds
+// (AIBuildTactics.h) stays out until the tactic gives it back
 void addFreeDozer(AISkirmishPlayer &ai, const Object &dozer, const Player &player)
 {
-	if (dozer.getControllingPlayer() != &player)
+	if (dozer.getControllingPlayer() != &player || AITacticalAI::inTacticTeam(ai.brain, dozer.getID()))
 	{
 		return;
 	}
@@ -1659,6 +1663,17 @@ void drawExecutionCost(GameLogic &logic, const AIBuildRequest &r, Player &player
 	}
 }
 
+// RW 0x8F0E6C, called at RW 0x8F1083 for every request about to be executed (RotWK only): a producer with INSIDE_GARRISON (status 0x3A) and an AI is ordered out of
+// its container (RW 0x7716C1: AI command 0x1A, source 0)
+void leaveGarrison(GameLogic &logic, const AIBuildRequest &r)
+{
+	Object *producer = SkirmishAIEditionRules::producerLeavesGarrison(logic.edition()) ? logic.findObjectByID(r.producer) : nullptr;
+	if (producer && producer->testStatus((unsigned)CombatNames::statuses().insideGarrison) && producer->getAIUpdateInterface())
+	{
+		producer->getAIUpdateInterface()->aiExit(producer->getContainedBy(), CMD_FROM_PLAYER);
+	}
+}
+
 // RW 0x8F0F7E .. 0x8F1104: the request processor (its early exits jump to RW 0x8F1104, the finished-request sweep)
 void processRequests(GameLogic &logic, AISkirmishPlayer &ai, Player &player)
 {
@@ -1685,6 +1700,7 @@ void processRequests(GameLogic &logic, AISkirmishPlayer &ai, Player &player)
 			req->lastCheck = code;
 			if (code == 0)
 			{
+				leaveGarrison(logic, *req);
 				drawExecutionCost(logic, *req, player); // 0.0f for both kinds (RW 0x7A69E1)
 				if (AIUpgrade::execute(logic, ai, *req, player))
 				{
@@ -1723,16 +1739,17 @@ void processRequests(GameLogic &logic, AISkirmishPlayer &ai, Player &player)
 			}
 			req->producer = factory->getID();
 		}
-		else
+		else if (req->picksDozer)
 		{
 			// vslot 0x10 (a structure: true) and + 0x28 (needs a dozer: true): the dozer manager's pick
 			req->producer = pickDozer(logic, s, req->sitePosition(logic));
 		}
-		assigned = true;
+		assigned = req->unit || req->picksDozer; // RW 0x8F0FF6: only a producer assigned here is taken back below
 		const int code = checkWithReserve(logic, *req, player, [&]() { return req->unit ? checkUnitRequest(logic, *req) : checkRequest(logic, *req, player); }); // RW 0x961975
 		req->lastCheck = code;
 		if (code == 0)
 		{
+			leaveGarrison(logic, *req);
 			drawExecutionCost(logic, *req, player); // RW 0x96190B (lane AI5, S-413)
 		}
 		if (code == 0 && req->unit)
@@ -1769,7 +1786,7 @@ void processRequests(GameLogic &logic, AISkirmishPlayer &ai, Player &player)
 			else
 			{
 				resetRequest(logic, *req, 3); // RW 0x97DC86
-				req->producer = INVALID_ID;
+				req->producer = assigned ? (ObjectID)INVALID_ID : req->producer;
 				++s.failed;
 			}
 			s.pending.erase(s.pending.begin() + (long)i);
@@ -1780,13 +1797,13 @@ void processRequests(GameLogic &logic, AISkirmishPlayer &ai, Player &player)
 		if (code == 8 && dozerFactoryCount > 0)
 		{
 			++s.waitedForDozer;
-			req->producer = INVALID_ID;
+			req->producer = assigned ? (ObjectID)INVALID_ID : req->producer;
 			return;
 		}
 		if (code == 2)
 		{
 			++s.waitedForMoney;
-			req->producer = INVALID_ID;
+			req->producer = assigned ? (ObjectID)INVALID_ID : req->producer;
 			return;
 		}
 		if (assigned)
@@ -2160,7 +2177,7 @@ void AIBaseBuilder::crcRequest(const AIBuildRequest &r, StateHasher &h)
 	h.addI32(r.owner);
 	h.addI32(r.failures);
 	h.addI32(r.siteIndex);
-	h.addU32((r.requeueOnProducerDeath ? 1u : 0u) | (r.reserveMoney ? 2u : 0u) | (r.plain ? 4u : 0u)); // one word: a request of 32 words would make the rotate-add hash blind to swaps
+	h.addU32((r.requeueOnProducerDeath ? 1u : 0u) | (r.reserveMoney ? 2u : 0u) | (r.plain ? 4u : 0u) | (r.picksDozer ? 0u : 8u)); // one word: a request of 32 words would make the rotate-add hash blind to swaps
 	// lane AI5: the upgrade / expansion part (a request of neither kind adds nothing)
 	if (r.upgrade || r.expansion)
 	{
@@ -2322,6 +2339,21 @@ std::vector<std::shared_ptr<AIBuildRequest>> AIBaseBuilder::makeFarmSites(GameLo
 		out.push_back(r);
 	}
 	return out;
+}
+
+ObjectID AIBaseBuilder::pickFreeDozer(GameLogic &logic, const AIBuildState &s, const Coord3D &pos)
+{
+	return pickDozer(logic, s, pos);
+}
+
+void AIBaseBuilder::takeFreeDozer(AISkirmishPlayer &ai, const Object &dozer)
+{
+	removeFreeDozer(ai, dozer, false);
+}
+
+void AIBaseBuilder::returnFreeDozer(AISkirmishPlayer &ai, const Object &dozer, const Player &player)
+{
+	addFreeDozer(ai, dozer, player);
 }
 
 // lane AI5 (S-413): RW 0x99E766 money + the player info record's reserve (Player + 0x94 + record + 0xC -> + 0x14, an int sum)

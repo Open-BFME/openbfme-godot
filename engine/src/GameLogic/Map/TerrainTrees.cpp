@@ -269,6 +269,14 @@ const TerrainTrees::Record *TerrainTrees::findClosestTree(const Coord3D &where, 
 	return const_cast<TerrainTrees *>(this)->findClosestTree(where, radius, ignoreToppled, mode); // the query changes nothing
 }
 
+int TerrainTrees::countTrees(const Coord3D &where, float radius, bool ignoreToppled, int mode) const
+{
+	int count = 0;
+	// a refused record never becomes the closest, so the query asks for every one it reaches
+	const_cast<TerrainTrees *>(this)->findClosestTree(where, radius, ignoreToppled, mode, [&](const Record &) { ++count; return false; });
+	return count;
+}
+
 // RW 0x6849F8
 void TerrainTrees::toppleTree(Record &tree, const Coord3D &from, const Object *source)
 {

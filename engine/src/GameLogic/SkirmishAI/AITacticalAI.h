@@ -85,8 +85,8 @@
 //     RW 0xC85750, priority 3000) at the target, the team attack-moves there once the request is in progress, a complete request adds a base at the target
 //     (RW 0x9B5020 -> RW 0x90D3C7, AIBaseBuilder::addBase), a failed one ends the tactic (0, 0)). All ported.
 // Historical initial-lane limitations (the current S-417 / S-418 runtime reports and docs/FEATURE-MAP.md track subsequent ports; all 8 offensive bodies, the two
-// siege ones included, and RW 0x9EF9AF's path check are ported now): the then-unported offensive tactics, the
-// OPPORTUNITY heuristic and the targetless tactics (RW 0x90C5E2: FarmBuilder, StructureCreep, ...), the AIThreatFinder (threat
+// siege ones included, RW 0x9EF9AF's path check and 8 of the 11 targetless tactics are ported now): the then-unported offensive tactics, the
+// OPPORTUNITY heuristic and the targetless tactics (RW 0x90C5E2), the AIThreatFinder (threat
 // taken as 0: no draw at RW 0x90B2A0), RW 0x6C7344, RW 0x90CCCB, RW 0x8F144C (the teams' AIGroup step) and RW 0x8F2784's retreat (no threat finder), the other tactics'
 // launch / update bodies, the end's merge of the teams, the AI team objects (members stay in the player's team), the filters
 // RW 0x97D425 / 0x97CC29 / 0x9A24FC in full (RW 0x88B897: lane DECOMP-3, AIStatCollector).
@@ -95,6 +95,7 @@
 
 #include "Common/INIDataTypes.h"
 #include "GameLogic/ObjectTypes.h"
+#include "GameLogic/SkirmishAI/AIBuildTactics.h"
 #include "GameLogic/SkirmishAI/AIThreatFinder.h"
 
 #include <cstdint>
@@ -184,6 +185,7 @@ struct AITactic
 	std::uint32_t launchFrame = 0;   ///< FeintAttack + 0x5C: the launch frame
 	// lane AIEXPAND-1: SimpleExpansion (ctor RW 0x9B5190): + 0x58 its plain structure request (also in the AI's queues while unfinished); its + 0x5C stage is `step`
 	std::shared_ptr<AIBuildRequest> request;
+	AIBuildTacticState build; ///< StructureCreep / LumberMillBuild / FarmBuilder (their + 0x60 is `request`)
 };
 
 // lane AI-3: an attacked-at record of the brain's list + 0x20 (0xAC bytes, ctor RW 0x6C6F01): where the AI's team members fight
@@ -193,6 +195,7 @@ struct AIAttackedAt
 	Coord3D position;                        ///< + 0x04
 	float radius = 0.0f;                     ///< + 0x14 (300, RW 0xC16764)
 	std::uint32_t frame = 0;                 ///< + 0x18
+	int structures = 0;                      ///< + 0x10 (0, RW 0x6C6F39): the structures BFME2's StructureCreep finished there (BFME2 0x9AC549)
 	AIThreatFinder::ThreatRecord enemies;    ///< + 0x1C: the objects whose player is the AI's ENEMIES
 	AIThreatFinder::ThreatRecord others;     ///< + 0x64: the other (allied) objects
 };
@@ -214,6 +217,7 @@ struct AIBrainState
 	bool farmKillEarly = false;                   ///< FarmKillSquad prototype + 0x60: GetGameLogicRandomValue(1, 100) < 95 at its creation (RW 0x9BB41D)
 	std::map<std::string, int> namedCounters;     ///< AISkirmishPlayer's map of named ints
 	unsigned long long targetlessPicks = 0, targetlessStarted = 0, targetlessUnported = 0;
+	AIBuildPrototype buildPrototypes[AIBuildTactics::KIND_COUNT]; ///< the build tactics' prototypes (AIBuildTactics.h)
 	std::vector<AIAttackedAt> attackedAt;          ///< lane AI-3: + 0x20 (RW 0x6C7344 / 0x6C720A), at most 20
 	AIThreatFinder::ThreatRecord idleArmy;        ///< lane AI-3: the player info record's army list + 0x10 (RW 0x99E63B): the army in the default team
 	std::set<ObjectID> dispatched;                ///< lane DECOMP-2: the team builder's + 0x18, the default-team units RW 0x9A3040 has sent (until they are gone)
@@ -232,6 +236,14 @@ namespace AITacticalAI
 const AIStatCollector &recordOf(GameLogic &logic, int playerIndex);
 // RW 0x6C7807: the current enemy player index of the AI (the group's first AI's brain, else its own), -1 when none
 int enemyOfGroup(const AISkirmishPlayer &ai);
+// the object is in a team of one of the brain's tactics (RW: its team is not the player's default one, S-418)
+bool inTacticTeam(const AIBrainState &b, ObjectID id);
+// RW 0x6C7EDD: the AI's named int, a missing name stored as 0
+int namedCounter(AIBrainState &b, const char *name);
+// RW 0x9B58BF: the first DOZER_FACTORY of a player's structure list, whatever its state
+Object *firstDozerFactory(GameLogic &logic, int playerIndex);
+// RW 0x403175 Coord3D::normalize
+void normalize(Coord3D &v);
 // RW 0x6AA5F5 -> 0x8F47EB: the AIPlayer's enemy player (Player + 0x2FC vslot 0x30). The answer is cached for 25 logic frames; when the cache is due the
 // port runs the acquire (RW 0x8F457D). Null when the AI has no enemy
 const Player *enemyPlayer(GameLogic &logic, AISkirmishPlayer &ai);
