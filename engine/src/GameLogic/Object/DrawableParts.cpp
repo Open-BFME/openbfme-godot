@@ -18,7 +18,7 @@ void DrawableParts::show(bool module, const std::string &name, bool visible)
 			return;
 		}
 	}
-	if (parts.size() < kMaxRequests) // else a save nobody can load
+	if (parts.size() < kMaxRequests) // past it the request is only drawn, not saved (S-5011): a longer list is a save no load takes
 	{
 		parts.push_back({ module, visible, name });
 	}

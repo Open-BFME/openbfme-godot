@@ -25,7 +25,7 @@ struct DrawableParts
 		bool visible = false;
 		std::string name;
 	};
-	static constexpr size_t kMaxRequests = 512; ///< of each list (OpenBFME; a model has far fewer parts): replaying a list costs its square
+	static constexpr size_t kMaxRequests = 512; ///< of each list (OpenBFME; a model has far fewer parts): replaying a list costs its square; requests past it are not saved, S-5011
 	std::vector<Part> parts;           ///< in the order of their first request
 	std::vector<TextureSwap> textures; ///< W3DScriptedModelDraw::upgradeTexture's list
 
