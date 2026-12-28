@@ -7,6 +7,7 @@
 #include "Common/INI.h"
 #include "Common/INIException.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 
@@ -1263,18 +1264,20 @@ bool LivingWorldStores::startRegionValid(const std::string &scenario, int region
 	{
 		return false;
 	}
-	const std::string &name = rc->regions[(size_t)region].name;
-	for (const std::vector<std::string> *refused : { &c->scenario->disableRegions, &c->scenario->disallowStartInRegions })
+	if (c->scenario->historicalScenario)
 	{
-		for (const std::string &other : *refused)
+		return false;
+	}
+	const std::string &name = rc->regions[(size_t)region].name;
+	for (const std::string &off : c->scenario->disableRegions) // names of regions, looked up as the campaign does when it turns them off
+	{
+		if (equalsNoCase(off, name))
 		{
-			if (equalsNoCase(other, name))
-			{
-				return false;
-			}
+			return false;
 		}
 	}
-	return true;
+	const std::vector<std::string> &refused = c->scenario->disallowStartInRegions;
+	return std::find(refused.begin(), refused.end(), name) == refused.end(); // RW 0x9019BF: the exact name (AsciiString ==, RW 0x4065AA), as the setup screen
 }
 
 std::vector<const Campaign *> LivingWorldStores::scenarios() const

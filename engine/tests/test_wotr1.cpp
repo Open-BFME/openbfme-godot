@@ -418,6 +418,18 @@ LivingWorldCampaign Narrow
 		DisallowStartInRegions = Bree
 	End
 End
+LivingWorldCampaign Exact
+	Scenario
+		RegionCampaign = StartWorld
+		DisallowStartInRegions = BREE Moria
+	End
+End
+LivingWorldCampaign Historical
+	Scenario
+		RegionCampaign = StartWorld
+		HistoricalScenario = Yes
+	End
+End
 LivingWorldCampaign NoScenario
 End
 )");
@@ -426,6 +438,8 @@ End
 		CAPTURE(region);
 		CHECK(s.startRegionValid("Open", region));
 		CHECK(s.startRegionValid("Narrow", region) == (region == 0));
+		CHECK(s.startRegionValid("Exact", region) == (region != 2)); // DisallowStartInRegions compares the exact name (RW 0x4065AA)
+		CHECK_FALSE(s.startRegionValid("Historical", region)); // StartingRestriction gives the starts (S-1333)
 	}
 	CHECK_FALSE(s.startRegionValid("Open", -1));
 	CHECK_FALSE(s.startRegionValid("Open", 3));

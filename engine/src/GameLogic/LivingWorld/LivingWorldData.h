@@ -466,7 +466,9 @@ public:
 	// The scenarios (campaigns with a Scenario block) in definition order: the setup screen's list (RiskCampaign.ini's #include order)
 	std::vector<const Campaign *> scenarios() const;
 	// RW 0x975D3F in the War of the Ring mode: may a player start in `region` (an index of the scenario's region campaign)? The region exists, DisableRegions
-	// has not turned it off (+ 0x1C2) and it is not in DisallowStartInRegions (RW 0x97572C -> RW 0x902035)
+	// has not turned it off (+ 0x1C2) and it is not in DisallowStartInRegions (RW 0x97572C -> RW 0x902035). INFERENCE (S-1333): none in a historical scenario.
+	// Retail's check does not ask, its screens only take no picks there (RW 0x975942); this port's start gives each slot without a position its faction's
+	// region (StartingRestriction), which a position asked for from the scenario before would keep from another slot
 	bool startRegionValid(const std::string &scenario, int region) const;
 
 	// parse entry points (public for tests)
