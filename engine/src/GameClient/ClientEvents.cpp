@@ -481,11 +481,15 @@ void ClientEventRecorder::resolveMemberWalks(const LogicSnapshot &snapshot)
 
 	for (ClientEvent &e : m_events)
 	{
-		if (e.kind != ClientEvent::MODEL_CONDITION || e.bit != moving || !e.on) continue;
+		// Snapshot loads replace all drawable flags together. A soldier
+		// already walking in the save may never send another MOVING edge.
+		const bool loaded = e.kind == ClientEvent::MODEL_CONDITIONS;
+		if (loaded ? !e.flags.test(moving) : (e.kind != ClientEvent::MODEL_CONDITION || e.bit != moving || !e.on)) continue;
 		const Object *member = m_logic.findObjectByID(e.object);
 		if (member && member->testModelCondition(moving) && waiting(*member))
 		{
-			e.on = false;
+			if (loaded) e.flags.clearBit(moving);
+			else e.on = false;
 			m_waitingMembers.insert(e.object);
 		}
 		else
