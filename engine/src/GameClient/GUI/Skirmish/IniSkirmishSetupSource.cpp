@@ -573,3 +573,8 @@ bool IniSkirmishSetupSource::fileExists(const std::string &path) const
 {
 	return m_fs && m_fs->doesFileExist(path);
 }
+
+std::string IniSkirmishSetupSource::userMapFolder() const
+{
+	return m_fs ? m_fs->localFolder() : std::string();
+}

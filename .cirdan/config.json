@@ -2,7 +2,7 @@
   "version": 1,
   "never_approve": true,
   "max_findings": 20,
-  "max_diff_chars": 120000,
+  "max_diff_chars": 300000,
   "max_input_chars": 5000000,
   "ignore_paths": [
     "engine/thirdparty/**"

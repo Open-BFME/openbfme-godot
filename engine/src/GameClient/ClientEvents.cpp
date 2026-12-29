@@ -200,6 +200,11 @@ void ClientEventRecorder::announceDeath(Object &obj)
 	heroNotice(obj, "HeroDeath");
 }
 
+void ClientEventRecorder::stopSway(Object &obj)
+{
+	push(ClientEvent::STOP_SWAY, obj);
+}
+
 void ClientEventRecorder::flashHeroButton(const std::string &templateName, int frames)
 {
 	m_events.emplace_back();
