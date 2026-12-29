@@ -1,8 +1,10 @@
 // OpenBFME. GPL-3.0.
 
+#include "GodotDevice/GodotLoadProfile.h"
 #include "GodotDevice/GodotGammaComposite.h"
 #include "GodotDevice/GodotGlowEffect.h"
 #include "GodotDevice/GodotW3DInstancer.h"
+#include "GodotDevice/GodotShaderWarmup.h"
 
 #include <cstdio>
 
@@ -31,6 +33,7 @@
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/geometry_instance3d.hpp>
 #include <godot_cpp/classes/viewport.hpp>
+#include <godot_cpp/classes/viewport_texture.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/aabb.hpp>
 #include <godot_cpp/variant/array.hpp>
@@ -44,6 +47,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <atomic>
 #include <cmath>
@@ -57,14 +61,16 @@ namespace godot
 
 namespace
 {
-
-// S-029 (1) warm-up: the first milliseconds of a game keep opaque pivot fades at 1 instead of the W3D screen-door dither.
-std::atomic<uint64_t> g_fadeWarmupUntilMs{ 0 };
-bool fade_warmup_active()
+// an image of its own for the renderer: a separate render thread reads it while the next poses are written into `image`
+Ref<Image> imageForRenderThread(const Ref<Image> &image)
 {
-	const uint64_t until = g_fadeWarmupUntilMs.load(std::memory_order_relaxed);
-	return until != 0 && Time::get_singleton() != nullptr && (uint64_t)Time::get_singleton()->get_ticks_msec() < until;
+	return Image::create_from_data(image->get_width(), image->get_height(), false, image->get_format(), image->get_data());
 }
+
+
+// An opaque copy at this fade or above stays in the solid batch, with its shadow. Some clips hold a visible pivot at 1 - 2^-23 (MUHaradim_IDLC's arrow):
+// decoding noise, not a fade.
+constexpr float kSolidFade = 0.999f;
 
 // lane PERF-HD: every MultiMesh's custom AABB, a box beyond any map. Without one Godot recomputes the AABB over every instance at each set_buffer,
 // and an animated model's buffers are rewritten every frame; one MultiMesh holds a model's instances across the whole battlefield, so its own
@@ -99,14 +105,6 @@ const char *kindName(RenderSubObject::Kind k)
 }
 
 } // namespace
-
-void W3D_Set_Fade_Warmup(uint64_t durationMs)
-{
-	// `fade_warmup_active()` compares against Godot's ticks, so the deadline must be built from the same clock (not
-	// timing::nowMs(), whose steady_clock epoch is the machine's boot time on most platforms).
-	const Time *time = Time::get_singleton();
-	g_fadeWarmupUntilMs.store(time ? (uint64_t)time->get_ticks_msec() + durationMs : 0, std::memory_order_relaxed);
-}
 
 // RenderingDevice texture calls are only valid on the render thread. The node thread copies texel bytes into a
 // PackedByteArray and appends work here; call_on_render_thread runs that work in order. The callable is a static
@@ -621,6 +619,7 @@ void W3DInstancer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("add_instance", "model", "transform", "clip", "start_time", "speed"), &W3DInstancer::add_instance, DEFVAL(String()), DEFVAL(0.0), DEFVAL(1.0));
 	ClassDB::bind_method(D_METHOD("set_instance_cast_shadow", "instance", "enabled"), &W3DInstancer::set_instance_cast_shadow);
 	ClassDB::bind_method(D_METHOD("set_shadow_receiving", "enabled"), &W3DInstancer::set_shadow_receiving);
+	ClassDB::bind_method(D_METHOD("set_object_shroud_texels", "texels", "rect"), &W3DInstancer::set_object_shroud_texels);
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("set_shadow_maps_enabled", "enabled"), &W3DInstancer::set_shadow_maps_enabled);
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("set_shadow_pose_margin", "margin"), &W3DInstancer::set_shadow_pose_margin);
 	ClassDB::bind_static_method("W3DInstancer", D_METHOD("get_shadow_pose_margin"), &W3DInstancer::get_shadow_pose_margin);
@@ -646,6 +645,7 @@ void W3DInstancer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("set_extra_pose_frustum", "planes"), &W3DInstancer::set_extra_pose_frustum);
 	ClassDB::bind_method(D_METHOD("get_pose_culling"), &W3DInstancer::get_pose_culling);
 	ClassDB::bind_method(D_METHOD("set_draw_culling", "enabled"), &W3DInstancer::set_draw_culling); // lane GPUPERF-2
+	ClassDB::bind_method(D_METHOD("set_level_models", "models"), &W3DInstancer::set_level_models);
 	ClassDB::bind_method(D_METHOD("get_draw_culling"), &W3DInstancer::get_draw_culling);
 	ClassDB::bind_method(D_METHOD("get_instance_palette", "instance"), &W3DInstancer::get_instance_palette);
 	ClassDB::bind_method(D_METHOD("update_now"), &W3DInstancer::update_now);
@@ -666,6 +666,8 @@ void W3DInstancer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("set_instance_infantry_light", "instance", "infantry"), &W3DInstancer::set_instance_infantry_light);
 	ClassDB::bind_method(D_METHOD("set_model_glow", "model", "emissive_only"), &W3DInstancer::set_model_glow);
 	ClassDB::bind_method(D_METHOD("set_instance_opacity", "instance", "opacity"), &W3DInstancer::set_instance_opacity);
+	ClassDB::bind_method(D_METHOD("set_instance_tint", "instance", "tint"), &W3DInstancer::set_instance_tint);
+	ClassDB::bind_method(D_METHOD("get_instance_tint", "instance"), &W3DInstancer::get_instance_tint);
 	ClassDB::bind_method(D_METHOD("set_instance_occlusion", "instance", "occluder", "slot"), &W3DInstancer::set_instance_occlusion); // lane OCCLUDE-1
 	ClassDB::bind_method(D_METHOD("get_occlusion_pass_counts"), &W3DInstancer::get_occlusion_pass_counts);
 	ClassDB::bind_method(D_METHOD("get_auto_update"), &W3DInstancer::get_auto_update);
@@ -731,6 +733,9 @@ void W3DInstancer::set_model_glow(int64_t model, bool emissive_only)
 		}
 		const uint32_t layers = d.Node->get_layer_mask();
 		d.Node->set_layer_mask(glow ? (layers | GlowPass::kGlowLayer) : (layers & ~GlowPass::kGlowLayer));
+		for (auto *node : d.FadeNodes) node->set_layer_mask(d.Node->get_layer_mask());
+		for (LevelBatch &lighter : d.Lighter)
+			if (lighter.Node) lighter.Node->set_layer_mask(d.Node->get_layer_mask());
 	}
 }
 
@@ -783,6 +788,8 @@ void W3DInstancer::set_instance_occlusion(int64_t instance, bool occluder, int s
 		for (DrawItem &d : Models[(size_t)inst.Model]->Draws)
 		{
 			ensure_occlusion_passes(*d.Mesh, occluder, slot != 0);
+			for (LevelBatch &lighter : d.Lighter)
+				if (lighter.Mesh) ensure_occlusion_passes(*lighter.Mesh, occluder, slot != 0);
 		}
 	}
 	note_pose_dirty();
@@ -873,9 +880,12 @@ Dictionary W3DInstancer::get_occlusion_pass_counts() const
 	{
 		for (const DrawItem &d : mp->Draws)
 		{
-			if (!d.Mesh || !seen.insert(d.Mesh.get()).second) continue;
-			for (const Ref<ShaderMaterial> &m : d.Mesh->MarkPasses) marks += m.is_valid() ? 1 : 0;
-			for (const Ref<ShaderMaterial> &m : d.Mesh->ColorPasses) colors += m.is_valid() ? 1 : 0;
+			for (const MeshGpu *mesh : { d.Mesh.get(), d.Lighter[0].Mesh.get(), d.Lighter[1].Mesh.get() })
+			{
+				if (!mesh || !seen.insert(mesh).second) continue;
+				for (const Ref<ShaderMaterial> &m : mesh->MarkPasses) marks += m.is_valid() ? 1 : 0;
+				for (const Ref<ShaderMaterial> &m : mesh->ColorPasses) colors += m.is_valid() ? 1 : 0;
+			}
 		}
 	}
 	Dictionary r;
@@ -892,6 +902,71 @@ void W3DInstancer::set_instance_opacity(int64_t instance, double opacity)
 	Instances[(size_t)instance].Opacity = o;
 	note_pose_dirty();
 	mark_model(instance);
+}
+
+void W3DInstancer::set_instance_tint(int64_t instance, const Vector3 &tint)
+{
+	if (instance < 0 || instance >= (int64_t)Instances.size()) return;
+	Instance &inst = Instances[(size_t)instance];
+	if (inst.Tint == tint) return;
+	inst.Tint = tint;
+	TintsDirty.store(true, std::memory_order_relaxed);
+	note_pose_dirty();
+}
+
+Vector3 W3DInstancer::get_instance_tint(int64_t instance) const
+{
+	return instance >= 0 && instance < (int64_t)Instances.size() ? Instances[(size_t)instance].Tint : Vector3();
+}
+
+// lane TINT-1: equal colours share a texel (a whole host under one charge effect is one). Only a changed slot rewrites the instance's batches
+void W3DInstancer::assign_tint_slots()
+{
+	if (PaletteImage.is_null() || !TintsDirty.exchange(false, std::memory_order_relaxed))
+	{
+		return;
+	}
+	std::map<std::array<float, 3>, int> slots;
+	bool full = false;
+	float *texels = reinterpret_cast<float *>(PaletteImage->ptrw());
+	for (size_t i = 0; i < Instances.size(); ++i)
+	{
+		Instance &inst = Instances[i];
+		if (inst.Removed)
+		{
+			continue;
+		}
+		int slot = 0;
+		if (inst.Tint != Vector3())
+		{
+			const std::array<float, 3> key = { (float)inst.Tint.x, (float)inst.Tint.y, (float)inst.Tint.z };
+			auto it = slots.find(key);
+			if (it == slots.end() && (int)slots.size() + 1 < W3D_TINT_SLOTS)
+			{
+				it = slots.emplace(key, (int)slots.size() + 1).first;
+				float *t = texels + it->second * 4;
+				t[0] = key[0];
+				t[1] = key[1];
+				t[2] = key[2];
+				t[3] = 0.0f;
+			}
+			full = full || it == slots.end();
+			slot = it == slots.end() ? 0 : it->second;
+		}
+		if (slot != inst.TintSlot)
+		{
+			inst.TintSlot = slot;
+			mark_model((int64_t)i);
+		}
+	}
+	if (full)
+	{
+		warn("set_instance_tint: more than " + std::to_string(W3D_TINT_SLOTS - 1) + " different tints at once; the rest are drawn without");
+	}
+	if (!slots.empty())
+	{
+		note_palette_rows(0, W3D_TINT_SLOTS);
+	}
 }
 
 void W3DInstancer::set_auto_update(bool enabled)
@@ -1012,6 +1087,7 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 	{
 		return cached->second;
 	}
+	LoadTimer meshTime(&LoadProfile::mesh);
 	std::shared_ptr<MeshGpu> gpu = std::make_shared<MeshGpu>();
 	std::string error;
 	if (!Build_Mesh_Render_Data(mesh, gpu->Data, &error))
@@ -1020,6 +1096,7 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 		MeshCache[key] = nullptr;
 		return nullptr;
 	}
+	if (Materials && Materials->Is_Floor()) Apply_Floor_Draw_Order(gpu->Data);
 	const MeshRenderData &d = gpu->Data;
 	const int64_t nv = (int64_t)d.NumVertices;
 	gpu->Mesh.instantiate();
@@ -1090,7 +1167,6 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 			gpu->HasSorted = true;
 			gpu->SortPriorities.insert(std::clamp(surf.Pass - std::min(surf.SortLevel, 31) * 4, -128, 127)); // the render_priority the material gets
 		}
-		if (surf.Kind == MATERIAL_FX || (surf.Kind == MATERIAL_CLASSIC && surf.State.Blend == W3D_GODOT_BLEND_OPAQUE)) gpu->HasOpaque = true;
 		Array arrays;
 		arrays.resize(Mesh::ARRAY_MAX);
 		arrays[Mesh::ARRAY_VERTEX] = positions;
@@ -1148,13 +1224,18 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 			indices.set((int64_t)t + 2, (int32_t)surf.Indices[t + 1]);
 		}
 		arrays[Mesh::ARRAY_INDEX] = indices;
+		LoadTimer geometryTime(&LoadProfile::geometry);
 		gpu->Mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays, Array(), Dictionary(), flags);
+		geometryTime.finish();
 		const int surfaceIndex = gpu->Mesh->get_surface_count() - 1;
 
+		LoadTimer materialTime(&LoadProfile::material);
 		W3DMaterialResult mat = Materials->Create(d, surf, mesh, hasUv2);
+		materialTime.finish();
 		gpu->Mesh->surface_set_material(surfaceIndex, mat.Material);
 		gpu->Materials.push_back(mat.Material);
 		gpu->Keys.push_back(mat.Key);
+		if (mat.Key.Blend == W3D_GODOT_BLEND_OPAQUE && !mat.Key.AlphaOverride) gpu->HasOpaque = true;
 		for (const W3DMapperBinding &b : mat.Mappers) gpu->Mappers.push_back(b);
 		for (const std::string &n : mat.Notes) gpu->Notes.push_back(n);
 		for (const std::string &e : mat.Errors) gpu->Errors.push_back(e);
@@ -1173,7 +1254,15 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 	// vertices are in bone space for rigid meshes and skins: the pose decides where they land, so no useful bounds here
 	gpu->Mesh->set_custom_aabb(AABB(Vector3(-400, -400, -400), Vector3(800, 800, 800)));
 	MeshCache[key] = gpu;
-	for (const Ref<ShaderMaterial> &m : gpu->Materials) AllMaterials.push_back(m);
+	for (const Ref<ShaderMaterial> &m : gpu->Materials)
+	{
+		AllMaterials.push_back(m);
+		if (ObjectShroudTexels.is_valid())
+		{
+			m->set_shader_parameter("w3d_shroud_tex", ObjectShroudTexels);
+			m->set_shader_parameter("w3d_shroud_rect", ObjectShroudRect);
+		}
+	}
 	for (const W3DMapperBinding &b : gpu->Mappers) Mappers.push_back(b);
 	LayoutDirty = true;
 	return gpu;
@@ -1258,6 +1347,24 @@ int64_t W3DInstancer::add_model(const String &model_name)
 		BuildSuffix = savedSuffix;
 		return id;
 	}
+	if (PendingFloor)
+	{
+		// the floor's meshes under their own name (after a colour set's suffix, before the texture swaps'), their factory flag on
+		PendingFloor = false;
+		const std::string savedSuffix = BuildSuffix;
+		BuildSuffix += "#floor";
+		if (Materials)
+		{
+			Materials->Set_Floor(true);
+		}
+		const int64_t id = add_model(model_name);
+		if (Materials)
+		{
+			Materials->Set_Floor(false);
+		}
+		BuildSuffix = savedSuffix;
+		return id;
+	}
 	if (PendingSwaps.empty())
 	{
 		return build_model(model_name);
@@ -1289,7 +1396,9 @@ int64_t W3DInstancer::build_model(const String &model_name)
 	}
 	const std::string name = toNative(model_name);
 	std::string error;
+	LoadTimer prototypeTime(&LoadProfile::prototype);
 	const RenderObjPrototype *proto = Assets->Create_Render_Obj(name, &error);
+	prototypeTime.finish();
 	if (!proto)
 	{
 		Errors.push_back(error);
@@ -1392,6 +1501,7 @@ int64_t W3DInstancer::build_model(const String &model_name)
 		}
 		subs.push_back(s);
 	}
+	build_levels(*model, report, notes, modelStops);
 	report["name"] = toGodot(name);
 	report["type"] = proto->Type == RenderObjPrototype::PROTO_HLOD ? "hlod" : "mesh";
 	report["hierarchy"] = toGodot(proto->HierarchyName);
@@ -1450,6 +1560,232 @@ Dictionary W3DInstancer::get_model_report(int64_t model) const
 {
 	if (model < 0 || model >= (int64_t)Models.size()) return Dictionary();
 	return Models[(size_t)model]->Report;
+}
+
+// ---- lighter versions (modellevels.h, stop S-7777) ---------------------------------------------------------------------
+
+namespace
+{
+// The shadow map of ShadowLOD UltraHigh (object_shadows.gd): each of the four splits is 2048 texels wide, and the second one, 400 to 800 units from the
+// camera, holds the ground of the tactical camera. It spans about 1500 units, so a unit of the world is about 1.4 texels.
+constexpr double kShadowTexelsPerUnit = 1.4;
+
+std::string partName(const std::string &full)
+{
+	const std::size_t dot = full.find('.');
+	return dot == std::string::npos ? full : full.substr(dot + 1);
+}
+} // namespace
+
+void W3DInstancer::set_level_models(const PackedStringArray &models)
+{
+	std::set<std::string> names;
+	for (int64_t i = 0; i < models.size(); ++i)
+	{
+		names.insert(AsciiStringUtil::lowered(toNative(models[i])));
+	}
+	Set_Level_Models(std::move(names));
+}
+
+std::vector<std::string> W3DInstancer::level_names(const std::string &name) const
+{
+	std::vector<std::string> out;
+	const std::string key = AsciiStringUtil::lowered(name);
+	if (!Source || !LevelModels.count(key))
+	{
+		return out;
+	}
+	for (int level = 1; level < W3D_MODEL_LEVELS; ++level)
+	{
+		const std::string lighter = key + W3D_MODEL_LEVEL_LETTERS[level];
+		if (Source->Exists(W3D_Asset_Path(lighter, Source->FlatAssetLayout())))
+		{
+			out.push_back(lighter);
+		}
+	}
+	return out;
+}
+
+// "" when both meshes are drawn with the same materials. Some of the games' lighter files are not: RotWK repainted the orc warrior (MUOrcWar_SKN) and left
+// its M and L files with the old colours, and the shield of GUMAArms_SKNL has another shader. That would show at the switch.
+std::string W3DInstancer::material_difference(const MeshGpu &full, const MeshGpu &lighter)
+{
+	return W3D_Pair_Level_Surfaces(full.Materials.size(), lighter.Materials.size(), [&](std::size_t i, std::size_t k) {
+		return W3D_Material_Difference(full.Keys[i], full.Materials[i], lighter.Keys[k], lighter.Materials[k]);
+	});
+}
+
+void W3DInstancer::build_levels(Model &m, Dictionary &report, PackedStringArray &notes, std::vector<W3DStopHit> &stops)
+{
+	const std::vector<std::string> names = level_names(m.Name);
+	if (names.empty())
+	{
+		return;
+	}
+	const bool flat = Source->FlatAssetLayout();
+	const std::string origin = Source->Origin(W3D_Asset_Path(AsciiStringUtil::lowered(m.Name), flat));
+	HTreePose bind;
+	m.Proto->Tree->Base_Pose(Matrix3D(), bind);
+
+	std::vector<DrawItem *> full; // the draws a version may replace: a blended one stays one sorted batch
+	std::vector<ModelLevelMesh> fullParts;
+	std::size_t triangles = 0;
+	double area = 0.0;
+	bool bones = true; // every bone the meshes name is in the skeleton
+	for (DrawItem &d : m.Draws)
+	{
+		if (d.Mesh->HasSorted) continue;
+		full.push_back(&d);
+		fullParts.push_back({ partName(d.Sub->Name), d.Sub->BoneIndex, d.Mesh->Data.Skin });
+		triangles += d.Mesh->Data.TotalSurfaceTriangles();
+		bones = W3D_Mesh_Surface_Area(d.Mesh->Data, bind, d.Sub->BoneIndex, area) && bones;
+	}
+	Array levels;
+	auto line = [&](const std::string &name, std::size_t count, const std::string &why) {
+		Dictionary e;
+		e["name"] = toGodot(name);
+		e["triangles"] = (int64_t)count;
+		e["used"] = why.empty();
+		if (why.empty())
+		{
+			e["pixels_per_unit"] = m.Levels.PixelsPerUnit(m.Levels.Count() - 1, W3D_MODEL_LEVEL_PIXELS);
+		}
+		else
+		{
+			e["reason"] = toGodot(why);
+			notes.push_back(toGodot("lighter version " + name + " is not used: " + why));
+		}
+		levels.push_back(e);
+	};
+	const bool any = bones && m.Levels.Add(triangles, area);
+	line(AsciiStringUtil::lowered(m.Name), triangles, any ? "" : bones ? "the full model has no solid surface" : "the full model names a bone that is not in its skeleton");
+	for (const std::string &name : names)
+	{
+		if (!any) break;
+		std::string why;
+		const RenderObjPrototype *proto = nullptr;
+		if (Source->Origin(W3D_Asset_Path(name, flat)) != origin)
+		{
+			why = "it does not come with the full model (a mod or an asset pack replaced only one of them)";
+		}
+		else
+		{
+			proto = Assets->Create_Render_Obj(name, &why);
+		}
+		std::vector<ModelLevelMesh> parts;
+		std::vector<std::shared_ptr<MeshGpu>> meshes;
+		triangles = 0;
+		area = 0.0;
+		if (proto && AsciiStringUtil::compareNoCase(proto->HierarchyName, m.Proto->HierarchyName) != 0)
+		{
+			why = "its skeleton is " + proto->HierarchyName + ", the full model's " + m.Proto->HierarchyName;
+		}
+		for (std::size_t i = 0; proto && why.empty() && i < proto->SubObjects.size(); ++i)
+		{
+			const RenderSubObject &sub = proto->SubObjects[i];
+			if (sub.Type != RenderSubObject::SUB_MESH || sub.Mesh->Is_Hidden()) continue;
+			std::vector<std::string> meshErrors;
+			std::shared_ptr<MeshGpu> gpu = build_mesh(*sub.Mesh, meshErrors);
+			if (!gpu || !gpu->Errors.empty())
+			{
+				why = sub.Name + ": " + (gpu ? gpu->Errors.front() : meshErrors.empty() ? std::string("its mesh cannot be drawn") : meshErrors.front());
+				break;
+			}
+			if (gpu->HasSorted) continue;
+			parts.push_back({ partName(sub.Name), sub.BoneIndex, gpu->Data.Skin });
+			triangles += gpu->Data.TotalSurfaceTriangles();
+			if (!W3D_Mesh_Surface_Area(gpu->Data, bind, sub.BoneIndex, area))
+			{
+				why = sub.Name + " names a bone that is not in the skeleton";
+				break;
+			}
+			meshes.push_back(std::move(gpu));
+		}
+		std::vector<int> pairs;
+		if (why.empty() && W3D_Pair_Level_Meshes(fullParts, parts, pairs, why))
+		{
+			for (std::size_t i = 0; i < full.size() && why.empty(); ++i)
+			{
+				const std::string other = material_difference(*full[i]->Mesh, *meshes[(std::size_t)pairs[i]]);
+				if (!other.empty()) why = "its " + parts[(std::size_t)pairs[i]].Name + " has another " + other;
+			}
+			if (why.empty() && !m.Levels.Add(triangles, area)) why = "it is no lighter";
+		}
+		if (why.empty())
+		{
+			for (std::size_t i = 0; i < full.size(); ++i)
+			{
+				full[i]->Lighter[m.Levels.Count() - 2].Mesh = meshes[(std::size_t)pairs[i]];
+			}
+			for (const std::shared_ptr<MeshGpu> &gpu : meshes) stops.insert(stops.end(), gpu->Stops.begin(), gpu->Stops.end());
+		}
+		line(name, triangles, why);
+	}
+	if (const int level = m.Levels.Choose(kShadowTexelsPerUnit, W3D_MODEL_LEVEL_TEXELS))
+	{
+		for (DrawItem *d : full) d->ShadowMesh = d->Lighter[level - 1].Mesh;
+	}
+	if (m.Levels.Count() > 1)
+	{
+		warn_stop(W3D_Model_Levels_Stop());
+	}
+	report["levels"] = levels;
+	report["shadow_level"] = m.Levels.Choose(kShadowTexelsPerUnit, W3D_MODEL_LEVEL_TEXELS);
+}
+
+W3DInstancer::LevelBatch &W3DInstancer::level_batch(DrawItem &d, int level)
+{
+	LevelBatch &batch = d.Lighter[level - 1];
+	if (!batch.Node)
+	{
+		batch.MM.instantiate();
+		batch.MM->set_transform_format(MultiMesh::TRANSFORM_3D);
+		batch.MM->set_custom_aabb(kMultiMeshBounds);
+		batch.MM->set_use_custom_data(true);
+		batch.MM->set_mesh(batch.Mesh->Mesh);
+		batch.Node = memnew(MultiMeshInstance3D);
+		batch.Node->set_name(String(d.Node->get_name()) + "_level" + String::num_int64(level));
+		batch.Node->set_multimesh(batch.MM);
+		batch.Node->set_layer_mask(d.Node->get_layer_mask());
+		batch.Node->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+		batch.Node->set_instance_shader_parameter("w3d_receive_shadows", ShadowReceiving);
+		add_child(batch.Node);
+	}
+	if (batch.MM->get_instance_count() != d.Allocated)
+	{
+		batch.MM->set_instance_count(d.Allocated);
+		batch.Buffer.resize((int64_t)d.Allocated * 16);
+	}
+	return batch;
+}
+
+int W3DInstancer::drawn_solid(const DrawItem &d) const
+{
+	int count = d.MM->get_visible_instance_count();
+	for (const LevelBatch &lighter : d.Lighter)
+	{
+		count += lighter.Node ? lighter.MM->get_visible_instance_count() : 0;
+	}
+	return count;
+}
+
+W3DInstancer::LevelCamera W3DInstancer::level_camera() const
+{
+	LevelCamera out;
+	Viewport *viewport = is_inside_tree() ? get_viewport() : nullptr;
+	Camera3D *camera = viewport ? viewport->get_camera_3d() : nullptr;
+	const Ref<ViewportTexture> target = viewport ? viewport->get_texture() : Ref<ViewportTexture>();
+	if (!camera || target.is_null())
+	{
+		return out;
+	}
+	const Transform3D xf = camera->get_global_transform();
+	out.Origin = xf.origin;
+	out.Forward = -xf.basis.get_column(2).normalized();
+	out.Orthogonal = camera->get_projection() == Camera3D::PROJECTION_ORTHOGONAL;
+	// the rows the 3D scene is drawn with: the render scale and an upscaler's input count, the canvas stretch does not
+	out.PixelsPerUnit = std::fabs((double)camera->get_camera_projection()[1][1]) * 0.5 * target->get_height() * viewport->get_scaling_3d_scale();
+	return out;
 }
 
 // ---- clips / instances -----------------------------------------------------------------------------------------------
@@ -1543,6 +1879,10 @@ bool W3DInstancer::remove_instance(int64_t instance)
 	{
 		// lane SMOOTH-1: the instance leaves its model's list and its palette block is free for the next instance of the same size
 		inst.Removed = true;
+		if (inst.TintSlot != 0)
+		{
+			TintsDirty.store(true, std::memory_order_relaxed); // lane TINT-1: its texel is free for an instance that found none
+		}
 		Model &m = *Models[(size_t)inst.Model];
 		auto it = std::find(m.InstanceIds.begin(), m.InstanceIds.end(), (int)instance);
 		if (it != m.InstanceIds.end())
@@ -1699,6 +2039,16 @@ void W3DInstancer::adopt_animated_palette(Instance &inst)
 	}
 }
 
+void W3DInstancer::reserve_live_palette()
+{
+	// Growing the pose texture replaces its sampler on every material, including
+	// preloaded models. Leave room for the first spawns before binding it once.
+	// Only the live layer pays this initial allocation (16 RGBAF rows = 256 KiB).
+	// Larger armies still use the normal growth path.
+	constexpr int initialRows = 16;
+	if (PaletteHeight < initialRows) grow_palette(initialRows * W3D_PALETTE_WIDTH);
+}
+
 void W3DInstancer::grow_palette(int texels)
 {
 	const int capacity = std::max(texels, (PaletteHeight * W3D_PALETTE_WIDTH * 3) / 2);
@@ -1776,6 +2126,9 @@ void W3DInstancer::bind_palette_gpu()
 		if (PaletteRD.is_null())
 		{
 			PaletteRD.instantiate();
+			// its RenderingServer texture is made here, once: the Create op (render thread) then replaces that texture's content. Left to the first user, the
+			// materials (this thread) and the op could each make one, and the materials kept the empty one: models with no pose, never drawn
+			PaletteRD->get_rid();
 		}
 		if (!PaletteQueue)
 		{
@@ -1794,7 +2147,7 @@ void W3DInstancer::bind_palette_gpu()
 	// Compatibility has no RenderingDevice. ImageTexture::update stays on this thread.
 	release_palette_rd();
 	PaletteRD.unref();
-	PaletteTexture = ImageTexture::create_from_image(PaletteImage);
+	PaletteTexture = ImageTexture::create_from_image(imageForRenderThread(PaletteImage));
 	PaletteFullUpload = true;
 }
 
@@ -1810,7 +2163,7 @@ void W3DInstancer::upload_palette()
 		PaletteRD.unref();
 		if (PaletteImage.is_valid())
 		{
-			PaletteTexture = ImageTexture::create_from_image(PaletteImage);
+			PaletteTexture = ImageTexture::create_from_image(imageForRenderThread(PaletteImage));
 		}
 		LayoutDirty = true;
 	}
@@ -1960,7 +2313,7 @@ void W3DInstancer::upload_palette()
 	if (PaletteTexture.is_valid())
 	{
 		// Compatibility has no partial texture update. The image still holds every pose; this copies all of it.
-		PaletteTexture->update(PaletteImage);
+		PaletteTexture->update(imageForRenderThread(PaletteImage));
 		PaletteUploadFull = true;
 		PaletteRowsUploaded = PaletteHeight;
 	}
@@ -2619,17 +2972,6 @@ void W3DInstancer::write_palette(const Instance &inst)
 
 void W3DInstancer::write_buffers()
 {
-	// S-029: the warm-up override is written into the packed fade (1.0) without changing the pose's real PivotFade. When it
-	// starts or ends, every buffer must be packed again or a frozen pose keeps the old forced value for the rest of the game.
-	const bool fadeWarm = fade_warmup_active();
-	if (fadeWarm != FadeWarmupActive)
-	{
-		FadeWarmupActive = fadeWarm;
-		for (std::unique_ptr<Model> &m : Models)
-		{
-			m->BuffersDirty = true;
-		}
-	}
 	// Camera for depth sorting: the explicit one, else the viewport's current camera.
 	bool haveCamera = false;
 	::Vector3 camPos, camForward;
@@ -2660,7 +3002,7 @@ void W3DInstancer::write_buffers()
 	LastNodeXf = nodeXf;
 	HaveLastCamera = haveCamera;
 
-	int dithered = 0, sortedItems = 0, visible = 0, writes = 0;
+	int sortedItems = 0, visible = 0, writes = 0;
 	bool missedCamera = false;
 	bool sortRewritten = false;
 	// lane GPUPERF-2: the instances in view of the cameras of this moment (the draws written below leave the others out; cull_draws redoes it at
@@ -2704,13 +3046,11 @@ void W3DInstancer::write_buffers()
 			}
 		}
 		bool wrote = false;
-		m.Dithered = 0;
 		m.SortedItems = 0;
 		for (DrawItem &d : m.Draws)
 		{
 			if (!m.BuffersDirty && !d.PoseDirty && !(d.Mesh->HasSorted && cameraMoved))
 			{
-				m.Dithered += d.Dithered;
 				m.SortedItems += d.HasBatch ? 1 : 0;
 				visible += (int)d.Packed.size(); // lane GPUPERF-2: the drawn set may be smaller than Order (empty when every member is off screen)
 				continue;
@@ -2719,7 +3059,6 @@ void W3DInstancer::write_buffers()
 			// consumeQueries skips HasSorted draws, so include it here when a bone-queried pose is consumed by a sorted rewrite
 			const bool updateShadow = m.BuffersDirty || d.PoseDirty || (d.Mesh->HasSorted && consumeQueries) || (d.ShadowMM.is_valid() && !d.ShadowBoxValid);
 			d.PoseDirty = false;
-			d.Dithered = 0;
 			const int bone = d.Sub->BoneIndex;
 			const size_t drawIndex = (size_t)(&d - m.Draws.data());
 			std::vector<int> &ids = d.Order;
@@ -2791,19 +3130,8 @@ void W3DInstancer::write_buffers()
 					missedCamera = true;
 				}
 			}
-			for (int id : ids)
-			{
-				const Instance &inst = Instances[(size_t)id];
-				const Instance &src = pose_source(inst);
-				// S-029 counts the members, drawn or culled. The warm-up forces an opaque fade to 1 only for an opaque mesh with
-				// full instance opacity; a normal instance's partial fade is still dithered and stays in the count. The placement
-				// ghost's AlphaOverride is an alpha blend, not a dither, so it is excluded.
-				const bool forcedOpaque = d.Mesh->HasOpaque && fade_warmup_active() && !AlphaOverride && inst.Opacity >= 0.999f;
-				if (d.Mesh->HasOpaque && !AlphaOverride && !forcedOpaque && src.Pose.PivotFade[(size_t)bone] * inst.Opacity < 0.999f) ++d.Dithered;
-			}
 			pack_draw(m, d, updateShadow); // lane GPUPERF-2: the buffer, the MultiMeshes' boxes and the shadow batch
 			visible += (int)d.Packed.size();
-			m.Dithered += d.Dithered;
 		}
 		if (wrote) ++writes;
 		if (consumeQueries)
@@ -2813,7 +3141,6 @@ void W3DInstancer::write_buffers()
 		}
 		m.PoseEvaluated = false;
 		m.BuffersDirty = false;
-		dithered += m.Dithered;
 		sortedItems += m.SortedItems;
 	}
 	if (DrawCulling)
@@ -2824,7 +3151,6 @@ void W3DInstancer::write_buffers()
 				culled += (int)d.Order.size() - (int)d.Packed.size();
 		DrawCulled = culled;
 	}
-	DitheredFadeInstances = dithered;
 	SortedDrawItems = sortedItems;
 	VisibleInstances = visible;
 	BufferWrites = writes;
@@ -2840,7 +3166,6 @@ void W3DInstancer::write_buffers()
 		InterleavedBatchPairs = (int)W3D_Count_Interleaved_Batches(SortBatchScratch);
 	}
 	if (InterleavedBatchPairs > 0) warn_stop(W3D_Batch_Order_Stop((size_t)InterleavedBatchPairs));
-	if (dithered > 0) warn_stop(W3D_Fade_Dither_Stop((size_t)dithered));
 	if (missedCamera)
 	{
 		warn("blended draw items are drawn in insertion order: no sort camera (set_sort_camera) and no current Camera3D");
@@ -2864,6 +3189,8 @@ void W3DInstancer::set_draw_culling(bool enabled)
 			if (!enabled)
 			{
 				d.MM->set_custom_aabb(kMultiMeshBounds); // the large box again (lane PERF-HD: Godot need not walk the slots)
+				for (LevelBatch &lighter : d.Lighter)
+					if (lighter.Node) lighter.MM->set_custom_aabb(kMultiMeshBounds);
 				if (d.ShadowMM.is_valid())
 				{
 					d.ShadowMM->set_custom_aabb(AABB());
@@ -2914,6 +3241,7 @@ bool W3DInstancer::cull_frustum(std::vector<Plane> &planes, Transform3D &nodeXf)
 void W3DInstancer::compute_in_view(const std::vector<Plane> &planes, const Transform3D &nodeXf)
 {
 	InView.assign(Instances.size(), 0);
+	const LevelCamera camera = level_camera();
 	const Vector3 ns = nodeXf.basis.get_scale_abs();
 	const real_t nodeScale = std::max(ns.x, std::max(ns.y, ns.z));
 	auto inside = [&](const Vector3 &c, real_t r, size_t first, size_t last) {
@@ -2935,39 +3263,82 @@ void W3DInstancer::compute_in_view(const std::vector<Plane> &planes, const Trans
 			if (inst.Removed) continue;
 			const Vector3 centre = nodeXf.xform(inst.Xf.origin);
 			const Vector3 sc = inst.Xf.basis.get_scale_abs();
-			const real_t r = radius * std::max(sc.x, std::max(sc.y, sc.z)) * nodeScale;
-			InView[(size_t)id] = (inside(centre, r, 0, 6) || (planes.size() == 12 && inside(centre, r, 6, 12))) ? 1 : 0;
+			const real_t scale = std::max(sc.x, std::max(sc.y, sc.z)) * nodeScale;
+			const real_t r = radius * scale;
+			if (planes.size() == 12 && inside(centre, r, 6, 12))
+			{
+				InView[(size_t)id] = 1; // the caster's picture shows it from a camera of its own, close by: the full model
+			}
+			else if (inside(centre, r, 0, 6))
+			{
+				int level = 0;
+				if (mp->Levels.Count() > 1 && camera.PixelsPerUnit > 0.0)
+				{
+					const double depth = camera.Orthogonal ? 1.0 : std::max(1.0, (double)(centre - camera.Origin).dot(camera.Forward));
+					level = mp->Levels.Choose(camera.PixelsPerUnit * scale / depth, W3D_MODEL_LEVEL_PIXELS);
+				}
+				InView[(size_t)id] = (std::uint8_t)(1 + level);
+			}
 		}
 	}
 	CullPlanes = planes;
 	CullNodeXf = nodeXf;
+	CullCamera = camera;
 	InViewValid = true;
 	++InViewEpoch;
+}
+
+// Godot selects the transparent pass per surface, not per MultiMesh entry.
+// Keep the solid mesh untouched (including its shadow and occlusion passes).
+// Only a mesh that actually fades needs this variant.
+void W3DInstancer::ensure_fade_mesh(MeshGpu &gpu)
+{
+	if (gpu.FadeMesh.is_valid()) return;
+	gpu.FadeMesh = gpu.Mesh->duplicate();
+	for (size_t i = 0; i < gpu.Keys.size(); ++i)
+	{
+		W3DShaderKey key = gpu.Keys[i];
+		if (key.Blend != W3D_GODOT_BLEND_OPAQUE || key.AlphaOverride) continue;
+		key.OpaqueFade = true;
+		key.SelectionDecals = false;
+		const Ref<ShaderMaterial> &base = gpu.Materials[i];
+		Ref<ShaderMaterial> fade = base->duplicate();
+		fade->set_next_pass(Ref<Material>());
+		fade->set_shader(Materials->Get_Shader(key));
+		fade->set_shader_parameter("w3d_palette", palette_sampler());
+		AllMaterials.push_back(fade);
+		gpu.FadeMesh->surface_set_material((int)i, fade);
+		// A texture mapper has a stateful clock. Evaluate it once and send
+		// the same matrix to both materials, even during a paused game.
+		for (W3DMapperBinding &binding : Mappers)
+		{
+			if (binding.Material == base) binding.FadeMaterial = fade;
+		}
+	}
 }
 
 void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
 {
 	const int bone = d.Sub->BoneIndex;
 	const bool culling = DrawCulling && InViewValid;
-	const float radius = culling ? cull_radius(m) : 0.0f;
+	const float radius = culling || d.Mesh->HasOpaque ? cull_radius(m) : 0.0f;
+	int fading = 0;
 	d.Packed.clear();
-	float *buf = nullptr;
-	int count = 0;
-	AABB box;
+	d.PackedLevels.clear();
+	float *buf[W3D_MODEL_LEVELS] = {}; // by version: the full model's MultiMesh, then the lighter ones'
+	int count[W3D_MODEL_LEVELS] = {};
+	AABB box[W3D_MODEL_LEVELS];
 	// the instance matrix (transform, palette, fade, house colour, shading flags): shared by the colour and the shadow batches, so a shadow batch can
 	// be built from instances the camera culling left out
 	auto fill = [&](const Instance &inst, float *o) {
 		const Instance &src = pose_source(inst); // lane PERF-HD
-		// S-029 (1): the first milliseconds keep opaque surfaces fully opaque instead of the screen-door fade dither.
-		// The placement ghost (AlphaOverride) and the phantom structure (opacity < 1) keep their intended translucency.
-		const bool fadeWarm = fade_warmup_active() && !AlphaOverride && inst.Opacity >= 0.999f;
-		const float fade = (d.Mesh->HasOpaque && fadeWarm) ? 1.0f : src.Pose.PivotFade[(size_t)bone] * inst.Opacity; // PROJ-2: the drawable's opacity
+		const float fade = src.Pose.PivotFade[(size_t)bone] * inst.Opacity;
 		const Basis &b = inst.Xf.basis;
 		o[0] = b.rows[0][0]; o[1] = b.rows[0][1]; o[2] = b.rows[0][2]; o[3] = inst.Xf.origin.x;
 		o[4] = b.rows[1][0]; o[5] = b.rows[1][1]; o[6] = b.rows[1][2]; o[7] = inst.Xf.origin.y;
 		o[8] = b.rows[2][0]; o[9] = b.rows[2][1]; o[10] = b.rows[2][2]; o[11] = inst.Xf.origin.z;
 		o[12] = inst.InfantryLight ? -(float)(src.PaletteOffset + 1) : (float)src.PaletteOffset;
-		o[13] = fade;
+		o[13] = fade + 2.0f * (float)inst.TintSlot; // lane TINT-1
 		o[14] = inst.HcPacked;
 		o[15] = (float)((d.Rigid ? (int)bone : 0) + 1024 * inst.Sway + (inst.Fogged ? 16384 : 0) // lane VISUAL-2: the sway type, the fogged light
 			+ (inst.OcclusionSlot << W3D_OCCLUSION_SLOT_SHIFT) + (inst.Occluder ? W3D_OCCLUSION_OCCLUDER_BIT : 0) // lane OCCLUDE-1
@@ -2984,31 +3355,69 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
 		{
 			continue; // lane GPUPERF-2: outside every camera's frustum
 		}
-		if (!buf)
-		{
-			buf = d.Buffer.ptrw();
-		}
 		const Instance &inst = Instances[(size_t)id];
-		fill(inst, buf + (size_t)count * 16);
+		d.Packed.push_back(id);
+		const std::uint8_t view = culling && d.Lighter[0].Mesh && (size_t)id < InView.size() ? InView[(size_t)id] : (std::uint8_t)1;
+		d.PackedLevels.push_back(view);
+		if (d.Mesh->HasOpaque && pose_source(inst).Pose.PivotFade[(size_t)bone] * inst.Opacity < kSolidFade)
+		{
+			// Give each fading copy its own bounds so Godot can order it
+			// against other transparent objects, including other models.
+			if (fading == (int)d.FadeNodes.size())
+			{
+				ensure_fade_mesh(*d.Mesh);
+				Ref<MultiMesh> mm;
+				mm.instantiate();
+				mm->set_transform_format(MultiMesh::TRANSFORM_3D);
+				mm->set_use_custom_data(true);
+				mm->set_mesh(d.Mesh->FadeMesh);
+				mm->set_instance_count(1);
+				auto *node = memnew(MultiMeshInstance3D);
+				node->set_multimesh(mm);
+				node->set_layer_mask(d.Node->get_layer_mask());
+				node->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+				node->set_sorting_use_aabb_center(true);
+				add_child(node);
+				d.FadeNodes.push_back(node);
+			}
+			auto *node = d.FadeNodes[(size_t)fading++];
+			const Ref<MultiMesh> mm = node->get_multimesh();
+			PackedFloat32Array data;
+			data.resize(16);
+			fill(inst, data.ptrw());
+			mm->set_custom_aabb(sphereBoxOf(inst));
+			mm->set_buffer(data);
+			node->show();
+			continue;
+		}
+		const int level = view - 1;
+		if (!buf[level]) buf[level] = (level == 0 ? d.Buffer : level_batch(d, level).Buffer).ptrw();
+		fill(inst, buf[level] + (size_t)count[level] * 16);
 		if (culling)
 		{
 			const AABB sphereBox = sphereBoxOf(inst);
-			box = count == 0 ? sphereBox : box.merge(sphereBox);
+			box[level] = count[level] == 0 ? sphereBox : box[level].merge(sphereBox);
 		}
-		d.Packed.push_back(id);
-		++count;
+		++count[level];
 	}
-	if (count > 0)
+	for (int j = fading; j < d.Fading; ++j) d.FadeNodes[(size_t)j]->hide();
+	BlendedFadeInstances += fading - d.Fading;
+	d.Fading = fading;
+	for (int level = 0; level < W3D_MODEL_LEVELS; ++level)
 	{
-		d.MM->set_buffer(d.Buffer);
-	}
-	d.MM->set_visible_instance_count(count);
-	if (culling)
-	{
-		// the drawn instances' spheres in the instancer's space (the draw item nodes sit at its origin); a box for an empty list too (a large one would
-		// make Godot walk the slots again)
-		d.Box = count > 0 ? box : AABB(Vector3(), Vector3(1, 1, 1));
-		d.MM->set_custom_aabb(d.Box);
+		if (level > 0 && !d.Lighter[level - 1].Node) continue; // no instance was ever drawn with it
+		const Ref<MultiMesh> &mm = level == 0 ? d.MM : d.Lighter[level - 1].MM;
+		if (count[level] > 0)
+		{
+			mm->set_buffer(level == 0 ? d.Buffer : d.Lighter[level - 1].Buffer);
+		}
+		mm->set_visible_instance_count(count[level]);
+		if (culling)
+		{
+			// the drawn instances' spheres in the instancer's space (the draw item nodes sit at its origin); a box for an empty list too (a large one would
+			// make Godot walk the slots again)
+			mm->set_custom_aabb(count[level] > 0 ? box[level] : AABB(Vector3(), Vector3(1, 1, 1)));
+		}
 	}
 	d.PackedEpoch = culling ? InViewEpoch : 0;
 	if (!updateShadow)
@@ -3027,7 +3436,8 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
 	for (int id : d.Order)
 	{
 		const Instance &inst = Instances[(size_t)id];
-		if (!casts_shadow(inst))
+		// A transparent copy must not write a solid silhouette to the shadow map.
+		if (!casts_shadow(inst) || (d.Mesh->HasOpaque && pose_source(inst).Pose.PivotFade[(size_t)bone] * inst.Opacity < kSolidFade))
 		{
 			continue;
 		}
@@ -3038,7 +3448,7 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
 				d.ShadowMM.instantiate();
 				d.ShadowMM->set_transform_format(MultiMesh::TRANSFORM_3D);
 				d.ShadowMM->set_use_custom_data(true);
-				d.ShadowMM->set_mesh(d.Mesh->Mesh);
+				d.ShadowMM->set_mesh(d.ShadowMesh ? d.ShadowMesh->Mesh : d.Mesh->Mesh);
 				MultiMeshInstance3D *shadow = memnew(MultiMeshInstance3D);
 				shadow->set_name(String(d.Node->get_name()) + "_shadow");
 				shadow->set_multimesh(d.ShadowMM);
@@ -3089,7 +3499,8 @@ void W3DInstancer::cull_draws()
 	{
 		return; // no camera: the lists stay as written
 	}
-	bool same = InViewValid && nodeXf == CullNodeXf && planes.size() == CullPlanes.size();
+	// the window's or the render scale's new size changes the versions, not the planes
+	bool same = InViewValid && nodeXf == CullNodeXf && planes.size() == CullPlanes.size() && (LevelModels.empty() || level_camera() == CullCamera);
 	for (size_t k = 0; same && k < planes.size(); ++k)
 	{
 		same = planes[k] == CullPlanes[k];
@@ -3109,15 +3520,17 @@ void W3DInstancer::cull_draws()
 			if (d.PackedEpoch != InViewEpoch)
 			{
 				PackScratch.clear();
+				PackLevelScratch.clear();
 				for (int id : d.Order)
 				{
 					if ((size_t)id < InView.size() && InView[(size_t)id])
 					{
 						PackScratch.push_back(id);
+						PackLevelScratch.push_back(d.Lighter[0].Mesh ? InView[(size_t)id] : (std::uint8_t)1);
 					}
 				}
 				const bool needShadow = d.ShadowMM.is_valid() && !d.ShadowBoxValid;
-				if (PackScratch != d.Packed || d.MM->get_visible_instance_count() != (int)d.Packed.size() || needShadow)
+				if (PackScratch != d.Packed || PackLevelScratch != d.PackedLevels || drawn_solid(d) + d.Fading != (int)d.Packed.size() || needShadow)
 				{
 					pack_draw(*mp, d, needShadow);
 				}
@@ -3156,6 +3569,11 @@ void W3DInstancer::update_mappers()
 		}
 		b.Material->set_shader_parameter(MapperNames[stage].first, Vector4(m.M[0][0], m.M[0][1], m.M[0][2], m.M[0][3]));
 		b.Material->set_shader_parameter(MapperNames[stage].second, Vector4(m.M[1][0], m.M[1][1], m.M[1][2], m.M[1][3]));
+		if (b.FadeMaterial.is_valid())
+		{
+			b.FadeMaterial->set_shader_parameter(MapperNames[stage].first, Vector4(m.M[0][0], m.M[0][1], m.M[0][2], m.M[0][3]));
+			b.FadeMaterial->set_shader_parameter(MapperNames[stage].second, Vector4(m.M[1][0], m.M[1][1], m.M[1][2], m.M[1][3]));
+		}
 	}
 	MapperMs = msSince(t0);
 }
@@ -3194,6 +3612,7 @@ void W3DInstancer::update_now()
 {
 	if (!Assets) return;
 	if (LayoutDirty) rebuild_layout();
+	assign_tint_slots();
 	if (SeenMappingEpoch != ShadowMappingEpoch)
 	{
 		// lane MAPCAST-1: retail's shadow mapping changed: every model packs its shadow batch again (kind-2 casters join or leave it)
@@ -3242,7 +3661,7 @@ void W3DInstancer::update_now()
 		PaletteRD.unref();
 		if (PaletteImage.is_valid())
 		{
-			PaletteTexture = ImageTexture::create_from_image(PaletteImage);
+			PaletteTexture = ImageTexture::create_from_image(imageForRenderThread(PaletteImage));
 		}
 		LayoutDirty = true;
 		rebuild_layout();
@@ -3704,7 +4123,8 @@ Dictionary W3DInstancer::get_stats() const
 	s["errors"] = (int64_t)Errors.size();
 	s["warnings"] = (int64_t)Warnings.size();
 	s["inexact_pose_instances"] = InexactPoseTotal;     // S-028 in the last update
-	s["dithered_fade_instances"] = DitheredFadeInstances; // S-029 in the last update
+	s["dithered_fade_instances"] = 0; // retained for existing diagnostics
+	s["blended_fade_instances"] = BlendedFadeInstances;
 	s["sorted_draw_items"] = SortedDrawItems;
 	s["interleaved_batch_pairs"] = InterleavedBatchPairs; // S-029 (second condition) in the last update
 	s["draw_culling"] = DrawCulling;         // lane GPUPERF-2: set_draw_culling, the slots the last compaction left out of the draw lists, its time
@@ -3712,7 +4132,162 @@ Dictionary W3DInstancer::get_stats() const
 	s["draw_cull_ms"] = CullMs;
 	s["palette_material_binds"] = PaletteMaterialBinds; // cumulative w3d_palette bindings: one per material and palette texture
 	s["shadow_buffer_writes"] = ShadowBufferWrites; // cumulative ShadowMM->set_buffer uploads
+	PackedInt32Array byLevel; // the instance slots drawn with the full model, M and L (modellevels.h)
+	byLevel.resize(W3D_MODEL_LEVELS);
+	for (const std::unique_ptr<Model> &m : Models)
+	{
+		for (const DrawItem &d : m->Draws)
+		{
+			byLevel[0] += d.MM->get_visible_instance_count();
+			for (int level = 1; level < W3D_MODEL_LEVELS; ++level)
+			{
+				byLevel[level] += d.Lighter[level - 1].Node ? d.Lighter[level - 1].MM->get_visible_instance_count() : 0;
+			}
+		}
+	}
+	s["drawn_by_level"] = byLevel;
 	return s;
+}
+
+void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, ShaderWarmup &out)
+{
+	if (!Assets || !Materials)
+	{
+		return;
+	}
+	std::set<std::string> meshes, added; // done already: "mesh|texture swaps|form", "shader key|vertex layout"
+	auto add = [&](const W3DShaderKey &key, const ShaderWarmup::Layout &layout, bool castsShadow) {
+		if (!added.insert(key.Id() + "|" + std::to_string(layout.id())).second) return;
+		Ref<ShaderMaterial> material;
+		material.instantiate();
+		material->set_shader(Materials->Get_Shader(key));
+		out.add(material, layout, ShaderWarmup::MULTI_CUSTOM, castsShadow);
+	};
+	for (const ShaderWarmupModel &model : models)
+	{
+		std::vector<const RenderSubObject *> parts; // the model's, and the ones of its lighter versions
+		if (const RenderObjPrototype *proto = Assets->Create_Render_Obj(model.name, nullptr))
+		{
+			for (const RenderSubObject &sub : proto->SubObjects) parts.push_back(&sub);
+			for (const std::string &lighter : level_names(model.name))
+			{
+				const RenderObjPrototype *other = Assets->Create_Render_Obj(lighter, nullptr); // build_levels names the reason when it cannot be drawn
+				for (std::size_t i = 0; other && i < other->SubObjects.size(); ++i) parts.push_back(&other->SubObjects[i]);
+			}
+		}
+		const std::string form = "|" + Texture_Swap_Suffix(model.swaps) + "|" + (model.colored ? "c" : "") + (model.occluder ? "o" : "") + (model.placement ? "p" : "") + (model.selection ? "s" : "") + (model.floor ? "f" : "");
+		Materials->Set_Texture_Swaps(model.swaps);
+		Materials->Set_Floor(model.floor);
+		for (const RenderSubObject *part : parts)
+		{
+			const RenderSubObject &sub = *part;
+			if (sub.Type != RenderSubObject::SUB_MESH || !sub.Mesh || !meshes.insert(AsciiStringUtil::lowered(sub.Name) + form).second) continue;
+			MeshRenderData data;
+			if (!Build_Mesh_Render_Data(*sub.Mesh, data, nullptr)) continue;
+			if (model.floor) Apply_Floor_Draw_Order(data);
+			for (const MeshDrawSurface &surf : data.Surfaces)
+			{
+				if (surf.Kind == MATERIAL_CLASSIC && surf.State.NeverDraws) continue;
+				const int uv0 = surf.StageUVStream[0], uv1 = surf.StageUVStream[1];
+				ShaderWarmup::Layout layout; // the arrays build_mesh gives the surface
+				layout.normal = true;
+				layout.uv = uv0 >= 0 || uv1 >= 0;
+				layout.uv2 = uv1 >= 0 && uv0 >= 0 && uv1 != uv0;
+				layout.color = surf.HasDCG;
+				layout.tangent = !data.Tangent.empty() && data.Camera == MESH_CAMERA_NONE;
+				layout.custom = !data.Skin ? 0 : (data.DualBone ? 3 : 1);
+				const W3DShaderKey plain = Materials->Surface_Key(data, surf, *sub.Mesh, layout.uv2);
+				const bool opaque = plain.Blend == W3D_GODOT_BLEND_OPAQUE;
+				for (const bool baked : { false, true })
+				{
+					W3DShaderKey key = plain;
+					if (baked && (!model.colored || !key.HouseColor)) continue;
+					key.HouseColorBaked = baked;
+					add(key, layout, opaque);
+					if (model.selection && opaque)
+					{
+						W3DShaderKey selected = key;
+						selected.SelectionDecals = true;
+						add(selected, layout, true);
+					}
+					if (opaque)
+					{
+						W3DShaderKey fading = key;
+						fading.OpaqueFade = true;
+						fading.SelectionDecals = false;
+						add(fading, layout, false);
+					}
+					if (model.placement)
+					{
+						W3DShaderKey ghost = key;
+						ghost.AlphaOverride = true;
+						add(ghost, layout, false);
+					}
+					if (opaque && key.DepthWrite && !key.DepthTestDisabled) // as ensure_occlusion_passes
+					{
+						W3DShaderKey pass = key;
+						pass.OcclusionPass = model.occluder ? W3D_OCCLUSION_PASS_MARK : W3D_OCCLUSION_PASS_COLOR;
+						add(pass, layout, false);
+					}
+				}
+			}
+		}
+	}
+	Materials->Set_Texture_Swaps({});
+	Materials->Set_Floor(false);
+}
+
+void W3DInstancer::warm_built_shaders(ShaderWarmup &out)
+{
+	if (!Materials)
+	{
+		return;
+	}
+	std::set<std::string> added; // "shader key|vertex layout"
+	for (const auto &built : MeshCache)
+	{
+		if (!built.second)
+		{
+			continue; // a mesh that could not be built (build_mesh keeps the failure, the model reports it)
+		}
+		const MeshGpu &gpu = *built.second;
+		for (size_t i = 0; i < gpu.Keys.size(); ++i)
+		{
+			const uint64_t format = (uint64_t)gpu.Mesh->surface_get_format((int32_t)i);
+			ShaderWarmup::Layout layout;
+			layout.normal = (format & Mesh::ARRAY_FORMAT_NORMAL) != 0;
+			layout.tangent = (format & Mesh::ARRAY_FORMAT_TANGENT) != 0;
+			layout.color = (format & Mesh::ARRAY_FORMAT_COLOR) != 0;
+			layout.uv = (format & Mesh::ARRAY_FORMAT_TEX_UV) != 0;
+			layout.uv2 = (format & Mesh::ARRAY_FORMAT_TEX_UV2) != 0;
+			layout.custom = (format & Mesh::ARRAY_FORMAT_CUSTOM1) != 0 ? 3 : (format & Mesh::ARRAY_FORMAT_CUSTOM0) != 0 ? 1 : 0;
+			const W3DShaderKey &key = gpu.Keys[i];
+			if (!added.insert(key.Id() + "|" + std::to_string(layout.id())).second)
+			{
+				continue;
+			}
+			Ref<ShaderMaterial> material;
+			material.instantiate();
+			material->set_shader(Materials->Get_Shader(key));
+			out.add(material, layout, ShaderWarmup::MULTI_CUSTOM, key.Blend == W3D_GODOT_BLEND_OPAQUE);
+		}
+	}
+}
+
+void W3DInstancer::set_object_shroud_texels(const Ref<Texture2D> &texels, const Vector4 &rect)
+{
+	// the texture is updated in place: the materials are visited only when it is another one or the map's rectangle changes
+	if (texels == ObjectShroudTexels && rect == ObjectShroudRect)
+	{
+		return;
+	}
+	ObjectShroudTexels = texels;
+	ObjectShroudRect = rect;
+	for (const Ref<ShaderMaterial> &m : AllMaterials)
+	{
+		m->set_shader_parameter("w3d_shroud_tex", texels);
+		m->set_shader_parameter("w3d_shroud_rect", rect);
+	}
 }
 
 Dictionary W3DInstancer::probe_shaders(const Vector3 &origin)

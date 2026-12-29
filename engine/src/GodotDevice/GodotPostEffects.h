@@ -23,6 +23,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -52,12 +53,14 @@ protected:
 	static void _bind_methods() {}
 
 private:
-	Ref<ImageTexture3D> m_lookup;
+	void fail(const char *why);
+	Ref<ImageTexture3D> m_lookup; // set once, before the effect is on a camera
 	float m_blend = 0.0f;
 	RID m_shader;
 	RID m_pipeline;
 	RID m_sampler;
-	bool m_failed = false;
+	std::atomic<bool> m_failed{ false };
+	mutable std::mutex m_mutex; // m_problem: written on the render thread, read on the main thread
 	std::string m_problem;
 	std::atomic<int64_t> m_passes{ 0 };
 	std::atomic<int64_t> m_fusedPasses{ 0 };

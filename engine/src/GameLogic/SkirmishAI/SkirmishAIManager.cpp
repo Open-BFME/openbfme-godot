@@ -566,6 +566,18 @@ bool SkirmishAIManager::updateResourceGatherers(AISkirmishPlayer &ai)
 	return true;
 }
 
+namespace
+{
+// RW 0x6A9DA3 / 0x6A99D0: Object + 0x4D0, set while a dozer's planned building waits out of the world (DozerAIUpdate::makePhantomStructureInert
+// RW 0x88D0D8, cleared by NotInert RW 0x88D123). The port keeps no byte: the status PHANTOM_STRUCTURE is there from its making to its placement
+// (Construction::constructByDozer / placePhantomStructure), and between them it is out of the world
+bool plannedBuilding(const Object &obj)
+{
+	static const int phantom = ObjectTemplateInfoBuilder::objectStatusIndex("PHANTOM_STRUCTURE");
+	return phantom >= 0 && obj.testStatus((unsigned)phantom) && !obj.isInWorld();
+}
+} // namespace
+
 SkirmishAIManager::~SkirmishAIManager()
 {
 	// GameLogic's destructor resets (and so removes the hooks) while its hook list is alive; nothing is left to remove here
@@ -573,8 +585,7 @@ SkirmishAIManager::~SkirmishAIManager()
 
 AISkirmishPlayer *SkirmishAIManager::eventAI(const Object &obj)
 {
-	// RW 0x6A9DA3 / 0x6A99D0: an object whose + 0x4D0 byte is set is skipped (S-890: the field is not identified; taken as clear); RW 0x6A950B: the AI of the
-	// object's controlling player (RW 0x68B678); RW 0x6C7779 / 0x6C778A: nothing for a disabled AI
+	// RW 0x6A950B: the AI of the object's controlling player (RW 0x68B678); RW 0x6C7779 / 0x6C778A: nothing for a disabled AI
 	if (!m_started)
 	{
 		return nullptr;
@@ -603,15 +614,32 @@ void SkirmishAIManager::objectEnteredWorld(Object &obj)
 	{
 		return;
 	}
-	objectAdded(obj);
+	addObject(obj); // a planned building enters as it is made and as it is placed: not inert at either time (see plannedBuilding)
 }
 
 void SkirmishAIManager::objectLeftWorld(Object &obj)
 {
+	// a destroyed object is out of the id lookup before its destructor runs (GameLogic::processDestroyList, GameLogic::reset). A former owner's record can
+	// still hold it: the capture lists a building twice and a later owner change takes one entry away
+	if (!m_logic.findObjectByID(obj.getID()))
+	{
+		for (auto &kv : m_records)
+		{
+			kv.second->objectDestroyed(m_logic, obj.getID());
+		}
+	}
 	objectRemoved(obj); // RW 0x68C205, unconditional
 }
 
 void SkirmishAIManager::objectAdded(Object &obj)
+{
+	if (!plannedBuilding(obj)) // RW 0x6A9DA3
+	{
+		addObject(obj);
+	}
+}
+
+void SkirmishAIManager::addObject(Object &obj)
 {
 	if (obj.isKindOfName("CAPTUREFLAG") && std::find(m_captureFlags.begin(), m_captureFlags.end(), obj.getID()) == m_captureFlags.end())
 	{
@@ -668,6 +696,10 @@ void SkirmishAIManager::objectAdded(Object &obj)
 
 void SkirmishAIManager::objectRemoved(Object &obj)
 {
+	if (plannedBuilding(obj)) // RW 0x6A99D0
+	{
+		return;
+	}
 	// RW 0x6A99CB: the AI (RW 0x6C778A), then the record (RW 0x8E480C)
 	m_counters.objectRemoves += m_started ? 1u : 0u;
 	if (m_eventTrace && m_started)
@@ -994,9 +1026,9 @@ std::vector<std::string> SkirmishAIManager::stopLines()
 		"[S-414] skirmish ai base builder inference: RW 0x97DAFC (TheFireLogicSystem's burning cells within 150 of the site -> 9) never objects: the terrain fire "
 		"system is not ported (S-191); the CRT acos / sin / cos of the angle and the rotation are SimMath's deterministic versions (S-167)",
 		"[S-890] skirmish ai dozer manager inference (lane AI-2): a dozer is free again whenever its task ends (RW 0x88BF4E's notification is found only on the "
-		"repair-complete branch RW 0x88DBCE); the starting objects are registered in object list order (RW 0x6A9E48 walks each player's own list); the object "
-		"+ 0x4D0 byte that RW 0x6A9D9C / 0x6A99CB test is taken as clear; the created-structure call (RW 0x6AA688 -> RW 0x8F06FF(0)) is not made because the "
-		"port creates a dozer's structure at the order (RW: PENDING_CONSTRUCTION, which that call skips)",
+		"repair-complete branch RW 0x88DBCE); the starting objects are registered in object list order (RW 0x6A9E48 walks each player's own list); the phantom "
+		"structure flag that RW 0x6A9D9C / 0x6A99CB test (object + 0x4D0) is read from the PHANTOM_STRUCTURE status of an object out of the world; the "
+		"created-structure call (RW 0x6AA688 -> RW 0x8F06FF(0)) is not made because the port creates a dozer's structure at the order (RW: PENDING_CONSTRUCTION, which that call skips)",
 		"[S-892] horde member hub busy rule (lane AI-2; lane MOVE-2 r2 applied it in full): RW's move hub (RW 0x87468B) makes a member busy (AI command 0x31) "
 		"unless both it and its horde are active, when its HORDE moves or it is idle (RW 0x874749: the isMoving is the horde's), unless it is busy; the member "
 		"order's leash (RW 0x877B4F, edge distance RW 0x66352C) and active-member rule (RW 0x877B69) are applied with their prerequisite, the horde command "

@@ -638,6 +638,18 @@ const PLAYER_ARG_PREFIXES := ["--fps", "--dev-overlay", "--intro", "--no-intro",
 var _scripted_skirmish_ini := ""
 
 
+# Give the desktop back before Godot drains renderer resources. The engine
+# still closes normally, including saved preferences and replay finalization.
+func _leave_game_window() -> void:
+	if OS.get_name() == "Windows" and DisplayServer.get_name() != "headless" and not Engine.is_editor_hint():
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_inside_tree() and get_tree().auto_accept_quit:
+		_leave_game_window()
+
+
 func _exit_tree() -> void:
 	if _sun != null:
 		load("res://scripts/object_shadows.gd").disable()
@@ -1630,7 +1642,7 @@ func _process(delta: float) -> void:
 		if not _perf_log_path.is_empty():
 			_perf_log_frame()
 	elif _state == State.SCORE:
-		_score_tick()
+		_score_tick(delta)
 		if _campaign_win and _campaign_flow != null and _campaign_flow.score_pending:
 			_campaign_flow.auto_score_tick() # lane CAMPSAVE-1: --campaign-win presses the score screen's Continue
 
@@ -1702,7 +1714,10 @@ func _on_shell_request(action: String, argument: String) -> void:
 		print("GAME TEST HOOK: --menu-walk-drop drops the request ", action)
 		return
 	if action == "ExitGame":
+		_leave_game_window()
 		get_tree().quit(0)
+	elif action == "WarOfTheRing":
+		_wotr_preview.prepare_setup()
 	elif action == "ScoreScreenContinue":
 		_score_continue()
 	elif action == "LoadReplay":
@@ -1915,8 +1930,7 @@ func _apply_pending_menu_style() -> void:
 	if not _shell.shell_push("MainMenu.apt"):
 		_fail("shell style switch refused MainMenu.apt")
 		return
-	if not _godot_mods.plays_menu_music():
-		_audio.play_shell_music(false)
+	_audio.play_shell_music(false)
 	_switching_menu_style = false
 	print("GAME main menu style: ", _menu_style)
 
@@ -2117,7 +2131,7 @@ func _on_shell_screen(filename: String) -> void:
 	if filename == "Palantir.apt" and _control_bar_hidden:
 		_shell.set_level_visible(_palantir_level(), false)
 		print("GAME control bar hidden on the HUD movie's arrival")
-	if _state == State.MENU and filename != "MainMenu.apt" and not _godot_mods.plays_menu_music():
+	if _state == State.MENU and filename != "MainMenu.apt":
 		_audio.play_submenu_music()
 
 
@@ -2255,14 +2269,16 @@ func _report_shell_pictures(where: String) -> void:
 		get_tree().quit(0)
 
 
-## lane CAMP-2: the visible Labels with text that are not the game's own text (the nodes that show game text carry the meta "game_text"): developer
-## overlays, which must never show in the real game (--fps / --net-overlay / --dev-overlay put them there on purpose)
+## lane CAMP-2: the visible Labels with text that are not the game's own text (a node that shows game text, or has only such nodes below it, carries the
+## meta "game_text"): developer overlays, which must never show in the real game (--fps / --net-overlay / --dev-overlay put them there on purpose)
 func _dev_text_on_screen() -> Array:
 	var out: Array = []
 	var stack: Array = [get_tree().root]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
-		if (n is Label or n is RichTextLabel) and n.is_visible_in_tree() and not String(n.text).strip_edges().is_empty() and not n.has_meta("game_text"):
+		if n.has_meta("game_text"):
+			continue # the node and all below it (the replay viewer's display)
+		if (n is Label or n is RichTextLabel) and n.is_visible_in_tree() and not String(n.text).strip_edges().is_empty():
 			out.append("%s: %s" % [n.get_path(), String(n.text).strip_edges().left(60)])
 		stack.append_array(n.get_children())
 	return out
@@ -2272,8 +2288,7 @@ func _dev_text_on_screen() -> Array:
 ## showShellMap(1)); the front-end background comes back with the main menu's own FadeInBackground (SetBackground fadein, RW 0x815507)
 func _enter_shell_music() -> void:
 	_godot_mods.enter_menu({"host": self, "audio": _audio, "shell": _shell})
-	if not _godot_mods.plays_menu_music():
-		_audio.play_shell_music(false)
+	_audio.play_shell_music(false)
 
 
 func _shell_back_from_game() -> void:
@@ -2471,6 +2486,7 @@ func _enter_game(rep: Dictionary) -> void:
 	_online_spectate = bool(_world.caster_transport_status().get("live", false))
 	if _game_kind == "replay" or _online_spectate:
 		_caster = load("res://scripts/caster_hud.gd").new()
+		_caster.set_meta("game_text", true) # a viewer's display, not developer text (_dev_text_on_screen)
 		add_child(_caster)
 		_caster.configure(_world, _shell, _hud, _camera)
 		_caster.seek_requested.connect(_caster_seek, CONNECT_DEFERRED)
@@ -2557,6 +2573,8 @@ func _caster_seek(target: int, go_live: bool = false) -> void:
 	if DisplayServer.get_name() == "headless":
 		await get_tree().process_frame
 	else:
+		for i in 2: # drawing on its own thread may still finish the frame before this one
+			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
 	var restarted: bool = target < int(replay.frame)
 	var rep: Dictionary = {}
@@ -2772,12 +2790,12 @@ func _alternate_mouse_setup() -> bool:
 	return str(v) != "yes"
 
 
-## lane UBER-1: the simulation profile of this player's games: Options.ini OpenBFMEUberPerformance = yes is the Uber performance mode (docs/UBER.md).
+## lane UBER-1: the simulation profile of this player's games: Options.ini OpenBFMEMode = enhanced is the Enhanced mode (docs/UBER.md).
 ## The world's profile decides the profile identity (the LAN lobby, the replays) and must match every game it starts; set before a lobby opens and
 ## before each game. False (and a printed reason) when the world refuses the change (inside a LAN game).
 func _sync_simulation_profile() -> bool:
-	var v = _shell.get_option("OpenBFMEUberPerformance") if _shell != null and _shell.has_method("get_option") else null
-	var name := "uber" if v != null and str(v).to_lower() == "yes" else "faithful"
+	var v = _shell.get_option("OpenBFMEMode") if _shell != null and _shell.has_method("get_option") else null
+	var name := "uber" if v != null and str(v) == "enhanced" else "faithful"
 	if _world == null or not _world.has_method("set_simulation_profile"):
 		return true
 	if _world.simulation_profile() == name:
@@ -2787,10 +2805,10 @@ func _sync_simulation_profile() -> bool:
 	return r.ok
 
 
-## lane UBERJOIN-1: a lobby's Yes / No box ("Switch to Uber mode and join?") switched the world's performance mode for one game (GameWorld::
+## lane UBERJOIN-1: a lobby's Yes / No box ("Switch to Enhanced mode and join?") switched the world's performance mode for one game (GameWorld::
 ## switch_profile_for_game; the player's setting in Options.ini is never written). It goes back to the setting when the game has ended (`game_over`) or
 ## when neither lobby screen is up and no network game is starting (the room was left, the shell closed)
-## lane UBERJOIN-1: "" or what lobby room the player is in ("an online room" / "a LAN room"): the Options screen locks the Uber performance row there
+## lane UBERJOIN-1: "" or what lobby room the player is in ("an online room" / "a LAN room"): the Options screen locks the mode row there
 func _lobby_room_name() -> String:
 	if _shell != null and _shell.has_method("online_status") and _shell.online_status().get("in_game", false):
 		return "an online room"
@@ -2860,7 +2878,7 @@ func _remove_weather_fx() -> void:
 	_weather_fx = null
 
 
-## lane WEATHERFX-1: a new game's Enhanced weather (it draws only under Options "Look: Enhanced", scripts/weather_fx.gd)
+## lane WEATHERFX-1: a new game's Enhanced weather (it draws only in Enhanced mode, scripts/weather_fx.gd)
 func _install_weather_fx() -> void:
 	_remove_weather_fx()
 	_weather_fx = load("res://scripts/weather_fx.gd").new()
@@ -3722,7 +3740,7 @@ func _find_graph_instance(level: int) -> void:
 			return
 
 
-func _score_tick() -> void:
+func _score_tick(delta := 0.0) -> void:
 	if _graph_node == null:
 		return
 	var level: int = _shell.shell_top_level()
@@ -3731,7 +3749,8 @@ func _score_tick() -> void:
 	var g: Dictionary = _shell.get_timeline_graph("", _graph_path)
 	if not g.get("ok", false):
 		return
-	_graph_node.graph = g
+	var skip: Dictionary = _shell.instance_info(level, "Main.MainButtons.Skip")
+	_graph_node.update_graph(g, skip.get("visible", false), delta)
 	var info: Dictionary = _shell.instance_info(level, _graph_path) if not _graph_path.is_empty() else {}
 	# the graph is the timeline page's: on the statistics page (the Axis clip hidden) nothing is drawn
 	var shown := true
@@ -3775,7 +3794,12 @@ func _score_continue() -> void:
 	var screens: PackedStringArray = _start_stack if _start_stack.size() > 0 else PackedStringArray(["MainMenu.apt"])
 	var levels: Array[int] = []
 	for screen in screens:
-		_shell.shell_push(screen) # over a screen that is shown the push waits for its closing transition (Shell::push, pending)
+		# Re-enter through the same opener as Solo Play. A bare push skips
+		# the rune background and the matching cleanup on return to Main Menu.
+		if screen == "Skirmish.apt" and _shell.shell_stack() == PackedStringArray(["MainMenu.apt"]):
+			_shell.shell_fscommand("AptMainMenu::Skirmish", "")
+		else:
+			_shell.shell_push(screen)
 		var ticks := 0
 		# lane QA2-FIX (QA-2 #5): the screen's movie must be in its level before the next push shuts the screen down: the window manager loads a pushed
 		# movie on its next update, and hideAptWindow on a window that is not loaded yet does nothing (WindowManager_hideAptWindow), so MainMenu's buttons
@@ -4156,7 +4180,7 @@ func _on_online_started(start_json: String) -> void:
 
 func _net_open() -> void:
 	var r: Dictionary
-	# lane UBER-1: the player's simulation profile (Options.ini OpenBFMEUberPerformance) before the session opens, as the LAN lobby does: the host announces
+	# lane UBER-1: the player's simulation profile (Options.ini OpenBFMEMode) before the session opens, as the LAN lobby does: the host announces
 	# it and the joining side's identity must match it
 	_sync_simulation_profile()
 	if _net_host > 0:

@@ -6,8 +6,8 @@
 // bib under a refused icon; W_Arrow on the ghost while the placement is anchored (W3DInGameUI::drawPlaceAngle RW 0x48EAD8: the anchor and the arrow are both
 // W_Arrow, RW 0xBDDBB0, set to the ghost's transform). Run by the HUD after the displayed camera is applied (InGameHudNode::_process).
 //
-// DONOR (ZH W3DScene.cpp:662-698): Drawable::colorTint (RW 0x6757BB) adds the tint to every global light's diffuse and to the ambient (the W3D shader's
-// w3d_tint, set on the icon's own instancer's nodes); INFERENCE (stop S-3302): RotWK's scene lighting of the tint was not read; the bib is ZH's W3DBibBuffer
+// Drawable::colorTint (RW 0x6757BB) adds the tint to every global light's diffuse and to the ambient (RW 0x46F75A .. 0x46F9E7, as ZH W3DScene.cpp:662-698;
+// the W3D shader's w3d_tint, set on the icon's own instancer's nodes); DONOR (stop S-3302): the bib is ZH's W3DBibBuffer
 // quad (alpha blended, the corners at the drawable's height). Every problem (a model, a texture, a layout) is an error reported once (push_error) and listed
 // in state().errors, never a silent stand-in. r3: the instancers draw in the alpha-blended pass (W3DInstancer::set_alpha_override, DONOR ZH dx8renderer.cpp:1884-1916);
 // the ghost casts no shadow (translucent drawables are not shadow-map casters, stop S-3304).
@@ -50,6 +50,8 @@ public:
 	// one rendered frame: PlacementIcons::update, then the instancers, tints, bibs and the arrow
 	// `judge` false on a frame the logic worker runs (InGameUI's pose only: PlacementIcons::update)
 	void sync(LiveGame &game, const InGameUI &ui, double deltaSeconds, unsigned ghostOptions, bool judge = true);
+	// A confirmed order has no placement controls, legality tint or refusal bib.
+	void syncSite(LiveGame &game, const Drawable &site, double elapsedMs);
 	void clear();
 	// the farm placement feedback's sources (community PR #37): the HUD's mapped images (InGameUI PlaceTerrainResourceClaimantDecal names one) and game text
 	void setFeedbackSources(const MappedImageCollection *images, const GameTextSource *text)

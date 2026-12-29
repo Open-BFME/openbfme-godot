@@ -17,6 +17,8 @@
 ##     manager's + 0x17A0 / + 0x17A4, read by ParticleSystem::createParticle RW 0x5FA2CE);
 ##   effects_lod -> GameWorld.set_effects_lod (EffectsLOD VeryLow / Low draw neither the map's colour grade nor the GlowEffect pass, RW 0x48789F; lane GLOW-1);
 ##   texture_reduction -> GameWorld.set_texture_reduction (W3D textures lose mip levels; models loaded afterwards: the next game);
+##   use_terrain_normal_map, terrain_lod, shader_lod, shader_material_replacement, show_props -> GameWorld.set_detail_tiers (the next game: the terrain's
+##     technique and light scale, the props, the classic materials' DefaultW3D.fx replacement, the object light scale);
 ##   all_health_bars -> the HUD's decorations (DecalLOD Off forces them, RW 0x601CD3).
 ## Brightness: RW 0x641E8B's gamma drawn as DX8Wrapper::Set_Gamma's ramp (DONOR ZH: out = pow(i / 256, 1 / gamma)) by a full-window pass over everything;
 ## INFERENCE: retail's W3DDisplay skips the ramp in a window (it would change the desktop's); this pass is the window's own, so it applies in every mode.
@@ -35,7 +37,6 @@ const EXTRAS := {
 	"OpenBFMEMainMenuStyle": {"default": "rotwk", "choices": ["rotwk", "bfme2"]},
 	"OpenBFMEAntiAliasing": {"default": "off", "choices": ["off", "fxaa", "msaa2", "msaa4", "taa"]},
 	"OpenBFMEAnisotropic": {"default": "16x", "choices": ["off", "2x", "4x", "8x", "16x"]},
-	"OpenBFMELook": {"default": "original", "choices": ["original", "enhanced"]},
 	"OpenBFMESoftParticles": {"default": "yes", "choices": ["yes", "no"]},
 	"OpenBFMEChristmasMod": {"default": "no", "choices": ["yes", "no"]},
 	"OpenBFMEUIScale": {"default": "100", "choices": ["100", "125", "150", "200"]},
@@ -55,8 +56,9 @@ const EXTRAS := {
 	# the ping wheel (not retail: scripts/ping_wheel.gd): on by default, an addition with no retail behaviour to keep; the key it opens on
 	"OpenBFMEPingWheel": {"default": "yes", "choices": ["yes", "no"]},
 	"OpenBFMEPingKey": {"default": "g", "choices": ["g", "altg", "j", "mouse4", "mouse5"]},
-	# lane UBER-1: the Uber performance mode (docs/UBER.md): the next lobby and game run the Uber simulation profile; never compatible with the original game
-	"OpenBFMEUberPerformance": {"default": "no", "choices": ["yes", "no"]},
+	# the one game mode (docs/OPTIONS.md): "original" is compatible with the original game; "enhanced" (docs/UBER.md) plays only with Enhanced players and
+	# also has the Enhanced picture. The next lobby and game run it
+	"OpenBFMEMode": {"default": "original", "choices": ["original", "enhanced"]},
 	"OpenBFMEShareResults": {"default": "yes", "choices": ["yes", "no"]}, # lane ONLINEHUB-1: the platform's game results (docs/PLATFORM_API.md)
 	"OpenBFMECrashReports": {"default": "yes", "choices": ["yes", "no"]}, # lane CRASHACT-1: crash reports sent automatically (scripts/release/release.gd)
 	"OpenBFMEShowPing": {"default": "yes", "choices": ["yes", "no"]}, # lane ONLINEMENU-1: the online menus' corner shows the player's ping
@@ -82,6 +84,7 @@ var _gamma_rect: ColorRect
 var _clock_layer: CanvasLayer
 var _clock: Label
 var _world: Node
+var _ground_low := false                  # the loaded game's ground was built with terrain_low.gdshader (its level draws no terrain normal map)
 var _hud: Node
 var _focus_muted := false
 var _in_game := false
@@ -274,8 +277,9 @@ func apply_global(values: Dictionary) -> PackedStringArray:
 	root.anisotropic_filtering_level = {"off": Viewport.ANISOTROPY_DISABLED, "2x": Viewport.ANISOTROPY_2X, "4x": Viewport.ANISOTROPY_4X,
 		"8x": Viewport.ANISOTROPY_8X, "16x": Viewport.ANISOTROPY_16X}[values.OpenBFMEAnisotropic]
 	done.append("anisotropic " + values.OpenBFMEAnisotropic)
-	apply_look(values.OpenBFMELook)
-	done.append("look " + values.OpenBFMELook)
+	var look := look_in_effect(values)
+	apply_look(look)
+	done.append("look " + look)
 	done.append("christmas " + values.OpenBFMEChristmasMod)
 	ProjectSettings.set_setting("openbfme/rendering/soft_particles", values.OpenBFMESoftParticles == "yes")
 	var master := AudioServer.get_bus_index("Master")
@@ -305,6 +309,14 @@ func apply_global(values: Dictionary) -> PackedStringArray:
 		if counter != null:
 			counter.add_theme_font_size_override("font_size", roundi(16 * values.OpenBFMEUIScale.to_int() / 100.0))
 	return done
+
+
+## The picture belongs to the game mode: in a game, the mode that game runs (a lobby can switch it for one game, a campaign mission is always Original);
+## in the menus, the player's setting
+func look_in_effect(values: Dictionary) -> String:
+	if _in_game and _world != null and _world.has_method("running_simulation_profile"):
+		return "enhanced" if _world.running_simulation_profile() == "uber" else "original"
+	return values.OpenBFMEMode
 
 
 ## "original": the renderer's look as it was (linear tone mapping, no glow); "enhanced": AgX tone mapping and glow on what is brighter than white (the
@@ -372,26 +384,33 @@ const TERRAIN_SHADER := "res://shaders/terrain.gdshader"
 const TERRAIN_LOW_SHADER := "res://shaders/terrain_low.gdshader"
 
 
-func _apply_terrain_shader() -> void:
+## the loaded game's terrain material, shared by every chunk; null without one
+func _terrain_material() -> ShaderMaterial:
 	if _world == null or not is_instance_valid(_world):
-		return
+		return null
 	var terrain: Node = _world.get_node_or_null("Terrain/Terrain")
 	if terrain == null:
 		terrain = _world.find_child("Terrain", true, false)
 	if terrain == null:
-		return
+		return null
 	var inner: Node = terrain.get_node_or_null("Terrain")
 	if inner != null:
 		terrain = inner
-	var want: String = TERRAIN_LOW_SHADER if _preset_detail_overrides() else TERRAIN_SHADER
 	for child in terrain.get_children():
 		if child is MeshInstance3D and child.mesh != null and child.mesh.get_surface_count() > 0:
-			var mat := child.mesh.surface_get_material(0) as ShaderMaterial
-			if mat == null or mat.shader == null or mat.shader.resource_path == want:
-				return
-			mat.shader = load(want)
-			print("GAME OPTIONS terrain shader %s" % ("low: no normal map" if want == TERRAIN_LOW_SHADER else "full"))
-			return
+			return child.mesh.surface_get_material(0) as ShaderMaterial
+	return null
+
+
+## Terrain Detail holds from the next game: a ground GameWorld built without the normal map (_ground_low) has no clouds or scaled lights to go with
+## the full shader, so neither leaving the Low preset nor a new level brings it in; the preset takes the normal map off a full ground and gives it back
+func _apply_terrain_shader() -> void:
+	var mat := _terrain_material()
+	var want: String = TERRAIN_LOW_SHADER if _ground_low or _preset_detail_overrides() else TERRAIN_SHADER
+	if mat == null or mat.shader == null or mat.shader.resource_path == want:
+		return
+	mat.shader = load(want)
+	print("GAME OPTIONS terrain shader %s" % ("low: no normal map" if want == TERRAIN_LOW_SHADER else "full"))
 
 
 ## the static detail level's effects that need no game (the texture reduction for what loads next) and, in a game, the FX player's particle limits
@@ -416,6 +435,9 @@ func apply_detail() -> Dictionary:
 			_preset_detail_logged = line
 			print("GAME OPTIONS ", line)
 	ClassDB.class_call_static("GameWorld", "set_texture_reduction", reduction)
+	# TerrainLOD and ShaderLOD (S-3402): the terrain technique, the props, the classic materials' replacement and the light scale of the next game loaded
+	ClassDB.class_call_static("GameWorld", "set_detail_tiers", bool(_detail.use_terrain_normal_map), int(_detail.terrain_lod), int(_detail.shader_lod),
+		bool(_detail.shader_material_replacement), bool(_detail.show_props))
 	_apply_terrain_shader()
 	if game != null and game.has_method("set_shadow_lod"):
 		game.set_shadow_lod(_detail.shadow_lod)
@@ -476,9 +498,16 @@ func _apply_confine(values: Dictionary) -> void:
 		Input.mouse_mode = want
 
 
+## the loaded game's world, before any setting touches it: _ground_low is what GameWorld built its ground with
+func _take_world(world: Node) -> void:
+	_world = world
+	var mat := _terrain_material()
+	_ground_low = mat != null and mat.shader != null and mat.shader.resource_path == TERRAIN_LOW_SHADER
+
+
 ## a game started: its world and HUD take the settings in effect
 func game_started(world: Node, hud: Node) -> void:
-	_world = world
+	_take_world(world)
 	_hud = hud
 	_in_game = true
 	_last_clock = -1
@@ -492,7 +521,9 @@ func game_ended() -> void:
 	_hud = null
 	_in_game = false
 	_clock_layer.visible = false
-	_apply_confine(current())
+	var values := current()
+	_apply_confine(values)
+	apply_look(look_in_effect(values))
 
 
 func _process(_delta: float) -> void:

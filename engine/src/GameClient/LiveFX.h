@@ -102,6 +102,10 @@ public:
 	// lane SPELL-4: the BuffNugget's buffs (GameClient/BuffDraw.h): the template's W3DBuffDraw model on the object's drawable
 	bool turnOnBuff(const FXObject &obj, int type, const std::string &thingTemplate, int lifeFrames) override;
 	bool turnOffBuff(const FXObject &obj, int type) override;
+	bool tintDrawable(const FXObject &obj, const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency,
+		float amplitude) override; ///< lane TINT-1
+	// every model the FXLists' BuffNuggets can show, once each, for the load; a template turnOnBuff would refuse is left out (it reports it at its use)
+	std::vector<std::string> buffModelNames();
 	// lane FX-4: the ViewShake calls the effects made (W3DView::shake RW 0x486D86 with the client stream's angle), for the view: the HUD takes them before its
 	// camera's client frame (TacticalCamera::shake). Bounded: without a view taking them, the oldest are dropped
 	struct ViewShake
@@ -154,9 +158,8 @@ private:
 	struct Attached
 	{
 		std::vector<const void *> states;                     ///< per draw entry: model state, animation state (compared, never ordered)
-		std::vector<FXParticleSystem::ParticleSystemID> systems;
-		// retail's tracker list (the draw module's +0x58, node +0xC -> the record RW 0x4B6CDD copies), one node per created system, walked once
-		// per client frame by ParticleBoneFollow::followFrame (RW 0x4B6D5F)
+		// retail's tracker lists (each draw module's +0x58, node +0xC -> the record RW 0x4B6CDD copies), one node per created system, in the order of
+		// the draw entries; ParticleBoneFollow::followFrame (RW 0x4B6D5F) walks them, see updateAttachedSystems for its two calls
 		std::vector<ParticleBoneFollow::Record> records;
 	};
 	Object *object(ObjectID id) const;
@@ -173,8 +176,9 @@ private:
 	std::vector<std::pair<DrawableID, std::string>> m_pendingStates;    ///< EnteringStateFX of drawables (render side), played at idle points
 	bool modelBone(const RenderObjPrototype *proto, const std::string &bone, float scale, Matrix3D &out, bool subObjects = true);
 	bool handleWeaponFireFX(const Drawable &shooter, const FXEvent &e, const FXList *fx);
-	void destroySystems(Attached &a);
-	void createSystems(Drawable &d, Attached &a);
+	void destroySystems(const ParticleBoneFollow::Record *first, const ParticleBoneFollow::Record *last);
+	void createSystems(Drawable &d, size_t entryIndex, std::vector<ParticleBoneFollow::Record> &out);
+	void replaceSystems(Drawable &d, Attached &a, const std::vector<const void *> &states);
 	// RW 0x4C7795's gated call (RW 0x4B6D5F) for one drawable: every ParticleSysBone system it created follows the animated bone of the pose it was
 	// created for. `callArg` 0 is the per-frame call, 1 the end-of-draw call (RW 0x4C6D78)
 	void followAnimatedBones(Drawable &d, Attached &a, int callArg);
@@ -199,6 +203,15 @@ private:
 	Stats m_stats;
 	std::map<DrawableID, Attached> m_attached;
 	std::map<std::pair<ObjectID, std::uint32_t>, FXParticleSystem::ParticleSystemID> m_transitionSystems; // lane FX-4: (object, slot) -> system; looked up only
+	// per drawable id: its entry of m_attached, how many of m_frameEvents it has, and updateAttachedSystems' finding that nothing of it can change now
+	struct AttachedSlot
+	{
+		Attached *attached = nullptr;
+		std::uint32_t frameEvents = 0;
+		bool quiet = false;
+	};
+	std::vector<AttachedSlot> m_attachedSlots;
+	unsigned long long m_attachedLive = 0; ///< the systems of all of m_attached
 	FrameEventMap m_frameEvents; // looked up only (and pruned), never ordered by pointer
 	W3DDrawFrame m_eventFrame;   // lane PERF-3: frameEvents' frame of the entry (its storage reused)
 	std::vector<const void *> m_states; // lane PERF-3: updateAttachedSystems' states of the drawable (its storage reused)

@@ -465,6 +465,32 @@ TEST_CASE("audio manager: music replaces music, FADE_ON_KILL fades the old track
 	CHECK_FALSE(r.mgr->isMusicPlaying()); // the chain ended with the stop
 }
 
+// RW 0x456F44 (BFME2 0x457787): `cmp ebx, 5; jb` is its only test of the handle's value, and the counter starts at 5 (RW 0x45C74D)
+TEST_CASE("audio manager: the first sound's handle removes that sound and leaves the music alone; a handle below 5 removes nothing")
+{
+	Rig r("AudioEvent First\n  Sounds = long\n  Type = ui everyone\n  Control = loop\n  Limit = 0\nEnd\n"
+		  "MusicTrack T1\n  Filename = t1.mp3\nEnd\n",
+		{ { snd("long"), 5000.0 }, { "data\\audio\\tracks\\t1.mp3", 60000.0 } });
+	r.device->setFileLength("Data\\Audio\\Tracks\\t1.mp3", 60000.0);
+	const AudioHandle first = r.mgr->playSoundForPlayer("First", 0);
+	REQUIRE(first == 5);
+	r.mgr->playMusic("T1");
+	r.run(100.0);
+	REQUIRE(r.mgr->isCurrentlyPlaying(first));
+	REQUIRE(r.mgr->isMusicPlaying());
+
+	r.mgr->removeAudioEvent(4); // ZH's AHSV_StopTheMusic
+	r.run(100.0);
+	CHECK(r.mgr->isCurrentlyPlaying(first));
+	CHECK(r.mgr->isMusicPlaying());
+
+	r.mgr->removeAudioEvent(first); // ZH's AHSV_StopTheMusicFade has this value
+	r.run(1000.0);
+	CHECK_FALSE(r.mgr->isCurrentlyPlaying(first));
+	CHECK(r.mgr->isMusicPlaying());
+	CHECK(r.mgr->getMusicTrackName() == "T1");
+}
+
 TEST_CASE("audio manager: VolumeSliderMultiplier ducks the other events of the named slider while the event plays; NONE is never adjusted")
 {
 	Rig r("AudioEvent Speaker\n  Sounds = long\n  SubmixSlider = Voice\n  VolumeSliderMultiplier = Slider:SoundFX Multiplier:50\n  Limit = 0\nEnd\n"

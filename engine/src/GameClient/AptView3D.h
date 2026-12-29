@@ -78,6 +78,8 @@ public:
 	// RW 0xB5430E -> Set_Animation(anim, (float)frame, mode); `nowMs` is the sync time. False when the call was skipped (same frame and mode).
 	bool setAnimation(int numFrames, int frame, int mode, double nowMs);
 	// Single_Anim_Progress: the frame at `nowMs` becomes the current one
+	// A presentation that must show intermediate poses can discard time spent blocked.
+	void limitStep(double nowMs, double maxStepMs);
 	void progress(double nowMs, float frameRate);
 	float frame() const { return m_frame; }
 	float target() const { return m_prevFrame; }

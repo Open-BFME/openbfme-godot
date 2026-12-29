@@ -33,8 +33,8 @@ PlaneCell planeCell(const WorldHeightMap &map, float x, float y)
 {
 	// ix = border - trunc(x * -0.1f) == border + trunc(x * 0.1f)
 	PlaneCell c;
-	c.x = map.getBorderSize() + (int)(x * 0.1f);
-	c.y = map.getBorderSize() + (int)(y * 0.1f);
+	c.x = map.getBorderSize() + SimMath::cvttss2si(x * 0.1f);
+	c.y = map.getBorderSize() + SimMath::cvttss2si(y * 0.1f);
 	if (c.x < 0) c.x = 0;
 	if (c.y < 0) c.y = 0;
 	if (c.x >= map.getXExtent() - 1) c.x = map.getXExtent() - 2;

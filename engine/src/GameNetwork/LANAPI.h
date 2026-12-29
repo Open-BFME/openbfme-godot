@@ -69,7 +69,10 @@ enum : std::uint8_t
 	// lane PLATFORMICON-1 (OpenBFME): a player of the game tells the others its system (one byte, PlatformKind 0 .. 3). A NEW message type, not a field of
 	// an existing one: a build without it answers with its "unhandled LAN message type" note and nothing else changes; the display data never enters the
 	// game options, the start or the profile identity
-	PLATFORM_INFO = 0x81
+	PLATFORM_INFO = 0x81,
+	// OpenBFME: MTU-safe fragment of a LAN message exceeding LANAPI::kMaxWireDatagramBytes (e.g. GAME_START / GAME_OPTIONS with retail ProfileIdentity
+	// or Create-a-Hero records, avoiding IPv4 fragmentation and macOS's 9,216-byte default net.inet.udp.maxdgram EMSGSIZE limit)
+	FRAGMENT = 0x82
 };
 }
 
@@ -98,8 +101,10 @@ public:
 	// 5 (WOTR2 milestone 8): the GameInfo's game mode and scenario (a War of the Ring's LanStrategic game; RotWK sends it as type 14, MSG_GAME_START + 1);
 	// 6 (step 4): a resumed war's save identity and state hash (the list's resume icon, Continue); 7 (Sol wotr2m8s4 follow-up 1): a LAN war's save answer
 	// and leave vote name their save request (MSG_LW_OPENBFME_SAVE / MSG_LW_REQUEST_ENDGAME): a build without it is kept out of the lobby;
-	// 8: OpenBFME's opt-in Command Point Scaling flag
-	static constexpr std::uint8_t kProtocolVersion = 8;
+	// 8: OpenBFME's opt-in Command Point Scaling flag;
+	// 9: MTU-safe LAN message fragmentation (LANMessageType::FRAGMENT, <= 1,200 bytes on the wire)
+	static constexpr std::uint8_t kProtocolVersion = 9;
+	static constexpr size_t kMaxWireDatagramBytes = 1200; ///< MTU-safe UDP datagram budget (also below macOS's 9,216-byte maxdgram default)
 	enum ReturnType // ZH LANAPIInterface::ReturnType
 	{
 		RET_OK,
@@ -271,6 +276,8 @@ private:
 	std::vector<std::uint8_t> gameAnnounce() const;
 	void broadcastOptions();
 	void handle(const NetAddress &from, const std::vector<std::uint8_t> &bytes, std::uint64_t now);
+	void handleMessage(const NetAddress &from, const std::vector<std::uint8_t> &bytes, std::uint64_t now, bool allowFragment);
+	void pruneFragments(std::uint64_t now);
 	bool handleGameAnnounce(NetByteReader &r, std::uint32_t nonce, const NetAddress &from, std::uint64_t now);
 	bool handleRequestJoin(NetByteReader &r, const std::u16string &sender, const NetAddress &from, std::uint64_t now);
 	bool handleGameOptions(NetByteReader &r, const NetAddress &from, std::uint64_t now);
@@ -334,4 +341,17 @@ private:
 	std::array<PlatformKind, MAX_SLOTS> m_peerPlatform{};       // lane PLATFORMICON-1: what each slot's player told
 	std::array<NetAddress, MAX_SLOTS> m_peerPlatformAddr{};     // ... and from which lobby address
 	std::array<NetAddress, MAX_SLOTS> m_platformSentTo{};       // the address each slot's player was last sent ours at
+	struct FragmentBuffer
+	{
+		NetAddress from;
+		std::uint32_t transferId = 0;
+		std::uint16_t chunkSize = 0;
+		std::uint16_t fragCount = 0;
+		std::uint32_t totalBytes = 0;
+		std::uint64_t lastTouched = 0;
+		std::vector<std::uint8_t> data;
+		std::vector<bool> received;
+		std::uint16_t receivedCount = 0;
+	};
+	std::vector<FragmentBuffer> m_fragments;
 };

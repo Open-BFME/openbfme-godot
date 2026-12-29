@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GodotDevice/GodotShaderWarmup.cpp",
+  "reason": "draws every shader of the match once behind the loading screen, with a time limit read from the clock: rendering only"
+ }
+]

@@ -1,7 +1,7 @@
 ## Lane OPTS-4: game.gd --opts4-check (with --options-file: a file of the check's own), three Options bugs the owner found in v0.4.0-alpha.3, checked in
 ## the running game at the window's size (--opts4-size=WxH; the owner played at 2560x1440):
 ##   1. an open drop-down list is drawn after everything else of the page and takes the clicks inside it (every drop-down of every OpenBFME tab is opened;
-##      "Look" over "Interface scale" is clicked through), Options.apt's own Graphics list too;
+##      the "Game mode" page included), Options.apt's own Graphics list too;
 ##   2. a slider's tick boxes stay inside its window (Options.apt's seven sliders, the OpenBFME Audio page's Master volume), in window pixels;
 ##   3. a volume slider acts while it moves: the audio manager's volume follows, the request log (OPENBFME_AUDIO_LOG) has the volume lines and the
 ##      sample's request, CANCEL puts the saved volume back.
@@ -14,7 +14,7 @@ extends RefCounted
 const FILL := "AptHSliderOnBar"
 const THUMB := "AptHSliderOnBarEnd"
 ## the open Graphics list's texts, in draw order: the combo box's own (the level in effect) and the six levels (GUI:UltraHigh .. GUI:VeryLow, GUI:Custom)
-const GRAPHICS_LIST := ["High", "Ultra High", "High", "Medium", "Low", "Very Low", "Custom"]
+const GRAPHICS_LIST := ["GUI:High", "GUI:UltraHigh", "GUI:High", "GUI:Medium", "GUI:Low", "GUI:VeryLow", "GUI:Custom"]
 
 var game: Node
 var shell: Node
@@ -232,7 +232,8 @@ func retail_list_check() -> void:
 		return
 	await click_stage(Vector2(detail.end.x - 12, detail.get_center().y))
 	var texts := lone_texts("Options.apt's Graphics list")
-	check("Options.apt's Graphics list opens with its six levels", texts.map(func(t): return t.text) == GRAPHICS_LIST, str(texts.map(func(t): return t.text)))
+	var words := GRAPHICS_LIST.map(func(label): return shell.fetch_text(label))
+	check("Options.apt's Graphics list opens with its six levels", words.all(func(w): return w.found) and texts.map(func(t): return t.text) == words.map(func(w): return w.text), str(texts.map(func(t): return t.text)))
 	await shot("opts4-1-options-graphics-list")
 	await click_stage(Vector2(detail.position.x - 60, detail.position.y - 40))
 	check("a click beside it closes the list", lone_texts("closed").is_empty(), "")
@@ -264,32 +265,32 @@ func page_check() -> void:
 			if not lone_texts("closed").is_empty():
 				await click_stage(Vector2(30, 200)) # beside every gadget
 			check("%s / %s: its list closes without a choice" % [tab, key], lone_texts("closed").is_empty() and int(page().rows[key].value) == int(row.value), "")
-	# lane OPTS-5: Display 6, Graphics 8 (the level, the four custom settings OpenBFME draws, ShadowLOD's included, anti-aliasing, anisotropic,
-	# look), Audio 1, Camera 4, Interface 3, Online 1 (Social.hidden); the Online tab's address list is greyed from the main menu
-	check("every drop-down of the menu (23 on its tabs) was opened", opened == 23, str(opened))
-	# the owner's case: "Look" open over the row below (Soft particles); its second entry, at a point inside the row below, is chosen
+	# lane OPTS-5: Display 7, Graphics 9 (the level, the six custom settings OpenBFME draws, Terrain and Shader Detail included, anti-aliasing,
+	# anisotropic; the look belongs to the mode), Mode 1, Audio 1, Camera 4, Interface 4 (the ping key); the Online tab's lists are greyed from the main menu
+	check("every drop-down of the menu (26 on its tabs) was opened", opened == 26, str(opened))
+	# the owner's case: a list open over the row below (Anisotropic over Soft particles); an entry, at a point inside the row below, is chosen
 	await click_tab("Graphics")
 	var rows: Dictionary = page().get("rows", {})
-	if not rows.has("OpenBFMELook") or not rows.has("OpenBFMESoftParticles"):
-		check("Graphics has the Look and Soft particles rows", false, str(rows.keys()))
+	if not rows.has("OpenBFMEAnisotropic") or not rows.has("OpenBFMESoftParticles"):
+		check("Graphics has the Anisotropic and Soft particles rows", false, str(rows.keys()))
 		return
-	var look: Rect2 = rows["OpenBFMELook"].rect
+	var look: Rect2 = rows["OpenBFMEAnisotropic"].rect
 	var below: Rect2 = rows["OpenBFMESoftParticles"].rect
 	below = Rect2(Vector2(look.position.x, below.position.y), Vector2(look.size.x, below.size.y)) # the row's band under the list
 	var scale_before := str(screen.extra_value("OpenBFMESoftParticles"))
 	await click_stage(Vector2(look.end.x - 12, look.get_center().y))
-	var texts := lone_texts("Graphics / Look over Soft particles")
-	var enhanced := Rect2()
+	var texts := lone_texts("Graphics / Anisotropic over Soft particles")
+	var entry := Rect2()
 	for t in texts:
-		if t.text == "Enhanced":
-			enhanced = t.rect
-	check("Look's list shows Original and Enhanced", texts.map(func(t): return t.text) == ["Original", "Original", "Enhanced"] and enhanced != Rect2(), str(texts.map(func(t): return t.text)))
-	await shot("opts4-1-look-list-open")
-	var at: Vector2 = shell.window_to_stage(enhanced.position + Vector2(20, 2))
+		if t.text == "Off":
+			entry = t.rect
+	check("Anisotropic's list shows its five levels under the one chosen", texts.map(func(t): return t.text) == ["16x", "Off", "2x", "4x", "8x", "16x"] and entry != Rect2(), str(texts.map(func(t): return t.text)))
+	await shot("opts4-1-anisotropic-list-open")
+	var at: Vector2 = shell.window_to_stage(entry.position + Vector2(20, 2))
 	at.y = maxf(at.y, below.position.y + 2)
-	check("the entry Enhanced lies over the Soft particles row", below.has_point(at), "%s not in %s" % [at, below])
+	check("the entry Off lies over the Soft particles row", below.has_point(at), "%s not in %s" % [at, below])
 	await click_stage(at)
-	check("a click on the entry over the row below chooses Enhanced", str(screen.extra_value("OpenBFMELook")) == "enhanced", str(screen.extra_value("OpenBFMELook")))
+	check("a click on the entry over the row below chooses Off", str(screen.extra_value("OpenBFMEAnisotropic")) == "off", str(screen.extra_value("OpenBFMEAnisotropic")))
 	check("the row below is untouched", str(screen.extra_value("OpenBFMESoftParticles")) == scale_before and lone_texts("closed").is_empty(), str(screen.extra_value("OpenBFMESoftParticles")))
 	await click_bar("cancel")
 

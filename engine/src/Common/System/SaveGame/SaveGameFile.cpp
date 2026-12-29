@@ -547,8 +547,10 @@ SaveGameCompatibility SaveGameCompatibility::check(const SaveGameHeader &save, c
 	{
 		if (multiplayer)
 		{
-			c.refusal = "this game was saved under the " + theirs + " execution profile; a multiplayer game needs the same profile on every player (this one runs "
-				+ ours + ")";
+			// the stored line reads "enhanced" for the Original mode and "uber" for Enhanced: said in the player's words
+			const auto mode = [](const std::string &line) { return std::string(line == "uber" ? "Enhanced" : line == "enhanced" ? "Original" : "\"" + line + "\""); };
+			c.refusal = "this game was saved in " + mode(theirs) + " mode; a multiplayer game needs the same game mode on every player (this one runs "
+				+ mode(ours) + ")";
 			return c;
 		}
 		// owner decision 7: in single player a save of one profile loads under the other (SAVES.md 5): its log is replayed under the profiles it ran

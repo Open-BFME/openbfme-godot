@@ -28,7 +28,7 @@ extends CanvasLayer
 const L10n := preload("res://scripts/l10n/l10n.gd")
 
 const DisplaySettings := preload("res://scripts/display_settings.gd")
-const TABS := ["Display", "Graphics", "Audio", "Camera", "Interface", "Online", "Performance", "Controls"]
+const TABS := ["Display", "Graphics", "Audio", "Camera", "Interface", "Online", "Mode", "Controls"]
 ## lane OPTS-5: the tab the menu shows first when the main menu's CUSTOM SETTINGS opened it
 const DETAIL_TAB := "Graphics"
 const SOCIAL_CHOICES := {
@@ -59,11 +59,10 @@ const HELP := {
 	"OpenBFMEWidescreen": "Original: the original game's view, which shows less from top to bottom on screens wider than 4:3. Wider: the 4:3 view from top to bottom, more to the sides.",
 	"OpenBFMEAntiAliasing": "Smooths the edges of the 3D view. MSAA: models; FXAA and TAA: the whole picture (TAA is FSR 2's temporal anti-aliasing, sharp in motion).",
 	"OpenBFMEAnisotropic": "Anisotropic filtering: keeps the models' textures sharp at a slant.",
-	"OpenBFMELook": "Enhanced: AgX tone mapping and a glow on the brightest effects. Original: the game's own picture.",
 	"OpenBFMESoftParticles": "Smoke, fire and dust fade where they meet the ground instead of a hard cut. Off: the original look.",
 	"OpenBFMEUIScale": "Enlarges the health bars, the frame counter and the game clock for large screens; the menus already scale with the window.",
 	"OpenBFMEMainMenuStyle": "Uses the selected game's original menus, music and background. After Accept, changes when you return to the main menu. Gameplay is unchanged.",
-	"OpenBFMEUberPerformance": "Not compatible with the original game: uses every CPU core; games and replays then only work with players who have it on too. From the next game.",
+	"OpenBFMEMode": "Original: plays like the original game. Enhanced: bigger battles, every CPU core and a modern picture; games and replays only work with other Enhanced players. From the next game.",
 	"OpenBFMEEdgeScroll": "Scrolling with the mouse at the screen's edge. The original game does it in full screen only.",
 	"OpenBFMERotateSpeed": "How fast the camera turns.",
 	"OpenBFMEMaxZoomOut": "How many times higher than the original game the camera can rise (a game starts at the original height).",
@@ -87,7 +86,7 @@ const HELP := {
 	"OpenBFMECrashReports": "When OpenBFME crashes, a report goes to the OpenBFME team by itself at the next start: the version, the system, the crash and the end of the log, without names, folders or addresses. Off: the crash message offers Send report instead.",
 	"OpenBFMEShareResults": "After each LAN or online game: your install id, nickname and the game's summary (map, armies, teams, winner) go to the OpenBFME statistics service. Off: nothing is sent.",
 	"note:Online": "The original game's network settings, and what OpenBFME's online services receive.",
-	"note:Performance": "Uber performance mode changes how the game itself runs: read its warning.",
+	"note:Mode": "Original and Enhanced players can't share a game or a replay.",
 	"note:Controls": "The original game's hot keys (CommandMap.ini), then OpenBFME's (OpenBFMEKeys.ini). Changing them here comes later.",
 }
 ## the retail keys this script writes itself (the original game's screen has no control for them); the shell's retail Save writes the others
@@ -101,7 +100,7 @@ const SCALE_STEP := 5
 
 const AA_ITEMS := [["off", "Off"], ["fxaa", "FXAA"], ["msaa2", "MSAA 2x"], ["msaa4", "MSAA 4x"], ["taa", "TAA (temporal)"]]
 const ANISO_ITEMS := [["off", "Off"], ["2x", "2x"], ["4x", "4x"], ["8x", "8x"], ["16x", "16x"]]
-const LOOK_ITEMS := [["original", "Original"], ["enhanced", "Enhanced"]]
+const MODE_ITEMS := [["original", "Original"], ["enhanced", "Enhanced"]]
 const UI_SCALE_ITEMS := [["100", "100%"], ["125", "125%"], ["150", "150%"], ["200", "200%"]]
 const EDGE_ITEMS := [["retail", "Full screen only (original)"], ["always", "Always"], ["off", "Off"]]
 const ROTATE_ITEMS := [["50", "50%"], ["75", "75%"], ["100", "100% (original)"], ["150", "150%"], ["200", "200%"]]
@@ -121,7 +120,7 @@ var overlay: CanvasLayer           # scripts/fps_overlay.gd
 var skin_errors := PackedStringArray()
 var game_options: Node             # lane OPTS-2: scripts/game_options.gd (Options.ini's settings in effect)
 var audio_getter: Callable         # lane OPTS-4: () -> the GameAudio node or null (the Master volume's sample)
-var room_getter: Callable          # lane UBERJOIN-1: () -> "" or why the player is in a lobby room ("an online room" / "a LAN room"): the Uber row is locked there
+var room_getter: Callable          # lane UBERJOIN-1: () -> "" or why the player is in a lobby room ("an online room" / "a LAN room"): the mode row is locked there
 
 var _open := false
 var _original: RefCounted          # the settings when the page opened (CANCEL)
@@ -328,12 +327,12 @@ func reset_defaults() -> void:
 	_apply_pending()
 	if game_options != null:
 		var christmas_before = _extras.get("OpenBFMEChristmasMod")
-		var uber_before = _extras.get(UBER_KEY)
+		var mode_before = _extras.get(MODE_KEY)
 		_extras = game_options.defaults()
 		if not _christmas_locked().is_empty() and christmas_before != null:
 			_extras.OpenBFMEChristmasMod = christmas_before
-		if not _uber_locked().is_empty() and uber_before != null:
-			_extras[UBER_KEY] = uber_before # lane UBERJOIN-1: Reset does not change the mode inside a room either
+		if not _mode_locked().is_empty() and mode_before != null:
+			_extras[MODE_KEY] = mode_before # lane UBERJOIN-1: Reset does not change the mode inside a room either
 		if _menu:
 			# the retail keys the shell's Reset sets are not this script's (their values in effect stay until ACCEPT / CANCEL)
 			for key in game_options.RETAIL_KEYS:
@@ -354,8 +353,8 @@ func set_extra(key: String, value: String) -> void:
 	if not game_options.valid(key, value):
 		printerr("GAME OPTIONS %s = '%s' is not a value it takes" % [key, value])
 		return
-	if key == UBER_KEY and not _uber_locked().is_empty():
-		printerr("GAME OPTIONS %s is locked: %s" % [key, _uber_locked()]) # lane UBERJOIN-1: refused by name, never applied
+	if key == MODE_KEY and not _mode_locked().is_empty():
+		printerr("GAME OPTIONS %s is locked: %s" % [key, _mode_locked()]) # lane UBERJOIN-1: refused by name, never applied
 		return
 	if key == "OpenBFMEChristmasMod" and not _christmas_locked().is_empty():
 		printerr("GAME OPTIONS ", _christmas_locked())
@@ -464,8 +463,8 @@ func _spec() -> Dictionary:
 		"Online":
 			rows = _online_rows()
 			if not _social_save_error.is_empty(): note = _social_save_error
-		"Performance":
-			rows = _performance_rows()
+		"Mode":
+			rows = _mode_rows()
 		"Controls":
 			rows = []
 	if not _save_error.is_empty():
@@ -611,7 +610,6 @@ func _graphics_rows() -> Array:
 	for r in [
 		_extra_choice("OpenBFMEAntiAliasing", "Anti-aliasing", AA_ITEMS, HELP.OpenBFMEAntiAliasing, no_aa),
 		_extra_choice("OpenBFMEAnisotropic", "Anisotropic", ANISO_ITEMS, HELP.OpenBFMEAnisotropic),
-		_extra_choice("OpenBFMELook", "Look", LOOK_ITEMS, HELP.OpenBFMELook),
 		_extra_check("OpenBFMESoftParticles", "Soft particles", HELP.OpenBFMESoftParticles),
 		_extra_check("OpenBFMEChristmasMod", L10n.t("game.options.christmas"), L10n.t("game.options.christmas_help")),
 	]:
@@ -693,23 +691,23 @@ func _online_rows() -> Array:
 	return rows
 
 
-const UBER_KEY := "OpenBFMEUberPerformance"
+const MODE_KEY := "OpenBFMEMode"
 
 
-## lane UBERJOIN-1: "" or the reason the Uber row is locked: inside a lobby room (online or LAN) every player runs the room's mode, so it cannot change
-func _uber_locked() -> String:
+## lane UBERJOIN-1: "" or the reason the mode row is locked: inside a lobby room (online or LAN) every player runs the room's mode, so it cannot change
+func _mode_locked() -> String:
 	if not room_getter.is_valid():
 		return ""
 	var where: String = str(room_getter.call())
 	if where.is_empty():
 		return ""
-	return "You are in %s: its players all use the same performance mode, so this setting can't change now. Leave the room first." % where
+	return "You are in %s: its players all use the same mode, so this setting can't change now. Leave the room first." % where
 
 
-func _performance_rows() -> Array:
-	# lane UBER-1 (docs/UBER.md): the opt-in simulation profile; the help line is the warning
-	var row := _extra_check(UBER_KEY, "Uber performance mode", HELP.OpenBFMEUberPerformance)
-	var locked := _uber_locked()
+func _mode_rows() -> Array:
+	# the one game mode (docs/OPTIONS.md, docs/UBER.md); the help line says what Enhanced can't do
+	var row := _extra_choice(MODE_KEY, "Game mode", MODE_ITEMS, HELP.OpenBFMEMode)
+	var locked := _mode_locked()
 	if not locked.is_empty():
 		row["enabled"] = false # lane UBERJOIN-1: greyed, with the reason in the help line
 		row["help"] = locked

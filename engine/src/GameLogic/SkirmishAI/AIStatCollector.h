@@ -67,6 +67,10 @@ public:
 	// RW 0x8E4591 / RW 0x8E480C; the masks of the lists that took / lost the object (lane AI5: the caller calls the listeners)
 	unsigned registerObject(const Object &obj);
 	unsigned unRegisterObject(const Object &obj);
+	// `id` was destroyed: all its entries leave the position sampler, however often it was registered (the capture registers a building twice, RW 0x85474D,
+	// and unRegisterObject takes one entry), so the sampler never asks for the position of an object that is gone. The lists drop what is left in update
+	// (RW 0x65BD07). INFERENCE S-418: retail's update has no such pass over the sampler; what its rebuild RW 0x8E4475 reads for a leftover id is not known
+	void objectDestroyed(GameLogic &logic, ObjectID id);
 	// RW 0x8E3CF3 without the idle army record (AITacticalAI::updateIdleArmy reads army() right after)
 	void update(GameLogic &logic);
 	// RW 0x8E3FD6

@@ -6,7 +6,7 @@
 > (aside from the queue/path changes documented below); broader Enhanced-mode
 > game-logic improvements are planned follow-up work. In the current codebase,
 > the profile enum and option key remain named `SimulationProfile::Faithful` /
-> `SimulationProfile::Uber` and `OpenBFMEUberPerformance`, and `ProfileIdentity`
+> `SimulationProfile::Uber` and `OpenBFMEMode = enhanced`, and `ProfileIdentity`
 > still serializes `Faithful` (Original) as `"profile enhanced"` and `Uber`
 > (Enhanced) as `"profile uber"` until a dedicated code/UI alignment PR updates
 > them.
@@ -35,9 +35,9 @@ not a supported input format here: the recorder reads OpenBFME replay versions
 **Uber** is a second simulation profile (`Common/SimulationProfile.h`), off by
 default:
 
-- **The switch:** Options → OpenBFME → Performance → "Uber performance mode"
-  (`Options.ini OpenBFMEUberPerformance = yes`). Its help line warns that it
-  isn't compatible with the original game, and it takes effect from the next
+- **The switch:** Options → OpenBFME → Mode → "Enhanced"
+  (`Options.ini OpenBFMEMode = enhanced`). Its help line says that games and
+  replays only work with other Enhanced players, and it takes effect from the next
   game. The setting is locked while inside an online or LAN room; leave the
   room to change it.
 - **Same rules, different computation.** Uber plays the same game: same INI
@@ -128,7 +128,7 @@ worker, replay recording with its per-frame hash, drawables, terrain, HUD:
 
 Linux / POSIX shell, from the project root, with Godot 4.7.2, the matching built
 GDExtension, a working graphical session, and both game-folder environment
-variables above. Set `OpenBFMEUberPerformance = yes` (or `no`) in the options
+variables above. Set `OpenBFMEMode = enhanced` (or `original`) in the options
 file; `--options-file=F` can select a separate file.
 
 ```sh
