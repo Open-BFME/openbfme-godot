@@ -327,6 +327,16 @@ class LlmTests(unittest.TestCase):
         states = {c["state"] for c in result["coverage"]}
         self.assertTrue(states & {"completed_truncated", "failed"})
 
+    def test_a_large_pull_request_fits_the_configured_limit(self):
+        # PR 785 (224,000 characters) could not pass with 120,000: a review that leaves files out is never complete
+        cfg = self.config_with_check()
+        cfg["max_diff_chars"] = cirdan.load_config(Path(__file__).resolve().parents[2])["max_diff_chars"]
+        fake = FakeLLM(['{"findings": []}'])
+        text = "".join(diff_of(f"engine/src/GameLogic/Foo{i}.cpp", [f"int x{k:04d} = {k:04d};" for k in range(2500)]) for i in range(5))
+        self.assertGreater(len(text), 224_000)
+        result = cirdan.review_diff(text, ".", config=cfg, llm_client=fake)
+        self.assertEqual([c["state"] for c in result["coverage"]], ["completed"])
+
     def test_opencode_client_readonly_and_ndjson_parsing(self):
         calls = []
 
