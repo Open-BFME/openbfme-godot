@@ -1469,6 +1469,22 @@ TEST_CASE("fx2 retail: FXWAIT an effect on an object whose creation is not prese
 		fx.flushPending();
 		CHECK(fx.stats().played.count("WaitSecond") == 1u);
 
+		// so is the victim of a weapon's fire effect, which goes to doFXObj(source, victim) when no draw module takes the shot (RW 0x4B1B5A)
+		Object *victim = game.createObject("GondorFighter", player, Coord3D{ 1575.0f, 1500.0f, 0.0f }, 0.0f, &err);
+		REQUIRE_MESSAGE(victim != nullptr, err);
+		FXEvent shot = FXEventLog::objectEvent(FXEvent::WEAPON_FIRE_FX, "WaitVictim", game.logic().getFrame(), fxName, *unit);
+		shot.secondary = victim->getID();
+		game.logic().fxEvents().emit(shot);
+		const unsigned long long onObject = fx.stats().fireFXOnObject;
+		fx.flushPending();
+		CHECK(fx.pendingEvents() == 1u);
+		CHECK(fx.stats().played.count("WaitVictim") == 0u);
+		game.advance(0.2);
+		REQUIRE(game.drawables().findByObject(victim->getID()) != nullptr);
+		fx.flushPending();
+		CHECK(fx.stats().played.count("WaitVictim") == 1u);
+		CHECK(fx.stats().fireFXOnObject == onObject + 1u);
+
 		// an object that is gone before it was ever shown: the wait ends with the frame of the effect, as a skipped call
 		Object *brief = game.createObject("GondorFighter", player, Coord3D{ 1600.0f, 1500.0f, 0.0f }, 0.0f, &err);
 		REQUIRE_MESSAGE(brief != nullptr, err);

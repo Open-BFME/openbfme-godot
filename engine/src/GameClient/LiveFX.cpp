@@ -736,8 +736,9 @@ bool LiveFX::waitsForDrawable(const Pending &p, UnsignedInt shownFrame) const
 		return false;
 	}
 	const auto missing = [&](const std::shared_ptr<Captured> &o) { return o && o->drawable && !m_game.drawables().findByObject(o->id); };
-	// doFXObj reads bones of the second object too (ParticleSystem's CreateBoneAtTarget and TargetBoneOverride, RW 0x5E1270)
-	return missing(p.primary) || (e.kind == FXEvent::OBJECT_FX && missing(p.secondary));
+	// doFXObj reads bones of the second object too (ParticleSystem's CreateBoneAtTarget and TargetBoneOverride, RW 0x5E1270); a weapon's fire effect is a doFXObj(source, victim) too
+	// when no draw module takes the shot (RW 0x4B1B5A)
+	return missing(p.primary) || (e.kind != FXEvent::POSITION_FX && missing(p.secondary));
 }
 
 void LiveFX::flushPending()
