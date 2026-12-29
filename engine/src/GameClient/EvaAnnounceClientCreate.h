@@ -28,6 +28,9 @@
 //     (NEUTRAL maps to Enemy); if valid, calls TheEva->reportEvaEvent with position when UseObjectsPosition is true.
 //   * CreateFakeRadarEvent is parsed in the field table but not read in clientUpdate (BFME2 0x004C9A82).
 //
+//   * Saved (RW 0x8CDDD7): the "scheduled" byte and, from version 2, the frame. The port saves no drawable: one a loaded save makes again announces
+//     nothing, so one still waiting at the save is lost (stop S-7780).
+//
 // INFERENCE:
 //   * OpenBFME stores Eva event names as strings (normalized with "None" -> empty) and reports through AudioApi::reportEva.
 //   * Scheduling arms on creation/binding and resolves the target logic frame on the first clientUpdate tick so the module
@@ -73,6 +76,7 @@ public:
 	void onDrawableBoundToObject() override;
 
 	const EvaAnnounceClientCreateModuleData *data() const { return m_data; }
+	void suppressForLoad(); ///< the drawable of a loaded save: nothing is announced (S-7780)
 	bool isPending() const { return m_armed && !m_fired; }
 	bool hasFired() const { return m_fired; }
 	bool markedFirstSighted() const { return m_markedFirstSighted; }

@@ -60,6 +60,7 @@ void ClientEventRecorder::objectCreated(Object &obj)
 {
 	if (obj.isKindOfName("CAPTUREFLAG")) m_animationConditions[obj.getID()] = obj.getModelConditionBits();
 	ClientEvent &e = push(ClientEvent::CREATED, obj);
+	e.fromSnapshot = m_logic.creatingSnapshotObjects();
 	e.tmpl = obj.getTemplate();
 	// RW 0x690F02 Object::friend_bindToDrawable: the new drawable takes the object's WHOLE model condition set at bind time — one
 	// buffer of bits to set and one of bits to clear (RW 0x690F22 / 0x690F2E: two 0x4C-byte sets), filled from the object's own bits

@@ -249,7 +249,13 @@ void DrawableManager::created(const ClientEvent &ev)
 	}
 	for (const std::unique_ptr<DrawableModule> &m : m_slots[id]->clientModules())
 	{
-		if (auto *eva = dynamic_cast<EvaAnnounceClientCreate *>(m.get()); eva && eva->isPending())
+		auto *eva = dynamic_cast<EvaAnnounceClientCreate *>(m.get());
+		if (eva && ev.fromSnapshot) // RW 0x8CDDD7 loads "scheduled" and the frame: a loaded save does not announce its objects anew
+		{
+			eva->suppressForLoad();
+			m_evaNotResumed = true;
+		}
+		if (eva && eva->isPending())
 		{
 			m_pendingEvaAnnounces.push_back(id);
 			break;
@@ -737,6 +743,11 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 void DrawableManager::updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented,
 	const std::function<void(const std::string &, const Coord3D *)> &reportEva)
 {
+	if (m_evaNotResumed)
+	{
+		m_evaNotResumed = false;
+		logic.noteStop("[S-7780] EvaAnnounceClientCreate's state is not saved (RW 0x8CDDD7): an announcement still waiting when the game was saved is not made after the load");
+	}
 	if (m_pendingEvaAnnounces.empty() || !localPlayer)
 	{
 		return;

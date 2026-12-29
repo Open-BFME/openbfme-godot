@@ -89,6 +89,12 @@ void EvaAnnounceClientCreate::onDrawableBoundToObject()
 	}
 }
 
+void EvaAnnounceClientCreate::suppressForLoad()
+{
+	m_armed = false;
+	m_fired = true;
+}
+
 bool EvaAnnounceClientCreate::clientUpdate(std::uint32_t logicFrame, const Object &owner, const Player &localPlayer, bool effectivelyHidden,
 	const ReportEvaFn &reportEva)
 {

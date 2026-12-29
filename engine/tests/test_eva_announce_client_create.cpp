@@ -339,3 +339,54 @@ TEST_CASE("EvaAnnounceClientCreate: an Eva event name TheEva does not know fails
 		INI_LOAD_OVERWRITE, "eva_announce.ini");
 	CHECK_MESSAGE(err.find("Expected a recognized Eva event name or 'None'; got 'EvaOwnerCreatedd'") != std::string::npos, err);
 }
+
+TEST_CASE("EvaAnnounceClientCreate: a loaded save does not announce its objects again (RW 0x8CDDD7); an object made after the load is announced")
+{
+	EvaTable evaTable;
+	combattest::CombatWorld world("");
+	EvaAnnounceClientCreate::registerClass(world.w.modules);
+	REQUIRE(world.w.load(kEvaAnnounceIni, INI_LOAD_OVERWRITE, "eva_announce.ini").empty());
+	ArchiveW3DFileSource source(world.w.fx.fsys);
+	WW3DAssetManager assets(source);
+	DrawableManager drawables(assets, *world.logic);
+	ClientEventRecorder recorder(*world.logic);
+	world.logic->setClientHooks(&recorder);
+	std::vector<std::string> events;
+	auto frames = [&]() {
+		for (int i = 0; i < 10; ++i)
+		{
+			drawables.applyEvents(recorder.take());
+			drawables.updateEvaAnnouncements(*world.logic, world.playerOf('A'), nullptr, [&](const std::string &name, const Coord3D *) { events.push_back(name); });
+			world.logic->runLogicFrame();
+		}
+	};
+	auto notes = [&]() {
+		int n = 0;
+		for (const std::string &line : world.logic->report().stops)
+		{
+			n += line.rfind("[S-7780]", 0) == 0 ? 1 : 0;
+		}
+		return n;
+	};
+	Object *made = world.unit("TestEvaBeaconImmediate", 'A', 120.0f, 140.0f);
+	REQUIRE(made != nullptr);
+	const ObjectID id = made->getID();
+	frames();
+	CHECK(events == std::vector<std::string>{ "EvaOwnerCreated" });
+	CHECK(notes() == 0);
+
+	std::vector<std::uint8_t> bytes;
+	std::string error;
+	REQUIRE_MESSAGE(world.logic->saveSnapshot(bytes, &error), error);
+	REQUIRE_MESSAGE(world.logic->loadSnapshot(bytes, &error), error);
+	frames();
+	REQUIRE(world.logic->findObjectByID(id) != nullptr);
+	REQUIRE(drawables.findByObject(id) != nullptr);
+	CHECK(events == std::vector<std::string>{ "EvaOwnerCreated" });
+	CHECK(notes() == 1);
+
+	REQUIRE(world.unit("TestEvaBeaconImmediate", 'B', 220.0f, 240.0f) != nullptr);
+	frames();
+	CHECK(events == std::vector<std::string>{ "EvaOwnerCreated", "EvaEnemyCreated" });
+	world.logic->setClientHooks(nullptr);
+}
