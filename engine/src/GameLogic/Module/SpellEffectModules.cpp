@@ -521,6 +521,6 @@ void FloodUpdate::xfer(Xfer &x)
 		x.xferObjectID(&r.id);
 		SnapshotXfer::coords(x, r.path);
 		x.xferInt(&r.index);
-		SnapshotXfer::checkRange(r.index, 0, r.path.size(), "a flood member's path index");
+		SnapshotXfer::checkRange(r.index, 0, 0x7FFFFFFF, "a flood member's path index"); // past the path's end it counts on until the killed member is gone (update)
 	});
 }
