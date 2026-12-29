@@ -573,33 +573,28 @@ bool AIQuartermaster::offerToBuild(const Scene &s, int item, Purchase &out) cons
 	{
 		return false;
 	}
-	const AICatalog::Item &what = m_catalog.items()[(size_t)item];
-	const int worker = m_catalog.find(*builder->getTemplate());
-	for (const AICatalog::Offer &o : what.makers)
+	const AICatalog::Offer *o = m_catalog.offerToBuild(item, *builder);
+	if (!o)
 	{
-		if (o.at != worker || o.button->m_command != GUI_COMMAND_DOZER_CONSTRUCT)
+		return false;
+	}
+	out.kind = Purchase::Kind::Build;
+	out.item = item;
+	out.seller = builder->getID();
+	out.slot = o->slot;
+	out.cost = BuildAssistant::calcCostToBuild(*m_catalog.items()[(size_t)item].tmpl, &s.self, builder, -1);
+	if (!free) // in a building it builds: no buttons to ask
+	{
+		out.ready = false;
+		return true;
+	}
+	for (const AIActuator::Button &b : s.act.buttons(builder->getID()))
+	{
+		if (b.slot == o->slot && (b.state == ButtonState::Enabled || b.state == ButtonState::CantAfford))
 		{
-			continue;
-		}
-		out.kind = Purchase::Kind::Build;
-		out.item = item;
-		out.seller = builder->getID();
-		out.slot = o.slot;
-		out.cost = BuildAssistant::calcCostToBuild(*what.tmpl, &s.self, builder, -1);
-		if (!free) // in a building it builds: no buttons to ask
-		{
-			out.ready = false;
+			out.ready = true;
 			return true;
 		}
-		for (const AIActuator::Button &b : s.act.buttons(builder->getID()))
-		{
-			if (b.slot == o.slot && (b.state == ButtonState::Enabled || b.state == ButtonState::CantAfford))
-			{
-				out.ready = true;
-				return true;
-			}
-		}
-		return false;
 	}
 	return false;
 }

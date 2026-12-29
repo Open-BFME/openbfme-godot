@@ -7,6 +7,7 @@
 #include "HudTestUtil.h"
 #include "StealthArena.h"
 
+#include "GameLogic/Module/MaxHealthUpgrade.h"
 #include "GameLogic/SkirmishAI/AIArsenal.h"
 
 #include <cstdlib>
@@ -53,6 +54,32 @@ TEST_CASE("ai arsenal: men, health, reach and pace come from the templates")
 	REQUIRE(horde.men.size() == 1);
 	CHECK(horde.men[0].count == 6);
 	CHECK(horde.health() == 600);
+}
+
+TEST_CASE("ai arsenal: an upgrade that only adds health counts, as the engine adds it")
+{
+	combattest::CombatWorld w(kFighters);
+	MaxHealthUpgrade::registerClass(w.w.modules);
+	const std::string error = w.w.load("Upgrade Upgrade_Hides\n  Type = OBJECT\nEnd\n"
+									   "ChildObject ToughSwordsman Swordsman\n"
+									   "  BuildCost = 100\n"
+									   "  Behavior = MaxHealthUpgrade ModuleTag_Hides\n"
+									   "    TriggeredBy = Upgrade_Hides\n"
+									   "    AddMaxHealth = 50\n"
+									   "  End\n"
+									   "End\n",
+		INI_LOAD_OVERWRITE, "mod.ini");
+	REQUIRE_MESSAGE(error.empty(), error);
+	const UpgradeTemplate *hides = TheUpgradeCenter->findUpgrade("Upgrade_Hides");
+	REQUIRE(hides != nullptr);
+	UpgradeMaskType held{};
+	held.set((unsigned)hides->getMaskBit());
+	CHECK(read(*w.logic, "ToughSwordsman").health() == 100);
+	CHECK(AIArsenal::read(*w.logic, *w.logic->things().findTemplate("ToughSwordsman"), held, false).health() == 150);
+	Object *man = w.unit("ToughSwordsman", 'A', 500, 500);
+	REQUIRE(man != nullptr);
+	man->giveUpgrade("Upgrade_Hides");
+	CHECK(man->getBodyModule()->getMaxHealth() == 150.0f);
 }
 
 TEST_CASE("ai arsenal: the blows on paper are the blows in the engine")

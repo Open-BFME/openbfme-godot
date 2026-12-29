@@ -313,26 +313,23 @@ AIArmyPlanner::Step AIArmyPlanner::toBuild(int item, int depth)
 	const AICatalog::Item &what = m_catalog->items()[(size_t)item];
 	for (const AIHoldings::Worker &w : m_have->workers)
 	{
-		const int kind = m_catalog->find(*w.obj->getTemplate());
-		for (const AICatalog::Offer &o : what.makers)
+		const AICatalog::Offer *o = m_catalog->offerToBuild(item, *w.obj);
+		if (!o)
 		{
-			if (o.at != kind || o.button->m_command != GUI_COMMAND_DOZER_CONSTRUCT)
-			{
-				continue;
-			}
-			step.cost = BuildAssistant::calcCostToBuild(*what.tmpl, m_self, w.obj, -1);
-			step.next.kind = Choice::Kind::Build;
-			step.next.item = item;
-			step.next.cost = step.cost;
-			if (w.free)
-			{
-				const std::vector<AIActuator::Button> buttons = m_act->buttons(w.obj->getID());
-				step.possible = std::any_of(buttons.begin(), buttons.end(), [&](const AIActuator::Button &b) { return b.slot == o.slot && pressable(b.state); });
-				step.next.ready = true;
-				return step;
-			}
-			step.possible = true;
+			continue;
 		}
+		step.cost = BuildAssistant::calcCostToBuild(*what.tmpl, m_self, w.obj, -1);
+		step.next.kind = Choice::Kind::Build;
+		step.next.item = item;
+		step.next.cost = step.cost;
+		if (w.free)
+		{
+			const std::vector<AIActuator::Button> buttons = m_act->buttons(w.obj->getID());
+			step.possible = std::any_of(buttons.begin(), buttons.end(), [&](const AIActuator::Button &b) { return b.slot == o->slot && pressable(b.state); });
+			step.next.ready = true;
+			return step;
+		}
+		step.possible = true;
 	}
 	return step;
 }

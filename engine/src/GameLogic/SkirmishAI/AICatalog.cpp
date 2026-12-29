@@ -18,6 +18,7 @@
 #include "GameLogic/Module/ReplaceSelfUpgrade.h"
 #include "GameLogic/Module/TerrainResourceBehavior.h"
 #include "GameLogic/Module/UpgradeModuleClasses.h"
+#include "GameLogic/Object/Object.h"
 #include "GameLogic/SimMath.h"
 
 #include <algorithm>
@@ -55,6 +56,15 @@ int AICatalog::find(const ThingTemplate &tt) const
 {
 	const auto it = m_byName.find(tt.getFinalOverride()->getName());
 	return it == m_byName.end() ? -1 : it->second;
+}
+
+const AICatalog::Offer *AICatalog::offerToBuild(int item, const Object &worker) const
+{
+	const int at = find(*worker.getTemplate());
+	const std::string set = worker.getCommandSetName();
+	const std::vector<Offer> &makers = m_items[(size_t)item].makers;
+	const auto it = std::find_if(makers.begin(), makers.end(), [&](const Offer &o) { return o.at == at && o.set == set && o.button->m_command == GUI_COMMAND_DOZER_CONSTRUCT; });
+	return it == makers.end() ? nullptr : &*it;
 }
 
 void AICatalog::build(const GameLogic &logic, const PlayerTemplate &faction, const std::vector<std::string> &roots)

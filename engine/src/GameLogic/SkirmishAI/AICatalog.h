@@ -20,6 +20,7 @@
 
 class CommandButton;
 class GameLogic;
+class Object;
 class PlayerTemplate;
 class ThingTemplate;
 class UpgradeTemplate;
@@ -73,6 +74,8 @@ public:
 	const std::vector<Item> &items() const { return m_items; }
 	const std::map<std::string, Upgrade> &upgrades() const { return m_upgrades; }
 	int find(const ThingTemplate &tt) const; ///< -1: not in it
+	// the offer to build `item` in the command set this worker has now (an upgrade may have switched it, with other buttons in the same slots); null: none
+	const Offer *offerToBuild(int item, const Object &worker) const;
 	int pointCost() const { return m_pointCost; } ///< thousandths of a resource: what a middling unit costs for each of its command points
 	const std::vector<std::string> &problems() const { return m_problems; } ///< data that could not be read
 

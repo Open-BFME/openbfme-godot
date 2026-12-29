@@ -16,6 +16,7 @@
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/ExperienceUpgradeModules.h"
 #include "GameLogic/Module/ExtraUpgradeModules.h"
+#include "GameLogic/Module/MaxHealthUpgrade.h"
 #include "GameLogic/Module/SquishCollide.h"
 #include "GameLogic/Module/UpgradeModuleClasses.h"
 #include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
@@ -231,6 +232,10 @@ AIArsenal::Man readMan(GameLogic &logic, const ThingTemplate &named, int count, 
 		if (const auto *body = dynamic_cast<const ActiveBodyModuleData *>(d))
 		{
 			health = SimMath::addf32(health, body->m_maxHealth);
+		}
+		else if (const auto *more = dynamic_cast<const MaxHealthUpgradeModuleData *>(d))
+		{
+			health = switchedOn(*more, held) ? SimMath::addf32(health, more->m_addMaxHealth) : health;
 		}
 		else if (const auto *weapons = dynamic_cast<const WeaponSetUpgradeModuleData *>(d))
 		{
