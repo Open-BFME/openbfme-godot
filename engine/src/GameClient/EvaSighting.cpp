@@ -22,6 +22,7 @@
 namespace
 {
 const char kStop[] = "[S-7774] the sighting announcements (RW 0x678C69) do not save which objects were announced: a loaded game may announce them again";
+const char kStopBfme1[] = "[S-7774] BFME1's EvaEnemyUnitSightedEvent is not read: how BFME1 announces a sighted enemy unit is unverified";
 
 bool isKind(const Object &o, int bit)
 {
@@ -238,6 +239,10 @@ void EvaSighting::onUncovered(const Context &ctx, Drawable &d)
 		return;
 	}
 	ctx.logic.noteStop(kStop);
+	if (!EvaDamage::templateEvent(*tt, "EvaEnemyUnitSightedEvent").empty()) // Bfme1ObjectFields.inc: a field of BFME1's templates only
+	{
+		ctx.logic.noteStop(kStopBfme1);
+	}
 	if (EvaDamage::isVisibleTo(ctx.logic, *obj, ctx.local, true))
 	{
 		if (!obj->isEffectivelyDead())

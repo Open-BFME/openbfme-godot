@@ -27,7 +27,8 @@
 // when it is uncovered, not when it is enslaved; the closest own object is searched in the player's teams, not in the partition (equal distances: the first
 // one met); of several objects uncovered at once the first in the order of the drawable slots speaks; the shroud of another point of view (an observer's switch) uncovers nothing;
 // the sites that cover a new object's drawable because its producer is in the fog (RW 0x862C13, RW 0x87036A, RW 0x8A27CF) and RW 0x462BAE / 0x462BEF are not
-// ported: the object's own shroud status decides.
+// ported: the object's own shroud status decides. BFME1 is left out: its templates name the unit's event EvaEnemyUnitSightedEvent, and when BFME1 announces it
+// is unverified, so it is not read (noted at run time).
 #pragma once
 
 #include "Common/INIDataTypes.h"

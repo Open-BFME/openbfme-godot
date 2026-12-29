@@ -375,3 +375,38 @@ TEST_CASE("EvaSighting retail: an enemy soldier in the fog that a scout uncovers
 	pass();
 	CHECK(orcSaid() == 1);
 }
+
+TEST_CASE("EvaSighting: BFME1's own unit event is not read, and that is noted (S-7774)")
+{
+	for (const bool named : { true, false })
+	{
+		CAPTURE(named);
+		logictest::LogicWorld lw(RandomAlgorithm::ZH_CarryChain, nullptr, true);
+		REQUIRE_MESSAGE(lw.loadError.empty(), lw.loadError);
+		const std::string err = lw.w.load(std::string("Object Bfme1Orc\n  KindOf = INFANTRY SELECTABLE\n  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 100\n  End\n") +
+				(named ? "  EvaEnemyUnitSightedEvent = OrcSighted\n" : "") + "End\n", INI_LOAD_OVERWRITE, "bfme1_orc.ini");
+		REQUIRE_MESSAGE(err.empty(), err);
+		ArchiveW3DFileSource source(lw.w.fx.fsys);
+		WW3DAssetManager assets(source);
+		DrawableManager drawables(assets, *lw.logic);
+		ClientEventRecorder recorder(*lw.logic);
+		lw.logic->setClientHooks(&recorder);
+		while (lw.logic->getFrame() < 6u) // RW 0x678CC0
+		{
+			lw.logic->runLogicFrame();
+		}
+		Object *orc = lw.make("Bfme1Orc", lw.teamOf("Bob"));
+		REQUIRE(orc != nullptr);
+		drawables.applyEvents(recorder.take());
+		Drawable *d = drawables.findByObject(orc->getID());
+		REQUIRE(d != nullptr);
+		int said = 0;
+		const EvaSighting::Context ctx{ *lw.logic, drawables, lw.players.findPlayerWithName("Alice"), nullptr, 1100.0f,
+			[&said](const std::string &, const Coord3D &, const Coord3D &) { ++said; return true; } };
+		EvaSighting::onUncovered(ctx, *d);
+		CHECK(said == 0);
+		const auto &stops = lw.logic->report().stops;
+		CHECK(std::count_if(stops.begin(), stops.end(), [](const std::string &l) { return l.rfind("[S-7774] BFME1", 0) == 0; }) == (named ? 1 : 0));
+		lw.logic->setClientHooks(nullptr);
+	}
+}
