@@ -14,22 +14,36 @@ namespace
 const int kSpreadCells = 10000; // 50 cells each way
 } // namespace
 
-int Pathfinder::adjustDestinationCells(const PathfindObject &obj, const ICoord2D &cell, PathfindLayerEnum layer, int radius, bool center)
+int Pathfinder::adjustDestinationCells(const PathfindObject &obj, const PathfindLocomotorInfo &loco, const Coord3D &dest, const ICoord2D &cell, PathfindLayerEnum layer,
+	int radius, bool center)
 {
 	const int retail = m_config.adjustDestinationLimit;
-	// only where other units are in the way: a place the terrain refuses keeps retail's search, so an order onto land does not send a ship far along the shore
-	if (!m_uberLimits || !checkDestination(&obj, cell.x, cell.y, layer, radius, center, nullptr, true))
+	// Enhanced-only: a move order's search alone; a unit that corrects its own place (AIMove, the melee back-off, a rally point) keeps retail's
+	if (!m_uberLimits || !m_spreadOrder)
+	{
+		return retail;
+	}
+	// only where other units are in the way: a place the terrain refuses keeps retail's search, so an order onto land does not send a ship far along the shore.
+	// checkDestination knows no surfaces, so the unit's own locomotor is asked too: may it stand there, and is there a way (not for an aircraft: checkForAdjust)
+	if (!checkDestination(&obj, cell.x, cell.y, layer, radius, center, nullptr, true) ||
+		(!obj.isKindOf(PK_AIRCRAFT) && !quickDoesPathExist(obj, &obj.getPosition(), &dest, &loco)))
 	{
 		return retail;
 	}
 	return std::max(retail, kSpreadCells);
 }
 
-bool Pathfinder::adjustDestinationFacing(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest, const Coord3D *groupDest, float heading)
+bool Pathfinder::adjustDestinationForOrder(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest, const Coord3D *groupDest, const float *heading)
 {
-	const float turned = SimMath::mulf32((float)headingCode(heading), 0.5235988f); // the angle the reservation will have (RW 0x8E1AEC)
-	m_spreadHeading = &turned;
+	if (!m_uberLimits)
+	{
+		return adjustDestination(obj, loco, dest, groupDest);
+	}
+	const float turned = heading ? SimMath::mulf32((float)headingCode(*heading), 0.5235988f) : 0.0f; // the angle the reservation will have (RW 0x8E1AEC)
+	m_spreadOrder = true;
+	m_spreadHeading = heading ? &turned : nullptr;
 	const bool found = adjustDestination(obj, loco, dest, groupDest);
+	m_spreadOrder = false;
 	m_spreadHeading = nullptr;
 	return found;
 }

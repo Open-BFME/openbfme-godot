@@ -102,7 +102,7 @@ Coord3D AIGroup::computeIndividualDestination(const Coord3D &groupDest, Object &
 	if (world && world->mapReady() && ai && ai->isDoingGroundMovement())
 	{
 		Pathfinder &pf = world->pathfinder();
-		pf.adjustDestination(world->adapterFor(obj), ai->locomotorInfo(), &dest, &groupDest);
+		pf.adjustDestinationForOrder(world->adapterFor(obj), ai->locomotorInfo(), &dest, &groupDest);
 		pf.updateGoal(world->adapterFor(obj), &dest, LAYER_GROUND);
 	}
 	return dest;
@@ -499,7 +499,7 @@ void AIGroup::planningMoveToPosition(const Coord3D &pos, bool attackMove, Comman
 			{
 				// Enhanced: the place is looked for and reserved at one heading, so the reserved rectangles do not overlap (docs/UBER.md, SPREAD)
 				const float heading = SimMath::pc24Add(ObjectKnockback::relativeAngle2D(*o, p), o->getOrientation());
-				if (!pf.adjustDestinationFacing(adapter, ai->locomotorInfo(), &p, &pos, heading))
+				if (!pf.adjustDestinationForOrder(adapter, ai->locomotorInfo(), &p, &pos, &heading))
 				{
 					p = pos;
 				}
@@ -518,7 +518,7 @@ void AIGroup::planningMoveToPosition(const Coord3D &pos, bool attackMove, Comman
 				}
 				continue;
 			}
-			if (!pf.adjustDestination(adapter, ai->locomotorInfo(), &p, &pos))
+			if (!pf.adjustDestinationForOrder(adapter, ai->locomotorInfo(), &p, &pos))
 			{
 				p = pos;
 			}

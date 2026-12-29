@@ -716,7 +716,11 @@ later one computes.
   (RW 0x94DF97). Faithful keeps that.
 - Uber tries up to 10,000 cells (50 each way) when other units, not the
   terrain, are what makes the point unsuitable. An order to a point the
-  terrain refuses keeps retail's search.
+  unit cannot stand on or reach (a ship onto land, infantry into deep
+  water, a plateau without a way up) keeps retail's search.
+- Only a group's move order searches further. A unit that corrects its own
+  place (the start of a move, the melee back-off, a rally point) keeps
+  retail's search.
 - A ship, siege engine or other LARGE_RECTANGLE_PATHFIND unit of a player's
   move order looks for its place, reserves it and stops at one heading (one
   of the 12 a reservation has), so its hull lies where it was reserved. A

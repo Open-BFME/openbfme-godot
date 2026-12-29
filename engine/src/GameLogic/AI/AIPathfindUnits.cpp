@@ -1727,7 +1727,7 @@ bool Pathfinder::adjustDestination(PathfindObject &obj, const PathfindLocomotorI
 		*dest = found;
 		return true;
 	}
-	int limit = adjustDestinationCells(obj, cell, layer, iRadius, center); // retail's limit in Original
+	int limit = adjustDestinationCells(obj, loco, *dest, cell, layer, iRadius, center); // retail's limit in Original
 	int d = 1;
 	int ring = 4;
 	// RW 0x6FA34D / 0x6FA350: the offsets start at the centre once, before the loop (head RW 0x6FA363, back edge RW 0x6FA509), so each layer goes on from
