@@ -731,7 +731,13 @@ bool LiveFX::waitsForDrawable(const Pending &p, UnsignedInt shownFrame) const
 	const bool readsDrawable = e.kind == FXEvent::OBJECT_FX || e.kind == FXEvent::WEAPON_FIRE_FX
 		|| (e.kind == FXEvent::POSITION_FX && (e.drawablePosition || e.drawableMatrix));
 	// once the effect's own frame is shown the object's creation is applied too: no drawable then means none is coming (a dead object's), and the wait ends
-	return readsDrawable && shownFrame < e.frame && p.primary && p.primary->drawable && !m_game.drawables().findByObject(e.primary);
+	if (!readsDrawable || shownFrame >= e.frame)
+	{
+		return false;
+	}
+	const auto missing = [&](const std::shared_ptr<Captured> &o) { return o && o->drawable && !m_game.drawables().findByObject(o->id); };
+	// doFXObj reads bones of the second object too (ParticleSystem's CreateBoneAtTarget and TargetBoneOverride, RW 0x5E1270)
+	return missing(p.primary) || (e.kind == FXEvent::OBJECT_FX && missing(p.secondary));
 }
 
 void LiveFX::flushPending()

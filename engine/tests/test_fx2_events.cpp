@@ -1455,20 +1455,37 @@ TEST_CASE("fx2 retail: FXWAIT an effect on an object whose creation is not prese
 		CHECK(probe->calls[1].pos.y == d->getPosition()->y);
 		CHECK(probe->calls[1].pos.z == d->getPosition()->z);
 
+		// the second object of an OBJECT_FX (the attacker of a damage effect) is waited for as well: the first one is shown already
+		Object *attacker = game.createObject("GondorFighter", player, Coord3D{ 1550.0f, 1500.0f, 0.0f }, 0.0f, &err);
+		REQUIRE_MESSAGE(attacker != nullptr, err);
+		FXEvent second = FXEventLog::objectEvent(FXEvent::OBJECT_FX, "WaitSecond", game.logic().getFrame(), fxName, *unit);
+		second.secondary = attacker->getID();
+		game.logic().fxEvents().emit(second);
+		fx.flushPending();
+		CHECK(fx.pendingEvents() == 1u);
+		CHECK(fx.stats().played.count("WaitSecond") == 0u);
+		game.advance(0.2);
+		REQUIRE(game.drawables().findByObject(attacker->getID()) != nullptr);
+		fx.flushPending();
+		CHECK(fx.stats().played.count("WaitSecond") == 1u);
+
 		// an object that is gone before it was ever shown: the wait ends with the frame of the effect, as a skipped call
 		Object *brief = game.createObject("GondorFighter", player, Coord3D{ 1600.0f, 1500.0f, 0.0f }, 0.0f, &err);
 		REQUIRE_MESSAGE(brief != nullptr, err);
 		const ObjectID briefId = brief->getID();
 		game.logic().fxEvents().emit(FXEventLog::drawablePositionEvent("WaitGone", game.logic().getFrame(), fxName, *brief, 1.0f));
 		game.logic().destroyObject(brief);
-		for (int i = 0; i < 4; ++i)
-		{
-			fx.flushPending();
-			game.advance(0.2);
-		}
+		game.logic().processDestroyList(); // deleted in the frame of its creation
 		fx.flushPending();
+		CHECK(fx.pendingEvents() == 1u);
+		CHECK(fx.stats().skipped.empty());
+		game.advance(0.2);
 		CHECK(game.drawables().findByObject(briefId) == nullptr);
+		fx.flushPending();
 		CHECK(fx.pendingEvents() == 0u);
+		CHECK(fx.stats().played.count("WaitGone") == 0u);
+		REQUIRE(fx.stats().skipped.count("PositionFX without a drawable") == 1u);
+		CHECK(fx.stats().skipped.at("PositionFX without a drawable") == 1u);
 
 		// a loaded save's catch-up drops the waiting effects too
 		Object *late = game.createObject("GondorFighter", player, Coord3D{ 1700.0f, 1500.0f, 0.0f }, 0.0f, &err);
