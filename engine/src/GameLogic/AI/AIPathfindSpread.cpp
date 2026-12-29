@@ -33,6 +33,17 @@ int Pathfinder::adjustDestinationCells(const PathfindObject &obj, const Pathfind
 	return std::max(retail, kSpreadCells);
 }
 
+float Pathfinder::spreadHeading(const PathfindObject &obj, const ICoord2D &cell)
+{
+	// the cell the unit stands on is reserved as it stands, whatever heading is asked for (updateGoalAngle, RW 0x8E24D3's same-cell rule)
+	const UnitRecord *u = indexedUnit(obj.getID());
+	if (u && u->pos.occupied && u->pos.cell.x == cell.x && u->pos.cell.y == cell.y)
+	{
+		return SimMath::mulf32((float)headingCode(obj.getOrientation()), 0.5235988f);
+	}
+	return *m_spreadHeading;
+}
+
 bool Pathfinder::adjustDestinationForOrder(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest, const Coord3D *groupDest, const float *heading)
 {
 	if (!m_uberLimits)

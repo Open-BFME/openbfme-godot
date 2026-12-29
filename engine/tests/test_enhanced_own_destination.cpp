@@ -205,3 +205,37 @@ TEST_CASE("enhanced own destination: a point the unit cannot stand on or reach k
 	unit.pos = Coord3D{ 535.0f, 505.0f, 0.0f };
 	CHECK(pf.adjustDestinationForOrder(unit, pathtest::groundLoco(), &plateau));
 }
+
+TEST_CASE("enhanced own destination: the cell a large unit stands on is tested as it will be reserved, at the heading the unit has")
+{
+	pathtest::SyntheticTerrain terrain(100, 100);
+	pathtest::TestWorld world;
+	Pathfinder pf(pathtest::testConfig(), &world);
+	pf.newMap(terrain);
+	pf.setUberLimits(true);
+	pathtest::TestObject ship; // 20 x 4 cells, along x
+	ship.id = 4;
+	ship.pos = Coord3D{ 505.0f, 505.0f, 0.0f };
+	ship.mobile = true;
+	ship.kinds = { PK_LARGE_RECTANGLE_PATHFIND };
+	ship.geometry.type = PATHFIND_GEOMETRY_BOX;
+	ship.geometry.majorRadius = 100.0f;
+	ship.geometry.minorRadius = 20.0f;
+	world.objects[4] = &ship;
+	pf.updatePos(ship);
+	pathtest::TestObject other; // its place lies under the bow, clear of the ship once that has turned along y
+	other.id = 5;
+	other.pos = Coord3D{ 565.0f, 505.0f, 0.0f };
+	other.mobile = true;
+	other.geometry.type = PATHFIND_GEOMETRY_SPHERE;
+	other.geometry.majorRadius = 5.0f;
+	world.objects[5] = &other;
+	pf.updateGoal(other, &other.pos, LAYER_GROUND);
+
+	const float north = 1.5707964f;
+	Coord3D dest = ship.pos;
+	CHECK(pf.adjustDestinationForOrder(ship, pathtest::groundLoco(), &dest, nullptr, &north));
+	pf.updateGoalAngle(ship, &dest, north, LAYER_GROUND);
+	CHECK(shared(pf, OCC_GROUND_GOAL) == 0);
+	CHECK(pf.goalAngle(4) == 1.5707964f);
+}

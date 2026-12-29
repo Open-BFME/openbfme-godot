@@ -1066,7 +1066,7 @@ bool Pathfinder::checkDestination(const PathfindObject *obj, int cellX, int cell
 		}
 		const PathfindMovement mv = makeMovement(obj, PathfindLocomotorInfo{ 0xFFFFFFFFu, false, false }); // the same for every cell (lane PATHPERF-1: built once)
 		const ICoord2D centre{ cellX, cellY };
-		return PathfindRectangle::fill(centre, w, h, m_spreadHeading ? *m_spreadHeading : goalAngle(obj->getID()), [&](int x, int y) {
+		return PathfindRectangle::fill(centre, w, h, m_spreadHeading ? spreadHeading(*obj, centre) : goalAngle(obj->getID()), [&](int x, int y) {
 			const PathfindCell *cell = getCell(layer, x, y); // RW 0x6ECD9C: no cell there, nothing to ask
 			return cell && blockerCallback(obj, cell, out, false, ignoreId, ignoreUnits, &mv, isHuman) ? 1 : 0;
 		}) == 0;

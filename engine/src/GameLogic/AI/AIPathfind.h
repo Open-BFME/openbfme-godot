@@ -1685,6 +1685,7 @@ private:
 		bool center);
 	bool m_spreadOrder = false;
 	const float *m_spreadHeading = nullptr;
+	float spreadHeading(const PathfindObject &obj, const ICoord2D &cell); // the heading a place at `cell` will be reserved with
 	static int headingCode(float angle); // RW 0x8E1A99, for AIPathfindSpread.cpp
 	int m_uberSearchCap = 0x7fffffff; // lane PERF-HD: the cap of the search being served (kUberSearchFloor .. the budget left); no cap outside the queue
 	int m_uberSearchAllocs = 0;       // lane PERF-HD: the cells the search being served closed (markClosed) or walked (examineShortcutCell), against the cap
