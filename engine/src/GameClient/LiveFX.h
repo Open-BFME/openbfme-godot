@@ -68,7 +68,8 @@ public:
 	// effect will read of its objects (position, transform, conditions, owner, relationship, kinds, radius, drawable, the list's object filters) and queues
 	// it; flushPending plays the queue on the render side at a worker-idle point, in call order
 	void onFXEvent(const FXEvent &event) override;
-	// plays the queued logic effects and entering-state effects, in order (the render side, while the logic is idle)
+	// plays the queued logic effects and entering-state effects, in order (the render side, while the logic is idle). An effect that reads the drawable of an
+	// object whose creation is not presented yet stays queued until the drawable is there, at the latest until the effect's own frame is presented
 	void flushPending();
 	size_t pendingEvents() const { return m_pending.size() + m_pendingStates.size(); }
 	// lane SAVE-2: drops the queued effects unplayed (a loaded save's catch-up: the frames before the saved one are not shown); returns how many
@@ -169,6 +170,7 @@ private:
 		FXEvent event;
 		std::shared_ptr<Captured> primary, secondary;
 	};
+	bool waitsForDrawable(const Pending &p, UnsignedInt shownFrame) const;
 	void play(const Pending &p);
 	void playTransitionSystem(const FXEvent &e); // lane FX-4
 	bool playEnteringStateFX(DrawableID id, const std::string &fx);
