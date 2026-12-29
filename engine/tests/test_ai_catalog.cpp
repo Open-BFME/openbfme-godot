@@ -1,0 +1,46 @@
+// OpenBFME unit tests. GPL-3.0.
+// AICatalog (Commander v2): what a faction can have is read from whatever the loaded data holds, a mod's included.
+
+#include "doctest.h"
+
+#include "CombatTestUtil.h"
+
+#include "Common/PlayerTemplate.h"
+#include "GameLogic/Module/UpgradeModuleClasses.h"
+#include "GameLogic/SkirmishAI/AICatalog.h"
+
+#include <string>
+#include <vector>
+
+TEST_CASE("ai catalog: a command set upgrade that names no set adds none, with and without a set of the object's own")
+{
+	combattest::CombatWorld w;
+	UpgradeModuleClasses::registerAll(w.w.modules);
+	const std::string error = w.w.load("Upgrade Upgrade_Any\n  Type = OBJECT\nEnd\nUpgrade Upgrade_Other\n  Type = OBJECT\nEnd\n"
+									   "ChildObject BareSwordsman Swordsman\n"
+									   "  Behavior = CommandSetUpgrade ModuleTag_NoSet\n"
+									   "    TriggeredBy = Upgrade_Any\n"
+									   "  End\n"
+									   "End\n"
+									   "ChildObject SetSwordsman Swordsman\n"
+									   "  CommandSet = OwnSet\n"
+									   "  Behavior = CommandSetUpgrade ModuleTag_NoSet\n"
+									   "    TriggeredBy = Upgrade_Any\n"
+									   "  End\n"
+									   "  Behavior = CommandSetUpgrade ModuleTag_OtherSet\n"
+									   "    TriggeredBy = Upgrade_Other\n"
+									   "    CommandSet = OtherSet\n"
+									   "  End\n"
+									   "End\n",
+		INI_LOAD_OVERWRITE, "mod.ini");
+	REQUIRE_MESSAGE(error.empty(), error);
+	AICatalog catalog;
+	catalog.build(*w.logic, PlayerTemplate(), { "BareSwordsman", "SetSwordsman" });
+	REQUIRE(catalog.items().size() == 2);
+	CHECK(catalog.items()[0].sets.empty());
+	CHECK(catalog.items()[0].setUpgrades.empty());
+	CHECK(catalog.items()[1].sets == std::vector<std::string>{ "OwnSet", "OtherSet" });
+	REQUIRE(catalog.items()[1].setUpgrades.size() == 1);
+	CHECK(catalog.items()[1].setUpgrades.begin()->first == "OtherSet");
+	CHECK(catalog.items()[1].setUpgrades.begin()->second == std::vector<std::string>{ "Upgrade_Other" });
+}

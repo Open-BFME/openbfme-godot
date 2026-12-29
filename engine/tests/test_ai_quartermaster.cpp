@@ -9,6 +9,8 @@
 
 #include "Common/Player.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
 #include "GameLogic/Economy.h"
 #include "GameLogic/Object/Object.h"
 
@@ -111,6 +113,41 @@ TEST_CASE("ai quartermaster retail: the plan is state, and its numbers have limi
 	std::string error;
 	CHECK_FALSE(g.logic().saveSnapshot(saved, &error)); // the same check reads and writes
 	CHECK(error.find("commander: a number of the plan -1 is outside 0 .. 100000") != std::string::npos);
+}
+
+TEST_CASE("ai quartermaster: a save with many places where nothing came to stand loads again")
+{
+	XferSave empty;
+	AIQuartermaster().xfer(empty);
+	const size_t numbers = AIPlan::fields().size() * 4 + 4; // the plan and the count of the (no) roots come before the places
+	const std::vector<std::uint8_t> &e = empty.data();
+	REQUIRE(e.size() == numbers + 4 + 2 * 14 + 4 + 3 * 8); // no places, two looks for one, how long hands were short, three purses
+	XferSave places;
+	std::uint32_t count = 200;
+	places.xferUnsignedInt(&count);
+	for (std::uint32_t i = 0; i < count; ++i)
+	{
+		float x = (float)(10 * i), y = 5.0f;
+		std::uint32_t frame = 100 + i;
+		std::string nothing; // the name of what should have risen is cleared when it did not
+		ObjectID worker = (ObjectID)7;
+		std::int32_t shunned = 100;
+		places.xferReal(&x);
+		places.xferReal(&y);
+		places.xferUnsignedInt(&frame);
+		places.xferAsciiString(&nothing);
+		places.xferObjectID(&worker);
+		places.xferInt(&shunned);
+	}
+	std::vector<std::uint8_t> saved(e.begin(), e.begin() + (std::ptrdiff_t)numbers);
+	saved.insert(saved.end(), places.data().begin(), places.data().end());
+	saved.insert(saved.end(), e.begin() + (std::ptrdiff_t)numbers + 4, e.end());
+	AIQuartermaster loaded;
+	XferLoad load(saved);
+	REQUIRE_NOTHROW(loaded.xfer(load));
+	XferSave again;
+	loaded.xfer(again);
+	CHECK(again.data() == saved);
 }
 
 TEST_CASE("ai spellbook retail: it saves for the power it wants and buys the cheapest way to it")

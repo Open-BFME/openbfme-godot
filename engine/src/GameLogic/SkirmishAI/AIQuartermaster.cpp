@@ -866,7 +866,7 @@ void AIQuartermaster::xfer(Xfer &x)
 		plan.*(f.value) = v;
 	}
 	AIXfer::strings(x, m_roots);
-	x.xferVectorSize(m_sites, 24);
+	x.xferVectorSize(m_sites, 21); // the place, the frame, an empty name (its length byte), the worker, the distance
 	for (Site &site : m_sites)
 	{
 		x.xferReal(&site.place.x);

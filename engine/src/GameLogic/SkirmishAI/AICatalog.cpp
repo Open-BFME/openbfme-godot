@@ -109,7 +109,7 @@ void AICatalog::build(const GameLogic &logic, const PlayerTemplate &faction, con
 			else if (const auto *set = dynamic_cast<const CommandSetUpgradeModuleData *>(d))
 			{
 				addOnce(item.sets, set->m_commandSet);
-				if (set->m_commandSet != item.sets.front())
+				if (!set->m_commandSet.empty() && set->m_commandSet != item.sets.front()) // a mod's may have CommandButtons only (edain-unchained)
 				{
 					for (const std::string &trigger : set->m_triggeredBy)
 					{
