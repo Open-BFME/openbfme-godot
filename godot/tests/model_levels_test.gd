@@ -1,6 +1,6 @@
 ## The lighter versions of horde members' models (W3DInstancer.set_level_models, engine/src/Libraries/WWVegas/WW3D2/modellevels.h, stop S-7777). A
 ## Corsair of Umbar (1604 / 1036 / 534 triangles) stands at the distances where its version changes: each instance is drawn once, with the most detailed
-## version whose average triangle covers a pixel. Then the render scale, a second camera, a part an upgrade hides, the outline behind buildings,
+## version whose average triangle covers 4 pixels. Then the render scale, a second camera, a part an upgrade hides, the outline behind buildings,
 ## lighter files with other materials, the shadow's version, and an asset pack that replaces the full model only.
 ##
 ##   ROTWK_INSTALL=... BFME2_INSTALL=... godot --path godot --script res://tests/model_levels_test.gd (the choice runs at frame_pre_draw: it needs a
@@ -114,6 +114,7 @@ func _case_distance(fs: RefCounted) -> void:
 	var triangles: Array = report.levels.map(func(l): return l.triangles)
 	_check(triangles == [1604, 1036, 534] and report.levels.all(func(l): return l.used), "three versions %s" % [report.levels])
 	var from: Array = report.levels.map(func(l): return l.pixels_per_unit) # the scale each version starts at
+	_check(from.map(func(f): return roundi(f * 100.0)) == [353, 294, 214], "the average triangle covers 4 pixels at %s pixels per unit" % [from])
 	var near: float = SIZE / 2.0 / from[0]
 	var mid: float = SIZE / 2.0 / from[1]
 	var glows: int = report.draw_items - 1 # his body is solid; the blended parts are drawn with the full model at any distance

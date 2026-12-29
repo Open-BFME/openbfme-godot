@@ -104,7 +104,7 @@ W3DStopHit W3D_Model_Levels_Stop()
 {
 	W3DStopHit h;
 	h.Id = "S-7777";
-	h.Message = W3D_Stop_Message("S-7777", "horde members are drawn with the M or L version of their model where the full model's triangles are smaller than a pixel "
+	h.Message = W3D_Stop_Message("S-7777", "horde members are drawn with the M or L version of their model where the full model's triangles are smaller than 4 pixels "
 		"(shadows: than a texel of the shadow map); retail draws one version for the whole game");
 	return h;
 }
@@ -121,17 +121,17 @@ bool ModelLevels::Add(std::size_t triangles, double area)
 	return true;
 }
 
-double ModelLevels::PixelsPerUnit(int level) const
+double ModelLevels::PixelsPerUnit(int level, double pixels) const
 {
-	return level >= 0 && level < Levels ? std::sqrt(PixelsPerUnit2[level]) : 0.0;
+	return level >= 0 && level < Levels ? std::sqrt(PixelsPerUnit2[level] * pixels) : 0.0;
 }
 
-int ModelLevels::Choose(double pixelsPerUnit) const
+int ModelLevels::Choose(double pixelsPerUnit, double pixels) const
 {
 	const double scale = pixelsPerUnit * pixelsPerUnit;
 	for (int level = 0; level < Levels; ++level)
 	{
-		if (scale >= PixelsPerUnit2[level])
+		if (scale >= PixelsPerUnit2[level] * pixels)
 		{
 			return level;
 		}
