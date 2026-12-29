@@ -254,7 +254,10 @@ def test_the_workflow_passes_the_public_policy_and_is_dispatch_or_release_call_o
     keyed = [(j, st["name"]) for j, job in doc["jobs"].items() for st in job.get("steps", []) if "secrets." in str(st)]
     assert keyed == [("macos", "Build the package (package_macos.py)")]
     assert "actions/cache" not in text, "no caches"
-    assert set(doc[True]["workflow_dispatch"]["inputs"]) == {"platform", "commit", "version", "request"}
+    assert set(doc[True]["workflow_dispatch"]["inputs"]) == {"platform", "commit", "version", "request", "macos_runner"}
+    assert doc[True]["workflow_dispatch"]["inputs"]["macos_runner"]["default"] == "github"
+    assert doc[True]["workflow_dispatch"]["inputs"]["macos_runner"]["options"] == ["github", "blacksmith"]
+    assert doc[True]["workflow_call"]["inputs"]["macos_runner"]["default"] == "github"
 
 
 def test_the_workflow_matches_what_actions_build_accepts():
@@ -269,5 +272,28 @@ def test_the_workflow_matches_what_actions_build_accepts():
         # the inputs reach the scripts through the environment only (no ${{ }} inside a run: block)
         for s in job["steps"]:
             assert "${{" not in s.get("run", ""), (platform, s.get("name"))
-    assert doc["jobs"]["macos"]["runs-on"] == "blacksmith-6vcpu-macos-15"
+    assert doc["jobs"]["macos"]["runs-on"] == public_workflows.BLACKSMITH_MACOS_FALLBACK
     assert "pdb" not in json.dumps(doc["jobs"]["windows"]["steps"][-1]).lower(), "the private PDB is never uploaded"
+
+
+def test_macos_falls_back_to_blacksmith_once_when_github_runner_is_unavailable(world):
+    r = released(world, OPENBFME_RELEASE_MAC_BUILDER="actions", FAKE_GH_FAULT="actions-macos-runner-unavailable")
+    assert r.returncode == 0 and "AUTORELEASE OK v0.4.5" in r.stdout, r.stdout + r.stderr
+    assert "GitHub macos-15 runner unavailable" in r.stdout and "retrying once on blacksmith-6vcpu-macos-15" in r.stdout
+    runs = sorted(gh_state(world)["runs"].values(), key=lambda x: x["id"])
+    assert len(runs) == 2
+    assert runs[0]["_inputs"]["macos_runner"] == "github" and runs[0]["conclusion"] == "cancelled"
+    assert runs[1]["_inputs"]["macos_runner"] == "blacksmith" and runs[1]["conclusion"] == "success"
+    assert runs[0]["_inputs"]["request"] != runs[1]["_inputs"]["request"]
+    assert world.remote_refs("refs/heads/staging/*") == ""
+
+
+@pytest.mark.parametrize("fault,expected_runs", [
+    ("actions-macos-runner-unavailable-both", 2),
+    ("actions-macos-cancelled-mid-run", 1),
+])
+def test_macos_fallback_fails_closed_after_one_retry_or_mid_run_cancel(world, fault, expected_runs):
+    r = released(world, OPENBFME_RELEASE_MAC_BUILDER="actions", FAKE_GH_FAULT=fault)
+    assert r.returncode == 1 and "concluded cancelled" in r.stdout, r.stdout + r.stderr
+    assert len(gh_state(world)["runs"]) == expected_runs
+    assert nothing_published(world)

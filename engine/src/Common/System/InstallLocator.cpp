@@ -702,7 +702,8 @@ InstallCheck checkInstall(const std::string &game, const std::string &root, cons
 		if (it.depth() >= kMaxDepth - 1)
 			it.disable_recursion_pending(); // a/b/x.big is listed, a/b/c/ is not entered
 		std::error_code entryError;
-		if (!it->is_regular_file(entryError) || lower(it->path().extension().u8string()) != ".big")
+		if (!it->is_regular_file(entryError) || lower(it->path().extension().u8string()) != ".big"
+			|| PathIO::isMacOSMetadataFile(it->path()))
 			continue;
 		// lane CONTRIB-1: the path below the folder as listed (fs::relative resolves symlinks: a folder of symlinked archives read as holding none)
 		onDisk[normalizedKey(it->path().lexically_relative(base).u8string())] = it->file_size(entryError);

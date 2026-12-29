@@ -35,7 +35,7 @@ Run that command from the repository root on Linux (or another POSIX test host),
 ```json
 {"v":1,"install":"<32 hex>","nick":"Elrond","client":{"platform":"linux","version":"<game version>"},"mode":"faithful","size":"1v1","factions":["FactionMen"]}
 ```
-`mode`: `faithful` (Normal) or `uber` (the player's Uber performance mode option). `size`: `1v1` / `2v2`. `factions`: PlayerTemplate names, or
+`mode`: `faithful` (shown as Original) or `uber` (shown as Enhanced; the player's game mode option). `size`: `1v1` / `2v2`. `factions`: PlayerTemplate names, or
 `["random"]` (1 .. 32 entries). Answer: 201 `{"v":1,"ticket":"<id>","poll_after_s":2}` (`poll_after_s` 1 .. 60; one outside it, or not a whole number, ends the search as a protocol error).
 
 `GET /qm/tickets/<ticket>` every `poll_after_s` (an answer may carry a new `poll_after_s`; without one the client keeps the last one it was given):

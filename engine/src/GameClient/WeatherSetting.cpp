@@ -285,7 +285,7 @@ std::string mapDirectoryOf(const std::string &mapDir)
 			c = '\\';
 		}
 	}
-	if (AsciiStringUtil::compareNoCase(d.substr(0, 5), "maps\\") != 0)
+	if (AsciiStringUtil::compareNoCase(d.substr(0, 5), "maps\\") != 0 && AsciiStringUtil::compareNoCase(d.substr(0, 14), "userdata\\maps\\") != 0)
 	{
 		d = "maps\\" + d;
 	}

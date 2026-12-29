@@ -638,6 +638,8 @@ set(OPENBFME_GODOT_BIN "${CMAKE_CURRENT_SOURCE_DIR}/../godot/bin" CACHE PATH "Op
 add_library(openbfme SHARED
     src/GodotDevice/register_types.cpp
     src/GodotDevice/GodotRetailFileSystem.cpp
+    src/GodotDevice/GodotRenderThread.cpp
+    src/GodotDevice/GodotShaderWarmup.cpp
     src/GodotDevice/GodotW3DModelBuilder.cpp
     src/GodotDevice/GodotW3DMaterial.cpp
     src/GodotDevice/GodotW3DInstancer.cpp

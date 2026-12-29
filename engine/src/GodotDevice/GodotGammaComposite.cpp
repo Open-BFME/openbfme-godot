@@ -2,6 +2,8 @@
 
 #include "GodotDevice/GodotGammaComposite.h"
 
+#include "GodotDevice/GodotRenderThread.h"
+
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/compositor.hpp>
 #include <godot_cpp/classes/engine.hpp>
@@ -124,14 +126,16 @@ std::atomic<int64_t> g_copiesLive{ 0 }; // review r4: sample copies currently he
 Ref<GammaCompositeEffect> g_encode;
 Ref<GammaCompositeEffect> g_decode;
 
-// lane GPUPERF-1: per render target, the grade that took this frame's decode over, and the frames whose decode it did
-struct Deferred
+// lane GPUPERF-1: the viewports whose decode their grade takes over. The main thread collects them for the frame it prepares (g_requests); frameBegin
+// hands them, with the commands of that frame, to the render thread, which may be a frame behind: a frame's decode and grade always see one answer
+struct Request
 {
 	uint64_t frame = UINT64_MAX;
 	Ref<CompositorEffect> grade;
 };
-std::map<uint64_t, Deferred> g_defer;     // by render target RID
-std::map<uint64_t, uint64_t> g_deferred;  // by render target RID: the frame the grade decoded
+std::map<uint64_t, std::pair<RID, Request>> g_requests; // main thread, by viewport RID
+std::set<uint64_t> g_defer;    // render thread, by render target RID: this frame's requests
+std::set<uint64_t> g_deferred; // render thread: those whose decode was left to the grade
 std::atomic<int64_t> g_deferredDecodes{ 0 };
 
 uint64_t nowFrame()
@@ -154,37 +158,22 @@ GammaCompositeEffect::GammaCompositeEffect()
 GammaCompositeEffect::~GammaCompositeEffect()
 {
 	disconnectCleanup();
-	RenderingServer *rs = RenderingServer::get_singleton();
-	RenderingDevice *rd = rs ? rs->get_rendering_device() : nullptr;
-	if (!rd)
+	RenderThread::waitForDrawnFrames();
+	std::vector<RID> dependent;
+	for (const auto &kv : m_attachments)
 	{
-		return;
+		dependent.push_back(kv.second.framebuffer);
+		dependent.push_back(kv.second.copy);
+		g_copiesLive -= kv.second.copy.is_valid() ? 1 : 0;
 	}
-	for (auto &kv : m_attachments)
+	for (const std::map<int64_t, RID> *cache : { &m_pixelPipelines, &m_samplePipelines })
 	{
-		releaseAttachment(rd, kv.second);
-	}
-	for (std::map<int64_t, RID> *cache : { &m_pixelPipelines, &m_samplePipelines })
-	{
-		for (auto &kv : *cache)
+		for (const auto &kv : *cache)
 		{
-			if (kv.second.is_valid() && rd->render_pipeline_is_valid(kv.second))
-			{
-				rd->free_rid(kv.second);
-			}
+			dependent.push_back(kv.second);
 		}
 	}
-	for (RID r : { m_pixelShader, m_sampleShader, m_shader })
-	{
-		if (r.is_valid())
-		{
-			rd->free_rid(r); // also frees the compute pipeline made from m_shader
-		}
-	}
-	if (m_sampler.is_valid())
-	{
-		rd->free_rid(m_sampler);
-	}
+	RenderThread::freeRids({ m_pixelShader, m_sampleShader, m_shader, m_sampler }, dependent); // m_shader also frees its compute pipeline
 }
 
 // review r4: the retirement of orphaned attachment entries (a sample copy outlives its attachment when the viewport turns MSAA off or is freed, or the
@@ -195,6 +184,7 @@ void GammaCompositeEffect::connectCleanup()
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (rs && !m_cleanupConnected)
 	{
+		rs->connect("frame_pre_draw", callable_mp(this, &GammaCompositeEffect::frameBegin));
 		rs->connect("frame_post_draw", callable_mp(this, &GammaCompositeEffect::queueCleanup));
 		m_cleanupConnected = true;
 	}
@@ -210,8 +200,44 @@ void GammaCompositeEffect::disconnectCleanup()
 		{
 			rs->disconnect("frame_post_draw", c);
 		}
+		const Callable b = callable_mp(this, &GammaCompositeEffect::frameBegin);
+		if (rs->is_connected("frame_pre_draw", b))
+		{
+			rs->disconnect("frame_pre_draw", b);
+		}
 	}
 	m_cleanupConnected = false;
+}
+
+void beginDeferredDecodes(const TypedArray<RID> &viewports)
+{
+	RenderingServer *rs = RenderingServer::get_singleton();
+	g_defer.clear();
+	g_deferred.clear();
+	for (int64_t i = 0; rs && i < viewports.size(); ++i)
+	{
+		g_defer.insert(rs->viewport_get_render_target(viewports[i]).get_id());
+	}
+}
+
+void GammaCompositeEffect::frameBegin()
+{
+	TypedArray<RID> viewports;
+	for (auto it = g_requests.begin(); it != g_requests.end();)
+	{
+		const Request &r = it->second.second;
+		if (r.frame != nowFrame()) // not asked for again: its host is gone
+		{
+			it = g_requests.erase(it);
+			continue;
+		}
+		if (r.grade.is_valid() && r.grade->get_enabled())
+		{
+			viewports.push_back(it->second.first);
+		}
+		++it;
+	}
+	RenderingServer::get_singleton()->call_on_render_thread(callable_mp_static(&beginDeferredDecodes).bind(viewports));
 }
 
 void GammaCompositeEffect::queueCleanup()
@@ -301,12 +327,9 @@ void GammaCompositeEffect::_render_callback(int32_t p_effect_callback_type, Rend
 	if (m_decode)
 	{
 		const uint64_t rt = buffers->get_render_target().get_id();
-		const uint64_t frame = nowFrame();
-		std::lock_guard<std::mutex> lock(g_mutex);
-		auto it = g_defer.find(rt);
-		if (it != g_defer.end() && it->second.frame == frame && it->second.grade.is_valid() && it->second.grade->get_enabled())
+		if (g_defer.count(rt) != 0)
 		{
-			g_deferred[rt] = frame;
+			g_deferred.insert(rt);
 			++g_deferredDecodes;
 			return;
 		}
@@ -670,45 +693,22 @@ void deferDecodeTo(Viewport *vp, const Ref<CompositorEffect> &grade)
 	{
 		return;
 	}
-	const uint64_t rt = RenderingServer::get_singleton()->viewport_get_render_target(vp->get_viewport_rid()).get_id();
-	std::lock_guard<std::mutex> lock(g_mutex);
-	g_defer[rt] = Deferred{ nowFrame(), grade };
-	if ((nowFrame() & 1023) == 0)
-	{
-		for (auto it = g_deferred.begin(); it != g_deferred.end();)
-		{
-			it = nowFrame() > it->second + 600 ? g_deferred.erase(it) : std::next(it);
-		}
-		for (auto it = g_defer.begin(); it != g_defer.end();)
-		{
-			it = nowFrame() > it->second.frame + 600 ? g_defer.erase(it) : std::next(it);
-		}
-	}
+	const RID viewport = vp->get_viewport_rid();
+	g_requests[viewport.get_id()] = { viewport, Request{ nowFrame(), grade } };
 }
 
 void cancelDeferredDecode(const Ref<CompositorEffect> &grade)
 {
 	// The viewport may already be gone, or a new host may have taken its place. Only retire this host's registrations.
-	std::lock_guard<std::mutex> lock(g_mutex);
-	for (auto it = g_defer.begin(); it != g_defer.end();)
+	for (auto it = g_requests.begin(); it != g_requests.end();)
 	{
-		if (it->second.grade == grade)
-		{
-			g_deferred.erase(it->first);
-			it = g_defer.erase(it);
-		}
-		else
-		{
-			++it;
-		}
+		it = it->second.second.grade == grade ? g_requests.erase(it) : std::next(it);
 	}
 }
 
 bool decodeDeferred(const RID &rt)
 {
-	std::lock_guard<std::mutex> lock(g_mutex);
-	auto it = g_deferred.find(rt.get_id());
-	return it != g_deferred.end() && it->second == nowFrame();
+	return g_deferred.count(rt.get_id()) != 0;
 }
 
 void decodeNow(RenderSceneBuffersRD *buffers)
@@ -756,14 +756,7 @@ PackedStringArray unverified()
 
 void shutdown()
 {
-	// Drop remaining grade references outside the lock while their RenderingDevice is still available.
-	decltype(g_defer) retired;
-	{
-		std::lock_guard<std::mutex> lock(g_mutex);
-		retired.swap(g_defer);
-		g_deferred.clear();
-	}
-	retired.clear();
+	g_requests.clear(); // the grades go while their RenderingDevice is still available
 	if (g_encode.is_valid())
 	{
 		g_encode->detachCleanup();

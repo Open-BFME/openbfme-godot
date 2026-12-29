@@ -12,6 +12,14 @@ var _ok := true
 class World extends RefCounted:
 	var keep_ok := false
 	var calls: PackedStringArray = []
+	var mode := "faithful"
+
+	func simulation_profile() -> String:
+		return mode
+
+	func set_simulation_profile(name: String) -> Dictionary:
+		mode = name
+		return {"ok": true}
 
 	func check_save(_path: String) -> Dictionary:
 		calls.append("check_save")
@@ -25,10 +33,12 @@ class World extends RefCounted:
 
 	func prepare_save_load(_path: String) -> Dictionary:
 		calls.append("prepare_save_load")
+		calls.append("save in " + mode)
 		return {"ok": false, "errors": ["the save's snapshot is refused: obfme:LargeGroupAudio"]}
 
 	func prepare_kept_load() -> Dictionary:
 		calls.append("prepare_kept_load")
+		calls.append("kept in " + mode)
 		return {"ok": false, "errors": ["the kept game is not loaded in this test"]}
 
 	func drop_kept_game() -> void:
@@ -62,6 +72,9 @@ class Game extends Node:
 
 	func _tear_down_game(reason: String) -> void:
 		tears.append(reason)
+
+	func _sync_simulation_profile() -> bool:
+		return _world.set_simulation_profile("uber").ok # the player's setting is Enhanced
 
 	func _fail(error: String) -> void:
 		failed = error
@@ -97,6 +110,8 @@ func _run() -> void:
 	_check("the saved game is prepared after the keep", str(k._world.calls).find("keep_running_game") < str(k._world.calls).find("prepare_save_load")
 		and k._world.calls.has("prepare_save_load"), str(k._world.calls))
 	_check("the refused load fails by name", k.failed.contains("obfme:LargeGroupAudio"), k.failed)
+	_check("the saved game goes on in the player's game mode", k._world.calls.has("save in uber"), str(k._world.calls))
+	_check("the kept game comes back in the mode it ran", k._world.calls.has("kept in faithful"), str(k._world.calls))
 	k.free()
 	print("FLOW %s" % ("PASS" if _ok else "FAILED"))
 	quit(0 if _ok else 1)

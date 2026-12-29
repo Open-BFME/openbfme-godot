@@ -483,6 +483,7 @@ TEST_CASE("BACKLOG2 S-951: a captured camp flag's unpack (MSG_CASTLE_UNPACK) cos
 	CHECK(made["GondorBuildingFoundation"] == 6);
 	REQUIRE(keep);
 	CHECK(keep->getControllingPlayer() == c.men);
+	const ObjectID keepID = keep->getID(); // the pack below destroys and frees the keep
 	int frames = 0;
 	while (cb->state() != CastleBehavior::STATE_UNPACKED && frames < 100)
 	{
@@ -514,7 +515,7 @@ TEST_CASE("BACKLOG2 S-951: a captured camp flag's unpack (MSG_CASTLE_UNPACK) cos
 		logic.runLogicFrame();
 	}
 	CHECK(cb->state() == CastleBehavior::STATE_IDLE);
-	CHECK_FALSE(alive(logic, keep->getID()));
+	CHECK_FALSE(alive(logic, keepID));
 	size_t standing = 0;
 	for (ObjectID id : owned)
 	{

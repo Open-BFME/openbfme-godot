@@ -174,9 +174,23 @@ int main(int argc, char **argv)
 		std::perror("openbfme_relay: socket");
 		return 1;
 	}
-	int buf = 8 << 20;
-	setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buf, sizeof buf);
-	setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buf, sizeof buf);
+	// macOS defaults kern.ipc.maxsockbuf to 8 MiB (~7 MiB usable after Darwin's sb_max_adj),
+	// so requesting 8 MiB fails with ENOBUFS and leaves the tiny default buffer unless we step down.
+	auto setSocketBuffer = [fd](int opt, const char *label) {
+		constexpr int kSizes[] = { 8 << 20, 4 << 20, 2 << 20, 1 << 20, 512 << 10 };
+		int lastErrno = 0;
+		for (int size : kSizes)
+		{
+			if (setsockopt(fd, SOL_SOCKET, opt, &size, sizeof size) == 0)
+			{
+				return;
+			}
+			lastErrno = errno;
+		}
+		std::fprintf(stderr, "openbfme_relay: warning: could not raise %s (%s)\n", label, std::strerror(lastErrno));
+	};
+	setSocketBuffer(SO_RCVBUF, "SO_RCVBUF");
+	setSocketBuffer(SO_SNDBUF, "SO_SNDBUF");
 	sockaddr_in sa{};
 	sa.sin_family = AF_INET;
 	sa.sin_addr.s_addr = htonl(local.ip);

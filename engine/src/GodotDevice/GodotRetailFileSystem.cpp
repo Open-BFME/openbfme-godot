@@ -369,7 +369,7 @@ Dictionary RetailFileSystem::mount_bfme1_path(const String &root)
 	PackedStringArray excluded; // community PR #36 review: reported, never silently skipped (PLAN rule 7)
 	for (std::filesystem::recursive_directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec))
 	{
-		if (!it->is_regular_file()) continue;
+		if (!it->is_regular_file() || PathIO::isMacOSMetadataFile(it->path())) continue;
 		auto extension = it->path().extension().u8string();
 		std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
 		if (extension != ".big") continue;

@@ -33,6 +33,7 @@ const Log := preload("res://scripts/core/launcher_log.gd")
 const GlibcCheck := preload("res://scripts/core/glibc_check.gd")
 const MacOSUpdate := preload("res://scripts/core/macos_update.gd")
 const ModInstall := preload("res://scripts/core/mod_install.gd")  # lane MODS-3: the active mod's game arguments
+const OpenBFMEMods := preload("res://scripts/core/openbfme_mods.gd")
 
 const API_BASE := "https://api.github.com"
 const KEEP_VERSIONS := 2
@@ -1192,6 +1193,14 @@ func game_arguments(args: PackedStringArray = PackedStringArray()) -> Dictionary
 			if not "--" in args: args.append("--")
 			args.append_array(mod.args)
 			Log.line("LAUNCHER the game starts with the mod %s (%s)" % [mod.name, " ".join(mod.args)])
+	if not Array(args).any(func(a): return a == "--replay" or a.begins_with("--replay=")):
+		var obm := OpenBFMEMods.active_args("", true, OpenBFMEMods.Mods.edition(args))
+		if not obm.ok:
+			return {"ok": false, "error": obm.error}
+		if not obm.args.is_empty():
+			if not "--" in args: args.append("--")
+			args.append_array(obm.args)
+			Log.line("LAUNCHER the game starts with OpenBFME mods %s (%s)" % [", ".join(obm.names), " ".join(obm.args)])
 	return {"ok": true, "args": args}
 
 

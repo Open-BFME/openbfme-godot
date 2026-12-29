@@ -15,6 +15,9 @@
 constexpr int W3D_PALETTE_WIDTH_LOG2 = 10;
 constexpr int W3D_PALETTE_WIDTH = 1 << W3D_PALETTE_WIDTH_LOG2;
 constexpr int W3D_PALETTE_TEXELS_PER_PIVOT = 3;
+// lane TINT-1: the palette's first row holds the colours of the tinted instances (GameClient/TintEnvelope.h) instead of pivots. INSTANCE_CUSTOM.y is the
+// instance's fade (0 .. 1) + 2 * its texel in that row; 0: no tint
+constexpr int W3D_TINT_SLOTS = W3D_PALETTE_WIDTH;
 
 // The compile-time shape of one material. Equal keys share one Shader.
 struct W3DShaderKey
@@ -70,11 +73,14 @@ struct W3DShaderKey
 	// RTS3DScene::flushTranslucentObjects (W3DScene.cpp:1606-1626): the translucent drawables render after the scene with their shader's blend switched to
 	// SRC_ALPHA / ONE_MINUS_SRC_ALPHA (depth writes kept, theAlphaShader), the material's opacity set to the override and the alpha test reference scaled by it;
 	// an additive surface keeps its blend with its diffuse scaled. Here an opaque surface becomes blend_mix with ALPHA = alpha * the instance fade (v_fade
-	// carries the opacity), no dither; the other blends already scale by v_fade. Only instancers that ask for it (W3DInstancer::set_alpha_override) use it
+	// carries the opacity), the other blends already scale by v_fade. Only instancers that ask for it (W3DInstancer::set_alpha_override) use it
 	bool AlphaOverride = false;
+	// Normally opaque pixels keep their coverage (including authored cutouts)
+	// while the drawable or skeleton fades. The texture alpha is not opacity.
+	bool OpaqueFade = false;
 	// lane OCCLUDE-1: one of the behind-building marker passes chained after an opaque surface (W3DInstancer::set_instance_occlusion; RotWK
 	// RTS3DScene::flushOccludedObjectsIntoStencil RW 0x470176, GameClient/RTS3DSceneOcclusion.h). The vertex code is the surface's own; an instance whose
-	// INSTANCE_CUSTOM.w occlusion bits (W3D_OCCLUSION_*) do not ask for the pass collapses to a point. Both passes keep the surface's alpha test and dither.
+	// INSTANCE_CUSTOM.w occlusion bits (W3D_OCCLUSION_*) do not ask for the pass collapses to a point. Both passes keep the surface's alpha test.
 	//  * W3D_OCCLUSION_PASS_MARK: an occluder's pixels in front (depth test as usual) write W3D_OCCLUSION_STENCIL_MARK into the stencil, nothing visible;
 	//  * W3D_OCCLUSION_PASS_COLOR: an occludee's pixels BEHIND what is drawn (depth_test_inverted) where the stencil holds the mark get the player's colour
 	//    (global w3d_occl_colors[slot], gamma space, blended SRC_ALPHA / ONE_MINUS_SRC_ALPHA as retail's quad) once: the pixel's stencil becomes
@@ -88,6 +94,10 @@ struct W3DShaderKey
 	// Vegetation.fx (RW 0x4E6753, 0x4E699E, 0x4E9BD5; DONOR BFME2 Rva000E6D94AllocateBuffers.cpp): W3DTreeBuffer and W3DShrubBuffer shade both sides of
 	// foliage with abs(N.L) for the three directional lights, add no specular and ignore the VertexMaterial colours (vegetation.fxo vs_1_1 blobs 6 / 7)
 	bool Vegetation = false;
+	// The map's client-only layer (trees, shrubs, props) under the local player's shroud: the pixel's shroud texel (w3d_shroud_tex /
+	// w3d_shroud_rect, W3DInstancer::set_object_shroud_texels) times the fogged colour. Vegetation.fx multiplies colour and alpha itself (vegetation.fxo ps_2_0
+	// `mul r0, r1, r0`, r1 = ShroudSampler); a prop gets the shroud material pass over its pixels (RW 0x4EE041). Set by W3DMaterialFactory::Set_Object_Shroud
+	bool ObjectShroud = false;
 
 	std::string Id() const;
 };
@@ -115,6 +125,13 @@ constexpr int W3D_OCCLUSION_STENCIL_DONE = 1;
 // the marks before the colours
 constexpr int W3D_OCCLUSION_PRIORITY_MARK = -128;
 constexpr int W3D_OCCLUSION_PRIORITY_COLOR = -127;
+// the floors (W3D_Apply_Floor_State): drawn with the terrain (RW 0x4E2F6C), so before every blended mesh (SortLevel 31 gets -124)
+constexpr int W3D_FLOOR_PRIORITY = -125;
+
+// A W3DFloorDraw's ground plate: W3DFloorBuffer (RW 0x4E53D3; BFME2 0x4E5AAD) keeps only the mesh's vertices and its texture and draws them with the
+// terrain effect (terrain.fxo technique Default, rendering mode 3, RW 0x4E5639, the same in BFME2 0x4E5D13), so the blend, depth and alpha test of the mesh's own shader have no say: SRCALPHA / INVSRCALPHA by the
+// texture's alpha, no depth writes, no alpha test, stage 0 clamped, fogged toward the fog colour. The light stays the objects' (stop S-4974)
+void W3D_Apply_Floor_State(W3DShaderKey &key);
 
 enum class W3DSamplerPolicy { Anisotropic, Metal16 };
 

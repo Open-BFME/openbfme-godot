@@ -690,6 +690,11 @@
           "md5": "e750107d36bdfdf47ed4a9e0da9c9d05"
         },
         {
+          "name": "albertusmt.otf",
+          "size": 24712,
+          "md5": "a42ae18afaa77bb7a4204b7a441f3f6e"
+        },
+        {
           "name": "data\\scripts\\scriptevents.xml",
           "size": 28970,
           "md5": "2ff14da66778eb7ee2874dfe70607d3f"
@@ -750,9 +755,19 @@
           "md5": "9f3d88d62a2cdc29c2cc8b416911d7c9"
         },
         {
+          "name": "omnialtstd.ttf",
+          "size": 109444,
+          "md5": "715ab4cd401e97276380b58aaf8e50a6"
+        },
+        {
           "name": "sachwt__.ttf",
           "size": 69296,
           "md5": "e66014f4647fd234f4dbe5994c879e1a"
+        },
+        {
+          "name": "sachwt__.ttf",
+          "size": 68212,
+          "md5": "1184f066b48517cd7d8afebc87de3716"
         }
       ]
     }

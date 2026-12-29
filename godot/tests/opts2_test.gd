@@ -66,7 +66,7 @@ func _settings_checks() -> void:
 		if not GameOptions.valid(key, defaults[key]):
 			invalid.append("%s=%s" % [key, defaults[key]])
 	_check(invalid.is_empty(), "every default is a value its key takes %s" % str(invalid))
-	_check(defaults.OpenBFMEAntiAliasing == "off" and defaults.OpenBFMELook == "original" and defaults.OpenBFMEMasterVolume == "100" and defaults.OpenBFMEHealthBars == "retail"
+	_check(defaults.OpenBFMEAntiAliasing == "off" and defaults.OpenBFMEMode == "original" and defaults.OpenBFMEMasterVolume == "100" and defaults.OpenBFMEHealthBars == "retail"
 		and defaults.OpenBFMEEdgeScroll == "retail" and defaults.OpenBFMEFreeCamera == "no" and defaults.OpenBFMERotateSpeed == "100" and defaults.OpenBFMEUIScale == "100",
 		"the defaults are retail behaviour (no anti-aliasing, the original look, the retail camera and health bars, full master volume)")
 	# lane ZOOM-1: the one extra whose default is the owner's, not retail's (2026-10-10: "by default have the option to zoom out like 2.5x as far")
@@ -90,7 +90,7 @@ func _game_run(args: Array, min_ok: int, what: String) -> void:
 	var project := ProjectSettings.globalize_path("res://")
 	var t0 := Time.get_ticks_msec()
 	var code := OS.execute(OS.get_executable_path(), PackedStringArray(["--headless", "--path", project, "--"] + args), output, true)
-	var text: String = "".join(output)
+	var text: String = preload("res://tests/child_output.gd").text(output)
 	var result := ""
 	var oks := 0
 	for line in text.split("\n"):

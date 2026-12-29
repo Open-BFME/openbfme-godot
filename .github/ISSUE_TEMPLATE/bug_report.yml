@@ -43,7 +43,7 @@ body:
     id: repro
     attributes:
       label: What happened and how to reproduce it
-      description: Map, faction, units/heroes, graphics/profile settings (Faithful vs Uber), and exact steps to reproduce.
+      description: Map, faction, units/heroes, graphics settings, game mode (Original or Enhanced), and exact steps to reproduce.
     validations:
       required: true
 

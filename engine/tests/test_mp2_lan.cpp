@@ -730,6 +730,73 @@ TEST_CASE("mp2 lan: find, join, options through the host, chat, kick and rejoin,
 	CHECK(bob.errors().empty());
 }
 
+TEST_CASE("mp2 lan: chat outside a game reaches the lobby's players once, not a player in a game; a stranger's line is not shown (#762)")
+{
+	Lan lan({ { u"Host", "" }, { u"Alice", "" }, { u"Bob", "" } });
+	LANAPI &host = *lan.peers[0];
+	LANAPI &alice = *lan.peers[1];
+	LANAPI &bob = *lan.peers[2];
+	auto chats = [&](size_t peer) {
+		return std::count_if(lan.events[peer].begin(), lan.events[peer].end(), [](const LANAPI::Event &e) { return e.kind == LANAPI::Event::Chat; });
+	};
+	lan.run(10);
+	REQUIRE(alice.lobbyPlayers().size() == 2);
+	bob.requestChat(u"anyone here");
+	lan.run(10);
+	for (size_t peer : { 0, 1, 2 })
+	{
+		INFO("peer ", peer);
+		CHECK(chats(peer) == 1);
+		const LANAPI::Event *chat = lan.last(peer, LANAPI::Event::Chat);
+		REQUIRE(chat);
+		CHECK(chat->name == u"Bob");
+		CHECK(chat->text == u"anyone here");
+		CHECK(chat->slot == -1);
+		CHECK_FALSE(chat->flag);
+	}
+	// a system line is the host's of a game: from the lobby it comes as a plain one
+	bob.requestChat(u"the host left", true);
+	lan.run(10);
+	REQUIRE(chats(1) == 2);
+	CHECK_FALSE(lan.last(1, LANAPI::Event::Chat)->flag);
+	// the host is in its game: the lobby's line is not for it, and its own line is not for the lobby
+	host.requestGameCreate(hostedGame());
+	lan.run(10);
+	const auto hostLines = chats(0);
+	const auto aliceLines = chats(1);
+	alice.requestChat(u"still here");
+	host.requestChat(u"in the room");
+	lan.run(10);
+	CHECK(chats(0) == hostLines + 1); // its own
+	CHECK(chats(1) == aliceLines + 1); // its own
+	CHECK(lan.last(2, LANAPI::Event::Chat)->text == u"still here");
+	// the host comes back after the lobby forgot it: it is announced at once, so its first line is taken
+	lan.run(45);
+	REQUIRE(alice.lobbyPlayers().size() == 1);
+	host.requestGameLeave();
+	lan.run(2);
+	CHECK(alice.lobbyPlayers().size() == 2);
+	host.requestChat(u"back again");
+	lan.run(2);
+	CHECK(lan.last(1, LANAPI::Event::Chat)->text == u"back again");
+	// a line of someone the lobby has not heard of
+	UDP stranger;
+	std::string error;
+	REQUIRE_MESSAGE(stranger.bind(0, 0, &error), error);
+	NetByteWriter w;
+	w.u16(0x4E4C);
+	w.u8(LANAPI::kProtocolVersion);
+	w.u8(LANMessageType::CHAT);
+	w.u32(77);
+	w.wstr(u"Mallory");
+	w.wstr(u"hi");
+	w.u8(0);
+	stranger.sendTo(NetAddress{ 0x7F000001u, bob.lobbyPort() }, w.data().data(), w.data().size());
+	const auto bobLines = chats(2);
+	lan.run(10);
+	CHECK(chats(2) == bobLines);
+}
+
 TEST_CASE("mp2 lan: another profile identity is refused at the join; a player who stops answering is dropped by the host")
 {
 	Lan lan({ { u"Host", "" }, { u"Modder", "test-feature" }, { u"Carol", "" } });
@@ -1814,8 +1881,8 @@ TEST_CASE("ownerfix2 lan: a joiner's handicap reaches the host and every player 
 
 TEST_CASE("ownerfix2 lan: the protocol versions moved with the handicap layouts (LANAPI 3, LANLobby 4); the previous versions and the four-field slot request are refused by name")
 {
-	CHECK(LANAPI::kProtocolVersion == 8); // 8: Command Point Scaling; WOTR2: 7 the save answers' request serial; milestone 8 step 4: 6 / 10 the resume fields
-	CHECK(LANLobby::kVersion == 12); // (5, 7, 9, and 11 were extended STARTs: never a lobby version)
+	CHECK(LANAPI::kProtocolVersion == 9); // 9: MTU-safe LAN message fragmentation; 8: Command Point Scaling; WOTR2: 7 the save answers' request serial; milestone 8 step 4: 6 / 10 the resume fields
+	CHECK(LANLobby::kVersion == 14); // (5, 7, 9, 11, and 13 were extended STARTs: never a lobby version)
 	// a START of the previous lobby version (3: the GameInfo without the handicaps) is refused by its version byte, before any GameInfo is read
 	LobbyStart start;
 	start.game.game = hostedGame();
@@ -1831,7 +1898,7 @@ TEST_CASE("ownerfix2 lan: the protocol versions moved with the handicap layouts 
 	CHECK(out.game.game.slots[0].handicap == -30);
 	bytes[3] = 3;
 	CHECK_FALSE(LANLobby::decodeStart(bytes, out, &error));
-	CHECK(error == "lobby START version 3 (this build speaks 12, 13 for a 16-slot map)");
+	CHECK(error == "lobby START version 3 (this build speaks 14, 15 for a 16-slot map)");
 	// a lobby message of protocol 2 and a protocol 3 slot request in the four-field layout of protocol 2: refused, the host's setup unchanged
 	LANAPI::Options o;
 	o.playerTemplateCount = 16;
@@ -1871,7 +1938,7 @@ TEST_CASE("ownerfix2 lan: the protocol versions moved with the handicap layouts 
 	size_t errors = host.errors().size();
 	deliver(oldJoin);
 	REQUIRE(host.errors().size() == errors + 1);
-	CHECK(host.errors().back().rfind("a LAN lobby message of version 2 (this build speaks 8) from ", 0) == 0);
+	CHECK(host.errors().back().rfind("a LAN lobby message of version 2 (this build speaks 9) from ", 0) == 0);
 	CHECK_FALSE(host.currentGame()->info.slots[1].isHuman());
 	NetByteWriter join = header(LANAPI::kProtocolVersion, LANMessageType::REQUEST_JOIN);
 	join.str(profile.digest);

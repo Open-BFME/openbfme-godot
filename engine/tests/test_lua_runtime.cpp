@@ -407,6 +407,13 @@ TEST_CASE("lua numerics: tonumber with a base is MSVCR71's 32 bit unsigned strto
 	CHECK(luaEA_ftol(3e9) == (int)(std::int32_t)3000000000u);
 	CHECK(luaEA_ftol(1e30) == 0);
 	CHECK(luaEA_ftol(NAN) == 0);
+	// lua_getn uses luaEA_ftol so out-of-range / NaN table counts match across x86-64 and arm64
+	CHECK(f.eval("return getn({ n = 4294967298 })") == "number:2");
+	CHECK(f.eval("return getn({ n = -1.9 })") == "number:-1");
+	CHECK(f.eval("return getn({ n = 1e30 })") == "number:0");
+	CHECK(f.eval("return getn({ n = 0/0 })") == "number:0");
+	CHECK(f.eval("local t = {}; t[4294967298] = 'x'; return getn(t)") == "number:2");
+	CHECK(f.eval("local t = {}; t[1e30] = 'x'; return getn(t)") == "number:0");
 }
 
 TEST_CASE("lua numerics: what stays unresolved is reported: S-123 names the number text's two stage conversion, strtod rounding and the CRT math library")

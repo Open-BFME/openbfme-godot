@@ -38,6 +38,7 @@
 #include <godot_cpp/variant/packed_string_array.hpp>
 #include <godot_cpp/variant/rid.hpp>
 
+#include <atomic>
 #include <map>
 #include <string>
 #include <vector>
@@ -76,6 +77,7 @@ private:
 	void pruneAttachments(RenderingDevice *rd);
 	void connectCleanup();
 	void disconnectCleanup();
+	void frameBegin();              // frame_pre_draw (main thread): this frame's deferred decodes, to the render thread
 	void queueCleanup();            // frame_post_draw (main thread)
 	void cleanupOnRenderThread();   // prunes the attachment entries, MSAA viewport or not
 public:
@@ -92,10 +94,10 @@ private:
 	std::map<int64_t, RID> m_pixelPipelines;
 	std::map<int64_t, RID> m_samplePipelines;
 	std::map<uint64_t, AttachmentEntry> m_attachments;
-	bool m_msaaFailed = false;
+	bool m_msaaFailed = false; // render thread
 	RID m_shader;
 	RID m_pipeline;
-	bool m_failed = false;
+	std::atomic<bool> m_failed{ false };
 };
 
 // A Node3D that installs the gamma-space pair on the camera showing it (READY and every internal process), for scene roots whose transparent materials

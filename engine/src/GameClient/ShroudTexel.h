@@ -8,7 +8,8 @@
 // 127) with ShroudColor 255 255 255 (1.0f each) is red 0x7F -> nibble 7, which Direct3D reads back as 7/15 = 0.467, not 127/255 = 0.498.
 // The terrain effect reads only the red channel (terrain.fxo ps_2_0 `mul r0.xyz, r0.x, r1`; ps_1_1 `dp3 t0.xyz, c4, t3` with c4 = (1,0,0)), through
 // ShroudSampler (MinFilter / MagFilter / MipFilter LINEAR, address CLAMP): the shroud multiplies the fogged terrain colour by that red value.
-// The port keeps the texture one byte a texel (the red channel); the shaders multiply by it directly.
+// The port keeps two bytes a texel (LA8): the red channel, by which the shaders multiply directly, and the alpha nibble, which only the client's own
+// objects read (W3DShaderKey::ObjectShroud).
 #include "GameLogic/SimMath.h"
 
 #include <cstdint>
@@ -51,5 +52,11 @@ inline unsigned int redNibble(std::uint16_t texel)
 inline std::uint8_t redByte(std::uint8_t level, const Colour &c)
 {
 	return (std::uint8_t)(redNibble(pixel(level, c)) * 17);
+}
+
+// the same expansion of the texel's alpha nibble: 0 for a shrouded cell, 255 from level 50 on. vegetation.fxo multiplies its output alpha by it
+inline std::uint8_t alphaByte(std::uint8_t level, const Colour &c)
+{
+	return (std::uint8_t)((pixel(level, c) >> 12) * 17);
 }
 } // namespace ShroudTexel

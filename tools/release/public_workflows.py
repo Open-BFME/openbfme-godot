@@ -75,6 +75,9 @@ REUSABLE_WORKFLOW = ".github/workflows/release-package.yml"
 BLACKSMITH_LINUX_4 = "blacksmith-4vcpu-ubuntu-2404"
 BLACKSMITH_WINDOWS_4 = "blacksmith-4vcpu-windows-2025"
 BLACKSMITH_MACOS_RUNNER = "blacksmith-6vcpu-macos-15"
+BLACKSMITH_RUNNER_LABELS = (BLACKSMITH_LINUX_4, BLACKSMITH_WINDOWS_4, BLACKSMITH_MACOS_RUNNER)
+# Release macOS builds default to GitHub's free macos-15 runner and fall back to Blacksmith only when explicitly requested.
+BLACKSMITH_MACOS_FALLBACK = "${{ inputs.macos_runner == 'blacksmith' && 'blacksmith-6vcpu-macos-15' || 'macos-15' }}"
 # Exact per-job allowlist of Blacksmith managed runners. Lightweight/waiting/sanitizer jobs stay on GitHub's free public-repo runners;
 # release.yml (signing/secrets) and non-macOS release-package.yml stay strictly GitHub-hosted.
 BLACKSMITH_JOBS = {
@@ -82,10 +85,10 @@ BLACKSMITH_JOBS = {
     (PR_WORKFLOW, "windows"): BLACKSMITH_LINUX_4,
     (PR_WORKFLOW, "msvc"): BLACKSMITH_WINDOWS_4,
     (PR_WORKFLOW, "macos"): BLACKSMITH_MACOS_RUNNER,
-    (REUSABLE_WORKFLOW, "macos"): BLACKSMITH_MACOS_RUNNER,
+    (REUSABLE_WORKFLOW, "macos"): BLACKSMITH_MACOS_FALLBACK,
 }
 ACTIONLINT_CONFIG = ".github/actionlint.yml"
-ACTIONLINT_DOC = {"self-hosted-runner": {"labels": sorted(set(BLACKSMITH_JOBS.values()))}}
+ACTIONLINT_DOC = {"self-hosted-runner": {"labels": sorted(BLACKSMITH_RUNNER_LABELS)}}
 SECRETS_KEY = re.compile(r"^\s*(?:-\s+)?[\"']?secrets[\"']?\s*:")
 RELEASE_SECRET = "${{ secrets.OPENBFME_NIGHTLY_SIGNING_KEY }}"
 RELEASE_SECRET_LINE = "          NIGHTLY_SIGNING_KEY: " + RELEASE_SECRET

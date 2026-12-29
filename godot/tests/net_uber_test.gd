@@ -1,5 +1,5 @@
-## Headless test of a direct network game in the Uber performance mode (lane UBER-1): a host (--net-host) and a joiner (--net-join), both with
-## OpenBFMEUberPerformance = yes in their Options.ini (--options-file), play 40 logic frames with scripted players. Both take the Uber profile before
+## Headless test of a direct network game in the Enhanced mode (lane UBER-1): a host (--net-host) and a joiner (--net-join), both with
+## OpenBFMEMode = enhanced in their Options.ini (--options-file), play 40 logic frames with scripted players. Both take the Uber profile before
 ## the session opens, the game they start carries it, and both exit 0 (before, the session opened Faithful and prepare_new_game refused the start:
 ## "the game's simulation profile is faithful, this player's is uber").
 ##
@@ -34,7 +34,7 @@ func _run() -> int:
 	# both players' own Options.ini with the Uber mode on (the player's setting, not a command line switch)
 	var options := "%s/net_uber_options.ini" % dir
 	var f := FileAccess.open(options, FileAccess.WRITE)
-	f.store_string("OpenBFMEUberPerformance = yes\n")
+	f.store_string("OpenBFMEMode = enhanced\n")
 	f.close()
 	var port := 33000 + (Time.get_ticks_msec() % 2000)
 	# two processes started directly (no shell, so it runs under Windows too), each logging through Godot's own --log-file

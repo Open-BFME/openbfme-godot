@@ -573,18 +573,44 @@ def cmd_draft(a) -> None:
 
 # ---- the Deck's side ---------------------------------------------------------------------------------------------------------------------
 
+MACOS_RUNNERS = ("github", "blacksmith")
+
+
+def _dispatch_workflow(repo: str, tag: str, commit: str, request: str, macos_runner: str = "github") -> None:
+    if macos_runner not in MACOS_RUNNERS:
+        raise Fail(f"macos_runner {macos_runner!r} is not one of {', '.join(MACOS_RUNNERS)}")
+    run([gh(), "workflow", "run", WORKFLOW, "--repo", repo, "--ref", "main", "-f", f"tag={tag}",
+         "-f", f"commit={commit}", "-f", f"request={request}", "-f", f"macos_runner={macos_runner}"])
+
+
+def _macos_runner_unavailable_in_release(jobs: list[dict]) -> bool:
+    """True only when the release's macOS job was cancelled by GitHub before acquiring a hosted runner, no job failed, and signing never ran."""
+    if not jobs or not all(isinstance(j, dict) for j in jobs):
+        return False
+    if any(j.get("conclusion") == "failure" for j in jobs):
+        return False
+    if any("sign" in str(j.get("name", "")).lower() and j.get("conclusion") not in ("skipped", "cancelled", None) for j in jobs):
+        return False
+    mac_jobs = [j for j in jobs if str(j.get("name", "")) == "macOS arm64 package" or str(j.get("name", "")).endswith("/ macOS arm64 package")]
+    if len(mac_jobs) != 1:
+        return False
+    mac = mac_jobs[0]
+    return mac.get("conclusion") == "cancelled" and not mac.get("runner_name") and not mac.get("steps")
+
+
 def cmd_dispatch(a) -> None:
     kind = kind_of(a.tag)
     if kind is None:
         raise Fail(f"{a.tag} is not a nightly or a stable tag: nothing else is signed on GitHub Actions")
     if not HEX40.match(a.commit):
         raise Fail("the commit is not 40 hex")
+    macos_runner = getattr(a, "macos_runner", "github")
     request = secrets.token_hex(16)
     out = Path(a.out)
-    out.write_text(json.dumps({"request": request, "tag": a.tag, "kind": kind, "commit": a.commit, "run_id": None}) + "\n")
-    run([gh(), "workflow", "run", WORKFLOW, "--repo", a.repo, "--ref", "main", "-f", f"tag={a.tag}",
-         "-f", f"commit={a.commit}", "-f", f"request={request}"])
-    print(f"DISPATCHED {a.tag}, request {request}")
+    out.write_text(json.dumps({"request": request, "tag": a.tag, "kind": kind, "commit": a.commit, "run_id": None,
+                               "macos_runner": macos_runner}) + "\n")
+    _dispatch_workflow(a.repo, a.tag, a.commit, request, macos_runner)
+    print(f"DISPATCHED {a.tag}, request {request} (macos_runner={macos_runner})")
 
 
 def _find_run(repo: str, request: str):
@@ -601,20 +627,36 @@ def cmd_wait(a) -> None:
     deadline = time.monotonic() + a.timeout
     run_ = None
     while True:
-        run_ = _find_run(a.repo, req["request"])
-        if run_ and run_.get("status") == "completed":
-            break
-        if time.monotonic() > deadline:
-            state = run_.get("status") if run_ else "not started"
-            if state == "waiting":   # RELGH-3: a stable run waits for the review of its environment
-                state = "waiting for the owner's review (Approve in the run's page)"
-            raise Fail(f"the release run of {req['tag']} is still {state} after {a.timeout} s")
-        time.sleep(a.poll)
-    if run_.get("head_branch") != "main" or run_.get("event") != "workflow_dispatch" or run_.get("path", f".github/workflows/{WORKFLOW}") \
-            != f".github/workflows/{WORKFLOW}":
-        raise Fail(f"run {run_.get('id')} is not the release workflow dispatched on main")
-    if run_.get("conclusion") != "success":
-        raise Fail(f"the release run {run_.get('html_url', run_.get('id'))} ended {run_.get('conclusion')}")
+        while True:
+            run_ = _find_run(a.repo, req["request"])
+            if run_ and run_.get("status") == "completed":
+                break
+            if time.monotonic() > deadline:
+                state = run_.get("status") if run_ else "not started"
+                if state == "waiting":   # RELGH-3: a stable run waits for the review of its environment
+                    state = "waiting for the owner's review (Approve in the run's page)"
+                raise Fail(f"the release run of {req['tag']} is still {state} after {a.timeout} s")
+            time.sleep(a.poll)
+        if run_.get("head_branch") != "main" or run_.get("event") != "workflow_dispatch" or run_.get("path", f".github/workflows/{WORKFLOW}") \
+                != f".github/workflows/{WORKFLOW}":
+            raise Fail(f"run {run_.get('id')} is not the release workflow dispatched on main")
+        if run_.get("conclusion") == "cancelled" and req.get("macos_runner", "github") == "github":
+            jobs = []
+            try:
+                jobs = (gh_json(f"repos/{a.repo}/actions/runs/{run_['id']}/jobs?per_page=100") or {}).get("jobs") or []
+            except Fail:
+                jobs = []
+            if _macos_runner_unavailable_in_release(jobs):
+                print(f"RELEASE macos: GitHub macos-15 runner unavailable on {run_.get('html_url', run_.get('id'))} "
+                      "(cancelled before acquiring a runner); retrying once on blacksmith-6vcpu-macos-15", file=sys.stderr)
+                request = secrets.token_hex(16)
+                req = {**req, "request": request, "run_id": None, "macos_runner": "blacksmith"}
+                rf.write_text(json.dumps(req) + "\n")
+                _dispatch_workflow(a.repo, req["tag"], req["commit"], request, "blacksmith")
+                continue
+        if run_.get("conclusion") != "success":
+            raise Fail(f"the release run {run_.get('html_url', run_.get('id'))} ended {run_.get('conclusion')}")
+        break
     req["run_id"] = run_["id"]
     rf.write_text(json.dumps(req) + "\n")
     releases = gh_json(f"repos/{a.repo}/releases?per_page=100") or []
@@ -709,6 +751,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--commit", required=True)
     p.add_argument("--repo", default=TARGET)
     p.add_argument("--out", required=True)
+    p.add_argument("--macos-runner", choices=MACOS_RUNNERS, default="github")
     w = sub.add_parser("wait")
     w.add_argument("--request-file", required=True)
     w.add_argument("--repo", default=TARGET)

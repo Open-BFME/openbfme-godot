@@ -80,7 +80,7 @@ class ShellStub extends Node2D:
 		answers.append("%s|%s" % [asked.back().key, "yes" if yes else "no"])
 		box_busy = false
 	func shell_fscommand(_command: String, _arg: String) -> bool: return true
-	func get_options() -> Dictionary: return {"OpenBFMEUberPerformance": "no"}
+	func get_options() -> Dictionary: return {"OpenBFMEMode": "original"}
 	func set_openbfme_available(_available: bool) -> void: pass
 	func openbfme_page_open() -> Dictionary: return {"ok": true}
 	func openbfme_page_state() -> Dictionary: return {"menu": false}
@@ -262,7 +262,7 @@ func _run() -> void:
 	shell.online.in_game = false
 	shell.social.invites.append({"id": "aaaaaaaaaaaaaaab", "from": friend, "to": me, "game": "4444444444444444", "kind": "challenge", "mode": "uber", "note": "", "expires": int(Time.get_unix_time_from_system()) + 200})
 	panel._process(0.0)
-	_check(shell.asked[-1].title == "Challenge" and shell.asked[-1].text.contains("(Uber)"))
+	_check(shell.asked[-1].title == "Challenge" and shell.asked[-1].text.contains("(Enhanced)"))
 	shell.answer(false)
 	panel._process(0.0)
 	_check(shell.calls[-1] == {"action": "decline_invite", "id": "aaaaaaaaaaaaaaab"})

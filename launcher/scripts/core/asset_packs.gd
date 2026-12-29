@@ -10,6 +10,8 @@ const L10n := preload("res://scripts/l10n/l10n.gd")
 
 const TEXTURES := ["dds", "tga", "png", "jpg"]
 const TEXT_NAMES := ["openbfme-pack.json", "license", "licence", "readme"]
+# This legacy name is reserved by the game's mod-pack migration.
+const LEGACY_CHRISTMAS := "MiddleEarthChristmas"
 const DISABLED := "disabled.txt"
 
 
@@ -28,6 +30,8 @@ static func list(dir := "") -> Array:
 	var off := disabled(r)
 	var checked := report(r)
 	for n in names:
+		if n.nocasecmp_to(LEGACY_CHRISTMAS) == 0:
+			continue
 		var p := {"name": n, "enabled": not off.has(n.to_lower()), "models": 0, "textures": 0, "bytes": 0, "problems": PackedStringArray(),
 			"checked": checked.has(n), "misfits": []}
 		if checked.has(n):
@@ -52,6 +56,14 @@ static func report(dir := "") -> Dictionary:
 		if p is Dictionary and p.get("name") is String:
 			out[p.name] = p
 	return out
+
+
+## The same whitelist and recursive model count for mod-owned folders.
+static func inspect_models(folder: String) -> Dictionary:
+	var p := {"models": 0, "textures": 0, "bytes": 0, "problems": PackedStringArray()}
+	if DirAccess.dir_exists_absolute(folder):
+		_scan(folder, "", p, {})
+	return p
 
 
 static func _scan(folder: String, rel: String, p: Dictionary, seen: Dictionary) -> void:
@@ -86,6 +98,8 @@ static func _scan(folder: String, rel: String, p: Dictionary, seen: Dictionary) 
 		var fa := FileAccess.open(folder.path_join(f), FileAccess.READ)
 		if fa != null:
 			p.bytes += fa.get_length()
+		else:
+			p.problems.append(L10n.t("launcher.asset_packs.unreadable", {"path": r}))
 	var subs := d.get_directories()
 	subs.sort()
 	for s in subs:

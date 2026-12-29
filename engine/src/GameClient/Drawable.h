@@ -32,6 +32,7 @@
 #include "GameClient/LogicSnapshot.h"
 #include "GameClient/RenderInterpolation.h"
 #include "GameClient/StealthLook.h"
+#include "GameClient/TintEnvelope.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawModules.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawServices.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DLightDraw.h"
@@ -76,6 +77,8 @@ struct DrawServices
 	{
 		random.seed(1); // a fixed client seed (the retail initial client seed is S-093)
 	}
+	// Pending sites and the cursor can run separate draw scripts at the same time.
+	DrawableID nextSiteIcon = 0x7FFEFFFFu; // below PlacementIcons' reserved cursor IDs, descending
 	WW3DAssetManager &assets;
 	ModuleFactory &modules;  ///< makes the ClientUpdate / ClientBehavior modules (every class registered; unported ones are explicit)
 	WW3DDrawAssets drawAssets;
@@ -224,6 +227,19 @@ public:
 	std::uint32_t customColorRevision() const { return m_customRevision; }
 	bool drawsInMirror() const { return m_drawsInMirror; }
 	void setDrawsInMirror(bool v) { m_drawsInMirror = v; }
+	// Wave 2 (#642): local sway rotation matrix driven by SwayClientUpdate (BFME2 0x004C923B)
+	Matrix3D &swayMatrix() { return m_swayMatrix; }
+	const Matrix3D &swayMatrix() const { return m_swayMatrix; }
+	bool hasSwayXform() const { return m_hasSwayXform; }
+	// after each change of swayMatrix(): a pose with a physics part is composed again, the sway under it
+	void setHasSwayXform(bool v)
+	{
+		m_hasSwayXform = v;
+		if (m_hasPhysicsXform)
+		{
+			composePhysicsPose();
+		}
+	}
 
 	std::vector<DrawEntry> &entries() { return m_entries; }
 	const std::vector<DrawEntry> &entries() const { return m_entries; }
@@ -377,6 +393,7 @@ public:
 	void setDrawableOpacity(float opacity) { m_fade.opacity = opacity; }
 	// lane FBSIM-1: the phantom structure's opacity (ObjectSnapshot::phantomStructure)
 	void updatePhantomLook(const ObjectSnapshot &rec);
+	bool isPlacementPhantom() const { return m_phantomLook; }
 
 	// ---- lane STEALTHLOOK-1: the drawable's stealth look (GameClient/StealthLook.h; RW 0x6760F9 setter and the per-client-frame step RW 0x673114) ----
 	// the snapshot's look drives the setter (retail's callers hand it (look, min, max, cycle) unconditionally); the object's HORDE parent
@@ -395,6 +412,14 @@ public:
 	// RW +0x3AB: a draw module's data is not affected by stealth (the drawable cannot hide for look 5)
 	bool cannotHideByStealth() const { return m_cannotHideByStealth; }
 
+	// ---- lane TINT-1: the drawable's colour tint (GameClient/TintEnvelope.h; RW Drawable + 0x68, the request + 0x6C .. + 0x88) ----
+	// RW 0x671A73: an FXList's TintDrawable; the next client frame starts the envelope. The counts are client frames (30 per second)
+	void requestTint(const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency, float amplitude);
+	// RW 0x7BC068 (the scripts' NAMED_FLASH_WHITE): `count` flashes of the colour (0x00RRGGBB), one every 15 client frames; 0 or less ends a running series
+	void setFlash(int count, std::uint32_t color);
+	bool stepTint(unsigned clientFrame); ///< one client frame (RW 0x675D46 .. 0x675F79); false: at rest, nothing left to step
+	RGBColor tintColor(unsigned logicFrame) const; ///< RW 0x672F9A: what the scene adds to the lights and the ambient (RW 0x46F75A); black without a tint
+
 private:
 	void addEntry(DrawServices &services, const ThingTemplate::Nugget &nugget, std::vector<std::string> &problems);
 
@@ -410,6 +435,8 @@ private:
 	std::uint32_t m_customRevision = 0;
 	unsigned m_changeCount = 0;
 	bool m_drawsInMirror = false;
+	bool m_hasSwayXform = false;
+	Matrix3D m_swayMatrix;
 	unsigned m_constructionLogicFrame = ~0u; ///< RENDER-2: the logic frame the cached construction percents were refreshed in
 	float m_geometryHeight = -1.0f;          ///< RENDER-2: RW 0xAD1920 of the template's shapes (computed on first use)
 	std::vector<DrawEntry> m_entries;
@@ -420,8 +447,19 @@ private:
 	bool m_hasLightDraw = false;      ///< lane LOCAL-28: an entry is a W3DLightDraw (syncLightHidden has work)
 	bool m_logicHiddenForLight = false; ///< lane LOCAL-28: the last synced record's drawableHidden (stepLightDraw keeps the light hidden by it)
 	bool m_shadowsEnabled = true; ///< RW Drawable +0x114 bit 2 (TOP20 #24)
-	bool m_phantomLook = false;  ///< lane FBSIM-1: drawn as a dozer's phantom structure (0.4 opacity)
+	bool m_phantomLook = false;  ///< lane FBSIM-1: pending dozer site, shown with its placement preview
 	Fade m_fade; ///< lane PROJ-2
+	struct Tint
+	{
+		TintEnvelope envelope;
+		bool requested = false; ///< status bit 0x20
+		RGBColor color{ 0.0f, 0.0f, 0.0f };
+		unsigned attackFrames = 0, decayFrames = 0, sustainFrames = 0;
+		float frequency = 0.0f, amplitude = 0.0f;
+		int flashCount = 0;              ///< + 0x168
+		std::uint32_t flashColor = 0;    ///< + 0x16C
+	};
+	std::unique_ptr<Tint> m_tint; ///< lane TINT-1: null at rest
 	StealthLook::State m_stealth;            ///< lane STEALTHLOOK-1: RW Drawable +0xB4 .. +0xD4, +0x164, +0x358, +0x43E
 	bool m_cannotHideByStealth = false;      ///< lane STEALTHLOOK-1: RW +0x3AB, set at construction (GameClient/StealthLook.cpp)
 	ObjectID m_stealthParentId = INVALID_ID; ///< lane STEALTHLOOK-1: the imitated parent's object (ObjectSnapshot::stealthParent)
@@ -456,6 +494,9 @@ private:
 	unsigned m_physicsClientFrame = 0;  ///< retail's stamp at the locomotor info + 0xAC (RW 0x67BE04 / 0x67BE17)
 	PhysicsXformInfo m_lastPhysicsInfo;
 	float m_presentationBasis[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+	float m_physicsBaseBasis[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }; ///< the interpolated pose the physics part is applied to
+	Coord3D m_physicsBasePosition{ 0.0f, 0.0f, 0.0f };
+	void composePhysicsPose(); ///< interpolated x sway (Drawable::m_instance) x physics (docs/MAINLOOP.md 6.5) into the presentation pose
 	Coord3D m_presentationPosition;
 
 	struct PendingCapturePresentation
