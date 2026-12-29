@@ -50,6 +50,10 @@ of the diff are byte for byte what it last passed: merging `main` costs an attem
 same files. A check that failed, was cut off or had findings has not passed and reads everything again, and so
 does a second `/cirdan review` of the same commit.
 
+One check reads at most `max_diff_chars` characters (300,000), prompt and description included. Files that do not
+fit are left out whole and the review is `INCOMPLETE` (`truncated_files`); running it again does not change that, the
+pull request has to be split or a maintainer reviews and merges it.
+
 ## Security model
 
 - **Policy is trusted-deployment state.** `.cirdan/` is read from the server's own checkout
