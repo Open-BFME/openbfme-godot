@@ -46,6 +46,7 @@
 
 class ThingTemplate;
 struct MapObjectDrawable;
+struct LogicSnapshot;
 
 struct ClientEvent
 {
@@ -168,6 +169,9 @@ public:
 	// from the loaded objects, ZH GameClient::xfer): INFERENCE that the stored set + flush gives the same draw state
 	void loadedObject(Object &obj);
 
+	// Presentation only. Resolve idle horde members before publishing the frame.
+	void resolveMemberWalks(const LogicSnapshot &snapshot);
+
 	// the events since the last take, in order (called by the simulation owner when it publishes a frame). Lane ANIM-1: with `endOfFrame` the objects whose
 	// flags changed since their last flush get their MODEL_FLUSH first, in the order of their first change (the end of the logic frame: RW 0x6759C4); the
 	// render side's take of what the main thread caused between frames passes false, so the flushes do not depend on when (or whether) it ran
@@ -192,6 +196,7 @@ private:
 		ObjectID id;
 		std::uint32_t mark;
 	};
+	std::set<ObjectID> m_waitingMembers; // client only, restored on the first step or change of order
 	std::vector<DirtyEntry> m_dirty;
 	std::unordered_map<ObjectID, std::uint32_t> m_dirtyMark; // the dirty objects -> the mark of their live m_dirty entry
 	std::uint32_t m_nextDirtyMark = 0;

@@ -1515,6 +1515,7 @@ void LiveGame::publish(std::shared_ptr<const FrameCompletion> completion)
 	std::shared_ptr<const LogicSnapshot> snap = LogicSnapshot::build(*m_logic, m_lastBuilt.get(), hashed, hash, m_observedPlayer, m_observedTeam);
 	m_lastBuilt = snap;
 	m_recorder->captureObserverFrame();
+	m_recorder->resolveMemberWalks(*snap);
 	std::vector<ClientEvent> events = m_recorder->take();
 	std::vector<ScriptClientRequest> scriptRequests = m_logic->scriptEngine().takeClientRequests(); // lane SCRIPT-1
 	std::vector<CheatMode::LogEntry> cheatLines = m_logic->cheatMode().takeAnnouncements();        // lane CHEAT-1
