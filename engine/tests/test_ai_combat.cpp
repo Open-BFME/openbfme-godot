@@ -282,7 +282,7 @@ TEST_CASE("ai combat retail: real StanceTemplates load into AICombatModel and mi
 	OPENBFME_REQUIRE_START(s);
 	commandertest::Game g(*s, "FactionMen");
 
-	// Verify real RotWK StanceTemplates load data-driven modifiers (no hardcoded faction names!)
+	// the modifiers of the loaded StanceTemplates
 	const ThingTemplate *fighter = g.logic().things().findTemplate("GondorFighterHorde");
 	const ThingTemplate *pike = g.logic().things().findTemplate("RohanSpearmenHorde");
 	const ThingTemplate *archer = g.logic().things().findTemplate("GondorArcherHorde");

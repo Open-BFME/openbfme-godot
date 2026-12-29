@@ -2,8 +2,8 @@
 
 #include "GameLogic/SkirmishAI/AIBuildSites.h"
 
-#include "Common/Thing/ThingFactory.h"
 #include "Common/Player.h"
+#include "Common/Thing/ThingFactory.h"
 #include "GameClient/TerrainResourceFeedback.h"
 #include "GameLogic/Economy.h"
 #include "GameLogic/GameLogic.h"

@@ -24,7 +24,10 @@
 
 #include "Common/INIDataTypes.h"
 #include "GameLogic/ObjectTypes.h"
+#include "GameLogic/SkirmishAI/AIBattlefield.h"
 #include "GameLogic/SkirmishAI/AICombatModel.h"
+#include "GameLogic/SkirmishAI/AIPowers.h"
+#include "GameLogic/SkirmishAI/AIStrategist.h"
 
 #include <cstdint>
 #include <map>
@@ -32,6 +35,7 @@
 
 class AIActuator;
 class AIKnowledge;
+struct AIPlan;
 class GameLogic;
 class Object;
 class Player;
@@ -50,7 +54,7 @@ public:
 	{
 		int script = 0;                 ///< AICombatModel::Script (0 .. COUNT-1)
 		int stance = 1;                 ///< 1=battle, 2=aggressive, 3=hold ground
-		int actionKind = 0;             ///< 0=none, 1=attack, 2=kite, 3=trample, 4=retreat, 5=march
+		int actionKind = 0;             ///< 0=none, 1=attack, 2=kite, 3=trample, 4=retreat, 5=march, 6=capture
 		ObjectID target = INVALID_ID;
 		int dstX = 0;
 		int dstY = 0;
@@ -62,7 +66,11 @@ public:
 		std::uint32_t lastHitFrame = 0; ///< last frame this squad's HP decreased
 	};
 
-	// Full tactical tick (used in both real games via CommanderBrain and arena fights)
+	// The full game: carries out the strategist's orders (phase 4, AITacticianOrders.cpp). A band that marches gets ONE order for all its squads, so that they walk at the
+	// slowest one's pace (AIGroup::cohereMoveSpeed) and arrive together; squads at the enemy fight as in the arena; those the fight does not need raze.
+	void carryOut(const GameLogic &logic, const Player &self, const AIKnowledge &known, const AIBattlefield &field, const AIStrategist &orders, const AIPlan &plan, AIActuator &act);
+
+	// Without orders: every group against whom it meets (arena fights and tests)
 	void think(const GameLogic &logic, const Player &self, const AIKnowledge &known, AIActuator &act, bool marchWhenClear = true);
 
 	// Set an optional retreat anchor override (used by combat_arena when no Fortress stands)
@@ -74,15 +82,38 @@ public:
 	}
 
 	const std::map<ObjectID, OrderMemo> &memos() const { return m_memos; }
+	AIPowers::Tuning m_powers; ///< need 0: nobody presses a button of his own (combat_arena)
 
 	void crc(StateHasher &h) const;
 	void xfer(Xfer &x);
 
 private:
 	void pruneDeadMemos(const GameLogic &logic, const Player &self);
-	bool tryUnitAbility(const GameLogic &logic, const Player &self, const AIKnowledge &known, const Object &unit, const AICombatModel::Engagement &eng, size_t ownIdx, int targetIdx, AIActuator &act, OrderMemo &memo);
 	void executeSquad(const GameLogic &logic, const AIKnowledge &known, const Object &unit, const AICombatModel::Engagement &eng, size_t ownIdx, const AICombatModel::Assignment &assign, int targetIdx,
 		AIActuator &act, OrderMemo &memo, std::uint32_t now);
+	// `squads`: those of `objs`, and behind them the allies' in the same fight, whom nobody here gives an order
+	void fightOut(const GameLogic &logic, const AIKnowledge &known, const std::vector<const Object *> &objs, std::vector<AICombatModel::Squad> squads,
+		std::vector<AICombatModel::Squad> enemies, int retreatX, int retreatY, AIActuator &act, std::uint32_t now);
+	// the buttons of heroes and squads, before anybody gets another order; who pressed one has OrderMemo::abilityFrame `now`
+	void usePowers(const GameLogic &logic, const AIKnowledge &known, const std::vector<std::pair<const Object *, const AICombatModel::Squad *>> &own, const AIPowers::Squads &foes, AIActuator &act, std::uint32_t now);
+	bool feelsFire(const Object &unit, std::uint32_t now);
+
+	// ---- AITacticianOrders.cpp ----
+	struct Turn;
+	struct Unit
+	{
+		const AIBattlefield::Own *own = nullptr;
+		AICombatModel::Squad squad; ///< own->squad with underFire
+	};
+	typedef std::vector<const Unit *> Units;
+	void leadBand(Turn &t, AIStrategist::Band band, const AIStrategist::Order &order, const Units &units);
+	void leadGroup(Turn &t, AIStrategist::Band band, const AIStrategist::Order &order, const Units &units);
+	void runErrand(Turn &t, const Unit &unit, const AIStrategist::Order &order);
+	void leadParty(Turn &t, const AIStrategist::Order &order, const Units &units);
+	void raze(Turn &t, const Units &units, bool foesNear);
+	void march(Turn &t, const Units &units, int x, int y, bool flee);
+	bool mayTakeOrders(const Unit &unit);
+
 	void updateRallyPoints(const GameLogic &logic, const Player &self, AIActuator &act, int rallyX, int rallyY, std::uint32_t now);
 
 	std::map<ObjectID, OrderMemo> m_memos;

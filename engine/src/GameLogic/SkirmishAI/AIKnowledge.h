@@ -18,6 +18,7 @@
 #pragma once
 
 #include "Common/INIDataTypes.h"
+#include "Common/Upgrade.h"
 #include "GameLogic/ObjectTypes.h"
 
 #include <cstdint>
@@ -58,11 +59,15 @@ public:
 		int men = 0;              ///< living men of a horde, 1 for a single object; 0: never seen from near (a neutral building of the explored map)
 		int permille = 0;         ///< its strength when last seen (ArmyValue::Strength::permille)
 		long long milliValue = 0; ///< its worth when last seen, thousandths of a resource
+		int hitPoints = 0;        ///< a building's when it is whole, as last seen; 0: never. What a fallen goblin cave leaves has 500, and by its own data millions
+		int earning = 1000;       ///< a building's PRODUCTION per mille, as last seen: a level and a power show on it
 		int rank = 0;
+		UpgradeMaskType upgrades{}; ///< as last seen: a barracks with arrows on its towers goes on shooting in the fog
 		std::uint32_t firstSeen = 0, lastSeen = 0; ///< frames; lastSeen 0: never in sight
 		bool placeEmpty = false;  ///< Lost only: its last place has been looked at since, and it was not there
 	};
 	typedef std::map<ObjectID, Record> Records;
+	static constexpr int kMostEarning = 100000; ///< per mille
 
 	// one logic frame's look at the world with `viewer`'s eyes
 	void update(const GameLogic &logic, const Player &viewer);

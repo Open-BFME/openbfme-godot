@@ -4,26 +4,19 @@
 
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
-#include "Common/SpecialPower.h"
 #include "Common/StateHash.h"
 #include "Common/Thing/ThingTemplate.h"
-#include "GameClient/ControlBarCommands.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/AI/AIXfer.h"
-#include "GameLogic/ActionManager.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Economy.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
-#include "GameLogic/Module/AISpecialPowerInternal.h"
-#include "GameLogic/Module/AISpecialPowerUpdate.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/ProductionUpdate.h"
-#include "GameLogic/Module/SpecialAbilityModules.h"
 #include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
-#include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/SkirmishAI/AIActuator.h"
 #include "GameLogic/SkirmishAI/AIKnowledge.h"
@@ -32,8 +25,6 @@
 
 #include <algorithm>
 #include <climits>
-
-using namespace AISpecialPowerDetail;
 
 namespace
 {
@@ -151,56 +142,6 @@ bool pointNearSegment(int ax, int ay, int bx, int by, int px, int py, int cleara
 	return cross * cross <= (long long)clearance * clearance * len2;
 }
 
-int specialPowerAITypeOf(const Object &unit, const std::string &buttonName)
-{
-	const ThingTemplate *tt = unit.getTemplate();
-	if (!tt) return -1;
-	for (const ThingTemplate::Nugget &n : tt->getFinalOverride()->behaviorModules().nuggets())
-	{
-		if (const auto *ai = dynamic_cast<const AISpecialPowerUpdateModuleData *>(n.data.get()))
-		{
-			if (ai->m_commandButtonName == buttonName)
-			{
-				return ai->m_specialPowerAIType;
-			}
-		}
-	}
-	return -1;
-}
-
-bool isToggleMountPower(const Object &unit, const std::string &spName)
-{
-	const ThingTemplate *tt = unit.getTemplate();
-	if (!tt || spName.empty()) return false;
-	for (const ThingTemplate::Nugget &n : tt->getFinalOverride()->behaviorModules().nuggets())
-	{
-		if (const auto *tm = dynamic_cast<const ToggleMountedSpecialAbilityUpdateModuleData *>(n.data.get()))
-		{
-			if (tm->m_specialPowerTemplate && tm->m_specialPowerTemplate->getName() == spName) return true;
-		}
-	}
-	return false;
-}
-
-int specialAbilityStartRange(const Object &unit, const std::string &spName)
-{
-	const ThingTemplate *tt = unit.getTemplate();
-	if (!tt || spName.empty()) return 0;
-	for (const ThingTemplate::Nugget &n : tt->getFinalOverride()->behaviorModules().nuggets())
-	{
-		if (const auto *sa = dynamic_cast<const SpecialAbilityUpdateModuleData *>(n.data.get()))
-		{
-			if (sa->m_specialPowerTemplate && sa->m_specialPowerTemplate->getName() == spName)
-			{
-				if (sa->m_startAbilityRange > 1.0f && sa->m_startAbilityRange < 10000.0f)
-				{
-					return SimMath::truncToInt32(sa->m_startAbilityRange);
-				}
-			}
-		}
-	}
-	return 0;
-}
 } // namespace
 
 void AITactician::pruneDeadMemos(const GameLogic &logic, const Player &self)
@@ -219,200 +160,19 @@ void AITactician::pruneDeadMemos(const GameLogic &logic, const Player &self)
 	}
 }
 
-bool AITactician::tryUnitAbility(const GameLogic &logic, const Player &self, const AIKnowledge &known, const Object &unit, const AICombatModel::Engagement &eng, size_t ownIdx, int targetIdx,
-	AIActuator &act, OrderMemo &memo)
-{
-	const std::uint32_t now = logic.getFrame();
-	if (now < memo.abilityFrame + 25) // throttle ability scans to once per 5s per unit
-	{
-		return false;
-	}
-	if (targetIdx < 0 || (size_t)targetIdx >= eng.enemy.size()) return false;
-
-	const AICombatModel::Squad &me = eng.own[ownIdx];
-	const AICombatModel::Squad &foe = eng.enemy[(size_t)targetIdx];
-	const int dTarget = AICombatModel::dist2d(me.x, me.y, foe.x, foe.y);
-	if (dTarget > std::max(480, me.range + 150)) return false;
-
-	const std::vector<AIActuator::Button> btns = act.buttons(unit.getID());
-
-	// A. Active Special Powers (AISpecialPowerUpdate hints first, then verified active-cooldown combat powers)
-	// Strictly fog-safe: only resolve live enemy Object* when AIKnowledge confirms it is Visible this frame!
-	GameLogic &mutLogic = const_cast<GameLogic &>(logic);
-	const AIKnowledge::Record *foeRec = known.find(foe.id);
-	const Object *foeObj = (foeRec && foeRec->state == AIKnowledge::State::Visible) ? logic.findObjectByID(foe.id) : nullptr;
-	const ThingTemplate *foeTmpl = foeRec ? foeRec->tmpl : nullptr;
-
-	for (const AIActuator::Button &b : btns)
-	{
-		if (!b.button || b.state != ButtonState::Enabled) continue;
-		const int cmd = b.button->m_command;
-		if (cmd != GUI_COMMAND_SPECIAL_POWER && cmd != GUI_COMMAND_SPECIAL_POWER_FROM_COMMAND_CENTER) continue;
-		const std::uint32_t opts = b.button->m_options;
-		// Never press neutral-only / ally-targeted non-combat buttons (BloodThirstySacrifice) or dismount buttons!
-		const bool neutralOnly = (opts & COMMAND_OPTION_NEED_TARGET_NEUTRAL_OBJECT) != 0 && (opts & COMMAND_OPTION_NEED_TARGET_ENEMY_OBJECT) == 0;
-		if (neutralOnly || (opts & (COMMAND_OPTION_NEED_TARGET_ALLY_OBJECT | COMMAND_OPTION_MOUNTED_ONLY)) != 0) continue;
-
-		const SpecialPowerTemplate *sp = TheSpecialPowerStore ? TheSpecialPowerStore->findSpecialPowerTemplate(b.button->m_specialPowerName) : nullptr;
-		// Never try to CaptureBuilding (0x1A / 0x1D) on combat enemies!
-		if (sp && (sp->getSpecialPowerType() == 0x1A || sp->getSpecialPowerType() == 0x1D)) continue;
-
-		const int startRng = specialAbilityStartRange(unit, b.button->m_specialPowerName);
-		const int aiType = specialPowerAITypeOf(unit, b.button->m_name);
-		AIActuator::Target tgt = AIActuator::Target::none();
-		bool want = false;
-
-		if (aiType >= 0)
-		{
-			switch (aiType)
-			{
-			case AISP_BASIC_SELF_BUFF:
-			case AISP_ELENDIL:
-			case AISP_GOBLINKING_BATTLEFRENZY:
-			case AISP_AOE_AND_BUFF:
-			case AISP_GIVEXP_AOE:
-			case AISP_LEGOLAS_TRAINARCHERS:
-				if (dTarget <= std::max(280, me.range + 40)) want = true;
-				break;
-			case AISP_SELFAOEHEALHEROS:
-			case AISP_HEAL_AOE:
-				if (me.hp * 100 < me.maxHp * 75) want = true;
-				break;
-			case AISP_ENEMY_TYPE_KILLER:
-			case AISP_ENEMY_TYPE_KILLER_RANGED:
-			case AISP_GANDALF_WIZARD_BLAST:
-			{
-				const int lim = startRng > 0 ? startRng + 20 : std::max(280, me.range + 40);
-				if (!foe.isStructure && foeObj && dTarget <= lim)
-				{
-					want = true;
-					tgt = AIActuator::Target::of(foe.id);
-				}
-				break;
-			}
-			case AISP_ENEMY_TYPE_KILLER_STRUCTURES:
-				if (foe.isStructure && foeObj && dTarget <= std::max(260, me.range + 40))
-				{
-					want = true;
-					tgt = AIActuator::Target::of(foe.id);
-				}
-				break;
-			case AISP_RANGED_AOE_ATTACK:
-			case AISP_TARGETAOE_SUMMON:
-			case AISP_LEGOLAS_ARROWWIND:
-			case AISP_GOBLINKING_CALLOFTHEDEEP:
-			case AISP_SOUL_FREEZE:
-			{
-				const int lim = startRng > 0 ? startRng + 30 : std::max(380, me.range + 100);
-				if (dTarget <= lim)
-				{
-					want = true;
-					tgt = AIActuator::Target::at((float)foe.x, (float)foe.y);
-				}
-				break;
-			}
-			case AISP_CHARGE:
-				if (!foe.isStructure && !foe.hasCrushRevenge && dTarget >= 90 && dTarget <= 400)
-				{
-					want = true;
-					tgt = AIActuator::Target::at((float)foe.x, (float)foe.y);
-				}
-				break;
-			default:
-				break;
-			}
-		}
-		else if (sp)
-		{
-			// Skip tree/rock grab
-			if ((opts & COMMAND_OPTION_ALLOW_SHRUBBERY_TARGET) != 0 || (opts & COMMAND_OPTION_ALLOW_ROCK_TARGET) != 0) continue;
-
-			// Mount up if unmounted hero (never dismount!)
-			if ((opts & COMMAND_OPTION_UNMOUNTED_ONLY) != 0 || isToggleMountPower(unit, b.button->m_specialPowerName))
-			{
-				if (!unit.testModelCondition(CombatNames::modelCondition("MOUNTED")))
-				{
-					want = true;
-				}
-			}
-			else
-			{
-				int maxCast = sp->m_maxCastRange > 1.0f ? SimMath::truncToInt32(sp->m_maxCastRange) : std::max(300, me.range + 40);
-				if (startRng > 0 && startRng < maxCast) maxCast = startRng + 20;
-				// Never walk a ranged squad closer than its weapon range just to cast a shorter-range ability!
-				if (me.isRanged && startRng > 0 && dTarget > startRng) continue;
-
-				if ((opts & COMMAND_OPTION_NEED_TARGET_ENEMY_OBJECT) != 0)
-				{
-					if (!foe.isStructure && foeObj && dTarget <= maxCast && (!sp->m_objectFilter || !foeTmpl || ObjectFilterMatch::allowsTemplate(mutLogic, *sp->m_objectFilter, *foeTmpl)))
-					{
-						want = true;
-						tgt = AIActuator::Target::of(foe.id);
-					}
-				}
-				else if ((opts & COMMAND_OPTION_NEED_TARGET_POS) != 0)
-				{
-					if (!foe.isStructure && dTarget <= maxCast)
-					{
-						want = true;
-						tgt = AIActuator::Target::at((float)foe.x, (float)foe.y);
-					}
-				}
-				else if ((sp->getFlags() & SPF_NEEDS_TARGET) == 0 && sp->getReloadTime() >= 50 && dTarget <= std::max(260, me.range + 40))
-				{
-					// Targetless active cooldown buff/roar/stomp/heal (require ReloadTime >= 10s to skip zero-cooldown toggles/passives/cloaks!)
-					if (b.button->m_command != GUI_COMMAND_SPECIAL_POWER_TOGGLE && b.button->m_toggleButtonName.empty())
-					{
-						want = true;
-					}
-				}
-			}
-		}
-		if (!want) continue;
-
-		// Validate object-targeted abilities through the exact engine ActionManager gate before dispatching
-		if (tgt.object != INVALID_ID && sp)
-		{
-			if (!foeObj) continue;
-			if (logic.shroud() && unit.getControllingPlayer())
-			{
-				bool unported = false;
-				if (!ActionManager::canDoSpecialPowerAtObject(const_cast<Object &>(unit), const_cast<Object *>(foeObj), CMD_FROM_PLAYER, sp, opts, true, &unported) && !unported)
-				{
-					continue;
-				}
-			}
-		}
-
-		// Try pressing with the inferred target (if button actually needs no target or place, press validates cleanly)
-		AIActuator::Result r = act.press({ unit.getID() }, b.slot, tgt);
-		if (r == AIActuator::Result::BadTarget && tgt.object != INVALID_ID)
-		{
-			r = act.press({ unit.getID() }, b.slot, AIActuator::Target::at((float)foe.x, (float)foe.y));
-		}
-		if (r == AIActuator::Result::BadTarget && (tgt.object != INVALID_ID || tgt.hasPlace))
-		{
-			r = act.press({ unit.getID() }, b.slot, AIActuator::Target::none());
-		}
-		if (r == AIActuator::Result::Sent)
-		{
-			memo.abilityFrame = now;
-			(void)self;
-			return true;
-		}
-	}
-	return false;
-}
-
 void AITactician::executeSquad(const GameLogic &logic, const AIKnowledge &known, const Object &unit, const AICombatModel::Engagement &eng, size_t ownIdx,
 	const AICombatModel::Assignment &assign, int targetIdx, AIActuator &act, OrderMemo &memo, std::uint32_t now)
 {
 	const ObjectID id = unit.getID();
+	if (now > 0 && memo.abilityFrame == now)
+	{
+		return; // he has just pressed a button of his own
+	}
 	const AICombatModel::Squad &me = eng.own[ownIdx];
 	const AIUpdateInterface *ai = unit.getAIUpdateInterface();
 	const bool idle = !ai || ai->isIdle();
 
-	// Never interrupt a unit that is actively unpacking/channeling a special ability (player orders abort SpecialAbilityUpdate!)
+	// an order would break off the ability it is using (SpecialAbilityUpdate)
 	static const int kAbilityBusy = CombatNames::status("SPECIAL_ABILITY_PACKING_UNPACKING_OR_USING");
 	static const int kIgnoreAi = CombatNames::status("IGNORE_AI_COMMAND");
 	if ((kAbilityBusy >= 0 && unit.testStatus((unsigned)kAbilityBusy))
@@ -426,8 +186,7 @@ void AITactician::executeSquad(const GameLogic &logic, const AIKnowledge &known,
 	// Sync memo.stance from the real live StancesBehavior so formation swaps/spawns never leave stale stance assumptions
 	memo.stance = me.stance;
 
-	// 1. Stance-dancing with asymmetric hysteresis: switching TO HoldGround when taking fire is fast (10 frames = 2s)
-	// so focused tanks immediately gain -50%/-25% damage taken; switching OUT of HoldGround requires 25 frames (5s) so volleys never thrash!
+	// 1. Stance: into HoldGround after 10 frames under fire, out of it only after 25, so that single volleys do not turn it back and forth
 	bool stanceChanged = false;
 	if (assign.stance != memo.stance)
 	{
@@ -446,17 +205,7 @@ void AITactician::executeSquad(const GameLogic &logic, const AIKnowledge &known,
 		}
 	}
 
-	// 2. Active combat abilities & formations (heroes & unit specials)
-	if (tryUnitAbility(logic, *unit.getControllingPlayer(), known, unit, eng, ownIdx, targetIdx, act, memo))
-	{
-		// Clear actionKind/target so we immediately resume attacking/trampling once the ability finishes!
-		memo.actionKind = 0;
-		memo.target = INVALID_ID;
-		memo.frame = now;
-		return;
-	}
-
-	// 3. Retreat script: pull wounded hero / expensive monster / battered ranged back toward friendly rear anchor
+	// 2. Retreat script: pull wounded hero / expensive monster / battered ranged back toward friendly rear anchor
 	if (assign.script == AICombatModel::Script::Retreat)
 	{
 		int rx = eng.retreatX;
@@ -478,7 +227,7 @@ void AITactician::executeSquad(const GameLogic &logic, const AIKnowledge &known,
 	if (targetIdx < 0 || (size_t)targetIdx >= eng.enemy.size()) return;
 	const AICombatModel::Squad &foe = eng.enemy[(size_t)targetIdx];
 
-	// 4. Siege minimum-range protection: if an artillery unit's target is inside minRange AND allies remain to screen, step back!
+	// 3. A target too near to shoot at: step back, when others can stand in between
 	if (me.minRange > 0 && eng.own.size() > 1)
 	{
 		const int dFoe = AICombatModel::dist2d(me.x, me.y, foe.x, foe.y);
@@ -501,8 +250,7 @@ void AITactician::executeSquad(const GameLogic &logic, const AIKnowledge &known,
 		}
 	}
 
-	// 5. Ranged Stutter-Step Kiting: ONLY vs slow melee (speed <= 1.25x ours)! Shoot for >=12 frames (~2.4s = guaranteed full volley)
-	// before stepping back 6 frames (~1.2s) toward our retreat anchor. Never kite fast cavalry (you'd just turn your back and get trampled!).
+	// 4. Shooters before slow melee squads (speed <= 1.25x ours): shoot for 12 frames, a full volley, walk back for 6. From riders nobody gets away
 	if (assign.script == AICombatModel::Script::Kite && me.isRanged)
 	{
 		int closeIdx = -1;
@@ -560,8 +308,7 @@ void AITactician::executeSquad(const GameLogic &logic, const AIKnowledge &known,
 		}
 	}
 
-	// 6. Cavalry Trample script: fast crusher sweeps THROUGH crushable non-pike target using Move::Force!
-	// If a CrushRevenge pike blocks the path, flank perpendicular around the pike instead of charging straight into it!
+	// 5. Riders go through who can be run over (Move::Force), and around pikes that stand in the way
 	if (assign.script == AICombatModel::Script::Trample && eng.canTrampleOE[ownIdx * eng.enemy.size() + (size_t)targetIdx])
 	{
 		const int dFoe = AICombatModel::dist2d(me.x, me.y, foe.x, foe.y);
@@ -620,8 +367,8 @@ void AITactician::executeSquad(const GameLogic &logic, const AIKnowledge &known,
 		}
 	}
 
-	// 7. Standard combat focus attack (FocusBest / FocusWeak / FocusThreat / FocusNearest / Screen / Kite-shoot):
-	// Deduplicate by (actionKind == 1 && target == foe.id) so changing script labels NEVER cancels an in-progress attack windup!
+	// 6. Standard combat focus attack (FocusBest / FocusWeak / FocusThreat / FocusNearest / Screen / Kite-shoot):
+	// The same target is not ordered twice: that would begin its attack anew
 	if (!stanceChanged && !idle && memo.actionKind == 1 && memo.target == foe.id)
 	{
 		memo.script = (int)assign.script;
@@ -666,6 +413,157 @@ void AITactician::updateRallyPoints(const GameLogic &logic, const Player &self, 
 		m_lastRallyFrame = now;
 		m_lastRallyX = rallyX;
 		m_lastRallyY = rallyY;
+	}
+}
+
+// a squad that lost strength since the last look is under fire, and for three seconds after
+void AITactician::usePowers(const GameLogic &logic, const AIKnowledge &known, const std::vector<std::pair<const Object *, const AICombatModel::Squad *>> &own, const AIPowers::Squads &foes, AIActuator &act, std::uint32_t now)
+{
+	constexpr std::uint32_t kLooks = 24, kRests = 12; // frames: a look when nobody is near; from one power to the next
+	constexpr int kInTouch = 700;
+	if (m_powers.need <= 0)
+	{
+		return;
+	}
+	for (const auto &[obj, squad] : own)
+	{
+		OrderMemo &memo = m_memos[squad->id];
+		if (memo.abilityFrame > 0 && now < memo.abilityFrame + kRests)
+		{
+			continue;
+		}
+		AIPowers::Squads mine{ squad }, theirs;
+		for (const auto &[other, s] : own)
+		{
+			if (s != squad && AICombatModel::dist2d(s->x, s->y, squad->x, squad->y) <= kInTouch)
+			{
+				mine.push_back(s);
+			}
+		}
+		for (const AICombatModel::Squad *f : foes)
+		{
+			if (AICombatModel::dist2d(f->x, f->y, squad->x, squad->y) <= kInTouch)
+			{
+				theirs.push_back(f);
+			}
+		}
+		static const int working = CombatNames::status("SPECIAL_ABILITY_PACKING_UNPACKING_OR_USING"), deaf = CombatNames::status("IGNORE_AI_COMMAND");
+		const AIUpdateInterface *ai = obj->getAIUpdateInterface();
+		const bool quiet = theirs.empty() && (!squad->isHero || (now / kTickPeriod + (std::uint32_t)squad->id) % (kLooks / kTickPeriod) != 0); // in a fight every moment counts
+		if (quiet || (working >= 0 && obj->testStatus((unsigned)working)) || (deaf >= 0 && obj->testStatus((unsigned)deaf)) || (ai && ai->isBusy()))
+		{
+			continue;
+		}
+		if (AIPowers::use(logic, known, *obj, *squad, mine, theirs, m_powers, act) == AIPowers::Pressed::TakesTime)
+		{
+			memo.abilityFrame = now;
+			memo.actionKind = 0; // afterwards he goes on where he was
+			memo.target = INVALID_ID;
+			memo.frame = now;
+		}
+	}
+}
+
+bool AITactician::feelsFire(const Object &unit, std::uint32_t now)
+{
+	const int curPm = std::clamp(ArmyValue::strengthOf(unit).permille(), 0, 1000);
+	OrderMemo &memo = m_memos[unit.getID()];
+	if (memo.actionKind != 0 && curPm < memo.lastHpPm)
+	{
+		memo.lastHitFrame = now;
+	}
+	memo.lastHpPm = curPm;
+	return memo.lastHitFrame > 0 && now <= memo.lastHitFrame + 15;
+}
+
+// one group against the enemies around it: the search picks every squad's script, the squads carry them out
+void AITactician::fightOut(const GameLogic &logic, const AIKnowledge &known, const std::vector<const Object *> &objs, std::vector<AICombatModel::Squad> squads,
+	std::vector<AICombatModel::Squad> enemies, int retreatX, int retreatY, AIActuator &act, std::uint32_t now)
+{
+	const AICombatModel::Engagement eng = AICombatModel::prepare(const_cast<GameLogic &>(logic), std::move(squads), std::move(enemies), retreatX, retreatY);
+	const AIPortfolioSearch::Plan plan = AIPortfolioSearch::search(eng);
+
+	// Prepare live coordinate/HP vectors + ranged focus / melee congestion trackers for target selection
+	std::vector<int> oHp(eng.own.size()), oX(eng.own.size()), oY(eng.own.size());
+	std::vector<int> eHp(eng.enemy.size()), eX(eng.enemy.size()), eY(eng.enemy.size());
+	for (size_t i = 0; i < eng.own.size(); ++i) { oHp[i] = eng.own[i].hp; oX[i] = eng.own[i].x; oY[i] = eng.own[i].y; }
+	for (size_t j = 0; j < eng.enemy.size(); ++j) { eHp[j] = eng.enemy[j].hp; eX[j] = eng.enemy[j].x; eY[j] = eng.enemy[j].y; }
+
+	// One target for all shooters, best one that most of them have in range
+	int rangedFocusIdx = -1;
+	{
+		long long bestFocusSc = LLONG_MIN;
+		for (int pass = 0; pass < 2 && rangedFocusIdx < 0; ++pass)
+		{
+			const int pad = pass == 0 ? 30 : 220;
+			for (size_t j = 0; j < eng.enemy.size(); ++j)
+			{
+				if (eHp[j] <= 0) continue;
+				long long totalRangedDps = 0;
+				int inReach = 0;
+				for (size_t i = 0; i < eng.own.size(); ++i)
+				{
+					if (!eng.own[i].isRanged) continue;
+					const int d = AICombatModel::dist2d(oX[i], oY[i], eX[j], eY[j]);
+					if (eng.own[i].minRange > 0 && d < eng.own[i].minRange) continue;
+					const long long dps = eng.dpsOwnToEnemy[i * eng.enemy.size() + j];
+					if (d <= eng.own[i].range + pad)
+					{
+						totalRangedDps += dps;
+						++inReach;
+					}
+				}
+				if (inReach == 0 || totalRangedDps <= 0) continue;
+				// resources destroyed in a second; a hero strikes with all his strength until he is dead, so finishing him counts for more than the last men of a horde
+				const long long fullCost = std::max(50LL, (long long)eng.enemy[j].fighter.cost);
+				const long long maxHp = std::max(1LL, (long long)eng.enemy[j].maxHp);
+				const long long valRate = std::max(1LL, totalRangedDps * fullCost * 100 / maxHp);
+				long long finishPm = 1000;
+				if (eng.enemy[j].memberCount <= 1)
+				{
+					finishPm = std::clamp(maxHp * 1000 / std::max(1, eHp[j]), 1000LL, 3000LL);
+				}
+				else
+				{
+					finishPm = 1000 + 350LL * (maxHp - eHp[j]) / maxHp;
+					if (eHp[j] * 6 < maxHp && eng.enemy[j].value < 100000LL) finishPm = 550;
+				}
+				const long long sc = valRate * finishPm / 1000;
+				if (sc > bestFocusSc)
+				{
+					bestFocusSc = sc;
+					rangedFocusIdx = (int)j;
+				}
+			}
+		}
+	}
+
+	std::vector<int> assignedMelee(eng.enemy.size(), 0);
+	for (size_t i = 0; i < objs.size(); ++i)
+	{
+		const Object &unit = *objs[i];
+		const AICombatModel::Assignment &a = plan.assignments[i];
+		OrderMemo &memo = m_memos[unit.getID()];
+		int prevTgtIdx = -1;
+		if (memo.target != INVALID_ID)
+		{
+			for (size_t j = 0; j < eng.enemy.size(); ++j)
+			{
+				if (eng.enemy[j].id == memo.target)
+				{
+					prevTgtIdx = (int)j;
+					break;
+				}
+			}
+		}
+		const int tgtIdx = a.script == AICombatModel::Script::Retreat
+			? -1
+			: AICombatModel::pickTarget(eng, i, a.script, oHp, eHp, oX, oY, eX, eY, &assignedMelee, rangedFocusIdx, prevTgtIdx);
+		if (tgtIdx >= 0 && (size_t)tgtIdx < eng.enemy.size() && !eng.own[i].isRanged)
+		{
+			++assignedMelee[(size_t)tgtIdx];
+		}
+		executeSquad(logic, known, unit, eng, i, a, tgtIdx, act, memo, now);
 	}
 }
 
@@ -730,7 +628,7 @@ void AITactician::think(const GameLogic &logic, const Player &self, const AIKnow
 	}
 
 	// 2. Collect strictly fog-limited enemies from AIKnowledge (Visible enemies + recently Lost units < 25s old + Remembered enemy buildings)
-	// Exclude pickups and allied/neutral non-hostile buildings unless enemy player owns them!
+	// Exclude pickups and allied/neutral non-hostile buildings that no enemy player owns
 	GameLogic &mutLogic = const_cast<GameLogic &>(logic);
 	std::vector<AICombatModel::Squad> allEnemies;
 	for (const auto &[eid, rec] : known.records())
@@ -753,15 +651,22 @@ void AITactician::think(const GameLogic &logic, const Player &self, const AIKnow
 	for (const Object *o : ownObjs)
 	{
 		AICombatModel::Squad sq = AICombatModel::fromOwnObject(mutLogic, self, *o);
-		const int curPm = std::clamp(ArmyValue::strengthOf(*o).permille(), 0, 1000);
-		OrderMemo &memo = m_memos[o->getID()];
-		if (memo.actionKind != 0 && curPm < memo.lastHpPm)
-		{
-			memo.lastHitFrame = now;
-		}
-		memo.lastHpPm = curPm;
-		sq.underFire = (memo.lastHitFrame > 0 && now <= memo.lastHitFrame + 15);
+		sq.underFire = feelsFire(*o, now);
 		ownSquads.push_back(std::move(sq));
+	}
+
+	{
+		std::vector<std::pair<const Object *, const AICombatModel::Squad *>> mine;
+		AIPowers::Squads foes;
+		for (size_t i = 0; i < ownObjs.size(); ++i)
+		{
+			mine.emplace_back(ownObjs[i], &ownSquads[i]);
+		}
+		for (const AICombatModel::Squad &e : allEnemies)
+		{
+			foes.push_back(&e);
+		}
+		usePowers(logic, known, mine, foes, act, now);
 	}
 
 	// 3. Cluster own squads into tactical army groups (connected components within kGroupRadius)
@@ -793,7 +698,7 @@ void AITactician::think(const GameLogic &logic, const Player &self, const AIKnow
 	size_t biggestGroupSize = 0;
 	int rallyX = retreatX, rallyY = retreatY;
 
-	// 4. For each army group: run Portfolio Greedy Search if enemies are within kEngageRadius, else regroup/advance!
+	// 4. For each army group: run Portfolio Greedy Search if enemies are within kEngageRadius, else regroup or advance
 	for (int g = 0; g < numGroups; ++g)
 	{
 		std::vector<size_t> members;
@@ -850,92 +755,10 @@ void AITactician::think(const GameLogic &logic, const Player &self, const AIKnow
 				clampMapCoord(logic, gRetX, gRetY);
 			}
 
-			const AICombatModel::Engagement eng = AICombatModel::prepare(mutLogic, std::move(groupSquads), std::move(localEnemies), gRetX, gRetY);
-			const AIPortfolioSearch::Plan plan = AIPortfolioSearch::search(eng);
-
-			// Prepare live coordinate/HP vectors + ranged focus / melee congestion trackers for target selection
-			std::vector<int> oHp(eng.own.size()), oX(eng.own.size()), oY(eng.own.size());
-			std::vector<int> eHp(eng.enemy.size()), eX(eng.enemy.size()), eY(eng.enemy.size());
-			for (size_t i = 0; i < eng.own.size(); ++i) { oHp[i] = eng.own[i].hp; oX[i] = eng.own[i].x; oY[i] = eng.own[i].y; }
-			for (size_t j = 0; j < eng.enemy.size(); ++j) { eHp[j] = eng.enemy[j].hp; eX[j] = eng.enemy[j].x; eY[j] = eng.enemy[j].y; }
-
-			// Compute unified primary ranged focus target: strongly prefer enemies ALREADY within weapon range of our ranged squads!
-			int rangedFocusIdx = -1;
-			{
-				long long bestFocusSc = LLONG_MIN;
-				for (int pass = 0; pass < 2 && rangedFocusIdx < 0; ++pass)
-				{
-					const int pad = pass == 0 ? 30 : 220;
-					for (size_t j = 0; j < eng.enemy.size(); ++j)
-					{
-						if (eHp[j] <= 0) continue;
-						long long totalRangedDps = 0;
-						int inReach = 0;
-						for (size_t i = 0; i < eng.own.size(); ++i)
-						{
-							if (!eng.own[i].isRanged) continue;
-							const int d = AICombatModel::dist2d(oX[i], oY[i], eX[j], eY[j]);
-							if (eng.own[i].minRange > 0 && d < eng.own[i].minRange) continue;
-							const long long dps = eng.dpsOwnToEnemy[i * eng.enemy.size() + j];
-							if (d <= eng.own[i].range + pad)
-							{
-								totalRangedDps += dps;
-								++inReach;
-							}
-						}
-						if (inReach == 0 || totalRangedDps <= 0) continue;
-						// Value-rate Lanchester priority: exact gold/sec destroyed, with strong finish bonus on single-entity heroes/monsters
-						// and mild finish bonus on hordes (never pulling archers onto 1-model cheap stragglers!)
-						const long long fullCost = std::max(50LL, (long long)eng.enemy[j].fighter.cost);
-						const long long maxHp = std::max(1LL, (long long)eng.enemy[j].maxHp);
-						const long long valRate = std::max(1LL, totalRangedDps * fullCost * 100 / maxHp);
-						long long finishPm = 1000;
-						if (eng.enemy[j].memberCount <= 1)
-						{
-							finishPm = std::clamp(maxHp * 1000 / std::max(1, eHp[j]), 1000LL, 3000LL);
-						}
-						else
-						{
-							finishPm = 1000 + 350LL * (maxHp - eHp[j]) / maxHp;
-							if (eHp[j] * 6 < maxHp && eng.enemy[j].value < 100000LL) finishPm = 550;
-						}
-						const long long sc = valRate * finishPm / 1000;
-						if (sc > bestFocusSc)
-						{
-							bestFocusSc = sc;
-							rangedFocusIdx = (int)j;
-						}
-					}
-				}
-			}
-
-			std::vector<int> assignedMelee(eng.enemy.size(), 0);
-			for (size_t i = 0; i < eng.own.size(); ++i)
-			{
-				const Object &unit = *ownObjs[members[i]];
-				const AICombatModel::Assignment &a = plan.assignments[i];
-				OrderMemo &memo = m_memos[unit.getID()];
-				int prevTgtIdx = -1;
-				if (memo.target != INVALID_ID)
-				{
-					for (size_t j = 0; j < eng.enemy.size(); ++j)
-					{
-						if (eng.enemy[j].id == memo.target)
-						{
-							prevTgtIdx = (int)j;
-							break;
-						}
-					}
-				}
-				const int tgtIdx = a.script == AICombatModel::Script::Retreat
-					? -1
-					: AICombatModel::pickTarget(eng, i, a.script, oHp, eHp, oX, oY, eX, eY, &assignedMelee, rangedFocusIdx, prevTgtIdx);
-				if (tgtIdx >= 0 && (size_t)tgtIdx < eng.enemy.size() && !eng.own[i].isRanged)
-				{
-					++assignedMelee[(size_t)tgtIdx];
-				}
-				executeSquad(logic, known, unit, eng, i, a, tgtIdx, act, memo, now);
-			}
+			std::vector<const Object *> groupObjs;
+			groupObjs.reserve(members.size());
+			for (size_t idx : members) groupObjs.push_back(ownObjs[idx]);
+			fightOut(logic, known, groupObjs, std::move(groupSquads), std::move(localEnemies), gRetX, gRetY, act, now);
 		}
 		else if (marchWhenClear && !allEnemies.empty())
 		{
@@ -944,7 +767,7 @@ void AITactician::think(const GameLogic &logic, const Player &self, const AIKnow
 			int bestScore = INT_MAX;
 			for (size_t j = 0; j < allEnemies.size(); ++j)
 			{
-				// Strongly prioritize enemies attacking near our home base!
+				// enemies near our base first
 				const int dHome = hasHome ? AICombatModel::dist2d(allEnemies[j].x, allEnemies[j].y, homeX, homeY) : 10000;
 				const int dGroup = AICombatModel::dist2d(allEnemies[j].x, allEnemies[j].y, gX, gY);
 				const int sc = (dHome < 900 && !allEnemies[j].isStructure) ? dHome / 4 : dGroup;
@@ -1035,7 +858,7 @@ void AITactician::xfer(Xfer &x)
 			x.xferInt(&stance);
 			AIXfer::inRange(stance, 1, 3, "commander: tactician stance");
 			x.xferInt(&actionKind);
-			AIXfer::inRange(actionKind, 0, 5, "commander: tactician actionKind");
+			AIXfer::inRange(actionKind, 0, 6, "commander: tactician actionKind");
 			x.xferObjectID(&m.target);
 			x.xferInt(&dstX);
 			AIXfer::inRange(dstX, -kCoordBound, kCoordBound, "commander: tactician dstX");
@@ -1071,7 +894,7 @@ void AITactician::xfer(Xfer &x)
 			x.xferInt(&stance);
 			AIXfer::inRange(stance, 1, 3, "commander: tactician stance");
 			x.xferInt(&actionKind);
-			AIXfer::inRange(actionKind, 0, 5, "commander: tactician actionKind");
+			AIXfer::inRange(actionKind, 0, 6, "commander: tactician actionKind");
 			x.xferObjectID(&m.target);
 			x.xferInt(&dstX);
 			AIXfer::inRange(dstX, -kCoordBound, kCoordBound, "commander: tactician dstX");

@@ -7,13 +7,11 @@
 
 namespace
 {
-// Data-driven stance selector reading each unit's real StanceTemplate modifiers (universal across vanilla & mods):
-//  * Trampling cavalry (`Script::Trample`): Aggressive (+50% crush damage!).
-//  * Frontline melee/pikes whose HoldGround efficiency strictly beats Aggressive (e.g. RotWK Pikes/Wolves/HillTrolls 750/500 = 1.50x vs 1.20x,
-//    Swordsmen/BlackOrcs/Corsairs 849/750 = 1.13x vs 1.09x): lock into HoldGround (3) from the start of combat (-50%/-25% damage taken on approach
-//    and contact, zero mid-fight AI_IDLE stance switches!).
-//  * Ranged squads: Aggressive (+20% FREE DPS!) while untouched, HoldGround (-20% dmg taken, 1.124x!) the instant they take fire (`underFire`).
-//  * Heroes (RotWK 1000/1000 Battle beats both 1100/1299 Aggressive and 799/901 HoldGround): Battle in melee, Aggressive only if untouched ranged!
+// The stance by the unit's own StanceTemplate: what it deals for what it takes.
+//  * Who runs over others (`Script::Trample`): Aggressive, for its damage.
+//  * Melee: the best of the three, from the start of the fight. A change in the middle of it interrupts the men.
+//  * Shooters: Aggressive while nobody hurts them, then HoldGround when it is the best.
+//  * Who has the best ratio in Battle (most heroes) stays in it.
 int recommendStance(const AICombatModel::Engagement &eng, size_t idx, AICombatModel::Script script)
 {
 	const AICombatModel::Squad &me = eng.own[idx];
@@ -35,7 +33,7 @@ int recommendStance(const AICombatModel::Engagement &eng, size_t idx, AICombatMo
 	const long long effAgg = (long long)me.stanceDmgPm[2] * 1000 / std::max(1, me.stanceTakenPm[2]);
 	const long long effHold = (long long)me.stanceDmgPm[3] * 1000 / std::max(1, me.stanceTakenPm[3]);
 
-	// Ranged squads: Aggressive (+20% free DPS) when untouched, best combat-efficiency stance (HoldGround 1.124x) when taking fire!
+	// shooters
 	if (me.isRanged)
 	{
 		if (!me.underFire)
@@ -46,16 +44,14 @@ int recommendStance(const AICombatModel::Engagement &eng, size_t idx, AICombatMo
 		return 1;
 	}
 
-	// Heroes & units where Battle strictly beats both Aggressive and HoldGround: stay in Battle!
+	// Battle is the best
 	if (effBattle >= effHold && effBattle >= effAgg)
 	{
 		return 1;
 	}
 
-	// Non-trampling melee / pikes / wolves / spiders / cavalry fighting melee:
-	// CRITICAL ENGINE RULE (HordeAIUpdateCombat.cpp RW 0x98B7CC): StanceTemplates whose HoldGround sets MeleeBehavior=HOLD_GROUND
-	// prevent back-row horde soldiers from repositioning in melee! Use HoldGround for them ONLY while marching under enemy ranged fire
-	// before contact or pikes bracing against approaching cavalry; once in melee, use Aggressive (+50% dmg with full surrounding!).
+	// With MeleeBehavior = HOLD_GROUND the back rows never reach the enemy (HordeAIUpdateCombat.cpp, RW 0x98B7CC): only under fire before the contact, or for pikes that
+	// wait for riders
 	if (me.holdGroundFreezesMelee)
 	{
 		int closeMelee = 0;
@@ -77,7 +73,7 @@ int recommendStance(const AICombatModel::Engagement &eng, size_t idx, AICombatMo
 		return effAgg > effBattle ? 2 : 1;
 	}
 
-	// Units whose HoldGround keeps Amoeba/Swarm surrounding (swordsmen, guardians, black orcs, corsairs): HoldGround gets full 1.13x efficiency!
+	// the men still surround the enemy in HoldGround
 	if (effHold >= effAgg && effHold > effBattle)
 	{
 		return 3;

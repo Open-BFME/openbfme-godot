@@ -13,6 +13,7 @@
 
 #include "Common/INIDataTypes.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -49,7 +50,7 @@ public:
 	struct Item
 	{
 		const ThingTemplate *tmpl = nullptr;
-		bool structure = false, worker = false, hero = false, horde = false, wall = false;
+		bool structure = false, worker = false, hero = false, horde = false, wall = false, waterOnly = false;
 		bool factory = false;       ///< a building that makes units which can fight
 		int cost = 0;               ///< without the player's discounts
 		int seconds = 0;
@@ -60,6 +61,10 @@ public:
 		std::vector<std::string> sets; ///< its command sets: its own first, then those its upgrades switch to
 		std::map<std::string, std::vector<std::string>> setUpgrades; ///< which upgrades switch to a set, any of them; its own set needs none
 		std::vector<Offer> makers;     ///< the buttons that make it
+		bool livesOnGround() const ///< a farm; a fortress is paid too, but claims ground that it earns nothing from
+		{
+			return std::any_of(income.begin(), income.end(), [](const Income &i) { return i.radius > 0.0f; });
+		}
 	};
 	struct Upgrade
 	{
@@ -75,6 +80,7 @@ public:
 	const std::vector<Item> &items() const { return m_items; }
 	const std::map<std::string, Upgrade> &upgrades() const { return m_upgrades; }
 	int find(const ThingTemplate &tt) const; ///< -1: not in it
+	int find(const std::string &name) const;
 	// the offer to build `item` in the command set this worker has now (an upgrade may have switched it, with other buttons in the same slots); null: none
 	const Offer *offerToBuild(int item, const Object &worker) const;
 	int pointCost() const { return m_pointCost; } ///< thousandths of a resource: what a middling unit costs for each of its command points

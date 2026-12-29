@@ -281,19 +281,74 @@ Per-faction equal-cost mirror breakdown (60 held-out games each, zero roster asy
 | Unit & retail tests | `test_ai_combat.cpp`: `5 / 5` passed (`102` assertions); all `*test_ai_*`: `58 / 58` passed (`39,885` assertions); `pytest tools/ai_v2`: `22 / 22` passed |
 | Audits | `sim_audit.py` (`libclang 18.1.1`, 463 sim sources): `0` violations; `closed_sets.py`: `0` problems (`1,371` transfers); `precommit.py` & `pr_audit.py`: PASS |
 
-**Checked again on 2026-12-26**, on `main` at `e47d76a3`, with the same seeds:
-
-| Check | Result |
-|---|---|
-| 3A | 87.5 % of the 464 uneven fights (500 fights: 85.4 %) |
-| 3B (Mirror) | 1.5950x, 353 of 420 won; the weakest faction is Mordor with 1.3055x |
-| 3B (Cross-faction) | 1.4404x, 276 of 420 won. By faction: Elves 1.87, Men 1.80, Isengard 1.72, Angmar 1.52, Dwarves 1.26, Goblins 1.14, Mordor 1.09 |
-| Linux and Windows | 84 of 84 matches with the same chained state hash (293,248 frames), Windows under Wine |
-| Unit tests | All 10 `test_ai_*` files; 828 of the 837 test files of the engine. The other 9 miss something on the dev VPS (an MP3 encoder, the English text archive, a mod's files, an install without loose files) |
-
-The gate asks the cross-faction suite for 1.40x over all and is met. Per faction it asks nothing there, because the armies are not alike; but Goblins and Mordor hardly gain from
-the control in it, and the tool prints `"pass": false` for that suite because it also holds each faction to the 1.15x of the mirror suite. That is open work for Phase 4.
-
 **What this does not show.** Strategic macro decisions belong to Phase 4 (`AIStrategist`): scouting the map proactively, coordinating multi-front economy raids and defence, choosing
 when to commit vs retreat an army as a whole, and siege/fortress closure to win full games reliably under 15 minutes across all maps and factions.
 
+
+## Phase 4: strategy
+
+`AIStrategist` says where the squads go and why, `AITactician` how they fight there, `AIQuartermaster` what is bought meanwhile. All three read one picture of the war.
+
+| Part | What it answers |
+|---|---|
+| `AIBattlefield` | What is there? Own squads and buildings, the enemies' squads (in sight, or remembered with their age) and buildings, lairs, flags and crates, all from `AIKnowledge` |
+| `AIForecast` | What would come of it if these squads went there: who is met, who comes late, who wins, how long the razing takes? The fight is `AICombatModel` |
+| `AIStrategist` | Which squads are the army, which one stays, helps, raids, scouts or takes a flag, and which of the known places is attacked? |
+| `AIBuildOrder` | What does the money of the next two minutes go to first: a farm, a production building, a worker or soldiers? |
+| `AIPowers` | Which of its own buttons does a hero, a horde or a monster press now, and at what? It counts who is hit, in resources, with what the button's own modules do |
+
+**One question for every plan.** A place is worth what the army razes and kills there in a second, the way included, less what it loses. Defence is the same sum: what the enemy
+would raze against what the army gains elsewhere in that time. A building that keeps the enemy in the game is worth more than its price; which ones do is read from the data's
+victory rule (`VictoryConditionStructureObjectFilter`: neither farms nor walls count).
+
+**Who nobody has seen.** A squad that left sight counts on with a weight that fades. What was never seen is guessed: the enemy earns what his farms can earn, has spent a part of it
+on soldiers, and has lost those we saw die. The guess says when to stay at home. It does not turn round an army that is on its way: only what it meets does.
+
+**The build order.** `AIBuildOrder` plays the next minutes in its head for hundreds of courses (so many farms and production buildings more, in which order, with how many soldiers
+against those the enemy can have here by then) and buys the first thing of the best one. Command points are money there: a farm brings room for soldiers as well as income.
+
+**What the engine taught.**
+
+* An attack-move order for many squads makes all of them walk as slowly as the slowest. An order for each scatters them. So an army gathers, and is given orders again when it is apart.
+* Some units call a battalion with a command button of their own (Angmar's thrall masters). They are worth what they call, not what they cost.
+* A farm that burns pays nothing back. Sold in time it pays half of its price for the health it has left.
+* An outpost that belongs to a flag pays 300 to 360 a minute, more than a farm on the best ground (250), and gives command points as well. It need not be razed: it changes hands
+  with the flag.
+* Of a horde in a melee not everybody finds an enemy: 87 % of 3 men, 54 % of 11, 35 % of 20 (4,500 squads in 110 matches). The model takes 60 % of any: by number it won no more.
+* The same money helps more as soldiers than as a hero, at level 3 as at level 7. What makes a hero useful is its buttons.
+* The commander has to press every power itself. A howl or a war cry is over at once: the squad goes on with what it was doing.
+* The engines on a castle's wall reach farther than their data says, for every foot they stand higher: 516 instead of 400 at Carn Dum. They hit farms that see nobody. Where that
+  happens nobody builds for 15 minutes.
+* A squad that razes a building hits it only when it has room beside it. Squads that change their target lose more time than the better target gains.
+
+**Tools.** `run_eval.py --set film=15` records where everybody stood, what was hit and what was earned; `film.py` draws it. Numbers of the plan are compared in factorial runs: each of
+them is 0 or 1 in half of the pairs, so one run of 384 matches answers for all of them at once, each to about 0.016 of a match. A number is kept when a second run on fresh worlds
+says the same. More than thirty numbers that no run could show to help were removed again, with their code. `combat_arena.cpp --heroes` measures what one unit more, one hero more
+or a button more is worth in a battle.
+
+## Phase 4 results (2026-12-29, engine at `328ffa72` with Phases 1 to 4 and #843, RotWK 2.01)
+
+`gate_strategy.py --rounds 8 --seed 91001 --studied rohan --audit 50`: 3,136 whole matches of at most 60 minutes, every pairing of the 7 factions from both seats, the same worlds
+against both levels. A match without a winner counts as not won. **The gate is met.**
+
+| Against | Won | Open | Lost | Held-out maps | Median win | Trade |
+|---|---|---|---|---|---|---|
+| Hard | 1,558 of 1,568, 99.4 % (98.8 .. 99.7) | 7 | 3 | 784 of 784 | 12.4 min | 1.97 |
+| Brutal | 1,546 of 1,568, 98.6 % (97.9 .. 99.1) | 13 | 9 | 781 of 784 | 13.8 min | 2.03 |
+
+| 224 matches each | Men | Elves | Dwarves | Isengard | Mordor | Goblins | Angmar |
+|---|---|---|---|---|---|---|---|
+| Hard, won | 100.0 % | 98.7 % | 100.0 % | 97.8 % | 100.0 % | 99.6 % | 99.6 % |
+| Brutal, won | 99.1 % | 99.1 % | 100.0 % | 96.9 % | 100.0 % | 96.0 % | 99.1 % |
+
+All 3,136 matches were played. `AIFair` found nothing in them that a human would not have been shown.
+
+**What this does not show.**
+
+* It is the second try. The first one (1,568 matches, seed 90001) won 98.7 % and 98.0 % and missed the gate by one match: 106 of 112 with the Elves against Brutal. Between the two an
+  army that had beaten the enemy learned to find what was left of him, and farms are no longer built under fire. The number of rounds was doubled before the second try began.
+* The map of Rohan was held out and has been studied since, so it counts as a development map here. Five maps are left that nobody looked at.
+* A castle is not solved. On Carn Dum, with the enemy inside the walls, 20 of 42 matches were won. That is 22 of all 32 that were not.
+* Two of the numbers hold for all factions together, not for each: Isengard's median win against Brutal takes 15.6 minutes, and Angmar loses more than it kills against Hard (0.87).
+* One against one only. Against two Brutals at once 19 of 120 matches were won.
+* The retail levels are a low bar. How it does against people is Phase 6.

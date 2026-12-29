@@ -44,7 +44,7 @@ public:
 	std::vector<int> coming; ///< per item: rising buildings, units in a queue
 	std::vector<std::string> unknown; ///< templates the catalog does not have (captured, given), in the order met
 	bool hasHome = false;
-	Coord3D home{}; ///< the dearest building: a fortress while one stands
+	Coord3D home{}; ///< the fortress, or the dearest building when none stands
 
 	void scan(const GameLogic &logic, const Player &self, const AICatalog &catalog);
 };

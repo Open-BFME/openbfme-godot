@@ -87,7 +87,7 @@ void fillStanceModifiers(const ThingTemplate &tt, const AIArsenal::Fighter &figh
 		sq.stanceDmgPm[(size_t)idx] = std::clamp(dmg, 250, 3000);
 		sq.stanceTakenPm[(size_t)idx] = std::clamp(1000 - armorBonus, 250, 2500);
 	}
-	// Check whether HoldGround switches HordeContain's MeleeBehavior to HOLD_GROUND (RW 0x98B7CC: zero soldier repositioning in melee!)
+	// Check whether HoldGround switches HordeContain's MeleeBehavior to HOLD_GROUND (RW 0x98B7CC: nobody changes his place in a melee)
 	const auto &hgMb = st->entries[(size_t)STANCE_HOLD_GROUND].meleeBehavior;
 	sq.holdGroundFreezesMelee = (hgMb && hgMb->m_kind == MeleeBehaviorModuleData::HOLD_GROUND);
 }
@@ -99,6 +99,7 @@ void fillCrushAndFlags(const GameLogic &logic, const ThingTemplate &tt, AICombat
 	sq.speed = sq.fighter.speed;
 	sq.isRanged = sq.range >= AICombatModel::kRangedMin;
 	sq.isStructure = sq.fighter.structure;
+	sq.room = logic.economy().templateKindOf(tt, "COMMANDCENTER") ? AICombatModel::kRoomAtFortress : AICombatModel::kRoomAtBuilding;
 	sq.isHero = logic.economy().templateKindOf(tt, "HERO");
 
 	int totalMen = 0;
@@ -144,15 +145,6 @@ void fillCrushAndFlags(const GameLogic &logic, const ThingTemplate &tt, AICombat
 	sq.hasCrushRevenge = isPike;
 	sq.canTrample = anyNonChargeCrusher && !sq.isStructure && !sq.isRanged && (sq.speed >= AICombatModel::kTrampleMinSpeed || maxCrusher >= 3);
 	fillStanceModifiers(tt, sq.fighter, sq);
-}
-
-// Live DPS fraction in per mille: single-entity heroes/monsters deal 100% DPS until dead; hordes scale by discrete living soldiers!
-int liveDpsPm(int hp, int maxHp, int memberCount)
-{
-	if (hp <= 0) return 0;
-	if (memberCount <= 1) return 1000;
-	const int liveMen = std::clamp((int)(((long long)hp * memberCount + maxHp - 1) / std::max(1, maxHp)), 1, memberCount);
-	return liveMen * 1000 / memberCount;
 }
 
 int stepMoveDist(int speed)
@@ -240,6 +232,13 @@ int AICombatModel::dist2d(int x0, int y0, int x1, int y1)
 	return isqrt64(dx * dx + dy * dy);
 }
 
+int AICombatModel::fromWay(int px, int py, int ax, int ay, int bx, int by)
+{
+	const long long dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy;
+	const long long along = length > 0 ? std::clamp(((px - ax) * dx + (py - ay) * dy) * 1000 / length, 0LL, 1000LL) : 0;
+	return dist2d(px, py, (int)(ax + dx * along / 1000), (int)(ay + dy * along / 1000));
+}
+
 AICombatModel::Squad AICombatModel::fromOwnObject(GameLogic &logic, const Player &self, const Object &obj)
 {
 	Squad sq;
@@ -268,7 +267,7 @@ AICombatModel::Squad AICombatModel::fromOwnObject(GameLogic &logic, const Player
 	{
 		sq.value = (long long)sq.fighter.cost * pm;
 	}
-	// Refresh live crusher level (handles mounted heroes like Eomer/Theoden and mounted Black Riders!)
+	// Refresh live crusher level (who mounts a horse gets another)
 	int liveCrusher = ObjectCrush::crusherLevel(obj);
 	if (const ContainModuleInterface *c = obj.getContain())
 	{
@@ -305,7 +304,6 @@ AICombatModel::Squad AICombatModel::fromKnownEnemy(GameLogic &logic, const Playe
 	sq.y = SimMath::truncToInt32(rec.position.y);
 	if (!rec.tmpl) return sq;
 
-	UpgradeMaskType held{};
 	int stance = 1;
 	bool evil = false;
 	if (rec.owner >= 0 && rec.owner < logic.players().getPlayerCount())
@@ -313,22 +311,22 @@ AICombatModel::Squad AICombatModel::fromKnownEnemy(GameLogic &logic, const Playe
 		const Player *op = logic.players().getNthPlayer(rec.owner);
 		if (op && op->getPlayerTemplate()) evil = op->getPlayerTemplate()->m_evil;
 	}
-	// Strictly fog-safe: only read live visible upgrades/stance when the record is Visible this frame
+	// Strictly fog-safe: only read the live stance when the record is Visible this frame
 	if (rec.state == AIKnowledge::State::Visible)
 	{
 		if (const Object *obj = logic.findObjectByID(id))
 		{
 			if (!obj->isEffectivelyDead() && AIFair::knowledgeOf(logic, self, *obj) == AIFair::Knowledge::Visible)
 			{
-				held = obj->getUpgradeMask();
 				stance = stanceOfObject(*obj);
 			}
 		}
 	}
 
 	const int rank = std::max(1, rec.rank);
-	sq.fighter = AIArsenal::read(logic, *rec.tmpl, held, evil, rank);
+	sq.fighter = AIArsenal::read(logic, *rec.tmpl, rec.upgrades, evil, rank);
 	fillCrushAndFlags(logic, *rec.tmpl, sq);
+	sq.maxHp = rec.hitPoints > 0 ? rec.hitPoints : sq.maxHp;
 
 	const int pm = std::clamp(rec.permille > 0 ? rec.permille : 1000, 1, 1000);
 	sq.hp = std::max(1, (int)((long long)sq.maxHp * pm / 1000));
@@ -362,6 +360,14 @@ AICombatModel::Squad AICombatModel::fromTestObject(GameLogic &logic, const Objec
 		sq.stance = stanceOfObject(obj);
 	}
 	return sq;
+}
+
+int AICombatModel::strikesPm(const Squad &s, int hp)
+{
+	if (hp <= 0) return 0;
+	if (s.memberCount <= 1) return 1000;
+	const int liveMen = std::clamp((int)(((long long)hp * s.memberCount + s.maxHp - 1) / std::max(1, s.maxHp)), 1, s.memberCount);
+	return liveMen * 1000 / s.memberCount;
 }
 
 AICombatModel::Engagement AICombatModel::prepare(GameLogic &logic, std::vector<Squad> own, std::vector<Squad> enemy, int retreatX, int retreatY, const AIArsenal::Tuning &tuning)
@@ -445,7 +451,7 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 
 	if (script == Script::Screen)
 	{
-		// Intercept the enemy closest to any friendly ranged/siege/hero squad (pikes strongly prefer enemy cavalry!)
+		// Intercept the enemy closest to any friendly ranged/siege/hero squad (pikes: cavalry first)
 		int bestThreatDist = INT_MAX;
 		for (size_t j = 0; j < nE; ++j)
 		{
@@ -469,7 +475,7 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 
 	// Check if any valid enemy is ALREADY in weapon reach:
 	//  * Ranged: never walk archers forward into enemy melee just to chase a slightly higher-value backline target.
-	//  * Melee: never turn your back on an active melee opponent (giving them free flank hits!) just to chase a distant squad!
+	//  * Melee: never turn your back on an active melee opponent for a distant squad.
 	bool anyEnemyInRange = false;
 	bool anyMeleeInContact = false;
 	if (script != Script::FocusNearest)
@@ -506,7 +512,7 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 
 		// Effective offensive power against j (include trample burst if safe crusher)
 		const long long effDps = dps + (eng.canTrampleOE[ownIdx * nE + j] ? eng.trampleBurstOE[ownIdx * nE + j] / 3 : 0);
-		// Heavy penalty if we are a crusher charging straight into a lethal anti-cav pike!
+		// a rider does not charge into pikes that kill him
 		const bool lethalRevenge = eng.enemy[j].hasCrushRevenge || eng.crushRevengeEO[j * nO + ownIdx] * 100 >= (long long)me.maxHp * 18;
 		const long long revengePen = (me.canTrample && lethalRevenge) ? 4 : 1;
 
@@ -545,7 +551,7 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 				if (ownHp[a] <= 0) continue;
 				threat += eng.dpsEnemyToOwn[j * nO + a];
 			}
-			const long long liveThreat = threat * liveDpsPm(enemyHp[j], eng.enemy[j].maxHp, eng.enemy[j].memberCount) / 1000;
+			const long long liveThreat = threat * AICombatModel::strikesPm(eng.enemy[j], enemyHp[j]) / 1000;
 			sc = (effDps > 0 && !insideMinRange ? (liveThreat * 100 / (10 + walkSteps * (me.isRanged ? 3 : 6)) + effDps) / revengePen : -1000000) - d / 10;
 			break;
 		}
@@ -579,7 +585,7 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 			{
 				// Value-rate Lanchester kill priority: exact resource value destroyed per step (effDps * fullCost / maxHp).
 				// Single-entity heroes/monsters keep 100% DPS until dead -> strong finish bonus (up to 3x); hordes scale DPS linearly
-				// with living soldiers -> mild finish bonus (up to 1.35x), never 30x chasing 1 stray goblin!
+				// with living soldiers -> mild finish bonus (up to 1.35x).
 				const long long fullCost = std::max(50LL, (long long)eng.enemy[j].fighter.cost);
 				const long long maxHp = std::max(1LL, (long long)eng.enemy[j].maxHp);
 				const long long valRate = std::max(1LL, effDps * fullCost * 100 / maxHp);
@@ -603,28 +609,28 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 		}
 		}
 
-		// Coordination & stickiness modifiers (only for tactical scripts, never distorting FocusNearest baseline!)
+		// Coordination & stickiness modifiers (FocusNearest is the baseline and gets none)
 		if (script != Script::FocusNearest && sc > -400000)
 		{
 			if (me.isRanged && anyEnemyInRange && d > me.range + 30)
 			{
-				// Strongly discourage walking archers forward toward out-of-range targets while enemies are already in range!
+				// shooters do not walk to a target while they have one in range
 				sc = sc > 0 ? sc / 4 : sc * 4;
 			}
 			else if (!me.isRanged && anyMeleeInContact && d > me.range + 115)
 			{
-				// Strongly discourage melee units from turning their backs on active melee enemies to chase distant targets!
+				// nor does a squad in a melee leave it for a distant one
 				sc = sc > 0 ? sc / 4 : sc * 4;
 			}
 			if (me.isRanged && rangedFocusIdx == (int)j && !insideMinRange && (!anyEnemyInRange || d <= me.range + 30))
 			{
-				// Strong ranged focus-fire coordination (zero body-blocking -> delete one enemy squad at a time!)
+				// shooters do not stand in each other's way: all at one squad after the other
 				sc = sc > 0 ? sc * 165 / 100 : sc * 60 / 100;
 			}
 			else if (!me.isRanged && assignedMelee && j < assignedMelee->size())
 			{
 				const int piled = (*assignedMelee)[j];
-				// Discourage 3+ melee hordes body-blocking each other on one regular horde
+				// a third horde finds no room at the same one
 				if (piled >= 2 && !eng.enemy[j].isHero && eng.enemy[j].memberCount > 1)
 				{
 					sc = sc > 0 ? sc / piled : sc * piled;
@@ -646,11 +652,12 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 	return bestIdx;
 }
 
-AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std::vector<Assignment> &ownAssign, int horizonSteps)
+AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std::vector<Assignment> &ownAssign, int horizonSteps, Aftermath *after)
 {
 	Outcome out;
 	const size_t nO = eng.own.size();
 	const size_t nE = eng.enemy.size();
+	if (after) *after = Aftermath{};
 	if (nO == 0 && nE == 0) return out;
 
 	std::vector<int> oHp(nO), oX(nO), oY(nO), oTrampleCd(nO, 0), oRevengeCd(nO, 0), oLastTgt(nO, -1);
@@ -675,12 +682,19 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 	std::vector<int> meleeOnE(nE, 0);
 	std::vector<int> meleeOnO(nO, 0);
 
-	for (int step = 0; step < horizonSteps; ++step)
+	int step = 0;
+	for (; step < horizonSteps; ++step)
 	{
 		bool anyO = false, anyE = false;
 		for (size_t i = 0; i < nO; ++i) anyO = anyO || oHp[i] > 0;
 		for (size_t j = 0; j < nE; ++j) anyE = anyE || eHp[j] > 0;
 		if (!anyO || !anyE) break;
+		if (after)
+		{
+			bool mobile = false;
+			for (size_t j = 0; j < nE; ++j) mobile = mobile || (eHp[j] > 0 && !eng.enemy[j].isStructure);
+			after->foesDown += mobile ? 1 : 0;
+		}
 
 		std::fill(dmgToE.begin(), dmgToE.end(), 0);
 		std::fill(dmgToO.begin(), dmgToO.end(), 0);
@@ -706,7 +720,7 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 				continue;
 			}
 
-			// Ranged kite: only step back against slow melee threats (speed <= 1.25x ours) on a 2:1 shoot:step cadence!
+			// Ranged kite: only step back against slow melee threats (speed <= 1.25x ours), two steps of shooting for each of walking
 			if (a.script == Script::Kite && me.isRanged)
 			{
 				int closeE = -1;
@@ -734,7 +748,7 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 			const size_t j = (size_t)tIdx;
 			if (oLastTgt[i] != tIdx)
 			{
-				// Switching to a fresh target resets charge crush cooldown!
+				// a new target can be run over at once
 				oTrampleCd[i] = 0;
 				oLastTgt[i] = tIdx;
 			}
@@ -743,8 +757,8 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 
 			const int d = dist2d(oX[i], oY[i], eX[j], eY[j]);
 			const int foeStIdx = std::clamp(eng.enemy[j].stance, 1, 3);
-			const int myLive = liveDpsPm(oHp[i], me.maxHp, me.memberCount);
-			const int foeLive = liveDpsPm(eHp[j], eng.enemy[j].maxHp, eng.enemy[j].memberCount);
+			const int myLive = AICombatModel::strikesPm(me, oHp[i]);
+			const int foeLive = AICombatModel::strikesPm(eng.enemy[j], eHp[j]);
 
 			if (me.minRange > 0 && d < me.minRange)
 			{
@@ -752,7 +766,7 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 				continue;
 			}
 
-			// Microed cavalry trample pass-through: Move::Force keeps full speed crushing every ~2s PLUS rider melee strikes!
+			// riders that go through (Move::Force): they run over somebody every two seconds and strike besides
 			if (a.script == Script::Trample && eng.canTrampleOE[i * nE + j])
 			{
 				if (d > 65)
@@ -852,8 +866,8 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 				if (dist2d(eX[j], eY[j], oX[i], oY[i]) > std::max(30, foe.range)) continue;
 			}
 			const int ownStIdx = std::clamp(i < ownAssign.size() ? ownAssign[i].stance : eng.own[i].stance, 1, 3);
-			const int foeLive = liveDpsPm(eHp[j], foe.maxHp, foe.memberCount);
-			const int myLive = liveDpsPm(oHp[i], eng.own[i].maxHp, eng.own[i].memberCount);
+			const int foeLive = AICombatModel::strikesPm(foe, eHp[j]);
+			const int myLive = AICombatModel::strikesPm(eng.own[i], oHp[i]);
 
 			if (foe.canTrample && dist2d(eX[j], eY[j], oX[i], oY[i]) <= 65)
 			{
@@ -906,15 +920,21 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 	out.ratioPermille = (int)std::clamp((enemyLost + 50000) * 1000 / std::max(50000LL, ownLost + 50000), 50LL, 20000LL);
 
 	out.score = (enemyLost - ownLost) / 100 + (long long)(out.ownSurvivedPermille - out.enemySurvivedPermille) * 100;
+	if (after)
+	{
+		after->ownHp = std::move(oHp);
+		after->enemyHp = std::move(eHp);
+		after->steps = step;
+	}
 	return out;
 }
 
-AICombatModel::Outcome AICombatModel::estimate(const Engagement &eng, int horizonSteps)
+AICombatModel::Outcome AICombatModel::estimate(const Engagement &eng, int horizonSteps, Aftermath *after)
 {
 	std::vector<Assignment> base(eng.own.size());
 	for (size_t i = 0; i < eng.own.size(); ++i)
 	{
 		base[i] = Assignment{ Script::FocusNearest, eng.own[i].stance };
 	}
-	return simulate(eng, base, horizonSteps);
+	return simulate(eng, base, horizonSteps, after);
 }

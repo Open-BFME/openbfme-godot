@@ -47,6 +47,13 @@ def test_a_pair_swaps_the_controllers_and_nothing_else():
     assert first == second
 
 
+def test_the_plans_follow_their_controllers_and_the_extra_keys_every_job():
+    pair = run_eval.make_pairs(1, FACTIONS, MAPS, 1)[0]
+    first, second = (run_eval.job_of(pair, g, "x", "x", 100, 1000, 25, 0, ("reach:1", ""), {"film": "50"}) for g in (0, 1))
+    assert (first["plan0"], second["plan1"], first["film"], second["film"]) == ("reach:1", "reach:1", "50", "50")
+    assert "plan1" not in first and "plan0" not in second
+
+
 def test_the_score_follows_the_controller_not_the_seat():
     pairs = [{"pair": 0, "f": ("F0", "F1")}]
     # A wins from both seats: position 0 in game 0, position 1 in game 1

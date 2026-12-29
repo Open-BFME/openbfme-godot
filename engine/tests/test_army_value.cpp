@@ -9,6 +9,7 @@
 
 #include "Common/BuildAssistant.h"
 #include "GameLogic/Damage.h"
+#include "GameLogic/Module/SlavedUpdate.h"
 #include "GameLogic/Module/StructureModules.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -84,6 +85,27 @@ const char kValueObjects[] =
 	"    WaitForWakeUp = Yes\n"
 	"  End\n"
 	"End\n"
+	"Object ValueSpider\n"
+	"  BuildCost = 250\n"
+	"  KindOf = INFANTRY SELECTABLE CAN_ATTACK\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 100\n"
+	"  End\n"
+	"  Behavior = SlavedUpdate ModuleTag_Slave\n"
+	"  End\n"
+	"End\n"
+	"Object ValueNest\n"
+	"  BuildCost = 500\n"
+	"  KindOf = STRUCTURE IMMOBILE SELECTABLE\n"
+	"  Body = ActiveBody ModuleTag_Body\n"
+	"    MaxHealth = 1000\n"
+	"  End\n"
+	"  Behavior = SpawnBehavior ModuleTag_Spawn\n"
+	"    SpawnNumber = 5\n"
+	"    SpawnReplaceDelay = 60000\n"
+	"    SpawnTemplateName = ValueSpider\n"
+	"  End\n"
+	"End\n"
 	"Object ValueFarm\n"
 	"  BuildCost = 250\n"
 	"  KindOf = STRUCTURE IMMOBILE SELECTABLE\n"
@@ -157,6 +179,23 @@ TEST_CASE("army value: a summon whose time is running is worth nothing; a unit w
 	CHECK(ArmyValue::milliValue(*sleeper) == 0);
 }
 
+TEST_CASE("army value: those who live in a building that sends out others share its price, whatever a battalion of them costs")
+{
+	combattest::CombatWorld w(kValueObjects);
+	Object *nest = w.unit("ValueNest", 'A', 300, 300);
+	Object *guard = w.unit("ValueSpider", 'A', 340, 300), *wild = w.unit("ValueSpider", 'A', 500, 500);
+	SlavedUpdate *slaved = dynamic_cast<SlavedUpdate *>(guard->findModule("SlavedUpdate"));
+	REQUIRE(slaved != nullptr);
+	CHECK(ArmyValue::milliValue(*guard) == 250000);
+	slaved->onEnslave(nest);
+	CHECK(ArmyValue::milliValue(*guard) == 100000);
+	CHECK(ArmyValue::kindOf(*guard) == ArmyValue::Kind::Unit);
+	wound(*guard, 50.0f);
+	CHECK(ArmyValue::milliValue(*guard) == 50000);
+	CHECK(ArmyValue::milliValue(*wild) == 250000);
+	CHECK(ArmyValue::milliValue(*nest) == 500000);
+}
+
 TEST_CASE("army value: heroes and buildings by health, an object without a cost is worth nothing, and a player's totals add up")
 {
 	combattest::CombatWorld w(kValueObjects);
@@ -182,6 +221,29 @@ TEST_CASE("army value: heroes and buildings by health, an object without a cost 
 	CHECK(t.units == 1);
 	CHECK(t.heroes == 1);
 	CHECK(t.structures == 1);
+}
+
+TEST_CASE("army value retail: the engines on a fortress and on walls belong to their building, those of the field to the army")
+{
+	if (!hudtest::haveWorld("army value: the retail engines"))
+	{
+		return;
+	}
+	stealthtest::Arena a(hudtest::shared());
+	auto kindOf = [&a](const char *name) {
+		const Object *o = a.place(name, 0, 600.0f, 600.0f);
+		REQUIRE_MESSAGE(o, name);
+		return ArmyValue::kindOf(*o);
+	};
+	for (const char *name : { "MordorFortressCatapult", "MordorMinasMorgulCatapult", "MenTrebuchetFortress", "GondorMinasMorgulTrebuchet", "DwarvenCatapultFortress", "DwarvenMinasMorgulCatapult",
+			 "DwarvenWallCatapult", "IsengardFortressBallista", "IsengardWallBallista", "AngmarTrollSlingFortress", "AngmarTrollSlingMinasMorgul", "WildMountainGiantSentry" })
+	{
+		CHECK_MESSAGE(kindOf(name) == ArmyValue::Kind::Structure, name);
+	}
+	for (const char *name : { "MordorCatapult", "GondorTrebuchet", "DwarvenCatapult", "IsengardBallista", "AngmarTrollSling", "WildMountainGiant" })
+	{
+		CHECK_MESSAGE(kindOf(name) == ArmyValue::Kind::Unit, name);
+	}
 }
 
 TEST_CASE("army value retail: for every horde the game can sell, wounding and killing its men in any order never raises its value, which ends at 0")

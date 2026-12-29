@@ -8,6 +8,7 @@
 #include "Common/StateHash.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
+#include "GameLogic/Economy.h"
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/SkirmishAI/AIKnowledge.h"
 #include "GameLogic/System/ShroudManager.h"
@@ -168,18 +169,29 @@ TEST_CASE("ai knowledge: a building in the fog is what was last seen of it, unti
 	CHECK(r->state == State::Visible);
 	CHECK(r->kind == Kind::Structure);
 	CHECK(r->milliValue == 300000);
+	CHECK(r->hitPoints == 1000);
+	CHECK(r->earning == 1000);
 
 	w.look(600, 600, false);
+	farm->getBodyModule()->setMaxHealth(1500.0f, 0);
 	w.wound(farm, 200.0f);
+	w.logic->economy().setAttributeModifierProvider([](const Object &, int type, float &out) { // a power falls on it
+		out = type == Economy::ATTRIBUTE_MODIFIER_PRODUCTION ? 3.0f : 1.0f;
+		return true;
+	});
 	w.wait(3);
 	r = w.known.find(id);
 	REQUIRE(r != nullptr);
 	CHECK(r->state == State::Remembered);
 	CHECK(r->permille == 1000); // its health in the fog is not known
+	CHECK(r->hitPoints == 1000);
+	CHECK(r->earning == 1000);
 
 	w.look(600, 600, true);
 	CHECK(w.known.find(id)->state == State::Visible);
-	CHECK(w.known.find(id)->permille == 200);
+	CHECK(w.known.find(id)->permille == 133);
+	CHECK(w.known.find(id)->hitPoints == 1500);
+	CHECK(w.known.find(id)->earning == 3000);
 
 	// razed in the fog by somebody else
 	w.look(600, 600, false);
@@ -189,7 +201,7 @@ TEST_CASE("ai knowledge: a building in the fog is what was last seen of it, unti
 	r = w.known.find(id);
 	REQUIRE(r != nullptr);
 	CHECK(r->state == State::Remembered);
-	CHECK(r->permille == 200);
+	CHECK(r->permille == 133);
 
 	w.look(600, 600, true);
 	CHECK(w.known.find(id) == nullptr);

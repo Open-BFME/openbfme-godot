@@ -30,6 +30,8 @@ public:
 	static constexpr int kEstimateSteps = 100;   ///< 100-second full-fight horizon for winner estimation (early-exits on wipe)
 	static constexpr int kRangedMin = 150;       ///< world units: ranged vs melee boundary
 	static constexpr int kTrampleMinSpeed = 1400; ///< Fighter::speed (units / 100 frames) for sustained trample
+	// openbfme_combat_arena --raze, --siege: so many melee hordes hit one building at a time, whether four or twelve of them stand around it
+	static constexpr int kRoomAtBuilding = 2500, kRoomAtFortress = 4500; ///< thousandths of a horde
 
 	enum class Script : int
 	{
@@ -63,14 +65,17 @@ public:
 		bool isRanged = false;
 		bool isHero = false;
 		bool isStructure = false;
+		int room = kRoomAtBuilding;           ///< of a building
 		bool underFire = false;               ///< true when squad took damage recently (own-unit HP telemetry, 100% fog-safe)
-		bool holdGroundFreezesMelee = false;  ///< true iff StanceTemplate HoldGround sets MeleeBehavior=HOLD_GROUND (no member repositioning!)
+		bool holdGroundFreezesMelee = false;  ///< true iff StanceTemplate HoldGround sets MeleeBehavior=HOLD_GROUND (its men keep their places)
 		int stance = 1;                       ///< 1=battle, 2=aggressive, 3=hold ground
 		// Actual stance multipliers read from StanceTemplate (per mille, indexed by 1=battle, 2=aggressive, 3=hold ground)
 		std::array<int, 4> stanceDmgPm = { 1000, 1000, 1250, 900 };
 		std::array<int, 4> stanceTakenPm = { 1000, 1000, 1250, 750 };
 		AIArsenal::Fighter fighter;
 	};
+
+	static int roomTaken(const Squad &s) { return s.isRanged ? 0 : s.memberCount > 1 ? 1000 : 350; } ///< at a building, thousandths of a horde: of single fighters, trolls and giants, there is room for three times as many
 
 	struct Assignment
 	{
@@ -113,6 +118,19 @@ public:
 		bool ownWins = false;
 	};
 
+	// what a simulated fight left of every squad (hit points, 0 dead)
+	struct Aftermath
+	{
+		std::vector<int> ownHp;
+		std::vector<int> enemyHp;
+		int steps = 0;      ///< after which it was over, or the horizon
+		int foesDown = 0;   ///< the steps until no enemy but buildings was left; `steps` when some lived on
+	};
+
+	// Per mille of its full strength that a squad with so many hit points left strikes with: a single hero or monster all of it until it is dead, a horde what its living
+	// men do
+	static int strikesPm(const Squad &s, int hp);
+
 	// Build a Squad from one of our own live objects
 	static Squad fromOwnObject(GameLogic &logic, const Player &self, const Object &obj);
 	// Build a Squad strictly from an AIKnowledge record (fog-of-war safe; reads upgrades only when Visible)
@@ -124,10 +142,10 @@ public:
 	static Engagement prepare(GameLogic &logic, std::vector<Squad> own, std::vector<Squad> enemy, int retreatX, int retreatY, const AIArsenal::Tuning &tuning = {});
 
 	// Simulate an engagement under the given per-squad assignments for `own` (enemies run FocusNearest in battle stance)
-	static Outcome simulate(const Engagement &eng, const std::vector<Assignment> &ownAssign, int horizonSteps = kHorizonSteps);
+	static Outcome simulate(const Engagement &eng, const std::vector<Assignment> &ownAssign, int horizonSteps = kHorizonSteps, Aftermath *after = nullptr);
 
 	// Fast baseline estimate (both sides run FocusNearest in their current stances) — used for fight-winner prediction
-	static Outcome estimate(const Engagement &eng, int horizonSteps = kEstimateSteps);
+	static Outcome estimate(const Engagement &eng, int horizonSteps = kEstimateSteps, Aftermath *after = nullptr);
 
 	// Pick the concrete enemy index (0..enemy.size()-1, or -1 if none) that `script` selects for own squad `i` right now.
 	// Optional `assignedMelee` discourages >2 melee hordes piling onto one enemy horde; `rangedFocusIdx` rewards ranged focus fire;
@@ -139,4 +157,5 @@ public:
 	// Pure integer Euclidean distance (exact floor of sqrt(dx^2 + dy^2))
 	static int isqrt64(long long v);
 	static int dist2d(int x0, int y0, int x1, int y1);
+	static int fromWay(int px, int py, int ax, int ay, int bx, int by); ///< how far (px, py) is from the straight way a - b
 };

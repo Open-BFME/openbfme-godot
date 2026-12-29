@@ -5,7 +5,7 @@
 //
 // Read from the data: the horde's payload, the bodies' health, the armour and weapon sets that the held upgrades switch on (WeaponSetUpgrade, ArmorUpgrade,
 // MaxHealthUpgrade), the weapons' nuggets with their warheads, scalars and timing, the locomotor's speed and the crush levels; all of it as a rider's for a man
-// who is mounted when he is made. Left out: abilities (also getting on a horse), leadership, knock-back, terrain, formations.
+// who is mounted when he is made. Left out: abilities (also getting on a horse), who leads them, knock-back, terrain, formations.
 //
 // The four numbers the data cannot tell (how many men a blast hits, how many reach the enemy in a melee, how often a rider tramples) are in AIArsenalTuning, fitted by
 // tools/ai_v2/duel against fights the engine played; the game uses the defaults.
@@ -26,15 +26,17 @@ class ArmorTemplate;
 class DamageNugget;
 class GameLogic;
 class ThingTemplate;
+class UpgradeModuleData;
 class WeaponTemplate;
 
 // what the data cannot tell
 struct AIArsenalTuning
 {
 	int menApart = 32;       ///< world units between two men a blast can hit
-	int meleeShare = 600;    ///< per mille of a horde's men who reach the enemy in a melee
+	int meleeShare = 600;    ///< per mille of a horde's men who reach the enemy in a melee, however many they are
 	int trampleFrames = 50;  ///< between two men a rider runs over
 	int freeShots = 600;     ///< per mille of the enemy's way through the range that counts as unanswered
+	int burstsAt = 350;      ///< per mille of a building's radius: how far from its middle a projectile bursts on its walls
 };
 
 class AIArsenal
@@ -45,7 +47,8 @@ public:
 	struct Hurt
 	{
 		const DamageNugget *nugget = nullptr;
-		int milli = 0; ///< a thousandth of a hit point, each blow
+		int milli = 0;      ///< a thousandth of a hit point, each blow
+		bool flies = false; ///< a projectile brings it
 	};
 	// what levels and upgrades add (AttributeModifier)
 	struct Bonus
@@ -63,7 +66,7 @@ public:
 		int minRange = 0; ///< MinimumAttackRange (0 if none)
 		int scatter = 0;  ///< ScatterRadius (0 if pinpoint)
 		bool melee = false, ground = true, structures = false, airborne = false;
-		KindOfMaskType onlyAgainst{};
+		KindOfMaskType onlyAgainst{}, preferred{};
 		bool choosy = false; ///< onlyAgainst counts
 	};
 	struct Man
@@ -71,6 +74,7 @@ public:
 		const ThingTemplate *tmpl = nullptr;
 		int count = 0;
 		int health = 0;
+		int radius = 0; ///< of a building
 		const ArmorTemplate *armor = nullptr;
 		Bonus bonus;
 		std::vector<Weapon> weapons;
@@ -93,6 +97,7 @@ public:
 
 	// `held`: the upgrades it has, its player's included; `evil`: its player's side; `rank`: its experience level
 	static Fighter read(GameLogic &logic, const ThingTemplate &tt, const UpgradeMaskType &held, bool evil, int rank = 1);
+	static bool switchedOn(const UpgradeModuleData &module, const UpgradeMaskType &held); ///< by the upgrades it waits for
 	// The two are always enemies.
 	// hit points (thousandths) all men of `a` take from `b` in a frame, `b`'s numbers not limited by its size
 	static long long damagePerFrame(GameLogic &logic, const Fighter &a, const Fighter &b, const Tuning &tuning = {});
@@ -105,4 +110,9 @@ public:
 	// how `a` does against `b` when equal money meets: 1000 even, more is better, kLeast .. kMost
 	static int trade(GameLogic &logic, const Fighter &a, const Fighter &b, const Tuning &tuning = {});
 	static constexpr int kLeast = 50, kMost = 20000;
+	// Per mille: what a unit does in a battle against what it does in a duel. In a battle the men with long weapons strike over the others, and those who shoot do so all
+	// the time and are hardly reached. The harm done for each resource in 900 filmed matches (47 templates on one side, 67 on the other) is what the duel says times
+	// 1 + range / 100 (`worth` = 1000 for every 100 world units): without the range the duel explains nothing of it, with it 70 %.
+	static int fromAfar(const Fighter &fighter, int worth);
+	static constexpr int kFarthest = 500; ///< world units: more range than that is worth no more
 };
