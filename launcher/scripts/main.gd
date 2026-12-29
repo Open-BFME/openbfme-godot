@@ -356,7 +356,7 @@ func _ready() -> void:
 				OS.alert(result.error, L10n.t("launcher.main.recording_alert_title"))
 		get_tree().quit(0 if result.ok else 1)
 		return
-	var start := SelfUpdate.on_start(updater, args, GameStart.request_of(args) == "" or SelfUpdate._arg(args, "--apply-update=") != "")
+	var start := SelfUpdate.on_start(updater, args, (GameStart.request_of(args) == "" and not _beside_a_window()) or SelfUpdate._arg(args, "--apply-update=") != "")
 	var why_not: String = await SelfRestart.helper_started(updater, start, false) if start.exit and start.has("helper") else ""
 	if why_not != "":
 		SelfRestart.not_started(updater, start, why_not)
@@ -468,6 +468,19 @@ func _init_restart(args: PackedStringArray) -> void:
 		return v)
 	_restart.status.connect(_set_status)
 	add_child(_restart)
+
+
+## LAUNCHRESTART-1: whether a newer launcher is staged beside a launcher that is still open: that one closes itself for it, or a later start
+## applies it. A swap begun here would wait for a window that stays (Windows: 30 s without a word, its executable cannot be replaced), only
+## to say "already open" then. Not on a Mac, which brings the open launcher to the front instead of starting a second one.
+func _beside_a_window() -> bool:
+	if updater.macos_updates_enabled() or SelfUpdate.staged_version(updater) == "":
+		return false
+	var lock := InstanceLock.new(OS.get_user_data_dir(), info.version)
+	if lock.acquire():
+		lock.release()
+		return false
+	return lock.other_launcher != ""
 
 
 ## LAUNCHRESTART-1: a start that follows a swap waits a little for the launcher lock: the window it replaces may still be closing

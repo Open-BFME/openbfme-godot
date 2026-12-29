@@ -225,6 +225,30 @@ def test_an_open_dialog_keeps_the_window(tmp_path, server, keys, launcher_builds
     assert (inst / "update" / "VERSION.launcher").read_text().strip() == "v0.3.0", "still staged for the next start"
 
 
+def test_a_second_start_beside_the_waiting_window_begins_no_swap(tmp_path, server, keys, launcher_builds):
+    """the player starts the launcher again while its window waits with a staged update: "already open" at once, nothing is replaced under
+    the open window, and the next start after it was closed updates"""
+    inst, exe = installed_launcher(tmp_path, launcher_builds)
+    old = sha(exe)
+    publish(server, tmp_path, keys, "v0.3.0", launcher_builds["v0.3.0"])
+    set_state(tmp_path, 'unseen_error="a message the player has not read"')
+    args = [str(exe), "--headless", "--", f"--api-base={server.origin}", f"--trust-key={base.ed25519.public_key(keys['release']).hex()}", f"--repo={base.TEST_REPO}"]
+    first = subprocess.Popen(args, env=base.isolated_environment(tmp_path, DISPLAY="", WAYLAND_DISPLAY=""), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        wait_for_log(tmp_path, "the update of the launcher to v0.3.0 waits: dialog")
+        before = time.monotonic()
+        second = base.window(tmp_path, server, keys["release"], exe=exe)
+        took = time.monotonic() - before
+        assert second.has("already open") and second.code == 1, second
+        assert "started the update to" not in log_text(tmp_path) and sha(exe) == old, log_text(tmp_path)[-3000:]
+        assert took < 12, f"the second start answered after {took:.1f} s"  # a swap's new launcher waits 15 s for the lock
+    finally:
+        first.kill()
+        first.wait()
+    r = base.window(tmp_path, server, keys["release"], "--ui-restart", exe=exe)
+    assert r.has("replaced v0.2.0 by v0.3.0") and sha(exe) == base.exe_sha(launcher_builds["v0.3.0"]), r
+
+
 def test_with_updating_by_itself_off_nothing_restarts(tmp_path, server, keys, launcher_builds):
     inst, exe = installed_launcher(tmp_path, launcher_builds)
     publish(server, tmp_path, keys, "v0.3.0", launcher_builds["v0.3.0"])

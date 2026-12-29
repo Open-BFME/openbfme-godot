@@ -299,6 +299,8 @@ The repository is a build-time setting (`package.sh --repo`, default `Open-BFME/
         start (step 1) waits for that file too: when the helper ends without it, the old launcher just opens.
       - The helper replaces nothing while the old process runs (Linux: `/proc/<pid>`; Windows: until the old
         executable can be written), and the new launcher waits up to 15 s for the launcher lock.
+      - A start beside a launcher that is still open begins no swap (`_beside_a_window` in `main.gd`): it says
+        "already open" at once, and the open window or a later start applies the staged launcher.
    1. At the next start the old launcher first re-verifies the cached manifest of the staged version
       (its signature, the repo and the tag, which must be newer than itself). Every file in `update/`
       must be exactly a signed file of that launcher package; a mismatch or an extra file removes
