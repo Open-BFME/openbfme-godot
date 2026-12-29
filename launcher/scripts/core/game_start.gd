@@ -274,7 +274,7 @@ func _update(problem: String, playing: String) -> int:
 	_status(L10n.t("launcher.game_start.downloading", {"version": tag}))
 	var code := 0
 	var i: Dictionary = updater.install(chan[0], false)
-	var msg := L10n.t("launcher.game_start.installed", {"version": tag})
+	var msg := L10n.t("launcher.game_start.installed", {"version": i.version})
 	if not i.ok and _stop_asked():
 		_status(L10n.t("launcher.game_start.goes_on"), true)
 		return 0
