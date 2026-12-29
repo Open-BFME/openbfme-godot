@@ -3,13 +3,17 @@
 // MapCache::loadUserMaps / addMap). Generated maps in temporary folders, never game files.
 
 #include "doctest.h"
+#include "IniTestUtil.h"
 #include "MapTestUtil.h"
 
 #include "GameClient/GUI/Skirmish/IniSkirmishSetupSource.h"
 #include "GameClient/GUI/Skirmish/SkirmishGameSetup.h"
+#include "GameClient/GUI/Skirmish/WorldSkirmishSetupSource.h"
 #include "GameClient/UserMapCache.h"
 #include "GameClient/GUI/Skirmish/SkirmishGameRecord.h"
 #include "GameEngineDevice/Win32Device/Common/Win32BIGFileSystem.h"
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/Object/RetailObjectWorld.h"
 #include "GameNetwork/NetPacket.h"
 
 #include <algorithm>
@@ -214,7 +218,7 @@ TEST_CASE("user maps: the map cache adds the folder's maps, keeps a cached block
 	const std::string cache = cacheBlock(UserMapCache::keyOf(folder + "/Ford/Ford.map"), (std::uint32_t)ford.size(), 7, "$Cached:Ford") +
 		cacheBlock(hillKey, 1, 7, "$Old:Hill") +
 		cacheBlock(UserMapCache::keyOf(folder + "/Gone/Gone.map"), 1, 7, "$Gone") + cacheBlock("e:/elsewhere/x/x.map", 1, 7, "$Elsewhere") +
-		cacheBlock("userdata/maps/../x/x.map", 1, 7, "$Out") +
+		cacheBlock("userdata/maps/../x/x.map", 1, 7, "$Out") + cacheBlock(UserMapCache::keyOf(folder + "/../y/y.map"), 1, 7, "$OutByDiskPath") +
 		cacheBlock(UserMapCache::keyOf(folder + "/NoName/NoName.map"), 1, 7, "");
 	writeFile(tmp.path / "MapCache.ini", bytesOf(cache));
 
@@ -235,7 +239,7 @@ TEST_CASE("user maps: the map cache adds the folder's maps, keeps a cached block
 	CHECK_FALSE(maps[0].isUserMap);
 	CHECK(maps[1].name == fordKey); // the cached block stands
 	CHECK(maps[1].displayName == u"$Cached:Ford");
-	CHECK(maps[1].fileCRC == 7u);
+	CHECK(maps[1].fileCRC == UserMapCache::fileCRC(ford.data(), ford.size())); // OpenBFME: always the files' own (contentCRC)
 	CHECK(maps[1].isUserMap);
 	CHECK(maps[2].name == hillKey); // read again from its file
 	CHECK(maps[2].displayName == u"hill.map");
@@ -245,11 +249,12 @@ TEST_CASE("user maps: the map cache adds the folder's maps, keeps a cached block
 	CHECK(report.folder == folder);
 	CHECK(report.cached == 1);
 	CHECK(report.rebuilt == 1);
-	REQUIRE(report.problems.size() == 4);
+	REQUIRE(report.problems.size() == 5);
 	CHECK(report.problems[0] == folder + "/Stray.map: not in a folder of its own name (ZH loadUserMaps lists only <name>\\<name>.map)");
 	CHECK(report.problems[1] == UserMapCache::cacheFile(folder) + ": e:/elsewhere/x/x.map is not in the user maps folder (not listed)");
 	CHECK(report.problems[2] == UserMapCache::cacheFile(folder) + ": userdata/maps/../x/x.map is not in the user maps folder (not listed)");
-	CHECK(report.problems[3].rfind(folder + "/Broken/Broken.map: ", 0) == 0);
+	CHECK(report.problems[3] == UserMapCache::cacheFile(folder) + ": " + UserMapCache::keyOf(folder + "/../y/y.map") + " is not in the user maps folder (not listed)");
+	CHECK(report.problems[4].rfind(folder + "/Broken/Broken.map: ", 0) == 0);
 
 	// a MapCache.ini that does not parse is named; every map is then read from its file
 	writeFile(tmp.path / "MapCache.ini", bytesOf("not a block\n"));
@@ -300,6 +305,11 @@ TEST_CASE("user maps: a user map is named by its portable path, never by its pla
 	CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", "UserData\\Maps\\My Map\\My Map.map") == "userdata/maps/my map/my map.map"); // already portable
 	for (const char *none : { "userdata/maps/", "userdata/maps/../x/x.map", "UserData\\Maps\\a\\..\\..\\x.map", "userdata/maps/./x.map", "userdata/maps/d:/x/x.map",
 			 "/data/leaf/Maps/../x/x.map", "\\data\\leaf\\maps\\a\\..\\..\\x.map", "/data/leaf/Maps/./x.map", "/data/leaf/Maps/d:/x/x.map" })
+	{
+		CAPTURE(none);
+		CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", none).empty());
+	}
+	for (const char *none : { "/data/leaf/Maps/../x/x.map", "/data/leaf/Maps/./x/x.map", "/data/leaf/Maps/d:/x/x.map" })
 	{
 		CAPTURE(none);
 		CHECK(UserMapCache::portableKeyOf("/data/leaf/Maps", none).empty());
@@ -378,4 +388,29 @@ TEST_CASE("user maps: the setup sent to the other players and the game record na
 	CHECK(UserMapCache::keptMapKey(tmp.folder(), "userdata\\maps\\ford\\ford.map") == "userdata/maps/ford/ford.map");
 	CHECK(UserMapCache::keptMapKey(tmp.folder(), "maps\\Map A\\Map A.map") == "maps/map a/map a.map");
 	CHECK(UserMapCache::keptMapKey("", "maps\\a\\a.map") == "maps/a/a.map");
+}
+
+TEST_CASE("user maps: the game's setup source names the folder its user maps were read from")
+{
+	TempFolder tmp;
+	writeFile(tmp.path / "Ford" / "Ford.map", mapBytes({ { "Player_1_Start", { 1, 1, 0 } }, { "Player_2_Start", { 2, 2, 0 } } }, ""));
+	Win32BIGFileSystem fs;
+	fs.setDerivedFile("maps\\mapcache.ini", bytesOf("MapCache maps_5Ca_5Ca_2Emap\n  isOfficial = no\n  isMultiplayer = yes\n  numPlayers = 2\n  displayName = A_00\nEND\n"), "test");
+	fs.setLocalFolder(tmp.folder());
+	std::string error;
+	initest::Fixture files; // the logic's data: no templates are needed here
+	files.mount({ { "Data\\INI\\Default\\SoundEffects.ini", "AudioEvent DefaultSoundEffect\n Volume = 100\n Type = ui everyone\n Type = +DEFAULT\nEnd\n" },
+		{ "Data\\INI\\Default\\SubsystemLegendExpansion1.ini", "LoadSubsystem TheThingFactory\n InitFile = Data\\INI\\SyntheticObjects.ini\nEnd\n" },
+		{ "Data\\INI\\SyntheticObjects.ini", "" } });
+	RetailObjectWorld world(files.fsys);
+	REQUIRE_MESSAGE(world.load(&error), error);
+	GameLogicSettings settings;
+	settings.multiplayerColors.emplace_back();
+	settings.multiplayerColors.back().name = "ColorBlue";
+	WorldSkirmishSetupSource source;
+	CHECK(source.userMapFolder().empty());
+	REQUIRE_MESSAGE(source.load(world, settings, fs, &error), error);
+	REQUIRE(source.maps().size() == 2);
+	CHECK(source.userMapFolder() == tmp.folder());
+	CHECK(UserMapCache::keptMapKey(source.userMapFolder(), tmp.folder() + "/Ford/Ford.map") == source.maps()[1].name);
 }

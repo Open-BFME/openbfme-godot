@@ -551,7 +551,7 @@ void AptSkirmish::restoreGame(int mode)
 	{
 		return;
 	}
-	const std::string map = UserMapCache::keptMapKey(m_env.fileSystem ? m_env.fileSystem->localFolder() : std::string(), m_profiles->profileValue(mode, "Map"));
+	const std::string map = UserMapCache::keptMapKey(m_env.skirmish->userMapFolder(), m_profiles->profileValue(mode, "Map"));
 	// community PR #36, BFME1 data only (docs/BFME1.md): the preferred map is kept even when the rest of the saved lobby cannot be reused
 	if (!map.empty() && m_env.fileSystem && isBfme1Data(*m_env.fileSystem))
 	{
