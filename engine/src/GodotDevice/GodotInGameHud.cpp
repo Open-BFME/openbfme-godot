@@ -2207,6 +2207,7 @@ Dictionary InGameHudNode::attach(const Ref<RetailFileSystem> &fs, GameWorld *wor
 	}
 	d->hud->setWindowSize((int)window.x, (int)window.y);
 	d->hud->input().commandTranslator().setUseAlternateMouse((bool)options.get("alternate_mouse", false));
+	d->hud->input().setBattleLines((bool)options.get("battle_lines", false));
 	// lane BUILD-5 r2: the ghost's step runs after the displayed camera (InGameHudNode::_process), drawn by the HUD's own renderer
 	d->hud->input().setPlacementDeferred(true);
 	d->ghost = std::make_unique<PlacementGhostRenderer>(world, fs);
@@ -4193,6 +4194,10 @@ Dictionary InGameHudNode::set_view_options(const Dictionary &o)
 			{
 				la->setRotateSpeedScale((float)(double)o["rotate_speed_scale"]);
 			}
+		}
+		if (o.has("battle_lines"))
+		{
+			d->hud->input().setBattleLines((bool)o["battle_lines"]);
 		}
 		if (o.has("alternate_mouse"))
 		{

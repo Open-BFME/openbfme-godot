@@ -418,6 +418,9 @@ bool InGameHud::boot(std::string *error)
 	m_input->ui().setMessageHandler([this](const std::string &label) {
 		m_playerMessages.add(fetchOrMissing(m_config.gameText, label), m_config.game.logic().getFrame());
 	});
+	m_input->ui().setPlainMessageHandler([this](const std::string &text) {
+		m_playerMessages.add(std::u16string(text.begin(), text.end()), m_config.game.logic().getFrame()); // ASCII
+	});
 	bootHud6(); // lane HUD-6: the help box's settings and the Palantir's help box movie (InGameHudHud6.cpp)
 	m_radar->setupFromTerrain();
 	{

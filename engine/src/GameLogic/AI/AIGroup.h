@@ -56,6 +56,7 @@ public:
 	{
 		ObjectID object = INVALID_ID;
 		Coord3D position{};
+		bool exact = false; ///< Enhanced, a battalion of a battle line: it goes to this very place where the ground allows it
 	};
 	// MSG_DO_MOVETO_FORMATION (RW 0x77BB58 / BFME2 0x778CD8 -> MoveToFormationGroupOrder RW 0x94E585 / BFME2 0x947CB6):
 	// releases temporary weapon locks (RW 0x77BBB7 -> 0x76FB64(1) / BFME2 0x778D37 -> 0x76D3F2(1)), clears every accepted

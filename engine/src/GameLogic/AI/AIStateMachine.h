@@ -203,6 +203,10 @@ public:
 	bool haveGoalAngle() const { return m_haveGoalAngle; }
 	float goalAngle() const { return m_goalAngle; }
 	void setGoalAngle(float angle) { m_goalAngle = angle; m_haveGoalAngle = true; }
+	// Enhanced (docs/BATTLE-LINES.md): the move being ordered ends at its goal position itself, not at the nearest free place. Set around the setState call only
+	// (AIMoveToMachineState reads it as it is entered and keeps the answer), so it is no state of its own
+	bool exactGoal() const { return m_exactGoal; }
+	void setExactGoal(bool on) { m_exactGoal = on; }
 	void clearGoalAngle() { m_haveGoalAngle = false; m_goalAngle = 0.0f; }
 	void setGoalObject(ObjectID id) { m_goalObjectID = id; }
 	Object *goalObject() const;
@@ -251,6 +255,7 @@ private:
 	Coord3D m_goalPosition{ 0.0f, 0.0f, 0.0f };
 	ObjectID m_goalObjectID = INVALID_ID;
 	bool m_haveGoalAngle = false;
+	bool m_exactGoal = false;
 	float m_goalAngle = 0.0f;
 	std::vector<Coord3D> m_goalPath;
 	// the persistent goal saved while a temporary state runs (ZH setTemporaryState leaves the goal to the state; the machine keeps it)

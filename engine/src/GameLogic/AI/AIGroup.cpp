@@ -411,6 +411,7 @@ void AIGroup::groupMoveToFormationSlots(const std::vector<FormationSlotGoal> &sl
 		Object *obj;
 		AIUpdateInterface *ai;
 		Coord3D dest;
+		bool exact;
 	};
 	std::vector<AcceptedSlot> accepted;
 	accepted.reserve(slots.size());
@@ -437,14 +438,14 @@ void AIGroup::groupMoveToFormationSlots(const std::vector<FormationSlotGoal> &sl
 		{
 			world->pathfinder().removeGoal(world->adapterFor(*o));
 		}
-		accepted.push_back(AcceptedSlot{ o, ai, clampWaypointPosition(slot.position) });
+		accepted.push_back(AcceptedSlot{ o, ai, clampWaypointPosition(slot.position), slot.exact });
 	}
 	// Pass 2: issue each member's oriented move (and attack-move when flagged; RW 0x94E72B / BFME2 0x947E5C).
 	// aiMoveToPositionAndOrientate executes acceptCommand(...) once per member.
 	for (const AcceptedSlot &entry : accepted)
 	{
 		Coord3D taken;
-		if (entry.ai->aiMoveToPositionAndOrientate(entry.dest, finalAngle, source, &taken))
+		if (entry.exact ? entry.ai->aiMoveToPlace(entry.dest, finalAngle, source, &taken) : entry.ai->aiMoveToPositionAndOrientate(entry.dest, finalAngle, source, &taken))
 		{
 			if (source == CMD_FROM_PLAYER)
 			{
