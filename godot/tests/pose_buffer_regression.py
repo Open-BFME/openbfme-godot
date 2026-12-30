@@ -108,7 +108,7 @@ Array W3DInstancer::get_draw_buffers() const
 	for (size_t n = 0; n < d.Packed.size(); ++n)
 	{
 		float *target = d.submitted.ptrw() + n * 16;
-		if (d.Mesh->HasOpaque && d.prepared[n * 16 + 13] < 1.0f)
+		if (d.Mesh->HasOpaque && std::fmod(d.prepared[n * 16 + 13], 2.0f) < 1.0f) // fade + 2 * tint slot
 		{
 			const auto copy = d.FadeNodes[b++]->get_multimesh()->get_buffer();
 			std::memcpy(target, copy.ptr(), 16 * sizeof(float));

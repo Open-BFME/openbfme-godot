@@ -726,7 +726,7 @@ CHRISTMAS_SHA256 = "9f83a040f57eab40b469d49edf9a8256421299471a68f6d27c8e84012d21
 # the Godot resource types of this project a pack may hold (godot/export_presets.cfg exports scripts as text), each with its format check
 PCK_RULES = [
     (re.compile(re.escape(CHRISTMAS_SLEIGH) + r"\Z"), "sleigh"),
-    (re.compile(r"^openbfme-mods/christmas/(?:christmas_(?:mod|asset_loader|audio|menu_theme|weather)\.gd|openbfme-mod\.json)\Z"), "text"),
+    (re.compile(r"^openbfme-mods/christmas/(?:christmas_(?:mod|asset_loader|menu_theme|weather)\.gd|openbfme-mod\.json)\Z"), "text"),
     *((re.compile(re.escape(path) + r"\Z"), "brand") for path in PINNED_GAME_BRANDING),
     *((re.compile(re.escape(path) + r"\Z"), "icon") for path in PINNED_GAME_ICONS),
     (re.compile(r"^\.godot/exported/\d+/export-[0-9a-f]{32}-[\w.-]+\.scn$"), "rsrc"),

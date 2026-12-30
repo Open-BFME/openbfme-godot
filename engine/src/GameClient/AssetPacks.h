@@ -135,6 +135,11 @@ public:
 		}
 		return Base->Read(path, out, error);
 	}
+	std::string Origin(const std::string &path) const override
+	{
+		const AssetPackFile *f = Packs.model(path);
+		return f ? "pack:" + f->pack : Base->Origin(path);
+	}
 	bool FlatAssetLayout() const override { return Base->FlatAssetLayout(); }
 
 private:
