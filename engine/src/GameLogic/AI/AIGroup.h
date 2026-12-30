@@ -94,6 +94,7 @@ public:
 	static const char *planningStopLine();
 	// ZH AIGroup::groupIdle
 	void groupIdle(CommandSourceType source);
+	void groupScatter(CommandSourceType source);
 	// RW 0x7726F5 / BFME2 0x007703CF (RVA 0x003703CF, tier A): AIGroup::groupGuardPosition
 	void groupGuardPosition(const Coord3D &pos, int mode, CommandSourceType source);
 	// RW 0x772736 / BFME2 0x00770410 (RVA 0x00370410, tier A): AIGroup::groupGuardObject

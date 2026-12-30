@@ -46,6 +46,17 @@ void AICommands::registerHandlers(GameLogicDispatch &d)
 	}
 	d.registerHandler(MSG_DO_FORCE_ATTACK_GROUND, "PLAY-2", [this](GameLogic &l, const GameMessage &m) { return forceAttackGround(l, m); });
 	d.registerHandler(MSG_DO_STOP, kLane, [this](GameLogic &l, const GameMessage &m) { return stop(l, m); });
+	d.registerHandler(MSG_DO_SCATTER, kLane, [this](GameLogic &logic, const GameMessage &m) {
+		// RW 0x77B42B / BFME2 0x7799C3: scatter the player's current group, with no target arguments.
+		if (!validPlayer(logic, m) || m.getArgumentCount() != 0)
+		{
+			++m_stats.rejected;
+			return false;
+		}
+		AIGroup group(logic, selection(logic, m.getPlayerIndex()));
+		group.groupScatter(CMD_FROM_PLAYER);
+		return true;
+	});
 	d.registerHandler(MSG_DO_GUARD_POSITION, "PLAY-4", [this](GameLogic &l, const GameMessage &m) { return guardPosition(l, m); });
 	d.registerHandler(MSG_DO_GUARD_OBJECT, "PLAY-4", [this](GameLogic &l, const GameMessage &m) { return guardObject(l, m); });
 	d.registerHandler(MSG_DO_ROTATE_FIRINGARC, kLane, [this](GameLogic &logic, const GameMessage &m) {
