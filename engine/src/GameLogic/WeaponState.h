@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // The live Weapon: the timing state machine (ready / pre-attack / firing / between shots / reloading), the frame arithmetic of the delays
 // and the reload, the attack range and geometry checks, the FiringTracker (continuous fire and auto reload) and the AI wait-state
