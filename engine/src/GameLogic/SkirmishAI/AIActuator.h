@@ -15,7 +15,7 @@
 // `Sent` means that the order went out. Like a human's it may still come to nothing, and the commander finds out by looking.
 //
 // Not offered, because it changes nothing in the world or no human can do it in a skirmish: control groups and the order mode (state of the interface), beacons (network
-// games only), scatter and "create formation" (the logic has no such order), surrender.
+// games only), "create formation" (the logic has no such order), surrender. Player scatter is not exposed to the AI.
 
 #pragma once
 
