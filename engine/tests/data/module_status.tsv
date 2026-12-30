@@ -286,7 +286,7 @@ HordeTransportContain	Behavior	ported
 
 HordeTransportContainDamage	Behavior	missing
 
-HordeWorkerAIUpdate	Behavior	base-ai
+HordeWorkerAIUpdate	Behavior	ported
 
 HorseHordeContain	Behavior	ported
 
