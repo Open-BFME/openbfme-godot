@@ -106,6 +106,7 @@ ALLOWLIST = {
     "app_icon_test.gd": "bundled application icon resources",
     "child_output_test.gd": "a child process's line ends on every system; synthetic lines and Godot's own --version",
     "bfme1_launch_args_test.gd": "command-line parsing only; no game is started",
+    "cheat_panel_test.gd": "local Cheat Mode selections with a synthetic roster and temporary settings",
     "cah_camera_test.gd": "camera geometry against synthetic bounds",
     "detail_tiers_test.gd": "Options' Terrain and Shader Detail reach GameWorld and the terrain shader; synthetic detail levels and shell/game stubs",
     "menustyle_settings_test.gd": "temporary Options.ini and shell/game spies",
