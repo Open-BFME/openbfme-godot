@@ -163,7 +163,8 @@ UpdateSleepTime HordeWorkerAIUpdate::update()
 	if (m_repairTarget != INVALID_ID)
 	{
 		const Object *structure = logic.findObjectByID(m_repairTarget);
-		if (!structure || structure->isEffectivelyDead() || structure->getBodyModule()->getHealth() == structure->getBodyModule()->getMaxHealth())
+		const BodyModuleInterface *body = structure ? structure->getBodyModule() : nullptr;
+		if (!body || structure->isEffectivelyDead() || body->getHealth() == body->getMaxHealth()) // a mod may remove the InactiveBody of DefaultThingTemplate
 		{
 			contain->returnToFormation(true);
 			m_repairTarget = INVALID_ID;
