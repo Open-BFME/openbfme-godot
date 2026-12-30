@@ -273,6 +273,9 @@ public:
 	// percent + a margin; -1 while a connected remote peer's round trip is unknown (no early orders then); 1 ms when no remote peer is connected (e.g. a
 	// solo online match vs AI or the last remaining player), keeping early orders open until the frame itself becomes due (until == 0)
 	long long earlyLeadMs() const;
+	// the protocol owner waited `waitedMs` for another player's commands of a due frame (once per wait). Two late frames close together keep the early
+	// orders shut for a while, which leaves RotWK's frame + 1 (RW 0x8D4301 / 0x8D3AF1; when to do so is OpenBFME's own): every FRAMEINFO then leaves up to a frame sooner and has that much longer to get through
+	void noteFrameWait(std::uint32_t waitedMs);
 	unsigned long long earlyOrdersSent() const { return m_earlyOrders; }
 	// lane MP-2: the run-ahead this peer uses now, and how often the adaptation changed it
 	int currentRunAhead() const { return m_config.runAhead; }
@@ -498,6 +501,8 @@ private:
 	std::uint64_t m_dueAtMs = 0;
 	UnsignedInt m_lastOrderFrame = 0;
 	unsigned long long m_earlyOrders = 0;
+	std::uint64_t m_lastLateFrameAt = 0; ///< noteFrameWait: the last late frame (0: none)
+	std::uint64_t m_lateBurstUntil = 0;  ///< noteFrameWait: no early orders before it
 	UnsignedInt m_lastRelayed = 0;
 	bool m_relayedAny = false;
 	bool m_leaving = false;
