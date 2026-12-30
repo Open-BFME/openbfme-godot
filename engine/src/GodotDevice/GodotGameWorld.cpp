@@ -5120,6 +5120,11 @@ int GameWorld::warRegionCount(const std::string &scenario) const
 	return rc ? (int)rc->regions.size() : -1;
 }
 
+bool GameWorld::startPositionValid(const SkirmishGameInfo &info, int position) const
+{
+	return m_world && NewGame::startPositionOffered(info, m_mapCache, m_world->livingWorld(), position);
+}
+
 String GameWorld::net_profile_digest() const
 {
 	return toGodot(net_profile().digest); // lane ONLINE-2: what the lobby compares between players
@@ -8328,6 +8333,7 @@ Dictionary GameWorld::lan_open(const Dictionary &options)
 			return v.get_type() == Variant::STRING ? std::string(String(v).utf8().get_data()) : std::string("the save check gave no answer");
 		};
 	}
+	o.startPositionValid = [this](const SkirmishGameInfo &info, int position) { return startPositionValid(info, position); };
 	const Array targets = options.get("targets", Array());
 	for (int64_t i = 0; i < targets.size(); ++i)
 	{

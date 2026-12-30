@@ -7,6 +7,7 @@
 #include "Common/INI.h"
 #include "Common/INIException.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 
@@ -1253,6 +1254,30 @@ const Campaign *LivingWorldStores::findCampaign(const std::string &name) const
 		}
 	}
 	return nullptr;
+}
+
+bool LivingWorldStores::startRegionValid(const std::string &scenario, int region) const
+{
+	const Campaign *c = findCampaign(scenario);
+	const RegionCampaign *rc = c && c->scenario ? findRegionCampaign(c->scenario->regionCampaign) : nullptr;
+	if (!rc || region < 0 || region >= (int)rc->regions.size())
+	{
+		return false;
+	}
+	if (c->scenario->historicalScenario)
+	{
+		return false;
+	}
+	const std::string &name = rc->regions[(size_t)region].name;
+	for (const std::string &off : c->scenario->disableRegions) // names of regions, looked up as the campaign does when it turns them off
+	{
+		if (equalsNoCase(off, name))
+		{
+			return false;
+		}
+	}
+	const std::vector<std::string> &refused = c->scenario->disallowStartInRegions;
+	return std::find(refused.begin(), refused.end(), name) == refused.end(); // RW 0x9019BF: the exact name (AsciiString ==, RW 0x4065AA), as the setup screen
 }
 
 std::vector<const Campaign *> LivingWorldStores::scenarios() const
