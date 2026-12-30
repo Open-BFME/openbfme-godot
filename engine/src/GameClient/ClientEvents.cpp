@@ -4,6 +4,8 @@
 // and writes only its own event list, never simulation state.
 
 #include "GameClient/ClientEvents.h"
+#include "GameClient/LogicSnapshot.h"
+#include "GameLogic/Module/AIUpdate.h"
 
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
@@ -111,6 +113,7 @@ void ClientEventRecorder::objectCreated(Object &obj)
 
 void ClientEventRecorder::objectDestroyed(Object &obj)
 {
+	m_waitingMembers.erase(obj.getID());
 	m_animationConditions.erase(obj.getID());
 	if (obj.clientHooks() != this)
 	{
@@ -327,6 +330,7 @@ void ClientEventRecorder::loadedObjects()
 
 void ClientEventRecorder::loadedObject(Object &obj)
 {
+	m_waitingMembers.erase(obj.getID());
 	if (obj.clientHooks() != this)
 	{
 		return; // never bound
@@ -498,6 +502,76 @@ void ClientEventRecorder::placement(Object &obj, const MapObjectDrawable &placem
 		e.scale = placement.scale;
 	}
 	e.mirror = placement.drawsInMirror;
+}
+
+// Enhanced only. A marching or fighting horde can reissue a blocked
+// slot order while a soldier waits. Keep that intent in the simulation.
+// The drawable waits for a step or a change of activity.
+void ClientEventRecorder::resolveMemberWalks(const LogicSnapshot &snapshot)
+{
+	const bool enhanced = m_logic.uber();
+	if (m_waitingMembers.empty() && (!enhanced || m_events.empty())) return;
+	static const int moving = AIUpdateInterface::modelConditionBit("MOVING");
+	if (moving < 0) return;
+	static const int hordeBit = ObjectTemplateInfoBuilder::kindOfIndex("HORDE");
+	// Capture flags have gameplay callbacks on flush. Never add a flush for one.
+	static const int captureBit = ObjectTemplateInfoBuilder::kindOfIndex("CAPTUREFLAG");
+	const auto waiting = [&](const Object &member) {
+		const ObjectSnapshot *s = snapshot.find(member.getID());
+		const Object *horde = member.getContainedBy();
+		if (!s || !horde || s->effectivelyDead || s->teleported ||
+			hordeBit < 0 || !horde->isKindOf((unsigned)hordeBit) || !enhanced ||
+			(captureBit >= 0 && member.isKindOf((unsigned)captureBit))) return false;
+		const auto *ai = member.getAIUpdateInterface();
+		const auto *owner = horde->getAIUpdateInterface();
+		if (!ai || !owner || ai->isAttacking() || ai->attackMoveActive() || ai->mover().path()) return false;
+		// An assault can reissue an explicit melee position every tick.
+		// Keep idle explicit poses and turn-in-place animations intact.
+		const bool unchanged = s->lastMovedFrame != snapshot.frame;
+		if (ai->mover().goalType() == AIGOAL_EXPLICIT) return unchanged && owner->isAttacking();
+		if (ai->mover().goalType() != AIGOAL_EXPLICIT_WITH_PATH || owner->attackMoveActive()) return false;
+		if (owner->isAttacking()) return unchanged && !ai->isMoving();
+		// isMoving can reflect a goal and lastMovedFrame also counts
+		// turns. For a formation slot, only a step across the ground
+		// warrants playing the walk cycle.
+		if (!s->hasRecorded) return unchanged && !ai->isMoving();
+		return s->recordedPos.x == s->position.x && s->recordedPos.y == s->position.y;
+	};
+
+	for (ClientEvent &e : m_events)
+	{
+		// Snapshot loads replace all drawable flags together. A soldier
+		// already walking in the save may never send another MOVING edge.
+		const bool loaded = e.kind == ClientEvent::MODEL_CONDITIONS;
+		if (loaded ? !e.flags.test(moving) : (e.kind != ClientEvent::MODEL_CONDITION || e.bit != moving || !e.on)) continue;
+		const Object *member = m_logic.findObjectByID(e.object);
+		if (member && member->testModelCondition(moving) && waiting(*member))
+		{
+			if (loaded) e.flags.clearBit(moving);
+			else e.on = false;
+			m_waitingMembers.insert(e.object);
+		}
+		else
+		{
+			m_waitingMembers.erase(e.object); // a new walk order already supplies the event
+		}
+	}
+
+	// A successful step need not change the simulation flag. In that case
+	// the drawable still needs one event to resume. Iterate in object order.
+	for (auto it = m_waitingMembers.begin(); it != m_waitingMembers.end();)
+	{
+		if (Object *member = m_logic.findObjectByID(*it); member && member->testModelCondition(moving))
+		{
+			if (waiting(*member))
+			{
+				++it;
+				continue;
+			}
+			modelConditionChanged(*member, moving, true);
+		}
+		it = m_waitingMembers.erase(it);
+	}
 }
 
 std::vector<ClientEvent> ClientEventRecorder::take(bool endOfFrame)
