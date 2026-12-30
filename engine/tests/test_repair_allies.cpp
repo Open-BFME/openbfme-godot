@@ -7,7 +7,9 @@
 
 #include "Common/Player.h"
 #include "GameLogic/ActionManager.h"
+#include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/CombatState.h"
+#include "GameLogic/Damage.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/DozerAIUpdate.h"
@@ -167,4 +169,52 @@ TEST_CASE("repair allies retail: the refusals of canRepairObject")
 	CHECK_FALSE(may(porter, own));
 	own->setStatus(OBJECT_STATUS_UNDER_CONSTRUCTION, false);
 	CHECK(may(porter, own));
+}
+
+TEST_CASE("repair allies retail: a builder brings a destroyed Shire farm back (KeepSelectableWhenDead, RW 0x690629), a destroyed barracks not")
+{
+	if (!hudtest::haveWorld("repair a ruin"))
+	{
+		return;
+	}
+	Scene s;
+	Object *farm = s.structure("ShireLongbottomFarm", s.rig.local, 1.0f);
+	Object *porter = s.rig.make("MenPorter", s.at.x + 200.0f, s.at.y);
+	s.rig.frame(3);
+	farm->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
+	s.rig.frame(3);
+	const int rubble = CombatNames::modelCondition("RUBBLE"), reallyDamaged = CombatNames::modelCondition("REALLYDAMAGED");
+	CHECK(rubble == 5); // Object + 0x10C bit 5 (RW 0x690632)
+	CHECK(reallyDamaged == 4);
+	REQUIRE(farm->isEffectivelyDead());
+	REQUIRE(farm->testModelCondition(rubble));
+
+	s.rig.lookAt(*porter->getPosition());
+	const ICoord2D from = s.rig.screenOf(*porter->getPosition());
+	s.rig.leftClick(from.x, from.y);
+	s.rig.frame(1);
+	REQUIRE(s.rig.input->ui().selected() == std::vector<ObjectID>{ porter->getID() });
+	const ICoord2D to = s.rig.screenOf(*farm->getPosition());
+	s.rig.leftClick(to.x, to.y);
+	s.rig.frame(2);
+	auto *builder = dynamic_cast<DozerAIUpdate *>(porter->getAIUpdateInterface());
+	REQUIRE(builder);
+	REQUIRE(builder->repairing());
+	const ObjectID farmID = farm->getID();
+	for (int i = 0; i < 1000 && farm && farm->isEffectivelyDead(); ++i)
+	{
+		s.rig.frame(1);
+		farm = s.rig.logic().findObjectByID(farmID);
+	}
+	REQUIRE(farm);
+	CHECK_FALSE(farm->isEffectivelyDead());
+	CHECK_FALSE(farm->testModelCondition(rubble));
+	CHECK(farm->testModelCondition(reallyDamaged));
+	CHECK(s.healersUntilWhole(*farm, 3000) == std::set<ObjectID>{ porter->getID() });
+	CHECK_FALSE(farm->testModelCondition(reallyDamaged));
+
+	Object *barracks = s.structure("GondorBarracks", s.rig.local, 1.0f);
+	barracks->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
+	CHECK(barracks->isEffectivelyDead());
+	CHECK_FALSE(may(porter, barracks));
 }

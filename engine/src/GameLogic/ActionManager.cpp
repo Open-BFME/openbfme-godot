@@ -58,14 +58,6 @@ const char *const kStopObjectTypeTest =
 	"tree target (an object id 0x5F5E0FC .. 0x5F5E0FF: the GrabPassengerSpecialPower's AllowTree and the template's byte + 0x5FB, RW 0x82DB01 .. 0x82DB5D) are "
 	"not ported: they answer no (counted per type); the grab types' object test (RW 0x82DB6A .. 0x82DC80) is ported";
 
-bool keepsSelectableWhenDead(const Object &o) // template + 0x642
-{
-	const ThingTemplate *tt = static_cast<const ThingTemplate *>(o.getTemplate());
-	const FieldValue *v = tt ? tt->getFinalOverride()->findField("KeepSelectableWhenDead") : nullptr;
-	const bool *b = v ? std::get_if<bool>(v) : nullptr;
-	return b && *b;
-}
-
 int kindBit(const char *name)
 {
 	return ObjectTemplateInfoBuilder::kindOfIndex(name);
@@ -1130,6 +1122,14 @@ bool canDoSpecialPowerAtObject(Object &obj, Object *target, CommandSourceType so
 	default:
 		return false;
 	}
+}
+
+bool keepsSelectableWhenDead(const Object &o) // template + 0x642
+{
+	const ThingTemplate *tt = static_cast<const ThingTemplate *>(o.getTemplate());
+	const FieldValue *v = tt ? tt->getFinalOverride()->findField("KeepSelectableWhenDead") : nullptr;
+	const bool *b = v ? std::get_if<bool>(v) : nullptr;
+	return b && *b;
 }
 
 // RW 0x82D7F2 (its null tests aside), in its order

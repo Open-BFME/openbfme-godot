@@ -441,9 +441,9 @@ int CommandTranslator::evaluateContextCommand(Object *obj, const Coord3D *pos, E
 	// building whose builder was sent elsewhere could never be finished by a player (the scripted player's Dwarven and Men sites stopped at 7 .. 77 %).
 	// DONOR (ZH ActionManager::canResumeConstructionOf / canRepairObject): a DOZER of the same controlling player; resume: the target is UNDER_CONSTRUCTION;
 	// repair: ActionManager::canRepairObject (RW 0x82D7F2), an ally's structure too. INFERENCE: RotWK's resume check and the order of its context checks are not read.
-	if (obj && !m_ctx.ui.isInForceAttackMode() && obj->isKindOfName("STRUCTURE") && !HudObjects::isEffectivelyDead(*obj))
+	if (obj && !m_ctx.ui.isInForceAttackMode() && obj->isKindOfName("STRUCTURE"))
 	{
-		const bool rising = obj->isUnderConstruction();
+		const bool rising = obj->isUnderConstruction() && !HudObjects::isEffectivelyDead(*obj);
 		bool dozer = false;
 		for (ObjectID id : m_ctx.ui.selected())
 		{

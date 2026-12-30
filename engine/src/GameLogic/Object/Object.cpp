@@ -5,6 +5,7 @@
 #include "Common/Upgrade.h"
 #include "Common/ModEngineFeatures.h"
 #include "GameClient/ControlBarCommands.h"
+#include "GameLogic/ActionManager.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Module/StructureToppleUpdate.h"
 #include "GameLogic/ScriptEngine/AttackPriority.h"
@@ -2254,8 +2255,8 @@ void Object::updateShroudNow()
 	}
 }
 
-// RW 0x690584 (see Object.h). The tail of RW (template byte + 0x642: clear the RUBBLE model condition, and for a dead object set REALLYDAMAGED and revive it,
-// RW 0x6905F8 ff) is not ported: the field's name is not read (stop S-652); no retail template reaches it through this lane's callers while alive
+// RW 0x690584 (see Object.h). The tail (RW 0x690629 ff): a KeepSelectableWhenDead object (template + 0x642) loses the RUBBLE model condition, and a dead one
+// gets REALLYDAMAGED and lives again
 bool Object::attemptHealingFromSoleBenefactor(float amount, const Object *source, UnsignedInt duration)
 {
 	if (!source)
@@ -2281,6 +2282,17 @@ bool Object::attemptHealingFromSoleBenefactor(float amount, const Object *source
 		info.m_input.m_deathType = DEATH_NONE;
 		info.m_input.m_amount = amount;
 		m_body->attemptHealing(info);
+	}
+	if (ActionManager::keepsSelectableWhenDead(*this))
+	{
+		static const int kRubble = CombatNames::modelCondition("RUBBLE");               // Object + 0x10C bit 5
+		static const int kReallyDamaged = CombatNames::modelCondition("REALLYDAMAGED"); // bit 4
+		setModelConditionState(kRubble, false);
+		if (isEffectivelyDead())
+		{
+			setModelConditionState(kReallyDamaged, true);
+			friend_setEffectivelyDead(false); // RW 0x68D950(0)
+		}
 	}
 	return true;
 }
