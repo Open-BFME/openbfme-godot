@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // The particle simulator: ParticleSystem, Particle and ParticleSystemManager of RotWK 2.01. Port of ZH
 // GameEngine/Source/GameClient/System/ParticleSys.cpp as BFME2 / RotWK rebuilt it around FXParticleSystem module templates

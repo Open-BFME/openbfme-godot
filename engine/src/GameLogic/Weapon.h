@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // Weapon data: the Weapon INI block (WeaponTemplate), WeaponStore, WeaponBonusSet. Port of ZH GameEngine/Include/GameLogic/
 // Weapon.h and Source/GameLogic/Object/Weapon.cpp (the template half) as changed by RotWK. Lane WEAPON-1. The live Weapon
