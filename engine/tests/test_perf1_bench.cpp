@@ -640,6 +640,8 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // pin: the anti-categories of the auras (RW 0x89F2BD -> 0x804FCC) and the body's hashed last heal frame (RW 0x8C30BA): the skirmish's first healing adds the hashed
 // frame at 1124, and from 1341 the neutral Crebain's aura (LEADERSHIP BUFF) disables categories in the pools of the units near it. With the auras' disable off and
 // the frame not hashed the old vector still passes, NonStackable and the statues on. The big battle is unchanged. Re-measured on main 9baaaf0b + the change.
+// pin: those auras and that heal frame on top of #884 (the horde men's hashed creation status, above): both move the skirmish. It still leaves main's vector at frame 1124;
+// the big battle is unchanged. Re-measured on main 679e2b52 + the change with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
