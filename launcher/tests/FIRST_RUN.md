@@ -11,6 +11,8 @@ project before testing and rejects script/parse errors as well as failed asserti
 Activate the Python 3.12 environment so shell subprocesses also use that Python.
 It uses the existing release stand-in server, signed synthetic packages and isolated
 home/config directories. It never needs retail files or contacts a production service.
+On macOS, `corrupt-download` and `channels` are skipped: they need the Linux / Windows
+update path. The Mac launcher's updates have their own tests.
 
 Each of the eleven scenarios runs at 1280x720 and 2560x1440, at 100%, 125% and
 150% canvas scale: 66 scenario/size/scale cases. The driver checks the actual canvas

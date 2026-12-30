@@ -19,7 +19,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "release"))
 
 from launcher_test_server import TEST_REPO, ReleaseServer
-from launcher_test_support import asset_name, isolated_environment
+from launcher_test_support import MACOS, MACOS_SKIP, asset_name, isolated_environment
 from test_launcher import GODOT, _godot_ok, ed25519, release_files
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,6 +29,8 @@ SCENARIOS = (
     "no-install", "found", "unsupported-version", "wrong-language", "no-network", "download-http", "download-unknown",
     "lobby-down", "update-down", "disk-full", "corrupt-download", "channels", "signin-unavailable",
 )
+# These two take a Linux / Windows release from the fixture server; a development launcher on macOS takes none.
+RELEASE_SCENARIOS = {"corrupt-download", "channels"}
 pytestmark = pytest.mark.skipif(not _godot_ok(), reason="Godot 4.7.2 required (set GODOT)")
 
 
@@ -62,7 +64,9 @@ def test_import_environment(tmp_path, tmp_path_factory, monkeypatch):
         assert name not in env
 
 
-@pytest.mark.parametrize("scenario", SCENARIOS)
+@pytest.mark.parametrize("scenario", [
+    pytest.param(s, marks=pytest.mark.skipif(MACOS and s in RELEASE_SCENARIOS, reason=MACOS_SKIP)) for s in SCENARIOS
+])
 def test_first_run(tmp_path, scenario):
     server = ReleaseServer()
     key = os.urandom(32)
