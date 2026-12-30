@@ -18,7 +18,8 @@ int Pathfinder::adjustDestinationCells(const PathfindObject &obj, const Pathfind
 	int radius, bool center)
 {
 	const int retail = m_config.adjustDestinationLimit;
-	// Enhanced-only: a move order's search alone; a unit that corrects its own place (AIMove, the melee back-off, a rally point) keeps retail's
+	// Enhanced-only: the search of a move order to one point alone (AIGroup::planningMoveToPosition). A formation's or waypoint move has a place for each unit
+	// already, and a unit that corrects its own place (AIMove, the melee back-off, a rally point) is no order: they keep retail's
 	if (!m_uberLimits || !m_spreadOrder)
 	{
 		return retail;
@@ -36,7 +37,7 @@ int Pathfinder::adjustDestinationCells(const PathfindObject &obj, const Pathfind
 float Pathfinder::spreadHeading(const PathfindObject &obj, const ICoord2D &cell)
 {
 	// the cell the unit stands on is reserved as it stands, whatever heading is asked for (updateGoalAngle, RW 0x8E24D3's same-cell rule)
-	const UnitRecord *u = indexedUnit(obj.getID());
+	const UnitRecord *u = findUnit(obj.getID());
 	if (u && u->pos.occupied && u->pos.cell.x == cell.x && u->pos.cell.y == cell.y)
 	{
 		return SimMath::mulf32((float)headingCode(obj.getOrientation()), 0.5235988f);

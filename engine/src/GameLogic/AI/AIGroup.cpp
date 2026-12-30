@@ -102,7 +102,7 @@ Coord3D AIGroup::computeIndividualDestination(const Coord3D &groupDest, Object &
 	if (world && world->mapReady() && ai && ai->isDoingGroundMovement())
 	{
 		Pathfinder &pf = world->pathfinder();
-		pf.adjustDestinationForOrder(world->adapterFor(obj), ai->locomotorInfo(), &dest, &groupDest);
+		pf.adjustDestination(world->adapterFor(obj), ai->locomotorInfo(), &dest, &groupDest);
 		pf.updateGoal(world->adapterFor(obj), &dest, LAYER_GROUND);
 	}
 	return dest;

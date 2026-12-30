@@ -718,9 +718,10 @@ later one computes.
   terrain, are what makes the point unsuitable. An order to a point the
   unit cannot stand on or reach (a ship onto land, infantry into deep
   water, a plateau without a way up) keeps retail's search.
-- Only a group's move order searches further. A unit that corrects its own
-  place (the start of a move, the melee back-off, a rally point) keeps
-  retail's search.
+- Only a group's move order to one point searches further. A formation's
+  or a waypoint move, which has a place for each unit already, and a unit
+  that corrects its own place (the start of a move, the melee back-off, a
+  rally point) keep retail's search.
 - A ship, siege engine or other LARGE_RECTANGLE_PATHFIND unit of a player's
   move order looks for its place, reserves it and stops at one heading (one
   of the 12 a reservation has), so its hull lies where it was reserved. A

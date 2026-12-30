@@ -208,20 +208,23 @@ TEST_CASE("enhanced own destination: a point the unit cannot stand on or reach k
 
 TEST_CASE("enhanced own destination: the cell a large unit stands on is tested as it will be reserved, at the heading the unit has")
 {
+	PathfindObjectID shipId = 4;
+	SUBCASE("an indexed unit") {}
+	SUBCASE("a unit whose id lies beyond the unit index") { shipId = (1u << 20) + 4u; } // Pathfinder::kUnitIndexMax
 	pathtest::SyntheticTerrain terrain(100, 100);
 	pathtest::TestWorld world;
 	Pathfinder pf(pathtest::testConfig(), &world);
 	pf.newMap(terrain);
 	pf.setUberLimits(true);
 	pathtest::TestObject ship; // 20 x 4 cells, along x
-	ship.id = 4;
+	ship.id = shipId;
 	ship.pos = Coord3D{ 505.0f, 505.0f, 0.0f };
 	ship.mobile = true;
 	ship.kinds = { PK_LARGE_RECTANGLE_PATHFIND };
 	ship.geometry.type = PATHFIND_GEOMETRY_BOX;
 	ship.geometry.majorRadius = 100.0f;
 	ship.geometry.minorRadius = 20.0f;
-	world.objects[4] = &ship;
+	world.objects[shipId] = &ship;
 	pf.updatePos(ship);
 	pathtest::TestObject other; // its place lies under the bow, clear of the ship once that has turned along y
 	other.id = 5;
@@ -237,5 +240,5 @@ TEST_CASE("enhanced own destination: the cell a large unit stands on is tested a
 	CHECK(pf.adjustDestinationForOrder(ship, pathtest::groundLoco(), &dest, nullptr, &north));
 	pf.updateGoalAngle(ship, &dest, north, LAYER_GROUND);
 	CHECK(shared(pf, OCC_GROUND_GOAL) == 0);
-	CHECK(pf.goalAngle(4) == 1.5707964f);
+	CHECK(pf.goalAngle(shipId) == 1.5707964f);
 }

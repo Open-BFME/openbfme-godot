@@ -1119,7 +1119,7 @@ public:
 	bool adjustGroundPathPosition(const Coord3D &from, Coord3D *pos);
 	// RW 0x6FE456 (ring search 0x6FA2A4, checkForAdjust 0x6F66D9)
 	bool adjustDestination(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest, const Coord3D *groupDest = nullptr);
-	// adjustDestination for a unit of a group's move order (AIPathfindSpread.cpp): in Enhanced it searches further when other units hold the place, and for a
+	// adjustDestination for a unit of a group's move order to one point (AIPathfindSpread.cpp): in Enhanced it searches further when other units hold the place, and for a
 	// LARGE_RECTANGLE_PATHFIND unit that will reserve its place turned to `*heading` it tests that rectangle. In Original it is adjustDestination
 	bool adjustDestinationForOrder(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest, const Coord3D *groupDest = nullptr, const float *heading = nullptr);
 	bool adjustToPossibleDestination(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest);

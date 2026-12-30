@@ -610,12 +610,12 @@ void AIGroup::moveFormationToPos(const Coord3D &pos, CommandSourceType source, i
 			pf.adjustGroundPathPosition(endPoint, &dest);
 		}
 		const PathfindLocomotorInfo info = ai->locomotorInfo();
-		if (!pf.adjustDestinationForOrder(adapter, info, &dest))
+		if (!pf.adjustDestination(adapter, info, &dest, nullptr))
 		{
 			if (!(dest.x > loX && dest.x < hiX && dest.y > loY && dest.y < hiY))
 			{
 				dest = endPoint;
-				pf.adjustDestinationForOrder(adapter, info, &dest);
+				pf.adjustDestination(adapter, info, &dest, nullptr);
 			}
 		}
 		pf.updateGoal(adapter, &dest, LAYER_GROUND); // RW 0x773D2E -> 0x68B3BD / BFME2 0x771A08 -> 0x68ACEE: literal LAYER_GROUND (1)
