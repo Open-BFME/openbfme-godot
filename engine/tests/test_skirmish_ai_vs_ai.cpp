@@ -985,7 +985,9 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 	// pin: #712 (the original's game start: the script and music draws before frame 1, the stand-in trees, the starting units' cells; measured on both sides
 	// of its merge) moves the AIs' play: seed 2 stays open at 9000 with a new table, seed 7 is open at 9000 (Mordor's defeat at 7537 before; both sides
 	// attack, build and destroy in every window, and run on it ends with the Men's defeat at 16771), seed 1234 ends with Mordor's defeat (start position 0) at 7223 (6429). Engine pins, not retail values.
-	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, -1, -1 }, Game{ "FactionMen", "FactionMordor", 7u, -1, -1 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 7223 } })
+	// pin: the rampage (AIRampageState, RW 0x74D6EA / BFME2 0x74BD1B: a troll left almost dead fights on for RampageTime and dies) moves seed 1234's fights:
+	// it ends with Mordor's defeat (start position 0) at 8383 (7223); seeds 2 (its table) and 7 keep theirs. Engine pins, not retail values.
+	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, -1, -1 }, Game{ "FactionMen", "FactionMordor", 7u, -1, -1 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 8383 } })
 	{
 		INFO(g.a << " vs " << g.b << " seed " << g.seed);
 		VersusRun run;
