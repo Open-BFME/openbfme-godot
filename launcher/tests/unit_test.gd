@@ -956,7 +956,7 @@ func _ui() -> void:
 	DirAccess.remove_absolute(dir.path_join(Paths.MARKER))
 	DirAccess.make_dir_recursive_absolute(dir.path_join("R"))
 	DirAccess.make_dir_recursive_absolute(dir.path_join("B"))
-	var env_set := OS.get_environment("ROTWK_INSTALL") != "" and OS.get_environment("BFME2_INSTALL") != ""
+	var env_set := OS.get_environment("ROTWK_INSTALL") != "" or OS.get_environment("BFME2_INSTALL") != ""
 	if not env_set:
 		_check(not Paths.game_folders(dir).found and Paths.game_folders(dir).source == "", "UI: no folder files, no games")
 		var f := FileAccess.open(dir.path_join(Paths.MARKER), FileAccess.WRITE)
@@ -964,6 +964,10 @@ func _ui() -> void:
 		f.close()
 		var g := Paths.game_folders(dir)
 		_check(g.found and g.source == "downloaded" and g.rotwk == dir.path_join("R"), "UI: the launcher's downloaded folders")
+		OS.set_environment("ROTWK_INSTALL", dir.path_join("R"))
+		g = Paths.game_folders(dir)
+		OS.unset_environment("ROTWK_INSTALL")
+		_check(not g.found and g.source == "env", "UI: a partial override bypasses discovery, even after a download")
 		f = FileAccess.open(dir.path_join(Paths.CONFIG), FileAccess.WRITE)
 		f.store_string("# OpenBFME\r\nROTWK_INSTALL=%s\r\nBFME2_INSTALL=%s\r\n" % [dir.path_join("R"), dir.path_join("missing")])
 		f.close()
