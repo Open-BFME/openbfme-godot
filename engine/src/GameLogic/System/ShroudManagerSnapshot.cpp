@@ -320,6 +320,7 @@ void ShroudManager::loadPostProcess()
 	m_countX = p->m_countX;
 	m_countY = p->m_countY;
 	m_cells = std::move(p->m_cells);
+	m_ghosts.clear(); // the replaced game's, on its cells (S-561: a save has none)
 	m_pending = std::move(p->m_pending);
 	m_records = std::move(p->m_records);
 	m_slotById.clear();

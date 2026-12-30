@@ -65,6 +65,9 @@ public:
 	void destroyClientDrawable(DrawableID id);
 	size_t dependencyUpdates() const { return m_dependencyUpdates; } ///< lane COMBAT-4 (RW 0x4BF2D8)
 	size_t liveCount() const { return m_live; }
+	// S-561: the drawable is gone with its object, its picture is not: the building died in the fog and the viewer still remembers it. Its "destroyed"
+	// event comes with the first presented snapshot that does not list the ghost (at once for a building that died in sight)
+	bool isOrphanGhost(DrawableID id) const;
 	// ids are 1, 2, 3 ... in creation order; a destroyed id is never reused. Slot 0 is unused.
 	size_t slotCount() const { return m_slots.size(); }
 	// lane FX-2: the client effect player the draw modules call (null uninstalls)
@@ -139,6 +142,8 @@ private:
 	static W3DLuaDrawScriptHost::Options hostOptions(const std::uint32_t &frame);
 	void created(const ClientEvent &ev);
 	void destroyed(const ClientEvent &ev);
+	std::map<ObjectID, DrawableID> m_orphanGhosts; ///< S-561
+	void releaseOrphanGhosts(const LogicSnapshot &snapshot);
 
 	std::uint32_t m_scriptFrame = 0; ///< the frame the drawable Lua state reports (before m_services: its options point here)
 	bool m_parallelSync = true;

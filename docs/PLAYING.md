@@ -778,8 +778,8 @@ recorded stop in [STOPS.md](STOPS.md); the ID is given for reference.
   like the original's, and a building's placement preview casts no model
   shadow (S-3304). Placement previews can draw authored decal shadows,
   including area-of-effect decals.
-- A destroyed enemy building out of your sight disappears at once instead of
-  staying in the fog until you look again (S-561).
+- Buildings in the fog are drawn as you last saw them, but a loaded game
+  remembers them as they are at that moment (S-561).
 - Some sounds are missing: units being damaged, scripted music and parts of
   the big-battle ambience (S-1242, S-246, S-248).
 - Movies have no subtitles (S-1710).

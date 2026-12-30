@@ -163,6 +163,7 @@ struct LogicSnapshot
 	bool hashed = false;
 	std::uint32_t stateHash = 0;    ///< the state hash of the frame (when hashed)
 	std::vector<ObjectSnapshot> objects; ///< ascending id
+	std::vector<ObjectID> ghosts;        ///< S-561: destroyed buildings the viewer still remembers in the fog (ShroudManager::ghosts)
 	// id -> index in objects, -1 when that id is absent. Built once the id sort finishes and dropped with the snapshot.
 	// find checks the stored id, so a stale slot cannot return another object's pose.
 	std::vector<int> idToIndex;
