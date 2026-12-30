@@ -310,7 +310,7 @@ const TEXT := {
 		"launcher.games_screen.install_to": "Install to",
 		"launcher.games_screen.language": "Language",
 		"launcher.games_screen.language_tooltip": "The language of the game's text (and, unless Voices says otherwise, its speech).",
-		"launcher.games_screen.not_chosen": "Press Play to find your games or choose their folders with Browse.",
+		"launcher.games_screen.not_chosen": "Press Play to find your games, or to choose their folders yourself.",
 		"launcher.games_screen.not_found_caps": "NOT FOUND",
 		"launcher.games_screen.offer_off": "Offering the download is off (Settings, General).",
 		"launcher.games_screen.pause": "Pause",
