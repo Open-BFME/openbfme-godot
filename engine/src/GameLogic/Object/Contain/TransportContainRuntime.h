@@ -38,8 +38,8 @@
 // INFERENCE / NOT PORTED (stop S-1104, reported by stopLines()): WHEN the payload is made (RW's caller of main slot 0x70 is not located: here at onObjectCreated, as
 // lane LOGIC-1's HordeContain does, S-149); the client parts (the fades, the drawable bone attachment, the sounds); CanGrabStructure (the trolls' GrabObject body path; the entry test RW 0x86A07D and the GrabWeapon fire RW 0x86AA4B .. 0x86AAA2 with FireGrabWeaponOnVictim's UNATTACKABLE bracket are ported, lane PORT-62);
 // the AI
-// slot 0x1A8 of isSpecificRiderFreeToExit; the SHIP boarding AI (S-4160; lane SHIP-1 ported the pathfinder's shore spot RW 0x6EFBB8 for a SHIP's entries and exits); an indestructible container's payload (body slots 0x8C / 0x88); PassengersInTurret's turret bone
-// (RW 0x68E807); the payload creator's CREATE_DRAWABLE_WITH_LOW_DETAIL status (client); who arms the falling riders (slot 0xF8: no caller located).
+// slot 0x1A8 of isSpecificRiderFreeToExit; the SHIP boarding AI (S-4160; lane SHIP-1 ported the pathfinder's shore spot RW 0x6EFBB8 for a SHIP's entries and exits); PassengersInTurret's turret bone
+// (RW 0x68E807); who arms the falling riders (slot 0xF8: no caller located).
 
 #pragma once
 
@@ -103,7 +103,7 @@ public:
 		unsigned long long scattered = 0;          // RW 0x867AD4
 		unsigned long long ridersKilledNotFree = 0;
 		unsigned long long thrownOut = 0;          // RW 0x0086A530 (PORT-332)
-		unsigned long long unported = 0;           // the indestructible payload (S-1103); GrabWeapon's fire is ported (lane PORT-62)
+		unsigned long long unported = 0;           // nothing at present: the indestructible payload and GrabWeapon's fire are ported
 	};
 	const Stats &stats() const { return m_stats; }
 

@@ -231,7 +231,7 @@ TEST_CASE("ai arsenal: a man who is mounted when he is made counts as a rider, o
 		INFO(name);
 		const AIArsenal::Fighter f = read(*w.logic, name);
 		Object *made = w.unit(name, 'A', 500, rides ? 500.0f : 700.0f);
-		testutil::completeAsTrained(*made);
+		made->friend_onBuildComplete();
 		compare(f, *made);
 		CHECK(f.men[0].crusher == (rides ? 2 : 0));
 		CHECK(f.men[0].crushable == (rides ? 3 : 1));
@@ -255,7 +255,7 @@ TEST_CASE("ai arsenal retail: the riders of the loaded data are on paper what a 
 		INFO(name);
 		const AIArsenal::Fighter f = read(a.logic, name);
 		Object *made = a.place(name, 0, 500, y += 150);
-		testutil::completeAsTrained(*made);
+		made->friend_onBuildComplete();
 		const std::vector<Object *> men = stealthtest::membersOf(*made);
 		compare(f, men.empty() ? *made : *men[0]);
 		CHECK(f.men[0].crusher == crusher);
