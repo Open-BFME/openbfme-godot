@@ -640,6 +640,8 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // pin: SpellRechargeModifierUpgrade as RotWK (RW 0x8BA05E): the map's neutral SignalFire is captured three times (frames 625, 713 and 798 of the game) and each
 // player who loses it keeps the first Percentage (-25%) in the hashed recharge discount, where the port gave 0. skirmish4_6000 moves from frame 623; with that one
 // rule off the old vector still passes. The big battle is unchanged. Re-measured on main 9baaaf0b + the change with OPENBFME_PERF1_REGEN=1.
+// pin: that recharge rule on top of #884 (the horde men's hashed creation status, above): both move the skirmish. It still leaves main's vector at frame 623; the big battle
+// is unchanged. Re-measured on main 679e2b52 + the change with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
