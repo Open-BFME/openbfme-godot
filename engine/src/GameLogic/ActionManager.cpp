@@ -5,6 +5,7 @@
 
 #include "Common/Player.h"
 #include "Common/SpecialPower.h"
+#include "Common/Thing/ThingTemplate.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/AI/AIWorld.h"
@@ -15,6 +16,7 @@
 #include "GameLogic/Object/Contain/OpenContainRuntime.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/CastleModules.h"
+#include "GameLogic/Module/ConstructionModules.h"
 #include "GameLogic/Module/NotifyCrushModules.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "Common/Upgrade.h"
@@ -52,9 +54,17 @@ const char *const kStopTypeTest =
 
 const char *const kStopObjectTypeTest =
 	"[S-7140] ActionManager::canDoSpecialPowerAtObject (RW 0x82D925, lane MODCOMPAT-MOD1): the per-power-type object tests of the capture types (0x1D "
-	"and the capture branch of 0x1A / 0x1D: RW 0x82D0A1), 0x33 (RW 0x82D780), 0x8A (a STRUCTURE's canRepairObject RW 0x82D7F2) and the grab types' fake "
+	"and the capture branch of 0x1A / 0x1D: RW 0x82D0A1), 0x33 (RW 0x82D780) and the grab types' fake "
 	"tree target (an object id 0x5F5E0FC .. 0x5F5E0FF: the GrabPassengerSpecialPower's AllowTree and the template's byte + 0x5FB, RW 0x82DB01 .. 0x82DB5D) are "
 	"not ported: they answer no (counted per type); the grab types' object test (RW 0x82DB6A .. 0x82DC80) is ported";
+
+bool keepsSelectableWhenDead(const Object &o) // template + 0x642
+{
+	const ThingTemplate *tt = static_cast<const ThingTemplate *>(o.getTemplate());
+	const FieldValue *v = tt ? tt->getFinalOverride()->findField("KeepSelectableWhenDead") : nullptr;
+	const bool *b = v ? std::get_if<bool>(v) : nullptr;
+	return b && *b;
+}
 
 int kindBit(const char *name)
 {
@@ -1115,11 +1125,51 @@ bool canDoSpecialPowerAtObject(Object &obj, Object *target, CommandSourceType so
 		{
 			return false;
 		}
-		return unportedObjectTypeTest(logic, type, unported); // RW 0x82D7F2 (canRepairObject, S-1282)
+		return canRepairObject(obj, *target, source); // RW 0x82DCD8
 	}
 	default:
 		return false;
 	}
+}
+
+// RW 0x82D7F2 (its null tests aside), in its order
+bool canRepairObject(const Object &repairer, const Object &structure, CommandSourceType source)
+{
+	if (repairer.getTemplate()->getName() == "MordorWorker" || repairer.getRelationship(structure) != ALLIES)
+	{
+		return false;
+	}
+	if (structure.isDestroyed() || (structure.isEffectivelyDead() && !keepsSelectableWhenDead(structure)))
+	{
+		return false;
+	}
+	if (structure.isKindOfName("BRIDGE") || structure.isKindOfName("BRIDGE_TOWER") || repairer.isUnderConstruction() || structure.isUnderConstruction() ||
+	    structure.isKindOfName("REBUILD_HOLE") || !repairer.isKindOfName("DOZER") || !structure.isKindOfName("STRUCTURE"))
+	{
+		return false;
+	}
+	const BodyModuleInterface *body = structure.getBodyModule();
+	if (!body || body->getHealth() == body->getMaxHealth() || structure.isKindOfName("WALL_UPGRADE"))
+	{
+		return false;
+	}
+	// GettingBuiltBehavior slot 9, RW 0x8564F6: a structure without a WorkerName (a wall) builds itself
+	const auto *built = dynamic_cast<const GettingBuiltBehavior *>(structure.findModule("GettingBuiltBehavior"));
+	if (built && built->data()->m_workerName.empty())
+	{
+		return false;
+	}
+	if (source != CMD_FROM_SCRIPT && ShroudManager::isShroudedForAction(repairer, structure)) // RW 0x82C167
+	{
+		return false;
+	}
+	if (repairer.getContainedBy()) // + 0x27C
+	{
+		return false;
+	}
+	// RW 0x68B8D3
+	const ObjectID healer = repairer.logic().getFrame() > structure.soleHealingBenefactorExpiry() ? (ObjectID)INVALID_ID : structure.soleHealingBenefactor();
+	return healer == INVALID_ID || healer == repairer.getID();
 }
 
 bool objectHasSpecialPowerOfType(const Object &obj, int type)

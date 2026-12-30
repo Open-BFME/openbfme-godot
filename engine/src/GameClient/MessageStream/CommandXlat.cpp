@@ -2,6 +2,7 @@
 // See CommandXlat.h.
 
 #include "GameClient/MessageStream/CommandXlat.h"
+#include "GameLogic/ActionManager.h"
 #include "GameLogic/Module/StancesBehavior.h"
 
 #include "Common/Team.h"
@@ -439,19 +440,21 @@ int CommandTranslator::evaluateContextCommand(Object *obj, const Coord3D *pos, E
 	// the issuer, DozerAIUpdate::resumeConstruction), on our damaged finished structure repairs it (MSG_DO_REPAIR, S-656); argument 0 the structure. Without it a
 	// building whose builder was sent elsewhere could never be finished by a player (the scripted player's Dwarven and Men sites stopped at 7 .. 77 %).
 	// DONOR (ZH ActionManager::canResumeConstructionOf / canRepairObject): a DOZER of the same controlling player; resume: the target is UNDER_CONSTRUCTION;
-	// repair: the target is a finished STRUCTURE below its maximum health. INFERENCE: RotWK's ActionManager checks and the order of its context checks are not read.
-	if (obj && !m_ctx.ui.isInForceAttackMode() && obj->isKindOfName("STRUCTURE") && HudObjects::isLocallyControlled(m_ctx, *obj) && !HudObjects::isEffectivelyDead(*obj))
+	// repair: ActionManager::canRepairObject (RW 0x82D7F2), an ally's structure too. INFERENCE: RotWK's resume check and the order of its context checks are not read.
+	if (obj && !m_ctx.ui.isInForceAttackMode() && obj->isKindOfName("STRUCTURE") && !HudObjects::isEffectivelyDead(*obj))
 	{
+		const bool rising = obj->isUnderConstruction();
 		bool dozer = false;
 		for (ObjectID id : m_ctx.ui.selected())
 		{
 			const Object *o = m_ctx.logic.findObjectByID(id);
-			dozer = dozer || (o && o != obj && o->isKindOfName("DOZER") && o->getControllingPlayer() == obj->getControllingPlayer());
+			if (!o || o == obj || !o->isKindOfName("DOZER") || !HudObjects::isLocallyControlled(m_ctx, *o))
+			{
+				continue;
+			}
+			dozer = dozer || (rising ? HudObjects::isLocallyControlled(m_ctx, *obj) : ActionManager::canRepairObject(*o, *obj, CMD_FROM_PLAYER));
 		}
-		const BodyModuleInterface *body = obj->getBodyModule();
-		const bool rising = obj->isUnderConstruction();
-		const bool damaged = !rising && body && body->getHealth() < body->getMaxHealth();
-		if (dozer && (rising || damaged))
+		if (dozer)
 		{
 			msgType = rising ? MSG_RESUME_CONSTRUCTION : MSG_DO_REPAIR;
 			if (type == EvaluateType::DoCommand)

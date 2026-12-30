@@ -1690,9 +1690,9 @@ std::vector<std::string> InGameHud::stops() const
 	{
 		out.push_back("[S-7187] met: " + u);
 	}
-	out.push_back("[S-1201] context commands (lane QA-1): a click with a builder on our rising structure is MSG_RESUME_CONSTRUCTION, on our damaged finished structure "
-				  "MSG_DO_REPAIR (CommandTranslator::evaluateContextCommand), by ZH ActionManager::canResumeConstructionOf / canRepairObject (a DOZER of the same player); "
-				  "RotWK's ActionManager checks and the order of its context checks are not read");
+	out.push_back("[S-1201] context commands (lane QA-1): a click with a builder on our rising structure is MSG_RESUME_CONSTRUCTION, on a structure it may repair "
+				  "(ActionManager::canRepairObject RW 0x82D7F2) MSG_DO_REPAIR (CommandTranslator::evaluateContextCommand); resume is ZH ActionManager::canResumeConstructionOf "
+				  "(a DOZER of the same player); RotWK's resume check and the order of its context checks are not read");
 	out.push_back("[S-1202] hotkeys (lane QA-1): E (SELECT_MATCHING_UNITS) selects the selection's templates on the screen, else across the map (RotWK handler RW 0x69B9C8: "
 				  "screen, then map; the donor ZH selectUnitsMatchingCurrentSelection supplies the bodies); H (VIEW_HOME_BASE) looks at the local player's best structure by RW 0x81FD5B -> "
 				  "0x6AC722 (a command centre, the lowest id, else the costliest); not identified: the status bits 0 and 3 of + 0x458 the walk skips (bit 0 taken as destroyed) and "
