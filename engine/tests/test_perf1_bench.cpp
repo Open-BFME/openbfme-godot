@@ -641,6 +641,13 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // without passengers that nobody completes, so their hashed "filled" flag stays false and moves both vectors from frame 0. With the flag hashed as true the battle keeps
 // its old vector and the skirmish its first 3622 frames, until a siege engine with a crew is built; with the old moment both old vectors hold. Re-measured with
 // OPENBFME_PERF1_REGEN=1.
+// pin: AttributeModifierPoolUpdate's update (RW 0x80585F / BFME2 0x803CA8): every pool is an update module in the scheduler's hashed vectors and hashes its wake
+// frame, from frame 0, and lists that run out end. With the update, the removal's side effects and the hashed fields switched off the
+// old vectors hold. Re-measured with OPENBFME_PERF1_REGEN=1.
+// pin: that pool update on top of #884 (the horde men's hashed creation status, above): both move the skirmish, which differs from main's vector in every frame; the big
+// battle and the allied blob keep the vectors measured with the pool update. Re-measured on main 679e2b52 + the change with OPENBFME_PERF1_REGEN=1.
+// pin: the same pool update on top of #894 (the lairs' "filled" flag, above): each of the two moves both vectors from frame 0. Re-measured on main c9ae5d67 + the change
+// with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
@@ -707,6 +714,10 @@ TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after a
 // shifting mapCentre() and object count from frame 0), moving allied_blob_300 from frame 0. Re-measured with OPENBFME_PERF1_REGEN=1.
 // pin: fix/map-object-properties-first (a transport is filled when it is complete, RW 0x869ED4, not inside its creation): the "filled" flag of the lairs' cave trolls, as above,
 // moves the vector from frame 0, nothing else (with the flag hashed as true the old vector holds). Re-measured with OPENBFME_PERF1_REGEN=1.
+// pin: AttributeModifierPoolUpdate's update (RW 0x80585F / BFME2 0x803CA8): every pool is an update module in the scheduler's hashed vectors and hashes its wake
+// frame, from frame 0. With the update, the removal's side effects and the hashed fields switched off the
+// old vector holds. Re-measured with OPENBFME_PERF1_REGEN=1.
+// pin: the same pool update on top of #894 (above): each of the two moves the vector from frame 0. Re-measured on main c9ae5d67 + the change with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the allied blob (300 frames) hashes as the build before the collision module caches did in every frame")
 {
 	const std::vector<std::uint32_t> blobRef = perf1::readHashes("allied_blob_300.hashes");
