@@ -2063,6 +2063,8 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 						dyn->set_instance_fogged(ev.instance, true);
 						dyn->set_instance_tint(ev.instance, Vector3());
 						dyn->set_instance_occlusion(ev.instance, false, 0);
+						ev.opacity = ev.animationOpacity;
+						dyn->set_instance_opacity(ev.instance, ev.opacity);
 					}
 				}
 			}
@@ -2193,6 +2195,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 			// stealth pulse and camera distance fade. Reuse the instance even at zero opacity.
 			auto applyOpacity = [&]() {
 				const float opacity = model_opacity(*d, e, ev);
+				ev.animationOpacity = e.draw->animationOpacity();
 				if (opacity != ev.opacity)
 				{
 					dyn->set_instance_opacity(ev.instance, opacity);

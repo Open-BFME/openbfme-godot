@@ -9,6 +9,8 @@
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/StateHash.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
 #include "GameClient/DrawableGhost.h"
 #include "GameClient/DrawableManager.h"
 #include "GameClient/LogicSnapshot.h"
@@ -149,6 +151,23 @@ TEST_CASE("shroud ghosts: they are the client's: the state hash is the same with
 	with.shroud.shroudMapForPlayer(with.idx("Alice"));
 	with.frames(1);
 	CHECK(with.shroud.ghosts().empty());
+}
+
+TEST_CASE("shroud ghosts: a load over a manager with ghosts forgets them (S-561)")
+{
+	Fx f;
+	f.destroy(f.seenThenFogged("Tower"));
+	f.frames(3);
+	REQUIRE(f.shroud.ghosts().size() == 1u);
+	XferSave save;
+	f.shroud.xfer(save);
+	CHECK(f.shroud.ghosts().size() == 1u); // saving changes nothing
+	XferLoad load(save.data());
+	f.shroud.xfer(load);
+	f.shroud.loadPostProcess();
+	CHECK(f.shroud.ghosts().empty());
+	f.frames(3);
+	CHECK(f.shroud.ghosts().empty());
 }
 
 TEST_CASE("drawable ghost: the picture is taken when the status becomes FOGGED and let go when the object is seen (RW 0xB4E968 .. 0xB4E9F1)")

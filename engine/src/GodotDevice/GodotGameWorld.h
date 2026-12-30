@@ -800,6 +800,7 @@ private:
 		bool ghost = false;             ///< S-561: the instance is the ghost's (a model draw; a floor stays the live one)
 		bool posed = false;
 		float offsetZ = 0.0f;           ///< RENDER-2: the construction offset the instance's transform carries (DrawEntry::constructionOffsetZ)
+		float animationOpacity = 1.0f;  ///< S-561: the draw's own share of `opacity` (W3DModelDraw::animationOpacity), all a ghost keeps of it
 		float opacity = 1.0f;           ///< PROJ-2: the drawable's fade the instance shows (Drawable::drawOpacity)
 		Vector3 tint;                   ///< lane TINT-1: the drawable's tint the instance shows (Drawable::tintColor)
 		int64_t tintInstance = -1;      ///< the instance it was handed to
