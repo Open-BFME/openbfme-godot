@@ -1834,6 +1834,8 @@ export class Lobby {
     if (body.gameMode === 0) Object.assign(kept, { scenario: undefined, resumeSave: undefined, resumeHash: undefined });
     if (body.gameMode === 1) kept.scaleCommandPoints = false;
     if (body.resumeSave === '') kept.resumeHash = undefined;
+    // the host chose the same map or scenario again: a request, not a field of the setup (retail resets the starts with every choice)
+    const resetStarts = body.resetStarts === undefined ? false : boolOf(body.resetStarts, 'resetStarts');
     const setup = this.checkSetup({ ...kept, ...body }, false);
     if (g.roomCode && setup.cheatMode) throw bad('bad_field', 'a room with a room_code has no Cheat Mode'); // CHEAT-1
     // ONLINE16-FIX: the capacity follows the map. Growing needs every member to read sixteen places; shrinking needs the places beyond the new
@@ -1851,7 +1853,7 @@ export class Lobby {
     g.slots.length = Math.min(g.slots.length, placesOf(capacity));
     while (g.slots.length < placesOf(capacity)) g.slots.push({ state: 'closed', faction: -1, color: -1, startPos: -1, team: -1, ready: false });
     // ONLINE-5: another map has other start positions: every slot is back to a random one (ZH GameInfo::setMap resets the start spots)
-    if (setup.map !== g.setup.map) for (const s of g.slots) s.startPos = -1;
+    if (resetStarts || setup.map !== g.setup.map) for (const s of g.slots) s.startPos = -1;
     // WOTR-9: a war's start positions are its scenario's regions: another mode or scenario starts them over, and another save voids every check
     if ((setup.gameMode ?? 0) !== (g.setup.gameMode ?? 0) || setup.scenario !== g.setup.scenario) for (const s of g.slots) s.startPos = -1;
     if (setup.resumeSave !== g.setup.resumeSave) for (const s of g.slots) s.resumeCheck = null;

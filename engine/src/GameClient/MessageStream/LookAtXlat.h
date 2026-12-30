@@ -91,6 +91,9 @@ public:
 	// the right button drag scrolls the other way (the offset of the tick's type 1 scroll is negated)
 	void setInvertDragScroll(bool on) { m_invertDrag = on; }
 	bool invertDragScroll() const { return m_invertDrag; }
+	// Battle lines (Enhanced only, docs/BATTLE-LINES.md): the middle drag also tilts the view, up to a view from above when the pointer goes up
+	// and down to the ground when it goes down; sideways it rotates as before
+	void setMiddleDragTilts(bool on) { m_middleTilts = on; }
 	// the rotation speed: the numpad keys' KeyboardCameraRotateSpeed and the middle button's radians per pixel times `scale`
 	void setRotateSpeedScale(float scale) { m_rotateScale = scale; }
 	float rotateSpeedScale() const { return m_rotateScale; }
@@ -132,6 +135,7 @@ private:
 	KeyBindings m_keys;                    // lane KEYBIND-1
 	int key(KeyBindings::Action a) const { return m_keys.binding(a).key; }
 	bool m_invertDrag = false;    // lane OPTS-2
+	bool m_middleTilts = false;
 	float m_rotateScale = 1.0f;   // lane OPTS-2
 	// lane INPUT-1: the eight camera bookmarks (BFME2 decomp BfmeOwnVVD + 0x48, ViewLocation m_viewLocation[8])
 	struct ViewLocation

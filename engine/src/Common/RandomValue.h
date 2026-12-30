@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // The game-logic random number generator. Port of ZH GameEngine/Source/Common/RandomValue.cpp
 // (GetGameLogicRandomValue / GetGameLogicRandomValueReal, InitGameLogicRandom, seedRandom,

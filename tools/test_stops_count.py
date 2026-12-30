@@ -1,6 +1,7 @@
 """The stop register (tools/stops_count.py): docs/STOPS.md and docs/stops/S-*.md."""
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -43,3 +44,13 @@ def test_open_count_skips_closed_rows_only():
 def test_malformed_rows_are_errors(text):
     with pytest.raises(ValueError):
         stops_count.open_count(text)
+
+
+def test_no_script_excuses_a_result_with_a_closed_stop():
+    # a harness that reports "stop S-n" in the place of a failure hides a regression once the stop is closed
+    closed = set(re.findall(r"^\| (S-\d+) \| closed \|", stops_count.register_text(), re.M))
+    assert closed
+    scripts = HERE.parent / "godot" / "scripts"
+    found = [f"{p.name}:{i}: {m}" for p in sorted(scripts.glob("*.gd")) for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+             for m in re.findall(r"\bstop (S-\d+)", line.split("#")[0]) if m in closed]
+    assert not found

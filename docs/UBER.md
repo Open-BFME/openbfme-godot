@@ -761,6 +761,19 @@ later one computes.
 - **Target (unvalidated until idle reference-PC measurements exist):** 10k at
   144 fps on the reference PC; 10k logic inside the tick on the Deck.
 
+### Waiting soldiers in Enhanced mode (both editions)
+
+When a blocked formation slot or melee approach is reissued, the client can keep the walk
+animation off until the soldier actually steps. This does not change the simulation flag.
+The goal stays live, so the first clear stride resumes the walk without a new player order.
+This also handles a blocked approach to an empty slot.
+For ordinary ground formation slots the client checks horizontal
+translation from the recorded position. A turn in place or a live move
+order alone cannot keep a motionless soldier in the running animation.
+The next step restores the animation without another order.
+
+`test_member_walk_presentation.cpp` also checks that this leaves the simulation hash unchanged.
+
 ### U3: data-oriented movement, flow fields, GPU culling
 
 - **Flow fields** for group moves: one integration field per destination and

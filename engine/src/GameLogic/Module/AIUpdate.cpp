@@ -1480,6 +1480,18 @@ bool AIUpdateInterface::aiEnter(Object *container, CommandSourceType source)
 	{
 		return false; // RW 0x667174: aiDoCommand's gate (lane MODULES-3) before the command
 	}
+	return privateEnter(container, source);
+}
+
+void AIUpdateInterface::moveWithoutCommand(const Coord3D &pos, CommandSourceType source)
+{
+	m_attackMoveActive = false;
+	privateMoveToPosition(pos, source);
+	wakeUpNow();
+}
+
+bool AIUpdateInterface::privateEnter(Object *container, CommandSourceType source)
+{
 	if (!container || !GarrisonRules::isMobile(*getObject()) || m_mover->isAiDead())
 	{
 		return false;

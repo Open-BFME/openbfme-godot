@@ -37,7 +37,25 @@ class FormationPlacement : public MessageTranslator
 	static bool isStartOfDrag(const ClientMessage &first, const ClientMessage &next);
 	static const char *stopLine();
 
+	// Battle lines (Enhanced only, not retail: docs/BATTLE-LINES.md): dragging with the right button alone draws the front of the selected units, the wheel
+	// changes the formation meanwhile, the left button or Escape cancels. Off (the default): a right drag scrolls the view, as in the original.
+	void setBattleLines(bool on)
+	{
+		m_battleLines = on;
+	}
+	int battleLineShape() const
+	{
+		return m_shape;
+	}
+
   private:
+	bool beginLine(const ClientMessage &press, const ICoord2D &pixel);
+	bool terrainAt(const ICoord2D &pixel, Coord3D &out) const;
+	void aimLine(const ICoord2D &pixel);
+	bool m_battleLines = false, m_line = false;
+	int m_shape = 0;
+	float m_lineAngle = 0;
+	ICoord2D m_linePixel{};
 	void replayFirstPress(const ClientMessage &before);
 	bool eligible(const ICoord2D &pixel, bool &rotatingArc, std::vector<ObjectID> &ids) const;
 	HudContext &m_ctx;

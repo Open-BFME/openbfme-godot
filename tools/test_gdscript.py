@@ -106,6 +106,7 @@ ALLOWLIST = {
     "app_icon_test.gd": "bundled application icon resources",
     "child_output_test.gd": "a child process's line ends on every system; synthetic lines and Godot's own --version",
     "bfme1_launch_args_test.gd": "command-line parsing only; no game is started",
+    "cheat_panel_test.gd": "local Cheat Mode selections with a synthetic roster and temporary settings",
     "cah_camera_test.gd": "camera geometry against synthetic bounds",
     "detail_tiers_test.gd": "Options' Terrain and Shader Detail reach GameWorld and the terrain shader; synthetic detail levels and shell/game stubs",
     "menustyle_settings_test.gd": "temporary Options.ini and shell/game spies",
@@ -143,6 +144,7 @@ DENYLIST = {
     "options_open_test.gd": "manual: needs a private BFME1 installation and/or private RotWK/BFME2 assets, the built GDExtension and audio setup; optional screenshots require a window/GPU",
     "w3d_fade_test.gd": "manual: needs private RotWK/BFME2 assets and a rendered viewport for opacity and depth checks",
     "w3d_shader_reuse_test.gd": "manual: requires the isolated native test extension built by w3d_shader_reuse_test.py; no retail assets",
+    "lan_start_clock_test.gd": "manual: requires private retail assets and a fixed 10 FPS clock",
     "harlindon_creep_combat_test.gd": "manual: requires private retail assets and a live skirmish",
     "fortress_exit_test.gd": "manual: requires private retail assets and a live skirmish",
     "water_normal_test.gd": "manual: requires GPU rendering for fixed-input water normals",
@@ -157,16 +159,16 @@ DENYLIST = {
     **dict.fromkeys(scripts("bfme1_hud bfme1_map_memory bfme1_plot bfme1_quit bfme1_castle_path bfme1_skirmish_ui bfme1_menu_backdrop bfme1"),
                     "manual: needs a private BFME1 installation"),
     **dict.fromkeys(scripts("""
-        asset_pack_house_color audio_stress backlog3_focus bfme2camp1 buildperf cah_awards_display camp2 campsave1 floating_money_text
+        asset_pack_house_color audio_stress backlog3_focus bfme2camp1 buildperf cah_awards_display camp2 campsave1 floating_money_text fx_batch_capacity
         apt_view3d_visibility game_world_free hero_radius_cursor hudredraw hud_globe_visibility menustyle_native menustyle net_uber netlag1 occlude1 opts4 opts5
-        macos_trackpad packed_model_texture pathperf1_render perf3_cull perfclient_views play3 player_house_color player_message_log
+        macos_trackpad menu_backdrop_return packed_model_texture pathperf1_render perf3_cull perfclient_views play3 player_house_color player_message_log
         pose_buffer pose_buffer_cull_query pose_buffer_query_trigger
         renderwait1_teardown road_shading selperf shellfix1 spellbook_reload terrain_lighting uberjoin1 ui4_resize
         controller_main_menu formation_placement mixed_formation_placement online16_fix_bridge p16_ui_dictionary
         p16_ui_legacy_shape spellbook_rightclick cah_camera_retail shellfb1_cursor shellfb1_spell_store_escape
     """) | {"object_corpus_sweep.gd"}, "manual: needs private RotWK/BFME2 assets and game/frame setup"),
     **dict.fromkeys(scripts("""
-        apt_canvas_pixel building_damage_fx building_render camera_distance_fade client_layer_shroud fx_render gamma_composite glow hud_image_mode_pixel instance_tint
+        apt_canvas_pixel buff_glow_follow building_damage_fx building_render camera_distance_fade client_layer_shroud fx_render gamma_composite glow hud_image_mode_pixel instance_tint
         menu_backdrop_resize object_shadow_building object_shadow_instances object_shadow_render online_branding
         pro_camera pro_camera_bokeh radial_background raised_overlay render_thread_effects render4 road_shader shader shader_warmup tangent_convention
     """), "manual: GPU/window/render readback required (some also need retail assets)"),

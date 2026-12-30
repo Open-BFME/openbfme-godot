@@ -1528,6 +1528,7 @@ void checkAbilities(const std::string &faction)
 			// (S-1223), ActivateModuleSpecialPower's dummy target power; the rest (Faramir's mount toggle in the faction run) are S-863's open entries
 			static const char *const kExplained[] = { "CaptureBuilding", "(no SpecialAbilityUpdate)", "FromFellBeast", "(passive button)", "(fake leadership button)",
 				"TrainArchers", "WindRider", "PoisonedStinger", "MoveUnseen", "LevelAttack", "ActivateeDummy",
+				"SharkuManEaterDrop", // cast without a grabbed passenger: the trigger does nothing with an empty contain (RW 0x89875A)
 				"no CommandSet button" }; // a power the hero's CommandSet has no button for (the Dale captain's King's Favor): no player casts it
 			bool explained = false;
 			for (const char *e : kExplained)

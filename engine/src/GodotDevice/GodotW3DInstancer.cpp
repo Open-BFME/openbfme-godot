@@ -5,6 +5,7 @@
 #include "GodotDevice/GodotGlowEffect.h"
 #include "GodotDevice/GodotW3DInstancer.h"
 #include "GodotDevice/GodotShaderWarmup.h"
+#include "GodotDevice/GodotTiming.h"
 
 #include <cstdio>
 
@@ -614,6 +615,7 @@ W3DInstancer::~W3DInstancer()
 void W3DInstancer::_bind_methods()
 {
 	ClassDB::bind_method(D_METHOD("setup", "fs"), &W3DInstancer::setup);
+	ClassDB::bind_method(D_METHOD("prepare_model_mesh", "model_name", "index"), &W3DInstancer::prepare_model_mesh);
 	ClassDB::bind_method(D_METHOD("add_model", "model_name"), &W3DInstancer::add_model);
 	ClassDB::bind_method(D_METHOD("get_model_report", "model"), &W3DInstancer::get_model_report);
 	ClassDB::bind_method(D_METHOD("add_instance", "model", "transform", "clip", "start_time", "speed"), &W3DInstancer::add_instance, DEFVAL(String()), DEFVAL(0.0), DEFVAL(1.0));
@@ -721,7 +723,7 @@ void W3DInstancer::set_model_glow(int64_t model, bool emissive_only)
 		{
 			// MeshClass::Render: the mesh's first vertex material, emissive above 0.01 in any channel
 			glow = false;
-			for (const MeshDrawSurface &surface : d.Mesh->Data.Surfaces)
+			for (const MeshDrawSurface &surface : d.Mesh->Data->Surfaces)
 			{
 				if (surface.HasVertexMaterial)
 				{
@@ -904,6 +906,25 @@ void W3DInstancer::set_instance_opacity(int64_t instance, double opacity)
 	mark_model(instance);
 }
 
+void W3DInstancer::set_instance_particle_material(int64_t instance, float packed)
+{
+	if (instance < 0 || instance >= (int64_t)Instances.size() || Instances[(size_t)instance].HcPacked == packed) return;
+	Instances[(size_t)instance].HcPacked = packed;
+	note_pose_dirty();
+	mark_model(instance);
+}
+
+bool W3DInstancer::has_model(const std::string &name)
+{
+	return Assets && Assets->Create_Render_Obj(name, nullptr) != nullptr;
+}
+
+bool W3DInstancer::has_clip(const std::string &clip)
+{
+	std::string error;
+	return Assets && Assets->Get_HAnim(clip, &error) != nullptr;
+}
+
 void W3DInstancer::set_instance_tint(int64_t instance, const Vector3 &tint)
 {
 	if (instance < 0 || instance >= (int64_t)Instances.size()) return;
@@ -1051,6 +1072,8 @@ Dictionary W3DInstancer::setup(const Ref<RetailFileSystem> &fs)
 		GpuPoseFailed = false;
 		FsRef = fs;
 		Source = fs->renderW3DSource(); // lane SDK-0: the asset packs in front (render side only)
+		ConvertedMeshes.clear();
+		MeshConversionHits = 0;
 		Assets.reset(new WW3DAssetManager(*Source));
 		Materials.reset(new W3DMaterialFactory(*fs->archive_fs(), fs->w3dTextureCache()));
 		Materials->Set_Asset_Packs(fs->assetPacks().empty() ? nullptr : &fs->assetPacks());
@@ -1089,15 +1112,30 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 	}
 	LoadTimer meshTime(&LoadProfile::mesh);
 	std::shared_ptr<MeshGpu> gpu = std::make_shared<MeshGpu>();
-	std::string error;
-	if (!Build_Mesh_Render_Data(mesh, gpu->Data, &error))
+	// A floor changes the surface order, so it must never mutate a model's
+	// shared geometry. Colour and texture variants only change materials.
+	const bool floor = Materials && Materials->Is_Floor();
+	auto converted = floor ? ConvertedMeshes.end() : ConvertedMeshes.find(&mesh);
+	if (converted != ConvertedMeshes.end())
 	{
-		errors.push_back(error);
-		MeshCache[key] = nullptr;
-		return nullptr;
+		gpu->Data = converted->second;
+		++MeshConversionHits;
 	}
-	if (Materials && Materials->Is_Floor()) Apply_Floor_Draw_Order(gpu->Data);
-	const MeshRenderData &d = gpu->Data;
+	else
+	{
+		auto data = std::make_shared<MeshRenderData>();
+		std::string error;
+		if (!Build_Mesh_Render_Data(mesh, *data, &error))
+		{
+			errors.push_back(error);
+			MeshCache[key] = nullptr;
+			return nullptr;
+		}
+		if (floor) Apply_Floor_Draw_Order(*data);
+		else ConvertedMeshes.emplace(&mesh, data);
+		gpu->Data = std::move(data);
+	}
+	const MeshRenderData &d = *gpu->Data;
 	const int64_t nv = (int64_t)d.NumVertices;
 	gpu->Mesh.instantiate();
 	W3D_Collect_Mesh_Stops(d, gpu->Stops);
@@ -1309,6 +1347,44 @@ std::string W3DInstancer::Texture_Swap_Suffix(const std::vector<TextureSwap> &sw
 	return suffix;
 }
 
+int64_t W3DInstancer::prepare_model_mesh(const String &model_name, int64_t index)
+{
+	if (!Assets || index < 0)
+	{
+		Errors.push_back("prepare_model_mesh needs setup and a non-negative index");
+		return -1;
+	}
+	std::string error;
+	const auto *proto = Assets->Create_Render_Obj(toNative(model_name), &error);
+	if (!proto)
+	{
+		Errors.push_back(error);
+		return -1;
+	}
+	// The prototype and mesh cache belong to this instancer. Keep the shared
+	// texture cache on the main thread and leave node creation to add_model.
+	const auto count = static_cast<int64_t>(proto->SubObjects.size());
+	while (index < count)
+	{
+		const auto &sub = proto->SubObjects[index++];
+		if (sub.Type == RenderSubObject::SUB_MESH && !sub.Mesh->Is_Hidden())
+		{
+			// As in add_model, one bad mesh does not invalidate its siblings.
+			// build_mesh caches the failed entry too, so report its errors here.
+			const auto firstError = Errors.size();
+			if (!build_mesh(*sub.Mesh, Errors))
+			{
+				for (size_t i = firstError; i < Errors.size(); ++i)
+				{
+					UtilityFunctions::push_error("W3DInstancer: ", model_name, ": ", toGodot(Errors[i]));
+				}
+			}
+			break;
+		}
+	}
+	return index < count ? index : 0;
+}
+
 int64_t W3DInstancer::add_model(const String &model_name)
 {
 	if (PendingSelectionDecals)
@@ -1462,19 +1538,19 @@ int64_t W3DInstancer::build_model(const String &model_name)
 				subs.push_back(s);
 				continue;
 			}
-			s["vertices"] = (int64_t)gpu->Data.NumVertices;
-			s["triangles"] = (int64_t)gpu->Data.NumTriangles;
-			s["skin"] = gpu->Data.Skin;
-			s["dual_bone"] = gpu->Data.DualBone;
-			s["surfaces"] = (int64_t)gpu->Data.Surfaces.size();
-			s["zero_weight_vertices"] = (int64_t)gpu->Data.ZeroWeightVertices;
+			s["vertices"] = (int64_t)gpu->Data->NumVertices;
+			s["triangles"] = (int64_t)gpu->Data->NumTriangles;
+			s["skin"] = gpu->Data->Skin;
+			s["dual_bone"] = gpu->Data->DualBone;
+			s["surfaces"] = (int64_t)gpu->Data->Surfaces.size();
+			s["zero_weight_vertices"] = (int64_t)gpu->Data->ZeroWeightVertices;
 			{
 				PackedInt32Array priorities; // render priorities of the sorted blended surfaces (S-029 compares batches that share one)
 				for (int pr : gpu->SortPriorities) priorities.push_back(pr);
 				s["sort_priorities"] = priorities;
 			}
-			surfaces += gpu->Data.Surfaces.size();
-			for (const MeshDrawSurface &surf : gpu->Data.Surfaces)
+			surfaces += gpu->Data->Surfaces.size();
+			for (const MeshDrawSurface &surf : gpu->Data->Surfaces)
 				if (surf.Kind == MATERIAL_FX) ++fxSurfaces;
 			for (const std::string &n : gpu->Notes) notes.push_back(toGodot(sub.Name + ": " + n));
 			for (const W3DStopHit &h : gpu->Stops) modelStops.push_back(h);
@@ -1484,7 +1560,7 @@ int64_t W3DInstancer::build_model(const String &model_name)
 			item.Sub = &sub;
 			item.SubIndex = (int)(&sub - proto->SubObjects.data());
 			item.Mesh = gpu;
-			item.Rigid = !gpu->Data.Skin;
+			item.Rigid = !gpu->Data->Skin;
 			item.MM.instantiate();
 			item.MM->set_transform_format(MultiMesh::TRANSFORM_3D);
 			item.MM->set_custom_aabb(kMultiMeshBounds); // lane PERF-HD: see kMultiMeshBounds
@@ -1636,9 +1712,9 @@ void W3DInstancer::build_levels(Model &m, Dictionary &report, PackedStringArray 
 	{
 		if (d.Mesh->HasSorted) continue;
 		full.push_back(&d);
-		fullParts.push_back({ partName(d.Sub->Name), d.Sub->BoneIndex, d.Mesh->Data.Skin });
-		triangles += d.Mesh->Data.TotalSurfaceTriangles();
-		bones = W3D_Mesh_Surface_Area(d.Mesh->Data, bind, d.Sub->BoneIndex, area) && bones;
+		fullParts.push_back({ partName(d.Sub->Name), d.Sub->BoneIndex, d.Mesh->Data->Skin });
+		triangles += d.Mesh->Data->TotalSurfaceTriangles();
+		bones = W3D_Mesh_Surface_Area(*d.Mesh->Data, bind, d.Sub->BoneIndex, area) && bones;
 	}
 	Array levels;
 	auto line = [&](const std::string &name, std::size_t count, const std::string &why) {
@@ -1692,9 +1768,9 @@ void W3DInstancer::build_levels(Model &m, Dictionary &report, PackedStringArray 
 				break;
 			}
 			if (gpu->HasSorted) continue;
-			parts.push_back({ partName(sub.Name), sub.BoneIndex, gpu->Data.Skin });
-			triangles += gpu->Data.TotalSurfaceTriangles();
-			if (!W3D_Mesh_Surface_Area(gpu->Data, bind, sub.BoneIndex, area))
+			parts.push_back({ partName(sub.Name), sub.BoneIndex, gpu->Data->Skin });
+			triangles += gpu->Data->TotalSurfaceTriangles();
+			if (!W3D_Mesh_Surface_Area(*gpu->Data, bind, sub.BoneIndex, area))
 			{
 				why = sub.Name + " names a bone that is not in the skeleton";
 				break;
@@ -1866,6 +1942,11 @@ void W3DInstancer::set_instance_transform(int64_t instance, const Transform3D &t
 		note_pose_dirty();
 		mark_model(instance);
 	}
+}
+
+Transform3D W3DInstancer::get_instance_transform_native(int64_t instance) const
+{
+	return instance >= 0 && instance < (int64_t)Instances.size() ? Instances[(size_t)instance].Xf : Transform3D();
 }
 
 bool W3DInstancer::remove_instance(int64_t instance)
@@ -2868,7 +2949,7 @@ float W3DInstancer::cull_radius(Model &m) const
 	float extent = 0.0f;
 	for (const DrawItem &d : m.Draws)
 	{
-		const float *lo = d.Mesh->Data.BoundsMin, *hi = d.Mesh->Data.BoundsMax;
+		const float *lo = d.Mesh->Data->BoundsMin, *hi = d.Mesh->Data->BoundsMax;
 		const float x = std::max(std::fabs(lo[0]), std::fabs(hi[0])), y = std::max(std::fabs(lo[1]), std::fabs(hi[1])), z = std::max(std::fabs(lo[2]), std::fabs(hi[2]));
 		extent = std::max(extent, std::sqrt(x * x + y * y + z * z));
 	}
@@ -4097,6 +4178,9 @@ Dictionary W3DInstancer::get_stats() const
 	Dictionary s;
 	s["instances"] = (int64_t)Instances.size();
 	s["models"] = (int64_t)Models.size();
+	s["mesh_conversion_hits"] = MeshConversionHits;
+	s["house_source_hits"] = Materials ? Materials->House_Source_Hits() : 0;
+	s["house_source_bytes"] = Materials ? Materials->House_Source_Bytes() : 0;
 	int64_t draws = 0;
 	for (const std::unique_ptr<Model> &m : Models) draws += (int64_t)m->Draws.size();
 	s["draw_items"] = draws;
@@ -4163,8 +4247,18 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 		material->set_shader(Materials->Get_Shader(key));
 		out.add(material, layout, ShaderWarmup::MULTI_CUSTOM, castsShadow);
 	};
+	// Creating a new shader can block before the first draw. Leave time
+	// for actual pipeline submissions even on a cold driver cache.
+	const double start = timing::nowMs();
+	size_t scanned = 0;
 	for (const ShaderWarmupModel &model : models)
 	{
+		if (timing::elapsedMs(start) >= 1500.0)
+		{
+			UtilityFunctions::print("GAME shader discovery deferred ", (int64_t)(models.size() - scanned), " models to first use");
+			break;
+		}
+		++scanned;
 		std::vector<const RenderSubObject *> parts; // the model's, and the ones of its lighter versions
 		if (const RenderObjPrototype *proto = Assets->Create_Render_Obj(model.name, nullptr))
 		{
@@ -4182,9 +4276,15 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 		{
 			const RenderSubObject &sub = *part;
 			if (sub.Type != RenderSubObject::SUB_MESH || !sub.Mesh || !meshes.insert(AsciiStringUtil::lowered(sub.Name) + form).second) continue;
-			MeshRenderData data;
-			if (!Build_Mesh_Render_Data(*sub.Mesh, data, nullptr)) continue;
-			if (model.floor) Apply_Floor_Draw_Order(data);
+			// Reuse loaded geometry without retaining speculative shader probes.
+			MeshRenderData scratch;
+			const auto cached = model.floor ? ConvertedMeshes.end() : ConvertedMeshes.find(sub.Mesh);
+			if (cached == ConvertedMeshes.end())
+			{
+				if (!Build_Mesh_Render_Data(*sub.Mesh, scratch, nullptr)) continue;
+				if (model.floor) Apply_Floor_Draw_Order(scratch);
+			}
+			const MeshRenderData &data = cached == ConvertedMeshes.end() ? scratch : *cached->second;
 			for (const MeshDrawSurface &surf : data.Surfaces)
 			{
 				if (surf.Kind == MATERIAL_CLASSIC && surf.State.NeverDraws) continue;
@@ -4210,6 +4310,7 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 						selected.SelectionDecals = true;
 						add(selected, layout, true);
 					}
+					if (model.plain) continue;
 					if (opaque)
 					{
 						W3DShaderKey fading = key;

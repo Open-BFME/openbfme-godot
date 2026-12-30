@@ -16,6 +16,7 @@
 #include "GameClient/ClientEvents.h"
 #include "GameClient/AnimationSoundClientBehavior.h"
 #include "GameClient/ModelConditionAudioLoopClientBehavior.h"
+#include "GameClient/TerrainResourceClientBehavior.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/EvaDamage.h"
 #include "GameClient/LogicSnapshot.h"
@@ -65,6 +66,9 @@ public:
 	void destroyClientDrawable(DrawableID id);
 	size_t dependencyUpdates() const { return m_dependencyUpdates; } ///< lane COMBAT-4 (RW 0x4BF2D8)
 	size_t liveCount() const { return m_live; }
+	// S-561: the drawable is gone with its object, its picture is not: the building died in the fog and the viewer still remembers it. Its "destroyed"
+	// event comes with the first presented snapshot that does not list the ghost (at once for a building that died in sight)
+	bool isOrphanGhost(DrawableID id) const;
 	// ids are 1, 2, 3 ... in creation order; a destroyed id is never reused. Slot 0 is unused.
 	size_t slotCount() const { return m_slots.size(); }
 	// lane FX-2: the client effect player the draw modules call (null uninstalls)
@@ -74,6 +78,7 @@ public:
 	// lane AUDIO-4: TheAnimationSoundModuleManager of these drawables (run at the end of syncTransforms, after the animations advanced)
 	AnimationSoundModuleManager &animationSounds() { return m_animationSounds; }
 	ModelConditionAudioLoops &audioLoops() { return m_audioLoops; }
+	TerrainResourceClaimUsers &resourceClaimUsers() { return m_resourceClaimUsers; }
 	// lane PERF-3: syncTransforms runs each drawable's prepareSync on the client job pool (default); false: the loop of syncFromSnapshot in slot order, the
 	// reference the determinism test compares with
 	void setParallelSync(bool on) { m_parallelSync = on; }
@@ -94,6 +99,10 @@ public:
 	// render side: animations by elapsed render milliseconds, then the interpolated poses (alpha in [0, 1))
 	void advance(double elapsedMs);
 	void syncTransforms(const LogicSnapshot &snapshot, double alpha, bool interpolate);
+	// Wave 2 (#642): drives pending EvaAnnounceClientCreate ClientUpdate modules (BFME2 0x004C9A82). `presented`: the snapshot the device draws; what its shroud
+	// hides counts as hidden only while that shroud is displayed (ShroudView::displayed)
+	void updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented,
+		const std::function<void(const std::string &, const Coord3D *)> &reportEva = {});
 
 	struct Report
 	{
@@ -139,6 +148,8 @@ private:
 	static W3DLuaDrawScriptHost::Options hostOptions(const std::uint32_t &frame);
 	void created(const ClientEvent &ev);
 	void destroyed(const ClientEvent &ev);
+	std::map<ObjectID, DrawableID> m_orphanGhosts; ///< S-561
+	void releaseOrphanGhosts(const LogicSnapshot &snapshot);
 
 	std::uint32_t m_scriptFrame = 0; ///< the frame the drawable Lua state reports (before m_services: its options point here)
 	bool m_parallelSync = true;
@@ -148,6 +159,7 @@ private:
 	std::vector<std::uint8_t> m_containedScratch;  ///< lane PERF-HD: per slot, its record has a container (found on the job pool before the dependency flags)
 	AnimationSoundModuleManager m_animationSounds; ///< lane AUDIO-4 (before the drawables: their modules leave its lists when they go)
 	ModelConditionAudioLoops m_audioLoops;         ///< before the drawables, as m_animationSounds
+	TerrainResourceClaimUsers m_resourceClaimUsers; ///< likewise
 	DrawServices m_services;
 	// lane PERF-CLIENT: object id -> drawable id (0: none), indexed by the object id (ids are small and dense: GameLogic hands them out in order); was a
 	// std::map searched per lookup (the audio, the HUD's horde anchors, the dependency flags: tens of thousands a frame in a battle)
@@ -167,6 +179,8 @@ private:
 	std::vector<DrawableID> m_swayDrawables; ///< Wave 2 (#642): drawables with active SwayClientUpdate modules
 	bool m_swayStepped = false;              ///< whether m_swayClientFrame is set
 	unsigned m_swayClientFrame = 0;          ///< the client frame of the last sway step (one step per client frame)
+	std::vector<DrawableID> m_pendingEvaAnnounces; ///< Wave 2 (#642): drawables with pending EvaAnnounceClientCreate modules
+	bool m_evaNotResumed = false; ///< a loaded save made such a drawable: S-7780 is to be noted
 	void advanceClientFrame(double elapsedMs); ///< LOCAL-25: the 30 Hz client frame step (DrawablePhysics.cpp, client only)
 	void stepTints(); ///< lane TINT-1: one client frame of every tinted drawable (TintEnvelope.cpp)
 	std::vector<DrawableID> m_tinted;
