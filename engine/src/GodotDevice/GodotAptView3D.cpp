@@ -264,6 +264,16 @@ void AptView3DViewers::draw(RID item, const Rect2 &rect, const AptCanvasOp &op, 
 		{
 			slot.anim.setAnimation(slot.numFrames, target / 4, APT_VIEW3D_MANUAL, now);
 		}
+		// Both RotWK 2.01 and BFME2 1.06 SFE_MenuBkgrnd.W3D animations
+		// reach full plane opacity at 15. On pivots 1, 2 and 4 the alpha
+		// channels end at 14 (RotWK, then opaque) or hold 1 from 15 (BFME2).
+		// Skip the opaque hold only on the front-end reverse command.
+		constexpr int opaqueFrame = 15;
+		if (op.renderObject == "SFE_MenuBkgrnd" && m_fs.is_valid() && !m_fs->is_bfme1()
+			&& mode == APT_VIEW3D_PLAY_TO_FRAME && target == 1 && slot.anim.frame() > opaqueFrame)
+		{
+			slot.anim.setAnimation(slot.numFrames, opaqueFrame, APT_VIEW3D_MANUAL, now);
+		}
 		slot.anim.setAnimation(slot.numFrames, target, mode, now);
 	}
 	// RW 0xB5470F: the viewport is the clip's rectangle. Lane ONLINE-5 [S-4555]: under an uneven stage stretch (a window that is not 4:3) a menu
