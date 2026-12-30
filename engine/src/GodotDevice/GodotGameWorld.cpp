@@ -7923,7 +7923,6 @@ Dictionary GameWorld::clear_game_data(bool show_score_screen, const Callable &re
 	// local results screen draw immediately and keep presenting during reset.
 	if (show_score_screen && restartFrame.is_valid()) restartFrame.call();
 	clear_scene(restartFrame);
-	clear_scene();
 	// the map's hardware fog goes with the map: the globals reach every W3D model, so the War of the Ring map drew in the last battle's fog colour
 	// (weather.ini sets no HardwareFogEnable: no fog without a map). Not in clear_scene: a load starts with that, after the map viewer built its terrain
 	static const float noFogColor[3] = { 0.5f, 0.5f, 0.5f };
