@@ -18,4 +18,18 @@ inline Object *completeHorde(Object *o)
 	}
 	return o;
 }
+// the object as it leaves the building that trained it (ProductionUpdate, RW 0x8A29D9): the creation step for it and, one by one, for a horde's men. Black Riders
+// and some heroes are on their horse after it
+inline void completeAsTrained(Object &o)
+{
+	o.friend_onBuildComplete();
+	ContainModuleInterface *c = o.getContain() && o.getContain()->getHordeContainInterface() ? o.getContain() : nullptr;
+	if (const ContainModuleInterface::ContainedItemsList *men = c ? c->getContainedItemsList() : nullptr)
+	{
+		for (Object *man : *men)
+		{
+			man->friend_onBuildComplete();
+		}
+	}
+}
 } // namespace testutil
