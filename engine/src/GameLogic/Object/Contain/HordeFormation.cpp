@@ -83,6 +83,11 @@ void HordeContain::applyMemberFormationState(Object &member) const
 	applyFormationState(member, m_data->horde.m_thisFormationIsTheMainFormation);
 }
 
+bool HordeContain::isMainFormation() const
+{
+	return m_data->horde.m_thisFormationIsTheMainFormation;
+}
+
 const ThingTemplate *HordeContain::alternateFormationTemplate() const
 {
 	return alternateTemplate(getObject()->logic(), m_data->horde);

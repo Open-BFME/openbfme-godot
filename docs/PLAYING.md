@@ -819,8 +819,6 @@ recorded stop in [STOPS.md](STOPS.md); the ID is given for reference.
 - Build bubbles don't flash yet; queued-unit counts are drawn (S-2701).
 - Selection rings always use the highest-detail look, whatever the detail
   setting (S-2522).
-- Turning a hero's autocast on or off doesn't play the hero's voice line
-  (S-3460).
 
 There are many more, smaller stops; the README gives the current count.
 
