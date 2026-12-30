@@ -1263,7 +1263,8 @@ void Radar::noteLogicEvents(GameLogic &logic)
 const std::vector<Object *> &Radar::objectsAttacked(const GameLogic &logic)
 {
 	// The objects with an attack frame, in the object list's order. Thousands of objects are looked at on the client job pool by their ids: new objects go
-	// to the list's end, so that is the list's order, but for an object that makes others while it is created (a transport's crew: they are listed before it).
+	// to the list's end, so that is the list's order, but for an object made under a given id or one that makes others while it is created (they are listed
+	// before it; no transport does, its crew comes when it is complete).
 	// Each such place is a step back in the list, from a higher id to a lower one, and only objects between those two ids are out of order. With two attacked
 	// objects in one of them, or when the ids do not give exactly the listed objects, the list itself is walked.
 	m_attacked.clear();
@@ -1317,7 +1318,7 @@ const std::vector<Object *> &Radar::objectsAttacked(const GameLogic &logic)
 			m_attacked.insert(m_attacked.end(), part.attacked.begin(), part.attacked.end());
 			back.insert(back.end(), part.back.begin(), part.back.end());
 		}
-		// steps that overlap are one place out of order (crews that bring their own)
+		// steps that overlap are one place out of order
 		std::sort(back.begin(), back.end());
 		bool ordered = true;
 		for (size_t i = 0; i < back.size() && ordered;)

@@ -20,6 +20,21 @@
 
 namespace
 {
+// a datagram on the loopback can arrive a moment after sendTo returned (macOS), so a test asks again for up to two seconds
+template <typename Done> bool soon(Done done)
+{
+	const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	while (!done())
+	{
+		if (std::chrono::steady_clock::now() >= end)
+		{
+			return false;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	return true;
+}
+
 std::uint16_t nextPortBase()
 {
 	static std::uint16_t port = 34200;
@@ -215,6 +230,13 @@ TEST_CASE("LANAPI: malformed, nested, conflicting, and integrity-failing fragmen
 		clock += 10;
 		host.update(clock);
 	};
+	auto lastError = [&]() { return host.errors().empty() ? std::string("no error") : host.errors().back(); };
+	auto reports = [&](const char *error) {
+		return soon([&]() {
+			host.update(clock);
+			return lastError().rfind(error, 0) == 0;
+		});
+	};
 
 	// 1. Invalid bounds (totalBytes <= kMaxWireDatagramBytes)
 	{
@@ -226,8 +248,7 @@ TEST_CASE("LANAPI: malformed, nested, conflicting, and integrity-failing fragmen
 		w.u32(1000);
 		w.bytes(std::vector<std::uint8_t>(500, 0xAA));
 		sendAndUpdate(w.data());
-		REQUIRE(!host.errors().empty());
-		CHECK(host.errors().back().rfind("a LAN fragment with invalid bounds from ", 0) == 0);
+		CHECK_MESSAGE(reports("a LAN fragment with invalid bounds from "), lastError());
 	}
 
 	// 2. Conflicting duplicate fragment
@@ -249,7 +270,7 @@ TEST_CASE("LANAPI: malformed, nested, conflicting, and integrity-failing fragmen
 		w2.u32(1400);
 		w2.bytes(std::vector<std::uint8_t>(700, 0x22));
 		sendAndUpdate(w2.data());
-		CHECK(host.errors().back().rfind("conflicting duplicate LAN fragment from ", 0) == 0);
+		CHECK_MESSAGE(reports("conflicting duplicate LAN fragment from "), lastError());
 	}
 
 	// 3. Wrong transferId integrity check
@@ -267,7 +288,7 @@ TEST_CASE("LANAPI: malformed, nested, conflicting, and integrity-failing fragmen
 			w.bytes(std::vector<std::uint8_t>(700, 0x55));
 			sendAndUpdate(w.data());
 		}
-		CHECK(host.errors().back().rfind("a LAN fragment reassembly failed its integrity check from ", 0) == 0);
+		CHECK_MESSAGE(reports("a LAN fragment reassembly failed its integrity check from "), lastError());
 	}
 
 	// 4. Nested fragment rejected
@@ -296,7 +317,7 @@ TEST_CASE("LANAPI: malformed, nested, conflicting, and integrity-failing fragmen
 			w.bytes(std::vector<std::uint8_t>(innerBytes.begin() + (std::ptrdiff_t)offset, innerBytes.begin() + (std::ptrdiff_t)(offset + len)));
 			sendAndUpdate(w.data());
 		}
-		CHECK(host.errors().back().rfind("a nested LAN fragment from ", 0) == 0);
+		CHECK_MESSAGE(reports("a nested LAN fragment from "), lastError());
 	}
 }
 
@@ -407,11 +428,12 @@ TEST_CASE("LANLobby: fragment version mismatch is refused by name and send failu
 		w.u32(1400);
 		w.bytes(std::vector<std::uint8_t>(700, 0xAA));
 		REQUIRE(peerSock.sendTo(hostSock.localAddress(), w.data().data(), w.data().size()));
-		CHECK_FALSE(host.poll());
-
 		NetAddress from;
 		std::vector<std::uint8_t> reply;
-		REQUIRE(peerSock.receiveFrom(from, reply));
+		REQUIRE(soon([&]() {
+			CHECK_FALSE(host.poll());
+			return peerSock.receiveFrom(from, reply);
+		}));
 		NetByteReader r(reply);
 		CHECK(r.u16() == 0x4C42);
 		CHECK(r.u8() == 3); // LOBBY_REFUSE
@@ -435,7 +457,10 @@ TEST_CASE("LANLobby: fragment version mismatch is refused by name and send failu
 		w.u32(1400);
 		w.bytes(std::vector<std::uint8_t>(700, 0xAA));
 		REQUIRE(peerSock.sendTo(clientSock.localAddress(), w.data().data(), w.data().size()));
-		CHECK_FALSE(client.poll());
+		CHECK(soon([&]() {
+			CHECK_FALSE(client.poll());
+			return !client.error().empty();
+		}));
 		CHECK(client.error() == "lobby fragment version 12 (this build speaks 14)");
 	}
 

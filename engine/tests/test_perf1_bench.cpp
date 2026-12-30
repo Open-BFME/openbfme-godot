@@ -637,6 +637,10 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // pin: the man a horde gets back comes from the creator of its first men (RW 0x873B4A -> RW 0x86A104), so it carries their hashed status
 // CREATE_DRAWABLE_WITH_LOW_DETAIL (bit 55, RW 0x86A15A): skirmish4_6000 moves in 1306 of its frames, vector frames 2300 to 4346, and not after;
 // the big battle does not move. With only that status left out the old vector holds in all 6000 frames. Re-measured with OPENBFME_PERF1_REGEN=1.
+// pin: fix/map-object-properties-first (a transport is filled when it is complete, RW 0x869ED4, not inside its creation): the cave trolls of a lair are transports
+// without passengers that nobody completes, so their hashed "filled" flag stays false and moves both vectors from frame 0. With the flag hashed as true the battle keeps
+// its old vector and the skirmish its first 3622 frames, until a siege engine with a crew is built; with the old moment both old vectors hold. Re-measured with
+// OPENBFME_PERF1_REGEN=1.
 // pin: the anti-categories of the auras (RW 0x89F2BD -> 0x804FCC) and the body's hashed last heal frame (RW 0x8C30BA): the skirmish's first healing adds the hashed
 // frame at 1124, and from 1341 the neutral Crebain's aura (LEADERSHIP BUFF) disables categories in the pools of the units near it. With the auras' disable off and
 // the frame not hashed the old vector still passes, NonStackable and the statues on. The big battle is unchanged. Re-measured on main 9baaaf0b + the change.
@@ -706,6 +710,8 @@ TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after a
 // pin: the rotated rectangle (RW 0x8E216E / 0x6F0195, as above) moves the vector from frame 0. Re-measured with OPENBFME_PERF1_REGEN=1.
 // pin: accuracy/game-start: GenericAIObjectType = 0 resolves to WallHubTemplate (RW 0x70EF74 / BFME2 0x70D773; +16 objects on map mp fall back 4p,
 // shifting mapCentre() and object count from frame 0), moving allied_blob_300 from frame 0. Re-measured with OPENBFME_PERF1_REGEN=1.
+// pin: fix/map-object-properties-first (a transport is filled when it is complete, RW 0x869ED4, not inside its creation): the "filled" flag of the lairs' cave trolls, as above,
+// moves the vector from frame 0, nothing else (with the flag hashed as true the old vector holds). Re-measured with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the allied blob (300 frames) hashes as the build before the collision module caches did in every frame")
 {
 	const std::vector<std::uint32_t> blobRef = perf1::readHashes("allied_blob_300.hashes");
