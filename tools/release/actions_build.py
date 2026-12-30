@@ -25,7 +25,9 @@ what comes back exactly as it checks a build of its own hosts, then seals and si
   unstage   deletes staging/<V>, with a lease on C (a ref someone moved is left and named);
   cancel    asks GitHub to cancel every recorded run that has not finished (a failed release: best effort, always exits 0);
   urls      prints the recorded runs (`<platform> <url>`, comma separated) for the summary.
-A failure exits 1 with an ACTIONS BUILD FAIL line; nothing is retried and there is no fallback (CLAUDE.md): autorelease.sh fails the release.
+A failure exits 1 with an ACTIONS BUILD FAIL line and autorelease.sh fails the release; there is no fallback (CLAUDE.md). One thing is tried
+again: a run that ended because GitHub had no machine for its job (no_machine; it happens to the Mac job) built nothing, so `collect` starts
+a new run on the same kind of machine, RUNNER_TRIES in all and within --timeout. The new run is recorded and checked like the first.
 """
 from __future__ import annotations
 
@@ -49,6 +51,7 @@ REPO_NAME = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")
 PLATFORMS = ("macos", "linux", "windows")
 POLL = float(os.environ.get("OPENBFME_RELEASE_ACTIONS_POLL", "20"))   # seconds between reads of a run (tests: 0)
 FIND = int(os.environ.get("OPENBFME_RELEASE_ACTIONS_FIND", "30"))     # reads a not yet visible run is waited for (GitHub's lag)
+RUNNER_TRIES = 6   # runs started for one build while GitHub has no machine: each waits 15 minutes, which leaves a build half an hour of --timeout
 
 
 def fail(message: str) -> None:
@@ -177,10 +180,26 @@ def title(platform: str, version: str, request: str) -> str:
     return f"Release package {platform} {version} (request {request})"
 
 
+def no_machine(run: dict, jobs: list[dict], job: str) -> bool:
+    """the run failed only because GitHub had no machine for `job`: after 15 minutes of waiting GitHub cancels such a job (it names no runner and
+    has no step) and ends the run as a failure (eight runs of 2026-12). A run somebody cancelled ends as cancelled, so it is not one. A job of a
+    called workflow is named "<caller> / <job>", and release.yml's three calls each list all three platforms' jobs, the others skipped"""
+    bad = [j for j in jobs if j.get("conclusion") not in ("success", "skipped")]
+    return (run.get("conclusion") == "failure" and len(bad) == 1 and bad[0].get("conclusion") == "cancelled"
+            and str(bad[0].get("name")).split(" / ")[-1] == job and not bad[0].get("runner_name") and not bad[0].get("steps"))
+
+
 def dispatch(c: Ctx, platform: str, record: Path) -> int:
     rec = load_record(record)
     if platform in rec:
         fail(f"{platform} was already dispatched for this release ({rec[platform].get('url')})")
+    start_run(c, platform, record)
+    return 0
+
+
+def start_run(c: Ctx, platform: str, record: Path) -> dict:
+    """one new run for the platform, recorded in place of an earlier one"""
+    rec = load_record(record)
     if c.remote_value() != c.commit:
         fail(f"{c.ref} of {c.remote} is not the candidate {c.commit} (stage first)")
     request = secrets.token_hex(16)
@@ -197,7 +216,7 @@ def dispatch(c: Ctx, platform: str, record: Path) -> int:
     rec[platform] = {"run_id": run_id, "request": request, "commit": c.commit, "version": c.version, "url": url}
     write_record(record, rec)
     print(f"ACTIONS dispatched {platform} {c.version}: {url}")
-    return 0
+    return rec[platform]
 
 
 def cancel(c: Ctx, record: Path) -> int:
@@ -249,22 +268,10 @@ def safe_extract(archive: Path, want: set[str], out: Path) -> dict[str, str]:
     return digests
 
 
-def collect(c: Ctx, platform: str, record: Path, out: Path, timeout: int) -> int:
-    rec = load_record(record).get(platform)
-    if not rec:
-        fail(f"no dispatched {platform} run in {record}")
-    if rec.get("commit") != c.commit or rec.get("version") != c.version:
-        fail(f"the recorded {platform} run is for {rec.get('version')} at {rec.get('commit')}, not {c.version} at {c.commit}")
+def finished_run(c: Ctx, platform: str, rec: dict, login: str, deadline: float, timeout: int) -> dict:
+    """the recorded run once it has ended, when it is this dispatch's own run (`collect`, above); cancelled and refused after the deadline"""
     run_id, request, url = rec["run_id"], rec["request"], rec["url"]
-    if not isinstance(run_id, int):
-        fail(f"the {platform} dispatch was never answered with its run (see the dispatch's failure)")
-    if not out.is_dir() or any(out.iterdir()):
-        fail(f"{out} must be an empty folder")
-    login = c.api("user", "--jq", ".login").strip()
-    if not login:
-        fail("cannot read the release account (gh api user)")
-    print(f"ACTIONS waiting for the {platform} build {url} (at most {timeout} s)")
-    deadline = time.monotonic() + timeout
+    print(f"ACTIONS waiting for the {platform} build {url} (at most {max(0, round(deadline - time.monotonic()))} s)")
     seen = 0
     while True:
         r = subprocess.run([c.gh, "api", f"repos/{c.repo}/actions/runs/{run_id}"], capture_output=True, text=True)
@@ -298,10 +305,37 @@ def collect(c: Ctx, platform: str, record: Path, out: Path, timeout: int) -> int
     for ok, why in checks:
         if not ok:
             fail(f"the {platform} run {url} is refused: {why}")
+    print(f"ACTIONS the {platform} build {url} ended: {run.get('conclusion')}")
+    return run
+
+
+def collect(c: Ctx, platform: str, record: Path, out: Path, timeout: int) -> int:
+    rec = load_record(record).get(platform)
+    if not rec:
+        fail(f"no dispatched {platform} run in {record}")
+    if rec.get("commit") != c.commit or rec.get("version") != c.version:
+        fail(f"the recorded {platform} run is for {rec.get('version')} at {rec.get('commit')}, not {c.version} at {c.commit}")
+    if not isinstance(rec["run_id"], int):
+        fail(f"the {platform} dispatch was never answered with its run (see the dispatch's failure)")
+    if not out.is_dir() or any(out.iterdir()):
+        fail(f"{out} must be an empty folder")
+    login = c.api("user", "--jq", ".login").strip()
+    if not login:
+        fail("cannot read the release account (gh api user)")
+    deadline = time.monotonic() + timeout
+    want_job = job_name(platform)
+    for tried in range(1, RUNNER_TRIES + 1):
+        run = finished_run(c, platform, rec, login, deadline, timeout)
+        jobs = c.json_api(f"repos/{c.repo}/actions/runs/{rec['run_id']}/jobs?per_page=100").get("jobs") or []
+        if not no_machine(run, jobs, want_job):
+            break
+        if tried == RUNNER_TRIES or time.monotonic() >= deadline:
+            fail(f"GitHub had no machine for the {platform} build in {tried} run(s) (the last: {rec['url']}): the release fails, nothing was published")
+        print(f"ACTIONS {platform}: GitHub had no machine for {rec['url']}; starting it again")
+        rec = start_run(c, platform, record)
+    run_id, request, url = rec["run_id"], rec["request"], rec["url"]
     if run.get("conclusion") != "success":
         fail(f"the {platform} build {url} concluded {run.get('conclusion')}: the release fails, nothing was published")
-    jobs = c.json_api(f"repos/{c.repo}/actions/runs/{run_id}/jobs?per_page=100").get("jobs") or []
-    want_job = job_name(platform)
     states = {j.get("name"): j.get("conclusion") for j in jobs}
     if len(states) != len(jobs) or states.get(want_job) != "success" or any(
             v != "skipped" for k, v in states.items() if k != want_job):

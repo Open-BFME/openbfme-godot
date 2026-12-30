@@ -807,7 +807,7 @@ On a failure it stops at that step and publishes nothing further:
 - after the push: no release is ever deleted: a draft stays for the next run to resume, or for the operator; a pushed tag stays when no
   release was created for it (tags cannot be deleted, GH013); the run says so, and running autorelease.sh again resumes the same
   version from that tag through the open intent, publishing the candidate's own folder when `candidate.ok` still verifies;
-- nothing is retried.
+- nothing is retried, except a GitHub run that got no machine ("Release builds on GitHub Actions", step 3).
 
 **The release intent.** A run leaves a record of its candidate and of what it changed on GitHub:
 - Before the candidate's local tag is made, `~/.local/state/openbfme-release/intent` records the sha, the version, the audited tree,
@@ -1118,7 +1118,7 @@ Switch by setting the variable in the operator's release environment (`release.e
 `export OPENBFME_RELEASE_LINUX_BUILDER=actions`; any value but `host` / `actions` stops the run before anything happens (for macOS any
 value but `actions`).
 `OPENBFME_RELEASE_SKIP_MAC=1` stays the one way to ship without macOS (it wins over the Mac builder).
-`OPENBFME_RELEASE_ACTIONS_TIMEOUT` (default 7200 s) bounds one GitHub build.
+`OPENBFME_RELEASE_ACTIONS_TIMEOUT` (default 7200 s) bounds one platform's GitHub build, with every run started for it.
 
 **The flow** (`autorelease.sh`, `tools/release/actions_build.py`, `.github/workflows/release-package.yml`):
 
@@ -1140,7 +1140,10 @@ value but `actions`).
    `success`; only the platform's job ran. It must have exactly one artifact, named `<stem>-<request>`, made by that run at that commit,
    not expired; the downloaded ZIP's SHA-256 and size must be GitHub's recorded digest and size; the ZIP must hold exactly the platform's
    files, plain names, no folders. A failed, refused or timed-out run (cancelled at the timeout) **fails the release**: no fallback to a
-   host (CLAUDE.md, "no fallbacks").
+   host (CLAUDE.md, "no fallbacks"). One case is started again instead: GitHub had no free machine. It then drops the waiting job after
+   15 minutes and calls the run failed, though nothing was built (the Mac job in six runs of five nightlies in 2026-12). `collect` starts a new run on
+   the same kind of machine, up to six runs within the timeout, and checks it like the first. `actions_release.py wait` does the same for
+   the run that signs the release. A run somebody cancels is not started again.
 4. The Deck then checks the result like a host build. macOS: the exact package set, the strict audit, the checksum, `VERSION` naming the
    tag and the public commit, the launcher's key and repository (`make_macos_manifest.py --verify-package`). Linux / Windows
    (`actions-compare`): the library inside the build host's returned package must be byte for byte GitHub's, else the release fails

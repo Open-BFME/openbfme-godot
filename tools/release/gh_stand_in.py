@@ -28,7 +28,8 @@ merge_commit_sha}}), their heads refs/pull/<n>/head of the remote; `api repos/R/
 GitHub Actions (MACACT-1): .github/workflows/release-package.yml dispatched on a branch of the remote runs $FAKE_GH_ACTIONS_BUILD
 <platform> <checkout of the branch's head> <version> <out dir> at once (the run is completed when the dispatch returns); its files become
 the run's one artifact (a ZIP, its SHA-256 the artifact's digest). Faults: actions-workflow-missing (GitHub does not know the workflow),
-actions-dispatch-fail, actions-dispatch-lost (the run is made but the answer is lost), actions-no-run-id (the dispatch answers without the run's id), actions-run-fail (the build fails), actions-hang (the
+actions-dispatch-fail, actions-dispatch-lost (the run is made but the answer is lost), actions-no-run-id (the dispatch answers without the run's id), actions-run-fail (the build fails), actions-no-machine (GitHub finds no
+machine for any run: the job is cancelled without a runner, the run failed), actions-no-machine-twice (for the first two), actions-hang (the
 run never finishes), actions-wrong-sha (the run built another commit), actions-wrong-actor, actions-rerun (attempt 2), actions-wrong-title,
 actions-two-artifacts, actions-wrong-artifact-name, actions-digest-mismatch (the downloaded bytes are not the recorded digest's),
 actions-partial (a file is missing), actions-extra-file (one more file), actions-folder-entry (a sub-folder entry), actions-job-extra (another
@@ -288,9 +289,11 @@ def actions(s: dict, method: str, path: str, fields: dict, expr: str | None) -> 
                 run.update(status="completed", conclusion="cancelled"); save(s)
             return 0
         if what == "/jobs":
-            jobs = [{"name": JOBS[p], "status": "completed",
+            jobs = [{"name": JOBS[p], "status": "completed", "runner_name": "GitHub Actions 1", "steps": [{"name": "Build"}],
                      "conclusion": run["conclusion"] if p == run["_platform"] else ("success" if "actions-job-extra" in FAULTS else "skipped")}
                     for p in JOBS]
+            if run.get("_no_machine"):
+                jobs[list(JOBS).index(run["_platform"])].update(conclusion="cancelled", runner_name="", steps=[])
             out(jq({"total_count": len(jobs), "jobs": jobs}, expr)); return 0
         if what == "/artifacts":
             arts = [a for a in s.get("artifacts", {}).values() if a["workflow_run"]["id"] == run["id"]]
@@ -359,7 +362,9 @@ def dispatch_run(s: dict, repo: str, fields: dict, expr: str | None) -> int:
            "status": "in_progress", "conclusion": None, "_platform": platform, "_inputs": inputs,
            "html_url": f"https://github.com/{repo}/actions/runs/{rid}"}
     s.setdefault("runs", {})[str(rid)] = run
-    if "actions-hang" not in FAULTS:
+    if "actions-no-machine" in FAULTS or ("actions-no-machine-twice" in FAULTS and len(s["runs"]) <= 2):
+        run.update(status="completed", conclusion="failure", _no_machine=True)
+    elif "actions-hang" not in FAULTS:
         with tempfile.TemporaryDirectory(prefix="gh-actions-") as tmp:
             src, outd = Path(tmp, "src"), Path(tmp, "out")
             subprocess.run(["git", "clone", "-q", "--no-checkout", REMOTE, str(src)], check=True, capture_output=True, env=ENV)

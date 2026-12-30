@@ -907,7 +907,14 @@ a = sys.argv[1:]
 s.setdefault("calls", []).append(a)
 json.dump(s, open({str(sf)!r}, "w"))
 if a[:2] == ["workflow", "run"]:
+    if s.get("next_runs"):
+        request = next(x[len("request="):] for x in a if x.startswith("request="))
+        s.setdefault("runs", []).append({{**s["next_runs"].pop(0), "display_title": f"Release (request {{request}})"}})
+        s["releases"] = [{{**r, "body": f"openbfme-release-request: {{request}}\\n"}} for r in s.get("releases", [])]
+        json.dump(s, open({str(sf)!r}, "w"))
     sys.exit(s.get("dispatch_rc", 0))
+if a[0] == "api" and "/actions/runs/" in a[1]:
+    print(json.dumps({{"jobs": s.get("jobs", {{}}).get(a[1].split("/actions/runs/")[1].split("/")[0], [])}})); sys.exit(0)
 if a[0] == "api" and "/actions/workflows/" in a[1]:
     print(json.dumps({{"workflow_runs": s.get("runs", [])}})); sys.exit(0)
 if a[0] == "api" and a[1].split("?")[0].endswith("/releases"):
@@ -979,6 +986,55 @@ def test_wait(tmp_path, monkeypatch, capsys, runs, releases, ok, why):
         assert json.loads(rf.read_text())["run_id"] == 7
     else:
         assert rc == 1 and why in cap.err, cap.err
+
+
+@pytest.mark.parametrize("dropped,ok", [(2, True), (6, False)])
+def test_wait_starts_a_release_again_that_github_had_no_mac_for(tmp_path, monkeypatch, capsys, dropped, ok):
+    req, tag = "ab" * 16, "v0.4.14-nightly.261023200"
+    runs = [run_record(req, id=7 + n, conclusion="failure" if n < dropped else "success") for n in range(6)]
+    from test_actions_build import CALLED, CALLED_MAC
+    sign = {"name": "Seal, sign (the nightly key) and draft the release", "conclusion": "skipped", "runner_name": "", "steps": []}
+    sf = stand_in_gh(tmp_path, {"runs": runs[:1], "next_runs": runs[1:], "releases": [{"id": 55, "tag_name": tag, "draft": True, "body": ""}],
+                                "jobs": {str(7 + n): [{"name": "Check the request", "conclusion": "success"}, *CALLED, CALLED_MAC, sign]
+                                         for n in range(dropped)}})
+    monkeypatch.setenv("GH", str(tmp_path / "gh"))
+    rf = tmp_path / "req.json"
+    rf.write_text(json.dumps({"request": req, "tag": tag, "kind": "nightly", "commit": "c" * 40, "run_id": None}))
+    rc = actions_release.main(["wait", "--request-file", str(rf), "--timeout", "60", "--poll", "0"])
+    cap = capsys.readouterr()
+    started = [c for c in json.loads(sf.read_text())["calls"] if c[:2] == ["workflow", "run"]]
+    saved = json.loads(rf.read_text())
+    assert saved["request"] != req and f"request={saved['request']}" in started[-1] and f"tag={tag}" in started[-1], "the last run is recorded"
+    if ok:
+        assert rc == 0 and cap.out.strip() == "55", cap.out + cap.err
+        assert saved["run_id"] == 9 and len(started) == 2
+    else:
+        assert rc == 1 and "GitHub had no machine for the macOS build in 6 run(s)" in cap.err, cap.err
+        assert len(started) == 5
+
+
+def test_wait_starts_no_release_after_the_deadline(tmp_path, monkeypatch, capsys):
+    from test_actions_build import CALLED, CALLED_MAC
+    req = "ab" * 16
+    sf = stand_in_gh(tmp_path, {"runs": [run_record(req, conclusion="failure")], "jobs": {"7": [*CALLED, CALLED_MAC]}})
+    monkeypatch.setenv("GH", str(tmp_path / "gh"))
+    rf = tmp_path / "req.json"
+    rf.write_text(json.dumps({"request": req, "tag": "v0.4.14-nightly.261023200", "kind": "nightly", "commit": "c" * 40, "run_id": None}))
+    assert actions_release.main(["wait", "--request-file", str(rf), "--timeout", "0", "--poll", "0"]) == 1
+    assert "no machine for the macOS build in 1 run(s)" in capsys.readouterr().err
+    assert not any(c[:2] == ["workflow", "run"] for c in json.loads(sf.read_text())["calls"]) and json.loads(rf.read_text())["request"] == req
+
+
+def test_wait_names_the_file_when_the_release_cannot_be_started_again(tmp_path, monkeypatch, capsys):
+    from test_actions_build import CALLED, CALLED_MAC
+    req = "ab" * 16
+    stand_in_gh(tmp_path, {"dispatch_rc": 1, "runs": [run_record(req, conclusion="failure")], "jobs": {"7": [*CALLED, CALLED_MAC]}})
+    monkeypatch.setenv("GH", str(tmp_path / "gh"))
+    rf = tmp_path / "req.json"
+    rf.write_text(json.dumps({"request": req, "tag": "v0.4.14-nightly.261023200", "kind": "nightly", "commit": "c" * 40, "run_id": None}))
+    assert actions_release.main(["wait", "--request-file", str(rf), "--timeout", "60", "--poll", "0"]) == 1
+    assert f"delete {rf} to dispatch it again" in capsys.readouterr().err
+    assert json.loads(rf.read_text())["request"] != req, "the new request is recorded: GitHub may have made its run"
 
 
 # ---- sign: the nightly key on tmpfs, sealing and signing ----------------------------------------------------------------------------------
