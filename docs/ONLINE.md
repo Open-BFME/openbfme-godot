@@ -489,7 +489,9 @@ refused), slot updates (`slot` 0 .. capacity−1, `startPos` below the
 capacity, teams 0 .. 15), views and listings (`mapStartCount` present only
 on an extended room), setup changes (growing needs every member's client to
 read sixteen places; shrinking needs the places beyond the new capacity
-free, open ones close; back to eight is the legacy shape again) and the
+free, open ones close; back to eight is the legacy shape again;
+`resetStarts: true` clears every slot's start position when the host chose the
+same map or scenario again, a new one always does) and the
 START (`setup.mapStartCount` and all sixteen slots, which `OnlineStart`
 requires; wide tickets when a human sits in slot 8 or higher). Older clients
 do not see extended rooms (`GET /v1/games`, running or open), and their

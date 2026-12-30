@@ -2094,6 +2094,13 @@ TEST_CASE("wotr9 online strategic: a joiner's region preview follows the host's 
 	REQUIRE_MESSAGE(runUntil(all, [&] { return join.client.gameInfo().scenario == "WarScenarioTwo" && join.sh->selectedScenario() == "WarScenarioTwo"; }),
 		join.notes());
 	CHECK(join.sh->setup()->info().scenario == "WarScenarioTwo");
+	// the same scenario chosen again clears every start region (RW 0x840593), the joiner's too, whose slot the host does not send
+	REQUIRE(join.client.localSlot() == 1);
+	join.client.setOwnSlot(-1, -1, 5, -1, 0);
+	REQUIRE_MESSAGE(runUntil(all, [&] { return host.sh->setup()->info().slots[1].startPos == 5 && join.sh->setup()->info().slots[1].startPos == 5; }), join.notes());
+	REQUIRE(host.sh->selectScenario("WarScenarioTwo"));
+	REQUIRE_MESSAGE(runUntil(all, [&] { return host.client.gameInfo().slots[1].startPos == -1 && join.sh->setup()->info().slots[1].startPos == -1; }), join.notes());
+	CHECK(join.client.gameInfo().scenario == "WarScenarioTwo");
 }
 
 TEST_CASE("wotr9 online strategic: saved-war staging sends its identity and refuses an open saved seat")

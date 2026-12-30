@@ -826,7 +826,7 @@ void OnlineLobbyClient::setOtherSlot(int slot, SlotState state, int faction, int
 	queue("slot", "POST", "/v1/games/" + m_gameId + "/slot", body);
 }
 
-void OnlineLobbyClient::setSetup(const SkirmishGameInfo &setup)
+void OnlineLobbyClient::setSetup(const SkirmishGameInfo &setup, bool resetStarts)
 {
 	if (!inGame())
 	{
@@ -837,7 +837,8 @@ void OnlineLobbyClient::setSetup(const SkirmishGameInfo &setup)
 		refuse("setup", "bad_field", "invalid map capacity");
 		return;
 	}
-	queue("setup", "POST", "/v1/games/" + m_gameId + "/setup", "{" + setupFields(setup, m_info.mapStartCount > LEGACY_MAX_SLOTS, m_info.scaleCommandPoints) + "}");
+	queue("setup", "POST", "/v1/games/" + m_gameId + "/setup", "{" + setupFields(setup, m_info.mapStartCount > LEGACY_MAX_SLOTS, m_info.scaleCommandPoints) +
+		(resetStarts ? ",\"resetStarts\":true}" : "}"));
 }
 
 void OnlineLobbyClient::setReady(bool ready)

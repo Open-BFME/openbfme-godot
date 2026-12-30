@@ -2002,6 +2002,7 @@ bool AptSkirmish::scenarioChosen()
 	if (lobbyEditable(-1))
 	{
 		m_setup->resetStartSpots();
+		m_startsReset = true;
 	}
 	return true;
 }
@@ -3332,6 +3333,7 @@ void AptSkirmish::chooseMap(const std::string &key)
 		windows().note("map-unknown", key);
 		return;
 	}
+	m_startsReset = true;
 	// RW 0x847BC4 / 0x9AA3D3: the host's slots follow the map's starts. The list reports a row that was selected already too (a key at its end): the slots
 	// the host closed on this map stay closed then
 	if (m_setup->network() && m_setup->info().mapName != before)
