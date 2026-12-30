@@ -299,14 +299,17 @@ MapObjectLoopResult MapObjectLoop::create(GameLogic &logic, const LoadedMap &map
 		{
 			continue;
 		}
-		for (const MapDrawModule &m : d.info->draws)
+		// the placed template, never its low-detail stand-in: the record's lumber and grab / harvest flags must not depend on a player's Model Detail.
+		// Retail records the stand-in (RW 0x62E44F); a deliberate difference that keeps peers of different detail levels in step (S-3402)
+		const MapTemplateInfo &tree = d.placedInfo ? *d.placedInfo : *d.info;
+		for (const MapDrawModule &m : tree.draws)
 		{
 			if (m.kind == W3D_DRAWKIND_TREE)
 			{
 				logic.invisibility().addTree(d.position);
-				if (d.info->tmpl)
+				if (tree.tmpl)
 				{
-					logic.trees().addTree(*d.info->tmpl, d.position, (std::uint32_t)d.objectIndex + 1u);
+					logic.trees().addTree(*tree.tmpl, d.position, (std::uint32_t)d.objectIndex + 1u);
 				}
 				break;
 			}

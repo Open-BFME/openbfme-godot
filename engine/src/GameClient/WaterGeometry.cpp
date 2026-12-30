@@ -303,24 +303,68 @@ bool WaterGeometry::readEffectTechniques(const std::vector<std::uint8_t> &bytes,
 	catch (const std::runtime_error &e) { names.clear(); if (error) *error = e.what(); return false; }
 }
 
+std::vector<std::string> WaterGeometry::materialFileNames(const std::string &stem, int waterLOD)
+{
+	std::vector<std::string> names;
+	if (waterLOD <= 0) names.push_back(stem + "L");
+	if (waterLOD <= 1) names.push_back(stem + "M");
+	names.push_back(stem);
+	return names;
+}
+
+std::string WaterGeometry::techniqueForLOD(const std::vector<std::string> &techniques, const std::string &authored, int lod)
+{
+	static const char *const suffixes[] = { "_L", "_M", "", "_U" };
+	std::string stem = authored;
+	int own = lod == 3 ? 3 : 2;
+	for (int level : { 0, 1, 3 })
+	{
+		if (authored.size() >= 2 && authored.compare(authored.size() - 2, 2, suffixes[level]) == 0)
+		{
+			own = level;
+			stem.resize(stem.size() - 2);
+			break;
+		}
+	}
+	const int start = std::min(lod, own);
+	auto technique = [&](int level) {
+		const std::string name = stem + suffixes[level];
+		return std::find(techniques.begin(), techniques.end(), name) != techniques.end() ? name : std::string();
+	};
+	for (int level = start; level >= 0; --level)
+		if (const std::string name = technique(level); !name.empty()) return name;
+	for (int level = start + 1; level <= 3; ++level)
+		if (const std::string name = technique(level); !name.empty()) return name;
+	return std::string();
+}
+
+int WaterGeometry::minimumWaterLOD(const RiverArea &river)
+{
+	static const char *const names[] = { "Low", "Medium", "High", "UltraHigh" }; // BFME2 0xDB9650
+	for (int level = 0; level < 4; ++level)
+		if (river.minimumWaterLod == names[level]) return level;
+	return -1;
+}
+
 // RotWK RenderableStandingWaterArea::AllocateAndFillBuffers, RW 0x482A16 (donor: Open-BFME-2 W3DWater.cpp,
 // native 0x0008304A). This is the only way retail turns a standing-water polygon into triangles: a grid of
 // `spacing` cells over the polygon's bounds, each cell kept when its centre is inside the polygon
 // (standingWaterContains), two triangles per kept cell. Target facts, read from RW 0x482A16: the
 // cell counts and the origin scale the coordinates by the reciprocal 1.0f / spacing (single-precision divide,
 // then multiply, then truncate); the cell centre is float(x) * spacing + (origin + spacing * 0.5f); the cell
-// limit is 60000 (30000 with 40.0f spacing when the LOD manager's level is <= 2, which Godot has no
-// equivalent for); the spacing doubles until the cell count fits. Godot's terrain sampler and the high-detail
-// choice are presentation bridges, not verified RotWK LOD/height parity (S-035).
+// limit is 60000 (30000 with 40.0f spacing when the LOD manager's WaterLOD is <= 2); the spacing doubles until
+// the cell count fits. Godot's terrain sampler is a presentation bridge, not verified RotWK height parity (S-035).
 bool WaterGeometry::buildStandingGrid(const StandingWaterArea &area, const std::vector<StandingWaveArea> &waves,
-	const std::function<float(float,float)> &ground, StandingGrid &out)
+	const std::function<float(float,float)> &ground, StandingGrid &out, int waterLOD)
 {
 	out = StandingGrid{};
+	const int maxCells = waterLOD < kUltraHighWaterLOD ? 30000 : 60000;
+	out.spacing = waterLOD < kUltraHighWaterLOD ? 40.0f : 20.0f;
 	if (area.points.size() < 3) return false;
 	float lx=area.points[0].x, hx=lx, ly=area.points[0].y, hy=ly;
 	for (const auto &p : area.points)
 	{
-		// Retail converts coordinates * (1 / 20) to int before reducing detail.
+		// Retail converts coordinates * (1 / spacing) to int before reducing detail.
 		// Reject unrepresentable mod data instead of invoking undefined C++ casts.
 		const double maxCell = std::numeric_limits<int>::max();
 		const float firstInverse = 1.0f / out.spacing;
@@ -337,7 +381,7 @@ bool WaterGeometry::buildStandingGrid(const StandingWaterArea &area, const std::
 		const float inverse = 1.0f / out.spacing;
 		nx=int(hx*inverse)-int(lx*inverse)+1;
 		ny=int(hy*inverse)-int(ly*inverse)+1;
-		if (int64_t(nx)*ny <= 60000) break;
+		if (int64_t(nx)*ny <= maxCells) break;
 		out.spacing *= 2;
 	} while (true);
 	const float inverse = 1.0f / out.spacing;

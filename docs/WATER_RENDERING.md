@@ -60,7 +60,7 @@ flattening. The supported path includes authored environment
 perturbation, directional/specular lighting, and baseline froth. Required
 textures and malformed coefficient/effect tables produce builder errors;
 compiled TGA lookup now precedes packed JPEG so the shipped PCA basis
-textures resolve. Other technique families/LODs explicitly report their
+textures resolve. Other technique families explicitly report their
 bump approximation in water.material_stops.
 
 The mesh now follows BFME2's matched `W3DWater.cpp` allocation (RVA
@@ -86,9 +86,35 @@ crest/shallow-water froth and displaced depth alpha now accompany moving
 vertices. Culling bounds include horizontal and vertical displacement.
 Zero amplitude/frequency contributes no wave, avoiding undefined division.
 
-S-035 remains open: the high-detail choice, Godot TIME/trigonometry and terrain
-height sampling are presentation bridges, not verified target numeric/LOD
-parity. Planar reflections, shadow filtering, other PCA LODs, legacy shoreline
+Water Detail (WaterLOD, 0 Low .. 3 UltraHigh; `water_lod` of the map builder's
+options) selects, from BFME2 1.06's game.dat with RotWK inferred to match:
+
+- the grid: 20-unit cells and at most 60000 at UltraHigh, 40-unit cells and at
+  most 30000 below it (`0x483097`);
+- the material file: the authored W3D's name with `L`, then `M`, appended at Low,
+  with `M` at Medium, the first that exists, else the authored one (`0x708CA0`);
+  the game has both for many of its rivers and ponds (`wtr_Riv_pondL`,
+  `wtr_Riv_pondM`);
+- the technique: the suffixes `_L`, `_M`, none and `_U` are the levels 0 to 3. The
+  search starts at the lower of the wanted level and the authored name's own (no
+  suffix: High, or UltraHigh when that is wanted), goes down and then up
+  (`0x55288F`, called with WaterLOD from `0x708DC3`);
+- the rivers: one with a MinimumWaterLod above the level is not drawn
+  (`0x500A33`; any other name counts as -1, `0x70C7BD`).
+
+`PCA_M` (pixel blob 10, vertex blob 11) samples each of the first two basis
+textures once and uses `1.6 (mean + bases - 0.5) + 0.4 N` without normalizing it
+(`0x48103A`, `0x4812E1`): diffuse light only, crest froth times 0.75. The `_L`
+techniques share one ps_1_1 program: the environment map, moved by 0.05 times the
+raw bump texel (not moved in `BumpSpecular_L`), times the dimmed material colour,
+plus a tenth of one wave texture sample; no light and no waves in the mesh. The
+bump texel is taken as unsigned, as D3D9 reads an unsigned format (inference).
+`GlobalData + 0x5E` (WaterLOD >= High) gates the planar reflection (`0x47FD9C`,
+`0x480178`) and `+ 0x84` (ShowSoftWaterEdge) `0x475C36`; neither is ported.
+
+S-035 remains open: Godot TIME/trigonometry and terrain
+height sampling are presentation bridges, not verified target numeric
+parity. Planar reflections, shadow filtering, legacy shoreline
 texture tracks and full fog parity remain unported.
 Legacy areas without a
 WaterShader.FX material retain their explicit reported approximation.

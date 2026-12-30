@@ -54,6 +54,19 @@ PcaFrame samplePcaBasis(const PcaBasis &basis, float clientTime);
 // fx_2_0 technique names in file order. Bounds-checked; no baked content indices.
 bool readEffectTechniques(const std::vector<std::uint8_t> &bytes, std::vector<std::string> &names, std::string *error);
 
+// The static detail level's WaterLOD (GameLODManager + 0x1784): 0 Low, 1 Medium, 2 High, 3 UltraHigh. TARGET BFME2 1.06 game.dat for the three
+// functions below; RotWK, which writes the same field (RW 0x601C62), is inferred to read it alike.
+constexpr int kUltraHighWaterLOD = 3;
+// The W3D files a water area may take its material from, the first that exists wins: "<stem>L" at Low, "<stem>M" at Low and Medium, then the authored
+// file (BFME2 0x708CA0 .. 0x708D0D, the letters at 0xC07F00).
+std::vector<std::string> materialFileNames(const std::string &stem, int waterLOD);
+// The technique the effect draws with (BFME2 0x55288F; water hands it WaterLOD, 0x708DC3). The suffixes "_L", "_M", "", "_U" (0xBD3B44) are the levels
+// 0..3. The authored name's own level caps the wanted one; a name without a suffix is High, or UltraHigh when that is wanted. From there down the first
+// technique the effect has, else up from there. Empty when it has none of them.
+std::string techniqueForLOD(const std::vector<std::string> &techniques, const std::string &authored, int lod);
+// A river's MinimumWaterLod as a level, -1 for no such name (BFME2 0x70C7BD .. 0x70C7E6). The river is drawn when this is <= WaterLOD (0x500A33).
+int minimumWaterLOD(const RiverArea &river);
+
 // Wave query follows W3DWaterStandingWaveQuery.cpp (0x8026B).
 struct StandingVertex
 {
@@ -67,11 +80,12 @@ struct StandingGrid
 	std::vector<std::uint32_t> indices;
 	float spacing = 20;
 };
-// RotWK RenderableStandingWaterArea::AllocateAndFillBuffers (RW 0x482A16; BFME2 W3DWater.cpp 0x8304A), high-detail grid.
+// RotWK RenderableStandingWaterArea::AllocateAndFillBuffers (RW 0x482A16; BFME2 W3DWater.cpp 0x8304A): cells of 20 units, at most 60000, at WaterLOD
+// UltraHigh; of 40 units, at most 30000, below it (BFME2 0x483097).
 // False (and an empty grid) for fewer than 3 points, non-finite or unrepresentable coordinates, or a polygon whose
 // grid keeps no cell: the caller reports it.
 bool buildStandingGrid(const StandingWaterArea &area, const std::vector<StandingWaveArea> &waves,
-	const std::function<float(float,float)> &ground, StandingGrid &out);
+	const std::function<float(float,float)> &ground, StandingGrid &out, int waterLOD = kUltraHighWaterLOD);
 
 struct RiverStrip
 {

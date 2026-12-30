@@ -118,7 +118,7 @@ TEST_CASE("detail tiers: Shader Detail scales the object lights below High and r
 	}
 }
 
-TEST_CASE("detail tiers: BFME1's levels, which have no terrain or shader rows, keep the full tier; RotWK's record defaults still apply to RotWK")
+TEST_CASE("detail tiers: BFME1's levels, which have no model, terrain or shader rows, keep the full tier, water and horde animations; RotWK's record defaults still apply to RotWK")
 {
 	const initest::FileList bfme1 = { { "Data\\INI\\Default\\SubsystemLegend.ini", "; BFME1's legend\r\n" } };
 	const initest::FileList rotwk = { { "Data\\INI\\Default\\SubsystemLegend.ini", "; the legend\r\n" },
@@ -128,7 +128,11 @@ TEST_CASE("detail tiers: BFME1's levels, which have no terrain or shader rows, k
 	for (const std::string &options : { low, custom })
 	{
 		CAPTURE(options);
-		const StaticLODState s = appliedState(bfme1, "  UsePixelShaders = No\n  ShowProps = No\n", options);
+		const StaticLODState s = appliedState(bfme1, "  UsePixelShaders = No\n  ShowProps = No\n  AnimationDetail = Low\n", options);
+		CHECK(s.modelLOD == 3);
+		CHECK_FALSE(s.lowestModelLOD);
+		CHECK(s.animationDetail == 4);
+		CHECK(s.waterLOD == 3);
 		CHECK(terrainModeOf(s) == 2);
 		CHECK(s.shaderLOD == 2);
 		CHECK(s.shaderMaterialReplacement);
@@ -139,18 +143,18 @@ TEST_CASE("detail tiers: BFME1's levels, which have no terrain or shader rows, k
 	CHECK_FALSE(preset.shaderMaterialReplacement);
 	CHECK_FALSE(preset.showProps);
 	const StaticLODState page = appliedState(rotwk, "", custom);
+	CHECK(page.modelLOD == 0);
 	CHECK(terrainModeOf(page) == 0);
 	CHECK_FALSE(page.shaderMaterialReplacement);
 	CHECK_FALSE(page.showProps);
 }
 
-TEST_CASE("detail tiers: the Options screen greys Model, Animation and Water Detail only (S-3402)")
+TEST_CASE("detail tiers: the Options screen greys no advanced row (S-3402)")
 {
-	const bool drawn[GameLODManager::kAdvancedOptionCount] = { false, false, true, true, true, false, true, true, true };
 	for (int i = 0; i < GameLODManager::kAdvancedOptionCount; ++i)
 	{
 		CAPTURE(i);
-		CHECK(GameLODManager::advancedOptionDrawn(i) == drawn[i]);
+		CHECK(GameLODManager::advancedOptionDrawn(i));
 	}
 	CHECK_FALSE(GameLODManager::advancedOptionDrawn(-1));
 	CHECK_FALSE(GameLODManager::advancedOptionDrawn(GameLODManager::kAdvancedOptionCount));
@@ -158,6 +162,7 @@ TEST_CASE("detail tiers: the Options screen greys Model, Animation and Water Det
 	const std::size_t split = stop.find("not drawn:");
 	REQUIRE(split != std::string::npos);
 	CHECK(stop.substr(0, split).find("the terrain's technique") != std::string::npos);
-	CHECK(stop.substr(split).find("model / animation / water detail") != std::string::npos);
+	CHECK(stop.substr(0, split).find("Water Detail's grid") != std::string::npos);
+	CHECK(stop.substr(split).find("the water's reflections and soft edge") != std::string::npos);
 	CHECK(stop.substr(split).find("the lower techniques of the FX materials") != std::string::npos); // what Shader Detail still leaves out
 }
