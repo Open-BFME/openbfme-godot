@@ -7,6 +7,7 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "Common/Thing/KindOfTokens.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/WeaponState.h"
 #include "GameLogic/Locomotor.h"
@@ -534,6 +535,7 @@ void AIGroup::groupScatter(CommandSourceType source)
 	// but excludes held objects. Retail multiplies each sum by the reciprocal.
 	Coord2D center{};
 	int count = 0;
+	static const int rampage = CombatNames::weaponSetBit("RAMPAGE");
 	std::vector<PartitionHit> movers;
 	movers.reserve(m_members.size());
 	for (Object *o : m_members)
@@ -546,7 +548,10 @@ void AIGroup::groupScatter(CommandSourceType source)
 		center.x = SimMath::addf32(center.x, p.x);
 		center.y = SimMath::addf32(center.y, p.y);
 		++count;
-		if (!o->isKindOfName("IMMOBILE"))
+		// Check the move gates (RW 0x667174, RW 0x66B3FD) before releasing any
+		// reservations. aiMoveToPosition still performs the actual command acceptance.
+		if (o->getAIUpdateInterface()->allowedToRespondToCommand(source, 0) && GarrisonRules::isMobile(*o) &&
+			!BitFlagsTest(o->getWeaponSetFlags(), (size_t)rampage))
 		{
 			movers.push_back({ o, 0.0f });
 		}
