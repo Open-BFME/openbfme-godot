@@ -616,12 +616,15 @@ def test_the_real_workflow_passes_the_policy():
     ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1", "actions/checkout@3d3c42e5", "an action not pinned"),
     ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1", "docker://alpine:3", "an action not pinned"),
     ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: self-hosted\n    timeout-minutes: 5", "a self-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [ubuntu-24.04, gpu]\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: the-build-box\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-4vcpu-ubuntu-2404\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", '"runs-on": blacksmith-4vcpu-ubuntu-2404\n    timeout-minutes: 5', "runs-on is not one GitHub-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [ubuntu-24.04]\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: ${{ inputs.runner }}\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [ubuntu-24.04, gpu]\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: the-build-box\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-4vcpu-ubuntu-2404\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", '"runs-on": blacksmith-4vcpu-ubuntu-2404\n    timeout-minutes: 5', "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [ubuntu-24.04]\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: ${{ inputs.runner }}\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: ubuntu-24.04-16core\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: macos-15-xlarge\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: the-build-box\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5", "the key 'runs-on' is written twice"),
 ])
 def test_each_workflow_rule_catches_its_mutation(old, new, why):
     assert old in PR_YML, old

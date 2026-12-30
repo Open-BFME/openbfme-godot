@@ -1607,7 +1607,7 @@ anything is pushed (also by `--plan`) and on every pull request. The rules:
   `issue_comment`);
 - there is no `secrets.` reference, no write or `id-token` permission, and the top-level permissions are exactly `contents: read`;
 - every action is pinned by its full commit sha;
-- runners are GitHub-hosted only.
+- runners are GitHub's free standard ones only: `ubuntu-24.04`, `windows-2025` and `macos-15`.
 
 ### Hosted pull request CI (PUBLICCI-1)
 

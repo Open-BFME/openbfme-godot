@@ -16,8 +16,8 @@ a secret, write to the repository or run on a private machine must never get the
   * no `secrets.` reference at all (GITHUB_TOKEN included), no `id-token`, no `: write` permission anywhere, and a top-level
     `permissions:` block that is exactly `contents: read`;
   * every `uses:` names an action by its full 40-hex commit sha (a tag can be moved) or a local `./` path;
-  * GitHub-hosted runners only (`runs-on: ubuntu-*`, `windows-*`, `macos-*`): a `self-hosted` label or any other runner name is refused (it
-    would name a private machine, or a paid runner service: GitHub's own are free for a public repository).
+  * GitHub's free standard runners only (`runs-on:` is one of RUNNERS): any other name is refused (it would name a private machine, a paid
+    runner service or one of GitHub's larger runners, which are billed for a public repository too).
 The checks read the YAML as text, line by line, and are deliberately stricter than YAML: a construct they cannot read (a flow-style
 `on: [..]` with a refused trigger, a `uses:` in a form they do not know) fails.
 Lane SIGNKMS-1, RELGH-2: ONE exception, the release workflow (.github/workflows/release.yml, RELEASE_WORKFLOW): the job that signs a
@@ -63,7 +63,8 @@ REFUSED_TRIGGERS = ("pull_request_target", "workflow_run", "issue_comment")
 ALLOWED_TRIGGERS = ("pull_request", "merge_group", "push", "workflow_dispatch")
 USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)\s*(?:#.*)?$")
 PINNED = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}")
-HOSTED = re.compile(r"(?:ubuntu|windows|macos)-[a-z0-9.-]+")
+# GitHub's standard runners, free for a public repository. Its larger ones have similar names (macos-15-xlarge) and are billed
+RUNNERS = ("ubuntu-24.04", "windows-2025", "macos-15")
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
 REUSABLE_WORKFLOW = ".github/workflows/release-package.yml"
 SECRETS_KEY = re.compile(r"^\s*(?:-\s+)?[\"']?secrets[\"']?\s*:")
@@ -158,6 +159,27 @@ def crash_key_problems(path: str, text: str) -> tuple[list[str], set[int]]:
     return probs, (set() if probs else allowed)
 
 
+def _load_yaml(text: str):
+    """yaml.safe_load, but a key written twice in one mapping is an error: PyYAML would keep the last value and hide the first from every rule"""
+    import yaml
+
+    class Loader(yaml.SafeLoader):
+        pass
+
+    def mapping(loader, node):
+        seen = set()
+        for key, _ in node.value:
+            if not isinstance(key, yaml.ScalarNode):
+                continue
+            if key.value in seen:
+                raise yaml.constructor.ConstructorError(None, None, f"the key {key.value!r} is written twice", key.start_mark)
+            seen.add(key.value)
+        return loader.construct_yaml_map(node)
+
+    Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)
+    return yaml.load(text, Loader=Loader)
+
+
 def yaml_problems(path: str, text: str, kind: str = "workflow") -> list[str]:
     """the file must load as a YAML mapping; PyYAML missing is a failure (fail closed), not a skip"""
     try:
@@ -165,7 +187,7 @@ def yaml_problems(path: str, text: str, kind: str = "workflow") -> list[str]:
     except ImportError:
         return [f"{path}: PyYAML is not installed, so the file cannot be checked to parse as YAML (pip install PyYAML)"]
     try:
-        doc = yaml.safe_load(text)
+        doc = _load_yaml(text)
     except yaml.YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         where = f":{mark.line + 1}:{mark.column + 1}" if mark else ""
@@ -179,7 +201,7 @@ def yaml_problems(path: str, text: str, kind: str = "workflow") -> list[str]:
 
 
 def runner_problems(path: str, text: str) -> list[str]:
-    """every job names one GitHub-hosted runner; read from the parsed YAML, so a quoted key, a list or an expression is refused too"""
+    """every job names one of RUNNERS; read from the parsed YAML, so a quoted key, a list or an expression is refused too"""
     try:
         import yaml
         doc = yaml.safe_load(text)
@@ -190,9 +212,8 @@ def runner_problems(path: str, text: str) -> list[str]:
     for name, job in (jobs.items() if isinstance(jobs, dict) else ()):
         if not isinstance(job, dict) or "uses" in job:
             continue   # a job that calls a workflow has no runner of its own (reusable_problems)
-        runner = job.get("runs-on")
-        if not isinstance(runner, str) or not HOSTED.fullmatch(runner):
-            probs.append(f"{path}: job {name}: runs-on is not one GitHub-hosted runner (ubuntu-*, windows-*, macos-*): {runner!r}")
+        if job.get("runs-on") not in RUNNERS:
+            probs.append(f"{path}: job {name}: runs-on is not one of GitHub's free runners ({', '.join(RUNNERS)}): {job.get('runs-on')!r}")
     return probs
 
 
