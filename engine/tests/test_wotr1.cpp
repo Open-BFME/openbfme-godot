@@ -433,6 +433,8 @@ LivingWorldRegionCampaign Realms
 		MapName = "MAP D"
 	End
 End
+LivingWorldCampaign NoScenario
+End
 LivingWorldCampaign RealmScenario
 	Scenario
 		RegionCampaign = Realms
@@ -452,6 +454,7 @@ End
 	const LivingWorldShellInfo info = LivingWorldShellInfo::fromStores(s);
 	REQUIRE(info.scenarios.size() == 1);
 	REQUIRE(info.regionCampaigns.size() == 1);
+	CHECK(info.scenarios[0].campaignIndex == 1); // RW 0x7B9605 counts the campaigns without a Scenario too
 	auto realm = [&](int region) { return LivingWorldStartRealm::of(info.scenarios[0], info.regionCampaigns[0], region); };
 	CHECK(realm(2).regions == std::vector<int>{ 2, 0 }); // C: its set in the set's order, whose StartRegion is A
 	CHECK(realm(2).home == 0);

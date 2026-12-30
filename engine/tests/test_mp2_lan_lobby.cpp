@@ -161,6 +161,16 @@ TEST_CASE("shellfb1: the LAN browser is not a host and retains preview controls 
 	REQUIRE(screen->mapListWindow());
 	CHECK_FALSE(screen->mapListWindow()->winIsHidden());
 	CHECK(*fx.wm->aptText("APT:CurrentMapName") != "");
+	lan->requestSlotOptions(LANAPI::kKeep, LANAPI::kKeep, LANAPI::kKeep, 1, LANAPI::kKeep);
+	fx.tick(5);
+	REQUIRE(screen->setup()->info().slots[0].startPos == 1);
+	SkirmishGameInfo resumed = lan->currentGame()->info; // a saved war staged in this room
+	resumed.gameMode = 1;
+	resumed.resumeSave = "0123456789abcdef0123456789abcdef";
+	resumed.resumeHash = 1234;
+	REQUIRE(lan->hostSetOptions(resumed));
+	fx.tick(5);
+	REQUIRE(screen->setup()->info().resumed());
 	REQUIRE(fx.wm->invokeCallback("AptLanLobby::OnCancelBttn", ""));
 	REQUIRE(run(1));
 	CHECK(hostMode() == "0");
@@ -170,6 +180,13 @@ TEST_CASE("shellfb1: the LAN browser is not a host and retains preview controls 
 	// issue #762: the map of the game made before is not left in the lobby
 	REQUIRE(fx.wm->aptText("APT:CurrentMapName"));
 	CHECK(*fx.wm->aptText("APT:CurrentMapName") == "");
+	// another game: the host's start of the one before is gone with it (a new LANGameInfo), the seat is random again
+	REQUIRE(fx.wm->invokeCallback("AptLanLobby::OnCreateGameBttn", ""));
+	REQUIRE(run(4));
+	REQUIRE(lan->currentGame());
+	CHECK(lan->currentGame()->info.slots[0].startPos == -1);
+	CHECK_FALSE(lan->currentGame()->info.resumed());
+	CHECK(lan->currentGame()->info.resumeHash == 0);
 }
 
 TEST_CASE("edition1 retail: a join refused because the host plays the other game edition says so in the join box; another refusal keeps the game's text")

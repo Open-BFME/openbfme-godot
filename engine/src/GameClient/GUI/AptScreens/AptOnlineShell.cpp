@@ -2603,6 +2603,9 @@ void AptOnlineShell::update()
 			m_selectedMap.clear();
 		}
 		info.slots[0].state = SLOT_PLAYER;
+		info.slots[0].startPos = -1; // a new game: no start of the game before (as the LAN lobby's)
+		info.resumeSave.clear(); // nor its saved war
+		info.resumeHash = 0;
 		for (int s = 1; s < MAX_SLOTS; ++s)
 		{
 			info.slots[s] = SkirmishGameSlot(); // closed
