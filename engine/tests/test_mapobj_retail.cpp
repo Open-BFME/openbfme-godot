@@ -12,7 +12,10 @@
 #include "GameClient/MapUtil.h"
 #include "GameLogic/Object/RetailObjectWorld.h"
 #include "GameLogic/Map/TerrainLogic.h"
+#include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DTreeDraw.h"
 #include "GameEngineDevice/Win32Device/Common/Win32BIGFileSystem.h"
+#include "Libraries/WWVegas/WW3D2/assetmgr.h"
+#include "Libraries/WWVegas/WW3D2/meshrender.h"
 #include "MapCorpusUtil.h"
 #include "RetailTestMount.h"
 
@@ -117,6 +120,87 @@ TEST_CASE("mapobj retail: the object world loads every retail template with type
 	}
 	CHECK(rawPerClass.empty());
 	std::printf("  info: object world loaded in %.1f s, %zu templates\n", s.world->loadSeconds(), s.world->things().templateCount());
+}
+
+TEST_CASE("mapobj retail: the ground plates of W3DFloorDraw are single classic meshes, three of them with an opaque shader the floor buffer ignores")
+{
+	if (!haveWorld())
+	{
+		return;
+	}
+	SharedWorld &s = shared();
+	std::set<std::string> names;
+	for (const ThingTemplate *t : s.world->things().templates())
+	{
+		for (const ThingTemplate::Nugget &n : t->drawModules().nuggets())
+		{
+			const W3DFloorDrawModuleData *floor = dynamic_cast<const W3DFloorDrawModuleData *>(n.data.get());
+			if (floor && !floor->m_modelName.empty())
+			{
+				names.insert(AsciiStringUtil::lowered(floor->m_modelName));
+			}
+		}
+	}
+	ArchiveW3DFileSource source(*s.mount->fs);
+	WW3DAssetManager assets(source);
+	std::vector<std::string> opaque, depthWriters, sorted, odd;
+	size_t drawn = 0;
+	for (const std::string &name : names)
+	{
+		const RenderObjPrototype *proto = assets.Create_Render_Obj(name, nullptr);
+		if (!proto)
+		{
+			continue; // a model the archives do not have
+		}
+		++drawn;
+		size_t surfaces = 0;
+		for (const RenderSubObject &sub : proto->SubObjects)
+		{
+			MeshRenderData data;
+			if (sub.Type != RenderSubObject::SUB_MESH || !sub.Mesh || !Build_Mesh_Render_Data(*sub.Mesh, data, nullptr))
+			{
+				continue;
+			}
+			for (const MeshDrawSurface &surf : data.Surfaces)
+			{
+				++surfaces;
+				if (surf.Kind != MATERIAL_CLASSIC || !surf.Stage[0].HasTexture || surf.Stage[1].HasTexture)
+				{
+					odd.push_back(name);
+				}
+				if (surf.State.Blend == W3D_GODOT_BLEND_OPAQUE)
+				{
+					opaque.push_back(name);
+				}
+				if (surf.State.NeverDraws || surf.Sorted || surf.SortLevel != 0)
+				{
+					sorted.push_back(name);
+				}
+				if (surf.State.DepthWrite)
+				{
+					depthWriters.push_back(name);
+				}
+			}
+			Apply_Floor_Draw_Order(data);
+			for (const MeshDrawSurface &surf : data.Surfaces)
+			{
+				CHECK_FALSE(surf.State.NeverDraws);
+				CHECK_FALSE(surf.Sorted);
+				CHECK(surf.SortLevel == 0);
+			}
+		}
+		if (surfaces != 1)
+		{
+			odd.push_back(name);
+		}
+	}
+	std::printf("  info: %zu floor models named, %zu in the archives, %zu write depth\n", names.size(), drawn, depthWriters.size());
+	for (const std::string &n : odd) std::printf("  info: odd floor %s\n", n.c_str());
+	CHECK(odd.empty());
+	CHECK(opaque == std::vector<std::string>{ "fbentmoot_bib", "kbbtltwr_bib", "kbmill_bib" }); // ElvenEntMoot, AngmarSentryTower_Independent, AngmarMill
+	CHECK(sorted.size() == 121); // SortLevel or the sort flag, which the floor buffer does not read
+	CHECK(drawn == 135);
+	CHECK(depthWriters.size() == 14); // the three (the Entmoot also tests alpha) and eleven blended ones with an alpha test
 }
 
 TEST_CASE("mapobj retail: the object loop over all 181 maps explains every object and agrees with the MAP-1 survey")

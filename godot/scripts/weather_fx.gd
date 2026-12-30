@@ -29,6 +29,7 @@ const RAIN_DROPS := 8000
 const SNOW_FLAKES := 4500
 const SNOW_OPACITY := 0.6
 const SNOW_GUST := 1.0
+const RENDER_PRIORITY := 48 # BatchOrder::kWeatherPriority (ParticleDraw.h): over the particles drawn at once, under the sorted ones
 const WeatherBox := preload("res://scripts/weather_box.gd")
 # the logic's weather (GlobalWeatherSystem, WeatherData order RW 0xC22CF8)
 const W_NONE := 0
@@ -107,6 +108,7 @@ func setup(world: Node3D, camera: Camera3D, audio: Node = null, only: PackedStri
 	_mist_node.mesh = plane
 	var mm := ShaderMaterial.new()
 	mm.shader = load("res://shaders/weather_mist.gdshader")
+	mm.render_priority = RENDER_PRIORITY
 	_mist_node.material_override = mm
 	_mist_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_mist_node.visible = false
@@ -119,6 +121,7 @@ func setup(world: Node3D, camera: Camera3D, audio: Node = null, only: PackedStri
 	_bolt_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_bolt_mat.no_depth_test = false
 	_bolt_mat.vertex_color_use_as_albedo = true
+	_bolt_mat.render_priority = RENDER_PRIORITY
 	_bolt.material_override = _bolt_mat
 	_bolt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_bolt.visible = false
@@ -155,6 +158,7 @@ func _particles(count: int, snow: bool) -> MultiMeshInstance3D:
 	node.multimesh = mm
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/weather_rain.gdshader")
+	mat.render_priority = RENDER_PRIORITY
 	mat.set_shader_parameter("snow", snow)
 	if snow:
 		mat.set_shader_parameter("fall_speed", 38.0)

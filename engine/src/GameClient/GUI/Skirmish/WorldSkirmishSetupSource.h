@@ -30,6 +30,7 @@ public:
 	int mapContentsMask(const MapCacheEntry &map) const override;
 	bool fileExists(const std::string &path) const override;
 	bool hasFileSystem() const override { return m_fs != nullptr; }
+	std::string userMapFolder() const override;
 
 private:
 	ArchiveFileSystem *m_fs = nullptr;

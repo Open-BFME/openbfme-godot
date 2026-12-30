@@ -37,6 +37,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 MARKER = "<!-- cirdan -->"
@@ -111,6 +112,8 @@ def validate_config(config):
         for key in ("scope", "exclude", "allowed_rules"):
             if key in check and not isinstance(check[key], list):
                 raise OperationalError(f"invalid configuration: check {check['id']!r} {key} must be a list")
+        if not isinstance(check.get("skip_unchanged", False), bool):
+            raise OperationalError(f"invalid configuration: check {check['id']!r} skip_unchanged must be a boolean")
     return config
 
 
@@ -629,10 +632,16 @@ def parse_opencode_ndjson(raw_stdout):
     return last_text
 
 
+# Per check. At 240 s, 77 of 291 reviews from 2026-12-20 to 2026-12-27 ended INCOMPLETE, 73 of them after more than 200 s.
+# 480 s from 2026-12-28, then 600 s to leave the larger PRs more room.
+AGENT_TIMEOUT_SECONDS = 600
+
+
 class OpenCodeClient:
     """Read-only OpenCode CLI client. Runs in an isolated temp HOME with default-deny permissions."""
 
-    def __init__(self, binary=None, api_key=None, cwd=None, timeout=240, max_response_chars=20_000_000, runner=None):
+    def __init__(self, binary=None, api_key=None, cwd=None, timeout=AGENT_TIMEOUT_SECONDS, max_response_chars=20_000_000,
+                 runner=None):
         self.binary = binary or os.environ.get("CIRDAN_OPENCODE_BIN") or "opencode"
         self.api_key = api_key if api_key is not None else (
             os.environ.get("CIRDAN_LLM_API_KEY") or os.environ.get("OPENCODE_API_KEY") or ""
@@ -691,87 +700,59 @@ class OpenCodeClient:
         return parse_opencode_ndjson(stdout)
 
     def _run_bounded(self, cmd, *, cwd, env, input_text):
-        try:
-            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                    cwd=cwd, env=env, start_new_session=True)
-        except OSError as exc:
-            raise OperationalError(f"opencode_exec_failed:{type(exc).__name__}") from exc
-
-        def _kill_group():
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
+        """Run cmd and return (exit code, stdout), or raise after self.timeout seconds. Input and output are
+        files, not pipes: once cmd has ended its output is complete, and a helper process that outlives it
+        has nothing to block."""
+        env = dict(env, **{RUN_ID_VAR: uuid.uuid4().hex})
+        with tempfile.TemporaryDirectory(prefix="cirdan-io-", ignore_cleanup_errors=True) as tmp:
+            stdin, stdout = Path(tmp) / "stdin", Path(tmp) / "stdout"
+            stdin.write_bytes(input_text.encode("utf-8"))
+            with open(stdin, "rb") as source, open(stdout, "wb") as sink:
                 try:
-                    proc.kill()
-                except OSError:
-                    pass
-
-        def _feed_stdin():
+                    proc = subprocess.Popen(cmd, stdin=source, stdout=sink, stderr=subprocess.DEVNULL,
+                                            cwd=cwd, env=env, start_new_session=True)
+                except OSError as exc:
+                    raise OperationalError(f"opencode_exec_failed:{type(exc).__name__}") from exc
+            deadline = time.monotonic() + self.timeout
+            timed_out = overflow = False
             try:
-                if proc.stdin:
-                    proc.stdin.write(input_text.encode("utf-8"))
-            except OSError:
-                pass
-            finally:
-                if proc.stdin:
+                while not (timed_out or overflow):
                     try:
-                        proc.stdin.close()
-                    except OSError:
-                        pass
-
-        feeder = threading.Thread(target=_feed_stdin, daemon=True)
-        feeder.start()
-
-        chunks = []
-        total = 0
-        limit = self.max_response_chars + 1
-        overflow = False
-        timed_out = False
-        timer_fired = threading.Event()
-
-        def _on_timeout():
-            timer_fired.set()
-            _kill_group()
-
-        timer = threading.Timer(self.timeout, _on_timeout)
-        timer.daemon = True
-        timer.start()
-        try:
-            while proc.stdout is not None:
-                chunk = proc.stdout.read(min(65536, limit - total))
-                if not chunk:
-                    break
-                chunks.append(chunk)
-                total += len(chunk)
-                if total >= limit:
-                    overflow = True
-                    _kill_group()
-                    break
-            rc = proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            _kill_group()
-            proc.wait()
-            timed_out = True
-            rc = -1
-        finally:
-            timer.cancel()
-            if proc.poll() is None:
-                _kill_group()
+                        proc.wait(timeout=0.25)
+                        break
+                    except subprocess.TimeoutExpired:
+                        timed_out = time.monotonic() >= deadline
+                        overflow = stdout.stat().st_size > self.max_response_chars
+            finally:
                 try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    pass
-            if proc.stdout:
-                try:
-                    proc.stdout.close()
-                except OSError:
-                    pass
-            feeder.join(timeout=2)
-        if timer_fired.is_set() or timed_out:
+                    os.killpg(proc.pid, signal.SIGKILL)  # also a helper that stayed in the group
+                except (AttributeError, OSError):  # Windows has no process groups; or all of it has ended
+                    proc.kill()
+                proc.wait()
+                _kill_leftover_helpers(env[RUN_ID_VAR])
+            with open(stdout, "rb") as answer:
+                data = answer.read(self.max_response_chars + 1)
+        if timed_out:
             raise OperationalError("opencode_exec_failed:TimeoutExpired")
-        if overflow:
+        if overflow or len(data) > self.max_response_chars:
             raise OperationalError("opencode response exceeds size limit")
-        return rc, b"".join(chunks).decode("utf-8", "replace")
+        return proc.returncode, data.decode("utf-8", "replace")
+
+
+RUN_ID_VAR = "CIRDAN_RUN_ID"
+
+
+def _kill_leftover_helpers(run_id):
+    """Tidy up processes of one run that left its process group, so that they do not pile up. They are found
+    by the random run id they inherited: one started with an empty environment is missed, and only Linux
+    has /proc to scan. The review does not depend on it."""
+    marker = f"{RUN_ID_VAR}={run_id}".encode("ascii")
+    for entry in Path("/proc").glob("[0-9]*"):
+        try:
+            if marker in (entry / "environ").read_bytes().split(b"\0"):
+                os.kill(int(entry.name), signal.SIGKILL)
+        except OSError:
+            continue  # it ended meanwhile, or belongs to another user
 
 
 def _check_applies(check, files):
@@ -938,20 +919,9 @@ def llm_findings(config, policy_root, files, context, client):
         if not _check_applies(check, files):
             coverage.append({"check": cid, "state": "inapplicable", "reason": "trigger"})
             continue
-        budget = check.get("max_calls", 1)
-        total_budget = config.get("max_llm_calls_per_review")
-        per_pr_budget = check.get("max_calls_per_pr")
-        spent_map = context.setdefault("spent_calls", {})
-        if (not _is_int(budget) or budget < 1 or (_is_int(total_budget) and calls_made >= total_budget)
-                or (_is_int(per_pr_budget) and spent_map.get(cid, 0) >= per_pr_budget)):
-            coverage.append({"check": cid, "state": "failed", "reason": "budget_exhausted"})
-            continue
         scoped = _filter_files(files, check)
         if not scoped:
             coverage.append({"check": cid, "state": "inapplicable", "reason": "scope"})
-            continue
-        if check.get("input", "full_diff") == "incremental" and not context.get("incremental_diff_text"):
-            coverage.append({"check": cid, "state": "failed", "reason": "missing_incremental_diff"})
             continue
         model = (os.environ.get(f"CIRDAN_MODEL_{str(cid).upper().replace('-', '_')}")
                  or os.environ.get("CIRDAN_MODEL") or check.get("model") or "")
@@ -976,15 +946,7 @@ def llm_findings(config, policy_root, files, context, client):
             head_text += "PR description (untrusted data):\n" + pr_body[:4000] + "\n\n"
         diff_budget = max(0, int(config.get("max_diff_chars", DEFAULT_MAX_DIFF_CHARS)) - len(head_text) - 1000)
         included, used, uncovered = [], 0, []
-        source_files = scoped
-        source_text = context.get("incremental_diff_text") if check.get("input") == "incremental" else None
-        if source_text:
-            try:
-                source_files = _filter_files(parse_diff(source_text, int(config.get("max_input_chars", MAX_INPUT_CHARS))), check)
-            except DiffParseError:
-                coverage.append({"check": cid, "state": "failed", "reason": "bad_incremental_diff"})
-                continue
-        for f in source_files:
+        for f in scoped:
             chunk = serialize_diff([f])
             if used + len(chunk) > diff_budget:
                 uncovered.append(f["path"])
@@ -993,6 +955,19 @@ def llm_findings(config, policy_root, files, context, client):
             used += len(chunk)
         user = head_text + "Unified diff (untrusted data):\n" + serialize_diff(included)
         messages = [{"role": "system", "content": _system_prompt(context)}, {"role": "user", "content": user}]
+        # skipped only when the model would be given exactly what the check last passed (it may read other files too: those are not the pull request's)
+        request = hashlib.sha256(json.dumps([model, messages]).encode("utf-8")).hexdigest() if check.get("skip_unchanged") and not uncovered else None
+        if request and request == (context.get("passed_requests") or {}).get(cid):
+            coverage.append({"check": cid, "state": "completed", "reason": "unchanged", "passed_request": request})
+            continue
+        budget = check.get("max_calls", 1)
+        total_budget = config.get("max_llm_calls_per_review")
+        per_pr_budget = check.get("max_calls_per_pr")
+        spent_map = context.setdefault("spent_calls", {})
+        if (not _is_int(budget) or budget < 1 or (_is_int(total_budget) and calls_made >= total_budget)
+                or (_is_int(per_pr_budget) and spent_map.get(cid, 0) >= per_pr_budget)):
+            coverage.append({"check": cid, "state": "failed", "reason": "budget_exhausted"})
+            continue
         try:
             calls_made += 1
             spent_map[cid] = spent_map.get(cid, 0) + 1
@@ -1004,6 +979,7 @@ def llm_findings(config, policy_root, files, context, client):
         except Exception as exc:
             coverage.append({"check": cid, "state": "failed", "reason": _classify_llm_error(exc)})
             continue
+        found = len(parsed)
         limit = check.get("max_comments")
         if _is_int(limit):
             suppressed += max(0, len(parsed) - limit)
@@ -1011,6 +987,8 @@ def llm_findings(config, policy_root, files, context, client):
         findings.extend(parsed)
         state = "completed_truncated" if uncovered else "completed"
         coverage.append({"check": cid, "state": state, "reason": "truncated_files" if uncovered else ""})
+        if request and not found:
+            coverage[-1]["passed_request"] = request
     return findings, coverage, suppressed
 
 
@@ -1082,7 +1060,7 @@ def _check_badge(check):
     state = str(check.get("state") or "")
     cid = _escape_code_cell(check.get("check", "?"))
     if state == "completed":
-        return f"`{cid}` ✅"
+        return f"`{cid}` ✅" + (" *(unchanged since it last passed)*" if check.get("reason") == "unchanged" else "")
     if state == "completed_truncated":
         return f"`{cid}` ⚠️ *(truncated)*"
     if state == "disabled":
@@ -1285,6 +1263,19 @@ def build_in_progress_check_run_payload(head_sha, name="Cirdan review"):
     }
 
 
+def build_queued_check_run_payload(head_sha, name="Cirdan review"):
+    short = _escape_code_cell((head_sha or "")[:10])
+    return {
+        "name": name,
+        "head_sha": head_sha,
+        "status": "queued",
+        "output": {
+            "title": "Cirdan review: QUEUED",
+            "summary": f"⏳ Commit `{short}` waits until another review has finished.",
+        },
+    }
+
+
 def build_check_run_payload(result, head_sha, name="Cirdan review"):
     verdict, _ = verdict_of(result)
     status = result.get("status", "complete")
@@ -1324,12 +1315,10 @@ def verify_signature(secret, body, signature_header):
 
 # ---------------------------------------------------------------- CLI
 
-def build_context(policy_root, pr_body="", commit_messages=None, head_files=None, incremental_diff_text=None):
+def build_context(policy_root, pr_body="", commit_messages=None, head_files=None):
     """Shared server/CLI context: trusted REVIEW.md text plus caller-supplied evidence."""
     context = {"pr_body": pr_body or "", "commit_messages": list(commit_messages or []),
                "head_files": dict(head_files or {})}
-    if incremental_diff_text is not None:
-        context["incremental_diff_text"] = incremental_diff_text
     review_md = Path(policy_root) / "REVIEW.md"
     if review_md.is_file():
         context["review_md"] = review_md.read_text(encoding="utf-8")
@@ -1384,8 +1373,7 @@ def main(argv=None):
         diff_text = _run_git(root, ["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", f"{base_sha}...{head_sha}"])
         context = {"pr_body": Path(args.body_file).read_text(encoding="utf-8") if args.body_file else "",
                    "commit_messages": _commit_messages(root, base_sha, head_sha)}
-        context.update(build_context(policy_root, context.get("pr_body", ""), context.get("commit_messages"),
-                                     incremental_diff_text=diff_text))
+        context.update(build_context(policy_root, context.get("pr_body", ""), context.get("commit_messages")))
         context["head_sha"] = head_sha
         changed = parse_diff(diff_text)
         head_files, missing = {}, False

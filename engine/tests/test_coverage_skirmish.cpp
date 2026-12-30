@@ -10,6 +10,7 @@
 #include "GameClient/GUI/ShellServices.h"
 #include "GameClient/GUI/WindowManager.h"
 #include "GameClient/GUI/Skirmish/SkirmishGameRecord.h"
+#include "GameEngineDevice/Win32Device/Common/Win32BIGFileSystem.h"
 
 #include <algorithm>
 #include <map>
@@ -52,6 +53,8 @@ struct Maps : SkirmishSetupSource
 	std::vector<SkirmishColor> colorEntries;
 	std::vector<MapCacheEntry> entries;
 	std::set<std::string> files;
+	std::string userFolder;
+	std::string userMapFolder() const override { return userFolder; }
 	const std::vector<SkirmishFaction> &factions() const override { return factionEntries; }
 	const std::vector<SkirmishColor> &colors() const override { return colorEntries; }
 	const std::vector<MapCacheEntry> &maps() const override { return entries; }
@@ -367,6 +370,45 @@ TEST_CASE("coverage1: invalid saved lobby record reports parse error and preserv
 	CHECK(fx.screen->restoredGame().empty());
 	CHECK(fx.note("skirmish-kept-game"));
 	CHECK(fx.screen->setup()->info().mapName == fx.maps.entries[1].name);
+}
+
+// issue #627 (S-5160): with the BFME2 menu style the shell reads its own archives, which have no user maps folder; the map list's archives have it
+TEST_CASE("user maps: the lobby finds the map of a profile kept with its disk path although the shell's archives have no user maps folder")
+{
+	Fixture fx(true, false);
+	Win32BIGFileSystem shellArchives;
+	REQUIRE(shellArchives.localFolder().empty());
+	fx.env.fileSystem = &shellArchives;
+	fx.maps.userFolder = "D:\\Data\\Maps";
+	MapCacheEntry ford = fx.maps.entries[2];
+	ford.name = ford.rawName = "userdata/maps/ford/ford.map";
+	ford.displayName = u"ford";
+	ford.isOfficial = false;
+	ford.isUserMap = true;
+	fx.maps.entries.push_back(ford);
+	fx.push();
+	fx.selectMap(ford.name);
+	REQUIRE(fx.screen->setup()->info().mapName == ford.name);
+	// another profile: Alpha's game is kept
+	REQUIRE(fx.profiles.add(u"Bravo"));
+	fx.command("AptSkirmish::OnChangeProfileMenu");
+	GadgetListBoxSetSelected(fx.screen->profileListWindow(), 1);
+	fx.command("AptSkirmish::OnChangeProfile");
+	REQUIRE(fx.profiles.current() == u"Bravo");
+	REQUIRE(fx.screen->setup()->info().mapName != ford.name);
+	REQUIRE(fx.profiles.setCurrent(u"Alpha"));
+	const std::string record = fx.profiles.profileValue(0, "GameInfo");
+	REQUIRE_FALSE(record.empty());
+	REQUIRE(fx.profiles.profileValue(0, "Map") == "userdata\\maps\\ford\\ford.map");
+
+	fx.profiles.setProfileValue(0, "Map", "d:\\data\\maps\\ford\\ford.map"); // as a build before the portable names wrote it
+	REQUIRE(fx.profiles.setCurrent(u"Bravo"));
+	fx.command("AptSkirmish::OnChangeProfileMenu");
+	GadgetListBoxSetSelected(fx.screen->profileListWindow(), 0);
+	fx.command("AptSkirmish::OnChangeProfile");
+	REQUIRE(fx.profiles.current() == u"Alpha");
+	CHECK(fx.screen->restoredGame() == record);
+	CHECK(fx.screen->setup()->info().mapName == ford.name);
 }
 
 TEST_CASE("coverage1: map sorting selection and invalid rows use native listbox")

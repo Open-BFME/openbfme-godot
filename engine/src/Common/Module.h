@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // Module types, interface masks and ModuleData, ported from ZH Include/Common/Module.h with the
 // RotWK registry facts (RW = RotWK game.dat, caveat S-001).
