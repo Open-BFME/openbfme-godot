@@ -66,7 +66,7 @@ public:
 	size_t dependencyUpdates() const { return m_dependencyUpdates; } ///< lane COMBAT-4 (RW 0x4BF2D8)
 	size_t liveCount() const { return m_live; }
 	// S-561: the drawable is gone with its object, its picture is not: the building died in the fog and the viewer still remembers it. Its "destroyed"
-	// event comes when a presented snapshot no longer lists the ghost
+	// event comes with the first presented snapshot that does not list the ghost (at once for a building that died in sight)
 	bool isOrphanGhost(DrawableID id) const;
 	// ids are 1, 2, 3 ... in creation order; a destroyed id is never reused. Slot 0 is unused.
 	size_t slotCount() const { return m_slots.size(); }

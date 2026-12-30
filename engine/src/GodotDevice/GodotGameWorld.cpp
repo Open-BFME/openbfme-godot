@@ -2048,8 +2048,26 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	Drawable *d = m_game->drawables().find((DrawableID)id);
 	if (!d)
 	{
-		if (v.ghost && m_game->drawables().isOrphanGhost((DrawableID)id))
+		if ((v.ghost || m_shroudDrawn) && m_game->drawables().isOrphanGhost((DrawableID)id))
 		{
+			if (!v.ghost)
+			{
+				// it became fogged and died between two presented snapshots: its last drawn pose is the picture (animKeyValid: the posed branch, a model draw)
+				v.ghost = true;
+				v.fogLook = true;
+				for (EntryView &ev : v.entries)
+				{
+					ev.ghost = ev.animKeyValid;
+					if (ev.ghost && ev.instance >= 0)
+					{
+						dyn->set_instance_fogged(ev.instance, true);
+						dyn->set_instance_tint(ev.instance, Vector3());
+						dyn->set_instance_occlusion(ev.instance, false, 0);
+					}
+				}
+			}
+			v.occlusionRec = nullptr;
+			v.occlusionEligible = 0;
 			// S-561: the building died in the fog; its models stay as they are, what was still live (a floor) goes with it
 			v.siteVisible = false;
 			for (EntryView &ev : v.entries)

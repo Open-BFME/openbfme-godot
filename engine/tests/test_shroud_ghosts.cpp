@@ -12,6 +12,7 @@
 #include "GameClient/DrawableGhost.h"
 #include "GameClient/DrawableManager.h"
 #include "GameClient/LogicSnapshot.h"
+#include "GameClient/StealthLook.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/System/ShroudManager.h"
 
@@ -188,6 +189,14 @@ TEST_CASE("drawable ghost: the picture is taken when the status becomes FOGGED a
 	observer.update(true, clear, false, 2);
 	observer.update(true, fogged, false, 2);
 	CHECK(observer.active);
+
+	// the object dies: its picture stands, one last presented in sight may still be taken, one fogged without a picture gets none
+	CHECK(observer.mayOutlive());
+	CHECK_FALSE(hidden.mayOutlive());
+	DrawableGhost seen;
+	CHECK_FALSE(seen.mayOutlive()); // never presented
+	seen.update(true, clear, false, 1);
+	CHECK(seen.mayOutlive());
 }
 
 TEST_CASE("shroud ghosts retail: an orc pit destroyed in the fog keeps its picture until the player sees the place again; in sight it goes at once")
@@ -249,4 +258,69 @@ TEST_CASE("shroud ghosts retail: an orc pit destroyed in the fog keeps its pictu
 			CHECK(gone());
 		}
 	}
+}
+
+TEST_CASE("shroud ghosts retail: a building fogged and destroyed between two presented snapshots is remembered; the picture is judged with its own snapshot's stealth look")
+{
+	if (!hudtest::haveWorld("shroud ghosts retail between snapshots"))
+	{
+		return;
+	}
+	hudtest::Rig rig(hudtest::shared(), "map mp fall back 4p", "FactionMen");
+	creeptest::removeCreeps(rig.logic());
+	ShroudManager *sm = rig.logic().shroud();
+	REQUIRE(sm != nullptr);
+	sm->setDisplayed(true);
+	const int me = rig.index(), foe = rig.game->players().findPlayerWithName("Player_2")->getPlayerIndex();
+	sm->revealMapForPlayerPermanently(me);
+	const Coord3D mid{ sm->originX() + sm->cellSize() * (float)sm->cellCountX() * 0.5f, sm->originY() + sm->cellSize() * (float)sm->cellCountY() * 0.5f, 0.0f };
+	std::string err;
+	Object *pit = rig.game->createObject("MordorOrcPit", foe, mid, 0.0f, &err);
+	REQUIRE_MESSAGE(pit != nullptr, err);
+	const ObjectID id = pit->getID();
+	rig.frame(3);
+	DrawableManager &dm = rig.game->drawables();
+	const DrawableID drawable = dm.findByObject(id)->getID();
+
+	// a snapshot in which the object becomes fogged and hidden (or shown) at once: that snapshot's look decides
+	for (const bool parallel : { false, true })
+	{
+		CAPTURE(parallel);
+		dm.setParallelSync(parallel);
+		for (const bool hidden : { true, false })
+		{
+			CAPTURE(hidden);
+			const auto present = [&](int status, int look) {
+				LogicSnapshot snap = *rig.game->presentedSnapshot();
+				for (ObjectSnapshot &o : snap.objects)
+				{
+					if (o.id == id)
+					{
+						o.objectShroud = status;
+						o.stealthLook = look;
+					}
+				}
+				dm.syncTransforms(snap, 1.0, true);
+				return dm.findByObject(id)->isGhost();
+			};
+			CHECK_FALSE(present(OBJECTSHROUD_CLEAR, hidden ? StealthLook::LOOK_NONE : StealthLook::LOOK_INVISIBLE));
+			CHECK(present(OBJECTSHROUD_FOGGED, hidden ? StealthLook::LOOK_INVISIBLE : StealthLook::LOOK_NONE) == !hidden);
+			CHECK_FALSE(present(OBJECTSHROUD_CLEAR, StealthLook::LOOK_NONE));
+		}
+	}
+
+	sm->undoRevealMapForPlayerPermanently(me);
+	for (int i = 0; i < 3; ++i)
+	{
+		sm->update(); // nothing is presented meanwhile
+	}
+	REQUIRE(sm->getObjectStatus(*rig.logic().findObjectByID(id), me) == OBJECTSHROUD_FOGGED);
+	REQUIRE_FALSE(dm.findByObject(id)->isGhost());
+	rig.logic().destroyObject(rig.logic().findObjectByID(id));
+	rig.frame(5);
+	CHECK(dm.findByObject(id) == nullptr);
+	CHECK(dm.isOrphanGhost(drawable));
+	sm->revealMapForPlayerPermanently(me);
+	rig.frame(4);
+	CHECK_FALSE(dm.isOrphanGhost(drawable));
 }

@@ -41,6 +41,10 @@ struct DrawableGhost
 		m_previous = status;
 	}
 
+	// the drawable's object died: its picture stands, or can still be taken when it was not fogged yet in the last presented snapshot (the death's snapshot
+	// says whether the player remembers it, LogicSnapshot::ghosts). Fogged without a picture stays without one
+	bool mayOutlive() const { return active || (m_started && m_previous != (int)OBJECTSHROUD_FOGGED); }
+
 private:
 	bool m_started = false;
 	int m_previous = (int)OBJECTSHROUD_INVALID;

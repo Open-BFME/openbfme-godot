@@ -639,6 +639,14 @@ void Drawable::syncStealthLook(const ObjectSnapshot &rec)
 	{
 		syncLightHidden(rec); // lane LOCAL-28: the light goes off / on with this frame's look, not a client frame later (DrawableLight.cpp)
 	}
+	syncGhost(rec);
+}
+
+void Drawable::syncGhost(const ObjectSnapshot &rec)
+{
+	const ShroudView *view = m_syncSnapshot ? m_syncSnapshot->shroud.get() : nullptr;
+	m_ghost.update(m_makesGhost, rec.objectShroud, rec.drawableHidden || m_stealth.hidden || m_clientHidden || rec.phantomStructure,
+		view ? DrawableShroudLook::viewerKeyOf(view->localPlayer, view->visionPlayers) : 0);
 }
 
 void Drawable::updateStealthLook(const Drawable *parent)

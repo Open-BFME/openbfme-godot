@@ -267,7 +267,7 @@ void DrawableManager::destroyed(const ClientEvent &ev)
 	if (Drawable *d = find(id))
 	{
 		collect(*d, m_sink);
-		ghost = ev.kind == ClientEvent::DESTROYED && d->isGhost(); // a REPLACED object lives on: its new drawable is what is seen
+		ghost = ev.kind == ClientEvent::DESTROYED && d->mayLeaveGhost(); // a REPLACED object lives on: its new drawable is what is seen
 	}
 	m_slots[id].reset();
 	--m_live;
