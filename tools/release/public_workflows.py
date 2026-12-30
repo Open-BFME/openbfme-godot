@@ -54,6 +54,7 @@ import argparse
 import re
 import subprocess
 import sys
+from collections.abc import Hashable
 
 # .github/zizmor.yml: the workflow linter's configuration (pr.yml runs zizmor on .github/workflows), reviewed 2026-10-24: lint rules only
 # .github/ISSUE_TEMPLATE/<name>.yml: static GitHub Issue Forms YAML (no executable code or token access), reviewed 2026-12-20
@@ -160,7 +161,8 @@ def crash_key_problems(path: str, text: str) -> tuple[list[str], set[int]]:
 
 
 def _load_yaml(text: str):
-    """yaml.safe_load, but a key written twice in one mapping is an error: PyYAML would keep the last value and hide the first from every rule"""
+    """yaml.safe_load, but a key written twice in one mapping is an error: PyYAML would keep the last value and hide the first from every rule.
+    The keys are compared as PyYAML reads them (`on` and `true` are both True); a merge key (`<<`) is refused"""
     import yaml
 
     class Loader(yaml.SafeLoader):
@@ -168,12 +170,13 @@ def _load_yaml(text: str):
 
     def mapping(loader, node):
         seen = set()
-        for key, _ in node.value:
-            if not isinstance(key, yaml.ScalarNode):
-                continue
-            if key.value in seen:
-                raise yaml.constructor.ConstructorError(None, None, f"the key {key.value!r} is written twice", key.start_mark)
-            seen.add(key.value)
+        for node_key, _ in node.value:
+            key = loader.construct_object(node_key, deep=True)
+            if not isinstance(key, Hashable):
+                continue   # PyYAML itself refuses it below
+            if key in seen:
+                raise yaml.constructor.ConstructorError(None, None, f"the key {key!r} is written twice", node_key.start_mark)
+            seen.add(key)
         return loader.construct_yaml_map(node)
 
     Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)

@@ -650,6 +650,14 @@ def test_the_real_workflow_parses_and_the_old_unparsable_line_is_refused():
         assert len(probs) == 1 and why in probs[0], (bad, probs)
 
 
+@pytest.mark.parametrize("first,second,key", [("on", "true", "True"), ("yes", "on", "True"), ("null", "~", "None"), ("1", "true", "True"), ("build", "'build'", "'build'")])
+def test_two_jobs_whose_names_read_as_one_key_are_refused(first, second, key):
+    # PyYAML would keep the second job alone, and the first could name any runner
+    text = PR_YML + f"\n  {first}:\n    runs-on: macos-15-xlarge\n  {second}:\n    runs-on: ubuntu-24.04\n"
+    probs = public_workflows.workflow_problems(".github/workflows/pr.yml", text)
+    assert any(f"the key {key} is written twice" in p for p in probs), probs
+
+
 def test_without_pyyaml_the_yaml_check_fails_instead_of_skipping(monkeypatch):
     monkeypatch.setitem(sys.modules, "yaml", None)   # makes `import yaml` raise ImportError
     probs = public_workflows.workflow_problems(".github/workflows/pr.yml", PR_YML)
