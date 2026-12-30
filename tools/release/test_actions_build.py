@@ -8,6 +8,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -124,6 +125,73 @@ def test_a_wrong_or_failed_github_build_fails_the_release(world, fault, why):
     assert re.search(r"AUTORELEASE FAIL at step (mac-build|actions-dispatch) \(v0\.4\.5\)", r.stdout), r.stdout
     assert nothing_published(world), fault
     assert not (world.tmp / "work/v0.4.5/pkg/manifest-macos.json").exists(), "nothing was signed"
+
+
+def test_a_build_github_had_no_machine_for_is_started_again(world):
+    r = released(world, OPENBFME_RELEASE_MAC_BUILDER="actions", FAKE_GH_FAULT="actions-no-machine-twice")
+    assert r.returncode == 0 and "AUTORELEASE OK v0.4.5" in r.stdout, r.stdout + r.stderr
+    assert r.stdout.count("ACTIONS macos: GitHub had no machine for") == 2
+    runs = [gh_state(world)["runs"][k] for k in sorted(gh_state(world)["runs"], key=int)]
+    assert [x["conclusion"] for x in runs] == ["failure", "failure", "success"]
+    assert len({x["_inputs"]["request"] for x in runs}) == 3, "every run has its own request"
+    assert [b["platform"] for b in built(world)] == ["macos"]
+    assert world.remote_refs("refs/heads/staging/*") == ""
+
+
+def test_the_release_fails_when_github_never_has_a_machine(world):
+    r = released(world, OPENBFME_RELEASE_MAC_BUILDER="actions", FAKE_GH_FAULT="actions-no-machine")
+    assert r.returncode == 1 and "GitHub had no machine for the macos build in 6 run(s)" in r.stdout + r.stderr, r.stdout + r.stderr
+    assert len(gh_state(world)["runs"]) == actions_build.RUNNER_TRIES == 6
+    assert nothing_published(world)
+
+
+MAC = {"name": "macOS arm64 package", "conclusion": "cancelled", "runner_name": "", "steps": []}
+LINUX = {"name": "Linux GDExtension (Godot's Linux SDK)", "conclusion": "skipped", "runner_name": "", "steps": []}
+# the jobs GitHub lists for release.yml, as in its run 40265522137 (a green one; without its Mac build): the calling jobs "Linux", "Windows" and "macOS" are not
+# in it by themselves, only the jobs they call. A calling job is listed only when it was skipped (run 40268565907)
+CALLED = [{"name": name, "conclusion": "success" if ran else "skipped", "runner_name": "GitHub Actions 1" if ran else "", "steps": [{"name": "Build"}] if ran else []}
+          for name, ran in (
+              ("Check the request", True),
+              ("Linux / Linux GDExtension (Godot's Linux SDK)", True),
+              ("Windows / Windows GDExtension (llvm-mingw cross build)", True),
+              ("macOS / Windows GDExtension (llvm-mingw cross build)", False),
+              ("Windows / Linux GDExtension (Godot's Linux SDK)", False),
+              ("Windows / macOS arm64 package", False),
+              ("macOS / Linux GDExtension (Godot's Linux SDK)", False),
+              ("Linux / macOS arm64 package", False),
+              ("Linux / Windows GDExtension (llvm-mingw cross build)", False),
+              ("Linux and Windows packages (package.sh)", True),
+              ("Seal, sign (the nightly key) and draft the release", False),
+              ("Seal, sign (the stable Actions key, after the owner's approval) and draft the release", False))]
+CALLED_MAC = {**MAC, "name": "macOS / macOS arm64 package"}
+
+
+@pytest.mark.parametrize("conclusion,jobs,expected", [
+    ("failure", [LINUX, MAC], True),
+    ("failure", [*CALLED, CALLED_MAC], True),                                                 # release.yml: every call lists all platforms' jobs
+    ("failure", [*CALLED, {**CALLED_MAC, "conclusion": "success"}, {**MAC, "name": "Linux and Windows packages (package.sh)"}], False),
+    ("cancelled", [LINUX, MAC], False),                                                      # somebody cancelled the waiting run
+    ("failure", [LINUX, {**MAC, "runner_name": "GitHub Actions 1"}], False),                  # it had a machine
+    ("failure", [LINUX, {**MAC, "steps": [{"name": "Build"}]}], False),
+    ("failure", [LINUX, {**MAC, "conclusion": "failure"}], False),
+    ("failure", [{**LINUX, "conclusion": "failure"}, MAC], False),                            # something else failed as well
+    ("failure", [LINUX], False),
+    ("failure", [MAC, MAC], False),
+    ("success", [LINUX, MAC], False),
+])
+def test_no_machine_is_only_a_job_github_dropped_while_it_waited(conclusion, jobs, expected):
+    assert actions_build.no_machine({"conclusion": conclusion}, jobs, "macOS arm64 package") is expected
+
+
+def test_no_run_is_started_after_the_deadline(tmp_path, monkeypatch):
+    c = SimpleNamespace(commit="c" * 40, version="v0.4.5", repo="Test/repo", api=lambda *a: "tester", json_api=lambda *a: {"jobs": [LINUX, MAC]})
+    record, out = tmp_path / "actions.json", tmp_path / "out"
+    record.write_text(json.dumps({"macos": {"run_id": 1, "request": "ab" * 16, "commit": c.commit, "version": c.version, "url": "run 1"}}))
+    out.mkdir()
+    monkeypatch.setattr(actions_build, "finished_run", lambda *a: {"conclusion": "failure"})
+    monkeypatch.setattr(actions_build, "start_run", lambda *a: pytest.fail("a run was started after the deadline"))
+    with pytest.raises(SystemExit, match=r"no machine for the macos build in 1 run\(s\) \(the last: run 1\)"):
+        actions_build.collect(c, "macos", record, out, 0)
 
 
 def test_a_run_that_never_finishes_times_out_and_is_cancelled(world):
