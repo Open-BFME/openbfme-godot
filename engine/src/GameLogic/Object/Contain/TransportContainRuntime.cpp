@@ -43,8 +43,8 @@ const char *const kStopTransport =
 	"transport's 0x87A677 / 0x87A6D3 / 0x87A7B4 (a horde rides: the horde object out of the world, its members on the bones), its death 0x87AE0A (the members thrown "
 	"off, GameLogicRandomValue(5, 10)), the exits RW 0x8682D9 / 0x87A89E and GoAggressiveOnExit's attitude (RW 0x86AD06, lane GATEPUSH-1), ShouldThrowOutPassengers' throw (RW 0x86A530: "
 	"ThrowOutPassengersVelocity in the container's frame, the fling, the stun and STUNNED_FLAILING; the fling's landing extras are S-782's) and the defect slots "
-	"(RW 0x866267 / 0x86629F: the riders defect and return with the container, PORT-332). Inference: the payload is made when the object is created (RW's caller of main slot 0x70 "
-	"is not located). Not ported: the fades and the drawable bone attachment (client), CanGrabStructure (the trolls' GrabObject body path; the entry test RW 0x86A07D and the GrabWeapon fire RW 0x86AA4B .. 0x86AAA2 are ported, lane PORT-62), the AI slot 0x1A8 of the exit test, the SHIP boarding AI (S-4160; lane SHIP-1 ported the shore spot RW 0x6EFBB8 of the entries and exits), "
+	"(RW 0x866267 / 0x86629F: the riders defect and return with the container, PORT-332). The payload is made in onBuildComplete "
+	"(RW 0x869ED4). Not ported: the fades and the drawable bone attachment (client), CanGrabStructure (the trolls' GrabObject body path; the entry test RW 0x86A07D and the GrabWeapon fire RW 0x86AA4B .. 0x86AAA2 are ported, lane PORT-62), the AI slot 0x1A8 of the exit test, the SHIP boarding AI (S-4160; lane SHIP-1 ported the shore spot RW 0x6EFBB8 of the entries and exits), "
 	"PassengersInTurret, the arming of the falling riders (slot 0xF8: no caller located)";
 
 const char *const kHordeTransportCpp = "HordeTransportContain.cpp"; // RW 0xC5C568
@@ -547,7 +547,8 @@ int TransportContain::reserveDoorForExit(const Object &obj)
 	return isSpecificRiderFreeToExit(obj) ? 0 : -1;
 }
 
-void TransportContain::onObjectCreated()
+// RW 0x869ED4: the payload, main slot 0x70. RW has no guard; the port keeps one, as HordeContain does, for a caller that completes an object twice
+void TransportContain::onBuildComplete()
 {
 	if (!m_payloadCreated)
 	{
