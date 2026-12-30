@@ -54,6 +54,18 @@ func _resources() -> Array:
 	return resources
 
 
+## lane TINT-1: the palette's first row holds the instances' tints; the bases count from the first pivot, so a baseline without that row compares (pose_buffer_test.gd)
+func _from_first_pivot(buffer: PackedFloat32Array) -> PackedFloat32Array:
+	var out := buffer.duplicate()
+	var reserved := 1024.0 if ClassDB.class_has_method("W3DInstancer", "set_instance_tint") else 0.0
+	for k in range(12, out.size(), 16):
+		if out[k] >= reserved:
+			out[k] -= reserved
+		elif out[k] < -reserved:
+			out[k] += reserved
+	return out
+
+
 func _snapshot(label: String) -> void:
 	var draws: Array = _inst.get_draw_buffers()
 	var resources := _resources()
@@ -62,7 +74,7 @@ func _snapshot(label: String) -> void:
 	for k in mini(resources.size(), draws.size()):
 		_check(resources[k].buffer.to_byte_array() == draws[k].buffer.to_byte_array(), label + ": resource bytes match prepared buffer")
 		_check(resources[k].visible_instance_count == draws[k].order.size(), label + ": resource count matches prepared order")
-		states.append([draws[k].model, draws[k].subobject, Array(draws[k].order), resources[k].buffer.to_byte_array().hex_encode(), resources[k].visible_instance_count])
+		states.append([draws[k].model, draws[k].subobject, Array(draws[k].order), _from_first_pivot(resources[k].buffer).to_byte_array().hex_encode(), resources[k].visible_instance_count])
 	var palettes: Array = []
 	for id in _inst.get_instance_count():
 		palettes.append(_inst.get_instance_palette(id).to_byte_array().hex_encode())

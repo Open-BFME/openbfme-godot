@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // The INI reader. Port of ZH GameEngine/Include/Common/INI.h with the BFME / RotWK changes
 // from the BFME1 decompile (Source/Common/INI/ini.cpp, ini_parsers.cpp, INILoadDirectory.cpp,

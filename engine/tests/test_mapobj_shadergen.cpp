@@ -32,7 +32,7 @@ TEST_CASE("shadergen: the HouseColor permutation adds the house texture sampler,
 	CHECK(a.find("w3d_hc_tex") == std::string::npos);
 	CHECK(a.find("v_instance.z") == std::string::npos);
 	CHECK(b.find("uniform sampler2D w3d_hc_tex") != std::string::npos);
-	CHECK(b.find("varying flat vec3 v_instance;") != std::string::npos);
+	CHECK(b.find("varying flat vec4 v_instance;") != std::string::npos);
 	CHECK(b.find("v_instance.z = INSTANCE_CUSTOM.z;") != std::string::npos);
 	// the instance's team colour recolours the filtered house texel as RW 0x531C77 kind 1 does ((R * colour) >> 8 per channel, alpha kept); no colour (<= 0.5): none
 	CHECK(b.find("bool hc_on = v_instance.z > 0.5;") != std::string::npos);

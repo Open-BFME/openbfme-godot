@@ -32,7 +32,7 @@ const TEXT := {
 		"game.mods.unwritable": "cannot write {path}",
 		"game.mods.wrong_pack": "The installed Christmas models are for another game. This one needs the {edition} models.",
 		"game.options.christmas": "Christmas mode",
-		"game.options.christmas_help": "Enjoy festive models, snow, carols and sleigh rides. This setting is shared with the launcher and takes effect after restarting the game.",
+		"game.options.christmas_help": "Enjoy festive models, snow and sleigh rides. This setting is shared with the launcher and takes effect after restarting the game.",
 		"game.wotr.map_missing.text": "The battle map for {region} is not in this installation, so the battle was auto-resolved.",
 		"game.wotr.map_missing.title": "Battle map missing",
 		"game.wotr.rts_demoted.text": "The battle in {region} has too many armies for its map to be fought in real time yet, so it was auto-resolved.",

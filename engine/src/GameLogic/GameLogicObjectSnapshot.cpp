@@ -230,11 +230,20 @@ void GameLogic::xferObjects(Xfer &x)
 	m_scriptEngine->beginRuntimeTriggerLoad();
 	// ---- every object of the snapshot, made with its id, team and status (ThingFactory::newObject without the BuildVariations draw: the saved template is
 	// the variation already) ----
-	for (size_t i = 0; i < toc.size(); ++i)
+	struct Creating
 	{
-		Object *obj = new Object(*this, templates[i], toc[i].status, teams[i], toc[i].id);
-		obj->friend_runCreateModules();
-		obj->friend_initObject();
+		bool &flag;
+		explicit Creating(bool &f) : flag(f) { flag = true; }
+		~Creating() { flag = false; }
+	};
+	{
+		const Creating creating(m_creatingSnapshotObjects);
+		for (size_t i = 0; i < toc.size(); ++i)
+		{
+			Object *obj = new Object(*this, templates[i], toc[i].status, teams[i], toc[i].id);
+			obj->friend_runCreateModules();
+			obj->friend_initObject();
+		}
 	}
 	// the objects in the snapshot's order, each from its block. Every lookup is restricted to the saved table, and the containment links are staged (rule 4
 	// of SAVES.md section 8's rules for xfer authors): installed only after every object loaded and both sides of every link agree

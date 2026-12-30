@@ -246,7 +246,7 @@ func _ready() -> void:
 		_obj_options["user_map"] = true
 	_build_stage()
 	if _user_map and _live:
-		_fail("--user-map: a game on a user map is not ported yet (stop S-5160); leave out --live")
+		_fail("--user-map: --live does not take a user map (stop S-5160); leave out --live")
 		return
 	if not ClassDB.class_exists("MapTerrainBuilder"):
 		_fail("openbfme extension is not loaded (or too old); " + Release.extension_hint())
@@ -530,6 +530,8 @@ func _build_live() -> void:
 		_fail("load_map failed")
 		return
 	_root.add_child(_game_world)
+	if _campaign:
+		_game_world.set_shroud_drawn(false)  # the viewer's own ground takes no shroud, so its trees and props take none either
 	_focus = rep.get("focus", {})
 	_apply_object_lighting(rep)
 	var o: Dictionary = rep.objects

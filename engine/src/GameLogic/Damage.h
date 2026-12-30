@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // Damage vocabulary: the damage types, death types, damage FX types and the Weapon-side enumerations the damage
 // pipeline and the INI blocks share. Port of ZH GameEngine/Include/GameLogic/Damage.h with RotWK's lists. Lane WEAPON-1.
