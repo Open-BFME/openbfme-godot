@@ -99,6 +99,10 @@ public:
 	// render side: animations by elapsed render milliseconds, then the interpolated poses (alpha in [0, 1))
 	void advance(double elapsedMs);
 	void syncTransforms(const LogicSnapshot &snapshot, double alpha, bool interpolate);
+	// Wave 2 (#642): drives pending EvaAnnounceClientCreate ClientUpdate modules (BFME2 0x004C9A82). `presented`: the snapshot the device draws; what its shroud
+	// hides counts as hidden only while that shroud is displayed (ShroudView::displayed)
+	void updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented,
+		const std::function<void(const std::string &, const Coord3D *)> &reportEva = {});
 
 	struct Report
 	{
@@ -175,6 +179,8 @@ private:
 	std::vector<DrawableID> m_swayDrawables; ///< Wave 2 (#642): drawables with active SwayClientUpdate modules
 	bool m_swayStepped = false;              ///< whether m_swayClientFrame is set
 	unsigned m_swayClientFrame = 0;          ///< the client frame of the last sway step (one step per client frame)
+	std::vector<DrawableID> m_pendingEvaAnnounces; ///< Wave 2 (#642): drawables with pending EvaAnnounceClientCreate modules
+	bool m_evaNotResumed = false; ///< a loaded save made such a drawable: S-7780 is to be noted
 	void advanceClientFrame(double elapsedMs); ///< LOCAL-25: the 30 Hz client frame step (DrawablePhysics.cpp, client only)
 	void stepTints(); ///< lane TINT-1: one client frame of every tinted drawable (TintEnvelope.cpp)
 	std::vector<DrawableID> m_tinted;

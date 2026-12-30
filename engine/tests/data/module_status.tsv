@@ -184,7 +184,7 @@ EnragedBehavior	Behavior	missing
 
 EntEnragedUpdate	Behavior	missing
 
-EvaAnnounceClientCreate	ClientUpdate	missing
+EvaAnnounceClientCreate	ClientUpdate	ported
 
 EvacuateDamage	Behavior	ported
 

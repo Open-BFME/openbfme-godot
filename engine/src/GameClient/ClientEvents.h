@@ -98,6 +98,7 @@ struct ClientEvent
 		ModuleFactory::ResolvedModule resolved;
 	};
 	std::vector<ClientModule> clientModules;
+	bool fromSnapshot = false; ///< CREATED: a loaded save makes the object again (GameLogic::creatingSnapshotObjects)
 	int bit = -1;
 	bool on = false;
 	DrawableScriptTarget scriptTarget; ///< MODEL_FLUSH (lane FX-3 / ANIM-1): the object's target record when the flags reach the draw, for the state scripts they start

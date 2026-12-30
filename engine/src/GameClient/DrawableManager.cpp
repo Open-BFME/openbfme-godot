@@ -5,13 +5,16 @@
 #include "GameClient/RenderInterpolation.h"
 #include "GameClient/ClientEvents.h"
 
+#include "Common/Audio/AudioEntryPoints.h"
 #include "Common/AsciiString.h"
 #include "Common/JobSystem.h"
 #include "Common/Prefetch.h"
 #include "Common/Player.h"
 #include "Common/Team.h"
+#include "GameClient/EvaAnnounceClientCreate.h"
 #include "GameClient/MapObjectRuntime.h"
 #include "GameClient/SwayClientUpdate.h"
+#include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Object/Object.h"
 
@@ -242,6 +245,20 @@ void DrawableManager::created(const ClientEvent &ev)
 		if (auto *sway = dynamic_cast<SwayClientUpdate *>(m.get()); sway && sway->isSwaying())
 		{
 			m_swayDrawables.push_back(id);
+			break;
+		}
+	}
+	for (const std::unique_ptr<DrawableModule> &m : m_slots[id]->clientModules())
+	{
+		auto *eva = dynamic_cast<EvaAnnounceClientCreate *>(m.get());
+		if (eva && ev.fromSnapshot) // RW 0x8CDDD7 loads "scheduled" and the frame: a loaded save does not announce its objects anew
+		{
+			eva->suppressForLoad();
+			m_evaNotResumed = true;
+		}
+		if (eva && eva->isPending())
+		{
+			m_pendingEvaAnnounces.push_back(id);
 			break;
 		}
 	}
@@ -749,6 +766,70 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 			{
 				++it;
 			}
+		}
+	}
+}
+
+void DrawableManager::updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented,
+	const std::function<void(const std::string &, const Coord3D *)> &reportEva)
+{
+	if (m_evaNotResumed)
+	{
+		m_evaNotResumed = false;
+		logic.noteStop("[S-7780] EvaAnnounceClientCreate's state is not saved (RW 0x8CDDD7): an announcement still waiting when the game was saved is not made after the load");
+	}
+	if (m_pendingEvaAnnounces.empty() || !localPlayer)
+	{
+		return;
+	}
+	const EvaAnnounceClientCreate::ReportEvaFn sink = reportEva
+		? reportEva
+		: EvaAnnounceClientCreate::ReportEvaFn([](const std::string &name, const Coord3D *pos) {
+			  AudioApi::reportEva(name, pos);
+		  });
+	const bool shroudDrawn = presented && presented->shroud && presented->shroud->displayed;
+	const std::uint32_t frame = logic.getFrame();
+	for (auto it = m_pendingEvaAnnounces.begin(); it != m_pendingEvaAnnounces.end();)
+	{
+		Drawable *d = (*it < m_slots.size()) ? m_slots[*it].get() : nullptr;
+		if (!d)
+		{
+			it = m_pendingEvaAnnounces.erase(it);
+			continue;
+		}
+		Object *obj = logic.findObjectByID(d->getObjectID());
+		if (!obj)
+		{
+			it = m_pendingEvaAnnounces.erase(it);
+			continue;
+		}
+		const bool hidden = d->clientHidden() || d->presentedLook(presented, shroudDrawn).hidden;
+		bool anyPending = false;
+		for (const std::unique_ptr<DrawableModule> &m : d->clientModules())
+		{
+			auto *eva = dynamic_cast<EvaAnnounceClientCreate *>(m.get());
+			if (!eva || !eva->isPending())
+			{
+				continue;
+			}
+			eva->clientUpdate(frame, *obj, *localPlayer, hidden, sink);
+			if (eva->markedFirstSighted())
+			{
+				logic.noteStop("[S-7774] EvaAnnounceClientCreate's CountAsFirstSightedAnnoucement marks the drawable (RW 0x8CDF5B); the first sighting "
+							   "announcement that skips a marked one (RW 0x678EC8, EvaOnFirstSightingEventEnemy / NonEnemy) is not ported");
+			}
+			if (eva->isPending())
+			{
+				anyPending = true;
+			}
+		}
+		if (!anyPending)
+		{
+			it = m_pendingEvaAnnounces.erase(it);
+		}
+		else
+		{
+			++it;
 		}
 	}
 }
