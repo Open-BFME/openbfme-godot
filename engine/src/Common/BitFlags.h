@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // BitFlags<NUMBITS>: a fixed-size bit set with the operations the sparse matcher and the INI bit-string parsers need.
 // Port of the interface of ZH GameEngine/Include/Common/BitFlags.h (m_bits is a std::bitset there; the storage here is an

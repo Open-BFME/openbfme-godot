@@ -35,11 +35,11 @@ files.
   A disc install patched with EA's official patch
   (`LotrBfMe2EP1-131073-english.exe`, which updates `INI.big` and `Maps.big`
   in place; the All In One package ships them unpatched with
-  `_patch201ini.big` and `_patch201maps.big` next to them) is recognised, but
-  **not accepted yet**: its `Data1.big` (fonts, scripts, built-in heroes) is a
-  different build from the All In One one, and OpenBFME has not pinned it
-  (S-4701). The game says which entry it does not know; the message asks you
-  to report it. With a source checkout and Python 3, Windows users can run
+  `_patch201ini.big` and `_patch201maps.big` next to them) is accepted too.
+  The discs' `Data1.big` (fonts, scripts, built-in heroes) holds other builds
+  of its three fonts than the All In One one; OpenBFME knows both. If the game
+  still names an entry of your unmodified `Data1.big` that it does not know,
+  please report it. With a source checkout and Python 3, Windows users can run
   `py -3 tools\release\big_entries.py "games\RotWK\Data1.big"` from the
   checkout root (Linux: `python3 tools/release/big_entries.py games/RotWK/Data1.big`);
   replace the relative game folder with yours. This lists the entries to post.
@@ -791,9 +791,9 @@ recorded stop in [STOPS.md](STOPS.md); the ID is given for reference.
   a game controller (D-pad/left stick, A/B and shoulder buttons), but a
   controller cannot give orders during a game.
 - The graphics detail settings set the particle limit, texture quality,
-  shadows and health bars, but the model, animation, terrain, water and
-  shader detail rows are greyed out (S-3402). A texture quality change shows
-  from the next game.
+  terrain, shader detail, shadows and health bars, but the model, animation
+  and water detail rows are greyed out (S-3402). A texture quality, terrain
+  or shader detail change shows from the next game.
 - Replays can be watched from *Load Replay*, with caster playback controls
   (pause, speed and seeking), but a replay cannot be saved under a name
   (S-1125). The score screen's graphs are simplified (S-1063).

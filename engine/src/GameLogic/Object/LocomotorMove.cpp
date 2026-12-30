@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // Locomotor kinematics: the per-frame speed getters, moveForward, rotateTowardsPosition, the Legs / Wheels /
 // HORDE / OTHER movers, the dispatcher and handleBehaviorZ. Port of ZH Locomotor.cpp as it appears in RotWK

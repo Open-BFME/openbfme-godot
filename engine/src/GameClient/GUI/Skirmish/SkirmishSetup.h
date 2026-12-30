@@ -81,6 +81,9 @@ public:
 	// `<map>_pic.tga`, RW 0x975F23). A source without a file system answers false and says so in the screen's report (AptSkirmish).
 	virtual bool fileExists(const std::string &path) const = 0;
 	virtual bool hasFileSystem() const = 0;
+	// issue #627 (S-5160): the folder of the user maps in maps() (ArchiveFileSystem::localFolder of the archives the map cache was read from), "" when there is
+	// none. The shell's own archives may be others (ShellEnvironment::fileSystem, the BFME2 menu style) and have no such folder
+	virtual std::string userMapFolder() const { return std::string(); }
 };
 
 class NewGameSink
