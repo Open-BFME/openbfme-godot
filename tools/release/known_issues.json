@@ -7,7 +7,7 @@
   {"area": "Create-a-Hero", "stops": ["S-1408"], "text": "Heroes can be built, coloured and saved, but how the house colour blends into the model is an educated guess, and the colour is not reapplied to lower-detail textures the way the original may do."},
   {"area": "Graphics", "stops": ["S-119"], "text": "Team colours use the original's blend, but the colour a player gets on a map that sets none is an educated guess."},
   {"area": "Gameplay", "stops": ["S-417", "S-1421"], "text": "The computer opponent builds a base, trains armies and heroes, uses its spell book and powers, attacks and finishes games, but does not yet defend its base the way the original does, it expands to a second base with only some factions, and it skips some powers."},
-  {"area": "Gameplay", "stops": ["S-561"], "text": "Enemy buildings destroyed out of your sight disappear at once instead of staying in the fog until you look again."},
+  {"area": "Gameplay", "stops": ["S-561"], "text": "Buildings in the fog stay as you last saw them, but a loaded save shows the ones still standing as they are now and forgets the destroyed ones."},
   {"area": "Audio", "stops": ["S-1242", "S-246", "S-248"], "text": "Some sounds are missing: units being damaged, scripted music and parts of the big-battle ambience."},
   {"area": "Campaign", "stops": ["S-1710"], "text": "Movies have no subtitles."},
   {"area": "Interface", "stops": ["S-130", "S-455"], "text": "Menus are laid out for 1024x768 and scaled: at other window sizes text and click targets can be slightly off."},

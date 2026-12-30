@@ -797,6 +797,7 @@ private:
 		// update_decal_shadows: the entry's decal shadow (m_decalSpecs' row, or none) and the template, module data and model state it was looked up for
 		const DecalSpecCache *decalSpec = nullptr;
 		const void *decalTemplate = nullptr, *decalData = nullptr, *decalState = nullptr;
+		bool ghost = false;             ///< S-561: the instance is the ghost's (a model draw; a floor stays the live one)
 		bool posed = false;
 		float offsetZ = 0.0f;           ///< RENDER-2: the construction offset the instance's transform carries (DrawEntry::constructionOffsetZ)
 		float opacity = 1.0f;           ///< PROJ-2: the drawable's fade the instance shows (Drawable::drawOpacity)
@@ -845,6 +846,7 @@ private:
 		Transform3D lastXf;
 		bool haveXf = false;
 		bool siteVisible = false; ///< owner-visible pending construction, drawn by the placement renderer
+		bool ghost = false;     ///< S-561: the picture is taken: entries with EntryView::ghost stand still until the place is seen again
 		bool fogHidden = false; ///< VIS-1: the local player cannot see the object (RW 0xB4E890 SHROUDED)
 		bool fogLook = false;   ///< lane BLOBSHADOW-1: drawn as fogged (a ghost of a structure seen before): retail draws its blob not (setFullyObscuredByShroud)
 		std::vector<EntryView> entries;

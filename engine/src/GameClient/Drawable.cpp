@@ -679,6 +679,12 @@ void Drawable::commitSync(const SyncPrep &prep)
 	}
 }
 
+void Drawable::setKindOf(const KindOfMaskType &kindOf)
+{
+	m_kindOf = kindOf;
+	m_makesGhost = isKindOfName("IMMOBILE") && ShroudManager::drawsMakeGhost(*getTemplate()->getFinalOverride()); // S-561 (RW 0x691602)
+}
+
 Drawable::PresentedLook Drawable::presentedLook(const LogicSnapshot *presented, bool shroudDrawn) const
 {
 	PresentedLook look;

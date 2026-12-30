@@ -1862,7 +1862,11 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 	const Drawable *d = m_game->drawables().find((DrawableID)id);
 	if (!d)
 	{
-		return false; // remove_view
+		return false; // remove_view, or an orphan ghost's floors
+	}
+	if ((d->isGhost() && m_shroudDrawn) != v.ghost)
+	{
+		return false; // S-561: the picture is taken or let go
 	}
 	const bool fogHidden = d->isPlacementPhantom() || d->presentedLook(presented, m_shroudDrawn).hidden;
 	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogHidden != v.fogHidden;
@@ -1871,6 +1875,10 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 	{
 		const DrawEntry &e = entries[k];
 		const EntryView &ev = v.entries[k];
+		if (ev.ghost)
+		{
+			continue;
+		}
 		if (e.kind == W3D_DRAWKIND_MODEL && e.draw)
 		{
 			if (ev.instance >= 0 && !(e.frontTireBones.empty() && e.rearTireBones.empty()) && !(ev.tireChanges == e.tireChanges && ev.tireInstance == ev.instance))
@@ -2014,7 +2022,7 @@ bool GameWorld::camera_fades_changed()
 		for (size_t k = 0; v.valid && k < v.entries.size(); ++k)
 		{
 			EntryView &ev = v.entries[k];
-			if (!ev.cameraFade.active() || ev.instance < 0 || (!d && !(d = dm.find((DrawableID)id))) || k >= d->entries().size())
+			if (ev.ghost || !ev.cameraFade.active() || ev.instance < 0 || (!d && !(d = dm.find((DrawableID)id))) || k >= d->entries().size())
 			{
 				continue;
 			}
@@ -2040,8 +2048,35 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	Drawable *d = m_game->drawables().find((DrawableID)id);
 	if (!d)
 	{
+		if (v.ghost && m_game->drawables().isOrphanGhost((DrawableID)id))
+		{
+			// S-561: the building died in the fog; its models stay as they are, what was still live (a floor) goes with it
+			v.siteVisible = false;
+			for (EntryView &ev : v.entries)
+			{
+				if (!ev.ghost && ev.instance >= 0)
+				{
+					dyn->remove_instance(ev.instance);
+					ev.instance = -1;
+				}
+			}
+			return;
+		}
 		remove_view((uint32_t)id);
 		return;
+	}
+	const bool ghost = d->isGhost() && m_shroudDrawn; // S-561 (GameClient/DrawableGhost.h)
+	const bool takeGhost = ghost && !v.ghost;
+	if (!ghost && v.ghost)
+	{
+		// the place is seen again: everything the live drawable changed meanwhile is applied
+		for (EntryView &ev : v.entries)
+		{
+			ev.ghost = false;
+		}
+		v.ghost = false;
+		v.haveXf = false;
+		v.seenChange = d->getChangeCount() - 1;
 	}
 	float presentationBasis[9];
 	Coord3D shownAt;
@@ -2055,7 +2090,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	// passes off until the builder takes over. Preserve owner/shroud visibility.
 	v.siteVisible = d->isPlacementPhantom() && !look.hidden;
 	const bool fogHidden = d->isPlacementPhantom() || look.hidden;
-	const bool fogLook = look.fogLook;
+	const bool fogLook = look.fogLook || (ghost && !look.hidden); // a ghost has no grace (RW 0x46F520)
 	const ObjectSnapshot *stealthRec = nullptr;
 	if (presented)
 	{
@@ -2067,7 +2102,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 		}
 	}
 	v.occlusionRec = stealthRec; // lane OCCLUDE-1: what refresh_views' occlusion pass reads
-	v.occlusionEligible = stealthRec && !fogHidden ? stealthRec->occlusion : 0;
+	v.occlusionEligible = stealthRec && !fogHidden && !ghost ? stealthRec->occlusion : 0;
 	const bool fogChanged = fogHidden != v.fogHidden;
 	v.fogHidden = fogHidden;
 	v.fogLook = fogLook; // lane BLOBSHADOW-1
@@ -2089,6 +2124,10 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	{
 		DrawEntry &e = entries[k];
 		EntryView &ev = v.entries[k];
+		if (ev.ghost)
+		{
+			continue;
+		}
 		// RENDER-2: a structure being built moves along its own Z by the draw's construction offset (RW 0x4B686D)
 		Transform3D entryXf = xf;
 		if (e.constructionOffsetZ != 0.0f)
@@ -2462,6 +2501,28 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 					dyn->set_instance_opacity(ev.instance, opacity);
 					ev.opacity = opacity;
 				}
+			}
+		}
+	}
+	if (takeGhost)
+	{
+		v.ghost = true;
+		for (size_t k = 0; k < entries.size() && k < v.entries.size(); ++k)
+		{
+			EntryView &ev = v.entries[k];
+			if (entries[k].kind != W3D_DRAWKIND_MODEL || !entries[k].draw)
+			{
+				continue;
+			}
+			ev.ghost = true;
+			if (ev.instance >= 0)
+			{
+				// no drawable, so none of its tint or fades (RW 0x46F519; INFERENCE for the opacity: the camera fade and the stealth pulse are the drawable's)
+				dyn->set_instance_tint(ev.instance, Vector3());
+				ev.tint = Vector3();
+				ev.tintInstance = ev.instance;
+				ev.opacity = entries[k].draw->animationOpacity();
+				dyn->set_instance_opacity(ev.instance, ev.opacity);
 			}
 		}
 	}

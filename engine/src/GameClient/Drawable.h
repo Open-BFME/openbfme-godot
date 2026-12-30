@@ -28,6 +28,7 @@
 #include "Common/Thing/Thing.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/ClientEvents.h"
+#include "GameClient/DrawableGhost.h"
 #include "GameClient/DrawableShroud.h"
 #include "GameClient/LogicSnapshot.h"
 #include "GameClient/RenderInterpolation.h"
@@ -178,7 +179,7 @@ public:
 	DrawableID getID() const { return m_id; }
 	ObjectID getObjectID() const { return m_objectId; }
 	// SMOOTH-1: the object's KindOf bits as the creation event carried them (Object::isKindOfName for the render side)
-	void setKindOf(const KindOfMaskType &kindOf) { m_kindOf = kindOf; }
+	void setKindOf(const KindOfMaskType &kindOf);
 	bool isKindOfName(const char *name) const;
 	// lane SELWALL-1: the same by the bit's index (ObjectTemplateInfoBuilder::kindOfIndex; -1: false), for a per-frame test without the name lookup
 	bool isKindOfIndex(int bit) const;
@@ -325,7 +326,14 @@ public:
 		const ShroudView *view = snapshot ? snapshot->shroud.get() : nullptr;
 		m_shroudLook.update(rec ? rec->objectShroud : 0, rec && rec->effectivelyDead, m_syncFrame,
 			view ? DrawableShroudLook::viewerKeyOf(view->localPlayer, view->visionPlayers) : 0);
+		if (rec)
+		{
+			m_ghost.update(m_makesGhost, rec->objectShroud, rec->drawableHidden || m_stealth.hidden || m_clientHidden || rec->phantomStructure,
+				view ? DrawableShroudLook::viewerKeyOf(view->localPlayer, view->visionPlayers) : 0);
+		}
 	}
+	// S-561: the drawable's models are drawn as last seen (GameClient/DrawableGhost.h)
+	bool isGhost() const { return m_ghost.active; }
 	// lane VISUAL-2: the shroud look of the last sync: fullyObscured is RW Drawable +0x440 (attached particle systems do not emit), hidden: not drawn
 	const DrawableShroudLook &shroudLook() const { return m_shroudLook; }
 	// lane EVADAMAGE-1: RW Drawable +0x388 (0 at creation), the logic frame until which a damage Eva event here is "near the first" (EvaDamage.h); RW 0x671DFD
@@ -473,6 +481,8 @@ private:
 	UnsignedInt m_syncFrame = 0;
 	const ObjectSnapshot *m_syncRec = nullptr;
 	DrawableShroudLook m_shroudLook; ///< lane VISUAL-2
+	DrawableGhost m_ghost;           ///< S-561
+	bool m_makesGhost = false;       ///< ShroudManager::makesGhost (set with the kind-of bits)
 	UnsignedInt m_evaDamageFarFrame = 0; ///< lane EVADAMAGE-1: RW + 0x388
 	bool m_zBasisCached = false;
 	bool m_reactionMuted = false; ///< lane PERF-HD: see setReactionMuted
