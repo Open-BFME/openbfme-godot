@@ -280,6 +280,7 @@ size_t HudInput::flush()
 {
 	const int local = m_ctx.localPlayer() ? m_ctx.localPlayer()->getPlayerIndex() : 0;
 	std::vector<ClientMessage> out = m_stream.propagate();
+	m_command.refreshAttackMoveCursor();
 	// PR #88 review fix 1: only while the gesture is live (placement active or a chord button still held). m_consumed outlives the order until
 	// the next press (it swallows the trailing release and clicks); cancelling the LookAt pointer on it left the camera dead after every order.
 	if (m_formation.gestureLive()) {

@@ -1267,6 +1267,8 @@ void InGameHud::registerHotkeys()
 			HotKeyTranslator::Entry e;
 			e.key = key;
 			e.slot = b.slot;
+			// Arm on key-down so the targeting cursor and the next click agree.
+			e.onPress = b.button && b.button->m_command == GUI_COMMAND_ATTACK_MOVE;
 			e.inPalantir = inPalantir;
 			e.availability = (b.state == ButtonState::Enabled || b.state == ButtonState::Active) ? HotKeyTranslator::Availability::Enabled
 																								  : HotKeyTranslator::Availability::Disabled;
