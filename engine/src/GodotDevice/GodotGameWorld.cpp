@@ -2717,6 +2717,24 @@ void GameWorld::advance(double delta)
 	}
 	const double t0 = nowMs();
 	const double dt = delta * m_timeScale;
+	double logicDt = dt;
+	if (m_netSession && !m_netStart.online)
+	{
+		// Keep pumping lockstep with zero elapsed time, including the call that clears the load barrier.
+		if (!m_netLoaded)
+		{
+			logicDt = 0.0;
+		}
+		else if (m_netFirstStep && dt > 0.0)
+		{
+			m_netFirstStep = false;
+			if (m_autoAdvance)
+			{
+				// Godot can still include loading time. Allow one 60 Hz frame with one tick of lead.
+				logicDt = std::min(dt, m_netStart.runAhead == 1 ? 1.0 / 60.0 : 0.033);
+			}
+		}
+	}
 	if (m_netSession)
 	{
 		// MP-1: the network first (the frame data that arrived, late lobby datagrams), then the scripted player of a demo / test peer. SMOOTH-1: this
@@ -2777,7 +2795,7 @@ void GameWorld::advance(double delta)
 	{
 		heldClientWork(dt);
 	}
-	m_lastLogicFrames = m_netRejoining || spectatorCatchingUp || spectatorFailed ? 0 : m_game->advance(dt);
+	m_lastLogicFrames = m_netRejoining || spectatorCatchingUp || spectatorFailed ? 0 : m_game->advance(logicDt);
 	if (m_replayPlayback && m_replayPlayback->hasMismatch())
 	{
 		m_paused = true;
@@ -5427,6 +5445,7 @@ Dictionary GameWorld::net_begin(const Dictionary &options)
 		return r;
 	}
 	m_netLoaded = false;
+	m_netFirstStep = !m_netStart.online && (m_netStart.runAhead == 1 || m_netStart.runAhead == 2);
 	m_netScript = optBool(options, "script", false);
 	m_netScriptFrame = 0xFFFFFFFFu;
 	m_netPlayer = m_netSession->config().slotPlayerIndex[(size_t)m_netStart.localSlot];
