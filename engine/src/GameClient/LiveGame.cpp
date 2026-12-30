@@ -23,6 +23,7 @@
 #include "GameLogic/BeaconCommands.h"
 #include "GameLogic/Combat/CombatState.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
+#include "GameLogic/Object/Contain/TransportContainRuntime.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/HeroAbilityModules.h"
 #include "GameLogic/Module/InvisibilityModules.h"
@@ -1003,8 +1004,10 @@ Object *LiveGame::createObject(const std::string &templateName, int playerIndex,
 		obj->setPosition(&p);
 		obj->setOrientation(angle);
 		// a horde makes its members where it stands: HordeContain's onBuildComplete (RW 0x8718ED), which RotWK's creators run once they have placed the object
-		// (RW 0x68D252). Only a horde is completed here: the other objects stay as this facade has always made them (the callers complete them when needed)
-		if (obj->getContain() && obj->getContain()->getHordeContainInterface())
+		// (RW 0x68D252); a transport makes its passengers and its crew the same way (RW 0x869ED4). Only these two are completed here: the other objects stay as
+		// this facade has always made them (the callers complete them when needed)
+		ContainModuleInterface *const contain = obj->getContain();
+		if (contain && (contain->getHordeContainInterface() || dynamic_cast<TransportContain *>(contain)))
 		{
 			obj->friend_onBuildComplete();
 		}

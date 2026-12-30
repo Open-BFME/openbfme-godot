@@ -616,14 +616,15 @@ def test_the_real_workflow_passes_the_policy():
     ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1", "actions/checkout@3d3c42e5", "an action not pinned"),
     ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1", "docker://alpine:3", "an action not pinned"),
     ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: self-hosted\n    timeout-minutes: 5", "a self-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [ubuntu-24.04, gpu]\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: the-build-box\n    timeout-minutes: 5", "runs-on is not one GitHub-hosted runner"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-4vcpu-ubuntu-2404\n    timeout-minutes: 5", "outside approved jobs"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-2vcpu-windows-2025\n    timeout-minutes: 5", "outside approved jobs"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-12vcpu-macos-15\n    timeout-minutes: 5", "outside approved jobs"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-6vcpu-macos-15\n    timeout-minutes: 5", "outside approved jobs"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", '"runs-on": blacksmith-6vcpu-macos-15\n    timeout-minutes: 5', "outside approved jobs"),
-    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [blacksmith-6vcpu-macos-15]\n    timeout-minutes: 5", "outside approved jobs"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [ubuntu-24.04, gpu]\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: the-build-box\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: blacksmith-4vcpu-ubuntu-2404\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", '"runs-on": blacksmith-4vcpu-ubuntu-2404\n    timeout-minutes: 5', "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: [ubuntu-24.04]\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: ${{ inputs.runner }}\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: ubuntu-24.04-16core\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: macos-15-xlarge\n    timeout-minutes: 5", "runs-on is not one of GitHub's free runners"),
+    ("runs-on: ubuntu-24.04\n    timeout-minutes: 5", "runs-on: the-build-box\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5", "the key 'runs-on' is written twice"),
 ])
 def test_each_workflow_rule_catches_its_mutation(old, new, why):
     assert old in PR_YML, old
@@ -647,6 +648,14 @@ def test_the_real_workflow_parses_and_the_old_unparsable_line_is_refused():
                      ("on:\n  push:\n\tx: 1\n", "not valid YAML"), ("a: [1\n", "not valid YAML")):
         probs = public_workflows.yaml_problems("w.yml", bad)
         assert len(probs) == 1 and why in probs[0], (bad, probs)
+
+
+@pytest.mark.parametrize("first,second,key", [("on", "true", "True"), ("yes", "on", "True"), ("null", "~", "None"), ("1", "true", "True"), ("build", "'build'", "'build'")])
+def test_two_jobs_whose_names_read_as_one_key_are_refused(first, second, key):
+    # PyYAML would keep the second job alone, and the first could name any runner
+    text = PR_YML + f"\n  {first}:\n    runs-on: macos-15-xlarge\n  {second}:\n    runs-on: ubuntu-24.04\n"
+    probs = public_workflows.workflow_problems(".github/workflows/pr.yml", text)
+    assert any(f"the key {key} is written twice" in p for p in probs), probs
 
 
 def test_without_pyyaml_the_yaml_check_fails_instead_of_skipping(monkeypatch):
@@ -796,14 +805,12 @@ def test_the_ci_script_fails_on_every_non_success(tmp_path):
 
 
 def test_the_github_folder_holds_approved_files_only(repo):
-    actionlint_ok = (REPO / ".github/actionlint.yml").read_text()
     ok = {".github/workflows/pr.yml": PR_YML, ".github/pull_request_template.md": "x\n",
-          ".github/actionlint.yml": actionlint_ok,
           ".github/ISSUE_TEMPLATE/bug_report.yml": "name: Bug report\ndescription: File a bug\n",
           ".github/ISSUE_TEMPLATE/config.yml": "blank_issues_enabled: true\n",
           "README.md": "r\n"}
     assert public_workflows.tree_problems(str(repo), _tree_of(repo, ok)) == []
-    for extra in (".github/dependabot.yml", ".github/FUNDING.yml", ".github/CODEOWNERS", ".github/actionlint.yaml",
+    for extra in (".github/dependabot.yml", ".github/FUNDING.yml", ".github/CODEOWNERS", ".github/actionlint.yml",
                   ".github/workflows/x.yaml",
                   ".github/workflows/sub/y.yml", ".github/ISSUE_TEMPLATE/bug.md", ".github/ISSUE_TEMPLATE/Upper.yml",
                   ".github/ISSUE_TEMPLATE/sub/x.yml", ".github/workflows/Upper.yml"):
@@ -811,18 +818,6 @@ def test_the_github_folder_holds_approved_files_only(repo):
         assert probs == [f"{extra}: not an approved file of the public GitHub folder (public_workflows.py APPROVED)"], (extra, probs)
     probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/ISSUE_TEMPLATE/bad.yml": "name: [unclosed\n"}))
     assert len(probs) == 1 and probs[0].startswith(".github/ISSUE_TEMPLATE/bad.yml:") and "not valid YAML" in probs[0] and "issue template" in probs[0], probs
-    for bad_al in (
-        actionlint_ok + "    - '*'\n",
-        actionlint_ok + "    - blacksmith-12vcpu-macos-15\n",
-        actionlint_ok + "paths:\n  .github/workflows/pr.yml:\n    ignore:\n      - '.*'\n",
-        actionlint_ok + "config-variables:\n  - FOO\n",
-    ):
-        probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/actionlint.yml": bad_al}))
-        assert len(probs) == 1 and probs[0].startswith(".github/actionlint.yml: must be exactly"), (bad_al, probs)
-    probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/actionlint.yml": "self-hosted-runner: [unclosed\n"}))
-    assert len(probs) == 1 and "not valid YAML" in probs[0] and "actionlint config" in probs[0], probs
-    probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/actionlint.yml": b"\xff\xfe"}))
-    assert probs == [".github/actionlint.yml: not UTF-8 text"], probs
     probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/ISSUE_TEMPLATE/seq.yml": "- a\n- b\n"}))
     assert probs == [".github/ISSUE_TEMPLATE/seq.yml: the YAML is not a mapping (an issue template is one)"], probs
     probs = public_workflows.tree_problems(str(repo), _tree_of(repo, {**ok, ".github/ISSUE_TEMPLATE/bin.yml": b"\xff\xfe"}))
