@@ -217,6 +217,9 @@ def launch(tmp: Path, server: ReleaseServer | None, key: bytes | list[bytes], *a
            missing_pack_alert: bool = False) -> Run:
     """`key`: the secret of the key the launcher trusts, or (SIGNKMS-1) a list of secrets: --trust-key=<hex>,<hex>..."""
     env = isolated_environment(tmp, OPENBFME_TEST_PLAYED=str(tmp / "played.txt"), **(env_extra or {}))
+    if headless and not WINDOWS:
+        # a launcher that cannot load its pack runs zenity / kdialog, headless too: never on the desktop of whoever runs the tests
+        env.update(DISPLAY="", WAYLAND_DISPLAY="")
     test = []
     if origin or server:
         test.append(f"--api-base={origin or server.origin}")

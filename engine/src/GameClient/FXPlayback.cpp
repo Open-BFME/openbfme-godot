@@ -107,7 +107,14 @@ public:
 	{
 		return m_owner.m_world ? m_owner.m_world->boneWorldTransforms(o, bone, start, max) : std::vector<FXBoneTransform>();
 	}
-	void tintDrawable(const FXObject &, const RGBColor &, unsigned, unsigned, unsigned, float, float) override { note("tint", "", nullptr); }
+	void tintDrawable(const FXObject &o, const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency, float amplitude) override
+	{
+		// lane TINT-1: the world's drawable takes it (RW 0x671A73)
+		if (!m_owner.m_world || !m_owner.m_world->tintDrawable(o, color, attackFrames, decayFrames, sustainFrames, frequency, amplitude))
+		{
+			note("tint", "", nullptr);
+		}
+	}
 	void attachModel(const FXObject &, const std::string &model, bool, int) override { note("attachModel", model, nullptr); }
 	void addBuff(const FXObject &o, int type, const std::string *tmpl, int life, const RGBColor &, float) override
 	{

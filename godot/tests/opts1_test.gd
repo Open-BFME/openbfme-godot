@@ -164,7 +164,7 @@ func _game_run(args: Array, min_ok: int, what: String) -> void:
 	var project := ProjectSettings.globalize_path("res://")
 	var t0 := Time.get_ticks_msec()
 	var code := OS.execute(OS.get_executable_path(), PackedStringArray(["--headless", "--path", project, "--"] + args), output, true)
-	var text: String = "".join(output)
+	var text: String = preload("res://tests/child_output.gd").text(output)
 	var result := ""
 	var oks := 0
 	for line in text.split("\n"):
