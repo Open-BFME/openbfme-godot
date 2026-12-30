@@ -123,7 +123,7 @@ void ShaderWarmup::add(const Ref<Material> &material, const Layout &layout, Inst
 	m_nodes.push_back(node);
 }
 
-int64_t ShaderWarmup::draw(Viewport *viewport, const std::function<void()> &drawFrame, double budgetMs)
+int64_t ShaderWarmup::draw(Viewport *viewport, const std::function<void(size_t, size_t)> &drawFrame, double budgetMs)
 {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!viewport || !rs || m_nodes.empty())
@@ -150,7 +150,7 @@ int64_t ShaderWarmup::draw(Viewport *viewport, const std::function<void()> &draw
 		{
 			m_root->add_child(m_nodes[next]);
 		}
-		drawFrame();
+		drawFrame(next, m_nodes.size());
 		rs->force_sync(); // the render thread has built them when this returns
 	}
 	if (previous)
