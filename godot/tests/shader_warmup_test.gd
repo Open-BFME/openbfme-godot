@@ -69,6 +69,16 @@ func _run() -> void:
 	print("SHADERWARMUP load: ", warmed.get("count"), " shaders, ", warmed.get("left"), " left, ", warmed.get("ms"), " ms")
 	_check(camera.is_current(), "the camera of before the load is current again")
 	_check(int(warmed.get("left", -1)) == 0, "the load drew every shader it collected")
+	# Harlindon's goblin lair exposes a hole that drops this treasure when destroyed.
+	var live := _world.get_node("LiveObjects")
+	var chest: String = _world.get_template_model("TreasureChest1").to_lower()
+	var ready := false
+	for id in live.get_stats().models:
+		var report: Dictionary = live.get_model_report(id)
+		if report.name.to_lower() == chest and report.errors.is_empty():
+			ready = true
+			break
+	_check(not chest.is_empty() and ready, "lair treasure is ready before the first battle")
 	var local: Dictionary = {}
 	for id in _world.get_object_ids():
 		var object: Dictionary = _world.get_object(id)
