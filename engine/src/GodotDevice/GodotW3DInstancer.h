@@ -166,6 +166,19 @@ public:
 			Materials->Set_Object_Shroud(on);
 		}
 	}
+	// C++ only: every model of this instancer is a DRAWABLE particle's render object (W3DShaderKey::ParticleMaterial); after setup() and before the first
+	// add_model. set_instance_particle_material then replaces one material value of an instance (W3D_Pack_Particle_Material; 0: as authored)
+	void Set_Particle_Materials(bool on)
+	{
+		if (Materials)
+		{
+			Materials->Set_Particle_Material(on);
+		}
+	}
+	void set_instance_particle_material(int64_t instance, float packed);
+	// C++ only: whether a model, or a clip by its full name ("HIERARCHY.CLIP"), is in the archives; no error is recorded
+	bool has_model(const std::string &name);
+	bool has_clip(const std::string &clip);
 	// C++ only: the next add_model / add_model_colored builds a W3DFloorDraw floor with the floor buffer's state (W3D_Apply_Floor_State); the model is cached
 	// under its own name ("#floor"). The add clears it
 	void Set_Build_Floor(bool on) { PendingFloor = on; }
@@ -415,7 +428,7 @@ private:
 		// Visibility/fade consumed by each unsorted DrawItem's last rewrite, independent of Pose (which a culled bone query can change).
 		// Evaluating a pose compares with this state; only write_buffers refreshes it, before membership filtering.
 		std::vector<std::pair<std::uint8_t, float>> DrawPoseState;
-		float HcPacked = 0.0f;                // W3D_Pack_House_Color or 0 (INSTANCE_CUSTOM.z)
+		float HcPacked = 0.0f;                // W3D_Pack_House_Color or W3D_Pack_Particle_Material, or 0 (INSTANCE_CUSTOM.z)
 		bool InfantryLight = false;           // set_instance_infantry_light (INSTANCE_CUSTOM.x < 0)
 		int Sway = 0;                         // lane VISUAL-2: set_instance_sway (INSTANCE_CUSTOM.w += 1024 * Sway)
 		bool Fogged = false;                  // lane VISUAL-2: set_instance_fogged (INSTANCE_CUSTOM.w += 16384)
