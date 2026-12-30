@@ -24,7 +24,6 @@
 #include "GameLogic/SimMath.h"
 #include "GameLogic/SkirmishAI/AIActuator.h"
 #include "GameLogic/SkirmishAI/AIBattlefield.h"
-#include "GameLogic/SkirmishAI/AIBuildSites.h"
 #include "GameLogic/SkirmishAI/AIKnowledge.h"
 #include "GameLogic/SkirmishAI/AISpellbook.h"
 #include "GameLogic/SkirmishAI/ArmyValue.h"
@@ -949,6 +948,7 @@ AIBuildOrder::Books AIQuartermaster::books(const Scene &s, const Purchase &farm,
 
 bool AIQuartermaster::spend(Scene &s)
 {
+	s.ground.reset();
 	s.income = incomeWith(s, 0, 0);
 	s.freePoints = s.self.commandPointLimit() - s.self.commandPoints().getUsage();
 	s.pointsRising = 0;
@@ -1249,13 +1249,22 @@ bool AIQuartermaster::keepsClear(const Coord3D &from, const Coord3D &place, cons
 	return distance(enemy, place) >= least && distanceToWay(enemy, from, place) >= std::min(least, near - slack);
 }
 
-bool AIQuartermaster::isSafe(const Scene &s, const Coord3D &from, const Coord3D &place, bool going) const
+bool AIQuartermaster::isSafe(const Scene &s, const Coord3D &from, const Coord3D &place, bool going, const Disc **danger) const
 {
+	if (danger && *danger && !keepsClear(from, place, (*danger)->centre, (*danger)->radius, going))
+	{
+		return false;
+	}
 	if (std::any_of(s.shunned.begin(), s.shunned.end(), [&](const Disc &sh) { return distance(sh.centre, place) < sh.radius; }))
 	{
 		return false;
 	}
-	return std::all_of(s.dangers.begin(), s.dangers.end(), [&](const Disc &d) { return keepsClear(from, place, d.centre, d.radius, going); });
+	const auto near = std::find_if(s.dangers.begin(), s.dangers.end(), [&](const Disc &d) { return !keepsClear(from, place, d.centre, d.radius, going); });
+	if (danger && near != s.dangers.end())
+	{
+		*danger = &*near;
+	}
+	return near == s.dangers.end();
 }
 
 bool AIQuartermaster::findSite(const Scene &s, const std::function<int(const Coord3D &, int)> &worth, float radius, int step, int gap, Purchase &p, Search &last) const
@@ -1271,8 +1280,11 @@ bool AIQuartermaster::findSite(const Scene &s, const std::function<int(const Coo
 		return last.found;
 	}
 	last = Search{ nameOf(p.item), s.now, false, {}, 0 };
-	const AIBuildSites map(s.logic, s.self, m_have.home, plan.reach);
-	const std::vector<AIBuildSites::Site> sites = map.best(radius, step, SIZE_MAX, [&](const Coord3D &place, int ground) {
+	if (!s.ground)
+	{
+		s.ground.emplace(s.logic, s.self, m_have.home, plan.reach);
+	}
+	const std::vector<AIBuildSites::Site> sites = s.ground->best(radius, step, SIZE_MAX, [&](const Coord3D &place, int ground) {
 		int value = worth(place, ground);
 		if (s.hasFoe && value > 0)
 		{
@@ -1282,6 +1294,7 @@ bool AIQuartermaster::findSite(const Scene &s, const std::function<int(const Coo
 		return value;
 	});
 	size_t tried = 0, built = 0, dangerous = 0;
+	const Disc *danger = nullptr;
 	std::vector<Coord3D> failedSpots;
 	for (const AIBuildSites::Site &site : sites)
 	{
@@ -1290,7 +1303,7 @@ bool AIQuartermaster::findSite(const Scene &s, const std::function<int(const Coo
 			++built;
 			continue;
 		}
-		if (!isSafe(s, from, site.place))
+		if (!isSafe(s, from, site.place, false, &danger))
 		{
 			++dangerous;
 			continue;

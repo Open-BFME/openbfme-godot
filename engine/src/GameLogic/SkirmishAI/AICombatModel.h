@@ -18,6 +18,22 @@
 #include <cstdint>
 #include <vector>
 
+// 256 times the roots of 64 .. 255, each taken in the middle between two numbers
+constexpr std::array<std::uint16_t, 192> aiFirstRoots()
+{
+	std::array<std::uint16_t, 192> roots{};
+	unsigned r = 2048;
+	for (unsigned n = 64; n < 256; ++n)
+	{
+		while (2 * (r + 1) * (r + 1) <= (2 * n + 1) * 65536)
+		{
+			++r;
+		}
+		roots[n - 64] = (std::uint16_t)r;
+	}
+	return roots;
+}
+
 class GameLogic;
 class Object;
 class Player;
@@ -103,6 +119,28 @@ public:
 		// CrushRevenge burst (whole HP) inflicted by enemy[j] onto own[i] (or own[i] onto enemy[j]) on frontal crush collision
 		std::vector<long long> crushRevengeEO; ///< indexed [j * own.size() + i]: enemy[j] revenge on own[i]
 		std::vector<long long> crushRevengeOE; ///< indexed [i * enemy.size() + j]: own[i] revenge on enemy[j]
+		// What own[i] destroys of enemy[j] in a step, in hundredths of a resource, a third of a pass over it included: [i * enemy.size() + j]
+		std::vector<long long> razedOE;
+	};
+
+	// What the squads of one simulated step share, each worked out for the first who asks (-1: nobody has yet)
+	struct Round
+	{
+		std::vector<long long> threats;  ///< what each enemy does to all of us
+		std::vector<long long> finishes; ///< per mille: how much more it is worth to hit him now that he has lost hit points
+		std::vector<int> ways;           ///< the distances, [i * enemies + j], until one of the two moves
+		size_t enemies = 0;
+
+		explicit Round(const Engagement &eng) : threats(eng.enemy.size(), -1), finishes(eng.enemy.size(), -1), ways(eng.own.size() * eng.enemy.size(), -1), enemies(eng.enemy.size()) {}
+		int way(size_t i, size_t j, int x0, int y0, int x1, int y1)
+		{
+			int &d = ways[i * enemies + j];
+			d = d < 0 ? dist2d(x0, y0, x1, y1) : d;
+			return d;
+		}
+		void next(); ///< hit points have changed
+		void ownWent(size_t i);
+		void enemyWent(size_t j);
 	};
 
 	struct Outcome
@@ -149,13 +187,36 @@ public:
 
 	// Pick the concrete enemy index (0..enemy.size()-1, or -1 if none) that `script` selects for own squad `i` right now.
 	// Optional `assignedMelee` discourages >2 melee hordes piling onto one enemy horde; `rangedFocusIdx` rewards ranged focus fire;
-	// `prevTargetIdx` adds stickiness so squads finish wounded targets instead of thrashing.
+	// `prevTargetIdx` adds stickiness so squads finish wounded targets instead of thrashing. Without a `round` it makes its own.
 	static int pickTarget(const Engagement &eng, size_t ownIdx, Script script, const std::vector<int> &ownHp, const std::vector<int> &enemyHp, const std::vector<int> &ownX,
 		const std::vector<int> &ownY, const std::vector<int> &enemyX, const std::vector<int> &enemyY, const std::vector<int> *assignedMelee = nullptr, int rangedFocusIdx = -1,
-		int prevTargetIdx = -1);
+		int prevTargetIdx = -1, Round *round = nullptr);
 
 	// Pure integer Euclidean distance (exact floor of sqrt(dx^2 + dy^2))
-	static int isqrt64(long long v);
-	static int dist2d(int x0, int y0, int x1, int y1);
+	static int isqrt64(long long v)
+	{
+		// every distance of a simulated fight is one, millions in a great battle: a first guess by the table, right to 1 in 250, and one step of Newton's, which never
+		// ends below the root and at most one above it
+		if (v < 64 || v > 0xFFFFFFFFLL)
+		{
+			return rootByBits(v);
+		}
+		const std::uint32_t whole = (std::uint32_t)v;
+		int shift = whole >> 28 ? 24 : whole >> 24 ? 20 : whole >> 20 ? 16 : whole >> 16 ? 12 : whole >> 12 ? 8 : whole >> 8 ? 4 : 0;
+		shift -= whole >> shift < 64 ? 2 : 0;
+		const std::uint32_t guess = ((std::uint32_t)kFirstRoots[(whole >> shift) - 64] << (shift / 2)) >> 8;
+		const std::uint32_t root = (guess + whole / guess) / 2;
+		return (int)(root - ((std::uint64_t)root * root > whole ? 1 : 0));
+	}
+	static int dist2d(int x0, int y0, int x1, int y1)
+	{
+		const long long dx = (long long)x1 - (long long)x0;
+		const long long dy = (long long)y1 - (long long)y0;
+		return isqrt64(dx * dx + dy * dy);
+	}
 	static int fromWay(int px, int py, int ax, int ay, int bx, int by); ///< how far (px, py) is from the straight way a - b
+
+private:
+	static constexpr std::array<std::uint16_t, 192> kFirstRoots = aiFirstRoots();
+	static int rootByBits(long long v);
 };

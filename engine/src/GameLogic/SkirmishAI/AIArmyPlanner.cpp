@@ -104,15 +104,32 @@ const AIArsenal::Fighter &AIArmyPlanner::fighter(const ThingTemplate &tt, const 
 	return it != m_fighters.end() ? it->second : m_fighters.emplace(key, AIArsenal::read(*m_logic, tt, held, evil, rank)).first->second;
 }
 
-int AIArmyPlanner::strength(const AIArsenal::Fighter &own, const Foe &foe)
+const std::vector<int> &AIArmyPlanner::strengths(const AIArsenal::Fighter &own)
 {
-	const auto key = std::make_pair(&own, foe.fighter);
-	const auto it = m_strengths.find(key);
-	if (it != m_strengths.end())
+	const auto known = m_rows.find(&own);
+	if (known != m_rows.end())
 	{
-		return it->second;
+		return known->second;
 	}
-	return m_strengths.emplace(key, measure(own, foe)).first->second;
+	std::vector<int> row;
+	row.reserve(m_foes.size());
+	for (const Foe &foe : m_foes)
+	{
+		const auto key = std::make_pair(&own, foe.fighter);
+		auto it = m_strengths.find(key);
+		if (it == m_strengths.end())
+		{
+			it = m_strengths.emplace(key, measure(own, foe)).first;
+		}
+		row.push_back(it->second);
+	}
+	return m_rows.emplace(&own, std::move(row)).first->second;
+}
+
+const std::vector<AIActuator::Button> &AIArmyPlanner::buttonsOf(ObjectID source)
+{
+	const auto it = m_buttons.find(source);
+	return it != m_buttons.end() ? it->second : m_buttons.emplace(source, m_act->buttons(source)).first->second;
 }
 
 int AIArmyPlanner::measure(const AIArsenal::Fighter &own, const Foe &foe) const
@@ -271,6 +288,16 @@ void AIArmyPlanner::weighFoes(const AIKnowledge &known)
 			m_foes.push_back(Foe{ &fighter(*tt, UpgradeMaskType{}, std::get<1>(what), std::get<2>(what)), (int)((long long)(1000 - effStructShare) * 1000 * worth / total), 0 });
 		}
 	}
+	std::vector<const AIArsenal::Fighter *> row;
+	for (const Foe &foe : m_foes)
+	{
+		row.push_back(foe.fighter);
+	}
+	if (row != m_rowFoes)
+	{
+		m_rowFoes = std::move(row);
+		m_rows.clear();
+	}
 }
 
 void AIArmyPlanner::coverFoes()
@@ -284,7 +311,8 @@ void AIArmyPlanner::coverFoes()
 		const int value = (int)(ArmyValue::milliValue(*u.obj) / 1000);
 		if (value > 0)
 		{
-			m_own.push_back(Own{ u.obj, u.item, value });
+			const ExperienceTracker *level = u.obj->getExperienceTracker();
+			m_own.push_back(Own{ u.obj, u.item, value, &fighter(*u.obj->getTemplate(), heldBy(*u.obj), m_evil, level ? std::max(1, level->getRank()) : 1) });
 			const AICatalog::Item &it = m_catalog->items()[(size_t)u.item];
 			if (!it.hero && !it.structure)
 			{
@@ -308,18 +336,24 @@ void AIArmyPlanner::coverFoes()
 	for (Foe &foe : m_foes)
 	{
 		foe.cover = m_plan->coverBase;
-		for (const Own &u : m_own)
+	}
+	auto cover = [&](long long value, const AIArsenal::Fighter &by) {
+		const std::vector<int> &row = strengths(by);
+		for (size_t f = 0; f < m_foes.size(); ++f)
 		{
-			const ExperienceTracker *level = u.obj->getExperienceTracker();
-			foe.cover += (long long)u.value * strength(fighter(*u.obj->getTemplate(), heldBy(*u.obj), m_evil, level ? std::max(1, level->getRank()) : 1), foe) / 1000;
+			m_foes[f].cover += value * row[f] / 1000;
 		}
-		for (size_t i = 0; i < m_have->coming.size(); ++i)
+	};
+	for (const Own &u : m_own)
+	{
+		cover(u.value, *u.fighter);
+	}
+	for (size_t i = 0; i < m_have->coming.size(); ++i)
+	{
+		const AICatalog::Item &item = m_catalog->items()[i];
+		if (m_have->coming[i] > 0 && fights(item))
 		{
-			const AICatalog::Item &item = m_catalog->items()[i];
-			if (m_have->coming[i] > 0 && fights(item))
-			{
-				foe.cover += (long long)m_have->coming[i] * item.cost * strength(fighter(*item.tmpl, m_self->getCompletedUpgradeMask(), m_evil), foe) / 1000;
-			}
+			cover((long long)m_have->coming[i] * item.cost, fighter(*item.tmpl, m_self->getCompletedUpgradeMask(), m_evil));
 		}
 	}
 }
@@ -374,10 +408,11 @@ int AIArmyPlanner::rateOfSummon(const AICatalog::Item &item, const Summon &summo
 		it = m_fighters.emplace(key, AIArsenal::read(*m_logic, *summon.what, m_self->getCompletedUpgradeMask(), m_evil)).first;
 		it->second.cost = cost;
 	}
+	const std::vector<int> &row = strengths(it->second);
 	long long sum = 0;
-	for (const Foe &foe : m_foes)
+	for (size_t f = 0; f < m_foes.size(); ++f)
 	{
-		sum += (long long)foe.weight * strength(it->second, foe) / std::max(1LL, foe.cover);
+		sum += (long long)m_foes[f].weight * row[f] / std::max(1LL, m_foes[f].cover);
 	}
 	const int points = std::max(item.commandPoints, BuildAssistant::commandPoints(*summon.what));
 	sum = sum * cost / std::max(1LL, cost + (long long)points * m_means.pointPrice / 1000);
@@ -419,7 +454,7 @@ std::vector<AIArmyPlanner::Call> AIArmyPlanner::calls()
 		const AICatalog::Item &item = m_catalog->items()[(size_t)u.item];
 		Call best;
 		long long most = 0;
-		for (const AIActuator::Button &b : m_act->buttons(u.obj->getID()))
+		for (const AIActuator::Button &b : buttonsOf(u.obj->getID()))
 		{
 			for (const Summon &s : summons)
 			{
@@ -454,10 +489,11 @@ int AIArmyPlanner::rateOf(int item)
 	const AICatalog::Item &what = m_catalog->items()[(size_t)item];
 	const AIArsenal::Fighter &baseF = fighter(*what.tmpl, m_self->getCompletedUpgradeMask(), m_evil);
 	auto scoreFighter = [&](const AIArsenal::Fighter &f, int extraCost, int effCp) -> long long {
+		const std::vector<int> &row = strengths(f);
 		long long sum = 0;
-		for (const Foe &foe : m_foes)
+		for (size_t i = 0; i < m_foes.size(); ++i)
 		{
-			sum += (long long)foe.weight * strength(f, foe) / std::max(1LL, foe.cover);
+			sum += (long long)m_foes[i].weight * row[i] / std::max(1LL, m_foes[i].cover);
 		}
 		const long long totalCost = std::max(1, what.cost + extraCost);
 		const long long price = totalCost + (long long)effCp * m_means.pointPrice / 1000;
@@ -553,20 +589,25 @@ int AIArmyPlanner::rateOf(int item)
 	return out;
 }
 
-int AIArmyPlanner::gainOf(const Own &u, const UpgradeMaskType &with)
+int AIArmyPlanner::gainOf(const Own &u, const UpgradeTemplate &with)
 {
-	const ExperienceTracker *level = u.obj->getExperienceTracker();
-	const int rank = level ? std::max(1, level->getRank()) : 1;
-	const UpgradeMaskType now = heldBy(*u.obj);
-	UpgradeMaskType then = now;
-	then.orWith(with);
-	const AIArsenal::Fighter &before = fighter(*u.obj->getTemplate(), now, m_evil, rank), &after = fighter(*u.obj->getTemplate(), then, m_evil, rank);
-	long long sum = 0;
-	for (const Foe &foe : m_foes)
+	const auto key = std::make_pair(u.fighter, &with);
+	auto it = m_gains.find(key);
+	if (it == m_gains.end())
 	{
-		sum += (long long)foe.weight * (strength(after, foe) - strength(before, foe)) / std::max(1LL, foe.cover);
+		const ExperienceTracker *level = u.obj->getExperienceTracker();
+		UpgradeMaskType then = heldBy(*u.obj);
+		then.orWith(with.grantMask());
+		const AIArsenal::Fighter &after = fighter(*u.obj->getTemplate(), then, m_evil, level ? std::max(1, level->getRank()) : 1);
+		const std::vector<int> &now = strengths(*u.fighter), &better = strengths(after);
+		long long sum = 0;
+		for (size_t f = 0; &after != u.fighter && f < m_foes.size(); ++f)
+		{
+			sum += (long long)m_foes[f].weight * (better[f] - now[f]) / std::max(1LL, m_foes[f].cover);
+		}
+		it = m_gains.emplace(key, sum).first;
 	}
-	return (int)std::clamp<long long>(sum * u.value / 1000, INT_MIN, INT_MAX);
+	return (int)std::clamp<long long>(it->second * u.value / 1000, INT_MIN, INT_MAX);
 }
 
 int AIArmyPlanner::factoryRate(int building) const
@@ -615,7 +656,7 @@ AIArmyPlanner::Step AIArmyPlanner::toBuild(int item, int depth)
 		step.next.cost = step.cost;
 		if (w.free)
 		{
-			const std::vector<AIActuator::Button> buttons = m_act->buttons(w.obj->getID());
+			const std::vector<AIActuator::Button> &buttons = buttonsOf(w.obj->getID());
 			step.possible = std::any_of(buttons.begin(), buttons.end(), [&](const AIActuator::Button &b) { return b.slot == o->slot && pressable(b.state); });
 			step.next.ready = true;
 			return step;
@@ -735,7 +776,7 @@ AIArmyPlanner::Step AIArmyPlanner::toPress(const AICatalog::Offer &o, const Obje
 		if (step.possible && at && step.cost == 0 && !step.waiting)
 		{
 			step.possible = false;
-			for (const AIActuator::Button &b : m_act->buttons(at->getID()))
+			for (const AIActuator::Button &b : buttonsOf(at->getID()))
 			{
 				step.possible = step.possible || (b.slot == o.slot && pressable(b.state));
 			}
@@ -785,7 +826,7 @@ void AIArmyPlanner::chooseUnit()
 		}
 		const ProductionEntry *e = queue->firstProduction();
 		const bool free = !e || (queue->getProductionCount() == 1 && e->percentComplete >= 90.0f);
-		for (const AIActuator::Button &button : m_act->buttons(b.obj->getID()))
+		for (const AIActuator::Button &button : buttonsOf(b.obj->getID()))
 		{
 			const ThingTemplate *what = button.button->m_command == GUI_COMMAND_UNIT_BUILD ? button.button->getThingTemplate() : nullptr;
 			const int item = what ? m_catalog->find(*what) : -1;
@@ -952,7 +993,6 @@ void AIArmyPlanner::chooseInvestment()
 		{
 			continue;
 		}
-		const UpgradeMaskType with = u.tmpl->grantMask();
 		long long gains = 0, prices = 0;
 		int bestGain = 0;
 		Choice direct;
@@ -968,7 +1008,7 @@ void AIArmyPlanner::chooseInvestment()
 			{
 				continue;
 			}
-			const int gain = gainOf(own, with);
+			const int gain = gainOf(own, *u.tmpl);
 			if (gain <= 0)
 			{
 				continue;
@@ -1095,7 +1135,7 @@ void AIArmyPlanner::chooseInvestment()
 		{
 			continue;
 		}
-		for (const AIActuator::Button &button : m_act->buttons(b.obj->getID()))
+		for (const AIActuator::Button &button : buttonsOf(b.obj->getID()))
 		{
 			if (button.hero < 0 || !pressable(button.state))
 			{
@@ -1150,6 +1190,8 @@ void AIArmyPlanner::look(GameLogic &logic, const Player &self, const AIKnowledge
 	m_plan = &plan;
 	m_means = means;
 	m_rateCache.assign(catalog.items().size(), -1);
+	m_gains.clear();
+	m_buttons.clear();
 	weighFoes(known);
 	coverFoes();
 	m_reserved = 0;

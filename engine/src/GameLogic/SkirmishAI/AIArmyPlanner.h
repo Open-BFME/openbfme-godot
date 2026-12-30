@@ -19,6 +19,7 @@
 
 #include "Common/Upgrade.h"
 #include "GameLogic/ObjectTypes.h"
+#include "GameLogic/SkirmishAI/AIActuator.h"
 #include "GameLogic/SkirmishAI/AIArsenal.h"
 #include "GameLogic/SkirmishAI/AICatalog.h"
 
@@ -105,6 +106,7 @@ private:
 		const Object *obj = nullptr;
 		int item = -1;
 		int value = 0;
+		const AIArsenal::Fighter *fighter = nullptr; ///< as it is now
 	};
 	// what is still missing for something
 	struct Step
@@ -127,8 +129,9 @@ private:
 	};
 
 	const AIArsenal::Fighter &fighter(const ThingTemplate &tt, const UpgradeMaskType &held, bool evil, int rank = 1);
-	int strength(const AIArsenal::Fighter &own, const Foe &foe); ///< per mille: what one resource of it is worth against the foe
-	int measure(const AIArsenal::Fighter &own, const Foe &foe) const; ///< the same, worked out anew
+	const std::vector<int> &strengths(const AIArsenal::Fighter &own); ///< against each of m_foes, per mille: what one resource of it is worth
+	int measure(const AIArsenal::Fighter &own, const Foe &foe) const; ///< one of them, worked out anew
+	const std::vector<AIActuator::Button> &buttonsOf(ObjectID source); ///< nothing is pressed during a look: they are asked for once
 	void weighFoes(const AIKnowledge &known);
 	int needOf(const AICatalog &catalog, const AICatalog::Item &item) const;
 	void coverFoes();
@@ -143,7 +146,7 @@ private:
 	static bool shoots(const AIArsenal::Fighter &fighter); ///< from behind the others: no engine
 	long long mixed(long long rate, const AIArsenal::Fighter &fighter) const; ///< both kinds side by side do more than either alone
 	int rateOf(int item);                              ///< a new one of this kind, its command points priced
-	int gainOf(const Own &u, const UpgradeMaskType &with); ///< thousandths of a rate x resource
+	int gainOf(const Own &u, const UpgradeTemplate &with); ///< thousandths of a rate x resource
 	UpgradeMaskType heldBy(const Object &obj) const;
 	Step toHave(const std::string &upgrade, const Object *where, int whereItem, int depth);
 	Step toPress(const AICatalog::Offer &offer, const Object *on, int depth);
@@ -171,6 +174,8 @@ private:
 	long long m_ownMeleeVal = 0;  ///< Owned + queued non-hero frontline melee value (combined-arms synergy)
 	long long m_ownRangedVal = 0; ///< Owned + queued non-hero, non-artillery ranged value (combined-arms synergy)
 	std::vector<int> m_rateCache; ///< per-look rateOf() cache (cleared each look)
+	std::map<std::pair<const AIArsenal::Fighter *, const UpgradeTemplate *>, long long> m_gains; ///< of this look: what the upgrade adds to such a fighter
+	std::map<ObjectID, std::vector<AIActuator::Button>> m_buttons;                                ///< of this look
 	struct Option
 	{
 		Choice what;
@@ -190,5 +195,7 @@ private:
 	};
 	std::map<Key, AIArsenal::Fighter> m_fighters;
 	std::map<std::pair<const AIArsenal::Fighter *, const AIArsenal::Fighter *>, int> m_strengths; // looked up only, never walked
+	std::map<const AIArsenal::Fighter *, std::vector<int>> m_rows; // the same against m_rowFoes, in their order; looked up only
+	std::vector<const AIArsenal::Fighter *> m_rowFoes;
 	std::vector<Faction> m_factions; ///< the playable ones
 };

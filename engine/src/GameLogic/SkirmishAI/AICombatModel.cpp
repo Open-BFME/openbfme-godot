@@ -202,7 +202,7 @@ int stanceOfObject(const Object &obj)
 }
 } // namespace
 
-int AICombatModel::isqrt64(long long v)
+int AICombatModel::rootByBits(long long v)
 {
 	if (v <= 0) return 0;
 	unsigned long long x = (unsigned long long)v;
@@ -223,13 +223,6 @@ int AICombatModel::isqrt64(long long v)
 		bit >>= 2;
 	}
 	return (int)std::min<unsigned long long>(r, (unsigned long long)INT_MAX);
-}
-
-int AICombatModel::dist2d(int x0, int y0, int x1, int y1)
-{
-	const long long dx = (long long)x1 - (long long)x0;
-	const long long dy = (long long)y1 - (long long)y0;
-	return isqrt64(dx * dx + dy * dy);
 }
 
 int AICombatModel::fromWay(int px, int py, int ax, int ay, int bx, int by)
@@ -388,6 +381,7 @@ AICombatModel::Engagement AICombatModel::prepare(GameLogic &logic, std::vector<S
 	eng.trampleBurstEO.assign(nE * nO, 0);
 	eng.crushRevengeEO.assign(nE * nO, 0);
 	eng.crushRevengeOE.assign(nO * nE, 0);
+	eng.razedOE.assign(nO * nE, 0);
 
 	for (size_t i = 0; i < nO; ++i)
 	{
@@ -429,17 +423,43 @@ AICombatModel::Engagement AICombatModel::prepare(GameLogic &logic, std::vector<S
 					}
 				}
 			}
+			const long long all = eng.dpsOwnToEnemy[i * nE + j] + (eng.canTrampleOE[i * nE + j] ? eng.trampleBurstOE[i * nE + j] / 3 : 0);
+			eng.razedOE[i * nE + j] = std::max(1LL, all * std::max(50LL, (long long)eng.enemy[j].fighter.cost) * 100 / std::max(1LL, (long long)eng.enemy[j].maxHp));
 		}
 	}
 	return eng;
 }
 
+void AICombatModel::Round::next()
+{
+	std::fill(threats.begin(), threats.end(), -1);
+	std::fill(finishes.begin(), finishes.end(), -1);
+}
+
+void AICombatModel::Round::ownWent(size_t i)
+{
+	std::fill_n(ways.begin() + (std::ptrdiff_t)(i * enemies), enemies, -1);
+}
+
+void AICombatModel::Round::enemyWent(size_t j)
+{
+	for (size_t at = j; at < ways.size(); at += enemies)
+	{
+		ways[at] = -1;
+	}
+}
+
 int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script script, const std::vector<int> &ownHp, const std::vector<int> &enemyHp, const std::vector<int> &ownX,
-	const std::vector<int> &ownY, const std::vector<int> &enemyX, const std::vector<int> &enemyY, const std::vector<int> *assignedMelee, int rangedFocusIdx, int prevTargetIdx)
+	const std::vector<int> &ownY, const std::vector<int> &enemyX, const std::vector<int> &enemyY, const std::vector<int> *assignedMelee, int rangedFocusIdx, int prevTargetIdx, Round *round)
 {
 	const size_t nO = eng.own.size();
 	const size_t nE = eng.enemy.size();
 	if (ownIdx >= nO || nE == 0) return -1;
+	if (!round)
+	{
+		Round alone(eng);
+		return pickTarget(eng, ownIdx, script, ownHp, enemyHp, ownX, ownY, enemyX, enemyY, assignedMelee, rangedFocusIdx, prevTargetIdx, &alone);
+	}
 
 	const Squad &me = eng.own[ownIdx];
 	const int myX = ownX[ownIdx];
@@ -460,7 +480,7 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 			{
 				if (ownHp[a] <= 0 || a == ownIdx) continue;
 				if (!eng.own[a].isRanged && !eng.own[a].isHero) continue;
-				int d = dist2d(enemyX[j], enemyY[j], ownX[a], ownY[a]);
+				int d = round->way(a, j, enemyX[j], enemyY[j], ownX[a], ownY[a]);
 				if (eng.enemy[j].canTrample && me.hasCrushRevenge) d = d / 3;
 				if (d < bestThreatDist)
 				{
@@ -485,7 +505,7 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 			if (enemyHp[j] <= 0) continue;
 			const long long dps = eng.dpsOwnToEnemy[ownIdx * nE + j];
 			if (dps <= 0) continue;
-			const int d = dist2d(myX, myY, enemyX[j], enemyY[j]);
+			const int d = round->way(ownIdx, j, myX, myY, enemyX[j], enemyY[j]);
 			if (me.isRanged)
 			{
 				if (d <= me.range + 20 && (me.minRange == 0 || d >= me.minRange))
@@ -506,15 +526,14 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 	{
 		if (enemyHp[j] <= 0) continue;
 		const long long dps = eng.dpsOwnToEnemy[ownIdx * nE + j];
-		const int d = dist2d(myX, myY, enemyX[j], enemyY[j]);
+		const int d = round->way(ownIdx, j, myX, myY, enemyX[j], enemyY[j]);
 		const bool insideMinRange = me.minRange > 0 && d < me.minRange;
 		const int walkSteps = d > me.range ? (d - me.range + myMove - 1) / myMove : 0;
 
 		// Effective offensive power against j (include trample burst if safe crusher)
 		const long long effDps = dps + (eng.canTrampleOE[ownIdx * nE + j] ? eng.trampleBurstOE[ownIdx * nE + j] / 3 : 0);
 		// a rider does not charge into pikes that kill him
-		const bool lethalRevenge = eng.enemy[j].hasCrushRevenge || eng.crushRevengeEO[j * nO + ownIdx] * 100 >= (long long)me.maxHp * 18;
-		const long long revengePen = (me.canTrample && lethalRevenge) ? 4 : 1;
+		const bool lethalRevenge = me.canTrample && (eng.enemy[j].hasCrushRevenge || eng.crushRevengeEO[j * nO + ownIdx] * 100 >= (long long)me.maxHp * 18);
 
 		long long sc = 0;
 		switch (script)
@@ -538,21 +557,31 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 			{
 				// Cap HP floor for hordes so 1-soldier remnants of cheap squads never pull the whole army across the battlefield
 				const int effHp = eng.enemy[j].memberCount > 1 ? std::max(eng.enemy[j].maxHp / 3, enemyHp[j]) : enemyHp[j];
-				const long long ttk = (long long)effHp * 10 * revengePen / std::max(1LL, effDps) + (long long)walkSteps * (me.isRanged ? 10 : 18);
+				const long long ttk = (long long)effHp * (lethalRevenge ? 40 : 10) / std::max(1LL, effDps) + (long long)walkSteps * (me.isRanged ? 10 : 18);
 				sc = -ttk - (insideMinRange ? 5000 : 0);
 			}
 			break;
 		}
 		case Script::FocusThreat:
 		{
-			long long threat = 0;
-			for (size_t a = 0; a < nO; ++a)
+			long long &liveThreat = round->threats[j];
+			if (liveThreat < 0)
 			{
-				if (ownHp[a] <= 0) continue;
-				threat += eng.dpsEnemyToOwn[j * nO + a];
+				long long threat = 0;
+				for (size_t a = 0; a < nO; ++a)
+				{
+					if (ownHp[a] <= 0) continue;
+					threat += eng.dpsEnemyToOwn[j * nO + a];
+				}
+				liveThreat = threat * AICombatModel::strikesPm(eng.enemy[j], enemyHp[j]) / 1000;
 			}
-			const long long liveThreat = threat * AICombatModel::strikesPm(eng.enemy[j], enemyHp[j]) / 1000;
-			sc = (effDps > 0 && !insideMinRange ? (liveThreat * 100 / (10 + walkSteps * (me.isRanged ? 3 : 6)) + effDps) / revengePen : -1000000) - d / 10;
+			sc = -1000000;
+			if (effDps > 0 && !insideMinRange)
+			{
+				sc = liveThreat * 100 / (10 + walkSteps * (me.isRanged ? 3 : 6)) + effDps;
+				sc = lethalRevenge ? sc / 4 : sc;
+			}
+			sc -= d / 10;
 			break;
 		}
 		case Script::Trample:
@@ -564,7 +593,7 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 			}
 			else
 			{
-				const long long pen = (me.canTrample && lethalRevenge) ? -500000 : 0;
+				const long long pen = lethalRevenge ? -500000 : 0;
 				sc = pen + dps * 10 / (10 + walkSteps * 3) - d;
 			}
 			break;
@@ -586,24 +615,26 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 				// Value-rate Lanchester kill priority: exact resource value destroyed per step (effDps * fullCost / maxHp).
 				// Single-entity heroes/monsters keep 100% DPS until dead -> strong finish bonus (up to 3x); hordes scale DPS linearly
 				// with living soldiers -> mild finish bonus (up to 1.35x).
-				const long long fullCost = std::max(50LL, (long long)eng.enemy[j].fighter.cost);
-				const long long maxHp = std::max(1LL, (long long)eng.enemy[j].maxHp);
-				const long long valRate = std::max(1LL, effDps * fullCost * 100 / maxHp);
-				long long finishPm = 1000;
-				if (eng.enemy[j].memberCount <= 1)
+				long long &finishPm = round->finishes[j];
+				if (finishPm < 0)
 				{
-					finishPm = std::clamp(maxHp * 1000 / std::max(1, enemyHp[j]), 1000LL, 3000LL);
-				}
-				else
-				{
-					finishPm = 1000 + 350LL * (maxHp - enemyHp[j]) / maxHp;
-					if (enemyHp[j] * 6 < maxHp && eng.enemy[j].value < 100000LL)
+					const long long maxHp = std::max(1LL, (long long)eng.enemy[j].maxHp);
+					if (eng.enemy[j].memberCount <= 1)
+					{
+						finishPm = std::clamp(maxHp * 1000 / std::max(1, enemyHp[j]), 1000LL, 3000LL);
+					}
+					else if (enemyHp[j] * 6 < maxHp && eng.enemy[j].value < 100000LL)
 					{
 						finishPm = 550; // don't pull squads away from full-strength enemies to chase 1-2 cheap stragglers
 					}
+					else
+					{
+						finishPm = 1000 + 350LL * (maxHp - enemyHp[j]) / maxHp;
+					}
 				}
-				const long long reachFactor = 1000 / (10 + walkSteps * (me.isRanged ? 4 : 8));
-				sc = (valRate * finishPm / 1000) * reachFactor / revengePen;
+				const long long reachFactor = walkSteps == 0 ? 100 : 1000 / (10 + walkSteps * (me.isRanged ? 4 : 8));
+				sc = (eng.razedOE[ownIdx * nE + j] * finishPm / 1000) * reachFactor;
+				sc = lethalRevenge ? sc / 4 : sc;
 			}
 			break;
 		}
@@ -637,7 +668,7 @@ int AICombatModel::pickTarget(const Engagement &eng, size_t ownIdx, Script scrip
 				}
 			}
 			// Target stickiness: finish killing current live target rather than switching mid-fight and resetting attack windup
-			if (prevTargetIdx == (int)j && !insideMinRange && !(me.canTrample && lethalRevenge))
+			if (prevTargetIdx == (int)j && !insideMinRange && !lethalRevenge)
 			{
 				sc = sc > 0 ? sc * 135 / 100 : sc * 75 / 100;
 			}
@@ -681,6 +712,8 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 	std::vector<long long> dmgToO(nO, 0);
 	std::vector<int> meleeOnE(nE, 0);
 	std::vector<int> meleeOnO(nO, 0);
+	Round shared(eng); // nobody falls before the end of a step
+	auto way = [&](size_t i, size_t j) { return shared.way(i, j, oX[i], oY[i], eX[j], eY[j]); };
 
 	int step = 0;
 	for (; step < horizonSteps; ++step)
@@ -700,6 +733,7 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 		std::fill(dmgToO.begin(), dmgToO.end(), 0);
 		std::fill(meleeOnE.begin(), meleeOnE.end(), 0);
 		std::fill(meleeOnO.begin(), meleeOnO.end(), 0);
+		shared.next();
 
 		int rangedFocus = -1;
 
@@ -717,6 +751,7 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 			if (a.script == Script::Retreat)
 			{
 				moveToward(oX[i], oY[i], eng.retreatX, eng.retreatY, mv);
+				shared.ownWent(i);
 				continue;
 			}
 
@@ -729,7 +764,7 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 				{
 					if (eHp[j] <= 0 || eng.enemy[j].isRanged || eng.enemy[j].isStructure) continue;
 					if (eng.enemy[j].speed * 100 > me.speed * 125) continue;
-					const int d = dist2d(oX[i], oY[i], eX[j], eY[j]);
+					const int d = way(i, j);
 					if (d < closeD)
 					{
 						closeD = d;
@@ -739,11 +774,12 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 				if (closeE >= 0 && (step % 3 == 0))
 				{
 					moveAway(oX[i], oY[i], eX[(size_t)closeE], eY[(size_t)closeE], mv);
+					shared.ownWent(i);
 					continue;
 				}
 			}
 
-			const int tIdx = pickTarget(eng, i, a.script, oHp, eHp, oX, oY, eX, eY, &meleeOnE, rangedFocus, oLastTgt[i]);
+			const int tIdx = pickTarget(eng, i, a.script, oHp, eHp, oX, oY, eX, eY, &meleeOnE, rangedFocus, oLastTgt[i], &shared);
 			if (tIdx < 0) continue;
 			const size_t j = (size_t)tIdx;
 			if (oLastTgt[i] != tIdx)
@@ -755,7 +791,7 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 			if (me.isRanged && rangedFocus < 0) rangedFocus = tIdx;
 			if (!me.isRanged) ++meleeOnE[j];
 
-			const int d = dist2d(oX[i], oY[i], eX[j], eY[j]);
+			const int d = way(i, j);
 			const int foeStIdx = std::clamp(eng.enemy[j].stance, 1, 3);
 			const int myLive = AICombatModel::strikesPm(me, oHp[i]);
 			const int foeLive = AICombatModel::strikesPm(eng.enemy[j], eHp[j]);
@@ -763,6 +799,7 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 			if (me.minRange > 0 && d < me.minRange)
 			{
 				moveAway(oX[i], oY[i], eX[j], eY[j], mv);
+				shared.ownWent(i);
 				continue;
 			}
 
@@ -772,6 +809,7 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 				if (d > 65)
 				{
 					moveToward(oX[i], oY[i], eX[j], eY[j], mv);
+					shared.ownWent(i);
 				}
 				else
 				{
@@ -786,6 +824,7 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 						oTrampleCd[i] = 2; // 2s repeat sweep through the horde
 					}
 					moveToward(oX[i], oY[i], eX[j] + (eX[j] - oX[i]), eY[j] + (eY[j] - oY[i]), mv);
+					shared.ownWent(i);
 				}
 				continue;
 			}
@@ -793,11 +832,12 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 			if (d > std::max(30, me.range))
 			{
 				moveToward(oX[i], oY[i], eX[j], eY[j], mv);
-				if (dist2d(oX[i], oY[i], eX[j], eY[j]) > std::max(30, me.range)) continue;
+				shared.ownWent(i);
+				if (way(i, j) > std::max(30, me.range)) continue;
 			}
 
 			// Melee contact: attack-move crushers crush through non-pikes on contact (or take CrushRevenge on initial pike collision)
-			if (me.canTrample && dist2d(oX[i], oY[i], eX[j], eY[j]) <= 65)
+			if (me.canTrample && way(i, j) <= 65)
 			{
 				if (eng.canTrampleOE[i * nE + j] && oTrampleCd[i] == 0)
 				{
@@ -840,7 +880,7 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 			for (size_t i = 0; i < nO; ++i)
 			{
 				if (oHp[i] <= 0) continue;
-				const int d = dist2d(eX[j], eY[j], oX[i], oY[i]);
+				const int d = way(i, j);
 				if (foe.minRange > 0 && d < foe.minRange) continue;
 				long long sc = -d;
 				if (!foe.isRanged && meleeOnO[i] >= 2) sc -= meleeOnO[i] * 120;
@@ -863,13 +903,14 @@ AICombatModel::Outcome AICombatModel::simulate(const Engagement &eng, const std:
 			if (bestD > std::max(30, foe.range))
 			{
 				moveToward(eX[j], eY[j], oX[i], oY[i], mv);
-				if (dist2d(eX[j], eY[j], oX[i], oY[i]) > std::max(30, foe.range)) continue;
+				shared.enemyWent(j);
+				if (way(i, j) > std::max(30, foe.range)) continue;
 			}
 			const int ownStIdx = std::clamp(i < ownAssign.size() ? ownAssign[i].stance : eng.own[i].stance, 1, 3);
 			const int foeLive = AICombatModel::strikesPm(foe, eHp[j]);
 			const int myLive = AICombatModel::strikesPm(eng.own[i], oHp[i]);
 
-			if (foe.canTrample && dist2d(eX[j], eY[j], oX[i], oY[i]) <= 65)
+			if (foe.canTrample && way(i, j) <= 65)
 			{
 				if (eng.canTrampleEO[j * nO + i] && eTrampleCd[j] == 0)
 				{

@@ -118,6 +118,16 @@ TEST_CASE("ai combat model: integer math identities are exact")
 	CHECK(AICombatModel::isqrt64(15) == 3);
 	CHECK(AICombatModel::isqrt64(16) == 4);
 	CHECK(AICombatModel::isqrt64(1000000000000LL) == 1000000);
+	// up to 2^32 by the table: every square, the number before it and the last one before the next square
+	long long wrong = 0;
+	for (long long r = 1; r <= 65535; ++r)
+	{
+		wrong += AICombatModel::isqrt64(r * r - 1) == r - 1 ? 0 : 1;
+		wrong += AICombatModel::isqrt64(r * r) == r ? 0 : 1;
+		wrong += AICombatModel::isqrt64(r * r + 2 * r) == r ? 0 : 1;
+	}
+	CHECK(wrong == 0);
+	CHECK(AICombatModel::isqrt64(4294967296LL) == 65536);
 	CHECK(AICombatModel::dist2d(10, 20, 13, 24) == 5);
 	CHECK(AICombatModel::dist2d(-100, 0, 100, 0) == 200);
 }

@@ -273,11 +273,6 @@ void AIBattlefield::readSide(GameLogic &logic, const Player &self)
 		const bool mine = owner == &self;
 		std::vector<House> &to = mine ? houses : mate->second;
 		const ThingTemplate &tt = *o->getTemplate();
-		if (!o->isUnderConstruction())
-		{
-			UpgradeMaskType held = o->getUpgradeMask();
-			held.orWith(owner->getCompletedUpgradeMask());
-		}
 		if (is(logic, tt, "STRUCTURE"))
 		{
 			if (is(logic, tt, "EXPANSION_PAD") || is(logic, tt, "BASE_FOUNDATION"))
@@ -387,9 +382,6 @@ void AIBattlefield::readKnown(GameLogic &logic, const Player &self, const AIKnow
 			continue; // the game tells everybody, and all he had fell with him
 		}
 		const bool plays = hostile && owner->getPlayerTemplate() && owner->getPlayerTemplate()->m_playableSide;
-		if (plays && !r.underConstruction && (visible || r.kind == AIKnowledge::Kind::Structure))
-		{
-		}
 		if (r.kind == AIKnowledge::Kind::Structure)
 		{
 			if (is(logic, tt, "CAPTURABLE") && !is(logic, tt, "IMMUNE_TO_CAPTURE"))

@@ -5,6 +5,7 @@
 #include "GameLogic/SkirmishAI/AIPlan.h"
 
 #include <algorithm>
+#include <climits>
 
 namespace AIBuildOrder
 {
@@ -181,7 +182,8 @@ struct Game
 		return r;
 	}
 
-	long long play(const Course &c, const AIPlan &plan)
+	// `turns`: the smallest guard above this one with which the game would have gone otherwise
+	long long play(const Course &c, const AIPlan &plan, long long &turns)
 	{
 		bool hired = !c.worker;
 		for (int t = 0; t < steps; ++t)
@@ -205,6 +207,10 @@ struct Game
 				if (squads < c.takers || (long long)soldiers * 1000 < (long long)foes[(size_t)t] * c.guard)
 				{
 					r = buy(Step::Army, now);
+				}
+				else if (foes[(size_t)t] > 0)
+				{
+					turns = std::min(turns, (long long)soldiers * 1000 / foes[(size_t)t] + 1);
 				}
 				if (r == Result::Cannot && !hired)
 				{
@@ -250,14 +256,15 @@ Choice best(const Books &books, const AIPlan &plan, Step last)
 	}
 	Choice best;
 	bool any = false;
-	auto consider = [&](const Course &c) {
+	auto consider = [&](const Course &c) -> long long {
+		long long turns = LLONG_MAX;
 		if ((c.worker && books.worker.price <= 0) || (c.farms > 0 && books.farm.price <= 0) || (c.factories > 0 && books.factory.price <= 0) || c.farmsFirst > c.farms
 			|| (c.factories == 0 && c.farmsFirst > 0))
 		{
-			return; // cannot be done, or is another course
+			return turns; // cannot be done, or is another course
 		}
 		Game game(books, foes, steps);
-		const long long made = game.play(c, plan);
+		const long long made = game.play(c, plan, turns);
 		const long long worth = made + (last != Step::Nothing && game.first == last ? kStays : 0);
 		if (!any || worth > best.worth)
 		{
@@ -267,6 +274,7 @@ Choice best(const Books &books, const AIPlan &plan, Step last)
 			best.farms = c.farms;
 			best.factories = c.factories;
 		}
+		return turns;
 	};
 	for (int takers = 0; takers <= (int)books.prizes.size(); ++takers)
 	{
@@ -278,9 +286,10 @@ Choice best(const Books &books, const AIPlan &plan, Step last)
 				{
 					for (int farmsFirst : kFarmsFirst)
 					{
-						for (int guard : kGuards)
+						long long turns = 0;
+						for (int guard : kGuards) // rising; the first of those that play the same game stands for them
 						{
-							consider(Course{ farms, farmsFirst, factories, guard, takers, worker });
+							turns = guard >= turns ? consider(Course{ farms, farmsFirst, factories, guard, takers, worker }) : turns;
 						}
 					}
 				}

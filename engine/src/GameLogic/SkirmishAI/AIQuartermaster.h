@@ -17,6 +17,7 @@
 #include "GameLogic/ObjectTypes.h"
 #include "GameLogic/SkirmishAI/AIArmyPlanner.h"
 #include "GameLogic/SkirmishAI/AIBuildOrder.h"
+#include "GameLogic/SkirmishAI/AIBuildSites.h"
 #include "GameLogic/SkirmishAI/AICatalog.h"
 #include "GameLogic/SkirmishAI/AIHoldings.h"
 #include "GameLogic/SkirmishAI/AIPlan.h"
@@ -25,6 +26,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -80,6 +82,7 @@ private:
 		std::vector<Disc> shunned;   ///< spots where building recently failed (for the place itself, not for the way)
 		std::vector<Disc> buildings; ///< the ground its own buildings stand on
 		std::vector<ObjectID> hunted; ///< workers who run home
+		mutable std::optional<AIBuildSites> ground; ///< around home, until the next purchase: farms and production buildings are looked for on the same map
 	};
 	struct Purchase
 	{
@@ -161,7 +164,7 @@ private:
 	bool offerToBuild(const Scene &s, int item, Purchase &out) const;
 	bool findSite(const Scene &s, const std::function<int(const Coord3D &, int)> &worth, float radius, int step, int gap, Purchase &p, Search &last) const;
 	bool findFactorySite(const Scene &s, Purchase &p);
-	bool isSafe(const Scene &s, const Coord3D &from, const Coord3D &place, bool going = false) const; ///< `going`: he has set out
+	bool isSafe(const Scene &s, const Coord3D &from, const Coord3D &place, bool going = false, const Disc **danger = nullptr) const; ///< `going`: he has set out; `danger`: who was in the way of the last place, asked first about this one
 	int incomeWith(const Scene &s, int extraGround, int extraFarms, std::vector<int> *each = nullptr) const; ///< a minute; `each`: of every building, with all that is on it
 	bool makesUnits(int item) const;
 	const std::string &nameOf(int item) const;

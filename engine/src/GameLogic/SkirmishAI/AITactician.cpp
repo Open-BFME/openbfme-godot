@@ -538,6 +538,7 @@ void AITactician::fightOut(const GameLogic &logic, const AIKnowledge &known, con
 		}
 	}
 
+	AICombatModel::Round shared(eng);
 	std::vector<int> assignedMelee(eng.enemy.size(), 0);
 	for (size_t i = 0; i < objs.size(); ++i)
 	{
@@ -558,7 +559,7 @@ void AITactician::fightOut(const GameLogic &logic, const AIKnowledge &known, con
 		}
 		const int tgtIdx = a.script == AICombatModel::Script::Retreat
 			? -1
-			: AICombatModel::pickTarget(eng, i, a.script, oHp, eHp, oX, oY, eX, eY, &assignedMelee, rangedFocusIdx, prevTgtIdx);
+			: AICombatModel::pickTarget(eng, i, a.script, oHp, eHp, oX, oY, eX, eY, &assignedMelee, rangedFocusIdx, prevTgtIdx, &shared);
 		if (tgtIdx >= 0 && (size_t)tgtIdx < eng.enemy.size() && !eng.own[i].isRanged)
 		{
 			++assignedMelee[(size_t)tgtIdx];
