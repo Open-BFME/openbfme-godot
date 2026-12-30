@@ -3,7 +3,8 @@
 # (`permissions: contents: read`; the same script enforces it on every workflow). `macos` runs only when started by hand.
 #
 # Compiler caches: GitHub keeps 10 GB per repository and drops the longest unused first. One build's objects take 0.1 GB (Linux) to 0.8 GB
-# (MSVC); the CCACHE_MAXSIZE limits here and in sanitizers.yml add up to 8 GB, so a new snapshot pushes out only old ones.
+# (MSVC); the CCACHE_MAXSIZE limits here and in sanitizers.yml add up to 8 GB, so one full set fits.
+# While a push saves new snapshots the old ones go first; the macOS one, seldom used, can go too.
 # Pushes to main run them too, which also keeps the compiler caches warm for the pull requests (a pull request restores main's caches, it
 # never saves one; only pushes, which need write access, save). ci/** branches are maintainers' test branches; merge_group is the merge
 # queue's run of the same checks.

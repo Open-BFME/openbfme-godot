@@ -2,8 +2,9 @@
 # builds on GitHub Actions"). The release's Deck pushes the exact public commit it will publish to a staging branch (staging/<version>),
 # dispatches this workflow on it with the commit, the version, the platform and a one-time request id, waits for the run, downloads the
 # artifact, checks it the way it checks a build of its own hosts, and only then seals and signs. Nothing here is signed with the release
-# key and nothing here can reach it: no secrets (not even GITHUB_TOKEN's write scopes: `contents: read`), no caches (a fresh build, and no
-# cache another workflow could have written), every action pinned by its full commit sha, every download checked against a pinned hash.
+# key and nothing here can reach it: no signing secrets (not even GITHUB_TOKEN's write scopes: `contents: read`; CRASHACT-1 passes only the
+# extractable crash client key to the macOS package step), no caches (a fresh build, and no cache another workflow could have written),
+# every action pinned by its full commit sha, every download checked against a pinned hash.
 #
 #   macos    macos-15 (arm64): tools/release/package_macos.py as the Mac build host ran it before RELGH-2: a fresh
 #            arm64 build, macOS 13 minimum, the Godot 4.7.2 export with the pinned templates, ad-hoc codesign (no Apple key), the strict
