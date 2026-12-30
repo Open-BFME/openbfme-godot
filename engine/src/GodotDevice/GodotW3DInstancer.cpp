@@ -5,6 +5,7 @@
 #include "GodotDevice/GodotGlowEffect.h"
 #include "GodotDevice/GodotW3DInstancer.h"
 #include "GodotDevice/GodotShaderWarmup.h"
+#include "GodotDevice/GodotTiming.h"
 
 #include <cstdio>
 
@@ -4222,8 +4223,18 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 		material->set_shader(Materials->Get_Shader(key));
 		out.add(material, layout, ShaderWarmup::MULTI_CUSTOM, castsShadow);
 	};
+	// Creating a new shader can block before the first draw. Leave time
+	// for actual pipeline submissions even on a cold driver cache.
+	const double start = timing::nowMs();
+	size_t scanned = 0;
 	for (const ShaderWarmupModel &model : models)
 	{
+		if (timing::elapsedMs(start) >= 1500.0)
+		{
+			UtilityFunctions::print("GAME shader discovery deferred ", (int64_t)(models.size() - scanned), " models to first use");
+			break;
+		}
+		++scanned;
 		std::vector<const RenderSubObject *> parts; // the model's, and the ones of its lighter versions
 		if (const RenderObjPrototype *proto = Assets->Create_Render_Obj(model.name, nullptr))
 		{
