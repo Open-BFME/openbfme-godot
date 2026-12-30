@@ -722,15 +722,41 @@ void LiveFX::onFXEvent(const FXEvent &e)
 	m_pending.push_back(std::move(p));
 }
 
+// Retail binds an object's drawable while it creates the object (GameClient::sendObjectCreated RW 0x628882: the drawable is made at 0x6288D3 and bound at
+// 0x6288DC -> RW 0x625AA4 -> Object::friend_bindToDrawable RW 0x690F02), so an effect played on the object later in the same frame finds it. Here the
+// drawable is made when the presentation reaches the frame of the creation (LiveGame::present), which can be after the effect's flush.
+bool LiveFX::waitsForDrawable(const Pending &p, UnsignedInt shownFrame) const
+{
+	const FXEvent &e = p.event;
+	const bool readsDrawable = e.kind == FXEvent::OBJECT_FX || e.kind == FXEvent::WEAPON_FIRE_FX
+		|| (e.kind == FXEvent::POSITION_FX && (e.drawablePosition || e.drawableMatrix));
+	// once the effect's own frame is shown the object's creation is applied too: no drawable then means none is coming (a dead object's), and the wait ends
+	if (!readsDrawable || shownFrame >= e.frame)
+	{
+		return false;
+	}
+	const auto missing = [&](const std::shared_ptr<Captured> &o) { return o && o->drawable && !m_game.drawables().findByObject(o->id); };
+	// doFXObj reads bones of the second object too (ParticleSystem's CreateBoneAtTarget and TargetBoneOverride, RW 0x5E1270); a weapon's fire effect is a doFXObj(source, victim) too
+	// when no draw module takes the shot (RW 0x4B1B5A)
+	return missing(p.primary) || (e.kind != FXEvent::POSITION_FX && missing(p.secondary));
+}
+
 void LiveFX::flushPending()
 {
 	// the render side at a worker-idle point (the live drawables and the logic may be read; nothing runs beside it)
-	std::vector<Pending> events;
+	std::vector<Pending> events, waiting;
 	events.swap(m_pending);
-	for (const Pending &p : events)
+	const std::shared_ptr<const LogicSnapshot> shown = m_game.presentedSnapshot();
+	for (Pending &p : events)
 	{
+		if (shown && waitsForDrawable(p, shown->frame))
+		{
+			waiting.push_back(std::move(p));
+			continue;
+		}
 		play(p);
 	}
+	m_pending.insert(m_pending.begin(), std::make_move_iterator(waiting.begin()), std::make_move_iterator(waiting.end()));
 	std::vector<std::pair<DrawableID, std::string>> states;
 	states.swap(m_pendingStates);
 	for (const auto &st : states)
