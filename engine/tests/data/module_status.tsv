@@ -124,7 +124,7 @@ CreateObjectDieIfEldestKindof	Behavior	missing
 
 CritterEmitterUpdate	Behavior	ported
 
-CrushDie	Behavior	missing
+CrushDie	Behavior	ported
 
 CurseSpecialPower	Behavior	ported
 
