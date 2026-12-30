@@ -1011,7 +1011,7 @@ private:
 	ProfileIdentity profileIdentityFor(SimulationProfile profile) const;
 	std::string profileSimulationData() const; // lane PROFILE-2: the identity's simdata line ("error" when the mount's game data cannot be read)
 	void releaseLocalDrivers();
-	bool m_netLoaded = false, m_netScript = false;
+	bool m_netLoaded = false, m_netFirstStep = false, m_netScript = false;
 	bool m_netRejoining = false; ///< lane ONLINE-3: the rejoin's catch-up runs (NetGameSession::rejoinStep)
 	bool m_netSpectating = false; ///< lane ONLINE-3: a spectator START: NetGameSession::spectateStep runs the game, no Network
 	UnsignedInt m_netScriptFrame = 0xFFFFFFFFu;

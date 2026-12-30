@@ -143,6 +143,7 @@ DENYLIST = {
     "options_open_test.gd": "manual: needs a private BFME1 installation and/or private RotWK/BFME2 assets, the built GDExtension and audio setup; optional screenshots require a window/GPU",
     "w3d_fade_test.gd": "manual: needs private RotWK/BFME2 assets and a rendered viewport for opacity and depth checks",
     "w3d_shader_reuse_test.gd": "manual: requires the isolated native test extension built by w3d_shader_reuse_test.py; no retail assets",
+    "lan_start_clock_test.gd": "manual: requires private retail assets and a fixed 10 FPS clock",
     "harlindon_creep_combat_test.gd": "manual: requires private retail assets and a live skirmish",
     "fortress_exit_test.gd": "manual: requires private retail assets and a live skirmish",
     "water_normal_test.gd": "manual: requires GPU rendering for fixed-input water normals",
