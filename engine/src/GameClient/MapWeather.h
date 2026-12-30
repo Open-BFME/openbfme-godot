@@ -53,7 +53,7 @@ bool load(ArchiveFileSystem &fs, const std::string &mapDir, int timeOfDay, float
 namespace MapWeatherScan
 {
 // Reads the "Weather ... End" blocks of `text` on top of `setting` (every member of the WeatherSetting, for the tests); the rules of applyText.
-bool applySetting(const std::string &text, WeatherSetting &setting, std::string *error, bool mapOverride = false);
+bool applySetting(const std::string &text, MapWeatherSetting &setting, std::string *error, bool mapOverride = false);
 // Applies the "Weather ... End" blocks of `text` on top of `weather`. `mapOverride`: the text is a map.ini (INI_LOAD_CREATE_OVERRIDES), where a second block
 // overrides; otherwise a second block is "WeatherSetting defined twice". On failure `weather` is unchanged and `error` holds the INIException's text.
 bool applyText(const std::string &text, MapWeather &weather, std::string *error, bool mapOverride = false);
