@@ -252,6 +252,30 @@ TEST_CASE("transport retail: the Dwarven battle wagon: an upgrade makes its pass
 	CHECK(r.logic().findObjectByID(b) == nullptr);
 }
 
+TEST_CASE("transport retail: an indestructible battle wagon's upgrade makes indestructible passengers (RW 0x86B2F2 .. 0x86B319)")
+{
+	if (!haveWorld("transport retail"))
+	{
+		return;
+	}
+	Rig r(shared(), "map mp fall back 4p", "FactionDwarves");
+	const Coord3D c0 = centre(r, 400.0f);
+	for (const bool lasting : { true, false })
+	{
+		CAPTURE(lasting);
+		Object *wagon = r.make("DwarvenBattleWagon", c0.x, c0.y + (lasting ? 0.0f : 200.0f));
+		wagon->getBodyModule()->setIndestructible(lasting);
+		wagon->giveUpgrade("Upgrade_BattleWagonAxeThrowers");
+		r.frame(2);
+		const std::vector<Object *> riders = ridersOf(*wagon);
+		REQUIRE(riders.size() == 2u);
+		for (const Object *rider : riders)
+		{
+			CHECK(rider->getBodyModule()->isIndestructible() == lasting);
+		}
+	}
+}
+
 // MERGEQ-76 probe for #421 (PORT-332): a loaded battle wagon that defects takes its riders with it (TransportContain slot 0x108, RW 0x866267, each rider
 // through Object::defect RW 0x699368), and when a temporary defection ends they go back with it (slot 0x10C, RW 0x86629F -> RW 0x69ABA7)
 TEST_CASE("transport retail: a loaded battle wagon's riders defect with it and come back when the defection ends (RW 0x866267 / 0x86629F)")

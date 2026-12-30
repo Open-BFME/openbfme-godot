@@ -200,6 +200,11 @@ void ClientEventRecorder::announceDeath(Object &obj)
 	heroNotice(obj, "HeroDeath");
 }
 
+void ClientEventRecorder::stopSway(Object &obj)
+{
+	push(ClientEvent::STOP_SWAY, obj);
+}
+
 void ClientEventRecorder::flashHeroButton(const std::string &templateName, int frames)
 {
 	m_events.emplace_back();
@@ -209,6 +214,13 @@ void ClientEventRecorder::flashHeroButton(const std::string &templateName, int f
 	e.seq = m_seq++;
 	e.name = templateName;
 	e.flashFrames = frames;
+}
+
+void ClientEventRecorder::flashDrawable(Object &obj, int count, std::uint32_t color)
+{
+	ClientEvent &e = push(ClientEvent::DRAWABLE_FLASH, obj);
+	e.flashCount = count;
+	e.flashColor = color;
 }
 
 void ClientEventRecorder::replaceDrawable(Object &obj, const ThingTemplate *tmpl, bool hasColor, std::uint32_t color)

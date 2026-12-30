@@ -38,6 +38,7 @@
 #include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
 #include "GameLogic/Object/Contain/HordeContainCore.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
+#include "GameLogic/Object/Contain/PayloadMember.h"
 #include "GameLogic/Module/StructureModules.h"
 #include "GameLogic/Object/AttributeModifierPool.h"
 #include "GameLogic/Object/ExperienceTracker.h"
@@ -603,14 +604,17 @@ Object *HordeContain::spawnReplacementMember(const Coord3D &pos, float orientati
 	{
 		return nullptr;
 	}
-	Object *m = horde->logic().newObject(tt, horde->getTeam(), ObjectStatusMaskType{});
+	// RW 0x873B3C .. 0x873B4A: the creator RW 0x86A104, as for the men the horde is made with
+	Object *m = horde->logic().newObject(tt, horde->getTeam(), PayloadMember::initialStatus(horde->logic(), *this, *tt));
 	if (!m)
 	{
 		return nullptr;
 	}
+	m->friend_onBuildComplete();
+	PayloadMember::shareIndestructible(*horde, *m);
 	m->setPosition(&pos); // RW 0x873B7D: RW 0x68DA67, the matrix
 	m->setOrientation(orientation);
-	acceptCreatedMember(m); // RW 0x873B89 (RW 0x86CC84): joins without being put on its slot: it walks there from where it was made
+	acceptCreatedMember(m); // RW 0x86A1EB, inside the creator (so before the matrix): joins without being put on its slot: it walks there from where it was made
 	m_producedMembers.erase(std::remove(m_producedMembers.begin(), m_producedMembers.end(), m->getID()), m_producedMembers.end());
 	// RW 0x873B92 .. 0x873BCB: the horde's weapon set flags 0x18 .. 0x1A (RW 0x68DEEC on the horde, RW 0x691059 on the member)
 	const WeaponConditionFlags &hordeFlags = horde->getWeaponSetFlags();

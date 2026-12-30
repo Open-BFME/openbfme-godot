@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // Public bones, pristine bone positions, weapon barrels and turret bones of one model condition state on one model.
 // Port of ZH W3DModelDraw.cpp ModelConditionInfo::validateStuff / validateCachedBones / validateWeaponBarrelInfo /

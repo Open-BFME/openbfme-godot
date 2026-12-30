@@ -75,6 +75,7 @@
 #include "GameClient/LinearCampaign.h"
 #include "GameNetwork/OnlineLobbyClient.h"
 #include "GameClient/MapObjectRuntime.h"
+#include "GameClient/MapClassification.h"
 #include "GameClient/TreeTopple.h"
 #include "GameLogic/Map/TerrainTrees.h"
 #include "GameLogic/Module/NotifyCrushModules.h"
@@ -339,6 +340,7 @@ void GameWorld::_bind_methods()
 	ClassDB::bind_method(D_METHOD("get_spellbook", "player"), &GameWorld::get_spellbook);
 	ClassDB::bind_method(D_METHOD("get_spell_power_effect", "player", "power"), &GameWorld::get_spell_power_effect); // lane SPELL-3
 	ClassDB::bind_method(D_METHOD("get_buff_state"), &GameWorld::get_buff_state); // lane SPELL-4
+	ClassDB::bind_method(D_METHOD("get_object_tint", "id"), &GameWorld::get_object_tint); // lane TINT-1
 	ClassDB::bind_method(D_METHOD("spell_store_open", "player"), &GameWorld::spell_store_open);
 	ClassDB::bind_method(D_METHOD("get_spell_store"), &GameWorld::get_spell_store);
 	ClassDB::bind_method(D_METHOD("spell_store_click", "index"), &GameWorld::spell_store_click);
@@ -1174,6 +1176,10 @@ Dictionary GameWorld::prepare_new_game(const Dictionary &message)
 			performanceModeName(m_choice.current) + " (Options > Mode)"));
 		return result;
 	}
+	if (!m_netStarted) // a network game's setup is the host's
+	{
+		UserMapCache::stateMapFiles(m_mapCache, in.game);
+	}
 	auto start = std::make_unique<NewGameStart>(RandomAlgorithm::ZH_CarryChain);
 	if (!NewGame::prepareNewGame(in, m_world->setupPlayerTemplates(), *m_settings, m_mapCache, RandomAlgorithm::ZH_CarryChain, *start, &error))
 	{
@@ -1443,6 +1449,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		{
 			terrainOptions["fog"] = true; // lane WEATHER-1: the map's hardware fog as retail draws it (the free camera's extra distance is w3d_fog_shift, PLAY-1); {"fog": false} turns it off
 		}
+		terrainOptions["maps_folder"] = toGodot(m_game->report().mapsFolder); // a user map's folder (issue #627)
 		Node3D *terrain = terrainBuilder->build_map(m_fs, map_name, terrainOptions);
 		const Dictionary trep = terrainBuilder->get_report();
 		report["terrain_timings_ms"] = trep.get("timings_ms", Dictionary());
@@ -1926,6 +1933,100 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 	return true;
 }
 
+// lane TINT-1 (tests): the tint of an object's drawable and the one its first model instance is drawn with
+Dictionary GameWorld::get_object_tint(int64_t object) const
+{
+	Dictionary out;
+	const Drawable *d = m_game ? m_game->drawables().findByObject((::ObjectID)object) : nullptr;
+	out["ok"] = d != nullptr;
+	if (!d)
+	{
+		return out;
+	}
+	const std::shared_ptr<const LogicSnapshot> presented = m_game->presentedSnapshot();
+	const RGBColor c = d->tintColor(presented ? (unsigned)presented->frame : 0u);
+	out["drawable"] = Vector3(c.red, c.green, c.blue);
+	out["instance"] = Vector3();
+	const W3DInstancer *dyn = instancerOf(m_dynamicId);
+	if (dyn && d->getID() < m_views.size())
+	{
+		for (const EntryView &ev : m_views[d->getID()].entries)
+		{
+			if (ev.instance >= 0)
+			{
+				out["instance"] = dyn->get_instance_tint(ev.instance);
+				break;
+			}
+		}
+	}
+	return out;
+}
+
+// S-096: the current camera's position on the map (Godot x = x, z = -y), for camera_opacity
+Camera3D *GameWorld::update_view_eye()
+{
+	Viewport *vp = get_viewport();
+	Camera3D *cam = vp ? vp->get_camera_3d() : nullptr;
+	m_haveViewEye = cam != nullptr;
+	if (cam)
+	{
+		const Vector3 eye = cam->get_global_position();
+		m_viewEye[0] = (float)eye.x;
+		m_viewEye[1] = (float)-eye.z;
+	}
+	return cam;
+}
+
+// S-096: RW 0x4B52C8, the model's fade by the camera's distance. INFERENCE: it multiplies the drawable's own opacity, as the scene's alpha override
+// (RW 0x47091B) does with the material opacity the fade sets; no retail template combines the two
+float GameWorld::camera_opacity(const Drawable &d, const DrawEntry &e, EntryView &ev) const
+{
+	if (ev.cameraFadeSource != e.data)
+	{
+		const auto *data = dynamic_cast<const W3DModelDrawModuleData *>(e.data);
+		ev.cameraFade = data ? CameraDistanceFade::Settings{ data->m_alphaCameraFadeOuterRadius, data->m_alphaCameraFadeInnerRadius, data->m_alphaCameraAtInnerRadius } : CameraDistanceFade::Settings();
+		ev.cameraFadeSource = e.data;
+	}
+	if (!m_haveViewEye || !ev.cameraFade.active())
+	{
+		return 1.0f;
+	}
+	const Coord3D &at = *d.getPosition(); // RW 0x676711: the interpolated position, without the suspension's offset
+	const float dx = m_viewEye[0] - at.x, dy = m_viewEye[1] - at.y;
+	return CameraDistanceFade::opacityAt(ev.cameraFade, dx * dx + dy * dy, (int)m_effectsLod);
+}
+
+// the opacity a model is drawn with: its own animation's fade, the drawable's fade and stealth pulse, the camera distance fade
+float GameWorld::model_opacity(const Drawable &d, const DrawEntry &e, EntryView &ev) const
+{
+	return e.draw->animationOpacity() * StealthLook::drawOpacity(d.drawOpacity(), d.stealth()) * camera_opacity(d, e, ev);
+}
+
+// S-096: whether the current camera gives a model another fade than it is drawn with
+bool GameWorld::camera_fades_changed()
+{
+	update_view_eye();
+	const DrawableManager &dm = m_game->drawables();
+	for (size_t id = 1; id < m_views.size(); ++id)
+	{
+		DrawableView &v = m_views[id];
+		const Drawable *d = nullptr;
+		for (size_t k = 0; v.valid && k < v.entries.size(); ++k)
+		{
+			EntryView &ev = v.entries[k];
+			if (!ev.cameraFade.active() || ev.instance < 0 || (!d && !(d = dm.find((DrawableID)id))) || k >= d->entries().size())
+			{
+				continue;
+			}
+			if (d->entries()[k].draw && model_opacity(*d, d->entries()[k], ev) != ev.opacity)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 // lane PERF-CLIENT: one drawable's view (its instances, transforms, poses): refresh_views runs it on the client job pool for the drawables
 // view_is_local accepts, then in slot order on this thread for the others (f: the caller's pose request scratch)
 void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *presented, W3DDrawPoseView &f, size_t &animated)
@@ -1971,6 +2072,18 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	v.fogHidden = fogHidden;
 	v.fogLook = fogLook; // lane BLOBSHADOW-1
 	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogChanged;
+	// lane TINT-1: RW 0x46F75A: the drawable's tint shifts the lights of everything it draws
+	const RGBColor tintNow = d->tintColor(presented ? (unsigned)presented->frame : 0u);
+	const Vector3 tint(tintNow.red, tintNow.green, tintNow.blue);
+	auto applyTint = [&](EntryView &ev) {
+		if (ev.instance < 0 || (ev.tint == tint && (ev.tintInstance == ev.instance || tint == Vector3())))
+		{
+			return;
+		}
+		dyn->set_instance_tint(ev.instance, tint);
+		ev.tint = tint;
+		ev.tintInstance = ev.instance;
+	};
 	std::vector<DrawEntry> &entries = d->entries();
 	for (size_t k = 0; k < entries.size() && k < v.entries.size(); ++k)
 	{
@@ -2019,10 +2132,10 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				ev.fogLook = fogLook;
 				ev.fogLookInstance = ev.instance;
 			};
-			// Per-module animation fades multiply the drawable's fade and
-			// stealth pulse. Reuse the instance even at zero opacity.
+			// Per-module animation fades multiply the drawable's fade,
+			// stealth pulse and camera distance fade. Reuse the instance even at zero opacity.
 			auto applyOpacity = [&]() {
-				const float opacity = e.draw->animationOpacity() * StealthLook::drawOpacity(d->drawOpacity(), d->stealth());
+				const float opacity = model_opacity(*d, e, ev);
 				if (opacity != ev.opacity)
 				{
 					dyn->set_instance_opacity(ev.instance, opacity);
@@ -2045,6 +2158,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				}
 				applyTires();
 				applyFogLook();
+				applyTint(ev);
 				v.occlusionCalls.push_back((std::uint32_t)k); // lane OCCLUDE-1: listed after the passes, in drawable order
 				continue;
 			}
@@ -2225,6 +2339,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				}
 				applyTires();
 				applyFogLook();
+				applyTint(ev);
 				applyOpacity();
 				v.occlusionCalls.push_back((std::uint32_t)k); // lane OCCLUDE-1: listed after the passes, in drawable order
 			}
@@ -2340,6 +2455,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 			}
 			if (ev.instance >= 0) // lane STEALTH-1: a friend's invisible object pulses, a revealed one returns to full opacity (GameClient/StealthLook)
 			{
+				applyTint(ev);
 				const float opacity = d->stealthOpacity(); // lane STEALTHLOOK-1: the drawable's stepped stealth opacity (+0xB4)
 				if (opacity != ev.opacity)
 				{
@@ -2354,7 +2470,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	v.seenChange = d->getChangeCount();
 }
 
-void GameWorld::refresh_views(double deltaMs)
+void GameWorld::refresh_views(double deltaMs, bool paused)
 {
 	// lane STEALTHLOOK-1: the stealth pulse steps per client frame inside DrawableManager::advance (RW 0x673114), no clock needed here
 	W3DInstancer *dyn = instancerOf(m_dynamicId);
@@ -2394,8 +2510,7 @@ void GameWorld::refresh_views(double deltaMs)
 	std::uint32_t occlusionTable[W3D_OCCLUSION_SLOTS] = {};
 	std::vector<Plane> occlusionFrustum;
 	{
-		Viewport *vp = get_viewport();
-		Camera3D *cam = vp ? vp->get_camera_3d() : nullptr;
+		Camera3D *cam = update_view_eye();
 		if (cam)
 		{
 			const TypedArray<Plane> planes = cam->get_frustum();
@@ -2483,7 +2598,8 @@ void GameWorld::refresh_views(double deltaMs)
 			{
 				continue;
 			}
-			const RTS3DSceneOcclusion::Role role = dyn->instance_outside(ev.instance, occlusionFrustum) ? RTS3DSceneOcclusion::ROLE_NONE
+			// RW 0x470C71: nor does a hidden one (a camera fade or a drawable's fade at 0)
+			const RTS3DSceneOcclusion::Role role = ev.opacity <= 0.0f || dyn->instance_outside(ev.instance, occlusionFrustum) ? RTS3DSceneOcclusion::ROLE_NONE
 				: occlusionBudget.admit(v.occlusionEligible, ev.opacity < 1.0f);
 			int code = 0;
 			if (role == RTS3DSceneOcclusion::ROLE_OCCLUDER)
@@ -2542,7 +2658,7 @@ void GameWorld::refresh_views(double deltaMs)
 	update_blob_shadows(); // lane BLOBSHADOW-1: the drawables' SHADOW_DECAL blobs (client only)
 	update_decal_shadows(deltaMs); // lane DRAWDECAL-1: their alpha / additive decal shadows, for the HUD
 	const double ts = nowMs();
-	refresh_streaks(true);
+	refresh_streaks(!paused);
 	m_lastStreakMs = timing::elapsedMs(ts);
 }
 
@@ -2589,6 +2705,10 @@ void GameWorld::advance(double delta)
 			}
 		}
 		refresh_streaks(false);
+		if (camera_fades_changed()) // S-096: the camera moves while paused; a model's fade also decides its part in the occlusion lists
+		{
+			refresh_views(0.0, true);
+		}
 		update_blob_shadows(); // lane BLOBSHADOW-1 (review): the blob layer covers the camera's ground footprint, and the camera moves while paused
 		update_decal_shadows(0.0); // lane DRAWDECAL-1 (review): turning the shadows off in the paused game's options applies at once; the fades' clock stands
 		refresh_shroud(false, timing::secondsToMs(delta)); // lane FOGFX-1: a pending fade goes on while paused (retail's is wall clock)
@@ -7092,7 +7212,7 @@ void GameWorld::loadWeather(const String &map_name, Dictionary &report)
 	Node3D *terrainRoot = Object::cast_to<Node3D>(find_child("Terrain", false, false));
 	std::unique_ptr<GodotWeather> w(new GodotWeather());
 	std::string error;
-	if (!w->load(this, *m_fs->archive_fs(), toNative(map_name), map.heightMap, map.chunks.hasGlobalLighting ? &map.chunks.lighting : nullptr,
+	if (!w->load(this, *m_fs->archive_fs(), MapClassification::mapDirectory(toNative(map_name), m_game->report().mapsFolder), map.heightMap, map.chunks.hasGlobalLighting ? &map.chunks.lighting : nullptr,
 			m_fxPlayer, terrainRoot, RandomAlgorithm::RotWK_GameDat_LCG,
 			[world = m_world.get()](const std::string &n) { return world && world->audioEventExists(n); }, m_detailTiers.lod, &error))
 	{

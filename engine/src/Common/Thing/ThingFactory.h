@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // ThingFactory: owns the ThingTemplates and parses the Object / ChildObject / ObjectReskin blocks.
 // Port of ZH Source/Common/Thing/ThingFactory.cpp (newTemplate, newOverride, reset) and

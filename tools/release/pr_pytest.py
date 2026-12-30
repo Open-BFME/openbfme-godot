@@ -81,6 +81,7 @@ SUBSET = [
     "tools/skirmish_ai/test_tactic_draws.py",
     "tools/test_coverage_report.py",
     "tools/test_doctest_counts.py",
+    "tools/test_ea_notice.py",
     "tools/test_precommit_containers.py",
     "tools/test_precommit_audio.py",
     "tools/release/test_external_open.py",

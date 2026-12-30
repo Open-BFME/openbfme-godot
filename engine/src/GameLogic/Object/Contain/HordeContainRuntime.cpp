@@ -20,6 +20,7 @@
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
 #include "GameLogic/Object/Contain/HordeContainCore.h"
+#include "GameLogic/Object/Contain/PayloadMember.h"
 #include "GameLogic/Object/Object.h"
 
 #include <algorithm>
@@ -369,20 +370,14 @@ void HordeContain::createPayload()
 			logic.reportError("HordeContain of " + horde->getTemplate()->getName() + ": InitialPayload template '" + e.name + "' does not exist");
 			continue;
 		}
-		ObjectStatusMaskType status{};
-		if (logic.settings().forceHordesToLowLOD) // RW 0x86A104 -> RW 0x86A117 .. 0x86A15E: HordeContain + !HERO (+0x113 bit 2) + !MONSTER (+0x109 bit 2) + AIData +0xBB
-		{
-			const auto &ko = logic.templateInfo(tt->getFinalOverride()).kindOf;
-			if (!MaskTest(ko, 90u) && !MaskTest(ko, 10u))
-			{
-				MaskSet(status, OBJECT_STATUS_CREATE_DRAWABLE_WITH_LOW_DETAIL, true);
-			}
-		}
+		const ObjectStatusMaskType status = PayloadMember::initialStatus(logic, *this, *tt); // RW 0x86A117 .. 0x86A15E
 		for (int i = 0; i < e.count; ++i)
 		{
 			Object *member = things.newObject(logic, tt, horde->getTeam(), status);
 			if (member)
 			{
+				member->friend_onBuildComplete(); // RW 0x86A17F .. 0x86A1A1: before it joins; a Black Rider is on its horse from here on
+				PayloadMember::shareIndestructible(*horde, *member);
 				addToContain(member);
 			}
 		}
