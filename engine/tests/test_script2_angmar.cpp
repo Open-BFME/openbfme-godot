@@ -189,8 +189,10 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// moves it: banner carrier hits 59 -> 36, wolf rider hits 552 -> 517, the last sling hit takes 997 (529)
 		// pin: #712 (the original's draws, object ids and unit placement at the game start; measured on both sides of its merge) moves it: banner carrier hits
 		// 36 -> 55, wolf rider hits 517 -> 490, the last sling hit takes 754 (997)
-		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 55 }, { "AngmarTrollSling dealt 1350 taken 754", 1 },
-			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 490 } };
+		// pin: fix/map-object-properties-first (the map gives the rangers and Dunedain of "Counterattack Wave 1" iron armour and blades, objectUpgradesList, and every
+		// man has them now, RW 0x693A9A) moves it: banner carrier hits 55 -> 47, wolf rider hits 490 -> 508, the last sling hit takes 604 (754)
+		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 47 }, { "AngmarTrollSling dealt 1350 taken 604", 1 },
+			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 508 } };
 		CHECK(kinds == expected);
 	};
 	if (!saved)
