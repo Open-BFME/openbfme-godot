@@ -646,6 +646,8 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // the frame not hashed the old vector still passes, NonStackable and the statues on. The big battle is unchanged. Re-measured on main 9baaaf0b + the change.
 // pin: those auras and that heal frame on top of #884 (the horde men's hashed creation status, above): both move the skirmish. It still leaves main's vector at frame 1124;
 // the big battle is unchanged. Re-measured on main 679e2b52 + the change with OPENBFME_PERF1_REGEN=1.
+// pin: the same auras and heal frame on top of #894 (the lairs' "filled" flag, above): the skirmish still leaves main's vector at frame 1124; the big battle and the
+// allied blob are main's. Re-measured on main c9ae5d67 + the change with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
