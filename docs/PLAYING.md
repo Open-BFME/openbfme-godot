@@ -314,9 +314,9 @@ effect: **Graphics** (the detail level and **Custom Settings**) sets the particl
 limit, the texture quality (for models loaded after the change, so from the
 next game) and whether every health bar shows; **Brightness** brightens or
 darkens the picture; **Scroll Speed** sets the camera's scroll speed. The
-detail rows OpenBFME cannot draw yet (model, animation, shadows, terrain,
-water, shader detail) are greyed out on the Custom Settings page, and so are
-**EAX3** and **High Audio Quality**. **Movie** volume works. A texture quality change shows
+detail rows OpenBFME cannot draw yet (animation and water detail) are greyed
+out on the Custom Settings page, and so are **EAX3** and **High Audio
+Quality**. **Movie** volume works. A texture quality change shows
 from the next game you load. The **Resolution** row says where the window size
 is set: OPENBFME, Display tab.
 
@@ -791,9 +791,9 @@ recorded stop in [STOPS.md](STOPS.md); the ID is given for reference.
   a game controller (D-pad/left stick, A/B and shoulder buttons), but a
   controller cannot give orders during a game.
 - The graphics detail settings set the particle limit, texture quality,
-  terrain, shader detail, shadows and health bars, but the model, animation
-  and water detail rows are greyed out (S-3402). A texture quality, terrain
-  or shader detail change shows from the next game.
+  models, terrain, shader detail, shadows and health bars, but the animation
+  and water detail rows are greyed out (S-3402). A change of the texture
+  quality, model, terrain or shader detail shows from the next game.
 - Replays can be watched from *Load Replay*, with caster playback controls
   (pause, speed and seeking), but a replay cannot be saved under a name
   (S-1125). The score screen's graphs are simplified (S-1063).

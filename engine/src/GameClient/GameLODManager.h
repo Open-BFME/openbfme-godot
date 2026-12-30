@@ -150,11 +150,11 @@ public:
 	int init(const OptionPreferences &prefs, std::string *stop = nullptr);
 	// lane OPTS-2 (stop S-3402): what the device does not draw of the level yet, one "[S-3402] ..." line
 	static std::string unappliedEffects();
-	// lane OPTS-2 (S-3402): whether the device draws anything of advanced option `index` (RW 0xDA2228's order): EffectsLOD (the particle cap and
-	// priorities), ShadowLOD (the object shadow maps), TerrainLOD (the terrain technique and the props, from the next game), TextureQualityLOD (the
+	// lane OPTS-2 (S-3402): whether the device draws anything of advanced option `index` (RW 0xDA2228's order): ModelLOD (the model files, draw modules
+	// and trees, from the next game), EffectsLOD (the particle cap and priorities), ShadowLOD (the object shadow maps), TerrainLOD (the terrain technique and the props, from the next game), TextureQualityLOD (the
 	// texture reduction, from the next load), ShaderLOD (the classic materials' replacement and the object light scale, from the next game) and
-	// DecalLOD (the health bars Off forces) do, each in part (docs/OPTIONS.md); ModelLOD, AnimationLOD and WaterLOD do not yet, and the Options
-	// screen greys their rows
+	// DecalLOD (the health bars Off forces) do, each in part (docs/OPTIONS.md); AnimationLOD and WaterLOD do not yet, and the Options screen greys
+	// their rows
 	static bool advancedOptionDrawn(int index);
 	// the level the port takes for the hardware detection it does not run (S-2481): the top preset (the picture the renderer drew before OPTS-2)
 	static constexpr int kDetectedLevel = 4;

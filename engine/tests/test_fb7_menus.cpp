@@ -1136,7 +1136,7 @@ TEST_CASE("opts2 options retail: the advanced rows the device cannot show are gr
 	std::string error;
 	REQUIRE_MESSAGE(fx.wm->invokeAS(options->level(), "ShowAdvancedSettings", {}, nullptr, &error), error);
 	fx.tick(150);
-	const std::set<int> want = { 0, 1, 5 }; // ShadowLOD controls the Godot shadow-map substitute, TerrainLOD and ShaderLOD GameWorld.set_detail_tiers
+	const std::set<int> want = { 1, 5 }; // ShadowLOD controls the Godot shadow-map substitute; ModelLOD, TerrainLOD and ShaderLOD GameWorld.set_detail_tiers
 	CHECK(options->greyedRows() == want);
 	// a greyed row takes no click: its buttons are disabled; an EffectsLOD button still is enabled
 	int disabled = 0;

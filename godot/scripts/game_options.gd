@@ -17,8 +17,8 @@
 ##     manager's + 0x17A0 / + 0x17A4, read by ParticleSystem::createParticle RW 0x5FA2CE);
 ##   effects_lod -> GameWorld.set_effects_lod (EffectsLOD VeryLow / Low draw neither the map's colour grade nor the GlowEffect pass, RW 0x48789F; lane GLOW-1);
 ##   texture_reduction -> GameWorld.set_texture_reduction (W3D textures lose mip levels; models loaded afterwards: the next game);
-##   use_terrain_normal_map, terrain_lod, shader_lod, shader_material_replacement, show_props -> GameWorld.set_detail_tiers (the next game: the terrain's
-##     technique and light scale, the props, the classic materials' DefaultW3D.fx replacement, the object light scale);
+##   use_terrain_normal_map, terrain_lod, shader_lod, shader_material_replacement, show_props, model_lod -> GameWorld.set_detail_tiers (the next game: the
+##     terrain's technique and light scale, the props, the classic materials' DefaultW3D.fx replacement, the object light scale, the models' detail files);
 ##   all_health_bars -> the HUD's decorations (DecalLOD Off forces them, RW 0x601CD3).
 ## Brightness: RW 0x641E8B's gamma drawn as DX8Wrapper::Set_Gamma's ramp (DONOR ZH: out = pow(i / 256, 1 / gamma)) by a full-window pass over everything;
 ## INFERENCE: retail's W3DDisplay skips the ramp in a window (it would change the desktop's); this pass is the window's own, so it applies in every mode.
@@ -435,9 +435,10 @@ func apply_detail() -> Dictionary:
 			_preset_detail_logged = line
 			print("GAME OPTIONS ", line)
 	ClassDB.class_call_static("GameWorld", "set_texture_reduction", reduction)
-	# TerrainLOD and ShaderLOD (S-3402): the terrain technique, the props, the classic materials' replacement and the light scale of the next game loaded
+	# TerrainLOD, ShaderLOD and ModelLOD (S-3402): the terrain technique, the props, the classic materials' replacement, the light scale and the model files
+	# of the next game loaded
 	ClassDB.class_call_static("GameWorld", "set_detail_tiers", bool(_detail.use_terrain_normal_map), int(_detail.terrain_lod), int(_detail.shader_lod),
-		bool(_detail.shader_material_replacement), bool(_detail.show_props))
+		bool(_detail.shader_material_replacement), bool(_detail.show_props), int(_detail.model_lod))
 	_apply_terrain_shader()
 	if game != null and game.has_method("set_shadow_lod"):
 		game.set_shadow_lod(_detail.shadow_lod)

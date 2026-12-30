@@ -140,7 +140,7 @@ std::vector<std::string> MapObjectCreation::stopLines()
 		"[S-111] draw modules W3DTreeDraw: the dynamic tree behaviour (push aside, topple, sink, morph, fade) and the FXList / tree-template names are stored but not run; the client-only tree, shrub and prop path draws the first draw module's model only",
 		"[S-112] W3DTruckDraw / W3DSailModelDraw / W3DQuadrupedDraw / W3DTankDraw / W3DSupplyDraw: the base model is drawn through the model draw runtime, the variant's own motion (tires, treads, sail, feet) is not",
 		"[S-113] effect draw classes (Light, Streak, Buff, Tornado, Laser, Debris, ProjectileStream, BoatWake, Rope) are not drawn",
-		"[S-114] GameData switches the object loop reads that have no INI field or no ported GameData block: the trees-off byte (GlobalData +0xEC, treated as off), the low-detail tree replacement templates (GlobalData +0xD8 / +0xDC..+0xE4, treated as high detail), and the draw module LOD gate (RW 0xDE4364 +0x24, treated as every module created); ForceModelsToFollowTimeOfDay / Weather are read from gamedata.ini by a name-level scan",
+		"[S-114] GameData switches the object loop reads that have no INI field or no ported GameData block: the trees-off byte (GlobalData +0xEC, treated as off); ForceModelsToFollowTimeOfDay / Weather are read from gamedata.ini by a name-level scan",
 		"[S-115] static draw fields: W3DFloorDraw StartHidden (the floor is not drawn at map start; when retail shows it is not recovered) and the fields that change how a W3DPropDraw / W3DFloorDraw model is drawn are stored, not applied: ForceToBack (draw order), StaticModelLODMode, and DistanceFog = No (the model takes the scene fog); the report counts the placed models per field (MapRuntimeReport::ignoredDrawFields); WeatherTexture (the snowy / normal texture swap) is drawn by inference (S-5015, MapRuntimeReport::inferredDrawFields)",
 		"[S-116] map.ini: only the Object / ChildObject / ObjectReskin blocks of a map.ini are applied (load type 2); its other blocks are recorded by the stub registry and not applied",
 		"[S-117] scorch decals (Scorch objects, 412 in the corpus) are terrain decals the terrain visual draws; lane FEAT-BLDFX-1 adds every one of them to the 500-entry scorch buffer at map load (BFME2 W3DTerrainVisualLoad.cpp:526; position, objectRadius, scorchType) and the client draws that buffer (the group's exact vertex shade and terrain grid remain: see docs/STOPS.md)",
@@ -964,6 +964,7 @@ void MapObjectCreation::build(const LoadedMap &map, const std::string &mapName, 
 					{
 						sti = out.templates.emplace(subTmpl, buildTemplateInfo(subTmpl, options.creationScripts, rep.errors, rep.stops)).first;
 					}
+					d.placedInfo = d.info;
 					d.info = &sti->second;
 					d.scale = options.lowLodTreeScale; // RW 0x62E426: AIData +0xE8
 				}
