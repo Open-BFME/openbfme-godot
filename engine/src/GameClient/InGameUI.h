@@ -87,6 +87,8 @@ public:
 	// (InGameUI::selectDrawable, BFME2 decomp InGameUISelectDrawable.cpp; deselectDrawable); setLogic gives it the logic whose frame it records
 	unsigned getFrameSelectionChanged() const { return m_frameSelectionChanged; }
 	void setLogic(const GameLogic *logic) { m_logic = logic; }
+	// Drawable::onSelected / onUnselected (RW 0x67580E / 0x675870): called for every object that enters (true) or leaves (false) the selection, after the change
+	void setSelectionHandler(std::function<void(ObjectID, bool)> handler) { m_selectionHandler = std::move(handler); }
 	int getMaxSelectCount() const { return m_maxSelect; }
 	void setMaxSelectCount(int n) { m_maxSelect = n; }
 	int selectMatching(HudContext &ctx, bool acrossMap);
@@ -333,6 +335,8 @@ private:
 	unsigned m_spellStoreToggles = 0, m_screenshots = 0, m_diplomacy = 0;
 	const GameLogic *m_logic = nullptr;
 	std::vector<ObjectID> m_selected;
+	std::function<void(ObjectID, bool)> m_selectionHandler;
+	void notifySelection(ObjectID id, bool selected);
 	const CommandButton *m_guiCommand = nullptr;
 	bool m_forceAttack = false, m_forceMove = false, m_waypoint = false, m_attackMoveTo = false, m_preferSelection = false;
 	std::function<void()> m_radiusCursorNone;

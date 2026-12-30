@@ -384,7 +384,8 @@ struct HudDevice : public AptNativeHook
 	std::string radiusDecalError; ///< the texture of the cursor that could not be read (also in the HUD's draw errors)
 	void drawRadiusCursor();
 	// lane OWNERFIX-2: the resource claim feedback (InGameHud::resourceFeedback, GameClient/TerrainResourceFeedback.h): the selected resource building's
-	// claim decals, the placement decal (its texture masked by the claimable vertices), the placement's claim arcs (lane ECOCIRCLE-2) and the placement's
+	// claim decals, the placement decal (its texture masked by the claimable vertices), the claim arcs of the placement (lane ECOCIRCLE-2) and of the
+	// selected resource building (counted together in claimArcsDrawn) and the placement's
 	// percentage text; lane PLACEDECAL-1: the decals are in the selection decals' grid (drawSelectionDecals), these count what went in
 	int claimDecalsDrawn = 0;
 	int claimArcsDrawn = 0;
@@ -1717,7 +1718,7 @@ void HudDevice::drawSelectionDecals()
 			{
 				break; // the selection's
 			}
-			// lane ECOCIRCLE-2: appendDecals' order (the arcs, the placement decal, the claims) gives the kind of each entry
+			// lane ECOCIRCLE-2: appendDecals' order (the arcs of the placement and the selection, the placement decal, the claims) gives the kind of each entry
 			const size_t at = i - shadows;
 			const char *name = nullptr;
 			if (at < appended.arcs)
@@ -2884,6 +2885,8 @@ Dictionary InGameHudNode::get_spellbook_state()
 		}
 		f["claim_circles"] = circles;
 		f["claim_arcs"] = (int64_t)fb.claimArcs().size();
+		f["selection_circles"] = (int64_t)fb.selectionCircles().size(); // a selected resource building's outlines (RW 0x8EC1D6)
+		f["selection_arcs"] = (int64_t)fb.selectionArcs().size();
 		f["claim_arcs_drawn"] = (int64_t)d->claimArcsDrawn;
 		f["error"] = toGodot(d->resourceDecalError);
 		r["resource_feedback"] = f;
