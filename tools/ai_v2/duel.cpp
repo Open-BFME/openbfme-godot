@@ -11,7 +11,6 @@
 // Both sides attack-move at each other from 500 units apart and are told again when they stand idle. `left` is each side's value at the end in per mille of its value at
 // the start (ArmyValue), `trade` what AIArsenal expected of side 0 (1000 even). Needs ROTWK_INSTALL and BFME2_INSTALL.
 
-#include "../../engine/tests/HordeCompleteTestUtil.h"
 #include "../../engine/tests/StartTestUtil.h"
 
 #include "Common/NumericState.h"
@@ -240,7 +239,7 @@ void fight(starttest::Shared &world, const std::vector<Kind> &kinds, unsigned se
 			Coord3D at{ FlatField::kSize / 2 + (i ? 250.0f : -250.0f) + (i ? 90.0f : -90.0f) * (float)(n / 4), FlatField::kSize / 2 + 90.0f * (float)(n % 4) - 45.0f * (float)std::min(3, side[i].count - 1), 0.0f };
 			o->setPosition(&at);
 			o->setOrientation(i ? 3.14159f : 0.0f);
-			testutil::completeAsTrained(*o);
+			o->friend_onBuildComplete();
 			side[i].ids.push_back(o->getID());
 			if (side[i].upgraded)
 			{
