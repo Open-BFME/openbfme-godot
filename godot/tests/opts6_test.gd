@@ -67,7 +67,7 @@ func _game_run(args: Array, what: String) -> void:
 	var project := ProjectSettings.globalize_path("res://")
 	var t0 := Time.get_ticks_msec()
 	var code := OS.execute(OS.get_executable_path(), PackedStringArray(["--headless", "--path", project, "--"] + args), output, true)
-	var text: String = "".join(output)
+	var text: String = preload("res://tests/child_output.gd").text(output)
 	var result := ""
 	for line in text.split("\n"):
 		if line.begins_with("OPTS6 "):
@@ -101,7 +101,7 @@ func _inventory_run(sabotage: String, name: String) -> void:
 	OS.unset_environment("OPTS6_ONLY")
 	OS.unset_environment("OPTS6_SABOTAGE")
 	DirAccess.remove_absolute(file)
-	var text: String = "".join(output)
+	var text: String = preload("res://tests/child_output.gd").text(output)
 	var result := ""
 	var fails := PackedStringArray()
 	var oks := 0

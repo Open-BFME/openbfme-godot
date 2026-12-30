@@ -110,6 +110,18 @@ void W3D_SimpleFx_Uv_Matrix(const float transform[4], float timeSeconds, float r
 	row1[3] = 0.0f;
 }
 
+void W3D_Apply_Floor_State(W3DShaderKey &key)
+{
+	key.Blend = W3D_GODOT_BLEND_MIX;
+	key.DepthWrite = false;
+	key.DepthTestDisabled = false;
+	key.AlphaTest = false;
+	key.AlphaTestLessEqual = false;
+	key.ClampU[0] = true;
+	key.ClampV[0] = true;
+	key.Fog = W3DHardwareFog::FOG_ENABLE;
+}
+
 std::string W3DShaderKey::Id() const
 {
 	char buf[256];
@@ -129,6 +141,7 @@ std::string W3DShaderKey::Id() const
 	if (OcclusionPass) id += "_occl" + std::to_string(OcclusionPass); // lane OCCLUDE-1
 	if (SelectionDecals) id += "_sel"; // lane SELWALL-1
 	if (Vegetation) id += "_veg";
+	if (ObjectShroud) id += "_shr";
 	return id;
 }
 
@@ -255,6 +268,15 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		line("global uniform sampler2D w3d_occl_colors;");
 		line("global uniform float w3d_occl_on;");
 	}
+	// a multiplying surface darkens what is behind it, which carries the shroud already; a depth-only surface has no colour
+	const bool objectShroud = k.ObjectShroud && k.Blend != W3D_GODOT_BLEND_MUL && k.Blend != W3D_GODOT_BLEND_NONE;
+	if (objectShroud)
+	{
+		// W3DShroud's texels (r: the level's nibble, a: the texel's alpha; ShroudTexel.h) over the SAGE rectangle xy .. xy + zw; z 0 = no shroud drawn
+		// uniforms of the material, not globals: each world has its own shroud
+		line("uniform sampler2D w3d_shroud_tex : filter_linear, repeat_disable, hint_default_white;");
+		line("uniform vec4 w3d_shroud_rect = vec4(0.0);");
+	}
 	if (!k.Skin && k.Camera == 0)
 	{
 		// lane VISUAL-2: the vegetation SwayOffsets (RW 0x4E61EE; W3DVegetationSway.h), entries 1 .. 10 (0 is no sway)
@@ -297,7 +319,7 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 	line("varying vec3 v_wnrm;");
 	line("varying vec3 v_wview;");
 	// One flat varying carries per-instance lighting and team colour (separate scalars exceed the location budget).
-	line("varying flat vec3 v_instance;"); // x infantry light, y fog fraction, z packed house colour
+	line("varying flat vec4 v_instance;"); // x infantry light, y fog fraction, z packed house colour, w packed tint (normal-mapped materials)
 	if (k.Fx)
 	{
 		// normalmapped.fxo vs_2_0 (blob 22) oT1..oT3 / oT4..oT6: per light the tangent-space light vector and the normalized
@@ -449,7 +471,18 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		line("\tBINORMAL = normalize(w3d_to_godot(bn));");
 	}
 	line(k.Uv2 ? "\tv_uv = vec4(UV, UV2);" : "\tv_uv = vec4(UV, UV);");
-	line("\tv_fade = INSTANCE_CUSTOM.y;");
+	// lane TINT-1: y = the fade + 2 * the tint's texel in the palette's first row (exact: at most 2047)
+	line("\tint tint_slot = int(INSTANCE_CUSTOM.y * 0.5);");
+	line("\tv_fade = INSTANCE_CUSTOM.y - 2.0 * float(tint_slot);");
+	line("\tvec3 tint = w3d_tint;");
+	line("\tif (tint_slot > 0) { tint += texelFetch(w3d_palette, ivec2(tint_slot, 0), 0).rgb; }");
+	line("\tv_instance.w = 0.0;");
+	if (k.Fx)
+	{
+		// lit per pixel: the tint rides in the free component as three 8 bit channels over -1 .. 1 (127 = 0), an exact integer in a float
+		line("\tvec3 tq = floor(clamp(tint, -1.0, 1.0) * 127.0 + 127.5);");
+		line("\tv_instance.w = tq.r * 65536.0 + tq.g * 256.0 + tq.b;");
+	}
 	if (k.HouseColor)
 	{
 		line("\tv_instance.z = INSTANCE_CUSTOM.z;");
@@ -517,7 +550,7 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		line("\t\tmat3 lc = inf ? w3d_lcol_inf : w3d_lcol_obj;");
 		line("\t\tmat3 ld = inf ? w3d_ldir_inf : w3d_ldir_obj;");
 		line("\t\tvec3 amb = inf ? w3d_amb_inf : w3d_amb_obj;");
-		line("\t\tlc[0] += w3d_tint; lc[1] += w3d_tint; lc[2] += w3d_tint; amb += w3d_tint;");
+		line("\t\tlc[0] += tint; lc[1] += tint; lc[2] += tint; amb += tint;"); // RW 0x46F75A .. 0x46F9E7: the drawable's tint on every light and the ambient
 		line("\t\tlc *= v_instance.y; amb *= v_instance.y;"); // lane VISUAL-2: the fogged light environment (RW 0x46DFBA: the lights' diffuse and ambient times the fraction)
 		line("\t\tvec3 dsum = vec3(0.0);");
 		line("\t\tvec3 ssum = vec3(0.0);");
@@ -667,7 +700,8 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		line("\tbool inf = mod(v_instance.x, 2.0) > 0.5;");
 		line("\tmat3 lc = inf ? w3d_lcol_inf : w3d_lcol_obj;");
 		line("\tvec3 amb = inf ? w3d_amb_inf : w3d_amb_obj;");
-		line("\tlc[0] += w3d_tint; lc[1] += w3d_tint; lc[2] += w3d_tint; amb += w3d_tint;");
+		line("\tvec3 tint = (vec3(floor(v_instance.w / 65536.0), floor(mod(v_instance.w, 65536.0) / 256.0), mod(v_instance.w, 256.0)) - 127.0) / 127.0;");
+		line("\tlc[0] += tint; lc[1] += tint; lc[2] += tint; amb += tint;"); // RW 0x46F75A .. 0x46F9E7
 		line("\tlc *= v_instance.y; amb *= v_instance.y;"); // lane VISUAL-2: the fogged light environment
 		line("\tvec3 base = t0.rgb * w3d_diffuse.rgb;");
 		line("\tvec3 col = t0.rgb * clamp(amb * w3d_ambient_mat * 0.5, 0.0, 1.0) * 2.0;");
@@ -774,6 +808,22 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		}
 		line("\t}");
 	}
+	if (objectShroud)
+	{
+		// at the pixel's own ground point (Godot (x, y, z) = SAGE (x, z, -y)): the effects' per-vertex coordinate is linear in the world position
+		line("\tvec4 w3d_shroud = vec4(1.0);");
+		line("\tif (w3d_shroud_rect.z > 0.0 && !IN_SHADOW_PASS) {"); // vegetation.fxo's _CreateShadowMap technique has no ShroudSampler
+		line("\t\tvec3 shroud_world = (INV_VIEW_MATRIX * vec4(v_vpos, 1.0)).xyz;");
+		line("\t\tw3d_shroud = textureLod(w3d_shroud_tex, (vec2(shroud_world.x, -shroud_world.z) - w3d_shroud_rect.xy) / w3d_shroud_rect.zw, 0.0);");
+		line("\t\tif (w3d_shroud.a <= 0.0) { discard; }"); // retail: alpha 0 fails the foliage's alpha test; a SHROUDED prop is not drawn (RW 0x4EE041)
+		if (k.Vegetation)
+		{
+			// the effect's output alpha, and its own alpha test (both Default techniques: GREATEREQUAL, reference 96) whatever the mesh's shader says
+			line("\t\tcur.a *= w3d_shroud.a;");
+			line("\t\tif (w3d_shroud.a < 1.0 && cur.a < 95.5 / 255.0) { discard; }");
+		}
+		line("\t}");
+	}
 	line("\tfloat a = cur.a;");
 	if (k.AlphaTest)
 	{
@@ -801,7 +851,14 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		// lane RENDER-4 (S-1651): the fog stage after the pixel shader (saturated output, D3D9), at the eye range of the fragment (the effects' vertex
 		// fog, RW normalmapped.fxo / simple.fxo: |eye - world position|, here per pixel)
 		// lane INGAMEBG-1: an instance of a scene without fog (the Apt View3D's own scene: SceneClass's FogEnabled false, RW 0x5424E0) skips it
-		line("	cur.rgb = v_instance.x > 1.5 ? clamp(cur.rgb, 0.0, 1.0) : w3d_apply_fog(clamp(cur.rgb, 0.0, 1.0), length(v_vpos));");
+		// vegetation.fxo has its fog in the pixel shader: nothing saturates before the shroud's multiplication
+		const std::string fogged = objectShroud && k.Vegetation ? "cur.rgb" : "clamp(cur.rgb, 0.0, 1.0)";
+		line("	cur.rgb = v_instance.x > 1.5 ? clamp(cur.rgb, 0.0, 1.0) : w3d_apply_fog(" + fogged + ", length(v_vpos));");
+	}
+	if (objectShroud)
+	{
+		// after the fog: the effect multiplies its own output, the material pass what the frame buffer holds
+		line(k.Vegetation ? "\tcur.rgb = cur.rgb * w3d_shroud.r;" : "\tcur.rgb = clamp(cur.rgb, 0.0, 1.0) * w3d_shroud.r;");
 	}
 	// the D3D9 frame buffer saturates; the gamma space result is handed to Godot as linear (sRGB-encoded again on output)
 	// RENDER-3 (S-831): a blended surface draws in the transparent pass, which composites in retail's gamma space (GodotGammaComposite.h): it

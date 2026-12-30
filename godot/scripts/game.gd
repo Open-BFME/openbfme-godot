@@ -1716,6 +1716,8 @@ func _on_shell_request(action: String, argument: String) -> void:
 	if action == "ExitGame":
 		_leave_game_window()
 		get_tree().quit(0)
+	elif action == "WarOfTheRing":
+		_wotr_preview.prepare_setup()
 	elif action == "ScoreScreenContinue":
 		_score_continue()
 	elif action == "LoadReplay":
@@ -1928,8 +1930,7 @@ func _apply_pending_menu_style() -> void:
 	if not _shell.shell_push("MainMenu.apt"):
 		_fail("shell style switch refused MainMenu.apt")
 		return
-	if not _godot_mods.plays_menu_music():
-		_audio.play_shell_music(false)
+	_audio.play_shell_music(false)
 	_switching_menu_style = false
 	print("GAME main menu style: ", _menu_style)
 
@@ -2130,7 +2131,7 @@ func _on_shell_screen(filename: String) -> void:
 	if filename == "Palantir.apt" and _control_bar_hidden:
 		_shell.set_level_visible(_palantir_level(), false)
 		print("GAME control bar hidden on the HUD movie's arrival")
-	if _state == State.MENU and filename != "MainMenu.apt" and not _godot_mods.plays_menu_music():
+	if _state == State.MENU and filename != "MainMenu.apt":
 		_audio.play_submenu_music()
 
 
@@ -2286,14 +2287,16 @@ func _report_shell_pictures(where: String) -> void:
 		get_tree().quit(0)
 
 
-## lane CAMP-2: the visible Labels with text that are not the game's own text (the nodes that show game text carry the meta "game_text"): developer
-## overlays, which must never show in the real game (--fps / --net-overlay / --dev-overlay put them there on purpose)
+## lane CAMP-2: the visible Labels with text that are not the game's own text (a node that shows game text, or has only such nodes below it, carries the
+## meta "game_text"): developer overlays, which must never show in the real game (--fps / --net-overlay / --dev-overlay put them there on purpose)
 func _dev_text_on_screen() -> Array:
 	var out: Array = []
 	var stack: Array = [get_tree().root]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
-		if (n is Label or n is RichTextLabel) and n.is_visible_in_tree() and not String(n.text).strip_edges().is_empty() and not n.has_meta("game_text"):
+		if n.has_meta("game_text"):
+			continue # the node and all below it (the replay viewer's display)
+		if (n is Label or n is RichTextLabel) and n.is_visible_in_tree() and not String(n.text).strip_edges().is_empty():
 			out.append("%s: %s" % [n.get_path(), String(n.text).strip_edges().left(60)])
 		stack.append_array(n.get_children())
 	return out
@@ -2303,8 +2306,7 @@ func _dev_text_on_screen() -> Array:
 ## showShellMap(1)); the front-end background comes back with the main menu's own FadeInBackground (SetBackground fadein, RW 0x815507)
 func _enter_shell_music() -> void:
 	_godot_mods.enter_menu({"host": self, "audio": _audio, "shell": _shell})
-	if not _godot_mods.plays_menu_music():
-		_audio.play_shell_music(false)
+	_audio.play_shell_music(false)
 
 
 func _shell_back_from_game() -> void:
@@ -2534,6 +2536,7 @@ func _enter_game(rep: Dictionary) -> void:
 	_online_spectate = bool(_world.caster_transport_status().get("live", false))
 	if _game_kind == "replay" or _online_spectate:
 		_caster = load("res://scripts/caster_hud.gd").new()
+		_caster.set_meta("game_text", true) # a viewer's display, not developer text (_dev_text_on_screen)
 		add_child(_caster)
 		_caster.configure(_world, _shell, _hud, _camera)
 		_caster.seek_requested.connect(_caster_seek, CONNECT_DEFERRED)
@@ -3895,7 +3898,12 @@ func _score_continue() -> void:
 	var screens: PackedStringArray = _start_stack if _start_stack.size() > 0 else PackedStringArray(["MainMenu.apt"])
 	var levels: Array[int] = []
 	for screen in screens:
-		_shell.shell_push(screen) # over a screen that is shown the push waits for its closing transition (Shell::push, pending)
+		# Re-enter through the same opener as Solo Play. A bare push skips
+		# the rune background and the matching cleanup on return to Main Menu.
+		if screen == "Skirmish.apt" and _shell.shell_stack() == PackedStringArray(["MainMenu.apt"]):
+			_shell.shell_fscommand("AptMainMenu::Skirmish", "")
+		else:
+			_shell.shell_push(screen)
 		var ticks := 0
 		# lane QA2-FIX (QA-2 #5): the screen's movie must be in its level before the next push shuts the screen down: the window manager loads a pushed
 		# movie on its next update, and hideAptWindow on a window that is not loaded yet does nothing (WindowManager_hideAptWindow), so MainMenu's buttons

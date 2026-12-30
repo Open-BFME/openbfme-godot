@@ -1254,7 +1254,7 @@ TEST_CASE("stops S-178 / S-179: the lobby reports its inferences, the profile ga
 	CHECK(value == "4");
 	REQUIRE(fx.wm->getExtern("AptMpGameRules::ShowClans", value) == AptExternResult::Value);
 	CHECK(value == "0");
-	// SuppressStrategicPromo is a provider remembered for the screen only ([S-179]; lane WOTR-1: RW 0x9296A3 answers "1" / "0")
+	// SuppressStrategicPromo defaults to showing the page without an options store (RW 0x9296A3)
 	REQUIRE(fx.wm->getExtern("AptSkirmish::SuppressStrategicPromo", value) == AptExternResult::Value);
 	CHECK(value == "0");
 	// the manager sets `_global.InGame` (nothing in the movies writes it)
@@ -2468,6 +2468,41 @@ TEST_CASE("ownerfix3 retail lobby: a won skirmish against a Hard AI marks its ma
 	CHECK(score.honorsRecorded);
 }
 
+TEST_CASE("retail strategic setup: the promo checkbox survives a fresh lobby and options reload")
+{
+	OPENBFME_REQUIRE_RETAIL(mount);
+	const auto path = std::filesystem::temp_directory_path() / ("openbfme-strategic-promo-" + std::to_string(std::random_device{}()) + ".ini");
+	struct Cleanup
+	{
+		std::filesystem::path file;
+		~Cleanup() { std::filesystem::remove(file); }
+	} cleanup{ path };
+	const char *provider = "AptSkirmish::SuppressStrategicPromo";
+	OptionPreferences options;
+	options.set("OtherSetting", "kept");
+	{
+		LobbyFx fx(mount);
+		fx.environment.options = &options;
+		fx.environment.optionsFile = path.string();
+		REQUIRE(fx.wm->setExtern(provider, "true"));
+		CHECK(options.get("SuppressStrategicPromo") == "true");
+	}
+	OptionPreferences loaded;
+	REQUIRE(loaded.load(path.string()));
+	CHECK(loaded.get("OtherSetting") == "kept");
+	LobbyFx next(mount);
+	next.environment.options = &loaded;
+	next.environment.optionsFile = path.string();
+	std::string value;
+	REQUIRE(next.wm->getExtern(provider, value) == AptExternResult::Value);
+	CHECK(value == "1");
+	REQUIRE(next.wm->setExtern(provider, "false"));
+	REQUIRE(options.load(path.string()));
+	CHECK(options.get("SuppressStrategicPromo") == "false");
+	REQUIRE(next.wm->getExtern(provider, value) == AptExternResult::Value);
+	CHECK(value == "0");
+}
+
 TEST_CASE("retail strategic setup (WOTR-1): War of the Ring's Skirmish.apt shows the new-features page, Continue shows the setup, the scenario combo lists the scenarios and StartGame posts the chosen one")
 {
 	OPENBFME_REQUIRE_RETAIL(mount);
@@ -2539,6 +2574,9 @@ TEST_CASE("retail strategic setup (WOTR-1): War of the Ring's Skirmish.apt shows
 	fx.text.set("RULE:VictoryType", "Victory Type");
 	fx.text.set("LWScenario:WOTRGameType001", "Capital Assault");
 	fx.text.set("LWScenario:WOTRObjectives001", "Take every capital");
+	LivingWorld::OwnershipSet nowhere; // a set of a region the campaign does not have: told by name
+	nowhere.regions = { "Nowhere" };
+	info.scenarios[1].ownershipSets = { nowhere };
 	fx.environment.livingWorld = &info;
 	fx.shell->push("Skirmish.apt");
 	fx.screen = dynamic_cast<AptSkirmish *>(fx.shell->top());
@@ -2567,6 +2605,8 @@ TEST_CASE("retail strategic setup (WOTR-1): War of the Ring's Skirmish.apt shows
 	GameWindow *combo = fx.screen->scenarioCombo();
 	REQUIRE(combo);
 	CHECK(GadgetComboBoxGetLength(combo) == 2);
+	CHECK(fx.wm->noteCount("ownership-set-region") == 1);
+	info.scenarios[1].ownershipSets.clear();
 	CHECK(fx.screen->selectedScenario() == "WOTRScenario044");
 	GadgetComboBoxSetSelectedPos(combo, 1, false);
 	CHECK(fx.screen->selectedScenario() == "WOTRScenario001");
@@ -2613,18 +2653,88 @@ TEST_CASE("retail strategic setup (WOTR-1): War of the Ring's Skirmish.apt shows
 	// clicks: a free region goes to the next slot without a start (RW 0x975C3A: the local player, then the host's AI)
 	const SkirmishGameInfo &gi = fx.screen->setup()->info();
 	CHECK(fx.screen->nextStartSlot() == 0);
+	// issue #761: the free start regions the preview rings (RW 0x977232): every enabled one outside DisallowStartInRegions; none without that list (RW 0x901291)
+	CHECK(fx.screen->freeStartRegions() == std::vector<int>{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 });
+	info.scenarios[1].disableRegions = { "Filler3" };
+	CHECK(fx.screen->freeStartRegions() == std::vector<int>{ 0, 1, 2, 4, 5, 6, 7, 8, 9, 10 });
+	info.scenarios[1].disableRegions.clear();
+	info.scenarios[1].disallowStartInRegions.clear();
+	CHECK(fx.screen->freeStartRegions().empty());
+	info.scenarios[1].disallowStartInRegions = { "Rohan" };
 	CHECK(fx.screen->clickRegion(9, true));
 	CHECK(gi.slots[0].startPos == 9);
 	CHECK(fx.screen->nextStartSlot() == 1);
 	CHECK(fx.screen->clickRegion(10, true));
 	CHECK(gi.slots[1].startPos == 10);
 	CHECK(fx.screen->nextStartSlot() == -1);
-	CHECK(fx.screen->regionHolders() == std::vector<std::pair<int, int>>{ { 9, 0 }, { 10, 1 } });
+	using Held = std::vector<AptSkirmish::HeldRegion>;
+	CHECK(fx.screen->regionHolders() == Held{ { 9, 0, true }, { 10, 1, true } });
+	CHECK(fx.screen->freeStartRegions() == std::vector<int>{ 0, 1, 2, 3, 4, 5, 6, 7, 8 }); // a held region is not free
+	// a start region holds its whole OwnershipSet (RW 0x901FA7): the set's StartRegion and the start region ringed, the rest filled (RW 0x9770CF), none of it free
+	LivingWorld::OwnershipSet eriadorRealm;
+	eriadorRealm.regions = { "Filler2", "Rivendell", "Filler0" };
+	eriadorRealm.startRegion = "Filler0";
+	LivingWorld::OwnershipSet mordorRealm;
+	mordorRealm.regions = { "Mordor", "Filler5" };
+	info.scenarios[1].ownershipSets = { eriadorRealm, mordorRealm };
+	CHECK(fx.screen->regionHolders() == Held{ { 0, 0, true }, { 2, 0, false }, { 9, 0, true }, { 10, 1, true }, { 5, 1, false } });
+	CHECK(fx.screen->freeStartRegions() == std::vector<int>{ 1, 3, 4, 6, 7, 8 });
+	// the mouse over any region of a set lights the set (RW 0x7EFFFD) and shows the text of the one a slot holds (RW 0x976D64); a refused region lights none
+	fx.screen->hoverRegion(2);
+	CHECK(fx.screen->hoveredRegions() == std::vector<int>{ 2, 9, 0 });
+	CHECK(GadgetListBoxGetText(fx.screen->territoryDescriptionWindow(), 0).rfind(u"Rivendell\n", 0) == 0);
+	fx.screen->hoverRegion(4);
+	CHECK(fx.screen->hoveredRegions() == std::vector<int>{ 4 });
+	info.scenarios[1].disableRegions = { "Filler4" };
+	CHECK(fx.screen->hoveredRegions().empty()); // the mouse rests, the region stops being a start
+	info.scenarios[1].disableRegions.clear();
+	fx.screen->hoverRegion(11);
+	CHECK(fx.screen->hoveredRegions().empty());
+	info.scenarios[1].ownershipSets.clear();
 	// a right click frees a held region (RW 0x845830, 0x4009); a left click on a free region gives it out again
 	CHECK(fx.screen->clickRegion(10, false));
 	CHECK(gi.slots[1].startPos == -1);
 	CHECK(fx.screen->clickRegion(10, true));
 	CHECK(gi.slots[1].startPos == 10);
+	// another scenario: the start regions picked in the old one are gone (RW 0x840593: GameInfo::resetStartSpots before the scenario is taken), also a
+	// region the new scenario refuses, which no click could free
+	info.scenarios[0].regionCampaign = "DefaultCampaign";
+	GadgetComboBoxSetSelectedPos(combo, 0, false);
+	REQUIRE(fx.screen->selectedScenario() == "WOTRScenario044");
+	CHECK(gi.slots[0].startPos == -1);
+	CHECK(gi.slots[1].startPos == -1);
+	CHECK(fx.screen->regionHolders().empty());
+	CHECK(fx.screen->clickRegion(9, true));
+	CHECK(fx.screen->clickRegion(10, true));
+	REQUIRE(gi.slots[1].startPos == 10);
+	info.scenarios[1].disallowStartInRegions = { "Rohan", "Mordor" };
+	REQUIRE(fx.screen->selectScenario("WOTRScenario001"));
+	CHECK(gi.slots[0].startPos == -1);
+	CHECK(gi.slots[1].startPos == -1);
+	CHECK(fx.screen->regionHolders().empty());
+	CHECK(fx.screen->freeStartRegions() == std::vector<int>{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 });
+	info.scenarios[1].disallowStartInRegions = { "Rohan" };
+	CHECK(fx.screen->clickRegion(9, true));
+	CHECK(fx.screen->clickRegion(10, true));
+	// a scenario taken over from the game (a joiner's lobby) leaves the slots' starts alone
+	REQUIRE(fx.screen->selectScenario("WOTRScenario001", false));
+	CHECK(gi.slots[0].startPos == 9);
+	CHECK(gi.slots[1].startPos == 10);
+	// a resumed war takes no other scenario and keeps its start regions (RW 0x8405BC: GameInfo + 0x8C)
+	const SkirmishGameInfo newWar = gi;
+	SkirmishGameInfo resumed = gi;
+	resumed.resumeSave = "0123456789abcdef0123456789abcdef";
+	const_cast<SkirmishGameSetup *>(fx.screen->setup())->replaceInfo(resumed);
+	GadgetComboBoxSetSelectedPos(combo, 0, false);
+	int row = -1;
+	GadgetComboBoxGetSelectedPos(combo, &row);
+	CHECK(row == 1); // the combo shows the war's own scenario again
+	CHECK_FALSE(fx.screen->selectScenario("WOTRScenario044"));
+	CHECK(fx.screen->selectedScenario() == "WOTRScenario001");
+	CHECK(gi.scenario == "WOTRScenario001");
+	CHECK(gi.slots[0].startPos == 9);
+	CHECK(gi.slots[1].startPos == 10);
+	const_cast<SkirmishGameSetup *>(fx.screen->setup())->replaceInfo(newWar);
 	// StartGame: two players fit the scenario, both placed; the message names it and carries the region indices
 	clickButton(fx, *start);
 	fx.tick(30);

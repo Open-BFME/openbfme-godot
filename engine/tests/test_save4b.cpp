@@ -622,6 +622,7 @@ TEST_CASE("save4b subsystem blocks round-trip with non-default values: combat, t
 		r.nextFrame = 7;
 		saved.logic->dot().add(soldier->getID(), r);
 		roundTrip({ "obfme:DamageOverTime" }, "damage over time");
+		CHECK(std::string(DOTManager::stopLine()).find("save / load") == std::string::npos); // S-1959 must not list the records as unsaved
 		REQUIRE(fresh.logic->dot().entries().size() == 1);
 		const DOTManager::Record &got = fresh.logic->dot().entries().at(soldier->getID());
 		CHECK(got.info.m_input.m_amount == 4.5f);
