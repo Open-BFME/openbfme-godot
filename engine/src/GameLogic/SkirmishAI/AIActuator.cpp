@@ -317,14 +317,14 @@ AIActuator::Click AIActuator::click(const Units &living, Object &target) const
 	{
 		return Click::Capture;
 	}
-	const BodyModuleInterface *body = target.getBodyModule();
-	if (target.isKindOfName("STRUCTURE") && target.getControllingPlayer() == &m_player && anyone([&](const Object &o) { return &o != &target && o.isKindOfName("DOZER"); }))
+	if (target.isKindOfName("STRUCTURE"))
 	{
-		if (target.isUnderConstruction())
+		if (target.isUnderConstruction() && !target.isEffectivelyDead())
 		{
-			return Click::Resume;
+			const bool builder = anyone([&](const Object &o) { return &o != &target && o.isKindOfName("DOZER"); });
+			return builder && target.getControllingPlayer() == &m_player ? Click::Resume : Click::None;
 		}
-		if (body && body->getHealth() < body->getMaxHealth())
+		if (anyone([&](const Object &o) { return &o != &target && ActionManager::canRepairObject(o, target, CMD_FROM_PLAYER); }))
 		{
 			return Click::Repair;
 		}
@@ -546,7 +546,7 @@ AIActuator::Result AIActuator::work(const Units &workers, ObjectID structure)
 		return r;
 	}
 	Object *site = m_logic.findObjectByID(structure);
-	if (!site || site->isDestroyed() || site->isEffectivelyDead() || site->getControllingPlayer() != &m_player || !site->isKindOfName("STRUCTURE"))
+	if (!site || site->isDestroyed() || !site->isKindOfName("STRUCTURE"))
 	{
 		return Result::BadTarget;
 	}

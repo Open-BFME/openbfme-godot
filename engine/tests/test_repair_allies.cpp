@@ -15,6 +15,9 @@
 #include "GameLogic/Module/DozerAIUpdate.h"
 #include "GameLogic/Module/HordeWorkerAIUpdate.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/SkirmishAI/AIActuator.h"
+#include "GameLogic/SkirmishAI/AIKnowledge.h"
+#include "GameLogic/System/ShroudManager.h"
 
 #include <algorithm>
 #include <set>
@@ -217,4 +220,37 @@ TEST_CASE("repair allies retail: a builder brings a destroyed Shire farm back (K
 	barracks->kill(DAMAGE_UNRESISTABLE, DEATH_NORMAL);
 	CHECK(barracks->isEffectivelyDead());
 	CHECK_FALSE(may(porter, barracks));
+}
+
+TEST_CASE("repair allies retail: the commander's hands send a builder to an ally's damaged barracks, not to a whole one or an enemy's")
+{
+	if (!hudtest::haveWorld("the commander repairs an ally's barracks"))
+	{
+		return;
+	}
+	Scene s;
+	GameLogic &logic = s.rig.logic();
+	logic.shroud()->revealMapForPlayerPermanently(s.rig.index());
+	const ObjectID porter = s.rig.make("MenPorter", s.at.x + 200.0f, s.at.y)->getID();
+	std::vector<GameMessage> sent;
+	const auto work = [&](Object *structure) {
+		s.rig.frame(3);
+		AIKnowledge known;
+		known.update(logic, *s.rig.local);
+		sent.clear();
+		const AIActuator::Result result = AIActuator(logic, *s.rig.local, known, [&](const GameMessage &m) { sent.push_back(m); }).work({ porter }, structure->getID());
+		const ObjectID id = structure->getID();
+		logic.destroyObject(structure);
+		s.rig.frame(1);
+		if (result == AIActuator::Result::Sent)
+		{
+			REQUIRE_FALSE(sent.empty());
+			CHECK(sent.back().getType() == MSG_DO_REPAIR);
+			CHECK(sent.back().getArgument(0)->objectID == id);
+		}
+		return result;
+	};
+	CHECK(work(s.structure("GondorBarracks", s.ally, 0.5f)) == AIActuator::Result::Sent);
+	CHECK(work(s.structure("GondorBarracks", s.ally, 1.0f)) == AIActuator::Result::NotNow);
+	CHECK(work(s.structure("GondorBarracks", s.enemy, 0.5f)) == AIActuator::Result::BadTarget);
 }
