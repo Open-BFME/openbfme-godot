@@ -3480,6 +3480,36 @@ std::vector<float> hitSizes(factb::HudGame &g, const std::vector<ObjectID> &vict
 	return out;
 }
 
+// what `victim` loses to `attacker` alone in each of `frames` frames (another man of the horde, its banner carrier, may strike in the same frame); INVALID_ID: to anyone
+std::vector<float> hitsBy(factb::HudGame &g, ObjectID attacker, ObjectID victim, int frames)
+{
+	if (attacker == INVALID_ID)
+	{
+		return hitSizes(g, { victim }, frames);
+	}
+	std::map<unsigned, float> perFrame;
+	CombatState &combat = g.logic().combat();
+	const CombatState::DamageTrace previous = combat.damageTrace();
+	combat.setDamageTrace([&](const Object &hit, std::uint32_t source, float dealt, float taken) {
+		if (taken > 0.0f && source == attacker && hit.getID() == victim)
+		{
+			perFrame[g.logic().getFrame()] += taken;
+		}
+		if (previous)
+		{
+			previous(hit, source, dealt, taken);
+		}
+	});
+	g.step(frames);
+	combat.setDamageTrace(previous);
+	std::vector<float> out;
+	for (const auto &[frame, taken] : perFrame)
+	{
+		out.push_back(taken);
+	}
+	return out;
+}
+
 // the members of `o` (or `o`) that carry `up` or would take it (a horde's banner carrier, which the upgrade does not reach, left out)
 std::vector<ObjectID> carriersOf(GameLogic &logic, Object *o, const UpgradeTemplate *up);
 
@@ -3683,16 +3713,16 @@ void upgradeEffectsOf(const std::string &faction, Results &res)
 						{
 							// one attacker: a horde keeps one member that carries the upgrade (the others leave), so each frame's drop on the hero is one
 							// member's hit (its nuggets), never k members landing together
+							ObjectID kept = INVALID_ID;
 							if (u && u->getContain() && u->isKindOfName("HORDE"))
 							{
 								std::vector<Object *> leave;
-								bool kept = false;
 								for (ObjectID id : withMembersIds(u))
 								{
 									Object *x = g.logic().findObjectByID(id);
-									if (x && !kept && (x->hasUpgrade(ut) || x->affectedByUpgrade(ut)))
+									if (x && kept == INVALID_ID && (x->hasUpgrade(ut) || x->affectedByUpgrade(ut)))
 									{
-										kept = true;
+										kept = id;
 										continue;
 									}
 									if (x)
@@ -3715,7 +3745,7 @@ void upgradeEffectsOf(const std::string &faction, Results &res)
 							else
 							{
 								g.clickAt({ v->getPosition()->x, v->getPosition()->y, v->getPosition()->z + 15.0f });
-								out.drops = hitSizes(g, { vid }, 250);
+								out.drops = hitsBy(g, kept, vid, 250);
 							}
 						}
 						else

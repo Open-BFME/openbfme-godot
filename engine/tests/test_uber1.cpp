@@ -183,6 +183,9 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // frame, from frame 0. With the update, the removal's side effects and the hashed fields switched off the
 // old vector holds. Re-measured with OPENBFME_UBER1_REGEN=1.
 // pin: the same pool update on top of #894 (above): each of the two moves the vector from frame 0. Re-measured on main c9ae5d67 + the change with OPENBFME_UBER1_REGEN=1.
+// pin: fix/replacement-soldiers (HordeContainCore::removeMember pushes freed slots to the front of the hashed free list, RW 0x873749 / 0x86DC96, plus bannerCheck combine
+// RW 0x870204 -> 0x876481 and takeOn rank-on-join RW 0x872D50): moves battle3000_40 from frame 16 (first kills); 1, 4 and 16 logic threads still match bit-for-bit.
+// Re-measured on main 6bdf7bac + the change with OPENBFME_UBER1_REGEN=1.
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {

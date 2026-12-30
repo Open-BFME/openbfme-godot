@@ -118,6 +118,12 @@ public:
 	ObjectID eatVictim() const { return m_eatVictim; }
 	int eatFramesLeft() const { return m_eatFrames; }
 	void containReactToTransformChange() override { redeployOccupants(); } // ZH OpenContain::containReactToTransformChange
+	// RW 0x86CC84: a horde in this container got a new man: he is taken in as the others were (contain slots 0x58 and 0xC)
+	void takeInNewMan(Object &man)
+	{
+		onContaining(&man, false);
+		redeployOccupants();
+	}
 	// the PassengerBonePrefix bone a rider stands on (RW 0x868A70's map at + 0x3C), "" without one
 	std::string riderBone(ObjectID id) const;
 	// RW 0x86603B: OpenContain's part of every contain's entry test

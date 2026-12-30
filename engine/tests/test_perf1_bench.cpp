@@ -648,6 +648,9 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // battle and the allied blob keep the vectors measured with the pool update. Re-measured on main 679e2b52 + the change with OPENBFME_PERF1_REGEN=1.
 // pin: the same pool update on top of #894 (the lairs' "filled" flag, above): each of the two moves both vectors from frame 0. Re-measured on main c9ae5d67 + the change
 // with OPENBFME_PERF1_REGEN=1.
+// pin: fix/replacement-soldiers (HordeContainCore::removeMember pushes freed slots to the front of the hashed free list, RW 0x873749 / 0x86DC96; bannerCheck joins the
+// horde's banner carrier via combine, RW 0x870204 -> 0x876481; spawnReplacementMember draws a random free slot and hands down upgrades, RW 0x873AE3): moves big_battle_400
+// from frame 54 and skirmish4_6000 from frame 590; allied_blob_300 (no deaths or banner joins) is unchanged. Re-measured on main 6bdf7bac + the change with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,

@@ -200,8 +200,8 @@ HordeContain *HordeContain::toggleFormation()
 		{
 			continue;
 		}
-		fresh->acceptCreatedMember(m);
-		fresh->m_producedMembers.erase(std::remove(fresh->m_producedMembers.begin(), fresh->m_producedMembers.end(), m->getID()), fresh->m_producedMembers.end());
+		fresh->enlist(*m);
+		fresh->m_core->addMember(m->getID(), m->getTemplate()->getName()); // interface slot 0x2C, RW 0x873F30
 		applyFormationState(*m, main);
 		const int forced = fresh->m_data->horde.m_forcedLocomotorSet;
 		if (forced != -1)
