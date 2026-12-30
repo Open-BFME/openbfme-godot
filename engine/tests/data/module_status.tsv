@@ -174,7 +174,7 @@ DualWeaponBehavior	Behavior	ported
 
 DynamicPortalBehaviour	Behavior	ported
 
-DynamicShroudClearingRangeUpdate	Behavior	missing
+DynamicShroudClearingRangeUpdate	Behavior	ported
 
 ElvenWoodSpecialPower	Behavior	ported
 
