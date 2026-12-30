@@ -147,16 +147,28 @@ def test_the_release_fails_when_github_never_has_a_machine(world):
 
 MAC = {"name": "macOS arm64 package", "conclusion": "cancelled", "runner_name": "", "steps": []}
 LINUX = {"name": "Linux GDExtension (Godot's Linux SDK)", "conclusion": "skipped", "runner_name": "", "steps": []}
-CALLED = [{"name": f"{caller} / {actions_build.job_name(p)}", "conclusion": "success" if own else "skipped", "runner_name": "GitHub Actions 1" if own else "",
-           "steps": [{"name": "Build"}] if own else []}
-          for caller, platform in (("Linux", "linux"), ("Windows", "windows")) for p in actions_build.PLATFORMS for own in (p == platform,)]
-CALLED += [{**LINUX, "name": "macOS / Linux GDExtension (Godot's Linux SDK)"}, {**LINUX, "name": "macOS / Windows GDExtension (llvm-mingw cross build)"}]
+# the jobs GitHub lists for release.yml, as in its run 40265522137 (a green one; without its Mac build): the calling jobs "Linux", "Windows" and "macOS" are not
+# in it by themselves, only the jobs they call. A calling job is listed only when it was skipped (run 40268565907)
+CALLED = [{"name": name, "conclusion": "success" if ran else "skipped", "runner_name": "GitHub Actions 1" if ran else "", "steps": [{"name": "Build"}] if ran else []}
+          for name, ran in (
+              ("Check the request", True),
+              ("Linux / Linux GDExtension (Godot's Linux SDK)", True),
+              ("Windows / Windows GDExtension (llvm-mingw cross build)", True),
+              ("macOS / Windows GDExtension (llvm-mingw cross build)", False),
+              ("Windows / Linux GDExtension (Godot's Linux SDK)", False),
+              ("Windows / macOS arm64 package", False),
+              ("macOS / Linux GDExtension (Godot's Linux SDK)", False),
+              ("Linux / macOS arm64 package", False),
+              ("Linux / Windows GDExtension (llvm-mingw cross build)", False),
+              ("Linux and Windows packages (package.sh)", True),
+              ("Seal, sign (the nightly key) and draft the release", False),
+              ("Seal, sign (the stable Actions key, after the owner's approval) and draft the release", False))]
 CALLED_MAC = {**MAC, "name": "macOS / macOS arm64 package"}
 
 
 @pytest.mark.parametrize("conclusion,jobs,expected", [
     ("failure", [LINUX, MAC], True),
-    ("failure", [*CALLED, CALLED_MAC], True),                                                 # release.yml's jobs: every call lists all platforms
+    ("failure", [*CALLED, CALLED_MAC], True),                                                 # release.yml: every call lists all platforms' jobs
     ("failure", [*CALLED, {**CALLED_MAC, "conclusion": "success"}, {**MAC, "name": "Linux and Windows packages (package.sh)"}], False),
     ("cancelled", [LINUX, MAC], False),                                                      # somebody cancelled the waiting run
     ("failure", [LINUX, {**MAC, "runner_name": "GitHub Actions 1"}], False),                  # it had a machine

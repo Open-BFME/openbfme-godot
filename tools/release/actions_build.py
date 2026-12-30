@@ -182,8 +182,9 @@ def title(platform: str, version: str, request: str) -> str:
 
 def no_machine(run: dict, jobs: list[dict], job: str) -> bool:
     """the run failed only because GitHub had no machine for `job`: after 15 minutes of waiting GitHub cancels such a job (it names no runner and
-    has no step) and ends the run as a failure (eight runs of 2026-12). A run somebody cancelled ends as cancelled, so it is not one. A job of a
-    called workflow is named "<caller> / <job>", and release.yml's three calls each list all three platforms' jobs, the others skipped"""
+    has no step) and ends the run as a failure (nine runs of 2026-12). A run somebody cancelled ends as cancelled, so it is not one. A job of a
+    called workflow is named "<caller> / <job>", and release.yml's three calls each list all three platforms' jobs, the others skipped; the calling
+    job is not listed beside them (run 40265522137), only alone when it was skipped itself"""
     bad = [j for j in jobs if j.get("conclusion") not in ("success", "skipped")]
     return (run.get("conclusion") == "failure" and len(bad) == 1 and bad[0].get("conclusion") == "cancelled"
             and str(bad[0].get("name")).split(" / ")[-1] == job and not bad[0].get("runner_name") and not bad[0].get("steps"))
