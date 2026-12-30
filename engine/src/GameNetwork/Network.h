@@ -276,6 +276,7 @@ public:
 	// the protocol owner waited `waitedMs` for another player's commands of a due frame (once per wait). Two late frames close together keep the early
 	// orders shut for a while, which leaves RotWK's frame + 1 (RW 0x8D4301 / 0x8D3AF1; when to do so is OpenBFME's own): every FRAMEINFO then leaves up to a frame sooner and has that much longer to get through
 	void noteFrameWait(std::uint32_t waitedMs);
+	bool lateBurst() const { return now() < m_lateBurstUntil; }
 	unsigned long long earlyOrdersSent() const { return m_earlyOrders; }
 	// lane MP-2: the run-ahead this peer uses now, and how often the adaptation changed it
 	int currentRunAhead() const { return m_config.runAhead; }

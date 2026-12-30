@@ -327,8 +327,7 @@ long long Network::earlyLeadMs() const
 	}
 	long long oneWayMs = (worst + 1) / 2;
 	oneWayMs += oneWayMs * (long long)m_config.settings.runAheadSlack / 100;
-	const long long lead = oneWayMs + kEarlyMarginMs;
-	return now() < m_lateBurstUntil ? std::max(lead, kFramePeriodMs + 1) : lead; // more than a period: at run-ahead 1 the early frame never opens
+	return oneWayMs + kEarlyMarginMs;
 }
 
 void Network::noteFrameWait(std::uint32_t waitedMs)
@@ -338,7 +337,7 @@ void Network::noteFrameWait(std::uint32_t waitedMs)
 		return;
 	}
 	const std::uint64_t t = now();
-	if (t < m_lateBurstUntil || (m_lastLateFrameAt != 0 && t - m_lastLateFrameAt <= kLateWindowMs))
+	if (lateBurst() || (m_lastLateFrameAt != 0 && t - m_lastLateFrameAt <= kLateWindowMs))
 	{
 		m_lateBurstUntil = t + kLateHoldMs;
 	}
@@ -445,7 +444,7 @@ void Network::update(UnsignedInt logicFrame, CommandList &pending)
 		// lead away on the local clock; its FRAMEINFO is held back until then. MSG_LOGIC_CRC keeps the run-ahead's frame (every peer's CRC on one frame)
 		bool earlyOpen = false;
 		// (the clock's last timing is carried forward a period per frame: the driver's completion update runs before the next pump brings fresh timing)
-		if (m_config.earlyOrders && m_dueKnown && logicFrame >= m_dueFrame && exec > logicFrame && (long long)(exec - 1) > m_lastFrameAnnounced)
+		if (m_config.earlyOrders && !lateBurst() && m_dueKnown && logicFrame >= m_dueFrame && exec > logicFrame && (long long)(exec - 1) > m_lastFrameAnnounced)
 		{
 			const long long lead = earlyLeadMs();
 			const long long until = (long long)m_dueAtMs + (long long)(exec - 1 - m_dueFrame) * kFramePeriodMs - (long long)now();

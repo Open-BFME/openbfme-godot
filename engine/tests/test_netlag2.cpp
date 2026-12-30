@@ -248,8 +248,16 @@ TEST_CASE("netlag2 run-ahead topology (Sol r1): a router 125 ms from two players
 }
 
 TEST_CASE("netlag2 late frames in a burst: two within five seconds send the FRAMEINFO at once instead of holding it for early orders, until ten "
-		  "seconds after the last one; a single late frame changes nothing")
+		  "seconds after the last one, whatever the run-ahead; a single late frame changes nothing")
 {
+	int runAhead = 1;
+	SUBCASE("run-ahead 1")
+	{
+	}
+	SUBCASE("run-ahead 2")
+	{
+		runAhead = 2;
+	}
 	std::uint64_t now = 1000;
 	std::array<UDP, 2> sockets;
 	std::array<std::unique_ptr<Transport>, 2> transports;
@@ -267,7 +275,7 @@ TEST_CASE("netlag2 late frames in a burst: two within five seconds send the FRAM
 		transports[(size_t)i]->setPeer(1 - i, sockets[(size_t)(1 - i)].localAddress());
 		NetworkConfig c;
 		c.localSlot = i;
-		c.runAhead = 1;
+		c.runAhead = runAhead;
 		c.adaptiveRunAhead = true;
 		c.crcInterval = 0;
 		c.disconnectPath = false;
@@ -278,7 +286,8 @@ TEST_CASE("netlag2 late frames in a burst: two within five seconds send the FRAM
 		nets[(size_t)i]->sendLoadComplete();
 	}
 	UnsignedInt frame = 0;
-	// runs `frames` frames 200 ms apart; whether peer 1 had everything for the last one 100 ms before it was due
+	// runs `frames` frames 200 ms apart; whether, 100 ms before the last one was due, peer 1 had everything for the
+	// newest frame that can be announced by then (the last one at run-ahead 1, the one after it at 2)
 	auto run = [&](int frames) {
 		bool early = false;
 		for (int n = 0; n < frames; ++n)
@@ -294,7 +303,7 @@ TEST_CASE("netlag2 late frames in a burst: two within five seconds send the FRAM
 				NetSleepMilliseconds(0); // let loopback deliver
 				if (now + 100 == due)
 				{
-					early = nets[1]->isFrameReady(frame);
+					early = nets[1]->isFrameReady(frame + (UnsignedInt)runAhead - 1);
 				}
 			}
 			REQUIRE(onlinetest::waitUntil([&] {
@@ -318,8 +327,7 @@ TEST_CASE("netlag2 late frames in a burst: two within five seconds send the FRAM
 		nets[0]->noteFrameWait(ms);
 		nets[1]->noteFrameWait(ms);
 	};
-	// a frame period and 1 ms: no early orders (the link's own lead is about 40 ms here)
-	auto burst = [&] { return nets[0]->earlyLeadMs() == 201; };
+	auto burst = [&] { return nets[0]->lateBurst(); };
 	CHECK_FALSE(run(40)); // held back for early orders
 	CHECK_FALSE(burst());
 	late(300);
