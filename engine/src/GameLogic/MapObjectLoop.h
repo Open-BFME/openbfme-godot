@@ -18,11 +18,12 @@
 //   * ThingFactory::newObject(tt, team, status 16 zero bytes, id 0) (RW 0x62E05F);
 //   * FLAG_DRAWS_IN_MIRROR or KindOf CAN_CAST_REFLECTIONS set the drawable's mirror flag (RW 0x62E071 .. 0x62E08E);
 //   * alignToTerrain: the terrain-normal matrix, set as the object's transform matrix (RW 0x62E0AF .. 0x62E129), else setOrientation(angle)
-//     (RW 0x62E134); then setPosition (RW 0x62E13F); then updateObjValuesFromMapProperties (RW 0x62E147, 0x695A06).
+//     (RW 0x62E134); then setPosition (RW 0x62E13F); then updateObjValuesFromMapProperties (RW 0x62E147, 0x695A06), the layer (RW 0x62E15F),
+//     onBuildComplete (RW 0x62E176: a horde makes its men here), the team's activation (RW 0x62E17B) and the pathfinder's footprint (RW 0x62E192);
+//   * once every object of a pass stands, each of them in creation order: the modules' slot 45 and objectUpgradesList (RW 0x62F36B for the bridge pass,
+//     0x62F8EA for the other -> 0x694692).
 // INFERENCE (stop S-150): the two-pass order (the IsBridge / WALK_ON_TOP_OF_WALL "bridge pass" objects first, in list order, then the rest in
-// list order; MAPOBJ-1 reports those templates as made by an earlier pass); that an initial health other than 100 (objectInitialHealth) is
-// applied through the body's setInitialHealth (ZH Object::updateObjValuesFromMapProperties); the keys of S-110 that are not applied
-// are counted in `unportedKeys`.
+// list order; MAPOBJ-1 reports those templates as made by an earlier pass). The keys of S-110 that are not applied are counted in `unportedKeys`.
 
 #pragma once
 
