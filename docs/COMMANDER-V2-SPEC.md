@@ -311,7 +311,8 @@ against those the enemy can have here by then) and buys the first thing of the b
 
 * An attack-move order for many squads makes all of them walk as slowly as the slowest. An order for each scatters them. So an army gathers, and is given orders again when it is apart.
 * Some units call a battalion with a command button of their own (Angmar's thrall masters). They are worth what they call, not what they cost.
-* A farm that burns pays nothing back. Sold in time it pays half of its price for the health it has left.
+* A farm that burns pays nothing back. Sold in time it pays half of its price for the health it has left. That did not help: 320 matches against two Brutals went worse with it
+  (-0.065 of a match, ±0.024). Many attacked farms survive, and while they burn the enemy is busy there.
 * An outpost that belongs to a flag pays 300 to 360 a minute, more than a farm on the best ground (250), and gives command points as well. It need not be razed: it changes hands
   with the flag.
 * Of a horde in a melee not everybody finds an enemy: 87 % of 3 men, 54 % of 11, 35 % of 20 (4,500 squads in 110 matches). The model takes 60 % of any: by number it won no more.
@@ -342,6 +343,13 @@ against both levels. A match without a winner counts as not won. **The gate is m
 | Brutal, won | 99.1 % | 99.1 % | 100.0 % | 96.9 % | 100.0 % | 96.0 % | 99.1 % |
 
 All 3,136 matches were played. `AIFair` found nothing in them that a human would not have been shown.
+
+| Check | Result |
+|---|---|
+| Linux and Windows | 98 of 98 matches with the same chained state hash (84 of them with a commander). The Windows build (llvm-mingw) ran under Wine, not on Windows itself. The version that makes the same decisions in less time: 28 of 28 (125,573 frames), each with a save and a load |
+| Save and load | 68 of those matches were saved, loaded and played on, on both systems: 136,500 frames compared, 0 different. One could not be saved, a fault of the engine: a Flood that is ending (`FloodUpdate`) refuses every save, with or without a commander |
+| Cost | 2.0 ms for each commander and logic frame on average, 73 ms at most; a logic frame lasts 200 ms. 28 of 52,654 turns (8 matches) took more than 40 ms, most of them in great battles. Before the last change here it was 3.1 ms, 267 ms and 526 turns; 224 matches of the gate, half of them against Brutal, have the same state hash at every check with it and without it |
+| Audits | `closed_sets`: 0 problems. `sim_audit`: nothing in the files of this change; it reports one float to int cast in `AmbientAIUpdate::safePathRadius`, which `main` has as well |
 
 **What this does not show.**
 
