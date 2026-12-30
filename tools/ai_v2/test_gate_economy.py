@@ -1,9 +1,11 @@
 # OpenBFME. GPL-3.0.
 """The plans, the choice of rivals and the verdict of gate_economy.py, without the game (python3 -m pytest tools/ai_v2/test_gate_economy.py)."""
 
+import json
 import pathlib
 import re
 import sys
+import types
 
 import pytest
 
@@ -64,6 +66,32 @@ def test_the_best_plans_are_those_that_earned_most_and_had_as_many_soldiers_if_a
     }
     assert gate.best(by_plan, 3) == [1, 2, 3]
     assert gate.best(by_plan, 3, gate.means(by_plan[0])) == [3, 0, 4]
+
+
+def test_the_retest_has_the_own_plan_also_when_none_of_its_matches_was_played():
+    rivals = {1: [{**GOOD, "earned": 1300, "early": 0}], 2: [{**GOOD, "earned": 1100}]}
+    assert gate.to_retest({0: [GOOD], **rivals}, 1) == [0, 1, 2]
+    assert gate.to_retest(rivals, 1) == [0, 1]
+    assert gate.to_retest({}, 1) == [0]
+
+
+def test_a_faction_whose_own_plan_was_never_played_fails_by_name(monkeypatch, tmp_path, capsys):
+    listing = json.dumps({"factions": ["F"], "maps": ["a", "b", "c", "d"]})
+    monkeypatch.setattr(gate.subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout=listing + "\n"))
+    monkeypatch.setattr(gate, "split_maps", lambda maps: (maps[:2], maps[2:]))
+    monkeypatch.setattr(gate, "Worker", lambda *a: types.SimpleNamespace(stop=lambda: None))
+
+    def nothing_plays(jobs, workers, timeout, keep):
+        for job, _ in jobs:
+            keep(job, {"status": "load_failed", "error": "no map"})
+
+    monkeypatch.setattr(gate, "run_jobs", nothing_plays)
+    monkeypatch.setattr(sys, "argv", ["gate_economy.py", "--plans", "1", "--out", str(tmp_path / "out")])
+    assert gate.main() == 1
+    printed = capsys.readouterr().out
+    assert "F                FAIL: no match of the own plan was played" in printed
+    assert "NOT PLAYED search 0|F|0 on" in printed
+    assert json.loads((tmp_path / "out" / "summary.json").read_text())["factions"]["F"]["missing"] == ["no match of the own plan was played"]
 
 
 def test_only_a_rival_with_as_many_soldiers_has_to_be_matched():

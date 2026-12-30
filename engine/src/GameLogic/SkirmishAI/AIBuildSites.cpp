@@ -102,6 +102,10 @@ int AIBuildSites::groundAt(float x, float y, const Shape &shape) const
 std::vector<AIBuildSites::Site> AIBuildSites::best(float radius, int step, size_t keep, const std::function<int(const Coord3D &place, int ground)> &worth) const
 {
 	std::vector<Site> sites;
+	if (m_sums.empty())
+	{
+		return sites; // no farm grid, no terrain or BFME1: also not the corner of the map
+	}
 	const Shape shape = shapeOf(radius);
 	const int cx = SimMath::truncToInt32(m_centre.x), cy = SimMath::truncToInt32(m_centre.y), rows = m_reach / step;
 	for (int iy = -rows; iy <= rows; ++iy)

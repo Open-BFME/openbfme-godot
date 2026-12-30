@@ -917,6 +917,11 @@ int main(int argc, char **argv)
 	if (mode == "--catalog")
 	{
 		const auto flat = std::find_if(maps.begin(), maps.end(), [](const MapCacheEntry &e) { return e.isOfficial && e.isMultiplayer && !e.isScenarioMP && e.numPlayers == 2; });
+		if (flat == maps.end())
+		{
+			std::fprintf(stderr, "eval_harness: --catalog needs an official map for two players, and the game data has none\n");
+			return 1;
+		}
 		const std::vector<int> factions = s->world->playerTemplates().playableSideIndices(); // a copy: each game sets the templates up again
 		for (const int faction : factions)
 		{

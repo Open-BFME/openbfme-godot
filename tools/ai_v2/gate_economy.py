@@ -96,6 +96,12 @@ def best(by_plan, count, own=None):
     return ranked[:count]
 
 
+def to_retest(by_plan, count):
+    """The own plan (0), the plans that earned most, and those that earned most with as many soldiers as it had (nobody knows, if it did not play a match)."""
+    own = by_plan.get(0)
+    return sorted({0, *best(by_plan, count), *(best(by_plan, count, means(own)) if own else [])})
+
+
 def percent_of_best(own, rivals):
     return 100 * own["earned"] / max([own["earned"], *(r["earned"] for r in rivals)])
 
@@ -162,7 +168,7 @@ def main():
         workers = [Worker(name, command, env, log) for name, count, command in pools for _ in range(count)]
         try:
             search = play([j for f in factions for j in jobs_for(plans, f, dev[: args.search_maps], frames, 1000)], "search")
-            chosen = {f: sorted({0, *best(search[f], args.keep), *best(search[f], args.keep, means(search[f][0]))}) for f in factions}
+            chosen = {f: to_retest(search[f], args.keep) for f in factions}
             test = play([j for f in factions for j in jobs_for({n: plans[n] for n in chosen[f]}, f, held[: args.test_maps], frames, 5000)], "test")
         finally:
             for w in workers:
@@ -171,6 +177,10 @@ def main():
     report = {}
     print(f"{'faction':<16} {'earned':>7} {'of best':>8} {'of any':>7} {'5 min':>6} {'army':>6} {'idle %':>6} {'cash':>5} {'farms':>5} {'fact.':>5} {'heroes':>6} {'upgr.':>5} {'powers':>6}")
     for f in factions:
+        if not test[f].get(0):
+            report[f] = {"missing": ["no match of the own plan was played"]}
+            print(f"{f:<16} FAIL: {report[f]['missing'][0]}")
+            continue
         own = means(test[f][0])
         rivals = {n: means(r) for n, r in test[f].items() if n}
         percent, missing = verdict(own, rivals.values())

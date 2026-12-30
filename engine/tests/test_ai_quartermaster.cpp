@@ -141,6 +141,8 @@ TEST_CASE("ai build sites: open ground for a farm is found on an empty map, and 
 		const std::vector<AIBuildSites::Site> found = sites.best(radius, 40, 1, [](const Coord3D &, int ground) { return ground + 1; }); // also a place without ground is worth something
 		CHECK(found.size() == (bfme1 ? 0u : 1u));
 		CHECK((bfme1 || found.at(0).ground == 1000));
+		const AIBuildSites corner(*w.logic, *w.players.findPlayerWithName("Alice"), Coord3D{ 0.0f, 0.0f, 0.0f }, 400); // a home whose reach takes in the point (0, 0)
+		CHECK(corner.best(radius, 40, 1, [](const Coord3D &, int) { return 1; }).size() == (bfme1 ? 0u : 1u));
 		w.logic->setTerrain(nullptr);
 	}
 }
