@@ -284,6 +284,12 @@ void AIQuartermaster::finishRising(const Scene &s)
 
 // ---- what comes in ---------------------------------------------------------------------------------------------------------------------------
 
+int AIQuartermaster::farmFactor(const std::vector<int> &values, int many)
+{
+	const int size = (int)values.size();
+	return many < size ? values[(size_t)many] : std::max(0, (size > 0 ? values.back() : 0) - 2 * (many - size));
+}
+
 // TerrainResourceBehavior::update's arithmetic in per mille, for the farms that stand or rise and `extraFarms` more with `extraGround` each
 int AIQuartermaster::incomeWith(const Scene &s, int extraGround, int extraFarms) const
 {
@@ -295,6 +301,7 @@ int AIQuartermaster::incomeWith(const Scene &s, int extraGround, int extraFarms)
 	std::vector<Farm> farms;
 	const PlayerTemplate &side = *s.self.getPlayerTemplate();
 	const ObjectFilter *counted = side.m_resourceModifierObjectFilter.get();
+	const bool limited = ObjectFilterMatch::isValid(counted); // else every farm earns in full, however many there are
 	int minute = 0, many = 0;
 	const AICatalog::Income *typical = nullptr;
 	for (const AIHoldings::Building &b : m_have.buildings)
@@ -308,7 +315,7 @@ int AIQuartermaster::incomeWith(const Scene &s, int extraGround, int extraFarms)
 				continue;
 			}
 			typical = &in;
-			const bool counts = ObjectFilterMatch::isValid(counted) && ObjectFilterMatch::allows(b.obj->logic(), *counted, *b.obj, &s.self);
+			const bool counts = limited && ObjectFilterMatch::allows(b.obj->logic(), *counted, *b.obj, &s.self);
 			many += counts ? 1 : 0;
 			farms.push_back(Farm{ in.amount, (int)in.interval, permille(farm->claimShare()), counts });
 		}
@@ -325,12 +332,10 @@ int AIQuartermaster::incomeWith(const Scene &s, int extraGround, int extraFarms)
 	}
 	for (int i = 0; typical && i < extraFarms; ++i)
 	{
-		farms.push_back(Farm{ typical->amount, (int)typical->interval, extraGround, true });
-		++many;
+		farms.push_back(Farm{ typical->amount, (int)typical->interval, extraGround, limited });
+		many += limited ? 1 : 0;
 	}
-	const std::vector<int> &factors = side.m_resourceModifierValues;
-	const int last = (int)factors.size() - 1;
-	const int factor = last < 0 ? 100 : (many <= last ? factors[(size_t)many] : std::max(0, factors.back() - 2 * (many - last - 1)));
+	const int factor = farmFactor(side.m_resourceModifierValues, many);
 	for (const Farm &f : farms)
 	{
 		const int amount = ceilDiv(f.amount * f.ground, 1000);

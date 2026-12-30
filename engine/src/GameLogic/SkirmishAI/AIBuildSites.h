@@ -3,6 +3,9 @@
 // AIBuildSites (Commander v2; OpenBFME, not a port): where to put a building. The ground a farm could claim is counted as the placement preview shows it to a human
 // (TerrainResourceClaimView: unexplored ground counts for nothing, an enemy's claim in the fog is not seen), for a whole area at once.
 //
+// BFME1 is left out (skirmish offers no commander there): its GameData has no TerrainResourceCellSize, a cell of 1.0 stands in (S-5017), and its farms need no ground.
+// With its data no site is found.
+//
 // No simulation state. Integers: distances in world units, ground in per mille of the full disc.
 
 #pragma once

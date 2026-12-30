@@ -13,10 +13,12 @@
 #include "GameLogic/Economy.h"
 #include "GameLogic/ExperienceLevels.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Locomotor.h"
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/ExperienceUpgradeModules.h"
 #include "GameLogic/Module/ExtraUpgradeModules.h"
 #include "GameLogic/Module/MaxHealthUpgrade.h"
+#include "GameLogic/Module/SpecialAbilityModules.h"
 #include "GameLogic/Module/SquishCollide.h"
 #include "GameLogic/Module/UpgradeModuleClasses.h"
 #include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
@@ -34,6 +36,8 @@ namespace
 {
 constexpr std::uint32_t kChosenAlone = 1u << 2; // AutoChooseSources FROM_AI: a unit left to itself uses the weapon
 constexpr int kArmsLength = 60;                 // a longer "melee" weapon (a drake's breath) lets everybody strike
+constexpr int kWeaponSetMounted = 0x15;         // the conditions the engine sets on a rider (RW 0x8B1690): WeaponSet MOUNTED
+constexpr int kArmorSetMounted = 6;             // ArmorSet MOUNTED
 
 bool anyOf(const KindOfMaskType &a, const KindOfMaskType &b)
 {
@@ -217,6 +221,21 @@ int rankWith(const ThingTemplate &tt, const UpgradeMaskType &held, int rank)
 	return rank;
 }
 
+// is he mounted when he is made (ToggleMountedSpecialAbilityUpdate::onBuildComplete)? The others get on their horse with an ability, which is left out. With a
+// MountedTemplate another object would take his place; no unit of BFME2 or RotWK has both
+bool madeMounted(const ThingTemplate &tt)
+{
+	for (const ThingTemplate::Nugget &n : tt.behaviorModules().nuggets())
+	{
+		const auto *horse = dynamic_cast<const ToggleMountedSpecialAbilityUpdateModuleData *>(n.data.get());
+		if (horse && horse->m_triggerInstantlyOnCreate && horse->m_mountedTemplate.empty())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 AIArsenal::Man readMan(GameLogic &logic, const ThingTemplate &named, int count, const UpgradeMaskType &held, int rank)
 {
 	const ThingTemplate &tt = *named.getFinalOverride();
@@ -225,6 +244,12 @@ AIArsenal::Man readMan(GameLogic &logic, const ThingTemplate &named, int count, 
 	man.count = count;
 	WeaponSetFlags weaponFlags{};
 	ArmorSetFlags armorFlags = 0;
+	const bool mounted = madeMounted(tt);
+	if (mounted)
+	{
+		weaponFlags[kWeaponSetMounted / 32] |= 1u << (kWeaponSetMounted % 32);
+		armorFlags |= 1u << kArmorSetMounted;
+	}
 	float health = 0.0f;
 	for (const ThingTemplate::Nugget &n : tt.behaviorModules().nuggets())
 	{
@@ -275,8 +300,8 @@ AIArsenal::Man readMan(GameLogic &logic, const ThingTemplate &named, int count, 
 		}
 	}
 	const CrushTemplateInfo crush = CrushTemplateInfo::of(tt);
-	man.crusher = crush.mountedCrusherLevel != 0xFF ? 0 : crush.crusherLevel;
-	man.crushable = crush.crushableLevel;
+	man.crusher = mounted && crush.mountedCrusherLevel != 0xFF ? crush.mountedCrusherLevel : crush.crusherLevel; // as ObjectCrush reads them
+	man.crushable = mounted && crush.mountedCrushableLevel != 0xFF ? crush.mountedCrushableLevel : crush.crushableLevel;
 	const WeaponTemplate *trample = TheWeaponStore && !crush.crushWeapon.empty() ? TheWeaponStore->findWeaponTemplate(crush.crushWeapon) : nullptr;
 	if (trample && man.crusher > 0)
 	{
@@ -389,7 +414,8 @@ AIArsenal::Fighter AIArsenal::read(GameLogic &logic, const ThingTemplate &named,
 	if (logic.aiWorld() && !f.structure)
 	{
 		const LocomotorSetTemplate &sets = logic.aiWorld()->movementInfo(tt).locomotorSets;
-		const LocomotorSetTemplate::Slot *walk = sets.slots().empty() ? nullptr : &sets.slots().begin()->second;
+		const LocomotorSetTemplate::Slot *ride = madeMounted(tt) ? sets.find(LOCOMOTORSET_MOUNTED) : nullptr;
+		const LocomotorSetTemplate::Slot *walk = ride ? ride : sets.slots().empty() ? nullptr : &sets.slots().begin()->second;
 		f.speed = walk ? SimMath::truncToInt32(SimMath::mulf32(std::min(walk->speed, 10000.0f), SimMath::divf32(100.0f, (float)LOGICFRAMES_PER_SECOND))) : 0; // a LocomotorSet's Speed is a second's
 	}
 	return f;

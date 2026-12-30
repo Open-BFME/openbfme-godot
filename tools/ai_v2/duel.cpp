@@ -240,7 +240,7 @@ void fight(starttest::Shared &world, const std::vector<Kind> &kinds, unsigned se
 			Coord3D at{ FlatField::kSize / 2 + (i ? 250.0f : -250.0f) + (i ? 90.0f : -90.0f) * (float)(n / 4), FlatField::kSize / 2 + 90.0f * (float)(n % 4) - 45.0f * (float)std::min(3, side[i].count - 1), 0.0f };
 			o->setPosition(&at);
 			o->setOrientation(i ? 3.14159f : 0.0f);
-			testutil::completeHorde(o);
+			testutil::completeAsTrained(*o);
 			side[i].ids.push_back(o->getID());
 			if (side[i].upgraded)
 			{

@@ -97,7 +97,8 @@ void AICatalog::build(const GameLogic &logic, const PlayerTemplate &faction, con
 		item.seconds = SimMath::truncToInt32(BuildAssistant::buildTime(*tt));
 		item.commandPoints = BuildAssistant::commandPoints(*tt);
 		item.commandPointBonus = (int)Economy::templateInt(*tt, "CommandPointBonus");
-		addOnce(item.sets, textField(*tt, "CommandSet"));
+		item.ownSet = textField(*tt, "CommandSet");
+		addOnce(item.sets, item.ownSet);
 		for (const ThingTemplate::Nugget &n : tt->behaviorModules().nuggets())
 		{
 			const ModuleData *d = n.data.get();
@@ -119,7 +120,7 @@ void AICatalog::build(const GameLogic &logic, const PlayerTemplate &faction, con
 			else if (const auto *set = dynamic_cast<const CommandSetUpgradeModuleData *>(d))
 			{
 				addOnce(item.sets, set->m_commandSet);
-				if (!set->m_commandSet.empty() && set->m_commandSet != item.sets.front()) // a mod's may have CommandButtons only (edain-unchained)
+				if (!set->m_commandSet.empty() && set->m_commandSet != item.ownSet) // a mod's may have CommandButtons only (edain-unchained)
 				{
 					for (const std::string &trigger : set->m_triggeredBy)
 					{

@@ -286,7 +286,7 @@ int AIArmyPlanner::factoryRate(int building) const
 		const AICatalog::Item &unit = m_catalog->items()[i];
 		for (const AICatalog::Offer &o : unit.makers)
 		{
-			if (o.at == building && fights(unit) && o.button->m_command == GUI_COMMAND_UNIT_BUILD && o.button->m_neededUpgrade.empty() && o.set == m_catalog->items()[(size_t)building].sets.front())
+			if (o.at == building && fights(unit) && o.button->m_command == GUI_COMMAND_UNIT_BUILD && o.button->m_neededUpgrade.empty() && o.set == m_catalog->items()[(size_t)building].ownSet)
 			{
 				const int rate = const_cast<AIArmyPlanner *>(this)->rateOf((int)i); // fills the memory only
 				best = std::max(best, (int)((long long)rate * kHaste / (kHaste + unitWait(unit.cost))));
@@ -422,7 +422,7 @@ AIArmyPlanner::Step AIArmyPlanner::toPress(const AICatalog::Offer &o, const Obje
 		{
 			need(toBuild(o.at, depth + 1));
 		}
-		if (at ? at->getCommandSetName() != o.set : o.set != item.sets.front())
+		if (at ? at->getCommandSetName() != o.set : o.set != item.ownSet)
 		{
 			const auto triggers = item.setUpgrades.find(o.set);
 			need(triggers == item.setUpgrades.end() ? Step() : cheapestOf(triggers->second));

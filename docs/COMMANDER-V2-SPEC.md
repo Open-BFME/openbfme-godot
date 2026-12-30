@@ -121,7 +121,7 @@ simulation instead of a mouse. Every peer computes them, so they never travel ov
 * How many messages a commander sends is counted, hashed and saved, not capped.
 
 **The lobby.** With `OPENBFME_COMMANDER` set in the environment, skirmish offers "Commander AI" as a fifth computer player. It builds and buys (Phase 2) but does not fight yet,
-which is why the entry is not shown otherwise. Network games never offer it: the lobby server does not know the state. The kept game writes it as `CC`.
+which is why the entry is not shown otherwise. Network games never offer it: the lobby server does not know the state. BFME1 is left out and does not offer it either: it builds on plots only. The kept game writes it as `CC`.
 
 **Hash and saves.** A game without a commander has the hash and the save bytes it had before. With one, `obfme:SkirmishAI` is version 10 and loads only into a game with the same
 commanders ([SAVES.md](SAVES.md)).
@@ -212,6 +212,14 @@ Elves and three of the Goblins, none of the other five, so for those the column 
 | Economy gate with 200 rival plans | Played with Phase 3 on top (2,814 search and 540 re-test matches): met by all seven factions. Of the best with as many soldiers 96.9 to 100 %, of the best of any 95.8 to 98.5 % |
 | Linux and Windows | With Phase 3 on top: 84 of 84 matches with the same chained state hash (293,248 frames), Windows under Wine as before |
 | Unit tests | This phase alone: all 9 `test_ai_*` files and the 19 tests of `tools/ai_v2` pass. With Phase 3 on top 828 of the 837 test files of the engine pass on the dev VPS; the other 9 miss something on that machine (an MP3 encoder, the English text archive, a mod's files, an install without loose files) and none of them is about the skirmish AI |
+
+**Checked again on 2026-12-30**, on `main` at `2f55ae31e`, after riders who are mounted when they are made (`TriggerInstantlyOnCreate`: the Black Riders, the Witch-king, the
+Mouth of Sauron) got a rider's weapons, armour, speed and crush level in `AIArsenal`:
+
+| Check | Result |
+|---|---|
+| Economy gate, this phase alone | The own plan on the 6 held-out maps: 17,478 to 18,067 in 10 minutes for the seven factions, 1.1 to 3.5 % idle, all buy heroes, upgrades and powers |
+| Who wins a fight | 8,000 other fights: the winner is named in 84.2 % of them, in 90.4 % of the 6,358 where `AIArsenal` sees more than 1.5 : 1. The four fitted numbers are unchanged |
 
 **What this does not show.** Nobody attacked. Against Retail Brutal the first attack comes in minute 4 to 6 and buildings fall from then on, because nobody commands the soldiers yet:
 of 28 matches the commander was alive after ten minutes in 15 to 18. Five hundred resources more or less for early soldiers hardly changed that. Units also stay where they are made;

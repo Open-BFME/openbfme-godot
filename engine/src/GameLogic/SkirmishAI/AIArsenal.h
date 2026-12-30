@@ -4,8 +4,8 @@
 // damage, how hard, how far and how often he strikes. With it the commander compares units it could buy, before one of them exists, against units it has seen.
 //
 // Read from the data: the horde's payload, the bodies' health, the armour and weapon sets that the held upgrades switch on (WeaponSetUpgrade, ArmorUpgrade,
-// MaxHealthUpgrade), the weapons' nuggets with their warheads, scalars and timing, the locomotor's speed and the crush levels. Left out: abilities, leadership,
-// knock-back, terrain, formations.
+// MaxHealthUpgrade), the weapons' nuggets with their warheads, scalars and timing, the locomotor's speed and the crush levels; all of it as a rider's for a man
+// who is mounted when he is made. Left out: abilities (also getting on a horse), leadership, knock-back, terrain, formations.
 //
 // The four numbers the data cannot tell (how many men a blast hits, how many reach the enemy in a melee, how often a rider tramples) are in AIArsenalTuning, fitted by
 // tools/ai_v2/duel against fights the engine played; the game uses the defaults.

@@ -56,6 +56,7 @@ public:
 		int commandPoints = 0, commandPointBonus = 0;
 		std::vector<Income> income;
 		float claimRadius = 0.0f;   ///< the ground nobody else earns from once it stands, a farm's own included
+		std::string ownSet;            ///< the command set it is made with, "" none
 		std::vector<std::string> sets; ///< its command sets: its own first, then those its upgrades switch to
 		std::map<std::string, std::vector<std::string>> setUpgrades; ///< which upgrades switch to a set, any of them; its own set needs none
 		std::vector<Offer> makers;     ///< the buttons that make it

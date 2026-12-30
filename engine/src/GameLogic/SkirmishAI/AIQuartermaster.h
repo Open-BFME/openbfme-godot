@@ -51,6 +51,9 @@ public:
 	typedef std::function<void(const std::string &)> Journal;
 	void setJournal(Journal journal) { m_journal = std::move(journal); } ///< why it does what it does (tools only)
 
+	// what each of `many` farms still earns, per cent: PlayerTemplate ResourceModifierValues as TerrainResourceBehavior::update reads them (an empty list: nothing)
+	static int farmFactor(const std::vector<int> &values, int many);
+
 private:
 	struct Disc
 	{

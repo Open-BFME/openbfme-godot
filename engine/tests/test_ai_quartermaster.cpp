@@ -6,13 +6,17 @@
 #include "doctest.h"
 
 #include "CommanderTestUtil.h"
+#include "EconTestUtil.h"
+#include "MoveTestUtil.h"
 
 #include "Common/Player.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
 #include "GameLogic/Economy.h"
+#include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/SkirmishAI/AIBuildSites.h"
 
 #include <algorithm>
 #include <string>
@@ -113,6 +117,45 @@ TEST_CASE("ai quartermaster retail: the plan is state, and its numbers have limi
 	std::string error;
 	CHECK_FALSE(g.logic().saveSnapshot(saved, &error)); // the same check reads and writes
 	CHECK(error.find("commander: a number of the plan -1 is outside 0 .. 100000") != std::string::npos);
+}
+
+TEST_CASE("ai build sites: open ground for a farm is found on an empty map, and no site with BFME1's data, which has no farm grid")
+{
+	for (const bool bfme1 : { false, true })
+	{
+		CAPTURE(bfme1);
+		movetest::MoveWorld w(100, 100, "", bfme1);
+		WorldHeightMap map;
+		map.m_width = map.m_height = 201;
+		map.m_boundaries = { { 200, 200 } };
+		map.m_data.assign(201 * 201, 0);
+		TerrainLogic terrain;
+		std::vector<std::string> problems;
+		terrain.init(map, MapChunks(), &problems);
+		w.logic->setTerrain(&terrain);
+		w.logic->economy().resources().init(econtest::FlatTerrain(2000.0f, 2000.0f), 20.0f);
+		const float radius = 300.0f;
+		const Coord3D middle{ 1000.0f, 1000.0f, 0.0f };
+		const AIBuildSites sites(*w.logic, *w.players.findPlayerWithName("Alice"), middle, 400);
+		CHECK(sites.shapeOf(radius).cells == (bfme1 ? 0 : 709)); // the points (x, y) with x * x + y * y <= 15 * 15: 300 is 15 cells of 20
+		const std::vector<AIBuildSites::Site> found = sites.best(radius, 40, 1, [](const Coord3D &, int ground) { return ground + 1; }); // also a place without ground is worth something
+		CHECK(found.size() == (bfme1 ? 0u : 1u));
+		CHECK((bfme1 || found.at(0).ground == 1000));
+		w.logic->setTerrain(nullptr);
+	}
+}
+
+TEST_CASE("ai quartermaster: what one of many farms earns follows ResourceModifierValues, two per cent less for each one after the list")
+{
+	const std::vector<int> values{ 100, 100, 95, 90 };
+	CHECK(AIQuartermaster::farmFactor(values, 1) == 100);
+	CHECK(AIQuartermaster::farmFactor(values, 3) == 90);
+	CHECK(AIQuartermaster::farmFactor(values, 4) == 90); // the first behind the list: two per cent less for each one after it
+	CHECK(AIQuartermaster::farmFactor(values, 6) == 86);
+	CHECK(AIQuartermaster::farmFactor(values, 49) == 0);
+	CHECK(AIQuartermaster::farmFactor(values, 60) == 0);
+	CHECK(AIQuartermaster::farmFactor({}, 0) == 0); // a filter without values: the engine pays each farm its least, 1
+	CHECK(AIQuartermaster::farmFactor({}, 5) == 0);
 }
 
 TEST_CASE("ai quartermaster: a save with many places where nothing came to stand loads again")

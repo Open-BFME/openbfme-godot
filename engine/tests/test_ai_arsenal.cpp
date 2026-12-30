@@ -7,8 +7,13 @@
 #include "HudTestUtil.h"
 #include "StealthArena.h"
 
+#include "Common/SpecialPower.h"
 #include "GameLogic/Module/MaxHealthUpgrade.h"
+#include "GameLogic/Module/SpecialAbilityModules.h"
+#include "GameLogic/Module/SpecialPowerModules.h"
+#include "GameLogic/Module/SquishCollide.h"
 #include "GameLogic/SkirmishAI/AIArsenal.h"
+#include "GameLogic/WeaponSet.h"
 
 #include <cstdlib>
 #include <string>
@@ -181,4 +186,91 @@ TEST_CASE("ai arsenal retail: the counters of the loaded data, before one of the
 	const AIArsenal::Fighter plain = AIArsenal::read(logic, *fighters, UpgradeMaskType{}, false), clad = AIArsenal::read(logic, *fighters, armor->grantMask(), false);
 	// tolerance: relational check; heavy armor strictly reduces incoming arrow damage
 	CHECK(AIArsenal::damagePerFrame(logic, bow, clad) < AIArsenal::damagePerFrame(logic, bow, plain));
+}
+
+namespace
+{
+// what the paper says of a man against the object the engine made of the same template
+void compare(const AIArsenal::Fighter &f, const Object &man)
+{
+	REQUIRE(f.men.size() == 1);
+	const AIArsenal::Man &paper = f.men[0];
+	CHECK(paper.crusher == ObjectCrush::crusherLevel(man));
+	CHECK(paper.crushable == ObjectCrush::crushableLevel(man));
+	CHECK(paper.armor == dynamic_cast<const ActiveBody *>(man.getBodyModule())->currentArmor());
+	const WeaponTemplateSet *set = man.getWeapons()->templateSet();
+	REQUIRE(set != nullptr);
+	REQUIRE(set->m_template[0] != nullptr);
+	REQUIRE(!paper.weapons.empty());
+	CHECK(paper.weapons[0].range == (int)set->m_template[0]->m_attackRange);
+}
+} // namespace
+
+TEST_CASE("ai arsenal: a man who is mounted when he is made counts as a rider, one who needs an ability for it as on foot")
+{
+	combattest::CombatWorld w;
+	SpecialPowerStore powers, *savedPowers = TheSpecialPowerStore;
+	TheSpecialPowerStore = &powers;
+	w.w.fx.env.blocks.registerBlock("SpecialPower", [](INI *ini) { SpecialPowerStore::parseSpecialPowerDefinitionGlobal(ini); });
+	SpecialAbilityModules::registerAll(w.w.modules);
+	SpecialPowerModules::registerAll(w.w.modules);
+	auto rider = [](const std::string &name, const std::string &atOnce) {
+		return "Object " + name + "\n KindOf = INFANTRY SELECTABLE CAN_ATTACK\n BuildCost = 100\n CrusherLevel = 0\n MountedCrusherLevel = 2\n CrushableLevel = 1\n MountedCrushableLevel = 3\n"
+			" ArmorSet\n  Conditions = None\n  Armor = NoArmor\n End\n ArmorSet\n  Conditions = MOUNTED\n  Armor = PlainArmor\n End\n"
+			" WeaponSet\n  Conditions = None\n  Weapon = PRIMARY SwordWeapon\n End\n WeaponSet\n  Conditions = MOUNTED\n  Weapon = PRIMARY BowWeapon\n End\n"
+			" Body = ActiveBody BodyTag\n  MaxHealth = 100\n End\n Behavior = AIUpdateInterface AiTag\n End\n"
+			" Behavior = SpecialPowerModule PowerTag\n  SpecialPowerTemplate = SpecialAbilityTestMount\n  UpdateModuleStartsAttack = Yes\n End\n"
+			" Behavior = ToggleMountedSpecialAbilityUpdate MountTag\n  SpecialPowerTemplate = SpecialAbilityTestMount\n  TriggerInstantlyOnCreate = " + atOnce + "\n End\n"
+			" LocomotorSet\n  Locomotor = WalkerLoco\n  Condition = SET_NORMAL\n  Speed = 40\n End\n LocomotorSet\n  Locomotor = WalkerLoco\n  Condition = SET_MOUNTED\n  Speed = 90\n End\nEnd\n";
+	};
+	const std::string err = w.w.load("SpecialPower SpecialAbilityTestMount\n  Enum = SPECIAL_TOGGLE_MOUNTED\nEnd\n" + rider("BornRider", "Yes") + rider("LateRider", "No"));
+	REQUIRE_MESSAGE(err.empty(), err);
+	for (const bool rides : { true, false })
+	{
+		const char *name = rides ? "BornRider" : "LateRider";
+		INFO(name);
+		const AIArsenal::Fighter f = read(*w.logic, name);
+		Object *made = w.unit(name, 'A', 500, rides ? 500.0f : 700.0f);
+		testutil::completeAsTrained(*made);
+		compare(f, *made);
+		CHECK(f.men[0].crusher == (rides ? 2 : 0));
+		CHECK(f.men[0].crushable == (rides ? 3 : 1));
+		CHECK(f.men[0].armor->m_name == (rides ? "PlainArmor" : "NoArmor"));
+		CHECK(f.range == (rides ? 200 : 11));
+		CHECK(made->getAIUpdateInterface()->locomotorSetSpeed() == (rides ? 90.0f : 40.0f));
+		CHECK(f.speed == (rides ? 1800 : 800)); // hundredths a frame
+	}
+	TheSpecialPowerStore = savedPowers;
+}
+
+TEST_CASE("ai arsenal retail: the riders of the loaded data are on paper what a building makes of them")
+{
+	if (!hudtest::haveWorld("ai arsenal"))
+	{
+		return;
+	}
+	stealthtest::Arena a(hudtest::shared());
+	float y = 300;
+	auto check = [&](const char *name, int crusher) {
+		INFO(name);
+		const AIArsenal::Fighter f = read(a.logic, name);
+		Object *made = a.place(name, 0, 500, y += 150);
+		testutil::completeAsTrained(*made);
+		const std::vector<Object *> men = stealthtest::membersOf(*made);
+		compare(f, men.empty() ? *made : *men[0]);
+		CHECK(f.men[0].crusher == crusher);
+		CHECK(f.speed == (int)(made->getAIUpdateInterface()->locomotorSetSpeed() * 20)); // hundredths a frame
+	};
+	// TriggerInstantlyOnCreate: mounted when they are made
+	check("AngmarWitchking", 1);
+	check("MordorMouthOfSauron", 1);
+	check("MordorBlackRiderHorde", 1);
+	// heroes with a horse they have to call
+	for (const char *name : { "RohanTheoden", "RohanEomer", "GondorGandalf", "ElvenGlorfindel", "WildGoblinKing" })
+	{
+		REQUIRE(CrushTemplateInfo::of(*a.logic.things().findTemplate(name)).mountedCrusherLevel == 1);
+		check(name, 0);
+	}
+	// who never dismounts
+	check("RohanRohirrimHorde", 1);
 }

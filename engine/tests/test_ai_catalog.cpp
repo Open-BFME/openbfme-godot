@@ -32,18 +32,31 @@ TEST_CASE("ai catalog: a command set upgrade that names no set adds none, with a
 									   "    TriggeredBy = Upgrade_Other\n"
 									   "    CommandSet = OtherSet\n"
 									   "  End\n"
+									   "End\n"
+									   "ChildObject LateSwordsman Swordsman\n"
+									   "  Behavior = CommandSetUpgrade ModuleTag_OtherSet\n"
+									   "    TriggeredBy = Upgrade_Other\n"
+									   "    CommandSet = OtherSet\n"
+									   "  End\n"
 									   "End\n",
 		INI_LOAD_OVERWRITE, "mod.ini");
 	REQUIRE_MESSAGE(error.empty(), error);
 	AICatalog catalog;
-	catalog.build(*w.logic, PlayerTemplate(), { "BareSwordsman", "SetSwordsman" });
-	REQUIRE(catalog.items().size() == 2);
+	catalog.build(*w.logic, PlayerTemplate(), { "BareSwordsman", "SetSwordsman", "LateSwordsman" });
+	REQUIRE(catalog.items().size() == 3);
 	CHECK(catalog.items()[0].sets.empty());
 	CHECK(catalog.items()[0].setUpgrades.empty());
 	CHECK(catalog.items()[1].sets == std::vector<std::string>{ "OwnSet", "OtherSet" });
 	REQUIRE(catalog.items()[1].setUpgrades.size() == 1);
 	CHECK(catalog.items()[1].setUpgrades.begin()->first == "OtherSet");
 	CHECK(catalog.items()[1].setUpgrades.begin()->second == std::vector<std::string>{ "Upgrade_Other" });
+	CHECK(catalog.items()[1].ownSet == "OwnSet");
+	// without a set of its own the first one still needs its upgrade
+	CHECK(catalog.items()[2].ownSet.empty());
+	CHECK(catalog.items()[2].sets == std::vector<std::string>{ "OtherSet" });
+	REQUIRE(catalog.items()[2].setUpgrades.size() == 1);
+	CHECK(catalog.items()[2].setUpgrades.begin()->first == "OtherSet");
+	CHECK(catalog.items()[2].setUpgrades.begin()->second == std::vector<std::string>{ "Upgrade_Other" });
 }
 
 TEST_CASE("ai catalog: a worker's offer is the one of the command set it has now")

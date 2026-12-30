@@ -2,6 +2,7 @@
 
 #include "GameLogic/SkirmishAI/AIBuildSites.h"
 
+#include "Common/Thing/ThingFactory.h"
 #include "Common/Player.h"
 #include "GameClient/TerrainResourceFeedback.h"
 #include "GameLogic/Economy.h"
@@ -35,7 +36,7 @@ int cellOf(float at, float origin, float cell)
 AIBuildSites::AIBuildSites(const GameLogic &logic, const Player &player, const Coord3D &centre, int reach) : m_centre(centre), m_reach(reach)
 {
 	const TerrainResourceManager &grid = logic.economy().resources();
-	if (!grid.hasGrid() || !logic.terrain() || !logic.terrain()->getLargestExtent(m_maxX, m_maxY))
+	if (logic.things().bfme1Data() || !grid.hasGrid() || !logic.terrain() || !logic.terrain()->getLargestExtent(m_maxX, m_maxY))
 	{
 		return;
 	}

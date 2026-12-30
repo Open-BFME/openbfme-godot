@@ -7,6 +7,7 @@
 #include "AptPlayerTestUtil.h"
 #include "AptRetail.h"
 
+#include "Common/BfmeGame.h"
 #include "GameClient/GUI/AptGadgetLayer.h"
 #include "GameClient/GUI/AptMessageBox.h"
 #include "GameClient/GUI/AptScreens/AptScreenFactories.h"
@@ -361,8 +362,23 @@ TEST_CASE("skirmish setup: the commander is one more player type with OPENBFME_C
 	CHECK_FALSE(setup.restoreSaved(kept, std::string(), 2, &error));
 	CHECK(error == "the kept game's slot 1 is a commander, which this lobby does not offer");
 
-	// a network game never has one
+	// BFME1 has none: it is left out (S-5017)
 	environment.set("1");
+	{
+		struct Bfme1
+		{
+			bool was = bfme1Mounted();
+			Bfme1() { setBfme1Mounted(true); }
+			~Bfme1() { setBfme1Mounted(was); }
+		} bfme1;
+		CHECK_FALSE(setup.commanderOffered());
+		CHECK(setup.playerEntries(2).size() == 6);
+		CHECK_FALSE(setup.restoreSaved(kept, std::string(), 2, &error));
+		CHECK(error == "the kept game's slot 1 is a commander, which this lobby does not offer");
+	}
+	CHECK(setup.commanderOffered());
+
+	// a network game never has one
 	setup.setNetwork(0);
 	CHECK_FALSE(setup.commanderOffered());
 	CHECK(setup.playerEntries(2).size() == 6);
