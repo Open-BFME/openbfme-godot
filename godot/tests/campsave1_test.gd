@@ -62,7 +62,7 @@ static func ui_verdict(text: String, code: int) -> String:
 func _game(args: Array) -> String:
 	var output: Array = []
 	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--"] + args, output, true)
-	var text: String = "".join(output)
+	var text: String = preload("res://tests/child_output.gd").text(output)
 	for line in text.split("\n"):
 		if line.begins_with("CAMPSAVE1") or line.begins_with("CAMPAIGN ") or line.begins_with("GAME FAIL") or line.contains("SCRIPT ERROR"):
 			print("    " + line)
@@ -83,7 +83,7 @@ func _ui_run(args: Array, root: String) -> void:
 		"--no-intro", "--movies=off"]
 	var output: Array = []
 	var code := OS.execute(OS.get_executable_path(), all, output, true)
-	var text: String = "".join(output)
+	var text: String = preload("res://tests/child_output.gd").text(output)
 	for line in text.split("\n"):
 		if line.begins_with("SAVEUI "):
 			print("    " + line)
@@ -136,12 +136,11 @@ func _run() -> int:
 	_check(not FileAccess.file_exists(options), "the run's Options.ini does not exist yet")
 	var locked := _game(["--save-dir=" + save2, "--campsave-test=single_player"] + common)
 	_check(locked.contains('"BonusCampaign.bttnDisabled"') and locked.contains("(Options.ini BCU false)"), "before the unlock the Solo Play list shows the bonus campaign's disabled face")
-	_game(["--campaign=ANGMAR_CAMPAIGN", "--mission=2", "--campaign-win", "--save-dir=" + save1, "--campsave-test=menu"] + common)
-	var auto := ""
-	for f in DirAccess.get_files_at(save1):
-		if f.begins_with("Auto Save for "):
-			auto = f
-	_check(not auto.is_empty(), "run 1 wrote the auto-save (%s)" % auto)
+	var won := _game(["--campaign=ANGMAR_CAMPAIGN", "--mission=2", "--campaign-win", "--save-dir=" + save1, "--campsave-test=menu"] + common)
+	# the file is named in the game's language (GUI:AutoSaveName): the run says which one it wrote
+	var auto := won.get_slice("CAMPSAVE1 CHECK ok: the auto-save was written: ", 1).get_slice("\n", 0).strip_edges().get_file() \
+		if won.contains("CAMPSAVE1 CHECK ok: the auto-save was written: ") else ""
+	_check(not auto.is_empty() and FileAccess.file_exists(save1.path_join(auto)), "run 1 wrote the auto-save (%s)" % auto)
 	if not auto.is_empty():
 		DirAccess.copy_absolute(save1.path_join(auto), save2.path_join(auto))
 	_game(["--save-dir=" + save2, "--campsave-test=continue"] + common)

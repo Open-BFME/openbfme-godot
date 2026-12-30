@@ -4,6 +4,7 @@
 #include "GameClient/Radar.h"
 
 #include "Common/ArchiveFileSystem.h"
+#include "Common/JobSystem.h"
 #include "Common/Player.h"
 #include "GameClient/TGAFile.h"
 #include "GameClient/HudObjects.h"
@@ -1259,6 +1260,93 @@ void Radar::noteLogicEvents(GameLogic &logic)
 	}
 }
 
+const std::vector<Object *> &Radar::objectsAttacked(const GameLogic &logic)
+{
+	// The objects with an attack frame, in the object list's order. Thousands of objects are looked at on the client job pool by their ids: new objects go
+	// to the list's end, so that is the list's order, but for an object that makes others while it is created (a transport's crew: they are listed before it).
+	// Each such place is a step back in the list, from a higher id to a lower one, and only objects between those two ids are out of order. With two attacked
+	// objects in one of them, or when the ids do not give exactly the listed objects, the list itself is walked.
+	m_attacked.clear();
+	const size_t listed = logic.getObjectCount(), ids = (size_t)logic.getNextObjectID();
+	constexpr size_t kGrain = 512, kParallelMinimum = 1024;
+	if (listed >= kParallelMinimum && ids < listed * 64)
+	{
+		struct Part
+		{
+			size_t found = 0;
+			std::vector<Object *> attacked;
+			std::vector<std::pair<ObjectID, ObjectID>> back; // the list's steps back: the lower id, the higher id
+		};
+		std::vector<Part> parts(JobSystem::chunkCount(ids, kGrain));
+		JobSystem::client().parallelFor(ids, kGrain, [&](size_t chunk, size_t begin, size_t end) {
+			Part &part = parts[chunk];
+			for (size_t id = begin; id < end; ++id)
+			{
+				if (Object *o = logic.findObjectByID((ObjectID)id))
+				{
+					++part.found;
+					if (o->radarAttackFrame() != 0xFFFFFFFFu)
+					{
+						part.attacked.push_back(o);
+					}
+					const Object *next = o->getNextObject();
+					while (next && GameLogic::isTreeObjectID(next->getID()))
+					{
+						next = next->getNextObject();
+					}
+					if (next && next->getID() < (ObjectID)id)
+					{
+						part.back.emplace_back(next->getID(), (ObjectID)id);
+					}
+				}
+			}
+		});
+		// the trees' few stand-ins have ids of their own (ObjectTypes.h); one with an attack frame leaves the order to the list
+		size_t found = 0;
+		bool treeAttacked = false;
+		for (size_t k = 0; k < (size_t)kTreeObjectIDCount; ++k)
+		{
+			const Object *tree = logic.findObjectByID(kFirstTreeObjectID + (ObjectID)k);
+			found += tree ? 1 : 0;
+			treeAttacked = treeAttacked || (tree && tree->radarAttackFrame() != 0xFFFFFFFFu);
+		}
+		std::vector<std::pair<ObjectID, ObjectID>> back;
+		for (const Part &part : parts)
+		{
+			found += part.found;
+			m_attacked.insert(m_attacked.end(), part.attacked.begin(), part.attacked.end());
+			back.insert(back.end(), part.back.begin(), part.back.end());
+		}
+		// steps that overlap are one place out of order (crews that bring their own)
+		std::sort(back.begin(), back.end());
+		bool ordered = true;
+		for (size_t i = 0; i < back.size() && ordered;)
+		{
+			const ObjectID low = back[i].first;
+			ObjectID high = back[i].second;
+			for (++i; i < back.size() && back[i].first <= high; ++i)
+			{
+				high = std::max(high, back[i].second);
+			}
+			const auto first = std::lower_bound(m_attacked.begin(), m_attacked.end(), low, [](const Object *o, ObjectID id) { return o->getID() < id; });
+			ordered = m_attacked.end() - first < 2 || (*(first + 1))->getID() > high;
+		}
+		if (found == listed && !treeAttacked && ordered)
+		{
+			return m_attacked;
+		}
+		m_attacked.clear();
+	}
+	for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+	{
+		if (o->radarAttackFrame() != 0xFFFFFFFFu)
+		{
+			m_attacked.push_back(o);
+		}
+	}
+	return m_attacked;
+}
+
 void Radar::noteAttacks(GameLogic &logic)
 {
 	// RW 0x67B54C .. 0x67B57B: the controlling player is the local player and the object is on the radar (+ 0x268). Run between logic frames (InGameHud::update
@@ -1267,14 +1355,11 @@ void Radar::noteAttacks(GameLogic &logic)
 	const UnsignedInt frame = logic.getFrame();
 	const Player *local = logic.players().getLocalPlayer();
 	++m_attackStats[0];
-	for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+	for (Object *o : objectsAttacked(logic))
 	{
 		const UnsignedInt f = o->radarAttackFrame();
-		if (f != 0xFFFFFFFFu)
-		{
-			++m_attackStats[1];
-		}
-		if (f == 0xFFFFFFFFu || !local || o->getControllingPlayer() != local)
+		++m_attackStats[1];
+		if (!local || o->getControllingPlayer() != local)
 		{
 			continue;
 		}

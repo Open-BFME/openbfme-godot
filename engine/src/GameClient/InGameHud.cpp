@@ -198,6 +198,7 @@ InGameHud::~InGameHud()
 	m_config.game.drawables().setHeroAttackedHandler(nullptr);
 	m_config.game.drawables().setHeroFlashHandler(nullptr);
 	m_config.game.drawables().setDeselectLocalHandler(nullptr);
+	m_config.game.drawables().setHeroNoticeHandler(nullptr);
 	m_heroSelect.reset();
 	// the screen before the window manager it registered on
 	m_ownedPalantir.reset();
@@ -329,6 +330,19 @@ bool InGameHud::boot(std::string *error)
 		ctx.stream.append(MSG_REMOVE_FROM_SELECTED_GROUP).appendObjectID(id);
 		ctx.ui.deselectObject(id);
 	});
+	// RW 0x6A03A9 .. 0x6A03DD: a ring hero's birth or death is told to its own player only. The notice itself (RW 0x6A03E3 .. 0x6A04CD) is the stop S-7773
+	m_config.game.drawables().setHeroNoticeHandler([this](const std::string &type, int ownerIndex) {
+		const Player *local = m_input->context().localPlayer();
+		if (!local || ownerIndex < 0 || local->getPlayerIndex() != ownerIndex)
+		{
+			return;
+		}
+		const std::string text = "[S-7773] the notification box notice " + type + " is not shown (RW 0x6A03A9)";
+		if (std::find(m_errors.begin(), m_errors.end(), text) == m_errors.end())
+		{
+			m_errors.push_back(text);
+		}
+	});
 	m_palantirRef->setHeroSelectHandler([this](const std::string &clipPath, bool loaded) {
 		if (!loaded)
 		{
@@ -389,7 +403,7 @@ bool InGameHud::boot(std::string *error)
 	{
 		// lane HUD-2: the map's <stem>_art.tga is the radar picture when the archives have it (W3DRadar::buildTerrainTexture RW 0x44F3AB)
 		std::string artError;
-		const std::string mapFile = MapClassification::mapPath(AsciiStringUtil::lowered(m_config.game.report().map));
+		const std::string mapFile = MapClassification::mapPath(AsciiStringUtil::lowered(m_config.game.report().map), m_config.game.report().mapsFolder);
 		if (!m_radar->loadArt(m_config.fs, mapFile, &artError))
 		{
 			m_errors.push_back(artError);
@@ -398,6 +412,13 @@ bool InGameHud::boot(std::string *error)
 	if (Player *local = m_config.game.players().getLocalPlayer())
 	{
 		m_palantirRef->setEvil(local->getPlayerTemplate() && local->getPlayerTemplate()->m_evil);
+	}
+	// Keyboard input can arrive before the Palantir movie attaches its hero strip.
+	// Seed the builder list and translated command bindings before the first event.
+	{
+		const auto worldContext = enterContext();
+		m_heroSelect->trackObjects();
+		registerHotkeys();
 	}
 	m_booted = true;
 	if (m_ownedWindows)
@@ -724,10 +745,12 @@ void InGameHud::update(double seconds)
 		if (frame != m_heroTrackFrame)
 		{
 			m_heroTrackFrame = frame;
-			m_heroSelect->trackObjects();
+			const unsigned loads = m_config.game.snapshotLoads();
+			m_heroSelect->trackObjects(loads != m_heroTrackLoads);
+			m_heroTrackLoads = loads;
 		}
 		m_heroSelect->update();
-		if (m_heroSelect->selectAllShown() != m_heroHotkeysSelectAll)
+		if ((m_heroSelect->attached() && m_heroSelect->selectAllShown()) != m_heroHotkeysSelectAll)
 		{
 			registerHotkeys();
 		}
@@ -1255,10 +1278,10 @@ void InGameHud::registerHotkeys()
 	add(m_bar->offBarButtons(), false); // lane INPUT-1 r2: every command window registers (the horde's Attack Move: "&Attack Move", the A key)
 	// lane UI-4: the hero bar's keys (InGameHeroSelectInterface: NonCommand_SelectNearestBuilder from its ctor, NonCommand_SelectAllHeroes while the select-all
 	// button shows, RW 0x92C0A2 / 0x92C1F2): the character after '&' of the command button's TextLabel (RW 0x75A7CB)
-	if (m_heroSelect && m_heroSelect->attached() && TheCommandStore && m_config.gameText)
+	if (m_heroSelect && TheCommandStore && m_config.gameText)
 	{
-		m_heroHotkeysSelectAll = m_heroSelect->selectAllShown();
-		auto addAction = [&](const char *button, std::function<bool()> run) {
+		m_heroHotkeysSelectAll = m_heroSelect->attached() && m_heroSelect->selectAllShown();
+		auto addAction = [&](const char *button, bool onPress, std::function<bool()> run) {
 			const CommandButton *b = TheCommandStore->findCommandButton(button);
 			std::u16string text;
 			if (!b || b->m_textLabel.empty() || !m_config.gameText->fetch(b->m_textLabel.front(), text))
@@ -1273,15 +1296,16 @@ void InGameHud::registerHotkeys()
 			}
 			e.availability = HotKeyTranslator::Availability::Enabled;
 			e.run = std::move(run);
+			e.onPress = onPress;
 			entries.push_back(e);
 		};
-		addAction("NonCommand_SelectNearestBuilder", [this]() {
+		addAction("NonCommand_SelectNearestBuilder", true, [this]() {
 			m_heroSelect->selectNearestBuilder(false);
 			return true;
 		});
 		if (m_heroHotkeysSelectAll)
 		{
-			addAction("NonCommand_SelectAllHeroes", [this]() {
+			addAction("NonCommand_SelectAllHeroes", false, [this]() {
 				m_heroSelect->selectAllHeroes();
 				return true;
 			});

@@ -67,3 +67,8 @@ bool WorldSkirmishSetupSource::fileExists(const std::string &path) const
 {
 	return m_fs && m_fs->doesFileExist(path);
 }
+
+std::string WorldSkirmishSetupSource::userMapFolder() const
+{
+	return m_fs ? m_fs->localFolder() : std::string();
+}

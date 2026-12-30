@@ -1131,7 +1131,9 @@ TEST_CASE("wall1 walls retail: Helm's Deep's wall sections are walkable: their W
 	MESSAGE("rim cells " << stats.types[PathfindCell::CELL_WALL_EDGE] << ", pinched " << stats.pinched);
 	CHECK(stats.types[PathfindCell::CELL_WALL_EDGE] == 765);
 	// pin: #211 (footprint passes skip off-ground cells, RW 0x9375F4): Helm's Deep's pinched cells 2989 -> 2979, measured once on the merged tree and at each merge point (QPATH-1, SIEGEFALL-1 and TOPPLE-1 keep it)
-	CHECK(stats.pinched == 2979);
+	// pin: #670 (a walk-on object with none of its wall meshes has no footprint, RW 0x936CB7 .. 0x936CDA): 2979 -> 2980; HelmsDeepRampart04 is the only such
+	// object on this map, and the ground its box took is clear now
+	CHECK(stats.pinched == 2980);
 	// every wall height lies above the terrain under the fortress (the meshes are at the sections' world z)
 	for (float h : pf.wallHeights())
 	{

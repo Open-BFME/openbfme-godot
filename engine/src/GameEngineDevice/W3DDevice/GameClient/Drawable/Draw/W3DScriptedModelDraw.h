@@ -43,7 +43,7 @@
 //          default; the initial client seed; the horde draw level global at RW 0xDE3B84+0x1788.
 //   S-095  FXEvent / ParticleSysBone playback, EnteringStateFX (logged), the distance sync for objects whose speed comes from a
 //          container (RW 0x693A1A), the weapon timing source (a callback in the options).
-//   S-096  the camera distance fade (AlphaCameraFade*), BirthFadeTime and StaticSortLevelWhileFading are not applied; the per
+//   S-096  BirthFadeTime and StaticSortLevelWhileFading are not applied (the camera distance fade is the client's, GameClient/CameraDistanceFade.h); the per
 //          animation FadeBeginFrame/FadeEndFrame opacity is.
 //   S-097  the pose that supplies the pristine bone positions (see W3DModelDrawBones.h).
 //   S-098  how hidden sub objects carry over when the render object is recreated (RetainSubObjects), and the sub object name match.
@@ -98,7 +98,7 @@ struct W3DDrawFrame
 	float frame1 = 0.0f;
 	float blendPercentage = 0.0f;
 	bool blending = false;
-	float opacity = 1.0f;                     ///< from FadeBeginFrame / FadeEndFrame (S-096: no camera fade)
+	float opacity = 1.0f;                     ///< from FadeBeginFrame / FadeEndFrame (the camera distance fade is the client's: GameClient/CameraDistanceFade.h)
 	bool hidden = false;                      ///< FadeBegin/End ramp reached 0
 	std::vector<std::string> hiddenSubObjects; ///< names hidden by scripts (and the sub objects under them), proto order
 };
@@ -200,7 +200,7 @@ public:
 	//   the promotion (RW 0x4BF92D .. 0x4BF9D4); a waiting track moves into an empty track 0 (RW 0x4BF636 .. 0x4BF653);
 	// - a pending state with nothing playing (RW 0x4BF59B .. 0x4BF5D5);
 	// - a fade (FadeBeginFrame / FadeEndFrame): the opacity ramp RW 0x4B5497 (called at RW 0x4BFAE3) reads track 0's frame whatever its mode, and the
-	//   construction update RW 0x4B51B5 moves a MANUAL frame (the Troll Cage's fade-in, trollcage.ini; the opacity is not drawn yet, S-096);
+	//   construction update RW 0x4B51B5 moves a MANUAL frame (the Troll Cage's fade-in, trollcage.ini; S-096 covers the separate camera fade);
 	// - a stepping track 0 (not MANUAL, more than one frame), or one completing into a pending state (RW 0x4BFA2D);
 	// - a one-frame track 0 that completes at once (ONCE, PLAY_TO_FRAME, ONCE_BACKWARDS: RW 0x4B271C) in a state that restarts (no conditions, or
 	//   RESTART_ANIM_WHEN_COMPLETE: RW 0x4BFA77 .. 0x4BFABC applies the state again, a new pick).
@@ -247,6 +247,8 @@ public:
 	void frame(W3DDrawFrame &f) const;
 	// lane PERF-3: the pose request and model of frame(), without copies (W3DDrawPoseView)
 	void poseView(W3DDrawPoseView &v) const;
+	// Multiplier for this draw only, including on frames that reuse a cached pose.
+	float animationOpacity() const;
 
 	// The construction look (lane RENDER-2). The caller passes the object's construction percent (Object + 0x288, 0..100), whether the client is on
 	// the first client frame of a logic frame (RW 0x63252F: the cached percent (+0x26C) is refreshed only then), the object's build rate (RW 0x68BD71:
@@ -399,8 +401,6 @@ private:
 	float m_blendInitial = 1.0f;             // RW +0x94
 	float m_speedFactor = 1.0f;              // RW +0x98 (set by startAnimation)
 	float m_speedSync = 1.0f;                // RW +0x9C
-	float m_opacity = 1.0f;
-	bool m_hiddenByFade = false;
 	float m_constructionPercent = 0.0f;      // RW +0x26C (the object's percent, cached on the first client frame of a logic frame)
 
 	bool m_pending = false;                  // RW +0x1CB

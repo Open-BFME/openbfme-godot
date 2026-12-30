@@ -51,6 +51,7 @@ public:
 	static Player *playerOfMask(ScriptEngine &engine, const std::string &parameter);
 	// lane SCRIPT-4: RW 0x778EA0: a template name in a type parameter's set (an object list, else the one name; case kept)
 	static bool inTypeSet(ScriptEngine &engine, const std::string &parameter, const std::string &templateName);
+	static bool teamHasAnyUnits(const Team &t); ///< RW 0x7A0956(0): a live member that is not a PROJECTILE / INERT / IGNORE_FOR_VICTORY
 	// a team by its (side-qualified) name, ZH ScriptEngine::getTeamNamed (RW 0x759FDA); "<This Team>" is the team script's team, else the condition team
 	static Team *team(ScriptEngine &engine, const std::string &name, bool create = false); // lane CAMP-1H: `create` (RW 0x759FDA's flag)
 	// RW 0x70CF29

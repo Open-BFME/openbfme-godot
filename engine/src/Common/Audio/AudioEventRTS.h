@@ -47,9 +47,7 @@ enum AudioHandleSpecialValues : AudioHandle
 	AHSV_NoSound,
 	AHSV_Muted,
 	AHSV_NotForLocal,
-	AHSV_StopTheMusic,
-	AHSV_StopTheMusicFade,
-	AHSV_FirstHandle = 5 // INFERENCE: ZH has 6; RW's counter starts at 5 so one of the special values is gone (stop S-240)
+	AHSV_FirstHandle = 5 // ZH's AHSV_StopTheMusic (4) and AHSV_StopTheMusicFade (5) are gone: removeAudioEvent RW 0x456F44 tests only `handle < 5`
 };
 
 // RW AudioEventRTS +0x38 (0x6DAD89 / 0x6DB46A / 0x6DAE8B switch on it).

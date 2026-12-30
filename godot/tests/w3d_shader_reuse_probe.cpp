@@ -52,9 +52,17 @@ public:
 			Ref<Shader> second = b->Get_Shader(key);
 			firstId = first->get_instance_id();
 			checks["same permutation across factories shares resource"] = first.ptr() == second.ptr();
-			checks["different permutations never alias"] = unrelated->Get_Shader(other).ptr() != first.ptr() && unrelated->Get_Shader(other)->get_code() != first->get_code();
+			checks["different programs never alias"] = unrelated->Get_Shader(other).ptr() != first.ptr() && unrelated->Get_Shader(other)->get_code() != first->get_code();
 			checks["local repeated request is stable"] = a->Get_Shader(key).ptr() == first.ptr();
 			checks["local reports count requested permutations"] = a->Shader_Count() == 1 && b->Shader_Count() == 1 && a->All_Shaders().size() == 1;
+			{
+				W3DMaterialFactory equivalent(fs);
+				W3DShaderKey alias = key;
+				alias.AlphaTestLessEqual = true; // ignored while alpha testing is disabled
+				const Ref<Shader> same = equivalent.Get_Shader(alias);
+				checks["distinct keys generating identical source share a shader"] = alias.Id() != key.Id()
+					&& same.ptr() == first.ptr() && same->get_code() == first->get_code();
+			}
 			materialA->set_shader(first); materialB->set_shader(second);
 			materialA->set_shader_parameter("w3d_alpha_ref", 0.25);
 			materialB->set_shader_parameter("w3d_alpha_ref", 0.75);
