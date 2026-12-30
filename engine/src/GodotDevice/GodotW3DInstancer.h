@@ -323,7 +323,7 @@ protected:
 private:
 	struct MeshGpu
 	{
-		MeshRenderData Data;
+		std::shared_ptr<const MeshRenderData> Data;
 		Ref<ArrayMesh> Mesh;
 		std::vector<Ref<ShaderMaterial>> Materials;
 		std::vector<W3DMapperBinding> Mappers;
@@ -508,6 +508,10 @@ private:
 	std::unique_ptr<WW3DAssetManager> Assets;
 	std::unique_ptr<W3DMaterialFactory> Materials;
 	bool AlphaOverride = false; // lane BUILD-5 r3
+	// One asset manager owns the source meshes. Variant-specific materials,
+	// palette bindings and draw passes stay in MeshCache.
+	std::map<const MeshModelClass *, std::shared_ptr<const MeshRenderData>> ConvertedMeshes;
+	int64_t MeshConversionHits = 0;
 	std::map<std::string, std::shared_ptr<MeshGpu>> MeshCache;
 	std::string BuildSuffix; // lane CAH-2: the colour set of the model being built (add_model_colored), part of the mesh cache key
 	std::vector<TextureSwap> PendingSwaps; // stop S-5015: Set_Build_Texture_Swaps, taken by the next add_model
