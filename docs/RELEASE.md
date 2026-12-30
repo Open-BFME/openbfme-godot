@@ -1650,13 +1650,12 @@ The MSVC job sets `OPENBFME_GODOTCPP_UNITY=ON` for a fresh configure. CMake 3.18
 class wrappers in groups of 12. Hand-written library sources, variant implementations, engine, extension and test sources
 still compile separately. The option defaults off for local and release builds.
 
-On 2026-12-13 small pull requests restoring the same 3 GB main cache missed 386 to 429 compilations and ran 100 to 115 cleanups
-per build. The MSVC cache now allows 4 GB and compresses new entries at level 6. The first push can seed `ccache-msvc-v2-` from
-the previous cache. Subsequent pushes refresh it when at least 5% of cacheable calls miss or the counters are unavailable.
-
-GitHub keeps 10 GB of compiler caches for this repository and evicts the least recently used. One push to main saves about 6.6 GB (2026-11-05:
-`windows` 1.9, `msvc` 1.7, `linux` 1.4, the sanitizers 1.5, `macos` 0.2), so a `ci/**` branch that saves a full set can evict main's and
-leave every pull request building cold. Delete such a branch's caches when you are done with it (`gh cache delete`).
+GitHub keeps 10 GB of caches for this repository and drops the longest unused first, so the limits (`CCACHE_MAXSIZE`) add up to 8 GB:
+`msvc` 2, the sanitizers 1.5 each, `linux`, `windows` and `macos` 1 each. One full build's objects are much smaller (2026-12-23, first build
+into an empty cache, level 6): `msvc` 0.8 GB, address and undefined 0.33, thread 0.22, `windows` 0.19, `linux` 0.12. The rest is older objects,
+which ccache drops by itself. With limits of 1 to 2 GB a build of a small change missed 1% of its compilations. A push to main saves a new
+snapshot only when at least 5% of the cacheable calls miss or the counters are unavailable. A `ci/**` branch that saves a full set can evict
+main's and leave every pull request building cold. Delete such a branch's caches when you are done with it (`gh cache delete`).
 
 Measured on `ci/publicci1` (2026-10-19, the tree of the next sync): with warm compiler caches the whole check took 7.5 minutes
 (gate 7m21 with pytest on four workers, linux 3m13, macos 55 s, windows 47 s, lint 7 s); with cold caches the builds took
