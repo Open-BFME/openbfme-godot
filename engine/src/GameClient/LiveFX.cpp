@@ -20,6 +20,7 @@
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -217,11 +218,28 @@ std::vector<std::string> LiveFX::stops()
 				  "EvaEvent plays through TheEva (RW 0x5DD9EE, AudioApi::reportEva) and is noted only when no Eva is installed; W3DLightDraw is still not drawn (S-113)");
 	// lane SPELL-4
 	out.push_back("[S-4642] BuffNugget buffs (GameClient/BuffDraw.h): BuffManager / BuffInstance / TBuff are ported (RW 0x671E56, 0x764483, 0x7641A2, 0x707FFF, "
-				  "0x4D3376, 0x4D12FA, 0x4D1417); INFERENCE: the expiry test and the TBuff following its drawable every frame come from the fields, the updater was "
-				  "not read; the glow model is drawn by the live object instancer with its own materials and the TBuff opacity as the instance fade, not by "
-				  "W3DBuffBuffer's additive pass (RW 0x4D20C6 / 0x4D1ACD: emissive * vertex colour * opacity); ALIGNED (camera facing) meshes are not turned; "
+				  "0x4D3376, 0x4D12FA, 0x4D1417, the refresh 0x7644EC, the suppression 0x7643F9, death 0x68D950); the glow model is drawn by the live object instancer "
+				  "with its own materials and the TBuff opacity as the instance fade, not by W3DBuffBuffer's additive pass (RW 0x4D20C6 / 0x4D1ACD: emissive * "
+				  "vertex colour * opacity); a paused game keeps the glow (RW 0x4D20F6 draws none); "
 				  "IsComplexBuff (the glow outline) is unsupported in retail too");
 	return out;
+}
+
+unsigned LiveFX::buffMeshCount(WW3DAssetManager &assets, const std::string &model, std::string *error)
+{
+	const RenderObjPrototype *proto = assets.Create_Render_Obj(model, error);
+	if (!proto)
+	{
+		*error = "its model " + model + " does not load: " + *error;
+		return 0;
+	}
+	// RW 0x4D2817: the draw's loop over the sub objects; one without a mesh is passed over (RW 0x4D2878)
+	const auto meshes = std::count_if(proto->SubObjects.begin(), proto->SubObjects.end(), [](const RenderSubObject &sub) { return sub.Mesh != nullptr; });
+	if (meshes == 0)
+	{
+		*error = "its model " + model + " has no mesh";
+	}
+	return (unsigned)meshes;
 }
 
 namespace
@@ -308,25 +326,56 @@ bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingT
 	auto cached = m_buffModels.find(thingTemplate);
 	if (cached == m_buffModels.end())
 	{
+		BuffModel model;
 		const ThingTemplate *t = m_game.logic().things().findTemplate(thingTemplate);
 		if (!t)
 		{
 			return true; // findTemplate answered null: retail makes no buff (nothing to note)
 		}
 		std::string error;
-		const std::string model = buffModelOf(*t, thingTemplate, error);
+		model.name = buffModelOf(*t, thingTemplate, error);
 		if (!error.empty())
 		{
 			m_buffErrors.insert(error);
 		}
+		else
+		{
+			model.meshCount = buffMeshCount(m_game.assets(), model.name, &error);
+			if (model.meshCount == 0)
+			{
+				m_buffErrors.insert("Buff " + thingTemplate + ": " + error);
+				model.name.clear();
+			}
+		}
 		cached = m_buffModels.emplace(thingTemplate, model).first;
 	}
-	if (cached->second.empty())
+	if (cached->second.name.empty())
 	{
 		return true; // refused above (the error is in buffErrors)
 	}
-	m_buffs.turnOn(obj.objectId(), type, thingTemplate, cached->second, lifeFrames < 0 ? 0u : (unsigned)lifeFrames, m_game.logic().getFrame());
+	m_buffs.turnOn(obj.objectId(), type, thingTemplate, cached->second.name, lifeFrames < 0 ? 0u : (unsigned)lifeFrames, m_game.logic().getFrame(),
+		cached->second.meshCount);
 	return true;
+}
+
+void LiveFX::updateBuffOwners()
+{
+	std::vector<ObjectID> owners;
+	for (const auto &kv : m_buffs.buffs())
+	{
+		if (owners.empty() || owners.back() != kv.first.first) // ordered by object
+		{
+			owners.push_back(kv.first.first);
+		}
+	}
+	for (ObjectID id : owners)
+	{
+		const Object *o = object(id);
+		if (o && o->isEffectivelyDead())
+		{
+			m_buffs.ownerDead(id);
+		}
+	}
 }
 
 bool LiveFX::turnOffBuff(const FXObject &obj, int type)
