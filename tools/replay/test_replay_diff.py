@@ -133,14 +133,16 @@ def test_real_repo_handler_inventory_and_retail_audit(tmp_path: Path):
     assert inv.enum_by_name["MSG_LOGIC_CRC"] in inv.handled_ids
     assert inv.enum_by_name["MSG_DO_GUARD_POSITION"] in inv.handled_ids
     assert inv.enum_by_name["MSG_DO_GUARD_OBJECT"] in inv.handled_ids
-    assert inv.enum_by_name["MSG_DO_SCATTER"] not in inv.handled_ids
+    assert inv.enum_by_name["MSG_DO_SCATTER"] in inv.handled_ids
+    assert inv.enum_by_name["MSG_DO_CHEER"] not in inv.handled_ids
 
     replay_path = _build_synthetic_retail_replay(
         tmp_path / "sample.BfME2Replay",
         messages=[
             _pack_msg(10, 1071, 0, [(6, struct.pack("<3f", 100.0, 200.0, 0.0))]),  # MSG_DO_MOVETO
             _pack_msg(20, 1095, 0, [(6, struct.pack("<3f", 10.0, 20.0, 30.0))]),   # MSG_SET_REPLAY_CAMERA (control)
-            _pack_msg(25, 1078, 0, []),                                             # MSG_DO_SCATTER (unhandled)
+            _pack_msg(25, 1078, 0, []),                                             # MSG_DO_SCATTER
+            _pack_msg(30, 1080, 0, []),                                             # MSG_DO_CHEER (unhandled)
             _crc_msg(50, 0, 0x11223344),
             _crc_msg(100, 0, 0xAABBCCDD),
             _pack_msg(100, rr.MSG_CLEAR_GAME_DATA, 0, []),
@@ -161,14 +163,14 @@ def test_real_repo_handler_inventory_and_retail_audit(tmp_path: Path):
     assert data["complete"] is True
     assert data["header"]["seed"] == 42
     assert data["header"]["starting_money"] == 1000
-    assert data["commands"]["total_logic_messages"] == 4
-    assert data["commands"]["handled_message_count"] == 3
+    assert data["commands"]["total_logic_messages"] == 5
+    assert data["commands"]["handled_message_count"] == 4
     assert data["commands"]["unhandled_message_count"] == 1
-    assert [u["name"] for u in data["commands"]["unhandled_types"]] == ["MSG_DO_SCATTER"]
-    assert data["commands"]["unhandled_types"][0]["first_frame"] == 25
+    assert [u["name"] for u in data["commands"]["unhandled_types"]] == ["MSG_DO_CHEER"]
+    assert data["commands"]["unhandled_types"][0]["first_frame"] == 30
     # MSG_SET_REPLAY_CAMERA must be excluded from per_player_command_counts and listed in stream_control_types
     assert data["commands"]["per_player_command_counts"] == {
-        "0": {"MSG_DO_MOVETO": 1, "MSG_DO_SCATTER": 1}
+        "0": {"MSG_DO_CHEER": 1, "MSG_DO_MOVETO": 1, "MSG_DO_SCATTER": 1}
     }
     assert [c["name"] for c in data["commands"]["stream_control_types"]] == [
         "MSG_CLEAR_GAME_DATA",
@@ -177,11 +179,11 @@ def test_real_repo_handler_inventory_and_retail_audit(tmp_path: Path):
 
     md = out_md.read_text(encoding="utf-8")
     assert "| 1 | `ai` | `hard` | 5 | 1 | 1 | 1 |" in md
-    assert "| 1078 | `MSG_DO_SCATTER` | 1 | 25 | 0 |" in md
+    assert "| 1080 | `MSG_DO_CHEER` | 1 | 30 | 0 |" in md
     assert "### Stream Control Messages (Non-Logic)" in md
     assert "| 1095 | `MSG_SET_REPLAY_CAMERA` | 1 | 20 |" in md
     assert "### Per-Player Logic Command Totals" in md
-    assert "| 0 | 2 | `MSG_DO_MOVETO`: 1, `MSG_DO_SCATTER`: 1 |" in md
+    assert "| 0 | 3 | `MSG_DO_CHEER`: 1, `MSG_DO_MOVETO`: 1, `MSG_DO_SCATTER`: 1 |" in md
 
 
 def test_scanner_shadowed_loops_scoped_consts_digit_seps_and_unresolved(tmp_path: Path):
