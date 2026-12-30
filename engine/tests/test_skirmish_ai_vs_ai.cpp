@@ -1059,6 +1059,7 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 			// pin: fix/map-object-properties-first (a transport is filled when it is complete, RW 0x869ED4, not inside its creation): the same table up to the 8000 window, by
 			// when siege engines with crews are built (with the old moment the old table holds); the game stays open at 9000
 			// pin: HordeTransportContainDamage (a hurt Mumakil loses its archers, RW 0x8BF2BF; measured with and without it): the same table up to the 8000 window; the game stays open at 9000
+			// pin: that module on top of #894 (above): only the 9000 window differs from main's; measured on main c9ae5d67 + the change
 			CHECK(run.progress ==
 		"frame 1000: [0 attacks 1 built 95u/8s destroyed 12u/2s] [1 attacks 1 built 40u/7s destroyed 13u/2s]\n"
 		"frame 2000: [0 attacks 3 built 170u/12s destroyed 59u/3s] [1 attacks 1 built 86u/8s destroyed 70u/4s]\n"
@@ -1068,7 +1069,7 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 		"frame 6000: [0 attacks 13 built 651u/21s destroyed 370u/4s] [1 attacks 8 built 441u/19s destroyed 592u/11s]\n"
 		"frame 7000: [0 attacks 17 built 786u/24s destroyed 428u/6s] [1 attacks 9 built 494u/22s destroyed 698u/13s]\n"
 		"frame 8000: [0 attacks 17 built 887u/24s destroyed 456u/6s] [1 attacks 11 built 523u/26s destroyed 821u/13s]\n"
-		"frame 9000: [0 attacks 21 built 1011u/24s destroyed 556u/6s] [1 attacks 15 built 612u/26s destroyed 960u/14s]\n");
+		"frame 9000: [0 attacks 21 built 1012u/24s destroyed 553u/6s] [1 attacks 14 built 612u/26s destroyed 970u/14s]\n");
 		}
 	}
 }
