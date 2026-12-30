@@ -619,6 +619,23 @@ Ref<Texture2D> W3DMaterialFactory::Load_Texture(const std::string &name, std::ve
 	return tex;
 }
 
+void W3DTextureCache::rememberHouseSource(const std::string &path, const HouseSource &source)
+{
+	constexpr int64_t maxBytes = 8 * 1024 * 1024;
+	const int64_t bytes = source.Pixels.size();
+	if (bytes > maxBytes || HouseSources.count(path)) return;
+	while (!HouseOrder.empty() && (HouseBytes + bytes > maxBytes || HouseOrder.size() >= 128))
+	{
+		auto oldest = HouseSources.find(HouseOrder.front());
+		HouseBytes -= oldest->second.Pixels.size();
+		HouseSources.erase(oldest);
+		HouseOrder.pop_front();
+	}
+	HouseSources.emplace(path, source);
+	HouseOrder.push_back(path);
+	HouseBytes += bytes;
+}
+
 Ref<Texture2D> W3DMaterialFactory::Recolored_House_Texture(const std::string &name, const HouseColorParams &params, std::vector<std::string> &errors, std::vector<std::string> &notes)
 {
 	// an asset pack's replacement first, as Load_Texture: a pack that lays its model's texture out anew needs its own team region
@@ -647,7 +664,23 @@ Ref<Texture2D> W3DMaterialFactory::Recolored_House_Texture(const std::string &na
 	std::string error;
 	LoadTimer decodeTime(&LoadProfile::decode);
 	Ref<Image> image;
-	if (packFile)
+	const W3DTextureCache::HouseSource *mask = nullptr;
+	if (!packFile && SharedTextures)
+	{
+		const auto cached = SharedTextures->HouseSources.find(res.Path);
+		if (cached != SharedTextures->HouseSources.end()) mask = &cached->second;
+	}
+	if (mask)
+	{
+		++HouseHits;
+		image = Image::create_from_data(mask->Width, mask->Height, false, Image::FORMAT_RGBA8, mask->Pixels);
+		if (!mask->PackedNote.empty())
+		{
+			notes.push_back(mask->PackedNote);
+			PackedHouseTextureNotes[cacheKey] = mask->PackedNote;
+		}
+	}
+	else if (packFile)
 	{
 		image = Load_Asset_Pack_Image(Packs, name, error);
 		if (image.is_null())
@@ -695,6 +728,13 @@ Ref<Texture2D> W3DMaterialFactory::Recolored_House_Texture(const std::string &na
 	{
 		image->clear_mipmaps();
 		PackedByteArray px = image->get_data();
+		// PackedByteArray detaches on ptrw(). Never recolour an earlier team's output.
+		if (!packFile && SharedTextures && !mask)
+		{
+			const auto note = PackedHouseTextureNotes.find(cacheKey);
+			SharedTextures->rememberHouseSource(res.Path, { px, image->get_width(), image->get_height(),
+				note == PackedHouseTextureNotes.end() ? std::string() : note->second });
+		}
 		Recolor_House_Pixels(params, px.ptrw(), (std::size_t)(px.size() / 4));
 		image->set_data(image->get_width(), image->get_height(), false, Image::FORMAT_RGBA8, px);
 		image->generate_mipmaps();
