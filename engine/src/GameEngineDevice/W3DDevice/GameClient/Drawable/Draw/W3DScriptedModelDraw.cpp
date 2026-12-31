@@ -529,6 +529,34 @@ void W3DScriptedModelDraw::apply(const AnimationStateInfo *prevState, float frac
 		}
 	}
 	m_lastAnim = m_whichAnim; // RW 0x4BEC9B
+	// A missing splat clip otherwise leaves the previous loop running
+	// on the corpse. Keep the death state and its scripts, and borrow
+	// only a one-shot landing or death pose from the same model.
+	static const int dying = ModelCondition::indexOf("DYING");
+	static const int splatted = ModelCondition::indexOf("SPLATTED");
+	if (!handle && m_model && requestedInfo.mode == W3D_ANIM_MODE_ONCE &&
+		S->conditions.test(dying) && S->conditions.test(splatted))
+	{
+		static const int stunned = ModelCondition::indexOf("STUNNED");
+		for (int condition : { stunned, dying })
+		{
+			ModelConditionFlags flags;
+			flags.set(condition, true);
+			const auto *pose = m_data.findBestAnimationState(flags);
+			if (!pose || !pose->conditions.test(condition) || m_data.findBestInfo(flags) != m_curModelInfo) continue;
+			for (const auto &candidate : pose->animations)
+			{
+				if (candidate.mode != W3D_ANIM_MODE_ONCE) continue;
+				const auto *clip = resolveAnimation(candidate, &resolved, &err);
+				if (clip && AsciiStringUtil::compareNoCase(clip->Get_HName(), m_model->HierarchyName) == 0)
+				{
+					handle = clip;
+					break;
+				}
+			}
+			if (handle) break;
+		}
+	}
 	if (!handle)
 	{
 		handle = repairMissingMovementAnimation(*S, &resolved);
