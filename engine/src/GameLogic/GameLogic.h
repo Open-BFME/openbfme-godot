@@ -162,8 +162,10 @@ public:
 	// RW 0x69560B: profile statistics are recorded before the normal kill-score gates.
 	virtual void createAHeroKill(Object &, Object &) {}
 	virtual void heroAttacked(Object &obj) { (void)obj; }
-	// AnnounceBirthAndDeathBehavior (RW 0x888439 / 0x888453): the InGameUI's hero notices HeroInitialSpawn and HeroDeath (RW 0x6A1C9E / 0x6A1CE2)
+	// the InGameUI's hero notices HeroInitialSpawn, HeroRespawn and HeroDeath (RW 0x6A1C9E / 0x6A1CC0 / 0x6A1CE2): RespawnUpdate's for every hero (RW 0x8B3923,
+	// 0x8B3958, 0x8B381F) and AnnounceBirthAndDeathBehavior's for the ring heroes (RW 0x888439 / 0x888453)
 	virtual void announceBirth(Object &obj) { (void)obj; }
+	virtual void announceRespawn(Object &obj) { (void)obj; }
 	virtual void announceDeath(Object &obj) { (void)obj; }
 	virtual void deselectDrawable(Object &obj) { (void)obj; }
 	// lane EVADAMAGE-1, RW 0x67B4B7's Eva half: a qualifying hit (ShouldPlayUnderAttackEva) on a local object, with the logic's part of the choice

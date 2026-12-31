@@ -707,6 +707,28 @@ later one computes.
   compute-then-apply shape, pure reads on the pool and a serial commit in
   list order, is the one the other phases will take.
 
+### Enhanced rule: every unit of an order gets a place of its own
+
+- Uber only, a wanted rule change. Retail's destination adjustment
+  (RW 0x6FE456) tries `MaxCellsAdjustDestination` = 400 cells around the
+  clicked point. That holds about three warships of 20 x 6 cells; the rest
+  of the group stops on the clicked point, on top of each other
+  (RW 0x94DF97). Faithful keeps that.
+- Uber tries up to 10,000 cells (50 each way) when other units, not the
+  terrain, are what makes the point unsuitable. An order to a point the
+  unit cannot stand on or reach (a ship onto land, infantry into deep
+  water, a plateau without a way up) keeps retail's search.
+- Only a group's move order to one point searches further. A formation's
+  or a waypoint move, which has a place for each unit already, and a unit
+  that corrects its own place (the start of a move, the melee back-off, a
+  rally point) keep retail's search.
+- A ship, siege engine or other LARGE_RECTANGLE_PATHFIND unit of a player's
+  move order looks for its place, reserves it and stops at one heading (one
+  of the 12 a reservation has), so its hull lies where it was reserved. A
+  horde looks for and reserves its place that way too, but is not turned.
+- Code: `AIPathfindSpread.cpp`, `AIGroup::planningMoveToPosition`; tests:
+  `test_enhanced_own_destination.cpp`.
+
 ### U2: parallel queries and paths, GPU animation (next)
 
 - **Snapshot queries.** Before each module phase, the queries a module will
@@ -738,6 +760,19 @@ later one computes.
   10k / 20k / 40k.
 - **Target (unvalidated until idle reference-PC measurements exist):** 10k at
   144 fps on the reference PC; 10k logic inside the tick on the Deck.
+
+### Waiting soldiers in Enhanced mode (both editions)
+
+When a blocked formation slot or melee approach is reissued, the client can keep the walk
+animation off until the soldier actually steps. This does not change the simulation flag.
+The goal stays live, so the first clear stride resumes the walk without a new player order.
+This also handles a blocked approach to an empty slot.
+For ordinary ground formation slots the client checks horizontal
+translation from the recorded position. A turn in place or a live move
+order alone cannot keep a motionless soldier in the running animation.
+The next step restores the animation without another order.
+
+`test_member_walk_presentation.cpp` also checks that this leaves the simulation hash unchanged.
 
 ### U3: data-oriented movement, flow fields, GPU culling
 

@@ -83,6 +83,11 @@ void HordeContain::applyMemberFormationState(Object &member) const
 	applyFormationState(member, m_data->horde.m_thisFormationIsTheMainFormation);
 }
 
+bool HordeContain::isMainFormation() const
+{
+	return m_data->horde.m_thisFormationIsTheMainFormation;
+}
+
 const ThingTemplate *HordeContain::alternateFormationTemplate() const
 {
 	return alternateTemplate(getObject()->logic(), m_data->horde);
@@ -200,8 +205,8 @@ HordeContain *HordeContain::toggleFormation()
 		{
 			continue;
 		}
-		fresh->acceptCreatedMember(m);
-		fresh->m_producedMembers.erase(std::remove(fresh->m_producedMembers.begin(), fresh->m_producedMembers.end(), m->getID()), fresh->m_producedMembers.end());
+		fresh->enlist(*m);
+		fresh->m_core->addMember(m->getID(), m->getTemplate()->getName()); // interface slot 0x2C, RW 0x873F30
 		applyFormationState(*m, main);
 		const int forced = fresh->m_data->horde.m_forcedLocomotorSet;
 		if (forced != -1)

@@ -352,35 +352,6 @@ void runAISkirmish(ArchiveFileSystem &fs, RetailObjectWorld &world, const MapObj
 	out.objectsEnd = countObjects(logic);
 }
 
-const std::vector<std::string> &fourFactions()
-{
-	static const std::vector<std::string> f = { "FactionMen", "FactionMordor", "FactionElves", "FactionIsengard" };
-	return f;
-}
-
-// a world loaded the way hudtest::shared() and starttest::shared() load theirs, owned by the caller: no game has run on it (its name keys, stores and
-// caches are the load's)
-bool loadFreshWorld(SharedWorld &w, GameLogicSettings &settings, std::string &error)
-{
-	w.mount = retailtest::pureMount();
-	if (!w.mount || !w.mount->fs)
-	{
-		error = w.mount ? w.mount->error : "no retail mount";
-		return false;
-	}
-	w.world = std::make_unique<RetailObjectWorld>(*w.mount->fs);
-	if (!w.world->load(&error) || !MapObjectGameData::load(*w.mount->fs, w.options, &error) || !MapObjectGameData::loadPlayerTemplates(*w.mount->fs, w.options, &error) ||
-		!MapCreationHooks::load(*w.mount->fs, w.options.creationScripts, &error) || !MouseSettings::load(*w.mount->fs, w.mouse, &error) ||
-		!GameLogicSettingsLoader::load(*w.mount->fs, settings, &error))
-	{
-		return false;
-	}
-	w.metaEnv = std::make_unique<INIEnvironment>();
-	w.metaEnv->fileSystem = w.mount->fs.get();
-	w.meta.registerBlocks(*w.metaEnv);
-	return w.meta.load(*w.metaEnv, "Data\\INI\\CommandMap.ini", &error) && w.meta.load(*w.metaEnv, "CommandMap.ini", &error);
-}
-
 // the stored per-frame hashes (tests/data/perf1/*.hashes: one hex value a line)
 void storeHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 {
@@ -641,6 +612,16 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // without passengers that nobody completes, so their hashed "filled" flag stays false and moves both vectors from frame 0. With the flag hashed as true the battle keeps
 // its old vector and the skirmish its first 3622 frames, until a siege engine with a crew is built; with the old moment both old vectors hold. Re-measured with
 // OPENBFME_PERF1_REGEN=1.
+// pin: AttributeModifierPoolUpdate's update (RW 0x80585F / BFME2 0x803CA8): every pool is an update module in the scheduler's hashed vectors and hashes its wake
+// frame, from frame 0, and lists that run out end. With the update, the removal's side effects and the hashed fields switched off the
+// old vectors hold. Re-measured with OPENBFME_PERF1_REGEN=1.
+// pin: that pool update on top of #884 (the horde men's hashed creation status, above): both move the skirmish, which differs from main's vector in every frame; the big
+// battle and the allied blob keep the vectors measured with the pool update. Re-measured on main 679e2b52 + the change with OPENBFME_PERF1_REGEN=1.
+// pin: the same pool update on top of #894 (the lairs' "filled" flag, above): each of the two moves both vectors from frame 0. Re-measured on main c9ae5d67 + the change
+// with OPENBFME_PERF1_REGEN=1.
+// pin: fix/replacement-soldiers (HordeContainCore::removeMember pushes freed slots to the front of the hashed free list, RW 0x873749 / 0x86DC96; bannerCheck joins the
+// horde's banner carrier via combine, RW 0x870204 -> 0x876481; spawnReplacementMember draws a random free slot and hands down upgrades, RW 0x873AE3): moves big_battle_400
+// from frame 54 and skirmish4_6000 from frame 590; allied_blob_300 (no deaths or banner joins) is unchanged. Re-measured on main 6bdf7bac + the change with OPENBFME_PERF1_REGEN=1.
 // pin: the anti-categories of the auras (RW 0x89F2BD -> 0x804FCC) and the body's hashed last heal frame (RW 0x8C30BA): the skirmish's first healing adds the hashed
 // frame at 1124, and from 1341 the neutral Crebain's aura (LEADERSHIP BUFF) disables categories in the pools of the units near it. With the auras' disable off and
 // the frame not hashed the old vector still passes, NonStackable and the statues on. The big battle is unchanged. Re-measured on main 9baaaf0b + the change.
@@ -714,6 +695,10 @@ TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after a
 // shifting mapCentre() and object count from frame 0), moving allied_blob_300 from frame 0. Re-measured with OPENBFME_PERF1_REGEN=1.
 // pin: fix/map-object-properties-first (a transport is filled when it is complete, RW 0x869ED4, not inside its creation): the "filled" flag of the lairs' cave trolls, as above,
 // moves the vector from frame 0, nothing else (with the flag hashed as true the old vector holds). Re-measured with OPENBFME_PERF1_REGEN=1.
+// pin: AttributeModifierPoolUpdate's update (RW 0x80585F / BFME2 0x803CA8): every pool is an update module in the scheduler's hashed vectors and hashes its wake
+// frame, from frame 0. With the update, the removal's side effects and the hashed fields switched off the
+// old vector holds. Re-measured with OPENBFME_PERF1_REGEN=1.
+// pin: the same pool update on top of #894 (above): each of the two moves the vector from frame 0. Re-measured on main c9ae5d67 + the change with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the allied blob (300 frames) hashes as the build before the collision module caches did in every frame")
 {
 	const std::vector<std::uint32_t> blobRef = perf1::readHashes("allied_blob_300.hashes");

@@ -566,9 +566,9 @@ void AptSkirmish::restoreGame(int mode)
 	limits.numColors = (int)m_env.skirmish->colors().size();
 	limits.numTemplates = (int)m_env.skirmish->factions().size();
 	SkirmishGameInfo saved;
-	int savedMode = 0;
+	int savedMode = 0, savedScenario = -1;
 	std::string error;
-	if (!ParseSkirmishGameInfo(record, limits, saved, &savedMode, &error))
+	if (!ParseSkirmishGameInfo(record, limits, saved, &savedMode, &error, &savedScenario))
 	{
 		windows().note("skirmish-kept-game", "[S-3701] the profile's kept game does not parse (" + error + "): the lobby starts from the defaults");
 		return;
@@ -580,9 +580,42 @@ void AptSkirmish::restoreGame(int mode)
 	}
 	m_restoredGame = record;
 	m_slotHero.fill(-1);
+	if (mode == 1)
+	{
+		restoreScenario(savedScenario);
+	}
 	restoreExtensions(mode);
-	windows().note("skirmish-kept-game", "[S-3701] the lobby began from the profile's kept game; not kept: the War of the Ring scenario (written as "
-										 "retail's empty values); OpenBFME's Legendary Heroes and the Create-a-Hero choices are kept in keys of their own");
+	windows().note("skirmish-kept-game", "[S-3701] the lobby began from the profile's kept game; OpenBFME's Legendary Heroes and the Create-a-Hero choices are kept in keys of their own");
+}
+
+void AptSkirmish::restoreScenario(int campaignIndex)
+{
+	// the record's SI (+ 0x58) is the game's scenario again (RW 0x9289AD skips RW 0x928AEF, which gives a lobby without a kept game the first one) and its
+	// start regions are regions of that scenario. INFERENCE (S-3701): a scenario these data do not have, and OpenBFME's older records (SI -1), leave the
+	// first scenario, whose regions the kept starts are not; a start the scenario refuses (RW 0x975D3F), which no click could free, goes too
+	if (!m_livingWorld)
+	{
+		return;
+	}
+	const auto &scenarios = m_livingWorld->scenarios;
+	const auto kept = std::find_if(scenarios.begin(), scenarios.end(),
+		[campaignIndex](const LivingWorldScenarioEntry &e) { return campaignIndex >= 0 && e.campaignIndex == campaignIndex; });
+	if (kept == scenarios.end())
+	{
+		windows().note("skirmish-kept-game", "[S-3701] the kept game's scenario " + std::to_string(campaignIndex) + " is not in the list: the first one, no start regions");
+		m_setup->resetStartSpots();
+		return;
+	}
+	m_scenario = kept->name;
+	for (int slot = 0; slot < MAX_SLOTS; ++slot)
+	{
+		const int start = m_setup->info().slots[slot].startPos;
+		if (start >= 0 && !startRegionValid(start))
+		{
+			windows().note("skirmish-kept-game", "[S-3701] slot " + std::to_string(slot) + ": the kept start region " + std::to_string(start) + " is no start of " + m_scenario);
+			m_setup->setSlotStartPos(slot, -1);
+		}
+	}
 }
 
 void AptSkirmish::reloadGameForProfile()
@@ -599,7 +632,16 @@ void AptSkirmish::reloadGameForProfile()
 		windows().note("skirmish-setup-failed", error);
 		return;
 	}
+	if (m_strategic && m_livingWorld)
+	{
+		m_scenario = m_livingWorld->scenarios.empty() ? std::string() : m_livingWorld->scenarios.front().name; // RW 0x928AEF
+	}
 	restoreGame(m_strategic ? 1 : 0);
+	if (m_strategic)
+	{
+		m_setup->setWarScenario(m_scenario);
+		selectScenario(m_scenario, false); // the combo and the preview follow
+	}
 	refreshLobby();
 }
 
@@ -680,8 +722,22 @@ std::string AptSkirmish::extensionHeroes() const
 	return out;
 }
 
+bool AptSkirmish::restoreRestartPreview(const SkirmishGameInfo &game, std::string &error)
+{
+	m_restartPreview = true;
+	if (!m_setup)
+	{
+		error = "restart preview has no skirmish setup";
+		return false;
+	}
+	if (!m_setup->restoreSaved(game, game.mapName, game.seed, &error)) return false;
+	updateMapPreview();
+	return true;
+}
+
 void AptSkirmish::keepGame()
 {
+	if (m_restartPreview) return;
 	// RW 0x821EBD (through RW 0x927FEF / 0x929440): the map ("Map", RW 0x821E55), the game (GameInfoToAsciiString(game, true), RW 0x821D55) and the hero
 	// indexes, under the current profile, then the write
 	if (m_lan || !m_setup || m_profiles->current().empty())
@@ -689,13 +745,14 @@ void AptSkirmish::keepGame()
 		return;
 	}
 	const int mode = m_strategic ? 1 : 0;
+	const LivingWorldScenarioEntry *scenario = m_strategic ? selectedScenarioEntry() : nullptr;
 	std::string map = m_setup->info().mapName;
 	for (char &c : map)
 	{
 		c = c == '/' ? '\\' : c;
 	}
 	m_profiles->setProfileValue(mode, "Map", map);
-	m_profiles->setProfileValue(mode, "GameInfo", SkirmishGameInfoToString(m_setup->info(), mode));
+	m_profiles->setProfileValue(mode, "GameInfo", SkirmishGameInfoToString(m_setup->info(), mode, scenario ? scenario->campaignIndex : -1));
 	m_profiles->setProfileValue(mode, "HeroIndexes", SkirmishHeroIndexesString());
 	m_profiles->setProfileValue(mode, kLegendaryKey, std::to_string(m_setup->info().legendaryHeroes)); // lane UI-6 review: OpenBFME's own keys
 	m_profiles->setProfileValue(mode, kScaleCpKey, m_setup->info().scaleCommandPoints ? "1" : "0");
@@ -1479,19 +1536,26 @@ const LivingWorldSetupCampaign *AptSkirmish::strategicCampaign() const
 	return sc && m_livingWorld ? m_livingWorld->findCampaign(sc->regionCampaign) : nullptr;
 }
 
-bool AptSkirmish::regionSelectable(int region) const
+bool AptSkirmish::startRegionValid(int region) const
 {
 	// RW 0x975D3F (mode 1): the region exists and is enabled (+ 0x1C2: DisableRegions turns it off) and RW 0x97572C: not in the scenario's
-	// DisallowStartInRegions (RW 0x902035 -> RW 0x9019BF); RW 0x975942: a historical scenario (+ 0xC0) takes no picks (StartingRestriction fixes them)
+	// DisallowStartInRegions (RW 0x902035 -> RW 0x9019BF)
 	const LivingWorldScenarioEntry *sc = m_strategic ? selectedScenarioEntry() : nullptr;
 	const LivingWorldSetupCampaign *c = strategicCampaign();
-	if (!sc || !c || sc->historical || region < 0 || region >= (int)c->regions.size())
+	if (!sc || !c || region < 0 || region >= (int)c->regions.size())
 	{
 		return false;
 	}
 	const std::string &name = c->regions[(size_t)region].name;
 	auto listed = [&](const std::vector<std::string> &l) { return std::find(l.begin(), l.end(), name) != l.end(); };
 	return !listed(sc->disableRegions) && !listed(sc->disallowStartInRegions);
+}
+
+bool AptSkirmish::regionSelectable(int region) const
+{
+	// RW 0x975942: a historical scenario (+ 0xC0) takes no picks (StartingRestriction fixes them)
+	const LivingWorldScenarioEntry *sc = m_strategic ? selectedScenarioEntry() : nullptr;
+	return sc && !sc->historical && startRegionValid(region);
 }
 
 void AptSkirmish::hoverRegion(int region)
@@ -1634,6 +1698,12 @@ void AptSkirmish::setGameMapType(const std::string &type)
 	if (m_setup)
 	{
 		m_setup->setStrategicMode(m_strategic);
+		if (m_strategic != wasStrategic && !m_lan)
+		{
+			// the setup was filled for the other mode before the movie named this one; retail's InitTheGame (RW 0x9289AD) runs once, with the mode known. A
+			// start position of a skirmish map is no region, and without a kept game of this mode nothing below would replace it
+			m_setup->resetStartSpots();
+		}
 		if (m_strategic && !wasStrategic && !m_lan)
 		{
 			restoreGame(1); // lane UI-6: the War of the Ring lobby's kept game (mode 1)
@@ -1946,6 +2016,7 @@ bool AptSkirmish::scenarioChosen()
 	if (lobbyEditable(-1))
 	{
 		m_setup->resetStartSpots();
+		m_startsReset = true;
 	}
 	return true;
 }
@@ -3276,6 +3347,7 @@ void AptSkirmish::chooseMap(const std::string &key)
 		windows().note("map-unknown", key);
 		return;
 	}
+	m_startsReset = true;
 	// RW 0x847BC4 / 0x9AA3D3: the host's slots follow the map's starts. The list reports a row that was selected already too (a key at its end): the slots
 	// the host closed on this map stay closed then
 	if (m_setup->network() && m_setup->info().mapName != before)

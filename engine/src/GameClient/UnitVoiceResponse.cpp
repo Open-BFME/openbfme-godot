@@ -8,6 +8,7 @@
 #include "Common/Player.h"
 #include "Common/SpecialPower.h"
 #include "Common/Thing/ThingTemplate.h"
+#include "GameClient/ControlBarCommands.h"
 #include "GameLogic/ActionManager.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/GameMessage.h"
@@ -307,6 +308,9 @@ bool UnitVoiceResponse::handles(int msgType)
 		case VOICE_EVENT_FEAR:
 		case VOICE_EVENT_ALERT:
 		case VOICE_EVENT_FULLY_CREATED:
+		case VOICE_EVENT_BUTTON_PRESS:
+		case VOICE_EVENT_AUTO_ABILITY_ON:
+		case VOICE_EVENT_AUTO_ABILITY_OFF:
 		case VOICE_EVENT_ENTER_STATE_ATTACK:
 		case VOICE_EVENT_ENTER_STATE_MOVE:
 		case VOICE_EVENT_ENTER_STATE_ATTACKMOVE:
@@ -1055,6 +1059,22 @@ bool UnitVoiceResponse::pickAndPlay(const std::vector<ObjectID> &selection, int 
 				// RW 0x8DF97F -> 0x8DDB2A: UnitSpecificSounds "VoiceCaptureBuildingComplete" (RW 0xC77ADC)
 				fillName(c, obj, "VoiceCaptureBuildingComplete");
 				break;
+			case VOICE_EVENT_BUTTON_PRESS:
+			case VOICE_EVENT_AUTO_ABILITY_ON:
+			case VOICE_EVENT_AUTO_ABILITY_OFF:
+				// RW 0x8DFAE9 / 0x8DFDB6 / 0x8DFE14: the button's list at its current index (RW 0x75D0B9 / 0x75D0F8 / 0x75D137: past the end is no voice), the same
+				// for every candidate; the crowd slot gets an empty voice
+				if (const CommandButton *b = info ? info->button : nullptr)
+				{
+					const std::vector<std::string> &list = msgType == VOICE_EVENT_BUTTON_PRESS ? b->m_unitSpecificSound
+						: msgType == VOICE_EVENT_AUTO_ABILITY_ON                              ? b->m_setAutoAbilityUnitSound
+																							  : b->m_unsetAutoAbilityUnitSound;
+					if (info->buttonIndex >= 0 && (size_t)info->buttonIndex < list.size())
+					{
+						fill(c, parseVoiceValue(list[(size_t)info->buttonIndex], std::string()));
+					}
+				}
+				break;
 			case VOICE_EVENT_TASK_COMPLETE:
 				fillRow(c, obj, VOICE_TASK_COMPLETE);
 				break;
@@ -1258,7 +1278,7 @@ std::vector<std::string> UnitVoiceResponse::acceptanceStops()
 		"scales obj + 0x1B0 by a module bonus) is approximated by `a living object of an ENEMIES relationship within the template's VisionRange (2D)`",
 		"[S-703] unit voice: message types of RW 0x8DEDBB not answered here: combine hordes (0x423), weapon modes (0x43A), "
 		"the planned action queue (0x46A), VoiceStartCharging / NoBuild (0x7EA .. 0x7EB), "
-		"the Ring voices (0x7E3 .. 0x7E5, 0x7E9)",
+		"the Ring voice (0x7E9); the command buttons' voices (0x7E3 .. 0x7E5) are ported without the planning mode's MiscAudio (RW 0x8DFAFF .. 0x8DFB7A)",
 		"[S-704] unit voice: rules of the move / attack / enter helpers not ported: the planning order mode (player + 0x770 == 2 -> MiscAudio PlanningModeOrderGiven), "
 		"VoiceCrush (GameData + 0x8B9, crushable target), the busy gate (GameData + 0x8B0), the castle and camp rules (RW 0x8DDBC4, campness RW 0x8DD6F3 with "
 		"AudioSettings VoiceMoveToCampMaxCampnessAtStartPoint / MinCampnessAtEndPoint), VoiceMoveOverWalls (RW 0x8DE628), the weapon's voice (RW 0x68B58C weapon "

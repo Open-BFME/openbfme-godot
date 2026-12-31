@@ -172,12 +172,8 @@ bool Drawable::stepTint(unsigned clientFrame)
 		m_tint->envelope.setPulse(m_tint->frequency, m_tint->amplitude);
 	}
 	m_tint->envelope.update();
-	if (!m_tint->envelope.affects() && m_tint->flashCount <= 0)
-	{
-		m_tint.reset(); // at rest: the next request starts from black, as an envelope at rest does
-		return false;
-	}
-	return true;
+	// at rest the envelope stays: it is made once (RW 0x675752, 0x675EA2) and a flash (RW 0x675749) does not touch the last request's pulse
+	return m_tint->envelope.affects() || m_tint->flashCount > 0;
 }
 
 RGBColor Drawable::tintColor(unsigned logicFrame) const

@@ -4,6 +4,9 @@
 // and writes only its own event list, never simulation state.
 
 #include "GameClient/ClientEvents.h"
+#include "GameClient/InGameHeroSelect.h"
+#include "GameClient/LogicSnapshot.h"
+#include "GameLogic/Module/AIUpdate.h"
 
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
@@ -12,6 +15,7 @@
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/MapObjectDrawables.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
+#include "GameLogic/Object/DrawableParts.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 
@@ -60,6 +64,7 @@ void ClientEventRecorder::objectCreated(Object &obj)
 {
 	if (obj.isKindOfName("CAPTUREFLAG")) m_animationConditions[obj.getID()] = obj.getModelConditionBits();
 	ClientEvent &e = push(ClientEvent::CREATED, obj);
+	e.fromSnapshot = m_logic.creatingSnapshotObjects();
 	e.tmpl = obj.getTemplate();
 	// RW 0x690F02 Object::friend_bindToDrawable: the new drawable takes the object's WHOLE model condition set at bind time — one
 	// buffer of bits to set and one of bits to clear (RW 0x690F22 / 0x690F2E: two 0x4C-byte sets), filled from the object's own bits
@@ -110,6 +115,7 @@ void ClientEventRecorder::objectCreated(Object &obj)
 
 void ClientEventRecorder::objectDestroyed(Object &obj)
 {
+	m_waitingMembers.erase(obj.getID());
 	m_animationConditions.erase(obj.getID());
 	if (obj.clientHooks() != this)
 	{
@@ -176,7 +182,7 @@ void ClientEventRecorder::deselectLocal(Object &obj)
 	e.ownerIndex = owner ? owner->getPlayerIndex() : -1;
 }
 
-// RW 0x6A03A9 (from RW 0x6A1C9E / 0x6A1CE2): only a template of kind HERO (its KindOf + 0x108, bit 90) is announced. Retail tests the local player at the
+// RW 0x6A03A9 (from RW 0x6A1C9E / 0x6A1CC0 / 0x6A1CE2): only a template of kind HERO (its KindOf + 0x108, bit 90) is announced. Retail tests the local player at the
 // call; the event keeps the controlling player of that moment for the client's test
 void ClientEventRecorder::heroNotice(Object &obj, const char *type)
 {
@@ -188,11 +194,26 @@ void ClientEventRecorder::heroNotice(Object &obj, const char *type)
 	e.name = type;
 	const Player *owner = obj.getControllingPlayer();
 	e.ownerIndex = owner ? owner->getPlayerIndex() : -1;
+	// the name (RW 0x68FA0F) and the image (RW 0x73D0BA) are taken at the call: the object may be gone when the client reads the event
+	e.tmpl = obj.getTemplate();
+	e.heroImage = InGameHeroSelect::buttonImage(obj);
+	if (owner && obj.isKindOfName("CREATE_A_HERO"))
+	{
+		if (const CreateAHeroHero *own = m_logic.createAHeroes().heroOf(*owner))
+		{
+			e.heroName = own->name;
+		}
+	}
 }
 
 void ClientEventRecorder::announceBirth(Object &obj)
 {
 	heroNotice(obj, "HeroInitialSpawn");
+}
+
+void ClientEventRecorder::announceRespawn(Object &obj)
+{
+	heroNotice(obj, "HeroRespawn");
 }
 
 void ClientEventRecorder::announceDeath(Object &obj)
@@ -230,6 +251,10 @@ void ClientEventRecorder::replaceDrawable(Object &obj, const ThingTemplate *tmpl
 		return;
 	}
 	ClientEvent &e = push(ClientEvent::REPLACED, obj);
+	if (obj.drawableParts())
+	{
+		obj.friend_drawableParts() = DrawableParts(); // the new drawable starts without the old one's requests
+	}
 	e.tmpl = tmpl;
 	for (int bit = 0; bit < 19 * 32 && bit < e.flags.size(); ++bit)
 	{
@@ -288,8 +313,41 @@ void ClientEventRecorder::flushModelConditions(Object &obj)
 	pushFlush(obj);
 }
 
+void ClientEventRecorder::loadedObjects()
+{
+	// S-5011: the load built its objects anew, and their construction may have asked for lasting parts; for an object whose block has the saved requests those
+	// are the state (a request undone in the saved game is not among them), so the construction's go. The queue's numbers stay without a gap
+	size_t kept = 0;
+	const std::uint32_t first = m_seq - (std::uint32_t)m_events.size();
+	for (size_t i = 0; i < m_events.size(); ++i)
+	{
+		const ClientEvent &e = m_events[i];
+		if (e.kind == ClientEvent::SHOW_MODULE || (e.kind == ClientEvent::SHOW_SUB_OBJECT && e.permanent) || e.kind == ClientEvent::UPGRADE_TEXTURE)
+		{
+			const Object *o = m_logic.findObjectByID(e.object);
+			if (o && o->drawableParts())
+			{
+				continue;
+			}
+		}
+		if (kept != i)
+		{
+			m_events[kept] = std::move(m_events[i]);
+		}
+		m_events[kept].seq = first + (std::uint32_t)kept;
+		++kept;
+	}
+	m_events.resize(kept);
+	m_seq = first + (std::uint32_t)kept;
+	for (Object *o = m_logic.getFirstObject(); o; o = o->getNextObject())
+	{
+		loadedObject(*o);
+	}
+}
+
 void ClientEventRecorder::loadedObject(Object &obj)
 {
+	m_waitingMembers.erase(obj.getID());
 	if (obj.clientHooks() != this)
 	{
 		return; // never bound
@@ -303,7 +361,24 @@ void ClientEventRecorder::loadedObject(Object &obj)
 		}
 	}
 	undirty(obj.getID()); // the flush below covers the changes recorded before (the O(1) dirty marks, lane BIGBATTLE-1)
+	const DrawableParts parts = obj.drawableParts() ? *obj.drawableParts() : DrawableParts();
 	pushFlush(obj);
+	// S-5011: the lasting parts requests after the flush, so they win over what the entered states' scripts ask, as when they were made in the game
+	for (const DrawableParts::Part &p : parts.parts)
+	{
+		if (p.module)
+		{
+			showModule(obj, p.name, p.visible, true);
+		}
+		else
+		{
+			showSubObject(obj, p.name, p.visible, true);
+		}
+	}
+	for (const TextureSwap &swap : parts.textures)
+	{
+		upgradeTexture(obj, swap, true);
+	}
 }
 
 void ClientEventRecorder::pushFlush(Object &obj)
@@ -412,6 +487,7 @@ bool ClientEventRecorder::showModule(Object &obj, const std::string &tag, bool v
 	e.name = tag;
 	e.visible = visible;
 	e.permanent = permanent;
+	obj.friend_drawableParts().show(true, tag, visible); // S-5011: for the snapshot
 	return true;
 }
 
@@ -421,6 +497,10 @@ void ClientEventRecorder::showSubObject(Object &obj, const std::string &name, bo
 	e.name = name;
 	e.visible = visible;
 	e.permanent = permanent;
+	if (permanent)
+	{
+		obj.friend_drawableParts().show(false, name, visible); // S-5011: for the snapshot
+	}
 }
 
 void ClientEventRecorder::placement(Object &obj, const MapObjectDrawable &placement)
@@ -439,6 +519,76 @@ void ClientEventRecorder::placement(Object &obj, const MapObjectDrawable &placem
 		e.scale = placement.scale;
 	}
 	e.mirror = placement.drawsInMirror;
+}
+
+// Enhanced only. A marching or fighting horde can reissue a blocked
+// slot order while a soldier waits. Keep that intent in the simulation.
+// The drawable waits for a step or a change of activity.
+void ClientEventRecorder::resolveMemberWalks(const LogicSnapshot &snapshot)
+{
+	const bool enhanced = m_logic.uber();
+	if (m_waitingMembers.empty() && (!enhanced || m_events.empty())) return;
+	static const int moving = AIUpdateInterface::modelConditionBit("MOVING");
+	if (moving < 0) return;
+	static const int hordeBit = ObjectTemplateInfoBuilder::kindOfIndex("HORDE");
+	// Capture flags have gameplay callbacks on flush. Never add a flush for one.
+	static const int captureBit = ObjectTemplateInfoBuilder::kindOfIndex("CAPTUREFLAG");
+	const auto waiting = [&](const Object &member) {
+		const ObjectSnapshot *s = snapshot.find(member.getID());
+		const Object *horde = member.getContainedBy();
+		if (!s || !horde || s->effectivelyDead || s->teleported ||
+			hordeBit < 0 || !horde->isKindOf((unsigned)hordeBit) || !enhanced ||
+			(captureBit >= 0 && member.isKindOf((unsigned)captureBit))) return false;
+		const auto *ai = member.getAIUpdateInterface();
+		const auto *owner = horde->getAIUpdateInterface();
+		if (!ai || !owner || ai->isAttacking() || ai->attackMoveActive() || ai->mover().path()) return false;
+		// An assault can reissue an explicit melee position every tick.
+		// Keep idle explicit poses and turn-in-place animations intact.
+		const bool unchanged = s->lastMovedFrame != snapshot.frame;
+		if (ai->mover().goalType() == AIGOAL_EXPLICIT) return unchanged && owner->isAttacking();
+		if (ai->mover().goalType() != AIGOAL_EXPLICIT_WITH_PATH || owner->attackMoveActive()) return false;
+		if (owner->isAttacking()) return unchanged && !ai->isMoving();
+		// isMoving can reflect a goal and lastMovedFrame also counts
+		// turns. For a formation slot, only a step across the ground
+		// warrants playing the walk cycle.
+		if (!s->hasRecorded) return unchanged && !ai->isMoving();
+		return s->recordedPos.x == s->position.x && s->recordedPos.y == s->position.y;
+	};
+
+	for (ClientEvent &e : m_events)
+	{
+		// Snapshot loads replace all drawable flags together. A soldier
+		// already walking in the save may never send another MOVING edge.
+		const bool loaded = e.kind == ClientEvent::MODEL_CONDITIONS;
+		if (loaded ? !e.flags.test(moving) : (e.kind != ClientEvent::MODEL_CONDITION || e.bit != moving || !e.on)) continue;
+		const Object *member = m_logic.findObjectByID(e.object);
+		if (member && member->testModelCondition(moving) && waiting(*member))
+		{
+			if (loaded) e.flags.clearBit(moving);
+			else e.on = false;
+			m_waitingMembers.insert(e.object);
+		}
+		else
+		{
+			m_waitingMembers.erase(e.object); // a new walk order already supplies the event
+		}
+	}
+
+	// A successful step need not change the simulation flag. In that case
+	// the drawable still needs one event to resume. Iterate in object order.
+	for (auto it = m_waitingMembers.begin(); it != m_waitingMembers.end();)
+	{
+		if (Object *member = m_logic.findObjectByID(*it); member && member->testModelCondition(moving))
+		{
+			if (waiting(*member))
+			{
+				++it;
+				continue;
+			}
+			modelConditionChanged(*member, moving, true);
+		}
+		it = m_waitingMembers.erase(it);
+	}
 }
 
 std::vector<ClientEvent> ClientEventRecorder::take(bool endOfFrame)
@@ -494,4 +644,5 @@ void ClientEventRecorder::upgradeTexture(Object &obj, const TextureSwap &swap, b
 	auto &event = push(ClientEvent::UPGRADE_TEXTURE, obj);
 	event.textureSwap = swap;
 	event.on = enabled;
+	obj.friend_drawableParts().upgradeTexture(swap, enabled); // S-5011: for the snapshot
 }

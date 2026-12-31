@@ -995,3 +995,31 @@ TEST_CASE("hero production: the post-exit fade delay is only counted by the comp
 	CHECK(pu->postExitDelay() == 4u); // the gate: the update ran, the completion did not
 	CHECK(pu->exitingObjectID() == f.find("FadeHero")->getID());
 }
+
+TEST_CASE("hero notices: RespawnUpdate tells of the first arrival, the death and the return (RW 0x8B3923, 0x8B381F, 0x8B3958)")
+{
+	struct Told : ObjectClientHooks
+	{
+		std::vector<std::string> list;
+		void objectCreated(Object &) override {}
+		void objectDestroyed(Object &) override {}
+		void announceBirth(Object &obj) override { list.push_back("birth " + obj.getTemplate()->getName()); }
+		void announceRespawn(Object &obj) override { list.push_back("return " + obj.getTemplate()->getName()); }
+		void announceDeath(Object &obj) override { list.push_back("death " + obj.getTemplate()->getName()); }
+	};
+	HeroFx f;
+	Told told;
+	f.logic->setClientHooks(&told);
+	f.heroes().addPurchase(*f.w.get("TestHero"));
+	f.queueIndex(0);
+	REQUIRE(f.runUntil("TestHero", 400) != 0); // tolerance: 0 is "never came"; the exact frame is the revive test's above
+	CHECK(told.list == std::vector<std::string>{ "birth TestHero" });
+	f.frames(30);
+	f.kill(f.find("TestHero"));
+	CHECK(told.list == std::vector<std::string>{ "birth TestHero", "death TestHero" });
+	f.frames(30);
+	f.queueIndex(0);
+	REQUIRE(f.runUntil("TestHero", 400) != 0); // tolerance: 0 is "never came"; the exact frame is the revive test's above
+	CHECK(told.list == std::vector<std::string>{ "birth TestHero", "death TestHero", "return TestHero" });
+	f.logic->setClientHooks(nullptr);
+}

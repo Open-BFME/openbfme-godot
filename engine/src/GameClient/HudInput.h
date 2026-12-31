@@ -101,6 +101,7 @@ public:
 	MetaEventTranslator &metaTranslator() { return m_meta; }
 	PlaceEventTranslator &placeTranslator() { return m_place; }
 	FormationPlacement &formationPlacement() { return m_formation; }
+	void setBattleLines(bool on); ///< Enhanced (docs/BATTLE-LINES.md): the right drag draws a line, the middle drag tilts the view as well as rotating it
 	SelectionTranslator &selectionTranslator() { return m_selection; }
 	HotKeyTranslator &hotKeyTranslator() { return m_hotKey; }
 	MessageStream &stream() { return m_stream; }
@@ -127,6 +128,7 @@ private:
 	SelectionTranslator m_selection;
 	HotKeyTranslator m_hotKey; // lane INPUT-1
 	TacticalCamera *m_camera = nullptr;
+	bool m_battleLines = false;
 	std::unique_ptr<LookAtTranslator> m_lookAt;
 	KeyBindings m_keys; // lane KEYBIND-1
 	bool m_keyDown[256] = {}; // lane BACKLOG3

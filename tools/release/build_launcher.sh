@@ -43,6 +43,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 fail() { echo "LAUNCHER PACKAGE FAIL: $*" >&2; exit 1; }
+. "$REPO/tools/release/background_jobs.sh"
 [ -n "$OUT" ] && [ -n "$VERSION" ] && [ -n "$COMMIT" ] && [ -n "$TARGET" ] && [ -n "$KEYFILE" ] && [ -n "$MTIME" ] \
   || fail "--out, --version, --commit, --repo, --key-file and --mtime (or SOURCE_DATE_EPOCH) are required"
 [ -f "$KEYFILE" ] || fail "the release public key $KEYFILE does not exist"
@@ -76,7 +77,12 @@ fi
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 WORK=$(mktemp -d "$OUT/.launcher-work.XXXXXX")
-trap '[ "${KEEP_WORK:-0}" = 1 ] || rm -rf "$WORK"' EXIT
+trap 'stop_jobs; [ "${KEEP_WORK:-0}" = 1 ] || rm -rf "$WORK"' EXIT
+# Godot with its own settings and cache folders, as in package.sh (which runs this script beside its own Godot)
+run_godot() {
+  mkdir -p "$WORK/xdg/config" "$WORK/xdg/cache"
+  XDG_CONFIG_HOME="$WORK/xdg/config" XDG_CACHE_HOME="$WORK/xdg/cache" "$GODOT_BIN" "$@"
+}
 mkdir -p "$WORK/stage"
 if [ $WORKTREE = 1 ]; then
   (cd "$REPO" && git ls-files -z --cached --others --exclude-standard launcher LICENSE NOTICE | tar --null -T - -cf -) | tar -x -C "$WORK/stage"
@@ -135,9 +141,10 @@ info["local_trial"] = official == "" or keys != official.split(",") or nightly !
 open(path, "w", encoding="utf-8").write(json.dumps(info, indent=2, sort_keys=True) + "\n")
 EOF
 python3 "$REPO/tools/release/audit_package.py" "$P" >/dev/null || { python3 "$REPO/tools/release/audit_package.py" "$P"; fail "the staged launcher failed the audit"; }
-"$GODOT_BIN" --headless --path "$P" --import >"$WORK/import1.log" 2>&1 || true
-"$GODOT_BIN" --headless --path "$P" --import >"$WORK/import2.log" 2>&1 || { tail -20 "$WORK/import2.log"; fail "godot --import"; }
-for p in ${PLATFORMS//,/ }; do
+run_godot --headless --path "$P" --import >"$WORK/import1.log" 2>&1 || true
+run_godot --headless --path "$P" --import >"$WORK/import2.log" 2>&1 || { tail -20 "$WORK/import2.log"; fail "godot --import"; }
+platform_names() { # <platform>: sets the names of its package
+  p=$1
   case "$p" in
     linux) preset="Linux x64"; exe="OpenBFMELauncher.x86_64"; ext="tar.gz"; suffix="linux-x64"; start="./OpenBFMELauncher.x86_64" ;;
     windows) preset="Windows x64"; exe="OpenBFMELauncher.exe"; ext="zip"; suffix="windows-x64"; start="OpenBFMELauncher.exe" ;;
@@ -146,9 +153,9 @@ for p in ${PLATFORMS//,/ }; do
   esac
   name="openbfme-launcher-$VERSION-$suffix"
   dir="$WORK/$name"
-  mkdir -p "$dir"
-  "$GODOT_BIN" --headless --path "$P" --export-release "$preset" "$dir/$exe" >"$WORK/export-$p.log" 2>&1 \
-    || { tail -30 "$WORK/export-$p.log"; fail "export $preset"; }
+}
+finish_package() { # <platform>: checks its export, adds the package's other files, audits and archives it (each platform in its own folder)
+  platform_names "$1"
   if [ "$p" = macos ]; then
     [ -f "$dir/$exe/Contents/MacOS/OpenBFME Launcher" ] || { tail -30 "$WORK/export-$p.log"; fail "export $preset did not produce $exe"; }
     LAUNCHER_BINARY="$dir/$exe/Contents/MacOS/OpenBFME Launcher"
@@ -212,4 +219,18 @@ EOF
   python3 "$REPO/tools/release/make_archive.py" "$dir" "$OUT/$name.$ext" --mtime "$MTIME" || fail "archive $name"
   python3 "$REPO/tools/release/audit_package.py" --release "launcher-$release_platform" "$OUT/$name.$ext" || fail "$name.$ext failed the launcher allowlist"
   echo "LAUNCHER PACKAGE $OUT/$name.$ext"
+}
+# the exports one after the other (they share the project's import cache), each package finished while the next one is exported
+jobs=()
+for p in ${PLATFORMS//,/ }; do
+  platform_names "$p"
+  mkdir -p "$dir"
+  run_godot --headless --path "$P" --export-release "$preset" "$dir/$exe" >"$WORK/export-$p.log" 2>&1 \
+    || { tail -30 "$WORK/export-$p.log"; fail "export $preset"; }
+  start_job "$WORK/finish-$p.log" finish_package "$p"
+  jobs+=("$JOB $WORK/finish-$p.log")
+done
+for j in "${jobs[@]}"; do
+  wait_job "${j%% *}" || { cat "${j#* }"; fail "a package failed (above)"; }
+  cat "${j#* }"
 done

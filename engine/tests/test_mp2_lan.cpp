@@ -1063,6 +1063,7 @@ TEST_CASE("mp2 lan (review): a flag byte other than 0 / 1 is an error in every m
 	client.requestGameJoinDirect(fakeAddress);
 	NetByteWriter deny = header(LANMessageType::JOIN_DENY, u"Fake");
 	deny.u8(200);
+	deny.str("rotwk");
 	refusedByClient(deny, "join deny reason 200");
 	// ---- the START's network-slot flags
 	LobbyStart start;
@@ -1077,6 +1078,79 @@ TEST_CASE("mp2 lan (review): a flag byte other than 0 / 1 is an error in every m
 	bytes[bytes.size() - (size_t)start.game.game.serializedSlotCount() * 7] = 7; // slot 0's network flag (u8 flag, u32 ip, u16 port per slot)
 	CHECK(!LANLobby::decodeStart(bytes, out, &error));
 	CHECK(error.find("not 0 / 1") != std::string::npos);
+}
+
+TEST_CASE("mp2 lan: the host refuses a start position its game does not offer and keeps the request's other fields (RW 0x64A31E, RW 0x975D3F)")
+{
+	LANAPI::Options o;
+	o.lobbyPortBase = (std::uint16_t)(testPortBase() + 24);
+	o.lobbyPorts = 8;
+	o.broadcast = false;
+	o.extraTargets = { 0x7F000001u };
+	o.playerTemplateCount = 12;
+	o.colorCount = 10;
+	o.warRegionCount = [](const std::string &) { return 40; };
+	o.startPositionValid = [](const SkirmishGameInfo &info, int position) { return info.warOfTheRing() ? info.scenario == "First" || position == 30 : position < 4; };
+	const ProfileIdentity profile = profileFor("");
+	std::string error;
+	LANAPI host(profile, u"Host", o), join(profile, u"Joiner", o);
+	REQUIRE_MESSAGE(host.open(&error), error);
+	REQUIRE_MESSAGE(join.open(&error), error);
+	std::uint64_t clock = 1000;
+	auto run = [&](int ticks) {
+		for (int i = 0; i < ticks; ++i)
+		{
+			clock += 20;
+			host.update(clock);
+			join.update(clock);
+			NetSleepMilliseconds(1);
+		}
+	};
+	host.requestGameCreate(hostedGame());
+	join.requestGameJoinDirect({ 0x7F000001u, host.lobbyPort() });
+	run(40);
+	REQUIRE(join.currentGame());
+	auto slot = [&]() -> const SkirmishGameSlot & { return host.currentGame()->info.slots[1]; };
+	const int K = LANAPI::kKeep;
+	join.requestSlotOptions(3, 2, K, 1);
+	run(20);
+	REQUIRE(slot().startPos == 1);
+	// open play: the map has four starts
+	auto refusals = [&] { return std::count_if(host.log().begin(), host.log().end(), [](const std::string &l) { return l.find("does not offer") != std::string::npos; }); };
+	const size_t errors = host.errors().size();
+	join.requestSlotOptions(4, K, K, 6);
+	run(20);
+	CHECK(refusals() == 1);
+	CHECK(slot().playerTemplate == 4);
+	CHECK(slot().color == 2);
+	CHECK(slot().startPos == 1);
+	// a War of the Ring: the region belongs to the scenario before
+	SkirmishGameInfo war = host.currentGame()->info;
+	war.gameMode = 1;
+	war.scenario = "First";
+	REQUIRE(host.hostSetOptions(war));
+	join.requestSlotOptions(K, K, K, 12);
+	run(20);
+	REQUIRE(slot().startPos == 12);
+	war = host.currentGame()->info;
+	war.scenario = "Second";
+	war.slots[1].startPos = -1;
+	REQUIRE(host.hostSetOptions(war));
+	join.requestSlotOptions(5, K, K, 12);
+	run(20);
+	CHECK(refusals() == 2);
+	CHECK(slot().playerTemplate == 5);
+	CHECK(slot().startPos == -1);
+	CHECK(join.currentGame()->info.slots[1].startPos == -1);
+	// a region of the new scenario, and none (random), are taken
+	join.requestSlotOptions(K, K, K, 30);
+	run(20);
+	CHECK(slot().startPos == 30);
+	join.requestSlotOptions(K, K, K, -1);
+	run(20);
+	CHECK(slot().startPos == -1);
+	CHECK(refusals() == 2);
+	CHECK(host.errors().size() == errors); // a headless host leaves the lobby at an error
 }
 
 TEST_CASE("mp2 lan (review): every field of a slot request is kKeep, -1 or within its range, else the host refuses the request with an error and keeps "
@@ -1881,7 +1955,7 @@ TEST_CASE("ownerfix2 lan: a joiner's handicap reaches the host and every player 
 
 TEST_CASE("ownerfix2 lan: the protocol versions moved with the handicap layouts (LANAPI 3, LANLobby 4); the previous versions and the four-field slot request are refused by name")
 {
-	CHECK(LANAPI::kProtocolVersion == 9); // 9: MTU-safe LAN message fragmentation; 8: Command Point Scaling; WOTR2: 7 the save answers' request serial; milestone 8 step 4: 6 / 10 the resume fields
+	CHECK(LANAPI::kProtocolVersion == 10); // 10: a join deny names the host's game edition; 9: MTU-safe LAN message fragmentation; 8: Command Point Scaling; WOTR2: 7 the save answers' request serial; milestone 8 step 4: 6 / 10 the resume fields
 	CHECK(LANLobby::kVersion == 14); // (5, 7, 9, 11, and 13 were extended STARTs: never a lobby version)
 	// a START of the previous lobby version (3: the GameInfo without the handicaps) is refused by its version byte, before any GameInfo is read
 	LobbyStart start;
@@ -1938,7 +2012,7 @@ TEST_CASE("ownerfix2 lan: the protocol versions moved with the handicap layouts 
 	size_t errors = host.errors().size();
 	deliver(oldJoin);
 	REQUIRE(host.errors().size() == errors + 1);
-	CHECK(host.errors().back().rfind("a LAN lobby message of version 2 (this build speaks 9) from ", 0) == 0);
+	CHECK(host.errors().back().rfind("a LAN lobby message of version 2 (this build speaks 10) from ", 0) == 0);
 	CHECK_FALSE(host.currentGame()->info.slots[1].isHuman());
 	NetByteWriter join = header(LANAPI::kProtocolVersion, LANMessageType::REQUEST_JOIN);
 	join.str(profile.digest);

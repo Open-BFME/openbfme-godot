@@ -103,7 +103,9 @@ public:
 	// and leave vote name their save request (MSG_LW_OPENBFME_SAVE / MSG_LW_REQUEST_ENDGAME): a build without it is kept out of the lobby;
 	// 8: OpenBFME's opt-in Command Point Scaling flag;
 	// 9: MTU-safe LAN message fragmentation (LANMessageType::FRAGMENT, <= 1,200 bytes on the wire)
-	static constexpr std::uint8_t kProtocolVersion = 9;
+	// 10 (EDITION-1): JOIN_DENY names the host's game edition after the reason. OpenBFME's own field: Zero Hour's denial (LANAPI.h LANMessage
+	// GameNotJoined) holds the game's name, the two addresses and the reason, RET_CRC_MISMATCH for another exe or INI
+	static constexpr std::uint8_t kProtocolVersion = 10;
 	static constexpr size_t kMaxWireDatagramBytes = 1200; ///< MTU-safe UDP datagram budget (also below macOS's 9,216-byte maxdgram default)
 	enum ReturnType // ZH LANAPIInterface::ReturnType
 	{
@@ -142,6 +144,10 @@ public:
 		// WOTR2 milestone 8: a War of the Ring's start positions are region indices (RW 0x9759BB): the scenario's region count (-1: no such scenario).
 		// A lobby without it refuses every War of the Ring game
 		std::function<int(const std::string &scenario)> warRegionCount;
+		// RW 0x64A31E -> RW 0x8401C8 -> RW 0x975D3F: the host's setup says whether a player may take the start position it asks for in this game (a start of
+		// the map; in a War of the Ring a region its scenario starts players in). A refused one leaves the slot's start position, the request's other
+		// fields hold. Without it (retail: no setup screen) every free position is taken
+		std::function<bool(const SkirmishGameInfo &info, int position)> startPositionValid;
 		// WOTR2 milestone 8 (step 4): a resumed LAN war (GameInfo::resumeSave): "" when this player has the save of that identity and it loads with that
 		// state hash (RotWK's joiners look their copy up by the MD5, RW 0x81869B), else why not (without the player's name: the host adds it). A lobby
 		// without it answers every resumed war "this game cannot look for saved wars"
@@ -169,7 +175,7 @@ public:
 		ReturnType ret = RET_OK;
 		int slot = -1;
 		bool flag = false;
-		std::u16string name, text;
+		std::u16string name, text; ///< GameJoin: `text` says why when the host's game edition is not ours (EDITION-1), else empty
 	};
 
 	LANAPI(const ProfileIdentity &profile, const std::u16string &name, const Options &options);
