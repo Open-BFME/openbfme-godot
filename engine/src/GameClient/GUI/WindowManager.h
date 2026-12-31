@@ -132,7 +132,7 @@ public:
 	// an instant hide re-applies the remembered mode first
 	void hideBackground(bool instant);
 	// WindowManager::update with the elapsed time already measured (the caller owns the clock).
-	void update(int elapsedMs);
+	void update(int elapsedMs, bool enhancedPacing = false);
 
 	Apt &apt() { return *m_apt; }
 	ShellServices &services() { return m_services; }

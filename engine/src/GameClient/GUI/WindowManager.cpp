@@ -178,7 +178,7 @@ bool WindowManager::hasActiveGadgets() const
 	return m_gadgetLayer != nullptr && m_gadgetLayer->hasActiveContent();
 }
 
-void WindowManager::update(int elapsedMs)
+void WindowManager::update(int elapsedMs, bool enhancedPacing)
 {
 	// WindowManager::update, retail 0x0046E850 (WindowManager_update.cpp)
 	if (m_pendingShellPop)
@@ -211,11 +211,11 @@ void WindowManager::update(int elapsedMs)
 	}
 	refreshFocus();
 	m_lastElapsedMs = elapsedMs; // lane UI-4
-	int elapsed = elapsedMs;
-	if (elapsed > 60)
-	{
-		elapsed = 60;
-	}
+	// Original uses the retail 60 ms clamp. Enhanced-only: let the movie
+	// advance up to four authored steps on a slow frame. Never replay an
+	// unbounded stall or run shell/input listeners once per missed frame.
+	const int frameMs = enhancedPacing ? m_apt->msPerFrame() : 0;
+	int elapsed = std::min(elapsedMs, frameMs > 0 ? 4 * std::min(frameMs, 250) : 60);
 	if (m_minFrameTime && elapsed < 34)
 	{
 		elapsed = 34;
