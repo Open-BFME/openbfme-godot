@@ -17,6 +17,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/RepulsorHelper.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ScriptEngine/ScriptActions.h"
@@ -257,6 +258,13 @@ TEST_CASE("repulsors: a townsman with his RepulsorHelper is saved and loaded, fr
 	REQUIRE_NOTHROW(man->xfer(load));
 	CHECK(load.atEnd());
 	CHECK(man->testStatus(OBJECT_STATUS_REPULSOR));
+	// a save made when the helper was still the shell loads: the same bytes
+	ObjectHelperShell shell(man, "RepulsorHelper", "ModuleTag_RepulsorHelper");
+	RepulsorHelper helper(man);
+	XferSave old, own;
+	shell.xfer(old);
+	helper.xfer(own);
+	CHECK(own.data() == old.data());
 }
 
 TEST_CASE("repulsors: NAMED_SET_REPULSOR and TEAM_SET_REPULSOR (RW 0x7BF941, 0x7BF964) make a unit or a team frightening, and end it")

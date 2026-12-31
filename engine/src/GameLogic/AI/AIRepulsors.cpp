@@ -13,7 +13,6 @@
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectTemplateInfo.h"
-#include "GameLogic/SnapshotXfer.h"
 #include "GameLogic/System/InvisibilityManager.h"
 
 namespace
@@ -84,8 +83,7 @@ void AIMoveAwayFromRepulsorsState::crcPersistent(StateHasher &hasher) const
 
 void RepulsorHelper::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
-	ObjectHelperShell::xfer(x);
+	ObjectHelperShell::xfer(x); // nothing of its own and no version: the block of saves from before this class
 }
 
 void AIMoveAwayFromRepulsorsState::xfer(Xfer &x)
