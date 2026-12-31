@@ -53,6 +53,7 @@
 #include "GameLogic/BitFlags.h"
 #include "GameLogic/Damage.h"
 #include "Common/Player.h"
+#include "Common/Prefetch.h"
 #include "Common/Upgrade.h"
 
 #include <array>
@@ -470,6 +471,15 @@ public:
 	BodyModuleInterface *getBodyModule() const { return m_body; }
 	ContainModuleInterface *getContain() const { return m_contain; }
 	AIUpdateInterface *getAIUpdateInterface() const { return m_ai; }
+	// lane UBER-MT: asks the cache for the lines the horde and AI passes read of an object they will come to soon (a hint: no value is read)
+	void prefetch() const
+	{
+		OPENBFME_PREFETCH(getPosition());
+		OPENBFME_PREFETCH(&m_status);
+		OPENBFME_PREFETCH(&m_ai);
+		OPENBFME_PREFETCH(&m_containedBy);
+		OPENBFME_PREFETCH(&m_modelCondition);
+	}
 	// lane UBER-2B: the modules whose getCollide answers, in module order (ObjectCollide::onCollide walked every module per contact pair: 4% of a 10k battle)
 	const std::vector<CollideModuleInterface *> &collideModules() const { return m_collideModules; }
 	// what the collision manager tells of a contact, in module order (BehaviorModule::getContact: the same modules, the AI and a projectile)

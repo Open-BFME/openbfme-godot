@@ -224,6 +224,7 @@ public:
 	// slots whose condition changed (the model conditions: ordered client events), in the pass, in list order. update is compute then apply
 	void computeWeaponStatusConditions(std::array<int, WEAPONSLOT_COUNT> &cond);
 	void applyWeaponStatusConditions(const std::array<int, WEAPONSLOT_COUNT> &cond);
+	bool weaponStatusConditionsChange(const std::array<int, WEAPONSLOT_COUNT> &cond) const; ///< lane UBER-MT: applyWeaponStatusConditions would do something
 	// RW 0x69036C Object::setFiringConditionForCurrentWeapon (lane PROJ-2): the current slot's FIRING conditions (RW 0x6C83FD(slot, 1), the slot's other weapon
 	// conditions cleared, RW 0x6C84C9) set at once, without touching the cached condition of RW 0x68E197; the fire state calls it right before the shot
 	void setFiringConditionForCurrentWeapon();

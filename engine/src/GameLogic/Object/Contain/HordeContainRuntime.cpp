@@ -135,6 +135,18 @@ void HordeContain::setMeleeEngaged(bool on)
 	}
 }
 
+void HordeContain::prepareUpdate()
+{
+	if (!m_meleeEngaged)
+	{
+		prepareMemberDestinations();
+	}
+	else if (HordeAIUpdate *hai = m_movementEnabled ? dynamic_cast<HordeAIUpdate *>(getObject()->getAIUpdateInterface()) : nullptr)
+	{
+		hai->prepareMelee();
+	}
+}
+
 UpdateSleepTime HordeContain::update()
 {
 	if (!m_movementEnabled)

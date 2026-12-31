@@ -46,6 +46,7 @@
 
 #pragma once
 #include "GameClient/ProjectedShadowManager.h"
+#include "Common/StateHashRuns.h"
 #include "Common/TextureSwap.h"
 
 #include "GameLogic/LivingWorld/LivingWorldBattleTags.h"
@@ -114,6 +115,11 @@ class SkirmishAIManager;
 class ShroudManager;
 class PartitionManager;
 class CollisionManager;
+class ParallelUpdate; // lane UBER-MT
+namespace EvaDamage
+{
+class ScanMemory; // lane UBER-MT
+}
 class EmotionWorld;
 class ScriptEngine;
 class GameState;
@@ -609,6 +615,14 @@ public:
 	// (a view: the hot callers pass literals, and a noted text is found without building a std::string)
 	void noteStop(std::string_view text)
 	{
+		if (t_deferredStops) // lane UBER-MT: a chunk of the job pool keeps its lines for the logic thread
+		{
+			if (t_deferredStops->empty() || t_deferredStops->back() != text)
+			{
+				t_deferredStops->emplace_back(text);
+			}
+			return;
+		}
 		// performance (diagnostics only): hot callers note the same literal every frame (eight times per stepping amoeba member); a text seen before is
 		// found by its address and its content confirmed, instead of two ordered-tree walks over keys of ~250 characters. The ordered maps are never
 		// cleared, so the kept iterator stays valid
@@ -765,6 +779,8 @@ public:
 	void setSimulationProfile(SimulationProfile p) { m_simulationProfile = p; }
 	SimulationProfile simulationProfile() const { return m_simulationProfile; }
 	bool uber() const { return m_simulationProfile == SimulationProfile::Uber; }
+	ParallelUpdate &parallelUpdate() { return *m_parallelUpdate; } ///< lane UBER-MT
+	EvaDamage::ScanMemory &evaScans() { return *m_evaScans; }      ///< lane UBER-MT (Enhanced only; the client's, not state)
 	// lane BFME2MODE-0 (AGENTS.md, docs/EDITIONS.md): the game edition, decided by the mounted data (Common/GameEdition.h isBfme2Data) when the game loads.
 	// The one accessor every edition variant reads (per system, e.g. SkirmishAI/SkirmishAIEditionRules.h); not hashed in Phase 0 (the data identity already
 	// differs between the editions)
@@ -1012,10 +1028,10 @@ public:
 	typedef std::function<void(StateHasher &)> StateHashContributor;
 	// returns a token for removeStateHashContributor (the contributor's owner removes it when it goes first)
 	// `name` (lane MP-1) labels the contributor's section of the desync report's per-subsystem breakdown ("" = "contributor N")
-	int addStateHashContributor(StateHashContributor c, std::string name = std::string())
+	int addStateHashContributor(StateHashContributor c, std::string name = std::string(), const StateHashRuns *runs = nullptr)
 	{
 		const int token = ++m_nextListenerToken;
-		m_hashContributors.push_back(HashContributor{ token, std::move(c), std::move(name) });
+		m_hashContributors.push_back(HashContributor{ token, std::move(c), std::move(name), runs });
 		return token;
 	}
 	void removeStateHashContributor(int token)
@@ -1154,6 +1170,12 @@ private:
 	void prepareWeaponStatusWork(const std::vector<UpdateModule *> &vec); // lane PERF-WS: the final list's conditions on the logic job pool
 	void migrateForeverModules(int vectorIndex);
 	void endOfFrameObjectChecks();
+	void endOfFrameObjectCheck(Object &obj); ///< of one object
+	// lane UBER-MT: the Enhanced frame's work on the logic job pool; asked only when uber()
+	friend class ParallelUpdate;
+	std::unique_ptr<ParallelUpdate> m_parallelUpdate;
+	std::unique_ptr<EvaDamage::ScanMemory> m_evaScans;
+	static inline thread_local std::vector<std::string> *t_deferredStops = nullptr; ///< ParallelUpdate::StopScope
 	void buildPhaseWorkTable();
 	void removeUpdateModule(UpdateModule *u);
 
@@ -1215,10 +1237,11 @@ private:
 	// lane UBER-1: the Uber profile's "objects" section: every object's own hash on the logic job pool, then (count, id, hash) in list order
 	void hashObjectsUber(StateHasher &x) const;
 	void chainObjectsUber(StateHasher &x) const;
+	void gatherHashObjects() const;
 	size_t listHashObjects() const;
 	static constexpr size_t kHashObjectsPerJob = 64;
 	mutable std::vector<const Object *> m_uberHashObjects;  ///< scratch of hashObjectsUber (the logic owner thread only)
-	mutable std::vector<std::uint32_t> m_uberHashValues;
+	mutable std::vector<std::pair<ObjectID, std::uint32_t>> m_uberHashValues; ///< scratch: each of those objects' id and hash (hashObjectsUber)
 	// lane PERF-HD: the Faithful hash's tapes (StateHasher recording): one per section, one per object (kept between frames for their capacity)
 	void hashObjectsTaped(StateHasher &x) const;
 	void gatherObjectTapes() const;
@@ -1229,6 +1252,7 @@ private:
 		int token;
 		StateHashContributor fn;
 		std::string name;
+		const StateHashRuns *runs = nullptr;
 	};
 	std::vector<ExtraHooks> m_extraWorldHooks;
 	std::vector<HashContributor> m_hashContributors;
@@ -1301,6 +1325,7 @@ private:
 		UpdateModule *module = nullptr;
 		ObjectWeapons *weapons = nullptr;
 		std::array<int, 6> cond{};
+		bool settled = false; ///< lane UBER-MT (Enhanced): no condition to change: the pass goes past the module
 	};
 	std::vector<WeaponStatusWork> m_weaponStatusWork;
 	unsigned long long m_weaponStatusSerialFrames = 0; ///< lane PERF-WS: frames the pre-pass was discarded (Report::weaponStatusSerialFrames)

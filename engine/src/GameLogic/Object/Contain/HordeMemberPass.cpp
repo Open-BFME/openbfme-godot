@@ -24,6 +24,7 @@
 // ported; the slot's kind-1 reservation (RW 0x68B399 -> 0x8E2615, S-164) is not made. Lane SMOOTH-3: the near arm is RotWK's (RW 0x874F09 .. 0x8751C1), not
 // BFME1's: turn first, snap only while the horde stands, no walk to a free cell (that walk is the BFME1 hub's block 22).
 
+#include "Common/Prefetch.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/Combat/CombatLineOfSight.h"
 #include "GameLogic/Combat/CombatQueries.h"
@@ -44,6 +45,7 @@
 #include "GameLogic/SimMath.h"
 
 #include <cmath>
+#include <cstring>
 
 namespace
 {
@@ -621,8 +623,83 @@ bool HordeContain::adjustMemberDestination(Object &member, Coord3D &dest) const
 	{
 		return true;
 	}
-	const PathfindLocomotorInfo info = ai->locomotorInfo();
+	if (takePreparedDestination(member, dest))
+	{
+		ai->world().pathfinder().setIgnoreObstacleID(PATHFIND_INVALID_ID); // as adjustHordeMemberDestination leaves it
+		return true;
+	}
+	const PathfindLocomotorInfo info = ai->locomotorInfo(false);
 	return ai->world().pathfinder().adjustHordeMemberDestination(ai->adapter(), info, hordeAi->adapter(), &dest);
+}
+
+void HordeContain::prepareMemberDestinations()
+{
+	Object *horde = getObject();
+	AIUpdateInterface *hordeAi = horde->getAIUpdateInterface();
+	m_preparedDestinations.clear();
+	// update runs the member pass for a horde that moves or is dirty; a unit's geometry not asked for yet is a cache filled on first use: left to the pass
+	if (!hordeAi || m_garrisoned || !(m_dirty || hordeAi->isMoving()) || !hordeAi->world().mapReady() || isScalingWall() || !hordeAi->adapter().cachedGeometry())
+	{
+		return;
+	}
+	HordeContainCore::Placement owner;
+	owner.position = *horde->getPosition();
+	owner.angle = horde->getOrientation();
+	owner.computeTrig();
+	const bool moving = hordeAi->isMoving();
+	for (Object *m : m_members)
+	{
+		if (!m || m->isDestroyed() || m_core->slotOf(m->getID()) < 0)
+		{
+			continue;
+		}
+		// the members memberOrder sends to their slot by adjustMemberDestination
+		AIUpdateInterface *ai = m->getAIUpdateInterface();
+		if (!ai || ai->isStateActive() || hasKind(*m, bits().machine) || !ai->adapter().cachedGeometry() ||
+			(ai->mover().goalType() == AIGOAL_EXPLICIT_WITH_PATH && ai->mover().path()))
+		{
+			continue;
+		}
+		const Coord3D slot = m_core->getSlotWorldPos(m->getID(), owner, nullptr);
+		if (moving && m_data->horde.m_useSlowHordeMovement && isMemberAheadOfSlot(*m, slot))
+		{
+			continue; // it waits
+		}
+		PreparedDestination p{ m->getID(), (int)ai->adapter().getLayer(), slot, slot };
+		hordeAi->world().pathfinder().hordeMemberDestination(ai->adapter(), ai->locomotorInfo(false), hordeAi->adapter(), &p.dest);
+		m_preparedDestinations.push_back(p);
+	}
+	m_preparedDestinationsFrame = horde->logic().getFrame();
+	m_preparedHordePosition = owner.position;
+	m_preparedHordeLayer = (int)hordeAi->adapter().getLayer();
+}
+
+bool HordeContain::takePreparedDestination(const Object &member, Coord3D &dest) const
+{
+	// enhanced-only (lane UBER-MT): the cells are those of the start of the list's pass (a gate or a wall that changes during it counts from the next frame)
+	const Object *horde = getObject();
+	if (!horde->logic().uber() || m_preparedDestinations.empty() || m_preparedDestinationsFrame != horde->logic().getFrame())
+	{
+		return false;
+	}
+	const auto same = [](const Coord3D &a, const Coord3D &b) { return std::memcmp(&a, &b, sizeof(Coord3D)) == 0; };
+	if (!same(m_preparedHordePosition, *horde->getPosition()) || m_preparedHordeLayer != (int)horde->getAIUpdateInterface()->adapter().getLayer())
+	{
+		return false;
+	}
+	for (const PreparedDestination &p : m_preparedDestinations)
+	{
+		if (p.member == member.getID())
+		{
+			if (!same(p.slot, dest) || p.memberLayer != (int)member.getAIUpdateInterface()->adapter().getLayer())
+			{
+				return false;
+			}
+			dest = p.dest;
+			return true;
+		}
+	}
+	return false;
 }
 
 float HordeContain::worstMemberSlotError() const
@@ -677,8 +754,22 @@ bool HordeContain::runMemberPass()
 	Object *scarer = m_scarer != INVALID_ID ? horde->logic().findObjectByID(m_scarer) : nullptr;
 	const std::vector<Object *> passMembers(m_members.begin(), m_members.end()); // endQuarrel (below) does not change the list; the copy keeps the walk independent of it
 	const HordeAIUpdate *meleeHai = m_meleeEngaged ? dynamic_cast<const HordeAIUpdate *>(hordeAi) : nullptr;
-	for (Object *m : passMembers)
+	for (size_t i = 0; i < passMembers.size(); ++i)
 	{
+		// performance (every profile, a hint alone): each member is a handful of cache misses, asked for a few members early (its AI once the object has come)
+		if (i + 5 < passMembers.size() && passMembers[i + 5])
+		{
+			passMembers[i + 5]->prefetch();
+		}
+		if (i + 2 < passMembers.size() && passMembers[i + 2])
+		{
+			const char *soon = reinterpret_cast<const char *>(passMembers[i + 2]->getAIUpdateInterface());
+			for (int line = 0; soon && line < 4; ++line)
+			{
+				OPENBFME_PREFETCH(soon + 64 * line);
+			}
+		}
+		Object *m = passMembers[i];
 		if (!m || m->isDestroyed() || m_core->slotOf(m->getID()) < 0)
 		{
 			continue; // a member without a slot stands where creation put it (S-149)
@@ -922,7 +1013,7 @@ void HordeContain::moveHub(Object &member, const Coord3D &destIn, float orientat
 		if (l->getTemplate().m_zAxisBehavior != Z_FLOATING_Z)
 		{
 			q.z = oldPosition.z;
-			if (world.mapReady() && pf.validMovementPosition(&a->adapter(), a->locomotorInfo(), a->adapter().getLayer(), &q))
+			if (world.mapReady() && pf.validMovementPosition(&a->adapter(), a->locomotorInfo(false), a->adapter().getLayer(), &q))
 			{
 				q.z = a->layerHeightAt(q.x, q.y); // TheTerrainLogic at the member's layer (lane WALL-1: a wall top's or a ramp's height; the terrain on the ground)
 			}

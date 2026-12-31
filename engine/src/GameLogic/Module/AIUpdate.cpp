@@ -1884,7 +1884,18 @@ LocomotorHost &AIUpdateInterface::locomotorHost()
 	return *m_locoHost;
 }
 
-PathfindLocomotorInfo AIUpdateInterface::locomotorInfo() const
+void AIUpdateInterface::prefetchUpdate() const
+{
+	getObject()->prefetch();
+	const char *mover = reinterpret_cast<const char *>(m_mover.get()), *machine = reinterpret_cast<const char *>(m_machine.get());
+	for (int line = 0; line < 3; ++line)
+	{
+		OPENBFME_PREFETCH(mover + 64 * line);
+		OPENBFME_PREFETCH(machine + 64 * line);
+	}
+}
+
+PathfindLocomotorInfo AIUpdateInterface::locomotorInfo(bool withSpeed) const
 {
 	PathfindLocomotorInfo info;
 	if (m_curLocomotor)
@@ -1902,7 +1913,7 @@ PathfindLocomotorInfo AIUpdateInterface::locomotorInfo() const
 		info.present = true;
 		info.fastTurnRadius = t.m_fastTurnRadius;
 		info.slowTurnRadius = t.m_slowTurnRadius;
-		info.fasterThanQuarterSpeed = m_curLocomotor->isFasterThanQuarterSpeed(*m_locoHost); // the host is made with the module (the constructor)
+		info.fasterThanQuarterSpeed = withSpeed && m_curLocomotor->isFasterThanQuarterSpeed(*m_locoHost); // the host is made with the module (the constructor)
 		info.canReverse = t.m_appearance == LOCO_WHEELS_FOUR && t.m_canMoveBackwards != 0;
 		info.maxTurnWithoutReform = t.m_maxTurnWithoutReform;
 		info.turnThresholdHS = t.m_turnThresholdHighSpeed;

@@ -32,6 +32,7 @@
 #include "Common/PlayerList.h"
 #include "GameLogic/Module/HeroAbilityModules.h"
 #include "GameLogic/Object/PartitionManager.h"
+#include "GameLogic/ParallelUpdate.h"
 #include "GameLogic/System/EmotionSystem.h"
 #include "GameLogic/System/ShroudManager.h"
 #include "GameLogic/Module/UpgradeModule.h"
@@ -436,6 +437,7 @@ void Object::buildModules()
 
 void Object::reactToTransformChange(const Coord3D *oldPos, float)
 {
+	m_logic.partition().markMoved(*this);
 	bool pathCellChanged = false;
 	if (m_ai)
 	{
@@ -674,6 +676,7 @@ void Object::setGeometryActive(const std::string &name, bool on)
 	if (changed)
 	{
 		++m_geometryVersion;
+		m_logic.partition().markMoved(*this);
 	}
 }
 
@@ -689,6 +692,7 @@ void Object::setGeometryInfoFrom(const Object &from)
 	m_geometrySource = source == getTemplate() ? nullptr : source;
 	m_geometryActive = from.m_geometryActive;
 	++m_geometryVersion;
+	m_logic.partition().markMoved(*this);
 	m_ownGeometry.reset();
 	geometryChanged(false); // RW 0x68B244(0)
 }
@@ -2186,6 +2190,7 @@ void Object::attemptDamage(DamageInfo &info)
 	if (info.m_input.m_delay > 0.0f)
 	{
 		m_pendingDamage.push_back(PendingDamage{ info }); // RW 0x695031: appended
+		m_logic.parallelUpdate().pendingDamageAdded(*this); // lane UBER-MT
 		return;
 	}
 	doAttemptDamage(info);
@@ -2227,7 +2232,7 @@ void Object::doAttemptDamage(DamageInfo &info)
 				// the scan (EvaDamageNotice.h; reads only), the rest is the client's (ClientEvent::EVA_DAMAGED)
 				if (notifyDrawable && m_client && owner == m_logic.players().getLocalPlayer())
 				{
-					m_client->evaDamaged(*this, EvaDamage::makeNotice(m_logic, *this, info, *owner));
+					m_client->evaDamaged(*this, EvaDamage::makeNotice(m_logic, *this, info, *owner, m_logic.uber() ? &m_logic.evaScans() : nullptr));
 				}
 			}
 			// RW 0x67B78C: the HERO effect is outside ShouldPlayUnderAttackEva and the radar-list gate.

@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include "GameLogic/ObjectTypes.h"
+
 class Object;
 struct Coord3D;
 
@@ -45,10 +47,15 @@ struct PairFacts
 	bool deadOrHorde = false;          ///< as `other` of SquishCollide: effectively dead or HORDE
 	bool squishInert = false;          ///< as `self` of SquishCollide: effectively dead or its physics motion disabled
 	int crusher = 0, crushable = 0;    ///< ObjectCrush::crusherLevel / crushableLevel
+	bool crushesAllies = false;        ///< lane UBER-MT: as `other` of SquishCollide: rampaging, fleeing off the map, charging or CrushAllies (no enemy test)
 	bool meleeHorde = false;           ///< contained by a horde whose HordeAIUpdate has a melee target (HordeMemberCollide acts only then)
+	bool meleeSettled = false;         ///< lane UBER-MT: and that horde is in its current melee with the target: only the target itself still matters
+	ObjectID id = INVALID_ID, meleeTarget = INVALID_ID; ///< lane UBER-MT: the object, and its horde's melee target
 };
 PairFacts pairFacts(Object &obj);
 // true when the collide modules of neither object can act on the other, as the facts describe them (SquishCollide: no crush either way; HordeMemberCollide:
-// no melee horde, or both in the same container, where its tests repeat one that already failed)
-bool pairIsInert(const PairFacts &a, const PairFacts &b);
+// no melee horde, a horde already in its melee and an other that is not the target, or both in the same container, where its tests repeat one that already
+// failed)
+// `aHatesB` / `bHatesA`: the one takes the other for an enemy (Object::getRelationship)
+bool pairIsInert(const PairFacts &a, const PairFacts &b, bool aHatesB = true, bool bHatesA = true);
 } // namespace ObjectCollide
