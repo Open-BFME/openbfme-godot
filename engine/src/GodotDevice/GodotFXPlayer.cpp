@@ -1008,7 +1008,7 @@ void FXPlayer::warm_shaders(ShaderWarmup &out)
 		layout.uv2 = uv2;
 		out.add(material, layout, instancing, false);
 	};
-	if (m_heat) add(heatShader(), ShaderWarmup::MULTI_COLORED, false, true, true);
+	if (m_heat == ParticleDrawBuilder::Heat::Enabled) add(heatShader(), ShaderWarmup::MULTI_COLORED, false, true, true);
 	std::set<std::array<int, 3>> done; // kind, shader, ground
 	const FXParticleSystemTemplateStore &store = m_playback->particles().templates();
 	for (const std::string &name : store.templateNames())
@@ -1196,8 +1196,7 @@ void FXPlayer::rebuild()
 	m_built = true;
 	m_buildDirty = false;
 	const auto t0 = std::chrono::steady_clock::now();
-	std::vector<DrawBatch> batches = m_builder->build(m_playback->particles(), cam,
-		m_heat ? ParticleDrawBuilder::Heat::Enabled : ParticleDrawBuilder::Heat::Disabled);
+	std::vector<DrawBatch> batches = m_builder->build(m_playback->particles(), cam, m_heat);
 	m_emitterStops = BuildEmitterBatches(m_playback->emitters(), cam, batches);
 	m_buildUs = usSince(t0);
 	if (m_summaryEnabled)

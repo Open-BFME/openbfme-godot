@@ -46,6 +46,35 @@ TEST_CASE("heat distortion: both smudge selectors bypass normal textures and res
 	CHECK(notes.front().find("S-194: SMUDGE samples only the opaque scene") == 0u);
 }
 
+TEST_CASE("Heat diagnostics keep system order and distinguish unsupported from disabled")
+{
+	const std::string system = "    Lifetime = 20 20\n    Size = 8 8\n    BurstCount = 1 1\n";
+	const auto modules = std::string(kPointOrtho) +
+		"  Update = DefaultUpdate\n    AngleZ = 0.125 0.125\n  End\n"
+		"  Alpha = DefaultAlpha\n    Alpha1 = 1 1 0\n  End\n"
+		"  Color = DefaultColor\n    Color1 = R:255 G:255 B:255 0\n  End\n";
+	Sim sim(systemText("Terrain", system + "    Type = TERRAIN_PARTICLE\n", modules)
+		+ systemText("Haze", system + "    Type = SMUDGE\n", modules));
+	sim.spawn("Terrain");
+	sim.spawn("Haze");
+	sim.step();
+	using Heat = ParticleDrawBuilder::Heat;
+	for (auto mode : { Heat::Unsupported, Heat::Enabled, Heat::Disabled })
+	{
+		RecordingRandom render(99);
+		ParticleDrawBuilder builder(render);
+		builder.build(*sim.mgr, DrawCamera(), mode);
+		const auto &notes = builder.unverified();
+		CAPTURE(static_cast<int>(mode));
+		REQUIRE_FALSE(notes.empty());
+		CAPTURE(notes.front());
+		REQUIRE(notes.size() == (mode == Heat::Disabled ? 1u : 2u));
+		CHECK(notes.front().find("S-195:") == 0u);
+		if (mode == Heat::Unsupported) CHECK(notes.back().find("S-194: this client") == 0u);
+		if (mode == Heat::Enabled) CHECK(notes.back().find("S-194: SMUDGE") == 0u);
+	}
+}
+
 TEST_CASE("Heat distortion encodes linear screen samples before tint and transparent blending")
 {
 	const auto code = FXShaderGen::HeatShader();

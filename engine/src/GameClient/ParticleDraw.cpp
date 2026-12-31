@@ -602,6 +602,8 @@ std::vector<DrawBatch> ParticleDrawBuilder::build(const ParticleSystemManager &m
 				// coordinates of the centre (RW 0x4a6bb9, BFME2 0x4a71c7).
 				m_render.real(-l.angle, l.angle);
 				const float shift = m_render.real(-2.0f * l.angle, 2.0f * l.angle);
+				if (haze.sprites.empty())
+					deferNote("S-194", "SMUDGE samples only the opaque scene; centre interpolation, edge sampling and tint are unverified against retail");
 				haze.sprites.push_back({ p.pos.x, p.pos.y, p.pos.z, l.size, 0,
 					quantize(l.r), quantize(l.g), quantize(l.b), quantize(l.a), shift });
 			}
@@ -721,7 +723,6 @@ std::vector<DrawBatch> ParticleDrawBuilder::build(const ParticleSystemManager &m
 	// drawing the other particles so smoke and flame are never painted over.
 	if (!haze.sprites.empty())
 	{
-		note("S-194", "SMUDGE samples only the opaque scene; centre interpolation, edge sampling and tint are unverified against retail");
 		normal.push_back(std::move(haze));
 	}
 	for (const Event &ev : events)
