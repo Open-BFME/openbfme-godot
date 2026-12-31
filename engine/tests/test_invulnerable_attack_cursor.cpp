@@ -31,7 +31,20 @@ TEST_CASE("Attack cursor follows temporary Snowbind immunity on an enemy structu
 	CHECK(cursor() == MouseCursorName::GenericInvalid);
 	g.hud->input().ui().setForceAttackMode(true);
 	CHECK(cursor() == MouseCursorName::GenericInvalid);
+	CHECK_FALSE(CommandAvailability::canDamage(*fighter, *target, true));
 	g.hud->input().ui().setForceAttackMode(false);
 	target->removeAttributeModifier("SpellBookSnowbind");
 	CHECK(cursor() == MouseCursorName::AttackObj);
+
+	// RW 0x6C9147: only the ordinary player order vetoes a friendly target.
+	target = g.rig.make("GondorBarracks", spot.x + 240.0f, spot.y);
+	REQUIRE(target);
+	g.step(2);
+	CHECK_FALSE(CommandAvailability::canDamage(*fighter, *target));
+	CHECK(CommandAvailability::canDamage(*fighter, *target, true));
+	g.hud->input().ui().setForceAttackMode(true);
+	CHECK(cursor() == MouseCursorName::ForceAttackObj);
+	REQUIRE(target->addAttributeModifier("SpellBookSnowbind", -1));
+	CHECK_FALSE(CommandAvailability::canDamage(*fighter, *target, true));
+	CHECK(cursor() == MouseCursorName::GenericInvalid);
 }

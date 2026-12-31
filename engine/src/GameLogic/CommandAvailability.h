@@ -82,5 +82,5 @@ bool canSiegeDeploy(const std::vector<ObjectID> &units, const Object &target);
 // the object, or a man of the horde, can have a weapon at all
 bool canAttackAnything(const Object &obj);
 // RW 0x6C8652: some weapon of the object, a man of the horde or a spawned slave damages `victim`
-bool canDamage(Object &obj, Object &victim);
+bool canDamage(Object &obj, Object &victim, bool forced = false);
 } // namespace CommandAvailability

@@ -112,13 +112,13 @@ bool CommandTranslator::areSelectedObjectsControllable() const
 	return first && !first->isDestroyed() && HudObjects::isLocallyControlled(m_ctx, *first);
 }
 
-bool CommandTranslator::selectionCanDamage(Object &victim)
+bool CommandTranslator::selectionCanDamage(Object &victim, bool forced)
 {
 	for (ObjectID id : m_ctx.ui.selected())
 	{
 		if (Object *o = m_ctx.logic.findObjectByID(id))
 		{
-			if (CommandAvailability::canDamage(*o, victim))
+			if (CommandAvailability::canDamage(*o, victim, forced))
 			{
 				return true;
 			}
@@ -127,12 +127,12 @@ bool CommandTranslator::selectionCanDamage(Object &victim)
 	return false;
 }
 
-bool CommandTranslator::attackHintBlockedByImmunity(Object &victim)
+bool CommandTranslator::attackHintBlockedByImmunity(Object &victim, bool forced)
 {
 	// The modifier's presence matters even at 0%. Its damage-type filter
 	// is evaluated by each weapon's damage estimate, not by the visual state.
 	float unused = 0.0f;
-	return victim.attributeModifierSum(ATTRIBUTE_MODIFIER_INVULNERABLE, nullptr, unused) && !selectionCanDamage(victim);
+	return victim.attributeModifierSum(ATTRIBUTE_MODIFIER_INVULNERABLE, nullptr, unused) && !selectionCanDamage(victim, forced);
 }
 
 bool CommandTranslator::selectionCanSetRallyPoint()
@@ -301,7 +301,7 @@ int CommandTranslator::evaluateForceAttack(Object *target, const Coord3D *pos, E
 	}
 	else if (type == EvaluateType::DoHint)
 	{
-		if (target && attackHintBlockedByImmunity(*target))
+		if (target && attackHintBlockedByImmunity(*target, true))
 			hint(MouseCursorName::GenericInvalid);
 		else
 			hint(target ? MouseCursorName::ForceAttackObj : MouseCursorName::ForceAttackGround);

@@ -80,8 +80,8 @@ private:
 	bool selectionCanSetRallyPoint();
 	// some selected object (or a member of a selected horde) has a weapon that damages the victim (WeaponSet::getAbleToUseWeaponAgainstTarget RW 0x6C8652's
 	// victim loop): false is RotWK's INVALID_SHOT
-	bool selectionCanDamage(Object &victim);
-	bool attackHintBlockedByImmunity(Object &victim);
+	bool selectionCanDamage(Object &victim, bool forced = false);
+	bool attackHintBlockedByImmunity(Object &victim, bool forced = false);
 	int issueMove(Object *target, const Coord3D *pos, EvaluateType type);
 	// lane FACT-C: RW 0x81E147 (issueSpecialPowerCommand) and the GUI command branch of RW 0x81E60B (evaluateContextCommand) that calls it
 	int issueSpecialPower(const CommandButton &command, Object *target, const Coord3D *pos, EvaluateType type);
