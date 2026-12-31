@@ -17,6 +17,7 @@
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/OCLParticle.h"
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 
@@ -842,6 +843,25 @@ void LiveFX::play(const Pending &pending)
 		{
 			++m_stats.skipped["no audio manager"];
 		}
+		return;
+	}
+	if (e.kind == FXEvent::ATTACH_PARTICLE_SYSTEM && e.slot == OCL_PARTICLE_NO_SLOT)
+	{
+		// RW 0x5F1DDF..0x5F1E36: only a ShroudEmitter (+0x84) requires
+		// local ownership. The object supplies the transform after placement.
+		const auto *t = m_playback.particleTemplates().findTemplate(*name);
+		if (!t)
+		{
+			m_stats.unresolvedParticleSystems.insert(*name);
+			return;
+		}
+		if (t->info().m_shroudEmitter && (!pending.primary || !pending.primary->localControlled))
+		{
+			++m_stats.skipped["nonlocal OCL shroud emitter"];
+			return;
+		}
+		m_playback.particles().createAttachedParticleSystemID(t, e.primary, true);
+		++m_stats.played[e.site];
 		return;
 	}
 	if (e.kind == FXEvent::ATTACH_PARTICLE_SYSTEM || e.kind == FXEvent::DESTROY_PARTICLE_SYSTEM)
