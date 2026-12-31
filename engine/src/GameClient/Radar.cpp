@@ -15,6 +15,7 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/InvisibilityModules.h"
 #include "GameLogic/Module/NotifyCrushModules.h"
 #include "GameLogic/Object/ObjectGeometry.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -475,8 +476,8 @@ std::vector<std::string> Radar::acceptanceStops()
 		"(RW 0x6D8E41, once a client frame) sets + 0x11, the reset clears it: the radar shows from the first client frame of a game. Not ported: Player::hasRadar "
 		"and the RadarUpgrade / RadarUpdate modules (no retail object has one; it never matters while + 0x11 is set), the hidden flag + 0x10 (RW 0x7BCEE2's script "
 		"actions)",
-		"[S-2454] radar stealth blink (RADAR-1): INFERENCE: RW 0x44DFBA's states (stealthed and undetected, detected status 0x11, RW 0x693BF2) are taken from "
-		"InvisibilityManager::clientLook (1 / 4 own pulse and 3 detected blink, 5 hidden)",
+		"[S-2454] radar stealth blink (RADAR-1): RW 0x44DFBA and RW 0x694C0D are ported; not ported: the behaviour modules' slot 0xF0 RW 0x694C0D asks first (a "
+		"module that answers no makes the object not stealthed; which one does was not read)",
 		"[S-2455] radar view box (RADAR-1): INFERENCE: the corners are projected at every draw (retail rebuilds the shape when the zoom or angle changed and moves "
 		"it with the camera, RW 0x44D47A); the terrain average height is RotWK's (RW 0x6D8EBE, every cell, heights truncated)",
 		"[S-2456] radar colour (RADAR-1): the disguise colour (RW 0x6D90DC) and the object + 0x250 colour interface of RW 0x6D9042 and a custom indicator colour "
@@ -712,6 +713,7 @@ void Radar::captureObject(GameLogic &logic, const Object &o, const Player *local
 	}
 	out.listed = true;
 	out.local = owner && owner == local; // RW 0x68B749 isLocallyControlled
+	out.stealth = stealthOf(o, local);
 	// RW 0x68B6F5: the custom indicator colour (not ported: none is set) else the team's controlling player's colour, else 0xFF000000
 	const Team *team = o.getTeam();
 	const Player *teamOwner = team ? team->getControllingPlayer() : nullptr;
@@ -821,17 +823,34 @@ std::uint32_t Radar::blendColor(std::uint32_t dst, std::uint32_t src, std::uint8
 	return pack(255u - ((255u - a1) * (255u - t)) / 255u, (r1 * a1 + r2 * t) / den, (g1 * a1 + g2 * t) / den, (b1 * a1 + b2 * t) / den);
 }
 
-bool Radar::stealthBlink(int stealthLook, unsigned clientFrame, std::uint32_t &color)
+Radar::Stealth Radar::stealthOf(const Object &o, const Player *local)
 {
-	// RW 0x44DFBA: an object stealthed and undetected (RW 0x694C0D) is drawn by its controller and, when detected (status 0x11) or RW 0x693BF2, by the
-	// others, its alpha a triangle wave: frame = clientFrame % 60; 64 + frame * 191 / 30 up to 30, then 255 - (frame - 30) * 191 / 30 (the half period is
-	// the global RW 0xD9F60C = 30); an enemy's undetected one is not drawn. INFERENCE (stop S-2454): the stealthed / detected states are
-	// InvisibilityManager::clientLook's (1 / 4 the friend's pulse, 3 detected, 5 hidden for the local player)
-	if (stealthLook == 5)
+	// RW 0x694C0D(object, no player) after its module loop (stop S-2454): detected through its invisibility (RW 0x693BF2) or DETECTED (0x11): no
+	static const int kStealthed = ObjectTemplateInfoBuilder::objectStatusIndex("STEALTHED"), kDetected = ObjectTemplateInfoBuilder::objectStatusIndex("DETECTED");
+	if (InvisibilityManager::isDetected(o) || o.testStatus((unsigned)kDetected))
+	{
+		return STEALTH_NONE;
+	}
+	if (!InvisibilityManager::isInvisible(o) && !o.testStatus((unsigned)kStealthed)) // RW 0x68FC2F, then STEALTHED (0xF)
+	{
+		return STEALTH_NONE;
+	}
+	if (const StealthUpdate *st = StealthUpdate::of(o); st && st->disguiseTemplate()) // RW 0x44DFD7: a disguise (+ 0x3C)
+	{
+		return STEALTH_NONE;
+	}
+	return local && o.getControllingPlayer() == local ? STEALTH_BLINKS : STEALTH_LEFT_OUT; // RW 0x44DFE5 .. 0x44E00E
+}
+
+bool Radar::stealthBlink(std::uint8_t stealth, unsigned clientFrame, std::uint32_t &color)
+{
+	// RW 0x44E010 .. 0x44E081: the alpha is a triangle wave: frame = clientFrame % 60; 64 + frame * 191 / 30 up to 30, then 255 - (frame - 30) * 191 / 30 (the
+	// half period is the global RW 0xD9F60C = 30)
+	if (stealth == STEALTH_LEFT_OUT)
 	{
 		return false;
 	}
-	if (stealthLook != 1 && stealthLook != 3 && stealthLook != 4)
+	if (stealth != STEALTH_BLINKS)
 	{
 		return true;
 	}
@@ -909,7 +928,7 @@ void Radar::renderObjects(const LogicSnapshot &snapshot, float mapWidth, float m
 		{
 		case SHAPE_HERO:
 		{
-			if (!stealthBlink(o.stealthLook, clientFrame, c))
+			if (!stealthBlink(o.radar.stealth, clientFrame, c))
 			{
 				break;
 			}
@@ -1004,7 +1023,7 @@ void Radar::renderObjects(const LogicSnapshot &snapshot, float mapWidth, float m
 		}
 		default:
 			// RW 0x44FD50 .. 0x44FDC0: the stealth check, then (x, y), (x - 1, y), (x - 1, y - 1), (x, y - 1)
-			if (!stealthBlink(o.stealthLook, clientFrame, c))
+			if (!stealthBlink(o.radar.stealth, clientFrame, c))
 			{
 				break;
 			}

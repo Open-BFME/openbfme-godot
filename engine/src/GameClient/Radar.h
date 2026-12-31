@@ -210,9 +210,17 @@ public:
 	static std::uint32_t modulateColor(std::uint32_t a, std::uint32_t b);
 	// RW 0x44D717: `src` blended over `dst` with the weight src alpha * factor / 255
 	static std::uint32_t blendColor(std::uint32_t dst, std::uint32_t src, std::uint8_t factor);
-	// RW 0x44DFBA: false when the object is not drawn; a stealthed object the local player sees blinks (its alpha replaced). `stealthLook` is
-	// InvisibilityManager::clientLook (INFERENCE for the mapping, stop S-2454)
-	static bool stealthBlink(int stealthLook, unsigned clientFrame, std::uint32_t &color);
+	// RW 0x44DFBA: how a hero or a unit is drawn on the radar. A stealthed object nobody has detected (RW 0x694C0D) blinks for the player who controls it and is left
+	// out for everyone else, allies too; a detected one is drawn as it is, by all
+	enum Stealth : std::uint8_t
+	{
+		STEALTH_NONE = 0,
+		STEALTH_BLINKS = 1,
+		STEALTH_LEFT_OUT = 2
+	};
+	static Stealth stealthOf(const Object &o, const Player *local);
+	// RW 0x44E010 .. 0x44E081: false when the object is not drawn; a blinking one has its alpha replaced
+	static bool stealthBlink(std::uint8_t stealth, unsigned clientFrame, std::uint32_t &color);
 	// the overlay: kCells x kCells 0xAARRGGBB, index ty * kCells + tx, ty the radar row (texture row 0 is shown at the bottom); `tint` is draw's
 	// fifth argument (RenderRadar passes -1)
 	void renderOverlay(const LogicSnapshot &snapshot, unsigned clientFrame, std::uint32_t tint, std::vector<std::uint32_t> &texels) const;
