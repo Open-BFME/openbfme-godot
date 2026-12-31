@@ -41,7 +41,7 @@ bool port(GameLogic &logic, const ThingTemplate &tt)
 }
 
 // Coord2D::toAngle (RW 0x405406, BFME2 decomp coord2d.cpp:420, tier A): 0 for a zero vector, else acos of x / length clamped to [-1, 1], negative for y < 0.
-// The angle goes into MSG_DOZER_CONSTRUCT, so it is computed with the deterministic maths (RotWK's ACos RW 0x42F4F0 is the CRT's: parity is stop S-167)
+// The angle goes into MSG_DOZER_CONSTRUCT, so it is computed with the deterministic maths (RotWK's ACos RW 0x42F4F0 is the CRT's, which SimMath::acosDet is)
 float toAngle(float x, float y)
 {
 	const float len = SimMath::length2d(x, y);

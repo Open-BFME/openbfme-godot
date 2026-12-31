@@ -631,7 +631,7 @@ Object *findClosestEnemyInArea(const TriggerArea &area, Object &me, const Attack
 	if (!info)
 	{
 		links[count++] = &inArea; // RW 0x701138
-		Object *found = logic.partition().getClosestObject(*me.getPosition(), 9999.9f, FROM_CENTER_3D, PartitionFilterList(links, count), &region); // RW 0xA390F0
+		Object *found = logic.partition().getClosestObject(*me.getPosition(), 9999.9f, FROM_BOUNDINGSPHERE_2D, PartitionFilterList(links, count), &region); // RW 0xA390F0
 		return found ? adjustVictim(*found, &me, true, 0) : nullptr; // RW 0x70116D
 	}
 	const PartitionHits hits = logic.partition().iterateObjectsInRegion(region, PartitionFilterList(links, count), ITER_FASTEST); // RW 0xA393C0
@@ -767,7 +767,7 @@ Object *findClosestEnemy(Object &me, const Coord3D &pos, float range, unsigned q
 
 	if (!info)
 	{
-		Object *found = logic.partition().getClosestObject(pos, range, FROM_CENTER_3D, PartitionFilterList(links, count)); // RW 0xA39090
+		Object *found = logic.partition().getClosestObject(pos, range, FROM_BOUNDINGSPHERE_2D, PartitionFilterList(links, count)); // RW 0xA39090
 		if (found && (q & CAN_ATTACK))
 		{
 			found = adjustVictim(*found, &me, true, arg);
@@ -775,7 +775,7 @@ Object *findClosestEnemy(Object &me, const Coord3D &pos, float range, unsigned q
 		return found;
 	}
 
-	const PartitionHits hits = 9000.0f > range ? logic.partition().iterateObjectsInRange(pos, range, FROM_CENTER_3D, PartitionFilterList(links, count), ITER_FASTEST)
+	const PartitionHits hits = 9000.0f > range ? logic.partition().iterateObjectsInRange(pos, range, FROM_BOUNDINGSPHERE_2D, PartitionFilterList(links, count), ITER_FASTEST)
 	                                           : logic.partition().iterateAllObjects(PartitionFilterList(links, count)); // RW 0xA39340 / 0xA39420
 	const ObjectWeapons *myWeapons = me.getWeapons();
 	const Weapon *weapon = myWeapons ? myWeapons->currentWeapon() : nullptr; // RW 0x68B58C(0), once

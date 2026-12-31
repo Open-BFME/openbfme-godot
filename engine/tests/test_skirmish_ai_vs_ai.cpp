@@ -992,7 +992,12 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 	// spawnReplacementMember random free-slot draw + upgrade hand-down RW 0x873AE3, takeOn rank-on-join RW 0x872D50) moves the AIs' fights: seed 2 stays open at
 	// 9000 (Mordor defeat at 6933 before) with an updated progress table, seed 7 ends with Men's defeat (start position 0) at 6729 (open before), seed 1234 ends
 	// with Mordor's defeat (start position 0) at 5871 (7511 before). Measured on main 6bdf7bac + the change. Engine pins, not retail values.
-	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, -1, -1 }, Game{ "FactionMen", "FactionMordor", 7u, 0, 6729 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 5871 } })
+	// pin: accuracy/simmath-terrain-geometry: two changes each move the AIs' play: the partition's distance types 1 and 2 (RW 0xDBDAF8 / BFME2 0xDD7EC0: the
+	// closest-enemy search, pushed at RW 0x700A9B / BFME2 0x6FF43F, measures to the target's 2D bounding circle) and the CRT's arc cosine (MSVCR71 0x7C34394E).
+	// Seed 2 stays open at 9000 with a new table, seed 7 ends with Mordor's defeat (start position 1) at 4821 (the Men's at 6729 before), seed 1234 with Mordor's
+	// defeat (start position 0) at 3311 (5871). The branch's other rules alone keep the three old games, and with all of them switched back they hold. Measured on
+	// main 51f7c283c + the change. Engine pins, not retail values.
+	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, -1, -1 }, Game{ "FactionMen", "FactionMordor", 7u, 1, 4821 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 3311 } })
 	{
 		INFO(g.a << " vs " << g.b << " seed " << g.seed);
 		VersusRun run;
@@ -1065,16 +1070,17 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 			// pin: #712 (measured on both sides of its merge; see above): a new table from the first window on; the game stays open at 9000
 			// pin: AttributeModifierPoolUpdate's update (see above): a new table from the first window on; the game ends with Mordor's defeat at 6933
 			// pin: fix/replacement-soldiers (see above): a new table from the first window on; the game stays open at 9000
+			// pin: accuracy/simmath-terrain-geometry (see above): a new table from the first window on; the game stays open at 9000
 			CHECK(run.progress ==
-		"frame 1000: [0 attacks 1 built 97u/8s destroyed 5u/1s] [1 attacks 1 built 40u/7s destroyed 14u/2s]\n"
-		"frame 2000: [0 attacks 3 built 206u/11s destroyed 84u/2s] [1 attacks 3 built 115u/9s destroyed 87u/3s]\n"
-		"frame 3000: [0 attacks 4 built 263u/14s destroyed 155u/3s] [1 attacks 7 built 220u/11s destroyed 188u/7s]\n"
-		"frame 4000: [0 attacks 6 built 390u/16s destroyed 214u/4s] [1 attacks 11 built 273u/13s destroyed 298u/9s]\n"
-		"frame 5000: [0 attacks 9 built 558u/16s destroyed 286u/4s] [1 attacks 12 built 315u/17s destroyed 502u/9s]\n"
-		"frame 6000: [0 attacks 11 built 666u/19s destroyed 394u/5s] [1 attacks 16 built 398u/21s destroyed 581u/10s]\n"
-		"frame 7000: [0 attacks 21 built 799u/21s destroyed 458u/5s] [1 attacks 18 built 482u/24s destroyed 765u/10s]\n"
-		"frame 8000: [0 attacks 23 built 913u/25s destroyed 586u/5s] [1 attacks 19 built 619u/26s destroyed 832u/12s]\n"
-		"frame 9000: [0 attacks 25 built 1010u/27s destroyed 684u/5s] [1 attacks 22 built 719u/26s destroyed 1013u/12s]\n");
+		"frame 1000: [0 attacks 1 built 90u/8s destroyed 15u/2s] [1 attacks 1 built 40u/7s destroyed 32u/1s]\n"
+		"frame 2000: [0 attacks 2 built 221u/12s destroyed 118u/5s] [1 attacks 5 built 125u/10s destroyed 108u/2s]\n"
+		"frame 3000: [0 attacks 3 built 358u/14s destroyed 164u/5s] [1 attacks 8 built 245u/12s destroyed 305u/3s]\n"
+		"frame 4000: [0 attacks 9 built 578u/16s destroyed 254u/5s] [1 attacks 9 built 309u/15s destroyed 462u/4s]\n"
+		"frame 5000: [0 attacks 11 built 661u/20s destroyed 405u/5s] [1 attacks 12 built 470u/16s destroyed 613u/5s]\n"
+		"frame 6000: [0 attacks 13 built 816u/23s destroyed 522u/6s] [1 attacks 15 built 580u/19s destroyed 774u/6s]\n"
+		"frame 7000: [0 attacks 15 built 960u/24s destroyed 673u/9s] [1 attacks 20 built 694u/23s destroyed 893u/6s]\n"
+		"frame 8000: [0 attacks 16 built 1082u/25s destroyed 754u/11s] [1 attacks 22 built 828u/27s destroyed 1033u/6s]\n"
+		"frame 9000: [0 attacks 17 built 1223u/27s destroyed 914u/12s] [1 attacks 24 built 970u/29s destroyed 1114u/6s]\n");
 		}
 	}
 }

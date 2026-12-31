@@ -16,7 +16,7 @@
 //     parent's geometry height, RW 0xAD1920) differs from the object's position: AlwaysTeleport -> the teleport form of setPosition (RW 0x696E63), else
 //     setPosition (RW 0x70C201). Every frame (1);
 //   * the scan RW 0x89515C (only without a parent): ThePartitionManager's closest object (RW 0xA39090) within ScanRange of the object's position, distance
-//     type 1 (3D centres), filters RW 0xBE4CC8 (the ObjectFilter for the object's controlling player, match), RW 0xC10E20 (not effectively dead) and
+//     type 1 (the 2D bounding circle), filters RW 0xBE4CC8 (the ObjectFilter for the object's controlling player, match), RW 0xC10E20 (not effectively dead) and
 //     RW 0xC1D660 (not the object itself). A hit that is a horde member (RW 0x6939DF) whose horde (+0x27C) is a HORDE: the horde is the parent. A parent
 //     of KindOf CREEP (+0x11D & 0x40) needs its controlling player's RW 0x6AAC66 (the PlayerTemplate, + 0x34, is a PlayableSide, + 0x151). Then: parent id = the parent's id; a non-empty
 //     ParentStatus is set on the parent (RW 0x68D440); the object gets status ATTACHED (0x62, RW 0x62684D); AttachFX at the object for the parent

@@ -188,6 +188,10 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // pin: fix/replacement-soldiers (HordeContainCore::removeMember pushes freed slots to the front of the hashed free list, RW 0x873749 / 0x86DC96, plus bannerCheck combine
 // RW 0x870204 -> 0x876481 and takeOn rank-on-join RW 0x872D50): moves battle3000_40 from frame 16 (first kills); 1, 4 and 16 logic threads still match bit-for-bit.
 // Re-measured on main 6bdf7bac + the change with OPENBFME_UBER1_REGEN=1.
+// pin: accuracy/simmath-terrain-geometry: three changes each move the vector from frame 0: the ground height and normal in the original's order and precision
+// (RW 0x46A575 / BFME2 0x46AD6A), the CRT's arc cosine (MSVCR71 0x7C34394E) and the closest-enemy search to the target's 2D bounding circle (type 1 of RW
+// 0xDBDAF8 / BFME2 0xDD7EC0, pushed at RW 0x700A9B / BFME2 0x6FF43F). With the branch's rules switched back the old vector holds; the 24-bit length, the
+// standing water and GeometryIsSmall alone keep it. Re-measured on main 51f7c283c + the change with OPENBFME_UBER1_REGEN=1.
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {

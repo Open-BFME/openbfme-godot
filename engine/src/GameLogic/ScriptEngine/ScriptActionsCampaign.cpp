@@ -34,6 +34,7 @@
 #include "Common/Upgrade.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/LengthEstimate.h"
 #include "GameLogic/Module/CastleModules.h"
 #include "GameLogic/Module/GateModules.h"
 #include "GameLogic/Object/Object.h"
@@ -51,14 +52,6 @@ const ScriptParameter &param(const ScriptActionRec &a, size_t i)
 {
 	static const ScriptParameter kEmpty;
 	return i < a.params.size() ? a.params[i] : kEmpty;
-}
-
-// Coord3D::GetLengthEstimate, RW 0x4035AC: |the larger of x, y| + 0.25 * |the smaller|, then the same with that result and |z| (every step a float32)
-float lengthEstimate3D(float x, float y, float z)
-{
-	const auto absf = [](float v) { return v < 0.0f ? SimMath::subf32(0.0f, v) : v; };
-	const auto estimate = [](float a, float b) { return a > b ? SimMath::addf32(a, SimMath::mulf32(b, 0.25f)) : SimMath::addf32(b, SimMath::mulf32(a, 0.25f)); };
-	return estimate(estimate(absf(x), absf(y)), absf(z));
 }
 
 // RW 0x79993D (CastleBehavior): of every object whose template is named `pieceName`, the one nearest to the castle by the length estimate (the first of a tie)
