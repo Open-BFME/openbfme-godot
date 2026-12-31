@@ -43,7 +43,7 @@
 //     is DEPLOYED_MINE (template + 0x11D bit 4); 0x27 / 0x28 the grab test (RW 0x82DB6A .. 0x82DC80, lane MODCOMPAT-MOD1: see grabObjectTest; its
 //     fake tree branch RW 0x82DB01 is S-7140); 0x1D the capture test RW 0x82D0A1, 0x33 RW 0x82D780 with a mobile target that has an AI, 0x8A a
 //     STRUCTURE's RW 0x82D7F2 (canRepairObject); 0x1D and 0x33 are not ported (S-7140, answer no, counted per type); any other type no.
-// Each type test this file does not port answers no, counted and reported as stop S-1874 (stopLines()); the object form's as S-7140. TheTerrainLogic vslot 0x54 is the third bit plane
+// Each of the object form's type tests this file does not port answers no, counted and reported as stop S-7140 (stopLines()). TheTerrainLogic vslot 0x54 is the third bit plane
 // of the map (WorldHeightMap + 0x74, PathfindTerrain::thirdPlane).
 
 #pragma once
@@ -68,9 +68,8 @@ bool canDoSpecialPowerAtLocation(Object &obj, const CommandButton &button, const
 bool canUseCommandButton(Object &obj, const CommandButton &button);
 // RW 0x75CF21 with target != null and loc == null (PartitionFilterValidCommandButtonTarget RW 0x6611FD, NAMED_USE_COMMANDBUTTON_ON_NEAREST_KINDOF RW 0x7BE6EE)
 bool canUseCommandButtonAtObject(Object &obj, const CommandButton &button, Object &target, CommandSourceType source);
-// RW 0x82DFB7(obj, loc, 0, power, 0, options, 0); lane SPELL-4: `unported` (when given) is set when the answer no came from a per-type test this file does
-// not port (S-1874), not from a test that was run
-bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialPowerTemplate *power, unsigned options, bool *unported = nullptr);
+// RW 0x82DFB7(obj, loc, 0, power, 0, options, 0)
+bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialPowerTemplate *power, unsigned options);
 // RW 0x82D5DA(obj, power, 0, options, 0)
 bool canDoSpecialPower(Object &obj, const SpecialPowerTemplate *power);
 // the template's KeepSelectableWhenDead (+ 0x642): destroyed, the object stays as a ruin that can be selected and repaired
@@ -102,15 +101,14 @@ enum EnterMessage
 EnterMessage getEnterMessage(const Object &target, const std::vector<const Object *> &selection);
 
 // tests: the final test of RW 0x82E913 for a power type (0 no, 1 shroud CLEAR, 2 yes, 3 not SHROUDED, 4 the cliff grid 0x48 .. 0x4A, 5 the range 0x92, 6 the
-// unported 0x27, 7 the plane grid 0x59 / 0x68, 8 the army test 0x63, 9 Rebuild 0x57) and whether RW 0x82D6B1 accepts a targetless type
+// tree 0x27, 7 the plane grid 0x59 / 0x68, 8 the army test 0x63, 9 Rebuild 0x57) and whether RW 0x82D6B1 accepts a targetless type
 int finalTestKind(int type);
 bool targetlessTypeAccepted(int type);
 
-// diagnostics (not state): the tests that ran into an unported part (S-1871 .. S-1874), by the power type of RW 0x82DFB7's per-type tests
+// diagnostics (not state): the tests that ran into an unported part (S-1871 .. S-1873, S-7140)
 struct Stats
 {
-	unsigned long long fireWeaponButtons = 0, movingOnLayer = 0, typeTests = 0;
-	std::array<unsigned long long, 0xA0> unportedTypeTests{};
+	unsigned long long fireWeaponButtons = 0, movingOnLayer = 0;
 	unsigned long long objectTypeTests = 0;                          ///< RW 0x82D925's unported per-type tests (S-7140)
 	std::array<unsigned long long, 0xA0> unportedObjectTypeTests{};  ///< by power type
 };

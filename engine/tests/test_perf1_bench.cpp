@@ -352,35 +352,6 @@ void runAISkirmish(ArchiveFileSystem &fs, RetailObjectWorld &world, const MapObj
 	out.objectsEnd = countObjects(logic);
 }
 
-const std::vector<std::string> &fourFactions()
-{
-	static const std::vector<std::string> f = { "FactionMen", "FactionMordor", "FactionElves", "FactionIsengard" };
-	return f;
-}
-
-// a world loaded the way hudtest::shared() and starttest::shared() load theirs, owned by the caller: no game has run on it (its name keys, stores and
-// caches are the load's)
-bool loadFreshWorld(SharedWorld &w, GameLogicSettings &settings, std::string &error)
-{
-	w.mount = retailtest::pureMount();
-	if (!w.mount || !w.mount->fs)
-	{
-		error = w.mount ? w.mount->error : "no retail mount";
-		return false;
-	}
-	w.world = std::make_unique<RetailObjectWorld>(*w.mount->fs);
-	if (!w.world->load(&error) || !MapObjectGameData::load(*w.mount->fs, w.options, &error) || !MapObjectGameData::loadPlayerTemplates(*w.mount->fs, w.options, &error) ||
-		!MapCreationHooks::load(*w.mount->fs, w.options.creationScripts, &error) || !MouseSettings::load(*w.mount->fs, w.mouse, &error) ||
-		!GameLogicSettingsLoader::load(*w.mount->fs, settings, &error))
-	{
-		return false;
-	}
-	w.metaEnv = std::make_unique<INIEnvironment>();
-	w.metaEnv->fileSystem = w.mount->fs.get();
-	w.meta.registerBlocks(*w.metaEnv);
-	return w.meta.load(*w.metaEnv, "Data\\INI\\CommandMap.ini", &error) && w.meta.load(*w.metaEnv, "CommandMap.ini", &error);
-}
-
 // the stored per-frame hashes (tests/data/perf1/*.hashes: one hex value a line)
 void storeHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 {
@@ -648,11 +619,12 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // battle and the allied blob keep the vectors measured with the pool update. Re-measured on main 679e2b52 + the change with OPENBFME_PERF1_REGEN=1.
 // pin: the same pool update on top of #894 (the lairs' "filled" flag, above): each of the two moves both vectors from frame 0. Re-measured on main c9ae5d67 + the change
 // with OPENBFME_PERF1_REGEN=1.
-// pin: ActionManager::canRepairObject (RW 0x82D7F2) in the builder's update (RW 0x88CB64): the skirmish moves from vector frame 4064 only, where a
-// MordorWorkerNoSelect still had its repair task on an IsengardFurnace at full health; retail cancels it there. An instrumented run logged no other
-// order or update in the 6000 frames that the owner's-structure rule before it answered differently. Re-measured with OPENBFME_PERF1_REGEN=1.
-// pin: the same on top of the pool update and #894 (above): on main 6bdf7bac + the change the skirmish keeps main's vector up to vector frame 4261 and differs from
-// 4262 on; the big battle keeps main's. Re-measured with OPENBFME_PERF1_REGEN=1.
+// pin: fix/replacement-soldiers (HordeContainCore::removeMember pushes freed slots to the front of the hashed free list, RW 0x873749 / 0x86DC96; bannerCheck joins the
+// horde's banner carrier via combine, RW 0x870204 -> 0x876481; spawnReplacementMember draws a random free slot and hands down upgrades, RW 0x873AE3): moves big_battle_400
+// from frame 54 and skirmish4_6000 from frame 590; allied_blob_300 (no deaths or banner joins) is unchanged. Re-measured on main 6bdf7bac + the change with OPENBFME_PERF1_REGEN=1.
+// pin: ActionManager::canRepairObject (RW 0x82D7F2) in the builder's update (RW 0x88CB64): a building's own worker whose repair task finds the building at full
+// health is cancelled there. On main 29e4c909 + the change the skirmish keeps main's vector up to vector frame 5652 and differs from 5653 on; the big battle
+// keeps main's. Re-measured with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,

@@ -56,6 +56,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -161,6 +162,15 @@ public:
 	static bool drawsMakeGhost(const ThingTemplate &finalOverride); ///< the draw module half of the rule
 	const std::vector<Ghost> &ghosts() const { return m_ghosts; }
 	bool ghostStands(const Ghost &g, const std::vector<int> &viewers) const; ///< one of `viewers` remembers it and none of them sees its cells
+	// where the local player's last picture of an immobile object was taken: the ghost object's geometry, position and angle (RW 0x463F78 .. 0x463F98). Letting
+	// the picture go (RW 0x4631B0) keeps them, so they stay until the ghost object ends. For the placement test only (BuildPlacement::ghostInTheWay)
+	struct GhostPlace
+	{
+		std::vector<ObjectGeometry::Shape> shapes;
+		Coord3D position{ 0.0f, 0.0f, 0.0f };
+		float angle = 0.0f;
+	};
+	const std::map<ObjectID, GhostPlace> &ghostPlaces() const { return m_ghostPlaces; }
 
 	void updateNow(const Object &obj);            ///< RW 0xB4F410: the record leaves the dirty list, then RW 0xB4EF50 (lane DECOMP-1)
 	bool isRegistered(const Object &obj) const;
@@ -314,6 +324,9 @@ private:
 	void keepGhost(const Record &r, const Object &obj); ///< RW 0xB4E190
 	void updateGhosts();                                ///< RW 0xB4E890 for the kept records: a player that sees the place again (or whose map is shrouded) lets go
 	std::vector<Ghost> m_ghosts;                        ///< not hashed, not saved
+	bool localRemembers(std::uint32_t players) const;   ///< the local player is one of these Ghost::players
+	void takeGhostPlace(const Object &obj);             ///< the end of RW 0x463E6C
+	std::map<ObjectID, GhostPlace> m_ghostPlaces;       ///< not hashed, not saved
 	void removeLookOf(Record &r);           ///< RW 0xB4E100
 	void evaluate(Record &r, int player, const Object *obj);
 	ObjectShroudStatus computeStatus(const Record &r, int player, const Object *obj, int &seen) const;

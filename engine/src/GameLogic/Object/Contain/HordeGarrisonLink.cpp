@@ -110,13 +110,7 @@ void HordeContain::acceptMemberFromGarrison(Object *member)
 	}
 	m_garrisonEntering.erase(member->getID());
 	addToContain(member);
-	// slot 0x174 (RW 0x87566B): the horde object's upgrades reach the member
-	Object *horde = getObject();
-	if (member->getContainedBy() == horde)
-	{
-		member->friend_orUpgradeMask(horde->getUpgradeMask());
-		member->updateUpgradeModules();
-	}
+	handDownUpgrades();
 }
 
 void HordeContain::setGarrisoned(bool on)

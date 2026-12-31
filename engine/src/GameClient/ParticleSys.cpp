@@ -180,6 +180,10 @@ ParticleSystem::ParticleSystem(ParticleSystemManager &manager, const ParticleSys
 	m_physics = static_cast<const DefaultPhysicsModuleData *>(tmpl->module(MODULE_CATEGORY_PHYSICS));
 	m_velocity = tmpl->module(MODULE_CATEGORY_EMISSION_VELOCITY);
 	m_volume = tmpl->module(MODULE_CATEGORY_EMISSION_VOLUME);
+	if (m_volume && m_volume->classId == MODULE_CYLINDER_EMISSION_VOLUME)
+	{
+		m_cylinderRadius = static_cast<const CylinderEmissionVolumeModuleData *>(m_volume)->m_radius;
+	}
 	m_draw = tmpl->module(MODULE_CATEGORY_DRAW);
 	m_wind = static_cast<const DefaultWindModuleData *>(tmpl->module(MODULE_CATEGORY_WIND));
 
@@ -380,7 +384,14 @@ bool ParticleSystem::update(int localPlayerIndex)
 			emit(m_pos, m_info.m_priority, m_isIdentity, m_transform);
 		}
 	}
-	// the per-system module chain (RW 0x5f9f6d): Color..Draw have no per-system update; Wind and Event do
+	// The module chain (RW 0x5f9f6d) runs after emission, even between bursts.
+	// Cylinder update (RW 0x9686c0, BFME2 0x95d616) adds RadiusRate once per
+	// client update and clamps the result, leaving the first burst at Radius.
+	if (m_volume && m_volume->classId == MODULE_CYLINDER_EMISSION_VOLUME)
+	{
+		m_cylinderRadius += static_cast<const CylinderEmissionVolumeModuleData *>(m_volume)->m_radiusRate;
+		if (m_cylinderRadius < 0.1f) m_cylinderRadius = 0.1f;
+	}
 	updateWindSystemState();
 	updateSystemEvents();
 	return finish();
@@ -715,7 +726,7 @@ Coord3D ParticleSystem::computeParticlePosition(int particleNum, int particleCou
 	{
 		const CylinderEmissionVolumeModuleData *v = static_cast<const CylinderEmissionVolumeModuleData *>(m_volume);
 		const float a = realDraw(rng, 0.0f, kTwoPi);
-		const float radius = v->m_isHollow ? v->m_radius : realDraw(rng, 0.0f, v->m_radius);
+		const float radius = v->m_isHollow ? m_cylinderRadius : realDraw(rng, 0.0f, m_cylinderRadius);
 		out.x = (float)(std::cos((double)a) * (double)radius) + v->m_offset.x;
 		out.y = (float)(std::sin((double)a) * (double)radius) + v->m_offset.y;
 		const float half = v->m_length * 0.5f;

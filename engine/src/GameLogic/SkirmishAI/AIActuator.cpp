@@ -1044,8 +1044,8 @@ AIActuator::Result AIActuator::pressPower(const Units &units, const CommandButto
 	{
 		return Result::BadPlace;
 	}
-	if (!anyone([&](Object &source, bool &unported) {
-			return contextOnly ? ActionManager::canDoSpecialPower(source, power) : ActionManager::canDoSpecialPowerAtLocation(source, where, power, b.m_options, &unported);
+	if (!anyone([&](Object &source, bool &) {
+			return contextOnly ? ActionManager::canDoSpecialPower(source, power) : ActionManager::canDoSpecialPowerAtLocation(source, where, power, b.m_options);
 		}))
 	{
 		return Result::BadPlace;
@@ -1302,13 +1302,12 @@ AIActuator::Result AIActuator::castSpell(int slot, const Target &target)
 		return Result::Sent;
 	}
 	Coord3D where;
-	bool unported = false;
 	if (!target.hasPlace)
 	{
 		return Result::BadTarget;
 	}
 	if (!place(target.place.x, target.place.y, where)
-		|| (!ActionManager::canDoSpecialPowerAtLocation(*book, where, found->power, found->button->m_options, &unported) && !unported))
+		|| !ActionManager::canDoSpecialPowerAtLocation(*book, where, found->power, found->button->m_options))
 	{
 		return Result::BadPlace;
 	}

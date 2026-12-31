@@ -457,10 +457,10 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 				m_deselectLocalHandler(ev.object, ev.ownerIndex);
 			}
 			break;
-		case ClientEvent::HERO_NOTICE: // AnnounceBirthAndDeathBehavior (RW 0x6A03A9)
+		case ClientEvent::HERO_NOTICE: // RW 0x6A03A9
 			if (m_heroNoticeHandler)
 			{
-				m_heroNoticeHandler(ev.name, ev.ownerIndex);
+				m_heroNoticeHandler(ev);
 			}
 			break;
 		case ClientEvent::STOP_SWAY: // RW 0x8ABB78 .. 0x8ABBC4 (StructureToppleUpdate)

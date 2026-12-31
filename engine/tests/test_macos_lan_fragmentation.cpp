@@ -172,8 +172,7 @@ TEST_CASE("LANAPI: large GAME_START (> 9,216 B) fragments into <= 1,200 B datagr
 	std::uint64_t clock = 1000;
 	bool accepted = false;
 	bool startedCall = false;
-	for (int step = 0; step < 80 && (!host.started() || !joiner.started()); ++step)
-	{
+	const bool bothStarted = soon([&]() {
 		clock += 50;
 		host.update(clock);
 		pumpProxy();
@@ -190,10 +189,10 @@ TEST_CASE("LANAPI: large GAME_START (> 9,216 B) fragments into <= 1,200 B datagr
 			REQUIRE_MESSAGE(host.hostStartGame(&why), why);
 			startedCall = true;
 		}
-	}
+		return host.started() && joiner.started();
+	});
 
-	REQUIRE(host.started());
-	REQUIRE(joiner.started());
+	REQUIRE(bothStarted);
 	CHECK(droppedOneFragment);
 	CHECK(exceededBudget == 0);
 	CHECK(maxWireBytes == LANAPI::kMaxWireDatagramBytes);

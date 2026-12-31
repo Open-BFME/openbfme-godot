@@ -1075,8 +1075,9 @@ std::vector<std::string> DisconnectManager::stopLines()
 		"retail's CRC text lines), the replay is copied next to it (retail embeds it), no BIN_DESYNC; the message box (GUI:DesyncTitle / "
 		"GUI:DesyncText) is drawn by the presentation layer, RW 0x77D251 / 0x602FFE after it are not ported",
 		"[S-1125] replays: every skirmish and LAN game is recorded (OpenBFME replays, S-722) to the user data's Replays/<GUI:LastReplay>.replay and plays back "
-		"from Load Replay with every frame's hash compared; retail's Last Replay copy-on-save, Save Replay on the score screen and the replay camera "
-		"(MSG_SET_REPLAY_CAMERA, UseCameraInReplays) are not ported",
+		"from Load Replay with every frame's hash compared; the score screen's Save Replay copies the last "
+		"replay under a name (RW 0x924C83, 0x77FDF0); saving the recording of a running game (RW 0x77FB6D) and the replay camera (MSG_SET_REPLAY_CAMERA, "
+		"UseCameraInReplays) are not ported",
 		"[S-1126] load screen: SaveLoad.apt's replay page is ported (AptSaveLoad, RW 0x81874E / 0x818D41: the providers, the two lists' columns, Load); "
 		"the saved-game pages, Save, Delete and the confirmation box are lane SAVE-2's (S-4003); the list's date and time are the files' (OpenBFME replays carry none), "
 		"the gadget names are compared after their '~' prefix (inferred)",

@@ -125,6 +125,16 @@ public:
 	bool exitRallyValid() const { return m_rallyValid; }
 	// RW 0x87B4DC: every rider leaves (onDie with EjectPassengersOnDeath, the evacuation of a dying building)
 	void removeAllContained() override;
+	// RW 0x86CC84: contain slots 0x58 and 0x0C for HordeGarrisonContain (and TunnelContain); plain GarrisonContain (!m_horde)
+	// removes only objects in m_contained and would leave an unlisted horde member DISABLED_HELD after exit
+	void takeInNewMan(Object &man) override
+	{
+		if (m_horde)
+		{
+			onContaining(&man, false);
+			redeployOccupants();
+		}
+	}
 
 	// lane GARRISON-1 counters (reported)
 	struct Stats
