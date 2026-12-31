@@ -12,6 +12,7 @@
 #pragma once
 
 #include "GameClient/FXPlayback.h"
+#include "GameClient/FXDecalMeshCache.h"
 #include "GameClient/ParticleDraw.h"
 #include "GodotDevice/GodotParticleObjects.h"
 
@@ -205,9 +206,14 @@ private:
 	Ref<ArrayMesh> m_scorchMesh;
 	Ref<ShaderMaterial> m_scorchMaterial;
 	std::uint64_t m_scorchVersion = 0;
-	std::map<DecalKey, MeshInstance3D *> m_decalNodes;
+	struct DecalBatch
+	{
+		MeshInstance3D *node = nullptr;
+		FXDecalMeshCache cache;
+	};
+	void clearDecalNodes();
+	std::map<DecalKey, DecalBatch> m_decalNodes;
 	Ref<Shader> m_decalShaders[2]; // alpha, additive
-	bool m_hadDecals = false;
 	std::map<std::string, Ref<Texture2D>> m_textures;
 	std::map<std::string, Ref<Shader>> m_shaders;
 	std::vector<Batch> m_batches;

@@ -205,11 +205,7 @@ Dictionary FXPlayer::setupFrom(const Ref<RetailFileSystem> &fs, const INIMacroTa
 	if (m_decalRoot)
 	{
 		// lane FEAT-BLDFX-1: the previous data's decal nodes and their state go with the previous playback
-		for (auto &kv : m_decalNodes)
-		{
-			kv.second->queue_free();
-		}
-		m_decalNodes.clear();
+		clearDecalNodes();
 		if (m_scorchNode)
 		{
 			m_scorchNode->queue_free();
@@ -217,7 +213,6 @@ Dictionary FXPlayer::setupFrom(const Ref<RetailFileSystem> &fs, const INIMacroTa
 		m_scorchVersion = 0;
 		m_scorchNode = nullptr;
 		m_scorchMesh.unref();
-		m_hadDecals = false;
 	}
 	m_playback = std::make_unique<FXPlayback>(*fs->archive(), RandomAlgorithm::RotWK_GameDat_LCG);
 	// PORT-330 (S-190): the `Sound` / `EvaEvent*` names of a retail FXList block are checked against TheAudio's and TheEva's tables while the block
@@ -482,17 +477,18 @@ void FXPlayer::updateClientEffects()
 	}
 	// ---- dynamic decals (TARGET RW 0x5E05AB; DONOR BFME2 0x1E0E43 / 0x10C785) ----
 	const std::vector<DecalFx> &decals = m_playback->decals();
-	if (decals.empty() && !m_hadDecals)
+	if (decals.empty() && m_decalNodes.empty())
 	{
 		return;
 	}
-	m_hadDecals = !decals.empty();
 	// two materials: the DynamicDecal Shader field ADDITIVE (1) makes an additive decal (type 0x800), every other value an alpha decal (type 0x400):
 	// DONOR BFME2 0x1E0E43 `m_type = m_shader == 1 ? 0x800 : 0x400` (SUBTRACT draws as ALPHA; no retail FXList sets the field)
-	std::map<DecalKey, std::vector<const DecalFx *>> groups;
+	const auto frame = m_playback->clientFrame();
+	const auto height = [this](float x, float y) { return m_playback->groundHeight(x, y); };
+	std::map<DecalKey, FXDecalMeshCache::Group> groups;
 	for (const DecalFx &d : decals)
 	{
-		if (!d.opacityAt(m_playback->clientFrame()))
+		if (!d.opacityAt(frame))
 		{
 			continue; // the lifetime can extend well beyond the visible fade
 		}
@@ -501,13 +497,10 @@ void FXPlayer::updateClientEffects()
 	}
 	for (auto &kv : groups)
 	{
-		MeshInstance3D *node = nullptr;
-		auto it = m_decalNodes.find(kv.first);
-		if (it != m_decalNodes.end())
-		{
-			node = it->second;
-		}
-		else
+		auto &batch = m_decalNodes[kv.first];
+		if (batch.node && batch.cache.matches(kv.second, frame, height)) continue;
+		auto &node = batch.node;
+		if (!node)
 		{
 			node = memnew(MeshInstance3D);
 			node->set_name(toGodot(kv.first.name));
@@ -518,22 +511,22 @@ void FXPlayer::updateClientEffects()
 			node->set_material_override(mat);
 			node->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 			m_decalRoot->add_child(node);
-			m_decalNodes[kv.first] = node;
 		}
+		batch.cache.beginMesh(kv.second, frame);
 		PackedVector3Array verts;
 		PackedVector2Array uvs;
 		PackedColorArray colors;
 		PackedInt32Array indices;
 		for (const DecalFx *d : kv.second)
 		{
-			const float opacity = (float)d->opacityAt(m_playback->clientFrame()) / 255.0f;
+			const float opacity = (float)d->opacityAt(frame) / 255.0f;
 			const float r = (float)((d->desc.color >> 16) & 0xff) / 255.0f;
 			const float g = (float)((d->desc.color >> 8) & 0xff) / 255.0f;
 			const float b = (float)(d->desc.color & 0xff) / 255.0f;
 			// ShadowTypeInfo's sizeX / sizeY are the decal's full width / height (ZH W3DProjectedShadowManager::addDecal: m_decalSizeX = sizeX,
 			// the quad's corners at objPos -+ size * 0.5)
 			const int32_t base = (int32_t)verts.size();
-			BuildFXDecalGrid(d->desc, [this](float x, float y) { return m_playback->groundHeight(x, y); },
+			BuildFXDecalGrid(d->desc, [&](float x, float y) { return batch.cache.recordHeight(x, y, height(x, y)); },
 				[&](const Coord3D &pos, float u, float v) {
 					verts.push_back(toGodotSpace(pos));
 					colors.push_back(Color(r, g, b, opacity));
@@ -565,7 +558,7 @@ void FXPlayer::updateClientEffects()
 	{
 		if (groups.find(it->first) == groups.end())
 		{
-			it->second->queue_free();
+			it->second.node->queue_free();
 			it = m_decalNodes.erase(it);
 		}
 		else
@@ -1700,8 +1693,15 @@ Array FXPlayer::get_events() const
 	return out;
 }
 
+void FXPlayer::clearDecalNodes()
+{
+	for (auto &kv : m_decalNodes) kv.second.node->queue_free();
+	m_decalNodes.clear();
+}
+
 void FXPlayer::clearTextureCache()
 {
+	clearDecalNodes(); // the retained materials bind textures from the previous asset pack
 	m_buildDirty = true;
 	m_textures.clear();
 	m_preloaded.clear();
