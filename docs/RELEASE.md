@@ -1623,17 +1623,26 @@ runners only, with `permissions: contents: read`, pinned action shas, no secrets
 | --- | --- | --- |
 | `gate` | ubuntu-24.04 | actionlint 1.7.12 and zizmor 1.31.1 (offline, downloads checked by SHA-256), the commit gate on the pull request's changes, `pr_audit.py` (built-in privacy rules + the `.github` policy), and the gate group of Python tests |
 | `fixtures` | ubuntu-24.04 | verify and upload the reference MP3 streams for `msvc` and `macos` |
-| `linux` | ubuntu-24.04 | engine core + `openbfme_tests` build (ccache), the unit tests that need no game files, and the Linux group of Python tests |
-| `windows` | ubuntu-24.04 | the release's llvm-mingw cross build via `tools/release/build_windows.sh --no-export` (tests, peer, GDExtension, PDB scrub, DLL audit). The binaries and matching MP3 fixtures go to `windows-tests` |
-| `windows-tests` | windows-2025 | verify those fixtures, run the cross-built unit tests on real Windows, then run `tools/test_gdscript.py` with Godot 4.7.2 and the DLL. A junction gives the Linux build's absolute test paths a home |
-| `msvc` | windows-2025 | `build.bat` from a fresh clone (GDExtension, tests and test helpers), then the unit tests that need no game files. The release ships llvm-mingw, so this is the only job that compiles with MSVC. The runner has Visual Studio 2026, not the 2022 `build.bat` names |
+| `linux` (two halves) | ubuntu-24.04 | engine core + `openbfme_tests` build (ccache) and the unit tests that need no game files |
+| `windows` (two halves) | ubuntu-24.04 | the release's llvm-mingw cross build via `tools/release/build_windows.sh`: half 0 `--no-export` (tests, peer, GDExtension, PDB scrub, DLL audit), half 1 `--tests-only`. The binaries and matching MP3 fixtures go to `windows-tests` |
+| `windows-tests` | windows-2025 | verify those fixtures, run both halves of the cross-built unit tests on real Windows, then run `tools/test_gdscript.py` with Godot 4.7.2 and the DLL. A junction gives the Linux build's absolute test paths a home |
+| `msvc` (two halves) | windows-2025 | `build.bat` from a fresh clone (half 0: GDExtension, tests and test helpers; half 1: without the GDExtension), then the unit tests that need no game files. The release ships llvm-mingw, so this is the only job that compiles with MSVC. The runner has Visual Studio 2026, not the 2022 `build.bat` names |
 | `macos` | macos-15 | the GDExtension and unit test executable (arm64, macOS 13), then the unit tests that need no game files |
 | `CI` | ubuntu-24.04 | needs all of the above, runs even when one failed, and passes only when every one succeeded |
 
-Both `gate` and `linux` run `tools/release/pr_pytest.py` with four workers. The Linux group (`--group=linux`) runs
-`tools/release/test_community_prs.py` and `tools/save/test_closed_sets.py` after the unit tests. The gate group (`--group=gate`)
+`gate` and `python-extra` run `tools/release/pr_pytest.py` with four workers. The Linux group (`--group=linux`, in `python-extra`) runs
+`tools/release/test_community_prs.py` and `tools/save/test_closed_sets.py`. The gate group (`--group=gate`)
 runs the remaining files. Running `python3 tools/release/pr_pytest.py` locally without a group runs the entire list. Each listed
 file must have at least one passing test, and a failure in either group fails `CI`.
+
+**Two halves.** Compiling the test files is 72 to 93% of a build after a change to a shared header (measured 2026-12-31: 763 of 819 s in
+`linux`, 611 of 843 s in `msvc`), so the three required builds run on two runners each. `OPENBFME_TEST_HALF=0|1` picks the test files by a hash
+of their name (`engine/cmake/TestProgram.cmake`): each is in exactly one half, and a new test moves no other file to the other half's
+compiler cache. A local build leaves it empty and builds every test. The sanitizer jobs stay whole: they block nothing, and more of them
+would take runners from the required jobs (GitHub runs a limited number of jobs at once for the organisation).
+
+`Cirdan review gate` runs beside the builds. Until 2026-12-31 every build waited for it, up to four minutes, and when a review took longer
+the gate passed without its verdict (#896 and #906 got their `FAIL` after it). It now waits up to ten minutes, which holds up no build.
 
 The Ubuntu builds generate and verify their own reference MP3 streams against the golden samples and the size and SHA-256
 manifest. They can start independently of `fixtures`. That job checks out just the generator, both reference tables and
@@ -1653,11 +1662,13 @@ The MSVC job sets `OPENBFME_GODOTCPP_UNITY=ON` for a fresh configure. CMake 3.18
 class wrappers in groups of 12. Hand-written library sources, variant implementations, engine, extension and test sources
 still compile separately. The option defaults off for local and release builds.
 
-GitHub keeps 10 GB of caches for this repository and drops the longest unused first, so the limits (`CCACHE_MAXSIZE`) add up to 8 GB:
-`msvc` 2, the sanitizers 1.5 each, `linux`, `windows` and `macos` 1 each. One full build's objects are much smaller (2026-12-23, first build
-into an empty cache, level 6): `msvc` 0.8 GB, address and undefined 0.33, thread 0.22, `windows` 0.19, `linux` 0.12. The rest is older objects,
-which ccache drops by itself. With limits of 1 to 2 GB a build of a small change missed 1% of its compilations. A push to main saves a new
-snapshot only when at least 5% of the cacheable calls miss or the counters are unavailable. A `ci/**` branch that saves a full set can evict
+GitHub keeps 10 GB of caches for this repository and drops the longest unused first, so the limits (`CCACHE_MAXSIZE`) add up to 9.4 GB:
+`msvc` 1.5 a half, the sanitizers 1.5 each, `macos` 1, `windows` 0.7 and `linux` 0.5 a half. One full build's objects are much smaller (2026-12-23, first build
+into an empty cache, level 6): `msvc` 0.8 GB, address and undefined 0.33, thread 0.22, `windows` 0.19, `linux` 0.12. The rest was older
+objects: on 2026-12-31 the snapshots of one push took 5.3 GB, so two sets did not fit and pushed each other out. `ccache_save.sh` now drops
+every object the build did not use before a snapshot is saved. A push to main saves a new snapshot when at least 1% of the cacheable calls
+miss or the counters are unavailable: with the 5% it was before, the Windows builds of every pull request compiled about 90 files again that
+main had already built. A `ci/**` branch that saves a full set can evict
 main's and leave every pull request building cold. Delete such a branch's caches when you are done with it (`gh cache delete`).
 
 Measured on `ci/publicci1` (2026-10-19, the tree of the next sync): with warm compiler caches the whole check took 7.5 minutes

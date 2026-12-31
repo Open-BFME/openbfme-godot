@@ -39,6 +39,7 @@
 #include <string>
 #include <vector>
 
+class CommandButton;
 class GameLogic;
 class GameMessage;
 class Object;
@@ -92,6 +93,9 @@ public:
 		VOICE_EVENT_FEAR = 0x7E0,
 		VOICE_EVENT_ALERT = 0x7E1,
 		VOICE_EVENT_FULLY_CREATED = 0x7E2,  ///< VoiceFullyCreatedFrom<producer template>, else VoiceFullyCreated
+		VOICE_EVENT_BUTTON_PRESS = 0x7E3,     ///< RW 0x8DFAE9: the command button's UnitSpecificSound
+		VOICE_EVENT_AUTO_ABILITY_ON = 0x7E4,  ///< RW 0x8DFDB6: its SetAutoAbilityUnitSound
+		VOICE_EVENT_AUTO_ABILITY_OFF = 0x7E5, ///< RW 0x8DFE14: its UnsetAutoAbilityUnitSound
 		VOICE_EVENT_ENTER_STATE_ATTACK = 0x7E6,
 		VOICE_EVENT_ENTER_STATE_MOVE = 0x7E7,
 		VOICE_EVENT_ENTER_STATE_ATTACKMOVE = 0x7E8,
@@ -116,6 +120,8 @@ public:
 		bool air = false;
 		ObjectID producer = INVALID_ID; ///< VOICE_EVENT_CREATED / FULLY_CREATED: the object that made the unit
 		const SpecialPowerTemplate *powerTemplate = nullptr; ///< RW info + 0x10: special power template
+		const CommandButton *button = nullptr; ///< RW info + 0x20: the pressed command button (VOICE_EVENT_BUTTON_PRESS / AUTO_ABILITY_*)
+		int buttonIndex = 0;                   ///< the button's current index (RW CommandButton + 0xFC) into its sound list
 	};
 
 	// The client services (the device layer implements them). playSound: the audio event attached to the object (AudioApi::playSoundForObject); reportEva:

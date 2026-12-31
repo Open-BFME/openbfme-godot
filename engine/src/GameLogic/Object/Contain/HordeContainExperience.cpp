@@ -8,7 +8,8 @@
 //     the pool (setExperienceAndLevel(pool, false), RW 0x86BC09 through contain vslot 0x110); when the pool exceeds the horde's own experience, the horde's tracker
 //     is set to it too (setExperienceAndLevel(pool, false)) and a rank gain runs RW 0x8719E4(1): HORDE-2's banner carrier check (HordeBanner.cpp), forced;
 //   * addAttributeModifier (vslot 0x1D8, RW 0x870E50, name, filter, duration): unless the list is unknown or of category LEVEL (6), every member (contain vslot
-//     0x118; the filter is null on this path) takes it (Object::addAttributeModifier), and so do the members of the second list (+0x54, not ported: S-486);
+//     0x118; the filter is null on this path) takes it (Object::addAttributeModifier), and so do the men on their way into or out of a garrison (+0x54, not
+//     ported: S-486);
 //     then the horde's own AttributeModifierPoolUpdate adds it (always, a LEVEL list too).
 // INFERENCE: contain vslot 0x110 walks the members in list order (its third argument is 1 and was not identified).
 

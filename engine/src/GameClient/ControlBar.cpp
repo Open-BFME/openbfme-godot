@@ -456,21 +456,13 @@ void ControlBar::update()
 				cb.image = b->m_buttonImageName.empty() ? std::string() : b->m_buttonImageName.front();
 				cb.textLabel = b->m_textLabel.empty() ? std::string() : b->m_textLabel.front();
 				cb.descriptLabel = b->m_descriptLabel.empty() ? std::string() : b->m_descriptLabel.front();
-				if (b->hasOption(COMMAND_OPTION_TOGGLE_IMAGE_ON_WEAPONSET) && b->m_buttonImageName.size() > 1)
+				cb.imageIndex = formationImageIndex(*b, *obj);
+				if (cb.imageIndex > 0)
 				{
-					// lane HUD-4 (INFERENCE, S-1672): the second image and labels while the object has one of the button's FlagsUsedForToggle
-					const WeaponConditionFlags &f = obj->getWeaponSetFlags();
-					bool on = false;
-					for (size_t w = 0; w < f.size() && w < b->m_flagsUsedForToggle.size(); ++w)
-					{
-						on = on || (f[w] & b->m_flagsUsedForToggle[w]) != 0;
-					}
-					if (on)
-					{
-						cb.image = b->m_buttonImageName[1];
-						cb.textLabel = b->m_textLabel.size() > 1 ? b->m_textLabel[1] : cb.textLabel;
-						cb.descriptLabel = b->m_descriptLabel.size() > 1 ? b->m_descriptLabel[1] : cb.descriptLabel;
-					}
+					const size_t k = (size_t)cb.imageIndex;
+					cb.image = k < b->m_buttonImageName.size() ? b->m_buttonImageName[k] : cb.image;
+					cb.textLabel = k < b->m_textLabel.size() ? b->m_textLabel[k] : cb.textLabel;
+					cb.descriptLabel = k < b->m_descriptLabel.size() ? b->m_descriptLabel[k] : cb.descriptLabel;
 				}
 				if (b->m_command == GUI_COMMAND_TOGGLE_STANCE)
 				{
@@ -479,6 +471,7 @@ void ControlBar::update()
 					const int k = stanceSlotOf(*b, *obj);
 					if (k >= 0)
 					{
+						cb.imageIndex = k;
 						cb.image = (size_t)k < b->m_buttonImageName.size() ? b->m_buttonImageName[(size_t)k] : cb.image;
 						cb.textLabel = (size_t)k < b->m_textLabel.size() ? b->m_textLabel[(size_t)k] : cb.textLabel;
 						cb.descriptLabel = (size_t)k < b->m_descriptLabel.size() ? b->m_descriptLabel[(size_t)k] : cb.descriptLabel;
@@ -886,10 +879,10 @@ std::vector<std::string> ControlBar::acceptanceStops()
 		"retail's overrun of a rider's slots past the last EXIT_CONTAINER button, context 3 (contested garrisons, MSG_EVACUATE_CONTESTERS), the radial menu, the "
 		"Create-A-Hero rider image",
 		"[S-3460] ability autocast on the control bar (lane AUTOCAST-1): the right press (RW 0x9D28D4 -> processCommandUI RW 0x940435: MSG_DO_AUTO_ABILITY / "
-		"MSG_DO_AUTO_ABILITY_WEAPON) and the glow (RW 0x9D2B49: SetAutoAbilityOverlayState) are ported for the Palantir arc; not ported: the toggle voice "
-		"(processCommandUI RW 0x940805: voice 0x7E4 / 0x7E5, the button's Set / UnsetAutoAbilityUnitSound, through RW 0x8DEDBB: S-703), the multi-selection "
-		"source (RW 0x94057A: the first selected object without + 0x10D bit 7; here the control bar's source object), the click sounds of the clip "
-		"(Gui_PalantirCommandButtonClick / DisabledClick, RW 0x9D2941); INFERENCE: only the command button clips of the Palantir see right presses (retail "
+		"MSG_DO_AUTO_ABILITY_WEAPON), the glow (RW 0x9D2B49: SetAutoAbilityOverlayState) and the toggle voice (RW 0x9407F5) are ported for the Palantir arc; "
+		"not ported: the multi-selection "
+		"source (RW 0x94057A: the first selected object without + 0x10D bit 7; here the control bar's source object); "
+		"INFERENCE: only the command button clips of the Palantir see right presses (retail "
 		"posts every right press into the Apt, RW 0x83EE14, and its other handlers test TheAptWindowManager + 0x318 themselves; ours do not); the radial "
 		"menu's right press keeps only its build cancel (HUD-6)",
 		"[S-5040] another player's command set (lane OWNERFIX-3): evaluateContextUI (RW 0x71EBDA) and updateContextCommand (RW 0x94397F) are ported: the bar "
@@ -906,7 +899,7 @@ std::vector<std::string> ControlBar::acceptanceStops()
 		"StancesBehavior (RW 0x942A77) and shows the current stance's image and labels (StanceToButtonSlot); on the Palantir its press opens / closes the radial of "
 		"its Stances (InGameToggleStanceCommandButton RW 0x92FF5C / 0x96FAC6, the sub-menu RW 0x9D3380 .. 0x9D3550) and an item sends its stance (RW 0x96F85A -> "
 		"0x96F53C); a TOGGLE_STANCE press that reaches processCommandUI sends nothing and is counted (unportedPresses \"TOGGLE_STANCE (no sub-menu)\"); not ported: "
-		"SetStance's voice (RW 0x8DEDBB event 0x7E3, INFERENCE: the UnitSpecificSound), the items' hotkey registration (RW 0x96F890, S-280: D / F / G still send "
+		"the items' hotkey registration (RW 0x96F890, S-280: D / F / G still send "
 		"through CommandXlat), the sub-menu owner's notifications (vslots 4 / 8), the press's context object checks (RW 0x449681 / 0x6A8803)",
 	};
 }

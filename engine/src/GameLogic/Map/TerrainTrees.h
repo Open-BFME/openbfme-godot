@@ -133,6 +133,10 @@ public:
 	// number retired. The fire grid's removal of the tree (TheFireLogicSystem RW 0x686B2E) is not ported (S-5260)
 	int retireTreesInRadius(const Coord3D &position, float radius);
 
+	// RW 0x68449B: the closest tree within 10.0 of `where` becomes an object (the neutral player's, at the tree's place) and its record goes, at once for the
+	// client too; with no tree there, the closest living SUPPLY_SOURCE object within 10.0; nullptr when neither is there
+	Object *makeTreeObject(const Coord3D &where);
+
 	// TerrainLogic + 0x1918, the topple speed the client is given (Devastation sets it around its loop)
 	void setToppleSpeed(float s) { m_toppleSpeed = s; }
 

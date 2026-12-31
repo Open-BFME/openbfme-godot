@@ -1598,6 +1598,40 @@ bool WeaponNuggetUpgradeAllows(const WeaponNugget &n, const Object *source)
 	return upgradeTest(n, source);
 }
 
+bool WeaponTemplateDealsDamageType(const WeaponTemplate &t, int damageType, const Object *source)
+{
+	if (t.m_damageType == damageType) // + 0x58
+	{
+		return true;
+	}
+	if (!source)
+	{
+		return false;
+	}
+	for (const std::shared_ptr<WeaponNugget> &n : t.m_nuggets)
+	{
+		if (!n || !upgradeTest(*n, source)) // RW 0x90D6F5
+		{
+			continue;
+		}
+		const DamageNugget *damage = dynamic_cast<const DamageNugget *>(n.get()); // vslots 0x1C and 0x28
+		if (damage && damage->m_damageType == damageType) // + 0x178
+		{
+			return true;
+		}
+		if (n->kind() == NUGGET_PROJECTILE) // vslot 0x2C: only ProjectileNugget has a warhead
+		{
+			const std::string &name = static_cast<const ProjectileNugget &>(*n).m_warheadTemplateName;
+			const WeaponTemplate *warhead = TheWeaponStore ? TheWeaponStore->findWeaponTemplate(name) : nullptr;
+			if (warhead && WeaponTemplateDealsDamageType(*warhead, damageType, source))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 
 // ---- lane MODCOMPAT-MOD1: SlaveAttackNugget (vtable RW 0xC7B9B0: slot 1 RW 0x910DCF, slot 2 RW 0x911BFD = the upgrade test, slot 5 RW 0x910EA1, slot 6
 // RW 0x910F78). The castle expansions' weapons: the expansion's SlaveWatcherBehavior's slave (its catapult / giant) takes the shot ----

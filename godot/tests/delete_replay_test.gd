@@ -81,6 +81,9 @@ func _initialize() -> void:
 	locked.delete_replay(game, replays.dir.path_join("old.replay"))
 	check(game._shell.refusals.size() == 4 and game._shell.refusals[3][0] == "old", "a file that cannot be deleted is refused by name")
 	check(game._shell.pages.size() == 1, "the page is not listed again behind that refusal")
+	replays.page_mode = 3 # opened by the score screen's Save Replay
+	replays.delete_replay(game, replays.dir.path_join("old.replay"))
+	check(game._shell.pages.size() == 2 and game._shell.pages[1].mode == 3 and game._shell.pages[1].replays.is_empty(), "the save page stays the save page")
 	for n in [game._world, game._shell, game]:
 		n.free()
 	print("DELETE REPLAY: %d checks, %d failures" % [checks, failures])

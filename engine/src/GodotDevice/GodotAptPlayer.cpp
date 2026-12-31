@@ -612,6 +612,7 @@ const char *shellActionName(ShellAction a)
 		case ShellAction::OnlineLoadWar: return "OnlineLoadWar";
 		case ShellAction::LanLoadWar: return "LanLoadWar";
 		case ShellAction::SaveGameFile: return "SaveGameFile"; // lane SAVE-2
+		case ShellAction::SaveReplayFile: return "SaveReplayFile";
 		case ShellAction::LoadGameFile: return "LoadGameFile";
 		case ShellAction::DeleteGameFile: return "DeleteGameFile";
 		case ShellAction::QuitMenuSave: return "QuitMenuSave";
@@ -3053,6 +3054,20 @@ Dictionary AptMenuPlayer::notification_box(const Dictionary &request)
 		}
 		n.location = (int)(int64_t)request.get("location", (int64_t)0);
 		n.opaque = (bool)request.get("opaque", false);
+		box.open(n);
+	}
+	else if (kind == "show_text") // a hero's notice (RW 0x6A03A9, InGameHudNode.take_hero_notices): always the main place, not opaque (RW 0x6A04BB)
+	{
+		InGameNotificationBoxMovieClip::Notice n;
+		const Char16String message = String(request.get("message", "")).utf16();
+		if (!InGameNotificationBoxMovieClip::makeTextNotice(sm.notificationSettings, sm.environment.gameText, toNative(String(request.get("type", ""))),
+				UnicodeString(message.get_data(), (size_t)message.length()), (unsigned)(int64_t)request.get("timeout_ms", (int64_t)0),
+				toNative(String(request.get("image", ""))), n))
+		{
+			out["error"] = "unknown notification type '" + String(request.get("type", "")) + "' (RW 0x621E3A: nothing is shown)";
+			out["state"] = box.state();
+			return out;
+		}
 		box.open(n);
 	}
 	else if (kind == "update")
