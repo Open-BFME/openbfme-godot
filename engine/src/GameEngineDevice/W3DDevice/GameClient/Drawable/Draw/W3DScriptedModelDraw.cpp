@@ -144,11 +144,32 @@ int W3DScriptedModelDraw::randomStartFrame(int frames)
 // ---------------------------------------------------------------------------------------------------------------------
 // Model condition flags in, states out (RW 0x4BF2D8)
 // ---------------------------------------------------------------------------------------------------------------------
+// A formation member can retain ACCELERATE at cruising speed. Once its
+// one-shot finishes, resolve the authored gait without changing logic flags.
+static const AnimationStateInfo *cruisingState(const W3DModelDrawModuleData &data,
+	const AnimationStateInfo *start, ModelConditionFlags flags)
+{
+	static const int moving = ModelCondition::indexOf("MOVING");
+	static const int accel = ModelCondition::indexOf("ACCELERATE");
+	if (!start || start->kind != AnimationStateInfo::KIND_NORMAL || !start->conditions.test(accel) ||
+		!start->conditions.test(moving) || start->testFlag(W3D_ACF_RESTART_ANIM_WHEN_COMPLETE)) return nullptr;
+	flags.clearBit(accel);
+	const auto *run = data.findBestAnimationState(flags);
+	if (!run || !run->conditions.test(moving) || run->animations.empty()) return nullptr;
+	for (const auto &clip : run->animations)
+		if (clip.mode != W3D_ANIM_MODE_LOOP) return nullptr;
+	return run;
+}
+
 void W3DScriptedModelDraw::setModelConditionFlags(const ModelConditionFlags &flags)
 {
+	static const int accel = ModelCondition::indexOf("ACCELERATE");
+	const bool sustained = m_pendingFlags.test(accel) && flags.test(accel);
 	m_pendingFlags = flags; // RW 0x4BF420: rep movsd 0x13 into +0x17C, every time
 	const ModelConditionInfo *modelInfo = m_data.findBestInfo(flags);
 	const AnimationStateInfo *next = m_data.findBestAnimationState(flags);
+	if (sustained && m_curAnimState && cruisingState(m_data, next, flags) == m_curAnimState)
+		next = m_curAnimState;
 	// RW 0x4BF442-0x4BF467: when a state is pending and the flags ask for that very state, the current state (the transition being
 	// played) stays; any other request clears the pending state and takes over at once.
 	if (m_pending && m_curAnimState && next == m_pendingTarget)
@@ -1163,6 +1184,15 @@ void W3DScriptedModelDraw::advance(double elapsedMsD)
 				}
 				m_pendingTarget = nullptr;
 				m_pending = false;
+			}
+			if (m_tracks[0].mode == W3D_ANIM_MODE_ONCE && m_tracks[0].anim)
+			{
+				if (const auto *run = cruisingState(m_data, state, m_pendingFlags))
+				{
+					select(run, false);
+					syncSpeedToMovement();
+					return;
+				}
 			}
 			// RW 0x4BFA77-0x4BFABC: a state without conditions starts again; so does one with RESTART_ANIM_WHEN_COMPLETE (bit 5)
 			if (!state->conditions.any() || state->testFlag(W3D_ACF_RESTART_ANIM_WHEN_COMPLETE))
