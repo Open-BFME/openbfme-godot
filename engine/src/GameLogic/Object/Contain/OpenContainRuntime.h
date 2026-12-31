@@ -118,6 +118,12 @@ public:
 	ObjectID eatVictim() const { return m_eatVictim; }
 	int eatFramesLeft() const { return m_eatFrames; }
 	void containReactToTransformChange() override { redeployOccupants(); } // ZH OpenContain::containReactToTransformChange
+	// RW 0x86CC84: a horde in this container got a new man (replacement or banner carrier). Only horde-aware containers
+	// (HordeTransportContain, HordeGarrisonContain / TunnelContain) put individual horde members through onContaining on entry
+	// and clear them via onRemoving on exit without listing them in m_contained; plain OpenContain / TransportContain /
+	// GarrisonContain walk only m_contained on removal, so calling onContaining here would leave an unlisted horde member
+	// DISABLED_HELD forever (and leak TransportContain::m_extraSlotsInUse) after the horde exits.
+	virtual void takeInNewMan(Object &man) { (void)man; }
 	// the PassengerBonePrefix bone a rider stands on (RW 0x868A70's map at + 0x3C), "" without one
 	std::string riderBone(ObjectID id) const;
 	// RW 0x86603B: OpenContain's part of every contain's entry test
