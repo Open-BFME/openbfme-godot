@@ -73,7 +73,7 @@ SpellRechargeModifierUpgrade *findSrm(Object &o)
 }
 } // namespace
 
-TEST_CASE("SpellRechargeModifierUpgrade: PlayerScience::rechargeDiscount wiring, stacking, capture guard, and clear on 0")
+TEST_CASE("SpellRechargeModifierUpgrade: PlayerScience::rechargeDiscount wiring, stacking, and what a capture and the last loss leave (RW 0x8BA05E, 0x8B9FE0)")
 {
 	SpellRechargeWorld world;
 	Object *well1 = world.spawn("TestWellOfPower", 40.0f, 40.0f);
@@ -95,14 +95,20 @@ TEST_CASE("SpellRechargeModifierUpgrade: PlayerScience::rechargeDiscount wiring,
 	const UpgradeTemplate *up = TheUpgradeCenter->findUpgrade("Upgrade_SpellRecharge");
 	REQUIRE(up != nullptr);
 
-	// Capturing an un-upgraded well must be a no-op (no count stolen or phantom bonus granted).
+	// RW 0x8BA05E asks no executed flag: capturing a well without its upgrade moves a count all the same
 	SpellRechargeModifierUpgrade *mod2 = findSrm(*well2);
 	REQUIRE(mod2 != nullptr);
 	mod2->onCapture(p0, p1);
-	CHECK(mod2->isAlreadyUpgraded() == false);
+	CHECK(mod2->isAlreadyUpgraded() == true);
+	CHECK(p0->getSpellRechargeModifierCount() == -1);
+	CHECK(p0->science().rechargeDiscount() == -0.25f);
+	CHECK(p1->getSpellRechargeModifierCount() == 1);
+	CHECK(p1->science().rechargeDiscount() == -0.25f);
+	mod2->onCapture(p1, p0); // back
+	mod2->setUpgradeExecuted(false);
 	CHECK(p0->getSpellRechargeModifierCount() == 0);
 	CHECK(p1->getSpellRechargeModifierCount() == 0);
-	CHECK(p1->science().rechargeDiscount() == 0.0f);
+	CHECK(p1->science().rechargeDiscount() == -0.25f); // the count is 0 and the first Percentage stays
 
 	// 1st upgraded well -> count 1, index 0 -> -0.25f on PlayerScience::rechargeDiscount()
 	well1->giveUpgrade(up);
@@ -121,12 +127,12 @@ TEST_CASE("SpellRechargeModifierUpgrade: PlayerScience::rechargeDiscount wiring,
 	CHECK(p1->getSpellRechargeModifierCount() == 1);
 	CHECK(p1->science().rechargeDiscount() == -0.25f);
 
-	// Removing last well from p0 (count -> 0) clears PlayerScience::rechargeDiscount() back to 0.0f.
+	// The last well of p0 goes: the count is 0 and the first Percentage stays (RW 0x8B9FE0)
 	SpellRechargeModifierUpgrade *mod1 = findSrm(*well1);
 	REQUIRE(mod1 != nullptr);
 	mod1->removeUpgrade();
 	CHECK(p0->getSpellRechargeModifierCount() == 0);
-	CHECK(p0->science().rechargeDiscount() == 0.0f);
+	CHECK(p0->science().rechargeDiscount() == -0.25f);
 
 	// v2 xfer round-trips module state cleanly.
 	XferSave saver;

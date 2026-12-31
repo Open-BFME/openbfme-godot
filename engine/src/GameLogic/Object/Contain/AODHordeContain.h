@@ -26,11 +26,12 @@
 // UNPORTED / INFERENCE:
 //   * The 3D wave-oscillation / scatter offset override (BFME2 0x0047A77E, 0x0047AC8F, 0x0047B690) is not yet
 //     decompiled in BFME2-Rebuild (placeholder stubs only), so member formation positioning uses HordeContain's
-//     standard slot placement rather than inventing oscillation formulas.
+//     standard slot placement rather than inventing oscillation formulas. STOP S-7775, noted when a member joins.
 //   * Client-side drawable fadeIn(5s) is a visual-only effect and is omitted in headless simulation.
 //   * INFERENCE: addToContain guards against already-contained objects before calling gainLevel(true) so a
 //     duplicate addToContain call cannot double-level a member.
-//   * INFERENCE: native save version 2 stores AODHordeContain state; version 1 loads pre-port saves that stored
+//   * INFERENCE: native save version 3 stores AODHordeContain state as it is (the hash covers all of it); version 2 left the large unit's
+//     radius and height out and looked the unit up again; version 1 loads pre-port saves that stored
 //     an UnportedUpdateModule shell (xferUpdateModule + legacy uint32 call count).
 
 #pragma once

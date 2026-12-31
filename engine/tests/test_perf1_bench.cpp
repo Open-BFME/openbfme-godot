@@ -622,6 +622,15 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // pin: fix/replacement-soldiers (HordeContainCore::removeMember pushes freed slots to the front of the hashed free list, RW 0x873749 / 0x86DC96; bannerCheck joins the
 // horde's banner carrier via combine, RW 0x870204 -> 0x876481; spawnReplacementMember draws a random free slot and hands down upgrades, RW 0x873AE3): moves big_battle_400
 // from frame 54 and skirmish4_6000 from frame 590; allied_blob_300 (no deaths or banner joins) is unchanged. Re-measured on main 6bdf7bac + the change with OPENBFME_PERF1_REGEN=1.
+// pin: SpellRechargeModifierUpgrade as RotWK (RW 0x8BA05E): the map's neutral SignalFire is captured three times (frames 625, 713 and 798 of the game) and each
+// player who loses it keeps the first Percentage (-25%) in the hashed recharge discount, where the port gave 0. skirmish4_6000 moves from frame 623; with that one
+// rule off the old vector still passes. The big battle is unchanged. Re-measured on main 9baaaf0b + the change with OPENBFME_PERF1_REGEN=1.
+// pin: that recharge rule on top of #884 (the horde men's hashed creation status, above): both move the skirmish. It still leaves main's vector at frame 623; the big battle
+// is unchanged. Re-measured on main 679e2b52 + the change with OPENBFME_PERF1_REGEN=1.
+// pin: the same rule on top of #894 (the lairs' "filled" flag, above): it still leaves main's vector at frame 623; the big battle and the allied blob are main's.
+// Re-measured on main c9ae5d67 + the change with OPENBFME_PERF1_REGEN=1.
+// pin: the same rule on top of the pool update and fix/replacement-soldiers (above): it still leaves main's vector at frame 623; the big battle and the allied blob are
+// main's. Re-measured on main 51f7c283 + the change with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,

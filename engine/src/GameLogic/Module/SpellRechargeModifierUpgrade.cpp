@@ -11,6 +11,8 @@
 #include "Common/Player.h"
 #include "Common/StateHash.h"
 #include "Common/Thing/ModuleFactory.h"
+#include "Common/Thing/ThingTemplate.h"
+#include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
 
 #include <algorithm>
@@ -53,20 +55,20 @@ SpellRechargeModifierUpgrade::SpellRechargeModifierUpgrade(Thing *thing, const S
 
 void SpellRechargeModifierUpgrade::applyForCount(Player &player) const
 {
-	const int count = player.getSpellRechargeModifierCount();
-	if (count <= 0 || m_data->m_percentage.empty())
+	const std::vector<float> &percentage = m_data->m_percentage;
+	if (percentage.empty())
 	{
+		getObject()->logic().reportError("SpellRechargeModifierUpgrade of " + getObject()->getTemplate()->getName() + ": no Percentage is given; no discount");
 		player.science().setRechargeDiscount(0.0f);
 		return;
 	}
-	int index = count - 1;
-	index = std::min(static_cast<int>(m_data->m_percentage.size()) - 1, index);
-	player.science().setRechargeDiscount(m_data->m_percentage[static_cast<size_t>(index)]);
+	const int index = std::min(std::max(player.getSpellRechargeModifierCount() - 1, 0), (int)percentage.size() - 1); // RW 0x8BA15D .. 0x8BA18E
+	player.science().setRechargeDiscount(percentage[(size_t)index]);
 }
 
 void SpellRechargeModifierUpgrade::onBuildComplete()
 {
-	// BFME2 0x004B5DDC (O004B5D0B.cpp)
+	// RW 0x8B9FB6
 	if (m_data->m_startsActive)
 	{
 		upgradeImplementation();
@@ -77,7 +79,7 @@ void SpellRechargeModifierUpgrade::onBuildComplete()
 
 void SpellRechargeModifierUpgrade::upgradeImplementation()
 {
-	// BFME2 0x004B5F9F (O004B5D0B.cpp)
+	// RW 0x8BA139
 	if (Player *player = getObject()->getControllingPlayer())
 	{
 		player->incSpellRechargeModifierCount();
@@ -87,7 +89,7 @@ void SpellRechargeModifierUpgrade::upgradeImplementation()
 
 void SpellRechargeModifierUpgrade::processUpgradeRemoval()
 {
-	// BFME2 0x004B5E46 (O004B5D0B.cpp)
+	// RW 0x8B9FE0
 	if (!isAlreadyUpgraded())
 	{
 		return;
@@ -101,14 +103,7 @@ void SpellRechargeModifierUpgrade::processUpgradeRemoval()
 
 void SpellRechargeModifierUpgrade::onCapture(Player *oldOwner, Player *newOwner)
 {
-	// Donor fact (BFME2 0x004B5EC4, O004B5D0B.cpp): decrements oldOwner, increments newOwner, updates both
-	// modifiers, and sets upgradeExecuted(true) without checking isAlreadyUpgraded().
-	// Inference (not verified in RotWK game.dat): guard on isAlreadyUpgraded() (matching CostModifierUpgrade
-	// RW 0x8B9C4D) so capturing a never-granted module does not steal a count or grant a phantom bonus.
-	if (!isAlreadyUpgraded())
-	{
-		return;
-	}
+	// RW 0x8BA05E: also for an upgrade that is not executed
 	if (oldOwner)
 	{
 		oldOwner->decSpellRechargeModifierCount();
