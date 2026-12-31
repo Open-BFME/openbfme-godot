@@ -20,6 +20,7 @@
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
 #include "GameLogic/Object/Contain/HordeContainCore.h"
+#include "GameLogic/Object/Contain/PayloadMember.h"
 #include "GameLogic/Object/Object.h"
 
 #include <algorithm>
@@ -369,28 +370,47 @@ void HordeContain::createPayload()
 			logic.reportError("HordeContain of " + horde->getTemplate()->getName() + ": InitialPayload template '" + e.name + "' does not exist");
 			continue;
 		}
-		ObjectStatusMaskType status{};
-		if (logic.settings().forceHordesToLowLOD) // RW 0x86A104 -> RW 0x86A117 .. 0x86A15E: HordeContain + !HERO (+0x113 bit 2) + !MONSTER (+0x109 bit 2) + AIData +0xBB
-		{
-			const auto &ko = logic.templateInfo(tt->getFinalOverride()).kindOf;
-			if (!MaskTest(ko, 90u) && !MaskTest(ko, 10u))
-			{
-				MaskSet(status, OBJECT_STATUS_CREATE_DRAWABLE_WITH_LOW_DETAIL, true);
-			}
-		}
+		const ObjectStatusMaskType status = PayloadMember::initialStatus(logic, *this, *tt); // RW 0x86A117 .. 0x86A15E
 		for (int i = 0; i < e.count; ++i)
 		{
 			Object *member = things.newObject(logic, tt, horde->getTeam(), status);
 			if (member)
 			{
+				member->friend_onBuildComplete(); // RW 0x86A17F .. 0x86A1A1: before it joins; a Black Rider is on its horse from here on
+				PayloadMember::shareIndestructible(*horde, *member);
 				addToContain(member);
 			}
 		}
 	}
-	// RW 0x871C10 .. 0x871CB4 (lane DECOMP-1; BFME2 decomp HordeContain_createPayload.cpp, tier B same-shape): an unproduced horde destroys (int)((100 - H) * 0.01 *
-	// count) of its members that have a body, H being HordeContain + 0x2A8. Its only writer is the constructor (RW 0x872972: 100; a scan of every
-	// `mov [reg + 0x2A8]` in RotWK's .text finds no other HordeContain one), so the count is 0 and nothing is destroyed whatever DamagePercentToUnits says
+	removeInitialLosses();
 	applyFormationModifiers(); // lane COMBAT-3: RW 0x871D2C, the end of the payload (an unproduced horde only): interface slot 0x1E4
+}
+
+void HordeContain::setInitialHealth(int percent)
+{
+	m_initialHealth = percent;
+}
+
+// RW 0x871C10 .. 0x871CB4: (100 - health) * 0.01 * men, cut to a whole number, are removed (interface slot 0x34, RW 0x87370B: the men behind them close up) and
+// destroyed, the first of the list first. Never the whole horde: a share of all men or more removes none
+void HordeContain::removeInitialLosses()
+{
+	const std::vector<Object *> men(m_members.begin(), m_members.end());
+	const float share = (float)SimMath::mulD((double)(100 - m_initialHealth), 0.01); // [0xC5B140] is a double; the x87 rounds the product to 24 bits
+	const int losses = SimMath::truncToInt32(SimMath::mulf32(share, (float)men.size()));
+	if (losses >= (int)men.size())
+	{
+		return;
+	}
+	int left = losses;
+	for (Object *man : men)
+	{
+		if (left > 0 && man->getBodyModule())
+		{
+			getObject()->logic().destroyObject(man); // takes the man out of the horde (removeMember)
+			--left;
+		}
+	}
 }
 
 // RW 0x86C713 (lane DECOMP-3): the horde's container (+ 0x27C) with a contain (+ 0x258) answers through its slot 0xB4, else false
@@ -1161,21 +1181,28 @@ void HordeContain::xfer(Xfer &x)
 }
 
 
-// RW 0x86ECAB (HordeContainInterface slot 0xAC): any contained or entering member affected by the upgrade answers true.
+// the walk RW 0x86ECAB and 0x86EC2D share: the contained men, then the ones on their way into or out of a garrison
+bool HordeContain::anyMember(const std::function<bool(const Object &)> &test) const
+{
+	if (std::any_of(m_members.begin(), m_members.end(), [&](const Object *man) { return test(*man); }))
+	{
+		return true;
+	}
+	const GameLogic &logic = getObject()->logic();
+	return std::any_of(m_garrisonEntering.begin(), m_garrisonEntering.end(), [&](ObjectID id) {
+		const Object *man = logic.findObjectByID(id);
+		return man && test(*man);
+	});
+}
+
 bool HordeContain::affectedByUpgrade(const UpgradeTemplate *upgrade) const
 {
-	if (!upgrade) return false;
-	for (const Object *member : m_members)
-	{
-		if (member && member->affectedByUpgrade(upgrade)) return true;
-	}
-	GameLogic &logic = getObject()->logic();
-	for (const ObjectID id : m_garrisonEntering)
-	{
-		const Object *member = logic.findObjectByID(id);
-		if (member && member->affectedByUpgrade(upgrade)) return true;
-	}
-	return false;
+	return upgrade && anyMember([&](const Object &man) { return man.affectedByUpgrade(upgrade); });
+}
+
+bool HordeContain::hasMemberWithUpgrade(const UpgradeTemplate &upgrade) const
+{
+	return anyMember([&](const Object &man) { return man.hasUpgrade(&upgrade); });
 }
 
 // RW 0x871A90 (HordeContainInterface slot 0xB8): grant the upgrade to the horde and eligible members.

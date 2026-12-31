@@ -6,7 +6,7 @@
 > (aside from the queue/path changes documented below); broader Enhanced-mode
 > game-logic improvements are planned follow-up work. In the current codebase,
 > the profile enum and option key remain named `SimulationProfile::Faithful` /
-> `SimulationProfile::Uber` and `OpenBFMEUberPerformance`, and `ProfileIdentity`
+> `SimulationProfile::Uber` and `OpenBFMEMode = enhanced`, and `ProfileIdentity`
 > still serializes `Faithful` (Original) as `"profile enhanced"` and `Uber`
 > (Enhanced) as `"profile uber"` until a dedicated code/UI alignment PR updates
 > them.
@@ -35,9 +35,9 @@ not a supported input format here: the recorder reads OpenBFME replay versions
 **Uber** is a second simulation profile (`Common/SimulationProfile.h`), off by
 default:
 
-- **The switch:** Options → OpenBFME → Performance → "Uber performance mode"
-  (`Options.ini OpenBFMEUberPerformance = yes`). Its help line warns that it
-  isn't compatible with the original game, and it takes effect from the next
+- **The switch:** Options → OpenBFME → Mode → "Enhanced"
+  (`Options.ini OpenBFMEMode = enhanced`). Its help line says that games and
+  replays only work with other Enhanced players, and it takes effect from the next
   game. The setting is locked while inside an online or LAN room; leave the
   room to change it.
 - **Same rules, different computation.** Uber plays the same game: same INI
@@ -128,7 +128,7 @@ worker, replay recording with its per-frame hash, drawables, terrain, HUD:
 
 Linux / POSIX shell, from the project root, with Godot 4.7.2, the matching built
 GDExtension, a working graphical session, and both game-folder environment
-variables above. Set `OpenBFMEUberPerformance = yes` (or `no`) in the options
+variables above. Set `OpenBFMEMode = enhanced` (or `original`) in the options
 file; `--options-file=F` can select a separate file.
 
 ```sh
@@ -716,7 +716,12 @@ later one computes.
   (RW 0x94DF97). Faithful keeps that.
 - Uber tries up to 10,000 cells (50 each way) when other units, not the
   terrain, are what makes the point unsuitable. An order to a point the
-  terrain refuses keeps retail's search.
+  unit cannot stand on or reach (a ship onto land, infantry into deep
+  water, a plateau without a way up) keeps retail's search.
+- Only a group's move order to one point searches further. A formation's
+  or a waypoint move, which has a place for each unit already, and a unit
+  that corrects its own place (the start of a move, the melee back-off, a
+  rally point) keep retail's search.
 - A ship, siege engine or other LARGE_RECTANGLE_PATHFIND unit of a player's
   move order looks for its place, reserves it and stops at one heading (one
   of the 12 a reservation has), so its hull lies where it was reserved. A
@@ -785,6 +790,19 @@ cell. Moves in a crowd take longer than in Original.
   10k / 20k / 40k.
 - **Target (unvalidated until idle reference-PC measurements exist):** 10k at
   144 fps on the reference PC; 10k logic inside the tick on the Deck.
+
+### Waiting soldiers in Enhanced mode (both editions)
+
+When a blocked formation slot or melee approach is reissued, the client can keep the walk
+animation off until the soldier actually steps. This does not change the simulation flag.
+The goal stays live, so the first clear stride resumes the walk without a new player order.
+This also handles a blocked approach to an empty slot.
+For ordinary ground formation slots the client checks horizontal
+translation from the recorded position. A turn in place or a live move
+order alone cannot keep a motionless soldier in the running animation.
+The next step restores the animation without another order.
+
+`test_member_walk_presentation.cpp` also checks that this leaves the simulation hash unchanged.
 
 ### U3: data-oriented movement, flow fields, GPU culling
 

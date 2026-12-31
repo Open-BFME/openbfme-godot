@@ -35,11 +35,11 @@ files.
   A disc install patched with EA's official patch
   (`LotrBfMe2EP1-131073-english.exe`, which updates `INI.big` and `Maps.big`
   in place; the All In One package ships them unpatched with
-  `_patch201ini.big` and `_patch201maps.big` next to them) is recognised, but
-  **not accepted yet**: its `Data1.big` (fonts, scripts, built-in heroes) is a
-  different build from the All In One one, and OpenBFME has not pinned it
-  (S-4701). The game says which entry it does not know; the message asks you
-  to report it. With a source checkout and Python 3, Windows users can run
+  `_patch201ini.big` and `_patch201maps.big` next to them) is accepted too.
+  The discs' `Data1.big` (fonts, scripts, built-in heroes) holds other builds
+  of its three fonts than the All In One one; OpenBFME knows both. If the game
+  still names an entry of your unmodified `Data1.big` that it does not know,
+  please report it. With a source checkout and Python 3, Windows users can run
   `py -3 tools\release\big_entries.py "games\RotWK\Data1.big"` from the
   checkout root (Linux: `python3 tools/release/big_entries.py games/RotWK/Data1.big`);
   replace the relative game folder with yours. This lists the entries to post.
@@ -327,7 +327,7 @@ panels; the tabs are on the left: **Display** (also **Widescreen view**:
 Original is the original game's view, which shows less from top to bottom on
 screens wider than 4:3; Wider shows the 4:3 view from top to bottom and more
 to the sides), **Graphics** (the original detail rows, anti-aliasing,
-anisotropic filtering, original or enhanced look,
+anisotropic filtering,
 soft particle edges), **Camera** (scroll speed, edge scrolling,
 rotation speed, max zoom-out, the free camera, inverted drag scrolling, keeping
 the mouse in the window), **Interface** (when health bars show: **Always (all
@@ -335,7 +335,7 @@ players)** shows every unit's and building's bar, yours and the enemy's; the
 original health-bar and mouse options, a game clock, interface scale and main
 menu style), **Audio** (the original volume sliders, master volume, mute in
 the background, output device), **Online** (results sharing, ping and social
-privacy), **Performance** (Uber performance mode) and **Controls** (the game's
+privacy), **Mode** (Original or Enhanced) and **Controls** (the game's
 hot keys, read only). OpenBFME additions have their own defaults, including
 max zoom-out (2.5x), soft particles, the ping wheel and results sharing. Every
 change shows at once;
@@ -480,8 +480,7 @@ it later, from the same screens as the original.
 - **Not yet:** multiplayer saves, and loading the original game's own saves
   (they show in the list greyed out, with a note).
 - **Deleting.** Select a save and press Delete; you're asked first.
-- **Uber performance mode.** A game saved with the Uber performance mode on
-  loads with it off, and the reverse. A snapshot restores the saved state
+- **Original and Enhanced.** A game saved in one mode loads in the other. A snapshot restores the saved state
   directly; a log-only save replays under its saved mode. The game then goes
   on in your current mode.
 
@@ -682,7 +681,7 @@ the game straight from a terminal:
 The game signs you in under that name with your installation identity, joins,
 says you are ready and waits for the host to start. Everyone needs compatible
 engine, rules and mounted-data identities; mismatches are refused by name.
-Joining a Faithful/Uber room of the other mode through the menu asks to switch
+Joining a room of the other mode (Original or Enhanced) through the menu asks to switch
 for that game without changing the saved Options.ini setting.
 
 **Hosting a game** (for testers):
@@ -779,8 +778,8 @@ recorded stop in [STOPS.md](STOPS.md); the ID is given for reference.
   like the original's, and a building's placement preview casts no model
   shadow (S-3304). Placement previews can draw authored decal shadows,
   including area-of-effect decals.
-- A destroyed enemy building out of your sight disappears at once instead of
-  staying in the fog until you look again (S-561).
+- Buildings in the fog are drawn as you last saw them, but a loaded game
+  remembers them as they are at that moment (S-561).
 - Some sounds are missing: units being damaged, scripted music and parts of
   the big-battle ambience (S-1242, S-246, S-248).
 - Movies have no subtitles (S-1710).
@@ -792,9 +791,9 @@ recorded stop in [STOPS.md](STOPS.md); the ID is given for reference.
   a game controller (D-pad/left stick, A/B and shoulder buttons), but a
   controller cannot give orders during a game.
 - The graphics detail settings set the particle limit, texture quality,
-  shadows and health bars, but the model, animation, terrain, water and
-  shader detail rows are greyed out (S-3402). A texture quality change shows
-  from the next game.
+  terrain, shader detail, shadows and health bars, but the model, animation
+  and water detail rows are greyed out (S-3402). A texture quality, terrain
+  or shader detail change shows from the next game.
 - Replays can be watched from *Load Replay*, with caster playback controls
   (pause, speed and seeking), but a replay cannot be saved under a name
   (S-1125). The score screen's graphs are simplified (S-1063).

@@ -2,6 +2,7 @@
 // See GameClient/Drawable.h for the sources and the stops.
 
 #include "GameClient/Drawable.h"
+#include "GameClient/PlacementIcons.h"
 
 #include "Common/Audio/AudioRequests.h"
 
@@ -106,6 +107,22 @@ void Drawable::friend_boundToObject()
 	// the constructor left the drawable dirty (RW 0x679E31), so its first flush hands over the flags it was made with
 	m_boundToObject = true;
 	replaceClientModelConditions();
+}
+
+void Drawable::createSelectionFeedback()
+{
+	for (std::unique_ptr<DrawableModule> &m : m_clientModules)
+	{
+		m->createSelectionFeedback();
+	}
+}
+
+void Drawable::removeSelectionFeedback()
+{
+	for (std::unique_ptr<DrawableModule> &m : m_clientModules)
+	{
+		m->removeSelectionFeedback();
+	}
 }
 
 void Drawable::replaceClientModelConditions()
@@ -610,11 +627,12 @@ void Drawable::prepareSync(const ObjectSnapshot &rec, UnsignedInt snapshotFrame,
 
 void Drawable::updatePhantomLook(const ObjectSnapshot &rec)
 {
-	// lane FBSIM-1: a dozer's phantom structure is drawn at 0.4 opacity (RW 0x88D3E5: Drawable + 0xB0 = RW 0xBE0DE4) until the placement sets 1.0 (RW 0x88D683, RW 0xBD1908)
+	// Retail uses 0.4 for the owner's pending site (RW 0x88D3E5). Keep the cursor's
+	// opacity here until the builder arrives and restores 1.0 (RW 0x88D683).
 	if (rec.phantomStructure != m_phantomLook)
 	{
 		m_phantomLook = rec.phantomStructure;
-		setDrawableOpacity(m_phantomLook ? 0.4f : 1.0f);
+		setDrawableOpacity(m_phantomLook ? PlacementIcons::opacity : 1.0f);
 	}
 }
 
@@ -637,6 +655,14 @@ void Drawable::syncStealthLook(const ObjectSnapshot &rec)
 	{
 		syncLightHidden(rec); // lane LOCAL-28: the light goes off / on with this frame's look, not a client frame later (DrawableLight.cpp)
 	}
+	syncGhost(rec);
+}
+
+void Drawable::syncGhost(const ObjectSnapshot &rec)
+{
+	const ShroudView *view = m_syncSnapshot ? m_syncSnapshot->shroud.get() : nullptr;
+	m_ghost.update(m_makesGhost, rec.objectShroud, rec.drawableHidden || m_stealth.hidden || m_clientHidden || rec.phantomStructure,
+		view ? DrawableShroudLook::viewerKeyOf(view->localPlayer, view->visionPlayers) : 0);
 }
 
 void Drawable::updateStealthLook(const Drawable *parent)
@@ -675,6 +701,12 @@ void Drawable::commitSync(const SyncPrep &prep)
 	{
 		setTransform(&p.position, p.basis);
 	}
+}
+
+void Drawable::setKindOf(const KindOfMaskType &kindOf)
+{
+	m_kindOf = kindOf;
+	m_makesGhost = isKindOfName("IMMOBILE") && ShroudManager::drawsMakeGhost(*getTemplate()->getFinalOverride()); // S-561 (RW 0x691602)
 }
 
 Drawable::PresentedLook Drawable::presentedLook(const LogicSnapshot *presented, bool shroudDrawn) const

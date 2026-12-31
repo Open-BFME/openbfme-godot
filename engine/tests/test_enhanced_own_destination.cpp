@@ -116,7 +116,7 @@ TEST_CASE("enhanced own destination: a point the terrain refuses keeps retail's 
 	unit.geometry.majorRadius = 5.0f;
 	world.objects[3] = &unit;
 	Coord3D dest{ 505.0f, 505.0f, 0.0f }; // 20 cells inside the cliff: MaxCellsAdjustDestination 400 reaches 10
-	CHECK_FALSE(pf.adjustDestination(unit, pathtest::groundLoco(), &dest));
+	CHECK_FALSE(pf.adjustDestinationForOrder(unit, pathtest::groundLoco(), &dest));
 	CHECK(dest.x == 505.0f);
 
 	// another unit's goal as large as the search: a 26 x 26 cell unit at (155, 155)
@@ -130,10 +130,115 @@ TEST_CASE("enhanced own destination: a point the terrain refuses keeps retail's 
 	world.objects[4] = &wide;
 	pf.updateGoal(wide, &wide.pos, LAYER_GROUND);
 	Coord3D taken{ 155.0f, 155.0f, 0.0f };
-	CHECK(pf.adjustDestination(unit, pathtest::groundLoco(), &taken));
+	CHECK(pf.adjustDestinationForOrder(unit, pathtest::groundLoco(), &taken));
 	CHECK(taken.x == 285.0f); // cells 2 .. 27 are the other's
 	CHECK(taken.y == 155.0f);
+	// not an order: a unit that corrects its own place (AIMove, the melee back-off) does not run 13 cells away in a press
+	Coord3D own{ 155.0f, 155.0f, 0.0f };
+	CHECK_FALSE(pf.adjustDestination(unit, pathtest::groundLoco(), &own));
+	CHECK(own.x == 155.0f);
 	pf.setUberLimits(false);
 	Coord3D retail{ 155.0f, 155.0f, 0.0f };
-	CHECK_FALSE(pf.adjustDestination(unit, pathtest::groundLoco(), &retail));
+	CHECK_FALSE(pf.adjustDestinationForOrder(unit, pathtest::groundLoco(), &retail));
+}
+
+TEST_CASE("enhanced own destination: a point the unit cannot stand on or reach keeps retail's search")
+{
+	// deep water west of x = 400, land east of it with a plateau (cells 52 .. 87) behind a ring of cliffs two cells wide
+	pathtest::SyntheticTerrain terrain(100, 100);
+	terrain.water.push_back({ 0.0f, 0.0f, 400.0f, 1000.0f, 50.0f });
+	for (int x = 50; x < 90; ++x)
+	{
+		for (int y = 30; y < 70; ++y)
+		{
+			if (x < 52 || x >= 88 || y < 32 || y >= 68)
+			{
+				terrain.cliff.insert({ x, y });
+			}
+		}
+	}
+	pathtest::TestWorld world;
+	Pathfinder pf(pathtest::testConfig(), &world);
+	pf.newMap(terrain);
+	pf.setUberLimits(true);
+	pathtest::TestObject unit;
+	unit.id = 3;
+	unit.mobile = true;
+	unit.geometry.type = PATHFIND_GEOMETRY_SPHERE;
+	unit.geometry.majorRadius = 5.0f;
+	world.objects[3] = &unit;
+	pathtest::TestObject ship;
+	ship.id = 4;
+	ship.pos = Coord3D{ 155.0f, 105.0f, 0.0f };
+	ship.mobile = true;
+	ship.kinds = { PK_LARGE_RECTANGLE_PATHFIND };
+	ship.geometry.type = PATHFIND_GEOMETRY_BOX;
+	ship.geometry.majorRadius = 30.0f;
+	ship.geometry.minorRadius = 10.0f;
+	world.objects[4] = &ship;
+	PathfindLocomotorInfo sails;
+	sails.validSurfaces = LOCOMOTORSURFACE_WATER | LOCOMOTORSURFACE_DEEP_WATER;
+
+	// each point lies more than 10 cells from the nearest place the unit could take: retail's search reaches 10, the wide one 50
+	Coord3D land{ 605.0f, 105.0f, 0.0f };
+	CHECK_FALSE(pf.adjustDestinationForOrder(ship, sails, &land));
+	CHECK(land.x == 605.0f);
+	unit.pos = Coord3D{ 455.0f, 105.0f, 0.0f };
+	Coord3D sea{ 195.0f, 105.0f, 0.0f };
+	CHECK_FALSE(pf.adjustDestinationForOrder(unit, pathtest::groundLoco(), &sea));
+	CHECK(sea.x == 195.0f);
+	pathtest::TestObject wide; // it holds the middle of the plateau, 26 x 26 cells; the rest is free
+	wide.id = 5;
+	wide.pos = Coord3D{ 705.0f, 505.0f, 0.0f };
+	wide.mobile = true;
+	wide.kinds = { PK_LARGE_RECTANGLE_PATHFIND };
+	wide.geometry.type = PATHFIND_GEOMETRY_BOX;
+	wide.geometry.majorRadius = wide.geometry.minorRadius = 128.0f;
+	world.objects[5] = &wide;
+	pf.updateGoal(wide, &wide.pos, LAYER_GROUND);
+	Coord3D plateau{ 705.0f, 505.0f, 0.0f };
+	CHECK_FALSE(pf.adjustDestinationForOrder(unit, pathtest::groundLoco(), &plateau));
+	CHECK(plateau.x == 705.0f);
+	// the places themselves are good ones for a unit that belongs there
+	Coord3D water{ 195.0f, 105.0f, 0.0f };
+	CHECK(pf.adjustDestinationForOrder(ship, sails, &water));
+	unit.pos = Coord3D{ 535.0f, 505.0f, 0.0f };
+	CHECK(pf.adjustDestinationForOrder(unit, pathtest::groundLoco(), &plateau));
+}
+
+TEST_CASE("enhanced own destination: the cell a large unit stands on is tested as it will be reserved, at the heading the unit has")
+{
+	PathfindObjectID shipId = 4;
+	SUBCASE("an indexed unit") {}
+	SUBCASE("a unit whose id lies beyond the unit index") { shipId = (1u << 20) + 4u; } // Pathfinder::kUnitIndexMax
+	pathtest::SyntheticTerrain terrain(100, 100);
+	pathtest::TestWorld world;
+	Pathfinder pf(pathtest::testConfig(), &world);
+	pf.newMap(terrain);
+	pf.setUberLimits(true);
+	pathtest::TestObject ship; // 20 x 4 cells, along x
+	ship.id = shipId;
+	ship.pos = Coord3D{ 505.0f, 505.0f, 0.0f };
+	ship.mobile = true;
+	ship.kinds = { PK_LARGE_RECTANGLE_PATHFIND };
+	ship.geometry.type = PATHFIND_GEOMETRY_BOX;
+	ship.geometry.majorRadius = 100.0f;
+	ship.geometry.minorRadius = 20.0f;
+	world.objects[shipId] = &ship;
+	pf.updatePos(ship);
+	pathtest::TestObject other; // its place lies under the bow, clear of the ship once that has turned along y
+	other.id = 5;
+	other.pos = Coord3D{ 565.0f, 505.0f, 0.0f };
+	other.mobile = true;
+	other.geometry.type = PATHFIND_GEOMETRY_SPHERE;
+	other.geometry.majorRadius = 5.0f;
+	world.objects[5] = &other;
+	pf.updateGoal(other, &other.pos, LAYER_GROUND);
+
+	const float north = 1.5707964f;
+	Coord3D dest = ship.pos;
+	CHECK(pf.adjustDestinationForOrder(ship, pathtest::groundLoco(), &dest, nullptr, &north));
+	pf.updateGoalAngle(ship, &dest, north, LAYER_GROUND);
+	CHECK(shared(pf, OCC_GROUND_GOAL) == 0);
+	CHECK(pf.goalAngle(shipId) == 1.5707964f);
 }

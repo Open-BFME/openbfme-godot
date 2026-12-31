@@ -48,6 +48,13 @@ void WeaponStores::install()
 	damageFXChain().install(this, m_damageFX.get());
 }
 
+void WeaponStores::install(std::uint64_t place)
+{
+	weaponChain().install(this, m_weapons.get(), place);
+	armorChain().install(this, m_armors.get(), place);
+	damageFXChain().install(this, m_damageFX.get(), place);
+}
+
 void WeaponStores::uninstall()
 {
 	weaponChain().remove(this);

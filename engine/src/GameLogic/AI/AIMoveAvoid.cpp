@@ -99,7 +99,7 @@ bool AIMover::placeIsTaken(Coord3D &other)
 	}
 	other = pos;
 	const bool large = obj.isKindOf(PK_LARGE_RECTANGLE_PATHFIND);
-	if (!(large ? m_pf.adjustDestinationFacing(obj, m_host.locomotorInfo(), &other, &pos, angle) : m_pf.adjustDestination(obj, m_host.locomotorInfo(), &other, &pos)))
+	if (!m_pf.adjustDestinationForOrder(obj, m_host.locomotorInfo(), &other, &pos, large ? &angle : nullptr))
 	{
 		return false;
 	}

@@ -1053,8 +1053,8 @@ bool Pathfinder::checkDestination(const PathfindObject *obj, int cellX, int cell
 	{
 		// the unit's rectangle, turned by its goal slot's heading (RW 0x6F1913 .. 0x6F1922: RW 0x68B425, then RW 0x6F0195)
 		const PathfindGeometry &g = obj->getGeometry();
-		int w = (int)((g.majorRadius * 2.0f + 4.0f) * 0.1f);
-		int h = (int)((g.minorRadius * 2.0f + 4.0f) * 0.1f);
+		int w = SimMath::cvttss2si((g.majorRadius * 2.0f + 4.0f) * 0.1f);
+		int h = SimMath::cvttss2si((g.minorRadius * 2.0f + 4.0f) * 0.1f);
 		int count = 0, slots = 0;
 		if (obj->hordeFill(count, slots))
 		{
@@ -1066,7 +1066,7 @@ bool Pathfinder::checkDestination(const PathfindObject *obj, int cellX, int cell
 		}
 		const PathfindMovement mv = makeMovement(obj, PathfindLocomotorInfo{ 0xFFFFFFFFu, false, false }); // the same for every cell (lane PATHPERF-1: built once)
 		const ICoord2D centre{ cellX, cellY };
-		return PathfindRectangle::fill(centre, w, h, m_spreadHeading ? *m_spreadHeading : goalAngle(obj->getID()), [&](int x, int y) {
+		return PathfindRectangle::fill(centre, w, h, m_spreadHeading ? spreadHeading(*obj, centre) : goalAngle(obj->getID()), [&](int x, int y) {
 			const PathfindCell *cell = getCell(layer, x, y); // RW 0x6ECD9C: no cell there, nothing to ask
 			return cell && blockerCallback(obj, cell, out, false, ignoreId, ignoreUnits, &mv, isHuman) ? 1 : 0;
 		}) == 0;
@@ -1131,7 +1131,8 @@ void Pathfinder::footprintCells(const PathfindObject &obj, const ICoord2D &cell,
 	{
 		// RW 0x8E231B: the rectangle turned by the slot's angle (RW 0x8E1AEC), through RW 0x8E216E
 		const PathfindGeometry &g = obj.getGeometry();
-		const int width = (int)((g.majorRadius * 2.0f + 4.0f) * 0.1f), height = (int)((g.minorRadius * 2.0f + 4.0f) * 0.1f);
+		const int width = SimMath::cvttss2si((g.majorRadius * 2.0f + 4.0f) * 0.1f),
+			height = SimMath::cvttss2si((g.minorRadius * 2.0f + 4.0f) * 0.1f);
 		int count = 0, slots = 0;
 		if (obj.hordeFill(count, slots) && count != slots)
 		{
@@ -1726,7 +1727,7 @@ bool Pathfinder::adjustDestination(PathfindObject &obj, const PathfindLocomotorI
 		*dest = found;
 		return true;
 	}
-	int limit = adjustDestinationCells(obj, cell, layer, iRadius, center); // retail's limit in Original
+	int limit = adjustDestinationCells(obj, loco, *dest, cell, layer, iRadius, center); // retail's limit in Original
 	int d = 1;
 	int ring = 4;
 	// RW 0x6FA34D / 0x6FA350: the offsets start at the centre once, before the loop (head RW 0x6FA363, back edge RW 0x6FA509), so each layer goes on from

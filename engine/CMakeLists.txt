@@ -522,6 +522,7 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/Module/LogicModules.cpp
     src/GameLogic/Module/FadeAndDieOrnamentUpdate.cpp
     src/GameLogic/Object/Contain/HordeContainRuntime.cpp
+    src/GameLogic/Object/DrawableParts.cpp
     src/GameLogic/GameLogicSettings.cpp
     src/GameLogic/MapObjectLoop.cpp
     src/GameClient/Drawable.cpp
@@ -638,6 +639,8 @@ set(OPENBFME_GODOT_BIN "${CMAKE_CURRENT_SOURCE_DIR}/../godot/bin" CACHE PATH "Op
 add_library(openbfme SHARED
     src/GodotDevice/register_types.cpp
     src/GodotDevice/GodotRetailFileSystem.cpp
+    src/GodotDevice/GodotRenderThread.cpp
+    src/GodotDevice/GodotShaderWarmup.cpp
     src/GodotDevice/GodotW3DModelBuilder.cpp
     src/GodotDevice/GodotW3DMaterial.cpp
     src/GodotDevice/GodotW3DInstancer.cpp
@@ -654,6 +657,7 @@ add_library(openbfme SHARED
     src/GodotDevice/GodotGameWorldPrewarm.cpp # PERF-4: client model prewarm, excluded from the sim audit
     # FX-1: FXLists and particle systems
     src/GodotDevice/GodotFXPlayer.cpp
+    src/GodotDevice/GodotParticleObjects.cpp # its DRAWABLE particles' models
     src/GodotDevice/GodotShaderBudget.cpp # SHADER-BUDGET-1
     # START-1: the new-game message and the load screen as Godot data
     ${OPENBFME_START_GODOT_SOURCES}
@@ -841,6 +845,12 @@ target_link_libraries(openbfme_eval_harness PRIVATE openbfme_core)
 target_include_directories(openbfme_eval_harness PRIVATE src tests)
 target_compile_definitions(openbfme_eval_harness PRIVATE OPENBFME_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 openbfme_sim_register_target(openbfme_eval_harness)
+# the fights AIArsenal is fitted to, also by name only
+add_executable(openbfme_ai_duel EXCLUDE_FROM_ALL ../tools/ai_v2/duel.cpp tests/RetailTestMount.cpp tests/StartTestUtil.cpp)
+target_link_libraries(openbfme_ai_duel PRIVATE openbfme_core)
+target_include_directories(openbfme_ai_duel PRIVATE src tests)
+target_compile_definitions(openbfme_ai_duel PRIVATE OPENBFME_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+openbfme_sim_register_target(openbfme_ai_duel)
 
 # the contract holds for every target that carries simulation code or links it: nothing added to a target after its registration may override it
 openbfme_sim_check_targets()

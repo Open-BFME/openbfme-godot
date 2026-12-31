@@ -43,8 +43,7 @@
 //     multiplayer.ini says `UseShroud = No`: a skirmish starts with the whole map explored (fogged), not black.
 //
 // NOT PORTED / INFERENCE (stops S-560 .. S-566, ShroudManager::stopLines): the three channels (RW 0xB51030: value / threat / campness maps the AI reads, RW
-// 0x68EC3B) are computed and stored but no consumer reads them; ghost objects (RW 0xB4E190 keeps a destroyed immobile object's record for a player that saw it
-// fogged) are not kept; the status cache is evaluated eagerly in update() for every invalidated record (retail evaluates it when asked, which only moves when
+// 0x68EC3B) are computed and stored but no consumer reads them; the status cache is evaluated eagerly in update() for every invalidated record (retail evaluates it when asked, which only moves when
 // the "seen" byte changes); the vision attribute modifiers, the spied mask and the contained-object rule read no state yet; the x87 extended precision of the
 // polygon vertices is computed in binary64.
 
@@ -149,6 +148,20 @@ public:
 	void registerObject(Object &obj);   ///< RW 0xB515E0
 	void unregisterObject(Object &obj); ///< RW 0xB4F510
 	void markDirty(const Object &obj, bool force); ///< RW 0xB4E2A0 (force) / 0xB4E290
+	// ---- ghosts (ShroudManagerGhosts.cpp, S-561): what RW 0xB4E190 keeps of the record of a destroyed immobile object, for the players that saw it and had it
+	// FOGGED at that moment: its covered cells. For the client's picture only: never hashed, saved or read by the simulation
+	struct Ghost
+	{
+		ObjectID id = INVALID_ID;
+		std::vector<int> covered;  ///< the record's cells
+		std::uint32_t players = 0; ///< bit per player whose ghost still stands
+	};
+	// RW 0x691602: the object gets a ghost: KINDOF IMMOBILE and no W3DDefaultDraw among its draw modules (GlobalData + 0xC69, the switch, is 1: RW 0x643402)
+	static bool makesGhost(const Object &obj);
+	static bool drawsMakeGhost(const ThingTemplate &finalOverride); ///< the draw module half of the rule
+	const std::vector<Ghost> &ghosts() const { return m_ghosts; }
+	bool ghostStands(const Ghost &g, const std::vector<int> &viewers) const; ///< one of `viewers` remembers it and none of them sees its cells
+
 	void updateNow(const Object &obj);            ///< RW 0xB4F410: the record leaves the dirty list, then RW 0xB4EF50 (lane DECOMP-1)
 	bool isRegistered(const Object &obj) const;
 	int lookRadius(const Object &obj) const; ///< the record's last forward look radius in cells (-1: not looking or no record; tests)
@@ -298,6 +311,9 @@ private:
 	void coverCells(const Object &obj, const TemplateVision &tv, std::vector<int> &cells) const; ///< cover's cells, without writing anything
 	std::vector<Prepared> m_prepared;       ///< update's prepared records (kept for their storage)
 	std::vector<std::uint32_t> m_preparedOrder; ///< the dirty list in processing order (the slots m_prepared belongs to)
+	void keepGhost(const Record &r, const Object &obj); ///< RW 0xB4E190
+	void updateGhosts();                                ///< RW 0xB4E890 for the kept records: a player that sees the place again (or whose map is shrouded) lets go
+	std::vector<Ghost> m_ghosts;                        ///< not hashed, not saved
 	void removeLookOf(Record &r);           ///< RW 0xB4E100
 	void evaluate(Record &r, int player, const Object *obj);
 	ObjectShroudStatus computeStatus(const Record &r, int player, const Object *obj, int &seen) const;

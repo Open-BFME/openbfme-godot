@@ -73,6 +73,18 @@ def test_macos_exported_document_type(kind: str, extension: str):
     assert tag["public.mime-type"] == f"application/x-openbfme-{kind}"
 
 
+def test_macos_exported_url_scheme():
+    preset = (ROOT / "launcher/export_presets.cfg").read_text()
+    line = next(line for line in preset.splitlines() if line.startswith("application/additional_plist_content="))
+    extra = json.loads(line.split("=", 1)[1])
+    plist = plistlib.loads(("<plist version=\"1.0\"><dict>" + extra + "</dict></plist>").encode())
+    url_types = plist["CFBundleURLTypes"]
+    assert len(url_types) == 1
+    assert url_types[0]["CFBundleTypeRole"] == "Viewer"
+    assert url_types[0]["CFBundleURLName"] == "org.openbfme.url"
+    assert url_types[0]["CFBundleURLSchemes"] == ["openbfme"]
+
+
 def test_synthetic_native_save_routes_through_shared_launcher(tmp_path: Path):
     if not GODOT or not NATIVE.is_file():
         pytest.skip("GODOT and openbfme_tests are required")

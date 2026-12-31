@@ -4,11 +4,14 @@
 
 #include "GameNetwork/LANAPI.h"
 
+#include "Common/GameEdition.h"
 #include "GameNetwork/NetPacket.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <optional>
 #include <utility>
 
 namespace
@@ -19,6 +22,25 @@ constexpr std::uint32_t kBroadcast = 0xFFFFFFFFu;
 constexpr std::uint32_t kLoopback = 0x7F000001u;
 constexpr std::uint64_t kStartGiveUpMs = 10000; // OpenBFME: a host stops resending GAME_START after this (reported)
 constexpr size_t kMaxDatagramBytes = 65507; // IPv4's 65535 bytes minus its 20-byte header and UDP's 8-byte header
+// OpenBFME wire extension (stop S-724: retail's fixed 472-byte LANMessage at RW 0x84C264 / 0x84C2DF fits a single Ethernet frame;
+// OpenBFME's GAME_START / GAME_OPTIONS carry ProfileIdentity and Create-a-Hero records and must stay <= 1,200 bytes on the wire to
+// avoid IPv4 fragmentation and macOS's 9,216-byte default net.inet.udp.maxdgram EMSGSIZE limit).
+constexpr size_t kMinFragmentChunkBytes = 64;
+constexpr size_t kFragmentMetaBytes = 4 + 2 + 2 + 2 + 4 + 4; // transferId, chunkSize, fragIndex, fragCount, totalBytes, chunk length prefix
+constexpr size_t kMaxFragmentCount = 1024;
+constexpr size_t kMaxPendingFragments = 16;
+constexpr std::uint64_t kFragmentTimeoutMs = 15000;
+
+std::uint32_t fnv1a32(const std::vector<std::uint8_t> &bytes)
+{
+	std::uint32_t h = 2166136261u;
+	for (std::uint8_t b : bytes)
+	{
+		h ^= b;
+		h *= 16777619u;
+	}
+	return h;
+}
 
 NetAddress discoveryAddress(const NetAddress &previous, const NetAddress &incoming)
 {
@@ -369,27 +391,85 @@ std::vector<std::uint8_t> LANAPI::header(std::uint8_t type) const
 
 void LANAPI::sendTo(const NetAddress &to, const std::vector<std::uint8_t> &bytes)
 {
-	if (m_lobbySocket && to.port != 0)
+	if (!m_lobbySocket || to.port == 0)
 	{
-		if (bytes.size() > kMaxDatagramBytes)
+		return;
+	}
+	if (bytes.size() > kMaxDatagramBytes)
+	{
+		m_errors.push_back("LAN datagram of " + std::to_string(bytes.size()) + " bytes exceeds the IPv4 UDP payload limit: not sent to " + to.text());
+		return;
+	}
+	if (bytes.size() <= kMaxWireDatagramBytes)
+	{
+		std::string why;
+		if (!m_lobbySocket->sendTo(to, bytes.data(), bytes.size(), &why))
 		{
-			m_errors.push_back("LAN datagram of " + std::to_string(bytes.size()) + " bytes exceeds the IPv4 UDP payload limit: not sent to " + to.text());
+			m_errors.push_back("failed to send LAN datagram of " + std::to_string(bytes.size()) + " bytes to " + to.text()
+				+ (why.empty() ? std::string() : ": " + why));
 		}
-		else if (!m_lobbySocket->sendTo(to, bytes.data(), bytes.size()))
+		return;
+	}
+	const std::vector<std::uint8_t> prefix = header(LANMessageType::FRAGMENT);
+	if (prefix.size() + kFragmentMetaBytes + kMinFragmentChunkBytes > kMaxWireDatagramBytes)
+	{
+		m_errors.push_back("LAN fragment header of " + std::to_string(prefix.size() + kFragmentMetaBytes) + " bytes leaves no room within " +
+			std::to_string(kMaxWireDatagramBytes) + " bytes: not sent to " + to.text());
+		return;
+	}
+	const size_t chunkSize = kMaxWireDatagramBytes - prefix.size() - kFragmentMetaBytes;
+	const size_t fragCount = (bytes.size() + chunkSize - 1) / chunkSize;
+	if (fragCount < 2 || fragCount > kMaxFragmentCount)
+	{
+		m_errors.push_back("LAN message of " + std::to_string(bytes.size()) + " bytes requires " + std::to_string(fragCount) +
+			" fragments (limit " + std::to_string(kMaxFragmentCount) + "): not sent to " + to.text());
+		return;
+	}
+	const std::uint32_t transferId = fnv1a32(bytes);
+	for (size_t i = 0; i < fragCount; ++i)
+	{
+		const size_t offset = i * chunkSize;
+		const size_t len = std::min(chunkSize, bytes.size() - offset);
+		NetByteWriter w;
+		w.u32(transferId);
+		w.u16((std::uint16_t)chunkSize);
+		w.u16((std::uint16_t)i);
+		w.u16((std::uint16_t)fragCount);
+		w.u32((std::uint32_t)bytes.size());
+		w.bytes(std::vector<std::uint8_t>(bytes.begin() + (std::ptrdiff_t)offset, bytes.begin() + (std::ptrdiff_t)(offset + len)));
+		std::vector<std::uint8_t> d = prefix;
+		const std::vector<std::uint8_t> body = w.take();
+		d.insert(d.end(), body.begin(), body.end());
+		std::string why;
+		if (!m_lobbySocket->sendTo(to, d.data(), d.size(), &why))
 		{
-			m_errors.push_back("failed to send LAN datagram of " + std::to_string(bytes.size()) + " bytes to " + to.text());
+			m_errors.push_back("failed to send LAN fragment " + std::to_string(i + 1) + "/" + std::to_string(fragCount) + " (" +
+				std::to_string(d.size()) + " bytes) to " + to.text() + (why.empty() ? std::string() : ": " + why));
+			return;
 		}
 	}
 }
 
 void LANAPI::sendToAll(const std::vector<std::uint8_t> &bytes)
 {
-	// RW 0x84C2DF: every lobby port 8086 .. 8093 of the broadcast address (and, OpenBFME, of 127.0.0.1 and the extra targets)
+	// RW 0x84C2DF: every lobby port 8086 .. 8093 of the broadcast address (and, OpenBFME, of each active IPv4
+	// subnet broadcast so macOS/BSD multi-homed or VPN hosts reach LAN interfaces beyond the default route,
+	// plus 127.0.0.1 and the extra targets)
 	std::vector<std::uint32_t> targets = m_options.extraTargets;
+	auto addUnique = [&targets](std::uint32_t ip) {
+		if (std::find(targets.begin(), targets.end(), ip) == targets.end())
+		{
+			targets.push_back(ip);
+		}
+	};
 	if (m_options.broadcast)
 	{
-		targets.push_back(kBroadcast);
-		targets.push_back(kLoopback);
+		addUnique(kBroadcast);
+		for (std::uint32_t subnetBroadcast : LocalBroadcastIPv4Addresses())
+		{
+			addUnique(subnetBroadcast);
+		}
+		addUnique(kLoopback);
 	}
 	for (std::uint32_t ip : targets)
 	{
@@ -578,18 +658,26 @@ void LANAPI::requestAccept(bool accepted)
 
 void LANAPI::requestChat(const std::u16string &text, bool system)
 {
-	if (!m_inGame)
-	{
-		return;
-	}
 	std::vector<std::uint8_t> h = header(LANMessageType::CHAT);
 	NetByteWriter w;
 	w.wstr(text);
 	w.u8(system ? 1 : 0);
 	std::vector<std::uint8_t> b = w.take();
 	h.insert(h.end(), b.begin(), b.end());
-	sendToGame(h);
-	event(Event{ Event::Chat, RET_OK, m_localSlot, system, m_name, text });
+	if (m_inGame)
+	{
+		sendToGame(h);
+	}
+	else
+	{
+		// ZH RequestChat without a game: the lobby's players. Zero Hour broadcasts it; here each player heard gets one copy, as a broadcast comes once on
+		// every interface and a line has no number to know it again by
+		for (const LobbyPlayer &p : m_lobbyPlayers)
+		{
+			sendTo(p.address, h);
+		}
+	}
+	event(Event{ Event::Chat, RET_OK, m_inGame ? m_localSlot : -1, system, m_name, text });
 }
 
 void LANAPI::requestSlotOptions(int playerTemplate, int color, int team, int startPos, int handicap)
@@ -926,6 +1014,7 @@ void LANAPI::leaveToLobby()
 	resetPlatforms();
 	m_pending = ACT_NONE;
 	m_starting = false;
+	m_lastResend = 0; // announced at the next update: the lobby's players forgot this one while it was in the game, and take a chat line of a player they know only
 }
 
 void LANAPI::resetPlatforms()
@@ -1028,6 +1117,7 @@ void LANAPI::update(std::uint64_t now)
 	{
 		handle(from, bytes, now);
 	}
+	pruneFragments(now);
 	// ZH: the periodic announcements
 	const bool resendDue = m_lastResend == 0 || now - m_lastResend >= m_options.resendMs;
 	sendPlatform(resendDue); // lane PLATFORMICON-1
@@ -1148,7 +1238,19 @@ void LANAPI::update(std::uint64_t now)
 	}
 }
 
+void LANAPI::pruneFragments(std::uint64_t now)
+{
+	m_fragments.erase(std::remove_if(m_fragments.begin(), m_fragments.end(), [now](const FragmentBuffer &f) {
+		return now >= f.lastTouched && now - f.lastTouched > kFragmentTimeoutMs;
+	}), m_fragments.end());
+}
+
 void LANAPI::handle(const NetAddress &from, const std::vector<std::uint8_t> &bytes, std::uint64_t now)
+{
+	handleMessage(from, bytes, now, true);
+}
+
+void LANAPI::handleMessage(const NetAddress &from, const std::vector<std::uint8_t> &bytes, std::uint64_t now, bool allowFragment)
 {
 	// lane PLATFORMICON-1: whatever the message changed in the game's slots, the platforms told are copied into them after it
 	struct Sync
@@ -1317,6 +1419,7 @@ void LANAPI::handle(const NetAddress &from, const std::vector<std::uint8_t> &byt
 	case LANMessageType::JOIN_DENY:
 	{
 		const int reason = r.u8();
+		const std::optional<GameEdition> theirs = gameEditionNamed(r.str()); // EDITION-1: "" from a host whose identity states none
 		if (!complete("join deny"))
 		{
 			return;
@@ -1332,7 +1435,14 @@ void LANAPI::handle(const NetAddress &from, const std::vector<std::uint8_t> &byt
 		}
 		m_pending = ACT_NONE;
 		note("join denied (" + std::to_string(reason) + ")");
-		event(Event{ Event::GameJoin, (ReturnType)reason });
+		Event e{ Event::GameJoin, (ReturnType)reason };
+		if (const std::optional<GameEdition> ours = m_profile.edition(); reason == RET_CRC_MISMATCH && ours && theirs && *ours != *theirs)
+		{
+			const std::string why = std::string("The host plays ") + gameEditionTitle(*theirs) + "; this game runs " + gameEditionTitle(*ours) + ".";
+			note("join denied: " + why);
+			e.text.assign(why.begin(), why.end());
+		}
+		event(e);
 		return;
 	}
 	case LANMessageType::REQUEST_GAME_LEAVE:
@@ -1406,6 +1516,10 @@ void LANAPI::handle(const NetAddress &from, const std::vector<std::uint8_t> &byt
 				note("system: " + utf8Of(text)); // WOTR2 milestone 8 (step 4): the host's refusals of a resumed war, in every player's log
 			}
 		}
+		else if (!m_inGame && std::any_of(m_lobbyPlayers.begin(), m_lobbyPlayers.end(), [&](const LobbyPlayer &p) { return p.nonce == nonce && p.address.port == from.port; }))
+		{
+			event(Event{ Event::Chat, RET_OK, -1, false, sender, text }); // ZH handleChat: in the lobby, a line of a player it knows; never a system line
+		}
 		return;
 	}
 	case LANMessageType::GAME_OPTIONS:
@@ -1455,6 +1569,104 @@ void LANAPI::handle(const NetAddress &from, const std::vector<std::uint8_t> &byt
 		{
 			m_peerPlatform[(size_t)s] = kind;
 			m_peerPlatformAddr[(size_t)s] = from;
+		}
+		return;
+	}
+	case LANMessageType::FRAGMENT:
+	{
+		if (!allowFragment)
+		{
+			m_errors.push_back("a nested LAN fragment from " + from.text());
+			return;
+		}
+		const std::uint32_t transferId = r.u32();
+		const std::uint16_t chunkSize = r.u16();
+		const std::uint16_t fragIndex = r.u16();
+		const std::uint16_t fragCount = r.u16();
+		const std::uint32_t totalBytes = r.u32();
+		const std::vector<std::uint8_t> chunk = r.bytes();
+		if (!complete("fragment"))
+		{
+			return;
+		}
+		if (totalBytes <= kMaxWireDatagramBytes || totalBytes > kMaxDatagramBytes || chunkSize < kMinFragmentChunkBytes || chunkSize > kMaxWireDatagramBytes)
+		{
+			m_errors.push_back("a LAN fragment with invalid bounds from " + from.text());
+			return;
+		}
+		const size_t expectedCount = ((size_t)totalBytes + (size_t)chunkSize - 1) / (size_t)chunkSize;
+		if (fragCount < 2 || fragCount > kMaxFragmentCount || (size_t)fragCount != expectedCount || fragIndex >= fragCount)
+		{
+			m_errors.push_back("a LAN fragment with invalid index/count from " + from.text());
+			return;
+		}
+		const size_t offset = (size_t)fragIndex * (size_t)chunkSize;
+		const size_t expectedLen = std::min<size_t>(chunkSize, (size_t)totalBytes - offset);
+		if (chunk.size() != expectedLen)
+		{
+			m_errors.push_back("a LAN fragment with mismatched length from " + from.text());
+			return;
+		}
+		pruneFragments(now);
+		auto it = std::find_if(m_fragments.begin(), m_fragments.end(), [&](const FragmentBuffer &f) {
+			return f.from == from && f.transferId == transferId;
+		});
+		if (it != m_fragments.end())
+		{
+			if (it->totalBytes != totalBytes || it->chunkSize != chunkSize || it->fragCount != fragCount)
+			{
+				m_fragments.erase(it);
+				m_errors.push_back("conflicting LAN fragment metadata from " + from.text());
+				return;
+			}
+		}
+		else
+		{
+			if (m_fragments.size() >= kMaxPendingFragments)
+			{
+				auto oldest = std::min_element(m_fragments.begin(), m_fragments.end(), [](const FragmentBuffer &a, const FragmentBuffer &b) {
+					return a.lastTouched < b.lastTouched;
+				});
+				m_fragments.erase(oldest);
+			}
+			FragmentBuffer buf;
+			buf.from = from;
+			buf.transferId = transferId;
+			buf.chunkSize = chunkSize;
+			buf.fragCount = fragCount;
+			buf.totalBytes = totalBytes;
+			buf.lastTouched = now;
+			buf.data.resize(totalBytes);
+			buf.received.assign(fragCount, false);
+			m_fragments.push_back(std::move(buf));
+			it = m_fragments.end() - 1;
+		}
+		it->lastTouched = now;
+		if (it->received[fragIndex])
+		{
+			if (std::memcmp(it->data.data() + offset, chunk.data(), chunk.size()) != 0)
+			{
+				m_fragments.erase(it);
+				m_errors.push_back("conflicting duplicate LAN fragment from " + from.text());
+				return;
+			}
+		}
+		else
+		{
+			std::memcpy(it->data.data() + offset, chunk.data(), chunk.size());
+			it->received[fragIndex] = true;
+			++it->receivedCount;
+		}
+		if (it->receivedCount == it->fragCount)
+		{
+			std::vector<std::uint8_t> assembled = std::move(it->data);
+			m_fragments.erase(it);
+			if (fnv1a32(assembled) != transferId)
+			{
+				m_errors.push_back("a LAN fragment reassembly failed its integrity check from " + from.text());
+				return;
+			}
+			handleMessage(from, assembled, now, false);
 		}
 		return;
 	}
@@ -1514,20 +1726,25 @@ bool LANAPI::handleRequestJoin(NetByteReader &r, const std::u16string &sender, c
 	auto deny = [&](ReturnType why) {
 		std::vector<std::uint8_t> h = header(LANMessageType::JOIN_DENY);
 		h.push_back((std::uint8_t)why);
+		NetByteWriter w;
+		w.str(m_profile.edition() ? gameEditionName(*m_profile.edition()) : "");
+		const std::vector<std::uint8_t> b = w.take();
+		h.insert(h.end(), b.begin(), b.end());
 		sendTo(from, h);
 		note("denied a join from " + from.text() + " (" + std::to_string((int)why) + ")");
 	};
+	// before the repeated request below: a player who comes back to the slot's address with another build or edition is not the one in the slot
+	if (digest != m_profile.digest)
+	{
+		deny(RET_CRC_MISMATCH);
+		return true;
+	}
 	const int already = slotOf(from);
 	if (already > 0)
 	{
 		std::vector<std::uint8_t> h = header(LANMessageType::JOIN_ACCEPT); // a repeated request: the same answer
 		h.push_back((std::uint8_t)already);
 		sendTo(from, h);
-		return true;
-	}
-	if (digest != m_profile.digest)
-	{
-		deny(RET_CRC_MISMATCH);
 		return true;
 	}
 	if (m_current.inProgress)
@@ -1735,7 +1952,14 @@ bool LANAPI::handleSlotRequest(NetByteReader &r, const NetAddress &from)
 		return true;
 	}
 	SkirmishGameInfo info = m_current.info;
-	applySlotRequest(info, s, playerTemplate, color, team, startPos, handicap);
+	// RW 0x64A31E: asked from a screen that still showed another scenario or map, the position may be none of this game's
+	const bool startRefused = startPos >= 0 && m_options.startPositionValid && !m_options.startPositionValid(info, startPos);
+	if (startRefused)
+	{
+		// no error: the request and the host's choice only crossed (openbfme_peer leaves the lobby at the first error)
+		note("a slot request from " + from.text() + " with the start position " + std::to_string(startPos) + ", which this game does not offer: kept the slot's");
+	}
+	applySlotRequest(info, s, playerTemplate, color, team, startRefused ? kKeep : startPos, handicap);
 	hostSetOptions(info);
 	return true;
 }

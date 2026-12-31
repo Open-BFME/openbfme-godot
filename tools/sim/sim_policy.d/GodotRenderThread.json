@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GodotDevice/GodotRenderThread.cpp",
+  "reason": "waits for the drawn frames and frees RenderingDevice objects on the render thread for the picture effects: rendering only"
+ }
+]

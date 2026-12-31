@@ -113,7 +113,7 @@ InGameHud::InGameHud(Config config)
 			if (const ObjectSnapshot *rec = snap->find(o.getID()))
 			{
 				// a FOGGED object is retail's ghost: W3DGhostObject draws a snapshot of the render object without the drawable's user data, so the pick
-				// meets no drawable there (ZH W3DGhostObject; the ghosts themselves are S-561). The device here still draws the real drawable.
+				// meets no drawable there (ZH W3DGhostObject; here GameClient/DrawableGhost.h).
 				if (rec->shroudedForLocal || rec->objectShroud >= (int)OBJECTSHROUD_FOGGED || rec->drawableHidden || d->stealthHidden())
 				{
 					return DrawablePick::Result::NotDrawn;
@@ -124,6 +124,14 @@ InGameHud::InGameHud(Config config)
 	};
 	m_bar = std::make_unique<ControlBar>(m_input->context());
 	m_radar = std::make_unique<Radar>(m_input->context());
+	m_input->ui().setSelectionHandler([this](ObjectID id, bool selected) {
+		// a deselect also comes from inside LiveGame::present (the deselect-local handler), where logic() waits for the worker: only when there is something to end
+		if (!selected && !m_config.game.drawables().resourceClaimUsers().shows(id))
+		{
+			return;
+		}
+		TerrainResourceClientBehavior::selectionChanged(m_config.game.drawables(), m_config.game.logic().findObjectByID(id), m_input->context().localPlayer(), selected);
+	});
 	m_input->commandTranslator().setRadar(m_radar.get()); // lane HUD-4: Space (VIEW_LAST_RADAR_EVENT)
 	// lane INPUT-1: a hotkey presses its command button as a click on it would (ControlBar::processCommandUI through pressButton)
 	// PORT-426: the hotkey's Shift is the same Keyboard::isShift (RW 0x940BB3) the button's own press reads.
@@ -179,6 +187,9 @@ float InGameHud::cameraScrollDistance() const
 
 InGameHud::~InGameHud()
 {
+	TerrainResourceClaimUsers &claimUsers = m_config.game.drawables().resourceClaimUsers();
+	claimUsers.setHandler(nullptr);
+	claimUsers.releaseWhere([](ObjectID) { return true; }); // the drawables outlive the HUD and its selection
 	if (m_config.game.scriptLocalView() == this)
 	{
 		m_config.game.setScriptLocalView(nullptr); // lane BFME2CAMP1
@@ -198,6 +209,7 @@ InGameHud::~InGameHud()
 	m_config.game.drawables().setHeroAttackedHandler(nullptr);
 	m_config.game.drawables().setHeroFlashHandler(nullptr);
 	m_config.game.drawables().setDeselectLocalHandler(nullptr);
+	m_config.game.drawables().setHeroNoticeHandler(nullptr);
 	m_heroSelect.reset();
 	// the screen before the window manager it registered on
 	m_ownedPalantir.reset();
@@ -318,6 +330,15 @@ bool InGameHud::boot(std::string *error)
 	m_heroSelect = std::make_unique<InGameHeroSelect>(m_input->context(), builderCycleTimeoutMs);
 	m_config.game.drawables().setHeroAttackedHandler([this](ObjectID id) { m_heroSelect->onHeroAttacked(id); });
 	m_config.game.drawables().setHeroFlashHandler([this](const std::string &name, int frames) { m_heroSelect->flashHeroButton(name, frames); });
+	m_config.game.drawables().resourceClaimUsers().setHandler([this](bool shown) {
+		if (!shown)
+		{
+			m_resourceFeedback.clearSelection();
+			return;
+		}
+		const Player *local = m_input->context().localPlayer();
+		m_resourceFeedback.collectSelection(m_config.game.logic(), local ? local->getPlayerIndex() : -1);
+	});
 	// lane POSTERNPLOT-1, RW 0x85834C .. 0x858389: the local player's object leaves the selection (the message, then TheInGameUI's deselectDrawable)
 	m_config.game.drawables().setDeselectLocalHandler([this](ObjectID id, int ownerIndex) {
 		HudContext &ctx = m_input->context();
@@ -328,6 +349,19 @@ bool InGameHud::boot(std::string *error)
 		}
 		ctx.stream.append(MSG_REMOVE_FROM_SELECTED_GROUP).appendObjectID(id);
 		ctx.ui.deselectObject(id);
+	});
+	// RW 0x6A03A9 .. 0x6A03DD: a ring hero's birth or death is told to its own player only. The notice itself (RW 0x6A03E3 .. 0x6A04CD) is the stop S-7773
+	m_config.game.drawables().setHeroNoticeHandler([this](const std::string &type, int ownerIndex) {
+		const Player *local = m_input->context().localPlayer();
+		if (!local || ownerIndex < 0 || local->getPlayerIndex() != ownerIndex)
+		{
+			return;
+		}
+		const std::string text = "[S-7773] the notification box notice " + type + " is not shown (RW 0x6A03A9)";
+		if (std::find(m_errors.begin(), m_errors.end(), text) == m_errors.end())
+		{
+			m_errors.push_back(text);
+		}
 	});
 	m_palantirRef->setHeroSelectHandler([this](const std::string &clipPath, bool loaded) {
 		if (!loaded)
@@ -384,12 +418,15 @@ bool InGameHud::boot(std::string *error)
 	m_input->ui().setMessageHandler([this](const std::string &label) {
 		m_playerMessages.add(fetchOrMissing(m_config.gameText, label), m_config.game.logic().getFrame());
 	});
+	m_input->ui().setPlainMessageHandler([this](const std::string &text) {
+		m_playerMessages.add(std::u16string(text.begin(), text.end()), m_config.game.logic().getFrame()); // ASCII
+	});
 	bootHud6(); // lane HUD-6: the help box's settings and the Palantir's help box movie (InGameHudHud6.cpp)
 	m_radar->setupFromTerrain();
 	{
 		// lane HUD-2: the map's <stem>_art.tga is the radar picture when the archives have it (W3DRadar::buildTerrainTexture RW 0x44F3AB)
 		std::string artError;
-		const std::string mapFile = MapClassification::mapPath(AsciiStringUtil::lowered(m_config.game.report().map));
+		const std::string mapFile = MapClassification::mapPath(AsciiStringUtil::lowered(m_config.game.report().map), m_config.game.report().mapsFolder);
 		if (!m_radar->loadArt(m_config.fs, mapFile, &artError))
 		{
 			m_errors.push_back(artError);
@@ -398,6 +435,13 @@ bool InGameHud::boot(std::string *error)
 	if (Player *local = m_config.game.players().getLocalPlayer())
 	{
 		m_palantirRef->setEvil(local->getPlayerTemplate() && local->getPlayerTemplate()->m_evil);
+	}
+	// Keyboard input can arrive before the Palantir movie attaches its hero strip.
+	// Seed the builder list and translated command bindings before the first event.
+	{
+		const auto worldContext = enterContext();
+		m_heroSelect->trackObjects();
+		registerHotkeys();
 	}
 	m_booted = true;
 	if (m_ownedWindows)
@@ -724,10 +768,12 @@ void InGameHud::update(double seconds)
 		if (frame != m_heroTrackFrame)
 		{
 			m_heroTrackFrame = frame;
-			m_heroSelect->trackObjects();
+			const unsigned loads = m_config.game.snapshotLoads();
+			m_heroSelect->trackObjects(loads != m_heroTrackLoads);
+			m_heroTrackLoads = loads;
 		}
 		m_heroSelect->update();
-		if (m_heroSelect->selectAllShown() != m_heroHotkeysSelectAll)
+		if ((m_heroSelect->attached() && m_heroSelect->selectAllShown()) != m_heroHotkeysSelectAll)
 		{
 			registerHotkeys();
 		}
@@ -1015,18 +1061,17 @@ void InGameHud::updateFloatingText(const TacticalView &view, bool shroudDrawn)
 void InGameHud::updateResourceFeedback()
 {
 	// lane OWNERFIX-2 (GameClient/TerrainResourceFeedback.h): the placement feedback while a building waits for its site (InGameUI::handleBuildPlacements),
-	// the claim decals while a selected object of the local player lists a TerrainResourceClientBehavior (INFERENCE S-5030: the users follow the selection)
+	// the claim outlines and decals while a TerrainResourceClientBehavior shows its feedback (GameClient/TerrainResourceClientBehavior.h)
 	GameLogic &logic = m_config.game.logic();
 	const Player *local = m_config.game.players().getLocalPlayer();
 	const int me = local ? local->getPlayerIndex() : -1;
 	const InGameUI &ui = m_input->ui();
-	int users = 0;
-	for (ObjectID id : ui.selected())
-	{
+	TerrainResourceClaimUsers &users = m_config.game.drawables().resourceClaimUsers();
+	users.releaseWhere([&logic](ObjectID id) {
 		const Object *o = logic.findObjectByID(id);
-		users += o && local && o->getControllingPlayer() == local && TerrainResourceFeedback::hasClientBehavior(*o->getTemplate()) ? 1 : 0;
-	}
-	m_resourceFeedback.updateSelection(logic, me, users);
+		return !o || HudObjects::isEffectivelyDead(*o);
+	});
+	m_resourceFeedback.updateSelection(logic, me, users.count());
 	const ThingTemplate *pending = ui.isPlacing() && ui.placeHasGhost() ? logic.things().findTemplate(ui.placeBuildTemplate()) : nullptr;
 	const std::u16string format = pending ? fetchOrMissing(m_config.gameText, "GUI:TerrainResourcePercentageClaimable") : std::u16string();
 	m_resourceFeedback.updatePlacement(logic, me, pending, ui.placeLocation(), format, m_pointerX, m_pointerY);
@@ -1244,6 +1289,8 @@ void InGameHud::registerHotkeys()
 			HotKeyTranslator::Entry e;
 			e.key = key;
 			e.slot = b.slot;
+			// Arm on key-down so the targeting cursor and the next click agree.
+			e.onPress = b.button && b.button->m_command == GUI_COMMAND_ATTACK_MOVE;
 			e.inPalantir = inPalantir;
 			e.availability = (b.state == ButtonState::Enabled || b.state == ButtonState::Active) ? HotKeyTranslator::Availability::Enabled
 																								  : HotKeyTranslator::Availability::Disabled;
@@ -1255,10 +1302,10 @@ void InGameHud::registerHotkeys()
 	add(m_bar->offBarButtons(), false); // lane INPUT-1 r2: every command window registers (the horde's Attack Move: "&Attack Move", the A key)
 	// lane UI-4: the hero bar's keys (InGameHeroSelectInterface: NonCommand_SelectNearestBuilder from its ctor, NonCommand_SelectAllHeroes while the select-all
 	// button shows, RW 0x92C0A2 / 0x92C1F2): the character after '&' of the command button's TextLabel (RW 0x75A7CB)
-	if (m_heroSelect && m_heroSelect->attached() && TheCommandStore && m_config.gameText)
+	if (m_heroSelect && TheCommandStore && m_config.gameText)
 	{
-		m_heroHotkeysSelectAll = m_heroSelect->selectAllShown();
-		auto addAction = [&](const char *button, std::function<bool()> run) {
+		m_heroHotkeysSelectAll = m_heroSelect->attached() && m_heroSelect->selectAllShown();
+		auto addAction = [&](const char *button, bool onPress, std::function<bool()> run) {
 			const CommandButton *b = TheCommandStore->findCommandButton(button);
 			std::u16string text;
 			if (!b || b->m_textLabel.empty() || !m_config.gameText->fetch(b->m_textLabel.front(), text))
@@ -1273,15 +1320,16 @@ void InGameHud::registerHotkeys()
 			}
 			e.availability = HotKeyTranslator::Availability::Enabled;
 			e.run = std::move(run);
+			e.onPress = onPress;
 			entries.push_back(e);
 		};
-		addAction("NonCommand_SelectNearestBuilder", [this]() {
+		addAction("NonCommand_SelectNearestBuilder", true, [this]() {
 			m_heroSelect->selectNearestBuilder(false);
 			return true;
 		});
 		if (m_heroHotkeysSelectAll)
 		{
-			addAction("NonCommand_SelectAllHeroes", [this]() {
+			addAction("NonCommand_SelectAllHeroes", false, [this]() {
 				m_heroSelect->selectAllHeroes();
 				return true;
 			});
@@ -1879,6 +1927,8 @@ void InGameHud::presentBeacons()
 		}
 		}
 	}
+	// Wave 2 (#642): EvaAnnounceClientCreate announcements for newly created drawables
+	m_config.game.drawables().updateEvaAnnouncements(logic, local, m_config.game.presentedSnapshot().get());
 	// BeaconClientUpdate (RW 0x8CDCE9) once per logic frame: a shown beacon's minimap pulse, a hidden one stays hidden (the drawable may come later)
 	const std::uint32_t frame = logic.getFrame();
 	if (frame == m_beaconPulseFrame || m_beaconObjects.empty())

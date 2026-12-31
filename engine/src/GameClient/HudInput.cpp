@@ -3,6 +3,7 @@
 
 #include "GameClient/HudInput.h"
 #include "GameClient/FormationAssistant.h"
+#include "GameLogic/AI/BattleLine.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameClient/HudObjects.h"
@@ -102,6 +103,7 @@ void HudInput::key(int key, int keyState, char32_t character)
 
 void HudInput::resetKeys()
 {
+	m_hotKey.resetHeld();
 	m_formation.cancel();
 	for (bool &k : m_keyDown)
 	{
@@ -125,11 +127,22 @@ void HudInput::mouseWheel(int spin, int x, int y)
 	m.appendInteger(spin);
 }
 
+void HudInput::setBattleLines(bool on)
+{
+	m_battleLines = on;
+	m_formation.setBattleLines(on);
+	if (m_lookAt)
+	{
+		m_lookAt->setMiddleDragTilts(on);
+	}
+}
+
 void HudInput::attachCamera(TacticalCamera &camera)
 {
 	m_camera = &camera;
 	m_lookAt = std::make_unique<LookAtTranslator>(m_ctx, camera);
 	m_lookAt->setKeyboard([this](int key) { return isKeyDown(key); }); // lane BACKLOG3
+	m_lookAt->setMiddleDragTilts(m_battleLines);
 	m_lookAt->setKeys(m_keys);                                          // lane KEYBIND-1
 	m_stream.attachTranslator(m_lookAt.get(), 60); // ZH GameClient.cpp: LookAtTranslator 60 (RW 0x646BC6 pushes 0x3C)
 }
@@ -279,6 +292,7 @@ size_t HudInput::flush()
 {
 	const int local = m_ctx.localPlayer() ? m_ctx.localPlayer()->getPlayerIndex() : 0;
 	std::vector<ClientMessage> out = m_stream.propagate();
+	m_command.refreshAttackMoveCursor();
 	// PR #88 review fix 1: only while the gesture is live (placement active or a chord button still held). m_consumed outlives the order until
 	// the next press (it swallows the trailing release and clicks); cancelling the LookAt pointer on it left the camera dead after every order.
 	if (m_formation.gestureLive()) {
@@ -417,10 +431,10 @@ std::vector<std::string> HudInput::acceptanceStops()
 				  "SCRIPT_TARGETABLE's type replacement and the KeepSelectableWhenDead exception are ported");
 	out.push_back("[S-3302] building placement ghost (PLAY-1, PLAY-3, BUILD-5): the ghost is drawables of the template (PlacementIcons: RW 0x69C5E6 / 0x6A2AE5) with "
 				  "BUILD_PLACEMENT_CURSOR, opacity 0.45, the builder's colour (RW 0x674504) and the draw module's own model, animation and BeginScript; a castle's layout "
-				  "pieces turned by the ghost's angle, its BASE_SITE slots judged one by one; the tint through the W3D lighting (ZH W3DScene's colorTint); the faction bib "
+				  "pieces turned by the ghost's angle, its BASE_SITE slots judged one by one; the tint through the W3D lighting (RW 0x46F75A .. 0x46F9E7); the faction bib "
 				  "(RW 0x49249D extents, TBRedBib / TBBib); W_Arrow while anchored (RW 0x48EAD8); the alpha blend (ZH dx8renderer's translucent pass, W3DShaderKey::AlphaOverride); "
 				  "not ported: the restricted-area code 8 (RW 0x707141), its shadow (SHADOW_VOLUME; translucent ghosts cast no shadow map, S-3304), RotWK's own "
-				  "tint lighting (the donor is ZH's), the bib quad's own buffer (ZH's W3DBibBuffer)");
+				  "bib buffer (ZH's W3DBibBuffer)");
 	out.push_back(FormationPlacement::stopLine());
 	out.push_back("[S-5902] crate context clicks move to the crate before the enemy attack test unless force-attack is held; this input adaptation is not verified against RotWK evaluateContextCommand RW 0x81E60B");
 	return out;
@@ -565,20 +579,71 @@ bool FormationPlacement::begin(const ICoord2D &pixel, bool controller)
 
 // PR #88 review fix 6: the drag angle and the template index go into MSG_DO_MOVETO_FORMATION, so they are computed with SimMath (one SSE
 // rounding per operation, the CRT-identical atan2, the deterministic sin / cos of the sim handler AICommands::formationMove), never libm.
-void FormationPlacement::aim(const ICoord2D &pixel)
+bool FormationPlacement::terrainAt(const ICoord2D &pixel, Coord3D &out) const
+{
+	if (!m_ctx.view.screenToTerrain(pixel, m_ctx.logic, out) || !std::isfinite(out.x) || !std::isfinite(out.y))
+		return false;
+	float mx = 0, my = 0;
+	auto *terrain = m_ctx.logic.terrain();
+	return !(terrain && terrain->getLargestExtent(mx, my) && (out.x < 0 || out.y < 0 || out.x > mx || out.y > my));
+}
+
+// `press` is the held right press, `pixel` where the pointer is now
+bool FormationPlacement::beginLine(const ClientMessage &press, const ICoord2D &pixel)
+{
+	bool rotatingArc = false;
+	std::vector<ObjectID> ids;
+	Coord3D anchor;
+	if (!m_battleLines || !m_ctx.logic.uber() || press.type() != CMSG_RAW_MOUSE_RIGHT_BUTTON_DOWN || !eligible(press.arg(0).pixel, rotatingArc, ids) || rotatingArc ||
+		!terrainAt(press.arg(0).pixel, anchor))
+		return false;
+	m_rotatingArc = false;
+	m_controller = false;
+	m_selection = std::move(ids);
+	m_originalSelection = m_ctx.ui.selected();
+	m_anchor = anchor;
+	m_line = m_consumed = m_ctx.ui.formationActive = true;
+	m_lineAngle = 0;
+	aimLine(pixel);
+	return true;
+}
+
+// The front runs from the press to the pointer and the units face its left-hand side: drawn from left to right they face away from the player.
+void FormationPlacement::aimLine(const ICoord2D &pixel)
 {
 	auto &ui = m_ctx.ui;
+	m_linePixel = pixel;
 	Coord3D end;
-	if (!m_ctx.view.screenToTerrain(pixel, m_ctx.logic, end))
+	if (!terrainAt(pixel, end))
 		return;
-	if (!std::isfinite(end.x) || !std::isfinite(end.y))
-		return;
-	float mx = 0, my = 0;
-	if (auto *terrain = m_ctx.logic.terrain(); terrain && terrain->getLargestExtent(mx, my))
+	const float dx = SimMath::subf32(end.x, m_anchor.x), dy = SimMath::subf32(end.y, m_anchor.y);
+	const float length = SimMath::length2d(dx, dy);
+	if (length > 1)
+		m_lineAngle = SimMath::fstpDword(SimMath::atan2d(dx, SimMath::subf32(0.0f, dy)));
+	m_end = end;
+	ui.formationAnchor = Coord3D{ SimMath::addf32(m_anchor.x, SimMath::mulf32(dx, 0.5f)), SimMath::addf32(m_anchor.y, SimMath::mulf32(dy, 0.5f)), 0 };
+	ui.formationAnchor.z = m_ctx.logic.getGroundHeight(ui.formationAnchor.x, ui.formationAnchor.y);
+	ui.formationAngle = m_lineAngle;
+	ui.formationLineWidth = std::clamp(length, BattleLine::kMinWidth, BattleLine::kMaxWidth);
+	ui.formationDragLength = ui.formationLineWidth * .5f; // the arrow's half width
+	ui.formationType = m_shape;
+	ui.formationData = m_ctx.formations;
+	ui.formationSlots.clear();
+	for (auto &place : BattleLine::arrange(m_ctx.logic, *m_ctx.formations, m_selection, ui.formationAnchor, m_lineAngle, ui.formationLineWidth, m_shape))
+		ui.formationSlots.push_back({ place.object, place.position, m_lineAngle, 0, place.preview, std::move(place.figures) });
+}
+
+void FormationPlacement::aim(const ICoord2D &pixel)
+{
+	if (m_line)
 	{
-		if (end.x < 0 || end.y < 0 || end.x > mx || end.y > my)
-			return;
+		aimLine(pixel);
+		return;
 	}
+	auto &ui = m_ctx.ui;
+	Coord3D end;
+	if (!terrainAt(pixel, end))
+		return;
 	m_end = end;
 	const float dx = SimMath::subf32(end.x, m_anchor.x), dy = SimMath::subf32(end.y, m_anchor.y);
 	const float length = SimMath::length2d(dx, dy);
@@ -596,7 +661,7 @@ void FormationPlacement::aim(const ICoord2D &pixel)
 	{
 		Coord3D p{ SimMath::addf32(m_anchor.x, slot.offset.x), SimMath::addf32(m_anchor.y, slot.offset.y), 0 };
 		p.z = m_ctx.logic.getGroundHeight(p.x, p.y);
-		ui.formationSlots.push_back({ slot.object, p, angle, 0, slot.preview });
+		ui.formationSlots.push_back({ slot.object, p, angle, 0, slot.preview, {} });
 	}
 }
 
@@ -615,9 +680,11 @@ void FormationPlacement::commit()
 			order.appendReal(ui.formationAngle);
 			order.appendInteger(ui.formationType);
 			order.appendBoolean(guiAttackMove || ui.isInAttackMoveToMode());
+			if (m_line)
+				order.appendReal(ui.formationLineWidth);
 		}
 	}
-	ui.formationActive = false;
+	ui.formationActive = m_line = false;
 	ui.formationExpires = ui.clientFrame() + 45;
 	ui.clearAttackMoveToMode();
 	// PR #88 review fix 3: the order used the pending attack-move button; leave the GUI command mode too (GUICommandTranslator clears it
@@ -630,7 +697,7 @@ void FormationPlacement::frame() {
  if(m_ctx.ui.formationActive && (!m_ctx.ui.getInputEnabled() || m_ctx.ui.isQuitMenuVisible() || m_ctx.ui.selected()!=m_originalSelection)) cancel();
 }
 void FormationPlacement::cancel() {
- m_ctx.ui.formationActive=false;m_ctx.ui.formationSlots.clear();m_left=m_right=false;m_firstPress.reset();
+ m_ctx.ui.formationActive=m_line=false;m_ctx.ui.formationSlots.clear();m_left=m_right=false;m_firstPress.reset();
 }
 MessageDisposition FormationPlacement::translate(const ClientMessage &msg)
 {
@@ -644,6 +711,20 @@ MessageDisposition FormationPlacement::translate(const ClientMessage &msg)
 	}
 	const bool leftDown = t == CMSG_RAW_MOUSE_LEFT_BUTTON_DOWN, rightDown = t == CMSG_RAW_MOUSE_RIGHT_BUTTON_DOWN;
 	const bool leftUp = t == CMSG_RAW_MOUSE_LEFT_BUTTON_UP, rightUp = t == CMSG_RAW_MOUSE_RIGHT_BUTTON_UP;
+	if (m_line && t == CMSG_RAW_MOUSE_WHEEL)
+	{
+		m_shape = (m_shape + (msg.arg(1).integer < 0 ? 1 : BattleLine::SHAPE_COUNT - 1)) % BattleLine::SHAPE_COUNT;
+		aimLine(m_linePixel);
+		m_ctx.ui.plainMessage(std::string("Formation: ") + BattleLine::shapeName(m_shape));
+		return MessageDisposition::Destroy;
+	}
+	if (m_line && leftDown)
+	{
+		// the right button is still down: its release and both clicks belong to the cancelled line
+		cancel();
+		m_left = m_right = true;
+		return MessageDisposition::Destroy;
+	}
 	if (leftDown || rightDown)
 	{
 		const bool idle = !m_left && !m_right && !m_ctx.ui.formationActive;
@@ -670,6 +751,12 @@ MessageDisposition FormationPlacement::translate(const ClientMessage &msg)
 			m_firstPress = std::make_unique<ClientMessage>(msg);
 			return MessageDisposition::Destroy;
 		}
+	}
+	if (m_firstPress && t == CMSG_RAW_MOUSE_POSITION && !withinChordDistance(m_firstPress->arg(0).pixel, msg.arg(0).pixel) &&
+		beginLine(*m_firstPress, msg.arg(0).pixel))
+	{
+		m_firstPress.reset();
+		return MessageDisposition::Destroy;
 	}
 	if (m_firstPress &&
 		((t == CMSG_RAW_MOUSE_POSITION && !withinChordDistance(m_firstPress->arg(0).pixel, msg.arg(0).pixel)) ||

@@ -35,33 +35,39 @@ const TILE := 16              # SOURCE's
 const PROBES := 16            # distance requests answered a frame at most (the probe buffer's slots); more wait
 const ANSWERS_KEPT := 256     # distance requests whose answers distance_of keeps, the latest
 
-var taps := 128               # the blur's samples per pixel (more: smoother, slower; 256 for a still)
-var max_blur := Lens.MAX_BLUR # the largest blur circle drawn, a share of the image's width (larger: slower)
-var focal := Lens.focal_from_fov(50.0)
-var aperture := 0.0           # an f-number; 0: everything sharp
-var focus := 1500.0           # world units along the view
-var ev := 0.0                 # exposure, stops
-var image_mm := Lens.SENSOR.x # the image's width in mm on the sensor's scale (pro_camera.gd image_mm)
-var units_per_metre := Lens.UNITS_PER_METRE
-var log_output := false       # ACEScct, to grade later (off: the picture as OpenBFME draws it)
-var answered := 0             # the distance request answered last; every request up to it is answered
-var problem := ""             # why the effect draws nothing, once it knows ("": it draws)
+var taps: int: # the blur's samples per pixel (more: smoother, slower; 256 for a still)
+	get: return _passes.taps
+	set(value): _passes.taps = value
+var max_blur: float: # the largest blur circle drawn, a share of the image's width (larger: slower)
+	get: return _passes.max_blur
+	set(value): _passes.max_blur = value
+var focal: float:
+	get: return _passes.focal
+	set(value): _passes.focal = value
+var aperture: float: # an f-number; 0: everything sharp
+	get: return _passes.aperture
+	set(value): _passes.aperture = value
+var focus: float: # world units along the view
+	get: return _passes.focus
+	set(value): _passes.focus = value
+var ev: float: # exposure, stops
+	get: return _passes.ev
+	set(value): _passes.ev = value
+var image_mm: float: # the image's width in mm on the sensor's scale (pro_camera.gd image_mm)
+	get: return _passes.image_mm
+	set(value): _passes.image_mm = value
+var units_per_metre: float:
+	get: return _passes.units_per_metre
+	set(value): _passes.units_per_metre = value
+var log_output: bool: # ACEScct, to grade later (off: the picture as OpenBFME draws it)
+	get: return _passes.log_output
+	set(value): _passes.log_output = value
+var answered: int: # the distance request answered last; every request up to it is answered
+	get: return _passes.answered
+var problem: String: # why the effect draws nothing, once it knows ("": it draws)
+	get: return _passes.problem
 
-var _mutex := Mutex.new()     # the distance requests and their answers, shared by the main and the render thread
-var _asked := 0
-var _pending: Array = []      # [number, pixel] of each request not answered yet, oldest first
-var _answers := {}            # request number -> distance, the latest ANSWERS_KEPT
-var _rd: RenderingDevice
-var _shader: RID
-var _pipeline: RID
-var _sampler: RID
-var _params: RID
-var _probe: RID
-var _copy: RID
-var _blur: RID
-var _tiles: RID
-var _reach: RID
-var _size := Vector2i.ZERO
+var _passes := Passes.new()   # the lens as set above, the passes and what they hold on the GPU
 var _graded: Array = []       # the colour grades log_output switched off, to switch on again
 var _neutral := {}            # the environment log_output made neutral, and its settings before
 
@@ -70,7 +76,11 @@ func _init() -> void:
 	effect_callback_type = EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
 	access_resolved_color = true
 	access_resolved_depth = true
-	RenderingServer.call_on_render_thread(_setup)
+	# The render thread draws with _passes, which its callback keeps, and not through _render_callback: a frame already
+	# on its way there when this effect is freed would call an object being deleted
+	RenderingServer.compositor_effect_set_callback(get_rid(),
+		RenderingServer.COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, Passes.draw.bind(_passes))
+	RenderingServer.call_on_render_thread(Passes.set_up.bind(_passes))
 
 
 func _notification(what: int) -> void:
@@ -84,62 +94,22 @@ func _notification(what: int) -> void:
 	if not _neutral.is_empty():
 		for key in ["tonemap_mode", "tonemap_exposure", "glow_enabled", "adjustment_enabled"]:
 			_neutral.environment.set(key, _neutral[key])
-	if _rd != null:
-		for rid in [_copy, _blur, _tiles, _reach, _params, _probe, _sampler, _pipeline, _shader]:
-			if rid.is_valid():
-				_rd.free_rid(rid)
-
-
-## `why` the effect draws nothing, kept in `problem` and reported once (an error when the fault is the effect's own).
-func _report(why: String, error := false) -> void:
-	if problem == why:
-		return
-	problem = why
-	if error:
-		push_error("LENS " + why)
-	else:
-		push_warning("LENS " + why)
+	# Godot crashes when an effect goes while a frame that has it is still being drawn on another thread. Only the main
+	# thread frees one: the render thread's callback holds _passes, not the effect
+	RenderingServer.force_sync()
 
 
 ## Read the distance along the view at `pixel` (of the viewport) with the next frame; returns the request's number, for
 ## distance_of() once `answered` reaches it. Requests may overlap: each is answered with its own pixel, in the order
 ## asked, PROBES a frame. Without a RenderingDevice nothing is drawn, so it is answered at once, below 0.
 func ask_distance(pixel: Vector2i) -> int:
-	_mutex.lock()
-	_asked += 1
-	var number := _asked
-	if RenderingServer.get_rendering_device() == null:
-		_answer(number, -1.0)
-	else:
-		_pending.append([number, pixel])
-	_mutex.unlock()
-	return number
+	return _passes.ask_distance(pixel)
 
 
 ## The answer to distance request `number`: along the view, world units, below 0 where nothing is drawn there (the sky,
 ## or outside the picture); NAN while it is not answered, and once ANSWERS_KEPT later answers have replaced it.
 func distance_of(number: int) -> float:
-	_mutex.lock()
-	var d: float = _answers.get(number, NAN)
-	_mutex.unlock()
-	return d
-
-
-## Request `number` answered with `d`, the oldest answer beyond ANSWERS_KEPT forgotten (requests are answered in order).
-## With _mutex held.
-func _answer(number: int, d: float) -> void:
-	_answers[number] = d
-	_answers.erase(number - ANSWERS_KEPT)
-	answered = maxi(answered, number)
-
-
-## The oldest waiting requests answered with `distances`, one each, in order; on the render thread, the only one that
-## takes requests off _pending (ask_distance only adds to it).
-func _answered(distances: Array) -> void:
-	_mutex.lock()
-	for d in distances:
-		_answer(_pending.pop_front()[0], d)
-	_mutex.unlock()
+	return _passes.distance_of(number)
 
 
 ## `effect` on `camera`'s compositor where it sees linear light: right after OpenBFME's gamma composite (its last
@@ -237,149 +207,256 @@ static func detach(camera: Camera3D, effect) -> void:     # effect: this script'
 		camera.compositor.compositor_effects = effects
 
 
-func _setup() -> void:
-	_rd = RenderingServer.get_rendering_device()
-	if _rd == null:
-		_report("no RenderingDevice: the effect needs the Forward+ renderer (headless and Compatibility have none) and "
-			+ "draws nothing")
-		return
-	var source := RDShaderSource.new()
-	source.language = RenderingDevice.SHADER_LANGUAGE_GLSL
-	source.source_compute = SOURCE
-	var spirv := _rd.shader_compile_spirv_from_source(source)
-	if not spirv.compile_error_compute.is_empty():
-		_report("its shader did not compile: " + spirv.compile_error_compute, true)
-		return
-	_shader = _rd.shader_create_from_spirv(spirv)
-	_pipeline = _rd.compute_pipeline_create(_shader)
-	var state := RDSamplerState.new()
-	state.min_filter = RenderingDevice.SAMPLER_FILTER_NEAREST
-	state.mag_filter = RenderingDevice.SAMPLER_FILTER_NEAREST
-	state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
-	state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
-	_sampler = _rd.sampler_create(state)
-	_params = _rd.storage_buffer_create(128)
-	_probe = _rd.storage_buffer_create(PROBES * 4)
+## What the effect draws with, on the render thread; the main thread sets the lens and asks for distances. The render thread's
+## callback holds it too, so it lives until the last frame that uses it is drawn.
+class Passes extends RefCounted:
+	var taps := 128               # the blur's samples per pixel (more: smoother, slower; 256 for a still)
+	var max_blur := Lens.MAX_BLUR # the largest blur circle drawn, a share of the image's width (larger: slower)
+	var focal := Lens.focal_from_fov(50.0)
+	var aperture := 0.0           # an f-number; 0: everything sharp
+	var focus := 1500.0           # world units along the view
+	var ev := 0.0                 # exposure, stops
+	var image_mm := Lens.SENSOR.x # the image's width in mm on the sensor's scale (pro_camera.gd image_mm)
+	var units_per_metre := Lens.UNITS_PER_METRE
+	var log_output := false       # ACEScct, to grade later (off: the picture as OpenBFME draws it)
+	var answered := 0             # the distance request answered last; every request up to it is answered
+	var problem: String:          # why the effect draws nothing, once it knows ("": it draws)
+		get:
+			_mutex.lock()
+			var why := _problem
+			_mutex.unlock()
+			return why
+
+	var _mutex := Mutex.new()     # the distance requests, their answers and _problem, shared by the main and the render thread
+	var _problem := ""
+	var _asked := 0
+	var _pending: Array = []      # [number, pixel] of each request not answered yet, oldest first
+	var _answers := {}            # request number -> distance, the latest ANSWERS_KEPT
+	var _rd: RenderingDevice
+	var _shader: RID
+	var _pipeline: RID
+	var _sampler: RID
+	var _params: RID
+	var _probe: RID
+	var _copy: RID
+	var _blur: RID
+	var _tiles: RID
+	var _reach: RID
+	var _size := Vector2i.ZERO
 
 
-func _render_callback(_type: int, render_data: RenderData) -> void:
-	# the oldest waiting distance requests, PROBES at most (ask_distance may add more meanwhile; they wait)
-	_mutex.lock()
-	var probes := _pending.slice(0, PROBES)
-	_mutex.unlock()
-	var probing := not probes.is_empty()
-	if _rd == null or not _pipeline.is_valid():
-		if probing and problem != "":
-			_answered(probes.map(func(_request): return -1.0))     # it draws nothing: nothing drawn there
-		return
-	# the lens as it is now, for every pass (the main thread may change it meanwhile)
-	var lens := {"focal": focal, "aperture": aperture, "focus": focus, "ev": ev, "width": image_mm, "taps": taps,
-		"at": Vector2i.ZERO, "slot": 0, "mm": 1000.0 / units_per_metre, "log": log_output, "cap": max_blur}
-	var changes: bool = lens.aperture > 0.0 or absf(lens.ev) > 1e-6 or lens.log
-	if not (changes or probing):
-		return
-	var buffers := render_data.get_render_scene_buffers() as RenderSceneBuffersRD
-	if buffers == null:
-		return
-	var size := buffers.get_internal_size()
-	if size.x <= 0 or size.y <= 0:
-		return
-	var color := buffers.get_color_layer(0)
-	var depth := buffers.get_depth_layer(0)
-	if _rd.texture_get_format(color).format != RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT:
-		_report("the 3D colour buffer is not RGBA16F (the Forward+ renderer's), which the shader writes: it draws nothing")
+	static func draw(_type: int, render_data: RenderData, passes: Passes) -> void:
+		passes._render(render_data)
+
+
+	static func set_up(passes: Passes) -> void:
+		passes._setup()
+
+
+	func _notification(what: int) -> void:
+		# the effect is gone and the render thread has dropped its callback
+		if what == NOTIFICATION_PREDELETE and _rd != null:
+			RenderingServer.call_on_render_thread(_free_rids.bind(_rd, [_copy, _blur, _tiles, _reach, _params, _probe, _sampler, _pipeline, _shader]))
+
+
+	static func _free_rids(rd: RenderingDevice, rids: Array) -> void:
+		for rid in rids:
+			if rid.is_valid():
+				rd.free_rid(rid)
+
+
+	## `why` the effect draws nothing, kept in `problem` and reported once (an error when the fault is the effect's own).
+	func _report(why: String, error := false) -> void:
+		if problem == why:
+			return
+		_mutex.lock()
+		_problem = why
+		_mutex.unlock()
+		if error:
+			push_error("LENS " + why)
+		else:
+			push_warning("LENS " + why)
+
+
+	func ask_distance(pixel: Vector2i) -> int:
+		_mutex.lock()
+		_asked += 1
+		var number := _asked
+		if RenderingServer.get_rendering_device() == null:
+			_answer(number, -1.0)
+		else:
+			_pending.append([number, pixel])
+		_mutex.unlock()
+		return number
+
+
+	func distance_of(number: int) -> float:
+		_mutex.lock()
+		var d: float = _answers.get(number, NAN)
+		_mutex.unlock()
+		return d
+
+
+	## Request `number` answered with `d`, the oldest answer beyond ANSWERS_KEPT forgotten (requests are answered in order).
+	## With _mutex held.
+	func _answer(number: int, d: float) -> void:
+		_answers[number] = d
+		_answers.erase(number - ANSWERS_KEPT)
+		answered = maxi(answered, number)
+
+
+	## The oldest waiting requests answered with `distances`, one each, in order; on the render thread, the only one that
+	## takes requests off _pending (ask_distance only adds to it).
+	func _answered(distances: Array) -> void:
+		_mutex.lock()
+		for d in distances:
+			_answer(_pending.pop_front()[0], d)
+		_mutex.unlock()
+
+
+	func _setup() -> void:
+		_rd = RenderingServer.get_rendering_device()
+		if _rd == null:
+			_report("no RenderingDevice: the effect needs the Forward+ renderer (headless and Compatibility have none) and "
+				+ "draws nothing")
+			return
+		var source := RDShaderSource.new()
+		source.language = RenderingDevice.SHADER_LANGUAGE_GLSL
+		source.source_compute = SOURCE
+		var spirv := _rd.shader_compile_spirv_from_source(source)
+		if not spirv.compile_error_compute.is_empty():
+			_report("its shader did not compile: " + spirv.compile_error_compute, true)
+			return
+		_shader = _rd.shader_create_from_spirv(spirv)
+		_pipeline = _rd.compute_pipeline_create(_shader)
+		var state := RDSamplerState.new()
+		state.min_filter = RenderingDevice.SAMPLER_FILTER_NEAREST
+		state.mag_filter = RenderingDevice.SAMPLER_FILTER_NEAREST
+		state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
+		state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
+		_sampler = _rd.sampler_create(state)
+		_params = _rd.storage_buffer_create(128)
+		_probe = _rd.storage_buffer_create(PROBES * 4)
+
+
+	func _render(render_data: RenderData) -> void:
+		# the oldest waiting distance requests, PROBES at most (ask_distance may add more meanwhile; they wait)
+		_mutex.lock()
+		var probes := _pending.slice(0, PROBES)
+		_mutex.unlock()
+		var probing := not probes.is_empty()
+		if _rd == null or not _pipeline.is_valid():
+			if probing and problem != "":
+				_answered(probes.map(func(_request): return -1.0))     # it draws nothing: nothing drawn there
+			return
+		# the lens as it is now, for every pass (the main thread may change it meanwhile)
+		var lens := {"focal": focal, "aperture": aperture, "focus": focus, "ev": ev, "width": image_mm, "taps": taps,
+			"at": Vector2i.ZERO, "slot": 0, "mm": 1000.0 / units_per_metre, "log": log_output, "cap": max_blur}
+		var changes: bool = lens.aperture > 0.0 or absf(lens.ev) > 1e-6 or lens.log
+		if not (changes or probing):
+			return
+		var buffers := render_data.get_render_scene_buffers() as RenderSceneBuffersRD
+		if buffers == null:
+			return
+		var size := buffers.get_internal_size()
+		if size.x <= 0 or size.y <= 0:
+			return
+		var color := buffers.get_color_layer(0)
+		var depth := buffers.get_depth_layer(0)
+		if _rd.texture_get_format(color).format != RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT:
+			_report("the 3D colour buffer is not RGBA16F (the Forward+ renderer's), which the shader writes: it draws nothing")
+			if probing:
+				_answered(probes.map(func(_request): return -1.0))
+			return
+		_targets(size, _rd.texture_get_format(color).format)
+		var inverse := render_data.get_render_scene_data().get_view_projection(0).inverse()
+		var uniforms := UniformSetCacheRD.get_cache(_shader, 0, [
+			_uniform(RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, 0, [_params]),
+			_uniform(RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, [_sampler, depth]),
+			_uniform(RenderingDevice.UNIFORM_TYPE_IMAGE, 3, [color]),
+			_uniform(RenderingDevice.UNIFORM_TYPE_IMAGE, 4, [_tiles]),
+			_uniform(RenderingDevice.UNIFORM_TYPE_IMAGE, 5, [_reach]),
+			_uniform(RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, 6, [_probe]),
+			_uniform(RenderingDevice.UNIFORM_TYPE_IMAGE, 7, [_copy]),
+			_uniform(RenderingDevice.UNIFORM_TYPE_IMAGE, 8, [_blur])])
+		var tiles := Vector2i(ceili(float(size.x) / TILE), ceili(float(size.y) / TILE))
 		if probing:
-			_answered(probes.map(func(_request): return -1.0))
-		return
-	_targets(size, _rd.texture_get_format(color).format)
-	var inverse := render_data.get_render_scene_data().get_view_projection(0).inverse()
-	var uniforms := UniformSetCacheRD.get_cache(_shader, 0, [
-		_uniform(RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, 0, [_params]),
-		_uniform(RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, [_sampler, depth]),
-		_uniform(RenderingDevice.UNIFORM_TYPE_IMAGE, 3, [color]),
-		_uniform(RenderingDevice.UNIFORM_TYPE_IMAGE, 4, [_tiles]),
-		_uniform(RenderingDevice.UNIFORM_TYPE_IMAGE, 5, [_reach]),
-		_uniform(RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, 6, [_probe]),
-		_uniform(RenderingDevice.UNIFORM_TYPE_IMAGE, 7, [_copy]),
-		_uniform(RenderingDevice.UNIFORM_TYPE_IMAGE, 8, [_blur])])
-	var tiles := Vector2i(ceili(float(size.x) / TILE), ceili(float(size.y) / TILE))
-	if probing:
-		# each request's pixel, read into its own slot of the probe buffer; the buffer read once for all of them
-		var target := buffers.get_target_size()
-		var inside := []
-		for slot in probes.size():
-			# the viewport's pixel in the frame the 3D is drawn at, which 3D scaling makes smaller
-			var at := Vector2i((Vector2(probes[slot][1]) * Vector2(size) / Vector2(target.max(Vector2i.ONE))).floor())
-			inside.append(at.x >= 0 and at.y >= 0 and at.x < size.x and at.y < size.y)
-			if inside[slot]:
-				lens.at = at
-				lens.slot = slot
-				_pass(uniforms, inverse, size, lens, 3, Vector2i.ONE)
-		var slots := PackedFloat32Array()
-		if inside.has(true):
-			slots = _rd.buffer_get_data(_probe, 0, probes.size() * 4).to_float32_array()
-		var distances := []
-		for slot in probes.size():
-			distances.append(slots[slot] if inside[slot] else -1.0)    # outside the picture: nothing drawn there
-		_answered(distances)
-	if not changes:
-		return
-	var pixels := Vector2i(ceili(size.x / 8.0), ceili(size.y / 8.0))
-	_pass(uniforms, inverse, size, lens, 4, pixels)         # the frame copied, to read while the blur writes it
-	if lens.aperture > 0.0:
-		_pass(uniforms, inverse, size, lens, 0, Vector2i(ceili(tiles.x / 8.0), ceili(tiles.y / 8.0)))
-		_pass(uniforms, inverse, size, lens, 1, Vector2i(ceili(tiles.x / 8.0), ceili(tiles.y / 8.0)))
-		_pass(uniforms, inverse, size, lens, 2, pixels)     # gather into a separate image, never read while writing
-	_pass(uniforms, inverse, size, lens, 5, pixels)         # guided resolve, then exposure and log encoding
+			# each request's pixel, read into its own slot of the probe buffer; the buffer read once for all of them
+			var target := buffers.get_target_size()
+			var inside := []
+			for slot in probes.size():
+				# the viewport's pixel in the frame the 3D is drawn at, which 3D scaling makes smaller
+				var at := Vector2i((Vector2(probes[slot][1]) * Vector2(size) / Vector2(target.max(Vector2i.ONE))).floor())
+				inside.append(at.x >= 0 and at.y >= 0 and at.x < size.x and at.y < size.y)
+				if inside[slot]:
+					lens.at = at
+					lens.slot = slot
+					_pass(uniforms, inverse, size, lens, 3, Vector2i.ONE)
+			var slots := PackedFloat32Array()
+			if inside.has(true):
+				slots = _rd.buffer_get_data(_probe, 0, probes.size() * 4).to_float32_array()
+			var distances := []
+			for slot in probes.size():
+				distances.append(slots[slot] if inside[slot] else -1.0)    # outside the picture: nothing drawn there
+			_answered(distances)
+		if not changes:
+			return
+		var pixels := Vector2i(ceili(size.x / 8.0), ceili(size.y / 8.0))
+		_pass(uniforms, inverse, size, lens, 4, pixels)         # the frame copied, to read while the blur writes it
+		if lens.aperture > 0.0:
+			_pass(uniforms, inverse, size, lens, 0, Vector2i(ceili(tiles.x / 8.0), ceili(tiles.y / 8.0)))
+			_pass(uniforms, inverse, size, lens, 1, Vector2i(ceili(tiles.x / 8.0), ceili(tiles.y / 8.0)))
+			_pass(uniforms, inverse, size, lens, 2, pixels)     # gather into a separate image, never read while writing
+		_pass(uniforms, inverse, size, lens, 5, pixels)         # guided resolve, then exposure and log encoding
 
 
-func _pass(uniforms: RID, inverse: Projection, size: Vector2i, lens: Dictionary, index: int, groups: Vector2i) -> void:
-	var values := PackedFloat32Array()
-	for column in [inverse.x, inverse.y, inverse.z, inverse.w]:
-		values.append_array([column.x, column.y, column.z, column.w])
-	var open: bool = lens.aperture > 0.0
-	values.append_array([size.x, size.y, lens.at.x, lens.at.y, lens.mm, lens.focus * lens.mm, lens.focal,
-		lens.focal / lens.aperture if open else lens.focal, size.x / lens.width, maxf(2.0, lens.cap * size.x),
-		pow(2.0, lens.ev), lens.taps, 1.0 if open else 0.0, index, 1.0 if lens.log else 0.0, lens.slot])
-	_rd.buffer_update(_params, 0, values.size() * 4, values.to_byte_array())
-	var list := _rd.compute_list_begin()
-	_rd.compute_list_bind_compute_pipeline(list, _pipeline)
-	_rd.compute_list_bind_uniform_set(list, uniforms, 0)
-	_rd.compute_list_dispatch(list, groups.x, groups.y, 1)
-	_rd.compute_list_end()
+	func _pass(uniforms: RID, inverse: Projection, size: Vector2i, lens: Dictionary, index: int, groups: Vector2i) -> void:
+		var values := PackedFloat32Array()
+		for column in [inverse.x, inverse.y, inverse.z, inverse.w]:
+			values.append_array([column.x, column.y, column.z, column.w])
+		var open: bool = lens.aperture > 0.0
+		values.append_array([size.x, size.y, lens.at.x, lens.at.y, lens.mm, lens.focus * lens.mm, lens.focal,
+			lens.focal / lens.aperture if open else lens.focal, size.x / lens.width, maxf(2.0, lens.cap * size.x),
+			pow(2.0, lens.ev), lens.taps, 1.0 if open else 0.0, index, 1.0 if lens.log else 0.0, lens.slot])
+		_rd.buffer_update(_params, 0, values.size() * 4, values.to_byte_array())
+		var list := _rd.compute_list_begin()
+		_rd.compute_list_bind_compute_pipeline(list, _pipeline)
+		_rd.compute_list_bind_uniform_set(list, uniforms, 0)
+		_rd.compute_list_dispatch(list, groups.x, groups.y, 1)
+		_rd.compute_list_end()
 
 
-## The frame's copy, blur gather and tile images, made again when the size or the colour format changes.
-func _targets(size: Vector2i, format: int) -> void:
-	if size == _size and _copy.is_valid() and _rd.texture_get_format(_copy).format == format:
-		return
-	for rid in [_copy, _blur, _tiles, _reach]:
-		if rid.is_valid():
-			_rd.free_rid(rid)
-	_size = size
-	_copy = _texture(size, format, RenderingDevice.TEXTURE_USAGE_STORAGE_BIT)
-	_blur = _texture(size, format, RenderingDevice.TEXTURE_USAGE_STORAGE_BIT)
-	var tiles := Vector2i(ceili(float(size.x) / TILE), ceili(float(size.y) / TILE))
-	_tiles = _texture(tiles, RenderingDevice.DATA_FORMAT_R32_SFLOAT, RenderingDevice.TEXTURE_USAGE_STORAGE_BIT)
-	_reach = _texture(tiles, RenderingDevice.DATA_FORMAT_R32_SFLOAT, RenderingDevice.TEXTURE_USAGE_STORAGE_BIT)
+	## The frame's copy, blur gather and tile images, made again when the size or the colour format changes.
+	func _targets(size: Vector2i, format: int) -> void:
+		if size == _size and _copy.is_valid() and _rd.texture_get_format(_copy).format == format:
+			return
+		for rid in [_copy, _blur, _tiles, _reach]:
+			if rid.is_valid():
+				_rd.free_rid(rid)
+		_size = size
+		_copy = _texture(size, format, RenderingDevice.TEXTURE_USAGE_STORAGE_BIT)
+		_blur = _texture(size, format, RenderingDevice.TEXTURE_USAGE_STORAGE_BIT)
+		var tiles := Vector2i(ceili(float(size.x) / TILE), ceili(float(size.y) / TILE))
+		_tiles = _texture(tiles, RenderingDevice.DATA_FORMAT_R32_SFLOAT, RenderingDevice.TEXTURE_USAGE_STORAGE_BIT)
+		_reach = _texture(tiles, RenderingDevice.DATA_FORMAT_R32_SFLOAT, RenderingDevice.TEXTURE_USAGE_STORAGE_BIT)
 
 
-func _texture(size: Vector2i, format: int, usage: int) -> RID:
-	var f := RDTextureFormat.new()
-	f.width = size.x
-	f.height = size.y
-	f.format = format
-	f.usage_bits = usage
-	return _rd.texture_create(f, RDTextureView.new())
+	func _texture(size: Vector2i, format: int, usage: int) -> RID:
+		var f := RDTextureFormat.new()
+		f.width = size.x
+		f.height = size.y
+		f.format = format
+		f.usage_bits = usage
+		return _rd.texture_create(f, RDTextureView.new())
 
 
-static func _uniform(type: int, binding: int, ids: Array) -> RDUniform:
-	var u := RDUniform.new()
-	u.uniform_type = type
-	u.binding = binding
-	for id in ids:
-		u.add_id(id)
-	return u
+	static func _uniform(type: int, binding: int, ids: Array) -> RDUniform:
+		var u := RDUniform.new()
+		u.uniform_type = type
+		u.binding = binding
+		for id in ids:
+			u.add_id(id)
+		return u
 
 
 ## The compute shader, compiled when the effect starts. It lives here rather than in a .glsl file because OpenBFME's

@@ -437,7 +437,7 @@ void AptPalantir::syncFrames(const std::vector<ControlBarButton> &buttons, bool 
 		}
 		const ControlBarButton &b = *at[i];
 		const std::string key = levelPrefix() + frame + ".content";
-		const std::string sig = std::to_string(b.slot) + "|" + std::to_string((int)b.state) + "|" + std::to_string(b.productionCount) + "|" + b.image + "|" + std::to_string((int)(b.timer * 100.0f)) + (b.autoAbility ? "|auto" : "");
+		const std::string sig = std::to_string(b.slot) + "|" + std::to_string((int)b.state) + "|" + std::to_string(b.productionCount) + "|" + b.image + "|" + std::to_string(b.timerPercent()) + (b.autoAbility ? "|auto" : "");
 		// RW 0x930035 -> 0x92FF5C (BFME2 RVAs 0x5295D5 / 0x5294FC, tier A):
 		// a different button pointer replaces the controller, even with identical image/state.
 		if (arc && s.button != b.button)

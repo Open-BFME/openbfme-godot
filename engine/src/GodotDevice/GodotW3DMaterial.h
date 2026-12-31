@@ -32,9 +32,11 @@
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
 
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <string>
@@ -58,6 +60,7 @@ using ::W3D_PALETTE_TEXELS_PER_PIVOT;
 struct W3DMapperBinding
 {
 	Ref<ShaderMaterial> Material;
+	Ref<ShaderMaterial> FadeMaterial; // shares the same animated UV transform
 	int Stage = 0;
 	std::shared_ptr<TextureMapperClass> Mapper;
 	std::string Source;               ///< name of the mesh the material was made for (diagnostics, get_mapper_state)
@@ -80,7 +83,7 @@ Ref<Image> Load_Asset_Pack_Image(const AssetPacks *packs, const std::string &nam
 // The decoded archive textures the material factories of one RetailFileSystem mount share (RetailFileSystem::w3dTextureCache), by the factory's
 // texture cache key. Every W3DInstancer has its own factory (the world, the placement ghost's views, each Apt 3D view, the WotR maps), and each
 // decoded and uploaded the same textures again. Entries are weak (instance ids): a texture lives while a factory holds it, as before. Only
-// textures are shared: materials carry an instancer's palette and mapper state. An asset pack's replacement stays per factory (its "pack:" key is
+// textures and their source masks are shared: materials carry an instancer's palette and mapper state. An asset pack's replacement stays per factory (its "pack:" key is
 // looked up before these). Presentation only, main thread only.
 struct W3DTextureCache
 {
@@ -90,8 +93,25 @@ struct W3DTextureCache
 		std::string PackedNote; // its S-1482 note, if any
 	};
 	std::map<std::string, Entry> Entries;
+
+	// Archive sources only. Keep the original level zero before per-team
+	// recolouring and detail reduction. The mount owns this bounded FIFO.
+	struct HouseSource
+	{
+		PackedByteArray Pixels;
+		int Width, Height;
+		std::string PackedNote;
+	};
+	std::map<std::string, HouseSource> HouseSources;
+	std::deque<std::string> HouseOrder;
+	int64_t HouseBytes = 0;
+	void rememberHouseSource(const std::string &path, const HouseSource &source);
 	std::size_t SweepAt = 256; // Export_Texture drops the dead entries when Entries reaches this size
 };
+
+// What sets two surfaces' materials apart in the picture, "" when nothing does: the shader without its vertex layout, the textures and the colours.
+// The materials must come from one factory, whose texture cache makes equal textures the same object.
+std::string W3D_Material_Difference(const W3DShaderKey &a, const Ref<ShaderMaterial> &materialA, const W3DShaderKey &b, const Ref<ShaderMaterial> &materialB);
 
 // Builds materials and caches shaders and textures. Textures are read through the mounted archives.
 class W3DMaterialFactory
@@ -119,18 +139,31 @@ public:
 	// Vegetation.fx (W3DTreeBuffer / W3DShrubBuffer): the surfaces this factory builds belong to a tree or shrub model: lit on both sides with abs(N.L), no
 	// specular, the VertexMaterial colours ignored (W3DShaderKey::Vegetation); off by default
 	void Set_Vegetation(bool on) { Vegetation = on; }
+	// The surfaces this factory builds lie under the local player's shroud (W3DShaderKey::ObjectShroud: the map's client-only layer); off by default
+	void Set_Object_Shroud(bool on) { ObjectShroud = on; }
+	// The surfaces this factory builds belong to DRAWABLE particles' render objects (W3DShaderKey::ParticleMaterial); off by default
+	void Set_Particle_Material(bool on) { ParticleMaterial = on; }
+	// W3DFloorDraw: the surfaces this factory builds belong to a floor model, drawn with the floor buffer's state (W3D_Apply_Floor_State); off by default
+	void Set_Floor(bool on) { Floor = on; }
+	bool Is_Floor() const { return Floor; }
 	// RW 0x531C77 applied to the texture `name` (its A8R8G8B8 texels; another format stays as it is, as retail's switch leaves it), then mipmaps; cached
 	// by "#<path>#<kind>&<c0>&<c1>&<c2>" (retail names the new texture "#<texture>#<options>", RW 0x54BDE0). Invalid when the texture is missing.
 	Ref<Texture2D> Recolored_House_Texture(const std::string &name, const HouseColorParams &params, std::vector<std::string> &errors, std::vector<std::string> &notes);
 
 	// loadTextures = false builds the same shader and parameters with white placeholder textures (shader coverage probe).
 	W3DMaterialResult Create(const MeshRenderData &mesh, const MeshDrawSurface &surf, const MeshModelClass &source, bool hasUv2, bool loadTextures = true);
+	// the shader key alone, as Create with loadTextures = false decides it: no material, shader or texture is made (GodotShaderWarmup.h)
+	W3DShaderKey Surface_Key(const MeshRenderData &mesh, const MeshDrawSurface &surf, const MeshModelClass &source, bool hasUv2);
 
 	Ref<Shader> Get_Shader(const W3DShaderKey &key);
 	// RENDER-1: a texture by its W3D name through the same lookup and cache (W3DStreakDraw); invalid (and an error appended) when missing.
 	Ref<Texture2D> Get_Texture(const std::string &name, std::vector<std::string> &errors) { bool found = false; return Load_Texture(name, errors, found); }
 	size_t Shader_Count() const { return Shaders.size(); }
+	// what keeps this factory's shaders shared with other factories: a holder outlives the factory with them (GameWorld::warm_shaders)
+	const std::vector<std::shared_ptr<const Ref<Shader>>> &Shader_Owners() const { return ShaderOwners; }
 	const std::map<std::string, Ref<Shader>> &All_Shaders() const { return Shaders; }
+	int64_t House_Source_Hits() const { return HouseHits; }
+	int64_t House_Source_Bytes() const { return SharedTextures ? SharedTextures->HouseBytes : 0; }
 	size_t Texture_Count() const { return Textures.size(); }
 	const std::vector<std::string> &Texture_Errors() const { return TextureErrors; }
 
@@ -147,20 +180,23 @@ public:
 
 	// The static level's ShaderMaterialReplacement (gamelod.ini; RW 0xDD1E50, RW 0x516A30): on, every classic surface W3D_Fx_Conversion_Refusal accepts is
 	// lit as retail's DefaultW3D.fx replacement (W3DShaderKey::ConvertedFx); off, none is (the fixed-function stage ops). One setting for every factory,
-	// as retail's. Default on: the level the port draws (GameLODManager::kDetectedLevel, UltraHigh). INFERENCE / stop S-6021: the Options screen's
-	// ShaderLOD does not reach it yet.
+	// as retail's. Default on: the level the port draws (GameLODManager::kDetectedLevel, UltraHigh). GameWorld sets it from the
+	// Options menu's ShaderLOD when it loads a game (GameWorld::set_detail_tiers); it applies to the materials built afterwards.
 	static void Set_Shader_Material_Replacement(bool on);
 	static bool Get_Shader_Material_Replacement();
 
 private:
 	Ref<Texture2D> Load_Texture(const std::string &name, std::vector<std::string> &errors, bool &found, bool quietWhenMissing = false, std::vector<std::string> *notes = nullptr);
-	static Ref<Texture2D> Placeholder_Texture(bool flatNormal);
+	Ref<Texture2D> Placeholder_Texture(bool flatNormal);
+	Ref<Texture2D> Placeholders[2];
+	bool KeyOnly = false; // Surface_Key
 	// W3DTextureCache: take another factory's texture for `key` into Textures (and its note into `notes`), or publish ours
 	void Import_Texture(const std::string &key, std::map<std::string, std::string> &notes);
 	void Export_Texture(const std::string &key, const std::map<std::string, std::string> &notes);
 
 	ArchiveFileSystem &Fs;
 	std::shared_ptr<W3DTextureCache> SharedTextures;
+	int64_t HouseHits = 0;
 	const HouseColorTable *HouseColors = nullptr;
 	const AssetPacks *Packs = nullptr; // lane SDK-0
 	HouseColorParams HouseParams;
@@ -168,6 +204,9 @@ private:
 	bool AlphaOverride = false;
 	bool SelectionDecals = false; // lane SELWALL-1
 	bool Vegetation = false;
+	bool ObjectShroud = false;
+	bool ParticleMaterial = false;
+	bool Floor = false;
 	// Shared entries live while a requesting factory owns them; the process lookup
 	// holds weak pointers and cannot keep GPU resources alive at shutdown.
 	std::vector<std::shared_ptr<const Ref<Shader>>> ShaderOwners;
@@ -186,6 +225,7 @@ void W3D_Apply_Object_Lighting(const W3DObjectLighting &lighting);
 // lane RENDER-4 (S-1651): the map's hardware fog (Weather HardwareFogEnable / Color / Start / End) for the W3D models and the CPU particles (the
 // globals w3d_fog / w3d_fog_color, W3DHardwareFog.h); colour 0..1 in retail's gamma space
 void W3D_Apply_Fog(bool enabled, const float color[3], float start, float end);
+bool W3D_Fog_Enabled(); // the enable last applied (Godot cannot read a global shader parameter back)
 // lane PLAY-1: the free camera moves every fog range out by `shift` world units (the global w3d_fog_shift; 0 = retail)
 // lane VISUAL-2: the vegetation SwayOffsets 1 .. 10 (W3D axes) the rigid W3D shaders read (w3dshadergen.cpp)
 void W3D_Set_Sway_Offsets(const float offsets[10][3]);

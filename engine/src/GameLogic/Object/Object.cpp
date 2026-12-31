@@ -15,6 +15,7 @@
 #include "GameLogic/Module/CastleModules.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/SpecialAbilityModules.h"
+#include "GameLogic/Object/DrawableParts.h"
 #include "GameLogic/Object/EvaDamageNotice.h"
 #include "GameLogic/Object/ObjectGeometry.h"
 #include "GameLogic/Module/CollideModule.h"
@@ -2024,6 +2025,23 @@ void Object::resetUpgrades()
 	}
 }
 
+UpgradeMaskType Object::heldUpgradeMask() const
+{
+	const Player *player = getControllingPlayer(); // RW 0x68B678
+	if (!player)
+	{
+		return UpgradeMaskType{};
+	}
+	UpgradeMaskType mask = player->getCompletedUpgradeMask();
+	mask.orWith(m_upgradeMask);
+	const CastleMemberBehavior *castleMember = dynamic_cast<const CastleMemberBehavior *>(findModule("CastleMemberBehavior"));
+	if (const Object *keep = castleMember && castleMember->keepId() != INVALID_ID ? logic().findObjectByID(castleMember->keepId()) : nullptr)
+	{
+		mask.orWith(keep->getUpgradeMask());
+	}
+	return mask;
+}
+
 void Object::updateUpgradeModules()
 {
 	const Player *player = getControllingPlayer(); // RW 0x68B678
@@ -2550,10 +2568,11 @@ bool Object::addAttributeModifier(const std::string &listName, int duration)
 	{
 		return false;
 	}
-	// RW 0x68F207 .. 0x68F243: an owned object with CommandPoints (template + 0x62C) > 0 leaves its player's command point count for the add and rejoins it
-	// only when the add succeeded (a failed add leaves it out, like RW)
+	// RW 0x68F207 .. 0x68F243: an owned object with CommandPointBonus (template + 0x62C, INI table 0xDA47D8; CommandPoints is + 0x628) > 0 leaves its player's
+	// command point count for the add, for its bonus may change (COMMAND_POINT_BONUS), and rejoins it only when the add succeeded (a failed add leaves it
+	// out, like RW). An object that only uses points is not touched. BFME2 0x68EB00 reads the same field (+ 0x61C)
 	Player *player = getControllingPlayer();
-	const bool counted = player && Economy::templateInt(*static_cast<const ThingTemplate *>(getTemplate()), "CommandPoints") > 0;
+	const bool counted = player && Economy::templateInt(*static_cast<const ThingTemplate *>(getTemplate()), "CommandPointBonus") > 0;
 	if (counted)
 	{
 		m_logic.economy().objectLost(*player, *this);
@@ -2588,9 +2607,9 @@ void Object::removeAttributeModifier(const std::string &listName)
 	{
 		return;
 	}
-	// RW 0x68F2AE .. 0x68F2E5: an owned object with CommandPoints > 0 leaves its player's command point count around the removal (as the add)
+	// RW 0x68F2AE .. 0x68F2E5: an owned object with CommandPointBonus > 0 leaves its player's command point count around the removal (as the add)
 	Player *player = getControllingPlayer();
-	const bool counted = player && Economy::templateInt(*static_cast<const ThingTemplate *>(getTemplate()), "CommandPoints") > 0;
+	const bool counted = player && Economy::templateInt(*static_cast<const ThingTemplate *>(getTemplate()), "CommandPointBonus") > 0;
 	if (counted)
 	{
 		m_logic.economy().objectLost(*player, *this);
@@ -2880,6 +2899,20 @@ void Object::setScriptStatus(std::uint8_t bits, bool set)
 	}
 }
 
+DrawableParts &Object::friend_drawableParts()
+{
+	if (!m_drawableParts)
+	{
+		m_drawableParts = std::make_unique<DrawableParts>();
+	}
+	return *m_drawableParts;
+}
+
+void Object::friend_clearDrawableParts()
+{
+	m_drawableParts.reset();
+}
+
 // ---- lane SAVE-4b: the object's snapshot (see Object.h) ---------------------------------------------------------------------------------------------------
 // OpenBFME native layout (S-4190): RotWK's Object::xfer (RW 0x697F28, (1, 29)) transfers RotWK's object (its drawable id, the formation, the living-world
 // army, ...); this Object is the port's subset, so its own fields follow its crc's order with the state the crc leaves out (the geometry version, the radar
@@ -2893,10 +2926,13 @@ void Object::xfer(Xfer &x)
 	// + 0x468), written only once a refresh armed it (every other object keeps version 2's block)
 	// lane VISIONDEF-1: version 4 the vision ground reference (+ 0x1C4), written only once set (every other object keeps version 2's or 3's block)
 	// version 5 the formation a horde switched to (the template whose HordeContain it carries), written only while it is not its own template's
+	// version 6 the lasting parts requests of its drawable (S-5011), written only once there was one (an empty list too: every request was undone); the
+	// client's, so a crc leaves them out
 	const bool threatArmed = m_scriptThreatDeadline != 0 || m_scriptThreat != 0.0f;
 	const HordeContain *horde = x.isLoading() ? nullptr : dynamic_cast<const HordeContain *>(getContain());
 	const ThingTemplate *formation = horde ? horde->swappedFormation() : nullptr;
-	XferVersion version{ 1, (std::uint8_t)(x.isLoading() || formation ? 5 : m_visionGroundRef != 0.0f ? 4 : threatArmed ? 3 : 2) };
+	const bool parts = m_drawableParts && x.getXferMode() != XFER_CRC;
+	XferVersion version{ 1, (std::uint8_t)(x.isLoading() || parts ? 6 : formation ? 5 : m_visionGroundRef != 0.0f ? 4 : threatArmed ? 3 : 2) };
 	x.xferVersion(version);
 	// a load never reads its destination: the save-side values are built from the members only when saving (SAVES.md, rules for xfer authors)
 	const bool saving = !x.isLoading();
@@ -3026,6 +3062,14 @@ void Object::xfer(Xfer &x)
 		{
 			HordeContain::loadFormation(*this, *formation); // before the modules below: their tags and blocks are the switched formation's
 		}
+	}
+	if (x.isLoading())
+	{
+		friend_clearDrawableParts(); // an older block saved none
+	}
+	if (version.current >= 6)
+	{
+		friend_drawableParts().xfer(x);
 	}
 	x.xferBool(&m_scriptSelectable);
 	x.xferBool(&m_masked); // lane MODCOMPAT-MOD1: RW + 0x459 bit 1

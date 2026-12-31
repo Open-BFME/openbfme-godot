@@ -26,9 +26,21 @@ public:
 	}
 	void playFXList(const std::string &name, const Coord3D &pos, const Matrix3D *mtx) override;
 	bool hasFXList(const std::string &name) override { return m_owner.m_lists.findFXList(name) != nullptr; }
+	bool hasRenderObject(const std::string &name) override
+	{
+		auto known = m_models.find(name);
+		if (known == m_models.end())
+		{
+			known = m_models.emplace(name, !name.empty() && m_assets.Create_Render_Obj(name, nullptr) != nullptr).first;
+		}
+		return known->second;
+	}
 
 private:
 	FXPlayback &m_owner;
+	ArchiveW3DFileSource m_files{ m_owner.m_fs };
+	WW3DAssetManager m_assets{ m_files };
+	std::map<std::string, bool> m_models; // by name: Create_Render_Obj finds it
 };
 
 class FXPlayback::Services : public FXServices
@@ -107,7 +119,14 @@ public:
 	{
 		return m_owner.m_world ? m_owner.m_world->boneWorldTransforms(o, bone, start, max) : std::vector<FXBoneTransform>();
 	}
-	void tintDrawable(const FXObject &, const RGBColor &, unsigned, unsigned, unsigned, float, float) override { note("tint", "", nullptr); }
+	void tintDrawable(const FXObject &o, const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency, float amplitude) override
+	{
+		// lane TINT-1: the world's drawable takes it (RW 0x671A73)
+		if (!m_owner.m_world || !m_owner.m_world->tintDrawable(o, color, attackFrames, decayFrames, sustainFrames, frequency, amplitude))
+		{
+			note("tint", "", nullptr);
+		}
+	}
 	void attachModel(const FXObject &, const std::string &model, bool, int) override { note("attachModel", model, nullptr); }
 	void addBuff(const FXObject &o, int type, const std::string *tmpl, int life, const RGBColor &, float) override
 	{

@@ -125,6 +125,7 @@ bool LockstepDriver::acquire(UnsignedInt frame, FrameBatch &out)
 		if (m_waitStart != 0 && m_waitAfterLoad)
 		{
 			m_smooth.stallMs.push_back((std::uint32_t)(NetMilliseconds() - m_waitStart)); // lane MP-3
+			m_network->noteFrameWait(m_smooth.stallMs.back()); // late frames in a burst: back to RotWK's frame + 1 (RW 0x8D4301 / 0x8D3AF1), no early orders
 		}
 		m_waitStart = 0;
 		m_stallReported = false;

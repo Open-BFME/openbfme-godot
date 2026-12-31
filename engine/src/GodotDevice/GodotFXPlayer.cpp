@@ -2,6 +2,7 @@
 
 #include "GodotDevice/GodotGammaComposite.h"
 #include "GodotDevice/GodotFXPlayer.h"
+#include "GodotDevice/GodotShaderWarmup.h"
 #include "GodotDevice/GodotShaderBudget.h"
 
 #include "GodotDevice/GodotRetailFileSystem.h"
@@ -102,7 +103,13 @@ FXPlayer::FXPlayer()
 	ProjectSettings *ps = ProjectSettings::get_singleton();
 	m_soft = !(ps && ps->has_setting("openbfme/rendering/soft_particles")) || (bool)ps->get_setting("openbfme/rendering/soft_particles");
 }
-FXPlayer::~FXPlayer() {}
+FXPlayer::~FXPlayer()
+{
+	if (m_playback && m_playback->world())
+	{
+		ERR_PRINT("FXPlayer: freed while a game still plays on it");
+	}
+}
 
 void FXPlayer::_bind_methods()
 {
@@ -115,6 +122,7 @@ void FXPlayer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("define_ini", "name", "text"), &FXPlayer::define_ini);
 	ClassDB::bind_method(D_METHOD("play_w3d_emitter", "name", "position"), &FXPlayer::play_w3d_emitter);
 	ClassDB::bind_method(D_METHOD("clear"), &FXPlayer::clear);
+	ClassDB::bind_method(D_METHOD("clear_texture_cache"), &FXPlayer::clearTextureCache);
 	ClassDB::bind_method(D_METHOD("seed", "seed"), &FXPlayer::seed);
 	ClassDB::bind_method(D_METHOD("advance", "delta"), &FXPlayer::advance);
 	ClassDB::bind_method(D_METHOD("step_once"), &FXPlayer::step_once);
@@ -222,6 +230,7 @@ Dictionary FXPlayer::setupFrom(const Ref<RetailFileSystem> &fs, const INIMacroTa
 	m_renderRandom->seed(1);
 	m_builder = std::make_unique<ParticleDrawBuilder>(*m_renderRandom);
 	m_quad = makeQuadMesh();
+	m_objects.setup(*this, fs);
 	// lane GPUPERF-3 review: a second setup replaces the playback (and the builder) but the uploaded batches belong to the old one; the render nodes and
 	// the cache flags stay, so invalidate them: the next advance rebuilds from the new playback instead of keeping the old effects
 	m_built = false;
@@ -402,17 +411,7 @@ void FXPlayer::updateClientEffects()
 		if (!m_scorchNode)
 		{
 			m_scorchMaterial.instantiate();
-			Ref<Shader> shader;
-			shader.instantiate();
-			shader->set_code("shader_type spatial;\n"
-							 "render_mode blend_mix, depth_draw_never, cull_disabled, unshaded, shadows_disabled;\n"
-							 "uniform sampler2D decal_tex : filter_linear_mipmap, repeat_disable;\n"
-							 "void fragment() {\n"
-							 "\tvec4 t = texture(decal_tex, UV);\n"
-							 "\tALBEDO = t.rgb * COLOR.rgb;\n"
-							 "\tALPHA = t.a * COLOR.a;\n"
-							 "}\n");
-			m_scorchMaterial->set_shader(shader);
+			m_scorchMaterial->set_shader(decalShaderFor(false));
 			m_scorchNode = memnew(MeshInstance3D);
 			m_scorchNode->set_name("Scorches");
 			m_scorchNode->set_material_override(m_scorchMaterial);
@@ -487,26 +486,6 @@ void FXPlayer::updateClientEffects()
 	m_hadDecals = !decals.empty();
 	// two materials: the DynamicDecal Shader field ADDITIVE (1) makes an additive decal (type 0x800), every other value an alpha decal (type 0x400):
 	// DONOR BFME2 0x1E0E43 `m_type = m_shader == 1 ? 0x800 : 0x400` (SUBTRACT draws as ALPHA; no retail FXList sets the field)
-	for (int shader = 0; shader < 2; ++shader)
-	{
-		if (m_decalShaders[shader].is_valid())
-		{
-			continue;
-		}
-		const char *mode = shader == 1 ? "blend_add" : "blend_mix";
-		Ref<Shader> s;
-		s.instantiate();
-		const std::string code = std::string("shader_type spatial;\nrender_mode ") + mode
-			+ ", depth_draw_never, cull_disabled, unshaded, shadows_disabled;\n"
-			  "uniform sampler2D decal_tex : filter_linear_mipmap, repeat_disable;\n"
-			  "void fragment() {\n"
-			  "\tvec4 t = texture(decal_tex, UV);\n"
-			  "\tALBEDO = t.rgb * COLOR.rgb;\n"
-			  "\tALPHA = t.a * COLOR.a;\n"
-			  "}\n";
-		s->set_code(toGodot(code));
-		m_decalShaders[shader] = s;
-	}
 	std::map<DecalKey, std::vector<const DecalFx *>> groups;
 	for (const DecalFx &d : decals)
 	{
@@ -527,7 +506,7 @@ void FXPlayer::updateClientEffects()
 			node->set_name(toGodot(kv.first.name));
 			Ref<ShaderMaterial> mat;
 			mat.instantiate();
-			mat->set_shader(m_decalShaders[kv.first.shader]);
+			mat->set_shader(decalShaderFor(kv.first.shader == 1));
 			mat->set_shader_parameter("decal_tex", particleTexture(kv.first.name));
 			node->set_material_override(mat);
 			node->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
@@ -974,6 +953,98 @@ Ref<Shader> FXPlayer::shaderFor(const std::string &key, const std::string &code)
 	return s;
 }
 
+Ref<Shader> FXPlayer::spriteShaderFor(int shader, bool ground)
+{
+	return shaderFor("sprite|" + std::to_string(shader) + "|" + (ground ? "g" : "b") + (m_soft ? "|soft" : ""), FXShaderGen::SpriteShader(shader, ground, m_soft));
+}
+
+Ref<Shader> FXPlayer::gpuShaderFor(int shader)
+{
+	return shaderFor("gpu|" + std::to_string(shader) + (m_soft ? "|soft" : ""), FXShaderGen::GpuShader(shader, m_soft));
+}
+
+Ref<Shader> FXPlayer::meshShaderFor(int shader)
+{
+	return shaderFor("mesh|" + std::to_string(shader) + (m_soft ? "|soft" : ""), FXShaderGen::MeshShader(shader, m_soft));
+}
+
+Ref<Shader> FXPlayer::decalShaderFor(bool additive)
+{
+	Ref<Shader> &s = m_decalShaders[additive ? 1 : 0];
+	if (s.is_null())
+	{
+		s.instantiate();
+		s->set_code(String("shader_type spatial;\nrender_mode ") + (additive ? "blend_add" : "blend_mix")
+			+ ", depth_draw_never, cull_disabled, unshaded, shadows_disabled;\n"
+			  "uniform sampler2D decal_tex : filter_linear_mipmap, repeat_disable;\n"
+			  "void fragment() {\n"
+			  "\tvec4 t = texture(decal_tex, UV);\n"
+			  "\tALBEDO = t.rgb * COLOR.rgb;\n"
+			  "\tALPHA = t.a * COLOR.a;\n"
+			  "}\n");
+	}
+	return s;
+}
+
+void FXPlayer::warm_shaders(ShaderWarmup &out)
+{
+	if (!m_playback)
+	{
+		return;
+	}
+	auto add = [&](const Ref<Shader> &shader, ShaderWarmup::Instancing instancing, bool color, bool uv, bool uv2) {
+		Ref<ShaderMaterial> material;
+		material.instantiate();
+		material->set_shader(shader);
+		ShaderWarmup::Layout layout; // the arrays upload() / updateClientEffects() give the shader's meshes
+		layout.color = color;
+		layout.uv = uv;
+		layout.uv2 = uv2;
+		out.add(material, layout, instancing, false);
+	};
+	std::set<std::array<int, 3>> done; // kind, shader, ground
+	const FXParticleSystemTemplateStore &store = m_playback->particles().templates();
+	for (const std::string &name : store.templateNames())
+	{
+		const ParticleSystemTemplate *t = store.findTemplate(name);
+		const ModuleData *draw = t ? t->module(MODULE_CATEGORY_DRAW) : nullptr;
+		if (!draw)
+		{
+			continue; // nothing is drawn (ParticleDrawBuilder::build)
+		}
+		const int shader = t->info().m_shaderType;
+		switch (draw->classId)
+		{
+		case MODULE_DEFAULT_DRAW:
+			if (done.insert({ DrawBatch::SPRITES, shader, t->info().m_isGroundAligned ? 1 : 0 }).second)
+			{
+				add(spriteShaderFor(shader, t->info().m_isGroundAligned), ShaderWarmup::MULTI_COLORED, false, true, true);
+			}
+			break;
+		case MODULE_GPU_DRAW:
+			if (done.insert({ DrawBatch::GPU, shader, 0 }).second)
+			{
+				add(gpuShaderFor(shader), ShaderWarmup::MULTI_COLORED, false, false, true);
+			}
+			break;
+		case MODULE_QUAD_DRAW:
+		case MODULE_BUTTERFLY_DRAW:
+		case MODULE_STREAK_DRAW:
+		case MODULE_LIGHTNING_DRAW:
+			if (done.insert({ DrawBatch::MESH, shader, 0 }).second)
+			{
+				add(meshShaderFor(shader), ShaderWarmup::SINGLE, true, true, false);
+			}
+			break;
+		default:
+			break; // not drawn by the player
+		}
+	}
+	add(decalShaderFor(false), ShaderWarmup::SINGLE, true, true, false);
+	add(decalShaderFor(true), ShaderWarmup::SINGLE, true, true, false);
+	m_objects.warm(store, out);
+}
+
 FXPlayer::Batch &FXPlayer::batchSlot(size_t index, const std::string &key, int kind)
 {
 	if (index >= m_batches.size())
@@ -1127,12 +1198,39 @@ void FXPlayer::rebuild()
 	}
 	const auto t1 = std::chrono::steady_clock::now();
 	upload(batches);
+	m_objects.update(PlaceRenderObjects(m_playback->particles()), RenderObjectClock(m_playback->clientFrame()));
 	m_uploadUs = usSince(t1);
 }
 
 // lane PERF-1: upload() compares GpuDrawParams bytewise; that is only the parameters' equality while the struct is 53 four-byte members without padding
 static_assert(sizeof(FXParticleSystem::GpuDrawParams) == 53 * 4 && std::is_trivially_copyable<FXParticleSystem::GpuDrawParams>::value,
 	"GpuDrawParams changed: review the bytewise comparison in FXPlayer::upload");
+
+// Sprite and GPU particles change count almost every step. Reallocating a
+// MultiMesh each time discards its GPU buffers. Keep spare capacity, drawing
+// only the live prefix, and give it back when a burst has mostly died away.
+static PackedFloat32Array particleBuffer(MultiMesh &multi, int count)
+{
+	int capacity = multi.get_instance_count();
+	if (count > capacity || count < capacity / 4)
+	{
+		capacity = count > capacity ? std::max(count, capacity + capacity / 2) : count;
+		multi.set_instance_count(capacity);
+	}
+	if (multi.get_visible_instance_count() != count)
+	{
+		multi.set_visible_instance_count(count);
+	}
+	// Godot requires a full-capacity upload. Keep the unused tail stable for
+	// the byte comparison in setBufferIfChanged, even as the live count falls.
+	PackedFloat32Array buf;
+	buf.resize((int64_t)capacity * 20);
+	if (count < capacity)
+	{
+		std::memset(buf.ptrw() + (size_t)count * 20, 0, (size_t)(capacity - count) * 20 * sizeof(float));
+	}
+	return buf;
+}
 
 void FXPlayer::setBufferIfChanged(Batch &b, const PackedFloat32Array &buf)
 {
@@ -1167,7 +1265,8 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 {
 	m_sprites = m_gpu = m_vertices = 0;
 	m_batchCount = batches.size();
-	// Compositing order. The builder's batch order is the draw order (list order, then the deferred SortLevel 1 systems in reverse); alpha and additive
+	// Compositing order. The builder's batch order is the draw order (what retail draws at once, the deferred
+	// SortLevel 1 systems in reverse, then the sorting renderer's; all above the models' blended surfaces, OrderForBatch); alpha and additive
 	// blends do not commute, so only CONSECUTIVE compatible sprite batches are merged into one MultiMesh (a smoke / fire / smoke sequence stays three
 	// nodes). The deferred flag is part of the key and the deferred batches keep their particle order.
 	struct Merged
@@ -1224,10 +1323,15 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 			haveCam = true;
 		}
 	}
+	size_t atOnce = 0; // the batches before the first that waits for the sorting renderer: the falling snow lies over them
+	while (atOnce < merged.size() && !BatchWaitsForSorting(*merged[atOnce].parts.front()))
+	{
+		++atOnce;
+	}
 	size_t slot = 0;
 	for (const Merged &m : merged)
 	{
-		const BatchOrder order = OrderForBatch(slot, merged.size());
+		const BatchOrder order = OrderForBatch(slot, merged.size(), atOnce);
 		Batch &slotRef = batchSlot(slot++, m.key, m.kind);
 		Batch *bp = &slotRef;
 		const Ref<Texture2D> tex = loadTexture(m.texture);
@@ -1236,7 +1340,7 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 			if (!bp->multiNode)
 			{
 				bp->material.instantiate();
-				bp->material->set_shader(shaderFor("sprite|" + std::to_string(m.shader) + "|" + (m.ground ? "g" : "b") + (m_soft ? "|soft" : ""), FXShaderGen::SpriteShader(m.shader, m.ground, m_soft)));
+				bp->material->set_shader(spriteShaderFor(m.shader, m.ground));
 				bp->material->set_shader_parameter("tex", tex);
 				bp->multi.instantiate();
 				bp->multi->set_transform_format(MultiMesh::TRANSFORM_3D);
@@ -1272,12 +1376,7 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 				});
 			}
 			const size_t count = all.size() * (size_t)layers;
-			if ((size_t)bp->multi->get_instance_count() != count)
-			{
-				bp->multi->set_instance_count((int)count);
-			}
-			PackedFloat32Array buf;
-			buf.resize((int64_t)(count * 20));
+			PackedFloat32Array buf = particleBuffer(*bp->multi.ptr(), (int)count);
 			float *w = buf.ptrw();
 			size_t n = 0;
 			for (int layer = 0; layer < layers; ++layer)
@@ -1323,7 +1422,7 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 			if (!bp->multiNode)
 			{
 				bp->material.instantiate();
-				bp->material->set_shader(shaderFor("gpu|" + std::to_string(m.shader) + (m_soft ? "|soft" : ""), FXShaderGen::GpuShader(d.gpuParams.shaderType, m_soft)));
+				bp->material->set_shader(gpuShaderFor(m.shader));
 				bp->multi.instantiate();
 				bp->multi->set_transform_format(MultiMesh::TRANSFORM_3D);
 				bp->multi->set_use_colors(true);
@@ -1400,12 +1499,7 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 			}
 			(void)mat;
 			const size_t count = d.gpu.size();
-			if ((size_t)bp->multi->get_instance_count() != count)
-			{
-				bp->multi->set_instance_count((int)count);
-			}
-			PackedFloat32Array buf;
-			buf.resize((int64_t)(count * 20));
+			PackedFloat32Array buf = particleBuffer(*bp->multi.ptr(), (int)count);
 			float *w = buf.ptrw();
 			for (size_t i = 0; i < count; ++i)
 			{
@@ -1429,7 +1523,7 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 			if (!bp->meshNode)
 			{
 				bp->material.instantiate();
-				bp->material->set_shader(shaderFor("mesh|" + std::to_string(m.shader) + (m_soft ? "|soft" : ""), FXShaderGen::MeshShader(m.shader, m_soft)));
+				bp->material->set_shader(meshShaderFor(m.shader));
 				bp->meshNode = memnew(MeshInstance3D);
 				bp->meshNode->set_material_override(bp->material);
 				bp->meshNode->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
@@ -1532,6 +1626,7 @@ Dictionary FXPlayer::get_stats() const
 	d["sprites"] = (int64_t)m_sprites;
 	d["gpu_instances"] = (int64_t)m_gpu;
 	d["mesh_vertices"] = (int64_t)m_vertices;
+	d["render_objects"] = m_objects.count(); // the DRAWABLE particles' models
 	d["step_us"] = m_stepUs;
 	d["build_us"] = m_buildUs;
 	d["upload_us"] = m_uploadUs;
@@ -1606,6 +1701,10 @@ void FXPlayer::clearTextureCache()
 	m_preloadQueue.clear();
 	m_preloadNext = 0;
 	m_preloadQueued = false;
+	if (m_fs.is_valid())
+	{
+		m_objects.setup(*this, m_fs); // the models of the packs before
+	}
 }
 
 } // namespace godot

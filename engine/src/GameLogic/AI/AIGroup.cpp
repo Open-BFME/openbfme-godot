@@ -7,6 +7,7 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "Common/Thing/KindOfTokens.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/WeaponState.h"
 #include "GameLogic/Locomotor.h"
@@ -15,6 +16,7 @@
 #include "GameLogic/Module/SpawnBehavior.h"
 #include "GameLogic/Module/InvisibilityModules.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/System/InvisibilityManager.h"
@@ -409,6 +411,7 @@ void AIGroup::groupMoveToFormationSlots(const std::vector<FormationSlotGoal> &sl
 		Object *obj;
 		AIUpdateInterface *ai;
 		Coord3D dest;
+		bool exact;
 	};
 	std::vector<AcceptedSlot> accepted;
 	accepted.reserve(slots.size());
@@ -435,14 +438,14 @@ void AIGroup::groupMoveToFormationSlots(const std::vector<FormationSlotGoal> &sl
 		{
 			world->pathfinder().removeGoal(world->adapterFor(*o));
 		}
-		accepted.push_back(AcceptedSlot{ o, ai, clampWaypointPosition(slot.position) });
+		accepted.push_back(AcceptedSlot{ o, ai, clampWaypointPosition(slot.position), slot.exact });
 	}
 	// Pass 2: issue each member's oriented move (and attack-move when flagged; RW 0x94E72B / BFME2 0x947E5C).
 	// aiMoveToPositionAndOrientate executes acceptCommand(...) once per member.
 	for (const AcceptedSlot &entry : accepted)
 	{
 		Coord3D taken;
-		if (entry.ai->aiMoveToPositionAndOrientate(entry.dest, finalAngle, source, &taken))
+		if (entry.exact ? entry.ai->aiMoveToPlace(entry.dest, finalAngle, source, &taken) : entry.ai->aiMoveToPositionAndOrientate(entry.dest, finalAngle, source, &taken))
 		{
 			if (source == CMD_FROM_PLAYER)
 			{
@@ -522,6 +525,77 @@ void AIGroup::planningMoveToPosition(const Coord3D &pos, bool attackMove, Comman
 		{
 			ai->armAttackMove(ai->stateMachine().goalPosition()); // the port's attack-move (lane COMBAT-1, S-328)
 		}
+	}
+}
+
+// RW 0x771A7D / BFME2 0x76F757. The group is the selection, so a battalion
+// gets one move order and its members still use the normal formation logic.
+void AIGroup::groupScatter(CommandSourceType source)
+{
+	AIWorld *world = m_logic.aiWorld();
+	if (!world || !world->mapReady())
+	{
+		return;
+	}
+	// RW 0x76EEC1 / BFME2 0x76D14F: the mean includes immobile AI objects,
+	// but excludes held objects. Retail multiplies each sum by the reciprocal.
+	Coord2D center{};
+	int count = 0;
+	static const int rampage = CombatNames::weaponSetBit("RAMPAGE");
+	std::vector<PartitionHit> movers;
+	movers.reserve(m_members.size());
+	for (Object *o : m_members)
+	{
+		if (o->isDisabledByType(DISABLED_HELD))
+		{
+			continue;
+		}
+		const Coord3D &p = *o->getPosition();
+		center.x = SimMath::addf32(center.x, p.x);
+		center.y = SimMath::addf32(center.y, p.y);
+		++count;
+		// Check the move gates (RW 0x667174, RW 0x66B3FD) before releasing any
+		// reservations. aiMoveToPosition still performs the actual command acceptance.
+		if (o->getAIUpdateInterface()->allowedToRespondToCommand(source, 0) && GarrisonRules::isMobile(*o) &&
+			!BitFlagsTest(o->getWeaponSetFlags(), (size_t)rampage))
+		{
+			movers.push_back({ o, 0.0f });
+		}
+	}
+	if (movers.empty())
+	{
+		return;
+	}
+	const float invCount = SimMath::divf32(1.0f, (float)count);
+	center.x = SimMath::mulf32(center.x, invCount);
+	center.y = SimMath::mulf32(center.y, invCount);
+	for (PartitionHit &hit : movers)
+	{
+		world->pathfinder().removeGoal(world->adapterFor(*hit.object));
+		const Coord3D &p = *hit.object->getPosition();
+		hit.distSqr = SimMath::sumSquares2(SimMath::subf32(p.x, center.x), SimMath::subf32(p.y, center.y));
+	}
+	// RW 0x771B59 / BFME2 0x76F833: iterator order 2. Each step shifts the
+	// reference X slightly, giving even a unit at the center a direction.
+	PartitionManager::sortHits(movers, ITER_SORTED_FAR_TO_NEAR);
+	for (const PartitionHit &hit : movers)
+	{
+		Object &o = *hit.object;
+		Coord3D goal = *o.getPosition();
+		center.x = SimMath::subf32(center.x, 0.01f);
+		float dx = SimMath::subf32(goal.x, center.x), dy = SimMath::subf32(goal.y, center.y);
+		// Coord2D::normalize, RW 0x403312 / BFME2 0x40378A.
+		const float length = SimMath::fstpDword(SimMath::sqrtPC24((double)SimMath::sumSquares2(dx, dy)));
+		if (length != 0.0f)
+		{
+			const float invLength = SimMath::divf32(1.0f, length);
+			dx = SimMath::mulf32(dx, invLength);
+			dy = SimMath::mulf32(dy, invLength);
+		}
+		const float radius = world->adapterFor(o).getGeometry().boundingCircleRadius();
+		goal.x = SimMath::addf32(goal.x, SimMath::mulf32(SimMath::mulf32(dx, radius), 4.0f));
+		goal.y = SimMath::addf32(goal.y, SimMath::mulf32(SimMath::mulf32(dy, radius), 4.0f));
+		o.getAIUpdateInterface()->aiMoveToPosition(goal, source);
 	}
 }
 

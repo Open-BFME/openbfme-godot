@@ -53,12 +53,14 @@ public:
 	void beginBuild(const std::set<std::string> *paths = nullptr);
 	// The View3D placeholder `op` (nativeTag, symbolName "View3D") drawn into `item` over `rect` (window pixels). Creates the viewer on first use.
 	// `stretchWithStage`: Sol r1 (ONLINE-5, S-4555): the clip is on a shell menu screen (AptView3DOnMenuLevel): it stretches with the stage
-	void draw(RID item, const Rect2 &rect, const AptCanvasOp &op, bool stretchWithStage);
+	void draw(RID item, const Rect2 &rect, const AptCanvasOp &op, bool stretchWithStage, bool scoreScreen);
 	void endBuild();
 	// Both editions' presentation: retained membership survives owner hiding, but hidden scenes do no GPU or pose work.
 	void syncVisibility(bool forceHidden = false);
 	// Per render frame: the animation clocks, the poses and the cameras.
 	void advance();
+	// Freeze only the background texture clock while the players' load screen is visible.
+	void setLoading(bool loading);
 	const std::set<std::string> &errors() const { return m_errors; }
 	const std::set<std::string> &notes() const { return m_notes; }
 	std::size_t viewerCount() const { return m_slots.size(); }
@@ -84,7 +86,7 @@ private:
 		float frameRate = 30.0f;
 		AptView3DAnimation anim;
 		std::string modeName, frameCommand;
-		bool keepAspect = true;
+		bool keepAspect = true, scoreFrame = false;
 		bool used = false, failed = false;
 		Ref<ShaderMaterial> material;
 		RID item;                              // the canvas item the last draw composited into, over `rect`
@@ -97,6 +99,8 @@ private:
 	void pose(Slot &slot, double nowMs);
 	void release(Slot &slot);
 
+	double m_ringFrozenAt = -1.0;
+	double m_ringPausedMs = 0.0;
 	Node *m_owner = nullptr;
 	Ref<RetailFileSystem> m_fs;
 	Ref<Shader> m_shader;

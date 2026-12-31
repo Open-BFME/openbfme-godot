@@ -99,7 +99,7 @@ void AIGroup::moveToPlacesOfTheirOwn(const Coord3D &pos, bool attackMove, Comman
 			// looked for and reserved at one heading, so the reserved rectangles do not overlap
 			p.heading = SimMath::pc24Add(ObjectKnockback::relativeAngle2D(*o, p.at), o->getOrientation());
 		}
-		if (!(p.large ? pf.adjustDestinationFacing(adapter, ai->locomotorInfo(), &p.at, &pos, p.heading) : pf.adjustDestination(adapter, ai->locomotorInfo(), &p.at, &pos)))
+		if (!pf.adjustDestinationForOrder(adapter, ai->locomotorInfo(), &p.at, &pos, p.large ? &p.heading : nullptr))
 		{
 			p.at = pos;
 		}

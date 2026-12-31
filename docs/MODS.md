@@ -65,13 +65,13 @@ objects.
   loaded is refused: move it into the mod folder.
 - The mod is fingerprinted when it is loaded: every archive and every loose file, by name, size and MD5. Editing a mod file while the game
   runs is an error; restart instead.
-- **What has to match to play together (profile 3, lane PROFILE-3).** Lobbies, replays and saves compare what the simulation reads: every
+- **What has to match to play together (profile 3, lane PROFILE-3; profile 4 adds the game edition).** Lobbies, replays and saves compare the
+  game edition (RotWK 2.01 or BFME2 1.06) and what the simulation reads: every
   file under `data\ini\`, `data\scripts\`, `bases\` (the AI's base layouts) and `libraries\` (the AI's script libraries), every
   file in a map's folder except its pictures and strings (the map, `map.ini`, `scripts.lua` ...), and every model under `art\w3d\`, as
   the game resolves them with the mod loaded. A test traces every file a retail game and a mod game read and fails on any file outside
-  that list. On top of that they compare the mod's sim scripts (`sdk sim`, below) and its engine
-  features. The mod's name, its folder and its other files (textures, sounds, music, videos, strings, the menus' and HUD's art: Apt
-  files) don't count. Command buttons and command sets are in `data\ini\` and do count.
+  that list. On top of that they compare the mod's engine features. The mod's name, its folder and its other files (textures, sounds,
+  music, videos, strings, the menus' and HUD's art: Apt files) don't count. Command buttons and command sets are in `data\ini\` and do count.
   - Two players with differently named copies of the same mod play together.
   - A player with a mod that changes only textures, sounds, music, videos, strings or the menus' and HUD's art plays with a player without it.
   - A mod that changes a model (`art\w3d\*.w3d`) has to match, even if it only changes how the model looks: the simulation reads models
@@ -168,6 +168,38 @@ names them.
   MODUI-1), and `tools/mod/test_modui1_shell_screens.py` walks the menus of each package that ships its own Apt movies (Skirmish with its
   lobby, Options, LAN, Online, Replays, Load, Create-a-Hero) and fails on any screen 2.01 shows but the mod's does not.
 
+## OpenBFME presentation mods
+
+Open **Mods → OpenBFME mods** in the launcher or **Options → Graphics → Christmas mode** in the game.
+Changes take effect after restarting the game. The launcher rereads the selection when you open Mods or return
+to the launcher. Scripts run with your permissions. Install only mods you trust.
+
+The game and launcher share `user://openbfme-mods/enabled.txt`, one ID per line. An empty file turns everything off.
+For one run, `--openbfme-mod=<id>` adds an ID and `--no-openbfme-mods` overrides every selection. The older
+`--godot-mod=<id>` spelling also takes IDs. A path cannot enable a mod.
+
+Place a mod under `user://openbfme-mods/<folder>/` with a manifest named `openbfme-mod.json`.
+Use a unique lowercase ID with letters, digits, underscores or hyphens, starting with a letter or digit.
+The ID in the manifest controls selection. Built-in IDs such as `christmas` are reserved.
+If two mods claim the same ID, neither loads. Symbolic links are refused.
+
+```json
+{
+  "format": "openbfme.mod 1",
+  "id": "winter_banners",
+  "scope": "presentation",
+  "editions": ["rotwk", "bfme2"],
+  "entry": "banners.gd",
+  "model_pack": true
+}
+```
+
+List each supported edition explicitly (`rotwk`, `bfme2` or `bfme1`). Use a relative path to a GDScript
+that extends Node and can start without arguments. The optional boolean `model_pack` adds
+`user://openbfme-mod-packs/<id>` at startup. Only the mod's own switch controls that folder and its contents.
+See [Middle-earth Christmas](../godot/openbfme-mods/christmas/README.md) for the launcher's download, local builds, edition checks,
+migration from the standalone pack and a mixed multiplayer test.
+
 ## Asset packs: drag-and-drop HD models and textures
 
 An asset pack is a folder of replacement art. Drop it into the `asset-packs` folder of OpenBFME's user data folder (one subfolder per pack),
@@ -178,14 +210,23 @@ button. `--asset-packs`, `--asset-pack-on=<name>` and `--asset-pack-off=<name>` 
 - A file named after a game texture replaces it: `gumaarms.dds`, `gumaarms.tga`, `gumaarms.png` or `gumaarms.jpg` all replace the texture
   `GUMaArms`, wherever the file sits in the pack and whatever its case. Higher resolutions are fine. Packs replace the textures of models,
   particles, building bibs and shadow decals, roads, rivers, water and the sky.
+- The team-colour masks can be replaced too: `hc_gumanatarms04.png` replaces the `HouseTexture` that `housecolor.ini` names for a texture. A
+  pack that lays out a unit's texture anew needs its own. Alpha says where the team colour goes, red how bright it is there. Save it as
+  a 32-bit PNG or TGA: a compressed DDS is not recoloured.
 - A file named after a game model file replaces it: `gumaarms_skn.w3d`. A replacement model has to keep the original's skeleton: the same
   bones in the same order with the same parents, the same models (HLODs) on the same skeleton, and the same animations. When the game
   starts it checks each pack model against the file it replaces. A model that does not fit is left out, and the start log names it and
   says why ("RELEASE asset packs: ... does not fit ..."), so the game's own model is drawn and the rest of the pack still loads. A pack
   file that is not a W3D file at all stops the start.
+- **Lighter versions for large battles.** The games ship many soldiers three times: `gumaarms_skn.w3d`, a lighter `gumaarms_sknm.w3d` and the
+  lightest `gumaarms_sknl.w3d`. A pack that brings a more detailed soldier should bring all three. Members of a horde whose draw module says
+  `StaticModelLODMode = Yes` are drawn with the version that fits their size on the screen: the most detailed one whose average triangle
+  still covers 4 pixels. Their shadow uses the version that fits the shadow map. All three need the same parts on the same bones (one part
+  may have another name) with the same materials, and the lighter ones must come from the same pack. If the pack has the full model only, it is
+  drawn at every size, because the game's own lighter files would show another soldier.
 - **Which file wins.** The base game, then `--mod-install`, then `-mod`, then the asset packs. A pack draws over a mod's file of the same
-  name too, and is checked against the mod's model. Packs load in folder-name order, then the `--asset-pack` ones, and the later pack
-  wins. One pack holding two files for the same asset is an error that names both.
+  name too, and is checked against the mod's model. Ordinary packs load in folder-name order, then presentation mods' packs in activation order,
+  then the `--asset-pack` ones. The later pack wins. One pack holding two files for the same asset is an error that names both.
 - **Online is permissive (lane SDK-1c, the owner's choice, 2026-10-27).** Every game uses your packs, LAN and online too, and other
   players may use different packs or none. Packs only change what is drawn: the simulation never reads them, so players with different
   packs stay in lockstep. There is no allowlist and no review: the only files left out are the ones that would break the game itself, a

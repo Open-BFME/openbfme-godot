@@ -153,11 +153,11 @@ std::string mapPathIn(const std::string &path)
 }
 } // namespace
 
-std::string SkirmishGameInfoToString(const SkirmishGameInfo &info, int gameMode)
+std::string SkirmishGameInfoToString(const SkirmishGameInfo &info, int gameMode, int scenarioIndex)
 {
 	// RW 0x8023C1
 	std::string out = format("M=%3.3x%s;MC=%X;MS=%d;SD=%d;GSID=%X;GT=%d;SI=%d;", (unsigned)info.mapMask, mapPathOut(info.mapName).c_str(), (unsigned)info.mapCRC,
-		(int)info.mapSize, (int)info.seed, 0u, gameMode, -1);
+		(int)info.mapSize, (int)info.seed, 0u, gameMode, scenarioIndex);
 	out += "GR=";
 	for (int i = 0; i < NUM_GAME_RULES; ++i)
 	{
@@ -197,7 +197,8 @@ std::string SkirmishGameInfoToString(const SkirmishGameInfo &info, int gameMode)
 	return out;
 }
 
-bool ParseSkirmishGameInfo(const std::string &text, const SkirmishGameRecordLimits &limits, SkirmishGameInfo &out, int *gameMode, std::string *error)
+bool ParseSkirmishGameInfo(const std::string &text, const SkirmishGameRecordLimits &limits, SkirmishGameInfo &out, int *gameMode, std::string *error,
+	int *scenarioIndex)
 {
 	// RW 0x802DBA
 	auto fail = [&](const std::string &why) {
@@ -209,7 +210,7 @@ bool ParseSkirmishGameInfo(const std::string &text, const SkirmishGameRecordLimi
 	};
 	SkirmishGameSlot newSlot[MAX_SLOTS];
 	std::string mapName;
-	int mapContentsMask = 0, gt = 0, mapStartCount = LEGACY_MAX_SLOTS, recordCount = 0;
+	int mapContentsMask = 0, gt = 0, si = -1, mapStartCount = LEGACY_MAX_SLOTS, recordCount = 0;
 	unsigned int mapCRC = 0, mapSize = 0;
 	int seed = 0;
 	GameRules rules = MpGameRules::none();
@@ -281,7 +282,7 @@ bool ParseSkirmishGameInfo(const std::string &text, const SkirmishGameRecordLimi
 		}
 		else if (key == "SI")
 		{
-			atoiRetail(val.c_str());
+			si = atoiRetail(val.c_str());
 			sawSI = true;
 		}
 		else if (key == "SC")
@@ -431,6 +432,10 @@ bool ParseSkirmishGameInfo(const std::string &text, const SkirmishGameRecordLimi
 	if (gameMode)
 	{
 		*gameMode = gt;
+	}
+	if (scenarioIndex)
+	{
+		*scenarioIndex = si;
 	}
 	return true;
 }

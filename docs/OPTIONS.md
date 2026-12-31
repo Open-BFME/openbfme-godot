@@ -61,21 +61,36 @@ read only there), so it has no effect in 2.01.
 | 1 | `AnimationLOD` | VeryLow .. UltraHigh | + 0x1788 | stop S-3402 |
 | 2 | `EffectsLOD` | VeryLow .. UltraHigh | + 0x1778; MaxParticleCount (+ 0xAC8) and the two particle priorities (+ 0x17A0 / + 0x17A4) of that preset; UseHeatEffects = >= 2 (+ 0x25) | particle cap and priorities applied (FX player); at VeryLow / Low neither the map's colour grade nor the glow pass is drawn (W3DView draw, RW 0x48789F; stop S-5231); heat effects stop S-3402 (no smudge pass, S-194) |
 | 3 | `ShadowLOD` | Off .. UltraHigh | decals = 1..2, volumes = 2, shadow mapping = >= 3 (+ 0x60 / 61 / 62) | directional volume shadow maps: Medium and High a 2048 atlas, UltraHigh 4096 (each of the four cascades gets RotWK's MapSize, at least 2048 at UltraHigh); Off/Low disable maps; retail decals/stencil parity remains S-3402 |
-| 4 | `TerrainLOD` | Low .. High | normal map >= 2, distance textures and ShowProps >= 1 (+ 0x49 / 4A / 1C), tank tracks of preset Low / Medium / High | stop S-3402 |
+| 4 | `TerrainLOD` | Low .. High | normal map >= 2, distance textures and ShowProps >= 1 (+ 0x49 / 4A / 1C), tank tracks of preset Low / Medium / High | applied from the next game: terrain.fx's technique (normal map, clouds, macro texture), the map's light scale and the props; distance textures and tank tracks stop S-3402 |
 | 5 | `WaterLOD` | Low .. UltraHigh | + 0x1784; + 0x5E = >= 2; soft water edge >= 1 (+ 0x84) | stop S-3402 |
 | 6 | `TextureQualityLOD` | Low .. High | TextureReductionFactor 2 / 1 / 0 (RW 0x517540) | applied: W3D textures lose mip levels (models loaded afterwards; retail reloads at once: S-3402) |
-| 7 | `ShaderLOD` | Low .. UltraHigh | [RW 0xD9B058]; ShaderMaterialReplacement >= 2 | stop S-3402 |
+| 7 | `ShaderLOD` | Low .. UltraHigh | [RW 0xD9B058]; ShaderMaterialReplacement >= 2 | applied from the next game: the classic materials' DefaultW3D.fx replacement and the object light scale (< 2, S-033); the FX materials' lower techniques stop S-3402 |
 | 8 | `DecalLOD` | Off .. High | + 0x9A5 = > 0, + 0x9A7 = < 2; Off forces every health bar (+ 0x9BE) | health bars applied; the decal style stop S-3402 |
 
-The six rows marked stop S-3402 are greyed on the advanced page and take no
-click (the screen finds each row by the label it binds, APT:AdvancedOption<i>);
-their saved values and the presets still carry them. The three usable rows act
-in part:
+The rows marked only stop S-3402 (Model, Animation and Water Detail) are
+greyed on the advanced page and take no click (the screen finds each row by the
+label it binds, APT:AdvancedOption<i>); their saved values and the presets still
+carry them. The usable rows act in part:
 
 - **VFX Detail (EffectsLOD):** the particle cap and the two particle priorities
   take effect at once in a game, and at Very Low / Low the map's colour grade
   and the glow pass (the GlowEffect block) are not drawn, as in retail (stop
   S-5231); the heat effects it also turns on are not drawn (no smudge pass).
+- **Terrain Detail (TerrainLOD):** the technique of terrain.fx the ground and
+  the roads of the next game are drawn with (`GameWorld.set_detail_tiers`,
+  `TerrainLightScale::techniqueInputs`). High is `Default`; Medium is
+  `Default_M`, without the normal map and its specular; Low is `Default_L`,
+  also without the clouds and the macro texture, and there the map's own light
+  scale applies (S-033). From Medium up the props (W3DPropDraw) are drawn. The
+  distance-dependent textures and the tank tracks are not drawn at any level.
+- **Shader Detail (ShaderLOD):** from High up the classic materials are drawn
+  as DefaultW3D.fx surfaces, below as fixed-function ones (S-6021); below High
+  the map's light scale applies to the objects' lights (S-033). Both from the
+  next game. The FX materials keep their High technique at every level.
+- **BFME1:** its `StaticGameLOD` levels have no terrain technique or shader row
+  (it has `UsePixelShaders`, `UseLightMap` and its own `ShowProps`, read and not
+  drawn: S-3402), so Terrain and Shader Detail stay at their full tier there and
+  the props are always drawn.
 - **Texture Quality:** the texture reduction applies to the models loaded
   after the change, so it shows from the next game (or map) loaded; retail
   reloads the textures at once.
@@ -116,13 +131,13 @@ disables its Graphics list there; the online rows are enabled only when the onli
 | Brightness | Display | retail | Options.ini `Brightness` |
 | Graphics (Very Low .. Ultra High, Custom) | Graphics (left) | retail | `StaticGameLOD` |
 | Model, Animation, VFX, Shadows, Terrain, Water, Texture Quality, Shader, Decal Detail | Graphics (left) | retail (custom settings page) | `ModelLOD` .. `DecalLOD` (written for Custom, removed for a level) |
-| Anti-aliasing, Anisotropic, Look, Soft particles | Graphics (right) | OpenBFME | `OpenBFMEAntiAliasing`, `OpenBFMEAnisotropic`, `OpenBFMELook`, `OpenBFMESoftParticles` |
+| Anti-aliasing, Anisotropic, Soft particles | Graphics (right) | OpenBFME | `OpenBFMEAntiAliasing`, `OpenBFMEAnisotropic`, `OpenBFMESoftParticles` |
 | Master volume | Audio | OpenBFME | `OpenBFMEMasterVolume` |
 | Music, Sound FX, Voice, Ambient, Movie | Audio | retail | `MusicVolume`, `SFXVolume`, `VoiceVolume`, `AmbientVolume`, `MovieVolume` |
 | EAX3, High Audio Quality | Audio | retail (greyed: S-1913, S-2481) | `UseEAX3`, `AudioLOD` (kept) |
 | Mute in the background, Output device | Audio | OpenBFME | `OpenBFMEMuteUnfocused`, `OpenBFMEAudioDevice` |
 | Scroll Speed | Camera | retail | `ScrollFactor` |
-| Edge scrolling, Rotation speed, Max zoom-out, Free camera, Invert drag scrolling, Keep the mouse in the window | Camera | OpenBFME | `OpenBFME*` |
+| Edge scrolling, Rotation speed, Max zoom-out, Free camera, Invert drag scrolling, Battle lines, Keep the mouse in the window | Camera | OpenBFME | `OpenBFME*` |
 | Show All Health Bars | Interface | retail | `AllHealthBars` |
 | Health bars, Show the game clock, Interface scale | Interface | OpenBFME | `OpenBFMEHealthBars`, `OpenBFMEGameClock`, `OpenBFMEUIScale` |
 | Alternate mouse setup | Interface | retail key, OpenBFME row (RotWK 2.01's screen has no box for it) | `AlternateMouseSetup` |
@@ -134,7 +149,7 @@ disables its Graphics list there; the online rows are enabled only when the onli
 | Player friend requests | Online | OpenBFME social privacy | `privacy.requests`: Anyone / Nobody |
 | Show my status | Online | OpenBFME social privacy | `privacy.presence`: Friends / Nobody |
 | Online visibility | Online | OpenBFME social presence | `hidden`: Visible / Appear offline |
-| Uber performance mode | Performance | OpenBFME (UBER-1) | `OpenBFMEUberPerformance` |
+| Game mode: Original / Enhanced | Mode | OpenBFME (UBER-1) | `OpenBFMEMode` |
 | Hot keys (read only) | Controls | retail data (CommandMap.ini), then OpenBFME's keys (OpenBFMEKeys.ini) | |
 
 The social rows require a signed-in identity on a lobby with social support. ACCEPT sends changed privacy/visibility
@@ -144,7 +159,7 @@ requests, Friends for status and Visible for visibility. CANCEL does not submit 
 Why there: the brightness is a property of the picture, so Display; the detail level and its custom settings are what the retail screen calls
 Graphics, with OpenBFME's renderer settings beside them in a second column (the tab has fourteen rows; two columns keep every row on screen);
 the volumes with the master volume; Scroll Speed with the camera rows (the original game's "Controls" frame held only it; our Controls tab is the
-hot key list); Show All Health Bars with the other health bar choice; the network settings on a tab of their own; Uber performance mode on its own
+hot key list); Show All Health Bars with the other health bar choice; the network settings on a tab of their own; the game mode on its own
 tab because it changes how the game itself runs (OPTS-2 had it on Graphics+). Interface scale moved from Graphics+ to Interface (it scales the
 HUD's decorations, not the 3D picture).
 
@@ -204,7 +219,7 @@ Lane OPTS-3 made it a page of Options.apt, built from the menu's own pieces
 Defaults are retail behaviour where there is a retail equivalent, except the Max zoom-out (the owner's 2.5x, lane
 ZOOM-1). New features such as the ping wheel, result sharing and ping display default on. Camera, graphics,
 audio and HUD settings stay outside simulation; the ping wheel sends pings and result sharing sends game summaries.
-Uber performance mode picks
+The game mode picks
 the simulation profile of the player's next games (refused, never mixed, with
 another profile). Tabs:
 
@@ -214,16 +229,17 @@ another profile). Tabs:
 | | Widescreen view: Original / Wider (UI-6, stop S-3702) | `OpenBFMEWidescreen` | original |
 | Graphics+ | Anti-aliasing: Off / FXAA / MSAA 2x / 4x / TAA | `OpenBFMEAntiAliasing` | off |
 | | Anisotropic filtering (models): Off .. 16x | `OpenBFMEAnisotropic` | 4x (what the renderer used) |
-| | Look: original / enhanced (AgX tone mapping, glow on overbright effects) | `OpenBFMELook` | original |
 | | Interface scale: 100 .. 200% (health bars, frame counter, clock) | `OpenBFMEUIScale` | 100 |
 | | Soft particle edges (UI-2 / FX-3) | `OpenBFMESoftParticles` | yes |
-| | Uber performance mode (UBER-1, `docs/UBER.md`): the next game and LAN lobby run the Uber simulation profile, which uses every CPU core and is not compatible with the original game (its help line says so); Uber players play and replay only with Uber players | `OpenBFMEUberPerformance` | no |
+| Mode | Game mode: Original / Enhanced, the only setting that separates the two. Enhanced (`docs/UBER.md`; `SimulationProfile::Uber` in the code) runs the next game and LAN lobby on every CPU core, is not compatible with the original game, and its players play and replay only with each other. It also has the Enhanced picture (AgX tone mapping, glow on overbright effects, weather); in a game the picture follows the mode that game runs | `OpenBFMEMode` | original |
+| | An older Options.ini: `OpenBFMEUberPerformance = yes` becomes `OpenBFMEMode = enhanced`; `OpenBFMELook` is dropped and never turns Enhanced on by itself | | |
 | Camera | Scroll speed | `ScrollFactor` (retail) | 50 |
 | | Edge scrolling: full screen only / always / off | `OpenBFMEEdgeScroll` | retail |
 | | Rotation speed 50 .. 200% | `OpenBFMERotateSpeed` | 100 |
 | | Max zoom-out: Original (1x), 1.5x, 2x, 2.5x, 3x retail's highest camera (ZOOM-1, stop S-3501) | `OpenBFMEMaxZoomOut` | 2.5 |
 | | Free camera: up to the map's size (Ctrl+Z in a game) | `OpenBFMEFreeCamera` | no |
 | | Invert drag scrolling | `OpenBFMEInvertDragScroll` | no |
+| | Battle lines (Enhanced, experimental; `docs/BATTLE-LINES.md`) | `OpenBFMEBattleLines` | no |
 | | Keep the mouse inside the window (in a game) | `OpenBFMEConfineMouse` | no |
 | Interface | Health bars: selected (retail) / selected and damaged / always (all players: every unit and building, infantry and cavalry included) | `OpenBFMEHealthBars` | retail |
 | | Health bars on infantry and cavalry too | `AllHealthBars` (retail) | no |

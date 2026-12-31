@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0. See GameClient/LiveFX.h.
 
 #include "GameClient/LiveFX.h"
+#include "Common/JobSystem.h"
 
 #include "Common/AsciiString.h"
 #include "Common/Audio/AudioEntryPoints.h"
@@ -19,6 +20,7 @@
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -211,16 +213,109 @@ std::vector<std::string> LiveFX::stops()
 				  "the client (GameClient/ClientEffects.h, the device's terrain decals, the object shaders' four dynamic lights); INFERENCE: the light pulse adds a "
 				  "linear-attenuation point light to the object shading (the D3D light's exact attenuation scale was not decoded), at most four pulses reach the "
 				  "shader at once, and the camera shaker's random fudge uses a private fixed-seed generator (WWMath::Random_Float's state is not reproduced). Not "
-				  "presented: TintDrawable (RW 0x5E0108), AttachedModel (RW 0x5DFFA8), RayEffect (RW 0x5DF95D), CursorParticleSystem (RW 0x5E0441) and Laser "
-				  "(RW 0x5DFC2E) are noted as events (no retail FXList uses Laser, RayEffect or CursorParticleSystem; two use AttachedModel, seven TintDrawable); "
+				  "presented: AttachedModel (RW 0x5DFFA8), RayEffect (RW 0x5DF95D), CursorParticleSystem (RW 0x5E0441) and Laser "
+				  "(RW 0x5DFC2E) are noted as events (no retail FXList uses Laser, RayEffect or CursorParticleSystem; two use AttachedModel); "
 				  "EvaEvent plays through TheEva (RW 0x5DD9EE, AudioApi::reportEva) and is noted only when no Eva is installed; W3DLightDraw is still not drawn (S-113)");
 	// lane SPELL-4
 	out.push_back("[S-4642] BuffNugget buffs (GameClient/BuffDraw.h): BuffManager / BuffInstance / TBuff are ported (RW 0x671E56, 0x764483, 0x7641A2, 0x707FFF, "
-				  "0x4D3376, 0x4D12FA, 0x4D1417); INFERENCE: the expiry test and the TBuff following its drawable every frame come from the fields, the updater was "
-				  "not read; the glow model is drawn by the live object instancer with its own materials and the TBuff opacity as the instance fade, not by "
-				  "W3DBuffBuffer's additive pass (RW 0x4D20C6 / 0x4D1ACD: emissive * vertex colour * opacity); ALIGNED (camera facing) meshes are not turned; "
+				  "0x4D3376, 0x4D12FA, 0x4D1417, the refresh 0x7644EC, the suppression 0x7643F9, death 0x68D950); the glow model is drawn by the live object instancer "
+				  "with its own materials and the TBuff opacity as the instance fade, not by W3DBuffBuffer's additive pass (RW 0x4D20C6 / 0x4D1ACD: emissive * "
+				  "vertex colour * opacity); a paused game keeps the glow (RW 0x4D20F6 draws none); "
 				  "IsComplexBuff (the glow outline) is unsupported in retail too");
 	return out;
+}
+
+unsigned LiveFX::buffMeshCount(WW3DAssetManager &assets, const std::string &model, std::string *error)
+{
+	const RenderObjPrototype *proto = assets.Create_Render_Obj(model, error);
+	if (!proto)
+	{
+		*error = "its model " + model + " does not load: " + *error;
+		return 0;
+	}
+	// RW 0x4D2817: the draw's loop over the sub objects; one without a mesh is passed over (RW 0x4D2878)
+	const auto meshes = std::count_if(proto->SubObjects.begin(), proto->SubObjects.end(), [](const RenderSubObject &sub) { return sub.Mesh != nullptr; });
+	if (meshes == 0)
+	{
+		*error = "its model " + model + " has no mesh";
+	}
+	return (unsigned)meshes;
+}
+
+namespace
+{
+// a buff template's W3DBuffDraw ModelName; empty with `error` set when BuffLogic::addBuff refuses the template
+std::string buffModelOf(const ThingTemplate &t, const std::string &thingTemplate, std::string &error)
+{
+	const ThingTemplate::ModuleInfo &draws = t.drawModules();
+	const ThingTemplate::Nugget *first = draws.nuggets().empty() ? nullptr : &draws.nuggets().front();
+	const RawModuleData *raw = first ? dynamic_cast<const RawModuleData *>(first->data.get()) : nullptr;
+	if (!first)
+	{
+		error = "No draw module specified for Buff! In Buff (" + thingTemplate + ")";
+		return std::string();
+	}
+	if (first->name != "W3DBuffDraw" || !raw)
+	{
+		error = "Buff " + thingTemplate + " requires a W3DBuffDrawModule.";
+		return std::string();
+	}
+	std::string model;
+	for (const RawModuleData::Line &l : raw->lines())
+	{
+		std::string text = l.text.substr(0, l.text.find(';'));
+		const size_t eq = text.find('=');
+		if (eq == std::string::npos)
+		{
+			continue;
+		}
+		auto trim = [](std::string v) {
+			const size_t b = v.find_first_not_of(" \t\r");
+			const size_t e = v.find_last_not_of(" \t\r");
+			return b == std::string::npos ? std::string() : v.substr(b, e - b + 1);
+		};
+		if (AsciiStringUtil::compareNoCase(trim(text.substr(0, eq)), "ModelName") == 0)
+		{
+			model = trim(text.substr(eq + 1));
+		}
+	}
+	if (model.empty())
+	{
+		error = "Buff " + thingTemplate + ": its W3DBuffDraw has no ModelName";
+	}
+	return model;
+}
+} // namespace
+
+std::vector<std::string> LiveFX::buffModelNames()
+{
+	std::set<std::string> templates;
+	const FXListStore &lists = m_playback.fxLists();
+	for (const std::string &name : lists.listNames())
+	{
+		const FXList *list = lists.findFXList(name);
+		for (size_t i = 0; list && i < list->nuggets().size(); ++i)
+		{
+			const BuffFXNugget *buff = dynamic_cast<const BuffFXNugget *>(list->nuggets()[i].get());
+			if (buff && !buff->m_isComplexBuff)
+			{
+				templates.insert({ buff->m_buffThingTemplate, buff->m_buffOrcTemplate, buff->m_buffInfantryTemplate, buff->m_buffCavalryTemplate,
+					buff->m_buffTrollTemplate, buff->m_buffMumakilTemplate, buff->m_buffShipTemplate, buff->m_buffMonsterTemplate });
+			}
+		}
+	}
+	std::set<std::string> models;
+	for (const std::string &name : templates)
+	{
+		const ThingTemplate *t = m_game.logic().things().findTemplate(name);
+		std::string error;
+		const std::string model = t ? buffModelOf(*t, name, error) : std::string();
+		if (!model.empty())
+		{
+			models.insert(model);
+		}
+	}
+	return std::vector<std::string>(models.begin(), models.end());
 }
 
 bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingTemplate, int lifeFrames)
@@ -231,61 +326,67 @@ bool LiveFX::turnOnBuff(const FXObject &obj, int type, const std::string &thingT
 	auto cached = m_buffModels.find(thingTemplate);
 	if (cached == m_buffModels.end())
 	{
-		std::string model;
+		BuffModel model;
 		const ThingTemplate *t = m_game.logic().things().findTemplate(thingTemplate);
 		if (!t)
 		{
 			return true; // findTemplate answered null: retail makes no buff (nothing to note)
 		}
-		const ThingTemplate::ModuleInfo &draws = t->drawModules();
-		const ThingTemplate::Nugget *first = draws.nuggets().empty() ? nullptr : &draws.nuggets().front();
-		const RawModuleData *raw = first ? dynamic_cast<const RawModuleData *>(first->data.get()) : nullptr;
-		if (!first)
+		std::string error;
+		model.name = buffModelOf(*t, thingTemplate, error);
+		if (!error.empty())
 		{
-			m_buffErrors.insert("No draw module specified for Buff! In Buff (" + thingTemplate + ")");
-		}
-		else if (first->name != "W3DBuffDraw" || !raw)
-		{
-			m_buffErrors.insert("Buff " + thingTemplate + " requires a W3DBuffDrawModule.");
+			m_buffErrors.insert(error);
 		}
 		else
 		{
-			for (const RawModuleData::Line &l : raw->lines())
+			model.meshCount = buffMeshCount(m_game.assets(), model.name, &error);
+			if (model.meshCount == 0)
 			{
-				std::string text = l.text.substr(0, l.text.find(';'));
-				const size_t eq = text.find('=');
-				if (eq == std::string::npos)
-				{
-					continue;
-				}
-				auto trim = [](std::string v) {
-					const size_t b = v.find_first_not_of(" \t\r");
-					const size_t e = v.find_last_not_of(" \t\r");
-					return b == std::string::npos ? std::string() : v.substr(b, e - b + 1);
-				};
-				if (AsciiStringUtil::compareNoCase(trim(text.substr(0, eq)), "ModelName") == 0)
-				{
-					model = trim(text.substr(eq + 1));
-				}
-			}
-			if (model.empty())
-			{
-				m_buffErrors.insert("Buff " + thingTemplate + ": its W3DBuffDraw has no ModelName");
+				m_buffErrors.insert("Buff " + thingTemplate + ": " + error);
+				model.name.clear();
 			}
 		}
 		cached = m_buffModels.emplace(thingTemplate, model).first;
 	}
-	if (cached->second.empty())
+	if (cached->second.name.empty())
 	{
 		return true; // refused above (the error is in buffErrors)
 	}
-	m_buffs.turnOn(obj.objectId(), type, thingTemplate, cached->second, lifeFrames < 0 ? 0u : (unsigned)lifeFrames, m_game.logic().getFrame());
+	m_buffs.turnOn(obj.objectId(), type, thingTemplate, cached->second.name, lifeFrames < 0 ? 0u : (unsigned)lifeFrames, m_game.logic().getFrame(),
+		cached->second.meshCount);
 	return true;
+}
+
+void LiveFX::updateBuffOwners()
+{
+	std::vector<ObjectID> owners;
+	for (const auto &kv : m_buffs.buffs())
+	{
+		if (owners.empty() || owners.back() != kv.first.first) // ordered by object
+		{
+			owners.push_back(kv.first.first);
+		}
+	}
+	for (ObjectID id : owners)
+	{
+		const Object *o = object(id);
+		if (o && o->isEffectivelyDead())
+		{
+			m_buffs.ownerDead(id);
+		}
+	}
 }
 
 bool LiveFX::turnOffBuff(const FXObject &obj, int type)
 {
 	m_buffs.turnOff(obj.objectId(), type, false); // RW 0x671EC6: not immediate (fades out)
+	return true;
+}
+
+bool LiveFX::tintDrawable(const FXObject &obj, const RGBColor &color, unsigned attackFrames, unsigned decayFrames, unsigned sustainFrames, float frequency, float amplitude)
+{
+	m_game.drawables().requestTint(obj.objectId(), color, attackFrames, decayFrames, sustainFrames, frequency, amplitude);
 	return true;
 }
 
@@ -670,15 +771,41 @@ void LiveFX::onFXEvent(const FXEvent &e)
 	m_pending.push_back(std::move(p));
 }
 
+// Retail binds an object's drawable while it creates the object (GameClient::sendObjectCreated RW 0x628882: the drawable is made at 0x6288D3 and bound at
+// 0x6288DC -> RW 0x625AA4 -> Object::friend_bindToDrawable RW 0x690F02), so an effect played on the object later in the same frame finds it. Here the
+// drawable is made when the presentation reaches the frame of the creation (LiveGame::present), which can be after the effect's flush.
+bool LiveFX::waitsForDrawable(const Pending &p, UnsignedInt shownFrame) const
+{
+	const FXEvent &e = p.event;
+	const bool readsDrawable = e.kind == FXEvent::OBJECT_FX || e.kind == FXEvent::WEAPON_FIRE_FX
+		|| (e.kind == FXEvent::POSITION_FX && (e.drawablePosition || e.drawableMatrix));
+	// once the effect's own frame is shown the object's creation is applied too: no drawable then means none is coming (a dead object's), and the wait ends
+	if (!readsDrawable || shownFrame >= e.frame)
+	{
+		return false;
+	}
+	const auto missing = [&](const std::shared_ptr<Captured> &o) { return o && o->drawable && !m_game.drawables().findByObject(o->id); };
+	// doFXObj reads bones of the second object too (ParticleSystem's CreateBoneAtTarget and TargetBoneOverride, RW 0x5E1270); a weapon's fire effect is a doFXObj(source, victim) too
+	// when no draw module takes the shot (RW 0x4B1B5A)
+	return missing(p.primary) || (e.kind != FXEvent::POSITION_FX && missing(p.secondary));
+}
+
 void LiveFX::flushPending()
 {
 	// the render side at a worker-idle point (the live drawables and the logic may be read; nothing runs beside it)
-	std::vector<Pending> events;
+	std::vector<Pending> events, waiting;
 	events.swap(m_pending);
-	for (const Pending &p : events)
+	const std::shared_ptr<const LogicSnapshot> shown = m_game.presentedSnapshot();
+	for (Pending &p : events)
 	{
+		if (shown && waitsForDrawable(p, shown->frame))
+		{
+			waiting.push_back(std::move(p));
+			continue;
+		}
 		play(p);
 	}
+	m_pending.insert(m_pending.begin(), std::make_move_iterator(waiting.begin()), std::make_move_iterator(waiting.end()));
 	std::vector<std::pair<DrawableID, std::string>> states;
 	states.swap(m_pendingStates);
 	for (const auto &st : states)
@@ -914,101 +1041,121 @@ bool LiveFX::playEnteringStateFX(DrawableID id, const std::string &name)
 	return true;
 }
 
-void LiveFX::destroySystems(Attached &a)
+void LiveFX::destroySystems(const ParticleBoneFollow::Record *first, const ParticleBoneFollow::Record *last)
 {
-	for (FXParticleSystem::ParticleSystemID id : a.systems)
+	for (; first != last; ++first)
 	{
-		if (FXParticleSystem::ParticleSystem *s = m_playback.particles().findParticleSystemByID(id))
+		if (FXParticleSystem::ParticleSystem *s = m_playback.particles().findParticleSystemByID(first->system))
 		{
 			s->destroy(); // ZH stopClientParticleSystems: the system stops emitting, its particles live out
 			++m_stats.attachedDestroyed;
 		}
 	}
-	a.systems.clear();
-	a.records.clear(); // the tracker nodes leave with the systems they name
 }
 
-void LiveFX::createSystems(Drawable &d, Attached &a)
+// RW 0x4C6514 is a draw module's own: its change flag (+0x48), its states (+0x14, +0x18) and its systems (+0x64). A module whose states stayed keeps its
+// systems when another module of the drawable changes: Sharku's one-shot rings (BloodHuntEffects) do not start again with every animation of his body.
+void LiveFX::replaceSystems(Drawable &d, Attached &a, const std::vector<const void *> &states)
+{
+	const bool sameModules = a.states.size() == states.size();
+	std::vector<bool> changed(d.entries().size(), false);
+	size_t at = 0;
+	for (size_t k = 0; k < changed.size(); ++k)
+	{
+		if (d.entries()[k].draw)
+		{
+			changed[k] = !sameModules || a.states[at] != states[at] || a.states[at + 1] != states[at + 1];
+			at += 2;
+		}
+	}
+	a.states = states;
+	const auto gone = std::stable_partition(a.records.begin(), a.records.end(), [&](const ParticleBoneFollow::Record &r) { return !changed[r.entry]; });
+	destroySystems(a.records.data() + (gone - a.records.begin()), a.records.data() + a.records.size());
+	a.records.erase(gone, a.records.end());
+	followAnimatedBones(d, a, 1); // the modules that stayed take the clean end (RW 0x4C6D73) in this draw too
+	for (size_t k = 0; k < changed.size(); ++k)
+	{
+		if (changed[k])
+		{
+			createSystems(d, k, a.records);
+		}
+	}
+	std::stable_sort(a.records.begin(), a.records.end(), [](const ParticleBoneFollow::Record &x, const ParticleBoneFollow::Record &y) { return x.entry < y.entry; });
+}
+
+void LiveFX::createSystems(Drawable &d, size_t entryIndex, std::vector<ParticleBoneFollow::Record> &out)
 {
 	const float scale = d.getInstanceScale();
-	for (size_t entryIndex = 0; entryIndex < d.entries().size(); ++entryIndex)
+	const DrawEntry &e = d.entries()[entryIndex];
+	const W3DDrawFrame f = e.draw->frame();
+	// RW 0x4C6733 takes the module data ([ebx + 4]) and reads its +0x12A (ParticleBonesCheckDrawable) per record; the record stores it (the per-frame
+	// walk's branch, RW 0x4B6DE2)
+	const W3DModelDrawModuleData *data = e.data ? dynamic_cast<const W3DModelDrawModuleData *>(e.data) : nullptr;
+	const bool checkDrawable = data && data->m_particleBonesCheckDrawable;
+	for (const std::vector<ParticleSysBoneInfo> *list : { f.modelState ? &f.modelState->particleSysBones : nullptr, f.animationState ? &f.animationState->particleSysBones : nullptr })
 	{
-		const DrawEntry &e = d.entries()[entryIndex];
-		if (!e.draw)
+		if (!list)
 		{
 			continue;
 		}
-		const W3DDrawFrame f = e.draw->frame();
-		// RW 0x4C6733 takes the module data ([ebx + 4]) and reads its +0x12A (ParticleBonesCheckDrawable) per record; the record stores it (the per-frame
-		// walk's branch, RW 0x4B6DE2)
-		const W3DModelDrawModuleData *data = e.data ? dynamic_cast<const W3DModelDrawModuleData *>(e.data) : nullptr;
-		const bool checkDrawable = data && data->m_particleBonesCheckDrawable;
-		for (const std::vector<ParticleSysBoneInfo> *list : { f.modelState ? &f.modelState->particleSysBones : nullptr, f.animationState ? &f.animationState->particleSysBones : nullptr })
+		for (const ParticleSysBoneInfo &info : *list)
 		{
-			if (!list)
+			if (info.onlyIfOnWater)
+			{
+				continue; // S-682: no water query
+			}
+			// RW 0x73AECB (the ParticleSysBone parser's template field): the name is looked up in TheFXParticleSystemManager alone (findTemplate
+			// RW 0x5F889B); "None" (any case, RW 0xBD3BF8) and an unknown name store NULL, and RW 0x4C6514 skips a NULL template (0x4C6603) without a
+			// word. Retail never loads Data\INI\ParticleSystem.ini (lane FX-3, see LiveFX.h), so a name defined only there plays nothing in retail
+			// either; the name is listed for the report, not played
+			if (AsciiStringUtil::compareNoCase(info.systemName, "None") == 0)
 			{
 				continue;
 			}
-			for (const ParticleSysBoneInfo &info : *list)
+			const FXParticleSystem::ParticleSystemTemplate *t = m_playback.particleTemplates().findTemplate(info.systemName);
+			if (!t)
 			{
-				if (info.onlyIfOnWater)
-				{
-					continue; // S-682: no water query
-				}
-				// RW 0x73AECB (the ParticleSysBone parser's template field): the name is looked up in TheFXParticleSystemManager alone (findTemplate
-				// RW 0x5F889B); "None" (any case, RW 0xBD3BF8) and an unknown name store NULL, and RW 0x4C6514 skips a NULL template (0x4C6603) without a
-				// word. Retail never loads Data\INI\ParticleSystem.ini (lane FX-3, see LiveFX.h), so a name defined only there plays nothing in retail
-				// either; the name is listed for the report, not played
-				if (AsciiStringUtil::compareNoCase(info.systemName, "None") == 0)
-				{
-					continue;
-				}
-				const FXParticleSystem::ParticleSystemTemplate *t = m_playback.particleTemplates().findTemplate(info.systemName);
-				if (!t)
-				{
-					m_stats.unresolvedParticleSystems.insert(info.systemName);
-					continue;
-				}
-				const FXParticleSystem::ParticleSystemID id = m_playback.particles().createParticleSystem(t, true);
-				FXParticleSystem::ParticleSystem *sys = m_playback.particles().findParticleSystemByID(id);
-				if (!sys)
-				{
-					continue; // refused (cap / LOD)
-				}
-				// RW 0x4C671A .. 0x4C6728: the render object's slot +0xC8 (Get_Bone_Index) gives the bone index the record stores at +4, and 0 means
-				// "no such bone" (the by-index follow skips such a record, RW 0x4B6E57)
-				const int boneIndex = f.model && f.model->Tree && !info.boneName.empty() ? f.model->Tree->Get_Bone_Index(info.boneName) : 0;
-				Coord3D pos{ 0.0f, 0.0f, 0.0f };
-				float rotation = 0.0f;
-				Matrix3D bone;
-				// RW 0x4C6514: a bone index of 0 (no such bone; IBUrukPit_A's CONSTDUSTBONE01, a retail data defect) leaves the position at (0, 0, 0)
-				// and the rotation at 0 (0x4C6644 .. 0x4C665B), and the system is still created and attached: it plays at the drawable's origin
-				if (modelBone(f.model, info.boneName, scale, bone, false))
-				{
-					const Vector3 v = bone.Get_Translation();
-					pos = Coord3D{ v.X, v.Y, v.Z };
-					rotation = std::atan2(bone.Row[1][0], bone.Row[0][0]); // Matrix3D::Get_Z_Rotation
-				}
-				else if (!info.boneName.empty() && info.boneName != kNoneBone)
-				{
-					++m_stats.boneMisses;
-				}
-				sys->setPosition(pos);
-				sys->rotateLocalTransformZ(rotation);
-				sys->attachToDrawable(d.getID());
-				a.systems.push_back(id);
-				++m_stats.attachedCreated;
-				// retail's tracker node (RW 0x4C6BAD .. 0x4C6C39: the record copy RW 0x4B6CDD {bone +0, boneIndex +4, followBone +0x10} and the system's
-				// id, pushed to the draw module's list at +0x64). The per-frame walk (ParticleBoneFollow::followFrame, RW 0x4B6D5F) reads it
-				ParticleBoneFollow::Record record;
-				record.system = id;
-				record.entry = entryIndex;
-				record.boneName = info.boneName;
-				record.boneIndex = boneIndex;
-				record.followBone = info.followBone;
-				record.checkDrawable = checkDrawable;
-				a.records.push_back(record);
+				m_stats.unresolvedParticleSystems.insert(info.systemName);
+				continue;
 			}
+			const FXParticleSystem::ParticleSystemID id = m_playback.particles().createParticleSystem(t, true);
+			FXParticleSystem::ParticleSystem *sys = m_playback.particles().findParticleSystemByID(id);
+			if (!sys)
+			{
+				continue; // refused (cap / LOD)
+			}
+			// RW 0x4C671A .. 0x4C6728: the render object's slot +0xC8 (Get_Bone_Index) gives the bone index the record stores at +4, and 0 means
+			// "no such bone" (the by-index follow skips such a record, RW 0x4B6E57)
+			const int boneIndex = f.model && f.model->Tree && !info.boneName.empty() ? f.model->Tree->Get_Bone_Index(info.boneName) : 0;
+			Coord3D pos{ 0.0f, 0.0f, 0.0f };
+			float rotation = 0.0f;
+			Matrix3D bone;
+			// RW 0x4C6514: a bone index of 0 (no such bone; IBUrukPit_A's CONSTDUSTBONE01, a retail data defect) leaves the position at (0, 0, 0)
+			// and the rotation at 0 (0x4C6644 .. 0x4C665B), and the system is still created and attached: it plays at the drawable's origin
+			if (modelBone(f.model, info.boneName, scale, bone, false))
+			{
+				const Vector3 v = bone.Get_Translation();
+				pos = Coord3D{ v.X, v.Y, v.Z };
+				rotation = std::atan2(bone.Row[1][0], bone.Row[0][0]); // Matrix3D::Get_Z_Rotation
+			}
+			else if (!info.boneName.empty() && info.boneName != kNoneBone)
+			{
+				++m_stats.boneMisses;
+			}
+			sys->setPosition(pos);
+			sys->rotateLocalTransformZ(rotation);
+			sys->attachToDrawable(d.getID());
+			++m_stats.attachedCreated;
+			// retail's tracker node (RW 0x4C6BAD .. 0x4C6C39: the record copy RW 0x4B6CDD {bone +0, boneIndex +4, followBone +0x10} and the system's
+			// id, pushed to the draw module's list at +0x64). The per-frame walk (ParticleBoneFollow::followFrame, RW 0x4B6D5F) reads it
+			ParticleBoneFollow::Record record;
+			record.system = id;
+			record.entry = entryIndex;
+			record.boneName = info.boneName;
+			record.boneIndex = boneIndex;
+			record.followBone = info.followBone;
+			record.checkDrawable = checkDrawable;
+			out.push_back(record);
 		}
 	}
 }
@@ -1136,6 +1283,7 @@ void LiveFX::frameEvents(Drawable &d, size_t entryIndex, const DrawEntry &e, Fra
 		if (found)
 		{
 			pos = m_frameEvents.erase(pos);
+			--m_attachedSlots[d.getID()].frameEvents;
 		}
 		return;
 	}
@@ -1150,6 +1298,7 @@ void LiveFX::frameEvents(Drawable &d, size_t entryIndex, const DrawEntry &e, Fra
 	if (!found)
 	{
 		pos = m_frameEvents.emplace_hint(pos, key, FrameEventState());
+		++m_attachedSlots[d.getID()].frameEvents;
 	}
 	FrameEventState &st = pos->second;
 	if (st.animState == as && st.lastFrame == cur)
@@ -1218,22 +1367,28 @@ void LiveFX::frameEvents(Drawable &d, size_t entryIndex, const DrawEntry &e, Fra
 void LiveFX::updateAttachedSystems()
 {
 	DrawableManager &dm = m_game.drawables();
-	// drawables that are gone
-	for (auto it = m_attached.begin(); it != m_attached.end();)
+	const size_t slotCount = dm.slotCount();
+	if (m_attachedSlots.size() < slotCount)
 	{
-		if (!dm.find(it->first))
-		{
-			destroySystems(it->second);
-			it = m_attached.erase(it);
-		}
-		else
-		{
-			++it;
-		}
+		m_attachedSlots.resize(slotCount + slotCount / 2);
 	}
-	for (auto it = m_frameEvents.begin(); it != m_frameEvents.end();)
+	// drawables that are gone
+	for (size_t id = 1; id < m_attachedSlots.size(); ++id)
 	{
-		it = dm.find(it->first.first) ? std::next(it) : m_frameEvents.erase(it);
+		AttachedSlot &slot = m_attachedSlots[id];
+		if ((!slot.attached && slot.frameEvents == 0) || dm.find((DrawableID)id))
+		{
+			continue;
+		}
+		if (slot.attached)
+		{
+			const std::vector<ParticleBoneFollow::Record> &records = slot.attached->records;
+			m_attachedLive -= records.size();
+			destroySystems(records.data(), records.data() + records.size());
+			m_attached.erase((DrawableID)id);
+		}
+		m_frameEvents.erase(m_frameEvents.lower_bound({ (DrawableID)id, 0 }), m_frameEvents.lower_bound({ (DrawableID)id + 1, 0 }));
+		slot = AttachedSlot();
 	}
 	// lane FX-4: the transition systems that are gone (their object died, or they ran out)
 	for (auto it = m_transitionSystems.begin(); it != m_transitionSystems.end();)
@@ -1256,11 +1411,39 @@ void LiveFX::updateAttachedSystems()
 		}
 		m_playback.addProjectedShadow(*shadow);
 	}
+	// Most of a battle's drawables have nothing here: the same states as before, no system that follows a bone and no animation event. Which ones is found
+	// on the client job pool (only reads); the walk below passes over them.
+	constexpr size_t kParallelMinimum = 1024;
+	JobSystem::client().parallelFor(slotCount, slotCount < kParallelMinimum ? std::max<size_t>(slotCount, 1) : 128, [&](size_t, size_t begin, size_t end) {
+		for (size_t id = std::max<size_t>(begin, 1); id < end; ++id)
+		{
+			AttachedSlot &slot = m_attachedSlots[id];
+			const Drawable *d = slot.attached && slot.attached->records.empty() && slot.frameEvents == 0 ? dm.find((DrawableID)id) : nullptr;
+			slot.quiet = d != nullptr;
+			size_t n = 0;
+			for (size_t k = 0; slot.quiet && k < d->entries().size(); ++k)
+			{
+				const DrawEntry &e = d->entries()[k];
+				if (!e.draw)
+				{
+					continue;
+				}
+				const std::vector<const void *> &had = slot.attached->states;
+				const AnimationStateInfo *animation = e.draw->currentAnimationState();
+				slot.quiet = n + 2 <= had.size() && had[n] == e.draw->currentModelState() && had[n + 1] == animation && !(animation && !animation->fxEvents.empty());
+				n += 2;
+			}
+			slot.quiet = slot.quiet && n == slot.attached->states.size();
+		}
+	});
 	FrameEventMap::iterator events = m_frameEvents.begin();
 	auto attached = m_attached.begin();
 	for (DrawableID id = 1; id < (DrawableID)dm.slotCount(); ++id)
 	{
-		dm.prefetchAhead(id); // lane PERF-3
+		if (m_attachedSlots[id].quiet)
+		{
+			continue;
+		}
 		Drawable *d = dm.find(id);
 		if (!d)
 		{
@@ -1305,18 +1488,14 @@ void LiveFX::updateAttachedSystems()
 		if (it == m_attached.end() || it->first != id)
 		{
 			it = attached = m_attached.emplace_hint(attached, id, Attached());
+			m_attachedSlots[id].attached = &it->second; // (a node of the map: it stays put)
 		}
-		destroySystems(it->second);
-		it->second.states = states;
-		createSystems(*d, it->second);
-		// the frame's pose right away, not one frame late: the dirty path of RW 0x4C6514 returns through RW 0x4C6D6D without the argument-1 walk; only
-		// the gated per-frame walk (RW 0x4C7795) follows the creation in that draw
+		m_attachedLive -= it->second.records.size();
+		replaceSystems(*d, it->second, states);
+		m_attachedLive += it->second.records.size();
+		// the frame's pose right away, not one frame late: the dirty path of RW 0x4C6514 returns through RW 0x4C6D6D without the argument-1 walk (the
+		// modules that stayed had theirs in replaceSystems); only the gated per-frame walk (RW 0x4C7795) follows the creation in that draw
 		followAnimatedBones(*d, it->second, 0);
 	}
-	unsigned long long live = 0;
-	for (const auto &kv : m_attached)
-	{
-		live += kv.second.systems.size();
-	}
-	m_stats.attachedLive = live;
+	m_stats.attachedLive = m_attachedLive;
 }

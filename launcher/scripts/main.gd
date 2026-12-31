@@ -5,7 +5,8 @@
 ## or the one progress bar (MB, MB/s, time left, Pause / Cancel), Check for updates and PLAY. At start (and every hour while it stays
 ## open) it checks for updates and, with "Update automatically" on (the default), installs a newer game build of the channel in the
 ## background (verified, see scripts/core/updater.gd) and stages a newer launcher; Play keeps starting the installed version meanwhile
-## and the new one from the next Play on. Offline or on an API error it says why the update was skipped and Play starts the newest
+## and the new one from the next Play on. A staged launcher replaces this one by itself: the window closes and opens again once it is not in
+## use (scripts/core/self_restart.gd). Offline or on an API error it says why the update was skipped and Play starts the newest
 ## verified installed version. The window shows no home folder or user name (scripts/ui/paths.gd).
 ##
 ## Command line (after `--`; with any of these the launcher runs without a window and exits, for tests and scripted use):
@@ -62,6 +63,7 @@
 ##   exactly that (the screenshots at 1280x720 and 1280x800 on any display).
 ## Test options (honoured only by a development run or a test package, BuildInfo.tests_allowed):
 ##   --api-base=http://127.0.0.1:<port>   the API origin (a local test server); --trust-key=<64 hex>[,<64 hex>...]   the release key(s) of a development run; --trust-nightly-key=<64 hex>[,<64 hex>...]   (lane RELGH-2) nightly-only keys;
+##   --ui-restart   (with --screenshot) the window closes and opens again for a staged launcher first, as it does without --screenshot;
 ##   --repo=<owner>/<name>   the repository; --launcher-dir=<folder>   the launcher's own folder in a development run (the combined
 ##   package's game beside it, the staged launcher update); --launcher-version=<version>   its version there; --aio-base=http://127.0.0.1:<port>   the AIO service's stand-in (both of its hosts);
 ##   --aio-pins=<file>   made-up pinned tables (JSON) for that stand-in; --aio-stop-after=<folder>/<file>:<pause|cancel>   a stop right
@@ -82,6 +84,7 @@ const AppIcon := preload("res://scripts/ui/app_icon.gd") # lane OWNERFIX-3
 const Updater := preload("res://scripts/core/updater.gd")
 const MacOSUpdate := preload("res://scripts/core/macos_update.gd")
 const SelfUpdate := preload("res://scripts/core/self_update.gd")
+const SelfRestart := preload("res://scripts/core/self_restart.gd")
 const Semver := preload("res://scripts/core/semver.gd")
 const Log := preload("res://scripts/core/launcher_log.gd")
 const GlibcCheck := preload("res://scripts/core/glibc_check.gd")
@@ -105,6 +108,8 @@ const NewsScreen := preload("res://scripts/ui/news_screen.gd")
 const MultiplayerScreen := preload("res://scripts/ui/multiplayer_screen.gd")
 const ModsScreen := preload("res://scripts/ui/mods_screen.gd")
 const AssetPacks := preload("res://scripts/core/asset_packs.gd") # lane SDK-1
+const OpenBFMEMods := preload("res://scripts/core/openbfme_mods.gd")
+const ChristmasPatch := preload("res://scripts/core/christmas_patch.gd")
 const GamesScreen := preload("res://scripts/ui/games_screen.gd")
 const SettingsScreen := preload("res://scripts/ui/settings_screen.gd")
 const MessagePanel := preload("res://scripts/ui/message_panel.gd")
@@ -125,12 +130,13 @@ const L10n := preload("res://scripts/l10n/l10n.gd")  # lane L10N-1: the launcher
 const CLI_ACTIONS := ["--update", "--install=", "--select=", "--self-update", "--check-game-files", "--channel=", "--list", "--play", "--version", "--free-camera=",
 	"--game=", "--aio=", "--aio-install=", "--auto-update=", "--online-count=", "--open-url", "--lobby=", "--register-url-handler", "--game-start=",
 	"--install-desktop-entry", "--mods-list", "--mods-list=", "--mod-get=", "--mod-use=", "--mod-remove=", "--mod-args", "--replay-association=",
-	"--asset-packs", "--asset-pack-on=", "--asset-pack-off="]
+	"--asset-packs", "--asset-pack-on=", "--asset-pack-off=",
+	"--openbfme-mods", "--openbfme-mod-get=christmas", "--openbfme-mod-on=", "--openbfme-mod-off="]
 const UrlHandler := preload("res://scripts/core/url_handler.gd")
 const DesktopEntry := preload("res://scripts/core/desktop_entry.gd") # lane OWNERFIX-3
 # the test options (honoured only by a development run or a test package); ONLINE-2 r2: also the only arguments allowed before --open-url there
 const TEST_OPTIONS := ["--api-base=", "--trust-key=", "--trust-nightly-key=", "--repo=", "--test-kill-at=", "--aio-base=", "--aio-pins=", "--aio-stop-after=", "--ui-demo=",
-	"--ui-stop=", "--ui-then=", "--launcher-dir=", "--launcher-version=", "--test-macos-kill-at=", "--ui-play=", "--mod-stop-after=", "--language="]
+	"--ui-stop=", "--ui-then=", "--ui-restart", "--launcher-dir=", "--launcher-version=", "--test-macos-kill-at=", "--ui-play=", "--mod-stop-after=", "--language="]
 const RECHECK_SECONDS := 3600.0  # lane UI-5: while the launcher stays open, it looks for updates again every hour
 
 var info: RefCounted
@@ -212,6 +218,7 @@ var _pause: Button
 var _cancel: Button
 var _play: Button
 var _message: MessagePanel
+var _restart: SelfRestart     # LAUNCHRESTART-1: closes this window for a staged launcher and opens the new one (null: a screenshot, a demo)
 
 
 func _ready() -> void:
@@ -243,6 +250,19 @@ func _ready() -> void:
 				first.append(a)
 		args = first + args
 	_choose_language(args)  # lane L10N-1: before any text is made
+	# macOS Launch Services delivers openbfme:// URLs via kAEGetURL as `--uri="openbfme://..."` in OS.get_cmdline_args()
+	# rather than user args after "--". Accept only a lone validated join link, enforcing the same isolation as isolated_url().
+	var macos_url_launch := false
+	if OS.get_name() == "macOS" and OS.get_cmdline_user_args().is_empty() and not raw_replay:
+		var mac_url := UrlHandler.macos_launch_url(OS.get_cmdline_args())
+		if mac_url.mode:
+			if not mac_url.ok:
+				Log.line("LAUNCHER link refused, nothing done: " + mac_url.error)
+				get_tree().quit(1)
+				return
+			args.append("--open-url")
+			args.append(mac_url.link)
+			macos_url_launch = true
 	# lane ONLINE-2 r2 (Sol r1): an openbfme:// link is taken only in the isolated mode (UrlHandler.isolated_url: the user arguments are exactly
 	# --open-url <link>), checked before anything else reads the arguments; anything else around a link (Windows splices the link into the command
 	# line: a link with quotes adds arguments) refuses the whole start, so no CLI action of an injected argument ever runs
@@ -251,11 +271,12 @@ func _ready() -> void:
 		Log.line("LAUNCHER link refused, nothing done: " + url_mode.error)
 		get_tree().quit(1)
 		return
-	for a in OS.get_cmdline_args():
-		if a.to_lower().contains(UrlHandler.SCHEME + ":"):
-			Log.line("LAUNCHER link refused, nothing done: a link outside the user arguments (start the launcher with -- --open-url <link>)")
-			get_tree().quit(1)
-			return
+	if not macos_url_launch:
+		for a in OS.get_cmdline_args():
+			if a.to_lower().contains(UrlHandler.SCHEME + ":"):
+				Log.line("LAUNCHER link refused, nothing done: a link outside the user arguments (start the launcher with -- --open-url <link>)")
+				get_tree().quit(1)
+				return
 	Log.line("LAUNCHER OpenBFME Launcher %s (%s, %s) updates from %s" % [info.version, info.commit.left(10) if info.commit != "" else "development run", info.platform(), info.repo])
 	var problem := ""
 	if info.error != "":
@@ -335,7 +356,11 @@ func _ready() -> void:
 				OS.alert(result.error, L10n.t("launcher.main.recording_alert_title"))
 		get_tree().quit(0 if result.ok else 1)
 		return
-	var start := SelfUpdate.on_start(updater, args, GameStart.request_of(args) == "" or SelfUpdate._arg(args, "--apply-update=") != "")
+	var start := SelfUpdate.on_start(updater, args, (GameStart.request_of(args) == "" and not _beside_a_window()) or SelfUpdate._arg(args, "--apply-update=") != "")
+	var why_not: String = await SelfRestart.helper_started(updater, start, false) if start.exit and start.has("helper") else ""
+	if why_not != "":
+		SelfRestart.not_started(updater, start, why_not)
+		start = {"exit": false, "message": L10n.t("launcher.self_restart.stays", {"version": start.tag})}
 	if start.exit:
 		get_tree().quit(0)
 		return
@@ -374,7 +399,7 @@ func _ready() -> void:
 		_instance = InstanceLock.new(OS.get_user_data_dir(), info.version)
 		# lane ONEZIP-1: a background update a directly started game asked for holds the lock: it is asked to stop (its download resumes
 		# here) and this launcher takes over
-		if not _instance.acquire() and not GameStart.take_over(_instance):
+		if not _instance.acquire() and not GameStart.take_over(_instance) and not await _lock_after_swap(args):
 			# Sol r4: "already open" only when the port's holder answered as a launcher; another program on the port is said as such
 			var why := L10n.t("launcher.main.already_open", {"launcher": _instance.other_launcher}) \
 				if _instance.other_launcher != "" else L10n.t("launcher.main.cannot_start_port", {"error": _instance.error})
@@ -389,6 +414,7 @@ func _ready() -> void:
 		return
 	_problem = problem
 	_build_ui()
+	_init_restart(args)
 	_init_social()
 	_crash_start()
 	if start.message != "":
@@ -423,6 +449,68 @@ func _ready() -> void:
 	for a in args:
 		if a.begins_with("--screenshot="):
 			_screenshot(a.substr(13))
+
+
+## LAUNCHRESTART-1: the screen and the place of the window that closed itself for an update; and this window's own restart. Not for a
+## --screenshot start, which saves its picture and quits, unless the test asks for it (--ui-restart: it then waits for the restart)
+func _init_restart(args: PackedStringArray) -> void:
+	var kept := SelfRestart.take_view(updater)
+	if _screens.has(kept.get("screen", "")):
+		_show_screen(kept.screen)
+	if not kept.is_empty() and DisplayServer.get_name() != "headless":
+		SelfRestart.restore_window(get_window(), kept)
+	SelfRestart.note_start(updater, args)
+	if _demo != "" or (Array(args).any(func(a): return a.begins_with("--screenshot=")) and not (info.tests_allowed() and "--ui-restart" in args)):
+		return
+	_restart = SelfRestart.new(updater, _restart_waits_for, func() -> Dictionary:
+		var v := SelfRestart.window_view(get_window())
+		v["screen"] = _screen
+		return v)
+	_restart.status.connect(_set_status)
+	add_child(_restart)
+
+
+## LAUNCHRESTART-1: whether a newer launcher is staged beside a launcher that is still open: that one closes itself for it, or a later start
+## applies it. A swap begun here would wait for a window that stays (Windows: 30 s without a word, its executable cannot be replaced), only
+## to say "already open" then. Not on a Mac, which brings the open launcher to the front instead of starting a second one.
+func _beside_a_window() -> bool:
+	if updater.macos_updates_enabled() or SelfUpdate.staged_version(updater) == "":
+		return false
+	var lock := InstanceLock.new(OS.get_user_data_dir(), info.version)
+	if lock.acquire():
+		lock.release()
+		return false
+	return lock.other_launcher != ""
+
+
+## LAUNCHRESTART-1: a start that follows a swap waits a little for the launcher lock: the window it replaces may still be closing
+func _lock_after_swap(args: PackedStringArray) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while SelfUpdate.follows_swap(args) and Time.get_ticks_msec() - t0 < 15000:
+		await get_tree().create_timer(0.1).timeout
+		if _instance.acquire():
+			return true
+	return false
+
+
+## why this window must not close now, "" when it may (a word for the log)
+func _restart_waits_for() -> String:
+	if _busy() or _thread != null:
+		return "job"
+	if _paused != "":
+		return "paused"
+	# a tooltip is a window too, and stays for as long as the mouse rests
+	if _message.visible or _verify_panel.visible or get_window().get_embedded_subwindows().any(func(w: Window) -> bool: return w.theme_type_variation != &"TooltipPanel"):
+		return "dialog"
+	if _multiplayer != null and _multiplayer.find_children("*", "LineEdit", true, false).any(func(e: LineEdit) -> bool: return e.text != ""):
+		return "typing"
+	if _quit_when_done:
+		return "game"
+	if _social != null and (_social.is_signed_in() or _social.busy) or _multiplayer != null and _multiplayer.oauth_in_progress():
+		return "signed-in"
+	if DisplayServer.get_name() != "headless" and not get_window().has_focus():
+		return SelfRestart.NOT_IN_FRONT
+	return ""
 
 
 ## lane CRASHACT-1 (scripts/core/launcher_crash.gd): the last launcher's crash reported (queued, or offered when automatic reports are off), this
@@ -522,7 +610,9 @@ func _screenshot(path: String) -> void:
 func _settle() -> void:
 	var start := Time.get_ticks_msec()
 	var frames := 0
-	while (_busy() or frames < 10) and Time.get_ticks_msec() - start < 120000:
+	# a job that has just ended is only looked at in its deferred _finish, which joins its thread
+	var restarting := func() -> bool: return _restart != null and (_thread != null or _restart.running or (_restart.is_processing() and _restart_waits_for() == ""))
+	while (_busy() or frames < 10 or restarting.call()) and Time.get_ticks_msec() - start < 120000:
 		await get_tree().process_frame
 		frames += 1
 	for i in 10:
@@ -751,6 +841,29 @@ func _run_mods_cli(args: PackedStringArray, code: int) -> int:
 				ModInstall.size_text(int(p.bytes))])
 			for why in p.problems:
 				Log.line("LAUNCHER ASSET PACK %s problem: %s" % [p.name, why])
+	if "--openbfme-mod-get=christmas" in args:
+		var r := ChristmasPatch.new(updater).install()
+		if r.ok:
+			Log.line("LAUNCHER CHRISTMAS installed and on")
+		else:
+			Log.line("LAUNCHER CHRISTMAS not installed: " + r.error)
+			code = 1
+	for a in args:
+		if a.begins_with("--openbfme-mod-on=") or a.begins_with("--openbfme-mod-off="):
+			var on := a.begins_with("--openbfme-mod-on=")
+			var why := OpenBFMEMods.set_enabled(a.get_slice("=", 1), on)
+			if why != "":
+				Log.line("LAUNCHER OPENBFME MODS cannot turn it %s: %s" % ["on" if on else "off", why])
+				code = 1
+	if "--openbfme-mods" in args:
+		var obm := OpenBFMEMods.list()
+		Log.line("LAUNCHER OPENBFME MODS %d in %s" % [obm.size(), OpenBFMEMods.root()])
+		for m in obm:
+			Log.line("LAUNCHER OPENBFME MOD %s | %s | %s | %s %s" % [m.id, "on" if m.enabled else "off", m.get("scope", ""), m.name, m.get("version", "")])
+			if m.get("model_pack", false):
+				Log.line("LAUNCHER OPENBFME MOD %s models: %d" % [m.id, m.models])
+			for why in m.problems:
+				Log.line("LAUNCHER OPENBFME MOD %s problem: %s" % [m.id, why])
 	if "--mod-args" in args:
 		var ga := updater.game_arguments()
 		Log.line("LAUNCHER game arguments: " + (" ".join(ga.args) if ga.ok else "none, the game is not started: " + ga.error))
@@ -1214,6 +1327,19 @@ func _build_ui() -> void:
 		var why := Paths.show_in_file_manager(dir) if dir != "" else "it cannot be made"
 		if why != "":
 			Log.line("LAUNCHER ASSET PACKS cannot open the folder %s: %s" % [AssetPacks.root(), why]))
+	_mods.openbfme_mod_toggled.connect(func(id: String, on: bool) -> void:
+		var why := OpenBFMEMods.set_enabled(id, on)
+		if why.is_empty():
+			Log.line("LAUNCHER OPENBFME MOD %s turned %s" % [id, "on" if on else "off"])
+		else:
+			Log.line("LAUNCHER OPENBFME MOD %s problem: %s" % [id, why])
+		_refresh_presentation_mods())
+	_mods.openbfme_download.connect(_start_christmas)
+	_mods.open_openbfme_mods.connect(func() -> void:
+		var dir := OpenBFMEMods.ensure_root()
+		var why := Paths.show_in_file_manager(dir) if dir != "" else "it cannot be made"
+		if why != "":
+			Log.line("LAUNCHER OPENBFME MODS cannot open the folder %s: %s" % [OpenBFMEMods.root(), why]))
 	_games_screen = GamesScreen.new()
 	_games_screen.download.connect(_start_aio)
 	_games_screen.forget_folders.connect(_on_forget_folders)
@@ -1229,6 +1355,7 @@ func _build_ui() -> void:
 	_settings.display_changed.connect(_on_display_changed)
 	_settings.display_refresh_requested.connect(_refresh_display)
 	get_window().focus_entered.connect(_refresh_display)
+	get_window().focus_entered.connect(_refresh_presentation_mods)
 	_settings.auto_update_toggled.connect(_on_auto_update)
 	_settings.aio_toggled.connect(_on_aio_toggled)
 	_settings.show_online_count_toggled.connect(_on_online_count_toggled)
@@ -1374,6 +1501,8 @@ func _build_ui() -> void:
 
 
 func _show_screen(key: String) -> void:
+	if key == "mods":
+		_refresh_presentation_mods()
 	_screen = key
 	for k in _screens:
 		_screens[k].visible = k == key
@@ -1676,6 +1805,8 @@ func _on_pause() -> void:
 		_start_aio(_aio_target, true)
 	elif _paused == "mod":
 		_start_mod(_mod_job[0], _mod_job[1])
+	elif _paused == "christmas":
+		_start_christmas()
 	elif _paused == "game":
 		_start_job(_job_install.bind(_paused_release, _paused_pick), "install", String(_paused_release.get("tag", "")))
 	elif _paused == "launcher":
@@ -1699,6 +1830,9 @@ func _on_cancel() -> void:
 	elif _paused == "mod":
 		_set_status(L10n.t("launcher.main.mod_cancelled"))
 		_refresh_mods()
+	elif _paused == "christmas":
+		_remove_partials([ChristmasPatch.ASSET.name])
+		_set_status(L10n.t("launcher.christmas.cancelled"))
 	elif _paused in ["game", "launcher"]:
 		_remove_partials(_paused_assets)
 		_set_status(L10n.t("launcher.main.launcher_cancelled" if _paused == "launcher" else "launcher.main.update_cancelled"))
@@ -1785,8 +1919,12 @@ func _show_games(g: Dictionary, demo := false) -> void:
 	g["bfme1"] = bfme1
 	var use_bfme1: bool = updater.get_state("launcher", "game", "bfme2") == "bfme1"
 	# community PR #36: BFME1 is the player's own install; its download is optional (Game files, from BFME Arena, a third party)
-	_play_screen.missing_games.text = L10n.t("launcher.main.bfme1_missing", {"folder": Paths.short(Paths.default_games_dir().path_join("BFME1"))}) if use_bfme1 else L10n.t("launcher.play_screen.not_found")
-	_play_screen.set_games(not bfme1.is_empty() if use_bfme1 else g.found, aio.enabled(), Paths.short(bfme1) if use_bfme1 else where)
+	if use_bfme1:
+		_play_screen.missing_games.text = L10n.t("launcher.main.bfme1_missing", {"folder": Paths.short(Paths.default_games_dir().path_join("BFME1"))})
+		_play_screen.set_games(not bfme1.is_empty(), aio.enabled(), Paths.short(bfme1))
+	else:
+		_play_screen.missing_games.text = L10n.t("launcher.games_screen.not_chosen") if g.source == "" else L10n.t("launcher.play_screen.not_found")
+		_play_screen.set_games(g.found, aio.enabled(), where, g.source == "")
 	_games_screen.set_folders(g, demo)
 	_set_buttons()
 
@@ -1798,9 +1936,11 @@ func _busy() -> bool:
 ## Play waits only for a job that changes the version it starts (a reinstall of it) or downloads the games; a background update of a
 ## newer version does not stop it (that version is used from the next Play on)
 func _play_blocked() -> bool:
+	if _restart != null and _restart.running:
+		return true  # LAUNCHRESTART-1: the new launcher's window would open over the game
 	# MACFIX-1 (issue #46): the running job first; the update lock's state is a process start (the bundle swap helper)
 	# lane MODS-3: also while a mod downloads (its folder is half old, half new until the download is checked)
-	if _busy() and (_job_kind in ["aio", "mod", "verify-files", "repair-files"] or (_job_target != "" and _job_target == _pv)):
+	if _busy() and (_job_kind in ["aio", "mod", "christmas", "verify-files", "repair-files"] or (_job_target != "" and _job_target == _pv)):
 		return true
 	return updater.macos_updates_enabled() and (updater.macos_transaction or MacOSUpdate.transaction_locked(updater))
 
@@ -1831,12 +1971,12 @@ func _set_buttons() -> void:
 	if _games_screen.offer_bfme1 != (aio.choice == AioInstall.BFME1):
 		_games_screen.set_offer(aio.choice == AioInstall.BFME1, aio.total_size() / 1e9, aio.chosen())
 	_games_screen.set_download_state(aio_running, _paused == "aio", busy and not aio_running, aio.enabled())
-	var mod_running := busy and _job_kind == "mod"
-	_mods.set_state(mod_running, _paused == "mod", busy and not mod_running)
+	var mod_running := busy and _job_kind in ["mod", "christmas"]
+	_mods.set_state(mod_running, _paused in ["mod", "christmas"], busy and not mod_running)
 
 
 func _start_job(job: Callable, kind: String, target := "") -> void:
-	if _busy():
+	if _busy() or (_restart != null and _restart.running):
 		return
 	if _thread != null:
 		_thread.wait_to_finish()
@@ -1872,6 +2012,7 @@ func _finish(text: String, err := "", state := "", tag := "", operation := Playe
 	if state != "":
 		_set_update_state("failed" if err != "" else state, tag)
 	_set_status(text, operation if err != "" else -1)
+	var asked := _job_kind != "check"  # the Update button, not a check on its own
 	_job_kind = ""
 	_job_target = ""
 	_show_progress(_paused != "")
@@ -1894,6 +2035,9 @@ func _finish(text: String, err := "", state := "", tag := "", operation := Playe
 		elif _quit_when_done:
 			Log.line("LAUNCHER the background update finished while the game runs: the launcher closes (%s)" % text)
 			get_tree().quit(0)
+			return
+	if _restart != null and (asked or updater.auto_update()):
+		_restart.look()
 
 
 ## the hourly check while the launcher stays open (installs in the background when updating by itself is on)
@@ -1968,7 +2112,7 @@ func _on_progress(text: String, done: int, total: int) -> void:
 		_bar_label.text = _meter.text(done, total)
 		if _job_kind == "aio":
 			_games_screen.set_progress(_bar_title.text + "  ·  " + _bar_label.text, done, total)
-		elif _job_kind == "mod":
+		elif _job_kind in ["mod", "christmas"]:
 			_mods.set_progress(_bar_title.text + "  ·  " + _bar_label.text, done, total)
 		elif _job_kind in ["check", "install"] and _is_downloading(text) and _update_state != "updating":
 			var m := RegEx.create_from_string("-(v\\d+\\.\\d+\\.\\d+(?:-(?:alpha|nightly|preview)\\.\\d+)?)-").search(text)
@@ -2187,10 +2331,15 @@ func _after_aio(r: Dictionary) -> void:
 # ---- mods (lane MODS-3) ------------------------------------------------------------------------------------------------------------------
 
 ## the Mods screen's installed mods, the pick, the unfinished downloads, and the cached list (no network)
+func _refresh_presentation_mods() -> void:
+	_mods.set_openbfme_mods(OpenBFMEMods.list())
+
+
 func _refresh_mods() -> void:
 	if _demo != "":
 		return
 	_mods.set_installed(mods.installed(), mods.active(), mods.partials())
+	_refresh_presentation_mods()
 	_mods.set_asset_packs(AssetPacks.list()) # lane SDK-1
 	if _mods._view.is_empty():
 		var c := mods.cached()
@@ -2261,6 +2410,30 @@ func _after_mod(r: Dictionary, guid: String, enhancements: Array) -> void:
 			_paused = "mod"   # a broken transfer can be resumed
 		_finish(L10n.t("launcher.main.mod_not_installed_status", {"error": r.error}))
 		_message.show_error(L10n.t("launcher.main.mod_not_installed_title"), r.error, _about())
+	_refresh_mods()
+
+
+## The Christmas models: download the patch, build them from the game files, turn the mod on
+func _start_christmas() -> void:
+	_start_job(_job_christmas, "christmas")
+
+
+func _job_christmas() -> void:
+	_after_christmas.call_deferred(ChristmasPatch.new(updater).install())
+
+
+func _after_christmas(r: Dictionary) -> void:
+	if r.ok:
+		_finish(L10n.t("launcher.christmas.installed"))
+	elif r.kind == "stopped" and _stop == "pause":
+		_paused = "christmas"
+		_finish(r.error)
+	elif r.kind == "stopped":
+		_remove_partials([ChristmasPatch.ASSET.name])
+		_finish(L10n.t("launcher.christmas.cancelled"))
+	else:
+		_finish(L10n.t("launcher.christmas.failed", {"error": r.error}))
+		_message.show_error(L10n.t("launcher.christmas.failed_title"), r.error, _about())
 	_refresh_mods()
 
 
@@ -2535,11 +2708,12 @@ func _no_game() -> void:
 		if not chan.is_empty():
 			_set_status(L10n.t("launcher.main.no_game_downloading", {"tag": chan[0].tag}))
 			_start_job(_job_install.bind(chan[0], false), "install", chan[0].tag)
-			_message.show_error(L10n.t("launcher.main.downloading_game_title"), L10n.t("launcher.main.downloading_tag_now", {"reason": why, "tag": chan[0].tag}), _about())
+			_message.show_error(L10n.t("launcher.main.downloading_game_title"), L10n.t("launcher.main.downloading_tag_now", {"reason": why, "tag": chan[0].tag}), _about(),
+				PlayerMessages.Operation.GUIDANCE)
 			return
 	elif _busy() and _job_kind in ["check", "install"]:
 		why = L10n.t("launcher.main.downloading_now", {"reason": why})
-	_show_error(L10n.t("launcher.main.no_game_title"), why)
+	_show_error(L10n.t("launcher.main.no_game_title"), why, PlayerMessages.Operation.GUIDANCE)
 
 
 func _init_social() -> void:

@@ -92,6 +92,7 @@ struct ObjectSnapshot
 	// an ALWAYS_VISIBLE object and for one without a record (a contained object); FXList::doFXObj asks the cell at the position of the latter (RW 0x5E22C4)
 	bool shroudRecord = false;
 	bool effectivelyDead = false;  ///< lane VISUAL-2: Object::isEffectivelyDead (the drawable's shroud grace is 3 s longer, RW 0x64849E: GameClient/DrawableShroud.h)
+	bool burned = false;           ///< Wave 2 (#642): OBJECT_STATUS_BURNED (SwayClientUpdate BFME2 0x004C923B stops swaying when burned or dead)
 	// lane OCCLUDE-1: the behind-building roles the object qualifies for at this frame (RTS3DSceneOcclusion::eligibility bits: occluder, occludee)
 	std::uint8_t occlusion = 0;
 	// lane STEALTH-1: the invisibility look for the local player (InvisibilityManager::clientLook, RW 0x81AA03): 0 normal, 1 / 4 the friend's opacity pulse, 3 detected
@@ -162,6 +163,7 @@ struct LogicSnapshot
 	bool hashed = false;
 	std::uint32_t stateHash = 0;    ///< the state hash of the frame (when hashed)
 	std::vector<ObjectSnapshot> objects; ///< ascending id
+	std::vector<ObjectID> ghosts;        ///< S-561: destroyed buildings the viewer still remembers in the fog (ShroudManager::ghosts)
 	// id -> index in objects, -1 when that id is absent. Built once the id sort finishes and dropped with the snapshot.
 	// find checks the stored id, so a stale slot cannot return another object's pose.
 	std::vector<int> idToIndex;

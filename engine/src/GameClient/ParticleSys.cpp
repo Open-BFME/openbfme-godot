@@ -5,6 +5,7 @@
 // -ffp-contract=off (cmake/Fx.cmake); no fused multiply-add may appear.
 
 #include "GameClient/ParticleSys.h"
+#include "GameClient/ParticleRenderObject.h"
 
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawServices.h"
 
@@ -1010,6 +1011,8 @@ bool ParticleSystem::createParticle(const ParticleInfo &info, int priority, cons
 		else
 		{
 			p.particleID = m_nextParticleID++;
+			// RW 0x5FBBC4: the constructor makes the render object of a DRAWABLE system's particle; without its model the particle has none
+			p.hasRenderObject = type == PARTICLE_TYPE_DRAWABLE && mgr.environment().hasRenderObject(RenderObjectName(m_info.m_particleTypeName));
 			initParticleModules(mgr.m_pool[(size_t)index]);
 		}
 	}
@@ -1426,6 +1429,10 @@ void ParticleSystem::updateParticleEvents(Particle &p)
 // RW 0x5f449f
 bool ParticleSystem::isParticleInvisible(const Particle &p) const
 {
+	if (p.hasRenderObject)
+	{
+		return false; // RW 0x5F44A2, before the shader is looked at: the W3D_ shaders (8 .. 10) of these systems are invisible without a render object
+	}
 	const int shader = m_info.m_shaderType;
 	if (shader <= 0 || shader >= 8)
 	{

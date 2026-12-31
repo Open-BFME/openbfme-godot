@@ -92,6 +92,24 @@
  
  
  
+@@ -459,7 +526,7 @@
+   Hash *h = hvalue(luaA_index(L, index));
+   const TObject *value = luaH_getstr(h, luaS_new(L, "n"));  /* value = h.n */
+   if (ttype(value) == LUA_TNUMBER)
+-    return (int)nvalue(value);
++    return luaEA_ftol(nvalue(value));
+   else {
+     Number max = 0;
+     int i = h->size;
+@@ -471,7 +538,7 @@
+         max = nvalue(key(n));
+       n++;
+     }
+-    return (int)max;
++    return luaEA_ftol(max);
+   }
+ }
+ 
 --- a/lua-4.0.1/include/lauxlib.h
 +++ b/lua-4.0.1/include/lauxlib.h
 @@ -1,3 +1,9 @@

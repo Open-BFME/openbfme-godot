@@ -39,6 +39,15 @@
 #define OPENBFME_HAS_X87_ASM 0
 #endif
 
+// AArch64 FPCR access (Apple Silicon / arm64): verify and normalize FZ (bit 24), DN (bit 25),
+// AHP (bit 26), RMode (bits 23:22 = 00 RN), FZ16 (bit 19), and exception traps (bits 15, 12:8).
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__aarch64__)
+#define OPENBFME_HAS_ARM64_FPCR 1
+constexpr std::uint32_t kArm64FpcrControlMask = 0x07C89F00u;
+#else
+#define OPENBFME_HAS_ARM64_FPCR 0
+#endif
+
 namespace NumericState
 {
 
@@ -98,6 +107,10 @@ bool floatingPointEnvironmentIsCanonical()
 #if OPENBFME_HAS_MXCSR
 	// bit 6 DAZ, bits 7..12 exception masks, bits 13..14 rounding control, bit 15 FTZ (the low six bits are sticky exception flags)
 	return (OPENBFME_GETCSR() & 0xFFC0u) == kCanonicalControlRegister && x87ControlWordIsCanonical();
+#elif OPENBFME_HAS_ARM64_FPCR
+	std::uint64_t fpcr = 0;
+	__asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
+	return (fpcr & kArm64FpcrControlMask) == 0 && std::fegetround() == FE_TONEAREST;
 #else
 	return std::fegetround() == FE_TONEAREST && x87ControlWordIsCanonical();
 #endif
@@ -122,6 +135,12 @@ void normalizeFloatingPointEnvironment()
 #endif
 #if OPENBFME_HAS_X87_ASM
 	writeX87ControlWord(kCanonicalX87ControlWord); // likewise the x87 word (glibc's default: 0x037F)
+#endif
+#if OPENBFME_HAS_ARM64_FPCR
+	std::uint64_t fpcr = 0;
+	__asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
+	fpcr &= ~static_cast<std::uint64_t>(kArm64FpcrControlMask);
+	__asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr));
 #endif
 }
 

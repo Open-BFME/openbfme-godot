@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // MiscAudio: the MiscAudio block of MiscAudio.ini (the sounds and music the engine itself triggers: UI clicks, shell and score screen
 // music, rally points, ...).

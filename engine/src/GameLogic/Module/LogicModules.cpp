@@ -70,6 +70,7 @@
 #include "GameLogic/Module/BoredUpdate.h"
 #include "GameLogic/Module/AimWeaponBehavior.h"
 #include "GameLogic/Module/GiantBirdSlowDeathBehavior.h"
+#include "GameLogic/Module/HordeWorkerAIUpdate.h"
 #include "GameLogic/Module/PoisonedBehavior.h"
 #include "GameLogic/Module/StoreObjectsSpecialPower.h"
 #include "GameLogic/Module/TeleportToCasterSpecialPower.h"
@@ -102,6 +103,7 @@ void LogicModules::registerAll(ModuleFactory &modules)
 	EconomyModules::registerAll(modules); // lane ECON-1
 	DozerAIUpdate::registerClass(modules); // lane BUILD-1 (after the AI classes: it replaces the base AI's binding of DozerAIUpdate)
 	GiantBirdAIUpdate::registerClass(modules); // lane FLY-1 (after the AI classes: it replaces the base AI's binding of GiantBirdAIUpdate)
+	HordeWorkerAIUpdate::registerClass(modules); // after the AI classes: it replaces the base AI's binding
 	DozerAIUpdate::registerWorkerClass(modules); // lane BUILD-2 / LUMBER1: WorkerAIUpdate, the dozer half and the supply half
 	SupplyCenterCreate::registerClass(modules);     // lane LUMBER1: the lumber mills' registration with the players' ResourceGatheringManager
 	SupplyCenterDockUpdate::registerClass(modules); // lane LUMBER1: the lumber mills' dock (the income of a delivery)

@@ -621,6 +621,7 @@ def package(
     source_branch: str = BRANCH,
     *,
     version: str = VERSION,
+    engine_version: str | None = None,
     stem: str = STEM,
     platform: str = PLATFORM,
     library_path: Path | None = None,
@@ -673,7 +674,7 @@ def package(
         if not library.is_file():
             fail(f"native extension not found: {library}")
         verify_architecture(library)
-        verify_provenance(library, engine_root / "engine", commit, version)
+        verify_provenance(library, engine_root / "engine", commit, engine_version or version)
 
         stage = work / "stage"
         extract_git_archive(["godot", "launcher", "LICENSE", "NOTICE", "tools/release/README-MAC.txt"], stage)

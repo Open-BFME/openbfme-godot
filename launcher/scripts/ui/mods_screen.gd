@@ -18,9 +18,13 @@ signal pause_pressed
 signal cancel_pressed
 signal asset_pack_toggled(name: String, on: bool) # lane SDK-1
 signal open_asset_packs
+signal openbfme_mod_toggled(id: String, on: bool)
+signal open_openbfme_mods
+signal openbfme_download
 
 const W := preload("res://scripts/ui/widgets.gd")
 const Style := preload("res://scripts/ui/style.gd")
+const ChristmasPatch := preload("res://scripts/core/christmas_patch.gd")
 const VectorIcon := preload("res://scripts/ui/vector_icon.gd")
 const ModCatalog := preload("res://scripts/core/mod_catalog.gd")
 const ModInstall := preload("res://scripts/core/mod_install.gd")
@@ -53,6 +57,8 @@ var _chosen := {}     # package guid -> {enhancement guid: true}: the ticked box
 var _busy := false
 var _packs_box: VBoxContainer # lane SDK-1
 var _packs := []
+var _openbfme_box: VBoxContainer
+var _openbfme_mods := []
 
 
 func _init() -> void:
@@ -106,6 +112,22 @@ func _init() -> void:
 	_cancel.pressed.connect(func() -> void: cancel_pressed.emit())
 	buttons.add_child(_cancel)
 	get.box.add_child(buttons)
+
+	var openbfme_panel := W.panel(6)
+	openbfme_panel.panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	openbfme_panel.panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	s.box.add_child(openbfme_panel.panel)
+	var open_obm := W.button(L10n.t("launcher.mods_screen.openbfme_open"), "folder", "", 14)
+	open_obm.pressed.connect(func() -> void: open_openbfme_mods.emit())
+	var obm_head := W.hbox(8)
+	var obm_title := W.h3(L10n.t("launcher.mods_screen.openbfme_title"))
+	obm_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	obm_head.add_child(obm_title)
+	obm_head.add_child(open_obm)
+	openbfme_panel.box.add_child(obm_head)
+	openbfme_panel.box.add_child(W.wrap(L10n.t("launcher.mods_screen.openbfme_note"), "Muted"))
+	_openbfme_box = W.vbox(0)
+	openbfme_panel.box.add_child(_openbfme_box)
 
 	var packs := W.panel(6)
 	packs.panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -171,6 +193,74 @@ func set_installed(records: Array, active: Dictionary, partial: Dictionary) -> v
 	_active = active
 	_partial = partial
 	_show()
+
+
+## OpenBFME-native Godot-port mods (OpenBFMEMods.list())
+func set_openbfme_mods(mods_list: Array) -> void:
+	_openbfme_mods = mods_list
+	for c in _openbfme_box.get_children():
+		c.queue_free()
+	if mods_list.is_empty():
+		_openbfme_box.add_child(W.wrap(L10n.t("launcher.mods_screen.openbfme_none"), "Muted"))
+		return
+	for i in mods_list.size():
+		var m: Dictionary = mods_list[i]
+		var left := W.vbox(2)
+		var title := W.label(String(m.name))
+		Style.text(title, "Inter", 500, 14, Style.TEXT)
+		left.add_child(title)
+		var source_lbl := L10n.t("launcher.mods_screen.openbfme_builtin") if bool(m.get("builtin", false)) else L10n.t("launcher.mods_screen.openbfme_user")
+		var scope_lbl := L10n.t("launcher.mods_screen.openbfme_scope_presentation")
+		var ver := String(m.get("version", ""))
+		var auth := String(m.get("author", ""))
+		left.add_child(W.wrap(L10n.t("launcher.mods_screen.openbfme_meta", {
+			"source": source_lbl,
+			"scope": scope_lbl,
+			"version": ver if ver != "" else "1.0.0",
+			"author": auth if auth != "" else L10n.t("launcher.mods_screen.unknown_author"),
+		}), "Muted"))
+		var desc := String(m.get("description", ""))
+		if desc != "":
+			left.add_child(W.wrap(desc, "Muted"))
+		if m.get("model_pack", false):
+			var problems: PackedStringArray = m.get("pack_problems", PackedStringArray())
+			var count := int(m.get("models", 0))
+			var status := L10n.t("launcher.mods_screen.models_missing")
+			if not problems.is_empty():
+				status = L10n.t("launcher.mods_screen.models_problem", {"why": problems[0]})
+			elif count > 0:
+				status = L10n.t("launcher.mods_screen.models_built", {"count": count})
+			left.add_child(W.wrap(status, "Muted"))
+			if m.id == "christmas" and m.get("problems", PackedStringArray()).is_empty():
+				# also when all looks well: only sizes are compared here, so a damaged model shows up in the game
+				var again := count > 0 and problems.is_empty()
+				var get_models := W.button(L10n.t("launcher.christmas.download_again" if again else "launcher.christmas.download",
+					{"megabytes": ChristmasPatch.megabytes()}), "download", "", 14)
+				get_models.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+				get_models.add_to_group("mods_action")
+				get_models.disabled = _busy
+				get_models.pressed.connect(func() -> void: openbfme_download.emit())
+				left.add_child(get_models)
+		for why in m.get("problems", PackedStringArray()):
+			var err_lbl := W.wrap(L10n.t("launcher.mods_screen.openbfme_problem", {"why": why}), "Muted")
+			err_lbl.add_theme_color_override("font_color", Style.BAD)
+			left.add_child(err_lbl)
+		var mod_id: String = String(m.id)
+		if m.get("requested", false) and not m.enabled:
+			var remove := W.button(L10n.t("launcher.mods_screen.openbfme_remove"))
+			remove.add_to_group("mods_action")
+			remove.disabled = _busy
+			remove.pressed.connect(func() -> void: openbfme_mod_toggled.emit(mod_id, false))
+			_openbfme_box.add_child(W.row(left, remove, i == mods_list.size() - 1))
+			continue
+		var box := CheckBox.new()
+		box.button_pressed = bool(m.get("enabled", false))
+		box.text = L10n.t("launcher.mods_screen.openbfme_on") if box.button_pressed else L10n.t("launcher.mods_screen.openbfme_off")
+		box.add_to_group("mods_action")  # an install turns its mod on when it ends: no switching meanwhile
+		box.set_meta("done", not box.button_pressed and not m.get("problems", PackedStringArray()).is_empty())
+		box.disabled = _busy or box.get_meta("done")
+		box.toggled.connect(func(on: bool) -> void: openbfme_mod_toggled.emit(mod_id, on))
+		_openbfme_box.add_child(W.row(left, box, i == mods_list.size() - 1))
 
 
 ## lane SDK-1: the asset packs (AssetPacks.list())
@@ -409,6 +499,9 @@ func demo() -> void:
 		"enhancements": [e.call("demo-timer", "Patch Timer Addon", "1.0.0", ModCatalog.NEEDS, ["Patch Timer Addon: timer.asi"])]}
 	var tales := {"guid": "demo-tales", "name": "Tiny Tales", "version": "2.0.1", "author": "A. Storyteller", "type": 1, "size": 650000000,
 		"status": ModCatalog.READY, "engine_edits": PackedStringArray(), "error": "", "enhancements": []}
+	set_openbfme_mods([{"id": "christmas", "name": L10n.t("launcher.openbfme_mods.builtin_christmas_name"), "version": "1.0.0",
+		"author": "OpenBFME", "scope": "presentation", "description": L10n.t("launcher.openbfme_mods.builtin_christmas_desc"),
+		"builtin": true, "enabled": false, "model_pack": true, "models": 0, "problems": PackedStringArray()}])
 	set_asset_packs([{"name": "HD Gondor", "enabled": true, "models": 12, "textures": 40, "bytes": 182000000, "problems": PackedStringArray(), "checked": true,
 			"misfits": [{"file": "art/w3d/gb/gbcitadel.w3d", "why": "different bones or models than the game's"}]},
 		{"name": "Sharper Trees", "enabled": false, "models": 0, "textures": 9, "bytes": 21000000, "problems": PackedStringArray(), "checked": false,

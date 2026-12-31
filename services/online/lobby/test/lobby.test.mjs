@@ -346,6 +346,22 @@ test('WOTR-9: a War of the Ring game carries its mode, scenario, regions and sav
     let up = await call(lobby, 'POST', `/v1/games/${g.id}/setup`, { token: a.token, body: { scenario: 'WOTRScenario002' } });
     assert.equal(up.status, 200, JSON.stringify(up.body));
     assert.equal(up.body.game.slots[0].startPos, -1);
+    // the same scenario chosen again starts them over only when the host's client says so (resetStarts), the other players' too
+    assert.equal((await call(lobby, 'POST', `/v1/games/${g.id}/join`, { token: b.token, body: { profile: PROFILE } })).status, 200);
+    for (const [p, startPos] of [[a, 12], [b, 13]]) {
+      assert.equal((await call(lobby, 'POST', `/v1/games/${g.id}/slot`, { token: p.token, body: { startPos } })).status, 200);
+    }
+    const again = (body) => call(lobby, 'POST', `/v1/games/${g.id}/setup`, { token: a.token, body: { scenario: 'WOTRScenario002', ...body } });
+    for (const body of [{}, { resetStarts: false }]) {
+      up = await again(body);
+      assert.equal(up.status, 200, JSON.stringify(up.body));
+      assert.deepEqual(up.body.game.slots.slice(0, 2).map((s) => s.startPos), [12, 13]);
+    }
+    for (const resetStarts of [1, 'true', null]) assert.equal((await again({ resetStarts })).status, 400);
+    up = await again({ resetStarts: true });
+    assert.equal(up.status, 200, JSON.stringify(up.body));
+    assert.deepEqual(up.body.game.slots.slice(0, 2).map((s) => s.startPos), [-1, -1]);
+    assert.equal(up.body.game.setup.resetStarts, undefined, 'a request, not an option of the game');
     up = await call(lobby, 'POST', `/v1/games/${g.id}/setup`, { token: a.token, body: { resumeSave: '' } });
     assert.equal(up.status, 200, JSON.stringify(up.body));
     assert.equal(up.body.game.setup.resumeHash, undefined);

@@ -191,6 +191,7 @@ void ShroudManager::setExtent(float loX, float loY, float hiX, float hiY, float 
 			}
 		}
 	}
+	m_ghosts.clear(); // their cells are the old grid's (S-561)
 	m_cells.swap(cells);
 	m_loX = loX;
 	m_loY = loY;
@@ -829,7 +830,7 @@ ObjectShroudStatus ShroudManager::computeStatus(const Record &r, int player, con
 		return (shrouded != 0 || fogged != 0) ? OBJECTSHROUD_PARTIAL_CLEAR : OBJECTSHROUD_CLEAR;
 	}
 	seen = -1;
-	// the ghost branch needs a ghost object (RW record + 8, not kept: S-561); the object's own test (vtable slot 0x14 = RW 0x68EDD0)
+	// the ghost branch (RW 0xB4E968 .. 0xB4E978, the snapshot) is the client's: GameClient/DrawableGhost.h; the object's own test (vtable slot 0x14 = RW 0x68EDD0)
 	if (obj && m_source.hidesWhenFogged && m_source.hidesWhenFogged(*obj, player))
 	{
 		return OBJECTSHROUD_SHROUDED;
@@ -921,13 +922,14 @@ void ShroudManager::registerObject(Object &obj)
 
 void ShroudManager::unregisterObject(Object &obj)
 {
-	// RW 0xB4F510 -> 0xB4EAC0 (the ghost retention of RW 0xB4E190 is not ported, S-561): the look is queued off, the channels and the coverage go
+	// RW 0xB4F510 -> 0xB4EAC0: the look is queued off, the channels and the coverage go; what RW 0xB4E190 keeps for the client is a Ghost
 	Record *r = recordOf(obj);
 	if (!r)
 	{
 		return;
 	}
 	const std::uint32_t slot = m_slotById[r->id] - 1;
+	keepGhost(*r, obj);
 	removeLookOf(*r);
 	clearCoverage(*r);
 	m_dirty.erase(std::remove(m_dirty.begin(), m_dirty.end(), slot), m_dirty.end());
@@ -1436,6 +1438,7 @@ void ShroudManager::update()
 			}
 		}
 	}
+	updateGhosts();
 }
 
 int ShroudManager::playerCountLimit() const
@@ -1538,8 +1541,9 @@ std::vector<std::string> ShroudManager::stopLines()
 	return {
 		"[S-560] shroud channels: the three per-cell channels of RW 0xB51030 (BuildCost / ThreatValue / CampnessValue maps the AI reads, RW 0x68EC3B) are not "
 		"added; no AI consumer is ported",
-		"[S-561] ghost objects: a destroyed immobile object's record is not kept for the players that saw it fogged (RW 0xB4E190, the ghost object of RW "
-		"0x691602 / TheGhostObjectManager); its remembered building disappears when it dies",
+		"[S-561] ghost objects: a fogged immobile object is drawn as last seen, also after it died (RW 0xB4E190, 0xB4E890, the ghost object of RW 0x691602); "
+		"not ported: ghosts in a save (a loaded game remembers the buildings as they are then), a resized map keeps none, the placement test against ghosts "
+		"(RW 0x707141), and a ghost's scrolling textures do not stop",
 		"[S-562] shroud inference: the object statuses are evaluated eagerly in update() (retail on demand); the covered cells use the template's last geometry "
 		"shape; TheTerrainLogic::getExtent is boundary 0 (BFME2 donor, present-unmatched)",
 		"[S-563] shroud numerics: the look polygon's x87 extended-precision vertices are computed in binary64 with SimMath's sin / cos (RW fsin / fcos); "
@@ -1552,7 +1556,8 @@ std::vector<std::string> ShroudManager::stopLines()
 		"conditions and the INVISIBLE_DETECTED statuses) is lane STEALTH-1's (S-1040 .. S-1042); the shroud does not change for a stealthed object",
 		"[S-567] shroud drawing: one texel per cell with bilinear filtering (terrain.fxo's ShroudSampler: linear, clamp) multiplies the terrain, the water, rivers and roads by the "
 		"4-bit red nibble of W3DShroud's A4R4G4B4 texel of the cell's level (ClearAlpha / FogAlpha / ShroudAlpha) times ShroudColor (RW 0x47266B: FogAlpha 127 reads 7/15, not 127 / 255; "
-		"lane TERRAIN-SAMPLING) inside W3DShroud's one-texel border at ShroudAlpha (RW 0x472480 / 0x472EF4 / 0x472792, lane ZOOM-1); objects the "
+		"lane TERRAIN-SAMPLING) inside W3DShroud's one-texel border at ShroudAlpha (RW 0x472480 / 0x472EF4 / 0x472792, lane ZOOM-1); the map's client-only trees, "
+		"shrubs and props take the same texel (vegetation.fxo; RW 0x4EE041), a prop per pixel instead of by its own shroud status and foliage without the texel's green and blue; objects the "
 		"local player cannot see are not drawn, fogged ones are lit by the fogged light (S-4970); the water, rivers' and roads' shroud passes are inferred (ZH's road buffer has no shroud "
 		"pass; they read the red nibble like the terrain, where ZH's fixed-function passes would use the texel's green and blue too); the radar "
 		"picture is multiplied per pixel by level / 255; W3DRadar's own texture and W3DShroud's filter switch (the fogged ShroudSampler is plain linear) were not read",

@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // Locomotor data: the Locomotor INI block, the template store and LocomotorSet parsing. Port of ZH
 // GameEngine/Include/GameLogic/Locomotor.h and Source/GameLogic/Object/Locomotor.cpp

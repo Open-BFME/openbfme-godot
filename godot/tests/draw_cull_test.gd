@@ -108,6 +108,12 @@ func _run() -> void:
 	inst.set_draw_culling(false)
 	await _frames(3)
 	_check(_drawn(inst).all(func(n): return n == 3), "culling off again: every instance drawn %s" % [_drawn(inst)])
+	# a model added during a match binds the palette on its own new materials only: binding it again on every material made a 25 to 35 ms frame
+	var binds: int = int(inst.get_stats().palette_material_binds)
+	_check(binds > 0, "the first model's materials took the palette (%d)" % binds)
+	_check(int(inst.add_model("GUMAArms_SKN")) >= 0, "a model whose materials all exist already is added")
+	await _frames(2)
+	_check(int(inst.get_stats().palette_material_binds) == binds, "adding it binds no material again (%d vs %d)" % [int(inst.get_stats().palette_material_binds), binds])
 	# lane GPUPERF-2 review: a scene that is updated by hand (GameWorld's static layer, set_auto_update(false)) has no process or frame callback of its
 	# own: switching the draw culling off must repack its instances at once, or the ones the last compaction left out stay missing until something else
 	# calls update_now

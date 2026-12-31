@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // AudioManager: the device independent core of TheAudio (event instances, selection, priorities, limits, interrupts, delays, loops,
 // volumes, distance attenuation, 2D / 3D classification, shroud and player filtering, music, ambient streams, EVA-facing API).
@@ -204,7 +205,7 @@ public:
 	// AUDIO-2 (review r2 fix 1): the track (or the Multisound's chosen track) plays ONCE: no backend loop, no LOOP playlist chain; the caller (the music
 	// scripts' finite actions) counts the completions and repeats
 	AudioHandle playMusicOnce(const std::string &eventName);
-	void stopMusic(bool fade);                                ///< AHSV_StopTheMusic / AHSV_StopTheMusicFade
+	void stopMusic(bool fade);                                ///< fade: the track fades out instead of ending at once
 	bool isMusicPlaying() const;
 	std::string getMusicTrackName() const;
 	int musicTrackCompletions(const std::string &trackName) const;

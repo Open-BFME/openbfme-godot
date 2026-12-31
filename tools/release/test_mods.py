@@ -395,3 +395,20 @@ def test_mod_a_cut_download_resumes(tmp_path, service):
     assert r.code == 0 and r.has("resumed lang/English.big at 1000 bytes"), r
     assert [h.get("range") for p, h in service.file_requests() if p == path][-1] == "bytes=1000-"
     assert (base / "install" / "lang" / "English.big").read_bytes() == service.data[("test-realms", "lang\\English.big")]
+
+
+@needs_godot
+@pytest.mark.parametrize("script", ("openbfme_mods_test.gd", "openbfme_mod_packs_test.gd"))
+def test_openbfme_mods_unit(tmp_path, script):
+    env = dict(os.environ, HOME=str(tmp_path), XDG_DATA_HOME=str(tmp_path / "data"),
+               XDG_CONFIG_HOME=str(tmp_path / "config"), XDG_CACHE_HOME=str(tmp_path / "cache"))
+    res = subprocess.run([GODOT, "--headless", "--path", str(LAUNCHER), "--script", f"res://tests/{script}"],
+                         capture_output=True, text=True, timeout=60, env=env)
+    assert "SCRIPT ERROR:" not in res.stderr and "ERROR:" not in res.stderr, res.stdout + res.stderr
+    assert res.returncode == 0 and "OPENBFME MODS TEST OK" in res.stdout, res.stdout + res.stderr
+
+
+def test_presentation_mod_rules_match():
+    # Godot exports the two projects separately. Keep a single implementation.
+    rules = Path("scripts/presentation_mods.gd")
+    assert (LAUNCHER / rules).read_bytes() == (REPO / "godot" / rules).read_bytes()

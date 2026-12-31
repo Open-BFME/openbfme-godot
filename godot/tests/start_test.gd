@@ -97,7 +97,19 @@ func _run() -> int:
 	var m: Dictionary = _message()
 	m.seed = 9002
 	world.prepare_new_game(m)
-	world.start_new_game({})
+	var weighted: Array[int] = []
+	var stages: Array[String] = []
+	var report: Dictionary = world.start_new_game({"weighted_progress": true, "progress": func(value: int, stage: String) -> void:
+		weighted.append(value)
+		if stages.is_empty() or stages.back() != stage:
+			stages.append(stage)
+	})
+	_check(report.ok, "weighted load succeeded")
+	_check(stages == ["Preparing match", "Building terrain", "Placing scenery", "Loading models", "Preparing units", "Preparing shaders", "Starting match"], "weighted load stages")
+	_check(not weighted.is_empty() and weighted.front() == 0 and weighted.back() == 99, "completion belongs to the game handoff")
+	var ordered := weighted.duplicate()
+	ordered.sort()
+	_check(weighted == ordered, "weighted progress never moves backwards")
 	_check(world.get_state_hash() != hashes[0][0], "another seed gives another world")
 	# the whole flow of the game scene
 	world.queue_free()
@@ -138,7 +150,7 @@ func _run() -> int:
 	# lane UBERJOIN-1 (round 2): the real LAN lifecycle of a Normal player in an Uber game: join, play, Quit, score, Continue (two processes)
 	var uj_dir := OS.get_user_data_dir().path_join("uberjoin1-lan")
 	DirAccess.make_dir_recursive_absolute(uj_dir)
-	FileAccess.open(uj_dir.path_join("host.ini"), FileAccess.WRITE).store_string("OpenBFMEUberPerformance = yes\n")
+	FileAccess.open(uj_dir.path_join("host.ini"), FileAccess.WRITE).store_string("OpenBFMEMode = enhanced\n")
 	FileAccess.open(uj_dir.path_join("join.ini"), FileAccess.WRITE).store_string("")
 	var uj_port := 47300 + (Time.get_ticks_msec() % 500) * 2
 	var uj_common := ["--lan-players=2", "--lan-targets=127.0.0.1", "--lan-port-base=%d" % uj_port]

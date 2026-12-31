@@ -718,7 +718,7 @@ TEST_CASE("uberjoin1: the lobby client reads and sends a room's performance mode
 		CHECK_MESSAGE(c.games()[0].mode == SimulationProfile::Uber, bad << ": the list is unchanged"); // a refused answer changes nothing
 	}
 	CHECK(performanceModeSwitchPrompt(SimulationProfile::Faithful) ==
-		u"This game uses Normal performance mode. Switch to Normal mode and join? (Your setting changes back after the game.)");
+		u"This game uses Original mode. Switch to Original mode and join? (Your setting changes back after the game.)");
 	// the profile switch: its mode and digest together; a bad digest is refused by name
 	std::string why;
 	const std::string uberDigest = "fedcba9876543210fedcba9876543210";
@@ -772,7 +772,7 @@ TEST_CASE("uberjoin1: the lobby client reads and sends a room's performance mode
 	rs = h.takeRequests();
 	REQUIRE(rs.size() == 1);
 	CHECK(rs[0].body.find(",\"mode\":\"normal\",\"hostSlot\":0") != std::string::npos);
-	// a view with no "mode" is a Normal room
+	// a view with no "mode" is an Original room
 	OnlineLobbyClient o(clientOptions(4, 4));
 	signedIn(o);
 	o.joinGame("0123456789abcdef", "");
@@ -2036,6 +2036,24 @@ TEST_CASE("wotr9 online strategic: a scenario changed in the staging room reache
 	REQUIRE(p.sh->selectScenario("WarScenarioTwo"));
 	REQUIRE_MESSAGE(runUntil({ &p }, [&] { return p.client.gameInfo().scenario == "WarScenarioTwo"; }), p.notes());
 	CHECK(p.client.gameInfo().warOfTheRing());
+	// another room: the host's start region of the one before is not taken along
+	p.client.setOwnSlot(-1, -1, 5, -1, 0);
+	REQUIRE_MESSAGE(runUntil({ &p }, [&] { return p.sh->setup()->info().slots[0].startPos == 5; }), p.notes());
+	// nor the saved war that was staged in it
+	std::string why;
+	const std::string md5 = "0123456789abcdef0123456789abcdef";
+	REQUIRE_MESSAGE(p.sh->stageSavedWar(p.client.gameInfo(), {}, md5, 123, &why), why);
+	REQUIRE_MESSAGE(runUntil({ &p }, [&] { return p.sh->setup()->info().resumeSave == md5; }), p.notes());
+	const std::string before = p.client.gameId();
+	REQUIRE(p.fx.wm->invokeCallback("AptOnline::CustomMatch::Cancel", ""));
+	REQUIRE_MESSAGE(runUntil({ &p }, [&] { return !p.client.inGame() && p.sh->openPlayState() == 2; }), p.notes());
+	REQUIRE(p.clickWhenShown("Controls.CreateGame"));
+	REQUIRE_MESSAGE(runUntil({ &p }, [&] { return p.sh->openPlayState() == 3 && p.sh->gameNameWindow(); }), p.notes());
+	REQUIRE(p.clickWhenShown("CreateGamePopup.Accept"));
+	REQUIRE_MESSAGE(runUntil({ &p }, [&] { return p.client.inGame() && p.sh->openPlayState() == 6 && p.client.gameId() != before; }), p.notes());
+	CHECK(p.client.gameInfo().slots[0].startPos == -1);
+	CHECK(p.client.gameInfo().resumeSave == "");
+	CHECK(p.client.gameInfo().resumeHash == 0);
 }
 
 TEST_CASE("wotr9 online strategic: a joiner's region preview follows the host's scenario")
@@ -2076,6 +2094,13 @@ TEST_CASE("wotr9 online strategic: a joiner's region preview follows the host's 
 	REQUIRE_MESSAGE(runUntil(all, [&] { return join.client.gameInfo().scenario == "WarScenarioTwo" && join.sh->selectedScenario() == "WarScenarioTwo"; }),
 		join.notes());
 	CHECK(join.sh->setup()->info().scenario == "WarScenarioTwo");
+	// the same scenario chosen again clears every start region (RW 0x840593), the joiner's too, whose slot the host does not send
+	REQUIRE(join.client.localSlot() == 1);
+	join.client.setOwnSlot(-1, -1, 5, -1, 0);
+	REQUIRE_MESSAGE(runUntil(all, [&] { return host.sh->setup()->info().slots[1].startPos == 5 && join.sh->setup()->info().slots[1].startPos == 5; }), join.notes());
+	REQUIRE(host.sh->selectScenario("WarScenarioTwo"));
+	REQUIRE_MESSAGE(runUntil(all, [&] { return host.client.gameInfo().slots[1].startPos == -1 && join.sh->setup()->info().slots[1].startPos == -1; }), join.notes());
+	CHECK(join.client.gameInfo().scenario == "WarScenarioTwo");
 }
 
 TEST_CASE("wotr9 online strategic: saved-war staging sends its identity and refuses an open saved seat")
@@ -4348,7 +4373,7 @@ struct FakeModeWorld
 
 // lane UBERJOIN-1 (S-4860): the online screens: a game's mode in the list, the Yes / No box on a join in the other mode, Yes switches and joins,
 // No stays in the list, the room shows its mode, leaving puts the player's own mode back
-TEST_CASE("uberjoin1 retail: the server browser tags an Uber game; Join from Normal asks Yes / No: No stays, Yes switches and joins, leaving restores")
+TEST_CASE("uberjoin1 retail: the server browser tags an Enhanced game; Join from Original asks Yes / No: No stays, Yes switches and joins, leaving restores")
 {
 	ONLINE4_REQUIRE_NODE();
 	OPENBFME_REQUIRE_START(s);
@@ -4366,13 +4391,13 @@ TEST_CASE("uberjoin1 retail: the server browser tags an Uber game; Join from Nor
 	REQUIRE(host.clickWhenShown("CreateGamePopup.Accept"));
 	REQUIRE_MESSAGE(runUntil({ &host }, [&] { return host.client.inGame() && host.sh->openPlayState() == 6; }), host.notes());
 	CHECK(host.client.gameMode() == SimulationProfile::Uber);
-	CHECK(std::find(host.sh->chatLines().begin(), host.sh->chatLines().end(), "This room uses Uber performance mode.") != host.sh->chatLines().end());
+	CHECK(std::find(host.sh->chatLines().begin(), host.sh->chatLines().end(), "This room uses Enhanced mode.") != host.sh->chatLines().end());
 	signInAndOpenPlay(join, u"Joiner");
 	REQUIRE_MESSAGE(runUntil({ &host, &join }, [&] { return join.sh->gameRows().size() == 1; }), join.notes());
 	const std::string uberRow = join.sh->gameRows()[0];
 	CHECK(uberRow.rfind("|uber") == uberRow.size() - 5);
-	CHECK(listText(join.sh->gameList(), 0, 3).find("  - UBER") != std::string::npos);
-	const std::string prompt = "mode-switch|This game uses Uber performance mode. Switch to Uber mode and join? (Your setting changes back after the game.)";
+	CHECK(listText(join.sh->gameList(), 0, 3).find("  - ENHANCED") != std::string::npos);
+	const std::string prompt = "mode-switch|This game uses Enhanced mode. Switch to Enhanced mode and join? (Your setting changes back after the game.)";
 	// Join -> the box; nothing is sent and nothing switched until the player answers
 	GadgetListBoxSetSelected(join.sh->gameList(), 0);
 	REQUIRE(join.clickWhenShown("Main.Controls.JoinGame"));
@@ -4405,7 +4430,7 @@ TEST_CASE("uberjoin1 retail: the server browser tags an Uber game; Join from Nor
 	CHECK(join.client.profile() == SimulationProfile::Uber);
 	CHECK(join.client.gameMode() == SimulationProfile::Uber);
 	CHECK(join.sh->boxesShown().size() == 2); // no error box
-	CHECK(std::find(join.sh->chatLines().begin(), join.sh->chatLines().end(), "This room uses Uber performance mode.") != join.sh->chatLines().end());
+	CHECK(std::find(join.sh->chatLines().begin(), join.sh->chatLines().end(), "This room uses Enhanced mode.") != join.sh->chatLines().end());
 	// leaving the room: the player's own mode again, in the world and in the client
 	const int restoresBefore = joinWorld.restores;
 	REQUIRE(join.fx.wm->invokeCallback("AptOnline::CustomMatch::Cancel", ""));
@@ -4423,7 +4448,7 @@ TEST_CASE("uberjoin1 retail: the server browser tags an Uber game; Join from Nor
 	join.dismissBox("Yes");
 	join.tick(20);
 	REQUIRE(join.sh->boxesShown().size() == 4);
-	CHECK(join.sh->boxesShown()[3] == "mode-switch-failed|The performance mode could not be switched: " + joinWorld.refuse);
+	CHECK(join.sh->boxesShown()[3] == "mode-switch-failed|The game mode could not be switched: " + joinWorld.refuse);
 	CHECK_FALSE(join.client.inGame());
 	CHECK(join.client.profile() == SimulationProfile::Faithful);
 	// a refused rejoin / watch after a switch (the game is not running: the lobby refuses the spectator START): the setting is back, the refusal is told
@@ -4921,6 +4946,11 @@ TEST_CASE("onlineux1 retail: the server browser: the Lobby Room drop-down lists 
 	OnlinePlayer a(*s, lobby.port, 89, u""), b(*s, lobby.port, 90, u""), viewer(*s, lobby.port, 91, u"");
 	const std::vector<OnlinePlayer *> all{ &a, &b, &viewer };
 	signInAndOpenPlay(viewer, u"Viewer");
+	auto hasPreview = [&]() {
+		const std::string *title = viewer.fx.wm->aptText("APT:MapTitle");
+		return title && *title != " " && !title->empty();
+	};
+	CHECK_FALSE(hasPreview()); // empty browser: the saved host map is private to setup
 	GameWindow *lobbies = viewer.sh->lobbiesWindow();
 	REQUIRE(lobbies);
 	CHECK(GadgetComboBoxGetText(lobbies) == u"OpenBFME");
@@ -4965,8 +4995,13 @@ TEST_CASE("onlineux1 retail: the server browser: the Lobby Room drop-down lists 
 			row = viewer.sh->gameRows()[r].rfind(name, 0) == 0 ? (int)r : row;
 		}
 		REQUIRE_FALSE(row == -1); // the game is listed
+		if (i == 0)
+		{
+			CHECK_FALSE(hasPreview()); // a listing alone is not a selection
+		}
 		starttest::wheelAndClickRow(viewer.fx, viewer.sh->gameList(), row); // the player's click on the row
 		REQUIRE_MESSAGE(runUntil(all, [&] { return viewer.sh->setup()->info().mapName == maps[i]; }), viewer.sh->setup()->info().mapName);
+		CHECK(hasPreview());
 	}
 	// the player's own game is on the player's own map
 	REQUIRE(viewer.clickWhenShown("Controls.CreateGame"));

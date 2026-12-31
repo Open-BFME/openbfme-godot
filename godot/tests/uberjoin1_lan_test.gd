@@ -1,7 +1,7 @@
 ## Lane UBERJOIN-1 (round 2): the real LAN lifecycle of a Normal player who joins an Uber game: join (the mode box's Yes) -> play -> Quit -> score ->
 ## Continue. The world must run uber while the game is on, and after the quit be back at the player's own mode (faithful, nothing switched, no LAN room
 ## held), and Continue must show the lobby again without an error (it once tried to re-open a --net-* address and failed with "bad address").
-## The host is a second process (an Uber player: its Options.ini says OpenBFMEUberPerformance = yes); this process is the joiner, driven through the game
+## The host is a second process (an Uber player: its Options.ini says OpenBFMEMode = enhanced); this process is the joiner, driven through the game
 ## scene as a player would (the LAN lobby's movie, the Yes of the box, the quit menu's Exit, the score screen's Continue).
 ##
 ##   godot --headless --path godot --script res://tests/uberjoin1_lan_test.gd -- --lan=join --net-name=UjJoiner --lan-players=2 --lan-targets=127.0.0.1 --lan-port-base=N --options-file=F

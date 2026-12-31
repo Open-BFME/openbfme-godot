@@ -72,6 +72,8 @@ public:
 	// RW 0x927FEF (AptSkirmish's vtable slot at 0xC7E898, run when the screen goes): the lobby's game into the current profile's entries (RW 0x821EBD: the
 	// map, the game and the hero indexes), then the preferences' write. Also before a profile change (RW 0x9293F5 at 0x929440)
 	void keepGame();
+	// A restart needs the map callbacks while LoadScreen is up, without saving resolved random choices.
+	bool restoreRestartPreview(const SkirmishGameInfo &game, std::string &error);
 	void runShutdown(bool *immediate) override;
 	const std::string &lastError() const { return m_error; }
 	// How often the movie sent AptSkirmish::OnInitialized.
@@ -128,6 +130,7 @@ public:
 	int slotHero(int slot) const { return slot >= 0 && slot < MAX_SLOTS ? m_slotHero[(size_t)slot] : -1; }
 	// The map cache keys in the order of the MapList rows (strategic mode: the scenario names).
 	const std::vector<std::string> &mapListKeys() const { return m_mapKeys; }
+	void chooseMap(const std::string &key); ///< the map list's selection, by the map's key
 	const std::vector<int> &mapListPlayers() const { return m_mapPlayers; } // lane MODUI-1: each row's player count, in row order
 	// lane OWNERFIX-3: the conquest state (RW 0x8460B5's + 0xF4) and the image of each MapList row, in row order
 	const std::vector<int> &mapListStates() const { return m_mapStates; }
@@ -180,14 +183,27 @@ public:
 		return m_scenarioDescription;
 	}
 	const LivingWorldSetupCampaign *strategicCampaign() const;
-	bool regionSelectable(int region) const;  // RW 0x975D3F / 0x97572C: an enabled region outside DisallowStartInRegions, not a historical scenario
+	bool startRegionValid(int region) const;  // RW 0x975D3F / 0x97572C: an enabled region outside DisallowStartInRegions
+	bool regionSelectable(int region) const;  // the same, and not a historical scenario (RW 0x975942)
 	void hoverRegion(int region);             // RW 0x976D64 (-1: the mouse left every region)
 	bool clickRegion(int region, bool left);  // true when the click was taken
-	// the start regions the preview tints (RW 0x9770CF): region index -> the holder's slot; a slot's colour is its MultiplayerColor
-	std::vector<std::pair<int, int>> regionHolders() const;
+	// the regions the preview fills in a slot's MultiplayerColor (RW 0x9770CF): the slot's start region with the whole OwnershipSet it lies in. `home`: ringed
+	// as well (the set's StartRegion and the start region itself). A region named twice belongs to the later entry
+	struct HeldRegion
+	{
+		int region = -1, slot = -1;
+		bool home = false;
+		bool operator==(const HeldRegion &o) const { return region == o.region && slot == o.slot && home == o.home; }
+	};
+	std::vector<HeldRegion> regionHolders() const;
+	// the start regions still free, which the preview rings in ShellStartPositionColor (RW 0x977232 .. 0x977292): only a scenario with DisallowStartInRegions
+	// marks them; empty otherwise
+	std::vector<int> freeStartRegions() const;
 	int nextStartSlot() const { return nextSelectableStartSlot(0); } // RW 0x975C3A(0): whose colour a free region under the mouse shows (RW 0x975E04)
 	int hoveredRegion() const { return m_hoverRegion; }
+	std::vector<int> hoveredRegions() const; // the regions lit under the mouse (RW 0x976C4D -> 0x7EFFFD): the OwnershipSet of a selectable region
 	void showTerritoryDescription(int region); // RW 0x976C4D into StrategicTerritoryDescription
+	LivingWorldStartRealm startRealm(int region) const; // of the chosen scenario; empty outside the strategic setup
 
 protected:
 	void applyScenarioLimits(); // lane WOTR-2: the chosen scenario's limits, factions and historical starts for the start check (single player and LAN)
@@ -200,6 +216,10 @@ protected:
 	AptSkirmish(WindowManager &windows, Shell &shell, ShellEnvironment &environment, const char *filename, const char *codePrefix, bool lan);
 	// after the local player changed a slot or the map through the gadgets (the LAN lobby sends it on)
 	virtual void lobbyChanged() {}
+	// the host chose a scenario or a map, the one it had too: every start position is gone (RW 0x8405DC, BFME2 decomp MpOwnerSelectMap). The online lobby,
+	// where a player's own slot is not the host's to send, passes it on by name with the next lobbyChanged
+	bool m_startsReset = false;
+	virtual void fitSlotsToMap(); ///< a network host chose another map (before lobbyChanged): GameInfo::adjustSlotsForMap
 	// may the local player change the slot's combos (-1: the map); a slot it may not is shown disabled
 	virtual bool lobbyEditable(int slot) const
 	{
@@ -247,6 +267,10 @@ protected:
 	// INFERENCE [S-4551]: retail's chat helper fills it with the chat's recipients (the room's players; its fill, RW 0x9BECCB's source, was not read)
 	// and sends a line only to the ones selected; here it lists who is in the room and every line goes to everyone
 	void refreshChatPlayers();
+	/// The names of the ChatPlayers list while this screen is in no game (issue #762: the LAN lobby's players); false: the setup's human slots
+	virtual bool lobbyChatPlayers(std::vector<UnicodeString> &) const { return false; }
+	/// The game the map panel shows (its map, the start spots' labels): the setup's own; null: none, the panel is empty
+	virtual const SkirmishGameInfo *previewGame() const { return m_setup ? &m_setup->info() : nullptr; }
 	// lane ONLINEMENU-1 (owner, 2026-10-20: "the player can just see their ping on the side"): a second column after a player's name in that list (the
 	// online room: the ping); "" none (the list keeps one column)
 	virtual UnicodeString chatPlayerNote(int slot, Color *color) const
@@ -255,7 +279,7 @@ protected:
 		(void)color;
 		return UnicodeString();
 	}
-	// lane UI-1: AptMpGameRules::ShowChat (RW 0x845AE2 id 0): the host interface's answer; the skirmish lobby has no chat
+	// lane UI-1: AptMpGameRules::ShowChat (RW 0x845AE2 query 3, the setup flag 0x80): the host interface's answer; the skirmish lobby has no chat
 	virtual bool showChat() const { return false; }
 	// lane RULES-1: the panel's ruleChanged (RW 0x8421E0) on the host posts "GUI:RuleChangeWarning" + the rule's name (kind 10 with a reset:
 	// "GUI:RuleResetWarning") through the owner's slot 17: the LAN lobby's system chat; the skirmish lobby has no chat (nothing)
@@ -270,6 +294,7 @@ protected:
 	ShellEnvironment &environment() { return m_env; }
 	// the model changed from outside (the network): every gadget follows it
 	void refreshLobby();
+	void updateMapPreview();
 	void setHostModeText(const std::string &text)
 	{
 		m_hostModeText = text;
@@ -319,7 +344,6 @@ private:
 	void updatePlatformBadge(int slot, GameWindow *nameWindow); // lane PLATFORMICON-1
 	bool m_platformNoted = false;
 	void refreshColors(int slot);
-	void updateMapPreview();
 	void updateCurrentMapWindow(const MapCacheEntry *map); // lane UI-2: RW 0x9772E6 / 0x976F59
 	std::string mapPreviewImage(const MapCacheEntry &map);  // lane UI-2: RW 0x702689
 	void onComboSelected(GameWindow *combo);
@@ -346,6 +370,7 @@ private:
 	bool onStartSpotSelected(GameWindow *button, bool left);
 	// RW 0x845830's start position branch for a position index (a map spot, or a War of the Ring region index: lane WOTR-2)
 	bool startPositionClicked(int position, bool left);
+	bool scenarioChosen(); ///< before the setup takes the scenario the local player chose: the host's choice clears the start regions; false: a resumed war keeps its own
 	int nextSelectableStartSlot(int from) const; // RW 0x975C3A
 	// lane FB7-1: updateMapStartSpots (RW 0x7052BE with onLoadScreen 0, run by the screen update when a start position changed, RW 0x846BB9)
 	void updateMapStartSpots();
@@ -369,6 +394,7 @@ private:
 	void setGameMapType(const std::string &type);
 	// lane UI-6: RW 0x9288D0 at 0x9289AD: the profile's kept game of `mode` (0 skirmish, 1 War of the Ring) instead of the defaults
 	void restoreGame(int mode);
+	void restoreScenario(int campaignIndex); // the kept game's War of the Ring scenario (SI), with its start regions
 	// lane UI-6 review: InitTheGame again for the profile now current (a new, changed or surviving profile): the defaults, then its kept game
 	void reloadGameForProfile();
 	// OpenBFME's own profile keys beside RotWK's record: the Legendary Heroes factor and the slots' Create-a-Hero choices (by unique id)
@@ -378,6 +404,7 @@ private:
 	// screen keeps is dropped when its window no longer exists)
 
 	ShellEnvironment &m_env;
+	bool m_restartPreview = false;
 	std::unique_ptr<SkirmishGameSetup> m_setup;
 	std::unique_ptr<class AptStats> m_statsPage; // lane ONLINEHUB-1: the profile page's statistics (Stats.swf, GUI/AptScreens/AptStats.h)
 	std::unique_ptr<SkirmishProfileStore> m_ownProfiles;

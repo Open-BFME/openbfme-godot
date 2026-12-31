@@ -27,6 +27,7 @@ const SocialClient := preload("res://scripts/net/social_client.gd")
 const ReleaseNotes := preload("res://scripts/core/release_notes.gd")
 const InstanceLock := preload("res://scripts/core/instance_lock.gd")
 const Updater := preload("res://scripts/core/updater.gd")
+const L10n := preload("res://scripts/l10n/l10n.gd")
 const BuildInfo := preload("res://scripts/core/build_info.gd")
 const UrlHandler := preload("res://scripts/core/url_handler.gd")
 const OnlineCount := preload("res://scripts/core/online_count.gd")
@@ -117,6 +118,19 @@ func _url_handler() -> void:
 	_check(entry.contains("MimeType=x-scheme-handler/openbfme;") and entry.contains("Exec=\"/opt/OpenBFME Launcher/OpenBFMELauncher.x86_64\" -- --open-url %u"), "the .desktop entry")
 	var reg: Array = UrlHandler.windows_reg_commands("C:\\Games\\OpenBFMELauncher.exe")
 	_check(reg.size() == 3 and reg[0][1] == "HKCU\\Software\\Classes\\openbfme" and reg[2][4] == "\"C:\\Games\\OpenBFMELauncher.exe\" -- --open-url \"%1\"", "the registry entries (current user only)")
+	var mac_quoted := UrlHandler.macos_launch_url(PackedStringArray(["--uri=\"openbfme://join/0123456789abcdef\""]))
+	_check(mac_quoted.mode and mac_quoted.ok and mac_quoted.game == "0123456789abcdef" and mac_quoted.link == "openbfme://join/0123456789abcdef",
+		"macOS kAEGetURL quoted --uri launches join link")
+	var mac_psn := UrlHandler.macos_launch_url(PackedStringArray(["-psn_0_12345", "--uri=openbfme://join/0123456789abcdef"]))
+	_check(mac_psn.mode and mac_psn.ok and mac_psn.game == "0123456789abcdef", "macOS -psn_ prefix is ignored beside --uri")
+	_check(not UrlHandler.macos_launch_url(PackedStringArray(["--headless"])).mode, "macOS non-link args are not URL mode")
+	for bad_mac in [["--uri=\"openbfme://join/0123456789abcdef\"", "--update"], ["--open-url", "openbfme://join/0123456789abcdef"],
+			["--uri=\"openbfme://run/calc\""], ["--uri=\"openbfme://join/0123456789abcdef\" --update"]]:
+		var bm := UrlHandler.macos_launch_url(PackedStringArray(bad_mac))
+		_check(bm.mode and not bm.ok, "macOS bad/injected URL refused: " + str(bad_mac))
+	_check(UrlHandler.macos_bundle_path("/Applications/OpenBFME Launcher.app/Contents/MacOS/OpenBFME Launcher") == "/Applications/OpenBFME Launcher.app",
+		"macOS bundle path resolved from executable")
+	_check(UrlHandler.macos_bundle_path("/usr/local/bin/OpenBFMELauncher") == "", "non-bundle path returns empty bundle")
 
 
 func _check(ok: bool, what: String) -> void:
@@ -942,7 +956,7 @@ func _ui() -> void:
 	DirAccess.remove_absolute(dir.path_join(Paths.MARKER))
 	DirAccess.make_dir_recursive_absolute(dir.path_join("R"))
 	DirAccess.make_dir_recursive_absolute(dir.path_join("B"))
-	var env_set := OS.get_environment("ROTWK_INSTALL") != "" and OS.get_environment("BFME2_INSTALL") != ""
+	var env_set := OS.get_environment("ROTWK_INSTALL") != "" or OS.get_environment("BFME2_INSTALL") != ""
 	if not env_set:
 		_check(not Paths.game_folders(dir).found and Paths.game_folders(dir).source == "", "UI: no folder files, no games")
 		var f := FileAccess.open(dir.path_join(Paths.MARKER), FileAccess.WRITE)
@@ -950,6 +964,10 @@ func _ui() -> void:
 		f.close()
 		var g := Paths.game_folders(dir)
 		_check(g.found and g.source == "downloaded" and g.rotwk == dir.path_join("R"), "UI: the launcher's downloaded folders")
+		OS.set_environment("ROTWK_INSTALL", dir.path_join("R"))
+		g = Paths.game_folders(dir)
+		OS.unset_environment("ROTWK_INSTALL")
+		_check(not g.found and g.source == "env", "UI: a partial override bypasses discovery, even after a download")
 		f = FileAccess.open(dir.path_join(Paths.CONFIG), FileAccess.WRITE)
 		f.store_string("# OpenBFME\r\nROTWK_INSTALL=%s\r\nBFME2_INSTALL=%s\r\n" % [dir.path_join("R"), dir.path_join("missing")])
 		f.close()
@@ -991,6 +1009,17 @@ func _player_messages() -> void:
 			for shown in [PlayerMessages.error_text(detail, operation), PlayerMessages.status_text(detail, operation), panel._text.text]:
 				for secret in secrets:
 					_check(not shown.contains(secret), "messages: visible text excludes paths and hosts")
+	# Play with no game to start and macOS's temporary copy of the launcher: what is missing and what to do, never "try again"
+	var temporary := Updater.translocated_text()
+	for text in [L10n.t("launcher.updater.no_game"), temporary]:
+		panel.show_error("No game to start", text, "about", PlayerMessages.Operation.GUIDANCE)
+		_check(panel._text.text == text, "messages: the launcher's own guidance is shown as it is")
+	var inside := Paths.home().path_join("Games/OpenBFME.app")
+	for shown in [PlayerMessages.error_text("changed: " + inside, PlayerMessages.Operation.GUIDANCE), PlayerMessages.status_text(inside, PlayerMessages.Operation.GUIDANCE)]:
+		_check(Paths.home() != "" and shown.contains("Games") and not shown.contains(Paths.home()), "messages: guidance never shows the home folder")
+	for operation in [PlayerMessages.Operation.DOWNLOAD, PlayerMessages.Operation.GENERAL]:
+		_check(PlayerMessages.error_text("v1.2.3: " + temporary, operation) == temporary, "messages: a temporary copy says what to do")
+		_check(PlayerMessages.status_text(temporary, operation) == L10n.t("launcher.main.translocated_off"), "messages: a temporary copy in the status line")
 	panel.free()
 	for operation in [PlayerMessages.Operation.SIGN_IN, PlayerMessages.Operation.LOBBY]:
 		var text := PlayerMessages.social_error(diagnostic, operation)

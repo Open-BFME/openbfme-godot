@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // ThingTemplate: an Object / ChildObject / ObjectReskin definition. Port of ZH
 // Include/Common/ThingTemplate.h and Source/Common/Thing/ThingTemplate.cpp (module lists, ModuleInfo,

@@ -230,11 +230,20 @@ void GameLogic::xferObjects(Xfer &x)
 	m_scriptEngine->beginRuntimeTriggerLoad();
 	// ---- every object of the snapshot, made with its id, team and status (ThingFactory::newObject without the BuildVariations draw: the saved template is
 	// the variation already) ----
-	for (size_t i = 0; i < toc.size(); ++i)
+	struct Creating
 	{
-		Object *obj = new Object(*this, templates[i], toc[i].status, teams[i], toc[i].id);
-		obj->friend_runCreateModules();
-		obj->friend_initObject();
+		bool &flag;
+		explicit Creating(bool &f) : flag(f) { flag = true; }
+		~Creating() { flag = false; }
+	};
+	{
+		const Creating creating(m_creatingSnapshotObjects);
+		for (size_t i = 0; i < toc.size(); ++i)
+		{
+			Object *obj = new Object(*this, templates[i], toc[i].status, teams[i], toc[i].id);
+			obj->friend_runCreateModules();
+			obj->friend_initObject();
+		}
 	}
 	// the objects in the snapshot's order, each from its block. Every lookup is restricted to the saved table, and the containment links are staged (rule 4
 	// of SAVES.md section 8's rules for xfer authors): installed only after every object loaded and both sides of every link agree
@@ -514,12 +523,18 @@ void GameLogic::xferScheduler(Xfer &x)
 			modules[p].push_back(u);
 		}
 	}
+	std::vector<UpdateModule *> joining; // modules an older save could not schedule (UpdateModule::joinsScheduleOfOldSave), in object order
 	for (Object *o = m_objectHead; o; o = o->getNextObject())
 	{
 		for (const std::unique_ptr<BehaviorModule> &m : o->modules())
 		{
 			if (UpdateModule *u = m->asUpdateModule(); u && !placed.count(u))
 			{
+				if (u->joinsScheduleOfOldSave())
+				{
+					joining.push_back(u);
+					continue;
+				}
 				throw XferException("the snapshot does not schedule module '" + m->getModuleTagName() + "' of object " + std::to_string(o->getID()));
 			}
 		}
@@ -548,6 +563,14 @@ void GameLogic::xferScheduler(Xfer &x)
 			u->friend_setIndexInLogic((int)vec.size(), p < PHASE_COUNT ? p : -1);
 			vec.push_back(u);
 		}
+	}
+	for (UpdateModule *u : joining)
+	{
+		const bool asleep = u->friend_getNextCallFrame() >= (UnsignedInt)UPDATE_SLEEP_FOREVER;
+		const int p = asleep ? (int)PHASE_COUNT : (int)u->getUpdatePhase();
+		std::vector<UpdateModule *> &vec = asleep ? m_sleeping : m_updates[p];
+		u->friend_setIndexInLogic((int)vec.size(), asleep ? -1 : p);
+		vec.push_back(u);
 	}
 	m_objectsToDestroy = destroyList;
 }

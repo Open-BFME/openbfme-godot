@@ -183,6 +183,16 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // Re-measured with OPENBFME_UBER1_REGEN=1.
 // pin: units that go around each other together with the game start's changes on main. Re-measured with OPENBFME_UBER1_REGEN=1.
 // pin: a horde shifts sideways as in Original again, the rule for long hulls no longer holds for it. Re-measured with OPENBFME_UBER1_REGEN=1.
+// pin: fix/map-object-properties-first (a transport is filled when it is complete, RW 0x869ED4, not inside its creation): the "filled" flag of the lairs' cave trolls, transports
+// without passengers that nobody completes, moves the vector from frame 0, nothing else (with the flag hashed as true the old vector holds). Re-measured with
+// OPENBFME_UBER1_REGEN=1.
+// pin: AttributeModifierPoolUpdate's update (RW 0x80585F / BFME2 0x803CA8): every pool is an update module in the scheduler's hashed vectors and hashes its wake
+// frame, from frame 0. With the update, the removal's side effects and the hashed fields switched off the
+// old vector holds. Re-measured with OPENBFME_UBER1_REGEN=1.
+// pin: the same pool update on top of #894 (above): each of the two moves the vector from frame 0. Re-measured on main c9ae5d67 + the change with OPENBFME_UBER1_REGEN=1.
+// pin: every unit of an order gets a place of its own (AIPathfindSpread.cpp, Enhanced only) leaves the vector as it was: only a group's move order searches
+// further, and this battle gives none that needs it. Re-measured with OPENBFME_UBER1_REGEN=1.
+// pin: units that go around each other together with main at e400e969 (all of the above). Re-measured with OPENBFME_UBER1_REGEN=1.
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {
@@ -445,22 +455,22 @@ TEST_CASE("uber1: a replay carries the Uber profile in its identity and its game
 	CHECK(mismatch.find("profile uber") != std::string::npos);
 }
 
-TEST_CASE("uber1: the OpenBFME option OpenBFMEUberPerformance picks the simulation profile (absent or no: Faithful) and the load screen names the mode")
+TEST_CASE("uber1: the option OpenBFMEMode picks the simulation profile (absent or original: Faithful) and the load screen names the mode")
 {
 	OptionPreferences o;
 	CHECK(o.simulationProfile() == SimulationProfile::Faithful);
-	o.parse("OpenBFMEUberPerformance = yes\r\n");
+	o.parse("OpenBFMEMode = enhanced\r\n");
 	CHECK(o.simulationProfile() == SimulationProfile::Uber);
-	o.parse("OpenBFMEUberPerformance = no\r\n");
+	o.parse("OpenBFMEMode = original\r\n");
 	CHECK(o.simulationProfile() == SimulationProfile::Faithful);
-	CHECK(std::string(OptionPreferences::kUberPerformance).rfind(OptionPreferences::kOpenBFMEPrefix, 0) == 0); // an OpenBFME key carries the prefix
+	CHECK(std::string(OptionPreferences::kMode).rfind(OptionPreferences::kOpenBFMEPrefix, 0) == 0); // an OpenBFME key carries the prefix
 	SkirmishGameInfo g;
 	g.slots[0].state = SLOT_PLAYER;
 	g.simulationProfile = SimulationProfile::Uber;
 	EmptySetup setup;
-	CHECK(makeLoadScreenInfo(g, setup, nullptr).rulesSummary == u"Uber performance mode");
+	CHECK(makeLoadScreenInfo(g, setup, nullptr).rulesSummary == u"Enhanced mode");
 	g.legendaryHeroes = 4;
-	CHECK(makeLoadScreenInfo(g, setup, nullptr).rulesSummary.find(u"; Uber performance mode") != std::u16string::npos);
+	CHECK(makeLoadScreenInfo(g, setup, nullptr).rulesSummary.find(u"; Enhanced mode") != std::u16string::npos);
 	g.legendaryHeroes = LegendaryHeroes::kOff;
 	g.simulationProfile = SimulationProfile::Faithful;
 	CHECK(makeLoadScreenInfo(g, setup, nullptr).rulesSummary.empty());
