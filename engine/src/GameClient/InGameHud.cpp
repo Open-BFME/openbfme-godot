@@ -916,6 +916,7 @@ void InGameHud::updateRadarEvents()
 		m_radarLocalPlayer = radarLocalPlayer;
 		m_radar->noteAttacks(m_config.game.logic()); // the logic is idle here (update's gate)
 		m_radar->noteLogicEvents(m_config.game.logic()); // lane BACKLOG3 (S-2452): the scripts' and the dozer's events
+		m_radar->noteStealthReveals(m_config.game.logic(), m_config.game.drawables());
 	}
 	int pic[4];
 	if (!m_palantirRef || !m_radar->picture(pic))

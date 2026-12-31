@@ -62,7 +62,7 @@
 //   * StealthUpdate's One Ring mode and disguise (lane STEALTH-2) run as below; the ring and the transition branch of RW 0x777310 need the object's drawable
 //     (RW 0x70E013): INFERENCE, taken as present (every retail logic object has one); the disguise's drawable swap and its colour reach the client (a
 //     REPLACED client event), the transition opacity and the EVA events of RW 0x776F03 are not ported; a second StealthUpdate of an object only re-runs the reveal in RW 0x777A44 (not ported: it returns);
-//   * the client opacity pulse (RW 0x77661E, FriendlyOpacityMin / Max), the client notifications and the garrison notice are not ported; TAKING_DAMAGE reads
+//   * the client opacity pulse (RW 0x77661E, FriendlyOpacityMin / Max) and the garrison notice are not ported; TAKING_DAMAGE reads
 //     the body's last damaging hit (a body that took one never stealths again with that condition unless the hit came before a ToggleHiddenSpecialAbilityUpdate's
 //     hide frame, RW 0x77633D); the goal object of RevealDistanceFromTarget is the AI's current victim.
 //   * One Ring mode (RW 0x776B50 toggle, called by MSG_ONE_RING's group RW 0x7729A6, CancelOneRingEffect RW 0x8A66D4 and OneRingPenaltyUpdate RW 0x89D41B):

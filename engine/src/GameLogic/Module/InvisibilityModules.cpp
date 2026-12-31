@@ -37,6 +37,7 @@
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/WeaponState.h"
+#include "GameLogic/System/StealthRevealNotice.h"
 
 #include <cstddef>
 #include <memory>
@@ -725,8 +726,6 @@ void StealthUpdate::swapDisguise()
 // RW 0x7767A9
 void StealthUpdate::markAsDetected(unsigned frames, int mode, Object *detector, bool horde)
 {
-	(void)mode;     // the client notification's mode
-	(void)detector; // the client notification's detector
 	Object *obj = getObject();
 	const StealthBits &b = stealthBits();
 	if (obj->testStatus((unsigned)b.detected))
@@ -767,6 +766,8 @@ void StealthUpdate::markAsDetected(unsigned frames, int mode, Object *detector, 
 	{
 		obj->logic().invisibility().wakeEnemiesThatSee(obj); // RW 0x7768B4 .. 0x77690B
 	}
+	// RW 0x77690D .. 0x776B2E: the client's notification with the module's own Eva events (S-2452)
+	StealthReveal::note(obj->logic(), *obj, detector, mode, { m_data->m_evaEventDetectedEnemy, m_data->m_evaEventDetectedAlly, m_data->m_evaEventDetectedOwner });
 	extendDetection(frames);
 }
 

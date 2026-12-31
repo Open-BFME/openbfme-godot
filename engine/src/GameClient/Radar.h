@@ -69,6 +69,7 @@
 #include "GameClient/HudContext.h"
 #include "GameLogic/Object/ObjectGeometry.h"
 
+class DrawableManager;
 class ArchiveFileSystem;
 class GameLogic;
 class Object;
@@ -239,6 +240,8 @@ public:
 		RADAR_EVENT_UNDER_ATTACK = 3,  ///< RW 0x6D9C05 (tryUnderAttackEvent), the ping PingAttack
 		RADAR_EVENT_INFILTRATION = 4,  ///< RW 0x6D9AA6
 		RADAR_EVENT_BEACON = 6,        ///< no sound (RW 0x44DE92), the ping PingBeacon
+		RADAR_EVENT_STEALTH_DISCOVERED = 8,  ///< RW 0x81AE38, no ping
+		RADAR_EVENT_STEALTH_NEUTRALIZED = 9, ///< RW 0x81AD7E, no ping
 		RADAR_EVENT_FAKE = 10,         ///< never drawn (RW 0x44DE83)
 		RADAR_EVENT_INVALID = 11       ///< the end of the colour table and the empty record (RW 0x6D8DC4)
 	};
@@ -273,6 +276,8 @@ public:
 	// lane BACKLOG3 (S-2452): the radar events the logic recorded since the last call (GameLogic::radarEventNotices): a script's action makes the event (4 s)
 	// and TheEva's position for every client; a finished building's event (RW 0x88E125) is the dozer's local controller's. The logic must be idle
 	void noteLogicEvents(GameLogic &logic);
+	// S-2452: the hidden objects revealed since the last call (RadarStealthReveals.cpp); the logic must be idle
+	void noteStealthReveals(const GameLogic &logic, const DrawableManager &drawables);
 	static constexpr unsigned kNoticeLifeLogicFrames = 4 * 5; ///< 4 seconds of logic frames (5 a second): the life of the event a notice makes
 	// RW 0x67B4B7's radar half for every listed object of the local player whose attack frame (Object::radarAttackFrame) changed since the last call; the
 	// logic must be idle
@@ -321,6 +326,7 @@ private:
 	std::vector<Ping> m_pings;
 	unsigned m_attackStats[3] = { 0, 0, 0 }; ///< noteAttacks: calls, objects with an attack frame, of the local player
 	std::uint32_t m_noticeSeq = 0;     ///< lane BACKLOG3: the last GameLogic::RadarEventNotice applied
+	std::uint32_t m_stealthRevealSeq = 0; ///< S-2452: the last StealthRevealNotice applied
 	float m_evaMergeRadius = 0.0f;     ///< TheEva + 0x94 (S-1674)
 	std::map<ObjectID, UnsignedInt> m_attackSeen;
 	std::vector<Object *> m_attacked; ///< objectsAttacked' result (its storage reused)
