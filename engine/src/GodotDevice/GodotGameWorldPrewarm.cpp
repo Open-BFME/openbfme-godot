@@ -22,7 +22,8 @@
 #include "Common/PlayerTemplate.h"
 #include "Common/SpecialPower.h"
 #include "GameClient/SummonPrewarm.h"
-#include "GameClient/TimedPayloadPrewarm.h"
+#include "GameClient/SpellPrewarm.h"
+#include "GameClient/SummonDependencies.h"
 #include "GameClient/ConstructionLighting.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/CameraSettings.h"
@@ -358,6 +359,8 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	// in refresh_views would decode and upload them during the opening frames,
 	// even when the lair is outside the camera. Use the spawner's actual team.
 	std::map<std::string, PrewarmJob> spawns;
+	SpellPrewarm resources;
+	PackedStringArray missingDependencies;
 	std::map<std::string, ShaderWarmupModel> activations;
 	std::map<std::string, std::set<std::string>> activationClips;
 	std::set<const ThingTemplate *> starting, firstBuild, localBuild, firstTroops;
@@ -395,16 +398,27 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 				const auto &science = owner->science();
 				const auto color = ownerColor(owner);
 				const CommandSet *bar = owner == localPlayer ? m_world->commands().findCommandSet(o->getCommandSetName()) : nullptr;
-				auto prepare = [&](const std::string &name, bool justBuilt, bool localCast) -> const ThingTemplate * {
-					const auto *thing = m_world->things().findTemplate(name);
-					if (!thing) return nullptr;
-					const bool payload = localCast && m_fxPlayer && visitTimedPayloadFX(*thing->getFinalOverride(),
-						[&](const std::string &fx) { m_fxPlayer->prepare_list(fx); });
-					bool visible = false;
-					for (const auto &n : thing->getFinalOverride()->drawModules().nuggets())
+				std::set<std::pair<std::string, bool>> visited;
+				auto prepare = [&](const ThingTemplate &thing, bool justBuilt, bool localCast) {
+					if (localCast)
+					{
+						if (!visited.emplace(thing.getName(), justBuilt).second) return;
+						for (const auto &module : thing.behaviorModules().nuggets())
+						{
+							if (const auto *fire = dynamic_cast<const FireWeaponUpdateModuleData *>(module.data.get()))
+								resources.collect(*fire);
+						}
+					}
+					for (const auto &n : thing.drawModules().nuggets())
 					{
 						const auto *draw = dynamic_cast<const W3DModelDrawModuleData *>(n.data.get());
 						if (!draw) continue;
+						auto attachments = [&](const ModelConditionInfo *state) {
+							if (!localCast || !state) return;
+							for (const auto &bone : state->particleSysBones) SpellPrewarm::add(resources.particles, bone.systemName);
+						};
+						// Invisible sunbeams and seed effects can still emit particles.
+						if (localCast) attachments(draw->findBestInfo(ModelConditionFlags{}));
 						const bool hasModel = visitSummonModels(*draw, justBuilt, [&](const std::string &modelName, const ModelConditionInfo &state) {
 							const auto model = AsciiStringUtil::lowered(modelName);
 							const auto &swaps = state.textures;
@@ -419,10 +433,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 								entry.swaps = swaps;
 								entry.colored = color.kind > 0;
 							}
-							if (payload || (activation && m_fxPlayer))
-							{
-								for (const auto &bone : state.particleSysBones) m_fxPlayer->prepare_particle(bone.systemName);
-							}
+							attachments(&state);
 							std::string lighting;
 							if (justBuilt && current_profile() == SimulationProfile::Uber)
 							{
@@ -430,17 +441,13 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 							}
 							spawns.emplace(prewarmJobKey(model, swaps, color) + ConstructionLighting::suffix(lighting), PrewarmJob{ model, swaps, color, lighting });
 						});
-						visible = visible || hasModel;
 						if (localCast && hasModel)
 						{
 							for (const auto &anim : draw->m_animationStates)
 							{
 								if (!summonActivationAnimation(anim)) continue;
-								if (m_fxPlayer)
-								{
-									if (!anim.enteringStateFX.empty()) m_fxPlayer->prepare_list(anim.enteringStateFX);
-									for (const auto &bone : anim.particleSysBones) m_fxPlayer->prepare_particle(bone.systemName);
-								}
+								SpellPrewarm::add(resources.effects, anim.enteringStateFX);
+								for (const auto &bone : anim.particleSysBones) SpellPrewarm::add(resources.particles, bone.systemName);
 								const auto *state = draw->findBestInfo(anim.conditions);
 								if (!state || state->modelNames.empty()) continue;
 								const auto key = prewarmJobKey(AsciiStringUtil::lowered(state->modelNames.front()), state->textures, color);
@@ -450,59 +457,51 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 								}
 							}
 						}
-						// A later draw can carry JUST_BUILT even if the first is already visible.
-						if (visible && !justBuilt) break;
+						// Local attachments may live on a second draw module.
+						if (!localCast && hasModel) break;
 					}
-					return visible ? nullptr : thing;
 				};
 				for (const auto &module : o->modules())
 				{
 					const auto *power = dynamic_cast<const SpecialPowerModule *>(module.get());
 					if (!power || !power->getSpecialPowerTemplate()) continue;
+					const auto *special = power->getSpecialPowerTemplate();
+					if (offersPower(bar, special))
+					{
+						resources.collect(*power->spData());
+						continue;
+					}
 					const auto *ocl = dynamic_cast<const OCLSpecialPower *>(power);
 					const auto *land = dynamic_cast<const TaintSpecialPower *>(power);
 					const auto *wood = dynamic_cast<const ElvenWoodSpecialPower *>(power);
 					if (!ocl && !land && !wood) continue;
-					const auto *special = power->getSpecialPowerTemplate();
 					const auto &required = special->getRequiredSciences();
-					const bool localCast = offersPower(bar, special);
-					if (!localCast && !std::all_of(required.begin(), required.end(), [&](ScienceType st) {
+					if (!std::all_of(required.begin(), required.end(), [&](ScienceType st) {
 						return science.hasScience(st) || science.isCapableOfPurchasingScience(st);
 					})) continue;
-					// WeatherFamilySpecialPower::seedArea uses a separate creation list
-					// and a centre effect, neither supplied by OCLSpecialPower.
-					if (localCast && m_fxPlayer)
-					{
-						if (land) m_fxPlayer->prepare_list(land->data()->m_taintFX);
-						if (wood) m_fxPlayer->prepare_list(wood->data()->m_elvenWoodFX);
-					}
 					const auto &list = ocl ? ocl->data()->m_ocl : land ? land->data()->m_taintOCL : wood->data()->m_elvenWoodOCL;
-					if (list.empty()) continue;
-					visitCreatedObjects(list, [&](const std::string &name, bool justBuilt) {
-						const auto *thing = prepare(name, localCast && justBuilt, localCast);
-						if (!thing || !localCast) return;
-						// A summon can begin with an invisible timed object. Follow
-						// only its immediate death lists, never roll or execute them.
-						for (const auto &n : thing->getFinalOverride()->behaviorModules().nuggets())
-						{
-							const auto *death = dynamic_cast<const SlowDeathBehaviorModuleData *>(n.data.get());
-							if (!death) continue;
-							// Opening-view loading skips the global shader inventory.
-							// Warm this summon's effect meshes on their particle instancer.
-							if (m_fxPlayer)
-							{
-								for (const auto &phase : death->m_fx)
-								{
-									for (const auto &fx : phase) m_fxPlayer->prepare_list(fx);
-								}
-							}
-							for (const auto &phase : death->m_ocl)
-							{
-								for (const auto &next : phase)
-									visitCreatedObjects(next, [&](const std::string &child, bool built) { prepare(child, built, true); });
-							}
-						}
+					if (!list.empty()) visitCreatedObjects(list, [&](const std::string &name, bool) {
+						if (const auto *thing = m_world->things().findTemplate(name)) prepare(*thing->getFinalOverride(), false, false);
 					});
+				}
+				if (bar)
+				{
+					std::set<std::pair<std::string, bool>> roots;
+					for (const auto &name : resources.roots) roots.emplace(name, false);
+					for (const auto &list : resources.creations)
+					{
+						if (!TheObjectCreationListStore->findObjectCreationList(list)) missingDependencies.push_back(toGodot(list));
+						visitCreatedObjects(list, [&](const std::string &name, bool built) { roots.emplace(name, built); });
+					}
+					for (const auto &[name, built] : roots)
+					{
+						const bool complete = visitSummonDependencies(m_world->things(), *TheObjectCreationListStore, name, built,
+							[&](const ThingTemplate &thing, bool initial) { prepare(thing, initial, true); },
+							[&](const std::string &fx) { SpellPrewarm::add(resources.effects, fx); });
+						if (!complete) missingDependencies.push_back(toGodot(name));
+					}
+					resources.creations.clear();
+					resources.roots.clear();
 				}
 			}
 			visitBuilds(tt, [&](const ThingTemplate *built, int command) {
@@ -799,6 +798,22 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	structure = wallTop = false;
 	// Auras can affect any player's units, even outside the opening view. Build
 	// each shared buff/debuff glow once, under the exact key syncBuffs uses.
+	if (m_fxPlayer)
+	{
+		const double fxStart = nowMs();
+		for (const auto &name : resources.weapons)
+		{
+			const auto *weapon = TheWeaponStore ? TheWeaponStore->findWeaponTemplate(name) : nullptr;
+			if (weapon) resources.collect(*weapon);
+			else missingDependencies.push_back(toGodot(name));
+		}
+		for (const auto &name : resources.effects) m_fxPlayer->prepare_list(name);
+		for (const auto &name : resources.particles) m_fxPlayer->prepare_particle(name);
+		timings["spell_effect_lists"] = (int64_t)resources.effects.size();
+		timings["spell_attachments"] = (int64_t)resources.particles.size();
+		timings["spell_fx_ms"] = timing::elapsedMs(fxStart);
+	}
+	if (!missingDependencies.is_empty()) timings["incomplete_spell_dependencies"] = missingDependencies;
 	const double buffStart = nowMs();
 	const auto glows = m_liveFX ? m_liveFX->buffModelNames() : std::vector<std::string>{};
 	const bool coloredOnly = warmView && localColor.kind > 0;

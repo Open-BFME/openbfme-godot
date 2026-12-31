@@ -990,6 +990,18 @@ Ref<Shader> FXPlayer::decalShaderFor(bool additive)
 	return s;
 }
 
+void FXPlayer::prepare_particle(const std::string &name)
+{
+	if (!m_playback || name.empty() || !m_preparedSystems.insert(name).second) return;
+	// Attachments can reference drawable systems directly without an FXList.
+	const auto *t = m_playback->particleTemplates().findTemplate(name);
+	if (!t || t->info().m_particleType != PARTICLE_TYPE_DRAWABLE) return;
+	const auto *draw = t->module(MODULE_CATEGORY_DRAW);
+	if (!draw || draw->classId != MODULE_RENDER_OBJECT_DRAW) return;
+	const auto model = RenderObjectName(t->info().m_particleTypeName);
+	if (!model.empty()) m_objects.prepare(model);
+}
+
 void FXPlayer::prepare_list(const std::string &name, bool followEvents)
 {
 	if (!m_playback) return;

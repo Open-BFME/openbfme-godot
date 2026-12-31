@@ -5,7 +5,7 @@
 #include "Common/AsciiString.h"
 #include "GameClient/FXListPrewarm.h"
 #include "GameClient/FXPlayback.h"
-#include "GameClient/TimedPayloadPrewarm.h"
+#include "GameClient/SummonDependencies.h"
 
 #include <set>
 
@@ -34,23 +34,22 @@ TEST_CASE("Summon prewarm visits drawable and decal resources without playing th
 	CHECK(decals.empty());
 	models.clear();
 	const auto context = s.world->enterContext();
-	auto payload = [&](const char *name, const char *expected) {
-		const auto *thing = s.world->things().findTemplate(name);
-		REQUIRE(thing != nullptr);
+	REQUIRE(TheObjectCreationListStore != nullptr);
+	auto payload = [&](const char *name) {
 		std::vector<std::string> lists;
-		const bool timed = visitTimedPayloadFX(*thing->getFinalOverride(), [&](const std::string &fx) {
-			lists.push_back(fx);
-			collect(fx.c_str());
-		});
-		CHECK(timed == (expected != nullptr));
-		if (expected) CHECK(lists == std::vector<std::string>{ expected });
-		else CHECK(lists.empty());
+		const bool complete = visitSummonDependencies(s.world->things(), *TheObjectCreationListStore, name, false,
+			[](const ThingTemplate &, bool) {}, [&](const std::string &fx) {
+				lists.push_back(fx);
+				collect(fx.c_str());
+			});
+		CHECK(complete);
+		return lists;
 	};
-	payload("SpellBookBombardSeed", nullptr);
-	payload("SpellBookBombardProjectile", "FX_BombardExplosion");
+	CHECK(payload("SpellBookBombardProjectile") == std::vector<std::string>{ "FX_BombardExplosion" });
 	CHECK(models == std::set<std::string>{ "de_barragechnk" });
 	CHECK(decals == std::set<std::string>{ "SCCCracks+add" });
-	payload("SpellBookBombardProjectileMith", "FX_BombardExplosionMith");
+	CHECK(payload("SpellBookBombardProjectileMith") == std::vector<std::string>{ "FX_BombardExplosionMith" });
+	CHECK(payload("SpellBookBombardSeed") == std::vector<std::string>{ "FX_BombardExplosion", "FX_BombardExplosionMith" });
 	CHECK(playback.particles().particleCount() == 0u);
 	CHECK(playback.decals().empty());
 }
