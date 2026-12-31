@@ -2222,7 +2222,12 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 		Transform3D entryXf = xf;
 		if (e.constructionOffsetZ != 0.0f)
 		{
-			entryXf = toTransform(d->getBasis(), d->entryPosition(e), d->getInstanceScale());
+			const float *basis = d->getBasis();
+			entryXf = toTransform(e.draw ? e.draw->modelBasis(basis) : basis, d->entryPosition(e), d->getInstanceScale());
+		}
+		else if (e.draw && e.draw->modelBasis(presentationBasis) != presentationBasis)
+		{
+			entryXf = toTransform(e.draw->modelBasis(presentationBasis), shownAt, d->getInstanceScale());
 		}
 		const bool entryXfChanged = xfChanged || e.constructionOffsetZ != ev.offsetZ;
 		ev.offsetZ = e.constructionOffsetZ;

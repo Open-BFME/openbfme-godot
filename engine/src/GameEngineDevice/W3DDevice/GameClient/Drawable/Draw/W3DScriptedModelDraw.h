@@ -274,6 +274,7 @@ public:
 	// Introspection for tests and tools.
 	const ModelConditionInfo *currentModelState() const { return m_curModelInfo; }
 	// lane QA-1 (the HUD's pick, GameClient/DrawablePick): the render object's prototype now (nullptr: none) and the sub objects hidden on it
+	const float *modelBasis(const float *basis) const { return m_data.modelBasis(basis); }
 	const RenderObjPrototype *currentModel() const { return m_model; }
 	const std::set<int> &hiddenSubObjects() const { return m_hiddenSubObjects; }
 	const AnimationStateInfo *currentAnimationState() const { return m_curAnimState; }
