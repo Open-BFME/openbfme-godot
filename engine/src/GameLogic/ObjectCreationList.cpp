@@ -432,8 +432,12 @@ void ObjectCreationList::doStuffToObj(GameLogic &logic, const OCLNugget &n, Obje
 	}
 	// RW 0x5F1D9E (SSE): the spot; ON_GROUND_ALIGNED and SEND_IT_OUT write their height into it (ebp - 0x28), the later setPosition calls see it
 	Coord3D pos{ addf32(where.x, offset.x), addf32(where.y, offset.y), addf32(where.z, offset.z) };
-	// RW 0x5F1DC5..0x5F1E36: attach to the newly created object before
+	// RW 0x5F1DC5..0x5F1E36 and BFME2 1.06 0x5F2513..0x5F2584 (game.dat VAs):
+	// both attach the nugget's ParticleSystem (+0x24) to the new object before
 	// disposition. The client resolves the template and the owner filter.
+	// BFME1 data uses RotWK rules (S-5017). Its one stock OCL particle
+	// reference resolves in FXParticleSystem.ini. An absent field emits
+	// nothing and LiveFX reports a missing template in unresolvedParticleSystems.
 	if (!n.particleSystem.empty())
 	{
 		FXEvent ev;

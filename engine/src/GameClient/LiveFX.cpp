@@ -847,8 +847,9 @@ void LiveFX::play(const Pending &pending)
 	}
 	if (e.kind == FXEvent::ATTACH_PARTICLE_SYSTEM && e.slot == OCL_PARTICLE_NO_SLOT)
 	{
-		// RW 0x5F1DDF..0x5F1E36: only a ShroudEmitter (+0x84) requires
-		// local ownership. The object supplies the transform after placement.
+		// RW 0x5F1DDF..0x5F1E36 and BFME2 1.06 0x5F252D..0x5F2584 (game.dat VAs):
+		// both check local ownership only for ShroudEmitter (+0x84), create
+		// with slaves and attach. The object supplies its transform after placement.
 		const auto *t = m_playback.particleTemplates().findTemplate(*name);
 		if (!t)
 		{
