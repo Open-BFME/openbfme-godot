@@ -149,6 +149,7 @@ static bool isMovementLoop(int mode)
 	return mode == W3D_ANIM_MODE_LOOP || mode == W3D_ANIM_MODE_LOOP_BACKWARDS || mode == W3D_ANIM_MODE_LOOP_PINGPONG;
 }
 
+// Presentation only, all editions (RotWK, BFME2 and BFME1 data mode under S-5017).
 // A formation member can retain ACCELERATE at cruising speed. Once its
 // one-shot finishes, resolve the authored gait without changing logic flags.
 const AnimationStateInfo *W3DScriptedModelDraw::cruisingState(const AnimationStateInfo *start, ModelConditionFlags flags) const
@@ -165,17 +166,26 @@ const AnimationStateInfo *W3DScriptedModelDraw::cruisingState(const AnimationSta
 	return run;
 }
 
+// Resolve pending transitions and fresh flag updates alike. An explicitly
+// armed start still owns its transition, but a pending cruising gait must
+// never reselect the completed start from the unchanged object flags.
+const AnimationStateInfo *W3DScriptedModelDraw::requestedAnimationState() const
+{
+	const auto *next = m_data.findBestAnimationState(m_pendingFlags);
+	if (m_accelerationFinished && !(m_pending && next == m_pendingTarget))
+	{
+		if (const auto *run = cruisingState(next, m_pendingFlags)) return run;
+	}
+	return next;
+}
+
 void W3DScriptedModelDraw::setModelConditionFlags(const ModelConditionFlags &flags)
 {
 	static const int accel = ModelCondition::indexOf("ACCELERATE");
 	if (!flags.test(accel)) m_accelerationFinished = false;
 	m_pendingFlags = flags; // RW 0x4BF420: rep movsd 0x13 into +0x17C, every time
 	const ModelConditionInfo *modelInfo = m_data.findBestInfo(flags);
-	const AnimationStateInfo *next = m_data.findBestAnimationState(flags);
-	if (m_accelerationFinished && !m_pending)
-	{
-		if (const auto *run = cruisingState(next, flags)) next = run;
-	}
+	const AnimationStateInfo *next = requestedAnimationState();
 	// RW 0x4BF442-0x4BF467: when a state is pending and the flags ask for that very state, the current state (the transition being
 	// played) stays; any other request clears the pending state and takes over at once.
 	if (m_pending && m_curAnimState && next == m_pendingTarget)
@@ -1133,7 +1143,7 @@ void W3DScriptedModelDraw::advance(double elapsedMsD)
 		{
 			// RW 0x4BF59B-0x4BF5D5: nothing is playing: the pending state is resolved with the pending flags; the pending flag is
 			// cleared whatever the selection did
-			if (const AnimationStateInfo *next = m_data.findBestAnimationState(m_pendingFlags))
+			if (const AnimationStateInfo *next = requestedAnimationState())
 			{
 				select(next, false);
 			}
@@ -1178,7 +1188,7 @@ void W3DScriptedModelDraw::advance(double elapsedMsD)
 			if (m_pending)
 			{
 				// RW 0x4BFA2D-0x4BFA66: the pending flags are re-resolved; the pending flag stays only when the new state re-armed it
-				if (const AnimationStateInfo *next = m_data.findBestAnimationState(m_pendingFlags))
+				if (const AnimationStateInfo *next = requestedAnimationState())
 				{
 					m_pendingTarget = nullptr;
 					select(next, false);

@@ -336,6 +336,7 @@ private:
 		bool allowContinue = false;
 	};
 
+	const AnimationStateInfo *requestedAnimationState() const;
 	const AnimationStateInfo *cruisingState(const AnimationStateInfo *start, ModelConditionFlags flags) const;
 	void applyModelState(const ModelConditionInfo *state);
 	bool select(const AnimationStateInfo *state, bool force);

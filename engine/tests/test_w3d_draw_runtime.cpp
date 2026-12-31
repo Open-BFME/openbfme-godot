@@ -286,6 +286,31 @@ TEST_CASE("draw runtime: a one-frame start advances into each authored looping g
 	}
 }
 
+TEST_CASE("draw runtime: a scripted transition into a running loop retains its target after acceleration")
+{
+	Rig r({ { "ABUNIT_ACCL", 31 }, { "ABUNIT_TRANS", 11 }, { "ABUNIT_RUN", 31 } }, std::string(kDefaultState) +
+		"AnimationState = MOVING ACCELERATE\n  StateName = START\n" + anim("ABUNIT_ACCL", "ONCE") + "End\n"
+		"AnimationState = MOVING\n  StateName = RUN\n  BeginScript\n    START_TO_RUN\n  EndScript\n" +
+		anim("ABUNIT_RUN", "LOOP") + "End\nTransitionState = TRANS_StartToRun\n" + anim("ABUNIT_TRANS", "ONCE") + "End\nEnd\n");
+	r.scripts.byText["START_TO_RUN"] = [](W3DDrawScriptApi &api) -> std::string {
+		if (api.prevAnimationState() == "START") api.setTransitionAnimState("TRANS_StartToRun");
+		return "";
+	};
+	r.start(true);
+	const auto flags = flagsOf({ "MOVING", "ACCELERATE" });
+	r.draw->setModelConditionFlags(flags);
+	r.draw->advance(1050.0);
+	REQUIRE(r.draw->pendingTarget() != nullptr);
+	CHECK(r.draw->pendingTarget()->stateName == "RUN");
+	r.draw->setModelConditionFlags(flags);
+	CHECK(r.draw->pendingStatePending());
+	CHECK(r.draw->currentAnimationState()->stateName == "TRANS_StartToRun");
+	r.draw->advance(400.0);
+	r.draw->advance(200.0);
+	CHECK_FALSE(r.draw->pendingStatePending());
+	CHECK(r.draw->track(0).clipName == "abunit_skl.ABUNIT_RUN");
+}
+
 TEST_CASE("draw runtime: the per track stepping of every animation mode (RW 0x4BF6FD-0x4BF8B4)")
 {
 	const ModelConditionFlags moving = flagsOf({ "MOVING" });
