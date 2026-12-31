@@ -337,6 +337,13 @@ bool W3DScriptedModelDraw::isIdleLike(const AnimationStateInfo &state) const
 	return !state.conditions.any() || state.shareAnimation || state.testFlag(W3D_ACF_RESTART_ANIM_WHEN_COMPLETE);
 }
 
+// S-5920 / S-7781. Distinct model states may describe the same binding.
+static bool sameAnimationBinding(const ModelConditionInfo *binding, const ModelConditionInfo *current)
+{
+	return binding && current && binding->modelNames == current->modelNames && binding->skeleton == current->skeleton &&
+		binding->modelAnimationPrefix == current->modelAnimationPrefix;
+}
+
 void W3DScriptedModelDraw::apply(const AnimationStateInfo *prevState, float fraction, bool restart)
 {
 	const AnimationStateInfo *S = m_curAnimState;
@@ -529,6 +536,40 @@ void W3DScriptedModelDraw::apply(const AnimationStateInfo *prevState, float frac
 		}
 	}
 	m_lastAnim = m_whichAnim; // RW 0x4BEC9B
+	// A missing splat clip otherwise leaves the previous loop running
+	// on the corpse. Keep the death state and its scripts, and borrow
+	// only a one-shot landing or death pose from the same model.
+	static const int dying = ModelCondition::indexOf("DYING");
+	static const int splatted = ModelCondition::indexOf("SPLATTED");
+	if (!handle && m_model && requestedInfo.mode == W3D_ANIM_MODE_ONCE &&
+		S->conditions.test(dying) && S->conditions.test(splatted))
+	{
+		static const int stunned = ModelCondition::indexOf("STUNNED");
+		for (int condition : { stunned, dying })
+		{
+			ModelConditionFlags flags;
+			flags.set(condition, true);
+			const auto *pose = m_data.findBestAnimationState(flags);
+			if (!pose || !pose->conditions.test(condition) || !sameAnimationBinding(m_data.findBestInfo(flags), m_curModelInfo)) continue;
+			for (const auto &candidate : pose->animations)
+			{
+				if (candidate.mode != W3D_ANIM_MODE_ONCE) continue;
+				const auto *clip = resolveAnimation(candidate, &resolved, &err);
+				if (clip && AsciiStringUtil::compareNoCase(clip->Get_HName(), m_model->HierarchyName) == 0)
+				{
+					handle = clip;
+					// Share the repair metadata with the movement path so
+					// fade, distance and queued blends follow the borrowed clip.
+					m_movementRepairInfo = &candidate;
+					m_movementRepairAnimation = clip;
+					stop("S-7781", "missing splat animation on " + m_curModelInfo->modelName() +
+						", using declared one-shot " + resolved + " (presentation repair)");
+					break;
+				}
+			}
+			if (handle) break;
+		}
+	}
 	if (!handle)
 	{
 		handle = repairMissingMovementAnimation(*S, &resolved);
@@ -727,11 +768,6 @@ const HAnimClass *W3DScriptedModelDraw::repairMissingMovementAnimation(const Ani
 			" (presentation repair, not retail animation parity)");
 		return animation;
 	};
-	auto sameBinding = [&](const ModelConditionInfo *binding)
-	{
-		return binding && binding->modelNames == m_curModelInfo->modelNames && binding->skeleton == m_curModelInfo->skeleton &&
-			binding->modelAnimationPrefix == m_curModelInfo->modelAnimationPrefix;
-	};
 	// Prefer the requested directional / combat cycle when the only missing piece is its hierarchy qualifier.
 	if (m_curModelInfo->skeleton.empty())
 	{
@@ -744,7 +780,7 @@ const HAnimClass *W3DScriptedModelDraw::repairMissingMovementAnimation(const Ani
 	for (const AnimationStateInfo &candidate : m_data.m_animationStates)
 	{
 		if (&candidate == &state || candidate.kind != AnimationStateInfo::KIND_NORMAL || !candidate.conditions.test(moving) ||
-			!m_pendingFlags.testForAll(candidate.conditions) || !sameBinding(m_data.findBestInfo(candidate.conditions)))
+			!m_pendingFlags.testForAll(candidate.conditions) || !sameAnimationBinding(m_data.findBestInfo(candidate.conditions), m_curModelInfo))
 		{
 			continue; // Never borrow a foot cycle for a mounted model, even if they share a hierarchy.
 		}
@@ -760,7 +796,7 @@ const HAnimClass *W3DScriptedModelDraw::repairMissingMovementAnimation(const Ani
 			if (candidate.kind != AnimationStateInfo::KIND_NORMAL || candidate.conditions.count() != 2 ||
 				!candidate.conditions.test(moving) || !candidate.conditions.test(mounted)) continue;
 			const ModelConditionInfo *binding = m_data.findBestInfo(candidate.conditions);
-			if (!sameBinding(binding) || !binding->conditions.test(mounted)) continue;
+			if (!sameAnimationBinding(binding, m_curModelInfo) || !binding->conditions.test(mounted)) continue;
 			for (const W3DAnimationInfo &info : candidate.animations)
 			{
 				if (const HAnimClass *animation = loop(info))
