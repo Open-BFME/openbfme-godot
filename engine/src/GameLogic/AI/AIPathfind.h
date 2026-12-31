@@ -1103,6 +1103,9 @@ public:
 	// RW 0x6F1584. `out` (may be null) is the count the blocker callback accumulates; `ignoreUnits` skips the unit tests.
 	bool checkDestination(const PathfindObject *obj, int cellX, int cellY, PathfindLayerEnum layer, int iRadius, bool centerInCell,
 		int *out = nullptr, bool ignoreUnits = false);
+	// RW 0x6EF3C3: no other unit stands in the unit's footprint at `pos` (its cell and layer there) or holds a ground goal in it, and every cell can be stood on
+	bool footprintFreeOfUnits(const PathfindObject &obj, const Coord3D &pos);
+	bool cellFreeOfUnits(const PathfindObject &obj, const PathfindCell &cell, bool centerInCell); // the same at a cell's point (RW 0x6EA0A1)
 	void adjustCoordToCell(int cellX, int cellY, bool centerInCell, Coord3D &pos, PathfindLayerEnum layer);
 	// lane MOVE-2: RW 0x6F0889 (reached from the horde member order through RW 0x871897), a horde member's slot destination. True with `dest` unchanged when the
 	// member's footprint at the slot passes RW 0x6EA5B2 (every cell present, not pinched, on the horde's layer, valid for the member's movement, within 10 of the
@@ -1163,8 +1166,10 @@ public:
 	// path cost (`costMultiplier`); `rawTo` is left as given (RW writes only its local copy). Null when nothing qualifies. The caller owns the result
 	Path *findClosestPath(PathfindObject *obj, const PathfindLocomotorInfo &loco, const Coord3D *from, const Coord3D *rawTo, bool blocked, float costMultiplier,
 		bool moveAllies);
-	// findPath as it was before lane PATHPERF-1 (no corridor, every block passable): AIMover::pathReachingGoal's stand-in for RW 0x6F74D0
+	// Corridor-free A* used by focused pathfinder tests; the retail straight-step detour uses findSimplePath.
 	Path *findPathWithoutCorridor(PathfindObject *obj, const PathfindLocomotorInfo &loco, const Coord3D *from, const Coord3D *to, bool *partial);
+	// RW 0x6F74D0: the detour of a unit whose straight step is refused (terrain and structures only, 200 cells; the path reaches the goal's cell or null)
+	Path *findSimplePath(PathfindObject *obj, const PathfindLocomotorInfo &loco, const Coord3D &from, const Coord3D &to);
 	// lane PATHPERF-1 (AIPathfindHierarchical.cpp): RW FindClosestHierarchicalPath 0x6F9829 -> 0x6F8601, the A* over the 16 x 16 zone blocks. True when a
 	// corridor was built: its blocks are marked passable (RW 0x6F49BC) and `adjustedTo` is the goal, or the centre of the closest block cell reached when the
 	// goal's block cannot be. False: no corridor (the caller marks every block passable)
@@ -1199,9 +1204,19 @@ public:
 	{
 		return obj ? quickDoesPathExist(*obj, from, to, &loco) : clientSafeQuickDoesPathExist(loco, from, to, nullptr);
 	}
-	// RW 0x6F2FC3: the straight line is passable for the unit (the optimiser's test)
+	// RW 0x6F2F51: the straight line is passable for the unit (computePath RW 0x6661CC, the turn-arc test RW 0x7676E4). The goals other units reserved do not count
 	bool isLinePassable(const PathfindObject *obj, unsigned acceptableSurfaces, PathfindLayerEnum layer, const Coord3D &startWorld,
-		const Coord3D &endWorld, bool blocked, bool allowPinched = false);
+		const Coord3D &endWorld, bool blocked, bool allowPinched = false)
+	{
+		return linePassable(obj, acceptableSurfaces, layer, startWorld, endWorld, blocked, allowPinched, false);
+	}
+	// RW 0x6F2FC3: the path optimiser's test (RW 0x7661A3): a cell another unit reserved as its goal blocks the line too, a line that entered extra-passable
+	// cells does not leave them, and a MACHINE passes allied units
+	bool isLinePassableForOptimize(const PathfindObject *obj, unsigned acceptableSurfaces, PathfindLayerEnum layer, const Coord3D &startWorld,
+		const Coord3D &endWorld, bool blocked)
+	{
+		return linePassable(obj, acceptableSurfaces, layer, startWorld, endWorld, blocked, false, true);
+	}
 	// RW 0x6EE5E3: the cell line between two positions meets no non-ground-layer cell (Bresenham, layer 1)
 	bool isGroundLineClear(const Coord3D &a, const Coord3D &b);
 	void clip(Coord3D *from, Coord3D *to);
@@ -1555,7 +1570,7 @@ private:
 		std::uint16_t f = 0;
 	};
 	CellMoveFacts cellMoveFacts(const PathfindObject *obj, const PathfindCheckMovement &info, const PathfindCell *c);
-	void cellCostFacts(const PathfindObject *obj, const PathfindCell *c, int i, int j, std::uint16_t &fixed8, std::vector<float> &reach);
+	void cellCostFacts(const PathfindObject *obj, const PathfindCell *c, std::uint16_t &fixed8, std::vector<PathfindObjectID> &moving);
 	struct CellFactsSlot
 	{
 		std::vector<std::uint32_t> stamp;
@@ -1578,8 +1593,8 @@ private:
 		std::uint16_t count = 0;
 	};
 	std::vector<CellCostRecord> m_cellCost;
-	std::vector<float> m_cellCostReach;
-	std::vector<float> m_cellCostScratch;
+	std::vector<PathfindObjectID> m_cellCostMoving;
+	std::vector<PathfindObjectID> m_cellCostScratch;
 	std::uint32_t m_cellCostGen = 0;
 	unsigned m_cellCostMemoGen = 0;
 	bool m_cellCostBound = false;
@@ -1680,8 +1695,9 @@ private:
 	int patchCellCost(const PathfindObject &obj, const ICoord2D *parent, const ICoord2D &cell, PathfindLayerEnum layer, int r, int n, bool skipHordePositions);
 	// RW 0x6ECFC5: the footprint of RW 0x6ED071 is centred on a cell (its size is odd)
 	bool cellCentred(const PathfindObject &obj) const;
+	static void cellPoint(int cellX, int cellY, bool centerInCell, float &x, float &y); // adjustCoordToCell's x and y
 	bool checkForAdjust(PathfindObject &obj, const PathfindLocomotorInfo &loco, bool isHuman, int cellX, int cellY, PathfindLayerEnum layer, Coord3D *dest, bool &candidate);
-	bool checkForPossible(const PathfindMovement &mv, int fromZone, bool center, const PathfindLocomotorInfo &loco, int cellX, int cellY, PathfindLayerEnum layer, Coord3D *dest, bool startingInObstacle);
+	bool checkForPossible(const PathfindMovement &mv, int fromZone, bool center, int cellX, int cellY, PathfindLayerEnum layer, Coord3D *dest, bool startingInObstacle);
 	void markClosed(PathfindCell *cell);
 	void note(const char *stop);
 
@@ -1748,6 +1764,8 @@ private:
 		std::uint32_t key = 0, gen = 0;
 		bool blocked = false;
 	};
+	bool linePassable(const PathfindObject *obj, unsigned acceptableSurfaces, PathfindLayerEnum layer, const Coord3D &startWorld, const Coord3D &endWorld, bool blocked,
+		bool allowPinched, bool forOptimize); // the line info RW 0x6EE12D and the walk RW 0x6F20D5
 	bool lineMemoFind(std::uint32_t key, bool &blocked) const;
 	void lineMemoStore(std::uint32_t key, bool blocked);
 	std::vector<LineMemoEntry> m_lineMemo;

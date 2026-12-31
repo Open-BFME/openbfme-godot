@@ -200,8 +200,11 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// pin: lane UBER-MT (docs/UBER.md; this case runs Uber: paths served in batches, scans and searches of the start of a list's pass) moves it: banner carrier
 		// hits 45 -> 31, wolf rider hits 477 -> 393, five full 1350 hits (4) and six 50s (5), the last sling hit takes 178 (1177), defeat at frame 2645 (2658). The
 		// same with 1 and 16 logic threads. Measured on main 4f046256 + the change.
-		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 31 }, { "AngmarTrollSling dealt 1350 taken 178", 1 },
-			{ "AngmarTrollSling dealt 1350 taken 1350", 5 }, { "AngmarTrollSling dealt 50 taken 50", 6 }, { "AngmarWolfRider dealt 5 taken 5", 393 } };
+		// pin: lane UBER-MT merged with main c118a8217 (#928 PATHFIND-RECT-SEARCH-UNITS: retail pathfind rect/search/units/rebuild parity combined with Uber batched
+		// pathing and start-of-pass scans/searches): banner carrier hits 31 -> 50, wolf rider hits 393 -> 502, four full 1350 hits (5) and five 50s (6), the last
+		// sling hit takes 763 (178), defeat at frame 2643 (2645). Measured on merged main c118a8217.
+		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 50 }, { "AngmarTrollSling dealt 1350 taken 763", 1 },
+			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 502 } };
 		CHECK(kinds == expected);
 	};
 	if (!saved)

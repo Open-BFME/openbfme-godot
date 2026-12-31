@@ -257,9 +257,10 @@ TEST_CASE("BACKLOG2 S-653: a dead structure that starts its rebuild sends the al
 	// pin: #207 (ClassifyWall's edge pass RW 0x936686 .. 0x936811: the wall tops' rims refuse every locomotor, the closest height layer RW 0x9362A3, every ramp stamped again newest first RW 0x935BFF; routes and the random stream move at Helm's Deep), measured once on the merged tree and at each merge point (#211, QPATH-1, SIEGEFALL-1 and TOPPLE-1 keep it): Boromir walks 17 frames (15) and stops on the same spot
 	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392) and WallHubTemplate map objects (RW 0x70EF74) shift the random spot
 	// before rebuild: Boromir walks the same 17 frames and stops at x 1144430592u (was 1144266752u), y unchanged.
-	CHECK(walked == 17);
-	CHECK(bitsOf(boromir->getPosition()->x) == 1144430592u);
-	CHECK(bitsOf(boromir->getPosition()->y) == 1167152128u);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only): cell reservation and exact retail path search change the rebuilt wall's step-off route to 8 moving frames.
+	CHECK(walked == 8);
+	CHECK(bitsOf(boromir->getPosition()->x) == 1144758272u);
+	CHECK(bitsOf(boromir->getPosition()->y) == 1167049728u);
 	CHECK(bitsOf(start.x) == 1144391642u);
 }
 
@@ -783,7 +784,8 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// unchanged, and with the pools taken out of both the old value holds): 0x1EC07283 -> 0xBF186E3B
 	// pin: the ground height and normal in the original's order and precision (RW 0x46A575 / BFME2 0x46AD6A) and standing water only above the ground (RW 0x67DAE6
 	// / BFME2 0x67D77D): 0xBF186E3B -> 0x6DF46E2D, goals and positions unchanged (with both taken out the old value holds; each alone moves it)
-	CHECK(a.hashes.back() == 0x6DF46E2Du);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only): the exact retail rebuilt path (RW 0x441C56 fast inverse sqrt) and footprint reservations change the mover's hashed node chain: 0x6DF46E2D -> 0x9B78135A (goals and 40-frame endpoint positions stay pinned).
+	CHECK(a.hashes.back() == 0x9B78135Au);
 	// every unit left the spot it stood on
 	CHECK(a.positions[0] != a.goals[0]);
 }
