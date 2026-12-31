@@ -2171,6 +2171,12 @@ func _is_local_skirmish() -> bool:
 	return _game_kind in ["skirmish", "restart"] and _start_stack.has("Skirmish.apt") and not (_wotr != null and _wotr.in_battle())
 
 
+# Campaign and tutorial restarts also call _tear_down_game("restart"), but
+# keep the previous shell stack and never consume Skirmish loading cards.
+func _can_reuse_match_cards() -> bool:
+	return _is_local_skirmish() and not _last_cards.is_empty()
+
+
 func _open_match_cards(resolved: Dictionary, restarting: bool) -> bool:
 	var load_screen_game := resolved.duplicate(true)
 	load_screen_game["online_game"] = _last_game_online # lane RANKICON-1: an online game (_hub_begin above) reads no local profile stats for its rank icons
@@ -2239,9 +2245,10 @@ func _begin_game(message: Dictionary) -> void:
 		_shell_leave_for_game()
 	_opening_view = _is_local_skirmish() and DisplayServer.get_name() != "headless"
 	_last_cards = resolved.duplicate(true)
-	if not _restart_cards_ready and not _open_match_cards(resolved, _game_kind == "restart"):
-		return
+	var preopened := _game_kind == "restart" and _restart_cards_ready
 	_restart_cards_ready = false
+	if not preopened and not _open_match_cards(resolved, _game_kind == "restart"):
+		return
 	# a few frames so the loading screen is on screen before the synchronous load starts
 	for i in 4:
 		await get_tree().process_frame
@@ -3822,6 +3829,7 @@ func _online_relay_tick(st: Dictionary) -> void:
 
 ## the running game cleared without the score screen (Restart, lane SAVE-2: a save loaded over a game): the HUD and the game's nodes go, the shell is emptied
 func _tear_down_game(why: String, clear_world: bool = true) -> void:
+	_restart_cards_ready = false
 	if is_instance_valid(_caster) and _caster.overlays != null:
 		_caster.overlays.set_clean(false)
 	_world.set_auto_advance(false)
@@ -3851,7 +3859,7 @@ func _tear_down_game(why: String, clear_world: bool = true) -> void:
 			_world.hide()
 			# The previous resolved roster is independent of the retiring
 			# simulation. Rebuild its covered lobby before the expensive reset.
-			if _start_stack.has("Skirmish.apt") and not _last_cards.is_empty():
+			if _can_reuse_match_cards():
 				_restart_cards_ready = _open_match_cards(_last_cards, true)
 				if not _restart_cards_ready:
 					return

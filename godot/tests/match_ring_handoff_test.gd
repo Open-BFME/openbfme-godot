@@ -42,12 +42,21 @@ func _initialize() -> void:
 	var war := War.new()
 	game._wotr = war
 	game._start_stack = PackedStringArray(["Skirmish.apt"])
+	game._game_kind = "skirmish"
+	check(not game._can_reuse_match_cards(), "an empty roster cannot be pre-opened")
+	game._last_cards = {"map": "previous skirmish"}
 	for kind in ["skirmish", "restart"]:
 		game._game_kind = kind
 		war.fighting = false
 		check(game._is_local_skirmish(), kind + " permits the Skirmish opening")
+		check(game._can_reuse_match_cards(), kind + " can reuse the resolved roster")
 		war.fighting = true
 		check(not game._is_local_skirmish(), kind + " excludes War of the Ring battles")
+		check(not game._can_reuse_match_cards(), kind + " excludes a strategic battle roster")
+	war.fighting = false
+	for other in ["campaign Good 1", "tutorial basic", "save", "lan", "network", "replay"]:
+		game._game_kind = other
+		check(not game._can_reuse_match_cards(), other + " ignores stale Skirmish cards")
 	game._wotr = null
 	war.free()
 	mount.bfme1 = true
