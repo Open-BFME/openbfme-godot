@@ -39,6 +39,7 @@
 #include "GameLogic/Map/TerrainTrees.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/AI/AIGroup.h"
 #include "GameLogic/Module/HeroModules.h"
 #include "GameLogic/Module/HeroAbilityModules.h"
 #include "GameLogic/Module/ActiveBody.h"
@@ -2516,6 +2517,45 @@ HeroModeSpecialAbilityUpdate::HeroModeSpecialAbilityUpdate(Thing *thing, const H
 {
 }
 
+// Enhanced only. A direct move replaces the previous destination, without
+// replacing the AI busy command that keeps the activation running.
+bool HeroModeSpecialAbilityUpdate::deferMove(const Coord3D &goal)
+{
+	if (!getObject()->logic().uber() || getObject()->getTemplate()->bfme1Data() || !isActive() || (packingState() != 1 && packingState() != 2)) return false;
+	m_moveGoal = goal;
+	m_movePending = true;
+	return true;
+}
+
+void HeroModeSpecialAbilityUpdate::finishAbility(bool ownerDying, bool aborted)
+{
+	const bool move = m_movePending && !ownerDying && !aborted;
+	m_movePending = false;
+	SpecialAbilityUpdate::finishAbility(ownerDying, aborted);
+	Object *obj = getObject();
+	if (move && obj->logic().uber() && !obj->isDestroyed() && !obj->isEffectivelyDead())
+	{
+		AIGroup group(obj->logic(), { obj->getID() });
+		AIWorld *world = obj->logic().aiWorld();
+		if (world && world->config().pathfind.planningModeEnabled)
+			group.planningMoveToPosition(m_moveGoal, false, CMD_FROM_PLAYER);
+		else
+			group.groupMoveToPosition(m_moveGoal, false, CMD_FROM_PLAYER);
+	}
+}
+
+void HeroModeSpecialAbilityUpdate::crc(StateHasher &h) const
+{
+	SpecialAbilityUpdate::crc(h);
+	if (m_movePending)
+	{
+		h.addBool(true);
+		h.addFloat(m_moveGoal.x);
+		h.addFloat(m_moveGoal.y);
+		h.addFloat(m_moveGoal.z);
+	}
+}
+
 // RW 0x8959B5
 void HeroModeSpecialAbilityUpdate::triggerAbilityEffect()
 {
@@ -2554,11 +2594,18 @@ void HeroModeSpecialAbilityUpdate::startUnpacking()
 	{
 		// RW 0x8958CD -> 0x691014 -> 0x73F6B9 -> 0x73EE52 -> 0x73D89F;
 		// BFME2 0x892241 -> 0x69091E -> 0x73DCD1 -> 0x73D46A -> 0x73BDF8.
-		// The single-bit query uses best match. A default set also enables
-		// the hero-mode model condition during unpacking, without swapping weapons.
-		WeaponSetFlags query{};
-		query[kWeaponSetHeroMode / 32] = 1u << (kWeaponSetHeroMode % 32);
-		if (FindWeaponTemplateSet(getObject()->getTemplate()->weaponTemplateSets(), query))
+		// Keep explicit matches. A neutral best match also enables the model
+		// condition during unpacking without changing weapons. Do not treat
+		// unrelated-only sets as a default, even if best match returns one.
+		// BFME1 [S-5017]: lookup unverified, retain its explicit-only check.
+		const auto *tt = getObject()->getTemplate();
+		bool eligible = w->hasWeaponSetFor(kWeaponSetHeroMode);
+		if (!eligible && !tt->bfme1Data())
+		{
+			const WeaponTemplateSet *fallback = FindWeaponTemplateSet(tt->weaponTemplateSets(), WeaponSetFlags{});
+			eligible = fallback && fallback->m_types == WeaponSetFlags{};
+		}
+		if (eligible)
 		{
 			w->setWeaponSetFlag(kWeaponSetHeroMode, true);
 		}
@@ -3263,8 +3310,15 @@ void ToggleMountedSpecialAbilityUpdate::xfer(Xfer &x)
 
 void HeroModeSpecialAbilityUpdate::xfer(Xfer &x)
 {
-	SnapshotXfer::version(x, 1, 1);
+	XferVersion v{ 1, 2 };
+	x.xferVersion(v);
 	SpecialAbilityUpdate::xfer(x);
+	if (v.current >= 2)
+	{
+		x.xferBool(&m_movePending);
+		if (m_movePending) SnapshotXfer::coord3D(x, m_moveGoal);
+	}
+	else if (x.isLoading()) m_movePending = false;
 }
 
 void LevelGrantSpecialPower::xfer(Xfer &x)
