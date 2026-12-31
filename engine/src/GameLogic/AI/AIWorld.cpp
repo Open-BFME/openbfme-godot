@@ -870,7 +870,7 @@ void AIWorld::attach()
 	m_attached = true;
 	m_logic.setAIWorld(this);
 	m_hooksToken = m_logic.addWorldHooks([this](Object &o) { objectEnteredWorld(o); }, [this](Object &o) { objectLeftWorld(o); });
-	m_hashToken = m_logic.addStateHashContributor([this](StateHasher &h) { crc(h); }, "pathfinder and AI movers");
+	m_hashToken = m_logic.addStateHashContributor([this](StateHasher &h) { crc(h); }, "pathfinder and AI movers", &m_hashRuns);
 	m_logic.installPhaseWork("pathfinderQueue", [this]() { processPathfindQueue(); });
 	m_logic.installPhaseWork("partitionAndCollision", [this]() {
 		processCollisions();
@@ -1115,6 +1115,22 @@ PathfindObject *AIWorld::findObjectByID(PathfindObjectID id) const
 unsigned AIWorld::getFrame() const
 {
 	return m_logic.getFrame();
+}
+
+// lane UBER-MT (Enhanced only): searches on the job pool read the views of any object, so none may be made or filled there. A view and its movement info last
+// as long as the object (its template never changes), so only the objects made since the last call are looked at
+void AIWorld::prepareParallelSearches() const
+{
+	AIWorld &self = const_cast<AIWorld &>(*this);
+	const PathfindObjectID end = m_logic.getNextObjectID();
+	for (PathfindObjectID id = m_searchViewsTo; id < end; ++id)
+	{
+		if (Object *o = m_logic.findObjectByID(id))
+		{
+			self.adapterFor(*o).getCrushableLevel(); // reads info()
+		}
+	}
+	m_searchViewsTo = end;
 }
 
 // lane WALL-2: RW 0x668AF8 AIUpdateInterface::notifyPathHasInvalidPortals (BFME2 WB 0xe599c0 the same body):
@@ -1603,6 +1619,13 @@ void AIWorld::processCollisions()
 					const ObjectCollide::PairFacts &fa = m_collisionFacts[(size_t)pair.first], &fb = m_collisionFacts[(size_t)pair.second];
 					const bool moverInert = (aContained || fb.container != nullptr) && (bContained || fa.container != nullptr);
 					if (moverInert && ObjectCollide::pairIsInert(fa, fb))
+					{
+						continue;
+					}
+					// lane UBER-MT: both handlers let units pass that are not enemies (RW 0x66E233; SquishCollide unless the one crushes its allies)
+					const Object &oa = *a.ai->getObject(), &ob = *b.ai->getObject();
+					const bool aHatesB = oa.getRelationship(ob) == ENEMIES, bHatesA = ob.getRelationship(oa) == ENEMIES;
+					if ((moverInert || !(aHatesB || bHatesA)) && ObjectCollide::pairIsInert(fa, fb, aHatesB, bHatesA))
 					{
 						continue;
 					}

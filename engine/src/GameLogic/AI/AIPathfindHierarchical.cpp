@@ -323,6 +323,7 @@ void Pathfinder::ensureZoneBlocks()
 {
 	if (!m_zoneManager.hasZoneBlocks())
 	{
+		++m_structVersion; // lane UBER-MT
 		m_zoneManager.rebuildZoneBlocks(gridView(), PathfindRegion{ m_extent.lo, m_extent.hi });
 	}
 }

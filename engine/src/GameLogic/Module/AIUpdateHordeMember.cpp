@@ -309,7 +309,7 @@ unsigned AIUpdateInterface::hordeMemberUpdate()
 		}
 		// RW 0x66CC42 .. 0x66CCE7: from a valid cell, a step RW 0x6F1B3E refuses drops the path, puts the member on its layer (AdjustLayer RW 0x6F0741, the call
 		// RW 0x66CCB4; lane WALL-4) and asks RW 0x6F74D0
-		if (m_world->mapReady() && m_world->pathfinder().validMovementPosition(&adapter(), locomotorInfo(), adapter().getLayer(), &start) &&
+		if (m_world->mapReady() && m_world->pathfinder().validMovementPosition(&adapter(), locomotorInfo(false), adapter().getLayer(), &start) &&
 			!m_mover->stepValid(start, target))
 		{
 			m_mover->destroyPath();
@@ -403,7 +403,7 @@ unsigned AIUpdateInterface::hordeMemberUpdate()
 		}
 	}
 	if (!(goal == AIGOAL_EXPLICIT_WITH_PATH && m_mover->path()) && m_world->mapReady() &&
-		m_world->pathfinder().validMovementPosition(&adapter(), locomotorInfo(), adapter().getLayer(), &target))
+		m_world->pathfinder().validMovementPosition(&adapter(), locomotorInfo(false), adapter().getLayer(), &target))
 	{
 		// RW 0x66D02F .. 0x66D0D7 (lane WALL-4 read it in full): TheTerrainLogic's height at the member's layer (vslot 0x1C: a wall top's, a ramp's, the terrain
 		// on the ground). Below it: up onto it (x87 fcompi). On a ramp less than 20 (RW 0xBDBC6C) above it: 9 (RW 0xC10438) lower, not below it (SSE). A ground

@@ -23,6 +23,7 @@
 #include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Module/ProjectileModules.h"
 #include "GameLogic/Object/PartitionManager.h"
+#include "GameLogic/ParallelUpdate.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/Module/HordeAIUpdate.h"
 #include "GameLogic/Module/ProjectileModules.h"
@@ -371,7 +372,33 @@ void radiusDamage(GameLogic &logic, ObjectID sourceId, const DamageNugget &nugge
 	{
 		++*unported; // the cone reads the source's position (+0x38): a sourceless arc is not ported
 	}
-	for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
+	// enhanced-only (lane UBER-MT): the list walk asks every object of the game for its distance; Enhanced asks the job pool for the registered objects that may
+	// be near and meets those, in the same order and by the same tests, then the objects the hits themselves added to the list's end. An object in the world that
+	// the partition does not hold (a projectile in flight, GameLogic::partitionEnter) is not met, as in RotWK, whose hits ask the partition
+	std::vector<Object *> selected;
+	std::size_t nextSelected = 0;
+	Object *const tail = logic.uber() ? logic.getLastObject() : nullptr;
+	if (tail)
+	{
+		logic.parallelUpdate().nearObjects(areaShape == FROM_GEOMETRY_OVERLAP ? FROM_BOUNDINGSPHERE_2D : areaShape, center, radius, selected);
+	}
+	const auto following = [&](Object *o) -> Object * {
+		if (!tail)
+		{
+			return o ? o->getNextObject() : logic.getFirstObject();
+		}
+		if (nextSelected < selected.size())
+		{
+			return selected[nextSelected++];
+		}
+		if (nextSelected == selected.size())
+		{
+			++nextSelected;
+			return tail->getNextObject();
+		}
+		return o->getNextObject();
+	};
+	for (Object *o = following(nullptr); o; o = following(o))
 	{
 		if (o->isKindOf((unsigned)k.inert) || o->isKindOf((unsigned)k.unattackable) || o->isDestroyed() || o->isEffectivelyDead() || !o->isInWorld())
 		{

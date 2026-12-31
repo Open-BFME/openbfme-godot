@@ -61,6 +61,8 @@ public:
 	// lane MOVE-2 r3 (S-1502): RW 0x870A1B, the melee part of the contain's update (RW 0x872FD8): the engaged target gone -> the melee ends (slot 0x138); else the
 	// melee behaviour's update (slot 0x14: Amoeba RW 0x9902A1, HoldGround RW 0x98B7CC) and the horde turns to face the target (or its horde)
 	void containMeleeUpdate();
+	// lane UBER-MT (Enhanced only): the reach checks of the members (RW 0x6F2956) that containMeleeUpdate will ask for, on the job pool before the list's pass
+	void prepareMelee();
 	// lane MOVE-2 r3: the melee behaviour's slot 0x34, read by the contain's slot 7 (RW 0x877D89) while the horde melees: Amoeba RW 0x98F819 hands out the member
 	// record's destination when its flag (+ 0x39) is set; HoldGround RW 0x8F8014 none (the member keeps its formation slot)
 	bool meleeDestination(ObjectID member, Coord3D &out) const;
@@ -80,6 +82,8 @@ public:
 	// 100 (edge distance) of this horde. The cache lives on the horde object in both: RW in its contain (+ 0x16C / + 0x170), the port in its HordeAIUpdate, with
 	// the same writers (setMeleeTargetID, the refresh, the end of the melee RW 0x86C0F9; lane FLEECHASE-1: the ready test RW 0x98FA8E writes none); lane DECOMP-1 closed S-586
 	bool isInCurrentMelee(Object *t);
+	// lane UBER-MT: isInCurrentMelee(t) is true by its horde test alone (never true when isInCurrentMelee is false). It fills no geometry cache, so the job pool may ask
+	bool isInCurrentMeleeWithHordeOf(const Object *t) const;
 	// slot 0x15C RW 0x86D614: a member is attacking (AI slot 0x1BC) with IS_MELEE_ATTACKING
 	bool hasMeleeAttackingMember() const;
 	unsigned long long contactRefreshes() const { return m_contactRefreshes; }
@@ -126,6 +130,15 @@ private:
 	ObjectID m_cacheTarget = 0;
 	unsigned m_cacheExpiry = 0;
 	std::vector<MemberRecord> m_records;
+	struct PreparedReach
+	{
+		ObjectID member;
+		ObjectID enemy; ///< INVALID_ID: none in reach
+	};
+	Object *reachOf(Object &member, Object &target); ///< the member's reach check: prepareMelee's answer of this frame, else made now
+	std::vector<PreparedReach> m_preparedReach;      ///< not state: used in the frame that made it
+	unsigned m_preparedFrame = 0;
+	ObjectID m_preparedTarget = 0;
 	MeleeStats m_stats;
 	unsigned long long m_contactRefreshes = 0; ///< HORDE-2: readiness refreshes by member contact
 

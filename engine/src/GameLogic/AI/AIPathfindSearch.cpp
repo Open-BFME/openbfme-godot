@@ -24,6 +24,7 @@
 
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/AI/AIPathfindLine.h"
+#include "GameLogic/AI/AIPathfindParallel.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/AI/AIPathfindStops.h"
 
@@ -1189,6 +1190,22 @@ Path *Pathfinder::findPath(PathfindObject *obj, const PathfindLocomotorInfo &loc
 	bool localPartial = false;
 	bool *p = partial ? partial : &localPartial;
 	*p = false;
+	if (m_parallel && m_parallel->waiting())
+	{
+		// lane UBER-MT (Enhanced only): solved with the rest of its batch (AIPathfindParallel.h)
+		PathfindSearchPlan call;
+		call.kind = PathfindSearchPlan::PATH;
+		call.obj = obj;
+		call.loco = loco;
+		call.from = *from;
+		call.to = *rawTo;
+		call.ignoreObstacle = m_ignoreObstacleID;
+		Path *solved = nullptr;
+		if (m_parallel->take(*this, call, p, solved))
+		{
+			return solved;
+		}
+	}
 	const bool isHuman = obj ? !obj->isComputerControlled() : true;
 	Coord3D to = *rawTo;
 	if (!quickPathForSearch(obj, loco, from, &to)) // RW 0x6FE8EE
@@ -1408,10 +1425,28 @@ Path *Pathfinder::findSimplePath(PathfindObject *obj, const PathfindLocomotorInf
 Path *Pathfinder::findClosestPath(PathfindObject *obj, const PathfindLocomotorInfo &loco, const Coord3D *from, const Coord3D *rawTo, bool blocked, float costMultiplier,
 	bool moveAllies)
 {
-	(void)moveAllies;
 	if (!obj || loco.validSurfaces == 0 || m_isMapReady == false)
 	{
 		return nullptr;
+	}
+	if (m_parallel && m_parallel->waiting())
+	{
+		// lane UBER-MT (Enhanced only), as in findPath
+		PathfindSearchPlan call;
+		call.kind = PathfindSearchPlan::CLOSEST_PATH;
+		call.obj = obj;
+		call.loco = loco;
+		call.from = *from;
+		call.to = *rawTo;
+		call.blocked = blocked;
+		call.costMultiplier = costMultiplier;
+		call.moveAllies = moveAllies;
+		call.ignoreObstacle = m_ignoreObstacleID;
+		Path *solved = nullptr;
+		if (m_parallel->take(*this, call, nullptr, solved))
+		{
+			return solved;
+		}
 	}
 	const bool isHuman = !obj->isComputerControlled();
 	m_isTunneling = false;

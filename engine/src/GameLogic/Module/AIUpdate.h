@@ -97,6 +97,7 @@ public:
 	// AIUpdateInterface::xfer RW 0x667416 holds the AI state here)
 	OBFME_MODULE_XFER(AIUpdateInterface)
 	UpdateSleepTime update() override;
+	void prefetchUpdate() const override; // lane UBER-MT
 	// lane IDLE-1 r2: every AI update class's vslot 0x30 is RW 0x851E97 (`xor eax, eax; ret`): the scheduler files it in updates[0] (phases 3 / 4), so the
 	// AI (and the horde member update RW 0x66C748) runs before the horde contains of updates[1] (tools/rw_object_model/update_phases.py)
 	SleepyUpdatePhase getUpdatePhase() const override { return PHASE_INITIAL; }
@@ -455,7 +456,10 @@ public:
 	LocomotorHost &locomotorHost() override;
 	Locomotor *locomotor() override { return m_curLocomotor; }
 	void refreshLocomotor() override { chooseGoodLocomotorFromCurrentSet(); } // RW 0x66997D: before every locomotor pass
-	PathfindLocomotorInfo locomotorInfo() const override;
+	PathfindLocomotorInfo locomotorInfo() const override { return locomotorInfo(true); }
+	// lane UBER-MT (performance): withSpeed false leaves fasterThanQuarterSpeed out, which only a path's rebuild reads (Pathfinder::makeMovement does not) and
+	// which costs the unit's speed under its modifiers
+	PathfindLocomotorInfo locomotorInfo(bool withSpeed) const;
 	unsigned frame() const override;
 	void setPosition(const Coord3D &p) override;
 	float orientation() const override;
