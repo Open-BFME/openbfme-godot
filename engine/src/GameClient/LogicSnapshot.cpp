@@ -3,6 +3,8 @@
 // LogicSnapshot (lane SMOOTH-1): see LogicSnapshot.h. Reads the completed logic state, writes only the new snapshot.
 
 #include "GameClient/LogicSnapshot.h"
+#include "GameLogic/Object/Contain/OpenContainRuntime.h"
+#include "GameLogic/Module/FlingPassengerSpecialAbilityUpdate.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 
 #include "GameClient/EndGame.h"
@@ -273,6 +275,39 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 	for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
 	{
 		list.push_back(o);
+		// RW 0x868CD7: OpenContain already assigned the rider a bone. Copy
+		// only active links, never pass a live module to the renderer.
+		const Object *carrier = o->getContainedBy();
+		// RW 0x87A7B4: HordeTransportContain::redeployOccupants puts the
+		// members on its own bones. Their immediate container is still the
+		// horde, so look up the member ID on the horde's transport.
+		if (carrier && carrier->getContain() && carrier->getContain()->getHordeContainInterface())
+		{
+			carrier = carrier->getContainedBy();
+		}
+		if (carrier && carrier->getContain())
+		{
+			if (const auto *contain = dynamic_cast<const OpenContain *>(carrier->getContain()))
+			{
+				const auto bone = contain->riderBone(o->getID());
+				if (!bone.empty())
+				{
+					auto &link = snap->riderAttachments.emplace_back(LogicSnapshot::RiderAttachment{ o->getID(), carrier->getID(), bone });
+					// Enhanced-only: render a fatal zero-velocity release from the
+					// animated bone. Do not change the warhead or the logic pose.
+					if (logic.uber())
+					{
+						const auto *fling = dynamic_cast<const FlingPassengerSpecialAbilityUpdate *>(carrier->findModule("FlingPassengerSpecialAbilityUpdate"));
+						if (fling && fling->flingData())
+						{
+							const auto &v = fling->flingData()->m_flingPassengerVelocity;
+							if (v.x == 0 && v.y == 0 && v.z == 0)
+								link.releaseGravity = -logic.settings().gravity * LOGICFRAMES_PER_SECOND * LOGICFRAMES_PER_SECOND;
+						}
+					}
+				}
+			}
+		}
 		const ThingTemplate *tt = o->getTemplate();
 		if (!tt)
 		{

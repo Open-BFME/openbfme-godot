@@ -356,7 +356,16 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 			{
 				if (ev.hasHouseColor) d->setHouseColor(ev.houseColor);
 				d->setScriptTarget(ev.scriptTarget); // lane FX-3: before the flush runs the state scripts
-				d->flushModelConditions(ev.hasWeaponTiming, ev.weaponTimingFrames);
+				// Keep the stored landing flags dirty until the visual throw hits
+				// the terrain. Starting a death blend here interrupts the flail.
+				static const int splat = ModelCondition::indexOf("SPLATTED");
+				static const int passenger = ModelCondition::indexOf("PASSENGER");
+				static const int flail = ModelCondition::indexOf("STUNNED_FLAILING");
+				const auto &flags = d->getModelConditionFlags();
+				const bool leaving = flags.test(splat) || (flags.test(passenger) && !flags.test(flail));
+				const auto flight = leaving ? m_passengerFlights.find(ev.object) : m_passengerFlights.end();
+				if (flight == m_passengerFlights.end() || flight->second.landed)
+					d->flushModelConditions(ev.hasWeaponTiming, ev.weaponTimingFrames);
 				if (!ev.deferredSubObjects.empty() || ev.hasDeferredHouseColor)
 				{
 					std::vector<Drawable::DeferredSubObject> subs;
@@ -558,10 +567,90 @@ void DrawableManager::advance(double elapsedMs)
 	advanceClientFrame(elapsedMs); // LOCAL-25: DrawablePhysics.cpp (client only)
 }
 
+void DrawableManager::syncRiderPoses(const LogicSnapshot &snapshot)
+{
+	const double now = m_clientFrame / 30.0 + m_clientClockMs / 1000.0;
+	for (auto &entry : m_passengerFlights) entry.second.held = false;
+	for (const auto &link : snapshot.riderAttachments)
+	{
+		auto *rider = findByObject(link.rider);
+		const auto *carrier = findByObject(link.carrier);
+		Coord3D point{};
+		if (rider && carrier && carrier->passengerBonePosition(link.bone, point))
+		{
+			rider->followPassengerBone(point);
+			if (link.releaseGravity > 0)
+			{
+				auto &flight = m_passengerFlights[link.rider];
+				flight.gravity = link.releaseGravity;
+				flight.sample(point, now);
+			}
+		}
+		else if (rider && carrier)
+		{
+			// A missing bone keeps the logical pose. Report once per carrier
+			// template and bone, even if the model stays active for many frames.
+			m_sink.dataDefects.try_emplace("unverified passenger bone " + link.bone + " on " + carrier->getTemplate()->getName(), 1);
+		}
+	}
+	if (m_passengerFlights.empty()) return;
+	static const int splat = ModelCondition::indexOf("SPLATTED");
+	static const int flail = ModelCondition::indexOf("STUNNED_FLAILING");
+	auto ground = [&](float x, float y) { return m_services.groundHeight(x, y, nullptr); };
+	for (auto it = m_passengerFlights.begin(); it != m_passengerFlights.end();)
+	{
+		auto &flight = it->second;
+		if (flight.held) { ++it; continue; }
+		auto *rider = findByObject(it->first);
+		const auto *rec = snapshot.find(it->first);
+		if (!rider || !rec || !rec->effectivelyDead || rec->containedBy != INVALID_ID ||
+			!rider->getModelConditionFlags().test(splat))
+		{
+			if (rider) rider->flushModelConditions(false, -1);
+			it = m_passengerFlights.erase(it);
+			continue;
+		}
+		if (!flight.released)
+		{
+			if (!flight.release(ground(flight.position.x, flight.position.y)))
+			{
+				rider->flushModelConditions(false, -1);
+				it = m_passengerFlights.erase(it);
+				continue;
+			}
+			// Keep the drawable's actual flags intact. Use its airborne
+			// animation only until contact, then play the landing once.
+			ModelConditionFlags air;
+			air.set(flail, true);
+			for (auto &entry : rider->entries())
+			{
+				const auto *draw = dynamic_cast<const W3DModelDrawModuleData *>(entry.data);
+				const auto *state = draw ? draw->findBestAnimationState(air) : nullptr;
+				if (!entry.draw || !state || !state->conditions.test(flail)) continue;
+				entry.draw->setModelConditionFlags(air);
+				entry.animated = entry.draw->needsAdvance();
+			}
+		}
+		const bool onGround = flight.landed;
+		flight.step(now, ground);
+		if (!onGround && flight.landed) rider->flushModelConditions(false, -1);
+		Coord3D point = flight.position;
+		if (flight.landed)
+		{
+			// Retain the existing corpse sink rate at the visual landing site.
+			point.z += std::min(0.0f, rec->position.z - ground(rec->position.x, rec->position.y));
+		}
+		rider->followPassengerBone(point);
+		++it;
+	}
+}
+
 void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha, bool interpolate)
 {
 	m_scriptFrame = snapshot.frame;
 	releaseOrphanGhosts(snapshot); // S-561
+	// Evaluate animated rider bones after both transforms are committed,
+	// regardless of drawable slot order or parallel pose preparation.
 	// lane COMBAT-4: RW 0x4BF2D8 (W3DModelDraw::replaceModelConditionState): a model draw with DependencySharedModelFlags hands the flags of that set to its dependent
 	// drawables (+ 0xA8, by drawable id; RW 0x67651E clearAndSet on each): Grond's MOVING / TURN_* / BACKING_UP reach its troll crew, whose pushing AnimationStates
 	// need them. INFERENCE (stop S-1791): the dependents are the drawables of the objects the container holds (its riders and crew); the writer of the list is not read
@@ -653,6 +742,7 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 				}
 			}
 		}
+		syncRiderPoses(snapshot);
 		m_animationSounds.update();
 		return;
 	}
@@ -713,8 +803,6 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 			d->applyPhysicsXform(*prep.rec, prep.pose); // LOCAL-25
 		}
 	}
-	// lane AUDIO-4: TheAnimationSoundModuleManager's client update (RW 0x83F321), after the animations advanced and the drawables moved
-	m_animationSounds.update();
 	// Wave 2 (#642): SwayClientUpdate (BFME2 0x004C923B) driven from the snapshot's breeze and client random stream. Its step is one of the 30 a second
 	// that m_curDelta is worked out for, so it is made once per client frame, as the physics step is; a picture between two keeps the last sway
 	if (!m_swayDrawables.empty() && (!m_swayStepped || m_swayClientFrame != m_clientFrame))
@@ -768,6 +856,9 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 			}
 		}
 	}
+	syncRiderPoses(snapshot);
+	// lane AUDIO-4: TheAnimationSoundModuleManager's client update (RW 0x83F321), after the animations advanced and the drawables moved
+	m_animationSounds.update();
 }
 
 void DrawableManager::updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented,

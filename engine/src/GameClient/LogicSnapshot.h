@@ -28,6 +28,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 class GameLogic;
@@ -152,6 +153,14 @@ struct PlayerView
 
 struct LogicSnapshot
 {
+	struct RiderAttachment
+	{
+		ObjectID rider;
+		ObjectID carrier;
+		std::string bone;
+		float releaseGravity = 0.0f;
+	};
+	std::vector<RiderAttachment> riderAttachments;
 	UnsignedInt frame = 0;          ///< the completed logic frame
 	bool showBehindBuildingMarkers = true; ///< lane OCCLUDE-1: TheGameLogic + 0x99 (script action 298)
 	bool showDrawableIconUI = true;        ///< LOCAL-94: TheGameLogic + 0x9A (script action 300, RW 0x7BD55C / 0x679134)

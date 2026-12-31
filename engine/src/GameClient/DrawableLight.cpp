@@ -46,6 +46,35 @@ void Drawable::syncLightHidden(const ObjectSnapshot &rec)
 // which queries the current animated pose of m_renderObj via Get_Bone_Index and Get_Bone_Transform.
 bool Drawable::boneWorldPosition(const std::string &boneName, Coord3D &outPos) const
 {
+	Coord3D p;
+	if (!scaledBonePosition(boneName, p)) return false;
+	const float c = SimMath::cosDet(getOrientation());
+	const float s = SimMath::sinDet(getOrientation());
+	const float wx = SimMath::sseSub(SimMath::sseMul(p.x, c), SimMath::sseMul(p.y, s));
+	const float wy = SimMath::sseAdd(SimMath::sseMul(p.y, c), SimMath::sseMul(p.x, s));
+	outPos = Coord3D{ getPosition()->x + wx, getPosition()->y + wy, getPosition()->z + p.z };
+	return true;
+}
+
+bool Drawable::passengerBonePosition(const std::string &boneName, Coord3D &outPos) const
+{
+	Coord3D p;
+	if (!scaledBonePosition(boneName, p)) return false;
+	// Mirror GameWorld::refresh_view: apply the same presentation transform
+	// as the rendered carrier, including pitch, roll and vertical displacement.
+	float basis[9];
+	Coord3D origin;
+	getPresentationPose(basis, origin);
+	auto component = [&](int row) {
+		const float *r = basis + 3 * row;
+		return r[0] * p.x + r[1] * p.y + r[2] * p.z;
+	};
+	outPos = Coord3D{ origin.x + component(0), origin.y + component(1), origin.z + component(2) };
+	return true;
+}
+
+bool Drawable::scaledBonePosition(const std::string &boneName, Coord3D &outPos) const
+{
 	if (boneName.empty() || AsciiStringUtil::compareNoCase(boneName, "None") == 0)
 	{
 		return false; // RW 0x73AECB: "None" (and an empty name) is no bone
@@ -97,11 +126,7 @@ bool Drawable::boneWorldPosition(const std::string &boneName, Coord3D &outPos) c
 		const float px = m.Row[0][3] * scale;
 		const float py = m.Row[1][3] * scale;
 		const float pz = m.Row[2][3] * scale;
-		const float c = SimMath::cosDet(getOrientation());
-		const float s = SimMath::sinDet(getOrientation());
-		const float wx = SimMath::sseSub(SimMath::sseMul(px, c), SimMath::sseMul(py, s));
-		const float wy = SimMath::sseAdd(SimMath::sseMul(py, c), SimMath::sseMul(px, s));
-		outPos = Coord3D{ getPosition()->x + wx, getPosition()->y + wy, getPosition()->z + pz };
+		outPos = Coord3D{ px, py, pz };
 		return true;
 	}
 	return false;

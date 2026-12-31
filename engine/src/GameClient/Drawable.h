@@ -290,6 +290,8 @@ public:
 	// lane LOCAL-28: the world position of the bone `boneName` of the first model entry that has it (RW 0x672B5B Drawable::getBonePosition: the pose of the
 	// current animation state, scaled by the instance scale and rotated by the drawable's orientation); false when no model entry has the bone
 	bool boneWorldPosition(const std::string &boneName, Coord3D &outPos) const;
+	// Passenger seats follow the full displayed basis, including physics and sway.
+	bool passengerBonePosition(const std::string &boneName, Coord3D &outPos) const;
 
 	// The render transform from the object's record in a completed logic frame's snapshot (SMOOTH-1: RenderInterpolation::retailPose, RW 0x6765B9;
 	// `interpolate` false: the record's current transform, the stepped look). Then the construction look (updateConstruction).
@@ -317,6 +319,11 @@ public:
 	void applyPhysicsXform(const ObjectSnapshot &rec, const RenderInterpolation::Pose &pose);
 	void getPresentationPose(float outBasis[9], Coord3D &outPos) const;
 	Coord3D getPresentationPosition() const;
+	void followPassengerBone(const Coord3D &point)
+	{
+		setPosition(&point);
+		if (m_hasPhysicsXform) m_presentationPosition = point;
+	}
 	bool hasPhysicsXform() const { return m_hasPhysicsXform; }
 	const PhysicsXformInfo &lastPhysicsInfo() const { return m_lastPhysicsInfo; }
 	const DrawableLocoInfo *locoInfo() const { return m_locoInfo.get(); }
@@ -431,6 +438,7 @@ public:
 	RGBColor tintColor(unsigned logicFrame) const; ///< RW 0x672F9A: what the scene adds to the lights and the ambient (RW 0x46F75A); black without a tint
 
 private:
+	bool scaledBonePosition(const std::string &boneName, Coord3D &outPos) const;
 	void addEntry(DrawServices &services, const ThingTemplate::Nugget &nugget, std::vector<std::string> &problems);
 
 	DrawServices &m_services;
