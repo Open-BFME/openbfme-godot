@@ -71,6 +71,15 @@ const std::string kObjects = man("Spearman") + man("Blademan") + man("Flagman") 
 	" Behavior = HordeContain ContainTag\n  RankInfo = RankNumber:1 UnitType:Spearman Position:X:50 Y:0 Position:X:50 Y:20\n"
 	"  BannerCarriersAllowed = PlainFlagman\n  BannerCarrierPosition = UnitType:Spearman Pos:X:10 Y:10\n  Slots = 2\n  InitialPayload = Spearman 2\n End\n"
 	" Behavior = TemporarilyDefectUpdate DefectTag\n  DefectDuration = 60000\n End\n"
+	" LocomotorSet\n  Locomotor = HordeLoco\n  Condition = SET_NORMAL\n  Speed = 50\n End\nEnd\n"
+	"Object HordeTypedBanner\n KindOf = HORDE INFANTRY SELECTABLE\n Geometry = CYLINDER\n GeometryMajorRadius = 8\n GeometryMinorRadius = 8\n GeometryHeight = 20\n"
+	" Body = ActiveBody BodyTag\n  MaxHealth = 100\n End\n Behavior = DestroyDie DieTag\n End\n"
+	" Behavior = BannerCarrierUpdate BannerTag\n  IdleSpawnRate = 2000\n  MeleeFreeUnitSpawnTime = 4000\n  DiedRespawnTime = 2000\n  MeleeFreeBannerReSpawnTime = 4000\n End\nEnd\n"
+	"Object HordeBannerHorde\n KindOf = HORDE MELEE_HORDE SELECTABLE CAN_ATTACK\n TransportSlotCount = 1\n"
+	" Geometry = BOX\n GeometryMajorRadius = 30\n GeometryMinorRadius = 45\n GeometryHeight = 20\n"
+	" Body = ImmortalBody BodyTag\n  MaxHealth = 1\n End\n Behavior = HordeAIUpdate AiTag\n End\n"
+	" Behavior = HordeContain ContainTag\n  RankInfo = RankNumber:1 UnitType:Spearman Position:X:50 Y:0 Position:X:50 Y:20\n"
+	"  BannerCarriersAllowed = HordeTypedBanner\n  BannerCarrierPosition = UnitType:Spearman Pos:X:10 Y:10\n  Slots = 2\n  InitialPayload = Spearman 2\n End\n"
 	" LocomotorSet\n  Locomotor = HordeLoco\n  Condition = SET_NORMAL\n  Speed = 50\n End\nEnd\n";
 
 struct ReplacementWorld : combattest::CombatWorld
@@ -284,14 +293,14 @@ TEST_CASE("replacement men: a banner carrier has a place of his own and what the
 	CHECK(w.freeSlots().empty());
 }
 
-TEST_CASE("replacement men: bannerCheck reports and leaves no orphan or armed countdown when combine declines")
+TEST_CASE("replacement men: bannerCheck avoids per-frame churn, orphans, and false countdowns when combine cannot join")
 {
 	ReplacementWorld w;
-	const auto countPlainFlagmen = [&]() {
+	const auto countByName = [&](const char *name) {
 		size_t n = 0;
 		for (const Object *o = w.logic->getFirstObject(); o; o = o->getNextObject())
 		{
-			if (!o->isDestroyed() && o->getTemplate()->getName() == "PlainFlagman")
+			if (!o->isDestroyed() && o->getTemplate()->getName() == name)
 			{
 				++n;
 			}
@@ -299,28 +308,35 @@ TEST_CASE("replacement men: bannerCheck reports and leaves no orphan or armed co
 		return n;
 	};
 
-	// Case 1: BannerCarriersAllowed without BannerCarrierPosition (RW 0x86D66D -> 0x876420)
+	// Case 1: BannerCarriersAllowed without BannerCarrierPosition (RW 0x86D66D -> 0x876420):
+	// preflight skips creation with zero ObjectID churn across frames
 	Object *noPos = w.unit("NoPosBannerHorde", 'A', 400, 300);
 	HordeContain &noPosContain = *dynamic_cast<HordeContain *>(noPos->getContain());
 	ExperienceTrackerTestAccess::setRank(*noPos->getExperienceTracker(), 2);
 	const size_t errorsBeforeNoPos = w.logic->report().errors.size();
+	const ObjectID idBeforeNoPos = w.unit("Spearman", 'A', 100, 100)->getID();
 	noPosContain.bannerCheck(true);
+	w.frames(5);
 	CHECK(noPosContain.bannerCarrier() == INVALID_ID);
-	CHECK(countPlainFlagmen() == 0u);
+	CHECK(countByName("PlainFlagman") == 0u);
+	CHECK(w.unit("Spearman", 'A', 120, 100)->getID() == idBeforeNoPos + 1u); // zero carriers allocated over 5 update frames
 	CHECK(w.logic->report().errors.size() == errorsBeforeNoPos + 1u);
 
-	// Case 2: combineSlotAccepts fails (defected horde whose carrier template has no TemporarilyDefectUpdate):
-	// carrier is destroyed (no free-standing orphan) and m_bannerCountdown is not armed, so ending defection spawns immediately
+	// Case 2: defected horde whose carrier template has no TemporarilyDefectUpdate (RW 0x86C854):
+	// preflight skips creation with zero ObjectID churn while defected, and ending defection spawns immediately
 	Object *plainHorde = w.unit("PlainFlagHorde", 'A', 500, 300);
 	Object *enemy = w.unit("Spearman", 'B', 700, 300);
 	HordeContain &plainContain = *dynamic_cast<HordeContain *>(plainHorde->getContain());
 	ExperienceTrackerTestAccess::setRank(*plainHorde->getExperienceTracker(), 2);
 	plainHorde->defect(enemy, false);
-	const size_t errorsBeforeDecline = w.logic->report().errors.size();
+	const size_t errorsBeforeDefected = w.logic->report().errors.size();
+	const ObjectID idBeforeDefected = w.unit("Spearman", 'A', 140, 100)->getID();
 	plainContain.bannerCheck(true);
+	w.frames(5);
 	CHECK(plainContain.bannerCarrier() == INVALID_ID);
-	CHECK(countPlainFlagmen() == 0u);
-	CHECK(w.logic->report().errors.size() == errorsBeforeDecline + 1u);
+	CHECK(countByName("PlainFlagman") == 0u);
+	CHECK(w.unit("Spearman", 'A', 160, 100)->getID() == idBeforeDefected + 1u); // zero carriers allocated while defected
+	CHECK(w.logic->report().errors.size() == errorsBeforeDefected + 1u);
 
 	// Once defection ends, the unarmed countdown allows immediate banner creation
 	plainHorde->endDefection();
@@ -328,7 +344,22 @@ TEST_CASE("replacement men: bannerCheck reports and leaves no orphan or armed co
 	Object *joined = w.byId(plainContain.bannerCarrier());
 	REQUIRE(joined);
 	CHECK(joined->getContainedBy() == plainHorde);
-	CHECK(countPlainFlagmen() == 1u);
+	CHECK(countByName("PlainFlagman") == 1u);
+
+	// Case 3: combine() declines after creation (BannerCarriersAllowed names a HORDE template):
+	// carrier is destroyed (no orphan) and a retry countdown prevents per-frame create/destroy churn
+	Object *hordeBannerHorde = w.unit("HordeBannerHorde", 'A', 600, 300);
+	HordeContain &hordeBannerContain = *dynamic_cast<HordeContain *>(hordeBannerHorde->getContain());
+	ExperienceTrackerTestAccess::setRank(*hordeBannerHorde->getExperienceTracker(), 2);
+	const size_t errorsBeforeDecline = w.logic->report().errors.size();
+	const ObjectID idBeforeDecline = w.unit("Spearman", 'A', 180, 100)->getID();
+	hordeBannerContain.bannerCheck(true);
+	w.frames(5);
+	CHECK(hordeBannerContain.bannerCarrier() == INVALID_ID);
+	CHECK(countByName("HordeTypedBanner") == 0u);
+	// Exactly 1 carrier was created+destroyed on the initial check; the armed retry countdown suppressed all 5 update frames
+	CHECK(w.unit("Spearman", 'A', 200, 100)->getID() == idBeforeDecline + 2u);
+	CHECK(w.logic->report().errors.size() == errorsBeforeDecline + 1u);
 }
 
 TEST_CASE("replacement men: a machine that leaves its horde leaves no place behind (RW 0x86C4D8)")

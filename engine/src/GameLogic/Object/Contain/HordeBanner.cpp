@@ -32,6 +32,7 @@
 #include "GameLogic/Module/ActiveBody.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/EmotionModules.h"
+#include "GameLogic/Module/HeroAbilityModules.h"
 #include "GameLogic/Module/UpgradeModule.h"
 #include "GameLogic/Module/HordeContain.h"
 #include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
@@ -69,6 +70,26 @@ bool temporarilyDefected(const Object &horde)
 {
 	static const int status = CombatNames::status("TEMPORARILY_DEFECTED"); // 0x3E
 	return horde.testStatus((unsigned)status);
+}
+
+// Preflight Object::shareDefectionWith + TemporarilyDefectUpdate::startDefection so bannerCheck does not create
+// and immediately destroy a carrier every frame while a defected horde's carrier cannot take the horde's defection.
+bool canShareDefectionWith(const Object &horde, const ThingTemplate &carrierTemplate)
+{
+	const TemporarilyDefectUpdate *const mine = TemporarilyDefectUpdate::of(const_cast<Object &>(horde));
+	if (!mine)
+	{
+		return false;
+	}
+	const Object *const dominator = horde.logic().findObjectByID(mine->dominator());
+	if (!dominator || !dominator->getTeam() || dominator->getTeam() != horde.getTeam())
+	{
+		return false;
+	}
+	const auto &nuggets = carrierTemplate.getFinalOverride()->behaviorModules().nuggets();
+	return std::any_of(nuggets.begin(), nuggets.end(), [](const ThingTemplate::Nugget &n) {
+		return dynamic_cast<const TemporarilyDefectUpdateModuleData *>(n.data.get()) != nullptr;
+	});
 }
 
 // the horde's weapon set flags 0x18 .. 0x1A (RW 0x68DEEC) are its new man's too (RW 0x691059)
@@ -551,6 +572,14 @@ void HordeContain::bannerCheck(bool force)
 		                           "' lists BannerCarriersAllowed without BannerCarrierPosition; cannot join a banner carrier (RW 0x86D66D -> 0x876420)");
 		return;
 	}
+	if (temporarilyDefected(*horde) && !canShareDefectionWith(*horde, *tt))
+	{
+		// combineSlotAccepts (RW 0x86C854) rejects an undefected carrier for a TEMPORARILY_DEFECTED horde; skip creation
+		// until defection ends rather than creating and destroying a carrier every frame.
+		horde->logic().reportError("HordeContain::bannerCheck: '" + horde->getTemplate()->getName() + "' is TEMPORARILY_DEFECTED but banner carrier '" +
+		                           tt->getName() + "' cannot share defection; deferring spawn (RW 0x86C854)");
+		return;
+	}
 	Team *const team = temporarilyDefected(*horde) ? horde->getOriginalTeam() : horde->getTeam(); // RW 0x870293
 	if (!team)
 	{
@@ -575,10 +604,20 @@ void HordeContain::bannerCheck(bool force)
 	combine(carrier, horde, true); // slot 0x74: the first BannerCarrierPosition's place, the horde's rank and modifiers
 	if (carrier->getContainedBy() != horde)
 	{
-		// combine() declined (e.g. slot-accept check failed on a defected horde whose carrier could not take defection, or a HORDE template):
-		// destroy the unjoined carrier instead of leaving a free-standing orphan on the map, and do not arm m_bannerCountdown.
+		// combine() declined for another reason (e.g. BannerCarriersAllowed[0] is a HORDE template):
+		// report once, destroy the unjoined carrier, and arm a retry countdown so HordeContain::update does not
+		// create and destroy a carrier every frame while the condition persists.
 		horde->logic().reportError("HordeContain::bannerCheck: '" + horde->getTemplate()->getName() + "' created banner carrier '" + tt->getName() +
 		                           "' but combine() declined to join it (RW 0x876481)");
+		unsigned retry = (unsigned)LOGICFRAMES_PER_SECOND;
+		if (const BannerCarrierUpdate *b = dynamic_cast<const BannerCarrierUpdate *>(carrier->findModule("BannerCarrierUpdate")))
+		{
+			if (b->data().m_meleeFreeBannerReSpawnTime != 0)
+			{
+				retry = b->data().m_meleeFreeBannerReSpawnTime;
+			}
+		}
+		m_bannerCountdown = retry;
 		horde->logic().destroyObject(carrier);
 		return;
 	}
