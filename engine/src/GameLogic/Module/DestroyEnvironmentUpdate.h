@@ -21,7 +21,7 @@
 //
 // In the retail data the only object with a RainOfFireUpdate (RainOfFire in system.ini) is commented out, in both editions: the module finds nothing
 // and sleeps from its first update. When a mod creates one, RainOfFireUpdateInterface lets this module reduce its deterministic intensity; the
-// camera-centered strike placement and weapon impacts remain the explicit stop S-7781. BFME1 has a module of this name with the same two fields; it
+// camera-centered strike placement and weapon impacts remain the explicit stop S-7782. BFME1 has a module of this name with the same two fields; it
 // runs this code, its binary was not read.
 #pragma once
 

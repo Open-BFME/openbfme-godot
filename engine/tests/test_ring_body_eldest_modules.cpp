@@ -547,11 +547,11 @@ TEST_CASE("ring/body/eldest modules: BFME1 fixture fields remain accepted for it
 	CHECK(broadcast->m_delayBetweenUpdates == 200);
 }
 
-TEST_CASE("RainOfFireUpdate reports S-7781 and keeps camera-independent weather state")
+TEST_CASE("RainOfFireUpdate reports S-7782 and keeps camera-independent weather state")
 {
 	combattest::CombatWorld w;
 	const std::vector<std::string> stops = w.logic->report().stops;
-	const auto count = std::count_if(stops.begin(), stops.end(), [](const std::string &line) { return line.find("[S-7781]") == 0; });
+	const auto count = std::count_if(stops.begin(), stops.end(), [](const std::string &line) { return line.find("[S-7782]") == 0; });
 	CHECK(count == 1);
 	CHECK(RainOfFireUpdate::stopLines().size() == 1u);
 }

@@ -687,7 +687,7 @@ void RainOfFireUpdate::xfer(Xfer &x)
 
 std::vector<std::string> RainOfFireUpdate::stopLines()
 {
-	return { "[S-7781] RainOfFireUpdate: retail strike origins read TheTacticalView and the module fires its weapon there (BFME2 entry 0x004AC296 / RW 0x008AF912); simulation does not read camera state, so DPS, ramp-up, pending drops, scale and darkness run deterministically while camera-centered strike placement and weapon impacts are skipped" };
+	return { "[S-7782] RainOfFireUpdate: retail strike origins read TheTacticalView and the module fires its weapon there (BFME2 entry 0x004AC296 / RW 0x008AF912); simulation does not read camera state, so DPS, ramp-up, pending drops, scale and darkness run deterministically while camera-centered strike placement and weapon impacts are skipped" };
 }
 
 void RainOfFireUpdate::registerClass(ModuleFactory &modules) { bindRuntime<RainOfFireUpdate, RainOfFireUpdateModuleData>(modules, "RainOfFireUpdate"); }

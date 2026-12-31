@@ -1,7 +1,7 @@
 // OpenBFME unit tests. GPL-3.0.
 // DestroyEnvironmentUpdate (RW 0x8AFEB5 / BFME2 0x8AC84B; Part the Heavens): it takes the first ENVIRONMENT object with a RainOfFireUpdate, takes its
 // deterministic scale down from StartTime on over DestructionTime and removes the object; without one it sleeps forever. Rain strike placement remains
-// under S-7781. A logic frame is 200 ms.
+// under S-7782. A logic frame is 200 ms.
 
 #include "doctest.h"
 
