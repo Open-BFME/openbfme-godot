@@ -580,13 +580,13 @@ UpdateSleepTime BezierProjectileBehavior::update()
 		if (d->m_preLandingEmotion != -1)
 		{
 			// RW 0x85F31A .. 0x85F3F0 (lane FLANK-1; BFME2 decomp BezierProjectileBehavior.cpp (update) has a relationship byte at + 0xB4 that RotWK does not read: RotWK
-			// passes the constant 7): ThePartitionManager within PreLandingEmotionRadius (+ 0xB0) of the path's end (+ 0x5C), distance type 1 (FROM_CENTER_3D), sorted near to far,
+			// passes the constant 7): ThePartitionManager within PreLandingEmotionRadius (+ 0xB0) of the path's end (+ 0x5C), distance type 1 (FROM_BOUNDINGSPHERE_2D), sorted near to far,
 			// through the filters RW 0xC11DC0 (the projectile's relationship to the object in mask 7 = allies, enemies, neutral: every object), RW 0xC10E20 (alive) and
 			// RW 0xC0F374 (the projectile's off-map flag, Object + 0x458 bit 3: never set in the port, S-920); every hit but the projectile asks its emotion tracker for
 			// PreLandingEmotion (+ 0xAC) with the projectile as the source and delay 1 (RW 0x68F383)
 			PartitionFilterFn alive([](Object &o) { return !o.isEffectivelyDead(); });
 			const PartitionHits hits =
-				logic.partition().iterateObjectsInRange(m_flightPathEnd, d->m_preLandingEmotionRadius, FROM_CENTER_3D, { &alive }, ITER_SORTED_NEAR_TO_FAR);
+				logic.partition().iterateObjectsInRange(m_flightPathEnd, d->m_preLandingEmotionRadius, FROM_BOUNDINGSPHERE_2D, { &alive }, ITER_SORTED_NEAR_TO_FAR);
 			const int relationships = d->preLandingRelationshipMask(logic.edition()); // lane BFME2MODE-0: 7 in RotWK (every object)
 			for (const PartitionHit &hit : hits)
 			{

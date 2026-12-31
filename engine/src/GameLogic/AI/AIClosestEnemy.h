@@ -15,7 +15,7 @@
 //     (4) (0xC1D630, RW 0x660F1A), stealthed and undetected (0xC0F19C, RW 0x660D2C / 0x660D71), FLEE_OFF_MAP (0xC1D6A0, RW 0x6FF651), unless NO_VISION_TEST
 //     (0x100) canSee within the range (0xC1D66C, RW 0x6612AC), the attack-moving skirmish AI filter (0xC1D678, me's AI in state 0x21), CAN_ATTACK the
 //     possible-to-attack filter (0xC0F368, RW 0x660CA4: getAbleToAttackSpecificObject(ATTACK_NEW_TARGET, it, CMD_FROM_AI) possible or after moving).
-//   * No attack priority info: ThePartitionManager's closest object (RW 0xA39090) at distance type 1 (3D centres); with CAN_ATTACK it is adjusted for a horde
+//   * No attack priority info: ThePartitionManager's closest object (RW 0xA39090) at distance type 1 (the 2D bounding circle, RW 0x700A9B pushes 1); with CAN_ATTACK it is adjusted for a horde
 //     (RW 0x68D30E). The optional filter is not used on this path.
 //   * An info: the objects in range (RW 0xA39340, type 1, unsorted; every registered object when the range is 9000 (RW 0xC1D8E0) or more, RW 0xA39420),
 //     each scored in that order (see findClosestEnemy in the .cpp: priority, horde / contain maxima, DO_NOT_PICK_ME, open gates, walls, the edge distance,

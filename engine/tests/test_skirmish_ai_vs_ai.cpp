@@ -992,11 +992,15 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 	// spawnReplacementMember random free-slot draw + upgrade hand-down RW 0x873AE3, takeOn rank-on-join RW 0x872D50) moves the AIs' fights: seed 2 stays open at
 	// 9000 (Mordor defeat at 6933 before) with an updated progress table, seed 7 ends with Men's defeat (start position 0) at 6729 (open before), seed 1234 ends
 	// with Mordor's defeat (start position 0) at 5871 (7511 before). Measured on main 6bdf7bac + the change. Engine pins, not retail values.
+	// pin: accuracy/simmath-terrain-geometry: two changes each move the AIs' play: the partition's distance types 1 and 2 (RW 0xDBDAF8 / BFME2 0xDD7EC0: the
+	// closest-enemy search, pushed at RW 0x700A9B / BFME2 0x6FF43F, measures to the target's 2D bounding circle) and the CRT's arc cosine (MSVCR71 0x7C34394E).
+	// Seed 2 stays open at 9000 with a new table, seed 7 ends with Mordor's defeat (start position 1) at 4821 (the Men's at 6729 before), seed 1234 with Mordor's
+	// defeat (start position 0) at 3311 (5871). The branch's other rules alone keep the three old games, and with all of them switched back they hold. Measured on
+	// main 51f7c283c + the change. Engine pins, not retail values.
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild/footprint parity (RW 0x6F0195 / 0x6F74D0 / 0x6FD1FE / 0x6EF3C3 / 0x441C56) moves all three 30-minute Evendim games; all three stay open at 9000 with active attacks, builds, and combat on both sides. Engine pins, not retail values.
 	// pin: accuracy/collision-manager: RotWK's collision manager (RW 0xDE4360) decides every contact: real shapes (RW 0xAD2CE0), objects without an AI, the horde
-	// objects at crates, the critter emitters' draws (RW 0x8CD297). It moves the AIs' fights: seed 2 ends with Mordor's defeat (start position 0) at 8856 (open at
-	// 9000 before) with a new table, seed 7 with Mordor's defeat (start position 1) at 7809 (the Men's at 6729), seed 1234 with Mordor's defeat (start position 0)
-	// at 3905 (5871). With the old passes switched back on the three old games hold. Engine pins, not retail values.
-	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, 0, 8856 }, Game{ "FactionMen", "FactionMordor", 7u, 1, 7809 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 3905 } })
+	// objects at crates, the critter emitters' draws (RW 0x8CD297) (re-measured on merged main c118a8217). Engine pins, not retail values.
+	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, -1, -1 }, Game{ "FactionMen", "FactionMordor", 7u, -1, -1 }, Game{ "FactionMordor", "FactionMen", 1234u, -1, -1 } })
 	{
 		INFO(g.a << " vs " << g.b << " seed " << g.seed);
 		VersusRun run;
@@ -1069,16 +1073,19 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 			// pin: #712 (measured on both sides of its merge; see above): a new table from the first window on; the game stays open at 9000
 			// pin: AttributeModifierPoolUpdate's update (see above): a new table from the first window on; the game ends with Mordor's defeat at 6933
 			// pin: fix/replacement-soldiers (see above): a new table from the first window on; the game stays open at 9000
-			// pin: accuracy/collision-manager (see above): a new table from the first window on; the game ends with Mordor's defeat at 8856
+			// pin: accuracy/simmath-terrain-geometry (see above): a new table from the first window on; the game stays open at 9000
+			// pin: PATHFIND-RECT-SEARCH-UNITS (see above): a new table from the first window on; the game stays open at 9000
+			// pin: accuracy/collision-manager (see above): a new table from the first window on merged main c118a8217; all three games stay open at 9000
 			CHECK(run.progress ==
-		"frame 1000: [0 attacks 0 built 97u/8s destroyed 7u/2s] [1 attacks 1 built 40u/7s destroyed 18u/3s]\n"
-		"frame 2000: [0 attacks 3 built 255u/11s destroyed 73u/2s] [1 attacks 2 built 115u/9s destroyed 132u/4s]\n"
-		"frame 3000: [0 attacks 5 built 351u/13s destroyed 164u/4s] [1 attacks 4 built 220u/11s destroyed 215u/7s]\n"
-		"frame 4000: [0 attacks 9 built 456u/15s destroyed 256u/4s] [1 attacks 5 built 335u/13s destroyed 345u/7s]\n"
-		"frame 5000: [0 attacks 11 built 532u/16s destroyed 299u/4s] [1 attacks 6 built 378u/18s destroyed 428u/10s]\n"
-		"frame 6000: [0 attacks 13 built 589u/17s destroyed 375u/4s] [1 attacks 7 built 416u/22s destroyed 528u/12s]\n"
-		"frame 7000: [0 attacks 15 built 636u/19s destroyed 464u/4s] [1 attacks 8 built 514u/26s destroyed 635u/15s]\n"
-		"frame 8000: [0 attacks 15 built 666u/22s destroyed 494u/4s] [1 attacks 9 built 547u/26s destroyed 659u/21s]\n");
+		"frame 1000: [0 attacks 2 built 90u/8s destroyed 22u/2s] [1 attacks 0 built 40u/6s destroyed 17u/1s]\n"
+		"frame 2000: [0 attacks 4 built 293u/11s destroyed 35u/3s] [1 attacks 3 built 115u/9s destroyed 196u/4s]\n"
+		"frame 3000: [0 attacks 5 built 356u/14s destroyed 185u/5s] [1 attacks 5 built 226u/12s destroyed 249u/7s]\n"
+		"frame 4000: [0 attacks 7 built 499u/16s destroyed 257u/6s] [1 attacks 8 built 324u/14s destroyed 415u/7s]\n"
+		"frame 5000: [0 attacks 11 built 608u/18s destroyed 378u/7s] [1 attacks 10 built 429u/15s destroyed 528u/7s]\n"
+		"frame 6000: [0 attacks 15 built 756u/21s destroyed 475u/7s] [1 attacks 13 built 550u/18s destroyed 635u/9s]\n"
+		"frame 7000: [0 attacks 18 built 833u/24s destroyed 655u/11s] [1 attacks 15 built 726u/20s destroyed 765u/10s]\n"
+		"frame 8000: [0 attacks 39 built 982u/25s destroyed 768u/11s] [1 attacks 17 built 842u/23s destroyed 924u/10s]\n"
+		"frame 9000: [0 attacks 43 built 1084u/26s destroyed 930u/11s] [1 attacks 20 built 995u/27s destroyed 985u/10s]\n");
 		}
 	}
 }

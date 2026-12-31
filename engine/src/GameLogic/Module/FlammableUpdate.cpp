@@ -667,13 +667,13 @@ UpdateSleepTime FireSpreadUpdate::update()
 	}
 	if (m_data->m_spreadTryRange != 0.0f) // RW 0x88EEB9: ucomiss, jnp on equal
 	{
-		// RW 0x88EEF1: ThePartitionManager's closest object within SpreadTryRange, distance type 2 (FROM_BOUNDINGSPHERE_2D), with the one filter RW 0xC627A0
+		// RW 0x88EEF1: ThePartitionManager's closest object within SpreadTryRange, distance type 2 (FROM_CENTER_3D), with the one filter RW 0xC627A0
 		// (RW 0x88ED46: the object has a FlammableUpdate (RW 0x68BDA5) whose RW 0x88FBE6 says it would ignite); the burning object itself fails that filter (lane MODULES-2)
 		PartitionFilterFn wouldIgnite([](Object &o) {
 			FlammableUpdate *f = findModule<FlammableUpdate>(o);
 			return f && f->wouldIgnite();
 		});
-		Object *closest = logic.partition().getClosestObject(*obj->getPosition(), m_data->m_spreadTryRange, FROM_BOUNDINGSPHERE_2D, { &wouldIgnite });
+		Object *closest = logic.partition().getClosestObject(*obj->getPosition(), m_data->m_spreadTryRange, FROM_CENTER_3D, { &wouldIgnite });
 		FlammableUpdate *best = closest ? findModule<FlammableUpdate>(*closest) : nullptr; // RW 0x88EF7F
 		if (best)
 		{

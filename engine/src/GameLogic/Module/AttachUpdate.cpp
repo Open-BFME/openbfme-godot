@@ -175,7 +175,7 @@ void AttachUpdate::tryAttach()
 		// RW 0xBE4CC8 (the ObjectFilter for the owner), RW 0xC10E20 (not effectively dead), RW 0xC1D660 (not the object itself)
 		return &o != obj && !o.isEffectivelyDead() && ObjectFilterMatch::allows(logic, m_data->m_objectFilter, o, owner);
 	});
-	Object *parent = logic.partition().getClosestObject(*obj->getPosition(), m_data->m_scanRange, FROM_CENTER_3D, { &filter });
+	Object *parent = logic.partition().getClosestObject(*obj->getPosition(), m_data->m_scanRange, FROM_BOUNDINGSPHERE_2D, { &filter });
 	if (!parent)
 	{
 		return;

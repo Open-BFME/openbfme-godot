@@ -1067,8 +1067,8 @@ void AIWorld::newMap(const PathfindTerrain &terrain)
 			structures.push_back(&a);
 		}
 	}
+	m_pathfinder->setUberLimits(m_logic.uber()); // lane PATHPERF-4: selected profile must gate map-time reservations too
 	m_pathfinder->newMap(terrain, &structures);
-	m_pathfinder->setUberLimits(m_logic.uber()); // lane PATHPERF-4
 	m_mapReady = m_pathfinder->isMapReady();
 }
 
@@ -1280,6 +1280,10 @@ void AIWorld::addObjectToPathfindMap(Object &obj)
 {
 	if (m_mapReady)
 	{
+		if (m_pathfinder->uberLimits() != m_logic.uber())
+		{
+			m_pathfinder->setUberLimits(m_logic.uber());
+		}
 		m_pathfinder->addObjectToPathfindMap(adapterFor(obj));
 	}
 }

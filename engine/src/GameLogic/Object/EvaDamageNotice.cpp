@@ -225,7 +225,7 @@ EvaDamageNotice EvaDamage::makeNotice(const GameLogic &logic, const Object &vict
 		return match;
 	});
 	OwnedBy owned(owner);
-	for (const PartitionHit &h : logic.partition().iterateObjectsInRange(*victim.getPosition(), range, FROM_BOUNDINGSPHERE_2D, { &owned, &sameEvent }, ITER_FASTEST))
+	for (const PartitionHit &h : logic.partition().iterateObjectsInRange(*victim.getPosition(), range, FROM_CENTER_3D, { &owned, &sameEvent }, ITER_FASTEST))
 	{
 		n.scan.push_back(h.object->getID());
 	}

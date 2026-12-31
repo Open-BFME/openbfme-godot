@@ -301,7 +301,7 @@ void TerrainTrees::toppleTree(Record &tree, const Coord3D &from, const Object *s
 	if (critter >= 0)
 	{
 		PartitionFilterFn kind([](Object &obj) { return obj.isKindOf((unsigned)critter); });
-		const PartitionHits hits = m_logic.partition().iterateObjectsInRange(tree.position, kCritterRadius, FROM_CENTER_3D, { &kind }, ITER_FASTEST);
+		const PartitionHits hits = m_logic.partition().iterateObjectsInRange(tree.position, kCritterRadius, FROM_BOUNDINGSPHERE_2D, { &kind }, ITER_FASTEST);
 		for (const PartitionHit &h : hits)
 		{
 			m_logic.destroyObject(h.object);
@@ -476,7 +476,7 @@ Object *TerrainTrees::makeTreeObject(const Coord3D &where)
 		static const int kSupply = ObjectTemplateInfoBuilder::kindOfIndex("SUPPLY_SOURCE");
 		PartitionFilterFn supply([](Object &o) { return kSupply >= 0 && o.isKindOf((unsigned)kSupply); });
 		PartitionFilterFn alive([](Object &o) { return !o.isEffectivelyDead(); });
-		return m_logic.partition().getClosestObject(where, kReach, FROM_CENTER_3D, { &supply, &alive });
+		return m_logic.partition().getClosestObject(where, kReach, FROM_BOUNDINGSPHERE_2D, { &supply, &alive });
 	}
 	Object *made = nullptr;
 	if (t->tmpl)

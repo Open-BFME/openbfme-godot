@@ -506,9 +506,9 @@ TEST_CASE("save4c retail T5: each block's version window (RW 0xA1F5B9's two mess
 	// play; ISMOBILE-1 and the batch's PRs keep it): the first entry the frame-50 game lacks is 470 (449 before)
 	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392), four tree stand-ins (RW 0x62F397), starting-unit settle
 	// (RW 0x629ECE), and WallHubTemplate map objects (RW 0x70EF74) move the 4-AI play; the first frame-600 partition entry the frame-50 game lacks is 544 (470 before).
-	// pin: accuracy/collision-manager: a critter emitter without an AI now touches the ruin or building it stands in and draws its FX (RW 0x8CD297), which moves
-	// the 4-AI play (with those contacts left out the first such entry is 544 again): 537 (544 before)
-	REQUIRE(lacking == 537);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild/footprint parity moves the 4-AI play; the first frame-600 partition entry the frame-50 game lacks is 516 (544 before).
+	// pin: accuracy/collision-manager: a critter emitter without an AI now touches the ruin or building it stands in and draws its FX (RW 0x8CD297), moving the 4-AI play; on merged main c118a8217 the first frame-600 partition entry the frame-50 game lacks is 533 (516 before).
+	REQUIRE(lacking == 533);
 	CHECK(loadError(early.logic(), { "obfme:Partition" }, part) == "partition: the entry of object " + std::to_string(lacking) + " has no object in the loaded game");
 	// a synthetic game (no map: no AI world, no shroud manager) saves the two blocks with their subsystem absent; a real game refuses them
 	logictest::LogicWorld w;

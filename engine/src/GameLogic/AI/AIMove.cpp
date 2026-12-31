@@ -9,7 +9,6 @@
 #include "GameLogic/SimMath.h"
 
 #include <cmath>
-#include <cstdlib>
 #include <unordered_map>
 
 namespace
@@ -849,7 +848,16 @@ Path *AIMover::pathReachingGoal(const Coord3D &from)
 	if (goalCellOnGridAndNotStart(from))
 	{
 		Coord3D start = from;
-		path = m_pf.findPathWithoutCorridor(&obj, info, &start, &m_goal, &partial); // lane PATHPERF-1: not findPath's corridor (RW 0x6F74D0 is its own search)
+		m_pf.setIgnoreObstacleID(m_ignoreObstacleId); // RW 0x6E8498: AI + 0x164 -> pathfinder + 0x48, keep the mover's ignored obstacle for this search
+		if (m_pf.uberLimits())
+		{
+			path = m_pf.findPathWithoutCorridor(&obj, info, &start, &m_goal, &partial); // enhanced-only: retain Uber's existing path search
+		}
+		else
+		{
+			path = m_pf.findSimplePath(&obj, info, start, m_goal); // RW 0x6F74D0: its own terrain-and-structures search, not findPath's corridor
+		}
+		m_pf.setIgnoreObstacleID(PATHFIND_INVALID_ID);
 	}
 	// lane HORDE-2: RW 0x6F74D0 (read with Ghidra) returns a path that REACHES the goal or nothing (no path when the goal cell is the start cell or is
 	// not passable, nothing after 200 expansions); it never hands back the partial path to the closest cell. A partial path left a horde member

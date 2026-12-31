@@ -52,22 +52,6 @@ int kindIndex(const char *name)
 {
 	return CombatNames::kindOf(name);
 }
-
-
-// GeometryIsSmall (the template's last row; RW geometry + 4)
-bool geometryIsSmall(const ThingTemplate &tt)
-{
-	bool small = false;
-	for (const ThingTemplate::GeometryEvent &e : tt.geometryEvents())
-	{
-		if (e.row == "GeometryIsSmall" && !e.tokens.empty())
-		{
-			const std::string &t = e.tokens[0];
-			small = (t == "Yes" || t == "yes" || t == "YES");
-		}
-	}
-	return small;
-}
 } // namespace
 
 ShroudManager::Cell::Cell()
@@ -951,6 +935,7 @@ ShroudManager::TemplateVision ShroudManager::templateVision(const ThingTemplate 
 	try
 	{
 		shapes = ObjectGeometry::shapesOf(tt);
+		v.small = ObjectGeometry::isSmall(tt);
 	}
 	catch (const std::exception &e)
 	{
@@ -960,7 +945,6 @@ ShroudManager::TemplateVision ShroudManager::templateVision(const ThingTemplate 
 	{
 		v.shape = shapes.back(); // INFERENCE (S-562): the record reads the object's geometry info, here the template's last shape (see S-341)
 	}
-	v.small = geometryIsSmall(tt);
 	// the slots of the eight rows in the template's row-name table, resolved once per table and checked by name at every use (a table at a reused address
 	// with another layout resolves again); the VALUES are always the template's current ones
 	enum

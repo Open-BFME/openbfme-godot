@@ -684,7 +684,8 @@ TEST_CASE("AIPOW-1: end to end: a Hard computer's wounded Aragorn uses Athelas o
 	// on which the roll passes, as PATHPERF-1's corridor did; measured on the lane's tree): 23
 	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392) and WallHubTemplate map objects (RW 0x70EF74) move the random
 	// roll in AISpecialPowerUpdate back to frame 26 (was 23; previously 26 in merge queue q28).
-	CHECK(frame == 26);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only): the corrected retail route/search changes the AI's update ordering and the exact RNG roll frame back to 23.
+	CHECK(frame == 23);
 	CHECK(AISpecialPowerUpdate::stats().executedByType[10] == 1);
 	a.advance(10); // Athelas's heal lands a few frames after the cast
 	CHECK(AISpecialPowerUpdate::healthRatio(*mine) > wounded);    // healed

@@ -1683,7 +1683,7 @@ bool SpecialAbilityUpdate::captureTarget(SpecialPowerModule *spm)
 	{
 		static const int kLinked = ObjectTemplateInfoBuilder::kindOfIndex("LINKED_TO_FLAG"); // KindOf 0x32
 		PartitionFilterFn linked([](Object &o) { return kLinked >= 0 && o.isKindOf((unsigned)kLinked); });
-		building = logic.partition().getClosestObject(*t->getPosition(), 150.0f, FROM_CENTER_3D, { &linked });
+		building = logic.partition().getClosestObject(*t->getPosition(), 150.0f, FROM_BOUNDINGSPHERE_2D, { &linked });
 		if (!building)
 		{
 			return false;
