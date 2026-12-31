@@ -325,6 +325,7 @@ private:
 	float m_sizeCoeffY = 1.0f;                        // +0x184
 	Coord3D m_target;                                 // +0x188
 	bool m_hasTarget = false;                         // +0x194
+	float m_cylinderRadius = 0.0f; // current emission radius, private to this system
 	int m_controlParticle = -1;                       // +0x19c
 	bool m_isLocalIdentity = true;                    // +0x1a0
 	bool m_isIdentity = true;                         // +0x1a1
