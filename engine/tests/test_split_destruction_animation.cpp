@@ -10,7 +10,11 @@ TEST_CASE("Draw runtime recovers only matching split one-shot destruction clips"
 	using namespace drawtest;
 	using namespace w3dsynth;
 	MemoryFileSource files;
-	files.Add("art\\w3d\\ab\\abtowersk.w3d", hierarchyChunk("ABTOWERSK",
+	bool alternate = false;
+	SUBCASE("Matching SK hierarchy") { alternate = false; }
+	SUBCASE("Other hierarchy keeps the missing clip diagnosis") { alternate = true; }
+	const char *hierarchy = alternate ? "ABTOWER_SKL" : "ABTOWERSK";
+	files.Add(alternate ? "art\\w3d\\ab\\abtower_skl.w3d" : "art\\w3d\\ab\\abtowersk.w3d", hierarchyChunk(hierarchy,
 		{ pivot("ROOTTRANSFORM", 0xFFFFFFFFu, 0, 0, 0), pivot("BASE", 0, 0, 0, 0) }));
 	SynthMesh part;
 	part.Name = "BODY";
@@ -18,7 +22,7 @@ TEST_CASE("Draw runtime recovers only matching split one-shot destruction clips"
 	part.Vertices = { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
 	part.Triangles = { 0, 1, 2 };
 	auto model = meshChunk(part);
-	append(model, hlodChunk("ABTOWER", "ABTOWERSK", { { "ABTOWER.BODY", 1 } }));
+	append(model, hlodChunk("ABTOWER", hierarchy, { { "ABTOWER.BODY", 1 } }));
 	files.Add("art\\w3d\\ab\\abtower.w3d", model);
 	files.Add("art\\w3d\\ab\\abtoweran.w3d", rawAnimChunk("ABTOWERAN", "ABTOWERSK", 31, 30, { { ANIM_CHANNEL_Z, 1, 0, 1, { 0 } } }));
 	WW3DAssetManager assets(files);
@@ -33,12 +37,14 @@ TEST_CASE("Draw runtime recovers only matching split one-shot destruction clips"
 		REQUIRE_MESSAGE(data, harness.error);
 		W3DScriptedModelDraw draw(*data, drawAssets, random);
 		draw.setModelConditionFlags(flagsOf({ condition }));
-		REQUIRE(draw.errors().size() == 1u);
+		REQUIRE(draw.errors().size() == (alternate && recover ? 2u : 1u));
 		CHECK(draw.errors().front().find(name) != std::string::npos);
+		if (alternate && recover)
+			CHECK(draw.errors().back() == "unverified split destruction animation for ABTower on hierarchy ABTOWER_SKL: no compatible MODELSK.MODELAN pair");
 		draw.advance(2000.0); // ONCE clamps at the last frame, independent of fractional playback rounding.
 		const auto frame = draw.frame();
-		REQUIRE(frame.trackCount == (recover ? 1 : 0));
-		if (recover)
+		REQUIRE(frame.trackCount == (recover && !alternate ? 1 : 0));
+		if (recover && !alternate)
 		{
 			CHECK(AsciiStringUtil::lowered(frame.tracks[0].clipName) == "abtowersk.abtoweran");
 			CHECK(frame.tracks[0].frame == 30.0f);
