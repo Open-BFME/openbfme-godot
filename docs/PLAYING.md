@@ -502,7 +502,7 @@ the keys are the original game's. In particular:
 | Ctrl held + click | force-attack a unit, building or the ground (also your own) | **OpenBFME only**: 2.01 has no force-attack, see [below](#force-attack) |
 | S | stop | same |
 | D / F / G | stances | same |
-| Space | jump to the last radar event | same key; it jumps to a mission script's radar ping and to your [pings](#ping-wheel). Other events don't feed it yet, so in a skirmish it jumps only to your pings (S-1674) |
+| Space | jump to the last radar event | same key; it jumps to where the announcer's last message happened (an attack on your units or buildings, for example), a mission script's radar ping or one of your [pings](#ping-wheel). Pressed again within 2 seconds it goes to the one before; after a minute they are forgotten |
 | \` | open the spell book (powers) | same |
 | F12 | screenshot | same |
 | Esc | the game menu (Resume, Options, Restart; LAN: Forfeit, Exit) | same |

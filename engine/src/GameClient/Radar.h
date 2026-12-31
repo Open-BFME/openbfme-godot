@@ -69,6 +69,7 @@
 #include "GameClient/HudContext.h"
 #include "GameLogic/Object/ObjectGeometry.h"
 
+class Eva;
 class ArchiveFileSystem;
 class GameLogic;
 class Object;
@@ -147,19 +148,23 @@ public:
 	// the last jump (+ 0x70). The jump (RW 0x5DCB28): nothing without events, nor in the game modes 8 / 9 (RW 0x5DC46C); now = the client clock (global 0xDE4388
 	// vslot 0x7C); while the cursor is on an event and now <= ftol(window (+ 0x90, unsigned) * 0.03f) + the last time, the cursor moves to the next event; at the
 	// end of the list, or when the window passed, it goes back to the first; the view looks at the cursor's event and the time is stored.
-	// NOT PORTED (stop S-1674): the events themselves (who creates them: attacks, EVA, scripts, the radar pings of the movie) and the window's source (+ 0x90:
-	// no writer found in the binary but a copy): the window is 0 here, so a press within the same client frame goes on, later presses start from the first event.
+	// The window, the keep time (+ 0x8C) and the merge radius (+ 0x94) are the MiscEvaData block of Eva.ini: MaxMillisecondsBeforeResettingLastJumpTo,
+	// MaxMillisecondsToKeepJumpToEvents, MinDistanceBetweenJumpToEvents (table RW 0xBF25E0, TheEva + 0x80). They are 0, and nothing expires, until an Eva with
+	// these rules is there (updateEvaPositions; BFME1's Eva.ini has none). What is left: S-1674.
 	struct Event
 	{
 		Coord3D position{ 0.0f, 0.0f, 0.0f };
+		UnsignedInt frame = 0; ///< + 0x8: the logic frame it was added
 	};
-	void addEvent(const Coord3D &position) { m_events.push_back(Event{ position }); }
+	void addEvent(const Coord3D &position) { m_events.push_back(Event{ position, m_evaFrame }); }
 	// lane BACKLOG3: TheEva's event position (RW 0x5DD1F3, the object RW 0xDE3670 whose list + 0x68 the jump RW 0x5DCB28 walks; the scripts' radar event
 	// actions call it after createEvent). A new position goes to the FRONT of the list (RW 0x75991F inserts before the first node), with the logic frame
 	// (TheGameLogic + 0x40); when the list's first position is within the merge radius (+ 0x94: squared distance below its square, three axes) that node
-	// is erased first (a cursor on it goes back to the list's head). INFERENCE (stop S-1674): no writer of + 0x94 was found, as for the window + 0x90: the
-	// radius is 0 here, so nothing merges (0 > d * d is never true)
+	// is erased first (a cursor on it goes back to the list's head)
 	void noteEvaPosition(const Coord3D &position);
+	// once per HUD update: `logicFrame` for the positions added from here on; with an Eva its rules, the positions of the events it played since the last call,
+	// and the end of TheEva's update (RW 0x5DD8ED .. 0x5DD930: the oldest positions go once frame + keep time is before the logic frame)
+	void updateEvaPositions(UnsignedInt logicFrame, Eva *eva);
 	static constexpr size_t kMaxEvaPositions = 64; ///< OpenBFME's bound of the list (not retail's, S-1674)
 	const std::vector<Event> &events() const { return m_events; }
 	// RW 0x5DCB28; `now` in client frames (30 a second)
@@ -321,14 +326,15 @@ private:
 	std::vector<Ping> m_pings;
 	unsigned m_attackStats[3] = { 0, 0, 0 }; ///< noteAttacks: calls, objects with an attack frame, of the local player
 	std::uint32_t m_noticeSeq = 0;     ///< lane BACKLOG3: the last GameLogic::RadarEventNotice applied
-	float m_evaMergeRadius = 0.0f;     ///< TheEva + 0x94 (S-1674)
+	float m_evaMergeRadius = 0.0f;     ///< TheEva + 0x94
+	UnsignedInt m_evaFrame = 0;        ///< updateEvaPositions' logic frame
 	std::map<ObjectID, UnsignedInt> m_attackSeen;
 	std::vector<Object *> m_attacked; ///< objectsAttacked' result (its storage reused)
 	mutable std::map<const ThingTemplate *, std::vector<ObjectGeometry::Shape>> m_wallShapes; ///< renderOverlay's cache (templates outlive the HUD's game) ///< the attack frame each object last reported (looked up only)
 	int m_picture[4] = { 0, 0, 0, 0 };
 	int m_eventCursor = -1;      ///< + 0x6C: -1 is the list's head (no event)
 	unsigned m_lastJump = 0;     ///< + 0x70
-	unsigned m_eventWindow = 0;  ///< + 0x90 (S-1674)
+	unsigned m_eventWindow = 0;  ///< + 0x90 (milliseconds)
 	unsigned m_clientFrame = 0;
 	double m_clockSeconds = 0.0;       ///< lane RADAR-1: render time not yet a whole client frame
 	bool m_forced = false;             ///< Radar + 0x11 (cleared by the reset RW 0x6D8E25, set by every update RW 0x6D8E41)
