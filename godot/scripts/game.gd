@@ -2518,7 +2518,10 @@ func _enter_game(rep: Dictionary) -> void:
 	if not _install_hud(rep):
 		return
 	var hold: bool = RenderingServer.get_current_rendering_driver_name() == "metal"
-	_world.set_auto_advance(not hold)
+	if hold:
+		_world.set_auto_advance(false) # until _start_after_first_frame
+	else:
+		_world.set_auto_advance(true)
 	_state = State.PLAYING
 	_games_started += 1
 	_report_shell_pictures("in game (%s)" % _game_kind) # lane CAMP-2
