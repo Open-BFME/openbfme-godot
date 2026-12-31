@@ -1077,7 +1077,9 @@ void LiveFX::replaceSystems(Drawable &d, Attached &a, const std::vector<const vo
 	{
 		if (changed[k])
 		{
+			const size_t first = a.records.size();
 			createSystems(d, k, a.records);
+			ParticleBoneFollow::orderNewTrackers(a.records, first);
 		}
 	}
 	std::stable_sort(a.records.begin(), a.records.end(), [](const ParticleBoneFollow::Record &x, const ParticleBoneFollow::Record &y) { return x.entry < y.entry; });
