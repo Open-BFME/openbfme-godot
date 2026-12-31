@@ -1121,7 +1121,7 @@
   "launcher.settings.auto_update": "Update automatically in the background",
   "launcher.settings.auto_update_note": "New versions download while the launcher is open or you play, and start with your next Play.",
   "launcher.settings.channel": "Channel",
-  "launcher.settings.channel_note": "Nightly gets a new test build twice a day; Stable gets the tested releases.",
+  "launcher.settings.channel_note": "Nightly gets a new test build twice a day (default during alpha); Stable gets milestone releases.",
   "launcher.settings.check_on_startup": "Check for updates on startup",
   "launcher.settings.check_on_startup_note": "Checks the official release version only. Mac preview updates are manual; nothing is installed.",
   "launcher.settings.desktop_resolution": "Desktop: {width:d} × {height:d}.",

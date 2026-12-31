@@ -850,6 +850,41 @@ def test_nightly_channel_name(tmp_path, server, keys):
     assert r.code == 1 and r.has("unknown channel 'bogus' (stable, nightly)"), r
 
 
+def test_alpha_launcher_defaults_and_migrates_stable_once_to_nightly(tmp_path, server, keys):
+    """Unified alpha Nightly: a v0.4.13 launcher defaults to Nightly, migrates a pre-existing saved channel="stable" once to Nightly,
+    respects a subsequent manual switch back to Stable, and honors an explicit --channel=stable on first run."""
+    server.publish("v0.4.13", release_files(tmp_path, "v0.4.13", keys["release"]))
+    server.publish("v0.4.14-nightly.261231200", release_files(tmp_path, "v0.4.14-nightly.261231200", keys["release"]))
+
+    # 1. Fresh v0.4.13 launcher (no state.cfg) defaults to Nightly and installs v0.4.14-nightly.261231200.
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    r = launch(fresh, server, keys["release"], "--launcher-version=v0.4.13", "--update")
+    assert r.code == 0 and r.has("update installed v0.4.14-nightly.261231200"), r
+
+    # 2. Existing v0.4.12 install with saved channel="stable" migrates once to preview (Nightly) on v0.4.13.
+    migrating = tmp_path / "migrating"
+    migrating.mkdir()
+    state = data(migrating) / "state.cfg"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text('[launcher]\nchannel="stable"\n', encoding="utf-8")
+    r = launch(migrating, server, keys["release"], "--launcher-version=v0.4.13", "--update")
+    assert r.code == 0 and r.has("migrated channel stable -> preview") and r.has("update installed v0.4.14-nightly.261231200"), r
+
+    # 3. Switching back to Stable after migration is persisted and never re-migrated.
+    r = launch(migrating, server, keys["release"], "--launcher-version=v0.4.13", "--channel=stable", "--update")
+    assert r.code == 0 and r.has("channel stable") and not r.has("migrated channel stable -> preview"), r
+    r = launch(migrating, server, keys["release"], "--launcher-version=v0.4.13", "--update")
+    assert r.code == 0 and r.has("newest stable release v0.4.13") and not r.has("migrated channel stable -> preview"), r
+
+    # 4. Explicit --channel=stable on the very first v0.4.13 run is honored (never overridden by migration).
+    explicit = tmp_path / "explicit"
+    explicit.mkdir()
+    r = launch(explicit, server, keys["release"], "--launcher-version=v0.4.13", "--channel=stable", "--update")
+    assert r.code == 0 and r.has("update installed v0.4.13") and not r.has("v0.4.14-nightly"), r
+    assert installed(explicit) == ["v0.4.13"]
+
+
 def test_the_nightly_key_signs_nightly_releases_only(tmp_path, server, keys):
     """RELGH-2: a key trusted for nightly releases only (--trust-nightly-key, a test build's twin of build_info.json nightly_keys): a
     nightly release it signed is installed on the nightly channel; the same key on a stable release is refused by name; and without the

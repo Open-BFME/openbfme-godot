@@ -35,7 +35,7 @@
   "launcher.settings.auto_update": "Im Hintergrund automatisch aktualisieren",
   "launcher.settings.auto_update_note": "Neue Versionen laden herunter, während der Launcher offen ist oder du spielst, und starten mit deinem nächsten Spielen.",
   "launcher.settings.channel": "Kanal",
-  "launcher.settings.channel_note": "Nightly bekommt zweimal am Tag einen neuen Testbuild; Stabil bekommt die getesteten Versionen.",
+  "launcher.settings.channel_note": "Nightly bekommt zweimal am Tag einen neuen Testbuild (Standard in der Alpha); Stabil bekommt Meilenstein-Versionen.",
   "launcher.settings.free_camera": "Freie Kamera",
   "launcher.settings.free_camera_note": "Bis auf die ganze Karte herauszoomen (nicht wie im Original).",
   "launcher.settings.language": "Sprache",
