@@ -19,7 +19,6 @@
   {"area": "Graphics", "stops": ["S-2522"], "text": "Selection rings always use the highest-detail look, whatever the detail setting."},
   {"area": "Graphics", "stops": ["S-3304"], "text": "Units, buildings and trees cast shadows, but they are not yet drawn exactly like the original's, and a building's placement preview casts none."},
   {"area": "Graphics", "stops": ["S-3402"], "text": "Graphics detail: the detail level sets the particle limit, texture quality, shadows and health bars, but the model, animation, terrain, water and shader detail settings are greyed out."},
-  {"area": "Audio", "stops": ["S-3460"], "text": "Turning a hero's autocast on or off does not play the hero's voice line."},
   {"area": "Replays and LAN", "stops": ["S-4810"], "text": "Online: everyone in a game must use this version or later. If the game's first player runs an older version, a crashed player can still freeze the game instead of being dropped when the disconnect screen's bar runs out."},
   {"area": "Replays and LAN", "stops": ["S-4811"], "text": "Online and LAN: a player still loading the map about a minute after the others have finished is treated as gone and dropped when the disconnect screen's bar runs out."}
  ]

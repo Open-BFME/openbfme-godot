@@ -152,6 +152,20 @@ InGameHud::InGameHud(Config config)
 			m_errors.push_back("unit voice: CrowdResponse.ini: " + error);
 		}
 	}
+	// the command buttons' own voices (RW 0x9407AE .. 0x940862): the whole selection is asked. BFME1's processCommandUI was not read: its buttons stay silent (S-703)
+	if (!isBfme1Data(m_config.fs))
+	{
+		m_bar->setButtonVoiceHandler([this](int voiceEvent, const CommandButton &button, int index) {
+			if (const Player *local = m_input->context().localPlayer())
+			{
+				m_voice->setLocalPlayerIndex(local->getPlayerIndex());
+			}
+			UnitVoiceResponse::Info info;
+			info.button = &button;
+			info.buttonIndex = index;
+			m_voice->pickAndPlay(m_input->ui().selected(), voiceEvent, &info);
+		});
+	}
 	m_input->setLogicMessageObserver([this](const GameMessage &msg) {
 		if (const Player *local = m_input->context().localPlayer())
 		{
@@ -291,7 +305,7 @@ bool InGameHud::boot(std::string *error)
 	m_palantirRef->setStanceHandler([this](int stance) {
 		whenHeld([this, stance]() {
 			const auto worldContext = enterContext();
-			m_bar->sendChangeStance(stance, "Palantir:stance-radial:RW_96F53C");
+			m_bar->pressStanceItem(stance);
 		});
 	});
 	m_palantirRef->setRightButtonHandler([this](int slot, bool inPalantir) { // lane AUTOCAST-1

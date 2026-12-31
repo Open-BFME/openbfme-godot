@@ -435,6 +435,8 @@ public:
 	bool canToggleFormation() const;
 	// RW 0x86C7DE (interface slot 0x58): the next template, not the current formation.
 	const ThingTemplate *alternateFormationTemplate() const;
+	// RW 0x872B69 (HordeContainInterface slot 0xEC): the formation the horde stands in now is the main one (module data + 0x1D8)
+	bool isMainFormation() const;
 	// RW 0x86C7F6 / 0x875FB2 (slots 0x60 / 0x68): the horde object keeps its id, AI, selection and transform and takes the AlternateFormation template's HordeContain;
 	// the members (and the banner carrier) move into it and walk to their new slots. Returns the new contain (this module is gone afterwards), null when nothing happened
 	HordeContain *toggleFormation();
