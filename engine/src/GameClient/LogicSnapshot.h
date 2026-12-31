@@ -31,6 +31,7 @@
 #include <vector>
 
 class GameLogic;
+struct TaintView;
 class ThingTemplate;
 struct LocomotorTemplate;
 struct EndGameView;
@@ -168,6 +169,7 @@ struct LogicSnapshot
 	// id -> index in objects, -1 when that id is absent. Built once the id sort finishes and dropped with the snapshot.
 	// find checks the stored id, so a stale slot cannot return another object's pose.
 	std::vector<int> idToIndex;
+	std::shared_ptr<const TaintView> taint; ///< null for unpainted terrain
 	std::shared_ptr<const ShroudView> shroud;   ///< null without a shroud manager
 	std::shared_ptr<const PlayerView> players;
 	std::shared_ptr<const EndGameView> endGame; ///< lane END-1: the victory state the end sequence reads (GameClient/EndGame.h)

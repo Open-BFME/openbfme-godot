@@ -92,6 +92,7 @@ public:
 	int height() const { return m_height; }
 	float cellSize() const { return m_cellSize; }
 	const Region &region() const { return m_region; }
+	std::uint64_t displayVersion() const { return m_displayVersion; }
 	bool anyNonDefault() const { return m_nonDefault > 0; } ///< the state hash's section exists only then (a game without a cast keeps its hash)
 
 	void crc(StateHasher &h) const;
@@ -124,5 +125,6 @@ private:
 	int m_height = 0;               ///< + 0x24
 	std::vector<Cell> m_cells;      ///< + 0x28
 	Visitor m_visitor;              ///< + 0x2C (client)
+	std::uint64_t m_displayVersion = 0; ///< Client snapshot invalidation only. Neither saved nor hashed.
 	int m_nonDefault = 0;           ///< OpenBFME: cells not in the constructor's state
 };

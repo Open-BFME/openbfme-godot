@@ -4,6 +4,9 @@
 #include "Common/BfmeGame.h"
 #include "GodotDevice/GodotGammaComposite.h"
 #include "GodotDevice/GodotMapTerrain.h"
+#include "GameClient/FireSetting.h"
+#include "GameEngineDevice/W3DDevice/GameClient/W3DTaintMask.h"
+#include "GameLogic/System/VisionSettings.h"
 #include "GodotDevice/GodotShaderBudget.h"
 
 #include "Common/ArchiveFileSystem.h"
@@ -270,6 +273,58 @@ void MapTerrainBuilder::_bind_methods()
 	ClassDB::bind_method(D_METHOD("build_test_patch", "spec"), &MapTerrainBuilder::build_test_patch);
 }
 
+void TerrainTaintDisplay::present(const std::shared_ptr<const TaintView> &view, const VisionSettings &settings)
+{
+	if (material.is_null() || view == shown)
+	{
+		return;
+	}
+	shown = view;
+	if (!view)
+	{
+		material->set_shader_parameter("taint_enabled", false);
+		return;
+	}
+
+	std::vector<std::uint32_t> texels;
+	int width, height;
+	W3DTaintMask::build(*view, FireSetting{}, settings.taintAlpha, texels, width, height);
+	PackedByteArray bytes;
+	bytes.resize((int64_t)texels.size() * 4);
+	auto *dst = bytes.ptrw();
+	for (int y = 0; y < height; ++y)
+	{
+		for (int x = 0; x < width; ++x)
+		{
+			auto color = texels[(size_t)y * width + x];
+			if (low && x && y && x <= view->countX && y <= view->countY)
+			{
+				// Default_L uses RGB in place of the two textures. Shroud is applied separately.
+				color = W3DTaintMask::lowTexel(x - 1, y - 1, color >> 24, settings.taintColor, settings.elvenWoodColor);
+			}
+			*dst++ = (uint8_t)(color >> 16);
+			*dst++ = (uint8_t)(color >> 8);
+			*dst++ = (uint8_t)color;
+			*dst++ = (uint8_t)(color >> 24);
+		}
+	}
+	const Ref<Image> image = Image::create_from_data(width, height, false, Image::FORMAT_RGBA8, bytes);
+	if (mask.is_null() || mask->get_width() != width || mask->get_height() != height)
+	{
+		mask = ImageTexture::create_from_image(image);
+		material->set_shader_parameter("taint_mask", mask);
+	}
+	else
+	{
+		mask->update(image);
+	}
+	// RW 0x4E2033 / 0x4E2096. Cell (0,0) begins at the corner of texel (1,1).
+	const float cell = view->cellSize;
+	material->set_shader_parameter("taint_offset", Vector2(cell - view->originX, cell - view->originY));
+	material->set_shader_parameter("taint_scale", Vector2(1.0f / (width * cell), 1.0f / (height * cell)));
+	material->set_shader_parameter("taint_enabled", true);
+}
+
 Ref<Texture2D> MapTerrainBuilder::loadTexture(RetailFileSystem &fs, const std::string &name, Array &errors, bool mipmaps)
 {
 	if (name.empty())
@@ -508,6 +563,7 @@ Node3D *MapTerrainBuilder::build_test_patch(const Dictionary &spec)
 Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const String &map_name, const Dictionary &options)
 {
 	m_report = Dictionary();
+	m_taint = {};
 	Array errors, assumptions, stops;
 	Dictionary timings;
 	m_report["errors"] = errors;
@@ -976,6 +1032,27 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 		};
 		Ref<ShaderMaterial> terrainMat = makeMat(terrainShader, TERRAIN_RENDER_PRIORITY);
 		terrainMat->set_shader_parameter("records", recordsTex);
+		if (optBool(options, "taint", false))
+		{
+			m_taint.low = !technique.normalMap;
+			if (m_taint.low)
+			{
+				m_taint.material = terrainMat;
+			}
+			else
+			{
+				// BaseHeightMap TaintLow / TaintHigh (RW 0x46C5DB / 0x46C5FC).
+				const auto land = loadTexture(rfs, "TSTaintMed.tga", errors);
+				const auto wood = loadTexture(rfs, "TSElvenMed.tga", errors);
+				if (land.is_valid() && wood.is_valid())
+				{
+					terrainMat->set_shader_parameter("taint_land", land);
+					terrainMat->set_shader_parameter("taint_wood", wood);
+					terrainMat->set_shader_parameter("taint_span", MAP_XY_FACTOR * W3DTaintMask::kBackgroundTileCells);
+					m_taint.material = terrainMat;
+				}
+			}
+		}
 
 		Node3D *terrainRoot = memnew(Node3D);
 		terrainRoot->set_name("Terrain");

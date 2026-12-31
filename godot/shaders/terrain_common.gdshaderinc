@@ -32,7 +32,7 @@
 // Filtering (lane TERRAIN-SAMPLING): the Base / Normal samplers are 8x anisotropic in retail (terrain.fxo); see atlas_gradients(). The shroud texel is the 4-bit red
 // nibble of W3DShroud's A4R4G4B4 pixel (RW 0x47266B; engine ShroudTexel.h), sampled bilinearly with clamp (ShroudSampler).
 //
-// Not wired here (reported by the builder, stop S-031): the Taint mask path (albedo = base) and the shadow-receiving variants.
+// Not wired here (reported by the builder, stop S-031): cliff-specific taint UVs and the shadow-receiving variants.
 
 // lane TERRAIN-SAMPLING: retail's BaseSampler* and NormalSampler* (terrain.fxo, Clamped and Wrapped) are MinFilter ANISOTROPIC (3), MagFilter and MipFilter LINEAR (2),
 // MaxAnisotropy 8; only the _L (low detail) samplers are linear. The anisotropic hint makes the hardware filter along the footprint's major axis; the level it
@@ -83,6 +83,15 @@ uniform float map_cell_size = 10.0;
 uniform float shroud = 1.0;
 // VIS-1: the local player's shroud, one texel per shroud cell (L8 = the red nibble times 17 of the cell's A4R4G4B4 texel, W3DShroud RW 0x47266B: GameData ClearAlpha / FogAlpha / ShroudAlpha, 0 opaque, 255 clear, x ShroudColor, kept to 4 bits),
 // over the world rectangle origin .. origin + extent (SAGE x, y); the colour is multiplied by that texel (shroud_color stays white: ShroudColor is inside the texel; stop S-567)
+uniform bool taint_enabled = false;
+uniform sampler2D taint_mask : filter_linear, repeat_disable, hint_default_white;
+uniform vec2 taint_offset;
+uniform vec2 taint_scale;
+#ifndef TERRAIN_LOW
+uniform sampler2D taint_land : filter_linear_mipmap, repeat_enable;
+uniform sampler2D taint_wood : filter_linear_mipmap, repeat_enable;
+uniform float taint_span = 1.0;
+#endif
 uniform sampler2D shroud_tex : filter_linear, repeat_disable, hint_default_white;
 uniform vec2 shroud_origin = vec2(0.0);
 uniform vec2 shroud_extent = vec2(1.0);
@@ -219,14 +228,40 @@ vec4 record_texel(int rec, int k) {
 }
 
 // One layer's lit colour in retail (gamma) space, before cloud / macro / fog.
+// terrain.fxo _Default (see W3DTaintMask.h). Factor mask.rgb * mix(base, tile, d)
+// once per fragment, then apply to each layer before lighting in retail colour space.
+void terrain_taint(out vec3 multiplier, out vec3 addition) {
+	multiplier = vec3(1.0);
+	addition = vec3(0.0);
+	if (taint_enabled) {
+		vec4 paint = texture(taint_mask, (v_wfx_pos.xy + taint_offset) * taint_scale);
+		multiplier = paint.rgb;
+#ifndef TERRAIN_LOW
+		// RW 0x514628 / BFME2 0x001149EB. World coordinates stay continuous across chunks.
+		vec2 tile = (v_wfx_pos.xy + vec2(map_border_width)) / taint_span;
+		tile.y = 1.0 - tile.y;
+		vec2 gx = dFdx(tile);
+		vec2 gy = dFdy(tile);
+		// Leave unpainted cells (byte 128) unchanged and skip their tile reads.
+		if (abs(paint.a - 128.0 / 255.0) > 0.00001) {
+			float d = 2.0 * abs(paint.a - 0.5);
+			vec3 color = paint.a <= 0.5 ? textureGrad(taint_land, tile, gx, gy).rgb : textureGrad(taint_wood, tile, gx, gy).rgb;
+			multiplier *= 1.0 - d;
+			addition = paint.rgb * color * d;
+		}
+#endif
+	}
+}
+
 // terrain_low.gdshader (#define TERRAIN_LOW) draws retail GameLOD.ini Low's terrain: no normal map (flat, up-facing normals, no
 // specular). A separate shader variant, not a uniform branch: the branch itself measured about 1 ms of the default picture's opaque pass.
-vec3 shade_layer(vec2 uv_unwrapped, vec4 rect, vec4 vcol, vec2 gx, vec2 gy) {
+vec3 shade_layer(vec2 uv_unwrapped, vec4 rect, vec4 vcol, vec2 gx, vec2 gy, vec3 multiplier, vec3 addition) {
 	vec2 uv = wrap_into_class(rect, uv_unwrapped);
 	vec3 albedo = textureGrad(base_atlas, uv, gx, gy).rgb;
 	if (debug_mode == 7) {
 		return albedo;
 	}
+	albedo = albedo * multiplier + addition;
 	vec3 lit;
 #ifndef TERRAIN_LOW
 	vec4 nm = textureGrad(normal_atlas, uv, gx, gy);
@@ -262,7 +297,9 @@ vec3 terrain_output(vec2 uv0, vec4 vcol) {
 	vec2 p = v_local;
 	vec2 g0x, g0y;
 	atlas_gradients(uv0, g0x, g0y);
-	vec3 comp = shade_layer(uv0, v_wrap, vcol, g0x, g0y);
+	vec3 multiplier, addition;
+	terrain_taint(multiplier, addition);
+	vec3 comp = shade_layer(uv0, v_wrap, vcol, g0x, g0y, multiplier, addition);
 	// lane GPUPERF-4: only a cell with blend layers reads its record (9 RGBA32F texels; most cells have none), and only the texels of the layers it has.
 	// v_rec and the record's flags are the same for every pixel of a triangle, so of every 2x2 pixel quad the GPU shades (a quad belongs to one
 	// triangle): the branches are uniform within each quad and the UV derivatives inside them (atlas_gradients) are those the unconditional fetches gave.
@@ -277,7 +314,7 @@ vec3 terrain_output(vec2 uv0, vec4 vcol) {
 			float alpha1 = interp_float(record_texel(rec, 2), flags.x > 0.5, p);
 			vec2 g1x, g1y;
 			atlas_gradients(uv1, g1x, g1y);
-			comp = mix(comp, shade_layer(uv1, record_texel(rec, 3), vcol, g1x, g1y), alpha1);
+			comp = mix(comp, shade_layer(uv1, record_texel(rec, 3), vcol, g1x, g1y, multiplier, addition), alpha1);
 		}
 		if (flags.w > 0.5) {
 			vec4 b1 = record_texel(rec, 4);
@@ -286,7 +323,7 @@ vec3 terrain_output(vec2 uv0, vec4 vcol) {
 			float alpha2 = interp_float(record_texel(rec, 6), flags.y > 0.5, p);
 			vec2 g2x, g2y;
 			atlas_gradients(uv2, g2x, g2y);
-			comp = mix(comp, shade_layer(uv2, record_texel(rec, 7), vcol, g2x, g2y), alpha2);
+			comp = mix(comp, shade_layer(uv2, record_texel(rec, 7), vcol, g2x, g2y, multiplier, addition), alpha2);
 		}
 	}
 	if (debug_mode == 4) { return vec3(fract(uv0 * 16.0), 0.0); }

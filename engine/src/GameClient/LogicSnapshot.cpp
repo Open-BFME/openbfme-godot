@@ -3,6 +3,7 @@
 // LogicSnapshot (lane SMOOTH-1): see LogicSnapshot.h. Reads the completed logic state, writes only the new snapshot.
 
 #include "GameClient/LogicSnapshot.h"
+#include "GameClient/TerrainTaintView.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 
 #include "GameClient/EndGame.h"
@@ -136,6 +137,7 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 	snap->globalWeather = logic.weather().weather(); // lane WEATHER-1: TheGlobalWeatherSystem + 0x10, what the client weather reads (WeatherClient)
 	snap->hashed = hashed;
 	snap->stateHash = stateHash;
+	snap->taint = captureTerrainTaint(logic.taint(), previous ? previous->taint : nullptr);
 	// the local player's shroud (merge with VIS-1): a new copy when its version moved
 	ShroudManager *sm = logic.shroud();
 	const Player *local = logic.players().getLocalPlayer();

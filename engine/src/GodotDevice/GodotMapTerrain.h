@@ -11,16 +11,34 @@
 
 #pragma once
 
+#include <godot_cpp/classes/image_texture.hpp>
+#include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/string.hpp>
 
+#include <memory>
 #include <map>
 #include <string>
 
+struct TaintView;
+struct VisionSettings;
+
 namespace godot
 {
+
+// One terrain material shared by all chunks. Only the game (not menu previews)
+// presents a changing terrain mask, independently of fog of war.
+struct TerrainTaintDisplay
+{
+	Ref<ShaderMaterial> material;
+	Ref<ImageTexture> mask;
+	std::shared_ptr<const TaintView> shown;
+	bool low = false;
+
+	void present(const std::shared_ptr<const TaintView> &view, const VisionSettings &settings);
+};
 
 class RetailFileSystem;
 class ImageTexture;
@@ -39,6 +57,8 @@ public:
 	//   user_map: bool (default false; lane MOD-5) the map is in the user maps folder (RetailFileSystem::get_user_map_folder), not the archives
 	Node3D *build_map(const Ref<RetailFileSystem> &fs, const String &map_name, const Dictionary &options);
 
+	TerrainTaintDisplay taintDisplay() const { return m_taint; }
+
 	// { map, errors: [..], stops: [..], assumptions: [..], timings_ms: {..}, map_info: {..}, atlas: {..},
 	//   mesh: {..}, water: {..}, rivers: {..}, roads: {..}, objects: {..}, camera: {..} }
 	Dictionary get_report() const { return m_report; }
@@ -54,6 +74,7 @@ protected:
 	static void _bind_methods();
 
 private:
+	TerrainTaintDisplay m_taint;
 	Ref<Texture2D> loadTexture(RetailFileSystem &fs, const std::string &name, Array &errors, bool mipmaps = true);
 
 	Dictionary m_report;

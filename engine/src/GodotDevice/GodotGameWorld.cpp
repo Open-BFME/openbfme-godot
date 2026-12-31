@@ -845,6 +845,7 @@ void GameWorld::clear_scene(const Callable &restartFrame)
 			lastDraw = nowMs();
 		}
 	};
+	m_terrainTaint = {};
 	m_endGame.reset(); // lane END-1: the end sequence of the game that goes
 	m_endGameRequests.clear();
 	m_endGameFrame = 0;
@@ -1504,9 +1505,11 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		{
 			terrainOptions["fog"] = true; // lane WEATHER-1: the map's hardware fog as retail draws it (the free camera's extra distance is w3d_fog_shift, PLAY-1); {"fog": false} turns it off
 		}
+		terrainOptions["taint"] = m_game->visionSettings().taintOn;
 		terrainOptions["maps_folder"] = toGodot(m_game->report().mapsFolder); // a user map's folder (issue #627)
 		Node3D *terrain = terrainBuilder->build_map(m_fs, map_name, terrainOptions);
 		const Dictionary trep = terrainBuilder->get_report();
+		m_terrainTaint = terrainBuilder->taintDisplay();
 		report["terrain_timings_ms"] = trep.get("timings_ms", Dictionary());
 		// the terrain builder's own report (the map viewer prints the same "texture not found: SkyEnv.tga": no such file in the archives, RENDER-1's): kept in the
 		// report under terrain_errors and not counted as a failure of the start unless no terrain was built
@@ -6981,6 +6984,10 @@ void GameWorld::refresh_shroud(bool force, double dtMs)
 	// SMOOTH-1 (merge with VIS-1): the local player's shroud from the presented snapshot's view, rebuilt when its version moved (the shroud manager is
 	// the logic worker's: it is never read here)
 	const std::shared_ptr<const LogicSnapshot> presented = m_game->presentedSnapshot();
+	if (presented)
+	{
+		m_terrainTaint.present(presented->taint, m_game->visionSettings());
+	}
 	const ShroudView *view = presented ? presented->shroud.get() : nullptr;
 	if (!view)
 	{

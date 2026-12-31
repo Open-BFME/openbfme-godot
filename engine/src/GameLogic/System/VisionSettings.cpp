@@ -31,6 +31,9 @@ struct State
 	float cellSize = 0.0f;
 	unsigned unlook = 30;
 	RGBColor color{ 0.0f, 0.0f, 0.0f };
+	bool taintOn = false;
+	std::uint8_t taintAlpha = 0;
+	RGBColor taintColor{}, elvenWoodColor{};
 	std::uint8_t clearAlpha = 255, fogAlpha = 127, shroudAlpha = 0;
 	float stealth = 0.0f;
 	bool useShroud = false;
@@ -111,6 +114,10 @@ FieldParse kGameData[] = {
 	{ "ShroudColor", parseNoting<INI::parseRGBColor>, SEEN_DATA(SEEN_COLOR), VS_OFF(color) },
 	{ "ClearAlpha", INI::parseUnsignedByte, nullptr, VS_OFF(clearAlpha) },
 	{ "FogAlpha", parseNoting<INI::parseUnsignedByte>, SEEN_DATA(SEEN_FOG), VS_OFF(fogAlpha) },
+	{ "TaintOn", INI::parseBool, nullptr, VS_OFF(taintOn) },
+	{ "TaintAlpha", INI::parseUnsignedByte, nullptr, VS_OFF(taintAlpha) },
+	{ "TaintColor", INI::parseRGBColor, nullptr, VS_OFF(taintColor) },
+	{ "ElvenWoodColor", INI::parseRGBColor, nullptr, VS_OFF(elvenWoodColor) },
 	{ "ShroudAlpha", parseNoting<INI::parseUnsignedByte>, SEEN_DATA(SEEN_SHROUD), VS_OFF(shroudAlpha) },
 	{ "StealthFriendlyOpacity", parseNoting<INI::parsePercentToReal>, SEEN_DATA(SEEN_STEALTH), VS_OFF(stealth) },
 	{ nullptr, skipField, nullptr, 0 }
@@ -207,6 +214,10 @@ bool finish(const State &s, VisionSettings &out, std::string *error)
 	out.clearAlpha = s.clearAlpha;
 	out.fogAlpha = s.fogAlpha;
 	out.shroudAlpha = s.shroudAlpha;
+	out.taintOn = s.taintOn;
+	out.taintAlpha = s.taintAlpha;
+	out.taintColor = s.taintColor;
+	out.elvenWoodColor = s.elvenWoodColor;
 	out.stealthFriendlyOpacity = s.stealth;
 	out.useShroud = s.useShroud;
 	out.showRandomPlayerTemplate = s.showRandomPlayerTemplate;
