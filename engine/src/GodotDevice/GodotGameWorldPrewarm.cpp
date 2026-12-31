@@ -331,11 +331,21 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 				{
 					if (name.empty() || AsciiStringUtil::compareNoCase(name, "None") == 0) continue;
 					const auto model = AsciiStringUtil::lowered(name);
-					buildings.emplace(prewarmJobKey(model, state->textures, color), PrewarmJob{ model, state->textures, color });
+					const std::string lighting = current_profile() == SimulationProfile::Uber
+						? ConstructionLighting::settledModel(*draw, state) : std::string();
+					buildings.emplace(prewarmJobKey(model, state->textures, color) + ConstructionLighting::suffix(lighting),
+						PrewarmJob{ model, state->textures, color, lighting });
 				}
 			};
 			ModelConditionFlags flags;
 			addState(draw->findBestInfo(flags));
+			static const int initialBit = ModelCondition::indexOf("JUST_BUILT");
+			if (initialBit >= 0 && current_profile() == SimulationProfile::Uber)
+			{
+				ModelConditionFlags initial;
+				initial.set((size_t)initialBit, true);
+				addState(draw->findBestInfo(initial));
+			}
 			static const int buildingBit = ModelCondition::indexOf("ACTIVELY_BEING_CONSTRUCTED");
 			if (buildingBit >= 0)
 			{
@@ -456,9 +466,9 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 					const auto *special = power->getSpecialPowerTemplate();
 					const auto &required = special->getRequiredSciences();
 					const bool localCast = offersPower(bar, special);
-					if (!localCast && (required.empty() || !std::all_of(required.begin(), required.end(), [&](ScienceType st) {
+					if (!localCast && !std::all_of(required.begin(), required.end(), [&](ScienceType st) {
 						return science.hasScience(st) || science.isCapableOfPurchasingScience(st);
-					}))) continue;
+					})) continue;
 					// WeatherFamilySpecialPower::seedArea uses a separate creation list
 					// and a centre effect, neither supplied by OCLSpecialPower.
 					if (localCast && m_fxPlayer)
@@ -872,7 +882,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	{
 		if (work) work(processed++, total);
 		const auto &job = entry.second;
-		if (!m_dynamicModels.count(entry.first) && warmVariant(dyn, job.model, job.swaps, job.color, m_dynamicModels))
+		if (!m_dynamicModels.count(entry.first) && warmVariant(dyn, job.model, job.swaps, job.color, m_dynamicModels, job.lighting))
 		{
 			++buildingModels;
 		}

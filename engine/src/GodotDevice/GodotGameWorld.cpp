@@ -1657,7 +1657,8 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		// Draw prepared FX and local summon activations behind the cover. The shell
 		// submits the actual opening view after this report returns.
 		warmed = warm_shaders(*dyn, [&](size_t, size_t) {
-			if (weighted) present(97, "Preparing effects", true);
+			// The loading UI exempts this stage from its 50 ms redraw throttle.
+			if (weighted) present(97, "Preparing shaders", true);
 			else RenderingServer::get_singleton()->force_draw(true, 0.0);
 		}, loadStartMs, true);
 		warmed["deferred"] = "remaining non-opening pipelines on first use";
