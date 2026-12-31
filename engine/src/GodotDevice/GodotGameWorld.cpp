@@ -1654,9 +1654,9 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		// Preserve shader owners across restarts without building speculative dummy draws.
 		for (const auto &owner : dyn->shader_owners()) m_sessionShaders.insert(owner);
 		m_warmModels.clear();
-		warmed["ms"] = 0.0;
-		warmed["count"] = 0;
-		warmed["left"] = 0;
+		// The shell submits the covered draw after this report returns. There
+		// is no inventory of pipelines that might be needed later in play.
+		warmed["deferred"] = "non-opening pipelines on first use";
 		warmed["opening_view"] = true;
 	}
 	else
@@ -1675,7 +1675,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		}, loadStartMs);
 	}
 	report["shader_warmup"] = warmed;
-	timings["shader_warmup_ms"] = warmed["ms"];
+	if (!warmView) timings["shader_warmup_ms"] = warmed["ms"];
 	if (weighted) present(99, "Starting match");
 	else emit(98);
 
@@ -2899,6 +2899,9 @@ void GameWorld::advance(double delta)
 		return;
 	}
 	const auto worldContext = m_world ? m_world->enterContext() : nullptr;
+	// Count both heldClientWork's glow builds and refresh_views' drawable builds.
+	m_lastNewModels = m_lastNewStreakMaterials = 0;
+	m_lastNewModelMs = 0.0;
 	prewarm_wave_tick(); // Only a settled local pause can run a speculative build.
 	if (m_paused)
 	{
@@ -3030,8 +3033,6 @@ void GameWorld::advance(double delta)
 		heldClientWork(dt);
 	}
 	const double t1 = nowMs();
-	m_lastNewModels = m_lastNewStreakMaterials = 0;
-	m_lastNewModelMs = 0.0;
 	// lane FOGFX-1: the shroud fades on the wall clock (RW 0x472CF2 reads timeGetTime), the render frame's unscaled delta (fixed under Movie Maker)
 	refresh_shroud(false, timing::secondsToMs(delta));
 	const double tv = nowMs();
@@ -3147,8 +3148,11 @@ void GameWorld::syncBuffs(double dt)
 			int64_t mid = it == m_dynamicModels.end() ? -1 : it->second;
 			if (it == m_dynamicModels.end())
 			{
+				const double tm = nowMs();
 				mid = dyn->add_model(toGodot(b.model)); // a model that does not build is in the instancer's report
 				m_dynamicModels[b.model] = mid;
+				m_lastNewModelMs = timing::sumMs(m_lastNewModelMs, timing::elapsedMs(tm));
+				++m_lastNewModels;
 			}
 			const int64_t id = mid >= 0 ? dyn->add_instance(mid, toTransform(kIdentity, *d->getPosition(), d->getInstanceScale()), String(), 0.0, 1.0) : -1;
 			inst = m_buffInstances.emplace(b.serial, id).first;

@@ -49,8 +49,12 @@ func _walk(fs: RefCounted, threaded: bool) -> void:
 			"start_pos": 1 - i if i < 2 else -1, "player_template": 3 if i < 2 else -1, "team": i})
 	_check(world.prepare_new_game({"mode": "skirmish", "difficulty": 1, "map": "maps/map mp harlindon/map mp harlindon.map", "map_crc": 0,
 		"map_size": 0, "map_mask": 0, "seed": 2723, "starting_cash": 4000, "slots": slots}).ok, "%s: skirmish prepared" % how)
-	var started: Dictionary = world.start_new_game({"logic_thread": threaded, "test_hooks": true})
+	# Exercise both preload paths. The local skirmish path used to defer every glow to its first cast.
+	var started: Dictionary = world.start_new_game({"logic_thread": threaded, "warm_match_view": threaded, "test_hooks": true})
 	_check(started.ok, "%s: skirmish started" % how)
+	var ready: PackedStringArray = started.timings_ms.get("ready_glows", PackedStringArray())
+	for model in ["EXPosBuff", "EXLeaderbuff", "EXDebuff"]:
+		_check(ready.count(model) == 1, "%s: %s ready once before gameplay" % [how, model])
 	var home: Dictionary = {}
 	for id in world.get_object_ids():
 		var object: Dictionary = world.get_object(id)

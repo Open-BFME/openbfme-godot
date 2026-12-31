@@ -2568,6 +2568,8 @@ func _dismiss_match_cards() -> CanvasLayer:
 	var ring: Texture2D
 	if not _fs.is_bfme1():
 		ring = _shell.match_ring(true)
+		if ring == null:
+			push_warning("GAME unverified: live SFE_MenuBkgrnd texture unavailable at match handoff, revealing gameplay without ring cover")
 	_clear_load_status()
 	_hide_rules_summary()
 	_shell.shell_fscommand("SetBackground", "off")
@@ -2624,10 +2626,17 @@ func _enter_game(rep: Dictionary, opening_view := false) -> void:
 		_world.show()
 		# Render with the gameplay sun, effects, terrain and view instead of a
 		# dummy viewport. Never swap a partially initialised frame to the screen.
+		var draw_start := Time.get_ticks_usec()
 		RenderingServer.force_draw(false, 0.0)
 		RenderingServer.force_sync()
+		# Includes rendering and synchronization. This is not isolated GPU compile time.
+		var covered_draw_ms := (Time.get_ticks_usec() - draw_start) / 1000.0
+		rep.shader_warmup["covered_draw_ms"] = covered_draw_ms
+		print("GAME opening view: ", JSON.stringify(rep.shader_warmup))
 		_world.hide()
-		_finish_stage(97, "Preparing interface")
+		# Keep the last submitted cards on screen while the HUD prepares its
+		# builder previews. The next swap shows the live rotating background.
+		_finish_stage(100, "Preparing building previews")
 		cover = _dismiss_match_cards()
 		if not _open_palantir():
 			_release_match_ring(cover)
@@ -2665,7 +2674,6 @@ func _enter_game(rep: Dictionary, opening_view := false) -> void:
 				await RenderingServer.frame_post_draw
 		await get_tree().process_frame
 		_hud.set_process_input(true)
-		_load_log.append(100)
 		if cover != null:
 			var reveal := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 			reveal.tween_property(cover.get_child(0), "modulate:a", 0.0, MATCH_REVEAL)
@@ -2887,9 +2895,11 @@ func _install_hud(rep: Dictionary) -> bool:
 	print("GAME max zoom-out: %sx%s" % [str(zoom_out), " (retail)" if zoom_out <= 1.0 else " (OpenBFME option, not retail)"])
 	var wider := _widescreen_setting()
 	print("GAME widescreen view: %s" % ("wider (OpenBFME option, not retail)" if wider else "original"))
-	var r: Dictionary = hud.attach(_fs, _world, _camera, _shell, local, {"alternate_mouse": alternate, "camera_start": camera_start, "free_camera": free_camera, "warm_globe": _opening_view,
+	var r: Dictionary = hud.attach(_fs, _world, _camera, _shell, local, {"alternate_mouse": alternate, "camera_start": camera_start, "free_camera": free_camera, "warm_globe": _opening_view, "warm_placement": _opening_view,
 		"all_health_bars": all_bars != null and str(all_bars) == "yes", "zoom_out_factor": zoom_out, "widescreen_wider": wider})
 	print("GAME HUD installed: ok=%s errors=%s" % [r.ok, r.errors])
+	if r.has("placement_warm_ms"):
+		print("GAME placement preload ms: ", r.placement_warm_ms)
 	if not r.ok:
 		hud.queue_free()
 		_fail("attach_hud failed: " + str(r.get("errors", [])))
