@@ -4,6 +4,9 @@
 
 #include "GameLogic/SimMath.h"
 
+#include <algorithm>
+#include <limits>
+
 namespace
 {
 // RW 0x6E8190: an edge walked upwards from (x0) to (x1) over `rows` rows, x in 1/256 cells
@@ -30,7 +33,7 @@ struct Edge
 };
 
 // RW 0x8E1E64 / 0x6ECC06
-int fillPolygon(int *xs, int *ys, int n, const std::function<int(int, int)> &visit)
+int fillPolygon(int *xs, int *ys, int n, const std::function<int(int, int)> &visit, int *leftRoom = nullptr)
 {
 	int kept = 1;
 	for (int i = 1; i < n; ++i)
@@ -81,8 +84,18 @@ int fillPolygon(int *xs, int *ys, int n, const std::function<int(int, int)> &vis
 	}
 	right.set(xs[rightAt], xs[after(rightAt)], ys[after(rightAt)] - ys[rightAt]);
 	rightAt = after(rightAt);
+	// A translated footprint needs both edges initialised. The normal walk
+	// still follows the original fill for a degenerate rectangle.
+	if (leftRoom && (left.rows <= 0 || right.rows <= 0)) return -1;
 	while (y <= top)
 	{
+		// Edge::column divides toward zero. Never translate a row across
+		// that discontinuity, including the last step past a sloped edge.
+		if (leftRoom)
+		{
+			if (left.x < 0 || right.x < 0) return -1;
+			*leftRoom = std::min(*leftRoom, std::min(left.x, right.x) / 256);
+		}
 		const int last = right.column();
 		for (int x = left.column(); x <= last; ++x)
 		{
@@ -119,18 +132,9 @@ int fillPolygon(int *xs, int *ys, int n, const std::function<int(int, int)> &vis
 	}
 	return 0;
 }
-} // namespace
 
-int PathfindRectangle::fill(const ICoord2D &cell, int width, int height, float angle, const std::function<int(int, int)> &visit)
+void corners(const ICoord2D &cell, int width, int height, float angle, int *xs, int *ys)
 {
-	// a side below one cell: RW walks edges it never set (uninitialised); the port takes one cell
-	width = width < 1 ? 1 : width;
-	height = height < 1 ? 1 : height;
-	if (width == 1 && height == 1)
-	{
-		return visit(cell.x, cell.y);
-	}
-	int xs[4], ys[4];
 	if (angle == 0.0f)
 	{
 		const int x0 = cell.x - width / 2, y0 = cell.y - height / 2;
@@ -158,5 +162,67 @@ int PathfindRectangle::fill(const ICoord2D &cell, int width, int height, float a
 		xs[3] = truncToInt32(subf32(west, hs));
 		ys[3] = truncToInt32(subf32(addf32(hc, cy), ws));
 	}
+}
+} // namespace
+
+int PathfindRectangle::fill(const ICoord2D &cell, int width, int height, float angle, const std::function<int(int, int)> &visit)
+{
+	// a side below one cell: RW walks edges it never set (uninitialised); the port takes one cell
+	width = width < 1 ? 1 : width;
+	height = height < 1 ? 1 : height;
+	if (width == 1 && height == 1)
+	{
+		return visit(cell.x, cell.y);
+	}
+	int xs[4], ys[4];
+	corners(cell, width, height, angle, xs, ys);
 	return fillPolygon(xs, ys, 4, visit);
+}
+
+// Enhanced only. A rotated corner can round differently even one cell
+// away. Start at the high end of the search window and prove how far
+// each axis can shift back. A change near zero then only costs the
+// original polygon walk for the affected rows or columns.
+bool PathfindRectangle::translatedCells(const ICoord2D &cell, int width, int height, float angle, std::vector<ICoord2D> &out, ICoord2D *first)
+{
+	out.clear();
+	// Bound scratch and leave room for the shifted corners and the last
+	// edge steps, in 1/256 cells. Larger shapes use the ordinary fill.
+	constexpr int kMaxCell = std::numeric_limits<int>::max() / 256 - 8 * kGoalWindow;
+	if (width < 1 || height < 1 || width > 2 * kGoalWindow || height > 2 * kGoalWindow ||
+		cell.x < 0 || cell.y < 0 || cell.x > kMaxCell || cell.y > kMaxCell) return false;
+	if (width == 1 && height == 1)
+	{
+		if (first) *first = { -kGoalWindow, -kGoalWindow };
+		out.push_back({ 0, 0 });
+		return true;
+	}
+	const ICoord2D high{ cell.x + kGoalWindow, cell.y + kGoalWindow };
+	int left = 2 * kGoalWindow, down = 2 * kGoalWindow;
+	int xs[4], ys[4];
+	corners(high, width, height, angle, xs, ys);
+	for (int y : ys) down = std::min(down, y); // the polygon's top row is clamped at zero
+	if (down < 0) return false;
+	if (angle != 0.0f)
+	{
+		// Each x depends only on the centre's x, and each y only on its y.
+		// The diagonal therefore tests every coordinate on both axes.
+		for (int d = 1; d <= std::max(left, down); ++d)
+		{
+			int x[4], y[4];
+			corners({ high.x - d, high.y - d }, width, height, angle, x, y);
+			for (int k = 0; k < 4; ++k)
+			{
+				if (x[k] != xs[k] - d) left = std::min(left, d - 1);
+				if (y[k] != ys[k] - d) down = std::min(down, d - 1);
+			}
+		}
+	}
+	const int result = fillPolygon(xs, ys, 4, [&](int x, int y) {
+		out.push_back({ x - high.x, y - high.y });
+		return 0;
+	}, &left);
+	if (result != 0 || (!first && (left != 2 * kGoalWindow || down != 2 * kGoalWindow))) out.clear();
+	if (first) *first = { kGoalWindow - left, kGoalWindow - down };
+	return !out.empty();
 }

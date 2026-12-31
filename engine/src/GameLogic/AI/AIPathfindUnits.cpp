@@ -24,6 +24,7 @@
 #include "GameLogic/AI/AIPathfindStops.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 
@@ -372,10 +373,27 @@ float Pathfinder::reachSeconds(const PathfindObject &o, ReachMemo &memo, float x
 	return memo.speed > 0.0f ? SimMath::divf32(dist, memo.speed) : 0.0f;
 }
 
+namespace
+{
+// Enhanced only. When terrain failures count (0x04), an empty clear
+// cell can still penalise a water-only mover. Use the same surface table
+// as validMovementPosition before skipping any cells of a footprint.
+bool skipsEmptyGround(const PathfindCheckMovement &info)
+{
+	return info.layer == LAYER_GROUND &&
+		(!(info.flags & 4) || (info.mv.surf & Pathfinder::validLocomotorSurfacesForCellType(PathfindCell::CELL_CLEAR)));
+}
+} // namespace
+
 // ---------------------------------------------------------------------------------------------------------
 // checkForMovement (RW 0x6EB792 / 0x6EBAA0)
 // ---------------------------------------------------------------------------------------------------------
 bool Pathfinder::checkForMovement(const PathfindObject *obj, PathfindCheckMovement &info, const ICoord2D *prev)
+{
+	return checkMovementFootprint(obj, info, prev, false);
+}
+
+bool Pathfinder::checkMovementFootprint(const PathfindObject *obj, PathfindCheckMovement &info, const ICoord2D *prev, bool previousClear)
 {
 	info.allyFixed = false;
 	info.allyPresent = false;
@@ -389,15 +407,28 @@ bool Pathfinder::checkForMovement(const PathfindObject *obj, PathfindCheckMoveme
 	const bool isHuman = self.isHuman;
 	const int n = info.radius + (info.center ? 1 : 0);
 	PathfindObjectID lastId = PATHFIND_INVALID_ID;
+	// Enhanced only. walkLine advances by at most one cell per axis. An
+	// overlapping column therefore contributes at most its new end cell.
+	// The first footprint and every unproven step still run the full loop.
+	const bool strip = previousClear && prev;
+	const bool skipEmpty = previousClear && skipsEmptyGround(info);
 	for (int i = info.cell.x - info.radius; i < info.cell.x + n; i++)
 	{
-		for (int j = info.cell.y - info.radius; j < info.cell.y + n; j++)
+		int first = info.cell.y - info.radius, end = info.cell.y + n;
+		if (strip && i >= prev->x - info.radius && i < prev->x + n)
+		{
+			if (prev->y == info.cell.y) continue;
+			if (prev->y < info.cell.y) first = end - 1;
+			else end = first + 1;
+		}
+		for (int j = first; j < end; j++)
 		{
 			const PathfindCell *c = getCell(info.layer, i, j);
 			if (!c)
 			{
 				return false; // off the map
 			}
+			if (skipEmpty && c->emptyClearGround()) continue;
 			bool covered = false;
 			if (prev)
 			{
@@ -535,6 +566,34 @@ bool Pathfinder::checkForMovement(const PathfindObject *obj, PathfindCheckMoveme
 // ---------------------------------------------------------------------------------------------------------
 namespace
 {
+// Enhanced only. A search usually visits a small part of the map. Keep
+// at most one page of scratch records per table. The low bits pick a
+// slot, and each page has its own tag in (high - count, high]. The next
+// search reserves a fresh interval. Empty stamps are always zero.
+struct CellMemoPages
+{
+	static constexpr size_t length = 1u << 15;
+	size_t slots;
+	std::uint32_t count;
+	size_t mask;
+
+	CellMemoPages(size_t cells, bool compact)
+		: slots(compact ? std::min(length, cells) : cells),
+		  count(compact ? 1u + (std::uint32_t)((cells - 1) / length) : 1u),
+		  mask(compact ? length - 1 : ~(size_t)0) {}
+	size_t index(size_t k) const { return k & mask; }
+	std::uint32_t tag(std::uint32_t high, size_t k) const { return high - (std::uint32_t)((k & ~mask) / length); }
+
+	// A wrap requires clearing the old stamps before reusing their range.
+	bool advance(std::uint32_t &high) const
+	{
+		high += count;
+		if (high >= count) return true;
+		high = count;
+		return false;
+	}
+};
+
 enum : std::uint16_t
 {
 	kFactPenaltyMask = 7,    // the cell's terrain penalty (0 .. 4)
@@ -687,35 +746,44 @@ Pathfinder::CellMoveFacts Pathfinder::cellMoveFacts(const PathfindObject *obj, c
 	return r;
 }
 
-bool Pathfinder::checkForMovementCached(const PathfindObject *obj, PathfindCheckMovement &info, const ICoord2D *prev)
+bool Pathfinder::checkForMovementCached(const PathfindObject *obj, PathfindCheckMovement &info, const ICoord2D *prev, bool &checkGoalCost)
 {
+	// A failed or partial scan (including a tunnelling step) says nothing
+	// about the remaining cells. Keep the separate cost walk in those cases.
+	checkGoalCost = true;
 	if (!obj || !m_searchShortcuts || !m_memoActive || obj != m_memoObj || m_blockOfMapCells.empty())
 	{
 		return checkForMovement(obj, info, prev);
 	}
-	CellFactsSlot &s = m_cellFacts[(info.flags & 4) ? 1 : 0];
-	if (!s.bound || s.memoGen != m_memoGen || s.flags != info.flags || s.transient != info.transient || s.ignoreId != info.ignoreId || s.layer != info.layer ||
-		s.mv.surf != info.mv.surf || s.mv.b4 != info.mv.b4 || s.mv.b5 != info.mv.b5 || s.mv.i8 != info.mv.i8 || s.mv.bC != info.mv.bC)
-	{
-		if (s.stamp.size() != m_blockOfMapCells.size())
+	const CellMemoPages pages(m_blockOfMapCells.size(), m_uberLimits);
+	// Bind the table only if this step encounters a cell that needs
+	// its facts. An open stretch then needs no scratch allocation at all.
+	const auto bind = [&]() -> CellFactsSlot & {
+		CellFactsSlot &s = m_cellFacts[(info.flags & 4) ? 1 : 0];
+		if (!s.bound || s.memoGen != m_memoGen || s.flags != info.flags || s.transient != info.transient || s.ignoreId != info.ignoreId || s.layer != info.layer ||
+			s.mv.surf != info.mv.surf || s.mv.b4 != info.mv.b4 || s.mv.b5 != info.mv.b5 || s.mv.i8 != info.mv.i8 || s.mv.bC != info.mv.bC)
 		{
-			s.stamp.assign(m_blockOfMapCells.size(), 0u);
-			s.facts.assign(m_blockOfMapCells.size(), CellMoveFacts());
-			s.gen = 0;
+			if (s.stamp.size() != pages.slots)
+			{
+				s.stamp.assign(pages.slots, 0u);
+				s.facts.assign(pages.slots, CellMoveFacts());
+				s.gen = 0;
+			}
+			if (!pages.advance(s.gen))
+			{
+				std::fill(s.stamp.begin(), s.stamp.end(), 0u);
+			}
+			s.bound = true;
+			s.memoGen = m_memoGen;
+			s.flags = info.flags;
+			s.transient = info.transient;
+			s.ignoreId = info.ignoreId;
+			s.layer = info.layer;
+			s.mv = info.mv;
 		}
-		if (++s.gen == 0)
-		{
-			std::fill(s.stamp.begin(), s.stamp.end(), 0u);
-			s.gen = 1;
-		}
-		s.bound = true;
-		s.memoGen = m_memoGen;
-		s.flags = info.flags;
-		s.transient = info.transient;
-		s.ignoreId = info.ignoreId;
-		s.layer = info.layer;
-		s.mv = info.mv;
-	}
+		return s;
+	};
+	CellFactsSlot *slot = nullptr;
 	info.allyFixed = false;
 	info.allyPresent = false;
 	info.goalListNonEmpty = false;
@@ -725,26 +793,49 @@ bool Pathfinder::checkForMovementCached(const PathfindObject *obj, PathfindCheck
 	const int n = info.radius + (info.center ? 1 : 0);
 	PathfindObjectID lastId = PATHFIND_INVALID_ID;
 	CellMoveFacts scratch;
+	// Enhanced only. getCell reads the same contiguous grid for every
+	// in-bounds cell unless a raised layer has cells of its own.
+	const bool direct = m_uberLimits && (!m_anyRaised || !isRaisedLayer(info.layer)) &&
+		info.cell.x - info.radius >= m_extent.lo.x && info.cell.y - info.radius >= m_extent.lo.y &&
+		info.cell.x + n - 1 <= m_extent.hi.x && info.cell.y + n - 1 <= m_extent.hi.y;
+	const bool skipEmpty = direct && skipsEmptyGround(info);
+	// Enhanced only. A centred radius of one covers three consecutive
+	// cells in each of three columns. Test the whole footprint up front
+	// when every cell is in bounds. Any exception takes the normal scan.
+	if (skipEmpty && info.radius == 1 && info.center)
+	{
+		const auto clearColumn = [](const PathfindCell *p) {
+			return (unsigned)p[0].emptyClearGround() & (unsigned)p[1].emptyClearGround() & (unsigned)p[2].emptyClearGround();
+		};
+		const PathfindCell *first = base + (size_t)(info.cell.x - 1) * (size_t)m_stride + (size_t)(info.cell.y - 1);
+		if (clearColumn(first) & clearColumn(first + m_stride) & clearColumn(first + 2 * m_stride))
+		{
+			checkGoalCost = false;
+			return true;
+		}
+	}
+	unsigned footprint = 0;
 	for (int i = info.cell.x - info.radius; i < info.cell.x + n; i++)
 	{
 		for (int j = info.cell.y - info.radius; j < info.cell.y + n; j++)
 		{
-			const PathfindCell *c = getCell(info.layer, i, j);
-			if (!c)
-			{
-				return false; // off the map
-			}
-			const CellMoveFacts *f;
-			// the ground grid's slot of (i, j), as getCell computes it; a raised layer's own cell lives in another array (compared, never subtracted)
 			const size_t k = (size_t)i * (size_t)m_stride + (size_t)j;
-			if (k < cells && c == base + k)
+			const PathfindCell *c = direct ? base + k : getCell(info.layer, i, j);
+			if (!c) return false;
+			if (skipEmpty && c->emptyClearGround()) continue;
+			const CellMoveFacts *f;
+			if (direct || (k < cells && c == base + k))
 			{
-				if (s.stamp[k] != s.gen)
+				if (!slot) slot = &bind();
+				CellFactsSlot &s = *slot;
+				const size_t index = pages.index(k);
+				const auto tag = pages.tag(s.gen, k);
+				if (s.stamp[index] != tag)
 				{
-					s.facts[k] = cellMoveFacts(obj, info, c);
-					s.stamp[k] = s.gen;
+					s.facts[index] = cellMoveFacts(obj, info, c);
+					s.stamp[index] = tag;
 				}
-				f = &s.facts[k];
+				f = &s.facts[index];
 			}
 			else
 			{
@@ -752,6 +843,8 @@ bool Pathfinder::checkForMovementCached(const PathfindObject *obj, PathfindCheck
 				f = &scratch;
 			}
 			const unsigned bits = f->f;
+			if (m_uberLimits && !bits && f->last == PATHFIND_INVALID_ID) continue;
+			footprint |= bits;
 			info.terrainPenalty += (int)(bits & kFactPenaltyMask);
 			if (prev)
 			{
@@ -789,6 +882,10 @@ bool Pathfinder::checkForMovementCached(const PathfindObject *obj, PathfindCheck
 			}
 		}
 	}
+	// Enhanced only. Cost reads the same cells on the parent's layer,
+	// including the overlap. The retail goalListNonEmpty output skips
+	// covered cells and can be cleared by an ally, so it cannot prove this.
+	if (m_uberLimits) checkGoalCost = (footprint & kFactGoal) != 0;
 	return true;
 }
 
@@ -840,20 +937,20 @@ int Pathfinder::occupantCostCached(const PathfindObject *obj, const PathfindCell
 	{
 		return 0; // every occupant is passed over
 	}
+	const CellMemoPages pages(m_blockOfMapCells.size(), m_uberLimits);
 	if (!m_cellCostBound || m_cellCostMemoGen != m_memoGen)
 	{
-		if (m_cellCost.size() != m_blockOfMapCells.size())
+		if (m_cellCost.size() != pages.slots)
 		{
-			m_cellCost.assign(m_blockOfMapCells.size(), CellCostRecord());
+			m_cellCost.assign(pages.slots, CellCostRecord());
 			m_cellCostGen = 0;
 		}
-		if (++m_cellCostGen == 0)
+		if (!pages.advance(m_cellCostGen))
 		{
 			for (CellCostRecord &rec : m_cellCost)
 			{
 				rec.stamp = 0;
 			}
-			m_cellCostGen = 1;
 		}
 		m_cellCostBound = true;
 		m_cellCostMemoGen = m_memoGen;
@@ -862,13 +959,20 @@ int Pathfinder::occupantCostCached(const PathfindObject *obj, const PathfindCell
 	const int shift = r >= 4 ? 2 : (r > 1 ? 1 : 0);
 	const PathfindCell *base = m_blockOfMapCells.data();
 	const size_t cells = m_blockOfMapCells.size();
+	// Enhanced only. When the entire footprint is on the ground and
+	// in bounds, getCell always returns this entry in the base grid.
+	const auto layer = parent->getLayer();
+	const bool direct = m_uberLimits && layer == LAYER_GROUND &&
+		cx - r >= m_extent.lo.x && cy - r >= m_extent.lo.y &&
+		cx + n - 1 <= m_extent.hi.x && cy + n - 1 <= m_extent.hi.y;
 	unsigned fixed = 0, slower = 0;
 	float selfT = -1.0f;
 	for (int i = cx - r; i < cx + n; i++)
 	{
 		for (int j = cy - r; j < cy + n; j++)
 		{
-			const PathfindCell *c = getCell(parent->getLayer(), i, j);
+			const size_t k = (size_t)i * (size_t)m_stride + (size_t)j;
+			const PathfindCell *c = direct ? base + k : getCell(layer, i, j);
 			if (!c || !c->hasOccupants(OCC_GROUND_GOAL))
 			{
 				continue;
@@ -876,13 +980,16 @@ int Pathfinder::occupantCostCached(const PathfindObject *obj, const PathfindCell
 			std::uint16_t fixed8 = 0;
 			const float *reach = nullptr;
 			size_t count = 0;
-			const size_t k = (size_t)i * (size_t)m_stride + (size_t)j; // the ground slot of (i, j), as in checkForMovementCached
-			if (k < cells && c == base + k)
+			const auto tag = pages.tag(m_cellCostGen, k);
+			CellCostRecord *record = k < cells && c == base + k ? &m_cellCost[pages.index(k)] : nullptr;
+			// Keep the first page resident. Replacing a live entry would
+			// keep appending its reach times to the back of m_cellCostReach.
+			if (record && (record->stamp == tag || record->stamp <= m_cellCostGen - pages.count))
 			{
-				CellCostRecord &rec = m_cellCost[k];
-				if (rec.stamp != m_cellCostGen)
+				CellCostRecord &rec = *record;
+				if (rec.stamp != tag)
 				{
-					rec.stamp = m_cellCostGen;
+					rec.stamp = tag;
 					rec.start = (std::uint32_t)m_cellCostReach.size();
 					cellCostFacts(obj, c, i, j, rec.fixed8, m_cellCostReach);
 					rec.count = (std::uint16_t)(m_cellCostReach.size() - rec.start);
@@ -894,7 +1001,7 @@ int Pathfinder::occupantCostCached(const PathfindObject *obj, const PathfindCell
 			else
 			{
 				m_cellCostScratch.clear();
-				cellCostFacts(obj, c, i, j, fixed8, m_cellCostScratch); // a raised layer's own cell
+				cellCostFacts(obj, c, i, j, fixed8, m_cellCostScratch); // raised cell or a page collision
 				reach = m_cellCostScratch.data();
 				count = m_cellCostScratch.size();
 			}
@@ -1002,9 +1109,40 @@ bool Pathfinder::blockerCallback(const PathfindObject *obj, const PathfindCell *
 	return false;
 }
 
+namespace
+{
+void rectangleSize(const PathfindObject &obj, int &w, int &h)
+{
+	const auto cells = [](float radius) {
+		using namespace SimMath;
+		return cvttss2si(mulf32(addf32(mulf32(radius, 2.0f), 4.0f), 0.1f));
+	};
+	const PathfindGeometry &g = obj.getGeometry();
+	w = cells(g.majorRadius);
+	h = cells(g.minorRadius);
+	int count = 0, slots = 0;
+	if (obj.hordeFill(count, slots))
+	{
+		// lane MOVE-3: RW 0x6F18A0 .. 0x6F1902: a horde's box shrinks with its fill, (size - 2) * count / slots + 2 (fild / fidiv / fsub / fmul / fadd under
+		// the game's 24-bit precision control: float results for these small integers; _ftol2 truncates)
+		const float ratio = SimMath::divf32((float)count, (float)slots);
+		w = SimMath::truncToInt32(SimMath::addf32(SimMath::mulf32(SimMath::subf32((float)w, 2.0f), ratio), 2.0f));
+		h = SimMath::truncToInt32(SimMath::addf32(SimMath::mulf32(SimMath::subf32((float)h, 2.0f), ratio), 2.0f));
+	}
+}
+} // namespace
+
 bool Pathfinder::checkDestination(const PathfindObject *obj, int cellX, int cellY, PathfindLayerEnum layer, int iRadius, bool centerInCell, int *out,
 	bool ignoreUnits)
 {
+	return checkDestinationFootprint(obj, cellX, cellY, layer, iRadius, centerInCell, out,
+		ignoreUnits ? DestinationCheck::IgnoreUnits : DestinationCheck::Normal);
+}
+
+bool Pathfinder::checkDestinationFootprint(const PathfindObject *obj, int cellX, int cellY, PathfindLayerEnum layer, int iRadius, bool centerInCell,
+	int *out, DestinationCheck check)
+{
+	const bool ignoreUnits = check != DestinationCheck::Normal;
 	if (out)
 	{
 		*out = 0;
@@ -1026,7 +1164,9 @@ bool Pathfinder::checkDestination(const PathfindObject *obj, int cellX, int cell
 	{
 		// RW: (layer == 1 && !flag && !TerrainLogic[+0xC8](cell centre)) keeps the footprint; the terrain query is not decoded
 		// (treated as false, S-164)
-		if (!(layer == LAYER_GROUND && !ignoreUnits))
+		// Enhanced-only: the order's terrain probe skips occupants, but must cover
+		// the same cells as checkForAdjust. Ordinary ignore-units queries still narrow.
+		if (layer != LAYER_GROUND || check == DestinationCheck::IgnoreUnits)
 		{
 			r = 1;
 			c = true;
@@ -1052,18 +1192,8 @@ bool Pathfinder::checkDestination(const PathfindObject *obj, int cellX, int cell
 	if (!aircraft && obj->isKindOf(PK_LARGE_RECTANGLE_PATHFIND))
 	{
 		// the unit's rectangle, turned by its goal slot's heading (RW 0x6F1913 .. 0x6F1922: RW 0x68B425, then RW 0x6F0195)
-		const PathfindGeometry &g = obj->getGeometry();
-		int w = SimMath::cvttss2si((g.majorRadius * 2.0f + 4.0f) * 0.1f);
-		int h = SimMath::cvttss2si((g.minorRadius * 2.0f + 4.0f) * 0.1f);
-		int count = 0, slots = 0;
-		if (obj->hordeFill(count, slots))
-		{
-			// lane MOVE-3: RW 0x6F18A0 .. 0x6F1902: a horde's box shrinks with its fill, (size - 2) * count / slots + 2 (fild / fidiv / fsub / fmul / fadd under
-			// the game's 24-bit precision control: float results for these small integers; _ftol2 truncates)
-			const float ratio = SimMath::divf32((float)count, (float)slots);
-			w = SimMath::truncToInt32(SimMath::addf32(SimMath::mulf32(SimMath::subf32((float)w, 2.0f), ratio), 2.0f));
-			h = SimMath::truncToInt32(SimMath::addf32(SimMath::mulf32(SimMath::subf32((float)h, 2.0f), ratio), 2.0f));
-		}
+		int w, h;
+		rectangleSize(*obj, w, h);
 		const PathfindMovement mv = makeMovement(obj, PathfindLocomotorInfo{ 0xFFFFFFFFu, false, false }); // the same for every cell (lane PATHPERF-1: built once)
 		const ICoord2D centre{ cellX, cellY };
 		return PathfindRectangle::fill(centre, w, h, m_spreadHeading ? spreadHeading(*obj, centre) : goalAngle(obj->getID()), [&](int x, int y) {
@@ -1698,6 +1828,114 @@ bool Pathfinder::checkForAdjust(PathfindObject &obj, const PathfindLocomotorInfo
 	return true;
 }
 
+namespace
+{
+// Enhanced only. A single blocked cell rules out every centre whose
+// footprint covers it. Reservations are fixed during one spiral, but
+// the next unit can see different goals and must start with an empty map.
+class BlockedDestinations
+{
+public:
+	void prepare(const PathfindObject &obj, const ICoord2D &cell, float angle, int radius, bool center)
+	{
+		if (obj.isKindOf(PK_LARGE_RECTANGLE_PATHFIND))
+		{
+			int width, height;
+			rectangleSize(obj, width, height);
+			if (!PathfindRectangle::translatedCells(cell, width, height, angle, m_cells, &m_first)) return;
+		}
+		else
+		{
+			if (radius < 1 || radius > PathfindRectangle::kGoalWindow) return;
+			const int n = radius + (center ? 1 : 0);
+			for (int x = -radius; x < n; ++x)
+				for (int y = -radius; y < n; ++y)
+					m_cells.push_back({ x, y });
+		}
+		if (m_cells.size() < 2) return;
+
+		// Put the centre first in the regular scan if the shape includes it.
+		// Pad by the span of the offsets so every inverse write fits, even
+		// if a blocker at the edge also rules out centres beyond our window.
+		int extent = 0;
+		for (auto &p : m_cells)
+		{
+			extent = std::max(extent, std::max(std::abs(p.x), std::abs(p.y)));
+			if (p.x == 0 && p.y == 0) std::swap(p, m_cells.front());
+		}
+		const int half = PathfindRectangle::kGoalWindow + 2 * extent;
+		m_stride = 2 * half + 1;
+		m_origin = half * (m_stride + 1);
+		m_blocked.resize((size_t)m_stride * m_stride);
+		m_inverse.reserve(m_cells.size());
+		for (const auto &p : m_cells) m_inverse.push_back(-p.x * m_stride - p.y);
+		// Check the outer edge first. A blocker there rules out more
+		// of the next spiral leg. Prefer the corner in the direction of
+		// travel, with twice as much weight on reaching the outer edge.
+		// Every choice is a cell in this exact translated footprint.
+		const ICoord2D direction[] = { {1, -2}, {2, 1}, {-1, 2}, {-2, -1} };
+		for (int side = 0; side < 4; ++side)
+		{
+			const auto score = [&](const ICoord2D &p) { return direction[side].x * p.x + direction[side].y * p.y; };
+			size_t pick = 0;
+			for (size_t i = 1; i < m_cells.size(); ++i)
+				if (score(m_cells[i]) > score(m_cells[pick])) pick = i;
+			m_lead[side] = pick;
+		}
+	}
+
+	template <class Lookup, class Blocker>
+	bool refuses(int x, int y, int side, Lookup cellAt, Blocker blocks)
+	{
+		// Inverse marks can extend beyond the translated area. Never read one
+		// unless this centre has exactly the footprint that produced it.
+		if (m_blocked.empty() || x < m_first.x || y < m_first.y || x > PathfindRectangle::kGoalWindow || y > PathfindRectangle::kGoalWindow) return false;
+		const int i = m_origin + x * m_stride + y;
+		if (m_blocked[i]) return true;
+		auto reject = [&](const ICoord2D &p) {
+			if (!blockedBy(cellAt(x + p.x, y + p.y), blocks)) return false;
+			const int hit = i + p.x * m_stride + p.y;
+			for (int offset : m_inverse) m_blocked[hit + offset] = 1;
+			return true;
+		};
+		const size_t lead = m_lead[side];
+		if (reject(m_cells[lead])) return true;
+		for (size_t k = 0; k < m_cells.size(); ++k)
+		{
+			if (k != lead && reject(m_cells[k])) return true;
+		}
+		return false;
+	}
+
+private:
+	// On clear ground with just one goal, blockerCallback depends on
+	// the owner and this mover alone. Remember positive answers for
+	// this spiral. A collision merely evicts the old ID.
+	template <class Blocker>
+	bool blockedBy(const PathfindCell *c, Blocker blocks)
+	{
+		if (!c) return false;
+		if (c->getType() != PathfindCell::CELL_CLEAR || c->getImpassableToPlayers()) return blocks(c);
+		const auto *node = c->occupants(OCC_GROUND_GOAL);
+		if (!node) return false;
+		if (node->next || node->owner == PATHFIND_INVALID_ID) return blocks(c);
+		auto &known = m_owners[node->owner % m_owners.size()];
+		if (known == node->owner) return true;
+		if (!blocks(c)) return false;
+		known = node->owner;
+		return true;
+	}
+
+	std::array<PathfindObjectID, 64> m_owners{};
+	std::vector<ICoord2D> m_cells;
+	std::vector<int> m_inverse;
+	std::vector<unsigned char> m_blocked;
+	size_t m_lead[4]{};
+	ICoord2D m_first{ -PathfindRectangle::kGoalWindow, -PathfindRectangle::kGoalWindow };
+	int m_origin = 0, m_stride = 0;
+};
+} // namespace
+
 bool Pathfinder::adjustDestination(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest, const Coord3D *groupDest)
 {
 	// TARGET RW 0x6FE456: ring search 0x6FA2A4 over checkForAdjust. The ring visits the centre, then layers of 4, 12, 20 ... cells; a layer
@@ -1728,6 +1966,25 @@ bool Pathfinder::adjustDestination(PathfindObject &obj, const PathfindLocomotorI
 		return true;
 	}
 	int limit = adjustDestinationCells(obj, loco, *dest, cell, layer, iRadius, center); // retail's limit in Original
+	BlockedDestinations taken;
+	const bool longSearch = m_uberLimits && m_searchShortcuts && limit > m_config.adjustDestinationLimit &&
+		layer == LAYER_GROUND && !obj.isAircraftThatAdjustsDestination();
+	// The translated mask assumes the requested heading. The unit's current
+	// cell instead uses its actual heading, so ask the full test there.
+	const UnitRecord *standing = longSearch && m_spreadHeading && obj.isKindOf(PK_LARGE_RECTANGLE_PATHFIND) ? findUnit(obj.getID()) : nullptr;
+	const auto ignore = longSearch && obj.hasAI() ? obj.getIgnoredObstacleID() : PATHFIND_INVALID_ID;
+	// checkForAdjust rejects centres off the map and human orders whose
+	// footprints cross the playable bounds. Clip the candidate test only:
+	// the spiral must still consume every ring in the same order.
+	Extent bounds = m_extent;
+	if (longSearch && isHuman)
+	{
+		const int n = iRadius + (center ? 1 : 0);
+		bounds.lo.x = std::max(bounds.lo.x, m_logicalExtent.lo.x + iRadius);
+		bounds.lo.y = std::max(bounds.lo.y, m_logicalExtent.lo.y + iRadius);
+		bounds.hi.x = std::min(bounds.hi.x, m_logicalExtent.hi.x - n);
+		bounds.hi.y = std::min(bounds.hi.y, m_logicalExtent.hi.y - n);
+	}
 	int d = 1;
 	int ring = 4;
 	// RW 0x6FA34D / 0x6FA350: the offsets start at the centre once, before the loop (head RW 0x6FA363, back edge RW 0x6FA509), so each layer goes on from
@@ -1736,14 +1993,30 @@ bool Pathfinder::adjustDestination(PathfindObject &obj, const PathfindLocomotorI
 	int x = 0, y = 0;
 	while (limit > 0)
 	{
+		// Avoid preparing a footprint for short corrections. For larger
+		// spirals only skip proven rejections, in the original visit order.
+		if (longSearch && d == 5)
+		{
+			taken.prepare(obj, cell, m_spreadHeading ? *m_spreadHeading : goalAngle(obj.getID()), iRadius, center);
+		}
 		limit -= ring + 2;
 		int best = 0;
 		ICoord2D bestCell;
 		Coord3D bestDest = *dest;
-		auto visit = [&]() {
+		auto visit = [&](int side) {
 			const int d2 = x * x + y * y;
 			if (best == 0 || d2 < best)
 			{
+				if (longSearch && (cell.x + x < bounds.lo.x || cell.y + y < bounds.lo.y ||
+					cell.x + x > bounds.hi.x || cell.y + y > bounds.hi.y)) return;
+				// The rectangular terrain test can reject additional cells. A
+				// clear here always goes through the full checkForAdjust below.
+				const bool ownCell = standing && standing->pos.occupied && standing->pos.cell.x == cell.x + x && standing->pos.cell.y == cell.y + y;
+				if (longSearch && !ownCell && taken.refuses(x, y, side,
+					[&](int dx, int dy) { return getCell(layer, cell.x + dx, cell.y + dy); },
+					[&](const PathfindCell *c) {
+						return blockerCallback(&obj, c, nullptr, false, ignore, false, nullptr, isHuman);
+					})) return;
 				Coord3D trial = *dest;
 				bool cand = false;
 				if (checkForAdjust(obj, loco, isHuman, cell.x + x, cell.y + y, layer, &trial, cand))
@@ -1755,10 +2028,10 @@ bool Pathfinder::adjustDestination(PathfindObject &obj, const PathfindLocomotorI
 				}
 			}
 		};
-		for (int k = 0; k < d; k++) { x++; visit(); }
-		for (int k = 0; k < d; k++) { y++; visit(); }
-		for (int k = 0; k < d + 1; k++) { x--; visit(); }
-		for (int k = 0; k < d + 1; k++) { y--; visit(); }
+		for (int k = 0; k < d; k++) { x++; visit(0); }
+		for (int k = 0; k < d; k++) { y++; visit(1); }
+		for (int k = 0; k < d + 1; k++) { x--; visit(2); }
+		for (int k = 0; k < d + 1; k++) { y--; visit(3); }
 		if (best != 0)
 		{
 			*dest = bestDest;

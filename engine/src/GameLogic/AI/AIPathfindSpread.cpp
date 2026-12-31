@@ -25,8 +25,8 @@ int Pathfinder::adjustDestinationCells(const PathfindObject &obj, const Pathfind
 		return retail;
 	}
 	// only where other units are in the way: a place the terrain refuses keeps retail's search, so an order onto land does not send a ship far along the shore.
-	// checkDestination knows no surfaces, so the unit's own locomotor is asked too: may it stand there, and is there a way (not for an aircraft: checkForAdjust)
-	if (!checkDestination(&obj, cell.x, cell.y, layer, radius, center, nullptr, true) ||
+	// The footprint probe knows no surfaces, so the unit's own locomotor is asked too: may it stand there, and is there a way (not for an aircraft: checkForAdjust)
+	if (!checkDestinationFootprint(&obj, cell.x, cell.y, layer, radius, center, nullptr, DestinationCheck::OrderTerrain) ||
 		(!obj.isKindOf(PK_AIRCRAFT) && !quickDoesPathExist(obj, &obj.getPosition(), &dest, &loco)))
 	{
 		return retail;
