@@ -23,7 +23,11 @@ enum : unsigned
 	SEEN_FOG = 1u << 3,
 	SEEN_SHROUD = 1u << 4,
 	SEEN_STEALTH = 1u << 5,
-	SEEN_USESHROUD = 1u << 6
+	SEEN_USESHROUD = 1u << 6,
+	SEEN_TAINT_ON = 1u << 7,
+	SEEN_TAINT_ALPHA = 1u << 8,
+	SEEN_TAINT_COLOR = 1u << 9,
+	SEEN_WOOD_COLOR = 1u << 10
 };
 
 struct State
@@ -114,10 +118,10 @@ FieldParse kGameData[] = {
 	{ "ShroudColor", parseNoting<INI::parseRGBColor>, SEEN_DATA(SEEN_COLOR), VS_OFF(color) },
 	{ "ClearAlpha", INI::parseUnsignedByte, nullptr, VS_OFF(clearAlpha) },
 	{ "FogAlpha", parseNoting<INI::parseUnsignedByte>, SEEN_DATA(SEEN_FOG), VS_OFF(fogAlpha) },
-	{ "TaintOn", INI::parseBool, nullptr, VS_OFF(taintOn) },
-	{ "TaintAlpha", INI::parseUnsignedByte, nullptr, VS_OFF(taintAlpha) },
-	{ "TaintColor", INI::parseRGBColor, nullptr, VS_OFF(taintColor) },
-	{ "ElvenWoodColor", INI::parseRGBColor, nullptr, VS_OFF(elvenWoodColor) },
+	{ "TaintOn", parseNoting<INI::parseBool>, SEEN_DATA(SEEN_TAINT_ON), VS_OFF(taintOn) },
+	{ "TaintAlpha", parseNoting<INI::parseUnsignedByte>, SEEN_DATA(SEEN_TAINT_ALPHA), VS_OFF(taintAlpha) },
+	{ "TaintColor", parseNoting<INI::parseRGBColor>, SEEN_DATA(SEEN_TAINT_COLOR), VS_OFF(taintColor) },
+	{ "ElvenWoodColor", parseNoting<INI::parseRGBColor>, SEEN_DATA(SEEN_WOOD_COLOR), VS_OFF(elvenWoodColor) },
 	{ "ShroudAlpha", parseNoting<INI::parseUnsignedByte>, SEEN_DATA(SEEN_SHROUD), VS_OFF(shroudAlpha) },
 	{ "StealthFriendlyOpacity", parseNoting<INI::parsePercentToReal>, SEEN_DATA(SEEN_STEALTH), VS_OFF(stealth) },
 	{ nullptr, skipField, nullptr, 0 }
@@ -185,6 +189,8 @@ bool finish(const State &s, VisionSettings &out, std::string *error)
 	};
 	static const Need needs[] = { { SEEN_CELL, "GameData PartitionCellSize" }, { SEEN_UNLOOK, "GameData UnlookPersistDuration" }, { SEEN_COLOR, "GameData ShroudColor" },
 		{ SEEN_FOG, "GameData FogAlpha" }, { SEEN_SHROUD, "GameData ShroudAlpha" }, { SEEN_STEALTH, "GameData StealthFriendlyOpacity" },
+		{ SEEN_TAINT_ON, "GameData TaintOn" }, { SEEN_TAINT_ALPHA, "GameData TaintAlpha" },
+		{ SEEN_TAINT_COLOR, "GameData TaintColor" }, { SEEN_WOOD_COLOR, "GameData ElvenWoodColor" },
 		{ SEEN_USESHROUD, "MultiplayerSettings UseShroud" } };
 	if (!s.gameData || !s.multiplayer)
 	{

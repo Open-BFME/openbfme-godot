@@ -103,6 +103,10 @@ GameData
  PartitionCellSize = 10
  UnlookPersistDuration = 1000
  ShroudColor = R:0 G:0 B:0
+ TaintOn = No
+ TaintAlpha = 0
+ TaintColor = R:0 G:0 B:0
+ ElvenWoodColor = R:0 G:0 B:0
  FogAlpha = 100
  ShroudAlpha = 200
  StealthFriendlyOpacity = 50%

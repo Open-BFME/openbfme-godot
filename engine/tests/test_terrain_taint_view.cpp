@@ -59,11 +59,21 @@ TEST_CASE("Terrain taint: read both shader tiers' display settings from GameData
 {
 	VisionSettings settings;
 	std::string error;
-	REQUIRE_MESSAGE(VisionSettings::scan(
+	const std::string gameData =
 		"GameData\n PartitionCellSize = 40\n UnlookPersistDuration = 1\n ShroudColor = R:255 G:255 B:255\n FogAlpha = 127\n"
 		" ShroudAlpha = 0\n StealthFriendlyOpacity = 50%\n TaintOn = Yes\n TaintAlpha = 43\n"
-		" TaintColor = R:255 G:0 B:0\n ElvenWoodColor = R:0 G:255 B:0\nEnd\n",
-		"MultiplayerSettings\n UseShroud = No\nEnd\n", settings, &error), error);
+		" TaintColor = R:255 G:0 B:0\n ElvenWoodColor = R:0 G:255 B:0\nEnd\n";
+	const std::string multiplayer = "MultiplayerSettings\n UseShroud = No\nEnd\n";
+	for (const char *field : { "TaintOn", "TaintAlpha", "TaintColor", "ElvenWoodColor" })
+	{
+		auto incomplete = gameData;
+		const auto start = incomplete.find(field);
+		REQUIRE(start != std::string::npos);
+		incomplete.erase(start, incomplete.find('\n', start) - start);
+		CHECK_FALSE(VisionSettings::scan(incomplete, multiplayer, settings, &error));
+		CHECK(error == std::string("vision settings: missing GameData ") + field);
+	}
+	REQUIRE_MESSAGE(VisionSettings::scan(gameData, multiplayer, settings, &error), error);
 	CHECK(settings.taintOn);
 	CHECK(settings.taintAlpha == 43);
 	CHECK(settings.taintColor.red == 1.0f);

@@ -397,7 +397,10 @@ Ref<Texture2D> MapTerrainBuilder::loadTexture(RetailFileSystem &fs, const std::s
 	// BFME keeps textures compiled under a two-letter folder (W3D_Compiled_Texture_Path): usually DDS, but some
 	// are a colour JPG with a separate PNG that carries the alpha (e.g. TRWagonTraveled, TSCracks02). Loose
 	// art\textures and the terrain archive are checked next.
-	const std::string dds = W3D_Compiled_Texture_Path(name);
+	// BFME1 Textures.big stores DDS files directly under art\textures,
+	// including the taint overlays named as TGA by the terrain renderer.
+	const std::string dds = fs.is_bfme1() ? "art\\textures\\" + key.substr(0, key.find_last_of('.')) + ".dds"
+		: W3D_Compiled_Texture_Path(name);
 	const std::string stem = dds.substr(0, dds.size() - 4);
 	auto readImage = [&](const std::string &path, Ref<Image> &image) -> bool {
 		std::vector<uint8_t> bytes;
