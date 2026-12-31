@@ -337,6 +337,7 @@ struct HudDevice : public AptNativeHook
 	std::unique_ptr<PlacementGhostRenderer> ghost; ///< lane BUILD-5 r2: the placement ghost, drawn after the displayed camera (GodotPlacementGhost.h)
 
 	void drawPlaceholder(const AptCanvasOp &op, RID item) override;
+	std::string retainedImage(const AptCanvasOp &op) const override;
 	Ref<Image> imageFor(const std::string &file);
 	Ref<ImageTexture> textureFor(const std::string &file);
 	Ref<ImageTexture> grayTextureFor(const std::string &file); // lane OWNERFIX-3
@@ -699,6 +700,16 @@ void HudDevice::globeProbe()
 		probeItems.push_back(comp);
 		rs->canvas_item_add_texture_rect(comp, rect, globeAdd.view->get_texture()->get_rid());
 	}
+}
+
+std::string HudDevice::retainedImage(const AptCanvasOp &op) const
+{
+	if (!hud || !hud->palantir() || (op.symbolName != "RenderImage" && op.symbolName != "RenderImageDisabled")) return {};
+	const auto key = varOf(op, "_imageMap");
+	if (key.rfind("InGameSpellBookSpell", 0) != 0) return {};
+	const auto *image = hud->palantir()->imageForClip(op.path, key);
+	if (!image || image->grayscale) return {};
+	return image->image;
 }
 
 void HudDevice::drawPlaceholder(const AptCanvasOp &op, RID item)
@@ -2321,6 +2332,54 @@ Dictionary InGameHudNode::attach(const Ref<RetailFileSystem> &fs, GameWorld *wor
 	}
 	d->hud->setSelectionDecalSettings(decalSettings); // lane UI-4
 	d->ready = errors.is_empty();
+	// RenderGlobe first appears partway through the HUD movie. Build both of
+	// its actual compositing layers behind the skirmish cover. Their normal
+	// visibility gate still controls the first visible frame and all later draws.
+	if (d->ready && (bool)options.get("warm_globe", false) && d->ensureGlobe())
+	{
+		d->globeAdd.inst->update_now();
+		d->globeMul.inst->update_now();
+		d->globeAdd.view->set_update_mode(SubViewport::UPDATE_ONCE);
+		d->globeMul.view->set_update_mode(SubViewport::UPDATE_ONCE);
+	}
+	// Prepare the local player's store without opening a screen, starting
+	// its timeline or issuing any science commands. The loader retains the
+	// parsed movie and the HUD retains both variants of each shared atlas.
+	if (d->ready && local && (bool)options.get("warm_globe", false) && !fs->is_bfme1())
+	{
+		const uint64_t start = Time::get_singleton()->get_ticks_usec();
+		const auto context = world->hud_world()->enterContext();
+		SpellStoreModel store;
+		std::string error;
+		if (!d->hud->apt().loader().loadMovie("QuitMenu", &error))
+		{
+			result["quit_menu_warm_error"] = toGodot(error);
+			error.clear();
+		}
+		if (store.open(world->hud_world()->commands(), game.logic(), *local, &error)
+			&& d->hud->apt().loader().loadMovie("SpellStore", &error))
+		{
+			std::set<std::string> files;
+			auto warmIcon = [&](const std::string &name)
+			{
+				const auto *image = d->images.findImageByName(name);
+				if (!image || !files.insert(image->filename).second) return;
+				d->textureFor(image->filename);
+				d->grayTextureFor(image->filename);
+			};
+			for (const auto &button : store.buttons()) warmIcon(button.image);
+			InGameSpellBookModel bar;
+			bar.refresh(world->hud_world()->commands(), game.logic(), *local);
+			for (const auto &button : bar.buttons()) warmIcon(button.image);
+			if (fs->get_mods().is_empty()) d->player->warm_spell_store();
+			result["spell_store_atlases"] = (int64_t)files.size();
+		}
+		else
+		{
+			result["spell_store_warm_error"] = toGodot(error);
+		}
+		result["spell_store_warm_ms"] = (Time::get_singleton()->get_ticks_usec() - start) * 0.001;
+	}
 	MacOSTrackpad::uninstall(d->trackpadMonitor);
 	d->trackpadMonitor = d->ready ? MacOSTrackpad::install(get_instance_id(), get_window()->get_window_id()) : nullptr;
 	set_process(true);

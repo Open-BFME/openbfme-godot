@@ -3,38 +3,38 @@
 Progress callbacks render the existing LoadScreen.apt bar with buffer swapping
 enabled, so synchronous loading updates reach the window. The initial 0% is
 presented before synchronous loading begins. The Skirmish host requests
-`weighted_progress` and presents 100% at the successful handoff to gameplay.
+`weighted_progress` and records 100% at the successful handoff to gameplay.
 Other callers keep the one-argument retail callback. The simulation report
 still records the original milestones.
 
-The display uses estimated phase weights because the model lists become
-available during loading. The match setup accounts for the first 20 points.
-Terrain begins at 21%, scenery at 35%, models at 55%, live units at 90%,
-shader preparation at 94% and final setup at 99%. Within scenery and models,
-each completed item advances its share of the phase. Local colour variants
-count as separate model jobs. Within a stage, the screen combines rapid
-updates to avoid waiting for a buffer swap for every percentage point.
-Each stage change and each shader batch gets a draw even if its
-percentage repeats. These estimates describe work, not time remaining.
-A synchronous operation without callbacks holds the caption until it returns.
+For a local windowed Skirmish, the native loader accounts for the first
+82% of a fresh load. Within that share, the engine weights match setup,
+effects, terrain, scenery, models and unit preparation. Where counts are
+available it reports completed files, chunks, variants and object slots.
+The remaining stages cover weather, audio, a draw with the actual lighting
+and effects, and the HUD. Weights are estimates. A synchronous operation
+without callbacks holds the current caption until it returns.
 
-On Skirmish restart, keep the Esc menu's live ring moving during teardown
-and between files when rules reload. Hold the ring still while the players'
-loading screen is visible, including on initial load. Resume its clock without
-adding elapsed loading time when the screen closes. Restore
-the covered lobby from the resolved match so its map components can populate
-the loading screen. This preview must never save the resolved random choices
-as lobby preferences.
+Restart presents the full loading cards before releasing the old game.
+Rebuilding the rules accounts for the first 40% of a local restart when
+the cards are available. A worker counts completed files against the last
+base load on the same mount. The remaining 60% uses the fresh load stages.
+The restored lobby supplies the map preview and starting positions without
+saving the resolved random choices as preferences.
 
-The game world stays hidden while it is being constructed, so unfinished terrain
-does not show through the loading artwork. Its original visibility is restored
-on both successful and failed loads.
+The ring stays still behind the cards. When they close, the same live
+viewport covers the initial world and the HUD, including both Palantir
+passes. With the simulation held on its opening frame, the ring moves for
+about a second. It then fades out over 0.32 seconds. The internal 100%
+event marks the handoff to gameplay as the fade begins.
 
 On a local match exit the engine copies the final results before resetting
 the world. Finish the score panel's opening fade before presenting the
 first graph so the bright rune backdrop stays behind the standings.
-The first draw includes the axis labels. The regular frame loop resumes
-when the old game releases its resources.
+The local score screen can process input while a worker releases the old
+stores and reloads the base rules. Skirmish uses its independent setup
+copies during the reset. An operation that needs the live stores, including
+starting another game, joins the worker before using them. Network matches retain the synchronous reset.
 Continue uses the Solo Play opener for Skirmish, restoring the rune backdrop and the
 transition back to Main Menu.
 

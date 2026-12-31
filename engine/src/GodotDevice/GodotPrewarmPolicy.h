@@ -6,9 +6,27 @@
 
 #include <cstddef>
 #include <cstdlib>
+#include <set>
+#include <vector>
 
 namespace prewarm
 {
+// Complete the set before assigning priorities. A payload can also occur
+// as a map object, and a production command can lead back to a builder.
+template <typename T, typename Visit>
+void expandProduction(std::set<T> &defaults, Visit children)
+{
+	std::vector<T> pending(defaults.begin(), defaults.end());
+	while (!pending.empty())
+	{
+		const T current = pending.back();
+		pending.pop_back();
+		children(current, [&](T child) {
+			if (defaults.insert(child).second) pending.push_back(child);
+		});
+	}
+}
+
 // The previous frame's CPU cost cannot predict a cold W3D upload.
 // Spend a small allowance under the loading screen, then wait for a
 // settled local pause. A busy or network frame is never a work slot.

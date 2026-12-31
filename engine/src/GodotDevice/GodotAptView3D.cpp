@@ -205,6 +205,30 @@ bool AptView3DViewers::create(Slot &slot, const AptCanvasOp &op)
 	return true;
 }
 
+void AptView3DViewers::prepare(const std::string &renderObject)
+{
+	// The movie level isn't known until the store opens. Reserve one unused
+	// scene per model, without starting its animation or drawing a canvas item.
+	for (const auto &entry : m_slots)
+	{
+		if (entry.second.renderObject == renderObject) return;
+	}
+	AptCanvasOp op{};
+	op.renderObject = renderObject;
+	auto it = m_slots.try_emplace("|" + renderObject).first;
+	Slot &slot = it->second;
+	if (!create(slot, op))
+	{
+		release(slot);
+		m_slots.erase(it);
+		return;
+	}
+	slot.inst->update_now();
+	slot.inst->set_presentation_updates(false);
+	slot.black->set_update_mode(SubViewport::UPDATE_DISABLED);
+	slot.white->set_update_mode(SubViewport::UPDATE_DISABLED);
+}
+
 void AptView3DViewers::beginBuild(const std::set<std::string> *paths)
 {
 	for (auto &kv : m_slots)
@@ -224,6 +248,15 @@ void AptView3DViewers::draw(RID item, const Rect2 &rect, const AptCanvasOp &op, 
 	}
 	const std::string key = op.path + "|" + op.renderObject;
 	auto it = m_slots.find(key);
+	if (it == m_slots.end())
+	{
+		auto prepared = m_slots.extract("|" + op.renderObject);
+		if (!prepared.empty())
+		{
+			prepared.key() = key;
+			it = m_slots.insert(std::move(prepared)).position;
+		}
+	}
 	if (it == m_slots.end())
 	{
 		it = m_slots.emplace(key, Slot()).first;
@@ -339,16 +372,19 @@ void AptView3DViewers::syncVisibility(bool forceHidden)
 		Slot &slot = kv.second;
 		// lane VIEW3DFADE-1: a faded-out model renders neither scene, and its composite (a copy of the screen and a full-clip pass) is emptied: over a
 		// model that draws nothing it would give back the screen behind it
-		const bool drawn = slot.used && !slot.failed && !slot.faded;
+		const bool drawn = slot.used && !slot.failed && !slot.faded && !slot.handoff;
 		if (slot.used && !slot.failed && slot.item.is_valid() && slot.itemEmpty == drawn)
 		{
 			fillComposite(slot, drawn);
 		}
-		const SubViewport::UpdateMode mode = drawn && visible ? SubViewport::UPDATE_ALWAYS : SubViewport::UPDATE_DISABLED;
+		const bool updating = (drawn || slot.handoff) && visible;
 		// Children can already be gone when the owner's destructor clears its retained canvas.
 		for (ObjectID id : { slot.blackId, slot.whiteId })
 		{
 			SubViewport *view = Object::cast_to<SubViewport>(ObjectDB::get_instance(id));
+			// The opaque handoff samples only the black pass.
+			const bool needed = updating && (!slot.handoff || id == slot.blackId);
+			const auto mode = needed ? SubViewport::UPDATE_ALWAYS : SubViewport::UPDATE_DISABLED;
 			if (view && view->get_update_mode() != mode)
 			{
 				view->set_update_mode(mode);
@@ -357,9 +393,36 @@ void AptView3DViewers::syncVisibility(bool forceHidden)
 		W3DInstancer *inst = Object::cast_to<W3DInstancer>(ObjectDB::get_instance(slot.instId));
 		if (inst)
 		{
-			inst->set_presentation_updates(mode == SubViewport::UPDATE_ALWAYS); // pose() still poses a faded model (its fade can rise again)
+			inst->set_presentation_updates(updating); // pose() still poses a faded model (its fade can rise again)
 		}
 	}
+}
+
+Ref<Texture2D> AptView3DViewers::matchRing(bool active)
+{
+	for (auto &entry : m_slots)
+	{
+		Slot &slot = entry.second;
+		if (active)
+		{
+			if (slot.renderObject != "SFE_MenuBkgrnd" || !slot.used || slot.failed || slot.faded) continue;
+			SubViewport *view = Object::cast_to<SubViewport>(ObjectDB::get_instance(slot.blackId));
+			if (!view) continue;
+			// Background.apt is normally composited over black. Reuse that
+			// live pass at full opacity above the world and HUD instead.
+			slot.handoff = true;
+			syncVisibility();
+			return view->get_texture();
+		}
+		if (slot.handoff)
+		{
+			slot.handoff = false;
+			pose(slot, nowMs());
+			syncVisibility();
+			break;
+		}
+	}
+	return {};
 }
 
 void AptView3DViewers::setLoading(bool loading)
@@ -385,13 +448,16 @@ void AptView3DViewers::pose(Slot &slot, double now)
 	if (opening) slot.anim.limitStep(now, 1000.0 / 30.0);
 	// Keep the existing incremental clock (including LOOP/PINGPONG boundaries) running while hidden.
 	// Only evaluating/uploading the model pose and updating its cameras depends on visibility.
+	// The W3D clips and the movie that drives them use the authored rate.
 	slot.anim.progress(now, slot.frameRate);
 	if (!ownerVisible() || !ObjectDB::get_instance(slot.blackId) || !ObjectDB::get_instance(slot.whiteId) ||
 		!ObjectDB::get_instance(slot.instId) || slot.instance < 0)
 	{
 		return;
 	}
-	if (slot.numFrames > 0)
+	// The shell can finish its hide while the transition owns the live
+	// picture. Keep the visible pose and advance only the W3D mapper below.
+	if (slot.numFrames > 0 && !slot.handoff)
 	{
 		slot.inst->set_instance_pose_native(slot.instance, slot.clip, (double)slot.anim.frame(), std::string(), 0.0, 0.0);
 	}
@@ -461,7 +527,7 @@ void AptView3DViewers::advance()
 	const double now = nowMs();
 	for (auto &kv : m_slots)
 	{
-		if (kv.second.used && !kv.second.failed)
+		if ((kv.second.used || kv.second.handoff) && !kv.second.failed)
 		{
 			pose(kv.second, now);
 		}
