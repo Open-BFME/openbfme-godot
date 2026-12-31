@@ -992,7 +992,11 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 	// spawnReplacementMember random free-slot draw + upgrade hand-down RW 0x873AE3, takeOn rank-on-join RW 0x872D50) moves the AIs' fights: seed 2 stays open at
 	// 9000 (Mordor defeat at 6933 before) with an updated progress table, seed 7 ends with Men's defeat (start position 0) at 6729 (open before), seed 1234 ends
 	// with Mordor's defeat (start position 0) at 5871 (7511 before). Measured on main 6bdf7bac + the change. Engine pins, not retail values.
-	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, -1, -1 }, Game{ "FactionMen", "FactionMordor", 7u, 0, 6729 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 5871 } })
+	// pin: accuracy/collision-manager: RotWK's collision manager (RW 0xDE4360) decides every contact: real shapes (RW 0xAD2CE0), objects without an AI, the horde
+	// objects at crates, the critter emitters' draws (RW 0x8CD297). It moves the AIs' fights: seed 2 ends with Mordor's defeat (start position 0) at 8856 (open at
+	// 9000 before) with a new table, seed 7 with Mordor's defeat (start position 1) at 7809 (the Men's at 6729), seed 1234 with Mordor's defeat (start position 0)
+	// at 3905 (5871). With the old passes switched back on the three old games hold. Engine pins, not retail values.
+	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, 0, 8856 }, Game{ "FactionMen", "FactionMordor", 7u, 1, 7809 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 3905 } })
 	{
 		INFO(g.a << " vs " << g.b << " seed " << g.seed);
 		VersusRun run;
@@ -1065,16 +1069,16 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 			// pin: #712 (measured on both sides of its merge; see above): a new table from the first window on; the game stays open at 9000
 			// pin: AttributeModifierPoolUpdate's update (see above): a new table from the first window on; the game ends with Mordor's defeat at 6933
 			// pin: fix/replacement-soldiers (see above): a new table from the first window on; the game stays open at 9000
+			// pin: accuracy/collision-manager (see above): a new table from the first window on; the game ends with Mordor's defeat at 8856
 			CHECK(run.progress ==
-		"frame 1000: [0 attacks 1 built 97u/8s destroyed 5u/1s] [1 attacks 1 built 40u/7s destroyed 14u/2s]\n"
-		"frame 2000: [0 attacks 3 built 206u/11s destroyed 84u/2s] [1 attacks 3 built 115u/9s destroyed 87u/3s]\n"
-		"frame 3000: [0 attacks 4 built 263u/14s destroyed 155u/3s] [1 attacks 7 built 220u/11s destroyed 188u/7s]\n"
-		"frame 4000: [0 attacks 6 built 390u/16s destroyed 214u/4s] [1 attacks 11 built 273u/13s destroyed 298u/9s]\n"
-		"frame 5000: [0 attacks 9 built 558u/16s destroyed 286u/4s] [1 attacks 12 built 315u/17s destroyed 502u/9s]\n"
-		"frame 6000: [0 attacks 11 built 666u/19s destroyed 394u/5s] [1 attacks 16 built 398u/21s destroyed 581u/10s]\n"
-		"frame 7000: [0 attacks 21 built 799u/21s destroyed 458u/5s] [1 attacks 18 built 482u/24s destroyed 765u/10s]\n"
-		"frame 8000: [0 attacks 23 built 913u/25s destroyed 586u/5s] [1 attacks 19 built 619u/26s destroyed 832u/12s]\n"
-		"frame 9000: [0 attacks 25 built 1010u/27s destroyed 684u/5s] [1 attacks 22 built 719u/26s destroyed 1013u/12s]\n");
+		"frame 1000: [0 attacks 0 built 97u/8s destroyed 7u/2s] [1 attacks 1 built 40u/7s destroyed 18u/3s]\n"
+		"frame 2000: [0 attacks 3 built 255u/11s destroyed 73u/2s] [1 attacks 2 built 115u/9s destroyed 132u/4s]\n"
+		"frame 3000: [0 attacks 5 built 351u/13s destroyed 164u/4s] [1 attacks 4 built 220u/11s destroyed 215u/7s]\n"
+		"frame 4000: [0 attacks 9 built 456u/15s destroyed 256u/4s] [1 attacks 5 built 335u/13s destroyed 345u/7s]\n"
+		"frame 5000: [0 attacks 11 built 532u/16s destroyed 299u/4s] [1 attacks 6 built 378u/18s destroyed 428u/10s]\n"
+		"frame 6000: [0 attacks 13 built 589u/17s destroyed 375u/4s] [1 attacks 7 built 416u/22s destroyed 528u/12s]\n"
+		"frame 7000: [0 attacks 15 built 636u/19s destroyed 464u/4s] [1 attacks 8 built 514u/26s destroyed 635u/15s]\n"
+		"frame 8000: [0 attacks 15 built 666u/22s destroyed 494u/4s] [1 attacks 9 built 547u/26s destroyed 659u/21s]\n");
 		}
 	}
 }

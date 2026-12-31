@@ -4,7 +4,8 @@
 // 0x64C492, data 0x6535ED, interface mask 0x2000: "damage dealt"), and the data of SalvageCrateCollide (RW create 0x651052, data 0x655980, collide interface mask 0x10;
 // its runtime: GameLogic/Module/SalvageCrateCollide.h, lane MODCOMPAT-MOD1).
 // What calls them (the death pipeline, the damage pipeline, the collision system) belongs to other lanes (stop S-257): RefundDie answers Object::friend_onDie,
-// PillageModule::onDamageDealt is the function the damage pipeline calls for each hit its object lands; SalvageCrateCollide's contacts come from AIWorld's crate pass.
+// PillageModule::onDamageDealt is the function the damage pipeline calls for each hit its object lands; SalvageCrateCollide's contacts come from the CollisionManager
+// (Original mode) or AIWorld's crate pass (Enhanced mode).
 //
 // TARGET FACTS (RotWK game.dat, caveat S-001):
 //   * DieMuxData (the start of every die module's table, RW 0xC76BD8 extra 8; defaults RW 0x8D2970): DeathTypes (RW 0x73A68A, default ALL), ExemptStatus (+4) and

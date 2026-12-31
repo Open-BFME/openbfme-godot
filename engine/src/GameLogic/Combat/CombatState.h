@@ -109,10 +109,10 @@ public:
 
 	// lane FLANK-1 (S-363 / S-780): RotWK registers every object without KindOf NO_COLLIDE with its collision manager (RW 0x68E31F -> 0xB6C470), and a flying
 	// BezierProjectileBehavior answers that manager's contacts through its collide interface (RW vtable 0xC585C8: onCollide RW 0x85E52B = canCollideWith
-	// RW 0x85EF6A, then handleCollision RW 0x85FDB7). The port's contact pairs come from the AI units' overlap pass (AIWorld::processCollisions, S-780), which
-	// has no projectile, so the projectiles get their own pass in the same row (RW 0x62E93B .. 0x62E94E), after it. A projectile enters the list when it is
-	// fired along a path (projectileFireAtObjectOrPosition) and leaves it when its path is gone; the list is derived (not saved, rebuilt after a load from the
-	// objects, see processProjectileContacts) and walked in id order.
+	// RW 0x85EF6A, then handleCollision RW 0x85FDB7): Original mode does that (CollisionManager.h). Enhanced mode's pairs come from the AI units' overlap pass
+	// (AIWorld::processCollisions, S-780), which has no projectile, so there the projectiles get their own pass in the same row (RW 0x62E93B .. 0x62E94E). A
+	// projectile enters the list when it is fired along a path (projectileFireAtObjectOrPosition) and leaves it when its path is gone; the list is derived (not
+	// saved, rebuilt after a load from the objects, see processProjectileContacts), walked in id order, and empty in Original mode.
 	void noteFlyingProjectile(std::uint32_t objectId);
 	void processProjectileContacts();
 	size_t flyingProjectileCount() const { return m_flying.size(); }

@@ -445,7 +445,10 @@ TEST_CASE("move2 retail: horde members stay near their slots on the march, settl
 				// Lane PATH-REBUILD (the found path rebuilt from its optimised nodes with its corners rounded, RW 0x767B0E): the uruks 13, the orcs 21 (measured twice)
 				// pin: accuracy/game-start: retail game-start order / WallHubTemplate map objects (RW 0x70EF74) and starting-unit settle (RW 0x629ECE) reduce both
 				// hordes' straggle to 0 frames (fall back 4p uruks: 13 -> 0, 179 march frames; harlindon orcs: 21 -> 0, 225 march frames; 0 lost).
-				CHECK(r.straggleFrames == 0);
+				// pin: accuracy/collision-manager: a BirdEmitter of fall back 4p touches the ruin it stands in (RW 0xB6D730: only one of the two is IMMOBILE) and draws its
+				// FX (RW 0x8CD297), which shifts the soldiers' random offsets: one uruk lags 4 frames at the corner (0 -> 4, 179 march frames, 0 lost). With that one contact
+				// left out, all eight hordes march bit for bit as before.
+				CHECK(r.straggleFrames == (std::string(mapName) == "map mp fall back 4p" ? 4 : 0));
 			}
 			else
 			{

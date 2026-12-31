@@ -246,6 +246,9 @@ public:
 
 	virtual BodyModuleInterface *getBody() { return nullptr; }
 	virtual CollideModuleInterface *getCollide() { return nullptr; }
+	// what the collision manager tells of a contact (RW 0x68EEC3 asks the slot getCollide stands for). The AI and a projectile answer this one alone: the users of
+	// getCollide (the Uber profile's passes, canEnterObject's wouldLikeToCollideWith) do not expect their collide interfaces
+	virtual CollideModuleInterface *getContact() { return getCollide(); }
 	virtual ContainModuleInterface *getContain() { return nullptr; }
 	virtual CreateModuleInterface *getCreate() { return nullptr; }
 	virtual DamageModuleInterface *getDamage() { return nullptr; }

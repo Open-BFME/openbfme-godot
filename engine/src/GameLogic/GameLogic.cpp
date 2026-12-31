@@ -49,6 +49,7 @@
 #include "GameLogic/System/DOTManager.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 
+#include "GameLogic/Object/CollisionManager.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/Module/AreaScanModules.h"
 #include "GameLogic/Module/EmotionModules.h"
@@ -85,6 +86,7 @@ GameLogic::GameLogic(ThingFactory &things, ModuleFactory &modules, PlayerList &p
 	// PRODUCTION lists now scale income. BFME2 1.06 the same. The sum seam (COMMAND_POINT_BONUS, BOUNTY_PERCENTAGE) stays uninstalled: S-253
 	m_economy->setAttributeModifierProvider([](const Object &obj, int type, float &product) { return obj.attributeModifierProduct(type, nullptr, true, product); });
 	m_partition = std::make_unique<PartitionManager>(*this);
+	m_collision = std::make_unique<CollisionManager>(*this);
 	m_emotions = std::make_unique<EmotionWorld>(*this);
 	m_inertBit = ObjectTemplateInfoBuilder::kindOfIndex("INERT");
 	m_projectileBit = ObjectTemplateInfoBuilder::kindOfIndex("PROJECTILE");
@@ -92,19 +94,27 @@ GameLogic::GameLogic(ThingFactory &things, ModuleFactory &modules, PlayerList &p
 }
 
 // lane MODULES-2: RW 0x68E31F registers the object with ThePartitionManager (RW 0x68E3B6 -> 0xA39050) unless its template's KindOf has INERT (+ 0x110 bit 25) or
-// PROJECTILE (+ 0x108 bit 25); RW 0x68C18F unregisters it (RW 0x68C1B4 -> 0xA39060) when it has an entry
+// PROJECTILE (+ 0x108 bit 25); RW 0x68C18F unregisters it (RW 0x68C1B4 -> 0xA39060) when it has an entry. TheCollisionManager has its own rules (a projectile
+// can be in it): RW 0x68E3C7 .. 0x68E411 -> 0xB6C470 and RW 0x68C1CC -> 0xB6C480
 void GameLogic::partitionEnter(Object &obj)
 {
-	if ((m_inertBit >= 0 && obj.isKindOf((unsigned)m_inertBit)) || (m_projectileBit >= 0 && obj.isKindOf((unsigned)m_projectileBit)))
+	if (!((m_inertBit >= 0 && obj.isKindOf((unsigned)m_inertBit)) || (m_projectileBit >= 0 && obj.isKindOf((unsigned)m_projectileBit))))
 	{
-		return;
+		m_partition->registerObject(obj);
 	}
-	m_partition->registerObject(obj);
+	m_collision->registerObject(obj);
 }
 
 void GameLogic::partitionLeave(Object &obj)
 {
 	m_partition->unRegisterObject(obj);
+	m_collision->unRegisterObject(obj);
+}
+
+void GameLogic::markMoved(Object &obj)
+{
+	m_partition->markDirty(obj);
+	m_collision->markDirty(obj);
 }
 
 void GameLogic::friend_objectEnteredWorld(Object &obj)
@@ -136,6 +146,10 @@ void GameLogic::friend_objectLeftWorld(Object &obj)
 			m_leftWorld(obj);
 		}
 	}
+	else
+	{
+		m_collision->unRegisterObject(obj); // RW 0x69A89D, ~Object: whether it is in the world or not (a CritterEmitterUpdate registers a contained object too)
+	}
 	for (auto &h : m_extraWorldHooks)
 	{
 		if (h.left && (inWorld || !h.containment || h.leaveWhenOut))
@@ -147,7 +161,7 @@ void GameLogic::friend_objectLeftWorld(Object &obj)
 }
 
 // lane GARRISON-1: RW 0x68E31F from a contain (the order of the ported parts: the shroud record RW 0x68E352, the partition RW 0x68E3B6, the script world RW 0x68E3E2;
-// the radar RW 0xB6C470 and RW 0x688354 are not ported, S-142; lane DECOMP-3: RW 0x6A9D9C last)
+// then the collision manager RW 0x68E411; RW 0x688354 is not ported, S-142; lane DECOMP-3: RW 0x6A9D9C last)
 void GameLogic::friend_containEnterWorld(Object &obj)
 {
 	if (obj.isInWorld())
@@ -178,8 +192,8 @@ void GameLogic::friend_containEnterWorld(Object &obj)
 	++m_containWorldTransitions;
 }
 
-// lane GARRISON-1: RW 0x68C18F from a contain (the shroud record RW 0x68C19B, the partition RW 0x68C1B4, the script world RW 0x68C1D0; the radar RW 0xB6C480 and
-// RW 0x68836C are not ported, S-142; lane DECOMP-3: RW 0x6A99CB last)
+// lane GARRISON-1: RW 0x68C18F from a contain (the shroud record RW 0x68C19B, the partition RW 0x68C1B4, the script world RW 0x68C1D0; the collision manager
+// RW 0xB6C480; RW 0x68836C is not ported, S-142; lane DECOMP-3: RW 0x6A99CB last)
 void GameLogic::friend_containLeaveWorld(Object &obj)
 {
 	if (!obj.isInWorld())
@@ -679,8 +693,11 @@ void GameLogic::update(int phase)
 	if (phase == 2)
 	{
 		m_partition->update(); // RW 0x62E93B: ThePartitionManager vslot 0x28 (RW 0xA39020 -> 0xA3B4E0), then the row's collision manager (lane MODULES-2)
-		runRow(ROW_PARTITION_COLLISION);
-		combat().processProjectileContacts(); // lane FLANK-1: the flying projectiles' contacts, the same collision manager row (S-780 inference: after the AI units' pass)
+		runRow(ROW_PARTITION_COLLISION); // RW 0x62E94E: TheCollisionManager vslot 0x28 (AIWorld::attach)
+		if (uber())
+		{
+			combat().processProjectileContacts(); // lane FLANK-1: the flying projectiles' contacts, after the AI units' pass (S-780); else the collision manager's
+		}
 		// RW 0x62E951 .. 0x62E97E
 		for (Object *o = m_objectHead; o; o = o->getNextObject())
 		{
@@ -1164,6 +1181,7 @@ void GameLogic::reset()
 	m_skirmishAI->reset();
 	m_experience->reset();
 	m_partition->reset();
+	m_collision->reset();
 	m_emotions->reset();
 	m_weather->reset(); // lane SPELL-2 (the objects are gone: nothing to remove from them)
 	m_invisibility->reset();
@@ -1494,7 +1512,13 @@ std::uint32_t GameLogic::hashState(std::vector<StateHashSection> *sections, std:
 		}
 	}
 	// lane MODULES-2: after the objects, before the contributors (the MP-1 section order keeps its fixed head and tail)
-	section("partition manager", [&](StateHasher &x) { m_partition->crc(x); }); // the trees' link order is history, hence state
+	section("partition manager", [&](StateHasher &x) {
+		m_partition->crc(x); // the trees' link order is history, hence state
+		if (!uber())
+		{
+			m_collision->crc(x); // and so is the order of the contacts
+		}
+	});
 	section("emotion system", [&](StateHasher &x) { m_emotions->crc(x); });     // the scary / hero list (its order is state)
 	for (size_t i = 0; i < m_hashContributors.size(); ++i)
 	{

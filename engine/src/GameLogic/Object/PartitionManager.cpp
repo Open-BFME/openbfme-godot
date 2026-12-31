@@ -1601,14 +1601,17 @@ void PartitionManager::crc(StateHasher &h) const
 // dirty list (RW + 0x120) and every node's count (+ 0) and list (+ 4) as they are, never re-inserted (re-inserting would reverse equal-cell orders).
 // Pointers: an entry is saved as its object's id and linked again in the post-process (the retail scheme, ZH GameState::addPostProcessSnapshot). The
 // template geometry cache (m_geometry, the entries' geomKey / geom) and the hit buffer pool are caches, rebuilt on use.
+// Version 2 (an Original game's) has the same fields and says that TheCollisionManager's state (CollisionManager::xfer) comes next in the block; version 1 (the
+// Uber profile's, and every save made before that class) is the partition alone.
 
 
 
 
-void PartitionManager::xfer(Xfer &x)
+bool PartitionManager::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 1 };
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || !m_logic.uber() ? 2 : 1) };
 	x.xferVersion(v);
+	const bool collisions = v.current >= 2;
 	if (!x.isLoading())
 	{
 		x.xferReal(&m_loX);
@@ -1670,7 +1673,7 @@ void PartitionManager::xfer(Xfer &x)
 				}
 			}
 		}
-		return;
+		return collisions;
 	}
 	std::unique_ptr<PendingLoad> p = std::make_unique<PendingLoad>();
 	x.xferReal(&p->loX);
@@ -1721,6 +1724,7 @@ void PartitionManager::xfer(Xfer &x)
 		}
 	}
 	m_pendingLoad = std::move(p);
+	return collisions;
 }
 
 // RW 0xA3B220's descent without the counts: the node (index in its tree) an entry with these cells is linked in, and each node passed on the way

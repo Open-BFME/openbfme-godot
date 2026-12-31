@@ -113,6 +113,7 @@ class TaintManager;
 class SkirmishAIManager;
 class ShroudManager;
 class PartitionManager;
+class CollisionManager;
 class EmotionWorld;
 class ScriptEngine;
 class GameState;
@@ -967,6 +968,13 @@ public:
 	// INERT or PROJECTILE template), a transform or team change marks it, the partition row re-links the marked entries before the collisions (RW 0x62E93B)
 	PartitionManager &partition() { return *m_partition; }
 	const PartitionManager &partition() const { return *m_partition; }
+	// TheCollisionManager of this game (GameLogic/Object/CollisionManager.h; RW 0xDE4360): which objects touch. An Original game updates it in the partition
+	// row (AIWorld::attach); the Uber profile has its own passes
+	CollisionManager &collision() { return *m_collision; }
+	const CollisionManager &collision() const { return *m_collision; }
+	// the object's place, geometry or owner changed: both spatial managers look at it again in their next update (Object + 0x4E8 -> RW 0xA39570,
+	// + 0x4EC -> RW 0xB6C700)
+	void markMoved(Object &obj);
 	// lane MODULES-2: the game's side of TheEmotionSystem (GameLogic/System/EmotionSystem.h): the SCARY / HERO object list the fear and hero scans walk
 	EmotionWorld &emotions() { return *m_emotions; }
 	const EmotionWorld &emotions() const { return *m_emotions; }
@@ -1248,6 +1256,7 @@ private:
 	AIWorld *m_aiWorld = nullptr;
 	ShroudManager *m_shroud = nullptr;
 	std::unique_ptr<PartitionManager> m_partition; // lane MODULES-2
+	std::unique_ptr<CollisionManager> m_collision;
 	std::unique_ptr<EmotionWorld> m_emotions;      // lane MODULES-2
 	int m_inertBit = -1, m_projectileBit = -1;     // the KindOf bits RW 0x68E31F tests (template + 0x110 bit 25, + 0x108 bit 25)
 	void partitionEnter(Object &obj);

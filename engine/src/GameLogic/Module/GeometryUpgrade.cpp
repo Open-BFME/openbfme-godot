@@ -167,6 +167,6 @@ std::vector<std::string> GeometryUpgrade::stopLines()
 		"0x8BAC96, xfer RW 0x8BAB72) runs on the object's own GeometryInfo (Object::geometryShapes, RW Object + 0xA8: the pathfinder footprint, the combat "
 		"bounds, the partition cells and the overlap tests read it); not ported: the draw modules' WallBoundsMesh / RampMesh1 / RampMesh2 change (vslots 0xD4 / "
 		"0xD8: the pathfinder's wall tops stay the template's draw module meshes), the object's WallUpgradeUpdate call RW 0x8AEC79 (WallUpgradeUpdate is not "
-		"ported) and, in the geometry refresh RW 0x68B244, the collision manager entry RW 0xB6C700 (S-363 / S-780) and the cells RW 0x68836C / 0x688354 (S-142)",
+		"ported) and, in the geometry refresh RW 0x68B244, the cells RW 0x68836C / 0x688354 (S-142)",
 	};
 }

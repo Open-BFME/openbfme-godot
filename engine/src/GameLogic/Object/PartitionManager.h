@@ -277,8 +277,9 @@ public:
 
 	void crc(StateHasher &h) const;
 	// lane SAVE-4c: the obfme:Partition block (PartitionManager.cpp). A load reads the state into a pending record; the post-process (after every
-	// block, so the objects exist) rebuilds the entries, the dirty list and every node list in their saved order, each entry linked to its object by id
-	void xfer(class Xfer &x);
+	// block, so the objects exist) rebuilds the entries, the dirty list and every node list in their saved order, each entry linked to its object by id.
+	// True when the collision manager's state follows in the block (version 2)
+	bool xfer(class Xfer &x);
 	void loadPostProcess();
 	static std::vector<std::string> stopLines();
 	// tests: the double-precision pre-reject (surelyBeyond) of the range walk and of getClosestObject on or off; the results are the same either way (not state)

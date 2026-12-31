@@ -781,7 +781,9 @@ TEST_CASE("BACKLOG2 r1 determinism: three units on a build site: the draw assign
 	// pin: accuracy/game-start: re-measured on updated main with the shifted game-start stream, fixed tree stand-ins, GenericAIObjectType objects, and starting-unit settle (goals and positions unchanged: 0xA93DFA0F -> 0x1EC07283).
 	// pin: AttributeModifierPoolUpdate's update (RW 0x80585F / BFME2 0x803CA8): every pool is an update module, so the scheduler's vectors and the pool hash its wake frame (goals and positions
 	// unchanged, and with the pools taken out of both the old value holds): 0x1EC07283 -> 0xBF186E3B
-	CHECK(a.hashes.back() == 0xBF186E3Bu);
+	// pin: accuracy/collision-manager: Original mode hashes the collision manager's lists (RW 0xDE4360: its records, dirty list and sorted ends; goals and positions
+	// unchanged, and with the manager's hash left out the old value holds): 0xBF186E3B -> 0x40947E5B
+	CHECK(a.hashes.back() == 0x40947E5Bu);
 	// every unit left the spot it stood on
 	CHECK(a.positions[0] != a.goals[0]);
 }

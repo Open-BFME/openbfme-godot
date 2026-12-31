@@ -668,8 +668,11 @@ TEST_CASE("attack1 heroes retail: the mounted Witch-king and Mouth of Sauron, or
 	// 0.404912 (2.50206), with CRUSHER_LEVEL -1 4 swings taking 1500 from 13.8644 (1425 from 12.1546); the Mouth of Sauron 7 shots, 7 killed (8, 8; 150 in the
 	// crush run, 225 before), 5 swings (75 / 375), nearest 4.88839 (4.54298), with CRUSHER_LEVEL -1 5 swings taking 375 from 65.333 (22.8834). The duels, the hit
 	// sizes and the blocking are unchanged. Engine pins, not retail values.
+	// pin: accuracy/collision-manager: two units meet when their real shapes touch (RW 0xAD2CE0), not their flat circles (with circles alone put back every value
+	// is the #712 pin again): the Mouth of Sauron 9 shots, 9 killed (7, 7), 7 swings (75 / 525; 5, 75 / 375 before), nearest 3.70989 (4.88839), with
+	// CRUSHER_LEVEL -1 6 swings taking 450 from 41.1327 (5 taking 375 from 65.333). The Witch-king, the duels, the hit sizes and the blocking are unchanged.
 	for (const Case &c : { Case{ "FactionAngmar", "AngmarWitchking", 7u, 18u, 225.0f, { 800.0f, 112.0f }, 4u, 375.0f, 1125.0f, { { 1500.0f, 800.0f }, { 700.0f, 700.0f } }, 0, -1, 4u, 1500.0f, 13.8644f, 0.404912f },
-			 Case{ "FactionMordor", "MordorMouthOfSauron", 7u, 7u, 150.0f, { 640.0f, 320.0f }, 5u, 75.0f, 375.0f, { { 1500.0f, 640.0f }, { 860.0f, 640.0f }, { 220.0f, 220.0f } }, 0, -1, 5u, 375.0f, 65.333f, 4.88839f } })
+			 Case{ "FactionMordor", "MordorMouthOfSauron", 9u, 9u, 150.0f, { 640.0f, 320.0f }, 7u, 75.0f, 525.0f, { { 1500.0f, 640.0f }, { 860.0f, 640.0f }, { 220.0f, 220.0f } }, 0, -1, 6u, 450.0f, 41.1327f, 3.70989f } })
 	{
 		INFO(std::string(c.hero));
 		const ThingTemplate *tt = s->world->things().findTemplate(c.hero);

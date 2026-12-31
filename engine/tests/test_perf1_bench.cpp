@@ -622,6 +622,12 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // pin: fix/replacement-soldiers (HordeContainCore::removeMember pushes freed slots to the front of the hashed free list, RW 0x873749 / 0x86DC96; bannerCheck joins the
 // horde's banner carrier via combine, RW 0x870204 -> 0x876481; spawnReplacementMember draws a random free slot and hands down upgrades, RW 0x873AE3): moves big_battle_400
 // from frame 54 and skirmish4_6000 from frame 590; allied_blob_300 (no deaths or banner joins) is unchanged. Re-measured on main 6bdf7bac + the change with OPENBFME_PERF1_REGEN=1.
+// pin: the collision manager (RW 0xDE4360, BFME2 1.06 has the same class: CollisionManager.h) decides who touches and hashes its lists: both vectors move from frame 0. With the old
+// passes back and its state left out of the hash both old vectors hold in all 400 and 6000 frames, so nothing else moves. The first changed contact is a BirdEmitter that
+// stands against a ruin (GondorAmonHenR3): only one of the two is IMMOBILE, so they are a pair (RW 0xB6D730) and the emitter draws its FX at frame 1 (CritterEmitter.cpp:127),
+// which shifts every later random draw. With that contact and the hash left out, the next differences are the old flat circles against the shapes (RW 0xAD2CE0), again at a
+// BirdEmitter: vector frame 16 of the battle (a MordorFighterHorde's circle reaches it, its box does not) and 31 of the skirmish (a Crow 60 above it). Re-measured with
+// OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
@@ -692,6 +698,9 @@ TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after a
 // frame, from frame 0. With the update, the removal's side effects and the hashed fields switched off the
 // old vector holds. Re-measured with OPENBFME_PERF1_REGEN=1.
 // pin: the same pool update on top of #894 (above): each of the two moves the vector from frame 0. Re-measured on main c9ae5d67 + the change with OPENBFME_PERF1_REGEN=1.
+// pin: the collision manager (CollisionManager.h, as above) moves the vector from frame 0: its hashed lists and the BirdEmitter against the ruin. With that one contact and the
+// hash left out the next difference is vector frame 29: a Crow flies 60 above a BirdEmitter whose shape is 0.8 high; the old flat circles met, the shapes (RW 0xAD2CE0) do not.
+// With the old passes back the old vector holds. Re-measured with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the allied blob (300 frames) hashes as the build before the collision module caches did in every frame")
 {
 	const std::vector<std::uint32_t> blobRef = perf1::readHashes("allied_blob_300.hashes");
