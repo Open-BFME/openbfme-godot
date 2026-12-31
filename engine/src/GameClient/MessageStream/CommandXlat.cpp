@@ -112,13 +112,13 @@ bool CommandTranslator::areSelectedObjectsControllable() const
 	return first && !first->isDestroyed() && HudObjects::isLocallyControlled(m_ctx, *first);
 }
 
-bool CommandTranslator::selectionCanDamage(Object &victim, bool forced)
+bool CommandTranslator::selectionCanDamage(Object &victim)
 {
 	for (ObjectID id : m_ctx.ui.selected())
 	{
 		if (Object *o = m_ctx.logic.findObjectByID(id))
 		{
-			if (CommandAvailability::canDamage(*o, victim, forced))
+			if (CommandAvailability::canDamage(*o, victim))
 			{
 				return true;
 			}
@@ -127,12 +127,15 @@ bool CommandTranslator::selectionCanDamage(Object &victim, bool forced)
 	return false;
 }
 
-bool CommandTranslator::attackBlockedByImmunity(Object &victim, bool forced)
+bool CommandTranslator::attackBlockedByImmunity(Object &victim, Object *forcedAttacker)
 {
 	// The modifier's presence matters even at 0%. Its damage-type filter
 	// is evaluated by each weapon's damage estimate, not by the visual state.
 	float unused = 0.0f;
-	return victim.attributeModifierSum(ATTRIBUTE_MODIFIER_INVULNERABLE, nullptr, unused) && !selectionCanDamage(victim, forced);
+	if (!victim.attributeModifierSum(ATTRIBUTE_MODIFIER_INVULNERABLE, nullptr, unused)) return false;
+	// RW 0x81DFB5: only the first selected attacker decides a forced shot.
+	// Normal selection uses the best result (RW 0x69D1D4).
+	return forcedAttacker ? !CommandAvailability::canDamage(*forcedAttacker, victim, true) : !selectionCanDamage(victim);
 }
 
 bool CommandTranslator::selectionCanSetRallyPoint()
@@ -288,7 +291,7 @@ int CommandTranslator::evaluateForceAttack(Object *target, const Coord3D *pos, E
 	}
 	// RW 0x81E504..0x81E526 / BFME2 0x829D0A..0x829D2C: the object order
 	// is only emitted for results 2 and 3. INVALID_SHOT is a hint only.
-	if (target && attackBlockedByImmunity(*target, true))
+	if (target && attackBlockedByImmunity(*target, first))
 	{
 		if (type == EvaluateType::DoHint) hint(MouseCursorName::GenericInvalid);
 		return 0;

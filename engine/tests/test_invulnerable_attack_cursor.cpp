@@ -60,4 +60,16 @@ TEST_CASE("Attack cursor follows temporary Snowbind immunity on an enemy structu
 	CHECK_FALSE(CommandAvailability::canDamage(*fighter, *target, true));
 	CHECK(cursor() == MouseCursorName::GenericInvalid);
 	click("no command on an object");
+
+	// A barricade has no direct weapon. Its archers receive the same
+	// relationship rules as a directly selected attacker.
+	target->removeAttributeModifier("SpellBookSnowbind");
+	Object *barricade = g.rig.make("MordorBarricade", spot.x + 500.0f, spot.y + 200.0f);
+	REQUIRE(barricade);
+	const ObjectID barricadeId = barricade->getID();
+	g.step(20);
+	barricade = g.logic().findObjectByID(barricadeId);
+	REQUIRE(barricade);
+	CHECK_FALSE(CommandAvailability::canDamage(*barricade, *target));
+	CHECK(CommandAvailability::canDamage(*barricade, *target, true));
 }
