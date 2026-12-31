@@ -597,9 +597,12 @@ bool parseArgs(int argc, char **argv, Args &a, std::string &error)
 			error = "--draw-log and --object-log require --solo";
 			return false;
 		}
-		if (a.lobbyRules && !a.solo && a.hostPort == -1 && !a.lanHost)
+		// the modes that build their setup from the command line (buildGame): every other one plays a setup it was given. --host is one only as peerMain takes
+		// it: with a port, and not beside an online START
+		const bool buildsSetup = a.solo || a.lanHost || (a.hostPort > 0 && a.onlineStart.empty());
+		if (a.lobbyRules && !buildsSetup)
 		{
-			error = "--lobby-rules requires --solo, --host, or --lan-host"; // every other mode plays a setup it was given
+			error = "--lobby-rules requires --solo, --host, or --lan-host";
 			return false;
 		}
 		if (a.lobbyRules && a.cashGiven)

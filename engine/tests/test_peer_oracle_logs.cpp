@@ -181,6 +181,10 @@ TEST_CASE("openbfme_peer: --draw-log and --object-log need --solo, --lobby-rules
 	CHECK(firstLine("--join 127.0.0.1:1 --lobby-rules") == kRulesNeedSetup);
 	CHECK(firstLine("--lan-join --lobby-rules") == kRulesNeedSetup);
 	CHECK(firstLine("--replay g.replay --lobby-rules") == kRulesNeedSetup);
+	// --host does not make these a hosted game: an online START and a joined game (--host 0 hosts nothing) bring their own setup
+	CHECK(firstLine("--online-start g.json --host 27900 --lobby-rules") == kRulesNeedSetup);
+	CHECK(firstLine("--join 127.0.0.1:1 --host 0 --lobby-rules") == kRulesNeedSetup);
+	CHECK(firstLine("--host 0 --lobby-rules") == kRulesNeedSetup);
 	CHECK(firstLine("--solo --lobby-rules --cash 1500") ==
 		"openbfme_peer: --lobby-rules and --cash are mutually exclusive (the InitialResources rule is the starting cash)");
 	CHECK(firstLine("--solo --cash 1500") == kMounting);
