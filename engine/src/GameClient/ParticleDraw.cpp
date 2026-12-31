@@ -544,7 +544,7 @@ void ParticleDrawBuilder::buildLightning(const ParticleSystem &s, const Particle
 	}
 }
 
-std::vector<DrawBatch> ParticleDrawBuilder::build(const ParticleSystemManager &manager, const DrawCamera &camera)
+std::vector<DrawBatch> ParticleDrawBuilder::build(const ParticleSystemManager &manager, const DrawCamera &camera, Heat heat)
 {
 	// lane PERF-2: three passes. 1: the systems in list order on this thread: the skipped kinds and their notes, the batch headers, and the draws that
 	// sample the render stream (GpuDraw's alpha keys, LightningDraw's re-rolls and its per-system state) built here, so the stream is drawn in list order
@@ -556,6 +556,9 @@ std::vector<DrawBatch> ParticleDrawBuilder::build(const ParticleSystemManager &m
 		DrawBatch batch;
 		int drawClass;
 	};
+	DrawBatch haze;
+	haze.kind = DrawBatch::SMUDGE;
+	haze.shader = PARTICLE_SHADER_NONE;
 	std::vector<Slot> slots;
 	std::vector<size_t> parallel; // the slots built in pass 2
 	// pass 1's outcomes in list order (a note, or a slot): pass 3 replays them, so the notes keep the order of the single pass
@@ -576,7 +579,34 @@ std::vector<DrawBatch> ParticleDrawBuilder::build(const ParticleSystemManager &m
 		}
 		if (isSmudge(s))
 		{
-			deferNote("S-194", "SMUDGE particle systems need the screen-space heat-distortion pass (RW smudge manager); they are not drawn");
+			// RW 0x44c9ab..0x44cb54 / BFME2 0x44d0fb..0x44d2a4. Heat is
+			// independent of the texture and blend mode of the ordinary draw.
+			if (heat == Heat::Unsupported)
+			{
+				deferNote("S-194", "this client has no screen-space heat-distortion pass for SMUDGE particles");
+				return;
+			}
+			if (heat == Heat::Disabled) return;
+			for (int index = s.firstParticle(); index >= 0; index = manager.particle(index).sysNext)
+			{
+				const Particle &p = manager.particle(index);
+				const ParticleLook l = lookOf(p);
+				if (l.size <= 0.0f || l.a <= 0.0f) continue;
+				if (m_visible)
+				{
+					const float lo[] = { p.pos.x - l.size, p.pos.y - l.size, p.pos.z - l.size };
+					const float hi[] = { p.pos.x + l.size, p.pos.y + l.size, p.pos.z + l.size };
+					if (!m_visible(lo, hi)) continue;
+				}
+				// The manager samples two offsets but uses the second for BOTH
+				// coordinates of the centre (RW 0x4a6bb9, BFME2 0x4a71c7).
+				m_render.real(-l.angle, l.angle);
+				const float shift = m_render.real(-2.0f * l.angle, 2.0f * l.angle);
+				if (haze.sprites.empty())
+					deferNote("S-194", "SMUDGE samples only the opaque scene; centre interpolation, edge sampling and tint are unverified against retail");
+				haze.sprites.push_back({ p.pos.x, p.pos.y, p.pos.z, l.size, 0,
+					quantize(l.r), quantize(l.g), quantize(l.b), quantize(l.a), shift });
+			}
 			return;
 		}
 		const ModuleData *draw = s.drawModule();
@@ -689,6 +719,12 @@ std::vector<DrawBatch> ParticleDrawBuilder::build(const ParticleSystemManager &m
 		}
 	});
 	std::vector<DrawBatch> normal, deferred, sorted, sortedLate;
+	// Godot copies the opaque scene before transparency. Refract it before
+	// drawing the other particles so smoke and flame are never painted over.
+	if (!haze.sprites.empty())
+	{
+		normal.push_back(std::move(haze));
+	}
 	for (const Event &ev : events)
 	{
 		if (ev.code)

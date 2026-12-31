@@ -425,11 +425,13 @@ func apply_detail() -> Dictionary:
 		return _detail
 	var reduction := int(_detail.texture_reduction)
 	var particle_cap := int(_detail.max_particle_count)
+	var heat := bool(_detail.use_heat_effects)
 	var min_priority := int(_detail.min_particle_priority)
 	var skip_priority := int(_detail.min_particle_skip_priority)
 	if _preset_detail_overrides():
 		reduction += 1
 		particle_cap = mini(particle_cap, 500)
+		heat = false
 		min_priority = 4
 		skip_priority = 6
 		var line := "low graphics preset: texture reduction %d, %d particles, shadow lod %d, terrain normal map off (Options.ini names no StaticGameLOD)" % [reduction, particle_cap, 1]
@@ -447,6 +449,7 @@ func apply_detail() -> Dictionary:
 		var fx = _world.get_fx_player()
 		if fx != null:
 			fx.set_particle_lod(particle_cap, min_priority, skip_priority)
+			fx.set_heat_effects(heat)
 	var wfx = game.get("_weather_fx") if game != null else null
 	if wfx != null and is_instance_valid(wfx):
 		wfx.detail = weather_fx_detail() # lane WEATHERFX-1

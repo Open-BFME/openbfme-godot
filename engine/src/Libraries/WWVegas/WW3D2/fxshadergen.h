@@ -10,6 +10,9 @@
 
 namespace FXShaderGen
 {
+// Heat distortion reads the opaque scene copy in the transparent pass.
+std::string HeatShader();
+
 
 // PointGroup / GroundAligned sprites: `shader` is a FXParticleSystem::ParticleShader, `ground` the ground-aligned
 // quad, `soft` the soft-particle fade (a reference-1 alpha test stays hard).

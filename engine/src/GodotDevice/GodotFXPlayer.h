@@ -95,6 +95,14 @@ public:
 	void set_paused(bool paused) { m_paused = paused; }
 	// lane FX-3 round 2: soft particles (fade by the depth distance to the opaque scene; presentation beyond retail). false: retail's exact look
 	void set_soft_particles(bool enabled);
+	void set_heat_effects(bool enabled)
+	{
+		using Heat = FXParticleSystem::ParticleDrawBuilder::Heat;
+		const auto selected = enabled ? Heat::Enabled : Heat::Disabled;
+		if (m_heat == selected) return;
+		m_heat = selected;
+		m_buildDirty = true;
+	}
 	bool get_soft_particles() const { return m_soft; }
 	bool is_paused() const { return m_paused; }
 	void set_max_particles(int64_t count);
@@ -173,8 +181,12 @@ private:
 	bool m_preloadQueued = false;
 	bool m_summaryEnabled = false; ///< lane RENDER-4
 	Array m_summary;
+	// A standalone player may never receive a detail setting. Preserve
+	// the S-194 diagnostic until a caller explicitly enables or disables it.
+	FXParticleSystem::ParticleDrawBuilder::Heat m_heat = FXParticleSystem::ParticleDrawBuilder::Heat::Unsupported;
 	bool m_soft = true; ///< lane FX-3 round 2 (set from the project setting in the constructor)
 	Ref<Shader> shaderFor(const std::string &key, const std::string &code);
+	Ref<Shader> heatShader();
 	Ref<Shader> spriteShaderFor(int shader, bool ground);
 	Ref<Shader> gpuShaderFor(int shader);
 	Ref<Shader> meshShaderFor(int shader);

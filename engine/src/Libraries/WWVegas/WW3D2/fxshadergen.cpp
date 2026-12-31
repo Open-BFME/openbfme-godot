@@ -13,6 +13,44 @@
 
 namespace FXShaderGen
 {
+// RW 0x4a67fa: four billboard corners sample the scene unchanged, the
+// displaced fifth vertex carries the particle's alpha. Interpolate the four
+// triangles analytically so the shared particle quad can be used unchanged.
+std::string HeatShader()
+{
+	return R"(
+shader_type spatial;
+render_mode blend_mix, unshaded, depth_draw_never, cull_disabled, skip_vertex_transform, shadows_disabled, fog_disabled;
+uniform sampler2D scene : hint_screen_texture, repeat_disable, filter_linear;
+varying flat vec2 displacement;
+void vertex() {
+	vec4 centre = MODELVIEW_MATRIX[3];
+	float size = INSTANCE_CUSTOM.x;
+	vec2 half_extent = abs(vec2(PROJECTION_MATRIX[0][0], PROJECTION_MATRIX[1][1])
+		* size * 0.25 / max((PROJECTION_MATRIX * centre).w, 0.00001));
+	displacement = 2.0 * half_extent * INSTANCE_CUSTOM.y;
+	// Match the sprite pass: give Godot the scaled view-space billboard for projection and interpolation.
+	VERTEX = centre.xyz + vec3(VERTEX.xy * size, 0.0);
+}
+// Forward+ copies the linear opaque scene before PRE_TRANSPARENT.
+// Match GammaComposite's encoding before blending against the encoded
+// destination. A white heat particle with zero offset must be invisible.
+vec3 heat_to_gamma(vec3 c) {
+	c = max(c, vec3(0.0));
+	return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+}
+void fragment() {
+	vec2 edge = abs(UV * 2.0 - 1.0);
+	float weight = 1.0 - max(edge.x, edge.y);
+	// S-194: clip the displaced sample per pixel to the screen copy's texel centres.
+	vec2 margin = 0.5 / vec2(textureSize(scene, 0));
+	vec2 sample_uv = clamp(SCREEN_UV + displacement * weight, margin, vec2(1.0) - margin);
+	ALBEDO = heat_to_gamma(textureLod(scene, sample_uv, 0.0).rgb) * COLOR.rgb;
+	ALPHA = COLOR.a * weight;
+}
+)";
+}
+
 namespace
 {
 

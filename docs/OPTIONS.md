@@ -59,7 +59,7 @@ read only there), so it has no effect in 2.01.
 |---|---|---|---|---|
 | 0 | `ModelLOD` | Low .. UltraHigh | manager + 0x1774; GlobalData + 0x24 = ModelLOD <= 0 | stop S-3402 |
 | 1 | `AnimationLOD` | VeryLow .. UltraHigh | + 0x1788 | stop S-3402 |
-| 2 | `EffectsLOD` | VeryLow .. UltraHigh | + 0x1778; MaxParticleCount (+ 0xAC8) and the two particle priorities (+ 0x17A0 / + 0x17A4) of that preset; UseHeatEffects = >= 2 (+ 0x25) | particle cap and priorities applied (FX player); at VeryLow / Low neither the map's colour grade nor the glow pass is drawn (W3DView draw, RW 0x48789F; stop S-5231); heat effects stop S-3402 (no smudge pass, S-194) |
+| 2 | `EffectsLOD` | VeryLow .. UltraHigh | + 0x1778; MaxParticleCount (+ 0xAC8) and the two particle priorities (+ 0x17A0 / + 0x17A4) of that preset; UseHeatEffects = >= 2 (+ 0x25) | particle cap and priorities applied (FX player); at VeryLow / Low neither the map's colour grade nor the glow pass is drawn (W3DView draw, RW 0x48789F; stop S-5231); heat distortion enabled from Medium on RotWK and BFME2 (FXPlayer.set_heat_effects, S-194). The Low display preset disables it when StaticGameLOD is absent. BFME1 presets omit UseHeatEffects and leave heat off |
 | 3 | `ShadowLOD` | Off .. UltraHigh | decals = 1..2, volumes = 2, shadow mapping = >= 3 (+ 0x60 / 61 / 62) | directional volume shadow maps: Medium and High a 2048 atlas, UltraHigh 4096 (each of the four cascades gets RotWK's MapSize, at least 2048 at UltraHigh); Off/Low disable maps; retail decals/stencil parity remains S-3402 |
 | 4 | `TerrainLOD` | Low .. High | normal map >= 2, distance textures and ShowProps >= 1 (+ 0x49 / 4A / 1C), tank tracks of preset Low / Medium / High | applied from the next game: terrain.fx's technique (normal map, clouds, macro texture), the map's light scale and the props; distance textures and tank tracks stop S-3402 |
 | 5 | `WaterLOD` | Low .. UltraHigh | + 0x1784; + 0x5E = >= 2; soft water edge >= 1 (+ 0x84) | stop S-3402 |
@@ -75,7 +75,7 @@ carry them. The usable rows act in part:
 - **VFX Detail (EffectsLOD):** the particle cap and the two particle priorities
   take effect at once in a game, and at Very Low / Low the map's colour grade
   and the glow pass (the GlowEffect block) are not drawn, as in retail (stop
-  S-5231); the heat effects it also turns on are not drawn (no smudge pass).
+  S-5231); the heat effects it also turns on sample the opaque screen in the particle pass (S-194).
 - **Terrain Detail (TerrainLOD):** the technique of terrain.fx the ground and
   the roads of the next game are drawn with (`GameWorld.set_detail_tiers`,
   `TerrainLightScale::techniqueInputs`). High is `Default`; Medium is

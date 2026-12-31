@@ -157,6 +157,7 @@ TEST_CASE("detail tiers: the Options screen greys Model, Animation and Water Det
 	const std::string stop = GameLODManager::unappliedEffects();
 	const std::size_t split = stop.find("not drawn:");
 	REQUIRE(split != std::string::npos);
+	CHECK(stop.find("BFME1 presets omit UseHeatEffects") != std::string::npos);
 	CHECK(stop.substr(0, split).find("the terrain's technique") != std::string::npos);
 	CHECK(stop.substr(split).find("model / animation / water detail") != std::string::npos);
 	CHECK(stop.substr(split).find("the lower techniques of the FX materials") != std::string::npos); // what Shader Detail still leaves out
