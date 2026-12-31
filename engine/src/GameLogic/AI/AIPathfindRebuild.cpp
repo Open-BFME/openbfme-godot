@@ -18,10 +18,11 @@
 // the spliced path doubled back along one line (the Rivendell campaign's starting horde flipped 180 degrees every frame, test_pathfind_move.cpp).
 //
 // Numerics (stop S-167): WWMath's Vector3 / LineSegClass arithmetic in float32 through the simulation facade, in the retail operation order;
-// the trigonometry is SimMath's deterministic sin / cos / acos (retail: the CRT's), the normalisation the IEEE 1 / sqrt (retail: WWMath's
-// fast inverse square root, RW 0x441C56). Bit parity with retail is not claimed; every platform of the port agrees.
+// the trigonometry is SimMath's deterministic sin / cos / acos (retail: the CRT's), the normalisation WWMath's fast inverse square root (RW
+// 0x441C56). Bit parity with retail is not claimed; every platform of the port agrees.
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/SimMath.h"
+#include "Libraries/WWVegas/WWMath/quat.h"
 
 #include <algorithm>
 
@@ -61,7 +62,8 @@ inline Vec3 vcross(const Vec3 &a, const Vec3 &b)
 inline float vlength2(const Vec3 &a) { return vdot(a, a); }
 inline float vlength(const Vec3 &a) { return (float)SimMath::sqrtd((double)vlength2(a)); }
 
-// WWMath Vector3::Normalize: nothing for a zero vector, else the scale by the inverse square root of the squared length (the IEEE one here, S-167)
+// WWMath Vector3::Normalize: nothing for a zero vector, else the scale by the fast inverse square root of the squared length (RW 0x441C56). Its error is
+// enough to change an arc's segment count: a 45 degree corner has 4 segments with it and 5 with the IEEE root
 inline Vec3 vnormalized(const Vec3 &a)
 {
 	const float len2 = vlength2(a);
@@ -69,7 +71,7 @@ inline Vec3 vnormalized(const Vec3 &a)
 	{
 		return a;
 	}
-	return vscale(a, SimMath::divf32(1.0f, (float)SimMath::sqrtd((double)len2)));
+	return vscale(a, BFME2_Inverse_Sqrt(len2));
 }
 
 // Coord3D::normalize (the decomp's Lib/Coord3D.h): the length, then the scale by 1 / length

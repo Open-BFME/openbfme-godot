@@ -85,8 +85,8 @@ TEST_CASE("enhanced own destination: eight barges sent to one point stop beside 
 {
 	const Stopped original = send(SimulationProfile::Faithful);
 	CHECK(original.idle);
-	CHECK(original.places == 3);
-	CHECK(original.sharedCells == 316);
+	CHECK(original.places == 5); // Original's ported closest-cell occupancy test sends more barges to distinct cells
+	CHECK(original.sharedCells == 310);
 	const Stopped enhanced = send(SimulationProfile::Uber);
 	CHECK(enhanced.idle);
 	CHECK(enhanced.places == 8);
