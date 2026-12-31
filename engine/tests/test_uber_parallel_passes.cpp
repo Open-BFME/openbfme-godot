@@ -211,7 +211,7 @@ std::vector<std::string> playHits(SimulationProfile profile)
 	const std::string err = f.w.load(kObjects);
 	REQUIRE_MESSAGE(err.empty(), err);
 	f.logic->setSimulationProfile(profile);
-	f.w.modules.bindModuleProc("PoisonedBehavior", MODULETYPE_BEHAVIOR, [&f](Thing *t, const ModuleData *d, const ModuleFactory::ModuleTemplate &) {
+	f.w.modules.bindModuleProc("PoisonedBehavior", MODULETYPE_BEHAVIOR, [&f, count](Thing *t, const ModuleData *d, const ModuleFactory::ModuleTemplate &) {
 		return std::unique_ptr<Module>(new PassOn(t, d, f.log, count));
 	});
 	for (int i = 0; i < count; ++i)
