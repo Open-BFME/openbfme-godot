@@ -216,14 +216,23 @@ func migrate_alpha_channel() -> bool:
 	_state_lock.lock()
 	_reload_state()
 	if not _is_alpha_migrated(state):
-		if str(state.get_value("launcher", "channel", "")) == "stable":
-			state.set_value("launcher", "channel", "preview")
+		var next := ConfigFile.new()
+		var path := data_dir.path_join("state.cfg")
+		if next.load(path) != OK:
+			for section in state.get_sections():
+				for key in state.get_section_keys(section):
+					next.set_value(section, key, state.get_value(section, key))
+		if str(next.get_value("launcher", "channel", "")) == "stable":
+			next.set_value("launcher", "channel", "preview")
 			migrated = true
-		state.set_value("launcher", "alpha_nightly_migrated", true)
-		save_err = state.save(data_dir.path_join("state.cfg"))
+		next.set_value("launcher", "alpha_nightly_migrated", true)
+		save_err = next.save(path)
+		if save_err == OK:
+			state = next
 	_state_lock.unlock()
 	if save_err != OK:
 		Log.line("LAUNCHER could not save alpha channel migration to state.cfg (error %d)" % save_err)
+		return false
 	if migrated:
 		Log.line("LAUNCHER migrated channel stable -> preview (unified alpha nightly)")
 	return migrated

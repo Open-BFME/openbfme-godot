@@ -335,6 +335,12 @@ func _run() -> void:
 	u_cli.state = ConfigFile.new()
 	u_cli.set_channel("stable")
 	_check(not u_cli.migrate_alpha_channel() and u_cli.channel() == "stable", "explicit set_channel before migration is preserved")
+	# Failed save must not report a successful migration or mutate in-memory state.
+	var u_fail := Updater.new(bi_a)
+	u_fail.data_dir = mdir.path_join("missing_parent/state_dir")
+	u_fail.state = ConfigFile.new()
+	u_fail.state.set_value("launcher", "channel", "stable")
+	_check(not u_fail.migrate_alpha_channel() and u_fail.channel() == "stable", "failed state.cfg save does not claim migration")
 	DirAccess.remove_absolute(mcfg)
 	DirAccess.remove_absolute(mdir)
 	# lane RELTEST-1: release notes as the launcher shows them: autorelease.py's Markdown escapes undone, once, nothing else rendered
