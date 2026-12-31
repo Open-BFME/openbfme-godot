@@ -118,6 +118,8 @@ public:
 	// the team's NAME at + 0x320 ("<the prototype's owner name>/<the prototype's name>") and RW 0x7A7483 (TeamFactory::findTeam) looks it up: the newest
 	// team of that prototype. Then an object whose controlling player is defeated (RW 0x6AAC4B, Player + 0x754) is killed (RW 0x698EC3(8, 0))
 	void restoreOriginalTeam();
+	// RW 0x6930C9: `other`, made for this temporarily defected object, has the same team to go back to, the same dominator and the same end
+	void shareDefectionWith(Object &other) const;
 	// the name RW 0x69959D keeps ("" with no team). The port keeps the recorded team's prototype and writes the name when it is asked (object creation
 	// records a team for every object: no string is built there); prototypes live as long as the game's teams
 	std::string getOriginalTeamName() const;

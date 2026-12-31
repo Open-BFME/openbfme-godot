@@ -104,6 +104,8 @@ TEST_CASE("script3 rhudaur: MAP ANG Rhudaur plays from its intro to the victory 
 	}
 	// SE: Hwaldar is free: the loyalists run away along their path; the village is cleared 5 s later
 	m.place(*wk, teamCentre(m, "PlyrWildmen/SE Village Warriors"));
+	// Drop any leftover attack order from NE Village (matching SW/NW/NE above) so AIMover does not walk wk back before SE triggers TEAM_DISCOVERED.
+	wk->getAIUpdateInterface()->aiIdle(CMD_FROM_AI);
 	REQUIRE(m.until([&] { return m.flag("/Flag - SE Village Cleared"); }, 200));
 	REQUIRE(m.until([&] { return m.flag(me + "/Rebellion Raised"); }, 20));
 	MESSAGE("rebellion raised at frame " << m.frame());

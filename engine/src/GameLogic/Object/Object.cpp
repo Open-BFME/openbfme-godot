@@ -1045,6 +1045,18 @@ void Object::endDefection()
 	updateUpgradeModules();     // RW 0x6936FE
 }
 
+void Object::shareDefectionWith(Object &other) const
+{
+	other.m_originalTeamProto = m_originalTeamProto; // the name at + 0x320
+	other.m_originalTeamID = m_originalTeamID;
+	const TemporarilyDefectUpdate *const mine = TemporarilyDefectUpdate::of(*const_cast<Object *>(this));
+	TemporarilyDefectUpdate *const theirs = TemporarilyDefectUpdate::of(other);
+	if (mine && theirs)
+	{
+		theirs->startDefection(m_logic.findObjectByID(mine->dominator()), mine->endFrame());
+	}
+}
+
 // RW 0x699368: the object goes over to `newOwner`'s side: an AI not of a horde member drops its temporary state (RW 0x6630D7) and, for a temporary defection,
 // keeps its machine (RW 0x663128); a temporary defection starts the object's TemporarilyDefectUpdate (RW 0x8D0BF3: the team through setTemporaryTeam), a
 // permanent one takes the new owner's team (RW 0x698E6F); the contain's members follow (vslot 0x108); the player's upgrades apply (RW 0x6936FE); the model
@@ -1845,22 +1857,10 @@ bool Object::hasUpgrade(const UpgradeTemplate *upgrade) const
 	// TARGET RW 0x68E040: RW 0x68C866 returns contain slot 0x7C of Object + 0x258 (null without a contain). Of the contain interface vtables only the HordeContain
 	// family answers (RW 0x872A6F: the module's HordeContainInterface at module + 0x11C; HordeContain RW 0xC5B480, its RotWK-only subclass RW 0xC5C110,
 	// AODHordeContain RW 0xC5D268); OpenContain and every other contain (TransportContain, HordeTransportContain, GarrisonContain, ...) return null (RW 0x851E97).
-	// Its slot 0xB0 (RW 0x86EC2D, BFME2 decomp HordeContainIface11CSlots.cpp HordeContain::rva0046B95E, tier A) is true when a contained member has the upgrade
-	// (this function, recursively), then when an object of the second member list (module + 0x170) has it: that list is not ported (S-486)
-	if (m_contain && m_contain->getHordeContainInterface())
-	{
-		if (const ContainModuleInterface::ContainedItemsList *items = m_contain->getContainedItemsList())
-		{
-			for (const Object *member : *items)
-			{
-				if (member->hasUpgrade(upgrade))
-				{
-					return true;
-				}
-			}
-		}
-	}
-	return m_upgradeMask.test((unsigned)upgrade->getMaskBit());
+	// Its slot 0xB0 (RW 0x86EC2D, BFME2 decomp HordeContainIface11CSlots.cpp HordeContain::rva0046B95E, tier A) is true when one of its men has the upgrade (this
+	// function, recursively)
+	const HordeContainInterface *const horde = m_contain ? m_contain->getHordeContainInterface() : nullptr;
+	return (horde && horde->hasMemberWithUpgrade(*upgrade)) || m_upgradeMask.test((unsigned)upgrade->getMaskBit());
 }
 
 void Object::giveUpgrade(const UpgradeTemplate *upgrade)
@@ -1870,36 +1870,10 @@ void Object::giveUpgrade(const UpgradeTemplate *upgrade)
 		return;
 	}
 	giveUpgradeSelf(upgrade);
-	ContainModuleInterface *contain = getContain();
-	if (!contain || !contain->getHordeContainInterface())
+	// INFERENCE: only HordeContain's slot 0x174 (RW 0x87566B) was read; the other contain classes' slot is not ported (S-483)
+	if (HordeContainInterface *const horde = m_contain ? m_contain->getHordeContainInterface() : nullptr)
 	{
-		return; // INFERENCE: only HordeContain's slot 0x174 (RW 0x87566B) was read; the other contain classes' slot is not ported (S-483)
-	}
-	// RW 0x87566B: the templates of the set bits in bit order, then every member in list order (the second list at HordeContain + 0x150 is S-486)
-	std::vector<const UpgradeTemplate *> granted;
-	for (unsigned bit = 0; bit < UpgradeMaskType::BITS; ++bit)
-	{
-		if (m_upgradeMask.test(bit) && TheUpgradeCenter)
-		{
-			if (const UpgradeTemplate *t = TheUpgradeCenter->findUpgradeByMaskBit((int)bit))
-			{
-				granted.push_back(t);
-			}
-		}
-	}
-	if (const ContainModuleInterface::ContainedItemsList *items = contain->getContainedItemsList())
-	{
-		const std::vector<Object *> members(items->begin(), items->end()); // a grant may not change the list; stay safe anyway
-		for (Object *member : members)
-		{
-			for (const UpgradeTemplate *t : granted)
-			{
-				if (member->affectedByUpgrade(t))
-				{
-					member->giveUpgrade(t);
-				}
-			}
-		}
+		horde->handDownUpgrades();
 	}
 }
 
