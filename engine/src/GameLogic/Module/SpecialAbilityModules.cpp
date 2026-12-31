@@ -2521,7 +2521,10 @@ HeroModeSpecialAbilityUpdate::HeroModeSpecialAbilityUpdate(Thing *thing, const H
 // replacing the AI busy command that keeps the activation running.
 bool HeroModeSpecialAbilityUpdate::deferMove(const Coord3D &goal)
 {
-	if (!getObject()->logic().uber() || getObject()->getTemplate()->bfme1Data() || !isActive() || (packingState() != 1 && packingState() != 2)) return false;
+	if (!getObject()->logic().uber() || getObject()->getTemplate()->bfme1Data() || !isActive()) return false;
+	// Preparation with a nonzero duration runs in UNPACKED between the two animation phases.
+	const int phase = packingState();
+	if (phase != 1 && phase != 2 && phase != 4) return false;
 	m_moveGoal = goal;
 	m_movePending = true;
 	return true;

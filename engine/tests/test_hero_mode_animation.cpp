@@ -1,3 +1,5 @@
+#include <string>
+
 #include "doctest.h"
 #include "CombatTestUtil.h"
 
@@ -13,11 +15,12 @@
 #include "GameLogic/AI/AIGroup.h"
 #include "GameLogic/Module/AIUpdate.h"
 
-TEST_CASE("Hero mode starts its unpacking animation even when the default weapon set wins")
+namespace
 {
-	combattest::CombatWorld f;
+Object *makeModeHero(combattest::CombatWorld &f, int preparationMs)
+{
 	SpecialAbilityModules::registerAll(f.w.modules);
-	REQUIRE(f.w.load(R"ini(Object ModeHero
+	const std::string ini = R"ini(Object ModeHero
  KindOf = INFANTRY SELECTABLE CAN_ATTACK
  WeaponSet
   Conditions = None
@@ -35,14 +38,48 @@ TEST_CASE("Hero mode starts its unpacking animation even when the default weapon
  End
  Behavior = HeroModeSpecialAbilityUpdate AbilityTag
   UnpackingVariation = 1
+  PreparationTime = )ini" + std::to_string(preparationMs) + R"ini(
   UnpackTime = 1800
   PackTime = 1600
   IgnoreFacingCheck = Yes
   HeroEffectDuration = 30000
  End
 End
-)ini").empty());
-	Object *o = f.unit("ModeHero", 'A', 300, 300);
+)ini";
+	const auto error = f.w.load(ini);
+	REQUIRE_MESSAGE(error.empty(), error);
+	return f.unit("ModeHero", 'A', 300, 300);
+}
+} // namespace
+
+TEST_CASE("Enhanced solo move during hero preparation waits for the ability to finish")
+{
+	combattest::CombatWorld f;
+	f.logic->setSimulationProfile(SimulationProfile::Uber);
+	Object *o = makeModeHero(f, 1800);
+	REQUIRE(o);
+	auto *p = dynamic_cast<HeroModeSpecialAbilityUpdate *>(o->findModule("HeroModeSpecialAbilityUpdate"));
+	REQUIRE(p);
+	p->initiateIntentToDoSpecialPower(nullptr, nullptr, nullptr, 0, 0);
+	f.frames(13);
+	REQUIRE(p->packingState() == 4);
+	REQUIRE(o->testModelCondition(ModelCondition::indexOf("PREPARING")));
+	REQUIRE(p->abilitiesTriggered() == 0);
+	AIGroup(o->logic(), { o->getID() }).groupMoveToPosition({ 500, 300, 0 }, false, CMD_FROM_PLAYER);
+	CHECK(o->getAIUpdateInterface()->lastCommandSource() == CMD_FROM_AI);
+	f.frames(2);
+	CHECK(o->getPosition()->x == 300.0f);
+	f.frames(14);
+	CHECK_FALSE(p->isActive());
+	CHECK(p->abilitiesTriggered() == 1);
+	CHECK(o->getAIUpdateInterface()->lastCommandSource() == CMD_FROM_PLAYER);
+	CHECK(o->getAIUpdateInterface()->stateMachine().goalPosition().x == 505.0f);
+}
+
+TEST_CASE("Hero mode starts its unpacking animation even when the default weapon set wins")
+{
+	combattest::CombatWorld f;
+	Object *o = makeModeHero(f, 0);
 	REQUIRE(o);
 	auto *p = dynamic_cast<HeroModeSpecialAbilityUpdate *>(o->findModule("HeroModeSpecialAbilityUpdate"));
 	REQUIRE(p);
