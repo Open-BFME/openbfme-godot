@@ -990,12 +990,17 @@ Ref<Shader> FXPlayer::decalShaderFor(bool additive)
 	return s;
 }
 
-void FXPlayer::prepare_particle(const std::string &name)
+void FXPlayer::prepare_particle(const std::string &name, bool followEvents)
 {
-	if (!m_playback || name.empty() || !m_preparedSystems.insert(name).second) return;
-	// Attachments can reference drawable systems directly without an FXList.
+	if (!m_playback || name.empty()) return;
+	const bool first = m_preparedSystems.insert(name).second;
+	if (!first && !followEvents) return;
 	const auto *t = m_playback->particleTemplates().findTemplate(name);
-	if (!t || t->info().m_particleType != PARTICLE_TYPE_DRAWABLE) return;
+	if (!t) return;
+	// A direct attachment can also have been reached as a child. Follow
+	// one event hop from each root, even when its model is already warm.
+	if (followEvents) visitParticleEventFX(*t, [&](const std::string &effect) { prepare_list(effect, false); });
+	if (!first || t->info().m_particleType != PARTICLE_TYPE_DRAWABLE) return;
 	const auto *draw = t->module(MODULE_CATEGORY_DRAW);
 	if (!draw || draw->classId != MODULE_RENDER_OBJECT_DRAW) return;
 	const auto model = RenderObjectName(t->info().m_particleTypeName);
@@ -1011,11 +1016,7 @@ void FXPlayer::prepare_list(const std::string &name, bool followEvents)
 	{
 		if (const auto *particle = dynamic_cast<const ParticleSystemFXNugget *>(entry.get()))
 		{
-			prepare_particle(particle->m_name);
-			// One collision/lifetime event hop. Do not recurse through cycles in mod data.
-			if (!followEvents) continue;
-			const auto *t = m_playback->particleTemplates().findTemplate(particle->m_name);
-			if (t) visitParticleEventFX(*t, [&](const std::string &effect) { prepare_list(effect, false); });
+			prepare_particle(particle->m_name, followEvents);
 		}
 		else if (dynamic_cast<const TerrainScorchFXNugget *>(entry.get()))
 		{

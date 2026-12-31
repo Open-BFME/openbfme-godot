@@ -432,6 +432,10 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 						};
 						// Invisible sunbeams and seed effects can still emit particles.
 						if (localCast) attachments(draw->findBestInfo(ModelConditionFlags{}));
+						auto lightingFor = [&](const ModelConditionInfo &state) {
+							return justBuilt && current_profile() == SimulationProfile::Uber
+								? ConstructionLighting::settledModel(*draw, &state) : std::string();
+						};
 						const bool hasModel = visitSummonModels(*draw, justBuilt, [&](const std::string &modelName, const ModelConditionInfo &state) {
 							const auto model = AsciiStringUtil::lowered(modelName);
 							const auto &swaps = state.textures;
@@ -447,11 +451,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 								entry.colored = color.kind > 0;
 							}
 							attachments(&state);
-							std::string lighting;
-							if (justBuilt && current_profile() == SimulationProfile::Uber)
-							{
-								lighting = ConstructionLighting::settledModel(*draw, &state);
-							}
+							const auto lighting = lightingFor(state);
 							spawns.emplace(prewarmJobKey(model, swaps, color) + ConstructionLighting::suffix(lighting), PrewarmJob{ model, swaps, color, lighting });
 						});
 						if (localCast && hasModel)
@@ -468,7 +468,8 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 								for (const auto &bone : anim.particleSysBones) SpellPrewarm::add(resources.particles, bone.systemName);
 								const auto *state = draw->findBestInfo(anim.conditions);
 								if (!state || state->modelNames.empty()) continue;
-								const auto key = prewarmJobKey(AsciiStringUtil::lowered(state->modelNames.front()), state->textures, color);
+								const auto key = prewarmJobKey(AsciiStringUtil::lowered(state->modelNames.front()), state->textures, color)
+									+ ConstructionLighting::suffix(lightingFor(*state));
 								for (const auto &clip : anim.animations)
 								{
 									if (!clip.clipName().empty()) activationClips[key].insert(clip.clipName());

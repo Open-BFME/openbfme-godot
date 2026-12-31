@@ -73,7 +73,7 @@ public:
 	// reported does not change, only when the decoding happens (the load instead of the battle's first volley)
 	int64_t preload_textures(double budget_ms);
 	void prepare_list(const std::string &name, bool followEvents = true);
-	void prepare_particle(const std::string &name);
+	void prepare_particle(const std::string &name, bool followEvents = true);
 	// GodotShaderWarmup.h: the shader of every particle system template, the scorches and the decals, added to `out`
 	void warm_shaders(ShaderWarmup &out, bool preparedOnly = false);
 	void seed(int64_t seed);
