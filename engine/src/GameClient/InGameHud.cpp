@@ -901,6 +901,7 @@ void InGameHud::updateMouseoverTooltip()
 
 void InGameHud::updateRadarEvents()
 {
+	m_radar->updateEvaPositions(m_config.game.logic().getFrame(), AudioApi::currentEva()); // S-1674: what Space jumps through
 	// What a logic frame writes (an object's radar attack frame, the scripts' event notices) is read once per logic frame.
 	// noteAttacks walks every live object; that walk does not change while one logic frame stands. The client-frame ping work below stays every render frame.
 	// A write can land after this logic frame was already sampled (a hit or a script notice between the present and the next logic step, which is how

@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0.
 // See Radar.h.
 
+#include "GameClient/Eva.h"
 #include "GameClient/Radar.h"
 
 #include "Common/ArchiveFileSystem.h"
@@ -448,9 +449,9 @@ std::vector<std::string> Radar::acceptanceStops()
 {
 	return {
 		"[S-1674] radar events (HUD-4): Space visits the radar's events as RW 0x5DCB28 (the next one while the window lasts, else the first; the view looks at it); "
-		"lane BACKLOG3: the list is TheEva's (RW 0xDE3670 + 0x68) and the scripts' radar event actions put their position at its front (RW 0x5DD1F3); not ported: "
-		"RW 0x5DD1F3's other callers (EVA events) and the sources of the window (+ 0x90) and of the merge radius (+ 0x94): both 0 here (no writer found); "
-		"OpenBFME keeps the 64 newest positions (retail's list has no bound)",
+		"lane BACKLOG3: the list is TheEva's (RW 0xDE3670 + 0x68) and the scripts' radar event actions and the Eva events that play (RW 0x5DD826) put their position at its front (RW 0x5DD1F3) under Eva.ini's "
+		"MiscEvaData rules; not ported: an Eva report's second position, the one to jump to when it is not where the voice comes from (RW 0x5DC455); without an Eva "
+		"nothing expires or merges; OpenBFME keeps the 64 newest positions (retail's list has no bound)",
 		"[S-291] radar (narrowed, RADAR-1): a map with a <map>_art.tga shows it (W3DRadar RW 0x44F3AB) under the ScrollShroud shroud (RW 0x44E3B6); a map without art "
 		"shows a shaded height field, not W3DRadar's terrain texture (RW 0x44F4AD loop not ported); the +0x1494 image is not ported; the objects (RW 0x44F9DA) and the "
 		"view box band (RW 0x50434F) are RotWK's (Radar.h's table)",
@@ -501,7 +502,7 @@ void Radar::tryJumpToNextEvent(TacticalView &view)
 	}
 	const unsigned now = m_clientFrame;
 	// RW 0x5DCB59 .. 0x5DCB7F: fild the unsigned window, fmul 0.03f, ftol, + the last time, compared unsigned with now
-	const unsigned windowFrames = (unsigned)((m_eventWindow * 3u) / 100u); // INFERENCE: the integer form of ftol(window * 0.03f); exact for the window 0 used here
+	const unsigned windowFrames = (unsigned)((m_eventWindow * 3u) / 100u); // INFERENCE: the integer form of ftol(window * 0.03f) (retail's 2000 ms: 60)
 	bool next = false;
 	if (m_eventCursor >= 0 && now <= windowFrames + m_lastJump)
 	{
@@ -1194,6 +1195,30 @@ const char *Radar::underAttackSound(const Object &object)
 	return "RadarNotifyStructureUnderAttackSound";
 }
 
+void Radar::updateEvaPositions(UnsignedInt logicFrame, Eva *eva)
+{
+	m_evaFrame = logicFrame;
+	if (!eva)
+	{
+		return;
+	}
+	const MiscEvaData &rules = eva->rules();
+	m_eventWindow = rules.maxMillisecondsBeforeResettingLastJumpTo;
+	m_evaMergeRadius = rules.minDistanceBetweenJumpToEvents;
+	for (const Coord3D &position : eva->takeJumpPositions())
+	{
+		noteEvaPosition(position);
+	}
+	while (!m_events.empty() && m_events.back().frame + rules.maxMillisecondsToKeepJumpToEventsFrames < logicFrame) // RW 0x5DD906: jae keeps it
+	{
+		if (m_eventCursor == (int)m_events.size() - 1)
+		{
+			m_eventCursor = -1; // RW 0x5DD910: the list's head
+		}
+		m_events.pop_back();
+	}
+}
+
 void Radar::noteEvaPosition(const Coord3D &position)
 {
 	// RW 0x5DD1F3 (see Radar.h)
@@ -1214,7 +1239,7 @@ void Radar::noteEvaPosition(const Coord3D &position)
 			m_events.erase(m_events.begin());
 		}
 	}
-	m_events.insert(m_events.begin(), Event{ position }); // RW 0x75991F: before the first node
+	m_events.insert(m_events.begin(), Event{ position, m_evaFrame }); // RW 0x75991F: before the first node
 	if (m_eventCursor >= 0)
 	{
 		++m_eventCursor; // the cursor is a node in retail: it stays on its event
