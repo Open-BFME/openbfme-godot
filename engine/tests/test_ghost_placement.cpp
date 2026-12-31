@@ -147,6 +147,41 @@ TEST_CASE("ghost placement: the place stays while the object lives, also when it
 	CHECK(f.shroud.ghostPlaces().empty());
 }
 
+TEST_CASE("ghost placement: what another player still remembers does not keep the local player's place (RW 0x462D20)")
+{
+	bool inSight = false;
+	SUBCASE("it dies in Alice's sight, in Bob's fog") { inSight = true; }
+	SUBCASE("it dies unseen, and Alice comes to look") {}
+	Fx f;
+	const auto bobTo = [&f](float x, float y) {
+		Coord3D p{ x, y, 0.0f };
+		f.stranger->setPosition(&p);
+	};
+	// a building of neither: both see it, both walk away
+	Object *tower = f.make("Tower", f.players.getNeutralPlayer()->getDefaultTeam());
+	Coord3D at{ 540.0f, 420.0f, 0.0f };
+	tower->setPosition(&at);
+	bobTo(420.0f, 420.0f);
+	f.scoutTo(420.0f, 420.0f);
+	bobTo(900.0f, 700.0f);
+	f.scoutTo(100.0f, 100.0f);
+	REQUIRE(f.shroud.getObjectStatus(*tower, f.idx("Alice")) == OBJECTSHROUD_FOGGED);
+	REQUIRE(f.shroud.getObjectStatus(*tower, f.idx("Bob")) == OBJECTSHROUD_FOGGED);
+	REQUIRE(f.blocked(540.0f));
+	if (inSight)
+	{
+		f.scoutTo(420.0f, 420.0f);
+	}
+	f.destroy(tower);
+	CHECK(f.blocked(540.0f) == !inSight);
+	f.scoutTo(420.0f, 420.0f);
+	CHECK_FALSE(f.blocked(540.0f));
+	f.scoutTo(100.0f, 100.0f);
+	CHECK_FALSE(f.blocked(540.0f));
+	REQUIRE(f.shroud.ghosts().size() == 1u);
+	CHECK(f.shroud.ghosts()[0].players == 1u << f.idx("Bob"));
+}
+
 TEST_CASE("ghost placement: no place without a render object to clone (RW 0x463F74) and none for another player's fog; the state hash does not know")
 {
 	Fx prop, model, marker;

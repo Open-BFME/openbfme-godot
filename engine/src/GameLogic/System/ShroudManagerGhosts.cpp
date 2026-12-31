@@ -10,7 +10,9 @@
 //   * RW 0xB4E890 goes on for the kept record: a clear cell (CLEAR / PARTIAL_CLEAR) or only shrouded ones make the ghost let go of that player's
 //     snapshot (its slot 3); all fogged leaves it.
 //   * RW 0x463E6C (BFME2 0x464675, snapShot): nothing for a drawable that is effectively hidden; otherwise, when at least one draw module gave a render
-//     object to clone, the ghost object copies the object's GeometryInfo, position and angle (RW 0x463F78 .. 0x463F98); RW 0x4631B0 (BFME2 0x463A1D, freeSnapShot) frees the pictures and leaves the three as they are.
+//     object to clone, the ghost object copies the object's GeometryInfo, position and angle (RW 0x463F78 .. 0x463F98); RW 0x4631B0 (BFME2 0x463A1D,
+//     freeSnapShot) frees the pictures and leaves the three as they are.
+//   * RW 0x462D20 (the ghost manager's updateOrphanedObjects): a ghost without its object ends when the local player has no picture of it, whoever else remembers it.
 // Only the local player has snapshots (BFME2 0x464675 / 0x463A1D), so nothing here is game state: the list is not hashed and no rule of the simulation
 // reads it. The picture is the client's: GameClient/DrawableGhost.h.
 
@@ -94,6 +96,11 @@ void ShroudManager::takeGhostPlace(const Object &obj)
 	m_ghostPlaces[obj.getID()] = GhostPlace{ obj.geometryShapes(), *obj.getPosition(), obj.getOrientation() };
 }
 
+bool ShroudManager::localRemembers(std::uint32_t players) const
+{
+	return m_localPlayer >= 0 && m_localPlayer < kMaxPlayers && (players & (1u << m_localPlayer)) != 0;
+}
+
 void ShroudManager::keepGhost(const Record &r, const Object &obj)
 {
 	std::uint32_t players = 0;
@@ -104,12 +111,15 @@ void ShroudManager::keepGhost(const Record &r, const Object &obj)
 			players |= 1u << p;
 		}
 	}
-	if (players != 0 && makesGhost(obj))
+	const bool kept = players != 0 && makesGhost(obj);
+	if (kept)
 	{
 		m_ghosts.push_back(Ghost{ r.id, r.covered, players });
-		return;
 	}
-	m_ghostPlaces.erase(r.id); // RW 0xB4EAC0: the ghost object ends with the record
+	if (!kept || !localRemembers(players))
+	{
+		m_ghostPlaces.erase(r.id); // RW 0xB4EAC0: the ghost object ends with the record; RW 0x462D20: or as soon as the local player has no picture of it
+	}
 }
 
 bool ShroudManager::ghostStands(const Ghost &g, const std::vector<int> &viewers) const
@@ -157,12 +167,11 @@ void ShroudManager::updateGhosts()
 		}
 	}
 	const auto ended = [this](const Ghost &g) {
-		if (g.players == 0)
+		if (!localRemembers(g.players))
 		{
-			m_ghostPlaces.erase(g.id);
-			return true;
+			m_ghostPlaces.erase(g.id); // RW 0x462D20: whoever else still remembers it
 		}
-		return false;
+		return g.players == 0;
 	};
 	m_ghosts.erase(std::remove_if(m_ghosts.begin(), m_ghosts.end(), ended), m_ghosts.end());
 }

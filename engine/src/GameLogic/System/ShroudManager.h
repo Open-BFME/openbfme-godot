@@ -324,6 +324,7 @@ private:
 	void keepGhost(const Record &r, const Object &obj); ///< RW 0xB4E190
 	void updateGhosts();                                ///< RW 0xB4E890 for the kept records: a player that sees the place again (or whose map is shrouded) lets go
 	std::vector<Ghost> m_ghosts;                        ///< not hashed, not saved
+	bool localRemembers(std::uint32_t players) const;   ///< the local player is one of these Ghost::players
 	void takeGhostPlace(const Object &obj);             ///< the end of RW 0x463E6C
 	std::map<ObjectID, GhostPlace> m_ghostPlaces;       ///< not hashed, not saved
 	void removeLookOf(Record &r);           ///< RW 0xB4E100
