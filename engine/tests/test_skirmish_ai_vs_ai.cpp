@@ -1065,7 +1065,6 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 			// pin: #712 (measured on both sides of its merge; see above): a new table from the first window on; the game stays open at 9000
 			// pin: AttributeModifierPoolUpdate's update (see above): a new table from the first window on; the game ends with Mordor's defeat at 6933
 			// pin: fix/replacement-soldiers (see above): a new table from the first window on; the game stays open at 9000
-			// pin: HordeTransportContainDamage (a hurt Mumakil loses its archers, RW 0x8BF2BF; measured with and without it): the same table up to the 8000 window; the game stays open at 9000
 			CHECK(run.progress ==
 		"frame 1000: [0 attacks 1 built 97u/8s destroyed 5u/1s] [1 attacks 1 built 40u/7s destroyed 14u/2s]\n"
 		"frame 2000: [0 attacks 3 built 206u/11s destroyed 84u/2s] [1 attacks 3 built 115u/9s destroyed 87u/3s]\n"
