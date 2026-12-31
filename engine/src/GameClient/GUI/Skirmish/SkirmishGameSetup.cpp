@@ -4,6 +4,7 @@
 
 #include "GameClient/GUI/Skirmish/SkirmishGameSetup.h"
 #include "GameClient/LocalizedText.h"
+#include "Common/BfmeGame.h"
 #include "Common/ExtendedPlayerColors.h"
 
 #include <algorithm>
@@ -306,7 +307,7 @@ void SkirmishGameSetup::setPlayerName(const std::u16string &name)
 
 bool SkirmishGameSetup::commanderOffered() const
 {
-	return !m_network && std::getenv("OPENBFME_COMMANDER") != nullptr;
+	return !m_network && !bfme1Mounted() && std::getenv("OPENBFME_COMMANDER") != nullptr;
 }
 
 std::vector<SkirmishComboEntry> SkirmishGameSetup::playerEntries(int slot) const

@@ -46,6 +46,7 @@
 
 class ThingTemplate;
 struct MapObjectDrawable;
+struct LogicSnapshot;
 
 struct ClientEvent
 {
@@ -97,6 +98,7 @@ struct ClientEvent
 		ModuleFactory::ResolvedModule resolved;
 	};
 	std::vector<ClientModule> clientModules;
+	bool fromSnapshot = false; ///< CREATED: a loaded save makes the object again (GameLogic::creatingSnapshotObjects)
 	int bit = -1;
 	bool on = false;
 	DrawableScriptTarget scriptTarget; ///< MODEL_FLUSH (lane FX-3 / ANIM-1): the object's target record when the flags reach the draw, for the state scripts they start
@@ -166,7 +168,11 @@ public:
 	// lane SAVE-4e: a snapshot load set the object's model conditions without the hooks (Object::xfer): its whole set goes to the drawable
 	// (MODEL_CONDITIONS), then a flush (MODEL_FLUSH), so the drawable shows the loaded state. Not a retail path (retail's load makes the drawables
 	// from the loaded objects, ZH GameClient::xfer): INFERENCE that the stored set + flush gives the same draw state
+	void loadedObjects(); ///< every object of the loaded world, after the parts requests their construction left in the queue are dropped (S-5011)
 	void loadedObject(Object &obj);
+
+	// Presentation only. Resolve idle horde members before publishing the frame.
+	void resolveMemberWalks(const LogicSnapshot &snapshot);
 
 	// the events since the last take, in order (called by the simulation owner when it publishes a frame). Lane ANIM-1: with `endOfFrame` the objects whose
 	// flags changed since their last flush get their MODEL_FLUSH first, in the order of their first change (the end of the logic frame: RW 0x6759C4); the
@@ -192,6 +198,7 @@ private:
 		ObjectID id;
 		std::uint32_t mark;
 	};
+	std::set<ObjectID> m_waitingMembers; // client only, restored on the first step or change of order
 	std::vector<DirtyEntry> m_dirty;
 	std::unordered_map<ObjectID, std::uint32_t> m_dirtyMark; // the dirty objects -> the mark of their live m_dirty entry
 	std::uint32_t m_nextDirtyMark = 0;

@@ -227,7 +227,7 @@ TEST_CASE("ui6 kept game: GameInfoToAsciiString's text (RW 0x8023C1): header, te
 	const std::string expected = "M=01fmaps\\map mp evendim\\map mp evendim.map;MC=1A2B3C4D;MS=123456;SD=4242;GSID=0;GT=0;SI=-1;GR=" + rules + ";S="
 		"HGimli,0,0,TT,2,3,-1,0,0,0,0:CB,-1,-1,1,-1,0,0:CH,-1,-1,-1,1,0,0:CE,-1,-1,-1,-1,0,0:CM,-1,-1,-1,-1,0,0:O:X:X:;";
 	CHECK(text == expected);
-	CHECK(SkirmishGameInfoToString(g, 1).find(";GT=1;") != std::string::npos);
+	CHECK(SkirmishGameInfoToString(g, 1, 4).find(";GT=1;SI=4;") != std::string::npos);
 	CHECK(SkirmishHeroIndexesString() == ":-1:-1:-1:-1:-1:-1:-1:-1:");
 }
 
@@ -238,10 +238,11 @@ TEST_CASE("ui6 kept game: ParseAsciiStringToGameInfo (RW 0x802DBA) gives the wri
 	limits.numColors = 10;
 	limits.numTemplates = 12;
 	SkirmishGameInfo back;
-	int mode = -5;
+	int mode = -5, scenario = -5;
 	std::string error;
-	REQUIRE_MESSAGE(ParseSkirmishGameInfo(SkirmishGameInfoToString(g, 1), limits, back, &mode, &error), error);
+	REQUIRE_MESSAGE(ParseSkirmishGameInfo(SkirmishGameInfoToString(g, 1, 4), limits, back, &mode, &error, &scenario), error);
 	CHECK(mode == 1);
+	CHECK(scenario == 4);
 	CHECK(back.mapName == g.mapName);
 	CHECK(back.mapCRC == g.mapCRC);
 	CHECK(back.mapSize == g.mapSize);

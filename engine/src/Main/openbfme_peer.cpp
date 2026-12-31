@@ -702,7 +702,7 @@ bool loadWorld(const Args &a, World &w, std::string &error)
 		std::fprintf(stderr, "openbfme_peer: %s\n", warning.c_str());
 	}
 	w.profile = ProfileIdentity::compute(mountedArchives, RandomAlgorithm::ZH_CarryChain, features, a.uber ? SimulationProfile::Uber : SimulationProfile::Faithful,
-		modLines, simData);
+		modLines, simData, {}, statedEdition(*w.fs)); // EDITION-1: as LiveGame sets the logic's
 	if (!a.readTrace.empty())
 	{
 		// lane PROFILE-3: from here on (the digest's own reads above are not the game's): the object world, the map, the AI, every frame
@@ -846,6 +846,7 @@ bool configureLANOptions(const Args &a, const World &w, LANAPI::Options &lo, std
 	lo.playerTemplateCount = w.world->setupPlayerTemplates().getPlayerTemplateCount();
 	lo.colorCount = (int)w.settings.multiplayerColors.size();
 	lo.validateCreateAHero = [&w](const CreateAHeroHero &h, std::string *why) { return w.world->createAHeroSystem().validateHero(h, w.world->commands(), why); };
+	lo.startPositionValid = [&w](const SkirmishGameInfo &info, int position) { return NewGame::startPositionOffered(info, w.maps, w.world->livingWorld(), position); };
 	if (a.lanPortBase != -1 && (a.lanPortBase < 1 || a.lanPortBase > 65528))
 	{
 		error = "--lan-port-base must be between 1 and 65528";
@@ -2506,7 +2507,13 @@ static int peerMain(int argc, char **argv)
 				if (e.kind == LANAPI::Event::GameJoin && e.ret != LANAPI::RET_OK)
 				{
 					const std::uint64_t elapsed = joinRequestedAt == 0 ? 0 : now - joinRequestedAt;
-					std::fprintf(stderr, "openbfme_peer: LAN_GAME_JOIN result=%d elapsed_ms=%llu\n", (int)e.ret, (unsigned long long)elapsed);
+					std::string why; // EDITION-1: the refusal's own text (ASCII, LANAPI) when the host plays the other edition
+					for (const char16_t c : e.text)
+					{
+						why.push_back((char)c);
+					}
+					std::fprintf(stderr, "openbfme_peer: LAN_GAME_JOIN result=%d elapsed_ms=%llu%s%s\n", (int)e.ret, (unsigned long long)elapsed, why.empty() ? "" : " ",
+						why.c_str());
 					return 3;
 				}
 				if (e.kind == LANAPI::Event::GameJoin && e.ret == LANAPI::RET_OK)

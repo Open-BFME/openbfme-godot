@@ -398,7 +398,9 @@ public:
 	const std::string &lobbyRelay() const { return m_lobbyRelay; }
 	const std::string &relayLookupError() const { return m_relayLookupError; }
 	// host: the game options (POST .../setup)
-	void setSetup(const SkirmishGameInfo &setup);
+	// `resetStarts`: every slot's start position goes, the other players' too, also when neither the map nor the scenario changed (a lobby service without
+	// "resetStarts" passes over it: there only a change resets them)
+	void setSetup(const SkirmishGameInfo &setup, bool resetStarts = false);
 	void setResumeCheck(const std::string &save, bool ok, const std::string &why); // this player's checked copy (not another member's)
 	void setReady(bool ready);
 	void chat(const std::u16string &text);

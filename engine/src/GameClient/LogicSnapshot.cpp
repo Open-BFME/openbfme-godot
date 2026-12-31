@@ -213,6 +213,13 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 		if (sm->displayed() && li >= 0)
 		{
 			shroudLocal = li;
+			for (const ShroudManager::Ghost &g : sm->ghosts()) // S-561
+			{
+				if (sm->ghostStands(g, visionPlayers))
+				{
+					snap->ghosts.push_back(g.id);
+				}
+			}
 		}
 	}
 	{

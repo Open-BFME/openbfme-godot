@@ -132,6 +132,47 @@ TEST_CASE("tint1: a script's flash lights the drawable on every 15th client fram
 	CHECK(d.tintColor(0).red == 0.0f);
 }
 
+TEST_CASE("tint1: a flash after a pulsed tint has come to rest keeps the pulse; only the next tint sets it anew (RW 0x675749, 0x675EE2 .. 0x675EED)")
+{
+	objtest::World w;
+	REQUIRE(w.load("Object TintGate\n  Geometry = BOX\n  GeometryMajorRadius = 20.0\n  GeometryMinorRadius = 10.0\n  GeometryHeight = 10.0\nEnd\n").empty());
+	w3dsynth::MemoryFileSource fs;
+	WW3DAssetManager assets(fs);
+	W3DLuaDrawScriptHost::Options hostOpt;
+	DrawServices services(assets, w.modules, hostOpt);
+	std::vector<std::string> problems;
+	Drawable d(services, w.get("TintGate"), (DrawableID)1, (ObjectID)10, {}, problems);
+	REQUIRE(problems.empty());
+
+	const auto rest = [&](unsigned frame) {
+		int steps = 0;
+		while (steps < 20 && d.stepTint(frame))
+		{
+			++steps;
+		}
+		return steps < 20;
+	};
+	d.requestTint(kRed, 1, 1, 0, 0.5f, 0.25f);
+	REQUIRE(d.stepTint(1));
+	CHECK(d.tintColor(0).red == 0.5f); // sin 0 = 0: half the colour
+	REQUIRE(rest(2));
+	CHECK(d.tintColor(3).red == 0.0f);
+
+	d.setFlash(1, 0x00FFFFFFu);
+	REQUIRE(d.stepTint(15));
+	CHECK(d.tintColor(0).red == 0.5f);
+	CHECK(d.tintColor(3).red == (float)(std::sin(1.5) * 0.25 * 0.5 + 0.5));
+	REQUIRE(rest(16));
+
+	d.requestTint(kRed, 1, 1, 0, 0.0f, 0.0f); // no pulse
+	REQUIRE(d.stepTint(17));
+	CHECK(d.tintColor(0).red == 1.0f);
+	REQUIRE(rest(18));
+	d.setFlash(1, 0x00FFFFFFu);
+	REQUIRE(d.stepTint(30));
+	CHECK(d.tintColor(0).red == 1.0f);
+}
+
 TEST_CASE("tint1: a unit made and lit in one logic frame is lit once its drawable is there: the flash follows the creation event, an effect's tint waits")
 {
 	logictest::LogicWorld w(RandomAlgorithm::ZH_CarryChain,

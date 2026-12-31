@@ -7,6 +7,7 @@
 #include "AptPlayerTestUtil.h"
 #include "AptRetail.h"
 
+#include "Common/BfmeGame.h"
 #include "GameClient/GUI/AptGadgetLayer.h"
 #include "GameClient/GUI/AptMessageBox.h"
 #include "GameClient/GUI/AptScreens/AptScreenFactories.h"
@@ -361,8 +362,23 @@ TEST_CASE("skirmish setup: the commander is one more player type with OPENBFME_C
 	CHECK_FALSE(setup.restoreSaved(kept, std::string(), 2, &error));
 	CHECK(error == "the kept game's slot 1 is a commander, which this lobby does not offer");
 
-	// a network game never has one
+	// BFME1 has none: it is left out (S-5017)
 	environment.set("1");
+	{
+		struct Bfme1
+		{
+			bool was = bfme1Mounted();
+			Bfme1() { setBfme1Mounted(true); }
+			~Bfme1() { setBfme1Mounted(was); }
+		} bfme1;
+		CHECK_FALSE(setup.commanderOffered());
+		CHECK(setup.playerEntries(2).size() == 6);
+		CHECK_FALSE(setup.restoreSaved(kept, std::string(), 2, &error));
+		CHECK(error == "the kept game's slot 1 is a commander, which this lobby does not offer");
+	}
+	CHECK(setup.commanderOffered());
+
+	// a network game never has one
 	setup.setNetwork(0);
 	CHECK_FALSE(setup.commanderOffered());
 	CHECK(setup.playerEntries(2).size() == 6);
@@ -819,6 +835,26 @@ int factionIndex(const IniSkirmishSetupSource &src, const std::string &templateN
 	return -1;
 }
 } // namespace
+
+TEST_CASE("retail restart: the loading preview restores the match's numbered map spots")
+{
+	OPENBFME_REQUIRE_RETAIL(mount);
+	LobbyFx fx(mount);
+	fx.text.set("NUMBER:1", "1");
+	fx.text.set("NUMBER:2", "2");
+	fx.tick(60);
+	REQUIRE(fx.screen->setup());
+	SkirmishGameInfo match = fx.screen->setup()->info();
+	match.slots[0].startPos = 1;
+	match.slots[1].startPos = 0;
+	std::string error;
+	REQUIRE_MESSAGE(fx.screen->restoreRestartPreview(match, error), error);
+	const auto &spots = fx.screen->mapStartSpotWindows();
+	REQUIRE(spots.size() == 8);
+	CHECK(spots[0]->winGetText() == u"2");
+	CHECK(spots[1]->winGetText() == u"1");
+	CHECK(fx.wm->renderPicture("AptMapPreview::Picture") != nullptr);
+}
 
 TEST_CASE("retail lobby: the gadgets are populated from the INI factions, colours and the map cache")
 {

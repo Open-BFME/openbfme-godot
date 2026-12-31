@@ -127,6 +127,13 @@ TEST_CASE("wotr9 online client: strategic setup, region choices, resume check an
 	requests = c.takeRequests();
 	REQUIRE(requests.size() == 1);
 	CHECK(requests[0].body.find("\"resumeSave\":\"" + save + "\",\"resumeHash\":123") != std::string::npos);
+	CHECK(requests[0].body.find("resetStarts") == std::string::npos);
+	c.deliver(requests[0].id, 200, view(save), "");
+	c.takeEvents();
+	c.setSetup(setup, true); // the host chose the same scenario again: every slot's start goes, the other players' too
+	requests = c.takeRequests();
+	REQUIRE(requests.size() == 1);
+	CHECK(requests[0].body.find(",\"resetStarts\":true}") != std::string::npos);
 	c.deliver(requests[0].id, 200, view(save), "");
 	REQUIRE(c.gameInfo().resumed());
 	c.takeEvents();

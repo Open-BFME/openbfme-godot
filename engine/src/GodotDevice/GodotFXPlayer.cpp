@@ -122,6 +122,7 @@ void FXPlayer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("define_ini", "name", "text"), &FXPlayer::define_ini);
 	ClassDB::bind_method(D_METHOD("play_w3d_emitter", "name", "position"), &FXPlayer::play_w3d_emitter);
 	ClassDB::bind_method(D_METHOD("clear"), &FXPlayer::clear);
+	ClassDB::bind_method(D_METHOD("clear_texture_cache"), &FXPlayer::clearTextureCache);
 	ClassDB::bind_method(D_METHOD("seed", "seed"), &FXPlayer::seed);
 	ClassDB::bind_method(D_METHOD("advance", "delta"), &FXPlayer::advance);
 	ClassDB::bind_method(D_METHOD("step_once"), &FXPlayer::step_once);
@@ -229,6 +230,7 @@ Dictionary FXPlayer::setupFrom(const Ref<RetailFileSystem> &fs, const INIMacroTa
 	m_renderRandom->seed(1);
 	m_builder = std::make_unique<ParticleDrawBuilder>(*m_renderRandom);
 	m_quad = makeQuadMesh();
+	m_objects.setup(*this, fs);
 	// lane GPUPERF-3 review: a second setup replaces the playback (and the builder) but the uploaded batches belong to the old one; the render nodes and
 	// the cache flags stay, so invalidate them: the next advance rebuilds from the new playback instead of keeping the old effects
 	m_built = false;
@@ -1040,6 +1042,7 @@ void FXPlayer::warm_shaders(ShaderWarmup &out)
 	}
 	add(decalShaderFor(false), ShaderWarmup::SINGLE, true, true, false);
 	add(decalShaderFor(true), ShaderWarmup::SINGLE, true, true, false);
+	m_objects.warm(store, out);
 }
 
 FXPlayer::Batch &FXPlayer::batchSlot(size_t index, const std::string &key, int kind)
@@ -1195,12 +1198,39 @@ void FXPlayer::rebuild()
 	}
 	const auto t1 = std::chrono::steady_clock::now();
 	upload(batches);
+	m_objects.update(PlaceRenderObjects(m_playback->particles()), RenderObjectClock(m_playback->clientFrame()));
 	m_uploadUs = usSince(t1);
 }
 
 // lane PERF-1: upload() compares GpuDrawParams bytewise; that is only the parameters' equality while the struct is 53 four-byte members without padding
 static_assert(sizeof(FXParticleSystem::GpuDrawParams) == 53 * 4 && std::is_trivially_copyable<FXParticleSystem::GpuDrawParams>::value,
 	"GpuDrawParams changed: review the bytewise comparison in FXPlayer::upload");
+
+// Sprite and GPU particles change count almost every step. Reallocating a
+// MultiMesh each time discards its GPU buffers. Keep spare capacity, drawing
+// only the live prefix, and give it back when a burst has mostly died away.
+static PackedFloat32Array particleBuffer(MultiMesh &multi, int count)
+{
+	int capacity = multi.get_instance_count();
+	if (count > capacity || count < capacity / 4)
+	{
+		capacity = count > capacity ? std::max(count, capacity + capacity / 2) : count;
+		multi.set_instance_count(capacity);
+	}
+	if (multi.get_visible_instance_count() != count)
+	{
+		multi.set_visible_instance_count(count);
+	}
+	// Godot requires a full-capacity upload. Keep the unused tail stable for
+	// the byte comparison in setBufferIfChanged, even as the live count falls.
+	PackedFloat32Array buf;
+	buf.resize((int64_t)capacity * 20);
+	if (count < capacity)
+	{
+		std::memset(buf.ptrw() + (size_t)count * 20, 0, (size_t)(capacity - count) * 20 * sizeof(float));
+	}
+	return buf;
+}
 
 void FXPlayer::setBufferIfChanged(Batch &b, const PackedFloat32Array &buf)
 {
@@ -1346,12 +1376,7 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 				});
 			}
 			const size_t count = all.size() * (size_t)layers;
-			if ((size_t)bp->multi->get_instance_count() != count)
-			{
-				bp->multi->set_instance_count((int)count);
-			}
-			PackedFloat32Array buf;
-			buf.resize((int64_t)(count * 20));
+			PackedFloat32Array buf = particleBuffer(*bp->multi.ptr(), (int)count);
 			float *w = buf.ptrw();
 			size_t n = 0;
 			for (int layer = 0; layer < layers; ++layer)
@@ -1474,12 +1499,7 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 			}
 			(void)mat;
 			const size_t count = d.gpu.size();
-			if ((size_t)bp->multi->get_instance_count() != count)
-			{
-				bp->multi->set_instance_count((int)count);
-			}
-			PackedFloat32Array buf;
-			buf.resize((int64_t)(count * 20));
+			PackedFloat32Array buf = particleBuffer(*bp->multi.ptr(), (int)count);
 			float *w = buf.ptrw();
 			for (size_t i = 0; i < count; ++i)
 			{
@@ -1606,6 +1626,7 @@ Dictionary FXPlayer::get_stats() const
 	d["sprites"] = (int64_t)m_sprites;
 	d["gpu_instances"] = (int64_t)m_gpu;
 	d["mesh_vertices"] = (int64_t)m_vertices;
+	d["render_objects"] = m_objects.count(); // the DRAWABLE particles' models
 	d["step_us"] = m_stepUs;
 	d["build_us"] = m_buildUs;
 	d["upload_us"] = m_uploadUs;
@@ -1680,6 +1701,10 @@ void FXPlayer::clearTextureCache()
 	m_preloadQueue.clear();
 	m_preloadNext = 0;
 	m_preloadQueued = false;
+	if (m_fs.is_valid())
+	{
+		m_objects.setup(*this, m_fs); // the models of the packs before
+	}
 }
 
 } // namespace godot

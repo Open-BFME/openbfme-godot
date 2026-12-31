@@ -160,6 +160,19 @@ bool CommandTranslator::selectionCanAttack()
 	return false;
 }
 
+void CommandTranslator::refreshAttackMoveCursor()
+{
+	// A hotkey can arm Attack Move without a mouseover message. Apply the
+	// same command hint as hovering the terrain, without issuing an order.
+	const InGameUI &ui = m_ctx.ui;
+	const CommandButton *pending = ui.getGUICommand();
+	if (pending && pending->m_command == GUI_COMMAND_ATTACK_MOVE && ui.getInputEnabled() && !ui.formationActive &&
+		ui.mouseMode() == 2 && ui.cursor() == MouseCursorName::Arrow)
+	{
+		hint(MouseCursorName::AttackMove);
+	}
+}
+
 void CommandTranslator::hint(const char *cursor)
 {
 	// lane BUILD-5: RotWK's createCommandHint (RW 0x6A3B77). In the default mouse mode the hint's cursor goes through RW 0x69BD53 (no change while selecting

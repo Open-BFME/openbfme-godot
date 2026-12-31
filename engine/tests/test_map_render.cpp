@@ -452,7 +452,7 @@ TEST_CASE("WaterSetScan: every WaterSetting field lands in its member (RW 0xC1E4
 
 TEST_CASE("MapWeatherScan: every WeatherSetting field lands in its member (RW 0xBF8D70), the pairs whose order differs from the declaration included")
 {
-	WeatherSetting s;
+	MapWeatherSetting s;
 	std::string error;
 	// the values differ from the constructor's and from each other; RampSpeed is written before RampSpacing (retail's table has RampSpacing first, the object
 	// RampSpeed first); fog and cloud keys are in no particular order

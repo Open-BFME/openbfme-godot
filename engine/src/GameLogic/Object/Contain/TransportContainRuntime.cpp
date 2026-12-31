@@ -24,6 +24,7 @@
 #include "GameLogic/Module/PhysicsBehavior.h"
 #include "GameLogic/Module/TransportContainBehavior.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
+#include "GameLogic/Object/Contain/PayloadMember.h"
 #include "GameLogic/Object/Contain/SiegeEngineContainRuntime.h"
 #include "GameLogic/Object/Contain/TunnelContainRuntime.h"
 #include "GameLogic/Object/Object.h"
@@ -42,8 +43,8 @@ const char *const kStopTransport =
 	"transport's 0x87A677 / 0x87A6D3 / 0x87A7B4 (a horde rides: the horde object out of the world, its members on the bones), its death 0x87AE0A (the members thrown "
 	"off, GameLogicRandomValue(5, 10)), the exits RW 0x8682D9 / 0x87A89E and GoAggressiveOnExit's attitude (RW 0x86AD06, lane GATEPUSH-1), ShouldThrowOutPassengers' throw (RW 0x86A530: "
 	"ThrowOutPassengersVelocity in the container's frame, the fling, the stun and STUNNED_FLAILING; the fling's landing extras are S-782's) and the defect slots "
-	"(RW 0x866267 / 0x86629F: the riders defect and return with the container, PORT-332). Inference: the payload is made when the object is created (RW's caller of main slot 0x70 "
-	"is not located). Not ported: the fades and the drawable bone attachment (client), CanGrabStructure (the trolls' GrabObject body path; the entry test RW 0x86A07D and the GrabWeapon fire RW 0x86AA4B .. 0x86AAA2 are ported, lane PORT-62), the AI slot 0x1A8 of the exit test, the SHIP boarding AI (S-4160; lane SHIP-1 ported the shore spot RW 0x6EFBB8 of the entries and exits), an indestructible container's payload, "
+	"(RW 0x866267 / 0x86629F: the riders defect and return with the container, PORT-332). The payload is made in onBuildComplete "
+	"(RW 0x869ED4). Not ported: the fades and the drawable bone attachment (client), CanGrabStructure (the trolls' GrabObject body path; the entry test RW 0x86A07D and the GrabWeapon fire RW 0x86AA4B .. 0x86AAA2 are ported, lane PORT-62), the AI slot 0x1A8 of the exit test, the SHIP boarding AI (S-4160; lane SHIP-1 ported the shore spot RW 0x6EFBB8 of the entries and exits), "
 	"PassengersInTurret";
 
 const char *const kHordeTransportCpp = "HordeTransportContain.cpp"; // RW 0xC5C568
@@ -546,7 +547,8 @@ int TransportContain::reserveDoorForExit(const Object &obj)
 	return isSpecificRiderFreeToExit(obj) ? 0 : -1;
 }
 
-void TransportContain::onObjectCreated()
+// RW 0x869ED4: the payload, main slot 0x70. RW has no guard; the port keeps one, as HordeContain does, for a caller that completes an object twice
+void TransportContain::onBuildComplete()
 {
 	if (!m_payloadCreated)
 	{
@@ -585,33 +587,12 @@ void TransportContain::createPayload()
 	}
 }
 
-namespace
-{
-// RW 0x86A104 -> 0x86A117..0x86A15E and RW 0x86B169 -> 0x86B24B..0x86B28F:
-// when the container is a HordeContain (vslot +0x7C), GlobalData +0xD45 is clear (normal runtime), the payload template is neither
-// HERO (KindOf bit 90, ThingTemplate +0x113 bit 2) nor MONSTER (KindOf bit 10, ThingTemplate +0x109 bit 2), and AIData ForceHordesToLowLOD
-// (+0xBB) is set, the spawned member receives OBJECT_STATUS_CREATE_DRAWABLE_WITH_LOW_DETAIL (bit 55).
-ObjectStatusMaskType hordePayloadInitialStatus(GameLogic &logic, ContainModuleInterface &contain, const ThingTemplate &t)
-{
-	ObjectStatusMaskType status{};
-	if (contain.getHordeContainInterface() && logic.settings().forceHordesToLowLOD)
-	{
-		const auto &ko = logic.templateInfo(t.getFinalOverride()).kindOf;
-		if (!MaskTest(ko, 90u) && !MaskTest(ko, 10u))
-		{
-			MaskSet(status, OBJECT_STATUS_CREATE_DRAWABLE_WITH_LOW_DETAIL, true);
-		}
-	}
-	return status;
-}
-} // namespace
-
 // RW 0x86A104
 Object *TransportContain::createPayloadObject(const ThingTemplate &t, ContainModuleInterface &contain, bool checkCapacity)
 {
 	Object *container = getObject();
 	GameLogic &logic = container->logic();
-	const ObjectStatusMaskType status = hordePayloadInitialStatus(logic, contain, t); // RW 0x86A117 .. 0x86A15E
+	const ObjectStatusMaskType status = PayloadMember::initialStatus(logic, contain, t); // RW 0x86A117 .. 0x86A15E
 	Object *o = logic.newObject(&t, container->getTeam(), status); // RW 0x6D165E(t, container + 0x31C)
 	if (!o)
 	{
@@ -619,10 +600,10 @@ Object *TransportContain::createPayloadObject(const ThingTemplate &t, ContainMod
 	}
 	++m_stats.payloadObjects;
 	o->setPosition(container->getPosition()); // the new object stands at the container (RW's new objects start at the origin until a contain places them)
-	o->friend_onBuildComplete();              // RW 0x86A16E .. 0x86A18A: the create modules' slot 1
+	o->friend_onBuildComplete();              // RW 0x86A17F .. 0x86A1A1: the create modules' slot 1
 	if (contain.isValidContainerFor(*o, checkCapacity, false))
 	{
-		// RW 0x86A19C .. 0x86A1D2: an indestructible container (body slot 0x8C) makes the payload indestructible (body slot 0x88(1)): not in the port's bodies (S-1103)
+		PayloadMember::shareIndestructible(*container, *o); // RW 0x86A1BA .. 0x86A1E0
 		contain.addToContain(o);
 	}
 	else
@@ -690,7 +671,7 @@ void TransportContain::processUpgradeCreationTriggers()
 			{
 				break;
 			}
-			const ObjectStatusMaskType status = hordePayloadInitialStatus(logic, *contain, *t); // RW 0x86B24B .. 0x86B28F
+			const ObjectStatusMaskType status = PayloadMember::initialStatus(logic, *contain, *t); // RW 0x86B24B .. 0x86B28F
 			Object *o = logic.newObject(t, container->getTeam(), status);
 			if (!o)
 			{
@@ -699,10 +680,11 @@ void TransportContain::processUpgradeCreationTriggers()
 			o->setPosition(container->getPosition());
 			if (!contain->isValidContainerFor(*o, false, false))
 			{
-				logic.destroyObject(o); // RW 0x86B2A5
+				logic.destroyObject(o); // RW 0x86B33C .. 0x86B343
 				break;
 			}
-			contain->addToContain(o); // RW 0x86B2D6: contain slot 0x9C
+			PayloadMember::shareIndestructible(*container, *o); // RW 0x86B2F2 .. 0x86B319; this creator does not run onBuildComplete
+			contain->addToContain(o);                           // RW 0x86B31F: contain slot 0x9C
 			++m_stats.upgradeObjects;
 		}
 	}
