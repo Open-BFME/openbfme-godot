@@ -413,6 +413,8 @@ func _ready() -> void:
 		get_tree().quit(_run_cli(args, problem))
 		return
 	_problem = problem
+	if _demo == "":
+		updater.migrate_alpha_channel()
 	_build_ui()
 	_init_restart(args)
 	_init_social()
@@ -1019,6 +1021,8 @@ func _run_cli(args: PackedStringArray, problem: String) -> int:
 				updater.set_selected(v)
 				Log.line("LAUNCHER selected %s" % (v if v != "" else "the newest installed version"))
 	var wants_net := "--update" in args or "--self-update" in args or Array(args).any(func(x): return x.begins_with("--install="))
+	if wants_net:
+		updater.migrate_alpha_channel()
 	if wants_net and problem != "":
 		Log.line("LAUNCHER updates skipped: " + problem)
 		code = 2
