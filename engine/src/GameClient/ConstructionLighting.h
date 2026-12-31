@@ -11,11 +11,12 @@ namespace ConstructionLighting
 // Enhanced only. Some JUST_BUILT animations split a finished mesh into several
 // parts exported with the effect's default white diffuse and bright specular.
 // Keep the animation, but light these surfaces like their settled counterpart.
-inline std::string settledModel(const W3DModelDrawModuleData &draw, const ModelConditionInfo *initial)
+inline std::string settledModel(const W3DModelDrawModuleData &draw, const ModelConditionInfo *initial, ModelConditionFlags flags)
 {
 	static const int built = ModelCondition::indexOf("JUST_BUILT");
 	if (!initial || built < 0 || !initial->conditions.test(built) || initial->modelNames.size() != 1) return {};
-	auto flags = initial->conditions;
+	// The chosen binding can be less specific than the drawable. Preserve its
+	// other conditions when looking up the model after construction.
 	flags.set(built, false);
 	const auto *normal = draw.findBestInfo(flags);
 	if (!normal || normal->modelNames.size() != 1) return {};
@@ -23,6 +24,12 @@ inline std::string settledModel(const W3DModelDrawModuleData &draw, const ModelC
 	if (name.empty() || AsciiStringUtil::compareNoCase(name, "None") == 0
 		|| AsciiStringUtil::compareNoCase(name, initial->modelNames.front()) == 0) return {};
 	return AsciiStringUtil::lowered(name);
+}
+
+// Prewarming a condition state in isolation has no live drawable.
+inline std::string settledModel(const W3DModelDrawModuleData &draw, const ModelConditionInfo *initial)
+{
+	return initial ? settledModel(draw, initial, initial->conditions) : std::string();
 }
 
 inline std::string suffix(const std::string &model)

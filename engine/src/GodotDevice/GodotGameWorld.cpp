@@ -2352,7 +2352,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 			{
 				if (const auto *data = dynamic_cast<const W3DModelDrawModuleData *>(e.data))
 				{
-					lighting = ConstructionLighting::settledModel(*data, e.draw->currentModelState());
+					lighting = ConstructionLighting::settledModel(*data, e.draw->currentModelState(), d->getModelConditionFlags());
 					if (!lighting.empty()) construction = ordinary + ConstructionLighting::suffix(lighting);
 				}
 			}
