@@ -83,7 +83,7 @@ void PathNode::append(PathNode *newNode)
 
 const Coord3D *PathNode::computeDirectionVector()
 {
-	static Coord3D dir;
+	static thread_local Coord3D dir; // lane UBER-MT: a search may run on the job pool
 	if (m_next == nullptr)
 	{
 		if (m_prev == nullptr)

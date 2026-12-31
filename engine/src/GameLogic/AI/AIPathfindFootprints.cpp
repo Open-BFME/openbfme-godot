@@ -114,6 +114,7 @@ void Pathfinder::classifyFence(PathfindObject &obj, bool insert)
 
 void Pathfinder::classifyObjectFootprint(PathfindObject &obj, bool insert, bool keepGateFlag)
 {
+	++m_structVersion; // lane UBER-MT: footprints, wall pieces, raised layers
 	if (obj.isKindOf(PK_BRIDGE_TOWER) || obj.isKindOf(PK_PROJECTILE) || obj.isKindOf(PK_DO_NOT_CLASSIFY))
 	{
 		return;

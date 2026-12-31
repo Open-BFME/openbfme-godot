@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include "Common/StateHashRuns.h"
 #include "GameLogic/AI/AIPathfindHost.h"
 #include "GameLogic/Locomotor.h"
 
@@ -125,6 +126,8 @@ private:
 };
 
 class Pathfinder;
+class PathfindParallel;
+struct PathfindSearchPlan;
 struct PathfindWaypoint;
 
 // lane WALL-2: what a Path asks about the waypoint a node stands for (RW TheTerrainLogic vslot 0x8C getWaypointByID); the Pathfinder answers for its portal waypoints
@@ -358,6 +361,9 @@ public:
 	void setExhausted(bool on) { m_exhausted = on; } ///< lane SAVE-4c: a loaded game keeps the flag of the saved one
 	void freeOccupant(PathfindOccupant *o);
 	size_t occupantsInUse() const { return m_occupantsInUse; }
+	// lane UBER-MT: a search worker's pool (AIPathfindParallel.h) lists every record it hands out, and gives all of them back before its next search
+	void keepIssueLog(bool on) { m_logIssued = on; }
+	void reclaimIssued();
 
 private:
 	void addBlock(int count);
@@ -371,6 +377,8 @@ private:
 	PathfindOccupant *m_occFree = nullptr;
 	size_t m_occUsedInChunk = 0;
 	size_t m_occupantsInUse = 0;
+	bool m_logIssued = false;                  // lane UBER-MT
+	std::vector<PathfindCellInfo *> m_issued;  // lane UBER-MT
 };
 
 enum { COST_ORTHOGONAL = 10, COST_DIAGONAL = 14 };
@@ -445,6 +453,9 @@ public:
 
 	bool allocateInfo(PathfindCellInfoPool &pool, const ICoord2D &pos);
 	void releaseInfo(PathfindCellInfoPool &pool);
+	// lane UBER-MT: this cell becomes `from` (another pathfinder's cell at `pos`) for one search: its class, its obstacle and its occupant lists (the
+	// nodes stay the other pathfinder's, read only), with a record of `pool` and no search state
+	void copyForSearch(const PathfindCell &from, PathfindCellInfoPool &pool, const ICoord2D &pos);
 	bool hasInfo() const { return m_info != nullptr; }
 	zoneStorageType getZone() const { return m_zone; }
 	void setZone(zoneStorageType zone) { m_zone = zone; }
@@ -773,6 +784,13 @@ public:
 	virtual void doPathfind(PathfindObjectID id) = 0;
 	// the second queue (RW 0x6F2364 pass 1, AI vtable +0x234): a blocked unit's repath
 	virtual void doBlockedRepath(PathfindObjectID id) { (void)id; }
+	// lane UBER-MT (Enhanced only): the search doPathfind(id) will ask for if nothing changes until then, without changing anything; false: none known
+	virtual bool planPathfind(PathfindObjectID id, PathfindSearchPlan &plan)
+	{
+		(void)id;
+		(void)plan;
+		return false;
+	}
 };
 
 enum { PATHFIND_QUEUE_LEN = 512 };
@@ -905,7 +923,12 @@ public:
 					return c;
 				}
 			}
-			return &m_blockOfMapCells[(size_t)x * (size_t)m_stride + (size_t)y];
+			const size_t k = (size_t)x * (size_t)m_stride + (size_t)y;
+			if (m_master && m_fetchStamp[k] != m_fetchGen)
+			{
+				fetchCell(k, x, y); // lane UBER-MT: a search worker's grid holds the cells its search asked for
+			}
+			return &m_blockOfMapCells[k];
 		}
 		return nullptr;
 	}
@@ -1086,6 +1109,8 @@ public:
 	// first cell's height, and a straight cell line to the horde's cell free of anything but clear / water cells); else the first of the points 1/16 .. 15/16 of the
 	// way to the horde (in new cells only) that passes, `dest` moved there with its height. False when none does: `dest` is then the horde's cell (RW 0x6E8E19)
 	bool adjustHordeMemberDestination(const PathfindObject &member, const PathfindLocomotorInfo &loco, const PathfindObject &horde, Coord3D *dest);
+	// lane UBER-MT: the same answer without RW's write to the ignored obstacle id: it only reads the grid, so the job pool may ask
+	bool hordeMemberDestination(const PathfindObject &member, const PathfindLocomotorInfo &loco, const PathfindObject &horde, Coord3D *dest);
 	bool memberFootprintFits(const PathfindMovement &mv, PathfindLayerEnum memberLayer, PathfindLayerEnum hordeLayer, const ICoord2D &hordeCell, int radius,
 		bool center, const ICoord2D &cell);
 	void snapPosition(PathfindObject &obj, Coord3D *pos);
@@ -1303,9 +1328,16 @@ public:
 	// lane PERF-HD (Uber only): a search the queue serves may count at most the budget the call has left, and at least this many cells (Helm's Deep: one
 	// search of 130,000 cells took 1.2 s of one logic frame; retail's budget is checked only between requests)
 	enum { kUberSearchFloor = 2000 };
+	// lane UBER-MT (Uber only): a logic frame asks the queue six times (once per phase); the six budgets are one allowance, given at the frame's first call,
+	// so the searches it pays for are independent work for the job pool instead of two or three a call (AIPathfindParallel.h)
+	enum { kUberCallsPerFrame = 6 };
 	// lane PERF-HD (Uber only): a second search of the request being served counts against the cap afresh (AIMover::computeAttackPath's fallback after
 	// findAttackPath), so the first search's cells do not end it at its first cell
 	void restartUberSearchCount() { m_uberSearchAllocs = 0; }
+	// lane UBER-MT: the queue's search batches (tests, reports); null when none was made
+	const PathfindParallel *parallelSearches() const { return m_parallel.get(); }
+	// lane UBER-MT (tests): one batch of these searches on the logic pool, as the queue solves them; the results wait for the same calls
+	void solveSearchesForTest(const std::vector<PathfindSearchPlan> &plans);
 	void setUberLimits(bool on);
 	bool uberLimits() const { return m_uberLimits; }
 	bool uberBurst() const { return m_uberBurst; } // lane PATHPERF-4: the request queue is draining a burst (the snapshot keeps it)
@@ -1328,6 +1360,11 @@ public:
 	// The persistent pathfinder state in canonical order, for the lockstep state hash (MOVE-1): the configuration that shaped the grid, the extents, every cell
 	// (passability class, layer, the cell bits, pinch, zone, obstacle identity and flags, the five ordered occupant chains), the zone manager, the queues and
 	// every unit's reservation slots. Excluded: the pointers, the pool's free list and the open / closed search scratch.
+	// lane UBER-MT (Enhanced only; StateHashRuns): the long parts of crc as independent runs, made by the state hash's jobs before crc is asked
+	static constexpr size_t kCellsPerHashRun = 8192;
+	static constexpr size_t kUnitIdsPerHashRun = 2048;
+	size_t beginHashRuns() const; ///< the number of runs (none in a Faithful game)
+	void hashRun(size_t run) const;
 	void crc(StateHasher &hasher) const;
 	// lane SAVE-4c (AIPathfindSnapshot.cpp): the part of the obfme:AIWorld block crc covers, loaded into the grid the game's map made (its extents and
 	// configuration must be the saved ones)
@@ -1410,6 +1447,7 @@ private:
 		int width = 0, depth = 0;       // + 8 / + 0xC (cells)
 		std::vector<PathfindCell> cells; // + 0 / + 4, column-major: cells[x * depth + y]
 		ICoord2D connect[2] = { { -1, -1 }, { -1, -1 } }; // + 0x18 / + 0x20: the wall connect cells (reset by ClassifyWallCells RW 0x768832)
+		std::vector<std::uint32_t> fetchStamp; // lane UBER-MT: a search worker's copy: the search each cell was fetched for
 		bool used() const { return !areas.empty(); }      // RW 0x768326 (+ 0x34 the bridge, none of the wall kind, or + 0x38 the areas)
 		// AddWallConnectCell (RW 0x76879E): a cell that is neither connect cell yet takes the first free one; a third is dropped
 		void addWallConnectCell(const ICoord2D &c)
@@ -1436,8 +1474,17 @@ private:
 		{
 			return nullptr;
 		}
-		PathfindCell *c = &l.cells[(size_t)dx * (size_t)l.depth + (size_t)dy];
-		return c->getType() == PathfindCell::CELL_BRIDGE_IMPASSABLE ? nullptr : c;
+		const size_t k = (size_t)dx * (size_t)l.depth + (size_t)dy;
+		PathfindCell *c = &l.cells[k];
+		if (c->getType() == PathfindCell::CELL_BRIDGE_IMPASSABLE)
+		{
+			return nullptr;
+		}
+		if (m_master && l.fetchStamp[k] != m_fetchGen)
+		{
+			fetchRaisedCell(l, (size_t)layer, k, x, y); // lane UBER-MT
+		}
+		return c;
 	}
 	PathfindLayerEnum raisedLayerFor(const PathfindWallSurface &s, PathfindObjectID owner);
 	void rebuildRaisedLayer(PathfindLayerEnum layer); // the cells (rebuildRaisedCells), then the units' slots on the layer registered again
@@ -1690,6 +1737,10 @@ private:
 	int m_uberSearchCap = 0x7fffffff; // lane PERF-HD: the cap of the search being served (kUberSearchFloor .. the budget left); no cap outside the queue
 	int m_uberSearchAllocs = 0;       // lane PERF-HD: the cells the search being served closed (markClosed) or walked (examineShortcutCell), against the cap
 	bool m_uberBurst = false;  // lane PATHPERF-4: the queue is draining a burst (hashed in an Uber game)
+	// lane UBER-MT (Uber only): the frame whose allowance is being spent, its queue calls and the cells they took. Not hashed: every frame starts it afresh
+	unsigned m_uberFrame = 0xFFFFFFFFu;
+	int m_uberFrameCalls = 0;
+	long long m_uberFrameCells = 0;
 	// lane PATHPERF-2: the line memo (LineMemoScope): an open-addressed table of (cell index * 10 + entry code + 1) -> blocked, entries valid in generation
 	// m_lineMemoGen; the parameters are bound by the scope's first isLinePassable call
 	struct LineMemoEntry
@@ -1708,6 +1759,23 @@ private:
 	bool m_lineMemoBlockedArg = false, m_lineMemoPinchedArg = false;
 	PathfindLayerEnum m_lineMemoLayer = LAYER_GROUND;
 	std::vector<std::string> m_stops;
+	// ---- lane UBER-MT (Enhanced only): searches on the logic job pool (AIPathfindParallel.h) ----
+	friend class PathfindParallel;
+	std::unique_ptr<PathfindParallel> m_parallel; ///< the request queue's search batches; null until the first (and always in a Faithful game)
+	const Pathfinder *m_master = nullptr;         ///< a search worker: the game's pathfinder, whose grid and units it reads
+	std::vector<std::uint32_t> m_fetchStamp;      ///< a search worker: the search (m_fetchGen) each grid cell was copied for
+	std::uint32_t m_fetchGen = 0;
+	std::uint32_t m_structVersion = 1; ///< counts the changes of what a worker copies whole: zones, walls, raised layers, waypoints (not state)
+	void fetchCell(size_t k, int x, int y);
+	void fetchRaisedCell(RaisedLayer &l, size_t layer, size_t k, int x, int y);
+	void beginWorkerSearch(const Pathfinder &master, PathfindObjectID ignoreObstacle, int searchCap); ///< clean search state on the master's state
+	mutable StateHashRunValues m_hashRuns; ///< crc's cells in runs of kCellsPerHashRun, the units in runs of kUnitIdsPerHashRun ids, all the rest (Enhanced only)
+	size_t cellHashRuns() const { return (m_blockOfMapCells.size() + kCellsPerHashRun - 1) / kCellsPerHashRun; }
+	size_t unitHashRuns() const; ///< the ids below kUnitIndexMax; the units above are part of the rest
+	void crcCells(StateHasher &h, size_t begin, size_t end) const;
+	void crcAfterCells(StateHasher &h) const; ///< up to the units
+	void crcUnit(StateHasher &h, PathfindObjectID id, const UnitRecord &unit) const;
+	void processRequestsInBatches(PathfindRequestHandler &handler, int budget); ///< the Enhanced queue's second pass
 	// lane WALL-1: the wall-top heights (RW pathfinder + 0x1BEBC, index layer - 0x11, at most 0x30 of them) and the wall pieces in insertion order (RW keeps their
 	// ids in a set at + 0x1C1C0; the port keeps each piece's surfaces so overlapping pieces can be classified again)
 	std::vector<float> m_wallHeights;

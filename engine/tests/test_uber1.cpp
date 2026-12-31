@@ -192,6 +192,11 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // (RW 0x46A575 / BFME2 0x46AD6A), the CRT's arc cosine (MSVCR71 0x7C34394E) and the closest-enemy search to the target's 2D bounding circle (type 1 of RW
 // 0xDBDAF8 / BFME2 0xDD7EC0, pushed at RW 0x700A9B / BFME2 0x6FF43F). With the branch's rules switched back the old vector holds; the 24-bit length, the
 // standing water and GeometryIsSmall alone keep it. Re-measured on main 51f7c283c + the change with OPENBFME_UBER1_REGEN=1.
+// pin: lane UBER-MT (docs/UBER.md): moves the vector from frame 0, twice over. The state hash takes the pathfinder, the module lists and the partition in runs
+// of their own (another hash of the same state), and the battle plays differently (with the old hash the vector moves from frame 0 too): the frame's path
+// requests are served in batches that share the frame's cell budgets, and the scans and searches prepared before a module list's pass are of the start of that
+// pass. 1, 4 and 16 logic threads still match bit-for-bit, and no Faithful pin moves. Re-measured on main 4f046256 + the change with OPENBFME_UBER1_REGEN=1
+// (one Linux machine).
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {

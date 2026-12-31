@@ -8,6 +8,7 @@
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/StateHash.h"
+#include "Common/TeamThreats.h"
 #include "Common/Team.h"
 #include "Common/Xfer.h"
 #include "GameLogic/Module/AIUpdate.h"
@@ -38,6 +39,7 @@
 #include <cstdlib>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <stdexcept>
 
@@ -2007,6 +2009,16 @@ void ScriptEngine::updateTeamStates()
 	// RW 0x6A8541: the 20 slots (RW 0x6ABE5B per player: Player + 0x34C, the prototypes in the order the player received them; RW 0x7A676D each
 	// prototype's instance list from its head). The port's prototypes are in creation order, which is the order a player received them
 	PlayerList &players = m_logic.players();
+	std::unique_ptr<TeamThreats> threats; // lane UBER-MT: the walk over every team's members, on the job pool
+	if (m_logic.uber())
+	{
+		std::vector<Team *> all;
+		for (const auto &proto : players.teams().prototypes())
+		{
+			all.insert(all.end(), proto->teams().begin(), proto->teams().end());
+		}
+		threats = std::make_unique<TeamThreats>(m_logic, all);
+	}
 	for (int i = 0; i < players.getPlayerCount(); ++i)
 	{
 		const Player *p = players.getNthPlayer(i);

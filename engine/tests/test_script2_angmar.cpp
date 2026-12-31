@@ -197,8 +197,11 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// pin: accuracy/simmath-terrain-geometry (the closest-enemy search measures to the target's 2D bounding circle: type 1 of RW 0xDBDAF8 / BFME2 0xDD7EC0,
 		// pushed at RW 0x700A9B / BFME2 0x6FF43F) moves it: wolf rider hits 478 -> 477, every other row as before, and the scene still ends in defeat, at frame 2658
 		// (2650); with that one caller switched back the old row holds. Measured on main 51f7c283c + the change.
-		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 45 }, { "AngmarTrollSling dealt 1350 taken 1177", 1 },
-			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 477 } };
+		// pin: lane UBER-MT (docs/UBER.md; this case runs Uber: paths served in batches, scans and searches of the start of a list's pass) moves it: banner carrier
+		// hits 45 -> 31, wolf rider hits 477 -> 393, five full 1350 hits (4) and six 50s (5), the last sling hit takes 178 (1177), defeat at frame 2645 (2658). The
+		// same with 1 and 16 logic threads. Measured on main 4f046256 + the change.
+		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 31 }, { "AngmarTrollSling dealt 1350 taken 178", 1 },
+			{ "AngmarTrollSling dealt 1350 taken 1350", 5 }, { "AngmarTrollSling dealt 50 taken 50", 6 }, { "AngmarWolfRider dealt 5 taken 5", 393 } };
 		CHECK(kinds == expected);
 	};
 	if (!saved)
