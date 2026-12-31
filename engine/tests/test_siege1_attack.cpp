@@ -43,7 +43,9 @@ TEST_CASE("siege1 attack retail: Isengard's battering ram breaks Helm's Deep's m
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): first damage 249 -> 248
 	// pin: lane WALLMELEE-1 (adjustToMeleeDestination RW 0x6EEBC1 searches the destination's layer for the unit, RW 0x680A75: the approach point beside the gate, moved by 5 in x and y for the even footprint (RW 0x6EE62D), falls in a side cell of HelmsDeepGatehouseRight's ramp, layer 0x10 (RW 0x93527F), whose layer RW 0x6EE600 answers with no height test; the spiral's first cell is (269, 263) on that ramp, about 187 high, where the ground-layer search refused every cell. That goal is out of reach: FindClosestPath (RW 0x6FB869) moves the unit about 40 toward it before the attack falls back to a path to the gate itself, as on main, so it reaches the gate later; measured once on the merged tree, with that one rule switched off main's frames come back, the lane's other rules switched off change nothing, #220's goal layer switched back changes nothing): the ram gives way inside the gate (5.4; main: at 20.4) and strikes from 48.4 (main: 67.7); first damage 248 -> 288, death 315 -> 354
 	// pin: #712 (the game start's random draws, object ids and unit placement as the original; measured on both sides of the merge, 7d7440de and b9102c9b): first damage 288 -> 277
-	CHECK(r.firstHit == 277); // the drive round to the causeway, then the PreAttackDelay
+	// pin: accuracy/simmath-terrain-geometry (the closest-enemy search measures to the target's 2D bounding circle: type 1 of RW 0xDBDAF8 / BFME2 0xDD7EC0, pushed at
+	// RW 0x700A9B / BFME2 0x6FF43F; the AI defender's fights and the random stream move; with that one caller switched back the old frames hold): first damage 277 -> 284
+	CHECK(r.firstHit == 284); // the drive round to the causeway, then the PreAttackDelay
 	CHECK(r.healthAfterFirst == 3000.0f); // ISENGARD_BATTERINGRAM_DAMAGE 1000, the gate's armour full
 	// merge queue q27: death 335 -> 366, GATEPUSH-1 (the gate repels the units colliding with it when it opens or closes, RepelCollidingUnits; measured
 	// at each merge point)
@@ -51,7 +53,8 @@ TEST_CASE("siege1 attack retail: Isengard's battering ram breaks Helm's Deep's m
 	// merge queue q32 (#159's ramp cells (RW 0x93527F: Helm's Deep's ramps meet the ground and the wall tops only at their two ends) move the AI defender and the random stream; measured once on the merged tree, the change appears at #159's merge point): death 364 -> 359
 	// pin: #207 (ClassifyWall's edge pass RW 0x936686 .. 0x936811: the wall tops' rims refuse every locomotor, the closest height layer RW 0x9362A3, every ramp stamped again newest first RW 0x935BFF; routes and the random stream move at Helm's Deep), measured once on the merged tree and at each merge point (#211, QPATH-1, SIEGEFALL-1 and TOPPLE-1 keep it): death 355 -> 315
 	// pin: #712 (as above): death 354 -> 343
-	CHECK(r.deathFrame == 343);
+	// pin: accuracy/simmath-terrain-geometry (as above): death 343 -> 350
+	CHECK(r.deathFrame == 350);
 	CHECK(r.dead);
 }
 
@@ -218,14 +221,16 @@ TEST_CASE("siege1 attack retail: a mumak and the Dwarven demolisher break Helm's
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): first damage 242 -> 250
 	// pin: merge queue q43 (#231's DEFENSIVE tactic; measured once on the merged tree and at each merge point, the later items keep it): first damage 250 -> 249
 	// pin: lane WALLMELEE-1 (adjustToMeleeDestination RW 0x6EEBC1 searches the destination's layer for the unit, RW 0x680A75: the approach point beside the gate, moved by 5 in x and y for the even footprint (RW 0x6EE62D), falls in a side cell of HelmsDeepGatehouseRight's ramp, layer 0x10 (RW 0x93527F), whose layer RW 0x6EE600 answers with no height test; the spiral's first cell is (269, 263) on that ramp, about 187 high, where the ground-layer search refused every cell. That goal is out of reach: FindClosestPath (RW 0x6FB869) moves the unit about 40 toward it before the attack falls back to a path to the gate itself, as on main, so it reaches the gate later; measured once on the merged tree, with that one rule switched off main's frames come back, the lane's other rules switched off change nothing, #220's goal layer switched back changes nothing): the demolisher strikes once from 5.4 against the gate, gives way and strikes on from 48.0 (main: every blow from 48.1); first damage 250 -> 241, death 318 -> 354 (on main; port onto merge queue q44's base, after q43's DEFENSIVE tactic: first damage 249 -> 241, death 317 -> 353)
-	CHECK(d.firstHit == 241);
+	// pin: accuracy/simmath-terrain-geometry (as above): the demolisher's first damage 241 -> 247
+	CHECK(d.firstHit == 247);
 	CHECK(d.healthAfterFirst == 3000.0f);
 	// pin: #207 (ClassifyWall's edge pass RW 0x936686 .. 0x936811: the wall tops' rims refuse every locomotor, the closest height layer RW 0x9362A3, every ramp stamped again newest first RW 0x935BFF; routes and the random stream move at Helm's Deep), measured once on the merged tree and at each merge point (#211, QPATH-1, SIEGEFALL-1 and TOPPLE-1 keep it): its death 312 -> 309
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): death 309 -> 318
 	// pin: merge queue q43 (#231's DEFENSIVE tactic; measured once on the merged tree and at each merge point, the later items keep it): death 318 -> 317
 	// pin: #630 (AnimalAIUpdate orders no wander goal off the ground layer, RW 0x8827D3 / 0x882A72: Helm's Deep's animals no longer walk to its ramps and wall tops, so the random stream moves; measured in three runs, and with that one check switched off the old values come back): the demolisher's death 353 -> 352
 	// pin: #712 (as above): the demolisher's death 352 -> 351
-	CHECK(d.deathFrame == 351);
+	// pin: accuracy/simmath-terrain-geometry (as above): the demolisher's death 351 -> 313
+	CHECK(d.deathFrame == 313);
 	const AttackResult c = siegeAttack(*s, kHelmsDeep, "Main Gate", "MordorCatapult", false, 500.0f, 600, true);
 	print("MordorCatapult", c);
 	// on the archive (SIEGE-1, test_siege1_gate.cpp): from 500 toward Player_2_Start the catapult's stones meet HelmsDeepGatehouseRight in their line of fire,

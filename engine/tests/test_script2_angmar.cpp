@@ -194,8 +194,11 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// pin: fix/replacement-soldiers (bannerCheck joins the Angmar wolf-rider hordes' banner carriers via combine RW 0x870204 -> 0x876481 with their slot, rank and
 		// formation modifiers, plus removeMember free-list front push RW 0x86DC96) moves it: banner carrier hits 47 -> 45, wolf rider hits 508 -> 478, the last sling hit
 		// takes 1177 (604); the scene still ends in defeat at frame 2650. Measured on main 6bdf7bac + the change.
+		// pin: accuracy/simmath-terrain-geometry (the closest-enemy search measures to the target's 2D bounding circle: type 1 of RW 0xDBDAF8 / BFME2 0xDD7EC0,
+		// pushed at RW 0x700A9B / BFME2 0x6FF43F) moves it: wolf rider hits 478 -> 477, every other row as before, and the scene still ends in defeat, at frame 2658
+		// (2650); with that one caller switched back the old row holds. Measured on main 51f7c283c + the change.
 		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 45 }, { "AngmarTrollSling dealt 1350 taken 1177", 1 },
-			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 478 } };
+			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 477 } };
 		CHECK(kinds == expected);
 	};
 	if (!saved)

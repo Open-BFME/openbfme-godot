@@ -442,7 +442,7 @@ TEST_CASE("flank1 projectile: a CrushStyle rock rolls through the enemies on its
 	CHECK(w.combat().counters().projectilesDetonated == 0);
 }
 
-// RW 0x85F31A .. 0x85F3F0: PreLandingStateTime frames before the end, every object within PreLandingEmotionRadius (centre distance in 3D, RW 0xA39340 type 1) of the
+// RW 0x85F31A .. 0x85F3F0: PreLandingStateTime frames before the end, every object within PreLandingEmotionRadius (2D distance to its bounding circle, RW 0xA39340 type 1) of the
 // path's end that is alive (RW 0xC10E20) and of any relationship (mask 7, RW 0xC11DC0) is asked for PreLandingEmotion, the projectile itself excepted
 TEST_CASE("flank1 projectile: PreLandingEmotion reaches every live object of any side within its radius of the landing point, once")
 {
@@ -452,13 +452,14 @@ TEST_CASE("flank1 projectile: PreLandingEmotion reaches every live object of any
 	// cell centres) the old line 510 / 518 / 525 left them overlapping, and the collisions pushed the first two out of the radius before the stone landed
 	w.unit("Dummy", 'B', 510, 300); // 10 from the landing point
 	w.unit("Dummy", 'A', 482, 300); // 18: an ally of the stone counts too
-	w.unit("Dummy", 'B', 500, 325); // 25: outside the radius 20
+	w.unit("Dummy", 'B', 500, 325); // 25, its circle of 8 reaches into the radius 20
+	w.unit("Dummy", 'B', 500, 270); // 30: its circle ends at 22, outside
 	w.frames(2);
 	const Coord3D target{ 500.0f, 300.0f, 0.0f };
 	ObjectWeapons::createAndFireTempWeapon(w.weapon("FlankScare"), shooter, target);
 	REQUIRE(w.flyingProjectile("FlankScareStone") != nullptr);
 	w.frames(30);
-	CHECK(w.combat().counters().projectilePreLandingEmotions == 2);
+	CHECK(w.combat().counters().projectilePreLandingEmotions == 3);
 	CHECK(w.combat().counters().projectileContactHits == 0); // ProjectileCollidesWith STRUCTURES: the units are not met
 }
 
