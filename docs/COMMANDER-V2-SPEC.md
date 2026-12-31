@@ -351,6 +351,18 @@ All 3,136 matches were played. `AIFair` found nothing in them that a human would
 | Cost | 2.0 ms for each commander and logic frame on average, 73 ms at most; a logic frame lasts 200 ms. 28 of 52,654 turns (8 matches) took more than 40 ms, most of them in great battles. Before the last change here it was 3.1 ms, 267 ms and 526 turns; 224 matches of the gate, half of them against Brutal, have the same state hash at every check with it and without it |
 | Audits | `closed_sets`: 0 problems. `sim_audit`: nothing in the files of this change; it reports one float to int cast in `AmbientAIUpdate::safePathRadius`, which `main` has as well |
 
+**Checked again on 2026-12-31**, on `main` at `6bdf7bac9`, with Phase 2 as it was merged (a man who is mounted when he is made counts as a rider) and the findings of the review
+of Phase 3 fixed:
+
+| Check | Result |
+|---|---|
+| Gate, one round (`--rounds 1 --seed 91231 --studied rohan --audit 50`) | Met: 196 of 196 matches won against Hard, 194 of 196 against Brutal. The other two were on Carn Dum. 196 of 196 won on the held-out maps, 0 leaks |
+| The fixes from the review | 196 matches against Brutal (944,161 frames) have the same chained state hash with them and without them |
+| Unit tests | All 138 test cases of the commander (`ai *`, `commander:*`) pass with the retail data |
+| Audits | `closed_sets`: 0 problems. `sim_audit`: nothing in the files of this change; the 11 places it reports are in files of other changes on `main` (sound, HUD, `AmbientAIUpdate`), which nothing here includes |
+
+A Flood that is ending does not refuse a save any more (#895).
+
 **What this does not show.**
 
 * It is the second try. The first one (1,568 matches, seed 90001) won 98.7 % and 98.0 % and missed the gate by one match: 106 of 112 with the Elves against Brutal. Between the two an
