@@ -169,10 +169,10 @@ TEST_CASE("building envelopment: one attack order sends the outside files around
 		CHECK(w.health(hall) == float(100000 - 5 * strikes));
 	}
 	CHECK(intrusions == 0);
-	CHECK(firstHit == 34);
+	CHECK(firstHit == 36);
 	CHECK(firstAllFaces == 53);
 	CHECK(firstRearHit == 58);
-	CHECK(strikes == 252);
+	CHECK(strikes == 264);
 }
 
 namespace
@@ -228,9 +228,9 @@ TEST_CASE("building envelopment: a direct order respects each battalion's curren
 	w.frames(5);
 
 	StanceType initial = STANCE_BATTLE, change = STANCE_UNINITIALIZED;
-	bool mixed = false;
+	bool aggressiveFront = false, aggressiveReserves = false;
 	int firstRear = 0;
-	SUBCASE("Battle takes the nearest available openings") { firstRear = 72; }
+	SUBCASE("Battle takes the nearest available openings") { firstRear = 80; }
 	SUBCASE("Aggressive sends the outer files past the near wall")
 	{
 		initial = STANCE_AGGRESSIVE;
@@ -240,8 +240,13 @@ TEST_CASE("building envelopment: a direct order respects each battalion's curren
 	SUBCASE("aggressive front ranks can wrap while defensive reserves stay near")
 	{
 		initial = STANCE_HOLD_GROUND;
-		mixed = true;
-		firstRear = 52;
+		aggressiveFront = true;
+	}
+	SUBCASE("aggressive reserves reach the rear face past a defensive front")
+	{
+		initial = STANCE_HOLD_GROUND;
+		aggressiveReserves = true;
+		firstRear = 68;
 	}
 	SUBCASE("changing to Hold Ground while marching keeps the attack order")
 	{
@@ -252,20 +257,22 @@ TEST_CASE("building envelopment: a direct order respects each battalion's curren
 	{
 		initial = STANCE_HOLD_GROUND;
 		change = STANCE_AGGRESSIVE;
-		firstRear = 62;
+		firstRear = 60;
 	}
 	for (size_t i = 0; i < ranks.size(); ++i)
 	{
 		auto *sb = StancesBehavior::of(*ranks[i]);
 		REQUIRE(sb);
 		REQUIRE(sb->getStance() == STANCE_BATTLE);
-		const StanceType desired = mixed && i >= 3 ? STANCE_AGGRESSIVE : initial;
+		const bool wrap = i >= 3 ? aggressiveFront : aggressiveReserves;
+		const StanceType desired = wrap ? STANCE_AGGRESSIVE : initial;
 		if (desired != STANCE_BATTLE) REQUIRE(sb->setStance(desired));
 	}
 	const int player = w.playerIndex("Alice");
 	w.select(player, ranks);
 	w.attackMessage(player, hall);
 	int firstRearStrike = 0, crossings = 0, strikes = 0;
+	int firstLowCorner = 0, firstHighCorner = 0;
 	unsigned hit = 0;
 	for (int tick = 1; tick <= 125; ++tick)
 	{
@@ -292,11 +299,25 @@ TEST_CASE("building envelopment: a direct order respects each battalion's curren
 				++strikes;
 				hit |= i < 3 ? 1u : 2u;
 				if (p.x > 665 && p.y >= 465 && p.y <= 545 && !firstRearStrike) firstRearStrike = tick;
+				// Keep rear-face and corner strikes distinct. With defensive
+				// reserves the front files now settle at both rear corners.
+				if (aggressiveFront && !hold && p.x > 665)
+				{
+					CHECK(m->getWeapons()->isWithinAttackRange(*hall));
+					if (p.y < 465 && !firstLowCorner) firstLowCorner = tick;
+					if (p.y > 545 && !firstHighCorner) firstHighCorner = tick;
+				}
 			}
 		}
 	}
 	CHECK(w.health(hall) == float(100000 - 5 * strikes));
-	CHECK(hit == (firstRear == 0 ? 2u : 3u));
+	// Even the defensive reserves find a near-side opening.
+	CHECK(hit == 3u);
+	if (aggressiveFront)
+	{
+		CHECK(firstLowCorner == 48);
+		CHECK(firstHighCorner == 52);
+	}
 	CHECK(firstRearStrike == firstRear);
 	CHECK(crossings == 0);
 }
@@ -435,10 +456,10 @@ TEST_CASE("building envelopment: Hold recalls only the unengaged files after an 
 	int stillFighting = 0, returned = 0;
 	for (auto *m : fighters) if (engaged(m)) ++stillFighting;
 	for (auto *m : reserves) if (m->getPosition()->x <= 625) ++returned;
-	CHECK(fighters.size() == 12u);
-	CHECK(reserves.size() == 11u);
-	CHECK(stillFighting == 12);
-	CHECK(returned == 11);
+	CHECK(fighters.size() == 11u);
+	CHECK(reserves.size() == 12u);
+	CHECK(stillFighting == 11);
+	CHECK(returned == 12);
 }
 
 TEST_CASE("building envelopment: a lone Aggressive battalion flanks where Battle takes close openings")

@@ -279,8 +279,7 @@ TEST_CASE("pathperf1: from a plateau whose only way down is behind the unit, the
 	CHECK(northExit);
 }
 
-TEST_CASE("pathperf1: a goal inside the obstacle the unit ignores gets no corridor (INFERENCE, S-162): the cell search reaches it; not ignored, the block search "
-		  "ends beside it")
+TEST_CASE("pathperf1: a goal inside the obstacle the unit ignores uses its corridor and ends at the closest free cell (S-162)")
 {
 	HierWorld w(64, 64);
 	w.build();
@@ -303,11 +302,11 @@ TEST_CASE("pathperf1: a goal inside the obstacle the unit ignores gets no corrid
 	bool partial = true;
 	std::unique_ptr<Path> p(pf.findPath(nullptr, groundLoco(), &from, &to, &partial));
 	REQUIRE(p != nullptr);
-	CHECK(pf.hierarchicalLastIndex() == -1); // no corridor
-	CHECK_FALSE(partial);
 	const Coord3D end = *p->getLastNode()->getPosition();
-	CHECK(std::fabs(end.x - to.x) < 10.0f);
-	CHECK(std::fabs(end.y - to.y) < 10.0f);
+	CHECK(pf.hierarchicalLastIndex() == 3);
+	CHECK(partial);
+	CHECK(end.x == 325.0f);
+	CHECK(end.y == 245.0f);
 	// any other unit: the block search runs and can only end beside the obstacle
 	pf.setIgnoreObstacleID(PATHFIND_INVALID_ID);
 	bool partial2 = false;
@@ -324,10 +323,9 @@ TEST_CASE("pathperf1: the S-162 and S-163 stop lines, whole (the inferences and 
 	auto has = [&](const std::string &line) { return std::find(all.begin(), all.end(), line) != all.end(); };
 	CHECK(has("S-162 the hierarchical block search of findPath (RW 0x6F9829) compares block zones (RW 0x9389A6) with its raised links (RW 0x9389CE) and block "
 			  "portals (RW 0x937F2D / 0x937F7F); the mineshaft network's intermediate goal (RW 0x77559F, type 8 waypoints) is not ported, and the block-edge passability "
-			  "(RW 0x938240) is the port's zone pair test (INFERRED equal); "
-			  "a goal inside the obstacle the unit ignores (a builder's own site) gets no corridor (INFERENCE: the port's builders aim inside the footprint)"));
+			  "(RW 0x938240) is the port's zone pair test (INFERRED equal)"));
 	// lane ATTACKPATH-1: findAttackPath's own corridor (RW 0x6FC4CB .. 0x6FC4F9) is ported and left the S-162 line
-	CHECK(has("S-163 the closest cell's third test (RW 0x6EF3C3) and the search-free path of an object whose + 0x4AC flag is set (RW 0x6FD66D) are not ported"));
+	CHECK(has("S-163 the search-free path of an object whose + 0x4AC flag is set (RW 0x6FD66D) is not ported"));
 }
 
 // PR #111 (Uber profile only): an incomplete battalion corridor route is retried without the corridor. RW 0x6FE7CB has no second search, so the

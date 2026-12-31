@@ -47,7 +47,8 @@ TEST_CASE("formation withdrawal: a late opening only resumes a live Enhanced ord
 		ai->aiMoveToPosition({805, 505, 0}, CMD_FROM_PLAYER);
 		// Reach the partial endpoint and exhaust the original single retry.
 		const int first = countPaths(w, ai->mover(), 50);
-		REQUIRE(rank->getPosition()->x == 475.0f);
+		const float endpoint = order == Order::Original ? 454.999939f : 475.0f;
+		REQUIRE(rank->getPosition()->x == endpoint);
 		CHECK(ai->isMoving() == (order != Order::Original));
 		if (order == Order::Stop) ai->aiIdle(CMD_FROM_PLAYER);
 		if (order == Order::Replace) ai->aiMoveToPosition({205, 505, 0}, CMD_FROM_PLAYER);
@@ -57,7 +58,7 @@ TEST_CASE("formation withdrawal: a late opening only resumes a live Enhanced ord
 		const int total = first + countPaths(w, ai->mover(), 70);
 		if (order == Order::Sealed) CHECK(total == 6); // initial search and five retries
 		if (order == Order::Original) CHECK(total == 1);
-		const int expected = order == Order::Continue ? 805 : order == Order::Replace ? 205 : 475;
+		const int expected = order == Order::Continue ? 805 : order == Order::Replace ? 205 : order == Order::Original ? 455 : 475;
 		CHECK_FALSE(ai->isMoving());
 		CHECK(std::lround(rank->getPosition()->x) == expected);
 		CHECK(std::lround(rank->getPosition()->y) == 505);

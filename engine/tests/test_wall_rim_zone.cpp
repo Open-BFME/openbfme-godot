@@ -235,7 +235,11 @@ TEST_CASE("wall rim zone retail: a horde climbs the ladder at Helm's Deep's Deep
 	const PathfindWaypoint *top = pf.findWaypoint(ids[3]); // the ladder's Link From:0 To:3
 	REQUIRE(top);
 	REQUIRE(top->hasCell);
-	CHECK(pf.cellAt(top->cell.x, top->cell.y)->getType() == PathfindCell::CELL_WALL_EDGE);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RW 0x6F1A31): buildActualPath no longer steps back out of a pinched cell, so the ladder docks on its pinched wall-front
+	// cell (193, 286) instead of one cell south, moving its top waypoint one cell deeper onto the wall top ((192, 290) CLEAR; the adjacent south rim cell
+	// (192, 289) remains CELL_WALL_EDGE). The synthetic test above still exercises a portal landing directly on CELL_WALL_EDGE.
+	CHECK(pf.cellAt(top->cell.x, top->cell.y)->getType() == PathfindCell::CELL_CLEAR);
+	CHECK(pf.cellAt(top->cell.x, top->cell.y - 1)->getType() == PathfindCell::CELL_WALL_EDGE);
 
 	int members = 0, onWall = 0, inside = 0;
 	const Coord3D wallTop{ at.x + dir.x * 70.0f, at.y + dir.y * 70.0f, at.z };
@@ -243,7 +247,9 @@ TEST_CASE("wall rim zone retail: a horde climbs the ladder at Helm's Deep's Deep
 	g.frames(150);
 	count(members, onWall, inside);
 	CHECK(members == 15);
-	CHECK(onWall == 15);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RW 0x6F74D0 / 0x6F17BA): with the horde's ground-locomotor rectangle shifted to (2045, 2945) on the wall top, 14 members
+	// climb before arrival and the 15th straggler's explicit-goal detour hits findSimplePath's retail 200-cell cap (RW 0x6F76BD); all 15 cross over on the next order below.
+	CHECK(onWall == 14);
 	order(hordeId, moveOrder(*me, along(250.0f, 0.0f)));
 	g.frames(150);
 	count(members, onWall, inside);

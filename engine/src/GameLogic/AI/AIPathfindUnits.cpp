@@ -16,17 +16,17 @@
 //   * adjustDestination RW 0x6FE456 with the ring search 0x6FA2A4 and the per-cell test 0x6F66D9 / 0x6F83EB;
 //   * the request queue and processPathfindQueue RW 0x6F2364, 0x6ED0FB.
 // DONOR (ZH AIPathfind.cpp:4924-5650, 5648-5965, 9694-10112): the shape of the above where RW was not read. See docs/STOPS.md S-163 and
-// S-164 for what is not ported (kind-1 slot, the partition grid); the turned rectangle is AIPathfindRectangle.h.
+// S-164 for what is not ported (kind-1 slot, the partition grid); the turned rectangle is AIPathfindRect.h.
 
-#include "GameLogic/AI/AIPathfindRectangle.h"
 #include "GameLogic/AI/AIPathfind.h"
+#include "GameLogic/AI/AIPathfindRect.h"
+#include "GameLogic/AI/AIPathfindRectangle.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/AI/AIPathfindStops.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdlib>
 
 namespace
 {
@@ -43,9 +43,32 @@ int angleToCode(float a)
 	while (a > pi) a = SimMath::subf32(a, twoPi);
 	while (a <= -pi) a = SimMath::addf32(a, twoPi);
 	if (a < 0.0f) a = SimMath::addf32(a, twoPi);
-	const float v = SimMath::divf32(SimMath::mulf32(a, 12.0f), twoPi);
+	const float v = SimMath::mulf32(SimMath::mulf32(a, 0.159154937f), 12.0f); // RW 0xC36090, 0xBD88D0
 	if (v > 11.0f) return 0;
 	return SimMath::truncToInt32(SimMath::addf32(v, 0.5f));
+}
+
+// RW 0x8E1AEC: the angle of a code (RW 0xBDE914)
+float codeToAngle(int code)
+{
+	return code == 0 ? 0.0f : SimMath::mulf32((float)code, 0.5235988f);
+}
+
+// RW 0x6F1850 .. 0x6F1902 and RW 0x8E238A .. 0x8E243E: the rectangle of a LARGE_RECTANGLE_PATHFIND unit in cells. A horde's rectangle shrinks with its fill (lane MOVE-3),
+// (size - 2) * count / slots + 2 (fild / fidiv / fsub / fmul / fadd under the game's 24-bit precision control; _ftol2 truncates)
+void rectangleSize(const PathfindObject &obj, int &w, int &h)
+{
+	const PathfindGeometry &g = obj.getGeometry();
+	const auto cells = [](float radius) { return SimMath::truncToInt32(SimMath::mulf32(SimMath::addf32(SimMath::mulf32(radius, 2.0f), 4.0f), 0.1f)); };
+	w = cells(g.majorRadius);
+	h = cells(g.minorRadius);
+	int count = 0, slots = 0;
+	if (obj.hordeFill(count, slots) && slots > 0)
+	{
+		const float ratio = SimMath::divf32((float)count, (float)slots);
+		w = SimMath::truncToInt32(SimMath::addf32(SimMath::mulf32(SimMath::subf32((float)w, 2.0f), ratio), 2.0f));
+		h = SimMath::truncToInt32(SimMath::addf32(SimMath::mulf32(SimMath::subf32((float)h, 2.0f), ratio), 2.0f));
+	}
 }
 } // namespace
 
@@ -550,7 +573,7 @@ bool Pathfinder::checkMovementFootprint(const PathfindObject *obj, PathfindCheck
 				{
 					return false;
 				}
-				if (m_uberLimits && obj->ignoresAsTarget(*o)) // lane UBER-PATH: Faithful keeps S-164
+				if (obj->ignoresAsTarget(*o)) // RW 0x6EBDEF .. 0x6EBE44: its goal object and current victim (and their container) do not block it
 				{
 					continue;
 				}
@@ -730,7 +753,7 @@ Pathfinder::CellMoveFacts Pathfinder::cellMoveFacts(const PathfindObject *obj, c
 			fail = true;
 			break;
 		}
-		if (m_uberLimits && obj->ignoresAsTarget(*o)) // lane UBER-PATH: Faithful keeps S-164
+		if (obj->ignoresAsTarget(*o)) // RW 0x6EBDEF .. 0x6EBE44: its goal object and current victim (and their container) do not block it
 		{
 			continue;
 		}
@@ -839,7 +862,7 @@ bool Pathfinder::checkForMovementCached(const PathfindObject *obj, PathfindCheck
 			}
 			else
 			{
-				scratch = cellMoveFacts(obj, info, c); // a raised layer's own cell
+				scratch = cellMoveFacts(obj, info, c); // a raised layer's own cell or a page collision
 				f = &scratch;
 			}
 			const unsigned bits = f->f;
@@ -889,8 +912,8 @@ bool Pathfinder::checkForMovementCached(const PathfindObject *obj, PathfindCheck
 	return true;
 }
 
-// one cell's part of occupantCost: the occupants that add 8 whatever the cell, and the reach times of those that add 4 when the searcher is slower to the cell
-void Pathfinder::cellCostFacts(const PathfindObject *obj, const PathfindCell *c, int i, int j, std::uint16_t &fixed8, std::vector<float> &reach)
+// one cell's part of occupantCost: the occupants that add 8 whatever the cell, and those that add 4 when the searcher is slower to the candidate cell
+void Pathfinder::cellCostFacts(const PathfindObject *obj, const PathfindCell *c, std::uint16_t &fixed8, std::vector<PathfindObjectID> &moving)
 {
 	const SearcherFacts &self = m_memoSelf;
 	fixed8 = 0;
@@ -918,8 +941,7 @@ void Pathfinder::cellCostFacts(const PathfindObject *obj, const PathfindCell *c,
 			++fixed8;
 			continue;
 		}
-		const float qx = SimMath::mulf32((SimMath::addf32((float)i, 0.5f)), 10.0f), qy = SimMath::mulf32((SimMath::addf32((float)j, 0.5f)), 10.0f);
-		reach.push_back(reachSeconds(*f->o, f->reach, qx, qy));
+		moving.push_back(node->owner);
 	}
 }
 
@@ -954,7 +976,7 @@ int Pathfinder::occupantCostCached(const PathfindObject *obj, const PathfindCell
 		}
 		m_cellCostBound = true;
 		m_cellCostMemoGen = m_memoGen;
-		m_cellCostReach.clear();
+		m_cellCostMoving.clear();
 	}
 	const int shift = r >= 4 ? 2 : (r > 1 ? 1 : 0);
 	const PathfindCell *base = m_blockOfMapCells.data();
@@ -966,7 +988,7 @@ int Pathfinder::occupantCostCached(const PathfindObject *obj, const PathfindCell
 		cx - r >= m_extent.lo.x && cy - r >= m_extent.lo.y &&
 		cx + n - 1 <= m_extent.hi.x && cy + n - 1 <= m_extent.hi.y;
 	unsigned fixed = 0, slower = 0;
-	float selfT = -1.0f;
+	float selfT = -1.0f, qx = 0.0f, qy = 0.0f;
 	for (int i = cx - r; i < cx + n; i++)
 	{
 		for (int j = cy - r; j < cy + n; j++)
@@ -978,44 +1000,45 @@ int Pathfinder::occupantCostCached(const PathfindObject *obj, const PathfindCell
 				continue;
 			}
 			std::uint16_t fixed8 = 0;
-			const float *reach = nullptr;
+			const PathfindObjectID *moving = nullptr;
 			size_t count = 0;
 			const auto tag = pages.tag(m_cellCostGen, k);
 			CellCostRecord *record = k < cells && c == base + k ? &m_cellCost[pages.index(k)] : nullptr;
 			// Keep the first page resident. Replacing a live entry would
-			// keep appending its reach times to the back of m_cellCostReach.
+			// keep appending its occupant IDs to the back of m_cellCostMoving.
 			if (record && (record->stamp == tag || record->stamp <= m_cellCostGen - pages.count))
 			{
 				CellCostRecord &rec = *record;
 				if (rec.stamp != tag)
 				{
 					rec.stamp = tag;
-					rec.start = (std::uint32_t)m_cellCostReach.size();
-					cellCostFacts(obj, c, i, j, rec.fixed8, m_cellCostReach);
-					rec.count = (std::uint16_t)(m_cellCostReach.size() - rec.start);
+					rec.start = (std::uint32_t)m_cellCostMoving.size();
+					cellCostFacts(obj, c, rec.fixed8, m_cellCostMoving);
+					rec.count = (std::uint16_t)(m_cellCostMoving.size() - rec.start);
 				}
 				fixed8 = rec.fixed8;
-				reach = m_cellCostReach.data() + rec.start;
+				moving = m_cellCostMoving.data() + rec.start;
 				count = rec.count;
 			}
 			else
 			{
 				m_cellCostScratch.clear();
-				cellCostFacts(obj, c, i, j, fixed8, m_cellCostScratch); // raised cell or a page collision
-				reach = m_cellCostScratch.data();
+				cellCostFacts(obj, c, fixed8, m_cellCostScratch); // a raised layer's own cell or a page collision
+				moving = m_cellCostScratch.data();
 				count = m_cellCostScratch.size();
 			}
 			fixed += fixed8;
 			if (count != 0)
 			{
-				const float qx = SimMath::mulf32((SimMath::addf32((float)i, 0.5f)), 10.0f), qy = SimMath::mulf32((SimMath::addf32((float)j, 0.5f)), 10.0f);
 				if (selfT < 0.0f)
 				{
-					selfT = reachSeconds(*obj, m_memoSelfReach, qx, qy); // the first cell that compares (the original's lazy selfT)
+					cellPoint(cx, cy, cellCentred(*obj), qx, qy); // RW 0x6ED37A -> 0x6ED049: the candidate cell's point, not the scanned cell's
+					selfT = reachSeconds(*obj, m_memoSelfReach, qx, qy);
 				}
 				for (size_t q = 0; q < count; ++q)
 				{
-					if (selfT > reach[q])
+					const OccupantFacts *f = occupantFacts(obj, moving[q]);
+					if (f && selfT > reachSeconds(*f->o, f->reach, qx, qy))
 					{
 						++slower;
 					}
@@ -1109,28 +1132,56 @@ bool Pathfinder::blockerCallback(const PathfindObject *obj, const PathfindCell *
 	return false;
 }
 
-namespace
+bool Pathfinder::footprintFreeOfUnits(const PathfindObject &obj, const Coord3D &pos)
 {
-void rectangleSize(const PathfindObject &obj, int &w, int &h)
-{
-	const auto cells = [](float radius) {
-		using namespace SimMath;
-		return cvttss2si(mulf32(addf32(mulf32(radius, 2.0f), 4.0f), 0.1f));
+	// RW 0x6EF3C3. A unit that is not a horde passes the hordes themselves (their members block); one that walks through infantry passes infantry
+	const int size = footprintSize(&obj);
+	const int below = size / 2, above = size - below; // RW 0x6ED0A0
+	const ICoord2D at = cellOfPosition(obj, pos);
+	const PathfindLayerEnum layer = getLayerAt(obj, pos);
+	const PathfindObject *container = obj.getContainer();
+	const bool isHorde = obj.isKindOf(PK_HORDE), isHuman = !obj.isComputerControlled();
+	const auto blocks = [&](const PathfindObject &other) {
+		if (!isHorde && other.isKindOf(PK_HORDE))
+		{
+			return false;
+		}
+		return !(obj.isKindOf(PK_PATH_THROUGH_INFANTRY) && other.isKindOf(PK_INFANTRY));
 	};
-	const PathfindGeometry &g = obj.getGeometry();
-	w = cells(g.majorRadius);
-	h = cells(g.minorRadius);
-	int count = 0, slots = 0;
-	if (obj.hordeFill(count, slots))
+	for (int i = at.x - below; i < at.x + above; ++i)
 	{
-		// lane MOVE-3: RW 0x6F18A0 .. 0x6F1902: a horde's box shrinks with its fill, (size - 2) * count / slots + 2 (fild / fidiv / fsub / fmul / fadd under
-		// the game's 24-bit precision control: float results for these small integers; _ftol2 truncates)
-		const float ratio = SimMath::divf32((float)count, (float)slots);
-		w = SimMath::truncToInt32(SimMath::addf32(SimMath::mulf32(SimMath::subf32((float)w, 2.0f), ratio), 2.0f));
-		h = SimMath::truncToInt32(SimMath::addf32(SimMath::mulf32(SimMath::subf32((float)h, 2.0f), ratio), 2.0f));
+		for (int j = at.y - below; j < at.y + above; ++j)
+		{
+			const PathfindCell *cell = getCell(layer, i, j);
+			if (!cell || (cell->getImpassableToPlayers() && isHuman))
+			{
+				return false;
+			}
+			const PathfindCell::CellType t = cell->getType();
+			if (t == PathfindCell::CELL_BRIDGE_IMPASSABLE || t == PathfindCell::CELL_OBSTACLE || t == PathfindCell::CELL_IMPASSABLE)
+			{
+				return false;
+			}
+			for (const PathfindOccupant *node = cell->occupants(OCC_POSITION); node; node = node->next)
+			{
+				const PathfindObject *other = m_world ? m_world->findObjectByID(node->owner) : nullptr;
+				if (other && other != &obj && other != container && blocks(*other))
+				{
+					return false;
+				}
+			}
+			for (const PathfindOccupant *node = cell->occupants(OCC_GROUND_GOAL); node; node = node->next)
+			{
+				const PathfindObject *other = m_world ? m_world->findObjectByID(node->owner) : nullptr;
+				if (other && other != &obj && blocks(*other))
+				{
+					return false;
+				}
+			}
+		}
 	}
+	return true;
 }
-} // namespace
 
 bool Pathfinder::checkDestination(const PathfindObject *obj, int cellX, int cellY, PathfindLayerEnum layer, int iRadius, bool centerInCell, int *out,
 	bool ignoreUnits)
@@ -1162,11 +1213,17 @@ bool Pathfinder::checkDestinationFootprint(const PathfindObject *obj, int cellX,
 	bool c = centerInCell;
 	if (obj->isKindOf(PK_HORDE))
 	{
-		// RW: (layer == 1 && !flag && !TerrainLogic[+0xC8](cell centre)) keeps the footprint; the terrain query is not decoded
-		// (treated as false, S-164)
-		// Enhanced-only: the order's terrain probe skips occupants, but must cover
-		// the same cells as checkForAdjust. Ordinary ignore-units queries still narrow.
-		if (layer != LAYER_GROUND || check == DestinationCheck::IgnoreUnits)
+		// RW 0x6F1625 .. 0x6F16B9: on the ground, with the units counted and outside the passage plane (TerrainLogic vslot 0xC8 at the cell's centre) it keeps its
+		// footprint
+		// The Enhanced terrain-only probe must visit the same footprint as checkForAdjust.
+		bool narrow = layer != LAYER_GROUND || check == DestinationCheck::IgnoreUnits;
+		if (!narrow && m_terrain)
+		{
+			Coord3D centre{ 0.0f, 0.0f, 0.0f };
+			cellPoint(cellX, cellY, true, centre.x, centre.y);
+			narrow = m_terrain->passagePlane(centre);
+		}
+		if (narrow)
 		{
 			r = 1;
 			c = true;
@@ -1191,15 +1248,22 @@ bool Pathfinder::checkDestinationFootprint(const PathfindObject *obj, int cellX,
 	const PathfindObjectID selfId = obj->hasAI() ? obj->getID() : PATHFIND_INVALID_ID;
 	if (!aircraft && obj->isKindOf(PK_LARGE_RECTANGLE_PATHFIND))
 	{
-		// the unit's rectangle, turned by its goal slot's heading (RW 0x6F1913 .. 0x6F1922: RW 0x68B425, then RW 0x6F0195)
-		int w, h;
+		// RW 0x6F0195: the unit's rectangle turned by its goal slot's angle (RW 0x68B425). A cell off the grid is skipped
+		int w = 0, h = 0;
 		rectangleSize(*obj, w, h);
-		const PathfindMovement mv = makeMovement(obj, PathfindLocomotorInfo{ 0xFFFFFFFFu, false, false }); // the same for every cell (lane PATHPERF-1: built once)
+		PathfindLocomotorInfo loco{ 0xFFFFFFFFu, false, false };
+		if (!obj->getAILocomotorInfo(loco))
+		{
+			return false; // no locomotor means the retail movement predicate cannot be checked
+		}
+		const PathfindMovement mv = makeMovement(obj, loco); // the same for every cell (lane PATHPERF-1: built once)
 		const ICoord2D centre{ cellX, cellY };
-		return PathfindRectangle::fill(centre, w, h, m_spreadHeading ? spreadHeading(*obj, centre) : goalAngle(obj->getID()), [&](int x, int y) {
-			const PathfindCell *cell = getCell(layer, x, y); // RW 0x6ECD9C: no cell there, nothing to ask
-			return cell && blockerCallback(obj, cell, out, false, ignoreId, ignoreUnits, &mv, isHuman) ? 1 : 0;
-		}) == 0;
+		return PathfindRect::rectangle(cellX, cellY, w, h, m_spreadHeading ? spreadHeading(*obj, centre) : goalAngle(obj->getID()),
+				   [&](int i, int j)
+				   {
+					   const PathfindCell *cell = getCell(layer, i, j);
+					   return cell && blockerCallback(obj, cell, out, false, ignoreId, ignoreUnits, &mv, isHuman) ? 1 : 0;
+				   }) == 0;
 	}
 	for (int i = cellX - r; i < cellX + n; i++)
 	{
@@ -1256,43 +1320,36 @@ ICoord2D Pathfinder::cellOfPosition(const PathfindObject &obj, const Coord3D &po
 
 void Pathfinder::footprintCells(const PathfindObject &obj, const ICoord2D &cell, int angleCode, std::vector<ICoord2D> &out)
 {
+	// RW 0x8E231B: a LARGE_RECTANGLE_PATHFIND unit's turned rectangle, else the square of its footprint size, unturned
 	out.clear();
+	int w = 0, h = 0;
 	if (obj.isKindOf(PK_LARGE_RECTANGLE_PATHFIND))
 	{
-		// RW 0x8E231B: the rectangle turned by the slot's angle (RW 0x8E1AEC), through RW 0x8E216E
-		const PathfindGeometry &g = obj.getGeometry();
-		const int width = SimMath::cvttss2si((g.majorRadius * 2.0f + 4.0f) * 0.1f),
-			height = SimMath::cvttss2si((g.minorRadius * 2.0f + 4.0f) * 0.1f);
-		int count = 0, slots = 0;
-		if (obj.hordeFill(count, slots) && count != slots)
+		if (m_uberLimits)
 		{
-			note(pathstops::kLargeRectReservation);
+			// enhanced-only: keep the existing full template footprint for Uber's reservation behavior
+			const PathfindGeometry &g = obj.getGeometry();
+			w = SimMath::truncToInt32(SimMath::mulf32(SimMath::addf32(SimMath::mulf32(g.majorRadius, 2.0f), 4.0f), 0.1f));
+			h = SimMath::truncToInt32(SimMath::mulf32(SimMath::addf32(SimMath::mulf32(g.minorRadius, 2.0f), 4.0f), 0.1f));
 		}
-		PathfindRectangle::fill(cell, width, height, angleCode == 0 ? 0.0f : SimMath::mulf32((float)angleCode, 0.5235988f), [&](int x, int y) {
-			if (getCell(LAYER_GROUND, x, y))
-			{
-				out.push_back(ICoord2D{ x, y });
-			}
-			return 0;
-		});
-		return;
+		else
+		{
+			rectangleSize(obj, w, h);
+		}
 	}
-	const int w = footprintSize(&obj), h = w;
-	const int x0 = cell.x - w / 2;
-	const int y0 = cell.y - h / 2;
-	for (int i = x0; i < x0 + w; i++)
+	else
 	{
-		for (int j = y0; j < y0 + h; j++)
+		w = h = footprintSize(&obj);
+	}
+	PathfindRect::rectangle(cell.x, cell.y, w, h, obj.isKindOf(PK_LARGE_RECTANGLE_PATHFIND) ? codeToAngle(angleCode) : 0.0f,
+		[&](int i, int j)
 		{
 			if (getCell(LAYER_GROUND, i, j))
 			{
-				ICoord2D c;
-				c.x = i;
-				c.y = j;
-				out.push_back(c);
+				out.push_back({ i, j });
 			}
-		}
-	}
+			return 0;
+		});
 }
 
 void Pathfinder::releaseSlot(PathfindObjectID id, Slot &slot)
@@ -1413,13 +1470,14 @@ void Pathfinder::removeGoal(PathfindObject &obj)
 bool Pathfinder::updatePos(PathfindObject &obj)
 {
 	// TARGET RW 0x8E26B7: a ground unit holds its position cell, moving or not; only one that follows a path with a special node (AI vtable + 0x228,
-	// RW 0x66288A, the port's isStationary false) releases it (lane PATHPRIO-1: the comment said "only a stationary unit")
-	if (!m_isMapReady)
+	// RW 0x66288A, the port's isStationary false) releases it. One without an AI or off the ground keeps the slot it has (RW 0x8E2743 .. 0x8E276D). The
+	// dead object's branch is in AIUpdateInterface::updatePathfindPosition
+	if ((!m_isMapReady && !m_buildingMap) || !obj.hasAI() || !obj.isDoingGroundMovement())
 	{
 		return false;
 	}
 	UnitRecord &u = unit(obj.getID());
-	if (!obj.hasAI() || !obj.isDoingGroundMovement() || !obj.isStationary())
+	if (!obj.isStationary())
 	{
 		if (u.pos.occupied)
 		{
@@ -1477,20 +1535,35 @@ void Pathfinder::removeUnitFromPathfindMap(PathfindObject &obj)
 // ---------------------------------------------------------------------------------------------------------
 // destinations
 // ---------------------------------------------------------------------------------------------------------
-void Pathfinder::adjustCoordToCell(int cellX, int cellY, bool centerInCell, Coord3D &pos, PathfindLayerEnum layer)
+void Pathfinder::cellPoint(int cellX, int cellY, bool centerInCell, float &x, float &y)
 {
 	if (centerInCell)
 	{
-		pos.x = SimMath::mulf32((SimMath::addf32((float)cellX, 0.5f)), 10.0f);
-		pos.y = SimMath::mulf32((SimMath::addf32((float)cellY, 0.5f)), 10.0f);
+		x = SimMath::mulf32((SimMath::addf32((float)cellX, 0.5f)), 10.0f);
+		y = SimMath::mulf32((SimMath::addf32((float)cellY, 0.5f)), 10.0f);
 	}
 	else
 	{
 		// ZH / RW: (Real)cellX + 0.05 is a double sum, stored as float after the multiply
-		pos.x = (float)SimMath::mulD(SimMath::addD((double)cellX, 0.05), (double)10.0f);
-		pos.y = (float)SimMath::mulD(SimMath::addD((double)cellY, 0.05), (double)10.0f);
+		x = (float)SimMath::mulD(SimMath::addD((double)cellX, 0.05), (double)10.0f);
+		y = (float)SimMath::mulD(SimMath::addD((double)cellY, 0.05), (double)10.0f);
 	}
+}
+
+void Pathfinder::adjustCoordToCell(int cellX, int cellY, bool centerInCell, Coord3D &pos, PathfindLayerEnum layer)
+{
+	cellPoint(cellX, cellY, centerInCell, pos.x, pos.y);
 	// ZH: TheTerrainLogic->getLayerHeight(pos.x, pos.y, layer) (lane WALL-1: a wall top's or a ramp's height; the terrain on the ground)
+	// RW 0x6E8E42 .. 0x6E8E89: on the ground layer an underwater point first (TerrainLogic vslot 0x4C, isUnderwater): the water surface is the node's height
+	if (m_terrain && layer == LAYER_GROUND)
+	{
+		float waterZ = 0.0f;
+		if (m_terrain->isUnderwater(pos.x, pos.y, &waterZ, nullptr))
+		{
+			pos.z = waterZ;
+			return;
+		}
+	}
 	pos.z = m_terrain ? getLayerHeight(pos.x, pos.y, layer) : 0.0f;
 }
 
@@ -1751,11 +1824,7 @@ float Pathfinder::goalAngle(PathfindObjectID id) const
 {
 	// RW 0x68B425 -> 0x8E1C0D -> 0x8E1AEC (lane MOVE-3): the goal slot's angle code times pi / 6 (RW 0xBDE914, fild / fmul), 0 (RW 0xC1B594) for code 0 or no goal
 	auto it = m_units.find(id);
-	if (it == m_units.end() || it->second.goal.angleCode == 0)
-	{
-		return 0.0f;
-	}
-	return SimMath::mulf32((float)it->second.goal.angleCode, 0.5235988f);
+	return it == m_units.end() ? 0.0f : codeToAngle(it->second.goal.angleCode);
 }
 
 PathfindLayerEnum Pathfinder::goalLayer(PathfindObjectID id) const
@@ -1976,6 +2045,9 @@ bool Pathfinder::adjustDestination(PathfindObject &obj, const PathfindLocomotorI
 	// The translated mask assumes the requested heading. The unit's current
 	// cell instead uses its actual heading, so ask the full test there.
 	const UnitRecord *standing = longSearch && m_spreadHeading && obj.isKindOf(PK_LARGE_RECTANGLE_PATHFIND) ? findUnit(obj.getID()) : nullptr;
+	// Passage planes narrow ordinary horde footprints. Do not reject those
+	// candidates using a cached blocker from the wider footprint.
+	const bool variableFootprint = longSearch && m_terrain && obj.isKindOf(PK_HORDE) && !obj.isKindOf(PK_LARGE_RECTANGLE_PATHFIND);
 	const auto ignore = longSearch && obj.hasAI() ? obj.getIgnoredObstacleID() : PATHFIND_INVALID_ID;
 	// checkForAdjust rejects centres off the map and human orders whose
 	// footprints cross the playable bounds. Clip the candidate test only:
@@ -2016,7 +2088,14 @@ bool Pathfinder::adjustDestination(PathfindObject &obj, const PathfindLocomotorI
 				// The rectangular terrain test can reject additional cells. A
 				// clear here always goes through the full checkForAdjust below.
 				const bool ownCell = standing && standing->pos.occupied && standing->pos.cell.x == cell.x + x && standing->pos.cell.y == cell.y + y;
-				if (longSearch && !ownCell && taken.refuses(x, y, side,
+				bool narrowed = false;
+				if (variableFootprint)
+				{
+					Coord3D centre{};
+					cellPoint(cell.x + x, cell.y + y, true, centre.x, centre.y);
+					narrowed = m_terrain->passagePlane(centre);
+				}
+				if (longSearch && !ownCell && !narrowed && taken.refuses(x, y, side,
 					[&](int dx, int dy) { return getCell(layer, cell.x + dx, cell.y + dy); },
 					[&](const PathfindCell *c) {
 						return blockerCallback(&obj, c, nullptr, false, ignore, false, nullptr, isHuman);
@@ -2047,22 +2126,36 @@ bool Pathfinder::adjustDestination(PathfindObject &obj, const PathfindLocomotorI
 	return false;
 }
 
-bool Pathfinder::checkForPossible(const PathfindMovement &mv, int fromZone, bool center, const PathfindLocomotorInfo &loco, int cellX, int cellY, PathfindLayerEnum layer,
-	Coord3D *dest, bool startingInObstacle)
+bool Pathfinder::checkForPossible(const PathfindMovement &mv, int fromZone, bool center, int cellX, int cellY, PathfindLayerEnum layer, Coord3D *dest,
+	bool startingInObstacle)
 {
-	(void)loco;
-	PathfindCell *goalCell = getCell(layer, cellX, cellY);
-	if (!goalCell) return false;
-	const PathfindCell::CellType t = goalCell->getType();
-	if (t == PathfindCell::CELL_IMPASSABLE || t == PathfindCell::CELL_OBSTACLE || t == PathfindCell::CELL_BRIDGE_IMPASSABLE) return false;
-	int zone2 = m_zoneManager.getEffectiveZone(mv, false, goalCell->getZone());
-	(void)startingInObstacle;
-	if (fromZone == zone2)
+	// RW 0x6E9070
+	const PathfindCell *goalCell = getCell(layer, cellX, cellY);
+	if (!goalCell || goalCell->getLayer() != layer)
 	{
-		adjustCoordToCell(cellX, cellY, center, *dest, layer);
-		return true;
+		return false;
 	}
-	return false;
+	const PathfindCell::CellType t = goalCell->getType();
+	if (t == PathfindCell::CELL_OBSTACLE || t == PathfindCell::CELL_BRIDGE_IMPASSABLE || (goalCell->getImpassableToPlayers() && mv.b5))
+	{
+		return false;
+	}
+	// RW 0x6E9070 / BFME2 0x6E7BF0 (checkPossibleDestinationCell):
+	// RW 0x6E90CE -> 0x938D89 (BFME2 0x6E7C4E -> 0x93241F) takes the candidate's effective zone, then when startingInObstacle
+	// RW 0x6E90E0 -> 0x938939 (BFME2 0x6E7C60 -> 0x931FD4) maps it through getTerrainZone ONLY (no second getEffectiveZone call).
+	// This asymmetry against adjustToPossibleDestination's start remap (RW 0x6F3DA3 -> 0x938939, 0x6F3DB2 -> 0x938D89;
+	// BFME2 0x6F2996 -> 0x931FD4, 0x6F29A5 -> 0x93241F) is verbatim retail behaviour in both game.dat binaries.
+	zoneStorageType zone = m_zoneManager.getEffectiveZone(mv, false, goalCell->getZone());
+	if (startingInObstacle)
+	{
+		zone = m_zoneManager.getTerrainZone(zone);
+	}
+	if (fromZone != zone)
+	{
+		return false;
+	}
+	adjustCoordToCell(cellX, cellY, center, *dest, layer);
+	return true;
 }
 
 bool Pathfinder::adjustToPossibleDestination(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest)
@@ -2087,6 +2180,13 @@ bool Pathfinder::adjustToPossibleDestination(PathfindObject &obj, const Pathfind
 	}
 	const PathfindMovement mv = makeMovement(&obj, loco);
 	int zone1 = m_zoneManager.getEffectiveZone(mv, false, parentCell->getZone());
+	// RW 0x6F3D90 .. 0x6F3DBA (BFME2 0x6F2983 .. 0x6F29AD): a unit that stands in an obstacle remaps its start cell via
+	// getTerrainZone (RW 0x938939 / BFME2 0x931FD4) and then getEffectiveZone (RW 0x938D89 / BFME2 0x93241F)
+	const bool startingInObstacle = parentCell->getType() == PathfindCell::CELL_OBSTACLE;
+	if (startingInObstacle)
+	{
+		zone1 = m_zoneManager.getEffectiveZone(mv, false, m_zoneManager.getTerrainZone((zoneStorageType)zone1));
+	}
 	int zone2 = m_zoneManager.getEffectiveZone(mv, false, goalCell->getZone());
 	if (zone1 == zone2)
 	{
@@ -2106,7 +2206,7 @@ bool Pathfinder::adjustToPossibleDestination(PathfindObject &obj, const Pathfind
 		limit -= ring + 2;
 		bool done = false;
 		auto visit = [&]() {
-			if (!done && checkForPossible(mv, zone1, center, loco, goalCellNdx.x + x, goalCellNdx.y + y, destinationLayer, dest, false))
+			if (!done && checkForPossible(mv, zone1, center, goalCellNdx.x + x, goalCellNdx.y + y, destinationLayer, dest, startingInObstacle))
 			{
 				if (checkDestination(&obj, goalCellNdx.x + x, goalCellNdx.y + y, destinationLayer, radius, center))
 				{

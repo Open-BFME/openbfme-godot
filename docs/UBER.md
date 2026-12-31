@@ -634,17 +634,18 @@ Nearly every horde attack search toward its victim failed: the victim's own
 members refused the attacker's goal cell and its way in, so the search flooded
 to its limit and gave the closest free cell or no path, and the horde asked
 again next frame. Retail's movement check (checkForMovement, RW 0x6EBAA0, the
-enemy branch) lets an enemy pass when it is the searcher's target; the port
-left the rule out (stop S-164, `ObjectPathfindAdapter::ignoresAsTarget`).
+enemy branch) lets an enemy pass when it is the searcher's target. The earlier
+port applied this rule only in Enhanced; Slice 4 now applies it in both
+profiles.
 
-- **Uber rule change:** the Uber pathfinder applies retail's target rule: an
-  enemy does not refuse a cell when it is the searcher's goal object
+- **Retail parity:** both pathfinder profiles apply the target rule: an enemy
+  does not refuse a cell when it is the searcher's goal object
   (RW 0x8DBACE) or current victim (RW 0x668303), contained in one (a horde's
   member), or the target's own container and its members; every other enemy
-  still refuses. Faithful keeps S-164 for now: on its own the rule brings the
-  Rivendell campaign's starting horde (bfme2camp1) onto a path whose patch
-  doubles back along one line, where retail's follower tie stalls it (next
-  bullet). The relation is the same code in both profiles;
+  still refuses. Slice 4 also ports the retail path rebuild, including release
+  of the raw search chain before rebuilding from optimized nodes; the old
+  note that this rebuild was missing is resolved. The relation is the same
+  code in both profiles;
   test_path_target_rule.cpp pins it (a horde's target horde and its members
   pass, another enemy horde's members do not, nothing passes without a target;
   a lone unit's victim, its horde and the horde's other members; the goal
@@ -669,9 +670,9 @@ left the rule out (stop S-164, `ObjectPathfindAdapter::ignoresAsTarget`).
   PR #182 found that RotWK frees a finished path's raw node chain
   (RW 0x767B0E) while the port keeps it (AIPathfindSearch.cpp, the search's
   end; AIPathfindPatch.cpp), so a later blocked-unit detour can be offered raw
-  nodes retail no longer has. Porting that is the likely Faithful fix for both
-  stops and is not in this lane; once it is in, the target rule should move to
-  Faithful and the follower tie can go.
+  nodes retail no longer has. Slice 4 ports the raw-chain release and rebuild
+  in `AIPathfindRebuild.cpp`, and applies the retail target rule in Faithful as
+  well as Enhanced. The follower tie remains an Enhanced-only path behavior.
 - The Uber pin vector was regenerated; the Faithful pins (perf1, perf2, the
   retail-data tests) are unchanged. What a player can notice: attacking hordes
   reach their victims instead of milling at the edge; a unit on a doubled-back

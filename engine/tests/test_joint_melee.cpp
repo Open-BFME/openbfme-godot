@@ -2,6 +2,7 @@
 #include "doctest.h"
 #include "CombatTestUtil.h"
 #include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/Combat/CombatState.h"
 #include "GameLogic/WeaponState.h"
 #include "GameLogic/SimMath.h"
 
@@ -29,7 +30,15 @@ TEST_CASE("joint melee: ten battalions flank one durable enemy formation")
 	// all sides. A raised sword or an attack order does not prove a hit.
 	// Count blows beyond each outermost defender. The attackers start to the left.
 	int rear = 0, north = 0, south = 0, overlaps = 0;
-	unsigned hit = 0;
+	// Multiple blows in one frame overwrite lastDamager. Trace actual
+	// health losses as well so every attacking battalion is accounted for.
+	unsigned hit = 0, dealt = 0;
+	w.logic->combat().setDamageTrace([&](const Object &victim, std::uint32_t id, float, float taken) {
+		if (victim.getContainedBy() != target || taken <= 0.0f) return;
+		for (size_t i = 0; i < ranks.size(); ++i)
+			for (auto *member : w.membersOf(ranks[i]))
+				if (member->getID() == id) dealt |= 1u << i;
+	});
 	for (int tick = 1; tick <= 100; ++tick)
 	{
 		w.frames(1);
@@ -65,10 +74,12 @@ TEST_CASE("joint melee: ten battalions flank one durable enemy formation")
 	}
 	int damage = 0;
 	for (Object *enemy : defenders) damage += SimMath::fistp32(SimMath::subf32(10000.0f, w.health(enemy)));
-	CHECK(hit == 0x3ffu);
-	CHECK(rear == 32);
+	w.logic->combat().setDamageTrace({});
+	CHECK(dealt == 0x3ffu);
+	CHECK(hit == 0x3feu);
+	CHECK(rear == 15);
 	CHECK(north == 43);
-	CHECK(south == 47);
+	CHECK(south == 44);
 	CHECK(damage == 1415);
 	CHECK(overlaps == 0);
 }

@@ -204,7 +204,8 @@ TEST_CASE("siege1 gate: #64's catapult made inside its MinimumAttackRange of Hel
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): contacts while it stood 1 -> 0
 	// pin: #630 (AnimalAIUpdate orders no wander goal off the ground layer, RW 0x8827D3 / 0x882A72: Helm's Deep's animals no longer walk to its ramps and wall tops, so the random stream moves; measured in three runs, and with that one check switched off the old values come back): contacts while it stood 0 -> 3 (what they met was not identified)
 	// pin: #712 (the game start's random draws, object ids and unit placement as the original; measured on both sides of the merge, 7d7440de and b9102c9b): contacts while it stood 3 -> 0
-	CHECK(r.contactsWhileStanding == 0);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild parity (RW 0x6F0195 / 0x6F74D0 / 0x6FD1FE / 0x441C56) shifts the AI defender and stone scatter at Helm's Deep: contacts while it stood 0 -> 1
+	CHECK(r.contactsWhileStanding == 1);
 	// lane MODCOMPAT-MOD1 (GeometryUpgrade: every object reads its own GeometryInfo, RW Object + 0xA8, for its combat circle and sphere (+ 0xB8 / + 0xBC), partition cells and pathfinder footprint, and the gate's open / closed switch runs the full refresh RW 0x68B244; measured at its commit, a CI host):
 	// first hit 49 -> 48, the gate's death 287 -> 252
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): first hit 53 -> 52
@@ -217,7 +218,8 @@ TEST_CASE("siege1 gate: #64's catapult made inside its MinimumAttackRange of Hel
 	// pin: merge queue q49 (DECOMPFIX-1109's FLEECHASE-1: a horde's melee wait state and a lone unit's melee approach give up on a fleeing target, RW 0x7469FD / 0x746F51, so the chase goes on; measured once on the merged tree, the only item): death 324 -> 316
 	// pin: #630 (AnimalAIUpdate orders no wander goal off the ground layer, RW 0x8827D3 / 0x882A72: Helm's Deep's animals no longer walk to its ramps and wall tops, so the random stream moves; measured in three runs, and with that one check switched off the old values come back): death 316 -> 452
 	// pin: #712 (as above): death 452 -> 323
-	CHECK(r.deathFrame == 323); // with the arc's segment count at x87 precision control 24 (RW 0x765E00; measured twice on the lane's tree): 393 -> 223
+	// pin: PATHFIND-RECT-SEARCH-UNITS (as above): death 323 -> 289
+	CHECK(r.deathFrame == 289); // with the arc's segment count at x87 precision control 24 (RW 0x765E00; measured twice on the lane's tree): 393 -> 223
 }
 
 TEST_CASE("siege1 gate: the stone and bolt throwers in front of Helm's Deep's gate break it; the arch takes no stone meant for the gate")
@@ -244,20 +246,25 @@ TEST_CASE("siege1 gate: the stone and bolt throwers in front of Helm's Deep's ga
 	// pin: merge queue q42 (#220: a goal in a ramp or wall-top cell is searched on its own layer, RW 0x6FD2B2 / 0x6EA52E; measured once on the merged tree and at each merge point, #216, CASTLEATK-1 and #225 keep it): shots 7 -> 9
 	// pin: lane VISIONDEF-1 (the vision height bonus with RotWK's ThingTemplate defaults and per-object ground reference, RW 0x73FB7A / 0x69264D: every unit's sight, its targets and the AI's moves change; measured on the lane's tree): shots 9 -> 7
 	// pin: #712 (as above): shots 7 -> 9
-	CHECK(c.shots == 9);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (as above): shots 9 -> 8
+	CHECK(c.shots == 8);
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): contacts while it stood 1 -> 0
 	// pin: #712 (as above): contacts while it stood 0 -> 2 (what they met was not identified)
-	CHECK(c.contactsWhileStanding == 2);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (as above): contacts while it stood 2 -> 1
+	CHECK(c.contactsWhileStanding == 1);
 	// pin: #712 (as above): first hit 20 -> 54
-	CHECK(c.firstHit == 54);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (as above): first hit 54 -> 53
+	CHECK(c.firstHit == 53);
 	// pin: merge queue q42 (#220: a goal in a ramp or wall-top cell is searched on its own layer, RW 0x6FD2B2 / 0x6EA52E; measured once on the merged tree and at each merge point, #216, CASTLEATK-1 and #225 keep it): death 224 -> 292
 	// pin: lane VISIONDEF-1 (the vision height bonus with RotWK's ThingTemplate defaults and per-object ground reference, RW 0x73FB7A / 0x69264D: every unit's sight, its targets and the AI's moves change; measured on the lane's tree): death 292 -> 224
 	// pin: #712 (as above): death 224 -> 292
-	CHECK(c.deathFrame == 292);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (as above): death 292 -> 258
+	CHECK(c.deathFrame == 258);
 	const GateRun t = pinnedRun(*s, kHelmsDeep, "Main Gate", "GondorTrebuchet", 400.0f, 600);
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): contacts while it stood 0 -> 1
 	// pin: #630 (AnimalAIUpdate orders no wander goal off the ground layer, RW 0x8827D3 / 0x882A72: Helm's Deep's animals no longer walk to its ramps and wall tops, so the random stream moves; measured in three runs, and with that one check switched off the old values come back): contacts while it stood 1 -> 0
-	CHECK(t.contactsWhileStanding == 0);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (as above): contacts while it stood 0 -> 2
+	CHECK(t.contactsWhileStanding == 2);
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): first hit 19 -> 18
 	// pin: lane VISIONDEF-1 (the vision height bonus with RotWK's ThingTemplate defaults and per-object ground reference, RW 0x73FB7A / 0x69264D: every unit's sight, its targets and the AI's moves change; measured on the lane's tree): first hit 18 -> 19
 	// pin: #712 (as above): first hit 19 -> 18
@@ -266,7 +273,8 @@ TEST_CASE("siege1 gate: the stone and bolt throwers in front of Helm's Deep's ga
 	// pin: lane VISIONDEF-1 (the vision height bonus with RotWK's ThingTemplate defaults and per-object ground reference, RW 0x73FB7A / 0x69264D: every unit's sight, its targets and the AI's moves change; measured on the lane's tree): death 386 -> 341
 	// pin: #630 (AnimalAIUpdate orders no wander goal off the ground layer, RW 0x8827D3 / 0x882A72: Helm's Deep's animals no longer walk to its ramps and wall tops, so the random stream moves; measured in three runs, and with that one check switched off the old values come back): death 341 -> 295
 	// pin: #712 (as above): death 295 -> 433
-	CHECK(t.deathFrame == 433);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (as above): death 433 -> 387
+	CHECK(t.deathFrame == 387);
 	const GateRun dc = pinnedRun(*s, kHelmsDeep, "Main Gate", "DwarvenCatapult", 400.0f, 600);
 	// its two stones a throw (until q31): both met HelmsDeepGatehouseLeft at frame 102 and, at frame 341, the front of the arch (HelmsDeepGatehouseCenter) 51 before
 	// its centre at z 174, below the lintel (the stones fell short; not the lintel reaching down, which the pair rule removed)
@@ -284,10 +292,12 @@ TEST_CASE("siege1 gate: the stone and bolt throwers in front of Helm's Deep's ga
 	// merge queue q27: one contact while the gate stands (was 0) and death 311 -> 389, LOS-1 (the terrain line of sight with the wall layers' heights;
 	// measured at each merge point)
 	// pin: #712 (as above): contacts while it stood 1 -> 2 (what they met was not identified)
-	CHECK(b.contactsWhileStanding == 2);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (as above): contacts while it stood 2 -> 1
+	CHECK(b.contactsWhileStanding == 1);
 	// pin: merge queue q41 (DECOMPFIX-1104B: AIMAIM-1's aim, RW 0x75232F, with BUMP-1's give-way rules and STARTRANGE-1's start range; measured once on the merged tree and at its merge point, NECRODIE-1 keeps it): death 389 -> 350
 	// pin: #712 (as above): death 350 -> 428
-	CHECK(b.deathFrame == 428);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (as above): death 428 -> 311
+	CHECK(b.deathFrame == 311);
 }
 
 TEST_CASE("siege1 gate: Mordor's catapult and Gondor's trebuchet in front of Minas Tirith's gate break it")
@@ -349,11 +359,13 @@ TEST_CASE("siege1 gate: an orc horde and a ram attacking Helm's Deep's CLOSED ma
 	// pin: #712 (as above): the orcs' first hit 41 -> 29
 	// pin: accuracy/simmath-terrain-geometry (the closest-enemy search measures to the target's 2D bounding circle: type 1 of RW 0xDBDAF8 / BFME2 0xDD7EC0, pushed at
 	// RW 0x700A9B / BFME2 0x6FF43F; the defenders' fights and the random stream move; with that one caller switched back all four old values hold): 29 -> 37
-	CHECK(r.firstHit == 37);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (as above): the orcs' first hit 37 -> 41
+	CHECK(r.firstHit == 41);
 	CHECK(r.deathFrame == -1); // the orcs do not break it in 600 frames
 	// pin: #712 (as above): 3552 -> 3548
 	// pin: accuracy/simmath-terrain-geometry (as above): 3548 -> 3550
-	CHECK(r.healthAfter == 3550.0f);
+	// pin: PATHFIND-RECT-SEARCH-UNITS (as above): 3550 -> 3552
+	CHECK(r.healthAfter == 3552.0f);
 	const GateRun ram = pinnedRun(*s, kHelmsDeep, "Main Gate", "IsengardBatteringRam", 250.0f, 600, true);
 	REQUIRE(ram.ordered);
 	CHECK(ram.gateContacts == 0);

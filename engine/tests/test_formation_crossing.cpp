@@ -79,7 +79,7 @@ TEST_CASE("formation crossing: stagger the arrivals without stopping either alli
 		const bool independent = scene == Original || scene == Enemy;
 		CHECK(braking == (independent ? 0 : (scene == Together ? 8 : 4)));
 		CHECK(first == ((scene == Turn || scene == Stop) ? 0 : 31));
-		if (independent) CHECK(second == 35);
+		if (independent) CHECK(second == (scene == Original ? 36 : 35));
 		else if (scene == Turn || scene == Stop) CHECK(second == 37);
 		else CHECK(second == (scene == Together ? 42 : 41));
 		CHECK_FALSE(w.aiOf(b)->isMoving());
@@ -148,16 +148,18 @@ TEST_CASE("formation crossing: on open ground the later ally passes behind witho
 			if (q.x < 505.0f) behind = true;
 			if (q.x > 505.0f) ahead = true;
 			if (tick >= 16 && tick <= 48 && q.y <= y) ++waits;
-			if (!first && p.x == 805.0f) first = tick;
-			if (!second && q.y == 805.0f) second = tick;
+			// Original's retail rectangle search ends two cells short. Enhanced
+			// still needs to reach the actual requested coordinates.
+			if (!first && p.x == (scene == Original ? 785.0f : 805.0f)) first = tick;
+			if (!second && q.y == (scene == Original ? 784.999939f : 805.0f)) second = tick;
 		}
 		const bool independent = scene == Original || scene == Enemy;
 		CHECK(straight);
 		CHECK(behind == !independent);
 		CHECK_FALSE(ahead);
 		CHECK(waits == 0);
-		CHECK(first == 65);
-		CHECK(second == ((independent || scene == Together) ? 69 : 71));
+		CHECK(first == (scene == Original ? 63 : 65));
+		CHECK(second == (scene == Original ? 67 : (independent || scene == Together) ? 69 : 71));
 		CHECK(b->getPosition()->x == 505.0f);
 	}
 }

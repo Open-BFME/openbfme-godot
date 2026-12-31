@@ -250,6 +250,12 @@ TEST_CASE("guarded approach: four battalions flank firing archers to strike one 
 	for (auto *rank : ranks) REQUIRE(w.aiOf(rank)->aiAttackObject(hall, CMD_FROM_PLAYER));
 
 	unsigned hit = 0;
+	// A sword can land its blow and die to an arrow in the same tick.
+	// Remember its rank before the dead member is detached from its horde.
+	std::vector<std::pair<ObjectID, size_t>> roster;
+	for (size_t i = 0; i < ranks.size(); ++i)
+		for (auto *m : w.membersOf(ranks[i])) roster.emplace_back(m->getID(), i);
+	int finalBlows = 0;
 	int strikes = 0;
 	int firstTen = 0;
 	int overlaps = 0;
@@ -266,15 +272,6 @@ TEST_CASE("guarded approach: four battalions flank firing archers to strike one 
 			for (auto *m : w.membersOf(ranks[i]))
 			{
 				if (w.aiOf(m)->currentVictim() == hall && w.aiOf(m)->isAttacking()) ++attackers;
-				// The body remembers only the final blow of a simultaneous volley.
-				// Count each sword and reconcile every tick with the hall's health.
-				const auto *weapon = m->getWeapons()->currentWeapon();
-				if (weapon && weapon->lastFireFrame() == w.logic->getFrame() && w.aiOf(m)->currentVictim() == hall)
-				{
-					++strikes;
-					hit |= 1u << i;
-					if (body->lastDamager() == m->getID()) lastHit = true;
-				}
 				const Coord3D &p = *m->getPosition();
 				for (auto *bow : bows)
 				{
@@ -283,12 +280,29 @@ TEST_CASE("guarded approach: four battalions flank firing archers to strike one 
 				}
 			}
 		}
+		// The body remembers only the last damager of a simultaneous volley.
+		// Count every firing sword, including one detached on its last swing.
+		for (const auto &[id, rank] : roster)
+		{
+			auto *m = w.byId(id);
+			if (!m) continue;
+			const auto *weapon = m->getWeapons()->currentWeapon();
+			if (!weapon || weapon->lastFireFrame() != w.logic->getFrame()) continue;
+			if (w.health(m) == 0.0f)
+				++finalBlows;
+			else
+				CHECK(w.aiOf(m)->currentVictim() == hall);
+			hit |= 1u << rank;
+			++strikes;
+			if (body->lastDamager() == id) lastHit = true;
+		}
 		if (attackers >= 10 && !firstTen) firstTen = tick + 1;
 		if (strikes != before) CHECK(lastHit);
 		CHECK(w.health(hall) == float(100000 - 5 * strikes));
 	}
-	CHECK(firstTen == 40);
-	CHECK(strikes == 132);
+	CHECK(firstTen == 41);
+	CHECK(finalBlows == 2);
+	CHECK(strikes == 131);
 	CHECK(underFire);
 	CHECK(hit == 0xFu);
 	CHECK(overlaps == 0);

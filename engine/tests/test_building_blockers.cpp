@@ -110,7 +110,12 @@ TEST_CASE("building blockers: only trapped swordsmen fight through a screen and 
 		else if (scene == Sealed)
 		{
 			CHECK(firstHit == 30);
-			CHECK(struck.size() == 3u);
+			// Two distinct swordsmen land blows in the sealed pass.
+			// Neither those soldiers nor the reserves can reach the building.
+			CHECK(struck.size() == 2u);
+			CHECK(reached.empty());
+			CHECK(resumed.empty());
+			CHECK(attacks == 140);
 			CHECK(w.health(hall) == 100000.0f);
 		}
 		else

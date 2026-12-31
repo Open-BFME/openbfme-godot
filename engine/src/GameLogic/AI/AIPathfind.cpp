@@ -215,7 +215,7 @@ inline int realToIntFloor(float f)
 } // namespace
 
 // lane PATH-REBUILD: the default facing of a PathfindObject, its orientation's cosine and sine (RW 0x70B9E0 for an Object: the cached unit direction
-// vector; ObjectPathfindAdapter answers from the transform's basis)
+// vector)
 Coord2D PathfindObject::getUnitDirection2D() const
 {
 	const float o = getOrientation();
@@ -485,9 +485,9 @@ PathfindGridStats Pathfinder::gridStats() const
 std::vector<std::string> Pathfinder::allStops()
 {
 	return { pathstops::kShore, pathstops::kSlopeAndConfig, pathstops::kRivers, pathstops::kLayers, pathstops::kZoneProfiles, pathstops::kHierarchical,
-		pathstops::kLargeRectGoal, pathstops::kClosestCellThirdTest, pathstops::kGroupDestination, pathstops::kBaseSiteWindow, pathstops::kGroundTypeFilter, pathstops::kWallFlagDrawable, pathstops::kWallLayer,
+		pathstops::kSearchFreePath, pathstops::kGroupDestination, pathstops::kBaseSiteWindow, pathstops::kGroundTypeFilter, pathstops::kWallFlagDrawable, pathstops::kWallLayer,
 		pathstops::kWallLayerCount, pathstops::kRampNoHeight,
-		pathstops::kLargeRectReservation, pathstops::kQueueFull, pathstops::kQueueTime, pathstops::kPath, pathstops::kNumerics, pathstops::kPortals,
+		pathstops::kQueueFull, pathstops::kQueueTime, pathstops::kPath, pathstops::kNumerics, pathstops::kPortals,
 		pathstops::kPortalTable, pathstops::kRaisedLayers, pathstops::kRaisedLayerCount, pathstops::kPortalLayerQuirk, pathstops::kPortalLostHorde,
 		pathstops::kAttackRaisedFallback };
 }

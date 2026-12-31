@@ -668,7 +668,7 @@ TEST_CASE("friendly passage: the returning file waits for the next shoulder to c
 	CHECK(soldier->getPosition()->y == home.y);
 }
 
-TEST_CASE("friendly passage: only path smoothing can cross the guard's reserved slots")
+TEST_CASE("friendly passage: only path smoothing tests the guard's reserved slots")
 {
 	for (auto profile : {SimulationProfile::Faithful, SimulationProfile::Uber})
 	{
@@ -685,17 +685,19 @@ TEST_CASE("friendly passage: only path smoothing can cross the guard's reserved 
 		ai->aiMoveToPosition(end, CMD_FROM_PLAYER);
 		w.frames(1);
 		const bool enhanced = profile == SimulationProfile::Uber;
-		using Use = Pathfinder::LineUse;
+		enum class Use { Movement, OptimizePath };
 		const auto clear = [&](Use use, bool blocked = false) {
-			return pf.isLinePassable(&ai->adapter(), ai->locomotorInfo().validSurfaces, LAYER_GROUND, start, end, blocked, false, use);
+			if (use == Use::OptimizePath)
+				return pf.isLinePassableForOptimize(&ai->adapter(), ai->locomotorInfo().validSurfaces, LAYER_GROUND, start, end, blocked);
+			return pf.isLinePassable(&ai->adapter(), ai->locomotorInfo().validSurfaces, LAYER_GROUND, start, end, blocked);
 		};
-		// The memo may see either query first. A march remains subject to
-		// the original occupancy and terrain checks, even on a cache hit.
+		// The memo may see either query first. RW 0x6EE234 only checks goal slots for
+		// optimization. A normal march still has to pass the terrain test.
 		for (bool optimizedFirst : {true, false})
 		{
 			Pathfinder::LineMemoScope scope(pf);
 			if (optimizedFirst) CHECK(clear(Use::OptimizePath) == enhanced);
-			CHECK_FALSE(clear(Use::Movement));
+			CHECK(clear(Use::Movement));
 			CHECK(clear(Use::OptimizePath) == enhanced);
 			CHECK_FALSE(clear(Use::OptimizePath, true));
 		}
@@ -705,6 +707,7 @@ TEST_CASE("friendly passage: only path smoothing can cross the guard's reserved 
 		CHECK_FALSE(clear(Use::OptimizePath));
 		cell->setPinched(false);
 		cell->setType(PathfindCell::CELL_WATER);
+		CHECK_FALSE(clear(Use::Movement));
 		CHECK_FALSE(clear(Use::OptimizePath));
 	}
 }
@@ -1106,18 +1109,19 @@ TEST_CASE("friendly passage: the ranks follow a short backward move without turn
 		const auto waits = w.hordeOf(h)->passStats().waits;
 		w.aiOf(h)->aiMoveToPosition({495, 515, 0}, CMD_FROM_PLAYER);
 		// First pass issues the member goals. On the next tick, each
-		// soldier should follow the leader without waiting for a wheel.
+		// Enhanced soldier follows the leader without waiting for a wheel.
+		// Original now turns toward the first free cell (main c118a821).
 		w.frames(1);
-		CHECK(w.hordeOf(h)->passStats().waits - waits == (enhanced ? 0 : 15));
+		CHECK(w.hordeOf(h)->passStats().waits - waits == (enhanced ? 0 : 6));
 		w.frames(1);
-		CHECK(h->getOrientation() == 0.0f);
+		CHECK(h->getOrientation() == (enhanced ? 0.0f : 0x1.68f3c0p+1f));
 		int following = 0;
 		for (size_t i = 0; i < members.size(); ++i)
 		{
 			const Coord3D &p = *members[i]->getPosition();
 			if (p.x < start[i].x && p.y > start[i].y) ++following;
 		}
-		CHECK(following == (enhanced ? 15 : 0));
+		CHECK(following == (enhanced ? 15 : 6));
 	}
 }
 

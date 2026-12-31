@@ -199,6 +199,15 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // pin: Enhanced battalion movement changes formation strides and blocked-member state during deployment, before frame 0.
 // Measured on Windows MSVC with #717 at d9949ab3 and the rebased route search. All 40 frames agree with 1, 4, 16 and 4 workers.
 // pin: Combined Enhanced battalion movement and main 4f046256 (#929 geometry). Measured 40 frames on MSVC with 1, 4, 16 and 4 workers.
+// pin: accuracy/simmath-terrain-geometry: three changes each move the vector from frame 0: the ground height and normal in the original's order and precision
+// (RW 0x46A575 / BFME2 0x46AD6A), the CRT's arc cosine (MSVCR71 0x7C34394E) and the closest-enemy search to the target's 2D bounding circle (type 1 of RW
+// 0xDBDAF8 / BFME2 0xDD7EC0, pushed at RW 0x700A9B / BFME2 0x6FF43F). With the branch's rules switched back the old vector holds; the 24-bit length, the
+// standing water and GeometryIsSmall alone keep it. Re-measured on main 51f7c283c + the change with OPENBFME_UBER1_REGEN=1.
+// pin: PATHFIND-RECT-SEARCH-UNITS (Original + Enhanced, on main 4f046256e): shared retail pathfind rect/search/units/rebuild updates (PathfindRect scan conversion
+// RW 0x6ECC06, checkDestination locomotor movement check RW 0x6F17BA, Path::computePointAhead RW 0x765945 / 0x7660FF, fast inverse sqrt rebuild RW 0x441C56) move
+// battle3000_40 from frame 0; all logic thread counts (1, 4, 16, 4) still match bit-for-bit. Re-measured on main 4f046256e + the change with OPENBFME_UBER1_REGEN=1.
+// pin: Main c118a821 with Enhanced battalion movement and #870 candidate-specific occupant reach.
+// Re-measured all 40 frames with OPENBFME_UBER1_REGEN=1 on Windows MSVC at 1, 4, 16 and 4 threads.
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {

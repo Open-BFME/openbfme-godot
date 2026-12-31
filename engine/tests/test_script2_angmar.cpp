@@ -204,9 +204,17 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// With the new movement both ranged units contribute and the last sling takes the remaining 195.
 		// pin: Merging main 4f046256 (#929 geometry) with Enhanced battalion movement changes the counterattack:
 		// Dunedain 28 -> 29, Rangers 45 -> 36, full and light sling hits 5 -> 4 and 6 -> 5. Defeat at frame 2769 on MSVC.
-		const std::map<std::string, int> expected = { { "AngmarDarkDunedain dealt 20 taken 20", 29 }, { "AngmarDarkRanger dealt 5 taken 5", 36 },
-			{ "AngmarThrallMasterWolfBanner dealt 2 taken 2", 40 }, { "AngmarTrollSling dealt 1350 taken 1350", 4 },
-			{ "AngmarTrollSling dealt 1350 taken 195", 1 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 482 } };
+		// pin: Main c118a821 changes the reservation footprint and path search. With Enhanced battalion movement,
+		// the counterattack now destroys the fortress at 2709 and reaches defeat at 2792 (Windows MSVC).
+		const std::map<std::string, int> expected = {
+			{ "AngmarDarkDunedain dealt 20 taken 20", 18 },
+			{ "AngmarDarkRanger dealt 5 taken 5", 18 },
+			{ "AngmarThrallMasterWolfBanner dealt 2 taken 2", 58 },
+			{ "AngmarTrollSling dealt 1350 taken 1350", 4 },
+			{ "AngmarTrollSling dealt 1350 taken 499", 1 },
+			{ "AngmarTrollSling dealt 50 taken 50", 5 },
+			{ "AngmarWolfRider dealt 5 taken 5", 562 },
+		};
 		CHECK(kinds == expected);
 	};
 	if (!saved)

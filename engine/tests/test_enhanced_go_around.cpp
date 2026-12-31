@@ -117,6 +117,8 @@ Passed run(SimulationProfile profile, const std::vector<Order> &orders, bool wal
 	return r;
 }
 
+// Original aims 20 units behind a large rectangle's goal when that point is free
+// (RW 0x6FD1FE .. 0x6FD29D). Enhanced still targets the ordered point.
 void both(const std::vector<Order> &orders, bool wall, int sharedOriginal, int arrivedOriginal, int sharedEnhanced, int arrivedEnhanced)
 {
 	const Passed o = run(SimulationProfile::Faithful, orders, wall), e = run(SimulationProfile::Uber, orders, wall);
@@ -132,21 +134,21 @@ const bool kStands = false;
 TEST_CASE("enhanced go around: a unit goes around one that stands in its way")
 {
 	both({ { "TestWalker", -200, 0, 200, 0 }, { "TestWalker", 0, 0, 0, 0, kStands } }, false, 0, 37, 0, 37);
-	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 0, 0, 0, 0, kStands } }, false, 250, 58, 0, 71);
+	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 0, 0, 0, 0, kStands } }, false, 238, 54, 0, 71);
 }
 
 TEST_CASE("enhanced go around: units that meet head on both give way")
 {
 	both({ { "TestWalker", -200, 0, 200, 0 }, { "TestWalker", 200, 0, -200, 0 } }, false, 4, 39, 0, 51);
-	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 300, 0, -300, 0 } }, false, 260, 55, 0, 70);
+	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 300, 0, -300, 0 } }, false, 260, 53, 0, 70);
 }
 
 TEST_CASE("enhanced go around: units whose ways cross do not run into each other")
 {
 	both({ { "TestWalker", -200, 0, 200, 0 }, { "TestWalker", 0, -200, 0, 200 } }, false, 0, 37, 0, 38);
-	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 0, -300, 0, 300 } }, false, 182, 55, 0, 100);
+	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 0, -300, 0, 300 } }, false, 182, 53, 0, 100);
 	// four that hold each other in the middle: after 15 s without getting on they go through
-	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 300, 0, -300, 0 }, { "TestBarge", 0, -300, 0, 300 }, { "TestBarge", 0, 300, 0, -300 } }, false, 511, 55, 162, 161);
+	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 300, 0, -300, 0 }, { "TestBarge", 0, -300, 0, 300 }, { "TestBarge", 0, 300, 0, -300 } }, false, 511, 53, 162, 161);
 }
 
 TEST_CASE("enhanced go around: two groups that meet in a gap both get through")
@@ -159,7 +161,7 @@ TEST_CASE("enhanced go around: two groups that meet in a gap both get through")
 		orders.push_back({ "TestWalker", x, y, -x, y });
 	}
 	both(orders, true, 98, 51, 0, 233);
-	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 300, 0, -300, 0 } }, true, 260, 55, 0, 89);
+	both({ { "TestBarge", -300, 0, 300, 0 }, { "TestBarge", 300, 0, -300, 0 } }, true, 260, 53, 0, 89);
 }
 
 TEST_CASE("enhanced go around: a group's units take the places in the order they stand")
@@ -232,13 +234,14 @@ TEST_CASE("enhanced go around: a long hull that does not turn never slides sidew
 namespace
 {
 /// `count` barges in rows of five are sent to one place together and back; the frame of the second trip after which none moves any more
-int lastMove(int count, float spacing, int frames)
+int lastMove(int count, float spacing, int frames, bool shortcuts)
 {
 	combattest::CombatWorld w;
 	w.logic->setSimulationProfile(SimulationProfile::Uber);
 	const std::string error = w.w.load(kUnits);
 	REQUIRE_MESSAGE(error.empty(), error);
 	w.buildMap();
+	w.logic->aiWorld()->pathfinder().setSearchShortcuts(shortcuts);
 	std::vector<Object *> units;
 	std::vector<ObjectID> ids;
 	for (int i = 0; i < count; ++i)
@@ -272,10 +275,14 @@ int lastMove(int count, float spacing, int frames)
 
 TEST_CASE("enhanced go around: a fleet comes to rest")
 {
-	// a barge that backs up and sails into the same obstacle again and again does not get on: it goes through after 15 s and stops after 30 s. Without that count
-	// (AIMover::countHeldFrames) the last barges stop at 423 and 463
-	CHECK(lastMove(10, 125.0f, 600) == 209);
-	CHECK(lastMove(12, 125.0f, 600) == 286);
+	// Check the return trip with the shared retail rectangle scan and path lookahead.
+	// The same last movement frames must hold without pathfinding shortcuts.
+	for (bool shortcuts : {false, true})
+	{
+		CAPTURE(shortcuts);
+		CHECK(lastMove(10, 125.0f, 600, shortcuts) == 256);
+		CHECK(lastMove(12, 125.0f, 600, shortcuts) == 345);
+	}
 }
 
 TEST_CASE("enhanced go around: ships that have to turn may lie in each other with half of a hull")
@@ -287,8 +294,8 @@ TEST_CASE("enhanced go around: ships that have to turn may lie in each other wit
 	const Passed ships = run(SimulationProfile::Uber, four("TestShip")), barges = run(SimulationProfile::Uber, four("TestBarge"));
 	CHECK(barges.arrivedFrame == 161);
 	CHECK(barges.shared == 162);
-	CHECK(ships.arrivedFrame == 88);
-	CHECK(ships.shared == 609);
+	CHECK(ships.arrivedFrame == 90);
+	CHECK(ships.shared == 596);
 }
 
 TEST_CASE("enhanced go around: a horde shifts sideways as in Original, a hull does not")
@@ -322,7 +329,7 @@ TEST_CASE("enhanced go around: a horde shifts sideways as in Original, a hull do
 		return n;
 	};
 	CHECK(sideways(SimulationProfile::Faithful, "TestBlock") == 1);
-	CHECK(sideways(SimulationProfile::Uber, "TestBlock") == 1); // 0 while the rule for hulls held for hordes too
+	CHECK(sideways(SimulationProfile::Uber, "TestBlock") == 2); // 0 while the rule for hulls held for hordes too
 	CHECK(sideways(SimulationProfile::Faithful, "TestBarge") == 1);
 	CHECK(sideways(SimulationProfile::Uber, "TestBarge") == 0);
 }
