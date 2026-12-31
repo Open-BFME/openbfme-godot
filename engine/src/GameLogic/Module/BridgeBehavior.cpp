@@ -326,12 +326,14 @@ void BridgeBehavior::onBodyDamageStateChange(const DamageInfo *, BodyDamageType 
 	{
 		if (!type)
 		{
-			return; // RW 0x859CC0: without a bridge and its Bridge block nothing follows
+			bridges.updateDamageStates();
+			return; // RW 0x859CC0: without a bridge and its Bridge block no transition effects follow
 		}
 		m_fxResolved = true;
 	}
 	if (!bridge)
 	{
+		bridges.updateDamageStates();
 		return;
 	}
 	if (type)
@@ -386,14 +388,21 @@ UpdateSleepTime BridgeBehavior::update()
 	{
 		if (effect.delay == deathTime)
 		{
-			playFX("BridgeDieFX", effect.name, effectPosition(effect, type, bridge));
+			// RW 0x859FD5..0x85A028 / BFME2 0x856F71..0x856FC4: retail computes the position (drawing randomSurfacePosition when boneless)
+			// before calling FXList::doFXPos(fx, &pos, ...), which checks fx == NULL at RW 0x494618.
+			const Coord3D pos = effectPosition(effect, type, bridge);
+			if (!effect.name.empty())
+			{
+				playFX("BridgeDieFX", effect.name, pos);
+			}
 		}
 	}
 	for (const BridgeBehaviorModuleData::TimedEffect &effect : m_data->m_dieOCL)
 	{
 		if (effect.delay == deathTime)
 		{
-			// "ParentObject" is no bone: the list is made from the bridge object itself
+			// RW 0x85A0BC..0x85A110 / BFME2 0x857058..0x8570AC: "ParentObject" is no bone (list is made from the bridge object itself);
+			// otherwise retail computes the position (drawing randomSurfacePosition when boneless) before checking ocl != NULL at RW 0x85A103 / BFME2 0x85709F.
 			const Coord3D pos = effect.boneName == "ParentObject" ? *us->getPosition() : effectPosition(effect, type, bridge);
 			const ObjectCreationList *list = TheObjectCreationListStore ? TheObjectCreationListStore->findObjectCreationList(effect.name) : nullptr;
 			if (list)
@@ -424,7 +433,7 @@ void BridgeBehavior::onDie(const DieModuleInterface::Event &)
 
 // ---- scaffolding --------------------------------------------------------------------------------------------------------------
 
-void BridgeBehavior::setScaffoldData(Object &obj, float angle, float sunkenHeight, const Coord3D &riseTo, const Coord3D &build, const Coord3D &bridgeCenter)
+bool BridgeBehavior::setScaffoldData(Object &obj, float angle, float sunkenHeight, const Coord3D &riseTo, const Coord3D &build, const Coord3D &bridgeCenter)
 {
 	const Coord3D sunken{ riseTo.x, riseTo.y, subf32(subf32(riseTo.z, sunkenHeight), 8.0f) };
 	BridgeScaffoldBehavior *scaffold = BridgeScaffoldBehavior::of(&obj);
@@ -434,7 +443,7 @@ void BridgeBehavior::setScaffoldData(Object &obj, float angle, float sunkenHeigh
 	{
 		// retail calls the null interface (RW 0x8599CC)
 		obj.logic().reportError("BridgeBehavior: the scaffold object " + obj.getTemplate()->getName() + " has no BridgeScaffoldBehavior: it does not move");
-		return;
+		return false;
 	}
 	scaffold->setPositions(sunken, riseTo, build);
 	scaffold->setMotion(STM_RISE);
@@ -443,6 +452,7 @@ void BridgeBehavior::setScaffoldData(Object &obj, float angle, float sunkenHeigh
 	const float toCenter = lengthOf(minus(bridgeCenter, riseTo));
 	scaffold->setLateralSpeed(mulf32(SimMath::divf32(toBuild, toCenter), m_data->m_lateralScaffoldSpeed));
 	scaffold->setVerticalSpeed(m_data->m_verticalScaffoldSpeed);
+	return true;
 }
 
 void BridgeBehavior::createScaffolding()
@@ -467,6 +477,24 @@ void BridgeBehavior::createScaffolding()
 	{
 		logic.reportError("data\\ini\\roads.ini: Bridge " + type->name + ": the scaffold object '" + (piece ? type->scaffoldSupportObjectName : type->scaffoldObjectName) +
 		                  "' is not a template: the bridge gets no scaffolding");
+		return;
+	}
+	auto hasScaffoldBehavior = [](const ThingTemplate &tmpl) {
+		for (const ThingTemplate::Nugget &n : tmpl.getFinalOverride()->behaviorModules().nuggets())
+		{
+			if (AsciiStringUtil::compareNoCase(n.name, "BridgeScaffoldBehavior") == 0)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	if (!hasScaffoldBehavior(*piece) || !hasScaffoldBehavior(*support))
+	{
+		// retail calls the null BridgeScaffoldBehavior interface (RW 0x8599CC); reject before spawning to avoid orphan objects
+		const std::string &badName = !hasScaffoldBehavior(*piece) ? type->scaffoldObjectName : type->scaffoldSupportObjectName;
+		logic.reportError("data\\ini\\roads.ini: Bridge " + type->name + ": the scaffold object '" + badName +
+		                  "' has no BridgeScaffoldBehavior: the bridge gets no scaffolding");
 		return;
 	}
 	auto heightOf = [](const std::vector<ObjectGeometry::Shape> &shapes) {
@@ -506,8 +534,14 @@ void BridgeBehavior::createScaffolding()
 		auto place = [&](const ThingTemplate &what, float height, const Coord3D &riseTo, const Coord3D &buildAt, const Coord3D &middle) {
 			if (Object *obj = logic.newObject(&what, us->getTeam(), ObjectStatusMaskType()))
 			{
-				setScaffoldData(*obj, angle, height, riseTo, buildAt, middle);
-				m_scaffoldIDs.push_back(obj->getID());
+				if (setScaffoldData(*obj, angle, height, riseTo, buildAt, middle))
+				{
+					m_scaffoldIDs.push_back(obj->getID());
+				}
+				else
+				{
+					logic.destroyObject(obj);
+				}
 			}
 		};
 		place(*piece, pieceHeight, end, build, center);
@@ -530,7 +564,7 @@ void BridgeBehavior::createScaffolding()
 			column(toEnd, back, toAngle, i);
 		}
 	}
-	m_scaffoldPresent = true;
+	m_scaffoldPresent = !m_scaffoldIDs.empty();
 }
 
 void BridgeBehavior::removeScaffolding()

@@ -1065,6 +1065,10 @@ void GameLogic::processDestroyList()
 		++m_destroyedTotal;
 	}
 	m_objectsToDestroy.clear();
+	if (!m_bridges->empty())
+	{
+		m_bridges->updateDamageStates();
+	}
 }
 
 // lane BACKLOG3 (S-2452): see GameLogic.h

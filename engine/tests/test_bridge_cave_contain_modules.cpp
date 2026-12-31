@@ -626,11 +626,22 @@ TEST_CASE("bridge: a dead tower brings the bridge down with the other three; the
 		CHECK(f.logic->bridges().bridges().front().curDamageState == BODY_RUBBLE);
 		// the frames after the death at which each effect came
 		std::map<std::string, std::vector<UnsignedInt>> played;
+		f.logic->random().enableCallLog(true);
 		for (int i = 0; i < 6; ++i)
 		{
+			f.logic->random().clearCallLog();
 			const size_t rubble = f.all("TestRubble").size();
 			f.frames(1);
 			const UnsignedInt frame = f.logic->getFrame();
+			if (frame - died == 1u)
+			{
+				// RW 0x859FD5..0x85A028 / BFME2 0x856F71..0x856FC4: boneless FX:None draws randomSurfacePosition (3 draws) before FXList::doFXPos returns on NULL
+				const auto &draws = f.logic->random().callLog();
+				REQUIRE(draws.size() == 3u);
+				CHECK(draws[0].line == 502);
+				CHECK(draws[1].line == 511);
+				CHECK(draws[2].line == 525);
+			}
 			for (const FXEvent &e : f.logic->fxEvents().frameEvents())
 			{
 				if (std::string(e.site) == "BridgeDieFX")
@@ -655,7 +666,7 @@ TEST_CASE("bridge: a dead tower brings the bridge down with the other three; the
 		{
 			CHECK(f.byId(id) == nullptr);
 		}
-		f.logic->bridges().updateDamageStates();
+		// processDestroyList clears the deleted bridge's id immediately without waiting for another bridge's state change
 		CHECK(f.logic->bridges().bridges().front().bridgeObjectID == INVALID_ID); // RW 0x6824EC
 		CHECK(f.errors().empty());
 	}
@@ -1579,6 +1590,126 @@ TEST_CASE("bridge cave contain modules: a fresh module takes a saved module's wh
 	bytes.back() = 0x7F; // the tower type's high byte
 	XferLoad load(bytes);
 	CHECK_THROWS_WITH_AS(cases[1].fresh->xfer(load), doctest::Contains("BridgeTowerBehavior tower type"), XferException);
+}
+
+TEST_CASE("bridge: a bridge without a roads.ini block still syncs curDamageState and clears bridgeObjectID on delete; invalid scaffold templates leave no orphans")
+{
+	ModuleWorld f;
+	Object *plain = f.make("TestPlainBridge", f.teamA(), INVALID_ID, false);
+	const Coord3D pos{ 320.0f, 320.0f, 0.0f };
+	plain->setPosition(&pos);
+	f.logic->bridges().addLandmarkBridge(*plain);
+	REQUIRE(f.logic->bridges().size() == 1u);
+	CHECK(f.logic->bridges().bridges().front().curDamageState == BODY_PRISTINE);
+	f.hit(plain, 512.0f, nullptr);
+	CHECK(f.logic->bridges().bridges().front().curDamageState == BODY_DAMAGED);
+	f.logic->destroyObject(plain);
+	f.frames(2);
+	CHECK(f.logic->bridges().bridges().front().bridgeObjectID == INVALID_ID);
+
+	REQUIRE(f.w
+	            .load("Object TestBadScaffold\n  KindOf = IMMOBILE NO_COLLIDE\n  Geometry = CYLINDER\n  GeometryMajorRadius = 16\n  GeometryMinorRadius = 16\n"
+	                  "  GeometryHeight = 16\nEnd\n",
+	                INI_LOAD_OVERWRITE, "bad_scaffold.ini")
+	            .empty());
+	RoadTypeIndex badRoads;
+	std::string err;
+	REQUIRE(TerrainRoads::scanText("Bridge TestBridge\n  ScaffoldObjectName = TestBadScaffold\n  ScaffoldSupportObjectName = TestSupport\n"
+	                               "  TowerObjectNameFromLeft = TestTower\n  TowerObjectNameFromRight = TestTower\n"
+	                               "  TowerObjectNameToLeft = TestTower\n  TowerObjectNameToRight = TestTower\nEnd\n",
+	    badRoads, &err));
+	f.logic->bridges().setTemplates(badRoads);
+	Object *bridge = f.bridge(320.0f, 640.0f, 8.0f);
+	BridgeBehavior *span = BridgeBehavior::of(bridge);
+	REQUIRE(span);
+	span->createScaffolding();
+	CHECK_FALSE(span->isScaffoldPresent());
+	CHECK(span->scaffoldIDs().empty());
+	CHECK(f.all("TestBadScaffold").empty());
+	CHECK(f.all("TestSupport").empty());
+	REQUIRE(f.errors().size() == 1u);
+	CHECK(f.errors()[0] == "data\\ini\\roads.ini: Bridge TestBridge: the scaffold object 'TestBadScaffold' has no BridgeScaffoldBehavior: the bridge gets no scaffolding");
+	span->removeScaffolding();
+	CHECK(f.all("TestBadScaffold").empty());
+}
+
+TEST_CASE("mineshaft portal: damaged saves fail with named errors and runtime missing waypoints are reported")
+{
+	// Out-of-range player index, NO_ID sentinel, and duplicate waypoint ID are rejected during MineshaftPortalNetworkManager::xfer
+	{
+		ModuleWorld f;
+		auto makeRaw = [](const std::vector<std::pair<int, std::vector<int>>> &nets) {
+			XferSave s;
+			XferVersion v{ 1, 1 };
+			s.xferVersion(v);
+			std::uint32_t count = (std::uint32_t)nets.size();
+			s.xferUnsignedInt(&count);
+			for (const auto &entry : nets)
+			{
+				int player = entry.first;
+				s.xferInt(&player);
+				bool dirty = true;
+				s.xferBool(&dirty);
+				std::uint32_t n = (std::uint32_t)entry.second.size();
+				s.xferUnsignedInt(&n);
+				for (int wp : entry.second)
+				{
+					s.xferInt(&wp);
+				}
+			}
+			return s.data();
+		};
+		{
+			const std::vector<std::uint8_t> raw = makeRaw({ { 99, { 1 } } });
+			XferLoad l(raw);
+			CHECK_THROWS_WITH_AS(f.logic->mineshafts().xfer(l), doctest::Contains("names player 99"), XferException);
+		}
+		{
+			const std::vector<std::uint8_t> raw = makeRaw({ { 0, { PathfindWaypoint::NO_ID } } });
+			XferLoad l(raw);
+			CHECK_THROWS_WITH_AS(f.logic->mineshafts().xfer(l), doctest::Contains("invalid waypoint"), XferException);
+		}
+		{
+			const std::vector<std::uint8_t> raw = makeRaw({ { 0, { 7, 7 } } });
+			XferLoad l(raw);
+			CHECK_THROWS_WITH_AS(f.logic->mineshafts().xfer(l), doctest::Contains("waypoint 7 is listed twice"), XferException);
+		}
+	}
+	// Post-load cross-block validation rejects a mineshaft network naming a waypoint absent from obfme:AIWorld's pathfinder
+	{
+		std::vector<std::uint8_t> stream;
+		int missingWp = PathfindWaypoint::NO_ID;
+		{
+			ModuleWorld saved;
+			Object *a = saved.built("TestMineshaft", 'A', 200.0f, 200.0f);
+			saved.built("TestMineshaft", 'A', 400.0f, 200.0f);
+			saved.frames(2);
+			missingWp = MineshaftPortalBehaviour::of(a)->waypoint();
+			REQUIRE(missingWp != PathfindWaypoint::NO_ID);
+			// Corrupt the pathfinder by deleting the waypoint directly without unregistering it from the mineshaft network
+			saved.pf().destroyWaypoint(missingWp);
+			saved.logic->gameState().saveBlocks(kBlocks, stream);
+		}
+		ModuleWorld loaded;
+		CHECK_THROWS_WITH_AS(loaded.logic->gameState().loadBlocks(kBlocks, stream),
+			doctest::Contains("which is not a mineshaft waypoint of the snapshot"), XferException);
+	}
+	// Runtime update() reports a missing waypoint instead of silently skipping it
+	{
+		ModuleWorld f;
+		Object *a = f.built("TestMineshaft", 'A', 200.0f, 200.0f);
+		Object *b = f.built("TestMineshaft", 'A', 400.0f, 200.0f);
+		f.frames(2);
+		const int wpA = MineshaftPortalBehaviour::of(a)->waypoint();
+		REQUIRE(wpA != PathfindWaypoint::NO_ID);
+		f.pf().destroyWaypoint(wpA);
+		// Trigger dirty network update by building a third mineshaft
+		f.built("TestMineshaft", 'A', 600.0f, 200.0f);
+		f.frames(2);
+		REQUIRE(f.errors().size() == 1u);
+		CHECK(f.errors()[0].find("mineshaft waypoint " + std::to_string(wpA) + " is not in the pathfinder") != std::string::npos);
+		(void)b;
+	}
 }
 
 // ---- the retail data ----------------------------------------------------------------------------------------------------------

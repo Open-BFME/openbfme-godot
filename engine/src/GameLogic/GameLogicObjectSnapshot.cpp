@@ -61,21 +61,39 @@ namespace
 class ObjectSideSnapshot : public Snapshot
 {
 public:
-	explicit ObjectSideSnapshot(std::function<void(Xfer &)> fn) : m_fn(std::move(fn)) {}
+	ObjectSideSnapshot(GameState &state, std::function<void(Xfer &)> fn, std::function<void()> post = nullptr)
+		: m_state(state), m_fn(std::move(fn)), m_post(std::move(post))
+	{
+	}
 	void crc(Xfer *x) override { m_fn(*x); }
-	void xfer(Xfer *x) override { m_fn(*x); }
-	void loadPostProcess() override {}
+	void xfer(Xfer *x) override
+	{
+		m_fn(*x);
+		if (m_post && x->isLoading())
+		{
+			m_state.addPostProcessSnapshot(this);
+		}
+	}
+	void loadPostProcess() override
+	{
+		if (m_post)
+		{
+			m_post();
+		}
+	}
 
 private:
+	GameState &m_state;
 	std::function<void(Xfer &)> m_fn;
+	std::function<void()> m_post;
 };
 } // namespace
 
 void GameLogic::registerObjectSnapshotBlocks()
 {
 	GameState &gs = *m_gameState;
-	auto provide = [&](const char *token, std::function<void(Xfer &)> fn) {
-		gs.provideOwnedSnapshot(token, std::make_unique<ObjectSideSnapshot>(std::move(fn)), "SAVE-4b");
+	auto provide = [&](const char *token, std::function<void(Xfer &)> fn, std::function<void()> post = nullptr) {
+		gs.provideOwnedSnapshot(token, std::make_unique<ObjectSideSnapshot>(gs, std::move(fn), std::move(post)), "SAVE-4b");
 	};
 	provide("obfme:Objects", [this](Xfer &x) { xferObjects(x); });
 	provide("obfme:UpdateScheduler", [this](Xfer &x) { xferScheduler(x); });
@@ -139,7 +157,7 @@ void GameLogic::registerObjectSnapshotBlocks()
 			m_mineshafts->reset();
 			validateTunnelNetworks({}, true);
 		}
-	});
+	}, [this]() { m_mineshafts->validateLoadedNetworks(); });
 	provide("obfme:Combat", [this](Xfer &x) { m_combat->xfer(x); });
 	provide("obfme:SellList", [this](Xfer &x) { m_sell->xfer(x); });
 	provide("obfme:Experience", [this](Xfer &x) { m_experience->xfer(x); });

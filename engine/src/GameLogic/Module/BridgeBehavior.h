@@ -92,7 +92,7 @@ private:
 	void doAreaEffects(const RoadType &type, const LogicBridge &bridge, const std::string &ocl, const std::string &fx);
 	Coord3D effectPosition(const BridgeBehaviorModuleData::TimedEffect &effect, const RoadType *type, const LogicBridge *bridge);
 	void playFX(const char *site, const std::string &fx, const Coord3D &pos);
-	void setScaffoldData(Object &obj, float angle, float sunkenHeight, const Coord3D &riseTo, const Coord3D &build, const Coord3D &bridgeCenter);
+	bool setScaffoldData(Object &obj, float angle, float sunkenHeight, const Coord3D &riseTo, const Coord3D &build, const Coord3D &bridgeCenter);
 
 	const BridgeBehaviorModuleData *m_data;
 	ObjectID m_towerID[BRIDGE_MAX_TOWERS] = { INVALID_ID, INVALID_ID, INVALID_ID, INVALID_ID };

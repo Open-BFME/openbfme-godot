@@ -4,7 +4,9 @@
 #include "GameLogic/Module/MineshaftPortalNetworkManager.h"
 
 #include "Common/Player.h"
+#include "Common/PlayerList.h"
 #include "Common/StateHash.h"
+#include "Common/Xfer.h"
 #include "GameLogic/AI/AIPathfind.h"
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/GameLogic.h"
@@ -12,6 +14,7 @@
 #include "GameLogic/SnapshotXfer.h"
 
 #include <algorithm>
+#include <set>
 #include <string>
 
 namespace
@@ -114,7 +117,9 @@ void MineshaftPortalNetworkManager::update()
 			const PathfindWaypoint *here = pf->findWaypoint(id);
 			if (!here)
 			{
-				continue; // only a damaged save names a waypoint that does not exist
+				m_logic.reportError("MineshaftPortalNetworkManager: player " + std::to_string(entry.first) + "'s mineshaft waypoint " + std::to_string(id)
+				                    + " is not in the pathfinder: skipped");
+				continue;
 			}
 			float mean = 0.0f;
 			for (const int other : network.portals)
@@ -192,10 +197,71 @@ void MineshaftPortalNetworkManager::crc(StateHasher &h) const
 void MineshaftPortalNetworkManager::xfer(Xfer &x)
 {
 	SnapshotXfer::version(x, 1, 1);
+	std::map<int, Network> loaded;
+	std::map<int, Network> &target = x.isLoading() ? loaded : m_networks;
 	SnapshotXfer::map(
-		x, m_networks, 9, "mineshaft network of player", [&](int &player) { x.xferInt(&player); },
+		x, target, 9, "mineshaft network of player", [&](int &player) { x.xferInt(&player); },
 		[&](Network &network) {
 			x.xferBool(&network.dirty);
 			SnapshotXfer::ints(x, network.portals);
 		});
+	if (x.isLoading())
+	{
+		const int playerCount = m_logic.players().getPlayerCount();
+		std::set<int> seenWaypoints;
+		for (const auto &entry : loaded)
+		{
+			if (entry.first < 0 || entry.first >= playerCount)
+			{
+				throw XferException("the snapshot's mineshaft network names player " + std::to_string(entry.first) + ", this game has "
+				                    + std::to_string(playerCount) + " players");
+			}
+			for (const int id : entry.second.portals)
+			{
+				if (id == PathfindWaypoint::NO_ID)
+				{
+					throw XferException("player " + std::to_string(entry.first) + "'s mineshaft network lists invalid waypoint " + std::to_string(id));
+				}
+				if (!seenWaypoints.insert(id).second)
+				{
+					throw XferException("waypoint " + std::to_string(id) + " is listed twice by the mineshaft networks");
+				}
+			}
+		}
+		m_networks.swap(loaded);
+	}
+}
+
+void MineshaftPortalNetworkManager::validateLoadedNetworks() const
+{
+	bool hasPortals = false;
+	for (const auto &entry : m_networks)
+	{
+		if (!entry.second.portals.empty())
+		{
+			hasPortals = true;
+			break;
+		}
+	}
+	if (!hasPortals)
+	{
+		return;
+	}
+	const Pathfinder *pf = pathfinder();
+	if (!pf)
+	{
+		throw XferException("the snapshot has mineshaft networks, but this game has no pathfinder");
+	}
+	for (const auto &entry : m_networks)
+	{
+		for (const int id : entry.second.portals)
+		{
+			const PathfindWaypoint *w = pf->findWaypoint(id);
+			if (!w || w->type != PWAYPOINT_MINESHAFT)
+			{
+				throw XferException("player " + std::to_string(entry.first) + "'s mineshaft network lists waypoint " + std::to_string(id)
+				                    + ", which is not a mineshaft waypoint of the snapshot");
+			}
+		}
+	}
 }

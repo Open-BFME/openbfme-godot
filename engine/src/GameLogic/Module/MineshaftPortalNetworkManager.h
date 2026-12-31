@@ -54,6 +54,8 @@ public:
 	const std::map<int, Network> &networks() const { return m_networks; }
 	void crc(StateHasher &hasher) const;
 	void xfer(Xfer &x);
+	/// post-load check (after obfme:AIWorld loads the pathfinder): every saved waypoint must exist and be a mineshaft waypoint
+	void validateLoadedNetworks() const;
 
 private:
 	static constexpr size_t kMaxConnected = 3; // RW 0x775959
