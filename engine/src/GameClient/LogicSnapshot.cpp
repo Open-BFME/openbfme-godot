@@ -277,7 +277,14 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 		// RW 0x868CD7: OpenContain already assigned the rider a bone. Copy
 		// only active links, never pass a live module to the renderer.
 		const Object *carrier = o->getContainedBy();
-		if (carrier && carrier->getContain() && !carrier->getContain()->getHordeContainInterface())
+		// RW 0x87A7B4: HordeTransportContain::redeployOccupants puts the
+		// members on its own bones. Their immediate container is still the
+		// horde, so look up the member ID on the horde's transport.
+		if (carrier && carrier->getContain() && carrier->getContain()->getHordeContainInterface())
+		{
+			carrier = carrier->getContainedBy();
+		}
+		if (carrier && carrier->getContain())
 		{
 			if (const auto *contain = dynamic_cast<const OpenContain *>(carrier->getContain()))
 			{

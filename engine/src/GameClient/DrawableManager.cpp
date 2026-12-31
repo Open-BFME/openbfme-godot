@@ -570,7 +570,7 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 			auto *rider = findByObject(link.rider);
 			const auto *carrier = findByObject(link.carrier);
 			Coord3D point{};
-			if (rider && carrier && carrier->boneWorldPosition(link.bone, point))
+			if (rider && carrier && carrier->passengerBonePosition(link.bone, point))
 			{
 				rider->followPassengerBone(point);
 			}
@@ -728,9 +728,6 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 			d->applyPhysicsXform(*prep.rec, prep.pose); // LOCAL-25
 		}
 	}
-	syncRiders();
-	// lane AUDIO-4: TheAnimationSoundModuleManager's client update (RW 0x83F321), after the animations advanced and the drawables moved
-	m_animationSounds.update();
 	// Wave 2 (#642): SwayClientUpdate (BFME2 0x004C923B) driven from the snapshot's breeze and client random stream. Its step is one of the 30 a second
 	// that m_curDelta is worked out for, so it is made once per client frame, as the physics step is; a picture between two keeps the last sway
 	if (!m_swayDrawables.empty() && (!m_swayStepped || m_swayClientFrame != m_clientFrame))
@@ -784,6 +781,9 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 			}
 		}
 	}
+	syncRiders();
+	// lane AUDIO-4: TheAnimationSoundModuleManager's client update (RW 0x83F321), after the animations advanced and the drawables moved
+	m_animationSounds.update();
 }
 
 void DrawableManager::updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented,

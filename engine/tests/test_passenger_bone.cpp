@@ -6,6 +6,7 @@
 #include "GameClient/ClientEvents.h"
 #include "GameClient/DrawableManager.h"
 #include "GameClient/LogicSnapshot.h"
+#include "GameLogic/Locomotor.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DDrawServices.h"
 
 namespace
@@ -73,6 +74,12 @@ End
 	REQUIRE(entry.draw->errors().empty());
 	host->entries().push_back(std::move(entry));
 	LogicSnapshot snap = *LogicSnapshot::build(*world.logic, nullptr, false, 0);
+	// The static carrier has no locomotor. Only the ship below steps
+	// physics on this client frame.
+	for (auto &record : snap.objects)
+	{
+		if (record.id == carrier->getID()) record.locomotorTemplate = nullptr;
+	}
 	snap.riderAttachments.push_back({ rider->getID(), carrier->getID(), "SEAT" });
 	SUBCASE("Serial sync") { manager.setParallelSync(false); }
 	SUBCASE("Parallel preparation") { manager.setParallelSync(true); }
@@ -89,6 +96,27 @@ End
 		CHECK(pos.z == bone.z);
 		CHECK(rider->getPosition()->x == 100.0f);
 	}
+	// A ship has its own roll, pitch and height. Add a local sway to make
+	// the difference from the orientation-only query explicit as well.
+	LocomotorTemplate ship;
+	ship.m_appearance = LOCO_SHIP;
+	for (auto &record : snap.objects)
+	{
+		if (record.id == carrier->getID()) record.locomotorTemplate = &ship;
+	}
+	host->swayMatrix().Rotate_X(0.5f);
+	host->setHasSwayXform(true);
+	manager.syncTransforms(snap, 0.0, false);
+	REQUIRE(host->hasPhysicsXform());
+	float basis[9];
+	Coord3D origin;
+	host->getPresentationPose(basis, origin);
+	const auto shown = passenger->getPresentationPosition();
+	// The animated seat is at (0, 2, 5) on the second frame.
+	CHECK(shown.x == origin.x + (2.0f * basis[1] + 5.0f * basis[2]));
+	CHECK(shown.y == origin.y + (2.0f * basis[4] + 5.0f * basis[5]));
+	CHECK(shown.z == origin.z + (2.0f * basis[7] + 5.0f * basis[8]));
+	CHECK(rider->getPosition()->x == 100.0f);
 	snap.riderAttachments.clear();
 	manager.syncTransforms(snap, 0.0, false);
 	CHECK(passenger->getPresentationPosition().x == 100.0f);
