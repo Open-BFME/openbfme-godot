@@ -9,7 +9,7 @@
 // deferred: drawn after the walk in REVERSE list order, under the sorted triangles, which the sorting renderer flushes last. Each CPU module gathers at most 0x200
 // visible particles per system, skips Particle::isInvisible, and takes size from the Update module (0 without one), colour from the
 // Color module (black without one) and alpha from the Alpha module (0 without one). Vertex colour is a clamped, truncated 8-bit
-// RGBA. TERRAIN_PARTICLE systems (Type 6) are drawn by the terrain pass, which this lane does not own; SMUDGE systems need the screen
+// RGBA. TERRAIN_PARTICLE systems (Type 6) are drawn by the terrain pass, which this lane does not own; SMUDGE systems use the screen
 // space distortion pass (stop S-194); DRAWABLE (RenderObjectDraw) systems move W3D render objects instead (ParticleRenderObject.h).
 // IsEmitAboveGroundOnly / UseMaximumHeight / IsParticleUpTowardsEmitter never reach a draw module.
 //
@@ -47,6 +47,7 @@ struct SpriteInstance
 	float size;
 	std::uint8_t angleByte; ///< (uint8)ftol(angle * 40.5845f), RW const 0x4222568a
 	float r, g, b, a;
+	float heatOffset = 0.0f; ///< centre UV shift in billboard widths (SMUDGE only)
 };
 
 // GPU particle vertex record, written once at spawn (RW 0x7b1141..0x7b12cc): POSITION (pos, life), TEXCOORD0 (vel, birth), TEXCOORD1 (rand, corner).
@@ -89,7 +90,8 @@ struct DrawBatch
 	{
 		SPRITES,
 		GPU,
-		MESH
+		MESH,
+		SMUDGE
 	};
 	Kind kind = SPRITES;
 	std::string texture;       ///< ParticleName as written in the INI
@@ -119,7 +121,8 @@ public:
 
 	// Batches in draw order: what retail draws at once in list order, the deferred SortLevel 1 systems in reverse list order, then the triangles of the
 	// sorting renderer
-	std::vector<DrawBatch> build(const ParticleSystemManager &manager, const DrawCamera &camera);
+	enum class Heat { Unsupported, Disabled, Enabled };
+	std::vector<DrawBatch> build(const ParticleSystemManager &manager, const DrawCamera &camera, Heat heat = Heat::Unsupported);
 
 	// Draw-side acceptance-stop lines (S-194 smudge, S-195 terrain particles).
 	std::vector<std::string> unverified() const { return m_unverified; }

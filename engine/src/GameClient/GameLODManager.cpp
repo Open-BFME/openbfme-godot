@@ -248,8 +248,10 @@ std::string GameLODManager::unappliedEffects()
 {
 	return "[S-3402] the detail level drives the particle cap and priorities, texture reduction (models loaded afterwards), health bars, Godot object shadow maps and, from "
 		   "the next game loaded, the terrain's technique (normal map, clouds, macro texture, light scale), the props, the classic materials' DefaultW3D.fx "
-		   "replacement and the object light scale; not drawn: retail stencil and decal shadows, heat effects, model / animation / water detail, "
-		   "distance-dependent terrain textures, the lower techniques of the FX materials, tank tracks, the decal style; BFME1's levels change neither the "
+		   "replacement and the object light scale; not drawn: retail stencil and decal shadows, model / animation / water detail, "
+		   "distance-dependent terrain textures, the lower techniques of the FX materials, tank tracks, the decal style. "
+		   "RotWK and BFME2 gate heat distortion on UseHeatEffects. BFME1 presets omit UseHeatEffects, so preset heat distortion stays off (S-194). "
+		   "BFME1's levels change neither the "
 		   "terrain, the materials nor the props (its own rows UsePixelShaders, UseLightMap and ShowProps are read, not drawn)";
 }
 

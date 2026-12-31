@@ -138,6 +138,7 @@ void FXPlayer::_bind_methods()
 	ClassDB::bind_method(D_METHOD("get_events"), &FXPlayer::get_events);
 	ClassDB::bind_method(D_METHOD("get_frame"), &FXPlayer::get_frame);
 	// lane FX-3 round 2: soft particles (default: the project setting openbfme/rendering/soft_particles, on when absent); false = retail's hard depth cut
+	ClassDB::bind_method(D_METHOD("set_heat_effects", "enabled"), &FXPlayer::set_heat_effects);
 	ClassDB::bind_method(D_METHOD("set_soft_particles", "enabled"), &FXPlayer::set_soft_particles);
 	ClassDB::bind_method(D_METHOD("get_soft_particles"), &FXPlayer::get_soft_particles);
 	ClassDB::bind_method(D_METHOD("set_batch_summary", "enabled"), &FXPlayer::set_batch_summary); // lane RENDER-4
@@ -953,6 +954,36 @@ Ref<Shader> FXPlayer::shaderFor(const std::string &key, const std::string &code)
 	return s;
 }
 
+// RW 0x4a67fa: four billboard corners sample the scene unchanged, the
+// displaced fifth vertex carries the particle's alpha. Interpolate the four
+// triangles analytically so the shared particle quad can be used unchanged.
+Ref<Shader> FXPlayer::heatShader()
+{
+	return shaderFor("heat", R"(
+shader_type spatial;
+render_mode blend_mix, unshaded, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+uniform sampler2D scene : hint_screen_texture, repeat_disable, filter_linear;
+varying flat vec2 displacement;
+void vertex() {
+	vec4 centre = MODELVIEW_MATRIX[3];
+	float size = INSTANCE_CUSTOM.x;
+	vec2 half_extent = abs(vec2(PROJECTION_MATRIX[0][0], PROJECTION_MATRIX[1][1])
+		* size * 0.25 / max((PROJECTION_MATRIX * centre).w, 0.00001));
+	displacement = 2.0 * half_extent * INSTANCE_CUSTOM.y;
+	POSITION = PROJECTION_MATRIX * (centre + vec4(VERTEX.xy * size, 0.0, 0.0));
+}
+void fragment() {
+	vec2 edge = abs(UV * 2.0 - 1.0);
+	float weight = 1.0 - max(edge.x, edge.y);
+	// S-194: clip the displaced sample per pixel to the screen copy's texel centres.
+	vec2 margin = 0.5 / vec2(textureSize(scene, 0));
+	vec2 sample_uv = clamp(SCREEN_UV + displacement * weight, margin, vec2(1.0) - margin);
+	ALBEDO = textureLod(scene, sample_uv, 0.0).rgb * COLOR.rgb;
+	ALPHA = COLOR.a * weight;
+}
+)");
+}
+
 Ref<Shader> FXPlayer::spriteShaderFor(int shader, bool ground)
 {
 	return shaderFor("sprite|" + std::to_string(shader) + "|" + (ground ? "g" : "b") + (m_soft ? "|soft" : ""), FXShaderGen::SpriteShader(shader, ground, m_soft));
@@ -1002,6 +1033,7 @@ void FXPlayer::warm_shaders(ShaderWarmup &out)
 		layout.uv2 = uv2;
 		out.add(material, layout, instancing, false);
 	};
+	if (m_heat) add(heatShader(), ShaderWarmup::MULTI_COLORED, false, true, true);
 	std::set<std::array<int, 3>> done; // kind, shader, ground
 	const FXParticleSystemTemplateStore &store = m_playback->particles().templates();
 	for (const std::string &name : store.templateNames())
@@ -1086,14 +1118,14 @@ void FXPlayer::summarize(const std::vector<DrawBatch> &batches)
 	{
 		Dictionary e;
 		e["template"] = toGodot(b.templateName);
-		e["kind"] = b.kind == DrawBatch::SPRITES ? "sprites" : (b.kind == DrawBatch::GPU ? "gpu" : "mesh");
+		e["kind"] = b.kind == DrawBatch::SMUDGE ? "heat" : b.kind == DrawBatch::SPRITES ? "sprites" : (b.kind == DrawBatch::GPU ? "gpu" : "mesh");
 		e["shader"] = (int64_t)b.shader;
 		e["texture"] = toGodot(b.texture);
 		e["deferred"] = b.deferred;
 		e["ground_aligned"] = b.groundAligned;
 		double cx = 0, cy = 0, cz = 0, size = 0, maxSize = 0, r = 0, g = 0, bl = 0, a = 0, maxA = 0;
 		size_t n = 0;
-		if (b.kind == DrawBatch::SPRITES)
+		if (b.kind == DrawBatch::SPRITES || b.kind == DrawBatch::SMUDGE)
 		{
 			for (const SpriteInstance &s : b.sprites)
 			{
@@ -1189,7 +1221,8 @@ void FXPlayer::rebuild()
 	m_built = true;
 	m_buildDirty = false;
 	const auto t0 = std::chrono::steady_clock::now();
-	std::vector<DrawBatch> batches = m_builder->build(m_playback->particles(), cam);
+	std::vector<DrawBatch> batches = m_builder->build(m_playback->particles(), cam,
+		m_heat ? ParticleDrawBuilder::Heat::Enabled : ParticleDrawBuilder::Heat::Disabled);
 	m_emitterStops = BuildEmitterBatches(m_playback->emitters(), cam, batches);
 	m_buildUs = usSince(t0);
 	if (m_summaryEnabled)
@@ -1341,13 +1374,14 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 		const BatchOrder order = OrderForBatch(slot, merged.size(), atOnce);
 		Batch &slotRef = batchSlot(slot++, m.key, m.kind);
 		Batch *bp = &slotRef;
-		const Ref<Texture2D> tex = loadTexture(m.texture);
-		if (m.kind == DrawBatch::SPRITES)
+		const bool heat = m.kind == DrawBatch::SMUDGE;
+		const Ref<Texture2D> tex = heat ? Ref<Texture2D>() : loadTexture(m.texture);
+		if (heat || m.kind == DrawBatch::SPRITES)
 		{
 			if (!bp->multiNode)
 			{
 				bp->material.instantiate();
-				bp->material->set_shader(spriteShaderFor(m.shader, m.ground));
+				bp->material->set_shader(heat ? heatShader() : spriteShaderFor(m.shader, m.ground));
 				bp->multi.instantiate();
 				bp->multi->set_transform_format(MultiMesh::TRANSFORM_3D);
 				bp->multi->set_use_colors(true);
@@ -1405,7 +1439,7 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 					o[4] = 0; o[5] = 1; o[6] = 0; o[7] = p.y;
 					o[8] = 0; o[9] = 0; o[10] = 1; o[11] = p.z;
 					o[12] = s->r; o[13] = s->g; o[14] = s->b; o[15] = s->a;
-					o[16] = s->size; o[17] = (float)s->angleByte; o[18] = 0; o[19] = 0;
+					o[16] = s->size; o[17] = heat ? s->heatOffset : (float)s->angleByte; o[18] = 0; o[19] = 0;
 					++n;
 				}
 			}

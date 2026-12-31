@@ -25,6 +25,17 @@ class FakeDisplay:
 		return name
 
 
+class FakeWorld:
+	extends Node3D
+	var heat := false
+	func get_fx_player() -> Node3D:
+		return self
+	func set_particle_lod(_cap: int, _priority: int, _skip: int) -> void:
+		pass
+	func set_heat_effects(enabled: bool) -> void:
+		heat = enabled
+
+
 class FakeGame:
 	extends Node
 	var _display := FakeDisplay.new()
@@ -46,13 +57,13 @@ func _tiers() -> Dictionary:
 
 func _level(normal_map: bool, terrain: int, shader: int, replacement: bool, props: bool) -> Dictionary:
 	return {"ok": true, "texture_reduction": 0, "max_particle_count": 3000, "min_particle_priority": 1, "min_particle_skip_priority": 1, "shadow_lod": 4,
-		"effects_lod": 4, "use_terrain_normal_map": normal_map, "terrain_lod": terrain, "shader_lod": shader, "shader_material_replacement": replacement,
+		"effects_lod": 4, "use_heat_effects": true, "use_terrain_normal_map": normal_map, "terrain_lod": terrain, "shader_lod": shader, "shader_material_replacement": replacement,
 		"show_props": props}
 
 
 ## GameWorld's own nodes: "Terrain" (the map root) / "Terrain" (the chunks), one material on every chunk
-func _world(shader_path: String) -> Node3D:
-	var world := Node3D.new()
+func _world(shader_path: String) -> FakeWorld:
+	var world := FakeWorld.new()
 	var map := Node3D.new()
 	map.name = "Terrain"
 	world.add_child(map)
@@ -118,13 +129,20 @@ func _run() -> void:
 	shell.detail = _level(false, 0, 0, false, false)
 	options.apply_detail()
 	_check(_ground(full) == GameOptions.TERRAIN_SHADER, "a lower level chosen in a game loaded at High leaves its ground until the next one")
-	shell.options = {}
 	game._display.name = "low"
 	options.apply_detail()
+	_check(full.heat, "an explicit Custom level takes precedence over the Low display preset")
+	shell.options = {}
+	options.apply_detail()
+	_check(not full.heat, "the Low preset disables heat without an explicit detail level")
 	_check(_ground(full) == GameOptions.TERRAIN_LOW_SHADER, "the Low graphics preset takes the normal map off a full ground")
 	game._display.name = "high"
 	options.apply_detail()
 	_check(_ground(full) == GameOptions.TERRAIN_SHADER, "leaving the Low graphics preset gives it back")
+	_check(full.heat, "leaving the Low preset restores the detail level's heat setting")
+	shell.detail.use_heat_effects = false
+	options.apply_detail()
+	_check(not full.heat, "the detail level can disable heat independently of the preset")
 	options._take_world(low)
 	game._display.name = "low"
 	options.apply_detail()
