@@ -1017,8 +1017,14 @@ TEST_CASE("save4c coverage (review r2): units attacking, moving, guarding, hunti
 	};
 	// lane AIDATA-1: the hunter must have a victim for the hunt's first scan (AIHuntState::findVictim's search, RW 0x701443 with 0x4A over 9999.9; without
 	// one the hunt ends at that scan, RW 0x7481F9)
+	// The search can draw from the game's random stream, and the actors are chosen in one of the two games only: the stream is put back, so the question
+	// leaves the game as it was (the rampage's moved game asked a unit whose search draws, and the games then differed before the orders)
 	auto hasPrey = [](Object *o) {
-		return AI::findClosestEnemy(*o, 9999.9f, AI::CAN_ATTACK | AI::ATTACK_BUILDINGS | AI::AUTO_ACQUIRE, o->getAIUpdateInterface()->attackInfo(), nullptr, 0) != nullptr;
+		const GameLogicRandom before = o->logic().random();
+		const bool found =
+			AI::findClosestEnemy(*o, 9999.9f, AI::CAN_ATTACK | AI::ATTACK_BUILDINGS | AI::AUTO_ACQUIRE, o->getAIUpdateInterface()->attackInfo(), nullptr, 0) != nullptr;
+		o->logic().random() = before;
+		return found;
 	};
 	UnsignedInt scene = 0;
 	{

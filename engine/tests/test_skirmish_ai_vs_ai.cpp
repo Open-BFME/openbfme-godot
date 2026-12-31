@@ -988,7 +988,10 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 	// pin: AttributeModifierPoolUpdate's update (RW 0x80585F / BFME2 0x803CA8: the pools are update modules, a list that runs out ends) moves the AIs' play: seed 2
 	// ends with Mordor's defeat (start position 0) at 6933 (open at 9000 before), seed 7 stays open, seed 1234 ends with Mordor's defeat (start position 0) at 7511
 	// (7223). With the pools unscheduled and unhashed and the removal's side effects off, the three old games hold. Engine pins, not retail values.
-	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, 0, 6933 }, Game{ "FactionMen", "FactionMordor", 7u, -1, -1 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 7511 } })
+	// pin: the rampage (AIRampageState, RW 0x74D6EA / BFME2 0x74BD1B: a troll left almost dead fights on for RampageTime and dies) moves seed 1234's fights:
+	// on main 6bdf7bac + the change it ends with Mordor's defeat (start position 0) at 7283 (7511); seed 2 keeps its end and its table, seed 7 stays open. Engine
+	// pins, not retail values.
+	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, 0, 6933 }, Game{ "FactionMen", "FactionMordor", 7u, -1, -1 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 7283 } })
 	{
 		INFO(g.a << " vs " << g.b << " seed " << g.seed);
 		VersusRun run;

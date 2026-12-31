@@ -74,6 +74,9 @@ public:
 	// RW 0x8C3FDA); a BRIDGE passes it to its four towers (RW 0x8C3337 .. 0x8C337C, not ported here). A body class without one ignores it
 	virtual void setIndestructible(bool on) { (void)on; }
 	virtual bool isIndestructible() const { return false; }
+	// RW vt[0x98], called by Lua ObjectEnterRampageState (RW 0x738A7A, with 1) and ObjectSetDelayedDeath: ActiveBody and every body of 2.01 but
+	// DelayedDeathBody answer `ret 4` (RW 0x9F3A3C); DelayedDeathBody (vtable RW 0xC72678) sets its `checked` byte + 0xF1 (RW 0x8C57A1)
+	virtual void setChecked(bool on) { (void)on; }
 	// RW vt[0x90]: the body's DodgePercent (a fraction)
 	virtual float getDodgePercent() const { return 0.0f; }
 	// RW body vslot 0x40: a null record answers false; ActiveBody's record is never null (RW 0x715914), SymbioticStructuresBody forwards it (RW 0x8C4FD7).
@@ -180,6 +183,9 @@ public:
 	virtual bool isPassengerAllowedToFire() const { return false; }
 	// slot 0xC0 (OpenContain RW 0x865B33, the same in every contain table read): a rider's shot at `victim` is blocked by its container (PassengersTestCollisionHeight)
 	virtual bool isPassengerShotBlocked(const Object *rider, const Object *victim) const { (void)rider; (void)victim; return false; }
+	// slot 0xF8, called by AIRampageState::update (RW 0x7518AF) once TimeToEjectPassengersOnRampage ran out: `ret` (RW 0x63F3BF) in every contain table of
+	// 2.01 but HordeTransportContain's two (RW 0xC5C370 / 0xC5DA10: RW 0x87A321, the riders start to fall off)
+	virtual void startRidersFalling() {}
 	// slots 0x158 / 0x15C / 0x160: the entry position, the entry offset and the exit offset in the world (HordeGarrisonContain RW 0x87D1A7 / 0x87D1E0 / 0x87D219:
 	// the data's EntryPosition / EntryOffset / ExitOffset through the container's transform, RW 0x87CEB3); false: the contain has none (the container's position)
 	virtual bool getEntryPosition(Coord3D &out) const { (void)out; return false; }

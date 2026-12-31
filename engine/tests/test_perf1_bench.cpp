@@ -648,6 +648,13 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // battle and the allied blob keep the vectors measured with the pool update. Re-measured on main 679e2b52 + the change with OPENBFME_PERF1_REGEN=1.
 // pin: the same pool update on top of #894 (the lairs' "filled" flag, above): each of the two moves both vectors from frame 0. Re-measured on main c9ae5d67 + the change
 // with OPENBFME_PERF1_REGEN=1.
+// pin: the rampage (AIRampageState, RW 0x74D6EA / BFME2 0x74BD1B, started by Lua ObjectEnterRampageState, RW 0x738A24): a MordorAttackTroll rampages in the
+// big battle (moves from frame 165) and a CaveTroll_Slaved in the skirmish (from frame 1779). Re-measured with OPENBFME_PERF1_REGEN=1; with
+// enterRampageState returning at once both old vectors pass, so nothing else moves. allied_blob_300 is unchanged.
+// pin: #676 and the rampage together (main at 2f55ae31): the big battle keeps the rampage's vector, the skirmish leaves main's at frame 4073. Re-measured with
+// OPENBFME_PERF1_REGEN=1; with enterRampageState returning at once both of main's vectors pass.
+// pin: the rampage on main 6bdf7bac (the pool update and #894 above): the big battle leaves main's vector at vector frame 165, the skirmish at 3170. Re-measured
+// with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
