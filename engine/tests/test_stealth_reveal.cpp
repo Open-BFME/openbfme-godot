@@ -6,6 +6,7 @@
 #include "doctest.h"
 
 #include "HudTestUtil.h"
+#include "LogicTestUtil.h"
 
 #include "Common/Audio/AudioAssetCache.h"
 #include "Common/Audio/AudioEntryPoints.h"
@@ -168,6 +169,13 @@ void checkAt(const Coord3D &a, const Coord3D &b)
 	CHECK(a.x == b.x);
 	CHECK(a.y == b.y);
 }
+
+// a unit for the cases without the game's data
+void loadSpy(logictest::LogicWorld &w)
+{
+	const std::string err = w.w.load("Object Spy\n  KindOf = SELECTABLE INFANTRY\nEnd\n", INI_LOAD_OVERWRITE, "spy.ini");
+	REQUIRE_MESSAGE(err.empty(), err);
+}
 } // namespace
 
 TEST_CASE("stealth reveal retail: our soldier finds the enemy's Gollum: radar event 8 at him, the message, the sound, and Eva heard from the soldier")
@@ -183,9 +191,9 @@ TEST_CASE("stealth reveal retail: our soldier finds the enemy's Gollum: radar ev
 	s.untilRevealed();
 	const StealthRevealNotice &n = s.rig.logic().stealthRevealNotices().back();
 	CHECK(n.mode == 2);
-	CHECK(n.viewer == StealthRevealNotice::OTHER);
+	CHECK(n.viewer(s.rig.index()) == StealthRevealNotice::OTHER);
 	CHECK(n.object == gollum->getID());
-	CHECK(n.evaEvent == "GollumSeen");
+	CHECK(n.evaEvent(s.rig.index()) == "GollumSeen");
 	REQUIRE(n.hasDetector);
 	checkAt(n.detectorPosition, *soldier->getPosition());
 	REQUIRE(s.events(Radar::RADAR_EVENT_STEALTH_DISCOVERED).size() == 1);
@@ -212,7 +220,7 @@ TEST_CASE("stealth reveal retail: the enemy finds our Gollum: event 9 and Stealt
 		s.rig.make("MordorFighter", s.at.x + 60.0f, s.at.y, s.enemy);
 		s.untilRevealed();
 		const StealthRevealNotice &n = s.rig.logic().stealthRevealNotices().back();
-		CHECK(n.viewer == StealthRevealNotice::OWNER);
+		CHECK(n.viewer(s.rig.index()) == StealthRevealNotice::OWNER);
 		CHECK(n.object == gollum->getID());
 		REQUIRE(s.events(Radar::RADAR_EVENT_STEALTH_NEUTRALIZED).size() == 1);
 		CHECK(s.events(Radar::RADAR_EVENT_STEALTH_DISCOVERED).empty());
@@ -228,7 +236,7 @@ TEST_CASE("stealth reveal retail: the enemy finds our Gollum: event 9 and Stealt
 		REQUIRE(s.rig.logic().invisibility().markDetected(gollum, gollum, 100, 2));
 		s.untilRevealed();
 		const StealthRevealNotice &n = s.rig.logic().stealthRevealNotices().back();
-		CHECK(n.viewer == StealthRevealNotice::ALLY);
+		CHECK(n.viewer(s.rig.index()) == StealthRevealNotice::ALLY);
 		CHECK(s.events(Radar::RADAR_EVENT_STEALTH_NEUTRALIZED).empty());
 		CHECK(s.events(Radar::RADAR_EVENT_STEALTH_DISCOVERED).empty());
 		CHECK(s.messages().empty());
@@ -301,4 +309,44 @@ TEST_CASE("stealth reveal: the notices are the client's: outside the state hash,
 	REQUIRE(logic.stealthRevealNotices().size() == 64);
 	CHECK(logic.stealthRevealNotices().front().seq == 2);
 	CHECK(logic.stealthRevealNotices().back().seq == 65);
+}
+
+TEST_CASE("stealth reveal: the logic records the same notice whoever plays on this machine; every player finds its own view in it")
+{
+	logictest::LogicWorld w;
+	loadSpy(w);
+	Player *alice = w.players.findPlayerWithName("Alice"), *bob = w.players.findPlayerWithName("Bob");
+	REQUIRE(alice != nullptr);
+	REQUIRE(bob != nullptr);
+	Object *spy = w.make("Spy", alice->getDefaultTeam());
+	REQUIRE(spy != nullptr);
+	for (Player *local : { alice, bob })
+	{
+		w.players.setLocalPlayer(local);
+		StealthReveal::note(*w.logic, *spy, nullptr, 2, { "Seen", "None", "Lost" });
+		REQUIRE_FALSE(w.logic->stealthRevealNotices().empty());
+		const StealthRevealNotice &n = w.logic->stealthRevealNotices().back();
+		CHECK(n.ownerIndex == alice->getPlayerIndex());
+		CHECK(n.viewer(alice->getPlayerIndex()) == StealthRevealNotice::OWNER);
+		CHECK(n.evaEvent(alice->getPlayerIndex()) == "Lost");
+		CHECK(n.viewer(bob->getPlayerIndex()) == StealthRevealNotice::OTHER);
+		CHECK(n.evaEvent(bob->getPlayerIndex()) == "Seen");
+	}
+	REQUIRE(w.logic->stealthRevealNotices().size() == 2);
+	bob->setPlayerRelationship(alice, ALLIES);
+	StealthReveal::note(*w.logic, *spy, nullptr, 2, { "Seen", "None", "Lost" });
+	const StealthRevealNotice &n = w.logic->stealthRevealNotices().back();
+	CHECK(n.viewer(bob->getPlayerIndex()) == StealthRevealNotice::ALLY);
+	CHECK(n.evaEvent(bob->getPlayerIndex()) == ""); // "None" is no event
+}
+
+TEST_CASE("stealth reveal: BFME1's data records none (its engine was not read for a notification, S-2452)")
+{
+	logictest::LogicWorld w(RandomAlgorithm::ZH_CarryChain, nullptr, true);
+	loadSpy(w);
+	Object *spy = w.make("Spy", w.players.findPlayerWithName("Alice")->getDefaultTeam());
+	REQUIRE(spy != nullptr);
+	REQUIRE(spy->getTemplate()->bfme1Data());
+	StealthReveal::note(*w.logic, *spy, nullptr, 2, { "Seen", "None", "Lost" });
+	CHECK(w.logic->stealthRevealNotices().empty());
 }

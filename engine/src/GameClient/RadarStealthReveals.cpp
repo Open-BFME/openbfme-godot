@@ -13,6 +13,8 @@
 #include "GameClient/Radar.h"
 
 #include "Common/Audio/AudioEntryPoints.h"
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/DrawableManager.h"
 #include "GameClient/HudContext.h"
@@ -22,6 +24,7 @@
 
 void Radar::noteStealthReveals(const GameLogic &logic, const DrawableManager &drawables)
 {
+	const Player *const local = logic.players().getLocalPlayer(); // ThePlayerList + 0x10
 	for (const StealthRevealNotice &n : logic.stealthRevealNotices())
 	{
 		if (n.seq <= m_stealthRevealSeq)
@@ -33,13 +36,16 @@ void Radar::noteStealthReveals(const GameLogic &logic, const DrawableManager &dr
 		{
 			continue;
 		}
+		// no drawable: nothing for any viewer, the owner included (RW 0x81AD33 .. 0x81AD3D and RW 0x7767D0 / 0x77690D, before the owner's test)
 		const Drawable *d = drawables.findByObject(n.object); // RW 0x70E013
-		if (!d)
+		if (!d || !local)
 		{
 			continue;
 		}
+		const StealthRevealNotice::Viewer viewer = n.viewer(local->getPlayerIndex());
+		const std::string &evaEvent = n.evaEvent(local->getPlayerIndex());
 		const Coord3D *evaAt = &n.position;
-		if (n.viewer == StealthRevealNotice::OTHER)
+		if (viewer == StealthRevealNotice::OTHER)
 		{
 			if (d->shroudLook().fullyObscured) // RW 0x81AE18
 			{
@@ -58,7 +64,7 @@ void Radar::noteStealthReveals(const GameLogic &logic, const DrawableManager &dr
 		{
 			continue;
 		}
-		else if (n.viewer == StealthRevealNotice::OWNER)
+		else if (viewer == StealthRevealNotice::OWNER)
 		{
 			createEvent(n.position, RADAR_EVENT_STEALTH_NEUTRALIZED, 4.0f); // RW 0x81AD84
 			m_ctx.ui.requestMiscSound("StealthNeutralizedSound");
@@ -68,9 +74,9 @@ void Radar::noteStealthReveals(const GameLogic &logic, const DrawableManager &dr
 		{
 			m_ctx.ui.requestMiscSound("StealthDiscoveredSound");
 		}
-		if (!n.evaEvent.empty())
+		if (!evaEvent.empty())
 		{
-			AudioApi::reportEva(n.evaEvent, evaAt); // RW 0x5DD9EE
+			AudioApi::reportEva(evaEvent, evaAt); // RW 0x5DD9EE
 		}
 	}
 }

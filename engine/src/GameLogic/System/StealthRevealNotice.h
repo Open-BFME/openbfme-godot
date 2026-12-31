@@ -8,9 +8,12 @@
 //     events are the template's EvaEventDetectedEnemy (+ 0x5D8) / Ally (+ 0x5DC) / Owner (+ 0x5E0);
 //   * RW 0x7767A9's tail (RW 0x77690D .. 0x776B2E, BFME2 0x77446E) for StealthUpdate, when the object was not DETECTED yet. The Eva events are the module's own
 //     (+ 0xA4 / + 0xA8 / + 0xAC).
-// Both compare the local player (ThePlayerList + 0x10) with the object's controlling player, else take its relationship to the object (RW 0x6ADC43).
+// Both compare the local player (ThePlayerList + 0x10) with the object's controlling player, else take its relationship to the object (RW 0x6ADC43). Here
+// the logic records the same notice on every machine, with who controls the object and whose ally it is; each client looks its local player up in it.
 //
-// The simulation never touches a drawable: the logic records the reveal (reads only; not hashed, not saved), the client's radar applies it between frames.
+// BFME1 records nothing (as before; S-2452): its engine was not read for a notification.
+//
+// The simulation never touches a drawable nor the local player: the logic records the reveal (reads only; not hashed, not saved), the client's radar applies it between frames.
 
 #pragma once
 
@@ -20,39 +23,46 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 class GameLogic;
 class Object;
+
+// the Eva events of a reveal, by viewer ("" none)
+struct StealthRevealEvents
+{
+	std::string enemy, ally, owner;
+};
 
 struct StealthRevealNotice
 {
 	enum Viewer : std::uint8_t
 	{
-		OWNER = 0, ///< the local player controls the object
+		OWNER = 0, ///< the player controls the object
 		ALLY = 1,  ///< its relationship to the object is ALLIES (2)
 		OTHER = 2  ///< anything else
 	};
+	// what the player of this index is to the object
+	Viewer viewer(int playerIndex) const;
+	// its Eva event ("" none)
+	const std::string &evaEvent(int playerIndex) const;
+
 	std::uint32_t seq = 0; ///< counts every notice of the game
 	UnsignedInt frame = 0;
 	int mode = 0;          ///< 0 no notification, 1 the object revealed itself, 2 a detector found it
-	Viewer viewer = OTHER;
+	int ownerIndex = -1;   ///< the controlling player
+	std::vector<int> allies; ///< the players whose relationship to the object is ALLIES at the reveal, in the player list's order
 	ObjectID object = INVALID_ID;
 	Coord3D position{ 0.0f, 0.0f, 0.0f };
 	bool hasDetector = false;
 	Coord3D detectorPosition{ 0.0f, 0.0f, 0.0f };
-	std::string evaEvent; ///< the viewer's Eva event ("" none)
-};
-
-// the Eva events of a reveal, by viewer
-struct StealthRevealEvents
-{
-	std::string enemy, ally, owner;
+	StealthRevealEvents events;
 };
 
 namespace StealthReveal
 {
 // the template's three events (RW 0x81ACD7)
 StealthRevealEvents templateEvents(const Object &object);
-// records the reveal for the local player; without one, or with mode 0, nothing
+// records the reveal; with mode 0, or in BFME1's data, nothing
 void note(GameLogic &logic, const Object &object, const Object *detector, int mode, const StealthRevealEvents &events);
 } // namespace StealthReveal

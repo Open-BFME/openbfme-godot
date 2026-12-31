@@ -5,9 +5,13 @@
 #include "Common/AsciiString.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
+#include "Common/Thing/ThingTemplate.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/EvaDamageNotice.h"
 #include "GameLogic/Object/Object.h"
+
+#include <algorithm>
+#include <utility>
 
 StealthRevealEvents StealthReveal::templateEvents(const Object &object)
 {
@@ -16,10 +20,24 @@ StealthRevealEvents StealthReveal::templateEvents(const Object &object)
 		EvaDamage::templateEvent(tt, "EvaEventDetectedOwner") };
 }
 
+StealthRevealNotice::Viewer StealthRevealNotice::viewer(int playerIndex) const
+{
+	if (playerIndex == ownerIndex) // RW 0x81AD5C
+	{
+		return OWNER;
+	}
+	return std::find(allies.begin(), allies.end(), playerIndex) != allies.end() ? ALLY : OTHER; // RW 0x81AE07
+}
+
+const std::string &StealthRevealNotice::evaEvent(int playerIndex) const
+{
+	const Viewer v = viewer(playerIndex);
+	return v == OWNER ? events.owner : (v == ALLY ? events.ally : events.enemy);
+}
+
 void StealthReveal::note(GameLogic &logic, const Object &object, const Object *detector, int mode, const StealthRevealEvents &events)
 {
-	const Player *local = logic.players().getLocalPlayer();
-	if (!local || mode == 0) // RW 0x81AD43
+	if (mode == 0 || object.getTemplate()->bfme1Data()) // RW 0x81AD43
 	{
 		return;
 	}
@@ -27,29 +45,30 @@ void StealthReveal::note(GameLogic &logic, const Object &object, const Object *d
 	n.mode = mode;
 	n.object = object.getID();
 	n.position = *object.getPosition();
-	if (object.getControllingPlayer() == local) // RW 0x81AD5C
+	if (const Player *owner = object.getControllingPlayer())
 	{
-		n.viewer = StealthRevealNotice::OWNER;
-		n.evaEvent = events.owner;
+		n.ownerIndex = owner->getPlayerIndex();
 	}
-	else if (local->getRelationship(object.getTeam()) == ALLIES) // RW 0x81AE07
+	const PlayerList &players = logic.players();
+	for (int i = 0; i < players.getPlayerCount(); ++i)
 	{
-		n.viewer = StealthRevealNotice::ALLY;
-		n.evaEvent = events.ally;
-	}
-	else
-	{
-		n.viewer = StealthRevealNotice::OTHER;
-		n.evaEvent = events.enemy;
+		if (players.getNthPlayer(i)->getRelationship(object.getTeam()) == ALLIES)
+		{
+			n.allies.push_back(i);
+		}
 	}
 	if (detector)
 	{
 		n.hasDetector = true;
 		n.detectorPosition = *detector->getPosition();
 	}
-	if (AsciiStringUtil::compareNoCase(n.evaEvent, "None") == 0) // a module row keeps the word (RW 0x5DE588: -1)
+	n.events = events;
+	for (std::string *e : { &n.events.enemy, &n.events.ally, &n.events.owner })
 	{
-		n.evaEvent.clear();
+		if (AsciiStringUtil::compareNoCase(*e, "None") == 0) // a module row keeps the word (RW 0x5DE588: -1)
+		{
+			e->clear();
+		}
 	}
 	logic.noteStealthReveal(std::move(n));
 }
