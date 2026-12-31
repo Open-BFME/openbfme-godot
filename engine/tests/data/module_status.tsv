@@ -70,11 +70,11 @@ BoneFXUpdate	Behavior	missing
 
 BoredUpdate	Behavior	ported
 
-BridgeBehavior	Behavior	missing
+BridgeBehavior	Behavior	ported
 
-BridgeScaffoldBehavior	Behavior	missing
+BridgeScaffoldBehavior	Behavior	ported
 
-BridgeTowerBehavior	Behavior	missing
+BridgeTowerBehavior	Behavior	ported
 
 BroadcastStealthUpdate	Behavior	missing
 
@@ -92,7 +92,7 @@ CastleMemberBehavior	Behavior	ported
 
 CastleUpgrade	Behavior	ported
 
-CaveContain	Behavior	missing
+CaveContain	Behavior	ported
 
 CitadelSlaughterHordeContain	Behavior	ported
 
@@ -252,7 +252,7 @@ GrabPassengerSpecialPower	Behavior	ported
 
 GrantUpgradeCreate	Behavior	ported
 
-HealContain	Behavior	missing
+HealContain	Behavior	ported
 
 HealCrateCollide	Behavior	ported
 
@@ -324,7 +324,7 @@ ManTheWallsSpecialPower	Behavior	ported
 
 MaxHealthUpgrade	Behavior	ported
 
-MineshaftPortalBehaviour	Behavior	missing
+MineshaftPortalBehaviour	Behavior	ported
 
 MissileUpdate	Behavior	missing
 
@@ -434,7 +434,7 @@ RespawnBody	Behavior	ported
 
 RespawnUpdate	Behavior	ported
 
-RiderChangeContain	Behavior	missing
+RiderChangeContain	Behavior	ported
 
 RousingSpeechUpdate	Behavior	ported
 

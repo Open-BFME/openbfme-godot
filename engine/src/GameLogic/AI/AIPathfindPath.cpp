@@ -764,13 +764,14 @@ int Path::nextPortalID() const
 	return n ? n->m_waypointID : PathNode::NO_WAYPOINT;
 }
 
-void Path::advancePastPortal(int portal)
+bool Path::advancePastPortal(int portal)
 {
 	// BFME2 WB 0xf1d2b0 Path::AdvancePastPortal (the asserts !m_pathHead, !m_curNode, portal != INVALID_WAYPOINT_ID return early)
 	if (!m_path || !m_closest || portal == PathNode::NO_WAYPOINT)
 	{
-		return;
+		return false;
 	}
+	bool passed = false;
 	while (m_closest && m_closest->m_waypointID != portal)
 	{
 		m_closest = m_closest->m_nextOpti;
@@ -778,13 +779,15 @@ void Path::advancePastPortal(int portal)
 	while (m_closest && m_closest->m_waypointID != PathNode::NO_WAYPOINT &&
 		(m_closest->m_nextOpti == nullptr || m_closest->m_nextOpti->m_waypointID != PathNode::NO_WAYPOINT))
 	{
-		m_closest = m_closest->m_nextOpti; // (WB FUN_00f26240 on the passed node: a debug draw, no state)
+		passed = true; // (WB FUN_00f26240 on the passed node; the BFME2 decomp: its id joins the caller's list)
+		m_closest = m_closest->m_nextOpti;
 	}
 	if (!m_closest)
 	{
 		m_closest = m_pathTail;
 	}
 	m_t = 0.0f;
+	return passed;
 }
 
 bool Path::hasWaypointNodes() const

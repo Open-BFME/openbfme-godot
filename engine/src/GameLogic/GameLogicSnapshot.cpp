@@ -89,7 +89,8 @@ void GameLogic::registerSnapshotBlocks()
 	// ---- SAVE-4b: the objects and the module runtimes ----
 	gs.declareBlockWithoutXfer("obfme:Objects", kSaveLoadAndDeepCRC, "SAVE-4b", { "objects", "frame, object ids, RNG" }); // + the object count and list order
 	gs.declareBlockWithoutXfer("obfme:UpdateScheduler", kSaveLoadAndDeepCRC, "SAVE-4b", { "scheduler" });
-	gs.declareBlockWithoutXfer("obfme:TunnelTracker", kSaveLoad, "SAVE-4b", { "objects" }); // Player + 0x308, hashed by TunnelContain::crc
+	gs.declareBlockWithoutXfer("obfme:TunnelTracker", kSaveLoad, "SAVE-4b", // Player + 0x308, hashed by TunnelContain::crc; the shared networks by themselves
+		{ "objects", "caves", "bridges", "mineshafts" });
 	gs.declareBlockWithoutXfer("obfme:Combat", kSaveLoad, "SAVE-4b", { "combat" });
 	gs.declareBlockWithoutXfer("obfme:SellList", kSaveLoad, "SAVE-4b", { "sell list" });
 	gs.declareBlockWithoutXfer("obfme:Experience", kSaveLoad, "SAVE-4b", { "experience" });

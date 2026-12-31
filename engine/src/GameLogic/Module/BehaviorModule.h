@@ -155,6 +155,12 @@ public:
 	// PR 284: slot 0x30, asked by ActionManager::getEnterMessage (RW 0x82CFB5): SlaughterHordeContain RW 0xC5F0D0 and CitadelSlaughterHordeContain RW
 	// 0xC5F2E8 + 0x30 = RW 0x8BD372 true; every other contain table of RW 0xC59AF0 .. 0xC5F688 + 0x30 = RW 0x9188EB false
 	virtual bool isSlaughterContain() const { return false; }
+	// slot 0x18 isHealContain, asked by canEnterObject (RW 0x82CD71 / BFME2 0x81C2D0) and the client's cursor: HealContain's table RW 0xC5A3C8 holds RW 0x8BD372
+	// (true), OpenContain's RW 0xC59AF0 and every other contain table RW 0x9188EB (false)
+	virtual bool isHealContain() const { return false; }
+	// slot 0x120 friend_getRider, asked by Object::setDisabled / clearDisabled (RW 0x690A0D / 0x692577): RiderChangeContain RW 0x881CB5 (BFME2 0x87EA26), its
+	// first rider; OpenContain RW 0x851E97 (null) and every other contain
+	virtual Object *friend_getRider() const { return nullptr; }
 	// lane UI-1: slot 0xC8 isDisplayedOnControlBar (the control bar's transport inventory RW 0x943D6F -> RW 0x94251F asks it): OpenContain RW 0x9188EB false;
 	// GarrisonContain / HordeGarrisonContain, TransportContain / HordeTransportContain, SiegeEngineContain / HordeSiegeEngineContain and TunnelContain RW 0x8BD372
 	// true (their contain tables RW 0xC5C698, 0xC5C9F0, 0xC5A690, 0xC5C370, 0xC5D668, 0xC5DA10, 0xC5DCE0). HordeContain's table was not read: false (INFERENCE:

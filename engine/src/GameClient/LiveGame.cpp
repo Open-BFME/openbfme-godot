@@ -14,6 +14,7 @@
 #include "GameLogic/AI/WeaponCommands.h"
 #include "GameLogic/BuildAssistantSell.h"
 #include "GameLogic/Object/PartitionManager.h"
+#include "GameLogic/Map/LogicBridge.h"
 #include "GameLogic/HeroSystem.h"
 #include "Common/PlayerScience.h"
 #include "Common/Science.h"
@@ -50,6 +51,7 @@
 #include "Common/BfmeGame.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 
+#include <algorithm>
 #include <chrono>
 #include <stdexcept>
 
@@ -561,6 +563,15 @@ bool LiveGame::load(const Options &options, std::string *error)
 		m_logic->missionObjectives().installList(m_world.mapObjectives());
 	}
 	const auto t0 = std::chrono::steady_clock::now();
+	if (std::any_of(m_classified.drawables.begin(), m_classified.drawables.end(), [](const MapObjectDrawable &d) { return d.info && d.info->isBridge; }))
+	{
+		RoadTypeIndex roads; // a bridge's towers, scaffolds and damage effects: its Bridge block in roads.ini
+		if (!TerrainRoads::load(m_fs, roads, error))
+		{
+			return false;
+		}
+		m_logic->bridges().setTemplates(roads);
+	}
 	progress(30); // the map's objects (RW 0x62FE02 ff)
 	m_report.loop = MapObjectLoop::create(*m_logic, m_map, m_classified, [](Object &obj, const MapObjectDrawable &d) { DrawableManager::applyPlacement(obj, d); });
 	m_report.secondsLoop = secondsSince(t0);

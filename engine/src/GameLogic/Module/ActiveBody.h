@@ -110,7 +110,7 @@ public:
 
 	// ---- lane COMBAT-1: the damage pipeline (RW 0x8C3FA3; scratch/weapon1/damage.md 2.7) ----
 	void attemptDamage(DamageInfo &info) override;
-	void setIndestructible(bool on) override { m_indestructible = on; } // lane SCRIPT-2 (RW 0x8C3326)
+	void setIndestructible(bool on) override; // RW 0x8C3326 / BFME2 0x8BF186: a BRIDGE's four towers take it too
 	bool isIndestructible() const override { return m_indestructible; }
 	void attemptHealing(DamageInfo &info) override;
 	// TOP20 #21 (ActiveBody.cpp): the burning death's cap test (RW 0x8C4169 .. 0x8C41DD) and the capped hit's tail (RW 0x8C476C .. 0x8C47BD)

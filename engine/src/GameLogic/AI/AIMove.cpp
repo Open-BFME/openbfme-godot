@@ -15,11 +15,7 @@ namespace
 {
 // the stops this component can raise (docs/STOPS.md S-166); tests pin the exact text
 const char *const kStopSpecialLayer =
-	"S-166 doLocomotor's portal branch (RW 0x669E8F-0x66A27E, lane WALL-2) met a waypoint of type 0 or 8: type 0 moves nothing (RW's debug line), the mineshaft "
-	"network (type 8) is not ported";
-// lane WALL-2: the two cases of kStopSpecialLayer (one stop line)
-const char *const kStopPortalNormal = kStopSpecialLayer;
-const char *const kStopPortalMineshaft = kStopSpecialLayer;
+	"S-166 doLocomotor's portal branch (RW 0x669E8F-0x66A27E, lane WALL-2) met a waypoint of type 0: it moves nothing (RW's debug line)";
 const char *const kStopUpdate =
 	"S-166 the movement-complete block of AIUpdateInterface::update (RW 0x6695EF) skips the object goal refresh (0x68B411, 0x6EF225, 0x68B3BD), the status bit clears and the turret update; the state machine's sleep comes from the host";
 const char *const kStopExplicit =
@@ -924,10 +920,13 @@ void AIMover::refreshLayer()
 //      put on the point;
 //   7 (FakePathfindPortalBehaviour's gate pair): ACCELERATE, DECELERATE go, the path is dropped and the AI idles (RW 0x662A0E: destroyPath, vslot 0x60(2)),
 //      nothing else;
-//   8 (mineshaft): not ported (reported);
+//   8 (a mineshaft, RW 0x669F1B .. 0x66A03C): the path's nodes of the network are passed (RW 0x767E36). When there was one: the first waypoint left (RW
+//      0x765710) is the mineshaft to come out of; its owner's MineshaftPortalBehaviour gets the unit (RW 0x775804), the unit stops and idles (RW 0x662A0E)
+//      and an AI group of it alone enters the mineshaft of the first point ahead's waypoint, or of this one (RW 0x774EDF; the port's aiEnter, as for the
+//      skirmish AI's transports); without a waypoint left it only idles. When no node was passed: as 3;
 // then (every type but 7 and 8) the unit takes the point's layer (RW 0x5E2D5D -> Object::setLayer RW 0x68BBF4) and the path's closest segment (RW 0x765598,
 // opt 1) follows its position.
-void AIMover::moveThroughPortal(Locomotor &loco, const PathfindWaypoint &portal, float speed, const LocomotorPathPoint &first)
+void AIMover::moveThroughPortal(Locomotor &loco, const PathfindWaypoint &portal, float speed, const LocomotorPathPoint &first, int firstNode)
 {
 	PathfindObject &obj = m_host.pathfindObject();
 	LocomotorHost &lh = m_host.locomotorHost();
@@ -942,7 +941,7 @@ void AIMover::moveThroughPortal(Locomotor &loco, const PathfindWaypoint &portal,
 	switch (portal.type)
 	{
 	case PWAYPOINT_NORMAL:
-		note(kStopPortalNormal);
+		note(kStopSpecialLayer);
 		break;
 	case PWAYPOINT_TYPE1:
 		m_host.setPosition(pt.position);
@@ -955,6 +954,25 @@ void AIMover::moveThroughPortal(Locomotor &loco, const PathfindWaypoint &portal,
 		turnToward(pt.position);
 		m_host.setPosition(pt.position);
 		break;
+	case PWAYPOINT_MINESHAFT:
+		if (m_path->advancePastPortal(portal.id))
+		{
+			const PathfindWaypoint *exit = m_pf.findWaypoint(m_path->nextPortalID());
+			const PathfindWaypoint *entry = m_pf.findWaypoint(firstNode);
+			const PathfindObjectID in = entry && entry->type == PWAYPOINT_MINESHAFT ? entry->owner : portal.owner;
+			if (exit)
+			{
+				m_host.expectAtMineshaft(exit->owner);
+			}
+			destroyPath();
+			m_host.idleFromAI();
+			if (exit)
+			{
+				m_host.enterContainerFromAI(in);
+			}
+			return;
+		}
+		[[fallthrough]];
 	case PWAYPOINT_CLIMB:
 	{
 		m_host.setModelCondition("ACCELERATE", false);
@@ -988,9 +1006,6 @@ void AIMover::moveThroughPortal(Locomotor &loco, const PathfindWaypoint &portal,
 		m_host.setModelCondition("DECELERATE", false);
 		destroyPath();
 		m_host.idleFromAI();
-		return;
-	case PWAYPOINT_MINESHAFT:
-		note(kStopPortalMineshaft);
 		return;
 	default:
 		break;
@@ -1119,6 +1134,7 @@ unsigned AIMover::doLocomotor()
 			// waypoint of the point ahead ((node's next optimised ?: node) + 0x20, RW 0x5E2D74; TheTerrainLogic vslot 0x8C); without one its layer follows the
 			// point ahead's (RW 0x5E2D5D; the ground: the ground grid's cell layer there, RW 0x6EACB9 GetGroundLayer) through UpdateLayer (RW 0x6F25FE)
 			const PathfindWaypoint *portal = nullptr;
+			const int firstNode = m_path->lastAheadNode() ? m_path->lastAheadNode()->getWaypointID() : PathNode::NO_WAYPOINT;
 			if (isDoingGroundMovement())
 			{
 				const PathNode *an = m_path->lastAheadNode();
@@ -1187,7 +1203,7 @@ unsigned AIMover::doLocomotor()
 			}
 			if (portal)
 			{
-				moveThroughPortal(*loco, *portal, speed, pt);
+				moveThroughPortal(*loco, *portal, speed, pt, firstNode);
 				break;
 			}
 			m_host.setModelCondition("BACKING_UP", false); // RW 0x66A27E
