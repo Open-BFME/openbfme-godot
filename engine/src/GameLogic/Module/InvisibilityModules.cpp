@@ -983,7 +983,7 @@ UpdateSleepTime StealthUpdate::evaluate()
 	}
 	if (m_data->m_detectedByAnyoneRange > 0.0f && !m_ring) // RW 0x777443
 	{
-		// RW 0x777477 .. 0x77753F: ThePartitionManager within DetectedByAnyoneRange, distance type 2 (FROM_BOUNDINGSPHERE_2D), near to far, with the filter
+		// RW 0x777477 .. 0x77753F: ThePartitionManager within DetectedByAnyoneRange, distance type 2 (FROM_CENTER_3D), near to far, with the filter
 		// chain RW 0xC1D660 (not the object), RW 0xC10E20 (alive), RW 0xC2E65C (an AI), RW 0xC11DC0 (flag 1: the candidate's relationship toward the object),
 		// RW 0xC0F374 (the same Object + 0x458 bit 3: never set) and the KindOf filter RW 0x445139 (none of PROJECTILE, IGNORE_FOR_EVA_SPEECH_POSITION); the
 		// nearest hit detects (lane MODULES-2)
@@ -999,7 +999,7 @@ UpdateSleepTime StealthUpdate::evaluate()
 			}
 			return !c.isKindOf((unsigned)b.projectile) && !c.isKindOf((unsigned)b.ignoreForEva);
 		});
-		const PartitionHits hits = logic.partition().iterateObjectsInRange(*obj->getPosition(), m_data->m_detectedByAnyoneRange, FROM_BOUNDINGSPHERE_2D, { &detectors },
+		const PartitionHits hits = logic.partition().iterateObjectsInRange(*obj->getPosition(), m_data->m_detectedByAnyoneRange, FROM_CENTER_3D, { &detectors },
 		                                                                   ITER_SORTED_NEAR_TO_FAR);
 		if (!hits.empty())
 		{

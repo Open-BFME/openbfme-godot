@@ -65,7 +65,7 @@ struct SearchPair
 
 	bool line(Pathfinder &pf, Coord3D a, Coord3D b)
 	{
-		return pf.isLinePassable(&mover, LOCOMOTORSURFACE_GROUND, LAYER_GROUND, a, b, true, false);
+		return pf.isLinePassableForOptimize(&mover, LOCOMOTORSURFACE_GROUND, LAYER_GROUND, a, b, true);
 	}
 };
 } // namespace
@@ -120,6 +120,9 @@ TEST_CASE("enhanced route search: crossing rays keep the full footprint, layer c
 	{
 		Pathfinder::LineMemoScope memo(p.fast);
 		CHECK(p.line(p.fast, at(26, 30), at(31, 30)));
+		// The optimiser alone checks reservations and the extra-pass latch.
+		CHECK(p.fast.isLinePassable(&p.mover, LOCOMOTORSURFACE_GROUND, LAYER_GROUND, at(24, 30), at(31, 30), true, false));
+		CHECK(p.fast.isLinePassable(&p.mover, LOCOMOTORSURFACE_GROUND, LAYER_GROUND, at(35, 27), at(36, 28), true, false));
 		CHECK_FALSE(p.line(p.fast, at(24, 30), at(31, 30)));
 		CHECK_FALSE(p.line(p.fast, at(35, 27), at(36, 28)));
 		CHECK_FALSE(p.line(p.fast, at(30, 37), at(34, 37)));
@@ -212,7 +215,7 @@ TEST_CASE("enhanced route search: a clear centre does not excuse a blocked edge 
 		}
 		const auto channel = [&]() {
 			Pathfinder::LineMemoScope memo(*pf);
-			return pf->isLinePassable(&p.mover, LOCOMOTORSURFACE_WATER, LAYER_GROUND, at(24, 30), at(38, 30), true, false);
+			return pf->isLinePassableForOptimize(&p.mover, LOCOMOTORSURFACE_WATER, LAYER_GROUND, at(24, 30), at(38, 30), true);
 		};
 		CHECK_FALSE(channel());
 		edge->setType(PathfindCell::CELL_WATER);

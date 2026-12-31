@@ -436,7 +436,8 @@ TEST_CASE("ship1 retail: an Elven battle ship sails into range, its five archers
 	// pin: #646 (AIAttackState::update's dead / fleeing victim delegation, RW 0x00751438, and the inner states' isGoalObjectDestroyed checks, RW 0x008DBDFF, S-583; found by running this test at every merge since f610a58b, unchanged through c293f593): 486 -> 485
 	// pin: #712 (the game start's random draws, object ids and unit placement as the original; measured on both sides of the merge: 7d7440de 485, b9102c9b 478): 485 -> 478
 	// pin: fix/map-object-properties-first (a transport makes its passengers when it is complete, RW 0x869ED4, so they are made after it and where it stands; measured with the old moment switched back on, which gives the old value): 478 -> 481
-	CHECK(pitHits == 481); // measured on this tree: the archers turn to the pit after the sinking and shoot it for the rest of the 300 frames (lane TARGET-1: 487, was 489: the turn to the pit is RotWK's mood scan, on its own cadence; ATTACKPATH-1 alone 488; merge queue q23 with both and FLANK-1's in-flight hits: 484)
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/rebuild parity (RW 0x6F0195 / 0x6FD1FE / 0x441C56) adjusts the battle ship's approach to the transport and orc pit: 481 -> 484
+	CHECK(pitHits == 484); // measured on this tree: the archers turn to the pit after the sinking and shoot it for the rest of the 300 frames (lane TARGET-1: 487, was 489: the turn to the pit is RotWK's mood scan, on its own cadence; ATTACKPATH-1 alone 488; merge queue q23 with both and FLANK-1's in-flight hits: 484)
 	CHECK(pitTaken == 1500.0f - hp(pitNow));
 	Object *shipNow = logic.findObjectByID(shipId);
 	CHECK((shipNow == nullptr || shipNow->isEffectivelyDead()));

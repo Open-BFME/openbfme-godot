@@ -10,7 +10,15 @@ TEST_CASE("order footprint: the standing heading survives a same-cell reservatio
 	using namespace pathtest;
 	SyntheticTerrain terrain(100, 100);
 	TestWorld world;
-	TestObject barge, peer;
+	struct Barge : TestObject
+	{
+		bool getAILocomotorInfo(PathfindLocomotorInfo &out) const override
+		{
+			out = pathtest::groundLoco();
+			return true;
+		}
+	} barge;
+	TestObject peer;
 	barge.id = 1;
 	barge.mobile = true;
 	barge.pos = { 505.0f, 505.0f, 0.0f };
@@ -71,8 +79,18 @@ TEST_CASE("order footprint: the standing heading survives a same-cell reservatio
 TEST_CASE("order footprint: a cliff under the outside rank prevents a wider horde search")
 {
 	using namespace pathtest;
-	SyntheticTerrain terrain(100, 100);
+	struct PassageTerrain : SyntheticTerrain
+	{
+		using SyntheticTerrain::SyntheticTerrain;
+		bool passage = false;
+		bool passagePlane(const Coord3D &) const override { return passage; }
+	} terrain(100, 100);
 	bool cliff = false;
+	SUBCASE("passage narrows the footprint even with a cliff beside it")
+	{
+		terrain.passage = true;
+		terrain.cliff.insert({ 53, 50 });
+	}
 	SUBCASE("clear but occupied") {}
 	SUBCASE("outer rank on a cliff")
 	{

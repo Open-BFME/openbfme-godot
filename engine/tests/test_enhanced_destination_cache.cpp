@@ -15,6 +15,11 @@ namespace
 {
 struct Formation : pathtest::TestObject
 {
+	bool getAILocomotorInfo(PathfindLocomotorInfo &out) const override
+	{
+		out = pathtest::groundLoco();
+		return true;
+	}
 	int members = 0;
 	bool hordeFill(int &count, int &slots) const override
 	{

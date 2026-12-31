@@ -255,10 +255,11 @@ TEST_CASE("warg1 retail: Isengard warg riders trained at a level 2 warg pit and 
 	CHECK(t.knockbacks == 11); // the horde's CrushKnockback 40 (parseVelocityReal: 8 per frame)
 	CHECK(t.ramHits == 11);    // the member's RamPower 30
 	CHECK(t.victimsEnd == 0);
-	// FindClosestPath (RW 0x6FB869) toward the point on the cliff: the path ends at x 1255 (the stepped, corridor-adjusted destination), not in the cell next
-	// to the horde (x 965 before)
+	// FindClosestPath (RW 0x6FB869) toward the point on the cliff: the path ends at x 1275 (was 1255 before RW 0x6F1A31 removed ZH's step back out of a pinched
+	// goal cell in buildActualPath), not in the cell next to the horde (x 965 before)
+	// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, RW 0x6F1A31): buildActualPath ends in the pinched cliff-edge goal cell instead of stepping back to its parent: 1255 -> 1275
 	REQUIRE(t.closestPathFound);
-	CHECK(t.closestPathEndX == 1255.0f);
+	CHECK(t.closestPathEndX == 1275.0f);
 }
 
 TEST_CASE("warg1 retail: Rohirrim trained at a level 2 stable and sent with a player's attack order trample a Mordor orc horde")

@@ -455,14 +455,17 @@ TEST_CASE("ActionManager Balrog Wings (0x41) and Call of the Deep (0x49): checks
 	const SpecialPowerTemplate *deep = w.power("TestCallOfTheDeep");     // type 0x49
 	const Coord3D clearGround{ 180.0f, 300.0f, 0.0f };
 	const Coord3D nearBuilding{ 265.0f, 250.0f, 0.0f };    // dist 15 < caster boundingCircleRadius (25)
-	const Coord3D outsideBuilding{ 280.0f, 250.0f, 0.0f }; // dist 30 > caster boundingCircleRadius (25)
+	// distance type 1 (RW 0x82E29E / BFME2 0x81D90A) goes to the building's bounding circle, sqrt(20 * 20 + 20 * 20) = 28.28: the two radii reach 53.28
+	const Coord3D touchingBuilding{ 303.0f, 250.0f, 0.0f };
+	const Coord3D outsideBuilding{ 304.0f, 250.0f, 0.0f };
 	const Coord3D onWalkway{ 450.0f, 450.0f, 15.0f };      // LAYER_TOP (!= LAYER_GROUND)
 
 	REQUIRE(w.ai->pathfinder().getLayerAt(onWalkway.x, onWalkway.y, onWalkway.z) == LAYER_TOP);
 
-	// 0x41 (Balrog Wings): clear ground -> true; near structure -> false; just outside radius -> true; raised walkway (!= LAYER_GROUND) -> false; cliff / impassable -> false.
+	// 0x41 (Balrog Wings): clear ground -> true; near structure -> false; just inside / outside both radii -> false / true; raised walkway (!= LAYER_GROUND) -> false; cliff / impassable -> false.
 	CHECK(ActionManager::canDoSpecialPowerAtLocation(*caster, clearGround, wings, 0));
 	CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, nearBuilding, wings, 0));
+	CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, touchingBuilding, wings, 0));
 	CHECK(ActionManager::canDoSpecialPowerAtLocation(*caster, outsideBuilding, wings, 0));
 	CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*caster, onWalkway, wings, 0));
 

@@ -13,7 +13,6 @@
   "SimMath::sind",
   "SimMath::cosf32",
   "SimMath::sinf32",
-  "SimMath::atanDetUnit",
   "SimMath::acosDet"
  ],
  "excluded": [
