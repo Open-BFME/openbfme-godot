@@ -20,18 +20,37 @@ func last_replay_path(game: Node) -> String:
 	return replay_dir().path_join(last_replay_name(game) + ".replay")
 
 
-## The main menu's Load Replay (RW 0x91C36C -> RW 0x816655(mode 2, Replay)): SaveLoad.apt's replay page with the folder's files
-func open_replay_menu(game: Node) -> void:
+## SaveLoad.apt's replay page: the folder's files
+func replay_page(game: Node) -> Dictionary:
 	var rows: Array = []
 	for f in game._world.list_replays(replay_dir()):
 		var dt: Dictionary = Time.get_datetime_dict_from_unix_time(int(f.get("modified", 0)) + int(Time.get_time_zone_from_system().get("bias", 0)) * 60) # local time
 		var map_key: String = str(f.get("map", ""))
 		rows.append({"path": f.path, "name": str(f.file).get_basename(), "map": map_key.get_file().get_basename(),
 			"date": "%02d/%02d/%04d" % [dt.month, dt.day, dt.year], "time": "%02d:%02d" % [dt.hour, dt.minute], "compatible": f.get("profile_ok", false)})
-	game._shell.set_save_load({"mode": 2, "flags": 4, "last_replay": last_replay_name(game), "replays": rows})
-	print("GAME replay menu: %d replays in %s" % [rows.size(), replay_dir()])
+	return {"mode": 2, "flags": 4, "last_replay": last_replay_name(game), "replays": rows}
+
+
+## The main menu's Load Replay (RW 0x91C36C -> RW 0x816655(mode 2, Replay))
+func open_replay_menu(game: Node) -> void:
+	var page := replay_page(game)
+	game._shell.set_save_load(page)
+	print("GAME replay menu: %d replays in %s" % [page.replays.size(), replay_dir()])
 	if not game._shell.shell_push("SaveLoad.apt"):
 		printerr("GAME the shell refused SaveLoad.apt: ", game._shell.get_shell_report().errors)
+
+
+## The page's Delete, confirmed (RW 0x81707F): the file goes and the page lists again. Only a file the page lists: nothing else is ever deleted here
+func delete_replay(game: Node, path: String) -> void:
+	if not replay_page(game).replays.any(func(r: Dictionary) -> bool: return r.path == path):
+		printerr("GAME replay not deleted, the page does not list it: ", path)
+		game._shell.save_load_refused(path.get_file().get_basename(), "the replay is not in the list")
+		return
+	var err := DirAccess.remove_absolute(path)
+	print("GAME replay deleted '%s': %s" % [path.get_file(), error_string(err)])
+	game._shell.set_save_load(replay_page(game))
+	if err != OK:
+		game._shell.save_load_refused(path.get_file().get_basename(), "the file could not be deleted: " + error_string(err))
 
 
 ## A replay played back: prepared like a new game (the recorded lobby message), the load screen, then the game with the recording as its frame driver

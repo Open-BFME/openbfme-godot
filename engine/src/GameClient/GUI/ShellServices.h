@@ -39,6 +39,7 @@ enum class ShellAction
 	ScoreScreenContinue, // AptTimeLine::OnButtonContinue (lane END-1: RW 0x925699)
 	ScoreScreenSaveReplay, // AptTimeLine::OnButtonSaveReplay (lane END-1: RW 0x924C83, not ported)
 	LoadReplayFile,       // AptSaveLoad::Load on the replay page (lane MP-2: RW 0x816DBF -> RW 0x816981): the argument is the chosen file
+	DeleteReplayFile,     // AptSaveLoad::Delete confirmed on the replay page (RW 0x81707F, type 4): the argument is the file; the host deletes it and lists again
 	LanGameStart,         // AptLanLobby: every player of the LAN game has the start (lane MP-2): the host takes the LAN lobby's start and game socket
 	// lane END-2: QuitMenu.apt (AptQuitMenu); the host acts on them (see AptQuitMenu.h)
 	QuitMenuReturn,      // AptQuitMenu::ReturnToGame (RW 0x921794): close, code 0
