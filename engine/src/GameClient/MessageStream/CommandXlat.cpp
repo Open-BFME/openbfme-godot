@@ -20,6 +20,7 @@
 #include "GameLogic/GameMessage.h"
 #include "GameLogic/BeaconCommands.h"
 #include "GameLogic/CommandAvailability.h"
+#include "GameLogic/Damage.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/BehaviorModule.h"
@@ -124,6 +125,17 @@ bool CommandTranslator::selectionCanDamage(Object &victim)
 		}
 	}
 	return false;
+}
+
+bool CommandTranslator::attackBlockedByImmunity(Object &victim, Object *forcedAttacker)
+{
+	// The modifier's presence matters even at 0%. Its damage-type filter
+	// is evaluated by each weapon's damage estimate, not by the visual state.
+	float unused = 0.0f;
+	if (!victim.attributeModifierSum(ATTRIBUTE_MODIFIER_INVULNERABLE, nullptr, unused)) return false;
+	// RW 0x81DFB5: only the first selected attacker decides a forced shot.
+	// Normal selection uses the best result (RW 0x69D1D4).
+	return forcedAttacker ? !CommandAvailability::canDamage(*forcedAttacker, victim, true) : !selectionCanDamage(victim);
 }
 
 bool CommandTranslator::selectionCanSetRallyPoint()
@@ -277,6 +289,13 @@ int CommandTranslator::evaluateForceAttack(Object *target, const Coord3D *pos, E
 		// The boolean test here stands for result 0 (S-286), so no hint (lane INPUT-1 r4)
 		return 0;
 	}
+	// RW 0x81E504..0x81E526 / BFME2 0x829D0A..0x829D2C: the object order
+	// is only emitted for results 2 and 3. INVALID_SHOT is a hint only.
+	if (target && attackBlockedByImmunity(*target, first))
+	{
+		if (type == EvaluateType::DoHint) hint(MouseCursorName::GenericInvalid);
+		return 0;
+	}
 	const int msgType = target ? MSG_DO_FORCE_ATTACK_OBJECT : MSG_DO_FORCE_ATTACK_GROUND;
 	if (type == EvaluateType::DoCommand)
 	{
@@ -427,6 +446,13 @@ int CommandTranslator::evaluateContextCommand(Object *obj, const Coord3D *pos, E
 	if (obj && !m_ctx.ui.isInForceAttackMode() && (lightsMine || HudObjects::relationshipToLocal(m_ctx, *obj) == ENEMIES) && !isUnattackableTarget(*obj) &&
 		selectionCanAttack() && (!walkableWall || selectionCanDamage(*obj)))
 	{
+		// RW 0x81F18E..0x81F1D6 / BFME2 0x82A994..0x82A9DC: the same
+		// eligibility result governs the object cursor and the actual order.
+		if (attackBlockedByImmunity(*obj))
+		{
+			if (type == EvaluateType::DoHint) hint(MouseCursorName::GenericInvalid);
+			return 0;
+		}
 		msgType = MSG_DO_ATTACK_OBJECT;
 		if (type == EvaluateType::DoCommand)
 		{

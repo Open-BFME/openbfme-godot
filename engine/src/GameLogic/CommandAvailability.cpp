@@ -819,13 +819,13 @@ bool canAttackAnything(const Object &obj)
 	return false;
 }
 
-bool canDamage(Object &obj, Object &victim)
+bool canDamage(Object &obj, Object &victim, bool forced)
 {
 	// RW 0x6C8652 WeaponSet::getAbleToUseWeaponAgainstTarget, its victim loop (RW 0x6C891B .. 0x6C8993): the locked slot only (+ 0x24, + 0x20), else slots 5 .. 0;
 	// a weapon that canDamage the victim (RW 0x6CDBF3, its damage estimate after the victim's armour) and whose slot's OnlyAgainst (+ 0xEC, RW 0x6C824C) is empty
 	// or names a KindOf of the victim (RW 0x70C548) makes the attack possible. INFERENCE (S-286): ObjectWeapons::canAttackObject stands for the eligibility
 	// tests before the loop, and the members of a horde are asked as canAttackAnything asks them
-	if (ObjectWeapons *weapons = obj.getWeapons(); weapons && weapons->canAttackObject(victim, CMD_FROM_PLAYER, false))
+	if (ObjectWeapons *weapons = obj.getWeapons(); weapons && weapons->canAttackObject(victim, CMD_FROM_PLAYER, forced))
 	{
 		const int first = weapons->isCurWeaponLocked() ? weapons->curSlot() : WEAPONSLOT_COUNT - 1;
 		const int last = weapons->isCurWeaponLocked() ? weapons->curSlot() : PRIMARY_WEAPON;
@@ -855,7 +855,7 @@ bool canDamage(Object &obj, Object &victim)
 		{
 			for (Object *member : *items)
 			{
-				if (member && member != &obj && canDamage(*member, victim))
+				if (member && member != &obj && canDamage(*member, victim, forced))
 				{
 					return true;
 				}
@@ -863,12 +863,13 @@ bool canDamage(Object &obj, Object &victim)
 		}
 	}
 	// PORT-198: RW 0x6913B7 .. 0x691416 asks the spawner's slaves when the spawner itself has no weapon. RW 0x6C8A01 reads the
-	// spawn interface slot 6; the answer is the first slave whose weapons can attack (SPAWN_ATTACK_NEW_TARGET, CMD_FROM_PLAYER).
+	// spawn interface slot 6; RW 0x862A0F passes the attack type on, including the forced relationship exception.
 	if (obj.isKindOf((unsigned)CombatNames::kindOf("SPAWNS_ARE_THE_WEAPONS")))
 	{
 		if (const SpawnBehaviorInterface *spawn = SpawnBehaviorInterface::of(obj))
 		{
-			const SpawnCanAttackResult result = spawn->canAnySlavesUseWeaponAgainstTarget(SPAWN_ATTACK_NEW_TARGET, &victim, nullptr, CMD_FROM_PLAYER);
+			const auto attackType = forced ? SPAWN_ATTACK_NEW_TARGET_FORCED : SPAWN_ATTACK_NEW_TARGET;
+			const SpawnCanAttackResult result = spawn->canAnySlavesUseWeaponAgainstTarget(attackType, &victim, nullptr, CMD_FROM_PLAYER);
 			if (result >= SPAWN_ATTACKRESULT_POSSIBLE_AFTER_MOVING)
 			{
 				return true;
