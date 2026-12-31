@@ -622,6 +622,13 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // pin: fix/replacement-soldiers (HordeContainCore::removeMember pushes freed slots to the front of the hashed free list, RW 0x873749 / 0x86DC96; bannerCheck joins the
 // horde's banner carrier via combine, RW 0x870204 -> 0x876481; spawnReplacementMember draws a random free slot and hands down upgrades, RW 0x873AE3): moves big_battle_400
 // from frame 54 and skirmish4_6000 from frame 590; allied_blob_300 (no deaths or banner joins) is unchanged. Re-measured on main 6bdf7bac + the change with OPENBFME_PERF1_REGEN=1.
+// pin: accuracy/simmath-terrain-geometry: three changes each move both vectors: the ground height and normal in the original's order and precision (RW 0x46A575 /
+// BFME2 0x46AD6A; both from frame 0), the CRT's arc cosine (MSVCR71 0x7C34394E; the battle from frame 0, the skirmish from vector frame 23) and the partition's
+// distance types 1 and 2 (RW 0xDBDAF8 / BFME2 0xDD7EC0; from vector frame 12 and 480). The 24-bit length, the standing water and GeometryIsSmall alone keep both
+// vectors, and with all of them switched back the old ones hold. Re-measured on main 51f7c283c + the change with OPENBFME_PERF1_REGEN=1.
+// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/units/rebuild parity (updatePos on footprint insert RW 0x936B7D,
+// turned rectangle RW 0x6F0195 / 0x8E216E, behind-goal offset RW 0x6FD1FE, findSimplePath RW 0x6F74D0, cellFreeOfUnits RW 0x6EF3C3, fast inverse sqrt rebuild RW 0x441C56)
+// moves both vectors from frame 0. Re-measured on main 4f046256e + the change with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
@@ -692,6 +699,11 @@ TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after a
 // frame, from frame 0. With the update, the removal's side effects and the hashed fields switched off the
 // old vector holds. Re-measured with OPENBFME_PERF1_REGEN=1.
 // pin: the same pool update on top of #894 (above): each of the two moves the vector from frame 0. Re-measured on main c9ae5d67 + the change with OPENBFME_PERF1_REGEN=1.
+// pin: accuracy/simmath-terrain-geometry: the ground height and normal in the original's order and precision (RW 0x46A575 / BFME2 0x46AD6A) and the CRT's arc
+// cosine (MSVCR71 0x7C34394E) each move the vector from frame 0; the branch's other rules alone keep it (nobody fights here, so the closest-enemy search does not
+// count), and with all of them switched back the old vector holds. Re-measured on main 51f7c283c + the change with OPENBFME_PERF1_REGEN=1.
+// pin: PATHFIND-RECT-SEARCH-UNITS (RotWK only, on main 4f046256e): retail pathfind rect/search/units/rebuild parity (RW 0x936B7D / 0x6F0195 / 0x8E216E / 0x6FD1FE / 0x441C56)
+// moves allied_blob_300 from frame 0. Re-measured on main 4f046256e + the change with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the allied blob (300 frames) hashes as the build before the collision module caches did in every frame")
 {
 	const std::vector<std::uint32_t> blobRef = perf1::readHashes("allied_blob_300.hashes");

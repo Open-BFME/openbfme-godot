@@ -778,12 +778,12 @@ bool BuildPlacement::isLocationClearOfObjects(GameLogic &logic, const Coord3D &p
 		logic.reportError("BuildPlacement: the exit strip test needs the builder's player (retail reads builder->getControllingPlayer() + 0x54) [S-301]");
 		return false;
 	}
-	// RW 0x79734F .. 0x7973F7: ThePartitionManager within the build's circle (template + 0xB0) * 2 from the site (FROM_CENTER_3D, unsorted), KindOf STRUCTURE
+	// RW 0x79734F .. 0x7973F7: ThePartitionManager within the build's circle (template + 0xB0) * 2 from the site (FROM_BOUNDINGSPHERE_2D, unsorted), KindOf STRUCTURE
 	// (RW 0x444D39 / 0x445139) and CLEAR for the builder's player (RW 0xC1D63C); a hit whose geometry touches the strip refuses
 	PartitionFilterFn structures([&k](Object &o) { return objectHas(o, k.structure); });
 	PartitionFilterFn visible([&logic, builderPlayer](Object &o) { return clearForPlayer(logic, o, builderPlayer); });
 	const float stripRange = SimMath::mulf32(bounds.circle, 2.0f);
-	for (const PartitionHit &h : logic.partition().iterateObjectsInRange(pos, stripRange, FROM_CENTER_3D, { &structures, &visible }, ITER_FASTEST))
+	for (const PartitionHit &h : logic.partition().iterateObjectsInRange(pos, stripRange, FROM_BOUNDINGSPHERE_2D, { &structures, &visible }, ITER_FASTEST))
 	{
 		Object *them = h.object;
 		if (NotifyCrushModules::geometriesOverlap(them->geometryShapes(), *them->getPosition(), them->getOrientation(), strip, centre, stripAngle))
@@ -846,7 +846,7 @@ LegalBuildCode BuildPlacement::isLocationLegalToBuild(GameLogic &logic, const Co
 			const ObjectMovementInfo &buildInfo = ai->movementInfo(*build.getFinalOverride());
 			const float searchRadius = SimMath::addf32(SimMath::mulf32(border, kSupplyBuildBorderSearchFactor), buildInfo.geometry.boundingCircleRadius());
 			PartitionFilterFn supplySource([](Object &obj) { return obj.isKindOfName("SUPPLY_SOURCE"); });
-			Object *source = logic.partition().getClosestObject(pos, searchRadius, FROM_CENTER_3D, { &supplySource });
+			Object *source = logic.partition().getClosestObject(pos, searchRadius, FROM_BOUNDINGSPHERE_2D, { &supplySource });
 			if (source)
 			{
 				std::vector<Footprint> mine, supply;

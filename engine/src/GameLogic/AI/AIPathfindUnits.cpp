@@ -1866,6 +1866,11 @@ bool Pathfinder::checkForPossible(const PathfindMovement &mv, int fromZone, bool
 	{
 		return false;
 	}
+	// RW 0x6E9070 / BFME2 0x6E7BF0 (checkPossibleDestinationCell):
+	// RW 0x6E90CE -> 0x938D89 (BFME2 0x6E7C4E -> 0x93241F) takes the candidate's effective zone, then when startingInObstacle
+	// RW 0x6E90E0 -> 0x938939 (BFME2 0x6E7C60 -> 0x931FD4) maps it through getTerrainZone ONLY (no second getEffectiveZone call).
+	// This asymmetry against adjustToPossibleDestination's start remap (RW 0x6F3DA3 -> 0x938939, 0x6F3DB2 -> 0x938D89;
+	// BFME2 0x6F2996 -> 0x931FD4, 0x6F29A5 -> 0x93241F) is verbatim retail behaviour in both game.dat binaries.
 	zoneStorageType zone = m_zoneManager.getEffectiveZone(mv, false, goalCell->getZone());
 	if (startingInObstacle)
 	{
@@ -1901,7 +1906,8 @@ bool Pathfinder::adjustToPossibleDestination(PathfindObject &obj, const Pathfind
 	}
 	const PathfindMovement mv = makeMovement(&obj, loco);
 	int zone1 = m_zoneManager.getEffectiveZone(mv, false, parentCell->getZone());
-	// RW 0x6F3D90 .. 0x6F3DBA: a unit that stands in an obstacle searches the terrain zone (CLEAR and OBSTACLE joined) of its cell
+	// RW 0x6F3D90 .. 0x6F3DBA (BFME2 0x6F2983 .. 0x6F29AD): a unit that stands in an obstacle remaps its start cell via
+	// getTerrainZone (RW 0x938939 / BFME2 0x931FD4) and then getEffectiveZone (RW 0x938D89 / BFME2 0x93241F)
 	const bool startingInObstacle = parentCell->getType() == PathfindCell::CELL_OBSTACLE;
 	if (startingInObstacle)
 	{

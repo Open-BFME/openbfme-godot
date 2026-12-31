@@ -371,7 +371,7 @@ TEST_CASE("BUILD-3 U17: the Goblins' GoblinCave at QA-1's spot on Tournament MP1
 	REQUIRE(cave);
 	cave = cave->getFinalOverride();
 	// the contact points the engine now reads (cave.ini: two Repair points, two unlabelled, one Swoop)
-	const std::vector<ObjectGeometry::ContactPoint> points = ObjectGeometry::contactPointsOf(*cave);
+	const std::vector<ObjectGeometry::ContactPoint> points = ObjectGeometry::contactsOf(*cave).points;
 	REQUIRE(points.size() == 5);
 	CHECK(points[0].label == "Repair");
 	CHECK(points[0].x == doctest::Approx(-40.188f));

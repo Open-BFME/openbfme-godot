@@ -17,7 +17,7 @@
 // or about to play (RW 0x5DCCEB), the second event (when set) is reported instead; the report is TheEva RW 0x5DD9EE(event, object position +0x38, null). Then
 // RW 0x671DFD (Drawable_extendEvaDamageFarFrame: +0x388 = max(+0x388, frame + EvaEventSecondDamageFarFromFirstTimeoutMS (+0x5A4, frames))) runs on the
 // victim's drawable when EvaEventSecondDamageFarFromFirstScanRange (+0x5A0) is not above 0 or DamagedOwner is -1; otherwise on the drawable of every object
-// ThePartitionManager finds within the scan range of the victim's drawable position (RW 0x676711; distance type 2, FROM_BOUNDINGSPHERE_2D) that the filters
+// ThePartitionManager finds within the scan range of the victim's drawable position (RW 0x676711; distance type 2, FROM_CENTER_3D) that the filters
 // allow: the object's template has the same EvaEventDamagedOwner (RW 0x671E36) and the owner controls it (RW 0x660AFE). The template ctor (RW 0x73FB7A) sets the
 // events to -1, the scan range to 200.0 (RW 0xBE4170) and the timeout to LOGICFRAMES_PER_SECOND x 30 (RW 0xD9F608 x 0x1E).
 //

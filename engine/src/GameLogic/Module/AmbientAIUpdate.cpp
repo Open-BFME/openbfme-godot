@@ -9,6 +9,7 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/AI/AIXfer.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/LengthEstimate.h"
 #include "GameLogic/Module/UnportedModule.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/PartitionManager.h"
@@ -21,23 +22,6 @@
 
 namespace
 {
-// TARGET: Coord3D::GetLengthEstimate, RW 0x4035AC: |the larger of x, y| + 0.25 * |the smaller|, then the same with that result and |z|
-// (0.25 is the float at RW 0xBD1904; every step is stored as a float32, the x87 runs at 24-bit precision). RW 0x403720 is the first step alone.
-float absf(float a)
-{
-	return a < 0.0f ? SimMath::subf32(0.0f, a) : a;
-}
-
-float lengthEstimate2D(float x, float y)
-{
-	const float a = absf(x), b = absf(y);
-	return a > b ? SimMath::addf32(a, SimMath::mulf32(b, 0.25f)) : SimMath::addf32(b, SimMath::mulf32(a, 0.25f));
-}
-
-float lengthEstimate3D(float x, float y, float z)
-{
-	return lengthEstimate2D(lengthEstimate2D(x, y), z);
-}
 } // namespace
 
 const char *AmbientAIUpdate::stopLine()
@@ -194,7 +178,7 @@ UpdateSleepTime AmbientAIUpdate::update()
 		if (logic.random().getValue(0, 100, "AnimalAIUpdate.cpp", 0x9a) >= m_percentage) return UPDATE_SLEEP_NONE;
 		static const int emitterKind = ObjectTemplateInfoBuilder::kindOfIndex("SALT_LICK");
 		PartitionFilterFn emitterFilter([](Object &o) { return emitterKind >= 0 && o.isKindOf((unsigned)emitterKind); });
-		Object *emitter = logic.partition().getClosestObject(dest, (float)m_range, FROM_CENTER_3D, { &emitterFilter });
+		Object *emitter = logic.partition().getClosestObject(dest, (float)m_range, FROM_BOUNDINGSPHERE_2D, { &emitterFilter });
 		const Coord3D center = emitter ? *emitter->getPosition() : m_origin;
 		const float dx = SimMath::subf32(center.x, dest.x), dy = SimMath::subf32(center.y, dest.y), dz = SimMath::subf32(center.z, dest.z);
 		const float radius = (float)m_radius;
