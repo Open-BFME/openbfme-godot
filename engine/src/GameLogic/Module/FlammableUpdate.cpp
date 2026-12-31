@@ -526,19 +526,16 @@ void FlammableUpdate::stopBurning()
 	obj->setStatus(kStatusAflame, false);
 	static const int kAflame = CombatNames::modelCondition("AFLAME");
 	obj->setModelConditionState(kAflame, false);
-	// BFME2 1.06's stopBurning calls Object::setEnraged(false) (BFME2 0x88C97C -> 0x68EBDA) in addition to notifying EntEnragedUpdate
-	// (BFME2 0x88C9C5 -> 0x8B239A and 0x88C9CE -> 0x8B23B3); RotWK 2.01 (RW 0x88FF6F) notifies only EntEnragedUpdate.
-	if (obj->logic().edition() == GameEdition::BFME2_106)
+	// Both editions call Object::setEnraged(false) (RW 0x88FFF2 -> 0x68F2F1(0) -> EnragedBehavior::stopEnraged RW 0x85C154;
+	// BFME2 0x88C97C -> 0x68EBDA(0)) and then clear EntEnragedUpdate (RW 0x89003B/0x890044; BFME2 0x88C9C5/0x88C9CE).
+	if (auto *enraged = dynamic_cast<EnragedBehavior *>(obj->findModule("EnragedBehavior")))
 	{
-		if (auto *enraged = dynamic_cast<EnragedBehavior *>(obj->findModule("EnragedBehavior")))
-		{
-			enraged->stopEnraged();
-		}
+		enraged->stopEnraged();
 	}
 	if (auto *enrage = dynamic_cast<EntEnragedUpdate *>(obj->findModule("EntEnragedUpdate")))
 	{
-		enrage->setForceEnraged(false, false); // RW 0x88FF6F -> RW 0x8B649F(0)
-		enrage->setForceCalm(false);            // RW 0x88FF6F -> RW 0x8B64B8(0)
+		enrage->setForceEnraged(false, false); // RW 0x89003B -> RW 0x8B649F(0)
+		enrage->setForceCalm(false);            // RW 0x890044 -> RW 0x8B64B8(0)
 	}
 	// RW 0x8900F0 .. 0x890119: the panic locomotor ends (only the one started while aflame, only with PanicLocomotorWhileAflame and an AI)
 	if (m_data->m_panicLocomotorWhileAflame && m_panicLocomotorWhileAflameActive)
@@ -549,7 +546,7 @@ void FlammableUpdate::stopBurning()
 			m_panicLocomotorWhileAflameActive = false;   // RW 0x890119 (the AI + 0x3C9 byte is write-only in RotWK 2.01, not carried)
 		}
 	}
-	noteStop(*obj, "FlammableUpdate: the quench's RW 0x68F2F1(0), script event 11, sound stop and body slot 0x2C are not run");
+	noteStop(*obj, "FlammableUpdate: the quench's script event 11, sound stop and body slot 0x2C are not run");
 }
 
 // RW 0x88FB79

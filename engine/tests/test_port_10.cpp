@@ -1,7 +1,7 @@
 // OpenBFME unit tests. GPL-3.0.
 // PORT-10 (issue #65) tests: FlammableUpdate / RunToWater — a burning object whose burning anim ended
 // searches the water nearest to it and runs there; with no water within reach the burning goes on unchanged.
-// The underwater cleanup case selects BFME2_106 and checks its Object::setEnraged(false) callback.
+// The underwater cleanup case verifies Object::setEnraged(false) -> EnragedBehavior::stopEnraged() on both editions (RW 0x88FFF2 / BFME2 0x88C97C).
 //
 // RotWK 2.01 (addresses of the RunToWater search in FlammableUpdate::update RW 0x890738):
 //   * the anim end reached with RunToWater set (RW 0x890779): the search RW 0x890782 starts; the object's AI is required
@@ -249,52 +249,56 @@ TEST_CASE("PORT-10 burning RunToWater object with water within reach runs to it:
 
 TEST_CASE("PORT-10 the burning ent reaches the water and the burning ends there (RW 0x890A22 .. 0x890A88): the aflame end is shortened once it is under water and still")
 {
-	MoveWorld mw(100, 100);
-	mw.logic->setEdition(GameEdition::BFME2_106);
-	const std::string err = mw.w.load(std::string(kPort10Locomotors) + kPort10Objects, INI_LOAD_OVERWRITE, "port10.ini"); // one file: locomotors and objects together
-	REQUIRE_MESSAGE(err.empty(), err);
-	mw.terrain.water.push_back({ 300.0f, 100.0f, 500.0f, 300.0f, 3.0f });
-	mw.buildMap();
-	Object *ent = mw.spawn("BurningEnt", 190.0f, 190.0f, 0.0f);
-	FlammableUpdate *fl = flameOf(ent);
-	EntEnragedUpdate *enrage = enrageOf(ent);
-	EnragedBehavior *enraged = dynamic_cast<EnragedBehavior *>(ent->findModule("EnragedBehavior"));
-	REQUIRE(fl);
-	REQUIRE(enrage);
-	REQUIRE(enraged);
-	enraged->startEnraged();
-	mw.frames(1);
-	fl->tryToIgnite(); // ignite after frame 0: the custom-anim end is `now`, and the update's anim-end branch (RW 0x89076E) is skipped when it is 0
-	const unsigned aflame = (unsigned)kStatusAflame;
-	int entered = -1;
-	int quenched = -1;
-	for (int f = 0; f < 400 && quenched < 0; ++f)
+	for (GameEdition edition : { GameEdition::RotWK201, GameEdition::BFME2_106 })
 	{
+		CAPTURE(std::string(gameEditionName(edition)));
+		MoveWorld mw(100, 100);
+		mw.logic->setEdition(edition);
+		const std::string err = mw.w.load(std::string(kPort10Locomotors) + kPort10Objects, INI_LOAD_OVERWRITE, "port10.ini"); // one file: locomotors and objects together
+		REQUIRE_MESSAGE(err.empty(), err);
+		mw.terrain.water.push_back({ 300.0f, 100.0f, 500.0f, 300.0f, 3.0f });
+		mw.buildMap();
+		Object *ent = mw.spawn("BurningEnt", 190.0f, 190.0f, 0.0f);
+		FlammableUpdate *fl = flameOf(ent);
+		EntEnragedUpdate *enrage = enrageOf(ent);
+		EnragedBehavior *enraged = dynamic_cast<EnragedBehavior *>(ent->findModule("EnragedBehavior"));
+		REQUIRE(fl);
+		REQUIRE(enrage);
+		REQUIRE(enraged);
+		enraged->startEnraged();
 		mw.frames(1);
-		const Coord3D *p = ent->getPosition();
-		if (entered < 0 && mw.terrain.isUnderwater(p->x, p->y, nullptr, nullptr))
+		fl->tryToIgnite(); // ignite after frame 0: the custom-anim end is `now`, and the update's anim-end branch (RW 0x89076E) is skipped when it is 0
+		const unsigned aflame = (unsigned)kStatusAflame;
+		int entered = -1;
+		int quenched = -1;
+		for (int f = 0; f < 400 && quenched < 0; ++f)
 		{
-			entered = f;
+			mw.frames(1);
+			const Coord3D *p = ent->getPosition();
+			if (entered < 0 && mw.terrain.isUnderwater(p->x, p->y, nullptr, nullptr))
+			{
+				entered = f;
+			}
+			if (!ent->testStatus(aflame))
+			{
+				quenched = f;
+			}
 		}
-		if (!ent->testStatus(aflame))
+		std::printf("port10 quench (%s): entered water at frame %d, aflame cleared at frame %d\n", gameEditionName(edition), entered, quenched);
+		CHECK(entered >= 0); // tolerance: the frame the walk wades in is data- and turn-time-dependent (movement, not logic)
+		CHECK(quenched >= 0); // tolerance: the frame the burning ends depends on the walk and the 15-frame shortening (RW 0x890A62 .. 0x890A84); AflameDuration = 0, so without the shortening it never ends
+		CHECK(enraged->enragedFramesLeft() == 0.0f); // both editions: stopBurning calls Object::setEnraged(false) (RW 0x88FFF2 / BFME2 0x88C97C)
+		if (entered >= 0 && quenched >= 0)
 		{
-			quenched = f;
+			CHECK(quenched - entered <= 60); // tolerance: 3 * LOGICFRAMES_PER_SECOND = 15 frames (RW 0x890A62 .. 0x890A84) plus the arrival and the scheduler's frames
 		}
+		const AIUpdateInterface *ai = mw.aiOf(ent);
+		REQUIRE(ai);
+		CHECK(ai->curLocomotorSet() == LOCOMOTORSET_NORMAL);       // RW 0x8900F0 .. 0x890119: the panic locomotor ended in stopBurning
+		CHECK_FALSE(ent->testStatus((unsigned)kStatusUnselectable)); // RW 0x88FFB3: stopBurning cleared the run-to-water statuses
+		CHECK_FALSE(ent->testStatus((unsigned)kStatusNoAttack));
+		CHECK(mw.terrain.isUnderwater(ent->getPosition()->x, ent->getPosition()->y, nullptr, nullptr)); // it is still standing in the water
 	}
-	std::printf("port10 quench: entered water at frame %d, aflame cleared at frame %d\n", entered, quenched);
-	CHECK(entered >= 0); // tolerance: the frame the walk wades in is data- and turn-time-dependent (movement, not logic)
-	CHECK(quenched >= 0); // tolerance: the frame the burning ends depends on the walk and the 15-frame shortening (RW 0x890A62 .. 0x890A84); AflameDuration = 0, so without the shortening it never ends
-	CHECK(enraged->enragedFramesLeft() == 0.0f); // BFME2 1.06: stopBurning calls Object::setEnraged(false)
-	if (entered >= 0 && quenched >= 0)
-	{
-		CHECK(quenched - entered <= 60); // tolerance: 3 * LOGICFRAMES_PER_SECOND = 15 frames (RW 0x890A62 .. 0x890A84) plus the arrival and the scheduler's frames
-	}
-	const AIUpdateInterface *ai = mw.aiOf(ent);
-	REQUIRE(ai);
-	CHECK(ai->curLocomotorSet() == LOCOMOTORSET_NORMAL);       // RW 0x8900F0 .. 0x890119: the panic locomotor ended in stopBurning
-	CHECK_FALSE(ent->testStatus((unsigned)kStatusUnselectable)); // RW 0x88FFB3: stopBurning cleared the run-to-water statuses
-	CHECK_FALSE(ent->testStatus((unsigned)kStatusNoAttack));
-	CHECK(mw.terrain.isUnderwater(ent->getPosition()->x, ent->getPosition()->y, nullptr, nullptr)); // it is still standing in the water
 }
 
 TEST_CASE("PORT-10 water only beyond RunToWaterSearchRadius: no water found (RW 0x890A15), the object does not move")
