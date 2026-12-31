@@ -203,7 +203,8 @@ public:
 	//   construction update RW 0x4B51B5 moves a MANUAL frame (the Troll Cage's fade-in, trollcage.ini; S-096 covers the separate camera fade);
 	// - a stepping track 0 (not MANUAL, more than one frame), or one completing into a pending state (RW 0x4BFA2D);
 	// - a one-frame track 0 that completes at once (ONCE, PLAY_TO_FRAME, ONCE_BACKWARDS: RW 0x4B271C) in a state that restarts (no conditions, or
-	//   RESTART_ANIM_WHEN_COMPLETE: RW 0x4BFA77 .. 0x4BFABC applies the state again, a new pick).
+	//   RESTART_ANIM_WHEN_COMPLETE: RW 0x4BFA77 .. 0x4BFABC applies the state again, a new pick), or a one-frame acceleration
+	//   that hands off to the movement cycle.
 	// A MANUAL track alone without a fade is not advanced: stepTrack leaves its frame and RW 0x4B271C never completes it. What a skipped advance
 	// still leaves out is registered in S-090 (the tracks' prevFrame / completed reset, the distance speed sync RW 0x4B67D4)
 	bool needsAdvance() const
@@ -238,7 +239,8 @@ public:
 			return true;
 		}
 		return trackComplete(t, false) && m_whichAnim != -1 &&
-			   (!m_curAnimState->conditions.any() || m_curAnimState->testFlag(W3D_ACF_RESTART_ANIM_WHEN_COMPLETE));
+			   (!m_curAnimState->conditions.any() || m_curAnimState->testFlag(W3D_ACF_RESTART_ANIM_WHEN_COMPLETE) ||
+				(t.mode == W3D_ANIM_MODE_ONCE && cruisingState(m_curAnimState, m_pendingFlags)));
 	}
 
 	W3DDrawFrame frame() const;
@@ -334,6 +336,8 @@ private:
 		bool allowContinue = false;
 	};
 
+	const AnimationStateInfo *requestedAnimationState() const;
+	const AnimationStateInfo *cruisingState(const AnimationStateInfo *start, ModelConditionFlags flags) const;
 	void applyModelState(const ModelConditionInfo *state);
 	bool select(const AnimationStateInfo *state, bool force);
 	void apply(const AnimationStateInfo *prevState, float fraction, bool restart);
@@ -379,6 +383,7 @@ private:
 	W3DDrawScriptHost *m_scripts;
 	Options m_options;
 
+	bool m_accelerationFinished = false; // A completed start stays consumed through changes of gait.
 	ModelConditionFlags m_pendingFlags;     // RW +0x17C
 	const ModelConditionInfo *m_curModelInfo = nullptr; // RW +0x14
 	const AnimationStateInfo *m_curAnimState = nullptr; // RW +0x18

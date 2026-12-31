@@ -235,6 +235,82 @@ std::string oneAnim(const char *mode, const char *extra = "")
 }
 } // namespace
 
+TEST_CASE("draw runtime: sustained acceleration hands a completed start to the moving loop")
+{
+	Rig r({ { "ABUNIT_ACCL", 31 }, { "ABUNIT_TURN", 31 }, { "ABUNIT_RUN", 31 } }, std::string(kDefaultState) +
+		"AnimationState = MOVING ACCELERATE\n" + anim("ABUNIT_ACCL", "ONCE") + "End\n"
+		"AnimationState = MOVING TURN_LEFT\n" + anim("ABUNIT_TURN", "LOOP") + "End\n"
+		"AnimationState = MOVING\n" + anim("ABUNIT_RUN", "LOOP") + "End\nEnd\n");
+	r.start();
+	const auto start = flagsOf({ "MOVING", "ACCELERATE" });
+	r.draw->setModelConditionFlags(start);
+	r.draw->advance(500.0);
+	CHECK(r.draw->frame().tracks[0].clipName == "abunit_skl.ABUNIT_ACCL");
+	r.draw->advance(550.0);
+	REQUIRE(r.draw->frame().blending);
+	CHECK(r.draw->frame().tracks[1].clipName == "abunit_skl.ABUNIT_RUN");
+	r.draw->advance(200.0); // complete the default five-frame blend
+	CHECK(r.draw->frame().tracks[0].clipName == "abunit_skl.ABUNIT_RUN");
+	r.draw->setModelConditionFlags(flagsOf({ "MOVING", "ACCELERATE", "TRANSPORT_MOVING" }));
+	CHECK(r.draw->frame().tracks[0].clipName == "abunit_skl.ABUNIT_RUN");
+	r.draw->setModelConditionFlags(flagsOf({ "MOVING", "ACCELERATE", "TURN_LEFT" }));
+	r.draw->advance(200.0);
+	CHECK(r.draw->frame().tracks[0].clipName == "abunit_skl.ABUNIT_TURN");
+	r.draw->setModelConditionFlags(start);
+	r.draw->advance(200.0);
+	CHECK(r.draw->frame().tracks[0].clipName == "abunit_skl.ABUNIT_RUN");
+	r.draw->setModelConditionFlags(flagsOf({ "MOVING" }));
+	r.draw->setModelConditionFlags(start);
+	r.draw->advance(200.0);
+	CHECK(r.draw->frame().tracks[0].clipName == "abunit_skl.ABUNIT_ACCL");
+}
+
+TEST_CASE("draw runtime: a one-frame start advances into each authored looping gait")
+{
+	for (const char *mode : { "LOOP", "LOOP_BACKWARDS", "LOOP_PINGPONG" })
+	{
+		CAPTURE(mode);
+		Rig r({ { "ABUNIT_ACCL", 1 }, { "ABUNIT_RUN", 31 } }, std::string(kDefaultState) +
+			"AnimationState = MOVING ACCELERATE\n" + anim("ABUNIT_ACCL", "ONCE") + "End\n"
+			"AnimationState = MOVING BACKING_UP\n" + anim("ABUNIT_RUN", mode) + "End\nEnd\n");
+		r.start();
+		r.draw->setModelConditionFlags(flagsOf({ "MOVING", "ACCELERATE", "BACKING_UP" }));
+		REQUIRE(r.draw->track(0).clipName == "abunit_skl.ABUNIT_ACCL");
+		CHECK(r.draw->needsAdvance());
+		if (r.draw->needsAdvance()) r.draw->advance(100.0);
+		if (r.draw->needsAdvance()) r.draw->advance(200.0); // complete the default blend
+		CHECK(r.draw->track(0).clipName == "abunit_skl.ABUNIT_RUN");
+		const int expected = std::string(mode) == "LOOP" ? W3D_ANIM_MODE_LOOP :
+			std::string(mode) == "LOOP_BACKWARDS" ? W3D_ANIM_MODE_LOOP_BACKWARDS : W3D_ANIM_MODE_LOOP_PINGPONG;
+		CHECK(r.draw->track(0).mode == expected);
+	}
+}
+
+TEST_CASE("draw runtime: a scripted transition into a running loop retains its target after acceleration")
+{
+	Rig r({ { "ABUNIT_ACCL", 31 }, { "ABUNIT_TRANS", 11 }, { "ABUNIT_RUN", 31 } }, std::string(kDefaultState) +
+		"AnimationState = MOVING ACCELERATE\n  StateName = START\n" + anim("ABUNIT_ACCL", "ONCE") + "End\n"
+		"AnimationState = MOVING\n  StateName = RUN\n  BeginScript\n    START_TO_RUN\n  EndScript\n" +
+		anim("ABUNIT_RUN", "LOOP") + "End\nTransitionState = TRANS_StartToRun\n" + anim("ABUNIT_TRANS", "ONCE") + "End\nEnd\n");
+	r.scripts.byText["START_TO_RUN"] = [](W3DDrawScriptApi &api) -> std::string {
+		if (api.prevAnimationState() == "START") api.setTransitionAnimState("TRANS_StartToRun");
+		return "";
+	};
+	r.start(true);
+	const auto flags = flagsOf({ "MOVING", "ACCELERATE" });
+	r.draw->setModelConditionFlags(flags);
+	r.draw->advance(1050.0);
+	REQUIRE(r.draw->pendingTarget() != nullptr);
+	CHECK(r.draw->pendingTarget()->stateName == "RUN");
+	r.draw->setModelConditionFlags(flags);
+	CHECK(r.draw->pendingStatePending());
+	CHECK(r.draw->currentAnimationState()->stateName == "TRANS_StartToRun");
+	r.draw->advance(400.0);
+	r.draw->advance(200.0);
+	CHECK_FALSE(r.draw->pendingStatePending());
+	CHECK(r.draw->track(0).clipName == "abunit_skl.ABUNIT_RUN");
+}
+
 TEST_CASE("draw runtime: the per track stepping of every animation mode (RW 0x4BF6FD-0x4BF8B4)")
 {
 	const ModelConditionFlags moving = flagsOf({ "MOVING" });
