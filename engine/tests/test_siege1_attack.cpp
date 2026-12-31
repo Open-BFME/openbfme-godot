@@ -164,7 +164,9 @@ TEST_CASE("siege1 attack retail: Mordor's catapult made inside its MinimumAttack
 	// or the geometry overlap from radius 10, instead of the 2D circle) changes which stones of the catapult's splash reach the gate; #391 .. #394 keep it: 2935.83984 -> 2991.98999
 	// pin: #630 (AnimalAIUpdate orders no wander goal off the ground layer, RW 0x8827D3 / 0x882A72: Helm's Deep's animals no longer walk to its ramps and wall tops, so the random stream moves; measured in three runs, and with that one check switched off the old values come back): 2991.98999 -> 2987.96997
 	// pin: #712 (as above): 2987.96997 -> 2925.47998
-	CHECK(r.healthAfter == 2925.47998f); // with the arc's segment count at x87 precision control 24 (RW 0x765E00; measured twice on the lane's tree): 2869.33984 -> 2869.35986; lane FBSIM-1 (the AI defender's phantom sites move the random stream): 2935.85986 -> 2935.87988
+	// pin: the wall tops' rim zones join as CLEAR (the zone descriptor's three type bits, RW 0x937B14): the AI defender reaches more of Helm's Deep's wall
+	// tops, so its units and the random stream move; the catapult's first damage (54) keeps; measured in two runs, on main without it 2925.47998 -> 2933.48999
+	CHECK(r.healthAfter == 2933.48999f); // with the arc's segment count at x87 precision control 24 (RW 0x765E00; measured twice on the lane's tree): 2869.33984 -> 2869.35986; lane FBSIM-1 (the AI defender's phantom sites move the random stream): 2935.85986 -> 2935.87988
 }
 
 TEST_CASE("siege1 attack retail: a mumak and the Dwarven demolisher break Helm's Deep's main gate; Mordor's catapult from 500 toward Player_2_Start hits the flanking tower")
