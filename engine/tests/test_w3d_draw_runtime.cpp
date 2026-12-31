@@ -265,6 +265,27 @@ TEST_CASE("draw runtime: sustained acceleration hands a completed start to the m
 	CHECK(r.draw->frame().tracks[0].clipName == "abunit_skl.ABUNIT_ACCL");
 }
 
+TEST_CASE("draw runtime: a one-frame start advances into each authored looping gait")
+{
+	for (const char *mode : { "LOOP", "LOOP_BACKWARDS", "LOOP_PINGPONG" })
+	{
+		CAPTURE(mode);
+		Rig r({ { "ABUNIT_ACCL", 1 }, { "ABUNIT_RUN", 31 } }, std::string(kDefaultState) +
+			"AnimationState = MOVING ACCELERATE\n" + anim("ABUNIT_ACCL", "ONCE") + "End\n"
+			"AnimationState = MOVING BACKING_UP\n" + anim("ABUNIT_RUN", mode) + "End\nEnd\n");
+		r.start();
+		r.draw->setModelConditionFlags(flagsOf({ "MOVING", "ACCELERATE", "BACKING_UP" }));
+		REQUIRE(r.draw->track(0).clipName == "abunit_skl.ABUNIT_ACCL");
+		CHECK(r.draw->needsAdvance());
+		if (r.draw->needsAdvance()) r.draw->advance(100.0);
+		if (r.draw->needsAdvance()) r.draw->advance(200.0); // complete the default blend
+		CHECK(r.draw->track(0).clipName == "abunit_skl.ABUNIT_RUN");
+		const int expected = std::string(mode) == "LOOP" ? W3D_ANIM_MODE_LOOP :
+			std::string(mode) == "LOOP_BACKWARDS" ? W3D_ANIM_MODE_LOOP_BACKWARDS : W3D_ANIM_MODE_LOOP_PINGPONG;
+		CHECK(r.draw->track(0).mode == expected);
+	}
+}
+
 TEST_CASE("draw runtime: the per track stepping of every animation mode (RW 0x4BF6FD-0x4BF8B4)")
 {
 	const ModelConditionFlags moving = flagsOf({ "MOVING" });

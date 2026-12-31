@@ -144,20 +144,24 @@ int W3DScriptedModelDraw::randomStartFrame(int frames)
 // ---------------------------------------------------------------------------------------------------------------------
 // Model condition flags in, states out (RW 0x4BF2D8)
 // ---------------------------------------------------------------------------------------------------------------------
+static bool isMovementLoop(int mode)
+{
+	return mode == W3D_ANIM_MODE_LOOP || mode == W3D_ANIM_MODE_LOOP_BACKWARDS || mode == W3D_ANIM_MODE_LOOP_PINGPONG;
+}
+
 // A formation member can retain ACCELERATE at cruising speed. Once its
 // one-shot finishes, resolve the authored gait without changing logic flags.
-static const AnimationStateInfo *cruisingState(const W3DModelDrawModuleData &data,
-	const AnimationStateInfo *start, ModelConditionFlags flags)
+const AnimationStateInfo *W3DScriptedModelDraw::cruisingState(const AnimationStateInfo *start, ModelConditionFlags flags) const
 {
 	static const int moving = ModelCondition::indexOf("MOVING");
 	static const int accel = ModelCondition::indexOf("ACCELERATE");
 	if (!start || start->kind != AnimationStateInfo::KIND_NORMAL || !start->conditions.test(accel) ||
 		!start->conditions.test(moving) || start->testFlag(W3D_ACF_RESTART_ANIM_WHEN_COMPLETE)) return nullptr;
 	flags.clearBit(accel);
-	const auto *run = data.findBestAnimationState(flags);
+	const auto *run = m_data.findBestAnimationState(flags);
 	if (!run || !run->conditions.test(moving) || run->animations.empty()) return nullptr;
 	for (const auto &clip : run->animations)
-		if (clip.mode != W3D_ANIM_MODE_LOOP) return nullptr;
+		if (!isMovementLoop(clip.mode)) return nullptr;
 	return run;
 }
 
@@ -170,7 +174,7 @@ void W3DScriptedModelDraw::setModelConditionFlags(const ModelConditionFlags &fla
 	const AnimationStateInfo *next = m_data.findBestAnimationState(flags);
 	if (m_accelerationFinished && !m_pending)
 	{
-		if (const auto *run = cruisingState(m_data, next, flags)) next = run;
+		if (const auto *run = cruisingState(next, flags)) next = run;
 	}
 	// RW 0x4BF442-0x4BF467: when a state is pending and the flags ask for that very state, the current state (the transition being
 	// played) stays; any other request clears the pending state and takes over at once.
@@ -716,7 +720,7 @@ const HAnimClass *W3DScriptedModelDraw::repairMissingMovementAnimation(const Ani
 	std::string qualification;
 	auto loop = [&](const W3DAnimationInfo &info) -> const HAnimClass *
 	{
-		if ((info.mode != W3D_ANIM_MODE_LOOP && info.mode != W3D_ANIM_MODE_LOOP_BACKWARDS && info.mode != W3D_ANIM_MODE_LOOP_PINGPONG) ||
+		if (!isMovementLoop(info.mode) ||
 			!(info.speedFactorMin > 0.0f) || !(info.speedFactorMax > 0.0f))
 		{
 			return nullptr;
@@ -1189,7 +1193,7 @@ void W3DScriptedModelDraw::advance(double elapsedMsD)
 			}
 			if (m_tracks[0].mode == W3D_ANIM_MODE_ONCE && m_tracks[0].anim)
 			{
-				if (const auto *run = cruisingState(m_data, state, m_pendingFlags))
+				if (const auto *run = cruisingState(state, m_pendingFlags))
 				{
 					m_accelerationFinished = true;
 					select(run, false);
