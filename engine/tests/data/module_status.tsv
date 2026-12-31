@@ -76,7 +76,7 @@ BridgeScaffoldBehavior	Behavior	missing
 
 BridgeTowerBehavior	Behavior	missing
 
-BroadcastStealthUpdate	Behavior	missing
+BroadcastStealthUpdate	Behavior	ported
 
 BuildableHeroListUpgrade	Behavior	ported
 
@@ -120,7 +120,7 @@ CreateCrateDie	Behavior	missing
 
 CreateObjectDie	Behavior	ported
 
-CreateObjectDieIfEldestKindof	Behavior	missing
+CreateObjectDieIfEldestKindof	Behavior	ported
 
 CritterEmitterUpdate	Behavior	ported
 
@@ -222,7 +222,7 @@ FloodUpdate	Behavior	ported
 
 FoundationAIUpdate	Behavior	ported
 
-FreeLifeBody	Behavior	missing
+FreeLifeBody	Behavior	ported
 
 FreezingRainSpecialPower	Behavior	ported
 
@@ -348,7 +348,7 @@ OCLSpecialPower	Behavior	ported
 
 OCLUpdate	Behavior	ported
 
-OathbreakerBody	Behavior	missing
+OathbreakerBody	Behavior	ported
 
 OathbreakersFadeAwayBehavior	Behavior	ported
 
@@ -356,7 +356,7 @@ ObjectCreationUpgrade	Behavior	ported
 
 OilSpillUpdate	Behavior	ported
 
-OneRingPenaltyUpdate	Behavior	missing
+OneRingPenaltyUpdate	Behavior	ported
 
 OpenContain	Behavior	missing
 
@@ -404,7 +404,7 @@ RadiateFearUpdate	Behavior	ported
 
 RadiusDecalUpdate	Behavior	missing
 
-RainOfFireUpdate	Behavior	missing
+RainOfFireUpdate	Behavior	ported
 
 RampageBehavior	Behavior	missing
 
@@ -478,7 +478,7 @@ SpawnPointProductionExitUpdate	Behavior	ported
 
 SpawnUnitBehavior	Behavior	ported
 
-SpawnedModelConditionCreate	Behavior	missing
+SpawnedModelConditionCreate	Behavior	ported
 
 SpecialAbilityUpdate	Behavior	ported
 
@@ -504,7 +504,7 @@ StancesBehavior	Behavior	ported
 
 StatusBitsUpgrade	Behavior	ported
 
-StatusBitsUpgradeIfEldestKindof	Behavior	missing
+StatusBitsUpgradeIfEldestKindof	Behavior	ported
 
 StealthDetectorUpdate	Behavior	ported
 

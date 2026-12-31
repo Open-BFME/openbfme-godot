@@ -46,7 +46,7 @@ std::vector<std::string> SpellStops::lines()
 		"JUST_BUILT, the health, onEnslave, the dispositions and their forces, ContainInsideSourceObject, VeterancyLevel, InheritScriptingName, the secondary "
 		"position's move and facing, MoveUsesStrafeUpdate); not run (counted, noted once each as '[S-530] ObjectCreationList: not run: ...'): the other nugget kinds, PutInContainer, "
 		"ClearRemovables, TREE / SHRUB / OPTIMIZED_PROP templates, WaypointSpawnPoints, OffsetInLocalSpace, StartingBusyTime, InvulnerableTime, "
-		"the FloatUpdate / SpawnedModelConditionCreate dispositions; OCLSpecialPower runs CREATE_AT_EDGE_NEAR_SOURCE, CREATE_AT_EDGE_NEAR_TARGET, "
+		"the FloatUpdate disposition; OCLSpecialPower runs CREATE_AT_EDGE_NEAR_SOURCE, CREATE_AT_EDGE_NEAR_TARGET, "
 		"CREATE_AT_EDGE_NEAR_TARGET_AND_MOVE_TO_LOCATION, CREATE_AT_LOCATION, USE_OWNER_OBJECT, CREATE_ABOVE_LOCATION, CREATE_AT_EDGE_FARTHEST_FROM_TARGET, "
 		"USE_SECONDARY_OBJECT_LOCATION and UpgradeName; case 4 / 8 secondary positions and army spawn points (7) are counted",
 		"[S-531] casting: the ActionManager test (RW 0x82DFB7) keeps only the module / percent-ready / requirements parts (unit cost, range, terrain, shroud and forbidden objects "
