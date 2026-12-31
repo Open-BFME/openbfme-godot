@@ -1108,12 +1108,7 @@ void InGameHud::updateRadiusCursor()
 	}
 	auto verdictAt = [&](const Coord3D &where) {
 		if (spell) return m_spellBar.targetVerdict(logic, where);
-		bool unported = false;
-		if (ActionManager::canDoSpecialPowerAtLocation(*source, where, power, command->m_options, &unported))
-		{
-			return InGameSpellBookModel::Target::VALID;
-		}
-		return unported ? InGameSpellBookModel::Target::UNPORTED : InGameSpellBookModel::Target::INVALID;
+		return ActionManager::canDoSpecialPowerAtLocation(*source, where, power, command->m_options) ? InGameSpellBookModel::Target::VALID : InGameSpellBookModel::Target::INVALID;
 	};
 	auto pickAndVerdict = [&](bool &outHit, Coord3D &outAt, InGameSpellBookModel::Target &outVerdict) {
 		Coord3D origin{}, dir{};
@@ -1188,11 +1183,6 @@ void InGameHud::updateRadiusCursor()
 			at = w;
 			valid = verdict != InGameSpellBookModel::Target::INVALID;
 			hinted = true;
-			if (verdict == InGameSpellBookModel::Target::UNPORTED && m_cursorStopPowers.insert(power->getName()).second)
-			{
-				m_cursorStops.push_back("[S-4641] the location test of " + power->getName()
-					+ " is not ported (S-1874): its radius cursor shows valid where the generic tests pass and the click casts there");
-			}
 		}
 	}
 	// RW 0x6A077A: the radius belongs to the command's source object: the
@@ -1728,10 +1718,6 @@ std::vector<std::string> InGameHud::stops() const
 	out.push_back("[S-5032] placement ghost decal shadows (lane OWNERFIX-2): the ghost draws its model state's SHADOW_ALPHA_DECAL / SHADOW_ADDITIVE_DECAL "
 				  "(a well's / statue's area of effect) with the selection decals (lane PLACEDECAL-1) at ShadowOpacityPeak; an additive one is added (lane ECOCIRCLE-2); the "
 				  "_DYNAMIC types' opacity fade, addShadow's LOD gate and every other drawable's decal shadow are not ported (S-3304)");
-	for (const std::string &l : m_cursorStops)
-	{
-		out.push_back(l);
-	}
 	out.push_back(InGameUI::scriptInputStopLine()); // lane OWNERFIX-1
 	out.push_back("[S-3301] drag selection (lane PLAY-3): a left drag with Ctrl held at the press is RotWK's point-list selection (InGameUI + 0x924, RW 0x83CA72; "
 				  "points RW 0x6A091A, polyline RW 0x48ED1B, selection RW 0x6A0A5E), not ported: it draws and selects the plain box");
