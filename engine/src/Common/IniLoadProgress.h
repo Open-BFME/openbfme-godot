@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0.
 #pragma once
 
+#include <cstddef>
 #include <functional>
 #include <utility>
 
@@ -15,6 +16,15 @@ public:
 	IniLoadProgress(const IniLoadProgress &) = delete;
 	IniLoadProgress &operator=(const IniLoadProgress &) = delete;
 
+	// Count complete files independently of redraw callbacks. A later reset
+	// on the same mount can use the base load's actual file count as its weight.
+	static std::size_t completedFiles() { return files; }
+	static void fileLoaded()
+	{
+		++files;
+		update();
+	}
+
 	static bool active() { return current != nullptr; }
 
 	static void update()
@@ -28,6 +38,7 @@ public:
 	}
 
 private:
+	inline static thread_local std::size_t files = 0;
 	inline static thread_local IniLoadProgress *current = nullptr;
 	std::function<void()> m_callback;
 	IniLoadProgress *m_previous;

@@ -564,6 +564,7 @@ public:
 	// lane VISUAL-2 (scripts and proof captures): the trees that sway (by sway type), the sway's breeze version and the current SwayOffsets 1 .. 10
 	Dictionary get_tree_sway() const;
 	// the load report; RENDER-1 adds streak_errors (W3DStreakDraw textures that failed to load while drawing: also in errors, ok false)
+	int rules_reset_progress() const;
 	Dictionary get_report() const;
 	// lane QA-1: the live game's report now (the load report is taken once): { ok, frame, errors, stops, stop_hits: { text: count } (GameLogic::noteStop),
 	// unported_modules: { module: objects } }
@@ -863,12 +864,12 @@ private:
 	Array m_commandErrors;
 	void clear_scene(const Callable &restartFrame = Callable());
 	using LoadWork = std::function<void(size_t, size_t)>;
-	void build_static_layer(const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops, const LoadWork &work);
+	void build_static_layer(W3DInstancer *staticInst, const Ref<RetailFileSystem> &fs, Dictionary &report, Array &errors, Array &stops, const LoadWork &work);
 	// Lane PERF-4 (owner report 2026-11-10): every player's units / buildings, their player-coloured variants and the map's neutral
 	// objects, plus GameData's move hint, are built during the load, so the first one of each does not pay the W3D / texture /
 	// material cost in the middle of a game. The models stay in `m_dynamicModels` with no instance (nothing is drawn). The placement
 	// cursor is the ghost renderer's own cache and is not built here.
-	void prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, const LoadWork &work);
+	void prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, const LoadWork &work, bool warmView);
 	// lane PERF-4: the models the load pass did not build (the other model-condition states of the present factions
 	// and the map, i.e. upgrades, rubble, damage variants) are built one per wave while the game runs. A wave never
 	// starts on a busy main frame; the next one waits longer after an expensive model.
