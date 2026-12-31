@@ -10,11 +10,13 @@
 #include "Common/StateHash.h"
 #include "Common/Thing/ModuleFactory.h"
 #include "GameLogic/AI/AICommands.h"
+#include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/AI/AIGroup.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/GameLogicDispatch.h"
 #include "GameLogic/GameMessage.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Module/HordeContain.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
@@ -190,6 +192,19 @@ UpdateSleepTime StancesBehavior::update()
 	return UPDATE_SLEEP_FOREVER;
 }
 
+// Enhanced-only: changing how a ground melee horde approaches a building
+// preserves the player's assault or attack-move, including the march before contact.
+static bool keepAssaultOrder(Object &horde, AIUpdateInterface &ai)
+{
+	if (!horde.logic().uber() || !horde.isKindOf((unsigned)CombatNames::kinds().meleeHorde) ||
+		AIWorld::objectLayer(horde) != LAYER_GROUND) return false;
+	if (!ai.isAttacking()) return ai.attackMoveActive();
+	if (ai.lastCommandSource() != CMD_FROM_PLAYER && !ai.attackMoveActive()) return false;
+	const Object *target = ai.currentVictim();
+	return target && target->isKindOf((unsigned)CombatNames::kinds().structure) && horde.getRelationship(*target) == ENEMIES &&
+		AIWorld::objectLayer(*target) == LAYER_GROUND;
+}
+
 // RW 0x8620DD
 bool StancesBehavior::setStance(StanceType stance, const char *site)
 {
@@ -209,7 +224,7 @@ bool StancesBehavior::setStance(StanceType stance, const char *site)
 	// lane MODS-3: patch-202.hold-ground-keeps-move (Patch 2.02 9.8.6's .stancem at 0xF34000, jumped to from RW 0x862161): the idle order only when the
 	// AI is not waiting for a path (byte AI + 0x3B1 == 0) and is idle (AI slot 0x1B8); a unit that walks keeps its move ("Hold Ground Stance no
 	// longer stops units", 2.02 Patch Notes.txt). Retail idles it always.
-	if (stance == STANCE_HOLD_GROUND && ai &&
+	if (stance == STANCE_HOLD_GROUND && ai && (!horde || !keepAssaultOrder(obj, *ai)) &&
 		(!ModEngineFeatures::has(ModEngineFeature::Patch202HoldGroundKeepsMove) || (!ai->mover().isWaitingForPath() && ai->isIdle())))
 	{
 		ai->aiIdle(CMD_FROM_PLAYER); // RW 0x86216B: AI + 0x20, RW 0x5E821A(0)

@@ -199,8 +199,12 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// pin: the same change after its review (a horde's member keeps clear of the whole body of a troll or a siege engine, a way around stays on the map, a hull that
 		// backs up is limited to its speed; Enhanced only) moves it: Dark Dunedain hits 15 -> 0, Dark Ranger hits 80 -> 0, banner carrier hits 48 -> 40, wolf rider hits
 		// 498 -> 378, full sling hits 4 -> 5, the last sling hit is a 50 that takes 42 (906). Measured on main 29e4c909 + the change
-		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 40 }, { "AngmarTrollSling dealt 1350 taken 1350", 5 },
-			{ "AngmarTrollSling dealt 50 taken 42", 1 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 378 } };
+		// pin: Enhanced formation steering and melee approaches change who reaches the undefended citadels.
+		// With #717 member movement restored in isolation, neither ranged unit landed a hit and riders landed 605.
+		// With the new movement both ranged units contribute and the last sling takes the remaining 195.
+		const std::map<std::string, int> expected = { { "AngmarDarkDunedain dealt 20 taken 20", 28 }, { "AngmarDarkRanger dealt 5 taken 5", 45 },
+			{ "AngmarThrallMasterWolfBanner dealt 2 taken 2", 40 }, { "AngmarTrollSling dealt 1350 taken 1350", 5 },
+			{ "AngmarTrollSling dealt 1350 taken 195", 1 }, { "AngmarTrollSling dealt 50 taken 50", 6 }, { "AngmarWolfRider dealt 5 taken 5", 482 } };
 		CHECK(kinds == expected);
 	};
 	if (!saved)

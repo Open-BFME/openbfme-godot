@@ -18,6 +18,7 @@
 // the logic RNG call site of the idle cycle (its file / line is not read).
 
 #include "GameLogic/Module/HordeAIUpdate.h"
+#include "GameLogic/Module/StancesBehavior.h"
 
 #include "Common/GameCommon.h"
 #include "Common/Player.h"
@@ -43,11 +44,14 @@
 #include "GameLogic/Object/Contain/HordeContainCore.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/SimMath.h"
 #include "GameLogic/System/InvisibilityManager.h"
 #include "GameLogic/Weapon.h"
 
 #include <algorithm>
+#include <memory>
+#include <vector>
 
 namespace
 {
@@ -1066,6 +1070,30 @@ std::vector<Object *> HordeAIUpdate::membersOf() const
 	return aliveMembers(*getObject());
 }
 
+namespace
+{
+// Enhanced-only: the battalion owns the stance. Do not infer it from
+// individual swordsmen or from another battalion attacking the same target.
+// Preserve the existing joint assault for units without a stance module.
+enum class BuildingApproach { Joint, Wrap, Nearest, Hold };
+
+BuildingApproach buildingApproach(Object &horde)
+{
+	const auto *stances = StancesBehavior::of(horde);
+	if (!stances) return BuildingApproach::Joint;
+	switch (stances->getStance())
+	{
+	case STANCE_AGGRESSIVE: return BuildingApproach::Wrap;
+	case STANCE_HOLD_GROUND:
+	case STANCE_HOLD_GROUND_MOVING: return BuildingApproach::Hold;
+	default: return BuildingApproach::Nearest;
+	}
+}
+
+struct AssaultFront;
+}
+static bool jointAssault(Object &horde, Object &target, float outer, AssaultFront *front = nullptr);
+
 // RW 0x98FA8E
 bool HordeAIUpdate::isMeleeTargetReady(Object &targetIn)
 {
@@ -1093,6 +1121,22 @@ bool HordeAIUpdate::isMeleeTargetReady(Object &targetIn)
 	if (reach < 0.1f)
 	{
 		reach = 0.1f;
+	}
+	// Enhanced-only: let the files fan out before multiple leaders reach
+	// the same wall. This changes the approach, never a soldier's reach.
+	if (structure && horde->logic().uber() && world().mapReady() && isAttacking() &&
+		AIWorld::objectLayer(t) == LAYER_GROUND && AIWorld::objectLayer(*horde) == LAYER_GROUND)
+	{
+		const auto *hc = hordeContainOf(*horde);
+		const auto *data = hc ? hc->meleeBehaviorData() : nullptr;
+		if (data && data->m_kind == MeleeBehaviorModuleData::AMOEBA)
+		{
+			const float outer = data->m_outerRangeBuildings;
+			const bool ordered = (attackMoveActive() || lastCommandSource() == CMD_FROM_PLAYER) && horde->getRelationship(t) == ENEMIES;
+			const auto approach = ordered ? buildingApproach(*horde) : BuildingApproach::Nearest;
+			const float start = SimMath::mulf32(outer, approach == BuildingApproach::Nearest ? 0.5f : 0.75f);
+			if (edge >= reach && edge < start && (approach == BuildingApproach::Wrap || jointAssault(*horde, t, outer))) reach = start;
+		}
 	}
 	const bool close = SimMath::mulf32(edge, edge) < SimMath::mulf32(reach, reach);
 	// RW 0x98FA8E (read with Ghidra): the members in contain order; the first decisive one answers. A member that is not attacking (AI slot 0x1BC = the state's
@@ -1133,6 +1177,534 @@ bool HordeAIUpdate::isMeleeTargetReady(Object &targetIn)
 	return ready;
 }
 
+enum class RankStep { Battalion, Assault, Ahead };
+
+// Enhanced-only: two-cell infantry footprints may share their outer
+// reservation during a joint assault. Treat allies approaching the same
+// target as transient only for distant route planning. Never step onto
+// their reserved centre. Keep the normal model clearance for infantry.
+// Keep a full centre cell and check the actual distance to the other body.
+static bool closeRanks(Object &m, Pathfinder &pf, const Pathfinder::CrowdStepContext &crowd, const Coord3D &p, RankStep mode = RankStep::Battalion)
+{
+	if (!m.getContainedBy() || crowd.above != 1 || crowd.below != 1) return false;
+	const ICoord2D cell = Pathfinder::worldToCellUnclamped(&p, false);
+	for (int i = cell.x - 1; i <= cell.x; ++i)
+	{
+		for (int j = cell.y - 1; j <= cell.y; ++j)
+		{
+			const auto *c = pf.getCell(LAYER_GROUND, i, j);
+			if (!c || !pf.validMovementPosition(crowd.mv, c)) return false;
+			for (auto *node = c->occupants(OCC_GROUND_GOAL); node; node = node->next)
+			{
+				if (node->owner == crowd.self) continue;
+				const auto *other = m.logic().findObjectByID((ObjectID)node->owner);
+				if (!other || !other->getContainedBy()) return false;
+				if (other->getContainedBy() != m.getContainedBy())
+				{
+					const auto *leader = m.getContainedBy()->getAIUpdateInterface();
+					const auto *peer = other->getContainedBy()->getAIUpdateInterface();
+					if (mode == RankStep::Battalion || !leader || !peer || !leader->currentVictimId() || peer->currentVictimId() != leader->currentVictimId() ||
+						m.getRelationship(*other) != ALLIES) return false;
+				}
+				if (mode == RankStep::Ahead && other->getAIUpdateInterface() && !other->getAIUpdateInterface()->isAttacking()) continue;
+				if (i == cell.x && j == cell.y) return false;
+				const auto &at = *other->getPosition();
+				const float distance = SimMath::sumSquares2(SimMath::subf32(p.x, at.x), SimMath::subf32(p.y, at.y));
+				const auto *a = m.getAIUpdateInterface(), *b = other->getAIUpdateInterface();
+				if (!a || !b) return false;
+				const float radii = SimMath::addf32(a->adapter().getGeometry().majorRadius, b->adapter().getGeometry().majorRadius);
+				const float gap = SimMath::mulf32(radii, mode == RankStep::Battalion ? 0.75f : 0.56f);
+				if (distance < SimMath::mulf32(gap, gap)) return false;
+			}
+		}
+	}
+	return true;
+}
+
+namespace
+{
+// Enhanced-only: take a shared bearing from the attacking leaders to the
+// building. Outer files aim beyond the centre while the middle closes on
+// the near wall. With no clear direction of approach, use the closest gaps.
+struct AssaultFront
+{
+	Coord3D centre{};
+	float x = 0.0f, y = 0.0f, offset = 0.0f;
+	int count = 0;
+	bool active = false;
+	bool hold = false;
+	bool wrap = false;
+	bool screened = false;
+	bool recover = false;
+
+	static const Coord3D &origin(const Object &leader)
+	{
+		const auto *ai = dynamic_cast<const HordeAIUpdate *>(leader.getAIUpdateInterface());
+		return ai && ai->hasBuildingApproach() ? ai->buildingApproachOrigin() : *leader.getPosition();
+	}
+
+	void add(const Object &leader)
+	{
+		const auto &from = hold ? origin(leader) : *leader.getPosition();
+		const float dx = SimMath::subf32(centre.x, from.x), dy = SimMath::subf32(centre.y, from.y);
+		// Opposite approaches do not share a front.
+		if (hold && count && SimMath::addf32(SimMath::mulf32(x, dx), SimMath::mulf32(y, dy)) <= 0.0f) return;
+		x = SimMath::addf32(x, dx);
+		y = SimMath::addf32(y, dy);
+		++count;
+	}
+
+	void plan(float size, const Object &target, const Object &horde)
+	{
+		if (!hold && !wrap && count < 2) return;
+		float length = SimMath::length2d(x, y);
+		const float threshold = SimMath::mulf32(SimMath::mulf32(size, 0.35f), SimMath::sseFromInt32(count));
+		if (wrap)
+		{
+			const auto &from = origin(horde);
+			const float dx = SimMath::subf32(centre.x, from.x), dy = SimMath::subf32(centre.y, from.y);
+			if (count == 1 || length <= threshold || SimMath::addf32(SimMath::mulf32(x, dx), SimMath::mulf32(y, dy)) <= 0.0f)
+			{
+				x = dx;
+				y = dy;
+				length = SimMath::length2d(x, y);
+			}
+		}
+		if (length == 0.0f || (!hold && !wrap && length <= threshold))
+		{
+			hold = false;
+			return;
+		}
+		x = SimMath::divf32(x, length);
+		y = SimMath::divf32(y, length);
+		// The same half-radius marks the centre lane on each side
+		// and the start of the far striking zone along the approach.
+		offset = SimMath::mulf32(size, 0.5f);
+		if (hold && CombatQueries::isBox(target))
+		{
+			// A narrow building may offer no legal contact at half its diagonal.
+			const auto &shape = CombatQueries::geometry(target);
+			offset = std::min(offset, std::min(shape.majorRadius, shape.minorRadius));
+		}
+		active = !hold;
+	}
+
+	float along(const Coord3D &p) const
+	{
+		return SimMath::addf32(SimMath::mulf32(x, SimMath::subf32(p.x, centre.x)), SimMath::mulf32(y, SimMath::subf32(p.y, centre.y)));
+	}
+
+	// Keep the last step as well as the planned route on the approach side.
+	bool permits(const Coord3D &p) const
+	{
+		return !hold || along(p) <= -kCellStep;
+	}
+
+	float lateral(const Coord3D &p) const
+	{
+		return SimMath::subf32(SimMath::mulf32(x, SimMath::subf32(p.y, centre.y)), SimMath::mulf32(y, SimMath::subf32(p.x, centre.x)));
+	}
+
+	bool outside(const Coord3D &p) const
+	{
+		if (!active || along(p) >= offset) return false;
+		// Behind a defensive line even the centre files need to clear it.
+		// Let them take the first free opening once they reach the corner.
+		if (screened) return along(p) < -offset;
+		return absF(lateral(p)) >= offset;
+	}
+};
+} // namespace
+
+static bool jointAssault(Object &horde, Object &target, float outer, AssaultFront *front)
+{
+	const float size = CombatQueries::boundingCircleRadius(target);
+	const float radius = SimMath::addf32(size, SimMath::mulf32(2.0f, outer));
+	if (front)
+	{
+		front->centre = *target.getPosition();
+		front->add(horde);
+	}
+	bool joint = false;
+	for (const PartitionHit &hit : horde.logic().partition().formationNeighbors(*target.getPosition(), radius, PartitionManager::FormationKind::Leaders, &horde))
+	{
+		const Object &other = *hit.object;
+		const auto *ai = other.getAIUpdateInterface();
+		if (!ai || ai->currentVictimId() != target.getID() || !ai->isAttacking() || other.isEffectivelyDead() ||
+			horde.getRelationship(other) != ALLIES) continue;
+		if (!front) return true;
+		joint = true;
+		if (!other.isKindOf((unsigned)CombatNames::kinds().meleeHorde) || AIWorld::objectLayer(other) != LAYER_GROUND) continue;
+		// A wrapping battalion must not pull defensive ranks behind it.
+		if (front->hold && buildingApproach(*hit.object) != BuildingApproach::Hold) continue;
+		if (front->wrap && buildingApproach(*hit.object) == BuildingApproach::Hold)
+		{
+			const float lead = SimMath::subf32(front->along(*other.getPosition()), front->along(*horde.getPosition()));
+			if (front->along(AssaultFront::origin(other)) < 0.0f &&
+				edgeDistance(horde, target) > 0.0f &&
+				lead > SimMath::mulf32(SimMath::mulf32(size, 0.5f), SimMath::length2d(front->x, front->y))) front->screened = true;
+		}
+		front->add(other);
+	}
+	if (front) front->plan(size, target, horde);
+	return joint;
+}
+
+namespace
+{
+// Plan from free striking positions. Each soldier still checks the actual
+// step against current reservations, and amoebaReach controls weapon range.
+struct AssaultField
+{
+	static constexpr int radius = 24, width = 2 * radius + 1;
+	static constexpr int blocked = -2, unseen = -1;
+	int cost[width][width];
+	// Each reachable cell inherits the index of a free striking position.
+	// Only this update's earlier choices contribute to its cost.
+	unsigned short goal[width][width];
+	int claimed[width * width] = {};
+	std::unique_ptr<AssaultField> alternate;
+	ICoord2D origin;
+	bool mobile = false;
+	const ThingTemplate *kind = nullptr;
+	const WeaponTemplate *weapon = nullptr;
+	PathfindMovement movement;
+
+	bool matches(const Object &m, const WeaponTemplate *w, const PathfindMovement &mv) const
+	{
+		return kind == m.getTemplate() && weapon == w && movement.surf == mv.surf && movement.b4 == mv.b4 &&
+			movement.b5 == mv.b5 && movement.i8 == mv.i8 && movement.bC == mv.bC;
+	}
+
+	void build(Object &m, Object &target, const WeaponTemplate *w, Pathfinder &pf, const Pathfinder::CrowdStepContext &crowd,
+		const std::vector<Object *> &defenders, const AssaultFront &front)
+	{
+		mobile = isHordeObject(target);
+		kind = m.getTemplate();
+		weapon = w;
+		movement = crowd.mv;
+		const Coord3D &at = *target.getPosition();
+		origin = Pathfinder::worldToCellUnclamped(&at, false);
+		origin.x -= radius;
+		origin.y -= radius;
+		ICoord2D queue[width * width];
+		int count = 0;
+		ObjectWeapons *weapons = m.getWeapons();
+		const auto position = [&](int x, int y) {
+			return Coord3D{SimMath::sseFromInt32((origin.x + x) * 10), SimMath::sseFromInt32((origin.y + y) * 10), m.getPosition()->z};
+		};
+		for (int x = 0; x < width; ++x)
+		{
+			for (int y = 0; y < width; ++y)
+				cost[x][y] = front.permits(position(x, y)) &&
+					closeRanks(m, pf, crowd, position(x, y), RankStep::Ahead) ? unseen : blocked;
+		}
+
+		// Enhanced-only: a horde's centre has no weapon target. Seed from
+		// the living soldiers' footprints instead. Limit the expensive weapon
+		// checks to their reach boxes and enqueue each striking cell once.
+		const float range = weapons->currentAttackRangeNoTarget();
+		const auto seed = [&](Object &victim) {
+			const auto &where = *victim.getPosition();
+			const float reach = SimMath::addf32(CombatQueries::boundingCircleRadius(victim), range);
+			// Two footprint cells, outer ring and cell rounding.
+			const float margin = SimMath::addf32(reach, 40.0f);
+			const int extent = SimMath::fistp32(SimMath::mulf32(margin, 0.1f)) + 1;
+			const auto centre = Pathfinder::worldToCellUnclamped(&where, false);
+			const int cx = centre.x - origin.x, cy = centre.y - origin.y;
+			for (int x = std::max(0, cx - extent); x <= std::min(width - 1, cx + extent); ++x)
+			{
+				for (int y = std::max(0, cy - extent); y <= std::min(width - 1, cy + extent); ++y)
+				{
+					if (cost[x][y] != unseen) continue;
+					const Coord3D p = position(x, y);
+					if (absF(SimMath::subf32(p.x, where.x)) > margin || absF(SimMath::subf32(p.y, where.y)) > margin) continue;
+					if (front.hold && front.along(p) > -front.offset) continue;
+					if (!weapons->isWithinAttackRangeFrom(p, &victim, where, 0.0f, true) || !closeRanks(m, pf, crowd, p, RankStep::Assault)) continue;
+					cost[x][y] = 0;
+					goal[x][y] = static_cast<unsigned short>(x * width + y);
+					queue[count++] = {x, y};
+				}
+			}
+		};
+		if (mobile)
+		{
+			for (Object *enemy : defenders)
+			{
+				if (enemy->isInWorld() && CombatQueries::isAlive(*enemy) && AIWorld::objectLayer(*enemy) == LAYER_GROUND &&
+					m.getRelationship(*enemy) == ENEMIES && !InvisibilityManager::isStealthedAndUndetected(*enemy, m.getControllingPlayer()))
+					seed(*enemy);
+			}
+		}
+		else seed(target);
+		// The first entries in the queue are still the legal striking cells
+		// after the flood. Reuse them and the terrain checks for the far side.
+		flood(queue, count);
+		if (front.recover)
+		{
+			// A late change to Hold can leave idle files past the corners.
+			// Route them back to open ground on the approach side, even if
+			// every striking position is taken. Never feed these routes to
+			// near-side reserves or soldiers already swinging.
+			alternate = std::make_unique<AssaultField>();
+			alternate->origin = origin;
+			int exits = 0;
+			for (int x = 0; x < width; ++x)
+			{
+				for (int y = 0; y < width; ++y)
+				{
+					const auto p = position(x, y);
+					if (!front.permits(p))
+						alternate->cost[x][y] = closeRanks(m, pf, crowd, p, RankStep::Ahead) ? unseen : blocked;
+					else if (cost[x][y] == blocked)
+						alternate->cost[x][y] = blocked;
+					else
+					{
+						alternate->cost[x][y] = 0;
+						alternate->goal[x][y] = static_cast<unsigned short>(x * width + y);
+						queue[exits++] = {x, y};
+					}
+				}
+			}
+			alternate->flood(queue, exits);
+			return;
+		}
+		if (!front.active) return;
+		int usable = 0;
+		for (int i = 0; i < count; ++i)
+		{
+			const auto v = queue[i];
+			if (front.along(position(v.x, v.y)) >= front.offset) queue[usable++] = v;
+		}
+		if (!usable) return;
+		alternate = std::make_unique<AssaultField>();
+		alternate->origin = origin;
+		for (int x = 0; x < width; ++x)
+			for (int y = 0; y < width; ++y)
+				alternate->cost[x][y] = cost[x][y] == blocked ? blocked : unseen;
+		for (int i = 0; i < usable; ++i)
+		{
+			const auto &v = queue[i];
+			alternate->goal[v.x][v.y] = goal[v.x][v.y];
+			alternate->cost[v.x][v.y] = 0;
+		}
+		alternate->flood(queue, usable);
+	}
+
+	void flood(ICoord2D *queue, int count)
+	{
+		for (int i = 0; i < count; ++i)
+		{
+			const auto &v = queue[i];
+			for (int x = std::max(0, v.x - 1); x <= std::min(v.x + 1, width - 1); ++x)
+			{
+				for (int y = std::max(0, v.y - 1); y <= std::min(v.y + 1, width - 1); ++y)
+				{
+					if (cost[x][y] != unseen) continue;
+					cost[x][y] = cost[v.x][v.y] + 1;
+					goal[x][y] = goal[v.x][v.y];
+					queue[count++] = {x, y};
+				}
+			}
+		}
+	}
+
+	bool covers(const ICoord2D &cell) const
+	{
+		return std::abs(cell.x - origin.x - radius) < radius && std::abs(cell.y - origin.y - radius) < radius;
+	}
+
+	int distance(int x, int y) const
+	{
+		x -= origin.x;
+		y -= origin.y;
+		return x < 0 || y < 0 || x >= width || y >= width ? blocked : cost[x][y];
+	}
+
+	// A model can start inside another battalion's reservation. The
+	// blocked marker is not a distance. Count the first reachable ring,
+	// including a short step out of the occupied footprint.
+	int approachDistance(const ICoord2D &p, ICoord2D &exit) const
+	{
+		const int here = distance(p.x, p.y);
+		if (here != blocked) return here;
+		for (int ring = 1; ring <= 3; ++ring)
+		{
+			int nearest = unseen;
+			for (int x = -ring; x <= ring; ++x)
+				for (int y = -ring; y <= ring; ++y)
+				{
+					if (std::max(std::abs(x), std::abs(y)) != ring) continue;
+					const int d = distance(p.x + x, p.y + y);
+					if (d < 0 || (nearest != unseen && nearest <= d + ring)) continue;
+					nearest = d + ring;
+					if (ring > 1) exit = {x, y};
+				}
+			if (nearest != unseen) return ring == 1 ? here : nearest;
+		}
+		return unseen;
+	}
+
+	bool leaveFootprint(Object &m, AIUpdateInterface &ai, Pathfinder &pf, const Pathfinder::CrowdStepContext &crowd,
+		const AssaultFront &front, const ICoord2D &exit, Coord3D &bestPos, ICoord2D &delta) const
+	{
+		const auto &start = *m.getPosition();
+		int best = exit.x * exit.x + exit.y * exit.y;
+		bool found = false;
+		for (int x = -1; x <= 1; ++x)
+			for (int y = -1; y <= 1; ++y)
+			{
+				const int dx = exit.x - x, dy = exit.y - y;
+				if (dx * dx + dy * dy >= best) continue;
+				const Coord3D p{SimMath::addf32(start.x, SimMath::sseFromInt32(x * 10)),
+					SimMath::addf32(start.y, SimMath::sseFromInt32(y * 10)), start.z};
+				if (!front.permits(p) || !pf.crowdingAllowsStep(crowd, ai.adapter(), p) || !ai.mover().stepValid(start, p)) continue;
+				best = dx * dx + dy * dy;
+				bestPos = p;
+				delta = {x, y};
+				found = true;
+			}
+		return found;
+	}
+
+	bool step(Object &m, AIUpdateInterface &ai, Pathfinder &pf, const Pathfinder::CrowdStepContext &crowd, const ICoord2D &cell,
+		const int history[][2], int size, Coord3D &bestPos, ICoord2D &delta, const AssaultFront *screen = nullptr)
+	{
+		const Coord3D &start = *m.getPosition();
+		const auto &here = crowd.here;
+		const int prev = distance(here.x, here.y);
+		// A friendly line ahead can fill the wall long before our rear
+		// files arrive. Prefer the outside shoulder within two building
+		// radii. This bias is less than one step and cannot open a blocked cell.
+		const float side = screen ? screen->lateral(start) : 0.0f;
+		const bool peel = screen && screen->along(start) < -screen->offset &&
+			absF(side) < SimMath::mulf32(screen->offset, 4.0f);
+		const float *face = m.getBasis();
+		int best = width * width * 128;
+		bool found = false;
+		for (int dx = -1; dx <= 1; ++dx)
+		{
+			for (int dy = -1; dy <= 1; ++dy)
+			{
+				if (!dx && !dy) continue;
+				const int value = distance(here.x + dx, here.y + dy);
+				if (value < 0 || (prev > 0 && value > prev)) continue;
+				// Keep heading on equal routes. Let a file sidestep around a
+				// moving line. At a stationary wall prefer forward passes to
+				// avoid undoing a sideways hop when the field is rebuilt.
+				const float tx = SimMath::sseFromInt32(dx), ty = SimMath::sseFromInt32(dy);
+				const float ahead = SimMath::addf32(SimMath::mulf32(tx, face[0]), SimMath::mulf32(ty, face[3]));
+				const float align = dx && dy ? SimMath::mulf32(ahead, 0.70710677f) : ahead;
+				if (prev > 0 && value == prev && align < (mobile ? -0.1f : 0.45f)) continue;
+				// One step costs 128. Prefer another gap over queuing behind a
+				// file, but keep the only available route through a narrow gate.
+				const int seat = goal[here.x + dx - origin.x][here.y + dy - origin.y];
+				const int turn = 64 - SimMath::fistp32(SimMath::mulf32(align, 60.0f));
+				// A gap on a moving line can close before a second soldier
+				// arrives. Accept a one-cell detour to reach a different file.
+				const int queueCost = mobile ? 176 : 96;
+				int score = value * 128 + queueCost * claimed[seat] + turn;
+				if (peel)
+				{
+					const float across = SimMath::subf32(SimMath::mulf32(screen->x, ty), SimMath::mulf32(screen->y, tx));
+					const float out = side < 0.0f ? -across : across;
+					score -= SimMath::fistp32(SimMath::mulf32(out, 80.0f));
+				}
+				if (score >= best) continue;
+				bool repeated = false;
+				for (int k = 0; k < size; ++k)
+					if (cell.x + dx == history[k][0] && cell.y + dy == history[k][1]) repeated = true;
+				if (repeated) continue;
+				const Coord3D p{ SimMath::addf32(start.x, SimMath::sseFromInt32(dx * 10)), SimMath::addf32(start.y, SimMath::sseFromInt32(dy * 10)), start.z };
+				if (!pf.crowdingAllowsStep(crowd, ai.adapter(), p) && !closeRanks(m, pf, crowd, p, RankStep::Assault)) continue;
+				best = score;
+				bestPos = p;
+				// Round a forward turn inside the selected cell. Never shorten
+				// the final step into range or cut through an occupied corner.
+				if (value > 0 && align > 0.0f && align < 0.98f)
+				{
+					const float carry = SimMath::mulf32(0.4f, dx && dy ? 14.1421356f : kCellStep);
+					const auto advance = [&](float at, float dir, float facing) {
+						return SimMath::addf32(at, SimMath::addf32(SimMath::mulf32(dir, 6.0f), SimMath::mulf32(facing, carry)));
+					};
+					const Coord3D eased{advance(start.x, tx, face[0]), advance(start.y, ty, face[3]), start.z};
+					const auto next = Pathfinder::worldToCellUnclamped(&eased, false);
+					if (next.x == here.x + dx && next.y == here.y + dy &&
+						(pf.crowdingAllowsStep(crowd, ai.adapter(), eased) || closeRanks(m, pf, crowd, eased, RankStep::Assault)))
+						bestPos = eased;
+				}
+				delta = {dx, dy};
+				found = true;
+			}
+		}
+		if (found) ++claimed[goal[here.x + delta.x - origin.x][here.y + delta.y - origin.y]];
+		return found;
+	}
+};
+} // namespace
+
+// Enhanced-only: spread melee soldiers around the reachable perimeter of a
+// structure when working alone or beyond the shared field.
+// Search in increasing step count, breaking ties by displacement and then
+// fixed cell order. Each cell is visited once. Only reserve the first step,
+// so the next soldier sees it and a moving guard can change the route.
+static bool nextAttackStep(Object &member, Object &target, AIUpdateInterface &ai, Pathfinder &pf, const Pathfinder::CrowdStepContext &crowd,
+	const Coord3D &center, float outer, Coord3D &next, ICoord2D &offset)
+{
+	ObjectWeapons *weapons = member.getWeapons();
+	const Weapon *weapon = weapons ? weapons->currentWeapon() : nullptr;
+	if (!weapon || !weapon->getTemplate() || !weapon->getTemplate()->m_meleeWeapon)
+		return false;
+	const Coord3D &start = *member.getPosition();
+	const auto position = [&](int x, int y) {
+		return Coord3D{ SimMath::addf32(start.x, SimMath::sseFromInt32(x * 10)), SimMath::addf32(start.y, SimMath::sseFromInt32(y * 10)), start.z };
+	};
+	constexpr int limit = 12, width = 2 * limit + 1;
+	struct Node
+	{
+		int x, y, depth, firstX, firstY;
+	};
+	Node queue[width * width];
+	bool seen[width][width] = {};
+	queue[0] = {0, 0, 0, 0, 0};
+	seen[limit][limit] = true;
+	int count = 1, bestDepth = limit + 1, bestDistance = width * width;
+	const float outerSqr = SimMath::mulf32(outer, outer);
+	for (int i = 0; i < count; ++i)
+	{
+		const Node &v = queue[i];
+		if (v.depth >= bestDepth) break;
+		for (int dx = -1; dx <= 1; ++dx)
+		{
+			for (int dy = -1; dy <= 1; ++dy)
+			{
+				const int x = v.x + dx, y = v.y + dy;
+				if (seen[limit + x][limit + y]) continue;
+				seen[limit + x][limit + y] = true;
+				const Coord3D p = position(x, y);
+				const float sx = SimMath::subf32(p.x, center.x), sy = SimMath::subf32(p.y, center.y);
+				if (SimMath::sumSquares3(sx, sy, 0.0f) > outerSqr ||
+					(!pf.crowdingAllowsStep(crowd, ai.adapter(), p) && !closeRanks(member, pf, crowd, p))) continue;
+				const int firstX = v.depth ? v.firstX : x, firstY = v.depth ? v.firstY : y;
+				const int dist = x * x + y * y;
+				if (dist < bestDistance && weapons->isWithinAttackRangeFrom(p, &target, *target.getPosition(), 0.0f, true))
+				{
+					bestDistance = dist;
+					bestDepth = v.depth + 1;
+					offset = {firstX, firstY};
+				}
+				else if (v.depth + 1 < limit && v.depth + 1 < bestDepth)
+				{
+					queue[count++] = {x, y, v.depth + 1, firstX, firstY};
+				}
+			}
+		}
+	}
+	if (bestDepth > limit) return false;
+	next = position(offset.x, offset.y);
+	return true;
+}
+
 static bool aiSlot1B8(Object &m);
 static Object *amoebaReach(Object &m, Object &target);
 static std::vector<Object *> amoebaReachCandidates(Object &target);
@@ -1150,6 +1722,12 @@ void HordeAIUpdate::beginMelee(Object &targetIn)
 	}
 	m_engagedTarget = t.getID();
 	Object *horde = getObject();
+	// Enhanced-only: the leader recentres on its files every update. Retain
+	// the original approach for this engagement, including a late stance change.
+	m_hasBuildingApproach = horde->logic().uber() && (lastCommandSource() == CMD_FROM_PLAYER || attackMoveActive()) &&
+		t.isKindOf((unsigned)CombatNames::kinds().structure) && horde->getRelationship(t) == ENEMIES &&
+		AIWorld::objectLayer(*horde) == LAYER_GROUND && AIWorld::objectLayer(t) == LAYER_GROUND && StancesBehavior::of(*horde);
+	if (m_hasBuildingApproach) m_buildingApproachOrigin = *horde->getPosition();
 	if (HordeContain *hc = hordeContainOf(*horde))
 	{
 		hc->setMeleeEngaged(true);
@@ -1210,6 +1788,7 @@ void HordeAIUpdate::endMelee()
 		return;
 	}
 	m_engagedTarget = 0;
+	m_hasBuildingApproach = false;
 	m_cacheTarget = 0;
 	m_cacheExpiry = 0;
 	m_records.clear();
@@ -1486,6 +2065,49 @@ bool HordeAIUpdate::meleeAlwaysTurns() const
 	return mb && mb->m_kind == MeleeBehaviorModuleData::AMOEBA;
 }
 
+// Enhanced-only: a soldier waiting for a building approach can clear
+// a defender in its way without changing the battalion's target.
+static Object *buildingBlocker(Object &member, Object &target, float outer)
+{
+	using namespace SimMath;
+	auto *weapons = member.getWeapons();
+	auto *weapon = weapons ? weapons->currentWeapon() : nullptr;
+	if (!weapon || !weapon->getTemplate() || !weapon->getTemplate()->m_meleeWeapon ||
+		!member.hasRecordedTransform() || !CombatQueries::isAbleToAttack(member)) return nullptr;
+	const auto &a = member.getPreviousPosition(), &b = member.getRecordedPosition();
+	if (a.x != b.x || a.y != b.y || edgeDistance(member, target) > outer) return nullptr;
+	const auto &here = *member.getPosition();
+	const float dx = subf32(target.getPosition()->x, here.x), dy = subf32(target.getPosition()->y, here.y);
+	const float lengthSqr = sumSquares2(dx, dy);
+	const float own = CombatQueries::boundingCircleRadius(member);
+	const float scan = addf32(weapons->currentAttackRange(), addf32(own, mulf32(2.0f, HordeContain::kMaxMemberRadius)));
+	Object *best = nullptr;
+	float nearest = 0.0f;
+	for (const auto &hit : member.logic().partition().formationNeighbors(here, scan, PartitionManager::FormationKind::Models, &member))
+	{
+		auto &other = *hit.object;
+		const auto *parent = other.getContainedBy();
+		if (!parent || !isHordeObject(*parent) || parent->getContainedBy() ||
+			!CombatQueries::isAttackable(other) || member.getRelationship(other) != ENEMIES ||
+			AIWorld::objectLayer(other) != LAYER_GROUND) continue;
+		const float x = subf32(other.getPosition()->x, here.x), y = subf32(other.getPosition()->y, here.y);
+		const float along = addf32(mulf32(x, dx), mulf32(y, dy));
+		// Only a body intersecting the approach segment qualifies.
+		// Ignore enemies behind this soldier or off to either side.
+		if (along <= 0.0f || along >= lengthSqr) continue;
+		const float cross = subf32(mulf32(x, dy), mulf32(y, dx));
+		const float gap = addf32(own, CombatQueries::boundingCircleRadius(other));
+		if (mulf32(cross, cross) >= mulf32(lengthSqr, mulf32(gap, gap))) continue;
+		const float d = sumSquares2(x, y);
+		if (best && (d > nearest || (d == nearest && other.getID() >= best->getID()))) continue;
+		if (InvisibilityManager::isStealthedAndUndetected(other, member.getControllingPlayer()) ||
+			!weapons->isWithinAttackRange(other) || !weapons->canAttackObject(other, CMD_FROM_AI, false)) continue;
+		best = &other;
+		nearest = d;
+	}
+	return best;
+}
+
 // RW 0x9902A1: the Amoeba per-frame update (read with Ghidra). See the stop line S-588 for what is inference.
 void HordeAIUpdate::meleeTick(Object &targetIn)
 {
@@ -1519,6 +2141,7 @@ void HordeAIUpdate::meleeTick(Object &targetIn)
 		Object *m;
 	};
 	std::vector<Cand> cands;
+	size_t attacking = 0;
 	for (Object *m : membersOf())
 	{
 		AIUpdateInterface *ai = m->getAIUpdateInterface();
@@ -1533,10 +2156,12 @@ void HordeAIUpdate::meleeTick(Object &targetIn)
 			rec.dirty = true;
 			continue;
 		}
-		if (m->testStatus((unsigned)st.isMeleeAttacking) || m->testStatus((unsigned)st.uncontrollablyScared))
+		if (m->testStatus((unsigned)st.isMeleeAttacking))
 		{
+			if (ai->currentVictimId() == target.getID()) ++attacking;
 			continue;
 		}
+		if (m->testStatus((unsigned)st.uncontrollablyScared)) continue;
 		if (!aiSlot1B8(*m)) // AI slot 0x1B8
 		{
 			ai->aiIdle(CMD_FROM_AI);
@@ -1555,7 +2180,41 @@ void HordeAIUpdate::meleeTick(Object &targetIn)
 	const bool newTarget = m_newTarget;
 	m_newTarget = false;
 	const bool structure = target.isKindOf((unsigned)CombatNames::kinds().structure);
-	(void)structure;
+	// Mixed battalions can alternate weapon or movement types in distance
+	// order. Keep each field and its choices for the rest of this update.
+	std::vector<std::unique_ptr<AssaultField>> fields;
+	// Enhanced-only: on an assault, keep unengaged files
+	// moving around the enemy during the usual local search's idle ticks.
+	// Refresh the targets each update. A soldier already swinging keeps
+	// its normal attack state and recovery.
+	const bool directed = logic.uber() && !attackMoveActive() && lastCommandSource() == CMD_FROM_PLAYER &&
+		horde->getRelationship(target) == ENEMIES;
+	const bool surround = directed && !structure && isHordeObject(target);
+	AssaultFront front;
+	const bool ground = (structure || surround) && logic.uber() && world().mapReady() && !cands.empty() &&
+		AIWorld::objectLayer(target) == LAYER_GROUND;
+	const bool building = ground && structure && (directed || (attackMoveActive() && horde->getRelationship(target) == ENEMIES)) &&
+		AIWorld::objectLayer(*horde) == LAYER_GROUND;
+	const auto approach = building ? buildingApproach(*horde) : BuildingApproach::Nearest;
+	front.hold = approach == BuildingApproach::Hold;
+	front.wrap = approach == BuildingApproach::Wrap;
+	const bool inContact = attacking != 0;
+	// Enhanced-only: when at least two soldiers are already attacking
+	// for each reserve, wait for a nearby place instead of repeatedly
+	// reversing toward openings on the other side of a crowded wall.
+	const bool crowded = building && inContact && attacking >= 2 * cands.size();
+	const bool battleReserve = inContact && building && approach == BuildingApproach::Nearest;
+	const bool joint = ground && jointAssault(*horde, target, structure ? amoeba.m_outerRangeBuildings : amoeba.m_outerRange,
+		approach == BuildingApproach::Nearest ? nullptr : &front);
+	if (front.active && std::none_of(cands.begin(), cands.end(), [&](const Cand &c) {
+			return front.outside(*c.m->getPosition());
+		}))
+		front.active = false;
+	if (front.hold)
+		front.recover = std::any_of(cands.begin(), cands.end(), [&](const Cand &c) {
+			return !front.permits(*c.m->getPosition()) && !c.m->getAIUpdateInterface()->isAttacking();
+		});
+	const auto defenders = joint && surround ? aliveMembers(target) : std::vector<Object *>{};
 	for (const Cand &c : cands)
 	{
 		Object *m = c.m;
@@ -1569,15 +2228,36 @@ void HordeAIUpdate::meleeTick(Object &targetIn)
 				++m_stats.idleCycles;
 			}
 		};
-		if (Object *e = amoebaReach(*m, target))
-		{
+		Object *inRange = joint && surround ? amoebaReachAmong(*m, defenders) : amoebaReach(*m, target);
+		const auto engage = [&](Object &victim) {
 			clearIdle();
 			rec.historyCount = 0;
 			rec.dirty = true;
-			if (amoebaAttack(*m, *e))
-			{
-				++m_stats.orders;
-			}
+			if (amoebaAttack(*m, victim)) ++m_stats.orders;
+		};
+		const bool flank = front.outside(*m->getPosition()) && !ai->isAttacking() && ai->adapter().getLayer() == LAYER_GROUND;
+		const bool returning = front.recover && !front.permits(*m->getPosition()) && !ai->isAttacking() &&
+			ai->adapter().getLayer() == LAYER_GROUND;
+		// Recheck the building after a single blow. Only this member
+		// receives a temporary attack order, and only within melee range.
+		const auto clearBlocker = [&]() {
+			if (!building || !directed || inRange || returning || newTarget ||
+				ai->adapter().getLayer() != LAYER_GROUND) return false;
+			Object *guard = buildingBlocker(*m, target, amoeba.m_outerRangeBuildings);
+			if (!guard || !ai->aiAttackObject(guard, CMD_FROM_AI, 1)) return false;
+			ai->setLocomotorGoalNone();
+			clearIdle();
+			rec.historyCount = 0;
+			rec.dirty = true;
+			rec.dest = *m->getPosition();
+			rec.hasDest = true;
+			world().pathfinder().updateGoal(ai->adapter(), &rec.dest, LAYER_GROUND);
+			++m_stats.orders;
+			return true;
+		};
+		if (inRange && !flank && !returning)
+		{
+			engage(*inRange);
 			continue;
 		}
 		if (newTarget)
@@ -1585,9 +2265,13 @@ void HordeAIUpdate::meleeTick(Object &targetIn)
 			rec.dirty = true;
 			clearIdle();
 		}
-		const bool step = amoebaIdleCycle(rec, amoeba, logic); // RW 0x990526 .. 0x9905A1
+		const bool step = !inRange && amoebaIdleCycle(rec, amoeba, logic); // RW 0x990526 .. 0x9905A1
 		bool moved = false;
-		if (step && world().mapReady())
+		// The normal idle cycle still runs and consumes its usual random draw.
+		const bool useField = (joint || front.hold || front.active) && ai->adapter().getLayer() == LAYER_GROUND;
+		const Weapon *weapon = useField && m->getWeapons() ? m->getWeapons()->currentWeapon() : nullptr;
+		const WeaponTemplate *melee = weapon ? weapon->getTemplate() : nullptr;
+		if ((step || (melee && melee->m_meleeWeapon)) && world().mapReady())
 		{
 			Pathfinder &pf = world().pathfinder();
 			ICoord2D cell{ 0, 0 };
@@ -1601,7 +2285,62 @@ void HordeAIUpdate::meleeTick(Object &targetIn)
 			bool valid[3][3] = {};
 			Coord3D cellPos[3][3];
 			const Pathfinder::CrowdStepContext crowd = pf.crowdStepContext(ai->adapter(), ai->locomotorInfo()); // once for the eight candidates (the same answers)
-			for (int ix = -1; ix <= 1; ++ix)
+			AssaultField *field = nullptr;
+			if (melee && melee->m_meleeWeapon && crowd.above == 1 && crowd.below == 1)
+			{
+				for (const auto &candidate : fields)
+				{
+					if (candidate->matches(*m, melee, crowd.mv))
+					{
+						field = candidate.get();
+						break;
+					}
+				}
+				if (!field)
+				{
+					fields.push_back(std::make_unique<AssaultField>());
+					field = fields.back().get();
+					field->build(*m, target, melee, pf, crowd, defenders, front);
+				}
+			}
+			if (returning && field) field = field->alternate.get();
+			// A stance change clears melee destinations. Waiting for a gap
+			// must not send a reserve back to a formation slot across the wall.
+			if (field && (front.hold || battleReserve) && !rec.hasDest)
+			{
+				rec.hasDest = true;
+				rec.dest = mp;
+				pf.updateGoal(ai->adapter(), &rec.dest, ai->adapter().getLayer());
+			}
+			// In Battle, once the battalion has contact, wait for a closer
+			// opening if the detour exceeds one building radius. The first
+			// attacker may still take a long route around an obstruction.
+			const bool covered = field && field->covers(crowd.here);
+			const bool planned = covered && m_hasBuildingApproach &&
+				(joint || field->distance(crowd.here.x, crowd.here.y) == AssaultField::blocked);
+			ICoord2D exit{};
+			const int distance = !covered ? AssaultField::unseen : planned ? field->approachDistance(crowd.here, exit) :
+				field->distance(crowd.here.x, crowd.here.y);
+			const bool shared = covered && distance != AssaultField::unseen;
+
+			const bool longDetour = planned && crowded && rec.historyCount == 4 &&
+				SimMath::sseFromInt32(distance * 10) > SimMath::addf32(edgeDistance(*m, target), CombatQueries::boundingCircleRadius(target));
+			const bool waitForSlot = planned && joint && (!shared || longDetour) && inContact && !inRange && !returning;
+			const bool waitInFront = covered && battleReserve && (!shared || SimMath::sseFromInt32(distance * 10) >
+				SimMath::addf32(edgeDistance(*m, target), CombatQueries::boundingCircleRadius(target)));
+			if (waitForSlot || waitInFront || (covered && front.hold && !shared))
+			{
+				if (!clearBlocker() && waitForSlot)
+				{
+					// Hold the current cell until an opening appears. Never
+					// reserve a striking cell on the far side of a closed line.
+					rec.hasDest = true;
+					rec.dest = mp;
+					pf.updateGoal(ai->adapter(), &rec.dest, ai->adapter().getLayer());
+				}
+				continue;
+			}
+			for (int ix = -1; step && !shared && ix <= 1; ++ix)
 			{
 				for (int iy = -1; iy <= 1; ++iy)
 				{
@@ -1755,7 +2494,32 @@ void HordeAIUpdate::meleeTick(Object &targetIn)
 					}
 				}
 			}
-			if (best > 0.0f)
+			if ((shared || (structure && step)) && logic.uber() && ai->adapter().getLayer() == LAYER_GROUND)
+			{
+				ICoord2D delta;
+				bool found = false;
+				// A cliff, a sealed passage or an expensive detour should
+				// never hold up a soldier with a closer opening.
+				if (shared && (exit.x || exit.y))
+					found = field->leaveFootprint(*m, *ai, pf, crowd, front, exit, bestPos, delta);
+				if (!found && flank && shared && field->alternate)
+				{
+					const auto &at = crowd.here;
+					const int remaining = field->alternate->distance(at.x, at.y);
+					if (remaining > 0 && remaining <= std::max(0, distance) + (front.screened ? AssaultField::radius : AssaultField::radius / 2))
+						found = field->alternate->step(*m, *ai, pf, crowd, cell, rec.history, rec.historyCount, bestPos, delta, front.screened ? &front : nullptr);
+				}
+				if (!found && (!inRange || returning))
+					found = shared
+						? field->step(*m, *ai, pf, crowd, cell, rec.history, rec.historyCount, bestPos, delta)
+						: nextAttackStep(*m, target, *ai, pf, crowd, hp, amoeba.m_outerRangeBuildings, bestPos, delta);
+				if (found)
+				{
+					bestCell = {cell.x + delta.x, cell.y + delta.y};
+					best = 1.0f;
+				}
+			}
+			if (best > 0.0f && (front.permits(bestPos) || (returning && shared)))
 			{
 				rec.dirty = false;
 				rec.dest = bestPos;
@@ -1775,6 +2539,12 @@ void HordeAIUpdate::meleeTick(Object &targetIn)
 				moved = true;
 			}
 		}
+		if (!moved && inRange && !returning)
+		{
+			engage(*inRange);
+			continue;
+		}
+		if (!moved && (step || useField) && clearBlocker()) continue;
 		if (!moved)
 		{
 			// RW asks the reach check again here (the attack branch of the first ask, above). Between the two asks the member did not move, its weapon did not
@@ -1888,6 +2658,12 @@ void HordeAIUpdate::crc(StateHasher &h) const
 	h.addU64(m_contactRefreshes);
 	h.addBool(m_newTarget);
 	h.addU64(m_swarmTicks);
+	if (m_hasBuildingApproach)
+	{
+		h.addFloat(m_buildingApproachOrigin.x);
+		h.addFloat(m_buildingApproachOrigin.y);
+		h.addFloat(m_buildingApproachOrigin.z);
+	}
 }
 
 const char *HordeAIUpdate::squishStopLine()

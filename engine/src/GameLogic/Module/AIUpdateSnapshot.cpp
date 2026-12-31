@@ -395,7 +395,8 @@ void AIUpdateInterface::xferAIStateBody(Xfer &x)
 void HordeAIUpdate::xferAIStateBody(Xfer &x)
 {
 	AIUpdateInterface::xferAIStateBody(x);
-	XferVersion v{ 1, 1 };
+	// Enhanced-only: keep the v1 layout unless there is a building approach to resume.
+	XferVersion v{ 1, static_cast<std::uint8_t>(x.isLoading() || m_hasBuildingApproach ? 2 : 1) };
 	x.xferVersion(v);
 	AIXfer::objectId(x, m_engagedTarget, "horde ai: the object id engagedTarget");
 	AIXfer::objectId(x, m_cacheTarget, "horde ai: the object id cacheTarget");
@@ -426,6 +427,11 @@ void HordeAIUpdate::xferAIStateBody(Xfer &x)
 	AIXfer::u64(x, m_contactRefreshes);
 	x.xferBool(&m_newTarget);
 	AIXfer::u64(x, m_swarmTicks);
+	if (x.isLoading()) m_hasBuildingApproach = v.current >= 2;
+	if (m_hasBuildingApproach)
+		AIXfer::coord(x, m_buildingApproachOrigin);
+	else if (x.isLoading())
+		m_buildingApproachOrigin = {};
 }
 
 void DozerAIUpdate::xferAIStateBody(Xfer &x)

@@ -82,7 +82,7 @@ bool AIMover::movesWithin(const PathfindObject &o, float cosine)
 	return SimMath::addf32(SimMath::mulf32(a.x, b.x), SimMath::mulf32(a.y, b.y)) > cosine;
 }
 
-bool AIMover::placeIsTaken(Coord3D &other)
+bool AIMover::placeIsTaken(Coord3D &other, const float *finalAngle, const Coord3D *arrival)
 {
 	PathfindObject &obj = m_host.pathfindObject();
 	if (!m_pf.uberLimits() || !m_pf.isMapReady() || leavesBuilding() || !isDoingGroundMovement() || m_host.isContained() || m_host.canPathThroughUnits())
@@ -90,8 +90,11 @@ bool AIMover::placeIsTaken(Coord3D &other)
 		return false;
 	}
 	// a sixth of a hull: units that stop side by side may share a cell or two at the edge
-	const Coord3D pos = obj.getPosition();
-	const float angle = obj.getOrientation();
+	const Coord3D pos = arrival ? *arrival : obj.getPosition();
+	// Enhanced only. A battalion approaching at an angle can overlap
+	// its neighbour until the final turn. Test the footprint it will
+	// actually occupy before sending the entire battalion elsewhere.
+	const float angle = finalAngle && obj.isKindOf(PK_HORDE) ? *finalAngle : obj.getOrientation();
 	const int all = m_pf.avoidedCells(obj, pos, angle, [&](const PathfindObject &o) { return avoidsUnit(o) && !movesWithin(o, -2.0f); });
 	if (obj.isKindOf(PK_DOZER) || obj.isKindOf(PK_HARVESTER) || all * kEdge <= m_pf.footprintCellCount(obj, pos, angle))
 	{

@@ -1190,9 +1190,12 @@ public:
 	{
 		return obj ? quickDoesPathExist(*obj, from, to, &loco) : clientSafeQuickDoesPathExist(loco, from, to, nullptr);
 	}
+	// Movement queries always respect goal reservations. Only a leader
+	// simplifying its existing route may anticipate an allied sidestep.
+	enum class LineUse { Movement, OptimizePath };
 	// RW 0x6F2FC3: the straight line is passable for the unit (the optimiser's test)
 	bool isLinePassable(const PathfindObject *obj, unsigned acceptableSurfaces, PathfindLayerEnum layer, const Coord3D &startWorld,
-		const Coord3D &endWorld, bool blocked, bool allowPinched = false);
+		const Coord3D &endWorld, bool blocked, bool allowPinched = false, LineUse use = LineUse::Movement);
 	// RW 0x6EE5E3: the cell line between two positions meets no non-ground-layer cell (Bresenham, layer 1)
 	bool isGroundLineClear(const Coord3D &a, const Coord3D &b);
 	void clip(Coord3D *from, Coord3D *to);
@@ -1752,6 +1755,7 @@ private:
 	const PathfindObject *m_lineMemoObj = nullptr;
 	unsigned m_lineMemoSurfaces = 0;
 	bool m_lineMemoBlockedArg = false, m_lineMemoPinchedArg = false;
+	LineUse m_lineMemoUse = LineUse::Movement;
 	PathfindLayerEnum m_lineMemoLayer = LAYER_GROUND;
 	std::vector<std::string> m_stops;
 	// lane WALL-1: the wall-top heights (RW pathfinder + 0x1BEBC, index layer - 0x11, at most 0x30 of them) and the wall pieces in insertion order (RW keeps their

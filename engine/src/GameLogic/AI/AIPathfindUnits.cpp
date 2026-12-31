@@ -1591,6 +1591,10 @@ bool Pathfinder::memberFootprintFits(const PathfindMovement &mv, PathfindLayerEn
 			{
 				return false;
 			}
+			// Both modes, RW 0x6EA5B2: the first cell supplies the reference
+			// for later height comparisons. A one-cell footprint has none.
+			// Keep the ground-line test after the loops (RW 0x76550F).
+			if (radius == 0 && center) continue;
 			// RW: the terrain height at the cell's centre (cell * 10 + 5), on the cell's layer; the footprint is no more than 10 from its first cell
 			const float h = m_terrain ? getLayerHeight(SimMath::addf32((float)(i * 10), 5.0f), SimMath::addf32((float)(j * 10), 5.0f), c->getLayer()) : 0.0f;
 			if (first)

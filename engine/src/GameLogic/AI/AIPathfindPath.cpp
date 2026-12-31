@@ -261,7 +261,7 @@ void Path::optimize(Pathfinder &pathfinder, const PathfindObject *obj, unsigned 
 							ok = true;
 						}
 					}
-					if (!ok && pathfinder.isLinePassable(obj, acceptableSurfaces, prevLayer, anchor->m_pos, cand->m_pos, blocked, false))
+					if (!ok && pathfinder.isLinePassable(obj, acceptableSurfaces, prevLayer, anchor->m_pos, cand->m_pos, blocked, false, Pathfinder::LineUse::OptimizePath))
 					{
 						ok = true;
 					}
@@ -351,7 +351,7 @@ void Path::optimize(Pathfinder &pathfinder, const PathfindObject *obj, unsigned 
 			else
 			{
 				ok = aligned(cand, anchor, step);
-				if (!ok && pathfinder.isLinePassable(obj, acceptableSurfaces, L, anchor->m_pos, cand->m_pos, blocked, false))
+				if (!ok && pathfinder.isLinePassable(obj, acceptableSurfaces, L, anchor->m_pos, cand->m_pos, blocked, false, Pathfinder::LineUse::OptimizePath))
 				{
 					ok = true;
 				}

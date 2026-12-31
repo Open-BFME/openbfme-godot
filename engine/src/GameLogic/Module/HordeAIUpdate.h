@@ -68,6 +68,8 @@ public:
 	// (RW 0x9B501B), so a member at its melee destination always turns to the formation's facing and is never put on it; HoldGround's 0x1C is false
 	bool meleeAlwaysTurns() const;
 	ObjectID engagedTarget() const { return m_engagedTarget; }
+	const Coord3D &buildingApproachOrigin() const { return m_buildingApproachOrigin; }
+	bool hasBuildingApproach() const { return m_hasBuildingApproach; }
 	// ---- lane HORDE-2: what HordeMemberCollide (RW 0x8C0518) asks the horde of a member (RW HordeContainInterface slots; the port keeps the melee target id and the readiness
 	// expiry here: RW +0x16C / +0x170 are the cache this class keeps as m_cacheTarget / m_cacheExpiry) ----
 	// slot 0x16C: the melee target id (0 when none)
@@ -123,6 +125,9 @@ private:
 	MemberRecord &recordOf(ObjectID id);
 	std::vector<Object *> membersOf() const;
 	ObjectID m_engagedTarget = 0;
+	// Enhanced-only: retain the approach side through recentering and stance changes.
+	Coord3D m_buildingApproachOrigin{};
+	bool m_hasBuildingApproach = false;
 	ObjectID m_cacheTarget = 0;
 	unsigned m_cacheExpiry = 0;
 	std::vector<MemberRecord> m_records;

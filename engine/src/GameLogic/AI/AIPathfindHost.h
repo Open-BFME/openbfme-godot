@@ -267,6 +267,9 @@ public:
 	// RW checkForMovement (0x6EBAA0), enemy branch: `other` (or its container) is the unit's current attack / approach target, so an
 	// enemy of that kind does not block it (the AI state machine's goal object RW 0x8DBACE, the current victim RW 0x668303)
 	virtual bool ignoresAsTarget(const PathfindObject &other) const { (void)other; return false; }
+	// Enhanced only. During path smoothing, can this leader cross the
+	// reserved slots of an idle guard able to open a lane for it?
+	virtual bool canPassIdleGuard(const PathfindObject &guard) const { (void)guard; return false; }
 	// KindOf PATH_THROUGH_EACH_OTHER (116)
 	virtual bool pathsThroughEachOther() const { return false; }
 	// lane PHYS-1: the unit's AI blocked-frame counter (INFERENCE S-783: RW AI + 0x16C, zeroed with a new path at RW 0x666F74 as computePath zeroes blockedFrames); 0 without an AI

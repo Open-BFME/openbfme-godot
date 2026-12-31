@@ -130,6 +130,7 @@ public:
 	bool footprintSkippedByStatus() const override;
 	bool cannotWalkOn() const override;
 	bool ignoresAsTarget(const PathfindObject &other) const override;
+	bool canPassIdleGuard(const PathfindObject &guard) const override;
 	bool pathsThroughEachOther() const override;
 	int aiBlockedFrames() const override;
 	void onHordeGoalChanged() override;    // lane MOVE-3: RW 0x86EF13 through the horde contain

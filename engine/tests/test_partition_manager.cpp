@@ -606,3 +606,45 @@ End
 	CHECK(nearFirst[1].object == expensive);
 	CHECK(nearFirst[2].object == cheap);
 }
+
+TEST_CASE("partition: cell edges match the wide PC24 calculation at and outside the fast range")
+{
+	Fx f;
+	auto &pm = f.logic->partition();
+	Object *o = f.at("Peg", 0, 0);
+	// Peg's radius is three. Offset by three so its low corner
+	// samples each boundary. Use the wide RW 0xA3AD30 calculation
+	// independently of the optimized cell lookup.
+	for (const float span : {1280.0f, 4096.0f, 0.5f, 0x1p52f})
+	{
+		pm.setRegion(0, 0, span, span);
+		const float scale = SimMath::pc24DivD(1.0, span);
+		const auto cell = [scale](float v) {
+			const double t = SimMath::pc24MulW(SimMath::pc24MulW(v, scale), PartitionManager::kCells);
+			const auto n = SimMath::fistp32(SimMath::fstpDword(SimMath::floorD(t)));
+			return (std::uint32_t)std::clamp((int)n, 0, PartitionManager::kCells - 1);
+		};
+		for (const float p : {-33.0f, 0.0f, 3.0f, 12.999999f, 13.0f, 13.000001f, 35.0f, 643.0f, 1279.0f, 0x1p20f, 0x1p21f})
+		{
+			CAPTURE(span);
+			CAPTURE(p);
+			const Coord3D pos{p, p, 0};
+			o->setPosition(&pos);
+			pm.update();
+			auto low = cell(SimMath::pc24Sub(p, 3.0f));
+			const auto mask = low ^ cell(SimMath::pc24Add(p, 3.0f));
+			if (mask != 0)
+			{
+				unsigned bit = 1;
+				while ((bit << 1) <= mask) bit <<= 1;
+				low &= ~bit;
+			}
+			std::uint32_t x, y, storedMask;
+			int layer;
+			REQUIRE(pm.entryCells(*o, layer, x, y, storedMask));
+			CHECK(x == low);
+			CHECK(y == low);
+			CHECK(storedMask == mask);
+		}
+	}
+}

@@ -665,6 +665,7 @@ protected:
 
 private:
 	class ObjectLocomotorHost;
+	AIMover::StepUse memberStepUse() const;
 	void privateMoveToPosition(const Coord3D &pos, CommandSourceType source);
 	void goalPositionClipped(const Coord3D &pos, CommandSourceType source, Coord3D &out) const;
 	void doMovementCompleteBookkeeping();

@@ -180,6 +180,17 @@ public:
 		}
 		return false;
 	}
+
+	// Enhanced-only passage queries use these extents of the current slot
+	// table. The two coordinate copies can differ in a restored table.
+	struct PassageBounds
+	{
+		float travelHalfWidth = 0;
+		float front = 0, rear = 0, halfWidth = 0;
+		float radius = 0;
+	};
+	static constexpr float maxPassageRadius = 512.0f;
+	const PassageBounds &passageBounds() const { return m_passageBounds; }
 	const std::list<int> &freeList() const { return m_freeList; }
 	const std::vector<Member> &members() const { return m_members; }
 	// The index memberIndex holds for an id, or -1 when the map has no entry (no insertion).
@@ -221,4 +232,7 @@ private:
 	bool m_dirty = false;                      // H+0x120
 	bool m_flag174 = false;                    // H+0x174
 	bool m_built = false;                      // H+0x198
+
+	void rebuildPassageBounds();
+	PassageBounds m_passageBounds; // derived, never hashed or saved
 };

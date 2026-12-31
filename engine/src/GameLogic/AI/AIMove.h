@@ -157,6 +157,22 @@ class AIMover
 public:
 	AIMover(AIMoveHost &host, Pathfinder &pathfinder);
 	~AIMover();
+
+	// Enhanced only. The group already checked the destination for this move.
+	// Limit reuse to the synchronous transition into the move state.
+	class GroupGoal
+	{
+	public:
+		GroupGoal(AIMover &mover, bool checked) : m_mover(mover), m_previous(mover.m_usingGroupGoal) { mover.m_usingGroupGoal = checked; }
+		~GroupGoal() { m_mover.m_usingGroupGoal = m_previous; }
+		GroupGoal(const GroupGoal &) = delete;
+		GroupGoal &operator=(const GroupGoal &) = delete;
+
+	private:
+		AIMover &m_mover;
+		bool m_previous;
+	};
+
 	AIMover(const AIMover &) = delete;
 	AIMover &operator=(const AIMover &) = delete;
 
@@ -183,7 +199,8 @@ public:
 	bool avoidsUnit(const PathfindObject &o);
 	static bool stepsOver(const PathfindObject &big, const PathfindObject &small); // a mumak over the soldiers and riders of its own side
 	bool sharesGround();
-	bool placeIsTaken(Coord3D &other); // the unit arrived on top of a standing one: `other` is a free place near by
+	// Check the current footprint or an imminent arrival against standing units.
+	bool placeIsTaken(Coord3D &other, const float *finalAngle = nullptr, const Coord3D *arrival = nullptr);
 	bool movesWithin(const PathfindObject &o, float cosine);
 	void goAroundUnits(float &speed);
 	int countHeldFrames();
@@ -262,7 +279,8 @@ public:
 	// lane EXIT-1 (factored out of doLocomotor for the horde member update RW 0x66C748): RW 0x6F1B3E, the straight step `from` -> `to` toward the locomotor goal is
 	// valid (lane WALL-4: its end on the layer there, and a change of layer only as RotWK allows it); RW 0x6F74D0, a path from `from` that reaches the locomotor
 	// goal, else null
-	bool stepValid(const Coord3D &from, const Coord3D &to);
+	enum class StepUse { Ordinary, Formation };
+	bool stepValid(const Coord3D &from, const Coord3D &to, StepUse use = StepUse::Ordinary);
 	Path *pathReachingGoal(const Coord3D &from);
 	// lane EXIT-1: the horde member update's switch to the path goal around doLocomotor (RW 0x66CD29 / 0x66CD41 write AI + 0x1FC directly)
 	void setGoalTypeRaw(AIGoalType t) { m_goalType = t; }
@@ -356,6 +374,7 @@ private:
 	bool m_movementComplete = false;
 	bool m_retryPath = false;
 	bool m_isAiDead = false;
+	bool m_usingGroupGoal = false; // synchronous command dispatch only, never retained across ticks
 	PathfindObjectID m_colliderIds[4] = {};
 	unsigned m_colliderFrames[4] = {};
 	int m_colliderCount = 0;

@@ -182,6 +182,9 @@ public:
 	HordeContain(Thing *thing, const HordeContainBehaviorData *data);
 	~HordeContain() override;
 
+	// Enhanced only. Shared by member avoidance and the guard spacing check.
+	static constexpr float kMaxMemberRadius = 4.75f;
+
 	// Binds the runtime class for the HordeContain and HorseHordeContain classes (the typed data must already be bound,
 	// MapHordeSpawn::bindHordeContainData)
 	static void registerClasses(ModuleFactory &modules);
@@ -390,6 +393,8 @@ public:
 	// pass does not run (RW 0x86D75E beginMelee / 0x86C0F9 endMelee; horde spec 2.1 step 3), the horde AI's melee behaviour moves the members instead
 	const HordeContainModuleData &hordeData() const;
 	bool meleeEngaged() const { return m_meleeEngaged; }
+	// Shared by the Enhanced member pass and the leader's path smoothing.
+	bool canUseFriendlyPassage() const;
 
 	// ---- lane BACKLOG-8: wall scaling (HordeWallScaling.cpp) ----
 	// contain slot 0x23C (RW 0x86BCF9): the wall the horde scales (0 ends it)
@@ -487,8 +492,9 @@ private:
 	// lane GARRISON-3: a member on the way that is gone or dead gives its kept slot back (S-1620 inference)
 	void forgetMemberOnTheWay(ObjectID id);
 	// the member pass pieces (HordeMemberPass.cpp)
-	void memberOrder(Object &member, const Coord3D &slotPos, float orientation, bool force);
-	void moveHub(Object &member, const Coord3D &dest, float orientation);
+	struct FormationSlots;
+	void memberOrder(Object &member, const Coord3D &slotPos, float orientation, bool force, FormationSlots *slots);
+	void moveHub(Object &member, const Coord3D &dest, float orientation, const FormationSlots *slots = nullptr);
 	void reassignMembersToNearestSlots();
 	bool slotCellClear(Object &member) const;
 	bool isMemberAheadOfSlot(const Object &member, const Coord3D &slotPos) const;

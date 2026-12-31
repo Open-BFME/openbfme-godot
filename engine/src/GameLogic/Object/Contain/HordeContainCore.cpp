@@ -7,6 +7,7 @@
 
 #include "GameLogic/SimMath.h"
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace
@@ -255,6 +256,28 @@ void HordeContainCore::buildSlots(bool fromScratch)
 		s.y2 = s.y;
 	}
 	m_built = true;
+	rebuildPassageBounds();
+}
+
+// Enhanced only. A formation's extents change with its actual randomized
+// slots, not its facing, membership or orders. Compute them once per table.
+void HordeContainCore::rebuildPassageBounds()
+{
+	PassageBounds b;
+	const auto magnitude = [](float v) { return v < 0.0f ? SimMath::subf32(0.0f, v) : v; };
+	float farthest = 0.0f;
+	for (const Slot &s : m_slots)
+	{
+		b.travelHalfWidth = std::max(b.travelHalfWidth, magnitude(s.y));
+		b.front = std::max(b.front, s.x2);
+		b.rear = std::max(b.rear, -s.x2);
+		b.halfWidth = std::max(b.halfWidth, magnitude(s.y2));
+		const float d2 = SimMath::sumSquares2(s.x2, s.y2);
+		if (!(d2 < 262144.0f)) b.radius = maxPassageRadius;
+		else farthest = std::max(farthest, d2);
+	}
+	if (b.radius == 0.0f) b.radius = (float)SimMath::sqrtd((double)farthest);
+	m_passageBounds = b;
 }
 
 int HordeContainCore::bannerSlot(size_t entry) const
@@ -591,6 +614,7 @@ void HordeContainCore::xfer(Xfer &x)
 	if (loading)
 	{
 		m_slots.swap(slots);
+		rebuildPassageBounds();
 		m_memberIndex.swap(memberIndex);
 		m_freeList.swap(freeList);
 		m_members.swap(members);

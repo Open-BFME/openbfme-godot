@@ -6,6 +6,12 @@
 #include "GameLogic/AI/AIMove.h"
 #include "Common/GameCommon.h"
 #include "Common/StateHash.h"
+#include "GameLogic/AI/AIStateMachine.h"
+#include "GameLogic/AI/AIWorld.h"
+#include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Object/Contain/HordeContainRuntime.h"
+#include "GameLogic/Object/Contain/FormationCrossing.h"
+#include "GameLogic/Object/Object.h"
 #include "GameLogic/SimMath.h"
 
 #include <cmath>
@@ -808,9 +814,52 @@ bool AIMover::goalCellOnGridAndNotStart(const Coord3D &from)
 	return m_pf.getCell(LAYER_GROUND, goalCell.x, goalCell.y) != nullptr;
 }
 
+namespace
+{
+// Enhanced-only: a turn can pass through water or a structure between
+// two legal endpoints. Walk the actual segment, not a line between cell
+// centres. An exact corner changes both coordinates together. The caller
+// tests the destination separately and allows escape from a bad start.
+bool formationSegmentClear(Pathfinder &pf, const PathfindObject &obj, const PathfindLocomotorInfo &info,
+	const Coord3D &from, const Coord3D &to)
+{
+	using namespace SimMath;
+	ICoord2D cell, end;
+	// A displaced soldier can start just outside the map. Use the
+	// clipped start cell for its return and still reject off-map ends.
+	pf.worldToCell(&from, true, &cell);
+	if (pf.worldToCell(&to, true, &end)) return false;
+	const int sx = end.x > cell.x ? 1 : -1, sy = end.y > cell.y ? 1 : -1;
+	if (cell.x == end.x && cell.y == end.y) return true;
+	if ((cell.x == end.x && cell.y + sy == end.y) || (cell.y == end.y && cell.x + sx == end.x))
+		return true; // adjacent along one axis, no intermediate cell
+	const float dx = subf32(to.x, from.x), dy = subf32(to.y, from.y);
+	const auto movement = Pathfinder::makeMovement(&obj, info);
+	while (cell.x != end.x || cell.y != end.y)
+	{
+		bool stepX = cell.x != end.x, stepY = cell.y != end.y;
+		if (stepX && stepY)
+		{
+			// Compare times to the next grid boundaries without division.
+			const float x = mulf32(10.0f, sseFromInt32(cell.x + (sx > 0)));
+			const float y = mulf32(10.0f, sseFromInt32(cell.y + (sy > 0)));
+			const float tx = mulf32(subf32(x, from.x), dy);
+			const float ty = mulf32(subf32(y, from.y), dx);
+			stepX = sx == sy ? tx <= ty : tx >= ty;
+			stepY = sx == sy ? ty <= tx : ty >= tx;
+		}
+		if (stepX) cell.x += sx;
+		if (stepY) cell.y += sy;
+		if (cell.x == end.x && cell.y == end.y) break;
+		if (!pf.validMovementPosition(movement, pf.getCell(LAYER_GROUND, cell.x, cell.y))) return false;
+	}
+	return true;
+}
+} // namespace
+
 // RW 0x6F1B3E (unit, from, to, goal = the locomotor goal): the straight step is valid. Shared by doLocomotor's type 4 goal and the horde member update RW 0x66C748
 // (lane EXIT-1 factored it out of doLocomotor, unchanged)
-bool AIMover::stepValid(const Coord3D &from, const Coord3D &to)
+bool AIMover::stepValid(const Coord3D &from, const Coord3D &to, StepUse use)
 {
 	PathfindObject &obj = m_host.pathfindObject();
 	const PathfindLocomotorInfo info = m_host.locomotorInfo();
@@ -820,14 +869,25 @@ bool AIMover::stepValid(const Coord3D &from, const Coord3D &to)
 	// performance (every profile, the same answers): the three tests only read, so their OR is asked cheapest first; the line walk (the costly one, it reads
 	// every unit on the line's footprints) only runs for a step whose end cell the terrain refuses (RW asks the goal cell, the line, then the terrain)
 	Coord3D at = to;
-	bool valid = stepEndsInGoalCell(at);
+	// Enhanced-only: a member following a slot or slipping past an ally
+	// must be able to stand where this stride ends. For an even footprint
+	// the goal cell spans parts of four terrain cells. Reaching it does
+	// not prove the soldier's centre is on walkable ground.
+	const bool formation = use == StepUse::Formation && m_pf.uberLimits() && obj.getLayer() == LAYER_GROUND;
+	bool valid = !formation && stepEndsInGoalCell(at);
 	if (!valid)
 	{
 		// lane WALL-4: RW 0x6F1B3E tests the step's end on the layer RW 0x680A75 names there (a wall top, a ramp, a walkway), then its layer change
 		// (Pathfinder::straightStepKeepsLayer). The end's test keeps S-166's form (the terrain or the line); a map without wall pieces asks the unit's layer, as before
 		const bool walls = m_pf.hasWallPieces() && m_pf.isMapReady();
 		const PathfindLayerEnum toLayer = walls ? m_pf.getLayerAt(obj, to) : obj.getLayer();
-		valid = m_pf.validMovementPosition(&obj, info, toLayer, &at) || m_pf.isLinePassable(&obj, info.validSurfaces, obj.getLayer(), from, at, false, true);
+		valid = m_pf.validMovementPosition(&obj, info, toLayer, &at);
+		if (valid && formation && toLayer == LAYER_GROUND &&
+			!formationSegmentClear(m_pf, obj, info, from, at) &&
+			m_pf.validMovementPosition(&obj, info, obj.getLayer(), &from)) valid = false;
+		// A member already on bad ground can still escape as before.
+		if (!valid && (!formation || !m_pf.validMovementPosition(&obj, info, obj.getLayer(), &from)))
+			valid = (formation && stepEndsInGoalCell(at)) || m_pf.isLinePassable(&obj, info.validSurfaces, obj.getLayer(), from, at, false, true);
 		if (valid && walls)
 		{
 			valid = m_pf.straightStepKeepsLayer(obj, from, to, toLayer);
@@ -992,6 +1052,43 @@ void AIMover::moveThroughPortal(Locomotor &loco, const PathfindWaypoint &portal,
 	m_host.setLayer(pt.layer == (int)LAYER_INVALID ? LAYER_GROUND : (PathfindLayerEnum)pt.layer);
 	m_path->updateClosestSegment(obj.getPosition());
 	m_doFinalPosition = false;
+}
+
+// Enhanced-only: a horde's invisible leader can pass an enemy line
+// while the actual files still have to round it. Ease off only when a
+// majority of the living rank has fallen behind its own slots.
+static float formationPace(const PathfindObject &obj, float speed)
+{
+	using namespace SimMath;
+	const auto *leader = dynamic_cast<const ObjectPathfindAdapter *>(&obj);
+	if (!leader || speed <= 0.0f || obj.getLayer() != LAYER_GROUND) return speed;
+	const auto *ai = leader->ai();
+	const auto *rank = dynamic_cast<const HordeContain *>(leader->object().getContain());
+	if (!ai || !rank || rank->isGarrisoned() || rank->isCowering() || rank->meleeEngaged() || ai->isAttacking()) return speed;
+	speed = friendlyCrossingSpeed(leader->object(), *rank, speed);
+	const auto *members = rank->getContainedItemsList();
+	if (!members) return speed;
+	const auto &pos = obj.getPosition();
+	const auto dir = obj.getUnitDirection2D();
+	int live = 0, lagging = 0;
+	float loss = 0.0f;
+	for (const auto *m : *members)
+	{
+		if (!m || m->isEffectivelyDead()) continue;
+		++live;
+		const auto &p = *m->getPosition();
+		const auto behind = [&](const Coord3D &origin) {
+			return addf32(mulf32(subf32(origin.x, p.x), dir.x), mulf32(subf32(origin.y, p.y), dir.y));
+		};
+		if (behind(pos) <= 60.0f) continue;
+		const float gap = subf32(behind(rank->getMemberFormationPosition(m)), 50.0f);
+		if (gap <= 0.0f) continue;
+		++lagging;
+		loss = addf32(loss, std::min(gap, 90.0f));
+	}
+	if (lagging * 2 <= live) return speed;
+	const float ratio = divf32(loss, mulf32(90.0f, sseFromInt32(live)));
+	return mulf32(speed, subf32(1.0f, mulf32(0.85f, ratio)));
 }
 
 unsigned AIMover::doLocomotor()
@@ -1193,6 +1290,18 @@ unsigned AIMover::doLocomotor()
 			LocomotorPathPoint to = pt;
 			if (m_pf.uberLimits())
 			{
+				if (obj.isKindOf(PK_HORDE) && speed > 0.0f)
+				{
+					speed = formationPace(obj, speed);
+					// Enhanced-only: brake normally, then keep the original path.
+					// Advancing it at zero speed still takes a minimum step.
+					if (speed == 0.0f && loco->speed() == 0.0f)
+					{
+						lh.setPendingPosition(obj.getPosition());
+						m_doFinalPosition = false;
+						break;
+					}
+				}
 				goAroundUnits(speed); // may put a detour into the path
 				to = m_path->computePointAhead(ahead);
 			}
@@ -1449,6 +1558,12 @@ bool AIMover::blockedBy(PathfindObject &other)
 		{
 			return false;
 		}
+		// Enhanced-only: a stationary defender is not a misplaced ally.
+		// An enemy formation pausing against it must find its own opening.
+		if (m_pf.uberLimits() && other.isKindOf(PK_HORDE) && obj.getRelationship(other) == PATHFIND_ENEMIES)
+		{
+			return false;
+		}
 		Coord3D p = obj.getPosition();
 		const Coord3D before = p;
 		m_pf.adjustToPossibleDestination(obj, m_host.locomotorInfo(), &p);
@@ -1462,6 +1577,22 @@ bool AIMover::blockedBy(PathfindObject &other)
 			}
 		}
 		return false;
+	}
+	// Enhanced-only: the formation footprint extends behind the soldiers.
+	// A rear contact must not brake a ground move that increases separation.
+	// Read the current leg, as the destination may be around a corner.
+	if (m_pf.uberLimits() && m_host.stateId() == AI_MOVE_TO && obj.isKindOf(PK_HORDE) &&
+		obj.getLayer() == LAYER_GROUND && m_path && !m_path->hasExplicitZ() && !m_path->hasWaypointNodes())
+	{
+		const PathNode *node = m_path->currentNode();
+		const PathNode *next = node ? node->getNextOptimized() : nullptr;
+		if (next)
+		{
+			const Coord3D &p = obj.getPosition(), &q = other.getPosition(), &to = *next->getPosition();
+			const float dx = SimMath::subf32(to.x, p.x), dy = SimMath::subf32(to.y, p.y);
+			const float x = SimMath::subf32(q.x, p.x), y = SimMath::subf32(q.y, p.y);
+			if (SimMath::addf32(SimMath::mulf32(dx, x), SimMath::mulf32(dy, y)) < 0.0f) return false;
+		}
 	}
 	bool isBlockedNow;
 	const unsigned pS = (unsigned)m_host.pathPriority();
@@ -1671,7 +1802,14 @@ StateReturnType AIMoveToState::onEnter()
 	if (m_adjustsDestination)
 	{
 		m_ai.m_pf.setIgnoreObstacleID(m_ai.m_ignoreObstacleId);
-		if (!m_ai.m_pf.adjustDestination(obj, host.locomotorInfo(), &m_goal))
+		// Enhanced group moves already checked and reserved this exact position. A second
+		// search sees later members of the same order and can push this one out of the group.
+		Coord3D reserved{};
+		const bool planned = m_ai.m_usingGroupGoal && m_ai.m_pf.uberLimits() && host.stateId() == AI_MOVE_TO &&
+			!m_attack && !m_meleeApproach && !m_external && obj.getLayer() == LAYER_GROUND &&
+			m_ai.m_pf.goalLayer(obj.getID()) == LAYER_GROUND && m_ai.m_pf.goalPosition(obj, &reserved) &&
+			reserved.x == m_goal.x && reserved.y == m_goal.y;
+		if (!planned && !m_ai.m_pf.adjustDestination(obj, host.locomotorInfo(), &m_goal))
 		{
 			m_ai.m_pf.snapClosestGoalPosition(obj, &m_goal);
 		}
@@ -1851,9 +1989,23 @@ StateReturnType AIMoveToState::update()
 	{
 		arrive = true;
 	}
+	// Enhanced only. If a neighbour has settled in the reserved place,
+	// request the correction while this formation can still turn. On the
+	// last stride the request itself would cost a stationary tick. The
+	// normal arrival check still handles late changes and other orders.
+	const Coord3D *arrival = nullptr;
 	if (!arrive)
 	{
-		return STATE_CONTINUE;
+		if (!m_ai.m_pf.uberLimits() || !m_adjustsDestination || !m_haveFinalAngle || H <= 0.0f ||
+			dist <= H || dist > SimMath::mulf32(2.0f, H) || m_pathBudget || m_meleeApproach ||
+			m_attack || m_external || !obj.isKindOf(PK_HORDE) || host.stateId() != AI_MOVE_TO ||
+			!m_ai.m_path || !m_ai.m_path->getLastNode() || !m_ai.isDoingGroundMovement() ||
+			obj.getLayer() != LAYER_GROUND || m_ai.m_path->hasExplicitZ() ||
+			m_ai.m_waitingForPath || m_ai.m_queueForPathFrame || frame - m_ai.m_pathTimestamp <= 2)
+		{
+			return STATE_CONTINUE;
+		}
+		arrival = m_ai.m_path->getLastNode()->getPosition();
 	}
 	if (m_ai.isDoingGroundMovement())
 	{
@@ -1869,13 +2021,37 @@ StateReturnType AIMoveToState::update()
 			return STATE_CONTINUE;
 		}
 	}
-	if (Coord3D other; m_adjustsDestination && m_ai.placeIsTaken(other))
+	// Enhanced-only: a line of defenders can move after the first search
+	// from a partial endpoint. Keep the live move's goal for a few more
+	// searches. Stagger repeat requests by stable ID to spread the work
+	// across ticks. Replacing or cancelling the move ends the retries.
+	constexpr int maxRepaths = 5;
+	if (arrive && m_tryOneMoreRepath && m_ai.m_retryPath && m_ai.m_pf.uberLimits() && m_pathRequests < maxRepaths &&
+		!m_attack && !m_external && !m_meleeApproach && !m_pathBudget && host.stateId() == AI_MOVE_TO &&
+		obj.isKindOf(PK_HORDE) && obj.getLayer() == LAYER_GROUND && m_ai.isDoingGroundMovement() &&
+		m_ai.m_path && !m_ai.m_path->hasExplicitZ() && !m_ai.m_path->hasWaypointNodes() &&
+		!m_ai.m_waitingForPath && !m_ai.m_queueForPathFrame &&
+		SimMath::length2d(px, py) > 40.0f)
+	{
+		const unsigned delay = m_pathRequests == 0 ? 3u : LOGICFRAMES_PER_SECOND + obj.getID() % LOGICFRAMES_PER_SECOND;
+		if (frame - m_ai.m_pathTimestamp < delay) return STATE_CONTINUE;
+		// Keep the first retry for all partial routes. Only spend further
+		// searches when the terrain and portal zones still connect the ends.
+		m_tryOneMoreRepath = m_pathRequests + 1 < maxRepaths && m_ai.m_pf.quickDoesPathExist(obj, &pos, &m_goal, nullptr);
+		++m_pathRequests;
+		if (computePath()) return STATE_CONTINUE;
+	}
+	if (Coord3D other; m_adjustsDestination && m_ai.placeIsTaken(other, m_haveFinalAngle ? &m_finalAngle : nullptr, arrival))
 	{
 		m_goal = other; // Enhanced (AIMoveAvoid.cpp)
 		if (computePath())
 		{
 			return STATE_CONTINUE;
 		}
+	}
+	if (!arrive)
+	{
+		return STATE_CONTINUE;
 	}
 	if (m_adjustsDestination)
 	{

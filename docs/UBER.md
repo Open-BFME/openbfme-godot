@@ -772,11 +772,326 @@ cleanup. This avoids looking up each record a second time through its cell.
 - A ship, siege engine or other LARGE_RECTANGLE_PATHFIND unit of a player's
   move order looks for its place, reserves it and stops at one heading (one
   of the 12 a reservation has), so its hull lies where it was reserved. A
-  horde looks for and reserves its place that way too, but is not turned.
-- Code: `AIPathfindSpread.cpp`, `AIGroup::planningMoveToPosition`; tests:
-  `test_enhanced_own_destination.cpp`.
+  horde normally reserves its place without a final turn. When the unit already
+  occupies the destination cell, the reservation uses its current facing.
+- When a player sends multiple mobile ground battalions to one point from the same
+  side, their outer ranks can meet if each faces its own approach. These battalions
+  reserve and finish at the same heading, from their centre to the clicked point.
+  Each approach must be within 60 degrees of that direction. This applies only
+  to ordinary moves by eligible large rectangular hordes. Single units, mixed
+  selections with individual units, opposing approaches and attack moves keep
+  their existing orders. A battalion with a final facing checks the space it will
+  occupy after the turn before adjusting its destination. If an ally has stopped
+  in the reserved space, the battalion can request a correction one stride before
+  the last. It checks again at arrival. Attack paths and explicit waypoints keep
+  their existing timing.
+- Code: `AIPathfindSpread.cpp`, `AIGroupSpread.cpp`, `AIGroup::planningMoveToPosition`.
+  Tests include `test_enhanced_own_destination.cpp` and `test_friendly_passage.cpp`.
 
 ### Units go around each other (AVOID)
+
+**Friendly formations, Enhanced only (both editions).** Each battalion keeps its own route.
+During `Path::optimize`, a leader on an ordinary move may straighten a ground segment across
+an idle ally's reserved formation slots when both formations are free to open a lane.
+The two formations must agree they are allies. Members in combat rule out a passage even
+if their leader is idle. Terrain, unrelated reservations and the actual soldier collision
+checks still apply. Movement validation, blocked replans and destination searches keep
+their usual reservation checks. The line memo distinguishes movement from path smoothing.
+
+Allied ground formations temporarily adjust their soldiers' destinations in
+`HordeMemberPass.cpp` without changing permanent slots or giving the guards a new order.
+The prediction follows the path to the next sharp bend or the end of the order. It looks ahead six
+ticks for marching ranks and nine for idle guards, with extra distance for wide formations.
+A moving group chooses one crossing at a time. A stationary group considers all arrivals. Each
+guard responds to the approach requiring the most room at its slot, breaking ties by horde ID.
+
+On a glancing pass only the near files step aside. When the path runs inside the guard formation,
+the ranks open on both sides of it and the approaching column draws in its outside files. Guards
+check both the actual positions of approaching soldiers and the slots they are moving toward.
+Each guard stops short of its neighbour until there is room to step aside, even on a step
+short enough to go straight to the slot. When the incoming column turns, a guard moves only
+the extra distance needed to clear the new approach. It waits while the column approaches,
+then returns along its own displacement as the last soldiers clear the gap. While an outer
+file is returning, the inner file waits for room. This shoulder check continues for an extra
+half-width of the departing column, so guards can finish the longer return after a wide
+formation. A trailing soldier can still get a single file of clearance after the nominal
+rear rank has passed.
+
+In a central head-on meeting the ranks alternate single files on either side of a shared midline.
+The widest row determines the spacing. One RankInfo can contain several rows. A new depth that
+reuses an authored lateral position starts a new row. Soldiers keep their order across each row,
+including after an about-face. Before opening the files, both leaders check the ground on each
+side of their meeting point. If one bank blocks the outer files, the formation can shift up to
+30 units toward the wider side. If the files cannot fit a body diameter apart, fewer files open
+and soldiers follow one another in each file. This only chooses target positions. Soldiers still
+check the ground and other bodies at every step.
+
+When several allied battalions meet head-on abreast, the individual
+pairs can otherwise open their outside files into the same gap. Matching
+lines project their centres along each march to the same cross section.
+The projected lateral order places the battalions in adjacent strips.
+File spacing follows the available frontage and the banks at the crossing.
+Spare files queue behind other soldiers in their own strip. Soldiers
+close the aisles gradually as the opposing ranks clear. Unequal lines
+and incompatible file counts keep the local passage rules.
+
+For an ordinary player move that turns a compact group of like battalions
+back on itself, start the destination search with the group's existing
+offsets translated to the new point. The old rear is already closest
+to the destination and can lead. Terrain and goal reservations can still
+displace a battalion. This does not change attack-move or orders that
+explicitly specify a formation.
+
+Near the boundary between passing outside and alternating files, use the
+average sideways displacement of living soldiers from their slots to keep
+the crossing they have already opened. Limit each contribution so a single
+straggler cannot reverse the choice.
+
+Enhanced only, both editions. When allied ground battalions are on
+intersecting marches, the leader due to reach the intersection later
+decides how to pass behind the earlier column. The estimate uses the straight part of each current path and
+the formation's forward, rear and lateral extents. The leaders compare
+arrival times at their ordinary speeds from the same recorded poses.
+A tie within 50 ms goes to the lower object ID. Once a leader has crossed
+it continues through. Only the central 70% of the width is scheduled,
+leaving the outer files to make space with the ordinary passage rules.
+
+For an isolated pair, the later leader compares arrival times before changing
+a direct ground route. The direct ETA is the remaining distance at free
+speed plus the time the passing rear still needs to clear after our front
+reaches the near edge. A detour's ETA includes both legs to the original
+destination. A bounded search behind the passing column checks terrain and
+closest approach during each leg, assuming the other column maintains its
+course and speed. The fastest clear detour wins a tie with waiting. Only
+the winning bend is added to the existing path. Multi-column traffic,
+waypoints and paths already following a bend retain ordinary pacing.
+
+When yielding on the direct route, the column eases off. It stops if the timing would force it
+below 28% of its normal speed and the other column is advancing at
+more than half speed. Once stopped it waits for room to accelerate.
+A blocked partner cannot keep the column waiting. A turn or Stop
+releases the old crossing on the next evaluation. No new order,
+timer or saved state is required. Head-on lanes, parallel movement,
+stationary guards and a shared endpoint keep their own rules.
+
+On diagonal crossings, the less aligned leader limits how much both formations shift. Each
+soldier keeps at least half the forward distance to its original slot when the shift would move
+that slot back. Columns on nearly parallel courses project the widths of both formations along the common
+heading and make space first with their inner files. A soldier tries a shallow turn or a
+shorter step with additional clearance from the other column before using the usual clearance.
+Head-on lanes, waiting guards and terrain checks keep priority. An unengaged attack-move
+can use the same passages until contact.
+
+Enhanced only, both editions. While two allied formations march close together,
+soldiers can ease into a turn and compare nine headings at four speeds. They use the
+last two recorded simulation transforms to estimate each velocity. They prefer a
+stride near the desired velocity that changes speed or direction gradually and
+avoids close approaches over the next 1.65 ticks. The estimate is a preference.
+Swept clearance still decides which steps are legal. A formation step from valid
+ground also checks the terrain cells its centre traverses, including a corner
+that a walk between cell centres can miss. Escape from invalid ground is unchanged.
+A running soldier briefly ahead of a turning formation can carry part of its last
+stride and correct sideways toward its file while braking. It uses the same member
+movement path, without changing the leader's route or adding state to a save.
+
+Without a predicted stride, a soldier following the file first tries a shallow turn, then half a stride. If the soldier is
+keeping up, it can take a straight quarter stride before swerving into another file. In allied
+traffic it shortens sharper turns by projecting the stride onto the new direction. The minimum
+stride rises from half to full length as the soldier falls 30 to 45 units behind. This reduces
+sideways overshoot and abrupt corrections. All steps must clear terrain and other bodies.
+Soldiers far behind keep the wider escape search. Established formations use
+`AIMover::StepUse::Formation` for a direct stride, sidestep or fallback path toward a slot.
+Initial stationary placement, combat, attack moves, garrisons and cowering retain their
+ordinary step checks. During a formation move, a ground soldier starting on legal
+terrain must finish on legal terrain even when the step reaches the goal cell or the line
+clips a corner. A soldier already on invalid terrain can still move out.
+A soldier catching up to a march keeps at least 85% of its usual clearance from an idle
+allied guard more than 22 units from home. This leaves room for the guard to finish its
+sidestep or return when the march changes direction. The extra room expires after 25
+blocked ticks. A soldier marching on an ordinary move then keeps at least 60% of its usual
+clearance. An idle rank, including survivors after an attack, still uses the tighter escape.
+An extended delay never disables body checks. A soldier that makes forward
+progress clears the delay. Stragglers in a reforming rank keep their clearance
+from defenders even when the leader has already arrived. In a crowded march,
+try half a stride before a wide sidestep into the next file.
+When reforming, a short step can help a soldier get around a rank even when a half stride
+would collide. A soldier returning to its own slot among settled allies skips a sidestep
+if taking half that step would get it closer. This avoids pacing across the file.
+If the short steps fail, try a full stride with the usual slip margin. When a pair of
+settled allies flanks the approach to an empty home slot, the soldier can also aim
+between their centres. Only this pair can use a second slip margin, and only during
+the stride. The endpoints, terrain and other neighbours keep their existing checks.
+If an adjacent file grazes the intended position, the soldier can still approach
+its actual slot. A temporary lane or a final step requires the slot to be clear.
+
+An Enhanced soldier whose ground stride is blocked keeps the route around the obstacle.
+The soldier can aim two strides ahead when the terrain is clear, but still moves at most
+one stride from the position it actually reached. Only the step after local avoidance
+advances the route. A blocked step releases it for a new attempt. As soon as the current
+slot has a clear approach, normal formation orders take over. Combat orders,
+deployment, ramps and waypoint paths retain their existing movement rules.
+
+Enhanced ground battalions on a direct march, attack-move or approach to a building can
+retry a blocked stride against the occupied cells of individual enemies. The
+local path search can go around the end of a line. Soldiers keep their own
+clearance against defenders as they pass through gaps. Defenders do not receive
+yield orders. Soldiers already fighting stay under the combat controller.
+If a line of defenders blocks a marching file, project the visible bodies in that rank across
+the direction of travel. Aim for the nearer end of the connected obstruction. A gap breaks
+the interval, and each step still needs clear terrain and space between soldiers. Ranged
+files also respect enemy bodies while moving into attack positions. If most soldiers trail
+their own slots, slow the leader in proportion to the gap until the formation catches up.
+
+On a ground move, a formation ignores a contact behind its current path
+segment when walking away from it. In a search without a corridor the first
+steps may use a single open file within the starting footprint. The centre
+cell must be clear and the full terrain and ally checks still apply. When a
+marching soldier is behind and an enemy blocks the way, the soldier can try
+a shorter step or turn out behind either shoulder without reducing clearance.
+A partial endpoint more than 40 units from the goal can prompt up to five
+retries. After the first retry the terrain and portals must connect the
+endpoints. Stable object IDs spread the remaining attempts over five to nine
+ticks per retry. Replacing or cancelling the order ends the retries.
+
+When a short structure divides the files of a marching formation, both sides
+can be used. The formation checks the ground along both edges before splitting.
+It keeps the leader's path and permanent slots. Soldiers aim for temporary lanes
+on their side of the obstacle and use their own position to check the terrain
+back to the slot. This avoids pulling them across the building to the leader.
+The lateral shift tapers off beyond the far edge. A blocked flank, an explicit
+waypoint route or an allied crossing leaves the existing movement in control.
+
+When the inside corner blocks the next step, an advancing soldier tries one
+file farther out on the same side. If neither route fits, retry the original
+lane from the leader's side. Otherwise the failed check returns the soldier's
+own cell and the order repeats without moving. When a ground formation step
+and its route search both fail, local avoidance tests alternatives within one
+stride. If none fit, the soldier waits until the next movement update.
+
+Against a structure, a lone battalion can look up to twelve ground steps away
+for an attack position around the perimeter. Actual weapon reach and the
+formation's outer building radius bound the search. Infantry with a two-cell
+footprint can share the outer margin of a reservation with battalion mates at
+three quarters of their combined geometry radii. The centre cell, terrain and
+other units' reservations remain protected. Only the next step is reserved.
+If no route is found the usual step selection applies.
+
+When allied battalions attack the same structure, ground infantry with a
+two-cell footprint share a local distance field within their own battalion.
+A reverse breadth-first search starts at open positions in weapon range.
+A joint attack normally starts spreading at half the configured outer
+building range. Aggressive and Hold Ground use three quarters when
+ordered to attack or engaging a building during attack-move. A single
+Aggressive battalion can also begin flanking at that distance.
+Each update builds a field per compatible member template, weapon and
+movement type. Each reachable cell records the striking position that
+its route leads to. Within that battalion and update, soldiers prefer gaps
+that earlier soldiers have left open. A single open gap can still serve
+several soldiers. The pathfinder reserves only the next step.
+Soldiers can plan past allies approaching the same target. They check the
+next step against current reservations and keep body clearance from guards
+and other attackers. A level step can pass the end of a line, but cannot
+immediately retrace recent steps. At equal distance prefer the current heading.
+On a forward turn, retain part of the previous heading if the adjusted step
+stays in the chosen cell and still clears the crowd. Keep the final step into
+weapon range intact. Soldiers already attacking keep fighting. The ordinary
+search handles other footprints, distant soldiers and disconnected open cells.
+
+Each ground melee battalion uses its own stance against enemy buildings.
+This applies to direct orders and buildings acquired during attack-move.
+Changing to Hold Ground preserves a building order and an active march.
+A new player attack or force-attack replaces the march only after acceptance.
+An automatic attack leaves the destination available for resumption.
+A subsequent Stop, move, team path or attack-move releases the previous melee target so
+the next scan cannot restart an old assault from outside vision range.
+
+Battle takes the nearest openings. Once a soldier has made contact, reserves
+can wait for a closer gap when a detour exceeds one building radius.
+Hold Ground, including its moving state, keeps reserves on the approach
+side. Only defensive leaders approaching from the same side contribute
+to that direction. The simulation saves and hashes the leader's position
+at first contact so later recentering cannot reverse the approach.
+A late switch routes unengaged files back to that side, even when every
+near striking position is occupied. Soldiers already striking keep fighting.
+
+Enhanced only, both editions. On a direct player order against an enemy
+building, a stationary melee soldier waiting for a position or unable to
+take a step may strike a member of an enemy battalion blocking the approach.
+The defender must be visible, attackable and within the soldier's current
+weapon range. The battalion keeps its building order. The soldier gets one
+swing before the next approach check, so an opening can be used without
+chasing the defender. Attack-move and ordinary movement are unchanged.
+
+A defender or allied reservation can leave a soldier inside a blocked cell of the attack field.
+When holding a front or following an established assault, look up to three cells away for a
+way back into the field. Recheck each step. A reserve with no reachable opening can wait for
+the perimeter to change instead of orbiting the target. Once at least two attackers are
+striking for each reserve, a reserve with four prior steps can wait for a nearer opening
+when a joint assault would otherwise send it more than a building radius out of its way.
+
+Aggressive uses the joint attack direction when possible. A lone battalion
+or one facing a conflicting approach uses its own original bearing.
+A second search reuses the terrain checks to reach open striking cells
+at least half a building radius past the centre. The outside files normally
+allow up to half the search radius in extra travel. When a defensive line
+is ahead, the centre files can also turn outward, allow up to the search
+radius in extra travel and take a gap once clear of the line.
+Battalions without a stance module retain their existing joint approach.
+Neither search holds a distant reservation.
+
+On a direct player attack against an enemy battalion, several allied ground
+battalions can use the same approach around a moving line. Each attacking
+battalion plans from the reachable striking positions of living enemy soldiers
+on the ground. The field is rebuilt each update, so positions follow movement
+and casualties. A reserve can keep advancing during the local search's idle
+period, step sideways around a file and take a short detour to another gap.
+Normal attack distance, swing recovery and the idle timer's random draws
+still apply. Approaching melee soldiers on both sides check enemy bodies
+before and during contact. This does not ask a defender to move aside.
+
+These are intentional Enhanced changes for both editions. Original keeps its
+existing movement and melee rules.
+
+An idle ground formation beside a barrier can have several slots pulled onto one another.
+These resting rules apply after the first formation refresh. They leave the initial placement
+and the orders to escape impassable ground alone. If the normal adjustment finds no usable
+cell and the leader cannot stand on the terrain at the centre, keep the original fallback.
+When terrain displaces a soldier, protect the original slots and any fallback places already
+assigned in this pass. If the adjusted destination overlaps one of them, search up to five
+rings around the original slot in ten-unit steps. Each candidate must fit the terrain, have
+a clear line to the leader and stay within the slot's original distance from the leader.
+Use the existing adjustment if no alternative fits. The choices last only for this member
+pass, so soldiers return to their own slots when the obstacle disappears. This search is
+disabled when yielding to an ally or fighting.
+
+A slowing leader sometimes takes several steps smaller than the distance at which a member
+normally stops following its slot. On an ordinary ground move, if the leader's speed is also
+below that threshold, soldiers already walking straight toward their slots keep taking
+those short steps through the usual movement and collision checks. This avoids alternating between a stop and a double stride. The rank checks whether
+it is free to march once per pass. When the leader stops, the normal settling rules apply.
+
+On a final backward move of at most 20 units, soldiers trailing the move follow even when
+the unchanged facing puts them ahead of their slots.
+
+For these frequent neighbourhood checks, a local grid indexes leaders and models separately.
+The 600-unit search for shared aisles uses the same leader grid as shorter searches.
+A battalion can reuse its file count for identical rank data and slot counts. It
+checks combat eligibility live and keeps each formation's own lateral spacing.
+The lists follow current positions, including multiple moves between partition updates. The
+quadtree still determines which nodes overlap and the order of the results. A member searches
+the tiles within reach of its stride and the traffic check, while keeping the full 60-unit
+window for dirty nodes. Independent large bodies, including trolls and siege engines,
+also use the full 60-unit window. A clear straight stride can skip building a list of nearby bodies.
+This first test assumes maximum width and leaves every initial overlap to the full check.
+Read-only workers use the tree directly. The grid is derived on first use and rebuilt after restoring a save.
+`test_enhanced_formation_neighbors.cpp` compares hits, distances and order with the quadtree
+across tile boundaries, player layers, re-registration, dirty entries and save/load.
+
+This is an intentional Enhanced departure from the Original member orders. It requires mutual alliance
+and excludes combat orders, melee, garrisons and porcupine formations. The checks in
+`test_friendly_passage.cpp` cover adjacent swaps, shorter strides, blocked slots, early opening,
+offset crossings, six-way crossings, turns, trailing soldiers, glancing passes and combat. Other cases
+cover guards controlled by a different player, one-way alliances, enemies and Original mode.
 
 In Original a unit passes through every unit that is not an enemy (`RW 0x66E2CB`). In Enhanced it goes around them:
 

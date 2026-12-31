@@ -492,7 +492,7 @@ bool Pathfinder::canApproachToTarget(const PathfindObject &obj, const PathfindLo
 }
 
 bool Pathfinder::isLinePassable(const PathfindObject *obj, unsigned acceptableSurfaces, PathfindLayerEnum layer, const Coord3D &startWorld, const Coord3D &endWorld,
-	bool blocked, bool allowPinched)
+	bool blocked, bool allowPinched, LineUse use)
 {
 	LineInfo li;
 	li.obj = obj;
@@ -534,10 +534,11 @@ bool Pathfinder::isLinePassable(const PathfindObject *obj, unsigned acceptableSu
 			m_lineMemoSurfaces = acceptableSurfaces;
 			m_lineMemoBlockedArg = blocked;
 			m_lineMemoPinchedArg = allowPinched;
+			m_lineMemoUse = use;
 			m_lineMemoLayer = layer;
 		}
 		memo = m_lineMemoObj == obj && m_lineMemoSurfaces == acceptableSurfaces && m_lineMemoBlockedArg == blocked && m_lineMemoPinchedArg == allowPinched &&
-			m_lineMemoLayer == layer;
+			m_lineMemoUse == use && m_lineMemoLayer == layer;
 	}
 	// Enhanced only. Along a ground line every earlier footprint passed.
 	// Rechecking its overlap cannot turn up a blocking occupant: the flags
@@ -551,6 +552,10 @@ bool Pathfinder::isLinePassable(const PathfindObject *obj, unsigned acceptableSu
 	// one range check instead of a hash probe per step. Never cross a gap.
 	if (groundPrefix && m_extent.hi.x >= 0 && m_clearColumns.size() <= (size_t)m_extent.hi.x)
 		m_clearColumns.resize((size_t)m_extent.hi.x + 1);
+	// Enhanced only. Repeated reservations in a rank have the same owner.
+	// A successful check lasts for this ray, never across orders or ticks.
+	const bool anticipateGuard = m_uberLimits && use == LineUse::OptimizePath && !blocked && layer == LAYER_GROUND && obj;
+	const PathfindObject *lastGuard = nullptr;
 	const bool blockedLine = walkLine(*this, layer, start, end, [&](PathfindCell *from, PathfindCell *to, int x, int y) -> bool {
 		// A cached cell has no extra-pass bit. Once the latch is set, a
 		// normal cell ends the line even if a different ray cleared it.
@@ -607,10 +612,12 @@ bool Pathfinder::isLinePassable(const PathfindObject *obj, unsigned acceptableSu
 					// an occupant the world no longer knows blocks like an unknown object (retail dereferences it)
 					return true;
 				}
-				if (o != obj && o->getContainer() != obj)
-				{
-					return true;
-				}
+				if (o == obj) continue;
+				const PathfindObject *guard = o->getContainer();
+				if (guard == obj) continue;
+				if (!anticipateGuard || to->getLayer() != LAYER_GROUND || !guard) return true;
+				if (guard != lastGuard && !obj->canPassIdleGuard(*guard)) return true;
+				lastGuard = guard;
 			}
 			li.move.cell.x = x;
 			li.move.cell.y = y;
@@ -974,7 +981,11 @@ int Pathfinder::occupantCost(const PathfindObject *obj, const PathfindCell *pare
 int Pathfinder::examineNeighboringCells(PathfindCell *parentCell, PathfindCell *goalCell, const PathfindLocomotorInfo &loco, bool isHuman, bool centerInCell,
 	int radius, const ICoord2D &startCellNdx, const PathfindObject *obj, bool hierarchical, int attackDistance)
 {
-	(void)startCellNdx;
+	// Enhanced only. On a search without a corridor, allow the first
+	// few steps out of a crowd to use a single clear file. Keep the
+	// normal footprint outside the formation's initial area.
+	const int exitRadius = m_uberLimits && !hierarchical && !attackDistance && radius > 0 &&
+		obj && obj->isKindOf(PK_HORDE) && obj->getLayer() == LAYER_GROUND ? radius : 0;
 	// TARGET RW 0x6F9850
 	if (obj && (obj->isKindOf(PK_HORDE) || obj->isKindOf(PK_SHIP)))
 	{
@@ -1089,7 +1100,21 @@ int Pathfinder::examineNeighboringCells(PathfindCell *parentCell, PathfindCell *
 		info.ignoreId = ignoreId;
 		info.mv = mv;
 		bool checkGoalCost;
-		const bool ok = checkForMovementCached(obj, info, &parentNdx, checkGoalCost);
+		bool ok = checkForMovementCached(obj, info, &parentNdx, checkGoalCost);
+		if (!ok && exitRadius && info.layer == LAYER_GROUND &&
+			std::abs(nc.x - startCellNdx.x) <= exitRadius && std::abs(nc.y - startCellNdx.y) <= exitRadius)
+		{
+			// Require a clear centre cell. Recheck the full footprint for
+			// terrain, allies and cost, without the enemy test on its outer
+			// columns. The actual soldiers still avoid every defender.
+			PathfindCheckMovement centre = info;
+			centre.radius = 0;
+			if (checkForMovement(obj, centre, &parentNdx))
+			{
+				info.flags &= ~0x10u;
+				ok = checkForMovement(obj, info, &parentNdx);
+			}
+		}
 		if (ok)
 		{
 			if (mvOK)
