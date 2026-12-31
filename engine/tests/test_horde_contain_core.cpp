@@ -359,10 +359,10 @@ TEST_CASE("HordeContainCore: special members (banner carrier, template flag) fre
 	CHECK(std::vector<int>(core.freeList().begin(), core.freeList().end()) == std::vector<int>{ 14 });
 	// a regular member whose slot was the last one: removal frees it, fill-in has nothing deeper to move
 	core.removeMember(113, false);
-	CHECK(std::vector<int>(core.freeList().begin(), core.freeList().end()) == std::vector<int>{ 14, 13 });
-	// a replenishing member takes the first free-list entry whose rank's UnitType matches: 14 (list order, not lowest)
-	CHECK(core.addMember(600, "GondorFighter") == 14);
-	CHECK(core.addMember(601, "GondorFighter") == 13);
+	CHECK(std::vector<int>(core.freeList().begin(), core.freeList().end()) == std::vector<int>{ 13, 14 }); // RW 0x86DC96: at the front
+	// a replenishing member takes the first free-list entry whose rank's UnitType matches
+	CHECK(core.addMember(600, "GondorFighter") == 13);
+	CHECK(core.addMember(601, "GondorFighter") == 14);
 }
 
 TEST_CASE("HordeContainCore: slot world positions rotate the offset by the owner's angle (RW 0x875847 / 0x86BFB5, not the spec's polar form)")

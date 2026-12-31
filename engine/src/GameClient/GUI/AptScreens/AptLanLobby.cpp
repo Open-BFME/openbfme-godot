@@ -535,7 +535,17 @@ void AptLanLobby::pumpLan()
 			{
 				// RW 0x649CE0: the Ok box LAN:JoinFailed with the return code's text (RW 0x648BA7), the lobby back to its list (RW 0x846F7F)
 				windows().note("lan-join-failed", "the join was refused or timed out (" + std::to_string((int)e.ret) + ")");
-				showError("LAN:JoinFailed", errorLabel(e.ret));
+				if (e.text.empty())
+				{
+					showError("LAN:JoinFailed", errorLabel(e.ret));
+				}
+				else
+				{
+					// EDITION-1: the host plays the other game edition; no game text says so, so LANAPI's words are shown
+					m_boxes.push_back("edition|" + narrow(e.text));
+					windows().note("lan-box", m_boxes.back());
+					box().show(AptMessageBox::TYPE_OK, text("LAN:JoinFailed"), e.text);
+				}
 				restoreMode(); // lane UBERJOIN-1: a join that failed after a mode switch
 				m_state = 1;
 			}
@@ -877,6 +887,9 @@ void AptLanLobby::update()
 			}
 			SkirmishGameInfo info = model ? model->info() : SkirmishGameInfo();
 			info.slots[0].state = SLOT_PLAYER;
+			info.slots[0].startPos = -1; // a new game (BFME2 decomp AptLanLobby.cpp, 0x8467AC): no start of the game before
+			info.resumeSave.clear(); // nor its saved war
+			info.resumeHash = 0;
 			for (int s = 1; s < MAX_SLOTS; ++s)
 			{
 				info.slots[s] = SkirmishGameSlot(); // closed

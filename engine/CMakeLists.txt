@@ -522,6 +522,7 @@ list(APPEND OPENBFME_SIM_SOURCES
     src/GameLogic/Module/LogicModules.cpp
     src/GameLogic/Module/FadeAndDieOrnamentUpdate.cpp
     src/GameLogic/Object/Contain/HordeContainRuntime.cpp
+    src/GameLogic/Object/DrawableParts.cpp
     src/GameLogic/GameLogicSettings.cpp
     src/GameLogic/MapObjectLoop.cpp
     src/GameClient/Drawable.cpp
@@ -656,6 +657,7 @@ add_library(openbfme SHARED
     src/GodotDevice/GodotGameWorldPrewarm.cpp # PERF-4: client model prewarm, excluded from the sim audit
     # FX-1: FXLists and particle systems
     src/GodotDevice/GodotFXPlayer.cpp
+    src/GodotDevice/GodotParticleObjects.cpp # its DRAWABLE particles' models
     src/GodotDevice/GodotShaderBudget.cpp # SHADER-BUDGET-1
     # START-1: the new-game message and the load screen as Godot data
     ${OPENBFME_START_GODOT_SOURCES}
@@ -729,6 +731,7 @@ endif()
 # ---- unit tests --------------------------------------------------------------------------
 if(OPENBFME_BUILD_TESTS)
 include(cmake/AudioFixtures.cmake)
+include(cmake/TestProgram.cmake) # OPENBFME_TEST_HALF, openbfme_tests_run()
 # Every .cpp of tests/ is built into the test program, so a new test file needs no entry here (the glob is checked again at every build). The ones named
 # below are programs of their own.
 file(GLOB OPENBFME_TEST_SOURCES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} tests/*.cpp)
@@ -739,12 +742,13 @@ if(UNIX AND NOT APPLE)
 else()
     list(REMOVE_ITEM OPENBFME_TEST_SOURCES tests/test_linux_runtime_shims.cpp)
 endif()
+openbfme_select_test_half(OPENBFME_TEST_SOURCES)
 add_executable(openbfme_tests ${OPENBFME_TEST_SOURCES})
 target_link_libraries(openbfme_tests PRIVATE openbfme_core)
 # a separate process for the independent-process determinism test of lua_pushusertag userdata (tests/test_lua_runtime.cpp)
 add_executable(openbfme_lua_probe tests/lua_userdata_probe.cpp)
 target_link_libraries(openbfme_lua_probe PRIVATE openbfme_lua)
-add_dependencies(openbfme_tests openbfme_lua_probe)
+openbfme_tests_run(openbfme_lua_probe)
 target_compile_definitions(openbfme_tests PRIVATE OPENBFME_LUA_PROBE_EXE="$<TARGET_FILE:openbfme_lua_probe>")
 if(WIN32)
     # the real shlwapi path calls are the oracle for Win32Path (tests/test_win32path.cpp)

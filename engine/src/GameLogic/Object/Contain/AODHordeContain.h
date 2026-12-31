@@ -102,6 +102,7 @@ public:
 	bool addToContain(Object *obj) override;
 	void crc(StateHasher &hasher) const override;
 
+	void memberCollided(Object &member, Object &other) override; ///< slot 0x130 (RW 0x87E894, BFME2 0x87B628)
 	void refreshTrackedLargeUnit();
 
 	const AODHordeContainModuleData &aodData() const { return m_aodData->aod; }

@@ -97,6 +97,9 @@ public:
 	// `overrideIcon` when an override template exists). False: an unknown type (nothing is shown)
 	static bool makeNotice(const NotificationBoxSettings &settings, const GameTextSource *text, const std::string &type, const std::string &label, int seconds,
 		bool overrideIcon, const std::string &overrideImage, Notice &out);
+	// RW 0x6A03A9 (the hero notices): the type with a composed text, its image in place of the icon ("" none) and a timeout in ms
+	static bool makeTextNotice(const NotificationBoxSettings &settings, const GameTextSource *text, const std::string &type, const UnicodeString &message,
+		unsigned timeoutMs, const std::string &image, Notice &out);
 	void open(const Notice &notice);     ///< RW 0x8EB66D
 	// RW 0x8EB9B4 (nowMs: the wall clock); returns the open audio of a notice that opened now ("" none)
 	std::string update(unsigned nowMs, bool letterboxed);

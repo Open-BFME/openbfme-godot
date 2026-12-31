@@ -11,7 +11,7 @@
 #            audit. Artifact: <stem>.zip, <stem>.zip.sha256, <stem>.inventory.txt, README-MAC.txt (the set autorelease.sh accepts).
 #   linux    ubuntu-24.04: tools/release/build_linux.sh (Godot's own Linux SDK: the GLIBC 2.28 floor, checked there). Artifact: the GDExtension
 #            .so, which the Deck compares byte for byte with the build host's.
-#   windows  ubuntu-24.04: tools/release/build_windows.sh --no-export (the release's pinned llvm-mingw cross build; the same toolchain binary
+#   windows  ubuntu-24.04: tools/release/build_windows.sh --no-tests --no-export (the release's pinned llvm-mingw cross build; the same toolchain binary
 #            as the build host's, so the two builds can be compared byte for byte). Artifact: the GDExtension .dll only: its PDB is private
 #            (build_windows.sh) and never leaves the runner.
 #
@@ -134,9 +134,13 @@ jobs:
         run: |
           T="$RUNNER_TEMP/tools"; mkdir -p "$T/bin"; cd "$T"
           base=https://github.com/godotengine/godot/releases/download/4.7.2-stable
-          curl -fsSLo godot.zip "$base/Godot_v4.7.2-stable_macos.universal.zip"
-          curl -fsSLo Godot_v4.7.2-stable_export_templates.tpz "$base/Godot_v4.7.2-stable_export_templates.tpz"
-          curl -fsSLo ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip
+          # at the same time; a failed download fails its wait (bash -e), a damaged one its hash
+          curl -fsSLo godot.zip "$base/Godot_v4.7.2-stable_macos.universal.zip" & godot=$!
+          curl -fsSLo Godot_v4.7.2-stable_export_templates.tpz "$base/Godot_v4.7.2-stable_export_templates.tpz" & templates=$!
+          curl -fsSLo ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip & ninja=$!
+          wait "$godot"
+          wait "$templates"
+          wait "$ninja"
           echo "38aa16e5bba2083941fc5b3e54be0089bd4cc35e32415f5b9fd9a8a6a7b9818255d44532ea8ef94b5aef56c4b407c2d634fa4f657e4ebe681ebbf59b7bac69ca  godot.zip" | shasum -a 512 -c
           echo "f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011  Godot_v4.7.2-stable_export_templates.tpz" | shasum -a 256 -c
           echo "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b  ninja.zip" | shasum -a 256 -c
@@ -294,10 +298,11 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends ninja-build ccache
-      - name: Build (build_windows.sh --no-export)
+      - name: Build (build_windows.sh --no-tests --no-export)
         # the PDB stays here: it is private (build_windows.sh, archive_symbols.sh); only the DLL is uploaded.
         # Through ccache with an empty cache, as the build host builds the DLL: ccache's base_dir makes the compiler's source paths relative
-        # (../../src/engine/...), and those land in the DLL's __FILE__ strings, so the same rewriting gives the same bytes (actions-compare)
+        # (../../src/engine/...), and those land in the DLL's __FILE__ strings, so the same rewriting gives the same bytes (actions-compare).
+        # --no-tests: the test programs, which no step here runs, took 60 % of this build; the DLL is the same bytes without them
         env:
           CCACHE_DIR: ${{ runner.temp }}/ccache
           CCACHE_BASEDIR: ${{ github.workspace }}
@@ -305,7 +310,7 @@ jobs:
           CMAKE_C_COMPILER_LAUNCHER: ccache
           CMAKE_CXX_COMPILER_LAUNCHER: ccache
         run: |
-          OPENBFME_WIN_DIR="$GITHUB_WORKSPACE/src.win" JOBS=4 tools/release/build_windows.sh --no-export
+          OPENBFME_WIN_DIR="$GITHUB_WORKSPACE/src.win" JOBS=4 tools/release/build_windows.sh --no-tests --no-export
           mkdir -p "$RUNNER_TEMP/out"
           cp godot/bin/openbfme.windows.template_debug.x86_64.dll "$RUNNER_TEMP/out/"
           sha256sum "$RUNNER_TEMP/out/"*

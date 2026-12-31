@@ -81,6 +81,10 @@ public:
 	// Mounts nothing itself: takes the mounted archives of a RetailFileSystem. { ok, errors }
 	Dictionary setup(const Ref<RetailFileSystem> &fs);
 
+	// Warm one ordinary model mesh on the main thread. Start at zero and
+	// pass the returned subobject index back until zero (ready) or -1 (error).
+	int64_t prepare_model_mesh(const String &model_name, int64_t index);
+
 	// Builds the model (meshes, materials, MultiMeshes). Returns the model id, or -1; the report says why either way.
 	int64_t add_model(const String &model_name);
 	Dictionary get_model_report(int64_t model) const;
@@ -162,6 +166,19 @@ public:
 			Materials->Set_Object_Shroud(on);
 		}
 	}
+	// C++ only: every model of this instancer is a DRAWABLE particle's render object (W3DShaderKey::ParticleMaterial); after setup() and before the first
+	// add_model. set_instance_particle_material then replaces one material value of an instance (W3D_Pack_Particle_Material; 0: as authored)
+	void Set_Particle_Materials(bool on)
+	{
+		if (Materials)
+		{
+			Materials->Set_Particle_Material(on);
+		}
+	}
+	void set_instance_particle_material(int64_t instance, float packed);
+	// C++ only: whether a model, or a clip by its full name ("HIERARCHY.CLIP"), is in the archives; no error is recorded
+	bool has_model(const std::string &name);
+	bool has_clip(const std::string &clip);
 	// C++ only: the next add_model / add_model_colored builds a W3DFloorDraw floor with the floor buffer's state (W3D_Apply_Floor_State); the model is cached
 	// under its own name ("#floor"). The add clears it
 	void Set_Build_Floor(bool on) { PendingFloor = on; }
@@ -293,6 +310,8 @@ public:
 	// lane VIEW3DFADE-1 (C++ only): the largest fade (pivot fade times the drawable's opacity) of the instance's visible draw items in the current pose:
 	// 0 when no sub object is drawn. An Apt View3D viewer whose model is below 1/64 everywhere skips its two renders (AptView3DViewers::pose)
 	float get_instance_max_fade_native(int64_t instance) const;
+	// lane SPELL-4 (C++ only, tests): where the instance stands; the identity for an unknown id
+	Transform3D get_instance_transform_native(int64_t instance) const;
 	// lane UI-2 (C++ only): a pivot of a model's hierarchy by name (case-insensitive); -1 when absent
 	int get_bone_index_native(int64_t model, const std::string &name) const;
 	// { instances, models, draw_items, multimeshes, palette_texels, shaders, textures, pose_ms, upload_ms, mapper_ms, visible_instances }
@@ -323,7 +342,7 @@ protected:
 private:
 	struct MeshGpu
 	{
-		MeshRenderData Data;
+		std::shared_ptr<const MeshRenderData> Data;
 		Ref<ArrayMesh> Mesh;
 		std::vector<Ref<ShaderMaterial>> Materials;
 		std::vector<W3DMapperBinding> Mappers;
@@ -411,7 +430,7 @@ private:
 		// Visibility/fade consumed by each unsorted DrawItem's last rewrite, independent of Pose (which a culled bone query can change).
 		// Evaluating a pose compares with this state; only write_buffers refreshes it, before membership filtering.
 		std::vector<std::pair<std::uint8_t, float>> DrawPoseState;
-		float HcPacked = 0.0f;                // W3D_Pack_House_Color or 0 (INSTANCE_CUSTOM.z)
+		float HcPacked = 0.0f;                // W3D_Pack_House_Color or W3D_Pack_Particle_Material, or 0 (INSTANCE_CUSTOM.z)
 		bool InfantryLight = false;           // set_instance_infantry_light (INSTANCE_CUSTOM.x < 0)
 		int Sway = 0;                         // lane VISUAL-2: set_instance_sway (INSTANCE_CUSTOM.w += 1024 * Sway)
 		bool Fogged = false;                  // lane VISUAL-2: set_instance_fogged (INSTANCE_CUSTOM.w += 16384)
@@ -508,6 +527,10 @@ private:
 	std::unique_ptr<WW3DAssetManager> Assets;
 	std::unique_ptr<W3DMaterialFactory> Materials;
 	bool AlphaOverride = false; // lane BUILD-5 r3
+	// One asset manager owns the source meshes. Variant-specific materials,
+	// palette bindings and draw passes stay in MeshCache.
+	std::map<const MeshModelClass *, std::shared_ptr<const MeshRenderData>> ConvertedMeshes;
+	int64_t MeshConversionHits = 0;
 	std::map<std::string, std::shared_ptr<MeshGpu>> MeshCache;
 	std::string BuildSuffix; // lane CAH-2: the colour set of the model being built (add_model_colored), part of the mesh cache key
 	std::vector<TextureSwap> PendingSwaps; // stop S-5015: Set_Build_Texture_Swaps, taken by the next add_model

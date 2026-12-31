@@ -59,7 +59,7 @@ static func _cases() -> Dictionary:
 		"multiplayer-populated": _case("multiplayer", "multiplayer", ["Multiplayer", "Sign in", "Host game", "Westfold", "N".repeat(48),
 			"A locked game (locked)", "A full game (full)"]),
 		"mods": _case("mods", "mods", ["PLAY WITH", "Example Realms", "Installed: ready", "Refresh", "Realms No Intro 1.0.0 (ready)", "Needs engine features:*"]),
-		"games": _case("games", "games", ["NOT FOUND", "Download"]),
+		"games": _case("games", "games", ["NOT SET YET", "Press Play*", "Download"]),
 		"games-bfme1": _case("games-bfme1", "games", ["BATTLE FOR MIDDLE-EARTH I (OPTIONAL)", "Downloaded from BFME Arena (bfmeladder.com)*", "Download"]),
 		"games-downloading": _case("games-downloading", "games", ["Pause", "Cancel", "RotWK: game files 412 of 1 830*"]),
 		"settings": _case("settings", "settings", ["Channel", "Free camera", "Offer to download the games"]),

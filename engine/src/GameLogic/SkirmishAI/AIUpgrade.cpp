@@ -26,6 +26,7 @@
 #include "GameLogic/SkirmishAI/AIBaseBuilder.h"
 #include "GameLogic/SkirmishAI/AIStatCollector.h"
 #include "GameLogic/SkirmishAI/AITacticalAI.h"
+#include "GameLogic/SkirmishAI/AIUpgradeHeuristicSummon.h"
 #include "GameLogic/SkirmishAI/SkirmishAIData.h"
 #include "GameLogic/SkirmishAI/SkirmishAIManager.h"
 
@@ -38,10 +39,6 @@ const char *const kScienceBuilderFile = "AIUpgradeScienceBuilder.cpp"; // RW 0xC
 const char *const kExpansionFile = "AIExpansionScience.cpp";          // RW 0xC8EB40
 const char *const kFortressFile = "AIUpgradeHeuristicFortress.cpp";    // RW 0xC8EA68
 
-const char *const kStopSummon =
-	"[S-1876] skirmish AI upgrade heuristics (lane AI5): SUMMON_ANTICAVALRY / ANTIARCHER / ANTISPECIAL / ANTIINFANTRY (RW 0x9ECF7F / 0x9ECC0D / 0x9EC8A1 / "
-	"0x9EC539: the army trackers AI + 0x164 -> + 0x20, the threat finder and their GetGameLogicRandomValueReal draws) are not ported: they answer 3 (never "
-	"bought) and are counted; retail data uses them only for the four Thrall Master summon upgrades";
 const char *const kStopWallUpgrade =
 	"[S-1876] skirmish AI upgrade legality (lane AI5): RW 0x695338's WALL_UPGRADE test (Object + 0x25C vslot 0x24 == 3) is not read; such an object is "
 	"refused (9) and counted";
@@ -780,8 +777,7 @@ int AIUpgrade::evaluate(GameLogic &logic, AIBuildRequest &r, Player &player)
 	default:
 		if (r.heuristicType >= HEURISTIC_SUMMON_ANTICAVALRY && r.heuristicType <= HEURISTIC_SUMMON_ANTIINFANTRY)
 		{
-			logic.noteStop(kStopSummon);
-			result = 3;
+			result = AIUpgradeHeuristicSummon::evaluate(logic, r.heuristicType, r.producer);
 		}
 		else
 		{

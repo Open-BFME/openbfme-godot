@@ -7,6 +7,7 @@
 #include "Common/StateHash.h"
 #include "Common/Thing/ModuleFactory.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/AODCrushCollide.h"
 #include "GameLogic/Object/ExperienceTracker.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/ObjectGeometry.h"
@@ -90,6 +91,23 @@ bool AODHordeContain::addToContain(Object *obj)
 		}
 	}
 	return HordeContain::addToContain(obj);
+}
+
+// RW 0x87E894 (BFME2 0x87B628, the same instructions): a living LARGE unit (template DeadCollideSize, + 0x605) other than the one tracked becomes the
+// tracked one, with this frame; the blend is left as it is
+void AODHordeContain::memberCollided(Object &, Object &other)
+{
+	if (other.isEffectivelyDead())
+	{
+		return;
+	}
+	if (AODCrushCollide::deadCollideSizeOf(other) != 2 || other.getID() == m_trackedLargeUnit)
+	{
+		return;
+	}
+	m_trackedLargeUnit = other.getID();
+	refreshTrackedLargeUnit();
+	m_largeUnitTimeoutFrame = getObject()->logic().getFrame();
 }
 
 // Donor fact (BFME2 0x0047B2AA): resolves tracked large unit by ObjectID; clears to INVALID_ID when gone,

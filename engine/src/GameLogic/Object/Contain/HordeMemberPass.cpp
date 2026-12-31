@@ -679,15 +679,6 @@ bool HordeContain::runMemberPass()
 	const HordeAIUpdate *meleeHai = m_meleeEngaged ? dynamic_cast<const HordeAIUpdate *>(hordeAi) : nullptr;
 	for (Object *m : passMembers)
 	{
-		if (m && !m->isDestroyed() && m_core->slotOf(m->getID()) < 0)
-		{
-			Coord3D bannerPos;
-			if (bannerMemberSlot(*m, bannerPos)) // HORDE-2: the banner carrier walks to its BannerCarrierPosition (S-587)
-			{
-				memberOrder(*m, bannerPos, owner.angle, force);
-			}
-			continue;
-		}
 		if (!m || m->isDestroyed() || m_core->slotOf(m->getID()) < 0)
 		{
 			continue; // a member without a slot stands where creation put it (S-149)

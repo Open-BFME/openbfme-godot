@@ -454,20 +454,12 @@ TEST_CASE("SPELL-4 retail: Men of the West: each targeted spell book power aims 
 		}
 		r.frames(12);
 	}
-	// the powers whose location test is not ported (S-1874) were let through and reported, once each (S-4641)
-	std::vector<std::string> unported;
 	int s4640 = 0;
 	for (const std::string &l : r.hud->stops())
 	{
 		s4640 += l.rfind("[S-4640] radius cursor (lane SPELL-4)", 0) == 0 ? 1 : 0; // review r1 #3: the runtime report names S-4640, once
-		if (l.rfind("[S-4641]", 0) == 0)
-		{
-			unported.push_back(l.substr(30, l.find(" is not ported") - 30));
-		}
 	}
 	CHECK(s4640 == 1);
-	// All 11 Men of the West targeted spellbook powers (including Rebuild 0x57 and Lone Tower 0x52) now run their ported retail location tests.
-	CHECK(unported.empty());
 }
 
 // lane SUMMONLOC-1: the summons' spot test (RW 0x82E586, the first scan the partition's geometry overlap RW 0xA3C7D0 -> RW 0xAD2CE0): no live
@@ -516,12 +508,8 @@ TEST_CASE("SUMMONLOC-1 retail: Rohan allies, the Balrog and Summon Orcs (General
 		Object *book = SpecialPowerModules::getSpellBookObject(logic, me);
 		REQUIRE(book);
 		const Coord3D clear{ 800.0f, 700.0f, logic.getGroundHeight(800.0f, 700.0f) };
-		bool unported = true;
-		CHECK(ActionManager::canDoSpecialPowerAtLocation(*book, clear, power, 0, &unported));
-		CHECK_FALSE(unported);
-		unported = true;
-		CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*book, home, power, 0, &unported));
-		CHECK_FALSE(unported); // refused by the ported spot test, not counted as unported
+		CHECK(ActionManager::canDoSpecialPowerAtLocation(*book, clear, power, 0));
+		CHECK_FALSE(ActionManager::canDoSpecialPowerAtLocation(*book, home, power, 0));
 		// the cursor shows the same: white on the clear spot, red on the citadel, and a click there issues nothing
 		const InGameSpellBookModel::Button *b = buttonOf(*r.hud, c.command);
 		REQUIRE(b);

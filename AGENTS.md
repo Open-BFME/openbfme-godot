@@ -146,7 +146,7 @@ If you added or closed a stop, also run `python3 tools/stops_count.py`. For Pyth
 
 Every PR is reviewed automatically by **Círdan** (`docs/CIRDAN.md`) against `REVIEW.md` rules 1–6 and 8 (rule 7 is checked via the PR template and maintainer review) and built by `.github/workflows/pr.yml`:
 
-- **Círdan gates heavy CI.** Círdan's own check run (`Cirdan review`) stays `neutral` and never approves PRs, while `.github/workflows/pr.yml`'s `Cirdan review gate` job fails fast (blocking heavy C++ CI jobs and the aggregate **CI** check) if Círdan reports `FAIL`. Address every real finding; if you hit a false positive, reply with a concrete technical reason and ask a maintainer to override or re-run `/cirdan review`.
+- **Círdan gates CI.** Círdan's own check run (`Cirdan review`) stays `neutral` and never approves PRs, while `.github/workflows/pr.yml`'s `Cirdan review gate` job runs beside the builds and fails the aggregate **CI** check if Círdan reports `FAIL`. Address every real finding; if you hit a false positive, reply with a concrete technical reason and ask a maintainer to override or re-run `/cirdan review`.
 - **State editions, sources, and proof in the PR.** Fill out `.github/pull_request_template.md` completely: affected editions, source citations for gameplay code, failing-before-fix test name (or before/after screenshots attached to the PR — never committed — for purely visual changes), and honest retail test status.
 - **Scope-filtered CI.** Docs-only PRs skip heavy C++ builds; engine PRs build and test on Linux, Windows (llvm-mingw cross + MSVC), and macOS arm64.
 
