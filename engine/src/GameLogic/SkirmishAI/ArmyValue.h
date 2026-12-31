@@ -9,7 +9,8 @@
 // living men, which it replaces, went UP when a wounded man died and hardly moved when 14 of 15 did.) A banner carrier beyond the payload counts as one more man.
 //
 // An object without a build cost is worth 0, never a made-up default, and so is a summon whose time is running out, whatever its template costs: nobody paid for it
-// and its end is no loss (what it can do in a fight is another question than what it is worth). A horde's members are counted through their horde. Not counted: money spent on upgrades,
+// and its end is no loss (what it can do in a fight is another question than what it is worth). Those who live in a building that sends out others when they fall share
+// its price: the data gives each of them the price of a whole battalion. A horde's members are counted through their horde. Not counted: money spent on upgrades,
 // experience.
 //
 // Integers only, in thousandths of a resource, so the sums are exact and the same on every peer.
@@ -27,7 +28,7 @@ enum class Kind
 	None,     ///< dead, a member counted through its horde, or worth nothing
 	Unit,
 	Hero,
-	Structure
+	Structure ///< the engines on a fortress and on walls included
 };
 
 struct Strength

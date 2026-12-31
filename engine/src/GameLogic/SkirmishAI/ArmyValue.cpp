@@ -8,11 +8,14 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/HordeContain.h"
+#include "GameLogic/Module/SlavedUpdate.h"
+#include "GameLogic/Module/SpawnBehavior.h"
 #include "GameLogic/Module/StructureModules.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
+#include "GameLogic/SkirmishAI/AIBattlefield.h"
 
 #include <algorithm>
 
@@ -62,7 +65,16 @@ long long costOf(const Object &obj)
 {
 	const ThingTemplate *t = obj.getTemplate();
 	const int cost = t ? BuildAssistant::calcCostToBuild(*t, nullptr, nullptr, -1) : 0;
-	return cost > 0 && !isTimed(obj) ? cost : 0;
+	if (cost <= 0 || isTimed(obj))
+	{
+		return 0;
+	}
+	// one who lives in a building that sends out others when he falls: its price is all they cost
+	const SlavedUpdate *slaved = dynamic_cast<const SlavedUpdate *>(obj.findModule("SlavedUpdate"));
+	const Object *keeper = slaved ? obj.logic().findObjectByID(slaved->getSlaverID()) : nullptr;
+	const SpawnBehavior *home = keeper && keeper != &obj ? dynamic_cast<const SpawnBehavior *>(keeper->findModule("SpawnBehavior")) : nullptr;
+	const int price = home && home->data()->m_spawnNumber > 0 ? BuildAssistant::calcCostToBuild(*keeper->getTemplate(), nullptr, nullptr, -1) : 0;
+	return price > 0 ? std::min(cost, std::max(1, price / home->data()->m_spawnNumber)) : cost; // a lair that nobody paid for says nothing
 }
 } // namespace
 
@@ -115,7 +127,7 @@ Kind kindOf(const Object &obj)
 	{
 		return Kind::None;
 	}
-	if (structure >= 0 && obj.isKindOf((unsigned)structure))
+	if ((structure >= 0 && obj.isKindOf((unsigned)structure)) || AIBattlefield::isFixture(obj.logic(), *obj.getTemplate()))
 	{
 		return Kind::Structure;
 	}

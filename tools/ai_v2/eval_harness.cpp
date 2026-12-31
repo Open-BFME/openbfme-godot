@@ -1,22 +1,25 @@
 // OpenBFME. GPL-3.0.
 //
-// openbfme_eval_harness (Commander v2, phase 0): plays full 1v1 skirmish matches headless and reports what happened, one JSON line per match. It decides nothing about
+// openbfme_eval_harness (Commander v2, phase 0): plays full skirmish matches headless, one against one or up to eight players in teams, and reports what happened, one JSON line per match. It decides nothing about
 // strength: run_eval.py schedules the pairs, runs many workers and does the statistics.
 //
-//   openbfme_eval_harness --list      the playable factions and the 2-player maps of the loaded data, as one JSON line
+//   openbfme_eval_harness --list      the playable factions, the 2-player maps of the loaded data, and the maps by their number of players, as one JSON line
 //   openbfme_eval_harness --catalog   what each faction can make (AICatalog), as text
 //   openbfme_eval_harness --serve     jobs from stdin, one per line, "key=value" separated by TABs:
-//       id=TEXT  map=MAP  seed=N  f0=FACTION f1=FACTION  c0=CONTROLLER c1=CONTROLLER
+//       id=TEXT  map=MAP  seed=N  f0=FACTION f1=FACTION  c0=CONTROLLER c1=CONTROLLER   and so on up to f7 and c7
+//       team0=N team1=N ...     who plays together: 0 .. 3, or -1 for nobody's friend (default: everybody alone); start0=N ...: the start position (default: the seat)
 //       frames=N      the match limit in logic frames (5 a game second)
 //       cash=N        starting resources (default 1000)
 //       hash=N        the state hash is chained every N frames, and at the end (0: only at the end)
 //       audit=N       every N frames AIFair is compared with what the client draws for each player (0: off)
 //       save=N        the game is saved at frame N; when it is over, a new one loads the save and plays the rest again: the hashes of every frame must agree (0: off)
 //       eco=N         what each side did with its economy, sampled every N frames (EconomyLog.h; 0: off)
-//       plan0=TEXT plan1=TEXT   other numbers for the plan of a v2 commander, "name:value,name:value" (AIPlan)
+//       film=N        where everything of the players stood, every N frames (MatchFilm.h; 0: off)
+//       plan0=TEXT plan1=TEXT ...   other numbers for the plan of a v2 commander, "name:value,name:value" (AIPlan)
 //       journal=1     what the v2 commanders bought and why, line by line
 //
-// Start position 0 belongs to f0 / c0, 1 to f1 / c1. Controllers: idle (a player who gives no order), easy, medium, hard, brutal (the retail skirmish AI),
+// The match is over when all who are left are friends; "winner" is the first seat of those who are left (-1: the limit came first), "defeatedAt" when each fell (-1: never).
+// Controllers: idle (a player who gives no order), easy, medium, hard, brutal (the retail skirmish AI),
 // commander (AICommanders without a brain: it looks and remembers), drill (a commander that gives random orders of every kind: CommanderDrill.h),
 // v2 (the commander that plays: CommanderBrain).
 //
@@ -30,11 +33,13 @@
 #include "../../engine/tests/StartTestUtil.h"
 #include "CommanderDrill.h"
 #include "EconomyLog.h"
+#include "MatchFilm.h"
 
 #include "Common/NumericState.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/PlayerTemplate.h"
+#include "GameClient/ClientEvents.h"
 #include "GameClient/GUI/Skirmish/IniSkirmishSetupSource.h"
 #include "GameClient/LiveGame.h"
 #include "GameClient/LogicSnapshot.h"
@@ -55,13 +60,14 @@
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -114,11 +120,20 @@ long residentMiB()
 	return resident * 4 / 1024;
 }
 
+constexpr int kMostPlayers = 8;
+
+struct Seat
+{
+	std::string faction, controller, plan;
+	int team = -1, start = -1;
+};
+
 struct Job
 {
-	std::string id, map, faction[2], controller[2], plan[2];
+	std::string id, map;
+	std::vector<Seat> seats;
 	std::uint32_t seed = 0;
-	int frames = 0, cash = 1000, hashEvery = 25, auditEvery = 0, saveAt = 0, economyEvery = 0;
+	int frames = 0, cash = 1000, hashEvery = 25, auditEvery = 0, saveAt = 0, economyEvery = 0, filmEvery = 0;
 	bool journal = false;
 };
 
@@ -131,6 +146,16 @@ bool wholeNumber(const std::string &text, long long lo, long long hi, long long 
 
 bool parseJob(const std::string &line, Job &job, std::string &error)
 {
+	// the seat whose number stands at the end of the key; null: there is no such seat
+	auto seatOf = [&job](const std::string &key, size_t at) -> Seat * {
+		const int seat = key.size() == at + 1 ? key[at] - '0' : -1;
+		if (seat < 0 || seat >= kMostPlayers)
+		{
+			return nullptr;
+		}
+		job.seats.resize(std::max(job.seats.size(), (size_t)seat + 1));
+		return &job.seats[(size_t)seat];
+	};
 	std::istringstream in(line);
 	std::string item;
 	while (std::getline(in, item, '\t'))
@@ -141,10 +166,11 @@ bool parseJob(const std::string &line, Job &job, std::string &error)
 		bool ok = true;
 		if (key == "id") job.id = value;
 		else if (key == "map") job.map = value;
-		else if (key == "f0") job.faction[0] = value;
-		else if (key == "f1") job.faction[1] = value;
-		else if (key == "c0") job.controller[0] = value;
-		else if (key == "c1") job.controller[1] = value;
+		else if (key.size() == 2 && key[0] == 'f' && seatOf(key, 1)) seatOf(key, 1)->faction = value;
+		else if (key.size() == 2 && key[0] == 'c' && seatOf(key, 1)) seatOf(key, 1)->controller = value;
+		else if (key.compare(0, 4, "plan") == 0 && seatOf(key, 4)) seatOf(key, 4)->plan = value;
+		else if (key.compare(0, 4, "team") == 0 && seatOf(key, 4)) { ok = wholeNumber(value, -1, 3, n); seatOf(key, 4)->team = (int)n; }
+		else if (key.compare(0, 5, "start") == 0 && seatOf(key, 5)) { ok = wholeNumber(value, 0, kMostPlayers - 1, n); seatOf(key, 5)->start = (int)n; }
 		else if (key == "seed") { ok = wholeNumber(value, 0, 0xFFFFFFFFLL, n); job.seed = (std::uint32_t)n; }
 		else if (key == "frames") { ok = wholeNumber(value, 1, 1000000, n); job.frames = (int)n; }
 		else if (key == "cash") { ok = wholeNumber(value, 0, 1000000, n); job.cash = (int)n; }
@@ -152,8 +178,7 @@ bool parseJob(const std::string &line, Job &job, std::string &error)
 		else if (key == "audit") { ok = wholeNumber(value, 0, 1000000, n); job.auditEvery = (int)n; }
 		else if (key == "save") { ok = wholeNumber(value, 0, 1000000, n); job.saveAt = (int)n; }
 		else if (key == "eco") { ok = wholeNumber(value, 0, 1000000, n); job.economyEvery = (int)n; }
-		else if (key == "plan0") job.plan[0] = value;
-		else if (key == "plan1") job.plan[1] = value;
+		else if (key == "film") { ok = wholeNumber(value, 0, 1000000, n); job.filmEvery = (int)n; }
 		else if (key == "journal") { ok = wholeNumber(value, 0, 1, n); job.journal = n != 0; }
 		else ok = false;
 		if (!ok)
@@ -162,10 +187,14 @@ bool parseJob(const std::string &line, Job &job, std::string &error)
 			return false;
 		}
 	}
-	if (job.map.empty() || job.faction[0].empty() || job.faction[1].empty() || job.controller[0].empty() || job.controller[1].empty() || job.frames == 0)
+	if (job.map.empty() || job.frames == 0 || job.seats.size() < 2 || std::any_of(job.seats.begin(), job.seats.end(), [](const Seat &s) { return s.faction.empty() || s.controller.empty(); }))
 	{
-		error = "map, f0, f1, c0, c1 and frames are required";
+		error = "map, frames, and f and c of every seat (two at least) are required";
 		return false;
+	}
+	for (size_t i = 0; i < job.seats.size(); ++i)
+	{
+		job.seats[i].start = job.seats[i].start < 0 ? (int)i : job.seats[i].start;
 	}
 	return true;
 }
@@ -227,7 +256,7 @@ public:
 		int men = 0, heroes = 0, buildings = 0;
 	};
 
-	LossLedger(GameLogic &logic, const Player *a, const Player *b) : m_logic(logic), m_players{ a, b } {}
+	LossLedger(GameLogic &logic, const std::vector<const Player *> &players) : m_logic(logic), m_players(players), m_side(players.size()) {}
 
 	void scan()
 	{
@@ -236,11 +265,12 @@ public:
 		for (Object *o = m_logic.getFirstObject(); o; o = o->getNextObject())
 		{
 			const Player *owner = o->getControllingPlayer();
-			const int side = owner == m_players[0] ? 0 : (owner == m_players[1] ? 1 : -1);
-			if (side < 0)
+			const auto seat = std::find(m_players.begin(), m_players.end(), owner);
+			if (!owner || seat == m_players.end())
 			{
 				continue;
 			}
+			const int side = (int)(seat - m_players.begin());
 			const ArmyValue::Kind kind = ArmyValue::kindOf(*o);
 			if (kind == ArmyValue::Kind::None)
 			{
@@ -319,8 +349,8 @@ private:
 	}
 
 	GameLogic &m_logic;
-	std::array<const Player *, 2> m_players;
-	std::array<Side, 2> m_side;
+	std::vector<const Player *> m_players;
+	std::vector<Side> m_side;
 	std::unordered_map<ObjectID, Living> m_living; // only looked up and erased from; nothing depends on its order
 	unsigned m_stamp = 0;
 };
@@ -515,39 +545,45 @@ public:
 		{
 			return "start: " + m_game.report().startErrors.front();
 		}
+		m_unseen = std::make_unique<ClientEventRecorder>(logic());
+		logic().setClientHooks(m_unseen.get());
 		AICommanders &commanders = logic().skirmishAI().commanders();
-		for (int i = 0; i < 2; ++i)
+		journal.resize(job.seats.size());
+		for (size_t i = 0; i < job.seats.size(); ++i)
 		{
-			players[i] = playerAtStart(logic(), i);
-			if (!players[i])
+			const Seat &seat = job.seats[i];
+			const Player *player = playerAtStart(logic(), seat.start);
+			if (!player || std::find(players.begin(), players.end(), player) != players.end())
 			{
-				return "start position " + std::to_string(i) + " has no player";
+				return "start position " + std::to_string(seat.start) + (player ? " is given twice" : " has no player");
 			}
-			if (job.controller[i] == "commander")
+			players.push_back(player);
+			if (seat.controller == "commander")
 			{
-				commanders.setBrain(players[i]->getPlayerIndex(), nullptr);
+				commanders.setBrain(player->getPlayerIndex(), nullptr);
 			}
-			else if (job.controller[i] == "drill")
+			else if (seat.controller == "drill")
 			{
-				commanders.setBrain(players[i]->getPlayerIndex(), std::make_unique<CommanderDrill>(job.seed * 2u + (std::uint32_t)i));
+				commanders.setBrain(player->getPlayerIndex(), std::make_unique<CommanderDrill>(job.seed * 2u + (std::uint32_t)i));
 			}
-			else if (job.controller[i] == "v2")
+			else if (seat.controller == "v2")
 			{
 				auto brain = std::make_unique<CommanderBrain>();
-				if (!readPlan(job.plan[i], brain->quartermaster.plan))
+				if (!readPlan(seat.plan, brain->quartermaster.plan))
 				{
-					return "bad plan '" + job.plan[i] + "'";
+					return "bad plan '" + seat.plan + "'";
 				}
 				if (job.journal)
 				{
 					brain->quartermaster.setJournal([this, i](const std::string &line) { journal[i].push_back(line); });
+					brain->strategist.setJournal([this, i](const std::string &line) { journal[i].push_back(line); });
 				}
-				commanders.setBrain(players[i]->getPlayerIndex(), std::move(brain));
+				commanders.setBrain(player->getPlayerIndex(), std::move(brain));
 			}
 		}
 		GameLogicDispatch &dispatch = m_game.dispatch();
 		commanders.setSink([this, &dispatch](const GameMessage &order) {
-			++orders[order.getPlayerIndex() == players[0]->getPlayerIndex() ? 0 : 1][order.getType()];
+			++orders[order.getPlayerIndex()][order.getType()];
 			dispatch.dispatch(order);
 		});
 		return std::string();
@@ -563,18 +599,22 @@ public:
 		{
 			throw EngineStop(std::string(e.what()) + " (frame " + std::to_string(logic().getFrame()) + ")");
 		}
+		m_unseen->take(false);
 	}
 	LiveGame &game() { return m_game; }
 	GameLogic &logic() { return m_game.logic(); }
 
-	const Player *players[2] = { nullptr, nullptr };
-	Orders orders[2];
-	std::vector<std::string> journal[2];
+	std::vector<const Player *> players; ///< by seat
+	std::map<int, Orders> orders;        ///< by player index
+	std::vector<std::vector<std::string>> journal;
 
 private:
 	ArchiveW3DFileSource m_source;
 	WW3DAssetManager m_assets;
 	NewGameStart m_start;
+	// What the objects tell a client about their looks (all but those of the first frame). Nobody looks at a match: without the take after every frame a long one kept
+	// 3 GB of it. The answers the logic gets are LiveGame's own recorder's. Outlives the game, whose objects say goodbye to it
+	std::unique_ptr<ClientEventRecorder> m_unseen;
 	LiveGame m_game;
 };
 
@@ -585,22 +625,26 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 	m.game.mapName = job.map;
 	m.game.seed = job.seed;
 	m.game.startingCash = job.cash;
-	for (int i = 0; i < 2; ++i)
+	const int seats = (int)job.seats.size();
+	const bool alone = std::all_of(job.seats.begin(), job.seats.end(), [](const Seat &seat) { return seat.team < 0; });
+	for (int i = 0; i < seats; ++i)
 	{
+		const Seat &seat = job.seats[(size_t)i];
 		SkirmishGameSlot &slot = m.game.slots[i];
-		if (!slotOf(job.controller[i], slot.state))
+		if (!slotOf(seat.controller, slot.state))
 		{
-			return failure(job, "bad_job", "unknown controller " + job.controller[i]);
+			return failure(job, "bad_job", "unknown controller " + seat.controller);
 		}
-		slot.playerTemplate = factionIndex(s.world->playerTemplates(), job.faction[i]);
+		slot.playerTemplate = factionIndex(s.world->playerTemplates(), seat.faction);
 		if (slot.playerTemplate < 0)
 		{
-			return failure(job, "bad_job", "unknown faction " + job.faction[i]);
+			return failure(job, "bad_job", "unknown faction " + seat.faction);
 		}
-		slot.name = i == 0 ? u"Player0" : u"Player1";
-		slot.startPos = i;
+		slot.name = u"Player";
+		slot.name += (char16_t)(u'0' + i);
+		slot.startPos = seat.start;
 		slot.color = i;
-		slot.teamNumber = i;
+		slot.teamNumber = alone && seats == 2 ? i : seat.team;
 	}
 	auto match = std::make_unique<Match>(s);
 	if (const std::string why = match->load(s, maps, m, job); !why.empty())
@@ -608,12 +652,17 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 		return failure(job, "load_failed", why);
 	}
 	GameLogic &logic = match->logic();
-	const Player *const *const players = match->players;
+	const std::vector<const Player *> players = match->players;
 	const double loadMs = msSince(t0);
 
-	LossLedger losses(logic, players[0], players[1]);
+	LossLedger losses(logic, players);
 	FairAudit audit;
-	EconomyLog economy[2] = { EconomyLog(logic, *players[0], job.economyEvery), EconomyLog(logic, *players[1], job.economyEvery) };
+	std::vector<std::unique_ptr<EconomyLog>> economy;
+	for (const Player *p : players)
+	{
+		economy.push_back(std::make_unique<EconomyLog>(logic, *p, job.economyEvery));
+	}
+	MatchFilm film(logic, players, job.filmEvery);
 	losses.scan();
 	std::uint32_t chain = 2166136261u;
 	auto chainHash = [&chain, &logic] {
@@ -623,11 +672,24 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 			chain = (chain ^ (h & 255u)) * 16777619u;
 		}
 	};
-	bool defeated[2] = { false, false };
+	std::vector<int> defeatedAt((size_t)seats, -1);
+	// all who are left are friends (or nobody is)
+	auto over = [&] {
+		const Player *first = nullptr;
+		for (size_t i = 0; i < players.size(); ++i)
+		{
+			if (defeatedAt[i] < 0 && first && first->getRelationship(players[i]) != ALLIES)
+			{
+				return false;
+			}
+			first = defeatedAt[i] < 0 && !first ? players[i] : first;
+		}
+		return true;
+	};
 	int frames = 0;
 	std::vector<std::uint8_t> save;
 	std::vector<StateOfFrame> sinceSave; // the frame of the save first
-	while (frames < job.frames && !defeated[0] && !defeated[1])
+	while (frames < job.frames && !over())
 	{
 		match->step();
 		++frames;
@@ -643,37 +705,55 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 		losses.scan();
 		if (job.economyEvery > 0)
 		{
-			economy[0].frame();
-			economy[1].frame();
+			for (const auto &e : economy)
+			{
+				e->frame();
+			}
 		}
+		film.frame();
 		if (job.hashEvery > 0 && frames % job.hashEvery == 0)
 		{
 			chainHash();
 		}
 		if (job.auditEvery > 0 && frames % job.auditEvery == 0)
 		{
-			audit.run(logic, *players[0]);
-			audit.run(logic, *players[1]);
+			for (const Player *p : players)
+			{
+				audit.run(logic, *p);
+			}
 		}
-		defeated[0] = players[0]->isDefeated();
-		defeated[1] = players[1]->isDefeated();
+		for (size_t i = 0; i < players.size(); ++i)
+		{
+			defeatedAt[i] = defeatedAt[i] < 0 && players[i]->isDefeated() ? frames : defeatedAt[i];
+		}
 	}
 	chainHash();
 
-	const int winner = defeated[0] == defeated[1] ? -1 : (defeated[0] ? 1 : 0);
-	const char *end = defeated[0] && defeated[1] ? "both_defeated" : (winner >= 0 ? "defeat" : "limit");
+	const auto left = std::find(defeatedAt.begin(), defeatedAt.end(), -1);
+	const int winner = over() && left != defeatedAt.end() ? (int)(left - defeatedAt.begin()) : -1;
+	const char *end = left == defeatedAt.end() ? "both_defeated" : (winner >= 0 ? "defeat" : "limit");
+	auto listOf = [&job](const std::function<std::string(size_t)> &item) {
+		std::string all;
+		for (size_t i = 0; i < job.seats.size(); ++i)
+		{
+			all += (i ? "," : "") + item(i);
+		}
+		return all;
+	};
 	std::ostringstream out;
-	out << "{\"id\":" << quoted(job.id) << ",\"status\":\"ok\",\"map\":" << quoted(job.map) << ",\"seed\":" << job.seed << ",\"factions\":[" << quoted(job.faction[0]) << ","
-		<< quoted(job.faction[1]) << "],\"controllers\":[" << quoted(job.controller[0]) << "," << quoted(job.controller[1]) << "],\"winner\":" << winner << ",\"end\":\"" << end
+	out << "{\"id\":" << quoted(job.id) << ",\"status\":\"ok\",\"map\":" << quoted(job.map) << ",\"seed\":" << job.seed << ",\"factions\":["
+		<< listOf([&](size_t i) { return quoted(job.seats[i].faction); }) << "],\"controllers\":[" << listOf([&](size_t i) { return quoted(job.seats[i].controller); })
+		<< "],\"teams\":[" << listOf([&](size_t i) { return std::to_string(job.seats[i].team); }) << "],\"starts\":[" << listOf([&](size_t i) { return std::to_string(job.seats[i].start); })
+		<< "],\"defeatedAt\":[" << listOf([&](size_t i) { return std::to_string(defeatedAt[i]); }) << "],\"winner\":" << winner << ",\"end\":\"" << end
 		<< "\",\"frames\":" << frames << ",\"chain\":" << chain << ",\"finalHash\":" << logic.computeStateHash() << ",\"sides\":[";
-	for (int i = 0; i < 2; ++i)
+	for (int i = 0; i < seats; ++i)
 	{
-		const ArmyValue::Totals t = ArmyValue::totalsOf(logic, *players[i]);
+		const ArmyValue::Totals t = ArmyValue::totalsOf(logic, *players[(size_t)i]);
 		const LossLedger::Side &l = losses.side(i);
 		out << (i ? "," : "") << "{\"army\":" << t.armyMilli() / 1000 << ",\"structures\":" << t.structureMilli / 1000 << ",\"units\":" << t.units << ",\"heroes\":" << t.heroes
 			<< ",\"buildings\":" << t.structures << ",\"lostArmy\":" << l.army / 1000 << ",\"lostStructures\":" << l.structures / 1000 << ",\"soldStructures\":"
 			<< l.soldStructures / 1000 << ",\"lostMen\":" << l.men << ",\"lostHeroes\":" << l.heroes << ",\"lostBuildings\":" << l.buildings << ",\"earned\":"
-			<< players[i]->getScoreKeeper().moneyEarned() << ",\"cash\":" << players[i]->getMoney()->countMoney() << "}";
+			<< players[(size_t)i]->getScoreKeeper().moneyEarned() << ",\"cash\":" << players[(size_t)i]->getMoney()->countMoney() << "}";
 	}
 	out << "]";
 	if (job.auditEvery > 0)
@@ -684,14 +764,19 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 	}
 	if (job.economyEvery > 0)
 	{
-		out << ",\"economy\":[" << economy[0].json() << "," << economy[1].json() << "]";
+		out << ",\"economy\":[" << listOf([&](size_t i) { return economy[i]->json(); }) << "]";
+	}
+	if (job.filmEvery > 0)
+	{
+		out << ",\"film\":" << film.json();
 	}
 	if (!logic.skirmishAI().commanders().empty())
 	{
 		out << ",\"commanders\":[";
-		for (int i = 0; i < 2; ++i)
+		for (int i = 0; i < seats; ++i)
 		{
-			const AICommanders::Commander *c = logic.skirmishAI().commanders().find(players[i]->getPlayerIndex());
+			const int who = players[(size_t)i]->getPlayerIndex();
+			const AICommanders::Commander *c = logic.skirmishAI().commanders().find(who);
 			out << (i ? "," : "");
 			if (!c)
 			{
@@ -700,7 +785,7 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 			}
 			out << "{\"messages\":" << c->messages << ",\"known\":" << c->knowledge.records().size() << ",\"orders\":{";
 			const char *comma = "";
-			for (const auto &[type, times] : match->orders[i])
+			for (const auto &[type, times] : match->orders[who])
 			{
 				out << comma << quoted(GameMessageTypeName(type)) << ":" << times;
 				comma = ",";
@@ -717,7 +802,7 @@ std::string play(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, c
 			}
 			out << "},\"journal\":[";
 			comma = "";
-			for (const std::string &line : match->journal[i])
+			for (const std::string &line : match->journal[(size_t)i])
 			{
 				out << comma << quoted(line);
 				comma = ",";
@@ -776,23 +861,30 @@ void list(const starttest::Shared &s, const std::vector<MapCacheEntry> &maps)
 			first = false;
 		}
 	}
-	out += "],\"maps\":[";
-	first = true;
-	for (const MapCacheEntry &e : maps)
-	{
-		if (e.isOfficial && e.isMultiplayer && !e.isScenarioMP && e.numPlayers == 2)
+	auto mapsFor = [&maps](int players) {
+		std::string all;
+		for (const MapCacheEntry &e : maps)
 		{
-			out += (first ? "" : ",") + quoted(e.name);
-			first = false;
+			if (e.isOfficial && e.isMultiplayer && !e.isScenarioMP && e.numPlayers == players)
+			{
+				all += (all.empty() ? "" : ",") + quoted(e.name);
+			}
 		}
+		return "[" + all + "]";
+	};
+	out += "],\"maps\":" + mapsFor(2) + ",\"mapsByPlayers\":{";
+	for (int players = 2; players <= kMostPlayers; ++players)
+	{
+		out += (players > 2 ? ",\"" : "\"") + std::to_string(players) + "\":" + mapsFor(players);
 	}
-	std::printf("%s]}\n", out.c_str());
+	std::printf("%s}}\n", out.c_str());
 }
 
 void printCatalog(starttest::Shared &s, const std::vector<MapCacheEntry> &maps, const std::string &map, int faction)
 {
 	Job job;
 	job.map = map;
+	job.seats = { Seat{ {}, "idle", {}, 0, 0 }, Seat{ {}, "idle", {}, 1, 1 } };
 	NewGameMessage m;
 	m.game.mapName = map;
 	m.game.startingCash = 1000;
