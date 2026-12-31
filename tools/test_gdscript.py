@@ -110,6 +110,7 @@ ALLOWLIST = {
     "cheat_panel_test.gd": "local Cheat Mode selections with a synthetic roster and temporary settings",
     "cah_camera_test.gd": "camera geometry against synthetic bounds",
     "detail_tiers_test.gd": "Options' Terrain and Shader Detail reach GameWorld and the terrain shader; synthetic detail levels and shell/game stubs",
+    "match_ring_handoff_test.gd": "Skirmish backdrop handoff with a synthetic mount and shell",
     "menustyle_settings_test.gd": "temporary Options.ini and shell/game spies",
     "net_score_continue_test.gd": "score transitions against shell/audio stubs",
     "object_shadow_margin_test.gd": "W3DInstancer shadow pose margin and object_shadows.gd LOD wiring without retail assets",

@@ -29,6 +29,7 @@
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DTreeDraw.h"
 #include "Common/Thing/KindOfTokens.h"
 #include "GameLogic/Module/HordeContain.h"
+#include "GameLogic/Module/SpawnBehavior.h"
 #include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
 #include "GameLogic/Module/TransportContain.h"
 #include "GameLogic/Object/Object.h"
@@ -179,7 +180,7 @@ std::set<std::string> GameWorld::levelModels() const
 	return names;
 }
 
-void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, const LoadWork &work)
+void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, const LoadWork &work, bool warmView)
 {
 	// Lane PERF-4 (owner report 2026-11-10: the first Uruk / the first build flag stutters). The models are built exactly as the live
 	// drawables ask for them (the same instancer, house colours already enabled) and kept under their plain, lower-cased key in
@@ -205,6 +206,15 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	// kind 1). Prewarm the distinct player colours too; the local player's colour goes first so its initial pass and first waves cover
 	// the units the player sees and builds first.
 	std::vector<HouseColorParams> colors;
+	auto ownerColor = [&](const ::Player *owner) {
+		HouseColorParams color;
+		if (m_houseColors && owner && owner->hasTeamColor())
+		{
+			const auto argb = m_game->logic().settings().night ? owner->getPlayerNightColor() : owner->getPlayerColor();
+			color = Render_House_Color_Params(argb, 0, nullptr);
+		}
+		return color;
+	};
 	HouseColorParams localColor;
 	if (m_houseColors)
 	{
@@ -224,7 +234,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 		};
 		if (const ::Player *local = m_game->players().getLocalPlayer())
 		{
-			localColor = Render_House_Color_Params(local->getPlayerColor(), 0, nullptr);
+			localColor = ownerColor(local);
 			addColor(localColor);
 		}
 		for (int i = 0; i < m_game->players().getPlayerCount(); ++i)
@@ -232,7 +242,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 			const ::Player *player = m_game->players().getNthPlayer(i);
 			if (player && !player->isObserver())
 			{
-				addColor(Render_House_Color_Params(player->getPlayerColor(), 0, nullptr));
+				addColor(ownerColor(player));
 			}
 		}
 	}
@@ -265,15 +275,72 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 			}
 		}
 	};
-	std::set<const ThingTemplate *> starting, firstBuild;
+	// Lairs create their first units after the initial snapshot. A cache miss
+	// in refresh_views would decode and upload them during the opening frames,
+	// even when the lair is outside the camera. Use the spawner's actual team.
+	std::map<std::string, PrewarmJob> spawns;
+	std::set<const ThingTemplate *> starting, firstBuild, localBuild;
+	const ::Player *localPlayer = m_game->players().getLocalPlayer();
 	for (const ::Object *o = m_game->logic().getFirstObject(); o; o = o->getNextObject())
 	{
 		const ThingTemplate *tt = o->getTemplate();
+		if (warmView)
+		{
+			for (const auto &module : o->modules())
+			{
+				const auto *spawn = dynamic_cast<const SpawnBehavior *>(module.get());
+				if (!spawn || !spawn->isSpawnerActive()) continue;
+				const auto &data = *spawn->data();
+				if (data.m_spawnNumber <= 0 || (data.m_activationMask.any() && !spawn->isAlreadyUpgraded())) continue;
+				const auto color = ownerColor(o->getControllingPlayer());
+				const size_t count = std::min((size_t)data.m_spawnNumber, data.m_spawnTemplateNames.size());
+				for (size_t i = 0; i < count; ++i)
+				{
+					const auto &name = data.m_spawnTemplateNames[i];
+					const auto model = AsciiStringUtil::lowered(toNative(get_template_model(toGodot(name))));
+					if (model.empty() || model == "none") continue;
+					spawns.emplace(prewarmJobKey(model, {}, color), PrewarmJob{ model, {}, color });
+				}
+			}
+		}
+		if (warmView && tt && localPlayer && o->getControllingPlayer() == localPlayer)
+		{
+			visitBuilds(tt, [&](const ThingTemplate *built) { localBuild.insert(built); });
+		}
 		if (tt && starting.insert(tt).second)
 		{
 			visitBuilds(tt, [&](const ThingTemplate *built) { firstBuild.insert(built); });
 		}
 	}
+	auto visitPayload = [&](const ThingTemplate *tt, const auto &visit) {
+		// a horde's default model is only its marker; the visible soldiers are its HordeContain payload members
+		for (const ThingTemplate::Nugget &n : tt->getFinalOverride()->behaviorModules().nuggets())
+		{
+			if (const HordeContainBehaviorData *behavior = dynamic_cast<const HordeContainBehaviorData *>(n.data.get()))
+			{
+				const HordeContainModuleData *horde = &behavior->horde;
+				for (const InitialPayloadEntry &entry : horde->m_transport.m_initialPayload)
+				{
+					if (const ThingTemplate *member = m_world->things().findTemplate(entry.name))
+					{
+						visit(member);
+					}
+				}
+				// owner report 2026-11-13: the banner carrier is spawned at runtime (BannerCarriersAllowed), so its model was built on the first
+				// appearance and the carrier took seconds to show. Preload the banner template with its horde.
+				for (const std::string &bannerName : horde->m_bannerCarriersAllowed)
+				{
+					if (const ThingTemplate *banner = m_world->things().findTemplate(bannerName))
+					{
+						visit(banner);
+					}
+				}
+			}
+		}
+	};
+	// PERF-4: keep the entire production chain's unit defaults, without
+	// promoting all its upgrades, damage states or placement previews.
+	auto production = warmView ? localBuild : firstBuild;
 	std::set<std::string> seenTemplates;
 	std::set<std::string> models; // lower-cased W3D names, the m_dynamicModels key
 	std::set<std::string> deferredDefaults;
@@ -284,6 +351,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	std::map<std::string, ShaderWarmupModel> warm;
 	bool structure = false, wallTop = false; // the template being added
 	auto addWarm = [&](const std::string &model, const std::vector<TextureSwap> &swaps, bool placement, bool floor = false) {
+		if (warmView) return;
 		ShaderWarmupModel &w = warm[model + W3DInstancer::Texture_Swap_Suffix(swaps) + (structure ? "|s" : "") + (floor ? "|floor" : "")];
 		w.name = model;
 		w.swaps = swaps;
@@ -357,8 +425,11 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 		}
 		const std::string defaultModel = toNative(get_template_model(toGodot(tt->getName())));
 		essential = essential || starting.count(tt) != 0;
-		const bool opening = essential || firstBuild.count(tt) != 0;
-		if (opening)
+		// refresh_views builds every live object in its exact current state and colour.
+		// Avoid making neutral and local copies of every enemy, prop, damage and upgrade
+		// variant. Keep the local build menu's defaults and construction states ready.
+		const bool opening = warmView ? localBuild.count(tt) != 0 : essential || firstBuild.count(tt) != 0;
+		if (opening || (!structure && production.count(tt)))
 		{
 			addModel(defaultModel);
 		}
@@ -387,7 +458,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 						{
 							addGhost(name);
 						}
-						if (essential || (opening && loadsEarly(state)))
+						if ((!warmView && essential) || (opening && loadsEarly(state)))
 						{
 							addModel(name); // a live object's states, or a building's destruction / construction look: load them now
 						}
@@ -411,30 +482,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 				}
 			}
 		}
-		// a horde's default model is only its marker; the visible soldiers are its HordeContain payload members
-		for (const ThingTemplate::Nugget &n : tt->getFinalOverride()->behaviorModules().nuggets())
-		{
-			if (const HordeContainBehaviorData *behavior = dynamic_cast<const HordeContainBehaviorData *>(n.data.get()))
-			{
-				const HordeContainModuleData *horde = &behavior->horde;
-				for (const InitialPayloadEntry &entry : horde->m_transport.m_initialPayload)
-				{
-					if (const ThingTemplate *member = m_world->things().findTemplate(entry.name))
-					{
-						pending.push_back({ member, opening });
-					}
-				}
-				// owner report 2026-11-13: the banner carrier is spawned at runtime (BannerCarriersAllowed), so its model was built on the first
-				// appearance and the carrier took seconds to show. Preload the banner template with its horde.
-				for (const std::string &bannerName : horde->m_bannerCarriersAllowed)
-				{
-					if (const ThingTemplate *banner = m_world->things().findTemplate(bannerName))
-					{
-						pending.push_back({ banner, opening });
-					}
-				}
-			}
-		}
+		visitPayload(tt, [&](const ThingTemplate *child) { pending.push_back({ child, opening }); });
 		// The placement cursor is NOT added here: PlacementGhostRenderer owns a separate per-icon W3DInstancer and does not read
 		// m_dynamicModels, so a copy built in this instancer would never be reused by the ghost.
 		visitBuilds(tt, [&](const ThingTemplate *built) { pending.push_back({ built, false }); });
@@ -443,7 +491,6 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	// neutral creatures and lairs. Their CommandSets then give every buildable unit / building of those factions; the model
 	// set is deduplicated, so factions that share troops pay for them once. The local player's graph goes first, so its
 	// remaining states are the first waves.
-	const ::Player *localPlayer = m_game->players().getLocalPlayer();
 	for (const ::Object *o = m_game->logic().getFirstObject(); o; o = o->getNextObject())
 	{
 		if (!localPlayer || o->getControllingPlayer() != localPlayer)
@@ -464,6 +511,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 			{
 				if (const ThingTemplate *tt = m_world->things().findTemplate(name))
 				{
+					if (!warmView || player == localPlayer) production.insert(tt);
 					pending.push_back({ tt, false });
 				}
 			}
@@ -510,6 +558,10 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 			}
 		}
 	}
+	prewarm::expandProduction(production, [&](const ThingTemplate *tt, const auto &visit) {
+		visitBuilds(tt, [&](const ThingTemplate *built, auto...) { visit(built); });
+		visitPayload(tt, visit);
+	});
 	while (!pending.empty())
 	{
 		const std::pair<const ThingTemplate *, bool> entry = pending.back();
@@ -542,7 +594,8 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 		UtilityFunctions::push_warning("GAME model preload camera settings: ", error);
 	}
 	structure = wallTop = false;
-	if (m_liveFX)
+	// A local skirmish resolves glow models via syncBuffs only when a buff exists.
+	if (m_liveFX && !warmView)
 	{
 		// the glow models that powers put on units (syncBuffs keys them by the name as written)
 		for (const std::string &name : m_liveFX->buffModelNames())
@@ -558,28 +611,32 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	{
 		addWarm(name, {}, false); // the interface's own 3D models: the globe, the beacon, the spell book's screen
 	}
-	timings["opening_models"] = (int64_t)models.size();
-	timings["shader_models"] = (int64_t)warm.size();
 	m_warmModels.clear();
 	for (auto &w : warm)
 	{
 		m_warmModels.push_back(std::move(w.second));
 	}
-	const size_t total = models.size() * (localColor.kind > 0 ? 2u : 1u);
+	timings["opening_models"] = (int64_t)models.size();
+	timings["shader_models"] = (int64_t)m_warmModels.size();
+	const bool coloredOnly = warmView && localColor.kind > 0;
+	const size_t total = spawns.size() + models.size() * (localColor.kind > 0 && !coloredOnly ? 2u : 1u);
 	size_t processed = 0;
-	for (const std::string &model : models)
+	if (!coloredOnly)
 	{
-		if (work) work(processed++, total);
-		if (m_dynamicModels.count(model))
+		for (const std::string &model : models)
 		{
-			continue;
+			if (work) work(processed++, total);
+			if (m_dynamicModels.count(model))
+			{
+				continue;
+			}
+			const int64_t id = dyn.add_model(toGodot(model));
+			if (id < 0)
+			{
+				continue; // the instancer's report names why; a missing optional model must not fail the load
+			}
+			m_dynamicModels[model] = id;
 		}
-		const int64_t id = dyn.add_model(toGodot(model));
-		if (id < 0)
-		{
-			continue; // the instancer's report names why; a missing optional model must not fail the load
-		}
-		m_dynamicModels[model] = id;
 	}
 	// The local player's colour is what the first played frames show: build those variants in the load pass, while the other players'
 	// colours wait for the waves (their units are usually farther away and appear later).
@@ -607,6 +664,19 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 			}
 		}
 	}
+	const double spawnStart = nowMs();
+	int spawnModels = 0;
+	for (const auto &entry : spawns)
+	{
+		if (work) work(processed++, total);
+		const auto &job = entry.second;
+		if (!m_dynamicModels.count(entry.first) && warmVariant(dyn, job.model, job.swaps, job.color, m_dynamicModels))
+		{
+			++spawnModels;
+		}
+	}
+	timings["spawn_models"] = spawnModels;
+	timings["spawn_model_ms"] = timing::elapsedMs(spawnStart);
 	// The rest of the present factions' / map's model-condition states go to the time waves, one spare-time model each.
 	m_prewarmQueue.clear();
 	m_prewarmCursor = 0;
@@ -629,7 +699,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	// The first queued models used to run on the first apparently cheap
 	// gameplay frame. Finish a bounded prefix before handing over control.
 	const double extraStart = nowMs();
-	while (m_prewarmCursor < m_prewarmQueue.size() &&
+	while (!warmView && m_prewarmCursor < m_prewarmQueue.size() &&
 		prewarm::mayWarmExtra(timing::elapsedMs(extraStart), m_prewarmCursor, m_netStarted))
 	{
 		const auto &job = m_prewarmQueue[m_prewarmCursor++];

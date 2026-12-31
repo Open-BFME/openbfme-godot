@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0.
 // See GodotDevice/GodotMapTerrain.h.
 
+#include "GodotDevice/GodotLoadProfile.h"
 #include "Common/BfmeGame.h"
 #include "GodotDevice/GodotGammaComposite.h"
 #include "GodotDevice/GodotMapTerrain.h"
@@ -582,6 +583,7 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 		}
 	}
 	timings["load_map"] = nowMs() - t0;
+	LoadProfile::completed(1, 19);
 	for (const std::string &id : map.stops)
 	{
 		stops.push_back(toGodot(id));
@@ -855,6 +857,7 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 			return fail(error);
 		}
 		timings["atlas"] = nowMs() - t1;
+		LoadProfile::completed(3, 19);
 		auto strArray = [](const std::vector<std::string> &v) {
 			Array a;
 			for (const std::string &s : v)
@@ -923,6 +926,7 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 			return fail(error);
 		}
 		timings["mesh_arrays"] = nowMs() - t2;
+		LoadProfile::completed(6, 19);
 		for (const std::string &a : mstats.assumptions)
 		{
 			assumptions.push_back(toGodot(a));
@@ -949,6 +953,7 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 			memdelete(root);
 			return fail(error);
 		}
+		LoadProfile::completed(10, 19);
 		Ref<ImageTexture> recordsTex = makeRecordsTexture(records);
 		const std::string terrainShaderPath = technique.normalMap ? "res://shaders/terrain.gdshader" : "res://shaders/terrain_low.gdshader";
 		Ref<Shader> terrainShader = loadShader(terrainShaderPath.c_str(), errors);
@@ -996,8 +1001,10 @@ Node3D *MapTerrainBuilder::build_map(const Ref<RetailFileSystem> &fsRef, const S
 			// are drawn on the terrain, not on the units: W3DProjectedShadowManager)
 			mi->set_layer_mask(1u | (1u << 19));
 			terrainRoot->add_child(mi);
+			LoadProfile::completed(11 * chunks.size() + 6 * (ci + 1), 19 * chunks.size());
 		}
 		timings["godot_nodes"] = nowMs() - t3;
+		LoadProfile::completed(17, 19);
 
 		Dictionary ms;
 		ms["cells"] = (int64_t)mstats.cells;
