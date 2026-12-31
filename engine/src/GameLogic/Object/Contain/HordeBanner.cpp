@@ -543,6 +543,14 @@ void HordeContain::bannerCheck(bool force)
 	{
 		return;
 	}
+	if (data.m_bannerCarrierPosition.empty())
+	{
+		// RW 0x876418 -> 0x86D66D returns -1 without BannerCarrierPosition, so combine() declines to join the carrier.
+		// Report once and return before spawning an unjoined orphan or arming m_bannerCountdown.
+		horde->logic().reportError("HordeContain::bannerCheck: '" + horde->getTemplate()->getName() +
+		                           "' lists BannerCarriersAllowed without BannerCarrierPosition; cannot join a banner carrier (RW 0x86D66D -> 0x876420)");
+		return;
+	}
 	Team *const team = temporarilyDefected(*horde) ? horde->getOriginalTeam() : horde->getTeam(); // RW 0x870293
 	if (!team)
 	{
@@ -565,10 +573,16 @@ void HordeContain::bannerCheck(bool force)
 	carrier->setPosition(horde->getPosition());
 	carrier->setOrientation(horde->getOrientation());
 	combine(carrier, horde, true); // slot 0x74: the first BannerCarrierPosition's place, the horde's rank and modifiers
-	if (carrier->getContainedBy() == horde)
+	if (carrier->getContainedBy() != horde)
 	{
-		enterContainerOf(*horde, *carrier);
+		// combine() declined (e.g. slot-accept check failed on a defected horde whose carrier could not take defection, or a HORDE template):
+		// destroy the unjoined carrier instead of leaving a free-standing orphan on the map, and do not arm m_bannerCountdown.
+		horde->logic().reportError("HordeContain::bannerCheck: '" + horde->getTemplate()->getName() + "' created banner carrier '" + tt->getName() +
+		                           "' but combine() declined to join it (RW 0x876481)");
+		horde->logic().destroyObject(carrier);
+		return;
 	}
+	enterContainerOf(*horde, *carrier);
 	if (BannerCarrierUpdate *b = dynamic_cast<BannerCarrierUpdate *>(carrier->findModule("BannerCarrierUpdate")))
 	{
 		m_bannerCountdown = b->data().m_meleeFreeBannerReSpawnTime;

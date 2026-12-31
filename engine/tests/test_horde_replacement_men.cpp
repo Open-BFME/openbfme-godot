@@ -47,7 +47,31 @@ const std::string kObjects = man("Spearman") + man("Blademan") + man("Flagman") 
 	" Behavior = TemporarilyDefectUpdate DefectTag\n  DefectDuration = 60000\n End\n"
 	" LocomotorSet\n  Locomotor = HordeLoco\n  Condition = SET_NORMAL\n  Speed = 50\n End\nEnd\n"
 	"Object Ship\n KindOf = VEHICLE SELECTABLE\n Body = ActiveBody BodyTag\n  MaxHealth = 500\n End\n"
-	" Behavior = TransportContain ContainTag\n  Slots = 10\n End\nEnd\n";
+	" Behavior = HordeTransportContain ContainTag\n  Slots = 10\n End\nEnd\n"
+	"Object PlainCart\n KindOf = VEHICLE SELECTABLE\n Body = ActiveBody BodyTag\n  MaxHealth = 500\n End\n"
+	" Behavior = TransportContain ContainTag\n  Slots = 10\n End\nEnd\n"
+	"Object Tower\n KindOf = STRUCTURE SELECTABLE IMMOBILE\n Geometry = BOX\n GeometryMajorRadius = 20\n GeometryMinorRadius = 20\n GeometryHeight = 40\n"
+	" Body = ActiveBody BodyTag\n  MaxHealth = 500\n End\n Behavior = HordeGarrisonContain ContainTag\n  ContainMax = 10\n End\nEnd\n"
+	"Object PlainHouse\n KindOf = STRUCTURE SELECTABLE IMMOBILE\n Geometry = BOX\n GeometryMajorRadius = 20\n GeometryMinorRadius = 20\n GeometryHeight = 40\n"
+	" Body = ActiveBody BodyTag\n  MaxHealth = 500\n End\n Behavior = GarrisonContain ContainTag\n  ContainMax = 10\n End\nEnd\n"
+	"Object PlainFlagman\n KindOf = INFANTRY SELECTABLE CAN_ATTACK SCORE\n TransportSlotCount = 1\n"
+	" Geometry = CYLINDER\n GeometryMajorRadius = 8\n GeometryMinorRadius = 8\n GeometryHeight = 20\n"
+	" Body = ActiveBody BodyTag\n  MaxHealth = 100\n End\n Behavior = AIUpdateInterface AiTag\n End\n Behavior = DestroyDie DieTag\n End\n"
+	" Behavior = BannerCarrierUpdate BannerTag\n  IdleSpawnRate = 2000\n  MeleeFreeUnitSpawnTime = 4000\n  DiedRespawnTime = 2000\n  MeleeFreeBannerReSpawnTime = 4000\n End\n"
+	" LocomotorSet\n  Locomotor = WalkerLoco\n  Condition = SET_NORMAL\n  Speed = 40\n End\nEnd\n"
+	"Object NoPosBannerHorde\n KindOf = HORDE MELEE_HORDE SELECTABLE CAN_ATTACK\n TransportSlotCount = 1\n"
+	" Geometry = BOX\n GeometryMajorRadius = 30\n GeometryMinorRadius = 45\n GeometryHeight = 20\n"
+	" Body = ImmortalBody BodyTag\n  MaxHealth = 1\n End\n Behavior = HordeAIUpdate AiTag\n End\n"
+	" Behavior = HordeContain ContainTag\n  RankInfo = RankNumber:1 UnitType:Spearman Position:X:50 Y:0 Position:X:50 Y:20\n"
+	"  BannerCarriersAllowed = PlainFlagman\n  Slots = 2\n  InitialPayload = Spearman 2\n End\n"
+	" LocomotorSet\n  Locomotor = HordeLoco\n  Condition = SET_NORMAL\n  Speed = 50\n End\nEnd\n"
+	"Object PlainFlagHorde\n KindOf = HORDE MELEE_HORDE SELECTABLE CAN_ATTACK\n TransportSlotCount = 1\n"
+	" Geometry = BOX\n GeometryMajorRadius = 30\n GeometryMinorRadius = 45\n GeometryHeight = 20\n"
+	" Body = ImmortalBody BodyTag\n  MaxHealth = 1\n End\n Behavior = HordeAIUpdate AiTag\n End\n"
+	" Behavior = HordeContain ContainTag\n  RankInfo = RankNumber:1 UnitType:Spearman Position:X:50 Y:0 Position:X:50 Y:20\n"
+	"  BannerCarriersAllowed = PlainFlagman\n  BannerCarrierPosition = UnitType:Spearman Pos:X:10 Y:10\n  Slots = 2\n  InitialPayload = Spearman 2\n End\n"
+	" Behavior = TemporarilyDefectUpdate DefectTag\n  DefectDuration = 60000\n End\n"
+	" LocomotorSet\n  Locomotor = HordeLoco\n  Condition = SET_NORMAL\n  Speed = 50\n End\nEnd\n";
 
 struct ReplacementWorld : combattest::CombatWorld
 {
@@ -175,19 +199,42 @@ TEST_CASE("replacement men: the man a temporarily defected horde gets back goes 
 	CHECK(back->getTeam() == home);
 }
 
-TEST_CASE("replacement men: a horde inside a transport gets its man back inside it")
+TEST_CASE("replacement men: a horde inside a horde transport or horde garrison gets its man back held and clears held on exit")
 {
-	ReplacementWorld w;
-	Object *ship = w.unit("Ship", 'A', 300, 500);
-	REQUIRE(ship->getContain()->addToContain(w.horde));
-	for (Object *m : w.membersOf(w.horde))
+	for (const char *containerTemplate : { "Ship", "Tower" })
 	{
-		REQUIRE_FALSE(m->isDisabledByType(3));
+		CAPTURE(containerTemplate);
+		ReplacementWorld w;
+		Object *container = w.unit(containerTemplate, 'A', 300, 500);
+		REQUIRE(container->getContain()->addToContain(w.horde));
+		w.membersOf(w.horde)[0]->kill(DAMAGE_UNRESISTABLE, 0);
+		Object *back = w.back();
+		REQUIRE(back);
+		CHECK(back->isDisabledByType(3)); // DISABLED_HELD: the horde container took him in (RW 0x86CC84)
+		container->getContain()->exitObjectViaDoor(w.horde, 0);
+		CHECK_FALSE(back->isDisabledByType(3)); // exit walks the horde's members and runs onRemoving
 	}
-	w.membersOf(w.horde)[0]->kill(DAMAGE_UNRESISTABLE, 0);
-	const Object *back = w.back();
-	REQUIRE(back);
-	CHECK(back->isDisabledByType(3)); // DISABLED_HELD: the ship took him in (RW 0x86CC84)
+}
+
+TEST_CASE("replacement men: a plain transport or garrison does not leave a replacement man stuck DISABLED_HELD after exit")
+{
+	for (const char *containerTemplate : { "PlainCart", "PlainHouse" })
+	{
+		CAPTURE(containerTemplate);
+		ReplacementWorld w;
+		Object *container = w.unit(containerTemplate, 'A', 300, 500);
+		REQUIRE(container->getContain()->addToContain(w.horde));
+		for (Object *m : w.membersOf(w.horde))
+		{
+			REQUIRE_FALSE(m->isDisabledByType(3));
+		}
+		w.membersOf(w.horde)[0]->kill(DAMAGE_UNRESISTABLE, 0);
+		Object *back = w.back();
+		REQUIRE(back);
+		CHECK_FALSE(back->isDisabledByType(3));
+		container->getContain()->exitObjectViaDoor(w.horde, 0);
+		CHECK_FALSE(back->isDisabledByType(3));
+	}
 }
 
 TEST_CASE("replacement men: a man on his way into or out of a garrison is still one of the horde's")
@@ -228,11 +275,60 @@ TEST_CASE("replacement men: a banner carrier has a place of his own and what the
 	CHECK(((carrier->getWeaponSetFlags()[0] >> 0x19) & 1u) == 1u);
 	CHECK(carrier->isDisabledByType(3)); // DISABLED_HELD: in the ship with the horde (RW 0x86CC84)
 	CHECK(carrier->getTeam() == other->getTeam());
+	ship->getContain()->exitObjectViaDoor(w.horde, 0);
+	CHECK_FALSE(carrier->isDisabledByType(3)); // exit clears DISABLED_HELD on the banner carrier too
 	w.horde->endDefection();
 	CHECK(carrier->getTeam() == home);
 	carrier->kill(DAMAGE_UNRESISTABLE, 0);
 	CHECK(w.contain().bannerCarrier() == INVALID_ID);
 	CHECK(w.freeSlots().empty());
+}
+
+TEST_CASE("replacement men: bannerCheck reports and leaves no orphan or armed countdown when combine declines")
+{
+	ReplacementWorld w;
+	const auto countPlainFlagmen = [&]() {
+		size_t n = 0;
+		for (const Object *o = w.logic->getFirstObject(); o; o = o->getNextObject())
+		{
+			if (!o->isDestroyed() && o->getTemplate()->getName() == "PlainFlagman")
+			{
+				++n;
+			}
+		}
+		return n;
+	};
+
+	// Case 1: BannerCarriersAllowed without BannerCarrierPosition (RW 0x86D66D -> 0x876420)
+	Object *noPos = w.unit("NoPosBannerHorde", 'A', 400, 300);
+	HordeContain &noPosContain = *dynamic_cast<HordeContain *>(noPos->getContain());
+	ExperienceTrackerTestAccess::setRank(*noPos->getExperienceTracker(), 2);
+	const size_t errorsBeforeNoPos = w.logic->report().errors.size();
+	noPosContain.bannerCheck(true);
+	CHECK(noPosContain.bannerCarrier() == INVALID_ID);
+	CHECK(countPlainFlagmen() == 0u);
+	CHECK(w.logic->report().errors.size() == errorsBeforeNoPos + 1u);
+
+	// Case 2: combineSlotAccepts fails (defected horde whose carrier template has no TemporarilyDefectUpdate):
+	// carrier is destroyed (no free-standing orphan) and m_bannerCountdown is not armed, so ending defection spawns immediately
+	Object *plainHorde = w.unit("PlainFlagHorde", 'A', 500, 300);
+	Object *enemy = w.unit("Spearman", 'B', 700, 300);
+	HordeContain &plainContain = *dynamic_cast<HordeContain *>(plainHorde->getContain());
+	ExperienceTrackerTestAccess::setRank(*plainHorde->getExperienceTracker(), 2);
+	plainHorde->defect(enemy, false);
+	const size_t errorsBeforeDecline = w.logic->report().errors.size();
+	plainContain.bannerCheck(true);
+	CHECK(plainContain.bannerCarrier() == INVALID_ID);
+	CHECK(countPlainFlagmen() == 0u);
+	CHECK(w.logic->report().errors.size() == errorsBeforeDecline + 1u);
+
+	// Once defection ends, the unarmed countdown allows immediate banner creation
+	plainHorde->endDefection();
+	plainContain.bannerCheck(true);
+	Object *joined = w.byId(plainContain.bannerCarrier());
+	REQUIRE(joined);
+	CHECK(joined->getContainedBy() == plainHorde);
+	CHECK(countPlainFlagmen() == 1u);
 }
 
 TEST_CASE("replacement men: a machine that leaves its horde leaves no place behind (RW 0x86C4D8)")
