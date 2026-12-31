@@ -317,6 +317,11 @@ public:
 	void applyPhysicsXform(const ObjectSnapshot &rec, const RenderInterpolation::Pose &pose);
 	void getPresentationPose(float outBasis[9], Coord3D &outPos) const;
 	Coord3D getPresentationPosition() const;
+	void followPassengerBone(const Coord3D &point)
+	{
+		setPosition(&point);
+		if (m_hasPhysicsXform) m_presentationPosition = point;
+	}
 	bool hasPhysicsXform() const { return m_hasPhysicsXform; }
 	const PhysicsXformInfo &lastPhysicsInfo() const { return m_lastPhysicsInfo; }
 	const DrawableLocoInfo *locoInfo() const { return m_locoInfo.get(); }

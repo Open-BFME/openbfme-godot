@@ -562,6 +562,20 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 {
 	m_scriptFrame = snapshot.frame;
 	releaseOrphanGhosts(snapshot); // S-561
+	// Evaluate animated rider bones after both transforms are committed,
+	// regardless of drawable slot order or parallel pose preparation.
+	auto syncRiders = [&]() {
+		for (const auto &link : snapshot.riderAttachments)
+		{
+			auto *rider = findByObject(link.rider);
+			const auto *carrier = findByObject(link.carrier);
+			Coord3D point{};
+			if (rider && carrier && carrier->boneWorldPosition(link.bone, point))
+			{
+				rider->followPassengerBone(point);
+			}
+		}
+	};
 	// lane COMBAT-4: RW 0x4BF2D8 (W3DModelDraw::replaceModelConditionState): a model draw with DependencySharedModelFlags hands the flags of that set to its dependent
 	// drawables (+ 0xA8, by drawable id; RW 0x67651E clearAndSet on each): Grond's MOVING / TURN_* / BACKING_UP reach its troll crew, whose pushing AnimationStates
 	// need them. INFERENCE (stop S-1791): the dependents are the drawables of the objects the container holds (its riders and crew); the writer of the list is not read
@@ -653,6 +667,7 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 				}
 			}
 		}
+		syncRiders();
 		m_animationSounds.update();
 		return;
 	}
@@ -713,6 +728,7 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 			d->applyPhysicsXform(*prep.rec, prep.pose); // LOCAL-25
 		}
 	}
+	syncRiders();
 	// lane AUDIO-4: TheAnimationSoundModuleManager's client update (RW 0x83F321), after the animations advanced and the drawables moved
 	m_animationSounds.update();
 	// Wave 2 (#642): SwayClientUpdate (BFME2 0x004C923B) driven from the snapshot's breeze and client random stream. Its step is one of the 30 a second

@@ -3,6 +3,7 @@
 // LogicSnapshot (lane SMOOTH-1): see LogicSnapshot.h. Reads the completed logic state, writes only the new snapshot.
 
 #include "GameClient/LogicSnapshot.h"
+#include "GameLogic/Object/Contain/OpenContainRuntime.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
 
 #include "GameClient/EndGame.h"
@@ -273,6 +274,17 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 	for (Object *o = logic.getFirstObject(); o; o = o->getNextObject())
 	{
 		list.push_back(o);
+		// RW 0x868CD7: OpenContain already assigned the rider a bone. Copy
+		// only active links, never pass a live module to the renderer.
+		const Object *carrier = o->getContainedBy();
+		if (carrier && carrier->getContain() && !carrier->getContain()->getHordeContainInterface())
+		{
+			if (const auto *contain = dynamic_cast<const OpenContain *>(carrier->getContain()))
+			{
+				const auto bone = contain->riderBone(o->getID());
+				if (!bone.empty()) snap->riderAttachments.push_back({ o->getID(), carrier->getID(), bone });
+			}
+		}
 		const ThingTemplate *tt = o->getTemplate();
 		if (!tt)
 		{
