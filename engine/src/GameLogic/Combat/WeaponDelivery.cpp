@@ -146,6 +146,14 @@ bool shouldDeliver(const WeaponNugget &n, const WeaponTemplate &w, const Object 
 		return false;
 	}
 	const CombatNames::Kind &k = CombatNames::kinds();
+	// Enhanced only. A dying summoner creates its attached parts before its
+	// burst (SlowDeathBehavior, RW 0x860A2E then 0x860A6D). Treat those
+	// components as similar for this producer's NOT_SIMILAR burst only.
+	if (logic.uber() && (affects & WEAPON_DOESNT_AFFECT_SIMILAR) && source->isEffectivelyDead()
+		&& victim.getProducerID() == source->getID() && victim.findModule("AttachUpdate") && source->getRelationship(victim) == ALLIES)
+	{
+		return false;
+	}
 	if ((affects & WEAPON_DOESNT_AFFECT_SIMILAR) && victim.getTemplate() == source->getTemplate() && source->getRelationship(victim) == ALLIES)
 	{
 		return false;
