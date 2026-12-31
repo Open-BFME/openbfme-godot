@@ -12,7 +12,7 @@
 
 void AIMover::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 2 }; // 2: the portal flag (lane WALL-2)
+	XferVersion v{ 1, 3 }; // 2: the portal flag (lane WALL-2); 3: how long a long hull is held up (Enhanced)
 	x.xferVersion(v);
 	bool hasPath = m_path != nullptr;
 	x.xferBool(&hasPath);
@@ -81,6 +81,11 @@ void AIMover::xfer(Xfer &x)
 	if (v.current >= 2)
 	{
 		x.xferBool(&m_onPortal); // lane WALL-2: RW AI + 0x3BB, the walk through a portal (doLocomotor's portal branch)
+	}
+	if (v.current >= 3)
+	{
+		x.xferInt(&m_heldFrames);
+		x.xferReal(&m_nearest);
 	}
 }
 
