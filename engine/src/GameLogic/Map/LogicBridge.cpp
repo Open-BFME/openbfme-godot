@@ -21,6 +21,8 @@
 #include "GameLogic/SnapshotXfer.h"
 
 #include <algorithm>
+#include <set>
+#include <string>
 
 using SimMath::addf32;
 using SimMath::mulf32;
@@ -137,10 +139,20 @@ Object *LogicBridges::createTower(const Coord3D &pos, BridgeTowerType type, cons
 	{
 		span->setTower(type, tower);
 	}
+	else
+	{
+		m_logic.reportError("the bridge " + bridge.getTemplate()->getName() + " has no BridgeBehavior: tower " + tower->getTemplate()->getName()
+		                    + " is not linked from the bridge");
+	}
 	if (BridgeTowerBehavior *part = BridgeTowerBehavior::of(tower))
 	{
 		part->setBridge(&bridge);
 		part->setTowerType(type);
+	}
+	else
+	{
+		m_logic.reportError("data\\ini\\roads.ini: tower " + tower->getTemplate()->getName()
+		                    + " has no BridgeTowerBehavior or KindOf BRIDGE_TOWER: it is not linked to bridge " + bridge.getTemplate()->getName());
 	}
 	if (bridge.getBodyModule()->isIndestructible())
 	{
@@ -251,7 +263,13 @@ void LogicBridges::updateDamageStates()
 		}
 		// the rest of RW 0x6823C2 is the pathfinder's: the layer closed when the bridge falls (its units take 999999 FALLING damage, SPLATTED) and opened
 		// when it stands again without scaffolding (S-161)
-		b.curDamageState = bridge->getBodyModule()->getDamageState();
+		const BodyModuleInterface *body = bridge->getBodyModule();
+		if (!body)
+		{
+			m_logic.reportError("the bridge object " + std::to_string(b.bridgeObjectID) + " (" + bridge->getTemplate()->getName() + ") has no Body: damage state skipped");
+			continue;
+		}
+		b.curDamageState = body->getDamageState();
 	}
 }
 
@@ -302,6 +320,48 @@ void LogicBridges::xfer(Xfer &x)
 	});
 	if (x.isLoading())
 	{
+		std::set<ObjectID> seenBridges;
+		std::set<ObjectID> seenTowers;
+		for (const LogicBridge &b : loaded)
+		{
+			if (b.bridgeObjectID != INVALID_ID)
+			{
+				const Object *bridgeObj = m_logic.findObjectByID(b.bridgeObjectID);
+				if (!bridgeObj || !bridgeObj->getBodyModule())
+				{
+					throw XferException("the snapshot's bridge '" + b.templateName + "' names object " + std::to_string(b.bridgeObjectID)
+					                    + ", which is not a bridge object with a Body in the snapshot");
+				}
+				if (!seenBridges.insert(b.bridgeObjectID).second)
+				{
+					throw XferException("bridge object " + std::to_string(b.bridgeObjectID) + " is listed twice by the snapshot's bridges");
+				}
+			}
+			for (const ObjectID towerId : b.towerObjectID)
+			{
+				if (towerId == INVALID_ID)
+				{
+					continue;
+				}
+				if (!seenTowers.insert(towerId).second)
+				{
+					throw XferException("bridge tower " + std::to_string(towerId) + " is listed twice by the snapshot's bridges");
+				}
+				const Object *towerObj = m_logic.findObjectByID(towerId);
+				if (b.bridgeObjectID != INVALID_ID)
+				{
+					if (!towerObj || !towerObj->getBodyModule())
+					{
+						throw XferException("the snapshot's bridge '" + b.templateName + "' names tower " + std::to_string(towerId)
+						                    + ", which is not a tower object with a Body in the snapshot");
+					}
+				}
+				else if (towerObj && !towerObj->getBodyModule())
+				{
+					throw XferException("the snapshot's bridge '" + b.templateName + "' names tower " + std::to_string(towerId) + ", which has no Body");
+				}
+			}
+		}
 		m_bridges.swap(loaded);
 	}
 }

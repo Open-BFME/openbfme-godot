@@ -1631,6 +1631,68 @@ TEST_CASE("bridge: a bridge without a roads.ini block still syncs curDamageState
 	CHECK(f.errors()[0] == "data\\ini\\roads.ini: Bridge TestBridge: the scaffold object 'TestBadScaffold' has no BridgeScaffoldBehavior: the bridge gets no scaffolding");
 	span->removeScaffolding();
 	CHECK(f.all("TestBadScaffold").empty());
+
+	// A tower template lacking BridgeTowerBehavior/BRIDGE_TOWER or a bridge lacking BridgeBehavior reports a named error instead of silently half-linking
+	REQUIRE(f.w
+	            .load("Object TestBadTower\n  KindOf = STRUCTURE IMMOBILE\n  Geometry = CYLINDER\n  GeometryMajorRadius = 8\n  GeometryMinorRadius = 8\n"
+	                  "  GeometryHeight = 24\n  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 256\n  End\nEnd\n"
+	                  "Object TestNoBridgeBehavior\n  KindOf = STRUCTURE IMMOBILE BRIDGE\n  Geometry = BOX\n  GeometryMajorRadius = 64\n  GeometryMinorRadius = 16\n"
+	                  "  GeometryHeight = 8\n  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 1024\n  End\nEnd\n",
+	                INI_LOAD_OVERWRITE, "bad_bridge_link.ini")
+	            .empty());
+	RoadTypeIndex badLinkRoads;
+	REQUIRE(TerrainRoads::scanText("Bridge TestNoBridgeBehavior\n  TowerObjectNameFromLeft = TestBadTower\n  TowerObjectNameFromRight = TestTower\n"
+	                               "  TowerObjectNameToLeft = TestTower\n  TowerObjectNameToRight = TestTower\nEnd\n",
+	    badLinkRoads, &err));
+	f.logic->bridges().setTemplates(badLinkRoads);
+	Object *noBhv = f.make("TestNoBridgeBehavior", f.teamA(), INVALID_ID, false);
+	const Coord3D pos2{ 320.0f, 900.0f, 0.0f };
+	noBhv->setPosition(&pos2);
+	f.logic->bridges().addLandmarkBridge(*noBhv);
+	const auto &errs = f.errors();
+	CHECK(std::any_of(errs.begin(), errs.end(), [](const std::string &e) { return e.find("TestNoBridgeBehavior has no BridgeBehavior") != std::string::npos; }));
+	CHECK(std::any_of(errs.begin(), errs.end(), [](const std::string &e) { return e.find("tower TestBadTower has no BridgeTowerBehavior or KindOf BRIDGE_TOWER") != std::string::npos; }));
+
+	// LogicBridges::xfer rejects a damaged save naming a body-less or nonexistent bridge/tower object
+	Object *bodyless = f.make("TestBadScaffold", f.teamA());
+	REQUIRE(bodyless->getBodyModule() == nullptr);
+	auto makeBridgeBytes = [](ObjectID bridgeId, ObjectID tower0) {
+		XferSave s;
+		XferVersion v{ 1, 1 };
+		s.xferVersion(v);
+		std::uint32_t count = 1u;
+		s.xferUnsignedInt(&count);
+		std::string name = "TestBridge";
+		s.xferAsciiString(&name);
+		Coord3D zero{ 0.0f, 0.0f, 0.0f };
+		for (int i = 0; i < 6; ++i)
+		{
+			s.xferReal(&zero.x);
+			s.xferReal(&zero.y);
+			s.xferReal(&zero.z);
+		}
+		float width = 32.0f;
+		s.xferReal(&width);
+		std::int32_t state = BODY_PRISTINE;
+		s.xferInt(&state);
+		s.xferObjectID(&bridgeId);
+		ObjectID towers[BRIDGE_MAX_TOWERS] = { tower0, INVALID_ID, INVALID_ID, INVALID_ID };
+		for (ObjectID &t : towers)
+		{
+			s.xferObjectID(&t);
+		}
+		return s.data();
+	};
+	{
+		const std::vector<std::uint8_t> bad = makeBridgeBytes(bodyless->getID(), INVALID_ID);
+		XferLoad l(bad);
+		CHECK_THROWS_WITH_AS(f.logic->bridges().xfer(l), doctest::Contains("is not a bridge object with a Body"), XferException);
+	}
+	{
+		const std::vector<std::uint8_t> bad = makeBridgeBytes(bridge->getID(), bodyless->getID());
+		XferLoad l(bad);
+		CHECK_THROWS_WITH_AS(f.logic->bridges().xfer(l), doctest::Contains("is not a tower object with a Body"), XferException);
+	}
 }
 
 TEST_CASE("mineshaft portal: damaged saves fail with named errors and runtime missing waypoints are reported")
