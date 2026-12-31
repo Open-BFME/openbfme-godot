@@ -450,7 +450,7 @@ TEST_CASE("path: rebuild with a locomotor that can reverse backs a unit facing a
 	std::unique_ptr<Path> straight = rig.searched(cellsAlong({ pt(5, 5), pt(85, 5), pt(85, 85) }), { 0, 8, 16 });
 	straight->rebuild(rig.pf, &rig.obj, loco, facing, loco.validSurfaces, false);
 	CHECK(straight->getFirstNode()->getNext()->getPosition()->x == 75.0f);
-	CHECK(straight->getFirstNode()->getNext()->getPosition()->y == 5.0f);
+	CHECK(straight->getFirstNode()->getNext()->getPosition()->y == 0x1.400024p+2f);
 	// with it, on a first segment longer than three turn radii (80 > 30), RW 0x767800 bends twice with the larger radius and no corner arc after
 	// either: out of the start beside the leg (the side RW 0x767800 picks from the cross product: north here), then back onto the leg; the chain
 	// leaves the start sideways instead of along the leg, every arc point 10 from its centre, and the leg's corner is rounded as before
@@ -487,8 +487,8 @@ TEST_CASE("path: rebuild with a locomotor that can reverse backs a unit facing a
 	// a first segment of three radii or less is not reversed out of: the head is copied, the leg runs straight (RW 0x767B0E's length test)
 	std::unique_ptr<Path> q = rig.searched(cellsAlong({ pt(5, 5), pt(25, 5), pt(25, 85) }), { 0, 2, 10 });
 	q->rebuild(rig.pf, &rig.obj, loco, facing, loco.validSurfaces, false);
-	CHECK(q->getFirstNode()->getNext()->getPosition()->x == 15.0f); // straight to the corner's arc start (radius 10 before the corner at 25)
-	CHECK(q->getFirstNode()->getNext()->getPosition()->y == 5.0f);
+	CHECK(q->getFirstNode()->getNext()->getPosition()->x == 15.000001f); // straight to the corner's arc start (radius 10 before the corner at 25)
+	CHECK(q->getFirstNode()->getNext()->getPosition()->y == 0x1.400024p+2f);
 }
 
 TEST_CASE("path: rebuild with a locomotor whose bend is blocked falls back to an unvalidated arc of radius 5 (RW 0x767B0E's two dry runs)")

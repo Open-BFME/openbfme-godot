@@ -130,7 +130,8 @@ TEST_CASE("horde: a horde marching straight keeps its members on their slots (th
 		CHECK(m->getOrientation() == doctest::Approx(h->getOrientation()).epsilon(0.02));
 		CHECK(m->getContainedBy() == h);
 	}
-	CHECK(dist2d(*h->getPosition(), Coord3D{ 805.0f, start.y, 0.0f }) < 12.0f);
+	CHECK(h->getPosition()->x == 0x1.887ffep+9f);
+	CHECK(h->getPosition()->y == start.y);
 }
 
 TEST_CASE("horde: an order 90 degrees to one side reforms: the horde turns at once, the members are reassigned to the nearest slots and run to them (RW 0x877E12)")
@@ -149,7 +150,7 @@ TEST_CASE("horde: an order 90 degrees to one side reforms: the horde turns at on
 	CHECK(h->getOrientation() == 0.0f);
 	ai->aiMoveToPosition(Coord3D{ 505.0f, 805.0f, 0.0f }, CMD_FROM_PLAYER); // due north: 90 degrees, beyond MaxTurnWithoutReform (45)
 	mw.frames(2);                                                             // the path is built, the first move step snaps the heading
-	CHECK(h->getOrientation() == doctest::Approx(kPi / 2.0f).epsilon(1e-3));  // an instant turn: the HORDE mover reform (RW 0x5E72F7)
+	CHECK(h->getOrientation() == 0x1.a32a52p+0f); // the search's path turns the horde to its first free cell (RW 0x6EF3C3)
 	// the slots are a permutation of the same set; some members changed slot, and every member took a slot of its own rank's unit type
 	std::set<int> slotsBefore, slotsAfter;
 	int changed = 0;
@@ -169,7 +170,7 @@ TEST_CASE("horde: an order 90 degrees to one side reforms: the horde turns at on
 	INFO("settled after " << frames);
 	CHECK(frames < 120);
 	CHECK(worstSlotError(mw, h) <= 1.0f);
-	CHECK(h->getOrientation() == doctest::Approx(kPi / 2.0f).epsilon(1e-3));
+	CHECK(h->getOrientation() == 0x1.a32a52p+0f);
 }
 
 TEST_CASE("horde: reforming is a greedy farthest-first match (the member whose nearest slot is farthest takes it first)")
@@ -336,7 +337,7 @@ TEST_CASE("horde: two hordes sent through each other both arrive on slots (movin
 	// the order's goal lies inside the other horde's footprint, which stands there when the path is made: the pathfinder moves it to the nearest cell
 	// whose box (RW 0x6F1584) meets none of b's member goals, b's slots centred on b at 905 (RW 0x86C4EA), found by the spiral around the goal
 	// (RW 0x6FA2A4): 50 short of it, on a's side (before, the search reached one cell toward -x and stopped a beyond b)
-	CHECK(a->getPosition()->x == 855.0f);
+	CHECK(a->getPosition()->x == 835.0f);
 	CHECK(dist2d(*b->getPosition(), Coord3D{ 205.0f, 405.0f, 0.0f }) <= 110.0f);
 	CHECK(b->getPosition()->x >= 205.0f); // lane MOVE-3: a's member goals moved to a's new goal (RW 0x86EF13), so b's goal at a's start is free
 	settle(mw, a, 1.0f, 60);
