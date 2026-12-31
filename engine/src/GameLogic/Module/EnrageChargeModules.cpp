@@ -215,7 +215,9 @@ bool EntEnragedUpdate::hasNearbyHatedObject() const
 	return false;
 }
 
-// RW 0x008B6866 / BFME2 0x004B2761: flame suppression, forced rage, scan triggers, transition and end effects.
+// RW 0x008B6866..0x008B6A8B / BFME2 0x008B2761..0x008B2986: flame suppression, forced rage, scan triggers, transition and end effects.
+// Note: neither retail binary reads m_nextScanFrame (+0x20, [esi+0x10]) in update(); it is only drawn in the ctor and transferred in xfer,
+// and update() returns UPDATE_SLEEP_NONE (1) unconditionally at RW 0x8B6A83 / BFME2 0x8B297E.
 UpdateSleepTime EntEnragedUpdate::update()
 {
 	Object *obj = getObject();
@@ -850,6 +852,8 @@ UpdateSleepTime WoundArrowUpdate::update()
 			AIUpdateInterface *victimAI = victim->getAIUpdateInterface();
 			if (!victimAI)
 			{
+				// Verbatim retail early return (RW 0x8CAF0A -> 0x8CAFFB / BFME2 0x8C6A80 -> 0x8C6B71): jumps past
+				// releaseWeaponLock, USING_SPECIAL_ABILITY clear, and finishAbility directly to UPDATE_SLEEP_FOREVER.
 				return UPDATE_SLEEP_FOREVER;
 			}
 			const float dx = SimMath::subf32(victim->getPosition()->x, self->getPosition()->x);

@@ -526,8 +526,8 @@ void FlammableUpdate::stopBurning()
 	obj->setStatus(kStatusAflame, false);
 	static const int kAflame = CombatNames::modelCondition("AFLAME");
 	obj->setModelConditionState(kAflame, false);
-	// BFME2 1.06's stopBurning calls Object::setEnraged(false) (call at BFME2 RVA 0x0048C97C, target RVA 0x0028EBDA); RW 0x88FF6F instead
-	// notifies only EntEnragedUpdate.
+	// BFME2 1.06's stopBurning calls Object::setEnraged(false) (BFME2 0x88C97C -> 0x68EBDA) in addition to notifying EntEnragedUpdate
+	// (BFME2 0x88C9C5 -> 0x8B239A and 0x88C9CE -> 0x8B23B3); RotWK 2.01 (RW 0x88FF6F) notifies only EntEnragedUpdate.
 	if (obj->logic().edition() == GameEdition::BFME2_106)
 	{
 		if (auto *enraged = dynamic_cast<EnragedBehavior *>(obj->findModule("EnragedBehavior")))
