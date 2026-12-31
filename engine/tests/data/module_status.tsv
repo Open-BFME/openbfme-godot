@@ -180,9 +180,9 @@ ElvenWoodSpecialPower	Behavior	ported
 
 EmotionTrackerUpdate	Behavior	ported
 
-EnragedBehavior	Behavior	missing
+EnragedBehavior	Behavior	ported
 
-EntEnragedUpdate	Behavior	missing
+EntEnragedUpdate	Behavior	ported
 
 EvaAnnounceClientCreate	ClientUpdate	ported
 
@@ -246,7 +246,7 @@ GiveOrRestoreUpgradeSpecialPower	Behavior	missing
 
 GiveUpgradeUpdate	Behavior	ported
 
-GloriousChargeUpdate	Behavior	missing
+GloriousChargeUpdate	Behavior	ported
 
 GrabPassengerSpecialPower	Behavior	ported
 
@@ -406,7 +406,7 @@ RadiusDecalUpdate	Behavior	missing
 
 RainOfFireUpdate	Behavior	missing
 
-RampageBehavior	Behavior	missing
+RampageBehavior	Behavior	ported
 
 RandomSoundSelectorClientBehavior	ClientBehavior	ported
 
@@ -638,7 +638,7 @@ WallUpgradeUpdate	Behavior	ported
 
 WanderAIUpdate	Behavior	base-ai
 
-WargBehavior	Behavior	missing
+WargBehavior	Behavior	ported
 
 WeaponBonusUpgrade	Behavior	ported
 
@@ -654,4 +654,4 @@ WeaponSetUpgrade	Behavior	ported
 
 WorkerAIUpdate	Behavior	ported
 
-WoundArrowUpdate	Behavior	missing
+WoundArrowUpdate	Behavior	ported

@@ -45,7 +45,7 @@
 //     TerrainLogic slot 0x4C): yes: the PANIC locomotor (RW vslot 0x238(4)) when PanicLocomotorWhileAflame (module + 0x4C set), the move to the point with
 //     source 1 (CMD_FROM_SCRIPT, RW 0x66C4CA), the run flag (module + 0x40), the deselection of the object for every player (RW 0x625759), statuses
 //     UNSELECTABLE (0x3) and NO_ATTACK (0x5) (RW 0x62684D) and the EntEnragedUpdate's suppression (RW 0x8B64B8). No: the rage is forced (RW 0x8B649F, once 0).
-//     EntEnragedUpdate itself is not ported in this tree (the module's stop line names it), so both the suppression and the forced rage are only noted.
+//     EntEnragedUpdate receives the calm / force-rage notification through its ported module interface.
 //     The AI + 0x3C9 flag (RW 0x8909B3 / 0x890106) is write-only in RotWK 2.01 (three writes, no reads): the port carries only the module's own + 0x4C flag,
 //     not a standalone AI member for it.
 //   * calcSleepDelay (RW 0x88FB79): 1 while running to water; for an AFLAME object with an aflame end after now, the earliest of the aflame end and of the
@@ -55,6 +55,8 @@
 //     the script event 11; the sound stops (client); status AFLAME and model condition AFLAME cleared; the panic locomotor ends (RW 0x8900F0 .. 0x890119: only
 //     when PanicLocomotorWhileAflame and the module's + 0x4C flag and an AI: RW vslot 0x238(0), LOCOMOTORSET_NORMAL; the flag is then cleared; the AI + 0x3C9
 //     flag is write-only in RotWK 2.01 and is not carried); the body's slot 0x2C.
+//   * BFME2 1.06 difference: its stopBurning call at BFME2 RVA 0x0048C97C calls Object::setEnraged(false) at BFME2 RVA 0x0028EBDA, which stops
+//     EnragedBehavior. RW 0x88FF6F has no such call and instead notifies EntEnragedUpdate; FlammableUpdate gates the extra callback on GameLogic::edition().
 //   * FireSpreadUpdate (create RW 0x64CB6E, constructor RW 0x88EDDA, dtor RW 0x0088ECE2 / scalar deleting dtor RW 0x0088EE2E, name getter RW 0x0088ECFB,
 //     getModuleNameKey RW 0x0088ED01, DONOR BFME2 0x0088ACCE / 0x0088ACE7 / 0x0088ACED / 0x0088AE1A; update vtable RW 0xC627AC; table RW 0xC62828: OCLEmbers (+8), MinSpreadDelay (+0xC),
 //     MaxSpreadDelay (+0x10), SpreadTryRange (+0x14)). Sleeps forever from the constructor; startFireSpreading (RW 0x88EFA9, called by the ignition): when
@@ -64,8 +66,7 @@
 //     RW 0xC627A0 (RW 0x88ED46: the object has a FlammableUpdate whose status is NORMAL) is ignited (its FlammableUpdate's tryToIgnite); when none, with
 //     TheGlobalData + 0x18 -> + 0xBC set, a burnable terrain object (RW 0x67F52B / 0x68449B) is tried; then sleep calcNextSpreadDelay.
 // WHAT IS INFERENCE / NOT PORTED (stop S-983, reported per use):
-//   * the client parts (burning sound, the drawable flushes) and the body's slot 0x2C, RW 0x68F2F1(0), the script events 10 / 11 and the
-//     EntEnragedUpdate notification are not run;
+//   * the client parts (burning sound, the drawable flushes), the body's slot 0x2C, RW 0x68F2F1(0), and the script events 10 / 11 are not run;
 //   * BurnContained's passenger damage and the contain's slot 0x88(2), CustomAnimAndDuration's disable / status 0x52 are not ported (reported);
 //   * the search runs only with a map (TerrainLogic through the pathfinder): without one there is nothing to search and the object takes RW 0x890A15's
 //     no-water branch (the rage is forced), reported as a stop; the depth compare is the port's subf32 (RW's is an x87 double compare, the two differ by
