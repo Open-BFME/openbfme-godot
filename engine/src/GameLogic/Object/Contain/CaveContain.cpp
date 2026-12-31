@@ -21,6 +21,7 @@
 #include "GameLogic/SnapshotXfer.h"
 #include "GameLogic/System/CaveSystem.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <list>
 #include <memory>
@@ -114,9 +115,14 @@ void CaveContain::tryToSetCaveIndex(int newIndex)
 	}
 	if (TunnelTracker *old = tracker())
 	{
-		old->onTunnelDestroyed(*self, self->logic());
+		const std::list<ObjectID> &ids = old->tunnelIds();
+		if (std::find(ids.begin(), ids.end(), self->getID()) != ids.end())
+		{
+			old->onTunnelDestroyed(*self, self->logic());
+		}
 	}
 	m_caveIndex = newIndex;
+	m_needToRunOnBuildComplete = false;
 	joinNetwork();
 }
 
@@ -263,6 +269,46 @@ void CaveContain::removeAllContained()
 	}
 }
 
+void CaveContain::leaveNetwork()
+{
+	Object *self = getObject();
+	TunnelTracker *t = tracker();
+	if (!t)
+	{
+		return;
+	}
+	const std::list<ObjectID> &ids = t->tunnelIds();
+	if (std::find(ids.begin(), ids.end(), self->getID()) == ids.end())
+	{
+		return;
+	}
+	if (!t->onTunnelDestroyed(*self, self->logic()))
+	{
+		// RW 0x8FA512 .. 0x8FA558: the occupants that entered by this cave count as entered by the first cave left (Object::onContainedBy RW 0x6901AE)
+		Object *first = self->logic().findObjectByID(t->tunnelIds().front());
+		if (CaveContain *valid = first ? of(*first) : nullptr)
+		{
+			const std::vector<Object *> riders(t->riders().begin(), t->riders().end());
+			for (Object *r : riders)
+			{
+				if (r->getContainedBy() == self)
+				{
+					valid->objectOnContainedBy(r);
+				}
+			}
+			return;
+		}
+	}
+	// Last cave (or no remaining live cave): occupants stay in the network, without pointing at a cave no longer listed
+	for (Object *r : t->riders())
+	{
+		if (r->getContainedBy() == self)
+		{
+			r->friend_setContainedBy(nullptr);
+		}
+	}
+}
+
 void CaveContain::onDie(const DieModuleInterface::Event &event)
 {
 	Object *self = getObject();
@@ -270,35 +316,13 @@ void CaveContain::onDie(const DieModuleInterface::Event &event)
 	{
 		return;
 	}
-	TunnelTracker *t = tracker();
-	if (!t)
-	{
-		return; // retail uses the tracker without a test: only a cave that never registered has none
-	}
-	if (t->onTunnelDestroyed(*self, self->logic()))
-	{
-		return; // the last cave: the occupants stay where they are
-	}
-	// RW 0x8FA512 .. 0x8FA558: the occupants that entered by this cave count as entered by the first cave left (Object::onContainedBy RW 0x6901AE)
-	Object *first = self->logic().findObjectByID(t->tunnelIds().front());
-	CaveContain *valid = first ? of(*first) : nullptr;
-	if (!valid)
-	{
-		return;
-	}
-	const std::vector<Object *> riders(t->riders().begin(), t->riders().end());
-	for (Object *r : riders)
-	{
-		if (r->getContainedBy() == self)
-		{
-			valid->objectOnContainedBy(r);
-		}
-	}
+	leaveNetwork();
 }
 
 void CaveContain::onDelete()
 {
 	OpenContain::onDelete(); // RW 0x86708F: this module's own list, always empty
+	leaveNetwork();          // also unregister a cave removed without dying (NAMED_DELETE / TEAM_DELETE -> destroyObject)
 	// the port's part (see GameLogic/System/CaveSystem.h): an occupant must not point at the freed cave
 	if (const TunnelTracker *t = tracker())
 	{

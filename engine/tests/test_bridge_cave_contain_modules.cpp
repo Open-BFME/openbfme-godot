@@ -14,6 +14,7 @@
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
 #include "GameClient/FXList.h"
+#include "GameClient/LiveGame.h"
 #include "GameClient/MapObjectDrawables.h"
 #include "GameClient/TerrainRoads.h"
 #include "GameLogic/AI/AIGarrisonStates.h"
@@ -1350,6 +1351,151 @@ TEST_CASE("cave contain: a save with an occupied network goes on as the saved ga
 		});
 }
 
+TEST_CASE("cave contain: deleting a cave without killing it unregisters it from its network and keeps saves loadable")
+{
+	for (const GameEdition edition : kEditions)
+	{
+		ModuleWorld f(edition);
+		Object *north = f.built("TestCave", 'A', 200.0f, 700.0f);
+		Object *south = f.built("TestCave", 'A', 200.0f, 200.0f);
+		Object *rider = f.unit("TestWalker", 'A', 300.0f, 700.0f);
+		REQUIRE(north->getContain()->addToContain(rider));
+		const TunnelTracker *network = CaveContain::of(*north)->tracker();
+		REQUIRE(network->tunnelCount() == 2u);
+		// destroyObject without kill (NAMED_DELETE / TEAM_DELETE): unregisters north and hands rider off to south
+		f.logic->destroyObject(north);
+		f.frames(2);
+		CHECK(network->tunnelCount() == 1u);
+		CHECK(network->tunnelIds() == std::list<ObjectID>{ south->getID() });
+		CHECK(rider->getContainedBy() == south);
+		// destroyObject on the last cave: unregisters south, clears containedBy, and keeps rider in network
+		f.logic->destroyObject(south);
+		f.frames(2);
+		CHECK(network->tunnelCount() == 0u);
+		CHECK(network->tunnelIds().empty());
+		CHECK(network->containCount() == 1);
+		CHECK(rider->getContainedBy() == nullptr);
+		CHECK(f.errors().empty());
+	}
+	savedGameGoesOn(
+		[](ModuleWorld &f) {
+			Object *north = f.built("TestCave", 'A', 200.0f, 700.0f);
+			f.built("TestCave", 'A', 200.0f, 200.0f);
+			REQUIRE(north->getContain()->addToContain(f.unit("TestWalker", 'A', 300.0f, 700.0f)));
+			f.logic->destroyObject(north);
+			f.frames(2);
+		},
+		4,
+		[](ModuleWorld &f) {
+			const std::vector<Object *> caves = f.all("TestCave");
+			REQUIRE(caves.size() == 1);
+			const TunnelTracker *network = CaveContain::of(*caves[0])->tracker();
+			REQUIRE(network);
+			CHECK(network->tunnelCount() == 1u);
+			CHECK(network->tunnelIds() == std::list<ObjectID>{ caves[0]->getID() });
+			CHECK(f.all("TestWalker").at(0)->getContainedBy() == caves[0]);
+		});
+}
+
+TEST_CASE("cave contain: tryToSetCaveIndex before onBuildComplete does not underflow the old network or double-join on build complete")
+{
+	for (const GameEdition edition : kEditions)
+	{
+		ModuleWorld f(edition);
+		Object *existing = f.built("TestCave", 'A', 200.0f, 200.0f);
+		const TunnelTracker *oldNet = CaveContain::of(*existing)->tracker();
+		REQUIRE(oldNet->tunnelCount() == 1u);
+		// Spawn a second cave without running onBuildComplete yet
+		Object *fresh = f.unit("TestCave", 'A', 200.0f, 700.0f);
+		CaveContain *cave = CaveContain::of(*fresh);
+		REQUIRE(cave);
+		cave->tryToSetCaveIndex(0);
+		CHECK(oldNet->tunnelCount() == 1u);
+		CHECK(oldNet->tunnelIds() == std::list<ObjectID>{ existing->getID() });
+		const TunnelTracker *newNet = cave->tracker();
+		REQUIRE(newNet);
+		CHECK(newNet->tunnelCount() == 1u);
+		CHECK(newNet->tunnelIds() == std::list<ObjectID>{ fresh->getID() });
+		// Subsequent onBuildComplete must be a no-op (no duplicate entry or tunnelCount == 2)
+		fresh->friend_onBuildComplete();
+		CHECK(newNet->tunnelCount() == 1u);
+		CHECK(newNet->tunnelIds() == std::list<ObjectID>{ fresh->getID() });
+		CHECK(f.errors().empty());
+	}
+}
+
+TEST_CASE("bridge templates: LiveGame::loadBridgeTemplates fails on RotWK/BFME2 without roads.ini, reports under S-5017 on BFME1, and accepts all 22 BFME1 Bridge fields")
+{
+	// RotWK mount without roads.ini: fatal error
+	{
+		ModuleWorld f;
+		initest::Fixture fx({ { "Data\\INI\\Default\\SubsystemLegend.ini", "; legend\n" },
+			{ "Data\\INI\\Default\\SubsystemLegendExpansion1.ini", "; rotwk\n" } });
+		std::string err;
+		CHECK_FALSE(LiveGame::loadBridgeTemplates(fx.fsys, *f.logic, &err));
+		CHECK_FALSE(err.empty());
+	}
+	// BFME2 mount without roads.ini: fatal error
+	{
+		ModuleWorld f(GameEdition::BFME2_106);
+		initest::Fixture fx({ { "Data\\INI\\Default\\SubsystemLegend.ini", "; legend\n" },
+			{ "Data\\INI\\AwardSystem.ini", "; bfme2\n" } });
+		std::string err;
+		CHECK_FALSE(LiveGame::loadBridgeTemplates(fx.fsys, *f.logic, &err));
+		CHECK_FALSE(err.empty());
+	}
+	// BFME1 mount without roads.ini: non-fatal, reported under S-5017
+	{
+		ModuleWorld f;
+		initest::Fixture fx({ { "Data\\INI\\Default\\SubsystemLegend.ini", "; bfme1\n" } });
+		const size_t stopsBefore = f.logic->report().stops.size();
+		std::string err;
+		CHECK(LiveGame::loadBridgeTemplates(fx.fsys, *f.logic, &err));
+		REQUIRE(f.logic->report().stops.size() == stopsBefore + 1u);
+		const std::vector<std::string> &stops = f.logic->report().stops;
+		CHECK(std::count_if(stops.begin(), stops.end(), [](const std::string &s) { return s.rfind("[S-5017] BFME1 bridge templates: ", 0) == 0; }) == 1);
+	}
+	// BFME1 mount with a Bridge block using all 22 fields of BFME1 table 0x01114BF0: loads cleanly with zero new stops
+	{
+		ModuleWorld f;
+		const std::string bfme1Roads =
+			"Bridge Bfme1Bridge\n"
+			"  BridgeScale = 1.0\n"
+			"  ScaffoldObjectName = BridgeScaffold01\n"
+			"  ScaffoldSupportObjectName = BridgeScaffoldSupport01\n"
+			"  RadarColor = R:128 G:128 B:128\n"
+			"  TransitionEffectsHeight = 2.0\n"
+			"  NumFXPerType = 1\n"
+			"  BridgeModelName = BModel\n"
+			"  Texture = BTex.tga\n"
+			"  BridgeModelNameDamaged = BModelD\n"
+			"  TextureDamaged = BTexD.tga\n"
+			"  BridgeModelNameReallyDamaged = BModelR\n"
+			"  TextureReallyDamaged = BTexR.tga\n"
+			"  BridgeModelNameBroken = BModelB\n"
+			"  TextureBroken = BTexB.tga\n"
+			"  TowerObjectNameFromLeft = TowerFL\n"
+			"  TowerObjectNameFromRight = TowerFR\n"
+			"  TowerObjectNameToLeft = TowerTL\n"
+			"  TowerObjectNameToRight = TowerTR\n"
+			"  DamagedToSound = NoSound\n"
+			"  RepairedToSound = NoSound\n"
+			"  TransitionToOCL = Transition:Damage ToState:DAMAGED EffectNum:1 OCL:OCL_BridgeRubble\n"
+			"  TransitionToFX = Transition:Repair ToState:PRISTINE EffectNum:1 FX:FX_BridgeMended\n"
+			"End\n";
+		initest::Fixture fx({ { "Data\\INI\\Default\\SubsystemLegend.ini", "; bfme1\n" },
+			{ "Data\\INI\\Roads.ini", bfme1Roads } });
+		const size_t stopsBefore = f.logic->report().stops.size();
+		std::string err;
+		REQUIRE_MESSAGE(LiveGame::loadBridgeTemplates(fx.fsys, *f.logic, &err), err);
+		CHECK(f.logic->report().stops.size() == stopsBefore);
+		const RoadType *loaded = f.logic->bridges().findTemplate("Bfme1Bridge");
+		REQUIRE(loaded != nullptr);
+		CHECK(loaded->towerObjectName[BRIDGE_TOWER_FROM_LEFT] == "TowerFL");
+		CHECK(loaded->towerObjectName[BRIDGE_TOWER_TO_RIGHT] == "TowerTR");
+	}
+}
+
 TEST_CASE("heal and rider change contain: a save with a patient, a rider and a scuttled vehicle goes on as the saved game")
 {
 	savedGameGoesOn(
@@ -1470,4 +1616,7 @@ TEST_CASE("bridge cave contain modules retail: GenericBridge's data in RotWK 2.0
 	std::string error;
 	REQUIRE_MESSAGE(world.load(&error), error);
 	checkRetail(world);
+	RoadTypeIndex bfme2Roads;
+	REQUIRE_MESSAGE(TerrainRoads::load(*bfme2->fs, bfme2Roads, &error), error);
+	CHECK_FALSE(bfme2Roads.byName.empty());
 }

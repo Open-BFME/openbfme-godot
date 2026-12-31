@@ -565,12 +565,10 @@ bool LiveGame::load(const Options &options, std::string *error)
 	const auto t0 = std::chrono::steady_clock::now();
 	if (std::any_of(m_classified.drawables.begin(), m_classified.drawables.end(), [](const MapObjectDrawable &d) { return d.info && d.info->isBridge; }))
 	{
-		RoadTypeIndex roads; // a bridge's towers, scaffolds and damage effects: its Bridge block in roads.ini
-		if (!TerrainRoads::load(m_fs, roads, error))
+		if (!loadBridgeTemplates(m_fs, *m_logic, error))
 		{
 			return false;
 		}
-		m_logic->bridges().setTemplates(roads);
 	}
 	progress(30); // the map's objects (RW 0x62FE02 ff)
 	m_report.loop = MapObjectLoop::create(*m_logic, m_map, m_classified, [](Object &obj, const MapObjectDrawable &d) { DrawableManager::applyPlacement(obj, d); });
@@ -1666,6 +1664,29 @@ LiveGame::Report LiveGame::report() const
 		}
 	}
 	return r;
+}
+
+bool LiveGame::loadBridgeTemplates(ArchiveFileSystem &fs, GameLogic &logic, std::string *error)
+{
+	RoadTypeIndex roads; // a bridge's towers, scaffolds and damage effects: its Bridge block in roads.ini
+	std::string roadsError;
+	if (!TerrainRoads::load(fs, roads, &roadsError))
+	{
+		if (!isBfme1Data(fs))
+		{
+			if (error)
+			{
+				*error = std::move(roadsError);
+			}
+			return false;
+		}
+		// BFME1 maintenance freeze (S-5017, docs/BFME1.md): BFME1's Bridge field table (Open-BFME-1 0x01114BF0) has the same 22 rows,
+		// but report under S-5017 and continue without bridge templates rather than failing load if a BFME1 mount lacks or fails roads.ini.
+		logic.noteStop("[S-5017] BFME1 bridge templates: " + roadsError);
+		return true;
+	}
+	logic.bridges().setTemplates(roads);
+	return true;
 }
 
 // ---- lane ONLINE-3: the observer's view (retail PlayerList::observeNextPlayer RW 0x6A8D2B) --------------------------------------------------

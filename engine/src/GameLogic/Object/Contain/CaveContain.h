@@ -91,7 +91,8 @@ private:
 	void recalcNetworkOwner();                                             // contain slot 0x50
 	void changeTeamOnAllConnectedCaves(Team *newTeam, bool noteOriginals); // RW 0x86992B
 	Team *originalTeam() const;
-	void joinNetwork(); // registerNewCave and onTunnelCreated, the common part of onBuildComplete and tryToSetCaveIndex
+	void joinNetwork();  // registerNewCave and onTunnelCreated, the common part of onBuildComplete and tryToSetCaveIndex
+	void leaveNetwork(); // unregister from the tracker and hand off (or clear) riders, shared by onDie and onDelete
 
 	const CaveContainModuleData *m_data;
 	bool m_needToRunOnBuildComplete = true;       // + 0x100
