@@ -31,8 +31,7 @@ class AIMoveAwayFromRepulsorsState : public AIPanicState
 public:
 	explicit AIMoveAwayFromRepulsorsState(AIStateMachine &m) : AIPanicState(m, "AIMoveAwayFromRepulsorsState") {}
 	StateReturnType onEnter() override;
-	// the goal kept between two flights is hashed when the state runs again: every machine has this state and few ever enter it
-	bool hasPersistentCrc() const override { return false; }
+	void crcPersistent(class StateHasher &hasher) const override; ///< AIPanicState's kept fields once entered: every machine has this state and few ever enter it
 	void xfer(class Xfer &x) override; ///< version 1: never entered; 2: AIPanicState's fields
 
 protected:

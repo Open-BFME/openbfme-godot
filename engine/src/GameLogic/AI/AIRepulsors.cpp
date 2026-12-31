@@ -9,9 +9,11 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/EmotionModules.h"
+#include "GameLogic/Module/RepulsorHelper.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+#include "GameLogic/SnapshotXfer.h"
 #include "GameLogic/System/InvisibilityManager.h"
 
 namespace
@@ -70,6 +72,20 @@ StateReturnType AIMoveAwayFromRepulsorsState::onEnter()
 Object *AIMoveAwayFromRepulsorsState::panicSource()
 {
 	return findClosestRepulsor(owner(), ai().objectVisionRange()); // RW 0x74E4AF .. 0x74E4D4
+}
+
+void AIMoveAwayFromRepulsorsState::crcPersistent(StateHasher &hasher) const
+{
+	if (m_entered)
+	{
+		AIPanicState::crcPersistent(hasher);
+	}
+}
+
+void RepulsorHelper::xfer(Xfer &x)
+{
+	SnapshotXfer::version(x, 1, 1);
+	ObjectHelperShell::xfer(x);
 }
 
 void AIMoveAwayFromRepulsorsState::xfer(Xfer &x)

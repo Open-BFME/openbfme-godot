@@ -20,4 +20,5 @@ public:
 		getObject()->setStatus(OBJECT_STATUS_REPULSOR, false);
 		return UPDATE_SLEEP_FOREVER;
 	}
+	OBFME_MODULE_XFER(RepulsorHelper) // the shell's: the helper keeps nothing of its own (AIRepulsors.cpp)
 };

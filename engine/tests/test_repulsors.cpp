@@ -229,6 +229,34 @@ TEST_CASE("repulsors: a game saved while a townsman runs goes on the same")
 	run->crc(now);
 	CHECK(now.value() == was.value());
 	CHECK(state(man) == (unsigned)AI_MOVE_AWAY_FROM_REPULSORS);
+	// the goal kept after the flight stays in the machine's hash
+	const AIStateMachine &machine = man->getAIUpdateInterface()->stateMachine();
+	for (int i = 0; i < 200 && state(man) == (unsigned)AI_MOVE_AWAY_FROM_REPULSORS; ++i)
+	{
+		v.frames(1);
+	}
+	REQUIRE(state(man) == (unsigned)AI_WANDER_IN_PLACE);
+	StateHasher after, reset;
+	machine.crc(after);
+	XferLoad unused(before.data());
+	run->xfer(unused);
+	machine.crc(reset);
+	CHECK(after.value() != reset.value());
+}
+
+TEST_CASE("repulsors: a townsman with his RepulsorHelper is saved and loaded, frightening or not")
+{
+	Village v;
+	Object *man = v.unit("Townsman", 'A', 500.0f, 500.0f);
+	v.frames(3);
+	man->setStatus(OBJECT_STATUS_REPULSOR, true);
+	XferSave saved;
+	REQUIRE_NOTHROW(man->xfer(saved)); // Object::xfer refuses a module without an xfer of its own
+	man->setStatus(OBJECT_STATUS_REPULSOR, false);
+	XferLoad load(saved.data());
+	REQUIRE_NOTHROW(man->xfer(load));
+	CHECK(load.atEnd());
+	CHECK(man->testStatus(OBJECT_STATUS_REPULSOR));
 }
 
 TEST_CASE("repulsors: NAMED_SET_REPULSOR and TEAM_SET_REPULSOR (RW 0x7BF941, 0x7BF964) make a unit or a team frightening, and end it")
