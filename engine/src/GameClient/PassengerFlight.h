@@ -37,7 +37,8 @@ struct PassengerFlight
 		const float h = position.z - floor;
 		if (!(gravity > 0 && h > 0)) return false;
 		// Bound motion from discontinuous blends to one drop height of
-		// horizontal travel during free fall and a quarter-height rise.
+		// horizontal travel during free fall. Limit upward motion separately
+		// to a rise of at most 9/64 of the drop height.
 		const float cap = std::sqrt(gravity * h * 0.5f);
 		const float speed = std::hypot(velocity.x, velocity.y);
 		if (speed > cap)
@@ -45,7 +46,7 @@ struct PassengerFlight
 			velocity.x *= cap / speed;
 			velocity.y *= cap / speed;
 		}
-		velocity.z = std::clamp(velocity.z, -cap, cap);
+		velocity.z = std::clamp(velocity.z, -cap, 0.75f * cap);
 		released = true;
 		return true;
 	}

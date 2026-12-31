@@ -117,6 +117,14 @@ End
 	CHECK(shown.y == origin.y + (2.0f * basis[4] + 5.0f * basis[5]));
 	CHECK(shown.z == origin.z + (2.0f * basis[7] + 5.0f * basis[8]));
 	CHECK(rider->getPosition()->x == 100.0f);
+	snap.riderAttachments.front().bone = "NO_SEAT";
+	manager.syncTransforms(snap, 0.0, false);
+	manager.syncTransforms(snap, 0.0, false);
+	CHECK(passenger->getPresentationPosition().x == 100.0f);
+	const auto defects = manager.report().dataDefects;
+	const auto missing = defects.find(std::string("unverified passenger bone NO_SEAT on ") + host->getTemplate()->getName());
+	REQUIRE(missing != defects.end());
+	CHECK(missing->second == 1);
 	snap.riderAttachments.clear();
 	manager.syncTransforms(snap, 0.0, false);
 	CHECK(passenger->getPresentationPosition().x == 100.0f);

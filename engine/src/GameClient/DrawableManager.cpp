@@ -356,7 +356,12 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 			{
 				if (ev.hasHouseColor) d->setHouseColor(ev.houseColor);
 				d->setScriptTarget(ev.scriptTarget); // lane FX-3: before the flush runs the state scripts
-				d->flushModelConditions(ev.hasWeaponTiming, ev.weaponTimingFrames);
+				// Keep the stored landing flags dirty until the visual throw hits
+				// the terrain. Starting a death blend here interrupts the flail.
+				static const int splat = ModelCondition::indexOf("SPLATTED");
+				const auto flight = d->getModelConditionFlags().test(splat) ? m_passengerFlights.find(ev.object) : m_passengerFlights.end();
+				if (flight == m_passengerFlights.end() || flight->second.landed)
+					d->flushModelConditions(ev.hasWeaponTiming, ev.weaponTimingFrames);
 				if (!ev.deferredSubObjects.empty() || ev.hasDeferredHouseColor)
 				{
 					std::vector<Drawable::DeferredSubObject> subs;
@@ -577,6 +582,12 @@ void DrawableManager::syncRiderPoses(const LogicSnapshot &snapshot)
 				flight.sample(point, now);
 			}
 		}
+		else if (rider && carrier)
+		{
+			// A missing bone keeps the logical pose. Report once per carrier
+			// template and bone, even if the model stays active for many frames.
+			m_sink.dataDefects.try_emplace("unverified passenger bone " + link.bone + " on " + carrier->getTemplate()->getName(), 1);
+		}
 	}
 	if (m_passengerFlights.empty()) return;
 	static const int splat = ModelCondition::indexOf("SPLATTED");
@@ -591,6 +602,7 @@ void DrawableManager::syncRiderPoses(const LogicSnapshot &snapshot)
 		if (!rider || !rec || !rec->effectivelyDead || rec->containedBy != INVALID_ID ||
 			!rider->getModelConditionFlags().test(splat))
 		{
+			if (rider && rider->getModelConditionFlags().test(splat)) rider->flushModelConditions(false, -1);
 			it = m_passengerFlights.erase(it);
 			continue;
 		}
@@ -598,6 +610,7 @@ void DrawableManager::syncRiderPoses(const LogicSnapshot &snapshot)
 		{
 			if (!flight.release(ground(flight.position.x, flight.position.y)))
 			{
+				rider->flushModelConditions(false, -1);
 				it = m_passengerFlights.erase(it);
 				continue;
 			}
@@ -616,7 +629,7 @@ void DrawableManager::syncRiderPoses(const LogicSnapshot &snapshot)
 		}
 		const bool onGround = flight.landed;
 		flight.step(now, ground);
-		if (!onGround && flight.landed) rider->setModelConditionFlags(rider->getModelConditionFlags());
+		if (!onGround && flight.landed) rider->flushModelConditions(false, -1);
 		Coord3D point = flight.position;
 		if (flight.landed)
 		{
