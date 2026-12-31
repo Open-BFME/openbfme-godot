@@ -94,6 +94,11 @@ bool footprintsCollide(const Footprint &a, const Footprint &b);
 bool footprintsOf(GameLogic &logic, const ThingTemplate &tt, const Coord3D &pos, float angle, std::vector<Footprint> &out);
 // lane MODCOMPAT-MOD1: the same for a placed object, from its own GeometryInfo (Object::ownPathfindGeometry) at its position and angle
 bool footprintsOf(GameLogic &logic, const Object &obj, std::vector<Footprint> &out);
+// RW 0x707141 (BFME2 0x70596C): the building at the site touches the place of a ghost object (S-561, ShroudManager::ghostPlaces): what the local player remembers
+// of a building in the fog, which isLocationLegalToBuild passes over (LLF_IGNORE_FOGGED). Its two callers, the placement update (RW 0x6A3A08 .. 0x6A3A65) and
+// the release (RW 0x83E829 .. 0x83E880), ask it only for a builder of the local player and then refuse with 8 whatever the legality test said: so does this
+// (BuildPlacementGhosts.cpp). Client side: another peer never knows
+bool ghostInTheWay(GameLogic &logic, const Coord3D &pos, const ThingTemplate &build, float angle, const Object &builder);
 std::vector<std::string> stopLines();
 const char *codeName(LegalBuildCode code);
 // lane BUILD-5: RotWK BuildAssistant::getPortTransform (RW 0x794C63): a PORT's site snapped to the shore and turned to face the water; false when the

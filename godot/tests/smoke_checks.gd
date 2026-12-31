@@ -917,16 +917,19 @@ func _game_world(fs: RefCounted) -> void:
 	var o: Dictionary = rep.objects
 	var l: Dictionary = rep.logic
 	var d: Dictionary = rep.drawables
-	# MAPOBJ-1's classification of this map: 375 full objects, 91 hordes with 1,461 members (test_logic_retail.cpp pins the same numbers)
-	_check(o.created == 375 and o.hordes == 91 and o.contained == 1461, "%d objects from the map list, %d hordes made %d members" % [o.created, o.hordes, o.contained])
+	# MAPOBJ-1's classification of this map: 375 full objects, 91 hordes (1,461 initial slots minus 436 lost men on weakened map hordes via
+	# HordeContain::removeInitialLosses, RW 0x871C10 .. 0x871CB4, leaving 1,025 members; test_logic_retail.cpp pins kCelduinLostMen = 436)
+	_check(o.created == 375 and o.hordes == 91 and o.contained == 1025, "%d objects from the map list, %d hordes made %d members" % [o.created, o.hordes, o.contained])
 	# BUILD-1: the first logic frame (run by the load) unpacks the map's castle centres: 8 more objects (their keeps and plots from the base layouts of Bases.big);
 	# lane CASTLE-1: MordorFortress_Celduin_1's PreBuiltList (MordorWallCatapultExpansion -2, four times) pre-builds 4 more on its pads (RW 0x79C265 -> 0x79A5EC)
 	# lane MOD-4: the map's spawners (SpawnBehavior) make their first 2 spawns in that frame (one model draw each)
 	# lane PLAY-4: each of those 4 pre-built pieces goes through the plot construction RW 0x858701, whose Player::onStructureCreated (RW 0x858A50 -> 0x6AAF3B)
 	# has the GettingBuiltBehavior spawn its worker (slot 1 RW 0x857A19, a PlayableSide owner): 4 more objects (one model draw each); they fade away later
-	_check(l.objects == o.created + o.contained + 18 and l.objects == 1854, "%d live objects" % l.objects)
-	_check(d.live == l.objects and d.created == l.objects, "every live object has a drawable (%d)" % d.live)
-	_check(d.model_draws == 3367 and d.animated_model_draws > 100, "%d model draws, %d animated" % [d.model_draws, d.animated_model_draws])
+	# objectUpgradesList on map hordes (RW 0x693A9A) spawns 43 banner carriers (18 MordorBannerOrc, 20 MordorCorsairBanner, 5 DwarvenBanner): 18 + 43 = 61 extra objects
+	_check(l.objects == o.created + o.contained + 61 and l.objects == 1461, "%d live objects" % l.objects)
+	# the 436 lost men of weakened map hordes were created before being removed on frame 1 (test_logic_retail.cpp checks rep.drawables.created == objects + kCelduinLostMen)
+	_check(d.live == l.objects and d.created == l.objects + 436, "every live object has a drawable (%d live, %d created)" % [d.live, d.created])
+	_check(d.model_draws == 2601 and d.animated_model_draws == 1162, "%d model draws, %d animated" % [d.model_draws, d.animated_model_draws])
 	_check(rep.errors.is_empty(), "no error in the load report %s" % [rep.errors])
 	_check(world.get_frame() == 1 and world.get_object_count() == l.objects, "the first logic frame ran at load (frame %d, %d objects)" % [world.get_frame(), world.get_object_count()])
 	var ids := {}
@@ -950,7 +953,7 @@ func _game_world(fs: RefCounted) -> void:
 		func(n): return n.name != "Streaks" and String(n.get_parent().name) != "TerrainDecals")
 	_check(mesh_nodes.is_empty(), "no per-object mesh node (the streak layer and the terrain decal layer are batched)")
 	var live_inst: Node3D = world.get_node("LiveObjects")
-	_check(live_inst.get_stats().instances == d.models_shown and d.models_shown > 1500, "the live instancer holds an instance per model shown (%d of %d model draws)" % [live_inst.get_stats().instances, d.model_draws])
+	_check(live_inst.get_stats().instances == d.models_shown and d.models_shown == 1365, "the live instancer holds an instance per model shown (%d of %d model draws)" % [live_inst.get_stats().instances, d.model_draws])
 	# the objects: a horde and its members
 	var horde_id: int = -1
 	for id in world.get_object_ids():
@@ -1030,7 +1033,8 @@ func _game_world(fs: RefCounted) -> void:
 		{"player": "Player_1", "faction": "FactionMen", "human": true, "team": 0},
 		{"player": "Player_2", "faction": "FactionMordor", "human": false, "team": 1}]}
 	var sk: Dictionary = other.load_map("map mp fall back 4p", skirm)
-	_check(sk.ok and sk.objects.created == 175 and sk.objects.hordes == 0, "a skirmish map loads with lobby slots (%d objects)" % sk.objects.created)
+	# GenericAIObjectType = 0 resolves to WallHubTemplate (RW 0x70EF74), adding the map's 16 wall hub markers (175 -> 191, pinned in test_logic_retail.cpp)
+	_check(sk.ok and sk.objects.created == 191 and sk.objects.hordes == 0, "a skirmish map loads with lobby slots (%d objects)" % sk.objects.created)
 	var found := false
 	for p in sk.players:
 		found = found or String(p).contains("'Player_1' FactionMen")

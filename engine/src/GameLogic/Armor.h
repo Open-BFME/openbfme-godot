@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // Armor data: the Armor INI block (ArmorTemplate), ArmorStore and the DamageType coefficient lookup. Port of ZH GameEngine/Include/
 // GameLogic/Armor.h as changed by RotWK. Lane WEAPON-1. The damage arithmetic that applies armour is GameLogic/Damage.h

@@ -5,13 +5,16 @@
 #include "GameClient/RenderInterpolation.h"
 #include "GameClient/ClientEvents.h"
 
+#include "Common/Audio/AudioEntryPoints.h"
 #include "Common/AsciiString.h"
 #include "Common/JobSystem.h"
 #include "Common/Prefetch.h"
 #include "Common/Player.h"
 #include "Common/Team.h"
+#include "GameClient/EvaAnnounceClientCreate.h"
 #include "GameClient/MapObjectRuntime.h"
 #include "GameClient/SwayClientUpdate.h"
+#include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Object/Object.h"
 
@@ -23,6 +26,7 @@ DrawableManager::DrawableManager(WW3DAssetManager &assets, GameLogic &logic)
 	m_slots.resize(1); // slot 0 unused
 	m_services.animationSounds = &m_animationSounds; // lane AUDIO-4
 	m_services.audioLoops = &m_audioLoops;
+	m_services.resourceClaimUsers = &m_resourceClaimUsers;
 	// LOCAL-25: the presentation physics samples the logic's terrain
 	const GameLogic *logicPtr = &logic; // the drawables are made by the game that owns this logic and die with it
 	m_services.groundHeight = [logicPtr](float x, float y, Coord3D *normal) -> float {
@@ -252,6 +256,20 @@ void DrawableManager::created(const ClientEvent &ev)
 			break;
 		}
 	}
+	for (const std::unique_ptr<DrawableModule> &m : m_slots[id]->clientModules())
+	{
+		auto *eva = dynamic_cast<EvaAnnounceClientCreate *>(m.get());
+		if (eva && ev.fromSnapshot) // RW 0x8CDDD7 loads "scheduled" and the frame: a loaded save does not announce its objects anew
+		{
+			eva->suppressForLoad();
+			m_evaNotResumed = true;
+		}
+		if (eva && eva->isPending())
+		{
+			m_pendingEvaAnnounces.push_back(id);
+			break;
+		}
+	}
 }
 
 void DrawableManager::destroyed(const ClientEvent &ev)
@@ -271,14 +289,42 @@ void DrawableManager::destroyed(const ClientEvent &ev)
 		return;
 	}
 	bindObject(ev.object, 0);
+	bool ghost = false;
 	if (Drawable *d = find(id))
 	{
 		collect(*d, m_sink);
+		ghost = ev.kind == ClientEvent::DESTROYED && d->mayLeaveGhost(); // a REPLACED object lives on: its new drawable is what is seen
 	}
 	m_slots[id].reset();
 	--m_live;
 	++m_destroyed;
+	if (ghost)
+	{
+		m_orphanGhosts[ev.object] = id;
+		return;
+	}
 	m_events.push_back({ false, id });
+}
+
+bool DrawableManager::isOrphanGhost(DrawableID id) const
+{
+	return std::any_of(m_orphanGhosts.begin(), m_orphanGhosts.end(), [id](const auto &g) { return g.second == id; });
+}
+
+void DrawableManager::releaseOrphanGhosts(const LogicSnapshot &snapshot)
+{
+	for (auto it = m_orphanGhosts.begin(); it != m_orphanGhosts.end();)
+	{
+		// a snapshot from before the death still has the object
+		const bool stands = snapshot.find(it->first) != nullptr || std::find(snapshot.ghosts.begin(), snapshot.ghosts.end(), it->first) != snapshot.ghosts.end();
+		if (stands)
+		{
+			++it;
+			continue;
+		}
+		m_events.push_back({ false, it->second });
+		it = m_orphanGhosts.erase(it);
+	}
 }
 
 void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
@@ -419,10 +465,10 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 				m_deselectLocalHandler(ev.object, ev.ownerIndex);
 			}
 			break;
-		case ClientEvent::HERO_NOTICE: // AnnounceBirthAndDeathBehavior (RW 0x6A03A9)
+		case ClientEvent::HERO_NOTICE: // RW 0x6A03A9
 			if (m_heroNoticeHandler)
 			{
-				m_heroNoticeHandler(ev.name, ev.ownerIndex);
+				m_heroNoticeHandler(ev);
 			}
 			break;
 		case ClientEvent::STOP_SWAY: // RW 0x8ABB78 .. 0x8ABBC4 (StructureToppleUpdate)
@@ -523,6 +569,7 @@ void DrawableManager::advance(double elapsedMs)
 void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha, bool interpolate)
 {
 	m_scriptFrame = snapshot.frame;
+	releaseOrphanGhosts(snapshot); // S-561
 	// lane COMBAT-4: RW 0x4BF2D8 (W3DModelDraw::replaceModelConditionState): a model draw with DependencySharedModelFlags hands the flags of that set to its dependent
 	// drawables (+ 0xA8, by drawable id; RW 0x67651E clearAndSet on each): Grond's MOVING / TURN_* / BACKING_UP reach its troll crew, whose pushing AnimationStates
 	// need them. INFERENCE (stop S-1791): the dependents are the drawables of the objects the container holds (its riders and crew); the writer of the list is not read
@@ -727,6 +774,70 @@ void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha
 			{
 				++it;
 			}
+		}
+	}
+}
+
+void DrawableManager::updateEvaAnnouncements(GameLogic &logic, const Player *localPlayer, const LogicSnapshot *presented,
+	const std::function<void(const std::string &, const Coord3D *)> &reportEva)
+{
+	if (m_evaNotResumed)
+	{
+		m_evaNotResumed = false;
+		logic.noteStop("[S-7780] EvaAnnounceClientCreate's state is not saved (RW 0x8CDDD7): an announcement still waiting when the game was saved is not made after the load");
+	}
+	if (m_pendingEvaAnnounces.empty() || !localPlayer)
+	{
+		return;
+	}
+	const EvaAnnounceClientCreate::ReportEvaFn sink = reportEva
+		? reportEva
+		: EvaAnnounceClientCreate::ReportEvaFn([](const std::string &name, const Coord3D *pos) {
+			  AudioApi::reportEva(name, pos);
+		  });
+	const bool shroudDrawn = presented && presented->shroud && presented->shroud->displayed;
+	const std::uint32_t frame = logic.getFrame();
+	for (auto it = m_pendingEvaAnnounces.begin(); it != m_pendingEvaAnnounces.end();)
+	{
+		Drawable *d = (*it < m_slots.size()) ? m_slots[*it].get() : nullptr;
+		if (!d)
+		{
+			it = m_pendingEvaAnnounces.erase(it);
+			continue;
+		}
+		Object *obj = logic.findObjectByID(d->getObjectID());
+		if (!obj)
+		{
+			it = m_pendingEvaAnnounces.erase(it);
+			continue;
+		}
+		const bool hidden = d->clientHidden() || d->presentedLook(presented, shroudDrawn).hidden;
+		bool anyPending = false;
+		for (const std::unique_ptr<DrawableModule> &m : d->clientModules())
+		{
+			auto *eva = dynamic_cast<EvaAnnounceClientCreate *>(m.get());
+			if (!eva || !eva->isPending())
+			{
+				continue;
+			}
+			eva->clientUpdate(frame, *obj, *localPlayer, hidden, sink);
+			if (eva->markedFirstSighted())
+			{
+				logic.noteStop("[S-7774] EvaAnnounceClientCreate's CountAsFirstSightedAnnoucement marks the drawable (RW 0x8CDF5B); the first sighting "
+							   "announcement that skips a marked one (RW 0x678EC8, EvaOnFirstSightingEventEnemy / NonEnemy) is not ported");
+			}
+			if (eva->isPending())
+			{
+				anyPending = true;
+			}
+		}
+		if (!anyPending)
+		{
+			it = m_pendingEvaAnnounces.erase(it);
+		}
+		else
+		{
+			++it;
 		}
 	}
 }

@@ -1373,3 +1373,146 @@ TEST_CASE("fx2: RunSubsystemIniLoad captures Water.ini #include macros into macr
 	CHECK(live.loadRetailData(report.macrosBeforeFX).empty());
 	CHECK(live.fxLists().findFXList("FX_WaterMacroFade") != nullptr);
 }
+
+// The effects of an object the player does not see yet. Retail binds the drawable while it creates the object (RW 0x628882 -> 0x625AA4 -> 0x690F02), so an
+// effect in the same frame finds it. The live game presents a logic frame a little after it ran (SMOOTH-1's presentation delay), and the drawable is made
+// then: the effect waits for it.
+TEST_CASE("fx2 retail: FXWAIT an effect on an object whose creation is not presented yet waits for its drawable (RW 0x628882 binds it at the creation)")
+{
+	if (!hudtest::haveWorld("fx2 retail effects before the drawable"))
+	{
+		return;
+	}
+	hudtest::SharedWorld &s = hudtest::shared();
+	ArchiveW3DFileSource source(*s.mount->fs);
+	WW3DAssetManager assets(source);
+	LiveGame game(*s.world, *s.mount->fs, assets, s.options);
+	LiveGame::Options o;
+	o.mapName = "map mp fall back 4p";
+	o.seed = 4711;
+	o.slots.players.push_back({ "Player_1", "FactionMen", true, 0, 0, 0 });
+	o.slots.players.push_back({ "Player_2", "FactionMordor", false, 1, 0, 1 });
+	o.presentationDelaySeconds = 0.03; // as the game runs with its logic thread; without the thread the presented frame is the same in every run
+	std::string err;
+	REQUIRE_MESSAGE(game.load(o, &err), err);
+	Player *local = game.players().findPlayerWithName("Player_1");
+	REQUIRE(local != nullptr);
+	game.players().setLocalPlayer(local);
+	const int player = local->getPlayerIndex();
+	{
+		const auto context = s.world->enterContext();
+		FXPlayback playback(*s.mount->fs, RandomAlgorithm::RotWK_GameDat_LCG);
+		REQUIRE(playback.loadIniText("fxwait.ini", "FXList FX_WaitProbe\n  ViewShake\n    Type = NORMAL\n  End\nEnd\n").empty());
+		const FXList *fxList = playback.fxLists().findFXList("FX_WaitProbe");
+		REQUIRE(fxList != nullptr);
+		auto probePtr = std::make_unique<PosCallProbeNugget>();
+		const PosCallProbeNugget *probe = probePtr.get();
+		const_cast<FXList *>(fxList)->addNugget(std::move(probePtr));
+		static const std::string fxName = "FX_WaitProbe";
+		LiveFX fx(game, playback);
+		for (int i = 0; i < 3; ++i)
+		{
+			game.advance(0.2);
+		}
+		fx.flushPending();
+		REQUIRE(fx.pendingEvents() == 0u);
+		probe->calls.clear();
+
+		// created in the logic frame that is one ahead of the presented one
+		Object *unit = game.createObject("GondorFighter", player, Coord3D{ 1500.0f, 1500.0f, 0.0f }, 0.0f, &err);
+		REQUIRE_MESSAGE(unit != nullptr, err);
+		const ObjectID id = unit->getID();
+		const UnsignedInt made = game.logic().getFrame();
+		REQUIRE(game.presentedSnapshot() != nullptr);
+		REQUIRE(game.presentedSnapshot()->frame + 1u == made);
+		REQUIRE(game.drawables().findByObject(id) == nullptr);
+		const std::uint32_t hashBefore = game.logic().computeStateHash();
+		game.logic().fxEvents().emit(FXEventLog::drawablePositionEvent("WaitPosition", made, fxName, *unit, 225.0f));
+		game.logic().fxEvents().emit(FXEventLog::objectEvent(FXEvent::OBJECT_FX, "WaitObject", made, fxName, *unit));
+		game.logic().fxEvents().emit(FXEventLog::objectEvent(FXEvent::WEAPON_FIRE_FX, "WaitFire", made, fxName, *unit));
+		// a position that is the event's own needs no drawable and does not wait
+		game.logic().fxEvents().emit(FXEventLog::objectEvent(FXEvent::POSITION_FX, "WaitPlain", made, fxName, *unit));
+		fx.flushPending();
+		CHECK(fx.pendingEvents() == 3u);
+		CHECK(probe->calls.size() == 1u);
+		CHECK(fx.stats().played.count("WaitPlain") == 1u);
+		CHECK(fx.stats().skipped.empty());
+		fx.flushPending(); // another render frame before the presentation moves on: they still wait
+		CHECK(fx.pendingEvents() == 3u);
+		CHECK(game.logic().computeStateHash() == hashBefore);
+
+		game.advance(0.2); // the frame of the creation is presented: the drawable is there
+		const Drawable *d = game.drawables().findByObject(id);
+		REQUIRE(d != nullptr);
+		fx.flushPending();
+		CHECK(fx.stats().played.count("WaitPosition") == 1u);
+		CHECK(fx.stats().played.count("WaitObject") == 1u);
+		CHECK(fx.stats().played.count("WaitFire") == 1u);
+		CHECK(fx.stats().skipped.empty());
+		REQUIRE(probe->calls.size() == 4u);
+		CHECK(probe->calls[1].speed == 225.0f); // the call order is kept: the drawable-position effect was the first that waited
+		CHECK(probe->calls[1].pos.x == d->getPosition()->x);
+		CHECK(probe->calls[1].pos.y == d->getPosition()->y);
+		CHECK(probe->calls[1].pos.z == d->getPosition()->z);
+
+		// the second object of an OBJECT_FX (the attacker of a damage effect) is waited for as well: the first one is shown already
+		Object *attacker = game.createObject("GondorFighter", player, Coord3D{ 1550.0f, 1500.0f, 0.0f }, 0.0f, &err);
+		REQUIRE_MESSAGE(attacker != nullptr, err);
+		FXEvent second = FXEventLog::objectEvent(FXEvent::OBJECT_FX, "WaitSecond", game.logic().getFrame(), fxName, *unit);
+		second.secondary = attacker->getID();
+		game.logic().fxEvents().emit(second);
+		fx.flushPending();
+		CHECK(fx.pendingEvents() == 1u);
+		CHECK(fx.stats().played.count("WaitSecond") == 0u);
+		game.advance(0.2);
+		REQUIRE(game.drawables().findByObject(attacker->getID()) != nullptr);
+		fx.flushPending();
+		CHECK(fx.stats().played.count("WaitSecond") == 1u);
+
+		// so is the victim of a weapon's fire effect, which goes to doFXObj(source, victim) when no draw module takes the shot (RW 0x4B1B5A)
+		Object *victim = game.createObject("GondorFighter", player, Coord3D{ 1575.0f, 1500.0f, 0.0f }, 0.0f, &err);
+		REQUIRE_MESSAGE(victim != nullptr, err);
+		FXEvent shot = FXEventLog::objectEvent(FXEvent::WEAPON_FIRE_FX, "WaitVictim", game.logic().getFrame(), fxName, *unit);
+		shot.secondary = victim->getID();
+		game.logic().fxEvents().emit(shot);
+		const unsigned long long onObject = fx.stats().fireFXOnObject;
+		fx.flushPending();
+		CHECK(fx.pendingEvents() == 1u);
+		CHECK(fx.stats().played.count("WaitVictim") == 0u);
+		game.advance(0.2);
+		REQUIRE(game.drawables().findByObject(victim->getID()) != nullptr);
+		fx.flushPending();
+		CHECK(fx.stats().played.count("WaitVictim") == 1u);
+		CHECK(fx.stats().fireFXOnObject == onObject + 1u);
+
+		// an object that is gone before it was ever shown: the wait ends with the frame of the effect, as a skipped call
+		Object *brief = game.createObject("GondorFighter", player, Coord3D{ 1600.0f, 1500.0f, 0.0f }, 0.0f, &err);
+		REQUIRE_MESSAGE(brief != nullptr, err);
+		const ObjectID briefId = brief->getID();
+		game.logic().fxEvents().emit(FXEventLog::drawablePositionEvent("WaitGone", game.logic().getFrame(), fxName, *brief, 1.0f));
+		game.logic().destroyObject(brief);
+		game.logic().processDestroyList(); // deleted in the frame of its creation
+		fx.flushPending();
+		CHECK(fx.pendingEvents() == 1u);
+		CHECK(fx.stats().skipped.empty());
+		game.advance(0.2);
+		CHECK(game.drawables().findByObject(briefId) == nullptr);
+		fx.flushPending();
+		CHECK(fx.pendingEvents() == 0u);
+		CHECK(fx.stats().played.count("WaitGone") == 0u);
+		REQUIRE(fx.stats().skipped.count("PositionFX without a drawable") == 1u);
+		CHECK(fx.stats().skipped.at("PositionFX without a drawable") == 1u);
+
+		// a loaded save's catch-up drops the waiting effects too
+		Object *late = game.createObject("GondorFighter", player, Coord3D{ 1700.0f, 1500.0f, 0.0f }, 0.0f, &err);
+		REQUIRE_MESSAGE(late != nullptr, err);
+		game.logic().fxEvents().emit(FXEventLog::objectEvent(FXEvent::OBJECT_FX, "WaitDropped", game.logic().getFrame(), fxName, *late));
+		fx.flushPending();
+		REQUIRE(fx.pendingEvents() == 1u);
+		CHECK(fx.discardPending() == 1u);
+		game.advance(0.2);
+		fx.flushPending();
+		CHECK(fx.stats().played.count("WaitDropped") == 0u);
+	}
+	game.logic().reset(); // as hudtest::Rig leaves the shared world
+}

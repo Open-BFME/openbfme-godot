@@ -110,6 +110,20 @@ void W3D_SimpleFx_Uv_Matrix(const float transform[4], float timeSeconds, float r
 	row1[3] = 0.0f;
 }
 
+float W3D_Pack_Particle_Material(W3DParticleMaterial what, float r, float g, float b, float opacity)
+{
+	auto unit = [](float v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; }; // a NaN gives 0
+	auto byte = [&](float v) { return (int)(unit(v) * 255.0f + 0.5f); };
+	switch (what)
+	{
+	case W3DParticleMaterial::Diffuse: return W3D_Pack_House_Color(byte(r), byte(g), byte(b));
+	case W3DParticleMaterial::Emissive: return -W3D_Pack_House_Color(byte(r), byte(g), byte(b));
+	case W3DParticleMaterial::Opacity: return 0.25f + 0.5f * unit(opacity);
+	case W3DParticleMaterial::Authored: break;
+	}
+	return 0.0f;
+}
+
 void W3D_Apply_Floor_State(W3DShaderKey &key)
 {
 	key.Blend = W3D_GODOT_BLEND_MIX;
@@ -142,6 +156,7 @@ std::string W3DShaderKey::Id() const
 	if (SelectionDecals) id += "_sel"; // lane SELWALL-1
 	if (Vegetation) id += "_veg";
 	if (ObjectShroud) id += "_shr";
+	if (ParticleMaterial) id += "_prt";
 	return id;
 }
 
@@ -584,7 +599,20 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		}
 		else
 		{
-			line("\t\tv_lit0 = clamp(vec4((dsum * w3d_diffuse.rgb + amb * w3d_ambient_mat + w3d_emissive) * vc.rgb * 0.5, vc.a * w3d_diffuse.a), 0.0, 1.0);");
+			std::string diffuse = "w3d_diffuse", emissive = "w3d_emissive";
+			if (k.ParticleMaterial)
+			{
+				diffuse = "pd";
+				emissive = "pe";
+				line("\t\tvec4 pd = w3d_diffuse; vec3 pe = w3d_emissive;");
+				line("\t\tfloat pz = INSTANCE_CUSTOM.z;");
+				line("\t\tif (abs(pz) > 0.875) {");
+				line("\t\t\tfloat pv = abs(pz) - 1.0;");
+				line("\t\t\tvec3 pc = vec3(floor(pv / 65536.0), floor(mod(pv, 65536.0) / 256.0), mod(pv, 256.0)) / 255.0;");
+				line("\t\t\tif (pz > 0.0) { pd.rgb = pc; } else { pe = pc; }");
+				line("\t\t} else if (pz > 0.0) { pd.a = (pz - 0.25) * 2.0; }");
+			}
+			line("\t\tv_lit0 = clamp(vec4((dsum * " + diffuse + ".rgb + amb * w3d_ambient_mat + " + emissive + ") * vc.rgb * 0.5, vc.a * " + diffuse + ".a), 0.0, 1.0);");
 			line("\t\tv_lit1 = clamp(ssum * w3d_spec_color * 0.5, 0.0, 1.0);");
 		}
 		line("\t}");
@@ -879,7 +907,9 @@ std::string Generate_W3D_Shader_Code(const W3DShaderKey &k, W3DSamplerPolicy sam
 		// only where the surface faces up (SEL_WALL_MIN_UP: the walkable top, a ramp, a stair's tread; not the wall's side faces)
 		line("\tbool sel_up = normalize(v_wnrm).y >= SEL_WALL_MIN_UP;");
 		line("\tvec3 sel_at = vec3(sel_world.x, -sel_world.z, sel_world.y);");
-		line(std::string("\tvec4 sela = sel_up ? sel_alpha_projected_at(sel_at, ") + (selectionDecals ? "true" : "false") + ", true, clamp(cur.rgb, 0.0, 1.0)) : vec4(0.0);");
+		// Upward-facing leaves are not raised ground. Keep claims on the terrain below trees and shrubs.
+		if (k.Vegetation) line("\tvec4 sela = vec4(0.0);");
+		else line(std::string("\tvec4 sela = sel_up ? sel_alpha_projected_at(sel_at, ") + (selectionDecals ? "true" : "false") + ", true, clamp(cur.rgb, 0.0, 1.0)) : vec4(0.0);");
 		if (selectionDecals) line("\tvec4 sel = sel_up ? sel_merge_at(sel_at, true) : vec4(0.0);");
 		else line("\tvec4 sel = vec4(0.0);");
 		line("\tvec3 sel_ground = ALBEDO;");

@@ -114,6 +114,9 @@ public:
 	// RW 0x770C2C (MSG_DO_MOVE_AND_ORIENTATE_OBJECTTO): a move that ends facing `angle`. False when the gate or the mobility test refuses it (nothing
 	// changed); true when the base installed the move (`takenGoal`: its clipped goal) or a subclass took it (`takenGoal`: `pos`)
 	bool aiMoveToPositionAndOrientate(const Coord3D &pos, float angle, CommandSourceType source, Coord3D *takenGoal = nullptr);
+	// Enhanced (docs/BATTLE-LINES.md, HordeFiles.cpp): the same order to a place the caller knows to be free of the units around it: no search for another one,
+	// unless the middle of the place is no open ground or has no way to it
+	bool aiMoveToPlace(const Coord3D &pos, float angle, CommandSourceType source, Coord3D *takenGoal = nullptr);
 	// lane SIEGE-1: AI command 0x27 (RW 0x7C821E -> AI vslot 0x118 RW 0x667290): the unit turns to face `pos` (state 0x25, GameLogic/Module/SiegeModules.cpp)
 	void aiFacePosition(const Coord3D &pos, CommandSourceType source);
 	void aiIdle(CommandSourceType source);
@@ -323,7 +326,7 @@ public:
 	// RW 0x774EDF -> 0x770EDE). Returns false when the unit is not mobile (RW 0x66D86E)
 	// the stop line S-4321 (noted by a plain move of a unit whose locomotor can move backwards)
 	static const char *preferredPointStopLine();
-	bool aiEnter(Object *container, CommandSourceType source);
+	virtual bool aiEnter(Object *container, CommandSourceType source); // HordeWorkerAIUpdate: RW 0x89E9F8 -> RW 0x89E990
 	// AI command 0x17 -> RW 0x664579 privateEnterObject: a horde enters through its contain (horde slot 0x80); another unit that may enter goes to AIEnterState (15)
 	void aiEnterObject(Object *container, CommandSourceType source);
 	// AI command 0x3D -> RW 0x6645F3: AIHordeEnterState (52)
@@ -652,6 +655,9 @@ protected:
 	// (privateFacePosition, base RW 0x667290); GiantBirdAIUpdate overrides both (RW 0x76B543 / 0x76B559 -> RW 0x76AB4E: its turn states 0x3FF / 0x3FC)
 	virtual void privateFaceObject(Object *target, CommandSourceType source);
 	virtual void privateFacePosition(const Coord3D &pos, CommandSourceType source);
+	// the bodies of aiEnter (RW 0x66D85F) and aiMoveToPosition (RW 0x661F85) for a class that runs them without giving a command (HordeWorkerAIUpdate)
+	bool privateEnter(Object *container, CommandSourceType source);
+	void moveWithoutCommand(const Coord3D &pos, CommandSourceType source);
 
 private:
 	class ObjectLocomotorHost;

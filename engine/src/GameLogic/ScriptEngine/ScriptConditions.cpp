@@ -2347,7 +2347,7 @@ bool ScriptConditions::evaluate(ScriptEngine &engine, const ScriptCondition &c)
 	case EVAL_TEAM_HEALTH: // RW 0x7E98D2 (BFME2 ScriptConditions_evaluateTeamStateIs.cpp:1889, tier A)
 	{
 		// no hit points are read: per member (not INERT, not IGNORED_IN_GUI) a HORDE adds its horde interface's slot 0x17C (the Slots) and slot 0x180(0)
-		// (its contained count plus the garrison-transit entries, S-486: the count alone here); any other member that is no HORDE_MEMBER (status 0x26) adds
+		// (its contained count plus the men on their way into or out of a garrison, S-486: the count alone here); any other member that is no HORDE_MEMBER (status 0x26) adds
 		// 1 of 1. The percent = cur * 100 / max (integer), 0 without any
 		const Team *tm = team(engine, param(c, 0).stringValue);
 		if (!tm)

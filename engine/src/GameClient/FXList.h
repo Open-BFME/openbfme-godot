@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // FXList: the `FXList <Name> ... End` INI block of RotWK (TheFXListStore) with every nugget type the binary registers,
 // and the dispatcher (FXList::doFXPos / doFXObj) that plays them. Port of ZH GameEngine/Source/GameClient/FXList.cpp

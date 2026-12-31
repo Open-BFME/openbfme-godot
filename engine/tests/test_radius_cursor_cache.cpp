@@ -141,12 +141,6 @@ SpecialPower TestPowerB
  MaxCastRange = 50
  RadiusCursorRadius = 20
 End
-SpecialPower TestUnportedPower
- Enum = SPECIAL_TOGGLE_MOUNTED
- ReloadTime = 0
- PublicTimer = No
- RadiusCursorRadius = 20
-End
 )";
 
 const char kTestCaster[] = R"(
@@ -159,10 +153,6 @@ Object TestCaster
  End
  Behavior = OCLSpecialPower ModuleTag_B
   SpecialPowerTemplate = TestPowerB
-  StartsPaused = No
- End
- Behavior = OCLSpecialPower ModuleTag_U
-  SpecialPowerTemplate = TestUnportedPower
   StartsPaused = No
  End
 End
@@ -295,19 +285,6 @@ CommandButton makePowerButton(const char *powerName)
 	btn.m_radiusCursor = "TestCursor";
 	return btn;
 }
-
-int countCursorStops(const InGameHud &hud, const std::string &needle)
-{
-	int count = 0;
-	for (const std::string &s : hud.stops())
-	{
-		if (s.find(needle) != std::string::npos)
-		{
-			++count;
-		}
-	}
-	return count;
-}
 } // namespace
 
 TEST_CASE("radius_cursor_cache: TacticalView::rayToTerrain matches screenToTerrain with one ray query")
@@ -352,7 +329,6 @@ TEST_CASE("radius_cursor_cache: stationary frame hits cache and keys invalidate 
 
 	CommandButton btnA = makePowerButton("TestPowerA");
 	CommandButton btnB = makePowerButton("TestPowerB");
-	CommandButton btnUnported = makePowerButton("TestUnportedPower");
 	fx.hud->input().ui().mirrorSelection({ casterA->getID() });
 	fx.hud->input().ui().setGUICommand(&btnA);
 	fx.hud->mouseMove(400, 300, 0);
@@ -440,10 +416,4 @@ TEST_CASE("radius_cursor_cache: stationary frame hits cache and keys invalidate 
 	fx.hud->input().ui().setInputEnabled(true);
 	fx.hud->update(0.0);
 	CHECK_FALSE(fx.hud->radiusCursor().decal().valid); // miss after disable edge cleared radius cursor
-
-	// UNPORTED stop reporting stays recorded once for an unported power even across repeated updates.
-	fx.hud->input().ui().setGUICommand(&btnUnported);
-	fx.hud->update(0.0);
-	fx.hud->update(0.0);
-	CHECK(countCursorStops(*fx.hud, "[S-4641] the location test of TestUnportedPower") == 1);
 }

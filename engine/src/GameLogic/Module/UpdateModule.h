@@ -37,6 +37,9 @@ public:
 
 	UpdateModuleInterface *getUpdate() override { return this; }
 	UpdateModule *asUpdateModule() override { return this; }
+	// OpenBFME: a class that had no update when an older save was written answers true once such a save's module is loaded; the scheduler then places it
+	// behind the saved modules (GameLogic::xferScheduler) instead of refusing the save
+	virtual bool joinsScheduleOfOldSave() const { return false; }
 
 	// ZH UpdateModule::getUpdatePhase: "you should really never specify anything other than PHASE_NORMAL"
 	virtual SleepyUpdatePhase getUpdatePhase() const { return PHASE_NORMAL; }

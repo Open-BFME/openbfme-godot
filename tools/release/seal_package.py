@@ -36,6 +36,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -291,15 +292,20 @@ def seal_folder(folder: Path, secret, repo: str, version: str, platform: str) ->
     (folder / PAYLOAD_SIG).write_bytes(as_signer(secret).sign(PAYLOAD, body))
 
 
+def each_archive(work, archives: list[Path]) -> list:
+    """work(archive) for each archive at the same time, the results in the archives' order; the first failure is raised. Threads of this
+    process (the key stays in it): the time goes to zlib and SHA-256, which let the others run"""
+    with ThreadPoolExecutor(max_workers=max(len(archives), 1)) as pool:
+        return list(pool.map(work, archives))
+
+
 def seal(d: Path, secret, repo: str) -> list[str]:
-    sealed = []
-    for path in combined_archives(d):
-        seal_archive(path, secret, repo)
-        sealed.append(path.name)
-    if not sealed:
+    archives = combined_archives(d)
+    if not archives:
         raise SystemExit(f"seal_package: {d} holds no combined package archive")
+    each_archive(lambda path: seal_archive(path, secret, repo), archives)
     rewrite_sums(d)
-    return sealed
+    return [path.name for path in archives]
 
 
 def rewrite_sums(d: Path) -> None:
@@ -317,24 +323,24 @@ def check(d: Path, public, repo: str, nightly=()) -> list[str]:
     """public: one key (32 bytes) or a key list: payload.json.sig must be valid under one of them (release_keys.verify); RELGH-2: or
     under a nightly-only key of `nightly` when the payload is a nightly's (release_keys.verify_scoped)"""
     keys = as_keys(public)
-    problems = []
     archives = combined_archives(d)
     if not archives:
-        problems.append(f"{d.name}: no combined package archive")
-    for path in archives:
+        return [f"{d.name}: no combined package archive"]
+
+    def problem(path: Path) -> str:
         version, platform = NAME.match(path.name).group(1, 2)
         files, _, _ = read_archive(path)
         body, sig = files.get(PAYLOAD), files.get(PAYLOAD_SIG)
         if body is None or sig is None:
-            problems.append(f"{path.name}: not sealed (no {PAYLOAD} / {PAYLOAD_SIG})")
-            continue
+            return f"{path.name}: not sealed (no {PAYLOAD} / {PAYLOAD_SIG})"
         if release_keys.verify_scoped(keys, list(nightly), PAYLOAD, body, sig) is None:
-            problems.append(f"{path.name}: the signature of {PAYLOAD} does not verify under the release key"
-                            + (" (a nightly key signs nightly packages only)" if nightly else ""))
-            continue
+            return (f"{path.name}: the signature of {PAYLOAD} does not verify under the release key"
+                    + (" (a nightly key signs nightly packages only)" if nightly else ""))
         if body != payload_bytes(files, version, platform, repo):
-            problems.append(f"{path.name}: {PAYLOAD} is not the inventory of the archive's files ({version}, {platform}, {repo})")
-    return problems
+            return f"{path.name}: {PAYLOAD} is not the inventory of the archive's files ({version}, {platform}, {repo})"
+        return ""
+
+    return [p for p in each_archive(problem, archives) if p]
 
 
 def unseal(src: Path, out: Path) -> None:

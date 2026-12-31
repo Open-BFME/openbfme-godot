@@ -141,6 +141,8 @@ bool OpenBFMEOptionsPage::show(const OpenBFMEPageSpec &spec, std::string *error)
 {
 	destroyGadgets();
 	m_spec = spec;
+	m_dismissingList = false;
+	m_pressTab = m_pressButton = m_hoverButton = m_hoverTab = -1;
 	m_shown = false;
 	m_hoverRow = -1;
 	layout();
@@ -497,6 +499,54 @@ int OpenBFMEOptionsPage::buttonAt(float x, float y) const
 		}
 	}
 	return -1;
+}
+
+bool OpenBFMEOptionsPage::modalMouse(int kind, float x, float y)
+{
+	// The visible list is drawn above even the page's own buttons (e.g. Unit above Spawn).
+	// Use the gadget manager's hit test so scrolling, clipping and the arrow agree with drawing.
+	GameWindowManager &windows = m_layer.gadgets();
+	if (kind == 2 && m_dismissingList)
+	{
+		m_dismissingList = false;
+		return true;
+	}
+	if (GameWindow *drop = windows.winGetOpenDropDown())
+	{
+		if (kind == 0)
+		{
+			m_hoverButton = m_hoverTab = m_hoverRow = -1;
+			for (std::size_t i = 0; i < m_built.size(); ++i)
+			{
+				if (m_built[i].window == drop)
+				{
+					m_hoverRow = (int)i;
+					break;
+				}
+			}
+			return false; // WindowManager forwards moves to the gadget layer.
+		}
+		if (kind == 1)
+		{
+			GameWindow *hit = windows.winPickPointerWindow((int)x, (int)y);
+			if (hit != drop && !drop->winIsChild(hit))
+			{
+				windows.winSetLoneWindow(nullptr);
+				m_dismissingList = true; // the release also belongs to the list, even over another combo
+				return true;
+			}
+		}
+	}
+	else if (mouse(kind, x, y))
+	{
+		return true;
+	}
+	if (kind == 0)
+	{
+		return false;
+	}
+	m_layer.mouseButton(kind == 1);
+	return true; // even an empty margin must not click through to the underlying menu
 }
 
 bool OpenBFMEOptionsPage::mouse(int kind, float x, float y)

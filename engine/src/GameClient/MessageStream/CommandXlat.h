@@ -50,6 +50,7 @@ public:
 	explicit CommandTranslator(HudContext &ctx) : m_ctx(ctx) {}
 
 	MessageDisposition translate(const ClientMessage &message) override;
+	void refreshAttackMoveCursor();
 
 	// ZH CommandTranslator::evaluateContextCommand: the logic message type the click on `target` (null: the ground at `pos`) would issue, 0 for none.
 	int evaluateContextCommand(Object *target, const Coord3D *pos, EvaluateType type);

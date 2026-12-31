@@ -1,7 +1,6 @@
 # The unit tests that need no game files under Clang's sanitizers: memory errors and undefined behaviour in one job, data races in the other.
-# Not part of the check named CI, so a failure here is advice for now and blocks nothing. Runs on GitHub's free public-repo runners to save
-# Blacksmith's free-tier minutes for blocking builds; no secrets, read-only. Only pushes save the compiler caches; pull requests restore
-# main's and run only when C++ engine/relay code changes.
+# Not part of the check named CI, so a failure here is advice for now and blocks nothing. No secrets, read-only. Only pushes save the
+# compiler caches (their size: see pr.yml); pull requests restore main's and run only when C++ engine/relay code changes.
 name: Sanitizers
 
 on:
@@ -53,7 +52,7 @@ jobs:
       CC: clang-18
       CXX: clang++-18
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 3G
+      CCACHE_MAXSIZE: 1500M
       CCACHE_COMPRESSLEVEL: "6"
       CCACHE_NOHASHDIR: "1"
       CCACHE_COMPILERCHECK: content

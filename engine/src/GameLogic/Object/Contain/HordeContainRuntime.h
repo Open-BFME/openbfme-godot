@@ -9,17 +9,14 @@
 //   * the slot table is built when the contain is created (HORDE-1 buildSlots RW 0x877751; with RandomOffset it draws from the logic RNG, x
 //     before y, lines 1575 / 1579); a member takes the first free slot whose rank's UnitType matches its template (RW 0x873F30, 0x73D5C2);
 //   * HordeContain::createPayload is a virtual of TransportContain that HordeContain overrides (B1 HordeContainCreatePayload.cpp, retail
-//     0x0023C000; RotWK RW 0x871B9B): the base creates the InitialPayload members, then (no producer) (int)((100 - H) * 0.01 * count) members are
-//     destroyed, H = HordeContain + 0x2A8, which only the constructor writes (100, RW 0x872972): none ever is (lane DECOMP-1);
+//     0x0023C000; RotWK RW 0x871B9B), run by onBuildComplete: the base creates the InitialPayload members, then (no producer) a horde the map placed with
+//     objectInitialHealth below 100 loses its share of them (removeInitialLosses);
 //   * HordeContain::onDelete destroys every contained object (B1 HordeContainOnDelete.cpp: its own owned vector, then OpenContain::onDelete =
 //     ZH OpenContain.cpp:843-852: destroyObject on each rider);
 //   * a member's world position is the slot offset rotated by the horde's angle plus the horde's position (RW 0x875847, HordeContainCore).
 //
-// WHAT IS INFERENCE (stop S-149): WHEN the payload is created (here: in the CreateModule::onCreate step, after registerObject; retail's call
-// site is not located: RW TransportContain::update, 0x86B86D, does not create it; B1 `createPayload` is reached through a virtual slot), that
-// the members belong to the horde's own team (ZH TransportContain uses the controlling player's DEFAULT team), that a member faces its
-// horde's angle and takes the HORDE_MEMBER status, and that a member that
-// finds no free slot of a matching rank stands at the horde's position without a slot.
+// WHAT IS INFERENCE (stop S-149): that a member faces its horde's angle and takes the HORDE_MEMBER status, and that a member that finds no free slot of a
+// matching rank stands at the horde's position without a slot.
 // MOVEMENT (lane MOVE-1, GameLogic/Object/Contain/HordeMemberPass.cpp): in a game with an AIWorld update() is the movement part of HordeContain::update: the
 // TRANSPORT_MOVING mirror, the dirty flag, the member pass (snap, turn, walk to the slot, wait when ahead of it), the reform of the HORDE mover (greedy slot
 // reassignment). In a game without an AIWorld (the LOGIC-1 fixtures) update() sleeps forever and the members keep the slots they were given.
@@ -27,11 +24,13 @@
 
 #pragma once
 
+#include "Common/GameEdition.h"
 #include "Common/INIDataTypes.h"
 #include "GameLogic/Module/UpdateModule.h"
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <map>
 #include <set>
@@ -140,6 +139,7 @@ public:
 	virtual void returnToFormation(bool regroup) = 0;
 	// ---- lane MODULES-3: the emotion slots (GameLogic/Object/Contain/HordeEmotion.cpp) ----
 	typedef std::array<std::uint32_t, 19> ConditionFlags; ///< model condition bits (Object::ModelConditionBits)
+	virtual void memberCollided(Object &member, Object &other) { (void)member; (void)other; } ///< slot 0x130 (RW 0x8F8014: nothing), from AODCrushCollide
 	virtual void setMembersBusy() = 0;                    ///< slot 0x13C (RW 0x876D4E)
 	virtual void recordBackUp(Object *scarer) = 0;        ///< slot 0x19C (RW 0x878905)
 	virtual void setCowering(bool on) = 0;                ///< slot 0x1A0 (RW 0x872B10)
@@ -170,6 +170,9 @@ public:
 	virtual float getVisionSideOverride() const = 0;
 	virtual bool affectedByUpgrade(const UpgradeTemplate *upgrade) const = 0; // RW 0x86ECAB (slot 0xAC)
 	virtual void giveUpgrade(const UpgradeTemplate *upgrade, bool allMembers) = 0; // RW 0x871A90 (slot 0xB8)
+	virtual void handDownUpgrades() = 0; // the contain's slot 0x174 (RW 0x87566B): the horde object's upgrades to every man they affect
+	virtual bool hasMemberWithUpgrade(const UpgradeTemplate &upgrade) const = 0; // RW 0x86BDC0 (slot 0xB4) -> 0x86EC2D (slot 0xB0): the men, not the horde object
+	virtual void setInitialHealth(int percent) = 0; // RW 0x872AF5 (slot 0x198): the share of its InitialPayload a map's horde starts with
 };
 
 class HordeContain : public UpdateModule, public ContainModuleInterface, public CreateModuleInterface, public HordeContainInterface
@@ -217,6 +220,8 @@ public:
 	ObjectID leader() const; ///< H + 0x264 (LeadersAllowed), 0 when none
 	void applyMemberFormationState(Object &member) const; ///< RW 0x86DA02 (HordeFormation.cpp)
 	static const char *combineStopLine();
+	// a man who joins a horde takes its rank: RW 0x872D50. BFME2 1.06's onContaining (0x86FA46) has no such call: his rank is his kind's experience in the horde
+	static constexpr bool menJoinAtItsRank(GameEdition e) { return e != GameEdition::BFME2_106; }
 	void containReactToTransformChange() override;
 	HordeContainInterface *getHordeContainInterface() override { return this; }
 	// CreateModuleInterface
@@ -238,7 +243,7 @@ public:
 	void gainMemberLevel() override;
 	void addAttributeModifier(const std::string &listName, int duration) override;
 	// RW 0x870F75 (slot 0x1DC, name, filter; the stances pass no filter): every member (contain slot 0x118) loses the list (Object::removeAttributeModifier), the
-	// second list's members are not ported (S-486), then the horde's own AttributeModifierPoolUpdate (RW 0x8052FB) (lane INTEG-1)
+	// men on their way into or out of a garrison are not ported (S-486), then the horde's own AttributeModifierPoolUpdate (RW 0x8052FB) (lane INTEG-1)
 	void removeAttributeModifier(const std::string &listName) override;
 	// lane GARRISON-1 (HordeGarrisonLink.cpp)
 	bool isMemberOrEntering(const Object &member) const override;
@@ -256,6 +261,9 @@ public:
 	std::vector<ObjectID> membersEntering() const override { return std::vector<ObjectID>(m_garrisonEntering.begin(), m_garrisonEntering.end()); }
 	bool affectedByUpgrade(const UpgradeTemplate *upgrade) const override;
 	void giveUpgrade(const UpgradeTemplate *upgrade, bool allMembers) override;
+	void handDownUpgrades() override;
+	bool hasMemberWithUpgrade(const UpgradeTemplate &upgrade) const override;
+	void setInitialHealth(int percent) override;
 	void setMembersTeam(Team *team) override;
 	// lane GARRISON-3 (HordeGarrisonLink.cpp)
 	void recentreOnMembers(Object *about) override;
@@ -427,6 +435,8 @@ public:
 	bool canToggleFormation() const;
 	// RW 0x86C7DE (interface slot 0x58): the next template, not the current formation.
 	const ThingTemplate *alternateFormationTemplate() const;
+	// RW 0x872B69 (HordeContainInterface slot 0xEC): the formation the horde stands in now is the main one (module data + 0x1D8)
+	bool isMainFormation() const;
 	// RW 0x86C7F6 / 0x875FB2 (slots 0x60 / 0x68): the horde object keeps its id, AI, selection and transform and takes the AlternateFormation template's HordeContain;
 	// the members (and the banner carrier) move into it and walk to their new slots. Returns the new contain (this module is gone afterwards), null when nothing happened
 	HordeContain *toggleFormation();
@@ -440,6 +450,9 @@ public:
 	// 1000% reaches the pikemen this way.
 	void applyFormationModifiers();
 	void removeFormationModifiers();
+	// Enhanced, not retail (HordeFiles.cpp, docs/BATTLE-LINES.md): the battalion stands `files` men wide until its next battle line or formation swap
+	bool canStandInFiles() const;
+	void standInFiles(int files);
 	// the stop line S-589
 	static const char *formationStopLine();
 	// ---- lane HORDE-2: the banner carrier (HordeBanner.cpp; RW 0x8719E4 / 0x870204) ----
@@ -457,8 +470,8 @@ public:
 	// with nothing contained, the same pick over the members on their way into a garrison (interface + 0x54, by id); null when there is none
 	Object *firstMemberNotKindOf(unsigned kindOfBit) const;
 	unsigned lastMemberDamageFrame() const; ///< RW 0x86EB60, interface slot 0x26C.
-	// RW HordeContainInterface slot 0x18C (RW 0x873AE3): a new member of the payload template joins at `pos` facing `orientation` (the matrix), with the horde's
-	// weapon set flags, experience pool, attribute modifiers and lifetime (null when the horde is full or has no single payload template)
+	// RW HordeContainInterface slot 0x18C (RW 0x873AE3): the horde gets a man back, of the kind one of its free places (drawn at random) is for. He joins at `pos`
+	// facing `orientation` with the horde's upgrades, weapon set flags, experience, attribute modifiers, lifetime and temporary side; null without a free place
 	Object *spawnReplacementMember(const Coord3D &pos, float orientation);
 	const std::vector<float> &flankHistory() const { return m_flankAngles; }
 
@@ -466,6 +479,8 @@ public:
 
 private:
 	void createPayload();
+	void removeInitialLosses(); // the men a map's weakened horde starts without
+	bool anyMember(const std::function<bool(const Object &)> &test) const;
 	void placeMember(Object *member);
 	// the removal of removeFromContain; `keepSlot`: the release of slot 0xA8 (RW 0x86EBF4), the member keeps its slot (lane GARRISON-3)
 	void removeMember(Object *obj, bool keepSlot);
@@ -491,6 +506,7 @@ private:
 	std::map<unsigned short, float> m_experiencePools; ///< XP-1: RW interface + 0x13C, keyed by the member template's id (template + 0x5E8)
 	std::vector<ObjectID> m_producedMembers; ///< members that joined through acceptCreatedMember: never repositioned by this runtime
 	bool m_payloadCreated = false;
+	int m_initialHealth = 100; ///< RW + 0x2A8, a percentage: only createPayload reads it, which runs right after its one writer (the map loop): not hashed or saved
 	unsigned long long m_membersRefusedAfterDelete = 0; ///< lane AI-2 r4: produced members offered after the horde was destroyed (destroyed with it)
 	// MOVE-1 state (RW HordeContain: +0xD8 dirty, +0xE8 work done, +0x1AC reforming, TransportContain +0xCC propagated condition)
 	bool m_movementEnabled = false; // the game has an AIWorld: the contain acts (update runs every frame); false: the LOGIC-1 static horde
@@ -526,7 +542,9 @@ private:
 	bool m_joiningNonSlot = false; // lane COMBINE-1: RW 0x876394's add is running (its memberIndex entry is set first: not a rejoin for the counters; not state)
 	AttackStats m_attackStats; // lane ARCHER-1 (counters, not state)
 	std::shared_ptr<MeleeBehaviorModuleData> m_stanceMeleeBehavior; // lane INTEG-1: the stance's MeleeBehavior given through slot 0x260 (null: the module data's)
-	bool bannerMemberSlot(const Object &member, Coord3D &pos) const;
+	void enlist(Object &man);
+	void takeOn(Object &man); // RW 0x872D0A: enlist, then the horde's rank
+	void raiseToOwnRank(Object &man) const;
 	// lane COMBINE-1 (HordeCombine.cpp)
 	bool combineSlotAccepts(const Object &other, ObjectID holder, const std::vector<std::string> &allowed, bool flag) const; // slot 0x6C (RW 0x86C81E)
 	void joinNonSlotMember(Object &other, bool asLeader, int slot);                                                       // RW 0x876394

@@ -82,6 +82,7 @@ struct ObjectSnapshot
 		std::uint32_t color = 0;      ///< 0xAARRGGBB, the RadarObject's colour (+ 0xC)
 		std::uint32_t indicator = 0;  ///< 0xAARRGGBB, Object::getIndicatorColor (RW 0x68B6F5; the wall's colour)
 		float boundingRadius = 0.0f;  ///< Object + 0xB8 (the command centre's circle, the wall's rectangle)
+		std::uint8_t stealth = 0;     ///< Radar::Stealth (RW 0x44DFBA): 0 drawn as it is, 1 its own player's stealthed object (blinks), 2 another's (left out)
 	};
 	RadarEntry radar;
 	// merge with VIS-1 / HUD-2: the object is SHROUDED for the local player (ShroudManager::getObjectStatus, RW 0xB4E890) while the shroud is displayed:
@@ -163,6 +164,7 @@ struct LogicSnapshot
 	bool hashed = false;
 	std::uint32_t stateHash = 0;    ///< the state hash of the frame (when hashed)
 	std::vector<ObjectSnapshot> objects; ///< ascending id
+	std::vector<ObjectID> ghosts;        ///< S-561: destroyed buildings the viewer still remembers in the fog (ShroudManager::ghosts)
 	// id -> index in objects, -1 when that id is absent. Built once the id sort finishes and dropped with the snapshot.
 	// find checks the stored id, so a stale slot cannot return another object's pose.
 	std::vector<int> idToIndex;

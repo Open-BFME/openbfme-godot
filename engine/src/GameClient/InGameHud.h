@@ -28,8 +28,10 @@
 #include "GameClient/InGameHelpBox.h"
 #include "GameClient/GUI/GameWindowManager.h"
 #include "GameClient/GUI/Image.h"
+#include "GameClient/DrawGroupInfo.h"
 #include "GameClient/DrawableIconUI.h"
 #include "GameClient/HudInput.h"
+#include "GameClient/HeroNotices.h"
 #include "GameClient/InGameHeroSelect.h"
 #include "GameClient/InGameChat.h"
 #include "GameClient/InGameUIMessages.h"
@@ -48,6 +50,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 class ArchiveFileSystem;
@@ -153,6 +156,7 @@ public:
 	const std::set<ObjectID> &beacons() const { return m_beaconObjects; }
 	const std::vector<std::string> &missingMessageLabels() const { return m_missingMessageLabels; }
 	const std::vector<std::string> &errors() const { return m_errors; }
+	std::vector<HeroNotice> takeHeroNotices() { return std::exchange(m_heroNotices, {}); } ///< since the last call, for the notification box
 	std::vector<std::string> stops() const;
 
 	// ---- lane OWNERFIX-1: the map scripts' DISABLE_INPUT / ENABLE_INPUT (the in-game cutscenes): InGameUI::applyScriptInput ----
@@ -184,7 +188,7 @@ public:
 	const RadiusCursor &radiusCursor() const { return m_radiusCursor; }
 	const RadiusCursorTemplates &radiusCursorTemplates() const { return m_radiusTemplates; }
 	// lane OWNERFIX-2: the resource claim feedback (GameClient/TerrainResourceFeedback.h): the placement's claimable percentage and decal, the selected
-	// resource building's claim decals
+	// resource building's claim decals and outlines
 	const TerrainResourceFeedback &resourceFeedback() const { return m_resourceFeedback; }
 	// lane UI-4: the selection markers of this frame (SelectionDecals.h); the device gives GameData's settings and draws them
 	void setSelectionDecalSettings(const SelectionDecalSettings &s) { m_decalSettings = s; }
@@ -306,6 +310,8 @@ private:
 	AudioApiVoiceSink m_voiceSink;
 	std::unique_ptr<UnitVoiceResponse> m_voice;
 	std::vector<std::string> m_errors;
+	HeroNoticeSettings m_heroNoticeSettings;
+	std::vector<HeroNotice> m_heroNotices;
 	// lane CHAT-1
 	InGameUIMessages m_messageLines;
 	InGameChat m_chat;
@@ -347,6 +353,8 @@ private:
 	unsigned m_decalClientFrame = ~0u;              // the client frame the markers were last refreshed in
 	DrawableIconUI m_iconUI;                  // lane HUD-5
 	IconUISettings m_iconSettings;
+	DrawGroupInfo m_groupInfo;                // drawgroupinfo.ini (S-1950)
+	bool m_haveGroupInfo = false;
 	std::vector<IconUIOp> m_iconOps;
 	// the money texts of the paying buildings (GameClient/FloatingText.h), fed from the economy's income log
 	void updateFloatingText(const TacticalView &view, bool shroudDrawn);
@@ -379,8 +387,6 @@ private:
 	bool m_pointerSeen = false;
 	bool m_modal = false; // lane OPTS-6
 	bool m_targetingCursor = false; ///< power targeting set the pointer (it is given back at its end)
-	std::set<std::string> m_cursorStopPowers; ///< the powers whose unported location test the cursor met (S-4641), once each
-	std::vector<std::string> m_cursorStops;
 	// Presentation-only cache for updateRadiusCursor() so stationary frames between 5 Hz ticks skip
 	// ray-marching screenToTerrain() and ActionManager::canDoSpecialPowerAtLocation() partition queries.
 	struct RadiusPickCache

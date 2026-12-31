@@ -1,0 +1,6 @@
+[
+ {
+  "glob": "src/GameClient/HeroNotices.cpp",
+  "reason": "The text, image and timeout of the local player's hero notices in the notification box; presentation only, never mutates simulation state"
+ }
+]

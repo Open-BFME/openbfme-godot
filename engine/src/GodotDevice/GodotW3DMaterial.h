@@ -32,9 +32,11 @@
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
 
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <string>
@@ -81,7 +83,7 @@ Ref<Image> Load_Asset_Pack_Image(const AssetPacks *packs, const std::string &nam
 // The decoded archive textures the material factories of one RetailFileSystem mount share (RetailFileSystem::w3dTextureCache), by the factory's
 // texture cache key. Every W3DInstancer has its own factory (the world, the placement ghost's views, each Apt 3D view, the WotR maps), and each
 // decoded and uploaded the same textures again. Entries are weak (instance ids): a texture lives while a factory holds it, as before. Only
-// textures are shared: materials carry an instancer's palette and mapper state. An asset pack's replacement stays per factory (its "pack:" key is
+// textures and their source masks are shared: materials carry an instancer's palette and mapper state. An asset pack's replacement stays per factory (its "pack:" key is
 // looked up before these). Presentation only, main thread only.
 struct W3DTextureCache
 {
@@ -91,6 +93,19 @@ struct W3DTextureCache
 		std::string PackedNote; // its S-1482 note, if any
 	};
 	std::map<std::string, Entry> Entries;
+
+	// Archive sources only. Keep the original level zero before per-team
+	// recolouring and detail reduction. The mount owns this bounded FIFO.
+	struct HouseSource
+	{
+		PackedByteArray Pixels;
+		int Width, Height;
+		std::string PackedNote;
+	};
+	std::map<std::string, HouseSource> HouseSources;
+	std::deque<std::string> HouseOrder;
+	int64_t HouseBytes = 0;
+	void rememberHouseSource(const std::string &path, const HouseSource &source);
 	std::size_t SweepAt = 256; // Export_Texture drops the dead entries when Entries reaches this size
 };
 
@@ -126,6 +141,8 @@ public:
 	void Set_Vegetation(bool on) { Vegetation = on; }
 	// The surfaces this factory builds lie under the local player's shroud (W3DShaderKey::ObjectShroud: the map's client-only layer); off by default
 	void Set_Object_Shroud(bool on) { ObjectShroud = on; }
+	// The surfaces this factory builds belong to DRAWABLE particles' render objects (W3DShaderKey::ParticleMaterial); off by default
+	void Set_Particle_Material(bool on) { ParticleMaterial = on; }
 	// W3DFloorDraw: the surfaces this factory builds belong to a floor model, drawn with the floor buffer's state (W3D_Apply_Floor_State); off by default
 	void Set_Floor(bool on) { Floor = on; }
 	bool Is_Floor() const { return Floor; }
@@ -145,6 +162,8 @@ public:
 	// what keeps this factory's shaders shared with other factories: a holder outlives the factory with them (GameWorld::warm_shaders)
 	const std::vector<std::shared_ptr<const Ref<Shader>>> &Shader_Owners() const { return ShaderOwners; }
 	const std::map<std::string, Ref<Shader>> &All_Shaders() const { return Shaders; }
+	int64_t House_Source_Hits() const { return HouseHits; }
+	int64_t House_Source_Bytes() const { return SharedTextures ? SharedTextures->HouseBytes : 0; }
 	size_t Texture_Count() const { return Textures.size(); }
 	const std::vector<std::string> &Texture_Errors() const { return TextureErrors; }
 
@@ -177,6 +196,7 @@ private:
 
 	ArchiveFileSystem &Fs;
 	std::shared_ptr<W3DTextureCache> SharedTextures;
+	int64_t HouseHits = 0;
 	const HouseColorTable *HouseColors = nullptr;
 	const AssetPacks *Packs = nullptr; // lane SDK-0
 	HouseColorParams HouseParams;
@@ -185,6 +205,7 @@ private:
 	bool SelectionDecals = false; // lane SELWALL-1
 	bool Vegetation = false;
 	bool ObjectShroud = false;
+	bool ParticleMaterial = false;
 	bool Floor = false;
 	// Shared entries live while a requesting factory owns them; the process lookup
 	// holds weak pointers and cannot keep GPU resources alive at shutdown.

@@ -223,7 +223,7 @@ public:
 	Dictionary set_objectives_screen(const Dictionary &state);
 	// lane BFME2CAMP1: the open screen's tutorial input flag (InGameUI + 0x16), which the Return button reads when pressed (AptObjectivesMenu::returnAllowed)
 	void set_objectives_tutorial_input(bool on);
-	// lane CAMPUI-1: the in-game notification box (begin / end / show / update / enable / close; see GodotAptPlayer.cpp)
+	// lane CAMPUI-1: the in-game notification box (begin / end / show / show_text / update / enable / close; see GodotAptPlayer.cpp)
 	Dictionary notification_box(const Dictionary &request);
 	// lane MP-2: a movie -> engine command as the movie's fscommand runs it (WindowManager::invokeCallback: "AptLanLobby::OnCreateGameBttn",
 	// "MpGameSetup::OnReadyPress" ...): scripted lobbies. false: no screen registered the name

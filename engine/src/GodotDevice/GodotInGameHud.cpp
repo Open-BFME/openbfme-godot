@@ -384,7 +384,8 @@ struct HudDevice : public AptNativeHook
 	std::string radiusDecalError; ///< the texture of the cursor that could not be read (also in the HUD's draw errors)
 	void drawRadiusCursor();
 	// lane OWNERFIX-2: the resource claim feedback (InGameHud::resourceFeedback, GameClient/TerrainResourceFeedback.h): the selected resource building's
-	// claim decals, the placement decal (its texture masked by the claimable vertices), the placement's claim arcs (lane ECOCIRCLE-2) and the placement's
+	// claim decals, the placement decal (its texture masked by the claimable vertices), the claim arcs of the placement (lane ECOCIRCLE-2) and of the
+	// selected resource building (counted together in claimArcsDrawn) and the placement's
 	// percentage text; lane PLACEDECAL-1: the decals are in the selection decals' grid (drawSelectionDecals), these count what went in
 	int claimDecalsDrawn = 0;
 	int claimArcsDrawn = 0;
@@ -1167,6 +1168,15 @@ void HudDevice::drawIconOps(RID parent)
 			}
 			case IconUIOp::TEXT:
 			{
+				if (!op.font.name.empty())
+				{
+					if (!hud6)
+					{
+						continue;
+					}
+					hud6->drawIconText(iconItem, op, k);
+					break;
+				}
 				if (font.is_null())
 				{
 					continue;
@@ -1305,6 +1315,7 @@ void InGameHudNode::_bind_methods()
 	ClassDB::bind_method(D_METHOD("get_frame_timings"), &InGameHudNode::get_frame_timings);
 	ClassDB::bind_method(D_METHOD("get_placement"), &InGameHudNode::get_placement);
 	ClassDB::bind_method(D_METHOD("take_misc_sounds"), &InGameHudNode::take_misc_sounds);
+	ClassDB::bind_method(D_METHOD("take_hero_notices"), &InGameHudNode::take_hero_notices);
 	ClassDB::bind_method(D_METHOD("get_cursor_image"), &InGameHudNode::get_cursor_image);
 	ClassDB::bind_method(D_METHOD("get_placement_ghost_state"), &InGameHudNode::get_placement_ghost_state);
 	ClassDB::bind_static_method("InGameHudNode", D_METHOD("image_mode_shader", "mode"), &InGameHudNode::image_mode_shader); // community PR #37
@@ -1729,7 +1740,7 @@ void HudDevice::drawSelectionDecals()
 			{
 				break; // the selection's
 			}
-			// lane ECOCIRCLE-2: appendDecals' order (the arcs, the placement decal, the claims) gives the kind of each entry
+			// lane ECOCIRCLE-2: appendDecals' order (the arcs of the placement and the selection, the placement decal, the claims) gives the kind of each entry
 			const size_t at = i - shadows;
 			const char *name = nullptr;
 			if (at < appended.arcs)
@@ -2219,6 +2230,7 @@ Dictionary InGameHudNode::attach(const Ref<RetailFileSystem> &fs, GameWorld *wor
 	}
 	d->hud->setWindowSize((int)window.x, (int)window.y);
 	d->hud->input().commandTranslator().setUseAlternateMouse((bool)options.get("alternate_mouse", false));
+	d->hud->input().setBattleLines((bool)options.get("battle_lines", false));
 	// lane BUILD-5 r2: the ghost's step runs after the displayed camera (InGameHudNode::_process), drawn by the HUD's own renderer
 	d->hud->input().setPlacementDeferred(true);
 	d->ghost = std::make_unique<PlacementGhostRenderer>(world, fs);
@@ -2897,6 +2909,8 @@ Dictionary InGameHudNode::get_spellbook_state()
 		}
 		f["claim_circles"] = circles;
 		f["claim_arcs"] = (int64_t)fb.claimArcs().size();
+		f["selection_circles"] = (int64_t)fb.selectionCircles().size(); // a selected resource building's outlines (RW 0x8EC1D6)
+		f["selection_arcs"] = (int64_t)fb.selectionArcs().size();
 		f["claim_arcs_drawn"] = (int64_t)d->claimArcsDrawn;
 		f["error"] = toGodot(d->resourceDecalError);
 		r["resource_feedback"] = f;
@@ -3581,6 +3595,26 @@ PackedStringArray InGameHudNode::take_misc_sounds()
 	return out;
 }
 
+Array InGameHudNode::take_hero_notices()
+{
+	Array out;
+	if (!d->hud)
+	{
+		return out;
+	}
+	for (const HeroNotice &n : d->hud->takeHeroNotices())
+	{
+		Dictionary r;
+		r["kind"] = "show_text";
+		r["type"] = toGodot(n.type);
+		r["message"] = String::utf16(n.message.c_str(), (int64_t)n.message.size());
+		r["image"] = toGodot(n.image);
+		r["timeout_ms"] = (int64_t)n.timeoutMs;
+		out.push_back(r);
+	}
+	return out;
+}
+
 bool InGameHudNode::press_command_button(const String &template_name)
 {
 	waitLogic(d.get());
@@ -4203,6 +4237,10 @@ Dictionary InGameHudNode::set_view_options(const Dictionary &o)
 			{
 				la->setRotateSpeedScale((float)(double)o["rotate_speed_scale"]);
 			}
+		}
+		if (o.has("battle_lines"))
+		{
+			d->hud->input().setBattleLines((bool)o["battle_lines"]);
 		}
 		if (o.has("alternate_mouse"))
 		{

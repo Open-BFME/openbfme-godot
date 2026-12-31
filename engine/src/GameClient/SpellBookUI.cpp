@@ -335,12 +335,11 @@ InGameSpellBookModel::Target InGameSpellBookModel::targetVerdict(GameLogic &logi
 	{
 		return Target::INVALID;
 	}
-	bool unported = false;
-	if (ActionManager::canDoSpecialPowerAtLocation(*book, where, b->power, b->button->m_options, &unported))
+	if (ActionManager::canDoSpecialPowerAtLocation(*book, where, b->power, b->button->m_options))
 	{
 		return Target::VALID;
 	}
-	return unported ? Target::UNPORTED : Target::INVALID;
+	return Target::INVALID;
 }
 
 bool InGameSpellBookModel::clickWorld(const Coord3D &where, int playerIndex, std::vector<GameMessage> &out)

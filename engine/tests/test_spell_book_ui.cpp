@@ -375,6 +375,7 @@ TEST_CASE("stops-b S-932 retail: a CommandTrigger naming no button is reported, 
 	REQUIRE(purchase->button);
 	auto &triggers = const_cast<CommandButton *>(purchase->button)->m_commandTrigger;
 	REQUIRE(triggers.size() == 1);
+	const std::string buttonName = purchase->button->m_name; // close() empties the store's buttons, `purchase` with them
 	triggers.insert(triggers.begin(), "Command_DevPort7NoSuchButton");
 	REQUIRE(store.click(purchase->index));
 	CHECK(store.errors().empty());
@@ -384,5 +385,5 @@ TEST_CASE("stops-b S-932 retail: a CommandTrigger naming no button is reported, 
 	CHECK(messages[0].getType() == MSG_PURCHASE_SCIENCE);
 	CHECK(messages[1].getType() == MSG_DO_SPELLBOOK_SPECIAL_POWER);
 	REQUIRE(store.errors().size() == 1);
-	CHECK(store.errors()[0] == "spell store: CommandTrigger Command_DevPort7NoSuchButton of " + purchase->button->m_name + " names no special power button");
+	CHECK(store.errors()[0] == "spell store: CommandTrigger Command_DevPort7NoSuchButton of " + buttonName + " names no special power button");
 }

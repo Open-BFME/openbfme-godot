@@ -538,6 +538,6 @@ def test_the_detector_reads_the_control_flow():
 def test_every_deferred_list_of_renderwait1_is_cleared_when_the_scene_goes():
     """review r2: what the render side defers for a game must not reach the next one (godot/tests/renderwait1_teardown_test.gd runs the real teardown)"""
     text = (DEVICE / "GodotGameWorld.cpp").read_text(encoding="utf-8")
-    body = cpp_body(text, text.index("void GameWorld::clear_scene()"))
+    body = cpp_body(text, text.index("void GameWorld::clear_scene("))
     for member in ("m_pendingScriptAudio.clear()", "m_pendingScriptRequests.clear()", "m_fxPendingDt = 0.0", "m_netHash = 0"):
         assert member in body, f"clear_scene() leaves {member.split('.')[0].split(' ')[0]} of the old game for the next one"

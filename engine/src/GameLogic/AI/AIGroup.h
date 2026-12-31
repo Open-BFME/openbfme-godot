@@ -56,6 +56,7 @@ public:
 	{
 		ObjectID object = INVALID_ID;
 		Coord3D position{};
+		bool exact = false; ///< Enhanced, a battalion of a battle line: it goes to this very place where the ground allows it
 	};
 	// MSG_DO_MOVETO_FORMATION (RW 0x77BB58 / BFME2 0x778CD8 -> MoveToFormationGroupOrder RW 0x94E585 / BFME2 0x947CB6):
 	// releases temporary weapon locks (RW 0x77BBB7 -> 0x76FB64(1) / BFME2 0x778D37 -> 0x76D3F2(1)), clears every accepted
@@ -94,6 +95,7 @@ public:
 	static const char *planningStopLine();
 	// ZH AIGroup::groupIdle
 	void groupIdle(CommandSourceType source);
+	void groupScatter(CommandSourceType source);
 	// RW 0x7726F5 / BFME2 0x007703CF (RVA 0x003703CF, tier A): AIGroup::groupGuardPosition
 	void groupGuardPosition(const Coord3D &pos, int mode, CommandSourceType source);
 	// RW 0x772736 / BFME2 0x00770410 (RVA 0x00370410, tier A): AIGroup::groupGuardObject
