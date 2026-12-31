@@ -9,17 +9,20 @@
 //     FOGGED (3), the record stays, without its object. Otherwise RW 0xB4EAC0 ends it, the ghost with it.
 //   * RW 0xB4E890 goes on for the kept record: a clear cell (CLEAR / PARTIAL_CLEAR) or only shrouded ones make the ghost let go of that player's
 //     snapshot (its slot 3); all fogged leaves it.
-//   * RW 0x463E6C (BFME2 0x464675, snapShot): when at least one draw module gave a render object to clone, the ghost object copies the object's GeometryInfo,
-//     position and angle (RW 0x463F78 .. 0x463F98); RW 0x4631B0 (BFME2 0x463A1D, freeSnapShot) frees the pictures and leaves the three as they are.
+//   * RW 0x463E6C (BFME2 0x464675, snapShot): nothing for a drawable that is effectively hidden; otherwise, when at least one draw module gave a render
+//     object to clone, the ghost object copies the object's GeometryInfo, position and angle (RW 0x463F78 .. 0x463F98); RW 0x4631B0 (BFME2 0x463A1D, freeSnapShot) frees the pictures and leaves the three as they are.
 // Only the local player has snapshots (BFME2 0x464675 / 0x463A1D), so nothing here is game state: the list is not hashed and no rule of the simulation
 // reads it. The picture is the client's: GameClient/DrawableGhost.h.
 
 #include "GameLogic/System/ShroudManager.h"
 
+#include "Common/PlayerList.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.h"
+#include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+#include "GameLogic/System/InvisibilityManager.h"
 
 #include <algorithm>
 
@@ -32,6 +35,27 @@ bool showsModel(const ModuleData *data, const ModelConditionFlags &flags)
 	const W3DModelDrawModuleData *model = dynamic_cast<const W3DModelDrawModuleData *>(data);
 	const ModelConditionInfo *info = model ? model->findBestInfo(flags) : nullptr;
 	return info && !info->modelName().empty();
+}
+
+// the drawable is effectively hidden on the local player's screen (RW 0x463E6C's first test). The drawable is the client's, so its flags are derived from what
+// sets them, as LogicSnapshot does: the flag the logic sets (RW 0x6718FB), another player's phantom structure (RW 0x88D3B2 .. 0x88D3DB), and stealth
+// (RW 0x81AA03 look 5, while every draw module is affected by stealth: Drawable + 0x3AB, RW 0x679AE8)
+bool hiddenFrom(const Object &obj, const Player *local)
+{
+	static const int phantom = ObjectTemplateInfoBuilder::objectStatusIndex("PHANTOM_STRUCTURE");
+	if (obj.isDrawableHidden() || (phantom >= 0 && obj.testStatus((unsigned)phantom) && obj.getControllingPlayer() != local))
+	{
+		return true;
+	}
+	if (InvisibilityManager::clientLook(obj, local) != 5)
+	{
+		return false;
+	}
+	const auto &draws = static_cast<const ThingTemplate *>(obj.getTemplate())->getFinalOverride()->moduleList(MODULETYPE_DRAW).nuggets();
+	return std::all_of(draws.begin(), draws.end(), [](const auto &n) {
+		const W3DModelDrawModuleData *model = dynamic_cast<const W3DModelDrawModuleData *>(n.data.get());
+		return !model || model->m_affectedByStealth;
+	});
 }
 } // namespace
 
@@ -55,6 +79,10 @@ bool ShroudManager::makesGhost(const Object &obj)
 
 void ShroudManager::takeGhostPlace(const Object &obj)
 {
+	if (hiddenFrom(obj, m_logic.players().getNthPlayer(m_localPlayer)))
+	{
+		return; // RW 0x463E9D .. 0x463EA2: no snapshot; a place taken earlier stays as it is
+	}
 	const ThingTemplate &tt = *static_cast<const ThingTemplate *>(obj.getTemplate())->getFinalOverride();
 	ModelConditionFlags flags;
 	std::copy(obj.getModelConditionBits().begin(), obj.getModelConditionBits().end(), flags.words());

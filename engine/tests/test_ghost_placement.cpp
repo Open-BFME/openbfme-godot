@@ -18,8 +18,10 @@
 #include "GameLogic/Map/CastleTemplates.h"
 #include "GameLogic/Map/TerrainLogic.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/System/ShroudManager.h"
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -34,6 +36,9 @@ const char kObjects[] =
 	// a map marker: retail's FarmTemplate has no model outside World Builder
 	"Object Marker\n  Draw = W3DScriptedModelDraw ModuleTag_01\n    DefaultModelConditionState\n      Model = None\n    End\n"
 	"    ModelConditionState = WORLD_BUILDER\n      Model = Tower\n    End\n  End\n"
+	"  KindOf = STRUCTURE IMMOBILE\n  ShroudClearingRange = 40\n  Geometry = CYLINDER\n  GeometryMajorRadius = 10\n  GeometryHeight = 20\nEnd\n"
+	// one part that stealth does not touch keeps the whole drawable visible
+	"Object HalfTower\n  Draw = W3DScriptedModelDraw ModuleTag_01\n    AffectedByStealth = No\n    DefaultModelConditionState\n      Model = Tower\n    End\n  End\n"
 	"  KindOf = STRUCTURE IMMOBILE\n  ShroudClearingRange = 40\n  Geometry = CYLINDER\n  GeometryMajorRadius = 10\n  GeometryHeight = 20\nEnd\n"
 	"Object PropTower\n  Draw = W3DPropDraw ModuleTag_01\n  End\n  KindOf = STRUCTURE IMMOBILE\n  ShroudClearingRange = 40\n  Geometry = CYLINDER\n"
 	"  GeometryMajorRadius = 10\n  GeometryHeight = 20\nEnd\n"
@@ -82,9 +87,13 @@ struct Fx : LogicWorld
 		logic->processDestroyList();
 	}
 	// Alice's scout sees Bob's building at (540, 420), then walks away
-	Object *seenThenFogged(const char *tmpl)
+	Object *seenThenFogged(const char *tmpl, const std::function<void(Object &)> &prepare = nullptr)
 	{
 		Object *b = place(tmpl, "Bob", 540.0f, 420.0f);
+		if (prepare)
+		{
+			prepare(*b);
+		}
 		shroud.update();
 		REQUIRE(shroud.getObjectStatus(*b, idx("Alice")) == OBJECTSHROUD_CLEAR);
 		CHECK_FALSE(blocked(540.0f));
@@ -153,6 +162,33 @@ TEST_CASE("ghost placement: no place without a render object to clone (RW 0x463F
 	bob.shroud.setLocalPlayer(bob.idx("Bob"), {});
 	bob.seenThenFogged("Tower");
 	CHECK(bob.shroud.ghostPlaces().empty());
+}
+
+TEST_CASE("ghost placement: a building that is hidden from the player when the fog closes is not remembered (RW 0x463E9D)")
+{
+	const auto status = [](const char *name) {
+		return [name](Object &o) { o.setStatus((unsigned)ObjectTemplateInfoBuilder::objectStatusIndex(name), true); };
+	};
+	Fx hidden, stealthed, half, phantom;
+	Object *tower = hidden.seenThenFogged("Tower", [](Object &o) { o.setDrawableHidden(true); });
+	stealthed.seenThenFogged("Tower", status("STEALTHED"));
+	half.seenThenFogged("HalfTower", status("STEALTHED"));
+	phantom.seenThenFogged("Tower", status("PHANTOM_STRUCTURE"));
+	CHECK(hidden.shroud.ghostPlaces().empty());
+	CHECK_FALSE(hidden.blocked(540.0f));
+	CHECK(stealthed.shroud.ghostPlaces().empty());
+	CHECK(half.shroud.ghostPlaces().size() == 1u); // AffectedByStealth = No: it stays drawn
+	CHECK(phantom.shroud.ghostPlaces().empty());
+
+	// shown when it is seen again, it is remembered the next time; hidden again, that place stays
+	tower->setDrawableHidden(false);
+	hidden.scoutTo(420.0f, 420.0f);
+	hidden.scoutTo(100.0f, 100.0f);
+	CHECK(hidden.blocked(540.0f));
+	hidden.scoutTo(420.0f, 420.0f);
+	tower->setDrawableHidden(true);
+	hidden.scoutTo(100.0f, 100.0f);
+	CHECK(hidden.blocked(540.0f));
 }
 
 TEST_CASE("ghost placement: after a load the buildings that stand in the fog are remembered, the gone ones are not (S-561)")
