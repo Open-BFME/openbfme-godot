@@ -21,6 +21,7 @@
 #include "Common/PlayerList.h"
 #include "Common/PlayerTemplate.h"
 #include "Common/SpecialPower.h"
+#include "GameClient/SummonPrewarm.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/CameraSettings.h"
 #include "GameClient/LiveFX.h"
@@ -124,7 +125,7 @@ void visitCreatedObjects(const std::string &listName, const Visit &visit)
 	for (const auto &entry : list->nuggets())
 	{
 		if (entry.kind != OCLNugget::CREATE_OBJECT) continue;
-		for (const auto &name : entry.objectNames) visit(name);
+		for (const auto &name : entry.objectNames) visit(name, entry.useJustBuiltFlag);
 	}
 }
 
@@ -377,26 +378,23 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 				const auto &science = owner->science();
 				const auto color = ownerColor(owner);
 				const CommandSet *bar = owner == localPlayer ? m_world->commands().findCommandSet(o->getCommandSetName()) : nullptr;
-				auto prepare = [&](const std::string &name) -> const ThingTemplate * {
+				auto prepare = [&](const std::string &name, bool justBuilt) -> const ThingTemplate * {
 					const auto *thing = m_world->things().findTemplate(name);
 					if (!thing) return nullptr;
-					// The W3D parser requires the first state to be either the
-					// explicit default or NONE. Summons can use either form.
+					bool visible = false;
 					for (const auto &n : thing->getFinalOverride()->drawModules().nuggets())
 					{
 						const auto *draw = dynamic_cast<const W3DModelDrawModuleData *>(n.data.get());
-						if (!draw || draw->m_conditionStates.empty()) continue;
-						const auto &state = draw->m_conditionStates.front();
-						if (state.conditions.any()) continue;
-						for (const auto &modelName : state.modelNames)
-						{
+						if (!draw) continue;
+						const bool hasModel = visitSummonModels(*draw, justBuilt, [&](const std::string &modelName, const std::vector<TextureSwap> &swaps) {
 							const auto model = AsciiStringUtil::lowered(modelName);
-							if (model.empty() || model == "none") continue;
-							spawns.emplace(prewarmJobKey(model, {}, color), PrewarmJob{ model, {}, color });
-							return nullptr;
-						}
+							spawns.emplace(prewarmJobKey(model, swaps, color), PrewarmJob{ model, swaps, color });
+						});
+						visible = visible || hasModel;
+						// A later draw can carry JUST_BUILT even if the first is already visible.
+						if (visible && !justBuilt) break;
 					}
-					return thing;
+					return visible ? nullptr : thing;
 				};
 				for (const auto &module : o->modules())
 				{
@@ -408,8 +406,8 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 					if (!localCast && (required.empty() || !std::all_of(required.begin(), required.end(), [&](ScienceType st) {
 						return science.hasScience(st) || science.isCapableOfPurchasingScience(st);
 					}))) continue;
-					visitCreatedObjects(power->data()->m_ocl, [&](const std::string &name) {
-						const auto *thing = prepare(name);
+					visitCreatedObjects(power->data()->m_ocl, [&](const std::string &name, bool justBuilt) {
+						const auto *thing = prepare(name, localCast && justBuilt);
 						if (!thing || !localCast) return;
 						// A summon can begin with an invisible timed object. Follow
 						// only its immediate death lists, never roll or execute them.
