@@ -876,7 +876,7 @@ private:
 	void prewarm_wave_tick();
 	// GodotShaderWarmup.h: every shader the match's models, effects and projectiles can use is drawn once behind the loading screen
 	// (within a time limit; `loadStartMs`: when this load began). Returns the load report's "shader_warmup": count, left, collect_ms, ms
-	Dictionary warm_shaders(W3DInstancer &dyn, const std::function<void(size_t, size_t)> &drawFrame, double loadStartMs);
+	Dictionary warm_shaders(W3DInstancer &dyn, const std::function<void(size_t, size_t)> &drawFrame, double loadStartMs, bool preparedOnly = false);
 	// the model shaders of every match of this session, built: the instancer that made them goes with its match
 	std::set<std::shared_ptr<const Ref<Shader>>> m_sessionShaders;
 	std::vector<ShaderWarmupModel> m_warmModels; // from prewarm_match_models, for warm_shaders
@@ -886,6 +886,7 @@ private:
 		std::string model; // lower-cased W3D name
 		std::vector<TextureSwap> swaps; // a ModelConditionState's `Texture = A B` (empty: the plain model)
 		HouseColorParams color; // kind > 0: a player-colour variant (the live path's add_model_colored)
+		std::string lighting = {}; // optional settled model for a split construction animation
 	};
 	std::vector<PrewarmJob> m_prewarmQueue;
 	size_t m_prewarmCursor = 0;

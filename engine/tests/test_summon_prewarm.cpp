@@ -2,6 +2,26 @@
 
 #include "GameClient/SummonPrewarm.h"
 
+TEST_CASE("Summon prewarm includes the first hero activation without requiring JUST_BUILT")
+{
+	W3DModelDrawModuleData draw;
+	draw.m_conditionStates.resize(2);
+	draw.m_conditionStates[0].modelNames = { "Base" };
+	const int hero = ModelCondition::indexOf("HERO");
+	REQUIRE(hero != -1);
+	auto &active = draw.m_conditionStates[1];
+	active.conditions.set(hero, true);
+	active.modelNames = { "Activated" };
+	active.textures.emplace_back("Before", "After");
+	std::vector<std::string> seen;
+	auto collect = [&](const std::string &name, const ModelConditionInfo &state) {
+		seen.push_back(name);
+		if (name == "Activated") CHECK(state.textures.size() == 1u);
+	};
+	CHECK(visitSummonModels(draw, false, collect));
+	CHECK(seen == std::vector<std::string>{ "Base", "Activated" });
+}
+
 TEST_CASE("Summon prewarm follows the requested initial state and its texture swaps")
 {
 	W3DModelDrawModuleData draw;
@@ -22,9 +42,9 @@ TEST_CASE("Summon prewarm follows the requested initial state and its texture sw
 	initial.textures.emplace_back("A", "B");
 
 	std::vector<std::string> seen;
-	auto collect = [&](const std::string &name, const std::vector<TextureSwap> &swaps) {
+	auto collect = [&](const std::string &name, const ModelConditionInfo &state) {
 		seen.push_back(name);
-		for (const auto &swap : swaps) seen.push_back(swap.first + "->" + swap.second);
+		for (const auto &swap : state.textures) seen.push_back(swap.first + "->" + swap.second);
 	};
 	CHECK(visitSummonModels(draw, false, collect));
 	CHECK(seen == std::vector<std::string>{ "Settled" });

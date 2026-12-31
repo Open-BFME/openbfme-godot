@@ -10,6 +10,7 @@
 #include <cstdio>
 
 #include "Common/JobSystem.h"
+#include "GameClient/ConstructionLighting.h"
 #include "GodotDevice/GodotRetailFileSystem.h"
 
 #include "Common/ArchiveFileSystem.h"
@@ -1102,9 +1103,10 @@ Dictionary W3DInstancer::setup(const Ref<RetailFileSystem> &fs)
 	return result;
 }
 
-std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelClass &mesh, std::vector<std::string> &errors)
+std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelClass &mesh, std::vector<std::string> &errors, const MeshModelClass *lighting)
 {
-	const std::string key = AsciiStringUtil::lowered(mesh.Get_Name()) + BuildSuffix; // lane CAH-2: a colour set's meshes have their own materials
+	std::string key = AsciiStringUtil::lowered(mesh.Get_Name()) + BuildSuffix;
+	if (lighting) key += ConstructionLighting::suffix(lighting->Get_Name());
 	auto cached = MeshCache.find(key);
 	if (cached != MeshCache.end())
 	{
@@ -1268,7 +1270,9 @@ std::shared_ptr<W3DInstancer::MeshGpu> W3DInstancer::build_mesh(const MeshModelC
 		const int surfaceIndex = gpu->Mesh->get_surface_count() - 1;
 
 		LoadTimer materialTime(&LoadProfile::material);
-		W3DMaterialResult mat = Materials->Create(d, surf, mesh, hasUv2);
+		// Only the FX property table comes from the settled mesh. All geometry,
+		// per-piece animation, material swaps and surface names stay local.
+		W3DMaterialResult mat = Materials->Create(d, surf, lighting ? *lighting : mesh, hasUv2);
 		materialTime.finish();
 		gpu->Mesh->surface_set_material(surfaceIndex, mat.Material);
 		gpu->Materials.push_back(mat.Material);
@@ -1465,6 +1469,8 @@ int64_t W3DInstancer::add_model(const String &model_name)
 
 int64_t W3DInstancer::build_model(const String &model_name)
 {
+	std::string settled;
+	settled.swap(PendingLighting);
 	if (!Assets)
 	{
 		Errors.push_back("add_model before setup");
@@ -1480,6 +1486,13 @@ int64_t W3DInstancer::build_model(const String &model_name)
 		Errors.push_back(error);
 		UtilityFunctions::push_error("W3DInstancer: ", toGodot(error));
 		return -1;
+	}
+	const MeshModelClass *lighting = nullptr;
+	if (!settled.empty())
+	{
+		const auto *finished = Assets->Create_Render_Obj(settled, &error);
+		if (finished) lighting = ConstructionLighting::reference(*proto, *finished);
+		else Errors.push_back("construction lighting: " + error);
 	}
 	std::unique_ptr<Model> model(new Model());
 	model->Name = name;
@@ -1530,7 +1543,7 @@ int64_t W3DInstancer::build_model(const String &model_name)
 				continue;
 			}
 			std::vector<std::string> meshErrors;
-			std::shared_ptr<MeshGpu> gpu = build_mesh(*sub.Mesh, meshErrors);
+			std::shared_ptr<MeshGpu> gpu = build_mesh(*sub.Mesh, meshErrors, lighting);
 			if (!gpu)
 			{
 				for (const std::string &e : meshErrors) errors.push_back(toGodot(e));

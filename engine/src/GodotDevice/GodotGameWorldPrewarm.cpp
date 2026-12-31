@@ -22,6 +22,8 @@
 #include "Common/PlayerTemplate.h"
 #include "Common/SpecialPower.h"
 #include "GameClient/SummonPrewarm.h"
+#include "GameClient/TimedPayloadPrewarm.h"
+#include "GameClient/ConstructionLighting.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/CameraSettings.h"
 #include "GameClient/LiveFX.h"
@@ -34,6 +36,7 @@
 #include "GameLogic/Module/HordeContain.h"
 #include "GameLogic/Module/SpawnBehavior.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
+#include "GameLogic/Module/SpellBookPowers.h"
 #include "GameLogic/ObjectCreationList.h"
 #include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
 #include "GameLogic/Module/TransportContain.h"
@@ -136,8 +139,9 @@ double nowMs()
 
 template <typename ModelCache>
 bool warmVariant(W3DInstancer &dyn, const std::string &model, const std::vector<TextureSwap> &swaps,
-	const HouseColorParams &color, ModelCache &models)
+	const HouseColorParams &color, ModelCache &models, const std::string &lighting = {})
 {
+	if (!lighting.empty()) dyn.Set_Build_Lighting(lighting);
 	if (!swaps.empty())
 	{
 		dyn.Set_Build_Texture_Swaps(swaps); // taken by the add below (stop S-5015)
@@ -160,12 +164,12 @@ bool warmVariant(W3DInstancer &dyn, const std::string &model, const std::vector<
 	{
 		if (color.kind > 0)
 		{
-			models[animatedColoredKey(model, swaps, color)] = id;
-			models[staticColoredKey(model, swaps, color)] = id;
+			models[animatedColoredKey(model, swaps, color) + ConstructionLighting::suffix(lighting)] = id;
+			models[staticColoredKey(model, swaps, color) + ConstructionLighting::suffix(lighting)] = id;
 		}
 		else
 		{
-			models[model + W3DInstancer::Texture_Swap_Suffix(swaps)] = id;
+			models[model + W3DInstancer::Texture_Swap_Suffix(swaps) + ConstructionLighting::suffix(lighting)] = id;
 		}
 		return true;
 	}
@@ -378,17 +382,29 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 				const auto &science = owner->science();
 				const auto color = ownerColor(owner);
 				const CommandSet *bar = owner == localPlayer ? m_world->commands().findCommandSet(o->getCommandSetName()) : nullptr;
-				auto prepare = [&](const std::string &name, bool justBuilt) -> const ThingTemplate * {
+				auto prepare = [&](const std::string &name, bool justBuilt, bool localCast) -> const ThingTemplate * {
 					const auto *thing = m_world->things().findTemplate(name);
 					if (!thing) return nullptr;
+					const bool payload = localCast && m_fxPlayer && visitTimedPayloadFX(*thing->getFinalOverride(),
+						[&](const std::string &fx) { m_fxPlayer->prepare_list(fx); });
 					bool visible = false;
 					for (const auto &n : thing->getFinalOverride()->drawModules().nuggets())
 					{
 						const auto *draw = dynamic_cast<const W3DModelDrawModuleData *>(n.data.get());
 						if (!draw) continue;
-						const bool hasModel = visitSummonModels(*draw, justBuilt, [&](const std::string &modelName, const std::vector<TextureSwap> &swaps) {
+						const bool hasModel = visitSummonModels(*draw, justBuilt, [&](const std::string &modelName, const ModelConditionInfo &state) {
 							const auto model = AsciiStringUtil::lowered(modelName);
-							spawns.emplace(prewarmJobKey(model, swaps, color), PrewarmJob{ model, swaps, color });
+							const auto &swaps = state.textures;
+							if (payload)
+							{
+								for (const auto &bone : state.particleSysBones) m_fxPlayer->prepare_particle(bone.systemName);
+							}
+							std::string lighting;
+							if (justBuilt && current_profile() == SimulationProfile::Uber)
+							{
+								lighting = ConstructionLighting::settledModel(*draw, &state);
+							}
+							spawns.emplace(prewarmJobKey(model, swaps, color) + ConstructionLighting::suffix(lighting), PrewarmJob{ model, swaps, color, lighting });
 						});
 						visible = visible || hasModel;
 						// A later draw can carry JUST_BUILT even if the first is already visible.
@@ -398,16 +414,29 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 				};
 				for (const auto &module : o->modules())
 				{
-					const auto *power = dynamic_cast<const OCLSpecialPower *>(module.get());
+					const auto *power = dynamic_cast<const SpecialPowerModule *>(module.get());
 					if (!power || !power->getSpecialPowerTemplate()) continue;
+					const auto *ocl = dynamic_cast<const OCLSpecialPower *>(power);
+					const auto *land = dynamic_cast<const TaintSpecialPower *>(power);
+					const auto *wood = dynamic_cast<const ElvenWoodSpecialPower *>(power);
+					if (!ocl && !land && !wood) continue;
 					const auto *special = power->getSpecialPowerTemplate();
 					const auto &required = special->getRequiredSciences();
 					const bool localCast = offersPower(bar, special);
 					if (!localCast && (required.empty() || !std::all_of(required.begin(), required.end(), [&](ScienceType st) {
 						return science.hasScience(st) || science.isCapableOfPurchasingScience(st);
 					}))) continue;
-					visitCreatedObjects(power->data()->m_ocl, [&](const std::string &name, bool justBuilt) {
-						const auto *thing = prepare(name, localCast && justBuilt);
+					// WeatherFamilySpecialPower::seedArea uses a separate creation list
+					// and a centre effect, neither supplied by OCLSpecialPower.
+					if (localCast && m_fxPlayer)
+					{
+						if (land) m_fxPlayer->prepare_list(land->data()->m_taintFX);
+						if (wood) m_fxPlayer->prepare_list(wood->data()->m_elvenWoodFX);
+					}
+					const auto &list = ocl ? ocl->data()->m_ocl : land ? land->data()->m_taintOCL : wood->data()->m_elvenWoodOCL;
+					if (list.empty()) continue;
+					visitCreatedObjects(list, [&](const std::string &name, bool justBuilt) {
+						const auto *thing = prepare(name, localCast && justBuilt, localCast);
 						if (!thing || !localCast) return;
 						// A summon can begin with an invisible timed object. Follow
 						// only its immediate death lists, never roll or execute them.
@@ -415,9 +444,19 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 						{
 							const auto *death = dynamic_cast<const SlowDeathBehaviorModuleData *>(n.data.get());
 							if (!death) continue;
+							// Opening-view loading skips the global shader inventory.
+							// Warm this summon's effect meshes on their particle instancer.
+							if (m_fxPlayer)
+							{
+								for (const auto &phase : death->m_fx)
+								{
+									for (const auto &fx : phase) m_fxPlayer->prepare_list(fx);
+								}
+							}
 							for (const auto &phase : death->m_ocl)
 							{
-								for (const auto &next : phase) visitCreatedObjects(next, prepare);
+								for (const auto &next : phase)
+									visitCreatedObjects(next, [&](const std::string &child, bool built) { prepare(child, built, true); });
 							}
 						}
 					});
@@ -812,7 +851,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	{
 		if (work) work(processed++, total);
 		const auto &job = entry.second;
-		if (!m_dynamicModels.count(entry.first) && warmVariant(dyn, job.model, job.swaps, job.color, m_dynamicModels))
+		if (!m_dynamicModels.count(entry.first) && warmVariant(dyn, job.model, job.swaps, job.color, m_dynamicModels, job.lighting))
 		{
 			++spawnModels;
 		}
@@ -859,7 +898,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	timings["model_preload_ms"] = timing::elapsedMs(t0);
 }
 
-Dictionary GameWorld::warm_shaders(W3DInstancer &dyn, const std::function<void(size_t, size_t)> &drawFrame, double loadStartMs)
+Dictionary GameWorld::warm_shaders(W3DInstancer &dyn, const std::function<void(size_t, size_t)> &drawFrame, double loadStartMs, bool preparedOnly)
 {
 	const double t0 = nowMs();
 	Dictionary report;
@@ -879,8 +918,18 @@ Dictionary GameWorld::warm_shaders(W3DInstancer &dyn, const std::function<void(s
 	ShaderWarmup warmup; // the effects first: few shaders, and every battle shows them
 	if (m_fxPlayer)
 	{
-		m_fxPlayer->warm_shaders(warmup);
+		m_fxPlayer->warm_shaders(warmup, preparedOnly);
 		report["fx_ms"] = timing::elapsedMs(t0);
+	}
+	if (preparedOnly)
+	{
+		// Local opening view covers visible models. Limit hidden draws to
+		// prepared effect resources. An in-flight group may exceed the budget.
+		const int64_t drawn = warmup.draw(get_viewport(), drawFrame, 33.0);
+		report["count"] = drawn;
+		report["left"] = warmup.size() - drawn;
+		report["ms"] = timing::elapsedMs(t0);
+		return report;
 	}
 	for (int additive = 0; additive < 2; ++additive)
 	{

@@ -15,7 +15,7 @@ bool visitSummonModels(const W3DModelDrawModuleData &draw, bool justBuilt, const
 		for (const auto &name : state->modelNames)
 		{
 			if (name.empty() || AsciiStringUtil::compareNoCase(name, "None") == 0) continue;
-			visit(name, state->textures);
+			visit(name, *state);
 			return true;
 		}
 		return false;
@@ -23,6 +23,17 @@ bool visitSummonModels(const W3DModelDrawModuleData &draw, bool justBuilt, const
 	ModelConditionFlags flags;
 	const auto *normal = draw.findBestInfo(flags);
 	const bool visible = firstModel(normal);
+	// A summoned hero may switch to a different skin on first activation.
+	// Only warm an explicit HERO match. Keep the normal visibility result
+	// for following creation lists through invisible intermediaries.
+	static const int hero = ModelCondition::indexOf("HERO");
+	if (visible && hero >= 0)
+	{
+		ModelConditionFlags active;
+		active.set((size_t)hero, true);
+		const auto *alternate = draw.findBestInfo(active);
+		if (alternate && alternate != normal && alternate->conditions.test(hero)) firstModel(alternate);
+	}
 	if (!justBuilt) return visible;
 	static const int bit = ModelCondition::indexOf("JUST_BUILT");
 	if (bit < 0) return visible;

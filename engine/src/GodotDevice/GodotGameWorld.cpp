@@ -69,6 +69,7 @@
 
 #include "Common/ArchiveFileSystem.h"
 #include "Common/AsciiString.h"
+#include "GameClient/ConstructionLighting.h"
 #include "Common/Player.h"
 #include "Common/Team.h"
 #include "GameClient/DrawableManager.h"
@@ -1654,9 +1655,13 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		// Preserve shader owners across restarts without building speculative dummy draws.
 		for (const auto &owner : dyn->shader_owners()) m_sessionShaders.insert(owner);
 		m_warmModels.clear();
-		// The shell submits the covered draw after this report returns. There
-		// is no inventory of pipelines that might be needed later in play.
-		warmed["deferred"] = "non-opening pipelines on first use";
+		// Draw only the prepared FX behind the loading screen. The shell
+		// submits the actual opening view after this report returns.
+		warmed = warm_shaders(*dyn, [&](size_t, size_t) {
+			if (weighted) present(97, "Preparing effects", true);
+			else RenderingServer::get_singleton()->force_draw(true, 0.0);
+		}, loadStartMs, true);
+		warmed["deferred"] = "remaining non-opening pipelines on first use";
 		warmed["opening_view"] = true;
 	}
 	else
@@ -2415,7 +2420,17 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 			{
 				selModel = (glowModel.empty() ? plainModel : glowModel) + "|sel";
 			}
-			const std::string &model = !selModel.empty() ? selModel : glowModel.empty() ? plainModel : glowModel;
+			const std::string &ordinary = !selModel.empty() ? selModel : glowModel.empty() ? plainModel : glowModel;
+			std::string lighting, construction;
+			if (shown && current_profile() == SimulationProfile::Uber)
+			{
+				if (const auto *data = dynamic_cast<const W3DModelDrawModuleData *>(e.data))
+				{
+					lighting = ConstructionLighting::settledModel(*data, e.draw->currentModelState());
+					if (!lighting.empty()) construction = ordinary + ConstructionLighting::suffix(lighting);
+				}
+			}
+			const std::string &model = construction.empty() ? ordinary : construction;
 			if (model != ev.model)
 			{
 				if (ev.instance >= 0)
@@ -2435,6 +2450,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 					if (it == m_dynamicModels.end())
 					{
 						const double tm = nowMs();
+						if (!lighting.empty()) dyn->Set_Build_Lighting(lighting);
 						if (!swappedModel.empty())
 						{
 							dyn->Set_Build_Texture_Swaps(*f.textureSwaps); // taken by the add below (and add_model_colored's)

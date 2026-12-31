@@ -32,6 +32,7 @@
 
 #include <atomic>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -71,8 +72,10 @@ public:
 	// has passed (<= 0: all); returns how many are left. A texture's first use takes the decoded one (its miss reported then): what is drawn and
 	// reported does not change, only when the decoding happens (the load instead of the battle's first volley)
 	int64_t preload_textures(double budget_ms);
+	void prepare_list(const std::string &name, bool followEvents = true);
+	void prepare_particle(const std::string &name) { m_preparedSystems.insert(name); }
 	// GodotShaderWarmup.h: the shader of every particle system template, the scorches and the decals, added to `out`
-	void warm_shaders(ShaderWarmup &out);
+	void warm_shaders(ShaderWarmup &out, bool preparedOnly = false);
 	void seed(int64_t seed);
 
 	// Advances the simulation by `delta` seconds of client time (fixed 30 Hz steps, at most max_steps per call) and refreshes the
@@ -211,6 +214,7 @@ private:
 	std::map<std::string, Ref<Texture2D>> m_textures;
 	std::map<std::string, Ref<Shader>> m_shaders;
 	std::vector<Batch> m_batches;
+	std::set<std::string> m_preparedSystems;
 	ParticleObjects m_objects; ///< the DRAWABLE systems' models
 	std::vector<std::string> m_missing;
 	std::vector<std::string> m_emitterStops;
