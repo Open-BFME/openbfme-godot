@@ -5,6 +5,18 @@
 #include "Common/ModelState.h"
 #include "GameEngineDevice/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.h"
 
+// Summoned heroes can unpack with their hero weapon set, then pack
+// with HERO active. Ignore unrelated movement, attack and idle states.
+inline bool summonActivationAnimation(const AnimationStateInfo &state)
+{
+	static const int weapon = ModelCondition::indexOf("WEAPONSET_HERO_MODE");
+	static const int hero = ModelCondition::indexOf("HERO");
+	static const int unpack = ModelCondition::indexOf("UNPACKING");
+	static const int pack = ModelCondition::indexOf("PACKING");
+	auto has = [&](int bit) { return bit >= 0 && state.conditions.test(bit); };
+	return (has(weapon) && has(unpack)) || (has(hero) && has(pack));
+}
+
 // A creation list can request JUST_BUILT before the normal draw state
 // (ObjectCreationList.cpp). Resolve it without creating a simulation object.
 template <class Visit>

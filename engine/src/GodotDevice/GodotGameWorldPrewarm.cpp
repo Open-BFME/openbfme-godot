@@ -225,6 +225,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	// texture and material build at the moment the unit appears or the building is placed.
 	const double t0 = nowMs();
 	timings["model_preload_ms"] = 0.0;
+	m_warmModels.clear();
 	if (std::getenv("OPENBFME_NO_MODEL_PRELOAD") != nullptr)
 	{
 		return; // A/B and profile runs can keep the old first-use cost
@@ -347,7 +348,9 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	// in refresh_views would decode and upload them during the opening frames,
 	// even when the lair is outside the camera. Use the spawner's actual team.
 	std::map<std::string, PrewarmJob> spawns;
-	std::set<const ThingTemplate *> starting, firstBuild, localBuild;
+	std::map<std::string, ShaderWarmupModel> activations;
+	std::map<std::string, std::set<std::string>> activationClips;
+	std::set<const ThingTemplate *> starting, firstBuild, localBuild, firstTroops;
 	const ::Player *localPlayer = m_game->players().getLocalPlayer();
 	for (const ::Object *o = m_game->logic().getFirstObject(); o; o = o->getNextObject())
 	{
@@ -395,7 +398,18 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 						const bool hasModel = visitSummonModels(*draw, justBuilt, [&](const std::string &modelName, const ModelConditionInfo &state) {
 							const auto model = AsciiStringUtil::lowered(modelName);
 							const auto &swaps = state.textures;
-							if (payload)
+							static const int hero = ModelCondition::indexOf("HERO");
+							const bool activation = localCast && hero >= 0 && state.conditions.test(hero);
+							if (activation)
+							{
+								// The opening camera never sees the active skin. Keep its
+								// swap set and occlusion colour pass for the covered draw.
+								auto &entry = activations[prewarmJobKey(model, swaps, color)];
+								entry.name = model;
+								entry.swaps = swaps;
+								entry.colored = color.kind > 0;
+							}
+							if (payload || (activation && m_fxPlayer))
 							{
 								for (const auto &bone : state.particleSysBones) m_fxPlayer->prepare_particle(bone.systemName);
 							}
@@ -407,6 +421,25 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 							spawns.emplace(prewarmJobKey(model, swaps, color) + ConstructionLighting::suffix(lighting), PrewarmJob{ model, swaps, color, lighting });
 						});
 						visible = visible || hasModel;
+						if (localCast && hasModel)
+						{
+							for (const auto &anim : draw->m_animationStates)
+							{
+								if (!summonActivationAnimation(anim)) continue;
+								if (m_fxPlayer)
+								{
+									if (!anim.enteringStateFX.empty()) m_fxPlayer->prepare_list(anim.enteringStateFX);
+									for (const auto &bone : anim.particleSysBones) m_fxPlayer->prepare_particle(bone.systemName);
+								}
+								const auto *state = draw->findBestInfo(anim.conditions);
+								if (!state || state->modelNames.empty()) continue;
+								const auto key = prewarmJobKey(AsciiStringUtil::lowered(state->modelNames.front()), state->textures, color);
+								for (const auto &clip : anim.animations)
+								{
+									if (!clip.clipName().empty()) activationClips[key].insert(clip.clipName());
+								}
+							}
+						}
 						// A later draw can carry JUST_BUILT even if the first is already visible.
 						if (visible && !justBuilt) break;
 					}
@@ -782,7 +815,8 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	{
 		addWarm(name, {}, false); // the interface's own 3D models: the globe, the beacon, the spell book's screen
 	}
-	m_warmModels.clear();
+	// The covered view already draws visible models. Only prepare local summon activations here.
+	if (warmView) warm = std::move(activations);
 	for (auto &w : warm)
 	{
 		m_warmModels.push_back(std::move(w.second));
@@ -856,6 +890,19 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 			++spawnModels;
 		}
 	}
+	int loadedClips = 0;
+	PackedStringArray missedClips;
+	for (const auto &[key, clips] : activationClips)
+	{
+		const auto model = m_dynamicModels.find(key);
+		for (const auto &clip : clips)
+		{
+			if (model != m_dynamicModels.end() && bool(dyn.get_clip_info(model->second, toGodot(clip)).get("ok", false))) ++loadedClips;
+			else missedClips.push_back(toGodot(clip));
+		}
+	}
+	timings["activation_clips"] = loadedClips;
+	if (!missedClips.is_empty()) timings["activation_clips_missing"] = missedClips;
 	timings["spawn_models"] = spawnModels;
 	timings["spawn_model_ms"] = timing::elapsedMs(spawnStart);
 	// The rest of the present factions' / map's model-condition states go to the time waves, one spare-time model each.
@@ -915,11 +962,21 @@ Dictionary GameWorld::warm_shaders(W3DInstancer &dyn, const std::function<void(s
 	{
 		return report; // 15 s at every start of the game there, and nothing gained once its own shader cache is filled (docs/performance/2026-12-24-shader-warmup.md)
 	}
-	ShaderWarmup warmup; // the effects first: few shaders, and every battle shows them
+	ShaderWarmup warmup;
+	if (preparedOnly && !m_warmModels.empty())
+	{
+		// Submit activation passes in the first budgeted group, before
+		// the particle inventory can consume the entire draw allowance.
+		dyn.warm_shaders(m_warmModels, warmup);
+		report["activation_models"] = (int64_t)m_warmModels.size();
+		report["activation_ms"] = timing::elapsedMs(t0);
+		m_warmModels.clear();
+	}
 	if (m_fxPlayer)
 	{
+		const double fxStart = nowMs();
 		m_fxPlayer->warm_shaders(warmup, preparedOnly);
-		report["fx_ms"] = timing::elapsedMs(t0);
+		report["fx_ms"] = timing::elapsedMs(fxStart);
 	}
 	if (preparedOnly)
 	{

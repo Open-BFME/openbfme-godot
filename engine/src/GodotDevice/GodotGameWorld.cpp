@@ -1654,8 +1654,7 @@ Dictionary GameWorld::load_internal(const LiveGame::Options &loIn, const String 
 		// The first covered draw uses the actual visible materials and vertex layouts.
 		// Preserve shader owners across restarts without building speculative dummy draws.
 		for (const auto &owner : dyn->shader_owners()) m_sessionShaders.insert(owner);
-		m_warmModels.clear();
-		// Draw only the prepared FX behind the loading screen. The shell
+		// Draw prepared FX and local summon activations behind the cover. The shell
 		// submits the actual opening view after this report returns.
 		warmed = warm_shaders(*dyn, [&](size_t, size_t) {
 			if (weighted) present(97, "Preparing effects", true);
