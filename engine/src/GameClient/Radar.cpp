@@ -338,9 +338,10 @@ std::vector<Radar::Blip> Radar::blips(int size) const
 				continue; // VIS-1: the local player cannot see it
 			}
 		}
-		if (m_ctx.localPlayer() && stealthOf(*o, m_ctx.localPlayer()) == STEALTH_LEFT_OUT)
+		const Player *local = m_ctx.localPlayer();
+		if (InvisibilityManager::clientLook(*o, local) == 5 || (local && stealthOf(*o, local) == STEALTH_LEFT_OUT))
 		{
-			continue; // another player's hidden object (RW 0x44DFBA); without a local player everything is listed, as in the snapshot
+			continue; // both tests of the drawn radar: hidden in the view (RW 0x6D86D8), another player's hidden object (RW 0x44DFBA)
 		}
 		Blip b;
 		worldToRadar(o->getPosition()->x, o->getPosition()->y, size, b.x, b.y);
@@ -362,7 +363,7 @@ std::vector<Radar::Blip> Radar::blips(const LogicSnapshot &snapshot, int size, i
 	}
 	for (const ObjectSnapshot &o : snapshot.objects)
 	{
-		if (!o.radarBlip || o.shroudedForLocal || o.radar.stealth == STEALTH_LEFT_OUT) // the last: another player's hidden object (RW 0x44DFBA)
+		if (!o.radarBlip || o.shroudedForLocal || o.stealthLook == 5 || o.radar.stealth == STEALTH_LEFT_OUT) // the last two: RW 0x6D86D8, RW 0x44DFBA
 		{
 			continue; // map props, neutral scenery and the horde members (the horde is the blip) are not on the radar
 		}

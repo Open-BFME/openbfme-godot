@@ -12,6 +12,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
+#include "GameLogic/System/InvisibilityManager.h"
 
 #include <algorithm>
 #include <vector>
@@ -80,5 +81,14 @@ TEST_CASE("radar stealth retail: a hidden unit blinks for its own player only; a
 	CHECK(listed(me));
 	CHECK_FALSE(listed(ally));
 	unit->setStatus(status("DETECTED"), true);
+	CHECK(listed(ally));
+	unit->setStatus(status("DETECTED"), false);
+	// detected by a friend only: this rule draws it plainly, but an enemy's view still hides it (RW 0x81AA67, look 5) and with it the radar (RW 0x6D86D8)
+	Player *enemy = logic.players().findPlayerWithName("Player_2");
+	REQUIRE(enemy);
+	unit->setStatus(status("INVISIBLE_DETECTED_BY_FRIEND"), true);
+	CHECK(seenBy(enemy) == Radar::STEALTH_NONE);
+	CHECK(InvisibilityManager::clientLook(*unit, enemy) == 5);
+	CHECK_FALSE(listed(enemy));
 	CHECK(listed(ally));
 }

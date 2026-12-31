@@ -211,7 +211,7 @@ public:
 	// RW 0x44D717: `src` blended over `dst` with the weight src alpha * factor / 255
 	static std::uint32_t blendColor(std::uint32_t dst, std::uint32_t src, std::uint8_t factor);
 	// RW 0x44DFBA: how a hero or a unit is drawn on the radar. A stealthed object nobody has detected (RW 0x694C0D) blinks for the player who controls it and is left
-	// out for everyone else, allies too; a detected one is drawn as it is, by all
+	// out for everyone else, allies too; a detected one is drawn as it is (for a player whose view does not hide it, RW 0x6D86D8 before this)
 	enum Stealth : std::uint8_t
 	{
 		STEALTH_NONE = 0,
