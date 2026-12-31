@@ -52,6 +52,16 @@ bool visitSummonModels(const W3DModelDrawModuleData &draw, bool justBuilt, const
 	flags.set((size_t)bit, true);
 	const auto *initial = draw.findBestInfo(flags);
 	if (initial && initial != normal && initial->conditions.test(bit)) firstModel(initial);
+	// Timed castle unpack replaces JUST_BUILT with BASE_BUILD before
+	// clearing it. Even when the mesh matches, its attachments can differ.
+	static const int baseBuild = ModelCondition::indexOf("BASE_BUILD");
+	if (baseBuild >= 0)
+	{
+		ModelConditionFlags building;
+		building.set((size_t)baseBuild, true);
+		const auto *state = draw.findBestInfo(building);
+		if (state && state != initial && state != normal && state->conditions.test(baseBuild)) firstModel(state);
+	}
 	// A temporary model does not make the settled state visible. Its
 	// timed death list can still be the source of the actual summon.
 	return visible;

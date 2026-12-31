@@ -786,17 +786,20 @@ void W3DInstancer::set_instance_occlusion(int64_t instance, bool occluder, int s
 	if (inst.Occluder == occluder && inst.OcclusionSlot == slot) return;
 	inst.Occluder = occluder;
 	inst.OcclusionSlot = slot;
-	if (occluder || slot != 0)
-	{
-		for (DrawItem &d : Models[(size_t)inst.Model]->Draws)
-		{
-			ensure_occlusion_passes(*d.Mesh, occluder, slot != 0);
-			for (LevelBatch &lighter : d.Lighter)
-				if (lighter.Mesh) ensure_occlusion_passes(*lighter.Mesh, occluder, slot != 0);
-		}
-	}
+	prepare_occlusion(inst.Model, occluder, slot != 0);
 	note_pose_dirty();
 	mark_model(instance);
+}
+
+void W3DInstancer::prepare_occlusion(int64_t model, bool mark, bool color)
+{
+	if ((!mark && !color) || model < 0 || (size_t)model >= Models.size() || !Models[(size_t)model]) return;
+	for (DrawItem &d : Models[(size_t)model]->Draws)
+	{
+		ensure_occlusion_passes(*d.Mesh, mark, color);
+		for (LevelBatch &lighter : d.Lighter)
+			if (lighter.Mesh) ensure_occlusion_passes(*lighter.Mesh, mark, color);
+	}
 }
 
 void W3DInstancer::set_instance_cast_shadow(int64_t instance, bool enabled)

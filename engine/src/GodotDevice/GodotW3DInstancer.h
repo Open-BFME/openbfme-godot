@@ -138,6 +138,7 @@ public:
 	// GodotShaderWarmup.h: the shader of every surface the models have, in each form a match draws it in, added to `out`. Reads the model files only: no
 	// texture is loaded and no model is built. A model that does not load is skipped here; add_model reports it when it is used
 	void warm_shaders(const std::vector<ShaderWarmupModel> &models, ShaderWarmup &out);
+	void prepare_occlusion(int64_t model, bool mark, bool color);
 	// the same for the models this instancer has built already (the map's client-only layer: whatever a match shows of it is placed by the load)
 	void warm_built_shaders(ShaderWarmup &out);
 	std::vector<std::shared_ptr<const Ref<Shader>>> shader_owners() const { return Materials ? Materials->Shader_Owners() : std::vector<std::shared_ptr<const Ref<Shader>>>(); }

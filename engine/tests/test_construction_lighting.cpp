@@ -21,6 +21,10 @@ TEST_CASE("Construction lighting pairs only JUST_BUILT with its settled model")
 	initial.modelNames = { "Split" };
 	CHECK(ConstructionLighting::settledModel(draw, &winter).empty());
 	CHECK(ConstructionLighting::settledModel(draw, &initial) == "base");
+	auto flags = initial.conditions;
+	flags.set(snow, true);
+	CHECK(ConstructionLighting::settledModel(draw, &initial, flags) == "winter");
+	CHECK(flags.test(built));
 	initial.conditions.set(snow, true);
 	CHECK(ConstructionLighting::settledModel(draw, &initial) == "winter");
 	initial.modelNames = { "Winter" };

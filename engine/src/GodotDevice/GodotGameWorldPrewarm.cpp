@@ -24,9 +24,9 @@
 #include "GameClient/SummonPrewarm.h"
 #include "GameClient/SpellPrewarm.h"
 #include "GameClient/SummonDependencies.h"
-#include "GameClient/ConstructionLighting.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/CameraSettings.h"
+#include "GameClient/ConstructionLighting.h"
 #include "GameClient/LiveFX.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameClient/MapUtil.h"
@@ -400,9 +400,22 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 				const CommandSet *bar = owner == localPlayer ? m_world->commands().findCommandSet(o->getCommandSetName()) : nullptr;
 				std::set<std::pair<std::string, bool>> visited;
 				auto prepare = [&](const ThingTemplate &thing, bool justBuilt, bool localCast) {
+					bool structure = false, unit = false;
 					if (localCast)
 					{
 						if (!visited.emplace(thing.getName(), justBuilt).second) return;
+						// Match the static eligibility in RTS3DSceneOcclusion. The
+						// renderer still decides visibility and assigns the slot.
+						std::array<std::uint32_t, 7> mask{};
+						std::string kindError;
+						KindOfTokens::parseTemplate(thing, mask, kindError);
+						if (!kindError.empty()) missingDependencies.push_back(toGodot(thing.getName() + ": " + kindError));
+						auto has = [&](const char *kind) {
+							const int bit = KindOfTokens::indexOf(kind);
+							return bit >= 0 && (mask[(size_t)bit / 32] >> (bit % 32) & 1u) != 0;
+						};
+						structure = has("STRUCTURE") && !has("NONOCCLUDING");
+						unit = !has("IGNORED_IN_GUI") && !has("INERT") && (has("INFANTRY") || has("MONSTER") || has("MACHINE") || has("CAVALRY"));
 						for (const auto &module : thing.behaviorModules().nuggets())
 						{
 							if (const auto *fire = dynamic_cast<const FireWeaponUpdateModuleData *>(module.data.get()))
@@ -423,12 +436,12 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 							const auto model = AsciiStringUtil::lowered(modelName);
 							const auto &swaps = state.textures;
 							static const int hero = ModelCondition::indexOf("HERO");
-							const bool activation = localCast && hero >= 0 && state.conditions.test(hero);
+							const bool activation = localCast && (structure || unit || (hero >= 0 && state.conditions.test(hero)));
 							if (activation)
 							{
-								// The opening camera never sees the active skin. Keep its
-								// swap set and occlusion colour pass for the covered draw.
-								auto &entry = activations[prewarmJobKey(model, swaps, color)];
+								// The opening camera never sees summoned models.
+								auto &entry = activations[prewarmJobKey(model, swaps, color) + (structure ? "|mark" : "|color")];
+								entry.occluder = structure;
 								entry.name = model;
 								entry.swaps = swaps;
 								entry.colored = color.kind > 0;
@@ -445,7 +458,12 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 						{
 							for (const auto &anim : draw->m_animationStates)
 							{
-								if (!summonActivationAnimation(anim)) continue;
+								static const int initial = ModelCondition::indexOf("JUST_BUILT");
+								static const int building = ModelCondition::indexOf("BASE_BUILD");
+								static const int dying = ModelCondition::indexOf("DYING");
+								if (!summonActivationAnimation(anim) && !(justBuilt && initial >= 0 && anim.conditions.test(initial))
+									&& !(justBuilt && building >= 0 && anim.conditions.test(building))
+									&& !(dying >= 0 && anim.conditions.test(dying)) && anim.kind != AnimationStateInfo::KIND_IDLE) continue;
 								SpellPrewarm::add(resources.effects, anim.enteringStateFX);
 								for (const auto &bone : anim.particleSysBones) SpellPrewarm::add(resources.particles, bone.systemName);
 								const auto *state = draw->findBestInfo(anim.conditions);
@@ -493,11 +511,16 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 						if (!TheObjectCreationListStore->findObjectCreationList(list)) missingDependencies.push_back(toGodot(list));
 						visitCreatedObjects(list, [&](const std::string &name, bool built) { roots.emplace(name, built); });
 					}
+					// Keep speculative .bse reads out of the live simulation's
+					// layout cache and error history.
+					CastleTemplateStore layouts;
+					if (m_fs.is_valid() && m_fs->archive_fs())
+						layouts.setLoader(CastleTemplateStore::fileSystemLoader(*m_fs->archive_fs()));
 					for (const auto &[name, built] : roots)
 					{
 						const bool complete = visitSummonDependencies(m_world->things(), *TheObjectCreationListStore, name, built,
 							[&](const ThingTemplate &thing, bool initial) { prepare(thing, initial, true); },
-							[&](const std::string &fx) { SpellPrewarm::add(resources.effects, fx); });
+							[&](const std::string &fx) { SpellPrewarm::add(resources.effects, fx); }, &layouts, owner->getSide());
 						if (!complete) missingDependencies.push_back(toGodot(name));
 					}
 					resources.creations.clear();
@@ -582,13 +605,13 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 		return (rubble >= 0 && state.conditions.test(rubble)) || (die >= 0 && state.conditions.test(die)) || (death >= 0 && state.conditions.test(death))
 			|| (postCollapse >= 0 && state.conditions.test(postCollapse)) || (constructing >= 0 && state.conditions.test(constructing));
 	};
-	auto addRemaining = [&](const std::string &name, const std::vector<TextureSwap> &swaps) {
+	auto addRemaining = [&](const std::string &name, const std::vector<TextureSwap> &swaps, const std::string &lighting = {}) {
 		if (!name.empty() && AsciiStringUtil::compareNoCase(name, "None") != 0)
 		{
 			const std::string model = AsciiStringUtil::lowered(name);
 			auto push = [&](const HouseColorParams &color) {
-				const PrewarmJob job{ model, swaps, color };
-				if (remainingSeen.insert(prewarmJobKey(job.model, job.swaps, job.color)).second)
+				const PrewarmJob job{ model, swaps, color, lighting };
+				if (remainingSeen.insert(prewarmJobKey(job.model, job.swaps, job.color) + ConstructionLighting::suffix(lighting)).second)
 				{
 					remaining.push_back(job);
 				}
@@ -654,8 +677,24 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 			{
 				for (const ModelConditionInfo &state : draw->m_conditionStates)
 				{
+					const std::string lighting = current_profile() == SimulationProfile::Uber
+						? ConstructionLighting::settledModel(*draw, &state) : std::string();
 					for (const std::string &name : state.modelNames)
 					{
+						if (!lighting.empty())
+						{
+							// The live JUST_BUILT path uses a distinct suffix, including
+							// when the animation shares a mesh with another condition.
+							if (essential || (opening && loadsEarly(state)))
+							{
+								const auto key = AsciiStringUtil::lowered(name);
+								addWarm(key, state.textures, false);
+								if (!m_dynamicModels.count(prewarmJobKey(key, state.textures, localColor) + ConstructionLighting::suffix(lighting)))
+									warmVariant(dyn, key, state.textures, localColor, m_dynamicModels, lighting);
+							}
+							addRemaining(name, state.textures, lighting);
+							continue;
+						}
 						if (!state.conditions.any())
 						{
 							addGhost(name);
@@ -914,6 +953,12 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 		{
 			++spawnModels;
 		}
+		const auto loaded = m_dynamicModels.find(entry.first);
+		if (loaded != m_dynamicModels.end() && !activations.empty())
+		{
+			const auto key = prewarmJobKey(job.model, job.swaps, job.color);
+			dyn.prepare_occlusion(loaded->second, activations.count(key + "|mark") != 0, activations.count(key + "|color") != 0);
+		}
 	}
 	int loadedClips = 0;
 	PackedStringArray missedClips;
@@ -944,7 +989,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	for (const PrewarmJob &job : remaining)
 	{
 		if (m_prewarmQueue.size() >= waveLimit) break;
-		if (!m_dynamicModels.count(prewarmJobKey(job.model, job.swaps, job.color)))
+		if (!m_dynamicModels.count(prewarmJobKey(job.model, job.swaps, job.color) + ConstructionLighting::suffix(job.lighting)))
 		{
 			m_prewarmQueue.push_back(job);
 		}
@@ -956,7 +1001,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 		prewarm::mayWarmExtra(timing::elapsedMs(extraStart), m_prewarmCursor, m_netStarted))
 	{
 		const auto &job = m_prewarmQueue[m_prewarmCursor++];
-		if (warmVariant(dyn, job.model, job.swaps, job.color, m_dynamicModels)) ++m_prewarmBuilt;
+		if (warmVariant(dyn, job.model, job.swaps, job.color, m_dynamicModels, job.lighting)) ++m_prewarmBuilt;
 		else ++m_prewarmFailed;
 	}
 	timings["extra_models"] = (int64_t)m_prewarmCursor;
@@ -1083,13 +1128,13 @@ void GameWorld::prewarm_wave_tick()
 		return;
 	}
 	const PrewarmJob job = m_prewarmQueue[m_prewarmCursor++];
-	if (m_dynamicModels.count(prewarmJobKey(job.model, job.swaps, job.color)))
+	if (m_dynamicModels.count(prewarmJobKey(job.model, job.swaps, job.color) + ConstructionLighting::suffix(job.lighting)))
 	{
 		m_prewarmNextMs = now + 100.0;
 		return;
 	}
 	const double t0 = nowMs();
-	if (warmVariant(*dyn, job.model, job.swaps, job.color, m_dynamicModels)) ++m_prewarmBuilt;
+	if (warmVariant(*dyn, job.model, job.swaps, job.color, m_dynamicModels, job.lighting)) ++m_prewarmBuilt;
 	else ++m_prewarmFailed;
 	const double builtMs = timing::elapsedMs(t0);
 	// Leave longer gaps after an expensive upload, even while paused.

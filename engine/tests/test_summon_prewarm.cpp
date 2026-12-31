@@ -22,6 +22,24 @@ TEST_CASE("Summon prewarm includes the first hero activation without requiring J
 	CHECK(seen == std::vector<std::string>{ "Base", "Activated" });
 }
 
+TEST_CASE("Summon prewarm visits BASE_BUILD attachments even when the mesh matches JUST_BUILT")
+{
+	W3DModelDrawModuleData draw;
+	draw.m_conditionStates.resize(3);
+	draw.m_conditionStates[0].modelNames = { "Settled" };
+	const int initial = ModelCondition::indexOf("JUST_BUILT");
+	const int build = ModelCondition::indexOf("BASE_BUILD");
+	REQUIRE(initial != -1);
+	REQUIRE(build != -1);
+	draw.m_conditionStates[1].conditions.set(initial, true);
+	draw.m_conditionStates[2].conditions.set(build, true);
+	draw.m_conditionStates[1].modelNames = draw.m_conditionStates[2].modelNames = { "Rising" };
+	std::vector<const ModelConditionInfo *> seen;
+	auto collect = [&](const std::string &, const ModelConditionInfo &state) { seen.push_back(&state); };
+	CHECK(visitSummonModels(draw, true, collect));
+	CHECK(seen == std::vector<const ModelConditionInfo *>{ &draw.m_conditionStates[0], &draw.m_conditionStates[1], &draw.m_conditionStates[2] });
+}
+
 TEST_CASE("Summon prewarm follows the requested initial state and its texture swaps")
 {
 	W3DModelDrawModuleData draw;

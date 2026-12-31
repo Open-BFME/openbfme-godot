@@ -75,6 +75,44 @@ End
 	CHECK(names == std::vector<std::string>{ "TestInvisible", "TestGroup+", "TestMember", "TestVariant", "TestOther", "TestWave" });
 }
 
+TEST_CASE("Summon dependencies expand the owner's castle layout once and report missing layouts")
+{
+	combattest::CombatWorld world;
+	CastleModules::registerAll(world.w.modules);
+	ObjectCreationListStore lists(world.w.keys);
+	const auto error = world.w.load(R"ini(
+Object Fort
+ Behavior = CastleBehavior Unpack
+  CastleToUnpackForFaction = SideA Missing
+  CastleToUnpackForFaction = SideB Layout
+  Summoned = Yes
+ End
+End
+Object Keep
+End
+Object Pad
+End
+)ini");
+	REQUIRE_MESSAGE(error.empty(), error);
+	CastleTemplateStore layouts;
+	CastleTemplate layout;
+	layout.name = "Layout";
+	for (const auto *name : { "Keep", "Pad", "Pad", "", "Fort" })
+	{
+		layout.entries.emplace_back();
+		layout.entries.back().templateName = name;
+	}
+	layouts.add(std::move(layout));
+	std::vector<std::string> names;
+	auto object = [&](const ThingTemplate &thing, bool built) { names.push_back(thing.getName() + (built ? "+" : "")); };
+	auto effect = [](const std::string &) {};
+	CHECK(visitSummonDependencies(world.w.things, lists, "Fort", true, object, effect, &layouts, "SideB"));
+	CHECK(names == std::vector<std::string>{ "Fort+", "Keep+", "Pad+" });
+	names.clear();
+	CHECK_FALSE(visitSummonDependencies(world.w.things, lists, "Fort", true, object, effect, &layouts, "SideA"));
+	CHECK(names == std::vector<std::string>{ "Fort+" });
+}
+
 TEST_CASE("Summon dependencies bound mod graphs and report incomplete coverage")
 {
 	combattest::CombatWorld world;

@@ -3,6 +3,8 @@
 
 #include "Common/Thing/ThingFactory.h"
 #include "GameClient/SummonPrewarm.h"
+#include "GameLogic/Map/CastleTemplates.h"
+#include "GameLogic/Module/CastleModules.h"
 #include "GameLogic/Module/CombatModules.h"
 #include "GameLogic/Module/SpellEffectModules.h"
 #include "GameLogic/Object/Contain/HordeContainBehaviorData.h"
@@ -19,7 +21,8 @@
 // multiply the number of models prepared. False reports incomplete coverage.
 template <class VisitObject, class VisitEffect>
 bool visitSummonDependencies(const ThingFactory &things, const ObjectCreationListStore &lists, const std::string &name,
-	bool justBuilt, const VisitObject &visitObject, const VisitEffect &visitEffect)
+	bool justBuilt, const VisitObject &visitObject, const VisitEffect &visitEffect,
+	CastleTemplateStore *layouts = nullptr, const std::string &side = {})
 {
 	// Bound loading work even for cyclic or unusually broad mod graphs.
 	constexpr std::size_t maxStates = 64;
@@ -61,6 +64,22 @@ bool visitSummonDependencies(const ThingFactory &things, const ObjectCreationLis
 		for (const auto &module : modules)
 		{
 			if (module.name == "LifetimeUpdate") expires = true;
+			// CastleBehavior::onCreate unpacks a summoned castle for the
+			// owner's side. The caster itself may have no visible model.
+			const auto *castle = dynamic_cast<const CastleBehaviorModuleData *>(module.data.get());
+			if (castle && castle->m_summoned)
+			{
+				const auto *faction = castle->entryFor(side);
+				std::string error;
+				const auto *layout = layouts && faction && !faction->base.empty() ? layouts->find(faction->base, &error) : nullptr;
+				if (!layout)
+				{
+					complete = false;
+					continue;
+				}
+				for (const auto &entry : layout->entries)
+					if (!entry.templateName.empty()) enqueue(entry.templateName, true);
+			}
 			if (const auto *group = dynamic_cast<const HordeContainBehaviorData *>(module.data.get()))
 			{
 				for (const auto &member : group->horde.m_transport.m_initialPayload) enqueue(member.name, false);
