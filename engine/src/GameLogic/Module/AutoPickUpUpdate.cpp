@@ -16,7 +16,11 @@
 #include "Common/Thing/ModuleFactory.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "Common/Xfer.h"
+#include "GameClient/ControlBarCommands.h"
+#include "GameLogic/AI/AICommands.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/GameLogicDispatch.h"
+#include "GameLogic/GameMessage.h"
 #include "GameLogic/Map/TerrainTrees.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
@@ -255,6 +259,30 @@ void AutoPickUpUpdate::wakeAutoPickUp(Object &obj, int number)
 			}
 		}
 	}
+}
+
+int AutoPickUpUpdate::buttonNumber(const CommandButton &button)
+{
+	return (button.m_options & 0x2000u) ? 1 : (button.m_options & 0x4000u) ? 2 : (button.m_options & 0x8000u) ? 3 : 0;
+}
+
+void AutoPickUpUpdate::registerHandlers(GameLogicDispatch &dispatch)
+{
+	dispatch.registerHandler(MSG_WAKE_AUTO_PICKUP, "AutoPickUpUpdate", [](GameLogic &logic, const GameMessage &m) {
+		const GameMessageArgument *number = m.getArgument(0);
+		if (!number || number->type != ARGUMENTDATATYPE_INTEGER)
+		{
+			return false;
+		}
+		for (ObjectID id : AICommands::selection(logic, m.getPlayerIndex()))
+		{
+			if (Object *obj = logic.findObjectByID(id))
+			{
+				wakeAutoPickUp(*obj, number->integer);
+			}
+		}
+		return true;
+	});
 }
 
 // RW 0x899562

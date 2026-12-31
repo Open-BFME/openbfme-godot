@@ -4,6 +4,7 @@
 // Retail data on a retail map ("map mp fall back 4p").
 
 #include "doctest.h"
+#include "FactbRig.h"
 #include "HudTestUtil.h"
 
 #include "Common/Player.h"
@@ -16,6 +17,7 @@
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Map/TerrainTrees.h"
+#include "GameLogic/Module/AutoPickUpUpdate.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Object/Object.h"
 
@@ -156,4 +158,80 @@ TEST_CASE("troll tree retail: a tree becomes the neutral player's object at its 
 	const size_t events = trees.events().size();
 	CHECK(trees.makeTreeObject(Coord3D{ -5000.0f, -5000.0f, 0.0f }) == nullptr);
 	CHECK(trees.events().size() == events);
+}
+
+// The button itself (RW 0x942FC6, 0x9412F8, 0x77B51F -> 0x76FB3F): disabled with the rock in hand (DisableOnModelCondition), a click sends the button's
+// number for the selection, and disabled again while the troll holds the tree.
+TEST_CASE("troll tree retail: the control bar's tree button works on a click, for each selected troll, and is disabled while the troll holds a rock or a tree")
+{
+	if (!hudtest::haveWorld("troll tree button"))
+	{
+		return;
+	}
+	factb::HudGame g(hudtest::shared(), "FactionMordor", false);
+	const TerrainTrees::Record *near = standingTree(g.rig, 60.0f);
+	REQUIRE(near);
+	const Coord3D at = near->position;
+	Object *troll = g.rig.make("MordorMountainTroll", at.x - 60.0f, at.y);
+	Object *second = g.rig.make("MordorMountainTroll", at.x - 60.0f, at.y + 50.0f);
+	Object *other = g.rig.make("MordorMountainTroll", at.x - 60.0f, at.y - 50.0f); // not selected
+	REQUIRE(troll);
+	REQUIRE(second);
+	REQUIRE(other);
+	g.step(20);
+	const auto select = [&](const std::vector<const Object *> &units) {
+		g.hud->input().ui().deselectAll(true); // before the group: it sends a message of its own
+		ClientMessage &group = g.hud->input().stream().append(MSG_CREATE_SELECTED_GROUP_NO_SOUND);
+		group.appendBoolean(true);
+		for (const Object *o : units)
+		{
+			g.hud->input().ui().selectObject(o->getID());
+			group.appendObjectID(o->getID());
+		}
+	};
+	select({ troll, second });
+	g.step(2);
+	const auto button = [&](const char *name) {
+		for (const ControlBarButton &b : g.visible())
+		{
+			if (b.button->m_name == name)
+			{
+				return b;
+			}
+		}
+		FAIL("no button " << name);
+		return ControlBarButton();
+	};
+	const char *const tree = "Command_SpecialAbilityTrollFindTree";
+	CHECK(button(tree).state == ButtonState::Restricted); // the rock
+	CHECK_FALSE(g.press(button(tree)));
+	REQUIRE(g.press(button("Command_ToggleMountainTrollRockThrow")));
+	g.step(3);
+	CHECK(button(tree).state == ButtonState::Enabled);
+	REQUIRE(g.press(button(tree)));
+	const auto scans = [](const Object *o) {
+		unsigned long long n = 0;
+		for (const auto &m : o->modules())
+		{
+			const AutoPickUpUpdate *a = dynamic_cast<const AutoPickUpUpdate *>(m.get());
+			n += a ? a->scans() : 0;
+		}
+		return n;
+	};
+	g.step(3);
+	CHECK(scans(troll) == 1);
+	CHECK(scans(second) == 1);
+	CHECK(scans(other) == 0);
+	int frames = 0;
+	while (troll->getContain()->getContainCount() + second->getContain()->getContainCount() == 0 && frames < 200) // both went for the same tree
+	{
+		g.step(1);
+		++frames;
+	}
+	Object *holder = troll->getContain()->getContainCount() ? troll : second;
+	REQUIRE(holder->getContain()->getContainCount() == 1);
+	CHECK(other->getContain()->getContainCount() == 0);
+	select({ holder });
+	g.step(2);
+	CHECK(button(tree).state == ButtonState::Restricted); // it holds one
 }

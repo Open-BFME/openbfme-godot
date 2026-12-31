@@ -54,6 +54,8 @@
 #include <string>
 #include <vector>
 
+class CommandButton;
+class GameLogicDispatch;
 class ModuleFactory;
 class Object;
 class SpecialPowerModuleInterface;
@@ -114,6 +116,11 @@ public:
 
 	// RW 0x68C8DE: every AutoPickUpUpdate of `obj` whose RunFromButtonNumber is `number` is woken
 	static void wakeAutoPickUp(Object &obj, int number);
+	// the number of a WAKE_AUTO_PICKUP button (RW 0x697397 .. 0x6973C1, the client's RW 0x941308 .. 0x94132E): 1 for OPTION_ONE (0x2000), 2 for
+	// OPTION_TWO (0x4000), 3 for OPTION_THREE (0x8000), else 0
+	static int buttonNumber(const CommandButton &button);
+	// MSG_WAKE_AUTO_PICKUP { int number }: every object of the player's selection (RW 0x77B51F -> 0x76FB3F / BFME2 0x7790B4 -> 0x76DDCD)
+	static void registerHandlers(GameLogicDispatch &dispatch);
 
 	static void registerModule(ModuleFactory &modules);
 	static std::vector<std::string> stopLines();

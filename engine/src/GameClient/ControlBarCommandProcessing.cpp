@@ -8,6 +8,7 @@
 #include "GameLogic/Module/StancesBehavior.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Module/CastleModules.h"
+#include "GameLogic/Module/AutoPickUpUpdate.h"
 #include "GameLogic/Module/GateModules.h"
 #include "Common/SpecialPower.h"
 #include "Common/Upgrade.h"
@@ -222,6 +223,10 @@ bool ControlBar::pressButton(int slot, bool inPalantir, bool shift)
 			m.appendObjectID(m_source);
 			return true;
 		}
+		case GUI_COMMAND_WAKE_AUTO_PICKUP:
+			// RW 0x9412F8 / BFME2 0x93A928: MSG_WAKE_AUTO_PICKUP with the button's number only; the logic takes the player's selection
+			m_ctx.stream.append(MSG_WAKE_AUTO_PICKUP).appendInteger(AutoPickUpUpdate::buttonNumber(b));
+			return true;
 		case GUI_COMMAND_START_SELF_REPAIR:
 			// RotWK RW 0x940AF0 -> 0x941A70: the message carries no arguments.
 			m_ctx.stream.append(MSG_START_SELF_REPAIR);

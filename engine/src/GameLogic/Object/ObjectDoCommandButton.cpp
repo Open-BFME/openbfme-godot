@@ -389,13 +389,9 @@ void Object::doCommandButton(const CommandButton *button, CommandSourceType cmdS
 		unported(*this, b, "doCommandButton", "the control bar's build index at button + 0xC0, RW 0x6973CB");
 		return;
 	case GUI_COMMAND_WAKE_AUTO_PICKUP:
-	{
-		// lane MODCOMPAT-MOD1: RW 0x697397 .. 0x6973C1: the number is 1 for OPTION_ONE (0x2000), 2 for OPTION_TWO (0x4000), 3 for OPTION_THREE (0x8000),
-		// else 0 (EBX, zeroed at RW 0x696FE0); RW 0x68C8DE wakes the AutoPickUpUpdates of that number
-		const int number = (b.m_options & 0x2000u) ? 1 : (b.m_options & 0x4000u) ? 2 : (b.m_options & 0x8000u) ? 3 : 0;
-		AutoPickUpUpdate::wakeAutoPickUp(*this, number);
+		// lane MODCOMPAT-MOD1: RW 0x697397 .. 0x6973C1: RW 0x68C8DE wakes the AutoPickUpUpdates of the button's number
+		AutoPickUpUpdate::wakeAutoPickUp(*this, AutoPickUpUpdate::buttonNumber(b));
 		return;
-	}
 	case GUI_COMMAND_START_SELF_REPAIR:
 	case GUI_COMMAND_START_NEIGHBORHOOD_REPAIR:
 	case GUI_COMMAND_CANCEL_NEIGHBORHOOD:
