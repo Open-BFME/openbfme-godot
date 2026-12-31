@@ -458,7 +458,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 							}
 						}
 						// Local attachments may live on a second draw module.
-						if (!localCast && hasModel) break;
+						if (!localCast && !justBuilt && hasModel) break;
 					}
 				};
 				for (const auto &module : o->modules())
@@ -480,8 +480,8 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 						return science.hasScience(st) || science.isCapableOfPurchasingScience(st);
 					})) continue;
 					const auto &list = ocl ? ocl->data()->m_ocl : land ? land->data()->m_taintOCL : wood->data()->m_elvenWoodOCL;
-					if (!list.empty()) visitCreatedObjects(list, [&](const std::string &name, bool) {
-						if (const auto *thing = m_world->things().findTemplate(name)) prepare(*thing->getFinalOverride(), false, false);
+					if (!list.empty()) visitCreatedObjects(list, [&](const std::string &name, bool built) {
+						if (const auto *thing = m_world->things().findTemplate(name)) prepare(*thing->getFinalOverride(), built, false);
 					});
 				}
 				if (bar)

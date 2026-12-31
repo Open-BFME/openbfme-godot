@@ -9,6 +9,22 @@
 
 #include <set>
 
+TEST_CASE("Particle prewarm visits every collision and lifetime event in order")
+{
+	using namespace FXParticleSystem;
+	ParticleSystemTemplate particle("TestProjectile");
+	auto collision = std::make_shared<TerrainCollisionModuleData>();
+	collision->m_eventFX = "Impact";
+	particle.setModule(MODULE_CATEGORY_EVENT, collision);
+	particle.setModule(MODULE_CATEGORY_EVENT, std::make_shared<LifeEventModuleData>());
+	auto lifetime = std::make_shared<LifeEventModuleData>();
+	lifetime->m_eventFX = "Expire";
+	particle.setModule(MODULE_CATEGORY_EVENT, lifetime);
+	std::vector<std::string> visited;
+	visitParticleEventFX(particle, [&](const std::string &effect) { visited.push_back(effect); });
+	CHECK(visited == std::vector<std::string>{ "Impact", "Expire" });
+}
+
 TEST_CASE("Summon prewarm visits drawable and decal resources without playing the spell")
 {
 	if (!hudtest::haveWorld("summon effect resources")) return;

@@ -1015,8 +1015,7 @@ void FXPlayer::prepare_list(const std::string &name, bool followEvents)
 			// One collision/lifetime event hop. Do not recurse through cycles in mod data.
 			if (!followEvents) continue;
 			const auto *t = m_playback->particleTemplates().findTemplate(particle->m_name);
-			const auto *event = t ? static_cast<const FXParticleSystem::EventModuleData *>(t->module(MODULE_CATEGORY_EVENT)) : nullptr;
-			if (event && !event->m_eventFX.empty()) prepare_list(event->m_eventFX, false);
+			if (t) visitParticleEventFX(*t, [&](const std::string &effect) { prepare_list(effect, false); });
 		}
 		else if (dynamic_cast<const TerrainScorchFXNugget *>(entry.get()))
 		{

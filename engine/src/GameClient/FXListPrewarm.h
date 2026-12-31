@@ -4,6 +4,18 @@
 #include "GameClient/FXList.h"
 #include "GameClient/ParticleRenderObject.h"
 
+// Event is a multi-slot category. Visit every authored event in order;
+// a caller preparing the referenced list stops after that one hop.
+template <class Visit>
+void visitParticleEventFX(const FXParticleSystem::ParticleSystemTemplate &particle, const Visit &visit)
+{
+	for (const auto &module : particle.events())
+	{
+		const auto *event = static_cast<const FXParticleSystem::EventModuleData *>(module.get());
+		if (event && !event->m_eventFX.empty()) visit(event->m_eventFX);
+	}
+}
+
 // Visit only direct references. Loading must not play the list, roll delays
 // or create systems. Ordinary sprite textures are handled by preload_textures.
 template <class Model, class Decal>
