@@ -995,7 +995,6 @@ public:
 	// and a path exists (RW 0x6F5BB0); else steps of 20 from `dest` back toward the unit until a path exists, accepted when at least 20 nearer to `dest` than the unit
 	// (the CastleSiegeStandBackDistance margin when a step met a raised layer), then adjustToPossibleDestination (RW 0x6F3C87)
 	bool meleeBackOff(PathfindObject &obj, const PathfindLocomotorInfo &loco, float weaponRange, Coord3D *dest, bool meleeWeapon = true);
-	// RW 0x745C6C: a goal nothing approaches steps back toward the unit, 20 at a time, to the first point with a path (RW 0x6F5BB0), then by
 	// lane PLAY-4: RW 0x6FB754 (Pathfinder::CanApproachToTarget, BFME2 decomp pathfinder.cpp, tier B): along the 8 lines from `target` to the points max(150,
 	// weaponRange) away (RW 0xC041F8; i, j in -1 .. 1, not both 0; both ends to cells with centring 1, RW 0x6FA9EF -> 0x6E8CE6), the cells (Bresenham RW 0x6F807D)
 	// go to the callback RW 0x6F61BD. Its record (RW 0x6EAF14): + 0x1C found, + 0x1D `meleeWeapon` (the weapon template's MeleeWeapon, + 0x125 via RW 0x441B59),
