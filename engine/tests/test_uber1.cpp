@@ -198,6 +198,7 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // pin: units that go around each other together with main at 29e4c909 (all of the above). Re-measured with OPENBFME_UBER1_REGEN=1.
 // pin: Enhanced battalion movement changes formation strides and blocked-member state during deployment, before frame 0.
 // Measured on Windows MSVC with #717 at d9949ab3 and the rebased route search. All 40 frames agree with 1, 4, 16 and 4 workers.
+// pin: Combined Enhanced battalion movement and main 4f046256 (#929 geometry). Measured 40 frames on MSVC with 1, 4, 16 and 4 workers.
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {

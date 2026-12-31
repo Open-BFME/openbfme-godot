@@ -347,14 +347,18 @@ TEST_CASE("siege1 gate: an orc horde and a ram attacking Helm's Deep's CLOSED ma
 	CHECK(r.gateContacts == 0);
 	CHECK(r.gatePushOuts == 0);
 	// pin: #712 (as above): the orcs' first hit 41 -> 29
-	CHECK(r.firstHit == 29);
+	// pin: accuracy/simmath-terrain-geometry (the closest-enemy search measures to the target's 2D bounding circle: type 1 of RW 0xDBDAF8 / BFME2 0xDD7EC0, pushed at
+	// RW 0x700A9B / BFME2 0x6FF43F; the defenders' fights and the random stream move; with that one caller switched back all four old values hold): 29 -> 37
+	CHECK(r.firstHit == 37);
 	CHECK(r.deathFrame == -1); // the orcs do not break it in 600 frames
 	// pin: #712 (as above): 3552 -> 3548
-	CHECK(r.healthAfter == 3548.0f);
+	// pin: accuracy/simmath-terrain-geometry (as above): 3548 -> 3550
+	CHECK(r.healthAfter == 3550.0f);
 	const GateRun ram = pinnedRun(*s, kHelmsDeep, "Main Gate", "IsengardBatteringRam", 250.0f, 600, true);
 	REQUIRE(ram.ordered);
 	CHECK(ram.gateContacts == 0);
 	CHECK(ram.gatePushOuts == 3);
-	CHECK(ram.firstHit == 57);
-	CHECK(ram.deathFrame == 123);
+	// pin: accuracy/simmath-terrain-geometry (as above): the ram's first hit 57 -> 53, the gate's death 123 -> 119
+	CHECK(ram.firstHit == 53);
+	CHECK(ram.deathFrame == 119);
 }

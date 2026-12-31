@@ -36,8 +36,7 @@
 //     RW 1 RW 0xA3AE50 (sqrt(dx^2 + dy^2) - bounding circle radius), squared and negated when negative; RW 2 RW 0xA3A7D0 dx^2 + dy^2 + dz^2; RW 3 RW 0xA3AEB0 the
 //     same in 3D with the bounding sphere radius (GeometryInfo + 0x14) and dz + the geometry's centre height (GeometryInfo + 0x20, RW 0xB4E370); RW 4 RW 0xA3C7D0 a
 //     geometry overlap test (RW 0xAD2CE0 against a sphere of the query radius: 0 or a huge value). A type outside 0 .. 4 is 0 (RW 0xA3C50F .. 0xA3C52F). The enum
-//     below keeps ZH's numbering, which swaps RW's 1 and 2: a caller that starts from an RW mode must map by meaning (lane PORT-37, RW 0x90DF44 moves mode 1,
-//     the 2D bounding circle, which is FROM_BOUNDINGSPHERE_2D here).
+//     below has RW's numbers, which swap ZH's 1 and 2: read the type a call pushes, not the ZH donor's name.
 //   * Sorting (RW 0xA3A750): 1 near to far (RW 0xA3A6B0), 2 far to near (RW 0xA3A700), anything else none. Both are the STLport introsort of (object, distance)
 //     pairs on the float distance: median of three, Hoare partition, heap sort past 2 * floor(log2(n)) levels, a final insertion sort of runs of 16. It is not stable:
 //     equal distances come out in the order the algorithm leaves them, which this port reproduces step by step.
@@ -74,8 +73,8 @@ class ThingTemplate;
 enum DistanceCalculationType
 {
 	FROM_CENTER_2D = 0,
-	FROM_CENTER_3D = 1,
-	FROM_BOUNDINGSPHERE_2D = 2,
+	FROM_BOUNDINGSPHERE_2D = 1, // RW's numbers (the index into table RW 0xDBDAF8), not ZH's: 1 is the 2D bounding circle, 2 the 3D centre distance
+	FROM_CENTER_3D = 2,
 	FROM_BOUNDINGSPHERE_3D = 3,
 	FROM_GEOMETRY_OVERLAP = 4
 };

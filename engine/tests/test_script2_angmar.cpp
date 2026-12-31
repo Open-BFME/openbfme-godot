@@ -202,9 +202,11 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// pin: Enhanced formation steering and melee approaches change who reaches the undefended citadels.
 		// With #717 member movement restored in isolation, neither ranged unit landed a hit and riders landed 605.
 		// With the new movement both ranged units contribute and the last sling takes the remaining 195.
-		const std::map<std::string, int> expected = { { "AngmarDarkDunedain dealt 20 taken 20", 28 }, { "AngmarDarkRanger dealt 5 taken 5", 45 },
-			{ "AngmarThrallMasterWolfBanner dealt 2 taken 2", 40 }, { "AngmarTrollSling dealt 1350 taken 1350", 5 },
-			{ "AngmarTrollSling dealt 1350 taken 195", 1 }, { "AngmarTrollSling dealt 50 taken 50", 6 }, { "AngmarWolfRider dealt 5 taken 5", 482 } };
+		// pin: Merging main 4f046256 (#929 geometry) with Enhanced battalion movement changes the counterattack:
+		// Dunedain 28 -> 29, Rangers 45 -> 36, full and light sling hits 5 -> 4 and 6 -> 5. Defeat at frame 2769 on MSVC.
+		const std::map<std::string, int> expected = { { "AngmarDarkDunedain dealt 20 taken 20", 29 }, { "AngmarDarkRanger dealt 5 taken 5", 36 },
+			{ "AngmarThrallMasterWolfBanner dealt 2 taken 2", 40 }, { "AngmarTrollSling dealt 1350 taken 1350", 4 },
+			{ "AngmarTrollSling dealt 1350 taken 195", 1 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 482 } };
 		CHECK(kinds == expected);
 	};
 	if (!saved)

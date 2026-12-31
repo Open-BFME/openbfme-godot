@@ -33,6 +33,7 @@
 #include "GameLogic/ConstructionSite.h"
 #include "Common/Team.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/LengthEstimate.h"
 #include "GameLogic/ObjectFilter.h"
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -164,15 +165,6 @@ float normalizeAngle(float a)
 		a = SimMath::subf32(a, twoPi);
 	}
 	return a;
-}
-
-// Coord3D::GetLengthEstimate, RW 0x4035AC: |the larger of x, y| + 0.25 * |the smaller| (0.25 at RW 0xBD1904), then the same with that result and |z|;
-// every step is stored as a float32, the x87 runs at 24-bit precision (the copies in AmbientAIUpdate.cpp and AISpecialPowerDecisions.cpp read the same body)
-float lengthEstimate3D(float x, float y, float z)
-{
-	const auto absf = [](float a) { return a < 0.0f ? SimMath::subf32(0.0f, a) : a; };
-	const auto estimate = [](float a, float b) { return a > b ? SimMath::addf32(a, SimMath::mulf32(b, 0.25f)) : SimMath::addf32(b, SimMath::mulf32(a, 0.25f)); };
-	return estimate(estimate(absf(x), absf(y)), absf(z));
 }
 
 bool templateKindOf(GameLogic &logic, const ThingTemplate &tt, const char *name)
