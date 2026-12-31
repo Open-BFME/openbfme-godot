@@ -37,6 +37,9 @@ inline std::string suffix(const std::string &model)
 	return model.empty() ? std::string() : "|lighting=" + model;
 }
 
+// RotWK and BFME2 NormalMapped.fx only. BFME1's classic vertex materials
+// have no ShaderMaterials to pair and keep their authored lighting in
+// Enhanced as well as Original. Never substitute an unrelated material.
 inline bool matches(const MeshShaderMaterialDef &piece, const MeshShaderMaterialDef &finished)
 {
 	if (AsciiStringUtil::compareNoCase(piece.TypeName, "NormalMapped.fx") != 0

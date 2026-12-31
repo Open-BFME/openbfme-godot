@@ -22,6 +22,7 @@
 #include "Common/PlayerTemplate.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/CameraSettings.h"
+#include "GameClient/ConstructionLighting.h"
 #include "GameClient/LiveFX.h"
 #include "GameClient/ControlBarCommands.h"
 #include "GameClient/MapUtil.h"
@@ -102,8 +103,9 @@ double nowMs()
 
 template <typename ModelCache>
 bool warmVariant(W3DInstancer &dyn, const std::string &model, const std::vector<TextureSwap> &swaps,
-	const HouseColorParams &color, ModelCache &models)
+	const HouseColorParams &color, ModelCache &models, const std::string &lighting = {})
 {
+	if (!lighting.empty()) dyn.Set_Build_Lighting(lighting);
 	if (!swaps.empty())
 	{
 		dyn.Set_Build_Texture_Swaps(swaps); // taken by the add below (stop S-5015)
@@ -126,12 +128,12 @@ bool warmVariant(W3DInstancer &dyn, const std::string &model, const std::vector<
 	{
 		if (color.kind > 0)
 		{
-			models[animatedColoredKey(model, swaps, color)] = id;
-			models[staticColoredKey(model, swaps, color)] = id;
+			models[animatedColoredKey(model, swaps, color) + ConstructionLighting::suffix(lighting)] = id;
+			models[staticColoredKey(model, swaps, color) + ConstructionLighting::suffix(lighting)] = id;
 		}
 		else
 		{
-			models[model + W3DInstancer::Texture_Swap_Suffix(swaps)] = id;
+			models[model + W3DInstancer::Texture_Swap_Suffix(swaps) + ConstructionLighting::suffix(lighting)] = id;
 		}
 		return true;
 	}
@@ -312,13 +314,13 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 		return (rubble >= 0 && state.conditions.test(rubble)) || (die >= 0 && state.conditions.test(die)) || (death >= 0 && state.conditions.test(death))
 			|| (postCollapse >= 0 && state.conditions.test(postCollapse)) || (constructing >= 0 && state.conditions.test(constructing));
 	};
-	auto addRemaining = [&](const std::string &name, const std::vector<TextureSwap> &swaps) {
+	auto addRemaining = [&](const std::string &name, const std::vector<TextureSwap> &swaps, const std::string &lighting = {}) {
 		if (!name.empty() && AsciiStringUtil::compareNoCase(name, "None") != 0)
 		{
 			const std::string model = AsciiStringUtil::lowered(name);
 			auto push = [&](const HouseColorParams &color) {
-				const PrewarmJob job{ model, swaps, color };
-				if (remainingSeen.insert(prewarmJobKey(job.model, job.swaps, job.color)).second)
+				const PrewarmJob job{ model, swaps, color, lighting };
+				if (remainingSeen.insert(prewarmJobKey(job.model, job.swaps, job.color) + ConstructionLighting::suffix(lighting)).second)
 				{
 					remaining.push_back(job);
 				}
@@ -381,8 +383,24 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 			{
 				for (const ModelConditionInfo &state : draw->m_conditionStates)
 				{
+					const std::string lighting = current_profile() == SimulationProfile::Uber
+						? ConstructionLighting::settledModel(*draw, &state) : std::string();
 					for (const std::string &name : state.modelNames)
 					{
+						if (!lighting.empty())
+						{
+							// The live JUST_BUILT path uses a distinct suffix, including
+							// when the animation shares a mesh with another condition.
+							if (essential || (opening && loadsEarly(state)))
+							{
+								const auto key = AsciiStringUtil::lowered(name);
+								addWarm(key, state.textures, false);
+								if (!m_dynamicModels.count(prewarmJobKey(key, state.textures, localColor) + ConstructionLighting::suffix(lighting)))
+									warmVariant(dyn, key, state.textures, localColor, m_dynamicModels, lighting);
+							}
+							addRemaining(name, state.textures, lighting);
+							continue;
+						}
 						if (!state.conditions.any())
 						{
 							addGhost(name);
@@ -621,7 +639,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	for (const PrewarmJob &job : remaining)
 	{
 		if (m_prewarmQueue.size() >= waveLimit) break;
-		if (!m_dynamicModels.count(prewarmJobKey(job.model, job.swaps, job.color)))
+		if (!m_dynamicModels.count(prewarmJobKey(job.model, job.swaps, job.color) + ConstructionLighting::suffix(job.lighting)))
 		{
 			m_prewarmQueue.push_back(job);
 		}
@@ -633,7 +651,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 		prewarm::mayWarmExtra(timing::elapsedMs(extraStart), m_prewarmCursor, m_netStarted))
 	{
 		const auto &job = m_prewarmQueue[m_prewarmCursor++];
-		if (warmVariant(dyn, job.model, job.swaps, job.color, m_dynamicModels)) ++m_prewarmBuilt;
+		if (warmVariant(dyn, job.model, job.swaps, job.color, m_dynamicModels, job.lighting)) ++m_prewarmBuilt;
 		else ++m_prewarmFailed;
 	}
 	timings["extra_models"] = (int64_t)m_prewarmCursor;
@@ -740,13 +758,13 @@ void GameWorld::prewarm_wave_tick()
 		return;
 	}
 	const PrewarmJob job = m_prewarmQueue[m_prewarmCursor++];
-	if (m_dynamicModels.count(prewarmJobKey(job.model, job.swaps, job.color)))
+	if (m_dynamicModels.count(prewarmJobKey(job.model, job.swaps, job.color) + ConstructionLighting::suffix(job.lighting)))
 	{
 		m_prewarmNextMs = now + 100.0;
 		return;
 	}
 	const double t0 = nowMs();
-	if (warmVariant(*dyn, job.model, job.swaps, job.color, m_dynamicModels)) ++m_prewarmBuilt;
+	if (warmVariant(*dyn, job.model, job.swaps, job.color, m_dynamicModels, job.lighting)) ++m_prewarmBuilt;
 	else ++m_prewarmFailed;
 	const double builtMs = timing::elapsedMs(t0);
 	// Leave longer gaps after an expensive upload, even while paused.
