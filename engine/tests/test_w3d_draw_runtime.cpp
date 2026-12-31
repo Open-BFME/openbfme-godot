@@ -237,8 +237,9 @@ std::string oneAnim(const char *mode, const char *extra = "")
 
 TEST_CASE("draw runtime: sustained acceleration hands a completed start to the moving loop")
 {
-	Rig r({ { "ABUNIT_ACCL", 31 }, { "ABUNIT_RUN", 31 } }, std::string(kDefaultState) +
+	Rig r({ { "ABUNIT_ACCL", 31 }, { "ABUNIT_TURN", 31 }, { "ABUNIT_RUN", 31 } }, std::string(kDefaultState) +
 		"AnimationState = MOVING ACCELERATE\n" + anim("ABUNIT_ACCL", "ONCE") + "End\n"
+		"AnimationState = MOVING TURN_LEFT\n" + anim("ABUNIT_TURN", "LOOP") + "End\n"
 		"AnimationState = MOVING\n" + anim("ABUNIT_RUN", "LOOP") + "End\nEnd\n");
 	r.start();
 	const auto start = flagsOf({ "MOVING", "ACCELERATE" });
@@ -251,6 +252,12 @@ TEST_CASE("draw runtime: sustained acceleration hands a completed start to the m
 	r.draw->advance(200.0); // complete the default five-frame blend
 	CHECK(r.draw->frame().tracks[0].clipName == "abunit_skl.ABUNIT_RUN");
 	r.draw->setModelConditionFlags(flagsOf({ "MOVING", "ACCELERATE", "TRANSPORT_MOVING" }));
+	CHECK(r.draw->frame().tracks[0].clipName == "abunit_skl.ABUNIT_RUN");
+	r.draw->setModelConditionFlags(flagsOf({ "MOVING", "ACCELERATE", "TURN_LEFT" }));
+	r.draw->advance(200.0);
+	CHECK(r.draw->frame().tracks[0].clipName == "abunit_skl.ABUNIT_TURN");
+	r.draw->setModelConditionFlags(start);
+	r.draw->advance(200.0);
 	CHECK(r.draw->frame().tracks[0].clipName == "abunit_skl.ABUNIT_RUN");
 	r.draw->setModelConditionFlags(flagsOf({ "MOVING" }));
 	r.draw->setModelConditionFlags(start);

@@ -164,12 +164,14 @@ static const AnimationStateInfo *cruisingState(const W3DModelDrawModuleData &dat
 void W3DScriptedModelDraw::setModelConditionFlags(const ModelConditionFlags &flags)
 {
 	static const int accel = ModelCondition::indexOf("ACCELERATE");
-	const bool sustained = m_pendingFlags.test(accel) && flags.test(accel);
+	if (!flags.test(accel)) m_accelerationFinished = false;
 	m_pendingFlags = flags; // RW 0x4BF420: rep movsd 0x13 into +0x17C, every time
 	const ModelConditionInfo *modelInfo = m_data.findBestInfo(flags);
 	const AnimationStateInfo *next = m_data.findBestAnimationState(flags);
-	if (sustained && m_curAnimState && cruisingState(m_data, next, flags) == m_curAnimState)
-		next = m_curAnimState;
+	if (m_accelerationFinished && !m_pending)
+	{
+		if (const auto *run = cruisingState(m_data, next, flags)) next = run;
+	}
 	// RW 0x4BF442-0x4BF467: when a state is pending and the flags ask for that very state, the current state (the transition being
 	// played) stays; any other request clears the pending state and takes over at once.
 	if (m_pending && m_curAnimState && next == m_pendingTarget)
@@ -1189,6 +1191,7 @@ void W3DScriptedModelDraw::advance(double elapsedMsD)
 			{
 				if (const auto *run = cruisingState(m_data, state, m_pendingFlags))
 				{
+					m_accelerationFinished = true;
 					select(run, false);
 					syncSpeedToMovement();
 					return;

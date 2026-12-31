@@ -379,6 +379,7 @@ private:
 	W3DDrawScriptHost *m_scripts;
 	Options m_options;
 
+	bool m_accelerationFinished = false; // A completed start stays consumed through changes of gait.
 	ModelConditionFlags m_pendingFlags;     // RW +0x17C
 	const ModelConditionInfo *m_curModelInfo = nullptr; // RW +0x14
 	const AnimationStateInfo *m_curAnimState = nullptr; // RW +0x18
