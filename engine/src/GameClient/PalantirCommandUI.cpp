@@ -399,7 +399,7 @@ RankInfo rankInfoFor(const HudContext &ctx, ObjectID contextObject, const std::v
 			}
 			continue;
 		}
-		if (!(r == info))
+		if (!r.matchesSelection(info))
 		{
 			info.type = 2;
 			break;

@@ -27,6 +27,7 @@
 
 #include "GameClient/HudContext.h"
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -56,7 +57,13 @@ struct RankInfo
 	int type = 2;
 	int rank = 0;
 	float progress = 0.0f;
-	bool operator==(const RankInfo &o) const { return type == o.type && rank == o.rank && progress == o.progress; }
+	// RW 0x93067D -> 0x92F5D5, BFME2 0x929C1D -> 0x928B37. Compare
+	// each item to the first. The strict bound is a float in both games
+	// (RW 0xBD83D4, BFME2 0xBC2424), for ranks and timers alike.
+	bool matchesSelection(const RankInfo &o) const
+	{
+		return type == o.type && rank == o.rank && std::fabs(progress - o.progress) < 0.1f;
+	}
 };
 RankInfo rankInfo(const HudContext &ctx, const Object &obj);
 // lane UI-4: RW 0x9D2437 on its own (the hero bar's rank and rank bar, InGameHeroSelect): false when the object has no rank; `progress` -1 at the last level
