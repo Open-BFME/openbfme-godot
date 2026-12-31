@@ -4,6 +4,7 @@
 #include "GameClient/BlobShadow.h"
 #include "GameClient/DecalShadowFades.h"
 #include "GameClient/DrawablePick.h"
+#include "GameLogic/Locomotor.h"
 
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/SelectionDecals.h"
@@ -115,6 +116,15 @@ bool resolve(const ThingTemplate *object, const W3DModelDrawModuleData *module, 
 bool belowMaxHeight(const Spec &spec, float objectZ, float groundZ)
 {
 	return objectZ - groundZ < spec.maxHeight;
+}
+
+bool belowFlightDecalHeight(const Spec &spec, float objectZ, float groundZ, const LocomotorTemplate *flight)
+{
+	// Presentation inference: stationary air-only swarms can retain the
+	// ground spawn Z. Both flight heights must clear the projection limit.
+	if (flight && flight->m_surfaces == LOCOMOTORSURFACE_AIR && flight->m_zAxisBehavior == Z_SURFACE_RELATIVE_HEIGHT
+		&& flight->m_preferredHeight >= spec.maxHeight && flight->m_preferredAttackHeight >= spec.maxHeight) return false;
+	return belowMaxHeight(spec, objectZ, groundZ);
 }
 
 bool modelExtent(const RenderObjPrototype *model, float &extentX, float &extentY)
