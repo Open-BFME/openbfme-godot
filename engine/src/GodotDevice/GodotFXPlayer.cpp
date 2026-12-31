@@ -961,7 +961,7 @@ Ref<Shader> FXPlayer::heatShader()
 {
 	return shaderFor("heat", R"(
 shader_type spatial;
-render_mode blend_mix, unshaded, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+render_mode blend_mix, unshaded, depth_draw_never, cull_disabled, skip_vertex_transform, shadows_disabled, fog_disabled;
 uniform sampler2D scene : hint_screen_texture, repeat_disable, filter_linear;
 varying flat vec2 displacement;
 void vertex() {
@@ -970,7 +970,8 @@ void vertex() {
 	vec2 half_extent = abs(vec2(PROJECTION_MATRIX[0][0], PROJECTION_MATRIX[1][1])
 		* size * 0.25 / max((PROJECTION_MATRIX * centre).w, 0.00001));
 	displacement = 2.0 * half_extent * INSTANCE_CUSTOM.y;
-	POSITION = PROJECTION_MATRIX * (centre + vec4(VERTEX.xy * size, 0.0, 0.0));
+	// Match the sprite pass: give Godot the scaled view-space billboard for projection and interpolation.
+	VERTEX = centre.xyz + vec3(VERTEX.xy * size, 0.0);
 }
 void fragment() {
 	vec2 edge = abs(UV * 2.0 - 1.0);
