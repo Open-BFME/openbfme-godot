@@ -42,7 +42,7 @@
 //     0x93, 0x97 yes; 0x39, 0x44, 0x45, 0x90 the target is not AIRBORNE_TARGET (Object + 0x94 bit 6); 0x82 an ENEMY, or an ALLY / NEUTRAL that
 //     is DEPLOYED_MINE (template + 0x11D bit 4); 0x27 / 0x28 the grab test (RW 0x82DB6A .. 0x82DC80, lane MODCOMPAT-MOD1: see grabObjectTest; its
 //     fake tree branch RW 0x82DB01 is S-7140); 0x1D the capture test RW 0x82D0A1, 0x33 RW 0x82D780 with a mobile target that has an AI, 0x8A a
-//     STRUCTURE's RW 0x82D7F2 (canRepairObject): not ported (S-7140, answer no, counted per type); any other type no.
+//     STRUCTURE's RW 0x82D7F2 (canRepairObject); 0x1D and 0x33 are not ported (S-7140, answer no, counted per type); any other type no.
 // Each of the object form's type tests this file does not port answers no, counted and reported as stop S-7140 (stopLines()). TheTerrainLogic vslot 0x54 is the third bit plane
 // of the map (WorldHeightMap + 0x74, PathfindTerrain::thirdPlane).
 
@@ -72,6 +72,10 @@ bool canUseCommandButtonAtObject(Object &obj, const CommandButton &button, Objec
 bool canDoSpecialPowerAtLocation(Object &obj, const Coord3D &loc, const SpecialPowerTemplate *power, unsigned options);
 // RW 0x82D5DA(obj, power, 0, options, 0)
 bool canDoSpecialPower(Object &obj, const SpecialPowerTemplate *power);
+// the template's KeepSelectableWhenDead (+ 0x642): destroyed, the object stays as a ruin that can be selected and repaired
+bool keepsSelectableWhenDead(const Object &o);
+// RW 0x82D7F2 / BFME2 0x81CE99 (the same but for offsets): `repairer` (a builder or a battalion of workers) may repair `structure`
+bool canRepairObject(const Object &repairer, const Object &structure, CommandSourceType source);
 // RW 0x82D925 (see above); `unported` (when given) is set when the answer no came from a per-type test this file does not port (S-7140).
 // `displayRead`: the client's question (the cursor of a targeting button, evaluated on every hover): the readiness is read without inserting a
 // SharedSyncedTimer power's absent shared timer entry (SpecialPowerModuleInterface::getPercentReadyForDisplay), so asking changes no game state.

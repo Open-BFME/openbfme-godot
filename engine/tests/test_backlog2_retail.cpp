@@ -364,9 +364,11 @@ TEST_CASE("BACKLOG2 S-950: the foundation's creation interface clears the pad an
 	// lane PATH-REBUILD (RW 0x767B0E, with the arc's segment count at x87 precision control 24 (RW 0x765E00; measured twice on the lane's tree)): the same 22 frames to the same cell
 	// pin: accuracy/game-start: retail game-start draws (RW 0x605E03 / 0x73173A / 0x631392) and WallHubTemplate map objects (RW 0x70EF74) shift the random exit
 	// spot before pad creation: Boromir walks 14 frames (was 22) and stops at (1143119872u, 1166701568u).
-	CHECK(walked == 14);
-	CHECK(bitsOf(boromir->getPosition()->x) == 1143119872u);
-	CHECK(bitsOf(boromir->getPosition()->y) == 1166701568u);
+	// pin: ActionManager::canRepairObject (RW 0x82D7F2): the worker of a MenArrowTowerExpansion at full health takes no repair order in frame 2, so the random
+	// draws before the pad's differ: Boromir walks 18 frames (was 14) and stops at (1142300672u, 1166947328u).
+	CHECK(walked == 18);
+	CHECK(bitsOf(boromir->getPosition()->x) == 1142300672u);
+	CHECK(bitsOf(boromir->getPosition()->y) == 1166947328u);
 	logic.random().enableCallLog(false);
 }
 

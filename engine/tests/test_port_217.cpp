@@ -269,13 +269,15 @@ TEST_CASE("PORT-217 an immobile structure as the target is faced too: the turn d
 	Port217World w;
 	Object *porter = w.porter(600.0f, 600.0f, 0.0f);
 	Object *building = w.site("P217Building", 600.0f, 900.0f); // due north: a quarter turn off the builder's facing
+	// one point of damage: an undamaged structure is refused (RW 0x82D7F2)
+	dynamic_cast<ActiveBody *>(building->getBodyModule())->internalChangeHealth(-1.0f);
 	DozerAIUpdate *d = w.dozer(porter);
 	REQUIRE(d->repair(*building));
 	REQUIRE(w.until(200, [&] { return d->getBuildSubTask() == DozerAIUpdate::DOZER_FACING_BUILD; }));
 	w.frames(1);
 	// state 36 turns the builder in place: the locomotor goal angle, not a move (RW 0x75638B)
 	CHECK(w.until(200, [&] { return w.angleTo(*porter, *building) < kFacedEnough; })); // tolerance: the retail turn threshold, RW 0xC2A1BC (the state 36 body ends the turn below 0.035 rad), not a measured value
-	// and the turn is what the work waits for: the structure was never damaged, so the repair task ends as soon as it reaches
+	// and the turn is what the work waits for: the structure lacks one point of health, so the repair task ends right after it reaches
 	// sub task 3 (RW 0x88DB8F: the health is full), which means the sub task 3 gate itself was reached
 	CHECK(w.until(60, [&] { return !d->repairing(); }));
 	CHECK(w.angleTo(*porter, *building) < kFacedEnough); // tolerance: the retail turn threshold, RW 0xC2A1BC (the state 36 body ends the turn below 0.035 rad), not a measured value

@@ -20,6 +20,7 @@
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/Construction.h"
 #include "GameLogic/FindPositionAround.h"
+#include "GameLogic/ActionManager.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Locomotor.h"
 #include "GameLogic/Map/TerrainTrees.h"
@@ -136,12 +137,6 @@ bool sameOwnerUnfinished(const Object &dozer, const Object &structure)
 	return !structure.isDestroyed() && structure.isUnderConstruction() && structure.getControllingPlayer() == dozer.getControllingPlayer();
 }
 
-// the stand-in of the ActionManager's canRepairObject (RW 0x82D7F2, not ported: S-1282): the dozer's owner's finished, living structure
-bool canRepair(const Object &dozer, const Object *structure)
-{
-	return structure && !structure->isDestroyed() && !structure->isEffectivelyDead() && !structure->isUnderConstruction() &&
-	       structure->getControllingPlayer() == dozer.getControllingPlayer();
-}
 } // namespace
 
 DozerAIUpdate::DozerAIUpdate(Thing *thing, const ModuleData *data)
@@ -605,10 +600,11 @@ bool DozerAIUpdate::resumeConstruction(Object &structure)
 
 bool DozerAIUpdate::repair(Object &structure)
 {
-	// RW 0x88BD8D: the dozer can repair (slot 0x50) and the ActionManager allows it (RW 0x82D7F2, S-1282), the structure has no other sole healer (RW 0x68B8D3);
+	// RW 0x88BD8D: the dozer can repair (slot 0x50) and the ActionManager allows it (RW 0x82D7F2; its source matters for a script only, and none gives this
+	// order), the structure has no other sole healer (RW 0x68B8D3);
 	// the command path RW 0x88E552 idles a dozer without a current task first
 	Object *self = getObject();
-	if (!canRepair(*self, &structure))
+	if (!ActionManager::canRepairObject(*self, structure, CMD_FROM_PLAYER))
 	{
 		return false;
 	}
@@ -1176,9 +1172,13 @@ UpdateSleepTime DozerAIUpdate::update()
 void DozerAIUpdate::dozerMachineStep()
 {
 	Object *self = getObject();
-	if (m_currentTask == DOZER_TASK_REPAIR && !canRepair(*self, self->logic().findObjectByID(getTaskTarget(DOZER_TASK_REPAIR))))
+	if (m_currentTask == DOZER_TASK_REPAIR)
 	{
-		cancelTaskInternal(DOZER_TASK_REPAIR); // RW 0x88CB6D (the ActionManager's test RW 0x82D7F2: S-1282)
+		const Object *structure = self->logic().findObjectByID(getTaskTarget(DOZER_TASK_REPAIR));
+		if (!structure || !ActionManager::canRepairObject(*self, *structure, lastCommandSource())) // RW 0x88CB64
+		{
+			cancelTaskInternal(DOZER_TASK_REPAIR); // RW 0x88CB73
+		}
 	}
 	// the primary machine (ZH StateMachine::updateStateMachine)
 	const int before = m_primaryState;

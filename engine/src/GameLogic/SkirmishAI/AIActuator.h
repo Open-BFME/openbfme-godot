@@ -93,7 +93,7 @@ public:
 	Result exit(ObjectID rider, ObjectID container);
 	Result capture(const Units &units, ObjectID building);
 	Result deploySiege(const Units &units, ObjectID wall);
-	// workers: finish the player's rising structure, or repair a damaged one
+	// workers: finish the player's rising structure, or repair a damaged one of the player or an ally
 	Result work(const Units &workers, ObjectID structure);
 	Result setStance(const Units &units, int stance); ///< 1 battle, 2 aggressive, 3 hold ground
 
