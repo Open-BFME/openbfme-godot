@@ -140,18 +140,35 @@ AIArsenal::Weapon readWeapon(const WeaponTemplate &w, const UpgradeMaskType &hel
 
 typedef std::vector<const ModifierListTemplate *> Lists;
 
-// `has`: the lists it already has. Each is there once, however many levels name it, and one that replaces its category gives way to one that lasts as long (AttributeModifierPool::add)
-void addBonus(const std::string &name, Lists &has, AIArsenal::Bonus &to)
+// `has`: the lists it already has. Each is there once, however many levels name it. One that replaces its category gives way to one that lasts as long, and drives
+// out those that do not (AttributeModifierPool::add)
+void addList(const std::string &name, Lists &has)
 {
 	const ModifierListTemplate *list = TheAttributeModifierStore ? TheAttributeModifierStore->find(name) : nullptr;
-	if (!list || std::any_of(has.begin(), has.end(), [&](const ModifierListTemplate *l) { return l == list || (list->m_replaceInCategoryIfLongest && l->m_category == list->m_category); }))
+	if (!list)
 	{
 		return;
 	}
-	has.push_back(list);
-	for (size_t i = 0; i < list->m_modifiers.size(); ++i)
+	if (list->m_replaceInCategoryIfLongest)
 	{
-		const ModifierListTemplate::Modifier &m = list->m_modifiers[i];
+		auto lasts = [](const ModifierListTemplate &l) { return l.m_duration != 0 ? l.m_duration : UINT_MAX; };
+		auto rival = [&](const ModifierListTemplate *l) { return l != list && l->m_category == list->m_category; };
+		if (std::any_of(has.begin(), has.end(), [&](const ModifierListTemplate *l) { return rival(l) && lasts(*l) >= lasts(*list); }))
+		{
+			return;
+		}
+		has.erase(std::remove_if(has.begin(), has.end(), rival), has.end());
+	}
+	if (std::find(has.begin(), has.end(), list) == has.end())
+	{
+		has.push_back(list);
+	}
+}
+
+void addBonus(const ModifierListTemplate &list, AIArsenal::Bonus &to)
+{
+	for (const ModifierListTemplate::Modifier &m : list.m_modifiers)
+	{
 		switch (m.type)
 		{
 		case ATTRIBUTE_ARMOR:
@@ -187,7 +204,6 @@ void addBonus(const std::string &name, Lists &has, AIArsenal::Bonus &to)
 // the levels up to `rank` and the modifier upgrades
 AIArsenal::Bonus bonusOf(const ThingTemplate &tt, const UpgradeMaskType &held, int rank)
 {
-	AIArsenal::Bonus bonus;
 	Lists has;
 	const auto *levels = TheExperienceLevelSystem ? TheExperienceLevelSystem->levelsFor(tt.getName()) : nullptr;
 	for (size_t i = 0; levels && i < levels->size(); ++i)
@@ -195,7 +211,7 @@ AIArsenal::Bonus bonusOf(const ThingTemplate &tt, const UpgradeMaskType &held, i
 		const ExperienceLevelTemplate &level = *(*levels)[i];
 		for (size_t k = 0; !level.m_singlePlayerOnly && level.m_rank <= rank && k < level.m_attributeModifiers.size(); ++k)
 		{
-			addBonus(level.m_attributeModifiers[k], has, bonus);
+			addList(level.m_attributeModifiers[k], has);
 		}
 	}
 	for (const ThingTemplate::Nugget &n : tt.behaviorModules().nuggets())
@@ -203,8 +219,13 @@ AIArsenal::Bonus bonusOf(const ThingTemplate &tt, const UpgradeMaskType &held, i
 		const auto *upgrade = dynamic_cast<const AttributeModifierUpgradeModuleData *>(n.data.get());
 		if (upgrade && AIArsenal::switchedOn(*upgrade, held))
 		{
-			addBonus(upgrade->m_attributeModifier, has, bonus);
+			addList(upgrade->m_attributeModifier, has);
 		}
+	}
+	AIArsenal::Bonus bonus;
+	for (const ModifierListTemplate *list : has)
+	{
+		addBonus(*list, bonus);
 	}
 	return bonus;
 }

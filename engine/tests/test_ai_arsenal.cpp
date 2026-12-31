@@ -187,7 +187,7 @@ TEST_CASE("ai arsenal: the weapon meant for a kind of victim is the one that cou
 	CHECK(harm("    PreferredAgainst = SECONDARY INFANTRY\n    OnlyAgainst = PRIMARY INFANTRY\n") == 10000);
 }
 
-TEST_CASE("ai arsenal: what a level adds counts once, and armour never more than the data allows")
+TEST_CASE("ai arsenal: what a level adds counts once, armour never more than the data allows, and of one category what lasts longest where the data says so")
 {
 	ExperienceLevelSystem levels;
 	AttributeModifierStore modifiers;
@@ -211,34 +211,45 @@ TEST_CASE("ai arsenal: what a level adds counts once, and armour never more than
 	const std::string error = w.w.load("ModifierList Thicker\n  Category = SPELL\n  Duration = 0\n  Modifier = ARMOR 50%\nEnd\n"
 		"ModifierList Stronger\n  Category = LEVEL\n  Duration = 0\n  Modifier = HEALTH 1000\nEnd\n"
 		"ModifierList Thickest\n  Category = SPELL\n  Duration = 0\n  Modifier = ARMOR 40%\nEnd\n"
+		"ModifierList Passing\n  Category = SPELL\n  Duration = 5000\n  Modifier = ARMOR 50%\nEnd\n"
+		"ModifierList Lasting\n  Category = SPELL\n  Duration = 0\n  ReplaceInCategoryIfLongest = Yes\n  Modifier = ARMOR 25%\nEnd\n"
+		"ModifierList Brief\n  Category = SPELL\n  Duration = 5000\n  ReplaceInCategoryIfLongest = Yes\n  Modifier = ARMOR 50%\nEnd\n"
 		"Object Shaft\n  KindOf = STRUCTURE IMMOBILE SELECTABLE\n  BuildCost = 300\n  Geometry = CYLINDER\n  GeometryMajorRadius = 20\n  GeometryMinorRadius = 20\n  GeometryHeight = 20\n"
 		"  ArmorSet\n    Conditions = None\n    Armor = NoArmor\n  End\n  Body = ActiveBody ModuleTag_Body\n    MaxHealth = 2000\n  End\n"
 		"  Behavior = AttributeModifierPoolUpdate ModuleTag_Pool\n  End\nEnd\n"
 		"ExperienceLevel ShaftLevel1\n  TargetNames = Shaft\n  RequiredExperience = 1\n  Rank = 1\nEnd\n"
 		"ExperienceLevel ShaftLevel2\n  TargetNames = Shaft\n  RequiredExperience = 50\n  Rank = 2\n  AttributeModifiers = Thicker Stronger\nEnd\n"
 		"ExperienceLevel ShaftLevel3\n  TargetNames = Shaft\n  RequiredExperience = 100\n  Rank = 3\n  AttributeModifiers = Thicker Stronger\nEnd\n"
-		"ExperienceLevel ShaftLevel4\n  TargetNames = Shaft\n  RequiredExperience = 200\n  Rank = 4\n  AttributeModifiers = Thickest\nEnd\n", INI_LOAD_OVERWRITE, "shaft.ini");
+		"ExperienceLevel ShaftLevel4\n  TargetNames = Shaft\n  RequiredExperience = 200\n  Rank = 4\n  AttributeModifiers = Thickest\nEnd\n"
+		"ChildObject Tower Shaft\nEnd\n"
+		"ExperienceLevel TowerLevel1\n  TargetNames = Tower\n  RequiredExperience = 1\n  Rank = 1\n  AttributeModifiers = Passing\nEnd\n"
+		"ExperienceLevel TowerLevel2\n  TargetNames = Tower\n  RequiredExperience = 50\n  Rank = 2\n  AttributeModifiers = Lasting\nEnd\n"
+		"ExperienceLevel TowerLevel3\n  TargetNames = Tower\n  RequiredExperience = 100\n  Rank = 3\n  AttributeModifiers = Brief\nEnd\n", INI_LOAD_OVERWRITE, "shaft.ini");
 	REQUIRE_MESSAGE(error.empty(), error);
 	w.logic->settings().attributeModifierArmorMaxBonus = 0.75f;
 	w.frames(1); // in the first frame no modifier counts
 	const AIArsenal::Fighter man = read(*w.logic, "HeavyMan");
 	struct Level
 	{
+		const char *of;
 		int rank, blow, health;
 	};
-	for (const Level &level : { Level{ 1, 700, 2000 }, Level{ 2, 350, 3000 }, Level{ 3, 350, 3000 }, Level{ 4, 175, 3000 } })
+	// Tower: Lasting drives Passing out, and Brief does not get in
+	for (const Level &level : { Level{ "Shaft", 1, 700, 2000 }, Level{ "Shaft", 2, 350, 3000 }, Level{ "Shaft", 3, 350, 3000 }, Level{ "Shaft", 4, 175, 3000 },
+			 Level{ "Tower", 1, 350, 2000 }, Level{ "Tower", 2, 525, 2000 }, Level{ "Tower", 3, 525, 2000 } })
 	{
-		INFO("level " << level.rank);
-		const AIArsenal::Fighter shaft = AIArsenal::read(*w.logic, *w.logic->things().findTemplate("Shaft"), UpgradeMaskType{}, false, level.rank);
+		INFO(level.of << " level " << level.rank);
+		const AIArsenal::Fighter shaft = AIArsenal::read(*w.logic, *w.logic->things().findTemplate(level.of), UpgradeMaskType{}, false, level.rank);
 		CHECK(shaft.health() == level.health);
 		CHECK(AIArsenal::damagePerFrame(*w.logic, man, shaft) == level.blow * 1000 / 7); // a blow every 7 frames
 		// and so it is in the engine
-		Object *real = w.unit("Shaft", 'B', 500, 500);
-		for (const ExperienceLevelTemplate *l : *levels.levelsFor("Shaft"))
+		Object *real = w.unit(level.of, 'B', 500, 500);
+		for (const ExperienceLevelTemplate *l : *levels.levelsFor(level.of))
 		{
 			for (size_t i = 0; l->m_rank <= level.rank && i < l->m_attributeModifiers.size(); ++i)
 			{
-				REQUIRE(real->addAttributeModifier(l->m_attributeModifiers[i], -1));
+				const std::string &list = l->m_attributeModifiers[i];
+				CHECK(real->addAttributeModifier(list, -1) == (list != "Brief"));
 			}
 		}
 		CHECK(real->getBodyModule()->getMaxHealth() == (float)level.health);

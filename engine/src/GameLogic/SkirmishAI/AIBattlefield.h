@@ -135,7 +135,7 @@ public:
 	static bool earns(const ThingTemplate &tt);
 	static bool isFortress(const GameLogic &logic, const ThingTemplate &tt);
 	static bool isFixture(const GameLogic &logic, const ThingTemplate &tt); ///< a part of a building though it has a body of its own: the engine on a fortress. It goes nowhere and falls with it
-	// GameData VictoryConditionStructureObjectFilter
+	// GameData VictoryConditionStructureObjectFilter; without it there is no answer, and it throws
 	static bool countsForVictory(const GameLogic &logic, const ThingTemplate &tt);
 
 private:

@@ -185,6 +185,12 @@ struct StratFogWorld : combattest::CombatWorld
 		const_cast<PlayerTemplate *>(playerOf('B')->getPlayerTemplate())->m_playableSide = true;
 		orders.registerHandlers(dispatch);
 		groups.registerHandlers(dispatch);
+		// who has no building any more has lost
+		ObjectFilter buildings;
+		buildings.rule = ObjectFilter::RULE_ANY;
+		BitFlagsSet(buildings.includeKindOf, (size_t)ObjectTemplateInfoBuilder::kindOfIndex("STRUCTURE"));
+		logic->settings().victoryRulesLoaded = true;
+		logic->settings().victoryStructureFilter = logic->settings().victoryUnitFilter = std::make_shared<const ObjectFilter>(buildings);
 	}
 	~StratFogWorld()
 	{

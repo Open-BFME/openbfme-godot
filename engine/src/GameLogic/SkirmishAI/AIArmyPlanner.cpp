@@ -464,7 +464,7 @@ std::vector<AIArmyPlanner::Call> AIArmyPlanner::calls()
 				}
 				// the unit is paid already: what the battalion is worth, less what other soldiers would be worth for the price of the call
 				const long long gain = (long long)rateOfSummon(item, s) * (item.cost + s.cost) - (long long)m_unitRate * s.cost;
-				if (best.slot < 0 || gain > most)
+				if (gain > most)
 				{
 					most = gain;
 					best = Call{ u.obj->getID(), b.slot, s.cost, s.what->getName() };
@@ -985,7 +985,7 @@ void AIArmyPlanner::chooseInvestment()
 		long long bestExtraCost = 0;
 		int count = 0;
 	};
-	std::map<std::tuple<int, int, const UpgradeTemplate *>, SharedTech> sharedTech;
+	std::map<std::tuple<int, int, std::string>, SharedTech> sharedTech; // by the upgrade's name: it is walked below, and of two that are worth the same the first is taken
 
 	for (const auto &[name, u] : m_catalog->upgrades())
 	{
@@ -1066,7 +1066,7 @@ void AIArmyPlanner::chooseInvestment()
 			// a building, or a level of one, that several upgrades wait for: they share its price, and the best of them is not made worse by the weak ones
 			if (chain.next.kind == Choice::Kind::Build || (chain.next.kind == Choice::Kind::Press && chain.next.upgrade != nullptr && chain.cost > chain.next.cost))
 			{
-				const auto key = std::make_tuple((int)chain.next.kind, chain.next.item, chain.next.upgrade);
+				const auto key = std::make_tuple((int)chain.next.kind, chain.next.item, chain.next.upgrade ? chain.next.upgrade->getUpgradeName() : std::string());
 				SharedTech &st = sharedTech[key];
 				const long long extra = std::max(0, chain.cost - chain.next.cost);
 				const long long scoreCur = gains * 1000 / std::max(1LL, prices * later / 1000 + extra + chain.next.cost / 2);

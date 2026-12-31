@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <iterator>
 #include <map>
+#include <stdexcept>
 #include <tuple>
 
 namespace
@@ -209,7 +210,7 @@ bool AIBattlefield::countsForVictory(const GameLogic &logic, const ThingTemplate
 	const GameLogicSettings &rules = logic.settings();
 	if (!rules.victoryRulesLoaded || !rules.victoryStructureFilter)
 	{
-		return is(logic, tt, "STRUCTURE");
+		throw std::logic_error("AIBattlefield: GameLogicSettings has no VictoryConditionStructureObjectFilter (GameData not loaded)"); // as VictoryConditions
 	}
 	return ObjectFilterMatch::allowsTemplate(const_cast<GameLogic &>(logic), *rules.victoryStructureFilter, tt);
 }
@@ -248,7 +249,7 @@ void AIBattlefield::readBounds(const GameLogic &logic)
 void AIBattlefield::readSide(GameLogic &logic, const Player &self)
 {
 	std::vector<Foundation> foundations;
-	std::map<const Player *, std::vector<House>> theirs; // the allies' buildings
+	std::map<const Player *, std::vector<House>> theirs; // the allies' buildings; looked up only, never walked
 	for (int i = 0; i < logic.players().getPlayerCount(); ++i)
 	{
 		const Player *p = logic.players().getNthPlayer(i);
