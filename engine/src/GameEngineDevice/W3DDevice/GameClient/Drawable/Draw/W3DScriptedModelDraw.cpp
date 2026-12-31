@@ -529,6 +529,7 @@ void W3DScriptedModelDraw::apply(const AnimationStateInfo *prevState, float frac
 		}
 	}
 	m_lastAnim = m_whichAnim; // RW 0x4BEC9B
+	const W3DAnimationInfo *playbackInfo = &requestedInfo;
 	// A missing splat clip otherwise leaves the previous loop running
 	// on the corpse. Keep the death state and its scripts, and borrow
 	// only a one-shot landing or death pose from the same model.
@@ -551,6 +552,7 @@ void W3DScriptedModelDraw::apply(const AnimationStateInfo *prevState, float frac
 				if (clip && AsciiStringUtil::compareNoCase(clip->Get_HName(), m_model->HierarchyName) == 0)
 				{
 					handle = clip;
+					playbackInfo = &candidate;
 					break;
 				}
 			}
@@ -565,7 +567,7 @@ void W3DScriptedModelDraw::apply(const AnimationStateInfo *prevState, float frac
 	{
 		return;
 	}
-	const W3DAnimationInfo &info = m_movementRepairInfo ? *m_movementRepairInfo : requestedInfo;
+	const W3DAnimationInfo &info = m_movementRepairInfo ? *m_movementRepairInfo : *playbackInfo;
 
 	// RW 0x4BECAC-0x4BEDD1: the start frame
 	const int frames = handle->Get_Num_Frames();

@@ -20,21 +20,21 @@ TEST_CASE("A missing splat clip cannot keep a corpse running when an authored la
 	auto model = meshChunk(part);
 	append(model, hlodChunk("ABUNIT", "ABUNITSK", { { "ABUNIT.BODY", 1 } }));
 	files.Add("art\\w3d\\ab\\abunit.w3d", model);
-	files.Add("art\\w3d\\ab\\abunitan.w3d", rawAnimChunk("ABUNITAN", "ABUNITSK", 31, 30, { { ANIM_CHANNEL_Z, 1, 0, 1, { 0 } } }));
+	files.Add("art\\w3d\\ab\\abunitan.w3d", rawAnimChunk("ABUNITAN", "ABUNITSK", 31, 32, { { ANIM_CHANNEL_Z, 1, 0, 1, { 0 } } }));
 	for (const std::string clip : { "run", "die", "splat" })
 	{
-		files.Add("art\\w3d\\ab\\abunit" + clip + ".w3d", rawAnimChunk(("ABUNIT" + clip).c_str(), "ABUNITSK", 31, 30, { { ANIM_CHANNEL_Z, 1, 0, 1, { 0 } } }));
+		files.Add("art\\w3d\\ab\\abunit" + clip + ".w3d", rawAnimChunk(("ABUNIT" + clip).c_str(), "ABUNITSK", 31, 32, { { ANIM_CHANNEL_Z, 1, 0, 1, { 0 } } }));
 	}
 	WW3DAssetManager assets(files);
 	WW3DDrawAssets drawAssets(assets);
 	W3DClientRandom random(RandomAlgorithm::RotWK_GameDat_LCG);
-	auto check = [&](const char *splat, const char *landingMode, const char *expected) {
+	auto check = [&](const char *splat, const char *landingMode, const char *expected, float frameAt250ms) {
 		Harness harness;
 		const std::string text = std::string("DefaultModelConditionState\n Model = ABUnit\nEnd\n") +
 			"AnimationState = MOVING\n Animation = Run\n AnimationName = ABUNITSK.ABUNITRUN\n AnimationMode = LOOP\n End\nEnd\n"
-			"AnimationState = STUNNED\n Animation = Land\n AnimationName = ABUNITSK.ABUNITAN\n AnimationMode = " + landingMode + "\n End\nEnd\n"
+			"AnimationState = STUNNED\n Animation = Land\n AnimationName = ABUNITSK.ABUNITAN\n AnimationSpeedFactorRange = 2 2\n AnimationMode = " + landingMode + "\n End\nEnd\n"
 			"AnimationState = DYING SPLATTED\n Animation = Splat\n AnimationName = " + splat + "\n AnimationMode = ONCE\n End\nEnd\n"
-			"AnimationState = DYING\n Animation = Fall\n AnimationName = ABUNITSK.ABUNITDIE\n AnimationMode = ONCE\n End\nEnd\nEnd\n";
+			"AnimationState = DYING\n Animation = Fall\n AnimationName = ABUNITSK.ABUNITDIE\n AnimationSpeedFactorRange = 2 2\n AnimationMode = ONCE\n End\nEnd\nEnd\n";
 		auto *data = harness.parse(text);
 		REQUIRE_MESSAGE(data, harness.error);
 		W3DScriptedModelDraw draw(*data, drawAssets, random);
@@ -42,12 +42,15 @@ TEST_CASE("A missing splat clip cannot keep a corpse running when an authored la
 		draw.advance(100.0);
 		REQUIRE(AsciiStringUtil::lowered(draw.frame().tracks[0].clipName) == "abunitsk.abunitrun");
 		draw.setModelConditionFlags(flagsOf({ "DYING", "SPLATTED" }));
-		draw.advance(2000.0);
+		// At 32 fps a quarter second gives exactly 8 frames for the splat and 16 for either replacement.
+		draw.advance(250.0);
+		CHECK(draw.frame().tracks[0].frame == frameAt250ms);
+		draw.advance(1750.0);
 		const auto result = draw.frame();
 		CHECK(AsciiStringUtil::lowered(result.tracks[0].clipName) == std::string(expected));
 		CHECK(result.tracks[0].frame == 30.0f);
 	};
-	check("ABUNITSK.MISSING", "ONCE", "abunitsk.abunitan");
-	check("ABUNITSK.MISSING", "LOOP", "abunitsk.abunitdie");
-	check("ABUNITSK.ABUNITSPLAT", "ONCE", "abunitsk.abunitsplat");
+	check("ABUNITSK.MISSING", "ONCE", "abunitsk.abunitan", 16.0f);
+	check("ABUNITSK.MISSING", "LOOP", "abunitsk.abunitdie", 16.0f);
+	check("ABUNITSK.ABUNITSPLAT", "ONCE", "abunitsk.abunitsplat", 8.0f);
 }
