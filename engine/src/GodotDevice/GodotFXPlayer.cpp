@@ -1,5 +1,6 @@
 // OpenBFME. GPL-3.0. See GodotFXPlayer.h.
 
+#include "GodotDevice/GodotLoadProfile.h"
 #include "GodotDevice/GodotGammaComposite.h"
 #include "GodotDevice/GodotFXPlayer.h"
 #include "GodotDevice/GodotShaderWarmup.h"
@@ -7,6 +8,7 @@
 
 #include "GodotDevice/GodotRetailFileSystem.h"
 #include "GodotDevice/GodotW3DMaterial.h"
+#include "GameClient/FXListPrewarm.h"
 #include "GameClient/FXLightCull.h"
 #include "GameClient/ParticleTexture.h"
 #include "Libraries/WWVegas/WW3D2/fxshadergen.h"
@@ -230,6 +232,7 @@ Dictionary FXPlayer::setupFrom(const Ref<RetailFileSystem> &fs, const INIMacroTa
 	m_renderRandom->seed(1);
 	m_builder = std::make_unique<ParticleDrawBuilder>(*m_renderRandom);
 	m_quad = makeQuadMesh();
+	m_preparedSystems.clear();
 	m_objects.setup(*this, fs);
 	// lane GPUPERF-3 review: a second setup replaces the playback (and the builder) but the uploaded batches belong to the old one; the render nodes and
 	// the cache flags stay, so invalidate them: the next advance rebuilds from the new playback instead of keeping the old effects
@@ -857,6 +860,7 @@ int64_t FXPlayer::preload_textures(double budget_ms)
 		Preloaded p;
 		p.texture = decodeTexture(name, p.missing);
 		m_preloaded.emplace(name, std::move(p));
+		LoadProfile::completed(m_preloadNext, m_preloadQueue.size());
 	}
 	return (int64_t)(m_preloadQueue.size() - m_preloadNext);
 }
@@ -986,7 +990,49 @@ Ref<Shader> FXPlayer::decalShaderFor(bool additive)
 	return s;
 }
 
-void FXPlayer::warm_shaders(ShaderWarmup &out)
+void FXPlayer::prepare_particle(const std::string &name, bool followEvents)
+{
+	if (!m_playback || name.empty()) return;
+	const bool first = m_preparedSystems.insert(name).second;
+	if (!first && !followEvents) return;
+	const auto *t = m_playback->particleTemplates().findTemplate(name);
+	if (!t) return;
+	// A direct attachment can also have been reached as a child. Follow
+	// one event hop from each root, even when its model is already warm.
+	if (followEvents) visitParticleEventFX(*t, [&](const std::string &effect) { prepare_list(effect, false); });
+	if (!first || t->info().m_particleType != PARTICLE_TYPE_DRAWABLE) return;
+	const auto *draw = t->module(MODULE_CATEGORY_DRAW);
+	if (!draw || draw->classId != MODULE_RENDER_OBJECT_DRAW) return;
+	const auto model = RenderObjectName(t->info().m_particleTypeName);
+	if (!model.empty()) m_objects.prepare(model);
+}
+
+void FXPlayer::prepare_list(const std::string &name, bool followEvents)
+{
+	if (!m_playback) return;
+	const FXList *list = m_playback->fxLists().findFXList(name);
+	if (!list) return;
+	for (const auto &entry : list->nuggets())
+	{
+		if (const auto *particle = dynamic_cast<const ParticleSystemFXNugget *>(entry.get()))
+		{
+			prepare_particle(particle->m_name, followEvents);
+		}
+		else if (dynamic_cast<const TerrainScorchFXNugget *>(entry.get()))
+		{
+			decalShaderFor(false);
+			particleTexture("exscorch01.tga");
+		}
+	}
+	visitFXListResources(*list, m_playback->particleTemplates(),
+		[&](const std::string &model) { m_objects.prepare(model); },
+		[&](const std::string &texture, bool additive) {
+			decalShaderFor(additive);
+			particleTexture(texture);
+		});
+}
+
+void FXPlayer::warm_shaders(ShaderWarmup &out, bool preparedOnly)
 {
 	if (!m_playback)
 	{
@@ -1002,15 +1048,20 @@ void FXPlayer::warm_shaders(ShaderWarmup &out)
 		layout.uv2 = uv2;
 		out.add(material, layout, instancing, false);
 	};
+	if (preparedOnly)
+	{
+		if (m_preparedSystems.empty() && m_decalShaders[0].is_null() && m_decalShaders[1].is_null()) return;
+		m_objects.warm_prepared(out);
+	}
+
 	std::set<std::array<int, 3>> done; // kind, shader, ground
 	const FXParticleSystemTemplateStore &store = m_playback->particles().templates();
-	for (const std::string &name : store.templateNames())
-	{
+	auto collect = [&](const std::string &name) {
 		const ParticleSystemTemplate *t = store.findTemplate(name);
 		const ModuleData *draw = t ? t->module(MODULE_CATEGORY_DRAW) : nullptr;
 		if (!draw)
 		{
-			continue; // nothing is drawn (ParticleDrawBuilder::build)
+			return; // nothing is drawn (ParticleDrawBuilder::build)
 		}
 		const int shader = t->info().m_shaderType;
 		switch (draw->classId)
@@ -1039,7 +1090,15 @@ void FXPlayer::warm_shaders(ShaderWarmup &out)
 		default:
 			break; // not drawn by the player
 		}
+	};
+	if (preparedOnly)
+	{
+		for (const auto &name : m_preparedSystems) collect(name);
+		for (const auto &shader : m_decalShaders)
+			if (shader.is_valid()) add(shader, ShaderWarmup::SINGLE, true, true, false);
+		return;
 	}
+	for (const auto &name : store.templateNames()) collect(name);
 	add(decalShaderFor(false), ShaderWarmup::SINGLE, true, true, false);
 	add(decalShaderFor(true), ShaderWarmup::SINGLE, true, true, false);
 	m_objects.warm(store, out);

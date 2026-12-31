@@ -70,6 +70,18 @@ ParticleObjects::Model &ParticleObjects::modelOf(const std::string &name)
 	return model;
 }
 
+void ParticleObjects::warm_prepared(ShaderWarmup &out)
+{
+	if (m_instancer && !m_models.empty()) m_instancer->warm_built_shaders(out);
+}
+
+void ParticleObjects::prepare(const std::string &name)
+{
+	// Use the same instancer and key as the first actual particle. Missing
+	// models keep the usual runtime diagnostics rather than caching failure.
+	if (m_instancer && !m_models.count(name) && m_instancer->has_model(name)) modelOf(name);
+}
+
 void ParticleObjects::warm(const FXParticleSystemTemplateStore &templates, ShaderWarmup &out)
 {
 	if (!m_instancer)
