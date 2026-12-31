@@ -51,6 +51,7 @@
 #pragma once
 
 #include "Common/INI.h"
+#include "Common/SimulationProfile.h"
 #include "GameLogic/AI/AICommandSink.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Module/DamageModule.h"
@@ -138,6 +139,8 @@ public:
 	bool m_killSpawnsBasedOnModelConditionState = false; ///< + 0x190
 	bool m_shareUpgrades = false;                ///< + 0x191
 	bool m_spawnInsideBuilding = false;          ///< + 0x192
+	bool m_fadeInTimeSpecified = false;          ///< distinguish explicit zero from an omitted timer
+	unsigned fadeInFrames(SimulationProfile profile, bool structure, bool spawnPointExit) const;
 	static void buildFieldParse(MultiIniFieldParse &p);
 };
 
