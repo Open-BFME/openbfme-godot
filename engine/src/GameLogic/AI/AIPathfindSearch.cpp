@@ -539,7 +539,27 @@ bool Pathfinder::linePassable(const PathfindObject *obj, unsigned acceptableSurf
 		memo = m_lineMemoObj == obj && m_lineMemoSurfaces == acceptableSurfaces && m_lineMemoBlockedArg == blocked && m_lineMemoPinchedArg == allowPinched &&
 			m_lineMemoLayer == layer;
 	}
+	// Enhanced only. Along a ground line every earlier footprint passed.
+	// Rechecking its overlap cannot turn up a blocking occupant: the flags
+	// and occupants stay fixed during Path::optimize. The same holds for terrain
+	// with zero penalty. Thus entry direction adds no information
+	// until the line changes layer (including a ramp). Keep the extra-pass
+	// latch per ray and check it even on a hit.
+	bool groundPrefix = memo && m_uberLimits && layer == LAYER_GROUND;
+	// Most rays from one anchor advance over the same clear strip. A
+	// successful run of adjacent, ordinary ground cells in a column needs
+	// one range check instead of a hash probe per step. Never cross a gap.
+	if (groundPrefix && m_extent.hi.x >= 0 && m_clearColumns.size() <= (size_t)m_extent.hi.x)
+		m_clearColumns.resize((size_t)m_extent.hi.x + 1);
 	const bool blockedLine = walkLine(*this, layer, start, end, [&](PathfindCell *from, PathfindCell *to, int x, int y) -> bool {
+		// A cached cell has no extra-pass bit. Once the latch is set, a
+		// normal cell ends the line even if a different ray cleared it.
+		ClearColumn *column = groundPrefix && !li.latch5D && x >= 0 ? &m_clearColumns[(size_t)x] : nullptr;
+		if (column && column->contains(m_lineMemoGen, y))
+		{
+			li.prev = {x, y};
+			return false;
+		}
 		// RW 0x6EE234; info + 0x5C (the optimiser's calls only): goal reservations of other units block the line
 		if (forOptimize)
 		{
@@ -552,17 +572,18 @@ bool Pathfinder::linePassable(const PathfindObject *obj, unsigned acceptableSurf
 				return true;
 			}
 		}
-		// the rest depends only on the cell and the neighbour it is entered from (checkForMovement's footprint overlap): walkLine steps to a neighbour, and
-		// li.prev is `from`'s cell whenever `from` is set
+		groundPrefix = groundPrefix && to->getLayer() == LAYER_GROUND;
+		if (li.latch5D || !groundPrefix) column = nullptr;
 		// the cell by its coordinates and layer, not by its address (review #64: a raised walkway's cells are another array, and a difference of pointers
 		// into different arrays is undefined)
 		const std::uint64_t cellKey = x >= 0 && y >= 0
 			? ((std::uint64_t)x * (std::uint64_t)m_stride + (std::uint64_t)y) * 0x41u + (std::uint64_t)to->getLayer()
 			: 0xFFFFFFFFu;
 		std::uint32_t key = 0;
-		if (memo && cellKey < 400000000u)
+		if (!column && memo && cellKey < 400000000u)
 		{
-			const unsigned code = from ? (unsigned)((x - li.prev.x + 1) * 3 + (y - li.prev.y + 1)) : 9u;
+			// Code 9 is the full test at the start of a line.
+			const unsigned code = from && !groundPrefix ? (unsigned)((x - li.prev.x + 1) * 3 + (y - li.prev.y + 1)) : 9u;
 			key = (std::uint32_t)(cellKey * 10u + code + 1u);
 			bool known = false;
 			if (lineMemoFind(key, known))
@@ -597,7 +618,7 @@ bool Pathfinder::linePassable(const PathfindObject *obj, unsigned acceptableSurf
 			li.move.cell.x = x;
 			li.move.cell.y = y;
 			li.move.layer = to->getLayer();
-			const bool ok = checkForMovement(obj, li.move, from ? &li.prev : nullptr);
+			const bool ok = checkMovementFootprint(obj, li.move, from ? &li.prev : nullptr, groundPrefix);
 			if (!ok)
 			{
 				return true;
@@ -625,6 +646,7 @@ bool Pathfinder::linePassable(const PathfindObject *obj, unsigned acceptableSurf
 		}
 		if (!cellBlocks)
 		{
+			if (column) column->remember(m_lineMemoGen, y);
 			li.prev.x = x;
 			li.prev.y = y;
 		}
@@ -647,6 +669,7 @@ Pathfinder::LineMemoScope::LineMemoScope(Pathfinder &pf) : m_pf(pf), m_outer(!pf
 			{
 				e.gen = 0;
 			}
+			pf.m_clearColumns.clear();
 			pf.m_lineMemoGen = 1;
 		}
 	}
@@ -840,7 +863,8 @@ bool Pathfinder::examineShortcutCell(PathfindCell *from, PathfindCell *to, int x
 		info.flags = d.mode;
 		info.ignoreId = d.ignoreId;
 		info.mv = d.mv;
-		if (!checkForMovementCached(d.obj, info, d.haveLast ? &d.last : nullptr))
+		bool checkGoalCost;
+		if (!checkForMovementCached(d.obj, info, d.haveLast ? &d.last : nullptr, checkGoalCost))
 		{
 			return true;
 		}
@@ -852,7 +876,7 @@ bool Pathfinder::examineShortcutCell(PathfindCell *from, PathfindCell *to, int x
 		pos.x = x;
 		pos.y = y;
 		unsigned c = (unsigned)SimMath::truncToInt32(SimMath::addf32((float)from->getCostSoFar(), (to->getExtraPass() ? 2.5f : 5.0f)));
-		c += (unsigned)occupantCostCached(d.obj, from, x, y, d.radius, d.radius + (d.center ? 1 : 0));
+		if (checkGoalCost) c += (unsigned)occupantCostCached(d.obj, from, x, y, d.radius, d.radius + (d.center ? 1 : 0));
 		if (++m_uberSearchAllocs, !to->allocateInfo(m_pool, pos))
 		{
 			return true;
@@ -1067,7 +1091,8 @@ int Pathfinder::examineNeighboringCells(PathfindCell *parentCell, PathfindCell *
 		info.flags = mode;
 		info.ignoreId = ignoreId;
 		info.mv = mv;
-		const bool ok = checkForMovementCached(obj, info, &parentNdx);
+		bool checkGoalCost;
+		const bool ok = checkForMovementCached(obj, info, &parentNdx, checkGoalCost);
 		if (ok)
 		{
 			if (mvOK)
@@ -1160,7 +1185,7 @@ int Pathfinder::examineNeighboringCells(PathfindCell *parentCell, PathfindCell *
 			X >>= 1;
 		}
 		X += n->costSoFar(parentCell);
-		X += (unsigned)occupantCostCached(obj, parentCell, nc.x, nc.y, radius, radius + (centerInCell ? 1 : 0));
+		if (checkGoalCost) X += (unsigned)occupantCostCached(obj, parentCell, nc.x, nc.y, radius, radius + (centerInCell ? 1 : 0));
 		n->setCostSoFar(X);
 		n->setParentCell(parentCell);
 		if (m_isTunneling)

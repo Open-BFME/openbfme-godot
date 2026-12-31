@@ -708,6 +708,53 @@ later one computes.
   compute-then-apply shape, pure reads on the pool and a serial commit in
   list order, is the one the other phases will take.
 
+### Crowded orders and route checks
+
+**Enhanced only (both editions).** A unit looking for a place
+around a crowded point often tries many overlapping footprints. After two unsuccessful rings,
+`AIPathfindUnits.cpp` can mark all centres that would include a known blocked cell. The marks last
+for this unit's search only. It probes the outer edge of the footprint first so a blocker can
+also rule out upcoming centres. On clear, unflagged ground with one goal occupant, a short
+table remembers which owners already blocked this mover. A different owner, shared cell
+or terrain restriction always gets its own check. Each remaining candidate still takes
+the full check in spiral order.
+The map and, for human orders, the playable boundaries rule out impossible centres up front.
+For a rotated rectangle, `AIPathfindRectangle.cpp` starts at the high corner of the search window.
+It checks how far the shape can translate on each axis before any rounded corner changes, a
+fixed-point edge crosses zero or the first row gets clipped. Near a map edge, only the unproven
+rows and columns need the ordinary walk. Marks outside the proven area are never read.
+
+The neighbour and straight-line expansions collect the ground-goal bit over their whole footprint,
+including the overlap with the parent. Only a complete scan with no goals can skip the separate
+occupant cost. A footprint entirely inside the ground grid checks these costs directly in that
+grid. Other layers and footprints near an edge still use the per-cell bounds and layer checks.
+While straightening a route, each successful step on a continuous ground section
+also proves its footprint clear. The next step need only check its newly exposed cells, and other
+rays in the same optimisation may reuse the verdict from any direction. One contiguous run of
+clear cells per column replaces repeated hash probes. A gap starts a new run. Each ray checks
+its own extra-pass flag, and the first layer change ends this shortcut. Neither the runs nor
+the verdicts persist beyond this path optimisation.
+
+An empty clear ground cell contributes nothing to a movement check if the mover can cross
+that surface or terrain penalties are disabled. In that case the footprint scan can skip the
+cell and avoid touching the movement tables. For a centred three-by-three footprint in bounds,
+it checks the three columns together and returns early only if all nine cells are empty and clear.
+The scan still covers every exposed cell, including the edges of a wide formation. Gates, player restrictions, occupants and incompatible surfaces
+take the full check. Each path edge retains its own corner and layer tests.
+
+While exploring neighbours, the two movement tables and the optional goal-cost table each hold
+at most 32,768 ground cells. Each search gives every page a distinct stamp. When distant cells
+share a slot, movement facts are recomputed and a colliding cost uses scratch storage. Counters
+clear their stamps on wrap. A raised walkway with its own cells still bypasses the ground tables.
+
+These changes keep the original queue order, cell budget, tie breaks and path nodes.
+`test_enhanced_destination_cache.cpp` and `test_enhanced_route_search.cpp` compare the accelerated
+and full searches with rotated boxes, reservations, obstacles and layer transitions.
+
+**Both modes and both editions.** After a search, the closed list walks the linked pool records
+directly to release them. It visits the same cells in the same order and performs the same
+cleanup. This avoids looking up each record a second time through its cell.
+
 ### Enhanced rule: every unit of an order gets a place of its own
 
 - Uber only, a wanted rule change. Retail's destination adjustment
