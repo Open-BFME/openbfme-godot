@@ -15,6 +15,7 @@
 #include "GameLogic/Module/CastleModules.h"
 #include "GameLogic/Module/ConstructionModules.h"
 #include "GameLogic/Module/DozerAIUpdate.h"
+#include "GameLogic/Module/HordeWorkerAIUpdate.h"
 #include "GameLogic/WallSpan.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -314,6 +315,10 @@ bool BuildCommands::repair(GameLogic &logic, const GameMessage &m)
 		Object *o = logic.findObjectByID(id);
 		if (o)
 		{
+			if (HordeWorkerAIUpdate *workers = dynamic_cast<HordeWorkerAIUpdate *>(o->getAIUpdateInterface()))
+			{
+				++(workers->aiRepair(*target, CMD_FROM_PLAYER) ? m_stats.repairs : m_stats.repairsUnexecuted);
+			}
 			if (DozerAIUpdate *d = dynamic_cast<DozerAIUpdate *>(o->getAIUpdateInterface()))
 			{
 				if (d->repair(*target))

@@ -26,6 +26,7 @@ DrawableManager::DrawableManager(WW3DAssetManager &assets, GameLogic &logic)
 	m_slots.resize(1); // slot 0 unused
 	m_services.animationSounds = &m_animationSounds; // lane AUDIO-4
 	m_services.audioLoops = &m_audioLoops;
+	m_services.resourceClaimUsers = &m_resourceClaimUsers;
 	// LOCAL-25: the presentation physics samples the logic's terrain
 	const GameLogic *logicPtr = &logic; // the drawables are made by the game that owns this logic and die with it
 	m_services.groundHeight = [logicPtr](float x, float y, Coord3D *normal) -> float {
@@ -280,14 +281,42 @@ void DrawableManager::destroyed(const ClientEvent &ev)
 		return;
 	}
 	bindObject(ev.object, 0);
+	bool ghost = false;
 	if (Drawable *d = find(id))
 	{
 		collect(*d, m_sink);
+		ghost = ev.kind == ClientEvent::DESTROYED && d->mayLeaveGhost(); // a REPLACED object lives on: its new drawable is what is seen
 	}
 	m_slots[id].reset();
 	--m_live;
 	++m_destroyed;
+	if (ghost)
+	{
+		m_orphanGhosts[ev.object] = id;
+		return;
+	}
 	m_events.push_back({ false, id });
+}
+
+bool DrawableManager::isOrphanGhost(DrawableID id) const
+{
+	return std::any_of(m_orphanGhosts.begin(), m_orphanGhosts.end(), [id](const auto &g) { return g.second == id; });
+}
+
+void DrawableManager::releaseOrphanGhosts(const LogicSnapshot &snapshot)
+{
+	for (auto it = m_orphanGhosts.begin(); it != m_orphanGhosts.end();)
+	{
+		// a snapshot from before the death still has the object
+		const bool stands = snapshot.find(it->first) != nullptr || std::find(snapshot.ghosts.begin(), snapshot.ghosts.end(), it->first) != snapshot.ghosts.end();
+		if (stands)
+		{
+			++it;
+			continue;
+		}
+		m_events.push_back({ false, it->second });
+		it = m_orphanGhosts.erase(it);
+	}
 }
 
 void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
@@ -428,10 +457,10 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 				m_deselectLocalHandler(ev.object, ev.ownerIndex);
 			}
 			break;
-		case ClientEvent::HERO_NOTICE: // AnnounceBirthAndDeathBehavior (RW 0x6A03A9)
+		case ClientEvent::HERO_NOTICE: // RW 0x6A03A9
 			if (m_heroNoticeHandler)
 			{
-				m_heroNoticeHandler(ev.name, ev.ownerIndex);
+				m_heroNoticeHandler(ev);
 			}
 			break;
 		case ClientEvent::STOP_SWAY: // RW 0x8ABB78 .. 0x8ABBC4 (StructureToppleUpdate)
@@ -532,6 +561,7 @@ void DrawableManager::advance(double elapsedMs)
 void DrawableManager::syncTransforms(const LogicSnapshot &snapshot, double alpha, bool interpolate)
 {
 	m_scriptFrame = snapshot.frame;
+	releaseOrphanGhosts(snapshot); // S-561
 	// lane COMBAT-4: RW 0x4BF2D8 (W3DModelDraw::replaceModelConditionState): a model draw with DependencySharedModelFlags hands the flags of that set to its dependent
 	// drawables (+ 0xA8, by drawable id; RW 0x67651E clearAndSet on each): Grond's MOVING / TURN_* / BACKING_UP reach its troll crew, whose pushing AnimationStates
 	// need them. INFERENCE (stop S-1791): the dependents are the drawables of the objects the container holds (its riders and crew); the writer of the list is not read

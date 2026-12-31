@@ -284,7 +284,9 @@ ButtonState evaluate(const CommandButton &b, Object &obj, bool &commandPointsSho
 			return building->isConstructing() ? ButtonState::Purchased : ButtonState::Restricted;
 		}
 		case GUI_COMMAND_TOGGLE_WEAPONSET:
+		case GUI_COMMAND_WAKE_AUTO_PICKUP:
 			// lane HUD-4: RW 0x942FC6: restricted while a non-horde contain of the object holds someone, else available
+			// WAKE_AUTO_PICKUP (the trolls' tree and orc buttons) has the same case (RW 0x943943's entry 49 / BFME2 0x93C5F9)
 			return WeaponSetToggle::isRestrictedByContain(obj) ? ButtonState::Restricted : ButtonState::Enabled;
 		case GUI_COMMAND_TOGGLE_GATE:
 		case GUI_COMMAND_OPEN_GATE:

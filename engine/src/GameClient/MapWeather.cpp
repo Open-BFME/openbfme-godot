@@ -85,14 +85,14 @@ INILoadType loadTypeOf(bool mapOverride)
 void weatherFogKey(INI *ini, void *instance, void *store, const void *userData, INIFieldParseProc proc)
 {
 	proc(ini, instance, store, userData);
-	static_cast<WeatherSetting *>(instance)->fogKeysSeen = true;
+	static_cast<MapWeatherSetting *>(instance)->fogKeysSeen = true;
 }
 void weatherFogColor(INI *ini, void *instance, void *store, const void *userData) { weatherFogKey(ini, instance, store, userData, INI::parseRGBColor); } // RW 0x42EF99
 void weatherFogEnable(INI *ini, void *instance, void *store, const void *userData) { weatherFogKey(ini, instance, store, userData, INI::parseBool); }   // RW 0x42E558
 void weatherFogStart(INI *ini, void *instance, void *store, const void *userData) { weatherFogKey(ini, instance, store, userData, INI::parseReal); }    // RW 0x42ED00
 void weatherFogEnd(INI *ini, void *instance, void *store, const void *userData) { weatherFogKey(ini, instance, store, userData, INI::parseReal); }
 
-#define WS_OFF(member) ((int)offsetof(WeatherSetting, member))
+#define WS_OFF(member) ((int)offsetof(MapWeatherSetting, member))
 // The WeatherSetting field table: RW 0xBF8D70 (31 rows; read from the RotWK game.dat, identical in token, parse proc and offset to BFME2's g_00BE2C10 in
 // INIParseWeatherDefinition.cpp). Procs: 0x42EE5E parseAsciiString, 0x42ED00 parseReal, 0x42E558 parseBool, 0x42EC5E parseInt, 0x42F298 parseCoord2D, 0x42EF99
 // parseRGBColor, 0x73A396 parseRandVar. A key outside the table, or a value its proc rejects, is an error, as in retail.
@@ -136,7 +136,7 @@ const FieldParse kWeatherSettingFields[] = {
 // later block is an override of the setting in force only in a load of type INI_LOAD_CREATE_OVERRIDES (a map.ini), any other repeat is "WeatherSetting defined
 // twice". The override is copy-constructed from the setting in force, so a key it does not name keeps the earlier file's value: the handler reads into the one
 // setting of the load.
-INIBlockParse weatherBlock(WeatherSetting &setting)
+INIBlockParse weatherBlock(MapWeatherSetting &setting)
 {
 	return [&setting](INI *ini) {
 		if (setting.blockSeen && ini->getLoadType() != INI_LOAD_CREATE_OVERRIDES)
@@ -149,9 +149,9 @@ INIBlockParse weatherBlock(WeatherSetting &setting)
 }
 
 // What the renderer keeps of a WeatherSetting (MapWeather.h), and back.
-WeatherSetting settingOf(const MapWeather &w)
+MapWeatherSetting settingOf(const MapWeather &w)
 {
-	WeatherSetting s;
+	MapWeatherSetting s;
 	s.hardwareFogEnable = w.fogEnabled;
 	s.hardwareFogColor = { w.fogColor[0], w.fogColor[1], w.fogColor[2] };
 	s.hardwareFogStart = w.fogStart;
@@ -163,7 +163,7 @@ WeatherSetting settingOf(const MapWeather &w)
 	return s;
 }
 
-void keep(const WeatherSetting &s, MapWeather &w)
+void keep(const MapWeatherSetting &s, MapWeather &w)
 {
 	w.fogEnabled = s.hardwareFogEnable;
 	w.fogColor[0] = s.hardwareFogColor.red;
@@ -281,9 +281,9 @@ bool WaterSetScan::load(ArchiveFileSystem &fs, const std::string &mapDir, int ti
 	return diffuseOf(settings, timeOfDay, diffuse, error);
 }
 
-bool MapWeatherScan::applySetting(const std::string &text, WeatherSetting &setting, std::string *error, bool mapOverride)
+bool MapWeatherScan::applySetting(const std::string &text, MapWeatherSetting &setting, std::string *error, bool mapOverride)
 {
-	WeatherSetting working = setting;
+	MapWeatherSetting working = setting;
 	MapIniLoad load(nullptr, "Weather", weatherBlock(working));
 	if (!load.run(mapOverride ? "map.ini" : "weather.ini", text, loadTypeOf(mapOverride), error))
 	{
@@ -295,7 +295,7 @@ bool MapWeatherScan::applySetting(const std::string &text, WeatherSetting &setti
 
 bool MapWeatherScan::applyText(const std::string &text, MapWeather &weather, std::string *error, bool mapOverride)
 {
-	WeatherSetting setting = settingOf(weather);
+	MapWeatherSetting setting = settingOf(weather);
 	if (!applySetting(text, setting, error, mapOverride))
 	{
 		return false;
@@ -307,7 +307,7 @@ bool MapWeatherScan::applyText(const std::string &text, MapWeather &weather, std
 bool MapWeatherScan::load(ArchiveFileSystem &fs, const std::string &mapDir, MapWeather &out, std::string *error)
 {
 	out = MapWeather();
-	WeatherSetting setting;
+	MapWeatherSetting setting;
 	MapIniLoad load(&fs, "Weather", weatherBlock(setting));
 	if (!load.runFile("data\\ini\\weather.ini", INI_LOAD_OVERWRITE, error))
 	{

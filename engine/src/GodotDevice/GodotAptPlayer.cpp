@@ -611,6 +611,7 @@ const char *shellActionName(ShellAction a)
 		case ShellAction::OnlineLoadWar: return "OnlineLoadWar";
 		case ShellAction::LanLoadWar: return "LanLoadWar";
 		case ShellAction::SaveGameFile: return "SaveGameFile"; // lane SAVE-2
+		case ShellAction::SaveReplayFile: return "SaveReplayFile";
 		case ShellAction::LoadGameFile: return "LoadGameFile";
 		case ShellAction::DeleteGameFile: return "DeleteGameFile";
 		case ShellAction::QuitMenuSave: return "QuitMenuSave";
@@ -834,6 +835,9 @@ struct AptMenuPlayer::Impl
 	// the visible commands of each level in the last list built (level_drawn; the front-end background's level is Background.apt)
 	std::string drawnBackdrop;
 	std::map<int, int64_t> levelCommands;
+	// Background.apt replaces the front-end View3D's parent clip on the way back.
+	std::string frontEndPath;
+	std::uint64_t lastFrontEndStep = 0;
 	std::vector<std::string> backgroundPaths; // the front-end background's visible commands (paths, alpha), for the reports
 	// lane CAMP-2: the BinkMovie components on screen (the clip's path -> its movie stream), started when first drawn, advanced on the render clock
 	struct MovieSlot
@@ -1807,6 +1811,8 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 	m->drawnTexts.clear();
 	m->levelCommands.clear();
 	m->backgroundPaths.clear();
+	m->frontEndPath.clear();
+	m->lastFrontEndStep = 0;
 	m->drawnBackdrop.clear();
 	m->fs = fs;
 	m->presentationFs = presentationFs;
@@ -3049,6 +3055,20 @@ Dictionary AptMenuPlayer::notification_box(const Dictionary &request)
 		n.opaque = (bool)request.get("opaque", false);
 		box.open(n);
 	}
+	else if (kind == "show_text") // a hero's notice (RW 0x6A03A9, InGameHudNode.take_hero_notices): always the main place, not opaque (RW 0x6A04BB)
+	{
+		InGameNotificationBoxMovieClip::Notice n;
+		const Char16String message = String(request.get("message", "")).utf16();
+		if (!InGameNotificationBoxMovieClip::makeTextNotice(sm.notificationSettings, sm.environment.gameText, toNative(String(request.get("type", ""))),
+				UnicodeString(message.get_data(), (size_t)message.length()), (unsigned)(int64_t)request.get("timeout_ms", (int64_t)0),
+				toNative(String(request.get("image", ""))), n))
+		{
+			out["error"] = "unknown notification type '" + String(request.get("type", "")) + "' (RW 0x621E3A: nothing is shown)";
+			out["state"] = box.state();
+			return out;
+		}
+		box.open(n);
+	}
 	else if (kind == "update")
 	{
 		out["audio"] = toGodot(box.update((unsigned)(int64_t)request.get("now_ms", (int64_t)0), (bool)request.get("letterboxed", false)));
@@ -3301,6 +3321,14 @@ Dictionary AptMenuPlayer::set_load_screen_from_game(const Dictionary &resolved)
 	{
 		out["error"] = toGodot(next.error);
 		return out;
+	}
+	if ((bool)resolved.get("restart_preview", false))
+	{
+		auto *lobby = dynamic_cast<AptSkirmish *>(sm->shell->findScreenByFilename("Skirmish.apt"));
+		if (!lobby || !lobby->restoreRestartPreview(message.game, error))
+		{
+			out["preview_error"] = lobby ? toGodot(error) : String("missing Skirmish screen");
+		}
 	}
 	m->shell->loadScreen = std::move(next);
 	const LoadScreenInfo &info = m->shell->loadScreen;
@@ -4063,6 +4091,12 @@ int AptMenuPlayer::tick(double delta)
 		// WindowManager::update (retail 0x0046E850): pending pop / loads, focus, the movies, the gadget layer, the screens' updates, the tooltip.
 		// Rebuild the APT render list / canvas only when the movie actually stepped, window/APT state mutated, or gadgets / tooltips are active.
 		m->shell->wm->update(ms);
+		// Track the last *movie update* with the front end still shown.
+		// Several updates can run without a canvas render before the pop.
+		if (m->shell->wm->backgroundMode() == 1)
+		{
+			m->lastFrontEndStep = m->A()->frameCount();
+		}
 		if (m->shell->strategicHud)
 		{
 			const Vector2 window = windowSize();
@@ -4214,6 +4248,7 @@ void AptMenuPlayer::freeItemPool()
 
 void AptMenuPlayer::render(bool force)
 {
+	m->view3d.setLoading(m->shell && m->shell->shell && dynamic_cast<AptLoadScreen *>(m->shell->shell->top()));
 	m->view3d.syncVisibility(); // visibility can change without dirtying the retained canvas
 	if (!m_booted)
 	{
@@ -4342,6 +4377,55 @@ void AptMenuPlayer::render(bool force)
 		in.textBadges = &wm->textBadges(); // lane PLATFORMICON-1: a field with an icon at its left leaves it room
 	}
 	BuildAptCanvas(rl, in, m->list);
+	// Keep the same live viewer across Background.apt's show and hide clips.
+	// A new path would start PLAY_TO_FRAME at zero, already invisible.
+	if (backgroundLevel >= 0 && (m->shell->wm->backgroundMode() == 1 || !m->frontEndPath.empty()))
+	{
+		const auto backdrop = [backgroundLevel](const AptCanvasOp &op) {
+			return op.level == backgroundLevel && op.renderObject == "SFE_MenuBkgrnd";
+		};
+		auto &ops = m->list.ops;
+		auto current = std::find_if(ops.begin(), ops.end(), backdrop);
+		if (m->shell->wm->backgroundMode() == 1 && current != ops.end())
+		{
+			m->frontEndPath = current->path;
+			m->lastFrontEndStep = m->A()->frameCount();
+		}
+		else if (!m->frontEndPath.empty() && m->shell->shell && dynamic_cast<AptMainMenu *>(m->shell->shell->top()) && !m->presentationFs->is_bfme1())
+		{
+			if (current != ops.end())
+			{
+				current->path = m->frontEndPath;
+				m->lastFrontEndStep = 0;
+			}
+			else if (m->lastFrontEndStep != 0 && m->A()->frameCount() <= m->lastFrontEndStep + 1)
+			{
+				// runInit can remove the old parent one step before the new one.
+				// Expire the cover even if the entire hide clip goes undrawn.
+				const auto &old = m->drawnList.ops;
+				auto previous = std::find_if(old.begin(), old.end(), backdrop);
+				if (m->drawnValid && previous != old.end())
+				{
+					auto next = std::find_if(ops.begin(), ops.end(), [backgroundLevel](const AptCanvasOp &op) { return op.level > backgroundLevel; });
+					ops.insert(next, *previous);
+				}
+			}
+			else
+			{
+				m->frontEndPath.clear();
+			}
+		}
+		else
+		{
+			m->frontEndPath.clear();
+			m->lastFrontEndStep = 0;
+		}
+	}
+	else if (backgroundLevel < 0)
+	{
+		m->frontEndPath.clear();
+		m->lastFrontEndStep = 0;
+	}
 	std::uint64_t t2 = time->get_ticks_usec();
 	const bool haveGadgets = buildGadgets(m->gadgets);
 	if (haveGadgets && m->shell && m->shell->wm)
@@ -4410,6 +4494,9 @@ void AptMenuPlayer::render(bool force)
 	{
 		m->nativeHook->endCanvas();
 	}
+	// Synchronous restart and loading frames bypass _process. A retained canvas
+	// still needs its live View3D poses advanced before the buffer swap.
+	if (force && m->shell && !m->nativeHook) m->view3d.advance();
 	std::uint64_t t3 = time->get_ticks_usec();
 	m->listUs += t1 - t0;
 	m->canvasUs += t2 - t1;

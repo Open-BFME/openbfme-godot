@@ -613,7 +613,7 @@ std::vector<std::string> EndGameController::stopLines()
 		"(retail: only while ScriptEngine + 0x1A204 < 0); the campaign's messages 0x7ED / 0x7D9 (RW 0x602E64 true) are not sent",
 		"[S-1063] score screen: TimeLine.apt (AptTimeLine) gets its providers, names, faction icon records (RW 0x92632E), axis texts and the statistics page (StatsList: RW "
 		"0x9CDEC1 / 0x9F0B50, SetPlayerFocus RW 0x9CD723) from the logic's statistics; the movie's tabs switch _graphMode (the interpreter resolves eval(\"TabButtons.\" + tab)); not "
-		"ported: Save Replay, the Create-a-Hero awards and the War of the Ring modes; the graph (RenderGraph RW 0x9257F2) is drawn by the device layer from AptTimeLine::graph(); the "
+		"ported: the Create-a-Hero awards and the War of the Ring modes; the graph (RenderGraph RW 0x9257F2) is drawn by the device layer from AptTimeLine::graph(); the "
 		"flag providers answer numbers (WindowManager::markNumericProvider: INFERENCE from TimeLine.apt's Apt version 7 branches); the value cells' + 4 field (RW 0x725D96(.., 2)) is "
 		"taken as centred text (INFERENCE: its reader was not located); the ratio cells use '.' as the decimal separator (retail: the locale's)",
 		"[S-1064] leaving the game: QuitMenu.apt (AptQuitMenu: Resume, Options, Restart in a skirmish / Forfeit in a LAN game, Exit and the movie's confirmations) over the game; the "

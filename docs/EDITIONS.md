@@ -29,7 +29,7 @@ rules are still RotWK's. Any other value of the switch is an error.
 
 Because the data identity already covers every mounted archive, a BFME2 game
 and a RotWK game can never join, replay or load each other's saves by mistake.
-Phase 1 adds the named edition line (identity, START, replay, saves).
+Since Phase 1's identity line (below) they are also refused by name.
 
 ### What Phase 0 proves
 
@@ -77,6 +77,7 @@ is a RotWK module too (RW `0x7A76CF`). `IFarmTemplate` is in no BFME2 1.06 INI.
 |---|---|---|---|---|
 | skirmish AI | FarmKillSquad team priority (`SkirmishAIEditionRules.h`) | 500 (RW `0x9BB49D`) | 30 (`0x9AD00B`) | `tools/retail_oracle/test_edition_oracle.py` (both game.dat files) |
 | projectiles | pre-landing scare relationship mask (`BezierProjectileBehaviorModuleData::preLandingRelationshipMask`) | 7, every object (RW `0x85F31A`) | 3 (enemies, neutral), or 7 with `PreLandingEmotionAffectsAllies` (`0x85C2B8 .. 0x85C2D4`) | `test_bfme2mode0.cpp`; the one BFME2 user, `MordorCatapultHumanHeadsProjectile`, says `No` |
+| hordes | a man who joins a horde takes its rank (`HordeContain::menJoinAtItsRank`) | yes (RW `0x872D50`) | no: only his kind's experience in the horde counts (`0x86FA46` has no such call) | `test_horde_replacement_men.cpp` |
 | client shell | absent GameData `ShellMapOn` | an error (RotWK's data sets it) | GlobalData's constructor default 1 (`0x6369FD`) | `test_bfme2mode0.cpp` |
 
 What still plays by RotWK's rules in a BFME2 game is everything else,
@@ -115,11 +116,17 @@ check, and no game file goes to a hosted runner.
 ### Phase 1, sized from the census
 
 1. **Plumbing** (small to medium):
-   - an edition line in the profile identity, START, the replay header and
-     saves, with named refusals on a mismatch, copied from SimulationProfile's
-     path and tests;
-   - one wire / version claim (coordinate with profile 3's bump; no "missing
-     line = RotWK" default);
+   - **done (EDITION-1):** the profile identity's version 4 has the line
+     `edition rotwk` / `edition bfme2`, the mounted data's edition (BFME1 data
+     state none), and the digest counts it. The LAN JOIN and START, the replay header and the save
+     head carry the identity's text, so they state the edition too. A mismatch
+     is refused by the editions' names (`ProfileIdentity::difference`,
+     `ReplayFile::loadRefusal`, `SaveGameCompatibility`), before the archives or
+     the data are listed; the LAN lobby's join denial names the host's edition
+     (`LANAPI` protocol 10). An older text has no line: its edition is "not
+     stated", never RotWK, and it is compared in its own format. Tests:
+     `test_edition_identity.cpp`. The online lobby compares digests only, so its
+     refusal does not name the edition yet;
    - a player-visible choice in the launcher and skirmish setup;
    - BFME2 campaigns moved onto the BFME2 edition.
 2. **BFME2 field tables** (small): BFME2 1.06 data needs only one BFME2 row

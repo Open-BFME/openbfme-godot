@@ -708,7 +708,7 @@ AIMoveToMachineState::AIMoveToMachineState(AIStateMachine &m, const char *name)
 StateReturnType AIMoveToMachineState::onEnter()
 {
 	AIUpdateInterface &a = ai();
-	m_adjustsDestination = true;
+	m_adjustsDestination = !machine().exactGoal();
 	Object *goalObj = machine().goalObject();
 	if (goalObj && goalObj->getID() == a.mover().ignoredObstacleID())
 	{

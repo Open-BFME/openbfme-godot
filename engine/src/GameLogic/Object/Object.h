@@ -78,6 +78,7 @@ class StateHasher;
 class Xfer;
 class ThingTemplate;
 class CommandButton;
+struct DrawableParts;
 struct PathfindGeometry;
 namespace ObjectGeometry
 {
@@ -117,6 +118,8 @@ public:
 	// the team's NAME at + 0x320 ("<the prototype's owner name>/<the prototype's name>") and RW 0x7A7483 (TeamFactory::findTeam) looks it up: the newest
 	// team of that prototype. Then an object whose controlling player is defeated (RW 0x6AAC4B, Player + 0x754) is killed (RW 0x698EC3(8, 0))
 	void restoreOriginalTeam();
+	// RW 0x6930C9: `other`, made for this temporarily defected object, has the same team to go back to, the same dominator and the same end
+	void shareDefectionWith(Object &other) const;
 	// the name RW 0x69959D keeps ("" with no team). The port keeps the recorded team's prototype and writes the name when it is asked (object creation
 	// records a team for every object: no string is built there); prototypes live as long as the game's teams
 	std::string getOriginalTeamName() const;
@@ -169,8 +172,8 @@ public:
 	// production, a finished construction)
 	void friend_onBuildComplete();
 	// lane WALL-2: RW 0x694692's first part: every behaviour module's onMapPlacement (the +0xC interface's slot 45) in module order. The callers: the map
-	// object loop (the map object's properties) and Construction::constructOnPlot (null). Not ported here: the rest of RW 0x694692 (the drawable call RW
-	// 0x671DE4 and objectUpgradesList, which MapObjectLoop applies itself)
+	// object loop (the map object's properties) and Construction::constructOnPlot (null). The rest of RW 0x694692: objectUpgradesList is applied by
+	// MapObjectLoop right after this; the drawable call RW 0x671DE4 is not ported
 	void friend_onMapPlacement(const Dict *properties);
 	// RW 0x698F06 (the part lane ECON-1 ports): every die module's onDie, then the object's command points leave the player's pool (RW 0x698FD9). The death pipeline
 	// of the combat lane calls this; GameLogic::destroyObject does not (retail's does not either)
@@ -186,7 +189,8 @@ public:
 	// condition and the SWAPPING_TO_WEAPONSET_n special model condition
 	void setWeaponSetFlag(int bit, bool on);
 	bool hasAnyWeapon() const;
-	// ZH Object::getRelationship: this object's team toward the other's (NEUTRAL when either has no team)
+	// ZH Object::getRelationship: this object's team toward the other's (NEUTRAL when either has no team), after RotWK's test for a placed mine
+	// (RW 0x68D7AB): a lit torch or fire arrows make it an ENEMY, its own player's too
 	Relationship getRelationship(const Object &other) const;
 	// RW 0x698E7D Object::attemptDamage: a hit with a delay waits in the pending list (RW obj + 0x460), a hit made while this object runs its AI waits one frame (delay = 1.0);
 	// else RW 0x697E50 doAttemptDamage: the body's attemptDamage when this object is not dead, then (lane COMBAT-4) the shockwave handler RW 0x6968BC when the object
@@ -525,6 +529,10 @@ public:
 	// ---- drawable ---------------------------------------------------------------------------------------------------------
 	// lane SMOOTH-1: the client of this object (null when no client layer exists); the simulation reaches the drawable only through it
 	ObjectClientHooks *clientHooks() const { return m_client; }
+	// the lasting parts requests of its drawable, kept by the client hooks for the snapshot (S-5011, DrawableParts.h); null: none
+	const DrawableParts *drawableParts() const { return m_drawableParts.get(); }
+	DrawableParts &friend_drawableParts();
+	void friend_clearDrawableParts();
 	// ZH Object::friend_bindToDrawable (called by the client hook that made the drawable): calls onDrawableBoundToObject on every module.
 	// SMOOTH-1: the object keeps the client hooks, not the drawable
 	void friend_bindToClient(ObjectClientHooks *client);
@@ -728,6 +736,7 @@ private:
 	float m_instanceScale = 1.0f;                            ///< RENDER-2: the drawable's instance scale, logic owned
 	ModelConditionBits m_placementConditions{};              ///< RENDER-2: the map placement's model condition bits
 	std::string m_commandSetOverride;
+	std::unique_ptr<DrawableParts> m_drawableParts;          ///< S-5011: null until the first request
 
 	Object *m_next = nullptr, *m_prev = nullptr;             ///< GameLogic's object list
 	Object *m_teamNext = nullptr, *m_teamPrev = nullptr;     ///< the team's member list

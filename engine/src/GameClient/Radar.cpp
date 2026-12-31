@@ -1,6 +1,7 @@
 // OpenBFME. GPL-3.0.
 // See Radar.h.
 
+#include "GameClient/Eva.h"
 #include "GameClient/Radar.h"
 
 #include "Common/ArchiveFileSystem.h"
@@ -15,6 +16,7 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/InvisibilityModules.h"
 #include "GameLogic/Module/NotifyCrushModules.h"
 #include "GameLogic/Object/ObjectGeometry.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -337,9 +339,10 @@ std::vector<Radar::Blip> Radar::blips(int size) const
 				continue; // VIS-1: the local player cannot see it
 			}
 		}
-		if (InvisibilityManager::clientLook(*o, m_ctx.localPlayer()) == 5)
+		const Player *local = m_ctx.localPlayer();
+		if (InvisibilityManager::clientLook(*o, local) == 5 || (local && stealthOf(*o, local) == STEALTH_LEFT_OUT))
 		{
-			continue; // lane STEALTH-1: an enemy's invisible, undetected object is not drawn (RW 0x81AA03 state 5), nor on the radar
+			continue; // both tests of the drawn radar: hidden in the view (RW 0x6D86D8), another player's hidden object (RW 0x44DFBA)
 		}
 		Blip b;
 		worldToRadar(o->getPosition()->x, o->getPosition()->y, size, b.x, b.y);
@@ -361,7 +364,7 @@ std::vector<Radar::Blip> Radar::blips(const LogicSnapshot &snapshot, int size, i
 	}
 	for (const ObjectSnapshot &o : snapshot.objects)
 	{
-		if (!o.radarBlip || o.shroudedForLocal || o.stealthLook == 5) // lane STEALTH-1: an enemy's invisible, undetected object
+		if (!o.radarBlip || o.shroudedForLocal || o.stealthLook == 5 || o.radar.stealth == STEALTH_LEFT_OUT) // the last two: RW 0x6D86D8, RW 0x44DFBA
 		{
 			continue; // map props, neutral scenery and the horde members (the horde is the blip) are not on the radar
 		}
@@ -448,8 +451,9 @@ std::vector<std::string> Radar::acceptanceStops()
 {
 	return {
 		"[S-1674] radar events (HUD-4): Space visits the radar's events as RW 0x5DCB28 (the next one while the window lasts, else the first; the view looks at it); "
-		"lane BACKLOG3: the list is TheEva's (RW 0xDE3670 + 0x68) and the scripts' radar event actions put their position at its front (RW 0x5DD1F3); not ported: "
-		"RW 0x5DD1F3's other callers (EVA events) and the sources of the window (+ 0x90) and of the merge radius (+ 0x94): both 0 here (no writer found); "
+		"lane BACKLOG3: the list is TheEva's (RW 0xDE3670 + 0x68) and the scripts' radar event actions and the Eva events that play (RW 0x5DD826) put their position at its front (RW 0x5DD1F3) under Eva.ini's "
+		"MiscEvaData rules; not ported: an Eva report's second position, the one to jump to when it is not where the voice comes from (RW 0x5DC455); without an Eva "
+		"nothing expires or merges; BFME1's Eva.ini has none of these rules and its engine was not read: there only the scripts' positions and pings count, for good; "
 		"OpenBFME keeps the 64 newest positions (retail's list has no bound)",
 		"[S-291] radar (narrowed, RADAR-1): a map with a <map>_art.tga shows it (W3DRadar RW 0x44F3AB) under the ScrollShroud shroud (RW 0x44E3B6); a map without art "
 		"shows a shaded height field, not W3DRadar's terrain texture (RW 0x44F4AD loop not ported); the +0x1494 image is not ported; the objects (RW 0x44F9DA) and the "
@@ -475,8 +479,8 @@ std::vector<std::string> Radar::acceptanceStops()
 		"(RW 0x6D8E41, once a client frame) sets + 0x11, the reset clears it: the radar shows from the first client frame of a game. Not ported: Player::hasRadar "
 		"and the RadarUpgrade / RadarUpdate modules (no retail object has one; it never matters while + 0x11 is set), the hidden flag + 0x10 (RW 0x7BCEE2's script "
 		"actions)",
-		"[S-2454] radar stealth blink (RADAR-1): INFERENCE: RW 0x44DFBA's states (stealthed and undetected, detected status 0x11, RW 0x693BF2) are taken from "
-		"InvisibilityManager::clientLook (1 / 4 own pulse and 3 detected blink, 5 hidden)",
+		"[S-2454] radar stealth blink (RADAR-1): RW 0x44DFBA and RW 0x694C0D are ported; not ported: the behaviour modules' slot 0xF0 RW 0x694C0D asks first (a "
+		"module that answers no makes the object not stealthed; which one does was not read)",
 		"[S-2455] radar view box (RADAR-1): INFERENCE: the corners are projected at every draw (retail rebuilds the shape when the zoom or angle changed and moves "
 		"it with the camera, RW 0x44D47A); the terrain average height is RotWK's (RW 0x6D8EBE, every cell, heights truncated)",
 		"[S-2456] radar colour (RADAR-1): the disguise colour (RW 0x6D90DC) and the object + 0x250 colour interface of RW 0x6D9042 and a custom indicator colour "
@@ -501,7 +505,7 @@ void Radar::tryJumpToNextEvent(TacticalView &view)
 	}
 	const unsigned now = m_clientFrame;
 	// RW 0x5DCB59 .. 0x5DCB7F: fild the unsigned window, fmul 0.03f, ftol, + the last time, compared unsigned with now
-	const unsigned windowFrames = (unsigned)((m_eventWindow * 3u) / 100u); // INFERENCE: the integer form of ftol(window * 0.03f); exact for the window 0 used here
+	const unsigned windowFrames = (unsigned)((m_eventWindow * 3u) / 100u); // INFERENCE: the integer form of ftol(window * 0.03f) (retail's 2000 ms: 60)
 	bool next = false;
 	if (m_eventCursor >= 0 && now <= windowFrames + m_lastJump)
 	{
@@ -661,6 +665,7 @@ void Radar::captureObject(GameLogic &logic, const Object &o, const Player *local
 	{
 		return; // Object::onDie (RW 0x698F80) takes it off the radar
 	}
+	out.stealth = stealthOf(o, local); // before the priority: blips() lists objects the radar itself does not hold
 	const RadarKinds &k = radarKinds();
 	const KindOfMaskType &kind = logic.templateInfo(tt->getFinalOverride()).kindOf; // retail reads the template's bits (+ 0x108)
 	// RW 0x68EBE9 (Object::getRadarPriority): the template's RadarPriority (+ 0x600); INVALID becomes STRUCTURE for a garrisonable contain (slot 0x10) or
@@ -821,17 +826,34 @@ std::uint32_t Radar::blendColor(std::uint32_t dst, std::uint32_t src, std::uint8
 	return pack(255u - ((255u - a1) * (255u - t)) / 255u, (r1 * a1 + r2 * t) / den, (g1 * a1 + g2 * t) / den, (b1 * a1 + b2 * t) / den);
 }
 
-bool Radar::stealthBlink(int stealthLook, unsigned clientFrame, std::uint32_t &color)
+Radar::Stealth Radar::stealthOf(const Object &o, const Player *local)
 {
-	// RW 0x44DFBA: an object stealthed and undetected (RW 0x694C0D) is drawn by its controller and, when detected (status 0x11) or RW 0x693BF2, by the
-	// others, its alpha a triangle wave: frame = clientFrame % 60; 64 + frame * 191 / 30 up to 30, then 255 - (frame - 30) * 191 / 30 (the half period is
-	// the global RW 0xD9F60C = 30); an enemy's undetected one is not drawn. INFERENCE (stop S-2454): the stealthed / detected states are
-	// InvisibilityManager::clientLook's (1 / 4 the friend's pulse, 3 detected, 5 hidden for the local player)
-	if (stealthLook == 5)
+	// RW 0x694C0D(object, no player) after its module loop (stop S-2454): detected through its invisibility (RW 0x693BF2) or DETECTED (0x11): no
+	static const int kStealthed = ObjectTemplateInfoBuilder::objectStatusIndex("STEALTHED"), kDetected = ObjectTemplateInfoBuilder::objectStatusIndex("DETECTED");
+	if (InvisibilityManager::isDetected(o) || o.testStatus((unsigned)kDetected))
+	{
+		return STEALTH_NONE;
+	}
+	if (!InvisibilityManager::isInvisible(o) && !o.testStatus((unsigned)kStealthed)) // RW 0x68FC2F, then STEALTHED (0xF)
+	{
+		return STEALTH_NONE;
+	}
+	if (const StealthUpdate *st = StealthUpdate::of(o); st && st->disguiseTemplate()) // RW 0x44DFD7: a disguise (+ 0x3C)
+	{
+		return STEALTH_NONE;
+	}
+	return local && o.getControllingPlayer() == local ? STEALTH_BLINKS : STEALTH_LEFT_OUT; // RW 0x44DFE5 .. 0x44E00E
+}
+
+bool Radar::stealthBlink(std::uint8_t stealth, unsigned clientFrame, std::uint32_t &color)
+{
+	// RW 0x44E010 .. 0x44E081: the alpha is a triangle wave: frame = clientFrame % 60; 64 + frame * 191 / 30 up to 30, then 255 - (frame - 30) * 191 / 30 (the
+	// half period is the global RW 0xD9F60C = 30)
+	if (stealth == STEALTH_LEFT_OUT)
 	{
 		return false;
 	}
-	if (stealthLook != 1 && stealthLook != 3 && stealthLook != 4)
+	if (stealth != STEALTH_BLINKS)
 	{
 		return true;
 	}
@@ -909,7 +931,7 @@ void Radar::renderObjects(const LogicSnapshot &snapshot, float mapWidth, float m
 		{
 		case SHAPE_HERO:
 		{
-			if (!stealthBlink(o.stealthLook, clientFrame, c))
+			if (!stealthBlink(o.radar.stealth, clientFrame, c))
 			{
 				break;
 			}
@@ -1004,7 +1026,7 @@ void Radar::renderObjects(const LogicSnapshot &snapshot, float mapWidth, float m
 		}
 		default:
 			// RW 0x44FD50 .. 0x44FDC0: the stealth check, then (x, y), (x - 1, y), (x - 1, y - 1), (x, y - 1)
-			if (!stealthBlink(o.stealthLook, clientFrame, c))
+			if (!stealthBlink(o.radar.stealth, clientFrame, c))
 			{
 				break;
 			}
@@ -1194,6 +1216,35 @@ const char *Radar::underAttackSound(const Object &object)
 	return "RadarNotifyStructureUnderAttackSound";
 }
 
+void Radar::updateEvaPositions(UnsignedInt logicFrame, Eva *eva)
+{
+	m_evaFrame = logicFrame;
+	if (!eva)
+	{
+		return;
+	}
+	const MiscEvaData &rules = eva->rules();
+	const std::vector<Coord3D> played = eva->takeJumpPositions();
+	if (rules.maxMillisecondsToKeepJumpToEventsFrames == 0)
+	{
+		return; // BFME1's Eva.ini has none of the three rules and its engine was not read: only the scripts' positions and pings, kept for good (S-1674)
+	}
+	m_eventWindow = rules.maxMillisecondsBeforeResettingLastJumpTo;
+	m_evaMergeRadius = rules.minDistanceBetweenJumpToEvents;
+	for (const Coord3D &position : played)
+	{
+		noteEvaPosition(position);
+	}
+	while (!m_events.empty() && m_events.back().frame + rules.maxMillisecondsToKeepJumpToEventsFrames < logicFrame) // RW 0x5DD906: jae keeps it
+	{
+		if (m_eventCursor == (int)m_events.size() - 1)
+		{
+			m_eventCursor = -1; // RW 0x5DD910: the list's head
+		}
+		m_events.pop_back();
+	}
+}
+
 void Radar::noteEvaPosition(const Coord3D &position)
 {
 	// RW 0x5DD1F3 (see Radar.h)
@@ -1214,7 +1265,7 @@ void Radar::noteEvaPosition(const Coord3D &position)
 			m_events.erase(m_events.begin());
 		}
 	}
-	m_events.insert(m_events.begin(), Event{ position }); // RW 0x75991F: before the first node
+	m_events.insert(m_events.begin(), Event{ position, m_evaFrame }); // RW 0x75991F: before the first node
 	if (m_eventCursor >= 0)
 	{
 		++m_eventCursor; // the cursor is a node in retail: it stays on its event
@@ -1263,7 +1314,8 @@ void Radar::noteLogicEvents(GameLogic &logic)
 const std::vector<Object *> &Radar::objectsAttacked(const GameLogic &logic)
 {
 	// The objects with an attack frame, in the object list's order. Thousands of objects are looked at on the client job pool by their ids: new objects go
-	// to the list's end, so that is the list's order, but for an object that makes others while it is created (a transport's crew: they are listed before it).
+	// to the list's end, so that is the list's order, but for an object made under a given id or one that makes others while it is created (they are listed
+	// before it; no transport does, its crew comes when it is complete).
 	// Each such place is a step back in the list, from a higher id to a lower one, and only objects between those two ids are out of order. With two attacked
 	// objects in one of them, or when the ids do not give exactly the listed objects, the list itself is walked.
 	m_attacked.clear();
@@ -1317,7 +1369,7 @@ const std::vector<Object *> &Radar::objectsAttacked(const GameLogic &logic)
 			m_attacked.insert(m_attacked.end(), part.attacked.begin(), part.attacked.end());
 			back.insert(back.end(), part.back.begin(), part.back.end());
 		}
-		// steps that overlap are one place out of order (crews that bring their own)
+		// steps that overlap are one place out of order
 		std::sort(back.begin(), back.end());
 		bool ordered = true;
 		for (size_t i = 0; i < back.size() && ordered;)

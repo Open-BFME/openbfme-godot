@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // AudioEventInfo: the INI definition of one audio event (AudioEvent, MusicTrack, DialogEvent, AmbientStream,
 // StreamedSound and Multisound blocks) and the store TheAudio keeps them in.

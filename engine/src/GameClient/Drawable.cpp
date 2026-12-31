@@ -109,6 +109,22 @@ void Drawable::friend_boundToObject()
 	replaceClientModelConditions();
 }
 
+void Drawable::createSelectionFeedback()
+{
+	for (std::unique_ptr<DrawableModule> &m : m_clientModules)
+	{
+		m->createSelectionFeedback();
+	}
+}
+
+void Drawable::removeSelectionFeedback()
+{
+	for (std::unique_ptr<DrawableModule> &m : m_clientModules)
+	{
+		m->removeSelectionFeedback();
+	}
+}
+
 void Drawable::replaceClientModelConditions()
 {
 	for (std::unique_ptr<DrawableModule> &m : m_clientModules)
@@ -639,6 +655,14 @@ void Drawable::syncStealthLook(const ObjectSnapshot &rec)
 	{
 		syncLightHidden(rec); // lane LOCAL-28: the light goes off / on with this frame's look, not a client frame later (DrawableLight.cpp)
 	}
+	syncGhost(rec);
+}
+
+void Drawable::syncGhost(const ObjectSnapshot &rec)
+{
+	const ShroudView *view = m_syncSnapshot ? m_syncSnapshot->shroud.get() : nullptr;
+	m_ghost.update(m_makesGhost, rec.objectShroud, rec.drawableHidden || m_stealth.hidden || m_clientHidden || rec.phantomStructure,
+		view ? DrawableShroudLook::viewerKeyOf(view->localPlayer, view->visionPlayers) : 0);
 }
 
 void Drawable::updateStealthLook(const Drawable *parent)
@@ -677,6 +701,12 @@ void Drawable::commitSync(const SyncPrep &prep)
 	{
 		setTransform(&p.position, p.basis);
 	}
+}
+
+void Drawable::setKindOf(const KindOfMaskType &kindOf)
+{
+	m_kindOf = kindOf;
+	m_makesGhost = isKindOfName("IMMOBILE") && ShroudManager::drawsMakeGhost(*getTemplate()->getFinalOverride()); // S-561 (RW 0x691602)
 }
 
 Drawable::PresentedLook Drawable::presentedLook(const LogicSnapshot *presented, bool shroudDrawn) const

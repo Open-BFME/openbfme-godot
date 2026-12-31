@@ -59,6 +59,7 @@ const char kEva[] =
 	"NewEvaEvent HelpMe\n  Priority = 3\n  ExpirationTimeMS = 1000\n  SideSound\n    Side = Elves\n    Sound = Help\n  End\nEnd\n"
 	"NewEvaEvent Slow\n  Priority = 4\n  MillisecondsToWaitBeforePlaying = 600\n  ExpirationTimeMS = 3000\n  SideSound\n    Side = Elves\n    Sound = Help\n  End\nEnd\n"
 	"NewEvaEvent Quiet\n  Priority = 4\n  QuietTimeMS = 2000\n  TimeBetweenEventsMS = 100\n  SideSound\n    Side = Elves\n    Sound = Help\n  End\nEnd\n"
+	"NewEvaEvent NoJump\n  Priority = 4\n  CountAsJumpToLocation = No\n  SideSound\n    Side = Elves\n    Sound = Help\n  End\nEnd\n"
 	"NewEvaEvent Ring\n  Priority = 1\n  SideSound\n    Side = Elves\n    Sound = Help\n  End\nEnd\n"
 	"NewEvaEvent HeroDie\n  Priority = 9\n  AlwaysPlayFromHomeBase = Yes\n  OtherEvaEventsToBlock = Ring\n  SideSound\n    Side = Elves\n    Sound = Die\n  End\nEnd\n";
 
@@ -190,33 +191,52 @@ TEST_CASE("eva: OtherEvaEventsToBlock drops the listed events; AlwaysPlayFromHom
 	CHECK(r.eva->playedRecently(r.ini.eva.findIndex("Ring", false), 5000.0, r.t)); // blocked events count as just played
 }
 
-TEST_CASE("eva: jump-to locations merge by distance, expire, and cycle; disabling Eva drops what waits")
+TEST_CASE("eva: an event that plays gives its position to the space bar once (RW 0x5DD80D .. 0x5DD826); disabling Eva drops what waits")
 {
 	EvaRig r;
-	Coord3D a{ 100, 100, 0 }, b{ 130, 100, 0 }, c{ 900, 900, 0 };
-	r.eva->reportEventByName("HelpMe", &a, r.t);
+	const Coord3D a{ 100, 100, 0 }, b{ 900, 900, 0 };
+	r.eva->reportEventByName("BuildingLost", &a, r.t);
+	CHECK(r.eva->takeJumpPositions().empty()); // reported, not yet played
 	r.run(30.0);
-	r.eva->reportEventByName("Ring", &b, r.t); // within MinDistanceBetweenJumpToEvents of a: merges
-	r.run(30.0);
-	r.eva->reportEventByName("Slow", &c, r.t);
-	Coord3D got;
-	REQUIRE(r.eva->nextJumpToLocation(r.t, &got));
-	CHECK(got.x == 130.0f); // the merged entry holds the newest position
-	REQUIRE(r.eva->nextJumpToLocation(r.t, &got));
-	CHECK(got.x == 900.0f);
-	REQUIRE(r.eva->nextJumpToLocation(r.t, &got));
-	CHECK(got.x == 130.0f); // cycles
-	r.run(6000.0);          // MaxMillisecondsBeforeResettingLastJumpTo = 5000 resets the cycle
-	REQUIRE(r.eva->nextJumpToLocation(r.t, &got));
-	CHECK(got.x == 130.0f);
-	r.run(61000.0); // MaxMillisecondsToKeepJumpToEvents = 60000
-	CHECK_FALSE(r.eva->nextJumpToLocation(r.t, &got));
-	// a report that names where it happened (RW 0x5DC455): the jump goes there, not to the voice's place
-	r.eva->reportEventByName("Slow", &a, r.t, &c);
-	REQUIRE(r.eva->nextJumpToLocation(r.t, &got));
-	CHECK(got.x == 900.0f);
+	r.eva->reportEventByName("Slow", &b, r.t); // waits for the speech and its 600 ms
+	std::vector<Coord3D> got = r.eva->takeJumpPositions();
+	REQUIRE(got.size() == 1);
+	CHECK(got[0].x == 100.0f);
+	r.run(2000.0);
+	got = r.eva->takeJumpPositions();
+	REQUIRE(got.size() == 1);
+	CHECK(got[0].x == 900.0f);
+	CHECK(r.eva->takeJumpPositions().empty());
+	// without a position, with CountAsJumpToLocation = No, or for a side without a sound: nothing
+	r.run(30000.0);
+	r.eva->reportEventByName("BuildingLost", nullptr, r.t);
+	r.run(1000.0);
+	r.eva->reportEventByName("NoJump", &a, r.t);
+	r.run(1000.0);
+	CHECK(r.eva->counters().played == 4);
+	r.run(30000.0);
+	r.eva->setLocalSide("Dwarves");
+	r.eva->reportEventByName("BuildingLost", &a, r.t);
+	r.run(1000.0);
+	CHECK(r.eva->counters().noSideSound == 1);
+	CHECK(r.eva->takeJumpPositions().empty());
 	r.eva->setEnabled(false);
 	CHECK_FALSE(r.eva->reportEventByName("BuildingLost", nullptr, r.t));
+}
+
+TEST_CASE("eva: a report that names where it happened sends the space bar there, not to the voice's place (RW 0x5DC455)")
+{
+	EvaRig r;
+	const Coord3D voice{ 100, 100, 0 }, where{ 900, 900, 0 };
+	r.eva->reportEventByName("BuildingLost", &voice, r.t, &where);
+	CHECK(r.eva->takeJumpPositions().empty()); // reported, not yet played
+	r.run(30.0);
+	const std::vector<Coord3D> got = r.eva->takeJumpPositions();
+	REQUIRE(got.size() == 1);
+	CHECK(got[0].x == 900.0f);
+	Coord3D last;
+	REQUIRE(r.eva->lastPlayedPosition(r.ini.eva.findIndex("BuildingLost", false), &last));
+	CHECK(last.x == 100.0f); // the voice's
 }
 
 TEST_CASE("eva retail: BuildingStolen for the Elves plays CampElfBuildingLost through the real audio INI and archives, for every side of the event")

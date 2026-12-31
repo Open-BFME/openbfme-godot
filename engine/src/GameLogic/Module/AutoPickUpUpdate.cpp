@@ -16,7 +16,12 @@
 #include "Common/Thing/ModuleFactory.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "Common/Xfer.h"
+#include "GameClient/ControlBarCommands.h"
+#include "GameLogic/AI/AICommands.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/GameLogicDispatch.h"
+#include "GameLogic/GameMessage.h"
+#include "GameLogic/Map/TerrainTrees.h"
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/UnportedModule.h"
@@ -38,7 +43,7 @@ typedef AutoPickUpUpdateModuleData Data;
 const char *const kStop =
 	"[S-7160] AutoPickUpUpdate (lane MODCOMPAT-MOD1, ported: RW 0x89958F / 0x899562, the WAKE_AUTO_PICKUP button RW 0x68C8DE, the grab / eat through "
 	"the object's SPECIAL_GRAB_PASSENGER power, GrabPassengerSpecialPower): NOT ported: AutoThrowObject's throw at the closest enemy (RW 0x8995FB .. "
-	"0x89978F; no 2.01 template sets it) and the terrain tree point of a tree pick-up (RW 0x67F52B: the step goes on as without a point); an unported "
+	"0x89978F; no 2.01 template sets it); an unported "
 	"special power module met before the power (it may be the power) is reported and the step goes on without it";
 
 const int kMcAttacking = 0x25;      // RW 0x8995C6 (TheModelConditionNames ATTACKING)
@@ -256,6 +261,30 @@ void AutoPickUpUpdate::wakeAutoPickUp(Object &obj, int number)
 	}
 }
 
+int AutoPickUpUpdate::buttonNumber(const CommandButton &button)
+{
+	return (button.m_options & 0x2000u) ? 1 : (button.m_options & 0x4000u) ? 2 : (button.m_options & 0x8000u) ? 3 : 0;
+}
+
+void AutoPickUpUpdate::registerHandlers(GameLogicDispatch &dispatch)
+{
+	dispatch.registerHandler(MSG_WAKE_AUTO_PICKUP, "AutoPickUpUpdate", [](GameLogic &logic, const GameMessage &m) {
+		const GameMessageArgument *number = m.getArgument(0);
+		if (!number || number->type != ARGUMENTDATATYPE_INTEGER)
+		{
+			return false;
+		}
+		for (ObjectID id : AICommands::selection(logic, m.getPlayerIndex()))
+		{
+			if (Object *obj = logic.findObjectByID(id))
+			{
+				wakeAutoPickUp(*obj, number->integer);
+			}
+		}
+		return true;
+	});
+}
+
 // RW 0x899562
 bool AutoPickUpUpdate::gate()
 {
@@ -377,7 +406,15 @@ UpdateSleepTime AutoPickUpUpdate::update()
 	MaskSet(tree, kKindOfTree, true); // RW 0x444D39(0, 0x5E)
 	if (ObjectFilterMatch::allowsKindOf(m_data->m_pickUpFilter, tree)) // RW 0x76379C
 	{
-		logic.noteStop(kStop); // the terrain tree point RW 0x67F52B is not ported: as without a point
+		if (const TerrainTrees::Record *found = logic.trees().findClosestTree(*obj->getPosition(), m_data->m_scanDistance, true, 1)) // RW 0x67F52B(.., 1, 1)
+		{
+			if (SpecialPowerModuleInterface *power = grabPower())
+			{
+				const Coord3D point = found->position;
+				power->doSpecialPowerAtLocation(point, 0x2000);
+				return UPDATE_SLEEP_NONE;
+			}
+		}
 	}
 	PartitionFilterFn pick([&](Object &o) { return ObjectFilterMatch::allows(logic, m_data->m_pickUpFilter, o, owner); }); // RW 0xBE4CC8 (flag 1)
 	if (Object *found = partition.getClosestObject(*obj->getPosition(), m_data->m_scanDistance, FROM_CENTER_2D, { &pick }))

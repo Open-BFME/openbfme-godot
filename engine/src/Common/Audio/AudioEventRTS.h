@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // AudioEventRTS: one request to play an audio event (an event name plus where it is played from), and the state of its playing.
 //

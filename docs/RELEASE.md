@@ -88,7 +88,8 @@ r1 to r4 showed exactly that). Tampering is handled by **reproducibility and che
 - `package.sh --verify <folder>` rebuilds them from the same commit in a clean folder and
   compares every archive and the checksum file byte for byte; any difference, at any layer
   (archive headers, padding, compression, a member, a byte inside the pack), is a finding;
-  every package run verifies itself this way before it reports success;
+  every package run verifies itself this way before it reports success (it makes that rebuild in a
+  second folder while it makes the packages, then compares the two);
 - `SHA256SUMS-<version>.txt` lists every archive of the run exactly once; testers check
   the archive they downloaded against it, and the published checksum file is what the
   owner signs off.
@@ -285,6 +286,22 @@ The repository is a build-time setting (`package.sh --repo`, default `Open-BFME/
    release's `launcher` asset for the platform is verified like a game package and staged in
    `<launcher folder>/update/`. A journal (`launcher-update.json`: state, tag, both executables'
    SHA-256, attempts) records the transaction:
+   0. An open window does not wait for the player to start it again (`launcher/scripts/core/self_restart.gd`).
+      Once a launcher is staged and the window is not in use, it runs step 1 itself, closes, and the new
+      launcher opens with the same screen, place and size. A Mac does the same with its own swap ("Signed
+      Mac updates and release publication" in `docs/MACOS.md`).
+      - Not in use means: no job, no paused download, no open dialog, no text typed on Multiplayer, no game
+        started from it, nobody signed in (a session lives in memory only), the window in front, and no
+        input for 3 seconds. On a Mac no game of the package may run either, because it is replaced too.
+      - A window restarts itself once per version (`state.cfg`, `launcher/self_restart`), so a swap that
+        cannot work never loops. The next ordinary start tries again as below.
+      - It closes only after the helper has written its process id to `launcher-update.helper`. A helper
+        that ends or stays silent for 15 s (a Mac's: 60 s) is stopped, and the window stays open. An ordinary
+        start (step 1) waits for that file too: when the helper ends without it, the old launcher just opens.
+      - The helper replaces nothing while the old process runs (Linux: `/proc/<pid>`; Windows: until the old
+        executable can be written), and the new launcher waits up to 15 s for the launcher lock.
+      - A start beside a launcher that is still open begins no swap (`_beside_a_window` in `main.gd`): it says
+        "already open" at once, and the open window or a later start applies the staged launcher.
    1. At the next start the old launcher first re-verifies the cached manifest of the staged version
       (its signature, the repo and the tag, which must be newer than itself). Every file in `update/`
       must be exactly a signed file of that launcher package; a mismatch or an extra file removes
@@ -305,6 +322,12 @@ The repository is a build-time setting (`package.sh --repo`, default `Open-BFME/
       (never staged again automatically). Then it starts the previous launcher.
    5. The next start after `confirmed` removes `<exe>.old`, `update/` and the journal, so the previous
       launcher is kept until the new one has started once.
+
+   When the helper cannot replace the launcher at all (a full disk, a read-only folder), it starts the
+   untouched previous launcher again with `--update-waits=<version>`. That start says so and does not try
+   the swap again; before, the helper ended without a word and no window came back. A launcher from before
+   this option (no `knows_waits` in the journal) would begin again at once, so for it the update is
+   unstaged; it fetches it again later.
 
    Every start completes or undoes an interrupted transaction first. It uses the journal state and the
    SHA-256 of the executable at the name:
@@ -785,7 +808,7 @@ On a failure it stops at that step and publishes nothing further:
 - after the push: no release is ever deleted: a draft stays for the next run to resume, or for the operator; a pushed tag stays when no
   release was created for it (tags cannot be deleted, GH013); the run says so, and running autorelease.sh again resumes the same
   version from that tag through the open intent, publishing the candidate's own folder when `candidate.ok` still verifies;
-- nothing is retried.
+- nothing is retried, except a GitHub run that got no machine ("Release builds on GitHub Actions", step 3).
 
 **The release intent.** A run leaves a record of its candidate and of what it changed on GitHub:
 - Before the candidate's local tag is made, `~/.local/state/openbfme-release/intent` records the sha, the version, the audited tree,
@@ -1086,7 +1109,7 @@ always `actions`:
 | --- | --- | --- |
 | `OPENBFME_RELEASE_MAC_BUILDER` | refused since RELGH-2 (it was the owner's Mac) | the default and the only value: the package is built on `macos-15` (arm64) by `package_macos.py` |
 | `OPENBFME_RELEASE_LINUX_BUILDER` | the build host's GDExtension | GitHub builds it too (`build_linux.sh`, ubuntu-24.04) and the build host's, inside the returned package, must be byte for byte GitHub's |
-| `OPENBFME_RELEASE_WINDOWS_BUILDER` | the build host's GDExtension | the same with `build_windows.sh --no-export` (ubuntu-24.04, the pinned llvm-mingw) |
+| `OPENBFME_RELEASE_WINDOWS_BUILDER` | the build host's GDExtension | the same with `build_windows.sh --no-tests --no-export` (ubuntu-24.04, the pinned llvm-mingw) |
 
 The Windows DLL is built on `ubuntu-24.04`, not on a `windows-2022` runner: `build_windows.sh` is a Linux-hosted cross build with a pinned
 llvm-mingw (`...-ubuntu-22.04-x86_64`), and only the same toolchain binary gives bytes the release can compare with the build host's; a
@@ -1096,7 +1119,7 @@ Switch by setting the variable in the operator's release environment (`release.e
 `export OPENBFME_RELEASE_LINUX_BUILDER=actions`; any value but `host` / `actions` stops the run before anything happens (for macOS any
 value but `actions`).
 `OPENBFME_RELEASE_SKIP_MAC=1` stays the one way to ship without macOS (it wins over the Mac builder).
-`OPENBFME_RELEASE_ACTIONS_TIMEOUT` (default 7200 s) bounds one GitHub build.
+`OPENBFME_RELEASE_ACTIONS_TIMEOUT` (default 7200 s) bounds one platform's GitHub build, with every run started for it.
 
 **The flow** (`autorelease.sh`, `tools/release/actions_build.py`, `.github/workflows/release-package.yml`):
 
@@ -1118,7 +1141,10 @@ value but `actions`).
    `success`; only the platform's job ran. It must have exactly one artifact, named `<stem>-<request>`, made by that run at that commit,
    not expired; the downloaded ZIP's SHA-256 and size must be GitHub's recorded digest and size; the ZIP must hold exactly the platform's
    files, plain names, no folders. A failed, refused or timed-out run (cancelled at the timeout) **fails the release**: no fallback to a
-   host (CLAUDE.md, "no fallbacks").
+   host (CLAUDE.md, "no fallbacks"). One case is started again instead: GitHub had no free machine. It then drops the waiting job after
+   15 minutes and calls the run failed, though nothing was built (the Mac job in six runs of five nightlies in 2026-12). `collect` starts a new run on
+   the same kind of machine, up to six runs within the timeout, and checks it like the first. `actions_release.py wait` does the same for
+   the run that signs the release. A run somebody cancels is not started again.
 4. The Deck then checks the result like a host build. macOS: the exact package set, the strict audit, the checksum, `VERSION` naming the
    tag and the public commit, the launcher's key and repository (`make_macos_manifest.py --verify-package`). Linux / Windows
    (`actions-compare`): the library inside the build host's returned package must be byte for byte GitHub's, else the release fails
@@ -1161,6 +1187,22 @@ while the public tree holds the four PNGs as plain blobs, and a git-lfs clean fi
 
 So the comparison is a release step for Linux and Windows (`actions-compare`), and not for macOS: two Mac builds of one commit do not
 match today, and the Mac host would have to be awake to compare, which is what this lane removes.
+
+**How long the GitHub builds take.** Measured on eight Linux and eight Windows runs of 2026-12-09 to 26 and eight Mac runs on `macos-15` of
+2026-12-13 to 21 (step times; the runners' processors differ, so one job varies by a factor of two):
+
+| job | build step | what it was made of |
+| --- | --- | --- |
+| Windows | 22 to 41 minutes | 60 % the two test programs, which no release job runs, 23 % the engine, 13 % godot-cpp |
+| Linux | 12 to 23 minutes | 57 % the engine, 32 % godot-cpp, 10 % the extension's own files |
+| macOS | 10 to 18 minutes | the build, the two exports, the archive written twice |
+| `package.sh`, `sign` in `release.yml` (2026-10-26) | 3m46, 2m04 | one step after the other, one processor in use |
+
+So the Windows job builds the extension alone (`build_windows.sh --no-tests`): the configure is the same, so are the extension's compile and
+link commands, and the DLL of v0.4.13-nightly.261226100 built that way is byte for byte the one GitHub built with the tests. `package.sh`,
+`build_launcher.sh`, `seal_package.py` and `actions_release.py sign` do independent work at the same time (`background_jobs.sh`, threads):
+the same checks and the same bytes. `OPENBFME_GODOTCPP_UNITY`, which the pull request builds use, stays off for a release: it made that
+nightly's `.dll` 12 % and its `.so` 15 % larger, so the bytes are others.
 
 **The proof** (2026-10-22, lane head `185e35641`, a stable dry run with all three builders on `actions`, on the nightly builder's
 hosts, notes since `afedb8cf9`): staging/v0.4.12 at the candidate `a3455cb23d`, runs
@@ -1303,11 +1345,15 @@ nothing makes them any more, and a nightly-key signature is never valid there un
    launcher, on either channel, updates itself to one of them at its next start (they are signed with the key it already trusts).
 2. The next stable release (signed by the Deck key as always) is the transition release.
 3. The switch (`OPENBFME_RELEASE_SIGNER=actions` for the nightly) is possible only once the transition release has been published for
-   14 days (`TRUST_DAYS` in `actions_release.py`, committed). `trust-check` on the Deck and `plan` / `sign` on the runner read the newest
-   PUBLISHED stable release on GitHub (not a draft, not a pre-release; a tag alone counts for nothing), verify its `manifest.json.sig`
-   under the stable key list, check that its manifest names its tag, the stable channel and the repository, and read
-   `launcher/nightly_keys.pub` at the manifest's commit: it must list the key, and the release must be 14 days old or more. So the order
-   cannot be skipped by mistake, and a stable release that was tagged but never published does not count.
+   14 days (`TRUST_DAYS` in `actions_release.py`, committed). `trust-check` on the Deck and `plan` / `sign` on the runner read the
+   PUBLISHED stable releases on GitHub (not drafts, not pre-releases; tags alone count for nothing), starting from the newest. Every
+   release checked must have a valid `manifest.json.sig` under the stable key list, a manifest naming its tag, the stable channel and
+   the repository, and must list the key(s) in `launcher/nightly_keys.pub` (or `launcher/release_keys.pub` for `stable`) at its commit.
+   If the newest stable release is younger than 14 days, the check walks backwards through consecutive older published stable releases
+   until it reaches one published 14 days ago or more that also verifies and lists the same key(s). Shipping a newer stable release
+   that keeps trusting an existing key therefore preserves its 14-day transition window rather than resetting the clock, while adding a
+   new key still waits a full 14 days and removing a key in the newest stable release revokes trust immediately. So the order cannot be
+   skipped by mistake, and a stable release that was tagged but never published does not count.
 4. A Nightly launcher that was not started at all in that window (it never updated past the last launcher from before this lane)
    refuses the first Actions-signed nightly ("the manifest's signature is not valid") and keeps playing its installed version. It does
    not fall back to the stable release by itself (the launchers from before this lane stop at the newest release of their channel). The
@@ -1585,7 +1631,7 @@ anything is pushed (also by `--plan`) and on every pull request. The rules:
   `issue_comment`);
 - there is no `secrets.` reference, no write or `id-token` permission, and the top-level permissions are exactly `contents: read`;
 - every action is pinned by its full commit sha;
-- runners are GitHub-hosted only.
+- runners are GitHub's free standard ones only: `ubuntu-24.04`, `windows-2025` and `macos-15`.
 
 ### Hosted pull request CI (PUBLICCI-1)
 
@@ -1598,17 +1644,26 @@ runners only, with `permissions: contents: read`, pinned action shas, no secrets
 | --- | --- | --- |
 | `gate` | ubuntu-24.04 | actionlint 1.7.12 and zizmor 1.31.1 (offline, downloads checked by SHA-256), the commit gate on the pull request's changes, `pr_audit.py` (built-in privacy rules + the `.github` policy), and the gate group of Python tests |
 | `fixtures` | ubuntu-24.04 | verify and upload the reference MP3 streams for `msvc` and `macos` |
-| `linux` | ubuntu-24.04 | engine core + `openbfme_tests` build (ccache), the unit tests that need no game files, and the Linux group of Python tests |
-| `windows` | ubuntu-24.04 | the release's llvm-mingw cross build via `tools/release/build_windows.sh --no-export` (tests, peer, GDExtension, PDB scrub, DLL audit). The binaries and matching MP3 fixtures go to `windows-tests` |
-| `windows-tests` | windows-2025 | verify those fixtures, run the cross-built unit tests on real Windows, then run `tools/test_gdscript.py` with Godot 4.7.2 and the DLL. A junction gives the Linux build's absolute test paths a home |
-| `msvc` | windows-2025 | `build.bat` from a fresh clone (GDExtension, tests and test helpers), then the unit tests that need no game files. The release ships llvm-mingw, so this is the only job that compiles with MSVC. The runner has Visual Studio 2026, not the 2022 `build.bat` names |
+| `linux` (two halves) | ubuntu-24.04 | engine core + `openbfme_tests` build (ccache) and the unit tests that need no game files |
+| `windows` (two halves) | ubuntu-24.04 | the release's llvm-mingw cross build via `tools/release/build_windows.sh`: half 0 `--no-export` (tests, peer, GDExtension, PDB scrub, DLL audit), half 1 `--tests-only`. The binaries and matching MP3 fixtures go to `windows-tests` |
+| `windows-tests` | windows-2025 | verify those fixtures, run both halves of the cross-built unit tests on real Windows, then run `tools/test_gdscript.py` with Godot 4.7.2 and the DLL. A junction gives the Linux build's absolute test paths a home |
+| `msvc` (two halves) | windows-2025 | `build.bat` from a fresh clone (half 0: GDExtension, tests and test helpers; half 1: without the GDExtension), then the unit tests that need no game files. The release ships llvm-mingw, so this is the only job that compiles with MSVC. The runner has Visual Studio 2026, not the 2022 `build.bat` names |
 | `macos` | macos-15 | the GDExtension and unit test executable (arm64, macOS 13), then the unit tests that need no game files |
 | `CI` | ubuntu-24.04 | needs all of the above, runs even when one failed, and passes only when every one succeeded |
 
-Both `gate` and `linux` run `tools/release/pr_pytest.py` with four workers. The Linux group (`--group=linux`) runs
-`tools/release/test_community_prs.py` and `tools/save/test_closed_sets.py` after the unit tests. The gate group (`--group=gate`)
+`gate` and `python-extra` run `tools/release/pr_pytest.py` with four workers. The Linux group (`--group=linux`, in `python-extra`) runs
+`tools/release/test_community_prs.py` and `tools/save/test_closed_sets.py`. The gate group (`--group=gate`)
 runs the remaining files. Running `python3 tools/release/pr_pytest.py` locally without a group runs the entire list. Each listed
 file must have at least one passing test, and a failure in either group fails `CI`.
+
+**Two halves.** Compiling the test files is 72 to 93% of a build after a change to a shared header (measured 2026-12-31: 763 of 819 s in
+`linux`, 611 of 843 s in `msvc`), so the three required builds run on two runners each. `OPENBFME_TEST_HALF=0|1` picks the test files by a hash
+of their name (`engine/cmake/TestProgram.cmake`): each is in exactly one half, and a new test moves no other file to the other half's
+compiler cache. A local build leaves it empty and builds every test. The sanitizer jobs stay whole: they block nothing, and more of them
+would take runners from the required jobs (GitHub runs a limited number of jobs at once for the organisation).
+
+`Cirdan review gate` runs beside the builds. Until 2026-12-31 every build waited for it, up to four minutes, and when a review took longer
+the gate passed without its verdict (#896 and #906 got their `FAIL` after it). It now waits up to ten minutes, which holds up no build.
 
 The Ubuntu builds generate and verify their own reference MP3 streams against the golden samples and the size and SHA-256
 manifest. They can start independently of `fixtures`. That job checks out just the generator, both reference tables and
@@ -1628,13 +1683,14 @@ The MSVC job sets `OPENBFME_GODOTCPP_UNITY=ON` for a fresh configure. CMake 3.18
 class wrappers in groups of 12. Hand-written library sources, variant implementations, engine, extension and test sources
 still compile separately. The option defaults off for local and release builds.
 
-On 2026-12-13 small pull requests restoring the same 3 GB main cache missed 386 to 429 compilations and ran 100 to 115 cleanups
-per build. The MSVC cache now allows 4 GB and compresses new entries at level 6. The first push can seed `ccache-msvc-v2-` from
-the previous cache. Subsequent pushes refresh it when at least 5% of cacheable calls miss or the counters are unavailable.
-
-GitHub keeps 10 GB of compiler caches for this repository and evicts the least recently used. One push to main saves about 6.6 GB (2026-11-05:
-`windows` 1.9, `msvc` 1.7, `linux` 1.4, the sanitizers 1.5, `macos` 0.2), so a `ci/**` branch that saves a full set can evict main's and
-leave every pull request building cold. Delete such a branch's caches when you are done with it (`gh cache delete`).
+GitHub keeps 10 GB of caches for this repository and drops the longest unused first, so the limits (`CCACHE_MAXSIZE`) add up to 9.4 GB:
+`msvc` 1.5 a half, the sanitizers 1.5 each, `macos` 1, `windows` 0.7 and `linux` 0.5 a half. One full build's objects are much smaller (2026-12-23, first build
+into an empty cache, level 6): `msvc` 0.8 GB, address and undefined 0.33, thread 0.22, `windows` 0.19, `linux` 0.12. The rest was older
+objects: on 2026-12-31 the snapshots of one push took 5.3 GB, so two sets did not fit and pushed each other out. `ccache_save.sh` now drops
+every object the build did not use before a snapshot is saved. A push to main saves a new snapshot when at least 1% of the cacheable calls
+miss or the counters are unavailable: with the 5% it was before, the Windows builds of every pull request compiled about 90 files again that
+main had already built. A `ci/**` branch that saves a full set can evict
+main's and leave every pull request building cold. Delete such a branch's caches when you are done with it (`gh cache delete`).
 
 Measured on `ci/publicci1` (2026-10-19, the tree of the next sync): with warm compiler caches the whole check took 7.5 minutes
 (gate 7m21 with pytest on four workers, linux 3m13, macos 55 s, windows 47 s, lint 7 s); with cold caches the builds took

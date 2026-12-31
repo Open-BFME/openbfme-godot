@@ -16,6 +16,7 @@
 #include "GameClient/ClientEvents.h"
 #include "GameClient/AnimationSoundClientBehavior.h"
 #include "GameClient/ModelConditionAudioLoopClientBehavior.h"
+#include "GameClient/TerrainResourceClientBehavior.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/EvaDamage.h"
 #include "GameClient/LogicSnapshot.h"
@@ -49,8 +50,8 @@ public:
 	void setHeroFlashHandler(std::function<void(const std::string &, int)> handler) { m_heroFlashHandler = std::move(handler); }
 	// lane POSTERNPLOT-1: DESELECT_LOCAL (object id, the owner's player index at the call)
 	void setDeselectLocalHandler(std::function<void(ObjectID, int)> handler) { m_deselectLocalHandler = std::move(handler); }
-	// AnnounceBirthAndDeathBehavior: HERO_NOTICE (the notification type, the owner's player index at the call)
-	void setHeroNoticeHandler(std::function<void(const std::string &, int)> handler) { m_heroNoticeHandler = std::move(handler); }
+	// HERO_NOTICE (RW 0x6A03A9)
+	void setHeroNoticeHandler(std::function<void(const ClientEvent &)> handler) { m_heroNoticeHandler = std::move(handler); }
 	size_t eventsApplied() const { return m_eventsApplied; }
 
 	Drawable *find(DrawableID id) const { return id >= 1 && id < m_slots.size() ? m_slots[id].get() : nullptr; }
@@ -66,6 +67,9 @@ public:
 	void destroyClientDrawable(DrawableID id);
 	size_t dependencyUpdates() const { return m_dependencyUpdates; } ///< lane COMBAT-4 (RW 0x4BF2D8)
 	size_t liveCount() const { return m_live; }
+	// S-561: the drawable is gone with its object, its picture is not: the building died in the fog and the viewer still remembers it. Its "destroyed"
+	// event comes with the first presented snapshot that does not list the ghost (at once for a building that died in sight)
+	bool isOrphanGhost(DrawableID id) const;
 	// ids are 1, 2, 3 ... in creation order; a destroyed id is never reused. Slot 0 is unused.
 	size_t slotCount() const { return m_slots.size(); }
 	// lane FX-2: the client effect player the draw modules call (null uninstalls)
@@ -75,6 +79,7 @@ public:
 	// lane AUDIO-4: TheAnimationSoundModuleManager of these drawables (run at the end of syncTransforms, after the animations advanced)
 	AnimationSoundModuleManager &animationSounds() { return m_animationSounds; }
 	ModelConditionAudioLoops &audioLoops() { return m_audioLoops; }
+	TerrainResourceClaimUsers &resourceClaimUsers() { return m_resourceClaimUsers; }
 	// lane PERF-3: syncTransforms runs each drawable's prepareSync on the client job pool (default); false: the loop of syncFromSnapshot in slot order, the
 	// reference the determinism test compares with
 	void setParallelSync(bool on) { m_parallelSync = on; }
@@ -148,6 +153,8 @@ private:
 	static W3DLuaDrawScriptHost::Options hostOptions(const std::uint32_t &frame);
 	void created(const ClientEvent &ev);
 	void destroyed(const ClientEvent &ev);
+	std::map<ObjectID, DrawableID> m_orphanGhosts; ///< S-561
+	void releaseOrphanGhosts(const LogicSnapshot &snapshot);
 
 	std::uint32_t m_scriptFrame = 0; ///< the frame the drawable Lua state reports (before m_services: its options point here)
 	bool m_parallelSync = true;
@@ -157,6 +164,7 @@ private:
 	std::vector<std::uint8_t> m_containedScratch;  ///< lane PERF-HD: per slot, its record has a container (found on the job pool before the dependency flags)
 	AnimationSoundModuleManager m_animationSounds; ///< lane AUDIO-4 (before the drawables: their modules leave its lists when they go)
 	ModelConditionAudioLoops m_audioLoops;         ///< before the drawables, as m_animationSounds
+	TerrainResourceClaimUsers m_resourceClaimUsers; ///< likewise
 	DrawServices m_services;
 	// lane PERF-CLIENT: object id -> drawable id (0: none), indexed by the object id (ids are small and dense: GameLogic hands them out in order); was a
 	// std::map searched per lookup (the audio, the HUD's horde anchors, the dependency flags: tens of thousands a frame in a battle)
@@ -169,7 +177,7 @@ private:
 	EvaDamage::TemplateCache m_evaTemplates;
 	std::function<void(const std::string &, int)> m_heroFlashHandler;
 	std::function<void(ObjectID, int)> m_deselectLocalHandler;
-	std::function<void(const std::string &, int)> m_heroNoticeHandler;
+	std::function<void(const ClientEvent &)> m_heroNoticeHandler;
 	size_t m_dependencyUpdates = 0; ///< lane COMBAT-4: dependent drawables whose shared flags changed (RW 0x4BF2D8)
 	std::uint32_t m_nextSeq = 0;
 	size_t m_eventsApplied = 0;

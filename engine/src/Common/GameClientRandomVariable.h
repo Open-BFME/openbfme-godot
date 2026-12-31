@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // GameClientRandomVariable: a {distribution, low, high} range drawn from the CLIENT random stream.
 // Port of ZH GameEngine/Include/Common/RandomValue.h (class GameClientRandomVariable) as RotWK stores it.

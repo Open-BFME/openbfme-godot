@@ -489,15 +489,14 @@ TEST_CASE("AIPOW-1: TOGGLE_SIEGE (RW 0x9EA2E1 / 0x9EA201 / 0x9EA280) and DOMINAT
 	CHECK(dominate->decision()->kind == AISpecialPowerDecision::KIND_OBJECT);
 }
 
-TEST_CASE("AIPOW-1: the ActionManager's stops [S-1871] .. [S-1874] and the computer's sciences [S-1875] are reported, S-1421 names what stays unported")
+TEST_CASE("AIPOW-1: the ActionManager's stops [S-1871] .. [S-1873] and the computer's sciences [S-1875] are reported, S-1421 names what stays unported")
 {
 	const std::vector<std::string> am = ActionManager::stopLines();
-	REQUIRE(am.size() == 5);
+	REQUIRE(am.size() == 4);
 	CHECK(am[0].rfind("[S-1871]", 0) == 0);
 	CHECK(am[1].rfind("[S-1872]", 0) == 0);
 	CHECK(am[2].rfind("[S-1873]", 0) == 0);
-	CHECK(am[3].rfind("[S-1874]", 0) == 0);
-	CHECK(am[4].rfind("[S-7140]", 0) == 0); // MODCOMPAT-MOD1: RW 0x82D925's unported per-type object tests
+	CHECK(am[3].rfind("[S-7140]", 0) == 0); // MODCOMPAT-MOD1: RW 0x82D925's unported per-type object tests
 	const std::vector<std::string> ai = AISpecialPowerUpdate::stopLines();
 	REQUIRE(ai.size() == 2);
 	CHECK(ai[0].rfind("[S-1421]", 0) == 0);
@@ -580,12 +579,10 @@ TEST_CASE("AIPOW-1: a Hard computer's Dwarves: Dain's HEAL_AOE (RW 0x9EA462) nee
 	a.make("GondorFighter", a.ai, 150.0f, 130.0f);
 	CHECK(rage->decideNow() == true); // ten
 	// the summon: a goal and more than one enemy (horde or loose) near a point the ActionManager accepts; lane SUMMONLOC-1: the summons' spot test
-	// (RW 0x82E586) runs, the open ground answers yes and no unported test is counted
+	// (RW 0x82E586) runs, the open ground answers yes
 	a.make("GondorFighter", a.human, 10.0f, -150.0f);
 	a.make("GondorFighter", a.human, -10.0f, -150.0f);
-	const unsigned long long before = ActionManager::stats().unportedTypeTests[0x5B];
 	CHECK(guard->decideNow() == true);
-	CHECK(ActionManager::stats().unportedTypeTests[0x5B] == before);
 	REQUIRE(guard->decision());
 	const Coord3D spot = guard->decision()->location;
 	// the same spot under a structure (RW 0x82E586: an overlapping live STRUCTURE refuses) answers no
@@ -842,14 +839,12 @@ TEST_CASE("AIPOW-1 r2: the spell book's ASSIST_BATTLE_BUFF (RW 0x9E896E) with it
 	}
 	if (rebuild)
 	{
-		// Rebuild (type 0x57, RW 0x82E93C / BFME2 0x81DCCE): undamaged fortress -> false; damaged completed allied fortress -> true (no S-1874 unported hit)
+		// Rebuild (type 0x57, RW 0x82E93C / BFME2 0x81DCCE): undamaged fortress -> false; damaged completed allied fortress -> true
 		Object *fortress = firstOf(*a.logic, a.ai, "COMMANDCENTER");
 		REQUIRE(fortress);
 		CHECK(rebuild->decideNow() == false);
 		setHealthRatio(*fortress, 0.4f);
-		const unsigned long long before = ActionManager::stats().unportedTypeTests[0x57];
 		CHECK(rebuild->decideNow() == true);
-		CHECK(ActionManager::stats().unportedTypeTests[0x57] == before);
 	}
 }
 

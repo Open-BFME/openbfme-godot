@@ -251,6 +251,10 @@ MessageDisposition LookAtTranslator::translate(const ClientMessage &msg)
 			{
 				const float angle = (float)(m_midCur.x - m_rotAnchor.x) * kRotatePerPixel * m_rotateScale; // lane OPTS-2: the option's scale (1 = retail)
 				m_camera.setAngle(m_camera.getAngle() + angle);
+				if (m_middleTilts && m_ctx.logic.uber())
+				{
+					m_camera.climb((float)(m_rotAnchor.y - p.y) * kRotatePerPixel * m_rotateScale);
+				}
 				m_rotAnchor = p;
 			}
 			break;

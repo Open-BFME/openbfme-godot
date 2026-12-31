@@ -37,7 +37,7 @@ enum class ShellAction
 	StopGameMovie,       // AptMainMenu::StopGameMovie
 	ResetResolution,     // AptMainMenu::ResetResolution
 	ScoreScreenContinue, // AptTimeLine::OnButtonContinue (lane END-1: RW 0x925699)
-	ScoreScreenSaveReplay, // AptTimeLine::OnButtonSaveReplay (lane END-1: RW 0x924C83, not ported)
+	ScoreScreenSaveReplay, // AptTimeLine::OnButtonSaveReplay (RW 0x924C83 -> RW 0x816655(3, 4, 0)): the host opens SaveLoad.apt's replay page to save
 	LoadReplayFile,       // AptSaveLoad::Load on the replay page (lane MP-2: RW 0x816DBF -> RW 0x816981): the argument is the chosen file
 	LanGameStart,         // AptLanLobby: every player of the LAN game has the start (lane MP-2): the host takes the LAN lobby's start and game socket
 	// lane END-2: QuitMenu.apt (AptQuitMenu); the host acts on them (see AptQuitMenu.h)
@@ -56,6 +56,8 @@ enum class ShellAction
 	OnlineGameStart,     // lane ONLINE-4: OnlineShell.apt's staging room has the lobby's START (the argument: its JSON, GameNetwork/OnlineStart.h)
 	// lane SAVE-2: SaveLoad.apt's saved-game pages (AptSaveLoad, see AptSaveLoad.h) and the quit menu's SaveMenu / LoadMenu
 	SaveGameFile,        // AptSaveLoad::Save (RW 0x817B5F -> RW 0x817D0E's save): the argument is the name typed (UTF-8); the host saves and answers saveFinished
+	SaveReplayFile,      // AptSaveLoad::Save on the replay page (RW 0x817D0E -> RW 0x77FDF0): the argument is the name typed (UTF-8); the host copies the last
+	                     // replay under it and answers saveFinished
 	LoadGameFile,        // AptSaveLoad::Load of a saved game (RW 0x816DBF, state 3): the argument is the file
 	DeleteGameFile,      // AptSaveLoad::Delete confirmed (RW 0x81680D, state 0x14 -> RW 0x81707F): the argument is the file; the host deletes it and lists again
 	QuitMenuSave,        // AptQuitMenu::SaveMenu (RW 0x92179F -> RW 0x816655(3, kind, 1)): the argument is the game type (1 Campaign, 2 Skirmish)

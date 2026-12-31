@@ -28,6 +28,7 @@
 #include "Common/Thing/Thing.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/ClientEvents.h"
+#include "GameClient/DrawableGhost.h"
 #include "GameClient/DrawableShroud.h"
 #include "GameClient/EvaSighting.h"
 #include "GameClient/LogicSnapshot.h"
@@ -56,6 +57,7 @@ typedef std::uint32_t DrawableID;
 class ModuleFactory;
 class AnimationSoundModuleManager;
 class ModelConditionAudioLoops;
+class TerrainResourceClaimUsers;
 class LightPulsePool;
 
 // lane FX-2: the client effect player the draw modules call (GameClient/LiveFX). Read at call time, so drawables made before the player was installed use it too.
@@ -88,6 +90,7 @@ struct DrawServices
 	DrawableFXHost *fx = nullptr; ///< lane FX-2 (null: EnteringStateFX and ParticleSysBone stay S-095)
 	AnimationSoundModuleManager *animationSounds = nullptr; ///< lane AUDIO-4: TheAnimationSoundModuleManager of the game's drawables
 	ModelConditionAudioLoops *audioLoops = nullptr; ///< the audio ModelConditionAudioLoopClientBehavior plays on
+	TerrainResourceClaimUsers *resourceClaimUsers = nullptr; ///< the TerrainResourceClientBehavior modules that show their feedback
 	LightPulsePool *lightPulses = nullptr; ///< lane FEAT-BLDFX-1 / LOCAL-28: the game's dynamic light pool (W3DLightDraw's and FXList LightPulse's lights), null before the client effects exist
 	// LOCAL-25: terrain height and normal sampler for presentation physics (calcPitchRoll / suspension)
 	std::function<float(float x, float y, Coord3D *normal)> groundHeight;
@@ -179,7 +182,7 @@ public:
 	DrawableID getID() const { return m_id; }
 	ObjectID getObjectID() const { return m_objectId; }
 	// SMOOTH-1: the object's KindOf bits as the creation event carried them (Object::isKindOfName for the render side)
-	void setKindOf(const KindOfMaskType &kindOf) { m_kindOf = kindOf; }
+	void setKindOf(const KindOfMaskType &kindOf);
 	bool isKindOfName(const char *name) const;
 	// lane SELWALL-1: the same by the bit's index (ObjectTemplateInfoBuilder::kindOfIndex; -1: false), for a per-frame test without the name lookup
 	bool isKindOfIndex(int bit) const;
@@ -251,6 +254,9 @@ public:
 	void friend_boundToObject();
 	// lane AUDIO-4: the client modules hear every transform change (Thing::setPosition / setOrientation / setTransform)
 	void reactToTransformChange(const Coord3D *oldPos, float oldAngle) override;
+	// RW 0x672ED1 / 0x672F0D: the selection feedback of the client modules (the callers' rules: GameClient/TerrainResourceClientBehavior.h)
+	void createSelectionFeedback();
+	void removeSelectionFeedback();
 	DrawServices &drawServices() { return m_services; }
 	DrawServices &drawServices() const { return m_services; }
 	bool hasAnimatedEntry() const;
@@ -336,6 +342,10 @@ public:
 		m_uncovered = m_uncovered || (uncovered && rec);
 		return m_uncovered;
 	}
+	// S-561: the drawable's models are drawn as last seen (GameClient/DrawableGhost.h)
+	bool isGhost() const { return m_ghost.active; }
+	// ... or would be, had the snapshot in which it became fogged been presented before it died (DrawableManager::destroyed)
+	bool mayLeaveGhost() const { return m_makesGhost && m_ghost.mayOutlive(); }
 	bool uncoveredPending() const { return m_uncovered; } ///< uncovered, but its takeUncovered has not come yet
 	bool takeUncovered()
 	{
@@ -478,7 +488,7 @@ private:
 		int flashCount = 0;              ///< + 0x168
 		std::uint32_t flashColor = 0;    ///< + 0x16C
 	};
-	std::unique_ptr<Tint> m_tint; ///< lane TINT-1: null at rest
+	std::unique_ptr<Tint> m_tint; ///< lane TINT-1: null until the first request or flash, then kept (RW + 0x68)
 	StealthLook::State m_stealth;            ///< lane STEALTHLOOK-1: RW Drawable +0xB4 .. +0xD4, +0x164, +0x358, +0x43E
 	bool m_cannotHideByStealth = false;      ///< lane STEALTHLOOK-1: RW +0x3AB, set at construction (GameClient/StealthLook.cpp)
 	ObjectID m_stealthParentId = INVALID_ID; ///< lane STEALTHLOOK-1: the imitated parent's object (ObjectSnapshot::stealthParent)
@@ -492,6 +502,9 @@ private:
 	UnsignedInt m_syncFrame = 0;
 	const ObjectSnapshot *m_syncRec = nullptr;
 	DrawableShroudLook m_shroudLook; ///< lane VISUAL-2
+	DrawableGhost m_ghost;           ///< S-561
+	void syncGhost(const ObjectSnapshot &rec); ///< with this record's stealth look: syncStealthLook ends with it
+	bool m_makesGhost = false;       ///< ShroudManager::makesGhost (set with the kind-of bits)
 	EvaSightingMarks m_evaSighting;  ///< EvaSighting.h
 	bool m_uncovered = false;        ///< the shroud uncovered it since the last takeUncovered
 	bool m_presentedDead = false;

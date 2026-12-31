@@ -9,7 +9,7 @@
 //   as the shroud clear frame (+0x138); within the same grace a fogged / shrouded object is drawn as PARTIAL_CLEAR.
 // - ParticleSystem::update, RW 0x5FA2CE: a system attached to a drawable does not emit while +0x440 is set (ParticleSys.cpp, isShrouded).
 // INFERENCE (stop S-4970): renderOneObject runs only for render objects in the view; the clear frame is stored here for every presented CLEAR status,
-// in or out of the view. The device layer stands the live drawable in for retail's ghost object while it is fogged (S-561), so `hidden` is the
+// in or out of the view. A fogged building's models stand still as its ghost (GameClient/DrawableGhost.h, S-561), which has no grace; `hidden` is the
 // grace-adjusted SHROUDED status (VIS-1's rule) and `fullyObscured` the grace-adjusted >= FOGGED one (the particle gate).
 #pragma once
 

@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // ModuleFactory: the registry of module classes. Port of ZH Source/Common/Thing/ModuleFactory.cpp
 // (addModule, findModuleInterfaceMask, newModuleDataFromINI) with the RotWK registry.

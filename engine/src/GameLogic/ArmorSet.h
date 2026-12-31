@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // ArmorSet data: the object-level `ArmorSet` block (ArmorTemplateSet) and the best-match selection. Port of ZH
 // GameEngine/Include/GameLogic/ArmorSet.h as changed by RotWK. Lane WEAPON-1, the typed replacement of OBJ-1's raw `ArmorSet`

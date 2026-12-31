@@ -5,6 +5,7 @@ const Log := preload("res://scripts/core/launcher_log.gd")
 const Semver := preload("res://scripts/core/semver.gd")
 const Archive := preload("res://scripts/core/archive.gd")
 const L10n := preload("res://scripts/l10n/l10n.gd")
+const UpdateHelper := preload("res://scripts/core/update_helper.gd")
 
 const ROOT_FILES := ["LICENSE", "NOTICE", "README-MAC.txt", "VERSION"]
 const SWAP_REL := "OpenBFME Launcher.app/Contents/MacOS/openbfme-bundle-swap"
@@ -17,6 +18,8 @@ const HELPER_ROOT := "macos-update/helper"
 const LOCK_ROOT := "macos-update.lock"
 const CONFIRM_TIMEOUT_MS := 60000
 const MAX_ATTEMPTS := 3
+const PREVIOUS_MS := 10000
+const FINISHED_STATES := ["confirmed", "cleaning-confirmed", "retiring-confirmed"]  # the new package runs; what is left is cleared away
 const JOURNAL_SCHEMA := 3
 const JOURNAL_STATES := ["staged", "swapping", "swapped", "confirmed", "rolled-back", "failed", "deferred", "rollback-failed",
 	"cleaning-confirmed", "cleaning-rolled-back", "retiring-confirmed", "retiring-rolled-back", "retiring-damaged"]
@@ -121,6 +124,40 @@ static func _read_json(path: String) -> Dictionary:
 	var value = JSON.parse_string(file.get_as_text())
 	file.close()
 	return value if typeof(value) == TYPE_DICTIONARY else {}
+
+
+## LAUNCHRESTART-1: the version of the package staged for this launcher's folder and not tried yet, "" when there is none (a deferred one
+## waits for a running game to end: the next start tries it again)
+static func staged_version(updater: RefCounted) -> String:
+	var tx := _read_transaction()
+	if not tx.ok or not tx.exists or tx.journal.get("state", "") != "staged" or tx.journal.get("root", "") != updater.launcher_dir.simplify_path():
+		return ""
+	return String(tx.journal.get("version", ""))
+
+
+## LAUNCHRESTART-1: the version of the package staged for this launcher's folder, tried already (deferred) or not; "" when there is none
+static func _waiting_version(updater: RefCounted, tx: Dictionary) -> String:
+	if not tx.ok or not tx.exists or tx.journal.state not in ["staged", "deferred"] or tx.journal.root != updater.launcher_dir.simplify_path():
+		return ""
+	return String(tx.journal.version)
+
+
+## LAUNCHRESTART-1: whether a game (or another launcher) of this package runs: the packages are not exchanged under it (--swap-if-idle)
+static func package_in_use(updater: RefCounted) -> bool:
+	var output: Array = []
+	return OS.execute(_local_swap_helper(), ["--game-running", updater.launcher_dir.simplify_path(), str(OS.get_process_id())], output, true) == 3
+
+
+## LAUNCHRESTART-1: the new package's launcher ended before it could say that it runs as the helper. That is a refused attempt, as when
+## it does not confirm its start: the staged package goes, a check fetches it again (MAX_ATTEMPTS times), and a newer one is not held up.
+static func helper_did_not_start(updater: RefCounted) -> void:
+	var tx := _read_transaction()
+	if not tx.ok or not tx.exists or tx.journal.get("state", "") not in ["staged", "deferred"] or not _acquire_lock(updater, String(tx.journal.txid)):
+		return
+	var error := _finish_rollback(updater, tx.journal)
+	if error != "":
+		Log.line("LAUNCHER Mac update recovery: " + error)
+	_release_lock(String(tx.journal.txid))
 
 
 static func _read_transaction() -> Dictionary:
@@ -744,7 +781,26 @@ static func _copy_launcher_helper(candidate: String, files: Dictionary, updater:
 		"swap": target.path_join("Contents/MacOS/openbfme-bundle-swap")}
 
 
+## LAUNCHRESTART-1: the window an update opened runs on, and the last thing its helper leaves behind is its own app and the journal, which
+## the next start used to remove. The next update may come first: it is finished here. The helper ends a moment after the new window
+## confirmed (it removes the previous package), so this waits for it; every other state stays as it is and is named by _install.
+func _finish_previous() -> void:
+	var until := Time.get_ticks_msec() + PREVIOUS_MS
+	while true:
+		var tx := _read_transaction()
+		if not tx.ok or not tx.exists or tx.journal.get("state", "") not in FINISHED_STATES:
+			return
+		if not transaction_locked(updater):
+			on_start(updater, PackedStringArray(), false)
+			if not _read_transaction().exists:
+				return
+		if Time.get_ticks_msec() >= until:
+			return
+		OS.delay_msec(1000)
+
+
 func install(release: Dictionary, user_pick: bool) -> Dictionary:
+	_finish_previous()
 	var txid := "%d-%d-%08x" % [OS.get_process_id(), Time.get_ticks_usec(), randi()]
 	if not _acquire_lock(updater, txid):
 		return {"ok": false, "error": L10n.t("launcher.macos_update.another_launcher_installing_or_applying"), "version": ""}
@@ -760,6 +816,11 @@ func _install(release: Dictionary, user_pick: bool, txid: String) -> Dictionary:
 		return {"ok": false, "error": L10n.t("launcher.macos_update.launcher_has_no_package_root"), "version": ""}
 	var existing := _read_transaction()
 	if existing.exists:
+		# LAUNCHRESTART-1: a package waits for this window (or a running game) to end, and the next automatic check finds its release again,
+		# or a newer one: no error. The staged one goes first; the launcher it opens fetches the next.
+		var waits := _waiting_version(updater, existing)
+		if waits != "" and (not user_pick or waits == release.tag):
+			return {"ok": true, "error": "", "version": waits}
 		return {"ok": false, "error": L10n.t("launcher.macos_update.previous_signed_mac_update_transaction"), "version": ""}
 	var mm: Dictionary = updater.release_manifest(release)
 	if not mm.ok:
@@ -862,7 +923,10 @@ func _install(release: Dictionary, user_pick: bool, txid: String) -> Dictionary:
 
 func stage_self_update(release: Dictionary) -> Dictionary:
 	var journal := _read_json(journal_path())
-	if journal.is_empty() or journal.get("root", "") != updater.launcher_dir.simplify_path():
+	var waits := _waiting_version(updater, _read_transaction())
+	if waits != "":
+		return {"ok": true, "error": "", "staged": waits}
+	if journal.is_empty() or journal.get("root", "") != updater.launcher_dir.simplify_path() or journal.get("state", "") in FINISHED_STATES:
 		return {"ok": true, "error": "", "staged": "", "why": L10n.t("launcher.macos_update.signed_mac_package_already_current")}
 	if journal.get("version", "") != release.tag:
 		return {"ok": false, "error": L10n.t("launcher.macos_update.staged_mac_package_does_not"), "staged": ""}
@@ -1009,16 +1073,18 @@ static func _confirm_timeout(updater: RefCounted) -> int:
 	return CONFIRM_TIMEOUT_MS
 
 
-static func _start_apply(updater: RefCounted, journal: Dictionary, old_pid: int, force_rollback := false) -> bool:
+## the process id of the helper, 0 when it was not started
+static func _start_apply(updater: RefCounted, journal: Dictionary, old_pid: int, force_rollback := false) -> int:
 	var error := _transaction_trust_error(updater, journal)
 	if error != "":
 		Log.line("LAUNCHER the signed external update helper was not started: " + error)
-		return false
+		return 0
 	var helper_launcher := String(journal.helper_launcher)
 	var args := PackedStringArray(["--headless", "--", "--apply-macos-update=" + journal_path(),
 		"--macos-old-pid=" + str(old_pid)])
 	if force_rollback:
 		args.append("--macos-force-rollback")
+	UpdateHelper.clear()
 	var pid := _launch(helper_launcher, args)
 	if pid > 0 and updater.info.tests_allowed():
 		var marker := OS.get_environment("OPENBFME_TEST_MACOS_HELPER_LAUNCH_MARKER")
@@ -1027,7 +1093,7 @@ static func _start_apply(updater: RefCounted, journal: Dictionary, old_pid: int,
 			if file != null:
 				file.store_string(str(pid))
 				file.close()
-	return pid > 0
+	return maxi(pid, 0)
 
 
 static func _apply(updater: RefCounted, journal: Dictionary, args: PackedStringArray) -> Dictionary:
@@ -1225,7 +1291,8 @@ static func _cleanup_transaction(updater: RefCounted, journal: Dictionary, root_
 ## MACPLAY-1 (Sol r1 on DEVPORT-6, P1): the previous launcher is started again only when the root holds the previous package exactly as
 ## signed data names it (_tree_error, which authenticates the journal's old inventory); otherwise nothing is started and the reason is
 ## kept for the launcher's next window (state.cfg unseen_error).
-static func _relaunch_old(updater: RefCounted, journal: Dictionary) -> void:
+## `waits` (LAUNCHRESTART-1): nothing was exchanged, and that start must not begin the same exchange again at once (UPDATE_WAITS).
+static func _relaunch_old(updater: RefCounted, journal: Dictionary, waits := false) -> void:
 	var root := String(journal.root)
 	var why := _tree_error(updater, journal, root, false)
 	if why != "":
@@ -1233,7 +1300,22 @@ static func _relaunch_old(updater: RefCounted, journal: Dictionary) -> void:
 		Log.line("LAUNCHER " + message)
 		updater.set_state("launcher", "unseen_error", message)
 		return
-	_launch(root.path_join(LAUNCHER_REL), _relaunch_args(updater))
+	var args := _relaunch_args(updater)
+	if waits:
+		if args.is_empty():
+			args.append("--")
+		args.append(UpdateHelper.UPDATE_WAITS + String(journal.version))
+	_launch(root.path_join(LAUNCHER_REL), args)
+
+
+## the folder that holds the previous package as signed data names it: the installed one or the staging folder; "" when neither does
+static func _previous_package(updater: RefCounted, journal: Dictionary) -> String:
+	var root := String(journal.root)
+	var candidate := String(journal.candidate)
+	if _tree_error(updater, journal, root, false) == "":
+		return root
+	return candidate if DirAccess.dir_exists_absolute(candidate) and not _is_link(candidate) and \
+		_tree_error(updater, journal, candidate, false) == "" else ""
 
 
 ## MACPLAY-1 (Sol r1 on DEVPORT-6, P1; Sol r2 P1/P2): puts the previous package back and retires the transaction, for every path that
@@ -1246,10 +1328,9 @@ static func _relaunch_old(updater: RefCounted, journal: Dictionary) -> void:
 static func _restore_previous(updater: RefCounted, journal: Dictionary) -> Dictionary:
 	var root := String(journal.root)
 	var candidate := String(journal.candidate)
-	var old_at_root := _tree_error(updater, journal, root, false) == ""
-	var old_aside := not old_at_root and DirAccess.dir_exists_absolute(candidate) and not _is_link(candidate) and \
-		_tree_error(updater, journal, candidate, false) == ""
-	if not old_at_root and not old_aside:
+	var previous := _previous_package(updater, journal)
+	var old_aside := previous == candidate
+	if previous == "":
 		var refused := L10n.t("launcher.macos_update.mac_update_interrupted_neither_new", {"version": journal.version})
 		updater.set_state("launcher", "unseen_error", refused)
 		return {"restored": false, "message": refused}
@@ -1349,9 +1430,21 @@ static func _apply_locked(updater: RefCounted, journal: Dictionary, args: Packed
 	if trust_error != "":
 		Log.line("LAUNCHER the signed update transaction failed verification: " + trust_error)
 		return {"exit": true, "message": L10n.t("launcher.macos_update.signed_mac_update_helper_failed")}
+	test_pause(updater, "before-pair-check")
 	var old_pair_error := _pair_error(updater, journal, false)
 	var new_pair_error := _pair_error(updater, journal, true)
 	var root_is_new := old_pair_error != "" and new_pair_error == ""
+	# LAUNCHRESTART-1: everything is checked; from here on this helper opens a launcher again, so the one that started it may end. Said
+	# only now: that window stays open while the packages are checked, and stays when one of the checks above refuses, or when this newer
+	# launcher trusts neither package as the previous one (a key it no longer lists, a changed file) and could open none
+	if old_pair_error != "" and new_pair_error != "" and _previous_package(updater, journal) == "":
+		Log.line("LAUNCHER signed Mac update roots do not match either recorded inventory: " + old_pair_error + "; " + new_pair_error)
+		return {"exit": true, "message": _restore_previous(updater, journal).message}
+	var said := UpdateHelper.say_it_runs()
+	var old_pid := int(_arg(args, "--macos-old-pid="))
+	var wait_started := Time.get_ticks_msec()
+	while _pid_alive(helper, old_pid) and Time.get_ticks_msec() - wait_started < 30000:
+		OS.delay_msec(100)
 	if old_pair_error != "" and new_pair_error != "":
 		Log.line("LAUNCHER signed Mac update roots do not match either recorded inventory: " + old_pair_error + "; " + new_pair_error)
 		# MACPLAY-1 (Sol r1, P1): each tree on its own: a verified previous package is restored even when the new one is damaged
@@ -1360,18 +1453,15 @@ static func _apply_locked(updater: RefCounted, journal: Dictionary, args: Packed
 			_relaunch_old(updater, journal)
 		return {"exit": true, "message": recovered.message}
 	if not root_is_new:
-		var old_pid := int(_arg(args, "--macos-old-pid="))
-		var wait_started := Time.get_ticks_msec()
-		while _pid_alive(helper, old_pid) and Time.get_ticks_msec() - wait_started < 30000:
-			OS.delay_msec(100)
 		if _pid_alive(helper, old_pid):
 			Log.line("LAUNCHER timed out waiting for the previous launcher to exit")
-			_relaunch_old(updater, journal)
+			if said:  # one that could not be told (a full disk) is still open
+				_relaunch_old(updater, journal, true)
 			return {"exit": true, "message": ""}
 		journal.apply_pid = OS.get_process_id()
 		if not _journal_state(updater, journal, "swapping"):
 			Log.line("LAUNCHER could not durably record the start of the Mac package exchange")
-			_relaunch_old(updater, journal)
+			_relaunch_old(updater, journal, true)
 			return {"exit": true, "message": ""}
 	var output: Array = []
 	var swap_code := 0
@@ -1387,13 +1477,13 @@ static func _apply_locked(updater: RefCounted, journal: Dictionary, args: Packed
 				if not _journal_state(updater, journal, "deferred"):
 					Log.line("LAUNCHER deferred Mac update state could not be durably recorded")
 				Log.line("LAUNCHER signed Mac update deferred while a game or package process is running")
-				_relaunch_old(updater, journal)
+				_relaunch_old(updater, journal, true)
 				return {"exit": true, "message": ""}
 			Log.line("LAUNCHER atomic Mac exchange did not produce the verified new/old root pair: " + after_error)
 			if _pair_error(updater, journal, false) == "":
 				if not _journal_state(updater, journal, "failed"):
 					Log.line("LAUNCHER failed Mac update state could not be durably recorded")
-				_relaunch_old(updater, journal)
+				_relaunch_old(updater, journal, true)
 			elif swap_code == 0:
 				_roll_back_and_relaunch(updater, journal)  # MACPLAY-1 (Sol r2): exchanged, and the new package is damaged
 			return {"exit": true, "message": ""}
@@ -1405,9 +1495,11 @@ static func _apply_locked(updater: RefCounted, journal: Dictionary, args: Packed
 		return {"exit": true, "message": ""}
 	var new_launcher := root.path_join(LAUNCHER_REL)
 	var confirm_args := PackedStringArray(["--", "--macos-update-confirm=" + journal_path()])
-	if updater.info.tests_allowed() and OS.get_environment("OPENBFME_TEST_MACOS_CONFIRM_EXIT") == "1":
+	var confirm_exit := OS.get_environment("OPENBFME_TEST_MACOS_CONFIRM_EXIT") if updater.info.tests_allowed() else ""
+	if confirm_exit == "1":
 		confirm_args.append("--version")
-		confirm_args.insert(0, "--headless")  # tests: no window on the Mac's screen (MACPLAY-1)
+	if confirm_exit in ["1", "stay"]:
+		confirm_args.insert(0, "--headless")  # tests: no window on the Mac's screen (MACPLAY-1); "stay": it runs on, as a window would
 	var new_pid := _launch(new_launcher, confirm_args)
 	if new_pid <= 0:
 		Log.line("LAUNCHER the new Mac launcher could not be started: rolling back")
@@ -1442,6 +1534,13 @@ static func _apply_locked(updater: RefCounted, journal: Dictionary, args: Packed
 	else:
 		Log.line("LAUNCHER the unconfirmed Mac launcher is still running; no package exchange or cleanup was attempted")
 	return {"exit": true, "message": ""}
+
+
+static func _begin_exchange(updater: RefCounted, journal: Dictionary) -> Dictionary:
+	var pid := _start_apply(updater, journal, OS.get_process_id())
+	if pid == 0:
+		return {"exit": false, "message": L10n.t("launcher.macos_update.signed_mac_update_staged_but")}
+	return {"exit": true, "message": "", "helper": pid, "tag": String(journal.version)}
 
 
 static func on_start(updater: RefCounted, args: PackedStringArray, begin_swap := true) -> Dictionary:
@@ -1493,7 +1592,9 @@ static func on_start(updater: RefCounted, args: PackedStringArray, begin_swap :=
 		if not _journal_state(updater, journal, "confirmed"):
 			Log.line("LAUNCHER Mac update receipt was written, but confirmation journal persistence failed")
 			return {"exit": true, "message": ""}
-		return {"exit": false, "message": ""}
+		return {"exit": false, "message": L10n.t("launcher.self_update.updated", {"version": updater.release_version()})}
+	if _arg(args, UpdateHelper.UPDATE_WAITS) != "":
+		begin_swap = false  # LAUNCHRESTART-1: started again by a helper that could not exchange the packages (_relaunch_old)
 	var lock := _lock_status(updater)
 	if lock.locked:
 		return {"exit": false, "message": L10n.t("launcher.macos_update.signed_mac_package_update_in")}
@@ -1587,10 +1688,11 @@ static func on_start(updater: RefCounted, args: PackedStringArray, begin_swap :=
 				Log.line("LAUNCHER signed Mac update recovery could not confirm: " + message)
 		elif begin_swap:
 			_release_lock(token)
-			if not _start_apply(updater, journal, OS.get_process_id(), true):
+			var rollback_pid := _start_apply(updater, journal, OS.get_process_id(), true)
+			if rollback_pid == 0:
 				message = L10n.t("launcher.macos_update.staged_mac_update_failed_startup")
 				return {"exit": false, "message": message}
-			return {"exit": true, "message": ""}
+			return {"exit": true, "message": "", "helper": rollback_pid, "tag": String(journal.version)}
 	else:
 		if journal.state == "deferred":
 			var output: Array = []
@@ -1600,16 +1702,10 @@ static func on_start(updater: RefCounted, args: PackedStringArray, begin_swap :=
 				message = L10n.t("launcher.macos_update.signed_mac_update_staged_will")
 			else:
 				_release_lock(token)
-				if not _start_apply(updater, journal, OS.get_process_id()):
-					message = L10n.t("launcher.macos_update.signed_mac_update_staged_but")
-					return {"exit": false, "message": message}
-				return {"exit": true, "message": ""}
+				return _begin_exchange(updater, journal)
 		elif journal.state in ["staged", "swapping"] and begin_swap:
 			_release_lock(token)
-			if not _start_apply(updater, journal, OS.get_process_id()):
-				message = L10n.t("launcher.macos_update.signed_mac_update_staged_but")
-				return {"exit": false, "message": message}
-			return {"exit": true, "message": ""}
+			return _begin_exchange(updater, journal)
 		else:
 			message = L10n.t("launcher.macos_update.signed_mac_update_staged_will")
 	_release_lock(token)
