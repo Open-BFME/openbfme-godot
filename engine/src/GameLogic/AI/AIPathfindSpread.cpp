@@ -18,8 +18,9 @@ int Pathfinder::adjustDestinationCells(const PathfindObject &obj, const Pathfind
 	int radius, bool center)
 {
 	const int retail = m_config.adjustDestinationLimit;
-	// Enhanced-only: the search of a move order to one point alone (AIGroup::planningMoveToPosition). A formation's or waypoint move has a place for each unit
-	// already, and a unit that corrects its own place (AIMove, the melee back-off, a rally point) is no order: they keep retail's
+	// Enhanced-only: the search of a move order to one point (AIGroup::moveToPlacesOfTheirOwn) and of a unit that stopped on another's place
+	// (AIMover::placeIsTaken) alone. A formation's or waypoint move has a place for each unit already, and a unit that corrects its own place in the original's
+	// way (AIMove, the melee back-off, a rally point) is no order: they keep retail's
 	if (!m_uberLimits || !m_spreadOrder)
 	{
 		return retail;
