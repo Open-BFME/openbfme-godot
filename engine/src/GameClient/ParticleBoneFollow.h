@@ -62,6 +62,7 @@
 #include "GameClient/ParticleSys.h"
 #include "Libraries/WWVegas/WWMath/matrix3d.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -82,6 +83,18 @@ struct Record
 	bool followBone = false;    ///< the record's +0x10, the system's +0x1A7 (RW 0x4C6B49)
 	bool checkDrawable = false; ///< the module data's ParticleBonesCheckDrawable (+0x12A) when the record was made
 };
+
+// RW 0x4C6C22 / BFME2 0x4C7528: followers are inserted before the
+// first tracker (RW 0x4BC6EA / BFME2 0x4BCFC3), others before the end
+// sentinel (RW 0x4BC706 / BFME2 0x4BCFDF). Only reorder this module's
+// records after creation. The argument-1 walk stops at the first non-follower.
+inline void orderNewTrackers(std::vector<Record> &records, std::size_t first)
+{
+	if (records.size() <= first + 1) return;
+	auto begin = records.begin() + first;
+	auto end = std::stable_partition(begin, records.end(), [](const Record &r) { return r.followBone; });
+	std::reverse(begin, end);
+}
 
 // The pose source of one draw entry: RETAIL's render object.
 struct Pose

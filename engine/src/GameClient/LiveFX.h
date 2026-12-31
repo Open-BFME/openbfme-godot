@@ -166,6 +166,7 @@ private:
 		// retail's tracker lists (each draw module's +0x58, node +0xC -> the record RW 0x4B6CDD copies), one node per created system, in the order of
 		// the draw entries; ParticleBoneFollow::followFrame (RW 0x4B6D5F) walks them, see updateAttachedSystems for its two calls
 		std::vector<ParticleBoneFollow::Record> records;
+		bool watchImpact = false;
 	};
 	Object *object(ObjectID id) const;
 	struct Captured; // the captured view of an event's object (LiveFX.cpp)
@@ -175,7 +176,10 @@ private:
 		std::shared_ptr<Captured> primary, secondary;
 	};
 	bool waitsForDrawable(const Pending &p, UnsignedInt shownFrame) const;
+	Pending captureEvent(const FXEvent &e);
 	void play(const Pending &p);
+	void checkImpact(Drawable &d, Attached &a);
+	std::map<ObjectID, const std::vector<std::string> *> m_playedImpacts;
 	void playTransitionSystem(const FXEvent &e); // lane FX-4
 	bool playEnteringStateFX(DrawableID id, const std::string &fx);
 	std::vector<Pending> m_pending;                                     ///< filled on the simulation owner, drained at idle points
