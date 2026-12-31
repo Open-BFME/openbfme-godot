@@ -1184,7 +1184,7 @@ std::vector<std::string> InvisibilityModules::stopLines()
 		"0x8A659B), the broadcast (RW 0x8A711F) and DetectedByAnyoneRange (RW 0x77753F) queries run on ThePartitionManager (lanes MODULES-2 / STEALTH-2); not ported: "
 		"the client pings; StealthUpdate (RW 0x7779E3 / 0x777310) runs with its One Ring mode (RW 0x776B50, MSG_ONE_RING RW 0x7729A6, CancelOneRingEffect) and disguise "
 		"(RW 0x776117 / 0x776F03, the transition RW 0x777587; lane STEALTH-2), the drawable taken as present for both, the disguise's drawable swap a client event; not "
-		"ported: the disguise's transition opacity and EVA events, the client opacity / notifications and garrison notice, a second StealthUpdate's reveal (RW 0x777A44); "
+		"ported: the disguise's transition opacity and EVA events, the client opacity and garrison notice (a reveal's notification runs: S-2452), a second StealthUpdate's reveal (RW 0x777A44); "
 		"TAKING_DAMAGE reads the last damaging hit, RevealDistanceFromTarget uses the AI's current victim; particle / audio / Eva names of these tables are kept "
 		"unresolved" };
 	for (const std::string &l : StealthAbilityModules::stopLines())
