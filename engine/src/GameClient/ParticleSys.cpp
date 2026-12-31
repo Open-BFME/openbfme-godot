@@ -469,6 +469,9 @@ void ParticleSystem::updateSystemEvents()
 	{
 		const EventModuleData *e = static_cast<const EventModuleData *>(events[i].get());
 		EventSystemState &st = m_eventStates[i];
+		// PerParticle events are armed on each emitted particle. The emitter
+		// can sit on the ground while its particles are still high above it.
+		if (e->m_perParticle) continue;
 		if (!st.armed || e->m_eventFX.empty() || !env.hasFXList(e->m_eventFX))
 		{
 			continue;
