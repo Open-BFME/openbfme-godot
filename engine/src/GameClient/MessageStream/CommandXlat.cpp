@@ -299,11 +299,8 @@ int CommandTranslator::evaluateForceAttack(Object *target, const Coord3D *pos, E
 
 int CommandTranslator::evaluateContextCommand(Object *obj, const Coord3D *pos, EvaluateType type)
 {
-	// ZH evaluateContextCommand (CommandXlat.cpp:1425), in its order, for the cases whose logic exists (stop S-286)
-	if (obj && obj->isKindOfName("MINE") && HudObjects::isLocallyControlled(m_ctx, *obj))
-	{
-		obj = nullptr;
-	}
+	// ZH evaluateContextCommand (CommandXlat.cpp:1425), in its order, for the cases whose logic exists (stop S-286). ZH first drops a click on the player's own
+	// MINE; RotWK's does not (RW 0x81E60B .. 0x81F78E has no MINE test): a lit torch is ordered onto it below
 	if (m_ctx.ui.isInForceMoveToMode())
 	{
 		obj = nullptr;
@@ -425,8 +422,10 @@ int CommandTranslator::evaluateContextCommand(Object *obj, const Coord3D *pos, E
 	// an UNATTACKABLE enemy fails the attack test and reaches the capture test below: a capture flag an enemy took is recaptured, not attacked.
 	// lane WALL-3 (CommandXlat.h): an enemy's walkable wall that no selected weapon damages is no attack (RW 0x81F618 .. 0x81F63A): the click falls through to the move
 	const bool walkableWall = obj && obj->isKindOfName("WALK_ON_TOP_OF_WALL") && !obj->isKindOfName("WALL_UPGRADE");
-	if (obj && !m_ctx.ui.isInForceAttackMode() && HudObjects::relationshipToLocal(m_ctx, *obj) == ENEMIES && !isUnattackableTarget(*obj) && selectionCanAttack() &&
-		(!walkableWall || selectionCanDamage(*obj)))
+	// A placed mine is an enemy of the unit that can light it, not of its player (Object::getRelationship, RW 0x68D7AB, asked for each selected object by RW 0x69D1D4)
+	const bool lightsMine = obj && obj->isKindOfName("MINE") && selectionCanDamage(*obj);
+	if (obj && !m_ctx.ui.isInForceAttackMode() && (lightsMine || HudObjects::relationshipToLocal(m_ctx, *obj) == ENEMIES) && !isUnattackableTarget(*obj) &&
+		selectionCanAttack() && (!walkableWall || selectionCanDamage(*obj)))
 	{
 		msgType = MSG_DO_ATTACK_OBJECT;
 		if (type == EvaluateType::DoCommand)

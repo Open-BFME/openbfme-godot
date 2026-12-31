@@ -53,6 +53,7 @@
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/CombatState.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
+#include "GameLogic/Combat/WeaponDelivery.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/Economy.h"
 #include "GameLogic/AI/AIWorld.h"
@@ -2080,8 +2081,51 @@ bool Object::hasAnyWeapon() const
 	return m_weapons && m_weapons->hasAnyWeapon();
 }
 
+// RW 0x68D7BB .. 0x68D850 (BFME2 0x68D156): a MINE that is IMMOBILE (a placed charge, whoever owns it) is an enemy of a MINE_TRIGGER with the model condition
+// WEAPONSET_TOGGLE_1 (the berserker's lit torch), and of an ARCHER, or a horde whose first member (contain slot 0x110) is one, whose current weapon deals FLAME
+// damage (RW 0x6CB6EA). This is what lets a player order his own charge lit
+static bool lightsPlacedMine(const Object &self, const Object &other)
+{
+	static const unsigned kMine = (unsigned)CombatNames::kindOf("MINE");
+	if (!other.isKindOf(kMine))
+	{
+		return false;
+	}
+	static const unsigned kImmobile = (unsigned)CombatNames::kindOf("IMMOBILE");
+	static const unsigned kMineTrigger = (unsigned)CombatNames::kindOf("MINE_TRIGGER");
+	static const unsigned kArcher = (unsigned)CombatNames::kindOf("ARCHER");
+	static const unsigned kHorde = (unsigned)CombatNames::kindOf("HORDE");
+	static const int kTorch = CombatNames::modelCondition("WEAPONSET_TOGGLE_1");
+	if (!other.isKindOf(kImmobile))
+	{
+		return false;
+	}
+	if (self.isKindOf(kMineTrigger) && self.testModelCondition(kTorch))
+	{
+		return true;
+	}
+	const Object *archer = nullptr;
+	if (self.isKindOf(kArcher))
+	{
+		archer = &self;
+	}
+	else if (self.isKindOf(kHorde))
+	{
+		const HordeContain *horde = dynamic_cast<const HordeContain *>(self.getContain());
+		const Object *first = horde ? horde->firstMember() : nullptr;
+		archer = first && first->isKindOf(kArcher) ? first : nullptr;
+	}
+	const ObjectWeapons *weapons = archer ? archer->getWeapons() : nullptr;
+	const Weapon *weapon = weapons ? weapons->currentWeapon() : nullptr; // RW 0x68B58C(0)
+	return weapon && weapon->getTemplate() && WeaponTemplateDealsDamageType(*weapon->getTemplate(), DAMAGE_FLAME, archer);
+}
+
 Relationship Object::getRelationship(const Object &other) const
 {
+	if (lightsPlacedMine(*this, other))
+	{
+		return ENEMIES;
+	}
 	if (!m_team || !other.m_team)
 	{
 		return NEUTRAL;
