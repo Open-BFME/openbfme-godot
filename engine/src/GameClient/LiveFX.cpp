@@ -1134,7 +1134,15 @@ void LiveFX::createSystems(Drawable &d, size_t entryIndex, std::vector<ParticleB
 			Matrix3D bone;
 			// RW 0x4C6514: a bone index of 0 (no such bone; IBUrukPit_A's CONSTDUSTBONE01, a retail data defect) leaves the position at (0, 0, 0)
 			// and the rotation at 0 (0x4C6644 .. 0x4C665B), and the system is still created and attached: it plays at the drawable's origin
-			if (modelBone(f.model, info.boneName, scale, bone, false))
+			// RW 0x4C678F..0x4C67B6 / BFME2 0x4C7095..0x4C70BC: a follower starts with the full
+			// animated pivot, including pitch. It is still parent-relative until the first world-space follow.
+			const bool posed = info.followBone && !checkDrawable && boneIndex > 0
+				&& ParticleBoneFollow::poseBone(*e.draw, scale, boneIndex, bone);
+			if (posed)
+			{
+				sys->setLocalTransform(bone);
+			}
+			else if (modelBone(f.model, info.boneName, scale, bone, false))
 			{
 				const Vector3 v = bone.Get_Translation();
 				pos = Coord3D{ v.X, v.Y, v.Z };
@@ -1144,8 +1152,11 @@ void LiveFX::createSystems(Drawable &d, size_t entryIndex, std::vector<ParticleB
 			{
 				++m_stats.boneMisses;
 			}
-			sys->setPosition(pos);
-			sys->rotateLocalTransformZ(rotation);
+			if (!posed)
+			{
+				sys->setPosition(pos);
+				sys->rotateLocalTransformZ(rotation);
+			}
 			sys->attachToDrawable(d.getID());
 			++m_stats.attachedCreated;
 			// retail's tracker node (RW 0x4C6BAD .. 0x4C6C39: the record copy RW 0x4B6CDD {bone +0, boneIndex +4, followBone +0x10} and the system's
