@@ -4090,7 +4090,7 @@ int AptMenuPlayer::tick(double delta)
 	{
 		// WindowManager::update (retail 0x0046E850): pending pop / loads, focus, the movies, the gadget layer, the screens' updates, the tooltip.
 		// Rebuild the APT render list / canvas only when the movie actually stepped, window/APT state mutated, or gadgets / tooltips are active.
-		m->shell->wm->update(ms);
+		m->shell->wm->update(ms, m->shell->options.simulationProfile() == SimulationProfile::Uber);
 		// Track the last *movie update* with the front end still shown.
 		// Several updates can run without a canvas render before the pop.
 		if (m->shell->wm->backgroundMode() == 1)
