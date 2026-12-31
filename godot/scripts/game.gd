@@ -2250,7 +2250,7 @@ func _begin_game(message: Dictionary) -> void:
 	_clear_load_status()
 	_on_load_progress(100)
 	_world.visible = world_was_visible
-	_enter_game(rep)
+	await _enter_game(rep) # a network game waits for its first frame there
 	if _online_spectate:
 		for arg in OS.get_cmdline_user_args():
 			if arg.begins_with("--caster-live-check="):
@@ -2517,7 +2517,8 @@ func _enter_game(rep: Dictionary) -> void:
 		printerr("GAME in-game music: ", ar.music_error)
 	if not _install_hud(rep):
 		return
-	_world.set_auto_advance(true)
+	var hold: bool = RenderingServer.get_current_rendering_driver_name() == "metal"
+	_world.set_auto_advance(not hold)
 	_state = State.PLAYING
 	_games_started += 1
 	_report_shell_pictures("in game (%s)" % _game_kind) # lane CAMP-2
@@ -2529,6 +2530,12 @@ func _enter_game(rep: Dictionary) -> void:
 	# lane END-1: GuiFX.apt (the end screen's movie) is loaded with the game, so ShowEndGame finds it
 	var gfx: Dictionary = _shell.end_game_screen({"kind": "preload"})
 	print("GAME GuiFX for the end screen: level %d %s" % [gfx.get("level", -1), str(gfx.get("error", ""))])
+	if hold and _net_state.is_empty():
+		_start_after_first_frame() # not awaited: a mission sets up its opening scene before that frame is drawn
+	elif hold:
+		await _start_after_first_frame() # net_begin tells the others that this player has loaded
+		if _state != State.PLAYING:
+			return
 	if not _net_state.is_empty():
 		_net_begin()
 	if _wotr != null and _wotr.in_battle():
@@ -2542,6 +2549,18 @@ func _enter_game(rep: Dictionary) -> void:
 		_caster.seek_requested.connect(_caster_seek, CONNECT_DEFERRED)
 		_caster.go_live_requested.connect(_caster_go_live, CONNECT_DEFERRED)
 		_game_nodes.append(_caster)
+
+
+## The first frame on Metal builds what the loading screen's warm-up did not (seconds when the driver has no cache): the logic and the
+## player's orders start after it. A process tick, not a draw signal: it also comes in a minimised window.
+func _start_after_first_frame() -> void:
+	var hud: Node = _hud
+	var input := hud.is_processing_input()
+	hud.set_process_input(false)
+	await get_tree().process_frame
+	if _state == State.PLAYING and is_instance_valid(hud) and _hud == hud:
+		hud.set_process_input(input)
+		_world.set_auto_advance(true)
 
 
 ## lane CRASHACT-1: the game on screen for a crash report (the crash service's context: map, mode, factions)

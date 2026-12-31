@@ -72,6 +72,7 @@ func _init() -> void:
 	_check(u.no_game_reason().begins_with("No game is installed yet"), "no game: the reason is never empty")
 
 	_payload()
+	_game_environment()
 	if _checks > 0 and _failed == 0:
 		print("MACPLAY UNIT OK %d checks" % _checks)
 		quit(0)
@@ -101,6 +102,41 @@ func _payload() -> void:
 	other[0] ^= 1
 	_check(not Manifest.verify_payload(bytes, sig, [other], {"repo": "Test/repo", "platform": "macos-arm64"}).ok,
 		"another key's inventory is refused")
+
+
+## The game starts with Godot's on-demand Metal shader loading on a Mac only, a value the player set wins, and the launcher's own
+## environment stays as it was.
+func _game_environment() -> void:
+	if OS.get_name() == "Windows":
+		return # the child is a shell script
+	const STRATEGY := "GODOT_MTL_SHADER_LOAD_STRATEGY"
+	var u := Updater.new(MacInfo.new())
+	var had := OS.has_environment(STRATEGY)
+	var before := OS.get_environment(STRATEGY)
+	var file := OS.get_user_data_dir().path_join("macplay-child-%d.txt" % OS.get_process_id())
+	for value: String in ["", "immediate"]:
+		if value.is_empty():
+			OS.unset_environment(STRATEGY)
+		else:
+			OS.set_environment(STRATEGY, value)
+		DirAccess.remove_absolute(file)
+		var pid := u._start_game("/bin/sh", PackedStringArray(["-c",
+			"printf '%s,%s;' \"$GODOT_MTL_SHADER_LOAD_STRATEGY\" \"$OPENBFME_STARTED_BY_LAUNCHER\" > \"$1\"", "child", file]))
+		_check(pid > 0, "the child process starts")
+		var got := ""
+		for i in 500:
+			got = FileAccess.get_file_as_string(file) if FileAccess.file_exists(file) else ""
+			if got.ends_with(";"):
+				break
+			OS.delay_msec(10)
+		var expected := "lazy" if value.is_empty() and OS.get_name() == "macOS" else value
+		_eq(got, expected + ",1;", "the game's Metal shader loading with '%s' set" % value)
+		_eq(OS.get_environment(STRATEGY), value, "the launcher's own environment is unchanged")
+	DirAccess.remove_absolute(file)
+	if had:
+		OS.set_environment(STRATEGY, before)
+	else:
+		OS.unset_environment(STRATEGY)
 
 
 func _eq(got, want, what: String) -> void:
