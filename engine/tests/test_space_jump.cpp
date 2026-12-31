@@ -151,3 +151,38 @@ TEST_CASE("space jump retail: presses within two seconds walk back through the e
 	CHECK(r.eventCursor() == 0);
 	CHECK(s.rig.view.position().x == 1799.0f);
 }
+
+TEST_CASE("space jump retail: an Eva.ini without the jump rules (BFME1's) forgets nothing, and its events do not join the list")
+{
+	if (!haveWorld("space jump"))
+	{
+		return;
+	}
+	Scene s(shared());
+	const std::string text = "MiscEvaData\n  MaxMillisecondsToKeepJumpToEvents = 0\n  MaxMillisecondsBeforeResettingLastJumpTo = 0\n  MinDistanceBetweenJumpToEvents = 0\nEnd\n";
+	INI parser(s.env);
+	parser.loadMemory("eva.ini", { text.begin(), text.end() }, INI_LOAD_OVERWRITE);
+	REQUIRE(s.eva->rules().maxMillisecondsToKeepJumpToEventsFrames == 0u);
+	Radar &r = s.hud->radar();
+	s.frames(2);
+	r.noteEvaPosition(Coord3D{ 1000.0f, 1000.0f, 0.0f }); // a script's ping
+	Player *enemy = s.rig.game->players().findPlayerWithName("Player_2");
+	REQUIRE(enemy != nullptr);
+	const Coord3D at = s.rig.freeSpot(1500, 1500, 250.0f);
+	Object *barracks = s.rig.make("GondorBarracks", at.x, at.y);
+	s.frames(60);
+	DamageInfo d;
+	d.m_input.m_sourcePlayerMask = 1u << enemy->getPlayerIndex();
+	d.m_input.m_damageType = DAMAGE_SLASH;
+	d.m_input.m_amount = 50.0f;
+	const unsigned played = s.eva->counters().played;
+	barracks->attemptDamage(d);
+	for (int i = 0; i < 120 && s.eva->counters().played == played; ++i)
+	{
+		s.frames(1);
+	}
+	REQUIRE(s.eva->counters().played == played + 1);
+	r.updateEvaPositions(100000, s.eva.get());
+	REQUIRE(r.events().size() == 1);
+	CHECK(r.events()[0].position.x == 1000.0f);
+}

@@ -149,8 +149,8 @@ public:
 	// vslot 0x7C); while the cursor is on an event and now <= ftol(window (+ 0x90, unsigned) * 0.03f) + the last time, the cursor moves to the next event; at the
 	// end of the list, or when the window passed, it goes back to the first; the view looks at the cursor's event and the time is stored.
 	// The window, the keep time (+ 0x8C) and the merge radius (+ 0x94) are the MiscEvaData block of Eva.ini: MaxMillisecondsBeforeResettingLastJumpTo,
-	// MaxMillisecondsToKeepJumpToEvents, MinDistanceBetweenJumpToEvents (table RW 0xBF25E0, TheEva + 0x80). They are 0, and nothing expires, until an Eva is
-	// there (updateEvaPositions). What is left: S-1674.
+	// MaxMillisecondsToKeepJumpToEvents, MinDistanceBetweenJumpToEvents (table RW 0xBF25E0, TheEva + 0x80). They are 0, and nothing expires, until an Eva with
+	// these rules is there (updateEvaPositions; BFME1's Eva.ini has none). What is left: S-1674.
 	struct Event
 	{
 		Coord3D position{ 0.0f, 0.0f, 0.0f };

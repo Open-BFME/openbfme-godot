@@ -451,7 +451,8 @@ std::vector<std::string> Radar::acceptanceStops()
 		"[S-1674] radar events (HUD-4): Space visits the radar's events as RW 0x5DCB28 (the next one while the window lasts, else the first; the view looks at it); "
 		"lane BACKLOG3: the list is TheEva's (RW 0xDE3670 + 0x68) and the scripts' radar event actions and the Eva events that play (RW 0x5DD826) put their position at its front (RW 0x5DD1F3) under Eva.ini's "
 		"MiscEvaData rules; not ported: an Eva report's second position, the one to jump to when it is not where the voice comes from (RW 0x5DC455); without an Eva "
-		"nothing expires or merges; OpenBFME keeps the 64 newest positions (retail's list has no bound)",
+		"nothing expires or merges; BFME1's Eva.ini has none of these rules and its engine was not read: there only the scripts' positions and pings count, for good; "
+		"OpenBFME keeps the 64 newest positions (retail's list has no bound)",
 		"[S-291] radar (narrowed, RADAR-1): a map with a <map>_art.tga shows it (W3DRadar RW 0x44F3AB) under the ScrollShroud shroud (RW 0x44E3B6); a map without art "
 		"shows a shaded height field, not W3DRadar's terrain texture (RW 0x44F4AD loop not ported); the +0x1494 image is not ported; the objects (RW 0x44F9DA) and the "
 		"view box band (RW 0x50434F) are RotWK's (Radar.h's table)",
@@ -1203,9 +1204,14 @@ void Radar::updateEvaPositions(UnsignedInt logicFrame, Eva *eva)
 		return;
 	}
 	const MiscEvaData &rules = eva->rules();
+	const std::vector<Coord3D> played = eva->takeJumpPositions();
+	if (rules.maxMillisecondsToKeepJumpToEventsFrames == 0)
+	{
+		return; // BFME1's Eva.ini has none of the three rules and its engine was not read: only the scripts' positions and pings, kept for good (S-1674)
+	}
 	m_eventWindow = rules.maxMillisecondsBeforeResettingLastJumpTo;
 	m_evaMergeRadius = rules.minDistanceBetweenJumpToEvents;
-	for (const Coord3D &position : eva->takeJumpPositions())
+	for (const Coord3D &position : played)
 	{
 		noteEvaPosition(position);
 	}
