@@ -715,9 +715,26 @@ def test_plan_refuses_a_stable_release_that_is_only_a_git_tag(repo, capsys):
 
 
 def test_plan_refuses_a_transition_release_younger_than_the_window(repo, capsys):
+    state = json.loads(repo["pub"].state.read_text())
+    state["releases"] = []
+    repo["pub"].state.write_text(json.dumps(state))
     repo["pub"].release("v0.4.14", repo["c1"], published_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3 * 86400)))
     rc, out = plan(capsys)
     assert rc == 1 and "v0.4.14 was published 3.0 days ago, under 14" in out, out
+
+
+def test_plan_keeps_continuous_trust_across_a_newer_stable_release(repo, capsys):
+    """A newer stable release that keeps trusting the same key does not reset the 14-day window started by v0.4.13."""
+    repo["pub"].release("v0.4.14", repo["c1"], published_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3 * 86400)))
+    rc, out = plan(capsys)
+    assert rc == 0 and "PLAN ok:" in out and "trusted since v0.4.13" in out, out
+
+
+def test_plan_keeps_continuous_stable_key_trust_across_a_newer_stable_release(srepo, capsys):
+    """RELGH-3: shipping a fresh stable release that keeps listing stable-2026 preserves v0.4.14's 14-day window."""
+    srepo["pub"].release("v0.4.15", srepo["t"], published_at=old_days(1))
+    rc, out = plan(capsys)
+    assert rc == 0 and f"PLAN ok: {STAG}" in out and "the stable Actions key stable-2026 is trusted since v0.4.14" in out, out
 
 
 def test_checkout_is_tag(repo, capsys, monkeypatch):
@@ -865,6 +882,56 @@ def test_trust_check_window_and_the_test_override(tdir, pub, capsys, monkeypatch
     monkeypatch.delenv("OPENBFME_TEST_TRUST_DAYS")
     rc, out = trust(capsys, "--commit", c, "--git-dir", str(tdir))
     assert rc == 0 and "trusted by v0.4.14" in out, out
+
+
+def test_trust_check_continuous_trust_rules(tdir, pub, capsys):
+    """Continuous trust across multiple stable releases: preserves window when unchanged, enforces 14d for new keys,
+    enforces immediate revocation, rejects revocation gaps, and refuses unverified older releases as anchors."""
+    none = stable_commit(tdir, nlist(), "v0.4.10")
+    one = stable_commit(tdir, nlist(NIGHTLY), "v0.4.11")
+    both = stable_commit(tdir, nlist(NIGHTLY, OTHER), "v0.4.14")
+    head_one = commit_lists(tdir, "head one", nlist(NIGHTLY))
+    head_both = commit_lists(tdir, "head both", nlist(NIGHTLY, OTHER))
+
+    # 1. Multi-hop continuous trust: v0.4.12 (15d) -> v0.4.13 (5d) -> v0.4.14 (0.5d) all trust NIGHTLY -> passes anchored at v0.4.12.
+    pub.release("v0.4.11", none, published_at=old_days(30))
+    pub.release("v0.4.12", one, published_at=old_days(15))
+    pub.release("v0.4.13", one, published_at=old_days(5))
+    pub.release("v0.4.14", both, published_at=old_days(0.5))
+    rc, out = trust(capsys, "--commit", head_one, "--git-dir", str(tdir))
+    assert rc == 0 and "trusted by v0.4.12" in out, out
+
+    # 2. Brand-new key OTHER added only in v0.4.14 (0.5d old): v0.4.13 does not trust OTHER -> still waits 14 days.
+    rc, out = trust(capsys, "--commit", head_both, "--git-dir", str(tdir))
+    assert rc == 1 and "v0.4.14 was published 0.5 days ago, under 14" in out and "v0.4.13 does not trust" in out, out
+
+    # 3. Revocation gap: v0.4.12 (20d) trusted NIGHTLY, v0.4.13 (10d) dropped it, v0.4.14 (1d) re-added it -> refused.
+    pub.state.write_text(json.dumps({"prs": {}, "releases": [], "next": 100}))
+    pub.release("v0.4.12", one, published_at=old_days(20))
+    pub.release("v0.4.13", none, published_at=old_days(10))
+    pub.release("v0.4.14", one, published_at=old_days(1))
+    rc, out = trust(capsys, "--commit", head_one, "--git-dir", str(tdir))
+    assert rc == 1 and "v0.4.14 was published 1.0 days ago, under 14" in out and "v0.4.13 does not trust" in out, out
+
+    # 4. Immediate revocation: newest stable drops NIGHTLY even when an older stable trusted it for 20 days -> refused.
+    pub.release("v0.4.15", none, published_at=old_days(0.1))
+    rc, out = trust(capsys, "--commit", head_one, "--git-dir", str(tdir))
+    assert rc == 1 and "the newest published stable release v0.4.15 does not trust the nightly key(s)" in out, out
+
+    # 5. Unverified older anchor (foreign signature): cannot extend the window past v0.4.13 (1d old) -> refused.
+    pub.state.write_text(json.dumps({"prs": {}, "releases": [], "next": 100}))
+    pub.release("v0.4.12", one, published_at=old_days(20), secret=OTHER_SECRET)
+    pub.release("v0.4.13", one, published_at=old_days(1))
+    rc, out = trust(capsys, "--commit", head_one, "--git-dir", str(tdir))
+    assert rc == 1 and "v0.4.13 was published 1.0 days ago, under 14" in out and "v0.4.12 is not signed by a stable key" in out, out
+
+    # 6. Continuous trust still under 14 days total (v0.4.12 at 10.5d, v0.4.13 at 0.5d): reports oldest continuous anchor v0.4.12.
+    pub.state.write_text(json.dumps({"prs": {}, "releases": [], "next": 100}))
+    pub.release("v0.4.11", none, published_at=old_days(30))
+    pub.release("v0.4.12", one, published_at=old_days(10.5))
+    pub.release("v0.4.13", one, published_at=old_days(0.5))
+    rc, out = trust(capsys, "--commit", head_one, "--git-dir", str(tdir))
+    assert rc == 1 and "v0.4.12 was published 10.5 days ago, under 14" in out and "v0.4.11 does not trust" in out, out
 
 
 def test_trust_check_reads_the_release_commit_from_the_remote(tdir, pub, tmp_path, capsys):
