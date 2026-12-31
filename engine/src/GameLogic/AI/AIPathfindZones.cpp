@@ -80,7 +80,34 @@ void PathfindZoneManager::calculateZones(const PathfindGridView &map, const Path
 	const int bs = m_blockSize;
 	const int xCount = (globalBounds.hi.x - globalBounds.lo.x + 1 + bs - 1) / bs;
 	const int yCount = (globalBounds.hi.y - globalBounds.lo.y + 1 + bs - 1) / bs;
-	std::vector<zoneStorageType> parent;
+	// A block's labels are contiguous and can never cross a block boundary.
+	// Record ownership as we number them instead of rescanning the entire grid.
+	m_zoneBlock.assign(1, -1);
+	for (Block &block : m_blocks) block.raisedLink = false;
+	std::vector<std::pair<zoneStorageType, int>> connectors;
+	auto describe = [&](zoneStorageType id, const PathfindCell &cell) {
+		ZoneInfo &zi = m_zones[id];
+		zi.type = (std::uint8_t)((unsigned)cell.getType() & 7u); // RW 0x937B14: a rim (8) joins as CLEAR (0)
+		zi.layer = (std::uint8_t)cell.getLayer();
+		zi.conn = (std::uint8_t)cell.getConnectLayer();
+		zi.bit17 = cell.getBit17();
+		zi.bit18 = cell.getImpassableToPlayers();
+		zi.bit22 = cell.getBit22();
+		// Only actual CLEAR cells connect to raised layers, never a rim.
+		if (cell.getType() == PathfindCell::CELL_CLEAR && zi.conn >= LAYER_TOP && zi.conn <= LAYER_RAISED_LAST)
+		{
+			connectors.emplace_back(id, zi.conn);
+		}
+	};
+	auto edge = [&](zoneStorageType z, zoneStorageType other) {
+		if (z == other) return;
+		const auto pair = std::make_pair(std::min(z, other), std::max(z, other));
+		// A uniform border usually repeats one pair for its entire length.
+		// The final sort and unique still handle nonconsecutive duplicates.
+		if (m_adjacent.empty() || m_adjacent.back() != pair) m_adjacent.push_back(pair);
+	};
+	std::vector<zoneStorageType> parent, label, idOfRoot;
+	std::vector<bool> described;
 	for (int xBlock = 0; xBlock < xCount; xBlock++)
 	{
 		for (int yBlock = 0; yBlock < yCount; yBlock++)
@@ -90,10 +117,42 @@ void PathfindZoneManager::calculateZones(const PathfindGridView &map, const Path
 			b.lo.y = globalBounds.lo.y + yBlock * bs;
 			b.hi.x = std::min(b.lo.x + bs - 1, globalBounds.hi.x);
 			b.hi.y = std::min(b.lo.y + bs - 1, globalBounds.hi.y);
+			const int blockIndex = xBlock * yCount + yBlock;
+			// Uniform blocks have one root. Assign it while checking the exact
+			// class used by the raster pass. A mismatch sends the entire block
+			// through that pass, which never reads provisional zone numbers.
+			const PathfindCell &first = map.at(b.lo.x, b.lo.y);
+			const auto candidate = (zoneStorageType)m_zones.size();
+			bool uniform = true;
+			for (int i = b.lo.x; uniform && i <= b.hi.x; ++i)
+			{
+				for (int j = b.lo.y; j <= b.hi.y; ++j)
+				{
+					auto &cell = map.at(i, j);
+					if (!first.zoneClassEquals(cell))
+					{
+						uniform = false;
+						break;
+					}
+					cell.setZone(candidate);
+				}
+			}
+			if (uniform)
+			{
+				m_zones.emplace_back();
+				m_zoneBlock.push_back(blockIndex);
+				describe(candidate, first);
+				// Both neighbouring blocks already have their final labels.
+				if (b.lo.x > globalBounds.lo.x)
+					for (int j = b.lo.y; j <= b.hi.y; ++j) edge(candidate, map.at(b.lo.x - 1, j).getZone());
+				if (b.lo.y > globalBounds.lo.y)
+					for (int i = b.lo.x; i <= b.hi.x; ++i) edge(candidate, map.at(i, b.lo.y - 1).getZone());
+				continue;
+			}
 			// pass 1: raster union-find with temporary labels
 			const int w = b.hi.x - b.lo.x + 1, h = b.hi.y - b.lo.y + 1;
 			parent.assign((size_t)w * (size_t)h + 1, 0);
-			std::vector<zoneStorageType> label((size_t)w * (size_t)h, 0);
+			label.resize((size_t)w * (size_t)h);
 			zoneStorageType n = 1;
 			for (int i = b.lo.x; i <= b.hi.x; i++)
 			{
@@ -132,35 +191,33 @@ void PathfindZoneManager::calculateZones(const PathfindGridView &map, const Path
 				}
 			}
 			// pass 2: one real zone id per root label (in label order)
-			std::vector<zoneStorageType> idOfRoot((size_t)n, 0);
+			idOfRoot.resize((size_t)n);
 			for (zoneStorageType l = 1; l < n; ++l)
 			{
 				if (findRoot(parent, l) == l)
 				{
 					idOfRoot[l] = (zoneStorageType)m_zones.size();
 					m_zones.push_back(ZoneInfo());
+					m_zoneBlock.push_back(blockIndex);
 				}
 			}
 			// pass 3: assign the zone of each cell and fill the descriptors from the first cell of each zone
-			std::vector<bool> described(m_zones.size(), false);
+			described.assign((size_t)n, false);
 			for (int i = b.lo.x; i <= b.hi.x; i++)
 			{
 				for (int j = b.lo.y; j <= b.hi.y; j++)
 				{
 					PathfindCell &cell = map.at(i, j);
 					const zoneStorageType lab = label[(size_t)(i - b.lo.x) * (size_t)h + (size_t)(j - b.lo.y)];
-					const zoneStorageType id = idOfRoot[findRoot(parent, lab)];
+					const zoneStorageType root = findRoot(parent, lab);
+					const zoneStorageType id = idOfRoot[root];
 					cell.setZone(id);
-					if (!described[id])
+					if (i > globalBounds.lo.x) edge(id, map.at(i - 1, j).getZone());
+					if (j > globalBounds.lo.y) edge(id, map.at(i, j - 1).getZone());
+					if (!described[root])
 					{
-						described[id] = true;
-						ZoneInfo &zi = m_zones[id];
-						zi.type = (std::uint8_t)((unsigned)cell.getType() & 7u); // three bits (RW 0x937B14): a wall top's rim (8) joins as CLEAR (0)
-						zi.layer = (std::uint8_t)cell.getLayer();
-						zi.conn = (std::uint8_t)cell.getConnectLayer();
-						zi.bit17 = cell.getBit17();
-						zi.bit18 = cell.getImpassableToPlayers();
-						zi.bit22 = cell.getBit22();
+						described[root] = true;
+						describe(id, cell);
 					}
 				}
 			}
@@ -176,43 +233,24 @@ void PathfindZoneManager::calculateZones(const PathfindGridView &map, const Path
 		zi.type = (std::uint8_t)PathfindCell::CELL_CLEAR;
 		zi.layer = (std::uint8_t)r.layer;
 		m_zones.push_back(zi);
+		m_zoneBlock.push_back(-1);
 		for (size_t k = 0; k < r.count; ++k)
 		{
 			r.cells[k].setZone(z);
 		}
 		raisedZone[r.layer & 15] = z;
 	}
-	// adjacency: every pair of 4-adjacent cells of different zones
-	for (int i = globalBounds.lo.x; i <= globalBounds.hi.x; i++)
+	// RW 0x93A0D1 .. 0x93A14B: every cell in one zone has the same
+	// connect layer, so each ground-to-raised edge only needs one visit.
+	for (const auto &[z, conn] : connectors)
 	{
-		for (int j = globalBounds.lo.y; j <= globalBounds.hi.y; j++)
-		{
-			const zoneStorageType z = map.at(i, j).getZone();
-			if (!map.raised.empty())
-			{
-				// lane WALL-2, RW 0x93A0D1 .. 0x93A14B: a CLEAR cell whose connect layer is a raised layer joins the layer's zone
-				const PathfindCell &cell = map.at(i, j);
-				const int conn = (int)cell.getConnectLayer();
-				if (conn >= (int)LAYER_TOP && conn <= (int)LAYER_RAISED_LAST && raisedZone[conn] != 0 && cell.getType() == PathfindCell::CELL_CLEAR && raisedZone[conn] != z)
-				{
-					m_adjacent.emplace_back(std::min(z, raisedZone[conn]), std::max(z, raisedZone[conn]));
-				}
-			}
-			if (i > globalBounds.lo.x)
-			{
-				const zoneStorageType o = map.at(i - 1, j).getZone();
-				if (o != z) m_adjacent.emplace_back(std::min(z, o), std::max(z, o));
-			}
-			if (j > globalBounds.lo.y)
-			{
-				const zoneStorageType o = map.at(i, j - 1).getZone();
-				if (o != z) m_adjacent.emplace_back(std::min(z, o), std::max(z, o));
-			}
-		}
+		if (raisedZone[conn] != 0) edge(z, raisedZone[conn]);
 	}
 	std::sort(m_adjacent.begin(), m_adjacent.end());
 	m_adjacent.erase(std::unique(m_adjacent.begin(), m_adjacent.end()), m_adjacent.end());
-	rebuildZoneBlocks(map, globalBounds);
+	// A connector can span multiple absolute block indices on offset
+	// bounds. Keep the existing cell-based raised-link pass in that case.
+	if (!connectors.empty()) rebuildZoneBlocks(map, globalBounds);
 	for (Block &bl : m_blocks)
 	{
 		bl.dirty = false;
