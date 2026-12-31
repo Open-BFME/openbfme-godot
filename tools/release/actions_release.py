@@ -66,6 +66,7 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -480,10 +481,14 @@ def sign_folder(a, e: dict, keyfile: Path, label: str, keys_file: Path, nightly_
     T = str(HERE)
     archives = [f for f in lin if f.startswith("openbfme-")]
     run([sys.executable, f"{T}/audit_package.py", "--sums", f"SHA256SUMS-{version}.txt", *archives], cwd=pkg)
-    for f in archives:
+
+    def audit(f: str) -> None:
         ap = ("launcher-linux" if f.endswith("linux-x64.tar.gz") else "launcher-windows") if f.startswith("openbfme-launcher-") \
             else ("linux" if f.endswith("linux-x64.tar.gz") else "windows")
         run([sys.executable, f"{T}/audit_package.py", "--release", ap, f], cwd=pkg)
+
+    with ThreadPoolExecutor(max_workers=len(archives)) as pool:   # one process per archive, at the same time; any failure is raised
+        list(pool.map(audit, archives))
     maczip = mac[0]
     run([sys.executable, f"{T}/make_macos_manifest.py", "--verify-package", str(src_mac / maczip), "--checksum", str(src_mac / mac[1]),
          "--version", version, "--commit", e["commit"], "--repo", TARGET, "--release-key-file", str(REPO / "launcher" / "release_key.pub"),

@@ -1,9 +1,11 @@
 #!/bin/bash
-# build_windows.sh [--tests-only] [--no-export]: cross-compile OpenBFME for Windows x64 on a Linux host and export the Godot project (lane WIN-1).
+# build_windows.sh [--tests-only | --no-tests] [--no-export]: cross-compile OpenBFME for Windows x64 on a Linux host and export the Godot project (lane WIN-1).
 #
 #   1. downloads the pinned llvm-mingw release (UCRT, x86_64 host) and verifies its SHA-256;
 #   2. builds openbfme_tests.exe, openbfme_peer.exe and the GDExtension godot/bin/openbfme.windows.template_debug.x86_64.dll with
 #      engine/cmake/toolchains/windows-x64-llvm-mingw.cmake (the simulation floating-point contract of engine/cmake/SimFp.cmake applies);
+#      --no-tests builds the GDExtension alone: the same configure, so the DLL's compile and link commands and its bytes are the same
+#      (release-package.yml: nothing there runs the two test programs, and they were 60 % of that build);
 #   3. downloads the official Godot 4.7.2 export templates, verifies them against Godot's SHA512-SUMS.txt, installs them into a private
 #      XDG data dir (never the user's own) and exports the "Windows x64" preset of godot/export_presets.cfg (RELEASE-1's presets) (debug template: the
 #      GDExtension is built as template_debug, like the Linux .so).
@@ -33,14 +35,16 @@ GODOT=${GODOT:-godot}
 # lane MACACT-1: the build date the library records (engine/cmake/BuildVersion.cmake) is the commit's, not the build day's, so two
 # builds of one commit (the build host's and GitHub Actions', autorelease.sh compares them byte for byte) are the same bytes
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$ROOT" show -s --format=%ct HEAD)}
-TESTS_ONLY=0; EXPORT=1
+TESTS_ONLY=0; TESTS=1; EXPORT=1
 for a in "$@"; do
   case $a in
     --tests-only) TESTS_ONLY=1 ;;
+    --no-tests) TESTS=0 ;;
     --no-export) EXPORT=0 ;;
     *) echo "unknown option $a" >&2; exit 2 ;;
   esac
 done
+[ $TESTS_ONLY = 0 ] || [ $TESTS = 1 ] || { echo "--tests-only and --no-tests leave nothing to build" >&2; exit 2; }
 mkdir -p "$W/dl"
 
 # ---- 1. the toolchain ------------------------------------------------------------------------------------------------------------------
@@ -56,11 +60,12 @@ export LLVM_MINGW_ROOT="$W/$LLVM_MINGW_NAME"
 git -C "$ROOT" submodule update --init engine/thirdparty/godot-cpp
 BUILD_GODOT=ON; TARGETS="openbfme_tests openbfme_peer openbfme"
 if [ $TESTS_ONLY = 1 ]; then BUILD_GODOT=OFF; TARGETS="openbfme_tests openbfme_peer"; fi
+if [ $TESTS = 0 ]; then TARGETS="openbfme"; fi
 # Reference MP3 fixtures are optional for building; only the five MP3 test cases require them when run.
 cmake -S "$ROOT/engine" -B "$W/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENBFME_BUILD_GODOT=$BUILD_GODOT \
   -DCMAKE_TOOLCHAIN_FILE="$ROOT/engine/cmake/toolchains/windows-x64-llvm-mingw.cmake" -DLLVM_MINGW_ROOT="$LLVM_MINGW_ROOT"
 cmake --build "$W/build" -j"$JOBS" --target $TARGETS
-echo "BUILT: $W/build/openbfme_tests.exe"
+[ $TESTS = 0 ] || echo "BUILT: $W/build/openbfme_tests.exe"
 [ $TESTS_ONLY = 1 ] && exit 0
 DLL="$ROOT/godot/bin/openbfme.windows.template_debug.x86_64.dll"
 [ -f "$DLL" ] || { echo "the GDExtension was not written to $DLL" >&2; exit 1; }
