@@ -529,6 +529,21 @@ void W3DScriptedModelDraw::apply(const AnimationStateInfo *prevState, float frac
 		}
 	}
 	m_lastAnim = m_whichAnim; // RW 0x4BEC9B
+	// Presentation repair: some structures declare MODEL.MODEL but ship
+	// a separate MODELSK.MODELAN pair. Keep the original lookup diagnostic.
+	if (!handle && m_model && m_curModelInfo->skeleton.empty() && requestedInfo.mode == W3D_ANIM_MODE_ONCE &&
+		(S->conditions.test(ModelCondition::indexOf("RUBBLE")) || S->conditions.test(ModelCondition::indexOf("REALLYDAMAGED"))))
+	{
+		const auto &base = m_curModelInfo->modelName();
+		if (!base.empty() && AsciiStringUtil::compareNoCase(m_model->HierarchyName, base + "SK") == 0 &&
+			AsciiStringUtil::compareNoCase(requestedInfo.clipName(), base + "." + base) == 0)
+		{
+			W3DAnimationLookup split;
+			split.names.push_back(m_model->HierarchyName + "." + base + "AN");
+			const auto *clip = m_assets.animation(split, &resolved, &err);
+			if (clip && AsciiStringUtil::compareNoCase(clip->Get_HName(), m_model->HierarchyName) == 0) handle = clip;
+		}
+	}
 	if (!handle)
 	{
 		handle = repairMissingMovementAnimation(*S, &resolved);
