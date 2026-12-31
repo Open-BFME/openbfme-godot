@@ -61,7 +61,7 @@
 //     per object (RW 0x89F114): KindOf IGNORED_IN_GUI or ARMY_OF_DEAD, the source itself without AllowSelf, AffectGood with an Evil owner template, AffectEvil
 //     with a non-Evil one, a rank above MaxActiveRank (when not 0), Object + 0x11C bit 1, or a TAINT / ELVEN_WOOD condition not met (TheTaintManager's cell
 //     at the object, RW 0xAD49B0, of that kind and its painter not an enemy: lane TAINTAREA-1) skip it; in the contained mode a HORDE recurses into its contain; the AntiCategory goes to its pool
-//     (RW 0x804FCC: XP-1's S-633, counted) with AntiFX; then Object::addAttributeModifier(BonusName, -1) (RW 0x68F1A8: the list's own Duration).
+//     (RW 0x804FCC) until now + the list's Duration with AntiFX; then Object::addAttributeModifier(BonusName, -1) (RW 0x68F1A8: the list's own Duration).
 //   * AutoHealBehavior (constructor RW 0x85562D, vtables RW 0xC56504 / update RW 0xC564F8 / mux RW 0xC564B0 at +0x20 / damage RW 0xC564A4 at +0x28; data: the
 //     upgrade base then table RW 0xC09F70): StartsActive (+0x138), ButtonTriggered (+0x139), SingleBurst (+0x13A), HealingAmount (+0x13C, parseInt), HealingDelay
 //     (+0x140), StartHealingDelay (+0x144), Radius (+0x148, parseInt), KindOf (+0x150, a KindOf mask), UnitHealPulseFX (+0x170), AffectsWholePlayer (+0x14C),
@@ -76,7 +76,7 @@
 //     FX unless the contain's flag; a contained healer uses its parent's contain); Radius: the allies within Radius (FROM_CENTER_2D) that are KindOf, below their
 //     max health and pass RW 0x855533 are healed. RespawnNearbyHordeMembers independently refills non-construction hordes below Slots after the raw-frame
 //     RespawnMinimumDelay (RW 0x855D16); else the object itself when below its max health; then FOREVER after a SingleBurst, else HealingDelay.
-//     heal one (RW 0x855761): not while waiting for the button; NonStackable needs the body's last heal frame (body vslot 0x48, S-858); amount as above; Radius 0:
+//     heal one (RW 0x855761): not while waiting for the button; NonStackable: not within HealingDelay of the body's last healing (body vslot 0x48); amount as above; Radius 0:
 //     Object::attemptHealing(amount, the object) (RW 0x690532), else attemptHealingFromSoleBenefactor(amount, the object, HealingDelay) (RW 0x690584);
 //     UnitHealPulseFX on the target; the next heal frame = now + HealingDelay.
 //     eligible (RW 0x855533): HealOnlyOthers and the healer itself: no; HealOnlyIfNotInCombat and the healer in combat: no; HealOnlyIfNotUnderAttack and healer
@@ -246,7 +246,7 @@ public:
 	UpdateSleepTime update() override; ///< RW 0x89F42D
 	void crc(StateHasher &h) const override;
 	unsigned pulses() const { return m_pulses; }
-	unsigned long long antiCategoryRequests() const { return m_anti; }
+	unsigned long long categoryDisables() const { return m_anti; }
 	// lane TAINTAREA-1: RW 0x89EE67, the destructor's part: a TAINT object clears the taint it painted (GameLogic::processDestroyList calls it)
 	void onDeleteClearTaint();
 
@@ -263,7 +263,7 @@ private:
 	void affect(Object &o, const Pulse &pulse); ///< RW 0x89F114
 	const AttributeModifierAuraUpdateModuleData *m_data;
 	unsigned m_pulses = 0;           ///< pulses run (a test counter, hashed)
-	unsigned long long m_anti = 0;   ///< anti-category requests not applied (S-633), not hashed
+	unsigned long long m_anti = 0;   ///< pools whose AntiCategory was disabled (a test counter), not hashed
 };
 
 class AutoHealBehaviorModuleData : public UpgradeModuleData

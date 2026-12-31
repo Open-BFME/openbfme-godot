@@ -735,6 +735,11 @@ UnsignedInt SymbioticStructuresBody::lastDamageFrame() const
 	BodyModuleInterface *b = symbioteBody();
 	return b ? b->lastDamageFrame() : 0xFFFFFFFFu;
 }
+UnsignedInt SymbioticStructuresBody::lastHealFrame() const
+{
+	BodyModuleInterface *b = symbioteBody();
+	return b ? b->lastHealFrame() : 0xFFFFFFFFu;
+}
 // RW 0x008C52DB (body vslot +0x8C)
 bool SymbioticStructuresBody::isIndestructible() const
 {

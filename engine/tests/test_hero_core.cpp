@@ -745,7 +745,7 @@ TEST_CASE("AttributeModifierAuraUpdate: the aura waits for its upgrade, then eve
 	float mult = 1.0f;
 	CHECK(near->attributeModifierProduct(ATTRIBUTE_DAMAGE_MULT, nullptr, true, mult));
 	CHECK(mult == 1.5f);
-	CHECK(aura->antiCategoryRequests() == 1); // AntiCategory BUFF: the pool's category disable is S-633 (counted)
+	CHECK(aura->categoryDisables() == 1); // AntiCategory BUFF on the one target (tests/test_aura_cancel.cpp)
 	const unsigned period = 10u + hero->getID() % 5u; // RefreshDelay 2000 ms = 10 frames
 	while (aura->pulses() == 1 && f.logic->getFrame() < firstPulse + 30)
 	{

@@ -241,6 +241,10 @@ void ActiveBody::crc(StateHasher &h) const
 	h.addFloat(m_damageScalar);
 	h.addU32(m_lastDamageFrame);
 	h.addU32(m_lastDamager);
+	if (m_lastHealFrame != 0xFFFFFFFFu)
+	{
+		h.addU32(m_lastHealFrame ^ 0xB0B0u); // RW + 0xB0: hashed only when a healing set it (a game without healing keeps its hash)
+	}
 	if (m_lastAttackerTaken)
 	{
 		h.addU32(0xB6u); // lane PLAY-4: hashed only when set
@@ -1116,6 +1120,7 @@ void ActiveBody::attemptHealing(DamageInfo &info)
 		internalChangeHealth(amount);
 		info.m_output.m_actualDamageDealt = amount;
 		info.m_output.m_actualDamageClipped = SimMath::subf32(m_previousHealth, m_currentHealth);
+		m_lastHealFrame = obj->logic().getFrame(); // RW 0x8C30BA (BFME2 0x8BEF1A), at full health too
 		// lane OWNERFIX-1 (the owner: no particles show the heroes healing): RW 0x8C30B1 .. 0x8C3118 (BFME2 decomp ActiveBody.cpp attemptHealing, tier B
 		// same-shape): when the health went up (after the damage modules' onHealing, which this port does not call here), the module data's healing FX (+ 0x48: HealingBuffFx, else GameData's
 		// DefaultUnitHealingBuffFxList, RW 0x8C373F) plays on the object (RW 0x4B1B5A, no secondary) unless its template is a STRUCTURE (template + 0x108
@@ -1154,7 +1159,7 @@ void ActiveBody::attemptHealing(DamageInfo &info)
 // current DamageInfo pointer is null outside a hit (a snapshot is taken between frames); the armour report flag is the report's.
 void ActiveBody::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 4 }; // 2: lane FX-4's last damage type; 3: lane BLDGDEBRIS-1's side stage and side values / flags; 4: Local 30's last damage no-effect
+	XferVersion v{ 1, 5 }; // 2: lane FX-4's last damage type; 3: lane BLDGDEBRIS-1's side stage and side values / flags; 4: Local 30's last damage no-effect; 5: the last heal frame
 	x.xferVersion(v);
 	xferBehaviorModule(x);
 	x.xferReal(&m_currentHealth);
@@ -1200,6 +1205,14 @@ void ActiveBody::xfer(Xfer &x)
 	{
 		m_lastDamageNoEffect = false;
 	}
+	if (v.current >= 5)
+	{
+		x.xferUnsignedInt(&m_lastHealFrame); // RW 0x8C3446
+	}
+	else
+	{
+		m_lastHealFrame = 0xFFFFFFFFu; // a save from before the field: never healed
+	}
 }
 
 void ActiveBody::resetActiveBody()
@@ -1216,6 +1229,7 @@ void ActiveBody::resetActiveBody()
 	m_indestructible = false;
 	m_curDamageState = BODY_PRISTINE;
 	m_lastDamageFrame = 0xFFFFFFFFu;
+	m_lastHealFrame = 0xFFFFFFFFu; // RW 0x8C3897
 	m_lastDamager = INVALID_ID;
 	m_lastAttackerTaken = false;
 	m_lastDamagerPlayerMask = 0;

@@ -137,6 +137,7 @@ public:
 	// the last frame the body took a damaging hit and from whom (RW + 0xAC, the last damage record); 0xFFFFFFFF / INVALID_ID when never
 	UnsignedInt lastDamageFrame() const override { return m_lastDamageFrame; }
 	ObjectID lastDamager() const { return m_lastDamager; }
+	UnsignedInt lastHealFrame() const override { return m_lastHealFrame; } // RW 0x5DC48C
 	// lane PLAY-4: body interface vslot 0x4C (RW 0x8C3A33): the last damage record's source once per record (+ 0xB6 set by the first call, cleared by the
 	// next damaging hit, RW 0x8C42FA); INVALID_ID when already taken (ZH getClearableLastAttacker + clearLastAttacker in one call). The guard machine's
 	// "attacked me" condition (RW 0x949994) asks it
@@ -215,6 +216,7 @@ private:
 	BodyDamageType m_curDamageState = BODY_PRISTINE; // RW + 0x30
 	DamageInfo *m_currentInfo = nullptr;
 	UnsignedInt m_lastDamageFrame = 0xFFFFFFFFu; // RW + 0xAC (RW 0x8C3841: -1 = never; BUILD-2)
+	UnsignedInt m_lastHealFrame = 0xFFFFFFFFu; // RW + 0xB0 (RW 0x8C3897: -1 = never)
 	ObjectID m_lastDamager = INVALID_ID;
 	bool m_lastAttackerTaken = false; // RW + 0xB6 of the body interface (lane PLAY-4)
 	std::uint32_t m_lastDamagerPlayerMask = 0; // lane CAMP-1: the record's + 0xC
