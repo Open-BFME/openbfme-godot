@@ -16,6 +16,8 @@
 #include "GameLogic/System/InvisibilityManager.h"
 #include "GameLogic/Combat/CombatQueries.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/CombatModules.h"
+#include "Libraries/WWVegas/WW3D2/hanim.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectFilterMatch.h"
 #include "GameLogic/ObjectTemplateInfo.h"
@@ -708,7 +710,12 @@ struct LiveFX::Captured : public CapturedFXObject
 void LiveFX::onFXEvent(const FXEvent &e)
 {
 	// on the simulation owner: capture, never play (the playback, the drawables and the audio belong to the render side)
-	GameLogic &logic = m_game.logic(); // on the simulation owner: LiveGame::logic does not wait there
+	m_pending.push_back(captureEvent(e));
+}
+
+LiveFX::Pending LiveFX::captureEvent(const FXEvent &e)
+{
+	GameLogic &logic = m_game.logic();
 	std::vector<const FXList *> lists;
 	auto addList = [&](const std::string &n) {
 		if (const FXList *fx = m_playback.fxLists().findFXList(n))
@@ -768,7 +775,7 @@ void LiveFX::onFXEvent(const FXEvent &e)
 	p.event = e;
 	p.primary = capture(e.primary, true);
 	p.secondary = capture(e.secondary, false);
-	m_pending.push_back(std::move(p));
+	return p;
 }
 
 // Retail binds an object's drawable while it creates the object (GameClient::sendObjectCreated RW 0x628882: the drawable is made at 0x6288D3 and bound at
@@ -798,12 +805,25 @@ void LiveFX::flushPending()
 	const std::shared_ptr<const LogicSnapshot> shown = m_game.presentedSnapshot();
 	for (Pending &p : events)
 	{
+		if (p.event.choices && !m_playedImpacts.empty())
+		{
+			const auto hit = m_playedImpacts.find(p.event.primary);
+			if (hit != m_playedImpacts.end() && hit->second == p.event.choices)
+			{
+				m_playedImpacts.erase(hit);
+				continue; // the same object's exact FINAL list already played at ground contact
+			}
+		}
 		if (shown && waitsForDrawable(p, shown->frame))
 		{
 			waiting.push_back(std::move(p));
 			continue;
 		}
 		play(p);
+	}
+	for (auto it = m_playedImpacts.begin(); it != m_playedImpacts.end();)
+	{
+		it = object(it->first) ? std::next(it) : m_playedImpacts.erase(it);
 	}
 	m_pending.insert(m_pending.begin(), std::make_move_iterator(waiting.begin()), std::make_move_iterator(waiting.end()));
 	std::vector<std::pair<DrawableID, std::string>> states;
@@ -1082,7 +1102,59 @@ void LiveFX::replaceSystems(Drawable &d, Attached &a, const std::vector<const vo
 			ParticleBoneFollow::orderNewTrackers(a.records, first);
 		}
 	}
+	if (!sameModules && !a.records.empty() && a.records.front().followBone && m_game.logic().simulationProfile() == SimulationProfile::Uber)
+	{
+		const Object *o = object(d.getObjectID());
+		a.watchImpact = o && o->isKindOfName("INERT") && o->isKindOfName("IMMOBILE") && o->isKindOfName("NO_COLLIDE")
+			&& o->findModule("LifetimeUpdate") && o->findModule("FireWeaponUpdate");
+		if (a.watchImpact)
+		{
+			// On creation the follower still carries its local pose, before the first world-space follow.
+			const auto *system = m_playback.particles().findParticleSystemByID(a.records.front().system);
+			a.watchImpact = system && system->localTransform().Get_Translation().Z > 0.0f;
+		}
+	}
 	std::stable_sort(a.records.begin(), a.records.end(), [](const ParticleBoneFollow::Record &x, const ParticleBoneFollow::Record &y) { return x.entry < y.entry; });
+}
+
+// Enhanced-only: animated impact objects can keep flying below their local ground plane
+// for a whole tick between expiry and the zero-delay SlowDeath FINAL update. Present
+// that single effect on contact. Death, damage and the logic event remain untouched.
+void LiveFX::checkImpact(Drawable &d, Attached &a)
+{
+	Object *o = object(d.getObjectID());
+	const auto *death = o ? dynamic_cast<const SlowDeathBehavior *>(o->findModule("SlowDeathBehavior")) : nullptr;
+	if (!death || !death->isSlowDeathActivated() || death->destructionFrame() > m_game.logic().getFrame()
+		|| m_game.logic().simulationProfile() != SimulationProfile::Uber)
+	{
+		return;
+	}
+	const auto &data = *death->data();
+	const auto &effects = data.m_fx[SDPHASE_FINAL];
+	if (data.m_destructionDelay || data.m_destructionDelayVariance || !data.m_fx[SDPHASE_INITIAL].empty() || effects.size() != 1 || a.records.empty())
+	{
+		return;
+	}
+	const auto &bone = a.records.front();
+	if (!bone.followBone || bone.boneIndex <= 0)
+	{
+		return;
+	}
+	const auto &draw = *d.entries()[bone.entry].draw;
+	W3DDrawPoseView pose;
+	draw.poseView(pose);
+	const auto *clip = static_cast<const HAnimClass *>(pose.clipKey0);
+	Matrix3D pivot;
+	if (!clip || pose.frame0 >= clip->Get_Num_Frames() - 1 || !ParticleBoneFollow::poseBone(draw, d.getInstanceScale(), bone.boneIndex, pivot)
+		|| pivot.Get_Translation().Z > 0.0f)
+	{
+		return;
+	}
+	a.watchImpact = false;
+	FXEvent event = FXEventLog::objectEvent(FXEvent::OBJECT_FX, "SlowDeath FINAL", m_game.logic().getFrame(), effects.front(), *o);
+	event.choices = &effects;
+	play(captureEvent(event));
+	m_playedImpacts.emplace(o->getID(), &effects);
 }
 
 void LiveFX::createSystems(Drawable &d, size_t entryIndex, std::vector<ParticleBoneFollow::Record> &out)
@@ -1496,6 +1568,10 @@ void LiveFX::updateAttachedSystems()
 			// FollowBone systems up to the first record without it), then RW 0x4C5CC5. Only then RW 0x4C7795 makes the gated per-frame walk (argument 0)
 			followAnimatedBones(*d, it->second, 1);
 			followAnimatedBones(*d, it->second, 0);
+			if (it->second.watchImpact)
+			{
+				checkImpact(*d, it->second);
+			}
 			continue;
 		}
 		if (it == m_attached.end() || it->first != id)
