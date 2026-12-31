@@ -16,6 +16,7 @@
 #include "GameLogic/Module/SpawnBehavior.h"
 #include "GameLogic/Module/InvisibilityModules.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Module/SpecialAbilityModules.h"
 #include "GameLogic/Object/PartitionManager.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
@@ -28,6 +29,21 @@ namespace
 const float kCellSize = 10.0f;                       // PATHFIND_CELL_SIZE_F
 const float kWaypointClampMargin = 40.0f;             // ZH STD_WAYPOINT_CLAMP_MARGIN = PATHFIND_CELL_SIZE_F * 4 (exactly representable)
 const int kLogicFramesPerSecond = 5;                  // RW 0xD9F608
+
+// Enhanced only. Do not reserve a path until the activation finishes.
+bool deferHeroMove(const std::vector<Object *> &members, const Coord3D &goal)
+{
+	if (members.size() != 1) return false;
+	Object *unit = members.front();
+	static const int busy = CombatNames::status("SPECIAL_ABILITY_PACKING_UNPACKING_OR_USING");
+	if (!unit->testStatus(busy)) return false;
+	for (const auto &module : unit->modules())
+	{
+		auto *hero = dynamic_cast<HeroModeSpecialAbilityUpdate *>(module.get());
+		if (hero && hero->deferMove(goal)) return true;
+	}
+	return false;
+}
 }
 
 AIGroup::AIGroup(GameLogic &logic, const std::vector<ObjectID> &ids)
@@ -269,6 +285,7 @@ void AIGroup::groupMoveToPosition(const Coord3D &posIn, bool addWaypoint, Comman
 	{
 		return;
 	}
+	if (m_logic.uber() && source == CMD_FROM_PLAYER && !addWaypoint && !haveFinalAngle && !attackMove && deferHeroMove(m_members, posIn)) return;
 	world->noteStop(stopLine());
 	// lane BACKLOG6: RW 0x774897's formation group manager: a group it takes (lane BACKLOG-8 r2: and that is not an attack-move and is not a click inside its own
 	// gather rectangle) marches in formation; otherwise it keeps the port's stand-in move and makes no stealth draw; one it refuses runs the generic path below
@@ -473,6 +490,7 @@ void AIGroup::planningMoveToPosition(const Coord3D &pos, bool attackMove, Comman
 	{
 		return;
 	}
+	if (m_logic.uber() && source == CMD_FROM_PLAYER && !attackMove && deferHeroMove(m_members, pos)) return;
 	world->noteStop(planningStopLine());
 	for (Object *o : m_members)
 	{

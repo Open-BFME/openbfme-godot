@@ -388,8 +388,11 @@ private:
 class HeroModeSpecialAbilityUpdate : public SpecialAbilityUpdate
 {
 public:
-	OBFME_MODULE_XFER(HeroModeSpecialAbilityUpdate) // lane SAVE-4b: SpecialAbilityUpdate's (no state of its own)
+	OBFME_MODULE_XFER(HeroModeSpecialAbilityUpdate) // v2 adds the pending Enhanced move
 	HeroModeSpecialAbilityUpdate(Thing *thing, const HeroModeSpecialAbilityUpdateModuleData *data);
+	bool deferMove(const Coord3D &goal);
+	void finishAbility(bool ownerDying, bool aborted) override;
+	void crc(StateHasher &h) const override;
 
 protected:
 	void triggerAbilityEffect() override; // RW 0x8959B5
@@ -398,6 +401,8 @@ protected:
 
 private:
 	const HeroModeSpecialAbilityUpdateModuleData *m_hm;
+	bool m_movePending = false;
+	Coord3D m_moveGoal{};
 };
 
 class LevelGrantSpecialPower : public SpecialAbilityUpdate

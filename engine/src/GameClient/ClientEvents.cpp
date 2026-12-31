@@ -14,6 +14,7 @@
 #include "GameLogic/Economy.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/MapObjectDrawables.h"
+#include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Object/DrawableParts.h"
 #include "GameLogic/Object/Object.h"
@@ -383,6 +384,23 @@ void ClientEventRecorder::loadedObject(Object &obj)
 
 void ClientEventRecorder::pushFlush(Object &obj)
 {
+	// A move can abort a hero ability before handlePackingProcessing clears
+	// its animation bits. finishAbility clears the busy status (RW 0x8530BA).
+	// Mirror the phase only while busy, so stopping cannot replay its entry FX.
+	// Reassert true on a subsequent cast even if the logic bit never toggled.
+	static const int packing = CombatNames::modelCondition("PACKING");
+	static const int unpacking = CombatNames::modelCondition("UNPACKING");
+	static const int busy = CombatNames::status("SPECIAL_ABILITY_PACKING_UNPACKING_OR_USING");
+	if ((obj.testModelCondition(packing) || obj.testModelCondition(unpacking)) && obj.findModule("HeroModeSpecialAbilityUpdate"))
+	{
+		for (int phase : { packing, unpacking })
+		{
+			if (!obj.testModelCondition(phase)) continue;
+			ClientEvent &phaseEvent = push(ClientEvent::MODEL_CONDITION, obj);
+			phaseEvent.bit = phase;
+			phaseEvent.on = obj.testStatus(busy);
+		}
+	}
 	static const int captureFlagKind = ObjectTemplateInfoBuilder::kindOfIndex("CAPTUREFLAG");
 	const bool captureFlag = captureFlagKind >= 0 && obj.isKindOf((unsigned)captureFlagKind);
 	bool deferCapturePresentation = false;
