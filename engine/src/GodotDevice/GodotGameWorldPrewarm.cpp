@@ -140,12 +140,13 @@ double nowMs()
 
 template <typename ModelCache>
 bool warmVariant(W3DInstancer &dyn, const std::string &model, const std::vector<TextureSwap> &swaps,
-	const HouseColorParams &color, ModelCache &models, const std::string &lighting = {})
+	const HouseColorParams &color, ModelCache &models, const std::string &lighting = {}, bool blend = false, const std::string *floorKey = nullptr)
 {
+	if (floorKey) dyn.Set_Build_Floor(true);
 	if (!lighting.empty()) dyn.Set_Build_Lighting(lighting);
 	if (!swaps.empty())
 	{
-		dyn.Set_Build_Texture_Swaps(swaps); // taken by the add below (stop S-5015)
+		dyn.Set_Build_Texture_Swaps(swaps, blend); // taken by the add below (stop S-5015)
 	}
 	int64_t id = -1;
 	if (color.kind > 0)
@@ -163,14 +164,20 @@ bool warmVariant(W3DInstancer &dyn, const std::string &model, const std::vector<
 	}
 	if (id >= 0)
 	{
+		if (floorKey)
+		{
+			models[*floorKey] = id;
+			return true;
+		}
+		const std::string suffix = (blend ? "|spell-snow" : "") + ConstructionLighting::suffix(lighting);
 		if (color.kind > 0)
 		{
-			models[animatedColoredKey(model, swaps, color) + ConstructionLighting::suffix(lighting)] = id;
-			models[staticColoredKey(model, swaps, color) + ConstructionLighting::suffix(lighting)] = id;
+			models[animatedColoredKey(model, swaps, color) + suffix] = id;
+			models[staticColoredKey(model, swaps, color) + suffix] = id;
 		}
 		else
 		{
-			models[model + W3DInstancer::Texture_Swap_Suffix(swaps) + ConstructionLighting::suffix(lighting)] = id;
+			models[model + W3DInstancer::Texture_Swap_Suffix(swaps) + suffix] = id;
 		}
 		return true;
 	}
@@ -320,6 +327,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	};
 	// First construction orders can arrive together for several AI players.
 	// Use only the actual owner's palette for each starting builder's choices.
+	SpellPrewarm resources;
 	std::map<std::string, PrewarmJob> buildings;
 	auto addBuilding = [&](const ThingTemplate &building, const HouseColorParams &color) {
 		for (const auto &n : building.getFinalOverride()->drawModules().nuggets())
@@ -328,6 +336,7 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 			if (!draw) continue;
 			auto addState = [&](const ModelConditionInfo *state) {
 				if (!state) return;
+				for (const auto &bone : state->particleSysBones) SpellPrewarm::add(resources.particles, bone.systemName);
 				for (const auto &name : state->modelNames)
 				{
 					if (name.empty() || AsciiStringUtil::compareNoCase(name, "None") == 0) continue;
@@ -338,20 +347,34 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 						PrewarmJob{ model, state->textures, color, lighting });
 				}
 			};
-			ModelConditionFlags flags;
-			addState(draw->findBestInfo(flags));
-			static const int initialBit = ModelCondition::indexOf("JUST_BUILT");
-			if (initialBit >= 0 && current_profile() == SimulationProfile::Uber)
+			// Use the same combinations that turn on the building's draw
+			// states. A single active bit misses a state requiring both bits.
+			static const int snow = ModelCondition::indexOf("SNOW");
+			static const int initial = ModelCondition::indexOf("JUST_BUILT");
+			static const int awaiting = ModelCondition::indexOf("AWAITING_CONSTRUCTION");
+			static const int active = ModelCondition::indexOf("ACTIVELY_BEING_CONSTRUCTED");
+			static const int partial = ModelCondition::indexOf("PARTIALLY_CONSTRUCTED");
+			ModelConditionFlags weather;
+			if (m_streakWeather == 1) weather.set(snow, true);
+			addState(draw->findBestInfo(weather));
+			for (const int bit : { initial, awaiting, active })
 			{
-				ModelConditionFlags initial;
-				initial.set((size_t)initialBit, true);
-				addState(draw->findBestInfo(initial));
-			}
-			static const int buildingBit = ModelCondition::indexOf("ACTIVELY_BEING_CONSTRUCTED");
-			if (buildingBit >= 0)
-			{
-				flags.set((size_t)buildingBit, true);
+				if (bit == initial && current_profile() != SimulationProfile::Uber) continue;
+				auto flags = weather;
+				flags.set(bit, true);
 				addState(draw->findBestInfo(flags));
+				if (bit == active)
+				{
+					flags.set(partial, true);
+					addState(draw->findBestInfo(flags));
+				}
+			}
+			for (const auto &anim : draw->m_animationStates)
+			{
+				if (!anim.conditions.test(initial) && !anim.conditions.test(awaiting) &&
+					!anim.conditions.test(active) && !anim.conditions.test(partial)) continue;
+				SpellPrewarm::add(resources.effects, anim.enteringStateFX);
+				for (const auto &bone : anim.particleSysBones) SpellPrewarm::add(resources.particles, bone.systemName);
 			}
 		}
 	};
@@ -359,9 +382,12 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	// in refresh_views would decode and upload them during the opening frames,
 	// even when the lair is outside the camera. Use the spawner's actual team.
 	std::map<std::string, PrewarmJob> spawns;
-	SpellPrewarm resources;
+
 	PackedStringArray missingDependencies;
 	std::map<std::string, ShaderWarmupModel> activations;
+	std::set<std::string> snowVariants, floorKeys;
+	const bool spellSnow = m_game->logic().uber() && !m_game->logic().settings().snowy;
+	static const int snowBit = ModelCondition::indexOf("SNOW");
 	auto warmPass = [&](const std::string &model, const std::vector<TextureSwap> &swaps, const HouseColorParams &color, bool structure) {
 		auto &entry = activations[prewarmJobKey(model, swaps, color) + (structure ? "|mark" : "|color")];
 		entry.occluder = structure;
@@ -369,8 +395,103 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 		entry.swaps = swaps;
 		entry.colored = color.kind > 0;
 	};
+	// Starting structures and the local builder's menu share the same
+	// material paths. Only build the palette of the actual owner.
+	auto prepareSnow = [&](const ThingTemplate *tt, const HouseColorParams &color) {
+		ModelConditionFlags flags;
+		flags.set(snowBit, true);
+		for (const auto &module : tt->getFinalOverride()->drawModules().nuggets())
+		{
+			if (const auto *floor = dynamic_cast<const W3DFloorDrawModuleData *>(module.data.get()))
+			{
+				const auto model = AsciiStringUtil::lowered(floor->m_modelName);
+				if (model.empty() || model == "none") continue;
+				for (const auto &weather : floor->m_weatherTextures)
+				{
+					if (weather.first != 1) continue;
+					const std::vector<TextureSwap> swaps{ TextureSwap("*", weather.second) };
+					const auto key = prewarmJobKey(model + W3DInstancer::Texture_Swap_Suffix(swaps) + "#floor", {}, color) + "|spell-snow";
+					if (!snowVariants.insert(key).second) break;
+					floorKeys.insert(key);
+					spawns.emplace(key, PrewarmJob{ model, swaps, color });
+					auto &pass = activations[key + "|mark"];
+					pass.name = model;
+					pass.swaps = swaps;
+					pass.floor = true;
+					pass.colored = color.kind > 0;
+					pass.blendSource = true;
+					break;
+				}
+				continue;
+			}
+			const auto *draw = dynamic_cast<const W3DModelDrawModuleData *>(module.data.get());
+			const auto *state = draw ? draw->findBestInfo(flags) : nullptr;
+			if (!state || !state->conditions.test(snowBit) || state->textures.empty()) continue;
+			for (const auto &name : state->modelNames)
+			{
+				const auto model = AsciiStringUtil::lowered(name);
+				if (model.empty() || model == "none") continue;
+				const auto key = prewarmJobKey(model, state->textures, color) + "|spell-snow";
+				if (!snowVariants.insert(key).second) continue;
+				spawns.emplace(prewarmJobKey(model, state->textures, color), PrewarmJob{ model, state->textures, color });
+				warmPass(model, state->textures, color, true);
+				spawns.emplace(key, PrewarmJob{ model, state->textures, color });
+				auto &pass = activations[key + "|mark"];
+				pass.name = model;
+				pass.swaps = state->textures;
+				pass.occluder = true;
+				pass.colored = color.kind > 0;
+				pass.blendSource = true;
+			}
+		}
+	};
+	auto preparePlacement = [&](const ThingTemplate &building, const HouseColorParams &color, bool cursorNeeded) {
+		if (spellSnow) prepareSnow(&building, color);
+		static const int cursor = ModelCondition::indexOf("BUILD_PLACEMENT_CURSOR");
+		ModelConditionFlags flags;
+		flags.set(cursor, true);
+		for (const auto &n : building.getFinalOverride()->drawModules().nuggets())
+		{
+			if (const auto *floor = dynamic_cast<const W3DFloorDrawModuleData *>(n.data.get()))
+			{
+				const auto model = AsciiStringUtil::lowered(floor->m_modelName);
+				if (model.empty() || model == "none") continue;
+				std::vector<TextureSwap> swaps;
+				for (const auto &weather : floor->m_weatherTextures)
+				{
+					if (weather.first != m_streakWeather) continue;
+					swaps.emplace_back("*", weather.second);
+					break;
+				}
+				const auto key = prewarmJobKey(model + W3DInstancer::Texture_Swap_Suffix(swaps) + "#floor", {}, color);
+				floorKeys.insert(key);
+				spawns.emplace(key, PrewarmJob{ model, swaps, color });
+				auto &pass = activations[key + "|floor"];
+				pass.name = model;
+				pass.swaps = swaps;
+				pass.floor = true;
+				pass.colored = color.kind > 0;
+				continue;
+			}
+			if (!cursorNeeded) continue;
+			const auto *draw = dynamic_cast<const W3DModelDrawModuleData *>(n.data.get());
+			const auto *state = draw ? draw->findBestInfo(flags) : nullptr;
+			if (!state) continue;
+			for (const auto &name : state->modelNames)
+			{
+				const auto model = AsciiStringUtil::lowered(name);
+				if (model.empty() || model == "none") continue;
+				// The illegal red tint is an instance uniform on this same shader.
+				auto &pass = activations[model + "|placement"];
+				pass.name = model;
+				pass.placement = true;
+				pass.occluder = true;
+			}
+		}
+	};
 	std::map<std::string, std::set<std::string>> activationClips;
 	std::set<const ThingTemplate *> starting, firstBuild, localBuild, firstTroops;
+	std::set<std::pair<const ThingTemplate *, bool>> placements;
 	const ::Player *localPlayer = m_game->players().getLocalPlayer();
 	for (const ::Object *o = m_game->logic().getFirstObject(); o; o = o->getNextObject())
 	{
@@ -394,6 +515,8 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 				}
 			}
 		}
+		if (spellSnow && tt && o->getControllingPlayer() && o->isKindOfName("STRUCTURE"))
+			prepareSnow(tt, ownerColor(o->getControllingPlayer()));
 		if (warmView && tt && o->getControllingPlayer())
 		{
 			const auto *owner = o->getControllingPlayer();
@@ -556,7 +679,11 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 			}
 			visitBuilds(tt, [&](const ThingTemplate *built, int command) {
 				if (owner == localPlayer) localBuild.insert(built);
-				if (command == GUI_COMMAND_DOZER_CONSTRUCT) addBuilding(*built, ownerColor(owner));
+				const bool cursor = command == GUI_COMMAND_DOZER_CONSTRUCT;
+				if (!cursor && command != GUI_COMMAND_FOUNDATION_CONSTRUCT) return;
+				if (owner == localPlayer && placements.emplace(built, cursor).second)
+					preparePlacement(*built, ownerColor(owner), cursor);
+				addBuilding(*built, ownerColor(owner));
 			}, o);
 		}
 		if (tt && starting.insert(tt).second)
@@ -906,13 +1033,28 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	{
 		addWarm(name, {}, false); // the interface's own 3D models: the globe, the beacon, the spell book's screen
 	}
-	// Keep activation keys until the occlusion pass below. Opening views omit summons and destroyed keeps.
-	if (warmView) warm = activations;
+	if (warmView)
+	{
+		for (const auto &entry : buildings)
+		{
+			const auto &job = entry.second;
+			warmPass(job.model, job.swaps, job.color, true);
+		}
+		warm = activations;
+	}
+	else for (const auto &key : snowVariants) warm.emplace(key + "|mark", activations.at(key + "|mark"));
+	// The first budgeted draw group must include the dual-sampler
+	// shader. The opening view already covers its ordinary counterpart.
 	for (auto &w : warm)
 	{
-		m_warmModels.push_back(std::move(w.second));
+		if (w.second.blendSource) m_warmModels.push_back(w.second);
+	}
+	for (auto &w : warm)
+	{
+		if (!w.second.blendSource) m_warmModels.push_back(std::move(w.second));
 	}
 	timings["opening_models"] = (int64_t)models.size();
+	timings["spell_snow_variants"] = (int64_t)snowVariants.size();
 	timings["shader_models"] = (int64_t)m_warmModels.size();
 	if (!coloredOnly)
 	{
@@ -966,6 +1108,8 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 		if (!m_dynamicModels.count(entry.first) && warmVariant(dyn, job.model, job.swaps, job.color, m_dynamicModels, job.lighting))
 		{
 			++buildingModels;
+			const auto loaded = m_dynamicModels.find(entry.first);
+			if (loaded != m_dynamicModels.end()) dyn.prepare_occlusion(loaded->second, true, false);
 		}
 	}
 	timings["builder_models"] = buildingModels;
@@ -976,15 +1120,16 @@ void GameWorld::prewarm_match_models(W3DInstancer &dyn, Dictionary &timings, con
 	{
 		if (work) work(processed++, total);
 		const auto &job = entry.second;
-		if (!m_dynamicModels.count(entry.first) && warmVariant(dyn, job.model, job.swaps, job.color, m_dynamicModels, job.lighting))
+		const bool blend = snowVariants.count(entry.first) != 0;
+		if (!m_dynamicModels.count(entry.first) && warmVariant(dyn, job.model, job.swaps, job.color, m_dynamicModels, job.lighting, blend, floorKeys.count(entry.first) ? &entry.first : nullptr))
 		{
 			++spawnModels;
 		}
 		const auto loaded = m_dynamicModels.find(entry.first);
-		if (loaded != m_dynamicModels.end() && !activations.empty())
+		if (loaded != m_dynamicModels.end() && !activations.empty() && !floorKeys.count(entry.first))
 		{
 			const auto key = prewarmJobKey(job.model, job.swaps, job.color);
-			dyn.prepare_occlusion(loaded->second, activations.count(key + "|mark") != 0, activations.count(key + "|color") != 0);
+			dyn.prepare_occlusion(loaded->second, blend || activations.count(key + "|mark") != 0, activations.count(key + "|color") != 0);
 		}
 	}
 	int loadedClips = 0;
@@ -1060,11 +1205,13 @@ Dictionary GameWorld::warm_shaders(W3DInstancer &dyn, const std::function<void(s
 		return report; // 15 s at every start of the game there, and nothing gained once its own shader cache is filled (docs/performance/2026-12-24-shader-warmup.md)
 	}
 	ShaderWarmup warmup;
+	int64_t modelPasses = 0;
 	if (preparedOnly && !m_warmModels.empty())
 	{
 		// Submit activation passes in the first budgeted group, before
 		// the particle inventory can consume the entire draw allowance.
 		dyn.warm_shaders(m_warmModels, warmup);
+		modelPasses = warmup.size();
 		report["activation_models"] = (int64_t)m_warmModels.size();
 		report["activation_ms"] = timing::elapsedMs(t0);
 		m_warmModels.clear();
@@ -1079,7 +1226,7 @@ Dictionary GameWorld::warm_shaders(W3DInstancer &dyn, const std::function<void(s
 	{
 		// Local opening view covers visible models. Limit hidden draws to
 		// prepared effect resources. An in-flight group may exceed the budget.
-		const int64_t drawn = warmup.draw(get_viewport(), drawFrame, 33.0);
+		const int64_t drawn = warmup.draw(get_viewport(), drawFrame, 33.0, modelPasses);
 		report["count"] = drawn;
 		report["left"] = warmup.size() - drawn;
 		report["ms"] = timing::elapsedMs(t0);

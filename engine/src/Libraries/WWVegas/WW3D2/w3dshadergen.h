@@ -50,6 +50,7 @@ struct W3DShaderKey
 	// The shader's secondary gradient (ShaderClass::Get_Secondary_Gradient, the W3dShaderStruct field): D3DRS_SPECULARENABLE (RW 0x537AE5). A fixed-function
 	// surface (not ConvertedFx; the conversion needs 0) has a vertex specular only with it; see the house colour combine (stop S-6023)
 	int SecGradient = 0;
+	bool BlendSource[2] = { false, false }; // temporary spell texture swaps
 	bool Tex[2] = { false, false };
 	bool Uv2 = false; // stage 1 reads its own coordinates
 	int TexGen[2] = { 0, 0 };           // W3DTexGen

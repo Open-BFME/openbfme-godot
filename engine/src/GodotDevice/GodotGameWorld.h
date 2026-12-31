@@ -787,6 +787,7 @@ private:
 	};
 	struct EntryView
 	{
+		std::shared_ptr<std::vector<TextureSwap>> spellSwaps;
 		int64_t instance = -1;
 		std::string model;              ///< the lower-case model the instance shows ("" none)
 		std::string rawModel, rawLowered; ///< lane PERF-1: the last model name as the draw gave it and its lower-case form (lowered once per change)
@@ -844,9 +845,12 @@ private:
 		bool staticKeyColored = false;
 		std::vector<TextureSwap> staticKeySwaps;
 	};
+	double m_snowStep = 0.0;
 	struct DrawableView
 	{
 		bool valid = false;
+		float snowAmount = 0.0f;
+		bool powerSnow = false;
 		unsigned seenChange = 0xFFFFFFFFu;
 		Transform3D lastXf;
 		bool haveXf = false;

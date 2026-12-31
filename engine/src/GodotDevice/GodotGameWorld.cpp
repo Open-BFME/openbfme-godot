@@ -2013,6 +2013,13 @@ bool GameWorld::view_is_local(size_t id, const W3DInstancer &dyn, const LogicSna
 	{
 		return false; // S-561: the picture is taken or let go
 	}
+	// A spell can change the material variant on the first and last frame.
+	if (v.powerSnow || v.snowAmount > 0.0f) return false;
+	if (presented && !m_streakWeather)
+	{
+		const auto *rec = presented->find(d->getObjectID());
+		if (rec && rec->powerSnow) return false;
+	}
 	const bool fogHidden = d->isPlacementPhantom() || d->presentedLook(presented, m_shroudDrawn).hidden;
 	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogHidden != v.fogHidden;
 	const std::vector<DrawEntry> &entries = d->entries();
@@ -2271,11 +2278,17 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 	const bool fogChanged = fogHidden != v.fogHidden;
 	v.fogHidden = fogHidden;
 	v.fogLook = fogLook; // lane BLOBSHADOW-1
-	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogChanged;
+	const bool snow = stealthRec && stealthRec->powerSnow && !ghost;
+	const float previousSnow = v.snowAmount;
+	v.snowAmount = std::clamp(v.snowAmount + float(snow ? m_snowStep : -m_snowStep), 0.0f, 1.0f);
+	const bool flagsChanged = d->getChangeCount() != v.seenChange || fogChanged ||
+		snow != v.powerSnow || (previousSnow != v.snowAmount && (v.snowAmount == 0.0f || v.snowAmount == 1.0f));
+	v.powerSnow = snow;
 	// lane TINT-1: RW 0x46F75A: the drawable's tint shifts the lights of everything it draws
 	const RGBColor tintNow = d->tintColor(presented ? (unsigned)presented->frame : 0u);
 	const Vector3 tint(tintNow.red, tintNow.green, tintNow.blue);
 	auto applyTint = [&](EntryView &ev) {
+		if (ev.spellSwaps) dyn->set_source_weight(ev.instance, 1.0f - v.snowAmount);
 		if (ev.instance < 0 || (ev.tint == tint && (ev.tintInstance == ev.instance || tint == Vector3())))
 		{
 			return;
@@ -2368,6 +2381,18 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				continue;
 			}
 			e.draw->poseView(f);
+			// Retain the swapped material during thaw, but never carry it to a
+			// different mesh (damage, construction) or override another skin.
+			if (flagsChanged)
+			{
+				const auto *state = e.draw->currentModelState();
+				static const int snowBit = ModelCondition::indexOf("SNOW");
+				if (snow && state && state->conditions.test(snowBit) && !f.textureSwaps->empty())
+					ev.spellSwaps = std::make_shared<std::vector<TextureSwap>>(*f.textureSwaps);
+				else if (snow || v.snowAmount == 0.0f || !f.textureSwaps->empty() || !f.model || ev.rawModel != *f.modelName)
+					ev.spellSwaps.reset();
+			}
+			if (ev.spellSwaps) f.textureSwaps = ev.spellSwaps.get();
 			const bool shown = f.model && !e.moduleHidden && !fogHidden;
 			// Donor W3DModelDrawRva000B8FA1.cpp (BFME2 0x4B8FA1): ordinary
 			// owners use kind 1; hero custom palettes keep precedence. Bake before
@@ -2405,6 +2430,9 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 					ev.swapSuffix = W3DInstancer::Texture_Swap_Suffix(*f.textureSwaps); // once per state change (Sol review r1: not every frame)
 				}
 				swappedModel = (!coloredModel.empty() ? coloredModel : ev.rawLowered) + ev.swapSuffix;
+				// Once fully covered, use the same single-texture material as
+				// a winter map. Retain the swap list for the reverse transition.
+				if (ev.spellSwaps && v.snowAmount < 1.0f) swappedModel += "|spell-snow";
 			}
 			const std::string &plainModel = !swappedModel.empty() ? swappedModel : !coloredModel.empty() ? coloredModel : shown ? ev.rawLowered : kNoModel;
 			// lane GLOW-1 (S-5231): a draw module with GlowEnabled gets a model of its own (the glow layer is a property of the model's draws), so another
@@ -2453,7 +2481,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 						if (!lighting.empty()) dyn->Set_Build_Lighting(lighting);
 						if (!swappedModel.empty())
 						{
-							dyn->Set_Build_Texture_Swaps(*f.textureSwaps); // taken by the add below (and add_model_colored's)
+							dyn->Set_Build_Texture_Swaps(*f.textureSwaps, ev.spellSwaps && v.snowAmount < 1.0f); // taken by the add below (and add_model_colored's)
 						}
 						if (!selModel.empty())
 						{
@@ -2582,17 +2610,21 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 		else if (!e.staticModel.empty() && !e.moduleHidden)
 		{
 			ev.animKeyValid = false; // lane PERF-HD: this branch sets `model` itself
+			// A floor uses WeatherTexture rather than the model's SNOW state.
+			// Only this drawable sees the temporary weather, including thaw.
+			const bool spellFloor = e.kind == W3D_DRAWKIND_FLOOR && !m_streakWeather && v.snowAmount > 0.0f;
+			const int weather = spellFloor ? 1 : m_streakWeather;
 			// lane HCKEY-1: the key and its palette / swaps are made again only when an input changed (not every frame)
 			const std::uint32_t owner = d->getHouseColor();
 			const int customKind = d->customColorKind();
 			const std::uint32_t *custom = d->customColors();
 			if (!ev.staticKeyValid || ev.staticKeySource != e.staticModel || ev.staticKeyData != e.data || ev.staticKeyKind != (int)e.kind ||
-				ev.staticKeyWeather != m_streakWeather || ev.staticKeyHouse != m_houseColors || ev.staticKeyOwner != owner ||
+				ev.staticKeyWeather != weather || ev.staticKeyHouse != m_houseColors || ev.staticKeyOwner != owner ||
 				ev.staticKeyCustomKind != customKind || std::memcmp(ev.staticKeyCustom, custom, sizeof(ev.staticKeyCustom)) != 0)
 			{
 				ev.staticKeyPalette = Render_House_Color_Params(owner, customKind, custom);
 				ev.staticKeyColored = m_houseColors && ev.staticKeyPalette.kind > 0;
-				ev.staticKeySwaps = e.kind == W3D_DRAWKIND_FLOOR ? floorWeatherSwaps(e.data, m_streakWeather) : std::vector<TextureSwap>();
+				ev.staticKeySwaps = e.kind == W3D_DRAWKIND_FLOOR ? floorWeatherSwaps(e.data, weather) : std::vector<TextureSwap>();
 				ev.staticKey = AsciiStringUtil::lowered(e.staticModel) + W3DInstancer::Texture_Swap_Suffix(ev.staticKeySwaps) + (e.kind == W3D_DRAWKIND_FLOOR ? "#floor" : "");
 				ev.staticGlow = staticGlowOf(e.data); // lane GLOW-1 (S-5231): a glowing module's model is a copy of its own, as on the animated path
 				if (ev.staticGlow != 0)
@@ -2608,10 +2640,11 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 					const HouseColorParams &pp = ev.staticKeyPalette;
 					ev.staticKey += "#palette&" + std::to_string(pp.kind) + "&" + std::to_string(pp.colors[0]) + "&" + std::to_string(pp.colors[1]) + "&" + std::to_string(pp.colors[2]);
 				}
+				if (spellFloor && !ev.staticKeySwaps.empty()) ev.staticKey += "|spell-snow";
 				ev.staticKeySource = e.staticModel;
 				ev.staticKeyData = e.data;
 				ev.staticKeyKind = (int)e.kind;
-				ev.staticKeyWeather = m_streakWeather;
+				ev.staticKeyWeather = weather;
 				ev.staticKeyHouse = m_houseColors;
 				ev.staticKeyOwner = owner;
 				ev.staticKeyCustomKind = customKind;
@@ -2631,7 +2664,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 				if (it == m_dynamicModels.end())
 				{
 					const double tm = nowMs();
-					dyn->Set_Build_Texture_Swaps(swaps);
+					dyn->Set_Build_Texture_Swaps(swaps, spellFloor && !swaps.empty());
 					dyn->Set_Build_Selection_Decals(selectionDecalReceiver(d)); // lane SELWALL-1
 					dyn->Set_Build_Floor(e.kind == W3D_DRAWKIND_FLOOR);
 					if(colored) {
@@ -2672,6 +2705,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 			if (ev.instance >= 0) // lane STEALTH-1: a friend's invisible object pulses, a revealed one returns to full opacity (GameClient/StealthLook)
 			{
 				applyTint(ev);
+				if (spellFloor && !swaps.empty()) dyn->set_source_weight(ev.instance, 1.0f - v.snowAmount);
 				const float opacity = d->stealthOpacity(); // lane STEALTHLOOK-1: the drawable's stepped stealth opacity (+0xB4)
 				if (opacity != ev.opacity)
 				{
@@ -2710,6 +2744,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 
 void GameWorld::refresh_views(double deltaMs, bool paused)
 {
+	m_snowStep = paused ? 0.0 : std::max(0.0, deltaMs) / 3000.0;
 	// lane STEALTHLOOK-1: the stealth pulse steps per client frame inside DrawableManager::advance (RW 0x673114), no clock needed here
 	W3DInstancer *dyn = instancerOf(m_dynamicId);
 	if (!m_game || !dyn)

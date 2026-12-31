@@ -123,7 +123,7 @@ void ShaderWarmup::add(const Ref<Material> &material, const Layout &layout, Inst
 	m_nodes.push_back(node);
 }
 
-int64_t ShaderWarmup::draw(Viewport *viewport, const std::function<void(size_t, size_t)> &drawFrame, double budgetMs)
+int64_t ShaderWarmup::draw(Viewport *viewport, const std::function<void(size_t, size_t)> &drawFrame, double budgetMs, int64_t minimum)
 {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!viewport || !rs || m_nodes.empty())
@@ -144,7 +144,8 @@ int64_t ShaderWarmup::draw(Viewport *viewport, const std::function<void(size_t, 
 	sun->set_param(Light3D::PARAM_SHADOW_MAX_DISTANCE, 200.0f);
 	m_root->add_child(sun);
 	size_t next = 0;
-	while (next < m_nodes.size() && timing::elapsedMs(start) < budgetMs)
+	// Finish the requested model passes before applying the optional FX budget.
+	while (next < m_nodes.size() && ((int64_t)next < minimum || timing::elapsedMs(start) < budgetMs))
 	{
 		const size_t first = next;
 		for (const size_t end = std::min(m_nodes.size(), next + kGroup); next < end; ++next)

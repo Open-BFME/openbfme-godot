@@ -929,6 +929,19 @@ bool W3DInstancer::has_clip(const std::string &clip)
 	return Assets && Assets->Get_HAnim(clip, &error) != nullptr;
 }
 
+// The spare component of the instance tint texel keeps independent spell
+// timings in a single batch, including buildings with identical team colors.
+void W3DInstancer::set_source_weight(int64_t instance, float weight)
+{
+	if (instance < 0 || instance >= (int64_t)Instances.size()) return;
+	auto &inst = Instances[(size_t)instance];
+	if (inst.SourceWeight == weight) return;
+	inst.SourceWeight = weight;
+	if (!inst.Removed) mark_model(instance);
+	TintsDirty.store(true, std::memory_order_relaxed);
+	note_pose_dirty();
+}
+
 void W3DInstancer::set_instance_tint(int64_t instance, const Vector3 &tint)
 {
 	if (instance < 0 || instance >= (int64_t)Instances.size()) return;
@@ -951,7 +964,7 @@ void W3DInstancer::assign_tint_slots()
 	{
 		return;
 	}
-	std::map<std::array<float, 3>, int> slots;
+	std::map<std::array<float, 4>, int> slots;
 	bool full = false;
 	float *texels = reinterpret_cast<float *>(PaletteImage->ptrw());
 	for (size_t i = 0; i < Instances.size(); ++i)
@@ -962,9 +975,9 @@ void W3DInstancer::assign_tint_slots()
 			continue;
 		}
 		int slot = 0;
-		if (inst.Tint != Vector3())
+		if (inst.Tint != Vector3() || inst.SourceWeight != 0.0f)
 		{
-			const std::array<float, 3> key = { (float)inst.Tint.x, (float)inst.Tint.y, (float)inst.Tint.z };
+			const std::array<float, 4> key = { (float)inst.Tint.x, (float)inst.Tint.y, (float)inst.Tint.z, inst.SourceWeight };
 			auto it = slots.find(key);
 			if (it == slots.end() && (int)slots.size() + 1 < W3D_TINT_SLOTS)
 			{
@@ -973,7 +986,7 @@ void W3DInstancer::assign_tint_slots()
 				t[0] = key[0];
 				t[1] = key[1];
 				t[2] = key[2];
-				t[3] = 0.0f;
+				t[3] = key[3];
 			}
 			full = full || it == slots.end();
 			slot = it == slots.end() ? 0 : it->second;
@@ -1457,9 +1470,12 @@ int64_t W3DInstancer::add_model(const String &model_name)
 	swaps.swap(PendingSwaps);
 	const std::string savedSuffix = BuildSuffix;
 	BuildSuffix += Texture_Swap_Suffix(swaps);
+	const bool blend = PendingBlend;
+	PendingBlend = false;
+	if (blend) BuildSuffix += "|spell-snow";
 	if (Materials)
 	{
-		Materials->Set_Texture_Swaps(swaps);
+		Materials->Set_Texture_Swaps(swaps, blend);
 	}
 	const int64_t id = build_model(model_name);
 	if (Materials)
@@ -3435,7 +3451,11 @@ void W3DInstancer::pack_draw(Model &m, DrawItem &d, bool updateShadow)
 		o[4] = b.rows[1][0]; o[5] = b.rows[1][1]; o[6] = b.rows[1][2]; o[7] = inst.Xf.origin.y;
 		o[8] = b.rows[2][0]; o[9] = b.rows[2][1]; o[10] = b.rows[2][2]; o[11] = inst.Xf.origin.z;
 		o[12] = inst.InfantryLight ? -(float)(src.PaletteOffset + 1) : (float)src.PaletteOffset;
+		// Opaque copies can carry the source fraction directly in the
+		// unused half of the tint interval. Keep the palette channel
+		// for copies that need a simultaneous opacity fade.
 		o[13] = fade + 2.0f * (float)inst.TintSlot; // lane TINT-1
+		if (fade == 1.0f) o[13] += 0.5f * inst.SourceWeight;
 		o[14] = inst.HcPacked;
 		o[15] = (float)((d.Rigid ? (int)bone : 0) + 1024 * inst.Sway + (inst.Fogged ? 16384 : 0) // lane VISUAL-2: the sway type, the fogged light
 			+ (inst.OcclusionSlot << W3D_OCCLUSION_SLOT_SHIFT) + (inst.Occluder ? W3D_OCCLUSION_OCCLUDER_BIT : 0) // lane OCCLUDE-1
@@ -4285,8 +4305,8 @@ void W3DInstancer::warm_shaders(const std::vector<ShaderWarmupModel> &models, Sh
 				for (std::size_t i = 0; other && i < other->SubObjects.size(); ++i) parts.push_back(&other->SubObjects[i]);
 			}
 		}
-		const std::string form = "|" + Texture_Swap_Suffix(model.swaps) + "|" + (model.colored ? "c" : "") + (model.occluder ? "o" : "") + (model.placement ? "p" : "") + (model.selection ? "s" : "") + (model.floor ? "f" : "");
-		Materials->Set_Texture_Swaps(model.swaps);
+		const std::string form = (model.blendSource ? "|spell-snow|" : "|") + Texture_Swap_Suffix(model.swaps) + "|" + (model.colored ? "c" : "") + (model.occluder ? "o" : "") + (model.placement ? "p" : "") + (model.selection ? "s" : "") + (model.floor ? "f" : "");
+		Materials->Set_Texture_Swaps(model.swaps, model.blendSource);
 		Materials->Set_Floor(model.floor);
 		for (const RenderSubObject *part : parts)
 		{

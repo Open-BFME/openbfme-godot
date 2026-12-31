@@ -21,6 +21,8 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/Object/AttributeModifierPool.h"
+#include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/System/InvisibilityManager.h"
 
 #include "Common/PlayerList.h"
@@ -288,6 +290,8 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 		}
 	}
 	snap->objects.resize(list.size());
+	const bool checkPowerSnow = logic.uber() && !logic.settings().snowy;
+	static const int snow = CombatNames::modelCondition("SNOW");
 	const auto fill = [&](size_t index) {
 		Object *o = list[index];
 		ObjectSnapshot &s = snap->objects[index];
@@ -373,6 +377,12 @@ std::shared_ptr<const LogicSnapshot> LogicSnapshot::build(GameLogic &logic, cons
 		if (s.phantomStructure && o->getControllingPlayer() != logic.players().getLocalPlayer())
 		{
 			s.drawableHidden = true; // RW 0x88D3B2 .. 0x88D3DB: not the local player's phantom (RW 0x6AA7B2; the owner's + 0x35A byte, RW 0x6AAC44, is not ported)
+		}
+		if (checkPowerSnow && o->testModelCondition(snow))
+		{
+			constexpr int spell = 3; // TheAntiCategoryNames (RW 0xD9FA40)
+			const auto *pool = static_cast<const AttributeModifierPool *>(o->attributeModifierPoolModule());
+			s.powerSnow = pool && pool->hasActiveModelCondition(spell, snow);
 		}
 		s.effectivelyDead = o->isEffectivelyDead(); // lane VISUAL-2
 		s.burned = kBurned >= 0 && o->testStatus((unsigned)kBurned); // Wave 2 (#642): SwayClientUpdate

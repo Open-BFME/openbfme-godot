@@ -991,6 +991,8 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 
 	// stop S-5015: the ModelConditionState's `Texture = A B` pairs of the model being built (the SNOW state's KBHall.tga -> KBHall_snow.tga of 159 faction
 	// buildings): every texture this surface names A is loaded as B, before the house colour lookup reads it. INFERENCE: retail's swap routine was not read
+	std::string original[2];
+	if (BlendSource) { original[0] = tex[0]; original[1] = tex[1]; }
 	for (std::string *name : { &tex[0], &tex[1], &normalMapName })
 	{
 		for (const TextureSwap &swap : TextureSwaps)
@@ -1005,6 +1007,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	}
 
 	// textures
+	Ref<Texture2D> sourceTextures[2];
 	Ref<Texture2D> textures[2];
 	Ref<Texture2D> normalTex;
 	bool found[2] = { false, false };
@@ -1012,6 +1015,12 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	{
 		if (tex[s].empty()) continue;
 		key.Tex[s] = true;
+		if (BlendSource && !original[s].empty() && original[s] != tex[s])
+		{
+			bool sourceFound = false;
+			sourceTextures[s] = loadTextures ? Load_Texture(original[s], out.Errors, sourceFound, false, &out.Notes) : Placeholder_Texture(false);
+			key.BlendSource[s] = !loadTextures || (sourceFound && sourceTextures[s].is_valid());
+		}
 		textures[s] = loadTextures ? Load_Texture(tex[s], out.Errors, found[s], false, &out.Notes) : Placeholder_Texture(false);
 		if (hasInfo[s])
 		{
@@ -1128,6 +1137,7 @@ W3DMaterialResult W3DMaterialFactory::Create(const MeshRenderData &mesh, const M
 	for (int s = 0; s < 2; ++s)
 	{
 		if (!key.Tex[s]) continue;
+		if (key.BlendSource[s]) mat->set_shader_parameter(String("w3d_source") + String::num_int64(s), sourceTextures[s]);
 		if (textures[s].is_valid())
 		{
 			mat->set_shader_parameter(String("w3d_tex") + String::num_int64(s), textures[s]);
@@ -1177,7 +1187,7 @@ std::string W3D_Material_Difference(const W3DShaderKey &a, const Ref<ShaderMater
 	};
 	if (code(a) != code(b)) return "shader";
 	auto differs = [&](const char *name) { return materialA->get_shader_parameter(name) != materialB->get_shader_parameter(name); };
-	for (const char *name : { "w3d_tex0", "w3d_tex1", "w3d_normal", "w3d_hc_tex" })
+	for (const char *name : { "w3d_tex0", "w3d_tex1", "w3d_source0", "w3d_source1", "w3d_normal", "w3d_hc_tex" })
 	{
 		if (differs(name)) return "texture";
 	}

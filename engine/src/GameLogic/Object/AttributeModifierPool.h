@@ -51,6 +51,7 @@ public:
 	void handDownTo(Object &obj) const;
 	bool sum(int type, const char *name, float &out) const; ///< RW 0x804F39
 	bool product(int type, const char *name, bool innate, float &out) const; ///< RW 0x804FFF
+	bool hasActiveModelCondition(int category, int bit) const;
 	bool hasList(const std::string &listName) const;
 	UpdateSleepTime update() override; ///< RW 0x80585F
 	// a save from before the pool had an update does not schedule it: it is placed when such a save loads
