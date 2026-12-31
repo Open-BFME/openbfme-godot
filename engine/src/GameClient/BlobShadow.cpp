@@ -66,11 +66,12 @@ bool resolve(const ThingTemplate *object, const W3DModelDrawModuleData *module, 
 		return false;
 	}
 	out = Spec();
+	out.rotating = !module || !module->fixedModelBasis();
 	if (object)
 	{
 		// the template's fields (ThingTemplate table RW 0xDA44E8; the defaults of its constructor RW 0x740102 .. 0x740172)
 		out.maxHeight = numberField(*object, "ShadowMaxHeight", 20.0f);
-		out.rotating = boolField(*object, "ShadowIsRotatingWithObject", true);
+		out.rotating = out.rotating && boolField(*object, "ShadowIsRotatingWithObject", true);
 		out.overrideLOD = boolField(*object, "ShadowOverrideLODVisibility", false);
 	}
 	if (state && state->hasShadow)
@@ -158,11 +159,14 @@ bool resolveDecal(const ThingTemplate *object, const W3DModelDrawModuleData *mod
 		return false;
 	}
 	out = DecalSpec();
+	// The projected decal follows the render object's transform, not the
+	// mover's heading. NoRotate strips that heading before projection.
+	out.rotating = !module || !module->fixedModelBasis();
 	if (object)
 	{
 		// the template's fields, as resolve's (ThingTemplate table RW 0xDA44E8; the defaults of its constructor RW 0x740102 .. 0x740172)
 		out.maxHeight = numberField(*object, "ShadowMaxHeight", 20.0f);
-		out.rotating = boolField(*object, "ShadowIsRotatingWithObject", true);
+		out.rotating = out.rotating && boolField(*object, "ShadowIsRotatingWithObject", true);
 		out.overrideLOD = boolField(*object, "ShadowOverrideLODVisibility", false);
 	}
 	if (state && state->hasShadow)
@@ -228,8 +232,8 @@ bool decal(const DecalSpec &spec, float x, float y, float z, float angle, Select
 	out.color = DecalShadowColor(spec.opacityPeak);
 	out.size = spec.sizeX;
 	out.sizeY = spec.sizeY;
-	out.angle = angle;
-	out.position = DecalShadowCentre(Coord3D{ x, y, z }, spec.offsetX, spec.offsetY, angle);
+	out.angle = spec.rotating ? angle : 0.0f;
+	out.position = DecalShadowCentre(Coord3D{ x, y, z }, spec.offsetX, spec.offsetY, out.angle);
 	out.drawZ = z;
 	return true;
 }

@@ -279,10 +279,11 @@ public:
 	bool m_useProducerTexture = false;
 	// RW 0x4C753F, 0x4C75CE / BFME2 0x4C7E45, 0x4C7ED4:
 	// NoRotate copies translation only. Firing arc rotation has its own path.
+	bool fixedModelBasis() const { return m_noRotate && !m_useFiringArcRotation; }
 	const float *modelBasis(const float *basis) const
 	{
 		static constexpr float identity[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
-		return m_noRotate && !m_useFiringArcRotation ? identity : basis;
+		return fixedModelBasis() ? identity : basis;
 	}
 
 	bool m_noRotate = false;
