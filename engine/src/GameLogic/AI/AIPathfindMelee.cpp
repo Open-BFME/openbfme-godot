@@ -537,64 +537,6 @@ bool Pathfinder::findMeleeEngagementLocation(const PathfindObject &obj, const Pa
 	}
 }
 
-bool Pathfinder::stepBackToReachable(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest)
-{
-	if ((int)obj.getLayer() > (int)LAYER_GROUND) // RW 0x68BBE0
-	{
-		return true;
-	}
-	// RW 0x4054F5: the length on the x87, (z * z + y * y) + x * x
-	const auto lengthW = [](float x, float y) {
-		return SimMath::sqrtPC24(SimMath::pc24AddW(SimMath::pc24AddW(0.0, SimMath::pc24MulW(y, y)), SimMath::pc24MulW(x, x)));
-	};
-	const Coord3D pos = obj.getPosition();
-	float dx = SimMath::subf32(dest->x, pos.x), dy = SimMath::subf32(dest->y, pos.y);
-	const float d0 = SimMath::fstpDword(lengthW(dx, dy));
-	// RW 0x745D27 .. 0x745D3D: the root of the SSE sum left in the register, fmul -0.05 (RW 0xC29938), _ftol2; steps = -1 - that
-	const int steps = -1 - (int)SimMath::ftol2Low32(SimMath::pc24MulW(SimMath::sqrtPC24((double)SimMath::sumSquares3(dx, dy, 0.0f)), (double)-0.05f));
-	if (steps <= 0)
-	{
-		return false; // no step is tried (RW 0x745D7E)
-	}
-	float inv = SimMath::divf32(1.0f, d0); // RW 0x405553
-	dx = SimMath::mulf32(SimMath::mulf32(dx, inv), 20.0f);
-	dy = SimMath::mulf32(SimMath::mulf32(dy, inv), 20.0f);
-	Coord3D p = *dest;
-	int i = 0;
-	for (; i < steps; ++i)
-	{
-		p.x = SimMath::subf32(p.x, dx);
-		p.y = SimMath::subf32(p.y, dy);
-		if (quickDoesPathExist(obj, &pos, &p, nullptr)) // RW 0x745DD1: no locomotor set, its AI's
-		{
-			break;
-		}
-	}
-	if (i == steps)
-	{
-		return false;
-	}
-	const float margin = SimMath::addf32(m_config.castleSiegeStandBackDistance, obj.getGeometry().boundingCircleRadius());
-	const float len = lengthOf(dx, dy, 0.0f); // RW 0x403175
-	if (len != 0.0f)
-	{
-		inv = SimMath::divf32(1.0f, len);
-		dx = SimMath::mulf32(dx, inv);
-		dy = SimMath::mulf32(dy, inv);
-	}
-	p.x = SimMath::subf32(p.x, SimMath::mulf32(dx, margin));
-	p.y = SimMath::subf32(p.y, SimMath::mulf32(dy, margin));
-	const double left = lengthW(SimMath::subf32(dest->x, p.x), SimMath::subf32(dest->y, p.y));
-	if (SimMath::pc24AddW(left, 20.0) > (double)d0) // RW 0x745E96 .. 0x745EA5
-	{
-		return false;
-	}
-	adjustToPossibleDestination(obj, loco, &p);
-	adjustDestination(obj, loco, &p, nullptr);
-	*dest = p;
-	return true;
-}
-
 bool Pathfinder::meleeBackOff(PathfindObject &obj, const PathfindLocomotorInfo &loco, float weaponRange, Coord3D *dest, bool meleeWeapon)
 {
 	const Coord3D pos = obj.getPosition();

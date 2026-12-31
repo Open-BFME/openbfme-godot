@@ -996,9 +996,6 @@ public:
 	// (the CastleSiegeStandBackDistance margin when a step met a raised layer), then adjustToPossibleDestination (RW 0x6F3C87)
 	bool meleeBackOff(PathfindObject &obj, const PathfindLocomotorInfo &loco, float weaponRange, Coord3D *dest, bool meleeWeapon = true);
 	// RW 0x745C6C: a goal nothing approaches steps back toward the unit, 20 at a time, to the first point with a path (RW 0x6F5BB0), then by
-	// CastleSiegeStandBackDistance + the unit's bounding radius more; true (`dest` moved and adjusted) when that is at least 20 nearer than the unit. A unit above
-	// the ground layer: true, `dest` unchanged
-	bool stepBackToReachable(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest);
 	// lane PLAY-4: RW 0x6FB754 (Pathfinder::CanApproachToTarget, BFME2 decomp pathfinder.cpp, tier B): along the 8 lines from `target` to the points max(150,
 	// weaponRange) away (RW 0xC041F8; i, j in -1 .. 1, not both 0; both ends to cells with centring 1, RW 0x6FA9EF -> 0x6E8CE6), the cells (Bresenham RW 0x6F807D)
 	// go to the callback RW 0x6F61BD. Its record (RW 0x6EAF14): + 0x1C found, + 0x1D `meleeWeapon` (the weapon template's MeleeWeapon, + 0x125 via RW 0x441B59),
@@ -1169,8 +1166,6 @@ public:
 	// both editions. `overrideSet` is the caller's locomotor set (retail's fourth argument); null: the object's AI's (none -> false). The retail callers
 	// all use this one; clientSafeQuickDoesPathExist stays for the debug view and the zone-only tests
 	bool quickDoesPathExist(const PathfindObject &obj, const Coord3D *from, const Coord3D *to, const PathfindLocomotorInfo *overrideSet);
-	// RW 0x6F5F65 (BFME2 decomp QuickDoesPathExistToStructure): the unit can reach the ground beside a structure on one of its four sides
-	bool quickDoesPathExistToStructure(const PathfindObject &obj, const Coord3D *from, const PathfindObject &structure, const PathfindLocomotorInfo *overrideSet);
 	// RW 0x6F5F65 (its line walk RW 0x6F5EF3): the path test to an object, the one the skirmish AI's common tactic check RW 0x9EF9AF asks for every
 	// army unit (and the horde garrison's entry fallback asks). The target's cell (RW 0x6EA076) an obstacle (its own footprint): walk at once. Any other
 	// cell: retry at the position plus the first shape's offset (RW 0xAD1AE0(0), + 0x10); not an obstacle there either, the quick path test RW 0x6F5BB0

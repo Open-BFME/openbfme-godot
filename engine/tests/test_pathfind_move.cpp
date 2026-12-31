@@ -22,6 +22,16 @@ using namespace pathtest;
 
 namespace
 {
+class AiMoveTestObject : public TestObject
+{
+public:
+	bool getAILocomotorInfo(PathfindLocomotorInfo &out) const override
+	{
+		out.validSurfaces = LOCOMOTORSURFACE_GROUND;
+		return true;
+	}
+};
+
 struct LocoFixture
 {
 	initest::Fixture fx;
@@ -102,7 +112,7 @@ struct Sim;
 struct Unit : AIMoveHost
 {
 	Sim *sim;
-	TestObject obj;
+	AiMoveTestObject obj;
 	LocoHostMock lh;
 	// lane BUMP-1: every model condition change the mover asks for (declared before `ai`: the mover's destructor still asks)
 	std::vector<std::pair<std::string, bool>> conditions;

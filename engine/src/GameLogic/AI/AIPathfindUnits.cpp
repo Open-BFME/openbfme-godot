@@ -1135,14 +1135,17 @@ bool Pathfinder::checkDestination(const PathfindObject *obj, int cellX, int cell
 		int w = 0, h = 0;
 		rectangleSize(*obj, w, h);
 		PathfindLocomotorInfo loco{ 0xFFFFFFFFu, false, false };
-		const bool hasLoco = obj->getAILocomotorInfo(loco);
+		if (!obj->getAILocomotorInfo(loco))
+		{
+			return false; // no locomotor means the retail movement predicate cannot be checked
+		}
 		const PathfindMovement mv = makeMovement(obj, loco); // the same for every cell (lane PATHPERF-1: built once)
 		const ICoord2D centre{ cellX, cellY };
 		return PathfindRect::rectangle(cellX, cellY, w, h, m_spreadHeading ? spreadHeading(*obj, centre) : goalAngle(obj->getID()),
 				   [&](int i, int j)
 				   {
 					   const PathfindCell *cell = getCell(layer, i, j);
-					   return cell && blockerCallback(obj, cell, out, false, ignoreId, ignoreUnits, hasLoco ? &mv : nullptr, isHuman) ? 1 : 0;
+					   return cell && blockerCallback(obj, cell, out, false, ignoreId, ignoreUnits, &mv, isHuman) ? 1 : 0;
 				   }) == 0;
 	}
 	for (int i = cellX - r; i < cellX + n; i++)
@@ -1352,7 +1355,7 @@ bool Pathfinder::updatePos(PathfindObject &obj)
 	// TARGET RW 0x8E26B7: a ground unit holds its position cell, moving or not; only one that follows a path with a special node (AI vtable + 0x228,
 	// RW 0x66288A, the port's isStationary false) releases it. One without an AI or off the ground keeps the slot it has (RW 0x8E2743 .. 0x8E276D). The
 	// dead object's branch is in AIUpdateInterface::updatePathfindPosition
-	if (!m_isMapReady || !obj.hasAI() || !obj.isDoingGroundMovement())
+	if ((!m_isMapReady && !m_buildingMap) || !obj.hasAI() || !obj.isDoingGroundMovement())
 	{
 		return false;
 	}
