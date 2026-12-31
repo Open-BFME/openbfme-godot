@@ -166,6 +166,14 @@ TEST_CASE("group number retail: Ctrl+3 on a hero shows 3 up and left of his heal
 	const ICoord2D bar = s.barOf(*hero);
 	CHECK((int)n[0].x == bar.x - 6);
 	CHECK((int)n[0].y == bar.y - 13);
+	// a HUD without the device's fonts places it with the stand-in measure (12 points: 8 wide, 16 high)
+	s.hud->setFontMetrics(nullptr);
+	s.frames(1);
+	n = s.numbers();
+	REQUIRE(n.size() == 1);
+	CHECK((int)n[0].x == s.barOf(*hero).x - 8);
+	CHECK((int)n[0].y == s.barOf(*hero).y - 16);
+	s.hud->setFontMetrics(&s.metrics);
 	// another group takes him over (an object is in one group), and nothing is drawn for a unit that is not selected
 	s.select({ hero });
 	s.ctrl(KEY_0);
