@@ -482,7 +482,8 @@ public:
 	bool getBit23() const { return m_bit23; }
 	void setBit23(bool on) { m_bit23 = on; }
 	int getSlopeGrade() const { return 0; } // RW bits 19-20: setSlope(0) is the only value ever stored (S-160)
-	// Enhanced footprint scan only. The caller checks that clear ground
+	// Enhanced-only shortcut for the movement cell test (RW 0x6EA4E7 / BFME2 0x6E909F).
+	// The caller checks that clear ground
 	// contributes no terrain penalty for this mover. Path edges still
 	// check the pinched, extra-pass and bit 23 flags separately.
 	bool emptyClearGround() const
