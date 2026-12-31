@@ -346,6 +346,22 @@ TEST_CASE("determinism: the same client seed gives the same particles; a differe
 	CHECK(a != c);
 }
 
+TEST_CASE("per-particle ground hits wait for elevated particles, even at a grounded emitter")
+{
+	Sim sim(std::string("FXParticleSystem Falling\n  System\n    Priority = ALWAYS_RENDER\n    Lifetime = 50 50\n    BurstCount = 2 2\n    BurstDelay = 100 100\n  End\n"
+		"  EmissionVolume = CylinderEmissionVolume\n    Radius = 0\n    Offset = X:0 Y:0 Z:3\n  End\n"
+		"  EmissionVelocity = OrthoEmissionVelocity\n    Z = -1 -1\n  End\n"
+		"  Physics = DefaultPhysics\n    VelocityDamping = 1 1\n    DriftVelocity = X:0 Y:0 Z:0\n  End\n"
+		"  Event = TerrainCollision\n    EventFX = FX_Print\n    PerParticle = Yes\n    KillAfterEvent = Yes\n  End\n  Draw = DefaultDraw\n  End\nEnd\n"));
+	sim.env.fxLists.insert("FX_Print");
+	sim.spawn("Falling");
+	sim.step();
+	sim.step();
+	CHECK(sim.env.plays.empty());
+	sim.step();
+	CHECK(sim.env.plays.size() == 2u);
+}
+
 TEST_CASE("events: TerrainCollision fires the FXList when the particle reaches the ground, orients by the velocity heading (RW 0x96c01b)")
 {
 	Sim sim(std::string("FXParticleSystem Rain\n  System\n    Priority = ALWAYS_RENDER\n    Lifetime = 50 50\n    BurstCount = 1 1\n    BurstDelay = 100 100\n  End\n"
