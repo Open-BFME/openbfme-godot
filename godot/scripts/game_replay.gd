@@ -20,18 +20,43 @@ func last_replay_path(game: Node) -> String:
 	return replay_dir().path_join(last_replay_name(game) + ".replay")
 
 
-## The main menu's Load Replay (RW 0x91C36C -> RW 0x816655(mode 2, Replay)): SaveLoad.apt's replay page with the folder's files
-func open_replay_menu(game: Node) -> void:
+## The main menu's Load Replay (RW 0x91C36C -> RW 0x816655(mode 2, Replay)): SaveLoad.apt's replay page with the folder's files. The score screen's Save
+## Replay (RW 0x924C83) opens the same page with mode 3
+func open_replay_menu(game: Node, mode := 2) -> void:
 	var rows: Array = []
 	for f in game._world.list_replays(replay_dir()):
 		var dt: Dictionary = Time.get_datetime_dict_from_unix_time(int(f.get("modified", 0)) + int(Time.get_time_zone_from_system().get("bias", 0)) * 60) # local time
 		var map_key: String = str(f.get("map", ""))
 		rows.append({"path": f.path, "name": str(f.file).get_basename(), "map": map_key.get_file().get_basename(),
 			"date": "%02d/%02d/%04d" % [dt.month, dt.day, dt.year], "time": "%02d:%02d" % [dt.hour, dt.minute], "compatible": f.get("profile_ok", false)})
-	game._shell.set_save_load({"mode": 2, "flags": 4, "last_replay": last_replay_name(game), "replays": rows})
+	game._shell.set_save_load({"mode": mode, "flags": 4, "last_replay": last_replay_name(game), "replays": rows})
 	print("GAME replay menu: %d replays in %s" % [rows.size(), replay_dir()])
 	if not game._shell.shell_push("SaveLoad.apt"):
 		printerr("GAME the shell refused SaveLoad.apt: ", game._shell.get_shell_report().errors)
+
+
+## SaveLoad.apt's Save on the replay page (RW 0x817D0E): the last replay is copied under the typed name (RW 0x77FDF0); the page shows how it went
+func save_replay(game: Node, name: String) -> void:
+	var error := copy_replay(last_replay_path(game), replay_dir().path_join(name + ".replay"))
+	print("GAME replay saved as '%s': %s" % [name, "ok" if error.is_empty() else error])
+	game._shell.save_load_saved(error.is_empty(), error)
+
+
+## "" when `to` holds the recording `from`, else why not. The copy is written next to `to` first: a failed one leaves an older file of that name as it was.
+static func copy_replay(from: String, to: String) -> String:
+	if not FileAccess.file_exists(from):
+		return "there is no recording of the last game: " + from.get_file()
+	if from == to:
+		return "" # the last replay's own name typed: the file is there already (retail opens it for writing over itself)
+	var part := to + ".part"
+	var err := DirAccess.copy_absolute(from, part)
+	if err == OK:
+		err = DirAccess.rename_absolute(part, to)
+	if err != OK:
+		if FileAccess.file_exists(part):
+			DirAccess.remove_absolute(part)
+		return "%s could not be written: %s" % [to.get_file(), error_string(err)]
+	return ""
 
 
 ## A replay played back: prepared like a new game (the recorded lobby message), the load screen, then the game with the recording as its frame driver

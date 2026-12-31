@@ -46,11 +46,13 @@ OpenBFME is unofficial. It is not made or endorsed by EA.
 
 ## Play it
 
-> **Alpha builds.** These are early alpha builds for testers. Expect missing
-> features and rough edges; see [Status](#status) and the known issues in the
-> [player guide](docs/PLAYING.md#known-issues). Releases have plain numbers:
-> Alpha 0.4.5, then 0.4.6 and so on, and the middle number goes up (0.5.0) when
-> a big new feature lands. Your launcher updates to each one by itself.
+> **Alpha nightly builds.** During early alpha, all players share one unified
+> **Nightly** stream with the latest fixes and features (older numbered
+> milestones such as Alpha 0.4.12 remain archived on
+> [GitHub Releases](https://github.com/Open-BFME/openbfme-godot/releases)).
+> Expect missing features and rough edges; see [Status](#status) and the known
+> issues in the [player guide](docs/PLAYING.md#known-issues). Your launcher
+> updates itself and the game automatically.
 
 Having trouble? See the [troubleshooting guide](docs/TROUBLESHOOTING.md)
 for game folders, updates, crashes, logs and online errors on Windows,

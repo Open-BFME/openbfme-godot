@@ -32,8 +32,8 @@ const char *const kLargeGroupFile = "LargeGroupBonusUpdate.cpp"; // RW 0xC63A68 
 
 const char *const kStop =
 	"[S-1023] area scans: LargeGroupBonusUpdate (RW 0x8938D9) and PassiveAreaEffectBehavior (RW 0x887DF7) run on ThePartitionManager; not ported: "
-	"LargeGroupBonusUpdate's FlagSubObjectNames (client sub objects) and the horde's second member list (horde slot 0x180 also counts the ids at HordeContain + "
-	"0x54 / + 0x150, S-486); PassiveAreaEffectBehavior's NonStackable (the body's last heal frame, body slot 0x48, as S-858: the heal stacks) and the AntiCategories "
+	"LargeGroupBonusUpdate's FlagSubObjectNames (client sub objects) and the horde's men on their way into or out of a garrison (horde slot 0x180 also counts the ids at "
+	"HordeContain + 0x54, S-486); PassiveAreaEffectBehavior's NonStackable (the body's last heal frame, body slot 0x48, as S-858: the heal stacks) and the AntiCategories "
 	"disable (RW 0x804FCC, S-633): both noted when met; the construction test is the object's UNDER_CONSTRUCTION status (RW 0x68C3E6 asks the first module answering "
 	"behavior slot 0x80 first)";
 

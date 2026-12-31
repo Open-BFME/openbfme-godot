@@ -132,7 +132,6 @@ jobs:
           ref: ${{ inputs.commit }}
           fetch-depth: 0
           persist-credentials: false
-          submodules: true
       - name: The checkout is the tag
         run: python3 tools/release/actions_release.py checkout-is-tag
       - name: The release tools' Python packages (pinned hashes, tools/release/actions_requirements.txt)
@@ -146,19 +145,24 @@ jobs:
           name: openbfme-${{ inputs.tag }}-windows-x64-${{ inputs.request }}
           path: ${{ runner.temp }}/windows-lib
       - name: Download Godot 4.7.2 and its export templates (pinned hashes)
-        # the templates must also be the godot_templates.txt files byte for byte: package.sh and the privacy gate check them by SHA-256
+        # the templates must also be the godot_templates.txt files byte for byte: package.sh and the privacy gate check them by SHA-256.
+        # Only those files and version.txt are unpacked (0.4 of the 2.1 GB: the other platforms' templates stay in the archive)
         run: |
           T="$RUNNER_TEMP/tools"; mkdir -p "$T"; cd "$T"
           base=https://github.com/godotengine/godot/releases/download/4.7.2-stable
-          curl -fsSLo godot.zip "$base/Godot_v4.7.2-stable_linux.x86_64.zip"
-          curl -fsSLo templates.tpz "$base/Godot_v4.7.2-stable_export_templates.tpz"
+          # at the same time; a failed download fails its wait (bash -e), a damaged one its hash
+          curl -fsSLo godot.zip "$base/Godot_v4.7.2-stable_linux.x86_64.zip" & godot=$!
+          curl -fsSLo templates.tpz "$base/Godot_v4.7.2-stable_export_templates.tpz" & templates=$!
+          wait "$godot"
+          wait "$templates"
           sha512sum -c --strict <<'EOF'
           9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  godot.zip
           ca4d71c4d7b81dfc15d1a98baa07534aa95b03fdda78a0075b06672e1648d2e5f40980c9adc28d23e1b92e732ee7bf3461997aa804af74ec2fcd7a93ccb84079  templates.tpz
           EOF
           unzip -q godot.zip
           D="$HOME/.local/share/godot/export_templates/4.7.2.stable"; mkdir -p "$D"
-          unzip -q -j templates.tpz -d "$D"
+          mapfile -t names < <(awk -F '  ' '!/^#/ && NF {print "templates/" $2}' "$GITHUB_WORKSPACE/tools/release/godot_templates.txt")
+          unzip -q -j templates.tpz templates/version.txt "${names[@]}" -d "$D"
           rm godot.zip templates.tpz
           cd "$D" && awk -F '  ' '!/^#/ && NF {print $1 "  " $2}' "$GITHUB_WORKSPACE/tools/release/godot_templates.txt" | sha256sum -c --strict
       - name: Build the packages (package.sh)

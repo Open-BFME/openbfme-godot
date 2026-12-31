@@ -394,6 +394,80 @@ void checkThrowsStartingWith(LivingWorldStores &s, const std::string &text, cons
 	}
 }
 
+TEST_CASE("wotr1 data: a start region exists, is enabled and is not in DisallowStartInRegions (RW 0x975D3F)")
+{
+	LivingWorldStores s;
+	parseText(s, R"(
+LivingWorldRegionCampaign StartWorld
+	Region Shire
+	End
+	Region Bree
+	End
+	Region Moria
+	End
+End
+LivingWorldCampaign Open
+	Scenario
+		RegionCampaign = StartWorld
+	End
+End
+LivingWorldCampaign Narrow
+	Scenario
+		RegionCampaign = StartWorld
+		DisableRegions = MORIA
+		DisallowStartInRegions = Bree
+	End
+End
+LivingWorldCampaign Exact
+	Scenario
+		RegionCampaign = StartWorld
+		DisallowStartInRegions = BREE Moria
+	End
+End
+LivingWorldCampaign Historical
+	Scenario
+		RegionCampaign = StartWorld
+		HistoricalScenario = Yes
+	End
+End
+LivingWorldCampaign NoScenario
+End
+)");
+	for (int region = 0; region < 3; ++region)
+	{
+		CAPTURE(region);
+		CHECK(s.startRegionValid("Open", region));
+		CHECK(s.startRegionValid("Narrow", region) == (region == 0));
+		CHECK(s.startRegionValid("Exact", region) == (region != 2)); // DisallowStartInRegions compares the exact name (RW 0x4065AA)
+		CHECK_FALSE(s.startRegionValid("Historical", region)); // StartingRestriction gives the starts (S-1333)
+	}
+	CHECK_FALSE(s.startRegionValid("Open", -1));
+	CHECK_FALSE(s.startRegionValid("Open", 3));
+	CHECK_FALSE(s.startRegionValid("NoScenario", 0));
+	CHECK_FALSE(s.startRegionValid("Unknown", 0));
+
+	// a LAN host's question (the game's and openbfme_peer's): the scenario's regions, else the map's positions
+	std::vector<MapCacheEntry> maps(2);
+	maps[0].name = "maps/small/small.map";
+	maps[0].numPlayers = 2;
+	maps[1].name = "maps/large/large.map";
+	maps[1].numPlayers = 4;
+	SkirmishGameInfo info;
+	info.mapName = "maps/small/small.map";
+	CHECK(NewGame::startPositionOffered(info, maps, s, 0));
+	CHECK(NewGame::startPositionOffered(info, maps, s, 1));
+	CHECK_FALSE(NewGame::startPositionOffered(info, maps, s, 2)); // asked for on the larger map before
+	CHECK_FALSE(NewGame::startPositionOffered(info, maps, s, -1));
+	info.mapName = "maps/large/large.map";
+	CHECK(NewGame::startPositionOffered(info, maps, s, 3));
+	info.mapName = "maps/none/none.map";
+	CHECK_FALSE(NewGame::startPositionOffered(info, maps, s, 0)); // not in the cache: prepareNewGame refuses the game
+	info.gameMode = 1;
+	info.scenario = "Narrow";
+	CHECK(NewGame::startPositionOffered(info, maps, s, 0));
+	CHECK_FALSE(NewGame::startPositionOffered(info, maps, s, 1));
+}
+
 TEST_CASE("wotr1 data: retail's refusals (unknown nugget, unknown player type, redefinition) and the unported-field stop")
 {
 	LivingWorldStores s;
@@ -433,6 +507,8 @@ LivingWorldRegionCampaign Realms
 		MapName = "MAP D"
 	End
 End
+LivingWorldCampaign NoScenario
+End
 LivingWorldCampaign RealmScenario
 	Scenario
 		RegionCampaign = Realms
@@ -452,6 +528,7 @@ End
 	const LivingWorldShellInfo info = LivingWorldShellInfo::fromStores(s);
 	REQUIRE(info.scenarios.size() == 1);
 	REQUIRE(info.regionCampaigns.size() == 1);
+	CHECK(info.scenarios[0].campaignIndex == 1); // RW 0x7B9605 counts the campaigns without a Scenario too
 	auto realm = [&](int region) { return LivingWorldStartRealm::of(info.scenarios[0], info.regionCampaigns[0], region); };
 	CHECK(realm(2).regions == std::vector<int>{ 2, 0 }); // C: its set in the set's order, whose StartRegion is A
 	CHECK(realm(2).home == 0);

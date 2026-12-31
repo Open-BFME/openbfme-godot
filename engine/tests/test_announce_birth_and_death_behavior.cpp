@@ -182,7 +182,7 @@ TEST_CASE("AnnounceBirthAndDeathBehavior: a hero's notices carry the type and th
 	WW3DAssetManager assets(source);
 	DrawableManager dm(assets, *world.logic);
 	std::vector<std::pair<std::string, int>> got;
-	dm.setHeroNoticeHandler([&got](const std::string &type, int ownerIndex) { got.emplace_back(type, ownerIndex); });
+	dm.setHeroNoticeHandler([&got](const ClientEvent &ev) { got.emplace_back(ev.name, ev.ownerIndex); });
 	const std::uint64_t sounds = AudioApi::callsWithoutAudio();
 	dm.applyEvents(birth);
 	dm.applyEvents(death);

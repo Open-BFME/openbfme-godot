@@ -26,9 +26,9 @@
 //     attemptHealingFromSoleBenefactor (RW 0x690584) for PingDelay frames, then HealFX) and the modifiers RW 0x887C94 (every ModifierName for its own
 //     duration (-1), then the pool's AntiCategories until now + PingDelay (RW 0x804FCC) and AntiFX).
 //
-// NOT PORTED / INFERENCE (stop S-1023, AreaScanModules::stopLines): LargeGroupBonusUpdate's FlagSubObjectNames (client sub objects) and the horde's second member
-// list (slot 0x180 also counts the ids at HordeContain + 0x54 / + 0x150, S-486); PassiveAreaEffectBehavior's NonStackable (the body's last heal frame, body slot
-// 0x48, as S-858: the heal stacks; noted) and the AntiCategories disable (RW 0x804FCC, XP-1's S-633: noted); the construction test is the object's
+// NOT PORTED / INFERENCE (stop S-1023, AreaScanModules::stopLines): LargeGroupBonusUpdate's FlagSubObjectNames (client sub objects) and the horde's men on
+// their way into or out of a garrison (slot 0x180 also counts the ids at HordeContain + 0x54, S-486); PassiveAreaEffectBehavior's NonStackable (the body's last
+// heal frame, body slot 0x48, as S-858: the heal stacks; noted) and the AntiCategories disable (RW 0x804FCC, XP-1's S-633: noted); the construction test is the object's
 // UNDER_CONSTRUCTION status (RW 0x68C3E6 asks the first module answering behavior slot 0x80 first).
 
 #pragma once

@@ -248,6 +248,7 @@ func _update(problem: String, playing: String) -> int:
 	if not r.ok:
 		_status(L10n.t("launcher.game_start.skipped", {"error": r.error, "version": playing}), true)
 		return 2
+	updater.migrate_alpha_channel()
 	var channel: String = updater.channel()
 	var chan: Array = updater.in_channel(r.releases, channel)
 	if chan.is_empty():

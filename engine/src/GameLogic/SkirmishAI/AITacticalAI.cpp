@@ -3709,6 +3709,11 @@ Coord3D AITacticalAI::siegeStandBackPointForTest(const Coord3D &leader, const Co
 	return siegeStandBackPoint(leader, wall);
 }
 
+const Object *AITacticalAI::activeGoalOf(GameLogic &logic, const Object &o)
+{
+	return activeGoal(logic, o);
+}
+
 const AIStatCollector &AITacticalAI::recordOf(GameLogic &logic, int playerIndex)
 {
 	static const AIStatCollector kNone(-1);

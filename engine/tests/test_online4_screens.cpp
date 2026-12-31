@@ -2036,6 +2036,24 @@ TEST_CASE("wotr9 online strategic: a scenario changed in the staging room reache
 	REQUIRE(p.sh->selectScenario("WarScenarioTwo"));
 	REQUIRE_MESSAGE(runUntil({ &p }, [&] { return p.client.gameInfo().scenario == "WarScenarioTwo"; }), p.notes());
 	CHECK(p.client.gameInfo().warOfTheRing());
+	// another room: the host's start region of the one before is not taken along
+	p.client.setOwnSlot(-1, -1, 5, -1, 0);
+	REQUIRE_MESSAGE(runUntil({ &p }, [&] { return p.sh->setup()->info().slots[0].startPos == 5; }), p.notes());
+	// nor the saved war that was staged in it
+	std::string why;
+	const std::string md5 = "0123456789abcdef0123456789abcdef";
+	REQUIRE_MESSAGE(p.sh->stageSavedWar(p.client.gameInfo(), {}, md5, 123, &why), why);
+	REQUIRE_MESSAGE(runUntil({ &p }, [&] { return p.sh->setup()->info().resumeSave == md5; }), p.notes());
+	const std::string before = p.client.gameId();
+	REQUIRE(p.fx.wm->invokeCallback("AptOnline::CustomMatch::Cancel", ""));
+	REQUIRE_MESSAGE(runUntil({ &p }, [&] { return !p.client.inGame() && p.sh->openPlayState() == 2; }), p.notes());
+	REQUIRE(p.clickWhenShown("Controls.CreateGame"));
+	REQUIRE_MESSAGE(runUntil({ &p }, [&] { return p.sh->openPlayState() == 3 && p.sh->gameNameWindow(); }), p.notes());
+	REQUIRE(p.clickWhenShown("CreateGamePopup.Accept"));
+	REQUIRE_MESSAGE(runUntil({ &p }, [&] { return p.client.inGame() && p.sh->openPlayState() == 6 && p.client.gameId() != before; }), p.notes());
+	CHECK(p.client.gameInfo().slots[0].startPos == -1);
+	CHECK(p.client.gameInfo().resumeSave == "");
+	CHECK(p.client.gameInfo().resumeHash == 0);
 }
 
 TEST_CASE("wotr9 online strategic: a joiner's region preview follows the host's scenario")
@@ -2076,6 +2094,13 @@ TEST_CASE("wotr9 online strategic: a joiner's region preview follows the host's 
 	REQUIRE_MESSAGE(runUntil(all, [&] { return join.client.gameInfo().scenario == "WarScenarioTwo" && join.sh->selectedScenario() == "WarScenarioTwo"; }),
 		join.notes());
 	CHECK(join.sh->setup()->info().scenario == "WarScenarioTwo");
+	// the same scenario chosen again clears every start region (RW 0x840593), the joiner's too, whose slot the host does not send
+	REQUIRE(join.client.localSlot() == 1);
+	join.client.setOwnSlot(-1, -1, 5, -1, 0);
+	REQUIRE_MESSAGE(runUntil(all, [&] { return host.sh->setup()->info().slots[1].startPos == 5 && join.sh->setup()->info().slots[1].startPos == 5; }), join.notes());
+	REQUIRE(host.sh->selectScenario("WarScenarioTwo"));
+	REQUIRE_MESSAGE(runUntil(all, [&] { return host.client.gameInfo().slots[1].startPos == -1 && join.sh->setup()->info().slots[1].startPos == -1; }), join.notes());
+	CHECK(join.client.gameInfo().scenario == "WarScenarioTwo");
 }
 
 TEST_CASE("wotr9 online strategic: saved-war staging sends its identity and refuses an open saved seat")

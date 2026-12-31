@@ -202,10 +202,10 @@ func _run() -> void:
 	_check(_inst.remove_instance(3), "remove sorted first")
 	_step("remove_sorted", 3)
 	_check(_inst.remove_instance(4) and _inst.remove_instance(5), "remove sorted remainder")
-	_step("sorted_batch_gone", 3)
+	_step("sorted_batch_gone", 0) # an emptied draw only gets the count 0, no buffer
 	_check(_inst.get_stats().sorted_draw_items == 0, "sorted report clears after last removal")
 	_check(_inst.remove_instance(6), "remove skeletonless")
-	_step("remove_skeletonless", 1)
+	_step("remove_skeletonless", 0)
 	_check(_inst.add_instance(flat, Transform3D.IDENTITY, "", 0.0, 1.0) == 9, "skeletonless palette reuse")
 	_step("skeletonless_reuse", 1)
 	_step("settled", 0)

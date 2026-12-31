@@ -931,7 +931,9 @@ std::vector<std::string> UpgradeModuleClasses::stopLines()
 		" fades shown instantly; the specialized RecolorHouse path (RW 0x67273A) is unverified: " + std::to_string(s.houseRecolorsNotPorted) + " requests",
 		"[S-486] upgrade research details not ported: the sub upgrade cost skip of UpgradeTemplate::calcCostToBuild (RW 0x694BF8 / slot 0xAC), the castle cost "
 		"record of queueUpgrade (RW 0x8A10A0) (the completion's RW 0x79D322 / 0x79D833 are the producer's experience: PRODUCTION1, S-203), the first and third clauses of Object::affectedByUpgrade (RW 0x6939DF / "
-		"0x693A1A, RW 0x6ABDC2), HordeContain's second member list (+0x150) in the upgrade hand-down (RW 0x87566B) and in Object::hasUpgrade (RW 0x86EC2D: module + 0x170) (completion UI messages, radar event and sounds are ported: LOCAL-10)",
+		"0x693A1A, RW 0x6ABDC2) (completion UI messages, radar event and sounds are ported: LOCAL-10); a horde's men on their way into or out of a "
+		"garrison (HordeContain + 0x170) are left out of "
+		"its attribute modifiers (RW 0x870E50 / 0x870F75), a script's team health (RW 0x7E98D2) and LargeGroupBonusUpdate's count",
 		"[S-485] closed: ModelConditionUpgrade RemoveConditionFlagsInRange (RW 0x8BA71A) is ported (the Create-A-Hero model condition upgrades use it)",
 		"[S-5145] DoCommandUpgrade (lane SUMMON-1): SPECIAL_POWER / SPELL_BOOK and TOGGLE_WEAPONSET buttons run (RW 0x696FD2); the other command types (the Hall of "
 		"Twilight's PLAYER_UPGRADE technologies: the queue of RW 0x695338 / production slot 0xC, ...) do nothing: " + std::to_string(s.doCommandsNotPorted) + " met",

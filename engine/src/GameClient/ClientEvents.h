@@ -46,6 +46,7 @@
 
 class ThingTemplate;
 struct MapObjectDrawable;
+struct LogicSnapshot;
 
 struct ClientEvent
 {
@@ -71,7 +72,7 @@ struct ClientEvent
 		MODEL_CONDITIONS, ///< lane SAVE-4e: flags, the object's whole set stored (Drawable::replaceModelConditionFlags RW 0x679512 takes a whole set)
 		EVA_DAMAGED,      ///< lane EVADAMAGE-1 (RW 0x67B4B7's Eva half): position (the object's, + 0x38), eva (the logic's part of the choice)
 		DESELECT_LOCAL,   ///< lane POSTERNPLOT-1 (RW 0x85834C): ownerIndex = the object's controlling player at the call (-1: none)
-		HERO_NOTICE,      ///< RW 0x6A03A9: name = the notification type (HeroInitialSpawn, HeroDeath), ownerIndex = the controlling player at the call (-1: none)
+		HERO_NOTICE,      ///< RW 0x6A03A9: name = the notification type (HeroInitialSpawn, HeroRespawn, HeroDeath), ownerIndex = the controlling player at the call (-1: none)
 		DRAWABLE_FLASH,   ///< lane TINT-1 (RW 0x7BC068): flashCount and flashColor, the drawable's + 0x168 / + 0x16C
 		STOP_SWAY,        ///< RW 0x8ABB78 .. 0x8ABBC4 (StructureToppleUpdate::applyTopplingForce): stops SwayClientUpdate on the drawable
 	};
@@ -97,6 +98,7 @@ struct ClientEvent
 		ModuleFactory::ResolvedModule resolved;
 	};
 	std::vector<ClientModule> clientModules;
+	bool fromSnapshot = false; ///< CREATED: a loaded save makes the object again (GameLogic::creatingSnapshotObjects)
 	int bit = -1;
 	bool on = false;
 	DrawableScriptTarget scriptTarget; ///< MODEL_FLUSH (lane FX-3 / ANIM-1): the object's target record when the flags reach the draw, for the state scripts they start
@@ -125,6 +127,8 @@ struct ClientEvent
 	std::uint32_t flashColor = 0; ///< DRAWABLE_FLASH
 	int customKind = 0;                             ///< CUSTOM_COLORS (lane CAH-2)
 	std::uint32_t customColors[3] = { 0u, 0u, 0u }; ///< CUSTOM_COLORS: ARGB
+	std::u16string heroName; ///< HERO_NOTICE: the player's own hero's name (Create-a-Hero), "" for the template's
+	std::string heroImage;   ///< HERO_NOTICE: the button image (RW 0x73D0BA)
 	EvaDamageNotice eva;                            ///< EVA_DAMAGED (lane EVADAMAGE-1)
 };
 
@@ -158,6 +162,7 @@ public:
 	void flashDrawable(Object &obj, int count, std::uint32_t color) override; // lane TINT-1 (RW 0x7BC068)
 	void deselectLocal(Object &obj) override; // lane POSTERNPLOT-1 (RW 0x85834C)
 	void announceBirth(Object &obj) override;
+	void announceRespawn(Object &obj) override;
 	void announceDeath(Object &obj) override;
 	void heroNotice(Object &obj, const char *type); ///< RW 0x6A03A9
 	void stopSway(Object &obj) override;      // RW 0x8ABB78 .. 0x8ABBC4 (StructureToppleUpdate)
@@ -166,7 +171,11 @@ public:
 	// lane SAVE-4e: a snapshot load set the object's model conditions without the hooks (Object::xfer): its whole set goes to the drawable
 	// (MODEL_CONDITIONS), then a flush (MODEL_FLUSH), so the drawable shows the loaded state. Not a retail path (retail's load makes the drawables
 	// from the loaded objects, ZH GameClient::xfer): INFERENCE that the stored set + flush gives the same draw state
+	void loadedObjects(); ///< every object of the loaded world, after the parts requests their construction left in the queue are dropped (S-5011)
 	void loadedObject(Object &obj);
+
+	// Presentation only. Resolve idle horde members before publishing the frame.
+	void resolveMemberWalks(const LogicSnapshot &snapshot);
 
 	// the events since the last take, in order (called by the simulation owner when it publishes a frame). Lane ANIM-1: with `endOfFrame` the objects whose
 	// flags changed since their last flush get their MODEL_FLUSH first, in the order of their first change (the end of the logic frame: RW 0x6759C4); the
@@ -192,6 +201,7 @@ private:
 		ObjectID id;
 		std::uint32_t mark;
 	};
+	std::set<ObjectID> m_waitingMembers; // client only, restored on the first step or change of order
 	std::vector<DirtyEntry> m_dirty;
 	std::unordered_map<ObjectID, std::uint32_t> m_dirtyMark; // the dirty objects -> the mark of their live m_dirty entry
 	std::uint32_t m_nextDirtyMark = 0;

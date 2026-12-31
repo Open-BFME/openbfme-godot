@@ -413,6 +413,8 @@ func _ready() -> void:
 		get_tree().quit(_run_cli(args, problem))
 		return
 	_problem = problem
+	if _demo == "":
+		updater.migrate_alpha_channel()
 	_build_ui()
 	_init_restart(args)
 	_init_social()
@@ -1019,6 +1021,8 @@ func _run_cli(args: PackedStringArray, problem: String) -> int:
 				updater.set_selected(v)
 				Log.line("LAUNCHER selected %s" % (v if v != "" else "the newest installed version"))
 	var wants_net := "--update" in args or "--self-update" in args or Array(args).any(func(x): return x.begins_with("--install="))
+	if wants_net:
+		updater.migrate_alpha_channel()
 	if wants_net and problem != "":
 		Log.line("LAUNCHER updates skipped: " + problem)
 		code = 2
@@ -1919,8 +1923,12 @@ func _show_games(g: Dictionary, demo := false) -> void:
 	g["bfme1"] = bfme1
 	var use_bfme1: bool = updater.get_state("launcher", "game", "bfme2") == "bfme1"
 	# community PR #36: BFME1 is the player's own install; its download is optional (Game files, from BFME Arena, a third party)
-	_play_screen.missing_games.text = L10n.t("launcher.main.bfme1_missing", {"folder": Paths.short(Paths.default_games_dir().path_join("BFME1"))}) if use_bfme1 else L10n.t("launcher.play_screen.not_found")
-	_play_screen.set_games(not bfme1.is_empty() if use_bfme1 else g.found, aio.enabled(), Paths.short(bfme1) if use_bfme1 else where)
+	if use_bfme1:
+		_play_screen.missing_games.text = L10n.t("launcher.main.bfme1_missing", {"folder": Paths.short(Paths.default_games_dir().path_join("BFME1"))})
+		_play_screen.set_games(not bfme1.is_empty(), aio.enabled(), Paths.short(bfme1))
+	else:
+		_play_screen.missing_games.text = L10n.t("launcher.games_screen.not_chosen") if g.source == "" else L10n.t("launcher.play_screen.not_found")
+		_play_screen.set_games(g.found, aio.enabled(), where, g.source == "")
 	_games_screen.set_folders(g, demo)
 	_set_buttons()
 

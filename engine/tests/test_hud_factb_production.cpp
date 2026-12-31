@@ -394,6 +394,12 @@ Outcome trainOne(factb::HudGame &g, Object *bld, const CommandButton *cb, Result
 	const int cpBefore = g.rig.local->commandPoints().getUsage();
 	const ObjectID before = g.highestID();
 	const unsigned pressFrame = g.frame();
+	// RW 0x8A2457 .. 0x8A247F: a producer with door animations makes the unit once its door waits open: a closed door takes DoorOpeningTime and the frame of its
+	// strict comparison (RW 0x8A0B2F) after the build time (the AngmarForgeWorks' 7 s: its Troll Sling); a giant bird needs no door (RW 0x8A1FC7)
+	const ProductionUpdate *producer = dynamic_cast<const ProductionUpdate *>(bld->getProductionUpdate());
+	const ProductionUpdate::DoorInfo door = producer ? producer->door(0) : ProductionUpdate::DoorInfo();
+	const bool opens = producer && producer->data()->m_numDoorAnimations > 0 && !factb::hasKindOf(*utt, "GIANT_BIRD") && door.openedFrame == 0 && door.waitOpenFrame == 0 && door.closedFrame == 0; // tolerance: the retail test for a producer with doors
+	const int doorFrames = opens ? (int)producer->data()->m_doorOpeningTime + 1 : 0;
 	if (!g.press(b))
 	{
 		res.fail(item, "the press sent nothing");
@@ -431,9 +437,9 @@ Outcome trainOne(factb::HudGame &g, Object *bld, const CommandButton *cb, Result
 	{
 		res.fail(item, str("paid %u, calcCostToBuild %d", paid, cost));
 	}
-	if (took < rated || took > rated + 30)
+	if (took < rated + doorFrames || took > rated + doorFrames + 30)
 	{
-		res.fail(item, str("came after %d frames, calcTimeToBuild %d (%d at the producer's PRODUCTION rate)", took, expect, rated));
+		res.fail(item, str("came after %d frames, calcTimeToBuild %d (%d at the producer's PRODUCTION rate, %d for its door)", took, expect, rated, doorFrames));
 	}
 	if (!(bld = g.logic().findObjectByID(bldId)))
 	{
@@ -1089,8 +1095,7 @@ TEST_CASE("factc structures: every Angmar unit and structure upgrade from the st
 	Results r;
 	operateEveryStructure("FactionAngmar", r);
 	r.print("structures FactionAngmar");
-	r.check({ { "research Upgrade_AngmarFortressSanctum at AngmarFortressCitadel", "the castle path: a citadel made outside a castle gets no CastleUpgrade (RW 0x8BAB29); factc castle buttons buys it at the started keep|not enabled (state 2), needs Upgrade_" },
-		{ "train AngmarTrollSling at AngmarForgeWorks", "S-2003|came after" } });
+	r.check({ { "research Upgrade_AngmarFortressSanctum at AngmarFortressCitadel", "the castle path: a citadel made outside a castle gets no CastleUpgrade (RW 0x8BAB29); factc castle buttons buys it at the started keep|not enabled (state 2), needs Upgrade_" } });
 }
 
 TEST_CASE("factc found: every Angmar castle expansion from its pad's buttons")
