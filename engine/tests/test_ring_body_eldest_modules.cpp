@@ -5,6 +5,7 @@
 
 #include "CombatTestUtil.h"
 #include "RetailTestMount.h"
+#include "Common/GameState.h"
 #include "Common/StateHash.h"
 #include "Common/XferLoad.h"
 #include "Common/XferSave.h"
@@ -554,4 +555,121 @@ TEST_CASE("RainOfFireUpdate reports S-7782 and keeps camera-independent weather 
 	const auto count = std::count_if(stops.begin(), stops.end(), [](const std::string &line) { return line.find("[S-7782]") == 0; });
 	CHECK(count == 1);
 	CHECK(RainOfFireUpdate::stopLines().size() == 1u);
+}
+
+TEST_CASE("ring/body/eldest review regressions: BroadcastStealth TriggeredBy, OathbreakerBody snapshot xfer, FreeLifeInvincible, and SpawnedModelCondition early return")
+{
+	const std::string extraIni =
+		"Object RingBodyBroadcastUpgraded\n"
+		"  KindOf = STRUCTURE\n"
+		"  Body = ActiveBody BodyTag\n"
+		"    MaxHealth = 100\n"
+		"  End\n"
+		"  Behavior = BroadcastStealthUpdate ModuleTag_Broadcast\n"
+		"    TriggeredBy = Upgrade_X\n"
+		"    AllowKindOf = INFANTRY\n"
+		"    Radius = 100.0\n"
+		"    DelayBetweenUpdates = 0\n"
+		"    PersistantConditions = MOVING\n"
+		"  End\n"
+		"End\n"
+		"Object RingBodyCreatedTwoTriggers\n"
+		"  KindOf = INFANTRY SELECTABLE\n"
+		"  Body = ActiveBody BodyTag\n"
+		"    MaxHealth = 100\n"
+		"  End\n"
+		"  Behavior = SpawnedModelConditionCreate ModuleTag_Spawner\n"
+		"    SpawnerTrigger = UNIT:RingBodySpawner:NEWMODELCONDITION:USER_1:SPAWNERMODELCONDITION:USER_2\n"
+		"    SpawnerTrigger = UNIT:RingBodySpawner:NEWMODELCONDITION:USER_4\n"
+		"  End\n"
+		"End\n";
+
+	for (GameEdition edition : { GameEdition::RotWK201, GameEdition::BFME2_106 })
+	{
+		combattest::CombatWorld w;
+		w.logic->setEdition(edition);
+		ObjectCreationListStore ocls(w.w.keys);
+		OclGuard guard(ocls);
+		w.w.fx.env.blocks.registerBlock("ObjectCreationList", [](INI *ini) { ObjectCreationListStore::parseObjectCreationListDefinitionGlobal(ini); });
+		REQUIRE_MESSAGE(w.w.load(kRingBodyOcl, INI_LOAD_OVERWRITE, "ring-body-reg.ocl.ini").empty(), "ocl");
+		REQUIRE_MESSAGE(w.w.load(std::string(kRingBodyObjects) + extraIni, INI_LOAD_OVERWRITE, "ring-body-reg.objects.ini").empty(), "objects");
+		CAPTURE(std::string(gameEditionName(edition)));
+
+		// 1. BroadcastStealthUpdate honors getUpgrade() and TriggeredBy gating (RW 0x8A6AF8 / BFME2 0x8A347F)
+		Object *broadcaster = w.make("RingBodyBroadcastUpgraded", w.teamA());
+		Object *target = w.make("RingBodyStealthTarget", w.teamA());
+		REQUIRE(broadcaster != nullptr);
+		REQUIRE(target != nullptr);
+		const Coord3D center{ 100.0f, 100.0f, 0.0f };
+		broadcaster->setPosition(&center);
+		target->setPosition(&center);
+		auto *broadcast = dynamic_cast<BroadcastStealthUpdate *>(broadcaster->findModule("BroadcastStealthUpdate"));
+		auto *stealth = StealthUpdate::of(*target);
+		REQUIRE(broadcast != nullptr);
+		REQUIRE(broadcast->getUpgrade() == broadcast);
+		REQUIRE(stealth != nullptr);
+		w.logic->runLogicFrame();
+		CHECK_FALSE(broadcast->isAlreadyUpgraded());
+		CHECK(broadcast->stealthedObjects().empty());
+		CHECK(stealth->forbiddenConditions() == (StealthUpdateModuleData::ATTACKING | StealthUpdateModuleData::MOVING));
+		broadcaster->giveUpgrade("Upgrade_X");
+		w.logic->runLogicFrame();
+		CHECK(broadcast->isAlreadyUpgraded());
+		CHECK(broadcast->stealthedObjects().size() == 1u);
+		CHECK(stealth->forbiddenConditions() == StealthUpdateModuleData::MOVING);
+		broadcaster->removeUpgrade(Player::resolveUpgrade("Upgrade_X", false));
+		CHECK_FALSE(broadcast->isAlreadyUpgraded());
+		CHECK(broadcast->stealthedObjects().empty());
+		CHECK(stealth->forbiddenConditions() == (StealthUpdateModuleData::ATTACKING | StealthUpdateModuleData::MOVING));
+		w.logic->runLogicFrame();
+		CHECK(broadcast->stealthedObjects().empty());
+		CHECK(stealth->forbiddenConditions() == (StealthUpdateModuleData::ATTACKING | StealthUpdateModuleData::MOVING));
+
+		// 2. OathbreakerBody implements OBFME_MODULE_XFER and round-trips through obfme:Objects snapshot
+		Object *oath = w.make("RingBodyOathTarget", w.teamA());
+		REQUIRE(oath != nullptr);
+		REQUIRE(oath->findModule("OathbreakerBody") != nullptr);
+		CHECK(oath->findModule("OathbreakerBody")->xferClass() == typeid(OathbreakerBody));
+		std::vector<std::uint8_t> snapshot;
+		w.logic->gameState().saveBlocks({ "obfme:Objects" }, snapshot);
+		REQUIRE(!snapshot.empty());
+		w.logic->gameState().loadBlocks({ "obfme:Objects" }, snapshot);
+		Object *oathLoaded = w.logic->findObjectByID(oath->getID());
+		REQUIRE(oathLoaded != nullptr);
+		CHECK(oathLoaded->getBodyModule()->getHealth() == 100.0f);
+
+		// 3. FreeLifeBody FreeLifeInvincible ignores damage while the free-life anim condition is active (RW 0x8C5AE6 / BFME2 0x8C193C)
+		Object *freeOwner = w.make("RingBodyFreeLife", w.teamA());
+		REQUIRE(freeOwner != nullptr);
+		freeOwner->giveUpgrade("Upgrade_X");
+		DamageInfo lethal;
+		lethal.m_input.m_amount = 100.0f;
+		lethal.m_input.m_damageType = DAMAGE_HERO;
+		freeOwner->getBodyModule()->attemptDamage(lethal);
+		CHECK(freeOwner->getBodyModule()->getHealth() == 25.0f);
+		CHECK(freeOwner->testModelCondition(ModelCondition::indexOf("USER_1")));
+		DamageInfo chip;
+		chip.m_input.m_amount = 10.0f;
+		chip.m_input.m_damageType = DAMAGE_HERO;
+		freeOwner->getBodyModule()->attemptDamage(chip);
+		CHECK(freeOwner->getBodyModule()->getHealth() == 25.0f); // ignored while USER_1 is active
+		for (int i = 0; i < 4; ++i)
+		{
+			w.logic->runLogicFrame();
+		}
+		CHECK_FALSE(freeOwner->testModelCondition(ModelCondition::indexOf("USER_1")));
+		freeOwner->getBodyModule()->attemptDamage(chip);
+		CHECK(freeOwner->getBodyModule()->getHealth() == 15.0f); // applies once anim condition expires
+
+		// 4. SpawnedModelConditionCreate matches retail early return on first UNIT match whose SPAWNERMODELCONDITION is unmet (RW 0x7A79FB / BFME2 0x7A466D)
+		Object *spawner = w.make("RingBodySpawner", w.teamA());
+		Object *twoTrig = w.make("RingBodyCreatedTwoTriggers", w.teamA());
+		REQUIRE(spawner != nullptr);
+		REQUIRE(twoTrig != nullptr);
+		auto *smc = dynamic_cast<SpawnedModelConditionCreate *>(twoTrig->findModule("SpawnedModelConditionCreate"));
+		REQUIRE(smc != nullptr);
+		smc->applySpawnerTrigger(spawner);
+		CHECK_FALSE(twoTrig->testModelCondition(ModelCondition::indexOf("USER_1")));
+		CHECK_FALSE(twoTrig->testModelCondition(ModelCondition::indexOf("USER_4")));
+	}
 }

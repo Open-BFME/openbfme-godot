@@ -372,6 +372,8 @@ void OneRingPenaltyUpdate::killSpecialObject()
 
 void OneRingPenaltyUpdate::startPenalty()
 {
+	// RW 0x89D41B .. 0x89D4C6 / BFME2 0x899C6C: m_timeFrozenFromPenalty (+0x1C) is parsed from INI
+	// but never read here or in update/updateSpecialObject in either retail binary.
 	Object *owner = getObject();
 	GameLogic &logic = owner->logic();
 	m_ringActiveFrame = 0;
@@ -522,6 +524,11 @@ void OathbreakerBody::attemptDamage(DamageInfo &info)
 }
 
 // Saves ActiveBody's health, damage and body state.
+void OathbreakerBody::xfer(Xfer &x)
+{
+	ActiveBody::xfer(x);
+}
+
 void OathbreakerBody::registerClass(ModuleFactory &modules) { bindRuntime<OathbreakerBody, ActiveBodyModuleData>(modules, "OathbreakerBody"); }
 
 FreeLifeBody::FreeLifeBody(Thing *thing, const FreeLifeBodyModuleData *data)
@@ -531,6 +538,17 @@ FreeLifeBody::FreeLifeBody(Thing *thing, const FreeLifeBodyModuleData *data)
 	, m_freeLifeHealthRatio(data->m_freeLifeHealthPercent)
 	, m_freeLifeCooldownFrames(data->m_freeLifeTime)
 {
+}
+
+// RW 0x8C5AE6 / BFME2 0x8C193C: ignore incoming damage while FreeLifeInvincible is set and the free-life anim condition is active.
+void FreeLifeBody::attemptDamage(DamageInfo &info)
+{
+	if (m_ignoreDamageWithModelCondition && m_data->m_freeLifeAnimCondition >= 0 &&
+		getObject()->testModelCondition(m_data->m_freeLifeAnimCondition))
+	{
+		return;
+	}
+	RespawnBody::attemptDamage(info);
 }
 
 void FreeLifeBody::internalChangeHealth(float delta)
@@ -697,13 +715,18 @@ BroadcastStealthUpdate::BroadcastStealthUpdate(Thing *thing, const BroadcastStea
 	, UpgradeMux(thing ? thing->asObject() : nullptr, data)
 	, m_data(data)
 {
-	setWakeFrame(getObject(), UPDATE_SLEEP_NONE);
+	// RW 0x8A6AF8 / BFME2 0x8A347F: wait for upgrade activation when TriggeredBy is configured, otherwise run immediately.
+	setWakeFrame(getObject(), m_data->m_activationMask.any() ? UPDATE_SLEEP_FOREVER : UPDATE_SLEEP_NONE);
 }
 
 BroadcastStealthUpdate::~BroadcastStealthUpdate() { clearStealthOverrides(); }
 void BroadcastStealthUpdate::onDelete() { clearStealthOverrides(); }
 void BroadcastStealthUpdate::upgradeImplementation() { setWakeFrame(getObject(), UPDATE_SLEEP_NONE); }
-void BroadcastStealthUpdate::processUpgradeRemoval() { clearStealthOverrides(); }
+void BroadcastStealthUpdate::processUpgradeRemoval()
+{
+	clearStealthOverrides();
+	setWakeFrame(getObject(), UPDATE_SLEEP_FOREVER);
+}
 
 void BroadcastStealthUpdate::clearStealthOverrides()
 {
@@ -756,6 +779,10 @@ void BroadcastStealthUpdate::applyStealthOverride(Object &obj)
 UpdateSleepTime BroadcastStealthUpdate::update()
 {
 	clearStealthOverrides();
+	if (m_data->m_activationMask.any() && !isAlreadyUpgraded())
+	{
+		return UPDATE_SLEEP_FOREVER;
+	}
 	Object *self = getObject();
 	GameLogic &logic = self->logic();
 	PartitionFilterFn allowed([&](Object &candidate) {
@@ -850,6 +877,7 @@ void SpawnedModelConditionCreate::applySpawnerTrigger(const Object *spawner)
 			}
 			if (!found)
 			{
+				// Retail early return on the first UNIT match whose SPAWNERMODELCONDITION is unsatisfied (RW 0x7A79FB -> 0x7A7A63 / BFME2 0x7A466D -> 0x7A46D4).
 				return;
 			}
 		}
@@ -908,8 +936,12 @@ EldestKindofCheckData::EldestKindofCheckData()
 {
 }
 
-// Saves the shared eldest-comparison creation frame.
-void EldestKindofCheck::xferCreationFrame(Xfer &x) { x.xferUnsignedInt(&m_creationFrame); }
+// Saves the shared eldest-comparison creation frame (RW 0x888E36 / BFME2 0x885BB8: version 1 + creation frame).
+void EldestKindofCheck::xferCreationFrame(Xfer &x)
+{
+	SnapshotXfer::version(x, 1, 1);
+	x.xferUnsignedInt(&m_creationFrame);
+}
 
 CreateObjectDieIfEldestKindof::CreateObjectDieIfEldestKindof(Thing *thing, const CreateObjectDieIfEldestKindofModuleData *data)
 	: CreateObjectDie(thing, data)
@@ -933,6 +965,9 @@ void CreateObjectDieIfEldestKindof::crc(StateHasher &hasher) const
 }
 
 // Saves CreateObjectDie's state and the eldest comparison's creation frame.
+// Matches retail RW 0x888E52..0x888E94 / BFME2 0x885BD4..0x885C16 verbatim: writes the legacy
+// m_creationFrame unconditionally (RW 0x888E80 / BFME2 0x885C02) and then calls xferCreationFrame
+// for version >= 2 (RW 0x888E8C / BFME2 0x885C0E).
 void CreateObjectDieIfEldestKindof::xfer(Xfer &x)
 {
 	XferVersion version{ 1, 2 };

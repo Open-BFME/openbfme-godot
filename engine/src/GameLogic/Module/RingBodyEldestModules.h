@@ -33,7 +33,7 @@ public:
 	std::uint32_t m_timeSpentRoamingAround = 0;
 	std::uint32_t m_timeRingPowerSuppressed = 0;
 	float m_startingDistanceFromMe = 0.0f;
-	std::uint32_t m_timeFrozenFromPenalty = 0;
+	std::uint32_t m_timeFrozenFromPenalty = 0; // parsed into +0x1C (RW 0x89D41B / BFME2 0x899C6C startPenalty and update never read it in either retail binary)
 	std::string m_discoveredSound;
 	static void buildFieldParse(MultiIniFieldParse &p);
 };
@@ -72,6 +72,7 @@ private:
 class OathbreakerBody : public ActiveBody
 {
 public:
+	OBFME_MODULE_XFER(OathbreakerBody)
 	OathbreakerBody(Thing *thing, const ActiveBodyModuleData *data) : ActiveBody(thing, data) {}
 	void attemptDamage(DamageInfo &info) override;
 	static void registerClass(ModuleFactory &modules);
@@ -90,13 +91,14 @@ public:
 	static void buildFieldParse(MultiIniFieldParse &p);
 };
 
-// BFME2 0x004C18CA / RW 0x008C5A74 constructor; BFME2 0x004C19DC / RW 0x008C5B86 health hook;
-// BFME2 0x004C1974 / RW 0x008C5B1E xfer.
+// BFME2 0x004C18CA / RW 0x008C5A74 constructor; BFME2 0x004C193C / RW 0x008C5AE6 attemptDamage;
+// BFME2 0x004C19DC / RW 0x008C5B86 health hook; BFME2 0x004C1974 / RW 0x008C5B1E xfer.
 class FreeLifeBody : public RespawnBody
 {
 public:
 	OBFME_MODULE_XFER(FreeLifeBody)
 	FreeLifeBody(Thing *thing, const FreeLifeBodyModuleData *data);
+	void attemptDamage(DamageInfo &info) override;
 	void internalChangeHealth(float delta) override;
 	void crc(StateHasher &hasher) const override;
 	static void registerClass(ModuleFactory &modules);
@@ -175,6 +177,7 @@ public:
 	OBFME_MODULE_XFER(BroadcastStealthUpdate)
 	BroadcastStealthUpdate(Thing *thing, const BroadcastStealthUpdateModuleData *data);
 	~BroadcastStealthUpdate() override;
+	UpgradeMux *getUpgrade() override { return this; }
 	UpdateSleepTime update() override;
 	void onDelete() override;
 	void crc(StateHasher &hasher) const override;
