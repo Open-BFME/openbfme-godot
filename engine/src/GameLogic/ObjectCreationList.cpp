@@ -8,6 +8,7 @@
 #endif
 
 #include "GameLogic/ObjectCreationList.h"
+#include "GameLogic/OCLParticle.h"
 
 #include "Common/BuildAssistant.h"
 #include "Common/INIException.h"
@@ -431,7 +432,23 @@ void ObjectCreationList::doStuffToObj(GameLogic &logic, const OCLNugget &n, Obje
 	}
 	// RW 0x5F1D9E (SSE): the spot; ON_GROUND_ALIGNED and SEND_IT_OUT write their height into it (ebp - 0x28), the later setPosition calls see it
 	Coord3D pos{ addf32(where.x, offset.x), addf32(where.y, offset.y), addf32(where.z, offset.z) };
-	// RW 0x5F1DC5: ParticleSystem (client)
+	// RW 0x5F1DC5..0x5F1E36 and BFME2 1.06 0x5F2513..0x5F2584 (game.dat VAs):
+	// both attach the nugget's ParticleSystem (+0x24) to the new object before
+	// disposition. The client resolves the template and the owner filter.
+	// BFME1 data uses RotWK rules (S-5017). Its one stock OCL particle
+	// reference resolves in FXParticleSystem.ini. An absent field emits
+	// nothing and LiveFX reports a missing template in unresolvedParticleSystems.
+	if (!n.particleSystem.empty())
+	{
+		FXEvent ev;
+		ev.kind = FXEvent::ATTACH_PARTICLE_SYSTEM;
+		ev.site = "OCL ParticleSystem";
+		ev.frame = logic.getFrame();
+		ev.fxList = &n.particleSystem;
+		ev.primary = obj->getID();
+		ev.slot = OCL_PARTICLE_NO_SLOT;
+		logic.fxEvents().emit(ev);
+	}
 	const float health = random(logic, n.minHealth, n.maxHealth, 0x50A); // RW 0x5F1E70: drawn for every object
 	if (BodyModuleInterface *body = obj->getBodyModule())
 	{
