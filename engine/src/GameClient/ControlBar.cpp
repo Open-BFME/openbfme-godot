@@ -799,7 +799,7 @@ void ControlBar::emitStateKey()
 	{
 		for (const ControlBarButton &b : *v)
 		{
-			key += std::string(v == &m_palantir ? "a" : (v == &m_side ? "s" : "o")) + std::to_string(b.position) + "|" + std::to_string(b.slot) + ":" + std::to_string((int)b.state) + ":" + std::to_string(b.queued) + ":" + std::to_string((int)(b.timer * 100.0f)) + ":" +
+			key += std::string(v == &m_palantir ? "a" : (v == &m_side ? "s" : "o")) + std::to_string(b.position) + "|" + std::to_string(b.slot) + ":" + std::to_string((int)b.state) + ":" + std::to_string(b.queued) + ":" + std::to_string(b.timerPercent()) + ":" +
 				std::to_string(b.rider) + ":" + b.image + (b.autoAbility ? ":auto" : "");
 		}
 	}

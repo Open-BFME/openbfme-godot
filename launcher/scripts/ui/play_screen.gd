@@ -224,9 +224,13 @@ func set_players(text: String) -> void:
 
 
 ## found: the games' state; aio: the download is offered (the setting)
-func set_games(found: bool, aio: bool, where: String) -> void:
-	_games_status.text = L10n.t("launcher.play_screen.folders_found") if found else L10n.t("launcher.play_screen.folders_missing")
-	_games_status.add_theme_color_override("font_color", Style.GOOD if found else Style.WARN)
+func set_games(found: bool, aio: bool, where: String, choose_in_game := false) -> void:
+	if choose_in_game:
+		_games_status.text = L10n.t("launcher.play_screen.folders_unset")
+		_games_status.remove_theme_color_override("font_color")
+	else:
+		_games_status.text = L10n.t("launcher.play_screen.folders_found") if found else L10n.t("launcher.play_screen.folders_missing")
+		_games_status.add_theme_color_override("font_color", Style.GOOD if found else Style.WARN)
 	games_found.visible = found
 	games_where.text = where
 	games_where.tooltip_text = games_where.text

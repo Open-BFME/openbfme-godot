@@ -126,6 +126,11 @@ public:
 	void resetCamera(const Coord3D *location = nullptr);
 	// moves by a screen delta (RW 0x48C774); returns the bit mask of the constraint edges the new position is outside of (1 lo.x, 2 hi.x, 4 lo.y, 8 hi.y)
 	int scrollBy(float dx, float dy);
+	// Not retail (docs/BATTLE-LINES.md): the camera climbs by `radians` around the point it looks at (down when negative), between kLowestView and
+	// kHighestView above the horizon. From then on the bookmarks keep such a view and the eye stays above the ground behind it
+	void climb(float radians);
+	float elevation() const; ///< the angle above the horizon the camera looks down from, radians
+	static constexpr float kLowestView = 0.0872664626f, kHighestView = 1.5358897418f; // 5 and 88 degrees
 	float lastScrollX() const { return m_scrollX; }
 	float lastScrollY() const { return m_scrollY; }
 	// lane BFME2CAMP1: TheTacticalView vslot 0x23C (RW 0x48731A: W3DView + 0x24F4), the length of every scroll move added up (RW 0x48C9B9 .. 0x48C9D4:
@@ -267,6 +272,8 @@ public:
 	float heightAroundPos(float x, float y) const;
 
 private:
+	float edgeScale(float x, float y, float z, const Coord3D &pos) const;
+	float clearOfGround(const Coord3D &eye) const;
 	void buildPose(Coord3D &eye, Coord3D &target) const;
 	void setCameraTransform();
 	void calcCameraConstraints();
@@ -287,6 +294,7 @@ private:
 	float m_angle = 0.0f, m_pitch = 0.0f, m_zoom = 1.0f, m_heightAboveGround = 0.0f;
 	bool m_zoomLimited = true;
 	float m_clipDepthMultiplier = 1.0f; // GlobalData + 0x950 (lane MODCOMPAT-AI)
+	bool m_freeTilt = false; ///< climb() was used: the pitch may pass RW's limits
 	float m_defaultAngle = 0.0f, m_defaultPitch = 0.0f;
 	float m_fov = 0.8726646f; // RW 0xBDD410: 50 degrees
 	// lane PORT-439: the view's focal-length animation (RW 0x48885E's stores): + 0x254 the flag, + 0x22C the frame count, + 0x230 the current

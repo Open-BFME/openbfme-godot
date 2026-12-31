@@ -13,6 +13,7 @@
 
 #include "GameClient/FXPlayback.h"
 #include "GameClient/ParticleDraw.h"
+#include "GodotDevice/GodotParticleObjects.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/mesh_instance3d.hpp>
@@ -64,7 +65,7 @@ public:
 	// W3D model emitter (e_fire_sm, e_smoke_sm, ...): { ok, error }
 	Dictionary play_w3d_emitter(const String &name, const Vector3 &position);
 	void clear();
-	// lane SDK-1b: forgets every decoded texture (asset packs were switched on or off: GameWorld::set_asset_packs_used)
+	// lane SDK-1b: forgets every decoded texture and the particles' models (asset packs were switched on or off: GameWorld::set_asset_packs_used)
 	void clearTextureCache();
 	// lane PERF-1 r2: decode the particle textures of every particle system template ahead of their first use (definition order), until `budget_ms`
 	// has passed (<= 0: all); returns how many are left. A texture's first use takes the decoded one (its miss reported then): what is drawn and
@@ -210,6 +211,7 @@ private:
 	std::map<std::string, Ref<Texture2D>> m_textures;
 	std::map<std::string, Ref<Shader>> m_shaders;
 	std::vector<Batch> m_batches;
+	ParticleObjects m_objects; ///< the DRAWABLE systems' models
 	std::vector<std::string> m_missing;
 	std::vector<std::string> m_emitterStops;
 	bool m_sortedBatchSeen = false;

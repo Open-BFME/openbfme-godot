@@ -78,6 +78,7 @@ class StateHasher;
 class Xfer;
 class ThingTemplate;
 class CommandButton;
+struct DrawableParts;
 struct PathfindGeometry;
 namespace ObjectGeometry
 {
@@ -169,8 +170,8 @@ public:
 	// production, a finished construction)
 	void friend_onBuildComplete();
 	// lane WALL-2: RW 0x694692's first part: every behaviour module's onMapPlacement (the +0xC interface's slot 45) in module order. The callers: the map
-	// object loop (the map object's properties) and Construction::constructOnPlot (null). Not ported here: the rest of RW 0x694692 (the drawable call RW
-	// 0x671DE4 and objectUpgradesList, which MapObjectLoop applies itself)
+	// object loop (the map object's properties) and Construction::constructOnPlot (null). The rest of RW 0x694692: objectUpgradesList is applied by
+	// MapObjectLoop right after this; the drawable call RW 0x671DE4 is not ported
 	void friend_onMapPlacement(const Dict *properties);
 	// RW 0x698F06 (the part lane ECON-1 ports): every die module's onDie, then the object's command points leave the player's pool (RW 0x698FD9). The death pipeline
 	// of the combat lane calls this; GameLogic::destroyObject does not (retail's does not either)
@@ -525,6 +526,10 @@ public:
 	// ---- drawable ---------------------------------------------------------------------------------------------------------
 	// lane SMOOTH-1: the client of this object (null when no client layer exists); the simulation reaches the drawable only through it
 	ObjectClientHooks *clientHooks() const { return m_client; }
+	// the lasting parts requests of its drawable, kept by the client hooks for the snapshot (S-5011, DrawableParts.h); null: none
+	const DrawableParts *drawableParts() const { return m_drawableParts.get(); }
+	DrawableParts &friend_drawableParts();
+	void friend_clearDrawableParts();
 	// ZH Object::friend_bindToDrawable (called by the client hook that made the drawable): calls onDrawableBoundToObject on every module.
 	// SMOOTH-1: the object keeps the client hooks, not the drawable
 	void friend_bindToClient(ObjectClientHooks *client);
@@ -728,6 +733,7 @@ private:
 	float m_instanceScale = 1.0f;                            ///< RENDER-2: the drawable's instance scale, logic owned
 	ModelConditionBits m_placementConditions{};              ///< RENDER-2: the map placement's model condition bits
 	std::string m_commandSetOverride;
+	std::unique_ptr<DrawableParts> m_drawableParts;          ///< S-5011: null until the first request
 
 	Object *m_next = nullptr, *m_prev = nullptr;             ///< GameLogic's object list
 	Object *m_teamNext = nullptr, *m_teamPrev = nullptr;     ///< the team's member list

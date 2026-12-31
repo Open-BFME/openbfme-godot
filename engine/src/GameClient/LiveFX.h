@@ -53,6 +53,7 @@
 #include <vector>
 
 class LiveGame;
+class WW3DAssetManager;
 class Object;
 
 class LiveFX : public FXEventSink, public FXPlaybackWorld, public DrawableFXHost
@@ -68,7 +69,8 @@ public:
 	// effect will read of its objects (position, transform, conditions, owner, relationship, kinds, radius, drawable, the list's object filters) and queues
 	// it; flushPending plays the queue on the render side at a worker-idle point, in call order
 	void onFXEvent(const FXEvent &event) override;
-	// plays the queued logic effects and entering-state effects, in order (the render side, while the logic is idle)
+	// plays the queued logic effects and entering-state effects, in order (the render side, while the logic is idle). An effect that reads the drawable of an
+	// object whose creation is not presented yet stays queued until the drawable is there, at the latest until the effect's own frame is presented
 	void flushPending();
 	size_t pendingEvents() const { return m_pending.size() + m_pendingStates.size(); }
 	// lane SAVE-2: drops the queued effects unplayed (a loaded save's catch-up: the frames before the saved one are not shown); returns how many
@@ -125,8 +127,11 @@ public:
 	}
 	ClientBuffs &buffs() { return m_buffs; }
 	const ClientBuffs &buffs() const { return m_buffs; }
+	void updateBuffOwners(); ///< the buffs of dead objects fade out (RW 0x68D950): before each buff step, while the logic is held
 	// the buff templates refused (BuffLogic::addBuff RW 0x707FFF: "No draw module specified for Buff!", "Buff <name> requires a W3DBuffDrawModule.")
+	// and the ones whose model does not load or has no mesh (S-4642)
 	const std::set<std::string> &buffErrors() const { return m_buffErrors; }
+	static unsigned buffMeshCount(WW3DAssetManager &assets, const std::string &model, std::string *error); ///< the meshes of a buff's model; 0 with `error`
 
 	struct Stats
 	{
@@ -169,6 +174,7 @@ private:
 		FXEvent event;
 		std::shared_ptr<Captured> primary, secondary;
 	};
+	bool waitsForDrawable(const Pending &p, UnsignedInt shownFrame) const;
 	void play(const Pending &p);
 	void playTransitionSystem(const FXEvent &e); // lane FX-4
 	bool playEnteringStateFX(DrawableID id, const std::string &fx);
@@ -199,7 +205,12 @@ private:
 	ClientBuffs m_buffs;                 // lane SPELL-4
 	std::vector<ViewShake> m_viewShakes; // lane FX-4
 	std::set<std::string> m_buffErrors;  // lane SPELL-4
-	std::map<std::string, std::string> m_buffModels; // lane SPELL-4: template -> ModelName (looked up only)
+	struct BuffModel
+	{
+		std::string name;       ///< W3DBuffDraw ModelName (empty: refused)
+		unsigned meshCount = 1; ///< its meshes
+	};
+	std::map<std::string, BuffModel> m_buffModels; // lane SPELL-4: template -> its model (looked up only)
 	Stats m_stats;
 	std::map<DrawableID, Attached> m_attached;
 	std::map<std::pair<ObjectID, std::uint32_t>, FXParticleSystem::ParticleSystemID> m_transitionSystems; // lane FX-4: (object, slot) -> system; looked up only

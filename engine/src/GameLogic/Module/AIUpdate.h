@@ -114,6 +114,9 @@ public:
 	// RW 0x770C2C (MSG_DO_MOVE_AND_ORIENTATE_OBJECTTO): a move that ends facing `angle`. False when the gate or the mobility test refuses it (nothing
 	// changed); true when the base installed the move (`takenGoal`: its clipped goal) or a subclass took it (`takenGoal`: `pos`)
 	bool aiMoveToPositionAndOrientate(const Coord3D &pos, float angle, CommandSourceType source, Coord3D *takenGoal = nullptr);
+	// Enhanced (docs/BATTLE-LINES.md, HordeFiles.cpp): the same order to a place the caller knows to be free of the units around it: no search for another one,
+	// unless the middle of the place is no open ground or has no way to it
+	bool aiMoveToPlace(const Coord3D &pos, float angle, CommandSourceType source, Coord3D *takenGoal = nullptr);
 	// lane SIEGE-1: AI command 0x27 (RW 0x7C821E -> AI vslot 0x118 RW 0x667290): the unit turns to face `pos` (state 0x25, GameLogic/Module/SiegeModules.cpp)
 	void aiFacePosition(const Coord3D &pos, CommandSourceType source);
 	void aiIdle(CommandSourceType source);

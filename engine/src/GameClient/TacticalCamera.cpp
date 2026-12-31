@@ -304,6 +304,48 @@ void TacticalCamera::constraint(float out[4]) const
 	out[3] = m_constraintHi[1];
 }
 
+// Not retail (docs/BATTLE-LINES.md): the height of a low view over the ground under the camera. It follows the path of a ball of radius kBall rolling over
+// the ground, so that it rises before a hill, comes down gently behind it and bumps do not shake the picture. The points are the map's own grid: they do not
+// move with the camera
+float TacticalCamera::clearOfGround(const Coord3D &eye) const
+{
+	constexpr float kClearance = 13.0f, kEase = 10.0f, kBall = 100.0f, kCell = 10.0f; // the clearance is past the near plane
+	constexpr int kReach = 12;
+	const int cx = (int)std::floor(eye.x / kCell), cy = (int)std::floor(eye.y / kCell);
+	float low = m_logic->getGroundHeight(eye.x, eye.y);
+	for (int gy = cy - kReach; gy <= cy + kReach + 1; ++gy)
+	{
+		for (int gx = cx - kReach; gx <= cx + kReach + 1; ++gx)
+		{
+			const float x = (float)gx * kCell, y = (float)gy * kCell, dx = x - eye.x, dy = y - eye.y;
+			low = std::max(low, m_logic->getGroundHeight(x, y) - (dx * dx + dy * dy) / (2.0f * kBall));
+		}
+	}
+	low += kClearance;
+	const float over = eye.z - low;
+	return low + 0.5f * (over + std::sqrt(over * over + kEase * kEase));
+}
+
+// Not retail (docs/BATTLE-LINES.md): below the game's own tilt the view would reach past the edge of the map behind the camera, so it comes closer to the
+// point it looks at, until the ground low on the screen (the 0.95 of calcCameraConstraints) is on the map. (x, y, z) is the eye from that point
+float TacticalCamera::edgeScale(float x, float y, float z, const Coord3D &pos) const
+{
+	float maxX = 0.0f, maxY = 0.0f;
+	const float back = std::hypot(x, y);
+	if (!m_freeTilt || m_pitch <= 0.0f || back <= 0.0f || !m_logic || !m_logic->getActiveExtent(maxX, maxY))
+	{
+		return 1.0f;
+	}
+	const float down = std::atan2(z, back) + std::atan(std::tan(verticalFov() * 0.5f) * 0.9f);
+	const float reach = down < kPi * 0.5f ? back - z / std::tan(down) : back; // how far behind the point the screen shows ground
+	const float dx = x / back * reach, dy = y / back * reach;
+	float scale = 1.0f;
+	scale = dx < 0.0f ? std::min(scale, pos.x / -dx) : dx > 0.0f ? std::min(scale, (maxX - pos.x) / dx) : scale;
+	scale = dy < 0.0f ? std::min(scale, pos.y / -dy) : dy > 0.0f ? std::min(scale, (maxY - pos.y) / dy) : scale;
+	constexpr float kClosest = 0.3f, kBlend = 0.1f; // never into the units; the first 0.1 radians below the game's tilt ease in
+	return 1.0f + (std::max(kClosest, scale) - 1.0f) * std::min(1.0f, m_pitch / kBlend);
+}
+
 void TacticalCamera::buildPose(Coord3D &eye, Coord3D &target) const
 {
 	// RW 0x502858 mode 0 (ZH W3DView::buildCameraTransform)
@@ -317,15 +359,20 @@ void TacticalCamera::buildPose(Coord3D &eye, Coord3D &target) const
 		pos.y = std::min(m_constraintHi[1], std::max(m_constraintLo[1], pos.y));
 	}
 	float sx = m_cameraOffset.x * m_zoom, sy = m_cameraOffset.y * m_zoom, sz = m_cameraOffset.z * m_zoom;
-	const float factor = 1.0f - m_groundLevel / sz;
+	float factor = 1.0f - m_groundLevel / sz;
 	const float cp = std::cos(m_pitch), sp = std::sin(m_pitch);
 	const float ca = std::cos(m_angle), sa = std::sin(m_angle);
 	// pitch about the X axis, then the angle about the up axis
 	const float py = sy * cp - sz * sp, pz = sy * sp + sz * cp;
 	const float ax = sx * ca - py * sa, ay = sx * sa + py * ca;
+	factor *= edgeScale(ax * factor, ay * factor, pz * factor, pos);
 	eye.x = ax * factor + pos.x;
 	eye.y = ay * factor + pos.y;
 	eye.z = pz * factor + m_groundLevel;
+	if (m_freeTilt && m_pitch > 0.0f && m_logic)
+	{
+		eye.z = clearOfGround(eye);
+	}
 	target.x = pos.x;
 	target.y = pos.y;
 	target.z = m_groundLevel;
@@ -413,9 +460,15 @@ void TacticalCamera::setCameraTransform()
 	// RW 0x48B7B1
 	if (!m_constraintValid)
 	{
+		const float pitch = m_pitch;
+		if (m_freeTilt)
+		{
+			m_pitch = 0.0f; // the edge of the map must not depend on the tilt: near the horizon it would jump
+		}
 		buildPose(m_eye, m_target);
 		rebuildPinhole();
 		calcCameraConstraints();
+		m_pitch = pitch;
 	}
 	if (m_constraintValid && m_zoomLimited)
 	{
@@ -496,7 +549,11 @@ void TacticalCamera::setLocation(const Coord3D &world, float angle, float pitch,
 	}
 	m_angle = normAngle(angle);
 	m_pitch = pitch;
-	if (-kPitchLimit > m_pitch)
+	if (m_freeTilt)
+	{
+		m_pitch += elevation() - std::min(kHighestView, std::max(kLowestView, elevation()));
+	}
+	else if (-kPitchLimit > m_pitch)
 	{
 		m_pitch = -kPitchLimit;
 	}
@@ -747,6 +804,19 @@ int TacticalCamera::scrollBy(float dx, float dy)
 	}
 	setCameraTransform();
 	return mask;
+}
+
+float TacticalCamera::elevation() const
+{
+	return std::atan2(m_cameraOffset.z, std::hypot(m_cameraOffset.x, m_cameraOffset.y)) - m_pitch;
+}
+
+void TacticalCamera::climb(float radians)
+{
+	m_freeTilt = true;
+	const float now = elevation();
+	m_pitch -= std::min(kHighestView, std::max(kLowestView, now + radians)) - now;
+	setCameraTransform();
 }
 
 void TacticalCamera::setCameraLock(ObjectID id)

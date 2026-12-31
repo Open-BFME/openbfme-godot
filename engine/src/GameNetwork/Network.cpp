@@ -19,6 +19,9 @@ constexpr std::uint64_t kRunAheadDecisionMs = 1000; // lane NETLAG-2: the adapti
 constexpr long long kRunAheadMarginMs = 25;        // lane NETLAG-2: the part of a 200 ms frame kept for the simulation time and the clocks' phase
 constexpr long long kRunAheadLowerMs = 50;         // lane NETLAG-2: a lower run-ahead needs this much more room (no flapping at a frame's edge)
 constexpr long long kEarlyMarginMs = 40;           // lane NETLAG-2: an early order's lead beyond the one-way latency (the clocks' phase, a render step)
+constexpr std::uint32_t kLateFrameMs = 50;         // noteFrameWait: a wait this long is a late frame
+constexpr std::uint64_t kLateWindowMs = 5000;      // two late frames this close are a burst
+constexpr std::uint64_t kLateHoldMs = 10000;       // a burst counts until this long after its last late frame
 constexpr long long kFramePeriodMs = 200;          // LOGICFRAMES_PER_SECOND 5 (RW 0xD9F608)
 
 std::string hex32(std::uint32_t v)
@@ -327,6 +330,20 @@ long long Network::earlyLeadMs() const
 	return oneWayMs + kEarlyMarginMs;
 }
 
+void Network::noteFrameWait(std::uint32_t waitedMs)
+{
+	if (waitedMs < kLateFrameMs)
+	{
+		return;
+	}
+	const std::uint64_t t = now();
+	if (lateBurst() || (m_lastLateFrameAt != 0 && t - m_lastLateFrameAt <= kLateWindowMs))
+	{
+		m_lateBurstUntil = t + kLateHoldMs;
+	}
+	m_lastLateFrameAt = t;
+}
+
 void Network::send(const NetCommandMsg &c)
 {
 	std::string error;
@@ -427,7 +444,7 @@ void Network::update(UnsignedInt logicFrame, CommandList &pending)
 		// lead away on the local clock; its FRAMEINFO is held back until then. MSG_LOGIC_CRC keeps the run-ahead's frame (every peer's CRC on one frame)
 		bool earlyOpen = false;
 		// (the clock's last timing is carried forward a period per frame: the driver's completion update runs before the next pump brings fresh timing)
-		if (m_config.earlyOrders && m_dueKnown && logicFrame >= m_dueFrame && exec > logicFrame && (long long)(exec - 1) > m_lastFrameAnnounced)
+		if (m_config.earlyOrders && !lateBurst() && m_dueKnown && logicFrame >= m_dueFrame && exec > logicFrame && (long long)(exec - 1) > m_lastFrameAnnounced)
 		{
 			const long long lead = earlyLeadMs();
 			const long long until = (long long)m_dueAtMs + (long long)(exec - 1 - m_dueFrame) * kFramePeriodMs - (long long)now();

@@ -1,4 +1,5 @@
 // OpenBFME. GPL-3.0.
+// Derived from Command & Conquer Generals Zero Hour, (c) 2001-2003 Electronic Arts Inc., GPL-3.0.
 //
 // AudioManager: the device independent core of TheAudio (event instances, selection, priorities, limits, interrupts, delays, loops,
 // volumes, distance attenuation, 2D / 3D classification, shroud and player filtering, music, ambient streams, EVA-facing API).

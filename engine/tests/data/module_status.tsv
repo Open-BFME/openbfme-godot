@@ -4,7 +4,7 @@ AISpecialPowerUpdate	Behavior	ported
 
 AIUpdateInterface	Behavior	ported
 
-AODCrushCollide	Behavior	missing
+AODCrushCollide	Behavior	ported
 
 AODHordeContain	Behavior	ported
 
@@ -124,7 +124,7 @@ CreateObjectDieIfEldestKindof	Behavior	missing
 
 CritterEmitterUpdate	Behavior	ported
 
-CrushDie	Behavior	missing
+CrushDie	Behavior	ported
 
 CurseSpecialPower	Behavior	ported
 
@@ -174,7 +174,7 @@ DualWeaponBehavior	Behavior	ported
 
 DynamicPortalBehaviour	Behavior	ported
 
-DynamicShroudClearingRangeUpdate	Behavior	missing
+DynamicShroudClearingRangeUpdate	Behavior	ported
 
 ElvenWoodSpecialPower	Behavior	ported
 
@@ -184,7 +184,7 @@ EnragedBehavior	Behavior	missing
 
 EntEnragedUpdate	Behavior	missing
 
-EvaAnnounceClientCreate	ClientUpdate	missing
+EvaAnnounceClientCreate	ClientUpdate	ported
 
 EvacuateDamage	Behavior	ported
 
@@ -214,7 +214,7 @@ FireWeaponWhenDeadBehavior	Behavior	ported
 
 FlammableUpdate	Behavior	ported
 
-FlingPassengerSpecialAbilityUpdate	Behavior	missing
+FlingPassengerSpecialAbilityUpdate	Behavior	ported
 
 FloatUpdate	Behavior	missing
 
@@ -296,7 +296,7 @@ InactiveBody	Behavior	ported
 
 InheritUpgradeCreate	Behavior	ported
 
-InstantDeathBehavior	Behavior	missing
+InstantDeathBehavior	Behavior	ported
 
 InvisibilitySpecialPower	Behavior	ported
 
@@ -556,7 +556,7 @@ TemporarilyDefectUpdate	Behavior	ported
 
 TerrainResourceBehavior	Behavior	ported
 
-TerrainResourceClientBehavior	ClientBehavior	missing
+TerrainResourceClientBehavior	ClientBehavior	ported
 
 ThreatFinderUpdate	Behavior	ported
 

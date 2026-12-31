@@ -66,6 +66,7 @@ struct LivingWorldSetupCampaign // LivingWorldRegionCampaign, its regions in def
 struct LivingWorldScenarioEntry
 {
 	std::string name;         // the LivingWorldCampaign name
+	int campaignIndex = -1;   // its place among every LivingWorldCampaign, with a Scenario or not (RW 0x7B9605): the scenario's number in a kept game
 	std::string displayLabel; // Scenario DisplayName (a game text label)
 	std::string descriptionLabel;
 	std::string gameTypeLabel;
@@ -172,6 +173,13 @@ struct LivingWorldShellInfo
 		{
 			LivingWorldScenarioEntry e;
 			e.name = c->name;
+			for (size_t i = 0; i < stores.campaigns.size(); ++i)
+			{
+				if (stores.campaigns[i].get() == c)
+				{
+					e.campaignIndex = (int)i;
+				}
+			}
 			e.displayLabel = c->scenario->displayName;
 			e.descriptionLabel = c->scenario->displayDescription;
 			e.gameTypeLabel = c->scenario->displayGameType;

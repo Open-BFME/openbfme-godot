@@ -20,6 +20,10 @@ const COMMAND_POINTS := [10, 25, 50, 100, 250]
 const POWER_POINTS := [1, 5, 10, 25, 50]
 const COUNTS := [1, 2, 3, 5, 10]
 const LEVELS := [1, 2, 5, 10]
+const AMOUNTS := {
+	"resources": RESOURCES, "command_points": COMMAND_POINTS,
+	"power_points": POWER_POINTS, "count": COUNTS, "levels": LEVELS,
+}
 
 var world: Node
 var shell: Object
@@ -35,6 +39,8 @@ var page_open := false
 var _layer: CanvasLayer
 var _tab := 0
 var _choice := {}         # page key -> index (kept across tabs)
+var _preferences: ConfigFile
+var _preferences_path := "user://cheat_panel.cfg"
 var _players: Array = []
 var _units: Array = []
 var _heroes: Array = []
@@ -51,6 +57,9 @@ func setup(p_world: Node, p_shell: Object, p_hud: Node, script_arg := "") -> Dic
 	hud = p_hud
 	name = "CheatMode"
 	info = world.cheat_info()
+	# Scripted captures always start with the defaults and leave the host's choices alone.
+	if info.get("local_is_seat", false) and script_arg.is_empty():
+		_load_preferences()
 	_layer = CanvasLayer.new()
 	_layer.layer = 89 # under the end message (90) and every menu: the shell draws its movies above the game's overlays
 	add_child(_layer)
@@ -143,9 +152,11 @@ func _on_event(e: Dictionary) -> void:
 				_open_page()
 		"tab":
 			_tab = clampi(int(e.value), 0, TABS.size() - 1)
+			_remember("tab")
 			_show()
 		"value":
 			_choice[e.key] = int(e.value)
+			_remember(e.key)
 			if e.key == "player":
 				_show() # another player's units and heroes
 		"press":
@@ -162,6 +173,64 @@ func _close_page() -> void:
 	shell.quit_menu_cheat_page_close()
 
 
+func _load_preferences() -> void:
+	_preferences = ConfigFile.new()
+	if not FileAccess.file_exists(_preferences_path):
+		return
+	var err := _preferences.load(_preferences_path)
+	if err != OK:
+		push_warning("Cannot read Cheat Mode selections: " + error_string(err))
+		_preferences.clear()
+		return
+	_tab = maxi(0, TABS.find(_preferences.get_value("panel", "tab", TABS[0])))
+	for key in AMOUNTS:
+		var values: Array = AMOUNTS[key]
+		_choice[key] = maxi(0, values.find(_preferences.get_value("panel", key, values[0])))
+
+
+func _remember(key: String) -> void:
+	if _preferences == null:
+		return
+	if key == "tab":
+		_preferences.set_value("panel", key, TABS[_tab])
+	elif key == "player":
+		var p: Dictionary = _players[_choice.player]
+		# Never transfer a previous recipient to a different player occupying the slot.
+		var target := {} if p.index == info.seat_player else {"index": p.index, "name": p.name, "side": p.side}
+		_preferences.set_value("panel", key, target)
+	elif key == "unit" or key == "hero":
+		var items := _units if key == "unit" else _heroes
+		_preferences.set_value(key, _players[_choice.player].side, items[_choice[key]].template)
+	elif AMOUNTS.has(key):
+		_preferences.set_value("panel", key, AMOUNTS[key][_choice[key]])
+	else:
+		return
+	var err := _preferences.save(_preferences_path)
+	if err != OK:
+		push_warning("Cannot save Cheat Mode selections: " + error_string(err))
+
+
+func _preferred_player() -> int:
+	var target: Variant = _preferences.get_value("panel", "player", {})
+	var host := 0
+	for i in _players.size():
+		var p: Dictionary = _players[i]
+		if p.index == info.seat_player:
+			host = i
+		elif target == {"index": p.index, "name": p.name, "side": p.side}:
+			return i
+	return host
+
+
+func _preferred_template(key: String, items: Array) -> int:
+	# The available templates and their order can change. A hero object ID only lasts one match.
+	var wanted: Variant = _preferences.get_value(key, _players[_choice.player].side, "")
+	for i in items.size():
+		if items[i].template == wanted:
+			return i
+	return 0
+
+
 func _items(values: Array, fmt: String) -> Array:
 	return values.map(func(v): return fmt % v)
 
@@ -175,9 +244,14 @@ func _label(label: String, fallback: String) -> String:
 
 func _show() -> void:
 	_players = world.cheat_players()
+	if _preferences != null and not _choice.has("player"):
+		_choice.player = _preferred_player()
 	var player := _player()
 	_units = world.cheat_units(player) if player >= 0 else []
 	_heroes = world.cheat_heroes(player) if player >= 0 else []
+	if _preferences != null and player >= 0:
+		_choice.unit = _preferred_template("unit", _units)
+		_choice.hero = _preferred_template("hero", _heroes)
 	var player_items: Array = _players.map(func(p): return p.name)
 	var rows: Array = []
 	var choice := func(key: String, label: String, items: Array, help: String) -> Dictionary:

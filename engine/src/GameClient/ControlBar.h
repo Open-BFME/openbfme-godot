@@ -47,6 +47,9 @@ struct ControlBarButton
 	int cost = -1;                          ///< the build cost for the local player, -1 when the button has none
 	int queued = 0;                         ///< units of the button's template in the producer's queue
 	float timer = -1.0f;                    ///< 0..1 progress of the first queue entry of the template (-1: none)
+	// the clock in whole percents for the keys that tell a change, -1 without one. A recharge whose ready frame has passed while the power is still not ready
+	// gives a value far below zero (RW 0x991434 takes the frame difference as unsigned), which no int holds
+	int timerPercent() const { return timer >= 0.0f ? (int)(timer * 100.0f) : -1; }
 	int hotkey = 0;                         ///< the KEY_ code of the `&` accelerator of the label, 0 none
 	int reviveIndex = -1;                   ///< lane HERO-1: a REVIVE button's hero record index
 	ObjectID rider = INVALID_ID;            ///< lane UI-1: an EXIT_CONTAINER button's rider (MSG_EXIT's argument 0); a rider's extra slots carry it too, disabled
