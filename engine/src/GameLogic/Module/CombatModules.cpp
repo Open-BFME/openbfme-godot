@@ -721,7 +721,15 @@ UpdateSleepTime SlowDeathBehavior::update()
 	}
 	if (m_fadeFrame <= now && d->m_fadeDelay != 0xFACADE00u && !m_fadeBegun)
 	{
-		m_fadeBegun = true; // RW 0x670A50(FadeTime) on the drawable: the client fades the body (fadeFrame() / fadeBegun())
+		m_fadeBegun = true;
+		// RW 0x860D35..0x860D5E, BFME2 0x85DD07..0x85DD30: the
+		// slow-death duration is in logic ticks. The drawable consumes
+		// client frames (engine +0x38, RW 0x63CF0F..0x63CF27).
+		if (auto *client = logic.clientHooks())
+		{
+			constexpr unsigned clientFramesPerTick = 30 / 5;
+			client->fadeOut(*obj, d->m_fadeTime * clientFramesPerTick);
+		}
 	}
 	if (m_sinkFrame <= now && d->m_sinkRate > 0.0f)
 	{

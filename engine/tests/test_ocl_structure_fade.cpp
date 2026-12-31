@@ -14,7 +14,7 @@ struct StructureFadeHooks : ObjectClientHooks
 };
 }
 
-TEST_CASE("OCL passes the parsed structure fade duration once and leaves other spawns alone")
+TEST_CASE("OCL fades single drawables once and respects disabled and combined fade settings")
 {
 	for (GameEdition edition : { GameEdition::RotWK201, GameEdition::BFME2_106 })
 	{
@@ -45,10 +45,11 @@ TEST_CASE("OCL passes the parsed structure fade duration once and leaves other s
 		spawn("TestSummonedTower", 300, true, 0, false);
 		spawn("TestSummonedTower", 400, false, 10, false);
 		spawn("TestSummonedTower", 500, true, 10, true);
-		spawn("Dummy", 600, true, 10, false);
+		const auto unit = spawn("Dummy", 600, true, 10, false);
 		w.logic->setClientHooks(before);
-		REQUIRE(hooks.fades.size() == 1);
+		REQUIRE(hooks.fades.size() == 2);
 		CHECK(hooks.fades.front().first == tower);
 		CHECK(hooks.fades.front().second == 10u);
+		CHECK(hooks.fades.back() == std::make_pair(unit, 10u));
 	}
 }
