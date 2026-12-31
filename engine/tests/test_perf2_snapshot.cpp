@@ -87,6 +87,7 @@ std::vector<std::uint8_t> bytesOf(const ObjectSnapshot &s)
 	put(b, s.radar.color);
 	put(b, s.radar.indicator);
 	put(b, s.radar.boundingRadius);
+	put(b, s.radar.stealth);
 	put(b, s.shroudedForLocal);
 	put(b, s.objectShroud);
 	put(b, s.shroudRecord);

@@ -988,7 +988,11 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 	// pin: AttributeModifierPoolUpdate's update (RW 0x80585F / BFME2 0x803CA8: the pools are update modules, a list that runs out ends) moves the AIs' play: seed 2
 	// ends with Mordor's defeat (start position 0) at 6933 (open at 9000 before), seed 7 stays open, seed 1234 ends with Mordor's defeat (start position 0) at 7511
 	// (7223). With the pools unscheduled and unhashed and the removal's side effects off, the three old games hold. Engine pins, not retail values.
-	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, 0, 6933 }, Game{ "FactionMen", "FactionMordor", 7u, -1, -1 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 7511 } })
+	// pin: fix/replacement-soldiers (HordeContainCore::removeMember free-list front push RW 0x86DC96, bannerCheck combine RW 0x870204 -> 0x876481,
+	// spawnReplacementMember random free-slot draw + upgrade hand-down RW 0x873AE3, takeOn rank-on-join RW 0x872D50) moves the AIs' fights: seed 2 stays open at
+	// 9000 (Mordor defeat at 6933 before) with an updated progress table, seed 7 ends with Men's defeat (start position 0) at 6729 (open before), seed 1234 ends
+	// with Mordor's defeat (start position 0) at 5871 (7511 before). Measured on main 6bdf7bac + the change. Engine pins, not retail values.
+	for (const Game &g : { Game{ "FactionMordor", "FactionMen", 2u, -1, -1 }, Game{ "FactionMen", "FactionMordor", 7u, 0, 6729 }, Game{ "FactionMordor", "FactionMen", 1234u, 0, 5871 } })
 	{
 		INFO(g.a << " vs " << g.b << " seed " << g.seed);
 		VersusRun run;
@@ -1060,13 +1064,17 @@ TEST_CASE("skirmish ai vs ai: Evendim, 30 game-minutes: every pairing ends - Mor
 			// pin: AIAttackState::update() dead/fleeing victim delegation (RW 0x00751438 / BFME2 0x0074F758, S-583) + AIMeleeReAcquireState outer goal sync: updated seed 2 progress table (still open at 9000)
 			// pin: #712 (measured on both sides of its merge; see above): a new table from the first window on; the game stays open at 9000
 			// pin: AttributeModifierPoolUpdate's update (see above): a new table from the first window on; the game ends with Mordor's defeat at 6933
+			// pin: fix/replacement-soldiers (see above): a new table from the first window on; the game stays open at 9000
 			CHECK(run.progress ==
-		"frame 1000: [0 attacks 1 built 98u/7s destroyed 7u/1s] [1 attacks 1 built 40u/7s destroyed 13u/2s]\n"
-		"frame 2000: [0 attacks 2 built 196u/11s destroyed 78u/2s] [1 attacks 2 built 117u/9s destroyed 111u/4s]\n"
-		"frame 3000: [0 attacks 5 built 270u/14s destroyed 172u/3s] [1 attacks 4 built 238u/13s destroyed 172u/10s]\n"
-		"frame 4000: [0 attacks 7 built 357u/17s destroyed 264u/3s] [1 attacks 7 built 332u/14s destroyed 279u/11s]\n"
-		"frame 5000: [0 attacks 8 built 438u/17s destroyed 351u/4s] [1 attacks 9 built 463u/17s destroyed 360u/13s]\n"
-		"frame 6000: [0 attacks 9 built 454u/17s destroyed 460u/7s] [1 attacks 11 built 491u/21s destroyed 429u/17s]\n");
+		"frame 1000: [0 attacks 1 built 97u/8s destroyed 5u/1s] [1 attacks 1 built 40u/7s destroyed 14u/2s]\n"
+		"frame 2000: [0 attacks 3 built 206u/11s destroyed 84u/2s] [1 attacks 3 built 115u/9s destroyed 87u/3s]\n"
+		"frame 3000: [0 attacks 4 built 263u/14s destroyed 155u/3s] [1 attacks 7 built 220u/11s destroyed 188u/7s]\n"
+		"frame 4000: [0 attacks 6 built 390u/16s destroyed 214u/4s] [1 attacks 11 built 273u/13s destroyed 298u/9s]\n"
+		"frame 5000: [0 attacks 9 built 558u/16s destroyed 286u/4s] [1 attacks 12 built 315u/17s destroyed 502u/9s]\n"
+		"frame 6000: [0 attacks 11 built 666u/19s destroyed 394u/5s] [1 attacks 16 built 398u/21s destroyed 581u/10s]\n"
+		"frame 7000: [0 attacks 21 built 799u/21s destroyed 458u/5s] [1 attacks 18 built 482u/24s destroyed 765u/10s]\n"
+		"frame 8000: [0 attacks 23 built 913u/25s destroyed 586u/5s] [1 attacks 19 built 619u/26s destroyed 832u/12s]\n"
+		"frame 9000: [0 attacks 25 built 1010u/27s destroyed 684u/5s] [1 attacks 22 built 719u/26s destroyed 1013u/12s]\n");
 		}
 	}
 }

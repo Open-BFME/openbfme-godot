@@ -16,6 +16,7 @@
 #include "GameClient/GUI/ShellServices.h"
 #include "GameClient/GUI/Skirmish/SkirmishGameSetup.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <set>
 
@@ -322,9 +323,10 @@ void AptSaveLoad::prune()
 void AptSaveLoad::populate()
 {
 	prune();
-	// the replay page waits for both lists (RW 0x818D41 fills both); the saved-game list needs the GameList only (populateSaveGameListbox takes a null
+	// the page that loads a replay waits for both lists (RW 0x818D41 fills both), the one that saves it is the movie's _saveGame frame, which has a GameList
+	// only; the saved-game list needs the GameList only (populateSaveGameListbox takes a null
 	// AutoSaveList) and is filled again when the AutoSaveList arrives
-	if (m_populated || !m_gameList || (m_gameType == 4 && !m_autoSaveList) || !m_env.saveLoad)
+	if (m_populated || !m_gameList || (m_gameType == 4 && m_env.saveLoad && m_env.saveLoad->mode != 3 && !m_autoSaveList) || !m_env.saveLoad)
 	{
 		return;
 	}
@@ -359,20 +361,50 @@ void AptSaveLoad::populate()
 
 void AptSaveLoad::populateReplays()
 {
-	// RW 0x818D41 (the replay page)
-	for (const SaveLoadInfo::Replay &r : m_env.saveLoad->replays)
+	// RW 0x818D41 (the replay page); on the save page first the row for a new file (RW 0x818E91 .. 0x818EF1: GUI:NewSaveReplayFile in column 0 only)
+	const auto note = [this](bool last, const std::string &cells, Color c) {
+		char colour[16];
+		std::snprintf(colour, sizeof(colour), "%08X", c);
+		m_rows.push_back(std::string(last ? "AutoSaveList|" : "GameList|") + cells + "|" + colour);
+	};
+	if (m_env.saveLoad->mode == 3)
 	{
+		const std::u16string newFile = text("GUI:NewSaveReplayFile");
+		GadgetListBoxAddEntryText(m_gameList, newFile, kNewSave, -1, 0);
+		m_gameListPaths.push_back(std::string());
+		m_gameListSaves.push_back(-1);
+		note(false, loadScreenU16ToUtf8(newFile) + "|||", kNewSave);
+	}
+	const std::vector<SaveLoadInfo::Replay> &replays = m_env.saveLoad->replays;
+	for (size_t i = 0; i < replays.size(); ++i)
+	{
+		const SaveLoadInfo::Replay &r = replays[i];
 		const bool last = r.fileNameUtf8 == m_env.saveLoad->lastReplayNameUtf8;
 		GameWindow *list = last ? m_autoSaveList : m_gameList;
+		if (!list)
+		{
+			continue; // RW 0x728648: a row for a list that is not there is dropped (the save page shows no Last Replay)
+		}
 		const Color c = r.compatible ? kCompatible : kIncompatible;
 		const int row = GadgetListBoxAddEntryText(list, toU16(r.mapUtf8), c, -1, 0);
 		GadgetListBoxAddEntryText(list, toU16(r.fileNameUtf8), c, row, 1);
 		GadgetListBoxAddEntryText(list, toU16(r.timeUtf8), c, row, 2); // the movie's column headers: Map, Name, Time, Date
 		GadgetListBoxAddEntryText(list, toU16(r.dateUtf8), c, row, 3);
 		(last ? m_autoSavePaths : m_gameListPaths).push_back(r.path);
-		char colour[16];
-		std::snprintf(colour, sizeof(colour), "%08X", c);
-		m_rows.push_back(std::string(last ? "AutoSaveList" : "GameList") + "|" + r.mapUtf8 + "|" + r.fileNameUtf8 + "|" + r.timeUtf8 + "|" + r.dateUtf8 + "|" + colour);
+		(last ? m_autoSaveSaves : m_gameListSaves).push_back((int)i);
+		note(last, r.mapUtf8 + "|" + r.fileNameUtf8 + "|" + r.timeUtf8 + "|" + r.dateUtf8, c);
+	}
+	if (m_env.saveLoad->mode == 3)
+	{
+		// RW 0x8192D3 .. 0x8192E6: the GameList has a row here (the new file's), it is selected
+		GadgetListBoxSetSelected(m_gameList, 0);
+		if (m_autoSaveList)
+		{
+			GadgetListBoxSetSelected(m_autoSaveList, -1);
+		}
+		m_selectedList = m_gameList;
+		m_selectedRow = 0;
+		setDefaultFileName();
 	}
 }
 
@@ -499,41 +531,50 @@ int AptSaveLoad::selectedSave()
 
 void AptSaveLoad::setDefaultFileName()
 {
-	// RW 0x816FA3: the selected entry's file name, else (GameState RW 0x6DE38D) GUI:DefaultSaveFileName with the first number from 1 whose file does not exist
+	// RW 0x816FA3: the selected entry's file name, else a new one: GUI:DefaultSaveFileName (GameState RW 0x6DE38D), for a replay GUI:DefaultReplayFileName
+	// (RW 0x77F9E3)
 	prune();
-	if (!m_fileEntry || !m_env.saveLoad || m_env.saveLoad->mode != 3 || m_gameType == 4)
+	if (!m_fileEntry || !m_env.saveLoad || m_env.saveLoad->mode != 3)
 	{
 		return;
 	}
+	const bool replay = m_gameType == 4;
 	const int index = selectedSave();
 	if (index >= 0)
 	{
-		GadgetTextEntrySetText(m_fileEntry, toU16(m_env.saveLoad->saves[(size_t)index].fileNameUtf8));
+		GadgetTextEntrySetText(m_fileEntry, toU16(replay ? m_env.saveLoad->replays[(size_t)index].fileNameUtf8 : m_env.saveLoad->saves[(size_t)index].fileNameUtf8));
 		return;
 	}
-	const std::string pattern = loadScreenU16ToUtf8(text("GUI:DefaultSaveFileName"));
+	const std::string label = replay ? "GUI:DefaultReplayFileName" : "GUI:DefaultSaveFileName";
+	const std::string pattern = loadScreenU16ToUtf8(text(label));
 	const size_t at = pattern.find("%d");
 	if (at == std::string::npos)
 	{
-		windows().note("save-default-name", "GUI:DefaultSaveFileName has no %d: '" + pattern + "'");
+		windows().note("save-default-name", label + " has no %d: '" + pattern + "'");
 		GadgetTextEntrySetText(m_fileEntry, toU16(pattern));
 		return;
 	}
-	for (int n = 1; n < 100000000; ++n) // RW 0x6DE445: up to 99,999,999
+	for (int n = 1; n < 100000000; ++n) // the first number whose file does not exist, up to 99,999,999 (RW 0x6DE445, 0x77FB0A)
 	{
 		const std::string name = pattern.substr(0, at) + std::to_string(n) + pattern.substr(at + 2);
-		bool exists = false;
-		for (const SaveLoadInfo::Save &s : m_env.saveLoad->saves)
-		{
-			exists = exists || (!s.retailImport && sameName(s.fileNameUtf8, name));
-		}
-		if (!exists)
+		if (!fileExists(name))
 		{
 			GadgetTextEntrySetText(m_fileEntry, toU16(name));
 			return;
 		}
 	}
 	GadgetTextEntrySetText(m_fileEntry, UnicodeString()); // RW 0x6DE450: every number taken
+}
+
+bool AptSaveLoad::fileExists(const std::string &nameUtf8) const
+{
+	if (m_gameType == 4)
+	{
+		const std::vector<SaveLoadInfo::Replay> &replays = m_env.saveLoad->replays;
+		return std::any_of(replays.begin(), replays.end(), [&nameUtf8](const SaveLoadInfo::Replay &r) { return sameName(r.fileNameUtf8, nameUtf8); });
+	}
+	const std::vector<SaveLoadInfo::Save> &saves = m_env.saveLoad->saves;
+	return std::any_of(saves.begin(), saves.end(), [&nameUtf8](const SaveLoadInfo::Save &s) { return !s.retailImport && sameName(s.fileNameUtf8, nameUtf8); });
 }
 
 void AptSaveLoad::enableLists(bool enable)
@@ -841,7 +882,7 @@ void AptSaveLoad::save()
 {
 	// RW 0x817B5F
 	prune();
-	if (m_state != 0 || !m_env.saveLoad || m_env.saveLoad->mode != 3 || m_gameType == 4)
+	if (m_state != 0 || !m_env.saveLoad || m_env.saveLoad->mode != 3)
 	{
 		windows().note("command-ignored", "AptSaveLoad::Save: not the save page in state 0 (state " + std::to_string(m_state) + ")");
 		return;
@@ -857,18 +898,15 @@ void AptSaveLoad::save()
 		if (c < 0x20 || c == u'/' || c == u'\\' || c == u':' || c == u'*' || c == u'?' || c == u'"' || c == u'<' || c == u'>' || c == u'|')
 		{
 			// retail's validation flag 8 (RW 0x75E4DF) refuses these while typing (S-1409: not settable here): Save refuses them, named
-			showBox(text("APT:SaveGameProgress"), u"A saved game's name cannot contain \\ / : * ? \" < > |", false, "Save");
+			showBox(text("APT:SaveGameProgress"), m_gameType == 4 ? u"A replay's name cannot contain \\ / : * ? \" < > |" : u"A saved game's name cannot contain \\ / : * ? \" < > |", false, "Save");
 			return;
 		}
 	}
 	m_pendingName = loadScreenU16ToUtf8(name);
-	for (const SaveLoadInfo::Save &s : m_env.saveLoad->saves)
+	if (fileExists(m_pendingName))
 	{
-		if (!s.retailImport && sameName(s.fileNameUtf8, m_pendingName))
-		{
-			askConfirmation("Save", 19); // state 15 -> 19: "Overwrite existing file?"
-			return;
-		}
+		askConfirmation("Save", 19); // state 15 -> 19: "Overwrite existing file?"
+		return;
 	}
 	doSave();
 }
@@ -882,7 +920,7 @@ void AptSaveLoad::doSave()
 	enableLists(false);
 	if (m_env.services)
 	{
-		m_env.services->request(ShellRequest{ ShellAction::SaveGameFile, name });
+		m_env.services->request(ShellRequest{ m_gameType == 4 ? ShellAction::SaveReplayFile : ShellAction::SaveGameFile, name });
 	}
 	else
 	{
@@ -895,6 +933,16 @@ void AptSaveLoad::saveFinished(bool ok, const std::string &errorUtf8)
 {
 	// RW 0x817D0E: APT:SaveGameProgress with GUI:GameSaved; OpenBFME: a failure shows its error in the same box (retail: APT:SaveFileDiskFull before)
 	m_state = 9;
+	if (m_gameType == 4)
+	{
+		// RW 0x817E36 .. 0x817F12: the replay's own two texts
+		if (!ok)
+		{
+			windows().note("save-refused", "the replay was not saved: " + errorUtf8 + " [S-1125]");
+		}
+		showBox(text("APT:SaveGameProgress"), text(ok ? "APT:ReplaySaveCompleteMessageBox" : "APT:ReplaySaveErrorMessageBox"), ok, "Save");
+		return;
+	}
 	showBox(text("APT:SaveGameProgress"), ok ? text("GUI:GameSaved") : toU16(errorUtf8), ok, "Save");
 }
 

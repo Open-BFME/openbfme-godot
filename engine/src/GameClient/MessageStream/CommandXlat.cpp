@@ -299,11 +299,8 @@ int CommandTranslator::evaluateForceAttack(Object *target, const Coord3D *pos, E
 
 int CommandTranslator::evaluateContextCommand(Object *obj, const Coord3D *pos, EvaluateType type)
 {
-	// ZH evaluateContextCommand (CommandXlat.cpp:1425), in its order, for the cases whose logic exists (stop S-286)
-	if (obj && obj->isKindOfName("MINE") && HudObjects::isLocallyControlled(m_ctx, *obj))
-	{
-		obj = nullptr;
-	}
+	// ZH evaluateContextCommand (CommandXlat.cpp:1425), in its order, for the cases whose logic exists (stop S-286). ZH first drops a click on the player's own
+	// MINE; RotWK's does not (RW 0x81E60B .. 0x81F78E has no MINE test): a lit torch is ordered onto it below
 	if (m_ctx.ui.isInForceMoveToMode())
 	{
 		obj = nullptr;
@@ -425,8 +422,10 @@ int CommandTranslator::evaluateContextCommand(Object *obj, const Coord3D *pos, E
 	// an UNATTACKABLE enemy fails the attack test and reaches the capture test below: a capture flag an enemy took is recaptured, not attacked.
 	// lane WALL-3 (CommandXlat.h): an enemy's walkable wall that no selected weapon damages is no attack (RW 0x81F618 .. 0x81F63A): the click falls through to the move
 	const bool walkableWall = obj && obj->isKindOfName("WALK_ON_TOP_OF_WALL") && !obj->isKindOfName("WALL_UPGRADE");
-	if (obj && !m_ctx.ui.isInForceAttackMode() && HudObjects::relationshipToLocal(m_ctx, *obj) == ENEMIES && !isUnattackableTarget(*obj) && selectionCanAttack() &&
-		(!walkableWall || selectionCanDamage(*obj)))
+	// A placed mine is an enemy of the unit that can light it, not of its player (Object::getRelationship, RW 0x68D7AB, asked for each selected object by RW 0x69D1D4)
+	const bool lightsMine = obj && obj->isKindOfName("MINE") && selectionCanDamage(*obj);
+	if (obj && !m_ctx.ui.isInForceAttackMode() && (lightsMine || HudObjects::relationshipToLocal(m_ctx, *obj) == ENEMIES) && !isUnattackableTarget(*obj) &&
+		selectionCanAttack() && (!walkableWall || selectionCanDamage(*obj)))
 	{
 		msgType = MSG_DO_ATTACK_OBJECT;
 		if (type == EvaluateType::DoCommand)
@@ -1017,7 +1016,7 @@ MessageDisposition CommandTranslator::translate(const ClientMessage &msg)
 // MSG_DO_SPECIAL_POWER_AT_LOCATION (0x411) { id, location, target or NONE, options, source NONE } and one more 0x411 for every button the command's chained
 // list names (CommandTrigger, +0x188) that is a SPECIAL_POWER with a template; else MSG_DO_SPECIAL_POWER (0x410) { id, options, NONE, NONE }. Source NONE: the
 // logic casts with the issuer's selection.
-// Location action checks use ActionManager's ported rules, matching the radius cursor; explicitly unported type tests retain its reported pass.
+// Location action checks use ActionManager's ported rules, matching the radius cursor.
 // Object targets run ActionManager::canDoSpecialPowerAtObject (RW 0x6A437A -> 0x82D925: ObjectFilter, alive/dead, unit cost, readiness, shroud and ported
 // per-type rules; explicitly unported per-type/capture checks retain their pass).
 // NOT PORTED (stop S-2000): the kind-of / option 0x10 / 0x200000 target drops before ActionManager and explicitly unported per-type rules.
@@ -1128,18 +1127,16 @@ int CommandTranslator::evaluateGUISpecialPower(const CommandButton &command, Obj
 	if (!valid && (locationTarget || contextOnly) && pos)
 	{
 		// RW 0x81E60B's action check precedes the issue and mode clear. Use the
-		// same ported location rules as the radius cursor: red means no cast,
-		// while an explicitly unported per-type test retains its existing pass.
+		// same ported location rules as the radius cursor: red means no cast.
 		// In particular, do not impose the weapon's firing range here: Leap's
 		// PATHABLE_ONLY allows its update module to approach a distant target.
 		const SpecialPowerTemplate *power = TheSpecialPowerStore ? TheSpecialPowerStore->findSpecialPowerTemplate(command.m_specialPowerName) : nullptr;
 		for (ObjectID id : m_ctx.ui.selected())
 		{
 			Object *source = m_ctx.logic.findObjectByID(id);
-			bool unported = false;
 			const bool allowed = source && (contextOnly ? ActionManager::canDoSpecialPower(*source, power)
-				: ActionManager::canDoSpecialPowerAtLocation(*source, *pos, power, command.m_options, &unported));
-			if (allowed || unported)
+				: ActionManager::canDoSpecialPowerAtLocation(*source, *pos, power, command.m_options));
+			if (allowed)
 			{
 				valid = true;
 				break;

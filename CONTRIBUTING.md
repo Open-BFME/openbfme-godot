@@ -100,13 +100,14 @@ Every pull request runs `.github/workflows/pr.yml` on GitHub's own runners, with
 changed paths first so docs-only or tooling-only PRs skip untouched C++ toolchains; pushes to `main` always run every job. The check
 named **CI** sums it up: it passes only when every applicable job passed (and every skipped job was explicitly path-filtered on a PR).
 
-- **Cirdan review gate:** waits for **Círdan** (`docs/CIRDAN.md`) to finish reviewing the PR against `REVIEW.md` rules 1–6 and 8 (rule 7 is checked by maintainers via the PR template) and fails fast (blocking heavy C++ jobs and the aggregate **CI** check) if Círdan reports `FAIL`;
+- **Cirdan review gate:** waits for **Círdan** (`docs/CIRDAN.md`) to finish reviewing the PR against `REVIEW.md` rules 1–6 and 8 (rule 7 is checked by maintainers via the PR template) and fails the aggregate **CI** check if Círdan reports `FAIL`. It runs beside the builds, so no build waits for the verdict;
 - the commit gate (`tools/precommit.py`) on the files your pull request changes;
 - the public tree audit (`tools/release/pr_audit.py`): no game files, no private paths, no binaries or archives that are not listed,
   nothing in a folder that must stay out, and the rules for this `.github` folder (workflows and issue templates that parse, read-only
   permissions, no secrets, actions pinned by commit, GitHub's runners only);
 - actionlint and zizmor on the workflows;
-- a Linux build of the engine and its unit tests without game files;
+- a Linux build of the engine and its unit tests without game files. This build and the two Windows ones run as two halves on two runners,
+  each with half of the test files (`engine/cmake/TestProgram.cmake`); a helper that several test files share goes in a file not named `test_*`;
 - a Windows build (the release's llvm-mingw cross build), whose unit tests and asset-free Godot scripts then run on real Windows;
 - a Windows build with MSVC through `build.bat`, followed by the unit tests without game files;
 - a macOS arm64 build of the game library and unit test executable, followed by the unit tests without game files;

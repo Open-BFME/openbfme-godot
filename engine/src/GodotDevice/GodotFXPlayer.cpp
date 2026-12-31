@@ -1297,8 +1297,11 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 		separated = false;
 		if (b.kind == DrawBatch::SPRITES)
 		{
-			const std::string key = "S|" + b.texture + "|" + std::to_string(b.shader) + "|" + (b.groundAligned ? "g" : "b") + (b.volume ? "v" : "") + "|" + (b.deferred ? "d" : "n");
-			if (joinable && !merged.empty() && merged.back().key == key)
+			// The slot can keep its node and material when only the texture or
+			// particle data changes. Merging neighbours still needs the full match.
+			const std::string key = "S|" + std::to_string(b.shader) + "|" + (b.groundAligned ? "g" : "b");
+			if (joinable && !merged.empty() && merged.back().key == key && merged.back().texture == b.texture
+				&& merged.back().volume == b.volume && merged.back().deferred == b.deferred)
 			{
 				merged.back().parts.push_back(&b);
 			}
@@ -1309,7 +1312,11 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 		}
 		else
 		{
-			merged.push_back({ "X|" + std::to_string(b.system) + "|" + std::to_string((int)b.kind) + "|" + std::to_string(b.shader), (int)b.kind, b.shader, false, false, b.deferred, b.texture, { &b } });
+			// GPU systems remain separate draws. Each upload refreshes the slot's
+			// texture, animation parameters and instances, even across system IDs.
+			const std::string key = b.kind == DrawBatch::GPU ? "G|" + std::to_string(b.shader)
+				: "X|" + std::to_string(b.system) + "|" + std::to_string((int)b.kind) + "|" + std::to_string(b.shader);
+			merged.push_back({ key, (int)b.kind, b.shader, false, false, b.deferred, b.texture, { &b } });
 		}
 	}
 	m_sortedBatchSeen = false;
@@ -1341,7 +1348,6 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 			{
 				bp->material.instantiate();
 				bp->material->set_shader(spriteShaderFor(m.shader, m.ground));
-				bp->material->set_shader_parameter("tex", tex);
 				bp->multi.instantiate();
 				bp->multi->set_transform_format(MultiMesh::TRANSFORM_3D);
 				bp->multi->set_use_colors(true);
@@ -1353,6 +1359,11 @@ void FXPlayer::upload(const std::vector<DrawBatch> &batches)
 				bp->multiNode->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 				add_child(bp->multiNode);
 				bp->haveAabb = false;
+			}
+			if (bp->lastTexture != tex)
+			{
+				bp->material->set_shader_parameter("tex", tex);
+				bp->lastTexture = tex;
 			}
 			applyOrder(*bp, order);
 			// gather: VOLUME_PARTICLE re-submits the set in 6 layers shifted toward the camera (RW 0x57efb0, depth 6, 0.1 / depth)

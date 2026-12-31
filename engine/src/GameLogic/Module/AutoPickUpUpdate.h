@@ -41,8 +41,8 @@
 //   * the snapshot is OpenBFME native (S-4190): RW's fields in RW's order.
 // The power the update uses is the object's GrabPassengerSpecialPower (every retail user's SPECIAL_GRAB_PASSENGER, lane MODCOMPAT-MOD1): the Watcher's
 // head grabs and eats a soldier, the trolls grab an orc or a goblin.
-// NOT PORTED (stop S-7160, noted when reached): step 1 (AutoThrowObject: no 2.01 template sets it) and step 5's terrain tree point (RW 0x67F52B,
-// unported as in FlammableUpdate; step 5 then goes on as without a tree point); an unported special power module met before the power is reported.
+// NOT PORTED (stop S-7160, noted when reached): step 1 (AutoThrowObject: no 2.01 template sets it); an unported special power module met before the
+// power is reported.
 
 #pragma once
 
@@ -54,6 +54,8 @@
 #include <string>
 #include <vector>
 
+class CommandButton;
+class GameLogicDispatch;
 class ModuleFactory;
 class Object;
 class SpecialPowerModuleInterface;
@@ -114,6 +116,11 @@ public:
 
 	// RW 0x68C8DE: every AutoPickUpUpdate of `obj` whose RunFromButtonNumber is `number` is woken
 	static void wakeAutoPickUp(Object &obj, int number);
+	// the number of a WAKE_AUTO_PICKUP button (RW 0x697397 .. 0x6973C1, the client's RW 0x941308 .. 0x94132E): 1 for OPTION_ONE (0x2000), 2 for
+	// OPTION_TWO (0x4000), 3 for OPTION_THREE (0x8000), else 0
+	static int buttonNumber(const CommandButton &button);
+	// MSG_WAKE_AUTO_PICKUP { int number }: every object of the player's selection (RW 0x77B51F -> 0x76FB3F / BFME2 0x7790B4 -> 0x76DDCD)
+	static void registerHandlers(GameLogicDispatch &dispatch);
 
 	static void registerModule(ModuleFactory &modules);
 	static std::vector<std::string> stopLines();
