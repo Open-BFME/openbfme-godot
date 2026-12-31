@@ -92,7 +92,8 @@ void AIStateMachine::halt()
 
 void AIStateMachine::defineState(unsigned id, std::unique_ptr<AIState> state, unsigned successId, unsigned failureId, std::vector<AIStateCondition> conditions)
 {
-	if (m_states.count(id))
+	const auto next = m_states.lower_bound(id);
+	if (next != m_states.end() && next->first == id)
 	{
 		throw std::logic_error("AIStateMachine " + m_name + ": duplicate state id " + std::to_string(id));
 	}
@@ -104,14 +105,15 @@ void AIStateMachine::defineState(unsigned id, std::unique_ptr<AIState> state, un
 	{
 		m_defaultStateId = id;
 	}
-	m_states[id] = std::move(state);
-	m_persistentStates.clear(); // lane UBER-2C: in id order, as crc walked m_states
-	for (const auto &e : m_states)
+	const auto inserted = m_states.emplace_hint(next, id, std::move(state));
+	// Persistence belongs to the state class. Keep CRC order even for
+	// out-of-order definitions without rechecking every prior state.
+	const auto *added = inserted->second.get();
+	if (added->hasPersistentCrc())
 	{
-		if (e.second->hasPersistentCrc())
-		{
-			m_persistentStates.push_back(e.second.get());
-		}
+		const auto at = std::lower_bound(m_persistentStates.begin(), m_persistentStates.end(), id,
+			[](const AIState *s, unsigned key) { return s->id() < key; });
+		m_persistentStates.insert(at, added);
 	}
 }
 

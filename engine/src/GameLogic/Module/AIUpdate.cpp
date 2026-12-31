@@ -48,6 +48,7 @@
 #include "GameLogic/UnitSpecificSound.h"
 #include "Common/Audio/AudioRequests.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -603,10 +604,21 @@ AIUpdateInterface::AIUpdateInterface(Thing *thing, const ModuleData *data)
 	readCombatSettings(data);                 // COMBAT-1: the mood fields of the raw module data
 	setWakeFrame(obj, UPDATE_SLEEP_NONE);     // B1 ctor (SLEEPY_AI)
 	// lane GARRISON-2: RW 0x66ECFE makes the turret from the AI data's turret (+ 0x14); its machine enters IDLE at once (the idle scan's draw, TurretAI.cpp line 0x524)
-	if (const RawModuleData *raw = dynamic_cast<const RawModuleData *>(data))
+	// Only a Turret header can start the optional block (TurretAI.cpp).
+	// Leave every candidate, including malformed and non-ASCII data, to
+	// the original parser. Other soldiers need no duplicate module text.
+	const auto mayHaveTurret = [](const RawModuleData::Line &field) {
+		constexpr char token[] = "turret";
+		return std::search(field.text.begin(), field.text.end(), token, token + sizeof(token) - 1,
+			[](unsigned char c, char t) { return c >= 128 || c == t || c == t - 'a' + 'A'; }) != field.text.end();
+	};
+	if (const RawModuleData *raw = dynamic_cast<const RawModuleData *>(data);
+		raw && std::any_of(raw->lines().begin(), raw->lines().end(), mayHaveTurret))
 	{
+		const auto &fields = raw->lines();
 		std::vector<std::string> lines;
-		for (const RawModuleData::Line &l : raw->lines())
+		lines.reserve(fields.size());
+		for (const RawModuleData::Line &l : fields)
 		{
 			lines.push_back(l.text);
 		}
