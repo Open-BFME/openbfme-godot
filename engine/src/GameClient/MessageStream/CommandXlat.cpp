@@ -20,6 +20,7 @@
 #include "GameLogic/GameMessage.h"
 #include "GameLogic/BeaconCommands.h"
 #include "GameLogic/CommandAvailability.h"
+#include "GameLogic/Damage.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Module/SpecialPowerModules.h"
 #include "GameLogic/Module/BehaviorModule.h"
@@ -124,6 +125,14 @@ bool CommandTranslator::selectionCanDamage(Object &victim)
 		}
 	}
 	return false;
+}
+
+bool CommandTranslator::attackHintBlockedByImmunity(Object &victim)
+{
+	// The modifier's presence matters even at 0%. Its damage-type filter
+	// is evaluated by each weapon's damage estimate, not by the visual state.
+	float unused = 0.0f;
+	return victim.attributeModifierSum(ATTRIBUTE_MODIFIER_INVULNERABLE, nullptr, unused) && !selectionCanDamage(victim);
 }
 
 bool CommandTranslator::selectionCanSetRallyPoint()
@@ -292,7 +301,10 @@ int CommandTranslator::evaluateForceAttack(Object *target, const Coord3D *pos, E
 	}
 	else if (type == EvaluateType::DoHint)
 	{
-		hint(target ? MouseCursorName::ForceAttackObj : MouseCursorName::ForceAttackGround);
+		if (target && attackHintBlockedByImmunity(*target))
+			hint(MouseCursorName::GenericInvalid);
+		else
+			hint(target ? MouseCursorName::ForceAttackObj : MouseCursorName::ForceAttackGround);
 	}
 	return msgType;
 }
@@ -434,7 +446,7 @@ int CommandTranslator::evaluateContextCommand(Object *obj, const Coord3D *pos, E
 		}
 		else if (type == EvaluateType::DoHint)
 		{
-			hint(MouseCursorName::AttackObj);
+			hint(attackHintBlockedByImmunity(*obj) ? MouseCursorName::GenericInvalid : MouseCursorName::AttackObj);
 		}
 		return msgType;
 	}
