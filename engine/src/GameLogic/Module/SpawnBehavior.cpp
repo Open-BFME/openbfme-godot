@@ -20,6 +20,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/ExitInterface.h"
+#include "GameLogic/Module/ProductionExitModules.h"
 #include "GameLogic/Module/SlavedUpdate.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/ObjectFilterMatch.h"
@@ -34,7 +35,7 @@ namespace
 const char *const kStop =
 	"[S-1425] SpawnBehavior (lane MOD-4): the spawning (RW 0x8633A4 / 0x862456 / 0x862B07), the orphan reclaim (RW 0x862A88 / 0x86255C), the deaths "
 	"(RW 0x862DAB from Object::onDie RW 0x6938BD, RW 0x862865), onDelete, onDamage, ShareUpgrades and KillSpawnsBasedOnModelConditionState run; not ported: "
-	"AggregateHealth (RW 0x862F4A), ExitByBudding (exit slot 3), Player::onUnitCreated's AIPlayer half (RW 0x6AA6A1, vslot 0x1C), the fade in (client); "
+	"AggregateHealth (RW 0x862F4A), ExitByBudding (exit slot 3), Player::onUnitCreated's AIPlayer half (RW 0x6AA6A1, vslot 0x1C); "
 	"PORT-198 ported the slot 3 / 4 / 5 / 6 / 8 / 10 / 12 orders and Player::onUnitCreated's skirmish-AI half (RW 0x6C77C9 -> RW 0x8F06FF); "
 	"INFERENCE: the orphan search walks the logic's object list filtered to the player (RW 0x6ABABD walks its teams)";
 
@@ -61,6 +62,12 @@ const FieldParse kSpawnDieMux[] = { // RW 0xC76BD8 (the data's + 0x2C)
 	{ "MaxKillerAngle", INI::parseAngleReal, nullptr, SB_OFF(m_dieMux.m_maxKillerAngle) },
 	{ nullptr, nullptr, nullptr, 0 },
 };
+void parseFadeInTime(INI *ini, void *instance, void *store, const void *userData)
+{
+	INI::parseUnsignedInt(ini, instance, store, userData);
+	static_cast<SpawnBehaviorModuleData *>(instance)->m_fadeInTimeSpecified = true;
+}
+
 const FieldParse kSpawnBehavior[] = { // RW 0xC06498
 	{ "SpawnNumber", INI::parseInt, nullptr, SB_OFF(m_spawnNumber) },
 	{ "SpawnReplaceDelay", INI::parseDurationUnsignedInt, nullptr, SB_OFF(m_spawnReplaceDelay) },
@@ -73,7 +80,7 @@ const FieldParse kSpawnBehavior[] = { // RW 0xC06498
 	{ "PropagateDamageTypesToSlavesWhenExisting", INI::parseTypeFlagList, &kDamageTypeFlags, SB_OFF(m_propagateDamageTypes) },
 	{ "InitialBurst", INI::parseInt, nullptr, SB_OFF(m_initialBurst) },
 	{ "RespectCommandLimit", INI::parseBool, nullptr, SB_OFF(m_respectCommandLimit) },
-	{ "FadeInTime", INI::parseUnsignedInt, nullptr, SB_OFF(m_fadeInTime) },
+	{ "FadeInTime", parseFadeInTime, nullptr, SB_OFF(m_fadeInTime) },
 	{ "KillSpawnsBasedOnModelConditionState", INI::parseBool, nullptr, SB_OFF(m_killSpawnsBasedOnModelConditionState) },
 	{ "ShareUpgrades", INI::parseBool, nullptr, SB_OFF(m_shareUpgrades) },
 	{ "SpawnInsideBuilding", INI::parseBool, nullptr, SB_OFF(m_spawnInsideBuilding) },
@@ -92,6 +99,19 @@ double distSq2D(const Object &c, const Coord3D &p)
 	return SimMath::pc24AddW(SimMath::pc24MulW(dy, dy), SimMath::pc24MulW(dx, dx));
 }
 } // namespace
+
+unsigned SpawnBehaviorModuleData::fadeInFrames(SimulationProfile profile, bool structure, bool spawnPointExit) const
+{
+	// Enhanced-only: ease mounted defenders onto a structure's spawn bones. Use the 1 s
+	// FadeInTime of guarded spawns in both editions. Preserve even an explicit zero.
+	unsigned ms = m_fadeInTime;
+	if (profile == SimulationProfile::Uber && !m_fadeInTimeSpecified && ms == 0 && structure && spawnPointExit &&
+		m_spawnedRequireSpawner && m_killSpawnsBasedOnModelConditionState)
+		ms = 1000;
+
+	// RW 0x862C18 / BFME2 0x85FB68: unsigned milliseconds * 0.03f, then _ftol2.
+	return SimMath::ftol2Low32(SimMath::pc24MulW((double)ms, (double)0.03f));
+}
 
 void SpawnBehaviorModuleData::buildFieldParse(MultiIniFieldParse &p)
 {
@@ -527,7 +547,15 @@ bool SpawnBehavior::createSpawn()
 			ai->mover().ignoreObstacle(obj->getID()); // RW 0x66831A
 		}
 	}
-	// FadeInTime: the drawable's fade (RW 0x678F54 / 0x670AA2): client
+	// RW 0x670AA2 / BFME2 0x6707A8: zero is immediately visible. This affects only
+	// the new drawable, never the exit reservation, attack readiness or spawn time.
+	if (ObjectClientHooks *client = logic.clientHooks())
+	{
+		const unsigned frames = m_data->fadeInFrames(logic.simulationProfile(), obj->isKindOfName("STRUCTURE"),
+			dynamic_cast<const SpawnPointProductionExitUpdate *>(exit) != nullptr);
+		if (frames != 0)
+			client->fadeIn(*spawn, frames);
+	}
 	if (++m_nextTemplateName >= m_data->m_spawnTemplateNames.size())
 	{
 		m_nextTemplateName = 0;
