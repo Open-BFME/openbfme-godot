@@ -13,6 +13,12 @@ class InFolder:
 		return dir
 
 
+class Locked:
+	extends InFolder
+	func remove_file(_path: String) -> Error:
+		return ERR_FILE_NO_PERMISSION
+
+
 class World:
 	extends Node
 	func list_replays(dir: String) -> Array:
@@ -70,6 +76,11 @@ func _initialize() -> void:
 	left.sort()
 	check(left == ["notes.txt", "old.replay"], "a file the page does not list stays: " + str(left))
 	check(game._shell.refusals.size() == 3 and game._shell.pages.size() == 1, "each is refused, the page is not changed")
+	var locked := Locked.new()
+	locked.dir = replays.dir
+	locked.delete_replay(game, replays.dir.path_join("old.replay"))
+	check(game._shell.refusals.size() == 4 and game._shell.refusals[3][0] == "old", "a file that cannot be deleted is refused by name")
+	check(game._shell.pages.size() == 1, "the page is not listed again behind that refusal")
 	for n in [game._world, game._shell, game]:
 		n.free()
 	print("DELETE REPLAY: %d checks, %d failures" % [checks, failures])

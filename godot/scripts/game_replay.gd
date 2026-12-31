@@ -46,11 +46,16 @@ func delete_replay(game: Node, path: String) -> void:
 		printerr("GAME replay not deleted, the page does not list it: ", path)
 		game._shell.save_load_refused(path.get_file().get_basename(), "the replay is not in the list")
 		return
-	var err := DirAccess.remove_absolute(path)
+	var err := remove_file(path)
 	print("GAME replay deleted '%s': %s" % [path.get_file(), error_string(err)])
-	game._shell.set_save_load(replay_page(game))
-	if err != OK:
+	if err != OK: # the page keeps its list: a new one would enable it behind the refusal's box
 		game._shell.save_load_refused(path.get_file().get_basename(), "the file could not be deleted: " + error_string(err))
+		return
+	game._shell.set_save_load(replay_page(game))
+
+
+func remove_file(path: String) -> Error:
+	return DirAccess.remove_absolute(path)
 
 
 ## A replay played back: prepared like a new game (the recorded lobby message), the load screen, then the game with the recording as its frame driver
