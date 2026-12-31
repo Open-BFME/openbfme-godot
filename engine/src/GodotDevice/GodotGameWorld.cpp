@@ -69,6 +69,7 @@
 
 #include "Common/ArchiveFileSystem.h"
 #include "Common/AsciiString.h"
+#include "GameClient/ConstructionLighting.h"
 #include "Common/Player.h"
 #include "Common/Team.h"
 #include "GameClient/DrawableManager.h"
@@ -2345,7 +2346,17 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 			{
 				selModel = (glowModel.empty() ? plainModel : glowModel) + "|sel";
 			}
-			const std::string &model = !selModel.empty() ? selModel : glowModel.empty() ? plainModel : glowModel;
+			const std::string &ordinary = !selModel.empty() ? selModel : glowModel.empty() ? plainModel : glowModel;
+			std::string lighting, construction;
+			if (shown && current_profile() == SimulationProfile::Uber)
+			{
+				if (const auto *data = dynamic_cast<const W3DModelDrawModuleData *>(e.data))
+				{
+					lighting = ConstructionLighting::settledModel(*data, e.draw->currentModelState(), d->getModelConditionFlags());
+					if (!lighting.empty()) construction = ordinary + ConstructionLighting::suffix(lighting);
+				}
+			}
+			const std::string &model = construction.empty() ? ordinary : construction;
 			if (model != ev.model)
 			{
 				if (ev.instance >= 0)
@@ -2365,6 +2376,7 @@ void GameWorld::refresh_view(size_t id, W3DInstancer *dyn, const LogicSnapshot *
 					if (it == m_dynamicModels.end())
 					{
 						const double tm = nowMs();
+						if (!lighting.empty()) dyn->Set_Build_Lighting(lighting);
 						if (!swappedModel.empty())
 						{
 							dyn->Set_Build_Texture_Swaps(*f.textureSwaps); // taken by the add below (and add_model_colored's)

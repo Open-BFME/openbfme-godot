@@ -885,6 +885,7 @@ private:
 		std::string model; // lower-cased W3D name
 		std::vector<TextureSwap> swaps; // a ModelConditionState's `Texture = A B` (empty: the plain model)
 		HouseColorParams color; // kind > 0: a player-colour variant (the live path's add_model_colored)
+		std::string lighting = {}; // optional settled model for a split construction animation
 	};
 	std::vector<PrewarmJob> m_prewarmQueue;
 	size_t m_prewarmCursor = 0;
