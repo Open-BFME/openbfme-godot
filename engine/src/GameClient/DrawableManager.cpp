@@ -359,7 +359,11 @@ void DrawableManager::applyEvents(const std::vector<ClientEvent> &events)
 				// Keep the stored landing flags dirty until the visual throw hits
 				// the terrain. Starting a death blend here interrupts the flail.
 				static const int splat = ModelCondition::indexOf("SPLATTED");
-				const auto flight = d->getModelConditionFlags().test(splat) ? m_passengerFlights.find(ev.object) : m_passengerFlights.end();
+				static const int passenger = ModelCondition::indexOf("PASSENGER");
+				static const int flail = ModelCondition::indexOf("STUNNED_FLAILING");
+				const auto &flags = d->getModelConditionFlags();
+				const bool leaving = flags.test(splat) || (flags.test(passenger) && !flags.test(flail));
+				const auto flight = leaving ? m_passengerFlights.find(ev.object) : m_passengerFlights.end();
 				if (flight == m_passengerFlights.end() || flight->second.landed)
 					d->flushModelConditions(ev.hasWeaponTiming, ev.weaponTimingFrames);
 				if (!ev.deferredSubObjects.empty() || ev.hasDeferredHouseColor)
@@ -602,7 +606,7 @@ void DrawableManager::syncRiderPoses(const LogicSnapshot &snapshot)
 		if (!rider || !rec || !rec->effectivelyDead || rec->containedBy != INVALID_ID ||
 			!rider->getModelConditionFlags().test(splat))
 		{
-			if (rider && rider->getModelConditionFlags().test(splat)) rider->flushModelConditions(false, -1);
+			if (rider) rider->flushModelConditions(false, -1);
 			it = m_passengerFlights.erase(it);
 			continue;
 		}

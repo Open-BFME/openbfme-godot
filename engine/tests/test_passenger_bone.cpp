@@ -117,8 +117,24 @@ End
 	CHECK(shown.y == origin.y + (2.0f * basis[4] + 5.0f * basis[5]));
 	CHECK(shown.z == origin.z + (2.0f * basis[7] + 5.0f * basis[8]));
 	CHECK(rider->getPosition()->x == 100.0f);
+	// The client may receive a tick with PASSENGER but no flail before
+	// SPLATTED. Do not blend to idle. A cancelled throw must still flush.
+	snap.riderAttachments.front().releaseGravity = 64.0f;
+	manager.syncTransforms(snap, 0.0, false);
+	recorder.modelConditionChanged(*rider, ModelCondition::indexOf("PASSENGER"), true);
+	recorder.modelConditionChanged(*rider, ModelCondition::indexOf("STUNNED_FLAILING"), true);
+	recorder.flushModelConditions(*rider);
+	manager.applyEvents(recorder.take());
+	CHECK_FALSE(passenger->modelConditionsDirty());
+	recorder.modelConditionChanged(*rider, ModelCondition::indexOf("STUNNED_FLAILING"), false);
+	recorder.flushModelConditions(*rider);
+	manager.applyEvents(recorder.take());
+	CHECK(passenger->modelConditionsDirty());
+	manager.syncTransforms(snap, 0.0, false);
+	CHECK(passenger->modelConditionsDirty());
 	snap.riderAttachments.front().bone = "NO_SEAT";
 	manager.syncTransforms(snap, 0.0, false);
+	CHECK_FALSE(passenger->modelConditionsDirty());
 	manager.syncTransforms(snap, 0.0, false);
 	CHECK(passenger->getPresentationPosition().x == 100.0f);
 	const auto defects = manager.report().dataDefects;
