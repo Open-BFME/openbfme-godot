@@ -415,7 +415,7 @@ TEST_CASE("accuracy geometry: an object's world centre is its box's middle, a sm
 	ShapeWorld f;
 	CHECK_FALSE(ObjectGeometry::isSmall(*f.w.get("AccPlainBox")));
 	const ThingTemplate &small = *f.w.get("AccSmallBox");
-	CHECK(ObjectGeometry::isSmall(small)); // parseBool compares without case (RW 0x42CE52)
+	CHECK(ObjectGeometry::isSmall(small)); // scanBool (RW 0x42CE52, called by parseBool RW 0x42E558) compares without case
 	// the shroud reads both on the logic job pool: neither may fill the template's cache, which has no lock
 	CHECK(ShroudManager::templateVision(small).small);
 	const bool cached = small.friend_geometryCache() != nullptr;
