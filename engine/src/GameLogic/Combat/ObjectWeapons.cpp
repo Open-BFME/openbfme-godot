@@ -1288,7 +1288,19 @@ bool ObjectWeapons::canAttackObject(const Object &victim, CommandSourceType sour
 		return false;
 	}
 	// RW 0x6C9147: the non-forced relationship veto applies only to player commands (source 0).
-	if (!forced && source == CMD_FROM_PLAYER && m_owner->getRelationship(victim) != ENEMIES)
+	// RW 0x68D71F .. 0x68D78B: a HORDE asks through its first member that is no BANNER (contain slot 0x114): archers with fire arrows may be ordered onto their
+	// own player's placed mine, which is no enemy of the horde object and its range finder (Object::getRelationship). INFERENCE: a COMBO_HORDE's own pick (slot
+	// 0x50, RW 0x68D76C) is not ported; its first man stands for it
+	const Object *asker = m_owner;
+	if (const HordeContain *horde = !forced && source == CMD_FROM_PLAYER ? dynamic_cast<const HordeContain *>(m_owner->getContain()) : nullptr)
+	{
+		static const unsigned kSkipped = (unsigned)CombatNames::kindOf("BANNER"); // KindOf 164
+		if (const Object *member = horde->firstMemberNotKindOf(kSkipped))
+		{
+			asker = member;
+		}
+	}
+	if (!forced && source == CMD_FROM_PLAYER && asker->getRelationship(victim) != ENEMIES)
 	{
 		return false;
 	}

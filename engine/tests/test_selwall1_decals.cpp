@@ -287,3 +287,21 @@ TEST_CASE("selwall1: the state report's composite (ComposeMergeDecals) leaves a 
 	CHECK(two.maxX == one.maxX);
 	CHECK(two.rgba == one.rgba);
 }
+
+TEST_CASE("selwall1: vegetation leaves resource claims on the ground and keeps ability targeting")
+{
+	for (bool cutout : { false, true })
+	{
+		W3DShaderKey tree;
+		tree.Vegetation = true;
+		tree.Texturing = true;
+		tree.Tex[0] = true;
+		tree.AlphaTest = cutout;
+		const std::string code = Generate_W3D_Shader_Code(tree);
+		CHECK(code.find("sel_alpha_projected_at(") == std::string::npos);
+		CHECK(code.find("radius_cursor_sample(sel_at.xy)") != std::string::npos);
+		CHECK(code.find("v_shadow_color = sel_shadow;") != std::string::npos);
+		tree.Vegetation = false;
+		CHECK(Generate_W3D_Shader_Code(tree).find("sel_alpha_projected_at(sel_at, false, true,") != std::string::npos);
+	}
+}

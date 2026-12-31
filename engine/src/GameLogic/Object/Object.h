@@ -118,6 +118,8 @@ public:
 	// the team's NAME at + 0x320 ("<the prototype's owner name>/<the prototype's name>") and RW 0x7A7483 (TeamFactory::findTeam) looks it up: the newest
 	// team of that prototype. Then an object whose controlling player is defeated (RW 0x6AAC4B, Player + 0x754) is killed (RW 0x698EC3(8, 0))
 	void restoreOriginalTeam();
+	// RW 0x6930C9: `other`, made for this temporarily defected object, has the same team to go back to, the same dominator and the same end
+	void shareDefectionWith(Object &other) const;
 	// the name RW 0x69959D keeps ("" with no team). The port keeps the recorded team's prototype and writes the name when it is asked (object creation
 	// records a team for every object: no string is built there); prototypes live as long as the game's teams
 	std::string getOriginalTeamName() const;
@@ -187,7 +189,8 @@ public:
 	// condition and the SWAPPING_TO_WEAPONSET_n special model condition
 	void setWeaponSetFlag(int bit, bool on);
 	bool hasAnyWeapon() const;
-	// ZH Object::getRelationship: this object's team toward the other's (NEUTRAL when either has no team)
+	// ZH Object::getRelationship: this object's team toward the other's (NEUTRAL when either has no team), after RotWK's test for a placed mine
+	// (RW 0x68D7AB): a lit torch or fire arrows make it an ENEMY, its own player's too
 	Relationship getRelationship(const Object &other) const;
 	// RW 0x698E7D Object::attemptDamage: a hit with a delay waits in the pending list (RW obj + 0x460), a hit made while this object runs its AI waits one frame (delay = 1.0);
 	// else RW 0x697E50 doAttemptDamage: the body's attemptDamage when this object is not dead, then (lane COMBAT-4) the shockwave handler RW 0x6968BC when the object

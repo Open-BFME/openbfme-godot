@@ -191,8 +191,11 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// 36 -> 55, wolf rider hits 517 -> 490, the last sling hit takes 754 (997)
 		// pin: fix/map-object-properties-first (the map gives the rangers and Dunedain of "Counterattack Wave 1" iron armour and blades, objectUpgradesList, and every
 		// man has them now, RW 0x693A9A) moves it: banner carrier hits 55 -> 47, wolf rider hits 490 -> 508, the last sling hit takes 604 (754)
-		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 47 }, { "AngmarTrollSling dealt 1350 taken 604", 1 },
-			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 508 } };
+		// pin: fix/replacement-soldiers (bannerCheck joins the Angmar wolf-rider hordes' banner carriers via combine RW 0x870204 -> 0x876481 with their slot, rank and
+		// formation modifiers, plus removeMember free-list front push RW 0x86DC96) moves it: banner carrier hits 47 -> 45, wolf rider hits 508 -> 478, the last sling hit
+		// takes 1177 (604); the scene still ends in defeat at frame 2650. Measured on main 6bdf7bac + the change.
+		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 45 }, { "AngmarTrollSling dealt 1350 taken 1177", 1 },
+			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 478 } };
 		CHECK(kinds == expected);
 	};
 	if (!saved)

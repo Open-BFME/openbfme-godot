@@ -8,6 +8,7 @@
 #include "GameLogic/Module/StancesBehavior.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Module/CastleModules.h"
+#include "GameLogic/Module/AutoPickUpUpdate.h"
 #include "GameLogic/Module/GateModules.h"
 #include "Common/SpecialPower.h"
 #include "Common/Upgrade.h"
@@ -16,10 +17,15 @@
 #include "Common/ModEngineFeatures.h"
 #include "Common/Thing/ThingTemplate.h"
 #include "GameClient/MessageStream/MessageStream.h"
+#include "GameClient/UnitVoiceResponse.h"
 #include "GameLogic/GameMessage.h"
+#include "GameLogic/Module/HeroAbilityModules.h"
+#include "GameLogic/Construction.h"
+#include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 
+#include <algorithm>
 #include <map>
 
 // lane CAMPUI-1: RW 0x96F53C (InGameToggleStanceCommandButton::SetStance): TheMessageStream's new message 0x468 (MSG_CHANGE_STANCE, vslot 0x48) with the stance as its
@@ -37,6 +43,101 @@ bool ControlBar::sendChangeStance(int stance, const char *site)
 	ClientMessage &m = m_ctx.stream.append(MSG_CHANGE_STANCE);
 	m.appendInteger(stance);
 	return true;
+}
+
+bool ControlBar::pressStanceItem(int stance)
+{
+	const bool sent = sendChangeStance(stance, "Palantir:stance-radial:RW_96F53C");
+	for (const ControlBarButton &cb : m_palantir)
+	{
+		if (cb.button && cb.button->m_command == GUI_COMMAND_TOGGLE_STANCE)
+		{
+			// RW 0x96F54C .. 0x96F556: the toggle's index becomes the new stance's before the voice (RW 0x96F5D0); a stance outside its list keeps the old one
+			const auto &list = cb.button->m_stances;
+			const auto at = std::find(list.begin(), list.end(), stance);
+			playButtonVoice(UnitVoiceResponse::VOICE_EVENT_BUTTON_PRESS, *cb.button, at != list.end() ? (int)(at - list.begin()) : cb.imageIndex);
+			break;
+		}
+	}
+	return sent;
+}
+
+void ControlBar::playButtonVoice(int voiceEvent, const CommandButton &b, int index) const
+{
+	if (m_buttonVoice && m_ctx.localPlayer()) // RW 0x9407AE: only with a local player
+	{
+		m_buttonVoice(voiceEvent, b, index);
+	}
+}
+
+int ControlBar::imageIndexOf(const CommandButton &b, const Object &obj)
+{
+	if (b.m_buttonImageName.size() < 2)
+	{
+		return 0; // RW 0x75D24C
+	}
+	if (b.hasOption(COMMAND_OPTION_TOGGLE_IMAGE_ON_WEAPONSET))
+	{
+		// RW 0x75D267 .. 0x75D285: 1 while the object has one of the button's FlagsUsedForToggle
+		const WeaponConditionFlags &f = obj.getWeaponSetFlags();
+		for (size_t w = 0; w < f.size() && w < b.m_flagsUsedForToggle.size(); ++w)
+		{
+			if (f[w] & b.m_flagsUsedForToggle[w])
+			{
+				return 1;
+			}
+		}
+		return 0;
+	}
+	if (b.hasOption(COMMAND_OPTION_TOGGLE_IMAGE_ON_FORMATION))
+	{
+		// RW 0x75D297 .. 0x75D2E0: 0 in the main formation, 1 in the other; no horde: 0 (retail keeps the button's last index)
+		const auto *horde = dynamic_cast<const HordeContain *>(obj.getContain());
+		return horde && !horde->isMainFormation() ? 1 : 0;
+	}
+	if (b.hasOption(COMMAND_OPTION_TOGGLE_IMAGE_ON_WEAPON))
+	{
+		if (b.m_command == GUI_COMMAND_TOGGLE_NO_AUTO_ACQUIRE)
+		{
+			static const int noAuto = ObjectTemplateInfoBuilder::objectStatusIndex("NO_AUTO_ACQUIRE"); // 0x17
+			return obj.testStatus((unsigned)noAuto) ? 0 : 1; // RW 0x75D2CF
+		}
+		if (b.m_command == GUI_COMMAND_TOGGLE_WEAPON)
+		{
+			// RW 0x75D2E3 .. 0x75D313: the slot of WeaponSlotToggle2 / 3 while the secondary / tertiary weapon is locked in, else WeaponSlotToggle1's
+			static const int secondary = Construction::modelConditionIndex("WEAPONLOCK_SECONDARY"); // 0x91
+			static const int tertiary = Construction::modelConditionIndex("WEAPONLOCK_TERTIARY");   // 0x92
+			return obj.testModelCondition((unsigned)secondary) ? b.m_weaponSlotToggle2
+				: obj.testModelCondition((unsigned)tertiary)   ? b.m_weaponSlotToggle3
+															   : b.m_weaponSlotToggle1;
+		}
+	}
+	return 0;
+}
+
+int ControlBar::formationImageIndex(const CommandButton &b, const Object &obj) const
+{
+	const std::vector<ObjectID> &selected = m_ctx.ui.selected();
+	if (b.m_command != GUI_COMMAND_HORDE_TOGGLE_FORMATION || selected.size() < 2)
+	{
+		return imageIndexOf(b, obj);
+	}
+	// RW 0x94460D .. 0x944698: every horde in its main formation counts one down, every other one up; 0 or more is index 1
+	static const int sold = ObjectTemplateInfoBuilder::objectStatusIndex("SOLD"); // 0x13
+	int balance = 0;
+	for (ObjectID id : selected)
+	{
+		Object *o = m_ctx.logic.findObjectByID(id);
+		if (!o || o->isKindOfName("IGNORED_IN_GUI") || o->testStatus((unsigned)sold))
+		{
+			continue;
+		}
+		if (const auto *horde = dynamic_cast<const HordeContain *>(o->getContain()))
+		{
+			balance += horde->isMainFormation() ? -1 : 1;
+		}
+	}
+	return balance >= 0 ? 1 : 0;
 }
 
 bool ControlBar::pressButton(int slot, bool inPalantir, bool shift)
@@ -84,6 +185,11 @@ bool ControlBar::pressButton(int slot, bool inPalantir, bool shift)
 	{
 		m_ctx.ui.message("GUI:NotEnoughMoneyToBuild"); // processCommandUI: CANMAKE_NO_MONEY
 		return false;
+	}
+	if (cb->state != ButtonState::CantAfford && cb->state != ButtonState::Purchased)
+	{
+		// RW 0x9407E1 .. 0x94085D: every press that got past the availability gate speaks before its command runs (an unaffordable one stops at RW 0x940642)
+		playButtonVoice(UnitVoiceResponse::VOICE_EVENT_BUTTON_PRESS, b, cb->imageIndex);
 	}
 	switch (b.m_command)
 	{
@@ -217,11 +323,15 @@ bool ControlBar::pressButton(int slot, bool inPalantir, bool shift)
 		case GUI_COMMAND_TOGGLE_WEAPONSET:
 		{
 			// lane HUD-4: RW 0x9412C8: MSG_WEAPONSET_TOGGLE with the context object's id (the logic case RW 0x77B529, GameLogic/WeaponSetToggle.cpp); the
-			// button's client side (RW 0x75D22E: the image index update) is not ported (S-1672)
+			// button's image index (RW 0x75D22E) follows the logic's flag at the bar's next update (imageIndexOf)
 			ClientMessage &m = m_ctx.stream.append(MSG_WEAPONSET_TOGGLE);
 			m.appendObjectID(m_source);
 			return true;
 		}
+		case GUI_COMMAND_WAKE_AUTO_PICKUP:
+			// RW 0x9412F8 / BFME2 0x93A928: MSG_WAKE_AUTO_PICKUP with the button's number only; the logic takes the player's selection
+			m_ctx.stream.append(MSG_WAKE_AUTO_PICKUP).appendInteger(AutoPickUpUpdate::buttonNumber(b));
+			return true;
 		case GUI_COMMAND_START_SELF_REPAIR:
 			// RotWK RW 0x940AF0 -> 0x941A70: the message carries no arguments.
 			m_ctx.stream.append(MSG_START_SELF_REPAIR);
@@ -560,6 +670,14 @@ bool ControlBar::rightPressButton(int slot, bool inPalantir, bool shift)
 			m_ctx.ui.setGUICommand(nullptr);
 		}
 		return false;
+	}
+	if (b.m_autoAbility)
+	{
+		// RW 0x9407F5 .. 0x94085D: the object's first AutoAbilityBehavior says whether this press turns the autocast on or off (asked before the toggle)
+		if (const AutoAbilityBehavior *autoAbility = AutoAbilityBehavior::first(*obj))
+		{
+			playButtonVoice(autoAbility->isAutoButton(b) ? UnitVoiceResponse::VOICE_EVENT_AUTO_ABILITY_OFF : UnitVoiceResponse::VOICE_EVENT_AUTO_ABILITY_ON, b, cb->imageIndex);
+		}
 	}
 	switch (b.m_command)
 	{

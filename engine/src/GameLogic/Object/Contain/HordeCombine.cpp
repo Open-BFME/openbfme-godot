@@ -245,9 +245,15 @@ void HordeContain::joinAsBannerCarrier(Object &other, Object *member, bool flag)
 			tracker->gainExpForLevel(1, true, false); // RW 0x876459: RW 0x79DA0A(1, 1, 0)
 		}
 	}
-	if (ExperienceTracker *tracker = other.getExperienceTracker())
+	raiseToOwnRank(other); // RW 0x87645E .. 0x876476
+}
+
+// RW 0x79D7E5(the horde's rank - his, 0)
+void HordeContain::raiseToOwnRank(Object &man) const
+{
+	if (ExperienceTracker *tracker = man.getExperienceTracker())
 	{
-		tracker->gainLevels(rankOf(*self) - tracker->getRank(), false); // RW 0x87645E .. 0x876476: RW 0x79D7E5(horde rank - carrier rank, 0)
+		tracker->gainLevels(rankOf(*getObject()) - tracker->getRank(), false);
 	}
 }
 

@@ -327,8 +327,9 @@ void HordeContainCore::removeMember(ObjectId id, bool templateIsSpecial)
 {
 	if (!isSpecial(id, templateIsSpecial))
 	{
-		// RW 0x873749: memberIndex[id] (operator[]: an absent member reads 0) goes back on the free list
-		m_freeList.push_back(m_memberIndex[id]);
+		// RW 0x873749: memberIndex[id] (operator[]: an absent member reads 0) goes to the front of the free list (RW 0x86DC96); a man who moves up leaves his
+		// old slot at its end (RW 0x873F1D, fillInLowestFreeSlot)
+		m_freeList.push_front(m_memberIndex[id]);
 	}
 	m_memberIndex.erase(id);
 	m_registered.erase(id);

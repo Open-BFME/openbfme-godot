@@ -31,7 +31,10 @@ if errorlevel 1 goto no_msvc
 
 cmake -S "%ROOT%engine" -B "%BUILD_DIR%" -G Ninja -DCMAKE_BUILD_TYPE=%BUILD_TYPE% -DOPENBFME_BUILD_TESTS=ON -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
 if errorlevel 1 exit /b 1
-cmake --build "%BUILD_DIR%" --target openbfme openbfme_tests
+rem CI builds the tests as two halves on two runners; the one that does not build the GDExtension sets OPENBFME_CI_TARGETS.
+set "TARGETS=openbfme openbfme_tests"
+if not "%OPENBFME_CI_TARGETS%"=="" set "TARGETS=%OPENBFME_CI_TARGETS%"
+cmake --build "%BUILD_DIR%" --target %TARGETS%
 if errorlevel 1 exit /b 1
 
 rem The helper executables the tests drive (x87_oracle, retail_oracle, numeric/apt/hash drivers): incremental,

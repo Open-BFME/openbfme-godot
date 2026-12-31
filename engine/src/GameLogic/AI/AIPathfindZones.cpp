@@ -8,7 +8,9 @@
 //   * the grid is zoned per 16 x 16 block (RW 0x939226); inside a block two 4-adjacent cells share a zone when RW 0x937FD2 says so:
 //     they agree on type, layer, connectsToLayer and the cell bits 17, 18, 19-20 and 22 (the pinched bit 16, bit 21 and bit 23 do
 //     not count). Raster order x outer, y inner, the left neighbour first then the lower one.
-//   * the zone descriptor (RW 0x937AFB): type, layer, connectsToLayer, bit 17, bit 18, bits 19-20, bit 22 of the zone's first cell.
+//   * the zone descriptor (RW 0x937AFB, BFME2 0x931196: the same code): type, layer, connectsToLayer, bit 17, bit 18, bits 19-20, bit 22 of the zone's
+//     first cell. The type has three bits (RW 0x937B14: and 7) where the cell's has four, so a wall top's rim (type 8) is a zone of its own that joins as
+//     CLEAR (0): a siege ladder whose top lands on the rim reaches the wall top.
 //   * the effective zone of a unit (RW 0x93894B): an AIR surface is zone 1; the surface mask gives a KIND (0x937B9F); the profile
 //     p = 2 * e + flag (e = (SlopeLimitIndex-1 >= 0 ? idx : 0) + b4 + 2 * b5, flag 1 = the terrain variant) selects a table of zone
 //     equivalences, built from the adjacent zone pairs (0x938E42): kind 0 joins adjacent zones of equal type, kind 1 {0,2},
@@ -153,7 +155,7 @@ void PathfindZoneManager::calculateZones(const PathfindGridView &map, const Path
 					{
 						described[id] = true;
 						ZoneInfo &zi = m_zones[id];
-						zi.type = (std::uint8_t)cell.getType();
+						zi.type = (std::uint8_t)((unsigned)cell.getType() & 7u); // three bits (RW 0x937B14): a wall top's rim (8) joins as CLEAR (0)
 						zi.layer = (std::uint8_t)cell.getLayer();
 						zi.conn = (std::uint8_t)cell.getConnectLayer();
 						zi.bit17 = cell.getBit17();

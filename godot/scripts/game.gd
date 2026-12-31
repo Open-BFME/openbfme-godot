@@ -1726,6 +1726,10 @@ func _on_shell_request(action: String, argument: String) -> void:
 		_save_flow.open_menu(2, 0xB, false) # lane SAVE-2: the main menu's Load Game (RW 0x91C360: mode 2, Campaign | Skirmish | War of the Ring, S-4003)
 	elif action == "SaveGameFile" or action == "LoadGameFile" or action == "DeleteGameFile":
 		_save_flow.request(action, argument) # lane SAVE-2: SaveLoad.apt's saved-game pages
+	elif action == "ScoreScreenSaveReplay":
+		load("res://scripts/game_replay.gd").new().open_replay_menu(self, 3) # RW 0x924C83 -> RW 0x816655(3, 4, 0)
+	elif action == "SaveReplayFile":
+		load("res://scripts/game_replay.gd").new().save_replay(self, argument)
 	elif action == "LoadReplayFile":
 		_begin_replay(argument)
 	elif action == "Lan":
@@ -2334,6 +2338,8 @@ func _set_control_bar_hidden(hidden: bool) -> void:
 	# lane CAMPUI-1: HideControlBar disables the notification box (it closes at once), ShowControlBar enables it (RW 0x804576 / 0x8046A1 -> RW 0x8EB2BA)
 	if _campaign_flow != null and _campaign_flow._cine != null:
 		_campaign_flow._cine.set_notification_enabled(not hidden)
+	if is_instance_valid(_hero_notices):
+		_hero_notices.set_enabled(not hidden)
 	# the tests read it back from the render list a few frames later
 	for i in 3:
 		await get_tree().process_frame
@@ -2517,6 +2523,10 @@ func _enter_game(rep: Dictionary) -> void:
 		printerr("GAME in-game music: ", ar.music_error)
 	if not _install_hud(rep):
 		return
+	_hero_notices = load("res://scripts/hero_notices.gd").new()
+	add_child(_hero_notices)
+	_game_nodes.append(_hero_notices)
+	_hero_notices.setup(_shell, _hud, _audio, _campaign_flow != null and _campaign_flow.active)
 	var hold: bool = RenderingServer.get_current_rendering_driver_name() == "metal"
 	if hold:
 		_world.set_auto_advance(false) # until _start_after_first_frame
@@ -3317,6 +3327,8 @@ func _open_objectives(mode: int) -> void:
 		_world.set_paused(true)
 	if _campaign_flow != null and _campaign_flow._cine != null:
 		_campaign_flow._cine.close_notification() # RW 0x8E8934: DoClose (RW 0x8EB2D8) before the screen opens
+	if is_instance_valid(_hero_notices):
+		_hero_notices.close()
 	if not _shell.shell_push("Objectives.apt"):
 		printerr("GAME Objectives.apt: ", str(_shell.get_shell_report().errors))
 		_close_objectives_unpause()
@@ -3433,6 +3445,7 @@ func _restore_sound_volumes() -> void:
 
 
 var _game_nodes: Array = []
+var _hero_notices: Node = null # scripts/hero_notices.gd: the heroes' arrival, return and death in the notification box
 
 # ---- lane END-2: the quit menu ---------------------------------------------------------------------------------------------------------------------
 
