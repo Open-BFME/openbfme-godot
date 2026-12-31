@@ -13,6 +13,21 @@
 
 namespace FXShaderGen
 {
+std::string DecalShader(bool additive)
+{
+	// DynamicDecal ADDITIVE is a projected 0x800 shadow (BFME2 0x1E0E43). Like selection_decals.gdshaderinc,
+	// Shadow::setOpacity (RW 0x73228B) scales RGB for ONE / ONE. Texture alpha must not attenuate the sum again.
+	std::string code = "shader_type spatial;\nrender_mode ";
+	code += additive ? "blend_add" : "blend_mix";
+	code += ", depth_draw_never, cull_disabled, unshaded, shadows_disabled;\n"
+			"uniform sampler2D decal_tex : filter_linear_mipmap, repeat_disable;\n"
+			"void fragment() {\n"
+			"\tvec4 t = texture(decal_tex, UV);\n";
+	code += additive ? "\tALBEDO = t.rgb * COLOR.rgb * COLOR.a;\n\tALPHA = 1.0;\n"
+					 : "\tALBEDO = t.rgb * COLOR.rgb;\n\tALPHA = t.a * COLOR.a;\n";
+	return code + "}\n";
+}
+
 namespace
 {
 

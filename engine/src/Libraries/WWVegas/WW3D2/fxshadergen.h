@@ -11,6 +11,9 @@
 namespace FXShaderGen
 {
 
+// Dynamic decals and the terrain scorch atlas.
+std::string DecalShader(bool additive);
+
 // PointGroup / GroundAligned sprites: `shader` is a FXParticleSystem::ParticleShader, `ground` the ground-aligned
 // quad, `soft` the soft-particle fade (a reference-1 alpha test stays hard).
 std::string SpriteShader(int shader, bool ground, bool soft);

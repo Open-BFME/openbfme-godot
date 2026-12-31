@@ -7,6 +7,7 @@
 
 #include "GodotDevice/GodotRetailFileSystem.h"
 #include "GodotDevice/GodotW3DMaterial.h"
+#include "GameClient/FXDecalGrid.h"
 #include "GameClient/FXLightCull.h"
 #include "GameClient/ParticleTexture.h"
 #include "Libraries/WWVegas/WW3D2/fxshadergen.h"
@@ -412,6 +413,8 @@ void FXPlayer::updateClientEffects()
 		{
 			m_scorchMaterial.instantiate();
 			m_scorchMaterial->set_shader(decalShaderFor(false));
+			// Draw the terrain scorch first. At equal priority a camera-dependent batch sort can cover its dynamic decal.
+			m_scorchMaterial->set_render_priority(-1);
 			m_scorchNode = memnew(MeshInstance3D);
 			m_scorchNode->set_name("Scorches");
 			m_scorchNode->set_material_override(m_scorchMaterial);
@@ -489,6 +492,10 @@ void FXPlayer::updateClientEffects()
 	std::map<DecalKey, std::vector<const DecalFx *>> groups;
 	for (const DecalFx &d : decals)
 	{
+		if (!d.opacityAt(m_playback->clientFrame()))
+		{
+			continue; // the lifetime can extend well beyond the visible fade
+		}
 		const int shader = d.desc.shader == 1 ? 1 : 0;
 		groups[DecalKey{ d.desc.name, shader }].push_back(&d);
 	}
@@ -525,22 +532,18 @@ void FXPlayer::updateClientEffects()
 			const float b = (float)(d->desc.color & 0xff) / 255.0f;
 			// ShadowTypeInfo's sizeX / sizeY are the decal's full width / height (ZH W3DProjectedShadowManager::addDecal: m_decalSizeX = sizeX,
 			// the quad's corners at objPos -+ size * 0.5)
-			const float h = d->desc.size * 0.5f;
-			const float c = std::cos(d->desc.yaw), s = std::sin(d->desc.yaw);
 			const int32_t base = (int32_t)verts.size();
-			const float corner[4][2] = { { -h, -h }, { h, -h }, { h, h }, { -h, h } };
-			for (int k = 0; k < 4; ++k)
-			{
-				const float lx = corner[k][0], ly = corner[k][1];
-				const float x = d->desc.position.x + lx * c - ly * s;
-				const float y = d->desc.position.y + lx * s + ly * c;
-				const float z = m_playback->groundHeight(x, y) + 1.0f;
-				verts.push_back(toGodotSpace(Coord3D{ x, y, z }));
-				colors.push_back(Color(r, g, b, opacity));
-				uvs.push_back(k == 0 ? Vector2(0, 0) : k == 1 ? Vector2(1, 0) : k == 2 ? Vector2(1, 1) : Vector2(0, 1));
-			}
-			indices.push_back(base); indices.push_back(base + 1); indices.push_back(base + 2);
-			indices.push_back(base); indices.push_back(base + 2); indices.push_back(base + 3);
+			BuildFXDecalGrid(d->desc, [this](float x, float y) { return m_playback->groundHeight(x, y); },
+				[&](const Coord3D &pos, float u, float v) {
+					verts.push_back(toGodotSpace(pos));
+					colors.push_back(Color(r, g, b, opacity));
+					uvs.push_back(Vector2(u, v));
+				},
+				[&](int a, int b, int c) {
+					indices.push_back(base + a);
+					indices.push_back(base + b);
+					indices.push_back(base + c);
+				});
 		}
 		Ref<ArrayMesh> mesh;
 		mesh.instantiate();
@@ -974,14 +977,7 @@ Ref<Shader> FXPlayer::decalShaderFor(bool additive)
 	if (s.is_null())
 	{
 		s.instantiate();
-		s->set_code(String("shader_type spatial;\nrender_mode ") + (additive ? "blend_add" : "blend_mix")
-			+ ", depth_draw_never, cull_disabled, unshaded, shadows_disabled;\n"
-			  "uniform sampler2D decal_tex : filter_linear_mipmap, repeat_disable;\n"
-			  "void fragment() {\n"
-			  "\tvec4 t = texture(decal_tex, UV);\n"
-			  "\tALBEDO = t.rgb * COLOR.rgb;\n"
-			  "\tALPHA = t.a * COLOR.a;\n"
-			  "}\n");
+		SetShaderCode(s.ptr(), toGodot(FXShaderGen::DecalShader(additive)), additive ? "FX additive decal" : "FX alpha decal");
 	}
 	return s;
 }
