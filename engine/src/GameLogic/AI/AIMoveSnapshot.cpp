@@ -12,7 +12,10 @@
 
 void AIMover::xfer(Xfer &x)
 {
-	XferVersion v{ 1, 2 }; // 2: the portal flag (lane WALL-2)
+	// Enhanced-only: v3 adds the hold counter and nearest distance. Original
+	// still writes v2, but must consume v3 saves made before the profile split.
+	const bool enhanced = m_pf.uberLimits();
+	XferVersion v{ 1, (std::uint8_t)(x.isLoading() || enhanced ? 3 : 2) };
 	x.xferVersion(v);
 	bool hasPath = m_path != nullptr;
 	x.xferBool(&hasPath);
@@ -81,6 +84,21 @@ void AIMover::xfer(Xfer &x)
 	if (v.current >= 2)
 	{
 		x.xferBool(&m_onPortal); // lane WALL-2: RW AI + 0x3BB, the walk through a portal (doLocomotor's portal branch)
+	}
+	else if (x.isLoading())
+	{
+		m_onPortal = false;
+	}
+	if (v.current >= 3)
+	{
+		x.xferInt(&m_heldFrames);
+		x.xferReal(&m_nearest);
+	}
+	if (x.isLoading() && (v.current < 3 || !enhanced))
+	{
+		// Loading into a live mover must give the same state as a fresh one.
+		m_heldFrames = 0;
+		m_nearest = -1.0f;
 	}
 }
 

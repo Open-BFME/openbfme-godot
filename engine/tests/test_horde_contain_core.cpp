@@ -7,6 +7,8 @@
 #include "doctest.h"
 #include "IniTestUtil.h"
 #include "HordeTestUtil.h"
+#include "Common/XferLoad.h"
+#include "Common/XferSave.h"
 
 #include "GameLogic/Module/HordeContain.h"
 #include "GameLogic/Object/Contain/HordeContainCore.h"
@@ -537,4 +539,36 @@ TEST_CASE("HordeContainCore retail: the slot table of every HordeContain / Horse
 	CHECK(withJitter == 87);            // independent python scan: modules with a positive RandomOffset axis
 	CHECK(jitterDraws == 1802);         // and the number of build-time draws (Position count x positive axes)
 	CHECK(modulesWithRanks == 142 - 0); // every one of these 142 modules lists at least one RankInfo position
+}
+
+TEST_CASE("HordeContainCore: passage bounds follow a replaced slot table and a restored table")
+{
+	HordeContainModuleData d = parseHorde("  RankInfo = RankNumber:1 UnitType:Fighter Position:X:3 Y:4 Position:X:-3 Y:-4");
+	GameLogicRandom rng(RandomAlgorithm::RotWK_GameDat_LCG);
+	rng.initGameLogicRandom(1, -1);
+	HordeContainCore core(d, rng, sameName);
+	const auto check = [&]() {
+		const auto &b = core.passageBounds();
+		CHECK(b.front == 3.0f);
+		CHECK(b.rear == 3.0f);
+		CHECK(b.travelHalfWidth == 4.0f);
+		CHECK(b.halfWidth == 4.0f);
+		CHECK(b.radius == 5.0f);
+	};
+	core.buildSlots(true);
+	check();
+	XferSave saved;
+	core.xfer(saved);
+
+	d = parseHorde("  RankInfo = RankNumber:1 UnitType:Fighter Position:X:1000 Y:0 Position:X:-1000 Y:0");
+	core.buildSlots(true);
+	CHECK(core.passageBounds().radius == 512.0f);
+	CHECK(core.passageBounds().halfWidth == 0.0f);
+	CHECK(core.passageBounds().front == 1000.0f);
+	XferLoad load(saved.data());
+	core.xfer(load);
+	check();
+	XferSave restored;
+	core.xfer(restored);
+	CHECK(saved.data() == restored.data());
 }

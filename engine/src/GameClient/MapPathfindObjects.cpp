@@ -115,6 +115,7 @@ void MapPathfindObjects::kindsOf(const MapTemplateInfo &info, bool (&kinds)[PK_C
 		{ PK_HERO, "HERO" },
 		{ PK_SHIP, "SHIP" },
 		{ PK_PATH_THROUGH_INFANTRY, "PATH_THROUGH_INFANTRY" },
+		{ PK_TROLL, "TROLL" },
 		{ PK_HEAVY_MELEE_HITTER, "HEAVY_MELEE_HITTER" },
 		{ PK_DO_NOT_CLASSIFY, "DO_NOT_CLASSIFY" },
 		{ PK_SIEGE_LADDER, "SIEGE_LADDER" },

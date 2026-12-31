@@ -21,12 +21,27 @@
 #include "GameLogic/ObjectTemplateInfo.h"
 #include "GameLogic/SimMath.h"
 
+#include <algorithm>
 #include <cfloat>
 #include <map>
 #include <stdexcept>
 #include <utility>
 
 // the 0x30 byte entry of RW 0xA394F0 (Object + 0x4E8)
+// Enhanced only. Soldiers in one formation search overlapping tiles.
+// Keep a tile's candidates together, including the stored node bounds.
+// Positions are deliberately live: earlier soldiers may already have moved.
+struct PartitionManager::FormationBin
+{
+	struct Candidate
+	{
+		Entry *entry;
+		Object *object;
+		std::uint8_t x0, y0, x1, y1;
+	};
+	std::vector<Candidate> items;
+};
+
 struct PartitionManager::Entry
 {
 	Object *object = nullptr;
@@ -51,6 +66,85 @@ struct PartitionManager::Entry
 	mutable bool ownValid = false;
 	mutable std::uint32_t ownVersion = 0;
 	mutable Geometry own;
+
+	// Enhanced only. Live positions choose the candidate list, stored
+	// quadtree nodes still determine membership and ITER_FASTEST order.
+	// None of this is authoritative or saved.
+	struct FormationLink
+	{
+		size_t index = 0;
+		int bin = -1;
+		std::uint32_t node = 0;
+		std::uint64_t order = 0;
+		std::uint8_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+		bool leader = false;
+		void unlink(std::vector<FormationBin> &bins)
+		{
+			if (bin < 0) return;
+			auto &items = bins[bin].items;
+			// Tile order is immaterial. Ordered queries still use node/order.
+			if (index != items.size() - 1)
+			{
+				items[index] = items.back();
+				items[index].entry->formation.index = index;
+			}
+			items.pop_back();
+			bin = -1;
+		}
+	} formation;
+
+	// A power-of-two grid wraps instead of clamping at the map boundary.
+	// Aliases only add candidates. Leaders make wider queries than models.
+	static constexpr int gridSize = 128;
+	static constexpr int gridArea = gridSize * gridSize;
+	static constexpr int overflowBin = gridArea * 2;
+	static bool regular(const Coord3D &p)
+	{
+		constexpr float limit = 1048576.0f;
+		return p.x >= -limit && p.x <= limit && p.y >= -limit && p.y <= limit;
+	}
+	static int tile(float v, bool leader)
+	{
+		// One tile spans 256 units for leaders, 32 for models.
+		return SimMath::truncToInt32(SimMath::mulf32(v, leader ? 0x1p-8f : 0x1p-5f));
+	}
+	static int bucket(int x, int y, bool leader)
+	{
+		return (leader ? gridArea : 0) + (int)((unsigned)x & (gridSize - 1)) * gridSize + (int)((unsigned)y & (gridSize - 1));
+	}
+
+	void moveInGrid(std::vector<FormationBin> &bins)
+	{
+		const Coord3D &p = *object->getPosition();
+		const bool leader = formation.leader;
+		const int bin = regular(p) ? bucket(tile(p.x, leader), tile(p.y, leader), leader) : overflowBin;
+		if (formation.bin == bin) return;
+		formation.unlink(bins);
+		auto &items = bins[bin].items;
+		formation.bin = bin;
+		formation.index = items.size();
+		items.push_back({this, object, formation.x0, formation.y0, formation.x1, formation.y1});
+	}
+
+	void linkFormation(std::vector<FormationBin> &bins, std::uint32_t node, std::uint64_t order)
+	{
+		static const int horde = ObjectTemplateInfoBuilder::kindOfIndex("HORDE");
+		formation.leader = object->isKindOf((unsigned)horde);
+		formation.node = (std::uint32_t)layerPlus1 * kNodes + node;
+		formation.order = order;
+		// The highest differing cell bit is where insert stopped descending.
+		// Every lower bit belongs to that node's rectangle too.
+		static_assert(kDepth <= 8);
+		unsigned low = mask;
+		low |= low >> 1;
+		low |= low >> 2;
+		low |= low >> 4;
+		formation.x0 = (std::uint8_t)(x & ~low);
+		formation.y0 = (std::uint8_t)(y & ~low);
+		formation.x1 = (std::uint8_t)(x | low);
+		formation.y1 = (std::uint8_t)(y | low);
+		moveInGrid(bins);
+	}
 };
 
 namespace
@@ -262,6 +356,21 @@ namespace
 // RW 0xA3AD30 / 0xA3ADA0: fld v; fsub lo; fmul scale; fild cells; fmulp; fstp qword; floor; fstp dword; fistp; clamp 0 .. cells - 1 (unsigned compare)
 std::uint32_t cellIndex(float v, float lo, float scale)
 {
+	// On the fast path the PC24 subtraction and both nonzero
+	// products stay normal in binary32. A positive result truncates to
+	// the same cell as floor then fistp. Negative cells clamp to zero.
+	// Retain the wide path for unusual scales, tiny deltas and overflow.
+	static_assert(PartitionManager::kCells <= 256); // 2^20 * 256 fits int32
+	const float delta = SimMath::subf32(v, lo);
+	if (delta <= 0x1p20f && delta >= -0x1p20f && scale >= 0x1p-50f && scale <= 1.0f)
+	{
+		if (delta <= 0.0f) return 0;
+		if (delta >= 0x1p-50f)
+		{
+			const float t = SimMath::mulf32(SimMath::mulf32(delta, scale), (float)PartitionManager::kCells);
+			return t >= (float)PartitionManager::kCells ? (std::uint32_t)PartitionManager::kCells - 1 : (std::uint32_t)SimMath::truncToInt32(t);
+		}
+	}
 	double t = SimMath::pc24SubW((double)v, (double)lo);
 	t = SimMath::pc24MulW(t, (double)scale);
 	t = SimMath::pc24MulW(t, (double)PartitionManager::kCells);
@@ -452,11 +561,18 @@ void PartitionManager::insert(Entry &e)
 	}
 	n.head = &e;
 	e.layerPlus1 = layer + 1;
+	if (!m_formationBins.empty())
+	{
+		// An insertion always prepends, even when the object changed layer.
+		const auto order = e.nodeNext ? e.nodeNext->formation.order + 1 : 0;
+		e.linkFormation(m_formationBins, (std::uint32_t)node, order);
+	}
 }
 
 // RW 0xA3B2E0: unlink, then the counts of the path the entry's stored cells give
 void PartitionManager::remove(Entry &e)
 {
+	if (!m_formationBins.empty()) e.formation.unlink(m_formationBins);
 	if (e.nodeNext)
 	{
 		e.nodeNext->nodePrev = e.nodePrev;
@@ -494,6 +610,7 @@ void PartitionManager::clearTrees()
 {
 	for (Entry *e = m_entries; e; e = e->allNext)
 	{
+		if (!m_formationBins.empty()) e->formation = {};
 		if (e->nodePrev)
 		{
 			*e->nodePrev = nullptr;
@@ -501,6 +618,7 @@ void PartitionManager::clearTrees()
 		e->nodePrev = nullptr;
 		e->nodeNext = nullptr;
 	}
+	m_formationBins.clear();
 	for (std::vector<Node> &tree : m_trees)
 	{
 		for (Node &n : tree)
@@ -612,6 +730,9 @@ void PartitionManager::markDirty(Object &obj)
 		return;
 	}
 	Entry &e = *m_byId[id];
+	// A second move in this frame may have crossed another tile even
+	// though the entry is already queued for the next tree update.
+	if (!m_formationBins.empty()) e.moveInGrid(m_formationBins);
 	if (e.dirtyPrev)
 	{
 		return;
@@ -729,6 +850,14 @@ bool PartitionManager::allowed(Object &obj, const PartitionFilterList &filters) 
 }
 
 // the distance functions of RW table 0xDBDAF8: the x87 register value (24-bit significand, the wide exponent of the carrier)
+// RW 0xA3A7A0: dy, dx; dx^2 + dy^2
+static double centerDistance2D(const Coord3D &c, const Coord3D &p)
+{
+	const double dy = SimMath::pc24SubW((double)p.y, (double)c.y);
+	const double dx = SimMath::pc24SubW((double)p.x, (double)c.x);
+	return SimMath::pc24AddW(SimMath::pc24MulW(dx, dx), SimMath::pc24MulW(dy, dy));
+}
+
 double PartitionManager::distance(DistanceCalculationType type, const Coord3D &c, const Entry &e, float radiusSqr) const
 {
 	return distanceTo(type, c, *e.object, entryGeometry(e), radiusSqr);
@@ -795,12 +924,7 @@ double PartitionManager::distanceTo(DistanceCalculationType type, const Coord3D 
 		}
 		case FROM_CENTER_2D:
 		default:
-		{
-			// RW 0xA3A7A0: dy, dx; dx^2 + dy^2
-			const double dy = SimMath::pc24SubW((double)p->y, (double)c.y);
-			const double dx = SimMath::pc24SubW((double)p->x, (double)c.x);
-			return SimMath::pc24AddW(SimMath::pc24MulW(dx, dx), SimMath::pc24MulW(dy, dy));
-		}
+			return centerDistance2D(c, *p);
 	}
 }
 
@@ -1749,6 +1873,111 @@ static std::uint32_t partitionNodeOf(std::uint32_t ex, std::uint32_t ey, std::ui
 		node += child * stride + 1;
 	}
 	return node;
+}
+
+static bool withinStep(const Coord3D &center, const Coord3D &p, float limitSqr)
+{
+	const float dx = SimMath::subf32(p.x, center.x), dy = SimMath::subf32(p.y, center.y);
+	return !(SimMath::sumSquares2(dx, dy) > limitSqr);
+}
+
+// Enhanced only. A soldier makes this query for nearly every step. Large
+// objects straddling a quadrant can otherwise put hundreds of distant
+// models on the same list as the one soldier in front of it.
+PartitionHits PartitionManager::formationNeighbors(const Coord3D &center, float radius, FormationKind kind,
+	const Object *skip, float stepLimitSqr)
+{
+	const bool leaders = kind == FormationKind::Leaders;
+	// Workers have read-only access to the partition.
+	// The shared front spans 600 units. At the leader tile size of 256
+	// this still visits at most six tiles per axis, well below gridSize.
+	if (!m_logic.uber() || threadScope() || !Entry::regular(center) || !(radius >= 0 && radius <= (leaders ? 600.0f : 512.0f)))
+	{
+		static const int horde = ObjectTemplateInfoBuilder::kindOfIndex("HORDE");
+		PartitionFilterFn select([&](Object &o) {
+			return &o != skip && o.isKindOf((unsigned)horde) == leaders &&
+				(stepLimitSqr == FLT_MAX || withinStep(center, *o.getPosition(), stepLimitSqr));
+		});
+		return iterateObjectsInRange(center, radius, FROM_CENTER_2D, {&select}, ITER_FASTEST);
+	}
+
+	if (m_formationBins.empty())
+	{
+		// Also reached after a map change or restore. Use the saved lists,
+		// including dirty objects whose current centre is in a different tile.
+		m_formationBins.resize(Entry::overflowBin + 1);
+		for (Entry *e = m_entries; e; e = e->allNext)
+		{
+			const auto node = partitionNodeOf(e->x, e->y, e->mask, nullptr);
+			if (m_trees[(size_t)e->layerPlus1][node].head != e) continue;
+			std::uint64_t order = m_entryCount;
+			for (Entry *p = e; p; p = p->nodeNext) p->linkFormation(m_formationBins, node, order--);
+		}
+	}
+
+	// Match the rectangle and the distance comparison of the ordinary walk.
+	const auto x0 = cellX(SimMath::pc24Sub(center.x, radius)), x1 = cellX(SimMath::pc24Add(radius, center.x));
+	const auto y0 = cellY(SimMath::pc24Sub(center.y, radius)), y1 = cellY(SimMath::pc24Add(radius, center.y));
+	const float radiusSqr = SimMath::pc24Mul(radius, radius);
+	PartitionHits::Pool &pool = hitPool();
+	std::vector<PartitionHit> out = takeBuffer(pool);
+	// At |position| <= 2^20 a unit of padding exceeds rounding at both
+	// edges of the search. No supported radius covers a full grid period.
+	const float reach = stepLimitSqr >= 0.0f && stepLimitSqr < radiusSqr ? (float)SimMath::sqrtd((double)stepLimitSqr) : radius;
+	const float extent = SimMath::addf32(reach, 1.0f);
+	const float minX = SimMath::subf32(center.x, extent), maxX = SimMath::addf32(center.x, extent);
+	const float minY = SimMath::subf32(center.y, extent), maxY = SimMath::addf32(center.y, extent);
+	const int left = Entry::tile(minX, leaders), right = Entry::tile(maxX, leaders);
+	const int bottom = Entry::tile(minY, leaders), top = Entry::tile(maxY, leaders);
+	const auto scan = [&](int bin) {
+		for (const auto &item : m_formationBins[bin].items)
+		{
+			if (item.x0 > x1 || item.y0 > y1 || item.x1 < x0 || item.y1 < y0 || item.object == skip) continue;
+			const Coord3D &p = *item.object->getPosition();
+			// Unbounded coordinates still take the full extended-exponent path.
+			if (bin == Entry::overflowBin)
+			{
+				if (item.entry->formation.leader != leaders) continue;
+				if (stepLimitSqr != FLT_MAX && !withinStep(center, p, stepLimitSqr)) continue;
+				const double d = centerDistance2D(center, p);
+				if (!(d > radiusSqr)) out.push_back({item.object, SimMath::fstpDword(d)});
+				continue;
+			}
+			if (p.x < minX || p.x > maxX || p.y < minY || p.y > maxY) continue;
+			const float dx = SimMath::subf32(p.x, center.x), dy = SimMath::subf32(p.y, center.y);
+			const float step = SimMath::sumSquares2(dx, dy);
+			if (stepLimitSqr != FLT_MAX && step > stepLimitSqr) continue;
+			// centerDistance2D uses PC24 with a wider exponent. For regular
+			// coordinates |delta| <= 2^21. When each nonzero |delta| is at
+			// least 2^-50, the squares and sum are normal binary32 and the
+			// same 24-bit operations already gave us the exact distance.
+			const bool exact = (dx == 0 || dx <= -0x1p-50f || dx >= 0x1p-50f) &&
+				(dy == 0 || dy <= -0x1p-50f || dy >= 0x1p-50f);
+			if (exact)
+			{
+				if (step <= radiusSqr) out.push_back({item.object, step});
+				continue;
+			}
+			const double d = centerDistance2D(center, p);
+			if (d > radiusSqr) continue;
+			out.push_back({item.object, SimMath::fstpDword(d)});
+		}
+	};
+	for (int x = left; x <= right; ++x)
+		for (int y = bottom; y <= top; ++y)
+			scan(Entry::bucket(x, y, leaders));
+	scan(Entry::overflowBin);
+
+	if (kind == FormationKind::StrideModels) return PartitionHits(*this, pool, std::move(out));
+
+	// Node indices are in walk order. A later insertion comes first
+	// within one node, regardless of the order in which models moved.
+	std::sort(out.begin(), out.end(), [&](const PartitionHit &a, const PartitionHit &b) {
+		const auto &x = m_byId[a.object->getID()]->formation;
+		const auto &y = m_byId[b.object->getID()]->formation;
+		return x.node != y.node ? x.node < y.node : x.order > y.order;
+	});
+	return PartitionHits(*this, pool, std::move(out));
 }
 
 // rule 4 (validate before linking): every check runs on the pending record first (each entry's object exists and is listed once; every list names

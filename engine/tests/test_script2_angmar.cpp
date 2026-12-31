@@ -194,11 +194,27 @@ static void runFoundation(SimulationProfile profile, bool defend, const SaveGame
 		// pin: fix/replacement-soldiers (bannerCheck joins the Angmar wolf-rider hordes' banner carriers via combine RW 0x870204 -> 0x876481 with their slot, rank and
 		// formation modifiers, plus removeMember free-list front push RW 0x86DC96) moves it: banner carrier hits 47 -> 45, wolf rider hits 508 -> 478, the last sling hit
 		// takes 1177 (604); the scene still ends in defeat at frame 2650. Measured on main 6bdf7bac + the change.
-		// pin: accuracy/simmath-terrain-geometry (the closest-enemy search measures to the target's 2D bounding circle: type 1 of RW 0xDBDAF8 / BFME2 0xDD7EC0,
-		// pushed at RW 0x700A9B / BFME2 0x6FF43F) moves it: wolf rider hits 478 -> 477, every other row as before, and the scene still ends in defeat, at frame 2658
-		// (2650); with that one caller switched back the old row holds. Measured on main 51f7c283c + the change.
-		const std::map<std::string, int> expected = { { "AngmarThrallMasterWolfBanner dealt 2 taken 2", 45 }, { "AngmarTrollSling dealt 1350 taken 1177", 1 },
-			{ "AngmarTrollSling dealt 1350 taken 1350", 4 }, { "AngmarTrollSling dealt 50 taken 50", 5 }, { "AngmarWolfRider dealt 5 taken 5", 477 } };
+		// pin: units go around each other (Enhanced only, docs/UBER.md AVOID) moves it: men of the waves on foot reach the citadels too, Dark Dunedain hits 0 -> 15,
+		// Dark Ranger hits 0 -> 80; the last sling hit takes 906 (1177), banner carrier hits 45 -> 48, wolf rider hits 478 -> 498. Measured on main 29e4c909 + the change
+		// pin: the same change after its review (a horde's member keeps clear of the whole body of a troll or a siege engine, a way around stays on the map, a hull that
+		// backs up is limited to its speed; Enhanced only) moves it: Dark Dunedain hits 15 -> 0, Dark Ranger hits 80 -> 0, banner carrier hits 48 -> 40, wolf rider hits
+		// 498 -> 378, full sling hits 4 -> 5, the last sling hit is a 50 that takes 42 (906). Measured on main 29e4c909 + the change
+		// pin: Enhanced formation steering and melee approaches change who reaches the undefended citadels.
+		// With #717 member movement restored in isolation, neither ranged unit landed a hit and riders landed 605.
+		// With the new movement both ranged units contribute and the last sling takes the remaining 195.
+		// pin: Merging main 4f046256 (#929 geometry) with Enhanced battalion movement changes the counterattack:
+		// Dunedain 28 -> 29, Rangers 45 -> 36, full and light sling hits 5 -> 4 and 6 -> 5. Defeat at frame 2769 on MSVC.
+		// pin: Main c118a821 changes the reservation footprint and path search. With Enhanced battalion movement,
+		// the counterattack now destroys the fortress at 2709 and reaches defeat at 2792 (Windows MSVC).
+		const std::map<std::string, int> expected = {
+			{ "AngmarDarkDunedain dealt 20 taken 20", 18 },
+			{ "AngmarDarkRanger dealt 5 taken 5", 18 },
+			{ "AngmarThrallMasterWolfBanner dealt 2 taken 2", 58 },
+			{ "AngmarTrollSling dealt 1350 taken 1350", 4 },
+			{ "AngmarTrollSling dealt 1350 taken 499", 1 },
+			{ "AngmarTrollSling dealt 50 taken 50", 5 },
+			{ "AngmarWolfRider dealt 5 taken 5", 562 },
+		};
 		CHECK(kinds == expected);
 	};
 	if (!saved)

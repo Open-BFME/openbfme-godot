@@ -15,10 +15,17 @@
 #include "GameLogic/AI/AIPathfind.h"
 
 #include <functional>
+#include <vector>
 
 namespace PathfindRectangle
 {
 // Visits the covered cells row by row (x, y); a visitor that answers non-zero ends the walk. Answers that value, 0 after a full walk, -1 when the corners
 // fall together. Cells off the map are the visitor's to skip (RW: no cell, no call)
 int fill(const ICoord2D &cell, int width, int height, float angle, const std::function<int(int, int)> &visit);
+
+// Enhanced only. The offsets apply to centres within this window.
+// Passing first also accepts a partial window, from the returned x and y
+// offsets through +kGoalWindow inclusive. Else require the whole window.
+constexpr int kGoalWindow = 50;
+bool translatedCells(const ICoord2D &cell, int width, int height, float angle, std::vector<ICoord2D> &out, ICoord2D *first = nullptr);
 } // namespace PathfindRectangle

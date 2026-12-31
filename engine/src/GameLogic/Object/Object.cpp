@@ -590,11 +590,18 @@ void Object::updateTriggerAreaFlags(bool pathCellChanged)
 // with double products and float stores as VIS-1's port had them
 void Object::updateVisionGroundReference()
 {
-	const ShroudManager::TemplateVision tv = ShroudManager::templateVision(*static_cast<const ThingTemplate *>(m_template)->getFinalOverride());
-	if (!(tv.bonusPerFoot > 0.0f) || !m_ai)
-	{
-		return;
-	}
+	if (!m_ai) return;
+	const auto &tt = *static_cast<const ThingTemplate *>(m_template)->getFinalOverride();
+	// A cell change only needs the height samples for a positive bonus.
+	// Match templateVision's zero default and both numeric field types.
+	// Read the live override; caching the value would miss INI changes.
+	static const std::string bonusKey("VisionBonusPercentPerFoot");
+	const FieldValue *value = tt.findField(bonusKey);
+	if (!value) return;
+	const float *real = std::get_if<float>(value);
+	const long long *integer = std::get_if<long long>(value);
+	if (!(real ? *real > 0.0f : integer && *integer > 0)) return;
+	const ShroudManager::TemplateVision tv = ShroudManager::templateVision(tt);
 	// PORT GUARD: retail divides by the count with no test (a template with VisionBonusTestSegments = 0 would get 0 / 0); no shipped template sets it
 	if (tv.bonusTestSegments <= 0)
 	{

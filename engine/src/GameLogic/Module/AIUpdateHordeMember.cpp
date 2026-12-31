@@ -54,6 +54,28 @@
 
 namespace
 {
+// Enhanced-only: smooth short bends without cutting through the intervening
+// terrain. A sidestep can leave us off the path, so budget one stride from
+// the soldier's actual position, regardless of the path's closest point.
+Coord3D formationDetourStep(Path &path, Pathfinder &pf, const PathfindObject &member, unsigned surfaces,
+	const Coord3D &start, float step)
+{
+	Coord3D aim = path.computePointAhead(SimMath::mulf32(step, 2.0f)).position;
+	if (pf.isLineBlocked(&member, surfaces, LAYER_GROUND, start, aim))
+	{
+		aim = path.computePointAhead(step).position;
+	}
+	const float dx = SimMath::subf32(aim.x, start.x), dy = SimMath::subf32(aim.y, start.y);
+	const float distance = SimMath::length2d(dx, dy);
+	if (distance > step)
+	{
+		const float scale = SimMath::divf32(step, distance);
+		aim.x = SimMath::addf32(start.x, SimMath::mulf32(dx, scale));
+		aim.y = SimMath::addf32(start.y, SimMath::mulf32(dy, scale));
+	}
+	return aim;
+}
+
 struct MemberBits
 {
 	int climbing = AIUpdateInterface::modelConditionBit("CLIMBING");
@@ -310,22 +332,36 @@ unsigned AIUpdateInterface::hordeMemberUpdate()
 		// RW 0x66CC42 .. 0x66CCE7: from a valid cell, a step RW 0x6F1B3E refuses drops the path, puts the member on its layer (AdjustLayer RW 0x6F0741, the call
 		// RW 0x66CCB4; lane WALL-4) and asks RW 0x6F74D0
 		if (m_world->mapReady() && m_world->pathfinder().validMovementPosition(&adapter(), locomotorInfo(), adapter().getLayer(), &start) &&
-			!m_mover->stepValid(start, target))
+			!m_mover->stepValid(start, target, memberStepUse()))
 		{
 			m_mover->destroyPath();
 			setLayer(m_world->pathfinder().adjustLayer(adapter(), adapter().getLayer()));
 			Path *p = m_mover->pathReachingGoal(start);
 			m_mover->setPath(p);
-			if (!p)
+			// Enhanced-only: when the search cannot reach a formation slot,
+			// keep the refused stride for local avoidance. Substituting the
+			// distant slot here scales a sidestep to the whole remaining trip.
+			if (!p && !(goal == AIGOAL_EXPLICIT_WITH_PATH && adapter().getLayer() == LAYER_GROUND &&
+				memberStepUse() == AIMover::StepUse::Formation))
 			{
 				target = goalPos;
 			}
 		}
 	}
-	// 8. RW 0x66CCEA .. 0x66CDF9
-	if (goal == AIGOAL_EXPLICIT_WITH_PATH && m_mover->path())
+	// Enhanced-only: the straight walk just failed, or we're still rounding
+	// the obstacle. Leave combat, deployment and special traversals alone.
+	Path *route = goal == AIGOAL_EXPLICIT_WITH_PATH ? m_mover->path() : nullptr;
+	const bool detour = route && container && !container->getContainedBy() && m_curLocomotor && m_world->mapReady() &&
+		memberStepUse() == AIMover::StepUse::Formation && adapter().getLayer() == LAYER_GROUND &&
+		!route->hasWaypointNodes();
+	if (detour)
 	{
-		Path *path = m_mover->path();
+		target = formationDetourStep(*route, m_world->pathfinder(), adapter(), locomotorInfo().validSurfaces, start, step);
+	}
+	// 8. RW 0x66CCEA .. 0x66CDF9
+	else if (route)
+	{
+		Path *path = route;
 		const LocomotorPathPoint ahead = path->computePointAhead(m_curLocomotor ? m_curLocomotor->speed() : 40.0f); // RW 0x766173 (RW 0x5E36F7, else 40)
 		if (path->hasExplicitZ())
 		{
@@ -353,6 +389,11 @@ unsigned AIUpdateInterface::hordeMemberUpdate()
 			// RW 0x66CD74 .. 0x66CDAA: fld remaining (RW 0x765972), fadd the extra distance, fstp; 1.5 steps
 			const float rem = NumericState::fstpDword(NumericState::pc24AddW((double)path->remainingDistanceFrom(ahead), (double)m_mover->pathExtraDistance()));
 			m_curLocomotor->locomotorMoveTowardsPosition(locomotorHost(), ahead.position, rem, SimMath::mulf32(step, 1.5f));
+			Coord3D beside = *obj->getPosition();
+			if (stepBesideModels(start, goalPos, beside))
+			{
+				obj->setPosition(&beside); // Enhanced
+			}
 		}
 		setCondition(*obj, b.moving);
 		Path *still = m_mover->path();
@@ -362,8 +403,32 @@ unsigned AIUpdateInterface::hordeMemberUpdate()
 		}
 		return 1;
 	}
+	// Enhanced: around the other models; a member that finds no way waits a frame and one that turned aside looks where it goes
+	const bool aside = stepBesideModels(start, goalPos, target);
+	const bool stopped = target.x == start.x && target.y == start.y;
+	if (detour)
+	{
+		// Commit only the displacement that survived model avoidance. setPath
+		// clears the explicit goal, so restore its type while we need the bend.
+		setCondition(*obj, b.moving);
+		route->updateClosestSegment(target);
+		if (stopped || !route->lastAheadHasNext())
+		{
+			m_mover->destroyPath();
+		}
+		else
+		{
+			m_mover->setGoalTypeRaw(goal);
+		}
+	}
+	if ((aside || detour) && stopped)
+	{
+		clearCondition(*obj, b.moving);
+		return 1;
+	}
 	// 9. RW 0x66CDFE .. 0x66D161
-	float facing = SimMath::pc24Add(emotionRelAngle(*obj, goalPos), obj->getOrientation()); // RW 0x4B3D8D; fadd dword + 0x44; fstp
+	const Coord3D facedPos = aside || detour ? target : goalPos;
+	float facing = SimMath::pc24Add(emotionRelAngle(*obj, facedPos), obj->getOrientation()); // RW 0x4B3D8D; fadd dword + 0x44; fstp
 	if (isKind(*obj, b.cavalry))
 	{
 		const float rel = emotionRelAngle(*obj, goalPos);
@@ -402,7 +467,7 @@ unsigned AIUpdateInterface::hordeMemberUpdate()
 			setLayer(here);
 		}
 	}
-	if (!(goal == AIGOAL_EXPLICIT_WITH_PATH && m_mover->path()) && m_world->mapReady() &&
+	if (m_world->mapReady() &&
 		m_world->pathfinder().validMovementPosition(&adapter(), locomotorInfo(), adapter().getLayer(), &target))
 	{
 		// RW 0x66D02F .. 0x66D0D7 (lane WALL-4 read it in full): TheTerrainLogic's height at the member's layer (vslot 0x1C: a wall top's, a ramp's, the terrain

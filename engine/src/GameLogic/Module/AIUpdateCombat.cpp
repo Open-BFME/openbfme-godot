@@ -332,6 +332,9 @@ bool AIUpdateInterface::aiAttackObject(Object *victim, CommandSourceType source,
 	{
 		return false;
 	}
+	// Enhanced-only: a new player order supersedes the march. Its own
+	// automatic acquisitions must still resume it after combat.
+	if (source == CMD_FROM_PLAYER && obj->logic().uber()) m_attackMoveActive = false;
 	m_machine->clear();
 	m_machine->setGoalObject(victim->getID());
 	m_machine->setGoalPosition(*victim->getPosition());
@@ -388,6 +391,9 @@ bool AIUpdateInterface::aiForceAttackObject(Object *victim, CommandSourceType so
 	{
 		return false;
 	}
+	// Enhanced-only: a new player order supersedes the march. Its own
+	// automatic acquisitions must still resume it after combat.
+	if (source == CMD_FROM_PLAYER && obj->logic().uber()) m_attackMoveActive = false;
 	m_machine->clear();
 	m_machine->setGoalObject(victim->getID());
 	m_machine->setGoalPosition(*victim->getPosition());

@@ -3,6 +3,7 @@
 
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/ProneUpdate.h"
+#include "GameLogic/AI/AIStateMachine.h"
 #include "GameLogic/AI/AIDock.h"
 #include "GameLogic/AI/AIHarvest.h"
 #include "GameLogic/Module/AmbientAIUpdate.h"
@@ -835,6 +836,36 @@ int AIUpdateInterface::modelConditionBit(const char *name)
 // ---------------------------------------------------------------------------------------------------------------------------------
 // update (RW 0x6695EF, B1 AIUpdate.cpp:2547)
 // ---------------------------------------------------------------------------------------------------------------------------------
+// Enhanced-only: once a ground formation is blocked, check the actual enemy
+// models along the route. A horde's rectangle includes the gaps between files.
+// Leave the order, the regular blocked timer and the path alone if no enemy is
+// involved or if there is no room for the next stride.
+static void tryEnemyDetour(AIUpdateInterface &ai)
+{
+	AIMover &move = ai.mover();
+	Object *group = ai.getObject();
+	if (!move.path() || move.goalType() != AIGOAL_ON_PATH || move.path()->hasWaypointNodes() ||
+		!group->isKindOf((unsigned)CombatNames::kinds().horde) || group->getContainedBy() ||
+		!ai.curLocomotor() || ai.adapter().getLayer() != LAYER_GROUND) return;
+	const Object *focus = ai.currentVictim();
+	const auto state = ai.currentStateId();
+	const bool march = state == AI_MOVE_TO || state == AI_FOLLOW_PATH || state == AI_FOLLOW_PATH_AS_TEAM ||
+		state == AI_FOLLOW_PATH_AS_TEAM_ATTACK;
+	if (!march && !(focus && focus->isKindOf((unsigned)CombatNames::kinds().structure))) return;
+	const auto *rank = dynamic_cast<const HordeContain *>(group->getContain());
+	if (!rank || rank->meleeEngaged() || rank->isGarrisoned() || rank->isCowering()) return;
+	bool encountered = false;
+	const auto enemy = [&](const PathfindObject &other) {
+		if ((focus && other.getID() == focus->getID()) || ai.adapter().getRelationship(other) != PATHFIND_ENEMIES)
+			return false;
+		encountered = true;
+		return !other.isKindOf(PK_HORDE) && !ai.crushOrSquishPolicy(other);
+	};
+	const float speed = ai.curLocomotor()->getMaxSpeedForCondition(ai.locomotorHost());
+	const auto result = ai.world().pathfinder().goAround(ai.adapter(), ai.locomotorInfo(), speed, *move.path(), true, enemy, enemy);
+	if (encountered && result != Pathfinder::AVOID_WAIT) move.clearBlocked();
+}
+
 UpdateSleepTime AIUpdateInterface::update()
 {
 	m_isInUpdate = true;
@@ -941,6 +972,10 @@ UpdateSleepTime AIUpdateInterface::update()
 		unsigned moverSleep = 0;
 		try
 		{
+			if ((m_mover->isBlocked() || m_mover->blockedFrames() > 0) && m_world->mapReady() && m_world->pathfinder().uberLimits())
+			{
+				tryEnemyDetour(*this);
+			}
 			moverSleep = m_mover->update(sleep);
 		}
 		catch (const std::logic_error &e)
@@ -982,7 +1017,12 @@ void AIUpdateInterface::doMovementCompleteBookkeeping()
 			goalPos = p;
 			pf.snapPosition(*m_adapter, &goalPos);
 		}
-		pf.updateGoal(*m_adapter, &goalPos, m_adapter->getLayer());
+		// Enhanced only. A stopped hull now occupies its actual facing. This
+		// ends the reservation for the requested turn, even in the same cell.
+		if (pf.uberLimits() && m_adapter->isKindOf(PK_LARGE_RECTANGLE_PATHFIND) && !m_adapter->isKindOf(PK_HORDE))
+			pf.updateGoalAngle(*m_adapter, &goalPos, m_adapter->getOrientation(), m_adapter->getLayer());
+		else
+			pf.updateGoal(*m_adapter, &goalPos, m_adapter->getLayer());
 	}
 	pf.updatePos(*m_adapter);
 }
@@ -1102,6 +1142,15 @@ void AIUpdateInterface::aiMoveToPositionEvenIfSleeping(const Coord3D &pos, Comma
 	wakeUpNow();
 }
 
+// Enhanced-only: a new player move replaces a melee horde's order. Otherwise
+// an idle scan can send it back to the old target from outside vision range.
+static void cancelHordeAssault(const Object &obj, CommandSourceType source, ObjectID &victim)
+{
+	if (source == CMD_FROM_PLAYER && victim != INVALID_ID && obj.logic().uber() &&
+		obj.isKindOf((unsigned)CombatNames::kinds().meleeHorde))
+		victim = INVALID_ID;
+}
+
 // RW 0x696266 dispatches only command 0xF, never AIGroup's move/stealth path.
 // RW 0x66C0B9..0x66C145 clears the old machine and installs the goal/source/shot limit.
 // Execution still uses the existing march representation (S-328), but must replace a busy unit's march.
@@ -1119,6 +1168,7 @@ bool AIUpdateInterface::aiAttackMoveToPosition(const Coord3D &pos, CommandSource
 	if (m_mover->isAiDead() || !GarrisonRules::isMobile(*obj) || BitFlagsTest(obj->getWeaponSetFlags(), (size_t)rampage)) return false;
 	Coord3D goal;
 	goalPositionClipped(pos, source, goal);
+	cancelHordeAssault(*obj, source, m_orderedMeleeTarget);
 	m_machine->clear();
 	m_machine->setGoalPosition(goal);
 	m_machine->setGoalObject(INVALID_ID);
@@ -1178,6 +1228,8 @@ void AIUpdateInterface::privateMoveToPosition(const Coord3D &pos, CommandSourceT
 	{
 		return;
 	}
+	cancelHordeAssault(*obj, source, m_orderedMeleeTarget);
+
 	// lane BACKLOG-1: RW 0x66B437 sets the current locomotor's preferred point here (RW 0x5E39CE): not ported for this command (S-4321); the Wheels mover's
 	// backing-up test reads the point, so a locomotor that can move backwards meets the gap
 	if (m_curLocomotor && m_curLocomotor->getTemplate().m_canMoveBackwards != 0)
@@ -1232,6 +1284,8 @@ bool AIUpdateInterface::aiMoveToPositionAndOrientate(const Coord3D &pos, float a
 	{
 		return false;
 	}
+	cancelHordeAssault(*obj, source, m_orderedMeleeTarget);
+
 	if (source != CMD_FROM_AI)
 	{
 		m_attackMoveActive = false; // an accepted player / script move order ends an attack-move, as aiMoveToPosition (COMBAT-1)
@@ -1280,6 +1334,7 @@ void AIUpdateInterface::aiIdle(CommandSourceType source)
 		return; // lane MODULES-3: RW 0x667174
 	}
 	m_world->noteStop(kStopCommands);
+	cancelHordeAssault(*getObject(), source, m_orderedMeleeTarget);
 	if (source != CMD_FROM_AI)
 	{
 		m_attackMoveActive = false;
@@ -1388,6 +1443,7 @@ void AIUpdateInterface::aiFollowPathAsTeam(const std::vector<Coord3D> &path, Obj
 	{
 		return;
 	}
+	cancelHordeAssault(*getObject(), source, m_orderedMeleeTarget);
 	if (source != CMD_FROM_AI)
 	{
 		m_attackMoveActive = false;
@@ -1417,6 +1473,7 @@ void AIUpdateInterface::aiFollowPathAsTeamAttack(const std::vector<Coord3D> &pat
 	{
 		return;
 	}
+	cancelHordeAssault(*getObject(), source, m_orderedMeleeTarget);
 	if (source != CMD_FROM_AI)
 	{
 		m_attackMoveActive = false;

@@ -18,15 +18,16 @@ int Pathfinder::adjustDestinationCells(const PathfindObject &obj, const Pathfind
 	int radius, bool center)
 {
 	const int retail = m_config.adjustDestinationLimit;
-	// Enhanced-only: the search of a move order to one point alone (AIGroup::planningMoveToPosition). A formation's or waypoint move has a place for each unit
-	// already, and a unit that corrects its own place (AIMove, the melee back-off, a rally point) is no order: they keep retail's
+	// Enhanced-only: the search of a move order to one point (AIGroup::moveToPlacesOfTheirOwn) and of a unit that stopped on another's place
+	// (AIMover::placeIsTaken) alone. A formation's or waypoint move has a place for each unit already, and a unit that corrects its own place in the original's
+	// way (AIMove, the melee back-off, a rally point) is no order: they keep retail's
 	if (!m_uberLimits || !m_spreadOrder)
 	{
 		return retail;
 	}
 	// only where other units are in the way: a place the terrain refuses keeps retail's search, so an order onto land does not send a ship far along the shore.
 	// checkDestination knows no surfaces, so the unit's own locomotor is asked too: may it stand there, and is there a way (not for an aircraft: checkForAdjust)
-	if (!checkDestination(&obj, cell.x, cell.y, layer, radius, center, nullptr, true) ||
+	if (!checkDestinationFootprint(&obj, cell.x, cell.y, layer, radius, center, nullptr, DestinationCheck::OrderTerrain) ||
 		(!obj.isKindOf(PK_AIRCRAFT) && !quickDoesPathExist(obj, &obj.getPosition(), &dest, &loco)))
 	{
 		return retail;

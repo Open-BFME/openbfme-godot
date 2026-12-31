@@ -389,15 +389,17 @@ bool PathfindCell::removeObstacleId(PathfindCellInfoPool &pool, PathfindObjectID
 int PathfindCell::releaseClosedList(PathfindCellInfoPool &pool, PathfindCell *list)
 {
 	int count = 0;
-	while (list)
+	// Follow the pool records directly. The next link is already an
+	// info pointer, so there is no need to fetch it again via its cell.
+	PathfindCellInfo *entry = list ? list->m_info : nullptr;
+	while (entry)
 	{
 		++count;
-		PathfindCell *cur = list;
-		PathfindCellInfo *curInfo = list->m_info;
-		list = curInfo->m_nextOpen ? curInfo->m_nextOpen->m_cell : nullptr;
-		curInfo->m_nextOpen = nullptr;
-		curInfo->m_closed = 0;
-		cur->releaseInfo(pool);
+		PathfindCellInfo *next = entry->m_nextOpen;
+		entry->m_nextOpen = nullptr;
+		entry->m_closed = 0;
+		entry->m_cell->releaseInfo(pool);
+		entry = next;
 	}
 	return count;
 }

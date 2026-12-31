@@ -11,6 +11,7 @@
 
 #include "GameLogic/SimMath.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 
@@ -38,7 +39,7 @@ struct Edge
 };
 
 // visit(x, y) != 0 ends the walk with that value; 0: every cell was visited; -1: no polygon
-template <class Visit> int polygon(std::array<int, 4> xs, std::array<int, 4> ys, Visit &&visit)
+template <class Visit> int polygon(std::array<int, 4> xs, std::array<int, 4> ys, Visit &&visit, int *leftRoom = nullptr)
 {
 	int n = 1;
 	for (std::size_t i = 1; i < xs.size(); ++i)
@@ -90,8 +91,16 @@ template <class Visit> int polygon(std::array<int, 4> xs, std::array<int, 4> ys,
 	}
 	right.set(X(r), X(after(r)), Y(after(r)) - Y(r));
 	r = after(r);
+	// Enhanced cached footprints must prove integer translation is exact.
+	if (leftRoom && (left.rows <= 0 || right.rows <= 0)) return -1;
 	while (y <= last)
 	{
+		if (leftRoom)
+		{
+			// Edge::cell divides toward zero. Do not cross that discontinuity.
+			if (left.x < 0 || right.x < 0) return -1;
+			*leftRoom = std::min(*leftRoom, std::min(left.x, right.x) / 256);
+		}
 		const int end = right.cell();
 		for (int x = left.cell(); x <= end; ++x)
 		{
@@ -131,6 +140,27 @@ template <class Visit> int polygon(std::array<int, 4> xs, std::array<int, 4> ys,
 	return 0;
 }
 
+inline void corners(int cellX, int cellY, int w, int h, float angle, std::array<int, 4> &xs, std::array<int, 4> &ys)
+{
+	if (angle == 0.0f)
+	{
+		const int x0 = cellX - w / 2, y0 = cellY - h / 2, x1 = x0 + w - 1, y1 = y0 + h - 1;
+		xs = { x0, x1, x1, x0 };
+		ys = { y0, y0, y1, y1 };
+		return;
+	}
+	const float c = SimMath::cosf32(angle), s = SimMath::sinf32(angle); // fsincos, both stored
+	const float x = SimMath::sseFromInt32(cellX), y = SimMath::sseFromInt32(cellY);
+	const float hw = SimMath::mulf32(SimMath::sseFromInt32(w), 0.5f), hh = SimMath::mulf32(SimMath::sseFromInt32(h), 0.5f);
+	const float hhs = SimMath::mulf32(hh, s), hhc = SimMath::mulf32(hh, c), hwc = SimMath::mulf32(hw, c), hws = SimMath::mulf32(hw, s);
+	const float xl = SimMath::subf32(x, hwc), yt = SimMath::subf32(y, hhc);
+	const auto cell = [](float v) { return SimMath::truncToInt32(v); };
+	xs = { cell(SimMath::addf32(hhs, xl)), cell(SimMath::addf32(SimMath::addf32(hhs, hwc), x)), cell(SimMath::subf32(SimMath::addf32(hwc, x), hhs)),
+	                   cell(SimMath::subf32(xl, hhs)) };
+	ys = { cell(SimMath::subf32(yt, hws)), cell(SimMath::addf32(hws, yt)), cell(SimMath::addf32(SimMath::addf32(hws, hhc), y)),
+			cell(SimMath::subf32(SimMath::addf32(hhc, y), hws)) };
+}
+
 template <class Visit> int rectangle(int cellX, int cellY, int w, int h, float angle, Visit &&visit)
 {
 	w = w < 1 ? 1 : w;
@@ -139,21 +169,8 @@ template <class Visit> int rectangle(int cellX, int cellY, int w, int h, float a
 	{
 		return visit(cellX, cellY);
 	}
-	if (angle == 0.0f)
-	{
-		const int x0 = cellX - w / 2, y0 = cellY - h / 2, x1 = x0 + w - 1, y1 = y0 + h - 1;
-		return polygon({ x0, x1, x1, x0 }, { y0, y0, y1, y1 }, visit);
-	}
-	const float c = SimMath::cosf32(angle), s = SimMath::sinf32(angle); // fsincos, both stored
-	const float x = SimMath::sseFromInt32(cellX), y = SimMath::sseFromInt32(cellY);
-	const float hw = SimMath::mulf32(SimMath::sseFromInt32(w), 0.5f), hh = SimMath::mulf32(SimMath::sseFromInt32(h), 0.5f);
-	const float hhs = SimMath::mulf32(hh, s), hhc = SimMath::mulf32(hh, c), hwc = SimMath::mulf32(hw, c), hws = SimMath::mulf32(hw, s);
-	const float xl = SimMath::subf32(x, hwc), yt = SimMath::subf32(y, hhc);
-	const auto cell = [](float v) { return SimMath::truncToInt32(v); };
-	return polygon({ cell(SimMath::addf32(hhs, xl)), cell(SimMath::addf32(SimMath::addf32(hhs, hwc), x)), cell(SimMath::subf32(SimMath::addf32(hwc, x), hhs)),
-	                   cell(SimMath::subf32(xl, hhs)) },
-		{ cell(SimMath::subf32(yt, hws)), cell(SimMath::addf32(hws, yt)), cell(SimMath::addf32(SimMath::addf32(hws, hhc), y)),
-			cell(SimMath::subf32(SimMath::addf32(hhc, y), hws)) },
-		visit);
+	std::array<int, 4> xs, ys;
+	corners(cellX, cellY, w, h, angle, xs, ys);
+	return polygon(xs, ys, visit);
 }
 } // namespace PathfindRect

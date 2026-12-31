@@ -482,6 +482,14 @@ public:
 	bool getBit23() const { return m_bit23; }
 	void setBit23(bool on) { m_bit23 = on; }
 	int getSlopeGrade() const { return 0; } // RW bits 19-20: setSlope(0) is the only value ever stored (S-160)
+	// Enhanced-only shortcut for the movement cell test (RW 0x6EA4E7 / BFME2 0x6E909F).
+	// The caller checks that clear ground
+	// contributes no terrain penalty for this mover. Path edges still
+	// check the pinched, extra-pass and bit 23 flags separately.
+	bool emptyClearGround() const
+	{
+		return m_type == CELL_CLEAR && m_layer == LAYER_GROUND && !m_bit17 && !m_bit18 && !m_occMask && getSlopeGrade() == 0;
+	}
 	// RW 0x937fd2: two cells can share a terrain zone only when this agrees (type, layer, connectsToLayer, bits 17, 18,
 	// 19-20 and 22 of the cell dword; the pinched, extra-pass and bit 23 do not count)
 	bool zoneClassEquals(const PathfindCell &o) const
@@ -1063,7 +1071,7 @@ public:
 	void getRadiusAndCenter(const PathfindObject *obj, int &iRadius, bool &center) const;
 	void updateGoal(PathfindObject &obj, const Coord3D *newGoalPos, PathfindLayerEnum layer);
 	// RW 0x8E24D3 with the goal's angle (RW 0x68B3CF, lane MOVE-3: the planning order's heading): a LARGE_RECTANGLE_PATHFIND unit's slot takes the angle's code, or its
-	// orientation's when the goal is in the cell it stands in
+	// orientation's when the goal is in the cell it stands in.
 	void updateGoalAngle(PathfindObject &obj, const Coord3D *newGoalPos, float angle, PathfindLayerEnum layer);
 	void removeGoal(PathfindObject &obj);
 	// true when the unit took a new position cell (RW 0x8E26B7 returns 1 only then: Object + 0x1C4's ground ring is sampled again, RW 0x692715)
@@ -1122,7 +1130,16 @@ public:
 	bool adjustGroundPathPosition(const Coord3D &from, Coord3D *pos);
 	// RW 0x6FE456 (ring search 0x6FA2A4, checkForAdjust 0x6F66D9)
 	bool adjustDestination(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest, const Coord3D *groupDest = nullptr);
-	// adjustDestination for a unit of a group's move order to one point (AIPathfindSpread.cpp): in Enhanced it searches further when other units hold the place, and for a
+	// Enhanced only (AIPathfindAvoid.cpp): looks along `path` for the units `avoids` names and splices a way around them into it (DETOUR); WAIT: they are
+	// right ahead and there is none
+	enum Avoidance { AVOID_CLEAR, AVOID_DETOUR, AVOID_WAIT };
+	Avoidance goAround(const PathfindObject &obj, const PathfindLocomotorInfo &loco, float speed, Path &path, bool mayDetour, const std::function<bool(const PathfindObject &)> &avoids,
+		const std::function<bool(const PathfindObject &)> &avoidsFar, int mayShare = 0); // avoidsFar: the units further ahead than the next step
+	// the cells of the unit's footprint, standing at `pos` and `angle`, that units `avoids` names hold
+	int avoidedCells(const PathfindObject &obj, const Coord3D &pos, float angle, const std::function<bool(const PathfindObject &)> &avoids);
+	int footprintCellCount(const PathfindObject &obj, const Coord3D &pos, float angle);
+	PathfindObjectID avoidBlocker() const { return m_avoidBlocker; } // after WAIT: a unit in the way
+	// adjustDestination for a unit of a group's move order to one point, and for one that stopped on another's place (AIPathfindSpread.cpp): in Enhanced it searches further when other units hold the place, and for a
 	// LARGE_RECTANGLE_PATHFIND unit that will reserve its place turned to `*heading` it tests that rectangle. In Original it is adjustDestination
 	bool adjustDestinationForOrder(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest, const Coord3D *groupDest = nullptr, const float *heading = nullptr);
 	bool adjustToPossibleDestination(PathfindObject &obj, const PathfindLocomotorInfo &loco, Coord3D *dest);
@@ -1375,7 +1392,7 @@ public:
 	// the map; test_pathperf1_hier.cpp compares the searches both ways. Not part of the state (it changes no result)
 	void setSearchShortcuts(bool on) { m_searchShortcuts = on; }
 	// lane PATHPERF-2: while a scope lives (Path::optimize), isLinePassable remembers each line cell's verdict: whether the cell, entered from a given
-	// neighbour (or as the line's first cell), blocks the line. Optimize's greedy scan walks the lines from one anchor to ever farther nodes, which cross
+	// neighbour (or as the line's first cell), blocks the line. Enhanced can share a verdict across entries on a ground prefix. Optimize's greedy scan walks the lines from one anchor to ever farther nodes, which cross
 	// mostly the same cells in the same direction, and nothing the verdict reads changes inside it. Only isLinePassable calls with the scope's first
 	// (object, surfaces, blocked, allowPinched, layer) use it; with the shortcuts off it is not used
 	class LineMemoScope
@@ -1515,7 +1532,10 @@ private:
 	// up to nine neighbours' footprints, and while the search memo is on for `obj` nothing a cell's part of the answer reads changes (the cell's type and
 	// occupant lists, the memo's facts): each cell's part is worked out once per search and parameter set and kept in stamped dense arrays. The parts combine
 	// in the original cell order (AIPathfindUnits.cpp); the calls outside the memo take the original functions
-	bool checkForMovementCached(const PathfindObject *obj, PathfindCheckMovement &info, const ICoord2D *prev);
+	// Enhanced only. The line walk can prove the preceding footprint clear.
+	// Arbitrary search steps (including tunnelling) must test all terrain.
+	bool checkMovementFootprint(const PathfindObject *obj, PathfindCheckMovement &info, const ICoord2D *prev, bool previousClear);
+	bool checkForMovementCached(const PathfindObject *obj, PathfindCheckMovement &info, const ICoord2D *prev, bool &checkGoalCost);
 	int occupantCostCached(const PathfindObject *obj, const PathfindCell *parent, int x, int y, int r, int n);
 	struct CellMoveFacts
 	{
@@ -1701,7 +1721,15 @@ private:
 		bool center);
 	bool m_spreadOrder = false;
 	const float *m_spreadHeading = nullptr;
+	static float lookAhead(const PathfindObject &obj, float speed);
+	bool lineAvoids(const PathfindObject &obj, const PathfindLocomotorInfo &loco, const Coord3D &a, const Coord3D &b, int allowed, const std::function<bool(const PathfindObject &)> &avoids);
+	Path *detour(const PathfindObject &obj, const PathfindLocomotorInfo &loco, const Coord3D &to, int allowed, const std::function<bool(const PathfindObject &)> &avoids);
+	PathfindObjectID m_avoidBlocker = PATHFIND_INVALID_ID; // scratch: written and read in one doLocomotor pass
+	std::vector<ICoord2D> m_avoidCells; // avoidedCells' scratch
 	float spreadHeading(const PathfindObject &obj, const ICoord2D &cell); // the heading a place at `cell` will be reserved with
+	enum class DestinationCheck { Normal, IgnoreUnits, OrderTerrain };
+	bool checkDestinationFootprint(const PathfindObject *obj, int cellX, int cellY, PathfindLayerEnum layer, int radius, bool center, int *out,
+		DestinationCheck check);
 	static int headingCode(float angle); // RW 0x8E1A99, for AIPathfindSpread.cpp
 	int m_uberSearchCap = 0x7fffffff; // lane PERF-HD: the cap of the search being served (kUberSearchFloor .. the budget left); no cap outside the queue
 	int m_uberSearchAllocs = 0;       // lane PERF-HD: the cells the search being served closed (markClosed) or walked (examineShortcutCell), against the cap
@@ -1717,7 +1745,26 @@ private:
 		bool allowPinched, bool forOptimize); // the line info RW 0x6EE12D and the walk RW 0x6F20D5
 	bool lineMemoFind(std::uint32_t key, bool &blocked) const;
 	void lineMemoStore(std::uint32_t key, bool blocked);
+	// Enhanced only. Proven clear ground in this generation. If two
+	// stretches are disjoint, forget the old one instead of joining them.
+	struct ClearColumn
+	{
+		std::uint32_t gen = 0;
+		int low = 0, high = 0;
+		bool contains(std::uint32_t now, int y) const { return gen == now && y >= low && y <= high; }
+		void remember(std::uint32_t now, int y)
+		{
+			if (gen != now || y < (std::int64_t)low - 1 || y > (std::int64_t)high + 1)
+			{
+				gen = now;
+				low = high = y;
+			}
+			else if (y < low) low = y;
+			else if (y > high) high = y;
+		}
+	};
 	std::vector<LineMemoEntry> m_lineMemo;
+	std::vector<ClearColumn> m_clearColumns;
 	size_t m_lineMemoCount = 0;
 	std::uint32_t m_lineMemoGen = 0;
 	bool m_lineMemoActive = false, m_lineMemoBound = false;

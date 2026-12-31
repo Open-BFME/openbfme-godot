@@ -54,6 +54,7 @@
 #include "Common/INIDataTypes.h"
 #include "GameLogic/ObjectTypes.h"
 
+#include <cfloat>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -257,6 +258,14 @@ public:
 
 	// RW 0xA39340 -> 0xA3C4E0: the objects within `radius` of `center`
 	PartitionHits iterateObjectsInRange(const Coord3D &center, float radius, DistanceCalculationType type, PartitionFilterList filters, IterOrderType order) const;
+	// Enhanced only. Leaders and Models preserve FROM_CENTER_2D and
+	// ITER_FASTEST order. StrideModels gives the same models in tile
+	// order for clearance tests that are independent of visit order.
+	enum class FormationKind { Leaders, Models, StrideModels };
+	// A member can further limit the distance to live positions without
+	// shrinking the rectangle used to select the original, possibly dirty nodes.
+	PartitionHits formationNeighbors(const Coord3D &center, float radius, FormationKind kind,
+		const Object *skip = nullptr, float stepLimitSqr = FLT_MAX);
 	// RW 0xA3C4E0 with a rectangle and no center
 	PartitionHits iterateObjectsInRegion(const PartitionRegion &region, PartitionFilterList filters, IterOrderType order) const;
 	// lane BACKLOG2: RW 0xA39420 -> 0xA3C6F0 (BFME2 decomp BfmeResultSourceA.cpp:bfmeMakeResultA, tier A): every registered object in the manager's entry list
@@ -376,6 +385,8 @@ private:
 	Entry *m_entries = nullptr;             ///< + 0x114, newest first
 	Entry *m_dirty = nullptr;               ///< + 0x120
 	size_t m_entryCount = 0;
+	struct FormationBin;
+	std::vector<FormationBin> m_formationBins; ///< built on the first local formation query, discarded with the trees
 	std::vector<std::unique_ptr<Entry>> m_byId; ///< Object + 0x4E8, indexed by object id
 	mutable std::unordered_map<const ThingTemplate *, Geometry> m_geometry; ///< looked up only (never iterated); element references stay valid
 	struct OwnGeometry

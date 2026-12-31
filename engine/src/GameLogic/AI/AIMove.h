@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 
 #include "GameLogic/StateReturnType.h"
@@ -107,6 +108,8 @@ public:
 	virtual const PathfindObject *findPathfindObject(PathfindObjectID id) { (void)id; return nullptr; }
 	// the allied clearing of a new path: the gates of RW 0x666EEA .. 0x666F67 (and 0x66670F, 0x669459), then RW 0x6F503B; default nothing
 	virtual void clearAlliesFromPath(Path &path) { (void)path; }
+	virtual bool isSteppingAside() const { return false; } // Enhanced only (AIMoveAvoid.cpp): it makes room for another unit, it has no place to reach
+	virtual void askToStepAside(PathfindObjectID id) { (void)id; } // Enhanced only (AIMoveAvoid.cpp): an idle ally moves out of this unit's way (RW 0x66DA5F)
 	// a stop line for the logic report (GameLogic::noteStop); default nothing
 	virtual void noteLogicStop(const std::string &line) { (void)line; }
 	// ---- lane MODULES-3 ----
@@ -154,6 +157,22 @@ class AIMover
 public:
 	AIMover(AIMoveHost &host, Pathfinder &pathfinder);
 	~AIMover();
+
+	// Enhanced only. The group already checked the destination for this move.
+	// Limit reuse to the synchronous transition into the move state.
+	class GroupGoal
+	{
+	public:
+		GroupGoal(AIMover &mover, bool checked) : m_mover(mover), m_previous(mover.m_usingGroupGoal) { mover.m_usingGroupGoal = checked; }
+		~GroupGoal() { m_mover.m_usingGroupGoal = m_previous; }
+		GroupGoal(const GroupGoal &) = delete;
+		GroupGoal &operator=(const GroupGoal &) = delete;
+
+	private:
+		AIMover &m_mover;
+		bool m_previous;
+	};
+
 	AIMover(const AIMover &) = delete;
 	AIMover &operator=(const AIMover &) = delete;
 
@@ -174,6 +193,22 @@ public:
 	void setDesiredSpeed(float s) { m_desiredSpeed = s; }
 	float desiredSpeed() const { return m_desiredSpeed; }
 	void setPathExtraDistance(float d) { m_pathExtra = d; }
+	// Enhanced only (AIMoveAvoid.cpp)
+	bool leavesBuilding() const;
+	bool avoidsUnits();
+	bool avoidsUnit(const PathfindObject &o);
+	static bool stepsOver(const PathfindObject &big, const PathfindObject &small); // a mumak over the soldiers and riders of its own side
+	bool sharesGround();
+	// Check the current footprint or an imminent arrival against standing units.
+	bool placeIsTaken(Coord3D &other, const float *finalAngle = nullptr, const Coord3D *arrival = nullptr);
+	bool movesWithin(const PathfindObject &o, float cosine);
+	void goAroundUnits(float &speed);
+	int countHeldFrames();
+	int mayShareCells(bool turning);
+	bool hasToTurn();
+	bool keepsCountingHeld(); // a long hull that gets on for a moment is still held up: its count goes down by one, not to zero
+	void moveAlongHull(const std::function<void()> &move); // runs `move`, a long hull goes where its bow points
+	void moveBesideUnits(float straightSpeed, const std::function<void()> &move); // ... and undoes it when it puts the unit into another
 	float pathExtraDistance() const { return m_pathExtra; }
 	void startingMove(); // RW 0x6627AF
 	void endingMove();   // RW 0x6627CB
@@ -204,6 +239,7 @@ public:
 		m_blockedFrames = 0;
 		m_isBlocked = false;
 	}
+	void countBlockedFrame() { ++m_blockedFrames; } // Enhanced only (AIUpdateMemberAvoid.cpp): a horde member that is held up
 	// tests: the blocked flag (+ 0x3B8) as the collision pass leaves it
 	void friend_setBlocked(bool blocked) { m_isBlocked = blocked; }
 	bool retryPath() const { return m_retryPath; }
@@ -243,7 +279,8 @@ public:
 	// lane EXIT-1 (factored out of doLocomotor for the horde member update RW 0x66C748): RW 0x6F1B3E, the straight step `from` -> `to` toward the locomotor goal is
 	// valid (lane WALL-4: its end on the layer there, and a change of layer only as RotWK allows it); RW 0x6F74D0, a path from `from` that reaches the locomotor
 	// goal, else null
-	bool stepValid(const Coord3D &from, const Coord3D &to);
+	enum class StepUse { Ordinary, Formation };
+	bool stepValid(const Coord3D &from, const Coord3D &to, StepUse use = StepUse::Ordinary);
 	Path *pathReachingGoal(const Coord3D &from);
 	// lane EXIT-1: the horde member update's switch to the path goal around doLocomotor (RW 0x66CD29 / 0x66CD41 write AI + 0x1FC directly)
 	void setGoalTypeRaw(AIGoalType t) { m_goalType = t; }
@@ -317,6 +354,8 @@ private:
 	float m_curMaxBlockedSpeed = AI_FAST_SPEED;
 	float m_bumpSpeedLimit = AI_FAST_SPEED;
 	unsigned m_ignoreUntil = 0;
+	int m_heldFrames = 0;    // Enhanced only (AIMoveAvoid.cpp): the frames a long hull was held up since it last came closer to its goal
+	float m_nearest = -1.0f; // ... and the closest it came, below zero before the first frame of a move
 	PathfindObjectID m_blockerId = PATHFIND_INVALID_ID;
 	PathfindObjectID m_ignoreObstacleId = PATHFIND_INVALID_ID;
 	Coord3D m_requestedDest{ 0.0f, 0.0f, 0.0f };
@@ -335,6 +374,7 @@ private:
 	bool m_movementComplete = false;
 	bool m_retryPath = false;
 	bool m_isAiDead = false;
+	bool m_usingGroupGoal = false; // synchronous command dispatch only, never retained across ticks
 	PathfindObjectID m_colliderIds[4] = {};
 	unsigned m_colliderFrames[4] = {};
 	int m_colliderCount = 0;

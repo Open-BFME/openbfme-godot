@@ -176,6 +176,13 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // (RW 0x62F397 / BFME2 0x646422), makes retail script/music game-start draws (RW 0x605E03 / 0x609092 / 0x73173A), creates spell books before skirmishAI
 // (RW 0x631392), and settles starting units (RW 0x629ECE / 0x62B0D1 / 0x6EA1F2). This moves battle3000_40 from frame 0; 1, 4, and 16 logic threads
 // still match bit-for-bit. Re-measured with OPENBFME_UBER1_REGEN=1.
+// pin: every unit of an order gets a place of its own (AIPathfindSpread.cpp, Enhanced only: the wider destination search) moves the vector; the Original
+// pins keep theirs. Re-measured with OPENBFME_UBER1_REGEN=1.
+// pin: both of the above together (the game start's changes and a place of its own for every unit of an order). Re-measured with OPENBFME_UBER1_REGEN=1.
+// pin: units go around each other (AIPathfindAvoid.cpp, AIMoveAvoid.cpp, AIGroupSpread.cpp, AIUpdateMemberAvoid.cpp, Enhanced only) moves the vector; the Original pins keep theirs.
+// Re-measured with OPENBFME_UBER1_REGEN=1.
+// pin: units that go around each other together with the game start's changes on main. Re-measured with OPENBFME_UBER1_REGEN=1.
+// pin: a horde shifts sideways as in Original again, the rule for long hulls no longer holds for it. Re-measured with OPENBFME_UBER1_REGEN=1.
 // pin: fix/map-object-properties-first (a transport is filled when it is complete, RW 0x869ED4, not inside its creation): the "filled" flag of the lairs' cave trolls, transports
 // without passengers that nobody completes, moves the vector from frame 0, nothing else (with the flag hashed as true the old vector holds). Re-measured with
 // OPENBFME_UBER1_REGEN=1.
@@ -188,6 +195,10 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // pin: fix/replacement-soldiers (HordeContainCore::removeMember pushes freed slots to the front of the hashed free list, RW 0x873749 / 0x86DC96, plus bannerCheck combine
 // RW 0x870204 -> 0x876481 and takeOn rank-on-join RW 0x872D50): moves battle3000_40 from frame 16 (first kills); 1, 4 and 16 logic threads still match bit-for-bit.
 // Re-measured on main 6bdf7bac + the change with OPENBFME_UBER1_REGEN=1.
+// pin: units that go around each other together with main at 29e4c909 (all of the above). Re-measured with OPENBFME_UBER1_REGEN=1.
+// pin: Enhanced battalion movement changes formation strides and blocked-member state during deployment, before frame 0.
+// Measured on Windows MSVC with #717 at d9949ab3 and the rebased route search. All 40 frames agree with 1, 4, 16 and 4 workers.
+// pin: Combined Enhanced battalion movement and main 4f046256 (#929 geometry). Measured 40 frames on MSVC with 1, 4, 16 and 4 workers.
 // pin: accuracy/simmath-terrain-geometry: three changes each move the vector from frame 0: the ground height and normal in the original's order and precision
 // (RW 0x46A575 / BFME2 0x46AD6A), the CRT's arc cosine (MSVCR71 0x7C34394E) and the closest-enemy search to the target's 2D bounding circle (type 1 of RW
 // 0xDBDAF8 / BFME2 0xDD7EC0, pushed at RW 0x700A9B / BFME2 0x6FF43F). With the branch's rules switched back the old vector holds; the 24-bit length, the
@@ -195,6 +206,8 @@ void storeUberHashes(const char *name, const std::vector<std::uint32_t> &hashes)
 // pin: PATHFIND-RECT-SEARCH-UNITS (Original + Enhanced, on main 4f046256e): shared retail pathfind rect/search/units/rebuild updates (PathfindRect scan conversion
 // RW 0x6ECC06, checkDestination locomotor movement check RW 0x6F17BA, Path::computePointAhead RW 0x765945 / 0x7660FF, fast inverse sqrt rebuild RW 0x441C56) move
 // battle3000_40 from frame 0; all logic thread counts (1, 4, 16, 4) still match bit-for-bit. Re-measured on main 4f046256e + the change with OPENBFME_UBER1_REGEN=1.
+// pin: Main c118a821 with Enhanced battalion movement and #870 candidate-specific occupant reach.
+// Re-measured all 40 frames with OPENBFME_UBER1_REGEN=1 on Windows MSVC at 1, 4, 16 and 4 threads.
 TEST_CASE("uber1: the Uber battle hashes as its pin vector in every frame with 1, 4 and 16 logic threads and in a repeated run; the hash's own jobs run on "
 		  "workers; Faithful hashes differently and serially")
 {

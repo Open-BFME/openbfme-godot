@@ -331,6 +331,7 @@ struct KindBits
 			{ PK_HORDE, "HORDE" },
 			{ PK_SHIP, "SHIP" },
 			{ PK_PATH_THROUGH_INFANTRY, "PATH_THROUGH_INFANTRY" },
+			{ PK_TROLL, "TROLL" },
 			{ PK_HEAVY_MELEE_HITTER, "HEAVY_MELEE_HITTER" },
 			{ PK_LARGE_RECTANGLE_PATHFIND, "LARGE_RECTANGLE_PATHFIND" },
 			{ PK_WALK_ON_TOP_OF_WALL, "WALK_ON_TOP_OF_WALL" },
@@ -800,6 +801,24 @@ bool ObjectPathfindAdapter::ignoresAsTarget(const PathfindObject &other) const
 	}
 	const Object *victim = ai->currentVictim();
 	return victim && (targets(victim) || targets(victim->getContainedBy()));
+}
+
+// Enhanced only, both editions. Only an ordinary march may rely on an
+// allied guard making room. Check both formations, including their members,
+// by the same rules used to actually open the lane.
+bool ObjectPathfindAdapter::canPassIdleGuard(const PathfindObject &guard) const
+{
+	const auto *other = dynamic_cast<const ObjectPathfindAdapter *>(&guard);
+	if (!other || other == this || !m_world.pathfinder().uberLimits() ||
+		getLayer() != LAYER_GROUND || other->getLayer() != LAYER_GROUND ||
+		!isKindOf(PK_HORDE) || !other->isKindOf(PK_HORDE) ||
+		m_object->getRelationship(other->object()) != ALLIES || other->object().getRelationship(*m_object) != ALLIES) return false;
+	const auto *marching = ai();
+	const auto *waiting = other->ai();
+	if (!marching || marching->currentStateId() != AI_MOVE_TO || !waiting || waiting->isMoving() || !waiting->isIdle()) return false;
+	const auto *column = dynamic_cast<const HordeContain *>(m_object->getContain());
+	const auto *rank = dynamic_cast<const HordeContain *>(other->object().getContain());
+	return column && rank && column->canUseFriendlyPassage() && rank->canUseFriendlyPassage();
 }
 
 bool ObjectPathfindAdapter::pathsThroughEachOther() const
