@@ -58,7 +58,7 @@ float realOf(const ThingTemplate &tt, const std::vector<std::string> &tokens, co
 	return v;
 }
 
-// INI::parseBool (RW 0x42CE52): "yes" or "no" without regard to case, anything else is an error
+// INI::scanBool (RW 0x42CE52, called by INI::parseBool RW 0x42E558): "yes" or "no" without regard to case, anything else is an error
 bool boolOf(const ThingTemplate &tt, const std::vector<std::string> &tokens, const char *row)
 {
 	if (tokens.empty())
