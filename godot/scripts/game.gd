@@ -1726,6 +1726,10 @@ func _on_shell_request(action: String, argument: String) -> void:
 		_save_flow.open_menu(2, 0xB, false) # lane SAVE-2: the main menu's Load Game (RW 0x91C360: mode 2, Campaign | Skirmish | War of the Ring, S-4003)
 	elif action == "SaveGameFile" or action == "LoadGameFile" or action == "DeleteGameFile":
 		_save_flow.request(action, argument) # lane SAVE-2: SaveLoad.apt's saved-game pages
+	elif action == "ScoreScreenSaveReplay":
+		load("res://scripts/game_replay.gd").new().open_replay_menu(self, 3) # RW 0x924C83 -> RW 0x816655(3, 4, 0)
+	elif action == "SaveReplayFile":
+		load("res://scripts/game_replay.gd").new().save_replay(self, argument)
 	elif action == "LoadReplayFile":
 		_begin_replay(argument)
 	elif action == "Lan":

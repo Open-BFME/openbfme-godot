@@ -611,6 +611,7 @@ const char *shellActionName(ShellAction a)
 		case ShellAction::OnlineLoadWar: return "OnlineLoadWar";
 		case ShellAction::LanLoadWar: return "LanLoadWar";
 		case ShellAction::SaveGameFile: return "SaveGameFile"; // lane SAVE-2
+		case ShellAction::SaveReplayFile: return "SaveReplayFile";
 		case ShellAction::LoadGameFile: return "LoadGameFile";
 		case ShellAction::DeleteGameFile: return "DeleteGameFile";
 		case ShellAction::QuitMenuSave: return "QuitMenuSave";
